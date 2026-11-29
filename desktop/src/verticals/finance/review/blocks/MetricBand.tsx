@@ -27,8 +27,8 @@ interface Cell {
 
 function deltaText(cur: number, prev: number, kind: Kind): string {
   const d = cur - prev;
-  if (kind === "rate") return `${formatNum(d * 100, { digits: 1, signed: true })} 个点`;
-  if (kind === "pct") return `${formatNum(d, { digits: 2, signed: true })} 个点`;
+  if (kind === "rate") return `${formatNum(d * 100, { digits: 1, signed: true })}点`;
+  if (kind === "pct") return `${formatNum(d, { digits: 2, signed: true })}点`;
   if (kind === "amount") return prev ? `${formatNum((cur / prev - 1) * 100, { digits: 1, signed: true })}%` : "—";
   return formatNum(d, { digits: Number.isInteger(d) ? 0 : 1, signed: true });
 }
@@ -46,7 +46,7 @@ function BandDelta({ c }: { c: Cell }) {
 /** 20 日分位：标签行右侧写数，格子底部一条 2px 细条；两头（≥85% / ≤15%）细条用正文色 */
 function PercentileTag({ p }: { p: number | null }) {
   if (p == null) return null;
-  return <span className="num shrink-0 text-micro text-3" title={`近 20 个交易日分位 ${Math.round(p * 100)}%(比这么多比例的日子高或持平)`}>20日 {Math.round(p * 100)}%</span>;
+  return <span className="num shrink-0 text-micro text-3" title={`近 20 个交易日分位 ${Math.round(p * 100)}%(比这么多比例的日子高或持平)`}>分位 {Math.round(p * 100)}</span>;
 }
 function PercentileLine({ p }: { p: number | null }) {
   if (p == null) return null;
@@ -88,10 +88,10 @@ export function MetricBand({ data }: { data: ReviewData }) {
       value: headline ? <><Num value={headline.up} digits={0} colorBy="up" /><span className="mx-0.5 text-3">/</span><Num value={headline.down} digits={0} colorBy="down" /></> : "—",
       cur: null, prev: null, kind: "count", higherHotter: null, percentile: null,
       sub: headline ? <span className="text-2">上涨 {headline.upShare == null ? "—" : `${(headline.upShare * 100).toFixed(1)}%`}{headline.label && <> · <span className="text-1">{headline.label}</span></>}</span> : undefined },
-    { key: "amount", label: headline?.amount != null ? "沪深京成交额" : "两市成交额", ready: amount != null || ovDone,
+    { key: "amount", label: "成交额", ready: amount != null || ovDone,
       value: <span className="num">{amount == null ? "—" : yiText(amount).replace(" 亿", "")}<span className="ml-0.5 text-caption font-normal text-3">{amount == null ? "" : "亿"}</span></span>,
       cur: twoMarket, prev: T?.partial ? null : twoMarketPrev, kind: "amount", higherHotter: true, percentile: amountPct,
-      hint: "变化和分位按沪深两市成交额算（上证 + 深证综指），盘中没收完不比" },
+      hint: `${headline?.amount != null ? "沪深京三所成交额" : "沪深两市成交额"}；变化和分位按沪深两市成交额算（上证 + 深证综指），盘中没收完不比` },
     { key: "limitUp", label: "涨停", ready: limitUp != null || ovDone || zt.value != null,
       value: <Num value={limitUp} digits={0} colorBy="up" />, cur: limitUp, prev: limitUpPrev, kind: "count", higherHotter: true, percentile: zt.percentile },
     { key: "limitDown", label: "跌停", ready: limitDown != null || ovDone,
@@ -101,7 +101,7 @@ export function MetricBand({ data }: { data: ReviewData }) {
       sub: S?.sealRate != null ? <span className="text-3">封板率 {(S.sealRate * 100).toFixed(1)}%</span> : undefined },
     { key: "highest", label: "最高连板", ready: highest != null || ovDone, href: "#review-ladder",
       value: <Num value={highest} digits={0} unit=" 板" />, cur: highest, prev: top.prev, kind: "count", higherHotter: true, percentile: top.percentile },
-    { key: "money", label: "昨涨停今 · 中位", hint: "昨天涨停的那批今天逐只算涨跌幅的中位数(赚钱效应)", ready: me.value != null || history.done,
+    { key: "money", label: "昨涨停今中位", hint: "昨天涨停的那批今天逐只算涨跌幅的中位数(赚钱效应)", ready: me.value != null || history.done,
       value: <Num value={me.value ?? S?.yesterday?.median} unit="%" signed colorBy="sign" />, cur: me.value, prev: me.prev, kind: "pct", higherHotter: true, percentile: me.percentile },
     { key: "p12", label: "1进2", hint: "昨天首板今天又涨停的比例", ready: promotion12 != null || history.done,
       value: <Num value={promotion12 == null ? null : promotion12 * 100} digits={0} unit="%" />, cur: promotion12, prev: p12.prev, kind: "rate", higherHotter: true, percentile: p12.percentile },
@@ -111,11 +111,12 @@ export function MetricBand({ data }: { data: ReviewData }) {
     <div className="panel metric-strip review-band mb-2" role="group" aria-label="收盘指标带">
       {cells.map(c => {
         const body = <>
-          <p className="flex items-baseline justify-between gap-2 text-micro text-2"><span className="truncate" title={c.hint}>{c.label}</span><PercentileTag p={c.percentile} /></p>
+          <p className="truncate text-micro text-2" title={c.hint}>{c.label}</p>
           {(!c.ready && loading) ? <div className="mt-1.5"><Skeleton shape="metric" /></div> : <>
             <div className="mt-1 truncate text-metric font-semibold leading-tight text-1">{c.value}</div>
-            <div className="mt-0.5 truncate text-caption">
-              {c.sub && c.cur == null ? c.sub : <BandDelta c={c} />}
+            <div className="mt-0.5 flex items-baseline justify-between gap-2 text-caption">
+              <span className="min-w-0 truncate">{c.sub && c.cur == null ? c.sub : <BandDelta c={c} />}</span>
+              <PercentileTag p={c.percentile} />
             </div>
             <PercentileLine p={c.percentile} />
           </>}
