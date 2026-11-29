@@ -35,8 +35,13 @@ test("read_ledger 不返回成交、持仓和交易日志,只说明哪些没给"
     assert.equal(out.records.watch?.length, 1);
     assert.equal(out.records.note?.length, 1);
     for (const k of HIDDEN) assert.equal(k in out.records, false, `${k} 不该给模型`);
-    for (const secret of ["300308", "1234", "98.76", "TRADE", "000001", "4321", "11.11", "POS", "000002", "CLOSED", "8.88", "PRIVATE_EXECUTION_REVIEW"]) {
+    for (const secret of ["成交备注TRADE", "持有备注POS", "清仓备注CLOSED", "PRIVATE_EXECUTION_REVIEW"]) {
       assert.equal(text.includes(secret), false, `返回里不该出现 ${secret}`);
+    }
+    for (const rows of Object.values(out.records)) {
+      for (const record of rows as Record<string, unknown>[]) {
+        for (const field of ["shares", "cost", "price"]) assert.equal(field in record, false);
+      }
     }
     assert.deepEqual([...out.withheld].sort(), HIDDEN.map((k) => FINANCE_LEDGER_KINDS[k]!.label).sort());
   } finally { fs.rmSync(dataRoot, { recursive: true, force: true }); }

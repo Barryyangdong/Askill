@@ -61,10 +61,18 @@ jobs:
           node --test --test-concurrency=1 orchestrator/test/windows_support.test.ts orchestrator/test/local_agent_runtime.test.ts orchestrator/test/local_agent_stage_agent.test.ts orchestrator/test/runtime_provider.test.ts orchestrator/test/task_router.test.ts orchestrator/test/task_adapters.test.ts orchestrator/test/run_tools_registry.test.ts orchestrator/test/startup_health.test.ts orchestrator/test/startup_ports.test.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run typecheck --prefix orchestrator
+      - name: WorkBuddy skill tests
+        run: node --test --test-concurrency=1 skills/askill/scripts/*.test.mjs
       - name: Desktop tests and build
         run: |
           npm test --prefix desktop
           npm run build --prefix desktop
+      - name: WorkBuddy mobile access and import package
+        run: |
+          node --test skills/askill/scripts/remote*.test.mjs
+          python skills/askill/scripts/test_package_workbuddy.py
+          python scripts/test_package_workbuddy_upload.py
+          python skills/askill/scripts/test_resolve_workspace.py
       - name: Python type check
         # 配置在仓库根目录 mypy.ini。每个系统各查一次：Windows 那份顺带检查 msvcrt 分支
         if: matrix.node == 24

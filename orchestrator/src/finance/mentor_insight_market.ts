@@ -6,6 +6,7 @@ import { fetchTodayCalendar, isWeekend } from "./shortline/intraday.ts";
 import { retentionFloor, validDate } from "./shortline/history.ts";
 import { closingBreadth } from "./shortline/sentiment_rhythm.ts";
 import { closedReviewBlock } from "./review_business_day.ts";
+import type {MethodSamples} from "./mentor_method_market.ts";
 
 interface Row { field?: string; record_key?: string; period?: string; source?: string; value?: unknown; unit?: string; note?: string }
 interface ReviewEvidence { key: string; title: string; text: string; source: string; date: string }
@@ -18,6 +19,7 @@ export interface MarketFrame {
   height: number | null; theme: string | null; turnover: number | null; dragon: string | null;
   sources: Record<string, string>; fetchedAt: string[]; gaps: string[];
   reviewEvidence: ReviewEvidence[]; reviewGaps: string[];
+  methodSamples?: MethodSamples;
 }
 export const emptyFrame = (): MarketFrame => ({ breadth: null, feedback: null, promotion: null, broken: null,
   height: null, theme: null, turnover: null, dragon: null, sources:{}, fetchedAt:[], gaps: [], reviewEvidence:[], reviewGaps:[] });
@@ -134,6 +136,19 @@ const panels: Panel[] = [
   }},
   {key:"emotion",endpoint:"cn_shortline_emotion",title:"情绪四项与晋级",args:byDate,settled:true,summarize:rows=>summaryRows(rows,panelEmotion)},
   {key:"facts",endpoint:"cn_shortline_facts",title:"封板与亏钱效应",args:byDate,settled:true,summarize:rows=>summaryRows(rows,panelFacts)},
+  {key:"session-events",endpoint:"cn_shortline_facts",title:"当日关键个股事件",args:byDate,settled:true,
+    summarize:rows=>rows.filter(r=>r.field==="event").slice(0,8).map(r=>clean(r.value,100)).filter(Boolean).join("；")},
+  {key:"firstboard",endpoint:"cn_shortline_firstboard",title:"首板结构与早盘首封样本",args:byDate,settled:true,summarize:rows=>{
+    const total=summaryRows(rows,{first_board_count:"首板",first_board_rebound_count:"其中反包"});
+    const first=rows.filter(r=>r.field==="first_board_seal_time" && /^\d{6}$/.test(String(r.value)) && r.record_key)
+      .sort((a,b)=>String(a.value).localeCompare(String(b.value))).slice(0,6).map(r=>{
+        const raw=String(r.value);
+        return clean(rows.find(v=>v.record_key===r.record_key && v.field==="first_board")?.value)+" "+raw.slice(0,2)+":"+raw.slice(2,4)+":"+raw.slice(4);
+      });
+    return [total,...first].filter(Boolean).join("；");
+  }},
+  {key:"rotation",endpoint:"cn_shortline_theme_rotation",title:"近五个交易日的题材轮动",args:byDate,settled:true,
+    summarize:rows=>summaryRows(rows.filter(r=>r.field==="rotation_topic_status").slice(0,10),{rotation_topic_status:"题材"})},
   {key:"structure",endpoint:"cn_shortline_structure",title:"各制度涨停结构和连板股",args:byDate,
     summarize:rows=>summaryRows(rows,{structure_mix_count:"涨停结构",leader_name:"连板股",leader_boards:"连板高度",leader_sector:"行业"})},
   {key:"board-flow",endpoint:"cn_review_industry_close",title:"申万一级行业收盘资金",args:byDate,block:"board_flow",summarize:rows=>{
@@ -153,10 +168,10 @@ const panels: Panel[] = [
 ];
 
 /** Reuse snapshots already produced by the review panels; avoid triggering a second page's worth of network calls. */
-export function reviewPanelEvidence(ctx:ServiceContext, frame:MarketFrame, date:string, knownBy=Date.now()) {
+export function reviewPanelEvidence(ctx:ServiceContext, frame:MarketFrame, date:string, knownBy=Date.now(), collected?:Map<string,FetchResult>) {
   for (const panel of panels) {
     const {key,endpoint,title} = panel;
-    const result=readSnapshot<FetchResult>(ctx.dataRoot,snapshotKey(endpoint,"",panel.args(date)))?.payload;
+    const result=collected?.get(endpoint) ?? readSnapshot<FetchResult>(ctx.dataRoot,snapshotKey(endpoint,"",panel.args(date)))?.payload;
     const rows=closedPanelRows(panel,result,date,knownBy);
     const text=rows && panel.summarize(rows);
     if (!text) { frame.reviewGaps.push(title+"暂无符合复盘口径的本地快照。"); continue; }
@@ -223,14 +238,40 @@ export function frameFromResults(results: Record<string,FetchResult|null>, date:
     } else if (endpoint === theme) {
       const top = rows.filter(r => r.field==="topic_limit_up" && r.record_key && numeric(r.value) && r.value>0)
         .sort((a,b)=>Number(b.value)-Number(a.value)).slice(0,8);
+      if (Date.parse(result.fetched_at)<=Date.parse(date+"T23:59:59.999+08:00")) {
+        frame.methodSamples ??= {};
+        frame.methodSamples.themes=top.slice(0,3).map(row=>{
+          const memberText=String(rows.find(r=>r.field==="topic_members" && r.record_key===row.record_key)?.value ?? "");
+          return {name:clean(row.record_key),count:Number(row.value),previous:valueOf(rows,"topic_prev_members",row.record_key),
+            continued:valueOf(rows,"topic_prev_still_up",row.record_key),
+            members:memberText.split("、").flatMap(part=>{
+              const match=/^([^（）()]{1,32})（(\d{6})）/.exec(part.trim());
+              return match ? [{name:clean(match[1]),code:match[2]!}] : [];
+            }).slice(0,8)};
+        });
+      }
       if (top.length) frame.theme = top.slice(0,3).map(r=>r.record_key+" "+r.value+" 只").join("、");
       if (top.length) frame.reviewEvidence.push({key:"theme-structure",title:"主要涨停题材结构",date,source:sourceName[theme]!,
-        text:top.map(r=>[
-          clean(r.record_key)+" 涨停 "+r.value+" 只",
-          ...rows.filter(other=>other.record_key===r.record_key && ["topic_first_boards","topic_highest","topic_broken","topic_state","topic_continuation_rate"].includes(other.field??""))
-            .map(other=>({"topic_first_boards":"首板","topic_highest":"最高","topic_broken":"炸板","topic_state":"状态","topic_continuation_rate":"昨日样本延续"}[other.field!])+" "+rowValue(other)),
-        ].join("，")).join("；")+"。按涨停原因归组，同一股票可属于多个题材。"});
+        text:top.map(r=>{
+          const fields:Record<string,string>={topic_first_boards:"首板",topic_highest:"最高",topic_broken:"炸板",topic_state:"状态"};
+          const group=rows.filter(other=>other.record_key===r.record_key);
+          const details=[clean(r.record_key)+" 涨停 "+r.value+" 只",
+            ...group.filter(other=>Object.hasOwn(fields,other.field ?? "")).map(other=>fields[other.field!]+" "+rowValue(other))];
+          const previous=valueOf(group,"topic_prev_members"), continued=valueOf(group,"topic_prev_still_up");
+          if (previous!==null && continued!==null && Number.isSafeInteger(previous) && Number.isSafeInteger(continued) && continued>=0 && continued<=previous) {
+            details.push(previous===0 ? "昨天没有涨停样本可比" : "昨天涨停的 "+previous+" 只，今天 "+continued+" 只继续涨停");
+          } else {
+            const rate=group.find(other=>other.field==="topic_continuation_rate");
+            if (rate) details.push("原表延续率 "+rowValue(rate)+"（缺少可核对的样本家数）");
+          }
+          return details.join("，");
+        }).join("；")+"。按涨停原因归组，同一股票可属于多个题材。"});
     } else if (endpoint === dragon) {
+      frame.methodSamples ??= {};
+      frame.methodSamples.dragons=rows.flatMap(row=>{
+        const code=/^(?:SH|SZ|BJ):(\d{6})$/.exec(row.record_key ?? "")?.[1];
+        return row.field==="dragon_total_net" && numeric(row.value) && code ? [{code,net:row.value}] : [];
+      });
       const names = new Set(rows.filter(r => r.field==="dragon_total_net" && !!r.record_key).map(r=>r.record_key));
       if (names.size) frame.dragon = "当日公布的上榜净额记录 "+names.size+" 条；披露名单只覆盖上榜标的。";
       const ranked=rankedRows(rows,"dragon_total_net",5,4);
@@ -246,6 +287,52 @@ export async function marketFrame(ctx: ServiceContext,date: string,signal: Abort
     [endpoint,await readClose(ctx,endpoint,date,signal,refresh)] as const));
   const frame=frameFromResults(Object.fromEntries(entries),date);
   reviewPanelEvidence(ctx,frame,date);
+  return frame;
+}
+
+/** Collect the review desk's market sources even if that page has never been opened. */
+type CloseInputs={daily:FetchResult|null;themes:FetchResult|null};
+const failedViewSources=new Map<string,number>();
+export async function viewDayMarket(ctx:ServiceContext,date:string,signal:AbortSignal,
+  inputs:Promise<CloseInputs>, options:{fetch:typeof fetchEndpoint; deadline:number; now?:Date}) {
+  const knownBy=()=>options.now?.getTime() ?? Date.now();
+  const today=localClock(new Date(knownBy()),"Asia/Shanghai").day;
+  const collected=new Map<string,FetchResult>();
+  const pending:{endpoint:string;args:Record<string,unknown>}[]=[];
+  for (const endpoint of [breadth,dragon]) {
+    const cached=snapshot(ctx,endpoint,date);
+    if (dateRows(cached,date,endpoint,knownBy()) && cached) collected.set(endpoint,cached);
+    else if (endpoint!==dragon || date===today) pending.push({endpoint,args:argsFor(endpoint,date)});
+  }
+  const inspect=new Set<string>();
+  for (const panel of panels) {
+    if(inspect.has(panel.endpoint)) continue;
+    inspect.add(panel.endpoint);
+    const args=panel.args(date);
+    const cached=readSnapshot<FetchResult>(ctx.dataRoot,snapshotKey(panel.endpoint,"",args))?.payload;
+    if (cached && panel.summarize(closedPanelRows(panel,cached,date,knownBy()))) collected.set(panel.endpoint,cached);
+    else if (!(panel.sameEvening && date!==today) && !(panel.settled && date<retentionFloor(new Date(knownBy()))))
+      pending.push({endpoint:panel.endpoint,args});
+  }
+  // Bound both fan-out and latency; a failed source leaves only its own coverage gap.
+  async function collect() {
+    while (pending.length && options.deadline-Date.now()>=1000) {
+      signal.throwIfAborted();
+      const request=pending.shift()!;
+      const cacheKey=JSON.stringify([ctx.dataRoot,date,request.endpoint]);
+      if ((failedViewSources.get(cacheKey)??0)>Date.now()) continue;
+      try {
+        const result=await options.fetch(ctx,{...request,signal,timeout_ms:Math.min(10_000,options.deadline-Date.now()),consistency:{mode:"fresh"}});
+        collected.set(request.endpoint,result);
+        if(!["ok","partial"].includes(String(result.envelope.status))) failedViewSources.set(cacheKey,Date.now()+120_000);
+      } catch { signal.throwIfAborted();failedViewSources.set(cacheKey,Date.now()+120_000); }
+    }
+  }
+  for(const [key,until] of failedViewSources) if(until<=Date.now()) failedViewSources.delete(key);
+  const [core]=await Promise.all([inputs,collect(),collect(),collect()]);
+  const frame=frameFromResults({[daily]:core.daily,[theme]:core.themes,[breadth]:collected.get(breadth)??null,
+    [dragon]:collected.get(dragon)??null},date,knownBy());
+  reviewPanelEvidence(ctx,frame,date,knownBy(),collected);
   return frame;
 }
 /** Read previous settled local sessions only. No historical quote downloads on re-entry. */
@@ -294,7 +381,7 @@ export async function selectedCloseDate(ctx: ServiceContext,requested: string | 
       ...request,timeout_ms:10_000}),signal);
     date = calendar ? resolveSession(calendar).review_date : null;
   }
-  if (!date) throw new ServiceError("bad_query","交易日历暂未取得，请选择已完成的历史交易日。");
+  if (!date) throw new ServiceError("source_unavailable","交易日历暂不可用，无法确认最近收盘日；请稍后重试或选择已完成的历史交易日。");
   if (requested && requested !== date) throw new ServiceError("bad_query",`所选日期尚无完整收盘，最近的复盘日为 ${date}。`);
   return date;
 }

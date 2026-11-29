@@ -1,0 +1,29 @@
+{
+  "mentorId": "tgb-882257",
+  "edition": "public-methods-1",
+  "rules": [],
+  "episodes": [],
+  "referenceReadings": [
+    {
+      "id": "re-seal-relative-volume",
+      "title": "回封的量要找对参照",
+      "observation": "先把个股回封前的成交与上次涨停日对比，再检查上次是否异常缩量、同题材有没有别的股票率先抢到位置。单独达到昨天的量不足以确认回封。",
+      "purpose": "plan",
+      "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-882257",
+      "limits": "需要同一只股票的分时成交、此前交易日量能和同题材先后次序。只能看到全市场成交额时，不能据此判断已经补量。",
+      "window": {
+        "label": "个股回封前与前两个交易日",
+        "sessions": 3
+      },
+      "reading": {
+        "question": "再封时成交量追上了昨天，可昨天本身是不是缩量，原来的板块地位还在吗？",
+        "dimensions": [
+          "leaders",
+          "intraday",
+          "themes"
+        ],
+        "basis": "secondary"
+      }
+    }
+  ]
+}

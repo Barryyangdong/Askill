@@ -1,0 +1,60 @@
+{
+  "id": "tgb-2101931",
+  "name": "北京炒家",
+  "version": "public-methods-1",
+  "summary": "把首板单列，先看上一批首板次日的回报，再看封板失败的损失。今天首板很多，只有结合这两端才能判断这种参与方式的处境。",
+  "quotes": [],
+  "methods": [],
+  "cases": [],
+  "referenceProfile": {
+    "source": "短线王方法整理及原文链接",
+    "asOf": "2021-09-03",
+    "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-2101931",
+    "scope": "根据公开资料归纳的观察方法。",
+    "metrics": [],
+    "rules": [
+      {
+        "title": "首板要看隔日回报和炸板的代价",
+        "condition": "首板扩散后，同时检查隔日回报和开板失败样本。",
+        "observation": "把首板单列，先看上一批首板次日的回报，再看封板失败的损失。今天首板很多，只有结合这两端才能判断这种参与方式的处境。",
+        "limits": "全市场涨停溢价含连板股，不能直接当成首板溢价。只有收盘成功样本时，也看不到盘中炸板者实际承受的损失。",
+        "reversal": "涨停看似更多而首板隔日回报变差、失败损失扩大时，下调判断。",
+        "sourceLinks": [
+          {
+            "date": "2020-12-30",
+            "url": "https://m.tgb.cn/a/1ykHUVknIQv-2301?type=new#gtgioMsg46969284"
+          },
+          {
+            "date": "2019-12-30",
+            "url": "https://m.tgb.cn/a/1ykFo6nYYbG-2306?type=new#gtgioMsg39653340"
+          }
+        ]
+      },
+      {
+        "title": "对照集中持股和分仓的阶段",
+        "condition": "比较不同阶段的风险管理方式时。",
+        "observation": "把风险分散与机会本身的判断分开，按阶段审视适用环境。",
+        "reversal": "只有阶段性回忆时，不能换算具体的收益与风险贡献。",
+        "sourceLinks": [
+          {
+            "date": "2021-09-03",
+            "url": "https://m.tgb.cn/a/1ykHUVknIQv-1?type=hot#gtgioMsg51681827"
+          }
+        ]
+      },
+      {
+        "title": "记录改变分仓习惯的理由",
+        "condition": "市场反馈恶化、原先判断变得难以确认时。",
+        "observation": "把当时已观察到的风险和随后采取的应对分别记录。",
+        "reversal": "风险度量未说明时，不能据此设定固定阈值。",
+        "sourceLinks": [
+          {
+            "date": "2018-10-27",
+            "url": "https://m.tgb.cn/a/1ykDVfOazBC-1373?type=new#gtgioMsg32417720"
+          }
+        ]
+      }
+    ],
+    "invalidation": "涨停看似更多而首板隔日回报变差、失败损失扩大时，下调判断。"
+  }
+}

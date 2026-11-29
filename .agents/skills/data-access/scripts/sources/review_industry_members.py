@@ -5,6 +5,7 @@ from common import today_str
 from sources._http import dump_json_bytes, record_raw
 from sources.baostock_src import _rs_rows, bs_session
 from sources.mappers import ev, out
+from sources.shortline_watch import is_a_share
 
 
 def industry_members(day=None):
@@ -12,13 +13,12 @@ def industry_members(day=None):
     with bs_session() as bs:
         rows = _rs_rows(bs.query_stock_industry(date=target))
     raw = record_raw(dump_json_bytes(rows), "json", f"baostock://query_stock_industry/{target}", kind="extracted")
-    groups = {}
+    groups: dict[str, dict[str, str]] = {}
     for row in rows:
         market, _, code = row.get("code", "").partition(".")
         published = row.get("updateDate", "")
         name = row.get("industry", "").strip()
-        a_share = (market == "sh" and code.startswith("6")) or (market == "sz" and code.startswith(("0", "3")))
-        if (not a_share or len(code) != 6 or not code.isdigit()
+        if (market not in ("sh", "sz") or not is_a_share(market, code)
                 or not published or published > target or not name):
             continue
         groups.setdefault(name, {})[code] = row.get("code_name", "")

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {analyzePlayers, playerHistory, stockHistory, type PlayerDay, type PlayerRow} from "../src/finance/player_analysis_metrics.ts";
+import {analyzePlayers, comparePlayers, playerHistory, stockHistory, type PlayerDay, type PlayerRow} from "../src/finance/player_analysis_metrics.ts";
 import {normalizePlayerImport} from "../src/finance/player_analysis_import.ts";
 
 function player(id: string, rank: number, symbols: string[], values: Partial<PlayerRow> = {}): PlayerRow {
@@ -70,6 +70,7 @@ test("actual zero and partial coverage stay distinct, with no stale or synthetic
 test("官网榜单披露可计算收益与持仓，实报数独立",()=>{
   const sample=day("2026-11-20",[player("甲",1,["600000"],{state:"published",dayReturn:0.1,exposure:1.41})]);
   const result=analyzePlayers([sample],{date:sample.date,rankBasis:"today"});
+  assert.deepEqual(result.groups.all.reportedIds,[]);
   assert.equal(result.coverage.published,1);
   assert.equal(result.coverage.reported,0);
   assert.equal(result.groups.all.profit.value,1);
@@ -112,4 +113,27 @@ test("rank boundary ties remain unknown; twenty complete trading days gate susta
   assert.equal(full.streak,20);
   assert.ok(Math.abs(full.drawdown! - .2) < 1e-12);
   assert.equal(analyzePlayers(history,{date:dates[5]}).players[0].eligible,false);
+});
+
+test("同期比较以共同可判定日计算，净值缺口与遮挡不补零",()=>{
+  const dates=["2026-11-18","2026-11-19","2026-11-20"];
+  const history=dates.map((date,i)=>day(date,[
+    player("甲",1,["X"],{state:"published",nav:[1,1.25,1][i]}),
+    ...(i===1?[]:[player("乙",2,["X","Y"],{holdingsState:"partial"})])
+  ]));
+  const result=comparePlayers(history,{date:dates[2]},["甲","乙"]);
+  assert.deepEqual(result.rankDates,[dates[0],dates[2]]);
+  assert.deepEqual(result.commonReturnDates,[dates[0],dates[2]]);
+  assert.equal(result.members[0].topDays,2);
+  assert.equal(result.members[1].missingReturnDays,1);
+  assert.equal(result.members[0].drawdown,null);
+  assert.equal(result.overlap,null);
+  history[1].players.push(player("乙",2,[]));
+  history[2].players[1].holdingsState="complete";
+  const withFull=comparePlayers(history,{date:dates[2]},["甲","乙"]);
+  assert.ok(Math.abs(withFull.members[0].drawdown!-.2)<1e-12);
+  assert.deepEqual(withFull.overlap,{symbols:["X"],union:2});
+  const group=analyzePlayers(history,{date:dates[2]}).groups.all;
+  assert.deepEqual(group.reportedIds,["乙"]);
+  assert.deepEqual(group.ids,["甲","乙"]);
 });

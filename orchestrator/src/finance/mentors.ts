@@ -1,24 +1,37 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { readJson, sha256Text, writeJson } from "../fsutil.ts";
 import { checkLlmShape, safePath, ServiceError, type ServiceContext } from "../service.ts";
 import { lightChatTurn } from "../light_chat.ts";
 import { mentorShortline } from "./mentor_shortline.ts";
 import { mentorToday } from "./mentor_market.ts";
+import { archiveMeasurements } from "./mentor_case_comparison.ts";
+import { buildMethodReadings, methodCounts } from "./mentor_method_rules.ts";
+import { buildMentorPlaybook } from "./mentor_playbook.ts";
+import { distillMentorPlaybook, packWithLocalPlaybook } from "./mentor_playbook_study.ts";
+import { mentorRetrievalFingerprint } from "./mentor_retrieval.ts";
 import { mentorInsight } from "./mentor_insight.ts";
+import { isHoldingsSnapshot, packEvidenceAtClose } from "./mentor_pack_evidence.ts";
+import { archivePath, archiveRecordSchema, dialogueSchema, registerArchive } from "./mentor_archive_evidence.ts";
 import { importMentorMaterial, listMentorMaterials, mentorMaterialEvidence } from "./mentor_materials.ts";
 import { askMentor, savedSynthesis, synthesizeMentor, withMaterialEvidence } from "./mentor_interpretation.ts";
 import { itemsByDate, LEDGER_KIND, shortlineVerifyAct } from "./shortline/verification.ts";
 import { ledgerList } from "../service.ts";
+import { askViewpoint, mentorViewpoint } from "./mentor_viewpoint.ts";
+import { reviewIntradayWatches, updateViewWatch } from "./mentor_view_observations.ts";
 
 const idPattern = /^[a-z][a-z0-9_-]{0,63}$/;
 const sourceUrl = z.url({protocol: /^https?$/});
+const isoDay = z.iso.date();
+const publicationStamp=z.string().regex(/^\d{4}-\d{2}-\d{2}(?: (?:[01]\d|2[0-3]):[0-5]\d)?$/).refine(s=>isoDay.safeParse(s.slice(0,10)).success);
 const marketSchema = z.object({pct:z.number(), d5:z.number(), d20:z.number()});
 const revealSchema = z.object({
   action:z.enum(["open","no_open","unknown"]), summary:z.string().trim().min(1),
   sources:z.array(z.string().trim().min(1)).min(1),
-  sourcePosts:z.array(z.object({title:z.string().trim().min(1),url:sourceUrl})).optional(),
+  publishedAt:publicationStamp.optional(),
+  sourcePosts:z.array(z.object({title:z.string().trim().min(1),url:sourceUrl,archivePath:archivePath.optional()})).optional(),
 });
 const label = z.string().trim().min(1);
 const sceneSchema = z.object({
@@ -28,9 +41,11 @@ const sceneSchema = z.object({
   missing:z.array(z.object({label,reason:label})),
 });
 const exampleSchema = z.object({caseId:z.string().regex(idPattern),note:label});
+const marketEvidenceNeeds = z.array(z.enum(["theme_followthrough","stock_price_volume","dragon_activity"])).optional();
 const methodSchema = z.object({
+  rule:z.object({input:z.enum(["breadth","premium","position"]),op:z.enum(["lt","lte","gt","gte"]),threshold:z.number(),expected:z.enum(["open","no_open"])}).optional(),
   id:z.string().regex(idPattern),title:label,principle:label,trigger:label,limits:label,quoteDate:label,
-  support:exampleSchema,counter:exampleSchema,
+  quoteUrl:sourceUrl.optional(),support:exampleSchema.optional(),counter:exampleSchema.optional(),marketEvidenceNeeds,
   pairedEvidence:z.object({date:z.iso.date(),stock:label,source:label,note:label}).optional(),
   testResult:z.object({total:z.int().nonnegative(),known:z.int().nonnegative(),
     support:z.int().nonnegative(),counter:z.int().nonnegative()})
@@ -38,21 +53,57 @@ const methodSchema = z.object({
 });
 const lessonSchema = z.object({
   id:z.string().regex(idPattern), date:z.iso.date(), nextDate:z.iso.date(), prompt:z.string().trim().min(1),
-  market:marketSchema, holdingCount:z.int().nonnegative(), positionPct:z.number().min(0).max(100), reveal:revealSchema, scene:sceneSchema.optional(),
-}).refine(c => c.date < c.nextDate && (!c.scene || c.scene.asOf === c.date + "T15:00:00+08:00"));
+  evidenceType:z.literal("author_post").optional(),
+  market:marketSchema, holdingCount:z.int().nonnegative().nullable(), positionPct:z.number().min(0).max(100).nullable(), reveal:revealSchema, scene:sceneSchema.optional(),
+  context:z.object({text:label,source:label,url:sourceUrl,archivePath:archivePath.optional(),date:publicationStamp}).optional(),
+}).refine(c => c.date < c.nextDate && (!c.scene || c.scene.asOf === c.date + "T15:00:00+08:00") &&
+  (!c.context || packEvidenceAtClose(c.context.date,c.date)) && (!c.reveal.publishedAt || c.reveal.publishedAt.slice(0,10)>=c.nextDate) &&
+  (c.evidenceType!=="author_post" || !!c.reveal.publishedAt));
 const packSchema = z.object({
+  formatVersion:z.literal(1).optional(),displayOrder:z.int().nonnegative().optional(),
   id:z.string().regex(idPattern),name:z.string().trim().min(1),summary:z.string(),version:z.string().trim().min(1),
   validationSummary:z.string().optional(),
+  archiveEvidence:z.literal(true).optional(),
+  sourceExercises:z.array(z.object({prompt:label,quoteUrl:sourceUrl,quoteDate:publicationStamp.optional()})).optional(),
+  archiveResources:z.object({
+    home:z.string().regex(/^\/mentor-archives\/people\/[a-z][a-z0-9_-]*\.html$/).optional(),
+    dialogues:z.string().regex(/^\/mentor-dialogues\/[a-z][a-z0-9_-]*\.json$/).optional(),
+  }).optional(),
+  records:z.array(archiveRecordSchema).optional(),dialogues:z.array(dialogueSchema).optional(),
+  referenceProfile:z.object({source:label,url:sourceUrl,asOf:z.iso.date(),scope:label,
+    metrics:z.array(z.object({label,value:label})),rules:z.array(z.object({
+      title:label,condition:label,observation:label.optional(),weight:z.number().optional(),marketEvidenceNeeds,
+      limits:label.optional(),reversal:label.optional(),sourceLinks:z.array(z.object({date:isoDay,url:sourceUrl})).optional(),
+    })),invalidation:label}).optional(),
   behavior:z.object({title:label,scope:label,interpretation:label,source:label,
     metrics:z.array(z.object({label,value:label,comparison:label})).min(1)}).optional(),
-  quotes:z.array(z.object({date:z.string().regex(/^\d{4}-\d{2}-\d{2}(?: [0-2]\d:[0-5]\d)?$/),
-    text:z.string().trim().min(1),source:z.string().trim().min(1),url:sourceUrl})),
+  quotes:z.array(z.object({origin:z.enum(["firsthand","secondary"]).optional(),date:publicationStamp,
+    text:z.string().trim().min(1),source:z.string().trim().min(1),url:sourceUrl,archivePath:archivePath.optional()})),
   cases:z.array(lessonSchema),methods:z.array(methodSchema).default([]),
-}).refine(p => {
+}).superRefine((p,ctx) => {
   const ids = new Set(p.cases.map(c=>c.id));
-  return ids.size === p.cases.length && new Set(p.methods.map(m=>m.id)).size === p.methods.length &&
-    p.methods.every(m=>p.quotes.some(q=>q.date === m.quoteDate) &&
-      m.support.caseId !== m.counter.caseId && ids.has(m.support.caseId) && ids.has(m.counter.caseId));
+  const issue=(path:(string|number)[],message:string)=>ctx.addIssue({code:"custom",path,message});
+  if (ids.size!==p.cases.length) issue(["cases"],"案例编号重复");
+  if (new Set(p.methods.map(m=>m.id)).size!==p.methods.length) issue(["methods"],"方法编号重复");
+  const dates=new Set<string>();
+  const sources=new Map<string,number>();
+  const datedSources=new Map<string,number>();
+  for (const q of p.quotes) {
+    if (q.origin==="secondary" || isHoldingsSnapshot(q.text)) continue;
+    dates.add(q.date);
+    sources.set(q.url,(sources.get(q.url) ?? 0)+1);
+    const key=q.date+" "+q.url;
+    datedSources.set(key,(datedSources.get(key) ?? 0)+1);
+  }
+  p.methods.forEach((m,i)=>{
+    if (!(m.quoteUrl ? datedSources.has(m.quoteDate+" "+m.quoteUrl) : dates.has(m.quoteDate))) issue(["methods",i,"quoteDate"],"找不到匹配日期与出处的本人原话");
+    for (const role of ["support","counter"] as const) if (m[role] && !ids.has(m[role].caseId)) issue(["methods",i,role],"引用了不存在的案例");
+    if (m.support && m.support.caseId===m.counter?.caseId) issue(["methods",i,"counter"],"支持例与反例需要不同的案例");
+  });
+  p.sourceExercises?.forEach((exercise,i)=>{
+    if ((exercise.quoteDate ? datedSources.get(exercise.quoteDate+" "+exercise.quoteUrl) : sources.get(exercise.quoteUrl))!==1) issue(["sourceExercises",i,"quoteUrl"],"请用链接及可选的 quoteDate 唯一定位本人原话");
+  });
+  p.dialogues?.forEach((d,i)=>{if (d.answerAuthor!==p.name) issue(["dialogues",i,"answerAuthor"],"答复人须与人物名称一致");});
 });
 type Pack = z.infer<typeof packSchema>;
 export type MentorPack = Pack;
@@ -61,7 +112,7 @@ type Choice = Reveal["action"];
 export type MentorCase = z.infer<typeof lessonSchema>;
 interface Answer { packVersion: string; choice: Choice; reason: string; condition: string; at: string; hinted: boolean }
 interface Attempt extends Answer {
-  caseId: string; hintSources?: string[]; reveal: Reveal; feedback: string; revision?: string; revisionAt?: string; coach?: string;
+  caseId: string; evidenceType?: "author_post"; hintSources?: string[]; reveal: Reveal; feedback: string; revision?: string; revisionAt?: string; coach?: string;
 }
 interface Plan extends Answer { date: string; market?: MentorCase["market"]; asOf?: string; review?: string; reviewAt?: string }
 interface History { attempts: Attempt[]; plans: Plan[]; hintedCases: string[]; hintedDates: string[]; hintSources?: Record<string,string[]> }
@@ -89,20 +140,75 @@ function history(file: string): History {
   if (!fs.existsSync(file)) return { attempts: [], plans: [], hintedCases: [], hintedDates: [] };
   return readJson<History>(file);
 }
+const loadedPacks = new Map<string,{stamp:string;pack:Pack}>();
+function fileStamp(file:string) {
+  const stat=fs.statSync(file,{bigint:true});
+  return [stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(":");
+}
 function loadPack(dir: string, id: string): Pack {
   if (!idPattern.test(id)) invalid("人物编号无效");
   const file = path.join(dir, id + ".json");
   if (!fs.existsSync(file)) invalid("没有找到该人物资料包");
   try {
-    const pack = packSchema.parse(readJson(file));
-    if (pack.id === id) return pack;
+    const evidence=path.join(dir,"evidence",id+".json");
+    const evidenceStamp=fs.existsSync(evidence) ? fileStamp(evidence) : "";
+    const stamp=fileStamp(file)+"|"+evidenceStamp;
+    const cached=loadedPacks.get(file);
+    if (cached?.stamp===stamp) return cached.pack;
+    const raw=fs.readFileSync(file,"utf8");
+    const pack = packSchema.parse(JSON.parse(raw));
+    const inline=!!(pack.records?.length || pack.dialogues?.length);
+    if (pack.id === id && (!pack.archiveEvidence || evidenceStamp || inline)) {
+      registerArchive(pack,sha256Text(raw)+"|"+evidenceStamp,pack.archiveEvidence && evidenceStamp ? evidence : undefined);
+      if (inline) pack.archiveEvidence=true;
+      loadedPacks.set(file,{stamp,pack});
+      if (loadedPacks.size>32) loadedPacks.delete(loadedPacks.keys().next().value!);
+      return pack;
+    }
   } catch { /* Report a bounded user-facing error; never expose the raw source file. */ }
   return invalid("人物资料包格式异常：" + id);
 }
+function studyMaterials(ctx: ServiceContext, pack: Pack) {
+  const materials = mentorMaterialEvidence(ctx, pack.id, new Date().toISOString());
+  const quotes = pack.quotes.filter(q=>q.origin !== "secondary" && !isHoldingsSnapshot(q.text));
+  const seen = new Set(materials.length ? quotes.map(q => JSON.stringify([q.text, q.url])) : []);
+  const secondarySources = new Map<string,{title:string;date:string;url:string;text:string}>();
+  for (const q of pack.quotes.filter(q=>q.origin === "secondary")) {
+    secondarySources.set(JSON.stringify([q.source,q.url,q.date,q.text]),{title:q.source,date:q.date,url:q.url,text:q.text});
+  }
+  for (const item of materials) {
+    if (item.kind === "secondary") {
+      const key = JSON.stringify([item.title,item.sourceUrl,item.date]);
+      const source = secondarySources.get(key);
+      if (source) source.text += "\n" + item.excerpt;
+      else secondarySources.set(key,{title:item.title,date:item.date,url:item.sourceUrl,text:item.excerpt});
+      continue;
+    }
+    if (!item.selfReported || item.kind === "trades") continue;
+    const key = JSON.stringify([item.excerpt, item.sourceUrl]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    quotes.push({ date: item.date, text: item.excerpt, source: item.title, url: item.sourceUrl });
+  }
+  return {quotes,secondarySources:[...secondarySources.values()]};
+}
+
+function defaultExercises(quotes: Pack["quotes"]) {
+  const counts = new Map<string,number>();
+  for (const q of quotes) {
+    const key=q.url+" "+q.date;
+    counts.set(key,(counts.get(key) ?? 0)+1);
+  }
+  return quotes.filter(q=>counts.get(q.url+" "+q.date)===1).slice(0,3).map(q=>({
+    quoteUrl:q.url,quoteDate:q.date,prompt:q.date+" 的发言中，作者怎样说明自己的判断？请结合原文核对。",
+  }));
+}
+
 function localFeedback(item: MentorCase, a: Answer): string {
   const diff = item.reveal.action === "unknown" ? "历史记录不足以核定动作。" : a.choice === item.reveal.action ? "你的选择与这次记录一致。" : "你的选择与这次记录有差异。";
-  const inquiry = item.holdingCount > 0 ? "检查你的依据是否区分了原持仓与新开仓。" : "检查你的依据是否说明从空仓转为持仓需要观察什么。";
-  return diff + inquiry + "回看你写的条件“" + a.condition.slice(0,160) + "”，它在下一交易日能被哪一项数据证实或推翻？";
+  const inquiry = item.evidenceType==="author_post" ? "复核哪些公开线索支持你对次日是否买入的判断。" : item.holdingCount===null ? "前一交易日的持仓未公开，复核你的判断是否有当时的公开依据。" :
+    item.holdingCount > 0 ? "检查你的依据是否区分了原持仓与新开仓。" : "检查你的依据是否说明从空仓转为持仓需要观察什么。";
+  return (item.evidenceType === "author_post" ? "本题依据作者公开帖中的自述核对。" : "") + diff + inquiry + "回看你写的条件“" + a.condition.slice(0,160) + "”，它在下一交易日能被哪一项数据证实或推翻？";
 }
 
 export async function mentorRoute(ctx: ServiceContext, method: string, parts: string[], body: (maxBytes?: number) => Promise<Record<string, unknown>>,
@@ -110,7 +216,39 @@ export async function mentorRoute(ctx: ServiceContext, method: string, parts: st
   const dir = path.join(ctx.repoRoot, "knowledge", "mentors");
   const customDir = safePath(ctx, "mentor-profiles");
   const files = (root: string) => fs.existsSync(root) ? fs.readdirSync(root).filter(name => /^[a-z][a-z0-9_-]*\.json$/.test(name)).sort() : [];
-  const card = (p: Pack) => ({id:p.id, name:p.name, summary:p.summary, version:p.version, caseCount:p.cases.length, quoteCount:p.quotes.length});
+  const card = (p: Pack) => ({id:p.id, name:p.name, summary:p.summary, version:p.version, caseCount:p.cases.length, quoteCount:studyMaterials(ctx,p).quotes.length,...(p.displayOrder!==undefined && {displayOrder:p.displayOrder})});
+  if (method==="GET" && parts.length===1 && parts[0]==="pack-schema") {
+    return {...z.toJSONSchema(packSchema,{io:"input"}),title:"Askill 人物包 v1",additionalProperties:false};
+  }
+  if (parts.length===1 && parts[0]==="import-pack" && method==="POST") {
+    const input=await body(32*1024*1024);
+    const parsed=packSchema.safeParse(input);
+    if (!parsed.success) invalid("人物包校验失败："+parsed.error.issues.slice(0,4).map(e=>e.path.join(".")+" "+e.message).join("；"));
+    const incoming=parsed.data;
+    const extra=Object.keys(input).filter(k=>!Object.hasOwn(incoming,k));
+    if (extra.length) invalid("人物包含有未识别的字段："+extra.join("、"));
+    if (["import-pack","pack-schema"].includes(incoming.id)) invalid("该人物编号用于人物包接口，请更换编号");
+    const filename=incoming.id+".json";
+    if (fs.existsSync(path.join(dir,filename))) invalid("此编号属于内置人物。请在素材管理追加资料，或为新人物使用独立编号");
+    if (incoming.archiveEvidence && !incoming.records?.length && !incoming.dialogues?.length) invalid("单文件导入需要在 records 或 dialogues 中提供配套原始记录");
+    for (const resource of Object.values(incoming.archiveResources ?? {})) {
+      if (!["public","dist"].some(folder=>fs.existsSync(path.join(ctx.repoRoot,"desktop",folder,resource.slice(1))))) invalid("本机没有安装人物包引用的静态档案："+resource);
+    }
+    const target=safePath(ctx,"mentor-profiles",filename);
+    if (fs.existsSync(target)) {
+      const previous=packSchema.parse(readJson(target));
+      if (isDeepStrictEqual(previous,incoming)) return card(loadPack(customDir,incoming.id));
+      if (previous.name!==incoming.name) invalid("该编号已经属于其他人物");
+      const empty=!previous.quotes.length && !previous.cases.length && !previous.methods.length && !previous.records?.length && !previous.dialogues?.length && !previous.referenceProfile && !previous.behavior;
+      if (!empty && previous.version===incoming.version) invalid("同版本的内容不同。追加资料请更新 version");
+      for (const key of ["cases","quotes","methods","records","dialogues","sourceExercises"] as const) {
+        const entries=new Set((incoming[key] ?? []).map(row=>JSON.stringify(row)));
+        if (previous[key]?.some(row=>!entries.has(JSON.stringify(row)))) invalid("追加版本需要保留原有的 "+key+" 记录");
+      }
+    }
+    writeJson(target,incoming);
+    return card(loadPack(customDir,incoming.id));
+  }
   if (!parts.length && (method === "GET" || method === "POST")) {
     const mentors = [dir,customDir].flatMap(root => files(root).flatMap(name => {
       try {
@@ -121,6 +259,7 @@ export async function mentorRoute(ctx: ServiceContext, method: string, parts: st
         return [];
       }
     }));
+    mentors.sort((a,b)=>(a.displayOrder??Number.MAX_SAFE_INTEGER)-(b.displayOrder??Number.MAX_SAFE_INTEGER));
     if (method === "GET") return {mentors};
     const name = field(await body(), "name", 36).normalize("NFKC").trim();
     if (!name || /[\u0000-\u001f<>]/u.test(name)) invalid("人物名称含有无效字符");
@@ -132,11 +271,25 @@ export async function mentorRoute(ctx: ServiceContext, method: string, parts: st
     return card(loadPack(customDir, id));
   }
   if (!parts[0] || parts.length > 2) invalid("无效的人物路径");
-  const isCustom = /^person-[0-9a-f]{20}$/.test(parts[0]) && !fs.existsSync(path.join(dir, parts[0]+".json"));
+  if (!idPattern.test(parts[0])) invalid("人物编号无效");
+  const isCustom = !fs.existsSync(path.join(dir, parts[0]+".json"));
   if (isCustom) safePath(ctx, "mentor-profiles", parts[0]+".json");
-  const pack = loadPack(isCustom ? customDir : dir, parts[0]);
+  const basePack = loadPack(isCustom ? customDir : dir, parts[0]);
+  if (method==="POST" && parts[1]==="distill") return distillMentorPlaybook(ctx,basePack,await body(),services.coach);
+  const pack = packWithLocalPlaybook(ctx,basePack);
   const file = safePath(ctx, "mentor-study", pack.id + ".json");
   const action = parts[1];
+  if (method==="POST" && action==="viewpoint") return mentorViewpoint(ctx,pack,await body(),services.coach);
+  if (method==="POST" && action==="view-ask") return askViewpoint(ctx,pack,await body(),services.coach);
+  if (method==="POST" && action==="view-watch") return updateViewWatch(ctx,pack.id,await body());
+  if (method==="POST" && action==="review-observations") {
+    const input=await body();
+    const date=field(input,"date",10), asOf=field(input,"asOf",40);
+    if (!isoDay.safeParse(date).success || !z.iso.datetime({offset:true}).safeParse(asOf).success) invalid("复盘日期或数据时间无效。");
+    return reviewIntradayWatches(ctx,pack.id,date,asOf);
+  }
+  if (method==="GET" && action==="dialogues") return pack.dialogues ?? [];
+  if (method==="GET" && action==="records") return pack.records ?? [];
   if (action === "materials") {
     if (method === "GET") return listMentorMaterials(ctx, pack.id);
     if (method === "POST") return importMentorMaterial(ctx, pack.id, await body(256 * 1024));
@@ -148,7 +301,7 @@ export async function mentorRoute(ctx: ServiceContext, method: string, parts: st
     const result = await mentorInsight(ctx, pack, date, undefined, action === "insight" && input.refresh === true);
     const insight = withMaterialEvidence(result, result.asOf ? mentorMaterialEvidence(ctx, pack.id, result.asOf, pack.cases) : [], pack);
     // A later wall clock on the same evening is not a change of evidence.
-    const basis = sha256Text(JSON.stringify({...insight,asOf:undefined,evidence:insight.evidence.map(e=>({
+    const basis = sha256Text(JSON.stringify({...insight,retrieval:mentorRetrievalFingerprint(pack,insight),asOf:undefined,evidence:insight.evidence.map(e=>({
       ...e,source:e.source.replace(/ · \d{4}-\d{2}-\d{2}T[\d:.+-]+Z?$/, ""),
     }))})).slice(0, 24);
     if (input.basis !== undefined && input.basis !== basis) throw new ServiceError("stale_mentor_basis","研判依据已更新，请刷新研判后重试。");
@@ -163,6 +316,10 @@ export async function mentorRoute(ctx: ServiceContext, method: string, parts: st
     if (action === "ask" || action === "synthesis") {
       const reply = action === "ask" ? await askMentor(ctx, pack, insight, input, services.coach)
         : await synthesizeMentor(ctx,pack,insight,basis,input,services.coach);
+      if (action === "synthesis" && reply.mode !== "ai") {
+        const archivedSynthesis = savedSynthesis(ctx,pack,insight.date,basis);
+        if (archivedSynthesis) return {...reply,archivedSynthesis};
+      }
       noteHints(reply.evidence.flatMap(item => item.caseId ? [item.caseId] : []));
       return reply;
     }
@@ -174,16 +331,37 @@ export async function mentorRoute(ctx: ServiceContext, method: string, parts: st
     }
     noteHints(insight.hintedCaseIds);
     const stored = insight.conditions.length ? itemsByDate(ledgerList(ctx, LEDGER_KIND)[LEDGER_KIND] ?? []).byDate.get(insight.date) ?? [] : [];
-    return {...insight,basis,synthesis:savedSynthesis(ctx,pack,insight.date,basis,input.llm),savedMetrics:insight.conditions.filter(c => stored.some(s => s.metric === c.metric && s.direction === c.direction)).map(c => c.metric)};
+    const referenceChecks = pack.referenceProfile && packEvidenceAtClose(pack.referenceProfile.asOf,insight.date)
+      ? pack.referenceProfile.rules.map(rule => ({title:rule.title, observation:rule.observation ?? rule.condition}))
+      : [];
+    return {...insight,basis,referenceChecks,synthesis:savedSynthesis(ctx,pack,insight.date,basis,input.llm),savedMetrics:insight.conditions.filter(c => stored.some(s => s.metric === c.metric && s.direction === c.direction)).map(c => c.metric)};
   }
   if (method === "GET" && !action) {
     const state = history(file);
-    return {id:pack.id,name:pack.name,summary:pack.summary,version:pack.version,quotes:pack.quotes,behavior:pack.behavior,
+    const {quotes,secondarySources} = studyMaterials(ctx,pack);
+    const playbook=buildMentorPlaybook(pack,new Date().toISOString());
+    const capabilities = {methods:playbook.rules.length>0 || !!pack.referenceProfile || pack.methods.length > 0 || secondarySources.length > 0, practice:pack.cases.length > 0,
+      quotes:quotes.length > 0, plans:true};
+    const archiveResources=pack.archiveResources ?? (pack.archiveEvidence && !pack.records && !pack.dialogues ? {home:"/mentor-archives/people/"+pack.id+".html",dialogues:"/mentor-dialogues/"+pack.id+".json"} : {});
+    return {id:pack.id,name:pack.name,summary:pack.summary,version:pack.version,caseCount:pack.cases.length,quoteCount:quotes.length,archiveEvidence:pack.archiveEvidence === true,capabilities,quotes,secondarySources,behavior:pack.behavior,referenceProfile:pack.referenceProfile,
+      playbook,sourceExercises:pack.sourceExercises ?? defaultExercises(quotes),recordCount:pack.records?.length ?? 0,
+      archiveResources:{...archiveResources,...(pack.dialogues?.length && {dialogues:"/api/mentors/"+pack.id+"/dialogues"})},
       methods:pack.methods.map(({support,counter,...method}) => ({
-        ...method,exampleIds:[support.caseId,counter.caseId].sort(),
+        ...method,testResult:methodCounts(pack,method.id) ?? method.testResult,exampleIds:[support,counter].flatMap(e=>e?[e.caseId]:[]).sort(),
       })),
-      cases:pack.cases.map(({id,date,nextDate,prompt,market,holdingCount,positionPct,scene}) =>
-        ({id,date,nextDate,prompt,market,holdingCount,positionPct,scene,hinted:state.hintedCases.includes(id),hintSources:hintsFor(state,id)})),
+      cases:pack.cases.map(({id,date,nextDate,prompt,market,holdingCount,positionPct,scene,context,evidenceType}) => {
+        const facts=archiveMeasurements({date,market,scene});
+        const prefix=pack.id+"/market/"+date+"/";
+        const evidence = [
+          ...(facts.breadth===null ? [] : [{id:prefix+"breadth",kind:"market",date,title:"市场广度",text:`历史涨跌幅样本中上涨占涨跌家数的 ${facts.breadth.toFixed(2)}%，分母剔除平盘。`,source:scene!.metrics.find(m=>m.key==="up")!.source}]),
+          ...(facts.premium===null ? [] : [{id:prefix+"feedback",kind:"market",date,title:"昨日近涨停组平均涨幅",text:`昨日近涨停组平均涨幅 ${facts.premium.toFixed(2)}%`,source:scene!.metrics.find(m=>m.key==="premium")!.source}]),
+          ...(positionPct===null ? [] : [{id:pack.id+"/position/"+date,kind:"behavior",date,title:"历史收盘仓位",text:`${positionPct}%`,source:"人物资料包 · 收盘仓位"}]),
+        ];
+        const rules=buildMethodReadings(pack,date,{...facts,position:positionPct},{breadth:facts.breadth===null?undefined:prefix+"breadth",premium:facts.premium===null?undefined:prefix+"feedback",position:pack.id+"/position/"+date});
+        const ids = new Set(rules.flatMap(rule=>rule.evidenceIds));
+        return {id,date,nextDate,prompt,market,holdingCount,positionPct,scene,...(context && {context}),...(evidenceType && {evidenceType}),hinted:state.hintedCases.includes(id),hintSources:hintsFor(state,id),
+          methodRules:rules,methodRuleEvidence:evidence.filter(e=>ids.has(e.id))};
+      }),
       attempts:state.attempts, plans:state.plans};
   }
   if (action === "today" && (method === "POST" || method === "GET")) {
@@ -228,21 +406,21 @@ export async function mentorRoute(ctx: ServiceContext, method: string, parts: st
   if (action === "example") {
     const method = pack.methods.find(m=>m.id === input.methodId);
     if (!method) invalid("未找到方法");
-    const role = method.support.caseId === item.id ? "support" : method.counter.caseId === item.id ? "counter" : null;
+    const role = method.support?.caseId === item.id ? "support" : method.counter?.caseId === item.id ? "counter" : null;
     if (!role) invalid("此题不属于该方法");
     markHint(state,item.id,"方法案例 · " + method.title);
     // The two linked exercises form an explicit support/counter pair.
     // Opening either role also tells the learner the remaining exercise's role.
     const paired = role === "support" ? method.counter : method.support;
-    markHint(state,paired.caseId,"已看配对案例 · " + method.title);
+    if (paired) markHint(state,paired.caseId,"已看配对案例 · " + method.title);
     writeJson(file,state);
-    return {caseId:item.id,date:item.date,note:method[role].note,role,reveal:item.reveal,methodId:method.id};
+    return {caseId:item.id,date:item.date,note:method[role]!.note,role,reveal:item.reveal,methodId:method.id,...(item.evidenceType && {evidenceType:item.evidenceType})};
   }
   let entry = state.attempts.find(a=>a.caseId === item.id);
   if (action === "attempt") {
     if (entry) return entry;
     const a = answer(input,state.hintedCases.includes(item.id),pack.version);
-    entry = {...a,caseId:item.id,hintSources:[...hintsFor(state,item.id)],reveal:item.reveal,feedback:localFeedback(item,a)};
+    entry = {...a,caseId:item.id,...(item.evidenceType && {evidenceType:item.evidenceType}),hintSources:[...hintsFor(state,item.id)],reveal:item.reveal,feedback:localFeedback(item,a)};
     state.attempts.push(entry);
     writeJson(file,state);
     return entry;
@@ -264,13 +442,16 @@ export async function mentorRoute(ctx: ServiceContext, method: string, parts: st
         /仓位|空仓|持仓/.test(entry.reason) ? "提及仓位" : "其他依据",
       conditionCategory: /如果|若|一旦|突破|跌破|超过|低于|高于/.test(entry.condition) ? "提及条件或阈值" : "其他表述",
     };
-    const methods = pack.methods.filter(m=>m.support.caseId===item.id || m.counter.caseId===item.id)
-      .map(m=>({title:m.title,principle:m.principle,limits:m.limits,
-        example:m.support.caseId===item.id ? m.support.note : m.counter.note}));
-    const message = "请根据下面的公开历史案例，结合学习者的选择与表述类别，用两句中文提出一个复盘问题，引导区分持仓与新开仓。仅讨论历史，避免代言和推荐。材料：" + JSON.stringify({date:item.date,prompt:item.prompt,action:item.reveal.action,summary:entry.reveal.summary,scene:item.scene,methods,reasoning});
+    const methods = pack.methods.flatMap(m=>[m.support,m.counter].flatMap(e=>e?.caseId===item.id ?
+      [{title:m.title,principle:m.principle,limits:m.limits,example:e.note}] : []));
+    const focus = item.evidenceType === "author_post" ? "本题只问次日有无买入，open 表示买入，no_open 表示未买入。历史操作仅有作者在公开帖子里的自述，用“作者自述”归因。不得称有交割单、账户验证，或将买入解读为加仓、新开仓；未披露仓位保持未知。" : "引导区分持仓与新开仓。";
+    const message = "请根据下面的公开历史案例，结合学习者的选择与表述类别，用两句中文提出一个复盘问题。" + focus + "仅讨论历史，避免代言和推荐。材料：" + JSON.stringify({date:item.date,prompt:item.prompt,action:item.reveal.action,summary:entry.reveal.summary,context:item.context,scene:item.scene,holdingCount:item.holdingCount,positionPct:item.positionPct,methods,reasoning});
     let text: string;
     try { text = (await services.coach(ctx,{llm,message,session:"mentor-coach"})).reply; }
     catch { throw new ServiceError("mentor_coach_unavailable","AI 教练暂不可用，请检查接入 AI。初答和本地反馈已保存。"); }
+    if (item.evidenceType==="author_post" && /交割单|账户验证|新开仓|开新仓|加仓|满仓|重仓|轻仓/.test(text)) {
+      text = "本题依据作者对次日买入情况的公开自述。回到前一天收盘，你写下的哪个条件能用当时的资料核对？";
+    }
     const latest = history(file);
     const saved = latest.attempts.find(a=>a.caseId === item.id);
     if (!saved) invalid("初答已不存在，请刷新");

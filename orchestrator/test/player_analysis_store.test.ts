@@ -85,6 +85,17 @@ test("预览隔离、提交幂等、修订回看、关注持久化与跨日历�
   const first=readPlayerAnalysis(ctx,q);
   assert.ok("analysis" in first && first.analysis);
   assert.deepEqual(first.followed,["a"]);
+  // Repeated overview reads return independent results and recheck authorization and follows.
+  first.analysis.players[0].name="已修改的调用方副本";
+  const repeated=readPlayerAnalysis(ctx,q);
+  assert.ok("analysis" in repeated && repeated.analysis);
+  assert.equal(repeated.analysis.players[0].name,"甲");
+  assert.throws(()=>readPlayerAnalysis(ctx,{...q,expectedUserId:"100"}),/账号/);
+  writePlayerAnalysis(ctx,{action:"setFollow",matchId:"m",divisionId:"all",playerId:"a",followed:false});
+  const afterUnfollow=readPlayerAnalysis(ctx,q);
+  assert.ok("analysis" in afterUnfollow && afterUnfollow.analysis);
+  assert.equal(afterUnfollow.analysis.players.find(row=>row.id==="a")?.followed,false);
+  writePlayerAnalysis(ctx,{action:"setFollow",matchId:"m",divisionId:"all",playerId:"a",followed:true});
   const missingPlayer = {...sample,rankComplete:false,players:sample.players.slice(0,1)};
   const staleDay = prepare(missingPlayer);
   commit(prepare({...sample,matchName:"赛事",players:sample.players.map(p=>({...p,name:p.name+"修订"}))}));

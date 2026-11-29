@@ -5,7 +5,7 @@ import {existsSync,mkdtempSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {readContestDay,contestViewerId} from '../src/verticals/finance/lib/readContestDay.js';
+import {readContestDay,contestViewerId,validContestRanks} from '../src/verticals/finance/lib/readContestDay.js';
 
 const chrome=[process.env.CHROME_PATH,'C:/Program Files/Google/Chrome/Application/chrome.exe',
   '/usr/bin/chromium','/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p=>p && existsSync(p));
@@ -16,12 +16,12 @@ test('普通浏览器读取两页可见榜单，校验报名、组别、遮挡�
     const official='https://www.tgb.cn';
     const scope={userId:'10',matchId:'m',matchName:'样例赛事',seq:'88'};
     const url=official+'/spmatch/matchAll?tid=m';
-    const row=(id:number,rank:number,trade:string,exposure:string)=>'<div class="sin-match-user-tr">'+
+    const row=(id:number,rank:number,trade:string,exposure:string,daily='1%')=>'<div class="sin-match-user-tr">'+
       [rank,'<a href="'+official+'/spmatch/gains/readInfo?lookeUserID='+id+'&amp;spmatchSeq=88&amp;dateNum=20261122">甲</a>',
-      '30%','57万','1%','--',trade,exposure,'--'].map(x=>'<span>'+x+'</span>').join('')+'</div>';
+      '30%','57万',daily,'--',trade,exposure,'--'].map(x=>'<span>'+x+'</span>').join('')+'</div>';
     const stock=(title:string,code:string)=>'<table><tr><td>'+title+'</td><td>股票名称</td><td>当日涨幅</td><td>操作</td><td>数量</td><td>持仓金额</td></tr>'+
       '<tr><td></td><td><a href="'+official+'/spmatch/gains/readStockInfo?fullCode='+code+'&amp;spmatchSeq=88&amp;lookeuserID=11&amp;dateNum=20261111">证券</a></td><td>1%</td><td>买入</td><td>100</td><td>5万元</td></tr></table>';
-    const secondPage=row(12,2,'2支 解锁','40%')+row(13,3,'空仓','100%');
+    const secondPage=row(12,2,'2支 解锁','40%','--')+row(13,2,'空仓','100%');
     const html='<meta charset="utf-8"><style>.sin-match-user-th span,.sin-match-user-tr>span{display:block}</style>'+
       '<div class="header-user"><a href="'+official+'/blog/10">账户</a></div><p>比赛时间：2026-01-05 15:00:00 至 2026-12-31 23:59:00</p>'+
       '<div>参赛人数：3</div><span class="sin-user-sel-active">全部选手</span><span class="sin-match-new-upd">（11-11更新）</span>'+
@@ -40,7 +40,7 @@ test('普通浏览器读取两页可见榜单，校验报名、组别、遮挡�
       HTMLAnchorElement.prototype.click=function(){};
       document.querySelector('#open').onclick=()=>{document.querySelector('.sin-match-expand').hidden=false;document.querySelector('#open').textContent='收起'};
       document.querySelector('.sin-match-page-bottom span').onclick=()=>{document.querySelector('#pageNo').textContent='2';document.querySelector('.sin-match-user-tbody').innerHTML=${JSON.stringify(secondPage)}};
-      const contestViewerId=${contestViewerId.toString()}, run=${readContestDay.toString()}, scope=${JSON.stringify(scope)};
+      const validContestRanks=${validContestRanks.toString()}, contestViewerId=${contestViewerId.toString()}, run=${readContestDay.toString()}, scope=${JSON.stringify(scope)};
       let denied=false;try{await run(scope)}catch(e){denied=e.message.includes('未确认')}
       joined=true;await run(scope);const data=JSON.parse(await facts);
       document.querySelector('#result').textContent=JSON.stringify({denied,data});
@@ -56,6 +56,7 @@ test('普通浏览器读取两页可见榜单，校验报名、组别、遮挡�
     assert.equal(data.sourceUserId,'10');assert.equal(data.players.length,3);
     assert.deepEqual(data.players[0].symbols,['600000']);assert.equal(data.players[0].exposure,1.41);
     assert.equal(data.players[0].state,'published');assert.equal(data.players[1].holdingsState,'partial');
+    assert.equal(data.players[1].dayReturn,null);assert.equal(data.players[1].state,'published');
     assert.equal(data.players[2].holdingsState,'unknown');
   } finally { rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100}); }
 });

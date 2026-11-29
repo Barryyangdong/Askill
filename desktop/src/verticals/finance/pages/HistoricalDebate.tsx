@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { backend, type BackgroundJob } from '../lib/backend';
 import { DebateReport } from '../components/DebateReport';
+import { pollWhileVisible } from '../lib/pollLoop';
+import { jobStatusLabel } from '../lib/taskResults';
 
 export function validateDebateJob(job: BackgroundJob, id: string, symbol: string) {
   if (job.id !== id || !/^debate:\d{6}$/.test(job.key) || (symbol && job.key !== `debate:${symbol}`)) throw Error('任务 ID 或股票不匹配，未打开其他轮次。');
@@ -9,7 +11,7 @@ export function validateDebateJob(job: BackgroundJob, id: string, symbol: string
 }
 export function HistoricalDebateResult({job}: {job: BackgroundJob}) {
   const state = [...(job.events??[])].reverse().map(r=>r.event).find(e=>e.type==='done'||e.type==='state');
-  return <section><h1>多空辩论 · 指定任务</h1><p>{job.title} · {({running:'进行中',cancelling:'正在中止',completed:'已完成',failed:'未完成',cancelled:'已中止'} as Record<string,string>)[job.status]??job.status}</p><p>任务 ID：{job.id}</p>
+  return <section><h1>多空辩论 · 指定任务</h1><p>{job.title} · {jobStatusLabel(job)}</p><p>任务 ID：{job.id}</p>
     {job.error&&<p role="alert">{job.error}</p>}
     {state && 'state' in state ? state.state.stages.map(s=>{
       const preview=[...(job.events??[])].reverse().map(r=>r.event).find(e=>e.type==='preview'&&e.stage===s.id);
@@ -20,11 +22,15 @@ export function HistoricalDebateResult({job}: {job: BackgroundJob}) {
 }
 export function HistoricalDebate({id,symbol}: {id:string;symbol:string}) {
   const [job,setJob]=useState<BackgroundJob|null>(null),[error,setError]=useState(''),[retry,setRetry]=useState(0);
-  useEffect(()=>{let disposed=false;let timer:ReturnType<typeof setTimeout>;
-    const load=async()=>{let again=true;try {const result=validateDebateJob(await backend.backgroundJob(id),id,symbol);if(!disposed){setJob(result);setError('');again=['running','cancelling'].includes(result.status);}}
-      catch(e){if(!disposed)setError(e instanceof Error?e.message:'任务读取失败');}
-      finally{if(!disposed&&again)timer=setTimeout(load,3000);}};
-    void load();return()=>{disposed=true;clearTimeout(timer);};
-  },[id,symbol,retry]);
+  useEffect(() => pollWhileVisible(async signal => {
+    try {
+      const result = validateDebateJob(await backend.backgroundJob(id, 0, signal), id, symbol);
+      if (!signal.aborted) { setJob(result); setError(''); }
+      return ['running','cancelling'].includes(result.status) ? 3000 : null;
+    } catch (e) {
+      if (!signal.aborted) setError(e instanceof Error ? e.message : '任务读取失败');
+      return 10000;
+    }
+  }, 10000), [id,symbol,retry]);
   return <div><Link to={`/tasks?job=${encodeURIComponent(id)}`}>返回该任务</Link>{error&&<p role="alert">{error} · 已有内容可能未更新 <button onClick={()=>setRetry(n=>n+1)}>重试</button></p>}{job?<HistoricalDebateResult job={job}/>:!error&&<p role="status">正在读取指定任务…</p>}</div>;
 }

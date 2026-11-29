@@ -100,11 +100,16 @@ test("情绪历史：分位与偏热、和前一天比只列真变化、连续�
     const t = textOf(showHistory({ r: FX.history }));
     assert.match(t, /涨停家数 69家 77% 历史中位 52家/);
     assert.match(t, /最高连板 9板 100% 偏热 历史中位 5板/);
-    assert.match(t, /对比复盘日之前的 13 个交易日 · 1 项处在两头/);
+    assert.match(t, /对比复盘日之前的 13 个交易日 · 可计算分位的 \d+ 项中，1 项偏热或偏冷/);
     assert.match(t, /复盘日 vs 2026-10-08/);
     assert.match(t, /涨停家数 43家 ↑ 69家 \(\+26家\) 转热/);
     assert.match(t, /炸板率 43% ↓ 17% \(-26 个百分点\) 转热/, "炸板率降了是转热");
-    assert.match(t, /另有 1 项变化在阈值内,未列出/);
+    assert.match(t, /旧版记录缺少可比较项统计/);
+    const partial = {...FX.history, context:{...FX.history.context,extreme_count:0,items:FX.history.context.items.map((item:any)=>({...item,percentile:null,extreme:null}))},diff:{...FX.history.diff,changes:[],unchanged_count:1,missing_count:5}};
+    assert.match(textOf(showHistory({r:partial})), /样本不足，暂时无法判断历史位置/);
+    for (const output of [textOf(showHistory({r:partial})), historySummary(partial)]) {
+      assert.match(output, /1 项变化在阈值内，5 项缺少可比较读数/);
+    }
     // 逐日表:新的在上;16 天取不到的并成一行,写原因不写 0
     assert.match(t, /2026-10-09 69家 9板 17% \+1\.95% 3家 24% 2026-10-08 43家/);
     assert.match(t, /2026-08-21 ~ 2026-09-11 16 个交易日没取到:超过东财保留期,当时也没缓存/);

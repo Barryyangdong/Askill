@@ -118,7 +118,8 @@ export function eligibility(r: JournalRow): Eligibility {
 
 const klineArgs = (t: ExcursionInput) => ({ period: "day", adjust: "", start: t.buy, end: t.sell });
 /** 这份行情是不是卖出那天收盘以后取的(之前取的高低点可能还会变) */
-export const settledFetch = (fetchedAt: string, sell: string) => fetchedAt >= `${sell}${SETTLE_UTC}`;
+export const settledFetch = (fetchedAt: string, sell: string) =>
+  /(?:Z|[+-]\d{2}:?\d{2})$/i.test(fetchedAt) && Date.parse(fetchedAt) >= Date.parse(`${sell}${SETTLE_UTC}`);
 
 /**
  * 只读缓存算(复查清单用):一次网络请求都不发。
@@ -192,8 +193,7 @@ export async function computeExcursions(ctx: ServiceContext, rows: readonly Jour
     const fail = (why: string) => { failures.push({ key: t.key, symbol: t.symbol, name: t.name, date: t.buy, why }); return null; };
     try {
       let got = await fetchEndpoint(ctx, { endpoint: "tx_kline", symbol: t.symbol, args: klineArgs(t), consistency: { mode: "prefer_cache" }, signal });
-      const closeAt = `${t.sell}${SETTLE_UTC}`;
-      if (got.cached && !settledFetch(got.fetched_at, t.sell) && nowIso >= closeAt) {
+      if (got.cached && !settledFetch(got.fetched_at, t.sell) && settledFetch(nowIso, t.sell)) {
         got = await fetchEndpoint(ctx, { endpoint: "tx_kline", symbol: t.symbol, args: klineArgs(t), consistency: { mode: "fresh" }, signal });
       }
       const env = got.envelope as { status?: unknown };

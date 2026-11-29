@@ -4,6 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import "../src/finance/register.ts";
+import "../src/finance/watchlist.ts";
+import "../src/finance/observation_rules.ts";
+import { runViewAction } from "../src/views.ts";
+import { ledgerUpsert, type ServiceContext } from "../src/service.ts";
 import { upsertRecord, listRecords, LedgerError } from "../src/ledger.ts";
 import { judgedRecord } from "../../desktop/src/verticals/finance/lib/verdicts.ts";
 import { dueTasks } from "../../desktop/src/verticals/finance/lib/homeTasks.ts";
@@ -30,4 +34,48 @@ test("观察保存→关联条件→首页到期→人工回看持久化闭环�
     assert.equal(listRecords(root, "criterion")[0]?.thesis_id, card.id);
     assert.equal(listRecords(root, "criterion")[0]?.verdict_note, "已核对原始公告");
   }
+});
+
+function isolated(t: { after: (fn: () => void) => void }): ServiceContext {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "askill-records-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  return { dataRoot: root, repoRoot: root, python: "", node: process.execPath };
+}
+
+test("两个窗口按代码交错增删与重试，旧重复记录保留各自备注，删同一代码一次生效", async t => {
+  const ctx = isolated(t);
+  const change = (action: string, ...symbols: string[]) =>
+    runViewAction(ctx, "watchlist", { action, symbols }, new AbortController().signal);
+  ledgerUpsert(ctx, { kind: "watch", record: { symbol: "600000", note: "旧备注甲" } });
+  ledgerUpsert(ctx, { kind: "watch", record: { symbol: "600000", note: "旧备注乙" } });
+  await Promise.all([change("add", "600001"), change("add", "600002"), change("add", "sh600001")]);
+  await change("add", "600000");
+  assert.deepEqual(listRecords(ctx.dataRoot, "watch").filter(r => r.symbol === "600000").map(r => r.note), ["旧备注甲", "旧备注乙"]);
+  await Promise.all([change("remove", "sh600000"), change("add", "600003")]);
+  await change("remove", "600000");
+  assert.deepEqual(listRecords(ctx.dataRoot, "watch").map(r => r.symbol), ["600001", "600002", "600003"]);
+  await assert.rejects(change("replace", "600007", "?"), /有效的股票代码/);
+  assert.equal(listRecords(ctx.dataRoot, "watch").length, 3);
+  await change("replace", "600002");
+  assert.deepEqual(listRecords(ctx.dataRoot, "watch").map(r => r.symbol), ["600002"]);
+});
+
+test("观察正文旧版本不能覆盖新稿；停止只改状态，旧请求重试保留同一版本", async t => {
+  const ctx = isolated(t);
+  const edit = (record: Record<string, unknown>) => ledgerUpsert(ctx, { kind: "criterion", record });
+  const original = edit({ symbol: "600000", type: "decision_point", statement: "旧稿" });
+  const saved = edit({ ...original, statement: "新稿" });
+  assert.notEqual(saved.updated_at, original.updated_at);
+  assert.throws(() => edit({ ...original, status: "dropped" }), /最新记录/);
+  assert.throws(() => edit({ ...original, updated_at: undefined, statement: "无版本" }), /原版本/);
+  assert.equal(edit({ ...original, statement: "新稿" }).updated_at, saved.updated_at);
+  const stop = () => runViewAction(ctx, "observation_checks", { action: "stop", id: original.id }, new AbortController().signal);
+  await stop();
+  const stopped = listRecords(ctx.dataRoot, "criterion")[0]!;
+  assert.deepEqual([stopped.statement, stopped.status], ["新稿", "dropped"]);
+  await stop();
+  assert.deepEqual(listRecords(ctx.dataRoot, "criterion")[0], stopped);
+  assert.throws(() => edit({ ...saved, statement: "迟到正文" }), /已变更/);
+  edit({ ...stopped, status: "met" });
+  await assert.rejects(stop(), /已判定/);
 });

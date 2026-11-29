@@ -19,7 +19,7 @@ import net from "node:net";
 import { fileURLToPath } from "node:url";
 
 import { API_PORT, PRODUCT_NAME, UI_PORT } from "./brand.ts";
-import { productUiReady } from "./startup_health.ts";
+import { productUiReady, sameProductWorkspace } from "./startup_health.ts";
 
 export const DEFAULT_UI_PORT = UI_PORT;
 export const DEFAULT_API_PORT = API_PORT;
@@ -157,10 +157,12 @@ async function pickPort(o: PickOptions): Promise<{ port: number; note: string | 
   throw new Error(`${o.label}端口 ${o.fallback} ${reason}，也没找到别的空闲端口。`);
 }
 
-/** 默认页面端口上是不是已经开着本产品：页面和它的 /api/health 都对得上才算 */
-export async function productAlreadyRunning(port: number): Promise<string | null> {
+/** 占用该端口的页面、代理健康响应、安装目录和数据根须同时匹配。 */
+export async function productAlreadyRunning(
+  port: number, repoRoot = fileURLToPath(new URL("../../", import.meta.url)), env: NodeJS.ProcessEnv = process.env,
+): Promise<string | null> {
   const url = `http://127.0.0.1:${port}`;
-  return await productUiReady(url, 1_500)
+  return await productUiReady(url, 1_500) && await sameProductWorkspace(url, repoRoot, env)
     ? `${url} 上已经有一个 ${PRODUCT_NAME} 在运行：直接在浏览器打开这个地址就行。要重新启动，先关掉旧的窗口（或在它的终端按 Ctrl+C）。`
     : null;
 }

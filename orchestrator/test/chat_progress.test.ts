@@ -6,6 +6,8 @@ import { createApiServer } from "../src/api.ts";
 import { serviceContext } from "../src/service.ts";
 import "../src/finance/register.ts";
 import path from "node:path";
+import fs from "node:fs";
+import os from "node:os";
 
 test("progress is scoped by data root and request, contains only actual execution state", () => {
   const id = randomUUID();
@@ -24,8 +26,10 @@ test("progress is scoped by data root and request, contains only actual executio
   assert.equal(readChatProgress("root-a", id)?.phase, "complete");
 });
 
-test("live progress endpoint requires API authorization and never exposes tool parameters", async () => {
-  const ctx = serviceContext({ repoRoot: path.resolve("..") });
+test("live progress endpoint requires API authorization and never exposes tool parameters", async t => {
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "askill-progress-http-"));
+  t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
+  const ctx = { ...serviceContext({ repoRoot: path.resolve("..") }), dataRoot };
   const id = randomUUID();
   const update = beginChatProgress(ctx.dataRoot, id);
   const server = createApiServer(ctx, { token: "test-progress-token" });

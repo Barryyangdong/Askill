@@ -1,0 +1,340 @@
+{
+  "tgb-2101931": {
+    "featuredTopic": "1HZv33FdsaK",
+    "summary": "回看自己从集中一两只到分仓八只的变化，把横盘期的疑虑与后来的月度操作放在一起讨论。",
+    "sourceExercises": [
+      {
+        "prompt": "北京炒家回顾账户成长时，怎样描述自己从集中持股到分仓的变化？",
+        "quoteUrl": "https://m.tgb.cn/a/1ykHUVknIQv-1?type=hot#gtgioMsg51681827"
+      }
+    ],
+    "methods": [
+      {
+        "title": "对照集中持股和分仓的阶段",
+        "principle": "北京炒家在回顾中把满仓一只到分仓八只称为两个极端。复盘这段经历时，可以把持仓方式的变化和账户经历放在同一条时间线上。",
+        "trigger": "阅读作者回忆账户经历和心态变化的帖子时。",
+        "limits": "这是一段事后回忆，原文没有拆分各阶段的交易表现和风险来源。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykHUVknIQv-1?type=hot#gtgioMsg51681827"
+      },
+      {
+        "title": "记录改变分仓习惯的理由",
+        "principle": "他提到经过一年的磨合，感觉风险大时会分仓。阅读实盘可分别记录当时的风险判断和持仓数量。",
+        "trigger": "比较同一作者不同时期集中与分散持仓的选择时。",
+        "limits": "这条回复没有给出量化的风险分界或固定持仓只数。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykDVfOazBC-1373?type=new#gtgioMsg32417720"
+      }
+    ]
+  },
+  "tgb-134434": {
+    "featuredTopic": "1ykvLJOzEUT",
+    "summary": "在站内信答复中解释自己怎样读研报、面对信息差以及如何看待此前的经验。",
+    "sourceExercises": [
+      {
+        "prompt": "炒股养家提到，除了前一天强势股的次日表现，还要把哪些对象纳入情绪统计？",
+        "quoteUrl": "https://m.tgb.cn/a/1ykwVHqdlf8-1?type=hot#gtgioMsg9837816"
+      }
+    ],
+    "methods": [
+      {
+        "title": "同时记录领涨与领跌品种",
+        "principle": "炒股养家既看前一日涨幅靠前股票的次日表现，也把领跌品种和各周期领涨、领跌板块纳入统计，从中观察追涨和抄底者的盈亏。",
+        "trigger": "复盘一段行情中不同参与者的赚钱和亏钱经历时。",
+        "limits": "楼层只列出观察对象，缺少完整的样本选取和加权算法。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykwVHqdlf8-1?type=hot#gtgioMsg9837816"
+      },
+      {
+        "title": "把集中持仓的例外单独标记",
+        "principle": "他描述过早上分买多只股票，也说只有自认赢面极高时才愿把资金集中在一只上。比较两种情形时，可记录他给出的信心依据。",
+        "trigger": "对照作者的分散买入和少数集中持仓记录时。",
+        "limits": "极高赢面是作者的主观判断，这段答复没有给出估计概率的办法。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykw3xy5m0B-374?type=new#gtgioMsg7715472"
+      }
+    ]
+  },
+  "tgb-4223": {
+    "featuredTopic": "1ykucrK3geI",
+    "summary": "发起实盘擂台时要求参与者每天报告市值、每周贴交易情况，可按署名区分组织者与参赛者的记录。",
+    "sourceExercises": [
+      {
+        "prompt": "职业炒手在 2010 年区分了两代打板思路。他认为选股依据发生了什么变化？",
+        "quoteUrl": "https://m.tgb.cn/a/1ykvxcutHu6-1?type=hot#gtgioMsg5708059"
+      }
+    ],
+    "methods": [
+      {
+        "title": "从图形追溯到当时已经出现的热点",
+        "principle": "职业炒手回顾早期形态板时强调技术形态，讨论2010年的趋势板时又列出行业、估值、题材与资金流。阅读历史帖子可据此追查同一形态背后的选股理由。",
+        "trigger": "比较不同时期被称作打板的交易时。",
+        "limits": "这段话讨论的是2010年看到的变化，所列因素没有逐项权重。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykvxcutHu6-1?type=hot#gtgioMsg5708059"
+      },
+      {
+        "title": "分开记录指数拉升与本人出手",
+        "principle": "他在收盘后记下继续空仓，同时指出权重股位置低，拉升会明显影响指数。对读这两句话，可保留指数变化与个人动作的区别。",
+        "trigger": "复盘指数变化较大、个人却没有交易的日期时。",
+        "limits": "作者没有定义他所说的盘面临界点。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykvhj0jGZm-56?type=new#gtgioMsg5178917"
+      }
+    ]
+  },
+  "tgb-882257": {
+    "featuredTopic": "1ykFIS6oWos",
+    "summary": "以单一长期实盘帖交流，通过楼主连续发言和同时发布的持仓、操作截图核对前后变化。",
+    "sourceExercises": [
+      {
+        "prompt": "有人问如何判断成交量够不够。bike770 当时拿哪个量作参照？",
+        "quoteUrl": "https://m.tgb.cn/a/1ykFIS6oWos-3543?type=new#gtgioMsg42209610"
+      }
+    ],
+    "methods": [
+      {
+        "title": "对照前一次涨停的成交量",
+        "principle": "bike770回答量是否足够时，把昨日涨停时的成交量作为比较对象，并说明大致相当即可作为参考。",
+        "trigger": "阅读连续两个交易日都有涨停背景的成交量讨论时。",
+        "limits": "回复没有指定量差容许范围，也没有提供单独依据成交量判断结果的规则。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykFIS6oWos-3543?type=new#gtgioMsg42209610"
+      },
+      {
+        "title": "按上午和下午重记同一天的判断",
+        "principle": "当天的实盘把上午对反弹和科技的判断，同下午转而担心、买入黄金和口罩相关品种的动作写在一起。按时段复盘可以保留这个转变。",
+        "trigger": "一条收盘记录同时包含多只标的和相反的风险判断时。",
+        "limits": "作者称后两笔用于对冲，公开楼层没有给出完整敞口或对冲效果。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykFIS6oWos-3665?type=new#gtgioMsg40715402"
+      }
+    ]
+  },
+  "tgb-464623": {
+    "featuredTopic": "1ykz5FPZSa4",
+    "summary": "在犯错记录中逐项拆解止损不及时与没有依据就出手的问题，可同后续回复对读。",
+    "sourceExercises": [
+      {
+        "prompt": "面对一瞬间封板的票，乔帮主当时更愿意把注意力放在哪里？",
+        "quoteUrl": "https://m.tgb.cn/a/1ykzq69p7gh-4?type=new#gtgioMsg20174966"
+      }
+    ],
+    "methods": [
+      {
+        "title": "盯住已经显出强势的主流品种",
+        "principle": "乔帮主说自己逐渐把注意力放在已经走出来的龙头和主流概念，也区分事先选好的确定性机会与盘中看涨速发现的机会。",
+        "trigger": "复盘瞬间封板而来不及参与的交易时。",
+        "limits": "作者也提到动态选股难度和排队未必成交，原文没有给出可重复的确定性指标。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykzq69p7gh-4?type=new#gtgioMsg20174966"
+      },
+      {
+        "title": "把追高受损和持仓占用分别复盘",
+        "principle": "他把金利科技追高后被砸，与派思股份持有几天未涨、占用资金分开记录。两件事对应不同的复盘问题。",
+        "trigger": "复盘一日中错过机会和既有持仓表现时。",
+        "limits": "这段自评没有验证这些未参与的股票在当时能否成交。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykzq69p7gh-7?type=new#gtgioMsg18891270"
+      }
+    ]
+  },
+  "tgb-368985": {
+    "featuredTopic": "1ykDquaFjSK",
+    "summary": "在实盘开篇提醒读者不要跟买，后续公开讨论低吸、半路及个人仓位习惯。",
+    "sourceExercises": [
+      {
+        "prompt": "当一笔持仓浮亏而另一笔盈利，乱世浮生用什么口径判断自己当天的盈亏？",
+        "quoteUrl": "https://m.tgb.cn/a/1ykDfVtr0lb-17?type=new#gtgioMsg29815288"
+      }
+    ],
+    "methods": [
+      {
+        "title": "用收盘总资产核对当日盈亏",
+        "principle": "乱世浮生在回应个股盈亏的讨论时明确说，他用每天的收盘资产来判定当日盈亏。",
+        "trigger": "同一天一只股票上涨、另一只下跌，需要核对账户级表现时。",
+        "limits": "这句话没有交代出入金等账户变动如何调整。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykDfVtr0lb-17?type=new#gtgioMsg29815288"
+      },
+      {
+        "title": "辨认排名和盈亏预期对执行的影响",
+        "principle": "他举例说，对一只股票涨幅的主观期待会改变下单决定，担心亏损导致排名下降也会拖延卖出。复盘时可把原先符合的条件和临时的迟疑分别写下。",
+        "trigger": "交易记录显示判断和执行出现偏离时。",
+        "limits": "作者在讲个人感受，没有列出自己系统的全部条件。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykCZlprs1G-1?type=hot#gtgioMsg28893468"
+      }
+    ]
+  },
+  "tgb-494469": {
+    "featuredTopic": "1ykziLwfULL",
+    "summary": "在《50万实盘》中说明开帖是为了记录成长，并提到市场及论坛前辈对自己的影响。",
+    "sourceExercises": [
+      {
+        "prompt": "令胡冲复盘自己没有滚动操作 600680 时，把原因归到了对什么的判断？",
+        "quoteUrl": "https://m.tgb.cn/a/1ykziLwfULL-676?type=new#gtgioMsg19684947"
+      }
+    ],
+    "methods": [
+      {
+        "title": "用当时对行情的理解复盘滚动操作",
+        "principle": "令胡冲回看600680时，把没做滚动操作归因于对行情深度理解不足。他也谈到连做几天后精力下降。",
+        "trigger": "面对事后看起来明显的反复交易机会时。",
+        "limits": "最大化利润是作者的事后假设，真实成交结果无法由此得出。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykziLwfULL-676?type=new#gtgioMsg19684947"
+      },
+      {
+        "title": "结合市场强弱解释同一个二板",
+        "principle": "他把弱势时看到的二板作为观察信号，同时说强势行情中自己会考虑多连板。复盘可先记下他如何判断当时的环境。",
+        "trigger": "同样的板数在两段行情中引发不同反应时。",
+        "limits": "这段答复没有定义强弱行情的量化阈值。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykziLwfULL-887?type=new#gtgioMsg19066048"
+      }
+    ]
+  },
+  "tgb-2702847": {
+    "featuredTopic": "1ykDbEjx6Qp",
+    "summary": "回忆从2008年研究打板到2013年底多次失败的经历，后续用实盘记录做法如何变化。",
+    "sourceExercises": [
+      {
+        "prompt": "有人问打板时委托价怎么填。善行天助在这条回复里如何描述自己的下单方式？",
+        "quoteUrl": "https://m.tgb.cn/a/1ykDbEjx6Qp-207?type=new#gtgioMsg30198324"
+      }
+    ],
+    "methods": [
+      {
+        "title": "在打板记录里单列委托价",
+        "principle": "善行天助说自己的委托直接填写涨停价。整理实盘时，可先记下委托方式，再到有交割资料的日期核对实际成交。",
+        "trigger": "区分帖子里的挂单行为和交易结果时。",
+        "limits": "这条答复只说明他的下单方式，单凭它无法确定有无成交或成交均价。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykDbEjx6Qp-207?type=new#gtgioMsg30198324"
+      },
+      {
+        "title": "从炸板和回撤回看出手频率",
+        "principle": "他把午后回落、高炸板率和近期亏损放在一起复盘，并说在行情明显好转前会多看少动。",
+        "trigger": "阅读月末回顾以及下一月的操作计划时。",
+        "limits": "这是当时写下的计划，执行情况仍需后续原帖核对。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykHIhWkI5f-164?type=new#gtgioMsg46409726"
+      }
+    ]
+  },
+  "tgb-2497199": {
+    "featuredTopic": "1ykD86xKrXL",
+    "summary": "开帖时明说自己以低吸为主，强调仓控、节奏和分仓；可在同帖回查他与乱世浮生谈分仓的原话。",
+    "sourceExercises": [
+      {
+        "prompt": "乱世浮生说自己习惯满仓一只。挑战123456 认为，资金变大以后哪两件事会迫使他分仓？",
+        "quoteUrl": "https://m.tgb.cn/a/1ykD86xKrXL-639?type=new#gtgioMsg32035459"
+      }
+    ],
+    "methods": [
+      {
+        "title": "从进出难度和盈亏金额理解分仓",
+        "principle": "他向乱世浮生解释，大资金集中于一只股票会遇到进出不便，绝对盈亏金额也会带来更大的心理波动。",
+        "trigger": "比较两种不同资金规模下的持仓习惯时。",
+        "limits": "原帖中提到的资金量是作者的经验判断，不能据此推得普适的分仓比例。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykD86xKrXL-639?type=new#gtgioMsg32035459"
+      },
+      {
+        "title": "把清仓记录与当天盘面理由配对",
+        "principle": "挑战123456在一条上午发言中同时记录自己已经空仓，以及基建、金融和科技股的拉升，并表达了短期调整的判断。",
+        "trigger": "核对作者在盘中改变仓位时给出了哪些依据时。",
+        "limits": "上午确认空仓只能确定发布时点的状态，后续交易需另查当日记录。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykFXvm5skJ-242?type=new#gtgioMsg37824974"
+      }
+    ]
+  },
+  "tgb-1116585": {
+    "featuredTopic": "1ykACx4ZqAF",
+    "summary": "以国投电力复牌后的连续跌停和参赛经历交代开帖背景，可沿后续实盘核对其当时的判断。",
+    "sourceExercises": [
+      {
+        "prompt": "涅盘重升解释自己近期为何经常空仓时，提到了上季度怎样的经历？",
+        "quoteUrl": "https://m.tgb.cn/a/1ykACx4ZqAF-51?type=new#gtgioMsg21734832"
+      }
+    ],
+    "methods": [
+      {
+        "title": "先找季度回撤集中在哪几笔",
+        "principle": "涅盘重升解释自己当季加强防守时，首先提到上季度没赚钱主要受几笔大回撤影响。复盘可先定位损失集中的交易。",
+        "trigger": "前后两个季度的风险态度明显变化时。",
+        "limits": "这条回复没有披露损失明细或可照搬的仓位比例。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykACx4ZqAF-51?type=new#gtgioMsg21734832"
+      },
+      {
+        "title": "逐笔核对追高时的板块情绪和成交量",
+        "principle": "在鲁丰环保的午评里，他记录开盘追高、整体情绪偏弱和前日买方集中度，事后反思自己忽略了等待放量的条件。",
+        "trigger": "一笔买入符合个股表现、却与当时整体情绪有出入时。",
+        "limits": "有关等待放量的说法是事后复盘，原文没有给出放量阈值。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykAWfjsIjj-6796?type=new#gtgioMsg25800124"
+      }
+    ]
+  },
+  "tgb-591447": {
+    "featuredTopic": "1ykzc8Y2Dzf",
+    "summary": "回顾11月交割单时既谈频繁切换取得的收益，也记录当时尚未形成固定模式的问题。",
+    "sourceExercises": [
+      {
+        "prompt": "著名刺客复盘上海凤凰时，怎样解释自己的选股判断和前一交易日的委托经过？",
+        "quoteUrl": "https://m.tgb.cn/a/1ykBnwtgTE9-400?type=new#gtgioMsg23827322"
+      }
+    ],
+    "methods": [
+      {
+        "title": "将选股理由与委托是否成交分开",
+        "principle": "谈上海凤凰时，他举出其他含B股品种作为联想依据，并交代第一次封板撤单、第二次尝试也未成交。",
+        "trigger": "交易者说看好某只股票，却没有对应成交记录时。",
+        "limits": "他对券商卡顿的解释只是推测，也没有用这些个例验证相同特征都有效。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykBnwtgTE9-400?type=new#gtgioMsg23827322"
+      },
+      {
+        "title": "结合行情解释持有到尾盘的取舍",
+        "principle": "著名刺客讨论卖点时，同时考虑牛市里可能继续上涨，以及弱市中等待会损失利润、占用可用资金。",
+        "trigger": "比较早盘卖出和持有到尾盘的历史记录时。",
+        "limits": "这是对两种情境的讨论，没有提供这次问答所涉账户的实际成交。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykzfSNMlfy-10?type=new#gtgioMsg15907656"
+      }
+    ]
+  },
+  "tgb-154034": {
+    "featuredTopic": "1ykzxrp9Knp",
+    "summary": "在《八年一万倍》记录资金达到新阶段及对中国神车的感受；金额和收益口径来自作者自述。",
+    "sourceExercises": [
+      {
+        "prompt": "赵老哥回顾 2012 年时，对持股周期和模式外操作各写了什么？",
+        "quoteUrl": "https://m.tgb.cn/a/1ykxeRXwXKx"
+      }
+    ],
+    "methods": [
+      {
+        "title": "在年度复盘里标出模式外操作",
+        "principle": "赵老哥回顾2012年时说自己延长了持股周期，也把不少损失归于模式外操作。研读时可把这两类变化分别追问。",
+        "trigger": "回看某一年的交易方式和损失来源时。",
+        "limits": "原帖没有逐笔列出哪些交易属于模式外，收益为本人自述。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykxeRXwXKx"
+      },
+      {
+        "title": "查清开盘所做的交易类别",
+        "principle": "他在深夜回帖中说自己开盘最早做的是回购，对搏反弹兴致不高。读到笼统的开盘有交易时，可先问交易的具体类别。",
+        "trigger": "区分作者谈到的回购和股票买入时。",
+        "limits": "原话概括一段时期的习惯，不能据此推算某个交易日的股票仓位。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykwqzoXcCH-1?type=hot#gtgioMsg8482834"
+      }
+    ]
+  },
+  "tgb-103830": {
+    "featuredTopic": "1ykuyl7RgKD",
+    "summary": "开帖说明要跟踪一个账户的每日市值，适合按时间查看本人留下的操作与答复。",
+    "sourceExercises": [
+      {
+        "prompt": "在龙飞虎看来，封板、低吸、埋伏只是不同手段。他更看重哪些能力？",
+        "quoteUrl": "https://m.tgb.cn/a/1ykuyl7RgKD-1?type=hot#gtgioMsg1953697"
+      }
+    ],
+    "methods": [
+      {
+        "title": "把交易手段、盘面阅读和仓位管理分别复盘",
+        "principle": "龙飞虎把封板、低吸、重组埋伏列为不同手段，强调能否读懂盘面、合理使用多种手段并做好资金与仓位管理。",
+        "trigger": "比较两笔手法不同的超短交易时。",
+        "limits": "这段话讲的是能力构成，没有列出某种手段在特定盘面下的绩效。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykuyl7RgKD-1?type=hot#gtgioMsg1953697"
+      },
+      {
+        "title": "对照分时领先与板块中的相对位置",
+        "principle": "他复盘煤炭股时区分了早盘一度分时领先的个股和后来率先创新高的板块龙头，也把追板加仓称为对原判断的纠错。",
+        "trigger": "复盘同一板块内多个品种轮流领涨的日期时。",
+        "limits": "这段解释发生在收盘后，盘中的先后顺序和个人判断仍需按原时间核对。",
+        "quoteUrl": "https://m.tgb.cn/a/1ykuyl7RgKD-303?type=new#gtgioMsg5536846"
+      }
+    ]
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "mentorId": "tgb-2702847",
+  "edition": "public-methods-1",
+  "rules": [],
+  "episodes": [],
+  "referenceReadings": [
+    {
+      "id": "afternoon-seal-quality",
+      "title": "指数冲关时看板能不能封住",
+      "observation": "先看封板失败是否普遍，再核对失败集中在什么时段。若行情冲高回落且炸板反复出现，评估追板风险时要把两件事连起来。",
+      "purpose": "risk",
+      "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-2702847",
+      "limits": "收盘炸板率反映全天结果。判断问题是否集中在午后，需要分时指数与开板、回封记录。",
+      "window": {
+        "label": "同一交易日早盘到收盘",
+        "sessions": 1
+      },
+      "reading": {
+        "question": "下午指数回落时，上午封住的板还能留下多少？",
+        "dimensions": [
+          "intraday",
+          "emotion",
+          "index"
+        ],
+        "basis": "secondary"
+      }
+    }
+  ]
+}

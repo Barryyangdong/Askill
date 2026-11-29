@@ -7,6 +7,6 @@ test('companion restores a specific task and distinguishes input required from c
   const {CompanionJobs}=await r.load('/src/verticals/finance/pages/Companion.tsx');
   const {MemoryRouter}=await r.load('react-router-dom');
   const html=r.html(()=>createElement(MemoryRouter,null,createElement(CompanionJobs,{jobs:[{id:'example',title:'公开样本',status:'completed',outcome:'needs_input'}]})),{});
-  assert.match(textOf(html),/等待补参/);assert.doesNotMatch(textOf(html),/已完成/);assert.match(html,/tasks\?job=example/);
+  assert.match(textOf(html),/等待补充参数/);assert.doesNotMatch(textOf(html),/已完成/);assert.match(html,/tasks\?job=example/);
  });
 });

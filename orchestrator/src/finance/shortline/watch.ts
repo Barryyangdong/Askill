@@ -293,6 +293,7 @@ function appendAlerts(dataRoot: string, day: string, alerts: Alert[]): string | 
 
 export interface WatchRow { code: string; name: string; price: number | null; pct: number | null; amount_yuan: number | null; quote_time: string | null; today: boolean }
 export interface WatchView {
+  personal_unavailable?: boolean;
   updating?: boolean;
   snapshot_at?: string;
   date: string; clock: string; phase: Phase; phase_label: string;
@@ -508,7 +509,7 @@ export async function shortlineWatchAct(ctx: ServiceContext, body: Record<string
       // A ledger edit while I/O was pending must not return the old private list.
       if (currentPersonal(ctx).identity !== personal.identity || clockOf(clock()).day !== day)
         return shortlineWatchAct(ctx, { action: "poll" }, _signal, deps);
-      const filtered = { ...v, alerts: currentAlerts(v.alerts, personal) };
+      const filtered = { ...v, personal_unavailable: personal.failed, alerts: currentAlerts(v.alerts, personal) };
       st.last = filtered; st.lastAt = clock().getTime(); return filtered;
     })
     .finally(() => { st.inflight = null; });

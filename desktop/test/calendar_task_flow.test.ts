@@ -1,5 +1,6 @@
 import {createElement} from 'react';
 import * as calendar from '../src/verticals/finance/lib/calendar.ts';
+import * as privacy from '../src/verticals/finance/lib/privacy.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -11,6 +12,12 @@ import {withRenderer,textOf} from './helpers/render.ts';
 import * as reviewCache from '../src/verticals/finance/shortline/reviewCache.ts';
 function deferred(){ let resolve:any, reject:any; const promise=new Promise((a,b)=>{resolve=a;reject=b;}); return {promise,resolve,reject}; }
 function harness(path:string, dependencies:Record<string,any>) {
+  dependencies = {
+    '@/hooks/usePrivacyMode': {usePrivacyMode: () => ({on: false})},
+    '@/lib/privacy': privacy,
+    '../lib/privacy': privacy,
+    ...dependencies,
+  };
   let interval:any; let slots:any[]=[], i=0, effects:any[]=[], pending:any[]=[];
   const react = {
     useState(initial:any){const n=i++; if(!(n in slots))slots[n]=typeof initial==='function'?initial():initial; return [slots[n],(v:any)=>{slots[n]=typeof v==='function'?v(slots[n]):v;}];},
@@ -24,7 +31,7 @@ function harness(path:string, dependencies:Record<string,any>) {
   const js=ts.transpileModule(text,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
   const exports:any={};
   const req=(name:string)=> name==='react'?react:name==='react/jsx-runtime'?jsx:dependencies[name]??new Proxy({}, {get:(_t,k)=>k==='__esModule'?true:()=>null});
-  runInNewContext(js,{exports,require:req,AbortController,URLSearchParams,setTimeout:(fn:any,ms:number)=>{const timer={fn,ms,cleared:false};dependencies.__timers?.push(timer);return timer;},clearTimeout:(timer:any)=>{if(timer)timer.cleared=true;},setInterval:(fn:any)=>{interval=fn;return 1;},clearInterval(){},Event:class {},window:{dispatchEvent(){},addEventListener(){},removeEventListener(){}},Date,document:dependencies.__document??{getElementById(){return null;},hidden:false,addEventListener(){},removeEventListener(){}}});
+  runInNewContext(js,{exports,require:req,AbortController,URLSearchParams,setTimeout:(fn:any,ms:number)=>{const timer={fn,ms,cleared:false};dependencies.__timers?.push(timer);return timer;},clearTimeout:(timer:any)=>{if(timer)timer.cleared=true;},setInterval:(fn:any)=>{interval=fn;return 1;},clearInterval(){},Event:class {},window:{setInterval:(fn:any)=>{interval=fn;return 1;},clearInterval(){},dispatchEvent(){},addEventListener(){},removeEventListener(){}},Date,document:{getElementById(){return null;},hidden:false,addEventListener(){},removeEventListener(){},...dependencies.__document}});
   return {exports,remount(){slots=[];effects=[];},poll(){interval?.();},dispose(){effects.forEach(e=>e?.cleanup?.());},render(fn:any,...args:any[]){i=0;pending=[];const out=fn(...args);const work=pending;pending=[];work.forEach(f=>f());return out;}};
 }
 const tick=async()=>{for(let i=0;i<5;i++)await Promise.resolve();};
@@ -32,6 +39,22 @@ const tick=async()=>{for(let i=0;i<5;i++)await Promise.resolve();};
 function nodes(x:any):any[]{if(!x)return [];if(Array.isArray(x))return x.flatMap(nodes);if(typeof x!=='object')return [];return [x,...nodes(x.props?.children),...nodes(x.props?.actions)];}
 function words(x:any):string{if(x==null)return '';if(Array.isArray(x))return x.map(words).join(' ');if(typeof x==='object')return words(x.props?.children);return String(x);}
 const overview=(unread:number,title='合成提醒')=>({inbox:{total:1,unread,items:[{id:'m',title,read:!unread,lines:['原消息'],at:'',kind:'message'}]},jobs:[],settings:{quiet:{enabled:false,from:'22:00',to:'07:00'},webhooks:[]},scheduler:{}});
+test('收件箱标题和原消息正文跟随屏幕隐私设置',async()=>{
+ const message='成本价 23.45 元，持有 300 股';
+ const data=overview(1,message); data.inbox.items[0]!.lines=[message];
+ for (const on of [false,true]) {
+   const h=harness('../src/verticals/finance/pages/Inbox.tsx',{
+     '@/hooks/usePrivacyMode':{usePrivacyMode:()=>({on})},
+     'react-router-dom':{useLocation:()=>({key:'inbox'}),useNavigationType:()=>'POP'},
+     '@/lib/backend':{backend:{notify:async()=>data}},
+     '../lib/reminderTarget':{reminderTarget},'@/lib/notify':{formatInboxTime:()=>'',WEBHOOK_KINDS:[]},
+   });
+   h.render(h.exports.Inbox);await tick();const text=words(h.render(h.exports.Inbox));
+   if(on) { assert.doesNotMatch(text,/23\.45|300 股/);assert.match(text,/••••/); }
+   else assert.match(text,/成本价 23\.45 元，持有 300 股/);
+   h.dispose();
+ }
+});
 test('旧摘要仅取标题业务日，盘前区分提醒日与样本日，缺失不猜',()=>{
  assert.equal(reminderTarget({title:'收盘摘要 2026-11-16',lines:[],link:'/daily-review'}).link,'/shortline?date=2026-11-16&reminder=close');
  const p=reminderTarget({title:'盘前提醒 2026-11-17',lines:['2026-11-16 连板 2 只'],link:'/shortline'});assert.match(p.link!,/date=2026-11-16/);assert.match(p.link!,/reminderDay=2026-11-17/);
@@ -163,14 +186,14 @@ test('读取超过一分钟截止后显示超时，可在下一轮重新读取',
 });
 test('指定辩论只查询 A；拒绝 B，不启动也不查同股列表',async()=>{
  const calls:string[]=[];const jobs:any[]=[];
- const h=harness('../src/verticals/finance/pages/HistoricalDebate.tsx',{'../lib/backend':{backend:{backgroundJob:(id:string)=>{calls.push(id);const d=deferred();jobs.push(d);return d.promise;}}}});
+ const h=harness('../src/verticals/finance/pages/HistoricalDebate.tsx',{'../lib/pollLoop':{pollWhileVisible:(tick:any)=>{const ctrl=new AbortController();void tick(ctrl.signal);return ()=>ctrl.abort();}},'../lib/backend':{backend:{backgroundJob:(id:string)=>{calls.push(id);const d=deferred();jobs.push(d);return d.promise;}}}});
  const props={id:'A',symbol:'600000'};h.render(h.exports.HistoricalDebate,props);jobs[0].resolve({id:'B',key:'debate:600000'});await tick();const tree=h.render(h.exports.HistoricalDebate,props);assert.match(words(tree),/不匹配/);assert.deepEqual(calls,['A']);h.dispose();
 });
 test('提醒返回焦点绑定原历史项且只消费一次；成功补读保留操作错误',async()=>{
  const reads:any[]=[],writes:any[]=[],focused:string[]=[];let key='inbox',navigation='POP';
  const h=harness('../src/verticals/finance/pages/Inbox.tsx',{'react-router-dom':{Link:'a',useLocation:()=>({key}),useNavigationType:()=>navigation},__document:{getElementById:(id:string)=>({focus:()=>focused.push(id)})},'@/lib/backend':{ApiError:Error,backend:{notify:()=>{const d=deferred();reads.push(d);return d.promise;},notifyAction:()=>{const d=deferred();writes.push(d);return d.promise;}}},'../lib/reminderTarget':{reminderTarget},'@/lib/notify':{formatInboxTime:()=>'',WEBHOOK_KINDS:[]}});
  const data=overview(1);Object.assign(data.inbox.items[0],{link:'/shortline?date=2026-11-16&reminder=close'});const render=()=>h.render(h.exports.Inbox);render();reads[0].resolve(data);await tick();let tree=render();nodes(tree).find(n=>n.type==='button'&&words(n)==='标为已读').props.onClick();writes[0].reject(Error('operation failed'));await tick();reads[1].resolve(data);await tick();tree=render();assert.match(words(tree),/operation failed/);
- const messageLink=nodes(tree).find(n=>n.type==='a');messageLink.props.onClick();
+ const messageLink=nodes(tree).find(n=>n.type==='a'&&n.props['aria-label']==='打开：合成提醒');messageLink.props.onClick();
  const returns:any[]=[];const shortline=harness('../src/verticals/finance/pages/Shortline.tsx',{'react-router-dom':{useLocation:()=>({state:messageLink.props.state}),useSearchParams:()=>[new URLSearchParams(messageLink.props.to.split('?')[1])],useNavigate:()=>((target:any)=>returns.push(target))}});
  const destination=shortline.render(shortline.exports.Shortline);nodes(destination).find(n=>n.type==='button'&&words(n)==='返回提醒')!.props.onClick();assert.deepEqual(returns,[-1]);shortline.dispose();
  h.dispose();h.remount();render();reads[2].resolve(data);await tick();render();assert.deepEqual(focused,['message-m']);h.dispose();h.remount();key='other';navigation='PUSH';render();reads[3].resolve(data);await tick();render();assert.deepEqual(focused,['message-m']);h.dispose();

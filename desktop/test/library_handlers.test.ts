@@ -15,6 +15,7 @@ test('深研断线重试只查询原任务',async()=>{
  backend:{routeTask:async()=>({route,executionAvailable:true}),runTask:async()=>{starts++;return {route,status:'running',events:[{type:'started',runId:'run-1'}]};},resumeTask:async(id:string,fp:string)=>{calls.push(`${id}:${fp}`);if(calls.length===1)throw Error('offline');return {status:'completed',events:[{type:'artifact',payload:{report:'完成'}}]};}}};
  for(const [key,field] of Object.entries({setTaskBusy:'taskBusy',setDeepRunId:'deepRunId',setDeepFingerprint:'deepFingerprint',setTaskError:'error',setTaskAnswer:'answer'}))c[key]=(value:any)=>{c[field as string]=value;};
  for(const key of ['setTaskNotice','setCancelPending','setRouteDecision'])c[key]=()=>{};
+ c.uploading={current:false};c.currentTaskRun={current:null};c.rememberRun=(id:string)=>{c.currentTaskRun.current=id;};
  const submit=vm.runInNewContext(handler('MyReports','submitTask'),c);const retry=vm.runInNewContext(handler('MyReports','retryDeep'),c);
  await submit();assert.equal(c.deepRunId,'run-1');await submit();await retry();assert.equal(starts,1);assert.deepEqual(calls,['run-1:fp','run-1:fp']);assert.equal(c.answer,'完成');
 });
@@ -22,6 +23,30 @@ test('审计保存失败保留正文，重试不重新生成',async()=>{
  let writes=0,generations=0;const contents:string[]=[];const c:any={saving:false,reflectSaved:false,reflectText:'原审计正文',ApiError:class extends Error {},addNote:async(_kind:string,_title:string,text:string)=>{contents.push(text);if(++writes===1)throw Error('disk');return [];},reflectStream:()=>{generations++;}};
  for(const [key,field] of Object.entries({setSaving:'saving',setReflectSaved:'reflectSaved',setSaveError:'saveError'}))c[key]=(value:any)=>{c[field as string]=value;};c.setNotes=()=>{};
  const save=vm.runInNewContext(handler('Notes','saveReflection'),c);await save({title:'记录'});assert.match(c.saveError,/disk/);assert.equal(c.reflectText,'原审计正文');assert.equal(c.reflectSaved,false);await save({title:'记录'});assert.equal(c.reflectSaved,true);assert.deepEqual(contents,['原审计正文','原审计正文']);assert.equal(generations,0);
+});
+test('批量上传继续处理失败文件之后的条目，重试只发送失败项',async()=>{
+ const files=['一.txt','二.txt','三.txt'].map(name=>({name,size:10}));
+ const sent:string[]=[];let refreshes=0,fail=true;
+ const c:any={busy:false,taskBusy:false,deleting:false,uploading:{current:false},uploadSequence:{current:0},uploads:[],Error,
+   fileToB64:async()=>'',api:{uploadReport:async(name:string)=>{sent.push(name);if(fail&&name==='二.txt')throw Error('解析失败');}},
+   load:async()=>{refreshes++;},setBusy:(value:boolean)=>{c.busy=value;},setUploads:(fn:any)=>{c.uploads=fn(c.uploads);}};
+ const upload=vm.runInNewContext(handler('MyReports','upload'),c);
+ const batch=upload(files);await upload(files);await batch;
+ assert.deepEqual(sent,['一.txt','二.txt','三.txt']);assert.equal(refreshes,1);
+ assert.deepEqual(Array.from(c.uploads,(row:any)=>row.state),['已入库','失败','已入库']);
+ assert.equal(c.uploads[1].error,'解析失败');fail=false;await upload([],true);
+ assert.deepEqual(sent,['一.txt','二.txt','三.txt','二.txt']);assert.equal(refreshes,2);
+ assert.deepEqual(Array.from(c.uploads,(row:any)=>row.state),['已入库','已入库','已入库']);
+});
+test('资料库深研在隐藏标签等待，切回可见才继续，离页可取消等待',async()=>{
+ let timer!:()=>void; let wake:(()=>void)|undefined;
+ const doc={hidden:true,addEventListener:(_name:string,fn:()=>void)=>{wake=fn;},removeEventListener:()=>{wake=undefined;}};
+ const wait=vm.runInNewContext(handler('MyReports','waitFor'),{document:doc,window:{setTimeout:(fn:()=>void)=>{timer=fn;return 1;},clearTimeout:()=>{}}});
+ let completed=false;
+ const active=wait(10,new AbortController().signal).then(()=>{completed=true;});timer();await Promise.resolve();
+ assert.equal(completed,false);doc.hidden=false;wake!();await active;assert.equal(completed,true);assert.equal(wake,undefined);
+ doc.hidden=true;const ctrl=new AbortController();const leaving=wait(10,ctrl.signal);timer();ctrl.abort();
+ await assert.rejects(leaving,{name:'AbortError'});assert.equal(wake,undefined);
 });
 test('引用地址变化关闭旧预览，并在资料重读后打开新引用',async()=>{
  const source=ts.createSourceFile('MyReports',fs.readFileSync(new URL('../src/verticals/finance/pages/MyReports.tsx',import.meta.url),'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);

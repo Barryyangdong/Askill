@@ -188,6 +188,17 @@ def _result_view(r: Result, charts: bool = False, sensitivity: dict | None = Non
             # 期末卖不出去的持仓完整清单(披露里超过 5 只只列前 5 只)
             "unsettled_positions")
     benchmark_is_self = "benchmark_ticker" not in m
+    # 原始指标使用小数收益率。将展示值与指标名称绑定，一起交给报告生成端。
+    report_metrics = []
+    for key, label, aliases in (("total_return", "累计收益", ["总收益", "策略收益", "区间收益"]),
+                                ("annual_return", "年化收益", ["年化回报"]),
+                                ("max_drawdown", "最大回撤", ["最大回撤幅度"]),
+                                ("benchmark_return", "基准收益", ["基准回报"]),
+                                ("avg_gross_exposure", "平均资金暴露", ["平均仓位暴露"])):
+        if isinstance(m.get(key), (float, int)):
+            report_metrics.append({"label": label, "aliases": aliases, "display": f"{m[key]:.2%}"})
+    if isinstance(m.get("fill_count"), int):
+        report_metrics.append({"label": "成交记录", "aliases": ["成交笔数"], "display": f"{m['fill_count']} 笔"})
     disclosures = [price_basis(r.plan.market.key),
                    "费率为固定假设，未建模历史费率调整及不同券商差异。",
         "trade_count 是平仓记录数（含部分数量结算），不是买卖成交笔数；fill_count 才是实际执行的成交记录数。",
@@ -240,6 +251,7 @@ def _result_view(r: Result, charts: bool = False, sensitivity: dict | None = Non
         # 只挑界面要用的,并**原样透传** —— 不在这里做换算或四舍五入,
         # 免得同一个数在报告与界面上不一致
         "metrics": {k: m[k] for k in keep if k in m},
+        "report_metrics": report_metrics,
         # 基准是**等权买入持有这几只标的本身**,除非 metrics 里带了 benchmark_ticker
         "benchmark_is_self": benchmark_is_self,
         "benchmark": None if r.benchmark is None else {

@@ -89,7 +89,7 @@ export interface DiffChange {
 }
 export type HistoryDiff =
   | { available: false; reason: string }
-  | { available: true; date: string; prev_date: string; changes: DiffChange[]; unchanged_count: number };
+  | { available: true; date: string; prev_date: string; changes: DiffChange[]; unchanged_count: number; missing_count: number };
 
 export interface ShortlineHistoryResult {
   date: string;
@@ -146,7 +146,6 @@ export function contextFor(date: string, rows: { date: string; values: Values }[
       hist_median: hist.length ? roundTo(median(hist), 2) : null,
     };
   });
-  // 一项都不在两头,说明是平淡的一天 —— 这本身也是信息
   return { available: true, date, sample_days: past.length, min_samples: MIN_SAMPLES, items, extreme_count: items.filter((x) => x.extreme).length };
 }
 
@@ -156,9 +155,11 @@ export function diffFor(date: string, rows: { date: string; values: Values }[]):
   const today = rows[rows.length - 1]!, prev = rows[rows.length - 2]!;
   if (today.date !== date) return { available: false, reason: `${date} 的读数没取到` };
   const changes: DiffChange[] = [];
+  let comparable = 0;
   for (const r of READINGS) {
     const a = prev.values[r.key] ?? null, b = today.values[r.key] ?? null;
     if (a === null || b === null) continue;
+    comparable++;
     const delta = b - a;
     // 容差:0.507 − 0.427 在浮点里是 0.08000000000000002,正好等于门槛也该算噪声(VA 原版这里会误列)
     if (Math.abs(delta) <= r.diff_eps + 1e-9) continue;
@@ -166,7 +167,8 @@ export function diffFor(date: string, rows: { date: string; values: Values }[]):
   }
   const eps = new Map(READINGS.map((r) => [r.key, r.diff_eps]));
   changes.sort((x, y) => Math.abs(y.delta) / Math.max(eps.get(y.key)!, 1e-9) - Math.abs(x.delta) / Math.max(eps.get(x.key)!, 1e-9));
-  return { available: true, date, prev_date: prev.date, changes, unchanged_count: READINGS.length - changes.length };
+  if (!comparable) return { available: false, reason: "两个日期没有可同时核对的读数" };
+  return { available: true, date, prev_date: prev.date, changes, unchanged_count: comparable - changes.length, missing_count: READINGS.length - comparable };
 }
 
 /** 从 `cn_shortline_daily` 的信封里按字段取六项。证据就是 AI 那边能引用的同一份数 */
@@ -199,18 +201,22 @@ export const noteOf = (e: unknown) => e instanceof ServiceError && e.code === "n
  * (那天是不是交易日由各端点判,不是就取不到并说明)。日 K 取不到时只有那天,gap 说明。
  */
 export async function tradeWindow(ctx: ServiceContext, date: string, days: number, signal: AbortSignal): Promise<{ window: string[]; gap: string | null; targetPresent: boolean }> {
-  if (days <= 1) return { window: [date], gap: null, targetPresent: false };
   let before: string[] = [];
   let targetPresent = false;
-  try {
-    const k = await fetchEndpoint(ctx, { endpoint: "tx_kline", symbol: "sh000002", args: { count: 100 }, consistency: { mode: "prefer_cache", max_age_ms: KLINE_MAX_AGE_MS }, signal });
-    const dates = klineBars(ctx, k.envelope, k.out_dir).map(b => b.date);
-    before = dates.filter(d => d < date).slice(-(days - 1));
-    targetPresent = dates.includes(date);
-  } catch (e) {
-    if (signal.aborted) throw e;
+  // 先复用工作台的指数快照；不足以回放所选区间时按目标日取历史窗口。
+  const start = new Date(Date.parse(date + "T00:00:00Z") - (days * 2 + 21) * 86400_000).toISOString().slice(0,10);
+  for (const args of [{count:100}, {start,end:date}] as Record<string,unknown>[]) {
+    try {
+      const k = await fetchEndpoint(ctx, {endpoint:"tx_kline",symbol:"sh000002",args,consistency:{mode:"prefer_cache",max_age_ms:KLINE_MAX_AGE_MS},signal});
+      const dates = klineBars(ctx,k.envelope,k.out_dir).map(b => b.date);
+      before = [...new Set([...before,...dates.filter(d => d < date)])].sort();
+      targetPresent ||= dates.includes(date);
+      if (before.length >= days - 1 && (targetPresent || dates.some(d => d > date))) break;
+    } catch (error) {
+      if (signal.aborted) throw error;
+    }
   }
-  return { window: [...before, date], gap: before.length ? null : "上证A股指数日 K 没取到,列不出之前的交易日,只看这一天", targetPresent };
+  return { window: [...(days > 1 ? before.slice(1-days) : []), date], gap: before.length || targetPresent && days === 1 ? null : "上证A股指数日 K 没取到,列不出之前的交易日,只看这一天", targetPresent };
 }
 
 export async function shortlineLimitTrend(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()) {

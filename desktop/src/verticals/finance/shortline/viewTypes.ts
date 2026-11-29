@@ -29,7 +29,7 @@ export type HistoryContext =
 export interface DiffChange { key: string; label: string; unit: string; kind: ReadingKind; prev: number; cur: number; delta: number; hotter: boolean }
 export type HistoryDiff =
   | { available: false; reason: string }
-  | { available: true; date: string; prev_date: string; changes: DiffChange[]; unchanged_count: number };
+  | { available: true; date: string; prev_date: string; changes: DiffChange[]; unchanged_count: number; missing_count?: number };
 export interface HistoryResult {
   date: string;
   days: number;

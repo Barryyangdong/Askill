@@ -21,6 +21,16 @@ function deferred<T>() {
 }
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
+test("终态详情不再定时刷新，重新可见也不会重开查询", async () => {
+ const ft = fakeTimers(); let hidden = true, reads = 0;
+ const poll = startPollLoop({timers:ft.timers, idleMs:5000, onState:()=>{},
+   shouldRun:()=>!hidden, tick:async()=>{ reads++; return null; }});
+ ft.fireAll(); assert.equal(reads,0);
+ hidden=false; poll.kick(); await flush();
+ assert.equal(reads,1);assert.equal(ft.pending.size,0);
+ poll.kick();await flush();assert.equal(reads,1);poll.stop();
+});
+
 function harness(shouldRun = () => true) {
   const ft = fakeTimers();
   const calls: ReturnType<typeof deferred<number>>[] = [];

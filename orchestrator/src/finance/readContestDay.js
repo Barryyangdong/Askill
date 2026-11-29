@@ -18,6 +18,16 @@ export function contestViewerId() {
   return ids.size===1 ? [...ids][0] : '';
 }
 
+// Both dense ranks (1, 2, 2, 3) and competition ranks (1, 2, 2, 4) occur.
+export function validContestRanks(ranks) {
+  const sorted = [...ranks].sort((a,b) => a-b);
+  return sorted.every((rank,i) => {
+    const prior = sorted[i-1] ?? 0;
+    return Number.isSafeInteger(rank) && rank > 0 &&
+      (rank === prior || rank === prior + 1 || rank === i + 1);
+  });
+}
+
 // This function also runs as a bookmark in the user's official contest tab.
 export async function readContestDay(scope) {
   const fail = message => { throw new Error(message); };
@@ -144,8 +154,6 @@ export async function readContestDay(scope) {
         const exposure=exposureText==='空仓'?0:percent(exposureText);
         const hints=[...row.querySelectorAll('[title]')].filter(visible).map(e=>e.title).join(' ');
         const status=row.innerText+' '+hints;
-        const state=missing?'missing':/请假/.test(status)?'leave':/满仓停牌/.test(status)?'suspended':
-          /没有更新报单|未更新/.test(status)||dayReturn===null?'unknown':'published';
         let holdings={symbols:[],holdingsState:'unknown'};
         if (!missing) {
           const trade=cells[6], toggle=[...(trade?.querySelectorAll('*')||[])].find(el=>visible(el)&&['展开','收起'].includes(text(el)));
@@ -156,6 +164,10 @@ export async function readContestDay(scope) {
           } else if(text(trade).includes('解锁')) holdings.holdingsState='partial';
           if (exposureText==='空仓' && text(trade)==='空仓') holdings.holdingsState='empty';
         }
+        const hasDailyDisclosure = dayReturn !== null || exposure !== null ||
+          holdings.symbols.length > 0 || holdings.holdingsState === 'empty';
+        const state=missing?'missing':/请假/.test(status)?'leave':/满仓停牌/.test(status)?'suspended':
+          /没有更新报单|未更新/.test(status)||!hasDailyDisclosure?'unknown':'published';
         players.set(id,{id,name,rank,totalReturn,dayReturn,exposure,state,...holdings});
         progress.textContent='短线王 · 第 '+page+' / '+pages+' 页 · '+players.size+' 名';
       }
@@ -169,9 +181,9 @@ export async function readContestDay(scope) {
     }
     context();
     const records=[...players.values()];
-    const ranks=records.map(p=>p.rank).filter(r=>r!==null).sort((a,b)=>a-b);
+    const ranks=records.map(p=>p.rank).filter(r=>r!==null);
     const advertised=Number(document.body.innerText.match(/参赛人数[：:]\s*([\d,]+)/)?.[1]?.replaceAll(',',''));
-    const rankComplete=records.length===advertised && ranks.length===records.length && ranks.every((r,i)=>r===i+1);
+    const rankComplete=records.length===advertised && ranks.length===records.length && validContestRanks(ranks);
     const result={schemaVersion:1,...(visibleOnly?{access:'visible'}:{}),sourceUserId:scope.userId,sourceMatchSeq:scope.seq,matchId:scope.matchId,matchName:scope.matchName,
       divisionId:'all',divisionName:'全部选手',date,rankComplete,players:records};
     if (scope.date) { controls.remove(); return result; }

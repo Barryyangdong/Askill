@@ -1,8 +1,9 @@
+import { privateDisplay } from "@/lib/privacy";
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { backend, type LedgerRecord } from '../lib/backend';
 
-export function CalendarTargets({revision}: {revision:string}) {
+export function CalendarTargets({revision, hide = false}: {revision:string; hide?:boolean}) {
  const [params]=useSearchParams();
  const messageId=params.get('message');
  const [messageReply,setMessageReply]=useState<{id:string;value:Awaited<ReturnType<typeof backend.calendarReminder>>}|null>(null);
@@ -21,6 +22,6 @@ export function CalendarTargets({revision}: {revision:string}) {
  if(!targets.length)return null;
  return <section aria-label="提醒关联对象" className="mb-4 rounded border border-primary p-3"><h2>提醒关联对象</h2>{message?.message&&<details><summary>{message.message.title} · 原消息</summary>{message.message.lines.map((line,i)=><p key={i}>{line}</p>)}</details>}{error?<p role="alert">{error}<button onClick={()=>setRetry(n=>n+1)}>重试原记录</button></p>:!records?<p role="status">正在核对原记录…</p>:targets.map(t=>{
  const r=records.find(x=>x.id===t.id);const changed=!!(r&&t.due&&String(r.due??r.review_by??'')!==t.due);
- return <article key={t.id} className="my-2"><p>记录 {t.id} · 原日期 {t.due??'未记录'}</p>{!r?<p>原记录已删除或无法定位，未选择其他记录。</p>:<><p>{String(r.statement??r.title??'')} · 当前状态 {({pending:'待复核',met:'已裁决：兑现 / 条件命中',broken:'已裁决：未兑现 / 触发证伪',dropped:'已停止',active:'进行中',closed:'已结束',done:'已完成'} as Record<string,string>)[String(r.status)]??String(r.status??'未记录')} · 当前日期 {String(r.due??r.review_by??'未记录')}</p>{changed&&<p>原记录已改期，请按当前日期复核。</p>}{kind==='criterion'&&r.status==='pending'&&!changed&&<a href={`#criterion-${encodeURIComponent(t.id)}`} onClick={e=>{const node=document.getElementById(`criterion-${t.id}`);if(node){e.preventDefault();node.scrollIntoView({block:'center'});node.focus();}}}>定位这条待判判据</a>}</>}</article>;
+ return <article key={t.id} className="my-2"><p>记录 {t.id} · 原日期 {t.due??'未记录'}</p>{!r?<p>原记录已删除或无法定位，未选择其他记录。</p>:<><p>{privateDisplay(hide, String(r.statement??r.title??''))} · 当前状态 {({pending:'待复核',met:'已裁决：兑现 / 条件命中',broken:'已裁决：未兑现 / 触发证伪',dropped:'已停止',active:'进行中',closed:'已结束',done:'已完成'} as Record<string,string>)[String(r.status)]??String(r.status??'未记录')} · 当前日期 {String(r.due??r.review_by??'未记录')}</p>{changed&&<p>原记录已改期，请按当前日期复核。</p>}{kind==='criterion'&&r.status==='pending'&&!changed&&<a href={`#criterion-${encodeURIComponent(t.id)}`} onClick={e=>{const node=document.getElementById(`criterion-${t.id}`);if(node){e.preventDefault();node.scrollIntoView({block:'center'});node.focus();}}}>定位这条待判判据</a>}</>}</article>;
  })}</section>;
 }

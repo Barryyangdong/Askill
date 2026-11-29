@@ -1,65 +1,76 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { backend, type BackgroundJob, type DebateState } from "../lib/backend";
+import { backend, type BackgroundJob, type DebateState, type RunListItem } from "../lib/backend";
+import { jobStatusLabel, taskRows } from "../lib/taskResults";
+import { pollWhileVisible } from "../lib/pollLoop";
 import { PageHeader } from "../components/ui/PageHeader";
 import { DebateReport } from "../components/DebateReport";
 import { JourneyLink } from "../components/JourneyLink";
 import { MonitorStatus } from "../components/MonitorStatus";
 import { hydrateNotes, loadNotes } from "../lib/notes";
 
-const labels: Record<string,string> = { running: "进行中", cancelling: "正在中止", completed: "已完成", failed: "未完成", cancelled: "已中止" };
-const statusLabel=(job:BackgroundJob)=>job.status==='completed'&&job.outcome==='needs_input'?'等待补充参数':labels[job.status]??job.status;
 export function Tasks() {
   const [params,setParams]=useSearchParams();
   const [filter,setFilter]=useState('all');
   const [jobs, setJobs] = useState<BackgroundJob[]>([]);
+  const [runs, setRuns] = useState<RunListItem[] | null>(null);
+  const [runsError, setRunsError] = useState(false);
+  const [runPages, setRunPages] = useState<string[]>([]);
+  const beforeRun = runPages.at(-1);
+  const [hasOlderRuns, setHasOlderRuns] = useState(false);
   const selected = params.get('job')??"";
   const [received, setDetail] = useState<BackgroundJob | null>(null);
   const detail = received?.id === selected ? received : null;
   const [error, setError] = useState("");
   const [healthError, setHealthError] = useState(false);
-  const [health,setHealth]=useState<Awaited<ReturnType<typeof backend.sourceHealth>>>([]);
+  const [health,setHealth]=useState<Awaited<ReturnType<typeof backend.sourceHealth>> | null>(null);
   const [listLoading,setListLoading]=useState(true);
   const [detailError,setDetailError]=useState('');
   const [refreshVersion,setRefreshVersion]=useState(0);
   const [archiveMatch,setArchiveMatch]=useState<{job:string; id:string}|null>(null);
   useEffect(()=>{
-    if(!selected || !detail || detail.status === 'running')return;
+    if(!selected || !detail || ['running','cancelling'].includes(detail.status))return;
     let gone=false;
     void hydrateNotes().then(()=>{if(gone)return;const found=loadNotes().filter(n=>n.source?.job===selected);setArchiveMatch(found.length===1?{job:selected,id:found[0]!.id}:null);}).catch(()=>{if(!gone)setArchiveMatch(null);});
     return()=>{gone=true;};
   },[selected,detail?.status]);
+  useEffect(() => pollWhileVisible(async signal => {
+    try {
+      const rows = await backend.backgroundJobs(signal);
+      if (!signal.aborted) { setJobs(rows); setError(''); }
+      return rows.some(j => ['running','cancelling'].includes(j.status)) ? 2000 : 15000;
+    } catch { if (!signal.aborted) setError('任务列表暂未更新，已有任务仍在后台运行。'); return 10000; }
+    finally { if (!signal.aborted) setListLoading(false); }
+  }, 10000), [refreshVersion]);
+  useEffect(() => pollWhileVisible(async signal => {
+    try {
+      const rows = await backend.runs(51, signal, beforeRun);
+      if (!signal.aborted) {
+        setRuns(rows.slice(0, 50)); setHasOlderRuns(rows.length > 50); setRunsError(false);
+      }
+    } catch { if (!signal.aborted) setRunsError(true); }
+    return 30000;
+  }, 30000), [refreshVersion, beforeRun]);
   useEffect(() => {
-    let disposed=false; let timer:ReturnType<typeof setTimeout>;
-    const refresh=async()=>{
-      try{const rows=await backend.backgroundJobs();if(!disposed){setJobs(rows);setError('');}}
-      catch{if(!disposed)setError('任务列表暂未更新，已有任务仍在后台运行。');}
-      finally{if(!disposed){setListLoading(false);timer=setTimeout(refresh,2000);}}
-    };
-    void refresh();return()=>{disposed=true;clearTimeout(timer);};
-  },[refreshVersion]);
-  useEffect(()=>{
-    if(!selected)return;
-    let disposed=false;let timer:ReturnType<typeof setTimeout>;
+    if (!selected) return;
     setDetailError('');
-    const refresh=async()=>{
-      try{const job=await backend.backgroundJob(selected);if(!disposed){setDetail(job);setDetailError('');}}
-      catch{if(!disposed)setDetailError('所选任务暂时无法读取。可重试或选择其他任务。');}
-      finally{if(!disposed)timer=setTimeout(refresh,2000);}
-    };
-    void refresh();return()=>{disposed=true;clearTimeout(timer);};
-  },[selected,refreshVersion]);
-  useEffect(()=>{
-    let disposed=false;let timer:ReturnType<typeof setTimeout>;
-    const refresh=async()=>{
-      try{const sources=await backend.sourceHealth();if(!disposed){setHealth(sources);setHealthError(false);}}
-      catch{if(!disposed)setHealthError(true);}
-      finally{if(!disposed)timer=setTimeout(refresh,30000);}
-    };
-    void refresh();return()=>{disposed=true;clearTimeout(timer);};
-  },[]);
-  const matches=(job:BackgroundJob)=>filter==='all'||(filter==='active'&&['running','cancelling'].includes(job.status))||(filter==='attention'&&(job.status==='failed'||job.outcome==='needs_input'))||(filter==='done'&&job.status==='completed'&&job.outcome!=='needs_input');
-  const visibleJobs=jobs.filter(matches);
+    return pollWhileVisible(async signal => {
+      try {
+        const job = await backend.backgroundJob(selected, 0, signal);
+        if (!signal.aborted) { setDetail(job); setDetailError(''); }
+        return ['running','cancelling'].includes(job.status) ? 2000 : null;
+      } catch { if (!signal.aborted) setDetailError('所选任务暂时无法读取。可重试或选择其他任务。'); return 10000; }
+    }, 10000);
+  }, [selected, refreshVersion]);
+  useEffect(() => pollWhileVisible(async signal => {
+    try {
+      const sources = await backend.sourceHealth();
+      if (!signal.aborted) { setHealth(sources); setHealthError(false); }
+    } catch { if (!signal.aborted) setHealthError(true); }
+    return 30000;
+  }, 30000), []);
+  const rows = taskRows(jobs, runs ?? []);
+  const visibleJobs = rows.filter(row => filter === 'all' || row.group === filter);
   const state = [...(detail?.events ?? [])].reverse().find(r => r.event.type === "done" || r.event.type === "state")?.event as { state?: DebateState } | undefined;
   const latestPreview=(id:string)=>[...(detail?.events??[])].reverse().find(r=>r.event.type==='preview'&&r.event.stage===id)?.event as {text?:string}|undefined;
   const dossier=[...(detail?.events??[])].reverse().find(r=>r.event.type==='dossier')?.event as {title?:string;loaded?:number;total?:number}|undefined;
@@ -67,28 +78,38 @@ export function Tasks() {
   return <div>
     <PageHeader title="任务中心" subtitle="后台运行 · 离开页面继续处理" />
     <MonitorStatus />
-    <details className="mb-4 rounded border border-border p-3"><summary className="cursor-pointer text-sm">数据源状态 · {health.filter(r=>r.consecutive_failures>0).length} 项最近失败</summary>
+    <details className="mb-4 rounded border border-border p-3"><summary className="cursor-pointer text-sm">数据源状态 · {healthError || !health ? "最近失败数未知" : `${health.filter(r=>r.consecutive_failures>0).length} 项最近失败`}</summary>
       {healthError && <p role="status" className="text-xs text-warning">数据源统计暂未更新，任务状态独立更新。</p>}
-      <div className="mt-3 overflow-auto"><table className="w-full text-left text-xs"><thead><tr><th>来源端点</th><th>成功 / 失败</th><th>缓存命中</th><th>直连成功率</th><th>近100次耗时 P50 / P95</th><th>最近耗时</th><th>最近访问</th></tr></thead><tbody>{health.map(r=><tr key={r.endpoint} className="border-t border-border"><td className="py-2">{r.endpoint}</td><td className={r.consecutive_failures?"text-warning":""}>{r.success} / {r.failed}</td><td>{r.cached}</td><td>{r.success_rate==null?"—":`${(r.success_rate*100).toFixed(1)}%`}</td><td>{r.p50_ms==null?"—":`${r.p50_ms} / ${r.p95_ms} ms`}<span className="ml-2 text-muted-foreground">n={r.latency_samples??0}</span></td><td>{r.last_ms} ms</td><td>{new Date(r.last_at).toLocaleString("zh-CN")}</td></tr>)}</tbody></table></div>
+      <div className="mt-3 overflow-auto"><table className="w-full text-left text-xs"><thead><tr><th>来源端点</th><th>成功 / 失败</th><th>缓存命中</th><th>直连成功率</th><th>近100次耗时 P50 / P95</th><th>最近耗时</th><th>最近访问</th></tr></thead><tbody>{health?.map(r=><tr key={r.endpoint} className="border-t border-border"><td className="py-2">{r.endpoint}</td><td className={r.consecutive_failures?"text-warning":""}>{r.success} / {r.failed}</td><td>{r.cached}</td><td>{r.success_rate==null?"—":`${(r.success_rate*100).toFixed(1)}%`}</td><td>{r.p50_ms==null?"—":`${r.p50_ms} / ${r.p95_ms} ms`}<span className="ml-2 text-muted-foreground">n={r.latency_samples??0}</span></td><td>{r.last_ms} ms</td><td>{new Date(r.last_at).toLocaleString("zh-CN")}</td></tr>)}</tbody></table></div>
       <p className="mt-2 text-xs text-muted-foreground">本机观测；缓存命中单列，成功次数不代表行情实时性。</p>
     </details>
     {error && <p role="alert" className="mb-3 text-sm text-warning">{error}</p>}
     <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
       <section aria-label="后台任务" className="space-y-2">
         <div role="group" aria-label="任务状态筛选" className="mb-3 flex flex-wrap gap-1 text-xs">{[['all','全部'],['active','进行中'],['attention','待处理'],['done','已完成']].map(([key,label])=><button key={key} type="button" aria-pressed={filter===key} className={`rounded px-2 py-2 ${filter===key?'bg-muted text-foreground':'text-muted-foreground'}`} onClick={()=>setFilter(key!)}>{label}</button>)}</div>
-        {!!jobs.length&&!visibleJobs.length&&<p role="status" className="p-3 text-xs text-muted-foreground">这个状态下没有任务。</p>}
+        {!listLoading && !runsError && !error && runs && !!rows.length && !visibleJobs.length && <p role="status" className="p-3 text-xs text-muted-foreground">这个状态下没有任务。</p>}
 
-        {listLoading&&<p role="status" className="p-4 text-sm text-muted-foreground">正在读取任务列表…</p>}
-        {!listLoading&&!error&&!jobs.length && <p className="p-4 text-sm text-muted-foreground">还没有后台任务。发起多空辩论或回测后可在此跟踪。</p>}
-        {visibleJobs.map(j => <button key={j.id} aria-pressed={selected === j.id} onClick={() => { setParams(previous=>{const next=new URLSearchParams(previous);next.set("job",j.id);return next;},{replace:true}); }} className={`w-full rounded border p-3 text-left ${selected === j.id ? "border-primary" : "border-border"}`}>
-          <span className="flex justify-between text-sm"><strong>{j.title}</strong><span>{statusLabel(j)}</span></span>
-          <time className="mt-1 block text-xs text-muted-foreground">{new Date(j.created_at).toLocaleString("zh-CN")}</time>
-        </button>)}
+        {(listLoading || (!runs && !runsError)) && <p role="status" className="p-4 text-sm text-muted-foreground">正在读取任务列表…</p>}
+        {runsError && <p role="status" className="text-sm text-warning">深研列表暂未更新。 <button className="underline" onClick={()=>setRefreshVersion(n=>n+1)}>重试</button></p>}
+        {!listLoading && !error && !runsError && runs && !rows.length && <p className="p-4 text-sm text-muted-foreground">还没有后台任务。发起深研、多空辩论或回测后可在此跟踪。</p>}
+        {visibleJobs.map(row => {
+          const body = <><span className="flex justify-between gap-2 text-sm"><strong>{row.title}</strong><span>{row.label}</span></span>
+            <span className="mt-1 block break-all text-xs text-muted-foreground">{row.date && new Date(row.date).toLocaleString("zh-CN")}{row.href && ` · ${row.id}`}</span></>;
+          const cls = "block w-full rounded border p-3 text-left ";
+          return row.href
+            ? <JourneyLink key={'run:'+row.id} className={cls+'border-border'} context={{symbol: ""}} to={row.href}>{body}</JourneyLink>
+            : <button key={'job:'+row.id} aria-pressed={selected === row.id} className={cls+(selected === row.id ? "border-primary" : "border-border")}
+                onClick={() => setParams(previous => { const next = new URLSearchParams(previous); next.set("job",row.id); return next; }, {replace:true})}>{body}</button>;
+        })}
+        {(hasOlderRuns || beforeRun) && <div className="flex gap-3 text-xs">
+          {beforeRun && <button type="button" className="text-primary underline" onClick={() => { setRuns(null); setHasOlderRuns(false); setRunPages(p => p.slice(0,-1)); }}>上一页深研</button>}
+          {hasOlderRuns && runs?.length && <button type="button" className="text-primary underline" onClick={() => { setRunPages(p => [...p, runs[runs.length-1]!.run_id]); setHasOlderRuns(false); setRuns(null); }}>查看更早的深研</button>}
+        </div>}
       </section>
       <section className="min-w-0 rounded border border-border p-4">
         {detailError&&<p role="alert" className="mb-3 text-sm text-warning">{detailError} <button type="button" className="underline" onClick={()=>setRefreshVersion(n=>n+1)}>重试</button></p>}
         {!detail ? <p role="status" className="text-sm text-muted-foreground">{selected ? (detailError ? "任务内容尚未取得。" : "正在读取所选任务…") : "选择任务查看阶段和已生成内容。"}</p> : <>
-          <div className="mb-4 flex flex-wrap items-center gap-3 text-sm"><strong>{detail.title} · {statusLabel(detail)}</strong>
+          <div className="mb-4 flex flex-wrap items-center gap-3 text-sm"><strong>{detail.title} · {jobStatusLabel(detail)}</strong>
             {detail.key.startsWith("debate:") && <JourneyLink className="text-primary" to={`/debate?job=${encodeURIComponent(detail.id)}&symbol=${encodeURIComponent(detail.key.slice(7))}`}>打开辩论</JourneyLink>}
             {detail.key.startsWith("guided:backtest:")&&<JourneyLink className="text-primary" to={`/backtest?job=${encodeURIComponent(detail.id)}`}>查看回测结果 / 继续补充</JourneyLink>}
             {archiveMatch?.job===detail.id?<JourneyLink className="text-primary" to={`/notes?id=${encodeURIComponent(archiveMatch.id)}`}>查看本轮记录</JourneyLink>:<><JourneyLink className="text-primary" to="/notes">浏览全部记录</JourneyLink><span className="text-xs text-muted-foreground">本轮归档尚无法可靠关联，请以任务内成果为准。</span></>}

@@ -32,7 +32,7 @@ const ADJUSTS: { key: Adjust; label: string }[] = [{ key: "qfq", label: "前复�
  * 个股走势：K 线 + 均线 + 成交量。数据来自 K 线工具（不需要接 AI）。
  * 🔴 只画行情，不画买卖点；红涨绿跌。
  */
-export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, compact = false, syncGroup, intelGroup, intelFirstSymbol, intelGroupSymbol }: { symbol: string; title?: string; action?: ReactNode; initialPeriod?: Period; asOf?: string; compact?: boolean; syncGroup?:string; intelGroup?:number; intelFirstSymbol?:string; intelGroupSymbol?:string }) {
+export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, compact = false, syncGroup, intelGroup, intelFirstSymbol, intelGroupSymbol, onChartDay }: { symbol: string; title?: string; action?: ReactNode; initialPeriod?: Period; asOf?: string; compact?: boolean; syncGroup?:string; intelGroup?:number; intelFirstSymbol?:string; intelGroupSymbol?:string; onChartDay?:(symbol:string, day:string | undefined)=>void }) {
   const palette = usePalette();
   const annotations=useLocalPreference('chart-settings',()=>parseChartSettings(null),parseChartSettings);
   const {on:hide}=usePrivacyMode();
@@ -106,6 +106,8 @@ export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, 
   const replayActive = replay && aShareCode;
   const replayIndex = Math.max(0, Math.min(step ?? Infinity, (sourceView?.series.dates.length ?? 1) - 1));
   const view = sourceView && replayActive ? replayView(sourceView, sourceView.series.dates[replayIndex]!) : sourceView;
+  const lastDay = view?.last.slice(0,10);
+  useEffect(() => { onChartDay?.(symbol,lastDay); },[symbol,lastDay,onChartDay]);
   const events=useMemo(()=>chartEvents(eventData?.code===eventCode?eventData.items:[],view?.series.dates??[],view?.series.close??[],eventsVisible),[eventData,eventCode,view,eventsVisible]);
   const option = useMemo(() => {
     if(!view)return null;
@@ -156,7 +158,8 @@ export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, 
       </div>}
 
       {replayActive && <p className="mb-3 text-xs text-warning">不复权日线 · 使用当前历史数据回看，不等同当时可得数据快照；不用于验证策略收益。</p>}
-      {asOf && rawView && !sourceView && <p role="status" className="text-xs text-muted-foreground">行情源返回的日线未覆盖所选交易日。</p>}
+      {asOf && rawView && !sourceView && <p role="status" className="text-xs text-muted-foreground">未取得截至 {asOf} 的不复权日线。</p>}
+      {asOf && sourceView && sourceView.last < asOf && <p role="status" className="text-xs text-warning">{asOf} 缺少日线，最后可用交易日为 {sourceView.last}。</p>}
       {replayActive && sourceView && !view && <p role="alert" className="text-xs text-warning">当前序列不满足回看要求，请刷新后重试。</p>}
       {replayActive && view && sourceView && <div tabIndex={0} aria-label="逐日回看控制，左右方向键切换交易日" onKeyDown={e=>{
         if(e.target!==e.currentTarget)return;
@@ -187,7 +190,7 @@ export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, 
           {structure && <KlineStructure view={view} />}
           <div className="mt-2 space-y-0.5 text-[11px] leading-5 text-muted-foreground">
             {minute&&<p>最近最多 320 根 · 北京时间 · 末根可能未结束</p>}
-            {view.notes.length>0&&<ContextHelp label="数据口径与限制">{view.notes.map((n) => <p key={n}>{n}</p>)}</ContextHelp>}
+            {!replayActive && view.notes.length>0&&<ContextHelp label="数据口径与限制">{view.notes.map((n) => <p key={n}>{n}</p>)}</ContextHelp>}
             <DataStamp mode="history" dataAt={view.last} fetchedAt={view.fetchedAt} source={view.source} cached={view.cached} />
             <p>{view.periodLabel} {view.bars} 根（{view.first} 至 {view.last}）。</p>
             <ContextHelp label="图表操作与口径">拖动下方滑条或图表看更早；Ctrl 滚轮或双指捏合缩放。均线为收盘价的简单移动平均。</ContextHelp>

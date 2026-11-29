@@ -1,0 +1,97 @@
+{
+  "id": "ghzw",
+  "name": "股海贼王",
+  "version": "public-methods-1",
+  "summary": "先找出推动涨停的事件，再看同题材是否有多只股票跟涨。",
+  "quotes": [],
+  "methods": [],
+  "cases": [],
+  "referenceProfile": {
+    "source": "Float Future 人物资料整理",
+    "asOf": "2026-11-25",
+    "url": "https://github.com/wbh604/UZI-Skill/blob/1306528f989987a79547d550f206ad93e48c5772/docs/ghzw-dossier.md",
+    "scope": "根据公开资料归纳的观察方法。",
+    "metrics": [],
+    "rules": [
+      {
+        "title": "题材主线确认",
+        "condition": "存在正面催化且情绪热度 ≥ 55。",
+        "observation": "先找出推动涨停的事件，再看同题材是否有多只股票跟涨。",
+        "weight": 5,
+        "reversal": "如果同题材股票陆续走弱、反弹没有资金接力，或大盘出现普遍性下跌，就重新评估原判断。",
+        "sourceLinks": [
+          {
+            "date": "2026-11-25",
+            "url": "https://github.com/wbh604/UZI-Skill/blob/1306528f989987a79547d550f206ad93e48c5772/docs/ghzw-dossier.md"
+          }
+        ]
+      },
+      {
+        "title": "涨停基因 / 龙虎活跃",
+        "condition": "近 30 日龙虎榜次数 ≥ 1，或近期有涨停。",
+        "observation": "回看近期涨停和龙虎榜记录，观察这只股票是否持续受到资金关注。",
+        "weight": 4,
+        "reversal": "如果同题材股票陆续走弱、反弹没有资金接力，或大盘出现普遍性下跌，就重新评估原判断。",
+        "sourceLinks": [
+          {
+            "date": "2026-11-25",
+            "url": "https://github.com/wbh604/UZI-Skill/blob/1306528f989987a79547d550f206ad93e48c5772/docs/ghzw-dossier.md"
+          }
+        ]
+      },
+      {
+        "title": "盘口强度",
+        "condition": "处于 Stage 2 上升阶段，且有量能放大的数据；缺少量能数据时跳过该项。",
+        "observation": "观察股价走强时成交量是否同时放大。",
+        "weight": 4,
+        "reversal": "如果同题材股票陆续走弱、反弹没有资金接力，或大盘出现普遍性下跌，就重新评估原判断。",
+        "sourceLinks": [
+          {
+            "date": "2026-11-25",
+            "url": "https://github.com/wbh604/UZI-Skill/blob/1306528f989987a79547d550f206ad93e48c5772/docs/ghzw-dossier.md"
+          }
+        ]
+      },
+      {
+        "title": "逻辑硬的低位票",
+        "condition": "距年内高点跌幅严格超过 25%，且存在正面催化。",
+        "observation": "股价距年内高点仍有明显回落时，核对题材是否出现了新的推动因素。",
+        "weight": 3,
+        "reversal": "如果同题材股票陆续走弱、反弹没有资金接力，或大盘出现普遍性下跌，就重新评估原判断。",
+        "sourceLinks": [
+          {
+            "date": "2026-11-25",
+            "url": "https://github.com/wbh604/UZI-Skill/blob/1306528f989987a79547d550f206ad93e48c5772/docs/ghzw-dossier.md"
+          }
+        ]
+      },
+      {
+        "title": "时代情绪载体",
+        "condition": "行业或名称包含 AI、人工智能、机器人、无人驾驶、智能驾驶、算力、半导体、低空或固态电池。",
+        "observation": "比较同题材的几只股票，看市场关注集中在哪一只。",
+        "weight": 3,
+        "reversal": "如果同题材股票陆续走弱、反弹没有资金接力，或大盘出现普遍性下跌，就重新评估原判断。",
+        "sourceLinks": [
+          {
+            "date": "2026-11-25",
+            "url": "https://github.com/wbh604/UZI-Skill/blob/1306528f989987a79547d550f206ad93e48c5772/docs/ghzw-dossier.md"
+          }
+        ]
+      },
+      {
+        "title": "流动性可进出",
+        "condition": "情绪热度 ≥ 40，或近 30 日龙虎榜次数 ≥ 1；这是代理指标，不直接证明流动性。",
+        "observation": "观察交易活跃度，判断较大的仓位能否顺利进出。",
+        "weight": 2,
+        "reversal": "如果同题材股票陆续走弱、反弹没有资金接力，或大盘出现普遍性下跌，就重新评估原判断。",
+        "sourceLinks": [
+          {
+            "date": "2026-11-25",
+            "url": "https://github.com/wbh604/UZI-Skill/blob/1306528f989987a79547d550f206ad93e48c5772/docs/ghzw-dossier.md"
+          }
+        ]
+      }
+    ],
+    "invalidation": "如果同题材股票陆续走弱、反弹没有资金接力，或大盘出现普遍性下跌，就重新评估原判断。"
+  }
+}

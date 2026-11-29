@@ -10,6 +10,7 @@ import { cmpVersion, minimalEnv, runDoctor, scanSecrets, type Exec } from "../sr
 import { assertDataRootInside, detectPython, gitignoreCovers, initOptionsFromArgs, runInit } from "../src/init.ts";
 import { parseArgs } from "../src/run.ts";
 import { startupMissingFiles } from "../src/startup.ts";
+import { serviceContext } from "../src/service.ts";
 import { executableCandidates, loadSavedAgentPaths, type LocalAgentStatus } from "../src/local_agent_runtime.ts";
 
 
@@ -17,6 +18,16 @@ import "../src/finance/register.ts";   // 测试文件也是入口:插件要先�
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** 子进程环境里的 HOME 用空的假目录:测试不依赖开发者机器上的任何用户级配置 */
 const FAKE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "vra-fake-home-"));
+
+/** 无符号链接权限的 Windows 也能用 junction 检查跨根和悬空的重解析点。 */
+function fixtureLink(target: string, destination: string): void {
+  try {
+    fs.symlinkSync(target, destination);
+  } catch (error) {
+    if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+    fs.symlinkSync(target, destination, "junction");
+  }
+}
 
 function tmpRepo(): string {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "vra-init-"));
@@ -95,23 +106,26 @@ test("init:幂等建 .local 目录 + 配置骨架 + .gitignore;已有配置不�
   const pyRel = process.platform === "win32" ? path.join(".venv", "Scripts", "python.exe") : path.join(".venv", "bin", "python");
   fs.mkdirSync(path.dirname(path.join(repo, pyRel)), { recursive: true }); fs.writeFileSync(path.join(repo, pyRel), "");
   assert.equal(detectPython(repo), path.join(repo, pyRel));
+  const env = {VRA_DATA_ROOT:path.join(repo,"empty-test-data")};
+  assert.equal(serviceContext({repoRoot:repo,env}).python,path.join(repo,pyRel));
+  assert.equal(serviceContext({repoRoot:repo,env:{...env,VRA_PYTHON:"custom-python"}}).python,"custom-python");
   assert.equal(detectPython(repo, "/explicit"), "/explicit");
   // 数据根逃出产品根 → 拒绝(词法 / 符号链接 / realpath 三种)
   const repo2 = tmpRepo(); fs.writeFileSync(path.join(repo2, "vibe-research.config.json"), JSON.stringify({ paths: { data_root: "../outside" } }));
   assert.throws(() => runInit({ repoRoot: repo2 }), /不在产品根/);
-  const repo3 = tmpRepo(); const outside = fs.mkdtempSync(path.join(os.tmpdir(), "vra-out-")); fs.symlinkSync(outside, path.join(repo3, ".local"));
+  const repo3 = tmpRepo(); const outside = fs.mkdtempSync(path.join(os.tmpdir(), "vra-out-")); fixtureLink(outside, path.join(repo3, ".local"));
   assert.throws(() => runInit({ repoRoot: repo3 }), /符号链接|产品根之外/);
   assert.ok(!fs.existsSync(path.join(outside, "config.json")), "不得写到符号链接指向的仓库外目录");
-  const repo4 = tmpRepo(); fs.mkdirSync(path.join(repo4, "data")); fs.symlinkSync(outside, path.join(repo4, "data", "link"));
+  const repo4 = tmpRepo(); fs.mkdirSync(path.join(repo4, "data")); fixtureLink(outside, path.join(repo4, "data", "link"));
   fs.writeFileSync(path.join(repo4, "vibe-research.config.json"), JSON.stringify({ paths: { data_root: "data/link/.local" } }));
   assert.throws(() => assertDataRootInside(repo4, path.join(repo4, "data", "link", ".local")), /产品根之外/, "祖先是符号链接也拒绝");
   // 悬空符号链接:.gitignore → 拒绝且不在仓库外创建文件;.local → 拒绝;子目录是(悬空)符号链接 → 拒绝
   const repo6 = tmpRepo(); const dangling = path.join(os.tmpdir(), `vra-dangling-${process.pid}`, "nope");
-  fs.symlinkSync(dangling, path.join(repo6, ".gitignore"));
+  fixtureLink(dangling, path.join(repo6, ".gitignore"));
   assert.throws(() => runInit({ repoRoot: repo6 }), /符号链接/); assert.ok(!fs.existsSync(dangling));
-  const repo7 = tmpRepo(); fs.symlinkSync(dangling, path.join(repo7, ".local"));
+  const repo7 = tmpRepo(); fixtureLink(dangling, path.join(repo7, ".local"));
   assert.throws(() => runInit({ repoRoot: repo7 }), /符号链接/); assert.ok(!fs.existsSync(dangling));
-  const repo8 = tmpRepo(); fs.mkdirSync(path.join(repo8, ".local")); fs.symlinkSync(dangling, path.join(repo8, ".local", "runs"));
+  const repo8 = tmpRepo(); fs.mkdirSync(path.join(repo8, ".local")); fixtureLink(dangling, path.join(repo8, ".local", "runs"));
   assert.throws(() => runInit({ repoRoot: repo8 }), /不是目录/); assert.ok(!fs.existsSync(dangling));
   // --force 同秒两次:备份不覆盖
   const repo5 = tmpRepo(); runInit({ repoRoot: repo5 }); runInit({ repoRoot: repo5, force: true }); runInit({ repoRoot: repo5, force: true });
@@ -282,15 +296,15 @@ test("doctor:假 exec + 假 Agent 探测 → 全绿;没有可用大脑 → warn;
   assert.ok(!rep.includes(repoR), "报告里不出现绝对产品根"); assert.ok(rep.includes("<repo>"));
   assert.ok(!rep.includes("abcdefghijklmnop1234"), "子进程输出里的 token 必须脱敏");
   // 数据根是符号链接 → data_root_boundary fail,且不写报告 / 探针
-  const repoS = tmpRepo(); const out2 = fs.mkdtempSync(path.join(os.tmpdir(), "vra-out2-")); fs.symlinkSync(out2, path.join(repoS, ".local"));
+  const repoS = tmpRepo(); const out2 = fs.mkdtempSync(path.join(os.tmpdir(), "vra-out2-")); fixtureLink(out2, path.join(repoS, ".local"));
   const rs = await runDoctor({ repoRoot: repoS, env: base, exec: good, python: "/fake/python", writeReport: true, probeAgents: probes("not_installed") });
   const rsb = byId(rs);
   assert.equal(rsb.data_root_boundary.status, "fail"); assert.equal(rsb.data_root.status, "skip"); assert.equal(rs.report, null); assert.equal(rs.exit_code, 3);
   assert.deepEqual(fs.readdirSync(out2), [], "符号链接指向的目录里不得有任何写入");
   // 数据根本身正常,但 .local/doctor 是指向仓库外的符号链接 → 报告不写(warn),探针叶子是符号链接 → data_root fail;仓库外仍空
   const repoD = tmpRepo(); const out3 = fs.mkdtempSync(path.join(os.tmpdir(), "vra-out3-")); fs.mkdirSync(path.join(repoD, ".local"));
-  fs.symlinkSync(out3, path.join(repoD, ".local", "doctor"));
-  fs.symlinkSync(path.join(out3, "probe-target"), path.join(repoD, ".local", `.doctor-write-${process.pid}`));
+  fixtureLink(out3, path.join(repoD, ".local", "doctor"));
+  fixtureLink(path.join(out3, "probe-target"), path.join(repoD, ".local", `.doctor-write-${process.pid}`));
   const rd = await runDoctor({ repoRoot: repoD, env: base, exec: good, python: "/fake/python", writeReport: true, probeAgents: probes("not_installed") });
   const rdb = byId(rd);
   assert.equal(rd.report, null); assert.equal(rdb.report?.status, "warn"); assert.equal(rdb.data_root.status, "fail");

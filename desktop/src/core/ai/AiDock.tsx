@@ -73,7 +73,7 @@ export function AiDock({ send, configured, copy, renderReplyActions, renderReply
     return () => { ro?.disconnect(); root.style.removeProperty("--ai-trigger-space"); };
   }, []);
   const chat = useAiChat(page?.key ?? "", send);
-  const { abort } = chat;
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const pageKey = page?.key ?? "";
   // 输入框里的字记在哪一页名下：换了页就不再显示上一页没发出去的字
   const [input, setInput] = useState({ key: "", text: "" });
@@ -92,19 +92,15 @@ export function AiDock({ send, configured, copy, renderReplyActions, renderReply
   }, [draft, pageKey, takeDraft]);
 
   const close = useCallback(() => {
-    abort();
+    dialogRef.current?.close();
     setOpen(false);
-  }, [abort]);
+    triggerRef.current?.focus();
+  }, []);
 
-  // 面板开着时 Esc 关掉（弹层的基本预期）
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, close]);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (open && dialog && !dialog.open) dialog.showModal();
+  }, [open, pageKey]);
 
   // 每轮都把本页内容带上：后端那条线程是进程内的，服务重启后它什么都不记得，
   // 而用户不会知道服务重启过 —— 带着上下文问，重启前后都答得上来。
@@ -123,6 +119,8 @@ export function AiDock({ send, configured, copy, renderReplyActions, renderReply
       <button
         ref={triggerRef}
         onClick={() => setOpen(true)}
+        aria-haspopup="dialog"
+        aria-expanded={open && !!page}
         disabled={!page}
         title={
           !wired ? "AI 入口没接上（AiPageProvider 未挂载）"
@@ -140,8 +138,10 @@ export function AiDock({ send, configured, copy, renderReplyActions, renderReply
       </button>
 
       {open && page && (
-        <div className="fixed inset-0 z-50 flex justify-end">
-          <div className="absolute inset-0 bg-black/50" onClick={close} />
+        <dialog ref={dialogRef} aria-label={copy.panel + " · " + page.title}
+          onCancel={event => { event.preventDefault(); close(); }}
+          onClick={event => { if (event.target === event.currentTarget) close(); }}
+          className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none justify-end border-0 bg-transparent p-0 text-foreground open:flex backdrop:bg-black/50">
           <aside className="ai-surface relative m-3 flex w-full max-w-md flex-col rounded-2xl overflow-hidden">
             <div className="ai-surface-header flex items-center justify-between gap-2 border-b border-border/60 p-4">
               <div className="min-w-0">
@@ -210,7 +210,7 @@ export function AiDock({ send, configured, copy, renderReplyActions, renderReply
               </>
             )}
           </aside>
-        </div>
+        </dialog>
       )}
     </>
   );

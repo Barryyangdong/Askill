@@ -626,6 +626,8 @@ export interface LedgerKindDef {
    * Core 只按标记挡,不认识具体种类;垂类内部调 ledgerUpsert / ledgerInsertMany / ledgerReplace 不受影响。
    */
   readonly managedWrites?: boolean;
+  /** 全量编辑必须携带所读取的 updated_at。 */
+  readonly versionedUpdates?: boolean;
 }
 
 /** Core 拥有的信封键 —— 垂类字段不许与它们重名(注册期校验) */
@@ -719,7 +721,7 @@ const LEDGER = {
       propertyNames: LEDGER_KIND_NAME,
       additionalProperties: {
         type: "object", additionalProperties: false, required: ["label", "properties", "required"],
-        properties: { label: NONBLANK, properties: { type: "object" }, required: strArray({ uniqueItems: true }), hiddenFromAssistant: { type: "boolean" }, managedWrites: { type: "boolean" } },
+        properties: { label: NONBLANK, properties: { type: "object" }, required: strArray({ uniqueItems: true }), hiddenFromAssistant: { type: "boolean" }, managedWrites: { type: "boolean" }, versionedUpdates: { type: "boolean" } },
       },
     },
     // 显示名:字段键 / 枚举值 → 人话。放在**种类之外**是因为 status 这类枚举跨种类共用
@@ -1540,7 +1542,7 @@ function register(plugin: Plugin): void {
   if (rawLedger !== undefined) {
     assertNoExtraKeys("ledger", rawLedger, ["kinds", "fieldLabels", "enumLabels"]);
     for (const [k, v] of Object.entries((decl as { ledger?: { kinds: Record<string, unknown> } }).ledger?.kinds ?? {})) {
-      assertNoExtraKeys(`ledger.kinds.${k}`, v, ["label", "properties", "required", "hiddenFromAssistant", "managedWrites"]);
+      assertNoExtraKeys(`ledger.kinds.${k}`, v, ["label", "properties", "required", "hiddenFromAssistant", "managedWrites", "versionedUpdates"]);
     }
   }
   for (const [k, v] of Object.entries(rawScripts)) {

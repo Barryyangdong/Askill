@@ -2,14 +2,16 @@ import { JourneyLink as Link } from "../components/JourneyLink";
 import { PageHeader } from "../components/ui/PageHeader";
 import { intelEntry } from "../lib/chartRequest";
 import { workbenchRestore } from "../lib/workbenchIntel";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { backend } from "../lib/backend";
-import { api } from "../lib/api";
 import { SymbolSearch } from "../components/SymbolSearch";
 import { KlineCard } from "../components/KlineCard";
 import { ThesisPanel } from "../components/ui/ThesisPanel";
-import { MonitorStatus } from "../components/MonitorStatus";
+import { announcementsOnDay } from "../shortline/ThemeNews";
+import { addWatch as addWatchSymbol } from "../lib/watchlist";
+import { readWorkspaceContext } from "../lib/workspaceContext";
+import { workspaceReturn } from "../lib/workspaceJourney";
 import { useLocalPreference } from "../hooks/useLocalPreference";
 import { normalizeMarketSymbol } from "../lib/marketSymbol";
 import { useLiveQuotes } from "../hooks/useLiveQuotes";
@@ -18,98 +20,219 @@ type PanelId="list"|"chart"|"compare"|"events"|"plan";
 interface Panel {id:PanelId;span:number;locked?:string;hidden?:boolean;group?:number;height?:number}
 interface Layout {symbol:string;panels:Panel[];groups?:Record<string,string>}
 const names:Record<PanelId,string>={list:"我的观察",chart:"行情图表",compare:"多周期对照",events:"公告与事件",plan:"观察与验证"};
-const defaults=():Layout=>({symbol:"600825",panels:[{id:"list",span:3},{id:"chart",span:6},{id:"events",span:3},{id:"compare",span:6},{id:"plan",span:6}]});
+const NO_QUOTES: string[] = [];
+const defaults = (): Layout => ({symbol: "", panels: [
+  {id:"chart",span:8}, {id:"events",span:4}, {id:"plan",span:8}, {id:"list",span:4}, {id:"compare",span:6,hidden:true},
+]});
 function parse(value:unknown):Layout {
   const raw=value as Partial<Layout>|null;
   if(!raw||!Array.isArray(raw.panels))return defaults();
   const seen=new Set<string>();
-  return {symbol:normalizeMarketSymbol(raw.symbol)??"600825",groups:Object.fromEntries([1,2,3].map(n=>[String(n),normalizeMarketSymbol(raw.groups?.[String(n)])??normalizeMarketSymbol(raw.symbol)??"600825"])),panels:raw.panels.filter(p=>p&&p.id in names&&!seen.has(p.id)&&!!seen.add(p.id)).map(p=>({id:p.id,span:[3,4,6,8,9,12].includes(p.span)?p.span:6,hidden:p.hidden===true,group:[1,2,3].includes(p.group??1)?p.group:1,height:Math.max(240,Math.min(1200,Number(p.height)||460)),locked:normalizeMarketSymbol(p.locked)??undefined}))};
+  const symbol = normalizeMarketSymbol(raw.symbol) ?? "";
+  const groups = Object.fromEntries([1,2,3].flatMap(n => {
+    const saved = normalizeMarketSymbol(raw.groups?.[String(n)]);
+    return saved ? [[String(n), saved]] : [];
+  }));
+  const panels = raw.panels.filter(p=>p && Object.hasOwn(names,p.id) && !seen.has(p.id) && !!seen.add(p.id)).map(p=>({
+    id:p.id, span:[3,4,6,8,9,12].includes(p.span)?p.span:6, hidden:p.hidden===true,
+    group:[1,2,3].includes(p.group??1)?p.group:1, locked:normalizeMarketSymbol(p.locked)??undefined,
+    height:Number.isFinite(p.height) ? Math.max(240, Math.min(1200, p.height!)) : undefined,
+  }));
+  return {symbol, groups, panels};
 }
-function Events({symbol,group,firstSymbol,groupSymbol}:{symbol:string;group:number;firstSymbol:string;groupSymbol:string}) {
-  const [rows,setRows]=useState<Awaited<ReturnType<typeof api.announcements>>>([]);const [error,setError]=useState("");const [loading,setLoading]=useState(true);
-  useEffect(()=>{let gone=false;setRows([]);setLoading(true);setError("");void api.announcements(symbol).then(r=>{if(!gone)setRows(r);}).catch(()=>{if(!gone)setError("公告暂未更新，可到资讯雷达重试。");}).finally(()=>{if(!gone)setLoading(false);});return()=>{gone=true;};},[symbol]);
-  return <div className="space-y-2 p-3 text-xs">{/^\d{6}$/.test(symbol)&&<Link className="block text-primary" to={intelEntry(symbol,group,firstSymbol,groupSymbol)}>查看该股公告与新闻 →</Link>}{loading&&<p role="status">正在读取公告…</p>}{error&&<p role="alert" className="text-warning">{error}</p>}{!loading&&!error&&!rows.length&&<p>本次没有返回公告。</p>}{rows.slice(0,20).map((r,i)=><a key={`${r.url}:${i}`} href={/^https:\/\//.test(r.url)?r.url:undefined} target="_blank" rel="noopener noreferrer" className="block border-b border-border pb-2 hover:text-primary"><time className="mb-1 block text-muted-foreground">{r.date}</time>{r.title}</a>)}</div>;
+function Events({symbol,group,firstSymbol,groupSymbol,asOf,historical}:{symbol:string;group:number;firstSymbol:string;groupSymbol:string;asOf?:string;historical?:boolean}) {
+  type EventRow = {date:string;title:string;url:string};
+  const [result, setResult] = useState<EventRow[] | "error" | null>(null);
+  const [retry, setRetry] = useState(0);
+  const supported = /^\d{6}$/.test(symbol);
+  useEffect(() => {
+    if (!supported || !asOf) return;
+    let active = true;
+    setResult(null);
+    const request = announcementsOnDay(asOf,symbol,retry>0).then(rows => rows.map(r => ({...r,url:r.link})));
+    void request.then(rows => { if(active) setResult(rows); }).catch(() => { if(active) setResult("error"); });
+    return () => { active = false; };
+  },[asOf,symbol,supported,retry]);
+  return <div className="space-y-2 p-3 text-xs">
+    {!supported ? <p>该市场暂无逐股公告来源。</p> : <>
+      {!historical && <Link className="block text-primary" to={intelEntry(symbol,group,firstSymbol,groupSymbol)}>查看该股公告与新闻 →</Link>}
+      {asOf && <p className="text-muted-foreground">{asOf} 披露 · 巨潮资讯按日查询，未保留当时快照</p>}
+      {!asOf ? <p role="status">图表交易日尚未取得，可选择回看日查询当日公告。</p>
+        : result === null ? <p role="status">正在读取公告…</p> : result === "error" ? <p role="alert" className="text-warning">公告暂未取得。 <button type="button" onClick={() => setRetry(n => n+1)}>立即重试</button></p>
+        : result.length === 0 ? <p>来源未返回该日公告。</p>
+        : result.slice(0,20).map((r,i) => <a key={`${r.url}:${i}`} href={/^https:\/\//.test(r.url)?r.url:undefined} target="_blank" rel="noopener noreferrer" className="block border-b border-border pb-2 hover:text-primary"><time className="mb-1 block text-muted-foreground">{r.date}</time>{r.title}</a>)}
+    </>}
+  </div>;
 }
 export function WatchStatus({watchState, symbols, quotes, onRetry}: {watchState:"loading"|"ready"|"error"; symbols:string[]; quotes:ReturnType<typeof useLiveQuotes>; onRetry:()=>void}) {
   return <>{watchState==="loading"&&<p role="status" className="text-xs">正在读取自选…</p>}{watchState==="error"&&<p role="alert" className="text-xs text-warning">自选读取失败。 <button onClick={onRetry}>重试</button></p>}{watchState==="ready"&&!symbols.length&&<Link className="text-xs text-primary" to="/my-stocks">添加自选后显示在这里 →</Link>}{watchState==="ready"&&symbols.length>0&&<div className="mb-2 text-xs text-muted-foreground"><p>{quotes.loading ? "正在读取报价…" : quotes.error ? `报价更新失败：${quotes.error}` : quotes.settled !== symbols.join(",") ? "等待报价…" : "报价快照"}</p><p>{quotes.updatedAt != null ? `最早取数时间：${new Date(quotes.updatedAt).toLocaleString()}` : "取数时间未知"}{!quotes.polling && " · 自动轮询已暂停"}</p><button type="button" disabled={quotes.loading} onClick={quotes.refresh} className="text-primary disabled:opacity-50">刷新报价</button></div>}</>;
 }
 export function Workbench() {
-  const {value:savedLayout,save,ready,error}=useLocalPreference("workbench",defaults,parse);
-  const [sessionGroups,setSessionGroups]=useState<Record<string,string>>({});
-  const layout={...savedLayout,symbol:sessionGroups['1']??savedLayout.symbol,groups:{...savedLayout.groups,...sessionGroups}};
-  const [params,setParams]=useSearchParams();const appliedSymbol=useRef("");
-  const [activeGroup,setActiveGroup]=useState(1);
-  const restored = workbenchRestore(params);
-  const requestedSymbol=normalizeMarketSymbol(restored.symbol);
-  const requestedGroup=restored.group; const firstSymbol=restored.firstSymbol;
-  useEffect(()=>{
-    if(!ready)return;
-    if(!requestedSymbol){appliedSymbol.current=layout.symbol;setParams(previous=>{const next=new URLSearchParams(previous);next.set('symbol',layout.symbol);return next;},{replace:true});return;}
-    const key=`${requestedGroup}:${requestedSymbol}:${firstSymbol ?? ""}`;
-    if(appliedSymbol.current===key)return;
-    appliedSymbol.current=key;
-    setActiveGroup(requestedGroup);
-    setSessionGroups(previous=>({...previous,...(firstSymbol ? {"1":firstSymbol} : {}),[String(requestedGroup)]:requestedSymbol}));
-  },[ready,requestedSymbol,requestedGroup,firstSymbol,layout.symbol,setParams]);
-  const [input,setInput]=useState("");const [symbols,setSymbols]=useState<string[]>([]);const [expanded,setExpanded]=useState<PanelId|null>(null);const drag=useRef<PanelId|null>(null);
-  const quotes=useLiveQuotes(symbols,true);
-  const [watchState,setWatchState]=useState<"loading"|"ready"|"error">("loading");
-  const [watchRetry,setWatchRetry]=useState(0);
-  useEffect(()=>{let current=true;setWatchState("loading");void backend.ledger().then(l=>{if(current){setSymbols((l.records.watch??[]).map(r=>normalizeMarketSymbol(r.symbol)).filter((x):x is string=>!!x));setWatchState("ready");}}).catch(()=>{if(current)setWatchState("error");});return()=>{current=false;};},[watchRetry]);
-  const selectedSymbol=layout.groups?.[String(activeGroup)]??layout.symbol;
-  const [watchBusy,setWatchBusy]=useState(false);const [watchMessage,setWatchMessage]=useState('');
-  const addWatch=async()=>{if(watchBusy)return;const code=selectedSymbol;setWatchBusy(true);setWatchMessage('');try{
-    const ledger=await backend.ledger();const existing=(ledger.records.watch??[]).map(r=>normalizeMarketSymbol(r.symbol)).filter((s):s is string=>!!s);
-    if(!existing.includes(code))await backend.ledgerSave('watch',{symbol:code});
-    setSymbols([...new Set([...existing,code])]);setWatchState("ready");setWatchMessage(`${code} 已在自选中`);
-  }catch{setWatchMessage('加入自选失败，请重试。');}finally{setWatchBusy(false);}};
-  // The selected group is the public navigation identity; other groups remain session-local.
-  const publishSelection=(symbol:string,group:number,first:string)=>{
-    setActiveGroup(group);
-    appliedSymbol.current=`${group}:${symbol}:${group===1?'':first}`;
-    setParams(previous=>{
-      const next=new URLSearchParams(previous);next.set('symbol',symbol);
-      if(group===1){next.delete('group');next.delete('firstSymbol');}
-      else {next.set('group',String(group));next.set('firstSymbol',first);}
+  const {value:savedLayout,save,ready,error} = useLocalPreference("workbench",defaults,parse);
+  const [params,setParams] = useSearchParams();
+  const {symbol:requestedSymbol, group:activeGroup, firstSymbol} = workbenchRestore(params);
+  const [sessionGroups,setSessionGroups] = useState<Record<string,string>>({});
+  const [input,setInput] = useState("");
+  const [symbols,setSymbols] = useState<string[]>([]);
+  const [watchState,setWatchState] = useState<"loading" | "ready" | "error">("loading");
+  const [watchRetry,setWatchRetry] = useState(0);
+  const [watchBusy,setWatchBusy] = useState(false);
+  const [watchMessage,setWatchMessage] = useState("");
+  const [expanded,setExpanded] = useState<PanelId|null>(null);
+  const [editing,setEditing] = useState(false);
+  const [initialRequest,setInitialRequest] = useState(requestedSymbol);
+  const [chartDays,setChartDays] = useState<Record<string,string | undefined>>({});
+  const onChartDay = useCallback((symbol:string,day:string | undefined) => {
+    setChartDays(previous => previous[symbol] === day ? previous : {...previous,[symbol]:day});
+  },[]);
+  const drag = useRef<PanelId|null>(null);
+  const asOf = readWorkspaceContext(JSON.stringify({date:params.get("date")}))?.date;
+  const origin = workspaceReturn(params.get("returnTo"));
+  const observationState = origin?.split("?")[0] === "/shortline/themes" ? {themeOrigin:origin} : undefined;
+  const invalidDate = params.has("date") && !asOf;
+  useEffect(() => {
+    let active = true;
+    setWatchState("loading");
+    void backend.ledger().then(l => {
+      if (!active) return;
+      if (l.issues?.watch?.length) throw new Error("自选记录读取不完整");
+      const codes = (l.records.watch ?? []).map(r => normalizeMarketSymbol(r.symbol)).filter((s): s is string => !!s);
+      setSymbols([...new Set(codes)]);
+      setWatchState("ready");
+    }).catch(() => { if(active) setWatchState("error"); });
+    return () => { active = false; };
+  },[watchRetry]);
+
+  const fallbackSymbol = savedLayout.symbol || (ready && watchState === "ready" ? symbols[0] : "") || "";
+  const groups: Record<string,string> = {...savedLayout.groups, ...sessionGroups, ...(firstSymbol ? {"1":firstSymbol} : {}),
+    ...(requestedSymbol ? {[String(activeGroup)]:requestedSymbol} : {})};
+  const selectedSymbol = groups[String(activeGroup)] || fallbackSymbol;
+  const primary = groups["1"] || fallbackSymbol;
+  const layout = {...savedLayout, groups, symbol:primary};
+  const visiblePanels = layout.panels.filter(p => !p.hidden && (!expanded || expanded === p.id));
+  const panelSymbol = (panel:Panel) => panel.locked || groups[String(panel.group??1)] || primary || selectedSymbol;
+  // Open the requested stock even when a saved layout hides or pins its chart.
+  const showRequest = !!requestedSymbol && initialRequest === requestedSymbol && !expanded;
+  const extraChart = showRequest && !visiblePanels.some(p => p.id === "chart" && panelSymbol(p) === requestedSymbol);
+  const extraEvents = showRequest && asOf && !visiblePanels.some(p => p.id === "events" && panelSymbol(p) === requestedSymbol);
+  const listVisible = layout.panels.some(panel => panel.id === "list" && !panel.hidden);
+  const liveList = listVisible && !asOf && !invalidDate && !!selectedSymbol;
+  const quotes = useLiveQuotes(liveList ? symbols : NO_QUOTES,liveList);
+  useEffect(() => {
+    if (!requestedSymbol && selectedSymbol) {
+      setParams(previous => {
+        const next = new URLSearchParams(previous);
+        next.set("symbol",selectedSymbol);
+        return next;
+      },{replace:true});
+    }
+  },[requestedSymbol,selectedSymbol,setParams]);
+  const select = (value:string,group=activeGroup) => {
+    const code = normalizeMarketSymbol(value);
+    if (!code) return;
+    setWatchMessage("");
+    setSessionGroups({...groups,[String(group)]:code});
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.set("symbol",code);
+      if(group===1) { next.delete("group"); next.delete("firstSymbol"); }
+      else { next.set("group",String(group)); if (primary) next.set("firstSymbol",primary); }
       return next;
     },{replace:true});
   };
-  const select=(value:string,group=activeGroup)=>{
-    const symbol=normalizeMarketSymbol(value); if(!symbol)return;
-    setSessionGroups(previous=>({...previous,[String(group)]:symbol}));
-    publishSelection(symbol,group,group===1?symbol:layout.groups?.['1']??layout.symbol);
+  const addWatch = async () => {
+    if (!selectedSymbol || watchState !== "ready" || watchBusy) return;
+    setWatchBusy(true);
+    try {
+      await addWatchSymbol(selectedSymbol);
+      setWatchMessage(`${selectedSymbol} 已加入自选`);
+      setWatchRetry(n => n+1);
+    } catch { setWatchMessage(`${selectedSymbol} 加入自选失败，请重试。`); }
+    finally { setWatchBusy(false); }
   };
-  const selectGroup=(group:number)=>{
-    if(![1,2,3].includes(group))return;
-    publishSelection(layout.groups?.[String(group)]??layout.symbol,group,layout.groups?.['1']??layout.symbol);
-  };
-  const change=(id:PanelId,patch:Partial<Panel>)=>void save({...layout,panels:layout.panels.map(p=>p.id===id?{...p,...patch}:p)});
+  function change(id:PanelId,patch:Partial<Panel>) {
+    void save({...layout,panels:layout.panels.map(p => p.id===id ? {...p,...patch} : p)});
+  }
+  function move(id: PanelId, target: number) {
+    const panels = [...layout.panels];
+    const index = panels.findIndex(p => p.id === id);
+    if (target < 0 || target >= panels.length || index < 0 || index === target) return;
+    panels.splice(target,0,panels.splice(index,1)[0]!);
+    void save({...layout,panels});
+  }
+  const retryWatch = () => setWatchRetry(n => n+1);
+  const currentDate = new Date().toLocaleDateString("en-CA",{timeZone:"Asia/Shanghai"});
+  const setDate = (value:string) => setParams(previous => {
+    const next = new URLSearchParams(previous);
+    if (value) next.set("date",value); else next.delete("date");
+    return next;
+  });
   return <div>
-    <PageHeader title="个股行情" subtitle={`当前股票 ${selectedSymbol}`} description="先核对行情与公告，再写下观察条件或继续研究。" actions={<>
-      <SymbolSearch value={input} onChange={setInput} onPick={m=>select(m.symbol)} onEnter={()=>select(input)} placeholder="切换股票 / 代码 / 拼音" disabled={!ready} />
-      <select aria-label="当前联动组" className="rounded border border-border bg-card p-2 text-xs" value={activeGroup} onChange={e=>selectGroup(Number(e.target.value))}>{[1,2,3].map(n=><option key={n} value={n}>联动组 {n}</option>)}</select><span className="text-sm font-mono">{selectedSymbol}</span><Link className="text-xs text-primary" to={`/debate?symbol=${selectedSymbol}`}>多空辩论</Link><Link className="text-xs text-primary" to="/tasks">任务中心</Link>
+    <PageHeader title="个股行情" subtitle={selectedSymbol ? `当前股票 ${selectedSymbol}` : "按名称、代码或拼音选择股票"} actions={<>
+      <SymbolSearch value={input} onChange={setInput} onPick={m=>select(m.symbol)} onEnter={()=>select(input)} placeholder="切换股票 / 代码 / 拼音" ariaLabel="选择工作台股票" />
+      <label className="text-xs text-muted-foreground">{asOf ? "回看日" : "查看日期"} <input type="date" aria-label="个股回看日" max={currentDate} value={asOf ?? ""} onChange={e=>setDate(e.target.value)} className="rounded border border-border bg-background px-2 py-1" /></label>
+      {(asOf || invalidDate) && <button type="button" onClick={()=>setDate("")} className="text-xs text-primary">回到最新</button>}
+      {selectedSymbol && <>
+        <button type="button" disabled={watchState !== "ready" || watchBusy || symbols.includes(selectedSymbol)} onClick={()=>void addWatch()} className="rounded border border-border px-3 py-2 text-xs disabled:opacity-50">{symbols.includes(selectedSymbol) ? "已加入自选" : watchBusy ? "保存中…" : "加入自选"}</button>
+        <Link className="text-xs text-primary" state={observationState} to={`/observations?symbol=${selectedSymbol}`}>建立观察计划</Link>
+      </>}
     </>} />
-    <div className="mb-3 flex items-center gap-3 text-xs"><button disabled={!ready||watchState==="loading"||watchBusy||symbols.includes(selectedSymbol)} onClick={()=>void addWatch()} className="rounded border border-border px-3 py-2 disabled:opacity-50">{symbols.includes(selectedSymbol)?'已加入自选':watchBusy?'保存中…':'加入自选'}</button><Link className="text-primary" to={`/observations?symbol=${selectedSymbol}`}>建立观察计划</Link><span role="status" className="text-muted-foreground">{watchMessage}</span></div>
-    <MonitorStatus />
-    {error&&<p role="alert" className="mb-3 text-xs text-warning">{error}</p>}
-    <details className="mb-3"><summary className="cursor-pointer text-xs text-muted-foreground">布局设置</summary><div className="my-3 flex flex-wrap items-center gap-2 text-xs"><span className="text-muted-foreground">面板</span>{layout.panels.map(p=><button disabled={!ready} key={p.id} className={`rounded border px-2 py-1 ${p.hidden?"border-border text-muted-foreground":"border-primary/40"}`} onClick={()=>change(p.id,{hidden:!p.hidden})}>{names[p.id]}</button>)}<button disabled={!ready} className="ml-auto text-muted-foreground" onClick={()=>void save({...defaults(),symbol:layout.symbol})}>恢复默认布局</button></div>
-    <div className="mb-3 flex flex-wrap gap-3 text-xs"><span className="text-muted-foreground">场景布局</span><button disabled={!ready} onClick={()=>void save({...layout,panels:[{id:'list',span:3},{id:'chart',span:9},{id:'events',span:6},{id:'plan',span:6},{id:'compare',span:6,hidden:true}]})}>盘中观察</button><button disabled={!ready} onClick={()=>void save({...layout,panels:[{id:'chart',span:6},{id:'compare',span:6},{id:'list',span:3},{id:'events',span:3},{id:'plan',span:6}]})}>研究对照</button><span className="text-muted-foreground">同组、同股票、同周期图表同步缩放与十字线；回看时独立</span></div></details>
-    <div className="askill-panels grid grid-cols-12 gap-3">{layout.panels.filter(p=>!p.hidden&&(!expanded||expanded===p.id)).map(panel=>{
-      const group=panel.group??1;const symbol=panel.locked??layout.groups?.[String(group)]??layout.symbol;
-      return <section key={panel.id} aria-label={names[panel.id]} className="askill-panel min-w-0 rounded border border-border bg-card" style={{gridColumn:`span ${expanded?12:panel.span}`}} onDragOver={e=>{if(drag.current)e.preventDefault();}} onDrop={e=>{e.preventDefault();const from=layout.panels.find(p=>p.id===drag.current);if(from&&from.id!==panel.id){const next=layout.panels.filter(p=>p.id!==from.id);next.splice(next.findIndex(p=>p.id===panel.id),0,from);void save({...layout,panels:next});}drag.current=null;}}>
-        <header draggable={ready} onDragStart={()=>{drag.current=panel.id;}} onDragEnd={()=>{drag.current=null;}} className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-border px-2 py-2 text-xs">
-          <h2 className="mr-auto min-w-20 cursor-grab whitespace-nowrap">⠿ {names[panel.id]}</h2>
-          <div className="flex max-w-full shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap">
-          {panel.id!=="list"&&<button title="锁定当前股票，不随列表切换" onClick={()=>change(panel.id,{locked:panel.locked?undefined:symbol})}>{panel.locked?"锁定":"联动"}</button>}
-          <select disabled={!ready} aria-label={`${names[panel.id]}联动组`} className="bg-card" value={group} onChange={e=>change(panel.id,{group:Number(e.target.value)})}>{[1,2,3].map(n=><option key={n} value={n}>组 {n}</option>)}</select>
-          <select aria-label={`${names[panel.id]}宽度`} className="bg-card" value={panel.span} onChange={e=>change(panel.id,{span:Number(e.target.value)})}>{[3,4,6,8,9,12].map(n=><option key={n} value={n}>{n}/12</option>)}</select>
-          <button onClick={()=>setExpanded(expanded?null:panel.id)}>{expanded?"还原":"放大"}</button>
-          </div>
-        </header>
-        <div className="min-h-48 overflow-auto" style={{height:expanded?"70vh":panel.height??460,resize:"vertical"}} onPointerUp={e=>{if(expanded||e.target!==e.currentTarget)return;const height=Math.round(e.currentTarget.getBoundingClientRect().height);if(Math.abs(height-(panel.height??460))>3)change(panel.id,{height});}}>
-          {panel.id==="list"?<div className="p-2"><WatchStatus watchState={watchState} symbols={symbols} quotes={quotes} onRetry={()=>setWatchRetry(n=>n+1)}/>{symbols.map(code=><button key={code} onClick={()=>select(code,group)} className={`flex w-full justify-between gap-2 border-b border-border p-2 text-left text-xs ${code===symbol?"bg-primary/10":""}`}><span>{quotes.quotes[code]?.name||code}<small className="block text-muted-foreground">{code}</small></span><span>{quotes.quotes[code]?.price??"暂无报价"}</span></button>)}</div>:panel.id==="chart"?<KlineCard symbol={symbol} compact={!expanded} syncGroup={`workbench-${group}`} intelGroup={group} intelFirstSymbol={layout.groups?.["1"] ?? layout.symbol} intelGroupSymbol={layout.groups?.[String(group)] ?? layout.symbol}/>:panel.id==="compare"?<KlineCard symbol={symbol} initialPeriod="week" compact={!expanded} syncGroup={`workbench-${group}`} intelGroup={group} intelFirstSymbol={layout.groups?.["1"] ?? layout.symbol} intelGroupSymbol={layout.groups?.[String(group)] ?? layout.symbol}/>:panel.id==="events"?<Events symbol={symbol} group={group} firstSymbol={layout.groups?.["1"] ?? layout.symbol} groupSymbol={layout.groups?.[String(group)] ?? layout.symbol}/>:<div className="p-3"><Link className="mb-3 block text-xs text-primary" to={`/observations?symbol=${symbol}`}>建立条件 / 查看核验 →</Link><ThesisPanel symbol={symbol}/></div>}
+    {watchMessage && <p role="status" className="mb-2 text-xs">{watchMessage}</p>}
+    {watchState === "error" && <p role="alert" className="mb-2 text-xs text-warning">自选未完整读到。 <button type="button" onClick={retryWatch}>重试自选</button></p>}
+    {error && <p role="alert" className="mb-2 text-xs text-warning">{error}</p>}
+    <details className="mb-3 text-xs" onToggle={e=>{setEditing(e.currentTarget.open);if(e.currentTarget.open)setInitialRequest(null);}}>
+      <summary className="w-fit cursor-pointer py-2 text-muted-foreground">编辑布局</summary>
+      <fieldset disabled={!ready} className="my-2 space-y-3 rounded border border-border p-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <label>当前联动组 <select aria-label="当前联动组" className="rounded border border-border bg-card p-1" value={activeGroup} onChange={e=>{const g=Number(e.target.value);select(groups[String(g)] || primary || selectedSymbol,g);}}>{[1,2,3].map(n=><option key={n} value={n}>组 {n}</option>)}</select></label>
+          <button type="button" onClick={()=>void save({...layout,panels:[{id:"list",span:3},{id:"chart",span:9},{id:"events",span:6},{id:"plan",span:6},{id:"compare",span:6,hidden:true}]})}>盘中观察布局</button>
+          <button type="button" onClick={()=>void save({...layout,panels:[{id:"chart",span:6},{id:"compare",span:6},{id:"list",span:3},{id:"events",span:3},{id:"plan",span:6}]})}>研究对照布局</button>
+          <button type="button" className="text-primary" onClick={()=>{setExpanded(null);void save({...layout,panels:defaults().panels});}}>恢复默认布局</button>
         </div>
-      </section>;
-    })}</div>
+        {layout.panels.map((p,i) => {
+          const group=p.group??1;
+          const code=groups[String(group)]||primary;
+          return <div key={p.id} className="flex flex-wrap items-center gap-3 border-t border-border pt-2">
+            <label><input type="checkbox" checked={!p.hidden} onChange={()=>{setExpanded(null);change(p.id,{hidden:!p.hidden});}} /> {names[p.id]}</label>
+            <select aria-label={`${names[p.id]}联动组`} className="bg-card" value={group} onChange={e=>change(p.id,{group:Number(e.target.value)})}>{[1,2,3].map(n=><option key={n} value={n}>组 {n}</option>)}</select>
+            <select aria-label={`${names[p.id]}宽度`} className="bg-card" value={p.span} onChange={e=>change(p.id,{span:Number(e.target.value)})}>{[3,4,6,8,9,12].map(n=><option key={n} value={n}>{n}/12 宽</option>)}</select>
+            <select aria-label={`${names[p.id]}高度`} className="bg-card" value={p.height??0} onChange={e=>change(p.id,{height:Number(e.target.value)||undefined})}>{[...new Set([0,300,460,640,900,p.height??0])].sort((a,b)=>a-b).map(n=><option key={n} value={n}>{n ? `最高 ${n}px` : "自动高度"}</option>)}</select>
+            {p.id !== "list" && <button type="button" disabled={!code&&!p.locked} aria-pressed={!!p.locked} onClick={()=>change(p.id,{locked:p.locked ? undefined : code})}>{p.locked ? `解锁 ${p.locked}` : "锁定当前股票"}</button>}
+            <button type="button" aria-label={`上移${names[p.id]}`} disabled={!i} onClick={()=>move(p.id,i-1)}>上移</button>
+            <button type="button" aria-label={`下移${names[p.id]}`} disabled={i===layout.panels.length-1} onClick={()=>move(p.id,i+1)}>下移</button>
+          </div>;
+        })}
+      </fieldset>
+    </details>
+    {invalidDate || (asOf && asOf > currentDate) ? <p role="alert">回看日无效或晚于今天，请重新选择日期。</p>
+      : !selectedSymbol ? <p role="status" className="rounded border border-dashed border-border p-4 text-sm text-muted-foreground">{watchState === "loading" ? "正在读取自选，也可直接搜索股票。" : "请搜索股票以打开走势图、公告和观察条件。"}</p>
+      : <div className="askill-panels grid grid-cols-12 items-start gap-3">
+        {extraChart && <section data-panel="chart" aria-label="所选股票走势" className="askill-panel col-span-12 min-w-0"><KlineCard key={asOf??"latest"} symbol={requestedSymbol!} asOf={asOf} title="所选股票" onChartDay={asOf ? undefined : onChartDay} compact/></section>}
+        {extraEvents && <section data-panel="events" aria-label="所选股票同日公告" className="askill-panel col-span-12 min-w-0 rounded border border-border bg-card"><h2 className="px-3 pt-2 text-xs font-semibold">{requestedSymbol} 同日公告</h2><Events key={`${requestedSymbol}:${asOf}`} symbol={requestedSymbol!} asOf={asOf} historical group={activeGroup} firstSymbol={primary} groupSymbol={selectedSymbol}/></section>}
+        {visiblePanels.map(panel=>{
+        const group = panel.group??1;
+        const symbol = panelSymbol(panel);
+        const chart = panel.id==="chart" || panel.id==="compare";
+        return <section key={panel.id} data-panel={panel.id} aria-label={names[panel.id]} className="askill-panel min-w-0 rounded border border-border bg-card" style={{gridColumn:`span ${expanded?12:panel.span}`}}
+          onDragOver={e=>{if(editing&&drag.current)e.preventDefault();}} onDrop={e=>{if(!editing||!drag.current)return;e.preventDefault();move(drag.current,layout.panels.indexOf(panel));drag.current=null;}}>
+          <header draggable={ready&&editing} onDragStart={()=>{drag.current=panel.id;}} onDragEnd={()=>{drag.current=null;}} className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2 text-xs">
+            <h2 className="mr-auto font-semibold">{names[panel.id]} {panel.id!=="list"&&<span className="font-mono font-normal text-muted-foreground">{symbol}</span>}</h2>
+            <button type="button" aria-label={`${expanded ? "还原" : "放大"}${names[panel.id]}`} onClick={()=>setExpanded(expanded?null:panel.id)}>{expanded?"还原":"放大"}</button>
+          </header>
+          <div className="overflow-auto" style={{maxHeight:expanded ? "75vh" : panel.height}}>
+            {panel.id==="list" ? <div className="p-2">
+              {asOf ? <p className="text-xs text-muted-foreground">当前自选名单 · 历史回看仅显示代码</p> : <WatchStatus watchState={watchState} symbols={symbols} quotes={quotes} onRetry={retryWatch}/>}
+              {symbols.map(code=><button type="button" key={code} onClick={()=>select(code,group)} className="flex w-full justify-between gap-2 border-b border-border p-2 text-left text-xs"><span>{!asOf && quotes.quotes[code]?.name} {code}</span>{!asOf && <span>{quotes.quotes[code]?.price??"暂无报价"}</span>}</button>)}
+            </div> : chart ? asOf && panel.id==="compare" ? <p className="p-3 text-xs text-muted-foreground">历史回看仅提供不复权日线。</p>
+              : <KlineCard key={asOf??"latest"} symbol={symbol} asOf={asOf} onChartDay={panel.id==="chart" && !asOf ? onChartDay : undefined} initialPeriod={panel.id==="compare"?"week":"day"} compact={!expanded} syncGroup={`workbench-${group}`} intelGroup={group} intelFirstSymbol={primary} intelGroupSymbol={groups[String(group)]||primary}/>
+            : panel.id==="events" ? <Events key={`${symbol}:${asOf??chartDays[symbol]??""}`} symbol={symbol} group={group} firstSymbol={primary} groupSymbol={groups[String(group)]||primary} asOf={asOf??chartDays[symbol]} historical={!!asOf}/>
+            : <div className="p-3"><Link className="mb-2 block text-xs text-primary" state={observationState} to={`/observations?symbol=${symbol}`}>建立条件 / 查看核验 →</Link>
+              {asOf ? <p className="text-xs text-muted-foreground">观察记录保存在当前台账，未留存该日状态。</p>
+                : watchState === "ready" ? <ThesisPanel key={symbol} symbol={symbol}/>
+                : <p role="status" className="text-xs text-muted-foreground">{watchState === "error" ? "请重试个人台账后再编辑观察条件。" : "正在读取个人台账…"}</p>}
+            </div>}
+          </div>
+        </section>;
+      })}</div>}
   </div>;
 }

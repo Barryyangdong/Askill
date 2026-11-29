@@ -1,0 +1,29 @@
+{
+  "mentorId": "tuixue",
+  "edition": "public-methods-1",
+  "rules": [],
+  "episodes": [],
+  "referenceReadings": [
+    {
+      "id": "opportunity-vs-expectation",
+      "title": "机会多和机会看得清是两回事",
+      "observation": "先用上涨范围和活跃题材分清机会有多少，再逐一核对目标和确认条件。满屏涨停时，急着提高收益预期，反而容易频繁换股。",
+      "purpose": "plan",
+      "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tuixue",
+      "limits": "原帖是本人对交易心理的反省。盘面只能说明可见机会和强弱，不能反推他人的持仓、心理或真实计划。",
+      "window": {
+        "label": "当日机会与盘前计划",
+        "sessions": null
+      },
+      "reading": {
+        "question": "今天盘面虽然热闹，哪些机会的条件真能说清，哪些只是怕错过？",
+        "dimensions": [
+          "breadth",
+          "themes",
+          "leaders"
+        ],
+        "basis": "secondary"
+      }
+    }
+  ]
+}

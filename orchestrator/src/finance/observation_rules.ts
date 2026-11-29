@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fetchEndpoint, ledgerList, ledgerUpsert, type ServiceContext } from "../service.ts";
+import { fetchEndpoint, ledgerList, ledgerReplace, ledgerUpsert, ServiceError, type ServiceContext } from "../service.ts";
 import { localNotice } from "../notify.ts";
 import { wquotesOf, type WQuote } from "./shortline/watch.ts";
 import { registerView } from "../views.ts";
@@ -64,10 +64,31 @@ export async function evaluateObservations(ctx:ServiceContext,signal:AbortSignal
       pending.push({id:record.id,symbol:String(record.symbol),statement:String(record.statement),reason});
       writeJsonFile(noticeFile,pending);
       fs.appendFileSync(path.join(ctx.dataRoot,"observation-events.jsonl"),JSON.stringify({at:now.toISOString(),criterion:record,result,phase:"observed"})+"\n",{mode:0o600});
-      ledgerUpsert(ctx,{kind:"criterion",record:{...record,status:record.type==="falsifier"?"broken":"met",judged_at:date,verdict_note:reason}});
+      try {
+        ledgerUpsert(ctx,{kind:"criterion",record:{...record,status:record.type==="falsifier"?"broken":"met",judged_at:date,verdict_note:reason}});
+      } catch (e) {
+        if (!(e instanceof ServiceError && e.code === "version_conflict")) throw e;
+        delete checks[record.id];
+      }
       await deliverPending(ctx,noticeFile,pending);
     }
     fs.writeFileSync(file+".tmp",JSON.stringify(checks),{mode:0o600});fs.renameSync(file+".tmp",file);
   } finally {active.delete(ctx.dataRoot);}
 }
-registerView({id:"observation_checks",label:"条件核验",run:async ctx=>readJsonFile(path.join(ctx.dataRoot,"observation-checks.json"),{})});
+registerView({
+  id: "observation_checks", label: "条件核验",
+  run: async ctx => readJsonFile(path.join(ctx.dataRoot, "observation-checks.json"), {}),
+  act: async (ctx, { action, id }) => {
+    if (action !== "stop" || typeof id !== "string" || !id) throw new ServiceError("bad_request", "请选择要停止的记录");
+    const [record] = ledgerReplace(ctx, {
+      kind: "criterion", match: r => r.id === id,
+      records: ([current]) => {
+        if (!current) throw new ServiceError("not_found", "原计划已删除");
+        if (current.status === "dropped") return [current];
+        if ((current.status ?? "pending") !== "pending") throw new ServiceError("version_conflict", "计划已判定，请刷新查看最新状态");
+        return [{ ...current, status: "dropped" }];
+      },
+    });
+    return record;
+  },
+});

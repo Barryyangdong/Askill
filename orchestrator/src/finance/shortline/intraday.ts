@@ -21,6 +21,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { writeJson } from "../../fsutil.ts";
+import { frozenThemePlans, measureGroups, type FrozenGroup } from "../mentor_view_samples.ts";
+import { freshScanBreadth, type ScanBreadth } from "./scan_breadth.ts";
 import { localClock, type GateResult } from "../../notify.ts";
 import { ServiceError, fetchEndpoint, ledgerList, type FetchResult, type ServiceContext } from "../../service.ts";
 import { SCHEDULE_TZ, failedNote, pool, rowsOf, symbolOfQuoteKey } from "../schedule.ts";
@@ -104,6 +106,9 @@ export interface Snapshot {
   cohort: Cohort;
   live: LiveCounts | null;
   live_reason?: string;
+  /** 采集当时冻结的昨日题材观察组。旧版快照没有这个字段。 */
+  themeGroups?: FrozenGroup[];
+  marketBreadth?: ScanBreadth;
   gaps: string[];
 }
 
@@ -313,7 +318,8 @@ export function timingProblem(slot: Slot, hm: string): string | null {
 export async function captureSnapshot(ctx: ServiceContext, slot: Slot, signal: AbortSignal, deps: CaptureDeps = {}): Promise<CaptureResult> {
   const fetch: Fetch = deps.fetch ?? fetchEndpoint;
   const clock = deps.clock ?? (() => new Date());
-  const start = clockOf(clock());
+  const startedAt = clock();
+  const start = clockOf(startedAt);
   const day = start.day;
   const early = timingProblem(slot, start.hm);
   if (early) return { ok: false, reason: early };
@@ -334,6 +340,16 @@ export async function captureSnapshot(ctx: ServiceContext, slot: Slot, signal: A
 
   const basis: Basis = slot === "09:25" ? "open" : "latest";
   const codes = ladder.stocks.map((s) => s.code);
+  const latestGroups = loadDay(ctx.dataRoot,day).snapshots.filter(s=>s.slot<slot && s.themeGroups?.length).at(-1)?.themeGroups;
+  const plans = frozenThemePlans(ctx.dataRoot,day,ladder.sample_date,slot,startedAt,latestGroups);
+  const ladderCodes = new Set(codes);
+  const extraCodes = [...new Set(plans.flatMap(g=>g.members.map(m=>m.code)))].filter(code=>!ladderCodes.has(code));
+  // 盘中新出现的题材可能包含昨日涨停队列外的个股；补取与原有采集并行，网络较慢时只记缺失。
+  let extraQuotes:unknown;
+  if (extraCodes.length) {
+    void fetch(ctx,{endpoint:"tx_quotes_batch",args:{codes:extraCodes.slice(0,QUOTE_BATCH)},consistency:{mode:"fresh"},
+      timeout_ms:8_000,signal}).then(r=>{extraQuotes=r.envelope;}).catch(()=>{});
+  }
   const batches: string[][] = [];
   for (let i = 0; i < codes.length; i += QUOTE_BATCH) batches.push(codes.slice(i, i + QUOTE_BATCH));
   const gaps: string[] = [];
@@ -348,7 +364,8 @@ export async function captureSnapshot(ctx: ServiceContext, slot: Slot, signal: A
   });
   const missingBatches = envs.filter((e) => !e).length;
   if (missingBatches) gaps.push(`行情分 ${batches.length} 批取(每批最多 ${QUOTE_BATCH} 只),其中 ${missingBatches} 批没取到`);
-  const cohort = cohortStats(ladder.stocks, quotesOf(envs.filter(Boolean)), basis, day);
+  const quotes = quotesOf(envs.filter(Boolean));
+  const cohort = cohortStats(ladder.stocks, quotes, basis, day);
   if (!cohort) {
     return { ok: false, reason: basis === "open" ? "没取到今天 09:25 的开盘价(可能还没出,窗口内会再试)" : "行情时间都不是今天(可能今天没开市,或行情没取到)" };
   }
@@ -369,19 +386,29 @@ export async function captureSnapshot(ctx: ServiceContext, slot: Slot, signal: A
   }
 
   // 取数可能跨过窗口(尤其 09:25 跨进连续竞价):按取完的时刻再核一次,跨了就不存
-  const end = clockOf(clock());
+  const finishedAt = clock();
+  const end = clockOf(finishedAt);
   if (end.day !== day) return { ok: false, reason: "取数跨过了零点,本次没存" };
   const late = timingProblem(slot, end.hm);
   if (late) return { ok: false, reason: `取数用了太久:${late},本次没存` };
 
+  const themeQuotes=extraQuotes ? new Map([...quotes,...quotesOf([extraQuotes])]) : quotes;
+  const themeGroups=measureGroups(plans,day,basis,slot,finishedAt,themeQuotes);
+  const marketBreadth=basis==="latest" ? freshScanBreadth(ctx,day,finishedAt) : null;
   const snapshot: Snapshot = {
-    schema: SCHEMA, date: day, slot, captured_at: clock().toISOString(), clock: end.hms, drift_minutes: driftMinutes(slot, end.hm) ?? 0,
+    schema: SCHEMA, date: day, slot, captured_at: finishedAt.toISOString(), clock: end.hms, drift_minutes: driftMinutes(slot, end.hm) ?? 0,
     basis, prev_date: ladder.sample_date, cohort, live, ...(liveReason ? { live_reason: liveReason } : {}), gaps,
+    ...(themeGroups.length ? {themeGroups} : {}),
+    ...(marketBreadth ? {marketBreadth} : {}),
   };
   try {
     if (!writeNewJson(slotFile(ctx.dataRoot, day, slot), snapshot)) return { ok: false, reason: "这个时点已经有一张了(别的请求先存上),保留先存的那张", already: true };
   } catch {
     return { ok: false, reason: "快照没存上(检查数据目录的权限或磁盘空间)" };
+  }
+  // 先提交本次定点再刷新临时题材池，供下一截面读取；收盘终稿走独立任务。
+  if (slot!=="15:00" && slot!=="09:25") {
+    void fetch(ctx,{endpoint:"cn_shortline_themes",args:{date:day},consistency:{mode:"fresh"},timeout_ms:35_000,signal}).catch(()=>{});
   }
   return { ok: true, snapshot };
 }

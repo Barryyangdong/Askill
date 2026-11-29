@@ -1,5 +1,10 @@
 """Editorial hypotheses with same-day primary evidence and explicit counterexamples."""
 
+RULES = {
+    "plan": {"input": "breadth", "op": "lt", "threshold": 25, "expected": "no_open"},
+    "follow": {"input": "premium", "op": "gte", "threshold": 5, "expected": "open"},
+    "manage": {"input": "position", "op": "gte", "threshold": 90, "expected": "no_open"},
+}
 
 def methods(cases, quotes, snapshots, archive):
     by_id = {c["id"]: c for c in cases}
@@ -21,7 +26,8 @@ def methods(cases, quotes, snapshots, archive):
             case = by_id["tx-"+day]
             assert case in known and (case["reveal"]["action"] == expected) == supporting
             return dict(caseId=case["id"], note=f"{day} 收盘仓位 {case['positionPct']}%，{case['nextDate']} {case['reveal']['summary']}")
-        return dict(id=identifier,title=title,quoteDate=quote["date"],principle=premise,
+        return dict(id=identifier,rule=RULES[identifier],title=title,quoteDate=quote["date"],quoteUrl=quote["url"],principle=premise,
+                    **({"marketEvidenceNeeds":["theme_followthrough"]} if identifier=="follow" else {}),
                     trigger=trigger,limits=result+" 条件为教学对照口径。成交无法说明当事人是否采用这一判断，也不能据此估计获利概率。",
                     support=example(support,True),counter=example(counter,False),
                     pairedEvidence=dict(date=date[:10],stock=stock,source=path,

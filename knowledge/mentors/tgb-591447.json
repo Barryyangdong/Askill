@@ -1,0 +1,60 @@
+{
+  "id": "tgb-591447",
+  "name": "著名刺客",
+  "version": "public-methods-1",
+  "summary": "把首次封板、开板和回封分开看。二封时的换手和市场当时的强弱，会改变对同一张涨停板的理解；收盘留在涨停价并不能还原过程。",
+  "quotes": [],
+  "methods": [],
+  "cases": [],
+  "referenceProfile": {
+    "source": "短线王方法整理及原文链接",
+    "asOf": "2016-11-21",
+    "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-591447",
+    "scope": "根据公开资料归纳的观察方法。",
+    "metrics": [],
+    "rules": [
+      {
+        "title": "回封要还原当时的量与气氛",
+        "condition": "封板被打开后再度封住时，核对分时量和当时市场强弱。",
+        "observation": "把首次封板、开板和回封分开看。二封时的换手和市场当时的强弱，会改变对同一张涨停板的理解；收盘留在涨停价并不能还原过程。",
+        "limits": "判断回封时承接需要个股分时、量能及封板事件。只有收盘状态时，对这一步保留疑问。",
+        "reversal": "仅最后一刻封住且同题材仍走弱时，重新评估承接。",
+        "sourceLinks": [
+          {
+            "date": "2016-11-21",
+            "url": "https://m.tgb.cn/a/1ykBnwtgTE9-400?type=new#gtgioMsg23827322"
+          },
+          {
+            "date": "2016-04-18",
+            "url": "https://m.tgb.cn/a/1ykANk1zpS7-440?type=new#gtgioMsg21813520"
+          }
+        ]
+      },
+      {
+        "title": "将选股理由与委托是否成交分开",
+        "condition": "个股带有共同特征并且盘中回封时。",
+        "observation": "把发现题材的理由、封板先后和实际可见成交分别记录。",
+        "reversal": "回封不能证实具有同一特征的其他个股一定跟涨。",
+        "sourceLinks": [
+          {
+            "date": "2016-11-21",
+            "url": "https://m.tgb.cn/a/1ykBnwtgTE9-400?type=new#gtgioMsg23827322"
+          }
+        ]
+      },
+      {
+        "title": "结合行情解释持有到尾盘的取舍",
+        "condition": "临近收盘而走势继续冲高或转弱时。",
+        "observation": "把市场强弱和等待进一步确认的时间成本一起考虑。",
+        "reversal": "不同市场阶段的尾盘表现应分别比较。",
+        "sourceLinks": [
+          {
+            "date": "2014-12-21",
+            "url": "https://m.tgb.cn/a/1ykzfSNMlfy-10?type=new#gtgioMsg15907656"
+          }
+        ]
+      }
+    ],
+    "invalidation": "仅最后一刻封住且同题材仍走弱时，重新评估承接。"
+  }
+}

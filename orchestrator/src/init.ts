@@ -13,7 +13,8 @@ import path from "node:path";
 
 import { resolveDataRoot as resolveDataRootFrom } from "./data_root.ts";
 import { nowIso, readJsonIfExists, writeJson } from "./fsutil.ts";
-import { DEFAULT_PRODUCT_CONFIG, PRODUCT_CONFIG_FILE, USER_CONFIG_FILE } from "./productConfig.ts";
+import { DEFAULT_PRODUCT_CONFIG, PRODUCT_CONFIG_FILE, USER_CONFIG_FILE, detectPython } from "./productConfig.ts";
+export { detectPython } from "./productConfig.ts";
 import { PROVIDER_ID_RE, renamedProviderHint } from "./providers.ts";
 import { optionValue, parseArgs } from "./run.ts";
 import { repoRootFromHere } from "./service.ts";
@@ -58,16 +59,6 @@ export function gitignoreCovers(text: string, rel: string): boolean {
   const base = rel.replace(/\/+$/, "");
   const accepted = new Set([base, `${base}/`, `/${base}`, `/${base}/`, `${base}/**`, `/${base}/**`]);
   return text.split(/\r?\n/).some((l) => accepted.has(l.trim()));
-}
-
-/** python 探测顺序:显式参数 → <repo>/.venv/bin/python(或 Scripts/python.exe)→ null(留给用户填) */
-export function detectPython(repoRoot: string, explicit?: string): string | null {
-  if (explicit) return explicit;
-  for (const rel of [path.join(".venv", "bin", "python"), path.join(".venv", "Scripts", "python.exe")]) {
-    const p = path.join(repoRoot, rel);
-    if (fs.existsSync(p)) return p;
-  }
-  return null;
 }
 
 export function runInit(opts: { repoRoot?: string; python?: string; provider?: string; force?: boolean; env?: NodeJS.ProcessEnv } = {}): InitResult {

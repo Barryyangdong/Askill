@@ -1,0 +1,60 @@
+{
+  "id": "tgb-154034",
+  "name": "赵老哥",
+  "version": "public-methods-1",
+  "summary": "看同板块近期封板后的反馈。过去好做的板块也可能接连让追涨者吃亏。当全市场走极端时，即使是熟悉的板块也要重新核对风险。",
+  "quotes": [],
+  "methods": [],
+  "cases": [],
+  "referenceProfile": {
+    "source": "短线王方法整理及原文链接",
+    "asOf": "2015-02-06",
+    "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-154034",
+    "scope": "根据公开资料归纳的观察方法。",
+    "metrics": [],
+    "rules": [
+      {
+        "title": "打板先问后面有没有人接",
+        "condition": "封板数量增加时，比较昨天和今天封板的两批股票。",
+        "observation": "看同板块近期封板后的反馈。过去好做的板块也可能接连让追涨者吃亏。当全市场走极端时，即使是熟悉的板块也要重新核对风险。",
+        "limits": "原帖记录的是特定时期对有色、农业和打板风险的看法，不能据此把某个行业永久列为偏好，也没有固定封板率门槛。",
+        "reversal": "前一批迟迟没有接上，或回封后同组继续走弱时，重新评估接力。",
+        "sourceLinks": [
+          {
+            "date": "2010-03-19",
+            "url": "https://m.tgb.cn/a/1ykv36e9sfg-1?type=hot#gtgioMsg3843970"
+          },
+          {
+            "date": "2015-02-06",
+            "url": "https://m.tgb.cn/a/1ykzmOFhE2C"
+          }
+        ]
+      },
+      {
+        "title": "在年度复盘里标出模式外操作",
+        "condition": "年度复盘中发现行为偏离平时方法时。",
+        "observation": "先把原先计划的时间尺度与实际执行周期分开，再追问变化发生在哪一步。",
+        "reversal": "缺少事前计划或逐笔记录时，不归因为某一种错误。",
+        "sourceLinks": [
+          {
+            "date": "2013-01-01",
+            "url": "https://m.tgb.cn/a/1ykxeRXwXKx"
+          }
+        ]
+      },
+      {
+        "title": "查清开盘所做的交易类别",
+        "condition": "开盘有资金活动而具体交易种类不清时。",
+        "observation": "先区分股票交易与资金管理操作，再解释是否体现方向偏好。",
+        "reversal": "交易类别未明时，盘面的活跃不足以证明当事人做了方向选择。",
+        "sourceLinks": [
+          {
+            "date": "2011-12-14",
+            "url": "https://m.tgb.cn/a/1ykwqzoXcCH-1?type=hot#gtgioMsg8482834"
+          }
+        ]
+      }
+    ],
+    "invalidation": "前一批迟迟没有接上，或回封后同组继续走弱时，重新评估接力。"
+  }
+}

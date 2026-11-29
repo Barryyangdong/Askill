@@ -89,6 +89,7 @@ const memberColumns: { key: MemberMetric; title: string }[] = [
 
 export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) {
   const { cell, themes, ladder, reviewDay, managed, linked, history } = props;
+  const origin = {date:reviewDay, theme:cell.tag, sampleDate:cell.date, themeId:managed?.id};
   const {tree,node,byCode,reasons,members,all:todayMembers} = useMemo(() => detailData(props), [cell.tag,cell.date,themes,ladder,managed]);
   const historicalByCode = new Map(history?.members.map(stock => [stock.code, stock]));
   const all = history ? history.members : todayMembers;
@@ -209,7 +210,7 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
                           e.preventDefault();
                           showAdjacent(index + (e.key === "ArrowDown" ? 1 : -1));
                         }}>{label}</button>
-                        : <JourneyLink context={{date:reviewDay}} to={href} className="font-semibold text-primary">{label}</JourneyLink>}
+                        : <JourneyLink context={origin} to={href} className="font-semibold text-primary">{label}</JourneyLink>}
                       <small className="block font-mono text-[10px] text-muted-foreground">{stock.code}</small>
                       {historical && <small className="block whitespace-nowrap text-[10px] text-muted-foreground" title={`最近涨停 ${historical.lastHit}，窗口内 ${historical.hitDays} 个交易日涨停`}>{historical.lastHit.slice(5)} · {historical.hitDays}日</small>}
                       {linked && role && <span className="rounded bg-primary/15 px-1 text-[10px] text-primary">{role}</span>}
@@ -252,7 +253,7 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
                 <span>首封 {hhmm(byCode.get(active.code)?.first_seal)}</span>
                 {highest>1 && byCode.get(active.code)?.boards===highest && <span className="text-warning">样本最高板</span>}
                 {firstSeal && byCode.get(active.code)?.first_seal===firstSeal && <span className="text-primary">最早首封</span>}
-                <JourneyLink context={{date:reviewDay}} to={`/workbench?symbol=${active.code}&date=${cell.date}`} className="ml-auto text-primary hover:underline">个股工作台 ↗</JourneyLink>
+                <JourneyLink context={origin} to={`/workbench?symbol=${active.code}&date=${cell.date}`} className="ml-auto text-primary hover:underline">个股工作台 ↗</JourneyLink>
               </div>
               <p className="break-words px-2 pb-2 pt-1 text-xs text-muted-foreground">{reasons.get(active.code) || (ladder.state==="loading" ? "正在读取当日涨停原因…" : "当日涨停原因原文未取得")}</p>
             </div>
@@ -267,6 +268,7 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
 }
 
 interface ThemeReviewProps extends ViewTabProps {
+  longWindow?: boolean; onWindowChange?: (long:boolean)=>void;
   selectedTheme?: string; selectedThemeId?: string; selectedDate?: string;
   onActiveTheme?: (name:string,id:string|undefined,date:string)=>void;
   onSelectTheme?: (name:string,id?:string,sampleDate?:string) => void; onManageTheme?: (name:string,id?:string,sampleDate?:string) => void;
@@ -307,9 +309,8 @@ function useCatalogTrend(entry: ThemeCatalogEntry | undefined, dates: string[], 
   return result?.key === signature ? result : undefined;
 }
 
-export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selectedThemeId, selectedDate, onSelectTheme, onManageTheme, onActiveTheme, managedThemes = [] }: ThemeReviewProps) {
+export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selectedThemeId, selectedDate, onSelectTheme, onManageTheme, onActiveTheme, managedThemes = [], longWindow=false, onWindowChange }: ThemeReviewProps) {
   const rotation = useMarketPanel<ThemeRotationResult>("shortline_rotation", rotationIds, day, refreshNonce);
-  const [longWindow,setLongWindow] = useState(false);
   const [extended,setExtended] = useState<{day:string; revision:number; panel?:Panel<ThemeRotationResult>}>();
   const rotationRefresh = useRef(refreshNonce);
   useEffect(() => {
@@ -379,8 +380,8 @@ export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selec
   },[identity,name,date,showHistory]);
   const matrixHasSelection = rows.some(r => r.tag === name);
   useEffect(() => {
-    if (identity || (name && rot && !matrixHasSelection)) setDirectory(true);
-  },[identity,name,rot,matrixHasSelection]);
+    if (identity || (name && rot && (!longWindow || extendedNow?.panel) && !matrixHasSelection)) setDirectory(true);
+  },[identity,name,rot,matrixHasSelection,longWindow,extendedNow?.panel]);
   const select = (c:ThemeCell,id?:string) => {
     const fromRail = rail.current?.contains(document.activeElement);
     setChoice({reviewDay:day, cell:c,id});
@@ -410,7 +411,7 @@ export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selec
         <div className="theme-desk-source" role="group" aria-label="题材来源">
           <button aria-pressed={!directory} onClick={() => setDirectory(false)}>轮动矩阵</button>
           <button aria-pressed={directory} onClick={() => setDirectory(true)}>题材目录</button>
-          {!directory && <button className="ml-auto" aria-pressed={longWindow} onClick={() => setLongWindow(value => !value)} title="切换五日和十日窗口">{longWindow ? "近 10 日" : "近 5 日"}</button>}
+          {!directory && <button className="ml-auto" aria-pressed={longWindow} onClick={() => onWindowChange?.(!longWindow)} title="切换五日和十日窗口">{longWindow ? "近 10 日" : "近 5 日"}</button>}
           {!directory && <div className="self-center"><ContextHelp><p>点击题材或日期联动右栏。方向键可以切换题材和交易日。</p><p className="whitespace-pre-line">{ROTATION_CALIBER}</p></ContextHelp></div>}
         </div>
         <div hidden={directory} className="theme-matrix-slot">
@@ -437,6 +438,7 @@ export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selec
             <button type="button" aria-label="上一个样本日" disabled={selectedIndex<=0} onClick={()=>select({tag:name,date:dateOptions[selectedIndex-1]!},identity)}><ChevronLeft size={15}/></button>
             <select aria-label="题材样本日" value={date} onChange={e=>select({tag:name,date:e.target.value},identity)}>{dateOptions.map(d=><option key={d} value={d}>{d.slice(5)}</option>)}</select>
             <button type="button" aria-label="下一个样本日" disabled={selectedIndex===dateOptions.length-1} onClick={()=>select({tag:name,date:dateOptions[selectedIndex+1]!},identity)}><ChevronRight size={15}/></button>
+            <JourneyLink to={'/distillation?' + new URLSearchParams({view:'desk',date,theme:name})} className="rounded border border-border px-2 py-1 text-xs text-primary hover:bg-muted">游资观点</JourneyLink>
             {onManageTheme && <button onClick={() => onManageTheme(name,identity,date)} className="rounded border border-border px-2 py-1 text-xs text-primary hover:bg-muted" title={managed ? "管理此题材" : "加入题材管理"}>管理</button>}
           </div>}
         </header>

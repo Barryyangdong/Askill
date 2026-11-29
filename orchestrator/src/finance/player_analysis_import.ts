@@ -1,4 +1,5 @@
 import { ServiceError } from "../service.ts";
+import { validContestRanks } from "./readContestDay.js";
 import type { PlayerDay, PlayerRow } from "./player_analysis_metrics.ts";
 
 export interface PlayerImport extends PlayerDay {
@@ -88,16 +89,12 @@ export function normalizePlayerImport(value: unknown): PlayerImport {
   if (data.rankComplete) {
     if (data.players.some((row:Record<string,unknown>) => row.state !== "withdrawn" && masked(row.rank)))
       invalid("存在被遮挡的排名，请将 rankComplete 设为 false");
-    const ranks = players.filter(p=>p.state!=="withdrawn" && p.rank!==null).map(p=>p.rank!).sort((a,b)=>a-b);
-    // Both dense and competition ranking conventions can occur after a tie.
-    for (let i=0;i<ranks.length;i++) {
-      const rank = ranks[i], prior = ranks[i-1] ?? 0;
-      if (rank!==prior && rank!==prior+1 && rank!==i+1) invalid("完整榜单的名次存在断档；请补齐榜单或设置 rankComplete 为 false");
-    }
+    const ranks = players.flatMap(p=>p.state !== "withdrawn" && p.rank !== null ? [p.rank] : []);
+    if (!validContestRanks(ranks)) invalid("完整榜单的名次存在断档；请补齐榜单或设置 rankComplete 为 false");
   }
   const expected = number(data.expected,"应报人数",0);
   if (expected !== null && (!Number.isSafeInteger(expected) || expected < players.filter(p=>p.state === "reported").length)) invalid("应报人数应为整数且至少覆盖实报人数");
   return {schemaVersion:1, matchId:label(data.matchId,"比赛 ID"), matchName:label(data.matchName,"赛事名称"),
     divisionId:label(data.divisionId,"赛组 ID"),divisionName:label(data.divisionName,"赛组名称"),
-    date:tradeDate,...(data.previousTradeDate===undefined ? {} : {previousTradeDate}),expected,rankComplete:data.rankComplete,players};
+    date:tradeDate,...(data.previousTradeDate===undefined ? {} : {previousTradeDate}),expected,rankComplete:data.rankComplete && players.every(p=>p.state==="withdrawn" || p.rank!==null),players};
 }

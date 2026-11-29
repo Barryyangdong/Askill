@@ -1,6 +1,7 @@
 import { Check, Cpu, Database, KeyRound, LoaderCircle, RefreshCw, ShieldCheck, Sparkles, Terminal, Trash2, Wrench, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Inbox } from "./Inbox";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { WorkBuddySetup } from "@/components/WorkBuddySetup";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useAiPage } from "../../../core/ai/pageContext";
@@ -134,6 +135,20 @@ function ActionRow(
 }
 
 export function Settings() {
+  const [params] = useSearchParams();
+  const section = params.has("setup") ? "ai" : params.get("section") || "ai";
+  return <>
+    <nav aria-label="设置分类" className="workspace-tabs mb-4">
+      {([["ai", "AI 接入"], ["notifications", "通知"], ["data", "数据与维护"]] as const).map(([id, label]) =>
+        <Link key={id} to={id === "ai" ? "/settings" : "/settings?section=" + id}
+          aria-current={id === section ? "page" : undefined}
+          className={id === section ? "rounded bg-muted px-3 py-2 font-semibold" : "px-3 py-2 text-muted-foreground"}>{label}</Link>)}
+    </nav>
+    {section === "notifications" ? <Inbox settings /> : section === "data" ? <DataSettings /> : <AiSettings />}
+  </>;
+}
+
+function AiSettings() {
   const [setupParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
@@ -172,6 +187,7 @@ export function Settings() {
         setAgents(await backend.localAgents());
         setAgentErr("");
       } catch (e) {
+        setAgents([]);
         setAgentErr(e instanceof Error ? e.message : String(e));
       }
     });
@@ -408,8 +424,13 @@ export function Settings() {
             <p className="rounded-lg border border-warning/25 bg-warning/[0.05] px-3 py-2 text-xs leading-relaxed text-muted-foreground">
               三家都可运行对话、有界材料任务和六阶段个股研究；研究阶段只开放产品受控的数据工具（MCP）。
             </p>
-            {agentErr && <p className="rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-xs text-destructive">本机 Agent 状态检测失败：{agentErr}</p>}
-            <div className="grid gap-2 sm:grid-cols-3">
+            {agentErr && <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-xs text-destructive">
+              <span className="min-w-0 break-words">本机 Agent 状态检测失败：{agentErr}</span>
+              <button type="button" disabled={testing || rechecking} className="underline" onClick={recheck}>
+                {rechecking ? "正在重新检测…" : "重新检测"}
+              </button>
+            </div>}
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {SUBSCRIPTION_MODELS.map((m) => {
                 const on = cliId === m.id;
                 const detected = agentOf(m.provider);
@@ -420,7 +441,7 @@ export function Settings() {
                       : detected?.status === "probe_failed" || agentErr ? "检测失败" : "检测中";
                 return (
                   <button key={m.id} disabled={disabled} onClick={() => { setCliId(m.id); setMsg(""); setMsgErr(""); }}
-                    className={`flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                    className={`flex min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors ${
                       disabled ? "cursor-not-allowed border-border/50 opacity-55"
                         : on ? "border-primary/50 bg-primary/10" : "border-border hover:bg-muted/40"}`}>
                     <Terminal className={`h-4 w-4 shrink-0 ${on ? "text-primary" : "text-muted-foreground"}`} />
@@ -432,7 +453,7 @@ export function Settings() {
                       </div>
                       <div className="truncate text-[11px] text-muted-foreground">{m.description}</div>
                       <div className="mt-0.5 truncate text-[10px] text-muted-foreground" title={detected?.detail}>
-                        {detected?.version ?? detected?.detail ?? "正在读取本机状态"}
+                        {detected?.version ?? detected?.detail ?? (agentErr ? "本机状态未取得" : "正在读取本机状态")}
                       </div>
                     </div>
                   </button>
@@ -443,7 +464,7 @@ export function Settings() {
             <details><summary className="cursor-pointer text-xs text-muted-foreground">安装与检测帮助</summary>
             {(() => {
               const codex = agentOf("cli-codex");
-              if (codex?.status === "ready") return null;
+              if (agentErr || codex?.status === "ready") return null;
               // 登录发生在用户自己的终端里(codex login);本页只指路,不代办
               const help = codex?.status === "not_authenticated"
                 ? <>{codex.detail}。</>
@@ -460,7 +481,7 @@ export function Settings() {
             })()}
             {(() => {
               const codebuddy = agentOf("cli-codebuddy");
-              if (codebuddy?.status === "ready") return null;
+              if (agentErr || codebuddy?.status === "ready") return null;
               const help = codebuddy?.status === "not_authenticated"
                 ? <>已检测到 CodeBuddy，但没有可用登录态：WorkBuddy 用户请打开应用完成登录；独立 CLI 用户请运行 <span className="font-mono">codebuddy</span> 登录。</>
                 : codebuddy?.status === "not_installed"
@@ -475,7 +496,7 @@ export function Settings() {
               );
             })()}
             <fieldset disabled={testing}><WorkBuddyLocation status={agentOf("cli-codebuddy")} onSave={saveCodeBuddyPath} /></fieldset>
-            {SUBSCRIPTION_MODELS.some((m) => agentOf(m.provider)?.status !== "ready") && (
+            {!agentErr && SUBSCRIPTION_MODELS.some((m) => agentOf(m.provider)?.status !== "ready") && (
               <button type="button" onClick={() => void recheck()} disabled={rechecking || testing}
                 className="inline-flex items-center gap-1.5 text-xs text-primary hover:underline disabled:cursor-wait disabled:opacity-60">
                 <RefreshCw className={`h-3.5 w-3.5 ${rechecking ? "animate-spin" : ""}`} />
@@ -662,12 +683,14 @@ export function Settings() {
         </details>
       )}
 
-      <div className="mb-4"><SecContactCard /></div>
-      <div className="mb-4"><UpdateSettingsCard /></div>
-      <div className="mb-4"><VaImportCard /></div>
-      <PreferenceBackup />
-
       <Disclaimer />
     </div>
   );
+}
+
+function DataSettings() {
+  return (<div className="space-y-4">
+      <PageHeader title="数据与维护" description="备份工作区偏好、导入旧版数据并查看更新。" />
+      <PreferenceBackup /><VaImportCard /><UpdateSettingsCard /><SecContactCard />
+    </div>);
 }

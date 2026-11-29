@@ -388,6 +388,13 @@ export function listRecords(dataRoot: string, kind: string): LedgerRecord[] {
   return listRecordsChecked(dataRoot, kind).records;
 }
 
+/** 即使系统时钟回拨或同一毫秒连写，两次变更仍有不同的版本。 */
+function nextUpdate(prev: LedgerRecord, at = Date.now()): string {
+  if (!kinds()[prev.kind]?.versionedUpdates) return nowIso(new Date(at));
+  const last = Date.parse(prev.updated_at);
+  return nowIso(new Date(Number.isFinite(last) ? Math.max(at, last + 1) : at));
+}
+
 /**
  * 新增或更新一条。带 `id` 且能找到 = 更新(**整条替换,不做字段级合并**);否则新增。
  * 不合并是刻意的:合并会让"我把某个字段清空了"和"我这次没提这个字段"变得无法区分。
@@ -408,7 +415,13 @@ export function upsertRecord(dataRoot: string, kind: string, input: Record<strin
       const i = data.records.findIndex((r) => r.id === id);
       if (i < 0) throw new LedgerError("not_found", `台账里没有这条记录:${id}`);
       const prev = data.records[i]!;
-      const next: LedgerRecord = { ...rest, id, kind, created_at: prev.created_at, updated_at: now };
+      if (kinds()[kind]?.versionedUpdates) {
+        if (bodyKey(prev) === bodyKey(rest)) return prev;
+        if (input.updated_at !== prev.updated_at) {
+          throw new LedgerError("version_conflict", "记录已变更或缺少原版本，请读取最新记录后核对修改");
+        }
+      }
+      const next: LedgerRecord = { ...rest, id, kind, created_at: prev.created_at, updated_at: nextUpdate(prev) };
       data.records[i] = next;
       // 🔴 比**整条内容**,不只比 id 与时间戳:并发覆盖可以保留同一个 id、
       //    同一毫秒里 `updated_at` 还会一模一样 ⇒ 只比标识的话,字段已经是别人的版本也照样报成功。
@@ -514,28 +527,31 @@ function bodyKey(r: Record<string, unknown>): string {
  *    这里先整批校验,再在同一把锁里算出新文件、只写一次 —— 要么全换,要么原样不动。
  * 🔴 带的 id 必须在这一组里:不然一个调用就能顺手改掉组外的记录。
  */
+export type GroupInputs = readonly Record<string, unknown>[] | ((current: readonly LedgerRecord[]) => readonly Record<string, unknown>[]);
+
 export function replaceRecords(
   dataRoot: string,
   kind: string,
   match: (r: LedgerRecord) => boolean,
-  inputs: readonly Record<string, unknown>[],
+  inputs: GroupInputs,
 ): { records: LedgerRecord[]; saved: LedgerRecord[]; removed: string[] } {
   const file = fileOf(dataRoot, kind);
   const fn = validatorFor(kind);
-  const items = inputs.map((input, i) => {
-    if (!input || typeof input !== "object" || Array.isArray(input)) throw new LedgerError("bad_record", `第 ${i + 1} 条不是对象`);
-    const id = input.id;
-    if (id !== undefined && (typeof id !== "string" || !id)) throw new LedgerError("bad_id", `第 ${i + 1} 条:id 必须是非空字符串`);
-    const rest: Record<string, unknown> = { ...input };
-    for (const k of ENVELOPE_KEYS) delete rest[k];
-    if (!fn(rest)) throw new LedgerError("bad_record", `第 ${i + 1} 条:${explain(fn)}`);
-    return { id: id as string | undefined, rest };
-  });
-  const ids = items.flatMap((x) => (x.id ? [x.id] : []));
-  if (new Set(ids).size !== ids.length) throw new LedgerError("bad_record", "同一条记录在这一批里出现了两次");
   return withLock(file, () => {
     const data = loadFile(file, kind);
     const group = new Map(data.records.filter(match).map((r) => [r.id, r]));
+    const requested = typeof inputs === "function" ? inputs([...group.values()]) : inputs;
+    const items = requested.map((input, i) => {
+      if (!input || typeof input !== "object" || Array.isArray(input)) throw new LedgerError("bad_record", `第 ${i + 1} 条不是对象`);
+      const id = input.id;
+      if (id !== undefined && (typeof id !== "string" || !id)) throw new LedgerError("bad_id", `第 ${i + 1} 条:id 必须是非空字符串`);
+      const rest: Record<string, unknown> = { ...input };
+      for (const k of ENVELOPE_KEYS) delete rest[k];
+      if (group.get(id as string) !== input && !fn(rest)) throw new LedgerError("bad_record", `第 ${i + 1} 条:${explain(fn)}`);
+      return { id: id as string | undefined, rest };
+    });
+    const ids = items.flatMap((x) => (x.id ? [x.id] : []));
+    if (new Set(ids).size !== ids.length) throw new LedgerError("bad_record", "同一条记录在这一批里出现了两次");
     const taken = new Set(data.records.map((r) => r.id));
     const base = Date.now();
     const saved: LedgerRecord[] = [];
@@ -545,7 +561,7 @@ export function replaceRecords(
         const prev = group.get(id);
         if (!prev) throw new LedgerError("not_found", `这一组里没有这条记录:${id}`);
         if (bodyKey(prev) === bodyKey(rest)) return prev;
-        const r = { ...rest, id, kind, created_at: prev.created_at, updated_at: at } as LedgerRecord;
+        const r = { ...rest, id, kind, created_at: prev.created_at, updated_at: nextUpdate(prev, base + i) } as LedgerRecord;
         saved.push(r);
         return r;
       }

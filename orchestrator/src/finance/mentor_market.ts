@@ -1,3 +1,4 @@
+import { caseDisclosureDay } from "./mentor_pack_evidence.ts";
 import { localClock } from "../notify.ts";
 import { fetchEndpoint, type ServiceContext } from "../service.ts";
 import { klineBars, type Bar } from "./abnormal.ts";
@@ -6,13 +7,14 @@ import { selectedCloseDate } from "./mentor_insight_market.ts";
 type Reading = { pct: number; d5: number; d20: number };
 interface HistoricalCase {
   id: string; date: string; nextDate: string; market: Reading;
-  reveal: { action: string; summary: string };
+  evidenceType?: "author_post";
+  reveal: { action: string; summary: string; publishedAt?:string };
 }
 interface Today {
   date: string | null; asOf: string | null;
   status: "ready" | "stale" | "unavailable";
   summary: string; market: Reading | null;
-  matches: { caseId: string; date: string; action: string; summary: string }[];
+  matches: { caseId: string; date: string; action: string; summary: string; evidenceType?: "author_post" }[];
 }
 
 export function marketComparison(bars: Bar[], cases: HistoricalCase[], fetchedAt: string, now: Date,
@@ -35,12 +37,12 @@ export function marketComparison(bars: Bar[], cases: HistoricalCase[], fetchedAt
   }
   // Descriptive retrieval only. Fixed tolerances (percentage points) prevent displaying
   // the least dissimilar case when the entire historical sample is far from today.
-  const eligible = cases.filter(c => c.nextDate <= last.date && c.date < last.date && c.reveal.action !== "unknown")
+  const eligible = cases.filter(c => caseDisclosureDay(c) <= last.date && c.date < last.date && c.reveal.action !== "unknown")
     .map(c => ({ c, distance: Math.max(Math.abs(c.market.pct - market.pct),
       Math.abs(c.market.d5 - market.d5) / 2, Math.abs(c.market.d20 - market.d20) / 4) }))
     .filter(hit => hit.distance <= 1)
     .sort((a, b) => a.distance - b.distance || a.c.date.localeCompare(b.c.date));
-  result.matches = eligible.slice(0, 3).map(({ c }) => ({ caseId: c.id, date: c.date, action: c.reveal.action, summary: c.reveal.summary }));
+  result.matches = eligible.slice(0, 3).map(({ c }) => ({ caseId: c.id, date: c.date, action: c.reveal.action, summary: c.reveal.summary, ...(c.evidenceType && {evidenceType:c.evidenceType}) }));
   result.status = "ready";
   result.summary = "按上证指数当日、5 日、20 日涨跌幅对照，差距上限分别为 1、2、4 个百分点。" +
     (eligible.length ? `共找到 ${eligible.length} 个可对照日期，展示差距最小的 ${result.matches.length} 个。` : "现有案例均未满足条件。") +

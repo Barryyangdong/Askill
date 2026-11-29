@@ -80,9 +80,9 @@ const toNote = (r: LedgerRecord): Note => {
  *    ⇒ 用序号把过期结果丢掉。写入也 ++seq,这样写完之后在途的旧 hydrate 一律作废。
  */
 let seq = 0;
-export async function hydrateNotes(): Promise<void> {
+export async function hydrateNotes(request = backend.ledger()): Promise<void> {
   const mine = ++seq;
-  const led = await backend.ledger();
+  const led = await request;
   if (mine !== seq) return;
   enumLabels = led.labels.enums ?? {};
   sourceSupported = !!led.kinds.note?.properties?.workspace_source;

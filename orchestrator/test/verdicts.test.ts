@@ -189,7 +189,7 @@ test("定时任务:只报新到期的;同一条不天天推;改了到期日到�
   assert.ok(r3.messages[0]!.lines.includes("另有 1 条早先到期、还没判"));
 
   // A 改到期日后在新日子再报一次
-  ledgerUpsert(ctx, { kind: "criterion", record: { id: a.id, symbol: "600519", type: "decision_point", statement: "A", due: "2026-10-09", status: "pending" } });
+  ledgerUpsert(ctx, { kind: "criterion", record: { ...a, symbol: "600519", type: "decision_point", statement: "A", due: "2026-10-09", status: "pending" } });
   const r4 = await job("2026-10-09", r3.state);
   assert.equal(r4.messages.length, 1);
   assert.match(r4.messages[0]!.lines[0]!, /:A$/);

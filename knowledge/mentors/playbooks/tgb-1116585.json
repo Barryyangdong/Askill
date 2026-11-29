@@ -1,0 +1,71 @@
+{
+  "mentorId": "tgb-1116585",
+  "edition": "public-methods-1",
+  "rules": [],
+  "episodes": [],
+  "referenceReadings": [
+    {
+      "id": "theme-continuity",
+      "title": "分清个股赚钱与板块持续",
+      "observation": "先看前排能否带动同题材，再看这种带动能否跨交易日延续。单日集中首板只说明扩散，尚需观察延续。",
+      "purpose": "theme",
+      "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-1116585",
+      "limits": "仅凭个别强股或很小的昨日样本，无法排出主攻方向。三日是本产品的观察窗。",
+      "window": {
+        "sessions": 3,
+        "label": "最近三个交易日的前排、跟随与延续"
+      },
+      "reading": {
+        "question": "是一批股票在接力，还是少数人气股把情绪拉起来？",
+        "dimensions": [
+          "themes",
+          "leaders",
+          "emotion"
+        ],
+        "basis": "secondary"
+      }
+    },
+    {
+      "id": "risk-confirmation",
+      "title": "弱势时先看承接",
+      "observation": "普通个股冲高时，先看核心是否稳住、量能和跟随是否到位。危险环境下提高确认要求，并单列主流龙头的例外。",
+      "purpose": "risk",
+      "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-1116585",
+      "limits": "这是本人反省后的守则，实际操作曾偏离。只有全市场收盘汇总时，核心股盘中承接仍待核对。",
+      "window": {
+        "sessions": 1,
+        "label": "当日盘中从首次分歧到承接"
+      },
+      "reading": {
+        "question": "情绪弱时，前排与跟随股有没有一起稳住？",
+        "dimensions": [
+          "emotion",
+          "leaders",
+          "intraday"
+        ],
+        "basis": "secondary"
+      }
+    },
+    {
+      "id": "plan-execution",
+      "title": "预案落空后重作判断",
+      "observation": "把原有预案和盘中信号逐条对照。触发条件落空，暂时放下原方向，重新观察盘面。",
+      "purpose": "plan",
+      "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-1116585",
+      "limits": "需要有事先留下的预案和后续事实。只有收盘数字时不能替人物补写盘中动机。",
+      "window": {
+        "sessions": 2,
+        "label": "预案形成时与下一交易日的触发时点"
+      },
+      "reading": {
+        "question": "昨晚最重要的前提，今天真的出现了吗？",
+        "dimensions": [
+          "intraday",
+          "themes",
+          "leaders"
+        ],
+        "basis": "secondary"
+      }
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {Link} from 'react-router-dom';
 import {backend,type BackgroundJob} from '../lib/backend';
+import {jobStatusLabel} from '../lib/taskResults';
 import {PageHeader} from '../components/ui/PageHeader';
 import {HomeTasks} from '../components/HomeTasks';
 import {MonitorStatus} from '../components/MonitorStatus';
@@ -8,8 +9,8 @@ import {usePrivacyMode} from '../hooks/usePrivacyMode';
 import {maskPrivateText} from '../lib/privacy';
 
 export function CompanionJobs({jobs,hide=false}:{jobs:BackgroundJob[];hide?:boolean}){
- const labels:Record<string,string>={running:'进行中',cancelling:'正在中止',completed:'已完成',failed:'未完成',cancelled:'已中止'};
- return <section aria-label="最近研究任务" className="rounded border border-border p-3"><h2 className="mb-2 text-sm font-semibold">最近研究</h2>{jobs.slice(0,6).map(job=><Link key={job.id} className="flex min-h-14 items-center justify-between gap-3 border-t border-border py-3 text-sm" to={`/tasks?job=${encodeURIComponent(job.id)}`}><span className="min-w-0 break-words">{hide?maskPrivateText(job.title):job.title}</span><span className="shrink-0 text-xs text-muted-foreground">{job.outcome==='needs_input'?'等待补参':labels[job.status]??'状态未知'}</span></Link>)}{!jobs.length&&<p className="py-3 text-xs text-muted-foreground">暂无研究任务</p>}</section>;
+
+ return <section aria-label="最近研究任务" className="rounded border border-border p-3"><h2 className="mb-2 text-sm font-semibold">最近研究</h2>{jobs.slice(0,6).map(job=><Link key={job.id} className="flex min-h-14 items-center justify-between gap-3 border-t border-border py-3 text-sm" to={`/tasks?job=${encodeURIComponent(job.id)}`}><span className="min-w-0 break-words">{hide?maskPrivateText(job.title):job.title}</span><span className="shrink-0 text-xs text-muted-foreground">{jobStatusLabel(job)}</span></Link>)}{!jobs.length&&<p className="py-3 text-xs text-muted-foreground">暂无研究任务</p>}</section>;
 }
 export function Companion(){
  const [jobs,setJobs]=useState<BackgroundJob[]|null>(null);const [error,setError]=useState('');const [updated,setUpdated]=useState<string|null>(null);const {on:hide}=usePrivacyMode();

@@ -38,3 +38,10 @@ def test_incomplete_seats_are_unknown_and_three_day_disclosure_is_marked():
     assert row["span"] == 3
     assert row["hot"]["net"] is None and row["institution"]["net"] is None
     assert row["seat_complete"] is False
+
+
+def test_only_exchange_specific_a_share_segments_are_included():
+    codes = ["600001.SH", "301001.SZ", "920001.BJ", "830001.BJ", "699001.SH", "900901.SH", "300001.SH", "890001.BJ"]
+    disclosures = [dict(disclosure(10, "日涨幅偏离值"), SECUCODE=code) for code in codes]
+    rows = combine_dragon(disclosures, [], [])
+    assert {row["symbol"] for row in rows} == {"600001", "301001", "920001", "830001"}

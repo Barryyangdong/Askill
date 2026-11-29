@@ -56,6 +56,9 @@ test("只接受官方赛事，按官网已显示的日期补采，互斥任务�
   assert.equal(contestLink("https://tgb.cn/spmatch/matchAll?tid=m"),"m");
   assert.deepEqual(contestDates(range,"01-07更新",["01-03","01-04","01-06"],"2025-01-03"),["2025-01-03","2025-01-06","2025-01-07"]);
   assert.deepEqual(contestDates(range,"01-07更新",["01-06"],""),["2025-01-07"]);
+  assert.deepEqual(contestDates(range,"01-07更新",["01-03","01-04","01-06"],"2025-01-07","previous"),["2025-01-06"]);
+  assert.deepEqual(contestDates(range,"01-07更新",["01-03","01-04","01-06"],"2025-01-07","20"),["2025-01-03","2025-01-06","2025-01-07"]);
+  assert.throws(()=>contestDates(range,"01-07更新",[],"2025-01-07","previous"),/无法补采/);
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"askill-sync-lock-"));
   const ctx={repoRoot:dir,dataRoot:dir,python:"",node:process.execPath};
   try {
@@ -173,6 +176,7 @@ test("首次连接在同一浏览器读取参赛卡和榜单并发布，重跑�
   const official="https://www.tgb.cn";
   const rows=["1",'<a href="/spmatch/gains/readInfo?lookeUserID=11&amp;spmatchSeq=88">甲</a>',"20%","10万","1%","--","空仓","空仓","--"];
   const html='<meta charset="utf-8"><div class="header-user"><a href="/blog/10">账户</a></div><p>'+range+'</p>参赛人数：1'+
+    `<button onclick="document.querySelector('.sin-match-new-upd').textContent='01-06更新'">01-06</button>`+
     '<div class="sin-user-sel-active">全部选手</div><div class="sin-match-new-upd">01-07更新</div><div id="pageNo">1</div><div id="pageSize">1</div>'+
     '<div class="sin-match-user-th">总排名 选手笔名 总收益 今资产 今收益 今存取 今交易 仓位 备注</div>'+
     '<div class="sin-match-user-tbody"><div class="sin-match-user-tr">'+rows.map(v=>"<span>"+v+"</span>").join("")+"</div></div>";
@@ -205,6 +209,12 @@ test("首次连接在同一浏览器读取参赛卡和榜单并发布，重跑�
     assert.equal(syncStatus(ctx).contests[0]?.userId,"10");
     await run("sync");
     assert.match(String(syncStatus(ctx).contests[0]?.message),/1 名选手/);
+    const backfill=()=>runWorker(ctx,"backfill","m",reserveJob(ctx,"补采"),undefined,undefined,openFixture,"previous");
+    await backfill();
+    assert.deepEqual(readPlayerAnalysis(ctx,{}).matches?.[0].dates,["2025-01-07","2025-01-06"]);
+    assert.equal(syncStatus(ctx).contests[0]?.lastDate,"2025-01-07");
+    await backfill();
+    assert.match(String(syncStatus(ctx).contests[0]?.message),/已补采 0 日，已有 1 日/);
     joined=false;await run("sync");
     assert.equal(syncStatus(ctx).contests[0]?.paused,1);
     const day=readPlayerAnalysis(ctx,{matchId:"m",divisionId:"all",date:"2025-01-07"});
@@ -213,6 +223,6 @@ test("首次连接在同一浏览器读取参赛卡和榜单并发布，重跑�
     const report={expectedUserId:"10",divisionId:"all",date:"2025-01-07",revision:1,playerId:"11"};
     assert.deepEqual(checkContestReport(ctx,"m",report),["11","2025-01-07"]);
     assert.throws(()=>checkContestReport(ctx,"m",{...report,playerId:"12"}),/未找到/);
-    assert.throws(()=>checkContestReport(ctx,"m",{...report,date:"2025-01-06"}),/未找到/);
+    assert.throws(()=>checkContestReport(ctx,"m",{...report,date:"2025-01-03"}),/未找到/);
   } finally {await browser.close();fs.rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:200});}
 });

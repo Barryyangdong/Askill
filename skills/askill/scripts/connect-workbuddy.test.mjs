@@ -190,3 +190,31 @@ test('CLI entry pins the verified executable and reports the running HTTP servic
   assert.deepEqual(routes[2].body, { path: cli, require_ready: true });
   assert.equal(routes[3].body.llm.provider, 'cli-codebuddy');
 });
+
+test('open the identified workspace before discovery and login, then finish in that tab', async () => {
+  const { deps, calls } = machine({ responses: ['agent_not_authenticated', 'ready'] });
+  deps.instance = async () => { calls.push('instance'); return {ok:true, uiURL, capabilities:{workbuddy_browser_handoff:true}}; };
+  const workspace_url = uiURL + '/watch#workbuddy=single-run';
+  deps.beginHandoff = async () => {
+    calls.push('open_workspace');
+    return { id: 'single-run', workspace_url, browser_opened: true, failed: async () => assert.fail() };
+  };
+  const result = await connectWorkBuddy(options, deps);
+  assert.deepEqual(calls, ['instance', 'open_workspace', ['discover', bundled], ['verify', bundled],
+    ['authorize', bundled, 'cn'], ['verify', bundled], ['finish', {...options, handoff:'single-run', openBrowser:false}]]);
+  assert.equal(result.browser_opened, true);
+  assert.equal(result.setup_url, workspace_url);
+  assert.equal(result.browser_saved, false);
+});
+
+test('cancelled official sign-in leaves the same workspace usable without a second open or probe', async () => {
+  const { deps, calls } = machine({ responses: ['agent_not_authenticated'], authorizeError:'auth_cancelled' });
+  deps.instance = async () => ({ok:true, uiURL, capabilities:{workbuddy_browser_handoff:true}});
+  const workspace_url = uiURL + '/watch#workbuddy=single-run';
+  deps.beginHandoff = async () => ({ id:'single-run', workspace_url, browser_opened:false, failed:async () => calls.push('failed') });
+  const result = await connectWorkBuddy(options, deps);
+  assert.equal(result.code, 'auth_cancelled');
+  assert.equal(result.verified, false);
+  assert.equal(result.workspace_url, workspace_url);
+  assert.deepEqual(calls, [['discover', bundled], ['verify', bundled], ['authorize', bundled, 'cn'], 'failed']);
+});

@@ -55,7 +55,7 @@ export async function connectWorkBuddy(actions: ConnectionActions, signal?: Abor
   if (runtime.status === "broken") return { ok: false, message: "浏览器已有 AI 配置，但无法解析。请先在设置中核对原配置。" };
   if (runtime.config) {
     if (runtime.config.source.provider === "cli-codebuddy") return { ok: true, message: "此浏览器已保存 WorkBuddy 接入，可返回工作台使用。" };
-    return { ok: false, message: "此浏览器已配置其他 AI。如需切换，请在下方选择 WorkBuddy 并测试保存。" };
+    return { ok: false, message: "此浏览器已配置其他 AI。如需切换，请在「接入 AI」中选择 WorkBuddy 并测试保存。" };
   }
   await probeAndSave(subscriptionConfig("cli-codebuddy"), actions, previous, signal);
   return { ok: true, message: "WorkBuddy 已通过真实连接测试并保存，可返回工作台使用。" };

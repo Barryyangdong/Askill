@@ -92,6 +92,28 @@ test("报告格式失败只修正模型输出，不重跑真实工具", async ()
   assert.equal(toolCalls, 2);
 });
 
+test("回测正文的虚报与错配比例不能归档，修正只重写报告", async () => {
+  const result = {ok:true, result:{metrics:{total_return:0.0123, max_drawdown:-0.8271},
+    report_metrics:[{label:"累计收益", aliases:["总收益"],display:"1.23%"}, {label:"最大回撤",aliases:[],display:"-82.71%"}]}};
+  for (const falseClaim of ["累计收益为 82.71%。", "本次累计收益达到８８．８８％。"]) {
+    const replies = [model("ready"), model("complete",{document:falseClaim}), model("complete",{document:falseClaim})];
+    await assert.rejects(guidedToolTurn(opts,req,{
+      chat:async()=>({session:"x",reply:replies.shift()!,redacted:0,duration_ms:1}),
+      runTool:async()=>result,
+    }), (error:unknown)=>error instanceof GuidedToolError && error.code==="ungrounded_report");
+  }
+  const replies = [model("ready"),model("complete",{message:"收益为 88%"}),
+    model("complete",{document:"总收益约为 1.23%，最大回撤为 -82.71%。"})];
+  let calls = 0;
+  const reply = await guidedToolTurn(opts,req,{
+    chat:async()=>({session:"x",reply:replies.shift()!,redacted:0,duration_ms:1}),
+    runTool:async()=>{calls++;return result;},
+  });
+  assert.equal(calls,2);
+  assert.equal(replies.length,0);
+  assert.match(reply.report!,/累计收益 1\.23%\n- 最大回撤 -82\.71%/);
+});
+
 for (const broken of ["非 JSON", model("ready", { message: "" }), model("ready", { message: " \n\t" }), model("ready", { title: "x".repeat(161) }),
   model("ready", { logic: ["建议建仓"] }), model("ready", { extra: "unexpected" })]) {
   test(`结构或边界连续两次失败明确拒绝，不执行工具 (${broken.slice(0, 30)})`, async () => {

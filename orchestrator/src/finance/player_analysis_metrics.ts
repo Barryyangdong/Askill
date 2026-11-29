@@ -1,3 +1,4 @@
+import { playerDigest } from "./player_digest.ts";
 /** Ratios are fractions throughout, except preference, which is in percentage points. */
 export interface PlayerRow {
   id: string;
@@ -46,7 +47,7 @@ export interface HoldingStat {
 type GroupKey = "all" | "top" | "bottom";
 const keys: GroupKey[] = ["all", "top", "bottom"];
 export const disclosed = (p:PlayerRow) => p.state === "reported" || p.state === "published";
-export const complete = (p?: PlayerRow) => p && (disclosed(p) || p.screenshot?.holdings) && (p.holdingsState === "complete" || p.holdingsState === "empty");
+export const complete = (p?: PlayerRow) => p && p.state!=="withdrawn" && (disclosed(p) || p.screenshot?.holdings) && (p.holdingsState === "complete" || p.holdingsState === "empty");
 const numeric = (x: number | undefined | null): x is number => typeof x === "number" && Number.isFinite(x);
 
 function precedingDay(day: PlayerDay) {
@@ -121,7 +122,7 @@ function groupStat(ids: string[], day: DayIndex, prev?: DayIndex) {
     return prior && prior.state!=="withdrawn" && (disclosed(prior) || prior.screenshot?.exposure) && numeric(prior.exposure);
   });
   return {
-    ids, reported: rows.filter(p=>p.state==="reported").length, profit: ratio(returns, p => p.dayReturn! > 0),
+    ids, reportedIds: rows.filter(p=>p.state==="reported").map(p=>p.id), reported: rows.filter(p=>p.state==="reported").length, profit: ratio(returns, p => p.dayReturn! > 0),
     dayReturn: median(returns, "dayReturn"), exposure: median(exposures, "exposure"),
     rising: ratio(paired, p => p.exposure! > prev!.byId.get(p.id)!.exposure!),
     exposureBins: bins(exposures, ["空仓", "轻仓 (0,30%]", "中仓 (30%,70%]", "重仓 (70%,100%]", "超满仓"], p => {
@@ -198,6 +199,7 @@ function playerStat(row: PlayerRow, history: DayIndex[], followed: Set<string>) 
   }
   const streakIsLowerBound = streak > 0 && !history[streak]?.top;
   return { ...row, followed: followed.has(row.id), migration, streak: now ? streak : null, streakIsLowerBound,
+    holdingsComparable: Boolean(complete(row) && complete(history[1]?.byId.get(row.id))),
     rankDays, topDays, reportDays, windowDays: window.length, drawdown: navDays === window.length ? drawdown : null,
     eligible: rankDays === 20 && reportDays === 20 && navDays === 20 };
 }
@@ -224,20 +226,6 @@ export function analyzePlayers(days: PlayerDay[], options: PlayerOptions) {
   }
   const players = [...roster.values()].map(row => playerStat(row, history, followed))
     .sort((a,b) => (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.id.localeCompare(b.id));
-  const watch = new Set(options.watch), matches = stocks.filter(s => watch.has(s.symbol));
-  const digest = new Map<string,string[]>();
-  function highlight(stock: typeof stocks[number], text: string) {
-    const items = digest.get(stock.symbol) ?? [];
-    items.push(text);
-    digest.set(stock.symbol,items);
-  }
-  const preferred = matches.find(s => (s.preference ?? 0) > 0);
-  if (preferred) highlight(preferred, `领先组 ${preferred.top.holders.length}/${preferred.top.denominator} 人持有，全场 ${preferred.all.holders.length}/${preferred.all.denominator} 人持有`);
-  const net = [...matches].sort((a,b) => (b.all.net ?? -Infinity) - (a.all.net ?? -Infinity) || a.symbol.localeCompare(b.symbol))[0];
-  if (net && (net.all.net ?? 0) > 0) highlight(net,`可比 ${net.all.comparable} 人中，持有人净增 ${net.all.net} 人`);
-  const fresh = matches.map(s => ({s,count:s.all.added.filter(id => followed.has(id)).length}))
-    .sort((a,b) => b.count-a.count || a.s.symbol.localeCompare(b.s.symbol))[0];
-  if (fresh?.count) highlight(fresh.s,`有 ${fresh.count} 位关注选手新增持有`);
   const active = today.active;
   const groupReason = !rankDay ? "缺少分组日榜单" : !rankDay.day.rankComplete ? "分组日榜单覆盖不完整" :
     rankDay.size === 0 ? "可排名人数不足" : !rankDay.top || !rankDay.bottom ? "并列边界缺少官方顺序" : null;
@@ -247,7 +235,50 @@ export function analyzePlayers(days: PlayerDay[], options: PlayerOptions) {
       carried: active.filter(r => r.state === "leave" || r.state === "suspended").length,
       missing: active.filter(r => r.state === "missing").length, unknown: active.filter(r => r.state === "unknown").length,
       complete: active.filter(complete).length },
-    groups, stocks, players, digest: [...digest].map(([symbol,texts]) => ({symbol,text:texts.join("；")})) };
+    groups, stocks, players, digest: playerDigest(stocks,new Set(options.watch),followed) };
+}
+/** Cross-player comparisons use one pinned snapshot family and the same dates per metric. */
+export function comparePlayers(days:PlayerDay[], options:PlayerOptions, ids:string[]) {
+  const {history,today} = prepare(days,options);
+  const window = history.slice(0,20).reverse();
+  const rows = window.map(d => {
+    const values = ids.map(id => {
+      const p = d.byId.get(id);
+      const active = p && p.state !== "withdrawn";
+      const totalReturn = active && disclosed(p) ? p.totalReturn : null;
+      const nav = active && disclosed(p) ? p.nav ?? (numeric(totalReturn) ? 1+totalReturn : null) : null;
+      return {totalReturn, nav, top:active && numeric(p.rank) && d.tenth ? d.tenth.has(id) : null};
+    });
+    return {date:d.day.date,values};
+  });
+  const navDates = rows.filter(r=>r.values.every(v=>numeric(v.nav) && v.nav>=0));
+  const rankDates = rows.filter(r=>r.values.every(v=>v.top!==null));
+  const returnDates = rows.filter(r=>r.values.every(v=>v.totalReturn!==null));
+  const lastReturn = returnDates.at(-1);
+  const start = navDates[0]?.date;
+  const end = navDates.at(-1)?.date;
+  const members = ids.map((id,i) => {
+    let peak=0, drawdown=0;
+    const continuous = start && end && rows.filter(r=>r.date>=start && r.date<=end).length===navDates.length;
+    const usable = continuous && navDates.length>=2 && navDates[0].values[i].nav!>0;
+    if(usable) for(const d of navDates){
+      const nav=d.values[i].nav!;
+      peak=Math.max(peak,nav);
+      drawdown=Math.max(drawdown,1-nav/peak);
+    }
+    return {id,totalReturn:lastReturn?.values[i].totalReturn??null,drawdown:usable?drawdown:null,
+      missingReturnDays:rows.filter(r=>r.values[i].totalReturn===null).length,
+      topDays:rankDates.length?rankDates.filter(r=>r.values[i].top).length:null};
+  });
+  const positions=ids.map(id=>today.byId.get(id));
+  let overlap:{symbols:string[];union:number}|null=null;
+  if(positions.every(p=>complete(p))){
+    const union=new Set(positions.flatMap(p=>p!.symbols));
+    overlap={symbols:[...union].filter(s=>positions.every(p=>p!.symbols.includes(s))).sort(),union:union.size};
+  }
+  return {dates:rows.map(r=>r.date),commonReturnDates:returnDates.map(r=>r.date),navDates:navDates.map(r=>r.date),
+    rankDates:rankDates.map(r=>r.date),members,overlap,
+    series:rows.map(r=>({date:r.date,returns:r.values.map(v=>v.totalReturn)}))};
 }
 export function playerHistory(days: PlayerDay[], date: string, id: string) {
   return [...days].filter(d => d.date <= date).sort((a,b) => a.date.localeCompare(b.date)).flatMap(d => {

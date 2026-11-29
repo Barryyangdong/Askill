@@ -78,7 +78,7 @@ export function recordContest(ctx:ServiceContext,id:string,message:string,opts:{
   store(ctx,true,db=>{
     if(opts.userId) db.prepare("INSERT OR IGNORE INTO contests(id) VALUES(?)").run(id);
     db.prepare(`UPDATE contests SET message=?,userId=COALESCE(?,userId),name=COALESCE(?,name),
-      lastRun=?,lastDate=COALESCE(?,lastDate),paused=COALESCE(?,paused) WHERE id=?`).run(message,opts.userId??null,opts.name??null,
+      lastRun=?,lastDate=COALESCE(MAX(COALESCE(lastDate,''),?),lastDate),paused=COALESCE(?,paused) WHERE id=?`).run(message,opts.userId??null,opts.name??null,
         new Date().toISOString(),opts.date??null,opts.paused===undefined?null:Number(opts.paused),id);
   });
 }
@@ -90,6 +90,11 @@ export function recordSyncFailure(ctx:ServiceContext,id:string,token:string,mess
     if(!updated.changes) db.prepare("INSERT OR REPLACE INTO connect_feedback VALUES(1,?,?,?)").run(attemptId(token),Date.now(),message);
   });
 }
+export type HistoryRange = "previous" | "5" | "20";
+export function isHistoryRange(value: unknown): value is HistoryRange {
+  return value === "previous" || value === "5" || value === "20";
+}
+
 export async function syncAction(ctx:ServiceContext,body:Record<string,unknown>) {
   const action=body.action;
   if(action==="visibleResult"){
@@ -131,13 +136,14 @@ export async function syncAction(ctx:ServiceContext,body:Record<string,unknown>)
     } catch {throw new ServiceError("bad_request","Windows 任务计划程序设置失败。请检查当前用户使用任务计划程序的权限。");}
     finally {releaseJob(ctx,token);}
   } else {
-    if(action!=="connect" && action!=="sync" && action!=="report") throw new ServiceError("bad_request","未知同步操作。");
+    if(action!=="connect" && action!=="sync" && action!=="backfill" && action!=="report") throw new ServiceError("bad_request","未知同步操作。");
     const id=contestLink(body.url);
     if(action!=="connect" && !syncStatus(ctx).contests.some(row=>row.id===id && row.userId && !row.paused)) throw new ServiceError("bad_request","请先连接并核验该场比赛。");
+    if(action==="backfill" && !isHistoryRange(body.range)) throw new ServiceError("bad_request","请选择有效的官网历史日期范围。");
     const report=action==="report"?(await import("./player_analysis.ts")).checkContestReport(ctx,id,body):[];
     const token=reserveJob(ctx,action==="connect"?"正在打开淘股吧登录窗口":action==="report"?"正在打开选手报单":"正在启动同步");
     try {
-      const child=spawn(process.execPath,[worker,action,ctx.dataRoot,ctx.repoRoot,id,token,...report],{cwd:ctx.repoRoot,detached:true,windowsHide:true,stdio:"ignore"});
+      const child=spawn(process.execPath,[worker,action,ctx.dataRoot,ctx.repoRoot,id,token,...(action==="backfill"?[String(body.range)]:report)],{cwd:ctx.repoRoot,detached:true,windowsHide:true,stdio:"ignore"});
       await new Promise<void>((resolve,reject)=>{child.once("spawn",resolve);child.once("error",reject);});
       child.unref();
     } catch { releaseJob(ctx,token);throw new ServiceError("bad_request","无法启动本机同步进程。"); }

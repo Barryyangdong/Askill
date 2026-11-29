@@ -1,0 +1,60 @@
+{
+  "id": "tgb-464623",
+  "name": "乔帮主",
+  "version": "public-methods-1",
+  "summary": "从主流热点的强股出发，收盘对照涨停表现、龙虎榜与公告形成备选，次日再看盘中表现。榜上出现和真正走出来，中间还有市场确认这一步。",
+  "quotes": [],
+  "methods": [],
+  "cases": [],
+  "referenceProfile": {
+    "source": "短线王方法整理及原文链接",
+    "asOf": "2015-11-23",
+    "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-464623",
+    "scope": "根据公开资料归纳的观察方法。",
+    "metrics": [],
+    "rules": [
+      {
+        "title": "从主流里的强股建立次日观察名单",
+        "condition": "收盘梳理次日观察名单时，把同题材的强弱位置和已公开公告并排核对。",
+        "observation": "从主流热点的强股出发，收盘对照涨停表现、龙虎榜与公告形成备选，次日再看盘中表现。榜上出现和真正走出来，中间还有市场确认这一步。",
+        "limits": "龙虎榜覆盖部分异动股票。只有行业资金汇总时不能推断某股登榜，更不能把备选写成本人的交易。",
+        "reversal": "次日原本领先者走弱且板块出现新领涨者时，调整观察名单。",
+        "sourceLinks": [
+          {
+            "date": "2015-11-23",
+            "url": "https://m.tgb.cn/a/1ykzq69p7gh-4?type=new#gtgioMsg20174966"
+          },
+          {
+            "date": "2015-03-15",
+            "url": "https://m.tgb.cn/a/1ykzq69p7gh-1?type=hot#gtgioMsg16659692"
+          }
+        ]
+      },
+      {
+        "title": "盯住已经显出强势的主流品种",
+        "condition": "涨速榜盘中出现新方向时。",
+        "observation": "区分事先跟踪的主流强股和盘中新出现的观察对象。",
+        "reversal": "单次涨速靠前而缺少同组响应时，保留为临时观察。",
+        "sourceLinks": [
+          {
+            "date": "2015-11-23",
+            "url": "https://m.tgb.cn/a/1ykzq69p7gh-4?type=new#gtgioMsg20174966"
+          }
+        ]
+      },
+      {
+        "title": "把追高受损和持仓占用分别复盘",
+        "condition": "几项观察都没有达到预期时。",
+        "observation": "分别记录快速回落与长时间没有跟随，两者应核对的反馈不同。",
+        "reversal": "没有同时点的价格和板块变化，不给失败原因排序。",
+        "sourceLinks": [
+          {
+            "date": "2015-08-17",
+            "url": "https://m.tgb.cn/a/1ykzq69p7gh-7?type=new#gtgioMsg18891270"
+          }
+        ]
+      }
+    ],
+    "invalidation": "次日原本领先者走弱且板块出现新领涨者时，调整观察名单。"
+  }
+}

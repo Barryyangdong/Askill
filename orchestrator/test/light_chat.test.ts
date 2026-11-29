@@ -34,3 +34,23 @@ test("服务层只有 agent 分支构造研究工具，接口的 direct 单轮�
   assert.match(source, /executionMode === "direct" && provider/);
   assert.match(source, /executionMode === "direct"\s*\? await lightChatTurn\(chatOptions, chatRequest\)\s*: await assistantTurn/);
 });
+
+test("WorkBuddy 原生结构化工具的 data 包装遵循本轮要求的根结构", async () => {
+  const direct={headline:"核对题材样本",summary:"等待延续",evidenceIds:["P1","M1"]};
+  const wrapper={data:direct};
+  for (const [value,properties,expected] of [
+    [direct,{headline:{}},direct],
+    [wrapper,{headline:{}},direct],
+    [wrapper,{data:{}},wrapper],
+    [{data:direct,summary:"本轮"},{summary:{}},{data:direct,summary:"本轮"}],
+  ] as const) {
+    const outputSchema={type:"object",properties};
+    const result=await lightChatTurn({repoRoot:"/unused",outputSchema},{llm:{provider:"cli-codebuddy"},message:"生成结构化结果"},
+      async(opts)=>{
+        assert.equal(opts.outputSchema,outputSchema);
+        assert.doesNotMatch(opts.developerInstructions!,/资料:<id>|交易记录|evidenceIds/);
+        return {session:"test",reply:JSON.stringify(value),redacted:0,duration_ms:0};
+      });
+    assert.deepEqual(JSON.parse(result.reply),expected);
+  }
+});

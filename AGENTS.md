@@ -1,8 +1,19 @@
 # Askill（短线王）— 给 Agent 的部署与开发指南
 
-本仓库是 `Barryyangdong/Askill`，页面品牌为「短线王」，英文名称与新安装目录使用 `Askill`。下文保留的 Vibe AStock / Vibe Research 名称用于说明上游与历史实现，不是本仓库的部署目标。面向 WorkBuddy 用户优先执行 `skills/askill/SKILL.md` 及其标准部署流程；首次部署从本仓库 main 分支获取配套源码。
+本仓库是 `Barryyangdong/Askill`，页面品牌为「短线王」，英文名称与新安装目录使用 `Askill`。下文保留的 Vibe AStock / Vibe Research 名称用于说明上游与历史实现，不是本仓库的部署目标。面向 WorkBuddy 用户优先执行 `skills/askill/SKILL.md` 及其标准部署流程。首次部署优先使用随包或用户指定的配套源码，旧版仅含 Skill 的安装包按部署流程从本仓库获取源码。
 
 你是来帮使用者部署、使用或改造本仓库的 Agent(Claude Code、Codex、WorkBuddy / CodeBuddy、Muse 一类个人云端 Agent……)。动手前先读完这一页。
+
+<a id="workbuddy-release"></a>
+
+### WorkBuddy 技能包的交付基线
+
+- GitHub 公开工作台源码、Skill、人物方法归纳和来源链接。论坛原帖、原图、OCR、逐字问答、交割记录及配套完整 ZIP 仅本机交付。用 `scripts/export_public_mentor_profiles.py` 生成公开版人物资料，在独立的公开检出中暂存并审查发布文件。运行 `scripts/build-git-workspace-manifest.py --output <仓库外的清单路径>` 从公开 Git 索引生成小包的核验清单。
+
+- 后续版本沿用 Askill 1.0.6 修复包的安装、启动、WorkBuddy 授权接入和手机穿透能力，继续在 `skills/askill/` 维护。原始对照件为工作区的 `delivery/Askill-1.0.6.zip`，SHA-256 为 `a7395e42af022df6f30c6527a95f2751103787e7f09d5c0010553fa3f4391707`。新版本另存。
+- 用 `scripts/package-workbuddy-delivery.py` 将当次验收过的工作台主体与 Skill 放进同一份完整 ZIP，根目录保留 `SKILL.md`，排除本机私有数据和过往发布 ZIP。部署入口应能定位、校验并使用随包版本。
+- WorkBuddy 的「上传技能」限制为 3 MB，`examples_zh` 和 `examples_en` 各最多 3 个示例。仅更新 Skill 时沿用已验收的配套完整包，并为上传包指定新版本。例如 `python scripts/package-workbuddy-upload.py --bundle ../delivery/Askill-1.0.14.zip --checkout-manifest git-workspace.json --skill-version 1.0.16 --output ../delivery/Askill-Skill-1.0.16.zip`。`git-workspace.json` 为本次公开工作树的校验清单。完整包和小包均用各自的版本号另存。`assets/askill/Askill-WorkBuddy-Skill.zip` 对应公开的上传包，完整包单独本地交付。
+- 从最终完整 ZIP 解压到新目录，核对工作台主体与本次优化版本一致，并通过随包入口验证一项本次改动。核对上传 ZIP 的大小、根目录技能入口和匹配的完整包，从上传包验证配套工作台。复跑 WorkBuddy 接入、手机链接开启／查询／关闭和未授权访问拒绝的回归，确认两份实际交付件分别与其下载件一致。
 
 > 研究方法论不在这里。研究线程的最高纪律是 [`methodology/constitution.md`](methodology/constitution.md)(研究宪法),
 > 研究 SOP 在 [`.agents/skills/`](.agents/skills/),计算函数契约在 [`calc/SPEC.md`](calc/SPEC.md)。产品在每个研究阶段把它们放进提示词,对所有大脑一视同仁;
@@ -44,7 +55,7 @@ scripts/start     # Windows:scripts\start.cmd
   换了页面端口时,浏览器里存的模型 API 设置和对话记录按地址分开,要在新地址重新设置(终端会提醒;默认端口空出来后重启就回到原来的);
   要固定端口用 `--port` / `--api-port`(Windows `-Port` / `-ApiPort`)或环境变量 `VRA_UI_PORT` / `VRA_API_PORT`,指定的端口不能用时直接报错。
   启动时提示「已经有一个 Vibe AStock 在运行」:让使用者直接打开那个地址,不要终止别的进程去抢端口。
-- 用户通过 WorkBuddy Skill 说「启动短线王」时，按 [Skill 部署流程](skills/askill/references/deployment.md) 启动并运行 `connect-workbuddy.mjs`。在同一次任务中等待官方浏览器授权和真实连接验证，通过后自动打开工作台。已有可用授权时直接复用。
+- 用户通过 WorkBuddy Skill 说「启动短线王」时，按 [Skill 部署流程](skills/askill/references/deployment.md) 启动并运行 `connect-workbuddy.mjs`。核对实例后先开放工作台，在同一次任务中等待官方浏览器授权与真实连接验证，在已打开的工作台完成接入。已有可用授权时直接复用。
 - 手动部署或选用其他模型时，到左侧栏最下方的「接入 AI」选择提供商并测试，测试通过才会保存。账号授权由使用者本人在官方界面完成。
 - Windows 上 WorkBuddy 装在别的盘也会从「已安装的程序」登记或正在运行的 WorkBuddy 里自动找到;
   仍显示「未安装」时:先打开 WorkBuddy 再点「重新检测」,或在「接入 AI」的 WorkBuddy 卡片里填它的安装文件夹,

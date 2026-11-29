@@ -1,3 +1,4 @@
+import { LedgerBoundary } from "./LedgerBoundary";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigation, useNavigationType } from "react-router-dom";
 import {
@@ -7,6 +8,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AiPageProvider } from "../../../../core/ai/pageContext";
+const WorkBuddyWorkspaceSetup = lazy(() => import("../WorkBuddySetup").then(m => ({ default: m.WorkBuddyWorkspaceSetup })));
 const FinanceAiDock = lazy(() => import("@/components/ui/FinanceAiDock").then(m => ({ default: m.FinanceAiDock })));
 import { ThemeSwitch } from "@/components/ui/ThemeSwitch";
 import { WorkspaceJourney } from "../WorkspaceJourney";
@@ -57,6 +59,9 @@ const PINNED_SECTIONS = SECTIONS.filter((s) => s.pinned);
 export function Layout() {
   const [density, setDensity] = useState(() => storageGet("Askill-table-density") === "comfortable" ? "comfortable" : "compact");
   const { pathname, search, hash, key, state } = useLocation();
+  const incomingHandoff = /^#workbuddy=([a-f0-9-]{36})$/.exec(hash)?.[1];
+  const [workBuddyHandoff, setWorkBuddyHandoff] = useState(incomingHandoff);
+  useEffect(() => { if (incomingHandoff) setWorkBuddyHandoff(incomingHandoff); }, [incomingHandoff]);
   const navigationType = useNavigationType();
   const [context, setContext] = useState(() => readWorkspaceContext(storageGet("Askill-workspace-context")));
   useEffect(() => {
@@ -67,6 +72,17 @@ export function Layout() {
     });
   }, [pathname, search]);
   const sidebarDestination = (to: string) => {
+    if (to === "/distillation") {
+      const next = new URLSearchParams({view: "desk"});
+      if (pathname === to) {
+        const current = new URLSearchParams(search);
+        for (const key of ["mentor", "date"]) {
+          const value = current.get(key);
+          if (value) next.set(key, value);
+        }
+      }
+      return {to: to + "?" + next};
+    }
     if (/^\/shortline(?:\/|$)/.test(pathname) && /^\/shortline(?:\/|$)/.test(to)) {
       if (pathname === to) return { to: pathname + search + hash, state, replace: true };
       return reviewNavigation(to, search, state);
@@ -208,8 +224,12 @@ export function Layout() {
     const inSection = here?.section === s;
     if (!isGroup(s)) {
       const { to } = s.pages[0]!;
-      return <Link key={s.label} to={workspaceHref(to, context)} aria-label={s.label} aria-current={inSection ? "page" : undefined} title={compact ? s.label : undefined}
-        onClick={picked}
+      return <Link key={s.label} {...sidebarDestination(to)} aria-label={s.label} aria-current={inSection ? "page" : undefined} title={compact ? s.label : undefined}
+        onClick={e => {
+          if (e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+          if (to === "/distillation" && pathname === to) mainRef.current?.scrollTo({top: 0});
+          picked();
+        }}
         className={cn(linkBase, compact ? "justify-center p-2" : "gap-2.5 px-2.5 py-1.5", inSection ? "font-medium" : idle)}>
         <span className="relative shrink-0"><Icon className="h-4 w-4" /></span>{!compact && <span>{s.label}</span>}
       </Link>;
@@ -363,7 +383,8 @@ export function Layout() {
             <div className="workspace-content" aria-busy={navigation.state !== "idle"}>
               {!pathname.startsWith("/shortline") && <WorkspaceJourney />}
               {navigation.state !== "idle" && <p role="status" className="mb-3 text-sm text-muted-foreground">正在打开页面…</p>}
-              <Outlet />
+              {workBuddyHandoff && <Suspense fallback={null}><WorkBuddyWorkspaceSetup key={workBuddyHandoff} id={workBuddyHandoff} /></Suspense>}
+              <LedgerBoundary pathname={pathname}><Outlet /></LedgerBoundary>
             </div>
           </main>
         </div>

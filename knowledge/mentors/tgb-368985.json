@@ -1,0 +1,60 @@
+{
+  "id": "tgb-368985",
+  "name": "乱世浮生",
+  "version": "public-methods-1",
+  "summary": "先核对昨日形态，再顺着今天的分时还原核心股启动、个股回补和板块回升的次序。只看到尾盘涨幅，无法判断盘中那次反包有没有得到响应。",
+  "quotes": [],
+  "methods": [],
+  "cases": [],
+  "referenceProfile": {
+    "source": "短线王方法整理及原文链接",
+    "asOf": "2023-03-24",
+    "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-368985",
+    "scope": "根据公开资料归纳的观察方法。",
+    "metrics": [],
+    "rules": [
+      {
+        "title": "反包时看板块和核心股有没有响应",
+        "condition": "昨日转弱的股票盘中回升时，逐项看核心股和同组响应。",
+        "observation": "先核对昨日形态，再顺着今天的分时还原核心股启动、个股回补和板块回升的次序。只看到尾盘涨幅，无法判断盘中那次反包有没有得到响应。",
+        "limits": "两次原帖描述特定形态与分时配合。判断反包需要相邻交易日的个股价格或K线，题材涨停家数无法替代。",
+        "reversal": "个股反包而板块没有相应回升时，降低对联动的判断。",
+        "sourceLinks": [
+          {
+            "date": "2023-03-14",
+            "url": "https://m.tgb.cn/a/1D1cZRpoWJf-1?type=hot#gtgioMsg65613916"
+          },
+          {
+            "date": "2023-03-24",
+            "url": "https://m.tgb.cn/a/1WTUGQyDZtw-1?type=hot#gtgioMsg65885155"
+          }
+        ]
+      },
+      {
+        "title": "用收盘总资产核对当日盈亏",
+        "condition": "个股涨幅和整体效果给出不同印象时。",
+        "observation": "事先统一评价口径和观察截止时点，再比较两个交易日。",
+        "reversal": "仅看到单只股票浮动，不能换算出整个组合结果。",
+        "sourceLinks": [
+          {
+            "date": "2018-04-29",
+            "url": "https://m.tgb.cn/a/1ykDfVtr0lb-17?type=new#gtgioMsg29815288"
+          }
+        ]
+      },
+      {
+        "title": "辨认排名和盈亏预期对执行的影响",
+        "condition": "盘中行动偏离预先设想时。",
+        "observation": "分开记录市场信号和主观期待，找出哪项条件真正发生变化。",
+        "reversal": "缺少事前记录时，不能用收盘结果倒推当时动机。",
+        "sourceLinks": [
+          {
+            "date": "2018-02-26",
+            "url": "https://m.tgb.cn/a/1ykCZlprs1G-1?type=hot#gtgioMsg28893468"
+          }
+        ]
+      }
+    ],
+    "invalidation": "个股反包而板块没有相应回升时，降低对联动的判断。"
+  }
+}

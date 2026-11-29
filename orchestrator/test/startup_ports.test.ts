@@ -174,7 +174,7 @@ test("真实端口探测:空闲 / 被占用分得清", async () => {
   assert.equal(await probePort(port, "127.0.0.1"), "free");
 });
 
-test("真实场景:默认端口被别的程序占着,换一个;是本产品在跑就提示直接打开", async () => {
+test("真实场景:默认端口被别的程序占着,换一个;是本产品在跑就提示直接打开", async t => {
   // 默认值是常量,不去抢真实的默认端口:把它的探测转到一个真被占着的端口上
   const other = net.createServer();
   const port = await listen(other);
@@ -185,14 +185,25 @@ test("真实场景:默认端口被别的程序占着,换一个;是本产品在�
     assert.equal(r.ui, U + 1, "端口被不认识的程序占着就换");
   } finally { await close(other); }
   // 一个长得像本产品的页面:首页有 root、/api/health 报版本
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), "startup-port-root-"));
+  t.after(() => fs.rmSync(project, {recursive:true, force:true}));
+  fs.writeFileSync(path.join(project, "vibe-research.config.json"), "{}");
+  fs.mkdirSync(path.join(project, ".local"));
   const fake = http.createServer((req, res) => {
     if (req.url === "/api/health") { res.setHeader("content-type", "application/json"); res.end('{"ok":true,"version":"9.9.9"}'); return; }
+    if (req.url === "/api/product") {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ sources: [path.join(project, "vibe-research.config.json")],
+        paths: { data_root: path.join(project, ".local") } }));
+      return;
+    }
     res.setHeader("content-type", "text/html"); res.end('<div id="root"></div>');
   });
   const fakePort = await listen(fake);
   try {
     const { productAlreadyRunning } = await import("../src/startup_ports.ts");
-    assert.match(String(await productAlreadyRunning(fakePort)), new RegExp(`http://127\\.0\\.0\\.1:${fakePort} 上已经有一个 ${PRODUCT_NAME} 在运行`));
+    assert.match(String(await productAlreadyRunning(fakePort, project, {})), new RegExp(`http://127\\.0\\.0\\.1:${fakePort} 上已经有一个 ${PRODUCT_NAME} 在运行`));
+    assert.equal(await productAlreadyRunning(fakePort, path.join(project, "other-workspace"), {}), null);
     const plain = http.createServer((_req, res) => { res.statusCode = 404; res.end(); });
     const plainPort = await listen(plain);
     try { assert.equal(await productAlreadyRunning(plainPort), null, "别的程序不算"); } finally {

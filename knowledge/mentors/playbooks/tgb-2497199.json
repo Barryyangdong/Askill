@@ -1,0 +1,30 @@
+{
+  "mentorId": "tgb-2497199",
+  "edition": "public-methods-1",
+  "rules": [],
+  "episodes": [],
+  "referenceReadings": [
+    {
+      "id": "turnover-and-capacity",
+      "title": "趋势容量股先看成交能不能撑住",
+      "observation": "先看市场量能变化，再回到成交活跃的趋势股，看是否有持续的题材或趋势配合。缩量时，少数情绪股的活跃不能直接证明容量行情已经启动。",
+      "purpose": "theme",
+      "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-2497199",
+      "limits": "指数成交额是背景。还需个股成交额与多日走势来确认容量股；行业净流入不能直接证明持仓能按预期成交。",
+      "window": {
+        "label": "本轮量能相对前期的变化",
+        "sessions": null
+      },
+      "reading": {
+        "question": "成交有没有放出来，放出的量有没有落到一批能持续走强的容量股上？",
+        "dimensions": [
+          "index",
+          "flows",
+          "leaders",
+          "themes"
+        ],
+        "basis": "secondary"
+      }
+    }
+  ]
+}

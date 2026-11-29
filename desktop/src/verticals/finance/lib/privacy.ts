@@ -59,3 +59,5 @@ export function maskPrivateText(text: string): string {
     .replace(SHARES, MASK)
     .replace(MONEY, (_m, word: string, gap: string) => `${word}${gap}${MASK}`);
 }
+
+export const privateDisplay = (hide: boolean, text: string) => hide ? maskPrivateText(text) : text;

@@ -8,6 +8,7 @@ import {withRenderer} from './helpers/render.ts';
 import {workspaceReturn,journeyHref} from '../src/verticals/finance/lib/workspaceJourney.ts';
 import {workbenchRestore,intelReturnLocation} from '../src/verticals/finance/lib/workbenchIntel.ts';
 import {normalizeMarketSymbol} from '../src/verticals/finance/lib/marketSymbol.ts';
+import {taskRows} from '../src/verticals/finance/lib/taskResults.ts';
 function harness(path:string, dependencies:Record<string,any>) {
   let interval:any; let slots:any[]=[], i=0, effects:any[]=[], pending:any[]=[];
   const react = {
@@ -122,6 +123,8 @@ test('task A return drives actual task detail lookup for A',()=>{
  const h=harness('../src/verticals/finance/pages/Tasks.tsx',{
   'react-router-dom':{useSearchParams:()=>[new URL(back,'https://test.invalid').searchParams,()=>{}]},
   '../lib/backend':{backend:{backgroundJobs:never,sourceHealth:never,backgroundJob:(id:string)=>{calls.push(id);return never();}}},
+  '../lib/taskResults':{taskRows},
+  '../lib/pollLoop':{pollWhileVisible:(tick:any)=>{const ctrl=new AbortController();void tick(ctrl.signal);return ()=>ctrl.abort();}},
  });
  h.render(h.exports.Tasks);assert.deepEqual(calls,['taskA']);h.dispose();
 });

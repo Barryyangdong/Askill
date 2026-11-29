@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { ensureAccessToken, isPlainRemoteHttp, normalizePublicUrl, type AccessToken } from "./access_token.ts";
 import { readConfiguredDataRoot, resolveDataRoot } from "./data_root.ts";
 import { ACCESS_COOKIE, PRODUCT_NAME } from "./brand.ts";
-import { chooseStartupPorts, DEFAULT_API_PORT, DEFAULT_UI_PORT, portRequestFrom, takePortArgs, type PortChoice } from "./startup_ports.ts";
+import { chooseStartupPorts, DEFAULT_API_PORT, DEFAULT_UI_PORT, portRequestFrom, productAlreadyRunning, takePortArgs, type PortChoice } from "./startup_ports.ts";
 
 export interface StartupArgs {
   openBrowser: boolean;
@@ -293,7 +293,7 @@ export async function runStartup(
   if (missing.length > 0) {
     throw new Error(`还没有完成安装（缺少:${missing.join("、")}）。请先运行 scripts/setup${args.prebuilt ? "；用 --prebuilt 还要先在 desktop 目录运行 npm run build" : ""}。`);
   }
-  const ports = await resolveStartupPorts(args, env);
+  const ports = await resolveStartupPorts(args, env, { alreadyRunning: port => productAlreadyRunning(port, repoRoot, env) });
   for (const note of ports.notes) console.log(`[start] ${note}`);
 
   // 远程模式：口令只交给页面服务器（环境变量），本机 API 进程拿不到也用不着

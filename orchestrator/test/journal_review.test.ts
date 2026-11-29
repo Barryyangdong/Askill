@@ -246,6 +246,11 @@ test("最大浮盈浮亏:全段与中间完整交易日分开;同日进出只给
   // 卖出那天 15:30(北京)以后取的才算定稿
   assert.equal(settledFetch("2026-09-15T07:29:59.999Z", "2026-09-15"), false);
   assert.equal(settledFetch("2026-09-15T07:30:00.000Z", "2026-09-15"), true);
+  assert.equal(settledFetch("2026-09-15T10:00:00+08:00", "2026-09-15"), false);
+  assert.equal(settledFetch("2026-09-15T02:00:00Z", "2026-09-15"), false);
+  assert.equal(settledFetch("2026-09-15T15:29:59.999+08:00", "2026-09-15"), false);
+  assert.equal(settledFetch("2026-09-15T15:30:00+08:00", "2026-09-15"), true);
+  assert.equal(settledFetch("无采集时间", "2026-09-15"), false);
 });
 
 /* ---------------- 整条链路:假取数器 ---------------- */

@@ -1,0 +1,30 @@
+{
+  "mentorId": "tgb-4223",
+  "edition": "public-methods-1",
+  "rules": [],
+  "episodes": [],
+  "referenceReadings": [
+    {
+      "id": "follow-confirmed-theme",
+      "title": "先有市场热点，再核对资金认同",
+      "observation": "先找市场已经走出来的方向，再核对同题材扩散、资金参与和催化是否吻合。持续热点需要多方资金认同，单一席位或单条新闻只能提供一部分依据。",
+      "purpose": "theme",
+      "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-4223",
+      "limits": "资金统计不能识别全部参与者；题材归类也不能单独证明上涨的原因。持续性仍要看后续交易。",
+      "window": {
+        "label": "当日热点与随后延续",
+        "sessions": null
+      },
+      "reading": {
+        "question": "今天的热点是一个消息带起一只股，还是多路资金已经在同一方向留下痕迹？",
+        "dimensions": [
+          "themes",
+          "flows",
+          "events",
+          "leaders"
+        ],
+        "basis": "secondary"
+      }
+    }
+  ]
+}

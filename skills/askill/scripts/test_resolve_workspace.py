@@ -1,0 +1,141 @@
+"""Exercise the upload skill against an isolated, pinned companion."""
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from zipfile import ZipFile, ZipInfo
+
+
+class WorkspaceResolverTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name) / "with spaces"
+        scripts = self.base / "imported skill/scripts"
+        scripts.mkdir(parents=True)
+        for name in ("resolve-workspace.py", "verify-source.mjs"):
+            shutil.copy(Path(__file__).with_name(name), scripts / name)
+        self.resolver = scripts / "resolve-workspace.py"
+        ref = scripts.parent / "references"
+        ref.mkdir()
+        self.embedded = ref / "source-manifest.json.gz"
+        self.companion = self.base / "Askill-1.0.14.zip"
+        self.project = self.base / "project"
+        self.files = {"scripts/start": b"run", "README.md": b"documentation",
+                      "knowledge/mentors/example.json": b"local fixture"}
+        self.manifest = json.dumps({"format": 1, "product": "Askill", "files": {
+            name: hashlib.sha256(content).hexdigest() for name, content in self.files.items()
+        }}).encode()
+        with ZipFile(self.companion, "x") as archive:
+            archive.writestr("SKILL.md", b"upload metadata")
+            for name, content in self.files.items():
+                member = ZipInfo("Askill/" + name)
+                member.external_attr = 0o100755 << 16
+                archive.writestr(member, content)
+            archive.writestr("Askill/source-manifest.json", self.manifest)
+        (ref / "workspace.json").write_text(json.dumps({
+            "version": "1.0.14", "archive": self.companion.name,
+            "sha256": hashlib.sha256(self.companion.read_bytes()).hexdigest(),
+            "manifest_sha256": hashlib.sha256(self.manifest).hexdigest(),
+        }))
+
+    def invoke(self, *args, success=True):
+        process = subprocess.run([sys.executable, self.resolver, *args], capture_output=True)
+        self.assertEqual(process.returncode, 0 if success else 1, process.stderr)
+        return json.loads(process.stdout if success else process.stderr)
+
+    def test_install_reuse_and_never_overwrite(self):
+        self.assertEqual(self.invoke("--archive", self.companion, "--destination", self.project)["action"], "installed")
+        self.assertFalse((self.project / "SKILL.md").exists())
+        self.assertEqual(self.invoke("--repo", self.project)["action"], "reused")
+        source = self.project / "scripts/start"
+        source.write_bytes(b"changed")
+        self.invoke("--repo", self.project, success=False)
+        self.invoke("--archive", self.companion, "--destination", self.project, success=False)
+        self.assertEqual(source.read_bytes(), b"changed")
+
+    def prepare_checkout(self):
+        for name, data in self.files.items():
+            target = self.project / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        (self.project / "README.md").write_text("updated upload instructions")
+
+    def test_checkout_and_companion_validation(self):
+        self.prepare_checkout()
+        self.assertEqual(self.invoke("--repo", self.project, "--archive", self.companion)["action"], "reused")
+        (self.project / "scripts/start").write_text("outdated binary")
+        self.invoke("--repo", self.project, "--archive", self.companion, success=False)
+        self.companion.write_bytes(b"wrong companion")
+        dest = self.base / "unused"
+        self.invoke("--archive", self.companion, "--destination", dest, success=False)
+        self.assertFalse(dest.exists())
+
+    def test_checkout_reuse_with_upload_manifest_only(self):
+        self.prepare_checkout()
+        self.assertIn("--archive", self.invoke("--repo", self.project, success=False)["error"])
+        self.embedded.write_bytes(gzip.compress(self.manifest))
+        self.assertEqual(self.invoke("--repo", self.project)["action"], "reused")
+        self.assertFalse((self.project / "source-manifest.json").exists())
+        (self.project / "scripts/start").write_text("different version")
+        self.assertIn("scripts/start", self.invoke("--repo", self.project, success=False)["error"])
+
+    def test_embedded_manifest_must_be_valid_and_match_the_pin(self):
+        self.prepare_checkout()
+        for invalid in [b"invalid", gzip.compress(self.manifest)[:-4]]:
+            self.embedded.write_bytes(invalid)
+            self.assertIn("compressed workspace manifest", self.invoke("--repo", self.project, success=False)["error"])
+        self.embedded.write_bytes(gzip.compress(self.manifest + b" "))
+        self.assertIn("does not match", self.invoke("--repo", self.project, success=False)["error"])
+
+    def test_installed_manifest_cannot_fall_back_to_embedded_checkout_rules(self):
+        self.prepare_checkout()
+        self.embedded.write_bytes(gzip.compress(self.manifest))
+        (self.project / "source-manifest.json").write_bytes(self.manifest)
+        self.assertIn("README.md", self.invoke("--repo", self.project, success=False)["error"])
+
+    def test_git_only_upload_verifies_all_public_files_without_a_private_inventory(self):
+        self.prepare_checkout()
+        ref = self.embedded.parent
+        public = json.loads(self.manifest)
+        public["files"]["README.md"] = hashlib.sha256((self.project / "README.md").read_bytes()).hexdigest()
+        content = json.dumps(public).encode()
+        (ref / "git-workspace.json").write_bytes(content)
+        pin = json.loads((ref / "workspace.json").read_bytes())
+        pin["git_manifest_sha256"] = hashlib.sha256(content).hexdigest()
+        (ref / "workspace.json").write_text(json.dumps(pin))
+        self.assertEqual(self.invoke("--repo", self.project)["verified_files"], "git-workspace")
+        (self.project / "scripts/start").write_text("wrong release")
+        self.assertIn("scripts/start", self.invoke("--repo", self.project, success=False)["error"])
+        (ref / "git-workspace.json").write_bytes(content + b" ")
+        self.assertIn("Git checkout manifest", self.invoke("--repo", self.project, success=False)["error"])
+
+    def test_new_public_code_can_be_reused_with_the_exact_local_data_release(self):
+        self.prepare_checkout()
+        ref = self.embedded.parent
+        allowed = b"updated startup"
+        public = json.loads(self.manifest)
+        public["files"]["scripts/start"] = hashlib.sha256(allowed).hexdigest()
+        raw = json.dumps(public).encode()
+        (ref / "git-workspace.json").write_bytes(raw)
+        pin = json.loads((ref / "workspace.json").read_bytes())
+        pin["git_manifest_sha256"] = hashlib.sha256(raw).hexdigest()
+        (ref / "workspace.json").write_text(json.dumps(pin))
+        script = self.project / "scripts/start"
+        script.write_bytes(allowed)
+        self.assertEqual(self.invoke("--repo", self.project, "--archive", self.companion)["action"], "reused")
+        data = self.project / "knowledge/mentors/example.json"
+        data.write_bytes(b"changed local fixture")
+        self.invoke("--repo", self.project, "--archive", self.companion, success=False)
+        data.write_bytes(self.files["knowledge/mentors/example.json"])
+        script.write_text("unknown version")
+        self.invoke("--repo", self.project, "--archive", self.companion, success=False)
+
+
+if __name__ == "__main__":
+    unittest.main()

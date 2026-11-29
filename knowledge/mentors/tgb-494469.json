@@ -1,0 +1,60 @@
+{
+  "id": "tgb-494469",
+  "name": "令胡冲",
+  "version": "public-methods-1",
+  "summary": "先看市场强弱，再逐级看接力。弱市里冒出一只二板，可以先当成信号；如果越向上越缺少接盘，不能据此把市场判断为强势。",
+  "quotes": [],
+  "methods": [],
+  "cases": [],
+  "referenceProfile": {
+    "source": "短线王方法整理及原文链接",
+    "asOf": "2015-12-21",
+    "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-494469",
+    "scope": "根据公开资料归纳的观察方法。",
+    "metrics": [],
+    "rules": [
+      {
+        "title": "强弱环境决定怎样读二板",
+        "condition": "有股票从首板晋级二板时，分别跟踪各梯队的基数和晋级结果。",
+        "observation": "先看市场强弱，再逐级看接力。弱市里冒出一只二板，可以先当成信号；如果越向上越缺少接盘，不能据此把市场判断为强势。",
+        "limits": "需要各连板层级的基数及晋级结果。单只最高板的高度不足以反映整条接力链。",
+        "reversal": "高位梯队持续掉队时，仅有二板晋级不足以提高对整体接力的判断。",
+        "sourceLinks": [
+          {
+            "date": "2015-08-26",
+            "url": "https://m.tgb.cn/a/1ykziLwfULL-887?type=new#gtgioMsg19066048"
+          },
+          {
+            "date": "2015-12-21",
+            "url": "https://m.tgb.cn/a/1ykziLwfULL-234?type=new#gtgioMsg20480540"
+          }
+        ]
+      },
+      {
+        "title": "用当时对行情的理解复盘滚动操作",
+        "condition": "同一品种在趋势延续中多次出现短周期波动时。",
+        "observation": "区分当时已知的趋势深度和事后才能看见的价差。",
+        "reversal": "事后看到的最佳区间不能作为当时必然能执行的依据。",
+        "sourceLinks": [
+          {
+            "date": "2015-10-17",
+            "url": "https://m.tgb.cn/a/1ykziLwfULL-676?type=new#gtgioMsg19684947"
+          }
+        ]
+      },
+      {
+        "title": "结合市场强弱解释同一个二板",
+        "condition": "个股从首板晋级二板时。",
+        "observation": "结合强弱环境与更高梯队的承接，比较相同板数在不同行情中的含义。",
+        "reversal": "更高梯队接连掉队时，单只二板不足以确认全面回暖。",
+        "sourceLinks": [
+          {
+            "date": "2015-08-26",
+            "url": "https://m.tgb.cn/a/1ykziLwfULL-887?type=new#gtgioMsg19066048"
+          }
+        ]
+      }
+    ],
+    "invalidation": "高位梯队持续掉队时，仅有二板晋级不足以提高对整体接力的判断。"
+  }
+}

@@ -36,9 +36,9 @@ async function newsOnDay(day: string) {
   }, () => 3600000);
 }
 
-function announcements(day: string, code: string) {
-  return newsCache.read(day + ":" + code, false, async () => {
-    const { envelope } = await backend.fetch("cninfo_announcements", { symbol: code, args: { day, page_size: 30 } });
+export function announcementsOnDay(day: string, code: string, refresh = false) {
+  return newsCache.read(day + ":" + code, refresh, async () => {
+    const { envelope } = await backend.fetch("cninfo_announcements", { symbol: code, args: { day, page_size: 30 }, refresh });
     if (envelope.status === "failed" || !Array.isArray(envelope.evidence)) throw new Error("公告暂不可用");
     return themeArticles(envelope, day, code);
   }, () => 3600000);
@@ -72,7 +72,7 @@ function NewsList({ day, name, members }: { day: string; name: string; members: 
     async function worker() {
       while (codes.length && active) {
         const code = codes.shift()!;
-        await load(code, () => announcements(day, code));
+        await load(code, () => announcementsOnDay(day, code));
       }
     }
     void worker(); void worker();

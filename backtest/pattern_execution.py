@@ -88,6 +88,15 @@ def replay(bundle: dict, *, pattern='leader', initial_cash=1_000_000, capacity=5
         date.fromisoformat(day)
     if bundle.get('calendar_complete') is not True:
         raise EvidenceMissing('交易日历完整性未确认')
+    previous_session = bundle.get('previous_session')
+    if not isinstance(previous_session, str):
+        raise EvidenceMissing('完整交易日历必须提供区间前一交易日')
+    try:
+        previous = date.fromisoformat(previous_session)
+    except ValueError as exc:
+        raise EvidenceMissing('区间前一交易日无效') from exc
+    if previous.isoformat() != previous_session or previous >= date.fromisoformat(days[0]):
+        raise EvidenceMissing('区间前一交易日无效')
     pools = bundle.get('pools', {})
     bars = bundle.get('bars', {})
     holdings: dict[str, Position] = {}
@@ -150,7 +159,7 @@ def replay(bundle: dict, *, pattern='leader', initial_cash=1_000_000, capacity=5
         p = pools.get(day)
         if not p or p.get('complete') is not True or p.get('total') != len(p.get('stocks', [])):
             raise EvidenceMissing(f'{day} 前日完整涨停池缺失')
-        if not p.get('previous_session') or p['previous_session'] >= day or (i and p['previous_session'] != days[i-1]):
+        if p.get('previous_session') != (days[i - 1] if i else previous_session):
             raise EvidenceMissing(f'{day} 样本日期不是前一交易日')
         known = datetime.fromisoformat(p.get('available_at', ''))
         opening_time = datetime.fromisoformat(day+'T09:15:00+08:00')

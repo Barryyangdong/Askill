@@ -1,0 +1,29 @@
+{
+  "mentorId": "tgb-368985",
+  "edition": "public-methods-1",
+  "rules": [],
+  "episodes": [],
+  "referenceReadings": [
+    {
+      "id": "reversal-with-sector",
+      "title": "反包时看板块和核心股有没有响应",
+      "observation": "先核对昨日形态，再顺着今天的分时还原核心股启动、个股回补和板块回升的次序。只看到尾盘涨幅，无法判断盘中那次反包有没有得到响应。",
+      "purpose": "plan",
+      "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-368985",
+      "limits": "两次原帖描述特定形态与分时配合。判断反包需要相邻交易日的个股价格或K线，题材涨停家数无法替代。",
+      "window": {
+        "label": "前一日形态与今日分时",
+        "sessions": 2
+      },
+      "reading": {
+        "question": "昨天留下阴线或长上影，今天是个股自己拉回去，还是核心股和板块也回来了？",
+        "dimensions": [
+          "intraday",
+          "leaders",
+          "themes"
+        ],
+        "basis": "secondary"
+      }
+    }
+  ]
+}

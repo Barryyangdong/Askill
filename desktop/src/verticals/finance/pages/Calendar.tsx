@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { privateDisplay } from "@/lib/privacy";
+import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { CalendarTargets } from "./CalendarTargets";
 import { Link } from "react-router-dom";
 import { AlertTriangle, CalendarDays, RefreshCw, SearchX } from "lucide-react";
@@ -32,7 +34,7 @@ function objectLink(e: CalendarEvent) {
  const kind=({criterion:'criterion',review:'thesis',action:'action'} as Record<string,string>)[e.kind];
  return kind?`/calendar?kind=${kind}&object=${encodeURIComponent(e.ref)}&due=${e.date}`:null;
 }
-function EventRow({ e }: { e: CalendarEvent }) {
+function EventRow({ e, hide }: { e: CalendarEvent; hide: boolean }) {
   const meta = KIND_META[e.kind];
   return <li className="flex flex-col gap-1 rounded-xl border border-border/50 p-3 sm:flex-row sm:items-start sm:gap-3">
     <span className={cn("w-fit shrink-0 rounded-md border px-1.5 py-0.5 text-[11px] leading-4", meta.tone)}>{meta.label}</span>
@@ -41,16 +43,17 @@ function EventRow({ e }: { e: CalendarEvent }) {
         {e.symbol && <span className="mr-1.5 font-medium">{e.name || e.symbol}<span className="ml-1 font-mono text-xs text-muted-foreground">{e.name ? e.symbol : ""}</span></span>}
         {/* 宏观的 name 是国家;标题本身以国家开头时(「美国10年期国债拍卖」)不再重复 */}
         {!e.symbol && e.kind === "macro" && e.name && !e.title.startsWith(e.name) && <span className="mr-1.5 text-xs text-muted-foreground">{e.name}</span>}
-        <span>{objectLink(e)?<Link className="text-primary underline" to={objectLink(e)!}>{e.title} · 查看原记录</Link>:e.title}</span>
+        <span>{objectLink(e)?<Link className="text-primary underline" to={objectLink(e)!}>{privateDisplay(hide, e.title)} · 查看原记录</Link>:privateDisplay(hide, e.title)}</span>
         {e.estimated && <span className="ml-1.5 rounded border border-warning/40 px-1 text-[10px] text-warning">预估</span>}
       </p>
-      {e.detail.length > 0 && <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{e.detail.join(" · ")}</p>}
+      {e.detail.length > 0 && <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{privateDisplay(hide, e.detail.join(" · "))}</p>}
     </div>
     <span className="shrink-0 text-[11px] leading-5 text-muted-foreground/70 sm:text-right">{e.source}{e.fetched_at && <span className="block">{shortTime(e.fetched_at)} 取</span>}</span>
   </li>;
 }
 
 export function Calendar() {
+  const { on: hide } = usePrivacyMode();
   const [days, setDays] = useState<Days>(() => (DAY_OPTIONS.some((o) => o.key === storageGet("vr-calendar-days")) ? storageGet("vr-calendar-days") as Days : "30"));
   const [groups, setGroups] = useState<Set<EventGroup>>(readGroups);
   const [received, setData] = useState<CalendarResult | null>(null);
@@ -152,8 +155,8 @@ export function Calendar() {
     {error && <p role="alert" className="mb-4 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-xs text-destructive">{error}</p>}
     {!data && !error && <p role="status" className="text-sm text-muted-foreground">正在取数…第一次要逐只查,自选多时需要十几秒到半分钟。</p>}
 
-    <CalendarTargets revision={verdicts?.generated_at??''}/>
-    <div className="mb-5"><VerdictPanel data={verdicts} error={vErr} loading={vLoading} onRetry={()=>void loadVerdicts(true)} onChanged={afterVerdict}/></div>
+    <CalendarTargets hide={hide} revision={verdicts?.generated_at??''}/>
+    <div className="mb-5"><VerdictPanel hide={hide} data={verdicts} error={vErr} loading={vLoading} onRetry={()=>void loadVerdicts(true)} onChanged={afterVerdict}/></div>
     {error&&data&&<p role="status">上次快照 {data.generated_at}，此范围尚未更新。</p>}
     {data && <div className="space-y-5">
       {noSymbols && <GlassCard><p className="text-sm text-muted-foreground">自选和持仓都是空的,只能显示台账里的日子{groups.has("macro") ? "和宏观日历" : ""}。可以先去 <Link to="/my-stocks?tab=watch" className="text-primary hover:underline">自选股</Link> 加几只。</p></GlassCard>}
@@ -164,7 +167,7 @@ export function Calendar() {
         <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold"><AlertTriangle className="h-4 w-4 text-warning" />已经过了日子、还没处理({overdueOther.length})</h2>
         <ul className="space-y-2">{overdueOther.map((e, i) => <li key={`${e.ref ?? e.symbol}-${i}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
           <span className="font-mono text-xs text-warning">{e.date}</span>
-          <span className="w-full sm:w-auto sm:flex-1"><EventInline e={e} /></span>
+          <span className="w-full sm:w-auto sm:flex-1"><EventInline hide={hide} e={e} /></span>
         </li>)}</ul>
         <p className="mt-3 text-[11px] text-muted-foreground">论点原文在个股研究页可以看到;过了预约日的定期报告以公司公告为准。</p>
       </GlassCard>}
@@ -177,7 +180,7 @@ export function Calendar() {
             const lab = dayLabel(d.date, today);
             return <li key={d.date}>
               <p className="mb-2 flex items-baseline gap-2 text-sm"><span className="font-medium">{lab.main}</span><span className={cn("text-xs", lab.rel === "今天" || lab.rel === "明天" ? "text-primary" : "text-muted-foreground")}>{lab.rel}</span></p>
-              <ul className="space-y-2">{d.items.map((e, i) => <EventRow key={`${e.kind}-${e.symbol}-${e.ref ?? ""}-${i}`} e={e} />)}</ul>
+              <ul className="space-y-2">{d.items.map((e, i) => <EventRow hide={hide} key={`${e.kind}-${e.symbol}-${e.ref ?? ""}-${i}`} e={e} />)}</ul>
             </li>;
           })}</ol>}
       </GlassCard>
@@ -191,12 +194,12 @@ export function Calendar() {
   </div>;
 }
 
-function EventInline({ e }: { e: CalendarEvent }) {
+function EventInline({ e, hide }: { e: CalendarEvent; hide: boolean }) {
   return <>
     <span className={cn("mr-1.5 rounded border px-1 text-[10px]", KIND_META[e.kind].tone)}>{KIND_META[e.kind].label}</span>
     {e.symbol && <span className="mr-1 font-medium">{e.name || e.symbol}</span>}
-    <span>{objectLink(e)?<Link className="text-primary underline" to={objectLink(e)!}>{e.title} · 查看原记录</Link>:e.title}</span>
-    {e.detail[0] && <span className="ml-1.5 text-xs text-muted-foreground">{e.detail.join(" · ")}</span>}
+    <span>{objectLink(e)?<Link className="text-primary underline" to={objectLink(e)!}>{privateDisplay(hide, e.title)} · 查看原记录</Link>:privateDisplay(hide, e.title)}</span>
+    {e.detail[0] && <span className="ml-1.5 text-xs text-muted-foreground">{privateDisplay(hide, e.detail.join(" · "))}</span>}
     {e.fetched_at && <span className="ml-1.5 text-[11px] text-muted-foreground/70">{e.source} · {shortTime(e.fetched_at)} 取</span>}
   </>;
 }

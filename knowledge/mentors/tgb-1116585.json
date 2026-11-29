@@ -1,0 +1,98 @@
+{
+  "id": "tgb-1116585",
+  "name": "涅盘重升",
+  "version": "public-methods-1",
+  "summary": "先看前排能否带动同题材，再看这种带动能否跨交易日延续。单日集中首板只说明扩散，尚需观察延续。",
+  "quotes": [],
+  "methods": [],
+  "cases": [],
+  "referenceProfile": {
+    "source": "短线王方法整理及原文链接",
+    "asOf": "2017-06-01",
+    "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-1116585",
+    "scope": "根据公开资料归纳的观察方法。",
+    "metrics": [],
+    "rules": [
+      {
+        "title": "分清个股赚钱与板块持续",
+        "condition": "同题材涨停增加时，分别核对前排、跟随股和跨日延续。",
+        "observation": "先看前排能否带动同题材，再看这种带动能否跨交易日延续。单日集中首板只说明扩散，尚需观察延续。",
+        "limits": "仅凭个别强股或很小的昨日样本，无法排出主攻方向。三日是本产品的观察窗。",
+        "reversal": "前排上涨但跟随股回落，或次日同组继续走弱时，降低对持续性的判断。",
+        "sourceLinks": [
+          {
+            "date": "2016-04-11",
+            "url": "https://m.tgb.cn/a/1ykACx4ZqAF-52?type=new#gtgioMsg21720496"
+          },
+          {
+            "date": "2017-01-04",
+            "url": "https://m.tgb.cn/a/1ykAWfjsIjj-7279?type=new#gtgioMsg24269158"
+          }
+        ]
+      },
+      {
+        "title": "弱势时先看承接",
+        "condition": "市场反馈偏弱而个股快速拉起时，观察核心与同组是否同步。",
+        "observation": "普通个股冲高时，先看核心是否稳住、量能和跟随是否到位。危险环境下提高确认要求，并单列主流龙头的例外。",
+        "limits": "这是本人反省后的守则，实际操作曾偏离。只有全市场收盘汇总时，核心股盘中承接仍待核对。",
+        "reversal": "只有个股冲高且核心回落时，撤回对整体承接改善的判断。",
+        "sourceLinks": [
+          {
+            "date": "2016-04-11",
+            "url": "https://m.tgb.cn/a/1ykACx4ZqAF-52?type=new#gtgioMsg21720541"
+          },
+          {
+            "date": "2016-06-15",
+            "url": "https://m.tgb.cn/a/1ykAWfjsIjj-7498?type=new#gtgioMsg22394479"
+          },
+          {
+            "date": "2017-03-16",
+            "url": "https://m.tgb.cn/a/1ykAWfjsIjj-7055?type=new#gtgioMsg24895928"
+          }
+        ]
+      },
+      {
+        "title": "预案落空后重作判断",
+        "condition": "盘前预案的触发信号出现时，核对发生顺序和同组反应。",
+        "observation": "把原有预案和盘中信号逐条对照。触发条件落空，暂时放下原方向，重新观察盘面。",
+        "limits": "需要有事先留下的预案和后续事实。只有收盘数字时不能替人物补写盘中动机。",
+        "reversal": "预期信号迟迟没有出现或市场先发生相反变化时，重新审视预案。",
+        "sourceLinks": [
+          {
+            "date": "2017-01-04",
+            "url": "https://m.tgb.cn/a/1ykAWfjsIjj-7279?type=new#gtgioMsg24269158"
+          },
+          {
+            "date": "2017-05-09",
+            "url": "https://m.tgb.cn/a/1ykAWfjsIjj-6855?type=new#gtgioMsg25509783"
+          }
+        ]
+      },
+      {
+        "title": "先找季度回撤集中在哪几笔",
+        "condition": "一个阶段的防守倾向明显改变时。",
+        "observation": "区分少数异常回撤与多数样本都走弱，再解释风险管理为何改变。",
+        "reversal": "缺少逐次记录时，只保留待检验的解释。",
+        "sourceLinks": [
+          {
+            "date": "2016-04-12",
+            "url": "https://m.tgb.cn/a/1ykACx4ZqAF-51?type=new#gtgioMsg21734832"
+          }
+        ]
+      },
+      {
+        "title": "逐笔核对追高时的板块情绪和成交量",
+        "condition": "弱势环境中个股出现快速拉升时。",
+        "observation": "对照当时成交是否扩张、同题材是否跟随以及确认信号的先后。",
+        "reversal": "量和板块反应缺一项时，暂缓判断拉升已经获得响应。",
+        "sourceLinks": [
+          {
+            "date": "2017-06-01",
+            "url": "https://m.tgb.cn/a/1ykAWfjsIjj-6796?type=new#gtgioMsg25800124"
+          }
+        ]
+      }
+    ],
+    "invalidation": "前排上涨但跟随股回落，或次日同组继续走弱时，降低对持续性的判断。"
+  }
+}

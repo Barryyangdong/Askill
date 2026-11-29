@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { JourneyLink as Link } from "./JourneyLink";
 import { backend } from "@/lib/backend";
 import { beijingDay, dueTasks, type HomeTask } from "@/lib/homeTasks";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
@@ -42,7 +42,7 @@ export function HomeTasks() {
     {!tasks && !error && <p role="status" className="mt-3 text-xs text-muted-foreground">正在读取本地记录…</p>}
     {tasks?.length === 0 && !error && <p className="mt-3 text-xs text-muted-foreground">当前没有到期的观察、条件或待办。</p>}
     <ul className="mt-2 divide-y divide-border">{tasks?.slice(0, 5).map(task => <li key={`${task.kind}:${task.id}`}>
-      <Link to={task.kind === "thesis" && task.symbol ? `/research?symbol=${encodeURIComponent(task.symbol)}` : "/calendar"} className="flex items-start gap-3 py-2 text-xs hover:text-primary">
+      <Link to={`/calendar?${new URLSearchParams({kind:task.kind,object:task.id,due:task.date,...(task.symbol ? {symbol:task.symbol} : {})})}`} className="flex items-start gap-3 py-2 text-xs hover:text-primary">
         <span className={task.date < day ? "shrink-0 text-warning" : "shrink-0 text-muted-foreground"}>{task.date}{task.date < day ? " · 逾期" : " · 今天"}</span>
         <span className="min-w-0 flex-1 break-words">{hide ? maskPrivateText(task.title) : task.title}</span><span className="shrink-0 text-muted-foreground">{task.label}</span>
       </Link>

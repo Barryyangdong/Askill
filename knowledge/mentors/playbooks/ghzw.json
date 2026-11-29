@@ -1,0 +1,25 @@
+{
+  "mentorId": "ghzw",
+  "edition": "public-methods-1",
+  "rules": [],
+  "episodes": [],
+  "referenceReadings": [
+    {
+      "id": "catalyst-and-followers",
+      "title": "题材主线确认",
+      "purpose": "theme",
+      "url": "https://github.com/wbh604/UZI-Skill/blob/1306528f989987a79547d550f206ad93e48c5772/docs/ghzw-dossier.md",
+      "observation": "先找出推动涨停的事件，再看同题材是否有多只股票跟涨。",
+      "limits": "这条提问来自整理者对资料的归纳。消息先后与同题材表现可以核对，库内缺少本人原帖和对应的交易记录。",
+      "reading": {
+        "question": "当天有什么新催化，同题材的上涨有没有从一只扩散到多只？",
+        "dimensions": [
+          "events",
+          "themes",
+          "leaders"
+        ],
+        "basis": "secondary"
+      }
+    }
+  ]
+}

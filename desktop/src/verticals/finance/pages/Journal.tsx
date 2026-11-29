@@ -1,4 +1,5 @@
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { workspaceReturn } from "@/lib/workspaceJourney";
 import { BookOpenCheck, Layers, RefreshCw, SearchCheck, ShieldAlert } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { PageTabs, type PageTab } from "@/components/ui/PageTabs";
@@ -34,6 +35,7 @@ export function Journal() {
   const { tab: rawTab } = useParams();
   const tab: Tab = isTab(rawTab) ? rawTab : "records";
   const navigate = useNavigate();
+  const {search} = useLocation();
   const { on: hide } = usePrivacyMode();
   const { st, staleWhy, busy, revision, reload, act } = useJournal();
   const ready = st.state === "done" && st.data.available;
@@ -42,7 +44,16 @@ export function Journal() {
   const excursion = useJournalExtra<ExcursionView>("journal_excursion", revision, ready && tab === "review");
   const attribution = useJournalExtra<AttributionView>("journal_attribution", revision, ready && tab === "review");
   const extraBusy = (tab === "records" && env.busy) || (tab === "review" && (excursion.busy || attribution.busy));
-  const pick = (t: Tab) => navigate(t === "records" ? "/journal" : `/journal/${t}`);
+  const pick = (t: Tab) => {
+    const path = t === "records" ? "/journal" : `/journal/${t}`;
+    const url = new URL(workspaceReturn(path + search) ?? path, "https://workspace.invalid");
+    const back = workspaceReturn(new URLSearchParams(search).get("returnTo"));
+    if (back) {
+      url.searchParams.set("source",new URL(back,url.origin).pathname);
+      url.searchParams.set("returnTo",back);
+    }
+    navigate(url.pathname+url.search);
+  };
 
   return (
     <div className="mx-auto max-w-7xl">

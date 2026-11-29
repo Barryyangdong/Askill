@@ -8,10 +8,17 @@ function failure(stage, code, message) {
   return Object.assign(new Error(message), { stage, code });
 }
 
-function samePath(a, b) {
+function sameDirectory(a, b) {
   if (typeof a !== 'string' || !path.isAbsolute(a) || !path.isAbsolute(b)) return false;
+  if (process.platform === 'win32') {
+    const root = path.parse(a).root;
+    if (!/^[a-z]:[\\/]$/i.test(root) && root.toLowerCase() !== path.parse(b).root.toLowerCase()) return false;
+  }
   try {
-    return path.relative(fs.realpathSync.native(a), fs.realpathSync.native(b)) === '';
+    const x = fs.statSync(a, {bigint:true}), y = fs.statSync(b, {bigint:true});
+    if (!x.isDirectory() || !y.isDirectory()) return false;
+    if (x.ino && y.ino) return x.dev === y.dev && x.ino === y.ino;
+    return fs.realpathSync.native(a) === fs.realpathSync.native(b);
   } catch { return false; }
 }
 
@@ -41,10 +48,11 @@ export async function verifyWorkBuddyInstance(options, deps = {}) {
   const { repo, uiURL } = parseArgs(['--repo', options.repo, '--ui-url', options.uiURL]);
   const origin = new URL(uiURL).origin;
   const info = await request(deps.fetch ?? fetch, origin, 'product', 'instance');
-  const configFile = path.join(repo, 'vibe-research.config.json');
   const { resolveDataRoot, readConfiguredDataRoot } = await import(pathToFileURL(path.join(repo, 'orchestrator/src/data_root.ts')).href);
   const dataRoot = resolveDataRoot(repo, readConfiguredDataRoot(repo), deps.env ?? process.env);
-  if (!Array.isArray(info?.sources) || !info.sources.some(source => samePath(source, configFile)) || !samePath(info.paths?.data_root, dataRoot)) {
+  if (!fs.statSync(path.join(repo,'vibe-research.config.json'),{throwIfNoEntry:false})?.isFile()
+    || !Array.isArray(info?.sources) || !info.sources.some(source => typeof source === 'string' && path.isAbsolute(source)
+    && path.basename(source) === 'vibe-research.config.json' && sameDirectory(path.dirname(source), repo)) || !sameDirectory(info.paths?.data_root, dataRoot)) {
     throw failure('instance', 'instance_mismatch', '页面服务与所选项目的源码或数据目录不匹配。');
   }
   return { ok: true, stage: 'instance', uiURL: origin, dataRoot, capabilities: info.capabilities ?? {} };
@@ -73,6 +81,19 @@ export function openDefaultBrowser(url) {
   });
 }
 
+export async function beginBrowserHandoff(instance, deps = {}) {
+  const { id } = await request(deps.fetch ?? fetch, instance.uiURL, 'local-agents/codebuddy/handoff', 'connection', { action: 'begin' });
+  if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) throw failure('connection', 'invalid_handoff', '无法确认本次浏览器接入编号。');
+  // The fragment stays in the browser and never reaches server logs or HTTP referrers.
+  const workspace_url = new URL('/watch#workbuddy=' + id, instance.uiURL).href;
+  deps.onProgress?.('工作台已启动，等待接入时可先浏览：' + workspace_url);
+  let browser_opened = false;
+  try { browser_opened = await (deps.openBrowser ?? openDefaultBrowser)(workspace_url); } catch { /* The same URL is usable manually. */ }
+  return { id, workspace_url, browser_opened, async failed() {
+    await request(deps.fetch ?? fetch, instance.uiURL, 'local-agents/codebuddy/handoff', 'connection', { action: 'fail', id });
+  } };
+}
+
 export async function finishWorkBuddy(options, deps = {}) {
   const fetcher = deps.fetch ?? fetch;
   try {
@@ -93,7 +114,7 @@ export async function finishWorkBuddy(options, deps = {}) {
         throw failure('persistence', 'cli_path_not_active', '运行中的工作台未确认所选 CLI 已生效。');
       }
     }
-    const probe = await request(fetcher, instance.uiURL, 'llm-probe', 'connection', { llm: { provider: 'cli-codebuddy', model: 'codebuddy', baseURL: '', apiKey: '' } });
+    const probe = await request(fetcher, instance.uiURL, 'llm-probe', 'connection', { llm: { provider: 'cli-codebuddy', model: 'codebuddy', baseURL: '', apiKey: '' }, ...(options.handoff ? { workbuddy_handoff: options.handoff } : {}) });
     if (probe?.ok !== true) throw failure('connection', 'probe_failed', '运行中的工作台未通过真实连接测试。');
     const setup_url = new URL('/settings?setup=workbuddy&next=workbench', instance.uiURL).href;
     let browser_opened = false;

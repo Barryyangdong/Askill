@@ -1,0 +1,60 @@
+{
+  "id": "tgb-882257",
+  "name": "bike770",
+  "version": "public-methods-1",
+  "summary": "先把个股回封前的成交与上次涨停日对比，再检查上次是否异常缩量、同题材有没有别的股票率先抢到位置。单独达到昨天的量不足以确认回封。",
+  "quotes": [],
+  "methods": [],
+  "cases": [],
+  "referenceProfile": {
+    "source": "短线王方法整理及原文链接",
+    "asOf": "2020-04-30",
+    "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-882257",
+    "scope": "根据公开资料归纳的观察方法。",
+    "metrics": [],
+    "rules": [
+      {
+        "title": "回封的量要找对参照",
+        "condition": "个股尝试回封时，比较成交和上一涨停日的可比性。",
+        "observation": "先把个股回封前的成交与上次涨停日对比，再检查上次是否异常缩量、同题材有没有别的股票率先抢到位置。单独达到昨天的量不足以确认回封。",
+        "limits": "需要同一只股票的分时成交、此前交易日量能和同题材先后次序。只能看到全市场成交额时，不能据此判断已经补量。",
+        "reversal": "参照日显著缩量或原有领先位置已改变时，放弃仅靠量比的判断。",
+        "sourceLinks": [
+          {
+            "date": "2020-04-30",
+            "url": "https://m.tgb.cn/a/1ykFIS6oWos-3543?type=new#gtgioMsg42209610"
+          },
+          {
+            "date": "2019-09-07",
+            "url": "https://m.tgb.cn/a/1ykFIS6oWos-3766?type=new#gtgioMsg37892523"
+          }
+        ]
+      },
+      {
+        "title": "对照前一次涨停的成交量",
+        "condition": "再次封板前出现放量时。",
+        "observation": "用上一涨停日同一品种的量作参考，再确认参照日是否异常缩量。",
+        "reversal": "没有可比前序数据时，不设固定的充分放量标准。",
+        "sourceLinks": [
+          {
+            "date": "2020-04-30",
+            "url": "https://m.tgb.cn/a/1ykFIS6oWos-3543?type=new#gtgioMsg42209610"
+          }
+        ]
+      },
+      {
+        "title": "按上午和下午重记同一天的判断",
+        "condition": "盘中判断从上午反弹转为午后谨慎时。",
+        "observation": "按时段核对最早出现的相反信号，以及同题材有无同步改变。",
+        "reversal": "收盘结果不能替代每个时段可知的信息。",
+        "sourceLinks": [
+          {
+            "date": "2020-02-27",
+            "url": "https://m.tgb.cn/a/1ykFIS6oWos-3665?type=new#gtgioMsg40715402"
+          }
+        ]
+      }
+    ],
+    "invalidation": "参照日显著缩量或原有领先位置已改变时，放弃仅靠量比的判断。"
+  }
+}

@@ -11,6 +11,7 @@ from sources._http import DataNotAvailable, em_json, last_raw_ref
 from sources.eastmoney import DATACENTER_URL
 from sources.mappers import ev, out
 from sources.shortline import review_day
+from sources.shortline_watch import is_a_share
 
 _REPORTS = {
     "total": "RPT_DAILYBILLBOARD_DETAILSNEW",
@@ -134,21 +135,21 @@ def combine_dragon(total: list[dict], buys: list[dict], sells: list[dict]) -> li
         if not re.fullmatch(r"\d{6}\.(?:SH|SZ|BJ)", code):
             continue
         digits, board = code.split(".")
-        if not digits.startswith({"SH": ("6",), "SZ": ("00", "30"), "BJ": ("4", "8", "920")}[board]):
+        if not is_a_share(board, digits):
             continue
         reason = str(disclosure.get("EXPLANATION") or "")
         span = _span(reason)
         events[code].append((disclosure, span, reason))
 
-    sides = defaultdict(lambda: (Counter(), Counter()))
+    sides: defaultdict[tuple[str, str], tuple[Counter[tuple], Counter[tuple]]] = defaultdict(lambda: (Counter(), Counter()))
     for side, records in enumerate((buys, sells)):
         for row in records:
             key = (str(row.get("SECUCODE")), str(row.get("TRADE_ID")))
             sides[key][side][_seat_identity(row)] += 1
 
     result = []
-    for code, records in events.items():
-        disclosure, span, reason = max(records, key=lambda entry: (
+    for code, disclosures in events.items():
+        disclosure, span, reason = max(disclosures, key=lambda entry: (
             entry[1] == 1, _num(entry[0].get("BILLBOARD_DEAL_AMT")) or 0, str(entry[0].get("TRADE_ID")),
         ))
         buy_seats, sell_seats = sides[(code, str(disclosure.get("TRADE_ID")))]

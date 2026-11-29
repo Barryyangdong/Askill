@@ -1,4 +1,4 @@
-import { backtestSourceKey, backtestJobParams } from "../lib/backtestLocation";
+import { backtestSourceKey, backtestJobParams, pendingBacktestTurn, readPendingTurn, savePendingTurn } from "../lib/backtestLocation";
 import {BacktestProgress} from '../components/BacktestProgress';
 import {BacktestOutcome} from '../components/BacktestOutcome';
 import { useEffect, useRef, useState } from "react";
@@ -32,10 +32,13 @@ export function Backtest() {
 function BacktestWorkspace() {
   const [params,setParams]=useSearchParams();
   const jobId=params.get("job")??"";
+  const pendingKey = 'askill:backtest:pending:' + backtestSourceKey(params);
+  const [restored] = useState(() => jobId ? null : readPendingTurn(pendingKey));
+  const pending = useRef(restored);
   const [jobPhase,setJobPhase]=useState("正在提交");
   const [jobStarted,setJobStarted]=useState(0);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(restored?.text ?? "");
   const [running, setRunning] = useState(Boolean(jobId));
   const [notes, setNotes] = useState<Note[]>(loadNotes);
   const [archiveError, setArchiveError] = useState("");
@@ -46,7 +49,7 @@ function BacktestWorkspace() {
   // 最近一次回测的图表数据（工具原样返回，只在当次会话显示；归档里保留附表）
   const [view, setView] = useState<BacktestView | null>(null);
   const [result,setResult]=useState<unknown>(null);
-  const sessionRef = useRef(session());
+  const sessionRef = useRef(restored?.session ?? session());
   const sendVersion=useRef(0);
   const previousJob=useRef(jobId);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -78,6 +81,8 @@ function BacktestWorkspace() {
     if(running)return;
     setParams({}, {replace:true});
     sessionRef.current = session();
+    pending.current = null;
+    savePendingTurn(pendingKey, null);
     setMessages([]); setDraft(""); setRunning(false); setArchiveError(""); setLastReport(""); setView(null);setResult(null);
   };
 
@@ -136,10 +141,17 @@ function BacktestWorkspace() {
     const version=++sendVersion.current;
     setParams(previous=>backtestJobParams(previous), {replace:true});
     setRunning(true);setArchiveError('');setDraft('');setResult(null);setView(null);setLastReport('');setJobStarted(Date.now());setJobPhase('catalog');
-    setMessages(m=>[...m,{id:id(),role:'user',content:text}]);
+    const submission = pendingBacktestTurn(pending.current, sessionRef.current, text, id);
+    pending.current = submission;
+    savePendingTurn(pendingKey, submission);
+    setMessages(m=>m.some(row=>row.id===submission.turn) ? m : [...m,{id:submission.turn,role:'user',content:text}]);
     try{
-      const job=await backend.startGuidedJob('backtest',sessionRef.current,id(),text);
-      if(version===sendVersion.current)setParams(previous=>backtestJobParams(previous,job.id),{replace:true});
+      const job=await backend.startGuidedJob('backtest',submission.session,submission.turn,text);
+      if(version===sendVersion.current){
+        setParams(previous=>backtestJobParams(previous,job.id),{replace:true});
+        pending.current=null;
+        savePendingTurn(pendingKey,null);
+      }
     }catch(e){if(version===sendVersion.current){setRunning(false);setDraft(text);setArchiveError(friendlyAgentError(e));}}
   };
 

@@ -10,7 +10,7 @@ import "../src/finance/register_tasks.ts";
 import { detectPython } from "../src/init.ts";
 import { ServiceError, type ServiceContext } from "../src/service.ts";
 import { listViews } from "../src/views.ts";
-import { DAYS_MAX, MIN_SAMPLES, READINGS, SOURCE_RETENTION_DAYS, contextFor, diffFor, percentile, shortlineHistory, valuesOf, type Values } from "../src/finance/shortline/history.ts";
+import { DAYS_MAX, MIN_SAMPLES, READINGS, SOURCE_RETENTION_DAYS, contextFor, diffFor, percentile, shortlineHistory, tradeWindow, valuesOf, type Values } from "../src/finance/shortline/history.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PY = process.env.VRA_PYTHON ?? detectPython(REPO) ?? detectPython(path.join(REPO, "..")) ?? "python3";
@@ -86,6 +86,9 @@ test("跟前一天比:不超过门槛的不列;方向按冷热翻译;按「变�
   assert.equal(d.unchanged_count, 1);
   const noise = diffFor("2026-10-09", [rows[0]!, { date: "2026-10-09", values: vals({ limit_up: 50, broken_rate: 0.55, deep_loss: 4 }) }]);
   assert.ok(noise.available);
+  assert.equal(noise.unchanged_count, 2);
+  assert.equal(noise.missing_count, 3);
+  assert.equal(diffFor("2026-10-09", [rows[0]!, {date:"2026-10-09",values:vals({})}]).available,false);
   assert.deepEqual(noise.changes.map((c) => [c.key, c.hotter]), [["broken_rate", false]], "涨停 43→50、跌超5% 11→4 都在噪声里;炸板率上升是转冷");
   assert.ok(diffFor("2026-10-09", [rows[0]!, { date: "2026-10-09", values: vals({ broken_rate: 0.5 }) }]).available);
   assert.deepEqual((diffFor("2026-10-09", [rows[0]!, { date: "2026-10-09", values: vals({ broken_rate: 0.507 }) }]) as { changes: unknown[] }).changes, [], "+0.08 正好等于门槛也不算");
@@ -114,7 +117,7 @@ os.makedirs(os.path.join(out,'raw'),exist_ok=True)
 n=os.getpid()
 def done(env,code=0): print(json.dumps(env)); sys.exit(code)
 if ep=='tx_kline':
-  rows=cfg.get('klines',[])
+  rows=cfg.get('archive',{}).get(args.get('end'),cfg.get('klines',[]))
   if not rows: done({'status':'failed','reason':'腾讯 K 线返回 0 根','evidence':[]})
   ref='raw/extracted_tencent_tencent_kline_%s_%d.json'%(sym,n)
   json.dump({'rows':[{'date':d,'open':1,'high':1,'low':1,'close':1000,'volume':1} for d in rows]},open(os.path.join(out,ref),'w'))
@@ -130,7 +133,7 @@ if ep=='cn_shortline_daily':
 done({'status':'failed','reason':'unknown','evidence':[]},3)
 `;
 
-interface Cfg { klines?: string[]; daily?: Record<string, Record<string, number>>; fail?: string[]; unsettled?: string[] }
+interface Cfg { klines?: string[]; archive?: Record<string,string[]>; daily?: Record<string, Record<string, number>>; fail?: string[]; unsettled?: string[] }
 type Call = { ep: string; sym: string; args: { date?: string; count?: number } };
 
 function fakeCtx(): ServiceContext & { setCfg(c: Cfg): void; calls(): Call[] } {
@@ -163,6 +166,15 @@ test("视图已登记;参数不对什么都不取", async () => {
       await assert.rejects(run(ctx, q, "2026-10-10T08:00:00Z"), (e: unknown) => e instanceof ServiceError && e.code === "bad_query", JSON.stringify(q));
     }
     assert.deepEqual(ctx.calls(), []);
+  } finally { cleanup(ctx); }
+});
+
+test("最新指数窗口以前的交易日按目标日期读取", async () => {
+  const ctx = fakeCtx();
+  try {
+    const window = ["2017-04-21","2017-04-24","2017-04-25"];
+    ctx.setCfg({klines:["2026-10-09"],archive:{"2017-04-25":window}});
+    assert.deepEqual(await tradeWindow(ctx,"2017-04-25",3,AbortSignal.timeout(20_000)),{window,gap:null,targetPresent:true});
   } finally { cleanup(ctx); }
 });
 

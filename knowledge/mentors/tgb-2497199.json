@@ -1,0 +1,60 @@
+{
+  "id": "tgb-2497199",
+  "name": "挑战123456",
+  "version": "public-methods-1",
+  "summary": "先看市场量能变化，再回到成交活跃的趋势股，看是否有持续的题材或趋势配合。缩量时，少数情绪股的活跃不能直接证明容量行情已经启动。",
+  "quotes": [],
+  "methods": [],
+  "cases": [],
+  "referenceProfile": {
+    "source": "短线王方法整理及原文链接",
+    "asOf": "2026-09-10",
+    "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-2497199",
+    "scope": "根据公开资料归纳的观察方法。",
+    "metrics": [],
+    "rules": [
+      {
+        "title": "趋势容量股先看成交能不能撑住",
+        "condition": "成交放大时，将增量与成交活跃的趋势股表现对照。",
+        "observation": "先看市场量能变化，再回到成交活跃的趋势股，看是否有持续的题材或趋势配合。缩量时，少数情绪股的活跃不能直接证明容量行情已经启动。",
+        "limits": "指数成交额是背景。还需个股成交额与多日走势来确认容量股；行业净流入不能直接证明持仓能按预期成交。",
+        "reversal": "情绪股仍活跃而趋势品种量价背离时，不把前者外推为容量行情。",
+        "sourceLinks": [
+          {
+            "date": "2026-09-10",
+            "url": "https://m.tgb.cn/a/1Zt8Md09vb0-535?type=new#gtgioMsg102814538"
+          },
+          {
+            "date": "2026-09-05",
+            "url": "https://m.tgb.cn/a/1Zt8Md09vb0-547?type=new#gtgioMsg102625693"
+          }
+        ]
+      },
+      {
+        "title": "从进出难度和盈亏金额理解分仓",
+        "condition": "评估一个题材能否承接较大的成交需求时。",
+        "observation": "同时看成交活跃程度与进出时可能遇到的价格变化。",
+        "reversal": "资金净流入不能单独证明个股有足够流动性。",
+        "sourceLinks": [
+          {
+            "date": "2018-09-21",
+            "url": "https://m.tgb.cn/a/1ykD86xKrXL-639?type=new#gtgioMsg32035459"
+          }
+        ]
+      },
+      {
+        "title": "把清仓记录与当天盘面理由配对",
+        "condition": "同一天几个方向同时上冲、对后市的解释不一致时。",
+        "observation": "记录判断发生的时段，并核对当时走强的是哪些方向。",
+        "reversal": "午后的信息不能倒填进上午判断。",
+        "sourceLinks": [
+          {
+            "date": "2019-09-04",
+            "url": "https://m.tgb.cn/a/1ykFXvm5skJ-242?type=new#gtgioMsg37824974"
+          }
+        ]
+      }
+    ],
+    "invalidation": "情绪股仍活跃而趋势品种量价背离时，不把前者外推为容量行情。"
+  }
+}

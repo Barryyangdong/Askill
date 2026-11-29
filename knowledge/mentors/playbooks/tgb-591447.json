@@ -1,0 +1,30 @@
+{
+  "mentorId": "tgb-591447",
+  "edition": "public-methods-1",
+  "rules": [],
+  "episodes": [],
+  "referenceReadings": [
+    {
+      "id": "re-seal-order-book",
+      "title": "回封要还原当时的量与气氛",
+      "observation": "把首次封板、开板和回封分开看。二封时的换手和市场当时的强弱，会改变对同一张涨停板的理解；收盘留在涨停价并不能还原过程。",
+      "purpose": "behavior",
+      "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-591447",
+      "limits": "判断回封时承接需要个股分时、量能及封板事件。只有收盘状态时，对这一步保留疑问。",
+      "window": {
+        "label": "当日首次封板至回封",
+        "sessions": 1
+      },
+      "reading": {
+        "question": "第一次封板被打开以后，再封那一刻有量、有市场配合吗？",
+        "dimensions": [
+          "intraday",
+          "leaders",
+          "emotion",
+          "index"
+        ],
+        "basis": "secondary"
+      }
+    }
+  ]
+}

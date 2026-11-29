@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import {snapshotKey,writeSnapshot} from "../src/snapshot.ts";
+import type {FetchResult} from "../src/service.ts";
+import {archivedIntradayFrames,closeViewFrame,intradayViewFrame,readMentorViewFrames} from "../src/finance/mentor_view_frames.ts";
+import {frozenThemePlans,measureGroups} from "../src/finance/mentor_view_samples.ts";
+import {captureSnapshot,type Quote,type Snapshot} from "../src/finance/shortline/intraday.ts";
+import {freshScanBreadth} from "../src/finance/shortline/scan_breadth.ts";
+
+const day="2026-11-27",prev="2026-11-26", sh=(date:string,time:string)=>new Date(date+"T"+time+"+08:00");
+const ctxFor=(dataRoot:string)=>({dataRoot,repoRoot:"",python:"",node:process.execPath});
+function source(day:string,stamp:string,rows:object[]):FetchResult {
+  return {cached:true,duration_ms:0,exit_code:0,out_dir:"",stderr_tail:"",fetched_at:stamp,
+    envelope:{status:"ok",extra:{date:day,settled:true},evidence:rows.map(row=>({...row,period:day}))}};
+}
+function themes(d:string,stamp:string) {
+  return source(d,stamp,[
+    {field:"topic_limit_up",record_key:"甲题材",value:4},
+    {field:"topic_members",record_key:"甲题材",value:"甲股（600001）2板、乙股（600002）首板"},
+    {field:"topic_prev_members",record_key:"甲题材",value:2},{field:"topic_prev_still_up",record_key:"甲题材",value:1},
+  ]);
+}
+function cache(root:string,key:string,d:string,result:FetchResult) {
+  writeSnapshot(root,snapshotKey(key,"",{date:d}),{endpoint:key,symbol:""},result,()=>true);
+}
+const stamp=(hm:string)=>day.replaceAll("-","")+hm.replace(":","")+"00";
+const quote=(time:string):Quote=>({name:"甲股",price:11,last_close:10,open:10.5,change_pct:10,limit_up:11,quote_time:time});
+const captureGroups=(root:string,day:string,prev:string,basis:"latest",slot:string,end:Date,quotes:Map<string,Quote>,prior?:ReturnType<typeof frozenThemePlans>)=>
+  measureGroups(frozenThemePlans(root,day,prev,slot,end,prior),day,basis,slot,end,quotes);
+
+test("归组冻结开盘前可知的昨日样本；未来、过期报价留空；收盘补采标注获取时刻",t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"view-sample-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const pool=themes(prev,sh(prev,"16:20").toISOString()), now=sh(day,"10:01");
+  cache(dir,"cn_shortline_themes",prev,pool);
+  const quotes=new Map([["600001",quote(stamp("10:00"))],["600002",quote(stamp("09:52"))]]);
+  const groups=captureGroups(dir,day,prev,"latest","10:00",now,quotes);
+  assert.equal(groups.length,1);assert.deepEqual(groups[0].members.map(m=>m.pct),[10,null]);assert.equal(groups[0].members[0].atLimit,true);
+  quotes.set("600001",quote(stamp("11:30")));
+  assert.deepEqual(captureGroups(dir,day,prev,"latest","10:00",now,quotes)[0].members.map(m=>m.pct),[null,null]);
+  cache(dir,"cn_shortline_themes",prev,{...pool,fetched_at:sh(day,"12:19").toISOString()});
+  assert.deepEqual(captureGroups(dir,day,prev,"latest","10:00",now,quotes),[]);
+  assert.equal(captureGroups(dir,day,prev,"latest","11:30",sh(day,"11:31"),quotes,groups)[0].sourceAt,pool.fetched_at);
+  assert.equal(closeViewFrame(prev,null,themes(prev,sh(day,"12:19").toISOString()),sh(day,"11:30").getTime()),null);
+  const after=closeViewFrame(prev,null,themes(prev,sh(day,"12:19").toISOString()),sh(day,"13:00").getTime());
+  assert.equal(after?.slot,"补采收盘");assert.equal(after?.candidates[0].limitUp,4);assert.equal(after?.candidates[0].numerator,null);
+});
+
+test("实际定点捕获、按日回放和不可变收盘版本共用同一组契约",async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"view-replay-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const ctx=ctxFor(dir),signal=new AbortController().signal;
+  cache(dir,"cn_shortline_themes",prev,themes(prev,sh(prev,"17:10").toISOString()));
+  for (const hm of ["09:35","10:00"] as const) {
+    const seen=sh(day,hm+":20");
+    const acquired=await captureSnapshot(ctx,hm,signal,{clock:()=>seen,fetch:async (_ctx,q)=>{
+      if(q.endpoint==="cn_shortline_ladder") return {envelope:{status:"ok",extra:{result:{quote_date:day,sample_date:prev,
+        stocks:[{code:"600001",name:"甲股",boards:2},{code:"600002",name:"乙股",boards:1}]}}}};
+      if(q.endpoint==="cn_shortline_live") return {envelope:{status:"ok",extra:{result:{date:day,live:{limit_up:10,broken_rate:.2}}}}};
+      return {envelope:{status:"ok",evidence:["600001","600002"].flatMap((code,i)=>
+        Object.entries({price:i===0||hm==="10:00"?11:9,last_close:10,limit_up_price:11,change_pct:i===0?10:-10,quote_time:stamp(hm)})
+          .map(([field,value])=>({field,value,period:day,record_key:"sh"+code})))}};
+    }});
+    assert.equal(acquired.ok,true);
+  }
+  const morning=await readMentorViewFrames(ctx,{date:day},signal,{now:sh(day,"10:02")});
+  assert.equal(morning.frames.length,2);assert.equal(morning.selected?.candidates[0].numerator,2);
+  assert.equal(archivedIntradayFrames(ctx,day,sh(day,"10:00:01").getTime()).length,1,"实际 10:00:20 才取得的截面不能提前使用");
+  assert.equal(morning.selected?.candidates[0].frontAtLimit,true);
+  assert.equal(morning.selected?.marketScope,"as-of");
+  assert.match(morning.selected!.facts.find(f=>f.id==="day-path")!.text,/09:35.*10:00/s);
+  assert.match(morning.selected!.facts.at(-1)!.text,/此刻位于涨停价/);
+  const before=await readMentorViewFrames(ctx,{date:day,frameId:morning.frames[0].id},signal,{now:sh(day,"10:02")});
+  assert.equal(before.frames.length,1);assert.equal(before.available.length,2);assert.equal(before.selected?.candidates[0].numerator,1);
+  assert.equal(before.selected?.candidates[0].membershipId,morning.selected?.candidates[0].membershipId);
+  assert.doesNotMatch(before.selected!.facts.find(f=>f.id==="day-path")!.text,/10:00/);
+  const legacy=intradayViewFrame(JSON.parse(fs.readFileSync(path.join(dir,"shortline","intraday",day,"0935.json"),"utf8")));
+  const pinned=await readMentorViewFrames(ctx,{date:day,frameId:legacy.id},signal,{now:sh(day,"10:02")});
+  assert.deepEqual(pinned.selected,legacy);
+  cache(dir,"cn_shortline_themes",day,themes(day,sh(day,"15:40").toISOString()));
+  cache(dir,"cn_shortline_daily",day,source(day,sh(day,"15:35").toISOString(),[{field:"limit_up_count",value:20}]));
+  const offline=async()=>{throw new Error("无其他盘面来源");};
+  const atClose=await readMentorViewFrames(ctx,{date:day},signal,{now:sh(day,"15:50"),fetch:offline});
+  const firstClose=atClose.selected!;
+  assert.equal(firstClose.kind,"close");assert.equal(firstClose.candidates[0].limitUp,4);assert.equal(firstClose.asOf,sh(day,"15:40").toISOString());
+  cache(dir,"cn_shortline_daily",day,source(day,sh(day,"16:55").toISOString(),[{field:"limit_up_count",value:21}]));
+  const later=await readMentorViewFrames(ctx,{date:day},signal,{now:sh(day,"17:00"),fetch:offline});
+  assert.notEqual(later.selected?.id,firstClose.id);
+  const replay=await readMentorViewFrames(ctx,{date:day,frameId:firstClose.id},signal,{now:sh(day,"17:00")});
+  assert.deepEqual(replay.selected,firstClose);
+  await assert.rejects(readMentorViewFrames(ctx,{date:day,frameId:"bad"},signal,{now:sh(day,"17:00")}),/找不到/);
+});
+
+test("只有盘中已得到的临时归组可新增样本；首见不能确认，下一截面保持初次成员",t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"view-emerging-"));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const first=themes(day,sh(day,"09:37").toISOString());first.envelope.status="partial";first.envelope.extra={date:day,settled:false};
+  cache(dir,"cn_shortline_themes",day,first);
+  const plans=frozenThemePlans(dir,day,prev,"10:00",sh(day,"10:00"));
+  assert.equal(plans[0].firstSlot,"10:00");
+  assert.equal(frozenThemePlans(dir,day,prev,"09:35",sh(day,"09:35")).length,0);
+  cache(dir,"cn_shortline_themes",day,themes(day,sh(day,"15:40").toISOString()));
+  const second=frozenThemePlans(dir,day,prev,"11:30",sh(day,"11:30"),plans);
+  assert.deepEqual(second,plans);assert.equal(frozenThemePlans(dir,day,prev,"11:30",sh(day,"11:30")).length,0);
+  const snapshot:Snapshot={schema:1,date:day,prev_date:prev,slot:"10:00",clock:"10:01:00",drift_minutes:1,basis:"latest",
+    captured_at:sh(day,"10:01").toISOString(),gaps:[],live:null,themeGroups:plans,cohort:{expected:2,sample:2,coverage_rate:1,
+      avg:0,median:0,up_count:1,down_count:1,up_rate:.5,deep_loss_5:0,by_tier:{},top_board_level:2,top_boards:[]}};
+  assert.equal(intradayViewFrame(snapshot).candidates[0].firstSeen,true);
+  assert.equal(intradayViewFrame({...snapshot,slot:"11:30",captured_at:sh(day,"11:30").toISOString(),themeGroups:second}).candidates[0].firstSeen,false);
+});
+
+test("周末空安装、交易日盘前、长假日历与当日无快照时，不把上次收盘冒充今日",async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"view-calendar-"));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const ctx=ctxFor(dir),signal=new AbortController().signal;
+  for(const [date,time,review,isTrading] of [["2026-11-28","10:30",day,false],[day,"09:15",prev,true],["2026-10-05","13:10","2026-09-30",false]] as const){
+    const now=sh(date,time),stamp=now.toISOString(),calls:string[]=[],dates:unknown[]=[];
+    const fetch:NonNullable<Parameters<typeof readMentorViewFrames>[3]>["fetch"]=async (_ctx,req)=>{
+      calls.push(req.endpoint);
+      if(req.endpoint==="fetch_trade_calendar") return source(date,stamp,Object.entries({last_trading_day:isTrading?date:review,previous_trading_day:review,
+        is_today_trading_day:isTrading,session_phase:isTrading?"pre_open":"non_trading_day"}).map(([field,value])=>({field,value})));
+      dates.push(req.args?.date??req.args?.day??req.args?.end);
+      if(req.endpoint==="cn_shortline_daily") return source(review,stamp,[{field:"limit_up_count",value:21}]);
+      if(req.endpoint==="cn_shortline_themes") return themes(review,stamp);
+      throw new Error("缺乏其他交易日数据");
+    };
+    const r=await readMentorViewFrames(ctx,{},signal,{now,fetch});
+    assert.equal(r.date,review);assert.equal(r.selected?.candidates.length,1);
+    assert.equal(r.selected?.asOf,stamp);assert.equal(r.selected?.slot,"补采收盘");
+    for (const required of ["fetch_trade_calendar","cn_shortline_daily","cn_shortline_themes","em_market_trend","cn_market_breadth_history","cn_review_industry_close"]) assert.ok(calls.includes(required));
+    assert.ok(dates.every(value=>value===review));
+    assert.ok(!calls.includes("cn_shortline_live") && !calls.includes("cn_review_dragon"),"历史日期不请求实时或披露时点无法回溯的来源");
+  }
+  const emptyHoliday=await readMentorViewFrames(ctx,{date:"2026-10-03"},signal,{now:sh("2026-10-05","13:10"),fetch:async()=>{throw Error("不应取周末定稿")}});
+  assert.equal(emptyHoliday.selected,null);
+});
+
+test("空安装日历单点故障时用星期五请求作为探针，只有日期匹配的真实收盘才可见",async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"view-weekend-"));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const ctx=ctxFor(dir),signal=new AbortController().signal,now=sh("2026-11-28","10:30");
+  const result=await readMentorViewFrames(ctx,{},signal,{now,fetch:async(_ctx,req)=>{
+    if(req.endpoint==="fetch_trade_calendar") throw new Error("缺日历");
+    assert.equal(req.args?.date,day);
+    return req.endpoint==="cn_shortline_themes"?themes(day,now.toISOString()):source(prev,now.toISOString(),[{field:"limit_up_count",value:99}]);
+  }});
+  assert.equal(result.date,day);assert.equal(result.selected?.candidates[0].limitUp,4);
+  assert.equal(result.selected?.facts.some(f=>f.text.includes("99")),false);
+});
+
+test("未打开过复盘页也会采集全日来源；没有题材仍可从独立盘面建帧，未来资料留空",async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"day-sources-"));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const now=sh(day,"18:00"), stamp=sh(day,"17:05").toISOString(), signal=new AbortController().signal;
+  const result=await readMentorViewFrames(ctxFor(dir),{date:day},signal,{now,fetch:async(_ctx,req)=>{
+    if(req.endpoint==="cn_market_breadth_history") {
+      const evidence=["SH","SZ","BJ"].flatMap(ex=>Object.entries({market_up_count:2,market_down_count:1,market_flat_count:0,market_turnover_amount:1e8})
+        .map(([field,value])=>({record_key:"exchange|"+ex,field,value,source:"tdx"})));
+      const res=source(day,stamp,evidence);
+      res.envelope.extra={date:day,exchange_close_dates:{SH:day,SZ:day,BJ:day}};
+      return res;
+    }
+    if(req.endpoint==="cn_shortline_facts") return source(day,stamp,[{field:"limit_down_count",value:0},{field:"event",value:"昨日高标跌停"}]);
+    if(req.endpoint==="cn_review_abnormal") return source(day,sh(day,"19:01").toISOString(),[{field:"review_abnormal_monitor_count",value:99}]);
+    throw new Error("此来源无可用数据");
+  }});
+  const frame=result.selected!;
+  assert.equal(frame.marketScope,"full-day");
+  assert.equal(frame.candidates.length,0);
+  assert.equal(frame.asOf,stamp);
+  assert.match(frame.facts.find(f=>f.group==="breadth")!.text,/上涨 6 家，下跌 3 家/);
+  assert.match(frame.facts.find(f=>f.id==="day-volume")!.text,/3.00 亿元/);
+  assert.match(frame.facts.find(f=>f.id==="day-facts")!.text,/跌停 0/);
+  assert.ok(frame.facts.some(f=>f.id==="day-session-events" && f.group==="events"));
+  assert.ok(!frame.facts.some(f=>f.id==="day-abnormal"));
+});
+
+test("仅采集时刻有效的扫描报价参与盘中涨跌家数，缺报与过期不会算作平盘",t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"view-breadth-"));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const now=sh(day,"10:00:30"), observedAt=sh(day,"10:00:20").toISOString();
+  const quotes=[["sh600001",2,"10:00"],["sz000002",0,"10:00"],["bj800001",-2,"09:55"],["sz000003",-1,"10:01"]]
+    .map(([symbol,pct,hm])=>({symbol,pct,price:10,quote_time:stamp(String(hm))}));
+  fs.writeFileSync(path.join(dir,"market-scan.json"),JSON.stringify({day,expected:5,completed_at:observedAt,quotes}));
+  assert.deepEqual(freshScanBreadth(ctxFor(dir),day,now),{observedAt,expected:5,sample:2,up:1,down:0,flat:1});
+  assert.equal(freshScanBreadth(ctxFor(dir),day,sh(day,"09:59:59")),null);
+  assert.equal(freshScanBreadth(ctxFor(dir),day,sh(day,"10:01:30")),null);
+});

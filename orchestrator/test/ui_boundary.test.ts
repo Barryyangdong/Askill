@@ -101,28 +101,10 @@ test("导航与路由双向对得上 —— 有导航没路由=点了白屏,有�
     "参数路由的静态父路径要有页面");
 });
 
-test("侧栏保留上游项目归属，并安全打开新标签", () => {
-  const layoutSrc = fs.readFileSync(path.join(FINANCE, "components", "layout", "Layout.tsx"), "utf8");
-  assert.match(layoutSrc, /href="https:\/\/phoenixtree\.ai\/" target="_blank" rel="noopener noreferrer"/);
-  assert.match(layoutSrc, /aria-label="上游项目 Phoenix Tree AI（新标签页打开）"/);
-  assert.match(layoutSrc, /上游项目<\/span>/);
-  const brandLink = layoutSrc.match(/<a href="https:\/\/phoenixtree\.ai\/"[\s\S]*?<\/a>/)?.[0] ?? "";
-  assert.match(brandLink, /text-primary/);
-
-  assert.doesNotMatch(layoutSrc, /APP_VERSION|· 本地工作台/);
-  assert.equal((layoutSrc.match(/href="https:\/\/phoenixtree\.ai\/"/g) ?? []).length, 1);
-  // 实际可见性由浏览器验收；源码断言不假设容器必须是 footer 标签。
-  assert.match(layoutSrc, /<Globe[^>]*aria-hidden="true"/);
-  assert.match(layoutSrc, /to="\/" aria-label=\{`\$\{PRODUCT_NAME\} 首页`\}/);
-});
-
-test("首屏后端失败态给普通用户一键启动命令与重试入口", () => {
-  const mainSrc = fs.readFileSync(path.join(SRC, "main.tsx"), "utf8");
+// The sidebar attribution and startup instructions are exercised through the real router
+// in desktop/test/watch_workspace_browser.test.ts, including collapsed and recovery states.
+test("开发代理说明本机服务未启动，而不是要求用户手工启动 API 进程", () => {
   const viteSrc = fs.readFileSync(path.join(REPO, "desktop", "vite.config.ts"), "utf8");
-  assert.match(mainSrc, /macOS \/ Linux 请运行 scripts\/start/);
-  assert.match(mainSrc, /Windows 请运行 scripts\\\\start\.cmd/);
-  assert.match(mainSrc, /retry\.textContent = "重新连接"/);
-  assert.match(mainSrc, /window\.location\.reload\(\)/);
   assert.match(viteSrc, /本机服务没有启动或已经关闭/);
   assert.doesNotMatch(viteSrc, /先执行 node orchestrator\/src\/api\.ts/);
 });

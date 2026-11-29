@@ -26,7 +26,7 @@ export function readPlayerTable(raw: string) {
 }
 
 const states: Record<string, string> = {
-  '已报': 'reported', '实报': 'reported', '请假沿用': 'leave', '停牌沿用': 'suspended',
+  '已报': 'reported', '实报': 'reported', '已报单': 'reported', '榜单已披露': 'published', '请假沿用': 'leave', '停牌沿用': 'suspended',
   '缺报': 'missing', '未报': 'missing', '退赛': 'withdrawn', '未知': 'unknown',
 };
 const completeness: Record<string, string> = {

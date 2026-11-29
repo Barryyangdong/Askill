@@ -1,3 +1,4 @@
+import { caseDisclosureDay } from "./mentor_pack_evidence.ts";
 import type { MentorCase } from "./mentors.ts";
 
 /** Explicit, single-condition propositions that can be checked against disclosed next-session actions. */
@@ -16,7 +17,7 @@ function proposition(statement: string) {
   const strict = /超过|大于|高于/.test(rule[1]);
   const expected = action[1]?.startsWith("不") ? "no_open" : "open";
   const eligible = (item: MentorCase) => {
-    if (!breadth) return strict ? item.positionPct > n : item.positionPct >= n;
+    if (!breadth) return item.positionPct!==null && (strict ? item.positionPct > n : item.positionPct >= n);
     const up = item.scene?.metrics.find(m => m.key === "up")?.value;
     const down = item.scene?.metrics.find(m => m.key === "dn")?.value;
     if (up === undefined || down === undefined || up <= 0) return false;
@@ -28,7 +29,7 @@ function proposition(statement: string) {
 export function materialActionCheck(statement: string, cases: MentorCase[], beforeDay: string) {
   const rule = proposition(statement);
   if (!rule) return null;
-  const sample = cases.filter(item => item.nextDate < beforeDay && rule.eligible(item));
+  const sample = cases.filter(item => item.evidenceType!=="author_post" && caseDisclosureDay(item) < beforeDay && rule.eligible(item));
   const known = sample.filter(item => item.reveal.action !== "unknown");
   const agree = known.filter(item => item.reveal.action === rule.expected);
   const differ = known.filter(item => item.reveal.action !== rule.expected);

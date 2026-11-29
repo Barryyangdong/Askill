@@ -32,7 +32,7 @@ export function Watch() {
   const date = picked && ISO_DAY.test(picked) ? picked : null;
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [monitorOpen, setMonitorOpen] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
 
   const setDate = (d: string | null) => setParams((prev) => {
     const next = new URLSearchParams(prev);
@@ -40,17 +40,16 @@ export function Watch() {
     return next;
   });
   const pickTab = (t: Tab) => navigate({ pathname: t === "live" ? "/watch" : `/watch/${t}`, search: params.toString() ? `?${params}` : "" });
+  const tabs = <PageTabs label="盯盘的分页" value={tab} onChange={pickTab} options={TABS} />;
 
   return (
     <div>
 
       <PageHeader
         title="盯盘"
-        subtitle={tab === "live" ? "行情池 · 盘中异动" : "竞价承接 · 快照路径"}
-        description={tab === "live"
-          ? "持仓与自选、昨日梯队、大票的当下读数和盘中异动 · 页面开着就自动刷新,实际时效以行情时间为准"
-          : "昨日涨停股的竞价强弱、全天几个时点的情绪路径、昨晚验证条件的盘中读数"}
-        actions={tab === "intraday" ? (
+        actions={<>
+          <Link to={'/distillation?view=desk' + (date && tab === 'intraday' ? '&date='+encodeURIComponent(date) : '')} className="rounded border border-border px-2.5 py-1 text-xs text-primary hover:bg-primary/5">游资观点台</Link>
+          {tab === "intraday" ? (
           <>
             {date && <Link to={`/shortline?date=${encodeURIComponent(date)}`} className="rounded border border-border px-2.5 py-1 text-xs text-primary hover:bg-primary/5">同日复盘</Link>}
             <label className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1 text-xs text-muted-foreground">
@@ -70,18 +69,14 @@ export function Watch() {
               <RefreshCw className={cn("h-3.5 w-3.5", busy && "animate-spin")} /> 刷新
             </button>
           </>
-        ) : null}
+        ) : null}</>}
       />
-      <details className="mb-3 text-xs" onToggle={(event) => setMonitorOpen(event.currentTarget.open)}><summary className="cursor-pointer text-muted-foreground">后台监测状态</summary>{monitorOpen && <MonitorStatus />}</details>
-      {tab === 'live' && <CoverageDetails />}
-      <PageTabs label="盯盘的分页" value={tab} onChange={pickTab} options={TABS} />
-      {tab === "live" ? <LiveTab /> : <IntradayTab key={date ?? "today"} date={date} refreshNonce={refreshNonce} onBusy={setBusy} />}
+      {tab === "live" ? <LiveTab tabs={tabs} /> : <>{tabs}<IntradayTab key={date ?? "today"} date={date} refreshNonce={refreshNonce} onBusy={setBusy} /></>}
+      <details className="my-4 rounded border border-border px-3 py-2 text-xs" onToggle={event => setStatusOpen(event.currentTarget.open)}>
+        <summary className="cursor-pointer font-medium">数据状态</summary>
+        {statusOpen && <div className="mt-3 space-y-3"><MonitorStatus /><MarketCoverage /></div>}
+      </details>
       <Disclaimer />
     </div>
   );
-}
-
-function CoverageDetails() {
-  const [open, setOpen] = useState(false);
-  return <details className="mb-3 text-xs" onToggle={(event) => setOpen(event.currentTarget.open)}><summary className="cursor-pointer text-muted-foreground">行情覆盖与采集记录</summary>{open && <div className="mt-2"><MarketCoverage /></div>}</details>;
 }

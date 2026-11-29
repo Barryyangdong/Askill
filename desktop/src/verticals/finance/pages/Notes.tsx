@@ -104,7 +104,7 @@ export function Notes() {
     <div>
       <PageHeader
         title="研究记录"
-        subtitle="本地研究记录" description="把 Agent 复盘 / 要点 / 问答沉淀在本地，随时回看。数据只存本地、不上传。"
+        subtitle="本地研究记录" description="记录保存在本机。使用本页问答会向所选模型提供最近 40 条标题；选择反思会发送该条记录的标题与正文。"
         actions={notes.length > 0 && (
           <button disabled={loading||deleting||reflecting||saving} onClick={async () => {
               if(deleting||reflecting||saving||!confirm("清空所有研究记录？")) return;

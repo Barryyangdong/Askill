@@ -13,6 +13,10 @@ htmlcov/
 # Node
 node_modules/
 dist/
+*.tsbuildinfo
+
+# Local offline delivery; the WorkBuddy upload ZIP has its own tracked filename.
+assets/askill/Askill-WorkBuddy.zip
 
 # 环境与密钥
 .env

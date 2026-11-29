@@ -1,0 +1,60 @@
+{
+  "id": "tgb-4223",
+  "name": "职业炒手",
+  "version": "public-methods-1",
+  "summary": "先找市场已经走出来的方向，再核对同题材扩散、资金参与和催化是否吻合。持续热点需要多方资金认同，单一席位或单条新闻只能提供一部分依据。",
+  "quotes": [],
+  "methods": [],
+  "cases": [],
+  "referenceProfile": {
+    "source": "短线王方法整理及原文链接",
+    "asOf": "2010-11-21",
+    "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-4223",
+    "scope": "根据公开资料归纳的观察方法。",
+    "metrics": [],
+    "rules": [
+      {
+        "title": "先有市场热点，再核对资金认同",
+        "condition": "个别异动扩展为多个同行上涨时，核对催化与成交的先后。",
+        "observation": "先找市场已经走出来的方向，再核对同题材扩散、资金参与和催化是否吻合。持续热点需要多方资金认同，单一席位或单条新闻只能提供一部分依据。",
+        "limits": "资金统计不能识别全部参与者；题材归类也不能单独证明上涨的原因。持续性仍要看后续交易。",
+        "reversal": "只有消息或席位异动而同题材未响应时，撤回热点已获确认的判断。",
+        "sourceLinks": [
+          {
+            "date": "2010-11-20",
+            "url": "https://m.tgb.cn/a/1ykvxcutHu6-1?type=hot#gtgioMsg5708059"
+          },
+          {
+            "date": "2010-11-21",
+            "url": "https://m.tgb.cn/a/1ykvxcutHu6-1?type=hot#gtgioMsg5711563"
+          }
+        ]
+      },
+      {
+        "title": "从图形追溯到当时已经出现的热点",
+        "condition": "技术形态相似而市场所处阶段不同时。",
+        "observation": "同时核对个股形态、板块趋势以及成交是否持续。",
+        "reversal": "仅图形相似而题材环境不同，应分别复盘。",
+        "sourceLinks": [
+          {
+            "date": "2010-11-20",
+            "url": "https://m.tgb.cn/a/1ykvxcutHu6-1?type=hot#gtgioMsg5708059"
+          }
+        ]
+      },
+      {
+        "title": "分开记录指数拉升与本人出手",
+        "condition": "权重品种的异动推高指数时。",
+        "observation": "把指数贡献与多数股票的实际反应分开，查清机会扩散到哪里。",
+        "reversal": "其他品种没有响应时，不能仅凭指数上行认定市场普遍转强。",
+        "sourceLinks": [
+          {
+            "date": "2010-09-08",
+            "url": "https://m.tgb.cn/a/1ykvhj0jGZm-56?type=new#gtgioMsg5178917"
+          }
+        ]
+      }
+    ],
+    "invalidation": "只有消息或席位异动而同题材未响应时，撤回热点已获确认的判断。"
+  }
+}

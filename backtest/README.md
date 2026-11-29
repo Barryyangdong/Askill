@@ -115,7 +115,7 @@ else:
 
 `python -m backtest.pattern_execution` 从 stdin 读取 JSON：`{"bundle": {...}, "parameters": {"pattern":"leader","capacity":5}}`。pattern 仅支持 leader / first_board。当前尚未接入工作台正式 Agent 回测工具；不应将本模块的存在宣传为真实历史严格回测已完成。
 
-bundle 契约：source（来源标识）、price_basis=raw、calendar_complete=true、sessions（完整有序交易日）、pools（按执行日索引）、bars（按日期和六位代码索引）。每个 pool 必须包含 complete=true、total、previous_session、带时区 available_at、stocks[{code,boards,st}]。available_at 必须早于执行日09:15；所有并列最高板先从完整池识别，再排除ST。
+bundle 契约：source（来源标识）、price_basis=raw、calendar_complete=true、sessions（完整有序执行日）、previous_session（由完整交易日历提供的区间前一交易日，用于核对首日候选池）、pools（按执行日索引）、bars（按日期和六位代码索引）。每个 pool 必须包含 complete=true、total、previous_session、带时区 available_at、stocks[{code,boards,st}]。available_at 必须早于执行日09:15；所有并列最高板先从完整池识别，再排除ST。
 
 每个 bar 必须包含来源 source、未复权 open/close、当时实际 limit_up/limit_down、auction_volume（股）、trading（布尔）、corporate_action=false。本版本只支持主板普通100股申报单位，遇到除权或非主板样本拒绝整轮，不估算历史交易制度。上游适配器必须验证来源与历史时点，单纯填入source字符串不构成真实证据认证。现有日线/当前报价端点不足以自动生成该数据包。
 

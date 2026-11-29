@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 const KEYS = new Set(["workspace", "candidate-presets", "candidate-form", "workbench", "chart-settings"]);
+// Five full preference entries, plus their keys and the export envelope.
+export const PREFERENCE_BACKUP_MAX_BYTES = KEYS.size * 128000 + 1024;
 export function preference(root: string, key: string) {
   if (!KEYS.has(key)) throw new Error("Unsupported preference");
   const file = path.join(root, "preferences", `${key}.json`);
@@ -28,7 +30,7 @@ export function restorePreferences(root:string, input:unknown) {
   const bundle=input as ReturnType<typeof preferenceBackup>;
   if(!bundle||bundle.version!==1||!bundle.preferences||typeof bundle.preferences!=="object"||Array.isArray(bundle.preferences))throw Error("Invalid backup format");
   const entries=Object.entries(bundle.preferences);
-  if(!entries.length||entries.some(([key,item])=>!KEYS.has(key)||!item||!Number.isInteger(item.revision)||!Object.hasOwn(item,"value"))||Buffer.byteLength(JSON.stringify(bundle))>640000)throw Error("Invalid backup entries");
+  if(!entries.length||entries.some(([key,item])=>!KEYS.has(key)||!item||!Number.isInteger(item.revision)||!Object.hasOwn(item,"value"))||Buffer.byteLength(JSON.stringify(bundle))>PREFERENCE_BACKUP_MAX_BYTES)throw Error("Invalid backup entries");
   // Validate every entry before the first write. Preserve the previous complete bundle.
   for(const [,item] of entries)if(Buffer.byteLength(JSON.stringify(item))>128000)throw Error("Preference too large");
   const before=preferenceBackup(root);

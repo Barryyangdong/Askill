@@ -131,3 +131,68 @@ test("cancelling before the runner starts prevents execution", async () => {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test("partial stage results survive archival and old completed snapshots keep their original bytes", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "job-quality-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, "background-jobs");
+  fs.mkdirSync(dir);
+  const stages = [{ id: "first", status: "done", text: "kept" }, { id: "second", status: "failed", text: "" }];
+  const result = {type: "done", state: { outcome: "completed_with_errors", stages }};
+  const legacy = JSON.stringify({ id: "abba", key: "old", title: "old", status: "completed", created_at: "", updated_at: "",
+    seq: 1, events: [{seq: 1, event: result}] });
+  fs.writeFileSync(path.join(dir, "abba.json"), legacy);
+  const jobs = new BackgroundJobs(root);
+  const id = jobs.start("new", "new", async (_signal, emit) => { emit(result); });
+  await new Promise(resolve => setImmediate(resolve));
+  jobs.close();
+  const restored = new BackgroundJobs(root);
+  try {
+    for (const key of [id, "abba"]) {
+      assert.equal(restored.list().find(j => j.id === key)?.outcome, "partial");
+      assert.deepEqual(restored.get(key)?.events, [{seq: 1, event: result}]);
+    }
+    assert.equal(fs.readFileSync(path.join(dir, "abba.json"), "utf8"), legacy);
+  } finally { restored.close(); }
+});
+
+test("journal recovery keeps confirmed lines before a torn tail and never guesses completion", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "job-tail-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, "background-jobs");
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, "abc.json"), JSON.stringify({ id: "abc", key: "test", title: "job", status: "running",
+    event_storage: "jsonl", created_at: "", updated_at: "", seq: 0, events: [] }));
+  const entry = {seq: 1, event: {type: "state", text: "confirmed" }};
+  fs.writeFileSync(path.join(dir, "abc.events.jsonl"), JSON.stringify(entry) + '\n{"seq":2');
+  const jobs = new BackgroundJobs(root);
+  try {
+    assert.equal(jobs.list()[0].seq, 1);
+    assert.equal(jobs.get("abc")?.status, "failed");
+    assert.match(jobs.get("abc")!.error!, /不完整/);
+    assert.deepEqual(jobs.get("abc")?.events, [entry]);
+  } finally { jobs.close(); }
+});
+
+test("one missing or damaged journal does not take down its siblings or hide later valid events", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "job-damaged-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, "background-jobs"); fs.mkdirSync(dir);
+  const first = {seq:1, event:{text:"first"}}, last = {seq:3, event:{text:"last"}};
+  for (const [id,status] of [["a","running"],["b","completed"],["c","completed"],["d","completed"]]) {
+    fs.writeFileSync(path.join(dir, id+".json"), JSON.stringify({id,key:id,title:id,status,seq:3,
+      event_storage:"jsonl",created_at:"",updated_at:"",events:[]}));
+    if (id !== "c") fs.writeFileSync(path.join(dir, id+".events.jsonl"), [JSON.stringify(first),
+      ...(id === "d" ? [] : ["{broken", JSON.stringify(first)]), JSON.stringify(last), ""].join("\n"));
+  }
+  const jobs = new BackgroundJobs(root);
+  try {
+    for (const id of ["a","b"]) {
+      const job=jobs.get(id)!;
+      assert.equal(job.status,"failed");assert.match(job.error!,/不完整|序号/);
+      assert.deepEqual(job.events,[first,last]);
+    }
+    assert.match(jobs.get("c")!.error!,/缺失/);
+    assert.equal(jobs.get("d")!.status,"completed");
+  } finally { jobs.close(); }
+});
+

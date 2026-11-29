@@ -17,7 +17,7 @@ export interface Renderer {
 }
 
 export async function withRenderer<T>(fn: (r: Renderer) => Promise<T>): Promise<T> {
-  const server = await createServer({ root: ROOT, logLevel: "error", appType: "custom", server: { middlewareMode: true, hmr: false }, ...SSR });
+  const server = await createServer({ root: ROOT, logLevel: "error", appType: "custom", optimizeDeps: { noDiscovery: true, include: [] }, server: { middlewareMode: true, hmr: false }, ...SSR });
   try {
     return await fn({
       load: (path) => server.ssrLoadModule(path),

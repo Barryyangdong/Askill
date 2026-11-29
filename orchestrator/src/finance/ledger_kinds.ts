@@ -227,6 +227,7 @@ export const FINANCE_LEDGER_KINDS: Record<string, LedgerKindDef> = {
    * 拆成两种只会让"到期清单"要去合并两张表。
    */
   criterion: {
+    versionedUpdates: true,
     label: "判据",
     properties: {
       workspace_source: WORKSPACE_SOURCE,

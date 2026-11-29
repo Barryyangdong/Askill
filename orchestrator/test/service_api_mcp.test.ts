@@ -49,6 +49,19 @@ test("远程访问模式下页面不能修改 WorkBuddy 位置(保存会在这�
   } finally { fs.rmSync(dataRoot, { recursive: true, force: true }); }
 });
 
+test("深研列表游标按原运行编号翻页，新插入的运行不挤掉旧页首项", () => {
+  const ctx = fakeCtx();
+  try {
+    const add = (id: string) => fs.mkdirSync(path.join(ctx.dataRoot, "runs", id), {recursive: true});
+    for (const id of ["page-e","page-d","page-c","page-b","page-a"]) add(id);
+    const first = listRuns(ctx, 2, "page-z");
+    assert.deepEqual(first.map(r=>r.run_id),["page-e","page-d"]);
+    add("page-f");
+    assert.deepEqual(listRuns(ctx, 2, first[1]!.run_id).map(r=>r.run_id),["page-c","page-b"]);
+    assert.throws(()=>listRuns(ctx,2,"../"),/run-id/);
+  } finally { fs.rmSync(ctx.dataRoot, {recursive:true,force:true}); }
+});
+
 test("研究失败状态提供固定恢复提示，未知码不透传磁盘自由文本", () => {
   const ctx = fakeCtx();
   const dir = path.join(ctx.dataRoot, "runs", "failure-status");

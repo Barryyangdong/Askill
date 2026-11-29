@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { usePrivacyMode } from "@/hooks/usePrivacyMode";
+import { privateDisplay } from "@/lib/privacy";
 import { reminderTarget } from "../lib/reminderTarget";
 import { Link, useLocation, useNavigationType } from "react-router-dom";
 import { Bell, BellOff, CheckCheck, Clock, Inbox as InboxIcon, Play, Plus, Send, Trash2 } from "lucide-react";
@@ -88,7 +90,8 @@ function AddWebhook({ onAdd }: { onAdd: (b: { kind: WebhookKind; url: string; se
 }
 
 let returnMessage: {id:string;key:string} | null = null;
-export function Inbox() {
+export function Inbox({ settings = false }: { settings?: boolean } = {}) {
+  const { on: hide } = usePrivacyMode();
   const location=useLocation();
   const navigationType=useNavigationType();
   const [data, setData] = useState<NotifyOverview | null>(null);
@@ -129,8 +132,21 @@ export function Inbox() {
       if (readAbort.current === controller) readAbort.current = null;
     }
   }, []);
-  useEffect(() => { mounted.current=true;void load();const timer=setInterval(()=>void load(),15000);const refresh=()=>void load();window.addEventListener('focus',refresh);
-    return()=>{mounted.current=false;++epoch.current;readAbort.current?.abort();clearInterval(timer);window.removeEventListener('focus',refresh);}; }, [load]);
+  useEffect(() => {
+    mounted.current = true;
+    const refresh = () => { if (!document.hidden) void load(); };
+    refresh();
+    const timer = window.setInterval(refresh, 15_000);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      mounted.current = false; ++epoch.current;
+      readAbort.current?.abort();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [load]);
   useEffect(()=>{if(!data||restoredFocus.current)return;const target=returnMessage;returnMessage=null;if(target&&navigationType==='POP'&&target.key===location.key){document.getElementById(`message-${target.id}`)?.focus({preventScroll:true});}restoredFocus.current=true;},[data,location.key,navigationType]);
 
   const act = async (key: string, action: string, body: Record<string, unknown>): Promise<boolean> => {
@@ -163,7 +179,7 @@ export function Inbox() {
   };
 
   const inbox = data?.inbox;
-  useAiPage({
+  useAiPage(settings ? null : {
     key: "inbox",
     title: "提醒",
     context: inbox?.items.length
@@ -175,50 +191,53 @@ export function Inbox() {
   const s = data?.settings;
   const sched = data?.scheduler;
   return <div>
-    <PageHeader title="提醒"
-      subtitle="盘前提醒 · 收盘摘要 · 自选变化" description="交易日开盘前自动整理「盘前提醒」、收盘后整理「收盘摘要」和「自选变化」放进这里,也可以推到系统通知或飞书 / 企业微信 / 钉钉群。只列事实,不给买卖建议。"
-      actions={inbox && inbox.total > 0 && <>
-        <button type="button" onClick={() => void act("read", "inbox/read", { all: true })} disabled={!inbox.unread || busy !== null} className={BTN}><CheckCheck className="h-3.5 w-3.5" />全部标为已读</button>
-        <button type="button" onClick={() => { if (confirm("清空收件箱?")) void act("clear", "inbox/clear", {}); }} disabled={busy !== null} className={cn(BTN, "hover:text-destructive")}><Trash2 className="h-3.5 w-3.5" />清空</button>
+    <PageHeader title={settings ? "通知设置" : "提醒"}
+      description={settings ? "安排定时任务、推送渠道和静默时段。" : "查看盘前提醒、收盘摘要和待复核事项。只列事实,不给买卖建议。"}
+      actions={settings ? <Link to="/inbox" className={BTN}>查看收件箱</Link> : <>
+        <Link to="/settings?section=notifications" className={BTN}>通知设置</Link>
+        {inbox && inbox.total > 0 && <>
+          <button type="button" onClick={() => void act("read", "inbox/read", { all: true })} disabled={!inbox.unread || busy !== null} className={BTN}><CheckCheck className="h-3.5 w-3.5" />全部标为已读</button>
+          <button type="button" onClick={() => { if (confirm("清空收件箱?")) void act("clear", "inbox/clear", {}); }} disabled={busy !== null} className={cn(BTN, "hover:text-destructive")}><Trash2 className="h-3.5 w-3.5" />清空</button>
+        </>}
       </>} />
 
-    <div role="note" className="mb-5 rounded-xl border border-warning/30 bg-warning/[0.06] px-4 py-3 text-xs leading-6 text-muted-foreground">
+    {settings && <div role="note" className="mb-5 rounded-xl border border-warning/30 bg-warning/[0.06] px-4 py-3 text-xs leading-6 text-muted-foreground">
       <p><b className="text-foreground">只在本程序运行时生效:</b>电脑关机或程序没开时不会运行;当天再打开时,过了时刻还没跑的任务会补跑一次。</p>
       {sched?.gate_note && <p>{sched.gate_note}</p>}
       {sched && !sched.running && <p className="text-warning">后台的定时任务现在没有启动(可能设置了 VRA_SCHEDULER=off),下面的任务不会按点运行,只能手动运行。</p>}
       {sched?.gate?.status === "unavailable" && <p className="text-warning">今天({sched.gate.day})还没判断出该不该运行:{sched.gate.reason}</p>}
       <p>推送里的链接是 {sched?.ui_base ?? "本机地址"},只在运行本程序的电脑上能打开。</p>
-    </div>
+    </div>}
 
-    <button type="button" className={BTN} disabled={busy!==null} onClick={()=>void load(true)}>刷新消息 / 重试读取</button>
+    <button type="button" className={BTN} disabled={busy!==null} onClick={()=>void load(true)}>{settings ? "刷新通知设置" : "刷新消息 / 重试读取"}</button>
     {loadError && data && <p role="status">刷新失败，以下为上次读取的消息，尚未更新。</p>}
     {error && <p role="alert" className="mb-4 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-xs text-destructive">{error}</p>}
     {!data && !error && <p role="status" className="text-sm text-muted-foreground">正在读取…</p>}
 
-    {data && <div className="grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-      <Section title={`收件箱${inbox!.unread ? ` · ${inbox!.unread} 条未读` : ""}`} icon={<InboxIcon className="h-4 w-4 text-primary" />}>
+    {data && <div className="mt-4 space-y-5">
+      {!settings && <Section title={`收件箱${inbox!.unread ? ` · ${inbox!.unread} 条未读` : ""}`} icon={<InboxIcon className="h-4 w-4 text-primary" />}>
         {inbox!.items.length === 0
           ? <p className="py-8 text-center text-sm text-muted-foreground">还没有消息。到点运行后会出现在这里;也可以在右边点「立即运行」先看一眼。</p>
           : <ul className="space-y-2">
             {inbox!.items.map((x) => { const target=reminderTarget(x);return <li key={x.id} id={`message-${x.id}`} tabIndex={-1} className={cn("rounded-xl border p-3", x.read ? "border-border/50" : "border-primary/40 bg-primary/[0.04]", x.kind === "notice" && "border-warning/40")}>
               <div className="flex flex-wrap items-center gap-2">
                 {!x.read && <span aria-label="未读" className="h-2 w-2 rounded-full bg-primary" />}
-                <span className="text-sm font-medium">{x.title}</span>
+                <span className="text-sm font-medium">{privateDisplay(hide, x.title)}</span>
                 <span className="font-mono text-[11px] text-muted-foreground/70">{formatInboxTime(x.at)}</span>
                 <span className="ml-auto flex items-center gap-2">
-                  {target.link && <Link aria-label={`打开：${x.title}`} to={target.link} state={{ inboxReturn: { source: "inbox-message", key: location.key } }} onClick={() => { returnMessage={id:x.id,key:location.key}; if (!x.read) void act(`read:${x.id}`, "inbox/read", { ids: [x.id] }); }} className="text-xs text-primary hover:underline">打开</Link>}
+                  {target.link && <Link aria-label={`打开：${privateDisplay(hide, x.title)}`} to={target.link} state={{ inboxReturn: { source: "inbox-message", key: location.key } }} onClick={() => { returnMessage={id:x.id,key:location.key}; if (!x.read) void act(`read:${x.id}`, "inbox/read", { ids: [x.id] }); }} className="text-xs text-primary hover:underline">打开</Link>}
                   {!x.read && <button type="button" onClick={() => void act(`read:${x.id}`, "inbox/read", { ids: [x.id] })} className="text-xs text-muted-foreground hover:text-foreground">标为已读</button>}
                 </span>
               </div>
               {target.note && <p role="note" className="mt-2 text-xs text-warning">{target.note}</p>}
               {x.lines.length > 0 && <ul className="mt-2 space-y-0.5 text-xs leading-5 text-muted-foreground">
-                {x.lines.map((l, i) => <li key={i} className="tabular-nums">{l}</li>)}
+                {x.lines.map((l, i) => <li key={i} className="tabular-nums">{privateDisplay(hide, l)}</li>)}
               </ul>}
             </li>;})}
           </ul>}
-      </Section>
+      </Section>}
 
-      <div className="space-y-5">
+      {settings && <div className="space-y-5">
         <Section title="定时任务" icon={<Clock className="h-4 w-4 text-primary" />}>
           {data.jobs.length === 0 ? <p className="text-sm text-muted-foreground">没有可用的定时任务。</p>
             : <div className="space-y-3">{data.jobs.map((j) => <JobRow key={j.id} job={j} busy={busy === `run:${j.id}`}
@@ -266,7 +285,7 @@ export function Inbox() {
               onBlur={(e) => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= 0 && n <= 1440 && n !== s!.cooldown_min) void act("cooldown", "settings", { cooldown_min: n }); }}
               className={cn(INPUT, "mx-1 w-16 px-2 py-0.5 text-xs")} />分钟。手动运行和发送测试不受这些限制。</p>
         </Section>
-      </div>
+      </div>}
     </div>}
   </div>;
 }

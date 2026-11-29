@@ -145,8 +145,17 @@ export function ThemeRotationView({ r, rail, scores, expectation, managedOutlook
   const dayCount = rot.dates?.length;
   useLayoutEffect(() => {
     const element = scroll.current;
-    if (rail && latest && element) element.scrollLeft = element.scrollWidth;
-  }, [rail, latest, dayCount]);
+    if (!rail || !latest || !element) return;
+    const selected = element.querySelector<HTMLElement>('button[data-date][aria-pressed="true"]');
+    if (!selected) { element.scrollLeft = element.scrollWidth; return; }
+    const rect = selected.getBoundingClientRect(), view = element.getBoundingClientRect();
+    const left = view.left + (selected.closest("tr")?.cells[0]?.offsetWidth ?? 0);
+    const top = view.top + (selected.closest("table")?.tHead?.offsetHeight ?? 0);
+    if(rect.left < left) element.scrollLeft += rect.left-left;
+    else if(rect.right > view.right) element.scrollLeft += rect.right-view.right;
+    if(rect.top < top) element.scrollTop += rect.top-top;
+    else if(rect.bottom > view.bottom) element.scrollTop += rect.bottom-view.bottom;
+  }, [rail, latest, dayCount, selection.selected?.tag, selection.selected?.date]);
   if (!rot.available) return <p className="text-[13px] text-muted-foreground">题材轮动没算出来:{rot.reason || "原因不明"}</p>;
   const dates = safeArray<string>(rot.dates), days = safeArray<RotationDay>(rot.days);
   const themes = safeArray<RotationTheme>(rot.themes).filter(t=>`${t.tag} ${safeArray<string>(t.members).join(' ')}`.includes(filter.trim())).sort((a,b)=>order==='continuity'?b.active_days-a.active_days||b.today-a.today:order==='top3'?b.top3_days-a.top3_days||b.today-a.today:b.today-a.today);

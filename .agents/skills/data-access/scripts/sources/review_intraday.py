@@ -57,7 +57,7 @@ def index_minutes(date: str | None = None) -> dict:
             pass
 
     points = []
-    prev_amount = Decimal(0)
+    prev_amount: Decimal | None = Decimal(0)
     complete = len(quotes) == len(_CLOCKS)
     for clock in _CLOCKS:
         quote = quotes.get(clock)

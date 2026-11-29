@@ -19,8 +19,9 @@ const fields: Record<string,Record<string,Validator>> = {
  '/candidates':{pattern:identity,mode:identity,version:positive},
  '/backtest':{job:identity,mode:identity,version:positive,pattern:identity},
  '/tasks':{job:identity}, '/debate':{job:identity},
+ '/settings':{section:choice('notifications','data','ai')},
  '/research':{tab:identity,run:identity}, '/my-stocks':{tab:choice('watch','hold')},
- '/my-reports':{report:identity,page:positive}, '/notes':{id:identity,q:text,filter:identity},
+ '/my-reports':{report:identity,page:positive,run:identity}, '/notes':{id:identity,q:text,filter:identity},
 };
 function calendarIdentity(source:URLSearchParams, target:URLSearchParams) {
  // Match CalendarTargets precedence. Invalid higher-priority identities must not fall back to another object.
@@ -62,10 +63,13 @@ export function workspaceReturn(raw: string | null): string | null {
     if(alias?.tab)url.searchParams.set('tab',alias.tab);
     const route='/'+url.pathname.split('/')[1];
     const query = new URLSearchParams();
-    const allowed={symbol,date:day,...fields[route]};
+    const themeFields = url.pathname === '/shortline/themes' ? {
+      theme:text,themeId:text,sampleDate:day,themeView:choice('manage','review'),themeWindow:choice('10'),
+    } : {};
+    const allowed={symbol,date:day,...fields[route],...themeFields};
     for (const [key,valid] of Object.entries(allowed)) {
       const value=url.searchParams.get(key);
-      if(value!==null&&valid(value))query.set(key,value);
+      if(value!==null&&valid?.(value))query.set(key,value);
     }
     if(route==='/calendar')calendarIdentity(url.searchParams,query);
     return url.pathname + (query.size ? `?${query}` : '') + workspaceHash(url.pathname,url.hash);
@@ -77,12 +81,16 @@ export function sameWorkspaceLocation(left: string, right: string): boolean {
  const canonical=(raw:string)=>{const url=new URL(raw,'https://workspace.invalid');url.searchParams.sort();return url.pathname+url.search;};
  return canonical(a)===canonical(b);
 }
-export function journeyHref(target: string, pathname: string, search: string, overrides: {symbol?: string; date?: string; hash?: string} = {}): string {
+export interface JourneyContext {symbol?: string; date?: string; hash?: string; theme?: string; sampleDate?: string; themeId?: string}
+export function journeyHref(target: string, pathname: string, search: string, overrides: JourneyContext = {}): string {
   const origin='https://workspace.invalid';
   const source = new URLSearchParams(search);
   const returnQuery = new URLSearchParams(source);
   const context = readWorkspaceContext(JSON.stringify({symbol: overrides.symbol ?? source.get('symbol'), date: overrides.date ?? source.get('date')}));
   for(const key of ['symbol','date'] as const)if(overrides[key]&&context[key])returnQuery.set(key,context[key]!);
+  if(pathname==='/shortline/themes') {
+    for(const key of ['theme','sampleDate','themeId'] as const)if(overrides[key])returnQuery.set(key,overrides[key]!);
+  }
   const current=workspaceReturn(pathname+(returnQuery.size?`?${returnQuery}`:'')+(overrides.hash??''))??'/watch';
   // Only internal destinations are accepted. Never reinterpret an external URL as a local path.
   const safeTarget=workspaceReturn(target);

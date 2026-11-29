@@ -1,3 +1,4 @@
+import { privateDisplay } from "@/lib/privacy";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ClipboardCheck, History } from "lucide-react";
@@ -18,7 +19,7 @@ function who(symbol: string | null, name: string) {
 /** 公告的取数时间(北京时间):不点「重新取数」时用的是两小时内的快照,要让人看得见是几点的 */
 const fetchedText = (it: VerdictItem) => (it.facts_fetched_at ? `${shortTime(it.facts_fetched_at)} 取` : "");
 
-function DueRow({ it, today, onSaved }: { it: VerdictItem; today: string; onSaved: () => void }) {
+function DueRow({ it, today, onSaved, hide }: { hide: boolean; it: VerdictItem; today: string; onSaved: () => void }) {
   const [choice, setChoice] = useState<Verdict | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -41,7 +42,7 @@ function DueRow({ it, today, onSaved }: { it: VerdictItem; today: string; onSave
       <span className="text-xs text-muted-foreground">到期 {it.due}{it.overdue_days > 0 ? ` · 过了 ${it.overdue_days} 天` : " · 今天到期"}</span>
       {it.thesis && <span className="text-xs text-muted-foreground">· 论点:{it.thesis}</span>}
     </p>
-    <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed">{it.statement}</p>
+    <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed">{privateDisplay(hide, it.statement)}</p>
 
     {/* 一条公告都没有时不做折叠:「0 条」和「没有来源 / 没取到」要直接看得见,别藏在点开之后 */}
     {it.facts.length === 0
@@ -63,8 +64,10 @@ function DueRow({ it, today, onSaved }: { it: VerdictItem; today: string; onSave
       : <div className="mt-3 space-y-2">
         <label className="block text-xs text-muted-foreground">
           标记为「{verdictLabel(it.type, choice)}」,写一句依据(可不填)
+          {hide ? <input type="password" autoComplete="off" value={note} onChange={e => setNote(e.target.value)} maxLength={1000}
+            className="mt-1 w-full rounded-lg border border-border bg-transparent px-2.5 py-1.5 text-sm" /> :
           <textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} rows={2}
-            className="mt-1 w-full rounded-lg border border-border/60 bg-transparent px-2.5 py-1.5 text-sm text-foreground outline-none focus:border-primary/60" />
+            className="mt-1 w-full rounded-lg border border-border/60 bg-transparent px-2.5 py-1.5 text-sm text-foreground outline-none focus:border-primary/60" />}
         </label>
         <div className="flex gap-2">
           <button type="button" disabled={busy} onClick={() => void save()} className={cn(BTN, "border-primary/50 bg-primary/10 text-primary")}>{busy ? "保存中…" : "确认"}</button>
@@ -76,7 +79,7 @@ function DueRow({ it, today, onSaved }: { it: VerdictItem; today: string; onSave
 }
 
 /** 到期的判据 + 校准表。数据由页面取,标记后调 onChanged 让页面重取 */
-export function VerdictPanel({ data, error, onChanged, loading=false, onRetry }: { data: VerdictResult | null; error: string; onChanged: () => void; loading?: boolean; onRetry?: () => void }) {
+export function VerdictPanel({ data, error, onChanged, loading=false, onRetry, hide = false }: { hide?: boolean; data: VerdictResult | null; error: string; onChanged: () => void; loading?: boolean; onRetry?: () => void }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [err, setErr] = useState("");
 
@@ -98,7 +101,7 @@ export function VerdictPanel({ data, error, onChanged, loading=false, onRetry }:
     {data.due.length > 0 && <GlassCard className="border-primary/30">
       <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold"><ClipboardCheck className="h-4 w-4 text-primary" />到期的判据({data.due.length})</h2>
       <p className="mb-3 text-[11px] leading-5 text-muted-foreground">到了你写的日子。下面列出写下以来的公司公告,对照后自己标记;只记兑现与否,不算涨跌。</p>
-      <ul className="space-y-3">{data.due.map((it) => <DueRow key={it.id} it={it} today={data.today} onSaved={onChanged} />)}</ul>
+      <ul className="space-y-3">{data.due.map((it) => <DueRow hide={hide} key={it.id} it={it} today={data.today} onSaved={onChanged} />)}</ul>
       {data.gaps.length > 0 && <p className="mt-3 text-[11px] text-muted-foreground">{data.gaps.join(";")}</p>}
     </GlassCard>}
 
@@ -123,8 +126,8 @@ export function VerdictPanel({ data, error, onChanged, loading=false, onRetry }:
           <span className="shrink-0 font-mono text-xs text-muted-foreground">{j.judged_at || "日期没记"}</span>
           <span className="min-w-0 flex-1">
             <span className="mr-1.5 rounded border border-border px-1 text-[11px] text-muted-foreground">{TYPE_LABEL[j.type].label}·{verdictLabel(j.type, j.status)}</span>
-            {who(j.symbol, j.name)}<span>{j.statement}</span>
-            {j.verdict_note && <span className="mt-0.5 block text-xs text-muted-foreground">依据:{j.verdict_note}</span>}
+            {who(j.symbol, j.name)}<span>{privateDisplay(hide, j.statement)}</span>
+            {j.verdict_note && <span className="mt-0.5 block text-xs text-muted-foreground">依据:{privateDisplay(hide, j.verdict_note)}</span>}
           </span>
           <button type="button" disabled={busyId === j.id} onClick={() => void reopen(j.id, j.record)} className={cn(BTN, "shrink-0 self-start text-muted-foreground")}>改回待判</button>
         </li>)}</ul>

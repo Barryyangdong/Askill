@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowUpRight, BookOpen, FilePlus2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { mentorApi, type MaterialKind, type Mentor, type MentorMaterials as Materials } from '@/lib/distillation';
 
-const kindLabel: Record<MaterialKind, string> = {statement: '公开文章 / 发言', interview: '访谈 / 对话', trades: '公开交割单'};
+const kindLabel: Record<MaterialKind, string> = {statement: '本人文章 / 发言', secondary: '二手整理', interview: '访谈 / 对话', trades: '公开交割单'};
 const message = (error: unknown) => error instanceof Error ? error.message : '读取失败，请重试。';
 const materialLimit = 60_000;
 
@@ -21,7 +22,7 @@ export function MaterialHistory({data}: {data: Materials}) {
     {data.materials.length ? [...data.materials].sort((a, b) => b.version - a.version).map(row => <details className="mentor-disclosure" key={row.id + ':' + row.version}>
       <summary><span>v{row.version} · {row.title}</span> <small>{kindLabel[row.kind]}</small></summary>
       <div className="mentor-material-info"><small>公开时间 {new Date(row.publishedAt).toLocaleString('zh-CN', {timeZone: 'Asia/Shanghai', hour12: false})}（北京时间） · {row.previousVersion ? '修订自 v' + row.previousVersion : '首次收录'}</small>
-      {/^https?:\/\//i.test(row.sourceUrl) && <a href={row.sourceUrl} rel="noreferrer" target="_blank">查看原始来源 <ArrowUpRight size={13}/></a>}</div>
+      {/^https?:\/\//i.test(row.sourceUrl) && <a href={row.sourceUrl} rel="noreferrer" target="_blank">查看资料出处 <ArrowUpRight size={13}/></a>}</div>
       {row.previousVersion ? <details className="mentor-disclosure"><summary>版本变化 · 新增 {row.added.length} 条，移除 {row.removed.length} 条</summary>
         <ul>{row.added.map(t => <li key={'+'+t}>新增 · {t}</li>)}{row.removed.map(t => <li key={'-'+t}>移除 · {t}</li>)}</ul></details>
         : <p className="mentor-note">首次提取 {row.evidence.length} 条证据。</p>}
@@ -91,16 +92,37 @@ export function MentorMaterials({mentor}: {mentor: Mentor}) {
         <label>公开出处<input name="sourceUrl" type="url" required placeholder="https://…"/></label>
         <label>{kind === 'trades' ? '公开成交记录' : '原文摘录'}
           <textarea name="text" rows={6} required maxLength={materialLimit} disabled={reading} value={draft} onChange={e => setDraft(e.target.value)}
-            placeholder={kind === 'trades' ? '日期,股票代码,方向\n2017-05-02,000001,买入' : '粘贴人物原话或已公开的访谈片段'}/>
+            placeholder={kind === 'trades' ? '日期,股票代码,方向\n2017-05-02,000001,买入' : kind === 'secondary' ? '粘贴第三方整理的资料' : '粘贴人物原话或已公开的访谈片段'}/>
         </label>
         <label>从本机文件载入原文<input type="file" key={kind} accept={kind === 'trades' ? '.csv,.tsv' : '.txt,.md'} disabled={busy || reading}
           onChange={e => {const file = e.target.files?.[0]; e.target.value = ''; void readFile(file);}}/></label>
-        <label className="mentor-confirm"><input name="publicSource" type="checkbox" required/>这是该人物已公开的资料</label>
+        <label className="mentor-confirm"><input name="publicSource" type="checkbox" required/>这是与所选人物相关的公开资料</label>
         <div><button className="mentor-button is-primary" disabled={busy || reading}>{busy ? '正在核对…' : reading ? '正在载入…' : '导入并记录版本'}</button></div>
         </fieldset>
       </form>{notice && <p role="status" className="mentor-success">{notice}</p>}
       {error && <p className="mentor-error" role="alert">{error} {!data && <button className="mentor-button" onClick={() => setRetry(n => n + 1)}>重试</button>}</p>}
     </section>
+    <DistillMaterials key={mentor.id} id={mentor.id} disabled={busy || reading}/>
     {data ? <MaterialHistory data={data}/> : !error && <p role="status" className="mentor-note">正在读取材料版本…</p>}
   </div>;
+}
+
+function DistillMaterials({id,disabled}:{id:string;disabled:boolean}) {
+  const [working,setWorking]=useState(false);
+  const [notice,setNotice]=useState('');
+  const [error,setError]=useState('');
+  async function distill() {
+    setWorking(true);setNotice('');setError('');
+    try {
+      const result=await mentorApi.distill(id);
+      setNotice('草案 v'+result.version+' 已保存，包含 '+result.count+' 条待核对规则。');
+    } catch(err) {setError(message(err));} finally {setWorking(false);}
+  }
+  return <section className="mentor-card"><h3>从公开材料提炼人物打法</h3>
+    <p>对照不同日期的决策，整理适用条件、反例和未解分歧。新规则在历史检验前标为待验证。</p>
+    <button className="mentor-button" type="button" disabled={working || disabled} onClick={()=>void distill()}>
+      {working?'正在提炼…':'提炼打法'}</button>
+    {error && <p role="alert" className="mentor-error">{error}</p>}
+    {notice && <p role="status">{notice} <Link to={'/distillation?'+new URLSearchParams({mentor:id,view:'study',tab:'方法研习'})}>查看打法手册</Link></p>}
+  </section>;
 }

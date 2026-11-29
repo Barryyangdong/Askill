@@ -30,9 +30,22 @@ const key = file => process.platform === 'win32' ? path.normalize(file).toLowerC
 
 export async function connectWorkBuddy(options, deps) {
   let stage = 'instance';
+  let handoff;
+  let workspaceURL;
+  const browserInfo = () => workspaceURL ? { workspace_url: workspaceURL, ...(handoff ? { browser_opened: handoff.browser_opened } : {}) } : {};
+  async function failed(result) {
+    if (handoff) await handoff.failed().catch(() => {});
+    return { ...result, ...browserInfo() };
+  }
   try {
     const instance = await deps.instance(options);
     if (!instance?.ok) return { ...instance, ok: false, verified: false, browser_saved: false };
+    workspaceURL = new URL('/watch', options.uiURL).href;
+    if (instance.capabilities?.workbuddy_browser_handoff && deps.beginHandoff) {
+      try { handoff = await deps.beginHandoff(instance); }
+      catch { deps.onProgress?.('工作台已启动，可先浏览：' + workspaceURL); }
+      if (handoff) workspaceURL = handoff.workspace_url;
+    } else deps.onProgress?.('工作台已启动，可先浏览：' + workspaceURL);
     stage = 'discovery';
     const requested = options.cliPath ? deps.resolve(options.cliPath) : undefined;
     const locked = deps.lockedCli;
@@ -92,11 +105,13 @@ export async function connectWorkBuddy(options, deps) {
       throw problem(status, detail[status]);
     }
     stage = 'handoff';
-    return await deps.finish({ repo: options.repo, uiURL: options.uiURL,
+    const result = await deps.finish({ repo: options.repo, uiURL: options.uiURL,
+      ...(handoff ? { handoff: handoff.id, openBrowser: false } : {}),
       ...(locked ? { expectedCliPath: candidate.path } : persist ? { cliPath: candidate.path } : {}) });
+    return result.ok ? { ...result, ...browserInfo(), ...(handoff ? { setup_url: workspaceURL } : {}) } : await failed(result);
   } catch (error) {
-    return { ok: false, verified: false, browser_saved: false, stage: error?.stage ?? stage,
-      code: error?.code ?? 'setup_failed', detail: error instanceof Error ? error.message : '接入失败。' };
+    return failed({ ok: false, verified: false, browser_saved: false, stage: error?.stage ?? stage,
+      code: error?.code ?? 'setup_failed', detail: error instanceof Error ? error.message : '接入失败。' });
   }
 }
 
@@ -137,14 +152,16 @@ async function main() {
   const runtime = await module('local_agent_runtime.ts');
   requireCompatibleRuntime(runtime);
   const service = await module('service.ts');
-  const { verifyWorkBuddyInstance, finishWorkBuddy } = await import('./finish-workbuddy.mjs');
+  const { verifyWorkBuddyInstance, finishWorkBuddy, beginBrowserHandoff } = await import('./finish-workbuddy.mjs');
   const { authorizeWorkBuddy } = await import('./auth-workbuddy.mjs');
   const ctx = service.serviceContext({ repoRoot: options.repo });
   runtime.loadSavedAgentPaths(ctx.dataRoot);
   const initialBin = process.env.CODEBUDDY_BIN;
   const resolve = file => runtime.resolveSavableCodeBuddyLocation(ctx.dataRoot, file, {});
   const result = await connectWorkBuddy(options, {
-    instance: verifyWorkBuddyInstance, lockedCli: initialBin?.trim() || undefined, resolve,
+    instance: verifyWorkBuddyInstance,
+    beginHandoff: instance => beginBrowserHandoff(instance, { onProgress: message => console.error(message) }),
+    lockedCli: initialBin?.trim() || undefined, resolve,
     async discover(file) {
       const env = file ? { ...process.env, CODEBUDDY_BIN: file } : process.env;
       const status = await runtime.probeCodeBuddyForSetup(env);

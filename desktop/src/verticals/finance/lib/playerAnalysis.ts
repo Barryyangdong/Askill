@@ -4,7 +4,7 @@ export interface Contest {
 export interface Metric { value: number | null; numerator: number | null; denominator: number; ids: string[] }
 export interface Bin { label: string; ids: string[] }
 export interface Group {
-  ids: string[]; reported: number; profit: Metric; dayReturn: Metric; exposure: Metric; rising: Metric;
+  ids: string[]; reportedIds: string[]; reported: number; profit: Metric; dayReturn: Metric; exposure: Metric; rising: Metric;
   exposureBins: Bin[]; returnBins: Bin[];
 }
 export interface Holdings {
@@ -18,7 +18,7 @@ export interface PlayerRow {
 }
 export interface Player extends PlayerRow {
   followed: boolean; migration: string | null; streak: number | null; streakIsLowerBound:boolean; topDays: number; rankDays: number;
-  reportDays: number; drawdown: number | null; eligible: boolean;
+  holdingsComparable: boolean; windowDays: number; reportDays: number; drawdown: number | null; eligible: boolean;
 }
 export interface Analysis {
   date: string; previousDate: string | null; rankDate: string | null; rankBasis: string; size: number; groupReason: string | null;

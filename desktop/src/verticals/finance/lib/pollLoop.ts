@@ -13,7 +13,7 @@ export interface PollLoopOptions {
   /** 这一拍该不该取(页面可见、开盘、名单不空);不该取时隔 idleMs 再看 */
   shouldRun(): boolean;
   /** 取一次,返回下一拍等多久(毫秒) */
-  tick(): Promise<number>;
+  tick(): Promise<number | null>;
   idleMs: number;
   /** 真在取 / 在等开盘或切回页面 */
   onState(polling: boolean): void;
@@ -42,7 +42,7 @@ export function startPollLoop(o: PollLoopOptions): { kick(): void; stop(): void 
     }
     o.onState(true);
     running = true;
-    let wait: number;
+    let wait: number | null;
     try {
       wait = await o.tick();
     } catch {
@@ -51,6 +51,7 @@ export function startPollLoop(o: PollLoopOptions): { kick(): void; stop(): void 
       running = false;
     }
     // 取的途中被停掉(卸载 / 关掉开关):到此为止,别再排下一拍
+    if (wait === null) { stopped = true; return; }
     if (stopped) return;
     timer = t.set(loop, wait);
   };
@@ -59,5 +60,23 @@ export function startPollLoop(o: PollLoopOptions): { kick(): void; stop(): void 
   return {
     kick: () => { void loop(); },
     stop: () => { stopped = true; clear(); },
+  };
+}
+
+/** Poll visible pages only. A null interval marks an immutable terminal result. */
+export function pollWhileVisible(tick: (signal: AbortSignal) => Promise<number | null>, retryMs: number) {
+  const control = new AbortController();
+  const loop = startPollLoop({
+    shouldRun: () => !document.hidden,
+    tick: () => tick(control.signal),
+    idleMs: retryMs,
+    onState: () => {},
+  });
+  const visible = () => { if (!document.hidden) loop.kick(); };
+  document.addEventListener("visibilitychange", visible);
+  return () => {
+    loop.stop();
+    control.abort();
+    document.removeEventListener("visibilitychange", visible);
   };
 }

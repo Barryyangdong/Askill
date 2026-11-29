@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { finishWorkBuddy, verifyWorkBuddyInstance } from './finish-workbuddy.mjs';
+import { beginBrowserHandoff, finishWorkBuddy, verifyWorkBuddyInstance } from './finish-workbuddy.mjs';
 
 function fixture(t) {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'askill-finish-'));
@@ -43,6 +43,22 @@ test('matches repo and data directory before any action; rejects remote and redi
   await assert.rejects(verifyWorkBuddyInstance({ ...opts, uiURL: 'https://example.org' }, deps));
   assert.deepEqual(calls.map(c => c[0]), ['/api/product', '/api/product']);
   assert.equal(opened.length, 0);
+});
+
+test('identifies aliases on either side and rejects a separate project sharing both configuration and data', async t => {
+  const { info, opts, deps } = fixture(t);
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(), 'askill-instance-alias-'));
+  t.after(()=>fs.rmSync(tmp,{recursive:true,force:true}));
+  const alias=path.join(tmp,'alias'), name='vibe-research.config.json';
+  fs.symlinkSync(opts.repo, alias, process.platform==='win32'?'junction':'dir');
+  await verifyWorkBuddyInstance({...opts,repo:alias},deps);
+  info.sources=[path.join(alias,name)];
+  await verifyWorkBuddyInstance(opts,deps);
+  const shared=path.join(tmp,name);
+  if(process.platform==='win32') fs.linkSync(path.join(opts.repo,name),shared);
+  else fs.symlinkSync(path.join(opts.repo,name),shared);
+  info.sources=[shared];
+  await assert.rejects(verifyWorkBuddyInstance(opts,deps),{code:'instance_mismatch'});
 });
 
 test('reloads exact candidate only on capable service, probes running provider, opens fixed local handoff', async t => {
@@ -115,4 +131,17 @@ test('recognizes legacy strict validation before sending the real path; failed s
   assert.equal((await finishWorkBuddy(opts, deps)).code, 'probe_failed');
   assert.deepEqual(pathTypes, ['object', 'string']);
   assert.equal(opened.length, 0);
+});
+
+test('browser handoff goes to the identified UI and is bound to the running service probe', async t => {
+  const { opts, deps, calls, opened } = fixture(t);
+  const id = 'f462ba50-3934-4bfd-a711-520d7dc1392a';
+  const fetcher = deps.fetch;
+  deps.fetch = async (url, init) => url.pathname.endsWith('/handoff') ? Response.json({id}) : fetcher(url, init);
+  const handoff = await beginBrowserHandoff({uiURL:opts.uiURL}, deps);
+  assert.deepEqual(opened, [opts.uiURL + '/watch#workbuddy=' + id]);
+  const result = await finishWorkBuddy({...opts, handoff:id, openBrowser:false}, deps);
+  assert.equal(result.verified, true);
+  assert.equal(opened.length, 1);
+  assert.equal(calls.at(-1)[1].workbuddy_handoff, id);
 });

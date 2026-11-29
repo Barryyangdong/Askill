@@ -376,7 +376,7 @@ test("🔴 同一个时点同时存:只取一次数;先存的那张不被换掉;
   } finally { clean(ctx); }
 });
 
-test("收盘取数:五份逐个现取当天的;取到一部分照实写;全没取到算失败让定时任务重试", async () => {
+test("收盘取数:逐个现取当天数据和下一场题材样本;取到一部分照实写;全没取到重试", async () => {
   const ctx = tmpCtx();
   try {
     const job = (day: string) => ({ ctx, day, now: sh("15:35", day), signal, state: undefined, manual: false }) as JobContext;
@@ -386,10 +386,10 @@ test("收盘取数:五份逐个现取当天的;取到一部分照实写;全没�
       if (req.endpoint === "cn_shortline_structure") return { envelope: { status: "failed", errors: [{ source: "eastmoney", error: "connection reset" }] } };
       return { envelope: { status: req.endpoint === "cn_shortline_facts" ? "partial" : "ok" } };
     });
-    assert.deepEqual(calls.map((c) => c.endpoint), ["cn_shortline_daily", "cn_shortline_settled", "cn_shortline_structure", "cn_shortline_facts", "cn_shortline_board_ladder"]);
+    assert.deepEqual(calls.map((c) => c.endpoint), ["cn_shortline_daily", "cn_shortline_settled", "cn_shortline_structure", "cn_shortline_facts", "cn_shortline_board_ladder", "cn_shortline_themes"]);
     assert.ok(calls.every((c) => (c.args as { date: string }).date === DAY && (c.consistency as { mode: string }).mode === "fresh"));
     assert.deepEqual(r.messages, [], "不推送");
-    assert.equal(r.note, `${DAY} 已取好:每日情绪读数、昨日涨停股今日表现、事实表(部分)、连板天梯;没取到:涨停结构(eastmoney 连不上)`);
+    assert.equal(r.note, `${DAY} 已取好:每日情绪读数、昨日涨停股今日表现、事实表(部分)、连板天梯、题材收盘样本;没取到:涨停结构(eastmoney 连不上)`);
     await assert.rejects(shortlineCloseFetch(job(DAY), async () => { throw new Error("断网"); }), /都没取到/);
   } finally { clean(ctx); }
 });

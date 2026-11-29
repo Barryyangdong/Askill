@@ -1,0 +1,29 @@
+{
+  "mentorId": "tgb-154034",
+  "edition": "public-methods-1",
+  "rules": [],
+  "episodes": [],
+  "referenceReadings": [
+    {
+      "id": "board-handover-risk",
+      "title": "打板先问后面有没有人接",
+      "observation": "看同板块近期封板后的反馈。过去好做的板块也可能接连让追涨者吃亏。当全市场走极端时，即使是熟悉的板块也要重新核对风险。",
+      "purpose": "risk",
+      "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-154034",
+      "limits": "原帖记录的是特定时期对有色、农业和打板风险的看法，不能据此把某个行业永久列为偏好，也没有固定封板率门槛。",
+      "window": {
+        "label": "本轮同板块封板后的接力表现",
+        "sessions": null
+      },
+      "reading": {
+        "question": "昨天封住的股票，今天换手后还有人愿意接吗？",
+        "dimensions": [
+          "leaders",
+          "emotion",
+          "themes"
+        ],
+        "basis": "secondary"
+      }
+    }
+  ]
+}

@@ -3,10 +3,10 @@ import pytest
 from backtest.pattern_execution import replay, EvidenceMissing
 
 
-def fixture():
-    days=['2026-11-09','2026-11-10','2026-11-11']
-    previous=['2026-11-06',*days[:-1]]
-    return {'source':'synthetic-test-only','price_basis':'raw','calendar_complete':True,'sessions':days,
+def fixture(days=None, predecessor="2026-11-06"):
+    days=days or ['2026-11-09','2026-11-10','2026-11-11']
+    previous=[predecessor,*days[:-1]]
+    return {'source':'synthetic-test-only','price_basis':'raw','calendar_complete':True,'sessions':days,'previous_session':predecessor,
             'pools':{d:{'complete':True,'total':1,'previous_session':p,'available_at':p+'T16:00:00+08:00',
                         'stocks':[{'code':'600000','boards':3,'st':False}]} for d,p in zip(days,previous)},
             'bars':{d:{'600000':{'source':'synthetic','open':10,'close':10,'limit_up':11,'limit_down':9,
@@ -51,3 +51,28 @@ def test_highest_pool_includes_st_before_exclusion():
     for p in data['pools'].values():
         p['stocks'].append({'code':'600001','boards':4,'st':True});p['total']=2
     assert replay(data)['fills']==[]
+
+
+def test_old_first_pool_and_missing_calendar_predecessor_are_refused():
+    data = fixture()
+    data['pools'][data['sessions'][0]]['previous_session'] = '2025-01-03'
+    with pytest.raises(EvidenceMissing, match='前一交易日'):
+        replay(data)
+    del data['previous_session']
+    with pytest.raises(EvidenceMissing, match='前一交易日'):
+        replay(data)
+
+
+def test_long_holiday_uses_calendar_predecessor():
+    data = fixture(['2025-10-09'], '2025-09-30')
+    assert replay(data)['fills'][0]['date'] == '2025-10-09'
+
+
+def test_suspended_session_does_not_use_an_earlier_tradable_session():
+    data = fixture()
+    data['bars']['2026-11-10']['600000']['trading'] = False
+    result = replay(data)
+    assert [fill['date'] for fill in result['fills']] == ['2026-11-09', '2026-11-11']
+    data['pools']['2026-11-11']['previous_session'] = '2026-11-09'
+    with pytest.raises(EvidenceMissing, match='前一交易日'):
+        replay(data)

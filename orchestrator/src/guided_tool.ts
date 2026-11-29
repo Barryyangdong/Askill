@@ -10,6 +10,7 @@ import AjvModule from "ajv";
 import { ChatError, chatSend, type ChatTurnResult } from "./chat.ts";
 import { complianceGate } from "./gate.ts";
 import { gatePatterns } from "./config.ts";
+import { gateNumbers } from "./number_gate.ts";
 import type { LlmOverride } from "./runtime_provider.ts";
 
 export class GuidedToolError extends Error {
@@ -152,6 +153,51 @@ function parseArgs(text: string): Record<string, unknown> {
   return raw;
 }
 
+interface ReportMetric { label: string; aliases: string[]; display: string }
+
+function reportMetrics(tool: unknown): ReportMetric[] {
+  const rows = object(tool) && object(tool.result) ? tool.result.report_metrics : undefined;
+  if (rows === undefined) return [];
+  const label = (value:unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_\p{L} ]{1,60}$/u.test(value);
+  if (!Array.isArray(rows) || rows.length > 32 || !rows.every(row =>
+    object(row) && label(row.label) && Array.isArray(row.aliases) && row.aliases.length <= 12 && row.aliases.every(label) &&
+    typeof row.display === "string" && /^[-+]?\d+(?:\.\d+)?(?:%| [\p{L}]{1,8})?$/u.test(row.display))) {
+    throw new GuidedToolError("bad_tool_result", "工具提供的报告指标格式异常");
+  }
+  return rows as ReportMetric[];
+}
+
+function checkMetricClaims(text:string, metrics:ReportMetric[]) {
+  // Longest names win: a benchmark return must not bind to the strategy return.
+  const names = new Map(metrics.flatMap(row => [row.label,...row.aliases].map(name => [name,row] as const)));
+  if (!names.size) return;
+  const alternatives = [...names.keys()].sort((a,b)=>b.length-a.length).join("|");
+  const metricName = new RegExp(alternatives, "gu");
+  const quantity = /([+-]?\d+(?:\.\d+)?)\s*(%|笔)/gu;
+  for (const clause of text.split(/[，。；;！!？?\n]|,(?!\d{3}\b)/u)) {
+    const stated = [...clause.matchAll(quantity)];
+    if (!stated.length) continue;
+    const mentioned = [...clause.matchAll(metricName)].map(hit => names.get(hit[0])!);
+    if (!mentioned.length) continue;
+    if (mentioned.length !== stated.length) {
+      throw new GuidedToolError("ungrounded_report", "请分别写明每项结果对应的指标和数值。");
+    }
+    mentioned.forEach((metric, index) => {
+      const [,raw,unit] = stated[index]!;
+      const value = Number(raw);
+      const decimals = (raw!.split(".")[1] ?? "").length;
+      const expected = Number.parseFloat(metric.display);
+      const isRate = metric.display.endsWith("%");
+      // The canonical table itself is rounded to two percentage decimals.
+      const tolerance = isRate ? Math.max(0.005, 0.5 * 10 ** -decimals) + 1e-9 : 0;
+      if ((value !== 0 && Math.sign(value) !== Math.sign(expected)) ||
+          Math.abs(value - expected) > tolerance || (unit === "%") !== isRate) {
+        throw new GuidedToolError("ungrounded_report", `请按本次工具结果核对「${metric.label} ${metric.display}」，或仅说明指标含义。`);
+      }
+    });
+  }
+}
+
 function requiredDisclosures(toolResult: unknown): string[] {
   if (!object(toolResult) || !object(toolResult.result)) return [];
   const raw = toolResult.result.required_disclosures;
@@ -177,6 +223,7 @@ async function ask(
   llm: LlmOverride | undefined,
   deps: GuidedToolDeps,
   phase: "plan" | "report",
+  validateReport?: (turn: ModelTurn) => void,
 ): Promise<ModelTurn> {
   // Narrow the same output contract to the current phase. Planning must not
   // generate a long report before the tool has actually executed.
@@ -217,12 +264,13 @@ async function ask(
       if (!validPhase(parsed)) throw new GuidedToolError("bad_agent_output", "Agent 输出不符合当前执行阶段");
       // Gate every user-visible field before execution/return, not just message.
       for (const text of [parsed.message, parsed.title, parsed.question, parsed.hypothesis, ...parsed.logic, parsed.document]) assertVisible(text);
+      if (parsed.status === "complete") validateReport?.(parsed);
       return parsed;
     } catch (e) {
       if (!(e instanceof GuidedToolError) || attempt === 1 || e.code === "bad_agent_state") throw e;
       // Retry only this model response, never the real tool. No field filling,
       // JSON repair, gate weakening, or switch to another model source.
-      correction = `\n【唯一一次格式修正】上一条输出未通过 ${e.code}。重新回答本轮问题，必须符合全部 schema 与产品边界；不改变已执行的工具结果，不编造字段或数字。`;
+      correction = `\n【唯一一次格式修正】上一条输出未通过 ${e.code}。原因：${e.message}。重新回答本轮问题，必须符合全部 schema 与产品边界；不改变已执行的工具结果，不编造字段或数字。`;
     }
   }
   throw new GuidedToolError("bad_agent_output", "Agent 输出修正失败");
@@ -262,18 +310,31 @@ export async function guidedToolTurn(
   opts.signal?.throwIfAborted();
   const explicitFailure = object(toolResult) && toolResult.ok === false;
   const disclosures = explicitFailure ? [] : requiredDisclosures(toolResult);
+  const metrics = reportMetrics(toolResult);
+  const metricRows = metrics.map(row => row.label + " " + row.display);
+  const resultText = safeJson(forAgent(toolResult), "工具返回");
+  const validateReport = (turn: ModelTurn) => {
+    let narrative = [turn.message, turn.document].join("\n").normalize("NFKC").replaceAll("−", "-");
+    // Explicit disclosures can describe sample periods and benchmark definitions.
+    for (const row of disclosures) narrative = narrative.replaceAll(row.normalize("NFKC"), "");
+    checkMetricClaims(narrative, metrics);
+    if (gateNumbers(narrative, [resultText, JSON.stringify(args)]).masked) {
+      throw new GuidedToolError("ungrounded_report", "报告中的数字缺少对应的工具返回或执行参数，请删除或核实后再写。");
+    }
+  };
   const disclosureInstruction = disclosures.length
     ? `\n【必须逐字披露】\n${disclosures.map((line) => `- ${line}`).join("\n")}`
     : "";
   const follow = explicitFailure
     ? `【工具没有完成任务】\n${safeJson(forAgent(toolResult), "工具返回")}\n请解释原因并追问修正所需的信息，status 必须是 needs_input。`
-    : `【工具已执行，以下是唯一可用的真实结果】\n${safeJson(forAgent(toolResult), "工具返回")}${disclosureInstruction}\n请据此完成报告，status 必须是 complete。`;
+    : `【工具已执行，以下是唯一可用的真实结果】\n${resultText}${disclosureInstruction}\n请据此完成报告，status 必须是 complete。` +
+      (metricRows.length ? "服务端会附上 report_metrics 的指标表。message 和报告用文字解释结果；报告中的指标与工具字段逐项核对。" : "");
   // Reporting uses only the confirmed plan and actual result. Replaying the
   // capability catalog/history here adds hypothetical examples and asks the
   // model to reconsider choices that the tool has already executed.
   const reportContext = `【已确认的任务】\n${safeJson({title: first.title, question: first.question, hypothesis: first.hypothesis, logic: first.logic}, "任务说明")}`;
   deps.onPhase?.('compose');
-  const second = await ask(opts, `${threadSession}-report`, follow, reportContext, req.llm, deps, "report");
+  const second = await ask(opts, `${threadSession}-report`, follow, reportContext, req.llm, deps, "report", validateReport);
   opts.signal?.throwIfAborted();
   assertVisible(second.message);
   if (explicitFailure) {
@@ -283,7 +344,8 @@ export async function guidedToolTurn(
   if (second.status !== "complete" || !second.document) {
     throw new GuidedToolError("bad_agent_output", "工具完成后 Agent 没有生成完整报告");
   }
-  const document = appendRequiredDisclosures(second.document, disclosures);
+  const measured = metricRows.length ? second.document + "\n\n## 工具计算指标\n\n" + metricRows.map(s => "- " + s).join("\n") : second.document;
+  const document = appendRequiredDisclosures(measured, disclosures);
   if (document.length > MAX_REPORT) throw new GuidedToolError("bad_agent_output", "工具完成后的报告过长");
   assertVisible(document);
   return {

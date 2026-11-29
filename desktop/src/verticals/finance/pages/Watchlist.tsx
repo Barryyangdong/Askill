@@ -6,7 +6,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Disclaimer } from "@/components/ui/Disclaimer";
-import { loadWatch, saveWatch, watchDisplayName, watchNameOf } from "@/lib/watchlist";
+import { loadWatch, addWatchBatch, removeWatch, watchDisplayName, watchNameOf } from "@/lib/watchlist";
 import { currencyOfSymbol, normalizeMarketSymbol } from "@/lib/marketSymbol";
 import { backend } from "@/lib/backend";
 import {
@@ -80,8 +80,8 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
   const [pending, setPending] = useState<BatchItem[]>([]);
   const [busy, setBusy] = useState(0);   // 正在按名称搜的个数
   const ctl = useRef<AbortController | null>(null);
-  // 搜索要等好几秒，回来时按「那一刻」的列表合并，不用发起时的旧列表
-  const codesRef = useRef(codes);
+  const [saving, setSaving] = useState(false);
+  const writing = useRef(false);
   useEffect(() => () => ctl.current?.abort(), []);
   // 实时行情默认**关闭**——开着会持续请求，让用户自己决定要不要开。
   const [live, setLive] = useState(loadLive);
@@ -113,23 +113,25 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
     });
   };
 
-  const put = (next: string[]) => { codesRef.current = next; setCodes(next); };
-
-  /** 并入自选并保存，返回实际新增几只。写失败就把列表退回台账里的真实状态，别让界面停在"看着加上了" */
-  const commit = (incoming: string[]): number => {
-    const cur = codesRef.current;
-    const fresh = incoming.filter((c, i) => !cur.includes(c) && incoming.indexOf(c) === i);
-    if (!fresh.length) return 0;
-    const next = [...cur, ...fresh];
-    put(next);
-    void saveWatch(next).catch((e) => { put(loadWatch()); setHint(`没保存上：${e instanceof Error ? e.message : String(e)}`); });
-    return fresh.length;
-  };
+  async function persist<T>(operation: () => Promise<T>): Promise<T | undefined> {
+    if (writing.current) return;
+    writing.current = true;
+    setSaving(true);
+    setHint(null);
+    try {
+      return await operation();
+    } catch (e) {
+      setHint(`没保存上，请重试：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setCodes(loadWatch());
+      writing.current = false;
+      setSaving(false);
+    }
+  }
 
   const add = async () => {
-    if (busy) return;
+    if (busy || writing.current) return;
     const plan = planBatch(input);
-    setInput(plan.rest.join(" "));
     if (!plan.direct.length && !plan.search.length) {
       setNotes([]);
       setHint(plan.skipped.length ? `跳过 ${plan.skipped.length} 段太长的文字（不像代码也不像名称）` : null);
@@ -155,7 +157,9 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
       }
     }
     const { picks, notes: seen, pending: unsure } = collectPicks(plan.direct, items);
-    const added = commit(picks);
+    const added = picks.length ? await persist(() => addWatchBatch(picks)) : 0;
+    if (added === undefined) return;
+    setInput(current => current === input ? plan.rest.join(" ") : current);
     // 同一个词再粘一次：用新结果替换旧的待确认条目
     setPending((old) => [...unsure, ...old.filter((o) => !unsure.some((u) => u.query === o.query) && !items.some((i) => i.pick && i.query === o.query))]);
     setNotes(seen);
@@ -169,17 +173,17 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
     setHint(parts.length ? parts.join("；") : "没识别到新的标的");
   };
 
-  const choose = (it: BatchItem, symbol: string) => {
-    const added = commit([symbol]);
+  const choose = async (it: BatchItem, symbol: string) => {
+    const added = await persist(() => addWatchBatch([symbol]));
+    if (added === undefined) return;
     setPending((old) => old.filter((o) => o.query !== it.query));
     setHint(added ? `已添加 ${symbol}` : `${symbol} 已在自选里`);
   };
   const dismiss = (query: string) => setPending((old) => old.filter((o) => o.query !== query));
 
-  const remove = (c: string) => {
-    const next = codesRef.current.filter((x) => x !== c);
-    put(next);
-    void saveWatch(next).catch(() => put(loadWatch()));
+  const remove = async (code: string) => {
+    const removed = await persist(async () => { await removeWatch(code); return true; });
+    if (removed) setHint(`已移除 ${code}`);
   };
 
   const aiContext = useMemo(
@@ -258,10 +262,10 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
           />
           <button
             onClick={() => void add()}
-            disabled={busy > 0}
+            disabled={busy > 0 || saving}
             className="inline-flex h-9 shrink-0 items-center gap-1.5 self-start rounded-lg bg-primary/15 px-4 text-sm font-medium text-primary shadow-glow hover:bg-primary/25 disabled:opacity-60"
           >
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} 添加
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} {saving ? "保存中…" : "添加"}
           </button>
         </div>
         {busy > 0 && <p className="mt-2 text-xs text-muted-foreground">正在按名称查 {busy} 个（东财限流，每个约 1 秒）…</p>}
@@ -279,14 +283,14 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
                   <span className="font-medium">{it.query}</span>
                   <span className="text-muted-foreground/70">{it.reason}</span>
                   {it.matches.map((m) => (
-                    <button key={m.symbol} onClick={() => choose(it, m.symbol)}
+                    <button key={m.symbol} disabled={saving || !!busy} onClick={() => choose(it, m.symbol)}
                       className="rounded-md border border-border px-2 py-0.5 hover:border-primary/50 hover:text-primary">
                       {m.name} <span className="font-mono text-muted-foreground">{m.symbol}</span>{" "}
                       <span className="text-[10px] text-muted-foreground/70">{matchTag(m)}</span>
                     </button>
                   ))}
                   {code && (
-                    <button onClick={() => choose(it, code)} title="搜索里没有这个代码，请自己核对"
+                    <button disabled={saving || !!busy} onClick={() => choose(it, code)} title="搜索里没有这个代码，请自己核对"
                       className="rounded-md border border-dashed border-border px-2 py-0.5 hover:border-primary/50 hover:text-primary">
                       按{/^[A-Z]/.test(code) ? "美股" : ""}代码 <span className="font-mono">{code}</span> 加
                     </button>
@@ -379,7 +383,7 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
                       <td className={cn(NUM, "text-muted-foreground")}>{q?.turnover_pct ?? "—"}</td>
                       <td className="px-2 py-2.5 text-right">
                         <button
-                          onClick={(e) => { e.stopPropagation(); remove(c); }}
+                          disabled={saving || !!busy} onClick={(e) => { e.stopPropagation(); void remove(c); }}
                           className="text-muted-foreground/50 hover:text-destructive"
                           title="移除"
                           aria-label={`从自选移除 ${watchDisplayName(c, q?.name)}`}

@@ -2,7 +2,7 @@
 import {progressOf} from "./guided_progress.ts";
 import {startGuidedJob} from "./guided_background.ts";
 import {currentPlugin} from "./plugin.ts";
-import { preference, savePreference, preferenceBackup, restorePreferences } from "./local_preferences.ts";
+import { preference, savePreference, preferenceBackup, restorePreferences, PREFERENCE_BACKUP_MAX_BYTES } from "./local_preferences.ts";
 import { sourceHealth } from "./source_health.ts";
 import { startBackgroundServices } from "./background_services.ts";
 /**
@@ -21,6 +21,7 @@ import { cancelResearch, confirmChatResearch } from "./service.ts";
 import path from "node:path";
 
 import crypto from "node:crypto";
+import { WorkBuddyHandoffs } from "./workbuddy_handoff.ts";
 import { BackgroundJobs } from "./background_jobs.ts";
 import { debateBackground } from "./service.ts";
 
@@ -190,10 +191,16 @@ async function withRequestAbort<T>(
   }
 }
 
+function remoteSetupRequest(req: http.IncomingMessage) {
+  return process.env.VRA_REMOTE === "1" || !!req.headers["x-askill-remote"]
+    || !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "");
+}
+
 export function createApiServer(ctx: ServiceContext, opts: { token: string; cookieLogin?: boolean }): http.Server {
   if (!opts.token || opts.token.length < 16) throw new Error("API token 必须 ≥ 16 字符(默认随机生成并写入 .local/api.token)");
   const cookieLogin = opts.cookieLogin !== false;  // 非本机绑定(明文 HTTP)时由 main 关闭:cookie 会被网络观察者截获
   const jobs = new BackgroundJobs(ctx.dataRoot);
+  const workBuddyHandoffs = new WorkBuddyHandoffs();
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
@@ -212,11 +219,12 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
       if (req.method === "GET" && url.pathname === "/ui") return send(res, 200, uiIndex(ctx), "text/html; charset=utf-8", UI_CSP);
       if (req.method === "GET" && /^\/ui\/runs\/[^/]+$/.test(url.pathname)) { const t = uiRun(ctx, decodeURIComponent(url.pathname.split("/")[3])); return t === null ? send(res, 404, { error: "no such run" }) : send(res, 200, t, "text/html; charset=utf-8", UI_CSP); }
       const parts = url.pathname.split("/").filter(Boolean);
-      const extension = currentPlugin().apiRoute?.(ctx, req.method ?? "", parts, (maxBytes = 32_768) => readBody(req, Math.min(MAX_BODY, maxBytes)));
+      const extensionLimit=req.method==="POST" && url.pathname==="/mentors/import-pack" ? 32*1024*1024 : MAX_BODY;
+      const extension = currentPlugin().apiRoute?.(ctx, req.method ?? "", parts, (maxBytes = 32_768) => readBody(req, Math.min(extensionLimit, maxBytes)));
       if (extension !== undefined) return send(res, 200, await extension);
       const q = Object.fromEntries(url.searchParams.entries());
       if (url.pathname === "/preference-backup" && req.method === "GET") return send(res,200,preferenceBackup(ctx.dataRoot));
-      if (url.pathname === "/preference-backup" && req.method === "POST") return send(res,200,restorePreferences(ctx.dataRoot,await readBody(req)));
+      if (url.pathname === "/preference-backup" && req.method === "POST") return send(res,200,restorePreferences(ctx.dataRoot,await readBody(req,PREFERENCE_BACKUP_MAX_BYTES)));
       if (req.method === "GET" && url.pathname === "/source-health") return send(res,200,sourceHealth(ctx.dataRoot));
       if (parts[0] === "preferences" && parts.length === 2) {
         if (req.method === "GET") return send(res,200,preference(ctx.dataRoot,parts[1]));
@@ -247,8 +255,19 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
       if (req.method === "GET" && url.pathname === "/update") return send(res, 200, await updateStatus({ repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot }));
       if (req.method === "POST" && url.pathname === "/update") return send(res, 200, await updateAction({ repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot }, await readBody(req)));
       if (req.method === "GET" && url.pathname === "/local-agents") return send(res, 200, await localAgents(ctx, process.env, url.searchParams.get('provider') ?? undefined));
+      if (req.method === "POST" && url.pathname === "/local-agents/codebuddy/handoff") {
+        if (remoteSetupRequest(req)) {
+          return send(res, 403, { error: "remote_forbidden" });
+        }
+        const { action, id } = await readBody(req);
+        if (action === "begin") return send(res, 200, { id: workBuddyHandoffs.begin() });
+        if (typeof id !== "string") throw new ServiceError("bad_request", "缺少本次接入编号");
+        if (action === "claim") return send(res, 200, workBuddyHandoffs.claim(id));
+        if (action === "fail") { workBuddyHandoffs.finish(id, "failed"); return send(res, 200, { ok: true }); }
+        throw new ServiceError("bad_request", "未知接入操作");
+      }
       if (req.method === "POST" && url.pathname === "/local-agents/codebuddy/match") {
-        if (process.env.VRA_REMOTE === "1" || req.headers["x-askill-remote"] || !["127.0.0.1","::1","::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "")) {
+        if (remoteSetupRequest(req)) {
           return send(res, 403, { error: "remote_forbidden" });
         }
         const expected = (await readBody(req)).path;
@@ -416,7 +435,14 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
       if (req.method === "POST" && url.pathname === "/llm-probe") {
         return await withRequestAbort(req, res, async (signal) => {
           const b = await readBody(req);
-          return send(res, 200, await llmProbe(ctx, b as never, signal));
+          const id = b.workbuddy_handoff;
+          if (id !== undefined && (typeof id !== "string" || workBuddyHandoffs.status(id) !== "waiting" ||
+              (b.llm as { provider?: unknown } | undefined)?.provider !== "cli-codebuddy" || remoteSetupRequest(req))) {
+            throw new ServiceError("invalid_handoff", "本次 WorkBuddy 接入已失效，请重新连接");
+          }
+          const probe = await llmProbe(ctx, b as never, signal);
+          if (probe.ok && typeof id === "string") workBuddyHandoffs.finish(id, "verified");
+          return send(res, 200, probe);
         });
       }
       // 资料导入:上传截图 / 文本 → agent 转写成台账**草稿**(不直接落库,见 ingest.ts)。
@@ -460,7 +486,7 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
         // 只看状态码分不开(前端会把后者也当成删成功,见 backend.deleteRun)
         return r.deleted ? send(res, 200, r) : send(res, 404, { ...r, error: "not_found" });
       }
-      if (req.method === "GET" && url.pathname === "/runs") return send(res, 200, listRuns(ctx, q.limit ? Number(q.limit) : undefined));
+      if (req.method === "GET" && url.pathname === "/runs") return send(res, 200, listRuns(ctx, q.limit ? Number(q.limit) : undefined, q.before));
       // 「昨天以来变了什么」:对齐同一对象最近两次研究。**不足两次会报 need_two_runs**,
       // 调用方据此区分"没变化"与"还没有可比较的第二次"——这两件事完全不同(见 service.evidenceAlerts)。
       if (req.method === "GET" && url.pathname === "/alerts") {

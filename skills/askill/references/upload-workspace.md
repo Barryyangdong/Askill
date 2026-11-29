@@ -1,0 +1,40 @@
+# 在 WorkBuddy 中启动短线王
+
+这份 Skill 使用本机的完整工作台。先读同目录的 `workspace.json` 获取配套工作台的版本和归档文件名。以下步骤由 WorkBuddy 执行，路径和端口从用户机器发现。
+
+## 准备运行环境
+
+按[完整包的标准部署说明](full-package-deployment.md)准备运行时。优先复用可用的 Node.js ≥22.18 和 Python ≥3.11；分别运行 `node --version`、`node -p process.features.typescript`、`python --version`，确认 Node 支持 TypeScript。只有从 Git 获取源码时才需要 Git。
+
+缺少运行时时，从 nodejs.org、python.org 或 git-scm.com 安装对应发行版。Windows 可用 winget 核对官方包，macOS/Linux 可沿用用户的版本管理器。记录经过验证的可执行文件绝对路径，把对应目录加入本次部署进程的 PATH，供校验器、安装器、启动器及其子进程使用。保留系统默认版本。需要用户在系统界面确认时，确认后继续执行。
+
+## 定位本版工作台
+
+1. 从当前工作目录或本机已运行实例定位项目。若已有安装，先运行下面的命令，返回 `verified: true` 后复用输出的 `repo`。
+
+   ```text
+   python "<Skill目录>/scripts/resolve-workspace.py" --repo "<已有项目目录>"
+   ```
+
+   安装目录自带清单时核对本地完整发行版。Git 检出使用 Skill 附带的公开源码清单逐文件核对，结果中的 `verified_files: git-workspace` 表示已验证公开工作台。该版本提供人物方法和来源链接；原帖、图片、OCR 和逐字问答留在本地完整资料包。使用含这些资料的开发目录时，可在下一步传入配套 ZIP 校验。
+
+2. 首次使用或已有版本不匹配时，先找用户指定的完整 ZIP，再检查当前工作目录、其 `delivery` 子目录和用户的下载目录。工作目录为源码仓库时，可检查它的 `assets/askill/Askill-WorkBuddy.zip` 及上一级的 `delivery`。用户重命名过文件也可按路径使用。
+
+   已经有项目目录时，给校验器同时传入完整包和项目目录：
+
+   ```text
+   python "<Skill目录>/scripts/resolve-workspace.py" --archive "<完整ZIP路径>" --repo "<已有项目目录>"
+   ```
+
+   全新安装时，选一个尚不存在的目录，执行：
+
+   ```text
+   python "<Skill目录>/scripts/resolve-workspace.py" --archive "<完整ZIP路径>" --destination "<新项目目录>"
+   ```
+
+3. 本机没有可用安装或完整包时，把产品仓库 `https://github.com/Barryyangdong/Askill.git` 克隆到新的空目录，再执行第 1 步校验。只有 `verified: true` 才能作为本版启动。若克隆的版本和 Skill 不匹配，优先使用同一 Git 版本所附的上传包。
+4. 校验失败时保留既有目录和改动，新安装使用相邻的新目录。迁移前用原应用备份，核对旧实例没有运行任务并正常退出。用本次启动的 `VRA_DATA_ROOT` 指定原数据目录，随后核对新服务的项目、数据根和原有自选、笔记及任务。
+
+## 安装与体检
+
+在校验器返回的 `repo` 路径执行。已有部署在 Windows 用 `scripts/doctor.ps1`、macOS/Linux 用 `scripts/doctor` 体检，按实际缺项修复，保留原有 `.local` 和虚拟环境。首次安装在 Windows 运行 `scripts\setup-windows.cmd`，在 macOS/Linux 运行 `scripts/setup`，确认退出码成功后继续。依照下面的启动流程核对实例和连接。在本机部署期间，用户的数据目录保存在本机。

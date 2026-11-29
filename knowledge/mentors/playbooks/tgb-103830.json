@@ -1,0 +1,30 @@
+{
+  "mentorId": "tgb-103830",
+  "edition": "public-methods-1",
+  "rules": [],
+  "episodes": [],
+  "referenceReadings": [
+    {
+      "id": "leader-vs-first-mover",
+      "title": "区分分时抢先和真正的板块领涨",
+      "observation": "在板块内部比较谁先启动、谁能保持领先。曾有早盘抢先者后来让位的案例。此前热门股仍集中跌停时，先看风险有没有缓和。",
+      "purpose": "theme",
+      "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-103830",
+      "limits": "需要题材内个股的先后顺序和强弱变化。只看收盘涨幅或涨停名单无法还原谁带动谁。",
+      "window": {
+        "label": "前期热门股与当日盘中先后",
+        "sessions": null
+      },
+      "reading": {
+        "question": "早盘冲在前面的股票，到收盘仍领涨吗？板块原先的强股能不能跟上？",
+        "dimensions": [
+          "leaders",
+          "intraday",
+          "themes",
+          "emotion"
+        ],
+        "basis": "secondary"
+      }
+    }
+  ]
+}

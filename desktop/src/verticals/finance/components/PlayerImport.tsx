@@ -4,6 +4,7 @@ import { backend } from "../lib/backend";
 import { playerControl } from "../lib/playerAnalysis";
 import { GlassCard } from "./ui/GlassCard";
 import { type PlayerMembership } from "../lib/playerEnrollment";
+import { listPlayerTableDrafts, onPlayerTableDraftCommitted } from "../lib/playerTableDrafts";
 import { PlayerTableImport } from "./PlayerTableImport";
 import { PlayerContestReader } from "./PlayerContestReader";
 
@@ -16,7 +17,7 @@ const template = {
     holdingsState:"complete",symbols:["600000"]}],
 };
 export function PlayerImport({onImported,membership,initialMatch}:{onImported:(saved:Imported)=>void;membership:PlayerMembership;initialMatch?:string}) {
-  const [matchId,setMatchId]=useState(membership.matches.find(m=>m.matchId===initialMatch)?.matchId??membership.matches[0]?.matchId??"");
+  const [matchId,setMatchId]=useState(()=>membership.matches.find(m=>m.matchId===initialMatch)?.matchId??listPlayerTableDrafts(membership)[0]?.matchId??membership.matches[0]?.matchId??"");
   const match=membership.matches.find(m=>m.matchId===matchId);
   const expectedUserId=membership.userId;
   const [preview,setPreview]=useState<Preview|null>(null);
@@ -24,8 +25,10 @@ export function PlayerImport({onImported,membership,initialMatch}:{onImported:(s
   const [error,setError]=useState("");
   const [fileName,setFileName]=useState("");
   const file=useRef<HTMLInputElement>(null);
-  async function previewData(data:Record<string,unknown>) {
+  const clearCommittedDraft=useRef<((saved:Imported)=>void)|null>(null);
+  async function previewData(data:Record<string,unknown>,draftId?:string) {
     setBusy(true);setError("");setPreview(null);
+    clearCommittedDraft.current=draftId ? onPlayerTableDraftCommitted(membership,matchId,draftId) : null;
     try {
       if(!match || String(data.matchId)!==match.matchId)throw new Error("文件赛事标识与所选参赛赛事不符，请核对。");
       setPreview(await backend.playerAnalysisAction<Preview>({action:"previewImport",expectedUserId,data}));
@@ -34,7 +37,7 @@ export function PlayerImport({onImported,membership,initialMatch}:{onImported:(s
     finally{setBusy(false);}
   }
   async function readFile(input: File) {
-    setBusy(true);setError("");setFileName(input.name);
+    setBusy(true);setError("");setPreview(null);clearCommittedDraft.current=null;setFileName(input.name);
     try {
       if(input.size>8*1024*1024)throw new Error("文件超过 8 MiB，请按赛组和交易日拆分。");
       const data=JSON.parse((await input.text()).replace(/^\uFEFF/,""));
@@ -45,7 +48,7 @@ export function PlayerImport({onImported,membership,initialMatch}:{onImported:(s
   async function commit(){
     if(!preview||busy)return;
     setBusy(true);setError("");
-    try{const saved=await backend.playerAnalysisAction<Imported>({action:"commitImport",expectedUserId,previewId:preview.previewId});setPreview(null);onImported(saved);}
+    try{const saved=await backend.playerAnalysisAction<Imported>({action:"commitImport",expectedUserId,previewId:preview.previewId});clearCommittedDraft.current?.(saved);setPreview(null);onImported(saved);}
     catch(e){setError(e instanceof Error?e.message:"保存失败，请重试。");}
     finally{setBusy(false);}
   }
@@ -54,7 +57,7 @@ export function PlayerImport({onImported,membership,initialMatch}:{onImported:(s
       {match&&<a href={`https://www.tgb.cn/spmatch/matchAll?tid=${encodeURIComponent(match.matchId)}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-primary">打开本场官网榜单 <ExternalLink size={13}/></a>}</div>
     <p className="text-xs leading-5 text-muted-foreground">用本人已报名的账号在官网读取可见数据，再按比赛和交易日预览导入。</p>
     <div hidden={Boolean(preview)}><label className="flex items-center gap-2 text-xs">我参加的比赛<select className={playerControl} disabled={busy} value={matchId} onChange={e=>{setMatchId(e.target.value);setError("");setFileName("");}}>{membership.matches.map(m=><option key={m.matchId} value={m.matchId}>{m.name} · {m.matchId}</option>)}</select></label>
-      {match&&<><PlayerContestReader match={match} userId={membership.userId}/><PlayerTableImport key={matchId} match={match} busy={busy} onPreview={data=>{setFileName("");return previewData(data);}}/></>}
+      {match&&<><PlayerContestReader match={match} userId={membership.userId}/><PlayerTableImport key={membership.userId+":"+matchId} membership={membership} match={match} busy={busy} onPreview={(data,draftId)=>{setFileName("");return previewData(data,draftId);}}/></>}
       <details className="border-t border-border pt-3"><summary className="cursor-pointer text-sm">使用 JSON 文件</summary>
         <div className="mt-3 flex flex-wrap items-center gap-3"><input className="hidden" ref={file} type="file" accept=".json,application/json" onChange={e=>{const item=e.target.files?.[0];if(item)void readFile(item);}}/>
         <button className={playerControl+" inline-flex items-center gap-2"} disabled={busy} onClick={()=>file.current?.click()}><FileUp size={14}/>选择 JSON 文件</button>

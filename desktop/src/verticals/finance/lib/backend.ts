@@ -305,6 +305,10 @@ export const backend = {
   updateAct: (action: UpdateActionName, version?: string) => call<UpdateInfo>("/update", {
     method: "POST", body: JSON.stringify(version === undefined ? { action } : { action, version }),
   }),
+  claimWorkBuddySetup: (id: string, signal: AbortSignal) =>
+    call<{ state: "waiting" | "verified" | "expired" | "failed" }>("/local-agents/codebuddy/handoff", {
+      method: "POST", body: JSON.stringify({ action: "claim", id }), signal,
+    }),
   localAgents: () => call<LocalAgentStatus[]>("/local-agents"),
   /** WorkBuddy 装在自动检测找不到的位置时手动指定(#50);null = 恢复自动检测。返回重新检测后的状态 */
   setCodeBuddyPath: (path: string | null) => call<LocalAgentStatus>("/local-agents/codebuddy/path", {
@@ -374,6 +378,10 @@ export const backend = {
       records: Record<string, LedgerRecord[]>;
       issues: Record<string, { id: string; why: string }[]>;
     }>("/ledger"),
+  watchChange: (action: "add" | "remove" | "replace", symbols: string[]) =>
+    call<{ added: number; records: LedgerRecord[] }>("/view/watchlist", { method: "POST", body: JSON.stringify({ action, symbols }) }),
+  stopObservation: (id: string) =>
+    call<LedgerRecord>("/view/observation_checks", { method: "POST", body: JSON.stringify({ action: "stop", id }) }),
   ledgerSave: (kind: string, record: Record<string, unknown>) =>
     call<LedgerRecord>(`/ledger/${encodeURIComponent(kind)}`, { method: "POST", body: JSON.stringify(record) }),
   ledgerDelete: (kind: string, id: string) =>
@@ -724,7 +732,8 @@ export const backend = {
       + `${base ? `&base=${encodeURIComponent(base)}` : ""}${next ? `&next=${encodeURIComponent(next)}` : ""}`,
     ),
 
-  runs: (limit = 50) => call<RunListItem[]>(`/runs?limit=${limit}`),
+  runs: (limit = 50, signal?: AbortSignal, before?: string) =>
+    call<RunListItem[]>(`/runs?limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`, { signal }),
   /** 删除一次研究运行(归档清理)。后端对进行中 / 无从确认终态的 run 抛 run_in_progress 等错误码;
    *  404 + not_found = 这条记录本来就不在了(别人删过、或列表是旧的),对调用方来说结果与删掉一样,
    *  统一回 deleted:false,不要让界面弹一句「删除失败:HTTP 404」。 */
@@ -1118,7 +1127,7 @@ export function throwNotWired(what: string): never {
   throw notWiredError(what);
 }
 
-export interface BackgroundJob { outcome?: "needs_input"|"complete"; id: string; key: string; title: string; status: string; created_at: string; updated_at: string; error?: string; seq: number; events?: {seq: number; event: DebateEvent}[] }
+export interface BackgroundJob { outcome?: "needs_input"|"partial"|"complete"; id: string; key: string; title: string; status: string; created_at: string; updated_at: string; error?: string; seq: number; events?: {seq: number; event: DebateEvent}[] }
 
 export interface MonitorStatus {enabled:boolean;running:boolean;last_at:string|null;started_at:string;error:string|null;interval_ms:number;interruptions:number;gaps?:{from:string;to:string;reason:string}[]}
 

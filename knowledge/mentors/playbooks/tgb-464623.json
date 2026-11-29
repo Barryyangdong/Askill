@@ -1,0 +1,30 @@
+{
+  "mentorId": "tgb-464623",
+  "edition": "public-methods-1",
+  "rules": [],
+  "episodes": [],
+  "referenceReadings": [
+    {
+      "id": "leader-watchlist",
+      "title": "从主流里的强股建立次日观察名单",
+      "observation": "从主流热点的强股出发，收盘对照涨停表现、龙虎榜与公告形成备选，次日再看盘中表现。榜上出现和真正走出来，中间还有市场确认这一步。",
+      "purpose": "plan",
+      "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-464623",
+      "limits": "龙虎榜覆盖部分异动股票。只有行业资金汇总时不能推断某股登榜，更不能把备选写成本人的交易。",
+      "window": {
+        "label": "收盘复盘至次日盘中",
+        "sessions": 2
+      },
+      "reading": {
+        "question": "市场已经走出来的强股是谁？收盘榜单和公告能给次日观察补上什么理由？",
+        "dimensions": [
+          "leaders",
+          "flows",
+          "events",
+          "themes"
+        ],
+        "basis": "secondary"
+      }
+    }
+  ]
+}

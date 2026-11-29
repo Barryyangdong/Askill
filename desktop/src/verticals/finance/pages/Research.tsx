@@ -128,9 +128,7 @@ export function Research() {
   const addWatch = () => {
     if (!chartSymbol) return;
     // 增量加一只：排队写，不拿缓存拼整张列表（连着加两只时会把上一只删掉）
-    const p = addToWatch(chartSymbol);
-    setWatchCodes(loadWatch());
-    void p.catch((e) => { setWatchCodes(loadWatch()); setPickErr(`没加进自选：${e instanceof Error ? e.message : String(e)}`); });
+    void addToWatch(chartSymbol).then(() => setWatchCodes(loadWatch())).catch((e) => { setWatchCodes(loadWatch()); setPickErr(`没加进自选：${e instanceof Error ? e.message : String(e)}`); });
   };
   const [watchQuotes, setWatchQuotes] = useState<Record<string, Quote>>({});
   useEffect(() => {

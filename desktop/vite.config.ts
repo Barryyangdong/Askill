@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import react from "@vitejs/plugin-react";
-import { defineConfig, type ProxyOptions } from "vite";
+import { defineConfig, isFileLoadingAllowed, normalizePath, type Plugin, type ProxyOptions } from "vite";
 import { apiTokenPath } from "./vite-token";
 import { remoteAccessMiddlewares } from "./remote-access";
 import { API_PORT, UI_PORT } from "./src/verticals/finance/lib/brand";
@@ -78,8 +78,66 @@ const apiProxy: Record<string, ProxyOptions> = {
   },
 };
 
+// Vite 6 会在监听端口之前递归索引 public。只读顶层入口，具体档案按请求读取。
+function onDemandPublic(): Plugin {
+  const types: Record<string, string> = {
+    ".html": "text/html; charset=utf-8", ".json": "application/json; charset=utf-8",
+    ".jsonl": "application/x-ndjson", ".md": "text/markdown; charset=utf-8",
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+    ".svg": "image/svg+xml", ".webp": "image/webp", ".gif": "image/gif",
+    ".css": "text/css", ".js": "text/javascript", ".pdf": "application/pdf",
+  };
+  return {
+    name: "vra-on-demand-public",
+    config(_, { command, isPreview }) {
+      if (command === "serve" && !isPreview) return { publicDir: false };
+    },
+    configureServer(server) {
+      const root = fs.realpathSync(path.join(server.config.root, "public"));
+      const entries = new Set(fs.readdirSync(root));
+      // post 钩子保留 Vite 自身的 Host、CORS 以及工作台的远程访问守卫。SPA 可能已改写 req.url。
+      return () => server.middlewares.use(async (req, res, next) => {
+        const pathname = (req.originalUrl ?? req.url ?? "").split("?", 1)[0] ?? "";
+        if (!pathname.startsWith("/") || (req.method !== "GET" && req.method !== "HEAD")) return next();
+        let parts: string[];
+        try { parts = decodeURIComponent(pathname.slice(1)).split("/"); } catch { return next(); }
+        if (!parts[0] || !entries.has(parts[0])) return next();
+        if (parts.some(part => !part || part.startsWith(".") || /[\\:\x00-\x1f]/.test(part))) {
+          res.writeHead(404).end();
+          return;
+        }
+        try {
+          const file = await fs.promises.realpath(path.join(root, ...parts));
+          const relative = path.relative(root, file);
+          if (relative.startsWith(".." + path.sep) || relative === ".." || path.isAbsolute(relative)
+            || !isFileLoadingAllowed(server.config, normalizePath(file))) {
+            res.writeHead(404).end();
+            return;
+          }
+          const stat = await fs.promises.stat(file);
+          if (!stat.isFile()) { res.writeHead(404).end(); return; }
+          const etag = `W/"${stat.size}-${stat.mtimeMs}"`;
+          res.setHeader("ETag", etag);
+          res.setHeader("Cache-Control", "no-cache");
+          if (req.headers["if-none-match"] === etag) { res.writeHead(304).end(); return; }
+          res.setHeader("Content-Type", types[path.extname(file).toLowerCase()] ?? "application/octet-stream");
+          res.setHeader("Content-Length", stat.size);
+          if (req.method === "HEAD") { res.end(); return; }
+          const stream = fs.createReadStream(file);
+          res.once("close", () => stream.destroy());
+          stream.on("error", err => res.destroy(err)).pipe(res);
+        } catch (err) {
+          if (["ENOENT", "ENOTDIR", "EACCES"].includes((err as NodeJS.ErrnoException).code ?? "")) {
+            res.writeHead(404).end();
+          } else next(err);
+        }
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), {
+  plugins: [react(), onDemandPublic(), {
     name: "vra-remote-access",
     // 直接在钩子里 use 的中间件排在 Vite 自己的静态文件与代理之前：没过口令什么都拿不到。
     configurePreviewServer(server) { for (const m of remoteGate) server.middlewares.use(m); },
@@ -107,8 +165,11 @@ export default defineConfig({
   // 🔴 `@` 指向**垂类包**而不是 src:上游 UI 里写的是 `@/components`、`@/lib`、`@/data`,
   //    我们把它整套放进 verticals/finance/,别名这么指,上游代码一行都不用改。
   resolve: { alias: { "@": path.resolve(here, "src/verticals/finance") } },
+  // 原帖 HTML 是静态史料，首次启动只需从工作台入口发现前端依赖。
+  optimizeDeps: { entries: ["index.html"] },
   server: {
-    fs: { allow: [here, path.join(repoRoot, "orchestrator/src/finance/readContestDay.js"),
+    watch: { ignored: ["**/public", "**/public/**"] },
+    fs: { allow: [here, path.join(repoRoot, "orchestrator/src/finance/market_symbol.ts"), path.join(repoRoot, "orchestrator/src/finance/readContestDay.js"), path.join(repoRoot, "orchestrator/src/finance/player_digest.ts"),
       path.join(repoRoot, "orchestrator/src/finance/contest_page_script.ts")] },
     // 🔴 必须写死 IPv4:默认 localhost 在本机解析成 [::1],而后端绑的是 127.0.0.1,对不上会 502
     host: lan ? "0.0.0.0" : "127.0.0.1",

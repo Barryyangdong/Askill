@@ -8,6 +8,8 @@ Askill is a local research workspace for China's A-share market. Follow an indus
 
 **Player Analysis** compares competition standings and disclosed trades across trading days. **Trader Distillation** lets you study a trader's methods against dated examples and counterexamples. You can connect WorkBuddy, Claude Code, Codex, or a compatible model API for research and interpretation.
 
+The GitHub checkout includes distilled methods for 15 traders. In **游资蒸馏 → 盘面研判**, collect market data to compare what each method would focus on and review the close. You can connect your AI provider for a sourced interpretation. The public catalog links to the original publications. Full source archives stay on the user's machine. [Trader methods and sources](docs/mentor-method-sources.md)
+
 [Run from source](#quick-start) · [Screenshots](#screenshots) · [Import the WorkBuddy skill](#workbuddy-skill)
 
 The data layer exposes 193 data endpoints.
@@ -312,14 +314,17 @@ See [model access and LAN boundaries](docs/model-access.md#5-自托管模型局�
 
 ## Install Askill with WorkBuddy
 
-1. [Download the Askill skill package](https://raw.githubusercontent.com/Barryyangdong/Askill/main/assets/askill/Askill-WorkBuddy.zip) and keep it zipped. GitHub's **Code → Download ZIP** contains the full project source.
-2. Open **技能 → 添加技能 → 上传技能** in WorkBuddy and select `Askill-WorkBuddy.zip`.
-3. In your workspace, ask: “Use the Askill skill to install and start Askill. Reuse my existing checkout if present, connect WorkBuddy, and verify one reply in the workbench.” Complete any sign-in requested by the selected client.
+1. Download the [WorkBuddy skill ZIP](https://raw.githubusercontent.com/Barryyangdong/Askill/main/assets/askill/Askill-WorkBuddy-Skill.zip). In WorkBuddy, open **技能 → 添加技能 → 上传技能** and select the downloaded ZIP. Local deliveries name the same file `Askill-Skill-1.0.16.zip`. The upload limit is 3 MB.
+2. The skill verifies existing workbench 1.0.14 installations and matching checkouts from this repository. Original trader posts, images, and OCR archives stay local. To read those materials, keep the full bundle `Askill-1.0.14.zip` in a local folder WorkBuddy can read.
+3. In your workspace, ask WorkBuddy to “Start Askill, connect WorkBuddy, and verify one reply in the workbench.” If you have the full bundle, you can include its local path. If sign-in is required, complete it on the official page and keep the workbench tab open. The same tab finishes setup after verification.
 
-To import a skill you have edited, rebuild the ZIP from the project root with Python 3.11 or later, then upload it using the same steps.
+To use the workbench over mobile data, ask WorkBuddy for a phone access link and open the full link in your phone browser. Keep the computer online while using it. Ask WorkBuddy to close phone access when you finish.
+
+Maintainers can use Python 3.11 or later at the project root. For a new workbench release, build its full bundle with `scripts/package-workbuddy-delivery.py`. Skill 1.0.16 supports workbench 1.0.14 and provides up to three examples per language for the WorkBuddy importer.
 
 ```bash
-python skills/askill/scripts/package-workbuddy.py --output ../Askill-WorkBuddy.zip
+python scripts/build-git-workspace-manifest.py --output ../delivery/git-workspace.json
+python scripts/package-workbuddy-upload.py --bundle ../delivery/Askill-1.0.14.zip --checkout-manifest ../delivery/git-workspace.json --skill-version 1.0.16 --output ../delivery/Askill-Skill-1.0.16.zip
 ```
 
 [Skill instructions and deployment guide](skills/askill/SKILL.md)

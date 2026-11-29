@@ -17,7 +17,7 @@ test("默认浏览器的本场书签送回真实工作台，确认后发布可�
   const official="https://www.tgb.cn";
   const profile={userId:"10",checkedAt:new Date().toISOString(),matches:[{matchId:"m",name:"样例赛事",spmatchSeq:"88"}]};
   await bindPlayerProfile(ctx,"10",AbortSignal.timeout(5000),async()=>profile);
-  const server=await createServer({root,cacheDir:path.join(tmp,"vite"),logLevel:"error",server:{host:"127.0.0.1",port:0,hmr:false,open:false},
+  const server=await createServer({root,cacheDir:path.join(tmp,"vite"),logLevel:"error",server:{host:"127.0.0.1",port:0,strictPort:false,hmr:false,open:false},
     plugins:[{name:"player-analysis-test-page",configureServer(vite){
       vite.middlewares.use((req,res,next)=>{
         if(req.url?.split("?")[0]!=="/player-analysis")return next();

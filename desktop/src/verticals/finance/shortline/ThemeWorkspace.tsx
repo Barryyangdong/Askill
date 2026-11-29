@@ -125,6 +125,11 @@ export function ThemeWorkspace(props: ViewTabProps) {
     }} />
     {mode === "review"
       ? <ThemeReviewTab {...props} onActiveTheme={remember} managedThemes={managed} selectedTheme={name} selectedThemeId={selectedId} selectedDate={sampleDay}
+          longWindow={params.get("themeWindow") === "10"} onWindowChange={long => {
+            const next = new URLSearchParams(params);
+            if(long) next.set("themeWindow","10"); else next.delete("themeWindow");
+            setParams(next,{replace:true, state:location.state, preventScrollReset:true});
+          }}
           onSelectTheme={(tag, id, date) => update("review", tag, id, date ?? day)}
           onManageTheme={(tag, id, date) => update("manage", tag, id ?? sourceKey(topics, tag), date ?? day)} />
       : <>

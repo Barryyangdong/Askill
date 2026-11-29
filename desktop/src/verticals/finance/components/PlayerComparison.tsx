@@ -1,0 +1,69 @@
+import { useEffect, useState } from "react";
+import { backend } from "../lib/backend";
+import { playerControl,ratio,type Player } from "../lib/playerAnalysis";
+import { EChart } from "./ui/EChart";
+import { DataTable,stockTitle } from "./PlayerAnalysisTable";
+
+interface Comparison {
+  dates:string[]; commonReturnDates:string[]; navDates:string[]; rankDates:string[];
+  members:{id:string;totalReturn:number|null;drawdown:number|null;missingReturnDays:number;topDays:number|null}[];
+  overlap:{symbols:string[];union:number}|null;
+  series:{date:string;returns:(number|null)[]}[];
+}
+function period(dates:string[]){
+  return dates.length ? dates[0]+" 至 "+dates.at(-1)+"（"+dates.length+" 日）" : "无共同样本";
+}
+function ReturnsChart({comparison,labels}:{comparison:Comparison;labels:string[]}){
+  const {series,dates,commonReturnDates}=comparison;
+  if(!series.some(row=>row.returns.some(value=>value!==null)))return <p>观察区间内暂无已披露的累计收益。</p>;
+  return <figure aria-label="选手累计收益趋势图">
+    <figcaption>累计收益趋势 · 共同披露 {period(commonReturnDates)}</figcaption>
+    <EChart height={220} option={{
+      animation:false, color:["#287bd1","#cb691f","#2f9369"],
+      grid:{top:42,bottom:32,left:58,right:16},legend:{type:"scroll",textStyle:{color:"#768599"}},
+      tooltip:{trigger:"axis",renderMode:"richText",valueFormatter:(value:unknown)=>typeof value==="number"?value+"%":"—"},
+      xAxis:{type:"category",data:dates,axisLabel:{formatter:(date:string)=>date.slice(5)}},
+      yAxis:{type:"value",scale:true,axisLabel:{formatter:"{value}%"}},
+      series:labels.map((name,i)=>({name,type:"line",connectNulls:false,showSymbol:true,symbolSize:6,
+        symbol:["circle","diamond","triangle"][i],
+        data:series.map(day=>{const value=day.returns[i];return value==null?null:Number((value*100).toFixed(4));})}))
+    }}/>
+  </figure>;
+}
+export function PlayerComparison({ids,names,query,remove}:{ids:string[];names:Map<string,Player>;query:string;remove:(id:string)=>void}){
+  const [data,setData]=useState<{key:string;result?:Comparison;error?:string}|null>(null);
+  const [retry,setRetry]=useState(0);
+  const q=new URLSearchParams(query);
+  q.set("mode","compare");
+  q.set("playerIds",JSON.stringify(ids));
+  const key=q.toString(),ready=ids.length>=2;
+  useEffect(()=>{
+    if(!ready)return;
+    const controller=new AbortController();
+    backend.playerAnalysis<{comparison:Comparison}>(new URLSearchParams(key),controller.signal)
+      .then(r=>{if(!controller.signal.aborted)setData({key,result:r.comparison});})
+      .catch(e=>{if(!controller.signal.aborted)setData({key,error:e instanceof Error?e.message:"读取对比失败"});});
+    return ()=>controller.abort();
+  },[key,ready,retry]);
+  if(!ids.length)return null;
+  const current=data?.key===key?data:null, comparison=current?.result;
+  const labels=ids.map(id=>(names.get(id)?.name??"选手")+" ("+id+")");
+  return <section className="my-3 space-y-2 rounded border border-border p-3 text-sm" aria-label="同期对比">
+    <h3 className="font-semibold">同期对比</h3>
+    <div className="flex flex-wrap gap-2">{ids.map((id,i)=><button key={id} className={playerControl} onClick={()=>remove(id)} aria-label={"移除 "+labels[i]}>{labels[i]} ×</button>)}</div>
+    {!ready?<p>再选择一位选手，可同时比较 2–3 人。</p>:current?.error?<p role="alert">{current.error} <button onClick={()=>{setData(null);setRetry(n=>n+1);}}>重试</button></p>:!comparison?<p role="status">正在读取同期记录…</p>:<>
+      <p>观察区间 {period(comparison.dates)} · 快照 v{q.get("revision")}</p>
+      <ReturnsChart comparison={comparison} labels={labels}/>
+      <DataTable labels={["指标",...labels]}>
+        <tr><td>累计收益 · {comparison.commonReturnDates.at(-1)??"无共同披露日"}</td>{comparison.members.map(p=><td key={p.id}>{ratio(p.totalReturn)}</td>)}</tr>
+        <tr><td>累计收益缺失日数</td>{comparison.members.map(p=><td key={p.id}>{p.missingReturnDays} 日</td>)}</tr>
+        <tr><td>最大回撤 · 共同净值日 {period(comparison.navDates)}</td>{comparison.members.map(p=><td key={p.id}>{ratio(p.drawdown)}</td>)}</tr>
+        <tr><td>进前 10% · 共同可判定 {comparison.rankDates.length} 日</td>{comparison.members.map(p=><td key={p.id}>{p.topDays??"—"}</td>)}</tr>
+      </DataTable>
+      <p className="text-xs text-muted-foreground">最大回撤要求共同区间内净值连续、起点有效且至少两日。</p>
+      <p>收盘持仓重合 · {q.get("date")} · {comparison.overlap===null?"持仓披露不足":comparison.overlap.union===0?"均已确认空仓":
+        comparison.overlap.symbols.length+" / "+comparison.overlap.union+" 只（交集 / 并集） "+comparison.overlap.symbols.map(stockTitle).join("、")}</p>
+      <details><summary className="cursor-pointer">逐日核对累计收益</summary><DataTable labels={["日期",...labels]}>{comparison.series.map(d=><tr key={d.date}><td>{d.date}</td>{d.returns.map((v,i)=><td key={ids[i]}>{ratio(v)}</td>)}</tr>)}</DataTable></details>
+    </>}
+  </section>;
+}

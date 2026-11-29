@@ -39,7 +39,7 @@ def _near(day):
         raise RuntimeError("未取得该复盘日的收盘异动快照")
     if not isinstance(data.get("data"), list) or data.get("pages") not in (0, 1) or len(data["data"]) != data.get("count"):
         raise RuntimeError("东财异动列表不完整")
-    rows = {}
+    rows: dict[str, dict] = {}
     ref = last_raw_ref()
     for row in data["data"]:
         code = str(row.get("c") or "")
@@ -64,7 +64,7 @@ def _disclosures(day):
                "secid": "", "sortName": "", "sortType": "", "isHLtitle": "true"}
     headers = {"User-Agent": UA, "Referer": "https://www.cninfo.com.cn/new/disclosure",
                "Origin": "https://www.cninfo.com.cn"}
-    rows = {}
+    rows: dict[str, dict] = {}
     scanned = 0
     for page in range(1, 11):
         payload["pageNum"] = str(page)
@@ -103,7 +103,7 @@ def _monitor(day, local_day):
     if not records:
         raise RuntimeError("东财重点监控名单未取得")
     ref = last_raw_ref()
-    rows = {}
+    rows: dict[str, dict] = {}
     for item in records:
         code, market = item["code"], item["market"]
         if not _stock(code, market):

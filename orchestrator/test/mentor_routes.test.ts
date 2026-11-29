@@ -4,6 +4,64 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { mentorRoute } from "../src/finance/mentors.ts";
+import { buildMentorInsight } from "../src/finance/mentor_insight.ts";
+import { emptyFrame } from "../src/finance/mentor_insight_market.ts";
+import { retrieveMentorEvidence } from "../src/finance/mentor_retrieval.ts";
+import type {MentorPack} from "../src/finance/mentors.ts";
+import {materialActionCheck} from "../src/finance/mentor_material_validation.ts";
+import {mentorToday} from "../src/finance/mentor_market.ts";
+import {mentorShortline} from "../src/finance/mentor_shortline.ts";
+import {savedSynthesis,synthesizeMentor} from "../src/finance/mentor_interpretation.ts";
+import {sha256Text} from "../src/fsutil.ts";
+
+test("公开帖案例可以独立作答，未知持仓保留为空，揭晓按真实披露时间生效",async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"mentor-public-lesson-"));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const dir=path.join(root,"knowledge","mentors");fs.mkdirSync(dir,{recursive:true});
+  const url="https://m.tgb.cn/a/demo";
+  const archivePath="/mentor-archives/first/样例/demo/阅读.html#r123";
+  const item={id:"forum-1",evidenceType:"author_post" as const,date:"2018-07-09",nextDate:"2018-07-10",prompt:"依据收盘资料作出判断",
+    market:{pct:-0.5,d5:2,d20:1},holdingCount:null,positionPct:null,
+    scene:{asOf:"2018-07-09T15:00:00+08:00",metrics:[{key:"indexClose",label:"上证指数收盘",value:2800,unit:"点",definition:"指数当日收盘",source:"指数日线"}],missing:[]},
+    context:{text:"降低预期",source:"上日主帖",date:"2018-07-09 15:00",url,archivePath},
+    reveal:{action:"open" as const,summary:"公开回复披露了买入龙头的操作",publishedAt:"2018-07-10 15:08",sources:["楼主实盘"],
+      sourcePosts:[{title:"实盘",url,archivePath}]}};
+  const pack:MentorPack={id:"forum",name:"样例",version:"1",summary:"",methods:[],quotes:[],cases:[item]};
+  const file=path.join(dir,"forum.json");fs.writeFileSync(file,JSON.stringify(pack));
+  const ctx={repoRoot:root,dataRoot:path.join(root,"local"),python:"python",node:process.execPath};
+  const call=(method:string,parts:string[],fields:Record<string,unknown>={})=>mentorRoute(ctx,method,parts,async()=>fields);
+  const profile=await call("GET",["forum"]);
+  assert.ok("cases" in profile && Array.isArray(profile.cases));
+  assert.equal(profile.cases[0].evidenceType,"author_post");
+  assert.equal(profile.cases[0].context?.date,item.context.date);
+  assert.equal(profile.cases[0].positionPct,null);
+  assert.equal(profile.cases[0].holdingCount,null);
+  assert.equal("reveal" in profile.cases[0],false);
+  const result=await call("POST",["forum","attempt"],{caseId:item.id,choice:"unknown",reason:"仓位不详",condition:"观察后续成交"}) as {reveal:typeof item.reveal;feedback:string};
+  assert.equal(result.reveal.sourcePosts[0].archivePath,archivePath);
+  assert.doesNotMatch(result.feedback,/从空仓/);
+  assert.match(result.feedback,/作者公开帖中的自述/);
+  const coached=await mentorRoute(ctx,"POST",["forum","coach"],async()=>({caseId:item.id}),{
+    today:mentorToday,shortline:mentorShortline,coach:async (_ctx,req)=>{
+      assert.match(req.message,/open 表示买入/);
+      return {reply:"根据交割单，他满仓新开仓了。",session:"mentor",redacted:0,duration_ms:1};
+    },
+  });
+  assert.match(JSON.stringify(coached),/公开自述/);
+  assert.doesNotMatch(JSON.stringify(coached),/新开仓|交割单/);
+  const market=buildMentorInsight(pack,item.date,emptyFrame());
+  assert.equal(market.status,"partial");
+  assert.ok(market.evidence.some(e=>e.kind==="market" && e.text.includes("2800点")));
+  const verified = materialActionCheck("如果收盘后仓位超过五成，次日会新开仓。",[{...item,positionPct:100}],"2018-07-12");
+  assert.equal(verified?.known,0);
+  const search=(day:string)=>retrieveMentorEvidence(pack,buildMentorInsight(pack,day,emptyFrame()),"买入龙头");
+  assert.deepEqual(search("2018-07-10"),[]);
+  assert.equal(search("2018-07-11")[0]?.caseId,item.id);
+  assert.match(search("2018-07-11")[0].text,/作者在公开帖中自述/);
+  item.context.date="2018-07-09 15:01";
+  fs.writeFileSync(file,JSON.stringify(pack));
+  await assert.rejects(call("GET",["forum"]),/资料包格式异常/);
+});
 
 test("independent attempts stay blind, survive retries and keep separate revisions", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(),"mentor-route-"));
@@ -121,4 +179,73 @@ test("methods hide evidence roles until opened and preserve the original hint st
   item.scene.asOf="2017-06-12T15:00:00+08:00";
   fs.writeFileSync(file,JSON.stringify(pack));
   await assert.rejects(detail(),/资料包格式异常/);
+});
+
+test("内置人物列表默认退学，股海贼王画像不含虚构练习",async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"mentor-ghzw-"));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const repo=path.resolve("..");
+  const ctx={repoRoot:repo,dataRoot:root,python:"python",node:process.execPath};
+  const list=await mentorRoute(ctx,"GET",[],async()=>({})) as {mentors:{id:string}[]};
+  assert.equal(list.mentors[0].id,"tuixue");
+  const profile=await mentorRoute(ctx,"GET",["ghzw"],async()=>({})) as {referenceProfile:{rules:unknown[]},cases:unknown[],quotes:unknown[]};
+  assert.equal(profile.referenceProfile.rules.length,6);
+  assert.deepEqual(profile.cases,[]);assert.deepEqual(profile.quotes,[]);
+});
+
+test("研习原话采用已公开的最新材料版本，排除提问和未确认说话人", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(),"mentor-quotes-"));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const ctx = {repoRoot:root,dataRoot:path.join(root,"local"),python:"python",node:process.execPath};
+  const call = (method:string, parts:string[],fields:Record<string,unknown>={}) => mentorRoute(ctx,method,parts,async()=>fields);
+  const card = await call("POST",[],{name:"材料样例"}) as {id:string};
+  const fields = {kind:"interview",publicSource:true,title:"公开访谈",sourceUrl:"https://example.org/dialogue",publishedAt:"2020-03-01"};
+  await call("POST",[card.id,"materials"],{...fields,text:"无署名的话。\n问：如何回顾？\n答：关注成交量。"});
+  await call("POST",[card.id,"materials"],{...fields,publishedAt:"2020-04-01",text:"无署名的话。\n问：如何回顾？\n答：关注市场广度。"});
+  await call("POST",[card.id,"materials"],{...fields,kind:"secondary",text:"整理者归纳了持仓特点。"});
+  const result = await call("GET",[card.id]) as {quotes:{text:string}[],secondarySources:{text:string}[],capabilities:{quotes:boolean;practice:boolean;methods:boolean}};
+  assert.deepEqual(result.secondarySources.map(s=>s.text),["整理者归纳了持仓特点。"]);
+  assert.equal(result.capabilities.methods,true);
+  assert.deepEqual(result.quotes.map(q=>q.text),["关注市场广度。"]);
+  assert.equal(result.capabilities.quotes,true);
+  assert.equal(result.capabilities.practice,false);
+  const list = await call("GET",[]) as {mentors:{quoteCount:number}[]};
+  assert.equal(list.mentors[0].quoteCount,1);
+});
+
+test("WorkBuddy 快捷接入与省略订阅模型可复用各自原有的已核对收盘稿",async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"mentor-workbuddy-cache-"));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const ctx={repoRoot:root,dataRoot:root,python:"python",node:process.execPath};
+  const pack:MentorPack={id:"sample",name:"样例",version:"1",summary:"",quotes:[],methods:[],cases:[]};
+  const view=buildMentorInsight(pack,"2026-11-27",emptyFrame());
+  const dir=path.join(root,"mentor-synthesis",pack.id,view.date);
+  fs.mkdirSync(dir,{recursive:true});
+  const file=path.join(dir,"basis.json");
+  const id="sample/market";
+  const reply={mode:"ai",text:"已核对的收盘稿",evidenceIds:[id],evidence:[
+    {id,citationId:sha256Text(id).slice(0,32),kind:"market",date:view.date,title:"市场广度",source:"收盘统计",text:"市场广度"},
+  ]};
+  const picker={provider:"cli-codebuddy",model:"codebuddy",baseURL:""};
+  const implicit={provider:"cli-codebuddy"};
+  const legacyHashes=[null,"codebuddy"].map(model=>sha256Text(JSON.stringify([picker.provider,model,null])));
+  for (const runtime of legacyHashes) {
+    fs.writeFileSync(file,JSON.stringify([{runtime,groundingVersion:16,reply}]));
+    assert.equal(savedSynthesis(ctx,pack,view.date,"basis",picker),undefined,"旧核验版本不可作为本轮已核对稿");
+    fs.writeFileSync(file,JSON.stringify([{runtime,groundingVersion:17,reply}]));
+    for (const llm of [picker,implicit]) {
+      assert.deepEqual(savedSynthesis(ctx,pack,view.date,"basis",llm),reply);
+      const fetched=await synthesizeMentor(ctx,pack,view,"basis",{llm},async()=>assert.fail("已有同一订阅的稿件"));
+      assert.deepEqual(fetched,reply);
+    }
+    for (const other of [{provider:"cli-codex"}, {...picker,model:"other"}, {...picker,baseURL:"https://custom.example/v1"}])
+      assert.equal(savedSynthesis(ctx,pack,view.date,"basis",other),undefined);
+  }
+  const api={provider:"openai-compatible",model:"codebuddy",baseURL:"https://custom.example/v1"};
+  const runtime=sha256Text(JSON.stringify([api.provider,api.model,api.baseURL]));
+  fs.writeFileSync(file,JSON.stringify([{runtime,groundingVersion:17,reply}]));
+  assert.equal(savedSynthesis(ctx,pack,view.date,"basis",picker),undefined);
+  assert.equal(savedSynthesis(ctx,pack,view.date,"basis",{...api,model:"another-model"}),undefined);
+  assert.equal(savedSynthesis(ctx,pack,view.date,"basis",{...api,baseURL:"https://other.example/v1"}),undefined);
+  assert.deepEqual(savedSynthesis(ctx,pack,view.date,"basis",api),reply);
 });

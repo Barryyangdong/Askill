@@ -12,6 +12,15 @@ import path from "node:path";
 import { resolveDataRoot } from "./data_root.ts";
 import { validateWith } from "./schemas.ts";
 
+export function detectPython(repoRoot: string, explicit?: string): string | null {
+  if (explicit) return explicit;
+  for (const rel of [path.join(".venv", "bin", "python"), path.join(".venv", "Scripts", "python.exe")]) {
+    const candidate = path.join(repoRoot, rel);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
 export interface ProductConfig {
   python: string | null;
   /**

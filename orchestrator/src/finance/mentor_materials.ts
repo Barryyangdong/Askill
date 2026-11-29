@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import { readJson, writeJson } from "../fsutil.ts";
+import { readJson, readJsonIfExists, writeJson } from "../fsutil.ts";
 import { withLock } from "../ledger.ts";
 import { safePath, ServiceError, type ServiceContext } from "../service.ts";
 import { validDate } from "./shortline/history.ts";
 import type { MentorCase } from "./mentors.ts";
+import { isHoldingsSnapshot } from "./mentor_pack_evidence.ts";
 import { materialActionCheck } from "./mentor_material_validation.ts";
 
 type Context = Pick<ServiceContext, "dataRoot">;
-type MaterialKind = "statement" | "interview" | "trades";
+type MaterialKind = "statement" | "interview" | "trades" | "secondary";
 export interface MaterialEvidence {
   id: string;
   kind: MaterialKind;
@@ -18,6 +19,7 @@ export interface MaterialEvidence {
   summary: string;
   excerpt: string;
   selfReported: boolean;
+  fromHoldingsImage?: true;
   topics: string[];
   citation: string;
   trade?: { symbol: string; side: "买入" | "卖出" };
@@ -38,7 +40,7 @@ export interface MaterialRevision {
   evidence: MaterialEvidence[];
 }
 export interface MaterialHistory { version: number; materials: MaterialRevision[] }
-type Extract = Pick<MaterialEvidence, "date" | "summary" | "excerpt" | "selfReported" | "topics" | "trade">;
+type Extract = Pick<MaterialEvidence, "date" | "summary" | "excerpt" | "selfReported" | "fromHoldingsImage" | "topics" | "trade">;
 
 const topicPatterns: [string, RegExp][] = [
   ["市场广度", /上涨家数|下跌家数|市场广度|普跌|普涨/],
@@ -89,18 +91,19 @@ function extractSpeech(text: string, kind: MaterialKind, date: string): Extract[
     }
     if (kind === "interview" && voice === "question") continue;
     const body = paragraph.slice(speaker && kind === "interview" ? speaker[0].length : 0).trim();
+    const snapshot = isHoldingsSnapshot(body);
     const sentences = body.match(/[^。！？!?]+[。！？!?]*/gu) ?? [];
     for (const raw of sentences) {
       const excerpt = raw.trim();
       if (!excerpt) continue;
       const topics = topicPatterns.filter(([, pattern]) => pattern.test(excerpt)).map(([name]) => name);
-      const selfReported = kind === "statement" || voice === "answer";
+      const selfReported = !snapshot && (kind === "statement" || voice === "answer");
       const conditional = /如果|一旦|只有|除非|只要|若|的时候|时[，,]/u.test(excerpt);
-      const scope = selfReported ? conditional ? "人物自述的条件" : "人物自述" : "访谈摘录，发言人待核对";
-      found.push({ date, topics, selfReported, excerpt, summary: scope + (topics.length ? " · " + topics.join("、") : "") });
+      const scope = snapshot ? "持仓截图整理" : selfReported ? conditional ? "人物自述的条件" : "人物自述" : kind === "secondary" ? "公开资料整理" : "访谈摘录，发言人待核对";
+      found.push({ date, topics, selfReported, ...(snapshot ? {fromHoldingsImage:true as const} : {}), excerpt, summary: scope + (topics.length ? " · " + topics.join("、") : "") });
     }
   }
-  if (!found.length) invalid("资料中没有可提取的发言，请补充原话或访谈回答。");
+  if (!found.length) invalid("资料中没有可提取的摘录，请补充正文。");
   return found;
 }
 
@@ -159,7 +162,22 @@ function tradeExtracts(text: string, publishedDay: string): Extract[] {
 function history(ctx: Context, mentor: string): MaterialRevision[] {
   const file = storeFile(ctx, mentor, "index.json");
   // A malformed store must not be mistaken for an empty one on the next import.
-  return fs.existsSync(file) ? readJson<MaterialRevision[]>(file) : [];
+  const revisions = fs.existsSync(file) ? readJson<MaterialRevision[]>(file) : [];
+  return revisions.map(revision => {
+    if (!revision.evidence.some(e => e.selfReported && isHoldingsSnapshot(e.excerpt))) return revision;
+    // Earlier imports split screenshot captions into sentences and marked each as spoken.
+    // Keep citation IDs stable and recover the paragraph boundary from the saved local original.
+    const original = /^[a-f0-9]{32}$/.test(revision.id) ? storeFile(ctx,mentor,revision.id+".json") : undefined;
+    const raw = original ? readJsonIfExists<{text?:string}>(original)?.text : undefined;
+    const captions = typeof raw === "string" && raw.trim() ? new Set(extractSpeech(raw,revision.kind,chinaDate(revision.publishedAt))
+      .filter(e=>e.fromHoldingsImage).map(e=>e.excerpt)) : null;
+    return {...revision,evidence:revision.evidence.map(item => {
+      if (captions?.has(item.excerpt) || isHoldingsSnapshot(item.excerpt))
+        return {...item,fromHoldingsImage:true as const,selfReported:false,summary:"持仓截图整理"};
+      if (!captions && item.selfReported) return {...item,selfReported:false,summary:"原始材料缺失，发言人待核对"};
+      return item;
+    })};
+  });
 }
 
 /** Within-statement activity only. Repeated fills were already collapsed by day, symbol and side. */
@@ -198,7 +216,7 @@ export function listMentorMaterials(ctx: Context, mentor: string): MaterialHisto
 }
 export function importMentorMaterial(ctx: Context, mentor: string, body: Record<string, unknown>, now = new Date()): MaterialHistory {
   const kind = body.kind;
-  if (kind !== "statement" && kind !== "interview" && kind !== "trades") invalid("请选择原话、访谈或公开交割单。");
+  if (kind !== "statement" && kind !== "interview" && kind !== "trades" && kind !== "secondary") invalid("请选择发言、访谈、公开交割或二手整理。");
   if (body.publicSource !== true) invalid("请确认导入的是所选人物的公开材料。");
   const title = getText(body.title, 160, "材料标题");
   const url = sourceUrl(body.sourceUrl);

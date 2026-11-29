@@ -1,3 +1,4 @@
+import {archiveReplay} from "./helpers/mentor_edition.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -75,7 +76,7 @@ test("an unconfirmed or invalid import cannot alter the library", t => {
   assert.deepEqual(listMentorMaterials(ctx, "example"), { version: 0, materials: [] });
 });
 
-test("new explicit propositions are compared with all eligible known actions and counterexamples, with no future answers", t => {
+archiveReplay("new explicit propositions are compared with all eligible known actions and counterexamples, with no future answers", t => {
   const ctx = setup(t);
   const cases: MentorCase[] = JSON.parse(fs.readFileSync(new URL("../../knowledge/mentors/tuixue.json", import.meta.url), "utf8")).cases;
   const proposition = "当下跌家数超过上涨家数三倍时，次日不开新仓。";
@@ -89,4 +90,17 @@ test("new explicit propositions are compared with all eligible known actions and
   assert.equal(materialActionCheck("三倍以上会不会不买？", cases, "2026-05-05"), null);
   assert.equal(materialActionCheck("若下跌家数超过上涨家数三倍且量能不足，次日不开新仓。", cases, "2026-05-05"), null);
   assert.equal(materialActionCheck("若下跌家数超过上涨家数三倍，次日不开新仓，前提是流动性较弱。", cases, "2026-05-05"), null);
+});
+
+test("整段截图说明按行为证据处理，旧导入保留引用并纠正后续句", t=>{
+  const ctx=setup(t);
+  const input={...speech,text:"【持仓截图】有两笔记录。第二笔尚待核对。\n我会先看市场广度。"};
+  const first=importMentorMaterial(ctx,"example",input,at).materials[0];
+  assert.deepEqual(first.evidence.map(e=>e.selfReported),[false,false,true]);
+  const filename=path.join(ctx.dataRoot,"mentor-materials","example","index.json");
+  fs.writeFileSync(filename,JSON.stringify([{...first,evidence:first.evidence.map(({fromHoldingsImage,...e})=>({...e,selfReported:true}))}]));
+  const fixed=mentorMaterialEvidence(ctx,"example","2026-05-10");
+  assert.deepEqual(fixed.map(e=>e.selfReported),[false,false,true]);
+  assert.deepEqual(fixed.map(e=>!!e.fromHoldingsImage),[true,true,false]);
+  assert.deepEqual(fixed.map(e=>e.id),first.evidence.map(e=>e.id));
 });

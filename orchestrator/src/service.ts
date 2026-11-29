@@ -30,9 +30,9 @@ import { DirectTransportError, chatCompletion } from "./engines/direct_transport
 import { REQUEST_LLM_META_VAR, RUNTIME_KEY_VAR, assertExecutionMode, defaultLlm, requestLlmMeta, resolveDirectProvider, resolveRuntimeProvider, resolveSelectedRuntime, runtimeSourceFingerprint, RuntimeProviderError, templateMatrix, type LlmOverride, type DefaultSourceOptions } from "./runtime_provider.ts";
 import { DebateError, MAX_DEBATE_MESSAGE, DEBATE_TURN_TIMEOUT_MS, DEBATE_PREAMBLE, advanceDebate, startDebate, supplementDebate, getDebate, type DebateState, type DebateEvent } from "./debate.ts";
 import { IngestError, MAX_TOTAL_BYTES, ingestFiles as ingestFilesCore, type IngestFileInput, type IngestResult } from "./ingest.ts";
-import { LedgerError, checkRecord as checkLedgerRecord, insertRecords as insertLedgerRecords, receiptOf, cancelReceipt, kinds as ledgerKindDefs, labels as ledgerLabelDefs, listRecordsChecked, listRecords as listRecordsOf, removeRecord as removeLedgerRecord, replaceRecords as replaceLedgerRecords, upsertRecord as upsertLedgerRecord, type LedgerIssue, type LedgerRecord } from "./ledger.ts";
+import { LedgerError, checkRecord as checkLedgerRecord, insertRecords as insertLedgerRecords, receiptOf, cancelReceipt, kinds as ledgerKindDefs, labels as ledgerLabelDefs, listRecordsChecked, listRecords as listRecordsOf, removeRecord as removeLedgerRecord, replaceRecords as replaceLedgerRecords, upsertRecord as upsertLedgerRecord, type GroupInputs, type LedgerIssue, type LedgerRecord } from "./ledger.ts";
 import { recallKnowledge, type KnowledgeRecall } from "./knowledge.ts";
-import { loadProductConfig } from "./productConfig.ts";
+import { detectPython, loadProductConfig } from "./productConfig.ts";
 import { apiCapabilityOf, apiVerificationOf, loadProviderProfile, withOutputSchema } from "./providers.ts";
 import { REGISTRY_REL, buildStagePlan, fetchArgv, loadRegistry, type EndpointDef } from "./registry.ts";
 import { productVersion } from "./version.ts";
@@ -61,7 +61,7 @@ export function serviceContext(opts: { repoRoot?: string; python?: string; env?:
   const env = opts.env ?? process.env;
   const repoRoot = path.resolve(opts.repoRoot ?? env.VRA_REPO_ROOT ?? repoRootFromHere());
   const pc = loadProductConfig(repoRoot, { env });
-  return { repoRoot, dataRoot: pc.resolved.dataRoot, python: opts.python ?? pc.python ?? "python3", node: process.execPath };
+  return { repoRoot, dataRoot: pc.resolved.dataRoot, python: opts.python ?? pc.python ?? detectPython(repoRoot) ?? "python3", node: process.execPath };
 }
 
 export class ServiceError extends Error {
@@ -147,11 +147,13 @@ export function safePath(ctx: Pick<ServiceContext, "dataRoot">, ...segments: str
   let cur = abs;
   const chain: string[] = [];
   while (cur !== rootAbs && cur.startsWith(rootAbs + path.sep)) { chain.unshift(cur); cur = path.dirname(cur); }
+  let deepest = rootAbs;
   for (const p of chain) {
-    if (!fs.existsSync(p)) break;
-    if (fs.lstatSync(p).isSymbolicLink()) throw new ServiceError("path_symlink", `用户数据区内存在符号链接,拒绝访问:${path.relative(rootAbs, p)}`);
+    const entry = fs.lstatSync(p, { throwIfNoEntry: false });
+    if (!entry) break;
+    if (entry.isSymbolicLink()) throw new ServiceError("path_symlink", `用户数据区内存在符号链接,拒绝访问:${path.relative(rootAbs, p)}`);
+    deepest = p;
   }
-  const deepest = chain.filter((p) => fs.existsSync(p)).pop() ?? rootAbs;
   if (fs.existsSync(rootAbs)) {
     const realRoot = fs.realpathSync(rootAbs);
     const realDeep = fs.realpathSync(deepest);
@@ -782,11 +784,14 @@ export function runCompanyName(ctx: ServiceContext, runId: string): string | nul
   return null;
 }
 
-export function listRuns(ctx: ServiceContext, limit = 50): { run_id: string; status: string | null; symbol: string | null; name: string | null; market: string | null; started_at: string | null; finished_at: string | null; stages_done: number | null; stages_total: number | null; test_scenario: boolean }[] {
+export function listRuns(ctx: ServiceContext, limit = 50, before?: string): { run_id: string; status: string | null; symbol: string | null; name: string | null; market: string | null; started_at: string | null; finished_at: string | null; stages_done: number | null; stages_total: number | null; test_scenario: boolean }[] {
+  if (before !== undefined) assertRunId(before);
   const root = path.join(path.resolve(ctx.dataRoot), "runs");
   if (!fs.existsSync(root)) return [];
   const n = Math.min(Math.max(Number(limit) || 50, 1), 500);
-  return fs.readdirSync(root).filter((d) => RUN_ID_RE.test(d) && fs.lstatSync(path.join(root, d)).isDirectory()).sort().reverse().slice(0, n).map((d) => {
+  return fs.readdirSync(root, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && RUN_ID_RE.test(entry.name) && (!before || entry.name < before))
+    .map(entry => entry.name).sort().reverse().slice(0, n).map((d) => {
     let m: Record<string, unknown> | null = null;
     try { const mp = safePath(ctx, "runs", d, "manifest.json"); if (fs.existsSync(mp) && fs.lstatSync(mp).isFile()) m = readJsonIfExists<Record<string, unknown>>(mp); } catch { m = null; }  // manifest 是链接 → 当作不可读
     // 阶段明细读不出来时给 null,**不给 0** —— 0 会被读成"一个阶段都没跑",而真相是"不知道"
@@ -1245,7 +1250,7 @@ export function productInfo(ctx: ServiceContext): Record<string, unknown> {
      *    按文件存在来标会在界面上造出假的「已实测」。
      */
     provider_templates: templateMatrix(ctx.repoRoot, dataRoot),
-    capabilities: { workbuddy_require_ready: true, workbuddy_match_path: true },
+    capabilities: { workbuddy_require_ready: true, workbuddy_match_path: true, workbuddy_browser_handoff: true },
     paths: { data_root: dataRoot, python: ctx.python },
     /** 这份配置是由哪几层合出来的(产品默认 ← 用户配置 ← 环境变量) */
     sources: [...pc.sources],
@@ -1659,9 +1664,9 @@ export function ledgerInsertMany(ctx: ServiceContext, req: { kind: string; recor
 }
 
 /** 整组替换,只落一次盘(见 ledger.replaceRecords);返回替换后的这一组 */
-export function ledgerReplace(ctx: ServiceContext, req: { kind: string; match: (r: LedgerRecord) => boolean; records: readonly Record<string, unknown>[] }): LedgerRecord[] {
+export function ledgerReplace(ctx: ServiceContext, req: { kind: string; match: (r: LedgerRecord) => boolean; records: GroupInputs }): LedgerRecord[] {
   const k = ledgerGuard(ctx, req.kind);
-  if (!Array.isArray(req.records)) throw new ServiceError("bad_record", "records 必须是数组");
+  if (!Array.isArray(req.records) && typeof req.records !== "function") throw new ServiceError("bad_record", "records 必须是数组或更新函数");
   let out: ReturnType<typeof replaceLedgerRecords>;
   try { out = replaceLedgerRecords(ctx.dataRoot, k, req.match, req.records); } catch (e) { asServiceError(e); }
   const seals: AuditInput[] = out.saved.map((r) => ledgerSeal(k, r));

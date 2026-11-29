@@ -94,9 +94,10 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
     if (element) { element.scrollIntoView({ block: "center" }); element.focus({ preventScroll: true }); }
   }, [theses, hash]);
 
+  const ready = theses !== null && criteria !== null;
   const save = async () => {
     // 🔴 用 ref 不用 state:同一轮事件里连点两次,`saving` 读到的都还是 false —— 拦不住
-    if (savingRef.current) return;
+    if (!ready || !adding || hide || savingRef.current || !mounted.current) return;
     savingRef.current = true;
     // 这次保存写给谁 —— 保存过程中用户可能已经切走
     const forSymbol = symbol;
@@ -116,7 +117,7 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
         });
       }
       // 🔴 期间用户切走了 → **不刷新**:刷新会把这个主体的记录读出来盖到新标题下面
-      if (forSymbol !== symbol) { savingRef.current = false; setSaving(false); return; }
+      if (!mounted.current || forSymbol !== symbol) { savingRef.current = false; setSaving(false); return; }
       setAdding(null);
       setDraft({ title: "", statement: "", due: "", type: "decision_point" });
       // 🔴 落库成功、但刷新失败,要**分开说** —— 只显示一个刷新错误,
@@ -132,7 +133,7 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
   };
 
   const updateThesis = async (record: LedgerRecord, patch: Record<string, string>): Promise<boolean> => {
-    if (savingRef.current || !mounted.current) return false;
+    if (!ready || hide || savingRef.current || !mounted.current) return false;
     savingRef.current = true; setSaving(true); setErr(""); setSavedNote("");
     try {
       const saved = await backend.ledgerSave("thesis", {
@@ -150,7 +151,6 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
 
   if (!symbol) return null;
 
-  const ready = theses !== null && criteria !== null;
   // 裁决点按到期日排；没写到期日的排最后（它们不是日程）
   const points = (criteria ?? [])
     .filter((c) => c.type === "decision_point")
@@ -221,11 +221,11 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
       )}
 
       {!hide && <div className="flex flex-wrap gap-2">
-        <button onClick={() => { setAdding("thesis"); setErr(""); }}
+        <button disabled={!ready || saving} onClick={() => { setAdding("thesis"); setErr(""); }}
           className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs hover:bg-muted/40">
           <Plus className="h-3.5 w-3.5" /> 写论点
         </button>
-        <button onClick={() => { setAdding("criterion"); setErr(""); }}
+        <button disabled={!ready || saving} onClick={() => { setAdding("criterion"); setErr(""); }}
           className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs hover:bg-muted/40">
           <Plus className="h-3.5 w-3.5" /> 加判据
         </button>
@@ -255,7 +255,7 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
               <input type="date" value={draft.due} onChange={(e) => setDraft({ ...draft, due: e.target.value })}
                 className="ml-2 rounded-lg border border-border bg-background/60 px-2 py-1 text-sm" />
             </label>
-            <button onClick={() => void save()} disabled={saving}
+            <button onClick={() => void save()} disabled={saving || !ready}
               className="rounded-lg bg-primary/15 px-3 py-1.5 text-xs font-medium text-primary ring-1 ring-primary/30 hover:bg-primary/25 disabled:opacity-50">
               {saving ? "保存中…" : "保存"}
             </button>
@@ -265,7 +265,8 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
       )}
 
       {savedNote && <p className="mt-2 text-xs text-primary">{savedNote}</p>}
-      {err && <p className="mt-2 text-xs text-destructive">{err}</p>}
+      {err && <p role="alert" className="mt-2 text-xs text-destructive">{err}
+        {!ready && <button type="button" className="ml-2 underline" onClick={() => void load(symbol)}>重试读取</button>}</p>}
     </GlassCard>
   );
 }

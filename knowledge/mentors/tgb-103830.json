@@ -1,0 +1,60 @@
+{
+  "id": "tgb-103830",
+  "name": "龙飞虎",
+  "version": "public-methods-1",
+  "summary": "在板块内部比较谁先启动、谁能保持领先。曾有早盘抢先者后来让位的案例。此前热门股仍集中跌停时，先看风险有没有缓和。",
+  "quotes": [],
+  "methods": [],
+  "cases": [],
+  "referenceProfile": {
+    "source": "短线王方法整理及原文链接",
+    "asOf": "2011-05-30",
+    "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-103830",
+    "scope": "根据公开资料归纳的观察方法。",
+    "metrics": [],
+    "rules": [
+      {
+        "title": "区分分时抢先和真正的板块领涨",
+        "condition": "同题材多只股票在早盘先后启动时，逐段比较相对位置。",
+        "observation": "在板块内部比较谁先启动、谁能保持领先。曾有早盘抢先者后来让位的案例。此前热门股仍集中跌停时，先看风险有没有缓和。",
+        "limits": "需要题材内个股的先后顺序和强弱变化。只看收盘涨幅或涨停名单无法还原谁带动谁。",
+        "reversal": "早盘领先者随后落后，而另一只持续走强时，重新判断领涨者。",
+        "sourceLinks": [
+          {
+            "date": "2010-11-01",
+            "url": "https://m.tgb.cn/a/1ykuyl7RgKD-303?type=new#gtgioMsg5536846"
+          },
+          {
+            "date": "2011-05-30",
+            "url": "https://m.tgb.cn/a/1ykuyl7RgKD-219?type=new#gtgioMsg7206397"
+          }
+        ]
+      },
+      {
+        "title": "把交易手段、盘面阅读和仓位管理分别复盘",
+        "condition": "比较手段不同的两次短线机会时。",
+        "observation": "把看盘能力、选用的手段和风险约束分别列出，才能判断差异来自哪一步。",
+        "reversal": "缺少相同环境的样本时，不能排序哪种手段更有效。",
+        "sourceLinks": [
+          {
+            "date": "2009-06-24",
+            "url": "https://m.tgb.cn/a/1ykuyl7RgKD-1?type=hot#gtgioMsg1953697"
+          }
+        ]
+      },
+      {
+        "title": "对照分时领先与板块中的相对位置",
+        "condition": "同一板块盘中多次转换领涨者时。",
+        "observation": "按时间顺序对照首次启动、回落后强弱和再创新高三个节点。",
+        "reversal": "最早启动的品种不能保持板块内领先时，撤回最初的领涨判断。",
+        "sourceLinks": [
+          {
+            "date": "2010-11-01",
+            "url": "https://m.tgb.cn/a/1ykuyl7RgKD-303?type=new#gtgioMsg5536846"
+          }
+        ]
+      }
+    ],
+    "invalidation": "早盘领先者随后落后，而另一只持续走强时，重新判断领涨者。"
+  }
+}

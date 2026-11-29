@@ -4,7 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ledgerList, safePath, ServiceError, type ServiceContext } from "../service.ts";
 import { registerView } from "../views.ts";
-import { analyzePlayers, complete, playerHistory, stockHistory, type PlayerOptions } from "./player_analysis_metrics.ts";
+import { comparePlayers, analyzePlayers, complete, playerHistory, stockHistory, type PlayerOptions } from "./player_analysis_metrics.ts";
 import { invalid, normalizePlayerImport, type PlayerImport } from "./player_analysis_import.ts";
 import { recognizeScreenshot, reviewScreenshot } from "./player_screenshot.ts";
 
@@ -14,6 +14,8 @@ interface MembershipResult {userId:string;checkedAt:string;matches:{matchId:stri
 type Preview = {data:PlayerImport; digest:string; root:string; expires:number; generation:string; baseRevision:number};
 const previews = new Map<string, Preview>();
 const limitBytes = 8 * 1024 * 1024;
+// Cache one immutable analysis only; the grant and current watch/follow lists are read on every request.
+let recentAnalysis: {key:string; json:string} | undefined;
 
 function withStore<T>(ctx:ServiceContext, write:boolean, work:(db:DatabaseSync|null)=>T):T {
   // Ownership of snapshots created before enrollment checks cannot be inferred.
@@ -124,7 +126,8 @@ export function readPlayerAnalysis(ctx:ServiceContext,q:Record<string,string>) {
     const version = q.revision ? versions.find(v=>v.revision===bounded(q.revision,1,Number.MAX_SAFE_INTEGER))
       : versions.find(v=>!q.asOf || v.importedAt<=q.asOf);
     if (!version) throw new ServiceError("not_found","该日期或版本无快照");
-    const asOf = q.asOf || (q.revision ? version.importedAt : String(db.prepare("SELECT MAX(importedAt) AS t FROM snapshots").get()?.t));
+    const lastPublished = String(db.prepare("SELECT MAX(importedAt) AS t FROM snapshots").get()?.t);
+    const asOf = q.asOf || (q.revision ? version.importedAt : lastPublished);
     if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(asOf) || asOf<version.importedAt) invalid("快照截止时间与所选版本不一致");
     if(q.mode==="screenshot"){
       const snapshot=db.prepare("SELECT payload FROM snapshots WHERE matchId=? AND divisionId=? AND tradeDate=? AND revision=?").get(q.matchId,q.divisionId,date,version.revision)!;
@@ -137,21 +140,44 @@ export function readPlayerAnalysis(ctx:ServiceContext,q:Record<string,string>) {
       if(!blob) throw new ServiceError("not_found","未找到此版本的截图");
       return {image:"data:"+blob.mime+";base64,"+Buffer.from(blob.image as Uint8Array).toString("base64")};
     }
-    const history = db.prepare(`SELECT payload,MAX(revision) FROM snapshots WHERE matchId=? AND divisionId=?
-      AND tradeDate<=? AND importedAt<=? AND (tradeDate<>? OR revision=?) GROUP BY tradeDate ORDER BY tradeDate`)
-      .all(q.matchId,q.divisionId,date,asOf,date,version.revision).map(r=>JSON.parse(String(r.payload)) as PlayerImport);
     const followed = db.prepare("SELECT playerId FROM follows WHERE matchId=? AND divisionId=? ORDER BY playerId").all(q.matchId,q.divisionId).map(r=>String(r.playerId));
     if (q.rankBasis && !["today","previous","yesterday"].includes(q.rankBasis)) invalid("分组依据无效");
     const options:PlayerOptions = {date,rankBasis:q.rankBasis==="today"?"today":"previous",n:bounded(q.groupSize,20,10000),
       ...(q.groupPct ? {pct:bounded(q.groupPct,10,50)/100} : {}), followed,watch:(ledgerList(ctx,"watch").watch??[]).map(r=>String(r.symbol))};
     const common = {date,revision:version.revision,importedAt:version.importedAt,asOf};
     const officialMatchSeq=bound?.matches.find(m=>m.matchId===q.matchId)?.spmatchSeq;
+    const context = {...common,officialMatchSeq,matches,membership:publicBinding(bound),versions,followed};
+    const cacheKey = JSON.stringify([ctx.dataRoot,bound?.generation,q.matchId,q.divisionId,lastPublished,asOf,version.revision,options]);
+    if (!q.mode && recentAnalysis?.key===cacheKey) {
+      return {...context,analysis:JSON.parse(recentAnalysis.json) as ReturnType<typeof analyzePlayers>};
+    }
+    const history:PlayerImport[]=[];
+    const snapshots=db.prepare(`SELECT s.payload FROM snapshots s JOIN (
+      SELECT tradeDate,MAX(revision) AS revision FROM snapshots WHERE matchId=? AND divisionId=? AND tradeDate<=?
+      AND importedAt<=? AND (tradeDate<>? OR revision=?) GROUP BY tradeDate
+    ) v ON s.tradeDate=v.tradeDate AND s.revision=v.revision
+    WHERE s.matchId=? AND s.divisionId=? ORDER BY s.tradeDate`);
+    for (const row of snapshots.iterate(q.matchId,q.divisionId,date,asOf,date,version.revision,q.matchId,q.divisionId)) {
+      history.push(JSON.parse(String(row.payload)) as PlayerImport);
+    }
+    if (q.mode==="compare") {
+      let ids:unknown;
+      try { ids=JSON.parse(q.playerIds??""); } catch { invalid("请选择两至三名选手"); }
+      if (!Array.isArray(ids) || ids.length<2 || ids.length>3 || new Set(ids).size!==ids.length ||
+        !ids.every(id=>typeof id==="string" && history.some(day=>day.players.some(p=>p.id===id)))) invalid("请选择本赛组内两至三名不同选手");
+      return {...common,comparison:comparePlayers(history,options,ids)};
+    }
     if (q.mode==="history") {
       if (q.playerId) return {...common,history:playerHistory(history,date,q.playerId)};
       if (q.symbol) return {...common,history:stockHistory(history,options,q.symbol)};
       invalid("请选择股票或选手");
     }
-    return {...common,officialMatchSeq,matches,membership:publicBinding(bound),versions,followed,analysis:analyzePlayers(history,options)};
+    const analysis=analyzePlayers(history,options);
+    if (!q.mode) {
+      const json=JSON.stringify(analysis);
+      recentAnalysis=Buffer.byteLength(json)<=limitBytes ? {key:cacheKey,json} : undefined;
+    }
+    return {...context,analysis};
   });
 }
 

@@ -1,0 +1,60 @@
+{
+  "id": "tgb-2702847",
+  "name": "善行天助",
+  "version": "public-methods-1",
+  "summary": "先看封板失败是否普遍，再核对失败集中在什么时段。若行情冲高回落且炸板反复出现，评估追板风险时要把两件事连起来。",
+  "quotes": [],
+  "methods": [],
+  "cases": [],
+  "referenceProfile": {
+    "source": "短线王方法整理及原文链接",
+    "asOf": "2020-11-30",
+    "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-2702847",
+    "scope": "根据公开资料归纳的观察方法。",
+    "metrics": [],
+    "rules": [
+      {
+        "title": "指数冲关时看板能不能封住",
+        "condition": "指数尝试上行且个股在午后陆续开板时，观察开板是否集中。",
+        "observation": "先看封板失败是否普遍，再核对失败集中在什么时段。若行情冲高回落且炸板反复出现，评估追板风险时要把两件事连起来。",
+        "limits": "收盘炸板率反映全天结果。判断问题是否集中在午后，需要分时指数与开板、回封记录。",
+        "reversal": "指数回落但同组仍持续回封时，重新核对炸板的范围和时段。",
+        "sourceLinks": [
+          {
+            "date": "2020-10-30",
+            "url": "https://m.tgb.cn/a/1ykHIhWkI5f-271?type=new#gtgioMsg45853261"
+          },
+          {
+            "date": "2020-11-30",
+            "url": "https://m.tgb.cn/a/1ykHIhWkI5f-164?type=new#gtgioMsg46409726"
+          }
+        ]
+      },
+      {
+        "title": "在打板记录里单列委托价",
+        "condition": "复盘涨停附近的交易过程时。",
+        "observation": "把委托、排队以及实际成交的证据分开。",
+        "reversal": "只有封板状态，无法据此还原委托是否成交。",
+        "sourceLinks": [
+          {
+            "date": "2018-05-23",
+            "url": "https://m.tgb.cn/a/1ykDbEjx6Qp-207?type=new#gtgioMsg30198324"
+          }
+        ]
+      },
+      {
+        "title": "从炸板和回撤回看出手频率",
+        "condition": "炸板反复出现且午后市场回落时。",
+        "observation": "比较封板质量、回撤是否扩散，以及风险是否集中在同一时段。",
+        "reversal": "开板减少且同组次日反馈改善时，重新评估先前的防守判断。",
+        "sourceLinks": [
+          {
+            "date": "2020-11-30",
+            "url": "https://m.tgb.cn/a/1ykHIhWkI5f-164?type=new#gtgioMsg46409726"
+          }
+        ]
+      }
+    ],
+    "invalidation": "指数回落但同组仍持续回封时，重新核对炸板的范围和时段。"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "mentorId": "tgb-494469",
+  "edition": "public-methods-1",
+  "rules": [],
+  "episodes": [],
+  "referenceReadings": [
+    {
+      "id": "relay-strength-by-level",
+      "title": "强弱环境决定怎样读二板",
+      "observation": "先看市场强弱，再逐级看接力。弱市里冒出一只二板，可以先当成信号；如果越向上越缺少接盘，不能据此把市场判断为强势。",
+      "purpose": "theme",
+      "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-494469",
+      "limits": "需要各连板层级的基数及晋级结果。单只最高板的高度不足以反映整条接力链。",
+      "window": {
+        "label": "前一日各梯队与今日晋级",
+        "sessions": 2
+      },
+      "reading": {
+        "question": "首板晋二板以后，还有资金愿意继续接三板和更高的板吗？",
+        "dimensions": [
+          "leaders",
+          "emotion",
+          "breadth"
+        ],
+        "basis": "secondary"
+      }
+    }
+  ]
+}

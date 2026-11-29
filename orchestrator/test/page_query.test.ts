@@ -74,7 +74,7 @@ test("页面查询声明不能暗中绑定某一只示例标的", () => {
   }
 });
 
-test("备用端点也必须存在于注册表,且不吃上下文(否则备源按自己的默认值给数,页面看不出不是那一天)", () => {
+test("备用端点也必须存在于注册表，依赖上下文的块须核验备源业务日", () => {
   const reg = JSON.parse(fs.readFileSync(path.join(REPO, "datasources", "registry.json"), "utf8")) as { endpoints: { id: string; symbol_kind?: string }[] };
   const byId = new Map(reg.endpoints.map((e) => [e.id, e]));
   let n = 0;
@@ -85,7 +85,11 @@ test("备用端点也必须存在于注册表,且不吃上下文(否则备源按
       const fb = byId.get(b.fallback.endpoint);
       assert.ok(fb, `${name}.${b.id} 的备用端点 ${b.fallback.endpoint} 不在注册表`);
       assert.equal(fb.symbol_kind, "none", `${name}.${b.id} 的备用端点要是全市场端点(页面不给它主体)`);
-      assert.ok(!b.injectContext && !b.userArgs?.length, `${name}.${b.id} 有备源就不能吃上下文 / 用户参数`);
+      assert.ok(!b.userArgs?.length, `${name}.${b.id} 的固定备源无法响应用户参数`);
+      if (b.injectContext) {
+        assert.equal(def.verifyBusinessDate, true, `${name}.${b.id} 的备源必须核验业务日`);
+        assert.equal(typeof currentPlugin().pageContext?.verifyBusinessDate, "function");
+      }
       assert.ok(b.fallback.note.length >= 10, `${name}.${b.id} 备源要写清口径差在哪`);
     }
   }

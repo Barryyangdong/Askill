@@ -112,7 +112,8 @@ def build(archive):
                   f"取最相似的三例多数表决（并列弃答），覆盖 {scored['decided']}/{scored['test']} 日，"
                   f"命中 {scored['correct']}/{scored['decided']}；"
                   f"同期采用训练期多数动作命中 {scored['baselineCorrectOnDecided']}/{scored['decided']}。")
-    return dict(validationSummary=validation, id="tuixue", name="退学炒股", version="1.1",
+    clock_card["quoteUrl"] = next(q["url"] for q in quotes if q["date"] == clock_card["quoteDate"])
+    return dict(validationSummary=validation, id="tuixue", displayOrder=0, name="退学炒股", version="1.1",
                 summary="从公开发言和 2017 年交割单学习开仓判断。题面仓位由历史成交反推；案例中的行为仅代表所收录的账户和区间。",
                 behavior=selection_profile(matrix, cases, trades, states),
                 methods=methods(cases, quotes, records(archive, "position_states_all"), archive) + [clock_card],
@@ -123,10 +124,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parents[1] / "knowledge/mentors/tuixue.json")
+    parser.add_argument("--market-output", type=Path, help="共享市场收盘序列，仅含日期、指数、市场指标和指标出处")
     args = parser.parse_args()
     with ZipFile(args.archive) as archive:
         pack = build(archive)
     args.output.write_text(json.dumps(pack, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    market_output = args.market_output or args.output.parent.parent / "market" / "mentor-sessions.json"
+    market_output.parent.mkdir(parents=True, exist_ok=True)
+    sessions = [{key: case[key] for key in ("date", "market", "scene")} for case in pack["cases"]]
+    market_output.write_text(json.dumps(sessions, ensure_ascii=False, separators=(",", ":"))+"\n", encoding="utf-8")
 
 
 

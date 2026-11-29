@@ -1,0 +1,186 @@
+"""Verify or install the exact Askill workspace paired with this WorkBuddy upload."""
+import argparse
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path, PureWindowsPath
+import shutil
+import subprocess
+import sys
+import tempfile
+from zipfile import BadZipFile, ZipFile
+from zlib import error as ZlibError
+
+
+SKILL = Path(__file__).resolve().parents[1]
+MANIFEST = "source-manifest.json"
+# A newer WorkBuddy upload can accompany an otherwise identical full release checkout.
+CHECKOUT_PACKAGING = {
+    "AGENTS.md", "README.md", "README_en.md", "skills/askill/workbuddy-metadata.json",
+    "skills/askill/scripts/package-workbuddy.py", "skills/askill/scripts/test_package_workbuddy.py",
+    ".github/workflows/cross-platform.yml", ".gitignore",
+}
+
+
+class WorkspaceMismatch(ValueError):
+    pass
+
+
+def verify_project(repo, manifest, checkout=False):
+    if not repo.is_dir():
+        raise WorkspaceMismatch(f"Project directory missing: {repo}")
+    if checkout:
+        data = json.loads(manifest)
+        data["files"] = {n: h for n, h in data["files"].items()
+                         if n not in CHECKOUT_PACKAGING and not n.startswith(("desktop/test/", "orchestrator/test/"))
+                         and not (n.startswith("skills/askill/scripts/") and n.endswith(".test.mjs"))}
+        manifest = json.dumps(data).encode()
+    with tempfile.TemporaryDirectory() as reference:
+        (Path(reference) / MANIFEST).write_bytes(manifest)
+        result = subprocess.run(
+            ["node", str(SKILL / "scripts/verify-source.mjs"), "--repo", str(repo),
+             "--against", reference],
+            capture_output=True, encoding="utf-8",
+        )
+    if result.returncode:
+        raise WorkspaceMismatch(result.stderr.strip() or "Source verification failed")
+    if json.loads(result.stdout).get("verified") is not True:
+        raise WorkspaceMismatch("Source verification was incomplete")
+
+
+def check_manifest(manifest, pin):
+    if hashlib.sha256(manifest).hexdigest() != pin["manifest_sha256"]:
+        raise WorkspaceMismatch(f"Workspace manifest does not match Askill {pin['version']}")
+
+
+def git_manifest(pin):
+    content = (SKILL / "references/git-workspace.json").read_bytes()
+    if hashlib.sha256(content).hexdigest() != pin["git_manifest_sha256"]:
+        raise WorkspaceMismatch("Git checkout manifest does not match the uploaded skill")
+    return content
+
+
+def verify_updated_full_checkout(repo, original, public):
+    # Check the published application code and the data hashes from the original local ZIP.
+    combined = json.loads(original)
+    public_files = json.loads(public)["files"]
+    for name, digest in public_files.items():
+        if name.startswith("knowledge/mentors/"):
+            continue
+        if name in combined["files"] or name.startswith(("desktop/src/", "orchestrator/src/")):
+            combined["files"][name] = digest
+    verify_project(repo, json.dumps(combined).encode(), checkout=True)
+
+
+def unpack(archive, manifest, destination):
+    if destination.exists() or destination.is_symlink():
+        raise ValueError(f"Choose a new installation directory: {destination}")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".askill-", dir=destination.parent) as temp:
+        staged = Path(temp) / "Askill"
+        staged.mkdir()
+        for name in json.loads(manifest)["files"]:
+            parts = name.split("/")
+            if ("\\" in name or ":" in name or any(not p or p in (".", "..")
+                    or p.endswith((" ", ".")) or PureWindowsPath(p).is_reserved() for p in parts)):
+                raise ValueError(f"Invalid archive path: {name}")
+            entry = archive.getinfo("Askill/" + name)
+            target = staged.joinpath(*parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(entry) as source, target.open("xb") as output:
+                shutil.copyfileobj(source, output)
+            if os.name != "nt" and (entry.external_attr >> 16) & 0o111:
+                target.chmod(0o755)
+        (staged / MANIFEST).write_bytes(manifest)
+        verify_project(staged, manifest)
+        if os.name == "nt":
+            # Windows rename already refuses any existing target.
+            staged.rename(destination)
+        else:
+            # Reserve the destination exclusively, then atomically replace our empty directory.
+            destination.mkdir()
+            try:
+                staged.replace(destination)
+            except OSError:
+                destination.rmdir()
+                raise
+
+
+def resolve(repo, companion, destination):
+    pin = json.loads((SKILL / "references/workspace.json").read_bytes())
+    if repo:
+        repo = repo.resolve()
+    if destination:
+        # Resolve only the parent so a dangling destination symlink is still detected.
+        destination = destination.parent.resolve() / destination.name
+    if not companion:
+        embedded = SKILL / "references" / (MANIFEST + ".gz")
+        if repo and (repo / MANIFEST).is_file():
+            manifest = (repo / MANIFEST).read_bytes()
+            checkout = False
+        elif repo:
+            if "git_manifest_sha256" in pin:
+                public_manifest = git_manifest(pin)
+                try:
+                    verify_project(repo, public_manifest)
+                except WorkspaceMismatch as error:
+                    # A full local checkout can contain the original version of the companion files.
+                    if not (repo / "desktop/public/mentor-archives").is_dir():
+                        raise
+                    if not embedded.is_file():
+                        raise WorkspaceMismatch(f"{error}; for a full local checkout provide {pin['archive']} with --archive") from error
+                else:
+                    return {"verified": True, "action": "reused", "repo": str(repo),
+                            "version": pin["version"], "verified_files": "git-workspace"}
+            if not embedded.is_file():
+                raise WorkspaceMismatch(f"Provide the companion archive {pin['archive']} with --archive")
+            try:
+                manifest = gzip.decompress(embedded.read_bytes())
+            except (gzip.BadGzipFile, EOFError, ZlibError) as exc:
+                raise WorkspaceMismatch("Invalid compressed workspace manifest in the uploaded skill") from exc
+            checkout = True
+        else:
+            raise WorkspaceMismatch(f"Provide the companion archive {pin['archive']} with --archive")
+        check_manifest(manifest, pin)
+        verify_project(repo, manifest, checkout=checkout)
+        return {"verified": True, "action": "reused", "repo": str(repo), "version": pin["version"]}
+
+    with companion.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != pin["sha256"]:
+            raise WorkspaceMismatch(f"Archive SHA-256 does not match {pin['archive']}")
+        with ZipFile(stream) as archive:
+            manifest = archive.read("Askill/" + MANIFEST)
+            check_manifest(manifest, pin)
+            if repo:
+                try:
+                    existing = repo / MANIFEST
+                    if existing.is_file():
+                        check_manifest(existing.read_bytes(), pin)
+                    try:
+                        verify_project(repo, manifest, checkout=not existing.is_file())
+                    except WorkspaceMismatch:
+                        if existing.is_file() or "git_manifest_sha256" not in pin:
+                            raise
+                        verify_updated_full_checkout(repo, manifest, git_manifest(pin))
+                    return {"verified": True, "action": "reused", "repo": str(repo), "version": pin["version"]}
+                except WorkspaceMismatch:
+                    if not destination:
+                        raise
+            if not destination:
+                raise ValueError("Provide --repo or a new --destination directory")
+            unpack(archive, manifest, destination)
+    return {"verified": True, "action": "installed", "repo": str(destination), "version": pin["version"]}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", type=Path, help="Existing workspace to verify and reuse")
+    parser.add_argument("--archive", type=Path, help="Paired complete workspace ZIP")
+    parser.add_argument("--destination", type=Path, help="New installation path for the verified ZIP")
+    args = parser.parse_args()
+    try:
+        print(json.dumps(resolve(args.repo, args.archive, args.destination)))
+    except (OSError, ValueError, KeyError, BadZipFile) as error:
+        print(json.dumps({"verified": False, "error": str(error)}), file=sys.stderr)
+        sys.exit(1)

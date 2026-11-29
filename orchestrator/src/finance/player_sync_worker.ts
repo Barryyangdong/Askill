@@ -5,10 +5,10 @@ import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { safePath, serviceContext, type ServiceContext } from "../service.ts";
-import { bindPlayerProfile, publishContestDay } from "./player_analysis.ts";
+import { bindPlayerProfile, publishContestDay, readPlayerAnalysis } from "./player_analysis.ts";
 import { parsePlayerMembership } from "./player_membership.ts";
 import { contestPageScript } from "./contest_page_script.ts";
-import { heartbeat, recordContest, recordSyncFailure, releaseJob, reserveJob, saveVisibleDay, syncKey, syncStatus } from "./player_sync.ts";
+import { heartbeat, isHistoryRange, type HistoryRange, recordContest, recordSyncFailure, releaseJob, reserveJob, saveVisibleDay, syncKey, syncStatus } from "./player_sync.ts";
 
 const official="https://www.tgb.cn";
 const matchUrl=(id:string)=>official+"/spmatch/matchAll?tid="+encodeURIComponent(id);
@@ -152,7 +152,7 @@ export async function identify(browser:BrowserContext,id:string,interactive:bool
   throw new LoginNeeded(timeoutMessage+(lastIssue?"此前"+lastIssue:""));
 }
 // Use the contest's own published date labels. A weekend or an unpublished date cannot create a snapshot.
-export function contestDates(text:string,update:string,labels:string[],lastDate:string) {
+export function contestDates(text:string,update:string,labels:string[],lastDate:string,historyRange?:HistoryRange) {
   const range=text.match(/比赛时间\s*[：:]\s*(\d{4}-\d\d-\d\d)[\s\S]{0,30}?至\s*(\d{4}-\d\d-\d\d)/);
   if(!range || range[1].slice(0,4)!==range[2].slice(0,4)) throw new Error("无法确认比赛所在年份。");
   const today=new Date(Date.now()+8*3600_000).toISOString().slice(0,10);
@@ -163,14 +163,22 @@ export function contestDates(text:string,update:string,labels:string[],lastDate:
   if(!dates.length) throw new Error("官网尚无可确认的交易日榜单。");
   const latest=dates[dates.length-1];
   if(lastDate && latest<lastDate) throw new Error("官网可见榜单早于本地最新快照，请稍后重试。");
+  if(historyRange==="previous"){
+    if(dates.length<2) throw new Error("官网仅显示一个可确认日期，暂时无法补采更早榜单。");
+    return dates.slice(-2,-1);
+  }
+  if(historyRange) return dates.slice(-Number(historyRange));
   return lastDate?dates.filter(d=>d>=lastDate):dates.slice(-1);
 }
-export async function readDays(ctx:ServiceContext,page:Page,id:string,userId:string,match:{name:string;spmatchSeq?:string;visibleOnly?:boolean},progress:(m:string)=>void) {
+export async function readDays(ctx:ServiceContext,page:Page,id:string,userId:string,match:{name:string;spmatchSeq?:string;visibleOnly?:boolean},progress:(m:string)=>void,historyRange?:HistoryRange) {
   await page.locator(".sin-match-new-upd:visible").first().waitFor({timeout:18000}).catch(()=>{throw new Error("已看到榜单，未找到官网的更新日期。");});
   const text=await page.locator("body").innerText();
-  const labels=await page.getByText(/^\d\d-\d\d$/).allTextContents();
+  const labels=await page.getByText(/^\d\d-\d\d$/).filter({visible:true}).allTextContents();
   const prior=syncStatus(ctx).contests.find(c=>c.id===id);
-  const dates=contestDates(text,await page.locator(".sin-match-new-upd:visible").first().innerText(),labels,match.visibleOnly?"":String(prior?.lastDate??""));
+  const selectedDates=contestDates(text,await page.locator(".sin-match-new-upd:visible").first().innerText(),labels,match.visibleOnly?"":String(prior?.lastDate??""),historyRange);
+  const savedDates=historyRange ? readPlayerAnalysis(ctx,{expectedUserId:userId}).matches?.find(
+    m=>m.matchId===id && m.divisionId==="all")?.dates : undefined;
+  const dates=selectedDates.filter(date=>!savedDates?.includes(date));
   const source=contestPageScript(readerSource,"readContestDay");
   for(const date of dates){
     if(!onContest(page,id)) throw new LoginNeeded("比赛页面已离开，请重新连接官网。");
@@ -182,7 +190,7 @@ export async function readDays(ctx:ServiceContext,page:Page,id:string,userId:str
       await chip.click();
       await page.locator(".sin-match-new-upd:visible").filter({hasText:date.slice(5)+"更新"}).first().waitFor({timeout:18000});
     }
-    progress("正在读取 "+match.name+" · "+date);
+    progress("正在读取 "+match.name+" · "+date+"（"+(dates.indexOf(date)+1)+"/"+dates.length+" 日）");
     const scope={date,userId,matchId:id,seq:match.spmatchSeq,matchName:match.name,access:match.visibleOnly?"visible":"enrolled"};
     const data=await page.evaluate<Record<string,unknown>|null>("("+source+")("+JSON.stringify(scope)+")");
     if(!data || data.matchId!==id || data.date!==date || data.divisionId!=="all" ||
@@ -196,6 +204,10 @@ export async function readDays(ctx:ServiceContext,page:Page,id:string,userId:str
     await verify(ctx,page,userId,id);
     const result=publishContestDay(ctx,userId,data);
     recordContest(ctx,id,date+" 已同步 · "+result.playerCount+" 名选手 · 版本 "+result.revision,{date});
+  }
+  if(historyRange){
+    const span=selectedDates.length===1?selectedDates[0]:selectedDates[0]+" 至 "+selectedDates[selectedDates.length-1];
+    recordContest(ctx,id,span+" · 官网可选 "+selectedDates.length+" 日，已补采 "+dates.length+" 日，已有 "+(selectedDates.length-dates.length)+" 日。");
   }
 }
 async function verify(ctx:ServiceContext,page:Page,userId:string,id:string,allowVisible=false):Promise<{name:string;spmatchSeq?:string;visibleOnly?:boolean}> {
@@ -222,7 +234,7 @@ function safeMessage(error:unknown) {
   // Browser stack traces, command lines, URLs and page text do not belong in the task log.
   return msg.split("\n")[0].replace(/^page\.evaluate: (Error: )?/,"").match(/^[\u3400-\u9fff「][^<>\r\n]{0,170}$/)?.[0]??"官网页面未能完成读取，请检查网络、登录状态和官网榜单后重试。";
 }
-export async function runWorker(ctx:ServiceContext,action:string,id:string,token:string,playerId?:string,reportDate?:string,openBrowser=launch) {
+export async function runWorker(ctx:ServiceContext,action:string,id:string,token:string,playerId?:string,reportDate?:string,openBrowser=launch,historyRange?:HistoryRange) {
   const scheduled=action==="scheduled";
   if(scheduled){
     if(!syncStatus(ctx).time) return;
@@ -256,7 +268,7 @@ export async function runWorker(ctx:ServiceContext,action:string,id:string,token
           else if(action==="connect") recordContest(ctx,contest,"已核验报名，正在读取比赛榜单。",{userId,name:match.name,paused:false});
           const poll=setInterval(()=>{void page.locator("#askill-player-capture span").textContent({timeout:700}).then(t=>{if(t)message=match.name+" · "+t;}).catch(()=>{});},6000);
           const deadline=setTimeout(()=>{void browser?.close();},90*60_000);
-          try {await readDays(ctx,page,contest,userId,match,progress);}
+          try {await readDays(ctx,page,contest,userId,match,progress,historyRange);}
           finally {clearTimeout(deadline);clearInterval(poll);}
         }
       } catch(e){recordSyncFailure(ctx,contest,token,safeMessage(e),e instanceof LoginNeeded);}
@@ -266,8 +278,8 @@ export async function runWorker(ctx:ServiceContext,action:string,id:string,token
 }
 if(process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href===import.meta.url){
   const [, ,action,dataRoot,repoRoot,id,token,playerId,reportDate]=process.argv;
-  if(["scheduled","sync","connect","report"].includes(action) && path.isAbsolute(dataRoot) && path.isAbsolute(repoRoot)){
+  if((["scheduled","sync","connect","report"].includes(action) || (action==="backfill" && isHistoryRange(playerId))) && path.isAbsolute(dataRoot) && path.isAbsolute(repoRoot)){
     const ctx=serviceContext({repoRoot,env:{...process.env,VRA_DATA_ROOT:dataRoot}});
-    runWorker(ctx,action,id,token,playerId,reportDate).catch(()=>{process.exitCode=1;});
+    runWorker(ctx,action,id,token,action==="report"?playerId:undefined,reportDate,launch,action==="backfill"&&isHistoryRange(playerId)?playerId:undefined).catch(()=>{process.exitCode=1;});
   } else process.exitCode=2;
 }

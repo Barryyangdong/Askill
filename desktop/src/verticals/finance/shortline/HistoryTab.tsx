@@ -32,6 +32,7 @@ const hotBadge = (hotter: boolean) => (hotter ? "bg-danger/15 text-danger" : "bg
 
 function StatsView({ c }: { c: HistoryContext }) {
   const items = c.available ? safeArray<ContextItem>(c.items).filter((it) => finite(it.value) != null) : [];
+  const ranked = items.filter(it => it.percentile != null).length;
   return (
     <Section
       icon={Gauge}
@@ -68,13 +69,18 @@ function StatsView({ c }: { c: HistoryContext }) {
           </div>
           <p className="mt-2 border-t border-border pt-2 text-[11px] text-muted-foreground">
             对比复盘日之前的 <b className="text-foreground">{c.sample_days}</b> 个交易日
-            {c.extreme_count > 0 ? ` · ${c.extreme_count} 项处在两头` : " · 各项都不极端(平淡的一天,这本身也是信息)"}
+            {ranked ? ` · 可计算分位的 ${ranked} 项中，${c.extreme_count} 项偏热或偏冷` : " · 样本不足，暂时无法判断历史位置"}
             {c.sample_days < 30 && " ⚠️ 样本还短,现在的分位仅供粗判"}
           </p>
         </>
       )}
     </Section>
   );
+}
+
+function comparisonSummary(d: Extract<HistoryDiff, {available: true}>) {
+  if (d.missing_count === undefined) return "旧版记录缺少可比较项统计";
+  return [d.unchanged_count ? `${d.unchanged_count} 项变化在阈值内` : "", d.missing_count ? `${d.missing_count} 项缺少可比较读数` : ""].filter(Boolean).join("，");
 }
 
 function DiffView({ d }: { d: HistoryDiff }) {
@@ -88,7 +94,7 @@ function DiffView({ d }: { d: HistoryDiff }) {
       reason={d.available ? undefined : d.reason}
     >
       {d.available && (changes.length === 0 ? (
-        <p className="text-[13px] text-muted-foreground">关键读数全部在噪声阈值内 —— 这一天与前一天没有实质变化。</p>
+        <p className="text-[13px] text-muted-foreground">{comparisonSummary(d)}</p>
       ) : (
         <div className="space-y-1.5">
           {changes.map((c) => (
@@ -101,7 +107,7 @@ function DiffView({ d }: { d: HistoryDiff }) {
               <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-bold", hotBadge(c.hotter))}>{c.hotter ? "转热" : "转冷"}</span>
             </div>
           ))}
-          {d.unchanged_count > 0 && <p className="mt-2 text-[11px] text-muted-foreground/70">另有 {d.unchanged_count} 项变化在阈值内,未列出</p>}
+          {comparisonSummary(d) && <p className="mt-2 text-[11px] text-muted-foreground/70">{comparisonSummary(d)}</p>}
         </div>
       ))}
     </Section>
@@ -173,7 +179,8 @@ export function historySummary(r: HistoryResult): string {
   const d = r.diff;
   if (d.available) {
     const ch = safeArray<DiffChange>(d.changes);
-    out.push(ch.length ? `对比 ${d.prev_date} 超过噪声阈值的变化:` + ch.map((x) => `${x.label} ${reading(x.prev, x.kind, x.unit)}→${reading(x.cur, x.kind, x.unit)}(${x.hotter ? "转热" : "转冷"})`).join(";") + (d.unchanged_count ? `;另 ${d.unchanged_count} 项在阈值内` : "") : `对比 ${d.prev_date}:关键读数都在噪声阈值内`);
+    const details = ch.map(x => `${x.label} ${reading(x.prev, x.kind, x.unit)}→${reading(x.cur, x.kind, x.unit)}(${x.hotter ? "转热" : "转冷"})`);
+    out.push(`对比 ${d.prev_date}：` + [...details, comparisonSummary(d)].filter(Boolean).join("；"));
   } else out.push(`和前一交易日比:没算出来(${d.reason})`);
   const readings = safeArray<Reading>(r.readings);
   const rows = safeArray<DayRow>(r.series);

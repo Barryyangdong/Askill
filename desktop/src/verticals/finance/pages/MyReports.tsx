@@ -1,4 +1,6 @@
 import { pollDeepRun } from "../lib/reportTaskPoll";
+import { researchResultHref } from "../lib/taskResults";
+import { JourneyLink } from "../components/JourneyLink";
 import { Link } from "react-router-dom";
 import { ReportText } from "../components/ReportText";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -24,11 +26,19 @@ const TARGET_LABELS: Record<TaskRouteDecision["target"], string> = {
   deterministic: "确定性处理", quick: "轻量材料处理", deep: "完整 Agent 研究",
 };
 const DEEP_REPORT_LIMIT = 16;
+type UploadRow = { id: number; name: string; file?: File; state: "待上传" | "上传中" | "已入库" | "失败"; error?: string };
 const waitFor = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
-  const onAbort = () => { window.clearTimeout(timer); reject(new DOMException("Aborted", "AbortError")); };
-  const timer = window.setTimeout(() => {
+  signal.throwIfAborted();
+  const clear = () => {
+    window.clearTimeout(timer);
+    document.removeEventListener("visibilitychange", visible);
     signal.removeEventListener("abort", onAbort);
-    resolve();
+  };
+  const visible = () => { if (!document.hidden) { clear(); resolve(); } };
+  const onAbort = () => { clear(); reject(signal.reason); };
+  const timer = window.setTimeout(() => {
+    document.addEventListener("visibilitychange", visible);
+    visible();
   }, ms);
   signal.addEventListener("abort", onAbort, { once: true });
 });
@@ -46,11 +56,17 @@ export function MyReports() {
   const [params, setParams] = useSearchParams();
   const linkedReport = params.get("report");
   const linkedPage = params.get("page");
+  const linkedRun = params.get("run");
+  const resultRun = linkedRun && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(linkedRun) ? linkedRun : null;
+  const currentTaskRun = useRef(linkedRun);
   const openedCitation = useRef("");
   const panelOrigin = useRef<"citation" | "manual" | null>(null);
   const [citationError, setCitationError] = useState("");
   const [reports, setReports] = useState<MyReport[]>([]);
   const [busy, setBusy] = useState(false);
+  const uploading = useRef(false);
+  const uploadSequence = useRef(0);
+  const [uploads, setUploads] = useState<UploadRow[]>([]);
   const [deleting, setDeleting] = useState(false);
   const [panel, setPanel] = useState<{ kind: "preview" | "delete"; report: MyReport; text?: string; truncated?: boolean; error?: string; downloadError?: string; page?: string | null } | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -106,14 +122,33 @@ export function MyReports() {
   const [cancelPending, setCancelPending] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const taskAbortRef = useRef<AbortController | null>(null);
+  const listSequence = useRef(0);
+  const rememberRun = (id: string | null) => {
+    currentTaskRun.current = id;
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      if (id) next.set("run", id); else next.delete("run");
+      return next;
+    }, { replace: true });
+  };
+  useEffect(() => {
+    if (linkedRun === currentTaskRun.current) return;
+    currentTaskRun.current = linkedRun;
+    taskAbortRef.current?.abort();
+    setDeepRunId(null); setDeepFingerprint(null);
+    setRouteDecision(null); setTaskAnswer(""); setTaskError(""); setTaskNotice("");
+  }, [linkedRun]);
 
   const load = async () => {
+    const version = ++listSequence.current;
     try {
-      setReports(await api.myReports());
+      const rows = await api.myReports();
+      if (listSequence.current !== version) return;
+      setReports(rows);
       setLoaded(true);
       setErr(null);
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : "加载研报列表失败");
+      if (listSequence.current === version) setErr(e instanceof ApiError ? e.message : "加载研报列表失败");
     }
   };
   useEffect(() => {
@@ -121,19 +156,37 @@ export function MyReports() {
   }, []);
   useEffect(() => () => taskAbortRef.current?.abort(), []);
 
-  const upload = async (files: FileList | File[]) => {
-    if (taskBusy || deleting) return;
+  const upload = async (files: FileList | File[], retry = false) => {
+    if (taskBusy || deleting || uploading.current) return;
+    const pending: UploadRow[] = retry
+      ? uploads.filter(row => row.state === "失败")
+      : Array.from(files, file => ({ id: ++uploadSequence.current, file, name: file.name, state: "待上传" }));
+    if (!pending.length) return;
+    uploading.current = true;
     setBusy(true);
-    setErr(null);
-    try {
-      for (const f of Array.from(files)) {
-        const b64 = await fileToB64(f);
-        await api.uploadReport(f.name, b64);
+    if (retry) setUploads(rows => rows.map(row => row.state === "失败" ? { ...row, state: "待上传", error: undefined } : row));
+    else setUploads(rows => [...rows.filter(row => row.state === "失败"), ...pending]);
+    const update = (id: number, patch: Partial<UploadRow>) =>
+      setUploads(rows => rows.map(row => row.id === id ? { ...row, ...patch } : row));
+    let next = 0;
+    const worker = async () => {
+      while (next < pending.length) {
+        const row = pending[next++]!;
+        update(row.id, { state: "上传中" });
+        try {
+          if (row.file!.size > 25 * 1024 * 1024) throw Error("单份文件不能超过 25 MB");
+          await api.uploadReport(row.name, await fileToB64(row.file!));
+          update(row.id, { state: "已入库", file: undefined });
+        } catch (e) {
+          update(row.id, { state: "失败", error: e instanceof Error ? e.message : "上传失败" });
+        }
       }
+    };
+    try {
+      await Promise.all([worker(), worker()]);
       await load();
-    } catch (e) {
-      setErr(e instanceof ApiError ? e.message : "上传失败");
     } finally {
+      uploading.current = false;
       setBusy(false);
     }
   };
@@ -186,10 +239,10 @@ export function MyReports() {
 
   const submitTask = async () => {
     const goal = objective.trim();
-    if (!goal || !selected.length || taskBusy || busy || deleting || deepRunId) return;
+    if (!goal || !selected.length || taskBusy || busy || deleting || deepRunId || taskAbortRef.current || uploading.current) return;
     const controller = new AbortController();
-    taskAbortRef.current?.abort();
     taskAbortRef.current = controller;
+    if (currentTaskRun.current) rememberRun(null);
     const selectedReports = reports.filter((report) => selected.includes(report.id));
     const selectedSymbols = [...new Set(selectedReports.flatMap((report) => report.symbols))];
     // 界面只交“材料 + 目标”；是有界定位还是完整深研，由服务端路由器判定。
@@ -240,6 +293,7 @@ export function MyReports() {
       let taskEvents = result.events;
       const started = result.events.find((event) => event.type === "started");
       if (result.status === "running" && routed.route.target === "deep" && started) {
+        rememberRun(started.runId);
         setDeepRunId(started.runId);
         setDeepFingerprint(routed.route.routeFingerprint);
         setTaskNotice("完整六阶段研究已启动。当前页面会持续更新；即使离开页面，研究仍会在本机继续运行，并进入「个股研究」的历史记录。");
@@ -250,6 +304,7 @@ export function MyReports() {
           taskEvents = snapshot.events;
         }
       }
+      if (controller.signal.aborted) return;
       setDeepRunId(null); setDeepFingerprint(null);
       const artifact = taskEvents.find((event) => event.type === "artifact");
       const failed = taskEvents.find((event) => event.type === "failed");
@@ -376,7 +431,9 @@ export function MyReports() {
           <p className="mt-1 text-xs leading-5 text-muted-foreground">{routeDecision.reason}</p>
         </div>}
         {taskNotice && <div className="mt-3 rounded-xl border border-warning/30 bg-warning/[0.06] p-3 text-sm text-foreground/80">{taskNotice}</div>}
-        {deepRunId && <div className="mt-3 text-sm"><Link className="text-primary underline" to="/research?tab=research">前往个股研究历史</Link><span className="ml-2">运行 ID：{deepRunId}</span>{!taskBusy && <button type="button" className="ml-3 text-primary underline" onClick={() => void retryDeep()}>重试查询原研究</button>}</div>}
+        {resultRun && <div className="mt-3 break-all text-sm"><JourneyLink className="text-primary underline" to={researchResultHref(resultRun)} context={{symbol: ""}}>打开本次研究进度与结果</JourneyLink><span className="ml-2">运行 ID：{resultRun}</span>{deepRunId === resultRun && !taskBusy && <button type="button" className="ml-3 text-primary underline" onClick={() => void retryDeep()}>重试查询原研究</button>}</div>}
+        {linkedRun && !resultRun && <p role="alert" className="mt-3 text-sm text-warning">研究运行编号无效。</p>}
+        <Link className="mt-3 inline-block text-xs text-primary underline" to="/tasks">在任务中心查找深研记录</Link>
         {taskError && <div className="mt-3 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{taskError}</div>}
         {taskAnswer && <div className="research-paper mt-4 rounded border border-border">
           <p className="mb-3 text-xs font-semibold text-muted-foreground">任务结果</p>
@@ -430,6 +487,10 @@ export function MyReports() {
             }}
           />
         </div>
+        {!!uploads.length && <div className="mt-3 text-sm" aria-live="polite">
+          <ul>{uploads.map(row => <li key={row.id} className="break-all">{row.name} · {row.state}{row.error && ` · ${row.error}`}</li>)}</ul>
+          {uploads.some(row => row.state === "失败") && <button type="button" disabled={busy || deleting || taskBusy} onClick={() => void upload([], true)} className="mt-2 text-primary underline">仅重试失败文件</button>}
+        </div>}
       </GlassCard>
 
       {citationError && <div role="alert" className="mb-4 text-sm text-destructive">{citationError} <button type="button" className="underline" onClick={() => void load()}>重新读取列表</button></div>}
