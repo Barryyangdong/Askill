@@ -1,5 +1,7 @@
 <p align="center"><b>简体中文</b> | <a href="README_en.md">English</a></p>
 
+<p align="center"><img src="assets/askill/avatar.png" width="96" height="96" alt="短线王项目头像"></p>
+
 # 短线王（Askill）
 
 短线王是运行在自己电脑上的 A 股短线研究工作台。盘中跟踪行情和题材，收盘后复盘涨停梯队、资金与市场情绪，把当天的判断写成观察条件，下一交易日再回看验证。

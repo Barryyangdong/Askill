@@ -1,5 +1,7 @@
 <p align="center"><a href="README.md">简体中文</a> | <b>English</b></p>
 
+<p align="center"><img src="assets/askill/avatar.png" width="96" height="96" alt="Askill project logo"></p>
+
 # Askill · 短线王
 
 Askill is a local research workspace for China's A-share market. Follow an industry or theme during the session, review its limit-up stocks and market breadth after the close, then record what you want to check the next trading day. The interface is in Chinese.
