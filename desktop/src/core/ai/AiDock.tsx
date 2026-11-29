@@ -18,6 +18,7 @@ import { Trash2, X } from "lucide-react";
 
 import { cn } from "../lib/cn";
 import { useHotkey, formatCombo, isImeComposing } from "../lib/hotkeys";
+import { focusBackTarget } from "../lib/focus";
 import { AiComposer, AiMessages } from "./AiMessages";
 import { DOCK_MAX, DOCK_MIN, useAiDockState } from "./dockState";
 import { draftFor, useAiDraftInbox, useAiWired, useCurrentAiPage, type AiPage } from "./pageContext";
@@ -117,7 +118,7 @@ export function AiDock({ send, configured, copy, renderReplyActions, renderReply
   const text = input.key === pageKey ? input.text : "";
   const setText = useCallback((t: string) => setInput({ key: pageKey, text: t }), [pageKey]);
 
-  // ⌘J / Ctrl+J：打开（或关闭）AI 侧栏；打开时焦点进输入框，关上时还给页面
+  // ⌘J / Ctrl+J：打开（或关闭）AI 侧栏；打开时焦点进输入框，关上时还给页面（见下面 open 变 false 的 effect）
   useHotkey("mod+j", () => {
     const next = !useAiDockState.getState().open;
     setOpen(next);
@@ -140,7 +141,12 @@ export function AiDock({ send, configured, copy, renderReplyActions, renderReply
   // 刷新页面时侧栏本来就开着：不抢页面的焦点，只有「这次打开」才把焦点移进来
   const wasOpen = useRef(open);
   useEffect(() => {
-    if (!open) { wasOpen.current = false; return; }
+    if (!open) {
+      // 关上的统一出口（⌘J、Esc、关闭按钮、命令面板）：面板已经卸掉，焦点掉在 body 上 → 还给打开之前的元素
+      if (wasOpen.current) focusBackTarget(document.activeElement, document.body, opener.current)?.focus();
+      wasOpen.current = false;
+      return;
+    }
     if (wasOpen.current) return;
     wasOpen.current = true;
     const active = document.activeElement as HTMLElement | null;
