@@ -4,7 +4,7 @@ Market rules:
   - T+1: cannot sell shares bought today
   - No short selling for retail investors
   - Ordinary-session limits: main board ±10%, ChiNext/STAR ±20%, Beijing ±30%
-  - ChiNext before 2020-08-24: ±10%
+  - ChiNext before 2020-08-24: ±10% (ST ±5%)
   - Main-board ST: ±5% before 2026-07-06 (bar column ``is_st`` from baostock isST)
   - IPO: no band for the first 5 trading days on STAR, ChiNext (listed from
     2020-08-24) and main board (listed from 2023-04-10); BSE day 1 no band;
@@ -388,7 +388,8 @@ def _price_limit(symbol: str, trading_day: date | None = None, is_st: bool = Fal
 
     Args:
         symbol: Stock code (e.g. 300001.SZ, 688001.SH, 000001.SZ).
-        is_st: The stock is ST on ``trading_day`` (main board: 5% before 2026-07-06).
+        is_st: The stock is ST on ``trading_day`` (main board: 5% before 2026-07-06;
+            ChiNext: 5% before the 2020-08-24 reform, 20% after).
 
     Returns:
         Ordinary-session limit. Missing date uses current ordinary-board rules;
@@ -397,7 +398,10 @@ def _price_limit(symbol: str, trading_day: date | None = None, is_st: bool = Fal
     code = _code_of(symbol)
     # SZSE code table: 300000–309799 shares. Match all accepted ChiNext prefixes.
     if code.startswith("30"):
-        return 0.10 if trading_day is not None and trading_day < date(2020, 8, 24) else 0.20
+        # 2020-08-24 创业板改革以前按深交所主板口径:普通 ±10%,ST / *ST ±5%(深交所交易规则 3.3.9);改革后一律 ±20%
+        if trading_day is not None and trading_day < date(2020, 8, 24):
+            return 0.05 if is_st else 0.10
+        return 0.20
     if code.startswith(("688", "689")):
         return 0.20
     # Old and new BSE stock codes; pre-BSE history is rejected by the loader.

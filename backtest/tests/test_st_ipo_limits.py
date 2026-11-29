@@ -28,6 +28,10 @@ def test_st_main_board_limit_before_2026_07_06():
     assert _price_limit("600001.SH", date(2025, 6, 3), is_st=True) == 0.05
     assert _price_limit("600001.SH", date(2026, 7, 6), is_st=True) == 0.10
     assert _price_limit("300001.SZ", date(2025, 6, 3), is_st=True) == 0.20, "创业板 ST 也是 20%"
+    # 2020-08-24 创业板改革以前:ST ±5%,普通 ±10%;改革当天起一律 ±20%
+    assert _price_limit("300001.SZ", date(2020, 8, 21), is_st=True) == 0.05
+    assert _price_limit("300001.SZ", date(2020, 8, 21)) == 0.10
+    assert _price_limit("300001.SZ", date(2020, 8, 24), is_st=True) == 0.20
     assert _price_limit("600001.SH", date(2025, 6, 3)) == 0.10
 
 

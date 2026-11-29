@@ -5,7 +5,7 @@
   涨跌幅保留原始精度,不先四舍五入 —— 赚钱效应的均值是逐只平均出来的,先截两位再平均会和旧版对不上。
 - 交易日历用深交所官方日历(`astock_ported.trading_calendar`),不再拿参考股 K 线推。
 - 主板 ST 的涨跌幅按 2026 年修订版交易规则:**2026-07-06 起 10%**,之前 5%(VA 原来一律 5%,新规施行后会把
-  ST 跌 6% 当成跌停)。创业板 2020-08-24 起 20%,之前 10%。
+  ST 跌 6% 当成跌停)。创业板 2020-08-24 起 20%,之前 10%(ST 5%)。
 
 取数层是一次一用的子进程,没有持久缓存;同一进程里按日期记住取到的池子,省掉重复请求(失败不记)。
 """
@@ -165,7 +165,8 @@ def limit_pct(code: Any, name: Any = "", day: Optional[str] = None) -> float:
     if b == "主板ST":
         return 5.0 if (d and d < ST_10PCT_FROM) else 10.0
     if b.startswith("20cm") and str(code).zfill(6).startswith("30") and d and d < CHINEXT_20PCT_FROM:
-        return 10.0
+        # 创业板改革前按深交所主板口径:普通 10%,ST 5%(与回测引擎 _price_limit 一致)
+        return 5.0 if b == "20cm(ST)" else 10.0
     return _LIMIT_PCT[b]
 
 

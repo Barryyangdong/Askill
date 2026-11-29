@@ -60,6 +60,9 @@ class TestLimitRules:
 
     def test_chinext_was_10pct_before_2020_08_24(self):
         assert S.limit_pct("300750", "", "2020-08-21") == 10.0
+        # 改革前创业板 ST 和深交所主板一样是 5%
+        assert S.limit_pct("300001", "*ST甲", "2020-08-21") == 5.0
+        assert S.limit_pct("300001", "*ST甲", "2020-08-24") == 20.0
         assert S.limit_pct("300750", "", "2020-08-24") == 20.0
         assert S.limit_pct("688981", "", "2020-08-21") == 20.0   # 科创板一开板就是 20%
 
