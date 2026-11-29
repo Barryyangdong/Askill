@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Activity, ChartNoAxesCombined } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { ContextHelp } from "@/components/ui/ContextHelp";
+import { Info } from "lucide-react";
+import { Panel } from "@/components/ui/Panel";
+import { DataState } from "@/components/ui/DataState";
+import { Num } from "@/components/ui/Num";
+import { Delta } from "@/components/ui/Delta";
 import { EChart } from "@/components/ui/EChart";
 import { usePalette } from "@/components/ui/chartPalette";
 import { backend, num, rows } from "@/lib/backend";
 import { parseChartSettings } from "@/lib/chartAnnotations";
-import { cn } from "@/lib/utils";
 import { useLocalPreference } from "../hooks/useLocalPreference";
 import { createReviewCache } from "../shortline/reviewCache";
-import { ReviewBadge } from "./ReviewBadge";
 
 const trendDays = 15;
 const chartHeight = 310;
@@ -22,7 +22,8 @@ const sessionTimes = ([[570, 690], [780, 900]] as const).flatMap(([start, end]) 
   }));
 const axisTicks = new Set(["09:30", "10:30", "11:30", "14:00", "15:00"]);
 
-type LimitPoint = { date: string; up: number | null; down: number | null };
+/** broken / broken_rate：炸板家数 / 炸板率（0–1）。后端给了就叠一条炸板率折线，没给就不画。 */
+type LimitPoint = { date: string; up: number | null; down: number | null; broken?: number | null; broken_rate?: number | null };
 type MinutePoint = { price: number | null; amount: number | null };
 type MinuteView = { day: string; points: MinutePoint[]; baseline: number | null; complete: boolean };
 
@@ -90,53 +91,95 @@ function useReviewChart<T>(day: string, revision: number, read: (day: string, re
 type ChartProps = { day: string; revision: number };
 
 export function ReviewMarketCharts(props: ChartProps) {
-  return <div className="mb-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
+  return <div className="mb-4 grid grid-cols-1 gap-2 lg:grid-cols-2">
     <ReviewIndexIntraday {...props} />
     <ReviewLimitTrend {...props} />
   </div>;
 }
+
+/** 口径说明收进标题旁的 ⓘ，悬停 / 聚焦可见 */
+function Caliber({ text }: { text: string }) {
+  return <span tabIndex={0} title={text} aria-label={`口径：${text}`} className="inline-flex cursor-help text-3 hover:text-1">
+    <Info className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+  </span>;
+}
+
+/** 内联图例：● 涨停 146 */
+function LegendDot({ color, label, children }: { color: string; label: string; children: React.ReactNode }) {
+  return <span className="inline-flex items-center gap-1 text-caption text-2">
+    <span className="status-dot" style={{ background: color }} aria-hidden="true" />{label} {children}
+  </span>;
+}
+
+const rateOf = (p: LimitPoint) => {
+  if (typeof p.broken_rate === "number") return p.broken_rate * 100;
+  if (typeof p.broken === "number" && typeof p.up === "number" && p.up + p.broken > 0) return p.broken / (p.up + p.broken) * 100;
+  return null;
+};
 
 function ReviewLimitTrend({ day, revision }: ChartProps) {
   const { data, error, loading } = useReviewChart(day, revision, readLimits, limitCache.peek(day));
   const palette = usePalette();
   const available = data?.filter(p => p.up !== null || p.down !== null).length ?? 0;
   const last = data?.find(p => p.date === day);
-  const option = useMemo(() => data && {
-    animation: false,
-    color: [palette.rise, palette.fall],
-    grid: { left: 40, right: 22, top: 44, bottom: 28 },
-    tooltip: { trigger: "axis", backgroundColor: palette.tooltipBg, textStyle: { color: palette.tooltipText },
-      valueFormatter: (value: unknown) => typeof value === "number" ? `${value} 家` : "缺数据" },
-    legend: { top: 2, right: 16, textStyle: { color: palette.text } },
-    xAxis: { type: "category", boundaryGap: true, data: data.map(p => p.date.slice(5)),
-      axisLabel: { color: palette.text, fontSize: 10, hideOverlap: true }, axisLine: { lineStyle: { color: palette.axis } } },
-    yAxis: { type: "value", min: -10, max: ({ max }: { max: number }) => Math.max(max + 10, 20), minInterval: 1,
-      axisLabel: { color: palette.text, formatter: (v: number) => v < 0 ? "" : String(v) },
-      splitLine: { lineStyle: { color: palette.grid, type: "dashed" } } },
-    series: [
-      { name: "涨停", type: "line", symbol: "circle", symbolSize: 7, data: data.map(p => p.up),
-        areaStyle: { opacity: 0.04 }, label: { show: true, position: "top", distance: 3, color: palette.rise, fontSize: 10, fontWeight: 600 } },
-      { name: "跌停", type: "line", symbol: "diamond", symbolSize: 7, data: data.map(p => p.down),
-        areaStyle: { opacity: 0.04 }, label: { show: true, position: "bottom", distance: 3, color: palette.fall, fontSize: 10, fontWeight: 600 } },
-    ],
+  const option = useMemo(() => {
+    if (!data) return null;
+    const ups = data.map(p => p.up);
+    const downs = data.map(p => p.down);
+    const rates = data.map(rateOf);
+    const hasRate = rates.some(r => r !== null);
+    const lastIndex = data.length - 1;
+    const argmax = (xs: (number | null)[]) => xs.reduce<number>((best, v, i) => v !== null && (best < 0 || v > (xs[best] ?? -1)) ? i : best, -1);
+    const upPeak = argmax(ups);
+    const downPeak = argmax(downs);
+    // 只标最新点和区间极值，其余数值看 tooltip
+    const labelAt = (keep: Set<number>, color: string, position: "top" | "bottom") => (value: number | null, i: number) =>
+      value === null ? null : { value: position === "bottom" ? -value : value,
+        label: keep.has(i) ? { show: true, position, color, fontSize: 11, fontWeight: 600, formatter: String(value) } : { show: false } };
+    const peak = Math.max(...ups.map(v => v ?? 0), ...downs.map(v => v ?? 0), 10);
+    const bound = Math.ceil(peak * 1.18 / 10) * 10;
+    return {
+      animation: false,
+      grid: { left: 8, right: hasRate ? 40 : 8, top: 20, bottom: 20, containLabel: true },
+      tooltip: { trigger: "axis", axisPointer: { type: "shadow", shadowStyle: { color: "rgba(127,127,127,.08)" } },
+        formatter: (items: { dataIndex: number }[]) => {
+          const p = data[items[0]?.dataIndex ?? 0];
+          if (!p) return "";
+          const r = rateOf(p);
+          return `${p.date}<br/>涨停 ${p.up ?? "缺"} 家　跌停 ${p.down ?? "缺"} 家${r === null ? "" : `<br/>炸板率 ${r.toFixed(1)}%`}`;
+        } },
+      xAxis: { type: "category", data: data.map(p => p.date.slice(5)), axisLabel: { hideOverlap: true } },
+      yAxis: [
+        { type: "value", position: "left", min: -bound, max: bound, splitNumber: 4, minInterval: 1,
+          axisLabel: { formatter: (v: number) => String(Math.abs(v)) } },
+        ...(hasRate ? [{ type: "value", position: "right", min: 0, max: 100, splitNumber: 4, splitLine: { show: false },
+          axisLabel: { formatter: "{value}%" } }] : []),
+      ],
+      series: [
+        { name: "涨停", type: "bar", stack: "limit", barMaxWidth: 14, itemStyle: { color: palette.rise },
+          data: ups.map(labelAt(new Set([lastIndex, upPeak]), palette.rise, "top")) },
+        { name: "跌停", type: "bar", stack: "limit", barMaxWidth: 14, itemStyle: { color: palette.fall },
+          data: downs.map(labelAt(new Set([lastIndex, downPeak]), palette.fall, "bottom")) },
+        ...(hasRate ? [{ name: "炸板率", type: "line", yAxisIndex: 1, data: rates, symbol: "none", connectNulls: false,
+          lineStyle: { color: palette.benchmark, width: 1.5 }, itemStyle: { color: palette.benchmark } }] : []),
+      ],
+    };
   }, [data, palette]);
-  return <GlassCard className="min-w-0">
-    <div className="flex flex-wrap items-center gap-2">
-      <h3 className="flex items-center gap-1.5 text-sm font-semibold"><ChartNoAxesCombined className="h-4 w-4 text-primary" />涨跌停家数趋势</h3>
-      <ReviewBadge>近 {trendDays} 个交易日</ReviewBadge>
-      <ContextHelp>东财收盘涨停池和跌停池口径。只统计已收盘且有证据的读数，缺值时曲线断开。</ContextHelp>
-    </div>
-    {last && <div className="mt-2 flex flex-wrap gap-3 text-xs tabular-nums">
-      <span className="text-muted-foreground">{day}</span>
-      <span className="text-danger">涨停 <b>{last.up ?? "—"}</b> 家</span>
-      <span className="text-success">跌停 <b>{last.down ?? "—"}</b> 家</span>
-    </div>}
-    {available && option ? <>
-      <EChart option={option} height={chartHeight} />
-      {data?.some(p => p.up === null || p.down === null) && <p className="text-xs text-muted-foreground">部分交易日涨停或跌停读数暂缺，图中以断线标出。</p>}
-    </> : <p role="status" className="py-6 text-center text-xs text-muted-foreground">{loading ? "正在读取近期收盘涨跌停家数…" : error || "所选日期附近暂无已核验的涨跌停读数。"}</p>}
-    {!!available && error && <p role="status" className="text-xs text-warning">本次刷新未取得新数据。</p>}
-  </GlassCard>;
+  const lastRate = last ? rateOf(last) : null;
+  return <Panel className="min-w-0"
+    title={<span className="inline-flex items-center gap-1.5">涨跌停家数<Caliber text={`近 ${trendDays} 个交易日，东财收盘涨停池和跌停池口径。只统计已收盘且有证据的读数，缺值时柱子留空。`} /></span>}
+    meta={last ? <span className="inline-flex items-center gap-3">
+      <LegendDot color={palette.rise} label="涨停"><Num value={last.up} digits={0} className="text-1" /></LegendDot>
+      <LegendDot color={palette.fall} label="跌停"><Num value={last.down} digits={0} className="text-1" /></LegendDot>
+      {lastRate !== null && <LegendDot color={palette.benchmark} label="炸板率"><Num value={lastRate} digits={1} unit="%" className="text-1" /></LegendDot>}
+    </span> : `近 ${trendDays} 个交易日`}>
+    <DataState loading={loading && !available} error={!available ? error : ""} empty={!available}
+      emptyText="这几天没有已核验的涨跌停读数" errorTitle="涨跌停趋势没取到" skeleton="chart">
+      {option && <EChart option={option} height={chartHeight} />}
+      {data?.some(p => p.up === null || p.down === null) && <p className="text-caption text-3">部分交易日读数暂缺，图中留空。</p>}
+    </DataState>
+    {!!available && error && <p role="status" className="text-caption text-warn">本次刷新没取到新数据，显示的是上次的。</p>}
+  </Panel>;
 }
 
 const pct = (value: number, baseline: number) => (value / baseline - 1) * 100;
@@ -144,6 +187,7 @@ const pctLabel = (value: number) => {
   const rounded = Number(value.toFixed(2));
   return `${rounded > 0 ? "+" : ""}${rounded.toFixed(2)}%`;
 };
+const AVERAGE_COLOR = "#F5A524";
 
 function ReviewIndexIntraday({ day, revision }: ChartProps) {
   const { data, loading, error } = useReviewChart(day, revision, readMinutes, minuteArchive.peek(day) ?? minuteCache.peek(day));
@@ -162,11 +206,9 @@ function ReviewIndexIntraday({ day, revision }: ChartProps) {
     } finally { setSaving(false); }
   };
   const last = data?.points.filter(point => point.price !== null).at(-1)?.price;
-  const change = last != null && data?.baseline ? pct(last, data.baseline) : null;
   const option = useMemo(() => {
     if (!data) return null;
-    const onAxis = { color: p.text, hideOverlap: true };
-    const xAxis = { type: "category", boundaryGap: false, data: sessionTimes, axisLine: { lineStyle: { color: p.axis } }, axisTick: { show: false } };
+    const xAxis = { type: "category", boundaryGap: false, data: sessionTimes };
     const baseline = data.baseline;
     const observed = data.points.flatMap(({ price }, index) => price === null ? [] : [{ price, index }]);
     if (!observed.length) return null;
@@ -186,19 +228,20 @@ function ReviewIndexIntraday({ day, revision }: ChartProps) {
       max: Number((anchor + interval * Math.ceil((upper - anchor) / interval + 0.25)).toFixed(6)),
     };
     const guides = [];
+    // 昨收：细虚线，标签只写“昨收”
     if (baseline !== null) guides.push({
-      yAxis: baseline, lineStyle: { color: p.benchmark, type: "dashed" },
+      yAxis: baseline, lineStyle: { color: p.axis, type: [3, 3], width: 1 },
       label: { position: "insideStartTop", color: p.text, formatter: `昨收 ${baseline.toFixed(2)}` },
     });
     if (support !== undefined) guides.push({
-      yAxis: support, lineStyle: { color: p.fall, type: "dashed" },
-      label: { position: "insideEndTop", color: p.fall, formatter: `支撑位 ${support}` },
+      yAxis: support, lineStyle: { color: p.text, type: "dotted" },
+      label: { position: "insideEndTop", color: p.text, formatter: `支撑 ${support}` },
     });
+    // 只标极值（高 / 低）和最新点
     const landmarks = new Map<number, { price: number; labels: string[]; position: string }>();
     for (const [point, label, position] of [
       [high, "高", "top"], [low, "低", "bottom"],
-      [first, first.index === 0 ? "开" : "首点", "right"],
-      [final, final.index === sessionTimes.length - 1 ? "收" : "末点", "left"],
+      [final, final.index === sessionTimes.length - 1 ? "收" : "新", "left"],
     ] as const) {
       const marked = landmarks.get(point.index);
       if (marked) marked.labels.push(label);
@@ -213,74 +256,67 @@ function ReviewIndexIntraday({ day, revision }: ChartProps) {
     });
     return {
       animation: false,
-      grid: [{ left: 54, right: 60, top: 24, bottom: 101 }, { left: 54, right: 60, height: 55, bottom: 28 }],
+      grid: [{ left: 8, right: 8, top: 16, bottom: 96, containLabel: true }, { left: 8, right: 8, height: 52, bottom: 20, containLabel: true }],
       axisPointer: { link: [{ xAxisIndex: "all" }] },
-      tooltip: { trigger: "axis", backgroundColor: p.tooltipBg, textStyle: { color: p.tooltipText } },
+      tooltip: { trigger: "axis" },
       xAxis: [
         { ...xAxis, gridIndex: 0, axisLabel: { show: false } },
-        { ...xAxis, gridIndex: 1, axisLabel: { ...onAxis, interval: (_: number, tick: string) => axisTicks.has(tick) } },
+        { ...xAxis, gridIndex: 1, axisLabel: { interval: (_: number, tick: string) => axisTicks.has(tick) } },
       ],
       yAxis: [
         { ...scale, type: "value", position: "left",
-          axisLabel: { ...onAxis, fontSize: 10, formatter: (v: number) => v.toFixed(2) },
-          splitLine: { lineStyle: { color: p.grid, type: "dashed" } } },
+          axisLabel: { formatter: (v: number) => v.toFixed(2) } },
         { ...scale, type: "value", position: "right", show: baseline !== null, splitLine: { show: false },
-          axisLabel: { ...onAxis, fontSize: 10, formatter: (v: number) => {
+          axisLabel: { formatter: (v: number) => {
             if (baseline === null) return "";
             const percent = pct(v, baseline);
             const style = Math.abs(percent) < 0.005 ? "flat" : percent > 0 ? "rise" : "fall";
             return `{${style}|${pctLabel(percent)}}`;
-          }, rich: { flat: { color: p.text, fontWeight: 600 }, rise: { color: p.rise }, fall: { color: p.fall } } } },
-        { type: "value", gridIndex: 1, splitNumber: 2, axisLabel: { ...onAxis, fontSize: 10, formatter: "{value} 亿" },
-          splitLine: { lineStyle: { color: p.grid } } },
+          }, rich: { flat: { color: p.text }, rise: { color: p.rise }, fall: { color: p.fall } } } },
+        { type: "value", gridIndex: 1, position: "right", splitNumber: 2, axisLabel: { formatter: "{value}亿" }, splitLine: { show: false } },
       ],
       series: [
         { name: "上证指数", type: "line", showSymbol: false, data: data.points.map(point => point.price),
-          lineStyle: { color: p.primary, width: 2 }, itemStyle: { color: p.primary },
-          tooltip: { valueFormatter: (v: unknown) => typeof v === "number" ? `${v.toFixed(2)} 点${baseline ? `（${pctLabel(pct(v, baseline))}）` : ""}` : "—" },
-          markLine: { silent: true, symbol: "none", label: { fontSize: 10 }, data: guides },
-          markPoint: { silent: true, symbol: "circle", symbolSize: 6,
+          lineStyle: { color: p.strong, width: 1.5 }, itemStyle: { color: p.strong },
+          tooltip: { valueFormatter: (v: unknown) => typeof v === "number" ? `${v.toFixed(2)}${baseline ? `（${pctLabel(pct(v, baseline))}）` : ""}` : "—" },
+          markLine: { silent: true, symbol: "none", label: { fontSize: 11 }, data: guides },
+          markPoint: { silent: true, symbol: "circle", symbolSize: 4,
             data: [...landmarks].map(([index, mark]) => {
               const delta = baseline === null ? null : pct(mark.price, baseline);
               const color = delta === null || Math.abs(delta) < 0.005 ? p.strong : delta > 0 ? p.rise : p.fall;
               return {
                 coord: [sessionTimes[index], mark.price], itemStyle: { color },
-                label: { show: true, position: mark.position, color, fontSize: 10, fontWeight: 600,
-                  backgroundColor: p.tooltipBg, borderRadius: 3, padding: [2, 3],
-                  formatter: `${mark.labels.join("/")}${delta === null ? ` ${mark.price.toFixed(2)}` : ` ${pctLabel(delta)}`}` },
+                label: { show: true, position: mark.position, color, fontSize: 11, distance: 4,
+                  formatter: `${mark.labels.join("/")} ${delta === null ? mark.price.toFixed(2) : pctLabel(delta)}` },
               };
             }) } },
-        { name: "分钟均值", type: "line", showSymbol: false, data: average,
-          lineStyle: { color: "#c58b20", width: 1.25, type: "dashed" }, itemStyle: { color: "#c58b20" },
-          tooltip: { valueFormatter: (v: unknown) => typeof v === "number" ? `${v.toFixed(2)} 点` : "—" } },
-        { name: "成交额（亿元）", type: "bar", xAxisIndex: 1, yAxisIndex: 2,
+        { name: "均价", type: "line", showSymbol: false, data: average,
+          lineStyle: { color: AVERAGE_COLOR, width: 1 }, itemStyle: { color: AVERAGE_COLOR },
+          tooltip: { valueFormatter: (v: unknown) => typeof v === "number" ? v.toFixed(2) : "—" } },
+        { name: "成交额", type: "bar", xAxisIndex: 1, yAxisIndex: 2,
           tooltip: { valueFormatter: (v: unknown) => typeof v === "number" ? `${v.toFixed(2)} 亿` : "—" },
           data: data.points.map((point, i) => {
             if (point.amount === null) return null;
             const previous = i === 0 ? baseline : data.points[i - 1]?.price;
-            const color = previous == null || point.price === null || point.price === previous ? p.benchmark
+            const color = previous == null || point.price === null || point.price === previous ? p.text
               : point.price > previous ? p.rise : p.fall;
-            return { value: point.amount / 1e8, itemStyle: { color, opacity: 0.72 } };
+            return { value: point.amount / 1e8, itemStyle: { color, opacity: 0.6 } };
           }) },
       ],
     };
   }, [data, p, support]);
-  return <GlassCard className="min-w-0">
-    <div className="flex flex-wrap items-center gap-2">
-      <h3 className="flex items-center gap-1.5 text-sm font-semibold"><Activity className="h-4 w-4 text-primary" />上证指数分时</h3>
-      <ReviewBadge>{day}</ReviewBadge>
-      {data && <ReviewBadge tone="blue">{data.complete ? "1 分钟 · 收盘" : "1 分钟 · 记录不完整"}</ReviewBadge>}
-      <ContextHelp>点位来自腾讯分钟行情。右轴涨跌幅以昨收为 0%。橙色虚线是截至该分钟的点位均值。最高和最低按分钟点位统计。</ContextHelp>
-    </div>
-    {data && option ? <>
-      <div className="mt-2 flex flex-wrap items-baseline gap-2 text-xs tabular-nums">
-        <strong className="text-base">{last?.toFixed(2)} 点</strong>
-        {change !== null && <strong className={cn(change > 0 && "text-danger", change < 0 && "text-success")}>{pctLabel(change)}</strong>}
-        <span className="text-muted-foreground">{data.complete ? "收盘" : "最新可用点位"} · 腾讯行情</span>
-      </div>
-      <EChart option={option} height={chartHeight} />
-      <details className="text-xs text-muted-foreground">
-        <summary className="w-fit cursor-pointer">{support === undefined ? "设置支撑位" : `支撑位 ${support}（手动）`}</summary>
+  return <Panel className="min-w-0"
+    title={<span className="inline-flex items-center gap-1.5">上证指数分时<Caliber text="点位来自腾讯分钟行情。右轴涨跌幅以昨收为 0%。琥珀线是截至该分钟的点位均值。最高和最低按分钟点位统计。" /></span>}
+    meta={data ? `${day} · ${data.complete ? "收盘" : "记录不完整"}` : day}
+    actions={data && last != null ? <span className="inline-flex items-baseline gap-2">
+      <Num value={last} className="text-body font-semibold text-1" />
+      {data.baseline ? <Delta value={last} base={data.baseline} percent arrow={false} className="text-caption" /> : null}
+    </span> : undefined}>
+    <DataState loading={loading && !data} error={!data || !option ? error : ""} empty={!data || !option}
+      emptyText={emptyText} errorTitle="分时没取到" skeleton="chart">
+      <EChart option={option ?? {}} height={chartHeight} />
+      <details className="text-caption text-2">
+        <summary className="w-fit cursor-pointer text-3 hover:text-1">{support === undefined ? "设置支撑位" : `支撑位 ${support}（手动）`}</summary>
         <form className="mt-2 flex flex-wrap items-center gap-2" onSubmit={event => {
           event.preventDefault();
           const price = Number(draft ?? support);
@@ -289,14 +325,14 @@ function ReviewIndexIntraday({ day, revision }: ChartProps) {
           <label className="flex items-center gap-2">
             支撑点位
             <input type="number" min="0.01" step="0.01" required value={draft ?? support ?? ""}
-              onChange={event => setDraft(event.target.value)} className="w-24 rounded border border-border bg-background px-2 py-1 text-foreground" />
+              onChange={event => setDraft(event.target.value)} className="num h-7 w-24 rounded border border-line-strong bg-selected px-2 text-1" />
           </label>
-          <button type="submit" disabled={!settings.ready || saving} className="rounded border border-border px-2 py-1 text-primary disabled:opacity-50">保存</button>
-          {support !== undefined && <button type="button" disabled={saving} onClick={() => void saveSupport(null)} className="rounded border border-border px-2 py-1">清除</button>}
-          <span>仅用于 {day}</span>
+          <button type="submit" disabled={!settings.ready || saving} className="h-7 rounded border border-line-strong px-2 text-1 hover:bg-layer disabled:opacity-50">保存</button>
+          {support !== undefined && <button type="button" disabled={saving} onClick={() => void saveSupport(null)} className="h-7 rounded px-2 text-2 hover:bg-layer">清除</button>}
+          <span className="text-3">仅用于 {day}</span>
         </form>
-        {settings.error && <p role="status" className="mt-1 text-warning">{settings.error}</p>}
+        {settings.error && <p role="status" className="mt-1 text-warn">{settings.error}</p>}
       </details>
-    </> : <p role="status" className="py-6 text-center text-xs text-muted-foreground">{loading ? "正在读取上证指数分时…" : error || emptyText}</p>}
-  </GlassCard>;
+    </DataState>
+  </Panel>;
 }

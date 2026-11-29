@@ -2,16 +2,16 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 const tones = {
-  neutral: "border-border/70 bg-muted/35 text-muted-foreground",
-  blue: "border-primary/25 bg-primary/10 text-primary",
-  gold: "border-warning/30 bg-warning/10 text-warning",
+  neutral: "bg-layer text-2",
+  blue: "bg-selected text-1",
+  gold: "bg-warn/10 text-warn",
 };
 
 export function ReviewBadge({ children, tone = "neutral", title }: {
   children: ReactNode; tone?: keyof typeof tones; title?: string;
 }) {
   return <span title={title} className={cn(
-    "inline-flex max-w-full items-baseline gap-1 rounded-md border px-2 py-0.5 text-xs leading-4",
+    "inline-flex max-w-full items-baseline gap-1 rounded-xs px-1.5 py-0.5 text-xs leading-4",
     tones[tone],
   )}>{children}</span>;
 }
