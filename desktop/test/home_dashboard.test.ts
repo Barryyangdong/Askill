@@ -156,44 +156,9 @@ test("首页合计按币种分开、不换汇相加；只算拿到现价的，�
   assert.deepEqual(homeTotals([]), []);
 });
 
-test("首页：指数在上、自选与持仓、再是对话；行情只在开盘时段快刷，隐私模式遮金额", () => {
-  const home = read("pages/Home.tsx");
-  assert.ok(home.indexOf("<HomeDashboard />") < home.indexOf("<FinanceHomeAgent />"), "先看自己的股票，再问问题");
-  assert.ok(home.indexOf("data-feature-grid") < home.indexOf("<FinanceHomeAgent />"));
-  const dash = read("components/HomeDashboard.tsx");
-  assert.ok(dash.indexOf("<MarketStrip") < dash.indexOf("<WatchCard") && dash.indexOf("<WatchCard") < dash.indexOf("<HoldingsCard"));
-  assert.match(dash, /useLiveQuotes\(codes, true\)/);
-  assert.match(dash, /const codes = useMemo\(\(\) => \(key \? key\.split\(","\) : \[\]\), \[key\]\);/, "名单按内容记，别每次渲染都当成换了名单");
-  assert.match(dash, /const on = MARKETS\.some\(\(m\) => isMarketTrading\(m\)\) && !document\.hidden;/, "指数条：三地任一开盘且页面在前台才快刷");
-  assert.match(dash, /on \? STRIP_MS : STRIP_IDLE_MS/);
-  assert.match(dash, /if \(cancelled \|\| inFlight\) return;/, "上一次没回来不再叠一次");
-  assert.match(dash, /document\.addEventListener\("visibilitychange", onVisible\)/);
-  // 「还在取」按这份名单有没有完整取过一次判断：持仓读出来后名单变了，新加的那几只先算「正在取」
-  assert.match(dash, /const pending = useCallback\(\(code: string\) => live\.settled !== key && !\(code in live\.quotes\)/);
-  assert.match(dash, /const quoting = rows\.some\(\(r\) => pending\(r\.code\)\);/);
-  assert.match(dash, /\{pending\(r\.code\) \? "正在取现价" : r\.day_note\}/, "「—」下面直接写原因，不只放在悬停里");
-  assert.match(dash, /view\.issues\.length > 0/, "流水有错时和持仓页一样提示，不悄悄算少");
-  const hook = read("hooks/useLiveQuotes.ts");
-  assert.match(hook, /if \(!onlyCodes\) setSettled\(requested\);/, "完整取过一次（成功失败都算）才记下这份名单");
-  assert.match(dash, /hideIf\(hide, text\)/);
-  assert.match(dash, /<SortTh label="市值" k="market_value"[^>]*className="hidden sm:table-cell"/, "手机宽度藏市值列，两种盈亏不用横着拖");
-  assert.match(dash, /<td className="hidden whitespace-nowrap text-right num tabular-nums sm:table-cell">\{p\(money\(r\.market_value\)\)\}/);
-  // 首页上没有「问 Agent」浮窗（首页自己就是对话），不登记一份没人读的页面上下文
-  assert.doesNotMatch(dash, /useAiPage/);
-});
-
-test("首页合计不提示「几只当日盈亏没算进来」：那几只照样不算进当日合计，原因只写在各自那一行", async () => {
+// 2026-11 交互骨架：首页组件（pages/Home.tsx、components/HomeDashboard.tsx）没有路由引用，作为死代码删除；
+// 持仓的当日 / 合计计算（lib/homeDashboard.ts）还留着，上面几条照常覆盖。
+test("首页合计：当日有买卖或送转的不算进当日合计（计算不变）", () => {
   const rows = homeHoldings(view, quotes, NOW);
-  const full = { ...view, issues: [], migration_pending: 0 };
-  const live = { quotes, polling: false, updatedAt: null, error: null };
-  await withRenderer(async (r) => {
-    const { HoldingsCard } = await r.load("/src/verticals/finance/components/HomeDashboard.tsx");
-    const { MemoryRouter } = await r.load("react-router-dom");
-    const page = () => createElement(MemoryRouter, null, createElement(HoldingsCard, { view: full, err: null, rows, live, pending: () => false }));
-    const text = textOf(r.html(page, {}));
-    assert.doesNotMatch(text, /当日盈亏没算进来/, "小概率的情况，合计下面提示反而让人困惑");
-    assert.match(text, /1 只没取到现价，没算进合计/, "没取到现价的提示照旧");
-    assert.match(text, /有买卖或送转/, "当日有买卖的那一行照样写原因");
-  });
-  assert.equal(homeTotals(rows)[0]!.day_missing, 2, "计算不变：当日买入和送转的两只仍不算进当日合计");
+  assert.equal(homeTotals(rows)[0]!.day_missing, 2, "当日买入和送转的两只仍不算进当日合计");
 });

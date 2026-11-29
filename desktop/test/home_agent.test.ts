@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { HOME_FEATURE_GROUPS } from "../src/verticals/finance/lib/homeFeatures.ts";
 import { NAV_SECTIONS, navPageOf } from "../src/verticals/finance/lib/nav.ts";
 import { isWorkspacePath } from "../src/verticals/finance/lib/workspaceRoutes.ts";
 
@@ -14,47 +13,23 @@ const coreMessages = readFileSync(
   "utf8",
 );
 
-test("首页保留工作流入口，聊天已开放实际联网与取数能力", () => {
-  assert.doesNotMatch(financeAgent, /notice="直接问市场、公司、行业或研究方法。"/);
-  assert.match(financeAgent, /placeholder="说说要查什么、研究什么…（Shift\+Enter 换行）"/);
-  assert.match(financeAgent, /suggestionStyle="tasks"/);
-  assert.match(financeAgent, /onPick=\{\(text\) => \{ setDraft\(text\)/);
-  assert.doesNotMatch(financeAgent, /onPick=\{\(x\) => void chat\.submit\(x\)\}/);
-  assert.match(financeAgent, /<AiComposer[\s\S]*?highlighted[\s\S]*?\/>/);
-
-  const router = readFileSync(new URL("../src/verticals/finance/router.tsx", import.meta.url), "utf8");
-  const features = HOME_FEATURE_GROUPS.flatMap((group) => [...group.features]);
-  assert.equal(new Set(features.map((entry) => entry.to)).size, features.length, "入口不重复");
-  const layout = readFileSync(new URL("../src/verticals/finance/components/layout/Layout.tsx", import.meta.url), "utf8");
-  // 首页分组 = 侧栏一级栏目（首页本身和固定在底部的「接入 AI」除外），每组列全它的二级栏目
-  const sections = NAV_SECTIONS.filter((s) => s.pages[0]?.to !== "/" && !s.pinned);
-  assert.deepEqual(HOME_FEATURE_GROUPS.map((g) => g.title), sections.map((s) => s.label), "首页分组和侧栏一级栏目一一对应");
-  for (const s of sections) {
-    const group = HOME_FEATURE_GROUPS.find((g) => g.title === s.label)!;
-    for (const p of s.pages) assert.ok(group.features.some((f) => f.to === p.to), `首页「${s.label}」缺 ${p.to}`);
-  }
-  for (const feature of features) {
-    const path = feature.to.split("?")[0]!;
-    const route = path.startsWith("/shortline/") ? "/shortline/:tab" : path;
-    assert.ok(isWorkspacePath(path) && router.includes(`path: workspaceRoute("${route}")`), feature.to);
-    assert.ok(navPageOf(path), `${feature.to} 在侧栏里找不到所属栏目`);
-  }
-  const home = readFileSync(new URL("../src/verticals/finance/pages/Home.tsx", import.meta.url), "utf8");
-  assert.ok(home.indexOf("<HomeDashboard") < home.indexOf("<FinanceHomeAgent"));
-  assert.match(home, /HOME_FEATURE_GROUPS\.map/);
-  assert.match(home, /data-feature-grid[^>]*sm:grid-cols-2[^>]*lg:grid-cols-3[^>]*xl:grid-cols-4/, "分类大框须横向并排，不能一类占整行");
-  assert.match(home, /data-feature-category[^>]*glass/, "每个分类与其入口共用独立大框");
-  assert.match(home, /to=\{to\}/);
-  assert.doesNotMatch(layout, /<Navigate/);
-  assert.match(financeAgent, /<QuickAiConnect/);
-  assert.match(financeAgent, /disabled=\{chat.loading \|\| !configured\}/);
-  assert.match(financeAgent, /今天市场有哪些值得关注的变化/);
-  assert.match(financeAgent, /AI 会按需要联网搜索、取数、计算，并跟进研究任务/);
-  assert.doesNotMatch(financeAgent, /agentEnabled|普通对话|Agent 已关闭/);
-  assert.doesNotMatch(financeAgent, /不会自动取数或收集全网研报|不自动取数、不调用工具/);
+// 2026-11 交互骨架：死代码首页（pages/Home.tsx，没有路由引用）连同首页对话、功能目录一起删除。
+// 研究提案不再用 window.confirm，改成对话里的动作卡（写明任务、耗时、额度；执行后原地变进度）。
+test("AI 侧栏的研究提案是动作卡，不再弹浏览器确认框；快捷问题按页面给，不放泛泛的问题", () => {
+  assert.doesNotMatch(financeAgent, /window\.confirm\(/);
   assert.match(financeAgent, /pending_research/);
-  assert.match(financeAgent, /window.confirm/);
-  assert.doesNotMatch(financeAgent, /200份研报|所有研报/);
+  assert.match(financeAgent, /researchAction\(task, runtime\)/);
+  assert.match(financeAgent, /label: "预计耗时"/);
+  assert.match(financeAgent, /label: "额度"/);
+  assert.match(financeAgent, /backend\.confirmChatResearch\(/, "点「执行」才真的启动");
+  assert.doesNotMatch(financeAgent, /解释一下这个产品能干什么/);
+  assert.doesNotMatch(financeAgent, /agentEnabled|普通对话|Agent 已关闭/);
+  assert.match(coreMessages, /export function AiActionCard/);
+  assert.match(coreMessages, />执行<\/button>/);
+  assert.match(coreMessages, />取消<\/button>/);
+  const router = readFileSync(new URL("../src/verticals/finance/router.tsx", import.meta.url), "utf8");
+  assert.match(router, /workspaceRoute\("\/"\), element: <Moved to="\/watch"/);
+  for (const s of NAV_SECTIONS) for (const p of s.pages) assert.ok(isWorkspacePath(p.to) && navPageOf(p.to), p.to);
 });
 
 test("Core 只在有说明时渲染提醒框，长任务使用统一卡片样式", () => {

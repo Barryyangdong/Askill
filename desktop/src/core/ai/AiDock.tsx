@@ -1,22 +1,27 @@
 /**
- * 固定在右上角的 AI 入口 —— **每一页都有**，点开就聊这一页。
+ * AI 侧栏 —— **每一页都有**，打开就聊这一页。非模态：不遮罩、不抢走页面，边看数据边问。
  *
- * 以前是每个页面各挂一个「问 AI」按钮：只有想起来加的那五页有，其余七页没有。
- * 现在按钮由外壳渲染一份、位置固定，页面只负责**登记自己的上下文**（见 pageContext.tsx）。
+ * - 宽屏（≥1280）：右侧并排，默认 400，左边缘可拖拽（320–560），主内容跟着变窄；
+ * - 窄屏：底部半屏抽屉，同样不加遮罩；
+ * - ⌘J / Ctrl+J 开关（全局快捷键表登记）；开关和宽度记在本机（dockState.ts）。
  *
- * 🔴 这是 Core：它不认识任何行业。文案、免责声明、回答下面挂什么按钮、怎么连后端，
+ * 页面只负责**登记自己的上下文**（见 pageContext.tsx）；按钮在外壳顶栏（`AiDockTrigger`）。
+ *
+ * 🔴 这是 Core：它不认识任何行业。文案、免责声明、回答下面挂什么按钮、怎么连后端、动作卡怎么执行，
  *    全部由垂类通过 props 注入。换个行业只换注入的那一份。
  *
  * 对话本身的正确性（半截回答 / 换页竞态 / 后端 session 归属）在 `useAiChat` 里，
- * **与底部控制台共用同一份** —— 那些坑复制两遍必然有一份先坏，而且坏了看不出来。
+ * **与底部控制台共用同一份**。
  */
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent } from "react";
 import { Trash2, X } from "lucide-react";
 
 import { cn } from "../lib/cn";
+import { useHotkey, formatCombo } from "../lib/hotkeys";
 import { AiComposer, AiMessages } from "./AiMessages";
-import { draftFor, useAiDraftInbox, useAiWired, useCurrentAiPage } from "./pageContext";
-import { type AiSend, useAiChat } from "./useAiChat";
+import { DOCK_MAX, DOCK_MIN, useAiDockState } from "./dockState";
+import { draftFor, useAiDraftInbox, useAiWired, useCurrentAiPage, type AiPage } from "./pageContext";
+import { type AiAction, type AiSend, useAiChat } from "./useAiChat";
 
 export interface AiDockCopy {
   /** 按钮上的字 */
@@ -50,35 +55,74 @@ export interface AiDockProps {
    * 发送、保存、复制用的都是原文。垂类给规则，Core 不认识里面的词。
    */
   displayText?: (text: string) => string;
+  /** 页面没登记快捷问题时，按页面给 3 个（垂类给）；页面登记了就用页面的 */
+  suggestionsFor?: (page: AiPage) => string[];
+  /** 动作卡执行：返回执行后的状态（进度文字等）。Core 只管显示 */
+  runAction?: (action: AiAction, signal: AbortSignal) => Promise<Partial<AiAction>>;
+  /** 动作卡执行后原地的进度（例如轮询任务状态） */
+  renderActionProgress?: (action: AiAction) => ReactNode;
 }
 
-/** 浮动按钮和外壳右上角其它按钮之间留的空 */
-const TRIGGER_GAP = 12;
+/** 宽屏并排的门槛 */
+export const DOCK_SIDE_QUERY = "(min-width: 1280px)";
 
-export function AiDock({ send, configured, copy, renderReplyActions, renderReply, renderSetup, displayText }: AiDockProps) {
-  const wired = useAiWired();
+function useMedia(query: string) {
+  const [m, setM] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);
+  useEffect(() => {
+    const q = window.matchMedia(query);
+    const on = () => setM(q.matches);
+    q.addEventListener("change", on);
+    return () => q.removeEventListener("change", on);
+  }, [query]);
+  return m;
+}
+
+/** 没有页面登记时用的一份（这一页没数据可给，照样能问一般问题，但要说清楚） */
+const NO_PAGE: AiPage = { key: "general", title: "通用", context: "", suggestions: [] };
+
+/**
+ * 顶栏上的入口：「AI ⌘J」，普通幽灵按钮，不发光、不用魔法棒图标。
+ * 数据没取到时照样能点（面板里说清楚「本页数据未就绪」），不再变灰。
+ */
+export function AiDockTrigger({ label }: { label: string }) {
+  const open = useAiDockState((s) => s.open);
+  const toggle = useAiDockState((s) => s.toggle);
   const page = useCurrentAiPage();
-  const [open, setOpen] = useState(false);
-  // 按钮浮在外壳顶栏的右上角。外壳按 `--ai-trigger-space`（按钮实际宽度 + 间隔）给它让位，按钮不在就是 0。
-  // 原来外壳写死让 112px:手机系统字体放大 1.3 倍时只剩 1px,再大就压住旁边的按钮;文案改长也一样。
+  const wired = useAiWired();
   const triggerRef = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    const el = triggerRef.current;
-    if (!el) return;
-    const root = document.documentElement;
-    const apply = () => root.style.setProperty("--ai-trigger-space", `${Math.ceil(el.getBoundingClientRect().width) + TRIGGER_GAP}px`);
-    apply();
-    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(apply);
-    ro?.observe(el);
-    return () => { ro?.disconnect(); root.style.removeProperty("--ai-trigger-space"); };
-  }, []);
-  const chat = useAiChat(page?.key ?? "", send);
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const pageKey = page?.key ?? "";
+  return (
+    <button ref={triggerRef} type="button" onClick={toggle} aria-expanded={open} aria-controls="ai-dock"
+      aria-keyshortcuts="Meta+J Control+J"
+      title={!wired ? "AI 入口没接上（AiPageProvider 未挂载）" : page ? `${label} · ${page.title}${page.context ? "" : "（本页数据还没取到）"}` : `${label} · 这一页没有登记数据`}
+      className={cn("ai-chat-trigger inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium", open ? "bg-layer text-1" : "text-2 hover:text-1")}>
+      <span className="rounded-xs bg-layer px-1 font-mono text-micro font-semibold text-1">{label}</span>
+      <kbd className="hidden font-sans text-micro font-normal text-3 sm:inline">{formatCombo("mod+j")}</kbd>
+    </button>
+  );
+}
+
+export function AiDock({ send, configured, copy, renderReplyActions, renderReply, renderSetup, displayText, suggestionsFor, runAction, renderActionProgress }: AiDockProps) {
+  const registered = useCurrentAiPage();
+  const page = registered ?? NO_PAGE;
+  const open = useAiDockState((s) => s.open);
+  const setOpen = useAiDockState((s) => s.setOpen);
+  const width = useAiDockState((s) => s.width);
+  const setWidth = useAiDockState((s) => s.setWidth);
+  const side = useMedia(DOCK_SIDE_QUERY);
+  const chat = useAiChat(page.key, send);
+  const panelRef = useRef<HTMLElement>(null);
+  const pageKey = page.key;
   // 输入框里的字记在哪一页名下：换了页就不再显示上一页没发出去的字
   const [input, setInput] = useState({ key: "", text: "" });
   const text = input.key === pageKey ? input.text : "";
   const setText = useCallback((t: string) => setInput({ key: pageKey, text: t }), [pageKey]);
+
+  // ⌘J / Ctrl+J：打开（或关闭）AI 侧栏；打开时焦点进输入框，关上时还给页面
+  useHotkey("mod+j", () => {
+    const next = !useAiDockState.getState().open;
+    setOpen(next);
+    if (next) requestAnimationFrame(() => panelRef.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus());
+  }, { description: "打开 / 关闭 AI", group: "通用", allowInInput: true });
 
   // 页面放进来的文字（useAiDraft）：打开面板、填进输入框，**不替用户发送**
   const [draft, takeDraft] = useAiDraftInbox();
@@ -91,139 +135,159 @@ export function AiDock({ send, configured, copy, renderReplyActions, renderReply
     setOpen(true);
   }, [draft, pageKey, takeDraft]);
 
-  const close = useCallback(() => {
-    dialogRef.current?.close();
-    setOpen(false);
-    triggerRef.current?.focus();
-  }, []);
-
-  // ⌘J / Ctrl+J：打开（或关闭）AI 面板
+  // 打开时焦点进侧栏（输入框，没配模型时是第一个按钮），记下是谁打开的；Esc 关掉并把焦点还回去
+  const opener = useRef<HTMLElement | null>(null);
+  // 刷新页面时侧栏本来就开着：不抢页面的焦点，只有「这次打开」才把焦点移进来
+  const wasOpen = useRef(open);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "j") return;
-      if (!page) return;
-      e.preventDefault();
-      if (open) close(); else setOpen(true);
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, page, close]);
-  const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current;
-    if (open && dialog && !dialog.open) dialog.showModal();
-  }, [open, pageKey]);
+    if (!open) { wasOpen.current = false; return; }
+    if (wasOpen.current) return;
+    wasOpen.current = true;
+    const active = document.activeElement as HTMLElement | null;
+    if (active && !panelRef.current?.contains(active)) opener.current = active;
+    requestAnimationFrame(() => {
+      const panel = panelRef.current;
+      if (!panel || panel.contains(document.activeElement)) return;
+      // 先进输入框；没配模型时进正文里的第一个操作（接入 AI），都没有才落到标题栏按钮
+      const body = [...panel.querySelectorAll<HTMLElement>("textarea, a[href], button:not(:disabled)")];
+      (body.find((el) => el.tagName === "TEXTAREA") ?? body.find((el) => !el.closest(".ai-surface-header")) ?? body[0])?.focus();
+    });
+  }, [open]);
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    if (e.key !== "Escape" || e.defaultPrevented) return;
+    e.preventDefault();
+    setOpen(false);
+    if (opener.current?.isConnected) opener.current.focus();
+  };
 
   // 每轮都把本页内容带上：后端那条线程是进程内的，服务重启后它什么都不记得，
   // 而用户不会知道服务重启过 —— 带着上下文问，重启前后都答得上来。
   // 🔴 登记了页面但上下文是空串时,**要说出来**,不能发一个裸问题:
   //    那样模型会凭自己的知识答一段看着正常的话,而用户以为它读的是这一页的数据。
   const decorate = (q: string) => {
-    if (!page) return q;                       // 按钮本就点不动,兜底而已
+    if (!registered) return `【当前页面：没有登记数据】\n（这一页没有可给的数据。请如实说明看不到页面数据，只回答一般性问题。）\n\n【问题】\n${q}`;
     const body = page.context
       ? page.context
       : "（这一页的数据还没取到 / 是空的。请如实说明看不到本页数据，不要凭一般知识作答。）";
     return `【当前页面：${page.title}】\n${body}\n\n【问题】\n${q}`;
   };
 
+  // 动作卡：执行 / 取消。执行中的请求跟着侧栏走，关页面不影响后台任务本身
+  const actionCtl = useRef(new Map<string, AbortController>());
+  const onAction = (a: AiAction, run: boolean) => {
+    if (!run) { chat.updateAction(a.id, { state: "cancelled", progress: "已取消，没有执行。" }); return; }
+    if (!runAction) return;
+    const ctl = new AbortController();
+    actionCtl.current.set(a.id, ctl);
+    chat.updateAction(a.id, { state: "running", progress: "正在提交" });
+    runAction(a, ctl.signal)
+      .then((patch) => chat.updateAction(a.id, { state: "done", ...patch }))
+      .catch((e: unknown) => chat.updateAction(a.id, { state: "failed", progress: e instanceof Error ? e.message : String(e) }))
+      .finally(() => actionCtl.current.delete(a.id));
+  };
+  useEffect(() => () => { for (const c of actionCtl.current.values()) c.abort(); }, []);
+
+  // 左边缘拖拽调宽
+  const drag = useRef<{ x: number; w: number } | null>(null);
+  const startDrag = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { x: e.clientX, w: width };
+  };
+  const moveDrag = (e: PointerEvent<HTMLDivElement>) => {
+    if (!drag.current) return;
+    setWidth(drag.current.w + (drag.current.x - e.clientX));
+  };
+
+  if (!open) return null;
+  const suggestions = (page.suggestions?.length ? page.suggestions : suggestionsFor?.(page) ?? []).slice(0, 3);
+
   return (
-    <>
-      <button
-        ref={triggerRef}
-        onClick={() => setOpen(true)}
-        aria-haspopup="dialog"
-        aria-expanded={open && !!page}
-        disabled={!page}
-        title={
-          !wired ? "AI 入口没接上（AiPageProvider 未挂载）"
-            : page ? `${copy.trigger} · ${page.title}${page.context ? "" : "（本页数据还没取到）"}`
-            : "这一页还没有可聊的内容"
-        }
-        aria-keyshortcuts={mac ? "Meta+J" : "Control+J"}
-        className={cn(
-          "ai-chat-trigger fixed right-4 top-2 z-40 inline-flex h-7 items-center gap-1.5 px-2.5",
-          "text-xs font-medium transition-colors",
-          !page && "cursor-not-allowed",
-        )}
-      >
-        {copy.trigger}
-        <kbd className="hidden font-sans text-xs font-normal text-3 sm:inline">{mac ? "⌘J" : "Ctrl J"}</kbd>
-      </button>
-
-      {open && page && (
-        <dialog ref={dialogRef} aria-label={copy.panel + " · " + page.title}
-          onCancel={event => { event.preventDefault(); close(); }}
-          onClick={event => { if (event.target === event.currentTarget) close(); }}
-          className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none justify-end border-0 bg-transparent p-0 text-foreground open:flex backdrop:bg-black/40">
-          <aside className="ai-surface ai-dock-panel relative m-2 flex w-full max-w-[400px] flex-col overflow-hidden">
-            <div className="ai-surface-header flex h-11 shrink-0 items-center justify-between gap-2 px-3">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="shrink-0 rounded-xs bg-layer px-1 font-mono text-xs font-semibold text-1">AI</span>
-                <span className="truncate text-sm font-semibold">{page.title}</span>
-                {copy.runtime && (
-                  <span data-agent-runtime className="flex min-w-0 items-center gap-1.5 text-xs text-3">
-                    <span className="status-dot" style={{ background: `hsl(var(${configured ? "--live" : "--offline"}))` }} aria-hidden="true" />
-                    <span className="truncate">{copy.runtime}</span>
-                  </span>
-                )}
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                {chat.msgs.length > 0 && (
-                  <button onClick={chat.clear} title="清空本页对话" aria-label="清空本页对话"
-                    className="grid h-7 w-7 place-items-center rounded text-3 hover:bg-layer hover:text-1">
-                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  </button>
-                )}
-                <button onClick={close} aria-label="关闭" className="grid h-7 w-7 place-items-center rounded text-3 hover:bg-layer hover:text-1">
-                  <X className="h-4 w-4" strokeWidth={1.75} />
-                </button>
-              </div>
-            </div>
-
-            {!configured ? (
-              <div className="flex-1 space-y-4 overflow-auto p-4 text-sm">
-                <div className="rounded bg-layer p-3 text-xs text-2">
-                  {copy.notice}
-                </div>
-                <div>
-                  <p className="mb-1.5 text-xs font-medium text-2">将随提问发给 AI 的本页内容：</p>
-                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-layer p-3 font-mono text-micro leading-relaxed text-2">
-{displayText ? displayText(page.context) : page.context}
-                  </pre>
-                </div>
-                {renderSetup?.()}
-              </div>
-            ) : (
-              <>
-                <AiMessages
-                  msgs={chat.msgs}
-                  loading={chat.loading}
-                    progress={chat.progress}
-                    recoverableQuestion={chat.recoverableQuestion}
-                    onRecover={question => { if (!text) setText(question); }}
-                  err={chat.err}
-                  info={chat.info}
-                  renderReply={renderReply}
-                  notice={copy.notice}
-                  suggestions={page.suggestions}
-                  onPick={(x) => void chat.submit(x, decorate)}
-                  renderReplyActions={renderReplyActions}
-                  displayText={displayText}
-                />
-                <AiComposer
-                  placeholder={copy.placeholder}
-                  value={text}
-                  onValueChange={setText}
-                  disabled={chat.loading}
-                  onStop={chat.loading ? chat.abort : undefined}
-                  onSend={(t) => void chat.submit(t, decorate)}
-                />
-              </>
-            )}
-          </aside>
-        </dialog>
+    <aside ref={panelRef} id="ai-dock" aria-label={`${copy.panel} · ${page.title}`} onKeyDown={onKeyDown}
+      style={side ? { width } : undefined}
+      className={cn(
+        "ai-surface ai-dock-panel flex shrink-0 flex-col overflow-hidden",
+        side ? "relative h-full border-l border-line" : "fixed inset-x-0 bottom-0 z-40 h-[55dvh] border-t border-line shadow-float",
+      )}>
+      {side && (
+        <div role="separator" aria-orientation="vertical" aria-label="拖动调整 AI 侧栏宽度" tabIndex={0}
+          aria-valuemin={DOCK_MIN} aria-valuemax={DOCK_MAX} aria-valuenow={width}
+          onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}
+          onKeyDown={(e) => { if (e.key === "ArrowLeft") { e.preventDefault(); setWidth(width + 20); } if (e.key === "ArrowRight") { e.preventDefault(); setWidth(width - 20); } }}
+          className="ai-dock-resize absolute inset-y-0 left-0 z-10 w-1 cursor-col-resize" />
       )}
-    </>
+      <div className="ai-surface-header flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line px-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="shrink-0 rounded-xs bg-layer px-1 font-mono text-xs font-semibold text-1">AI</span>
+          <span className="truncate text-sm font-semibold">{page.title}</span>
+          {copy.runtime && (
+            <span data-agent-runtime className="flex min-w-0 items-center gap-1.5 text-xs text-3">
+              <span className="status-dot" style={{ background: `hsl(var(${configured ? "--live" : "--offline"}))` }} aria-hidden="true" />
+              <span className="truncate">{copy.runtime}</span>
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {chat.msgs.length > 0 && (
+            <button onClick={chat.clear} title="清空本页对话" aria-label="清空本页对话"
+              className="grid h-7 w-7 place-items-center rounded text-3 hover:bg-layer hover:text-1">
+              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </button>
+          )}
+          <button onClick={() => setOpen(false)} aria-label="关闭 AI 侧栏" title={`关闭  ${formatCombo("mod+j")}`} className="grid h-7 w-7 place-items-center rounded text-3 hover:bg-layer hover:text-1">
+            <X className="h-4 w-4" strokeWidth={1.75} />
+          </button>
+        </div>
+      </div>
+      {registered && !page.context && configured && (
+        <p role="status" className="shrink-0 border-b border-line px-3 py-1.5 text-xs text-3">本页数据还没取到，只能回答一般问题。</p>
+      )}
+      {!registered && configured && (
+        <p role="status" className="shrink-0 border-b border-line px-3 py-1.5 text-xs text-3">这一页没有登记数据，回答不会引用页面上的数字。</p>
+      )}
+
+      {!configured ? (
+        <div className="flex-1 space-y-4 overflow-auto p-4 text-sm">
+          <div className="rounded bg-layer p-3 text-xs text-2">
+            {copy.notice}
+          </div>
+          {registered && <div>
+            <p className="mb-1.5 text-xs font-medium text-2">将随提问发给 AI 的本页内容：</p>
+            <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-layer p-3 font-mono text-micro leading-relaxed text-2">
+{displayText ? displayText(page.context) : page.context}
+            </pre>
+          </div>}
+          {renderSetup?.()}
+        </div>
+      ) : (
+        <>
+          <AiMessages
+            msgs={chat.msgs}
+            loading={chat.loading}
+            progress={chat.progress}
+            recoverableQuestion={chat.recoverableQuestion}
+            onRecover={question => { if (!text) setText(question); }}
+            err={chat.err}
+            info={chat.info}
+            renderReply={renderReply}
+            notice={copy.notice}
+            suggestions={suggestions}
+            onPick={(x) => void chat.submit(x, decorate)}
+            renderReplyActions={renderReplyActions}
+            displayText={displayText}
+            onAction={runAction ? onAction : undefined}
+            renderActionProgress={renderActionProgress}
+          />
+          <AiComposer
+            placeholder={copy.placeholder}
+            value={text}
+            onValueChange={setText}
+            disabled={chat.loading}
+            onStop={chat.loading ? chat.abort : undefined}
+            onSend={(t) => void chat.submit(t, decorate)}
+          />
+        </>
+      )}
+    </aside>
   );
 }
