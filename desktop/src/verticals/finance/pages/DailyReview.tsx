@@ -228,7 +228,10 @@ function useDailyMarket({ section, selectedDay, expectedDay, archived, refreshNo
     loadSeq.current++;
     fetchingRef.current = false;
     if (archived) setPageMeta(archived);
-    void loadPage();
+    // 时态从外面（全局交易日）改了：跟着换，并按新时态取（state 要下一轮渲染才更新，这里直接传）
+    const view = initialMode ?? mode;
+    if (view !== mode) { setMode(view); setReview(""); }
+    void loadPage(false, view);
     // loadPage 每次渲染都是新函数，只在这几个输入变化时重取
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedDay, archived, enabled, initialMode]);

@@ -90,3 +90,67 @@ test("交易日条改日子：地址只动 date / mode，换日子就退出提�
   for (const p of ["/shortline", "/shortline/themes", "/watch", "/watch/intraday"]) assert.ok(tradingDayPath(p), p);
   for (const p of ["/player-analysis", "/backtest", "/distillation", "/settings"]) assert.ok(!tradingDayPath(p), `${p} 的 date / mode 是别的意思`);
 });
+
+test("统一口径：盘中的最新是今天，收盘默认看最近一个已收盘的交易日", async () => {
+  const { latestClosedDay, latestForMode, calendarForMode } = await import("../src/verticals/finance/lib/tradingCalendar.ts");
+  const today: CalendarFacts = { tradingDates: [...dates.slice(0, -1), "2026-11-27", "2026-11-30"], latest: "2026-11-30", phase: "trading" };
+  const at = (hm: string, d = "2026-11-30") => new Date(`${d}T${hm}:00+08:00`);
+  // 交易日盘前 / 盘中：收盘口径是上一交易日（跳过周末）
+  assert.equal(latestClosedDay(today, at("09:00")), "2026-11-27");
+  assert.equal(latestClosedDay(today, at("14:59")), "2026-11-27");
+  assert.equal(latestForMode("intraday", today, at("10:30")), "2026-11-30");
+  assert.equal(latestForMode("close", today, at("10:30")), "2026-11-27");
+  // 15:00 之后今天就收盘了
+  assert.equal(latestClosedDay(today, at("15:00")), "2026-11-30");
+  assert.equal(latestForMode("close", today, at("16:00")), "2026-11-30");
+  // 休市日（周末）：两个口径都是最近交易日
+  const weekend: CalendarFacts = { ...today, latest: "2026-11-27", tradingDates: today.tradingDates.slice(0, -1) };
+  assert.equal(latestForMode("intraday", weekend, at("10:30", "2026-11-29")), "2026-11-27");
+  assert.equal(latestForMode("close", weekend, at("10:30", "2026-11-29")), "2026-11-27");
+  // 收盘时态下，没收盘的今天在日历上算「还没到」
+  assert.equal(dayStatus("2026-11-30", calendarForMode("close", today, at("10:30"))), "future");
+  assert.equal(calendarForMode("intraday", today, at("10:30")), today);
+  // 盘前也算盘中：今天还没有收盘数据
+  assert.equal(defaultMode("2026-11-30", today, at("09:10")), "intraday");
+});
+
+test("全局交易日：时态、最新和钉住的日子按口径算", async () => {
+  const { computeTradingDay } = await import("../src/verticals/finance/lib/tradingDay.ts");
+  const calendar: CalendarFacts = { tradingDates: [...dates, "2026-11-30"], latest: "2026-11-30", phase: "trading" };
+  const base = { picked: null, pickedMode: null, calendar, calendarState: "ready" as const };
+  const at = (hm: string) => new Date(`2026-11-30T${hm}:00+08:00`);
+  // 盘中时段、什么都没选：盘中 · 今天
+  let s = computeTradingDay(base, at("10:30"));
+  assert.deepEqual([s.mode, s.date, s.latest, s.isLatest, s.pinned], ["intraday", "2026-11-30", "2026-11-30", true, false]);
+  // 盘中时段切到收盘：最近已收盘的 11-27，往后走不到今天
+  s = computeTradingDay({ ...base, pickedMode: "close" }, at("10:30"));
+  assert.deepEqual([s.mode, s.date, s.isLatest], ["close", "2026-11-27", true]);
+  assert.equal(stepTradingDay(s.date, 1, s.navCalendar), null);
+  // 收盘时态钉了今天（盘中时段）：落到最近已收盘那天
+  s = computeTradingDay({ ...base, picked: "2026-11-30", pickedMode: "close" }, at("10:30"));
+  assert.equal(s.date, "2026-11-27");
+  // 收盘后：默认就是收盘 · 今天
+  s = computeTradingDay(base, at("16:00"));
+  assert.deepEqual([s.mode, s.date, s.isLatest], ["close", "2026-11-30", true]);
+  // 钉了更早的一天（旧链接 ?date=）：收盘时态，没钉时态时还能一路走回今天
+  s = computeTradingDay({ ...base, picked: "2026-11-20" }, at("10:30"));
+  assert.deepEqual([s.mode, s.date, s.pinned], ["close", "2026-11-20", true]);
+  assert.equal(stepTradingDay("2026-11-27", 1, s.navCalendar), "2026-11-30");
+  // 日历没取到：兜底按工作日估计（不报错）
+  s = computeTradingDay({ ...base, calendar: { tradingDates: [], latest: null, phase: null }, calendarState: "failed" }, at("10:30"));
+  assert.equal(s.verified, false);
+  assert.match(s.date, /^\d{4}-\d{2}-\d{2}$/);
+});
+
+test("今日页按全局交易日决定看实时台还是回看时点快照", async () => {
+  const { watchView } = await import("../src/verticals/finance/lib/tradingDay.ts");
+  const calendar: CalendarFacts = { tradingDates: [...dates, "2026-11-30"], latest: "2026-11-30", phase: "trading" };
+  const at = (hm: string) => new Date(`2026-11-30T${hm}:00+08:00`);
+  assert.deepEqual(watchView({ date: "2026-11-30", mode: "intraday", pinned: false, calendar }, at("10:30")), { date: null, stage: undefined });
+  assert.deepEqual(watchView({ date: "2026-11-27", mode: "close", pinned: false, calendar }, at("10:30")), { date: "2026-11-27" }, "盘中时段切收盘：回看上一交易日");
+  assert.deepEqual(watchView({ date: "2026-11-30", mode: "close", pinned: false, calendar }, at("16:00")), { date: null, stage: "closed" });
+  assert.deepEqual(watchView({ date: "2026-11-30", mode: "intraday", pinned: false, calendar }, at("16:00")), { date: null, stage: "live" }, "收盘后明确切到盘中");
+  assert.deepEqual(watchView({ date: "2026-11-20", mode: "close", pinned: true, calendar }, at("10:30")), { date: "2026-11-20" });
+  const weekend: CalendarFacts = { tradingDates: dates, latest: "2026-11-27", phase: "non_trading_day" };
+  assert.deepEqual(watchView({ date: "2026-11-27", mode: "close", pinned: false, calendar: weekend }, new Date("2026-11-29T10:00:00+08:00")), { date: null, stage: "closed" }, "休市日跟着最新：看实时台的收盘后视图");
+});

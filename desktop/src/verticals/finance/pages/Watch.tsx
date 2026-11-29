@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Disclaimer } from "@/components/ui/Disclaimer";
@@ -7,23 +6,25 @@ import { cn } from "@/lib/utils";
 import { IntradayTab, useIntraday } from "@/shortline/IntradayTab";
 import { TodayDesk, type TodayStage } from "@/shortline/TodayDesk";
 import { useWatchPoll } from "@/shortline/useWatchPoll";
+import { usePageTradingDay, watchView } from "@/lib/tradingDay";
 import "../review/review.css";
 import "../shortline/todayDesk.css";
 
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * 今日（盯盘）：按交易阶段切换主视图（盘前 / 竞价 / 盘中 / 收盘后），见 shortline/TodayDesk.tsx。
  * 不再有「实时动态 / 竞价与盘中」两层 Tab、页头「游资观点台」按钮和页面里的告警列表（数据源问题收进状态行的「数据」入口）。
  *
- * 接线（之后接全局交易日条）：
- * - date：看哪一天。不给 = 今天（实时）；给了历史日期 = 回看那天存下的竞价与盘中时点快照。现在从地址 ?date= 读。
+ * 接线：日期和盘中 / 收盘读全局交易日（useTradingDay，与地址 ?date=&mode= 同步，旧链接照常用），规则见 watchView。
+ * props 仍可覆盖（测试、嵌入）：
+ * - date：看哪一天。null = 今天（实时）；历史日期 = 回看那天存下的竞价与盘中时点快照。
  * - stage：盘前 / 竞价 / 盘中 / 收盘后。不给 = 按后端轮询回来的交易阶段。
  */
-export function Watch({ date: dateProp, stage }: { date?: string | null; stage?: TodayStage } = {}) {
-  const [params] = useSearchParams();
-  const picked = params.get("date");
-  const date = dateProp !== undefined ? dateProp : picked && ISO_DAY.test(picked) ? picked : null;
+export function Watch({ date: dateProp, stage: stageProp }: { date?: string | null; stage?: TodayStage } = {}) {
+  const td = usePageTradingDay();
+  const view = watchView(td);
+  const date = dateProp !== undefined ? dateProp : view.date;
+  const stage = stageProp ?? (dateProp !== undefined ? undefined : view.stage);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [busy, setBusy] = useState(false);
 

@@ -11,11 +11,14 @@ import { useLocation, useSearchParams } from "react-router-dom";
 import { create } from "zustand";
 
 import {
-  EMPTY_CALENDAR, ISO_DAY, addDays, beijingToday, calendarFromEnvelope, defaultMode, isWeekend, snapToTradingDay, stepTradingDay,
+  EMPTY_CALENDAR, ISO_DAY, addDays, beijingToday, calendarForMode, calendarFromEnvelope, defaultMode, isWeekend, sessionPhaseNow, snapToTradingDay, stepTradingDay,
   type CalendarFacts, type TradingMode,
 } from "./tradingCalendar.ts";
 
 export type { TradingMode } from "./tradingCalendar.ts";
+
+const readDate = (v: string | null) => (v && ISO_DAY.test(v) ? v : null);
+const readMode = (v: string | null): TradingMode | null => (v === "intraday" || v === "close" ? v : null);
 
 type CalendarState = "idle" | "loading" | "ready" | "failed";
 
@@ -27,12 +30,26 @@ interface TradingDayStore {
   calendar: CalendarFacts;
   calendarState: CalendarState;
   calendarError: string | null;
+  /** 此刻的交易时段（盘前 / 盘中 / 收盘后 …）：时段一变，「最新」和默认时态跟着重算 */
+  phase: string;
   set: (patch: Partial<Pick<TradingDayStore, "picked" | "pickedMode">>) => void;
 }
 
+/**
+ * 首屏直接从地址读一次（旧书签 `?date=` / `?mode=`）：不等外壳里的同步 effect，
+ * 否则子页面的 effect 先跑，会先按「最新」取一遍数再换成地址里那天。
+ */
+function initialFromLocation(): Pick<TradingDayStore, "picked" | "pickedMode"> {
+  try {
+    if (typeof window === "undefined" || !tradingDayPath(window.location.pathname)) return { picked: null, pickedMode: null };
+    const q = new URLSearchParams(window.location.search);
+    return { picked: readDate(q.get("date")), pickedMode: readMode(q.get("mode")) };
+  } catch { return { picked: null, pickedMode: null }; }
+}
+
 export const useTradingDayStore = create<TradingDayStore>((set) => ({
-  picked: null,
-  pickedMode: null,
+  ...initialFromLocation(),
+  phase: "",
   calendar: EMPTY_CALENDAR,
   calendarState: "idle",
   calendarError: null,
@@ -90,11 +107,16 @@ export interface TradingDay {
   /** 生效的交易日（YYYY-MM-DD） */
   date: string;
   mode: TradingMode;
-  /** 看的是最近一个交易日 */
+  /** 看的是这个时态下最新的那天 */
   isLatest: boolean;
-  /** 最近一个交易日 */
+  /** 这个时态下最新的那天：盘中 = 最新交易日（今天是交易日就是今天）；收盘 = 最近一个已收盘的交易日 */
   latest: string;
+  /** 用户在条上 / 地址里指定了日子（false = 跟着最新） */
+  pinned: boolean;
+  /** 原始交易日历（latest = 最新交易日，不分时态） */
   calendar: CalendarFacts;
+  /** 按当前时态裁过的日历：步进、月历都用它（收盘时态下没收盘的今天算「还没到」） */
+  navCalendar: CalendarFacts;
   /** 日历是 baostock 核对过的（false = 按工作日估计） */
   verified: boolean;
   calendarState: CalendarState;
@@ -106,18 +128,26 @@ export interface TradingDay {
   goLatest: () => void;
 }
 
-export type TradingDayState = Pick<TradingDay, "date" | "mode" | "isLatest" | "latest" | "calendar" | "verified" | "calendarState">;
+export type TradingDayState = Pick<TradingDay, "date" | "mode" | "isLatest" | "latest" | "pinned" | "calendar" | "navCalendar" | "verified" | "calendarState">;
 
-/** 由 store 的几项算出生效的交易日 */
-export function computeTradingDay(s: Pick<TradingDayStore, "picked" | "pickedMode" | "calendar" | "calendarState">): TradingDayState {
+/**
+ * 由 store 的几项算出生效的交易日。统一口径：
+ * - 时态：用户选了就听用户的；没选时，今天是交易日且没收盘、看的又是今天 → 盘中，其余收盘（defaultMode）。
+ * - 「最新」随时态走：盘中 = 最新交易日（今天）；收盘 = 最近一个已收盘的交易日（盘中时段是上一交易日）。
+ * - 选的日子晚于该时态的最新（比如盘中时段切到收盘、而选的是今天）→ 落到最新。
+ */
+export function computeTradingDay(s: Pick<TradingDayStore, "picked" | "pickedMode" | "calendar" | "calendarState">, now = new Date()): TradingDayState {
   const cal = effectiveCalendar(s);
-  const latest = cal.latest!;
-  const date = s.picked && s.picked <= latest ? s.picked : latest;
+  const mode = s.pickedMode ?? defaultMode(s.picked && s.picked < cal.latest! ? s.picked : cal.latest!, cal, now);
+  const latest = calendarForMode(mode, cal, now).latest!;
+  // 用户钉了时态才按时态限制能走到哪天；时态跟着日子走时（没钉），能一路走回今天，走到今天自动变回盘中
+  const navCalendar = s.pickedMode ? calendarForMode(s.pickedMode, cal, now) : cal;
+  const date = s.picked && s.picked <= navCalendar.latest! ? s.picked : latest;
   return {
-    date, latest, calendar: cal, calendarState: s.calendarState,
+    date, latest, mode, calendar: cal, navCalendar, calendarState: s.calendarState,
     verified: s.calendarState === "ready",
     isLatest: date === latest,
-    mode: s.pickedMode ?? defaultMode(date, cal),
+    pinned: Boolean(s.picked),
   };
 }
 
@@ -129,9 +159,12 @@ export const tradingDayActions = {
   setDate(day: string | null) {
     const s = useTradingDayStore.getState();
     if (day === null || !ISO_DAY.test(day)) { s.set({ picked: null }); return; }
+    // 先按「选了这天」算时态，再看它是不是该时态下的最新：是就不钉住（之后跟着最新走）
     const cal = effectiveCalendar(s);
     const snapped = snapToTradingDay(day, cal);
-    s.set({ picked: snapped === cal.latest ? null : snapped });
+    //（比较的是「不钉住时」会落到哪天：盘中时段没选时态时，选昨天要钉住，不然又回到今天）
+    const unpinned = computeTradingDay({ ...s, picked: null });
+    s.set({ picked: unpinned.date === snapped ? null : snapped });
   },
   setMode(mode: TradingMode | null) {
     useTradingDayStore.getState().set({ pickedMode: mode });
@@ -141,14 +174,15 @@ export const tradingDayActions = {
     tradingDayActions.setMode(mode === "intraday" ? "close" : "intraday");
   },
   step(dir: 1 | -1): boolean {
-    const { date, calendar } = tradingDayActions.state();
-    const next = stepTradingDay(date, dir, calendar);
+    const { date, navCalendar } = tradingDayActions.state();
+    const next = stepTradingDay(date, dir, navCalendar);
     if (!next) return false;
     tradingDayActions.setDate(next);
     return true;
   },
+  /** 回到当前时态下的最新那天（盘中 = 今天；收盘 = 最近已收盘的交易日）；时态不动 */
   goLatest() {
-    useTradingDayStore.getState().set({ picked: null, pickedMode: null });
+    useTradingDayStore.getState().set({ picked: null });
   },
 };
 
@@ -157,6 +191,8 @@ export function useTradingDay(): TradingDay {
   const pickedMode = useTradingDayStore((s) => s.pickedMode);
   const calendar = useTradingDayStore((s) => s.calendar);
   const calendarState = useTradingDayStore((s) => s.calendarState);
+  // 时段变了（09:30 / 15:00）要重算「最新」和默认时态
+  useTradingDayStore((s) => s.phase);
   useEffect(() => { void loadTradingCalendar(); }, []);
   const state = computeTradingDay({ picked, pickedMode, calendar, calendarState });
   const setDate = useCallback((d: string | null) => tradingDayActions.setDate(d), []);
@@ -165,6 +201,42 @@ export function useTradingDay(): TradingDay {
   const step = useCallback((dir: 1 | -1) => tradingDayActions.step(dir), []);
   const goLatest = useCallback(() => tradingDayActions.goLatest(), []);
   return { ...state, setDate, setMode, toggleMode, step, goLatest };
+}
+
+/**
+ * 全局交易日 → 今日页看什么（纯函数，单测在 test/trading_day.test.ts）。
+ * - 跟着最新：看今天的实时台（休市日按收盘后看上一交易日，TodayDesk 自己处理）；
+ *   只有「收盘」时态且最近已收盘的那天不是最新交易日（盘中时段切到收盘）时，回看那天的时点快照。
+ * - 钉了某天：是今天 → 实时台；更早 → 回看那天的竞价与盘中时点快照。
+ * - 阶段：收盘时态 → 收盘后视图；盘中时态但已收盘 / 休市（用户明确切到盘中）→ 盘中视图；其余按后端轮询的阶段。
+ */
+export function watchView(td: Pick<TradingDay, "date" | "mode" | "pinned" | "calendar">, now = new Date()): { date: string | null; stage?: "pre" | "auction" | "live" | "closed" } {
+  const today = beijingToday(now);
+  const replay = td.pinned ? td.date !== today : td.mode === "close" && td.date !== td.calendar.latest;
+  if (replay) return { date: td.date };
+  if (td.mode === "close") return { date: null, stage: "closed" };
+  const phase = sessionPhaseNow(td.calendar, now);
+  return { date: null, stage: phase === "post_close" || phase === "non_trading_day" ? "live" : undefined };
+}
+
+/**
+ * 页面用的交易日：和 useTradingDay 一样，但地址里的 `?date=` / `?mode=` 优先。
+ * 地址是页面的事实来源 —— 旧书签、站内带日期的链接、浏览器后退，第一次渲染就是那天，
+ * 不用等外壳里的同步把它写进全局（那之前子页面的 effect 已经按「最新」取过一遍了）。
+ * 交易日条改了日子：先改全局，同步随即写回地址，页面跟着地址走。
+ */
+export function usePageTradingDay(): TradingDay {
+  const td = useTradingDay();
+  const picked = useTradingDayStore((s) => s.picked);
+  const pickedMode = useTradingDayStore((s) => s.pickedMode);
+  const { pathname } = useLocation();
+  const [params] = useSearchParams();
+  const urlDate = readDate(params.get("date"));
+  const urlMode = readMode(params.get("mode"));
+  if (!tradingDayPath(pathname) || (!urlDate && !urlMode)) return td;
+  if ((urlDate ?? picked) === picked && (urlMode ?? pickedMode) === pickedMode) return td;
+  const state = computeTradingDay({ picked: urlDate ?? picked, pickedMode: urlMode ?? pickedMode, calendar: td.calendar, calendarState: td.calendarState });
+  return { ...td, ...state };
 }
 
 /** 认交易日的页面：只在这些地址上读写 `?date=` / `?mode=` */
@@ -184,8 +256,6 @@ export function paramsForTradingDay(prev: URLSearchParams, picked: string | null
   return next;
 }
 
-const readDate = (v: string | null) => (v && ISO_DAY.test(v) ? v : null);
-const readMode = (v: string | null): TradingMode | null => (v === "intraday" || v === "close" ? v : null);
 
 /**
  * 地址 ⇄ 交易日。挂在外壳里一次。
@@ -206,6 +276,17 @@ export function TradingDayUrlSync() {
   const storeSig = `${picked ?? ""}|${pickedMode ?? ""}`;
 
   useEffect(() => { void loadTradingCalendar(); }, []);
+  // 每 30 秒看一眼交易时段：跨过 09:30 / 15:00 时让各页按新口径重算（收盘后「最新已收盘」变成今天）
+  useEffect(() => {
+    const tick = () => {
+      const st = useTradingDayStore.getState();
+      const phase = sessionPhaseNow(effectiveCalendar(st));
+      if (phase !== st.phase) useTradingDayStore.setState({ phase });
+    };
+    tick();
+    const id = window.setInterval(tick, 30_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   useEffect(() => {
     // 🔴 store 的值现读，不用渲染时的闭包：开发模式下 effect 会跑两遍，第二遍的闭包还是旧值，

@@ -22,6 +22,7 @@ import { StructureTab } from "@/shortline/StructureTab";
 import type { EmotionResult } from "@/shortline/types";
 import { navTitle } from "@/lib/nav";
 import { reviewNavigation } from "@/lib/reviewNavigation";
+import { usePageTradingDay } from "@/lib/tradingDay";
 
 type Section = "today" | "themes" | "review" | "weekly" | "verify";
 type Tab = Section | "weekreview" | "market-report" | "history" | "samples" | "structure";
@@ -35,7 +36,6 @@ const STATISTICS: PageTab<Tab>[] = [
 ];
 const isTab = (v: string | undefined): v is Tab => v === "today" || v === "themes" || v === "verify"
   || REPORTS.some(option => option.key === v) || STATISTICS.some(option => option.key === v);
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /** 选的日子不能复盘:整页一句话说清,不在每一块里各报一遍 */
 function BadDay({ why, onReset }: { why: string; onReset: (() => void) | null }) {
@@ -51,7 +51,8 @@ const ALL_LOADING: TodayPanels = { emotion: LOADING, facts: LOADING, themes: LOA
 
 /**
  * 情绪复盘:短线情绪的温度、钱亏在哪、钱在哪些题材。
- * 看哪一天由地址里的 `?date=` 说了算;不给就用后端算的业务日(盘中看上一个交易日,收盘后看当天)。
+ * 看哪一天、盘中还是收盘由全局交易日（顶栏交易日条，useTradingDay）说了算；它和地址里的 `?date=&mode=` 双向同步，旧链接照常用。
+ * 跟着「最新」时不带日期去取，用后端算的业务日（盘中看上一个交易日，收盘后看当天）。
  * 🔴 屏上的日期一律用后端回来的那天,不用浏览器本地"今天"。
  */
 export function Shortline() {
@@ -66,19 +67,21 @@ export function Shortline() {
     if (origin?.source === 'inbox-message' && typeof origin.key === 'string') navigate(-1);
     else navigate('/inbox');
   };
-  // Date changes start a new workspace; no previous-day panels or generated text flash.
-  return <>{params.get('reminder') && <p role="note" className="mb-3 text-sm">{params.get('reminder')==='premarket'?`提醒日 ${params.get('reminderDay')??'未记录'}；前一交易日样本 ${requested}`:`收盘摘要业务日 ${requested}；此页展示历史情绪，完整摘要请返回原消息。`} <button type="button" onClick={backToInbox} className="text-primary underline">返回提醒</button></p>}<ReviewWorkspace key={requested && ISO_DAY.test(requested) ? requested : 'default'} /></>;
+  // 换日子不再整页重挂：盘面按日重取、丢弃旧日结果（useMarketReview），表头按序号只认最后一次
+  return <>{params.get('reminder') && <p role="note" className="mb-3 text-sm">{params.get('reminder')==='premarket'?`提醒日 ${params.get('reminderDay')??'未记录'}；前一交易日样本 ${requested}`:`收盘摘要业务日 ${requested}；此页展示历史情绪，完整摘要请返回原消息。`} <button type="button" onClick={backToInbox} className="text-primary underline">返回提醒</button></p>}<ReviewWorkspace /></>;
 }
 function ReviewWorkspace() {
   const { tab: rawTab } = useParams();
   const tab: Tab = isTab(rawTab) ? rawTab : "today";
   const navigate = useNavigate();
   const location = useLocation();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
+  const td = usePageTradingDay();
   const reports = REPORTS.some(option => option.key === tab);
   const statistics = STATISTICS.some(option => option.key === tab);
-  const picked = params.get("date");
-  const date = picked && ISO_DAY.test(picked) ? picked : undefined;
+  // 跟着最新 → 不带日期（后端默认复盘日）；钉了某天 → 那天
+  const date = td.pinned ? td.date : undefined;
+  const live = td.mode === "intraday" && !date;
 
   const [head, setHead] = useState<DayHead | null>(null);
   const [defaultDay, setDefaultDay] = useState<string | null>(null);
@@ -150,15 +153,8 @@ function ReviewWorkspace() {
     setRefreshNonce((n) => n + 1);
   };
 
-  const setDate = (d: string | null) => setParams((prev) => {
-    const next = new URLSearchParams(prev);
-    if (d) next.set("date", d); else next.delete("date");
-    next.delete("sampleDate");
-    // A manual date choice leaves the original reminder's context.
-    next.delete("reminder");
-    next.delete("reminderDay");
-    return next;
-  });
+  // 回到默认复盘日：交给全局交易日（顺带清掉 sampleDate / 提醒上下文，见 paramsForTradingDay）
+  const resetDay = () => td.goLatest();
   const pickTab = (t: Tab, focusVerifyPlan = false, theme?: string) => {
     if (t === tab) return;
     const { to, replace, state } = reviewNavigation(t === "today" ? "/shortline" : `/shortline/${t}`, params.toString(), location.state,
@@ -191,7 +187,7 @@ function ReviewWorkspace() {
 
       {head?.contextError && !noDay && (
         <p className="mb-3 text-xs alert-error">
-          没拿到交易日历:{head.contextError}。{date ? "按你选的日期去取。" : "选一个日期再看。"}
+          没拿到交易日历:{head.contextError}。{date ? "按你选的日期去取。" : "在顶栏交易日条上选一个日期再看。"}
         </p>
       )}
       {(reports || statistics) && (
@@ -201,11 +197,11 @@ function ReviewWorkspace() {
         </div>
       )}
 
-      {bad ? <BadDay why={bad} onReset={date ? () => setDate(null) : null} />
-        : noDay ? <p role="status" className="glass p-6 text-sm text-muted-foreground">没拿到复盘日({noDay}),先不取数。选一个日期再看,或点右上角刷新重试。</p>
-        : tab === "today" && marketReady ? <ReviewBoard day={day} date={date} recentDay={defaultDay} panels={panels}
+      {bad ? <BadDay why={bad} onReset={date ? resetDay : null} />
+        : noDay ? <p role="status" className="glass p-6 text-sm text-muted-foreground">没拿到复盘日({noDay}),先不取数。在顶栏交易日条上选一个日期再看,或点右上角刷新重试。</p>
+        : tab === "today" && marketReady ? <ReviewBoard day={day} date={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} panels={panels}
             refreshNonce={refreshNonce} onThemes={tag => pickTab("themes", false, tag)} onVerify={() => pickTab("verify", true)} />
-        : tab === "market-report" && marketReady ? <MarketInterpretation day={date} recentDay={defaultDay} refreshNonce={refreshNonce} />
+        : tab === "market-report" && marketReady ? <MarketInterpretation day={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} refreshNonce={refreshNonce} />
         : !viewProps ? <p role="status" className="glass p-6 text-sm text-muted-foreground">正在确定复盘日…</p>
         : tab === "themes" ? <ThemeWorkspace key={day} {...viewProps} />
         : tab === "review" ? <ReviewTab key={day} {...viewProps} />

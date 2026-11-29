@@ -52,6 +52,8 @@ const tick=async()=>{for(let i=0;i<5;i++)await Promise.resolve();};
 function nodes(x:any):any[]{if(!x)return [];if(Array.isArray(x))return x.flatMap(nodes);if(typeof x!=='object')return [];return [x,...nodes(x.props?.children),...nodes(x.props?.actions)];}
 function words(x:any):string{if(x==null)return '';if(Array.isArray(x))return x.map(words).join(' ');if(typeof x==='object')return words(x.props?.children);return String(x);}
 
+// 页面从全局交易日读日期（lib/tradingDay.ts usePageTradingDay，地址 ?date= 优先）；这里按地址模拟
+const pageTradingDay=(params:URLSearchParams)=>({'@/lib/tradingDay':{usePageTradingDay:()=>{const d=params.get('date');return {date:d??'2026-11-16',pinned:!!d,isLatest:!d,mode:'close',latest:'2026-11-16',goLatest(){}};}}});
 test('复盘页头只保留日期，页内统计和报告切换仍保留来源上下文',async()=>{
  let params=new URLSearchParams('symbol=600001&returnTo=%2Fworkbench%3Fsymbol%3D600001');
  let destination:any; let tab='history';
@@ -59,6 +61,7 @@ test('复盘页头只保留日期，页内统计和报告切换仍保留来源�
   'react-router-dom':{useLocation:()=>({state:null}),useNavigate:()=>(to:any)=>{destination=to;},useParams:()=>({tab}),useSearchParams:()=>[params,(update:any)=>{params=update(params);}]},
   '@/shortline/api':{LOADING:{state:'loading'},badDayReason:()=>null,loadEmotion:async()=>({head:{day:'2026-11-16',context:{review_date:'2026-11-16',review_reason:'盘中查看上一交易日'}},defaultDay:'2026-11-16',emotion:{state:'done',result:null}})},
   '@/lib/nav':{navTitle}, '@/lib/reviewNavigation':{reviewNavigation},
+ ...pageTradingDay(params),
  });
  const Workspace=nodes(h.render(h.exports.Shortline)).find(n=>typeof n.type==='function')!.type;
  h.render(Workspace);await tick();const tree=h.render(Workspace);

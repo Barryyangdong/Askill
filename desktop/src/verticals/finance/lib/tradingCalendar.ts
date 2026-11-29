@@ -108,9 +108,38 @@ export function monthGrid(year: number, month: number, cal: CalendarFacts): Mont
 
 export type TradingMode = "intraday" | "close";
 
-/** 没有在地址里指定时态时：交易时段里看最新那天就是盘中，其余都是收盘 */
+/**
+ * 没有在地址里指定时态时：今天是交易日、还没收盘（盘前 / 竞价 / 盘中）且看的是今天 → 盘中；其余都是收盘。
+ * 盘前也算盘中：那时「今天」还没有收盘数据，收盘口径看的是上一交易日（见 latestForMode）。
+ */
 export function defaultMode(day: string, cal: CalendarFacts, now = new Date()): TradingMode {
-  return cal.latest === day && sessionPhaseNow(cal, now) === "trading" ? "intraday" : "close";
+  const phase = sessionPhaseNow(cal, now);
+  return cal.latest === day && (phase === "trading" || phase === "pre_open") ? "intraday" : "close";
+}
+
+/**
+ * 最近一个已收盘的交易日：今天是交易日且还没到 15:00 → 上一个交易日；收盘后 → 今天；休市日 → 最近交易日。
+ */
+export function latestClosedDay(cal: CalendarFacts, now = new Date()): string | null {
+  if (!cal.latest) return null;
+  const phase = sessionPhaseNow(cal, now);
+  if (phase !== "pre_open" && phase !== "trading") return cal.latest;
+  return stepTradingDay(cal.latest, -1, cal) ?? cal.latest;
+}
+
+/**
+ * 统一口径：这个时态下「最新」是哪一天。
+ * - 盘中：最新交易日（今天是交易日就是今天）。
+ * - 收盘：最近一个已收盘的交易日（盘中时段是上一交易日，15:00 之后是今天）。
+ */
+export function latestForMode(mode: TradingMode, cal: CalendarFacts, now = new Date()): string | null {
+  return mode === "intraday" ? cal.latest : latestClosedDay(cal, now);
+}
+
+/** 这个时态下能走到的日历：把「最新」换成该时态的最新那天（收盘时态下，没收盘的今天算「还没到」） */
+export function calendarForMode(mode: TradingMode, cal: CalendarFacts, now = new Date()): CalendarFacts {
+  const latest = latestForMode(mode, cal, now);
+  return latest === cal.latest ? cal : { ...cal, latest };
 }
 
 /** 从取数信封里读日历（extra.trading_dates / last_trading_day / session_phase）；读不出返回 null */

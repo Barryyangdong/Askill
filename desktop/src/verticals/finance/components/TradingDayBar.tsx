@@ -17,8 +17,8 @@ export function TradingDayBar({ compact = false }: { compact?: boolean }) {
   const td = useTradingDay();
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
-  const canPrev = !!stepTradingDay(td.date, -1, td.calendar);
-  const canNext = !!stepTradingDay(td.date, 1, td.calendar);
+  const canPrev = !!stepTradingDay(td.date, -1, td.navCalendar);
+  const canNext = !!stepTradingDay(td.date, 1, td.navCalendar);
   const iconBtn = "grid h-7 w-6 place-items-center rounded text-2 hover:bg-layer hover:text-1 disabled:text-4 disabled:hover:bg-transparent";
 
   return (
@@ -51,7 +51,7 @@ export function TradingDayBar({ compact = false }: { compact?: boolean }) {
         <button type="button" onClick={td.goLatest}
           aria-pressed={td.isLatest}
           className={cn("ml-0.5 h-7 rounded px-2 text-caption", td.isLatest ? "text-3" : "text-1 hover:bg-layer")}
-          title={td.isLatest ? `已是最新交易日 ${td.latest}` : `回到最新交易日 ${td.latest}`}>
+          title={td.isLatest ? `已是最新（${td.mode === "intraday" ? "盘中" : "已收盘"}）${td.latest}` : `回到最新（${td.mode === "intraday" ? "盘中" : "已收盘"}）${td.latest}`}>
           最新
         </button>
       </>}
@@ -65,7 +65,7 @@ function TradingCalendarPopover({ onClose, anchor, alignRight = false }: { onClo
   const td = useTradingDay();
   const [cursor, setCursor] = useState(td.date);
   const [ym, setYm] = useState(() => ({ y: Number(td.date.slice(0, 4)), m: Number(td.date.slice(5, 7)) }));
-  const cells = useMemo(() => monthGrid(ym.y, ym.m, td.calendar), [ym, td.calendar]);
+  const cells = useMemo(() => monthGrid(ym.y, ym.m, td.navCalendar), [ym, td.navCalendar]);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {

@@ -61,6 +61,8 @@ test('旧摘要仅取标题业务日，盘前区分提醒日与样本日，缺�
  assert.equal(reminderTarget({title:'旧摘要',lines:[],link:'/daily-review'}).link,undefined);
  assert.equal(reminderTarget({title:'盘前提醒 2026-11-17',lines:[],link:'/shortline'}).link,undefined);
 });
+// 页面从全局交易日读日期（lib/tradingDay.ts usePageTradingDay，地址 ?date= 优先）；这里按地址模拟
+const pageTradingDay=(params:URLSearchParams)=>({'@/lib/tradingDay':{usePageTradingDay:()=>{const d=params.get('date');return {date:d??'2026-11-16',pinned:!!d,isLatest:!d,mode:'close',latest:'2026-11-16',goLatest(){}};}}});
 // 2026-11 交互骨架：复盘页头的日期框和「回到默认」删掉，由顶栏交易日条接管。
 // 「手选日期退出提醒上下文」的规矩搬到 lib/tradingDay.ts 的 paramsForTradingDay（见 trading_day.test.ts）。
 test('情绪页：提醒上下文照常显示；页头不再自带日期框和「回到默认」，交给顶栏交易日条',()=>{
@@ -69,6 +71,7 @@ test('情绪页：提醒上下文照常显示；页头不再自带日期框和�
   const h=harness('../src/verticals/finance/pages/Shortline.tsx',{
    'react-router-dom':{useLocation:()=>({state:null}),useNavigate:()=>()=>{},useParams:()=>({}),useSearchParams:()=>[params,()=>{}]},
    '@/shortline/api':{LOADING:{state:'loading'},badDayReason:()=>null,loadEmotion:()=>new Promise(()=>{})},
+   ...pageTradingDay(params),
   });
   const first=h.render(h.exports.Shortline);if(reminder)assert.match(words(first),/2026-11-16/);
   const Workspace=nodes(first).find(n=>typeof n.type==='function')!.type;
