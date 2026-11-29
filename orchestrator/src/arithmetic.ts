@@ -302,11 +302,13 @@ export interface NumberAudit {
  *
  * `badMath` 是唯一可以断言「这里错了」的一类：算式是它自己写的，结果对不上。
  */
-export function auditNumbers(
+export function auditNumbers<P = number, T extends { n: number; raw: string } = { n: number; raw: string }>(
   text: string,
-  known: number[],
-  claims: (line: string) => { n: number; raw: string }[],
-  bound: (n: number, pool: number[]) => boolean,
+  known: NoInfer<P>[],
+  claims: (line: string) => T[],
+  bound: (n: number, pool: P[]) => boolean,
+  /** 需要看整个 token(单位、正负号写法)才能判的调用方给这个;给了就不用 bound */
+  tokenBound?: (t: T, pool: P[]) => boolean,
 ): NumberAudit {
   const res: NumberAudit = { total: 0, bound: 0, derived: 0, loose: [], badMath: [] };
   for (const line of text.split(/\r?\n/)) {
@@ -325,7 +327,7 @@ export function auditNumbers(
     }
     for (const t of claims(line)) {
       res.total++;
-      if (bound(t.n, known)) res.bound++;
+      if (tokenBound ? tokenBound(t, known) : bound(t.n, known)) res.bound++;
       else if (inCalc.has(t.n)) res.derived++;
       else res.loose.push({ line: line.trim().slice(0, 160), value: t.n, raw: t.raw });
     }
