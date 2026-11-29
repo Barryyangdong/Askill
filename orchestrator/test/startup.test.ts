@@ -23,7 +23,8 @@ test("#34 两种启动器不覆盖 Vite 的 LAN 开关，API 继续只绑定回�
     const uis = source.split("\n").filter((line) => /(?:const ui =|\$ui = Start-Process)/.test(line));
     assert.ok(uis.length >= 1);
     for (const ui of uis) assert.doesNotMatch(ui, /--host/);
-    const api = source.split("\n").find((line) => /(?:const api =|\$api = Start-Process)/.test(line));
+    // POSIX 启动器由守护器(ChildSupervisor)按 spawnApi 拉起并在崩溃后重启 API
+    const api = source.split("\n").find((line) => /(?:const spawnApi =|\$api = Start-Process)/.test(line));
     assert.ok(api);
     assert.match(api, /"--host", "127\.0\.0\.1"/);
   }
@@ -179,7 +180,7 @@ test("远程模式只把口令交给页面服务器：API 进程的环境里没�
   }
   const source = fs.readFileSync(path.join(REPO, "orchestrator/src/startup.ts"), "utf8");
   assert.match(source, /const \{ apiEnv, uiEnv \} = startupChildEnvs\(env, access, args\.publicUrl, ports\)/);
-  assert.match(source, /const api = spawn\(process\.execPath, \[[^\]]*\], \{\s*cwd: repoRoot, env: apiEnv, detached/, "API 用剥掉口令的 apiEnv");
+  assert.match(source, /const spawnApi = \(\) => spawn\(process\.execPath, \[[^\]]*\], \{\s*cwd: repoRoot, env: apiEnv, detached/, "API 用剥掉口令的 apiEnv");
   assert.match(source, /\[viteBin, "preview"\], \{ cwd: desktopDir, env: uiEnv/);
   assert.match(source, /"npm", \["run", "dev", "--prefix", "desktop"\], \{ cwd: repoRoot, env: uiEnv/);
   assert.match(source, /\[viteBin, "build"\][\s\S]*\[viteBin, "preview"\]/, "远程模式必须先 build 再 preview，不暴露开发服务器");
