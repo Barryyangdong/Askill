@@ -10,7 +10,9 @@
  * - 写了万 / 亿 / 万亿 的只按写的量级和证据单位换算,不能万亿互换;
  * - 百分数:证据是 % 按 1 倍,证据是小数(比值)按 ×100;没写单位的数只认 1 倍;
  * - 「N 个百分点」按百分数(差值)核,不当计数;
- * - 正负号必须一致;「下跌 / 回落 / 减少」等方向词后面的数当负数核;「跌幅 / 回撤 / 亏损」这类本身带方向的名词放宽符号。
+ * - 正负号必须一致;「下跌 / 回落 / 减少」等方向词后面的数当负数核;「跌幅 / 回撤 / 亏损」这类本身带方向的名词放宽符号;
+ * - 计数(家数、只数、板数)没有负数:方向词不改它的符号(「下跌 2800 家」就是 2800 家);数字前写了负号仍按负数严格核;
+ *   「较昨日减少 12 家」这类差值语境另外允许和 −12 的证据对上。
  */
 import { claimTokens, evidenceScale, normSign, negatedAt, writtenScale, type EvidenceScale } from "../../number_fidelity.ts";
 
@@ -18,6 +20,8 @@ export interface ScaledValue { v: number; scale: EvidenceScale }
 export type ClaimKind = "count" | "pct" | "scaled" | "plain";
 export interface ShortlineClaim {
   n: number; raw: string; index: number; kind: ClaimKind; written: number | null; signFree: boolean;
+  /** 计数写在「较 / 比 … 减少」的差值语境里:证据把差值记成负数时也认 */
+  alsoNeg?: boolean;
 }
 
 const CN_DIGIT: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
@@ -53,6 +57,8 @@ const NUM_AT = /^-?\d{1,3}(?:,\d{3})+(?![\d,])(?:\.\d+)?|^-?\d+\.?\d*(?:e[+-]?\d
 /** 计数前面这些词说明是序号 / 窗口 / 晋级档位,不是数据主张 */
 const COUNT_PROSE_BEFORE = /(第|前|后|近|过去|未来|每|连续|进|T\+?)\s*$/;
 
+const DIFF_BEFORE = /(较|比)[^\d\n，。,;；]{0,6}$/;
+
 function classify(line: string, index: number, numText: string, n0: number): ShortlineClaim {
   const end = index + numText.length;
   const after = line.slice(end, end + 6);
@@ -72,9 +78,11 @@ function classify(line: string, index: number, numText: string, n0: number): Sho
     if (ws === "pct") kind = "pct";
     else if (typeof ws === "number") { kind = "scaled"; written = ws; }
   }
-  if (down) n = -n;
+  // 计数没有负数:方向词只说明是「跌的那些家」,不翻符号
+  if (down && kind !== "count") n = -n;
+  const alsoNeg = down && kind === "count" && DIFF_BEFORE.test(line.slice(Math.max(0, index - 10), index));
   const unit = /^\s*(%|个百分点|百分点|万亿|亿|万|连板|板|家|只|个|次|名|元|倍)/.exec(after)?.[0]?.trim() ?? "";
-  return { n, raw: numText + unit, index, kind, written, signFree };
+  return { n, raw: numText + unit, index, kind, written, signFree, ...(alsoNeg ? { alsoNeg } : {}) };
 }
 
 /** 一行里要核的数字(含 ≤20 的计数、中文数字、全角数字) */
@@ -88,10 +96,10 @@ export function shortlineClaims(rawLine: string): ShortlineClaim[] {
     seen.add(t.index);
     out.push(classify(line, t.index, m[0], t.n));
   }
-  // claimTokens 把 ≤20 的小整数当序号跳过了;后面跟着板 / 家 / 只的是计数主张,补上
-  for (const m of line.matchAll(new RegExp(`(?<![\\w.\\-:])(\\d+)(?=\\s*(?:${COUNT_SUFFIX}))`, "g"))) {
+  // claimTokens 把 ≤20 的小整数当序号跳过了;后面跟着板 / 家 / 只的是计数主张,补上(带负号的也补,按负数严格核)
+  for (const m of line.matchAll(new RegExp(`(?<![\\w.\\-:])(-?\\d+)(?=\\s*(?:${COUNT_SUFFIX}))`, "g"))) {
     const i = m.index!;
-    if (seen.has(i) || seen.has(i - 1) || COUNT_PROSE_BEFORE.test(line.slice(Math.max(0, i - 4), i))) continue;
+    if (seen.has(i) || seen.has(i - 1) || seen.has(i + 1) || COUNT_PROSE_BEFORE.test(line.slice(Math.max(0, i - 4), i))) continue;
     seen.add(i);
     out.push(classify(line, i, m[0], Number(m[0])));
   }
@@ -122,7 +130,7 @@ function multipliers(t: ShortlineClaim, scale: EvidenceScale): number[] {
 /** 严格绑定:计数整数相等;量级只按写的换算;正负号一致(方向名词除外) */
 export function strictBound(t: ShortlineClaim, pool: readonly ScaledValue[]): boolean {
   return pool.some(({ v, scale }) => (t.signFree ? [v, -v] : [v]).some((w) => {
-    if (t.kind === "count") return Number.isInteger(t.n) && (scale === null || scale === 1) && w === t.n;
+    if (t.kind === "count") return Number.isInteger(t.n) && (scale === null || scale === 1) && (w === t.n || (t.alsoNeg === true && w === -t.n));
     return multipliers(t, scale).some((m) => close(w * m, t.n));
   }));
 }

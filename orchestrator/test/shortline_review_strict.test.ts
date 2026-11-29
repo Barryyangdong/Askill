@@ -106,6 +106,28 @@ test("「N 个百分点」按百分数差值核,不当计数;小数也行", () =
   assert.deepEqual(shortlineClaims("共 12 个题材").map((c) => [c.n, c.kind]), [[12, "count"]]);
 });
 
+test("计数:方向词不改家数的符号;数字前的负号照严格规则核", () => {
+  const d = dossier([ev("up", 2100, "家"), ev("down", 2800, "家"), ev("dn", 120, "只"), ev("zt", 60, "家"), ev("delta", 12, "家")]);
+  for (const t of ["今天上涨 2100 家，下跌 2800 家。", "两市下跌2800家", "下跌 120 只", "涨停 60 家，较昨日减少 12 家", "涨停 60 家（较昨日减少 12 家）"]) {
+    assert.ok(ok(auditText(t, d.scaled)), `${t} ${JSON.stringify(shortlineClaims(t))}`);
+  }
+  assert.deepEqual(shortlineClaims("两市下跌2800家").map((c) => c.n), [2800]);
+  // 证据把差值记成负数时,「较 / 比 … 减少」的差值语境也认
+  const negDelta = dossier([ev("zt", 60, "家"), ev("delta", -12, "家")]);
+  assert.ok(ok(auditText("涨停 60 家，较昨日减少 12 家", negDelta.scaled)));
+  assert.equal(auditText("下跌 12 家", negDelta.scaled).bound, 0, "没有差值语境不拿负数证据凑");
+  // 数字前写了负号:仍按严格规则,只认负数证据
+  assert.equal(auditText("净增 -12 家", d.scaled).bound, 0, "写了负号不能绑到正的 12");
+  assert.ok(ok(auditText("净增 -12 家", negDelta.scaled)));
+  // 变形:数改了一样判失败
+  const base = "上涨 2100 家，下跌 2800 家，下跌 120 只";
+  assert.ok(ok(auditText(base, d.scaled)));
+  for (const [name, t] of [["家数改动", base.replace("2800", "2801")], ["只数改动", base.replace("120", "121")], ["加负号", base.replace("下跌 2800", "下跌 -2800")]] as const) {
+    const a = auditText(t, d.scaled);
+    assert.ok(a.bound < a.total, `${name} 应判失败:${t} ${JSON.stringify(a)}`);
+  }
+});
+
 test("研究报告等其他调用方的 numberBound 行为不变", () => {
   assert.ok(numberBound(12345, [1.2345e12]), "numberBound 仍试七种倍率");
   assert.ok(numberBound(62, [0.62]));
