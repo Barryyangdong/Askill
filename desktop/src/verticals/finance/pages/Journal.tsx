@@ -15,6 +15,7 @@ import { RiskTab } from "@/journal/RiskTab";
 import { ReviewTab } from "@/journal/ReviewTab";
 import { ModesTab } from "@/journal/ModesTab";
 import { PlanReview } from "@/journal/PlanReview";
+import { Notice } from "@/components/ui/Notice";
 
 type Tab = "records" | "risk" | "review" | "modes" | "plans";
 const TABS: PageTab<Tab>[] = [
@@ -77,7 +78,7 @@ export function Journal() {
         : !st.data.available ? (
           <div className="space-y-4">
             <Panel title="交易日志的设置有问题,先修好才能算" hint="读到的设置不完整或不合规则。原来的记录没有动;按自己的账户把费率和规矩重新填一遍、保存,就能恢复。">
-              <p role="status" className="text-[12px] text-warning">⚠️ {st.data.reason}</p>
+              <Notice role="status" className="text-[12px] text-2">{st.data.reason}</Notice>
             </Panel>
             <section className="glass p-4 sm:p-5"><FeeSettings settings={st.data.settings} act={act} /></section>
             <Panel title="你自己的规矩"><RulesEditor settings={st.data.settings} act={act} /></Panel>

@@ -100,7 +100,7 @@ function StrategyCard({ s, base }: { s: StrategyResult; base: number | null }) {
             <span>最差 <b className={tone(o.worst)}>{signed(o.worst)}</b></span>
           </div>
           <div className="mt-3 space-y-1 border-t border-dashed border-border pt-2">
-            <div className="mb-1 text-[11px] font-semibold text-primary">分情绪环境(按入场那天)</div>
+            <div className="mb-1 text-[11px] font-semibold text-1">分情绪环境(按入场那天)</div>
             {REGIMES.map((k) => <RegimeRow key={k} name={k} s={s.by_regime?.[k as Regime] ?? EMPTY} />)}
           </div>
           {/* 逐日均收益:一眼看出赚亏集中在哪几天 */}
@@ -136,14 +136,14 @@ export function SamplesView({ r }: { r: SamplesResult }) {
       ) : (
         <>
           <div className="glass flex flex-wrap items-start gap-x-6 gap-y-1 p-4 text-[12px] text-muted-foreground">
-            <span><Info className="mr-1 inline h-3.5 w-3.5 text-primary" />{r.date_from} ~ {r.date_to} · 请求 {r.days} 个交易日,实际可用 <b className="text-foreground">{r.days_used}</b> 天</span>
+            <span><Info className="mr-1 inline h-3.5 w-3.5 text-3" />{r.date_from} ~ {r.date_to} · 请求 {r.days} 个交易日,实际可用 <b className="text-foreground">{r.days_used}</b> 天</span>
             {cuts.low != null && cuts.high != null && (
               <span>情绪环境 = 入场那天的情绪分(涨停家数 ×(1 + 最高连板)×(1 − 炸板率))在这个窗口里三等分:≤{cuts.low} 算弱,≥{cuts.high} 算强</span>
             )}
           </div>
           <SealCurve curve={safeArray<SealBucket>(r.seal_curve)} />
           <div className="flex items-center gap-1.5 pt-1">
-            <ListChecks className="h-4 w-4 text-primary" />
+            <ListChecks className="h-4 w-4 text-3" />
             <h3 className="text-sm font-semibold">按打法分开看</h3>
             <span className="text-[11px] text-muted-foreground">样本少于 {SMALL_SAMPLE} 只次的标「样本偏小」,读数波动大</span>
           </div>

@@ -15,10 +15,11 @@ import { Section } from "./FactsPanels";
 import { finite, pctColor, rate, reading, safeArray, signed } from "./format";
 import { GapsAndSource } from "./ViewBits";
 import type { CaptureResult, CheckItem, IntradayResult, Slot, SlotRow, Snapshot } from "./watchTypes";
+import { Notice } from "@/components/ui/Notice";
 
 const STATE_TEXT: Record<SlotRow["state"], string> = { saved: "已存", failed: "没存成", skipped: "休市", missing: "没存到", upcoming: "待存" };
 const STATE_STYLE: Record<SlotRow["state"], string> = {
-  saved: "border-primary/40 bg-primary/10 text-primary",
+  saved: "border-line-strong bg-selected text-1",
   failed: "border-warning/50 bg-warning/10 text-warning",
   skipped: "border-border/60 text-muted-foreground",
   missing: "border-border/60 text-muted-foreground",
@@ -167,7 +168,7 @@ function PathTable({ slots, closed, today }: { slots: SlotRow[]; closed: boolean
 
 /** 和「明日验证」同一套写法和颜色(成立 / 不成立不是涨跌,不用红绿);盘中只是临时对照,前面加「暂」 */
 const VERDICT: Record<string, { text: string; cls: string }> = {
-  yes: { text: "暂成立", cls: "bg-primary/15 text-primary" },
+  yes: { text: "暂成立", cls: "bg-selected text-1" },
   no: { text: "暂不成立", cls: "bg-muted text-foreground/70" },
   none: { text: "判不了", cls: "bg-muted text-muted-foreground" },
 };
@@ -237,7 +238,7 @@ export function IntradayView({ r, onCapture, capturing, captureMsg }: { r: Intra
       <Auction snap={r.auction} reason={r.auction_reason} basisLabel={r.basis_labels.open} />
       <PathTable slots={r.slots} closed={closed} today={r.today} />
       <Checks checks={r.checks} date={r.date} closed={closed} today={r.today} />
-      {safeArray<string>(r.warnings).map((w) => <p key={w} role="status" className="text-[11px] text-warning">⚠️ {w}</p>)}
+      {safeArray<string>(r.warnings).map((w) => <Notice key={w} role="status" className="text-[11px] text-2">{w}</Notice>)}
       <GapsAndSource gaps={safeArray<string>(r.gaps)} source={r.source} />
     </div>
   );

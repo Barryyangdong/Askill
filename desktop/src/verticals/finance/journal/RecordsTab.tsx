@@ -11,6 +11,7 @@ import {
 import { BTN_GHOST, GroupTable, Notes, Panel, Slot, Tile } from "./bits";
 import { AppendFill, FeeSettings, ManualEditor, RecordForm, TagEditor, type Act } from "./forms";
 import type { Load } from "./useJournal";
+import { Notice } from "@/components/ui/Notice";
 
 type Ready = Extract<JournalView, { available: true }>;
 const PAGE = 100;
@@ -68,18 +69,18 @@ function Problems({ v, act }: { v: Ready; act: Act }) {
     <Panel title="有几条记录算不了" hint="这些没进上面的统计。成交流水的问题去「我的股票」的交易流水里改;多出来的标注可以直接删。">
       <div className="space-y-1.5 text-[12px]">
         {v.issues.map((p) => (
-          <p key={p.id} className="text-warning">⚠️ {p.date} {p.symbol} 的一笔流水:{p.why}</p>
+          <Notice key={p.id} className="text-2">{p.date} {p.symbol} 的一笔流水:{p.why}</Notice>
         ))}
         {tags.map((p) => (
-          <p key={p.id} className="flex flex-wrap items-center gap-2 text-warning">
-            <span>⚠️ {p.symbol} 有一条{p.what}:{p.why}</span>
+          <p key={p.id} className="flex flex-wrap items-center gap-2 text-2">
+            <Notice as="span">{p.symbol} 有一条{p.what}:{p.why}</Notice>
             <button type="button" onClick={() => drop(p.id, p.what)} className={BTN_GHOST}>删掉</button>
           </p>
         ))}
         {v.skipped_non_a.length > 0 && <p className="text-muted-foreground">不是 A 股股票(港美股、ETF、基金、债券等)、没算进来的代码:{v.skipped_non_a.join("、")}</p>}
         {v.orphan_dividends > 0 && <p className="text-muted-foreground">{v.orphan_dividends} 笔分红找不到对应的持有期,没算进盈亏。</p>}
-        {v.invalid_cards > 0 && <p className="text-warning">⚠️ {v.invalid_cards} 张模式卡不合台账规则,没参与统计(可能在台账里被改过)。</p>}
-        {msg && <p role="status" className="text-destructive">{msg}</p>}
+        {v.invalid_cards > 0 && <Notice className="text-2">{v.invalid_cards} 张模式卡不合台账规则,没参与统计(可能在台账里被改过)。</Notice>}
+        {msg && <Notice tone="error" role="status" className="text-1">{msg}</Notice>}
       </div>
       <Link to="/my-stocks?tab=hold" className="mt-2 inline-block text-[12px] text-primary hover:underline">去「我的股票」看交易流水</Link>
     </Panel>

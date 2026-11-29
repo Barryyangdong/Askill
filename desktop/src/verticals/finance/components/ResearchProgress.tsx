@@ -25,10 +25,10 @@ export function ResearchProgress({ run, labels, statuses }: { run: ProgressRun; 
   const stages = researchStages(run, Object.keys(labels));
   const current = stages.find(stage => stage.status === "running" || stage.status === "cancelling");
   return <>
-    {current && <p role="status" className="mb-3 text-xs text-primary">{current.status === "cancelling" ? "等待停止" : "正在执行"}：{labels[current.stage] ?? current.stage}</p>}
+    {current && <p role="status" className="mb-3 text-xs text-1">{current.status === "cancelling" ? "等待停止" : "正在执行"}：{labels[current.stage] ?? current.stage}</p>}
     <div className="research-stages" aria-label="研究阶段索引">
       {stages.map((stage, index) => <span key={stage.stage} data-status={stage.status} className="research-stage min-w-0 rounded-b text-xs">
-        <span className="mb-2 block font-mono text-[10px] text-primary">{String(index + 1).padStart(2, "0")}</span>
+        <span className="mb-2 block font-mono text-[10px] text-1">{String(index + 1).padStart(2, "0")}</span>
         <span className="block font-medium">{labels[stage.stage] ?? stage.stage}</span>
         <span className="mt-1 block text-[10px] text-muted-foreground">{statuses[stage.status] ?? stage.status}</span>
       </span>)}

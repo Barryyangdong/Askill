@@ -29,8 +29,8 @@ export function UpdateBanner() {
     }
   };
   return (
-    <div role="status" aria-label="新版提示" className="flex shrink-0 flex-wrap items-start gap-x-4 gap-y-2 border-b border-primary/20 bg-primary/[0.06] px-4 py-2.5 text-xs md:px-8">
-      <ArrowUpCircle className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+    <div role="status" aria-label="新版提示" className="flex shrink-0 flex-wrap items-start gap-x-4 gap-y-2 border-b border-primary/20 bg-layer px-4 py-2.5 text-xs md:px-8">
+      <ArrowUpCircle className="mt-0.5 h-4 w-4 shrink-0 text-3" />
       {/* 文字至少 14rem 宽:窄屏时按钮整组换到下一行,不把文字挤成一列 */}
       <div className="min-w-[14rem] flex-1">
         <p>

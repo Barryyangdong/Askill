@@ -38,7 +38,7 @@ const DIR_TONE: Record<Direction, string> = { up: "bg-danger/15 text-danger", do
 function Verdict({ v }: { v: boolean | null }) {
   if (v === null) return <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-bold text-muted-foreground">判不了</span>;
   return v
-    ? <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-bold text-primary">成立</span>
+    ? <span className="rounded bg-selected px-1.5 py-0.5 text-[10px] font-bold text-1">成立</span>
     : <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-bold text-foreground/70">不成立</span>;
 }
 

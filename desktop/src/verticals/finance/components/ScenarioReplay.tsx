@@ -227,7 +227,7 @@ export function ScenarioReplayCard({ x, hide }: { x: ScenarioReplayState; hide: 
     <section id="scenario-replay" className="mb-4 mt-6 scroll-mt-4">
     <GlassCard>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <History className="h-4 w-4 text-primary" />
+        <History className="h-4 w-4 text-3" />
         <h3 className="font-semibold">历史情景回放</h3>
         <span className="text-xs text-muted-foreground">按现在的持仓比例回看几段历史大跌期；不预测，也不给买卖提示</span>
         <button onClick={x.run} disabled={x.loading}

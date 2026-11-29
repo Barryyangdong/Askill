@@ -52,8 +52,8 @@ function StatsView({ c }: { c: HistoryContext }) {
                 <span className="w-16 font-bold">{reading(it.value, it.kind, it.unit)}</span>
                 {it.percentile != null ? (
                   <>
-                    <span className="relative h-1.5 w-24 overflow-hidden rounded-full bg-muted">
-                      <span className={cn("absolute inset-y-0 left-0 rounded-full",
+                    <span className="relative h-1.5 w-24 overflow-hidden rounded-xs bg-muted">
+                      <span className={cn("absolute inset-y-0 left-0 rounded-xs",
                         it.extreme === "偏热" ? "bg-danger" : it.extreme === "偏冷" ? "bg-success" : "bg-primary/60")}
                         style={{ width: `${Math.max(2, Math.min(100, it.percentile * 100))}%` }} />
                     </span>
@@ -70,7 +70,7 @@ function StatsView({ c }: { c: HistoryContext }) {
           <p className="mt-2 border-t border-border pt-2 text-[11px] text-muted-foreground">
             对比复盘日之前的 <b className="text-foreground">{c.sample_days}</b> 个交易日
             {ranked ? ` · 可计算分位的 ${ranked} 项中，${c.extreme_count} 项偏热或偏冷` : " · 样本不足，暂时无法判断历史位置"}
-            {c.sample_days < 30 && " ⚠️ 样本还短,现在的分位仅供粗判"}
+            {c.sample_days < 30 && " · 样本还短,现在的分位仅供粗判"}
           </p>
         </>
       )}
@@ -150,7 +150,7 @@ function SeriesTable({ r }: { r: HistoryResult }) {
                 </td>
               </tr>
             ) : (
-              <tr key={ln.row.date} className={cn("border-b border-border/40 last:border-0", ln.row.date === r.date && "bg-primary/5")}>
+              <tr key={ln.row.date} className={cn("border-b border-border/40 last:border-0", ln.row.date === r.date && "bg-layer")}>
                 <td className="py-1.5 pr-3 text-muted-foreground">
                   <JourneyLink context={{date:r.date}} to={`/shortline?date=${encodeURIComponent(ln.row.date)}`} className="text-primary hover:underline" aria-label={`复盘 ${ln.row.date}`}>{ln.row.date}</JourneyLink>
                   {ln.row.settled === false && <span className="ml-1 text-[10px] text-warning">未收盘</span>}

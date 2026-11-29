@@ -25,7 +25,7 @@ function DataRow({ d }: { d: AlertDiff }) {
   return <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-b border-border/30 py-1.5 text-sm last:border-0">
     {/* 红涨绿跌:这里的颜色只分种类,不用红绿 */}
     <span className={d.kind === "removed" ? "rounded bg-warning/15 px-1.5 py-0.5 text-[11px] text-warning"
-      : d.kind === "added" ? "rounded bg-primary/15 px-1.5 py-0.5 text-[11px] text-primary" : "rounded bg-muted/60 px-1.5 py-0.5 text-[11px]"}>{KIND_CN[d.kind]}</span>
+      : d.kind === "added" ? "rounded bg-selected px-1.5 py-0.5 text-[11px] text-1" : "rounded bg-muted/60 px-1.5 py-0.5 text-[11px]"}>{KIND_CN[d.kind]}</span>
     <span className="font-medium" title={d.field}>{fieldLabel(d.field)}</span>
     <span className="text-xs text-muted-foreground">{d.base && d.next && d.base.period !== d.next.period ? `${d.base.period} → ${d.next.period}` : d.period}</span>
     {/* 两侧各挂自己的证据 id:一条变化要能追回两边分别出自哪条证据 */}
@@ -42,7 +42,7 @@ function DataRow({ d }: { d: AlertDiff }) {
 function SectionRow({ s }: { s: SectionDiff }) {
   const head = <>
     <span className={cn("rounded px-1.5 py-0.5 text-[11px]", s.status === "same" ? "bg-muted/40 text-muted-foreground"
-      : s.status === "removed" ? "bg-warning/15 text-warning" : s.status === "added" ? "bg-primary/15 text-primary" : "bg-muted/60")}>{SEC_CN[s.status]}</span>
+      : s.status === "removed" ? "bg-warning/15 text-warning" : s.status === "added" ? "bg-selected text-1" : "bg-muted/60")}>{SEC_CN[s.status]}</span>
     <span className={cn("font-medium", s.status === "same" && "text-muted-foreground")}>{s.title}</span>
     {s.status !== "same" && <span className="text-xs text-muted-foreground">{s.added ? `+${s.added} 行` : ""}{s.added && s.removed ? " " : ""}{s.removed ? `−${s.removed} 行` : ""}</span>}
   </>;
@@ -106,7 +106,7 @@ export function ReportCompare({ current, runs, report }: { current: RunListItem;
 
   if (!peers.length) {
     return <GlassCard className="mb-4">
-      <div className="mb-1 flex items-center gap-2"><GitCompare className="h-4 w-4 text-primary" /><h3 className="font-semibold">和另一次研究比较</h3></div>
+      <div className="mb-1 flex items-center gap-2"><GitCompare className="h-4 w-4 text-3" /><h3 className="font-semibold">和另一次研究比较</h3></div>
       <p className="text-sm text-muted-foreground">{allErr ? `以前的研究列表没取到(${allErr}),没法确定有没有可以比较的那一次。`
         : !all ? "正在找这家公司以前的研究…"
         : all.length >= ALL_MAX ? `最近 ${ALL_MAX} 次研究里,这家公司只有这一次 —— 再跑一次才能比较「变了什么」。`
@@ -117,7 +117,7 @@ export function ReportCompare({ current, runs, report }: { current: RunListItem;
   const count = <T,>(xs: T[], f: (x: T) => boolean) => xs.filter(f).length;
   return <GlassCard className="mb-4">
     <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-      <span className="flex items-center gap-2"><GitCompare className="h-4 w-4 text-primary" /><h3 className="font-semibold">和另一次研究比较</h3></span>
+      <span className="flex items-center gap-2"><GitCompare className="h-4 w-4 text-3" /><h3 className="font-semibold">和另一次研究比较</h3></span>
       <label className="flex min-w-0 max-w-full items-center gap-2 text-xs text-muted-foreground">
         <span className="shrink-0">对比</span>
         <select value={peer?.run_id ?? ""} onChange={(e) => setPeerId(e.target.value)} className="min-w-0 max-w-full truncate rounded-lg border border-border bg-background/60 px-2 py-1 text-xs text-foreground">

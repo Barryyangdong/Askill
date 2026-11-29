@@ -3,7 +3,7 @@
  * 和 VA 的不同:每只票的「深入分析」不在表格里展开一段 AI 回答,而是把同一段问题放进右侧 AI 入口的输入框,
  * 用户看过再自己发(发出去用的是用户自己的 AI 额度);反包票单独标出来。
  */
-import { AlertCircle, Flame, Sparkles } from "lucide-react";
+import { AlertCircle, Flame, SquareTerminal } from "lucide-react";
 import { useAiDraft } from "../../../core/ai/pageContext";
 import { cn } from "@/lib/utils";
 import { Caliber } from "./Caliber";
@@ -30,7 +30,7 @@ export function FirstBoardPanel({ fb, embedded, stockNotes }: { fb: FirstBoardRe
   return (
     <div className={embedded ? "min-w-0" : "glass p-4"}>
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        {!embedded && <Flame className="h-4 w-4 text-primary" />}
+        {!embedded && <Flame className="h-4 w-4 text-3" />}
         <h3 className="text-sm font-semibold">首板明细</h3>
         <Caliber text={
           "「炸板」为数据源记录的当日开板次数;0 表示未记录开板,不证明买盘强弱或持续性。\n" +
@@ -80,8 +80,8 @@ export function FirstBoardPanel({ fb, embedded, stockNotes }: { fb: FirstBoardRe
                   <td className="whitespace-nowrap px-2 py-1.5 text-right">
                     {draft && (
                       <button type="button" onClick={() => draft(firstBoardPrompt(fb.date, s))} aria-label={`问 AI:${s.name}为什么涨停`} title="把这只票的问题放进右侧 AI 输入框,看过再发"
-                        className="inline-flex items-center gap-1 rounded-md border border-primary/40 px-2 py-0.5 text-[11px] text-primary hover:bg-primary/10">
-                        <Sparkles className="h-3 w-3" /> 问 AI
+                        className="inline-flex items-center gap-1 rounded-md border border-line-strong px-2 py-0.5 text-[11px] text-1 hover:bg-layer">
+                        <SquareTerminal className="h-3 w-3" /> 问 AI
                       </button>
                     )}
                   </td>

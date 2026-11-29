@@ -19,7 +19,7 @@ export function Section({ icon: Icon, title, hint, caliber, available, reason, a
   return (
     <div className="glass market-panel p-4">
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Icon className="h-4 w-4 text-primary" />
+        <Icon className="h-4 w-4 text-3" />
         <h3 className="text-sm font-semibold">{title}</h3>
         {caliber && <Caliber text={caliber} />}
         {hint && <ContextHelp>{hint}</ContextHelp>}
@@ -123,11 +123,11 @@ export function LossEffectSection({ le }: { le?: LossEffect }) {
     <Section
       icon={AlertTriangle}
       title="昨日涨停股亏损分布"
-      hint="⚠️ 这一栏只统计【昨日涨停的那批票】今天的表现,不是全市场。判退潮先看昨天的强势股今天有多疼 —— 炸板率只说明板没封住,说明不了封不住之后亏多少。"
+      hint="这一栏只统计【昨日涨停的那批票】今天的表现,不是全市场。判退潮先看昨天的强势股今天有多疼 —— 炸板率只说明板没封住,说明不了封不住之后亏多少。"
       caliber={"样本 = 昨日涨停池全部个股,收盘对收盘。\n" +
         "「跌超5%/7%」按当天收盘涨跌幅算,不看盘中最低;**恰好跌 5.00% / 7.00% 都算进去**。\n" +
         LIMIT_RULES_TEXT + "\n" +
-        "⚠️ 与全市场「跌超5%」不是同一个分母:这里的分母只有昨日涨停那批(见下方样本数),\n" +
+        "与全市场「跌超5%」不是同一个分母:这里的分母只有昨日涨停那批(见下方样本数),\n" +
         "全市场的分母是全 A 五千多只。两个数不能直接比大小。"}
       available={le?.available}
       reason={le?.reason}
@@ -174,7 +174,7 @@ export function SealQualitySection({ sq }: { sq?: SealQuality }) {
       caliber={"分母 = 当天**最终涨停**的个股。\n" +
         "「没炸过」+「炸后回封」= 最终涨停家数(互补的两半)。\n" +
         "「开盘秒板」是**首封时间**维度(9:35 前首封),和上面两个重叠,所以单列在下面。\n" +
-        "🔴 「炸板率」的分母**不是**这里的涨停家数,而是「最终涨停 + 炸板未回封」——\n" +
+        "「炸板率」的分母**不是**这里的涨停家数,而是「最终涨停 + 炸板未回封」——\n" +
         "它和「涨停里曾经开过板的比例」是两个概念,后者衡量板的成色、前者才是复盘说的炸板率。"}
       available={sq?.available}
       reason={sq?.reason}
@@ -337,7 +337,7 @@ export function Themes({ ts }: { ts?: ThemeStructure }) {
 }
 
 const TAG_TONE: Record<string, string> = {
-  最高标: "bg-primary/15 text-primary",
+  最高标: "bg-selected text-1",
   反复开板: "bg-warning/15 text-warning",
   题材首封: "bg-info/15 text-info",
   // 「炸板」是由强转弱的**事件警示**,不是涨跌方向,保持 danger;跌停走「跌」色(绿)
@@ -359,7 +359,7 @@ export function Ledger({ el }: { el?: EventLedger }) {
       <span className={cn("shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold", TAG_TONE[e.tag] || "bg-muted text-muted-foreground")}>{e.tag}</span>
       <span className="font-semibold">{e.name}</span>
       <span className="shrink-0 text-[10px] text-muted-foreground">{e.code}</span>
-      {e.boards > 0 && <span className="shrink-0 text-[11px] text-primary">{e.boards}板</span>}
+      {e.boards > 0 && <span className="shrink-0 text-[11px] text-1">{e.boards}板</span>}
       <span className={cn("shrink-0 tabular-nums", pctColor(e.ret))}>{signed(e.ret)}</span>
       <span className="truncate text-[11px] text-muted-foreground">{e.sector} · {e.note}</span>
     </div>
@@ -387,8 +387,8 @@ export function Ledger({ el }: { el?: EventLedger }) {
         "「今天钱亏在哪」记的是**打板资金吃面的地方**,不是这些票都收跌 ——\n" +
         "炸板的票当天照样可能收红(冲板又掉下来、收盘还涨 7%),埋的是打板那一下。\n" +
         "「N 起」= 这一堆里有 N 只票。\n" +
-        "⚠️ **按方向分三堆,堆内不排序。**\n" +
-        "⚠️ 断板按**昨日板位**排,不按炸板次数:一只普通首板炸十次,信息量远不如「昨日 5 板断了」。"}
+        "**按方向分三堆,堆内不排序。**\n" +
+        "断板按**昨日板位**排,不按炸板次数:一只普通首板炸十次,信息量远不如「昨日 5 板断了」。"}
       available={el?.available}
       reason={el?.reason}
     >
@@ -415,7 +415,7 @@ export function BoardSystemSection({ bb }: { bb?: ByBoard }) {
   return (
     <div className="glass px-4 py-3">
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex w-full flex-wrap items-center gap-1.5 text-left">
-        {open ? <ChevronDown className="h-4 w-4 text-primary" /> : <ChevronRight className="h-4 w-4 text-primary" />}
+        {open ? <ChevronDown className="h-4 w-4 text-3" /> : <ChevronRight className="h-4 w-4 text-3" />}
         <span className="text-sm font-semibold">不同涨跌幅制度表现</span>
         <span className="text-[11px] text-muted-foreground">有涨停的 {keys.length} 类 · 10cm / 20cm / 北交所 / ST 的晋级生态不同,混算对不上任何一种打法</span>
         {extinct.length > 0 && (

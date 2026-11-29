@@ -6,7 +6,7 @@
  */
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Settings, Sparkles, Trash2 } from "lucide-react";
+import { Settings, Trash2 } from "lucide-react";
 
 import { AiConsole } from "../../../../core/ai/AiConsole";
 import { AiDock } from "../../../../core/ai/AiDock";
@@ -21,8 +21,16 @@ import { ChatAnswer } from "./ChatAnswer";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { maskPrivateText } from "@/lib/privacy";
 import { sourcesMarkdown } from "@/lib/chatSources";
+import { aiSourceName } from "@/lib/aiConnection";
+import type { AiRuntimeRead } from "@/lib/llmStore";
 
 const renderReply = (reply: string) => <ChatAnswer content={reply} />;
+
+/** AI 面板上的连接状态：以真实保存并测通的接入为准，和侧栏的状态一致 */
+function runtimeLabel(runtime: AiRuntimeRead): string {
+  if (runtime.status !== "ok" || !runtime.config) return "未接入";
+  return `已接入 ${aiSourceName(runtime.config.source.provider)}`;
+}
 
 /** 隐私模式开着时，对话里自己的金额和股数显示成 ••••（发给 AI 的仍是原文） */
 function usePrivateDisplay() {
@@ -52,16 +60,16 @@ async function sendTurn({ message, session, signal, onProgress }: { message: str
     + (confirmations.length ? `\n\n${confirmations.join("\n\n")}` : "");
   // 触发产出红线被删掉的行要**说出来**：不说的话，用户看到的是一段被悄悄剪过的回答
   return r.redacted
-    ? `${r.reply}\n\n⚠️ 有 ${r.redacted} 行触发产出红线被移除（不给操作建议）。${activity}`
+    ? `${r.reply}\n\n> 有 ${r.redacted} 行触发产出红线被移除（不给操作建议）。${activity}`
     : r.reply + activity;
 }
 
 const setupLink = () => (
   <Link
     to="/settings"
-    className="flex items-center justify-center gap-2 rounded-lg bg-primary/15 px-3 py-2 text-sm font-medium text-primary hover:bg-primary/25"
+    className="flex h-8 items-center justify-center gap-2 rounded border border-line-strong px-3 text-sm font-medium text-1 hover:bg-layer"
   >
-    <Settings className="h-4 w-4" /> 为 Agent 选择模型
+    <Settings className="h-3.5 w-3.5" strokeWidth={1.75} /> 接入 AI
   </Link>
 );
 
@@ -97,12 +105,10 @@ export function FinanceHomeAgent() {
     >
       <div className="ai-surface-header flex items-center justify-between gap-3 border-b border-border/60 px-4 py-3 sm:px-5">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="rounded-lg bg-primary/10 p-2 text-primary">
-            <Sparkles className="h-4 w-4" />
-          </span>
+          <span className="rounded-xs bg-layer px-1 font-mono text-xs font-semibold text-1">AI</span>
           <div className="min-w-0">
-            <h2 className="font-bold">今天，想研究什么？</h2>
-            <p className="text-[11px] leading-5 text-muted-foreground">查数据、找证据、梳理思路</p>
+            <h2 className="font-semibold">今天研究什么</h2>
+            <p className="text-micro leading-5 text-3">查数据、找证据、梳理思路</p>
           </div>
         </div>
         {chat.msgs.length > 0 && (
@@ -118,7 +124,7 @@ export function FinanceHomeAgent() {
       </div>
 
       <p className="shrink-0 px-5 pt-4 text-xs leading-5 text-muted-foreground">直接说要研究什么。AI 会按需要联网搜索、取数、计算，并跟进研究任务。</p>
-      {!configured && <div className="flex shrink-0 items-center justify-between gap-3 px-5 pt-3 text-xs text-muted-foreground"><span>接入一次，以后打开就能聊。</span><button onClick={() => setSetupOpen(true)} className="rounded-lg border border-primary/30 px-3 py-2 text-primary hover:bg-primary/10">请接入AI</button></div>}
+      {!configured && <div className="flex shrink-0 items-center justify-between gap-3 px-5 pt-3 text-xs text-2"><span>接入一次，以后打开就能聊。</span><button onClick={() => setSetupOpen(true)} className="h-8 rounded border border-line-strong px-3 text-1 hover:bg-layer">接入 AI</button></div>}
       <AiMessages
         msgs={chat.msgs}
         loading={chat.loading}
@@ -160,8 +166,8 @@ export function FinanceAiConsole({ open, onClose }: { open: boolean; onClose: ()
       configured={runtime.status === "ok"}
       copy={{
         title: "研究助手",
-        runtime: "用你接入的 AI",
-        placeholder: "问点什么…（Shift+Enter 换行）",
+        runtime: runtimeLabel(runtime),
+        placeholder: "问点什么（Shift+Enter 换行）",
         notice: "直接交代任务：AI 可联网搜索、读取网页、取数、计算并查询研究记录。回答附实际工具记录，不构成投资建议。",
         suggestions: ["帮我理一下最近在关注什么", "我该补哪些功课", "解释一下这个产品能干什么"],
       }}
@@ -181,10 +187,10 @@ export function FinanceAiDock() {
     <AiDock
       configured={runtime.status === "ok"}
       copy={{
-        trigger: "问 Agent",
+        trigger: "AI",
         panel: "研究助手",
-        runtime: "用你接入的 AI",
-        placeholder: "就这一页的内容问点什么…",
+        runtime: runtimeLabel(runtime),
+        placeholder: "问这一页",
         notice: "AI 可结合当前页面联网搜索、读取网页、获取数据和运行分析工具；会显示实际调用记录。不构成投资建议。",
       }}
       send={sendTurn}

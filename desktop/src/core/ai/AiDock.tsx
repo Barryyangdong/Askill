@@ -11,7 +11,7 @@
  * **与底部控制台共用同一份** —— 那些坑复制两遍必然有一份先坏，而且坏了看不出来。
  */
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Sparkles, Trash2, X } from "lucide-react";
+import { Trash2, X } from "lucide-react";
 
 import { cn } from "../lib/cn";
 import { AiComposer, AiMessages } from "./AiMessages";
@@ -27,7 +27,7 @@ export interface AiDockCopy {
   placeholder: string;
   /** 空对话时那条说明（免责声明一类，行业相关） */
   notice: string;
-  /** 运行时身份，例如 Claude Code · 本地运行 */
+  /** 运行时身份，例如「已接入 Claude 订阅」。必须来自真实连接状态，不要写死 */
   runtime?: string;
 }
 
@@ -97,6 +97,19 @@ export function AiDock({ send, configured, copy, renderReplyActions, renderReply
     triggerRef.current?.focus();
   }, []);
 
+  // ⌘J / Ctrl+J：打开（或关闭）AI 面板
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "j") return;
+      if (!page) return;
+      e.preventDefault();
+      if (open) close(); else setOpen(true);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, page, close]);
+  const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (open && dialog && !dialog.open) dialog.showModal();
@@ -127,56 +140,55 @@ export function AiDock({ send, configured, copy, renderReplyActions, renderReply
             : page ? `${copy.trigger} · ${page.title}${page.context ? "" : "（本页数据还没取到）"}`
             : "这一页还没有可聊的内容"
         }
+        aria-keyshortcuts={mac ? "Meta+J" : "Control+J"}
         className={cn(
-          "ai-chat-trigger fixed right-4 top-2 z-40 inline-flex h-7 items-center gap-1.5 rounded-md px-3",
-          "text-[12.5px] font-medium transition-colors",
+          "ai-chat-trigger fixed right-4 top-2 z-40 inline-flex h-7 items-center gap-1.5 px-2.5",
+          "text-xs font-medium transition-colors",
           !page && "cursor-not-allowed",
         )}
       >
-        <Sparkles className="h-3.5 w-3.5" />
         {copy.trigger}
+        <kbd className="hidden font-sans text-xs font-normal text-3 sm:inline">{mac ? "⌘J" : "Ctrl J"}</kbd>
       </button>
 
       {open && page && (
         <dialog ref={dialogRef} aria-label={copy.panel + " · " + page.title}
           onCancel={event => { event.preventDefault(); close(); }}
           onClick={event => { if (event.target === event.currentTarget) close(); }}
-          className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none justify-end border-0 bg-transparent p-0 text-foreground open:flex backdrop:bg-black/50">
-          <aside className="ai-surface relative m-3 flex w-full max-w-md flex-col rounded-2xl overflow-hidden">
-            <div className="ai-surface-header flex items-center justify-between gap-2 border-b border-border/60 p-4">
-              <div className="min-w-0">
-                <span className="flex min-w-0 items-center gap-2 font-semibold">
-                  <Sparkles className="h-4 w-4 shrink-0 text-primary" />
-                  <span className="truncate">{copy.panel} · {page.title}</span>
-                </span>
+          className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none justify-end border-0 bg-transparent p-0 text-foreground open:flex backdrop:bg-black/40">
+          <aside className="ai-surface ai-dock-panel relative m-2 flex w-full max-w-[400px] flex-col overflow-hidden">
+            <div className="ai-surface-header flex h-11 shrink-0 items-center justify-between gap-2 px-3">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0 rounded-xs bg-layer px-1 font-mono text-xs font-semibold text-1">AI</span>
+                <span className="truncate text-sm font-semibold">{page.title}</span>
                 {copy.runtime && (
-                  <span data-agent-runtime className="mt-1 flex items-center gap-1.5 pl-6 text-[10px] font-medium tracking-wide text-muted-foreground">
-                    <span className="h-1.5 w-1.5 rounded-full bg-success shadow-[0_0_7px_hsl(var(--success)/0.65)]" />
-                    {copy.runtime}
+                  <span data-agent-runtime className="flex min-w-0 items-center gap-1.5 text-xs text-3">
+                    <span className="status-dot" style={{ background: `hsl(var(${configured ? "--live" : "--offline"}))` }} aria-hidden="true" />
+                    <span className="truncate">{copy.runtime}</span>
                   </span>
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 {chat.msgs.length > 0 && (
                   <button onClick={chat.clear} title="清空本页对话" aria-label="清空本页对话"
-                    className="text-muted-foreground hover:text-foreground">
-                    <Trash2 className="h-4 w-4" />
+                    className="grid h-7 w-7 place-items-center rounded text-3 hover:bg-layer hover:text-1">
+                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                   </button>
                 )}
-                <button onClick={close} aria-label="关闭" className="text-muted-foreground hover:text-foreground">
-                  <X className="h-4 w-4" />
+                <button onClick={close} aria-label="关闭" className="grid h-7 w-7 place-items-center rounded text-3 hover:bg-layer hover:text-1">
+                  <X className="h-4 w-4" strokeWidth={1.75} />
                 </button>
               </div>
             </div>
 
             {!configured ? (
               <div className="flex-1 space-y-4 overflow-auto p-4 text-sm">
-                <div className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-xs text-muted-foreground">
+                <div className="rounded bg-layer p-3 text-xs text-2">
                   {copy.notice}
                 </div>
                 <div>
-                  <p className="mb-1.5 text-xs font-medium text-muted-foreground">将随提问发给 AI 的本页内容：</p>
-                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-muted/50 p-3 font-mono text-[11px] leading-relaxed text-muted-foreground">
+                  <p className="mb-1.5 text-xs font-medium text-2">将随提问发给 AI 的本页内容：</p>
+                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-layer p-3 font-mono text-micro leading-relaxed text-2">
 {displayText ? displayText(page.context) : page.context}
                   </pre>
                 </div>

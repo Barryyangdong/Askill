@@ -72,7 +72,7 @@ export function ShareCardPanel({ runId }: { runId: string }) {
     <p className="mb-2 text-xs leading-5 text-muted-foreground">卡片只放这次研究取到的原始数据、数量和缺口,不放报告里的判断。{STATEMENT}</p>
     {error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-xs text-destructive">分享卡没生成:{error}</p>}
     {!data && !error && <p role="status" className="py-3 text-sm text-muted-foreground">正在整理这次研究的数据…</p>}
-    {note && <p role="status" className="mb-2 text-xs text-primary">{note}</p>}
+    {note && <p role="status" className="mb-2 text-xs text-1">{note}</p>}
     {data && <>
       <div className="flex justify-center overflow-hidden rounded-md border border-border/40 bg-muted/20 p-2">
         <canvas ref={canvas} aria-label={`研究分享卡预览(${layout === "portrait" ? "竖版" : "横版"})`}

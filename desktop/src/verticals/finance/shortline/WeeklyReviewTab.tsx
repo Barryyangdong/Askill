@@ -62,7 +62,7 @@ export function weekTrades(rows: JournalRow[], from: string, to: string): WeekTr
 export function MyWeekCard({ view, from, to, hide }: { view: JournalView | null; from: string; to: string; hide: boolean }) {
   const head = (
     <p className="mb-2 flex flex-wrap items-baseline gap-x-2 text-sm font-semibold">
-      <span className="inline-flex items-center gap-1.5"><BookOpenCheck className="h-4 w-4 text-primary" /> 本周我的交易</span>
+      <span className="inline-flex items-center gap-1.5"><BookOpenCheck className="h-4 w-4 text-3" /> 本周我的交易</span>
       <span className="text-[11px] font-normal text-muted-foreground">{md(from)} 到 {md(to)} · 只在本机算、只在这里显示,不发给 AI</span>
     </p>
   );
@@ -170,7 +170,7 @@ export function WeeklyReviewView({ r, onChanged, myWeek, pick: pickProp, onPick 
         <div className="flex flex-wrap items-center gap-2">
           {running ? (
             <>
-              <span role="status" className="inline-flex items-center gap-1.5 text-[13px] text-primary">
+              <span role="status" className="inline-flex items-center gap-1.5 text-[13px] text-1">
                 <Loader2 className="h-4 w-4 animate-spin" />
                 正在写 {running.stages.filter((s) => s.status !== "pending" && s.status !== "running").length}/{running.stages.length} 段
               </span>
@@ -207,7 +207,7 @@ export function WeeklyReviewView({ r, onChanged, myWeek, pick: pickProp, onPick 
                 <span className="text-muted-foreground">这一周写过 {versions.length} 版:</span>
                 {versions.map((x, i) => (
                   <button key={x.id} type="button" aria-pressed={x.id === shown.id} onClick={() => setPick(x.id)}
-                    className={cn("rounded-md border border-border/60 px-2 py-0.5 tabular-nums", x.id === shown.id ? "bg-primary/15 font-medium text-primary" : "text-muted-foreground hover:text-foreground")}>
+                    className={cn("rounded-md border border-border/60 px-2 py-0.5 tabular-nums", x.id === shown.id ? "bg-selected font-medium text-1" : "text-muted-foreground hover:text-foreground")}>
                     截至 {md(x.date)} · {clock(x.finished_at || x.created_at)}{i === 0 ? "(最新)" : ""}
                   </button>
                 ))}

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo, type ReactNode } from "react";
 import type { Envelope, PageBlock, PageResult } from "@/lib/backend";
 import { JourneyLink as Link } from "@/components/JourneyLink";
-import { Sparkles, Loader2, AlertCircle, RefreshCw, Gauge, TrendingUp, TrendingDown, Flame, BarChart3, Globe, Activity, Landmark, Coins } from "lucide-react";
+import { SquareTerminal, Loader2, AlertCircle, RefreshCw, Gauge, TrendingUp, TrendingDown, Flame, BarChart3, Globe, Activity, Landmark, Coins } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { noRemoteImages } from "../../../core/ai/noRemoteImages";
@@ -60,7 +60,7 @@ function blockWhy(b: PageBlock | undefined): string {
 function Section({ icon: Icon, title, hint, children }: { icon: typeof Gauge; title: string; hint?: string; children: ReactNode }) {
   return <section className="mb-8">
     <div className="mb-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-border/60 pb-2">
-      <h2 className="flex items-center gap-1.5 text-base font-semibold"><Icon className="h-4 w-4 text-primary" /> {title}</h2>
+      <h2 className="flex items-center gap-1.5 text-base font-semibold"><Icon className="h-4 w-4 text-3" /> {title}</h2>
       {hint && <ContextHelp>{hint}</ContextHelp>}
     </div>
     {children}
@@ -696,12 +696,12 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
 
   const heightStat = <Stat k={layout.renderSection ? "最高连板" : "连板高度"} title={SPECULATION_RULE}
     v={S?.maxBoards != null ? `${S.maxBoards} 板` : "—"}
-    sub={S ? <>2 板及以上 {S.lianban ?? "—"} 只{S.label && <> · 题材热度 <span className="text-primary">{S.label}</span></>}</> : ovDone ? "没取到" : "加载中"} />;
+    sub={S ? <>2 板及以上 {S.lianban ?? "—"} 只{S.label && <> · 题材热度 <span className="text-1">{S.label}</span></>}</> : ovDone ? "没取到" : "加载中"} />;
 
   const closingOverview = (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
     <Stat k={threeMarkets ? "沪深京涨跌面" : B ? (B.fromDailyBars ? "涨跌面 · 通达信日行情" : "涨跌面 · 东财分布") : "涨跌面"} title={BREADTH_RULE} v={headline ? <><span className="text-danger">{headline.up ?? "—"}</span> / <span className="text-success">{headline.down ?? "—"}</span></> : "—"}
-      sub={headline && B ? <>上涨占比 {shareText(headline.upShare)}{headline.label && <> · <span className="text-primary">{headline.label}</span></>}{staleNote(pageMeta, "breadth", B.date) && " · 此刻快照"}</> : ovDone ? "没取到" : "加载中"} />
+      sub={headline && B ? <>上涨占比 {shareText(headline.upShare)}{headline.label && <> · <span className="text-1">{headline.label}</span></>}{staleNote(pageMeta, "breadth", B.date) && " · 此刻快照"}</> : ovDone ? "没取到" : "加载中"} />
     {threeMarkets?.amount != null ? <Stat k={`沪深京成交额 · ${B?.date?.slice(5) ?? ""}`} v={yiText(threeMarkets.amount)}
       sub={T?.lastAmount != null && T.amountDate === B?.date ? `沪深两市 ${yiText(T.lastAmount)}` : "三所 A 股收盘成交额"} /> : <Stat k={`沪深两市成交额${T?.amountDate ? ` · ${T.amountDate.slice(5)}` : ""}${T?.partial ? " · 盘中累计" : ""}`} v={T?.lastAmount != null ? yiText(T.lastAmount) : "—"}
       title={T?.partial ? "今天还没收盘:这是截至取数时刻的累计,不和整天的均值比" : undefined}
@@ -988,10 +988,10 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
       {reporting && (
       <GlassCard glow className="mb-8">
         <div className="flex items-center justify-between">
-          <h3 className="flex items-center gap-1.5 font-semibold"><Sparkles className="h-4 w-4 text-primary" /> 市场解读</h3>
+          <h3 className="flex items-center gap-1.5 font-semibold"><SquareTerminal className="h-4 w-4 text-3" /> 市场解读</h3>
           <button onClick={runReview} disabled={reviewLoading || !dataReady || !bizDay}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-primary/15 px-4 py-2 text-sm font-medium text-primary hover:bg-primary/25 disabled:opacity-50">
-            {reviewLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-selected px-4 py-2 text-sm font-medium text-1 hover:bg-layer disabled:opacity-50">
+            {reviewLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <SquareTerminal className="h-4 w-4" />}
             {!dataReady ? "等待本轮数据…" : !bizDay ? "请先重试获取业务日" : review ? "重新复盘" : `让 Agent 复盘${bizDay ? ` ${bizDay}` : ""}`}
           </button>
         </div>
@@ -1064,14 +1064,14 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
             {S.promotion ? (
               <div className="mb-4 grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-2">
                 {S.promotion.map((t) => (
-                  <div key={t.from} className={cn("rounded-lg border p-3", t.promoted > 0 ? "border-primary/25 bg-primary/5" : "border-border/60 bg-muted/20")}>
+                  <div key={t.from} className={cn("rounded-lg border p-3", t.promoted > 0 ? "border-primary/25 bg-layer" : "border-border/60 bg-muted/20")}>
                     <p className="text-xs font-medium text-muted-foreground">{t.label}</p>
                     <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
                       <strong className={cn("text-lg tabular-nums", t.promoted > 0 ? "text-primary" : "text-muted-foreground")}>{shareText(t.rate)}</strong>
                       <span className="text-xs tabular-nums text-muted-foreground"><b className="text-foreground">{t.promoted}</b> / {t.base} 只晋级</span>
                     </div>
-                    {t.rate !== null && <div aria-hidden="true" className="mt-2 h-1 rounded-full bg-muted">
-                      <div className="h-full rounded-full bg-primary/75" style={{ width: `${t.rate * 100}%` }} />
+                    {t.rate !== null && <div aria-hidden="true" className="mt-2 h-1 rounded-xs bg-muted">
+                      <div className="h-full rounded-xs bg-primary/75" style={{ width: `${t.rate * 100}%` }} />
                     </div>}
                   </div>
                 ))}

@@ -48,7 +48,7 @@ export function EarningsBriefCard({ symbol, onData }: { symbol: string; onData: 
   const c = data?.consensus;
   return <GlassCard className="mb-4">
     <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-      <h3 className="flex items-center gap-1.5 text-sm font-semibold"><CalendarClock className="h-4 w-4 text-primary" /> 财报前瞻与复盘</h3>
+      <h3 className="flex items-center gap-1.5 text-sm font-semibold"><CalendarClock className="h-4 w-4 text-3" /> 财报前瞻与复盘</h3>
       <button type="button" onClick={() => void load(true)} disabled={loading} className={BTN} title="不用缓存,全部重新取">
         <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} /> 重新取
       </button>

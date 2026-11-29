@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { hideIf } from "@/lib/privacy";
 import { moneySigned, pctSigned, ratePct, tone, type Group } from "@/lib/journal";
 import type { Load } from "./useJournal";
+import { Notice } from "@/components/ui/Notice";
 
 /** 少于这么多笔有盈亏,分组读数只是噪声(VA 同) */
 export const SMALL_SAMPLE = 10;
@@ -85,8 +86,8 @@ export function Notes({ items, kind = "muted" }: { items: readonly (string | nul
   const xs = items.filter((x): x is string => typeof x === "string" && !!x.trim());
   if (!xs.length) return null;
   return (
-    <div className={cn("space-y-1 text-[11px] leading-relaxed", kind === "warn" ? "text-warning" : "text-muted-foreground")}>
-      {xs.map((x) => <p key={x} role={kind === "warn" ? "status" : undefined}>{kind === "warn" ? "⚠️ " : ""}{x}</p>)}
+    <div className={cn("space-y-1 text-[11px] leading-relaxed", kind === "warn" ? "text-2" : "text-muted-foreground")}>
+      {xs.map((x) => kind === "warn" ? <Notice key={x} role="status">{x}</Notice> : <p key={x}>{x}</p>)}
     </div>
   );
 }
@@ -113,7 +114,7 @@ export function PlannedToggle({ value, onChange }: { value: boolean | null; onCh
     <div role="group" aria-label="按不按计划" className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5">
       {([["按计划", true], ["计划外", false]] as const).map(([label, v]) => (
         <button key={label} type="button" aria-pressed={value === v} onClick={() => onChange(value === v ? null : v)}
-          className={cn("rounded-md px-2 py-1 text-[12px] transition-colors", value === v ? "bg-primary/15 font-medium text-primary" : "text-muted-foreground hover:text-foreground")}>
+          className={cn("rounded-md px-2 py-1 text-[12px] transition-colors", value === v ? "bg-selected font-medium text-1" : "text-muted-foreground hover:text-foreground")}>
           {label}
         </button>
       ))}

@@ -39,7 +39,7 @@ function GroupRows({ g, hide }: { g: VaGroup; hide: boolean }) {
       <tr className="border-t border-border/40">
         <td className="whitespace-nowrap py-1.5 pr-3 font-medium">{g.label}</td>
         <td className="py-1.5 pr-3 tabular-nums">{g.found}</td>
-        <td className="py-1.5 pr-3 tabular-nums font-semibold text-primary">{g.add}</td>
+        <td className="py-1.5 pr-3 tabular-nums font-semibold text-1">{g.add}</td>
         <td className="py-1.5 pr-3 tabular-nums text-muted-foreground">{g.already}</td>
         <td className={`py-1.5 tabular-nums ${g.skipped.length ? "font-semibold text-warning" : "text-muted-foreground"}`}>{g.skipped.length}</td>
       </tr>

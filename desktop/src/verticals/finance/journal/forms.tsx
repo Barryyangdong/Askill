@@ -247,7 +247,7 @@ export function RecordForm({ today, playbooks, openShares, hide, act }: {
       <div role="group" aria-label="记哪一种" className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5">
         {([["fills", "有成交明细"], ["manual", "只记盈亏%"]] as const).map(([k, label]) => (
           <button key={k} type="button" disabled={partial || pending} aria-pressed={mode === k} onClick={() => { setMode(k); setMsg(null); }}
-            className={cn("rounded-md px-2.5 py-1 text-[12px]", mode === k ? "bg-primary/15 font-medium text-primary" : "text-muted-foreground hover:text-foreground")}>
+            className={cn("rounded-md px-2.5 py-1 text-[12px]", mode === k ? "bg-selected font-medium text-1" : "text-muted-foreground hover:text-foreground")}>
             {label}
           </button>
         ))}

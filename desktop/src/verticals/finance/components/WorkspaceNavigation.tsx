@@ -27,7 +27,7 @@ export function WorkspaceNavigation(){
   return journeyHref(url.pathname+url.search,pathname,search,{hash});
  };
  return <nav aria-label={stockPage?'个股功能':(experiment?'模式研究工具':'题材研究工具')} className="workspace-subnav flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-4 py-2 text-xs">
- {stockPage&&<Link className="mr-2 text-xs text-muted-foreground hover:text-primary" to={href('/watch')}>市场总览</Link>}
+ {stockPage&&<Link className="mr-2 text-xs text-muted-foreground hover:text-1" to={href('/watch')}>市场总览</Link>}
  <div className="workspace-subnav-track">
  {primary.map(([to, label]) => {
    const sectionPath = to === '/intel/filings' ? '/intel' : to;

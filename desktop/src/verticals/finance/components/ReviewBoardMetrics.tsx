@@ -120,18 +120,18 @@ export function ReviewBoardMetrics({ day, revision }: { day: string; revision: n
   ] : [];
   return <GlassCard className="min-w-0">
     <div className="mb-3 flex flex-wrap items-center gap-2">
-      <h3 className="flex items-center gap-1.5 text-sm font-semibold"><Gauge className="h-4 w-4 text-primary" />打板指标</h3>
+      <h3 className="flex items-center gap-1.5 text-sm font-semibold"><Gauge className="h-4 w-4 text-3" />打板指标</h3>
       <ReviewBadge>{day}</ReviewBadge>
       <ContextHelp>按东财收盘池统计。炸板率为炸板数除以涨停与炸板之和。回撤以触板价格为基准，溢价为前一交易日样本在本日的平均收盘涨跌幅。首板与连板按尝试封板前的连板数区分，均值只使用已取得报价的样本。</ContextHelp>
     </div>
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
       <div role="group" aria-label="打板板位" className="inline-flex rounded-md border border-border/70 p-0.5">
         {stages.map(([id, label]) => <button key={id} type="button" aria-pressed={stage === id} onClick={() => setStage(id)}
-          className={cn("rounded px-2 py-1", stage === id ? "bg-primary/15 font-medium text-primary" : "text-muted-foreground hover:text-foreground")}>{label}</button>)}
+          className={cn("rounded px-2 py-1", stage === id ? "bg-selected font-medium text-1" : "text-muted-foreground hover:text-foreground")}>{label}</button>)}
       </div>
       <div role="group" aria-label="打板市场范围" className="inline-flex rounded-md border border-border/70 p-0.5">
         {markets.map(([id, label]) => <button key={id} type="button" aria-pressed={board === id} onClick={() => setBoard(id)}
-          className={cn("rounded px-2 py-1", board === id ? "bg-primary/15 font-medium text-primary" : "text-muted-foreground hover:text-foreground")}>{label}</button>)}
+          className={cn("rounded px-2 py-1", board === id ? "bg-selected font-medium text-1" : "text-muted-foreground hover:text-foreground")}>{label}</button>)}
       </div>
     </div>
     {current ? <>

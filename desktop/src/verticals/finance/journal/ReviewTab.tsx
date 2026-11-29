@@ -13,7 +13,7 @@ function InboxPanel({ inbox, hide }: { inbox: Inbox; hide: boolean }) {
   const title = "值得回头看一眼的";
   if (!inbox.available) return <Panel title={title}><p className="text-[12px] text-muted-foreground">{inbox.reason}。</p></Panel>;
   return (
-    <Panel title={<>{title}<span className="ml-2 rounded-full bg-primary/15 px-2 py-0.5 text-[11px] font-semibold text-primary">{inbox.count} / {inbox.scanned} 笔</span></>}
+    <Panel title={<>{title}<span className="ml-2 rounded bg-selected px-2 py-0.5 text-[11px] font-semibold text-1">{inbox.count} / {inbox.scanned} 笔</span></>}
       hint={inbox.note}>
       <Notes kind="warn" items={[
         !inbox.baseline.history_enough && `交易还不到 ${inbox.baseline.min_history} 笔,「和自己的习惯比」那几类暂时不查:几笔的中位数不是习惯。`,
@@ -29,7 +29,7 @@ function InboxPanel({ inbox, hide }: { inbox: Inbox; hide: boolean }) {
                 <b>{it.name || it.symbol}</b>
                 {it.playbook && <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">{it.playbook}</span>}
                 <span className={cn("font-semibold tabular-nums", tone(it.pnl_pct))}>{pctSigned(it.pnl_pct)}</span>
-                {!it.closed && <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">还在手上</span>}
+                {!it.closed && <span className="rounded bg-selected px-1.5 py-0.5 text-[10px] text-1">还在手上</span>}
               </div>
               <ul className="mt-1 space-y-0.5">
                 {it.flags.map((f) => <li key={f.key} className="text-[11px] text-muted-foreground">· {maskJournalText(f.text, hide)}</li>)}

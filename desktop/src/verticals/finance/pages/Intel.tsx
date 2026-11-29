@@ -3,7 +3,7 @@ import { intelReturnLocation, workbenchRestore } from "../lib/workbenchIntel";
 import { EventsStatus } from "../components/EventsStatus";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { TrendingUp, FileText, Newspaper, Rss, RefreshCw, Loader2, ExternalLink, AlertCircle, Sparkles, Lightbulb, Star } from "lucide-react";
+import { TrendingUp, FileText, Newspaper, Rss, RefreshCw, Loader2, ExternalLink, AlertCircle, SquareTerminal, Lightbulb, Star } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { noRemoteImages } from "../../../core/ai/noRemoteImages";
@@ -178,7 +178,7 @@ function InvestmentNewsPanel() {
           {/* 🔴 先给存档、后台刷 ⇒ 用户必须看得出他现在看的是**哪一份**：
               刷新中 = 下面是存档、新的在路上；刷新没成功 = 下面仍是存档，别让他以为是最新的。 */}
           {refreshing && hasData && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] text-primary">
+            <span className="inline-flex items-center gap-1 rounded bg-selected px-2 py-0.5 text-[11px] text-1">
               <Loader2 className="h-3 w-3 animate-spin" /> 刷新中（下面是上次的存档）
             </span>
           )}
@@ -188,8 +188,8 @@ function InvestmentNewsPanel() {
         <div className="flex items-center gap-2">
           {hasData && (
             <button onClick={genAll} disabled={bulk.running || refreshing}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-primary/15 px-3 py-1.5 text-sm font-medium text-primary shadow-glow hover:bg-primary/25 disabled:opacity-50">
-              {bulk.running ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-selected px-3 py-1.5 text-sm font-medium text-1 hover:bg-layer disabled:opacity-50">
+              {bulk.running ? <Loader2 className="h-4 w-4 animate-spin" /> : <SquareTerminal className="h-4 w-4" />}
               {bulk.running ? `提炼中 ${bulk.done}/${bulk.total}` : "一键提炼全部要点"}
             </button>
           )}
@@ -218,10 +218,10 @@ function InvestmentNewsPanel() {
             {industries.map((ind) => (
               <button key={ind.key} onClick={() => setActive(ind.key)}
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors",
+                  "inline-flex items-center gap-1.5 rounded border px-3 py-1 text-xs transition-colors",
                   active === ind.key
-                    ? "border-primary bg-primary/15 font-medium text-primary shadow-glow"
-                    : "border-primary/25 text-muted-foreground hover:border-primary/60 hover:text-foreground",
+                    ? "border-line-strong bg-selected font-medium text-1"
+                    : "border-primary/25 text-muted-foreground hover:border-line-strong hover:text-foreground",
                 )}>
                 <span className="h-2 w-2 rounded-full" style={{ background: ind.accent }} />
                 {ind.name}<span className="text-muted-foreground/50">{ind.items.length}</span>
@@ -234,9 +234,9 @@ function InvestmentNewsPanel() {
               <div className="mb-3 flex min-h-7 flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="text-muted-foreground">
                   {tr?.status === "running" ? (
-                    <span className="inline-flex items-center gap-1.5 text-primary"><Loader2 className="h-3.5 w-3.5 animate-spin" /> AI 正在翻译标题 {tr.done}/{tr.total}</span>
+                    <span className="inline-flex items-center gap-1.5 text-1"><Loader2 className="h-3.5 w-3.5 animate-spin" /> AI 正在翻译标题 {tr.done}/{tr.total}</span>
                   ) : tr?.status === "done" ? (
-                    <span className="text-success">AI 标题翻译 {tr.done}/{tr.total}</span>
+                    <span className="text-2">AI 标题翻译 {tr.done}/{tr.total}</span>
                   ) : tr?.status === "partial" ? (
                     <span className="text-warning">标题已翻译 {tr.done}/{tr.total}，其余保留原文{tr.error ? `（${tr.error}）` : ""}</span>
                   ) : tr?.status === "need-key" ? (
@@ -249,7 +249,7 @@ function InvestmentNewsPanel() {
                   <button
                     onClick={() => void translateIndustry(cur, data?.generated_at ?? "manual", tr.status === "done")}
                     disabled={refreshing}
-                    className="text-muted-foreground hover:text-primary disabled:opacity-50"
+                    className="text-muted-foreground hover:text-1 disabled:opacity-50"
                   >
                     {tr.status === "done" ? "重新翻译" : "继续翻译"}
                   </button>
@@ -257,13 +257,13 @@ function InvestmentNewsPanel() {
               </div>
 
               {/* 今日要点总结框（暖橙框） */}
-              <div className="mb-4 rounded-xl border border-primary/30 bg-primary/5 p-4">
+              <div className="mb-4 rounded-xl border border-primary/30 bg-layer p-4">
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-sm font-semibold text-primary">
+                  <span className="flex items-center gap-1.5 text-sm font-semibold text-1">
                     <Lightbulb className="h-4 w-4" /> 今日要点 · {cur.name}
                   </span>
                   {(dg?.text || dg?.err || dg?.needKey) && (
-                    <button onClick={() => genDigest(cur)} className="text-xs text-muted-foreground hover:text-primary">重新提炼</button>
+                    <button onClick={() => genDigest(cur)} className="text-xs text-muted-foreground hover:text-1">重新提炼</button>
                   )}
                 </div>
                 {dg?.loading ? (
@@ -279,8 +279,8 @@ function InvestmentNewsPanel() {
                   <p className="text-sm text-destructive">{dg.err}</p>
                 ) : (
                   <button onClick={() => genDigest(cur)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary/15 px-3 py-1.5 text-sm font-medium text-primary hover:bg-primary/25">
-                    <Sparkles className="h-4 w-4" /> 让 Agent 提炼今日要点
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-selected px-3 py-1.5 text-sm font-medium text-1 hover:bg-layer">
+                    <SquareTerminal className="h-4 w-4" /> 让 Agent 提炼今日要点
                   </button>
                 )}
               </div>
@@ -304,10 +304,10 @@ function InvestmentNewsPanel() {
                         <span className="w-24 shrink-0 pt-0.5 font-mono text-xs text-muted-foreground/70">{it.time}</span>
                         <span className="w-20 shrink-0 truncate pt-0.5 text-xs text-muted-foreground">{it.source}</span>
                         <span className="min-w-0 flex-1">
-                          <span className="block group-hover:text-primary">{zh || it.title}</span>
+                          <span className="block group-hover:text-1">{zh || it.title}</span>
                           {translated && <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground/65">{it.title}</span>}
                         </span>
-                        <ExternalLink className="mt-1 h-3 w-3 shrink-0 text-muted-foreground/0 group-hover:text-primary/60" />
+                        <ExternalLink className="mt-1 h-3 w-3 shrink-0 text-muted-foreground/0 group-hover:text-1" />
                       </a>
                     );
                   })
@@ -401,10 +401,10 @@ function WatchlistFeed({ kind, focused }: { kind: "filings" | "news"; focused?:s
     <div>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <Star className="h-3.5 w-3.5 text-primary/70" /> {focused?`当前股票 ${focused}`:`关注 ${codes.length} 只`} · 共 {rows.length} 条{kind === "filings" ? "公告" : "新闻"}（近期）
+          <Star className="h-3.5 w-3.5 text-3/70" /> {focused?`当前股票 ${focused}`:`关注 ${codes.length} 只`} · 共 {rows.length} 条{kind === "filings" ? "公告" : "新闻"}（近期）
           {/* 🔴 先给存档、后台刷 ⇒ 得让人看得出现在这一屏是哪一份 */}
           {refreshing && rows.length > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] text-primary">
+            <span className="inline-flex items-center gap-1 rounded bg-selected px-2 py-0.5 text-[11px] text-1">
               <Loader2 className="h-3 w-3 animate-spin" /> 刷新中（下面是上次的存档）
             </span>
           )}
@@ -441,10 +441,10 @@ function WatchlistFeed({ kind, focused }: { kind: "filings" | "news"; focused?:s
             <a key={i} href={r.url || undefined} target={r.url ? "_blank" : undefined} rel="noreferrer"
               className={cn("group flex items-baseline gap-3 border-b border-border/30 pb-2 text-sm last:border-0", r.url && "cursor-pointer")}>
               <span className="w-20 shrink-0 font-mono text-xs text-muted-foreground/70">{(r.when || "").slice(kind === "filings" ? 0 : 5, kind === "filings" ? 10 : 16)}</span>
-              <span className="w-16 shrink-0 truncate text-xs text-primary/90" title={r.code}>{r.name}</span>
+              <span className="w-16 shrink-0 truncate text-xs text-1/90" title={r.code}>{r.name}</span>
               {kind === "filings" && r.meta && <span className="hidden w-20 shrink-0 truncate text-xs text-muted-foreground sm:block">{r.meta}</span>}
-              <span className="flex-1 group-hover:text-primary">{r.title}</span>
-              {r.url && <ExternalLink className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground/0 group-hover:text-primary/60" />}
+              <span className="flex-1 group-hover:text-1">{r.title}</span>
+              {r.url && <ExternalLink className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground/0 group-hover:text-1" />}
             </a>
           ))}
         </div>
@@ -478,9 +478,9 @@ export function Intel() {
         {TABS.map(({ key, label, icon: Icon, integrated }) => (
           <button key={key} onClick={() => navigate(`/intel/${key}${focused ? `?${params.toString()}` : ""}`)}
             className={cn("inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm transition-colors",
-              tab === key ? "bg-primary/15 font-medium text-primary shadow-glow" : "text-muted-foreground hover:bg-muted/50")}>
+              tab === key ? "bg-selected font-medium text-1" : "text-muted-foreground hover:bg-muted/50")}>
             <Icon className="h-4 w-4" /> {label}
-            {integrated && <span className="rounded-full bg-primary/20 px-1.5 py-0.5 text-[9px] font-medium text-primary">集成</span>}
+            {integrated && <span className="rounded bg-selected px-1.5 py-0.5 text-[9px] font-medium text-1">集成</span>}
           </button>
         ))}
       </div>
@@ -491,7 +491,7 @@ export function Intel() {
           <cur.icon className="h-5 w-5 text-primary" />
           <h3 className="font-semibold">{cur.label}</h3>
           {/* ⚠️ 徽章上印的是**源名**,不是"已接入" —— 别的 tab 接入了别的源,不能共用这一个标签 */}
-          {cur.key === "investment-news" && <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] text-primary">investment-news</span>}
+          {cur.key === "investment-news" && <span className="rounded bg-selected px-2 py-0.5 text-[10px] text-1">investment-news</span>}
         </div>
         {cur.key === "investment-news" ? (
           <InvestmentNewsPanel />

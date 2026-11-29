@@ -85,7 +85,7 @@ export function ReviewSentimentRhythm({ day, revision }: { day: string; revision
 
   return <GlassCard className="mb-4 min-w-0">
     <div className="flex flex-wrap items-center gap-2">
-      <h3 className="flex items-center gap-1.5 text-sm font-semibold"><Activity className="h-4 w-4 text-primary" />市场情绪节奏</h3>
+      <h3 className="flex items-center gap-1.5 text-sm font-semibold"><Activity className="h-4 w-4 text-3" />市场情绪节奏</h3>
       <ReviewBadge>{day} · 近 15 个交易日</ReviewBadge>
       <ContextHelp>上涨家数来自通达信沪深京 A 股收盘日包，含符合条件的 ST 股，统计有成交且收盘价、昨收有效的股票。情绪读数取「上涨家数 ÷ 有效样本数」和「东财涨停家数 ÷ 东财涨跌停总家数」的平均值，换算为 0–100 分。两项按各自来源口径逐日计算。</ContextHelp>
     </div>

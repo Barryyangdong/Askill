@@ -167,7 +167,7 @@ function BacktestWorkspace() {
       <BacktestOutcome result={result} hide={hide}/>
       <GlassCard className="ai-surface !p-0 overflow-hidden border-primary/25">
         <div className="ai-surface-header flex items-center gap-3 border-b border-border/60 px-5 py-4">
-          <div className="grid h-9 w-9 place-items-center rounded-xl bg-primary/15 text-primary"><Bot className="h-5 w-5" /></div>
+          <div className="grid h-9 w-9 place-items-center rounded-xl bg-selected text-1"><Bot className="h-5 w-5" /></div>
           <p className="text-sm font-semibold">回测 Agent</p>
         </div>
 
@@ -178,14 +178,14 @@ function BacktestWorkspace() {
             <p className="mt-2 text-sm leading-6 text-muted-foreground">可以从一句不完整的想法开始。Agent 会判断还缺哪些标的、时间范围、规则或对照，再继续追问。</p>
           </div>}
           {messages.map((m) => <div key={m.id} className={`flex gap-3 ${m.role === "user" ? "justify-end" : "justify-start"}`}>
-            {m.role === "agent" && <div className="mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary"><Bot className="h-4 w-4" /></div>}
+            {m.role === "agent" && <div className="mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-selected text-1"><Bot className="h-4 w-4" /></div>}
             <div className={`max-w-[86%] rounded-2xl px-4 py-3 text-sm leading-6 ${m.role === "user" ? "ai-message-user" : "ai-message-assistant"}`}>
               {m.role === "agent" ? <details open><summary className="cursor-pointer text-xs text-primary">{m.content.length<2400?'Agent 回复':'完整报告、假设与数据口径'}</summary><div className="prose prose-sm dark:prose-invert mt-2 max-w-none prose-table:text-sm"><ReportAnswer content={shown(m.content)} displayName={hide ? maskPrivateText : undefined} /></div></details> : <div className="whitespace-pre-wrap">{shown(m.content)}</div>}
             </div>
             {m.role === "user" && <div className="mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground"><UserRound className="h-4 w-4" /></div>}
           </div>)}
           {running && <div className="flex items-center gap-3 text-sm text-muted-foreground">
-            <div className="grid h-7 w-7 place-items-center rounded-lg bg-primary/15 text-primary"><Loader2 className="h-4 w-4 animate-spin" /></div>
+            <div className="grid h-7 w-7 place-items-center rounded-lg bg-selected text-1"><Loader2 className="h-4 w-4 animate-spin" /></div>
             <BacktestProgress canCancel={Boolean(jobId)} phase={jobPhase} startedAt={jobStarted} onCancel={async()=>{if(jobId){try{await backend.cancelBackgroundJob(jobId);}catch{setArchiveError('中止请求未送达，请重试。');throw Error('cancel_failed');}}}}/>
           </div>}
           <div ref={bottomRef} />

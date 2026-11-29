@@ -7,7 +7,7 @@
  */
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { JourneyLink as Link } from "@/components/JourneyLink";
-import { AlertCircle, ClipboardCheck, FileSearch, Loader2, Sparkles, Square } from "lucide-react";
+import { AlertCircle, ClipboardCheck, FileSearch, Loader2, SquareTerminal, Square } from "lucide-react";
 import { backend } from "@/lib/backend";
 import { hasLlm } from "@/lib/llm";
 import { cn } from "@/lib/utils";
@@ -20,6 +20,7 @@ import type { Direction, PlanItem, ReviewAudit, ReviewCondition, ReviewResult, R
 import { GapsAndSource, ViewSlot } from "./ViewBits";
 import { MAX_ITEMS } from "./VerifyTab";
 import type { ViewTabProps } from "./WeeklyTab";
+import { Notice } from "@/components/ui/Notice";
 
 /** 写的时候多久查一次进度 */
 export const POLL_MS = 3000;
@@ -57,7 +58,7 @@ export function CitedText({ text, cited }: { text: string; cited: { id: string; 
             return (
               <sup key={j} className="ml-0.5 space-x-0.5 text-[10px]">
                 {ids.map((id) => order.has(id)
-                  ? <span key={id} title={lineOf.get(id)} className="cursor-help text-primary">[{order.get(id)}]</span>
+                  ? <span key={id} title={lineOf.get(id)} className="cursor-help text-1">[{order.get(id)}]</span>
                   : <span key={id} title={`资料包里没有 ${id}`} className="cursor-help font-bold text-destructive">[?]</span>)}
               </sup>
             );
@@ -75,8 +76,8 @@ export function AuditLine({ a, unknown }: { a?: ReviewAudit; unknown: string[] }
   return (
     <div className="mt-3 space-y-1.5 border-t border-border/40 pt-2 text-[11px]">
       {bad.length > 0 && (
-        <div className="rounded-lg border border-destructive/40 bg-destructive/[0.07] p-2">
-          <p className="font-semibold text-destructive">🔴 有 {bad.length} 处算式重算对不上(算式是它自己写的):</p>
+        <div className="rounded bg-error/[0.07] p-2">
+          <Notice tone="error" className="font-semibold text-1">有 {bad.length} 处算式重算对不上(算式是它自己写的):</Notice>
           <ul className="mt-1 space-y-0.5 font-mono text-muted-foreground">
             {bad.slice(0, 4).map((b, i) => (
               <li key={i}>「{b.raw}」→ 重算应为 <b className="text-destructive">{b.recomputed.toFixed(2)}{b.percent ? "%" : ""}</b></li>
@@ -85,7 +86,7 @@ export function AuditLine({ a, unknown }: { a?: ReviewAudit; unknown: string[] }
         </div>
       )}
       {unknown.length > 0 && (
-        <p className="font-semibold text-destructive">🔴 引了 {unknown.length} 个资料包里没有的证据编号(正文里标成红色问号),那几处说法没有出处。</p>
+        <Notice tone="error" className="font-semibold text-1">引了 {unknown.length} 个资料包里没有的证据编号(正文里标成问号),那几处说法没有出处。</Notice>
       )}
       {a && a.total > 0 && (
         <p className="text-muted-foreground/70">
@@ -105,7 +106,7 @@ function Evidence({ cited }: { cited: { id: string; line: string }[] }) {
     <details open className="mt-2 text-[11px]">
       <summary className="inline-flex cursor-pointer items-center gap-1 text-primary"><FileSearch className="h-3.5 w-3.5" /> 查看依据({cited.length} 条)</summary>
       <ol className="mt-1.5 space-y-1 font-mono leading-relaxed text-muted-foreground">
-        {cited.map((c, i) => <li key={c.id} className="break-all"><span className="text-primary">[{i + 1}]</span> {c.line}</li>)}
+        {cited.map((c, i) => <li key={c.id} className="break-all"><span className="text-1">[{i + 1}]</span> {c.line}</li>)}
       </ol>
     </details>
   );
@@ -121,7 +122,7 @@ export function StageCard({ s, wide, children }: { s: ReviewStage; wide?: boolea
         <span className="text-[11px] text-muted-foreground">{s.desc}</span>
         {s.status !== "done" && (
           <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-bold",
-            s.status === "failed" ? "bg-destructive/15 text-destructive" : s.status === "running" ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground")}>
+            s.status === "failed" ? "bg-destructive/15 text-destructive" : s.status === "running" ? "bg-selected text-1" : "bg-muted text-muted-foreground")}>
             {s.status === "running" && <Loader2 className="mr-0.5 inline h-3 w-3 animate-spin" />}{STATUS_TEXT[s.status]}
           </span>
         )}
@@ -180,7 +181,7 @@ export function Conditions({ date, conds, note, metrics, directions }: {
   };
   return (
     <div className="mt-3 rounded-lg border border-border/60 bg-muted/10 p-3">
-      <p className="mb-2 flex items-center gap-1.5 text-[12px] font-semibold"><ClipboardCheck className="h-3.5 w-3.5 text-primary" /> {conds.length ? "AI 建议明天看这几个读数" : "明日验证"}</p>
+      <p className="mb-2 flex items-center gap-1.5 text-[12px] font-semibold"><ClipboardCheck className="h-3.5 w-3.5 text-3" /> {conds.length ? "AI 建议明天看这几个读数" : "明日验证"}</p>
       {conds.length > 0 && (
         <ul className="space-y-1.5">
           {conds.map((c) => (
@@ -290,12 +291,12 @@ export function ReviewView({ r, onChanged, pick: pickProp, onPick }: { r: Review
 
   return (
     <div className="space-y-3">
-      <Section icon={Sparkles} title="AI 复盘"
+      <Section icon={SquareTerminal} title="AI 复盘"
         hint="情绪、资金、题材、龙虎榜、龙头五段各看自己那几块数据、各用一个新对话写,最后汇总并给明日验证提建议。写完程序逐个核对数字和证据编号。每次写完存一版,不覆盖旧版;写一次要几分钟,可以切去别的页面。">
         <div className="flex flex-wrap items-center gap-2">
           {running ? (
             <>
-              <span role="status" className="inline-flex items-center gap-1.5 text-[13px] text-primary">
+              <span role="status" className="inline-flex items-center gap-1.5 text-[13px] text-1">
                 <Loader2 className="h-4 w-4 animate-spin" />
                 正在写 {running.stages.filter((s) => s.status !== "pending" && s.status !== "running").length}/{running.stages.length} 段
               </span>
@@ -307,7 +308,7 @@ export function ReviewView({ r, onChanged, pick: pickProp, onPick }: { r: Review
           ) : (
             <button type="button" onClick={start} disabled={busy}
               className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-[13px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-40">
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <SquareTerminal className="h-4 w-4" />}
               {versions.length ? "再写一版" : `让 AI 复盘 ${r.date}`}
             </button>
           )}
@@ -330,7 +331,7 @@ export function ReviewView({ r, onChanged, pick: pickProp, onPick }: { r: Review
                 <span className="text-muted-foreground">这一天写过 {versions.length} 版:</span>
                 {versions.map((x, i) => (
                   <button key={x.id} type="button" aria-pressed={x.id === shown.id} onClick={() => setPick(x.id)}
-                    className={cn("rounded-md border border-border/60 px-2 py-0.5 tabular-nums", x.id === shown.id ? "bg-primary/15 font-medium text-primary" : "text-muted-foreground hover:text-foreground")}>
+                    className={cn("rounded-md border border-border/60 px-2 py-0.5 tabular-nums", x.id === shown.id ? "bg-selected font-medium text-1" : "text-muted-foreground hover:text-foreground")}>
                     {clock(x.finished_at || x.created_at)}{i === 0 ? "(最新)" : ""}
                   </button>
                 ))}

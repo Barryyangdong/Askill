@@ -167,7 +167,7 @@ export function SymbolSearch({ value, onChange, onPick, onEnter, markets, placeh
       {error && !open && <p role="status" className="symbol-search-feedback text-warning">{error}</p>}
       {showList && place && createPortal(
         <ul id={listId} role="listbox" style={place}
-          className="z-50 max-h-72 overflow-auto rounded-lg border border-border bg-card p-1 shadow-xl">
+          className="z-50 max-h-72 overflow-auto rounded-lg border border-border bg-card p-1 shadow-float">
           {matches.map((m, i) => (
             <li key={m.symbol} id={listId + "-" + i} role="option" aria-selected={i === hi}
               onMouseDown={(e) => { e.preventDefault(); pick(m); }}
@@ -182,7 +182,7 @@ export function SymbolSearch({ value, onChange, onPick, onEnter, markets, placeh
         document.body,
       )}
       {empty && place && createPortal(
-        <div style={place} className="z-50 rounded-lg border border-border bg-card px-3 py-2 text-xs text-muted-foreground shadow-xl">
+        <div style={place} className="z-50 rounded-lg border border-border bg-card px-3 py-2 text-xs text-muted-foreground shadow-float">
           {markets?.length ? `没找到${markets.map((m) => MARKET_TAG[m]).join(" / ")}里匹配的标的` : "没找到匹配的标的"}，也可以直接输入代码
         </div>,
         document.body,

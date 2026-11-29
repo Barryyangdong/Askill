@@ -174,7 +174,7 @@ function ReviewWorkspace() {
   const marketReady = !date || Boolean(day);
   const themeView = tab === "themes";
   const reviewActions = <>
-    {day && <JourneyLink to={`/watch/intraday?date=${encodeURIComponent(day)}`} className="rounded border border-border px-2.5 py-1 text-xs text-primary hover:bg-primary/5">同日盘中</JourneyLink>}
+    {day && <JourneyLink to={`/watch/intraday?date=${encodeURIComponent(day)}`} className="rounded border border-border px-2.5 py-1 text-xs text-primary hover:bg-layer">同日盘中</JourneyLink>}
     <label className="inline-flex items-center gap-1.5 rounded border border-border/60 px-2 py-1 text-xs text-muted-foreground">
       <CalendarDays className="h-3.5 w-3.5" />
       <span>复盘日</span>

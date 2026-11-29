@@ -20,10 +20,10 @@ import { recordSourceHref } from "../lib/recordSource";
 import { JourneyLink } from "../components/JourneyLink";
 
 const KIND_COLOR: Record<string, string> = {
-  复盘: "bg-primary/15 text-primary",
+  复盘: "bg-selected text-1",
   今日要点: "bg-warning/15 text-warning",
-  问AI: "bg-success/15 text-success",
-  "问 Agent": "bg-success/15 text-success",
+  问AI: "bg-layer text-2",
+  "问 Agent": "bg-layer text-2",
   多空辩论: "bg-sky-500/15 text-sky-400",
   反思审计: "bg-violet-500/15 text-violet-400",
 };
@@ -150,7 +150,7 @@ export function Notes() {
                 <div className="flex items-center gap-2 px-4 py-3">
                   <button aria-expanded={open} onClick={() => setOpenId(open ? null : n.id)} className="flex flex-1 items-center gap-2 text-left">
                     {open ? <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />}
-                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] ${KIND_COLOR[n.kind] || "bg-muted/50 text-muted-foreground"}`}>{n.kind}</span>
+                    <span className={`shrink-0 rounded px-2 py-0.5 text-[10px] ${KIND_COLOR[n.kind] || "bg-muted/50 text-muted-foreground"}`}>{n.kind}</span>
                     <span className="flex-1 truncate text-sm font-medium">{shown(n.title)}</span>
                     <span className="shrink-0 font-mono text-[11px] text-muted-foreground/60">{fmt(n.ts)}</span>
                   </button>

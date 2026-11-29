@@ -8,15 +8,15 @@ interface Props {
   onClick?: () => void;
 }
 
-// 保留公共组件名；视觉是方框面板：面板底色 + 1px 线框 + 8px 圆角（index.css .glass）。
+// 保留公共组件名；视觉是无描边面板：面板底色 + 6px 圆角，不加边框和阴影（index.css .glass）。新代码请用 <Panel>。
 export function GlassCard({ children, className, glow, onClick }: Props) {
   return (
     <div
       onClick={onClick}
       className={cn(
-        "glass p-4",
+        "glass p-3",
         glow && "glass-glow",
-        onClick && "cursor-pointer transition-colors hover:border-primary/40",
+        onClick && "cursor-pointer transition-colors hover:bg-layer",
         className,
       )}
     >

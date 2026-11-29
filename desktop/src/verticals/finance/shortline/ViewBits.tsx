@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import type { ViewState } from "./useView";
+import { Notice } from "@/components/ui/Notice";
 
 export function ViewSlot<T>({ st, label, slow, children }: { st: ViewState<T>; label: string; slow?: string; children: (d: T) => ReactNode }) {
   if (st.state === "loading") {
@@ -35,7 +36,7 @@ export function GapsAndSource({ gaps, source }: { gaps: string[]; source: string
   if (!gaps.length && !source) return null;
   return (
     <div className="space-y-1 text-[11px] leading-relaxed">
-      {gaps.map((g) => <p key={g} role="status" className="text-warning">⚠️ {g}</p>)}
+      {gaps.map((g) => <Notice key={g} role="status" className="text-2">{g}</Notice>)}
       {source && <ContextHelp label="数据来源">来源:{source}</ContextHelp>}
     </div>
   );
@@ -47,7 +48,7 @@ export function WindowPicker({ value, options, onChange, label }: { value: numbe
     <div role="group" aria-label={label} className="inline-flex items-center gap-1 rounded-lg border border-border/60 p-0.5 text-xs">
       {options.map((n) => (
         <button key={n} type="button" aria-pressed={value === n} onClick={() => onChange(n)}
-          className={cn("rounded-md px-2 py-0.5 tabular-nums", value === n ? "bg-primary/15 font-medium text-primary" : "text-muted-foreground hover:text-foreground")}>
+          className={cn("rounded-md px-2 py-0.5 tabular-nums", value === n ? "bg-selected font-medium text-1" : "text-muted-foreground hover:text-foreground")}>
           近 {n} 天
         </button>
       ))}

@@ -382,11 +382,11 @@ export function MyReports() {
       />
 
       <div className="mb-4 grid gap-2 sm:grid-cols-2">
-        <div className="flex items-center gap-2 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs text-foreground/80">
-          <Search className="h-4 w-4 text-primary" /> 正文已建立本地检索索引
+        <div className="flex items-center gap-2 rounded-xl border border-primary/20 bg-layer px-3 py-2 text-xs text-foreground/80">
+          <Search className="h-4 w-4 text-3" /> 正文已建立本地检索索引
         </div>
-        <div className="flex items-center gap-2 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs text-foreground/80">
-          <Bot className="h-4 w-4 text-primary" /> AI 回答会标注研报 id 与页码
+        <div className="flex items-center gap-2 rounded-xl border border-primary/20 bg-layer px-3 py-2 text-xs text-foreground/80">
+          <Bot className="h-4 w-4 text-3" /> AI 回答会标注研报 id 与页码
         </div>
       </div>
       <p className="mb-4 text-[11px] leading-relaxed text-muted-foreground">
@@ -398,7 +398,7 @@ export function MyReports() {
       <GlassCard className="ai-surface mb-4 border-primary/25">
         <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="flex items-center gap-2 text-sm font-semibold"><Bot className="h-4 w-4 text-primary" /> 材料任务</h2>
+            <h2 className="flex items-center gap-2 text-sm font-semibold"><Bot className="h-4 w-4 text-3" /> 材料任务</h2>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">勾选下方资料，直接描述目标。系统会自动选择合适的处理方式，并说明原因。</p>
           </div>
           <button type="button" disabled={!reports.length || taskBusy || busy || deleting}
@@ -424,8 +424,8 @@ export function MyReports() {
           </button>}
         </div>
 
-        {routeDecision && <div className="mt-4 rounded-xl border border-primary/20 bg-primary/5 p-3">
-          <p className="flex items-center gap-2 text-sm font-medium"><Route className="h-4 w-4 text-primary" />
+        {routeDecision && <div className="mt-4 rounded-xl border border-primary/20 bg-layer p-3">
+          <p className="flex items-center gap-2 text-sm font-medium"><Route className="h-4 w-4 text-3" />
             系统选择：{TARGET_LABELS[routeDecision.target]}
           </p>
           <p className="mt-1 text-xs leading-5 text-muted-foreground">{routeDecision.reason}</p>
@@ -458,7 +458,7 @@ export function MyReports() {
           }}
           className={cn(
             "rounded-xl border-2 border-dashed text-center transition-colors",
-            drag ? "border-primary bg-primary/10" : "border-border hover:border-primary/50 hover:bg-primary/5",
+            drag ? "border-primary bg-primary/10" : "border-border hover:border-line-strong hover:bg-layer",
           )}
         >
           <button type="button" onClick={() => inputRef.current?.click()} disabled={busy || deleting || taskBusy}
@@ -510,7 +510,7 @@ export function MyReports() {
         </div>
         {panel.kind === "preview" ? <>
           <p className="mb-3 text-xs text-muted-foreground">本地提取的正文，不保留原文件版式；完整文件可下载查看。{panel.truncated ? "内容较长，此处仅显示前 10 万字或已提取部分。" : ""}</p>
-          {panel.page && <p className="mb-2 text-xs text-primary">引用指向第 {panel.page} 页，正文加载后将定位到对应页。</p>}
+          {panel.page && <p className="mb-2 text-xs text-1">引用指向第 {panel.page} 页，正文加载后将定位到对应页。</p>}
           <button type="button" onClick={() => void download(panel.report)} className="mb-3 text-sm text-primary">下载完整原文件</button>
           {panel.downloadError && <p role="alert" className="mb-3 text-sm text-destructive">{panel.downloadError}</p>}
           {panel.error ? <p role="alert">{panel.error} <button type="button" className="ml-2 underline" onClick={()=>void preview(panel.report,panel.page,panelOrigin.current ?? "manual")}>重新读取正文</button></p> : panel.text === undefined ? <p role="status">正在读取正文…</p> : <ReportText key={panel.report.id} text={panel.text} page={panel.page} />}
@@ -534,7 +534,7 @@ export function MyReports() {
           {grouped.map(([group, items]) => (
             <GlassCard key={group}>
               <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">
-                <span className="rounded bg-primary/15 px-2 py-0.5 text-xs text-primary">{group}</span>
+                <span className="rounded bg-selected px-2 py-0.5 text-xs text-1">{group}</span>
                 <span className="text-xs font-normal text-muted-foreground">{items.length} 份</span>
               </h3>
               <div className="divide-y divide-border/30">
@@ -557,7 +557,7 @@ export function MyReports() {
                     >预览</button>
                     <button
                       onClick={() => download(r)}
-                      className="shrink-0 text-muted-foreground/60 hover:text-primary"
+                      className="shrink-0 text-muted-foreground/60 hover:text-1"
                       title="下载"
                     >
                       <Download className="h-4 w-4" />

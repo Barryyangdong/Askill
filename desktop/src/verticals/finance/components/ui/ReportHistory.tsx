@@ -28,7 +28,7 @@ export function ReportHistory({ kind, notes, onChange, renderContent }: { kind: 
     <section className="space-y-3 pt-2">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <div className="flex items-center gap-2 text-sm font-semibold"><History className="h-4 w-4 text-primary" /> {kind}记录</div>
+          <div className="flex items-center gap-2 text-sm font-semibold"><History className="h-4 w-4 text-3" /> {kind}记录</div>
           <p className="mt-1 text-xs text-muted-foreground">完整报告保存在本地，可搜索、展开和长期回看。</p>
         </div>
         <label className="relative w-full sm:w-64">

@@ -45,7 +45,7 @@ function StockChip({ s }: { s: LadderStock }) {
   return (
     <li title={stockTitle(s)} className="min-w-0 rounded-md border border-border/70 bg-muted/15 px-2.5 py-1.5">
       <div className="flex flex-wrap items-baseline gap-x-1.5 text-[10px]">
-        <span className="font-mono tabular-nums text-primary">{hhmm(s.first_seal)}</span>
+        <span className="font-mono tabular-nums text-1">{hhmm(s.first_seal)}</span>
         {s.board && s.board !== "10cm" && <span className="text-muted-foreground">{s.board}</span>}
         {s.broken_times > 0 && <span className="text-warning">炸{s.broken_times}</span>}
       </div>
@@ -144,7 +144,7 @@ export function BoardLadderPanel({ r, firstBoard, emotion }: { r: BoardLadderRes
   return (
     <div className="glass p-4">
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Layers className="h-4 w-4 text-primary" />
+        <Layers className="h-4 w-4 text-3" />
         <h3 className="text-sm font-semibold">连板天梯</h3>
         <Caliber text={CALIBER} />
         {lad.available && (

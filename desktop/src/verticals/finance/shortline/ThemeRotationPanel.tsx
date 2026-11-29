@@ -76,7 +76,7 @@ function Row({ t, max, dates, metric, rail, stats, ...selection }: MatrixSelecti
   return (
     <tr data-topic={t.tag} className={cn("border-b border-border/30 last:border-0", rail && selection.selected?.tag === t.tag && "bg-primary/10")}>
       <th scope="row" className={cn("py-1 pr-2 text-left font-medium", selection.onSelect && "sticky left-0 z-10 bg-card", rail && "max-w-36 border-l-2 pl-2", rail && (selection.selected?.tag === t.tag ? "border-primary text-primary" : "border-transparent"))}>
-        {selection.onSelect && preferred ? <button type="button" data-topic-name="" data-review-day={preferred} className="py-1 text-left hover:text-primary hover:underline"
+        {selection.onSelect && preferred ? <button type="button" data-topic-name="" data-review-day={preferred} className="py-1 text-left hover:text-1 hover:underline"
           aria-pressed={rail ? selection.selected?.tag === t.tag : undefined}
           aria-label={`查看题材 ${t.tag}（${preferred}）`} onClick={()=>selection.onSelect?.({date:preferred,tag:t.tag})}>{t.tag}</button> : t.tag}
         {rail && !stats && <span className={cn("theme-rail-status", statusColor(t))} title={t.today ? t.status : "当日无涨停"} aria-label={t.today ? t.status : "当日无涨停"}>●</span>}
@@ -183,7 +183,7 @@ export function ThemeRotationView({ r, rail, scores, expectation, managedOutlook
         </p>
       )}
       <div role="group" aria-label="矩阵读数" className="flex flex-wrap gap-1">{(["count","rank","height"] as const).map((key,i)=>
-        <button type="button" key={key} aria-pressed={metric===key} onClick={()=>setMetric(key)} className={cn("rounded px-2.5 py-1 text-xs",metric===key?"bg-primary/15 text-primary":"text-muted-foreground")}>{["涨停只数","当日排名","最高板"][i]}</button>)}
+        <button type="button" key={key} aria-pressed={metric===key} onClick={()=>setMetric(key)} className={cn("rounded px-2.5 py-1 text-xs",metric===key?"bg-selected text-1":"text-muted-foreground")}>{["涨停只数","当日排名","最高板"][i]}</button>)}
         {rail ? <div className="ml-auto flex items-center gap-1">{(missing.length > 0 || partial.length > 0) && <span className="text-[11px] text-warning" role="status">数据有缺失</span>}<ContextHelp label="显示选项"><div className="grid gap-2">{displayOptions}{missing.length > 0 && <p role="status">缺失日期 {missing.join("、")}：按缺数处理，不是 0。</p>}{partial.length > 0 && <p role="status">原因不完整 {partial.join("、")}：未出现的题材可能有涨停，出现的只数是下限。</p>}</div></ContextHelp></div> : displayOptions}</div>
       <div ref={scroll} className={rail ? "theme-matrix-scroll min-h-0 flex-1 overflow-auto overscroll-contain" : "max-h-80 overflow-auto"}>
         <table aria-label="题材与交易日矩阵" data-compact={rail && !stats || undefined} onKeyDown={rail ? navigateMatrix : undefined} className={cn("w-full text-[13px] tabular-nums", stats ? "min-w-[640px]" : "min-w-[320px]")}>
@@ -193,7 +193,7 @@ export function ThemeRotationView({ r, rail, scores, expectation, managedOutlook
               {dates.map((d, i) => {
                 const day = days[i];
                 return (
-                  <th key={d} scope="col" aria-current={rail && selection.selected?.date === d ? "date" : undefined} className={cn("whitespace-nowrap px-1 py-1.5 text-center font-medium",rail && selection.selected?.date === d && "bg-primary/10 text-primary")} title={day && !day.available ? day.reason : undefined}>
+                  <th key={d} scope="col" aria-current={rail && selection.selected?.date === d ? "date" : undefined} className={cn("whitespace-nowrap px-1 py-1.5 text-center font-medium",rail && selection.selected?.date === d && "bg-selected text-1")} title={day && !day.available ? day.reason : undefined}>
                     {mmdd(d)}
                     <span className="block text-[10px] font-normal">{day?.available ? `涨停 ${day.limit_up ?? "—"}` : "没取到"}</span>
                     {day?.available && !!day.unknown && <span className="block text-[10px] font-normal text-warning">缺原因 {day.unknown}</span>}
@@ -219,7 +219,7 @@ export function ThemeRotationView({ r, rail, scores, expectation, managedOutlook
           </thead>
           <tbody>
             {!rail && showMarket && scores && <tr className="border-b border-border text-xs"><th scope="row" className="sticky left-0 bg-card py-2 text-left">大盘情绪</th>
-              {dates.map(d=><td key={d} className="px-1 text-center font-mono text-primary">{scores[d] == null ? "—" : scores[d]+"分"}</td>)}{stats && <td colSpan={4}>市场情绪节奏 · 0–100</td>}</tr>}
+              {dates.map(d=><td key={d} className="px-1 text-center font-mono text-1">{scores[d] == null ? "—" : scores[d]+"分"}</td>)}{stats && <td colSpan={4}>市场情绪节奏 · 0–100</td>}</tr>}
             {showOutlook && expectation && managedOutlook && <OutlookRow tag={managedOutlook.name} id={managedOutlook.id} dates={dates} expectation={expectation} stats={stats}/>}
             {active.length === 0 && (
               <tr><td colSpan={cols} className="py-3 text-center text-muted-foreground">{filter?'没有匹配的当日题材':'今天没有能归到题材的涨停股'}</td></tr>

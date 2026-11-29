@@ -111,12 +111,12 @@ function MarketStrip({ strip }: { strip: ReturnType<typeof useMarketStrip> }) {
   return (
     <section aria-labelledby="home-market" className="glass mb-2.5 overflow-hidden">
       <div className="workspace-panel-head flex-wrap">
-        <h2 id="home-market" className="flex items-center gap-1.5"><Globe className="h-3.5 w-3.5 text-primary" /> 大盘与全球指数</h2>
+        <h2 id="home-market" className="flex items-center gap-1.5"><Globe className="h-3.5 w-3.5 text-3" /> 大盘与全球指数</h2>
         <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
           {err && <span className="text-warning">{data ? "这次没刷新成功，显示的是上一次的" : "指数没取到，请稍后刷新；不代表市场没有变化"}</span>}
           {!err && <span>{live ? "交易时段 · 每 15 秒刷新" : "休市或页面在后台 · 不自动刷新"}</span>}
           {at && <span className="font-mono">{clock(at)}</span>}
-          <button onClick={refresh} disabled={loading} title="立即刷新" aria-label="刷新指数" className="hover:text-primary disabled:opacity-50">
+          <button onClick={refresh} disabled={loading} title="立即刷新" aria-label="刷新指数" className="hover:text-1 disabled:opacity-50">
             <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
           </button>
         </div>
@@ -152,7 +152,7 @@ function WatchCard({ codes, quotes, live }: { codes: string[]; quotes: ReturnTyp
   return (
     <GlassCard className="min-w-0 overflow-hidden p-0 lg:col-span-2">
       <div className="workspace-panel-head flex-wrap">
-        <h2 className="flex items-center gap-1.5"><Star className="h-3.5 w-3.5 text-primary" /> 我的自选<span className="text-xs font-normal text-muted-foreground">（{codes.length}）</span></h2>
+        <h2 className="flex items-center gap-1.5"><Star className="h-3.5 w-3.5 text-3" /> 我的自选<span className="text-xs font-normal text-muted-foreground">（{codes.length}）</span></h2>
         <Link to="/my-stocks?tab=watch" className="inline-flex items-center gap-1 text-xs text-primary">管理自选<ArrowRight className="h-3.5 w-3.5" /></Link>
       </div>
       {codes.length === 0 ? (
@@ -170,7 +170,7 @@ function WatchCard({ codes, quotes, live }: { codes: string[]; quotes: ReturnTyp
                 return (
                   <tr key={c}>
                     <td className="min-w-[6.5rem] max-w-[10rem]">
-                      <Link to={`/research?symbol=${encodeURIComponent(c)}`} title="在个股深挖看走势、财报和事件回看" className="block truncate font-medium hover:text-primary">{q?.name || c}</Link>
+                      <Link to={`/research?symbol=${encodeURIComponent(c)}`} title="在个股深挖看走势、财报和事件回看" className="block truncate font-medium hover:text-1">{q?.name || c}</Link>
                       <span className="font-mono text-[10px] text-muted-foreground">{c}</span>
                     </td>
                     <td className={cn("whitespace-nowrap text-right font-mono tabular-nums", tone(q?.change_pct))}>{q?.price ?? "—"}</td>
@@ -182,7 +182,7 @@ function WatchCard({ codes, quotes, live }: { codes: string[]; quotes: ReturnTyp
           </table>
         </div>
         {codes.length > WATCH_SHOWN && (
-          <button onClick={() => setAll((v) => !v)} className="w-full border-t border-border px-3 py-1.5 text-left text-xs text-muted-foreground hover:text-primary">
+          <button onClick={() => setAll((v) => !v)} className="w-full border-t border-border px-3 py-1.5 text-left text-xs text-muted-foreground hover:text-1">
             {all ? "收起" : `展开全部 ${codes.length} 只`}
           </button>
         )}
@@ -216,7 +216,7 @@ export function HoldingsCard({ view, err, rows, live, pending }: {
   return (
     <GlassCard className="min-w-0 overflow-hidden p-0 lg:col-span-3">
       <div className="workspace-panel-head flex-wrap">
-        <h2 className="flex items-center gap-1.5"><Wallet className="h-3.5 w-3.5 text-primary" /> 我的持仓<span className="text-xs font-normal text-muted-foreground">（{rows.length}）</span></h2>
+        <h2 className="flex items-center gap-1.5"><Wallet className="h-3.5 w-3.5 text-3" /> 我的持仓<span className="text-xs font-normal text-muted-foreground">（{rows.length}）</span></h2>
         <Link to="/my-stocks?tab=hold" className="inline-flex items-center gap-1 text-xs text-primary">记一笔、看收益<ArrowRight className="h-3.5 w-3.5" /></Link>
       </div>
       {err ? <p role="status" className="px-3 py-8 text-center text-sm text-destructive">持仓没读出来（{err}），请稍后再试；这不表示没有持仓。</p>
@@ -279,7 +279,7 @@ export function HoldingsCard({ view, err, rows, live, pending }: {
                       <div className="flex items-center gap-1.5">
                         {reorder && <MoveButtons name={r.name} first={i === 0} last={i === shown.length - 1} onMove={(d) => saved.move(shownCodes, r.code, d, orderMasked)} />}
                         <div className="min-w-0">
-                          <Link to={`/research?symbol=${encodeURIComponent(r.code)}`} title={r.name} className="block truncate font-medium hover:text-primary">{r.name}</Link>
+                          <Link to={`/research?symbol=${encodeURIComponent(r.code)}`} title={r.name} className="block truncate font-medium hover:text-1">{r.name}</Link>
                           <span className="font-mono text-[10px] text-muted-foreground">{r.code} · {p(`${r.shares.toLocaleString("zh-CN")} 股`)}</span>
                         </div>
                       </div>

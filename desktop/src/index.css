@@ -332,7 +332,7 @@
 .workspace-content { font-variant-numeric: tabular-nums; }
 
 /* 助手面板 */
-.ai-surface { color: hsl(var(--text-1)); background: hsl(var(--bg-1)); border: 1px solid hsl(var(--line-strong)); border-radius: var(--radius-float); box-shadow: var(--shadow-float); }
+.ai-surface { color: hsl(var(--text-1)); background: hsl(var(--bg-1)); border: 0; border-radius: var(--radius-panel); box-shadow: none; }
 .ai-surface-header { background: transparent; border-bottom: 1px solid hsl(var(--line)); }
 .ai-surface .ai-message-assistant { background: hsl(var(--bg-2)); border: 0; border-radius: var(--radius-panel); }
 .ai-surface .ai-message-user { background: hsl(var(--bg-3)); color: hsl(var(--text-1)); border: 0; border-radius: var(--radius-panel); }
@@ -503,3 +503,5 @@
 
 /* 过期数据：内容变灰，旁边标时间（DataState stale） */
 .data-stale { filter: saturate(0); opacity: .7; }
+/* AI 面板左边线：强调色 1px 标记 */
+.ai-surface.ai-dock-panel { border: 1px solid hsl(var(--line-strong)); border-left-color: hsl(var(--accent)); border-radius: var(--radius-float); box-shadow: var(--shadow-float); }

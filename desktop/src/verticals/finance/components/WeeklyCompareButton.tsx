@@ -51,7 +51,7 @@ export function WeeklyCompareButton() {
         {state.kind === "busy" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CalendarRange className="h-3.5 w-3.5" />}本周对比周报
       </button>
       {state.kind === "busy" && <p role="status" className="text-[11px] text-muted-foreground">{state.text}</p>}
-      {state.kind === "saved" && <p role="status" className="text-[11px] text-primary">已存进<Link to="/notes" className="underline">研究记录</Link>：{state.count} 只股票（只在本机）</p>}
+      {state.kind === "saved" && <p role="status" className="text-[11px] text-1">已存进<Link to="/notes" className="underline">研究记录</Link>：{state.count} 只股票（只在本机）</p>}
       {state.kind === "empty" && <p role="status" className="max-w-sm text-right text-[11px] text-muted-foreground">{state.text}</p>}
       {state.kind === "error" && <p role="alert" className="max-w-sm text-right text-[11px] text-destructive">{state.text}</p>}
     </div>

@@ -21,8 +21,8 @@ const errText = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e
 function Switch({ on, label, disabled, onChange }: { on: boolean; label: string; disabled?: boolean; onChange: (v: boolean) => void }) {
   return <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}
     className="inline-flex shrink-0 items-center disabled:cursor-not-allowed disabled:opacity-50">
-    <span aria-hidden="true" className={`relative inline-flex h-5 w-9 items-center rounded-full border transition-colors ${on ? "border-primary bg-primary" : "border-muted-foreground/40 bg-muted"}`}>
-      <span className={`h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform ${on ? "translate-x-[18px]" : "translate-x-[3px]"}`} />
+    <span aria-hidden="true" className={`relative inline-flex h-5 w-9 items-center rounded border transition-colors ${on ? "border-primary bg-primary" : "border-muted-foreground/40 bg-muted"}`}>
+      <span className={`h-3.5 w-3.5 rounded bg-white transition-transform ${on ? "translate-x-[18px]" : "translate-x-[3px]"}`} />
     </span>
   </button>;
 }
@@ -215,11 +215,11 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
     {!data && !error && <p role="status" className="text-sm text-muted-foreground">正在读取…</p>}
 
     {data && <div className="mt-4 space-y-5">
-      {!settings && <Section title={`收件箱${inbox!.unread ? ` · ${inbox!.unread} 条未读` : ""}`} icon={<InboxIcon className="h-4 w-4 text-primary" />}>
+      {!settings && <Section title={`收件箱${inbox!.unread ? ` · ${inbox!.unread} 条未读` : ""}`} icon={<InboxIcon className="h-4 w-4 text-3" />}>
         {inbox!.items.length === 0
           ? <p className="py-8 text-center text-sm text-muted-foreground">还没有消息。到点运行后会出现在这里;也可以在右边点「立即运行」先看一眼。</p>
           : <ul className="space-y-2">
-            {inbox!.items.map((x) => { const target=reminderTarget(x);return <li key={x.id} id={`message-${x.id}`} tabIndex={-1} className={cn("rounded-xl border p-3", x.read ? "border-border/50" : "border-primary/40 bg-primary/[0.04]", x.kind === "notice" && "border-warning/40")}>
+            {inbox!.items.map((x) => { const target=reminderTarget(x);return <li key={x.id} id={`message-${x.id}`} tabIndex={-1} className={cn("rounded-xl border p-3", x.read ? "border-border/50" : "border-primary/40 bg-layer", x.kind === "notice" && "border-warning/40")}>
               <div className="flex flex-wrap items-center gap-2">
                 {!x.read && <span aria-label="未读" className="h-2 w-2 rounded-full bg-primary" />}
                 <span className="text-sm font-medium">{privateDisplay(hide, x.title)}</span>
@@ -238,7 +238,7 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
       </Section>}
 
       {settings && <div className="space-y-5">
-        <Section title="定时任务" icon={<Clock className="h-4 w-4 text-primary" />}>
+        <Section title="定时任务" icon={<Clock className="h-4 w-4 text-3" />}>
           {data.jobs.length === 0 ? <p className="text-sm text-muted-foreground">没有可用的定时任务。</p>
             : <div className="space-y-3">{data.jobs.map((j) => <JobRow key={j.id} job={j} busy={busy === `run:${j.id}`}
               onToggle={(v) => void act(`job:${j.id}`, "settings", { jobs: { [j.id]: { enabled: v } } })}
@@ -246,7 +246,7 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
               onRun={() => void act(`run:${j.id}`, "jobs/run", { id: j.id })} />)}</div>}
         </Section>
 
-        <Section title="推送渠道" icon={<Send className="h-4 w-4 text-primary" />}>
+        <Section title="推送渠道" icon={<Send className="h-4 w-4 text-3" />}>
           <p className="mb-3 text-xs leading-5 text-muted-foreground">不开任何渠道也没关系,消息照样进收件箱。推送内容和收件箱里一样,外加一个本机链接。</p>
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border/60 p-3">
@@ -272,7 +272,7 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
           <AddWebhook onAdd={(b) => act("hook:add", "webhooks/add", { kind: b.kind, url: b.url.trim(), ...(b.secret.trim() ? { secret: b.secret.trim() } : {}), ...(b.label.trim() ? { label: b.label.trim() } : {}) })} />
         </Section>
 
-        <Section title="免打扰" icon={s!.quiet.enabled ? <BellOff className="h-4 w-4 text-primary" /> : <Bell className="h-4 w-4 text-primary" />}>
+        <Section title="免打扰" icon={s!.quiet.enabled ? <BellOff className="h-4 w-4 text-3" /> : <Bell className="h-4 w-4 text-3" />}>
           <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
             <Switch on={s!.quiet.enabled} label="静默时段" onChange={(v) => void act("quiet", "settings", { quiet: { enabled: v } })} />
             <span className="text-sm text-foreground">静默时段</span>

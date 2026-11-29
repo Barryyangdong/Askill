@@ -60,7 +60,7 @@ function Events({symbol,group,firstSymbol,groupSymbol,asOf,historical}:{symbol:s
       {!asOf ? <p role="status">图表交易日尚未取得，可选择回看日查询当日公告。</p>
         : result === null ? <p role="status">正在读取公告…</p> : result === "error" ? <p role="alert" className="text-warning">公告暂未取得。 <button type="button" onClick={() => setRetry(n => n+1)}>立即重试</button></p>
         : result.length === 0 ? <p>来源未返回该日公告。</p>
-        : result.slice(0,20).map((r,i) => <a key={`${r.url}:${i}`} href={/^https:\/\//.test(r.url)?r.url:undefined} target="_blank" rel="noopener noreferrer" className="block border-b border-border pb-2 hover:text-primary"><time className="mb-1 block text-muted-foreground">{r.date}</time>{r.title}</a>)}
+        : result.slice(0,20).map((r,i) => <a key={`${r.url}:${i}`} href={/^https:\/\//.test(r.url)?r.url:undefined} target="_blank" rel="noopener noreferrer" className="block border-b border-border pb-2 hover:text-1"><time className="mb-1 block text-muted-foreground">{r.date}</time>{r.title}</a>)}
     </>}
   </div>;
 }

@@ -20,7 +20,7 @@ export function Card({ icon: Icon, title, hint, caliber, available, reason, chil
   return (
     <div className="glass emotion-card p-4">
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <Icon className="h-4 w-4 text-primary" />
+        <Icon className="h-4 w-4 text-3" />
         <h3 className="text-sm font-semibold">{title}</h3>
         <ContextHelp label="口径">{hint}{caliber && <p className="mt-2 whitespace-pre-line">{plain(caliber)}</p>}</ContextHelp>
       </div>
@@ -53,10 +53,10 @@ export function MoneyEffectCard({ me }: { me: MoneyEffect }) {
       hint="昨日涨停股今天的表现。中位数代表「多数人的体感」,均值会被少数大涨拉高"
       caliber={"样本 = 昨日涨停池全部个股(含一字板、含各涨跌幅制度,连板与首板同权)。\n" +
         "涨跌幅 = 今日收盘价相对昨日收盘价,不是相对今日开盘。\n" +
-        "⚠️ 一字板次日多半买不进,所以这个数是「昨天那批票的整体去向」,不等于「你能拿到的收益」。\n" +
+        "一字板次日多半买不进,所以这个数是「昨天那批票的整体去向」,不等于「你能拿到的收益」。\n" +
         "翻红率 = 今天收涨的占比,**平盘不算翻红**;分母是这批票里今天算得出涨跌幅的。\n" +
         "再度涨停 = 今天收盘仍封死在涨停价,盘中摸板后炸开的不算。\n" +
-        "⚠️ 需要当天收盘价 → 盘中看今天时还会变。"}
+        "需要当天收盘价 → 盘中看今天时还会变。"}
       available={me.available} reason={me.reason}
     >
       <div className="flex items-end gap-6">
@@ -83,7 +83,7 @@ export function PromotionCard({ pr }: { pr: Promotion }) {
         "板位按**昨日收盘**的连板数算,断板后反包不计入原板位。\n" +
         "一字涨停算正常晋级(只看结果不看能否买到)。\n" +
         "三档是同一批票按昨日板位拆开算,所以三档的分子分母加起来就是「整体晋级率」那一行。\n" +
-        "⚠️「3板以上」是合并档 —— 4进5 和 6进7 难度不同,样本太少才合并,别当成同一件事。"}
+        "「3板以上」是合并档 —— 4进5 和 6进7 难度不同,样本太少才合并,别当成同一件事。"}
       available={pr.available} reason={pr.reason}
     >
       <Stat label="整体晋级率" value={rate(pr.overall?.rate)} />
@@ -91,8 +91,8 @@ export function PromotionCard({ pr }: { pr: Promotion }) {
         {tiers.map(([name, t]) => (
           <div key={name} className="flex items-center gap-2 text-[12px]">
             <span className="w-20 shrink-0 text-muted-foreground">{name}</span>
-            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-              {finite(t.rate) != null && <div className="h-full rounded-full bg-primary" style={{ width: `${Math.round(finite(t.rate)! * 100)}%` }} />}
+            <div className="h-1.5 flex-1 overflow-hidden rounded-xs bg-muted">
+              {finite(t.rate) != null && <div className="h-full rounded-xs bg-primary" style={{ width: `${Math.round(finite(t.rate)! * 100)}%` }} />}
             </div>
             <span className="w-24 shrink-0 text-right tabular-nums">{t.promoted}/{t.base}({rate(t.rate)})</span>
           </div>
@@ -131,7 +131,7 @@ export function LadderCard({ lg }: { lg: LadderGap }) {
   return (
     <Card
       icon={Layers} title="梯队结构"
-      hint="全市场各板位有没有缺档。⚠️ 板位连续≠同题材内部有梯队(2板可能题材A、5板题材C),别据此推断断板后有人承接。"
+      hint="全市场各板位有没有缺档。板位连续≠同题材内部有梯队(2板可能题材A、5板题材C),别据此推断断板后有人承接。"
       caliber={"统计的是**当天收盘涨停**的个股按连板数分档,全市场口径、不分题材。\n" +
         "只统计 **2 板及以上**,首板不算梯队里的一档,所以缺档也只在 2 板到最高板之间找。\n" +
         "「缺档」= 某个板位一只都没有,而它上下都有票。"}
@@ -139,7 +139,7 @@ export function LadderCard({ lg }: { lg: LadderGap }) {
     >
       <div className="flex flex-wrap items-end gap-1.5">
         {rows.map((r) => r.count != null ? (
-          <span key={r.board} className="rounded-md bg-primary/10 px-2 py-1 text-[13px] font-semibold tabular-nums text-primary">{r.board}板 × {r.count}</span>
+          <span key={r.board} className="rounded-md bg-selected px-2 py-1 text-[13px] font-semibold tabular-nums text-1">{r.board}板 × {r.count}</span>
         ) : (
           <span key={r.board} className="rounded-md border border-dashed border-danger/50 px-2 py-1 text-[13px] font-semibold tabular-nums text-danger">{r.board}板 缺</span>
         ))}
@@ -161,7 +161,7 @@ export function CycleCard({ cy }: { cy: EmotionCycle }) {
       caliber={"情绪分 = 涨停家数、最高连板、炸板率三项在窗口内归一化后的平均,只用涨停池算。\n" +
         "炸板率是「越高越冷」,所以取反后再平均 —— 三项都指向同一个方向,分越高越热。\n" +
         "「第 N 天」= 这一天距窗口最低点第几个交易日,不是自然日。\n" +
-        "🔴 这是**可解释的启发式,不是精确的周期划分**:全市场压成一个数,而不同题材\n" +
+        "这是**可解释的启发式,不是精确的周期划分**:全市场压成一个数,而不同题材\n" +
         "完全可能同时处在启动、高潮和退潮。窗口内一路走低时,起点会落在最后一天\n" +
         "(= 仍在探底、记为第 1 天)。当参考,别当结论。"}
       available={cy.available} reason={cy.reason}
@@ -171,7 +171,7 @@ export function CycleCard({ cy }: { cy: EmotionCycle }) {
         <Stat label="涨停池周期分" value={finite(cy.current_score) != null ? finite(cy.current_score)!.toFixed(2) : "—"} valueClass={trendColor(cy.trend)} />
       </div>
       <p className="mt-2 rounded-md bg-muted/40 px-2.5 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
-        ⚠️ 启发式,不是精确周期划分。全市场压成一个数,而不同题材可能同时处在启动 / 高潮 / 退潮。
+        启发式,不是精确周期划分。全市场压成一个数,而不同题材可能同时处在启动 / 高潮 / 退潮。
       </p>
       {series.length > 0 && (
         <div className="mt-3 border-t border-dashed border-border pt-2">

@@ -132,7 +132,7 @@ export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, 
   return (
     <GlassCard className="mb-4">
       <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <CandlestickChart className="h-4 w-4 text-primary" />
+        <CandlestickChart className="h-4 w-4 text-3" />
         <h3 className="font-semibold">走势</h3>
         {title && <span className="text-sm font-medium">{title}</span>}
         <span className="font-mono text-sm">{view?.symbol || symbol}</span>

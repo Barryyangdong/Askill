@@ -35,7 +35,7 @@ export function Caliber({ text }: { text: string }) {
             id={panelId}
             role="note"
             aria-label="口径说明"
-            className="absolute left-0 top-full z-50 mt-1 block w-[min(30rem,80vw)] whitespace-pre-line rounded-lg border border-border bg-background p-3 text-[11px] leading-relaxed text-foreground shadow-xl"
+            className="absolute left-0 top-full z-50 mt-1 block w-[min(30rem,80vw)] whitespace-pre-line rounded-lg border border-border bg-background p-3 text-[11px] leading-relaxed text-foreground shadow-float"
           >
             {plain(text)}
           </span>

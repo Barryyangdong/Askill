@@ -160,7 +160,7 @@ function DragonList({ day, revision, trend }: PageProps & { trend: TrendState })
   }
   return <GlassCard className="min-w-0">
     <div className="mb-3 flex flex-wrap items-center gap-2">
-      <h3 className="flex items-center gap-1.5 text-sm font-semibold"><ListFilter className="h-4 w-4 text-primary" />龙虎榜席位明细</h3>
+      <h3 className="flex items-center gap-1.5 text-sm font-semibold"><ListFilter className="h-4 w-4 text-3" />龙虎榜席位明细</h3>
       <ReviewBadge>{day}</ReviewBadge>
       {data?.fetched_at && <span className="text-[11px] text-muted-foreground">取于 {shortTime(data.fetched_at)}（北京时间）</span>}
       <ContextHelp>合力榜列出双方同向净买入或同向净卖出的股票。游资归类依据已能核验的公开席位对应关系。多日累计上榜记录另有标记。</ContextHelp>
@@ -174,7 +174,7 @@ function DragonList({ day, revision, trend }: PageProps & { trend: TrendState })
     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
       <div aria-label="龙虎榜分类" className="flex flex-wrap gap-1">
         {tabs.map(item => <button key={item.id} type="button" aria-pressed={tab === item.id}
-          className={cn("rounded-md px-2 py-1 text-xs", tab === item.id ? "bg-primary/15 font-semibold text-primary" : "text-muted-foreground hover:bg-muted")}
+          className={cn("rounded-md px-2 py-1 text-xs", tab === item.id ? "bg-selected font-semibold text-1" : "text-muted-foreground hover:bg-muted")}
           onClick={() => { setTab(item.id); setSort({ field: "net", ascending: false }); }}>{item.label}</button>)}
       </div>
       <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
@@ -276,7 +276,7 @@ function DragonTrend({ day, trend, summary }: { day: string; trend: TrendState; 
   }, [data, metric, p]);
   return <GlassCard className="min-w-0">
     <div className="mb-3 flex flex-wrap items-center gap-2">
-      <h3 className="flex items-center gap-1.5 text-sm font-semibold"><ChartNoAxesCombined className="h-4 w-4 text-primary" />龙虎榜成交趋势</h3>
+      <h3 className="flex items-center gap-1.5 text-sm font-semibold"><ChartNoAxesCombined className="h-4 w-4 text-3" />龙虎榜成交趋势</h3>
       <ReviewBadge>{day}</ReviewBadge>
       <ContextHelp>成交额为买入额与卖出额之和，净额为买入减卖出。趋势按单日披露逐股去重，避免重复累计多日榜。缺值处断线。</ContextHelp>
     </div>
@@ -298,7 +298,7 @@ function DragonTrend({ day, trend, summary }: { day: string; trend: TrendState; 
     {summary}
     <div className="mb-2 flex gap-1" aria-label="龙虎榜趋势指标">
       {(["turnover", "net"] as const).map(id => <button type="button" key={id} aria-pressed={id === metric}
-        className={cn("rounded-md px-2 py-1 text-xs", id === metric ? "bg-primary/15 font-semibold text-primary" : "text-muted-foreground hover:bg-muted")}
+        className={cn("rounded-md px-2 py-1 text-xs", id === metric ? "bg-selected font-semibold text-1" : "text-muted-foreground hover:bg-muted")}
         onClick={() => setMetric(id)}>{id === "turnover" ? "成交额" : "净额"}</button>)}
     </div>
     {pointsAvailable && option ? <EChart option={option} height={260} /> :

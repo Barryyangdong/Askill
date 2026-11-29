@@ -130,7 +130,7 @@ export function WeeklyView({ r }: { r: WeeklyResult }) {
                       {l.name}
                       <span className="text-xs font-normal text-muted-foreground">{l.code}</span>
                       {/* 只标「当前最高标」不写板数:后端按复盘日的最高标判,前几天的高标断板了板数也照样最大 */}
-                      {l.is_current_top && <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-bold text-primary">当前最高标</span>}
+                      {l.is_current_top && <span className="rounded bg-selected px-1.5 py-0.5 text-[10px] font-bold text-1">当前最高标</span>}
                     </span>
                     <span className={cn("shrink-0 text-lg font-extrabold tabular-nums", dd == null ? "text-muted-foreground" : atPeak ? "text-danger" : "text-success")}>
                       {dd == null ? "—" : atPeak ? "在收盘价区间高点" : signed(dd)}

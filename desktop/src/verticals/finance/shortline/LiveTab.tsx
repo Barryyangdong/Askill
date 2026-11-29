@@ -81,7 +81,7 @@ function Price({ r }: { r: WatchRow }) {
 function Name({ r }: { r: WatchRow }) {
   const selection = useContext(StockSelection);
   if (selection) return <span className="whitespace-nowrap"><button type="button" aria-label={`查看 ${r.name || r.code} 走势`} aria-pressed={selection.code === normalizeMarketSymbol(r.code)} onClick={() => selection.pick(r)} className="inline-flex min-h-11 min-w-11 items-center font-medium text-primary hover:underline md:min-h-0 md:min-w-0">{r.name || r.code}</button> <span className="font-mono text-[11px] text-muted-foreground">{r.code}</span></span>;
-  return <span className="whitespace-nowrap"><JourneyLink to={`/research?symbol=${encodeURIComponent(r.code)}`} className="font-medium hover:text-primary">{r.name}</JourneyLink> <span className="font-mono text-[11px] text-muted-foreground">{r.code}</span></span>;
+  return <span className="whitespace-nowrap"><JourneyLink to={`/research?symbol=${encodeURIComponent(r.code)}`} className="font-medium hover:text-1">{r.name}</JourneyLink> <span className="font-mono text-[11px] text-muted-foreground">{r.code}</span></span>;
 }
 
 type Col = { key: string; head: string; cell: (r: never) => ReactNode; className?: string };
@@ -128,7 +128,7 @@ const PRICE: Col = { key: "price", head: "现价", cell: (r: WatchRow) => <Price
 const PCT: Col = { key: "pct", head: "今日", cell: (r: WatchRow) => <span className={cn("font-mono font-semibold tabular-nums", pctColor(r.pct))}>{signed(r.pct)}</span>, className: "text-right" };
 const AMOUNT: Col = { key: "amount", head: "成交额", cell: (r: WatchRow) => <span className="font-mono text-muted-foreground">{yi(r.amount_yuan)}</span>, className: "text-right" };
 const PNL: Col = { key: "pnl", head: "浮动盈亏", cell: (r: WatchRow & { pnl_pct: number | null }) => <span className={cn("font-mono tabular-nums", pctColor(r.pnl_pct))}>{signed(r.pnl_pct)}</span>, className: "text-right" };
-const BOARDS: Col = { key: "boards", head: "昨日", cell: (r: LadderWatchRow) => <span className="font-mono font-bold text-primary">{r.label}</span> };
+const BOARDS: Col = { key: "boards", head: "昨日", cell: (r: LadderWatchRow) => <span className="font-mono font-bold text-1">{r.label}</span> };
 const SECTOR: Col = { key: "sector", head: "行业", cell: (r: LadderWatchRow) => <span className="text-muted-foreground">{r.sector || "—"}</span> };
 const SEAL: Col = { key: "seal", head: "", cell: (r: LadderWatchRow) => (r.at_limit ? <span className="rounded bg-danger/15 px-1.5 py-0.5 text-[10px] font-bold text-danger">封住</span> : null) };
 const RANK: Col = { key: "rank", head: "#", cell: (r: WatchRow & { rank: number }) => <span className="font-mono text-muted-foreground">{r.rank || "—"}</span> };
@@ -169,7 +169,7 @@ function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: WatchView
         <div role="group" aria-label="急拉急跌的幅度" className="inline-flex items-center gap-1 rounded-lg border border-border/60 p-0.5">
           {THRESHOLDS.map((t) => (
             <button key={t} type="button" aria-pressed={threshold === t} onClick={() => onThreshold(t)}
-              className={cn("rounded-md px-2 py-0.5 tabular-nums", threshold === t ? "bg-primary/15 font-medium text-primary" : "text-muted-foreground hover:text-foreground")}>
+              className={cn("rounded-md px-2 py-0.5 tabular-nums", threshold === t ? "bg-selected font-medium text-1" : "text-muted-foreground hover:text-foreground")}>
               ≥{t}%
             </button>
           ))}
@@ -177,7 +177,7 @@ function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: WatchView
         <div role="group" aria-label="异动显示范围" className="inline-flex items-center gap-1 rounded-lg border border-border/60 p-0.5">
           {([["all", "全部"], ["mine", "持仓与自选"]] as const).map(([k, label]) => (
             <button key={k} type="button" aria-pressed={scope === k} onClick={() => onScope(k)}
-              className={cn("rounded-md px-2 py-0.5", scope === k ? "bg-primary/15 font-medium text-primary" : "text-muted-foreground hover:text-foreground")}>
+              className={cn("rounded-md px-2 py-0.5", scope === k ? "bg-selected font-medium text-1" : "text-muted-foreground hover:text-foreground")}>
               {label}
             </button>
           ))}
@@ -199,7 +199,7 @@ function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: WatchView
               <span className="font-medium">{a.name}</span>
               <span className="font-mono text-[11px] text-muted-foreground">{a.code}</span>
               <span className="text-muted-foreground">{a.msg}</span>
-              {a.sources.map((s) => <span key={s} className="rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">{s}</span>)}
+              {a.sources.map((s) => <span key={s} className="rounded border border-line-strong bg-selected px-1.5 py-0.5 text-[10px] text-1">{s}</span>)}
             </li>
           ))}
         </ul>
@@ -249,7 +249,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
   return (
     <StockSelection.Provider value={{ code: selected?.code ?? null, pick: row => { previewOpener.current = document.activeElement as HTMLElement; setCompareOpen(false); setObservationOpen(false); setSelected({ code: row.code, name: row.name }); } }}><div className="space-y-4">
       <div aria-label="交易阶段与报价时间" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded border border-border bg-card p-3 text-[12px]">
-        <span className={cn("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5",
+        <span className={cn("inline-flex items-center gap-1.5 rounded border px-2.5 py-0.5",
           detecting ? "border-danger/50 bg-danger/10 text-danger" : "border-border/60 text-muted-foreground")}>
           <Radio className={cn("h-3.5 w-3.5", detecting && "animate-pulse")} />
           {detecting ? `盯盘中 · ${v.phase_label}` : v.phase_label}
@@ -302,7 +302,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
             <div role="group" aria-label="梯队按板位筛" className="mb-2 inline-flex items-center gap-1 rounded-lg border border-border/60 p-0.5 text-[12px]">
               {([[1, "全部"], [2, "2板以上"], [3, "3板以上"]] as const).map(([n, label]) => (
                 <button key={n} type="button" aria-pressed={ladderMin === n} onClick={() => onLadderMin(n)}
-                  className={cn("rounded-md px-2 py-0.5", ladderMin === n ? "bg-primary/15 font-medium text-primary" : "text-muted-foreground hover:text-foreground")}>
+                  className={cn("rounded-md px-2 py-0.5", ladderMin === n ? "bg-selected font-medium text-1" : "text-muted-foreground hover:text-foreground")}>
                   {label}
                 </button>
               ))}

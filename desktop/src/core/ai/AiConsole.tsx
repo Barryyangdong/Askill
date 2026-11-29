@@ -11,7 +11,7 @@
  * 🔴 这是 Core：不认识任何行业，文案与后端都由垂类注入。
  */
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { ChevronDown, MessageSquarePlus, Sparkles, Trash2, X } from "lucide-react";
+import { ChevronDown, MessageSquarePlus, Trash2, X } from "lucide-react";
 
 import { cn } from "../lib/cn";
 import { AiComposer, AiMessages } from "./AiMessages";
@@ -166,11 +166,11 @@ export function AiConsole({ open, onClose, send, configured, copy, renderReplyAc
       />
       <div className="ai-surface-header flex items-center justify-between gap-2 border-b border-border/60 px-4 py-2.5">
         <span className="flex min-w-0 items-center gap-2 text-sm font-semibold">
-          <Sparkles className="h-4 w-4 shrink-0 text-primary" />
+          <span className="shrink-0 rounded-xs bg-layer px-1 font-mono text-xs font-semibold text-1">AI</span>
           <span className="truncate">{copy.title}</span>
           {copy.runtime && (
-            <span data-agent-runtime className="hidden items-center gap-1.5 rounded-full border border-success/20 bg-success/[0.07] px-2 py-0.5 text-[10px] font-medium tracking-wide text-muted-foreground sm:inline-flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-success shadow-[0_0_7px_hsl(var(--success)/0.65)]" />
+            <span data-agent-runtime className="hidden items-center gap-1.5 text-xs font-normal text-3 sm:inline-flex">
+              <span className="status-dot" style={{ background: `hsl(var(${configured ? "--live" : "--offline"}))` }} aria-hidden="true" />
               {copy.runtime}
             </span>
           )}
@@ -205,7 +205,7 @@ export function AiConsole({ open, onClose, send, configured, copy, renderReplyAc
           <aside className="flex w-48 shrink-0 flex-col border-r border-border/60">
             <button
               onClick={startNew}
-              className="m-2 flex items-center justify-center gap-1.5 rounded-lg border border-border px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+              className="m-2 flex items-center justify-center gap-1.5 rounded-lg border border-border px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:border-line-strong hover:text-1"
             >
               <MessageSquarePlus className="h-3.5 w-3.5" /> 新对话
             </button>
@@ -223,7 +223,7 @@ export function AiConsole({ open, onClose, send, configured, copy, renderReplyAc
                   key={t.id}
                   className={cn(
                     "group mb-1 flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs transition-colors",
-                    t.id === threadId ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-muted/40",
+                    t.id === threadId ? "bg-selected text-1" : "text-muted-foreground hover:bg-muted/40",
                   )}
                 >
                   <button onClick={() => setThreadId(t.id)} className="min-w-0 flex-1 text-left">

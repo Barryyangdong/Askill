@@ -93,7 +93,7 @@ export function XrayBanner({ x, onOpen }: { x: PortfolioXrayState; onOpen: () =>
   if (!x.breaches.length) {
     return (
       <div className="mb-4 flex items-center gap-2 rounded-lg border border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-        <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" />
+        <CheckCircle2 className="h-4 w-4 shrink-0 text-3" />
         持仓体检：没有超过你设的提醒线。<button onClick={onOpen} className="ml-auto underline-offset-2 hover:underline">看体检明细</button>
       </div>
     );
@@ -269,7 +269,7 @@ export function PortfolioXrayCard({ x }: { x: PortfolioXrayState }) {
     <section id={XRAY_ID} className="mb-4 mt-6 scroll-mt-4">
     <GlassCard>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Activity className="h-4 w-4 text-primary" />
+        <Activity className="h-4 w-4 text-3" />
         <h3 className="font-semibold">持仓体检</h3>
         <span className="text-xs text-muted-foreground">按币种分开算；只给数字，不打分</span>
         <div className="ml-auto flex gap-2">

@@ -48,10 +48,10 @@ export function Watch() {
       <PageHeader
         title="盯盘"
         actions={<>
-          <Link to={'/distillation?view=desk' + (date && tab === 'intraday' ? '&date='+encodeURIComponent(date) : '')} className="rounded border border-border px-2.5 py-1 text-xs text-primary hover:bg-primary/5">游资观点台</Link>
+          <Link to={'/distillation?view=desk' + (date && tab === 'intraday' ? '&date='+encodeURIComponent(date) : '')} className="rounded border border-border px-2.5 py-1 text-xs text-primary hover:bg-layer">游资观点台</Link>
           {tab === "intraday" ? (
           <>
-            {date && <Link to={`/shortline?date=${encodeURIComponent(date)}`} className="rounded border border-border px-2.5 py-1 text-xs text-primary hover:bg-primary/5">同日复盘</Link>}
+            {date && <Link to={`/shortline?date=${encodeURIComponent(date)}`} className="rounded border border-border px-2.5 py-1 text-xs text-primary hover:bg-layer">同日复盘</Link>}
             <label className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1 text-xs text-muted-foreground">
               <CalendarDays className="h-3.5 w-3.5" />
               <span className="sr-only">看哪一天</span>

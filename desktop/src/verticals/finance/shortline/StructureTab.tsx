@@ -47,7 +47,7 @@ function ShiftView({ r }: { r: StructureResult }) {
                 <td className="px-2 py-1.5 text-right font-semibold">{shiftVal(m, m.recent)}</td>
                 <td className="px-2 py-1.5 text-right text-muted-foreground">{shiftVal(m, m.prior)}</td>
                 <td className={cn("px-2 py-1.5", m.shifted ? "text-warning" : "text-muted-foreground")}>
-                  {m.shifted ? "⚠ 明显移位" : "稳定"}
+                  {m.shifted ? "明显移位" : "稳定"}
                   {shiftDelta(m) && ` (${shiftDelta(m)})`}
                 </td>
               </tr>

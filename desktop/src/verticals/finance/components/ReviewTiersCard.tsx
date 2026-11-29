@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 const BTN = "inline-flex items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50";
 const TIER_STYLE = {
   mainline: { tone: "gold", panel: "border-warning/25 border-l-warning/70 bg-warning/5" },
-  today: { tone: "blue", panel: "border-primary/25 border-l-primary/60 bg-primary/5" },
+  today: { tone: "blue", panel: "border-primary/25 border-l-primary/60 bg-layer" },
   scattered: { tone: "neutral", panel: "border-border/60 bg-muted/15" },
   single: { tone: "neutral", panel: "border-border/60 bg-muted/15" },
 } as const satisfies Record<TierId, { tone: "gold" | "blue" | "neutral"; panel: string }>;
@@ -29,7 +29,7 @@ export function ReviewTiersCard({ data, loading, error, bizDay, onRefresh }: {
   return <GlassCard className="mb-6">
     <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        <h3 className="flex items-center gap-1.5 font-semibold"><Layers className="h-4 w-4 text-primary" /> 涨停行业分布</h3>
+        <h3 className="flex items-center gap-1.5 font-semibold"><Layers className="h-4 w-4 text-3" /> 涨停行业分布</h3>
         <ContextHelp>按东财行业归类，对照前两个交易日的涨停数。「最高板」取连板数最多、同板数中首封最早的一只。「梯队」展示各板数的股票只数。档位按固定规则划分，也不是推荐。</ContextHelp>
       </div>
       <button type="button" onClick={onRefresh} disabled={loading || !bizDay} className={BTN} title="重新读取所选复盘日的涨停池">

@@ -37,7 +37,7 @@ function DueRow({ it, today, onSaved, hide }: { hide: boolean; it: VerdictItem; 
 
   return <li id={`criterion-${it.id}`} tabIndex={-1} className="rounded-xl border border-border/50 p-3">
     <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
-      <span className="rounded-md border border-primary/50 px-1.5 py-0.5 text-[11px] leading-4 text-primary">{labels.label}</span>
+      <span className="rounded-md border border-primary/50 px-1.5 py-0.5 text-[11px] leading-4 text-1">{labels.label}</span>
       {who(it.symbol, it.name)}
       <span className="text-xs text-muted-foreground">到期 {it.due}{it.overdue_days > 0 ? ` · 过了 ${it.overdue_days} 天` : " · 今天到期"}</span>
       {it.thesis && <span className="text-xs text-muted-foreground">· 论点:{it.thesis}</span>}
@@ -70,7 +70,7 @@ function DueRow({ it, today, onSaved, hide }: { hide: boolean; it: VerdictItem; 
             className="mt-1 w-full rounded-lg border border-border/60 bg-transparent px-2.5 py-1.5 text-sm text-foreground outline-none focus:border-primary/60" />}
         </label>
         <div className="flex gap-2">
-          <button type="button" disabled={busy} onClick={() => void save()} className={cn(BTN, "border-primary/50 bg-primary/10 text-primary")}>{busy ? "保存中…" : "确认"}</button>
+          <button type="button" disabled={busy} onClick={() => void save()} className={cn(BTN, "border-line-strong bg-selected text-1")}>{busy ? "保存中…" : "确认"}</button>
           <button type="button" disabled={busy} onClick={() => { setChoice(null); setErr(""); }} className={cn(BTN, "text-muted-foreground")}>取消</button>
         </div>
       </div>}
@@ -99,7 +99,7 @@ export function VerdictPanel({ data, error, onChanged, loading=false, onRetry, h
     {!data.due.length&&<p>没有到期待判的判据。</p>}
     <fieldset disabled={!!error||loading}>
     {data.due.length > 0 && <GlassCard className="border-primary/30">
-      <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold"><ClipboardCheck className="h-4 w-4 text-primary" />到期的判据({data.due.length})</h2>
+      <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold"><ClipboardCheck className="h-4 w-4 text-3" />到期的判据({data.due.length})</h2>
       <p className="mb-3 text-[11px] leading-5 text-muted-foreground">到了你写的日子。下面列出写下以来的公司公告,对照后自己标记;只记兑现与否,不算涨跌。</p>
       <ul className="space-y-3">{data.due.map((it) => <DueRow hide={hide} key={it.id} it={it} today={data.today} onSaved={onChanged} />)}</ul>
       {data.gaps.length > 0 && <p className="mt-3 text-[11px] text-muted-foreground">{data.gaps.join(";")}</p>}

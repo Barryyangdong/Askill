@@ -80,7 +80,7 @@ export function AbnormalCard({ codes, onData }: { codes: string[]; onData: (r: A
 
   return <GlassCard className="mt-4">
     <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-      <h3 className="flex items-center gap-1.5 font-semibold"><Gauge className="h-4 w-4 text-primary" /> 异动接近度</h3>
+      <h3 className="flex items-center gap-1.5 font-semibold"><Gauge className="h-4 w-4 text-3" /> 异动接近度</h3>
       <button type="button" onClick={() => void load(true)} disabled={loading} className={BTN} title="不用缓存,重新取日 K">
         <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} /> 重新取
       </button>

@@ -124,7 +124,7 @@ function ParticipantWorkspace({membership,matches,onRefresh,onManage,epoch}:{mem
     <button className={playerControl+" inline-flex items-center gap-1.5"} onClick={()=>setImportOpen(!importOpen)} aria-expanded={importOpen}><FileUp size={14}/>{drafts.length?"继续手动录入（"+drafts.length+" 份草稿）":"手动导入"}</button>
     <button className={playerControl+" inline-flex items-center gap-1.5"} onClick={onRefresh}><RefreshCw size={13}/>重读本地数据</button></div>
     {privateMode?<GlassCard>隐私模式已开启，退出后查看选手和持仓。</GlassCard>:<>
-    {message&&<p role="status" className="text-xs text-primary">{message}</p>}
+    {message&&<p role="status" className="text-xs text-1">{message}</p>}
     {error&&<p role="alert" className="text-sm text-warning">{error}</p>}
     {!importOpen&&!pick&&<p className="text-sm text-muted-foreground">该比赛尚无本地快照。点击「登录并采集」读取首份榜单，也可手动导入。</p>}
     {importOpen&&<section id="player-import-source"><PlayerImport key={matchId} initialMatch={pick?.matchId??matchId} membership={membership} onImported={imported}/></section>}

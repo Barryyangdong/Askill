@@ -19,7 +19,7 @@ export function DebateConclusion({ content, provisional = false }: { content: st
     {provisional && <p role="status" className="text-xs text-muted-foreground">综合判断生成中 · 以下内容尚未定稿</p>}
     <div className="grid gap-3 lg:grid-cols-2">
       {sections.map((section, index) => <article key={`${index}-${section.title}`}
-        className={`min-w-0 rounded-lg border p-4 ${index === 0 ? "border-primary/30 bg-primary/[0.04] lg:col-span-2" : "border-border bg-card"}`}>
+        className={`min-w-0 rounded-lg border p-4 ${index === 0 ? "border-primary/30 bg-layer lg:col-span-2" : "border-border bg-card"}`}>
         <h3 className="mb-3 text-sm font-semibold">{section.title}</h3>
         <DebateReport content={section.body} />
       </article>)}

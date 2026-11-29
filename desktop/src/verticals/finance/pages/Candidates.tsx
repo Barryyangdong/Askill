@@ -161,7 +161,7 @@ export function Candidates() {
           <label className="inline-flex items-center gap-2"><input type="checkbox" checked={form.excludeSt} onChange={(e) => update({ ...form, excludeSt: e.target.checked })} />排除 ST / *ST / 退市整理</label>
           <label className="inline-flex items-center gap-2"><input type="checkbox" checked={form.excludeHalted} onChange={(e) => update({ ...form, excludeHalted: e.target.checked })} />排除当天没有成交的(停牌)</label>
           <button type="submit" disabled={loading}
-            className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-primary/15 px-4 py-2 text-sm font-medium text-primary ring-1 ring-primary/30 hover:bg-primary/25 disabled:opacity-50">
+            className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-selected px-4 py-2 text-sm font-medium text-1 ring-1 ring-primary/30 hover:bg-layer disabled:opacity-50">
             <Filter className="h-4 w-4" />{loading ? "核对中…" : "开始核对"}
           </button>
         </div>
@@ -176,7 +176,7 @@ export function Candidates() {
       <GlassCard>
         <div className="mb-3 flex flex-wrap items-center gap-2">
           {VERDICT_TABS.map((t) => <button key={t.key} type="button" aria-pressed={tab === t.key} onClick={() => { setTab(t.key); setShownCount(PAGE_SIZE); }}
-            className={cn("rounded-full border px-3 py-1 text-xs", tab === t.key ? "border-primary/50 bg-primary/10 text-primary" : "border-border/60 text-muted-foreground hover:text-foreground")}>
+            className={cn("rounded border px-3 py-1 text-xs", tab === t.key ? "border-line-strong bg-selected text-1" : "border-border/60 text-muted-foreground hover:text-foreground")}>
             {t.label} {data.counts[t.key]}
           </button>)}
         </div>

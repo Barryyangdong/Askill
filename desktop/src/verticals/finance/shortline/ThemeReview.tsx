@@ -213,7 +213,7 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
                         : <JourneyLink context={origin} to={href} className="font-semibold text-primary">{label}</JourneyLink>}
                       <small className="block font-mono text-[10px] text-muted-foreground">{stock.code}</small>
                       {historical && <small className="block whitespace-nowrap text-[10px] text-muted-foreground" title={`最近涨停 ${historical.lastHit}，窗口内 ${historical.hitDays} 个交易日涨停`}>{historical.lastHit.slice(5)} · {historical.hitDays}日</small>}
-                      {linked && role && <span className="rounded bg-primary/15 px-1 text-[10px] text-primary">{role}</span>}
+                      {linked && role && <span className="rounded bg-selected px-1 text-[10px] text-1">{role}</span>}
                     </td>
                     <td className="whitespace-nowrap px-1 text-right">
                       <span className={cn(sample && sample.boards === highest && highest > 1 && "font-semibold text-warning")}>
@@ -228,7 +228,7 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                       <b>{label}</b><span>首封 {hhmm(sample?.first_seal)}</span>
                       {sample && highest > 1 && sample.boards === highest && <span className="text-warning">样本最高板</span>}
-                      {sample && firstSeal && sample.first_seal === firstSeal && <span className="text-primary">最早首封</span>}{role && <span>{role}</span>}
+                      {sample && firstSeal && sample.first_seal === firstSeal && <span className="text-1">最早首封</span>}{role && <span>{role}</span>}
                     </div>
                     <p className="mt-1 break-words text-xs text-muted-foreground">{reason}</p>
                   </td></tr>,
@@ -252,7 +252,7 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
               <div className="flex flex-wrap gap-x-2 px-2 text-xs text-muted-foreground">
                 <span>首封 {hhmm(byCode.get(active.code)?.first_seal)}</span>
                 {highest>1 && byCode.get(active.code)?.boards===highest && <span className="text-warning">样本最高板</span>}
-                {firstSeal && byCode.get(active.code)?.first_seal===firstSeal && <span className="text-primary">最早首封</span>}
+                {firstSeal && byCode.get(active.code)?.first_seal===firstSeal && <span className="text-1">最早首封</span>}
                 <JourneyLink context={origin} to={`/workbench?symbol=${active.code}&date=${cell.date}`} className="ml-auto text-primary hover:underline">个股工作台 ↗</JourneyLink>
               </div>
               <p className="break-words px-2 pb-2 pt-1 text-xs text-muted-foreground">{reasons.get(active.code) || (ladder.state==="loading" ? "正在读取当日涨停原因…" : "当日涨停原因原文未取得")}</p>

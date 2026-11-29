@@ -138,7 +138,7 @@ export function PortfolioPerfCard({ x, hide, legacyPending }: { x: PortfolioPerf
     <section className="mb-4 mt-6">
       <GlassCard>
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          <TrendingUp className="h-4 w-4 text-primary" />
+          <TrendingUp className="h-4 w-4 text-3" />
           <h3 className="font-semibold">收益率</h3>
           <span className="text-xs text-muted-foreground">按交易流水逐日估值；按币种分开算，只给数字</span>
           <button onClick={() => x.run(true)} disabled={x.loading}

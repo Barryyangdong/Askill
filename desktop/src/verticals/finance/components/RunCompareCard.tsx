@@ -31,10 +31,10 @@ export function RunCompareTable({ res }: { res: RunCompareResult }) {
             <tr className="border-b border-border/60 align-bottom">
               <th scope="col" className="sticky left-0 min-w-[9rem] max-w-[12rem] bg-card py-2 pr-3 text-left font-normal text-muted-foreground">研究过程</th>
               {res.runs.map((r) => (
-                <th key={r.run_id} scope="col" title={`运行标识：${r.run_id}`} className={cn("whitespace-nowrap px-3 py-2 text-left font-normal", r.run_id === res.run_id && "bg-primary/5")}>
+                <th key={r.run_id} scope="col" title={`运行标识：${r.run_id}`} className={cn("whitespace-nowrap px-3 py-2 text-left font-normal", r.run_id === res.run_id && "bg-layer")}>
                   <span className="flex items-center gap-1.5 font-medium text-foreground">
                     {engineName(r.engine)}
-                    {r.run_id === res.run_id && <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] text-primary">这次</span>}
+                    {r.run_id === res.run_id && <span className="rounded bg-selected px-1.5 py-0.5 text-[10px] text-1">这次</span>}
                   </span>
                   <span className="block text-[11px] text-muted-foreground">{when(r.started_at)}</span>
                   <span className="block text-[11px] text-muted-foreground">{statusText(r.status)}</span>
@@ -51,7 +51,7 @@ export function RunCompareTable({ res }: { res: RunCompareResult }) {
                   {row.hint && <span className="block text-[10px] text-muted-foreground">{row.hint}</span>}
                 </th>
                 {res.runs.map((r) => (
-                  <td key={r.run_id} className={cn("whitespace-nowrap px-3 py-1.5 font-mono tabular-nums", r.run_id === res.run_id && "bg-primary/5")}>{row.value(r)}</td>
+                  <td key={r.run_id} className={cn("whitespace-nowrap px-3 py-1.5 font-mono tabular-nums", r.run_id === res.run_id && "bg-layer")}>{row.value(r)}</td>
                 ))}
               </tr>
             ))}
@@ -103,7 +103,7 @@ export function RunCompareCard({ current, onRunWith, researchBusy = false }: {
   return (
     <GlassCard className="mb-4">
       <div className="mb-1 flex flex-wrap items-center gap-2">
-        <h3 className="flex items-center gap-2 font-semibold"><Columns3 className="h-4 w-4 text-primary" /> 各次研究过程对比</h3>
+        <h3 className="flex items-center gap-2 font-semibold"><Columns3 className="h-4 w-4 text-3" /> 各次研究过程对比</h3>
         <button type="button" onClick={() => void load()} disabled={busy}
           className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50">
           {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{res ? "重新对比" : "对比"}
@@ -133,7 +133,7 @@ export function AskAnother({ res, agents, agentsErr, launch, researchBusy, onPic
   const scope = scopeOf(res);
   return (
     <div className="mt-4 border-t border-border/40 pt-3">
-      <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-foreground"><UserPlus className="h-3.5 w-3.5 text-primary" /> 请另一家 Agent 也研究这只</p>
+      <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-foreground"><UserPlus className="h-3.5 w-3.5 text-3" /> 请另一家 Agent 也研究这只</p>
       {agentsErr ? <p className="text-xs text-destructive">没查到本机有哪些 Agent：{agentsErr}</p>
         : agents === null ? <p className="text-xs text-muted-foreground">正在查本机已登录的 Agent…</p>
         : choices.length === 0 ? (
@@ -145,7 +145,7 @@ export function AskAnother({ res, agents, agentsErr, launch, researchBusy, onPic
           <div className="flex flex-wrap gap-2">
             {choices.map((c) => (
               <button key={c.provider} type="button" onClick={() => onPick(c)} disabled={researchBusy || launch?.state === "starting"}
-                className="rounded-lg border border-primary/30 bg-primary/10 px-3 py-1.5 text-xs text-primary hover:bg-primary/20 disabled:opacity-50">
+                className="rounded-lg border border-line-strong bg-selected px-3 py-1.5 text-xs text-1 hover:bg-layer disabled:opacity-50">
                 用 {c.name} 研究{c.count > 0 && <span className="ml-1 text-muted-foreground">（表里已有 {c.count} 次）</span>}
               </button>
             ))}

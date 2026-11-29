@@ -56,7 +56,7 @@ export function PositionImport({ onFill, existingCodes }: { onFill: (values: Pos
           className="mt-1 block w-full min-w-0 rounded border border-border p-2 text-xs" />
       </label>
       <button type="button" disabled={busy || !files.length} onClick={transcribe}
-        className="inline-flex items-center gap-2 rounded-lg bg-primary/15 px-4 py-2 text-sm text-primary disabled:opacity-50">
+        className="inline-flex items-center gap-2 rounded-lg bg-selected px-4 py-2 text-sm text-1 disabled:opacity-50">
         {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} {busy ? "正在转写" : "生成核对草稿"}
       </button>
       {busy && <button type="button" onClick={cancel} className="rounded border border-border px-3 py-2 text-sm">取消转写</button>}

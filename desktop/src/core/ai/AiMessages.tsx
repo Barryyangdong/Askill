@@ -91,10 +91,10 @@ export function AiMessages({
           {suggestions.map((s) => (
             <button key={s} type="button" onClick={() => onPick?.(s)}
               className={cn(
-                "border border-border bg-muted/35 text-xs transition-colors hover:border-primary/40 hover:bg-primary/[0.06] hover:text-primary",
+                "border border-border bg-muted/35 text-xs transition-colors hover:border-line-strong hover:bg-layer hover:text-1",
                 suggestionStyle === "tasks"
                   ? "rounded-xl px-3 py-2.5 text-left leading-5"
-                  : "rounded-full px-2.5 py-1",
+                  : "rounded px-2.5 py-1",
               )}>
               {s}
             </button>
@@ -177,10 +177,10 @@ export function AiComposer({
           )}
         />
         {onStop ? <button type="button" onClick={onStop}
-          className="ai-send shrink-0 rounded-lg border border-primary/40 px-3 py-2 text-primary hover:bg-primary/15">
+          className="ai-send shrink-0 rounded-lg border border-line-strong px-3 py-2 text-1 hover:bg-layer">
           停止
         </button> : <button type="button" onClick={fire} disabled={disabled}
-          className="ai-send shrink-0 rounded-lg bg-primary/15 px-3 py-2 text-primary hover:bg-primary/25 disabled:opacity-40">
+          className="ai-send shrink-0 rounded-lg bg-selected px-3 py-2 text-1 hover:bg-layer disabled:opacity-40">
           发送
         </button>}
       </div>

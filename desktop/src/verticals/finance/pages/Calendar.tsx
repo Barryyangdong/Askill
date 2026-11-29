@@ -146,7 +146,7 @@ export function Calendar() {
     <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
       <span className="text-muted-foreground">显示:</span>
       {GROUPS.map((g) => <button key={g} type="button" aria-pressed={groups.has(g)} onClick={() => toggleGroup(g)}
-        className={cn("rounded-full border px-3 py-1", groups.has(g) ? "border-primary/50 bg-primary/10 text-primary" : "border-border/60 text-muted-foreground hover:text-foreground")}>
+        className={cn("rounded border px-3 py-1", groups.has(g) ? "border-line-strong bg-selected text-1" : "border-border/60 text-muted-foreground hover:text-foreground")}>
         {GROUP_LABEL[g]}{data ? ` ${counts[g]}` : ""}
       </button>)}
       {data && <span className="ml-auto text-muted-foreground/80">{data.window.from} 至 {data.window.to}(北京时间)· 自选和持仓共 {data.symbols.length} 只</span>}
@@ -173,7 +173,7 @@ export function Calendar() {
       </GlassCard>}
 
       <GlassCard>
-        <h2 className="mb-4 flex items-center gap-2 text-sm font-semibold"><CalendarDays className="h-4 w-4 text-primary" />时间轴</h2>
+        <h2 className="mb-4 flex items-center gap-2 text-sm font-semibold"><CalendarDays className="h-4 w-4 text-3" />时间轴</h2>
         {byDate.length === 0
           ? <p className="py-6 text-center text-sm text-muted-foreground">{groups.size === 0 ? "上面一类都没选。" : `这 ${data.window.days} 天里,选中的几类没有查到事件。`}{data.gaps.length > 0 ? "下面有没取到的来源,不代表那几只没有事件。" : ""}</p>
           : <ol className="space-y-5">{byDate.map((d) => {

@@ -10,6 +10,7 @@ import {
 } from "@/lib/journal";
 import { BTN_GHOST, Notes, Panel, Tile } from "./bits";
 import { EquityBaseEditor, RulesEditor, type Act } from "./forms";
+import { Notice } from "@/components/ui/Notice";
 
 type Ready = Extract<JournalView, { available: true }>;
 const pctOf = (v: number | null | undefined) => (typeof v === "number" ? `账户 ${v}%` : undefined);
@@ -64,7 +65,7 @@ function AtRiskPanel({ a, settings, hide, act }: { a: AtRisk; settings: JournalS
                   {p.planned_stop === null ? "没写" : hideIf(hide, priceText(p.planned_stop))}
                   {p.plan_late && <span className="ml-1 text-[10px] text-warning">事后补</span>}
                 </td>
-                <td className={cn("px-2 py-1.5 text-right font-semibold", p.bounded ? "text-success" : "text-warning")}>
+                <td className={cn("px-2 py-1.5 text-right font-semibold", p.bounded ? "text-2" : "text-warning")}>
                   {p.at_risk === null ? "不知道" : minus(p.at_risk, hide)}
                   {p.at_risk_pct !== null && <span className="ml-1 text-[10px] font-normal opacity-70">−{p.at_risk_pct}%</span>}
                 </td>
@@ -101,7 +102,7 @@ function EquityPanel({ eq, hide }: { eq: Equity; hide: boolean }) {
         <span className="mx-2 text-muted-foreground">·</span>
         <span className="text-muted-foreground">去掉最好 3 笔:</span>
         <b className={tone(eq.net_without_best3)}>{hideIf(hide, moneySigned(eq.net_without_best3))}</b>
-        {onlyBest && <span className="ml-2 text-[11px] text-warning">⚠️ 去掉最好那一笔就是亏的</span>}
+        {onlyBest && <Notice as="span" className="ml-2 inline-flex text-[11px] text-2">去掉最好那一笔就是亏的</Notice>}
         <span className="ml-2 text-[11px] text-muted-foreground/80">最长连亏 {eq.worst_losing_streak} 笔 · 最差一笔 {hideIf(hide, moneySigned(eq.worst_trade))}</span>
       </p>
     </Panel>

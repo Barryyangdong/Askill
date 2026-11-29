@@ -13,7 +13,7 @@ import './mentorDesk.css';
 
 const panel = 'rounded-lg border border-border bg-card p-4 sm:p-5 space-y-3';
 const field = 'w-full rounded border border-border bg-background px-3 py-2 text-sm';
-const button = 'rounded border border-border bg-background px-3 py-2 text-sm hover:border-primary disabled:opacity-50';
+const button = 'rounded border border-border bg-background px-3 py-2 text-sm hover:border-line-strong disabled:opacity-50';
 const primary = 'rounded bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50';
 const muted = 'text-sm leading-6 text-muted-foreground';
 const errorText = (e: unknown) => e instanceof Error ? e.message : '操作未完成，请重试。';

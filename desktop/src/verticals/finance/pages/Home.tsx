@@ -35,9 +35,9 @@ export function Home() {
               </div>
               <div className="grid gap-1.5">
                 {group.features.map(({ to, title, detail }) => (
-                  <Link key={to} to={to} title={detail} className="group flex min-h-10 items-center gap-2 rounded border border-transparent bg-transparent px-2.5 py-2 transition-colors hover:border-primary/40 hover:bg-primary/[0.06]">
-                    <span className="min-w-0 flex-1"><span className="block text-sm font-medium group-hover:text-primary">{title}</span>{detail !== title && <span className="mt-1 block text-xs leading-5 text-muted-foreground">{detail}</span>}</span>
-                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-primary" />
+                  <Link key={to} to={to} title={detail} className="group flex min-h-10 items-center gap-2 rounded border border-transparent bg-transparent px-2.5 py-2 transition-colors hover:border-line-strong hover:bg-layer">
+                    <span className="min-w-0 flex-1"><span className="block text-sm font-medium group-hover:text-1">{title}</span>{detail !== title && <span className="mt-1 block text-xs leading-5 text-muted-foreground">{detail}</span>}</span>
+                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-1" />
                   </Link>
                 ))}
               </div>
