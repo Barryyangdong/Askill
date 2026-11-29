@@ -134,7 +134,9 @@ def main() -> None:
         res["extra"] = {"window": [rows[0]["calendar_date"], rows[-1]["calendar_date"]], "trading_days": len(trading),
                         "last_trading_day": last_td, "previous_trading_day": prev_td, "is_today_trading_day": is_today_td,
                         "session_phase": phase, "reference_quote_day": ref_day, "checked_at": now_iso(),
-                        "restored_calendar_rows": restored, "provenance": lib_versions("baostock")}
+                        "restored_calendar_rows": restored, "provenance": lib_versions("baostock"),
+                        # 窗口内全部交易日(升序):调用方按天缓存后用来找「最近 N 个交易日」,不必再取一次
+                        "trading_dates": trading}
         res["primary_source"] = "baostock"
         res["status"] = "ok"
         res["used_sources"].append("baostock")
