@@ -2,25 +2,31 @@ import { useCallback, useLayoutEffect, useState } from "react";
 
 import { storageGet, storageSet } from "@/lib/storage";
 
-/** 四套主题。顺序即切换面板里的显示顺序。A 股约定：涨用红（danger），跌用绿（success），四套主题都一样。 */
+/**
+ * 两套主题：墨（深色，默认）和纸（浅色）。顺序即切换面板里的显示顺序。
+ * A 股约定：涨用红、跌用绿，两套主题都一样；错误用橙色，不和涨色撞。
+ */
 export const THEMES = [
-  { id: "dark", label: "深色", hint: "夜间看盘，默认", swatch: ["#0B0F17", "#131A26", "#4C8DFF", "#F0474C"] },
-  { id: "light", label: "浅色", hint: "白天明亮，层次清楚", swatch: ["#F4F6FA", "#FFFFFF", "#2F6BFF", "#E5484D"] },
-  { id: "tonghuashun", label: "同花顺红", hint: "红色系，行情软件风格", swatch: ["#F3F3F5", "#FFFFFF", "#D92B2B", "#1E9E5A"] },
-  { id: "original", label: "午夜量化", hint: "自有风格，青绿强调", swatch: ["#070B12", "#0F1620", "#2DD4BF", "#F05252"] },
+  { id: "ink", label: "墨", hint: "深色，夜间看盘", swatch: ["#07080A", "#0D0F12", "#4C8DFF", "#F23645"] },
+  { id: "paper", label: "纸", hint: "浅色，白天看盘", swatch: ["#F5F6F8", "#FFFFFF", "#2563EB", "#D92D3A"] },
 ] as const;
 
 export type ThemeId = (typeof THEMES)[number]["id"];
 
 const KEY = "askill-theme";
-/** 带 dark: 前缀的 Tailwind 样式（如 prose-invert）只在这些主题下生效 */
-const DARK_THEMES = new Set<ThemeId>(["dark", "original"]);
+
+/** 旧版四套主题的 id → 新主题。已保存的旧值读出来后自动改写成新值。 */
+const LEGACY: Record<string, ThemeId> = { dark: "ink", original: "ink", light: "paper", tonghuashun: "paper" };
+
+export function normalizeTheme(saved: string | null | undefined): ThemeId | null {
+  if (!saved) return null;
+  if (THEMES.some((t) => t.id === saved)) return saved as ThemeId;
+  return LEGACY[saved] ?? null;
+}
 
 function readTheme(): ThemeId {
-  const saved = storageGet(KEY) as string | null;
-  if (THEMES.some((t) => t.id === saved)) return saved as ThemeId;
   // 老版本只存了 vr-theme（dark / light），沿用它
-  return storageGet("vr-theme") === "light" ? "light" : "dark";
+  return normalizeTheme(storageGet(KEY)) ?? normalizeTheme(storageGet("vr-theme")) ?? "ink";
 }
 
 export function useTheme() {
@@ -28,9 +34,11 @@ export function useTheme() {
 
   useLayoutEffect(() => {
     const root = document.documentElement;
+    const dark = theme === "ink";
     root.dataset.theme = theme;
-    root.classList.toggle("dark", DARK_THEMES.has(theme));
-    root.classList.toggle("light", !DARK_THEMES.has(theme));
+    // 带 dark: 前缀的 Tailwind 样式（如 prose-invert）只在墨主题下生效
+    root.classList.toggle("dark", dark);
+    root.classList.toggle("light", !dark);
     storageSet(KEY, theme);
   }, [theme]);
 
