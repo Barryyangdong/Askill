@@ -56,6 +56,7 @@ def tencent_quotes_map(result: dict, ctx: dict) -> dict:
         return empty("腾讯无返回(代码无效或被拒)")
     fetched_day = today_str()
     evs, stale, missing = [], [], []
+    anomalies: dict = {}
     for code, q in result.items():
         stamp = str(q.get("quote_time") or "").strip()
         day = "unknown"
@@ -82,8 +83,20 @@ def tencent_quotes_map(result: dict, ctx: dict) -> dict:
             evs.append(ev(rctx, "quote_time", q["quote_time"], "text", day, currency="n/a", record_key=str(code), note=note))
         if q.get("is_stale"):
             stale.append(code)
+        if q.get("field_anomaly"):
+            anomalies[str(code)] = list(q["field_anomaly"])
     all_stale = bool(stale) and len(stale) == len(result)
-    return out(evs, extra={"stale": stale, "codes": list(result)}, missing=missing, status="partial" if all_stale else None, degraded="全部为僵尸报价(停牌 / 废码 / 非交易时段无成交)" if all_stale else None)
+    notes = (["全部为僵尸报价(停牌 / 废码 / 非交易时段无成交)"] if all_stale else []) + (
+        [f"{len(anomalies)} 只字段一致性校验不通过(涨跌停价对不上前收 × 限幅,或高低价矛盾),对不上的涨跌停价已置空:{_anomaly_brief(anomalies)}"] if anomalies else [])
+    extra = {"stale": stale, "codes": list(result), **({"field_anomalies": anomalies} if anomalies else {})}
+    return out(evs, extra=extra, missing=missing, status="partial" if notes else None, degraded=";".join(notes) or None)
+
+
+def _anomaly_brief(anomalies: dict) -> str:
+    names = {"limit": "涨跌停价", "hl": "高低价", "layout": "整批字段布局可疑"}
+    items = list(anomalies.items())
+    head = "、".join(f"{c}({'/'.join(names.get(k, k) for k in ks)})" for c, ks in items[:5])
+    return head + (f" 等 {len(items)} 只" if len(items) > 5 else "")
 
 
 # ---------- 新浪 ----------

@@ -2351,7 +2351,7 @@ export async function fetchEndpoint(ctx: ServiceContext, req: Parameters<typeof 
   const started = Date.now();
   try {
     const result = await fetchEndpointCore(ctx,req);
-    recordSource(ctx.dataRoot,req.endpoint,result.envelope.status !== "failed",result.cached,Date.now()-started);
+    recordSource(ctx.dataRoot,req.endpoint,result.envelope.status !== "failed",result.cached,Date.now()-started,(result.envelope as { extra?: { field_anomalies?: unknown } }).extra);
     return result;
   } catch(error) {
     if (!req.signal?.aborted) recordSource(ctx.dataRoot,String(req.endpoint).slice(0,80),false,false,Date.now()-started);
