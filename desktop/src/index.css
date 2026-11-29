@@ -204,6 +204,9 @@
   /* 骨架条 */
   .skeleton { background: hsl(var(--bg-2)); border-radius: var(--radius-badge); animation: skeleton-pulse 1.2s var(--ease) infinite alternate; }
   @keyframes skeleton-pulse { from { opacity: 1; } to { opacity: .45; } }
+  /* 指标带：一行多格，格间 1px 竖线；窄容器折成 2 列 */
+  .metric-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); overflow: hidden; }
+  .metric-strip-cell { min-width: 0; padding: 10px 12px; box-shadow: -1px 0 0 hsl(var(--line)), 0 -1px 0 hsl(var(--line)); }
   /* 状态灯：6px 实心圆点，没有 glow */
   .status-dot { display: inline-block; width: 6px; height: 6px; border-radius: 9999px; flex: none; }
 }
@@ -497,3 +500,6 @@
   .review-chapter { margin-block: 20px 30px; }
   .review-chapter-nav a { padding-inline: 9px; }
 }
+
+/* 过期数据：内容变灰，旁边标时间（DataState stale） */
+.data-stale { filter: saturate(0); opacity: .7; }
