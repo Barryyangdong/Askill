@@ -108,7 +108,8 @@ export function MetricBand({ data }: { data: ReviewData }) {
   ];
 
   return (
-    <div className="panel metric-strip review-band mb-2" role="group" aria-label="收盘指标带">
+    <div className="review-band-wrap mb-2">
+    <div className="panel metric-strip review-band" role="group" aria-label="收盘指标带">
       {cells.map(c => {
         const body = <>
           <p className="truncate text-micro text-2" title={c.hint}>{c.label}</p>
@@ -125,6 +126,7 @@ export function MetricBand({ data }: { data: ReviewData }) {
           ? <a key={c.key} href={c.href} className="metric-strip-cell relative block hover:bg-layer">{body}</a>
           : <div key={c.key} className="metric-strip-cell relative">{body}</div>;
       })}
+    </div>
     </div>
   );
 }

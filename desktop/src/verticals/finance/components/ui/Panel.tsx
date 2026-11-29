@@ -28,7 +28,7 @@ export function Panel({ title, meta, actions, dense, as: Tag = "section", id, cl
         <header className="flex h-8 items-center gap-2 border-b border-line px-3">
           {title != null && <h3 className="min-w-0 truncate text-body font-semibold text-1">{title}</h3>}
           {meta != null && <span className="min-w-0 truncate text-caption text-3">{meta}</span>}
-          {actions != null && <div className="ml-auto flex shrink-0 items-center gap-1">{actions}</div>}
+          {actions != null && <div className="ml-auto flex min-w-0 items-center gap-1">{actions}</div>}
         </header>
       )}
       <div className={cn(dense ? "" : "p-3", bodyClassName)}>{children}</div>

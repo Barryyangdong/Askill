@@ -177,3 +177,6 @@ button.heat-block:focus-visible { outline: 1px solid hsl(var(--accent)); outline
 }
 .heat-name { white-space: nowrap; }
 .heat-topic { display: inline-block; max-width: calc(100% - 14px); overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+
+/* 题材详情整栏滚动：键盘 / 聚焦把行滚进来时，别停在吸顶的子 Tab + 表头下面 */
+.theme-detail-scroll { scroll-padding-top: 82px; }

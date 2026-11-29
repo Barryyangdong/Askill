@@ -76,7 +76,7 @@ export const REVIEW_SECTIONS: SectionDef[] = [
     { key: "live", render: d => d.liveAvailable && !d.standalone ? <Link to="/watch" className="text-caption text-2 underline-offset-2 hover:text-1 hover:underline">看今日盘中</Link> : null },
   ] },
   { id: "emotion", title: "短线情绪", icon: Activity, blocks: [
-    { key: "rhythm", render: (d, s) => <div className="mb-2 grid min-w-0 items-start gap-2 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+    { key: "rhythm", render: (d, s) => <div className="mb-2 grid min-w-0 grid-cols-1 items-start gap-2 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
       {dated(d, day => <ReviewSentimentRhythm key={day} day={day} revision={d.refreshNonce} />)}{s.emotionAside}
     </div> },
     { key: "today", render: (_d, s) => s.emotion },

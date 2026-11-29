@@ -23,6 +23,7 @@ import type { BoardLadderResult, ThemeRotationResult, ThemesResult } from "./typ
 import type { ViewTabProps } from "./WeeklyTab";
 import { useThemeHistoryMembers } from "./themeHistoryMembers";
 import { StockLink } from "@/components/StockLink";
+import { useHotkey } from "../../../core/lib/hotkeys";
 import "./themeReviewDesk.css";
 
 const rotationIds = ["rotation"];
@@ -143,14 +144,27 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
   useLayoutEffect(() => {
     if (!focus) return;
     const table = tableRef.current;
-    const scroller = table?.parentElement;
     const row = table?.querySelector(`[data-member="${focus}"]`)?.closest("tr");
-    if (!scroller || !row) return;
+    if (!table || !row) return;
+    // 滚动的是谁：表格自己的滚动框（非联动模式），或者题材详情整栏（联动模式里表格不单独滚）
+    const own = table.parentElement;
+    const ownScrolls = own && own.scrollHeight > own.clientHeight + 1 && getComputedStyle(own).overflowY !== "visible";
+    const desk = row.closest<HTMLElement>(".theme-detail-scroll");
+    const scroller = ownScrolls ? own : desk ?? own;
+    if (!scroller) return;
+    // 行内展开的那一行（涨停原因 + 日 K）也要露出来
+    const expand = row.nextElementSibling?.classList.contains("theme-member-expand") ? row.nextElementSibling : null;
     const item = row.getBoundingClientRect();
+    const bottom = Math.max(item.bottom, expand?.getBoundingClientRect().bottom ?? 0);
     const viewport = scroller.getBoundingClientRect();
     const top = Math.max(viewport.top, table.tHead?.getBoundingClientRect().bottom ?? viewport.top);
-    if (item.top < top) scroller.scrollTop -= top - item.top;
-    else if (item.bottom > viewport.bottom) scroller.scrollTop += item.bottom - viewport.bottom;
+    let next = scroller.scrollTop;
+    if (item.top < top) next -= top - item.top;
+    else if (bottom > viewport.bottom) next += Math.min(bottom - viewport.bottom, item.top - top);
+    // 详情整栏滚动时：走势对照要么整张在、要么整张滚走（子 Tab 吸顶），别停在只露出图底一条的位置
+    const tabs = scroller === desk ? desk.querySelector<HTMLElement>(".theme-subtabs") : null;
+    if (tabs && next > 0 && next < tabs.offsetTop) next = tabs.offsetTop;
+    if (next !== scroller.scrollTop) scroller.scrollTop = next;
   }, [focus, activeIndex]);
 
   function resetScroll() {
@@ -387,27 +401,35 @@ export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selec
       if (rail.current && !rail.current.getClientRects().length) detailsScroll.current?.focus({preventScroll:true});
     });
   };
-  // J / K（或焦点不在表格里时的 ↑ / ↓）：在矩阵里切题材，右侧跟着换；矩阵里方向键仍按格子走
+  // J / K（或焦点不在表格里时的 ↑ / ↓）：在矩阵里切题材，右侧跟着换；矩阵里方向键仍按格子走。
+  // J / K 走全局快捷键表（useHotkey，页面后登记先拿到），不然会被键盘精灵当成拼音输入打开命令面板；
+  // 焦点在成分股表里时由表格自己的行导航先处理（defaultPrevented，这里不再动）。
   const currentName = useRef(name);
   currentName.current = name;
+  const moveTopic = (step: number): boolean => {
+    if (!step || !rail.current) return false;
+    const list = Array.from(rail.current.querySelectorAll<HTMLTableRowElement>("tr[data-topic]"));
+    if (!list.length || !list[0]!.getClientRects().length) return false;
+    const at = list.findIndex(row => row.dataset.topic === currentName.current);
+    const next = list[at < 0 ? 0 : Math.max(0, Math.min(list.length - 1, at + step))];
+    const button = next?.querySelector<HTMLButtonElement>("button[data-topic-name]");
+    if (!next || !button || next.dataset.topic === currentName.current) return true;
+    button.click();
+    next.scrollIntoView({ block: "nearest" });
+    return true;
+  };
+  const moveRef = useRef(moveTopic);
+  moveRef.current = moveTopic;
+  const inDialog = (e: KeyboardEvent) => e.target instanceof HTMLElement && Boolean(e.target.closest("[role='dialog']"));
+  useHotkey("j", (e) => !inDialog(e) && moveRef.current(1), { description: "下一个题材", group: "题材" });
+  useHotkey("k", (e) => !inDialog(e) && moveRef.current(-1), { description: "上一个题材", group: "题材" });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
       const target = event.target instanceof HTMLElement ? event.target : null;
-      if (target?.closest("input, textarea, select, [contenteditable='true'], [role='dialog']")) return;
-      const key = event.key.toLowerCase();
-      const outsideTable = !target?.closest("table");
-      const step = key === "j" || (event.key === "ArrowDown" && outsideTable) ? 1 : key === "k" || (event.key === "ArrowUp" && outsideTable) ? -1 : 0;
-      if (!step || !rail.current) return;
-      const list = Array.from(rail.current.querySelectorAll<HTMLTableRowElement>("tr[data-topic]"));
-      if (!list.length || !list[0]!.getClientRects().length) return;
-      const at = list.findIndex(row => row.dataset.topic === currentName.current);
-      const next = list[at < 0 ? 0 : Math.max(0, Math.min(list.length - 1, at + step))];
-      const button = next?.querySelector<HTMLButtonElement>("button[data-topic-name]");
-      if (!next || !button || next.dataset.topic === currentName.current) return;
-      event.preventDefault();
-      button.click();
-      next.scrollIntoView({ block: "nearest" });
+      if (target?.closest("input, textarea, select, [contenteditable='true'], [role='dialog'], table")) return;
+      if (moveRef.current(event.key === "ArrowDown" ? 1 : -1)) event.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

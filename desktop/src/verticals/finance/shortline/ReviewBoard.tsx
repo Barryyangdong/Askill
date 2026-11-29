@@ -35,7 +35,7 @@ function ChapterNav() {
     let frame = 0;
     const readPosition = () => {
       frame = 0;
-      const threshold = main.getBoundingClientRect().top + bar.offsetHeight + 20;
+      const threshold = main.getBoundingClientRect().top + bar.offsetHeight + 28;
       let current: ReviewSectionId = "market";
       for (const id of order) {
         const element = document.getElementById(`review-${id}`);

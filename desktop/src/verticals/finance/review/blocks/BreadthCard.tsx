@@ -35,7 +35,7 @@ export function BreadthCard({ breadth: B, page, done, error, onRetry }: {
         } },
     }],
   } : null, [B, palette]);
-  const summary = B && <span className="num text-caption text-3">上涨 {B.up ?? "—"} · 平盘 {B.flat ?? "—"} · 下跌 {B.down ?? "—"} · {B.fromDailyBars ? "涨超 5%" : "涨 5% 以上"} {B.up5 ?? "—"} · {B.fromDailyBars ? "跌超 5%" : "跌 5% 以上"} {B.down5 ?? "—"}</span>;
+  const summary = B && <span className="num min-w-0 truncate text-caption text-3">上涨 {B.up ?? "—"} · 平盘 {B.flat ?? "—"} · 下跌 {B.down ?? "—"} · {B.fromDailyBars ? "涨超 5%" : "涨 5% 以上"} {B.up5 ?? "—"} · {B.fromDailyBars ? "跌超 5%" : "跌 5% 以上"} {B.down5 ?? "—"}</span>;
   return (
     <Panel title="个股涨跌分布" meta={B?.date} actions={summary} className="mb-2">
       {B?.fromDailyBars && <p className="mb-2 text-caption text-3">通达信盘后日行情 · 以收盘对昨收计算，涨跌幅每 1% 一档，超过 9% 的两档含涨跌停。</p>}

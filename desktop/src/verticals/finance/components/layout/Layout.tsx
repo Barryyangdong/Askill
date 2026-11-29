@@ -371,6 +371,8 @@ export function Layout() {
             <div className="flex items-center gap-1 md:hidden">
               <TradingDayBar compact />
               <button type="button" onClick={() => openPalette("")} aria-label="搜索" className="grid h-8 w-8 place-items-center rounded text-2 hover:bg-layer"><Search className="h-4 w-4" strokeWidth={1.75} /></button>
+              {/* 手机上的 AI 入口：放在顶栏里随文档流排，不浮在内容上（以前浮动的按钮会压住吸顶的章节导航） */}
+              {mobile && <Suspense fallback={null}><FinanceAiTrigger /></Suspense>}
             </div>
             <div className="hidden shrink-0 items-center gap-1 whitespace-nowrap md:flex">
               <DataStatusLight compact={dockSide} />
