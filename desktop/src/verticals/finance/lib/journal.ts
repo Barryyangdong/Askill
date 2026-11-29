@@ -40,6 +40,8 @@ export type FeeKey = "commission_rate" | "commission_min" | "stamp_tax_rate" | "
 export type RuleKey = "max_loss_per_trade_pct" | "max_loss_per_day_pct" | "max_positions" | "max_trades_per_day" | "pause_after_losses" | "max_unplanned_ratio";
 export interface JournalSettings {
   fees: Record<FeeKey, number> | null; fees_default: boolean;
+  /** 用户真正改过的费率项(老后端没有这个字段) */
+  fees_custom?: FeeKey[];
   rules: Record<RuleKey, number>; rules_default: boolean;
   equity_base: number | null; problem: string | null;
   raw: Record<string, unknown> | null; record_id: string | null; extra_records: number;

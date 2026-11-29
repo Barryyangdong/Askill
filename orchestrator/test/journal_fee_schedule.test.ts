@@ -57,8 +57,42 @@ test("视图:没改过费率时按成交日期估;用户填过费率的优先", 
   assert.deepEqual(v.settings.fees, DEFAULT_FEES, "给页面的设置不变");
   const sell = v.episodes[0]!.fills.find((f) => f.type === "sell")!;
   close(sell.fee, 126);
-  const fees = { commission_rate: 0.00025, commission_min: 5, stamp_tax_rate: 0.0005, transfer_fee_rate: 0.00001 };
+  const fees = { commission_rate: 0.00025, commission_min: 5, stamp_tax_rate: 0.0006, transfer_fee_rate: 0.00003 };
   await journalAct(ctx, { action: "settings", fees }, sig, NOW);
   v = (await journalView(ctx, {}, sig, NOW)) as Avail;
-  close(v.episodes[0]!.fills.find((f) => f.type === "sell")!.fee, 76, "用户填的费率优先");
+  close(v.episodes[0]!.fills.find((f) => f.type === "sell")!.fee, 25 + 3 + 60, "用户填的费率优先");
+}));
+
+test("只改佣金:印花税、过户费仍按成交日期查表;改了哪项只存哪项", withRoot(async (ctx) => {
+  ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "buy", date: "2022-04-27", shares: 10000, price: 10 } });
+  ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "sell", date: "2023-01-05", shares: 10000, price: 10 } });
+  await journalAct(ctx, { action: "settings", fees: { commission_rate: 0.0001, commission_min: 0 } }, sig, NOW);
+  let v = (await journalView(ctx, {}, sig, NOW)) as Avail;
+  assert.equal(v.settings.fees_default, false);
+  assert.deepEqual(v.settings.fees_custom, ["commission_rate", "commission_min"]);
+  assert.deepEqual(v.settings.fees, { ...DEFAULT_FEES, commission_rate: 0.0001, commission_min: 0 });
+  assert.equal(v.settings.raw?.stamp_tax_rate, undefined, "没改的不存");
+  const fills = v.episodes[0]!.fills;
+  close(fills.find((f) => f.type === "buy")!.fee, 10 + 2, "2022-04-29 以前过户费 0.002%");
+  close(fills.find((f) => f.type === "sell")!.fee, 10 + 1 + 100, "2023-08-28 以前印花税 0.1%");
+  // 再只改印花税:佣金保留;传 null 把单项改回初值
+  await journalAct(ctx, { action: "settings", fees: { stamp_tax_rate: 0.0006 } }, sig, NOW);
+  v = (await journalView(ctx, {}, sig, NOW)) as Avail;
+  assert.deepEqual(v.settings.fees_custom, ["commission_rate", "commission_min", "stamp_tax_rate"]);
+  close(v.episodes[0]!.fills.find((f) => f.type === "sell")!.fee, 10 + 1 + 60);
+  await journalAct(ctx, { action: "settings", fees: { stamp_tax_rate: null, commission_min: null } }, sig, NOW);
+  v = (await journalView(ctx, {}, sig, NOW)) as Avail;
+  assert.deepEqual(v.settings.fees_custom, ["commission_rate"]);
+  close(v.episodes[0]!.fills.find((f) => f.type === "sell")!.fee, 10 + 1 + 100);
+}));
+
+test("旧版本一起存进去的、和初值相同的印花税和过户费:读取时视为没改过,仍按日期查表", withRoot(async (ctx) => {
+  ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "buy", date: "2023-01-04", shares: 10000, price: 10 } });
+  ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "sell", date: "2023-01-05", shares: 10000, price: 10 } });
+  // 模拟旧表单:只改了佣金,却把 4 项一起写进台账
+  ledgerUpsert(ctx, { kind: "journal_settings", record: { commission_rate: 0.0001, commission_min: 5, stamp_tax_rate: DEFAULT_FEES.stamp_tax_rate, transfer_fee_rate: DEFAULT_FEES.transfer_fee_rate } });
+  const v = (await journalView(ctx, {}, sig, NOW)) as Avail;
+  assert.equal(v.settings.fees_default, false);
+  assert.deepEqual(v.settings.fees_custom, ["commission_rate", "commission_min"], "佣金存了就算;和初值相同的税费不算");
+  close(v.episodes[0]!.fills.find((f) => f.type === "sell")!.fee, 10 + 1 + 100);
 }));

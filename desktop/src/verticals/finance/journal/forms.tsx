@@ -460,12 +460,17 @@ export function FeeSettings({ settings, act }: { settings: JournalSettings; act:
   const [draft, setDraft] = useState<Record<FeeKey, string>>(() => Object.fromEntries(FEE_KEYS.map((k) => [k, start(k)])) as Record<FeeKey, string>);
   const { busy, msg, setMsg, run } = useSubmit();
   const save = async () => {
-    const fees: Partial<Record<FeeKey, number>> = {};
+    // 🔴 只交用户真正改过的项:没改的印花税、过户费要留给后端按成交日期查表(2023-08-28 以前印花税 0.1% 等),
+    //    一起交上去就成了「自定义」,历史交易的费用会按今天的税率少算
+    const fees: Partial<Record<FeeKey, number | null>> = {};
     for (const k of FEE_KEYS) {
+      if (draft[k].trim() === start(k).trim()) continue;
+      if (!draft[k].trim()) { fees[k] = null; continue; }   // 清空 = 这一项改回初值
       const v = parseNum(draft[k]);
       if (v === null || v === undefined || v < 0) { setMsg({ ok: false, text: `${settings.labels.fees[k]} 要填不小于 0 的数` }); return; }
       fees[k] = v;
     }
+    if (!Object.keys(fees).length) { setMsg({ ok: true, text: "费率没有改动" }); return; }
     await run(() => act({ action: "settings", fees }), "费率已保存,盈亏已按新费率重算");
   };
   const restore = async () => {
@@ -483,6 +488,7 @@ export function FeeSettings({ settings, act }: { settings: JournalSettings; act:
       <p className="text-micro leading-relaxed text-muted-foreground">
         所有盈亏都按净额算:毛盈亏 − 佣金 − 印花税 − 过户费。成交里填了实际费用的以那个为准,没填的按这里估(列表里标「费估」)。
         对高换手的短线打法,费用不是小数:一堆薄利交易扣完费可能接近持平甚至转亏。初值不是推荐值,改成自己券商的真实费率。
+        印花税、过户费没改过时按成交日期取当时的法定税率;只保存你改过的那几项,清空某一项就改回初值。
       </p>
       <div className="flex flex-wrap gap-3">
         {FEE_KEYS.map((k) => (
