@@ -95,6 +95,21 @@ test("只补缺的那几项;超出东财保留期的只记缺口;同一天补 3 
   assert.match(last.gaps[0]?.reason ?? "", /已补取 3 次/);
 });
 
+test("补取途中进了交易时段(含 09:15 集合竞价):下一个端点之前就停,不算一次尝试", async () => {
+  const ctx = ctxOf();
+  const { fetch, calls } = fakeFetch(ctx);
+  let checks = 0;
+  const windowOpen = () => { checks += 1; return checks <= 2; };   // 取完两个端点后到了 09:15 / 13:00
+  const r = await closeBackfill(ctx, { today: "2026-11-30", tradingDates: ["2026-11-26", "2026-11-27"], signal: new AbortController().signal, fetch, windowOpen });
+  assert.equal(calls.length, 2, "进了交易时段就不再打上游");
+  assert.deepEqual(r.fetched, []);
+  assert.match(r.note, /交易时段/);
+  assert.equal(loadBackfillState(ctx.dataRoot).attempts["2026-11-26"] ?? 0, 0, "被时段打断的不算尝试");
+  assert.equal(backfillWindowOpen("09:15"), false, "集合竞价开始就不跑");
+  assert.equal(backfillWindowOpen("09:14"), true);
+  assert.equal(backfillWindowOpen("13:00"), false);
+});
+
 test("没有交易日列表时不补,如实说明", async () => {
   const ctx = ctxOf();
   const r = await closeBackfill(ctx, { today: "2026-11-30", tradingDates: [], signal: new AbortController().signal, fetch: fakeFetch(ctx).fetch });
@@ -123,7 +138,7 @@ test("后台触发:交易时段不做、30 分钟最多一次、同一时刻只�
     }
     return snapFetch(c, req);
   };
-  const job = kickCloseBackfill(ctx, { now, force: true, fetch: fetch as never, log: () => {} });
+  const job = kickCloseBackfill(ctx, { now, force: true, fetch: fetch as never, log: () => {}, windowOpen: () => true });
   assert.ok(job);
   assert.equal(kickCloseBackfill(ctx, { now, force: true, fetch: fetch as never }), null, "同一时刻只有一个");
   const r = await job;

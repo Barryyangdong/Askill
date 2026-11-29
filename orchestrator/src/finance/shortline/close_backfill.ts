@@ -6,6 +6,7 @@
  *
  * 这里在两种时机检查最近 N 个(默认 5 个)交易日是否都已存好收盘定稿:
  * - 定时调度每一拍(程序启动后约 5 秒就有第一拍)顺带检查,30 分钟最多一次,交易时段内不做(不和盯盘抢东财限速);
+ *   启动时在窗口里也不够:每取一个端点之前再看一次,进了交易时段(含 09:15 集合竞价)就停,剩下的下次再补;
  * - 当天的收盘取数跑完后。
  * 「已存好」= 这一天那几个端点都有取数快照,且快照是当天 15:00(北京时间)之后取的。缺哪个补哪个。
  *
@@ -90,6 +91,8 @@ export function backfillCandidates(tradingDates: readonly string[], today: strin
 /** 检查并补取。tradingDates 为空(日历没取到 / 老版本取数器)时不补,如实说明 */
 export async function closeBackfill(ctx: ServiceContext, opts: {
   today: string; tradingDates: readonly string[]; signal: AbortSignal; fetch?: Fetch; days?: number;
+  /** 每取一个端点之前都问一次:进了交易时段(含 09:15 集合竞价)就停。不给 = 不查(测试 / 手动) */
+  windowOpen?: () => boolean;
 }): Promise<BackfillReport> {
   const fetch = opts.fetch ?? fetchEndpoint;
   const report: BackfillReport = { checked: [], fetched: [], partial: [], gaps: [], note: "" };
@@ -99,7 +102,9 @@ export async function closeBackfill(ctx: ServiceContext, opts: {
   }
   const state = loadBackfillState(ctx.dataRoot);
   const oldest = shiftDays(opts.today, -SOURCE_RETENTION_DAYS);
-  for (const day of backfillCandidates(opts.tradingDates, opts.today, opts.days ?? CLOSE_BACKFILL_DAYS)) {
+  const open = opts.windowOpen ?? (() => true);
+  let paused = false;
+  days: for (const day of backfillCandidates(opts.tradingDates, opts.today, opts.days ?? CLOSE_BACKFILL_DAYS)) {
     opts.signal.throwIfAborted();
     report.checked.push(day);
     const missing = missingCloseEndpoints(ctx.dataRoot, day);
@@ -119,6 +124,13 @@ export async function closeBackfill(ctx: ServiceContext, opts: {
     // 一个一个取:东财本来就排队限速,并发只会更慢、更容易超时
     for (const endpoint of missing) {
       opts.signal.throwIfAborted();
+      // 启动时在窗口里,不代表一直在:午休 12:55 启动、或 09:14 启动的,到了开盘就停(不和盯盘抢东财限速)
+      if (!open()) {
+        paused = true;
+        state.attempts[day] = Math.max(0, (state.attempts[day] ?? 1) - 1);   // 被时段打断不算一次尝试
+        if (!state.attempts[day]) delete state.attempts[day];
+        break days;
+      }
       try {
         await fetch(ctx, { endpoint, args: { date: day }, consistency: { mode: "fresh" }, signal: opts.signal });
       } catch (e) {
@@ -132,6 +144,7 @@ export async function closeBackfill(ctx: ServiceContext, opts: {
     report.fetched.length ? `已补取 ${report.fetched.join("、")}` : "",
     report.partial.length ? `部分补取 ${report.partial.join("、")}(稍后再试)` : "",
     report.gaps.length ? `缺口 ${report.gaps.map((g) => g.day).join("、")}` : "",
+    paused ? "进了交易时段,剩下的收盘后再补" : "",
   ].filter(Boolean);
   report.note = parts.length ? `收盘补取:${parts.join(";")}` : "";
   state.last_run_at = new Date().toISOString();
@@ -152,7 +165,7 @@ const lastKick = new Map<string, number>();
  * 在后台启动一次检查 + 补取(不等它结束)。同一数据目录同一时刻只有一个;
  * 不带 force 时 30 分钟最多一次、交易时段不做。返回是否真的启动了。
  */
-export function kickCloseBackfill(ctx: ServiceContext, opts: { now?: Date; force?: boolean; fetch?: Fetch; log?: (line: string) => void } = {}): Promise<BackfillReport | null> | null {
+export function kickCloseBackfill(ctx: ServiceContext, opts: { now?: Date; force?: boolean; fetch?: Fetch; log?: (line: string) => void; windowOpen?: () => boolean } = {}): Promise<BackfillReport | null> | null {
   const now = opts.now ?? new Date();
   const { day, hm } = clockOf(now);
   if (running.has(ctx.dataRoot)) return null;
@@ -172,7 +185,9 @@ export function kickCloseBackfill(ctx: ServiceContext, opts: { now?: Date; force
     const facts = await fetchTodayCalendar(ctx, day, fetch, controller.signal);
     if (!facts) return null;   // 日历没取到:下次再查
     const dates = cachedCalendar(ctx.dataRoot, day, hm)?.tradingDates ?? [];
-    return closeBackfill(ctx, { today: day, tradingDates: dates, signal: controller.signal, fetch });
+    // 每个端点之前按真实时钟再看一次时段(force 也一样:交易时段严格不跑)
+    const windowOpen = opts.windowOpen ?? (() => backfillWindowOpen(clockOf(new Date()).hm));
+    return closeBackfill(ctx, { today: day, tradingDates: dates, signal: controller.signal, fetch, windowOpen });
   })().then((r) => {
     if (r?.note) log(`[notify] ${day} ${hm} ${r.note}`);
     return r;
