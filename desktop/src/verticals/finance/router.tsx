@@ -34,7 +34,7 @@ export const router = createBrowserRouter([
       // 竞价与盘中在侧栏里是单独一项,地址写死(不用 :tab),侧栏和首页目录都认得出它
       { path: workspaceRoute("/watch/intraday"), lazy: async () => ({ Component: (await import("@/pages/Watch")).Watch }) },
       // 市场快照和盘面是同一个组件：旧地址跳到盘面的盘中时态（由顶栏交易日条接管日期和时态）
-      { path: workspaceRoute("/watch/market"), element: <Moved to="/shortline" set={{ mode: "intraday" }} /> },
+      { path: workspaceRoute("/watch/market"), element: <Moved to="/shortline" /> },   // 不带 mode：带了会被当成用户选的时态，把全站钉在盘中
       { path: workspaceRoute("/shortline"), lazy: async () => ({ Component: (await import("@/pages/Shortline")).Shortline }) },
       { path: workspaceRoute("/shortline/:tab"), lazy: async () => ({ Component: (await import("@/pages/Shortline")).Shortline }) },
       { path: workspaceRoute("/journal"), lazy: async () => ({ Component: (await import("@/pages/Journal")).Journal }) },

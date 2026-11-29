@@ -13,7 +13,8 @@ test('actual router retains all routes, aliases, lazy loading and exact safe ret
  let routes:any;
  const exports:any={};
  const jsx=(type:any,props:any)=>({type,props});
- runInNewContext(js,{exports,require:(name:string)=>name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='react-router-dom'?{createBrowserRouter:(tree:any)=>(routes=tree),Navigate:'Navigate'}:name==='@/lib/workspaceRoutes'?{workspaceRoute}:new Proxy({},{get:(_t,key)=>key})});
+ let params:Record<string,string>={};
+ runInNewContext(js,{exports,require:(name:string)=>name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='react-router-dom'?{createBrowserRouter:(tree:any)=>(routes=tree),Navigate:'Navigate',useParams:()=>params}:name==='@/lib/workspaceRoutes'?{workspaceRoute}:new Proxy({},{get:(_t,key)=>key})});
  const children=routes[0].children;
  assert.deepEqual(Array.from(children,(r:any)=>r.path),[...WORKSPACE_PATHS]);
  assert.equal(typeof children.find((r:any)=>r.path==='/player-analysis')?.lazy,'function');
@@ -29,7 +30,7 @@ test('actual router retains all routes, aliases, lazy loading and exact safe ret
  }
  assert.equal(workspaceReturn('/watchlist?symbol=600000&tab=hold'),'/my-stocks?symbol=600000&tab=watch');
  assert.equal(workspaceReturn('/stock-data?symbol=600000'),'/research?symbol=600000');
- assert.equal(children.find((r:any)=>r.path==='/watch/market').element.props.set.mode,'intraday','市场快照跳盘面的盘中时态');
+ assert.equal(children.find((r:any)=>r.path==='/watch/market').element.props.set,undefined,'旧链接不带 mode：带了会经 TradingDayUrlSync 把全站钉在盘中');
  assert.equal(workspaceReturn('/watch/market?date=2026-11-20'),'/shortline?date=2026-11-20');
  assert.equal(workspaceReturn('/s/600519'),'/s/600519','统一个股页别名');
 });
