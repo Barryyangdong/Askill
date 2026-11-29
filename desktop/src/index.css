@@ -536,3 +536,10 @@
   .err-icon, .warn-icon { position: relative; padding-left: 18px; }
   .err-icon::before, .warn-icon::before { left: 0; top: .3em; width: 12px; height: 12px; }
 }
+
+/* 控件描边：输入框、按钮、链接按钮上的边框用控件描边色（#2A2F38），分隔线色太淡，看不出是可点的 */
+:is(input, select, textarea, button, a, label, summary):is(.border-border, .border-border\/40, .border-border\/50, .border-border\/60, .border-border\/70, .border-border\/80) {
+  border-color: hsl(var(--line-strong));
+}
+:is(input:not([type="checkbox"]):not([type="radio"]), select, textarea):is(.bg-background, .bg-transparent, .bg-card):is(.border, .border-border) { background-color: hsl(var(--bg-3)); }
+.page-header-actions > :is(button, a, label), .theme-review-actions > :is(button, a, label) { height: 28px; border-radius: var(--radius-control); }

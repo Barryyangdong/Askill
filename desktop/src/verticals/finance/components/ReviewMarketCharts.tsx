@@ -136,8 +136,9 @@ function ReviewLimitTrend({ day, revision }: ChartProps) {
     const labelAt = (keep: Set<number>, color: string, position: "top" | "bottom") => (value: number | null, i: number) =>
       value === null ? null : { value: position === "bottom" ? -value : value,
         label: keep.has(i) ? { show: true, position, color, fontSize: 11, fontWeight: 600, formatter: String(value) } : { show: false } };
+    // 上下对称的整齐刻度：-b, -b/2, 0, b/2, b（b 取 20 的倍数，顶上留出标签位置）
     const peak = Math.max(...ups.map(v => v ?? 0), ...downs.map(v => v ?? 0), 10);
-    const bound = Math.ceil(peak * 1.18 / 10) * 10;
+    const bound = Math.ceil(peak * 1.15 / 20) * 20;
     return {
       animation: false,
       grid: { left: 8, right: hasRate ? 40 : 8, top: 20, bottom: 20, containLabel: true },
@@ -150,7 +151,7 @@ function ReviewLimitTrend({ day, revision }: ChartProps) {
         } },
       xAxis: { type: "category", data: data.map(p => p.date.slice(5)), axisLabel: { hideOverlap: true } },
       yAxis: [
-        { type: "value", position: "left", min: -bound, max: bound, splitNumber: 4, minInterval: 1,
+        { type: "value", position: "left", min: -bound, max: bound, interval: bound / 2,
           axisLabel: { formatter: (v: number) => String(Math.abs(v)) } },
         ...(hasRate ? [{ type: "value", position: "right", min: 0, max: 100, splitNumber: 4, splitLine: { show: false },
           axisLabel: { formatter: "{value}%" } }] : []),
@@ -215,7 +216,6 @@ function ReviewIndexIntraday({ day, revision }: ChartProps) {
     const high = observed.reduce((a, b) => b.price > a.price ? b : a);
     const low = observed.reduce((a, b) => b.price < a.price ? b : a);
     const first = observed[0]!;
-    const final = observed.at(-1)!;
     const anchor = baseline ?? first.price;
     const lower = Math.min(low.price, anchor, support ?? anchor);
     const upper = Math.max(high.price, anchor, support ?? anchor);
@@ -237,11 +237,10 @@ function ReviewIndexIntraday({ day, revision }: ChartProps) {
       yAxis: support, lineStyle: { color: p.text, type: "dotted" },
       label: { position: "insideEndTop", color: p.text, formatter: `支撑 ${support}` },
     });
-    // 只标极值（高 / 低）和最新点
+    // 只标极值（高 / 低）；最新值写在标题行，不在线上重复标
     const landmarks = new Map<number, { price: number; labels: string[]; position: string }>();
     for (const [point, label, position] of [
       [high, "高", "top"], [low, "低", "bottom"],
-      [final, final.index === sessionTimes.length - 1 ? "收" : "新", "left"],
     ] as const) {
       const marked = landmarks.get(point.index);
       if (marked) marked.labels.push(label);
