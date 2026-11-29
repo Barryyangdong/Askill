@@ -4,8 +4,9 @@ import {startGuidedJob} from "./guided_background.ts";
 import {currentPlugin} from "./plugin.ts";
 import { preference, savePreference, preferenceBackup, restorePreferences, PREFERENCE_BACKUP_MAX_BYTES } from "./local_preferences.ts";
 import { sourceHealth } from "./source_health.ts";
-import { startBackgroundServices } from "./background_services.ts";
+import { registerBackgroundService, startBackgroundServices } from "./background_services.ts";
 import { installProcessGuards } from "./process_guards.ts";
+import { startRawRetention } from "./raw_retention.ts";
 /**
  * 薄 HTTP API(Phase 1 M3):默认只绑 127.0.0.1(非回环地址绑定需显式 VRA_API_TOKEN 且关闭 cookie 登录,见 isLoopbackHost);**每个请求都要鉴权**:Bearer token(VRA_API_TOKEN 或自动生成写入 .local/api.token)对所有路由有效,
  * 回环下 /login?token= 换来的 cookie 只放行 COOKIE_GET_ROUTES 白名单里的只读 GET;拒绝非本机 Origin / 跨站 / 非 JSON POST(防浏览器 CSRF);同一 service 层;返回只含相对路径,错误脱敏。
@@ -658,6 +659,9 @@ async function main(): Promise<void> {
   if (!loopback && !process.env.VRA_API_TOKEN) { console.error("[api] 非回环地址绑定必须显式设置 VRA_API_TOKEN"); process.exit(2); }
   const ctx = serviceContext();
   loadSavedAgentPaths(ctx.dataRoot);
+  // 原始响应保留策略(默认 7 天 + 总量 2 GB,见 raw_retention.ts):启动后与每天清理一次。
+  // 只在真正的后台进程里注册;测试里的 createApiServer 不会清理测试数据目录。
+  registerBackgroundService("raw-retention", (c) => startRawRetention(c.dataRoot));
   const tk = resolveToken(ctx);
   const srv = createApiServer(ctx, { token: tk.token, cookieLogin: loopback });
   // 进程级兜底:漏网的 Promise 拒绝只记日志;未捕获异常 → 停止接请求、停后台服务 → 非 0 退出,由启动器的守护器重启
