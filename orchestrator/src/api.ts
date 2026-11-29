@@ -4,7 +4,10 @@ import {startGuidedJob} from "./guided_background.ts";
 import {currentPlugin} from "./plugin.ts";
 import { preference, savePreference, preferenceBackup, restorePreferences, PREFERENCE_BACKUP_MAX_BYTES } from "./local_preferences.ts";
 import { sourceHealth } from "./source_health.ts";
-import { startBackgroundServices } from "./background_services.ts";
+import { registerBackgroundService, startBackgroundServices } from "./background_services.ts";
+import { installProcessGuards } from "./process_guards.ts";
+import { envForRequest, isRemoteRequest } from "./request_origin.ts";
+import { startRawRetention } from "./raw_retention.ts";
 /**
  * 薄 HTTP API(Phase 1 M3):默认只绑 127.0.0.1(非回环地址绑定需显式 VRA_API_TOKEN 且关闭 cookie 登录,见 isLoopbackHost);**每个请求都要鉴权**:Bearer token(VRA_API_TOKEN 或自动生成写入 .local/api.token)对所有路由有效,
  * 回环下 /login?token= 换来的 cookie 只放行 COOKIE_GET_ROUTES 白名单里的只读 GET;拒绝非本机 Origin / 跨站 / 非 JSON POST(防浏览器 CSRF);同一 service 层;返回只含相对路径,错误脱敏。
@@ -152,6 +155,14 @@ function crossSiteReject(req: http.IncomingMessage): { code: number; error: stri
 const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const UI_CSS = "body{font-family:-apple-system,'PingFang SC',sans-serif;margin:0;background:#f6f7f9;color:#1f2328}header{background:#1f2d3d;color:#fff;padding:14px 20px}main{padding:16px 20px}table{border-collapse:collapse;background:#fff;font-size:14px}th,td{border:1px solid #e2e8f0;padding:6px 10px;text-align:left}th{background:#eef2f7}a{color:#1d4ed8}pre{background:#fff;border:1px solid #e2e8f0;padding:12px;white-space:pre-wrap;font-size:13px}.tag{padding:1px 6px;border-radius:4px;background:#e2e8f0}.complete{background:#d1fae5}.failed{background:#fee2e2}.incomplete,.stale{background:#fef3c7}";
 
+/** 常量时间比较:先各自取 SHA-256 再 timingSafeEqual,长度不同也不提前返回 */
+export function tokenEquals(given: string | null | undefined, expected: string): boolean {
+  if (typeof given !== "string") return false;
+  const a = crypto.createHash("sha256").update(given, "utf8").digest();
+  const b = crypto.createHash("sha256").update(expected, "utf8").digest();
+  return crypto.timingSafeEqual(a, b) && given.length === expected.length;
+}
+
 function cookieToken(req: http.IncomingMessage): string | null {
   const m = new RegExp(`(?:^|;\\s*)${API_COOKIE}=([A-Za-z0-9_-]+)`).exec(req.headers.cookie ?? "");
   return m ? m[1] : null;
@@ -191,10 +202,8 @@ async function withRequestAbort<T>(
   }
 }
 
-function remoteSetupRequest(req: http.IncomingMessage) {
-  return process.env.VRA_REMOTE === "1" || !!req.headers["x-askill-remote"]
-    || !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "");
-}
+/** 本机专用操作的唯一口径(远程模式 / 局域网与远程客户端 / 非回环连接都算远程),见 request_origin.ts */
+const remoteSetupRequest = (req: http.IncomingMessage) => isRemoteRequest(req);
 
 export function createApiServer(ctx: ServiceContext, opts: { token: string; cookieLogin?: boolean }): http.Server {
   if (!opts.token || opts.token.length < 16) throw new Error("API token 必须 ≥ 16 字符(默认随机生成并写入 .local/api.token)");
@@ -207,14 +216,14 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
       const cs = crossSiteReject(req);
       if (cs) return send(res, cs.code, { error: cs.error });
       // 鉴权:Bearer 对所有路由有效;Cookie(由 /login 用 token 换取)只对 COOKIE_GET_ROUTES 白名单里的只读 GET 有效(POST / 其它 GET 仍只认 Bearer,防 CSRF)
-      const bearerOk = (req.headers.authorization ?? "") === `Bearer ${opts.token}`;
+      const bearerOk = tokenEquals(req.headers.authorization ?? "", `Bearer ${opts.token}`);
       if (req.method === "GET" && url.pathname === "/login") {
         if (!cookieLogin) return send(res, 404, { error: "cookie login disabled (non-loopback bind)" });
-        if (url.searchParams.get("token") !== opts.token) return send(res, 401, { error: "unauthorized" });
+        if (!tokenEquals(url.searchParams.get("token"), opts.token)) return send(res, 401, { error: "unauthorized" });
         res.writeHead(302, { "Set-Cookie": `${API_COOKIE}=${opts.token}; HttpOnly; SameSite=Strict; Path=/`, Location: "/ui", ...SECURITY_HEADERS });
         return res.end();
       }
-      const cookieOk = cookieLogin && req.method === "GET" && COOKIE_GET_ROUTES.some((re) => re.test(url.pathname)) && cookieToken(req) === opts.token;
+      const cookieOk = cookieLogin && req.method === "GET" && COOKIE_GET_ROUTES.some((re) => re.test(url.pathname)) && tokenEquals(cookieToken(req), opts.token);
       if (!bearerOk && !cookieOk) return send(res, 401, { error: "unauthorized" });
       if (req.method === "GET" && url.pathname === "/ui") return send(res, 200, uiIndex(ctx), "text/html; charset=utf-8", UI_CSP);
       if (req.method === "GET" && /^\/ui\/runs\/[^/]+$/.test(url.pathname)) { const t = uiRun(ctx, decodeURIComponent(url.pathname.split("/")[3])); return t === null ? send(res, 404, { error: "no such run" }) : send(res, 200, t, "text/html; charset=utf-8", UI_CSP); }
@@ -280,12 +289,12 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
       if (req.method === "POST" && url.pathname === "/local-agents/codebuddy/path") {
         const b = await readBody(req);
         if (Object.hasOwn(b, "require_ready") && typeof b.require_ready !== "boolean") throw new ServiceError("bad_agent_path", "require_ready 必须是布尔值");
-        return send(res, 200, await setCodeBuddyLocation(ctx, Object.hasOwn(b, "path") ? b.path : undefined, process.env, b.require_ready === true));
+        return send(res, 200, await setCodeBuddyLocation(ctx, Object.hasOwn(b, "path") ? b.path : undefined, envForRequest(req), b.require_ready === true));
       }
       // 设置页的选填凭据(垂类声明,见 Plugin.savedCredentials):GET 只给来源和打码后的样子;POST {<字段>: 值},值为 null = 清除
       if (parts[0] === "settings" && parts.length === 2 && parts[1] && savedCredential(parts[1])) {
         if (req.method === "GET") return send(res, 200, credentialStatus(ctx, parts[1]));
-        if (req.method === "POST") return send(res, 200, setCredential(ctx, parts[1], await readBody(req)));
+        if (req.method === "POST") return send(res, 200, setCredential(ctx, parts[1], await readBody(req), envForRequest(req)));
       }
       if (req.method === "GET" && url.pathname === "/endpoints") return send(res, 200, listEndpoints(ctx, { layer: q.layer, market: q.market, q: q.q, enabled_only: q.enabled_only === "1", for_ui: q.all !== "1" }));
       // 界面查询:页面按**名字**要一屏数据,不点名物理端点(见 service.pageQuery)
@@ -517,8 +526,7 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
       }
 
       // ---- 垂类视图(views.ts):按名字要一屏整理好的只读数据 ----
-      if (parts[0]==="view" && parts[1]==="player_sync" &&
-          (req.headers["x-askill-remote"] || !["127.0.0.1","::1","::ffff:127.0.0.1"].includes(req.socket.remoteAddress??""))) {
+      if (parts[0]==="view" && parts[1]==="player_sync" && remoteSetupRequest(req)) {
         return send(res,403,{error:"local_only",message:"请从本机工作台管理比赛浏览器和定时同步。"});
       }
       if (req.method === "GET" && parts[0] === "view" && parts[1] && parts.length === 2) {
@@ -657,8 +665,18 @@ async function main(): Promise<void> {
   if (!loopback && !process.env.VRA_API_TOKEN) { console.error("[api] 非回环地址绑定必须显式设置 VRA_API_TOKEN"); process.exit(2); }
   const ctx = serviceContext();
   loadSavedAgentPaths(ctx.dataRoot);
+  // 原始响应保留策略(默认 7 天 + 总量 2 GB,见 raw_retention.ts):启动后与每天清理一次。
+  // 只在真正的后台进程里注册;测试里的 createApiServer 不会清理测试数据目录。
+  registerBackgroundService("raw-retention", (c) => startRawRetention(c.dataRoot));
   const tk = resolveToken(ctx);
   const srv = createApiServer(ctx, { token: tk.token, cookieLogin: loopback });
+  // 进程级兜底:漏网的 Promise 拒绝只记日志;未捕获异常 → 停止接请求、停后台服务 → 非 0 退出,由启动器的守护器重启
+  installProcessGuards({
+    shutdown: (done) => {
+      srv.close(() => done());
+      srv.closeAllConnections();
+    },
+  });
   // 定时提醒只在真正的后台进程里按点跑(测试里 createApiServer 不会启动它);VRA_SCHEDULER=off 可关
   if (process.env.VRA_SCHEDULER !== "off") startScheduler(ctx);
   // 🔴 打印**实际绑上的端口**,不是请求的那个 —— `--port 0` 时请求的是 0,

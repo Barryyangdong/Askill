@@ -9,7 +9,10 @@ import { UI_PORT } from "../src/verticals/finance/lib/brand.ts";
 test("#34 LAN 默认为关，仅同源请求可被归一化，跨站请求不得到达带 token 的代理", async () => {
   const previous = process.env.VRA_LAN;
   const previousToken = process.env.VRA_API_TOKEN;
+  const previousAccess = process.env.VRA_ACCESS_TOKEN;
   process.env.VRA_API_TOKEN = "synthetic-lan-proxy-test-token";
+  // 局域网模式现在也过访问口令门:测试给定口令,不去读写数据目录里的 access.token
+  process.env.VRA_ACCESS_TOKEN = "synthetic-lan-access-token-0123456789abcdef";
   const root = fileURLToPath(new URL("../", import.meta.url));
   let seen = 0;
   let forwardedOrigin: string | undefined;
@@ -58,6 +61,7 @@ test("#34 LAN 默认为关，仅同源请求可被归一化，跨站请求不得
   } finally {
     if (previous === undefined) delete process.env.VRA_LAN; else process.env.VRA_LAN = previous;
     if (previousToken === undefined) delete process.env.VRA_API_TOKEN; else process.env.VRA_API_TOKEN = previousToken;
+    if (previousAccess === undefined) delete process.env.VRA_ACCESS_TOKEN; else process.env.VRA_ACCESS_TOKEN = previousAccess;
     target.closeAllConnections();
     await new Promise<void>((resolve, reject) => target.close((err) => err ? reject(err) : resolve()));
   }

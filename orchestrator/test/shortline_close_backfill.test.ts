@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+import "../src/finance/register.ts";
+import { resetCalendarCache } from "../src/finance/shortline/calendar_cache.ts";
+import {
+  backfillCandidates, backfillWindowOpen, closeBackfill, kickCloseBackfill, loadBackfillState, missingCloseEndpoints, resetCloseBackfill,
+} from "../src/finance/shortline/close_backfill.ts";
+import { CLOSE_FETCH_ENDPOINTS } from "../src/finance/shortline/close_fetch.ts";
+import { clockOf } from "../src/finance/shortline/intraday.ts";
+import type { ServiceContext } from "../src/service.ts";
+import { SNAPSHOT_SCHEMA, resetSnapshotMemory, snapshotKey } from "../src/snapshot.ts";
+
+const ctxOf = (): ServiceContext => ({ repoRoot: process.cwd(), dataRoot: fs.mkdtempSync(path.join(os.tmpdir(), "vra-backfill-")), python: "python3", node: process.execPath } as ServiceContext);
+
+function writeSnap(dataRoot: string, endpoint: string, day: string, fetchedAt: string) {
+  const key = snapshotKey(endpoint, "", { date: day });
+  fs.mkdirSync(path.join(dataRoot, "snapshots"), { recursive: true });
+  fs.writeFileSync(path.join(dataRoot, "snapshots", `${key}.json`), JSON.stringify({ schema: SNAPSHOT_SCHEMA, key, endpoint, symbol: "", fetched_at: fetchedAt, payload: {} }));
+}
+
+/** 假取数:成功就像真 fetchEndpoint 一样写快照(取数时刻 = 现在,晚于那天收盘) */
+function fakeFetch(ctx: ServiceContext, fail: Set<string> = new Set()) {
+  const calls: string[] = [];
+  const fetch = async (_c: ServiceContext, req: { endpoint: string; args?: Record<string, unknown> }) => {
+    const day = String(req.args?.date);
+    calls.push(`${req.endpoint}@${day}`);
+    if (fail.has(req.endpoint)) throw new Error("上游失败");
+    writeSnap(ctx.dataRoot, req.endpoint, day, new Date().toISOString());
+    resetSnapshotMemory();
+    return { envelope: { status: "ok" } };
+  };
+  return { fetch, calls };
+}
+
+test("候选日:今天之前最近 5 个交易日", () => {
+  const dates = ["2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-30"];
+  assert.deepEqual(backfillCandidates(dates, "2026-11-30"), ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27"]);
+  assert.deepEqual(backfillCandidates(dates, "2026-11-30", 2), ["2026-11-26", "2026-11-27"]);
+});
+
+test("定稿判定:快照必须是那天 15:00(北京时间)之后取的", () => {
+  const ctx = ctxOf();
+  const day = "2026-11-27";
+  for (const t of CLOSE_FETCH_ENDPOINTS) writeSnap(ctx.dataRoot, t.endpoint, day, "2026-11-27T07:40:00.000Z");
+  writeSnap(ctx.dataRoot, "cn_shortline_daily", day, "2026-11-27T03:00:00.000Z");   // 盘中看过的版本
+  resetSnapshotMemory();
+  assert.deepEqual(missingCloseEndpoints(ctx.dataRoot, day), ["cn_shortline_daily"]);
+});
+
+test("只补缺的那几项;超出东财保留期的只记缺口;同一天补 3 次仍不全就不再重试", async () => {
+  const ctx = ctxOf();
+  const today = "2026-11-30";
+  // 11-26 已齐;11-27 缺两项;10-20 超出保留期
+  for (const t of CLOSE_FETCH_ENDPOINTS) writeSnap(ctx.dataRoot, t.endpoint, "2026-11-26", "2026-11-26T08:00:00.000Z");
+  for (const t of CLOSE_FETCH_ENDPOINTS.slice(2)) writeSnap(ctx.dataRoot, t.endpoint, "2026-11-27", "2026-11-27T08:00:00.000Z");
+  resetSnapshotMemory();
+  const { fetch, calls } = fakeFetch(ctx);
+  const r = await closeBackfill(ctx, { today, tradingDates: ["2026-10-20", "2026-11-26", "2026-11-27", today], signal: new AbortController().signal, fetch });
+  assert.deepEqual(r.checked, ["2026-10-20", "2026-11-26", "2026-11-27"]);
+  assert.deepEqual(calls, CLOSE_FETCH_ENDPOINTS.slice(0, 2).map((t) => `${t.endpoint}@2026-11-27`), "只取缺的,不碰已齐的日子,也不碰今天");
+  assert.deepEqual(r.fetched, ["2026-11-27"]);
+  assert.deepEqual(r.gaps.map((g) => g.day), ["2026-10-20"]);
+  assert.match(loadBackfillState(ctx.dataRoot).gaps["2026-10-20"] ?? "", /保留期/);
+  assert.match(r.note, /已补取 2026-11-27/);
+
+  // 上游一直失败:每次都算一次尝试,3 次后记缺口不再打上游
+  const ctx2 = ctxOf();
+  const failing = fakeFetch(ctx2, new Set(CLOSE_FETCH_ENDPOINTS.map((t) => t.endpoint)));
+  for (let i = 0; i < 3; i++) {
+    const rr = await closeBackfill(ctx2, { today, tradingDates: ["2026-11-27"], signal: new AbortController().signal, fetch: failing.fetch });
+    assert.deepEqual(rr.partial, ["2026-11-27"]);
+  }
+  const before = failing.calls.length;
+  const last = await closeBackfill(ctx2, { today, tradingDates: ["2026-11-27"], signal: new AbortController().signal, fetch: failing.fetch });
+  assert.equal(failing.calls.length, before);
+  assert.match(last.gaps[0]?.reason ?? "", /已补取 3 次/);
+});
+
+test("没有交易日列表时不补,如实说明", async () => {
+  const ctx = ctxOf();
+  const r = await closeBackfill(ctx, { today: "2026-11-30", tradingDates: [], signal: new AbortController().signal, fetch: fakeFetch(ctx).fetch });
+  assert.equal(r.checked.length, 0);
+  assert.match(r.note, /不检查/);
+});
+
+test("后台触发:交易时段不做、30 分钟最多一次、同一时刻只有一个;取日历 → 补取", async () => {
+  assert.equal(backfillWindowOpen("10:00"), false);
+  assert.equal(backfillWindowOpen("14:30"), false);
+  assert.equal(backfillWindowOpen("12:00"), true);
+  assert.equal(backfillWindowOpen("16:00"), true);
+  assert.equal(backfillWindowOpen("08:50"), true);
+  resetCloseBackfill(); resetCalendarCache();
+  const ctx = ctxOf();
+  const now = new Date();
+  const today = clockOf(now).day;
+  const prev = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  const { fetch: snapFetch, calls } = fakeFetch(ctx);
+  const fetch = async (c: ServiceContext, req: { endpoint: string; args?: Record<string, unknown> }) => {
+    if (req.endpoint === "fetch_trade_calendar") {
+      calls.push("calendar");
+      const ev = (field: string, value: unknown) => ({ field, value, period: today });
+      return { envelope: { status: "ok", evidence: [ev("last_trading_day", today), ev("previous_trading_day", prev), ev("is_today_trading_day", true), ev("session_phase", "post_close")],
+        extra: { trading_dates: [prev, today] } } };
+    }
+    return snapFetch(c, req);
+  };
+  const job = kickCloseBackfill(ctx, { now, force: true, fetch: fetch as never, log: () => {} });
+  assert.ok(job);
+  assert.equal(kickCloseBackfill(ctx, { now, force: true, fetch: fetch as never }), null, "同一时刻只有一个");
+  const r = await job;
+  assert.deepEqual(r?.fetched, [prev]);
+  assert.equal(calls[0], "calendar");
+  assert.equal(calls.length, 1 + CLOSE_FETCH_ENDPOINTS.length);
+  assert.equal(kickCloseBackfill(ctx, { now, fetch: fetch as never }), null, "30 分钟内不再触发");
+  assert.equal(kickCloseBackfill(ctx, { now: new Date(now.getTime() - 3 * 86_400_000), force: true, fetch: fetch as never }), null, "模拟时钟不触发");
+  resetCloseBackfill(); resetCalendarCache();
+});

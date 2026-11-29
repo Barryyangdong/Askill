@@ -29,6 +29,7 @@ import type { RunApiInfo, Stage } from "../config.ts";
 import type { ResearchFailureCode } from "../research_failure.ts";
 import { MAX_STOP_BLOCKS, MAX_TOTAL_STOP_BLOCKS, StopGuard } from "../stop_guard.ts";
 import { DirectTransportError, chatCompletion, type ChatMessage } from "./direct_transport.ts";
+import { withTransportRetry, type RetryOptions } from "./transport_retry.ts";
 
 /** 单条工具结果喂回模型的上限。超了给结构化说明,不截断 JSON。 */
 const TOOL_RESULT_CAP = 24_000;
@@ -62,6 +63,8 @@ export interface DirectStageAgentOptions {
   observer?: (ev: Record<string, unknown>) => void;
   /** 外部取消 */
   signal?: AbortSignal;
+  /** 429 / 5xx 的退避重试(默认最多 3 次,尊重 Retry-After);测试可注入 sleep */
+  retry?: Pick<RetryOptions, "maxRetries" | "baseDelayMs" | "maxDelayMs" | "maxRetryAfterMs" | "sleep" | "random">;
 }
 
 /** 把工具返回值转成喂给模型的文本;过大时给结构化说明而不是坏 JSON */
@@ -165,12 +168,13 @@ export class DirectStageAgent implements AgentRunner {
       signal?.throwIfAborted();
       let reply;
       try {
-        reply = await chatCompletion({
+        // 429 / 5xx:同一份 messages 退避重发(无状态、幂等),最多 3 次;仍失败才按原逻辑判失败
+        reply = await withTransportRetry(() => chatCompletion({
           baseURL: api.baseURL, apiKey, model, messages,
           tools: toolSpecs,
           timeoutMs: this.opts.requestTimeoutMs,
           signal,
-        });
+        }), { ...this.opts.retry, signal, onRetry: (r) => this.log(stage, "direct.request_retry", { attempt, round, retry: r.attempt, status: r.status, delay_ms: r.delayMs, retry_after_ms: r.retryAfterMs }) });
       } catch (e) {
         const err = e instanceof DirectTransportError ? e : null;
         failed = err ? `${err.code}: ${err.message}` : (e instanceof Error ? e.message : String(e));
@@ -250,12 +254,12 @@ export class DirectStageAgent implements AgentRunner {
           : "工具调用轮数已达上限。请**不要再调用工具**，用现在已有的材料，按规定的 JSON 格式汇报本轮结果。",
       });
       try {
-        const reply = await chatCompletion({
+        const reply = await withTransportRetry(() => chatCompletion({
           baseURL: api.baseURL, apiKey, model, messages,
           responseFormat,   // 此时没有 tools,强制结构化才不会挤掉工具调用
           timeoutMs: this.opts.requestTimeoutMs,
           signal,
-        });
+        }), { ...this.opts.retry, signal, onRetry: (r) => this.log(stage, "direct.request_retry", { attempt, finalize: true, retry: r.attempt, status: r.status, delay_ms: r.delayMs, retry_after_ms: r.retryAfterMs }) });
         itemCount += 1;
         usage = mergeUsage(usage, reply.usage);
         finalResponse = reply.message.content ?? "";

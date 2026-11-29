@@ -208,7 +208,15 @@ test("远程访问:没口令什么都拿不到;分享链接换 HttpOnly cookie �
     assert.equal(link.status, 303);
     assert.equal(link.headers.location, "/research/abc?x=1");
     const setCookie = String(link.headers["set-cookie"]);
-    assert.match(setCookie, new RegExp(`^${ACCESS_COOKIE}=${TOKEN};`));
+    // cookie 里是服务端签发的会话(HMAC 签名),不是口令原文
+    assert.match(setCookie, new RegExp(`^${ACCESS_COOKIE}=v1\\.[A-Za-z0-9_-]+\\.[0-9a-z]+\\.[A-Za-z0-9_-]+;`));
+    assert.ok(!setCookie.includes(TOKEN), "cookie 不含口令原文");
+    const sessionCookie = setCookie.split(";")[0]!;
+    assert.equal((await raw(port, { path: "/", headers: { Cookie: sessionCookie } })).status, 200, "会话 cookie 能进");
+    // 旧版本发的「cookie 值即口令」:认一次并当场换成会话 cookie
+    const legacy = await raw(port, { path: "/", headers: { Cookie: `${ACCESS_COOKIE}=${TOKEN}` } });
+    assert.equal(legacy.status, 200);
+    assert.match(String(legacy.headers["set-cookie"]), new RegExp(`^${ACCESS_COOKIE}=v1\\.`));
     assert.match(setCookie, /HttpOnly/);
     assert.match(setCookie, /SameSite=Lax/);
     assert.match(setCookie, /Path=\//);

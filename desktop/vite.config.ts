@@ -6,16 +6,24 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, isFileLoadingAllowed, normalizePath, type Plugin, type ProxyOptions } from "vite";
 import { apiTokenPath } from "./vite-token";
 import { remoteAccessMiddlewares } from "./remote-access";
+import { exposureFrom, gateTokenFor, isLocalClient, listenHost, sessionSecretFor } from "./access-mode";
 import { API_PORT, UI_PORT } from "./src/verticals/finance/lib/brand";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "..");
-// 上游 #34：仅用户显式开启时监听所有网卡；这不是多用户登录或公网部署方案。
-const lan = process.env.VRA_LAN === "1";
-// 远程访问模式(scripts/start --remote，给云端 Agent 部署后发链接给使用者)：先打包，再由 vite preview 对外，
-// 每个请求都要过访问口令(见 remote-access.ts)。不把开发服务器直接暴露到公网。
-const remote = process.env.VRA_REMOTE === "1";
-const remoteGate = remote ? remoteAccessMiddlewares(process.env.VRA_ACCESS_TOKEN, { publicUrl: process.env.VRA_PUBLIC_URL || null }) : [];
+// 对外暴露方式只在 access-mode.ts 判一次:local(只听回环)/ lan(VRA_LAN=1,上游 #34)/ remote(scripts/start --remote)。
+// 远程模式:先打包,再由 vite preview 对外,每个请求都要过访问口令(见 remote-access.ts),不把开发服务器暴露到公网。
+// 局域网模式:同样过访问口令门(以前零鉴权,同一 Wi-Fi 的人即可读写全部数据);本机回环来的请求不需要口令。
+const exposure = exposureFrom(process.env);
+const lan = exposure === "lan";
+const remote = exposure === "remote";
+const gateToken = gateTokenFor(exposure, repoRoot, process.env);
+// 远程 / 局域网模式口令缺失或不合格:remoteAccessMiddlewares 当场报错,绝不起一个没门的对外页面
+const remoteGate = exposure !== "local" ? remoteAccessMiddlewares(gateToken, {
+  publicUrl: process.env.VRA_PUBLIC_URL || null,
+  sessionSecret: sessionSecretFor(repoRoot, process.env),
+  allowLoopback: lan,
+}) : [];
 
 /** 启动器选好的端口经环境变量传进来（见 orchestrator/src/startup_ports.ts）；没给就用 brand 里的默认端口 */
 function envPort(name: string, fallback: number): number {
@@ -54,12 +62,13 @@ const apiProxy: Record<string, ProxyOptions> = {
     changeOrigin: false,
     rewrite: (p) => p.replace(/^\/api/, ""),
     configure(proxy) {
-      proxy.on("proxyReq", (proxyReq) => {
-        if (lan || remote) proxyReq.setHeader("x-askill-remote", "1");
+      proxy.on("proxyReq", (proxyReq, req) => {
+        // 不是本机用户(远程模式的全部请求、局域网模式下非回环来的请求):告诉后端,本机专用操作一律拒绝
+        if (!isLocalClient(exposure, req)) proxyReq.setHeader("x-askill-remote", "1");
         // LAN / 远程请求已经通过前置同源检查，此处才归一化为后端认可的回环 Origin。
-        if (lan || remote) proxyReq.setHeader("origin", `http://127.0.0.1:${uiPort}`);
+        if (exposure !== "local") proxyReq.setHeader("origin", `http://127.0.0.1:${uiPort}`);
         // 访问 cookie 只给页面服务器看，不往后端带。
-        if (remote) proxyReq.removeHeader("cookie");
+        if (exposure !== "local") proxyReq.removeHeader("cookie");
         const token = apiToken();
         if (token) proxyReq.setHeader("Authorization", `Bearer ${token}`);
         // 后端 crossSiteReject 只接受本机 Origin;浏览器带的是 127.0.0.1:<页面端口>,本机、放行。
@@ -172,7 +181,7 @@ export default defineConfig({
     fs: { allow: [here, path.join(repoRoot, "orchestrator/src/finance/market_symbol.ts"), path.join(repoRoot, "orchestrator/src/finance/readContestDay.js"), path.join(repoRoot, "orchestrator/src/finance/player_digest.ts"),
       path.join(repoRoot, "orchestrator/src/finance/contest_page_script.ts")] },
     // 🔴 必须写死 IPv4:默认 localhost 在本机解析成 [::1],而后端绑的是 127.0.0.1,对不上会 502
-    host: lan ? "0.0.0.0" : "127.0.0.1",
+    host: listenHost(exposure, "dev"),
     port: uiPort,
     // 端口由启动器先选好（默认见 brand，被占时它换好再传进来），打开的就是这个地址；
     // 这里被占用时必须明确失败，不能静默漂到下一个端口让用户看到旧页面。
@@ -181,7 +190,7 @@ export default defineConfig({
   },
   // 远程访问模式(startup.ts 先 vite build 再 vite preview)和打包好的页面(--prebuilt / 免安装包)用。
   preview: {
-    host: remote ? "0.0.0.0" : "127.0.0.1",
+    host: listenHost(exposure, "preview"),
     port: uiPort,
     strictPort: true,
     // 云平台分配的公网域名事先不知道；放行任意 Host，靠上面的访问口令把门(没口令连页面都拿不到)。
