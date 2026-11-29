@@ -303,7 +303,11 @@ export const FINANCE_SCHEDULE: ScheduleDef = {
   gate: financeGate,
   // 短线的盘中快照:每一拍看一次是否到了快照时点(09:25 / 09:35 / 10:00 / 11:30 / 14:00 / 15:00)。
   // 动态导入:intraday.ts 反过来要用本文件的 pool / rowsOf,静态互相导入容易在加载顺序上出事
-  beat: async (b) => (await import("./shortline/intraday.ts")).intradayBeat(b),
+  // 每拍顺带检查最近 5 个交易日的收盘定稿是否存齐(后台进行、30 分钟最多一次、交易时段不做;程序启动后的第一拍就会查)
+  beat: async (b) => {
+    (await import("./shortline/close_backfill.ts")).kickCloseBackfill(b.ctx, { now: b.now });
+    return (await import("./shortline/intraday.ts")).intradayBeat(b);
+  },
   jobs: [
     {
       id: "shortline_premarket", label: "盘前提醒", at: "09:05", defaultEnabled: true,
@@ -313,7 +317,7 @@ export const FINANCE_SCHEDULE: ScheduleDef = {
     },
     {
       id: "shortline_close_fetch", label: "短线收盘取数", at: "15:35", defaultEnabled: true,
-      description: "A 股收盘后把当天定稿的每日情绪读数、昨日涨停股今日表现、涨停结构、事实表和连板天梯先取好存在本机:以后打开情绪历史、明日验证、涨停样本不用等,东财只留约一个月的数据也能一直攒下去。不推送消息。",
+      description: "A 股收盘后把当天定稿的每日情绪读数、昨日涨停股今日表现、涨停结构、事实表和连板天梯先取好存在本机:以后打开情绪历史、明日验证、涨停样本不用等,东财只留约一个月的数据也能一直攒下去。收盘后程序没开着的日子,下次启动或调度时会补取最近 5 个交易日(超出东财保留期的记为缺口)。不推送消息。",
       run: async (j) => (await import("./shortline/close_fetch.ts")).shortlineCloseFetch(j),
     },
     {
