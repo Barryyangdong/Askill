@@ -6,6 +6,7 @@ import { preference, savePreference, preferenceBackup, restorePreferences, PREFE
 import { sourceHealth } from "./source_health.ts";
 import { registerBackgroundService, startBackgroundServices } from "./background_services.ts";
 import { installProcessGuards } from "./process_guards.ts";
+import { envForRequest, isRemoteRequest } from "./request_origin.ts";
 import { startRawRetention } from "./raw_retention.ts";
 /**
  * 薄 HTTP API(Phase 1 M3):默认只绑 127.0.0.1(非回环地址绑定需显式 VRA_API_TOKEN 且关闭 cookie 登录,见 isLoopbackHost);**每个请求都要鉴权**:Bearer token(VRA_API_TOKEN 或自动生成写入 .local/api.token)对所有路由有效,
@@ -201,10 +202,8 @@ async function withRequestAbort<T>(
   }
 }
 
-function remoteSetupRequest(req: http.IncomingMessage) {
-  return process.env.VRA_REMOTE === "1" || !!req.headers["x-askill-remote"]
-    || !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "");
-}
+/** 本机专用操作的唯一口径(远程模式 / 局域网与远程客户端 / 非回环连接都算远程),见 request_origin.ts */
+const remoteSetupRequest = (req: http.IncomingMessage) => isRemoteRequest(req);
 
 export function createApiServer(ctx: ServiceContext, opts: { token: string; cookieLogin?: boolean }): http.Server {
   if (!opts.token || opts.token.length < 16) throw new Error("API token 必须 ≥ 16 字符(默认随机生成并写入 .local/api.token)");
@@ -290,12 +289,12 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
       if (req.method === "POST" && url.pathname === "/local-agents/codebuddy/path") {
         const b = await readBody(req);
         if (Object.hasOwn(b, "require_ready") && typeof b.require_ready !== "boolean") throw new ServiceError("bad_agent_path", "require_ready 必须是布尔值");
-        return send(res, 200, await setCodeBuddyLocation(ctx, Object.hasOwn(b, "path") ? b.path : undefined, process.env, b.require_ready === true));
+        return send(res, 200, await setCodeBuddyLocation(ctx, Object.hasOwn(b, "path") ? b.path : undefined, envForRequest(req), b.require_ready === true));
       }
       // 设置页的选填凭据(垂类声明,见 Plugin.savedCredentials):GET 只给来源和打码后的样子;POST {<字段>: 值},值为 null = 清除
       if (parts[0] === "settings" && parts.length === 2 && parts[1] && savedCredential(parts[1])) {
         if (req.method === "GET") return send(res, 200, credentialStatus(ctx, parts[1]));
-        if (req.method === "POST") return send(res, 200, setCredential(ctx, parts[1], await readBody(req)));
+        if (req.method === "POST") return send(res, 200, setCredential(ctx, parts[1], await readBody(req), envForRequest(req)));
       }
       if (req.method === "GET" && url.pathname === "/endpoints") return send(res, 200, listEndpoints(ctx, { layer: q.layer, market: q.market, q: q.q, enabled_only: q.enabled_only === "1", for_ui: q.all !== "1" }));
       // 界面查询:页面按**名字**要一屏数据,不点名物理端点(见 service.pageQuery)
@@ -527,8 +526,7 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
       }
 
       // ---- 垂类视图(views.ts):按名字要一屏整理好的只读数据 ----
-      if (parts[0]==="view" && parts[1]==="player_sync" &&
-          (req.headers["x-askill-remote"] || !["127.0.0.1","::1","::ffff:127.0.0.1"].includes(req.socket.remoteAddress??""))) {
+      if (parts[0]==="view" && parts[1]==="player_sync" && remoteSetupRequest(req)) {
         return send(res,403,{error:"local_only",message:"请从本机工作台管理比赛浏览器和定时同步。"});
       }
       if (req.method === "GET" && parts[0] === "view" && parts[1] && parts.length === 2) {

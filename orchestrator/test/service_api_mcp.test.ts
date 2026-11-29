@@ -624,6 +624,11 @@ test("HTTP API:token 必需 / 非本机 Origin 403 / 跨站 403 / 非 JSON POST 
     assert.equal((await call("GET", "/local-agents?provider=unknown")).code, 400);
     assert.equal((await call("POST", "/local-agents/codebuddy/match", { path: "relative" })).code, 400);
     assert.equal((await call("POST", "/local-agents/codebuddy/match", { path: ctx.repoRoot }, { "x-askill-remote": "1" })).code, 403);
+    // 局域网 / 远程客户端(页面服务器标了 x-askill-remote)与远程模式同一口径:不能改 WorkBuddy 位置、不能改设置页凭据
+    const lanPath = await call("POST", "/local-agents/codebuddy/path", { path: null }, { "x-askill-remote": "1" });
+    assert.equal((lanPath.json as { error?: string }).error, "remote_forbidden");
+    const lanSetting = await call("POST", "/settings/sec-contact", { contact: null }, { "x-askill-remote": "1" });
+    assert.equal((lanSetting.json as { error?: string }).error, "remote_forbidden");
     const originalBin = process.env.CODEBUDDY_BIN;
     try {
       process.env.CODEBUDDY_BIN = path.join(ctx.dataRoot, "absent-test-cli");
