@@ -22,3 +22,6 @@ export function usePrivacyMode() {
   const value = useSyncExternalStore(subscribe, () => on, () => false);
   return { on: value, toggle: () => setPrivacyMode(!on) };
 }
+
+/** 不在组件里也能切（快捷键「.」、命令面板） */
+export const togglePrivacyMode = () => setPrivacyMode(!on);
