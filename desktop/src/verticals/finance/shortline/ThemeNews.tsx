@@ -94,7 +94,7 @@ function NewsList({ day, name, members }: { day: string; name: string; members: 
       </li>)}</ul>}
     {(!current || current.loading) && <p role="status" className="text-xs text-muted-foreground">正在读取所选日期的快讯与公告…</p>}
     {current && !current.loading && sorted.length === 0 && <p role="status" className="text-xs text-muted-foreground">已读取的记录中未匹配到相关消息。</p>}
-    {!!current?.missing.length && <p className="text-xs text-warning">未取得：{current.missing.join("、")} <button type="button" onClick={() => setRetry(n => n + 1)} className="text-primary hover:underline">重试</button></p>}
-    {stocks.size > limit && <button type="button" onClick={() => setLimit(n => n + 4)} className="text-xs text-primary hover:underline">查看更多成分股公告（已选 {limit} / {stocks.size}）</button>}
+    {!!current?.missing.length && <p className="text-xs text-warning">未取得：{current.missing.join("、")} <button type="button" onClick={() => setRetry(n => n + 1)} className="text-1 underline-offset-2 hover:underline">重试</button></p>}
+    {stocks.size > limit && <button type="button" onClick={() => setLimit(n => n + 4)} className="text-xs text-2 underline-offset-2 hover:text-1 hover:underline">查看更多成分股公告（已选 {limit} / {stocks.size}）</button>}
   </section>;
 }

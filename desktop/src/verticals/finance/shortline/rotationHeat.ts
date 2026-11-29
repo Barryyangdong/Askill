@@ -4,7 +4,7 @@
  * 0 只 = 不上色（画「·」），缺数 = 不上色（画「—」），都不是第 1 档。
  */
 
-export const HEAT_ALPHAS = [0.1, 0.2, 0.34, 0.52, 0.78] as const;
+export const HEAT_ALPHAS = [0.16, 0.3, 0.46, 0.64, 0.88] as const;
 
 /** 0 = 不上色；1~5 = 档位 */
 export function heatLevel(value: number | null | undefined, max: number): number {

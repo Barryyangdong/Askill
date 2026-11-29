@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
-import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
+import { Tabs } from "@/components/ui/Tabs";
 import { backend } from "@/lib/backend";
 import { createReviewCache } from "./reviewCache";
 import { normalizeMarketSymbol } from "@/lib/marketSymbol";
@@ -8,6 +8,8 @@ import { peekDailyTiers, readDailyTiers } from "@/lib/dailyReviewData";
 import type { ReviewTiersResult } from "@/lib/reviewTiers";
 import { ThemeManagement, useThemeCatalog, type ManagedTheme, type ThemeSource } from "./ThemeManagement";
 import { ThemeReviewTab } from "./ThemeReview";
+import { Notice } from "@/components/ui/Notice";
+import { errorSummary } from "./errorSummary";
 import type { ViewTabProps } from "./WeeklyTab";
 
 type Mode = "review" | "manage";
@@ -117,7 +119,7 @@ export function ThemeWorkspace(props: ViewTabProps) {
     update(nextMode, theme.name, id);
   }
   return <div className={mode === "review" ? "theme-review-workspace" : "space-y-4"}>
-    <SegmentedToggle value={mode} options={modes} label="题材工作区" onChange={next => {
+    <Tabs variant="nav" value={mode} options={modes} label="题材工作区" className="theme-mode-nav" onChange={next => {
       if (mode === next) return;
       const active = activeReview.current;
       if (next === "manage" && active?.name) update(next, active.name, active.id ?? sourceKey(topics, active.name), active.date);
@@ -133,8 +135,8 @@ export function ThemeWorkspace(props: ViewTabProps) {
           onSelectTheme={(tag, id, date) => update("review", tag, id, date ?? day)}
           onManageTheme={(tag, id, date) => update("manage", tag, id ?? sourceKey(topics, tag), date ?? day)} />
       : <>
-          {sourceError && <p role="status" className="text-sm text-warning">{sampleDay} 的来源题材暂不可用 · {sourceError}</p>}
-          {industryError && <p role="status" className="text-sm text-warning">{industryError}</p>}
+          {sourceError && <Notice role="status" className="text-caption text-2">{sampleDay} 的来源题材暂不可用 · {errorSummary(sourceError)}</Notice>}
+          {industryError && <Notice role="status" className="text-caption text-2">{industryError}</Notice>}
           <ThemeManagement day={sampleDay} catalog={catalog} sources={sources}
             initialId={selectedId ?? (name ? sourceKey(topics, name) : undefined)}
             onEmpty={() => update("manage", undefined, undefined)}

@@ -63,7 +63,7 @@ test("矩阵色阶：按开方分 5 档；0 和缺数不上色；深两档白字
   assert.equal(heatLevel(3, 3), 5, "窗口最大值就是最深一档");
   assert.equal(heatLevel(50, 39), 5, "超过最大值按最深");
   assert.equal(heatLevel(1, 0), 5, "最大值缺失时按 1 算");
-  assert.deepEqual([0, 1, 2, 3, 4, 5].map(heatAlpha), [0, 0.1, 0.2, 0.34, 0.52, 0.78]);
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map(heatAlpha), [0, 0.16, 0.3, 0.46, 0.64, 0.88]);
   assert.deepEqual([1, 3, 4, 5].map(heatInk), ["body", "body", "light", "light"]);
 });
 
@@ -72,4 +72,16 @@ test("矩阵当日最高格：并列都描边，全 0 时没有", () => {
   assert.deepEqual([...columnLeaders(rows, 1)], ["甲", "丙"]);
   assert.deepEqual([...columnLeaders(rows, 0)], ["甲", "乙"]);
   assert.equal(columnLeaders([{ tag: "甲", values: [0] }], 0).size, 0);
+});
+
+test("后端原始异常收成一句原因摘要，原文另放详情", async () => {
+  const { errorSummary, needsDetail } = await import("../src/verticals/finance/shortline/errorSummary.ts");
+  const raw = "HTTPSConnectionPool(host='www.szse.cn', port=443): Max retries exceeded with url: /api/report (Caused by ProxyError('Unable to connect to proxy', OSError))";
+  assert.equal(errorSummary(raw), "连不上数据源 www.szse.cn");
+  assert.equal(needsDetail(raw, errorSummary(raw)), true);
+  assert.equal(errorSummary("ReadTimeout: 同花顺 timeout after 10s"), "数据源响应超时");
+  assert.equal(errorSummary("DataNotAvailable: 2026-10-04 不是交易日"), "2026-10-04 不是交易日");
+  assert.equal(errorSummary(""), "原因不明");
+  assert.equal(needsDetail("同花顺超时", errorSummary("同花顺超时")), true, "超时类原文和摘要不同");
+  assert.equal(needsDetail("涨停原因没取到", errorSummary("涨停原因没取到")), false);
 });
