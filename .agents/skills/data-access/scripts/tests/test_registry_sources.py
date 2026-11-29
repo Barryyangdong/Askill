@@ -561,8 +561,8 @@ def test_tencent_batch_with_many_limit_mismatches_drops_limit_fields(monkeypatch
     """一批里超过 20% 的票涨停价对不上:判定上游字段布局变了,整批的涨跌停价都不用。"""
     from sources import tencent
 
-    rows = [_tx_line(f"sh60000{i}", _tx_row("x", "10.5", "10.00", "11.00", "9.00")) for i in range(4)]
-    rows += [_tx_line(f"sh60001{i}", _tx_row("y", "10.5", "10.00", "12.34", "9.00")) for i in range(2)]
+    rows = [_tx_line(f"sh6000{i:02d}", _tx_row("x", "10.5", "10.00", "11.00", "9.00")) for i in range(8)]
+    rows += [_tx_line(f"sh6001{i:02d}", _tx_row("y", "10.5", "10.00", "12.34", "9.00")) for i in range(4)]
 
     class _R:
         text = "\n".join(rows)
@@ -571,6 +571,37 @@ def test_tencent_batch_with_many_limit_mismatches_drops_limit_fields(monkeypatch
             return None
 
     monkeypatch.setattr(tencent, "http_get", lambda url, **k: _R())
-    q = tencent.tencent_quotes([f"60000{i}" for i in range(4)] + [f"60001{i}" for i in range(2)])
+    q = tencent.tencent_quotes([f"6000{i:02d}" for i in range(8)] + [f"6001{i:02d}" for i in range(4)])
     assert all(v["limit_up"] is None and v["limit_down"] is None for v in q.values())
     assert all("layout" in v["field_anomaly"] for v in q.values())
+
+
+def test_tencent_small_batch_flags_only_the_odd_one(monkeypatch):
+    """自选只有 4 只、其中 1 只对不上(上市前 5 日的新股、退市整理期):只标这一只,别的照常给涨跌停价。
+    样本太少时不判「字段布局变了」—— 除非每一只都对不上。ETF 的价格是 3 位小数,按厘核对。"""
+    from sources import tencent
+
+    def run(lines, codes):
+        class _R:
+            text = "\n".join(lines)
+
+            def raise_for_status(self):
+                return None
+        monkeypatch.setattr(tencent, "http_get", lambda url, **k: _R())
+        return tencent.tencent_quotes(codes)
+
+    ok = [_tx_line(f"sh60000{i}", _tx_row("x", "10.5", "10.00", "11.00", "9.00")) for i in range(3)]
+    odd = _tx_line("sh688999", _tx_row("N新", "50", "20.00", "100.00", "1.00"))
+    q = run(ok + [odd], [f"60000{i}" for i in range(3)] + ["688999"])
+    assert q["688999"]["field_anomaly"] == ["limit"] and q["688999"]["limit_up"] is None
+    for i in range(3):
+        assert not q[f"60000{i}"].get("field_anomaly") and q[f"60000{i}"]["limit_up"] == 11.0
+
+    etf = _tx_line("sh510300", _tx_row("沪深300ETF", "4.001", "4.123", "4.535", "3.711"))
+    q = run(ok[:1] + [etf], ["600000", "510300"])
+    assert not q["510300"].get("field_anomaly"), "ETF 涨跌停价是 3 位小数"
+    assert q["510300"]["limit_up"] == 4.535
+
+    bad = [_tx_line(f"sh60000{i}", _tx_row("x", "10.5", "10.00", "12.34", "9.00")) for i in range(3)]
+    q = run(bad, [f"60000{i}" for i in range(3)])
+    assert all("layout" in v["field_anomaly"] for v in q.values()), "小批量但每只都对不上:仍判布局变了"
