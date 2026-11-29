@@ -444,8 +444,8 @@ def _bs_payload(adjustflag, rows):
     return {"query": {"code": "sh.600519", "adjustflag": adjustflag}, "rows": rows}
 
 
-def _serve_a(monkeypatch, tmp_path, unadjusted):
-    """前复权一份、不复权一份；``unadjusted`` 为 Exception 时第二次取数失败。"""
+def _serve_a(monkeypatch, tmp_path, unadjusted, ipo=None):
+    """前复权一份、不复权一份；``unadjusted`` 为 Exception 时第二次取数失败。``ipo``:上市日(bs_stock_basic 的 ipo_date 证据),None = 取不到。"""
     import backtest.loader as loader
     qfq = _bs_payload("2", [
         {"date": "2024-01-02", "open": 5.0, "high": 5.2, "low": 4.9, "close": 5.1, "preclose": 5.0, "volume": 1e6, "turn": 1.0, "tradestatus": "1"},
@@ -459,6 +459,10 @@ def _serve_a(monkeypatch, tmp_path, unadjusted):
     seen = []
 
     def fake(endpoint, symbol, args, out_dir, *rest):
+        if endpoint == "bs_stock_basic":
+            if ipo is None:
+                return {"status": "failed", "note": "没取到"}
+            return {"status": "ok", "evidence": [{"field": "ipo_date", "value": ipo}], "extra": {}}
         seen.append(dict(args))
         if args.get("adjustflag") == "3":
             if isinstance(unadjusted, Exception):
@@ -480,9 +484,9 @@ def test_a_share_adds_unadjusted_open_and_pre_close_for_limit_prices(tmp_path, m
     df = ld.fetch(["600519.SH"], "2024-01-01", "2024-01-31")["600519.SH"]
     assert df["raw_open"].tolist() == [10.0, 11.0] and df["raw_pre_close"].tolist() == [10.0, 10.2]
     assert df["open"].tolist() == [5.0, 5.5], "撮合仍用前复权价"
-    assert [a.get("adjustflag") for a in seen] == [None, "3"] and seen[1]["fields"] == "date,open,preclose,tradestatus"
+    assert [a.get("adjustflag") for a in seen] == [None, "3"] and seen[1]["fields"] == "date,open,preclose,tradestatus,isST"
     prov = ld.provenance["600519.SH"]
-    assert prov.raw_refs == ["raw/q.json", "unadjusted/raw/u.json"] and prov.note == ""
+    assert prov.raw_refs == ["raw/q.json", "unadjusted/raw/u.json"] and "上市日期没取到" in prov.note
 
     # 少一天：那天退回近似判定，并写出来
     _serve_a(monkeypatch, tmp_path, _bs_payload("3", raw["rows"][:1]))
@@ -507,6 +511,26 @@ def test_unadjusted_prices_missing_never_block_the_backtest(tmp_path, monkeypatc
     note = ld.provenance["600519.SH"].note
     assert why in note and "涨跌停按复权价近似判定" in note
     assert ld.provenance["600519.SH"].raw_refs == ["raw/q.json"]
+
+
+def test_a_share_carries_st_flag_and_listing_day(tmp_path, monkeypatch):
+    """任务 #9:baostock 不复权日线带 isST(当天是不是 ST),bs_stock_basic 给上市日;引擎据此判 ST 5% 和新股前几日。"""
+    raw = _bs_payload("3", [
+        {"date": "2024-01-02", "open": 10.0, "preclose": 10.0, "tradestatus": "1", "isST": "1"},
+        {"date": "2024-01-03", "open": 11.0, "preclose": 10.2, "tradestatus": "1", "isST": "0"},
+    ])
+    _serve_a(monkeypatch, tmp_path, raw, ipo="2024-01-02")
+    ld = VibeLoader(out_dir=tmp_path)
+    df = ld.fetch(["600519.SH"], "2024-01-01", "2024-01-31")["600519.SH"]
+    assert df["is_st"].tolist() == [1.0, 0.0]
+    assert df["ipo_yyyymmdd"].tolist() == [20240102.0, 20240102.0]
+    assert df["listing_day"].tolist() == [1.0, 2.0]
+    assert "上市日期" not in ld.provenance["600519.SH"].note
+
+    # 上市在区间开始之前:数不清第几个交易日,listing_day 留空(引擎在上市两周内保守不成交)
+    _serve_a(monkeypatch, tmp_path, raw, ipo="2023-12-28")
+    df = VibeLoader(out_dir=tmp_path).fetch(["600519.SH"], "2024-01-01", "2024-01-31")["600519.SH"]
+    assert df["listing_day"].isna().all() and df["ipo_yyyymmdd"].tolist() == [20231228.0] * 2
 
 
 def test_close_only_callers_skip_the_unadjusted_fetch(tmp_path, monkeypatch):
