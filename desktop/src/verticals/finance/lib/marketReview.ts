@@ -277,6 +277,8 @@ export function parseShortTerm(page: PageResult | null, reasons = parseReasons(b
   const yBlock = blockOf(page, "yzt");
   if (!zt || !yzt) promotionGap = `${!zt ? "今天的涨停池" : "昨天的涨停池"}没取到,算不了晋级`;
   else if (ztBlock?.status !== "ok" || yBlock?.status !== "ok") promotionGap = "涨停池只取到一部分,交集会少算,这次不算晋级";
+  // 两个池必须是同一个数据日:一个读缓存、一个现取时日期可能对不上,交集出来的晋级是错的
+  else if (dataDay(zt) && dataDay(yzt) && dataDay(zt) !== dataDay(yzt)) promotionGap = `今天的涨停池(${dataDay(zt)})和昨日涨停池(${dataDay(yzt)})不是同一天的数据,这次不算晋级`;
   else {
     const today = new Set(stocks.map((s) => s.code));
     const by = new Map<number, { base: number; promoted: number }>();

@@ -308,4 +308,8 @@ test("短线三张卡片各标各的数据日:昨日涨停池停在上一天时,
   assert.deepEqual(s.dates, { sentiment: "2026-10-09", zt: "2026-10-09", yzt: "2026-10-08" });
   const noSent = parseShortTerm(page([block("zt_pool", zp), block("yzt", yp)]))!;
   assert.equal(noSent.dates.sentiment, null, "没取到的那份没有日期,不借别的");
+  // 审查 D #16:今天的涨停池和「昨日涨停池」不是同一个数据日(一个读缓存、一个现取),交集算出的晋级是错的,不算
+  assert.equal(s.promotion, null);
+  assert.equal(s.promotionAll, null);
+  assert.match(s.promotionGap, /不是同一天/);
 });
