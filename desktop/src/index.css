@@ -543,3 +543,14 @@
 }
 :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea):is(.bg-background, .bg-transparent, .bg-card):is(.border, .border-border) { background-color: hsl(var(--bg-3)); }
 .page-header-actions > :is(button, a, label), .theme-review-actions > :is(button, a, label) { height: 28px; border-radius: var(--radius-control); }
+
+/*
+ * 老代码里的“描边小卡片”（rounded-lg border border-border …）：面板不描边，改为浮层底色的无边块。
+ * 带状态色描边的（警告、错误、强调）不动。新代码请用 <Panel> 或 bg-layer。
+ */
+:is(div, section, article, aside, li, details, ul, dl, figure):is(.rounded, .rounded-lg, .rounded-xl, .rounded-md, .rounded-2xl).border:not([class*="border-warning"]):not([class*="border-destructive"]):not([class*="border-primary"]):not([class*="border-danger"]):not([class*="border-success"]):not([class*="border-error"]):not([class*="border-warn"]):not([class*="border-accent"]):not([class*="border-up"]):not([class*="border-down"]):not([class*="border-dashed"]) {
+  border-color: transparent;
+}
+:is(div, section, article, aside, li, details, ul, dl, figure):is(.rounded, .rounded-lg, .rounded-xl, .rounded-md, .rounded-2xl).border:not([class*="bg-"]):not([class*="border-warning"]):not([class*="border-destructive"]):not([class*="border-primary"]):not([class*="border-danger"]):not([class*="border-success"]):not([class*="border-error"]):not([class*="border-warn"]):not([class*="border-accent"]):not([class*="border-up"]):not([class*="border-down"]):not([class*="border-dashed"]) {
+  background-color: hsl(var(--bg-2));
+}

@@ -16,7 +16,7 @@ test("联动股票栏用原位详情按钮选择成员，收盘及区间涨幅�
     });
     assert.match(html, /aria-label="查看紫竹高科详情" aria-expanded="false"/);
     for (const title of ["板位", "收盘", "涨跌幅", "10日", "20日"]) {
-      assert.ok(html.includes(`aria-label="按本页${title}排序"`));
+      assert.ok(html.includes(`aria-label="按${title}排序"`));
     }
     assert.doesNotMatch(html, /href="\/workbench/);
   });

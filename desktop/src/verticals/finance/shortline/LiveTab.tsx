@@ -96,7 +96,7 @@ function StockTable<R extends WatchRow>({ rows, cols, empty, label }: { rows: R[
     return sort === "asc" ? av - bv : bv - av;
   });
   if (!rows.length) return <div className="py-6 text-sm text-muted-foreground"><p>{empty}</p>
-    {(label === "自选" || label === "持仓") && <JourneyLink className="mt-3 inline-block rounded border border-border px-3 py-1.5 text-primary hover:bg-muted" to={`/my-stocks?tab=${label === "自选" ? "watch" : "hold"}`}>{label === "自选" ? "添加自选" : "管理持仓"}</JourneyLink>}
+    {(label === "自选" || label === "持仓") && <JourneyLink className="mt-3 inline-block rounded border border-border px-3 py-1.5 text-1 hover:bg-muted" to={`/my-stocks?tab=${label === "自选" ? "watch" : "hold"}`}>{label === "自选" ? "添加自选" : "管理持仓"}</JourneyLink>}
   </div>;
   return (
     <div className="overflow-x-auto">
@@ -153,7 +153,7 @@ function EmptyWatchlist({onPublic,onRefresh}: {onPublic:()=>void;onRefresh?:()=>
     <p>自选里还没有 A 股。</p>
     <div className="flex flex-wrap items-center gap-2">
       <SymbolSearch ariaLabel="搜索添加自选股" value={input} onChange={setInput} markets={["CN"]} placeholder="名称 / 代码 / 拼音" onEnter={()=>void save()} disabled={busy}/>
-      <button type="button" disabled={busy} className="rounded border border-border px-3 py-2 text-xs text-primary" onClick={()=>void save()}>{busy?"正在添加…":"添加自选"}</button>
+      <button type="button" disabled={busy} className="rounded border border-border px-3 py-2 text-xs text-1" onClick={()=>void save()}>{busy?"正在添加…":"添加自选"}</button>
       <button type="button" onClick={onPublic} className="rounded border border-border px-3 py-2 text-xs">查看公共样本 · 昨日梯队</button>
     </div>
     {message && <p role="status" className="text-xs">{message}</p>}
@@ -398,7 +398,7 @@ export function LiveTab({tabs}: {tabs?: ReactNode} = {}) {
   if (!data) {
     return <>{tabs}<div className="glass p-6 text-sm text-muted-foreground">
       {!live ? <p role="status">页面在后台,先不取行情;切回来就开始取。</p>
-        : error ? <><p role="alert">实时动态这次没取到：{error}。稍后自动重试。</p><button type="button" className="mt-2 rounded border border-border px-3 py-2 text-primary" onClick={refresh}>立即重试</button></>
+        : error ? <><p role="alert">实时动态这次没取到：{error}。稍后自动重试。</p><button type="button" className="mt-2 rounded border border-border px-3 py-2 text-1" onClick={refresh}>立即重试</button></>
         : <p role="status">正在读取行情池与报价…</p>}
     </div></>;
   }

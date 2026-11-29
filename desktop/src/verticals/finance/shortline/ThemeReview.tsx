@@ -435,8 +435,8 @@ export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selec
             <button type="button" aria-label="上一个样本日" disabled={selectedIndex<=0} onClick={()=>select({tag:name,date:dateOptions[selectedIndex-1]!},identity)}><ChevronLeft size={15}/></button>
             <select aria-label="题材样本日" value={date} onChange={e=>select({tag:name,date:e.target.value},identity)}>{dateOptions.map(d=><option key={d} value={d}>{d.slice(5)}</option>)}</select>
             <button type="button" aria-label="下一个样本日" disabled={selectedIndex===dateOptions.length-1} onClick={()=>select({tag:name,date:dateOptions[selectedIndex+1]!},identity)}><ChevronRight size={15}/></button>
-            <JourneyLink to={'/distillation?' + new URLSearchParams({view:'desk',date,theme:name})} className="rounded border border-border px-2 py-1 text-xs text-primary hover:bg-muted">游资观点</JourneyLink>
-            {onManageTheme && <button onClick={() => onManageTheme(name,identity,date)} className="rounded border border-border px-2 py-1 text-xs text-primary hover:bg-muted" title={managed ? "管理此题材" : "加入题材管理"}>管理</button>}
+            <JourneyLink to={'/distillation?' + new URLSearchParams({view:'desk',date,theme:name})} className="rounded border border-border px-2 py-1 text-xs text-1 hover:bg-muted">游资观点</JourneyLink>
+            {onManageTheme && <button onClick={() => onManageTheme(name,identity,date)} className="rounded border border-border px-2 py-1 text-xs text-1 hover:bg-muted" title={managed ? "管理此题材" : "加入题材管理"}>管理</button>}
           </div>}
         </header>
         {name && <div className="theme-pane-options" role="group" aria-label="题材详情视图">

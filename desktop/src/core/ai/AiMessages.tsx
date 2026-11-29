@@ -82,7 +82,7 @@ export function AiMessages({
           <AlertCircle className="h-3.5 w-3.5 shrink-0" /> {err}
         </div>
       )}
-      {!loading && recoverableQuestion && onRecover && <button type="button" className="rounded border border-border px-3 py-2 text-xs text-primary" onClick={() => onRecover(recoverableQuestion)}>恢复上一问到输入框</button>}
+      {!loading && recoverableQuestion && onRecover && <button type="button" className="rounded border border-border px-3 py-2 text-xs text-1" onClick={() => onRecover(recoverableQuestion)}>恢复上一问到输入框</button>}
       {msgs.length === 0 && suggestions.length > 0 && (
         <div className={cn(
           "pt-1",

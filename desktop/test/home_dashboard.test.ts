@@ -177,7 +177,7 @@ test("首页：指数在上、自选与持仓、再是对话；行情只在开�
   assert.match(hook, /if \(!onlyCodes\) setSettled\(requested\);/, "完整取过一次（成功失败都算）才记下这份名单");
   assert.match(dash, /hideIf\(hide, text\)/);
   assert.match(dash, /<SortTh label="市值" k="market_value"[^>]*className="hidden sm:table-cell"/, "手机宽度藏市值列，两种盈亏不用横着拖");
-  assert.match(dash, /<td className="hidden whitespace-nowrap text-right font-mono tabular-nums sm:table-cell">\{p\(money\(r\.market_value\)\)\}/);
+  assert.match(dash, /<td className="hidden whitespace-nowrap text-right num tabular-nums sm:table-cell">\{p\(money\(r\.market_value\)\)\}/);
   // 首页上没有「问 Agent」浮窗（首页自己就是对话），不登记一份没人读的页面上下文
   assert.doesNotMatch(dash, /useAiPage/);
 });

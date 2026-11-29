@@ -96,5 +96,5 @@ test("自选页:接上异动接近度卡片和问 Agent 上下文;卡片写明�
   assert.match(card, /不判断方向、不预测/);
   assert.match(card, /backend\.abnormal\(\{ refresh \}\)/);
   assert.match(card, /if \(!cnKey\) return null;/, "没有 A 股自选就不显示");
-  assert.doesNotMatch(card, /text-danger|text-success|bg-danger|bg-success/);
+  assert.doesNotMatch(card, /text-danger|text-success|text-up\b|text-down\b|bg-danger|bg-success/);
 });

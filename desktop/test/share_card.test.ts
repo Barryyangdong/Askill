@@ -256,5 +256,5 @@ test("个股研究页:报告通过最终校验才有「分享卡」按钮;面板
   assert.match(panel, /navigator\.clipboard\.writeText\(shareSummary\(data\)\.join\("\\n"\)\)/);
   assert.match(panel, /手动选中复制/);
   assert.match(panel, /STATEMENT/);
-  assert.doesNotMatch(panel, /text-danger|text-success|text-red|text-green|bg-red|bg-green/);
+  assert.doesNotMatch(panel, /text-danger|text-success|text-up\b|text-down\b|text-red|text-green|bg-red|bg-green/);
 });

@@ -77,16 +77,13 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
     await page.goto(base);
     await page.getByRole("button",{name:"立即重试"}).waitFor();
     const sidebar = page.getByLabel("产品侧栏");
+    // 上游项目、抖音、GitHub 已从侧栏移到 设置 → 关于；侧栏底部只留收起按钮
     const upstream = sidebar.getByRole("link",{name:/上游项目.*新标签页打开/});
-    assert.equal(await upstream.count(),1);
-    assert.equal(await upstream.innerText(),"上游项目");
-    assert.equal(await upstream.getAttribute("href"),"https://phoenixtree.ai/");
-    assert.equal(await upstream.getAttribute("target"),"_blank");
-    assert.deepEqual(new Set((await upstream.getAttribute("rel"))!.split(/\s+/)),new Set(["noopener","noreferrer"]));
+    assert.equal(await upstream.count(),0);
     assert.equal(await sidebar.getByRole("link",{name:"短线王 首页"}).getAttribute("href"),"/");
     await sidebar.getByRole("button",{name:"收起侧栏"}).click();
-    await upstream.waitFor();
-    assert.equal(await upstream.count(),1);
+    await sidebar.getByRole("button",{name:"展开侧栏"}).waitFor();
+    assert.equal(await upstream.count(),0);
     await sidebar.getByRole("button",{name:"展开侧栏"}).click();
     assert.equal(new URL(page.url()).pathname,"/watch");
     fail=false;

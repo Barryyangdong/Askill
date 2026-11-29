@@ -202,8 +202,8 @@ test("涨停样本：封板时间曲线、各打法对基准、样本偏小；�
     assert.match(t, /情绪强 \+0\.34% 胜 44% 283 只次/);
     assert.match(t, /没取到、已剔除的 16 个交易日:2026-08-21、2026-08-24/);
     // VA 把最好 / 最差的颜色写反过:涨红跌绿
-    assert.match(html, /最好 <b class="text-danger">\+24\.12%<\/b>/);
-    assert.match(html, /最差 <b class="text-success">-12\.70%<\/b>/);
+    assert.match(html, /最好 <b class="text-up">\+24\.12%<\/b>/);
+    assert.match(html, /最差 <b class="text-down">-12\.70%<\/b>/);
 
     const off = textOf(r.html(SamplesView, { r: { ...FX.samples, available: false, reason: "取到样本的交易日不足(3/30,至少 5 天)", strategies: [], seal_curve: [] } }));
     assert.match(off, /这个窗口统计不了:取到样本的交易日不足/);
@@ -238,8 +238,8 @@ test("结构变化：比不了写原因；移位按日中位比、占比写个�
       regime_events: [{ id: "e1", date: "2026-10-12", title: "某规则调整", note: "提前公布", upcoming: true }],
     };
     const t2 = textOf(r.html(StructureView, { r: shifted, onChanged: noop }));
-    assert.match(t2, /涨停家数 55 家 40 家 ⚠ 明显移位 \(\+38%\)/);
-    assert.match(t2, /20% 制度占比 32% 20% ⚠ 明显移位 \(\+12 个百分点\)/);
+    assert.match(t2, /涨停家数 55 家 40 家 明显移位 \(\+38%\)/);
+    assert.match(t2, /20% 制度占比 32% 20% 明显移位 \(\+12 个百分点\)/);
     assert.match(t2, /北交所占比 3% 4% 稳定 \(-1 个百分点\)/);
     assert.match(t2, /涨停池 字段变过 14 天 2026-09-14 ~ 2026-09-30:18 个字段 2026-10-08 ~ 2026-10-09:19 个字段 新增:zttj\.new/);
     assert.match(t2, /2026-10-12 某规则调整 还没施行 提前公布/);
