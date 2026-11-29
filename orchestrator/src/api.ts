@@ -154,6 +154,14 @@ function crossSiteReject(req: http.IncomingMessage): { code: number; error: stri
 const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const UI_CSS = "body{font-family:-apple-system,'PingFang SC',sans-serif;margin:0;background:#f6f7f9;color:#1f2328}header{background:#1f2d3d;color:#fff;padding:14px 20px}main{padding:16px 20px}table{border-collapse:collapse;background:#fff;font-size:14px}th,td{border:1px solid #e2e8f0;padding:6px 10px;text-align:left}th{background:#eef2f7}a{color:#1d4ed8}pre{background:#fff;border:1px solid #e2e8f0;padding:12px;white-space:pre-wrap;font-size:13px}.tag{padding:1px 6px;border-radius:4px;background:#e2e8f0}.complete{background:#d1fae5}.failed{background:#fee2e2}.incomplete,.stale{background:#fef3c7}";
 
+/** 常量时间比较:先各自取 SHA-256 再 timingSafeEqual,长度不同也不提前返回 */
+export function tokenEquals(given: string | null | undefined, expected: string): boolean {
+  if (typeof given !== "string") return false;
+  const a = crypto.createHash("sha256").update(given, "utf8").digest();
+  const b = crypto.createHash("sha256").update(expected, "utf8").digest();
+  return crypto.timingSafeEqual(a, b) && given.length === expected.length;
+}
+
 function cookieToken(req: http.IncomingMessage): string | null {
   const m = new RegExp(`(?:^|;\\s*)${API_COOKIE}=([A-Za-z0-9_-]+)`).exec(req.headers.cookie ?? "");
   return m ? m[1] : null;
@@ -209,14 +217,14 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
       const cs = crossSiteReject(req);
       if (cs) return send(res, cs.code, { error: cs.error });
       // 鉴权:Bearer 对所有路由有效;Cookie(由 /login 用 token 换取)只对 COOKIE_GET_ROUTES 白名单里的只读 GET 有效(POST / 其它 GET 仍只认 Bearer,防 CSRF)
-      const bearerOk = (req.headers.authorization ?? "") === `Bearer ${opts.token}`;
+      const bearerOk = tokenEquals(req.headers.authorization ?? "", `Bearer ${opts.token}`);
       if (req.method === "GET" && url.pathname === "/login") {
         if (!cookieLogin) return send(res, 404, { error: "cookie login disabled (non-loopback bind)" });
-        if (url.searchParams.get("token") !== opts.token) return send(res, 401, { error: "unauthorized" });
+        if (!tokenEquals(url.searchParams.get("token"), opts.token)) return send(res, 401, { error: "unauthorized" });
         res.writeHead(302, { "Set-Cookie": `${API_COOKIE}=${opts.token}; HttpOnly; SameSite=Strict; Path=/`, Location: "/ui", ...SECURITY_HEADERS });
         return res.end();
       }
-      const cookieOk = cookieLogin && req.method === "GET" && COOKIE_GET_ROUTES.some((re) => re.test(url.pathname)) && cookieToken(req) === opts.token;
+      const cookieOk = cookieLogin && req.method === "GET" && COOKIE_GET_ROUTES.some((re) => re.test(url.pathname)) && tokenEquals(cookieToken(req), opts.token);
       if (!bearerOk && !cookieOk) return send(res, 401, { error: "unauthorized" });
       if (req.method === "GET" && url.pathname === "/ui") return send(res, 200, uiIndex(ctx), "text/html; charset=utf-8", UI_CSP);
       if (req.method === "GET" && /^\/ui\/runs\/[^/]+$/.test(url.pathname)) { const t = uiRun(ctx, decodeURIComponent(url.pathname.split("/")[3])); return t === null ? send(res, 404, { error: "no such run" }) : send(res, 200, t, "text/html; charset=utf-8", UI_CSP); }
