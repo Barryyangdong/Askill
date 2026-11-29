@@ -73,10 +73,12 @@ const shiftDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:
 
 /** 某个交易日还缺哪些端点的收盘定稿(快照不存在,或是收盘前取的) */
 export function missingCloseEndpoints(dataRoot: string, day: string): string[] {
-  const closeIso = `${day}T07:00:00.000Z`;   // 北京时间 15:00
+  // 快照时间有 `+08:00` 和 `Z` 两种写法,按字符串比会把北京时间上午的取数当成 15:00 之后:一律转成时刻再比
+  const closeMs = Date.parse(`${day}T15:00:00.000+08:00`);
   return CLOSE_FETCH_ENDPOINTS.filter((t) => {
     const snap = readSnapshot(dataRoot, snapshotKey(t.endpoint, "", { date: day }));
-    return !snap || !(snap.fetched_at >= closeIso);
+    const at = snap ? Date.parse(snap.fetched_at) : NaN;
+    return !(Number.isFinite(at) && at >= closeMs);
   }).map((t) => t.endpoint);
 }
 

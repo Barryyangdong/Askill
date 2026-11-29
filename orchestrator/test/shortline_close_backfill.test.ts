@@ -51,6 +51,21 @@ test("定稿判定:快照必须是那天 15:00(北京时间)之后取的", () =>
   assert.deepEqual(missingCloseEndpoints(ctx.dataRoot, day), ["cn_shortline_daily"]);
 });
 
+test("定稿判定:+08:00 写法的快照按真实时刻比较,北京时间 10:30 取的仍算缺", () => {
+  const ctx = ctxOf();
+  const day = "2026-11-27";
+  for (const t of CLOSE_FETCH_ENDPOINTS) writeSnap(ctx.dataRoot, t.endpoint, day, `${day}T10:30:00.000+08:00`);
+  writeSnap(ctx.dataRoot, "cn_shortline_daily", day, `${day}T15:36:00.000+08:00`);
+  resetSnapshotMemory();
+  const missing = missingCloseEndpoints(ctx.dataRoot, day);
+  assert.deepEqual(missing, CLOSE_FETCH_ENDPOINTS.map((t) => t.endpoint).filter((e) => e !== "cn_shortline_daily"));
+  // 15:00 整点(含)以后算定稿;坏时间串当作没有
+  for (const t of CLOSE_FETCH_ENDPOINTS) writeSnap(ctx.dataRoot, t.endpoint, day, `${day}T15:00:00.000+08:00`);
+  writeSnap(ctx.dataRoot, "cn_shortline_daily", day, "not-a-time");
+  resetSnapshotMemory();
+  assert.deepEqual(missingCloseEndpoints(ctx.dataRoot, day), ["cn_shortline_daily"]);
+});
+
 test("只补缺的那几项;超出东财保留期的只记缺口;同一天补 3 次仍不全就不再重试", async () => {
   const ctx = ctxOf();
   const today = "2026-11-30";
