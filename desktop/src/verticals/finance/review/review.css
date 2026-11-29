@@ -1,0 +1,83 @@
+/* 盘面复盘 / 题材 / 今日三页共用的小件。只用 token，不写阴影、渐变、胶囊。 */
+
+/* 股票名：正文色，悬停出下划线（不再用亮蓝） */
+.stock-name { color: hsl(var(--text-1)); font-weight: 500; text-underline-offset: 2px; }
+a.stock-name:hover, button.stock-name:hover, .stock-name:is(a, button):focus-visible, tr:hover .stock-name.is-link { text-decoration: underline; }
+
+/* 结论行 */
+.review-conclusion {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px;
+  padding: 4px 0 10px;
+}
+.review-conclusion-text { display: flex; flex-wrap: wrap; align-items: center; row-gap: 4px; font-size: var(--fs-title); line-height: 1.5; color: hsl(var(--text-1)); }
+.review-conclusion-meta { font-size: var(--fs-caption); color: hsl(var(--text-3)); white-space: nowrap; }
+
+/* ⓘ 悬停卡 */
+.info-tip-card {
+  position: absolute; z-index: 40; top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: min(360px, 80vw); padding: 8px 10px;
+  font-size: var(--fs-caption); font-weight: 400; line-height: 1.7; color: hsl(var(--text-2)); white-space: normal; text-align: left;
+  visibility: hidden; opacity: 0; transition: opacity var(--dur) var(--ease);
+}
+.info-tip:hover > .info-tip-card, .info-tip:focus-within > .info-tip-card { visibility: visible; opacity: 1; }
+
+/* 指标带：8 格一行，窄屏两列 */
+.review-band { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+@media (max-width: 1280px) { .review-band { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .review-band, .review-index-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.band-pct { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; min-width: 0; }
+.band-pct-track { position: relative; display: block; width: 28px; height: 2px; background: hsl(var(--bg-3)); overflow: hidden; }
+.band-pct-fill { position: absolute; inset: 0 auto 0 0; background: hsl(var(--text-3)); }
+.band-pct-extreme { background: hsl(var(--warn)); }
+
+/* 章节标题收一档，图标 16px */
+.review-chapter > h2 { font-size: var(--fs-title); font-weight: 600; }
+.review-chapter { margin-block: 20px 28px; }
+
+/* 折叠块（首板明细等） */
+.review-fold > summary { display: flex; align-items: center; height: 32px; padding: 0 12px; cursor: pointer; border-radius: var(--radius-panel); background: hsl(var(--bg-1)); font-size: var(--fs-body); font-weight: 600; color: hsl(var(--text-1)); }
+.review-fold > summary:hover { background: hsl(var(--bg-2)); }
+.review-fold[open] > summary { border-radius: var(--radius-panel) var(--radius-panel) 0 0; }
+
+/* 连板天梯：横向梯队，高位在左，首板一列更宽 */
+.ladder-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--ladder-cols, 4), minmax(120px, 1fr)) minmax(280px, 2.4fr);
+  align-items: stretch;
+}
+.ladder-col { min-width: 0; border-left: 1px solid hsl(var(--line)); }
+.ladder-col:first-child { border-left: 0; }
+.ladder-col-head { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px; border-bottom: 1px solid hsl(var(--line)); }
+.ladder-chips { display: flex; flex-direction: column; gap: 2px; padding: 6px; }
+.ladder-chips-first { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); max-height: 360px; overflow: auto; overscroll-behavior: contain; }
+.ladder-chip {
+  display: flex; align-items: baseline; gap: 6px; min-width: 0; height: 24px; padding: 0 6px;
+  border-radius: var(--radius-badge); background: hsl(var(--bg-2)); font-size: var(--fs-caption); line-height: 24px; cursor: default;
+}
+.ladder-chip:hover { background: hsl(var(--bg-3)); }
+.ladder-chip-fell { background: transparent; color: hsl(var(--text-4)); }
+.ladder-chip-fell:hover { background: hsl(var(--bg-2)); color: hsl(var(--text-3)); }
+
+/* 晋级漏斗 */
+.funnel { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0; }
+.funnel-step { min-width: 0; padding: 0 12px; border-left: 1px solid hsl(var(--line)); }
+.funnel-step:first-child { border-left: 0; padding-left: 0; }
+.funnel-track { height: 4px; margin-top: 6px; background: hsl(var(--bg-3)); border-radius: 1px; overflow: hidden; }
+.funnel-bar { height: 100%; background: hsl(var(--up) / .7); }
+
+/* 表格在手机上改成列表行：每行一张两列小卡（名称在上，其余字段按标签排开） */
+@media (max-width: 640px) {
+  .ladder-grid { grid-template-columns: minmax(0, 1fr); }
+  .ladder-col { border-left: 0; border-top: 1px solid hsl(var(--line)); }
+  .ladder-col:first-child { border-top: 0; }
+  .ladder-chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
+  .funnel { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
+  .funnel-step:nth-child(odd) { border-left: 0; padding-left: 0; }
+  .review-conclusion-text { font-size: var(--fs-body); }
+  .review-stock-table thead { display: none; }
+  .review-stock-table, .review-stock-table tbody { display: block; }
+  .review-stock-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px 8px; padding: 8px 0; }
+  .review-stock-table td { padding: 0 !important; min-width: 0 !important; white-space: normal !important; }
+  .review-stock-table td:first-child { grid-column: 1 / -1; }
+  .review-stock-table td[data-label]:not(:first-child)::before { content: attr(data-label) " "; color: hsl(var(--text-3)); font-size: var(--fs-micro); }
+}
