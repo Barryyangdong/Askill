@@ -16,6 +16,7 @@ import { aiSourceName } from "./aiConnection.ts";
 import type { ImportResult } from "./importPositions.ts";
 import type { NotifyOverview } from "./notify.ts";
 import type { CalendarResult } from "./calendar.ts";
+import { reportApiDown, reportApiOk } from "./connectivity.ts";
 import type { CandidateResult } from "./candidates.ts";
 import type { AbnormalResult } from "./abnormal.ts";
 import type { ReviewTiersResult } from "./reviewTiers.ts";
@@ -226,6 +227,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   } catch (e) {
     // 用户取消/切换模式不是连接故障，保留 AbortError 给界面识别。
     init?.signal?.throwIfAborted();
+    reportApiDown(e instanceof Error ? e.message : String(e));
     // fetch 只在网络层失败时抛。这里不能静默成空数据,否则页面把"连不上"渲染成"没有数据"
     if (agentPath) {
       throw new ApiError("当前 AI 暂时没有连接成功。请到「接入 AI」检查当前连接后重试。", 0, "network");
@@ -233,6 +235,9 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(`连接不到编排器 API:${e instanceof Error ? e.message : String(e)}`, 0, "network");
   }
   const text = await res.text();
+  // 顶栏状态灯：代理报「本机服务没起来」算离线，其余能回包都算连得上
+  if (res.status === 502 && text.includes("api_unreachable")) reportApiDown("本机服务没有启动或已经关闭");
+  else reportApiOk();
   let body: unknown = null;
   try {
     body = text ? JSON.parse(text) : null;
