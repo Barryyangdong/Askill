@@ -154,7 +154,8 @@ test("题材个股、板高和归因取自所选日期，跨日返回不会填�
     const html = render("2026-10-09", data.ladder);
     assert.match(textOf(html), /紫竹高科 002058 4板/);
     assert.match(textOf(html), /固态电池\+铝塑膜\+电池客户/);
-    assert.match(html, /href="\/workbench\?symbol=002058&amp;date=2026-10-09/);
+    // 2026-11：股票名改成 StockLink：点开个股抽屉；⌘ 点击 / 中键去统一个股页，带着样本日
+    assert.match(html, /href="\/s\/002058\?date=2026-10-09"[^>]*data-stock-link="002058"/);
     assert.doesNotMatch(textOf(render("2026-10-08", data.ladder)), /紫竹高科|铝塑膜/);
     assert.match(textOf(render("2026-10-09", {...data.ladder, date: "2026-10-08"})), /当日涨停原因原文未取得/);
   });

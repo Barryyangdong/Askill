@@ -19,6 +19,7 @@ import { ROTATION_CALIBER, ThemeRotationSection, type ThemeCell } from "./ThemeR
 import type { BoardLadderResult, ThemeRotationResult, ThemesResult } from "./types";
 import type { ViewTabProps } from "./WeeklyTab";
 import { useThemeHistoryMembers } from "./themeHistoryMembers";
+import { StockLink } from "@/components/StockLink";
 import "./themeReviewDesk.css";
 
 const rotationIds = ["rotation"];
@@ -188,7 +189,6 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
                 const expanded = linked && focus === stock.code;
                 const pendingPrice = linked && quote.loading && !price;
                 const label = stock.name || stock.code;
-                const href = "/workbench?symbol=" + stock.code + "&date=" + cell.date;
                 const reason = reasons.get(stock.code) || (ladder.state === "loading" ? "正在读取当日涨停原因…" : "当日涨停原因原文未取得");
                 return [
                   grouped && (index === 0 || isCore(stock.code) !== isCore(sorted[index - 1]!.code)) &&
@@ -208,7 +208,7 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
                           e.preventDefault();
                           showAdjacent(index + (e.key === "ArrowDown" ? 1 : -1));
                         }}>{label}</button>
-                        : <JourneyLink context={origin} to={href} className="font-semibold text-1 underline-offset-2 hover:underline">{label}</JourneyLink>}
+                        : <StockLink code={stock.code} name={label} className="font-semibold" meta={{ boards: sample?.boards, reason: reasons.get(stock.code) ?? null, themes: [cell.tag], date: cell.date }} />}
                       <small className="block font-mono text-micro text-muted-foreground">{stock.code}</small>
                       {historical && <small className="block whitespace-nowrap text-micro text-muted-foreground" title={`最近涨停 ${historical.lastHit}，窗口内 ${historical.hitDays} 个交易日涨停`}>{historical.lastHit.slice(5)} · {historical.hitDays}日</small>}
                       {linked && role && <span className="rounded bg-selected px-1 text-micro text-1">{role}</span>}
@@ -239,7 +239,7 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
         {linked && <section id={detailId} hidden={!active} aria-label="所选个股详情" className="theme-member-detail">
           {active && <>
             <header className="flex items-center gap-2 px-2 py-1.5 text-xs">
-              <span className="min-w-0 flex-1 truncate"><b>{active.name || active.code}</b> <span className="text-muted-foreground">{active.code} {roles.get(active.code)}</span></span>
+              <span className="min-w-0 flex-1 truncate"><StockLink code={active.code} name={active.name || active.code} className="font-semibold" meta={{ boards: byCode.get(active.code)?.boards, reason: reasons.get(active.code) ?? null, themes: [cell.tag], date: cell.date }} /> <span className="text-muted-foreground">{active.code} {roles.get(active.code)}</span></span>
               <button type="button" aria-label="上一只股票" disabled={activeIndex===0} onClick={()=>showAdjacent(activeIndex-1)}><ChevronLeft size={16}/></button>
               <button type="button" aria-label="下一只股票" disabled={activeIndex===sorted.length-1} onClick={()=>showAdjacent(activeIndex+1)}><ChevronRight size={16}/></button>
               <button type="button" aria-label="收起个股详情" onClick={() => { setFocus(""); memberButton(active.code)?.focus({ preventScroll:true }); }}><X size={15}/></button>

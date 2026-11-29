@@ -2,6 +2,9 @@ import { JourneyLink } from "@/components/JourneyLink";
 import { StockDetail } from "@/components/StockDetail";
 import { SymbolSearch } from "@/components/SymbolSearch";
 import { addWatch } from "@/lib/watchlist";
+import { StockLink } from "@/components/StockLink";
+import { openStock, useStockDrawer } from "@/lib/stockDrawer";
+import { useRowNav } from "../../../core/lib/useRowNav";
 /**
  * 盯盘 · 实时动态:持仓与自选、昨日梯队、大票、昨日成交额前十的当下读数,和盘中异动流。
  * 移植自 Vibe AStock v2.0.0 的「实时动态」「昨日梯队」两页(合成一页);异动规则同 VA:
@@ -81,7 +84,9 @@ function Price({ r }: { r: WatchRow }) {
 function Name({ r }: { r: WatchRow }) {
   const selection = useContext(StockSelection);
   if (selection) return <span className="whitespace-nowrap"><button type="button" aria-label={`查看 ${r.name || r.code} 走势`} aria-pressed={selection.code === normalizeMarketSymbol(r.code)} onClick={() => selection.pick(r)} className="inline-flex min-h-11 min-w-11 items-center font-medium text-primary hover:underline md:min-h-0 md:min-w-0">{r.name || r.code}</button> <span className="font-mono text-micro text-muted-foreground">{r.code}</span></span>;
-  return <span className="whitespace-nowrap"><JourneyLink to={`/research?symbol=${encodeURIComponent(r.code)}`} className="font-medium hover:text-1">{r.name}</JourneyLink> <span className="font-mono text-micro text-muted-foreground">{r.code}</span></span>;
+  // 骨架接线：股票名统一用 StockLink（点开个股抽屉，⌘ 点击开完整页）
+  const boards = "boards" in r && typeof r.boards === "number" ? r.boards : undefined;
+  return <StockLink code={r.code} name={r.name} showCode meta={{ boards }} />;
 }
 
 type Col = { key: string; head: string; cell: (r: never) => ReactNode; className?: string };
@@ -95,6 +100,9 @@ function StockTable<R extends WatchRow>({ rows, cols, empty, label }: { rows: R[
     if (bv === null) return -1;
     return sort === "asc" ? av - bv : bv - av;
   });
+  // J/K 移动当前行，Enter 打开个股抽屉；抽屉开着时跟着当前行换股票
+  const nav = useRowNav({ count: shown.length, onOpen: (i) => { const r = shown[i]; if (r) openStock(r.code, { name: r.name }); },
+    onActiveChange: (i) => { const r = shown[i]; if (r) useStockDrawer.getState().follow(r.code, { name: r.name }); } });
   if (!rows.length) return <div className="py-6 text-sm text-muted-foreground"><p>{empty}</p>
     {(label === "自选" || label === "持仓") && <JourneyLink className="mt-3 inline-block rounded border border-border px-3 py-1.5 text-1 hover:bg-muted" to={`/my-stocks?tab=${label === "自选" ? "watch" : "hold"}`}>{label === "自选" ? "添加自选" : "管理持仓"}</JourneyLink>}
   </div>;
@@ -109,9 +117,9 @@ function StockTable<R extends WatchRow>({ rows, cols, empty, label }: { rows: R[
         <thead className="text-micro text-muted-foreground">
           <tr>{cols.map((c) => <th key={c.key} className={cn("whitespace-nowrap px-2 py-1 font-medium", c.className)}>{c.head}</th>)}<th className="px-2 py-1 text-right font-medium">报价时间</th></tr>
         </thead>
-        <tbody>
-          {shown.map((r) => (
-            <tr key={r.code} className="border-t border-border/40">
+        <tbody {...nav.containerProps}>
+          {shown.map((r, i) => (
+            <tr key={r.code} className="border-t border-border/40" {...nav.rowProps(i)}>
               {cols.map((c) => <td key={c.key} className={cn("whitespace-nowrap px-2 py-1", c.className)}>{(c.cell as (x: R) => ReactNode)(r)}</td>)}
               <td className="whitespace-nowrap px-2 py-1 text-right font-mono text-muted-foreground" title={r.quote_time ?? "来源未提供时间"}>{quoteEpoch(r.quote_time) === null ? "未知" : new Date(quoteEpoch(r.quote_time)!).toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })}{!r.today && " · 非今日"}</td>
             </tr>
