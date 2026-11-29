@@ -126,6 +126,32 @@ const heldShares = (b: Book, method: CostMethod) => (method === "fifo" ? b.lots.
 /** 重放分组键:账户 + 代码 */
 export const bookKey = (account: string, symbol: string) => `${account}\u0000${symbol}`;
 
+/**
+ * 没写账户的卖出记到哪一本(持仓页和交易日志同一条规则):
+ * - 无账户那一本自己就够卖:照旧在无账户那一本里配对(全在页面上录的流水都走这里);
+ * - 否则只有一个写了账户的本子拿着这只票:记到它名下(旧持有记录迁移成期初流水时带了账户,页面录的卖出没有账户);
+ * - 多个账户都拿着:不猜,报出来让用户写明账户;
+ * - 都没拿着:落回无账户那一本,照常报卖超。
+ */
+export function sellAccountFor(n: number, holders: readonly { account: string; held: number }[]): { account: string } | { why: string } {
+  const own = holders.find((h) => !h.account);
+  if (own && own.held >= n - EPS) return { account: "" };
+  const named = holders.filter((h) => h.account && h.held > EPS);
+  if (named.length === 1) return { account: named[0]!.account };
+  if (named.length > 1) return { why: `卖出没写账户,有多个账户(${named.map((h) => h.account).join("、")})持有这只票,请在这笔卖出里写明账户` };
+  return { account: "" };
+}
+
+/**
+ * 没写账户的买入:无账户那一本空着、而只有一个写了账户的本子拿着这只票时,记到它名下 ——
+ * 否则「期初带账户 + 页面上补仓 + 一次卖光」会被拆成两本,卖出凑不够任何一本(以前按代码合并时是对的)。
+ */
+export function buyAccountFor(holders: readonly { account: string; held: number }[]): string {
+  if ((holders.find((h) => !h.account)?.held ?? 0) > EPS) return "";
+  const named = holders.filter((h) => h.account && h.held > EPS);
+  return named.length === 1 ? named[0]!.account : "";
+}
+
 export function replayTrades(trades: readonly Trade[], method: CostMethod): ReplayResult {
   const books = new Map<string, Book>();
   const realized: RealizedRow[] = [];
@@ -159,6 +185,14 @@ export function replayTrades(trades: readonly Trade[], method: CostMethod): Repl
     if (t.type === "dividend" && !account) {
       const all = booksOf(t.symbol);
       if (all.length === 1) account = all[0]!.account;
+    }
+    if ((t.type === "sell" || t.type === "buy" || t.type === "opening") && !account) {
+      const holders = booksOf(t.symbol).map((x) => ({ account: x.account, held: heldShares(x, method) }));
+      if (t.type === "sell") {
+        const pick = sellAccountFor(t.shares!, holders);
+        if ("why" in pick) { issue(t, pick.why); continue; }
+        account = pick.account;
+      } else account = buyAccountFor(holders);
     }
     const b = bookOf(account, t.symbol);
     const held = heldShares(b, method);

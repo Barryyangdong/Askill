@@ -20,7 +20,7 @@
  *
  * 纯函数:不读文件、不取行情。
  */
-import { bookKey, replayOrder, replayTrades, type Trade } from "../holdings.ts";
+import { bookKey, replayOrder, replayTrades, buyAccountFor, sellAccountFor, type Trade } from "../holdings.ts";
 import { estimateFee, type FeeConfig } from "./fees.ts";
 import { daysBetween, pyRound, sum } from "./num.ts";
 
@@ -176,7 +176,7 @@ export function buildEpisodes(trades: readonly Trade[], cfg: FeeConfig, ledgerIs
   let orphanDividends = 0;
   for (const t of valid.filter((x) => !skip.has(x.id)).sort(replayOrder)) {
     // 🔴 按(账户, 代码)分组,和持仓页同口径(审查 D #3):没写账户的送转对每个账户都生效;
-    //    没写账户的分红只有一个账户拿着这只票时挂到它名下
+    //    没写账户的分红只有一个账户拿着这只票时挂到它名下;没写账户的买卖按 buyAccountFor / sellAccountFor 归户
     if (t.type === "split" && !t.account) {
       const all = [...books].filter(([k]) => k.endsWith(`\u0000${t.symbol}`)).map(([, v]) => v);
       for (const b of all) if (b.cur && b.pos > EPS) { b.pos *= t.ratio!; b.sellable *= t.ratio!; b.cur.trade_ids.push(t.id); b.cur.has_split = true; }
@@ -186,6 +186,15 @@ export function buildEpisodes(trades: readonly Trade[], cfg: FeeConfig, ledgerIs
     if (t.type === "dividend" && !account) {
       const all = [...books.keys()].filter((k) => k.endsWith(`\u0000${t.symbol}`));
       if (all.length === 1) account = all[0]!.slice(0, all[0]!.indexOf("\u0000"));
+    }
+    if ((t.type === "sell" || t.type === "buy" || t.type === "opening") && !account) {
+      // 和持仓页同一条规则(sellAccountFor / buyAccountFor);报问题的那几笔已经被 skip 剔掉,这里只会拿到账户
+      const holders = [...books].filter(([k]) => k.endsWith(`\u0000${t.symbol}`))
+        .map(([k, v]) => ({ account: k.slice(0, k.indexOf("\u0000")), held: v.pos }));
+      if (t.type === "sell") {
+        const pick = sellAccountFor(t.shares!, holders);
+        if ("account" in pick) account = pick.account;
+      } else account = buyAccountFor(holders);
     }
     const key = bookKey(account, t.symbol);
     let bk = books.get(key);

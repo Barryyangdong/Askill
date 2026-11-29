@@ -158,12 +158,35 @@ def replay_key(t: Dict[str, Any]) -> Tuple[str, int, str, str]:
     return (t["date"], 0 if t["type"] == "split" else 1, t["created_at"], t["id"])
 
 
+def sell_account_for(n: float, holders: List[Tuple[str, float]]):
+    """没写账户的卖出记到哪一本(与编排器 ``sellAccountFor`` 相同):返回账户名,或 ("why", 原因)。"""
+    own = next((v for a, v in holders if not a), None)
+    if own is not None and own >= n - EPS:
+        return ""
+    named = [(a, v) for a, v in holders if a and v > EPS]
+    if len(named) == 1:
+        return named[0][0]
+    if len(named) > 1:
+        names = "、".join(a for a, _ in named)
+        return ("why", f"卖出没写账户,有多个账户({names})持有这只票,请在这笔卖出里写明账户")
+    return ""
+
+
+def buy_account_for(holders: List[Tuple[str, float]]) -> str:
+    """没写账户的买入记到哪一本(与编排器 ``buyAccountFor`` 相同)。"""
+    if next((v for a, v in holders if not a), 0.0) > EPS:
+        return ""
+    named = [a for a, v in holders if a and v > EPS]
+    return named[0] if len(named) == 1 else ""
+
+
 def replay(trades: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, str]], Dict[str, float]]:
     """按顺序重放股数：返回 (参与计算的流水、跳过的流水和原因、最后每只持有多少股)。
 
     只管股数，不管成本 —— 收益率要的是每天持有多少、哪天进出多少钱；成本法只影响盈亏，不影响这里。
     按（账户, 代码）分别重放（与编排器 ``replayTrades`` 相同）：A 账户的股不能在 B 账户卖；
-    没写账户的送转对这只票的每个账户都生效。返回的持有股数按代码合计。
+    没写账户的送转对这只票的每个账户都生效;没写账户的买卖按 buy_account_for / sell_account_for 归户。
+    返回的持有股数按代码合计。
     """
     held: Dict[Tuple[str, str], float] = {}
     valid: List[Dict[str, Any]] = []
@@ -174,9 +197,19 @@ def replay(trades: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dic
             skipped.append({"id": t["id"], "symbol": t["symbol"], "why": bad})
             continue
         account = t.get("account", "")
+        kind = t["type"]
+        if not account and kind in ("opening", "buy", "sell"):
+            holders = [(k[0], v) for k, v in held.items() if k[1] == t["symbol"]]
+            if kind == "sell":
+                pick = sell_account_for(t["shares"], holders)
+                if isinstance(pick, tuple):
+                    skipped.append({"id": t["id"], "symbol": t["symbol"], "why": pick[1]})
+                    continue
+                account = pick
+            else:
+                account = buy_account_for(holders)
         key = (account, t["symbol"])
         h = held.get(key, 0.0)
-        kind = t["type"]
         if kind in ("opening", "buy"):
             held[key] = (0.0 if h <= EPS else h) + t["shares"]
         elif kind == "sell":

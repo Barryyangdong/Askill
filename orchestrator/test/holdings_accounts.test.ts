@@ -78,3 +78,68 @@ test("没写账户的流水照旧合在一起算;没写账户的送转对各账�
   assert.equal(s.holdings[0]!.shares, 200);
   assert.equal(s.holdings[0]!.cost_total, 1000);
 });
+
+// /tmp/rv/h.mts 的场景:期初持仓带了账户(旧持有记录迁移过来),页面录的卖出没有账户
+const migratedThenSell = () => [
+  tr({ account: "华泰", type: "opening", date: "2026-03-02", shares: 1000, price: 10 }),
+  tr({ type: "sell", date: "2026-03-03", shares: 1000, price: 11, fee: 0 }),
+];
+
+test("没写账户的卖出:只有一个账户拿着这只票就记到它名下,不报卖超、不留幽灵仓", () => {
+  for (const method of ["average", "fifo"] as const) {
+    const r = replayTrades(migratedThenSell(), method);
+    assert.deepEqual(r.issues, [], method);
+    assert.deepEqual(r.holdings, [], `${method}:卖光了`);
+    assert.equal(r.closed.length, 1);
+    assert.equal(r.closed[0]!.realized_pnl, 1000, method);
+  }
+  const { episodes, issues } = buildEpisodes(migratedThenSell(), DEFAULT_FEES);
+  assert.deepEqual(issues, []);
+  assert.equal(episodes.length, 1);
+  assert.equal(episodes[0]!.closed, true);
+  assert.equal(episodes[0]!.open_shares, 0);
+});
+
+test("期初带账户 + 页面上补仓(无账户)+ 一次卖光:和按代码合并重放的旧版本结果一致", () => {
+  const seq = () => [
+    tr({ account: "华泰", type: "opening", date: "2026-03-02", shares: 1000, price: 10 }),
+    tr({ type: "sell", date: "2026-03-03", shares: 400, price: 11, fee: 0 }),
+    tr({ type: "buy", date: "2026-03-04", shares: 100, price: 9, fee: 0 }),
+    tr({ type: "sell", date: "2026-03-05", shares: 700, price: 12, fee: 0 }),
+  ];
+  // 旧版本(45f793e,按代码合并)两种成本法都是:清仓,已实现 1900
+  for (const method of ["average", "fifo"] as const) {
+    const r = replayTrades(seq(), method);
+    assert.deepEqual(r.issues, [], method);
+    assert.deepEqual(r.holdings, []);
+    assert.equal(r.closed[0]!.realized_pnl, 1900, method);
+  }
+  const ep = buildEpisodes(seq(), DEFAULT_FEES);
+  assert.deepEqual(ep.issues, []);
+  assert.equal(ep.episodes.length, 1);
+  assert.equal(ep.episodes[0]!.closed, true);
+  // 全在页面上录(都没有账户):照旧
+  const plain = replayTrades([
+    tr({ type: "buy", date: "2026-03-02", shares: 1000, price: 10 }),
+    tr({ type: "sell", date: "2026-03-03", shares: 300, price: 11 }),
+  ], "fifo");
+  assert.deepEqual(plain.issues, []);
+  assert.equal(plain.holdings[0]!.shares, 700);
+});
+
+test("没写账户的卖出:多个账户都拿着这只票时报出来,要用户写明账户", () => {
+  const two = () => [
+    tr({ account: "A", type: "buy", date: "2026-03-02", shares: 1000, price: 10 }),
+    tr({ account: "B", type: "buy", date: "2026-03-02", shares: 1000, price: 12 }),
+    tr({ type: "sell", date: "2026-03-03", shares: 500, price: 11 }),
+  ];
+  for (const method of ["average", "fifo"] as const) {
+    const r = replayTrades(two(), method);
+    assert.equal(r.issues.length, 1, method);
+    assert.match(r.issues[0]!.why, /没写账户.*A、B.*写明账户/);
+    assert.equal(r.holdings[0]!.shares, 2000, "这笔卖出不算");
+  }
+  const ep = buildEpisodes(two(), DEFAULT_FEES);
+  assert.equal(ep.issues.length, 1);
+  assert.equal(ep.episodes.every((e) => !e.closed && e.open_shares === 1000), true);
+});
