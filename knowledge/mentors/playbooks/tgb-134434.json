@@ -1,6 +1,6 @@
 {
   "mentorId": "tgb-134434",
-  "edition": "public-methods-1",
+  "edition": "public-methods-2",
   "rules": [],
   "episodes": [],
   "referenceReadings": [
@@ -8,6 +8,7 @@
       "id": "leader-laggard-feedback",
       "title": "领涨和领跌两头看",
       "observation": "先比较前一日强股的后续表现和领跌组的损失。板块上涨而大盘走弱时，两种效应可以同时存在；原先抗跌的强股若也开始补跌，就要重估局部强势。",
+      "checks": [],
       "purpose": "risk",
       "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-134434",
       "limits": "原帖提到前日涨幅前二十和领跌品种。昨日涨停组、跌停数量只能提供部分线索，不能代替这两组的逐股跟踪。",
@@ -30,6 +31,7 @@
       "id": "theme-spillover",
       "title": "分清主线强化和后排补涨",
       "observation": "把题材前排、先前滞涨者和可能的新催化分开看。前排此前反复活跃，后排才跟上，先按补涨理解；若要上调为新一轮主升，还要看到前排和同题材的持续响应。",
+      "checks": [],
       "purpose": "theme",
       "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-134434",
       "limits": "需要前期同题材强弱和当时可知的催化。单日首板家数无法区分新一轮上涨和行情末段的补涨。",

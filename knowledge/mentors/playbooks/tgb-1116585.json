@@ -1,6 +1,6 @@
 {
   "mentorId": "tgb-1116585",
-  "edition": "public-methods-1",
+  "edition": "public-methods-2",
   "rules": [],
   "episodes": [],
   "referenceReadings": [
@@ -8,6 +8,54 @@
       "id": "theme-continuity",
       "title": "分清个股赚钱与板块持续",
       "observation": "先看前排能否带动同题材，再看这种带动能否跨交易日延续。单日集中首板只说明扩散，尚需观察延续。",
+      "checks": [
+        {
+          "date": "2017-09-18 08:09",
+          "question": "昨日多方向轮动，单凭局部转强能否确认主线？",
+          "expected": "局部轮动或个股反抽时，保持观察，优先核对带动和延续。",
+          "observed": "午间仍观察芯片，认为强势能否延续有待确认。",
+          "result": "supported",
+          "sources": [
+            {
+              "date": "2017-09-18 08:09",
+              "url": "https://m.tgb.cn/a/1ykAWfjsIjj-6508?type=new#gtgioMsg27111790",
+              "title": "公开预案",
+              "text": "公开预案",
+              "role": "principle"
+            },
+            {
+              "date": "2017-09-18 11:58",
+              "url": "https://m.tgb.cn/a/1ykAWfjsIjj-6506?type=new#gtgioMsg27114691",
+              "title": "公开复盘",
+              "text": "公开复盘",
+              "role": "action"
+            }
+          ]
+        },
+        {
+          "date": "2017-08-30 07:47",
+          "question": "旧热点反复，个别涨停能否支撑第二波？",
+          "expected": "局部轮动或个股反抽时，保持观察，优先核对带动和延续。",
+          "observed": "午间区分了跟风反抽和龙头偏弱，对次新第二波保持保留。",
+          "result": "supported",
+          "sources": [
+            {
+              "date": "2017-08-30 07:47",
+              "url": "https://m.tgb.cn/a/1ykAWfjsIjj-6565?type=new#gtgioMsg26869165",
+              "title": "公开预案",
+              "text": "公开预案",
+              "role": "principle"
+            },
+            {
+              "date": "2017-08-30 11:50",
+              "url": "https://m.tgb.cn/a/1ykAWfjsIjj-6564?type=new#gtgioMsg26872280",
+              "title": "公开复盘",
+              "text": "公开复盘",
+              "role": "action"
+            }
+          ]
+        }
+      ],
       "purpose": "theme",
       "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-1116585",
       "limits": "仅凭个别强股或很小的昨日样本，无法排出主攻方向。三日是本产品的观察窗。",
@@ -29,6 +77,54 @@
       "id": "risk-confirmation",
       "title": "弱势时先看承接",
       "observation": "普通个股冲高时，先看核心是否稳住、量能和跟随是否到位。危险环境下提高确认要求，并单列主流龙头的例外。",
+      "checks": [
+        {
+          "date": "2017-06-28 08:33",
+          "question": "竞价与整体情绪都偏弱时，按守则该怎样对待普通个股冲高？",
+          "expected": "按风险守则应降低预期，等待承接再评估普通冲高。",
+          "observed": "本人自评情绪差时仍然追高，是执行偏离。",
+          "result": "counter",
+          "sources": [
+            {
+              "date": "2017-06-28 08:33",
+              "url": "https://m.tgb.cn/a/1ykAWfjsIjj-6696?type=new#gtgioMsg26143420",
+              "title": "公开预案",
+              "text": "公开预案",
+              "role": "principle"
+            },
+            {
+              "date": "2017-06-28 11:40",
+              "url": "https://m.tgb.cn/a/1ykAWfjsIjj-6694?type=new#gtgioMsg26145970",
+              "title": "公开复盘",
+              "text": "公开复盘",
+              "role": "action"
+            }
+          ]
+        },
+        {
+          "date": "2017-09-18 08:09",
+          "question": "强势方向杀跌后，如何核对后续风险偏好？",
+          "expected": "按风险守则应降低预期，等待承接再评估普通冲高。",
+          "observed": "午评保留小量尝试，仍提出控制仓位、等待持续性。",
+          "result": "supported",
+          "sources": [
+            {
+              "date": "2017-09-18 08:09",
+              "url": "https://m.tgb.cn/a/1ykAWfjsIjj-6508?type=new#gtgioMsg27111790",
+              "title": "公开预案",
+              "text": "公开预案",
+              "role": "principle"
+            },
+            {
+              "date": "2017-09-18 11:58",
+              "url": "https://m.tgb.cn/a/1ykAWfjsIjj-6506?type=new#gtgioMsg27114691",
+              "title": "公开复盘",
+              "text": "公开复盘",
+              "role": "action"
+            }
+          ]
+        }
+      ],
       "purpose": "risk",
       "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-1116585",
       "limits": "这是本人反省后的守则，实际操作曾偏离。只有全市场收盘汇总时，核心股盘中承接仍待核对。",
@@ -50,6 +146,31 @@
       "id": "plan-execution",
       "title": "预案落空后重作判断",
       "observation": "把原有预案和盘中信号逐条对照。触发条件落空，暂时放下原方向，重新观察盘面。",
+      "checks": [
+        {
+          "date": "2017-06-30 08:23",
+          "question": "盘前预案依赖杀跌，若早盘没有出现，原观察方向还成立吗？",
+          "expected": "预设的盘面没有出现时，放下原预案并重看方向。",
+          "observed": "早盘没有等到预设的恐慌杀跌，他明确撤销雄安抄底预案。",
+          "result": "supported",
+          "sources": [
+            {
+              "date": "2017-06-30 08:23",
+              "url": "https://m.tgb.cn/a/1ykAWfjsIjj-6685?type=new#gtgioMsg26169258",
+              "title": "公开预案",
+              "text": "公开预案",
+              "role": "principle"
+            },
+            {
+              "date": "2017-06-30 12:01",
+              "url": "https://m.tgb.cn/a/1ykAWfjsIjj-6684?type=new#gtgioMsg26172288",
+              "title": "公开复盘",
+              "text": "公开复盘",
+              "role": "action"
+            }
+          ]
+        }
+      ],
       "purpose": "plan",
       "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-1116585",
       "limits": "需要有事先留下的预案和后续事实。只有收盘数字时不能替人物补写盘中动机。",

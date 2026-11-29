@@ -1,11 +1,83 @@
 {
   "id": "tgb-154034",
   "name": "赵老哥",
-  "version": "public-methods-1",
+  "version": "public-methods-2",
   "summary": "看同板块近期封板后的反馈。过去好做的板块也可能接连让追涨者吃亏。当全市场走极端时，即使是熟悉的板块也要重新核对风险。",
   "quotes": [],
   "methods": [],
-  "cases": [],
+  "cases": [
+    {
+      "id": "forum-2010-04-28",
+      "date": "2010-04-27",
+      "nextDate": "2010-04-28",
+      "evidenceType": "author_post",
+      "market": {
+        "pct": -2.07,
+        "d5": -2.4,
+        "d20": -6.91
+      },
+      "prompt": "先根据当日收盘行情记录自己的判断和改判条件，再核对此人的公开自述。",
+      "holdingCount": null,
+      "positionPct": null,
+      "reveal": {
+        "action": "open",
+        "publishedAt": "2010-04-28 17:22",
+        "summary": "作者公开自述提到有新开操作。这条记录只核对有无新开，依据可在原站查看。",
+        "sources": [
+          "作者公开自述 · 短线王整理"
+        ],
+        "sourcePosts": [
+          {
+            "title": "查看公开自述",
+            "url": "https://m.tgb.cn/a/1ykv7Or3ucm"
+          }
+        ]
+      },
+      "scene": {
+        "asOf": "2010-04-27T15:00:00+08:00",
+        "metrics": [
+          {
+            "key": "indexOpen",
+            "label": "上证开盘",
+            "value": 2962.145,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2010-04-27 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2010-01-01,2010-12-31,320,qfq"
+          },
+          {
+            "key": "indexHigh",
+            "label": "上证最高",
+            "value": 2962.15,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2010-04-27 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2010-01-01,2010-12-31,320,qfq"
+          },
+          {
+            "key": "indexLow",
+            "label": "上证最低",
+            "value": 2866.34,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2010-04-27 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2010-01-01,2010-12-31,320,qfq"
+          },
+          {
+            "key": "indexClose",
+            "label": "上证收盘",
+            "value": 2907.928,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2010-04-27 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2010-01-01,2010-12-31,320,qfq"
+          }
+        ],
+        "missing": [
+          {
+            "label": "个人账户持仓",
+            "reason": "本案例未核验该日收盘时的完整账户持仓。"
+          }
+        ]
+      }
+    }
+  ],
   "referenceProfile": {
     "source": "短线王方法整理及原文链接",
     "asOf": "2015-02-06",

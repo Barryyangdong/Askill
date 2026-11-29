@@ -1,11 +1,225 @@
 {
   "id": "tgb-134434",
   "name": "炒股养家",
-  "version": "public-methods-1",
+  "version": "public-methods-2",
   "summary": "先比较前一日强股的后续表现和领跌组的损失。板块上涨而大盘走弱时，两种效应可以同时存在；原先抗跌的强股若也开始补跌，就要重估局部强势。",
   "quotes": [],
   "methods": [],
-  "cases": [],
+  "cases": [
+    {
+      "id": "forum-2011-07-14",
+      "date": "2011-07-13",
+      "nextDate": "2011-07-14",
+      "evidenceType": "author_post",
+      "market": {
+        "pct": 1.48,
+        "d5": -0.53,
+        "d20": 3.33
+      },
+      "prompt": "先根据当日收盘行情记录自己的判断和改判条件，再核对此人的公开自述。",
+      "holdingCount": null,
+      "positionPct": null,
+      "reveal": {
+        "action": "open",
+        "publishedAt": "2011-07-14 09:50",
+        "summary": "作者公开自述提到有新开操作。这条记录只核对有无新开，依据可在原站查看。",
+        "sources": [
+          "作者公开自述 · 短线王整理"
+        ],
+        "sourcePosts": [
+          {
+            "title": "查看公开自述",
+            "url": "https://m.tgb.cn/a/1ykw3xy5m0B-482?type=new#gtgioMsg7535103"
+          }
+        ]
+      },
+      "scene": {
+        "asOf": "2011-07-13T15:00:00+08:00",
+        "metrics": [
+          {
+            "key": "indexOpen",
+            "label": "上证开盘",
+            "value": 2756.03,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2011-07-13 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2011-01-01,2011-12-31,320,qfq"
+          },
+          {
+            "key": "indexHigh",
+            "label": "上证最高",
+            "value": 2797.27,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2011-07-13 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2011-01-01,2011-12-31,320,qfq"
+          },
+          {
+            "key": "indexLow",
+            "label": "上证最低",
+            "value": 2756.03,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2011-07-13 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2011-01-01,2011-12-31,320,qfq"
+          },
+          {
+            "key": "indexClose",
+            "label": "上证收盘",
+            "value": 2795.48,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2011-07-13 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2011-01-01,2011-12-31,320,qfq"
+          }
+        ],
+        "missing": [
+          {
+            "label": "个人账户持仓",
+            "reason": "本案例未核验该日收盘时的完整账户持仓。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "forum-2011-07-25",
+      "date": "2011-07-22",
+      "nextDate": "2011-07-25",
+      "evidenceType": "author_post",
+      "market": {
+        "pct": 0.18,
+        "d5": -1.75,
+        "d20": 0.9
+      },
+      "prompt": "先根据当日收盘行情记录自己的判断和改判条件，再核对此人的公开自述。",
+      "holdingCount": null,
+      "positionPct": null,
+      "reveal": {
+        "action": "open",
+        "publishedAt": "2011-07-25 15:04",
+        "summary": "作者公开自述提到有新开操作。这条记录只核对有无新开，依据可在原站查看。",
+        "sources": [
+          "作者公开自述 · 短线王整理"
+        ],
+        "sourcePosts": [
+          {
+            "title": "查看公开自述",
+            "url": "https://m.tgb.cn/a/1ykw3xy5m0B-432?type=new#gtgioMsg7608088"
+          }
+        ]
+      },
+      "scene": {
+        "asOf": "2011-07-22T15:00:00+08:00",
+        "metrics": [
+          {
+            "key": "indexOpen",
+            "label": "上证开盘",
+            "value": 2769.86,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2011-07-22 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2011-01-01,2011-12-31,320,qfq"
+          },
+          {
+            "key": "indexHigh",
+            "label": "上证最高",
+            "value": 2782.17,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2011-07-22 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2011-01-01,2011-12-31,320,qfq"
+          },
+          {
+            "key": "indexLow",
+            "label": "上证最低",
+            "value": 2763.8,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2011-07-22 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2011-01-01,2011-12-31,320,qfq"
+          },
+          {
+            "key": "indexClose",
+            "label": "上证收盘",
+            "value": 2770.79,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2011-07-22 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2011-01-01,2011-12-31,320,qfq"
+          }
+        ],
+        "missing": [
+          {
+            "label": "个人账户持仓",
+            "reason": "本案例未核验该日收盘时的完整账户持仓。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "forum-2011-08-09",
+      "date": "2011-08-08",
+      "nextDate": "2011-08-09",
+      "evidenceType": "author_post",
+      "market": {
+        "pct": -3.79,
+        "d5": -6.54,
+        "d20": -9.84
+      },
+      "prompt": "先根据当日收盘行情记录自己的判断和改判条件，再核对此人的公开自述。",
+      "holdingCount": null,
+      "positionPct": null,
+      "reveal": {
+        "action": "open",
+        "publishedAt": "2011-08-09 22:47",
+        "summary": "作者公开自述提到有新开操作。这条记录只核对有无新开，依据可在原站查看。",
+        "sources": [
+          "作者公开自述 · 短线王整理"
+        ],
+        "sourcePosts": [
+          {
+            "title": "查看公开自述",
+            "url": "https://m.tgb.cn/a/1ykw3xy5m0B-374?type=new#gtgioMsg7715472"
+          }
+        ]
+      },
+      "scene": {
+        "asOf": "2011-08-08T15:00:00+08:00",
+        "metrics": [
+          {
+            "key": "indexOpen",
+            "label": "上证开盘",
+            "value": 2599.29,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2011-08-08 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2011-01-01,2011-12-31,320,qfq"
+          },
+          {
+            "key": "indexHigh",
+            "label": "上证最高",
+            "value": 2614.19,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2011-08-08 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2011-01-01,2011-12-31,320,qfq"
+          },
+          {
+            "key": "indexLow",
+            "label": "上证最低",
+            "value": 2497.92,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2011-08-08 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2011-01-01,2011-12-31,320,qfq"
+          },
+          {
+            "key": "indexClose",
+            "label": "上证收盘",
+            "value": 2526.82,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2011-08-08 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2011-01-01,2011-12-31,320,qfq"
+          }
+        ],
+        "missing": [
+          {
+            "label": "个人账户持仓",
+            "reason": "本案例未核验该日收盘时的完整账户持仓。"
+          }
+        ]
+      }
+    }
+  ],
   "referenceProfile": {
     "source": "短线王方法整理及原文链接",
     "asOf": "2012-08-20",

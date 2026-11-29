@@ -8,7 +8,7 @@
 
 **选手分析**可以按交易日对照比赛榜单和公开披露的交易。**游资蒸馏**把交易方法放回当时的市场环境，用历史案例和反例检验适用条件。个股研究、多空观点与历史验证支持接入 WorkBuddy、Claude Code、Codex 或兼容的模型 API。
 
-从 GitHub 克隆后，打开「游资蒸馏 → 盘面研判」即可选择 15 位人物。仓库自带整理后的打法、适用条件和改判依据。采集行情后，「观点跟踪」可以对照不同人物关注的方向，「收盘复盘」把方法应用到当日数据。连接自己的 AI 后可生成带依据的推演。查阅历史原帖可用目录中的来源链接，本地归档另行保管。[人物方法与公开来源](docs/mentor-method-sources.md)
+从 GitHub 克隆后，打开「游资蒸馏 → 盘面研判」即可选择 15 位人物。仓库自带整理后的打法、适用条件、改判依据和可回放的公开案例。案例标明自述来源和披露日期，部分打法可查看已整理的历史检验与反例。采集行情后可以跟踪观点、做收盘复盘，连接 AI 后可生成带依据的推演。原帖可循来源链接核对，离线底稿在本机完整资料包中。[人物方法与公开来源](docs/mentor-method-sources.md)
 
 [从源码启动](#快速开始) · [查看实际界面](#界面预览) · [导入 WorkBuddy 技能](#workbuddy-skill)
 
@@ -301,17 +301,17 @@ HTTP 不加密，API key、研究资料和交易记录可能明文传输；不�
 
 ## 用 WorkBuddy 安装短线王
 
-1. 下载 [WorkBuddy 技能上传包](https://raw.githubusercontent.com/Barryyangdong/Askill/main/assets/askill/Askill-WorkBuddy-Skill.zip)。在 WorkBuddy 选择「技能 → 添加技能 → 上传技能」，选中下载的 ZIP。本地交付文件名为 `Askill-Skill-1.0.16.zip`，上传上限为 3 MB。
+1. 下载 [WorkBuddy 技能上传包](https://raw.githubusercontent.com/Barryyangdong/Askill/main/assets/askill/Askill-WorkBuddy-Skill.zip)。在 WorkBuddy 选择「技能 → 添加技能 → 上传技能」，选中下载的 ZIP。本地交付文件名为 `Askill-Skill-1.0.17.zip`，上传上限为 3 MB。
 2. 这版 Skill 可以校验并复用已安装的 1.0.14 工作台，也可以校验本仓库的配套源码。游资原帖、原图及 OCR 归档保留在本机。需要查阅这些原始资料时，将配套完整包 `Askill-1.0.14.zip` 放在 WorkBuddy 能读取的本机目录。
 3. 在工作空间发送「启动短线王，接入 WorkBuddy，并在工作台验证一次对话。」有配套完整包时，可在消息中附上它的本机路径。如需登录，在官方页面完成本人授权，保持工作台标签页打开，验证结果会回到同一页。
 
 要在外面用手机看，发送「给我短线王的手机访问链接」，然后用手机浏览器打开返回的完整链接。电脑需要保持开机、联网。用完发送「关闭手机穿透」。[手机访问说明](skills/askill/references/mobile-access.md)
 
-维护者用 Python 3.11 或更高版本在项目根目录打包。工作台更新时用 `scripts/package-workbuddy-delivery.py` 生成新的完整包。Skill 1.0.16 兼容工作台 1.0.14，按 WorkBuddy 的要求在每种语言中最多提供三个示例。
+维护者用 Python 3.11 或更高版本在项目根目录打包。工作台更新时用 `scripts/package-workbuddy-delivery.py` 生成新的完整包。Skill 1.0.17 兼容工作台 1.0.14，按 WorkBuddy 的要求在每种语言中最多提供三个示例。
 
 ```bash
 python scripts/build-git-workspace-manifest.py --output ../delivery/git-workspace.json
-python scripts/package-workbuddy-upload.py --bundle ../delivery/Askill-1.0.14.zip --checkout-manifest ../delivery/git-workspace.json --skill-version 1.0.16 --output ../delivery/Askill-Skill-1.0.16.zip
+python scripts/package-workbuddy-upload.py --bundle ../delivery/Askill-1.0.14.zip --checkout-manifest ../delivery/git-workspace.json --skill-version 1.0.17 --output ../delivery/Askill-Skill-1.0.17.zip
 ```
 
 [查看技能说明和部署流程](skills/askill/SKILL.md)

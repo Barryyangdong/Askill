@@ -1,11 +1,225 @@
 {
   "id": "tgb-368985",
   "name": "乱世浮生",
-  "version": "public-methods-1",
+  "version": "public-methods-2",
   "summary": "先核对昨日形态，再顺着今天的分时还原核心股启动、个股回补和板块回升的次序。只看到尾盘涨幅，无法判断盘中那次反包有没有得到响应。",
   "quotes": [],
   "methods": [],
-  "cases": [],
+  "cases": [
+    {
+      "id": "forum-2018-02-01",
+      "date": "2018-01-31",
+      "nextDate": "2018-02-01",
+      "evidenceType": "author_post",
+      "market": {
+        "pct": -0.21,
+        "d5": -2.21,
+        "d20": 3.32
+      },
+      "prompt": "先根据当日收盘行情记录自己的判断和改判条件，再核对此人的公开自述。",
+      "holdingCount": null,
+      "positionPct": null,
+      "reveal": {
+        "action": "open",
+        "publishedAt": "2018-02-01 12:04",
+        "summary": "作者公开自述提到有新开操作。这条记录只核对有无新开，依据可在原站查看。",
+        "sources": [
+          "作者公开自述 · 短线王整理"
+        ],
+        "sourcePosts": [
+          {
+            "title": "查看公开自述",
+            "url": "https://m.tgb.cn/a/1ykCVf77Ikd-14?type=new#gtgioMsg28671180"
+          }
+        ]
+      },
+      "scene": {
+        "asOf": "2018-01-31T15:00:00+08:00",
+        "metrics": [
+          {
+            "key": "indexOpen",
+            "label": "上证开盘",
+            "value": 3470.51,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2018-01-31 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2018-01-01,2018-12-31,320,qfq"
+          },
+          {
+            "key": "indexHigh",
+            "label": "上证最高",
+            "value": 3495.45,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2018-01-31 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2018-01-01,2018-12-31,320,qfq"
+          },
+          {
+            "key": "indexLow",
+            "label": "上证最低",
+            "value": 3454.73,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2018-01-31 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2018-01-01,2018-12-31,320,qfq"
+          },
+          {
+            "key": "indexClose",
+            "label": "上证收盘",
+            "value": 3480.83,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2018-01-31 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2018-01-01,2018-12-31,320,qfq"
+          }
+        ],
+        "missing": [
+          {
+            "label": "个人账户持仓",
+            "reason": "本案例未核验该日收盘时的完整账户持仓。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "forum-2018-03-01",
+      "date": "2018-02-28",
+      "nextDate": "2018-03-01",
+      "evidenceType": "author_post",
+      "market": {
+        "pct": -0.99,
+        "d5": 1.88,
+        "d20": -8.43
+      },
+      "prompt": "先根据当日收盘行情记录自己的判断和改判条件，再核对此人的公开自述。",
+      "holdingCount": null,
+      "positionPct": null,
+      "reveal": {
+        "action": "open",
+        "publishedAt": "2018-03-01 11:06",
+        "summary": "作者公开自述提到有新开操作。这条记录只核对有无新开，依据可在原站查看。",
+        "sources": [
+          "作者公开自述 · 短线王整理"
+        ],
+        "sourcePosts": [
+          {
+            "title": "查看公开自述",
+            "url": "https://m.tgb.cn/a/1ykD0dW81bY-29?type=new#gtgioMsg28923991"
+          }
+        ]
+      },
+      "scene": {
+        "asOf": "2018-02-28T15:00:00+08:00",
+        "metrics": [
+          {
+            "key": "indexOpen",
+            "label": "上证开盘",
+            "value": 3264.06,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2018-02-28 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2018-01-01,2018-12-31,320,qfq"
+          },
+          {
+            "key": "indexHigh",
+            "label": "上证最高",
+            "value": 3277.83,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2018-02-28 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2018-01-01,2018-12-31,320,qfq"
+          },
+          {
+            "key": "indexLow",
+            "label": "上证最低",
+            "value": 3239.84,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2018-02-28 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2018-01-01,2018-12-31,320,qfq"
+          },
+          {
+            "key": "indexClose",
+            "label": "上证收盘",
+            "value": 3259.41,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2018-02-28 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2018-01-01,2018-12-31,320,qfq"
+          }
+        ],
+        "missing": [
+          {
+            "label": "个人账户持仓",
+            "reason": "本案例未核验该日收盘时的完整账户持仓。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "forum-2019-02-12",
+      "date": "2019-02-11",
+      "nextDate": "2019-02-12",
+      "evidenceType": "author_post",
+      "market": {
+        "pct": 1.36,
+        "d5": 2.19,
+        "d20": 4.77
+      },
+      "prompt": "先根据当日收盘行情记录自己的判断和改判条件，再核对此人的公开自述。",
+      "holdingCount": null,
+      "positionPct": null,
+      "reveal": {
+        "action": "open",
+        "publishedAt": "2019-02-12 15:39",
+        "summary": "作者公开自述提到有新开操作。这条记录只核对有无新开，依据可在原站查看。",
+        "sources": [
+          "作者公开自述 · 短线王整理"
+        ],
+        "sourcePosts": [
+          {
+            "title": "查看公开自述",
+            "url": "https://m.tgb.cn/a/1ykFcals4XY-89?type=new#gtgioMsg33922461"
+          }
+        ]
+      },
+      "scene": {
+        "asOf": "2019-02-11T15:00:00+08:00",
+        "metrics": [
+          {
+            "key": "indexOpen",
+            "label": "上证开盘",
+            "value": 2613.17,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2019-02-11 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2019-01-01,2019-12-31,320,qfq"
+          },
+          {
+            "key": "indexHigh",
+            "label": "上证最高",
+            "value": 2654.1,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2019-02-11 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2019-01-01,2019-12-31,320,qfq"
+          },
+          {
+            "key": "indexLow",
+            "label": "上证最低",
+            "value": 2613.17,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2019-02-11 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2019-01-01,2019-12-31,320,qfq"
+          },
+          {
+            "key": "indexClose",
+            "label": "上证收盘",
+            "value": 2653.9,
+            "unit": "点",
+            "definition": "上证综合指数日线点位。",
+            "source": "腾讯行情 · 上证指数 000001 · 2019-02-11 日线 · https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh000001,day,2019-01-01,2019-12-31,320,qfq"
+          }
+        ],
+        "missing": [
+          {
+            "label": "个人账户持仓",
+            "reason": "本案例未核验该日收盘时的完整账户持仓。"
+          }
+        ]
+      }
+    }
+  ],
   "referenceProfile": {
     "source": "短线王方法整理及原文链接",
     "asOf": "2023-03-24",

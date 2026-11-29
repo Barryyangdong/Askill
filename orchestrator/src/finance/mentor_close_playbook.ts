@@ -93,7 +93,7 @@ export function applyClosePlaybook(view:MentorInsight) {
     const verdict=buildCloseVerdict(rule,view.mentorId+"/playbook/"+rule.id,marketFacts,readout);
     if (verdict) {
       view.closeVerdict=verdict;
-      if (view.version==="public-methods-1" && rule.reading?.basis==="secondary") view.closeVoice="editorial";
+      if (view.version.startsWith("public-methods-") && rule.reading?.basis==="secondary") view.closeVoice="editorial";
       lead.evidenceIds=[...new Set([...lead.evidenceIds,...Object.values(verdict).flatMap(part=>part.evidenceIds)])];
     }
     view.reasoning={title:leadReading.ruleId===lead.ruleId ? leadReading.headline : view.playbook.rules.find(r=>r.id===lead.ruleId)!.question,text:lead.text,evidenceIds:lead.evidenceIds};

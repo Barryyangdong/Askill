@@ -314,17 +314,17 @@ See [model access and LAN boundaries](docs/model-access.md#5-自托管模型局�
 
 ## Install Askill with WorkBuddy
 
-1. Download the [WorkBuddy skill ZIP](https://raw.githubusercontent.com/Barryyangdong/Askill/main/assets/askill/Askill-WorkBuddy-Skill.zip). In WorkBuddy, open **技能 → 添加技能 → 上传技能** and select the downloaded ZIP. Local deliveries name the same file `Askill-Skill-1.0.16.zip`. The upload limit is 3 MB.
+1. Download the [WorkBuddy skill ZIP](https://raw.githubusercontent.com/Barryyangdong/Askill/main/assets/askill/Askill-WorkBuddy-Skill.zip). In WorkBuddy, open **技能 → 添加技能 → 上传技能** and select the downloaded ZIP. Local deliveries name the same file `Askill-Skill-1.0.17.zip`. The upload limit is 3 MB.
 2. The skill verifies existing workbench 1.0.14 installations and matching checkouts from this repository. Original trader posts, images, and OCR archives stay local. To read those materials, keep the full bundle `Askill-1.0.14.zip` in a local folder WorkBuddy can read.
 3. In your workspace, ask WorkBuddy to “Start Askill, connect WorkBuddy, and verify one reply in the workbench.” If you have the full bundle, you can include its local path. If sign-in is required, complete it on the official page and keep the workbench tab open. The same tab finishes setup after verification.
 
 To use the workbench over mobile data, ask WorkBuddy for a phone access link and open the full link in your phone browser. Keep the computer online while using it. Ask WorkBuddy to close phone access when you finish.
 
-Maintainers can use Python 3.11 or later at the project root. For a new workbench release, build its full bundle with `scripts/package-workbuddy-delivery.py`. Skill 1.0.16 supports workbench 1.0.14 and provides up to three examples per language for the WorkBuddy importer.
+Maintainers can use Python 3.11 or later at the project root. For a new workbench release, build its full bundle with `scripts/package-workbuddy-delivery.py`. Skill 1.0.17 supports workbench 1.0.14 and provides up to three examples per language for the WorkBuddy importer.
 
 ```bash
 python scripts/build-git-workspace-manifest.py --output ../delivery/git-workspace.json
-python scripts/package-workbuddy-upload.py --bundle ../delivery/Askill-1.0.14.zip --checkout-manifest ../delivery/git-workspace.json --skill-version 1.0.16 --output ../delivery/Askill-Skill-1.0.16.zip
+python scripts/package-workbuddy-upload.py --bundle ../delivery/Askill-1.0.14.zip --checkout-manifest ../delivery/git-workspace.json --skill-version 1.0.17 --output ../delivery/Askill-Skill-1.0.17.zip
 ```
 
 [Skill instructions and deployment guide](skills/askill/SKILL.md)

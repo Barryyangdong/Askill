@@ -70,9 +70,12 @@ function documents(pack:MentorPack, view:MentorInsight, includeArchiveRecords:bo
       text:c.nextDate+" "+caseActionLabel(c)+"："+c.reveal.summary,source:c.reveal.sources.join("；"),url:c.reveal.sourcePosts?.[0]?.url,...(c.reveal.sourcePosts?.[0]?.archivePath && {archivePath:c.reveal.sourcePosts[0].archivePath})});
   }
   const ref = pack.referenceProfile;
-  if (ref && packEvidenceAtClose(ref.asOf,view.date)) for (const [i,r] of ref.rules.entries()) {
-    add({id:prefix+"reference-rule/"+i,kind:"behavior",origin:"secondary",date:ref.asOf,title:r.title,
-      source:"公开资料整理",url:ref.url,text:[r.observation,"适用条件："+r.condition,r.limits,
+  if (ref) for (const [i,r] of ref.rules.entries()) {
+    const links = r.sourceLinks ?? [];
+    const published = links.map(s=>s.date).sort().at(-1) ?? ref.asOf;
+    if (!packEvidenceAtClose(published,view.date)) continue;
+    add({id:prefix+"reference-rule/"+i,kind:"behavior",origin:"secondary",date:published,title:r.title,
+      source:"公开资料整理",url:links.length===1 ? links[0]!.url : ref.url,text:[r.observation,"适用条件："+r.condition,r.limits,
         r.weight !== undefined && "整理者设计的相对评分："+r.weight,"改判条件："+(r.reversal ?? ref.invalidation)].filter(Boolean).join("\n")});
   }
   return result;

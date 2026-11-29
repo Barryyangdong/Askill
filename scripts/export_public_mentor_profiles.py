@@ -23,6 +23,53 @@ def article(url: str) -> str:
     return url
 
 
+def public_cases(pack: dict) -> list[dict]:
+    """Keep dated self-reports and market facts without reproducing the posts."""
+    result = []
+    for case in pack["cases"]:
+        if case.get("evidenceType") != "author_post":
+            continue
+        reveal = case["reveal"]
+        posts = reveal.get("sourcePosts", [])
+        if not posts or not reveal.get("publishedAt") or reveal["action"] not in {"open", "no_open"}:
+            continue
+        links = [article(post["url"]) for post in posts]
+        action = "提到有新开操作" if reveal["action"] == "open" else "明确提到未新开"
+        public = {key: case[key] for key in ("id", "date", "nextDate", "evidenceType", "market")}
+        public.update(prompt="先根据当日收盘行情记录自己的判断和改判条件，再核对此人的公开自述。",
+                      holdingCount=None, positionPct=None,
+                      reveal=dict(action=reveal["action"], publishedAt=reveal["publishedAt"],
+                                  summary=f"作者公开自述{action}。这条记录只核对有无新开，依据可在原站查看。",
+                                  sources=["作者公开自述 · 短线王整理"],
+                                  sourcePosts=[dict(title="查看公开自述", url=link) for link in links]))
+        if case.get("scene"):
+            scene = case["scene"]
+            public["scene"] = dict(asOf=scene["asOf"], metrics=[
+                {key: metric[key] for key in ("key", "label", "value", "unit", "definition", "source")}
+                for metric in scene["metrics"]
+            ], missing=scene["missing"])
+        result.append(public)
+    return result
+
+
+def public_checks(rule: dict) -> list[dict]:
+    formed = max(item["date"][:10] for item in rule["sources"])
+    checks = []
+    for check in rule.get("checks", []):
+        before, after = check["input"], check["outcome"]
+        if before["date"][:10] <= formed or before["date"] >= after["date"] or before["url"] == after["url"]:
+            continue
+        branch = rule["branches"][check["branch"]]
+        checks.append(dict(date=before["date"], question=check["question"], expected=branch["expected"],
+                           observed=check["observed"],
+                           result="unknown" if check["actual"] == "unknown" else
+                           "supported" if check["actual"] == branch["outcome"] else "counter",
+                           sources=[dict(date=item["date"], url=article(item["url"]), title=title, text=title, role=role)
+                                    for item, title, role in ((before, "公开预案", "principle"),
+                                                              (after, "公开复盘", "action"))]))
+    return checks
+
+
 def export(repo: Path, output: Path, catalog_url: str) -> None:
     source = (repo / "knowledge/mentors").resolve()
     public = (output / "knowledge/mentors").resolve()
@@ -50,7 +97,8 @@ def export(repo: Path, output: Path, catalog_url: str) -> None:
             trigger, reversal = conditions["primary"][rule["id"]]
             rules.append(dict(title=rule["title"], condition=trigger, observation=rule["logic"],
                               limits=rule["limits"], reversal=reversal, sourceLinks=[dict(date=d,url=s) for d,s in sources]))
-            readings.append(dict(id=rule["id"], title=rule["title"], observation=rule["logic"],
+            checks = public_checks(rule)
+            readings.append(dict(id=rule["id"], title=rule["title"], observation=rule["logic"], checks=checks,
                                  purpose=rule["purpose"], url=url, limits=rule["limits"], window=rule["window"],
                                  reading=dict(question=rule["question"], dimensions=rule["reading"]["dimensions"],
                                               basis="secondary")))
@@ -87,8 +135,16 @@ def export(repo: Path, output: Path, catalog_url: str) -> None:
         reference = dict(source="Float Future 人物资料整理" if ident == "ghzw" else "短线王方法整理及原文链接",
                          asOf=max(dates), url=url, scope="根据公开资料归纳的观察方法。",
                          metrics=[], rules=rules, invalidation=rules[0]["reversal"])
-        profile = dict(id=ident, name=pack["name"], version=f"public-methods-{book['edition']}",
-                       summary=readings[0]["observation"], quotes=[], methods=[], cases=[], referenceProfile=reference)
+        cases = public_cases(pack)
+        profile = dict(id=ident, name=pack["name"], version="public-methods-2",
+                       summary=readings[0]["observation"], quotes=[], methods=[], cases=cases, referenceProfile=reference)
+        if cases:
+            catalog += ["### 可回放的历史记录", "",
+                        "案例记录的是作者公开自述的行动。请按各案例的行情覆盖范围比较。", ""]
+            for case in sorted(cases, key=lambda item: item["date"]):
+                link = case["reveal"]["sourcePosts"][0]["url"]
+                catalog.append(f"- {case['date']} 收盘，{case['nextDate']} 的操作记录。[原站公开自述]({link})")
+            catalog.append("")
         if "displayOrder" in pack:
             profile["displayOrder"] = pack["displayOrder"]
         write_json(public / book_path.name, profile)

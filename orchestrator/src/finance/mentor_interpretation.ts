@@ -254,6 +254,18 @@ function recall(pack: MentorPack, view: MentorInsight, question: string, history
       : "在所选人物和复盘日的资料中，未找到符合这个问题的本人原话。";
     return {text,evidence};
   }
+  if (/反例|反证|执行偏离/.test(context)) {
+    const rules = view.playbook.rules.filter(r=>r.reading?.basis==="secondary" && r.checks.some(c=>c.result==="counter"));
+    const named = rules.find(r=>context.includes(r.title));
+    const rule = named ?? (/^(?:有|没有|哪些|查看|说说|历史|这条打法|能否|有没有|提供|反例|反证|执行偏离|[？?，,。\s])+$/.test(context) && rules.length===1 ? rules[0] : undefined);
+    if (rule) {
+      const check=rule.checks.find(c=>c.result==="counter")!;
+      const evidence:Evidence[]=check.sources.map((s,i)=>({id:pack.id+"/public-check/"+rule.id+"/"+check.date+"/"+i,
+        kind:"behavior",origin:"secondary",date:s.date,title:s.title,source:"公开记录整理",url:s.url,
+        text:i===0?check.question+" "+check.expected:check.observed}));
+      return {text:"整理后的历史反例 · "+rule.title+"。"+check.question+check.expected+check.observed+evidence.map(citation).join(""),evidence};
+    }
+  }
   const examples = disclosedCounterexamples(pack,view.date,context);
   if (examples.length) return {text:"收录的交割单里，可核对的反例有 "+examples.length+" 个交易日。下列日期是判断时的收盘日，成交发生在下一交易日。\n"+examples.map(e=>e.text).join("\n"),evidence:examples};
 

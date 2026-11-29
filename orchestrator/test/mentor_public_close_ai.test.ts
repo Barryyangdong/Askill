@@ -11,7 +11,7 @@ import {snapshotKey,writeSnapshot} from "../src/snapshot.ts";
 import {removeTestTemp} from "./helpers/temp_cleanup.ts";
 
 const repoRoot=fileURLToPath(new URL("../../",import.meta.url));
-const publicEdition=JSON.parse(fs.readFileSync(path.join(repoRoot,"knowledge/mentors/tgb-154034.json"),"utf8")).version==="public-methods-1";
+const publicEdition=JSON.parse(fs.readFileSync(path.join(repoRoot,"knowledge/mentors/tgb-154034.json"),"utf8")).version.startsWith("public-methods-");
 
 test("公开版通过正式收盘路由推演两位人物的方法，拒绝伪造原话、仓位和数字",{
   skip:publicEdition ? false : "此验收使用 Git 公开发行版的人物归纳档",

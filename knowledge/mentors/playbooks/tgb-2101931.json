@@ -1,6 +1,6 @@
 {
   "mentorId": "tgb-2101931",
-  "edition": "public-methods-1",
+  "edition": "public-methods-2",
   "rules": [],
   "episodes": [],
   "referenceReadings": [
@@ -8,6 +8,7 @@
       "id": "first-board-payoff",
       "title": "首板要看隔日回报和炸板的代价",
       "observation": "把首板单列，先看上一批首板次日的回报，再看封板失败的损失。今天首板很多，只有结合这两端才能判断这种参与方式的处境。",
+      "checks": [],
       "purpose": "risk",
       "url": "https://github.com/Barryyangdong/Askill/blob/main/docs/mentor-method-sources.md#tgb-2101931",
       "limits": "全市场涨停溢价含连板股，不能直接当成首板溢价。只有收盘成功样本时，也看不到盘中炸板者实际承受的损失。",

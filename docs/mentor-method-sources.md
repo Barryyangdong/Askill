@@ -44,6 +44,14 @@
 
 [2010-11-01 的公开记录](https://m.tgb.cn/a/1ykuyl7RgKD-303?type=new#gtgioMsg5536846)
 
+### 可回放的历史记录
+
+案例记录的是作者公开自述的行动。请按各案例的行情覆盖范围比较。
+
+- 2009-12-23 收盘，2009-12-24 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykuyl7RgKD-564?type=new#gtgioMsg3226362)
+- 2010-10-29 收盘，2010-11-01 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykuyl7RgKD-303?type=new#gtgioMsg5536846)
+- 2011-06-21 收盘，2011-06-22 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykuyl7RgKD-205?type=new#gtgioMsg7382988)
+
 ## tgb-1116585
 
 **涅盘重升**
@@ -104,6 +112,20 @@
 
 [2017-06-01 的公开记录](https://m.tgb.cn/a/1ykAWfjsIjj-6796?type=new#gtgioMsg25800124)
 
+### 可回放的历史记录
+
+案例记录的是作者公开自述的行动。请按各案例的行情覆盖范围比较。
+
+- 2016-03-08 收盘，2016-03-09 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykACx4ZqAF-66?type=new#gtgioMsg21327113)
+- 2016-11-02 收盘，2016-11-03 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykAWfjsIjj-7399?type=new#gtgioMsg23649951)
+- 2017-05-31 收盘，2017-06-01 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykAWfjsIjj-6796?type=new#gtgioMsg25800124)
+- 2017-07-04 收盘，2017-07-05 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykAWfjsIjj-6674?type=new#gtgioMsg26222487)
+- 2017-07-20 收盘，2017-07-21 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykAWfjsIjj-6635?type=new#gtgioMsg26417111)
+- 2017-08-15 收盘，2017-08-16 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykAWfjsIjj-6598?type=new#gtgioMsg26714323)
+- 2017-12-19 收盘，2017-12-20 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykAWfjsIjj-6286?type=new#gtgioMsg28193964)
+- 2019-12-19 收盘，2019-12-20 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykAWfjsIjj-2743?type=new#gtgioMsg39501159)
+- 2020-01-21 收盘，2020-01-22 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykAWfjsIjj-2502?type=new#gtgioMsg40079106)
+
 ## tgb-134434
 
 **炒股养家**
@@ -152,6 +174,14 @@
 
 [2011-08-09 的公开记录](https://m.tgb.cn/a/1ykw3xy5m0B-374?type=new#gtgioMsg7715472)
 
+### 可回放的历史记录
+
+案例记录的是作者公开自述的行动。请按各案例的行情覆盖范围比较。
+
+- 2011-07-13 收盘，2011-07-14 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykw3xy5m0B-482?type=new#gtgioMsg7535103)
+- 2011-07-22 收盘，2011-07-25 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykw3xy5m0B-432?type=new#gtgioMsg7608088)
+- 2011-08-08 收盘，2011-08-09 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykw3xy5m0B-374?type=new#gtgioMsg7715472)
+
 ## tgb-154034
 
 **赵老哥**
@@ -187,6 +217,12 @@
 交易类别未明时，盘面的活跃不足以证明当事人做了方向选择。
 
 [2011-12-14 的公开记录](https://m.tgb.cn/a/1ykwqzoXcCH-1?type=hot#gtgioMsg8482834)
+
+### 可回放的历史记录
+
+案例记录的是作者公开自述的行动。请按各案例的行情覆盖范围比较。
+
+- 2010-04-27 收盘，2010-04-28 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykv7Or3ucm)
 
 ## tgb-2101931
 
@@ -224,6 +260,16 @@
 
 [2018-10-27 的公开记录](https://m.tgb.cn/a/1ykDVfOazBC-1373?type=new#gtgioMsg32417720)
 
+### 可回放的历史记录
+
+案例记录的是作者公开自述的行动。请按各案例的行情覆盖范围比较。
+
+- 2018-10-29 收盘，2018-10-30 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykDVfOazBC-1372?type=new#gtgioMsg32454137)
+- 2022-04-13 收盘，2022-04-14 的操作记录。[原站公开自述](https://m.tgb.cn/a/1HZv33FdsaK-8103?type=new#gtgioMsg56338877)
+- 2023-12-18 收盘，2023-12-19 的操作记录。[原站公开自述](https://m.tgb.cn/a/1HZv33FdsaK-2882?type=new#gtgioMsg72359160)
+- 2023-12-25 收盘，2023-12-26 的操作记录。[原站公开自述](https://m.tgb.cn/a/1HZv33FdsaK-2834?type=new#gtgioMsg72523627)
+- 2024-01-23 收盘，2024-01-24 的操作记录。[原站公开自述](https://m.tgb.cn/a/1HZv33FdsaK-2655?type=new#gtgioMsg73279765)
+
 ## tgb-2497199
 
 **挑战123456**
@@ -259,6 +305,14 @@
 午后的信息不能倒填进上午判断。
 
 [2019-09-04 的公开记录](https://m.tgb.cn/a/1ykFXvm5skJ-242?type=new#gtgioMsg37824974)
+
+### 可回放的历史记录
+
+案例记录的是作者公开自述的行动。请按各案例的行情覆盖范围比较。
+
+- 2019-09-04 收盘，2019-09-05 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykFXvm5skJ-227?type=new#gtgioMsg37857617)
+- 2024-06-19 收盘，2024-06-20 的操作记录。[原站公开自述](https://m.tgb.cn/a/24F8QKFujJA-408?type=new#gtgioMsg76935020)
+- 2024-11-18 收盘，2024-11-19 的操作记录。[原站公开自述](https://m.tgb.cn/a/1Zt8Md09vb0-1975?type=new#gtgioMsg80965409)
 
 ## tgb-2702847
 
@@ -296,6 +350,14 @@
 
 [2020-11-30 的公开记录](https://m.tgb.cn/a/1ykHIhWkI5f-164?type=new#gtgioMsg46409726)
 
+### 可回放的历史记录
+
+案例记录的是作者公开自述的行动。请按各案例的行情覆盖范围比较。
+
+- 2018-06-08 收盘，2018-06-11 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykDbEjx6Qp-127?type=new#gtgioMsg30531858)
+- 2020-10-29 收盘，2020-10-30 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykHIhWkI5f-271?type=new#gtgioMsg45853261)
+- 2020-12-07 收盘，2020-12-08 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykHIhWkI5f-130?type=new#gtgioMsg46556399)
+
 ## tgb-368985
 
 **乱世浮生**
@@ -331,6 +393,14 @@
 缺少事前记录时，不能用收盘结果倒推当时动机。
 
 [2018-02-26 的公开记录](https://m.tgb.cn/a/1ykCZlprs1G-1?type=hot#gtgioMsg28893468)
+
+### 可回放的历史记录
+
+案例记录的是作者公开自述的行动。请按各案例的行情覆盖范围比较。
+
+- 2018-01-31 收盘，2018-02-01 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykCVf77Ikd-14?type=new#gtgioMsg28671180)
+- 2018-02-28 收盘，2018-03-01 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykD0dW81bY-29?type=new#gtgioMsg28923991)
+- 2019-02-11 收盘，2019-02-12 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykFcals4XY-89?type=new#gtgioMsg33922461)
 
 ## tgb-4223
 
@@ -368,6 +438,14 @@
 
 [2010-09-08 的公开记录](https://m.tgb.cn/a/1ykvhj0jGZm-56?type=new#gtgioMsg5178917)
 
+### 可回放的历史记录
+
+案例记录的是作者公开自述的行动。请按各案例的行情覆盖范围比较。
+
+- 2009-01-20 收盘，2009-01-21 的操作记录。[原站公开自述](https://m.tgb.cn/a/1yku4bukFIh-9?type=new#gtgioMsg555482)
+- 2010-09-07 收盘，2010-09-08 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykvhj0jGZm-56?type=new#gtgioMsg5178917)
+- 2010-09-09 收盘，2010-09-10 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykvhj0jGZm-45?type=new#gtgioMsg5197390)
+
 ## tgb-464623
 
 **乔帮主**
@@ -403,6 +481,14 @@
 没有同时点的价格和板块变化，不给失败原因排序。
 
 [2015-08-17 的公开记录](https://m.tgb.cn/a/1ykzq69p7gh-7?type=new#gtgioMsg18891270)
+
+### 可回放的历史记录
+
+案例记录的是作者公开自述的行动。请按各案例的行情覆盖范围比较。
+
+- 2014-07-02 收盘，2014-07-03 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykyOQLfDoV-14?type=new#gtgioMsg14516082)
+- 2015-06-05 收盘，2015-06-08 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykz5FPZSa4-6?type=new#gtgioMsg17735186)
+- 2015-08-17 收盘，2015-08-18 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykzq69p7gh-6?type=new#gtgioMsg18923157)
 
 ## tgb-494469
 
@@ -440,6 +526,15 @@
 
 [2015-08-26 的公开记录](https://m.tgb.cn/a/1ykziLwfULL-887?type=new#gtgioMsg19066048)
 
+### 可回放的历史记录
+
+案例记录的是作者公开自述的行动。请按各案例的行情覆盖范围比较。
+
+- 2015-07-20 收盘，2015-07-21 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykziLwfULL-938?type=new#gtgioMsg18496918)
+- 2015-08-27 收盘，2015-08-28 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykziLwfULL-870?type=new#gtgioMsg19100292)
+- 2015-09-23 收盘，2015-09-24 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykziLwfULL-756?type=new#gtgioMsg19466620)
+- 2015-11-27 收盘，2015-11-30 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykziLwfULL-424?type=new#gtgioMsg20258119)
+
 ## tgb-591447
 
 **著名刺客**
@@ -476,6 +571,14 @@
 
 [2014-12-21 的公开记录](https://m.tgb.cn/a/1ykzfSNMlfy-10?type=new#gtgioMsg15907656)
 
+### 可回放的历史记录
+
+案例记录的是作者公开自述的行动。请按各案例的行情覆盖范围比较。
+
+- 2014-12-24 收盘，2014-12-25 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykzfSNMlfy-8?type=new#gtgioMsg15953927)
+- 2016-07-26 收盘，2016-07-27 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykANk1zpS7-153?type=new#gtgioMsg22804623)
+- 2016-10-28 收盘，2016-10-31 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykBnwtgTE9-609?type=new#gtgioMsg23614750)
+
 ## tgb-882257
 
 **bike770**
@@ -511,6 +614,14 @@
 收盘结果不能替代每个时段可知的信息。
 
 [2020-02-27 的公开记录](https://m.tgb.cn/a/1ykFIS6oWos-3665?type=new#gtgioMsg40715402)
+
+### 可回放的历史记录
+
+案例记录的是作者公开自述的行动。请按各案例的行情覆盖范围比较。
+
+- 2019-04-30 收盘，2019-05-06 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykFIS6oWos-3843?type=new#gtgioMsg35528600)
+- 2020-02-27 收盘，2020-02-28 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykFIS6oWos-3662?type=new#gtgioMsg40746741)
+- 2020-07-31 收盘，2020-08-03 的操作记录。[原站公开自述](https://m.tgb.cn/a/1ykFIS6oWos-3371?type=new#gtgioMsg44162951)
 
 ## tuixue
 

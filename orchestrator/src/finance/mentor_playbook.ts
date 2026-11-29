@@ -66,6 +66,7 @@ interface ReferenceReading {
   reading: PlaybookReading;
   limits: string;
   window?: PlaybookCandidate["window"];
+  checks?: PlaybookCheck[];
 }
 interface Edition {
   edition: string;
@@ -206,8 +207,9 @@ export function buildMentorPlaybook(pack: MentorPack, asOf: string): MentorPlayb
       const source = reference.rules.find(r => r.title === entry.title && r.observation === entry.observation);
       if (!source || reference.url !== entry.url || entry.reading.basis !== "secondary") continue;
       const limits=source.reversal ? entry.limits+" 改判条件："+source.reversal : entry.limits;
+      const checks = (entry.checks ?? []).filter(check => check.sources.length===2 && check.sources.every(visible));
       rules.push({id:entry.id,title:entry.title,question:entry.reading.question,logic:entry.observation,limits,
-        purpose:entry.purpose,reading:entry.reading,window:entry.window ?? {label:"当日披露与同题材表现",sessions:1},status:"candidate",checks:[],
+        purpose:entry.purpose,reading:entry.reading,window:entry.window ?? {label:"当日披露与同题材表现",sessions:1},status:"candidate",checks,
         sources:[{date:reference.asOf,title:reference.source,text:entry.observation,url:reference.url,role:"principle"}]});
     }
   }
