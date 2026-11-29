@@ -290,7 +290,10 @@ A 股最多查 30 只，持有的优先。某个来源没取到会列在「没�
 **局域网访问**（可选，默认关闭）：从仓库根目录运行 `VRA_LAN=1 bash scripts/start`；Windows PowerShell
 先设置 `$env:VRA_LAN="1"`，再运行 `scripts/start.ps1`。只开放前端，后端仍绑定回环地址；
 后端已启动时也可运行 `VRA_LAN=1 npm run dev --prefix desktop`。
-**仅限受信任的局域网**：这是单用户工作台共享，不是账号隔离，网络内能访问端口的人都能操作。
+其他设备需要用终端打印的「局域网访问链接」（`http://<本机局域网 IP>:<端口>/?access=<访问口令>`，口令与远程模式共用 `.local/access.token`）打开一次，
+之后浏览器里存的是服务端签发的会话 cookie（不含口令原文）；本机 127.0.0.1 直接打开不需要口令。局域网设备不能修改 WorkBuddy 位置和设置页凭据。
+撤销所有已登录设备：`node orchestrator/src/access_sessions.ts revoke`（无需重启）；换口令：删掉 `.local/access.token` 后重启。
+**仅限受信任的局域网**：这是单用户工作台共享，不是账号隔离，拿到链接的人都能操作。
 HTTP 不加密，API key、研究资料和交易记录可能明文传输；不要暴露到公网，也不要在不可信网络开启。
 代理先校验浏览器同源，再归一化 Origin；远程模型地址仍须 HTTPS，本机模型可用回环 HTTP。
 详见[模型接入与局域网边界](docs/model-access.md#5-自托管模型局域网与远程访问)。
