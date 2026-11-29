@@ -79,7 +79,7 @@ test("隐私模式接到了持仓、导入预览、对话、研究记录和顶�
   assert.match(portfolio, /const SECRET_INPUT = \{ WebkitTextSecurity: "disc" \}/);
 
   const dock = src("verticals/finance/components/ui/FinanceAiDock.tsx");
-  assert.equal((dock.match(/displayText=\{displayText\}/g) ?? []).length, 3, "首页对话、底部控制台、页面抽屉三处都要接");
+  assert.equal((dock.match(/displayText=\{displayText\}/g) ?? []).length, 2, "底部控制台、AI 侧栏两处都要接（首页对话随死代码首页删除）");
   assert.match(dock, /on \? maskPrivateText : undefined/);
 
   // Core 只认一个通用的「显示前换文字」参数：提问、回答、记录标题、随问题发送的页面内容都过它；保存用原文

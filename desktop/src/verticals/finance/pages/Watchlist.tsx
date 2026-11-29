@@ -1,4 +1,7 @@
 import { StockDetail } from "@/components/StockDetail";
+import { StockLink } from "@/components/StockLink";
+import { openStock, useStockDrawer } from "@/lib/stockDrawer";
+import { useRowNav } from "../../../core/lib/useRowNav";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, Loader2, Plus, X, RefreshCw, Star } from "lucide-react";
@@ -105,6 +108,12 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const current = picked && codes.includes(picked) ? picked : quotesSettled || !sort ? shown[0] ?? null : null;
   useEffect(() => { if (quotesSettled && current && current !== picked) setPicked(current); }, [quotesSettled, current, picked]);
+  // J / K 换当前行（下面的走势跟着换；个股抽屉开着时也跟着换），Enter 打开个股抽屉
+  const rowNav = useRowNav({
+    count: shown.length,
+    onOpen: (i) => { const c = shown[i]; if (c) openStock(c, { name: watchDisplayName(c, quotes[c]?.name) }); },
+    onActiveChange: (i) => { const c = shown[i]; if (!c) return; setPicked(c); useStockDrawer.getState().follow(c, { name: watchDisplayName(c, quotes[c]?.name) }); },
+  });
 
   const toggleLive = () => {
     setLive((on) => {
@@ -347,20 +356,21 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
                   <th className="px-2 py-2"><span className="sr-only">移除</span></th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody {...rowNav.containerProps}>
                 {shown.map((c) => {
                   const q = quotes[c];
                   const sel = c === current;
+                  const index = shown.indexOf(c);
                   // 整行可点：点哪行，下面的 K 线换成哪只。名称是个真按钮，键盘和读屏都能用（读屏会念出「已按下」）
                   return (
-                    <tr key={c} aria-current={sel ? "true" : undefined} title="点击打开走势预览"
-                      onClick={e => { e.currentTarget.querySelector("button")?.focus(); setPicked(c); setPreviewOpen(true); }}
+                    <tr key={c} aria-current={sel ? "true" : undefined} title="点击打开走势预览；J / K 移动，Enter 打开个股抽屉"
+                      {...rowNav.rowProps(index)}
+                      onClick={() => { setPicked(c); setPreviewOpen(true); }}
                       className={cn("cursor-pointer border-b border-border/30 transition-colors hover:bg-muted/40",
                         sel && "bg-primary/10 shadow-[inset_2px_0_0_hsl(var(--primary))] hover:bg-layer")}>
                       <td className="px-2 py-2.5 font-medium">
-                        <button type="button" aria-pressed={sel} onClick={(e) => { e.stopPropagation(); setPicked(c); setPreviewOpen(true); }}
-                          title={`查看 ${watchDisplayName(c, q?.name)} 的 K 线`}
-                          className={cn("rounded text-left outline-none focus-visible:ring-1 focus-visible:ring-primary/60", sel && "text-primary")}>{watchDisplayName(c, q?.name)}</button>
+                        {/* 骨架接线：名称点开个股抽屉（⌘ 点击开完整页）；点行的其它地方照旧在下面看走势 */}
+                        <StockLink code={c} name={watchDisplayName(c, q?.name)} />
                         {held?.has(c) && <span className="ml-1.5 rounded bg-selected px-1 py-0.5 text-micro font-normal text-1">持有</span>}
                       </td>
                       <td className="whitespace-nowrap px-2 py-2.5 font-mono text-xs text-muted-foreground">

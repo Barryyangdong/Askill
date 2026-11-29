@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useState } from "react";
+import { useCallback, useLayoutEffect, useSyncExternalStore } from "react";
 
 import { storageGet, storageSet } from "@/lib/storage";
 
@@ -29,19 +29,33 @@ function readTheme(): ThemeId {
   return normalizeTheme(storageGet(KEY)) ?? normalizeTheme(storageGet("vr-theme")) ?? "ink";
 }
 
+// 全站一份：顶栏的主题菜单、命令面板的「切换主题」、外壳都读写同一个值
+let current: ThemeId = typeof window === "undefined" ? "ink" : readTheme();
+const listeners = new Set<() => void>();
+
+function apply(theme: ThemeId) {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  const dark = theme === "ink";
+  root.dataset.theme = theme;
+  // 带 dark: 前缀的 Tailwind 样式（如 prose-invert）只在墨主题下生效
+  root.classList.toggle("dark", dark);
+  root.classList.toggle("light", !dark);
+  storageSet(KEY, theme);
+}
+
+export function setThemeGlobal(next: ThemeId) {
+  current = next;
+  apply(next);
+  listeners.forEach((l) => l());
+}
+
+/** 墨 ⇄ 纸 */
+export const toggleTheme = () => setThemeGlobal(current === "ink" ? "paper" : "ink");
+
 export function useTheme() {
-  const [theme, setThemeState] = useState<ThemeId>(readTheme);
-
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    const dark = theme === "ink";
-    root.dataset.theme = theme;
-    // 带 dark: 前缀的 Tailwind 样式（如 prose-invert）只在墨主题下生效
-    root.classList.toggle("dark", dark);
-    root.classList.toggle("light", !dark);
-    storageSet(KEY, theme);
-  }, [theme]);
-
-  const setTheme = useCallback((next: ThemeId) => setThemeState(next), []);
+  const theme = useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, () => current, () => current);
+  useLayoutEffect(() => { apply(theme); }, [theme]);
+  const setTheme = useCallback((next: ThemeId) => setThemeGlobal(next), []);
   return { theme, setTheme };
 }

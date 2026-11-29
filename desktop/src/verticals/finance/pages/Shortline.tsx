@@ -1,8 +1,7 @@
 import { WorkspaceJourney } from "@/components/WorkspaceJourney";
-import { JourneyLink } from "@/components/JourneyLink";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { CalendarDays, RefreshCw, RotateCcw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import type { PageTab } from "@/components/ui/PageTabs";
 import { Disclaimer } from "@/components/ui/Disclaimer";
@@ -174,16 +173,7 @@ function ReviewWorkspace() {
   const marketReady = !date || Boolean(day);
   const themeView = tab === "themes";
   const reviewActions = <>
-    {day && <JourneyLink to={`/watch/intraday?date=${encodeURIComponent(day)}`} className="rounded border border-border px-2.5 py-1 text-xs text-1 hover:bg-layer">同日盘中</JourneyLink>}
-    <label className="inline-flex items-center gap-1.5 rounded border border-border/60 px-2 py-1 text-xs text-muted-foreground">
-      <CalendarDays className="h-3.5 w-3.5" />
-      <span>复盘日</span>
-      <input type="date" aria-label="复盘日" value={date ?? day ?? ""} max={defaultDay ?? undefined}
-        onChange={(ev) => setDate(ev.target.value || null)} className="bg-transparent text-foreground outline-none" />
-    </label>
-    {date && <button type="button" onClick={() => setDate(null)}
-      className="inline-flex items-center gap-1 rounded border border-border/60 px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
-      title="回到默认的复盘日" aria-label="回到默认复盘日"><RotateCcw className="h-3.5 w-3.5" />{!themeView && "回到默认"}</button>}
+    {/* 日期、「同日盘中」「回到默认」已由顶栏交易日条接管（◀ ▶ / 盘中｜收盘 / 最新） */}
     <button type="button" onClick={refresh} disabled={busy}
       className="inline-flex items-center gap-1 rounded border border-border/60 px-2 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
       aria-label="刷新" title="重新取当前分页"><RefreshCw className={cn("h-3.5 w-3.5", busy && "animate-spin")} />{!themeView && "刷新"}</button>

@@ -22,6 +22,7 @@ import { ROTATION_CALIBER, ThemeRotationSection, type ThemeCell } from "./ThemeR
 import type { BoardLadderResult, ThemeRotationResult, ThemesResult } from "./types";
 import type { ViewTabProps } from "./WeeklyTab";
 import { useThemeHistoryMembers } from "./themeHistoryMembers";
+import { StockLink } from "@/components/StockLink";
 import "./themeReviewDesk.css";
 
 const rotationIds = ["rotation"];
@@ -193,8 +194,8 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
                 const historical = historicalByCode.get(stock.code);
                 const expanded = linked && focus === stock.code;
                 const pendingPrice = linked && quote.loading && !price;
-                const label = stock.name || stock.code;
                 const href = "/workbench?symbol=" + stock.code + "&date=" + cell.date;
+                const label = stock.name || stock.code;
                 const reason = reasons.get(stock.code) || (ladder.state === "loading" ? "正在读取当日涨停原因…" : "当日涨停原因原文未取得");
                 return [
                   grouped && (index === 0 || isCore(stock.code) !== isCore(sorted[index - 1]!.code)) &&
@@ -214,7 +215,7 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
                           e.preventDefault();
                           showAdjacent(index + (e.key === "ArrowDown" ? 1 : -1));
                         }}>{label}</button>
-                        : <JourneyLink context={origin} to={href} className="stock-name hover:underline">{label}</JourneyLink>}
+                        : <StockLink code={stock.code} name={label} className="stock-name" meta={{ boards: sample?.boards, reason: reasons.get(stock.code) ?? null, themes: [cell.tag], date: cell.date }} />}
                       <small className="block font-mono text-micro text-3">{stock.code}</small>
                       {historical && <small className="block whitespace-nowrap text-micro text-muted-foreground" title={`最近涨停 ${historical.lastHit}，窗口内 ${historical.hitDays} 个交易日涨停`}>{historical.lastHit.slice(5)} · {historical.hitDays}日</small>}
                       {linked && role && <span className="rounded-xs bg-selected px-1 text-micro text-1">{role}</span>}
@@ -231,6 +232,7 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
                   </tr>,
                   linked && expanded && <tr key={stock.code + "-expand"} className="theme-member-expand"><td colSpan={COLS} id={detailId}>
                     <div className="flex items-center gap-2 px-2 pt-2 text-caption">
+                      <StockLink code={stock.code} name={label} className="stock-name" meta={{ boards: sample?.boards, reason: reasons.get(stock.code) ?? null, themes: [cell.tag], date: cell.date }} />
                       <span className="min-w-0 flex-1 truncate text-2">首封 {hhmm(sample?.first_seal)}{highest>1 && sample?.boards===highest && " · 样本最高板"}{firstSeal && sample?.first_seal===firstSeal && " · 最早首封"}</span>
                       <button type="button" aria-label="上一只股票" disabled={index===0} onClick={(e)=>{e.stopPropagation();showAdjacent(index-1);}} className="rounded p-1 text-2 hover:bg-layer disabled:opacity-40"><ChevronLeft size={14}/></button>
                       <button type="button" aria-label="下一只股票" disabled={index===sorted.length-1} onClick={(e)=>{e.stopPropagation();showAdjacent(index+1);}} className="rounded p-1 text-2 hover:bg-layer disabled:opacity-40"><ChevronRight size={14}/></button>
@@ -484,7 +486,7 @@ export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selec
             <ThemeMembers key={`${date}:${identity ?? name}:${showHistory}`} {...props} linked history={showHistory ? history : undefined}/>
             {members.some(s => reasons.get(s.code)) && !showHistory && <details className="theme-drivers">
               <summary>盘面驱动线索 <span className="num text-3">{members.filter(s=>reasons.get(s.code)).length}</span></summary>
-              <ul>{members.filter(s=>reasons.get(s.code)).map(s=><li key={s.code}><span className="stock-name">{s.name}</span> <span className="text-2">{reasons.get(s.code)}</span></li>)}</ul>
+              <ul>{members.filter(s=>reasons.get(s.code)).map(s=><li key={s.code}><StockLink code={s.code} name={s.name} className="stock-name" meta={{ reason: reasons.get(s.code) ?? null, themes: [name], date }} /> <span className="text-2">{reasons.get(s.code)}</span></li>)}</ul>
               <p className="text-caption text-3">来自当日涨停原因标签，属于公开行情归因。</p>
             </details>}
           </div>}

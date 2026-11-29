@@ -5,6 +5,7 @@
  *   - 「查看依据」:正文里引到的每条证据原样列出;引了资料包里没有的编号,也标出来。
  * 后台一段段写,切走页面不会打断;写完自动存一版,不覆盖旧版。
  */
+import { parseEvidenceLine, useRegisterEvidence } from "../../../core/ai/evidence";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { JourneyLink as Link } from "@/components/JourneyLink";
 import { AlertCircle, ClipboardCheck, FileSearch, Loader2, SquareTerminal, Square } from "lucide-react";
@@ -115,6 +116,8 @@ function Evidence({ cited }: { cited: { id: string; line: string }[] }) {
 export function StageCard({ s, wide, children }: { s: ReviewStage; wide?: boolean; children?: ReactNode }) {
   const cited = safeArray<{ id: string; line: string }>(s.cited);
   const unknown = safeArray<string>(s.unknown_cites);
+  // 骨架接线：把「查看依据」登记给 AI 侧栏，回答里同一个证据编号悬停能看到这一行
+  useRegisterEvidence(cited.map((c) => parseEvidenceLine(c.id, c.line)));
   return (
     <div className={cn("glass p-4", wide && "md:col-span-2")}>
       <div className="mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">

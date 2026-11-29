@@ -16,14 +16,35 @@ const EPOCH_KEY = "vr-ai-epoch:";
 /** localStorage 总配额约 5MB，而一轮长回答可能上万字；不设上限迟早写爆，而且是静默失败 */
 const MAX_PERSISTED = 40;
 
+/**
+ * 回答里带的「动作卡」：要执行的事写清楚（做什么、预计多久、会不会用额度），用户点执行 / 取消。
+ * 替代 window.confirm —— 浏览器原生确认框挡住整页、不能写细节，取消后也留不下记录。
+ * kind / args 由垂类定义，Core 只负责显示和状态。
+ */
+export interface AiAction {
+  id: string;
+  kind: string;
+  title: string;
+  details: { label: string; value: string }[];
+  state: "pending" | "running" | "done" | "cancelled" | "failed";
+  /** 执行后的进度 / 结果一句话 */
+  progress?: string;
+  args?: Record<string, unknown>;
+}
+
+/** 一轮发送的结果：纯文字，或者文字 + 动作卡 */
+export type AiReply = string | { content: string; actions?: AiAction[] };
+
 export interface AiMsg {
   role: "user" | "assistant";
   content: string;
+  /** 回答附带的动作卡（状态会随执行更新，跟着对话一起存） */
+  actions?: AiAction[];
   /** 没收完就被中止的回答。**界面照常显示**（用户看得到已经拿到的部分），但不落盘、不进下一轮 */
   partial?: boolean;
 }
 
-export type AiSend = (args: { message: string; session: string; signal: AbortSignal; onProgress?: (text: string) => void }) => Promise<string>;
+export type AiSend = (args: { message: string; session: string; signal: AbortSignal; onProgress?: (text: string) => void }) => Promise<AiReply>;
 
 const readText = (k: string): string | null => {
   try {
@@ -206,6 +227,8 @@ export interface AiChat {
   clear: () => void;
   /** 中止在跑的请求（关面板时调）*/
   abort: () => void;
+  /** 改一张动作卡的状态（执行 / 取消 / 进度） */
+  updateAction: (actionId: string, patch: Partial<AiAction>) => void;
 }
 
 export function useAiChat(key: string, send: AiSend): AiChat {
@@ -331,12 +354,14 @@ export function useAiChat(key: string, send: AiSend): AiChat {
       const alive = () => abortRef.current === ac && !ac.signal.aborted;
 
       try {
-        const reply = await sendRef.current({
+        const raw = await sendRef.current({
           message: decorate ? decorate(q) : q,
           session: sessionRef.current,
           signal: ac.signal,
           onProgress: text => { if (alive()) setProgress(text); },
         });
+        const reply = typeof raw === "string" ? raw : raw.content;
+        const actions = typeof raw === "string" ? undefined : raw.actions?.length ? raw.actions : undefined;
         if (alive()) {
           // 🔴 **空回答不算回答**。后端解析失败 / 空响应 / 降级都可能返回 ""，
           //    照原样收下就会在界面上出现一个"正常结束的空气泡"，还会落盘、
@@ -345,7 +370,7 @@ export function useAiChat(key: string, send: AiSend): AiChat {
           setRecoverableQuestion(null);
           patchLast((m) => {
             const { partial: _drop, ...rest } = m;
-            return { ...rest, content: reply };
+            return { ...rest, content: reply, ...(actions ? { actions } : {}) };
           });
         }
       } catch (e) {
@@ -377,5 +402,11 @@ export function useAiChat(key: string, send: AiSend): AiChat {
     [loading, setMsgs],
   );
 
-  return { msgs: chat.msgs, key: chat.key, loading, recoverableQuestion: loading ? null : recoverableQuestion, progress: loading ? progress : null, err, info: [storageWarning, info].filter(Boolean).join(" ") || null, submit, clear, abort };
+  const updateAction = useCallback((actionId: string, patch: Partial<AiAction>) => {
+    setMsgs((m) => m.map((msg) => msg.actions?.some((a) => a.id === actionId)
+      ? { ...msg, actions: msg.actions.map((a) => (a.id === actionId ? { ...a, ...patch } : a)) }
+      : msg));
+  }, [setMsgs]);
+
+  return { updateAction, msgs: chat.msgs, key: chat.key, loading, recoverableQuestion: loading ? null : recoverableQuestion, progress: loading ? progress : null, err, info: [storageWarning, info].filter(Boolean).join(" ") || null, submit, clear, abort };
 }

@@ -63,7 +63,8 @@ test('复盘页头只保留日期，页内统计和报告切换仍保留来源�
  const Workspace=nodes(h.render(h.exports.Shortline)).find(n=>typeof n.type==='function')!.type;
  h.render(Workspace);await tick();const tree=h.render(Workspace);
  const header=nodes(tree).find(n=>n.props?.title==='历史与统计');assert.ok(header);assert.equal(header.props.subtitle,'盘中查看上一交易日');assert.equal(header.props.description,undefined);
- const inputs=nodes(tree).filter(n=>n.type==='input'&&n.props.type==='date');assert.equal(inputs.length,1);assert.equal(inputs[0].props.value,'2026-11-16');
+ // 2026-11：日期框由顶栏交易日条接管，页头只留刷新
+ const inputs=nodes(tree).filter(n=>n.type==='input'&&n.props.type==='date');assert.equal(inputs.length,0);
  assert.ok(!nodes(tree).some(n=>n.props?.label==='复盘工作区'));
  const stats=nodes(tree).find(n=>n.props?.label==='统计视图')!;
  assert.deepEqual(Array.from(stats.props.options,(t:any)=>t.key),['weekly','history','samples','structure']);
@@ -73,9 +74,10 @@ test('复盘页头只保留日期，页内统计和报告切换仍保留来源�
  assert.equal(ai.props.value,'weekreview');
  assert.deepEqual(Array.from(ai.props.options,(t:any)=>t.key),['review','market-report','weekreview']);
  assert.ok(nodes(tree).some(n=>n.props?.date==='2026-11-16'));
- assert.ok(nodes(tree).some(n=>n.props?.to==='/watch/intraday?date=2026-11-16'));
+ // 「同日盘中」链接删掉：顶栏交易日条的 盘中｜收盘 接管
+ assert.ok(!nodes(tree).some(n=>n.props?.to==='/watch/intraday?date=2026-11-16'));
  assert.doesNotMatch(words(tree),/查看事实 →|默认看|复盘日 2026-11-16/);
- inputs[0].props.onChange({target:{value:'2026-11-13'}});assert.equal(params.get('date'),'2026-11-13');assert.equal(params.get('symbol'),'600001');assert.equal(params.get('returnTo'),'/workbench?symbol=600001');h.dispose();
+ assert.equal(params.get('symbol'),'600001');assert.equal(params.get('returnTo'),'/workbench?symbol=600001');h.dispose();
 });
 test('默认盘面在首屏即挂载，直接打开历史链接时先校验所选日期', async () => {
   await withRenderer(async r => {

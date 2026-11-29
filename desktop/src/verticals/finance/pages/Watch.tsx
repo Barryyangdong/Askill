@@ -1,7 +1,6 @@
-import { JourneyLink as Link } from "@/components/JourneyLink";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CalendarDays, RefreshCw, RotateCcw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { cn } from "@/lib/utils";
@@ -22,36 +21,18 @@ const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
  * - stage：盘前 / 竞价 / 盘中 / 收盘后。不给 = 按后端轮询回来的交易阶段。
  */
 export function Watch({ date: dateProp, stage }: { date?: string | null; stage?: TodayStage } = {}) {
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const picked = params.get("date");
   const date = dateProp !== undefined ? dateProp : picked && ISO_DAY.test(picked) ? picked : null;
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [busy, setBusy] = useState(false);
-
-  const setDate = (d: string | null) => setParams((prev) => {
-    const next = new URLSearchParams(prev);
-    if (d) next.set("date", d); else next.delete("date");
-    return next;
-  });
 
   return (
     <div className="today-shell">
       <PageHeader
         title="盯盘"
         actions={<>
-          {date && <Link to={`/shortline?date=${encodeURIComponent(date)}`} className="inline-flex h-7 items-center rounded border border-line-strong px-2.5 text-caption text-1 hover:bg-layer">同日复盘</Link>}
-          <label className="inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2 text-caption text-2">
-            <CalendarDays className="h-3.5 w-3.5" />
-            <span className="sr-only">看哪一天</span>
-            <input type="date" aria-label="看哪一天" value={date ?? ""} onChange={(ev) => setDate(ev.target.value || null)}
-              className="bg-transparent text-1 outline-none" />
-          </label>
-          {date && (
-            <button type="button" onClick={() => setDate(null)}
-              className="inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2.5 text-caption text-2 hover:text-1">
-              <RotateCcw className="h-3.5 w-3.5" /> 回到今天
-            </button>
-          )}
+          {/* 日期、「同日复盘」「回到今天」由顶栏交易日条接管；「游资观点台」进 ⌘K */}
           <button type="button" onClick={() => setRefreshNonce((n) => n + 1)} disabled={busy}
             className="inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2.5 text-caption text-2 hover:text-1 disabled:opacity-50">
             <RefreshCw className={cn("h-3.5 w-3.5", busy && "animate-spin")} /> 刷新

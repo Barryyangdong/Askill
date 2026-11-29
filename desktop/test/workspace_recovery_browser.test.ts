@@ -60,16 +60,20 @@ test("从真实路由恢复台账、用键盘收起助手、打开原日历记�
   await page.getByRole("button", { name: "重新检测", exact: true }).waitFor();
   assert.equal(await page.getByText("本机状态未取得", { exact: true }).count(), 3);
   assert.equal(await page.locator("main").evaluate(el => el.scrollWidth <= el.clientWidth), true);
-  await page.setViewportSize(viewport);
-  const trigger = page.locator("button[aria-haspopup=dialog]").filter({ hasText: /^AI/ }).first();
+  // 手机顶栏只留标题、交易日和搜索：AI 键盘操作这一段在桌面宽度下测
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // 2026-11：AI 改成顶栏按钮 + 非模态侧栏（不是 dialog）；点开焦点进侧栏，Esc 收起并把焦点还给按钮
+  const trigger = page.locator("button[aria-controls=ai-dock]").filter({ hasText: /^AI/ }).first();
   await trigger.click();
-  const dialog = page.getByRole("dialog");
+  const dialog = page.locator("#ai-dock");
   await dialog.waitFor();
-  await page.keyboard.press("Tab");
-  assert.equal(await dialog.evaluate((el: HTMLElement) => el.contains(document.activeElement)), true);
+  // 非模态：焦点进侧栏（没接 AI 时落在「接入 AI」上），但不圈住焦点，Tab 可以回到页面
+  await page.waitForFunction(() => document.getElementById("ai-dock")?.contains(document.activeElement));
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "接入 AI");
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   assert.equal(await trigger.evaluate((el: HTMLElement) => el === document.activeElement), true);
+  await page.setViewportSize(viewport);
   await page.getByRole("link", { name: "数据与维护", exact: true }).click();
   await page.getByText("美股官方数据（选填）", { exact: true }).waitFor();
   await page.getByRole("link", { name: "通知", exact: true }).click();
@@ -79,7 +83,10 @@ test("从真实路由恢复台账、用键盘收起助手、打开原日历记�
   await page.goto(origin + "/calendar?kind=criterion&object=criterion-demo&due=2026-11-27");
   const record = page.getByText(/成本价 23\.45 元，持有 300 股/);
   await record.waitFor();
+  // 手机顶栏只留标题、交易日和搜索：隐私、主题、密度收进导航抽屉底部（或按 . 键）
+  await page.getByRole("button", { name: "打开导航" }).click();
   await page.getByRole("button", { name: "打开隐私模式" }).click();
+  await page.keyboard.press("Escape");
   await record.waitFor({ state: "hidden" });
   assert.match(await page.locator("main").innerText(), /成本价 •••• 元，持有 •••• 股/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);

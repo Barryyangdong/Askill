@@ -4,12 +4,22 @@ import { Link, Outlet, useLocation, useNavigation, useNavigationType } from "rea
 import {
   Activity, Bell, BookOpenCheck, Flame, Gavel, Zap, CalendarDays, CandlestickChart, ChevronsLeft, ChevronsRight, Eye, EyeOff, FileText, FlaskConical, Home, LayoutGrid, Library, ListFilter, Menu, X, NotebookPen, Radar, Settings, Star, Swords, Thermometer, Wallet,
   Atom, BatteryCharging, BatteryFull, Bot, BrainCircuit, Cable, Car, CircuitBoard, ClipboardCheck, Cpu, Database, Dna, Glasses, History, MemoryStick, Microchip, Pickaxe, Pill, Plane, Rocket, Shield, UtilityPole,
-  UsersRound, type LucideIcon,
+  UsersRound, Search, type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AiPageProvider } from "../../../../core/ai/pageContext";
 const WorkBuddyWorkspaceSetup = lazy(() => import("../WorkBuddySetup").then(m => ({ default: m.WorkBuddyWorkspaceSetup })));
 const FinanceAiDock = lazy(() => import("@/components/ui/FinanceAiDock").then(m => ({ default: m.FinanceAiDock })));
+const FinanceAiTrigger = lazy(() => import("@/components/ui/FinanceAiDock").then(m => ({ default: m.FinanceAiTrigger })));
+import { TradingDayBar } from "../TradingDayBar";
+import { DataStatusLight } from "../DataStatusLight";
+import { CommandPalette } from "../CommandPalette";
+import { GlobalHotkeys } from "../GlobalHotkeys";
+import { StockDrawer } from "../StockDrawer";
+import { TradingDayUrlSync } from "@/lib/tradingDay";
+import { useShell } from "@/lib/shell";
+import { formatCombo } from "../../../../core/lib/hotkeys";
+import { useAiDockState } from "../../../../core/ai/dockState";
 import { ThemeSwitch } from "@/components/ui/ThemeSwitch";
 import { WorkspaceJourney } from "../WorkspaceJourney";
 import { WorkspaceNavigation } from "../WorkspaceNavigation";
@@ -20,7 +30,7 @@ import { storageGet, storageSet } from "@/lib/storage";
 import { useAiRuntime } from "@/hooks/useAiRuntime";
 import { aiConnectionLabel } from "@/lib/aiConnection";
 import { useNotifyUnread } from "@/hooks/useNotifyUnread";
-import { NAV_SECTIONS, isGroup, navPageOf, sectionHome as navSectionHome, withSectors, type NavIcon, type NavSection } from "@/lib/nav";
+import { MOBILE_TABS, NAV_SECTIONS, isGroup, navPageOf, sectionHome as navSectionHome, withSectors, type NavIcon, type NavSection } from "@/lib/nav";
 import sectorsData from "@/data/sectors.json";
 import { BRAND_MARK, PRODUCT_NAME } from "@/lib/brand";
 import brandLogo from "@/lib/askill-logo.png";
@@ -197,6 +207,9 @@ export function Layout() {
   const compact = collapsed && !mobile;
   useEffect(() => { if (!compact) setFlyout(null); }, [compact]);
   const unread = useNotifyUnread();
+  const openPalette = useShell((x) => x.openPalette);
+  // AI 侧栏并排打开时顶栏变窄：状态灯只留灯和字，不显示时间
+  const dockSide = useAiDockState((x) => x.open) && !mobile && typeof window !== "undefined" && window.innerWidth >= 1280;
 
 
   /** 选中一个目的页：关掉弹出的二级；手机上关抽屉并把焦点交给正文。展开 / 收起组不走这里，抽屉不关。 */
@@ -266,9 +279,27 @@ export function Layout() {
     </div>;
   };
   const flyoutSection = flyout ? SECTIONS.find((s) => s.label === flyout.label) ?? null : null;
+  /** 密度、隐私、主题：桌面在顶栏，手机收进侧栏抽屉底部（顶栏只留标题、交易日和搜索） */
+  const displayToggles = <>
+    <button type="button" aria-label={density === "compact" ? "切换为舒适表格" : "切换为紧凑表格"} title={density === "compact" ? "当前：紧凑行情表" : "当前：舒适行情表"}
+      onClick={() => { const next = density === "compact" ? "comfortable" : "compact"; setDensity(next); storageSet("Askill-table-density", next); }} className="rounded p-1.5 text-muted-foreground hover:bg-muted"><ListFilter className="h-3.5 w-3.5" /></button>
+    <button onClick={privacy.toggle} aria-pressed={privacy.on}
+      aria-label={privacy.on ? "关闭隐私模式" : "打开隐私模式"}
+      title={privacy.on
+        ? "隐私模式已打开：金额、股数显示成 ••••。点一下或按 . 恢复显示"
+        : "隐私模式（快捷键 .）：录屏、截图前打开，金额和股数显示成 ••••，百分比照常。只遮屏幕显示，不影响计算和发给 AI 的内容；对话按措辞识别，个别说法可能遮不到"}
+      className={cn("rounded p-1.5 hover:bg-muted", privacy.on ? "text-1" : "text-muted-foreground hover:text-foreground")}>
+      {privacy.on ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+    </button>
+    <ThemeSwitch />
+  </>;
 
   return (
     <WorkspaceContextScope.Provider value={context}><AiPageProvider>
+      <TradingDayUrlSync />
+      <GlobalHotkeys />
+      <CommandPalette />
+      <StockDrawer />
       <a className="workspace-skip" href="#workspace-main" onClick={e => {
         e.preventDefault(); setMobileOpen(false);
         requestAnimationFrame(() => mainRef.current?.focus());
@@ -299,6 +330,10 @@ export function Layout() {
           </nav>
           {/* 设置固定在导航下方，不随导航滚动 */}
           <div className={cn("border-t border-border py-1.5", compact ? "px-1.5" : "px-2")}>{PINNED_SECTIONS.map(renderSection)}</div>
+          {mobile && <div aria-label="显示设置" role="group" className="flex items-center gap-1 border-t border-line px-2 py-1.5">{displayToggles}
+            {/* 手机顶栏只留标题、交易日和搜索；AI 入口在这里（以及搜索里的「打开 AI」） */}
+            <span onClick={() => setMobileOpen(false)}><Suspense fallback={null}><FinanceAiTrigger /></Suspense></span>
+            <span className="ml-auto"><DataStatusLight compact /></span></div>}
           {flyoutSection && compact && (
             <div ref={flyoutRef} role="group" aria-label={`${flyoutSection.label}的二级栏目`}
               style={{ top: Math.max(8, Math.min(flyout!.top, window.innerHeight - 48 * flyoutSection.pages.length - 56)) }}
@@ -319,25 +354,32 @@ export function Layout() {
           </div>}
         </aside>
         <div inert={mobile && mobileOpen} className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <header className="workspace-topbar flex h-11 shrink-0 items-center justify-between gap-3 px-4 md:px-5">
+          <header className="workspace-topbar flex h-11 shrink-0 items-center justify-between gap-3 px-3 md:px-4">
             <div className="flex min-w-0 items-center gap-2 text-sm">
               <button ref={menuRef} aria-label="打开导航" onClick={() => setMobileOpen(true)} className="p-1 md:hidden"><Menu className="h-4 w-4" /></button>
-              <span className="text-2 md:hidden">{here?.section.label ?? "工作台"}</span>
+              <span className="truncate font-medium text-1 md:hidden">{here?.page.label ?? here?.section.label ?? "工作台"}</span>
+              {/* ⌘K 搜索框：点它或直接敲代码都进命令面板 */}
+              <button type="button" onClick={() => openPalette("")} aria-label="搜索代码、名称、拼音、页面或命令" aria-keyshortcuts="Meta+K Control+K"
+                className="hidden h-7 w-36 min-w-0 shrink items-center gap-2 rounded bg-layer px-2 text-caption text-3 hover:text-2 md:flex xl:w-56">
+                <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                <span className="min-w-0 flex-1 truncate text-left">代码 / 名称 / 拼音</span>
+                <kbd className="font-sans text-micro">{formatCombo("mod+k")}</kbd>
+              </button>
+              <span className="hidden h-4 w-px bg-line md:block" aria-hidden="true" />
+              <div className="hidden shrink-0 whitespace-nowrap md:block"><TradingDayBar /></div>
             </div>
-            <div className="flex items-center gap-1.5" style={{ marginRight: "var(--ai-trigger-space, 0px)" }}>
+            <div className="flex items-center gap-1 md:hidden">
+              <TradingDayBar compact />
+              <button type="button" onClick={() => openPalette("")} aria-label="搜索" className="grid h-8 w-8 place-items-center rounded text-2 hover:bg-layer"><Search className="h-4 w-4" strokeWidth={1.75} /></button>
+            </div>
+            <div className="hidden shrink-0 items-center gap-1 whitespace-nowrap md:flex">
+              <DataStatusLight compact={dockSide} />
+              <span className="mx-1 h-4 w-px bg-line" aria-hidden="true" />
               <Link to="/tasks" aria-current={pathname === "/tasks" ? "page" : undefined} aria-label="任务进度" title="任务进度" className="rounded p-1.5 text-muted-foreground hover:bg-muted"><Activity className="h-4 w-4"/></Link>
               <Link to="/inbox" aria-current={pathname === "/inbox" ? "page" : undefined} aria-label={`提醒${unread?`，${unread}条未读`:''}`} title="提醒" className="relative rounded p-1.5 text-muted-foreground hover:bg-muted"><Bell className="h-4 w-4"/>{unread>0&&<span className="status-dot absolute right-0.5 top-0.5 bg-accent"/>}</Link>
-              <button type="button" aria-label={density === "compact" ? "切换为舒适表格" : "切换为紧凑表格"} title={density === "compact" ? "当前：紧凑行情表" : "当前：舒适行情表"}
-                onClick={() => { const next = density === "compact" ? "comfortable" : "compact"; setDensity(next); storageSet("Askill-table-density", next); }} className="rounded p-1.5 text-muted-foreground hover:bg-muted"><ListFilter className="h-3.5 w-3.5" /></button>
-              <button onClick={privacy.toggle} aria-pressed={privacy.on}
-                aria-label={privacy.on ? "关闭隐私模式" : "打开隐私模式"}
-                title={privacy.on
-                  ? "隐私模式已打开：金额、股数显示成 ••••。点一下恢复显示"
-                  : "隐私模式：录屏、截图前打开，金额和股数显示成 ••••，百分比照常。只遮屏幕显示，不影响计算和发给 AI 的内容；对话按措辞识别，个别说法可能遮不到"}
-                className={cn("rounded p-1.5 hover:bg-muted", privacy.on ? "text-primary" : "text-muted-foreground hover:text-foreground")}>
-                {privacy.on ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
-              <ThemeSwitch />
+              {displayToggles}
+              <span className="mx-1 h-4 w-px bg-line" aria-hidden="true" />
+              <Suspense fallback={null}><FinanceAiTrigger /></Suspense>
             </div>
           </header>
           <WorkspaceNavigation />
@@ -354,8 +396,19 @@ export function Layout() {
               <LedgerBoundary pathname={pathname}><Outlet /></LedgerBoundary>
             </div>
           </main>
+          {mobile && <nav aria-label="底部导航" className="mobile-tabbar grid shrink-0 grid-cols-5 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]">
+            {MOBILE_TABS.map((t) => {
+              const Icon = ICONS[t.icon];
+              const active = here?.section.label === t.section;
+              return <Link key={t.to} {...sidebarDestination(t.to)} aria-current={active ? "page" : undefined}
+                className={cn("relative flex h-14 flex-col items-center justify-center gap-0.5 text-micro", active ? "text-1" : "text-3")}>
+                {active && <span aria-hidden="true" className="absolute inset-x-6 top-0 h-0.5 bg-accent" />}
+                <Icon className="h-5 w-5" strokeWidth={1.75} />{t.label}
+              </Link>;
+            })}
+          </nav>}
         </div>
-        <div inert={mobile && mobileOpen}>{pathname !== "/" && <Suspense fallback={null}><FinanceAiDock /></Suspense>}</div>
+        <div inert={mobile && mobileOpen} className="flex h-full shrink-0">{pathname !== "/" && <Suspense fallback={null}><FinanceAiDock /></Suspense>}</div>
       </div>
     </AiPageProvider></WorkspaceContextScope.Provider>
   );
