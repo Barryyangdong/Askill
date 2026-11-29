@@ -16,6 +16,7 @@ import { finite, pctColor, rate, reading, safeArray, signed } from "./format";
 import { GapsAndSource } from "./ViewBits";
 import type { CaptureResult, CheckItem, IntradayResult, Slot, SlotRow, Snapshot } from "./watchTypes";
 import { Notice } from "@/components/ui/Notice";
+import { DataState } from "@/components/ui/DataState";
 
 const STATE_TEXT: Record<SlotRow["state"], string> = { saved: "已存", failed: "没存成", skipped: "休市", missing: "没存到", upcoming: "待存" };
 const STATE_STYLE: Record<SlotRow["state"], string> = {
@@ -261,12 +262,14 @@ export function intradaySummary(r: IntradayResult): string {
   return out.join("\n");
 }
 
-export function IntradayTab({ date, refreshNonce, onBusy }: { date: string | null; refreshNonce: number; onBusy?: (b: boolean) => void }) {
-  const [st, setSt] = useState<{ state: "loading" } | { state: "done"; r: IntradayResult } | { state: "failed"; why: string }>({ state: "loading" });
+export type IntradayState = { state: "loading" } | { state: "done"; r: IntradayResult } | { state: "failed"; why: string };
+
+/** 竞价与盘中路径的取数：按日取，今天的页面开着每分钟重读一次（时点到了后台自动存） */
+export function useIntraday(date: string | null, refreshNonce: number, onBusy?: (b: boolean) => void) {
+  const [st, setSt] = useState<IntradayState>({ state: "loading" });
   const [reloads, setReloads] = useState(0);
   const [capturing, setCapturing] = useState(false);
   const [captureMsg, setCaptureMsg] = useState<string | null>(null);
-  const [cutoff, setCutoff] = useState("");
   useEffect(() => {
     const ctl = new AbortController();
     onBusy?.(true);
@@ -278,17 +281,12 @@ export function IntradayTab({ date, refreshNonce, onBusy }: { date: string | nul
     // onBusy 是父组件的 setState,不会变
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [date, refreshNonce, reloads]);
-  // 今天的页面开着时,每分钟重读一次:时点到了后台自动存,不用手动刷新
   const today = st.state === "done" && st.r.today;
   useEffect(() => {
     if (!today) return;
     const t = window.setInterval(() => { if (!document.hidden) setReloads((x) => x + 1); }, 60_000);
     return () => window.clearInterval(t);
   }, [today]);
-  const full = st.state === "done" ? st.r : null;
-  const r = full && cutoff ? replaySnapshots(full, cutoff) : full;
-  useAiPage(r ? { key: `watch:intraday:${r.date}:${cutoff}`, title: `竞价与盘中路径 ${r.date}${cutoff ? ` · 截至采集 ${cutoff}` : ""}`, context: `${cutoff ? `仅包含采集时间不晚于 ${cutoff} 的存档快照。\n` : ""}${intradaySummary(r)}`,
-    suggestions: ["今天竞价承接和昨天收盘比是强是弱", "盘中路径是一路走强还是冲高回落", "昨晚的验证条件现在看哪些在兑现"] } : null);
   const capture = async () => {
     setCapturing(true);
     setCaptureMsg(null);
@@ -302,16 +300,34 @@ export function IntradayTab({ date, refreshNonce, onBusy }: { date: string | nul
       setCapturing(false);
     }
   };
-  if (st.state === "loading") return <div className="glass flex min-h-[10rem] items-center justify-center p-6"><p role="status" className="text-sm text-muted-foreground">竞价与盘中路径加载中…</p></div>;
-  if (st.state === "failed") return <div className="glass p-6"><p role="status" className="text-sm text-muted-foreground">竞价与盘中路径这次没取到:{st.why || "原因不明"}。不代表没有,可点右上角刷新重试。</p></div>;
+  return { st, reload: () => setReloads(x => x + 1), capture, capturing, captureMsg };
+}
+
+/** 已存时点里最新的一张（有全市场家数的优先） */
+export function latestSnapshot(r: IntradayResult | null): Snapshot | null {
+  const saved = (r?.slots ?? []).filter(s => s.snapshot).map(s => s.snapshot!);
+  return saved.filter(s => s.live).at(-1) ?? saved.at(-1) ?? null;
+}
+
+export { Auction, PathTable, Checks, SlotStrip };
+
+export function IntradayTab({ date, refreshNonce, onBusy }: { date: string | null; refreshNonce: number; onBusy?: (b: boolean) => void }) {
+  const { st, capture, capturing, captureMsg } = useIntraday(date, refreshNonce, onBusy);
+  const [cutoff, setCutoff] = useState("");
+  const full = st.state === "done" ? st.r : null;
+  const r = full && cutoff ? replaySnapshots(full, cutoff) : full;
+  useAiPage(r ? { key: `watch:intraday:${r.date}:${cutoff}`, title: `竞价与盘中路径 ${r.date}${cutoff ? ` · 截至采集 ${cutoff}` : ""}`, context: `${cutoff ? `仅包含采集时间不晚于 ${cutoff} 的存档快照。\n` : ""}${intradaySummary(r)}`,
+    suggestions: ["今天竞价承接和昨天收盘比是强是弱", "盘中路径是一路走强还是冲高回落", "昨晚的验证条件现在看哪些在兑现"] } : null);
+  if (st.state === "loading") return <DataState loading skeleton="table" rows={6} source="竞价与盘中路径" />;
+  if (st.state === "failed") return <DataState error={st.why || "原因不明"} errorTitle="竞价与盘中路径没取到" />;
   return <>
-    <div className="mb-4 flex flex-wrap items-center gap-2 rounded border border-border p-3 text-xs">
-      <label htmlFor="snapshot-cutoff" className="font-medium">快照回看</label>
-      <select id="snapshot-cutoff" value={cutoff} onChange={e => setCutoff(e.target.value)} className="rounded border border-border bg-background px-2 py-1">
+    <div className="mb-3 flex flex-wrap items-center gap-2 text-caption">
+      <label htmlFor="snapshot-cutoff" className="text-2">快照回看</label>
+      <select id="snapshot-cutoff" value={cutoff} onChange={e => setCutoff(e.target.value)} className="h-7 rounded border border-line-strong bg-selected px-1.5">
         <option value="">全部已存时点</option>
         {st.r.slots.filter(s => s.state === "saved" && s.snapshot && Number.isFinite(Date.parse(s.snapshot.captured_at))).map(s => <option key={s.slot} value={s.snapshot!.captured_at}>截至 {s.slot}（实际采集 {s.snapshot!.clock}）</option>)}
       </select>
-      <span className="text-muted-foreground">{cutoff ? "仅展示所选采集时间及之前的快照" : "使用当场存档，缺失时点不补造"}</span>
+      <span className="text-3">{cutoff ? "仅展示所选采集时间及之前的快照" : "使用当场存档，缺失时点不补造"}</span>
     </div>
     <IntradayView r={r!} onCapture={!cutoff && st.r.today ? () => void capture() : null} capturing={capturing} captureMsg={cutoff ? null : captureMsg} />
   </>;
