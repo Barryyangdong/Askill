@@ -92,6 +92,20 @@ test("变形测试:万↔亿、符号翻转、全角化必须失败;只改空格
   }
 });
 
+test("「N 个百分点」按百分数差值核,不当计数;小数也行", () => {
+  assert.deepEqual(shortlineClaims("封板率较昨日提升 3 个百分点").map((c) => [c.n, c.kind]), [[3, "pct"]]);
+  assert.deepEqual(shortlineClaims("较昨日降 0.8 个百分点").map((c) => [c.n, c.kind]), [[-0.8, "pct"]]);
+  const d = dossier([ev("seal_delta", 3, "百分点"), ev("seal_delta2", 3.5, "百分点"), ev("ratio_delta", 0.012, "小数"), ev("med", -0.8, "%")]);
+  assert.ok(ok(auditText("封板率较昨日提升 3 个百分点", d.scaled)));
+  assert.ok(ok(auditText("封板率较昨日提升 3.5 个百分点", d.scaled)));
+  assert.ok(ok(auditText("晋级率提高 1.2 个百分点", d.scaled)), "证据是比值差时按 ×100");
+  assert.ok(ok(auditText("赚钱效应较昨日降 0.8 个百分点", d.scaled)));
+  assert.equal(auditText("封板率较昨日提升 4 个百分点", d.scaled).bound, 0, "数不对仍判失败");
+  assert.equal(auditText("赚钱效应较昨日升 0.8 个百分点", d.scaled).bound, 0, "百分点的方向词照常核符号");
+  // 普通的「个」仍是计数
+  assert.deepEqual(shortlineClaims("共 12 个题材").map((c) => [c.n, c.kind]), [[12, "count"]]);
+});
+
 test("研究报告等其他调用方的 numberBound 行为不变", () => {
   assert.ok(numberBound(12345, [1.2345e12]), "numberBound 仍试七种倍率");
   assert.ok(numberBound(62, [0.62]));

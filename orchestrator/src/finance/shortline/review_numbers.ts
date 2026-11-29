@@ -9,13 +9,16 @@
  * - 计数(板 / 家 / 只 / 个 / 次 / 名)不论大小一律核,且必须整数完全相等;
  * - 写了万 / 亿 / 万亿 的只按写的量级和证据单位换算,不能万亿互换;
  * - 百分数:证据是 % 按 1 倍,证据是小数(比值)按 ×100;没写单位的数只认 1 倍;
+ * - 「N 个百分点」按百分数(差值)核,不当计数;
  * - 正负号必须一致;「下跌 / 回落 / 减少」等方向词后面的数当负数核;「跌幅 / 回撤 / 亏损」这类本身带方向的名词放宽符号。
  */
 import { claimTokens, evidenceScale, normSign, negatedAt, writtenScale, type EvidenceScale } from "../../number_fidelity.ts";
 
 export interface ScaledValue { v: number; scale: EvidenceScale }
 export type ClaimKind = "count" | "pct" | "scaled" | "plain";
-export interface ShortlineClaim { n: number; raw: string; index: number; kind: ClaimKind; written: number | null; signFree: boolean }
+export interface ShortlineClaim {
+  n: number; raw: string; index: number; kind: ClaimKind; written: number | null; signFree: boolean;
+}
 
 const CN_DIGIT: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
 /** 「七十二」「十」「一百」「二十」→ 整数;认不出返回 null */
@@ -31,7 +34,8 @@ export function cnInt(s: string): number | null {
   return total + cur;
 }
 
-const COUNT_SUFFIX = "连板|板|家|只|个|次|名";
+/** 「3 个百分点」是百分数差值,不是计数 */
+const COUNT_SUFFIX = "连板|板|家|只|个(?!百分点)|次|名";
 /** 中文数字改写成阿拉伯数字(长度可能变;返回的行只用于取数,不回写正文) */
 export function normalizeClaimsLine(line: string): string {
   let s = normSign(line.normalize("NFKC").replace(/[−－]/g, "-"));
@@ -51,23 +55,26 @@ const COUNT_PROSE_BEFORE = /(第|前|后|近|过去|未来|每|连续|进|T\+?)\
 
 function classify(line: string, index: number, numText: string, n0: number): ShortlineClaim {
   const end = index + numText.length;
-  const after = line.slice(end, end + 4);
+  const after = line.slice(end, end + 6);
   let n = n0;
   // 「31.2%-35.8%」「12亿-15亿」是区间号,不是负号
   if (n < 0 && /[\d%亿万元倍股只家板]$/.test(line.slice(0, index))) n = -n;
   else if (n > 0 && negatedAt(line, index)) n = -n;
   const before = line.slice(Math.max(0, index - 8), index);
   const signFree = SIGN_FREE_BEFORE.test(before);
-  if (n > 0 && !signFree && DOWN_BEFORE.test(before)) n = -n;
+  const down = n > 0 && !signFree && DOWN_BEFORE.test(before);
   let kind: ClaimKind = "plain";
   let written: number | null = null;
-  if (new RegExp(`^\\s*(?:${COUNT_SUFFIX})`).test(after)) kind = "count";
+  if (/^\s*个百分点/.test(after)) kind = "pct";
+  else if (new RegExp(`^\\s*(?:${COUNT_SUFFIX})`).test(after)) kind = "count";
   else {
     const ws = writtenScale(line, end);
     if (ws === "pct") kind = "pct";
     else if (typeof ws === "number") { kind = "scaled"; written = ws; }
   }
-  return { n, raw: numText + (/^\s*(%|百分点|万亿|亿|万|连板|板|家|只|个|次|名|元|倍)/.exec(after)?.[0]?.trim() ?? ""), index, kind, written, signFree };
+  if (down) n = -n;
+  const unit = /^\s*(%|个百分点|百分点|万亿|亿|万|连板|板|家|只|个|次|名|元|倍)/.exec(after)?.[0]?.trim() ?? "";
+  return { n, raw: numText + unit, index, kind, written, signFree };
 }
 
 /** 一行里要核的数字(含 ≤20 的计数、中文数字、全角数字) */
@@ -85,6 +92,13 @@ export function shortlineClaims(rawLine: string): ShortlineClaim[] {
   for (const m of line.matchAll(new RegExp(`(?<![\\w.\\-:])(\\d+)(?=\\s*(?:${COUNT_SUFFIX}))`, "g"))) {
     const i = m.index!;
     if (seen.has(i) || seen.has(i - 1) || COUNT_PROSE_BEFORE.test(line.slice(Math.max(0, i - 4), i))) continue;
+    seen.add(i);
+    out.push(classify(line, i, m[0], Number(m[0])));
+  }
+  // 「3 个百分点」:小整数同样被当序号跳过了,补上(按百分数核)
+  for (const m of line.matchAll(/(?<![\w.:])-?\d+(?:\.\d+)?(?=\s*个?百分点)/g)) {
+    const i = m.index!;
+    if (seen.has(i) || seen.has(i + 1)) continue;
     seen.add(i);
     out.push(classify(line, i, m[0], Number(m[0])));
   }
