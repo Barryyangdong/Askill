@@ -436,7 +436,7 @@ def em_zt_pools(result: list, ctx: dict) -> dict:
     # 🔴 逐只明细默认放全(上限 1000)。原来默认 150:行情火热的日子涨停两三百只,复盘页拿今天涨停池和昨日涨停池
     #    对"谁晋级了",被截掉的那些会被算成"没晋级",数字偏低还不报错。真被截了就标 partial 说出来。
     limit = int(ctx["args"].get("limit", 1000))
-    evs += rows_fields(ctx, result, specs, period_of=lambda r: period, key_of=lambda r: str(r.get("code")), note_of=lambda r: f"{r.get('code')} {r.get('name')} {r.get('industry','')} {r.get('zt_stat','')} 首封 {r.get('first_seal', r.get('y_first_seal', ''))}",
+    evs += rows_fields(ctx, result, specs, period_of=lambda r: period, key_of=lambda r: str(r.get("code")), note_of=lambda r: f"{r.get('code')} {r.get('name')} {r.get('industry','')} {r.get('zt_stat','')} " + (f"昨日最后封板 {r['y_last_seal']}" if "y_last_seal" in r else f"首封 {r.get('first_seal', '')}"),
                        limit=limit)
     if len(result) > limit:
         return out(evs, extra={"pool": prefix, "date": period, "rows_total": len(result), "rows_returned": limit}, status="partial",
