@@ -186,7 +186,7 @@ def _cli(*args):
 
 def test_cli_and_tool_registration():
     rc, out = _cli("earnings_reaction", "--args", json.dumps({"klines": KLINES, "events": EVENTS}), "--evidence", "ev-aaaaaa")
-    assert rc == 0 and out["calc_version"] == "0.5.0"
+    assert rc == 0 and out["calc_version"] == "0.5.1"
     assert out["output"]["display"] == "5.00%" and out["output"]["details"]["reactions"][1]["display"] == "3.00%"
     rc, out = _cli("earnings_reaction", "--args", json.dumps({"klines": KLINES, "events": EVENTS[1:3]}))
     assert rc == 2 and out["output"]["display"] is None

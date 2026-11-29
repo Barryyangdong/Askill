@@ -14,7 +14,7 @@ import math
 import re
 from typing import Any, Iterable, Literal, Optional, overload
 
-CALC_VERSION = "0.5.0"  # 0.5.0:金额单位支持美元 / 港元(币种不同须带汇率),新增 fx_convert / ttm_from_ytd / ttm_yoy_from_ytd,forward_pe 可带单位核对币种;0.4.0:新增 earnings.py(earnings_reaction / earnings_surprise);0.3.2:output 增 display 展示字符串(cli 层附加,公式层不变);0.3.1:ratio;0.3.0:新增 technical_indicators / chip_distribution 与 history_json 序列输入
+CALC_VERSION = "0.5.1"  # 0.5.1:technical_indicators 的 RSI 改为通达信 SMA(X,N,1) 口径;0.5.0:金额单位支持美元 / 港元(币种不同须带汇率),新增 fx_convert / ttm_from_ytd / ttm_yoy_from_ytd,forward_pe 可带单位核对币种;0.4.0:新增 earnings.py(earnings_reaction / earnings_surprise);0.3.2:output 增 display 展示字符串(cli 层附加,公式层不变);0.3.1:ratio;0.3.0:新增 technical_indicators / chip_distribution 与 history_json 序列输入
 
 UNIT_TO_YUAN = {"元": 1.0, "万元": 1e4, "亿元": 1e8}
 # 金额单位 → (币种, 倍数)。人民币沿用「元」的写法,美元 / 港元按币种名写

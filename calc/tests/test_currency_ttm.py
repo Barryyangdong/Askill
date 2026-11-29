@@ -256,5 +256,5 @@ def test_cli_ttm_from_ytd_display():
     args = json.dumps({"cumulative": APPLE, "end_period": "2025-09-28..2025-12-27", "unit": "亿美元", "money": True})
     p = subprocess.run([sys.executable, CLI, "ttm_from_ytd", "--args", args, "--evidence", "ev-aaaaaa"], capture_output=True, text=True)
     out = json.loads(p.stdout)
-    assert p.returncode == 0 and out["calc_version"] == "0.5.0"
+    assert p.returncode == 0 and out["calc_version"] == "0.5.1"
     assert out["output"]["display"] == "431.90 亿美元"

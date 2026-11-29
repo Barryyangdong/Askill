@@ -1,13 +1,13 @@
 """技术指标与筹码分布(Phase 1 M2-calc 迁移):确定性纯函数,输入为 K 线行列表(由 cli.py 的 history_json 从 raw/ 确定性加载并记 sha256),
 输出与其它 calc 函数同契约 {status, value, unit, reason, details}。不做任何解读(方向 / 买卖信号),只给数值。
 算法与 a-stock-data / global-stock-data SKILL.md 的参考实现一致:MA 简单均线;EMA 以首值为种子、k=2/(n+1);MACD dif=EMA12−EMA26,dea=EMA9(dif),hist=(dif−dea)×2;
-RSI 简单平均(非 Wilder);KDJ 初值 50、RSV 按 n 日高低;BOLL 总体标准差;筹码分布 = 首日播种全部流通筹码 + 逐日按换手率 × decay 衰减并按三角分布注入。"""
+RSI 按通达信 / 同花顺口径 SMA(X,N,1) 递推(details.rsi_method = "tdx_sma");KDJ 初值 50、RSV 按 n 日高低;BOLL 总体标准差;筹码分布 = 首日播种全部流通筹码 + 逐日按换手率 × decay 衰减并按三角分布注入。"""
 from __future__ import annotations
 
 import math
 import re
 from datetime import date
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from calc.formulas import CalcInputError, _err, _num, _res
 
@@ -88,6 +88,14 @@ def _ema(values: list[float], period: int) -> list[float]:
     return out
 
 
+def _sma_cn(xs: List[float], n: int) -> float:
+    """通达信 SMA(X,N,1):Y = (X + (N−1)·Y′) / N,首值取 X 的第一项。"""
+    y = xs[0]
+    for x in xs[1:]:
+        y = (x + (n - 1) * y) / n
+    return y
+
+
 def technical_indicators(klines, ma=(5, 10, 20, 60), ema=(12, 26), macd=(12, 26, 9), rsi=(6, 12, 24), kdj=(9, 3, 3), boll=(20, 2.0), min_points: int = MIN_POINTS) -> dict:
     """最新一根的 MA / EMA / MACD / RSI / KDJ / BOLL。value = 最新收盘价(单位随输入,不换算);全部指标在 details。K 线少于 min_points → not_meaningful。"""
     try:
@@ -122,16 +130,19 @@ def technical_indicators(klines, ma=(5, 10, 20, 60), ema=(12, 26), macd=(12, 26,
     dif = [a - b for a, b in zip(_ema(closes, f), _ema(closes, s))]
     dea = _ema(dif, g)
     det["macd"] = {"dif": dif[-1], "dea": dea[-1], "hist": (dif[-1] - dea[-1]) * 2}
-    changes = [0.0] + [closes[i] - closes[i - 1] for i in range(1, n)]
-    gains, losses = [max(c, 0.0) for c in changes], [max(-c, 0.0) for c in changes]
+    # RSI 按国内行情软件(通达信 / 同花顺)口径:SMA(MAX(C−LC,0),N,1) ÷ SMA(ABS(C−LC),N,1) × 100,
+    # SMA(X,N,1) 递推 Y = (X + (N−1)·Y′) / N,首值取第一个变动。以前用最近 N 日简单平均(Cutler 版),RSI24 能差十几个点
+    changes = [closes[i] - closes[i - 1] for i in range(1, n)]
     rsi_out: Dict[str, Optional[float]] = {}
     for p in rsi_p:
         if n - 1 < p:
             rsi_out[f"rsi{p}"] = None
             continue
-        ag, al = sum(gains[-p:]) / p, sum(losses[-p:]) / p
-        rsi_out[f"rsi{p}"] = 100.0 if al == 0 else 100 - 100 / (1 + ag / al)
+        up = _sma_cn([max(c, 0.0) for c in changes], p)
+        mv = _sma_cn([abs(c) for c in changes], p)
+        rsi_out[f"rsi{p}"] = 100.0 if mv == 0 else up / mv * 100   # 一直没动:沿用旧约定给 100
     det["rsi"] = rsi_out
+    det["rsi_method"] = "tdx_sma"
     kn, m1, m2 = kdj_p
     kv, dv = 50.0, 50.0
     kdj_out = None
