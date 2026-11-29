@@ -26,7 +26,7 @@ import { DataState } from "./ui/DataState";
 import { EChart } from "./ui/EChart";
 import { chartTokens } from "./ui/echartsTheme";
 import { useThemeVersion } from "./ui/chartPalette";
-import { formatCombo } from "../../../core/lib/hotkeys";
+import { formatCombo, isImeComposing } from "../../../core/lib/hotkeys";
 
 export const DRAWER_WIDTH = 480;
 
@@ -54,7 +54,7 @@ export function StockDrawer() {
   useEffect(() => {
     if (!current) return;
     const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || isImeComposing(e)) return;
       if (document.querySelector("[data-overlay-open]")) return;
       e.preventDefault();
       close();

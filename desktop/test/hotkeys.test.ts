@@ -90,3 +90,74 @@ test("表格行导航：J/K、方向键、Home/End，到头不越界", () => {
   assert.equal(nextRow(2, 5, "x"), null);
   assert.equal(nextRow(-1, 0, "j"), null);
 });
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { dispatchKeyDown, isImeComposing } from "../src/core/lib/hotkeys.ts";
+
+const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "src");
+const ev = (key: string, extra: Record<string, unknown> = {}) => {
+  const e = { key, target: body, defaultPrevented: false, preventDefault() { e.defaultPrevented = true; }, ...extra };
+  return e;
+};
+const entry = (spec: string, fn: (e: never) => void | boolean, options = {}) => ({ combos: parseCombo(spec), handler: { current: fn }, options });
+
+test("handler 返回 false：不吞键，交给同键的其他登记、再交给键盘精灵", () => {
+  const got: string[] = [];
+  const env = (entries: ReturnType<typeof entry>[]) => ({ entries, pending: null, now: 0, isMac: false, unhandled: (e: { key: string }) => { got.push(`elf:${e.key}`); return true; } });
+  const e1 = ev("k");
+  dispatchKeyDown(e1, env([entry("k", () => { got.push("older"); }), entry("k", () => false)]));
+  assert.deepEqual(got, ["older"], "新登记的不管，就交给先登记的");
+  assert.equal(e1.defaultPrevented, true);
+  got.length = 0;
+  const e2 = ev("k");
+  dispatchKeyDown(e2, env([entry("k", () => false)]));
+  assert.deepEqual(got, ["elf:k"], "都不管就进键盘精灵，k 不会丢");
+});
+
+test("输入法组字时任何快捷键都不触发", () => {
+  const fired: string[] = [];
+  const env = { entries: [entry("i", () => { fired.push("i"); }), entry("enter", () => { fired.push("enter"); })], pending: null, now: 0, isMac: false, unhandled: () => { fired.push("elf"); return true; } };
+  dispatchKeyDown(ev("i", { isComposing: true }), env);
+  dispatchKeyDown(ev("Process"), env);
+  dispatchKeyDown(ev("Enter", { keyCode: 229 }), env);
+  assert.deepEqual(fired, []);
+  assert.ok(isImeComposing({ key: "Enter", nativeEvent: { isComposing: true } }), "React 合成事件看 nativeEvent");
+  assert.ok(!isImeComposing({ key: "Enter", nativeEvent: { isComposing: false } }));
+});
+
+test("全局快捷键不占拼音首字母：没有 G 序列，单字母只用拼音不会打头的 i / u / v；gjzq、gtja 整串进键盘精灵", () => {
+  const src = fs.readFileSync(path.join(SRC, "verticals/finance/components/GlobalHotkeys.tsx"), "utf8");
+  assert.ok(!/registerHotkey\(`g /.test(src) && !/useHotkey\(\s*"g /.test(src), "不再登记 G 加字母的跳转");
+  const specs = [...src.matchAll(/useHotkey\(\s*(\[[^\]]*\]|"[^"]*")/g)].flatMap((m) => [...m[1]!.matchAll(/"([^"]+)"/g)].map((x) => x[1]!));
+  assert.ok(specs.length >= 4);
+  for (const s of specs) {
+    assert.ok(!/\s/.test(s.trim()), `不用序列：${s}`);
+    if (/^[a-z]$/.test(s)) assert.ok("iuv".includes(s), `单字母 ${s} 会吞掉以它开头的拼音`);
+  }
+  const typed: string[] = [];
+  const entries = specs.map((s) => entry(s, () => { typed.push(`hotkey:${s}`); }));
+  let pending: { combo: ReturnType<typeof parseCombo>[number]; at: number } | null = null;
+  for (const k of ["g", "j"]) {
+    pending = dispatchKeyDown(ev(k), { entries, pending, now: 0, isMac: false, unhandled: (e: { key: string }) => { typed.push(e.key); return true; } }).pending;
+  }
+  assert.deepEqual(typed, ["g", "j"], "第一个字母就打开精灵，后面的字母进精灵的输入框");
+});
+
+test("题材页的 J / K 只在题材页焦点区域里生效，别处留给键盘精灵", () => {
+  const src = fs.readFileSync(path.join(SRC, "verticals/finance/shortline/ThemeReview.tsx"), "utf8");
+  assert.match(src, /useHotkey\("j",[^\n]*inDesk\(e\)/);
+  assert.match(src, /useHotkey\("k",[^\n]*inDesk\(e\)/);
+});
+
+test("所有自己处理按键的地方都先看输入法是否在组字", () => {
+  const files: string[] = [];
+  const walk = (d: string) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else if (/\.(tsx?|jsx?)$/.test(f.name)) files.push(p); } };
+  walk(SRC);
+  const missing = files.filter((f) => {
+    const s = fs.readFileSync(f, "utf8");
+    return /onKeyDown=|["']keydown["']/.test(s) && !s.includes("isImeComposing");
+  }).map((f) => path.relative(SRC, f));
+  assert.deepEqual(missing, []);
+});

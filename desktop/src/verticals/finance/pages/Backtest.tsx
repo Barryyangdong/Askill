@@ -19,6 +19,7 @@ import { appendixMarkdown, parseBacktestView, type BacktestView } from "@/lib/ba
 import { useAiPage } from "../../../core/ai/pageContext";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { maskPrivateText } from "@/lib/privacy";
+import { isImeComposing } from '../../../core/lib/hotkeys';
 
 interface Message { id: string; role: "user" | "agent"; content: string }
 // #34：明文局域网页面不提供 crypto.randomUUID；这里只生成 UI 标识，不作为鉴权凭据。
@@ -194,7 +195,7 @@ function BacktestWorkspace() {
         <div className="ai-composer border-t border-border/60 p-4">
           <div className="ai-input flex items-end gap-3 rounded-2xl border border-border p-2 focus-within:border-primary/60">
             <textarea value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); }
+              if (e.key === "Enter" && !e.shiftKey && !isImeComposing(e)) { e.preventDefault(); void send(); }
             }} disabled={running} rows={2}
               placeholder="例如：验证过去五年，某个均线策略在贵州茅台上是否跑赢买入持有…（Shift+Enter 换行）"
               className="max-h-36 min-h-[52px] flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none placeholder:text-3 disabled:opacity-50" />

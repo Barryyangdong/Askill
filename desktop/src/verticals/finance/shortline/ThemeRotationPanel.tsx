@@ -17,6 +17,7 @@ import { columnLeaders, heatAlpha, heatInk, heatLevel } from "./rotationHeat";
 import { Section } from "./FactsPanels";
 import { finite, safeArray } from "./format";
 import type { RotationDay, RotationTheme, ThemeRotationResult } from "./types";
+import { isImeComposing } from "../../../core/lib/hotkeys";
 
 export const ROTATION_CALIBER =
   "题材 = 同花顺涨停揭秘的涨停原因按「+」拆出的标签(去掉国企改革、破净这类属性词),和题材事件树同一套;一只票可以同时算进几个题材。\n" +
@@ -101,7 +102,7 @@ function Row({ t, max, dates, metric, rail, stats, leaders, ...selection }: Matr
 
 function navigateMatrix(event: KeyboardEvent<HTMLTableElement>) {
   const source = event.target;
-  if (!(source instanceof HTMLButtonElement) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (!(source instanceof HTMLButtonElement) || isImeComposing(event) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   const row = source.closest<HTMLTableRowElement>("tr[data-topic]");
   if (!row || !["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(event.key)) return;
   event.preventDefault();

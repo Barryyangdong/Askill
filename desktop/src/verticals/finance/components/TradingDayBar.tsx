@@ -9,7 +9,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTradingDay } from "@/lib/tradingDay";
 import { dayLabel, monthGrid, selectable, stepTradingDay, type MonthCell } from "@/lib/tradingCalendar";
-import { formatCombo } from "../../../core/lib/hotkeys";
+import { formatCombo, isImeComposing } from "../../../core/lib/hotkeys";
 
 const WEEK_HEAD = ["一", "二", "三", "四", "五", "六", "日"];
 
@@ -103,6 +103,7 @@ function TradingCalendarPopover({ onClose, anchor, alignRight = false }: { onClo
   return (
     <div ref={ref} role="dialog" aria-label="选择交易日"
       onKeyDown={(e) => {
+        if (isImeComposing(e)) return;
         const steps: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
         if (e.key in steps) { e.preventDefault(); moveCursor(steps[e.key]!); }
         else if (e.key === "PageUp") { e.preventDefault(); shiftMonth(-1); }
@@ -130,7 +131,7 @@ function TradingCalendarPopover({ onClose, anchor, alignRight = false }: { onClo
           return (
             <button key={c.day} type="button" data-day={c.day} tabIndex={c.day === cursor ? 0 : -1}
               disabled={!ok} onClick={() => pick(c)}
-              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(c); } }}
+              onKeyDown={(e) => { if (!isImeComposing(e) && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); pick(c); } }}
               aria-current={current ? "date" : undefined}
               aria-label={`${c.day}${c.status === "closed" ? " 休市" : c.status === "weekend" ? " 周末" : c.status === "future" ? " 未到" : c.status === "assumed" ? "（未核对）" : ""}`}
               className={cn(

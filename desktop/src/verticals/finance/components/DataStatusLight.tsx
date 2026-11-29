@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { LIGHT_LABEL, dataLight, useConnectivity, type LightState } from "@/lib/connectivity";
 import { useTradingDay } from "@/lib/tradingDay";
 import { sessionPhaseNow } from "@/lib/tradingCalendar";
+import { isImeComposing } from "../../../core/lib/hotkeys";
 
 const MonitorStatus = lazy(() => import("./MonitorStatus").then((m) => ({ default: m.MonitorStatus })));
 const MarketCoverage = lazy(() => import("./MarketCoverage").then((m) => ({ default: m.MarketCoverage })));
@@ -34,7 +35,7 @@ export function DataStatusLight({ compact = false }: { compact?: boolean }) {
   useEffect(() => {
     if (!open) return;
     const down = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); setOpen(false); } };
+    const key = (e: KeyboardEvent) => { if (!isImeComposing(e) && e.key === "Escape") { e.preventDefault(); setOpen(false); } };
     document.addEventListener("mousedown", down);
     document.addEventListener("keydown", key);
     return () => { document.removeEventListener("mousedown", down); document.removeEventListener("keydown", key); };

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { CalendarDays, ChevronDown, RefreshCw } from 'lucide-react';
 import type { FrameChoice } from '@/lib/mentorViewpoint';
+import { isImeComposing } from '../../../core/lib/hotkeys';
 
 const beijingTimestamp = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -53,7 +54,7 @@ export function MentorResearchTime({
       if (event.target instanceof Node && !picker.current?.contains(event.target)) setOpen(false);
     }
     function escape(event: KeyboardEvent) {
-      if (event.key === 'Escape') { event.preventDefault(); dismiss(); }
+      if (!isImeComposing(event) && event.key === 'Escape') { event.preventDefault(); dismiss(); }
     }
     document.addEventListener('pointerdown', outside);
     document.addEventListener('focusin', outside);

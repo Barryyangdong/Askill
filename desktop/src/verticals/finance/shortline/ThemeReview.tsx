@@ -23,7 +23,7 @@ import type { BoardLadderResult, ThemeRotationResult, ThemesResult } from "./typ
 import type { ViewTabProps } from "./WeeklyTab";
 import { useThemeHistoryMembers } from "./themeHistoryMembers";
 import { StockLink } from "@/components/StockLink";
-import { useHotkey } from "../../../core/lib/hotkeys";
+import { isImeComposing, useHotkey } from "../../../core/lib/hotkeys";
 import "./themeReviewDesk.css";
 
 const rotationIds = ["rotation"];
@@ -225,7 +225,7 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
                       {linked ? <button type="button" aria-label={"查看" + label + "详情"} aria-expanded={expanded} aria-controls={detailId} data-member={stock.code}
                         className="stock-name block text-left hover:underline"
                         onKeyDown={e => {
-                          if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+                          if (isImeComposing(e) || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
                           e.preventDefault();
                           showAdjacent(index + (e.key === "ArrowDown" ? 1 : -1));
                         }}>{label}</button>
@@ -402,8 +402,8 @@ export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selec
     });
   };
   // J / K（或焦点不在表格里时的 ↑ / ↓）：在矩阵里切题材，右侧跟着换；矩阵里方向键仍按格子走。
-  // J / K 走全局快捷键表（useHotkey，页面后登记先拿到），不然会被键盘精灵当成拼音输入打开命令面板；
-  // 焦点在成分股表里时由表格自己的行导航先处理（defaultPrevented，这里不再动）。
+  // 🔴 J / K 只在焦点落在题材页里（题材导航、详情）时生效：焦点在页面外（body、顶栏）时敲 jd、kdxf 是在用键盘精灵搜股票，
+  //    返回 false 让全局快捷键表把键原样交给精灵。焦点在成分股表里时由表格自己的行导航先处理（defaultPrevented，这里不再动）。
   const currentName = useRef(name);
   currentName.current = name;
   const moveTopic = (step: number): boolean => {
@@ -420,11 +420,13 @@ export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selec
   };
   const moveRef = useRef(moveTopic);
   moveRef.current = moveTopic;
-  const inDialog = (e: KeyboardEvent) => e.target instanceof HTMLElement && Boolean(e.target.closest("[role='dialog']"));
-  useHotkey("j", (e) => !inDialog(e) && moveRef.current(1), { description: "下一个题材", group: "题材" });
-  useHotkey("k", (e) => !inDialog(e) && moveRef.current(-1), { description: "上一个题材", group: "题材" });
+  const desk = useRef<HTMLDivElement>(null);
+  const inDesk = (e: KeyboardEvent) => e.target instanceof HTMLElement && Boolean(desk.current?.contains(e.target)) && !e.target.closest("[role='dialog']");
+  useHotkey("j", (e) => inDesk(e) && moveRef.current(1), { description: "下一个题材（焦点在题材页里）", group: "题材" });
+  useHotkey("k", (e) => inDesk(e) && moveRef.current(-1), { description: "上一个题材（焦点在题材页里）", group: "题材" });
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (isImeComposing(event)) return;
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
       const target = event.target instanceof HTMLElement ? event.target : null;
@@ -446,7 +448,7 @@ export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selec
     ["涨停", node?.limit_up ?? trend?.series[index], "up"], ["首板", node?.first_boards], ["连板", node?.consec_boards],
     ["最高板", node?.highest ?? trend?.highest[index]], ["炸板", node?.broken], ["跌停", node?.limit_down, "down"], ["最早首封", node?.first_seal ? hhmm(node.first_seal) : null],
   ];
-  return <div className="theme-review-desk" data-pane={pane}>
+  return <div ref={desk} className="theme-review-desk" data-pane={pane}>
     <div className="theme-desk-columns">
       <aside ref={rail} aria-label="题材导航" className="theme-desk-rail panel">
         <div className="theme-desk-source">
@@ -454,7 +456,7 @@ export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selec
             onChange={key => setDirectory(key === "directory")} options={[{ key: "matrix", label: "轮动矩阵" }, { key: "directory", label: "题材目录" }]} />
           {!directory && <Tabs variant="segment" size="sm" label="窗口" value={longWindow ? "10" : "5"} className="ml-auto"
             onChange={key => onWindowChange?.(key === "10")} options={[{ key: "5", label: "近 5 日" }, { key: "10", label: "近 10 日" }]} />}
-          {!directory && <InfoTip label="矩阵口径"><span className="block">J / K 或 ↑ / ↓ 切换题材，矩阵里方向键按格子走。</span><span className="mt-1 block whitespace-pre-line">{ROTATION_CALIBER}</span></InfoTip>}
+          {!directory && <InfoTip label="矩阵口径"><span className="block">焦点在题材页里时 J / K 或 ↑ / ↓ 切换题材，矩阵里方向键按格子走。</span><span className="mt-1 block whitespace-pre-line">{ROTATION_CALIBER}</span></InfoTip>}
         </div>
         <div hidden={directory} className="theme-matrix-slot">
           {longWindow && !extendedNow?.panel && <p role="status" className="px-3 pt-2 text-caption text-3">{extendedNow ? "十日数据暂未取得，当前显示近 5 日。" : "正在补齐近 10 个交易日…"}</p>}

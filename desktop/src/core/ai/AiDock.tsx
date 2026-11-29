@@ -17,7 +17,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState, type Keyboard
 import { Trash2, X } from "lucide-react";
 
 import { cn } from "../lib/cn";
-import { useHotkey, formatCombo } from "../lib/hotkeys";
+import { useHotkey, formatCombo, isImeComposing } from "../lib/hotkeys";
 import { AiComposer, AiMessages } from "./AiMessages";
 import { DOCK_MAX, DOCK_MIN, useAiDockState } from "./dockState";
 import { draftFor, useAiDraftInbox, useAiWired, useCurrentAiPage, type AiPage } from "./pageContext";
@@ -154,7 +154,7 @@ export function AiDock({ send, configured, copy, renderReplyActions, renderReply
     });
   }, [open]);
   const onKeyDown = (e: ReactKeyboardEvent) => {
-    if (e.key !== "Escape" || e.defaultPrevented) return;
+    if (e.key !== "Escape" || e.defaultPrevented || isImeComposing(e)) return;
     e.preventDefault();
     setOpen(false);
     if (opener.current?.isConnected) opener.current.focus();

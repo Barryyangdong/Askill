@@ -14,6 +14,7 @@ import { playerControl, type Contest, type AnalysisResult } from "../lib/playerA
 import { storageGet, storageSet } from "../lib/storage";
 import { listPlayerTableDrafts } from "../lib/playerTableDrafts";
 import { usePrivacyMode } from "../hooks/usePrivacyMode";
+import { isImeComposing } from "../../../core/lib/hotkeys";
 
 const lastScope="player-analysis-last-scope";
 export function PlayerAnalysis(){
@@ -139,7 +140,7 @@ function ParticipantWorkspace({membership,matches,onRefresh,onManage,epoch}:{mem
         <div className="mt-3 flex flex-wrap items-end gap-3">
       <label className={controls}>累计收益榜分组<select className={playerControl} value={basis} onChange={e=>update({rankBasis:e.target.value})}><option value="previous">按上一交易日</option><option value="today">按所选交易日</option></select></label>
       <label className={controls}>前后组范围<select className={playerControl} value={pct?"pct":"count"} onChange={e=>update(e.target.value==="pct"?{groupPct:"10",groupSize:null}:{groupSize:"20",groupPct:null})}><option value="count">前后 N 名</option><option value="pct">前后百分比</option></select></label>
-      <label className={controls}>{pct?"每组百分比（%）":"每组人数"}<input key={(pct?"p":"n")+size} type="number" min={1} max={pct?50:10000} defaultValue={size} className={playerControl+" w-24"} onBlur={e=>{const v=Number(e.target.value);if(Number.isSafeInteger(v)&&v>0&&v<=(pct?50:10000)&&v!==Number(size))update({[pct?"groupPct":"groupSize"]:String(v)});else e.target.value=size;}} onKeyDown={e=>{if(e.key==="Enter")e.currentTarget.blur();}}/></label>
+      <label className={controls}>{pct?"每组百分比（%）":"每组人数"}<input key={(pct?"p":"n")+size} type="number" min={1} max={pct?50:10000} defaultValue={size} className={playerControl+" w-24"} onBlur={e=>{const v=Number(e.target.value);if(Number.isSafeInteger(v)&&v>0&&v<=(pct?50:10000)&&v!==Number(size))update({[pct?"groupPct":"groupSize"]:String(v)});else e.target.value=size;}} onKeyDown={e=>{if(e.key==="Enter"&&!isImeComposing(e))e.currentTarget.blur();}}/></label>
       {result&&<label className={controls}>数据版本<select className={playerControl} value={params.get("revision")||""} onChange={e=>update({revision:e.target.value,asOf:null})}><option value="">最新（v{result.versions[0]?.revision??result.revision}）</option>{result.versions.map(v=><option key={v.revision} value={v.revision}>v{v.revision} · {v.importedAt.slice(0,10)}</option>)}</select></label>}</div></details></>}
     </GlassCard>}
     {pick&&firstDay&&!params.has("rankBasis")&&<p className="text-sm text-muted-foreground">本地尚无更早快照，当前按 {date} 的榜单分组。 <button className="text-primary" onClick={onManage}>查看同步与历史补采</button></p>}

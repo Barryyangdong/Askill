@@ -25,6 +25,7 @@ import { currencyRank, sortRows, type SortDir, type SortValue } from "@/lib/tabl
 import { abnormalContext, type AbnormalResult } from "@/lib/abnormal";
 import { cn } from "@/lib/utils";
 import { signClass } from "@/components/ui/numFormat";
+import { isImeComposing } from "../../../core/lib/hotkeys";
 
 // A 股红涨绿跌（与整个看板一致）。
 const color = (v: number | null | undefined) =>
@@ -254,7 +255,7 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void add();
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !isImeComposing(e)) void add();
             }}
             rows={2}
             placeholder={"如：600519 茅台 AAPL 腾讯\n000858, gzmt, 09988.HK"}

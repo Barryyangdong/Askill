@@ -155,7 +155,7 @@ test("输入代码的页面都接上了同一个搜索框", () => {
   assert.doesNotMatch(src("lib/watchlist.ts"), /addCodes|parseCodes/);
   const box = src("components/SymbolSearch.tsx");
   assert.match(box, /runTool<unknown>\("search", \{ query: q \}/);
-  assert.match(box, /isComposing/, "中文输入法选字时的回车不算");
+  assert.match(box, /isImeComposing\(e\)/, "中文输入法选字时的回车不算");
   assert.doesNotMatch(box, /bg-popover/, "没有 popover 这个颜色");
   assert.match(box, /createPortal\(/, "下拉挂到 body 上：卡片带毛玻璃各自成层，留在卡片里会被后面的卡片盖住");
   assert.doesNotMatch(box, /absolute left-0 top-full/);

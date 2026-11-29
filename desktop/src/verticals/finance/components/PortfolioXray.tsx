@@ -13,6 +13,7 @@ import {
   bucketMembers, correlationOption, DEFAULT_THRESHOLDS, findBreaches, NON_INDUSTRY_BUCKETS, parseThresholds, parseXray, pct, riskShareOption,
   THRESHOLDS_KEY, type XrayBreach, type XrayGroup, type XrayResult, type XrayThresholds,
 } from "@/lib/xrayView";
+import { isImeComposing } from "../../../core/lib/hotkeys";
 
 /** 同一组持仓半小时内不重复体检：历史价格一天才变一次，没必要每次进页面都重取。持仓变没变看 holdingsDrift。 */
 const CACHE_MS = 30 * 60 * 1000;
@@ -153,7 +154,7 @@ function ThresholdEditor({ value, onChange }: { value: XrayThresholds; onChange:
               value={draft[f.key]} inputMode="decimal" placeholder="不提醒" aria-label={`${f.label}提醒线`}
               onChange={(e) => setDraft({ ...draft, [f.key]: e.target.value })}
               onBlur={(e) => commit(f.key, f.unit, e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") commit(f.key, f.unit, (e.target as HTMLInputElement).value); }}
+              onKeyDown={(e) => { if (!isImeComposing(e) && e.key === "Enter") commit(f.key, f.unit, (e.target as HTMLInputElement).value); }}
               className="w-24 rounded-md border border-border bg-background/60 px-2 py-1 font-mono text-sm"
             />
           </FormField>

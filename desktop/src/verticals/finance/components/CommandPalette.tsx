@@ -26,7 +26,7 @@ import { useThemeCatalog } from "@/shortline/themeCatalog";
 import { mentorApi } from "@/lib/distillation";
 import sectorsData from "@/data/sectors.json";
 import { flattenGroups, rankCommands, type CommandItem } from "../../../core/lib/commandSearch";
-import { formatCombo, isElfKey, setKeyboardElf, useHotkey } from "../../../core/lib/hotkeys";
+import { formatCombo, isElfKey, setKeyboardElf, useHotkey, isImeComposing } from "../../../core/lib/hotkeys";
 import { useAiDockState } from "../../../core/ai/dockState";
 
 type Item = CommandItem & (
@@ -89,7 +89,7 @@ export function CommandPalette() {
   // ⌘K：开 / 关
   useHotkey("mod+k", () => { if (useShell.getState().palette.open) closePalette(); else openPalette(""); },
     { description: "命令面板 / 搜索", group: "通用", allowInInput: true });
-  // 键盘精灵：没人处理的数字 / 字母、没接上的 G 序列，都进面板
+  // 键盘精灵：没人处理的数字 / 字母（以及没接上的两键序列），都进面板
   useEffect(() => {
     setKeyboardElf({
       sequenceMiss: (keys) => openPalette(keys),
@@ -219,7 +219,7 @@ function PaletteDialog({ initial, onClose, onHelp, navigate }: { initial: string
   };
 
   const onKey = (e: ReactKeyboardEvent) => {
-    if (e.nativeEvent.isComposing) return;
+    if (isImeComposing(e)) return;
     const down = e.key === "ArrowDown" || (e.ctrlKey && e.key === "n");
     const up = e.key === "ArrowUp" || (e.ctrlKey && e.key === "p");
     if (down || up) { e.preventDefault(); setHi((h) => (flat.length ? (h + (down ? 1 : -1) + flat.length) % flat.length : 0)); return; }

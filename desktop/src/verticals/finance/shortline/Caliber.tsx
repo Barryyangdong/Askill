@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { HelpCircle } from "lucide-react";
 import { plain } from "./format";
+import { isImeComposing } from "../../../core/lib/hotkeys";
 
 /** 「口径」小按钮:点开说明这个数到底怎么算的(分母是谁、算不算平盘…)。Esc 或点空白处关掉。移植自 Vibe AStock */
 export function Caliber({ text }: { text: string }) {
@@ -9,7 +10,7 @@ export function Caliber({ text }: { text: string }) {
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !isImeComposing(e)) setOpen(false); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);

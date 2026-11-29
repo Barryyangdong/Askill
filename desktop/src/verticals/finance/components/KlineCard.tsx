@@ -21,6 +21,7 @@ import {chartEvents} from '../lib/chartEvents';
 import {Link} from 'react-router-dom';
 import { ChartCache, chartRequest, currentChart, intelEntry, looksLikeAShare, type Period, type Adjust } from "../lib/chartRequest";
 import { signClass } from "@/components/ui/numFormat";
+import { isImeComposing } from '../../../core/lib/hotkeys';
 
 // Memory-only, bounded reuse. Never persist quote data or cache failures.
 const chartCache = new ChartCache<KlineResult>();
@@ -163,7 +164,7 @@ export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, 
       {asOf && sourceView && sourceView.last < asOf && <p role="status" className="text-xs text-warning">{asOf} 缺少日线，最后可用交易日为 {sourceView.last}。</p>}
       {replayActive && sourceView && !view && <p role="alert" className="text-xs text-warning">当前序列不满足回看要求，请刷新后重试。</p>}
       {replayActive && view && sourceView && <div tabIndex={0} aria-label="逐日回看控制，左右方向键切换交易日" onKeyDown={e=>{
-        if(e.target!==e.currentTarget)return;
+        if(e.target!==e.currentTarget||isImeComposing(e))return;
         if(e.key==='ArrowLeft'){e.preventDefault();setStep(Math.max(0,replayIndex-1));}
         if(e.key==='ArrowRight'){e.preventDefault();setStep(Math.min(sourceView.bars-1,replayIndex+1));}
       }} className="mb-3 flex flex-wrap items-center gap-3 rounded border border-border p-3 text-xs">

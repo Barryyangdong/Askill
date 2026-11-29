@@ -11,7 +11,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
-import { isTypingTarget } from "./hotkeys.ts";
+import { isImeComposing, isTypingTarget } from "./hotkeys.ts";
 
 /** 按一个键之后当前行到哪：纯函数。返回 null = 这个键不归行导航管 */
 export function nextRow(current: number, count: number, key: string): number | null {
@@ -53,6 +53,7 @@ export function useRowNav({ count, onOpen, onActiveChange }: RowNavOptions) {
   }, [active]);
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLElement>) => {
+    if (isImeComposing(e)) return;
     if (e.metaKey && e.key !== "Enter") return;
     if (e.ctrlKey && e.key !== "Enter") return;
     if (e.altKey || isTypingTarget(e.target)) return;

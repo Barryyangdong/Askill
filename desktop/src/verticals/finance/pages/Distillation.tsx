@@ -10,6 +10,7 @@ import { MentorMaterials } from '@/components/MentorMaterials';
 import { archiveResources, ArchiveLink, ForumPractice, MentorDialogues, MentorRecords } from '@/components/MentorArchive';
 import { choices, mentorApi, type Attempt, type Choice, type Decision, type Lesson, type Market, type Mentor, type Plan, type Profile } from '@/lib/distillation';
 import './mentorDesk.css';
+import { isImeComposing } from '../../../core/lib/hotkeys';
 
 const panel = 'rounded-lg border border-border bg-card p-4 sm:p-5 space-y-3';
 const field = 'w-full rounded border border-border bg-background px-3 py-2 text-sm';
@@ -358,7 +359,7 @@ export function MentorPicker({items, current, onSelect, onCreate, onImported}: {
       if (event.target instanceof Node && !picker.current?.contains(event.target)) setMenu(null);
     }
     function escape(event: KeyboardEvent) {
-      if (event.key === 'Escape') { setMenu(null); trigger.current?.focus(); }
+      if (event.key === 'Escape' && !isImeComposing(event)) { setMenu(null); trigger.current?.focus(); }
     }
     document.addEventListener('pointerdown', dismiss);
     document.addEventListener('keydown', escape);

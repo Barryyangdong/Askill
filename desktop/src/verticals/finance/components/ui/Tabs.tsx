@@ -1,6 +1,7 @@
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
+import { isImeComposing } from "../../../../core/lib/hotkeys";
 
 export interface TabOption<T extends string> {
   key: T;
@@ -31,6 +32,7 @@ export function Tabs<T extends string>({ variant = "segment", value, options, on
   const ref = useRef<HTMLDivElement>(null);
   const enabled = options.filter((o) => !o.disabled);
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (isImeComposing(e)) return;
     const i = enabled.findIndex((o) => o.key === value);
     const next = e.key === "ArrowRight" ? enabled[(i + 1) % enabled.length]
       : e.key === "ArrowLeft" ? enabled[(i - 1 + enabled.length) % enabled.length]

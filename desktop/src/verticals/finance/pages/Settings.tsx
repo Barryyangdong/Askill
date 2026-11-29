@@ -18,6 +18,7 @@ import { SecContactCard } from "@/components/SecContactCard";
 import { VaImportCard } from "@/components/VaImportCard";
 import { PreferenceBackup } from "@/components/PreferenceBackup";
 import { API_PORT, PRODUCT_NAME, PRODUCT_TAGLINE, REPO_URL } from "@/lib/brand";
+import { isImeComposing } from "../../../core/lib/hotkeys";
 
 /**
  * 「接入 AI」—— Agent 运行时是产品的一部分；用户只在这里选择模型、填自己的 key。
@@ -95,7 +96,7 @@ function WorkBuddyLocation({ status, onSave }: { status: LocalAgentStatus | unde
       )}
       <div className="flex flex-wrap gap-2">
         <input value={value} onChange={(e) => { setValue(e.target.value); setError(""); }}
-          onKeyDown={(e) => { if (e.key === "Enter" && value.trim() && !busy) void submit(value); }}
+          onKeyDown={(e) => { if (e.key === "Enter" && !isImeComposing(e) && value.trim() && !busy) void submit(value); }}
           placeholder={"例如 D:\\Program Files\\WorkBuddy"} aria-label="WorkBuddy 安装位置"
           className={`${INPUT} min-w-0 flex-1 font-mono text-xs`} />
         <button onClick={() => void submit(value)} disabled={busy || !value.trim()}

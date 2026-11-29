@@ -5,6 +5,8 @@
  * - 写法：`"mod+k"`（Mac 是 ⌘，其余是 Ctrl）、`"["`、`"shift+enter"`、`"?"`、两键序列 `"g t"`。
  * - 焦点在输入框 / 文本域 / 下拉 / 可编辑区里时不触发，除非登记时写了 `allowInInput`（⌘K、⌘J 这类）。
  * - 后登记的优先（打开的浮层比页面先拿到 Esc）；一个键被处理了就不再往下传。
+ *   handler 返回 false = 「这次不归我管」：接着交给同一个键的其他登记，最后交给键盘精灵。
+ * - 输入法正在组字（isComposing / Process / keyCode 229）时任何快捷键都不触发；页面自己的 onKeyDown 用 `isImeComposing` 判断。
  * - 速查浮层（?）读 `listHotkeys()`：只列写了 `description` 的。
  *
  * 🔴 Core：这里不认识任何页面和行业词，只管键。
@@ -57,6 +59,14 @@ export function matchCombo(e: KeyLike, c: Combo, isMac: boolean): boolean {
   // 符号键（? [ ] .）的 shift 已经体现在字符里，不再要求一致；但写明了 shift 的（shift+/）必须按着 shift
   if (printable ? c.shift && !e.shiftKey : !!e.shiftKey !== c.shift) return false;
   return true;
+}
+
+/**
+ * 输入法正在组字：这一下按键是给输入法的（拼音选词的回车、空格、Esc、字母），不是快捷键。
+ * 原生事件和 React 合成事件都认（合成事件的 isComposing 在 nativeEvent 上）。
+ */
+export function isImeComposing(e: { isComposing?: boolean; key?: string; keyCode?: number; nativeEvent?: { isComposing?: boolean; keyCode?: number } }): boolean {
+  return Boolean(e.isComposing || e.nativeEvent?.isComposing || e.key === "Process" || e.keyCode === 229 || e.nativeEvent?.keyCode === 229);
 }
 
 /** 正在打字的地方：输入框、文本域、下拉、可编辑区 */
@@ -158,34 +168,51 @@ export function resolveKey(
   return { kind: "none" };
 }
 
-function onKeyDown(e: KeyboardEvent) {
-  if (e.defaultPrevented || e.isComposing || e.key === "Process") return;
-  const isMac = isMacPlatform();
-  const newestFirst = [...entries].reverse();
-  const now = Date.now();
-  if (pending && now - pending.at > SEQUENCE_MS) pending = null;
-  const r = resolveKey(e, newestFirst, { pending: pending?.combo ?? null }, isMac);
-  if (r.kind === "fire") {
-    pending = null;
-    const entry = newestFirst[r.index]!;
-    const result = entry.handler.current(e);
-    if (result !== false && entry.options.preventDefault !== false) e.preventDefault();
-    return;
-  }
-  if (r.kind === "start-sequence") {
-    pending = { combo: r.combo, at: now };
-    e.preventDefault();
-    return;
-  }
-  if (r.kind === "sequence-miss") {
-    pending = null;
-    if (sequenceFallback && e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && !isTypingTarget(e.target)) {
-      e.preventDefault();
-      sequenceFallback(r.first.key + e.key);
+/** 一次按键的分派（onKeyDown 的全部逻辑；测试里传假的事件和登记表） */
+export function dispatchKeyDown(
+  e: KeyLike & { target?: unknown; defaultPrevented?: boolean; isComposing?: boolean; keyCode?: number; preventDefault: () => void },
+  env: {
+    entries: readonly { combos: Combo[]; handler: { current: (e: never) => void | boolean }; options: HotkeyOptions }[];
+    pending: { combo: Combo; at: number } | null;
+    now: number;
+    isMac: boolean;
+    sequenceFallback?: ((keys: string) => void) | null;
+    unhandled?: ((e: never) => boolean) | null;
+  },
+): { pending: { combo: Combo; at: number } | null } {
+  if (e.defaultPrevented || isImeComposing(e)) return { pending: env.pending };
+  let pend = env.pending && env.now - env.pending.at > SEQUENCE_MS ? null : env.pending;
+  let list = [...env.entries].reverse();
+  for (;;) {
+    const r = resolveKey(e, list, { pending: pend?.combo ?? null }, env.isMac);
+    if (r.kind === "fire") {
+      pend = null;
+      const entry = list[r.index]!;
+      const result = entry.handler.current(e as never);
+      // 返回 false：这次不归它管，往下传（同键的其他登记、再到键盘精灵），不吞键
+      if (result === false) { list = list.filter((_, i) => i !== r.index); continue; }
+      if (entry.options.preventDefault !== false) e.preventDefault();
+      return { pending: null };
     }
-    return;
+    if (r.kind === "start-sequence") {
+      e.preventDefault();
+      return { pending: { combo: r.combo, at: env.now } };
+    }
+    if (r.kind === "sequence-miss") {
+      if (env.sequenceFallback && e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && !isTypingTarget(e.target)) {
+        e.preventDefault();
+        env.sequenceFallback(r.first.key + e.key);
+      }
+      return { pending: null };
+    }
+    if (env.unhandled && env.unhandled(e as never)) e.preventDefault();
+    return { pending: pend };
   }
-  if (unhandled && unhandled(e)) e.preventDefault();
+}
+
+function onKeyDown(e: KeyboardEvent) {
+  const r = dispatchKeyDown(e, { entries, pending, now: Date.now(), isMac: isMacPlatform(), sequenceFallback, unhandled });
+  pending = r.pending;
 }
 
 function install() {

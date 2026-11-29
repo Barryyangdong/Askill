@@ -6,6 +6,7 @@ import { backend } from "@/lib/backend";
 import { cn } from "@/lib/utils";
 import { marketOfSymbol, type MarketCode } from "@/lib/marketSymbol";
 import { directCode, MARKET_TAG, liveMatches, matchTag, parseSearch, searchKey, type SearchResult, type SymbolMatch } from "@/lib/symbolSearch";
+import { isImeComposing } from "../../../core/lib/hotkeys";
 
 /** 联想结果缓存十分钟：同一个词来回改不必每次都等东财限流（每次约 1 秒）。 */
 const CACHE_MS = 10 * 60 * 1000;
@@ -97,7 +98,7 @@ export function SymbolSearch({ value, onChange, onPick, onEnter, markets, placeh
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.nativeEvent.isComposing) return;   // 中文输入法选字时的回车不算
+    if (isImeComposing(e)) return;   // 中文输入法选字时的回车不算
     if (open && matches.length) {
       if (e.key === "ArrowDown") { e.preventDefault(); setHi((i) => (i + 1) % matches.length); return; }
       if (e.key === "ArrowUp") { e.preventDefault(); setHi((i) => (i - 1 + matches.length) % matches.length); return; }

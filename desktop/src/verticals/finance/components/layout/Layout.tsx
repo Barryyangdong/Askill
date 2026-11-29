@@ -18,7 +18,7 @@ import { GlobalHotkeys } from "../GlobalHotkeys";
 import { StockDrawer } from "../StockDrawer";
 import { TradingDayUrlSync } from "@/lib/tradingDay";
 import { useShell } from "@/lib/shell";
-import { formatCombo } from "../../../../core/lib/hotkeys";
+import { formatCombo, isImeComposing } from "../../../../core/lib/hotkeys";
 import { useAiDockState } from "../../../../core/ai/dockState";
 import { ThemeSwitch } from "@/components/ui/ThemeSwitch";
 import { WorkspaceJourney } from "../WorkspaceJourney";
@@ -180,6 +180,7 @@ export function Layout() {
     if (!flyout) return;
     flyoutRef.current?.querySelector<HTMLElement>("a")?.focus();
     const key = (e: KeyboardEvent) => {
+      if (isImeComposing(e)) return;
       if (e.key === "Escape") { e.preventDefault(); setFlyout(null); flyoutOpener.current?.focus(); }
     };
     const down = (e: MouseEvent) => {
@@ -194,6 +195,7 @@ export function Layout() {
     if (!mobileOpen || !mobile) return;
     sidebarRef.current?.querySelector<HTMLElement>("a,button")?.focus();
     const keyboard = (event: KeyboardEvent) => {
+      if (isImeComposing(event)) return;
       if (event.key === "Escape") { event.preventDefault(); closeMobileNav(); }
       if (event.key !== "Tab") return;
       const items = [...(sidebarRef.current?.querySelectorAll<HTMLElement>("a,button:not(:disabled)") ?? [])];

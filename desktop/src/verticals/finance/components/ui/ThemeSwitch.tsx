@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { Check, Moon, Sun } from "lucide-react";
 import { THEMES, useTheme, type ThemeId } from "@/hooks/useTheme";
+import { isImeComposing } from "../../../../core/lib/hotkeys";
 
 /** 主题切换入口：顶栏右侧，点开两项：墨（深色）/ 纸（浅色） */
 export function ThemeSwitch() {
@@ -20,7 +21,7 @@ export function ThemeSwitch() {
       }
     };
     const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !isImeComposing(e)) {
         e.preventDefault();
         setOpen(false);
         triggerRef.current?.focus();

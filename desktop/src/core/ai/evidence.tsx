@@ -10,6 +10,7 @@
  */
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Link, Root, RootContent, Text } from "mdast";
+import { isImeComposing } from "../lib/hotkeys";
 
 export interface EvidenceRef {
   id: string;
@@ -125,7 +126,7 @@ export function EvidenceChip({ id, children }: { id: string; children?: ReactNod
     <span ref={wrap} className="relative inline-block align-baseline" onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
       <button type="button" aria-describedby={open ? tip : undefined} aria-expanded={pinned}
         onClick={() => setPinned((v) => !v)} onFocus={() => setHover(true)} onBlur={() => { setHover(false); }}
-        onKeyDown={(e) => { if (e.key === "Escape" && pinned) { e.preventDefault(); e.stopPropagation(); setPinned(false); } }}
+        onKeyDown={(e) => { if (!isImeComposing(e) && e.key === "Escape" && pinned) { e.preventDefault(); e.stopPropagation(); setPinned(false); } }}
         data-evidence={id}
         className={`evidence-chip ${ev ? "" : "evidence-chip-missing"}`}>
         {children ?? id}
