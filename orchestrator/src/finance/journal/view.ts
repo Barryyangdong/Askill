@@ -25,7 +25,7 @@ import { SCHEDULE_TZ } from "../schedule.ts";
 import { replayTrades, tradeOf, tradeProblem, type Trade } from "../holdings.ts";
 import { DEFAULT_RULES, PLAYBOOKS, RULE_KEYS, RULE_LABELS, ruleProblem, type Rules } from "./defs.ts";
 import { JOURNAL_ONLY_STOCKS, buildEpisodes, isJournalSymbol, type Episode, type EpisodeIssue } from "./episodes.ts";
-import { DEFAULT_FEES, FEE_KEYS, FEE_LABELS, feeProblem, type FeeConfig } from "./fees.ts";
+import { DEFAULT_FEES, FEE_KEYS, FEE_LABELS, datedIfDefault, feeProblem, type FeeConfig } from "./fees.ts";
 import { cachedExcursions, computeExcursions } from "./excursion.ts";
 import { buildInbox, type ExcursionLite } from "./inbox.ts";
 import { MODE_CHANGES_MAX, MODE_KIND, MODE_NAME_MAX, MODE_TEXT_FIELDS, MODE_TEXT_LABELS, MODE_TEXT_MAX, MODE_VERSIONS_MAX, cardOf, isPlaybook, modeChanged, modesPerformance, type ModeCard, type ModeTextField, type ModeVersion } from "./modes.ts";
@@ -126,7 +126,7 @@ export interface JournalComputed {
 }
 
 export function computeJournal(d: JournalData, fees: FeeConfig): JournalComputed {
-  const ep = buildEpisodes(d.trades, fees, d.tradeIssues);
+  const ep = buildEpisodes(d.trades, datedIfDefault(fees, d.settings), d.tradeIssues);
   const skipped = new Map(ep.issues.map((i) => [i.id, i.why]));
   const rows = buildRows(ep.episodes, d.tags, skipped, new Set(d.trades.map((t) => t.id)));
   return { episodes: ep.episodes, rows: rows.rows, issues: ep.issues, orphans: rows.orphans, conflicts: rows.conflicts, skipped_non_a: ep.skipped_non_a, orphan_dividends: ep.orphan_dividends };
@@ -317,7 +317,7 @@ function actRecord(ctx: ServiceContext, body: Record<string, unknown>, now: Date
   if (mine.length) bad(`这样记算不了:${mine.map((i) => `第 ${Number(i.id.slice(4)) + 1} 笔 ${i.why}`).join(";")}`);
   const broken = after.filter((i) => !i.id.startsWith("new:") && !before.has(i.id));
   if (broken.length) bad(`这样记会让已记的 ${broken.length} 笔流水算不了:${broken.slice(0, 3).map((i) => `${i.date} ${i.why}`).join(";")}`);
-  const hypo = buildEpisodes([...d.trades, ...pending], fees, d.tradeIssues).episodes;
+  const hypo = buildEpisodes([...d.trades, ...pending], datedIfDefault(fees, d.settings), d.tradeIssues).episodes;
   const holders = new Set(pending.map((t) => hypo.find((e) => e.trade_ids.includes(t.id))?.id ?? ""));
   if (holders.size !== 1) bad("这几笔成交中间卖光过,不是同一笔交易:请分开记");
 

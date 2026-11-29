@@ -7,14 +7,18 @@ Market rules:
   - ChiNext before 2020-08-24: ±10%; historical ST / IPO exceptions not modelled
   - Minimum lot: 100 shares (odd lots can only be sold, not bought)
   - Commission: ¥5 minimum, 0.025% bilateral
-  - Stamp tax: 0.05% sell-side only
-  - Transfer fee: 0.001% bilateral
+  - Stamp tax / transfer fee: by trade date from datasources/cn_equity_fees.json
+    (stamp tax 0.1% sell-only from 2008-09-19, 0.05% from 2023-08-28;
+    transfer fee 0.002% from 2015-08-01, 0.001% from 2022-04-29, bilateral)
 """
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from functools import lru_cache
+from pathlib import Path
 from typing import Optional
 
 import pandas as pd
@@ -28,8 +32,8 @@ class ChinaAEngine(BaseEngine):
     Config keys:
       - commission_rate: default 0.00025 (万2.5)
       - commission_min: default 5.0 (RMB)
-      - stamp_tax: default 0.0005 (万5, sell-only)
-      - transfer_fee: default 0.00001 (万0.1)
+      - stamp_tax: sell-side rate; omitted = by trade date (fee schedule JSON)
+      - transfer_fee: bilateral rate; omitted = by trade date (fee schedule JSON)
       - slippage: default 0.001
     """
 
@@ -38,8 +42,9 @@ class ChinaAEngine(BaseEngine):
         super().__init__(config)
         self.commission_rate: float = config.get("commission_rate", 0.00025)
         self.commission_min: float = config.get("commission_min", 5.0)
-        self.stamp_tax: float = config.get("stamp_tax", 0.0005)
-        self.transfer_fee: float = config.get("transfer_fee", 0.00001)
+        # 显式填了才固定;没填(None)按成交日期查 datasources/cn_equity_fees.json
+        self.stamp_tax: Optional[float] = config.get("stamp_tax")
+        self.transfer_fee: Optional[float] = config.get("transfer_fee")
         self.slippage_rate: float = config.get("slippage", 0.001)
 
     def can_execute(self, symbol: str, direction: int, bar: pd.Series) -> bool:
@@ -114,11 +119,15 @@ class ChinaAEngine(BaseEngine):
         notional = size * price
         # Commission: 万2.5, min ¥5
         comm = max(notional * self.commission_rate, self.commission_min)
-        # Transfer fee: 万0.1 bilateral
-        comm += notional * self.transfer_fee
-        # Stamp tax: 万5 sell-only
+        ts = getattr(self, "_bar_ts", None)
+        rates = fee_rates_on(pd.Timestamp(ts).date() if ts is not None else None)
+        # Transfer fee: bilateral, by trade date unless configured
+        comm += notional * (self.transfer_fee if self.transfer_fee is not None else rates["transfer_fee"])
+        # Stamp tax: sell-only since 2008-09-19 (bilateral before), by trade date unless configured
         if not is_open:
-            comm += notional * self.stamp_tax
+            comm += notional * (self.stamp_tax if self.stamp_tax is not None else rates["stamp_tax_sell"])
+        elif self.stamp_tax is None:
+            comm += notional * rates["stamp_tax_buy"]
         return comm
 
     def apply_slippage(self, price: float, direction: int) -> float:
@@ -127,6 +136,33 @@ class ChinaAEngine(BaseEngine):
 
 
 # ── Helpers ──
+
+FEE_SCHEDULE_PATH = Path(__file__).resolve().parents[2] / "datasources" / "cn_equity_fees.json"
+
+
+@lru_cache(maxsize=1)
+def _fee_schedule() -> dict:
+    return json.loads(FEE_SCHEDULE_PATH.read_text(encoding="utf-8"))
+
+
+def _rule_on(schedule: list, day: Optional[date]) -> dict:
+    """生效日不晚于 day 的最后一条;早于第一条按第一条(表里写明未建模);没日期按最新一条。"""
+    if day is None:
+        return schedule[-1]
+    hit = schedule[0]
+    for rule in schedule:
+        if date.fromisoformat(rule["since"]) <= day:
+            hit = rule
+    return hit
+
+
+def fee_rates_on(day: Optional[date]) -> dict:
+    """某个成交日的法定税费率(印花税买 / 卖、过户费),来自 datasources/cn_equity_fees.json。"""
+    table = _fee_schedule()
+    stamp = _rule_on(table["stamp_tax"]["schedule"], day)
+    transfer = _rule_on(table["transfer_fee"]["schedule"], day)
+    return {"stamp_tax_buy": float(stamp["buy"]), "stamp_tax_sell": float(stamp["sell"]),
+            "transfer_fee": float(transfer["sell"])}
 
 
 def _bar_date(bar: pd.Series):

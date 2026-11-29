@@ -206,7 +206,7 @@ export function buildEpisodes(trades: readonly Trade[], cfg: FeeConfig, ledgerIs
       }
       const b = bk.cur;
       const estimated = t.type === "buy" && t.fee === null;
-      const fee = t.type === "opening" ? 0 : t.fee ?? estimateFee("buy", px, n, cfg);
+      const fee = t.type === "opening" ? 0 : t.fee ?? estimateFee("buy", px, n, cfg, t.date);
       bk.pos += n; bk.cost += px * n; bk.fee += fee;
       // 期初持仓是开始记账前就拿着的,当天就能卖
       if (t.type === "opening") bk.sellable += n;
@@ -224,7 +224,7 @@ export function buildEpisodes(trades: readonly Trade[], cfg: FeeConfig, ledgerIs
     const unit = bk.cost / bk.pos;
     const ratio = n / bk.pos;
     const estimated = t.fee === null;
-    const sellFee = t.fee ?? estimateFee("sell", px, n, cfg);
+    const sellFee = t.fee ?? estimateFee("sell", px, n, cfg, t.date);
     const legFee = bk.fee * ratio + sellFee;
     b.gross += (px - unit) * n;
     b.rCost += unit * n;
