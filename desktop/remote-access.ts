@@ -2,13 +2,17 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { isValidAccessToken } from "../orchestrator/src/access_token.ts";
+import { issueSession, sessionKey, sessionSecretProvider, verifySession } from "../orchestrator/src/access_sessions.ts";
 import { ACCESS_COOKIE } from "../orchestrator/src/brand.ts";
+import { isLoopbackAddress } from "../orchestrator/src/request_origin.ts";
 
 /**
  * 远程访问模式(`scripts/start --remote`)的两道门,只装在对外的页面服务器上;本机模式与 VRA_LAN 不受影响。
  *
  * 1. 访问口令门:**每个请求**(页面、脚本、`/api`)都要带有效的访问 cookie。
- *    分享链接 `/?access=<口令>` 换成 HttpOnly cookie 后 303 跳回去掉口令的同一地址。
+ *    分享链接 `/?access=<口令>` 兑换成服务端签发的会话 cookie(HMAC 签名,**不含口令原文**,见
+ *    orchestrator/src/access_sessions.ts)后 303 跳回去掉口令的同一地址。旧版本发出的「cookie 值即口令」
+ *    仍认一次,并当场换成会话 cookie。撤销全部会话:`node orchestrator/src/access_sessions.ts revoke`。
  *    SameSite=Lax:从聊天软件点开链接(跨站顶层跳转)能带上,别的网站发起的 POST / fetch 带不上。
  * 2. 来源校验:浏览器给了 Sec-Fetch-Site 就按它判(只认 same-origin / none;
  *    例外:从网页聊天 / 邮件点开链接是跨站的**整页打开**,GET/HEAD 且不是 /api 的放行);
@@ -62,6 +66,10 @@ export interface AccessGateOptions {
   /** 部署者给的公网根地址(`--public-url`,经 VRA_PUBLIC_URL 传进来):是 https 就一律给 cookie 加 Secure */
   publicUrl?: string | null;
   maxAgeSec?: number;
+  /** 会话签名用的服务端密钥;不给就用进程内随机密钥(重启后需重新用链接打开) */
+  sessionSecret?: () => Buffer;
+  /** 局域网模式:本机回环地址来的请求不过口令门(本机用户本来就能读数据目录) */
+  allowLoopback?: boolean;
 }
 
 const LOOPBACK_HOST = /^(?:(?:[a-z0-9-]+\.)*localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?$/i;
@@ -89,25 +97,28 @@ export function createAccessGate(token: string, opts: AccessGateOptions = {}): M
   const maxAgeSec = opts.maxAgeSec ?? 30 * 24 * 3600;
   const expected = digest(token);
   const matches = (value: string | null) => value !== null && timingSafeEqual(digest(value), expected);
+  const secretOf = opts.sessionSecret ?? sessionSecretProvider(null);
+  const keyOf = () => sessionKey(secretOf(), token);
+  const sessionCookie = (req: IncomingMessage) =>
+    `${ACCESS_COOKIE}=${issueSession(keyOf())}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSec}${requestIsHttps(req, opts.publicUrl) ? "; Secure" : ""}`;
   return (req, res, next) => {
+    if (opts.allowLoopback && isLoopbackAddress(req.socket?.remoteAddress)) { next(); return; }
     let url: URL;
     try { url = new URL(req.url ?? "/", "http://gate.invalid"); }
     catch { deny(req, res); return; }
     if (url.searchParams.has(ACCESS_PARAM)) {
       if (!matches(url.searchParams.get(ACCESS_PARAM))) { deny(req, res); return; }
       url.searchParams.delete(ACCESS_PARAM);
-      const secure = requestIsHttps(req, opts.publicUrl);
       // 开头多个斜杠会被浏览器当成「换一个网站」(//evil.example):收成一个,只跳本站
       const location = `/${url.pathname.replace(/^\/+/, "")}${url.search}`;
-      res.writeHead(303, {
-        ...NO_STORE,
-        "Set-Cookie": `${ACCESS_COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSec}${secure ? "; Secure" : ""}`,
-        Location: location,
-      });
+      res.writeHead(303, { ...NO_STORE, "Set-Cookie": sessionCookie(req), Location: location });
       res.end();
       return;
     }
-    if (matches(cookieValue(req, ACCESS_COOKIE))) { next(); return; }
+    const cookie = cookieValue(req, ACCESS_COOKIE);
+    if (verifySession(keyOf(), cookie, maxAgeSec)) { next(); return; }
+    // 旧版本的 cookie(值就是口令原文):认这一次,并当场换成会话 cookie
+    if (matches(cookie)) { res.setHeader("Set-Cookie", sessionCookie(req)); next(); return; }
     deny(req, res);
   };
 }
@@ -156,9 +167,9 @@ export function createRemoteOriginGuard(): Middleware {
 }
 
 /** 远程模式要装的中间件(按顺序:先口令、再来源);口令不合格当场失败,不留一个没门的公网页面 */
-export function remoteAccessMiddlewares(token: string | undefined, opts: { publicUrl?: string | null } = {}): Middleware[] {
+export function remoteAccessMiddlewares(token: string | undefined, opts: Pick<AccessGateOptions, "publicUrl" | "sessionSecret" | "allowLoopback"> = {}): Middleware[] {
   if (!isValidAccessToken(token)) {
     throw new Error("远程访问模式缺少有效的访问口令:请用 scripts/start --remote 启动(或设 VRA_ACCESS_TOKEN,至少 32 位,只能用字母、数字、- 和 _)");
   }
-  return [createAccessGate(token, { publicUrl: opts.publicUrl }), createRemoteOriginGuard()];
+  return [createAccessGate(token, opts), createRemoteOriginGuard()];
 }

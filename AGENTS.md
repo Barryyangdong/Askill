@@ -80,7 +80,8 @@ scripts/start --remote --no-open --public-url https://<平台给页面端口(默
 2. 启动成功后终端打印「本机打开」和「发给使用者的链接」(`https://…/?access=<访问口令>`)两行。
    不知道公网地址就省掉 `--public-url`,按提示把平台给 5940 端口的 https 地址接上 `/?access=…`;
    知道的话尽量带上:有的平台代理不告诉后台用户走的是 https,带上它访问 cookie 才能确定加 Secure 标记。
-3. 把「发给使用者的链接」交给使用者本人。第一次打开后,口令换成浏览器里的 HttpOnly cookie、地址栏里的口令被去掉;
+3. 把「发给使用者的链接」交给使用者本人。第一次打开后,口令兑换成服务端签发的 HttpOnly 会话 cookie(不含口令原文)、地址栏里的口令被去掉;
+   要让所有已登录设备下线而不换链接:`node orchestrator/src/access_sessions.ts revoke`(页面服务器两秒内生效);
    之后 30 天内直接打开公网地址即可,过期或换了浏览器再用一次完整链接。
 
 - 启动器在前台常驻,Ctrl+C 关闭。要放后台跑,必须让它脱离当前终端会话:Linux 用
