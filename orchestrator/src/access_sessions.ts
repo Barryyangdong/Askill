@@ -121,7 +121,12 @@ if (isEntry(process.argv[1])) {
   if (process.argv[2] === "revoke") {
     const file = sessionSecretPath(repoRoot);
     revokeAllSessions(file);
-    console.log("已撤销全部访问会话：各设备需要用完整访问链接重新打开一次（页面服务器两秒内生效，无需重启）。");
+    console.log([
+      "已撤销全部访问会话：各设备需要用完整访问链接重新打开一次（页面服务器两秒内生效，无需重启）。",
+      "注意：这只让已登录的会话失效。设备浏览器历史里带口令的链接、旧版本留下的「cookie 值就是口令」，在口令不变时仍能重新登录。",
+      "要彻底踢掉某台设备，得换访问口令：远程模式停掉服务后运行 scripts/start --remote --rotate-access；",
+      "局域网模式停掉服务、删除数据目录里的 access.token 后重新启动（口令来自环境变量 VRA_ACCESS_TOKEN 时改它的值）。",
+    ].join("\n"));
   } else {
     console.error("用法: node orchestrator/src/access_sessions.ts revoke   撤销全部远程 / 局域网访问会话");
     process.exit(2);

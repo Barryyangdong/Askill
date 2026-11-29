@@ -63,3 +63,15 @@ test("撤销全部会话:换服务端密钥后旧会话立即失效,链接重新
 test("口令缺失时局域网 / 远程都拒绝启动,不留没门的对外页面", () => {
   assert.throws(() => remoteAccessMiddlewares(undefined, { allowLoopback: true }), /访问口令/);
 });
+
+test("局域网链接的提示说清楚:revoke 只让已登录的会话失效,要彻底踢掉设备得换访问口令", async () => {
+  const { gateTokenFor } = await import("../access-mode.ts");
+  const lines: string[] = [];
+  const token = "t".repeat(40);
+  gateTokenFor("lan", process.cwd(), { VRA_ACCESS_TOKEN: token, VRA_UI_PORT: "5940" }, (l) => lines.push(l));
+  const text = lines.join("\n");
+  assert.match(text, /access_sessions\.ts revoke/);
+  assert.match(text, /带口令的链接仍能重新登录/);
+  assert.match(text, /换访问口令/);
+  assert.match(text, /VRA_ACCESS_TOKEN/, "口令来自环境变量时要说改变量");
+});

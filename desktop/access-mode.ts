@@ -3,7 +3,7 @@ import type { IncomingMessage } from "node:http";
 import os from "node:os";
 import path from "node:path";
 
-import { ensureAccessToken, isValidAccessToken } from "../orchestrator/src/access_token.ts";
+import { accessTokenPath, ensureAccessToken, isValidAccessToken } from "../orchestrator/src/access_token.ts";
 import { sessionSecretPath, sessionSecretProvider } from "../orchestrator/src/access_sessions.ts";
 import { isLoopbackAddress } from "../orchestrator/src/request_origin.ts";
 
@@ -45,16 +45,24 @@ export function listenHost(exposure: Exposure, server: "dev" | "preview"): strin
 export function gateTokenFor(exposure: Exposure, repoRoot: string, env: NodeJS.ProcessEnv, log: (line: string) => void = (l) => console.log(l)): string | undefined {
   if (exposure === "remote") return env.VRA_ACCESS_TOKEN;
   if (exposure !== "lan") return undefined;
-  const token = isValidAccessToken(env.VRA_ACCESS_TOKEN)
-    ? env.VRA_ACCESS_TOKEN
+  const fromEnv = isValidAccessToken(env.VRA_ACCESS_TOKEN);
+  const token = fromEnv
+    ? env.VRA_ACCESS_TOKEN!
     : ensureAccessToken(repoRoot, { ...env, VRA_ACCESS_TOKEN: undefined }).token;
+  // 🔴 revoke 只换会话签名密钥:已登录的 cookie 失效,但设备浏览器历史里带口令的链接一打开就能重新登录。
+  //    要真正踢掉一台设备只能换口令(换了口令,旧会话也一并失效)。
+  const rotate = fromEnv
+    ? "改掉环境变量 VRA_ACCESS_TOKEN 的值再重启"
+    : `停掉服务、删除 ${accessTokenPath(repoRoot, env)} 后重新启动(会生成新口令)`;
   const port = env.VRA_UI_PORT || "<页面端口>";
   const ips = Object.values(os.networkInterfaces()).flat()
     .filter((a): a is os.NetworkInterfaceInfo => !!a && a.family === "IPv4" && !a.internal).map((a) => a.address);
   log([
     "[LAN] 局域网模式：其他设备要用带访问口令的链接打开（本机 127.0.0.1 直接打开不需要）：",
     ...(ips.length ? ips : ["<本机局域网 IP>"]).map((ip) => `      http://${ip}:${port}/?access=${token}`),
-    "      链接等同于这台机器上工作台的使用权，只发给自己的设备；撤销已登录的设备：node orchestrator/src/access_sessions.ts revoke",
+    "      链接等同于这台机器上工作台的使用权，只发给自己的设备。",
+    "      让已登录的设备退出：node orchestrator/src/access_sessions.ts revoke（只让会话失效，设备上带口令的链接仍能重新登录）；",
+    `      要彻底踢掉某台设备得换访问口令：${rotate}。`,
   ].join("\n"));
   return token;
 }
