@@ -4,7 +4,6 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { HOME_FEATURE_GROUPS } from "../../desktop/src/verticals/finance/lib/homeFeatures.ts";
 import { NAV_SECTIONS, sectionPages } from "../../desktop/src/verticals/finance/lib/nav.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -144,30 +143,16 @@ test("个股深挖只有一个入口、多空辩论是研究工具下单独一�
   assert.match(item, /run\.status/); assert.match(item, /run\.started_at/);
 });
 
-test("首页 Agent 是可发送的真实对话区,不是装饰输入框", () => {
-  const homeSrc = fs.readFileSync(path.join(FINANCE, "pages", "Home.tsx"), "utf8");
+test("AI 侧栏是可发送的真实对话区,不是装饰输入框(首页对话已随死代码首页删除)", () => {
+  // 2026-11 交互骨架：死代码首页（pages/Home.tsx、FinanceHomeAgent）删除，AI 只走顶栏按钮 + 非模态侧栏
+  assert.ok(!fs.existsSync(path.join(FINANCE, "pages", "Home.tsx")), "死代码首页不应复活");
   const dockSrc = fs.readFileSync(path.join(FINANCE, "components", "ui", "FinanceAiDock.tsx"), "utf8");
   const layoutSrc = fs.readFileSync(path.join(FINANCE, "components", "layout", "Layout.tsx"), "utf8");
   const llmSrc = fs.readFileSync(path.join(FINANCE, "lib", "llm.ts"), "utf8");
 
-  assert.match(homeSrc, /<FinanceHomeAgent\s*\/>/,
-    "首页对话可用性必须读取全局 AI 运行状态，不能另开一套后端回落判定");
-  const homeAgent = dockSrc.slice(
-    dockSrc.indexOf("export function FinanceHomeAgent"),
-    dockSrc.indexOf("export function FinanceAiConsole"),
-  );
-  assert.match(homeAgent, /FinanceHomeAgent\(\)/);
-  assert.match(homeAgent, /const configured = runtime\.status === "ok"/);
-  assert.match(homeAgent, /useAiChat\("home-agent",\s*sendTurn\)/);
-  assert.match(homeAgent, /!configured[\s\S]*<AiMessages[\s\S]*<AiComposer/);
-  assert.match(homeAgent, /onPick=\{\(text\) => \{ setDraft\(text\);/,
-    "首页任务模板应先填入输入框，不能点击后立刻冒充已执行");
-  assert.match(homeAgent, /value=\{draft\}[\s\S]*onValueChange=\{setDraft\}/,
-    "预填任务必须允许用户把‘这家公司 / 这个行业’改成真实名称");
-  assert.match(homeAgent, /onSend=\{\(text\) => void chat\.submit\(text\)\}/);
-  assert.match(homeAgent, /onClick=\{chat\.clear\}/);
+  assert.doesNotMatch(dockSrc, /export function FinanceHomeAgent/);
   assert.match(dockSrc, /backend\.chat\(message, session, signal(?:, undefined, onProgress)?\)/,
-    "首页 submit 必须最终接到真实后端对话接口");
+    "侧栏 submit 必须最终接到真实后端对话接口");
   assert.match(dockSrc, /FinanceAiConsole[\s\S]*configured=\{runtime\.status === "ok"\}/);
   assert.match(dockSrc, /FinanceAiDock[\s\S]*configured=\{runtime\.status === "ok"\}/);
   const hasLlmBlock = llmSrc.slice(llmSrc.indexOf("export function hasLlm"), llmSrc.indexOf("export function loadLlm"));
