@@ -30,6 +30,8 @@ interface TradingDayStore {
   calendar: CalendarFacts;
   calendarState: CalendarState;
   calendarError: string | null;
+  /** 日历是哪个北京日取的：页面开过夜、日子变了就要重取，否则「最新交易日」一直停在昨天 */
+  calendarDay: string | null;
   /** 此刻的交易时段（盘前 / 盘中 / 收盘后 …）：时段一变，「最新」和默认时态跟着重算 */
   phase: string;
   set: (patch: Partial<Pick<TradingDayStore, "picked" | "pickedMode">>) => void;
@@ -53,6 +55,7 @@ export const useTradingDayStore = create<TradingDayStore>((set) => ({
   calendar: EMPTY_CALENDAR,
   calendarState: "idle",
   calendarError: null,
+  calendarDay: null,
   set: (patch) => set(patch),
 }));
 
@@ -66,29 +69,32 @@ export function fallbackCalendar(today = beijingToday()): CalendarFacts {
 const CACHE_KEY = "askill-trade-calendar";
 let inflight: Promise<void> | null = null;
 
-/** 取交易日历（同一个北京日只取一次；失败了下次再试） */
-export function loadTradingCalendar(refresh = false): Promise<void> {
+type CalendarFetcher = (refresh: boolean) => Promise<{ envelope: unknown }>;
+const defaultFetcher: CalendarFetcher = (refresh) =>
+  import("./backend.ts").then(({ backend }) => backend.fetch("fetch_trade_calendar", { symbol: "300308", refresh }));
+
+/** 取交易日历（同一个北京日只取一次；失败了下次再试；北京日期变了视同没有缓存） */
+export function loadTradingCalendar(refresh = false, deps: { today?: string; fetchCalendar?: CalendarFetcher } = {}): Promise<void> {
   const store = useTradingDayStore.getState();
-  const today = beijingToday();
-  if (!refresh && store.calendarState === "ready") return Promise.resolve();
+  const today = deps.today ?? beijingToday();
+  if (!refresh && store.calendarState === "ready" && store.calendarDay === today) return Promise.resolve();
   if (!refresh) {
     try {
       const raw = sessionStorage.getItem(CACHE_KEY);
       const saved = raw ? JSON.parse(raw) as { day: string; facts: CalendarFacts } : null;
       if (saved?.day === today && saved.facts?.latest) {
-        useTradingDayStore.setState({ calendar: saved.facts, calendarState: "ready", calendarError: null });
+        useTradingDayStore.setState({ calendar: saved.facts, calendarState: "ready", calendarError: null, calendarDay: today });
         return Promise.resolve();
       }
     } catch { /* 存储不可用：照常去取 */ }
   }
   if (inflight) return inflight;
   useTradingDayStore.setState({ calendarState: "loading" });
-  inflight = import("./backend.ts")
-    .then(({ backend }) => backend.fetch("fetch_trade_calendar", { symbol: "300308", refresh }))
+  inflight = (deps.fetchCalendar ?? defaultFetcher)(refresh)
     .then((r) => {
       const facts = calendarFromEnvelope(r.envelope);
       if (!facts) throw new Error("交易日历的返回里没有交易日");
-      useTradingDayStore.setState({ calendar: facts, calendarState: "ready", calendarError: null });
+      useTradingDayStore.setState({ calendar: facts, calendarState: "ready", calendarError: null, calendarDay: today });
       try { sessionStorage.setItem(CACHE_KEY, JSON.stringify({ day: today, facts })); } catch { /* 不缓存也能用 */ }
     })
     .catch((e: unknown) => {
@@ -96,6 +102,16 @@ export function loadTradingCalendar(refresh = false): Promise<void> {
     })
     .finally(() => { inflight = null; });
   return inflight;
+}
+
+/**
+ * 页面开过夜：北京日期和日历取的那天不一样了就重取（每 30 秒的时段检查顺带调用）。
+ * 返回是否发起了重取。
+ */
+export function refreshCalendarIfStale(today = beijingToday(), deps: { fetchCalendar?: CalendarFetcher } = {}): Promise<void> | null {
+  const st = useTradingDayStore.getState();
+  if (st.calendarState === "loading" || !st.calendarDay || st.calendarDay === today) return null;
+  return loadTradingCalendar(false, { today, ...deps });
 }
 
 /** 当前生效的日历：没取到就用兜底 */
@@ -276,9 +292,11 @@ export function TradingDayUrlSync() {
   const storeSig = `${picked ?? ""}|${pickedMode ?? ""}`;
 
   useEffect(() => { void loadTradingCalendar(); }, []);
-  // 每 30 秒看一眼交易时段：跨过 09:30 / 15:00 时让各页按新口径重算（收盘后「最新已收盘」变成今天）
+  // 每 30 秒看一眼交易时段：跨过 09:30 / 15:00 时让各页按新口径重算（收盘后「最新已收盘」变成今天）；
+  // 过了零点（北京时间）还要重取日历，开过夜的页面才认得今天
   useEffect(() => {
     const tick = () => {
+      void refreshCalendarIfStale();
       const st = useTradingDayStore.getState();
       const phase = sessionPhaseNow(effectiveCalendar(st));
       if (phase !== st.phase) useTradingDayStore.setState({ phase });
