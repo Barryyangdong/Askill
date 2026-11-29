@@ -169,8 +169,10 @@ test("全局 AI 来源在品牌区、对话面板与模型页三处口径一致�
   const dockSrc = fs.readFileSync(path.join(FINANCE, "components", "ui", "FinanceAiDock.tsx"), "utf8");
   const settingsSrc = fs.readFileSync(path.join(FINANCE, "pages", "Settings.tsx"), "utf8");
 
-  // 侧栏小字从 brand.ts 取(VA 与上游 VR 只在 brand.ts 不同)
-  assert.match(layoutSrc, /\{PRODUCT_TAGLINE\}/);
+  // 品牌小字从 brand.ts 取(VA 与上游 VR 只在 brand.ts 不同)。全局去噪后它从侧栏挪到了 设置 → 关于,
+  // 侧栏只留 AI 来源一行;两处都不许把小字写死
+  assert.match(settingsSrc, /\{PRODUCT_TAGLINE\}/);
+  for (const src of [layoutSrc, settingsSrc]) assert.doesNotMatch(src, /短线研究工作台/);
   assert.match(fs.readFileSync(path.join(FINANCE, "lib", "brand.ts"), "utf8"), /PRODUCT_TAGLINE = "短线研究工作台"/);
   assert.match(layoutSrc, /aiConnectionLabel\(aiRuntime\)/);
   const connectionSrc = fs.readFileSync(path.join(FINANCE, "lib", "aiConnection.ts"), "utf8");
@@ -182,7 +184,10 @@ test("全局 AI 来源在品牌区、对话面板与模型页三处口径一致�
       `${name} 里还有 Agent 开关或普通对话的文案`);
   }
   assert.match(dockSrc, /研究助手/);
-  assert.match(dockSrc, /trigger: "问 Agent"/);
+  // 入口在去噪时改成克制的文字按钮「AI ⌘J」;面板里的接入状态和品牌区读同一个来源名(aiSourceName),不写死
+  assert.match(dockSrc, /trigger: "AI"/);
+  assert.match(dockSrc, /已接入 \$\{aiSourceName\(runtime\.config\.source\.provider\)\}/);
+  assert.match(connectionSrc, /已接入AI：\$\{aiSourceName\(runtime\.config\.source\.provider\)\}/);
   assert.match(settingsSrc, /一、连接 AI/);
   assert.match(settingsSrc, /二、接入后能做什么/);
   assert.match(settingsSrc, /等待连接 AI/, "未配置时不能冒充已经选中了某个运行时");
@@ -206,9 +211,10 @@ test("产品能力与密钥文案不许超过代码实际做到的范围", () =>
     `快速复盘段不许承诺实际没有执行的工具或校验:${quickReview}`);
 
   const runtimeBlock = settingsSrc.slice(settingsSrc.indexOf("const runtimeState"), settingsSrc.indexOf("return (", settingsSrc.indexOf("const runtimeState")));
-  assert.match(runtimeBlock, /info\s*\?\s*\{\s*label:\s*"本地 API 已连接"/);
+  // 「✓ 」是去掉绿色以后的状态符号(不只靠颜色表达状态),不是额外的能力承诺
+  assert.match(runtimeBlock, /info\s*\?\s*\{\s*label:\s*"(?:✓ )?本地 API 已连接"/);
   assert.match(runtimeBlock, /err\s*\?\s*\{\s*label:\s*"本地 API 未连接"/);
-  assert.ok(!/label:\s*"(?!本地 API )[^"\n]*已连接"/.test(runtimeBlock),
+  assert.ok(!/label:\s*"(?!(?:✓ )?本地 API )[^"\n]*已连接"/.test(runtimeBlock),
     `运行状态只能证明本地 API 连通:${runtimeBlock}`);
 
   const zhSecurity = readme.slice(readme.indexOf("## 安全与隐私"), readme.indexOf("## 开发与测试"));
