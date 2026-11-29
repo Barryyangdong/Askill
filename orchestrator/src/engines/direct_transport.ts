@@ -76,18 +76,32 @@ export interface ChatReply {
   durationMs: number;
 }
 
+/** 解析 Retry-After:秒数或 HTTP 日期 → 毫秒。没给 / 解析不了 → null */
+export function parseRetryAfter(value: string | null | undefined, now = Date.now()): number | null {
+  if (value === null || value === undefined) return null;
+  const v = value.trim();
+  if (!v) return null;
+  if (/^\d+(\.\d+)?$/.test(v)) return Math.round(Number(v) * 1000);
+  const t = Date.parse(v);
+  if (!Number.isFinite(t)) return null;
+  return Math.max(0, t - now);
+}
+
 export class DirectTransportError extends Error {
   readonly code: string;
   /** HTTP 状态码;网络层失败时为 null */
   readonly status: number | null;
   /** 是否值得重试:网络抖动、429、5xx 值得;4xx 参数错不值得 */
   readonly retryable: boolean;
-  constructor(code: string, message: string, status: number | null, retryable: boolean) {
+  /** 上游 Retry-After 要求等待的毫秒数(429 / 503 常带);没给或解析不了为 null */
+  readonly retryAfterMs: number | null;
+  constructor(code: string, message: string, status: number | null, retryable: boolean, retryAfterMs: number | null = null) {
     super(message);
     this.name = "DirectTransportError";
     this.code = code;
     this.status = status;
     this.retryable = retryable;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -280,7 +294,7 @@ export async function chatCompletion(req: ChatRequest): Promise<ChatReply> {
     const retryable = res.status === 429 || res.status >= 500;
     throw new DirectTransportError("http_error",
       `模型端点返回 ${res.status}:${scrubBody(raw, req.apiKey).slice(0, ERROR_BODY_CAP)}`,
-      res.status, retryable);
+      res.status, retryable, retryable ? parseRetryAfter(res.headers.get("retry-after")) : null);
   }
 
   let parsed: unknown;

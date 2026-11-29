@@ -223,13 +223,44 @@ test("提示词模式下模型已自然收尾:不再多花一次调用(schema �
 
 test("端点失败:turn 判失败并带上原因,而不是抛异常炸穿编排器", async () => {
   const runDir = makeRunDir();
-  const server = http.createServer((_q, s) => { s.writeHead(500); s.end('{"error":"boom"}'); });
+  let hits = 0;
+  const server = http.createServer((_q, s) => { hits++; s.writeHead(500); s.end('{"error":"boom"}'); });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const port = (server.address() as { port: number }).port;
   try {
-    const out = await makeAgent(runDir, `http://127.0.0.1:${port}/v1`).runTurn(STAGE, 1, "p");
+    const out = await makeAgent(runDir, `http://127.0.0.1:${port}/v1`, { retry: { sleep: async () => {} } }).runTurn(STAGE, 1, "p");
     assert.match(String(out.failed), /http_error/);
+    assert.equal(hits, 4, "5xx 先退避重试 3 次,仍失败才判失败");
     assert.equal(out.finalResponse, "", "失败时不许编一个回复出来");
+  } finally { await new Promise<void>((r) => { server.close(() => r()); }); fs.rmSync(runDir, { recursive: true, force: true }); }
+});
+
+test("研究阶段遇到 429:按 Retry-After 退避重发同一份请求,成功后照常收尾并记一笔重试", async () => {
+  const runDir = makeRunDir();
+  let hits = 0;
+  const bodies: string[] = [];
+  const server = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => { raw += c; });
+    req.on("end", () => {
+      hits++;
+      bodies.push(raw);
+      if (hits === 1) { res.writeHead(429, { "retry-after": "2" }); res.end('{"error":"rate"}'); return; }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(textReply("完成")));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as { port: number }).port;
+  const waits: number[] = [];
+  try {
+    const out = await makeAgent(runDir, `http://127.0.0.1:${port}/v1`, { retry: { sleep: async (ms: number) => { waits.push(ms); } } }).runTurn(STAGE, 1, "p");
+    assert.equal(out.failed, null);
+    assert.equal(out.finalResponse, "完成");
+    assert.equal(hits, 2);
+    assert.equal(bodies[0], bodies[1], "重发的是同一份 messages");
+    assert.deepEqual(waits, [2000]);
+    assert.match(fs.readFileSync(path.join(runDir, "events.jsonl"), "utf8"), /direct\.request_retry/);
   } finally { await new Promise<void>((r) => { server.close(() => r()); }); fs.rmSync(runDir, { recursive: true, force: true }); }
 });
 
