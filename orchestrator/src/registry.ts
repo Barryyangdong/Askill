@@ -47,6 +47,11 @@ export interface EndpointDef {
    *    (Codex 架构评审 arch-r1 §B)。
    */
   cache_max_age_sec?: number | null;
+  /**
+   * 按日期取的数据在那天几点「定稿」(如 `"15:00+08:00"` = 北京时间收盘)。那一刻之前取的快照是盘中版本:
+   * 过了定稿时刻再按同一天去要,就不拿它充当收盘数据,重新去取(只读缓存的请求照旧给它)。
+   */
+  cache_settles_at?: string;
   /** Reuse evidenced partial readings within the endpoint's finite freshness window. */
   cache_partial?: boolean;
   /**

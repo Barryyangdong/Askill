@@ -119,6 +119,8 @@ export function defaultMode(day: string, cal: CalendarFacts, now = new Date()): 
 
 /**
  * 最近一个已收盘的交易日：今天是交易日且还没到 15:00 → 上一个交易日；收盘后 → 今天；休市日 → 最近交易日。
+ * 后端同一口径：按日期取的收盘端点（注册表 cache_settles_at = 15:00+08:00）过了 15:00 不再拿盘中取的快照充当当天收盘，
+ * 所以 15:00–15:35（后台收盘取数之前）切到「收盘·今天」拿到的也是收盘后的数。
  */
 export function latestClosedDay(cal: CalendarFacts, now = new Date()): string | null {
   if (!cal.latest) return null;

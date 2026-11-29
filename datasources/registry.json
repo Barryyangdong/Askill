@@ -3822,6 +3822,7 @@
       "function": "build_metrics",
       "mapper": "shortline_emotion_map",
       "endpoint_label": "push2ex 涨停 / 炸板 / 跌停 / 昨日涨停池 → emotion_metrics",
+      "cache_settles_at": "15:00+08:00",
       "args": {
         "date": null
       },
@@ -3847,6 +3848,7 @@
       "function": "build_cycle",
       "mapper": "shortline_cycle_map",
       "endpoint_label": "push2ex 涨停 + 炸板池 × N 日 → cycle_position",
+      "cache_settles_at": "15:00+08:00",
       "args": {
         "date": null,
         "lookback": 10
@@ -3873,6 +3875,7 @@
       "function": "build_daily",
       "mapper": "shortline_daily_map",
       "endpoint_label": "push2ex 涨停 / 炸板 / 昨日涨停池 + 前一日涨停池 → daily_readings",
+      "cache_settles_at": "15:00+08:00",
       "args": {
         "date": null
       },
@@ -3898,6 +3901,7 @@
       "function": "build_settled",
       "mapper": "shortline_settled_map",
       "endpoint_label": "push2ex 昨日涨停池 → settled_rows",
+      "cache_settles_at": "15:00+08:00",
       "args": {
         "date": null
       },
@@ -3923,6 +3927,7 @@
       "function": "build_structure",
       "mapper": "shortline_structure_map",
       "endpoint_label": "push2ex 涨停 / 炸板 / 跌停 / 昨日涨停池 → structure",
+      "cache_settles_at": "15:00+08:00",
       "args": {
         "date": null
       },
@@ -3972,6 +3977,7 @@
       "function": "build_ladder",
       "mapper": "shortline_ladder_map",
       "endpoint_label": "push2ex 前一交易日涨停池 → previous_ladder",
+      "cache_settles_at": "15:00+08:00",
       "args": {
         "date": null
       },
@@ -4000,6 +4006,7 @@
       "function": "build_turnover_top",
       "mapper": "shortline_turnover_top_map",
       "endpoint_label": "通达信官网盘后包(全市场日线) → 按成交额排序",
+      "cache_settles_at": "15:00+08:00",
       "args": {
         "date": null,
         "top": 10
@@ -4052,6 +4059,7 @@
       "function": "build_facts",
       "mapper": "shortline_facts_map",
       "endpoint_label": "push2ex 涨停 / 炸板 / 跌停 / 昨日涨停池 → market_facts",
+      "cache_settles_at": "15:00+08:00",
       "args": {
         "date": null
       },
@@ -4077,6 +4085,7 @@
       "function": "build_themes",
       "mapper": "shortline_themes_map",
       "endpoint_label": "问财或同花顺涨停揭秘(涨停原因) + push2ex 涨停 / 炸板 / 跌停池 × 当天与前一交易日 → theme_tree",
+      "cache_settles_at": "15:00+08:00",
       "args": {
         "date": null,
         "top": 10
@@ -4103,6 +4112,7 @@
       "function": "build_firstboard",
       "mapper": "shortline_firstboard_map",
       "endpoint_label": "push2ex 涨停池 + 问财或同花顺涨停揭秘(涨停原因) → first_board",
+      "cache_settles_at": "15:00+08:00",
       "args": {
         "date": null
       },
@@ -4128,6 +4138,7 @@
       "function": "build_board_ladder",
       "mapper": "shortline_board_ladder_map",
       "endpoint_label": "push2ex 涨停 / 炸板 / 跌停 / 昨日涨停池 + 问财或同花顺涨停揭秘(涨停原因) → board_ladder",
+      "cache_settles_at": "15:00+08:00",
       "args": {
         "date": null
       },
@@ -4153,6 +4164,7 @@
       "function": "build_theme_rotation",
       "mapper": "shortline_theme_rotation_map",
       "endpoint_label": "逐日 push2ex 涨停池 + 问财或同花顺涨停揭秘(涨停原因) → theme_rotation",
+      "cache_settles_at": "15:00+08:00",
       "args": {
         "date": null,
         "days": 5

@@ -149,3 +149,20 @@ test("后台触发:交易时段不做、30 分钟最多一次、同一时刻只�
   assert.equal(kickCloseBackfill(ctx, { now: new Date(now.getTime() - 3 * 86_400_000), force: true, fetch: fetch as never }), null, "模拟时钟不触发");
   resetCloseBackfill(); resetCalendarCache();
 });
+
+test("15:00 以后按当天去要收盘数据:盘中取的快照不拿来充当收盘(和交易日条 15:00 切到「收盘·今天」对齐)", async () => {
+  const { preSettleSnapshot } = await import("../src/snapshot.ts");
+  const { loadRegistry } = await import("../src/registry.ts");
+  const snap = (at: string) => ({ schema: SNAPSHOT_SCHEMA, key: "k", endpoint: "e", symbol: "", fetched_at: at, payload: {} });
+  const at1510 = Date.parse("2026-11-30T15:10:00+08:00");
+  assert.equal(preSettleSnapshot(snap("2026-11-30T14:00:00.000+08:00"), "2026-11-30", "15:00+08:00", at1510), true, "盘中版本:重取");
+  assert.equal(preSettleSnapshot(snap("2026-11-30T07:05:00.000Z"), "20261130", "15:00+08:00", at1510), false, "15:05 取的算收盘");
+  assert.equal(preSettleSnapshot(snap("2026-11-30T14:00:00.000+08:00"), "2026-11-30", "15:00+08:00", Date.parse("2026-11-30T14:30:00+08:00")), false, "还没收盘:盘中版本照用");
+  assert.equal(preSettleSnapshot(snap("2026-11-27T16:00:00.000+08:00"), "2026-11-27", "15:00+08:00", at1510), false);
+  assert.equal(preSettleSnapshot(snap("2026-11-30T14:00:00.000+08:00"), null, "15:00+08:00", at1510), false, "没给日期不管");
+  const reg = loadRegistry(path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", ".."));
+  for (const t of CLOSE_FETCH_ENDPOINTS) {
+    const ep = (reg?.endpoints ?? []).find((e: { id?: string }) => e.id === t.endpoint) as { cache_settles_at?: string } | undefined;
+    assert.equal(ep?.cache_settles_at, "15:00+08:00", t.endpoint);
+  }
+});
