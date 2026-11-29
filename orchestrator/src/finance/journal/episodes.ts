@@ -20,7 +20,7 @@
  *
  * 纯函数:不读文件、不取行情。
  */
-import { replayOrder, replayTrades, type Trade } from "../holdings.ts";
+import { bookKey, replayOrder, replayTrades, type Trade } from "../holdings.ts";
 import { estimateFee, type FeeConfig } from "./fees.ts";
 import { daysBetween, pyRound, sum } from "./num.ts";
 
@@ -175,8 +175,21 @@ export function buildEpisodes(trades: readonly Trade[], cfg: FeeConfig, ledgerIs
   const done: Builder[] = [];
   let orphanDividends = 0;
   for (const t of valid.filter((x) => !skip.has(x.id)).sort(replayOrder)) {
-    let bk = books.get(t.symbol);
-    if (!bk) { bk = { cur: null, last: null, pos: 0, cost: 0, fee: 0, sellable: 0, day: "" }; books.set(t.symbol, bk); }
+    // 🔴 按(账户, 代码)分组,和持仓页同口径(审查 D #3):没写账户的送转对每个账户都生效;
+    //    没写账户的分红只有一个账户拿着这只票时挂到它名下
+    if (t.type === "split" && !t.account) {
+      const all = [...books].filter(([k]) => k.endsWith(`\u0000${t.symbol}`)).map(([, v]) => v);
+      for (const b of all) if (b.cur && b.pos > EPS) { b.pos *= t.ratio!; b.sellable *= t.ratio!; b.cur.trade_ids.push(t.id); b.cur.has_split = true; }
+      continue;
+    }
+    let account = t.account;
+    if (t.type === "dividend" && !account) {
+      const all = [...books.keys()].filter((k) => k.endsWith(`\u0000${t.symbol}`));
+      if (all.length === 1) account = all[0]!.slice(0, all[0]!.indexOf("\u0000"));
+    }
+    const key = bookKey(account, t.symbol);
+    let bk = books.get(key);
+    if (!bk) { bk = { cur: null, last: null, pos: 0, cost: 0, fee: 0, sellable: 0, day: "" }; books.set(key, bk); }
     if (t.date !== bk.day) { bk.day = t.date; bk.sellable = bk.pos; }
 
     if (t.type === "split") {
