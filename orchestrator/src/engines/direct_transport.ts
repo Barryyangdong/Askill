@@ -14,6 +14,7 @@
 import { maskKnownSecret } from "../agent_runner.ts";
 import { NON_PUBLIC_CODE, publicOnlyPost } from "../net_guard.ts";
 import { remotePageBaseUrlError } from "../runtime_provider.ts";
+import { currentRequestIsRemote } from "../request_origin.ts";
 
 /** 一条对话消息。`tool` 角色用于把工具执行结果喂回模型。 */
 export interface ChatMessage {
@@ -160,9 +161,9 @@ function scrubValue(value: unknown, apiKey: string): string {
   return scrubSecrets(JSON.stringify(value, (_k, v: unknown) => typeof v === "string" ? scrubSecrets(v, apiKey) : v) ?? "", apiKey);
 }
 
-/** 远程访问模式下、地址是 https 公网域名写法(页面只能填这一种)→ 连接时只连公网地址 */
+/** 远程访问模式(或局域网客户端发来的请求)下、地址是 https 公网域名写法(页面只能填这一种)→ 连接时只连公网地址 */
 export function publicOnlyByDefault(url: string, env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.VRA_REMOTE === "1" && remotePageBaseUrlError(url) === null;
+  return (env.VRA_REMOTE === "1" || currentRequestIsRemote()) && remotePageBaseUrlError(url) === null;
 }
 
 /** 和页面对话那边同一句替换文字 */

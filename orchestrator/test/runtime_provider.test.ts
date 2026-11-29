@@ -11,6 +11,7 @@ import {
 } from "../src/runtime_provider.ts";
 
 import "../src/finance/register.ts";
+import { withRequestOrigin } from "../src/request_origin.ts";
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BASE_ENV: NodeJS.ProcessEnv = { PATH: "/usr/bin" };
 
@@ -165,6 +166,12 @@ test("远程访问模式:页面填的模型地址只收 https 公网域名;IP(�
   const DEF = dataRoot({ "local-gw": tpl("local-gw", { base_url: "http://127.0.0.1:11434/v1" }) }, { provider: { profile: "local-gw" } });
   const def = resolveSelectedRuntime(REPO, DEF, undefined, REMOTE);
   assert.equal(def.runtime === "api" && def.api.baseURL, "http://127.0.0.1:11434/v1");
+  // 局域网客户端(页面服务器标了 x-askill-remote)发来的请求:后台进程不是远程模式,同样受限
+  const lanReq = { headers: { "x-askill-remote": "1" }, socket: { remoteAddress: "127.0.0.1" } } as never;
+  const localReq = { headers: {}, socket: { remoteAddress: "127.0.0.1" } } as never;
+  assert.equal(withRequestOrigin(lanReq, () => custom("http://127.0.0.1:11434/v1", BASE_ENV), BASE_ENV), "remote_base_url_forbidden");
+  assert.equal(withRequestOrigin(lanReq, () => custom("https://gw.example.com/v1", BASE_ENV), BASE_ENV), "(没抛)");
+  assert.equal(withRequestOrigin(localReq, () => custom("http://127.0.0.1:11434/v1", BASE_ENV), BASE_ENV), "(没抛)", "本机请求照旧");
   // 报错不回显原串
   try {
     resolveRuntimeProvider(REPO, DATA, { provider: "custom", apiKey: "k", baseURL: "http://10.0.0.1/secret-path-xyz", model: "m" }, REMOTE);

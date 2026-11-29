@@ -6,7 +6,7 @@ import { preference, savePreference, preferenceBackup, restorePreferences, PREFE
 import { sourceHealth } from "./source_health.ts";
 import { registerBackgroundService, startBackgroundServices } from "./background_services.ts";
 import { installProcessGuards } from "./process_guards.ts";
-import { envForRequest, isRemoteRequest } from "./request_origin.ts";
+import { envForRequest, isRemoteRequest, withRequestOrigin } from "./request_origin.ts";
 import { startRawRetention } from "./raw_retention.ts";
 /**
  * 薄 HTTP API(Phase 1 M3):默认只绑 127.0.0.1(非回环地址绑定需显式 VRA_API_TOKEN 且关闭 cookie 登录,见 isLoopbackHost);**每个请求都要鉴权**:Bearer token(VRA_API_TOKEN 或自动生成写入 .local/api.token)对所有路由有效,
@@ -210,7 +210,9 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
   const cookieLogin = opts.cookieLogin !== false;  // 非本机绑定(明文 HTTP)时由 main 关闭:cookie 会被网络观察者截获
   const jobs = new BackgroundJobs(ctx.dataRoot);
   const workBuddyHandoffs = new WorkBuddyHandoffs();
-  const server = http.createServer(async (req, res) => {
+  // 整个请求处理包在 withRequestOrigin 里:拿不到 req 的服务层也能知道这次是不是远程(局域网)来的
+  const server = http.createServer((req, res) => withRequestOrigin(req, () => handle(req, res)));
+  const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<unknown> => {
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
       const cs = crossSiteReject(req);
@@ -596,7 +598,7 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
       console.error(`[api] internal error: ${redact(e instanceof Error ? e.stack ?? e.message : String(e), 600)}`);
       return send(res, 500, { error: "internal" });
     }
-  });
+  };
   let stopServices: (()=>void) | undefined;
   server.once("listening",()=>{stopServices=startBackgroundServices(ctx);});
   server.once("close",()=>{
