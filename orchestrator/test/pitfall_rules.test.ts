@@ -44,9 +44,10 @@ const RULES: Rule[] = [
     why: "这些属性的覆盖面随 Python 版本变，而且各版本漏的地方不一样（有的漏 IPv4 映射地址，有的漏 6to4），"
       + "每个版本至少漏一种。一律用显式网段表，写法见 .agents/skills/data-access/scripts/core/cdp.py。",
     exts: [".py"],
-    re: /\.is_(?:private|global|link_local|reserved)\b/,
+    // ipaddress 的这些是属性(不带括号);`PureWindowsPath(p).is_reserved()` 是判 Windows 保留文件名的方法,不是地址判断
+    re: /\.is_(?:private|global|link_local|reserved)\b(?!\s*\()/,
     bad: ["if ipaddress.ip_address(host).is_private:", "addr.is_global", "ip.is_link_local or ip.is_reserved"],
-    good: ["return ipaddress.ip_address(host).is_loopback", "# 不用 `is_private` 一类属性"],
+    good: ["return ipaddress.ip_address(host).is_loopback", "# 不用 `is_private` 一类属性", "or PureWindowsPath(p).is_reserved() for p in parts"],
   },
 ];
 

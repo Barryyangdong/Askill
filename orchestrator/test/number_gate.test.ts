@@ -256,5 +256,14 @@ test("服务层:用户对话的三条路都开闸门,提示词里先说明会核
   assert.match(service, /gateNumbers\(redLine\.reply, \[contextText \?\? "", message\]\)/, "模型直连那条路自己核对");
   for (const f of ["light_chat.ts", "assistant_turn.ts"]) assert.match(src(f), /\$\{NUMBER_GATE_RULE\}/, f);
   assert.match(service, /NUMBER_GATE_RULE,\n/);
-  assert.match(src("light_chat.ts"), /"numberGate">/, "普通对话要把开关透传给 chatSend");
+  assert.match(src("light_chat.ts"), /"numberGate"/, "普通对话要把开关透传给 chatSend");
+});
+
+test("普通对话(lightChatTurn)把数字闸门开关原样透传给 chatSend", async () => {
+  const { lightChatTurn } = await import("../src/light_chat.ts");
+  const seen: unknown[] = [];
+  const fake = (async (opts: { numberGate?: boolean }) => { seen.push(opts.numberGate); return { reply: "ok" }; }) as never;
+  await lightChatTurn({ repoRoot: REPO, dataRoot: REPO, numberGate: true } as never, { message: "x" } as never, fake);
+  await lightChatTurn({ repoRoot: REPO, dataRoot: REPO } as never, { message: "x" } as never, fake);
+  assert.deepEqual(seen, [true, undefined]);
 });
