@@ -60,8 +60,8 @@
   .today-status { gap: 2px 10px; }
   .watch-table thead { display: none; }
   .watch-table, .watch-table tbody { display: block; }
-  .watch-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 12px; padding: 6px 0; }
-  .watch-table td { padding: 0 !important; }
+  .watch-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 12px; min-height: 44px; padding: 4px 0; border-top: 0 !important; border-bottom: 1px solid hsl(var(--line)); }
+  .watch-table td { padding: 0 !important; border: 0 !important; background: transparent !important; }
   .watch-table td[data-col="name"] { grid-column: 1; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .watch-table td[data-col="price"] { grid-column: 2; grid-row: 1; }
   .watch-table td[data-col="pct"] { grid-column: 3; grid-row: 1; min-width: 64px; }

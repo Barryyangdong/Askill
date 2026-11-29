@@ -142,6 +142,26 @@ export function ThemePriceChart({ day, name, members, symbol, compact = false }:
     });
     const base = benchmark[0]!.close;
     const normalized = (n: number) => +percent(n, base).toFixed(2);
+    const themeLine = dates.map(d => {
+      if (!returns.length || returns.some(r => !r.has(d))) return null;
+      return +(returns.reduce((sum, r) => sum + r.get(d)!, 0) / returns.length).toFixed(2);
+    });
+    if (compact) {
+      // 详情里的紧凑版：一张图两条线（题材等权 vs 上证），数值轴在右，只标最新值
+      const last = (xs: (number | null)[]) => xs.reduce<number>((at, v, i) => (v == null ? at : i), -1);
+      const endLabel = (xs: (number | null)[], color: string) => ({ show: true, position: "right", fontSize: 11, color,
+        formatter: (q: { dataIndex: number; value: number }) => q.dataIndex === last(xs) ? `${q.value > 0 ? "+" : ""}${q.value}%` : "" });
+      const index = benchmark.map(b => normalized(b.close));
+      return { animation: false, grid: { left: 8, right: 52, top: 10, bottom: 22 },
+        tooltip: { trigger: "axis", valueFormatter: (v: unknown) => v == null ? "—" : `${Number(v) > 0 ? "+" : ""}${v}%` },
+        xAxis: { type: "category", data: dates, axisLabel: { formatter: (t: string) => t.slice(5) } },
+        yAxis: { type: "value", position: "right", splitNumber: 3, scale: true, axisLabel: { formatter: "{value}%" } },
+        series: [
+          { name: "题材等权", type: "line", showSymbol: false, data: themeLine, lineStyle: { color: p.strong, width: 1.5 }, itemStyle: { color: p.strong }, label: endLabel(themeLine, p.strong),
+            markLine: { silent: true, symbol: "none", label: { show: false }, lineStyle: { color: p.axis, type: "dashed" }, data: [{ xAxis: day }] } },
+          { name: "上证", type: "line", showSymbol: false, data: index, lineStyle: { color: p.benchmark, width: 1 }, itemStyle: { color: p.benchmark }, label: endLabel(index, p.benchmark) },
+        ] };
+    }
     return { ...common,
       grid: [{ left: 46, right: 18, top: 38, height: "33%" }, { left: 46, right: 18, top: "57%", height: "29%" }],
       legend: { top: 1, itemWidth: 13, itemHeight: 8, data: ["上证指数", "题材样本（等权）"], textStyle: { color: p.text, fontSize: 11 } },
@@ -161,13 +181,13 @@ export function ThemePriceChart({ day, name, members, symbol, compact = false }:
           }), markLine: { silent: true, symbol: "none", label: { show: false }, data: [{ xAxis: day }] } },
       ] };
 
-  }, [calendar, p, sample, symbol, stockName, benchmark, baseline, day]);
+  }, [calendar, p, sample, symbol, stockName, benchmark, baseline, day, compact]);
   return <section className="glass min-w-0 p-4">
     <header className="flex flex-wrap items-baseline justify-between gap-1">
-      <h3 className="text-sm font-semibold">{symbol ? stockName + " · 日 K" : "走势对照"}</h3>
-      {!symbol && indexChange != null && <span className="text-xs text-muted-foreground">上证当日 <b className={cn("num", indexChange > 0 && "text-danger", indexChange < 0 && "text-success")}>{signed(indexChange)}</b></span>}
+      <h3 className="text-sm font-semibold">{symbol ? stockName + " · 日 K" : "走势对照"}{!symbol && compact && <span className="ml-2 text-caption font-normal text-2"><span className="text-1">●</span> 题材等权 <span className="ml-1 text-warn">●</span> 上证</span>}</h3>
+      {!symbol && indexChange != null && <span className="text-xs text-muted-foreground">上证当日 <b className={cn("num", indexChange > 0 && "text-up", indexChange < 0 && "text-down")}>{signed(indexChange)}</b></span>}
     </header>
-    {option ? <EChart option={option} height={symbol ? 245 : compact ? 252 : 292} /> : <p role="status" className="py-6 text-sm text-muted-foreground">{loading ? "正在读取历史行情…" : "所选日期暂无可核验的日线数据。"}</p>}
+    {option ? <EChart option={option} height={symbol ? 245 : compact ? 170 : 292} /> : <p role="status" className="py-6 text-sm text-muted-foreground">{loading ? "正在读取历史行情…" : "所选日期暂无可核验的日线数据。"}</p>}
     <p className="mt-1 text-xs text-muted-foreground">{symbol ? "腾讯不复权日线" : <>{name}样本等权收盘 · 相对窗口首日收盘 · {loading ? "读取中" : `覆盖 ${sample.length}/${codes.length} 只`}</>}</p>
   </section>;
 }

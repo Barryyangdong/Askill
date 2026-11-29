@@ -156,7 +156,7 @@ function EmptyWatchlist({onPublic,onRefresh}: {onPublic:()=>void;onRefresh?:()=>
     <div className="flex flex-wrap items-center gap-2">
       <SymbolSearch ariaLabel="搜索添加自选股" value={input} onChange={setInput} markets={["CN"]} placeholder="名称 / 代码 / 拼音" onEnter={()=>void save()} disabled={busy}/>
       <button type="button" disabled={busy} className="inline-flex h-8 items-center rounded border border-line-strong px-3 text-caption text-1 hover:bg-layer" onClick={()=>void save()}>{busy?"正在添加…":"添加自选"}</button>
-      <button type="button" onClick={onPublic} className="inline-flex h-8 items-center rounded px-3 text-caption text-2 hover:bg-layer hover:text-1">看昨日梯队</button>
+      <button type="button" onClick={onPublic} className="inline-flex h-8 items-center rounded px-3 text-caption text-2 hover:bg-layer hover:text-1">查看公共样本 · 昨日梯队</button>
     </div>
     {message && <p role="status" className="text-xs">{message}</p>}
   </div>;
@@ -236,7 +236,7 @@ export function TodayStatusBar({ v, paused = false, error = null, onRetry, lates
           ? <span role="status" className="text-warn">页面在后台,已暂停刷新(北京时间 {v.clock} 的读数);切回来就接着取</span>
           : <span className="text-2">北京时间 <b className="num font-medium text-1">{v.clock}</b> · {v.detecting ? "每 3 秒刷新" : `每 ${Math.round(v.poll_ms / 1000)} 秒刷新`};实际时效以行情时间为准</span>}
         <span className="text-3">行情日期 <span className="num text-2">{v.quote_day ?? "未知"}</span></span>
-        <span className="text-3">最后报价 <span className="num text-2">{latest ? `${quoteDay === v.date ? "" : `${quoteDay} `}${latest.toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })}` : "未取得"}</span></span>
+        <span className="text-3">最后报价 <span className="num text-2">{latest ? `${quoteDay} ${latest.toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })}` : "未取得"}</span></span>
         {reviewDay && <JourneyLink className="text-2 underline-offset-2 hover:text-1 hover:underline" to={`/shortline?date=${reviewDay}`}>查看{reviewDay === v.date ? "本" : "上一"}交易日复盘 · {reviewDay}</JourneyLink>}
         {error && <span role="alert" className="text-warn">这次没取到:{error}。先显示上一次的内容,稍后自动重试 {onRetry && <button type="button" onClick={onRetry} className="underline">立即重试</button>}</span>}
         {v.updating && <span role="status" className="text-warn">显示 {v.snapshot_at ? new Date(v.snapshot_at).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : "时间未知"} 的快照，正在更新</span>}
@@ -245,7 +245,7 @@ export function TodayStatusBar({ v, paused = false, error = null, onRetry, lates
   );
 }
 
-export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope, onLadderMin, error, paused = false, band, middle, onRetry }: {
+export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope, onLadderMin, error, paused = false, band, middle, onRetry, hideStatus = false }: {
   v: WatchView; threshold: number; scope: Scope; ladderMin: LadderFilter;
   onThreshold: (n: number) => void; onScope: (s: Scope) => void; onLadderMin: (n: LadderFilter) => void;
   error: string | null;
@@ -256,12 +256,14 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
   /** 中间栏（情绪路径、明日验证的盘中读数） */
   middle?: ReactNode;
   onRetry?: () => void;
+  /** 状态行已经在上面画过（盘前 / 竞价视图）时不再重复 */
+  hideStatus?: boolean;
 }) {
   const [chosenPool, setPoolState] = useState<Pool | null>(() => {
     const saved = storageGet("Askill-watch-pool");
     return saved === "turnover" ? "bigcap" : saved && (POOLS as readonly string[]).includes(saved) ? saved as Pool : null;
   });
-  const pool: Pool = chosenPool ?? (v.personal_unavailable || !v.watchlist.length ? "ladder" : "watchlist");
+  const pool: Pool = chosenPool ?? (v.personal_unavailable ? "ladder" : "watchlist");
   const [compareOpen, setCompareOpen] = useState(false);
   const [observationOpen, setObservationOpen] = useState(false);
   const [query, setQuery] = useSearchParams();
@@ -287,7 +289,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
     : v.trading_day === false || v.phase === "weekend" ? v.quote_day : null;
   return (
     <StockSelection.Provider value={{ code: selected?.code ?? null, pick: row => { previewOpener.current = document.activeElement as HTMLElement; setCompareOpen(false); setObservationOpen(false); setSelected({ code: row.code, name: row.name }); } }}><div className="today-desk">
-      <TodayStatusBar v={v} paused={paused} error={error} onRetry={onRetry} latest={latest} quoteDay={quoteDay} reviewDay={reviewDay} />
+      {!hideStatus && <TodayStatusBar v={v} paused={paused} error={error} onRetry={onRetry} latest={latest} quoteDay={quoteDay} reviewDay={reviewDay} />}
       {band}
 
       <div className={cn("today-grid", middle ? "today-grid-3" : "today-grid-2", selected && "today-grid-selected")}>
@@ -308,7 +310,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
           <div hidden={pool !== "watchlist"} className="pt-2"><h3 className="sr-only">自选</h3>
             {!v.personal_unavailable && (v.watchlist.length ? <StockTable label="自选" rows={v.watchlist} cols={[NAME, PRICE, PCT, AMOUNT]} empty="自选里还没有 A 股。" />
               : <EmptyWatchlist onPublic={()=>setPool("ladder")} onRefresh={onRetry}/>)}
-            {v.personal_unavailable && <button type="button" onClick={() => setPool("ladder")} className="text-caption text-2 underline-offset-2 hover:text-1 hover:underline">看昨日梯队</button>}
+            {v.personal_unavailable && <button type="button" onClick={() => setPool("ladder")} className="text-caption text-2 underline-offset-2 hover:text-1 hover:underline">查看公共样本 · 昨日梯队</button>}
           </div>
 
           <div hidden={pool !== "ladder"} className="pt-2">
@@ -398,7 +400,7 @@ export function liveSummary(v: WatchView): string {
 }
 
 /** 盘中实时那一块（行情池 + 异动流）。页面按交易阶段决定外面再包什么 */
-export function LiveTab({ poll, band, middle }: { poll: WatchPoll; band?: ReactNode; middle?: ReactNode }) {
+export function LiveTab({ poll, band, middle, hideStatus }: { poll: WatchPoll; band?: ReactNode; middle?: ReactNode; hideStatus?: boolean }) {
   const { data, error, live, refresh } = poll;
   const [threshold, setThreshold] = useState(THRESHOLDS[0]!);
   const [scope, setScope] = useState<Scope>("all");
@@ -414,5 +416,5 @@ export function LiveTab({ poll, band, middle }: { poll: WatchPoll; band?: ReactN
       : error ? <DataState error={`实时动态这次没取到：${error}。稍后自动重试。`} errorTitle="实时动态没取到" onRetry={refresh} />
       : <DataState loading skeleton="table" rows={8} source="行情池与报价" />;
   }
-  return <LiveView v={data} threshold={threshold} scope={scope} ladderMin={ladderMin} onThreshold={setThreshold} onScope={setScope} onLadderMin={setLadderMin} error={error} paused={!live} band={band} middle={middle} onRetry={refresh} />;
+  return <LiveView v={data} threshold={threshold} scope={scope} ladderMin={ladderMin} onThreshold={setThreshold} onScope={setScope} onLadderMin={setLadderMin} error={error} paused={!live} band={band} middle={middle} onRetry={refresh} hideStatus={hideStatus} />;
 }

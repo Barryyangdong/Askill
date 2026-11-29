@@ -248,6 +248,7 @@ export function TodayDesk({ poll, intraday, stage: forced }: { poll: WatchPoll; 
           <PlanList r={r} />
           <LadderNames v={v} />
         </div>
+        <LiveTab poll={poll} hideStatus />
       </div>}
       {stage === "auction" && <div className="today-pre">
         {status}
@@ -256,6 +257,7 @@ export function TodayDesk({ poll, intraday, stage: forced }: { poll: WatchPoll; 
           <AuctionTop v={v} />
         </div>
         <LadderNames v={v} sortByPct />
+        <LiveTab poll={poll} hideStatus />
       </div>}
       {stage === "live" && <LiveTab poll={poll} band={v ? <LiveBand v={v} r={r} /> : null} middle={middle} />}
       {stage === "closed" && <>

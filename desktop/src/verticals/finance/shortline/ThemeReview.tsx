@@ -477,7 +477,7 @@ export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selec
           <div className="theme-subtabs">
             <Tabs variant="segment" size="sm" label="题材详情视图" value={analysisPane} onChange={setAnalysisPane}
               options={[{ key: "members", label: "成分股", badge: all.length || undefined }, { key: "news", label: "题材消息" }, { key: "outlook", label: "预期与实测" }]} />
-            {analysisPane === "members" && !identity && <Tabs variant="chip" size="sm" label="股票样本范围" value={memberScope} onChange={setMemberScope} className="ml-auto"
+            {analysisPane === "members" && !identity && <Tabs variant="segment" size="sm" label="股票样本范围" value={memberScope} onChange={setMemberScope} className="ml-auto"
               options={[{ key: "day", label: "当日涨停" }, { key: "history", label: "历史活跃股" }]} />}
           </div>
           {analysisPane === "members" && <div className="theme-desk-members">
