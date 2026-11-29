@@ -333,8 +333,14 @@
 
 /* 助手面板 */
 .ai-surface { color: hsl(var(--text-1)); background: hsl(var(--bg-1)); border: 0; border-radius: var(--radius-panel); box-shadow: none; }
+/* 侧栏形态：贴边，不要圆角；左边线 1px 分隔 */
+.ai-dock-panel { border-radius: 0; }
+.ai-dock-panel.fixed { border-radius: var(--radius-float) var(--radius-float) 0 0; }
+.ai-dock-resize { transition: background-color var(--dur) var(--ease); }
+.ai-dock-resize:hover, .ai-dock-resize:focus-visible { background: hsl(var(--accent) / .5); outline: none; }
 .ai-surface-header { background: transparent; border-bottom: 1px solid hsl(var(--line)); }
-.ai-surface .ai-message-assistant { background: hsl(var(--bg-2)); border: 0; border-radius: var(--radius-panel); }
+/* AI 生成的内容：只用 1px 强调色左边线标出来，没有气泡底色、没有光晕 */
+.ai-surface .ai-message-assistant { background: transparent; border: 0; border-left: 1px solid hsl(var(--accent) / .6); border-radius: 0; }
 .ai-surface .ai-message-user { background: hsl(var(--bg-3)); color: hsl(var(--text-1)); border: 0; border-radius: var(--radius-panel); }
 .ai-surface .ai-composer { background: hsl(var(--bg-1)); border-color: hsl(var(--line)); }
 .ai-surface .ai-input { background: hsl(var(--bg-3)); color: hsl(var(--text-1)); border-color: hsl(var(--line-strong)); border-radius: var(--radius-control); }
@@ -345,10 +351,34 @@
 .ai-surface .prose table { display: block; overflow-x: auto; }
 .ai-surface .prose pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* AI 入口：克制的文字按钮 “AI ⌘J”，不做实心胶囊 */
-.ai-chat-trigger { color: hsl(var(--text-1)); background: transparent; border: 1px solid hsl(var(--line-strong)); box-shadow: none; border-radius: var(--radius-control); }
+.ai-chat-trigger { background: transparent; border: 1px solid transparent; box-shadow: none; border-radius: var(--radius-control); }
 .ai-chat-trigger:hover:not(:disabled) { background: hsl(var(--bg-2)); }
-.ai-chat-trigger[aria-expanded="true"] { border-color: hsl(var(--accent)); }
+.ai-chat-trigger[aria-expanded="true"] { background: hsl(var(--bg-2)); }
 .ai-chat-trigger:disabled { opacity: .55; }
+/* AI 回答里的证据编号 chip：悬停看字段、值、来源、取数时间 */
+.evidence-chip { display: inline-flex; align-items: center; height: 16px; margin: 0 1px; padding: 0 4px; border-radius: var(--radius-badge);
+  background: hsl(var(--bg-3)); color: hsl(var(--text-2)); font-family: var(--font-num); font-size: var(--fs-micro); line-height: 1; vertical-align: 1px;
+  font-variant-numeric: tabular-nums; cursor: help; transition: color var(--dur) var(--ease), background-color var(--dur) var(--ease); }
+.evidence-chip:hover, .evidence-chip:focus-visible, .evidence-chip[aria-expanded="true"] { color: hsl(var(--text-1)); background: hsl(var(--accent) / .18); outline: none; }
+.evidence-chip-missing { color: hsl(var(--text-3)); background: transparent; box-shadow: inset 0 0 0 1px hsl(var(--line-strong)); }
+.evidence-pop { position: absolute; left: 0; top: calc(100% + 4px); z-index: 50; display: block; width: 260px; padding: 8px 10px;
+  background: hsl(var(--bg-2)); border: 1px solid hsl(var(--line-strong)); border-radius: var(--radius-float); box-shadow: var(--shadow-float);
+  font-size: var(--fs-caption); line-height: 1.6; white-space: normal; text-align: left; }
+.evidence-pop > * + * { margin-top: 2px; }
+
+/* 键盘行导航（useRowNav）：当前行底色加深，左侧 2px 强调色 */
+[data-row-nav]:focus { outline: none; }
+[data-row-nav]:focus-visible { outline: 1px solid hsl(var(--accent) / .5); outline-offset: -1px; }
+[data-row-active] > td, [data-row-active] > th { background: hsl(var(--bg-3)) !important; }
+[data-row-active] > :first-child { box-shadow: inset 2px 0 0 hsl(var(--accent)); }
+li[data-row-active] { background: hsl(var(--bg-3)); box-shadow: inset 2px 0 0 hsl(var(--accent)); }
+
+/* 个股抽屉：右侧滑入 180ms */
+.stock-drawer { animation: drawer-in var(--dur-drawer) var(--ease); }
+@keyframes drawer-in { from { transform: translateX(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (max-width: 767px) { @keyframes drawer-in { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } } }
+@media (prefers-reduced-motion: reduce) { .stock-drawer { animation: none; } }
+
 @media (max-width: 1100px) { .watch-workspace { grid-template-columns: 1fr; } }
 @media (max-width: 767px) {
   .workspace-content { padding: 16px 12px 24px; }
@@ -503,8 +533,9 @@
 
 /* 过期数据：内容变灰，旁边标时间（DataState stale） */
 .data-stale { filter: saturate(0); opacity: .7; }
-/* AI 面板左边线：强调色 1px 标记 */
-.ai-surface.ai-dock-panel { border: 1px solid hsl(var(--line-strong)); border-left-color: hsl(var(--accent)); border-radius: var(--radius-float); box-shadow: var(--shadow-float); }
+/* AI 侧栏：贴右边并排，只有左边线（强调色 1px）标出“这里是 AI”；不描整圈、不加阴影。窄屏底部抽屉才是浮层 */
+.ai-surface.ai-dock-panel { border: 0; border-left: 1px solid hsl(var(--accent)); border-radius: 0; box-shadow: none; }
+.ai-surface.ai-dock-panel.fixed { border-left: 0; border-top: 1px solid hsl(var(--accent)); border-radius: var(--radius-float) var(--radius-float) 0 0; box-shadow: var(--shadow-float); }
 
 /*
  * 状态提示条：错误 = 橙色圆圈图标，警告 = 琥珀三角图标；底色 8% 状态色，不描边。
@@ -554,3 +585,6 @@
 :is(div, section, article, aside, li, details, ul, dl, figure):is(.rounded, .rounded-lg, .rounded-xl, .rounded-md, .rounded-2xl).border:not([class*="bg-"]):not([class*="border-warning"]):not([class*="border-destructive"]):not([class*="border-primary"]):not([class*="border-danger"]):not([class*="border-success"]):not([class*="border-error"]):not([class*="border-warn"]):not([class*="border-accent"]):not([class*="border-up"]):not([class*="border-down"]):not([class*="border-dashed"]) {
   background-color: hsl(var(--bg-2));
 }
+
+/* 命令面板的输入框：整个面板就是它的焦点态，输入框本身不再画焦点环 */
+.cmdk-input, .cmdk-input:focus-visible { outline: none; box-shadow: none; background: transparent !important; border: 0 !important; }

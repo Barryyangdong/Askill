@@ -12,8 +12,9 @@ test("六项主导航与设置归属正确，保留真实 AI 入口", () => {
   // 10-09 Simon 重排：先看自己的股票（首页）→ 复盘 → 产业资讯 → 产业研究 → 研究工具（候选池放最后）
   // 10-10 Vibe AStock 偏短线：复盘一组，情绪复盘排第一；首页和复盘之间加盯盘一组
   // 10-10 复盘后面接交易日志（一个页面，页内分页），复完盘对照自己的单子
-  assert.deepEqual(NAV_SECTIONS.map((s) => s.label), ["盯盘", "复盘", "选手分析", "研究", "游资蒸馏", "我的", "设置"]);
-  assert.ok(NAV_SECTIONS.find(s => s.label === "游资蒸馏")!.pages.some(p => p.to === "/distillation"));
+  // 2026-11 体验重构：按交易日节奏 今日 → 复盘 → 个股 → 研究 → 人物 → 我的；选手分析与游资蒸馏并入「人物」
+  assert.deepEqual(NAV_SECTIONS.map((s) => s.label), ["今日", "复盘", "个股", "研究", "人物", "我的", "设置"]);
+  assert.deepEqual(NAV_SECTIONS.find(s => s.label === "人物")!.pages.map(p => p.to), ["/distillation", "/player-analysis"]);
   assert.deepEqual(NAV_SECTIONS.filter((s) => s.pinned).map((s) => s.label), ["设置"]);
   assert.match(layout, /\{MAIN_SECTIONS\.map\(renderSection\)\}[\s\S]*?\{PINNED_SECTIONS\.map\(renderSection\)\}/, "接入 AI 在导航下面单独一块，不随导航滚动");
   // 页面里的小分类（资讯来源、GPU 租金）只在页面里切，不占侧栏 —— 但页面里必须真的能切到
@@ -52,14 +53,12 @@ test("六项主导航与设置归属正确，保留真实 AI 入口", () => {
   assert.match(layout, /const \[collapsed, setCollapsed\] = useState\(\(\) => storageGet\("vr-sidebar"\) === "collapsed"\);/, "没点过收起就是展开的文字栏目");
   assert.match(layout, /compact \? "w-14" : "w-\[216px\]"/);
   assert.match(layout, /workspace-topbar flex h-11/, "顶栏 44px");
-  // 给右上角「问 Agent」让位：按按钮实际宽度让（系统字体放大、文案变长都不压住主题按钮），按钮不在（首页）就不让
-  assert.match(layout, /style=\{\{ marginRight: "var\(--ai-trigger-space, 0px\)" \}\}/);
-  assert.doesNotMatch(layout, /"mr-2[48]"/, "不再写死让位宽度");
+  // 2026-11 交互骨架：AI 入口是顶栏里的普通按钮（不再浮在右上角、外壳也不用给它让位）；侧栏非模态并排
+  assert.doesNotMatch(layout, /--ai-trigger-space/);
+  assert.match(layout, /<FinanceAiTrigger \/>/);
   const dock = read("core/ai/AiDock.tsx");
-  assert.match(dock, /ref=\{triggerRef\}/);
-  assert.match(dock, /setProperty\("--ai-trigger-space", `\$\{Math\.ceil\(el\.getBoundingClientRect\(\)\.width\) \+ TRIGGER_GAP\}px`\)/);
-  assert.match(dock, /new ResizeObserver\(apply\);\s*ro\?\.observe\(el\);/, "字号变了按钮变宽，让位跟着变");
-  assert.match(dock, /root\.style\.removeProperty\("--ai-trigger-space"\)/, "按钮卸载（回首页）就撤掉让位");
+  assert.match(dock, /export function AiDockTrigger/);
+  assert.doesNotMatch(dock, /showModal|backdrop:/, "AI 侧栏不再是模态框、没有遮罩");
   assert.match(layout, /<FinanceAiDock/);
   assert.match(layout, /workspace-sidebar/);
   assert.match(layout, /aria-expanded=\{open\} onClick=\{\(\) => toggleGroup\(s\)\}/);
@@ -86,8 +85,8 @@ test("短线王品牌和 Askill 仓库一致，工作台不使用光晕与背景
   assert.equal(REPO_URL, "https://github.com/Barryyangdong/Askill");
   assert.doesNotMatch(read("index.css"), /radial-gradient|linear-gradient|blur\(|text-shadow: 0 0/);
 });
-test("首页以 Agent 为首屏，不自动取数或启动任务", () => {
-  const home = read("verticals/finance/pages/Home.tsx");
-  assert.doesNotMatch(home, /backend\.fetch|backend\.research/);
-  assert.match(home, /<FinanceHomeAgent/);
+test("死代码首页已删除：根路径跳今日，不再有首页对话", () => {
+  assert.throws(() => read("verticals/finance/pages/Home.tsx"));
+  assert.doesNotMatch(read("verticals/finance/components/ui/FinanceAiDock.tsx"), /FinanceHomeAgent/);
+  assert.match(read("verticals/finance/router.tsx"), /workspaceRoute\("\/"\), element: <Moved to="\/watch" \/>/);
 });

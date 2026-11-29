@@ -70,7 +70,7 @@ test("页面:不排名、不给建议、缺数据单独列出、条件只存在�
   assert.doesNotMatch(src, /localStorage|\.sort\(/);
   assert.doesNotMatch(src, /目标价|评级|买入|卖出|推荐|得分|排行/);
   assert.match(src, /to=\{`\/research\?symbol=\$\{encodeURIComponent\(r\.symbol\)\}`\}/);
-  assert.deepEqual(NAV_SECTIONS.filter(s => !s.pinned).map(s => s.label), ["盯盘", "复盘", "选手分析", "研究", "游资蒸馏", "我的"]);
+  assert.deepEqual(NAV_SECTIONS.filter(s => !s.pinned).map(s => s.label), ["今日", "复盘", "个股", "研究", "人物", "我的"]);
   assert.ok(NAV_SECTIONS.find(s => s.label === "研究")?.related?.some(p => p.to === "/candidates"));
   assert.match(src, /watch: \{ to: "\/my-stocks\?tab=watch", label: "自选股" \}, position: \{ to: "\/my-stocks\?tab=hold", label: "我的持仓" \}/);
 });

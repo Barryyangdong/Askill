@@ -1,7 +1,6 @@
-import { JourneyLink as Link } from "@/components/JourneyLink";
 import { useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { CalendarDays, Gavel, RefreshCw, RotateCcw, Zap } from "lucide-react";
+import { Gavel, RefreshCw, Zap } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { PageTabs, type PageTab } from "@/components/ui/PageTabs";
 import { Disclaimer } from "@/components/ui/Disclaimer";
@@ -27,18 +26,13 @@ export function Watch() {
   const { pathname } = useLocation();
   const tab: Tab = pathname.replace(/\/+$/, "") === "/watch/intraday" ? "intraday" : "live";
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const picked = params.get("date");
   const date = picked && ISO_DAY.test(picked) ? picked : null;
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [busy, setBusy] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
 
-  const setDate = (d: string | null) => setParams((prev) => {
-    const next = new URLSearchParams(prev);
-    if (d) next.set("date", d); else next.delete("date");
-    return next;
-  });
   const pickTab = (t: Tab) => navigate({ pathname: t === "live" ? "/watch" : `/watch/${t}`, search: params.toString() ? `?${params}` : "" });
   const tabs = <PageTabs label="盯盘的分页" value={tab} onChange={pickTab} options={TABS} />;
 
@@ -48,22 +42,9 @@ export function Watch() {
       <PageHeader
         title="盯盘"
         actions={<>
-          <Link to={'/distillation?view=desk' + (date && tab === 'intraday' ? '&date='+encodeURIComponent(date) : '')} className="rounded border border-border px-2.5 py-1 text-xs text-1 hover:bg-layer">游资观点台</Link>
+          {/* 「游资观点台」进 ⌘K；日期、「同日复盘」「回到今天」由顶栏交易日条接管 */}
           {tab === "intraday" ? (
           <>
-            {date && <Link to={`/shortline?date=${encodeURIComponent(date)}`} className="rounded border border-border px-2.5 py-1 text-xs text-1 hover:bg-layer">同日复盘</Link>}
-            <label className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1 text-xs text-muted-foreground">
-              <CalendarDays className="h-3.5 w-3.5" />
-              <span className="sr-only">看哪一天</span>
-              <input type="date" aria-label="看哪一天" value={date ?? ""} onChange={(ev) => setDate(ev.target.value || null)}
-                className="bg-transparent text-foreground outline-none" />
-            </label>
-            {date && (
-              <button type="button" onClick={() => setDate(null)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground">
-                <RotateCcw className="h-3.5 w-3.5" /> 回到今天
-              </button>
-            )}
             <button type="button" onClick={() => setRefreshNonce((n) => n + 1)} disabled={busy}
               className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50">
               <RefreshCw className={cn("h-3.5 w-3.5", busy && "animate-spin")} /> 刷新
