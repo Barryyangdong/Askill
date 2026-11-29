@@ -43,8 +43,12 @@ test("六项主导航与设置归属正确，保留真实 AI 入口", () => {
   assert.match(layout, /aria-haspopup="true" aria-expanded=\{flyout\?\.label === s\.label\}/);
 
   assert.doesNotMatch(layout, /FinanceAiConsole|consoleOpen|vr-ai-console|openAgent|打开普通对话/);
-  assert.match(layout, /href="https:\/\/phoenixtree\.ai\/"/);
-  for (const label of ["上游项目（新标签页打开）", "短线王抖音（新标签页打开）", "GitHub", "收起侧栏"]) assert.ok(layout.includes(label));
+  // 2026-11 视觉地基：上游项目、抖音、GitHub、功能升级从侧栏移到 设置 → 关于；侧栏底部只留收起按钮
+  assert.doesNotMatch(layout, /phoenixtree\.ai|douyin|duanxianwang\.bufengai/);
+  assert.ok(layout.includes("收起侧栏"));
+  const settings = read("verticals/finance/pages/Settings.tsx");
+  assert.match(settings, /href: "https:\/\/phoenixtree\.ai\/"/);
+  for (const label of ["功能升级", "短线王抖音", "上游项目", "GitHub"]) assert.ok(settings.includes(`label: "${label}"`), `设置 → 关于 要有「${label}」`);
   assert.match(layout, /const \[collapsed, setCollapsed\] = useState\(\(\) => storageGet\("vr-sidebar"\) === "collapsed"\);/, "没点过收起就是展开的文字栏目");
   assert.match(layout, /compact \? "w-14" : "w-\[216px\]"/);
   assert.match(layout, /workspace-topbar flex h-11/, "顶栏 44px");

@@ -162,12 +162,12 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
   return (
     <GlassCard className="mb-4">
       <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Target className="h-4 w-4 text-primary" />
+        <Target className="h-4 w-4 text-3" />
         <h3 className="font-semibold">我的论点与判据</h3>
         <span className="text-xs text-muted-foreground">{name ? `${name}（${symbol}）` : symbol}</span>
         {/* 🔴 「下一个必须回来的日子」放在最显眼处 —— 这是整块的用途 */}
         {next && (
-          <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-primary/15 px-2.5 py-0.5 text-xs text-primary">
+          <span className="ml-auto inline-flex items-center gap-1 rounded bg-selected px-2.5 py-0.5 text-xs text-1">
             <CalendarClock className="h-3.5 w-3.5" />
             下个裁决日 {fmtDate(next.due)}
             {nextDays !== null && (
@@ -198,7 +198,7 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
                   <CalendarClock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1">{shown(c.statement)}</span>
                   <span className="font-mono text-xs text-muted-foreground">{fmtDate(c.due) || "未定日期"}</span>
-                  <span className="rounded bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground">{verdictLabel(c.type, c.status)}</span>
+                  <span className="rounded bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground">{verdictLabel(c.type, c.status)}</span>
                 </div>
               ))}
             </div>
@@ -212,7 +212,7 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
                 <div key={c.id} className="flex flex-wrap items-baseline gap-2 border-b border-border/30 py-1.5 text-sm last:border-0">
                   <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-destructive/80" />
                   <span className="min-w-0 flex-1">{shown(c.statement)}</span>
-                  <span className="rounded bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground">{verdictLabel(c.type, c.status)}</span>
+                  <span className="rounded bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground">{verdictLabel(c.type, c.status)}</span>
                 </div>
               ))}
             </div>
@@ -256,7 +256,7 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
                 className="ml-2 rounded-lg border border-border bg-background/60 px-2 py-1 text-sm" />
             </label>
             <button onClick={() => void save()} disabled={saving || !ready}
-              className="rounded-lg bg-primary/15 px-3 py-1.5 text-xs font-medium text-primary ring-1 ring-primary/30 hover:bg-primary/25 disabled:opacity-50">
+              className="rounded-lg bg-selected px-3 py-1.5 text-xs font-medium text-1 ring-1 ring-primary/30 hover:bg-layer disabled:opacity-50">
               {saving ? "保存中…" : "保存"}
             </button>
             <button onClick={() => setAdding(null)} className="px-2 py-1.5 text-xs text-muted-foreground hover:text-foreground">取消</button>
@@ -264,8 +264,8 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
         </div>
       )}
 
-      {savedNote && <p className="mt-2 text-xs text-primary">{savedNote}</p>}
-      {err && <p role="alert" className="mt-2 text-xs text-destructive">{err}
+      {savedNote && <p className="mt-2 text-xs text-1">{savedNote}</p>}
+      {err && <p role="alert" className="mt-2 text-xs text-destructive err-icon">{err}
         {!ready && <button type="button" className="ml-2 underline" onClick={() => void load(symbol)}>重试读取</button>}</p>}
     </GlassCard>
   );
@@ -276,11 +276,11 @@ export function ThesisRecordView({ record: t, hide, disabled = false, onUpdate }
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ title: "", statement: "", note: "", review_by: "" });
   const field = "w-full rounded border border-border bg-background px-3 py-2 text-sm";
-  const button = "rounded border border-border px-2 py-1 text-xs text-muted-foreground hover:text-primary disabled:opacity-40";
+  const button = "rounded border border-border px-2 py-1 text-xs text-muted-foreground hover:text-1 disabled:opacity-40";
   return <article id={`observation-${t.id}`} tabIndex={-1} className="scroll-mt-20 rounded border border-border bg-muted/20 p-3 focus:outline focus:outline-1 focus:outline-primary">
     <div className="flex flex-wrap items-baseline gap-2">
       <span className="font-medium">{shown(t.title)}</span>
-      <span className="rounded bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground">{THESIS_STATUS_LABEL[String(t.status ?? "")] ?? shown(t.status)}</span>
+      <span className="rounded bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground">{THESIS_STATUS_LABEL[String(t.status ?? "")] ?? shown(t.status)}</span>
       {fmtDate(t.review_by) && <span className="text-xs text-muted-foreground">复核 {fmtDate(t.review_by)}</span>}
     </div>
     {t.statement ? <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">{shown(t.statement)}</p> : null}

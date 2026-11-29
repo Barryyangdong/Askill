@@ -19,14 +19,14 @@ export function Section({ icon: Icon, title, hint, caliber, available, reason, a
   return (
     <div className="glass market-panel p-4">
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Icon className="h-4 w-4 text-primary" />
+        <Icon className="h-4 w-4 text-3" />
         <h3 className="text-sm font-semibold">{title}</h3>
         {caliber && <Caliber text={caliber} />}
         {hint && <ContextHelp>{hint}</ContextHelp>}
         {action}
       </div>
       {available === false
-        ? <p className="text-[13px] text-muted-foreground">这一项没算出来:{plain(reason) || "原因不明"}</p>
+        ? <p className="text-sm text-muted-foreground">这一项没算出来:{plain(reason) || "原因不明"}</p>
         : children}
     </div>
   );
@@ -50,12 +50,12 @@ export function Matrix({ fm }: { fm?: FeedbackMatrix }) {
       {fm?.note && <p role="status" className="mb-2 text-xs text-muted-foreground">{fm.note}</p>}
       {partial && <p role="status" className="mb-2 text-xs text-warning">{partial}</p>}
       {tiers.length === 0 ? (
-        <p className="text-[13px] text-muted-foreground">没有可统计的板位</p>
+        <p className="text-sm text-muted-foreground">没有可统计的板位</p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-[12px] tabular-nums">
+          <table className="w-full text-xs tabular-nums">
             <thead>
-              <tr className="border-b border-border text-[11px] text-muted-foreground">
+              <tr className="border-b border-border text-micro text-muted-foreground">
                 <th className="py-1.5 text-left font-semibold">昨日身份</th>
                 {cols.map((c) => <th key={c} className="px-1.5 py-1.5 text-right font-semibold">{c}</th>)}
                 <th className="px-1.5 py-1.5 text-right font-semibold">晋级率</th>
@@ -83,11 +83,11 @@ export function Matrix({ fm }: { fm?: FeedbackMatrix }) {
       {/* 明细默认展开。按当天表现从差到好排 */}
       {details.length > 0 && (
         <details open className="mt-3">
-          <summary className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground">
+          <summary className="cursor-pointer text-micro text-muted-foreground hover:text-foreground">
             个股明细({details.length} 只,按当天表现从差到好)
           </summary>
           <div className="mt-2 max-h-64 overflow-y-auto">
-            <table className="w-full text-[11px] tabular-nums">
+            <table className="w-full text-micro tabular-nums">
               <tbody>
                 {details.map((d) => (
                   <tr key={d.code} className="border-b border-border/30 last:border-0">
@@ -123,11 +123,11 @@ export function LossEffectSection({ le }: { le?: LossEffect }) {
     <Section
       icon={AlertTriangle}
       title="昨日涨停股亏损分布"
-      hint="⚠️ 这一栏只统计【昨日涨停的那批票】今天的表现,不是全市场。判退潮先看昨天的强势股今天有多疼 —— 炸板率只说明板没封住,说明不了封不住之后亏多少。"
+      hint="这一栏只统计【昨日涨停的那批票】今天的表现,不是全市场。判退潮先看昨天的强势股今天有多疼 —— 炸板率只说明板没封住,说明不了封不住之后亏多少。"
       caliber={"样本 = 昨日涨停池全部个股,收盘对收盘。\n" +
         "「跌超5%/7%」按当天收盘涨跌幅算,不看盘中最低;**恰好跌 5.00% / 7.00% 都算进去**。\n" +
         LIMIT_RULES_TEXT + "\n" +
-        "⚠️ 与全市场「跌超5%」不是同一个分母:这里的分母只有昨日涨停那批(见下方样本数),\n" +
+        "与全市场「跌超5%」不是同一个分母:这里的分母只有昨日涨停那批(见下方样本数),\n" +
         "全市场的分母是全 A 五千多只。两个数不能直接比大小。"}
       available={le?.available}
       reason={le?.reason}
@@ -136,19 +136,19 @@ export function LossEffectSection({ le }: { le?: LossEffect }) {
       {partial && <p role="status" className="mb-2 text-xs text-warning">{partial}</p>}
       <div className="grid grid-cols-3 gap-3 text-center">
         <div>
-          <div className={cn("font-mono text-xl font-bold tabular-nums", countColor("down"))}>{le?.deep_loss_5_count ?? "—"}</div>
-          <div className="text-[11px] text-muted-foreground">跌超5%({rate(le?.deep_loss_5_rate)})</div>
+          <div className={cn("num text-xl font-bold tabular-nums", countColor("down"))}>{le?.deep_loss_5_count ?? "—"}</div>
+          <div className="text-micro text-muted-foreground">跌超5%({rate(le?.deep_loss_5_rate)})</div>
         </div>
         <div>
-          <div className={cn("font-mono text-xl font-bold tabular-nums", countColor("down"))}>{le?.deep_loss_7_count ?? "—"}</div>
-          <div className="text-[11px] text-muted-foreground">跌超7%({rate(ratioOf(le?.deep_loss_7_count, le?.sample))})</div>
+          <div className={cn("num text-xl font-bold tabular-nums", countColor("down"))}>{le?.deep_loss_7_count ?? "—"}</div>
+          <div className="text-micro text-muted-foreground">跌超7%({rate(ratioOf(le?.deep_loss_7_count, le?.sample))})</div>
         </div>
         <div>
-          <div className={cn("font-mono text-xl font-bold tabular-nums", countColor("down"))}>{le?.limit_down_count ?? "—"}</div>
-          <div className="text-[11px] text-muted-foreground">跌停({rate(ratioOf(le?.limit_down_count, le?.sample))})</div>
+          <div className={cn("num text-xl font-bold tabular-nums", countColor("down"))}>{le?.limit_down_count ?? "—"}</div>
+          <div className="text-micro text-muted-foreground">跌停({rate(ratioOf(le?.limit_down_count, le?.sample))})</div>
         </div>
       </div>
-      <div className="mt-3 space-y-0.5 border-t border-border pt-2.5 text-[11px] text-muted-foreground">
+      <div className="mt-3 space-y-0.5 border-t border-border pt-2.5 text-micro text-muted-foreground">
         <div>样本 = 昨日涨停 <b className="text-foreground">{le?.sample ?? "—"}</b> 只 · 其中最差 <b className={countColor("down")}>{signed(le?.worst)}</b></div>
         {le?.market_limit_down != null && (
           <div>作为对照,当天<b className="text-foreground">全市场</b>跌停 <b className={countColor("down")}>{le.market_limit_down}</b> 家</div>
@@ -174,28 +174,28 @@ export function SealQualitySection({ sq }: { sq?: SealQuality }) {
       caliber={"分母 = 当天**最终涨停**的个股。\n" +
         "「没炸过」+「炸后回封」= 最终涨停家数(互补的两半)。\n" +
         "「开盘秒板」是**首封时间**维度(9:35 前首封),和上面两个重叠,所以单列在下面。\n" +
-        "🔴 「炸板率」的分母**不是**这里的涨停家数,而是「最终涨停 + 炸板未回封」——\n" +
+        "「炸板率」的分母**不是**这里的涨停家数,而是「最终涨停 + 炸板未回封」——\n" +
         "它和「涨停里曾经开过板的比例」是两个概念,后者衡量板的成色、前者才是复盘说的炸板率。"}
       available={sq?.available}
       reason={sq?.reason}
     >
       <div className="grid grid-cols-2 gap-3 text-center">
         <div>
-          <div className={cn("font-mono text-xl font-bold tabular-nums", strengthColor(true))}>{nb ?? "—"}</div>
-          <div className="text-[11px] text-muted-foreground">没炸过({rate(sq?.never_broken_rate)})</div>
+          <div className={cn("num text-xl font-bold tabular-nums", strengthColor(true))}>{nb ?? "—"}</div>
+          <div className="text-micro text-muted-foreground">没炸过({rate(sq?.never_broken_rate)})</div>
         </div>
         <div>
-          <div className="font-mono text-xl font-bold tabular-nums text-warning">{ro ?? "—"}</div>
-          <div className="text-[11px] text-muted-foreground">炸后回封</div>
+          <div className="num text-xl font-bold tabular-nums text-warning">{ro ?? "—"}</div>
+          <div className="text-micro text-muted-foreground">炸后回封</div>
         </div>
       </div>
       {nb != null && ro != null && tot != null && (
-        <p className="mt-1.5 text-center text-[11px] text-muted-foreground">{nb} + {ro} = 当天涨停 <b className="text-foreground">{tot}</b> 家(这两半互补)</p>
+        <p className="mt-1.5 text-center text-micro text-muted-foreground">{nb} + {ro} = 当天涨停 <b className="text-foreground">{tot}</b> 家(这两半互补)</p>
       )}
-      <div className="mt-3 border-t border-border pt-2.5 text-[11px] text-muted-foreground">
+      <div className="mt-3 border-t border-border pt-2.5 text-micro text-muted-foreground">
         其中<b className="text-foreground"> 开盘秒板 {sq?.opening_seconds ?? "—"} </b>家、
         <b className="text-foreground">14:30 后才封住 {sq?.late_seal ?? "—"}</b> 家
-        <span className="ml-1 text-muted-foreground/70">(首封时间口径,与上面两半交叉)</span>
+        <span className="ml-1 text-3">(首封时间口径,与上面两半交叉)</span>
         <div className="mt-0.5">
           <b className="text-foreground">炸板率 {rate(sq?.broken_rate)}</b>
           (炸板未回封 {sq?.broken_pool ?? "—"} 家 ÷(炸板未回封 {sq?.broken_pool ?? "—"} + 涨停 {tot ?? "—"})家)·
@@ -234,24 +234,24 @@ export function ThemeTreeView({ t, onOpenThemes }: { t?: ThemeTree; onOpenThemes
       reason={t?.reason}
     >
       {themes.length === 0 ? (
-        <p className="text-[13px] text-muted-foreground">没有可聚合的题材</p>
+        <p className="text-sm text-muted-foreground">没有可聚合的题材</p>
       ) : (
         <>
           {t?.source_note && <p className="mb-2 text-xs text-muted-foreground">{t.source_note}</p>}
           <div className="space-y-2">
             {themes.map((n) => (
               <div key={n.tag} className="border-b border-border/40 pb-2 last:border-0 last:pb-0">
-                <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                <div className="flex flex-wrap items-center gap-2 text-sm">
                   {onOpenThemes ? <button type="button" className="font-semibold text-primary hover:underline" onClick={() => onOpenThemes(n.tag)}>{n.tag}</button>
                     : <span className="font-semibold">{n.tag}</span>}
-                  <span className={cn("rounded px-1.5 py-0.5 text-[10px] font-bold", STATE_TONE[n.state] || "bg-muted text-muted-foreground")}>{n.state}</span>
+                  <span className={cn("rounded px-1.5 py-0.5 text-micro font-bold", STATE_TONE[n.state] || "bg-muted text-muted-foreground")}>{n.state}</span>
                   <span className="tabular-nums text-muted-foreground">
                     涨停 <b className="text-foreground">{n.limit_up}</b>(首板{n.first_boards}/连板{n.consec_boards})· 最高 <b className="text-foreground">{n.highest}</b> 板
                   </span>
-                  {n.broken > 0 && <span className="text-[11px] text-warning">炸{n.broken}</span>}
-                  {n.limit_down > 0 && <span className={cn("text-[11px]", countColor("down"))}>跌停{n.limit_down}</span>}
+                  {n.broken > 0 && <span className="text-micro text-warning">炸{n.broken}</span>}
+                  {n.limit_down > 0 && <span className={cn("text-micro", countColor("down"))}>跌停{n.limit_down}</span>}
                 </div>
-                <div className="mt-0.5 flex flex-wrap gap-x-3 text-[11px] tabular-nums text-muted-foreground">
+                <div className="mt-0.5 flex flex-wrap gap-x-3 text-micro tabular-nums text-muted-foreground">
                   {n.first_seal && <span>首封 {hhmm(n.first_seal)}{n.last_seal && n.last_seal !== n.first_seal && ` → 末封 ${hhmm(n.last_seal)}`}</span>}
                   {n.prev_members > 0 && (
                     <span>
@@ -268,7 +268,7 @@ export function ThemeTreeView({ t, onOpenThemes }: { t?: ThemeTree; onOpenThemes
               </div>
             ))}
           </div>
-          <p className="mt-2 border-t border-border pt-2 text-[11px] text-muted-foreground">
+          <p className="mt-2 border-t border-border pt-2 text-micro text-muted-foreground">
             共 {t?.tag_count ?? "—"} 个事件题材 · 题材串覆盖 {t?.covered ?? "—"}/{t?.total_limit_up ?? "—"} 只涨停
             {t?.coverage_rate != null && `(${rate(t.coverage_rate)})`}
             {t?.concentration != null && ` · 头部占全市场涨停 ${rate(t.concentration)}`}
@@ -294,13 +294,13 @@ export function Themes({ ts }: { ts?: ThemeStructure }) {
     >
       {timeline.length > 0 && (
         <div className="mb-3">
-          <div className="mb-1.5 text-[11px] font-semibold text-muted-foreground">涨停时间分布(按首次封板)</div>
+          <div className="mb-1.5 text-micro font-semibold text-muted-foreground">涨停时间分布(按首次封板)</div>
           <div className="flex items-end gap-1.5">
             {timeline.map((x) => (
               <div key={x.slot} className="flex-1 text-center">
                 <div className="mx-auto w-full rounded-t bg-primary/60" style={{ height: `${Math.max(3, ((finite(x.count) ?? 0) / maxSlot) * 44)}px` }} />
-                <div className="mt-1 text-[10px] tabular-nums text-foreground">{x.count}</div>
-                <div className="text-[9px] leading-tight text-muted-foreground">{x.slot}</div>
+                <div className="mt-1 text-micro tabular-nums text-foreground">{x.count}</div>
+                <div className="text-micro leading-tight text-muted-foreground">{x.slot}</div>
               </div>
             ))}
           </div>
@@ -308,7 +308,7 @@ export function Themes({ ts }: { ts?: ThemeStructure }) {
       )}
       <div className="space-y-1 border-t border-border pt-2.5">
         {themes.map((t) => (
-          <div key={t.sector} className="flex items-center gap-2 text-[12px] tabular-nums">
+          <div key={t.sector} className="flex items-center gap-2 text-xs tabular-nums">
             <span className="w-20 shrink-0 truncate font-semibold" title={t.sector}>{t.sector}</span>
             <span className="flex gap-0.5">
               {Array.from({ length: Math.min(t.limit_up, 12) }).map((_, i) => <span key={i} className="h-3 w-1.5 rounded-sm bg-primary/70" />)}
@@ -319,7 +319,7 @@ export function Themes({ ts }: { ts?: ThemeStructure }) {
               {t.first_seal && ` · 首封 ${hhmm(t.first_seal)}`}
             </span>
             {safeArray<ThemeRow["names"][number]>(t.names).length > 0 && (
-              <span className="truncate text-[10px] text-muted-foreground/80" title={safeArray<ThemeRow["names"][number]>(t.names).map((x) => `${x.name}(${x.boards}板)`).join("、")}>
+              <span className="truncate text-micro text-2" title={safeArray<ThemeRow["names"][number]>(t.names).map((x) => `${x.name}(${x.boards}板)`).join("、")}>
                 {safeArray<ThemeRow["names"][number]>(t.names).slice(0, 3).map((x) => `${x.name}${x.boards}板`).join(" ")}
               </span>
             )}
@@ -327,7 +327,7 @@ export function Themes({ ts }: { ts?: ThemeStructure }) {
         ))}
       </div>
       {ts?.concentration != null && (
-        <p className="mt-2 text-[11px] text-muted-foreground">
+        <p className="mt-2 text-micro text-muted-foreground">
           共 {ts.theme_count ?? "—"} 个方向,头部占全市场涨停 <b className="text-foreground">{rate(ts.concentration)}</b>
           {ts.concentration >= 0.3 ? "(一枝独秀)" : ts.concentration <= 0.15 ? "(高度分散)" : ""}
         </p>
@@ -337,7 +337,7 @@ export function Themes({ ts }: { ts?: ThemeStructure }) {
 }
 
 const TAG_TONE: Record<string, string> = {
-  最高标: "bg-primary/15 text-primary",
+  最高标: "bg-selected text-1",
   反复开板: "bg-warning/15 text-warning",
   题材首封: "bg-info/15 text-info",
   // 「炸板」是由强转弱的**事件警示**,不是涨跌方向,保持 danger;跌停走「跌」色(绿)
@@ -355,24 +355,24 @@ export function Ledger({ el }: { el?: EventLedger }) {
   const split = el?.split_events ?? all.filter((e) => !LOSS.includes(e.tag) && !GAIN.includes(e.tag));
 
   const Row = ({ e }: { e: LedgerEvent }) => (
-    <div className="flex items-center gap-2 border-b border-border/40 py-1 text-[12px] last:border-0">
-      <span className={cn("shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold", TAG_TONE[e.tag] || "bg-muted text-muted-foreground")}>{e.tag}</span>
+    <div className="flex items-center gap-2 border-b border-border/40 py-1 text-xs last:border-0">
+      <span className={cn("shrink-0 rounded px-1.5 py-0.5 text-micro font-bold", TAG_TONE[e.tag] || "bg-muted text-muted-foreground")}>{e.tag}</span>
       <span className="font-semibold">{e.name}</span>
-      <span className="shrink-0 text-[10px] text-muted-foreground">{e.code}</span>
-      {e.boards > 0 && <span className="shrink-0 text-[11px] text-primary">{e.boards}板</span>}
+      <span className="shrink-0 text-micro text-muted-foreground">{e.code}</span>
+      {e.boards > 0 && <span className="shrink-0 text-micro text-1">{e.boards}板</span>}
       <span className={cn("shrink-0 tabular-nums", pctColor(e.ret))}>{signed(e.ret)}</span>
-      <span className="truncate text-[11px] text-muted-foreground">{e.sector} · {e.note}</span>
+      <span className="truncate text-micro text-muted-foreground">{e.sector} · {e.note}</span>
     </div>
   );
   const Group = ({ title, note, list }: { title: string; note: string; list: LedgerEvent[] }) => (
     <div>
       <div className="mb-1 flex items-baseline gap-2">
-        <span className="text-[12px] font-semibold text-foreground">{title}</span>
-        <span className="text-[11px] text-muted-foreground">{note}</span>
-        <span className="ml-auto text-[11px] tabular-nums text-muted-foreground">{list.length} 起</span>
+        <span className="text-xs font-semibold text-foreground">{title}</span>
+        <span className="text-micro text-muted-foreground">{note}</span>
+        <span className="ml-auto text-micro tabular-nums text-muted-foreground">{list.length} 起</span>
       </div>
       <div className="max-h-56 space-y-1 overflow-y-auto">
-        {list.length ? list.map((e, i) => <Row key={`${e.code}-${e.tag}-${i}`} e={e} />) : <p className="text-[12px] text-muted-foreground">无</p>}
+        {list.length ? list.map((e, i) => <Row key={`${e.code}-${e.tag}-${i}`} e={e} />) : <p className="text-xs text-muted-foreground">无</p>}
       </div>
     </div>
   );
@@ -387,8 +387,8 @@ export function Ledger({ el }: { el?: EventLedger }) {
         "「今天钱亏在哪」记的是**打板资金吃面的地方**,不是这些票都收跌 ——\n" +
         "炸板的票当天照样可能收红(冲板又掉下来、收盘还涨 7%),埋的是打板那一下。\n" +
         "「N 起」= 这一堆里有 N 只票。\n" +
-        "⚠️ **按方向分三堆,堆内不排序。**\n" +
-        "⚠️ 断板按**昨日板位**排,不按炸板次数:一只普通首板炸十次,信息量远不如「昨日 5 板断了」。"}
+        "**按方向分三堆,堆内不排序。**\n" +
+        "断板按**昨日板位**排,不按炸板次数:一只普通首板炸十次,信息量远不如「昨日 5 板断了」。"}
       available={el?.available}
       reason={el?.reason}
     >
@@ -415,11 +415,11 @@ export function BoardSystemSection({ bb }: { bb?: ByBoard }) {
   return (
     <div className="glass px-4 py-3">
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex w-full flex-wrap items-center gap-1.5 text-left">
-        {open ? <ChevronDown className="h-4 w-4 text-primary" /> : <ChevronRight className="h-4 w-4 text-primary" />}
+        {open ? <ChevronDown className="h-4 w-4 text-3" /> : <ChevronRight className="h-4 w-4 text-3" />}
         <span className="text-sm font-semibold">不同涨跌幅制度表现</span>
-        <span className="text-[11px] text-muted-foreground">有涨停的 {keys.length} 类 · 10cm / 20cm / 北交所 / ST 的晋级生态不同,混算对不上任何一种打法</span>
+        <span className="text-micro text-muted-foreground">有涨停的 {keys.length} 类 · 10cm / 20cm / 北交所 / ST 的晋级生态不同,混算对不上任何一种打法</span>
         {extinct.length > 0 && (
-          <span className="ml-auto rounded bg-success/15 px-1.5 py-0.5 text-[10px] font-bold text-success">{extinct.join("、")} 当天零涨停</span>
+          <span className="ml-auto rounded bg-success/15 px-1.5 py-0.5 text-micro font-bold text-success">{extinct.join("、")} 当天零涨停</span>
         )}
       </button>
       {open && (
@@ -428,14 +428,14 @@ export function BoardSystemSection({ bb }: { bb?: ByBoard }) {
             const g = boards[k]!;
             return (
               <div key={k} className="min-w-[128px] flex-1 rounded-md border border-border px-3 py-2">
-                <div className="text-[12px] font-semibold">{k}</div>
-                <div className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">涨停 <b className="text-foreground">{g.limit_up}</b> · 最高 <b className="text-foreground">{g.highest}</b> 板</div>
-                <div className="text-[11px] tabular-nums text-muted-foreground">
+                <div className="text-xs font-semibold">{k}</div>
+                <div className="mt-0.5 text-micro tabular-nums text-muted-foreground">涨停 <b className="text-foreground">{g.limit_up}</b> · 最高 <b className="text-foreground">{g.highest}</b> 板</div>
+                <div className="text-micro tabular-nums text-muted-foreground">
                   晋级率 <b className="text-foreground">{bb?.prev_available === false ? "—" : rate(g.promotion_rate)}</b>
                   {(g.broken ?? 0) > 0 && <span className="text-warning"> · 炸{g.broken}</span>}
                   {(g.limit_down ?? 0) > 0 && <span className={countColor("down")}> · 跌停{g.limit_down}</span>}
                 </div>
-                {g.limit_up === 0 && (g.prev_base ?? 0) > 0 && <div className="mt-0.5 text-[10px] font-bold text-success">当天零涨停(昨日 {g.prev_base} 家)</div>}
+                {g.limit_up === 0 && (g.prev_base ?? 0) > 0 && <div className="mt-0.5 text-micro font-bold text-success">当天零涨停(昨日 {g.prev_base} 家)</div>}
               </div>
             );
           })}

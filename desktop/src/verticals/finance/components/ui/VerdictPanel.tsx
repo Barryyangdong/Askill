@@ -37,7 +37,7 @@ function DueRow({ it, today, onSaved, hide }: { hide: boolean; it: VerdictItem; 
 
   return <li id={`criterion-${it.id}`} tabIndex={-1} className="rounded-xl border border-border/50 p-3">
     <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
-      <span className="rounded-md border border-primary/50 px-1.5 py-0.5 text-[11px] leading-4 text-primary">{labels.label}</span>
+      <span className="rounded-md border border-primary/50 px-1.5 py-0.5 text-micro leading-4 text-1">{labels.label}</span>
       {who(it.symbol, it.name)}
       <span className="text-xs text-muted-foreground">到期 {it.due}{it.overdue_days > 0 ? ` · 过了 ${it.overdue_days} 天` : " · 今天到期"}</span>
       {it.thesis && <span className="text-xs text-muted-foreground">· 论点:{it.thesis}</span>}
@@ -46,13 +46,13 @@ function DueRow({ it, today, onSaved, hide }: { hide: boolean; it: VerdictItem; 
 
     {/* 一条公告都没有时不做折叠:「0 条」和「没有来源 / 没取到」要直接看得见,别藏在点开之后 */}
     {it.facts.length === 0
-      ? <p className="mt-2 text-xs text-muted-foreground">{it.facts_source ? `${it.since} 以来:` : ""}{it.facts_note}{it.facts_source && <span className="text-muted-foreground/70"> · {[it.facts_source, fetchedText(it)].filter(Boolean).join(" · ")}</span>}</p>
+      ? <p className="mt-2 text-xs text-muted-foreground">{it.facts_source ? `${it.since} 以来:` : ""}{it.facts_note}{it.facts_source && <span className="text-3"> · {[it.facts_source, fetchedText(it)].filter(Boolean).join(" · ")}</span>}</p>
       : <details className="mt-2 text-xs" open={it.facts.length <= 5}>
         <summary className="cursor-pointer text-muted-foreground hover:text-foreground">{it.since} 以来的公司公告 {it.facts_total} 条</summary>
         <ul className="mt-1.5 space-y-1 border-l border-border/60 pl-3">
           {it.facts.map((f, i) => <li key={`${f.date}-${i}`}><span className="mr-2 font-mono text-muted-foreground">{f.date}</span>{f.title}</li>)}
         </ul>
-        <p className="mt-1.5 text-[11px] text-muted-foreground/80">{[it.facts_total > it.facts.length ? `只列最近 ${it.facts.length} 条` : "", it.facts_note, it.facts_source, fetchedText(it)].filter(Boolean).join(" · ")}</p>
+        <p className="mt-1.5 text-micro text-2">{[it.facts_total > it.facts.length ? `只列最近 ${it.facts.length} 条` : "", it.facts_note, it.facts_source, fetchedText(it)].filter(Boolean).join(" · ")}</p>
       </details>}
 
     {!choice
@@ -70,11 +70,11 @@ function DueRow({ it, today, onSaved, hide }: { hide: boolean; it: VerdictItem; 
             className="mt-1 w-full rounded-lg border border-border/60 bg-transparent px-2.5 py-1.5 text-sm text-foreground outline-none focus:border-primary/60" />}
         </label>
         <div className="flex gap-2">
-          <button type="button" disabled={busy} onClick={() => void save()} className={cn(BTN, "border-primary/50 bg-primary/10 text-primary")}>{busy ? "保存中…" : "确认"}</button>
+          <button type="button" disabled={busy} onClick={() => void save()} className={cn(BTN, "border-line-strong bg-selected text-1")}>{busy ? "保存中…" : "确认"}</button>
           <button type="button" disabled={busy} onClick={() => { setChoice(null); setErr(""); }} className={cn(BTN, "text-muted-foreground")}>取消</button>
         </div>
       </div>}
-    {err && <p role="alert" className="mt-2 text-xs text-destructive">{err}</p>}
+    {err && <p role="alert" className="mt-2 text-xs text-destructive err-icon">{err}</p>}
   </li>;
 }
 
@@ -99,15 +99,15 @@ export function VerdictPanel({ data, error, onChanged, loading=false, onRetry, h
     {!data.due.length&&<p>没有到期待判的判据。</p>}
     <fieldset disabled={!!error||loading}>
     {data.due.length > 0 && <GlassCard className="border-primary/30">
-      <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold"><ClipboardCheck className="h-4 w-4 text-primary" />到期的判据({data.due.length})</h2>
-      <p className="mb-3 text-[11px] leading-5 text-muted-foreground">到了你写的日子。下面列出写下以来的公司公告,对照后自己标记;只记兑现与否,不算涨跌。</p>
+      <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold"><ClipboardCheck className="h-4 w-4 text-3" />到期的判据({data.due.length})</h2>
+      <p className="mb-3 text-micro leading-5 text-muted-foreground">到了你写的日子。下面列出写下以来的公司公告,对照后自己标记;只记兑现与否,不算涨跌。</p>
       <ul className="space-y-3">{data.due.map((it) => <DueRow hide={hide} key={it.id} it={it} today={data.today} onSaved={onChanged} />)}</ul>
-      {data.gaps.length > 0 && <p className="mt-3 text-[11px] text-muted-foreground">{data.gaps.join(";")}</p>}
+      {data.gaps.length > 0 && <p className="mt-3 text-micro text-muted-foreground">{data.gaps.join(";")}</p>}
     </GlassCard>}
 
     <GlassCard>
       <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold"><History className="h-4 w-4 text-muted-foreground" />判据回看</h2>
-      <p className="mb-3 text-[11px] leading-5 text-muted-foreground">只数你写的判据有没有兑现,不算涨跌、不算胜率。</p>
+      <p className="mb-3 text-micro leading-5 text-muted-foreground">只数你写的判据有没有兑现,不算涨跌、不算胜率。</p>
       {total === 0
         ? <p className="text-sm text-muted-foreground">还没有判据。在 <Link to="/research" className="text-primary hover:underline">个股研究</Link> 页选一只股票,「概览」最下面的「我的论点与判据」里写一条带到期日的裁决点,到期时这里和「提醒」会告诉你。</p>
         : <div className="grid gap-3 sm:grid-cols-2">{data.calibration.map((r) => {
@@ -115,7 +115,7 @@ export function VerdictPanel({ data, error, onChanged, loading=false, onRetry, h
           return <div key={r.type} className="rounded-xl border border-border/50 p-3">
             <p className="mb-2 text-xs font-medium">{r.label}</p>
             <dl className="grid grid-cols-3 gap-2 text-center">{cells.map(([k, v]) => <div key={k} className="flex flex-col-reverse rounded-lg bg-muted/30 px-1 py-1.5">
-              <dt className="text-[11px] text-muted-foreground">{k}</dt><dd className="text-base font-semibold tabular-nums">{v}</dd>
+              <dt className="text-micro text-muted-foreground">{k}</dt><dd className="text-base font-semibold tabular-nums">{v}</dd>
             </div>)}</dl>
           </div>;
         })}</div>}
@@ -125,14 +125,14 @@ export function VerdictPanel({ data, error, onChanged, loading=false, onRetry, h
         <ul className="space-y-2">{data.judged.map((j) => <li key={j.id} className="flex flex-col gap-1 border-b border-border/30 pb-2 text-sm last:border-0 sm:flex-row sm:items-baseline sm:gap-3">
           <span className="shrink-0 font-mono text-xs text-muted-foreground">{j.judged_at || "日期没记"}</span>
           <span className="min-w-0 flex-1">
-            <span className="mr-1.5 rounded border border-border px-1 text-[11px] text-muted-foreground">{TYPE_LABEL[j.type].label}·{verdictLabel(j.type, j.status)}</span>
+            <span className="mr-1.5 rounded border border-border px-1 text-micro text-muted-foreground">{TYPE_LABEL[j.type].label}·{verdictLabel(j.type, j.status)}</span>
             {who(j.symbol, j.name)}<span>{privateDisplay(hide, j.statement)}</span>
             {j.verdict_note && <span className="mt-0.5 block text-xs text-muted-foreground">依据:{privateDisplay(hide, j.verdict_note)}</span>}
           </span>
           <button type="button" disabled={busyId === j.id} onClick={() => void reopen(j.id, j.record)} className={cn(BTN, "shrink-0 self-start text-muted-foreground")}>改回待判</button>
         </li>)}</ul>
       </div>}
-      {err && <p role="alert" className="mt-2 text-xs text-destructive">{err}</p>}
+      {err && <p role="alert" className="mt-2 text-xs text-destructive err-icon">{err}</p>}
     </GlassCard>
     </fieldset>
   </>;

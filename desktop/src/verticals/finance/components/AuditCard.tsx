@@ -40,12 +40,12 @@ function IssueGroup({ title, items, names, shown }: { title: string; items: Audi
           <li key={`${i.subject}:${i.ref}`} className="break-words">
             <span className="text-foreground">{shown(issueSubject(i, names))}</span>
             {i.files ? `：${filesText(i.files)}` : ""}
-            {i.last ? <span className="text-muted-foreground/70">（最后登记 {fmtAt(i.last.at)}）</span> : null}
+            {i.last ? <span className="text-3">（最后登记 {fmtAt(i.last.at)}）</span> : null}
           </li>
         ))}
       </ul>
       {items.length > FIRST && (
-        <button type="button" onClick={() => setAll(!all)} className="mt-1 text-[11px] text-muted-foreground hover:text-foreground">
+        <button type="button" onClick={() => setAll(!all)} className="mt-1 text-micro text-muted-foreground hover:text-foreground">
           {all ? "收起" : `显示全部 ${items.length} 条`}
         </button>
       )}
@@ -136,7 +136,7 @@ export function AuditCard() {
   return (
     <GlassCard className="mt-4">
       <div className="mb-1 flex flex-wrap items-center gap-2">
-        <h3 className="flex items-center gap-1.5 text-sm font-semibold"><ShieldCheck className="h-4 w-4 text-primary" /> 防篡改核对</h3>
+        <h3 className="flex items-center gap-1.5 text-sm font-semibold"><ShieldCheck className="h-4 w-4 text-3" /> 防篡改核对</h3>
         <span className="text-xs text-muted-foreground">研究结束、记录保存时都会在本地登记簿里记一个指纹</span>
         <button type="button" onClick={verify} disabled={busy !== null} className={cn(BTN, "ml-auto")}>
           {busy === "verify" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
@@ -149,7 +149,7 @@ export function AuditCard() {
         </p>
       )}
       {busy === "verify" && <p role="status" className="text-sm text-muted-foreground">正在逐个文件重算指纹…</p>}
-      {err && <p role="alert" className="mt-2 text-sm text-destructive">{err}</p>}
+      {err && <p role="alert" className="mt-2 text-sm text-destructive err-icon">{err}</p>}
 
       {report && names && (
         <div className="mt-2">
@@ -159,7 +159,7 @@ export function AuditCard() {
             <p className="mb-2 text-xs text-muted-foreground">{HEAD_CAVEAT}</p>
             {report.head_text ? (
               <div className="mb-3 flex flex-wrap items-center gap-2">
-                <code className="min-w-0 flex-1 select-all break-all rounded bg-muted/40 px-2 py-1 font-mono text-[11px] text-foreground">{report.head_text}</code>
+                <code className="min-w-0 flex-1 select-all break-all rounded bg-muted/40 px-2 py-1 font-mono text-micro text-foreground">{report.head_text}</code>
                 <button type="button" onClick={copyHead} className={BTN}>
                   {copied ? <Check className="h-3.5 w-3.5" /> : <ClipboardCopy className="h-3.5 w-3.5" />}{copied ? "已复制" : "复制链头"}
                 </button>
@@ -167,7 +167,7 @@ export function AuditCard() {
             ) : <p className="mb-3 text-xs text-muted-foreground">登记簿还是空的，没有链头。</p>}
             <div className="flex flex-wrap items-center gap-2">
               <input value={saved} onChange={(e) => { setSaved(e.target.value); setHeadResult(null); }} placeholder="粘贴以前保存的链头"
-                aria-label="以前保存的链头" className="min-w-0 flex-1 rounded-lg border border-border bg-transparent px-2 py-1.5 font-mono text-[11px]" />
+                aria-label="以前保存的链头" className="min-w-0 flex-1 rounded-lg border border-border bg-transparent px-2 py-1.5 font-mono text-micro" />
               <button type="button" onClick={checkSaved} disabled={busy !== null || !saved.trim()} className={BTN}>
                 {busy === "head" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}核对链头
               </button>

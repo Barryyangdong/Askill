@@ -14,7 +14,7 @@ export function ChatAnswer({ content }: { content: string }) {
   const first = body.split(/\n\s*\n/)[0] ?? "";
   // Preview an intact prose paragraph only; never cut tables, code or a warning.
   const preview = body.length > 1600 && first.length > 0 && first.length < 600 &&
-    !/^[#|`>\-\d]/.test(first) && !body.includes("⚠️") ? first : "";
+    !/^[#|`>\-\d]/.test(first) && !body.includes("⚠️") && !body.includes("触发产出红线") ? first : "";
   return <div className="space-y-3">
     {preview ? <>
       <ReportAnswer content={preview} />

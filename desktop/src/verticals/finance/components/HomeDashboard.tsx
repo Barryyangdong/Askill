@@ -16,6 +16,7 @@ import { applyOrder, currencyRank, sortRows, visibleOrder, visibleSort, type Sor
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { hideIf } from "@/lib/privacy";
 import { cn } from "@/lib/utils";
+import { signClass } from "@/components/ui/numFormat";
 
 /**
  * 首页上半部分：先看市场和自己的股票，再往下才是对话（Simon 2026-10-09：「大家不会想上来就问问题，而是看自己的股票到底怎么样」）。
@@ -32,12 +33,12 @@ const WATCH_SHOWN = 10;
 const MARKETS = ["CN", "HK", "US"] as const;
 
 const tone = (v: number | null | undefined) =>
-  v == null || v === 0 ? "text-muted-foreground" : v > 0 ? "text-danger" : "text-success";
+  signClass(v);
 const pct = (v: number | null | undefined) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(2)}%`);
 const money = (v: number | null) => (v == null ? "—" : v.toLocaleString("zh-CN", { maximumFractionDigits: 2 }));
 const signedMoney = (v: number | null) => (v == null ? "—" : `${v > 0 ? "+" : ""}${money(v)}`);
 const clock = (ms: number) => new Date(ms).toLocaleTimeString("zh-CN", { hour12: false });
-const NUM = "whitespace-nowrap text-right font-mono tabular-nums";
+const NUM = "whitespace-nowrap text-right num tabular-nums";
 
 /**
  * 首页持仓表每列按什么排。两行的格子按下面那行的百分比排：百分比能跨币种比，金额不能；
@@ -97,11 +98,11 @@ function useMarketStrip() {
 function IndexTile({ name, tag, price, change, title }: { name: string; tag: string; price: number | null; change: number | null; title?: string }) {
   return (
     <div className="min-w-0 bg-card px-3 py-2" title={title}>
-      <p className="flex items-center gap-1 truncate text-[11px] text-muted-foreground">
-        <span className="truncate">{name}</span><span className="shrink-0 text-muted-foreground/50">{tag}</span>
+      <p className="flex items-center gap-1 truncate text-micro text-muted-foreground">
+        <span className="truncate">{name}</span><span className="shrink-0 text-3">{tag}</span>
       </p>
-      <p className={cn("mt-0.5 font-mono text-[15px] font-semibold leading-6 tabular-nums", tone(change))}>{price == null ? "—" : price.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}</p>
-      <p className={cn("font-mono text-[11px]", tone(change))}>{pct(change)}</p>
+      <p className={cn("mt-0.5 num text-title font-semibold leading-6 tabular-nums", tone(change))}>{price == null ? "—" : price.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}</p>
+      <p className={cn("num text-micro", tone(change))}>{pct(change)}</p>
     </div>
   );
 }
@@ -111,12 +112,12 @@ function MarketStrip({ strip }: { strip: ReturnType<typeof useMarketStrip> }) {
   return (
     <section aria-labelledby="home-market" className="glass mb-2.5 overflow-hidden">
       <div className="workspace-panel-head flex-wrap">
-        <h2 id="home-market" className="flex items-center gap-1.5"><Globe className="h-3.5 w-3.5 text-primary" /> 大盘与全球指数</h2>
-        <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+        <h2 id="home-market" className="flex items-center gap-1.5"><Globe className="h-3.5 w-3.5 text-3" /> 大盘与全球指数</h2>
+        <div className="flex items-center gap-2 text-micro text-muted-foreground">
           {err && <span className="text-warning">{data ? "这次没刷新成功，显示的是上一次的" : "指数没取到，请稍后刷新；不代表市场没有变化"}</span>}
           {!err && <span>{live ? "交易时段 · 每 15 秒刷新" : "休市或页面在后台 · 不自动刷新"}</span>}
           {at && <span className="font-mono">{clock(at)}</span>}
-          <button onClick={refresh} disabled={loading} title="立即刷新" aria-label="刷新指数" className="hover:text-primary disabled:opacity-50">
+          <button onClick={refresh} disabled={loading} title="立即刷新" aria-label="刷新指数" className="hover:text-1 disabled:opacity-50">
             <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
           </button>
         </div>
@@ -129,17 +130,17 @@ function MarketStrip({ strip }: { strip: ReturnType<typeof useMarketStrip> }) {
               title={g.note || (g.fetched_at ? `取数：${new Date(g.fetched_at).toLocaleString("zh-CN", { hour12: false })}` : undefined)} />)}
           </>
           : Array.from({ length: 8 }, (_, i) => (
-            <div key={i} className="bg-card px-3 py-2 text-[11px] text-muted-foreground">{err ? "未取到" : "加载中…"}<p className="mt-0.5 font-mono text-[15px] leading-6 text-muted-foreground/40">—</p></div>
+            <div key={i} className="bg-card px-3 py-2 text-micro text-muted-foreground">{err ? "未取到" : "加载中…"}<p className="mt-0.5 font-mono text-title leading-6 text-3">—</p></div>
           ))}
       </div>
-      <p className="border-t border-border px-3 py-1.5 text-[10px] text-muted-foreground">腾讯行情快照，不是逐笔实时；指数只看涨跌，不代表个股。</p>
+      <p className="border-t border-border px-3 py-1.5 text-micro text-muted-foreground">腾讯行情快照，不是逐笔实时；指数只看涨跌，不代表个股。</p>
     </section>
   );
 }
 
 function LiveNote({ polling, updatedAt, error }: { polling: boolean; updatedAt: number | null; error: string | null }) {
   return (
-    <span className="text-[11px] text-muted-foreground">
+    <span className="text-micro text-muted-foreground">
       {error ? <span className="text-warning">{error}</span> : polling ? "交易时段 · 实时刷新" : "休市或页面在后台 · 不自动刷新"}
       {updatedAt && <span className="ml-1.5 font-mono" title="所显示价格中最早的取数时刻；不是成交时间，上游可能延迟">{clock(updatedAt)}</span>}
     </span>
@@ -152,7 +153,7 @@ function WatchCard({ codes, quotes, live }: { codes: string[]; quotes: ReturnTyp
   return (
     <GlassCard className="min-w-0 overflow-hidden p-0 lg:col-span-2">
       <div className="workspace-panel-head flex-wrap">
-        <h2 className="flex items-center gap-1.5"><Star className="h-3.5 w-3.5 text-primary" /> 我的自选<span className="text-xs font-normal text-muted-foreground">（{codes.length}）</span></h2>
+        <h2 className="flex items-center gap-1.5"><Star className="h-3.5 w-3.5 text-3" /> 我的自选<span className="text-xs font-normal text-muted-foreground">（{codes.length}）</span></h2>
         <Link to="/my-stocks?tab=watch" className="inline-flex items-center gap-1 text-xs text-primary">管理自选<ArrowRight className="h-3.5 w-3.5" /></Link>
       </div>
       {codes.length === 0 ? (
@@ -170,11 +171,11 @@ function WatchCard({ codes, quotes, live }: { codes: string[]; quotes: ReturnTyp
                 return (
                   <tr key={c}>
                     <td className="min-w-[6.5rem] max-w-[10rem]">
-                      <Link to={`/research?symbol=${encodeURIComponent(c)}`} title="在个股深挖看走势、财报和事件回看" className="block truncate font-medium hover:text-primary">{q?.name || c}</Link>
-                      <span className="font-mono text-[10px] text-muted-foreground">{c}</span>
+                      <Link to={`/research?symbol=${encodeURIComponent(c)}`} title="在个股深挖看走势、财报和事件回看" className="block truncate font-medium hover:text-1">{q?.name || c}</Link>
+                      <span className="font-mono text-micro text-muted-foreground">{c}</span>
                     </td>
-                    <td className={cn("whitespace-nowrap text-right font-mono tabular-nums", tone(q?.change_pct))}>{q?.price ?? "—"}</td>
-                    <td className={cn("whitespace-nowrap text-right font-mono tabular-nums", tone(q?.change_pct))}>{q ? pct(q.change_pct) : "—"}</td>
+                    <td className={cn("whitespace-nowrap text-right num tabular-nums", tone(q?.change_pct))}>{q?.price ?? "—"}</td>
+                    <td className={cn("whitespace-nowrap text-right num tabular-nums", tone(q?.change_pct))}>{q ? pct(q.change_pct) : "—"}</td>
                   </tr>
                 );
               })}
@@ -182,7 +183,7 @@ function WatchCard({ codes, quotes, live }: { codes: string[]; quotes: ReturnTyp
           </table>
         </div>
         {codes.length > WATCH_SHOWN && (
-          <button onClick={() => setAll((v) => !v)} className="w-full border-t border-border px-3 py-1.5 text-left text-xs text-muted-foreground hover:text-primary">
+          <button onClick={() => setAll((v) => !v)} className="w-full border-t border-border px-3 py-1.5 text-left text-xs text-muted-foreground hover:text-1">
             {all ? "收起" : `展开全部 ${codes.length} 只`}
           </button>
         )}
@@ -216,10 +217,10 @@ export function HoldingsCard({ view, err, rows, live, pending }: {
   return (
     <GlassCard className="min-w-0 overflow-hidden p-0 lg:col-span-3">
       <div className="workspace-panel-head flex-wrap">
-        <h2 className="flex items-center gap-1.5"><Wallet className="h-3.5 w-3.5 text-primary" /> 我的持仓<span className="text-xs font-normal text-muted-foreground">（{rows.length}）</span></h2>
+        <h2 className="flex items-center gap-1.5"><Wallet className="h-3.5 w-3.5 text-3" /> 我的持仓<span className="text-xs font-normal text-muted-foreground">（{rows.length}）</span></h2>
         <Link to="/my-stocks?tab=hold" className="inline-flex items-center gap-1 text-xs text-primary">记一笔、看收益<ArrowRight className="h-3.5 w-3.5" /></Link>
       </div>
-      {err ? <p role="status" className="px-3 py-8 text-center text-sm text-destructive">持仓没读出来（{err}），请稍后再试；这不表示没有持仓。</p>
+      {err ? <p role="status" className="px-3 py-8 text-center text-sm text-destructive err-icon">持仓没读出来（{err}），请稍后再试；这不表示没有持仓。</p>
         : view === null ? <p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">正在读持仓…</p>
         : rows.length === 0 ? (
           <p className="px-3 py-8 text-center text-sm text-muted-foreground">
@@ -248,7 +249,7 @@ export function HoldingsCard({ view, err, rows, live, pending }: {
                         <td className={cell(tone(t.day_pnl))}>{p(signedMoney(t.day_pnl))}</td>
                         <td className={cell(tone(t.day_pnl_pct))}>{pct(t.day_pnl_pct)}</td>
                       </tr>
-                      {note && <tr><td colSpan={6} className={cn("pt-0 text-[11px]", quoting ? "text-muted-foreground" : "text-warning")}>{note}</td></tr>}
+                      {note && <tr><td colSpan={6} className={cn("pt-0 text-micro", quoting ? "text-muted-foreground" : "text-warning")}>{note}</td></tr>}
                     </Fragment>
                   );
                 })}
@@ -279,23 +280,23 @@ export function HoldingsCard({ view, err, rows, live, pending }: {
                       <div className="flex items-center gap-1.5">
                         {reorder && <MoveButtons name={r.name} first={i === 0} last={i === shown.length - 1} onMove={(d) => saved.move(shownCodes, r.code, d, orderMasked)} />}
                         <div className="min-w-0">
-                          <Link to={`/research?symbol=${encodeURIComponent(r.code)}`} title={r.name} className="block truncate font-medium hover:text-primary">{r.name}</Link>
-                          <span className="font-mono text-[10px] text-muted-foreground">{r.code} · {p(`${r.shares.toLocaleString("zh-CN")} 股`)}</span>
+                          <Link to={`/research?symbol=${encodeURIComponent(r.code)}`} title={r.name} className="block truncate font-medium hover:text-1">{r.name}</Link>
+                          <span className="font-mono text-micro text-muted-foreground">{r.code} · {p(`${r.shares.toLocaleString("zh-CN")} 股`)}</span>
                         </div>
                       </div>
                     </td>
-                    <td className={cn("whitespace-nowrap text-right font-mono tabular-nums", tone(r.change_pct))}>
-                      {r.price ?? "—"}<span className="block text-[10px]">{pct(r.change_pct)}</span>
+                    <td className={cn("whitespace-nowrap text-right num tabular-nums", tone(r.change_pct))}>
+                      {r.price ?? "—"}<span className="block text-micro">{pct(r.change_pct)}</span>
                     </td>
-                    <td className="hidden whitespace-nowrap text-right font-mono tabular-nums sm:table-cell">{p(money(r.market_value))}</td>
-                    <td className={cn("whitespace-nowrap text-right font-mono tabular-nums", tone(r.pnl))}>
-                      {p(signedMoney(r.pnl))}<span className="block text-[10px]">{pct(r.pnl_pct)}</span>
+                    <td className="hidden whitespace-nowrap text-right num tabular-nums sm:table-cell">{p(money(r.market_value))}</td>
+                    <td className={cn("whitespace-nowrap text-right num tabular-nums", tone(r.pnl))}>
+                      {p(signedMoney(r.pnl))}<span className="block text-micro">{pct(r.pnl_pct)}</span>
                     </td>
-                    <td className={cn("text-right font-mono tabular-nums", tone(r.day_pnl))} title={r.day_note ?? "（现价 − 昨收）× 股数"}>
+                    <td className={cn("text-right num tabular-nums", tone(r.day_pnl))} title={r.day_note ?? "（现价 − 昨收）× 股数"}>
                       <span className="whitespace-nowrap">{p(signedMoney(r.day_pnl))}</span>
                       {/* 显示「—」时把原因直接写在下面，不只藏在鼠标悬停里（手机上没有悬停） */}
                       {r.day_pnl === null && (
-                        <span className="ml-auto block max-w-[6.5rem] font-sans text-[10px] leading-3 text-muted-foreground">{pending(r.code) ? "正在取现价" : r.day_note}</span>
+                        <span className="ml-auto block max-w-[6.5rem] font-sans text-micro leading-3 text-muted-foreground">{pending(r.code) ? "正在取现价" : r.day_note}</span>
                       )}
                     </td>
                   </tr>
@@ -303,18 +304,18 @@ export function HoldingsCard({ view, err, rows, live, pending }: {
               </tbody>
             </table>
           </div>
-          <p className="border-t border-border px-3 py-1.5 text-[10px] leading-4 text-muted-foreground">
+          <p className="border-t border-border px-3 py-1.5 text-micro leading-4 text-muted-foreground">
             成本按持仓页选的成本法，合计按币种分开、不换算。当日盈亏按最近一个交易日（现价 − 昨收）× 股数，这只当天有买卖或送转时显示「—」；不含分红。
             点表头排序；「调整顺序」排的先后和持仓页共用，只记在这台电脑的浏览器里。
           </p>
         </>}
       {view && view.issues.length > 0 && (
-        <p className="border-t border-border px-3 py-1.5 text-[11px] text-warning">
+        <p className="border-t border-border px-3 py-1.5 text-micro text-warning">
           有 {view.issues.length} 笔流水数据不对，没参与计算。跳过的卖出会让之后的持有数偏大，<Link to="/my-stocks?tab=hold" className="text-primary">去持仓页</Link>改好（删掉重记）。
         </p>
       )}
       {view && view.migration_pending > 0 && (
-        <p className="border-t border-border px-3 py-1.5 text-[11px] text-warning">有 {view.migration_pending} 条旧版持仓记录还没转成交易流水，没算在这里。<Link to="/my-stocks?tab=hold" className="text-primary">打开持仓页</Link>会自动处理。</p>
+        <p className="border-t border-border px-3 py-1.5 text-micro text-warning">有 {view.migration_pending} 条旧版持仓记录还没转成交易流水，没算在这里。<Link to="/my-stocks?tab=hold" className="text-primary">打开持仓页</Link>会自动处理。</p>
       )}
     </GlassCard>
   );

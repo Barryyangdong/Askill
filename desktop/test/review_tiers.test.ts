@@ -62,7 +62,7 @@ test("每日复盘页:按业务日取分档,只用那一天的;提示词带分�
   assert.match(TIER_PROMPT_RULES, /连续集中 → 今天集中 → 零散 → 单只/);
   assert.match(TIER_PROMPT_RULES, /不超过 25 个字/);
   const card = read("components/ReviewTiersCard.tsx");
-  assert.doesNotMatch(card, /text-danger|text-success|bg-danger|bg-success|text-red|text-green/);
+  assert.doesNotMatch(card, /text-danger|text-success|text-up\b|text-down\b|bg-danger|bg-success|text-red|text-green/);
   assert.match(card, /也不是推荐/);
   assert.match(card, /不是核验过的因果/);
 });

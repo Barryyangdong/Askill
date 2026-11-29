@@ -39,7 +39,7 @@ function GroupRows({ g, hide }: { g: VaGroup; hide: boolean }) {
       <tr className="border-t border-border/40">
         <td className="whitespace-nowrap py-1.5 pr-3 font-medium">{g.label}</td>
         <td className="py-1.5 pr-3 tabular-nums">{g.found}</td>
-        <td className="py-1.5 pr-3 tabular-nums font-semibold text-primary">{g.add}</td>
+        <td className="py-1.5 pr-3 tabular-nums font-semibold text-1">{g.add}</td>
         <td className="py-1.5 pr-3 tabular-nums text-muted-foreground">{g.already}</td>
         <td className={`py-1.5 tabular-nums ${g.skipped.length ? "font-semibold text-warning" : "text-muted-foreground"}`}>{g.skipped.length}</td>
       </tr>
@@ -52,7 +52,7 @@ function GroupRows({ g, hide }: { g: VaGroup; hide: boolean }) {
                 <ul className="mt-1 space-y-0.5">{g.skipped.map((s, i) => <li key={i}>· {mask(`${s.what}:${s.why}`)}</li>)}</ul>
               </details>
             )}
-            {g.notes.map((n, i) => <p key={i} className="mt-0.5 text-muted-foreground/80">{mask(n)}</p>)}
+            {g.notes.map((n, i) => <p key={i} className="mt-0.5 text-2">{mask(n)}</p>)}
           </td>
         </tr>
       )}
@@ -134,7 +134,7 @@ export function VaImportCard() {
       {info && !info.exists && !preview && !result && dir.trim() === info.default_dir && (
         <p className="mt-2 text-xs text-muted-foreground">旧版默认的数据目录在这台电脑上没找到；没用过旧版就不用管，装在别处的话把路径填进上面。</p>
       )}
-      {err && <p role="alert" className="mt-2 text-xs text-destructive">{masker(hide)(err)}</p>}
+      {err && <p role="alert" className="mt-2 text-xs text-destructive err-icon">{masker(hide)(err)}</p>}
       {preview && <VaImportPreviewView p={preview} hide={hide} />}
       {preview && (preview.total > 0 ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">

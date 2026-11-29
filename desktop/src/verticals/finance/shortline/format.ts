@@ -3,6 +3,7 @@
  * 红涨绿跌(强 = 红、弱 = 绿),和整个工作台一致。
  */
 import type { LadderGap } from "./types";
+import { signClass } from "@/components/ui/numFormat";
 
 export function safeArray<T>(v: unknown): T[] {
   return Array.isArray(v) ? (v as T[]) : [];
@@ -53,16 +54,15 @@ export function ratioOf(count?: number | null, sample?: number | null): number |
   return c == null || n == null || n <= 0 ? null : c / n;
 }
 
-/** 涨(正向、强)用的文字色 */
-export const UP_TEXT = "text-danger";
+/** 涨(正向、强)用的文字色：行情色 token，和错误色(橙)分开 */
+export const UP_TEXT = "text-up";
 /** 跌(负向、弱)用的文字色 */
-export const DOWN_TEXT = "text-success";
-const FLAT_TEXT = "text-muted-foreground";
+export const DOWN_TEXT = "text-down";
+const FLAT_TEXT = "text-flat";
 
+/** 涨跌幅颜色：和 <Num colorBy="sign"> 同一条规则(numFormat.signClass) */
 export function pctColor(v: number | null | undefined): string {
-  const n = finite(v);
-  if (n == null) return FLAT_TEXT;
-  return n > 0 ? UP_TEXT : n < 0 ? DOWN_TEXT : FLAT_TEXT;
+  return signClass(finite(v));
 }
 
 /**

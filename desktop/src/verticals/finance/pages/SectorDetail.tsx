@@ -32,18 +32,18 @@ export function StepCard({ step, onSend }: { step: SectorStep; onSend: ((text: s
     <GlassCard className="p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 font-mono text-xs font-semibold text-primary">第 {step.n} 步</span>
+          <span className="shrink-0 rounded bg-selected px-2 py-0.5 font-mono text-xs font-semibold text-1">第 {step.n} 步</span>
           <h3 className="min-w-0 text-sm font-semibold">{step.title}</h3>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <button type="button" onClick={() => void copy()}
             className="inline-flex items-center gap-1 rounded-md border border-border/60 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground">
-            {copied === "ok" ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
+            {copied === "ok" ? <Check className="h-3.5 w-3.5 text-2" /> : <Copy className="h-3.5 w-3.5" />}
             {copied === "ok" ? "已复制" : "复制"}
           </button>
           {onSend && (
             <button type="button" onClick={() => onSend(step.prompt)} title="填进右上角「问 Agent」的输入框，看过再发送"
-              className="inline-flex items-center gap-1 rounded-md bg-primary/15 px-2.5 py-1 text-xs text-primary hover:bg-primary/25">
+              className="inline-flex items-center gap-1 rounded-md bg-selected px-2.5 py-1 text-xs text-1 hover:bg-layer">
               <Send className="h-3.5 w-3.5" /> 发给 Agent
             </button>
           )}
@@ -101,7 +101,7 @@ export function SectorDetail() {
           <h3 className="mb-3 text-sm font-semibold text-muted-foreground">核心环节（{sector.nodes.length}）</h3>
           <div className="flex flex-wrap gap-2.5">
             {sector.nodes.map((n) => (
-              <span key={n} className="rounded-full border border-primary/40 bg-primary/15 px-3.5 py-1.5 text-sm font-medium text-foreground shadow-glow transition-colors hover:bg-primary/25">
+              <span key={n} className="rounded border border-primary/40 bg-primary/15 px-3.5 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-layer">
                 {n}
               </span>
             ))}

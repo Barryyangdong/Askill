@@ -26,7 +26,7 @@
   margin-bottom: 8px;
   border-bottom: 1px solid hsl(var(--border));
 }
-.theme-review-toolbar h1 { padding-block: 4px; font-size: 17px; }
+.theme-review-toolbar h1 { padding-block: 4px; font-size: var(--fs-title); }
 .theme-review-actions { display: flex; align-items: center; justify-content: flex-end; gap: 5px; padding-block: 4px; }
 .theme-review-actions a, .theme-review-actions button { white-space: nowrap; }
 .theme-review-actions input { color-scheme: dark; }
@@ -44,9 +44,10 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr) minmax(320px, 1fr);
+  /* 右栏（成分股表）按表格内容定最小宽度，6 列不再被横向截断 */
+  grid-template-columns: minmax(0, 1.5fr) minmax(280px, .9fr) minmax(400px, 1.1fr);
   grid-template-rows: minmax(0, 1fr);
-  gap: 10px;
+  gap: 8px;
 }
 .theme-desk-rail, .theme-desk-detail, .theme-directory {
   display: flex;
@@ -60,13 +61,13 @@
 .theme-desk-source button, .theme-desk-switch button {
   border-radius: var(--radius);
   padding: 5px 10px;
-  font-size: 12px;
+  font-size: var(--fs-caption);
   color: hsl(var(--muted-foreground));
 }
 .theme-desk-source button:hover, .theme-desk-switch button:hover, .theme-directory-list button:hover { background: hsl(var(--muted)); color: hsl(var(--foreground)); }
 .theme-desk-source button[aria-pressed="true"], .theme-desk-switch button[aria-pressed="true"], .theme-directory-list button[aria-pressed="true"] {
-  color: hsl(var(--primary));
-  background: hsl(var(--primary) / .13);
+  color: hsl(var(--text-1));
+  background: hsl(var(--bg-3));
   font-weight: 600;
 }
 .theme-desk-switch { display: none; }
@@ -82,12 +83,12 @@
   overscroll-behavior: contain;
 }
 .theme-directory-list { padding: 0 6px 6px; }
-.theme-directory-list h3 { padding: 8px 6px; color: hsl(var(--muted-foreground)); font-size: 12px; }
-.theme-directory-list button { display: block; width: 100%; text-align: left; padding: 7px 10px; border-radius: var(--radius); font-size: 13px; }
+.theme-directory-list h3 { padding: 8px 6px; color: hsl(var(--muted-foreground)); font-size: var(--fs-caption); }
+.theme-directory-list button { display: block; width: 100%; text-align: left; padding: 7px 10px; border-radius: var(--radius); font-size: var(--fs-body); }
 .theme-pane-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 10px 12px; border-bottom: 1px solid hsl(var(--border)); }
 .theme-pane-heading h2 { overflow-wrap: anywhere; }
-.theme-pane-heading small { display: inline-block; font-size: 11px; font-weight: 500; vertical-align: middle; color: hsl(var(--primary)); }
-.theme-pane-heading select { border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); padding: 3px 4px; font-size: 12px; }
+.theme-pane-heading small { display: inline-block; font-size: var(--fs-micro); font-weight: 500; vertical-align: middle; color: hsl(var(--text-3)); }
+.theme-pane-heading select { border: 1px solid hsl(var(--border)); border-radius: var(--radius); background: hsl(var(--card)); padding: 3px 4px; font-size: var(--fs-caption); }
 .theme-sample-picker { display: inline-flex; align-items: center; gap: 4px; }
 .theme-sample-picker button { border-radius: var(--radius); padding: 3px; }
 .theme-sample-picker button:last-child { padding-inline: 6px; }
@@ -99,11 +100,11 @@
   gap: 4px;
   padding: 4px 8px 0;
   border-bottom: 1px solid hsl(var(--border) / .65);
-  font-size: 12px;
+  font-size: var(--fs-caption);
 }
 .theme-pane-options button { padding: 5px 6px; white-space: nowrap; border-bottom: 2px solid transparent; color: hsl(var(--muted-foreground)); }
 .theme-pane-options button:hover, .theme-pane-options button[aria-pressed="true"] { color: hsl(var(--foreground)); background: hsl(var(--muted) / .65); }
-.theme-pane-options button[aria-pressed="true"] { border-color: hsl(var(--primary)); }
+.theme-pane-options button[aria-pressed="true"] { border-color: hsl(var(--line-strong)); background: hsl(var(--bg-3)); color: hsl(var(--text-1)); }
 .theme-outlook-wrap[hidden] { display: none; }
 .theme-outlook-wrap > .glass { border: 0; box-shadow: none; }
 .theme-detail-scroll { flex: 1; }
@@ -111,7 +112,7 @@
 .theme-detail-scroll > .glass + .glass { border-top: 1px solid hsl(var(--border)); }
 .theme-desk-detail dl { grid-template-columns: repeat(auto-fit, minmax(82px, 1fr)); }
 .theme-desk-detail .theme-close-metrics { display: flex; flex-wrap: wrap; gap: 5px 12px; }
-.theme-close-metrics div { display: inline-flex; align-items: baseline; gap: 4px; font-size: 12px; }
+.theme-close-metrics div { display: inline-flex; align-items: baseline; gap: 4px; font-size: var(--fs-caption); }
 .theme-close-metrics dt { color: hsl(var(--muted-foreground)); }
 .theme-close-metrics dd { font-weight: 600; font-variant-numeric: tabular-nums; }
 .theme-desk-members { display: flex; flex-direction: column; }
@@ -119,8 +120,8 @@
 .theme-stock-scroll { flex: 0 1 auto; min-height: 0; }
 .theme-stock-pane > :not(.theme-stock-scroll, .theme-member-detail) { flex-shrink: 0; }
 .theme-member-row:hover, .theme-member-row:focus-within { background: hsl(var(--muted) / .65); }
-.theme-member-row.theme-member-current { background: hsl(var(--primary) / .12); }
-.theme-member-current > td:first-child { box-shadow: inset 2px 0 hsl(var(--primary)); }
+.theme-member-row.theme-member-current { background: hsl(var(--bg-3)); }
+.theme-member-current > td:first-child { box-shadow: inset 2px 0 hsl(var(--accent)); }
 .theme-member-detail {
   flex: 0 0 auto;
   max-height: min(48%, 336px);
@@ -143,13 +144,13 @@
   .theme-matrix-slot table[data-compact] { min-width: 290px; }
   .theme-matrix-scroll th:first-child { min-width: 5rem; }
   .theme-matrix-slot table[data-compact] td { padding-inline: 2px; }
-  .theme-desk-members table { min-width: 285px; }
+  .theme-desk-members table { min-width: 0; }
   .theme-desk-members table td:first-child:not([colspan]) { min-width: 4rem; }
   .theme-desk-members table th, .theme-desk-members table td:not([colspan]) { padding-inline: 2px; }
 }
 
 @container theme-desk (max-width: 980px) {
-  .theme-desk-columns { grid-template-columns: minmax(245px, 2fr) minmax(0, 3fr); }
+  .theme-desk-columns { grid-template-columns: minmax(245px, 2fr) minmax(400px, 3fr); }
   .theme-desk-source button { padding-inline: 6px; }
   .theme-desk-switch { display: flex; justify-content: flex-end; margin-bottom: 6px; }
   .theme-desk-switch button:first-child, .theme-switch-compact { display: none; }

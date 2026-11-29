@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="ink">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -10,14 +10,14 @@
     <!-- 首帧就按上次选择上色,避免深色用户先闪一下白屏(令牌默认是浅色) -->
     <script>
       try {
-        var _VALID = ["dark","light","tonghuashun","original"];
-        var _t = localStorage.getItem("askill-theme") || localStorage.getItem("vr-theme");
-        document.documentElement.dataset.theme = _VALID.indexOf(_t) >= 0 ? _t : "dark";
-        var _dark = (_t === "original" || _t !== "light" && _t !== "tonghuashun");
-        document.documentElement.classList.toggle("dark", _dark);
-        document.documentElement.classList.toggle("light", !_dark);
+        // 旧版四套主题迁移到两套：dark / original → 墨（ink），light / tonghuashun → 纸（paper）
+        var _MAP = { ink: "ink", paper: "paper", dark: "ink", original: "ink", light: "paper", tonghuashun: "paper" };
+        var _t = _MAP[localStorage.getItem("askill-theme")] || _MAP[localStorage.getItem("vr-theme")] || "ink";
+        document.documentElement.dataset.theme = _t;
+        document.documentElement.classList.toggle("dark", _t === "ink");
+        document.documentElement.classList.toggle("light", _t !== "ink");
       } catch (e) {
-        document.documentElement.dataset.theme = "dark";
+        document.documentElement.dataset.theme = "ink";
       }
     </script>
   </head>

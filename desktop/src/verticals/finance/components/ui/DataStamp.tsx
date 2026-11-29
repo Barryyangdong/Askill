@@ -3,7 +3,7 @@ export function DataStamp({ dataAt, fetchedAt, source, mode, stale = false, cach
   dataAt?: string | null; fetchedAt?: string | null; source?: string;
   mode: "history" | "snapshot" | "quote"; stale?: boolean; cached?: boolean; missing?: string;
 }) {
-  return <div aria-label="数据时效" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+  return <div aria-label="数据时效" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-muted-foreground">
     <span className="rounded border border-border px-1.5 py-0.5">{mode === "history" ? "历史行情" : mode === "snapshot" ? "存档快照" : "行情快照"}</span>
     <span>数据 {dataAt || "时间未提供"}</span>
     {fetchedAt && <span>取数 {fetchedAt}</span>}

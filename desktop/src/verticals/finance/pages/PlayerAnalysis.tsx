@@ -115,7 +115,7 @@ function ParticipantWorkspace({membership,matches,onRefresh,onManage,epoch}:{mem
     setImportOpen(false);setMessage("已导入所选交易日的数据。");setError("");
     setParams({matchId:saved.matchId,divisionId:saved.divisionId,date:saved.date,revision:String(saved.revision)});onRefresh();
   }
-  const controls="flex flex-col gap-1 text-[11px] text-muted-foreground";
+  const controls="flex flex-col gap-1 text-micro text-muted-foreground";
   const canResume=!params.size&&matches.some(m=>m.matchId===resume.get("matchId")&&m.divisionId===resume.get("divisionId")&&m.dates.includes(resume.get("date")??""));
   const drafts=listPlayerTableDrafts(membership, pick?.matchId??(matchId||undefined));
   return <section className="space-y-4"><div className="flex flex-wrap items-center gap-2">
@@ -124,7 +124,7 @@ function ParticipantWorkspace({membership,matches,onRefresh,onManage,epoch}:{mem
     <button className={playerControl+" inline-flex items-center gap-1.5"} onClick={()=>setImportOpen(!importOpen)} aria-expanded={importOpen}><FileUp size={14}/>{drafts.length?"继续手动录入（"+drafts.length+" 份草稿）":"手动导入"}</button>
     <button className={playerControl+" inline-flex items-center gap-1.5"} onClick={onRefresh}><RefreshCw size={13}/>重读本地数据</button></div>
     {privateMode?<GlassCard>隐私模式已开启，退出后查看选手和持仓。</GlassCard>:<>
-    {message&&<p role="status" className="text-xs text-primary">{message}</p>}
+    {message&&<p role="status" className="text-xs text-1">{message}</p>}
     {error&&<p role="alert" className="text-sm text-warning">{error}</p>}
     {!importOpen&&!pick&&<p className="text-sm text-muted-foreground">该比赛尚无本地快照。点击「登录并采集」读取首份榜单，也可手动导入。</p>}
     {importOpen&&<section id="player-import-source"><PlayerImport key={matchId} initialMatch={pick?.matchId??matchId} membership={membership} onImported={imported}/></section>}

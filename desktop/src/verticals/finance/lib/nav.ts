@@ -2,7 +2,7 @@
 export const NAV_ICONS = [
   "Home", "Swords", "Activity", "Flame", "Zap", "Gavel", "Radar", "Thermometer", "LayoutGrid", "CandlestickChart",
   "FlaskConical", "ListFilter", "Star", "Wallet", "CalendarDays", "Bell", "Library", "FileText", "NotebookPen", "Settings", "BookOpenCheck",
-  "Sparkles", "History", "ClipboardCheck", "UsersRound",
+  "History", "ClipboardCheck", "UsersRound",
   // 各板块（sectors.json 的 icon 字段）
   "Bot", "Cpu", "MemoryStick", "Cable", "CircuitBoard", "Microchip", "BatteryFull", "Plane", "Car", "Pill",
   "UtilityPole", "Shield", "Atom", "Rocket", "Dna", "Pickaxe", "BrainCircuit", "Glasses", "BatteryCharging", "Database",
@@ -34,7 +34,7 @@ export const NAV_SECTIONS: NavSection[] = [
   { label: '复盘', icon: 'Flame', pages: [
     { ...page('/shortline','盘面','Flame'), activePaths: ['/daily-review'] },
     page('/shortline/themes','题材','LayoutGrid'),
-    { ...page('/shortline/review','AI 解读','Sparkles'), activePaths: ['/shortline/market-report', '/shortline/weekreview'] },
+    { ...page('/shortline/review','AI 解读','FileText'), activePaths: ['/shortline/market-report', '/shortline/weekreview'] },
     { ...page('/shortline/weekly','历史与统计','History'), activePaths: ['/shortline/history', '/shortline/samples', '/shortline/structure'] },
     page('/shortline/verify','次日验证','ClipboardCheck'),
   ] },

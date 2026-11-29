@@ -9,20 +9,22 @@ import {
   bootstrapBase, COST_ROWS, costSummary, equityOption, fixed, monthlyOption, paramLabel, pct, sensitivityOption, SENSITIVITY_METRICS, sharePct, underwaterOption, yearlyOption,
   type BacktestView, type SensitivityMetric,
 } from "@/lib/backtestView";
+import { signClass } from "@/components/ui/numFormat";
 
 function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
   return (
     <section className="space-y-2">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold">{title}</h3>
-        {note && <p className="text-[11px] text-muted-foreground">{note}</p>}
+        {note && <p className="text-micro text-muted-foreground">{note}</p>}
       </div>
       {children}
     </section>
   );
 }
 
-const tone = (v: number | null) => (v === null ? "" : v > 0 ? "text-danger" : v < 0 ? "text-success" : "");
+/** 涨跌着色统一走 numFormat.signClass（0 和缺数 = 平盘色） */
+const tone = (v: number | null) => signClass(v);
 
 export function BacktestCharts({ view }: { view: BacktestView }) {
   const palette = usePalette();
@@ -42,7 +44,7 @@ export function BacktestCharts({ view }: { view: BacktestView }) {
   return (
     <GlassCard className="space-y-6">
       <div className="flex items-center gap-2">
-        <LineIcon className="h-4 w-4 text-primary" />
+        <LineIcon className="h-4 w-4 text-3" />
         <h2 className="text-base font-semibold">回测图表</h2>
         <span className="text-xs text-muted-foreground">图里的数直接取自回测工具，与上面的报告同源</span>
       </div>
@@ -80,15 +82,15 @@ export function BacktestCharts({ view }: { view: BacktestView }) {
                 return (
                   <tr key={r.key} className="border-b border-border/30">
                     <td className="py-1.5">{r.label}</td>
-                    <td className={`text-right font-mono ${signed ? tone(c.actual[r.key]) : ""}`}>{r.fmt(c.actual[r.key])}</td>
-                    <td className={`text-right font-mono ${signed ? tone(c.free[r.key]) : ""}`}>{r.fmt(c.free[r.key])}</td>
+                    <td className={`text-right num ${signed ? tone(c.actual[r.key]) : ""}`}>{r.fmt(c.actual[r.key])}</td>
+                    <td className={`text-right num ${signed ? tone(c.free[r.key]) : ""}`}>{r.fmt(c.free[r.key])}</td>
                   </tr>
                 );
               })}</tbody>
             </table>
           </div>
           <p className="text-xs leading-5">{costSummary(c)}</p>
-          {c.note && <p className="text-[11px] leading-4 text-muted-foreground">{c.note}</p>}
+          {c.note && <p className="text-micro leading-4 text-muted-foreground">{c.note}</p>}
         </div>}
       </Section>}
 
@@ -104,8 +106,8 @@ export function BacktestCharts({ view }: { view: BacktestView }) {
                 <tr key={d.start} className="border-b border-border/30">
                   <td className="py-1.5 font-mono">{d.start}</td><td className="font-mono">{d.trough}</td>
                   <td className="font-mono">{d.end ?? <span className="text-warning">未恢复</span>}</td>
-                  <td className={`text-right font-mono ${tone(d.depth)}`}>{pct(d.depth, 2)}</td>
-                  <td className="text-right font-mono">{d.bars}</td>
+                  <td className={`text-right num ${tone(d.depth)}`}>{pct(d.depth, 2)}</td>
+                  <td className="text-right num">{d.bars}</td>
                 </tr>
               ))}</tbody>
             </table>
@@ -115,8 +117,8 @@ export function BacktestCharts({ view }: { view: BacktestView }) {
           <div className="space-y-3 text-xs leading-5">
             {rb.bootstrap && ("error" in rb.bootstrap
               ? <p className="text-muted-foreground">夏普区间没有算出来：{rb.bootstrap.error}</p>
-              : <p>夏普比率 {pct(rb.bootstrap.confidence, 0)} 区间：<b className="font-mono">{fixed(rb.bootstrap.ci_lower)} ~ {fixed(rb.bootstrap.ci_upper)}</b>，
-                {bootstrapBase(rb.bootstrap)}里为正的比例 <b className="font-mono">{sharePct(rb.bootstrap.prob_positive)}</b>。</p>)}
+              : <p>夏普比率 {pct(rb.bootstrap.confidence, 0)} 区间：<b className="num">{fixed(rb.bootstrap.ci_lower)} ~ {fixed(rb.bootstrap.ci_upper)}</b>，
+                {bootstrapBase(rb.bootstrap)}里为正的比例 <b className="num">{sharePct(rb.bootstrap.prob_positive)}</b>。</p>)}
             {rb.segments && ("error" in rb.segments
               ? <p className="text-muted-foreground">分段检验没有做：{rb.segments.error}</p>
               : <>
@@ -129,9 +131,9 @@ export function BacktestCharts({ view }: { view: BacktestView }) {
                   <tbody>{rb.segments.windows.map((w) => (
                     <tr key={w.window} className="border-b border-border/30">
                       <td className="py-1.5 font-mono">{w.start} ~ {w.end}</td>
-                      <td className={`text-right font-mono ${tone(w.return)}`}>{pct(w.return, 1)}</td>
-                      <td className="text-right font-mono">{fixed(w.sharpe)}</td>
-                      <td className="text-right font-mono">{pct(w.max_dd, 1)}</td>
+                      <td className={`text-right num ${tone(w.return)}`}>{pct(w.return, 1)}</td>
+                      <td className="text-right num">{fixed(w.sharpe)}</td>
+                      <td className="text-right num">{pct(w.max_dd, 1)}</td>
                     </tr>
                   ))}</tbody>
                 </table></div>

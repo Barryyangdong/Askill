@@ -134,7 +134,7 @@ test("页面接线：首页持仓合计是对齐的表格；首页和持仓页�
   assert.match(totals, /\{p\(money\(t\.market_value\)\)\}/, "合计金额照样经过隐私模式");
   assert.match(totals, /\{p\(signedMoney\(t\.pnl\)\)\}/);
   assert.match(totals, /\{p\(signedMoney\(t\.day_pnl\)\)\}/);
-  assert.match(home, /const NUM = "whitespace-nowrap text-right font-mono tabular-nums";/, "数字列右对齐、等宽数字");
+  assert.match(home, /const NUM = "whitespace-nowrap text-right num tabular-nums";/, "数字列右对齐、tnum 等宽数字（Inter + .num）");
   assert.match(home, /sortRows\(applyOrder\(rows, order, \(r\) => r\.code\), sort, holdValue, holdGroup\)/, "先按自己排的先后，再按表头排");
   assert.match(home, /k === "market_value" \|\| k === "day_pnl" \? currencyRank\(r\.currency\) : null/, "只有金额的列不跨币种比");
   assert.match(home, /\{shown\.map\(\(r, i\) =>/);

@@ -9,6 +9,7 @@ import { nextSort, sortRows, type SortState, type SortValue } from "@/lib/tableS
 import { cn } from "@/lib/utils";
 import { createReviewCache } from "../shortline/reviewCache";
 import { ReviewBadge } from "./ReviewBadge";
+import { signClass } from "@/components/ui/numFormat";
 
 type Stage = "all" | "first" | "chain";
 type PoolRow = {
@@ -115,11 +116,11 @@ export function ReviewBrokenPool({ day, revision }: { day: string; revision: num
             {columns.map(col => {
               const value = row[col.key];
               return <td key={col.key} className={cn("p-2 text-right tabular-nums", col.key === "pct" && value !== null &&
-                (value > 0 ? "text-danger" : value < 0 ? "text-success" : ""))}>{value === null ? "—" : col.format(value)}</td>;
+                signClass(value))}>{value === null ? "—" : col.format(value)}</td>;
             })}
           </tr>)}</tbody>
         </table>
       </div>}
-    {!!pool?.gaps.length && <p className="mt-2 text-[11px] text-muted-foreground">{pool.gaps.join(" ")}</p>}
+    {!!pool?.gaps.length && <p className="mt-2 text-micro text-muted-foreground">{pool.gaps.join(" ")}</p>}
   </GlassCard>;
 }

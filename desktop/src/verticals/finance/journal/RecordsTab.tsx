@@ -11,6 +11,7 @@ import {
 import { BTN_GHOST, GroupTable, Notes, Panel, Slot, Tile } from "./bits";
 import { AppendFill, FeeSettings, ManualEditor, RecordForm, TagEditor, type Act } from "./forms";
 import type { Load } from "./useJournal";
+import { Notice } from "@/components/ui/Notice";
 
 type Ready = Extract<JournalView, { available: true }>;
 const PAGE = 100;
@@ -26,7 +27,7 @@ function Overview({ v, hide }: { v: Ready; hide: boolean }) {
         <Tile k="最差一笔" v={pctSigned(o.worst)} cls={tone(o.worst)} />
         <Tile k="净盈亏(元)" v={hideIf(hide, moneySigned(o.net_pnl))} cls={tone(o.net_pnl)} sub={`${o.money_scored} 笔有成交明细`} />
       </div>
-      <p className="mt-3 border-t border-border pt-2 text-[11px] text-muted-foreground">
+      <p className="mt-3 border-t border-border pt-2 text-micro text-muted-foreground">
         共 {o.count} 笔({o.scored} 笔有盈亏)。这是对你自己历史行为的统计,不预测市场,也不给下一笔建议。
       </p>
     </Panel>
@@ -66,30 +67,30 @@ function Problems({ v, act }: { v: Ready; act: Act }) {
   if (!v.issues.length && !tags.length && !v.skipped_non_a.length && !v.orphan_dividends && !v.invalid_cards) return null;
   return (
     <Panel title="有几条记录算不了" hint="这些没进上面的统计。成交流水的问题去「我的股票」的交易流水里改;多出来的标注可以直接删。">
-      <div className="space-y-1.5 text-[12px]">
+      <div className="space-y-1.5 text-xs">
         {v.issues.map((p) => (
-          <p key={p.id} className="text-warning">⚠️ {p.date} {p.symbol} 的一笔流水:{p.why}</p>
+          <Notice key={p.id} className="text-2">{p.date} {p.symbol} 的一笔流水:{p.why}</Notice>
         ))}
         {tags.map((p) => (
-          <p key={p.id} className="flex flex-wrap items-center gap-2 text-warning">
-            <span>⚠️ {p.symbol} 有一条{p.what}:{p.why}</span>
+          <p key={p.id} className="flex flex-wrap items-center gap-2 text-2">
+            <Notice as="span">{p.symbol} 有一条{p.what}:{p.why}</Notice>
             <button type="button" onClick={() => drop(p.id, p.what)} className={BTN_GHOST}>删掉</button>
           </p>
         ))}
         {v.skipped_non_a.length > 0 && <p className="text-muted-foreground">不是 A 股股票(港美股、ETF、基金、债券等)、没算进来的代码:{v.skipped_non_a.join("、")}</p>}
         {v.orphan_dividends > 0 && <p className="text-muted-foreground">{v.orphan_dividends} 笔分红找不到对应的持有期,没算进盈亏。</p>}
-        {v.invalid_cards > 0 && <p className="text-warning">⚠️ {v.invalid_cards} 张模式卡不合台账规则,没参与统计(可能在台账里被改过)。</p>}
-        {msg && <p role="status" className="text-destructive">{msg}</p>}
+        {v.invalid_cards > 0 && <Notice className="text-2">{v.invalid_cards} 张模式卡不合台账规则,没参与统计(可能在台账里被改过)。</Notice>}
+        {msg && <Notice tone="error" role="status" className="text-1">{msg}</Notice>}
       </div>
-      <Link to="/my-stocks?tab=hold" className="mt-2 inline-block text-[12px] text-primary hover:underline">去「我的股票」看交易流水</Link>
+      <Link to="/my-stocks?tab=hold" className="mt-2 inline-block text-xs text-primary hover:underline">去「我的股票」看交易流水</Link>
     </Panel>
   );
 }
 
 function EnvCell({ e, env }: { e: EnvRow | undefined; env: Load<EnvView> }) {
-  if (env.state === "loading") return <span className="text-muted-foreground/60">…</span>;
-  if (!e) return <span className="text-muted-foreground/60">—</span>;
-  if (e.regime === null) return <span className="text-muted-foreground/60">当天未收盘</span>;
+  if (env.state === "loading") return <span className="text-3">…</span>;
+  if (!e) return <span className="text-3">—</span>;
+  if (e.regime === null) return <span className="text-3">当天未收盘</span>;
   // 读数取到了、只是你交易过的日子还太少,不三等分:别写成「环境未覆盖」又跟着一个赚钱效应
   const fewDays = e.regime === "环境未覆盖" && e.score !== null;
   return (
@@ -102,13 +103,13 @@ function EnvCell({ e, env }: { e: EnvRow | undefined; env: Load<EnvView> }) {
 
 function MoneyCell({ r, hide }: { r: JournalRow; hide: boolean }) {
   const ep = r.episode;
-  if (!ep) return <span className="text-muted-foreground/60">补记</span>;
+  if (!ep) return <span className="text-3">补记</span>;
   const est = ep.fees_are_estimated ? " · 费估" : "";
   if (ep.closed) {
     return (
       <span className="text-muted-foreground" title={ep.gross_pnl !== null && ep.fees !== null && !hide ? `毛 ${money(ep.gross_pnl)} − 费用 ${money(ep.fees)}` : undefined}>
         <b className={tone(ep.realized_pnl)}>{hideIf(hide, moneySigned(ep.realized_pnl))}</b>
-        <span className="text-[10px]">{est}</span>
+        <span className="text-micro">{est}</span>
         {ep.hold_days !== null && ` · 持 ${ep.hold_days} 天`}
         {ep.settlement_warning && <span className="text-warning" title={ep.settlement_warning}> · 底仓未核</span>}
       </span>
@@ -144,18 +145,18 @@ function TradeTable({ v, env, hide, act }: { v: Ready; env: Load<EnvView>; hide:
     return (
       <div className="glass py-12 text-center text-sm text-muted-foreground">
         还没有记录。记第一笔试试:入场那天的情绪和板位会自动对上。
-        <p className="mt-2 text-[12px]">用过旧版 Vibe AStock?到<Link to="/settings" className="text-primary hover:underline">「接入 AI」</Link>页最下面的「从旧版导入」把以前的记录搬过来。</p>
+        <p className="mt-2 text-xs">用过旧版 Vibe AStock?到<Link to="/settings" className="text-primary hover:underline">「接入 AI」</Link>页最下面的「从旧版导入」把以前的记录搬过来。</p>
       </div>
     );
   }
   return (
     <Panel title={`逐笔(${v.rows.length} 笔)`} hint="入场日新的在前。成交要改要删去「我的股票」的交易流水;这里改的是打法、备注、止损这些标注。"
-      actions={<Link to="/my-stocks?tab=hold" className="text-[12px] text-primary hover:underline">去改成交流水</Link>}>
-      {msg && <p role="status" className="mb-2 text-[12px] text-destructive">{msg}</p>}
+      actions={<Link to="/my-stocks?tab=hold" className="text-xs text-primary hover:underline">去改成交流水</Link>}>
+      {msg && <p role="status" className="mb-2 text-xs text-destructive err-icon">{msg}</p>}
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[880px] text-[12px] tabular-nums">
+        <table className="w-full min-w-[880px] text-xs tabular-nums">
           <thead>
-            <tr className="border-b border-border text-[11px] text-muted-foreground">
+            <tr className="border-b border-border text-micro text-muted-foreground">
               {["入场日", "标的", "打法", "盈亏", "金额 / 持有", "当时情绪", "当时板位", "备注", ""].map((h, i) => (
                 <th key={i} className="px-2 py-2 text-left font-normal">{h}</th>
               ))}
@@ -171,12 +172,12 @@ function TradeTable({ v, env, hide, act }: { v: Ready; env: Load<EnvView>; hide:
                   <tr className="border-b border-border/40 align-top last:border-0">
                     <td className="whitespace-nowrap px-2 py-2">{r.date}</td>
                     <td className="whitespace-nowrap px-2 py-2">
-                      <b>{r.name || r.symbol}</b>{r.name && r.name !== r.symbol && <span className="ml-1 text-[10px] text-muted-foreground">{r.symbol}</span>}
+                      <b>{r.name || r.symbol}</b>{r.name && r.name !== r.symbol && <span className="ml-1 text-micro text-muted-foreground">{r.symbol}</span>}
                     </td>
                     <td className="whitespace-nowrap px-2 py-2">
-                      {r.playbook ? <span className="rounded bg-muted px-1.5 py-0.5 text-[11px]">{r.playbook}</span> : <span className="text-muted-foreground/60">—</span>}
-                      {r.as_planned === false && <span className="ml-1 text-[10px] text-warning">计划外</span>}
-                      {r.as_planned === true && <span className="ml-1 text-[10px] text-muted-foreground">按计划</span>}
+                      {r.playbook ? <span className="rounded bg-muted px-1.5 py-0.5 text-micro">{r.playbook}</span> : <span className="text-3">—</span>}
+                      {r.as_planned === false && <span className="ml-1 text-micro text-warning">计划外</span>}
+                      {r.as_planned === true && <span className="ml-1 text-micro text-muted-foreground">按计划</span>}
                     </td>
                     <td className={cn("whitespace-nowrap px-2 py-2 font-semibold", tone(r.pnl_pct))}>{pctSigned(r.pnl_pct)}</td>
                     <td className="px-2 py-2"><MoneyCell r={r} hide={hide} /></td>
@@ -185,7 +186,7 @@ function TradeTable({ v, env, hide, act }: { v: Ready; env: Load<EnvView>; hide:
                     <td className="max-w-[220px] px-2 py-2 text-muted-foreground">
                       <span className="line-clamp-2" title={hide ? maskPrivateText(maskJournalText(r.note, true)) : r.note}>{hide ? maskPrivateText(maskJournalText(r.note, true)) : r.note}</span>
                       {r.planned_stop !== null && (
-                        <span className="block text-[10px] text-muted-foreground/80">
+                        <span className="block text-micro text-2">
                           止损 {hideIf(hide, String(r.planned_stop))}{r.planned_target !== null && ` · 目标 ${hideIf(hide, String(r.planned_target))}`}
                           {r.plan_late && <span className="text-warning"> · 事后补</span>}
                         </span>
@@ -199,7 +200,7 @@ function TradeTable({ v, env, hide, act }: { v: Ready; env: Load<EnvView>; hide:
                         </button>
                         {r.tag_id && (
                           <button type="button" onClick={() => drop(r)} title={r.kind === "manual" ? "删掉这条补记" : "清掉标注"} aria-label={r.kind === "manual" ? "删掉这条补记" : "清掉标注"}
-                            className="p-1 text-muted-foreground/60 hover:text-destructive">
+                            className="p-1 text-3 hover:text-destructive">
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         )}

@@ -30,6 +30,7 @@ import { WeeklyCompareButton } from "../components/WeeklyCompareButton";
 import { subscriptionConfig } from "@/lib/aiConnection";
 import { ShareCardPanel } from "../components/ShareCardPanel";
 import { ThesisPanel } from "../components/ui/ThesisPanel";
+import { signClass } from "@/components/ui/numFormat";
 
 /**
  * 「个股深挖」（研究工具下）—— 选一只股票，走势、财报、事件回看直接看（概览）；要完整研究再切分页。
@@ -448,19 +449,19 @@ export function Research() {
               <div className="form-toolbar-summary text-sm">
                 <span className="font-semibold">{stockName || chartSymbol}</span>
                 {stockName && <span className="font-mono text-xs text-muted-foreground">{chartSymbol}</span>}
-                {market && <span className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">{MARKET_CN[market]}</span>}
+                {market && <span className="rounded border border-border px-1.5 py-0.5 text-micro text-muted-foreground">{MARKET_CN[market]}</span>}
                 {q?.price != null && (
-                  <span className={cn("font-mono text-xs", q.change_pct == null ? "text-muted-foreground" : q.change_pct > 0 ? "text-danger" : q.change_pct < 0 ? "text-success" : "text-muted-foreground")}>
+                  <span className={cn("num text-xs", signClass(q.change_pct))}>
                     {q.price}{q.change_pct != null && ` ${q.change_pct > 0 ? "+" : ""}${q.change_pct}%`}
                   </span>
                 )}
                 <button onClick={addWatch} disabled={inWatch}
-                  className="inline-flex items-center gap-1 rounded-md border border-border/60 px-2 py-0.5 text-xs text-muted-foreground hover:text-primary disabled:hover:text-muted-foreground">
+                  className="inline-flex items-center gap-1 rounded-md border border-border/60 px-2 py-0.5 text-xs text-muted-foreground hover:text-1 disabled:hover:text-muted-foreground">
                   {inWatch ? <><Check className="h-3 w-3" /> 已在自选</> : <><Star className="h-3 w-3" /> 加入自选</>}
                 </button>
                 {market === "CN" && (
                   <JourneyLink to={`/debate?symbol=${encodeURIComponent(chartSymbol)}`} title="同一份数据，多方与空方各自立论、互相质疑"
-                    className="inline-flex items-center gap-1 rounded-md border border-border/60 px-2 py-0.5 text-xs text-muted-foreground hover:text-primary">
+                    className="inline-flex items-center gap-1 rounded-md border border-border/60 px-2 py-0.5 text-xs text-muted-foreground hover:text-1">
                     <Swords className="h-3 w-3" /> 多空辩论
                   </JourneyLink>
                 )}
@@ -468,7 +469,7 @@ export function Research() {
             )}
           </FormActions>
         </FormToolbar>
-        {pickErr && <p role="alert" className="mt-2 text-xs text-destructive">{pickErr}</p>}
+        {pickErr && <p role="alert" className="mt-2 text-xs text-destructive err-icon">{pickErr}</p>}
         {/* 字母既可能是美股代码也可能是拼音（gzmt）：查不到这只的行情时说出来，别让下面一排卡片各报各的错 */}
         {chartSymbol && q === null && market !== "CN" && (
           <p className="mt-2 text-xs text-warning">没查到 {chartSymbol} 的行情。输入的是名称或拼音的话，请在下拉里选一个；是代码的话请核对。</p>
@@ -504,7 +505,7 @@ export function Research() {
                 <div className="flex flex-wrap gap-1.5">
                   {watchCodes.slice(0, 12).map((c) => (
                     <button key={c} onClick={() => choose(c)}
-                      className="rounded-md border border-border px-2 py-1 text-xs hover:border-primary/50 hover:text-primary">
+                      className="rounded-md border border-border px-2 py-1 text-xs hover:border-line-strong hover:text-1">
                       {watchQuotes[c]?.name || c}{watchQuotes[c]?.name && <span className="ml-1 font-mono text-muted-foreground">{c}</span>}
                     </button>
                   ))}
@@ -518,7 +519,7 @@ export function Research() {
       <div hidden={tab !== "research"}>
       <GlassCard className="mb-4">
         <div className="mb-3 flex items-center gap-2">
-          <FlaskConical className="h-4 w-4 text-primary" />
+          <FlaskConical className="h-4 w-4 text-3" />
           <h3 className="font-semibold">跑一次研究{chartSymbol && <span className="ml-1.5 font-normal text-muted-foreground">· {stockName ? `${stockName}（${chartSymbol}）` : chartSymbol}</span>}</h3>
         </div>
         <FormToolbar>
@@ -536,7 +537,7 @@ export function Research() {
             <button
               onClick={() => void start()}
               disabled={!chartSymbol || starting || active?.status === "running" || active?.status === "cancelling" || active?.status === "finalizing"}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-primary/15 px-4 py-2 text-sm font-medium text-primary ring-1 ring-primary/30 hover:bg-primary/25 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-selected px-4 py-2 text-sm font-medium text-1 ring-1 ring-primary/30 hover:bg-layer disabled:opacity-50"
             >
               {starting || active?.status === "running" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
               开始
@@ -549,7 +550,7 @@ export function Research() {
             )}
         </FormActions>
         </FormToolbar>
-        {!chartSymbol && <p className="mt-2.5 text-xs text-primary">先在页头选一只股票。</p>}
+        {!chartSymbol && <p className="mt-2.5 text-xs text-1">先在页头选一只股票。</p>}
         {researchBusy && activeCode !== chartSymbol && (
           <p className="mt-2.5 text-xs text-warning">下面还在跑的是 {activeCode ?? "另一只股票"} 的研究；它结束后才能为当前这只开始。</p>
         )}
@@ -559,8 +560,8 @@ export function Research() {
           消耗你自己的模型额度。产出是一份带证据 id、确定性计算、数据缺口与裁决点的报告 ——
           每个数字都能追回它的来源。
         </p>
-        {err && <p role="alert" className="mt-2 text-xs text-destructive">{err}</p>}
-        {confirm && confirm.code === chartSymbol && <p role="status" className="mt-2 text-xs text-primary">{confirm.text}</p>}
+        {err && <p role="alert" className="mt-2 text-xs text-destructive err-icon">{err}</p>}
+        {confirm && confirm.code === chartSymbol && <p role="status" className="mt-2 text-xs text-1">{confirm.text}</p>}
         {/* 🔴 轮询断了要说话:停掉却不说,页面会一直显示"进行中"、开始按钮一直禁用,
             而研究其实可能已经跑完了 —— 用户只会以为它卡住了。 */}
         {watchErr && <p className="mt-2 text-xs text-warning">{watchErr}</p>}
@@ -570,7 +571,7 @@ export function Research() {
         <GlassCard className="mb-4">
           <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
             <h3 className="font-semibold">{active.run_id}</h3>
-            <span className="rounded-full bg-muted/50 px-2 py-0.5 text-[11px]">{STATUS_CN[active.status] ?? active.status}</span>
+            <span className="rounded bg-muted/50 px-2 py-0.5 text-micro">{STATUS_CN[active.status] ?? active.status}</span>
             {active.evidence_count !== null && <span className="text-xs text-muted-foreground">证据 {active.evidence_count} 条</span>}
             {active.calculation_count !== null && <span className="text-xs text-muted-foreground">计算 {active.calculation_count} 项</span>}
           </div>
@@ -589,7 +590,7 @@ export function Research() {
       {report && (
         <GlassCard className="mb-4">
           <div className="mb-2 flex flex-wrap items-center gap-2">
-            <FileText className="h-4 w-4 text-primary" />
+            <FileText className="h-4 w-4 text-3" />
             <h3 className="font-semibold">{report.run_id} 的报告</h3>
             {report.availability === "ready" && report.report && <SaveNoteButton kind="研究报告" title={`研究报告 · ${report.run_id}`} content={report.report} context={{symbol: chartSymbol}} />}
             {/* 分享卡只给通过最终校验的报告(后端同一个判据,也会拒) */}
@@ -616,7 +617,7 @@ export function Research() {
         </div>
         {runsErr ? (
           // 🔴 取不到 ≠ 没有:接口挂了要说是挂了,不能显示成"还没有研究运行"
-          <p className="text-sm text-destructive">归档列表没取到：{runsErr}</p>
+          <p className="text-sm text-destructive err-icon">归档列表没取到：{runsErr}</p>
         ) : runs.length === 0 ? (
           <p className="text-sm text-muted-foreground">还没有研究运行。选好股票点「开始」就能跑第一次。</p>
         ) : shownRuns.length === 0 ? (
@@ -627,7 +628,7 @@ export function Research() {
               <ResearchRunItem key={r.run_id} run={r} onOpen={(id) => void openReport(id)}
                 onDelete={(id) => void removeRun(id)} deleting={deleting === r.run_id} />
             ))}
-            {delErr && <p className="pt-1 text-xs text-destructive">删除失败：{delErr}</p>}
+            {delErr && <p className="pt-1 text-xs text-destructive err-icon">删除失败：{delErr}</p>}
           </div>
         )}
       </GlassCard>

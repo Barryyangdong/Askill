@@ -2,8 +2,8 @@ import { LedgerBoundary } from "./LedgerBoundary";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigation, useNavigationType } from "react-router-dom";
 import {
-  Activity, ArrowUpRight, Bell, BookOpenCheck, Flame, Gavel, Zap, CalendarDays, CandlestickChart, ChevronsLeft, ChevronsRight, Eye, EyeOff, FileText, FlaskConical, Github, Home, LayoutGrid, Library, ListFilter, Menu, Music2, X, NotebookPen, Radar, Settings, Star, Swords, Thermometer, Wallet,
-  Atom, BatteryCharging, BatteryFull, Bot, BrainCircuit, Cable, Car, CircuitBoard, ClipboardCheck, Cpu, Database, Dna, Glasses, History, MemoryStick, Microchip, Pickaxe, Pill, Plane, Rocket, Shield, Sparkles, UtilityPole,
+  Activity, Bell, BookOpenCheck, Flame, Gavel, Zap, CalendarDays, CandlestickChart, ChevronsLeft, ChevronsRight, Eye, EyeOff, FileText, FlaskConical, Home, LayoutGrid, Library, ListFilter, Menu, X, NotebookPen, Radar, Settings, Star, Swords, Thermometer, Wallet,
+  Atom, BatteryCharging, BatteryFull, Bot, BrainCircuit, Cable, Car, CircuitBoard, ClipboardCheck, Cpu, Database, Dna, Glasses, History, MemoryStick, Microchip, Pickaxe, Pill, Plane, Rocket, Shield, UtilityPole,
   UsersRound, type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -14,7 +14,6 @@ import { ThemeSwitch } from "@/components/ui/ThemeSwitch";
 import { WorkspaceJourney } from "../WorkspaceJourney";
 import { WorkspaceNavigation } from "../WorkspaceNavigation";
 import { UpdateBanner } from "./UpdateBanner";
-import upgradeBanner from "./upgrade-banner.webp";
 import { useTheme } from "@/hooks/useTheme";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { storageGet, storageSet } from "@/lib/storage";
@@ -23,7 +22,7 @@ import { aiConnectionLabel } from "@/lib/aiConnection";
 import { useNotifyUnread } from "@/hooks/useNotifyUnread";
 import { NAV_SECTIONS, isGroup, navPageOf, sectionHome as navSectionHome, withSectors, type NavIcon, type NavSection } from "@/lib/nav";
 import sectorsData from "@/data/sectors.json";
-import { BRAND_MARK, PRODUCT_NAME, PRODUCT_TAGLINE, REPO_URL } from "@/lib/brand";
+import { BRAND_MARK, PRODUCT_NAME } from "@/lib/brand";
 import brandLogo from "@/lib/askill-logo.png";
 
 import { readWorkspaceContext, rememberWorkspace, workspaceHref } from "@/lib/workspaceContext";
@@ -31,11 +30,9 @@ import { WorkspaceScroll } from "@/lib/workspaceScroll";
 import { WorkspaceContextScope } from "@/components/WorkspaceLink";
 import { reviewNavigation } from "@/lib/reviewNavigation";
 
-const DOUYIN_URL = "https://v.douyin.com/FLHaIDd6gi0/";
-
 const ICONS: Record<NavIcon, LucideIcon> = {
   Home, Swords, Activity, Flame, Zap, Gavel, Radar, Thermometer, LayoutGrid, CandlestickChart, FlaskConical, ListFilter, Star, Wallet, CalendarDays, Bell, Library, FileText, NotebookPen, Settings, BookOpenCheck,
-  Sparkles, History, ClipboardCheck, UsersRound,
+  History, ClipboardCheck, UsersRound,
   Bot, Cpu, MemoryStick, Cable, CircuitBoard, Microchip, BatteryFull, Plane, Car, Pill,
   UtilityPole, Shield, Atom, Rocket, Dna, Pickaxe, BrainCircuit, Glasses, BatteryCharging, Database,
 };
@@ -207,15 +204,15 @@ export function Layout() {
     setFlyout(null);
     if (mobile) { setMobileOpen(false); requestAnimationFrame(() => mainRef.current?.focus()); }
   };
-  const linkBase = "workspace-nav-link flex min-w-0 items-center text-[13px] transition-colors";
-  const idle = "text-muted-foreground hover:bg-muted/50 hover:text-foreground";
+  const linkBase = "workspace-nav-link flex min-w-0 items-center text-sm transition-colors";
+  const idle = "text-2 hover:bg-layer hover:text-1";
 
   const pageLinks = (s: NavSection) => s.pages.map(({ to, icon, label }) => {
     const PIcon = ICONS[icon];
     return <Link key={to} {...sidebarDestination(to)} aria-label={label} aria-current={here?.page.to === to ? "page" : undefined}
       onClick={picked}
-      className={cn("workspace-nav-link flex items-center gap-2 px-2 py-1 text-xs", here?.page.to === to ? "font-medium" : "text-muted-foreground hover:bg-muted/40 hover:text-foreground")}>
-      <PIcon className="h-3.5 w-3.5 shrink-0" /><span>{label}</span>
+      className={cn("workspace-nav-link flex items-center gap-2 px-2 py-1 text-xs", here?.page.to === to ? "font-medium" : "text-2 hover:bg-layer hover:text-1")}>
+      <PIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} /><span>{label}</span>
     </Link>;
   });
 
@@ -261,11 +258,11 @@ export function Layout() {
           <span className="relative shrink-0"><Icon className="h-4 w-4" /></span><span>{s.label}</span>
         </Link>
         <button type="button" aria-label={`${open ? "收起" : "展开"}${s.label}的二级栏目`} aria-expanded={open} onClick={() => toggleGroup(s)}
-          className="rounded p-1.5 text-muted-foreground hover:bg-muted/60 hover:text-foreground">
+          className="rounded p-1.5 text-3 hover:bg-layer hover:text-1">
           <Caret open={open} />
         </button>
       </div>
-      {open && <div className="mb-1 mt-0.5 space-y-0.5 ml-[18px] border-l border-border pl-2">{pageLinks(s)}</div>}
+      {open && <div className="mb-1 ml-4 mt-0.5 space-y-0.5 border-l border-line pl-2">{pageLinks(s)}</div>}
     </div>;
   };
   const flyoutSection = flyout ? SECTIONS.find((s) => s.label === flyout.label) ?? null : null;
@@ -287,79 +284,49 @@ export function Layout() {
             <div className="flex items-center justify-between">
               <Link to="/" aria-label={`${PRODUCT_NAME} 首页`} className="flex items-center gap-2.5">
                 <img src={brandLogo} alt="" width={28} height={28} className="size-7 shrink-0" />
-                {!compact && <span className="workspace-brand text-base font-semibold tracking-[0.12em]">{BRAND_MARK[0]}<span className="text-primary">{BRAND_MARK[1]}</span></span>}
+                {!compact && <span className="workspace-brand text-base font-semibold tracking-wide">{BRAND_MARK[0]}{BRAND_MARK[1]}</span>}
               </Link>
               {mobile && <button aria-label="关闭导航" className="p-1" onClick={closeMobileNav}><X className="h-4 w-4" /></button>}
             </div>
-            {!compact && <div data-ai-identity className="mt-1.5 space-y-0.5">
-              <p className="text-[10px] leading-4 text-muted-foreground">{PRODUCT_TAGLINE}</p>
-              <Link to="/settings" data-testid="ai-runtime-badge" title="查看或更改已保存的 AI 接入" className="flex min-w-0 items-start gap-1 text-[10px] leading-5 text-muted-foreground hover:text-primary">
-                <span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-primary" /><span>{aiConnectionLabel(aiRuntime)}</span>
+            {!compact && <div data-ai-identity className="mt-1.5">
+              <Link to="/settings" data-testid="ai-runtime-badge" title="查看或更改已保存的 AI 接入" className="flex min-w-0 items-center gap-1.5 text-micro text-3 hover:text-1">
+                <span className="status-dot" style={{ background: `hsl(var(${aiRuntime.status === "ok" ? "--live" : "--offline"}))` }} aria-hidden="true" /><span className="truncate">{aiConnectionLabel(aiRuntime)}</span>
               </Link>
             </div>}
           </div>
           <nav ref={navRef} aria-label="工作台导航" className={cn("min-h-0 flex-1 space-y-0.5 overflow-auto py-2", compact ? "px-1.5" : "px-2")}>
             {MAIN_SECTIONS.map(renderSection)}
           </nav>
-          <div className={cn("shrink-0 pb-2", compact ? "px-1.5" : "px-2")}>
-            <a href="https://duanxianwang.bufengai.com/" target="_blank" rel="noopener noreferrer"
-              aria-label="功能升级（新标签页打开）" title="功能升级（新标签页打开）"
-              className={cn("block rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary",
-                compact ? "p-2 text-primary hover:bg-muted/50" : "group relative isolate overflow-hidden border border-red-500/30 bg-slate-950 px-3 py-3 text-white hover:border-red-400") }>
-              {compact ? <Sparkles aria-hidden="true" className="mx-auto h-4 w-4" /> : <>
-                <img src={upgradeBanner} alt="" className="absolute inset-0 -z-10 h-full w-full object-cover" />
-                <span className="inline-flex items-center gap-1.5 rounded bg-red-950/80 px-2 py-1 text-xs font-semibold group-hover:bg-red-900">
-                  功能升级 <ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5" />
-                </span>
-              </>}
-            </a>
-          </div>
           {/* 设置固定在导航下方，不随导航滚动 */}
           <div className={cn("border-t border-border py-1.5", compact ? "px-1.5" : "px-2")}>{PINNED_SECTIONS.map(renderSection)}</div>
           {flyoutSection && compact && (
             <div ref={flyoutRef} role="group" aria-label={`${flyoutSection.label}的二级栏目`}
               style={{ top: Math.max(8, Math.min(flyout!.top, window.innerHeight - 48 * flyoutSection.pages.length - 56)) }}
-              className="glass fixed left-[60px] z-50 max-h-[calc(100dvh-16px)] w-44 space-y-0.5 overflow-y-auto border border-border bg-card p-1.5 shadow-lg">
+              className="floating fixed left-[60px] z-50 max-h-[calc(100dvh-16px)] w-44 space-y-0.5 overflow-y-auto p-1.5">
               {flyoutSection.overview
                 ? <Link to={flyoutSection.overview.to} onClick={picked} aria-current={here?.page.to === flyoutSection.overview.to ? "page" : undefined}
-                    className="block rounded px-2 pb-1 text-[11px] font-medium text-muted-foreground hover:text-foreground">{flyoutSection.label}</Link>
-                : <p className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">{flyoutSection.label}</p>}
+                    className="block rounded px-2 pb-1 text-micro font-medium text-3 hover:text-1">{flyoutSection.label}</Link>
+                : <p className="px-2 pb-1 text-micro font-medium text-3">{flyoutSection.label}</p>}
               {pageLinks(flyoutSection)}
             </div>
           )}
-          <div className={cn("border-t border-border", compact ? "p-1.5" : "px-3 py-2")}>
-            <div className={cn("flex items-center text-muted-foreground", compact ? "flex-col gap-3" : "justify-between gap-2")}>
-              <a href={DOUYIN_URL} target="_blank" rel="noopener noreferrer"
-                aria-label="短线王抖音（新标签页打开）" title="短线王抖音（新标签页打开）"
-                className="flex min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded text-xs text-primary hover:bg-muted/50">
-                <Music2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                {!compact && <span>短线王抖音</span>}
-              </a>
-              <div className={cn("flex gap-2", compact && "flex-col")}>
-                <a href="https://phoenixtree.ai/" target="_blank" rel="noopener noreferrer"
-                  aria-label="上游项目（新标签页打开）" title="上游项目（新标签页打开）"
-                  className="flex items-center gap-1 whitespace-nowrap text-xs hover:text-foreground">
-                  <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  {!compact && <span>上游项目</span>}
-                </a>
-                <a href={REPO_URL} target="_blank" rel="noreferrer" aria-label="GitHub" title="GitHub"><Github className="h-3.5 w-3.5" /></a>
-                {!mobile && <button onClick={() => setCollapsed(!collapsed)} aria-label={compact ? "展开侧栏" : "收起侧栏"} title={compact ? "展开侧栏" : "收起侧栏"}>
-                  {compact ? <ChevronsRight className="h-3.5 w-3.5" /> : <ChevronsLeft className="h-3.5 w-3.5" />}
-                </button>}
-              </div>
-            </div>
-          </div>
+          {/* 抖音、上游项目、GitHub 已移到 设置 → 关于；这里只留收起按钮 */}
+          {!mobile && <div className={cn("flex border-t border-line", compact ? "justify-center p-1.5" : "justify-end px-2 py-1.5")}>
+            <button onClick={() => setCollapsed(!collapsed)} aria-label={compact ? "展开侧栏" : "收起侧栏"} title={compact ? "展开侧栏" : "收起侧栏"}
+              className="grid h-7 w-7 place-items-center rounded text-3 hover:bg-layer hover:text-1">
+              {compact ? <ChevronsRight className="h-3.5 w-3.5" strokeWidth={1.75} /> : <ChevronsLeft className="h-3.5 w-3.5" strokeWidth={1.75} />}
+            </button>
+          </div>}
         </aside>
         <div inert={mobile && mobileOpen} className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <header className="workspace-topbar flex h-11 shrink-0 items-center justify-between gap-3 px-4 md:px-5">
-            <div className="flex min-w-0 items-center gap-2 text-[13px]">
+            <div className="flex min-w-0 items-center gap-2 text-sm">
               <button ref={menuRef} aria-label="打开导航" onClick={() => setMobileOpen(true)} className="p-1 md:hidden"><Menu className="h-4 w-4" /></button>
-              <span className="text-muted-foreground md:hidden">{here?.section.label ?? "工作台"}</span>
+              <span className="text-2 md:hidden">{here?.section.label ?? "工作台"}</span>
             </div>
             <div className="flex items-center gap-1.5" style={{ marginRight: "var(--ai-trigger-space, 0px)" }}>
-              <span className="hidden text-[10px] text-muted-foreground lg:inline">本地工作台</span>
               <Link to="/tasks" aria-current={pathname === "/tasks" ? "page" : undefined} aria-label="任务进度" title="任务进度" className="rounded p-1.5 text-muted-foreground hover:bg-muted"><Activity className="h-4 w-4"/></Link>
-              <Link to="/inbox" aria-current={pathname === "/inbox" ? "page" : undefined} aria-label={`提醒${unread?`，${unread}条未读`:''}`} title="提醒" className="relative rounded p-1.5 text-muted-foreground hover:bg-muted"><Bell className="h-4 w-4"/>{unread>0&&<span className="absolute right-0 top-0 h-1.5 w-1.5 rounded-full bg-primary"/>}</Link>
+              <Link to="/inbox" aria-current={pathname === "/inbox" ? "page" : undefined} aria-label={`提醒${unread?`，${unread}条未读`:''}`} title="提醒" className="relative rounded p-1.5 text-muted-foreground hover:bg-muted"><Bell className="h-4 w-4"/>{unread>0&&<span className="status-dot absolute right-0.5 top-0.5 bg-accent"/>}</Link>
               <button type="button" aria-label={density === "compact" ? "切换为舒适表格" : "切换为紧凑表格"} title={density === "compact" ? "当前：紧凑行情表" : "当前：舒适行情表"}
                 onClick={() => { const next = density === "compact" ? "comfortable" : "compact"; setDensity(next); storageSet("Askill-table-density", next); }} className="rounded p-1.5 text-muted-foreground hover:bg-muted"><ListFilter className="h-3.5 w-3.5" /></button>
               <button onClick={privacy.toggle} aria-pressed={privacy.on}

@@ -53,7 +53,7 @@ export function AiMessages({
   return (
     <div ref={ref} className={cn("flex-1 space-y-3 overflow-auto p-4 text-sm", className)}>
       {msgs.length === 0 && notice && (
-        <div data-ai-notice className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-xs text-muted-foreground">
+        <div data-ai-notice className="text-xs text-muted-foreground alert-warn">
           {notice}
         </div>
       )}
@@ -78,11 +78,11 @@ export function AiMessages({
       {loading && <AiWaiting progress={progress} />}
       {info && <p role="status" className="rounded-lg border border-border bg-muted/20 p-2 text-xs text-muted-foreground">{info}</p>}
       {err && (
-        <div role="alert" className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">
+        <div role="alert" className="flex items-center gap-2 text-xs alert-error">
           <AlertCircle className="h-3.5 w-3.5 shrink-0" /> {err}
         </div>
       )}
-      {!loading && recoverableQuestion && onRecover && <button type="button" className="rounded border border-border px-3 py-2 text-xs text-primary" onClick={() => onRecover(recoverableQuestion)}>恢复上一问到输入框</button>}
+      {!loading && recoverableQuestion && onRecover && <button type="button" className="rounded border border-border px-3 py-2 text-xs text-1" onClick={() => onRecover(recoverableQuestion)}>恢复上一问到输入框</button>}
       {msgs.length === 0 && suggestions.length > 0 && (
         <div className={cn(
           "pt-1",
@@ -91,10 +91,10 @@ export function AiMessages({
           {suggestions.map((s) => (
             <button key={s} type="button" onClick={() => onPick?.(s)}
               className={cn(
-                "border border-border bg-muted/35 text-xs transition-colors hover:border-primary/40 hover:bg-primary/[0.06] hover:text-primary",
+                "border border-border bg-muted/35 text-xs transition-colors hover:border-line-strong hover:bg-layer hover:text-1",
                 suggestionStyle === "tasks"
                   ? "rounded-xl px-3 py-2.5 text-left leading-5"
-                  : "rounded-full px-2.5 py-1",
+                  : "rounded px-2.5 py-1",
               )}>
               {s}
             </button>
@@ -177,14 +177,14 @@ export function AiComposer({
           )}
         />
         {onStop ? <button type="button" onClick={onStop}
-          className="ai-send shrink-0 rounded-lg border border-primary/40 px-3 py-2 text-primary hover:bg-primary/15">
+          className="ai-send shrink-0 rounded-lg border border-line-strong px-3 py-2 text-1 hover:bg-layer">
           停止
         </button> : <button type="button" onClick={fire} disabled={disabled}
-          className="ai-send shrink-0 rounded-lg bg-primary/15 px-3 py-2 text-primary hover:bg-primary/25 disabled:opacity-40">
+          className="ai-send shrink-0 rounded-lg bg-selected px-3 py-2 text-1 hover:bg-layer disabled:opacity-40">
           发送
         </button>}
       </div>
-      {onStop && <p className="mt-2 text-[11px] text-muted-foreground">可先写下一问，当前回答结束后手动发送；草稿不会自动提交。</p>}
+      {onStop && <p className="mt-2 text-micro text-muted-foreground">可先写下一问，当前回答结束后手动发送；草稿不会自动提交。</p>}
     </div>
   );
 }

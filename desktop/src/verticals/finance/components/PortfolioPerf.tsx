@@ -8,6 +8,7 @@ import { ApiError, backend } from "@/lib/backend";
 import type { Trade } from "@/lib/holdings";
 import { parsePerf, pctSigned, perfOption, type PerfGroup, type PerfResult } from "@/lib/perfView";
 import { hideIf } from "@/lib/privacy";
+import { signClass } from "@/components/ui/numFormat";
 
 /** 同一份流水半小时内不重算：历史价格一天才变一次，没必要每次进页面都重取几年的日线。 */
 const CACHE_MS = 30 * 60 * 1000;
@@ -63,16 +64,17 @@ export function usePortfolioPerf(trades: readonly Trade[]): PortfolioPerfState {
 }
 
 // 红涨绿跌；没有数是灰色
-const tone = (v: number | null) => (v == null ? "text-muted-foreground" : v > 0 ? "text-danger" : v < 0 ? "text-success" : "");
+/** 涨跌着色统一走 numFormat.signClass（0 和缺数 = 平盘色） */
+const tone = (v: number | null) => signClass(v);
 const money = (v: number | null) => (v == null ? "—" : v.toLocaleString("zh-CN", { maximumFractionDigits: 2 }));
 const moneySigned = (v: number | null) => (v == null ? "—" : `${v > 0 ? "+" : ""}${money(v)}`);
 
 function Tile({ k, v, sub, cls, title }: { k: string; v: string; sub?: string; cls?: string; title?: string }) {
   return (
     <div className="rounded-lg bg-muted/30 p-3" title={title}>
-      <p className="text-[11px] text-muted-foreground">{k}</p>
-      <p className={`mt-0.5 font-mono text-base font-bold ${cls ?? ""}`}>{v}</p>
-      {sub && <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">{sub}</p>}
+      <p className="text-micro text-muted-foreground">{k}</p>
+      <p className={`mt-0.5 num text-base font-bold ${cls ?? ""}`}>{v}</p>
+      {sub && <p className="mt-0.5 text-micro leading-4 text-muted-foreground">{sub}</p>}
     </div>
   );
 }
@@ -111,19 +113,19 @@ function GroupView({ g, hide, palette }: { g: PerfGroup; hide: boolean; palette:
         </>
       )}
       {g.warnings.length > 0 && (
-        <ul role="status" className="mb-3 space-y-1 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
+        <ul role="status" className="mb-3 space-y-1 text-xs alert-warn">
           {g.warnings.map((w) => <li key={w} className="flex gap-1.5"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />{w}</li>)}
         </ul>
       )}
       {g.excluded.length > 0 && (
         <div className="mb-3">
           <p className="mb-1 text-xs font-medium">没算进来</p>
-          <ul className="space-y-0.5 text-[11px] text-muted-foreground">
+          <ul className="space-y-0.5 text-micro text-muted-foreground">
             {g.excluded.map((x, i) => <li key={i}><span className="font-mono">{x.name ? `${x.name} ${x.symbol}` : x.symbol}</span>：{x.reason}</li>)}
           </ul>
         </div>
       )}
-      <div className="space-y-0.5 text-[11px] leading-5 text-muted-foreground">
+      <div className="space-y-0.5 text-micro leading-5 text-muted-foreground">
         {g.notes.map((n) => <p key={n}>{n}</p>)}
       </div>
     </div>
@@ -138,7 +140,7 @@ export function PortfolioPerfCard({ x, hide, legacyPending }: { x: PortfolioPerf
     <section className="mb-4 mt-6">
       <GlassCard>
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          <TrendingUp className="h-4 w-4 text-primary" />
+          <TrendingUp className="h-4 w-4 text-3" />
           <h3 className="font-semibold">收益率</h3>
           <span className="text-xs text-muted-foreground">按交易流水逐日估值；按币种分开算，只给数字</span>
           <button onClick={() => x.run(true)} disabled={x.loading}
@@ -157,12 +159,12 @@ export function PortfolioPerfCard({ x, hide, legacyPending }: { x: PortfolioPerf
             {r.view.groups.length === 0 && <p className="text-sm text-muted-foreground">没有能算的流水。</p>}
             {r.view.groups.map((g) => <GroupView key={g.currency} g={g} hide={hide} palette={palette} />)}
             {(r.view.skipped.length > 0 || r.view.gaps.length > 0) && (
-              <div className="border-t border-border/40 pt-3 text-[11px] text-muted-foreground">
+              <div className="border-t border-border/40 pt-3 text-micro text-muted-foreground">
                 {r.view.skipped.length > 0 && <p>{r.view.skipped.length} 笔数据不对的流水没算（原因见上面「持仓明细」）。</p>}
                 {r.view.gaps.map((g, i) => <p key={i}><span className="font-mono">{g.symbol}</span>：{g.reason}</p>)}
               </div>
             )}
-            <div className="space-y-0.5 border-t border-border/40 pt-3 text-[11px] leading-5 text-muted-foreground">
+            <div className="space-y-0.5 border-t border-border/40 pt-3 text-micro leading-5 text-muted-foreground">
               {r.view.notes.map((n) => <p key={n}>{n}</p>)}
               {r.view.sources.length > 0 && <p>价格来源：{r.view.sources.join("、")}；算到 {r.view.asOf}</p>}
             </div>

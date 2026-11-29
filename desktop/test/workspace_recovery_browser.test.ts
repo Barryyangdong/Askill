@@ -61,7 +61,7 @@ test("从真实路由恢复台账、用键盘收起助手、打开原日历记�
   assert.equal(await page.getByText("本机状态未取得", { exact: true }).count(), 3);
   assert.equal(await page.locator("main").evaluate(el => el.scrollWidth <= el.clientWidth), true);
   await page.setViewportSize(viewport);
-  const trigger = page.locator("button[aria-haspopup=dialog]").filter({ hasText: /问/ }).first();
+  const trigger = page.locator("button[aria-haspopup=dialog]").filter({ hasText: /^AI/ }).first();
   await trigger.click();
   const dialog = page.getByRole("dialog");
   await dialog.waitFor();

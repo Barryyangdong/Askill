@@ -6,7 +6,7 @@ import { mentorApi, type Example, type Lesson, type Method, type Profile, type T
 
 const panel = "space-y-3 rounded-lg border border-border bg-card p-4 sm:p-5";
 const sub = "text-sm leading-6 text-muted-foreground";
-const button = "rounded border border-border bg-background px-3 py-2 text-sm hover:border-primary disabled:opacity-50";
+const button = "rounded border border-border bg-background px-3 py-2 text-sm hover:border-line-strong disabled:opacity-50";
 
 export function HistoricalScene({ lesson }: { lesson: Lesson }) {
   const { scene, market } = lesson;

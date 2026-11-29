@@ -1,4 +1,4 @@
-import { Check, Cpu, Database, KeyRound, LoaderCircle, RefreshCw, ShieldCheck, Sparkles, Terminal, Trash2, Wrench, X } from "lucide-react";
+import { Check, Cpu, Database, ExternalLink, KeyRound, LoaderCircle, RefreshCw, ShieldCheck, SquareTerminal, Terminal, Trash2, Wrench, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Inbox } from "./Inbox";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -17,7 +17,7 @@ import { UpdateSettingsCard } from "@/components/UpdateSettingsCard";
 import { SecContactCard } from "@/components/SecContactCard";
 import { VaImportCard } from "@/components/VaImportCard";
 import { PreferenceBackup } from "@/components/PreferenceBackup";
-import { API_PORT } from "@/lib/brand";
+import { API_PORT, PRODUCT_NAME, PRODUCT_TAGLINE, REPO_URL } from "@/lib/brand";
 
 /**
  * 「接入 AI」—— Agent 运行时是产品的一部分；用户只在这里选择模型、填自己的 key。
@@ -38,7 +38,7 @@ function Row({ k, v, mono }: { k: string; v: React.ReactNode; mono?: boolean }) 
   return (
     <div className="flex items-baseline gap-3 border-b border-border/40 py-2 text-sm last:border-0">
       <span className="w-24 shrink-0 text-muted-foreground">{k}</span>
-      <span className={mono ? "min-w-0 flex-1 break-all font-mono text-xs" : "min-w-0 flex-1 break-all"}>{v}</span>
+      <span className={mono ? "min-w-0 flex-1 break-all num text-xs" : "min-w-0 flex-1 break-all"}>{v}</span>
     </div>
   );
 }
@@ -83,7 +83,7 @@ function WorkBuddyLocation({ status, onSave }: { status: LocalAgentStatus | unde
         <div className="flex flex-wrap items-center gap-2">
           <span>{custom ? "正在使用你指定的 WorkBuddy 位置。" : "你之前指定的 WorkBuddy 位置现在找不到程序了（可能已移动或卸载）。"}</span>
           <button onClick={() => void submit(null)} disabled={busy}
-            className="rounded-md px-2 py-1 text-xs text-primary ring-1 ring-primary/30 hover:bg-primary/10 disabled:cursor-wait disabled:opacity-60">
+            className="rounded-md px-2 py-1 text-xs text-1 ring-1 ring-primary/30 hover:bg-layer disabled:cursor-wait disabled:opacity-60">
             恢复自动检测
           </button>
         </div>
@@ -99,12 +99,12 @@ function WorkBuddyLocation({ status, onSave }: { status: LocalAgentStatus | unde
           placeholder={"例如 D:\\Program Files\\WorkBuddy"} aria-label="WorkBuddy 安装位置"
           className={`${INPUT} min-w-0 flex-1 font-mono text-xs`} />
         <button onClick={() => void submit(value)} disabled={busy || !value.trim()}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-primary/15 px-3 py-2 text-xs font-medium text-primary ring-1 ring-primary/30 hover:bg-primary/25 disabled:cursor-not-allowed disabled:opacity-60">
+          className="inline-flex items-center gap-1.5 rounded-lg bg-selected px-3 py-2 text-xs font-medium text-1 ring-1 ring-primary/30 hover:bg-layer disabled:cursor-not-allowed disabled:opacity-60">
           {busy && <LoaderCircle className="h-3.5 w-3.5 animate-spin" />}
           {busy ? "正在检测…" : custom || saved ? "换成这个位置" : "保存并检测"}
         </button>
       </div>
-      {error && <p className="text-destructive">{error}</p>}
+      {error && <p className="text-destructive err-icon">{error}</p>}
     </div>
   );
 }
@@ -117,7 +117,7 @@ function ActionRow(
   return (
     <div className="flex flex-wrap items-center gap-2 pt-1">
       <button onClick={onSave} disabled={busy}
-        className="inline-flex items-center gap-1.5 rounded-lg bg-primary/15 px-4 py-2 text-sm font-medium text-primary ring-1 ring-primary/30 hover:bg-primary/25 disabled:cursor-wait disabled:opacity-60">
+        className="inline-flex items-center gap-1.5 rounded-lg bg-selected px-4 py-2 text-sm font-medium text-1 ring-1 ring-primary/30 hover:bg-layer disabled:cursor-wait disabled:opacity-60">
         {busy && <LoaderCircle className="h-4 w-4 animate-spin" />}
         {busy ? "正在实测连接…" : "测试并保存"}
       </button>
@@ -128,7 +128,7 @@ function ActionRow(
           <Trash2 className="h-4 w-4" /> 清除
         </button>
       )}
-      {msg && <span role="status" className="text-xs text-primary">{msg}</span>}
+      {msg && <span role="status" className="text-xs text-1">{msg}</span>}
       {msgErr && <span role="alert" className="text-xs text-destructive">{msgErr}</span>}
     </div>
   );
@@ -139,12 +139,12 @@ export function Settings() {
   const section = params.has("setup") ? "ai" : params.get("section") || "ai";
   return <>
     <nav aria-label="设置分类" className="workspace-tabs mb-4">
-      {([["ai", "AI 接入"], ["notifications", "通知"], ["data", "数据与维护"]] as const).map(([id, label]) =>
+      {([["ai", "AI 接入"], ["notifications", "通知"], ["data", "数据与维护"], ["about", "关于"]] as const).map(([id, label]) =>
         <Link key={id} to={id === "ai" ? "/settings" : "/settings?section=" + id}
           aria-current={id === section ? "page" : undefined}
-          className={id === section ? "rounded bg-muted px-3 py-2 font-semibold" : "px-3 py-2 text-muted-foreground"}>{label}</Link>)}
+          className={id === section ? "flex h-6 items-center whitespace-nowrap rounded-[3px] bg-selected px-2.5 text-xs font-medium text-1" : "flex h-6 items-center whitespace-nowrap px-2.5 text-xs text-2 hover:text-1"}>{label}</Link>)}
     </nav>
-    {section === "notifications" ? <Inbox settings /> : section === "data" ? <DataSettings /> : <AiSettings />}
+    {section === "notifications" ? <Inbox settings /> : section === "data" ? <DataSettings /> : section === "about" ? <AboutSettings /> : <AiSettings />}
   </>;
 }
 
@@ -310,9 +310,9 @@ function AiSettings() {
   });
 
   const runtimeState = info
-    ? { label: "本地 API 已连接", cls: "border-success/25 bg-success/[0.08] text-success" }
+    ? { label: "✓ 本地 API 已连接", cls: "border-line-strong text-2" }
     : err
-      ? { label: "本地 API 未连接", cls: "border-destructive/25 bg-destructive/[0.08] text-destructive" }
+      ? { label: "本地 API 未连接", cls: "alert-error" }
       : { label: "正在检测", cls: "border-border bg-muted/40 text-muted-foreground" };
   const selectedRuntime = !configured
     ? "等待连接 AI"
@@ -352,15 +352,14 @@ function AiSettings() {
         subtitle="模型与连接" description="连接订阅或 API 后就能用：AI 会按问题需要联网搜索、取数和计算，也能跑六阶段研究、多空辩论和回测。"
       />
 
-      {!configured && <GlassCard glow className="mb-5 border-primary/35 bg-primary/[0.06]">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-primary">首次使用</p>
-        <h2 className="mt-1 text-xl font-extrabold">先连接 AI</h2>
+      {!configured && <GlassCard className="mb-5">
+        <h2 className="text-lg font-semibold">先连接 AI</h2>
         <p className="mt-1 text-sm text-muted-foreground">有 Codex、Claude Code 或 WorkBuddy / CodeBuddy 就选订阅接入；只有模型 API 就选 API 接入。连接一次，以后直接使用。</p>
       </GlassCard>}
 
       {err && (
         <GlassCard className="border-destructive/40">
-          <p className="text-sm text-destructive">读不到后端配置:{err}</p>
+          <p className="text-sm text-destructive err-icon">读不到后端配置:{err}</p>
           <p className="mt-1 text-xs text-muted-foreground">
             先把编排器 API 起起来:<span className="font-mono">node orchestrator/src/api.ts --port {API_PORT}</span>
           </p>
@@ -370,13 +369,12 @@ function AiSettings() {
       {/* 第一张卡只解决“AI 从哪里来”。 */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-primary">AI Source</p>
           <h2 className="mt-1 text-lg font-bold">一、连接 AI</h2>
         </div>
         <span className="text-xs text-muted-foreground">订阅登录或自带 API key</span>
       </div>
-      <div className="mb-4 flex items-start gap-2 rounded-lg border border-success/25 bg-success/5 p-3 text-xs text-muted-foreground">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" />
+      <div className="mb-4 flex items-start gap-2 rounded bg-layer p-3 text-xs text-2">
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-2" strokeWidth={1.75} />
         <span>
           API key <b className="text-foreground">只保存在这台机器的浏览器里</b>，提问时经<b className="text-foreground">本机</b>后端转给你选定的模型服务商，
           用完即弃 —— 不进入本产品的配置文件、日志、台账或仓库。
@@ -386,11 +384,11 @@ function AiSettings() {
 
       <div className="mb-4 grid grid-cols-2 gap-2">
         <button type="button" disabled={testing} onClick={() => setMode("subscription")} aria-pressed={mode === "subscription"}
-          className={`glass p-3 text-left ${mode === "subscription" ? "ring-1 ring-primary/60" : "hover:border-primary/40"}`}>
+          className={`glass p-3 text-left ${mode === "subscription" ? "ring-1 ring-primary/60" : "hover:border-line-strong"}`}>
           <div className="flex items-center gap-2">
-            <Sparkles className="h-5 w-5 text-primary" />
+            <SquareTerminal className="h-5 w-5 text-3" />
             <h3 className="font-semibold">订阅接入</h3>
-            {mode === "subscription" && <Check className="ml-auto h-4 w-4 text-primary" />}
+            {mode === "subscription" && <Check className="ml-auto h-4 w-4 text-3" />}
           </div>
           <p className="mt-1 hidden text-xs leading-relaxed text-muted-foreground sm:block">
             自动检测本机已经安装并登录的 Agent，走对应订阅额度，<b className="text-foreground">免 API key</b>。
@@ -398,11 +396,11 @@ function AiSettings() {
         </button>
 
         <button type="button" disabled={testing} onClick={() => setMode("api")} aria-pressed={mode === "api"}
-          className={`glass p-3 text-left ${mode === "api" ? "ring-1 ring-primary/60" : "hover:border-primary/40"}`}>
+          className={`glass p-3 text-left ${mode === "api" ? "ring-1 ring-primary/60" : "hover:border-line-strong"}`}>
           <div className="flex items-center gap-2">
-            <KeyRound className="h-5 w-5 text-primary" />
+            <KeyRound className="h-5 w-5 text-3" />
             <h3 className="font-semibold">API 接入</h3>
-            {mode === "api" && <Check className="ml-auto h-4 w-4 text-primary" />}
+            {mode === "api" && <Check className="ml-auto h-4 w-4 text-3" />}
           </div>
           <p className="mt-1 hidden text-xs leading-relaxed text-muted-foreground sm:block">
             填自己的 key：DeepSeek / MiMo / 智谱 / Kimi / 通义 / OpenAI / 任意兼容端点。
@@ -421,10 +419,10 @@ function AiSettings() {
             <p className="rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
               自动识别 WorkBuddy 内置 CLI；若版本不兼容，Skill 会配置官方 CodeBuddy CLI，必要时打开官方扫码授权。已有可用 CLI 登录可直接复用。
             </p>
-            <p className="rounded-lg border border-warning/25 bg-warning/[0.05] px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+            <p className="text-xs leading-relaxed text-muted-foreground alert-warn">
               三家都可运行对话、有界材料任务和六阶段个股研究；研究阶段只开放产品受控的数据工具（MCP）。
             </p>
-            {agentErr && <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-xs text-destructive">
+            {agentErr && <div role="alert" className="flex flex-wrap items-center gap-2 text-xs alert-error">
               <span className="min-w-0 break-words">本机 Agent 状态检测失败：{agentErr}</span>
               <button type="button" disabled={testing || rechecking} className="underline" onClick={recheck}>
                 {rechecking ? "正在重新检测…" : "重新检测"}
@@ -448,11 +446,11 @@ function AiSettings() {
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 font-medium">
                         {m.name}
-                        <span className={`rounded px-1 py-0.5 text-[9px] ${detected?.available ? "bg-success/15 text-success" : "bg-muted/60 text-muted-foreground"}`}>{badge}</span>
-                        {on && <Check className="h-3.5 w-3.5 text-primary" />}
+                        <span className={`rounded px-1 py-0.5 text-micro ${detected?.available ? "bg-selected text-1" : "bg-muted/60 text-muted-foreground"}`}>{badge}</span>
+                        {on && <Check className="h-3.5 w-3.5 text-3" />}
                       </div>
-                      <div className="truncate text-[11px] text-muted-foreground">{m.description}</div>
-                      <div className="mt-0.5 truncate text-[10px] text-muted-foreground" title={detected?.detail}>
+                      <div className="truncate text-micro text-muted-foreground">{m.description}</div>
+                      <div className="mt-0.5 truncate text-micro text-muted-foreground" title={detected?.detail}>
                         {detected?.version ?? detected?.detail ?? (agentErr ? "本机状态未取得" : "正在读取本机状态")}
                       </div>
                     </div>
@@ -516,14 +514,14 @@ function AiSettings() {
                   </option>
                 ))}
               </select>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
+              <p className="mt-1.5 text-micro leading-relaxed text-muted-foreground">
                 {(() => {
                   const st = verificationOf(providerOfModel(apiId));
                   if (st === "verified") return "产品用真实 key 实测过这一家（对话、工具调用、结构化产出），记录在 providers/ 模板里。";
-                  if (st === "unsupported") return "⚠️ 产品实测过这一家的接口，不可用；原因记在 providers/ 模板里。";
-                  if (st === "untested") return "⚠️ 产品写好了这一家的模板（官方地址与模型名已核实），但还没用真实 key 跑过 —— 能不能用得你自己试。";
-                  if (st) return "⚠️ 这一家的模板文件读不了，请检查 providers/ 里的模板。";
-                  return "⚠️ 产品没有这一家的模板，按通用 OpenAI 兼容端点走 —— 端点要支持 Chat Completions 和工具调用（function calling）。";
+                  if (st === "unsupported") return "产品实测过这一家的接口，不可用；原因记在 providers/ 模板里。";
+                  if (st === "untested") return "产品写好了这一家的模板（官方地址与模型名已核实），但还没用真实 key 跑过 —— 能不能用得你自己试。";
+                  if (st) return "这一家的模板文件读不了，请检查 providers/ 里的模板。";
+                  return "产品没有这一家的模板，按通用 OpenAI 兼容端点走 —— 端点要支持 Chat Completions 和工具调用（function calling）。";
                 })()}
               </p>
             </div>
@@ -534,7 +532,7 @@ function AiSettings() {
                 placeholder="https://api.deepseek.com" className={`${INPUT} font-mono text-xs`} />
               {/* 百炼系模板留了占位让用户替换 —— 没替换后端会拒，这里先说清楚 */}
               {/[{<][A-Za-z_]/.test(baseURL) && (
-                <p className="mt-1 text-[11px] text-destructive">把 {"{…}"} 换成你自己的值（百炼控制台里的 WorkspaceId）</p>
+                <p className="mt-1 text-micro text-destructive err-icon">把 {"{…}"} 换成你自己的值（百炼控制台里的 WorkspaceId）</p>
               )}
             </div>
             <div>
@@ -546,7 +544,7 @@ function AiSettings() {
               <label htmlFor="ai-api-key" className="mb-1.5 block text-xs font-medium text-muted-foreground">API Key</label>
               <input id="ai-api-key" disabled={testing} type="password" value={apiKey} onChange={(e) => { setApiKey(e.target.value); setMsg(""); setMsgErr(""); }}
                 placeholder="sk-…" className={`${INPUT} font-mono text-xs`} />
-              <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
+              <p className="mt-1.5 text-micro leading-relaxed text-muted-foreground">
                 为避免每次重填，key 会保存在当前浏览器的本机配置中；它不是系统钥匙串，也不承诺加密。
                 只建议在可信的个人电脑使用，共享电脑用完请点击“忘记配置”。key 不进入仓库、后端配置、日志或研究产物。
               </p>
@@ -561,9 +559,8 @@ function AiSettings() {
         <GlassCard glow className="relative mb-5 overflow-hidden border-primary/25">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="max-w-2xl">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-primary">Execution</p>
               <div className="mt-1.5 flex items-center gap-2">
-                <Cpu className="h-5 w-5 text-primary" />
+                <Cpu className="h-5 w-5 text-3" />
                 <h2 className="text-xl font-extrabold tracking-tight">二、接入后能做什么</h2>
               </div>
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
@@ -585,11 +582,11 @@ function AiSettings() {
           </div>
           <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {runtimeFeatures.map(({ icon: Icon, title, text }) => <div key={title} className="rounded-xl border border-border/60 bg-background/25 p-3">
-              <div className="flex items-center gap-2 text-sm font-semibold"><Icon className="h-4 w-4 text-primary" />{title}</div>
-              <p className="mt-1 text-[11px] text-muted-foreground">{text}</p>
+              <div className="flex items-center gap-2 text-sm font-semibold"><Icon className="h-4 w-4 text-3" />{title}</div>
+              <p className="mt-1 text-micro text-muted-foreground">{text}</p>
             </div>)}
           </div>
-          <div className="mt-3 flex justify-end"><span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${runtimeState.cls}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{runtimeState.label}</span></div>
+          <div className="mt-3 flex justify-end"><span className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-micro font-medium ${runtimeState.cls}`}><span className="h-1.5 w-1.5 rounded bg-current" />{runtimeState.label}</span></div>
         </GlassCard>
       </div>
 
@@ -599,12 +596,12 @@ function AiSettings() {
           <div className="mt-3 space-y-4">
           <GlassCard>
             <div className="mb-3 flex items-center gap-2">
-              <Terminal className="h-4 w-4 text-primary" />
+              <Terminal className="h-4 w-4 text-3" />
               <h3 className="font-semibold">后台默认 AI 来源</h3>
               {info.provider.kind === "api" && (
                 <span
-                  className={`ml-auto inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${
-                    info.provider.key_present ? "bg-success/15 text-success" : "bg-destructive/15 text-destructive"
+                  className={`ml-auto inline-flex items-center gap-1 rounded px-2 py-0.5 text-micro ${
+                    info.provider.key_present ? "bg-selected text-1" : "bg-error/10 text-error"
                   }`}
                 >
                   {info.provider.key_present ? <Check className="h-3 w-3" /> : <X className="h-3 w-3" />}
@@ -641,7 +638,7 @@ function AiSettings() {
             ) : (
               <p className="text-sm text-muted-foreground">没有配置。</p>
             )}
-            {info.config_error && <p className="mt-2 text-xs text-destructive">{info.config_error}</p>}
+            {info.config_error && <p className="mt-2 text-xs text-destructive err-icon">{info.config_error}</p>}
             {info.ignored_legacy.length > 0 && (
               <p className="mt-2 text-xs text-muted-foreground">
                 这些是 v1 的旧配置，v2 已不再使用，可以删掉：<span className="font-mono">{info.ignored_legacy.join("、")}</span>
@@ -651,7 +648,7 @@ function AiSettings() {
 
           <GlassCard>
             <div className="mb-2 flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-primary" />
+              <KeyRound className="h-4 w-4 text-3" />
               <h3 className="font-semibold">要改后台默认?</h3>
             </div>
             <ol className="list-decimal space-y-1.5 pl-5 text-sm leading-relaxed text-muted-foreground">
@@ -666,8 +663,8 @@ function AiSettings() {
               <li>用模型 API 时,在启动服务的那个终端里 <span className="font-mono text-xs">export</span> 该模板要求的密钥变量</li>
               <li>重启服务;回到这一页看「凭据就绪」</li>
             </ol>
-            <p className="mt-2 flex items-start gap-1.5 text-xs text-muted-foreground/80">
-              <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" />
+            <p className="mt-2 flex items-start gap-1.5 text-xs text-2">
+              <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-2" />
               密钥不要写进配置文件 —— 配置文件会被读进产品,也可能被一起拷走。
             </p>
           </GlassCard>
@@ -686,6 +683,35 @@ function AiSettings() {
       <Disclaimer />
     </div>
   );
+}
+
+/** 关于：产品信息与外部链接（原侧栏底部的功能升级、抖音、上游项目、GitHub 收到这里） */
+function AboutSettings() {
+  const links: { label: string; hint: string; href: string }[] = [
+    { label: "功能升级", hint: "短线王完整版", href: "https://duanxianwang.bufengai.com/" },
+    { label: "短线王抖音", hint: "视频讲解与更新", href: "https://v.douyin.com/FLHaIDd6gi0/" },
+    { label: "上游项目", hint: "PhoenixTree", href: "https://phoenixtree.ai/" },
+    { label: "GitHub", hint: "源码与问题反馈", href: REPO_URL },
+  ];
+  return (<div className="space-y-4">
+    <PageHeader title="关于" />
+    <section className="panel" aria-label="关于短线王">
+      <div className="flex items-center justify-between border-b border-line px-3 py-2.5 text-sm">
+        <span className="font-semibold">{PRODUCT_NAME}</span>
+        <span className="text-xs text-3">{PRODUCT_TAGLINE}</span>
+      </div>
+      <ul className="divide-y divide-line">
+        {links.map(l => <li key={l.href}>
+          <a href={l.href} target="_blank" rel="noopener noreferrer" aria-label={`${l.label}（新标签页打开）`}
+            className="flex h-10 items-center gap-3 px-3 text-sm hover:bg-layer">
+            <span className="text-1">{l.label}</span>
+            <span className="text-xs text-3">{l.hint}</span>
+            <ExternalLink className="ml-auto h-3.5 w-3.5 text-3" strokeWidth={1.75} aria-hidden="true" />
+          </a>
+        </li>)}
+      </ul>
+    </section>
+  </div>);
 }
 
 function DataSettings() {

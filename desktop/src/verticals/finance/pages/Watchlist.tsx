@@ -21,10 +21,11 @@ import { useTableSort } from "@/hooks/useTableSort";
 import { currencyRank, sortRows, type SortDir, type SortValue } from "@/lib/tableSort";
 import { abnormalContext, type AbnormalResult } from "@/lib/abnormal";
 import { cn } from "@/lib/utils";
+import { signClass } from "@/components/ui/numFormat";
 
 // A 股红涨绿跌（与整个看板一致）。
 const color = (v: number | null | undefined) =>
-  v == null ? "text-muted-foreground" : v > 0 ? "text-danger" : v < 0 ? "text-success" : "text-muted-foreground";
+  signClass(v);
 const pct = (v: number | null | undefined) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v}%`);
 
 const LIVE_KEY = "vr-watchlist-live";
@@ -41,7 +42,7 @@ const WATCH_COLS: { key: string; label: string; firstDir?: SortDir; right?: bool
   { key: "turnover", label: "换手%", right: true, value: (_c, q) => q?.turnover_pct },
 ];
 const WATCH_KEYS = WATCH_COLS.map((c) => c.key);
-const NUM = "whitespace-nowrap px-2 py-2.5 text-right font-mono tabular-nums";
+const NUM = "whitespace-nowrap px-2 py-2.5 text-right num tabular-nums";
 
 // localStorage 在隐私模式 / 嵌入式浏览器里可能直接抛异常。读写都要兜底，
 // 否则初始化时一抛整个自选股页就白屏（与 lib/watchlist.ts 的处理保持一致）。
@@ -223,21 +224,11 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs transition-colors",
                 live
-                  ? "border-primary/50 bg-primary/10 text-primary"
+                  ? "border-line-strong bg-selected text-1"
                   : "border-border/60 text-muted-foreground hover:text-foreground",
               )}
             >
-              <span className="relative flex h-2 w-2">
-                {polling && (
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary/70" />
-                )}
-                <span
-                  className={cn(
-                    "relative inline-flex h-2 w-2 rounded-full",
-                    live ? "bg-primary" : "bg-muted-foreground/40",
-                  )}
-                />
-              </span>
+              <span className={cn("status-dot", live ? "bg-live" : "bg-[hsl(var(--offline))]", polling && "animate-pulse")} aria-hidden="true" />
               自动取数
             </button>
           </div>
@@ -263,15 +254,15 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
           <button
             onClick={() => void add()}
             disabled={busy > 0 || saving}
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 self-start rounded-lg bg-primary/15 px-4 text-sm font-medium text-primary shadow-glow hover:bg-primary/25 disabled:opacity-60"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 self-start rounded-lg bg-selected px-4 text-sm font-medium text-1 hover:bg-layer disabled:opacity-60"
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} {saving ? "保存中…" : "添加"}
           </button>
         </div>
         {busy > 0 && <p className="mt-2 text-xs text-muted-foreground">正在按名称查 {busy} 个（东财限流，每个约 1 秒）…</p>}
-        {!busy && hint && <p className="mt-2 text-xs text-muted-foreground/70">{hint}</p>}
+        {!busy && hint && <p className="mt-2 text-xs text-3">{hint}</p>}
         {!busy && notes.length > 0 && (
-          <p className="mt-1 text-[11px] leading-5 text-muted-foreground/70">识别为：{notes.join(" · ")}</p>
+          <p className="mt-1 text-micro leading-5 text-3">识别为：{notes.join(" · ")}</p>
         )}
         {pending.length > 0 && (
           <div className="mt-3 space-y-1.5">
@@ -281,22 +272,22 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
               return (
                 <div key={it.query} className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border/50 bg-black/10 px-2.5 py-1.5 text-xs">
                   <span className="font-medium">{it.query}</span>
-                  <span className="text-muted-foreground/70">{it.reason}</span>
+                  <span className="text-3">{it.reason}</span>
                   {it.matches.map((m) => (
                     <button key={m.symbol} disabled={saving || !!busy} onClick={() => choose(it, m.symbol)}
-                      className="rounded-md border border-border px-2 py-0.5 hover:border-primary/50 hover:text-primary">
+                      className="rounded-md border border-border px-2 py-0.5 hover:border-line-strong hover:text-1">
                       {m.name} <span className="font-mono text-muted-foreground">{m.symbol}</span>{" "}
-                      <span className="text-[10px] text-muted-foreground/70">{matchTag(m)}</span>
+                      <span className="text-micro text-3">{matchTag(m)}</span>
                     </button>
                   ))}
                   {code && (
                     <button disabled={saving || !!busy} onClick={() => choose(it, code)} title="搜索里没有这个代码，请自己核对"
-                      className="rounded-md border border-dashed border-border px-2 py-0.5 hover:border-primary/50 hover:text-primary">
+                      className="rounded-md border border-dashed border-border px-2 py-0.5 hover:border-line-strong hover:text-1">
                       按{/^[A-Z]/.test(code) ? "美股" : ""}代码 <span className="font-mono">{code}</span> 加
                     </button>
                   )}
                   <button onClick={() => dismiss(it.query)} title="不加了" aria-label={`不加 ${it.query}`}
-                    className="ml-auto text-muted-foreground/50 hover:text-foreground">
+                    className="ml-auto text-3 hover:text-foreground">
                     <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
@@ -310,10 +301,10 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
       <GlassCard glow className="mb-4">
         <div className="mb-2 flex items-center justify-between">
           <h3 className="flex items-center gap-1.5 font-semibold">
-            <Star className="h-4 w-4 text-primary" /> 自选总览
+            <Star className="h-4 w-4 text-3" /> 自选总览
             <span className="text-xs font-normal text-muted-foreground">（{codes.length}）</span>
           </h3>
-          <div className="flex items-center gap-2 text-[11px] text-muted-foreground/70">
+          <div className="flex items-center gap-2 text-micro text-3">
             {error ? (
               <span className="text-warning">{error}</span>
             ) : (
@@ -322,7 +313,7 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
                 {live && !polling && codes.length > 0 && (
                   <span>{isTradingHours(codes) ? "已暂停（页面未激活）" : "当前关注市场均为非交易时段"}</span>
                 )}
-                {polling && <span className="text-primary/80">自动取数 · 间隔 3 秒</span>}
+                {polling && <span className="text-1/80">自动取数 · 间隔 3 秒</span>}
                 {updatedAt && (
                   <span className="font-mono" title="所显示价格中最早的源取数时刻；不是成交时间，上游可能延迟">
                     最早快照取数 {new Date(updatedAt).toLocaleString("zh-CN", { hour12: false })}
@@ -333,7 +324,7 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
             <button
               onClick={refresh}
               disabled={loading}
-              className="text-muted-foreground hover:text-primary"
+              className="text-muted-foreground hover:text-1"
               title="立即刷新"
             >
               <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
@@ -341,7 +332,7 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
           </div>
         </div>
         {codes.length === 0 ? (
-          <p className="py-8 text-center text-sm text-muted-foreground/60">
+          <p className="py-8 text-center text-sm text-3">
             还没有自选股，用上面的框粘贴一串代码批量添加。
           </p>
         ) : (
@@ -365,16 +356,16 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
                     <tr key={c} aria-current={sel ? "true" : undefined} title="点击打开走势预览"
                       onClick={e => { e.currentTarget.querySelector("button")?.focus(); setPicked(c); setPreviewOpen(true); }}
                       className={cn("cursor-pointer border-b border-border/30 transition-colors hover:bg-muted/40",
-                        sel && "bg-primary/10 shadow-[inset_2px_0_0_hsl(var(--primary))] hover:bg-primary/15")}>
+                        sel && "bg-primary/10 shadow-[inset_2px_0_0_hsl(var(--primary))] hover:bg-layer")}>
                       <td className="px-2 py-2.5 font-medium">
                         <button type="button" aria-pressed={sel} onClick={(e) => { e.stopPropagation(); setPicked(c); setPreviewOpen(true); }}
                           title={`查看 ${watchDisplayName(c, q?.name)} 的 K 线`}
                           className={cn("rounded text-left outline-none focus-visible:ring-1 focus-visible:ring-primary/60", sel && "text-primary")}>{watchDisplayName(c, q?.name)}</button>
-                        {held?.has(c) && <span className="ml-1.5 rounded bg-primary/15 px-1 py-0.5 text-[10px] font-normal text-primary">持有</span>}
+                        {held?.has(c) && <span className="ml-1.5 rounded bg-selected px-1 py-0.5 text-micro font-normal text-1">持有</span>}
                       </td>
                       <td className="whitespace-nowrap px-2 py-2.5 font-mono text-xs text-muted-foreground">
                         {c}
-                        {q && <span className="ml-1.5 rounded border border-border px-1 py-0.5 text-[10px]">{q.currency}</span>}
+                        {q && <span className="ml-1.5 rounded border border-border px-1 py-0.5 text-micro">{q.currency}</span>}
                       </td>
                       <td className={cn(NUM, color(q?.change_pct))}>{q?.price ?? "—"}</td>
                       <td className={cn(NUM, color(q?.change_pct))}>{q ? pct(q.change_pct) : "—"}</td>
@@ -384,7 +375,7 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
                       <td className="px-2 py-2.5 text-right">
                         <button
                           disabled={saving || !!busy} onClick={(e) => { e.stopPropagation(); void remove(c); }}
-                          className="text-muted-foreground/50 hover:text-destructive"
+                          className="text-3 hover:text-destructive"
                           title="移除"
                           aria-label={`从自选移除 ${watchDisplayName(c, q?.name)}`}
                         >
@@ -398,8 +389,8 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
             </table>
           </div>
         )}
-        {codes.length > 0 && <p className="mt-2 text-[11px] text-muted-foreground/70">点一行查看详情，列表位置保持不变；点表头排序（再点反过来，第三下恢复）。</p>}
-        {heldErr && codes.length > 0 && <p className="mt-2 text-[11px] text-muted-foreground/70">没取到持仓，「持有」标记暂缺。</p>}
+        {codes.length > 0 && <p className="mt-2 text-micro text-3">点一行查看详情，列表位置保持不变；点表头排序（再点反过来，第三下恢复）。</p>}
+        {heldErr && codes.length > 0 && <p className="mt-2 text-micro text-3">没取到持仓，「持有」标记暂缺。</p>}
       </GlassCard>
 
       {current && previewOpen && (

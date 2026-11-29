@@ -140,7 +140,7 @@ test("情景回放卡:点按钮才跑;金额过隐私遮挡、百分比不遮;�
   assert.ok(src.includes("hideIf(hide, moneySigned(live))"), "按现在市值现算的金额也要遮");
   assert.equal((src.match(/moneySigned\(/g) ?? []).length, (src.match(/hideIf\(hide, moneySigned\(/g) ?? []).length, "金额只在遮挡里用");
   assert.ok(src.includes("v={pctSigned(p.ret)}"), "百分比不遮");
-  assert.match(src, /v > 0 \? "text-danger" : v < 0 \? "text-success"/);
+  assert.match(src, /const tone = \(v: number \| null\) => signClass\(v\);/); // 红涨绿跌统一走 numFormat.signClass
   assert.match(src, /A 股要一只一只取/);
   assert.match(src, /不预测，也不给买卖提示/);
   assert.doesNotMatch(src, /抗跌|跑赢|跑输|建议|加仓|减仓|空仓|满仓/);

@@ -21,6 +21,7 @@ import { parseSearch } from "@/lib/symbolSearch";
 import { hydrateNotes, loadNotes, type Note } from "@/lib/notes";
 import { marketOfSymbol, normalizeMarketSymbol } from "@/lib/marketSymbol";
 import { storageGet, storageSet } from "@/lib/storage";
+import { Notice } from "@/components/ui/Notice";
 
 interface StageBox {
   stage: DebateStage;
@@ -37,11 +38,11 @@ interface StageBox {
 // 多方用品牌橙、空方用蓝灰、主持用中性——刻意不用红绿，
 // 免得和 A 股「红涨绿跌」撞车被读成涨跌信号。
 const STAGE_TONE: Record<DebateStage, string> = {
-  bull: "border-primary/50 bg-primary/[0.06]",
-  bull_rebut: "border-primary/30 bg-primary/[0.03]",
+  bull: "border-primary/50 bg-layer",
+  bull_rebut: "border-primary/30 bg-layer",
   bear: "border-sky-500/40 bg-sky-500/[0.06]",
   bear_rebut: "border-sky-500/25 bg-sky-500/[0.03]",
-  bull_reply: "border-primary/30 bg-primary/[0.03]",
+  bull_reply: "border-primary/30 bg-layer",
   bear_reply: "border-sky-500/25 bg-sky-500/[0.03]",
   referee: "border-border bg-background/40",
 };
@@ -51,9 +52,9 @@ const DOSSIER_HINT = "多空双方拿到的是同一份接口实时拉取的数�
 export function DebateDossier({ progress, missing }: { progress: { title: string; ok: boolean }[]; missing: string[] }) {
   if (!progress.length && !missing.length) return null;
   return <div className="mt-4 border-t border-border/40 pt-3">
-    <p className="mb-2 text-[11px] text-muted-foreground">{DOSSIER_HINT}</p>
-    <div className="flex flex-wrap gap-x-4 gap-y-1.5">{progress.map(p => <span key={p.title} className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">{p.ok ? <CheckCircle2 className="h-3 w-3 text-primary/70" /> : <Circle className="h-3 w-3 text-muted-foreground/40" />}{p.title}</span>)}</div>
-    {missing.length > 0 && <p className="mt-2 text-[11px] text-warning">资料限制：{missing.join("、")}（双方立论时不得臆测这部分）</p>}
+    <p className="mb-2 text-micro text-muted-foreground">{DOSSIER_HINT}</p>
+    <div className="flex flex-wrap gap-x-4 gap-y-1.5">{progress.map(p => <span key={p.title} className="inline-flex items-center gap-1 text-micro text-muted-foreground">{p.ok ? <CheckCircle2 className="h-3 w-3 text-3/70" /> : <Circle className="h-3 w-3 text-3" />}{p.title}</span>)}</div>
+    {missing.length > 0 && <p className="mt-2 text-micro text-warning">资料限制：{missing.join("、")}（双方立论时不得臆测这部分）</p>}
   </div>;
 }
 export function restoredDebateRounds(value: unknown, fallback: number): number {
@@ -73,12 +74,12 @@ export function restoredDebateRounds(value: unknown, fallback: number): number {
 function AuditBar({ a }: { a: DebateNumberAudit }) {
   if (!a.total && !a.badMath.length) return null;
   return (
-    <div className="mt-3 border-t border-border/40 pt-2 text-[11px]">
+    <div className="mt-3 border-t border-border/40 pt-2 text-micro">
       {a.badMath.length > 0 && (
-        <div className="mb-1.5 rounded-lg border border-destructive/40 bg-destructive/[0.07] p-2">
-          <p className="font-semibold text-destructive">
-            🔴 这一段有 {a.badMath.length} 处算式重算对不上（算式是它自己写的）：
-          </p>
+        <div className="mb-1.5 rounded bg-error/[0.07] p-2">
+          <Notice tone="error" className="font-semibold text-1">
+            这一段有 {a.badMath.length} 处算式重算对不上（算式是它自己写的）：
+          </Notice>
           <ul className="mt-1 space-y-0.5 font-mono text-muted-foreground">
             {a.badMath.slice(0, 4).map((b, i) => (
               <li key={i}>
@@ -166,13 +167,13 @@ function NewDebatePage() {
               <Swords className="h-4 w-4" /> {resolving ? "查找中…" : "选这只"}
             </button>
             {code && (
-              <JourneyLink to={`/research?symbol=${encodeURIComponent(code)}`} className="text-xs text-muted-foreground hover:text-primary">
+              <JourneyLink to={`/research?symbol=${encodeURIComponent(code)}`} className="text-xs text-muted-foreground hover:text-1">
                 去个股深挖看走势和财报 →
               </JourneyLink>
             )}
           </FormActions>
         </FormToolbar>
-        {err && <p role="alert" className="mt-2 text-xs text-destructive">{err}</p>}
+        {err && <p role="alert" className="mt-2 text-xs text-destructive err-icon">{err}</p>}
       </GlassCard>
       <Debate key={code} symbol={code} onBusy={setBusy} />
       <Disclaimer />
@@ -358,12 +359,12 @@ export function Debate({ symbol, active = true, onBusy }: { symbol: string; acti
     <div>
       <GlassCard>
         <div className="mb-3 flex items-center gap-2">
-          <Swords className="h-4 w-4 text-primary" />
+          <Swords className="h-4 w-4 text-3" />
           <h3 className="font-semibold">多空辩论{code && <span className="ml-1.5 font-normal text-muted-foreground">· {code}</span>}</h3>
         </div>
         {/* 介绍写在页头，这里不再重复一遍 */}
         {/* 只做 A 股：底稿的几个来源只有 A 股数据。港美股给出去处，而不是一个点了才报错的按钮 */}
-        {!code && <p className="mb-3 text-xs text-primary">先在上面选一只 A 股。</p>}
+        {!code && <p className="mb-3 text-xs text-1">先在上面选一只 A 股。</p>}
         {code && !canStart && (
           <p className="mb-3 rounded-lg border border-border bg-muted/30 p-2.5 text-xs text-muted-foreground">
             多空辩论目前只支持 A 股。{code} 是{market === "HK" ? "港股" : "美股"}，可以去<Link to={`/research?symbol=${encodeURIComponent(code)}`} className="text-primary hover:underline">个股深挖</Link>看走势、财报和事件回看，或做六阶段研究。
@@ -400,7 +401,7 @@ export function Debate({ symbol, active = true, onBusy }: { symbol: string; acti
                 <Play className="h-4 w-4" /> 开始辩论
               </button>
             )}
-            {finished && !running && saved && <span className="form-toolbar-summary text-xs text-success">报告已自动归档</span>}
+            {finished && !running && saved && <span className="form-toolbar-summary text-xs text-2">✓ 报告已自动归档</span>}
         </FormActions>
         </FormToolbar>
 
@@ -434,7 +435,7 @@ export function Debate({ symbol, active = true, onBusy }: { symbol: string; acti
             <div className="mb-2 flex items-center gap-2">
               <Swords className="h-4 w-4 text-muted-foreground" />
               <span className="text-sm font-semibold">{s.label}</span>
-              <span className="ml-auto text-[11px] text-muted-foreground">{s.done ? "已完成" : s.status === "failed" ? "未完成" : s.status === "cancelled" ? "已中止" : running ? "生成预览 · 数字待复核" : "未确认完成"}</span>
+              <span className="ml-auto text-micro text-muted-foreground">{s.done ? "已完成" : s.status === "failed" ? "未完成" : s.status === "cancelled" ? "已中止" : running ? "生成预览 · 数字待复核" : "未确认完成"}</span>
             </div>
             {s.content ? <DebateReport content={s.content} /> : <p className="py-4 text-sm text-muted-foreground">{running && s.status === "running" ? "正在组织观点，正文返回后将在这里逐段显示…" : "这个环节没有返回可用正文。"}</p>}
             {s.audit && <AuditBar a={s.audit} />}
@@ -447,7 +448,7 @@ export function Debate({ symbol, active = true, onBusy }: { symbol: string; acti
       {stages.length === 0 && !running && (
         <GlassCard className="mt-4">
           <div className="flex flex-col items-center gap-2 py-10 text-center text-sm text-muted-foreground">
-            <Swords className="h-8 w-8 text-muted-foreground/40" />
+            <Swords className="h-8 w-8 text-3" />
             点「开始辩论」。后端会先拉一份客观事实底稿，再让多方 / 空方基于同一份数据互相质疑。
             <span className="text-xs">默认包含独立立论、交叉质询、回应修正与综合判断。</span>
           </div>

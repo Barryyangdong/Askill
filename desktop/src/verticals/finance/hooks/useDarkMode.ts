@@ -1,10 +1,9 @@
-// 兼容层：旧版只有深浅两态，现在扩展成四主题。
-// 老代码里的 useDarkMode 仍可用，但实际走 useTheme。
+// 兼容层：老代码里的 useDarkMode 仍可用，实际走 useTheme（墨 = 深色，纸 = 浅色）。
 import { useTheme } from "./useTheme";
 
 export function useDarkMode() {
   const { theme, setTheme } = useTheme();
-  const dark = theme === "dark" || theme === "original";
-  const toggle = () => setTheme(dark ? "light" : "dark");
+  const dark = theme === "ink";
+  const toggle = () => setTheme(dark ? "paper" : "ink");
   return { dark, toggle };
 }

@@ -89,7 +89,7 @@ test("收益率卡:金额都过隐私遮挡、百分比不遮;服务端读台账
   // 备注、名称改了不重算;任何一个数改了要重算
   assert.match(src, /\[t\.id, t\.symbol, t\.type, t\.date, t\.shares, t\.price, t\.fee, t\.amount, t\.ratio\]/);
   // 红涨绿跌
-  assert.match(src, /v > 0 \? "text-danger" : v < 0 \? "text-success"/);
+  assert.match(src, /const tone = \(v: number \| null\) => signClass\(v\);/); // 红涨绿跌统一走 numFormat.signClass
   const page = readFileSync(new URL("../src/verticals/finance/pages/Portfolio.tsx", import.meta.url), "utf8");
   assert.ok(page.includes("<PortfolioPerfCard x={perf} hide={hide} legacyPending={legacy.length} />"));
   assert.ok(page.indexOf(">持仓明细</h3>") < page.indexOf("<PortfolioPerfCard"), "收益率卡在持仓明细下面(跳过的流水原因在明细里)");

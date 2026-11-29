@@ -4,9 +4,10 @@ import { ThemeMarketClose, ThemeExpectations, findExpectation } from "./ThemeDay
 import { loadNotes } from "@/lib/notes";
 import { readRhythm } from "@/components/ReviewSentimentRhythm";
 import { ThemePriceChart, useThemePrices } from "./ThemePriceChart";
+import { Num } from "@/components/ui/Num";
 import { ThemeNews } from "./ThemeNews";
 import { ContextHelp } from "../components/ui/ContextHelp";
-import { hhmm, signed } from "./format";
+import { hhmm } from "./format";
 import { cn } from "@/lib/utils";
 import { readDailyTiers } from "@/lib/dailyReviewData";
 import { normalizeMarketSymbol } from "@/lib/marketSymbol";
@@ -95,16 +96,14 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
   const all = history ? history.members : todayMembers;
   const [focus, setFocus] = useState("");
   const [filter, setFilter] = useState("");
-  const [page, setPage] = useState(0);
   const [sort, setSort] = useState<{key: MemberMetric; ascending: boolean}>({key: linked ? "change" : "height", ascending: false});
   const roles = new Map(managed?.members.map(stock => [stock.code, stock.role]));
   const isCore = (code: string) => linked && (roles.get(code) === "龙头" || roles.get(code) === "领涨");
   const filtered = all.filter(s => (s.code + (s.name ?? "")).includes(filter.trim()))
     .sort((a,b) => Number(isCore(b.code)) - Number(isCore(a.code)));
   const grouped = linked && !!managed && filtered.some(s => isCore(s.code));
-  const pages = Math.max(1, Math.ceil(filtered.length / 20));
-  const activePage = Math.min(pages - 1, page);
-  const visible = filtered.slice(activePage * 20, activePage * 20 + 20);
+  // 成分股不分页：整表在容器里滚动（表头吸顶）
+  const visible = filtered;
   const quote = useThemePrices(cell.date, linked ? visible : []);
   const valueFor = (code: string) => sort.key === "height" ? byCode.get(code)?.boards : quote.byCode[code]?.[sort.key];
   const sorted = [...visible].sort((a, b) => {
@@ -147,8 +146,7 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
     else if (item.bottom > viewport.bottom) scroller.scrollTop += item.bottom - viewport.bottom;
   }, [focus, activeIndex]);
 
-  function goToPage(next: number) {
-    setPage(next);
+  function resetScroll() {
     setFocus("");
     tableRef.current?.parentElement?.scrollTo({top: 0});
   }
@@ -167,17 +165,17 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
         }
         {!!all.length && <>
           <input type="search" aria-label="搜索题材内股票" placeholder="股票名称或代码" value={filter}
-            onChange={e => { setFilter(e.target.value); goToPage(0); }}
+            onChange={e => { setFilter(e.target.value); resetScroll(); }}
             className="w-full rounded border border-border bg-background px-2.5 py-1.5 text-xs" />
-          {pages > 1 && <p className="text-xs text-muted-foreground">共 {filtered.length} 只 · 当前页按{memberColumns.find(c => c.key === sort.key)?.title}{sort.ascending ? "升序" : "降序"}</p>}
+          {filtered.length > 20 && <p className="text-xs text-3">共 {filtered.length} 只 · 按{memberColumns.find(c => c.key === sort.key)?.title}{sort.ascending ? "升序" : "降序"}</p>}
           <div className={cn("overflow-auto rounded border border-border/60", linked ? "theme-stock-scroll" : "max-h-[68dvh]")}>
             <table ref={tableRef} className="w-full min-w-[19.75rem] border-separate border-spacing-0 text-left text-xs">
-              <caption className="sr-only">{linked ? "点击股票行查看日 K，上下方向键切换。列标题可按当前页排序。" : "题材内股票，列标题可按当前页排序"}</caption>
+              <caption className="sr-only">{linked ? "点击股票行查看日 K，上下方向键切换。列标题可排序。" : "题材内股票，列标题可排序"}</caption>
               <thead className="sticky top-0 z-10 bg-card text-muted-foreground"><tr>
                 <th scope="col" className="border-b border-border px-1.5 py-2 font-medium">股票</th>
                 {memberColumns.map(({key,title}) => <th scope="col" key={key} className="border-b border-border px-1 py-2 text-right font-medium"
                   aria-sort={key === sort.key ? (sort.ascending ? "ascending" : "descending") : undefined}>
-                  <button type="button" className="whitespace-nowrap hover:text-foreground" aria-label={"按本页" + title + "排序"}
+                  <button type="button" className="whitespace-nowrap hover:text-foreground" aria-label={"按" + title + "排序"}
                     onClick={() => setSort(prev => ({key, ascending: key === prev.key && !prev.ascending}))}>
                     {title}{sort.key === key && <span aria-hidden="true">{sort.ascending ? "↑" : "↓"}</span>}
                   </button>
@@ -204,31 +202,31 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
                     className={cn("align-middle [&>td]:border-b [&>td]:border-border/40", linked && "theme-member-row cursor-pointer", expanded && "theme-member-current")}>
                     <td className="min-w-[4.3rem] px-1.5 py-1.5">
                       {linked ? <button type="button" aria-label={"查看" + label + "详情"} aria-expanded={expanded} aria-controls={detailId} data-member={stock.code}
-                        className="block text-left font-semibold text-primary hover:underline"
+                        className="block text-left font-semibold text-1 underline-offset-2 hover:underline"
                         onKeyDown={e => {
                           if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
                           e.preventDefault();
                           showAdjacent(index + (e.key === "ArrowDown" ? 1 : -1));
                         }}>{label}</button>
-                        : <JourneyLink context={origin} to={href} className="font-semibold text-primary">{label}</JourneyLink>}
-                      <small className="block font-mono text-[10px] text-muted-foreground">{stock.code}</small>
-                      {historical && <small className="block whitespace-nowrap text-[10px] text-muted-foreground" title={`最近涨停 ${historical.lastHit}，窗口内 ${historical.hitDays} 个交易日涨停`}>{historical.lastHit.slice(5)} · {historical.hitDays}日</small>}
-                      {linked && role && <span className="rounded bg-primary/15 px-1 text-[10px] text-primary">{role}</span>}
+                        : <JourneyLink context={origin} to={href} className="font-semibold text-1 underline-offset-2 hover:underline">{label}</JourneyLink>}
+                      <small className="block font-mono text-micro text-muted-foreground">{stock.code}</small>
+                      {historical && <small className="block whitespace-nowrap text-micro text-muted-foreground" title={`最近涨停 ${historical.lastHit}，窗口内 ${historical.hitDays} 个交易日涨停`}>{historical.lastHit.slice(5)} · {historical.hitDays}日</small>}
+                      {linked && role && <span className="rounded bg-selected px-1 text-micro text-1">{role}</span>}
                     </td>
                     <td className="whitespace-nowrap px-1 text-right">
                       <span className={cn(sample && sample.boards === highest && highest > 1 && "font-semibold text-warning")}>
                         {sample?.label || (sample ? sample.boards + "板" : "—")}
                       </span>
                     </td>
-                    <td className="whitespace-nowrap px-1 text-right tabular-nums">{pendingPrice ? "…" : price?.close?.toFixed(2) ?? "—"}</td>
+                    <td className="whitespace-nowrap px-1 text-right">{pendingPrice ? <span className="skeleton inline-block h-2.5 w-9 align-middle" aria-label="读取中" /> : <Num value={price?.close} />}</td>
                     {[price?.change,price?.return10,price?.return20].map((v,i) => <td key={i}
-                      className={cn("whitespace-nowrap px-1 text-right tabular-nums", v && v > 0 ? "text-danger" : v && v < 0 ? "text-success" : "")}>{pendingPrice ? "…" : signed(v)}</td>)}
+                      className="whitespace-nowrap px-1 text-right">{pendingPrice ? <span className="skeleton inline-block h-2.5 w-11 align-middle" aria-label="读取中" /> : <Num value={v} unit="%" signed colorBy="sign" />}</td>)}
                   </tr>,
                   !linked && <tr key={stock.code + "-detail"}><td colSpan={6} className="bg-muted/20 px-2 py-2">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                       <b>{label}</b><span>首封 {hhmm(sample?.first_seal)}</span>
                       {sample && highest > 1 && sample.boards === highest && <span className="text-warning">样本最高板</span>}
-                      {sample && firstSeal && sample.first_seal === firstSeal && <span className="text-primary">最早首封</span>}{role && <span>{role}</span>}
+                      {sample && firstSeal && sample.first_seal === firstSeal && <span className="text-1">最早首封</span>}{role && <span>{role}</span>}
                     </div>
                     <p className="mt-1 break-words text-xs text-muted-foreground">{reason}</p>
                   </td></tr>,
@@ -238,7 +236,6 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
           </div>
         </>}
         {!!all.length && !filtered.length && <p role="status" className="text-sm">没有匹配的股票。</p>}
-        {pages > 1 && <div className="flex items-center justify-between gap-2 text-xs"><button type="button" disabled={!activePage} onClick={()=>goToPage(activePage-1)} className="disabled:opacity-40">上一页</button><span>{activePage+1} / {pages} · {filtered.length} 只</span><button type="button" disabled={activePage===pages-1} onClick={()=>goToPage(activePage+1)} className="disabled:opacity-40">下一页</button></div>}
         {linked && <section id={detailId} hidden={!active} aria-label="所选个股详情" className="theme-member-detail">
           {active && <>
             <header className="flex items-center gap-2 px-2 py-1.5 text-xs">
@@ -252,7 +249,7 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
               <div className="flex flex-wrap gap-x-2 px-2 text-xs text-muted-foreground">
                 <span>首封 {hhmm(byCode.get(active.code)?.first_seal)}</span>
                 {highest>1 && byCode.get(active.code)?.boards===highest && <span className="text-warning">样本最高板</span>}
-                {firstSeal && byCode.get(active.code)?.first_seal===firstSeal && <span className="text-primary">最早首封</span>}
+                {firstSeal && byCode.get(active.code)?.first_seal===firstSeal && <span className="text-1">最早首封</span>}
                 <JourneyLink context={origin} to={`/workbench?symbol=${active.code}&date=${cell.date}`} className="ml-auto text-primary hover:underline">个股工作台 ↗</JourneyLink>
               </div>
               <p className="break-words px-2 pb-2 pt-1 text-xs text-muted-foreground">{reasons.get(active.code) || (ladder.state==="loading" ? "正在读取当日涨停原因…" : "当日涨停原因原文未取得")}</p>
@@ -438,8 +435,8 @@ export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selec
             <button type="button" aria-label="上一个样本日" disabled={selectedIndex<=0} onClick={()=>select({tag:name,date:dateOptions[selectedIndex-1]!},identity)}><ChevronLeft size={15}/></button>
             <select aria-label="题材样本日" value={date} onChange={e=>select({tag:name,date:e.target.value},identity)}>{dateOptions.map(d=><option key={d} value={d}>{d.slice(5)}</option>)}</select>
             <button type="button" aria-label="下一个样本日" disabled={selectedIndex===dateOptions.length-1} onClick={()=>select({tag:name,date:dateOptions[selectedIndex+1]!},identity)}><ChevronRight size={15}/></button>
-            <JourneyLink to={'/distillation?' + new URLSearchParams({view:'desk',date,theme:name})} className="rounded border border-border px-2 py-1 text-xs text-primary hover:bg-muted">游资观点</JourneyLink>
-            {onManageTheme && <button onClick={() => onManageTheme(name,identity,date)} className="rounded border border-border px-2 py-1 text-xs text-primary hover:bg-muted" title={managed ? "管理此题材" : "加入题材管理"}>管理</button>}
+            <JourneyLink to={'/distillation?' + new URLSearchParams({view:'desk',date,theme:name})} className="rounded border border-border px-2 py-1 text-xs text-1 hover:bg-muted">游资观点</JourneyLink>
+            {onManageTheme && <button onClick={() => onManageTheme(name,identity,date)} className="rounded border border-border px-2 py-1 text-xs text-1 hover:bg-muted" title={managed ? "管理此题材" : "加入题材管理"}>管理</button>}
           </div>}
         </header>
         {name && <div className="theme-pane-options" role="group" aria-label="题材详情视图">

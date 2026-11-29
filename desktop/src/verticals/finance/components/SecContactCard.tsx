@@ -41,7 +41,7 @@ export function SecContactCard() {
         美国证监会（SEC）要求访问者留下英文姓名和邮箱。填了以后，美股事件回看的业绩日期改用 SEC 官方数据（大银行这类也能取全），
         AI 查美股时也能用上 SEC 的申报和财务数据；不填照旧用东财转载的申报。只存在这台电脑上，只发给 SEC。
       </p>
-      {err && <p role="alert" className="mb-2 text-xs text-destructive">{err}</p>}
+      {err && <p role="alert" className="mb-2 text-xs text-destructive err-icon">{err}</p>}
       {st?.source === "env" && (
         <p className="text-xs">
           已由环境变量 VRA_SEC_CONTACT 指定：<span className="font-mono">{st.masked}</span>

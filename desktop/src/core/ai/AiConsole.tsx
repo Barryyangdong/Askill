@@ -11,7 +11,7 @@
  * 🔴 这是 Core：不认识任何行业，文案与后端都由垂类注入。
  */
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { ChevronDown, MessageSquarePlus, Sparkles, Trash2, X } from "lucide-react";
+import { ChevronDown, MessageSquarePlus, Trash2, X } from "lucide-react";
 
 import { cn } from "../lib/cn";
 import { AiComposer, AiMessages } from "./AiMessages";
@@ -166,11 +166,11 @@ export function AiConsole({ open, onClose, send, configured, copy, renderReplyAc
       />
       <div className="ai-surface-header flex items-center justify-between gap-2 border-b border-border/60 px-4 py-2.5">
         <span className="flex min-w-0 items-center gap-2 text-sm font-semibold">
-          <Sparkles className="h-4 w-4 shrink-0 text-primary" />
+          <span className="shrink-0 rounded-xs bg-layer px-1 font-mono text-xs font-semibold text-1">AI</span>
           <span className="truncate">{copy.title}</span>
           {copy.runtime && (
-            <span data-agent-runtime className="hidden items-center gap-1.5 rounded-full border border-success/20 bg-success/[0.07] px-2 py-0.5 text-[10px] font-medium tracking-wide text-muted-foreground sm:inline-flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-success shadow-[0_0_7px_hsl(var(--success)/0.65)]" />
+            <span data-agent-runtime className="hidden items-center gap-1.5 text-xs font-normal text-3 sm:inline-flex">
+              <span className="status-dot" style={{ background: `hsl(var(${configured ? "--live" : "--offline"}))` }} aria-hidden="true" />
               {copy.runtime}
             </span>
           )}
@@ -194,7 +194,7 @@ export function AiConsole({ open, onClose, send, configured, copy, renderReplyAc
 
       {!configured ? (
         <div className="flex-1 space-y-3 overflow-auto p-4 text-sm">
-          <div className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-xs text-muted-foreground">
+          <div className="text-xs text-muted-foreground alert-warn">
             {copy.notice}
           </div>
           {renderSetup?.()}
@@ -205,14 +205,14 @@ export function AiConsole({ open, onClose, send, configured, copy, renderReplyAc
           <aside className="flex w-48 shrink-0 flex-col border-r border-border/60">
             <button
               onClick={startNew}
-              className="m-2 flex items-center justify-center gap-1.5 rounded-lg border border-border px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+              className="m-2 flex items-center justify-center gap-1.5 rounded-lg border border-border px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:border-line-strong hover:text-1"
             >
               <MessageSquarePlus className="h-3.5 w-3.5" /> 新对话
             </button>
             <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
               {/* 目录读不出来（存储里的数据坏了）≠ 没聊过：别说「还没有记录」，之前的对话内容还在（第四轮审计 D3） */}
               {threads.length === 0 && (
-                <p className="px-1 py-2 text-[11px] leading-relaxed text-muted-foreground/60">
+                <p className="px-1 py-2 text-micro leading-relaxed text-3">
                   {directoryReadable()
                     ? "还没有记录。聊过的对话会按时间排在这儿，随时点回去接着聊。"
                     : "聊天记录的目录暂时读不出来（浏览器里存的数据格式不对），之前的对话内容没有删。"}
@@ -223,18 +223,18 @@ export function AiConsole({ open, onClose, send, configured, copy, renderReplyAc
                   key={t.id}
                   className={cn(
                     "group mb-1 flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs transition-colors",
-                    t.id === threadId ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-muted/40",
+                    t.id === threadId ? "bg-selected text-1" : "text-muted-foreground hover:bg-muted/40",
                   )}
                 >
                   <button onClick={() => setThreadId(t.id)} className="min-w-0 flex-1 text-left">
                     <span className="block truncate">{t.title ? (displayText ? displayText(t.title) : t.title) : "（空对话）"}</span>
-                    <span className="block text-[10px] text-muted-foreground/60">{whenLabel(t.updatedAt)}</span>
+                    <span className="block text-micro text-3">{whenLabel(t.updatedAt)}</span>
                   </button>
                   <button
                     onClick={() => dropThread(t.id)}
                     title="删掉这条记录"
                     aria-label="删掉这条记录"
-                    className="shrink-0 text-muted-foreground/40 opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100"
+                    className="shrink-0 text-3 opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100"
                   >
                     <X className="h-3 w-3" />
                   </button>

@@ -104,7 +104,7 @@ test("个股研究页:看走势的那只下面放财报卡(A 股 / 港股 / 美�
   assert.match(card, /backend\.earningsBrief\(\{ symbol, refresh \}\)/);
   assert.match(card, /if \(my !== seq\.current\) return;/, "慢请求回来时已经换了票就丢掉");
   assert.match(card, /if \(!refresh\) \{ setData\(null\); onData\(null\); \}/, "换票先清掉上一只的");
-  assert.doesNotMatch(card, /text-danger|text-success|text-red|text-green|bg-red|bg-green/);
+  assert.doesNotMatch(card, /text-danger|text-success|text-up\b|text-down\b|text-red|text-green|bg-red|bg-green/);
   assert.match(card, /PAST_ONLY/);
   assert.match(card, /以公司公告为准/);
   assert.match(card, /没取到的/);

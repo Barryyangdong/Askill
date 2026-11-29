@@ -59,9 +59,9 @@ function readBars(day: string, symbol: string) {
   }), rows => rows.length ? 3600000 : 60000);
 }
 
-function useBars(day: string, members: readonly Member[], selected?: string, showBenchmark = false) {
+function useBars(day: string, members: readonly Member[], selected?: string, showBenchmark = false, limit = sampleLimit) {
   const all = [...new Set(members.map(m => ticker(m.code)).filter((s): s is string => s !== null))];
-  const codes = selected ? [ticker(selected)].filter((s): s is string => s !== null) : all.slice(0, sampleLimit);
+  const codes = selected ? [ticker(selected)].filter((s): s is string => s !== null) : all.slice(0, limit);
   const symbols = showBenchmark || codes.length ? [reference, ...codes].join(",") : "";
   const key = day + ":" + symbols;
   const [result, setResult] = useState<{ key: string; rows: Record<string, Candle[]>; loading: boolean } | null>(null);
@@ -102,8 +102,9 @@ export function themePriceMetrics(bars: Candle[], benchmark: Candle[]): Price {
   return { close, change: change(1), return10: change(10), return20: change(20) };
 }
 
+/** 成分股不分页、整表可滚动，所以行情要取全（上限 200 只，3 路并发，按日缓存） */
 export function useThemePrices(day: string, members: readonly Member[]) {
-  const { rows, loading } = useBars(day, members);
+  const { rows, loading } = useBars(day, members, undefined, false, 200);
   const byCode: Record<string, Price> = {};
   for (const [symbol, bars] of Object.entries(rows))
     if (symbol !== reference) byCode[symbol.slice(2)] = themePriceMetrics(bars, rows[reference] ?? []);
@@ -164,7 +165,7 @@ export function ThemePriceChart({ day, name, members, symbol, compact = false }:
   return <section className="glass min-w-0 p-4">
     <header className="flex flex-wrap items-baseline justify-between gap-1">
       <h3 className="text-sm font-semibold">{symbol ? stockName + " · 日 K" : "走势对照"}</h3>
-      {!symbol && indexChange != null && <span className="text-xs text-muted-foreground">上证当日 <b className={cn("font-mono", indexChange > 0 && "text-danger", indexChange < 0 && "text-success")}>{signed(indexChange)}</b></span>}
+      {!symbol && indexChange != null && <span className="text-xs text-muted-foreground">上证当日 <b className={cn("num", indexChange > 0 && "text-danger", indexChange < 0 && "text-success")}>{signed(indexChange)}</b></span>}
     </header>
     {option ? <EChart option={option} height={symbol ? 245 : compact ? 252 : 292} /> : <p role="status" className="py-6 text-sm text-muted-foreground">{loading ? "正在读取历史行情…" : "所选日期暂无可核验的日线数据。"}</p>}
     <p className="mt-1 text-xs text-muted-foreground">{symbol ? "腾讯不复权日线" : <>{name}样本等权收盘 · 相对窗口首日收盘 · {loading ? "读取中" : `覆盖 ${sample.length}/${codes.length} 只`}</>}</p>
