@@ -31,6 +31,9 @@ test('actual router retains all routes, aliases, lazy loading and exact safe ret
  assert.equal(workspaceReturn('/watchlist?symbol=600000&tab=hold'),'/my-stocks?symbol=600000&tab=watch');
  assert.equal(workspaceReturn('/stock-data?symbol=600000'),'/research?symbol=600000');
  assert.equal(children.find((r:any)=>r.path==='/watch/market').element.props.set,undefined,'旧链接不带 mode：带了会经 TradingDayUrlSync 把全站钉在盘中');
+ // /s/:symbol：路由给的参数已经解码过，不能再解一次（%25E4 → 「%E4」再解会抛 URIError 进错误页）
+ const alias=children.find((r:any)=>r.path==='/s/:symbol').element.type;
+ for(const sym of ['%E4','600519.SH','茅台']){params={symbol:sym};assert.equal(alias().props.set.symbol,sym);}
  assert.equal(workspaceReturn('/watch/market?date=2026-11-20'),'/shortline?date=2026-11-20');
  assert.equal(workspaceReturn('/s/600519'),'/s/600519','统一个股页别名');
 });

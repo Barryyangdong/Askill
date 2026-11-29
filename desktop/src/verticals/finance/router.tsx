@@ -13,7 +13,8 @@ function Moved({ to, tab, set }: { to: string; tab?: string; set?: Record<string
 /** 统一个股页 /s/:symbol：先指向现有的个股行情页（workbench）并带上代码；以后换成真正的个股页只改这里 */
 function StockAlias() {
   const { symbol = "" } = useParams();
-  return <Moved to="/workbench" set={{ symbol: decodeURIComponent(symbol) }} />;
+  // useParams 给的已经是解码后的值；再 decodeURIComponent 一次，带 % 的地址会抛 URIError 进错误页
+  return <Moved to="/workbench" set={{ symbol }} />;
 }
 
 export const router = createBrowserRouter([
