@@ -9,6 +9,7 @@
  *   同一只同一类 5 分钟内不重复。只在连续竞价时段、且行情时间是今天(上午 ≥ 09:30、下午 ≥ 13:00)时判断;
  *   竞价和午休的报价不进比较基准(午休后重新攒)。
  *   「3 分钟内」= 现价和窗口内**最低 / 最高**一帧比(单调队列维护),不是和最早一帧比:先跌后拉、先拉后跌不漏报、不晚报。
+ *   午休只清价格窗口、保留封板状态:上午封板、午后一开盘就开板要报出来;换日和其余休市时段才清封板状态。
  * - 当天的异动追加写进 `<数据目录>/shortline/alerts/<日期>.jsonl`,后台重启后接着显示。
  * - 只列客观读数,不排序打分、不给买卖倾向。
  */
@@ -418,6 +419,8 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
   const cal = await calendar(ctx, st, day, nowMs, fetch, signal);
   const tradingDay = cal ? cal.is_today_trading_day : phase === "weekend" ? false : null;
   const live = continuous(phase) && tradingDay !== false;
+  // 换日:昨天的价格窗口和封板状态都不算数(页面隔夜开着、没经过开盘前那一轮时也要清)
+  if (st.detect.day !== day) { clearPriceWindow(st.detect); st.detect.limit.clear(); st.detect.day = day; }
 
   if (!st.lists || nowMs - st.lists.at >= LISTS_EVERY_MS || st.lists.quote_day !== (cal?.last_trading_day ?? null)) {
     st.lists = { ...(await loadLists(ctx, cal, fetch, signal)), at: nowMs };
@@ -458,8 +461,12 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
       }
     }
   }
-  // 竞价、午休、收盘后的报价不进连续竞价的比较基准:下一段重新攒
-  if (!live) { clearPriceWindow(st.detect); st.detect.limit.clear(); }
+  // 竞价、午休、收盘后的报价不进连续竞价的比较基准:下一段重新攒。
+  // 封板状态只在换日和午休以外的休市时段清:午休清掉的话,上午封板、13:00 一开盘就炸的票不报开板(审查 D #5)
+  if (!live) {
+    clearPriceWindow(st.detect);
+    if (phase !== "lunch" || tradingDay === false) st.detect.limit.clear();
+  }
 
   const row = (code: string, name = ""): WatchRow => {
     const q = st.quotes.get(code);

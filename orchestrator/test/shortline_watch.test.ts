@@ -254,7 +254,7 @@ test("盘中轮询:持仓 / 梯队每次现取,大票 30 秒一次;3 分钟内�
   } finally { clean(ctx); }
 });
 
-test("竞价和午休的报价不进比较(VA 同口径):午休清掉比较基准,下午第一帧只记;竞价那一笔不当基准", async () => {
+test("竞价和午休的报价不进比较(VA 同口径):午休只清价格基准、保留封板状态,下午一开盘就开板要报;竞价那一笔不当基准", async () => {
   const ctx = tmpCtx();
   try {
     ledgerUpsert(ctx, { kind: "watch", record: { symbol: "000001", name: "甲" } });
@@ -270,10 +270,10 @@ test("竞价和午休的报价不进比较(VA 同口径):午休清掉比较基�
     assert.equal(atLimit(lunch), null, "午休时不说封没封");
     c.set("13:00:10");
     w.prices["000001"] = { price: 10.8, limit_up: 11, time: "20261012130008" };
-    assert.equal((await poll(ctx, w, c)).alerts.length, 0, "封板状态午休时清掉了:下午第一帧只记,不报开板");
+    assert.deepEqual((await poll(ctx, w, c)).alerts.map((a) => a.kind), ["开板"], "上午封板、午后一开盘就炸:封板状态午休时保留,要报开板");
     c.set("13:01:20");
     w.prices["000001"] = { price: 11, limit_up: 11, time: "20261012130118" };
-    assert.deepEqual((await poll(ctx, w, c)).alerts.map((a) => a.kind).sort(), ["封板", "急拉"].sort(), "下午内部的变化照常报(10.8 → 11 同时是 70 秒涨 1.85%)");
+    assert.deepEqual((await poll(ctx, w, c)).alerts.map((a) => a.kind).sort(), ["开板", "封板", "急拉"].sort(), "下午内部的变化照常报(10.8 → 11 同时是 70 秒涨 1.85%);列表里还有刚才那条开板");
 
     // 开盘竞价:报价时间停在 09:25 的那一笔不进比较
     resetWatchState();
