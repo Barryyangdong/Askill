@@ -149,7 +149,9 @@ export function entryScore(v: DayRow["values"] | undefined): number | null {
 export function regimeCuts(scores: (number | null)[]): { low: number | null; high: number | null } {
   const valid = scores.filter((s): s is number => s !== null).sort((a, b) => a - b);
   if (valid.length < MIN_REGIME_DAYS) return { low: null, high: null };
-  return { low: valid[Math.floor(valid.length / 3)]!, high: valid[Math.floor((valid.length * 2) / 3)]! };
+  // 两头各 ⌊n/3⌋ 天:n=9 → 3/3/3,n=10 → 3/4/3(以前切点差一位,9 天分成 4/2/3)。并列值仍会让档位不均
+  const k = Math.floor(valid.length / 3);
+  return { low: valid[k - 1]!, high: valid[valid.length - k]! };
 }
 
 export function regimeOf(score: number | null, cuts: { low: number | null; high: number | null }): Regime {

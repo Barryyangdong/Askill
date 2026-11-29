@@ -68,9 +68,19 @@ test("情绪分:三项缺一不打分;不足 6 天不分档;分档按三等分,�
   assert.equal(entryScore({ limit_up: null, highest_board: 4, broken_rate: 0.2 }), null);
   assert.equal(entryScore(undefined), null);
   assert.deepEqual(regimeCuts([1, 2, 3, 4, 5, null, null]), { low: null, high: null });
+  // 6 天按 2 / 2 / 2 分(以前切点差一位,分成 3 / 1 / 2)
   const cuts = regimeCuts([60, 10, 50, 20, 40, 30, null]);
-  assert.deepEqual(cuts, { low: 30, high: 50 });
-  assert.deepEqual([10, 30, 31, 49, 50, 60, null].map((s) => regimeOf(s, cuts)), ["情绪弱", "情绪弱", "情绪中", "情绪中", "情绪强", "情绪强", "环境未覆盖"]);
+  assert.deepEqual(cuts, { low: 20, high: 50 });
+  assert.deepEqual([10, 20, 21, 30, 49, 50, 60, null].map((s) => regimeOf(s, cuts)), ["情绪弱", "情绪弱", "情绪中", "情绪中", "情绪中", "情绪强", "情绪强", "环境未覆盖"]);
+  // 审查 D #10:9 天要 3 / 3 / 3(以前 4 / 2 / 3),10 天 3 / 4 / 3
+  const count = (xs: number[]) => {
+    const c = regimeCuts(xs);
+    const g = xs.map((x) => regimeOf(x, c));
+    return [g.filter((r) => r === "情绪弱").length, g.filter((r) => r === "情绪中").length, g.filter((r) => r === "情绪强").length];
+  };
+  assert.deepEqual(count([1, 2, 3, 4, 5, 6, 7, 8, 9]), [3, 3, 3]);
+  assert.deepEqual(count([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), [3, 4, 3]);
+  assert.deepEqual(count([1, 2, 3, 4, 5, 6, 7]), [2, 3, 2]);
 });
 
 test("从信封拼回逐只明细:没有涨跌幅的不要;是否再涨停只认「是 / 否」;别的字段不混进来", () => {
