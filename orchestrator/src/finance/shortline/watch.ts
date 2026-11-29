@@ -8,6 +8,7 @@
  * - 规则(VA 同口径):3 分钟内涨跌 ≥ 1.5% 报急拉 / 急跌(至少攒够 1 分钟才判);碰到涨停价报封板,离开涨停价报开板;
  *   同一只同一类 5 分钟内不重复。只在连续竞价时段、且行情时间是今天(上午 ≥ 09:30、下午 ≥ 13:00)时判断;
  *   竞价和午休的报价不进比较基准(午休后重新攒)。
+ *   「3 分钟内」= 现价和窗口内**最低 / 最高**一帧比(单调队列维护),不是和最早一帧比:先跌后拉、先拉后跌不漏报、不晚报。
  * - 当天的异动追加写进 `<数据目录>/shortline/alerts/<日期>.jsonl`,后台重启后接着显示。
  * - 只列客观读数,不排序打分、不给买卖倾向。
  */
@@ -68,8 +69,27 @@ export const pollMsOf = (p: Phase, tradingDay: boolean | null) =>
 export type AlertKind = "急拉" | "急跌" | "封板" | "开板";
 export interface Alert { ts: string; code: string; name: string; kind: AlertKind; change_pct: number | null; price: number | null; pct: number | null; msg: string; sources: string[] }
 export interface Frame { t: number; price: number }
-export interface DetectState { frames: Map<string, Frame[]>; limit: Map<string, boolean>; cooldown: Map<string, number> }
-export const newDetectState = (): DetectState => ({ frames: new Map(), limit: new Map(), cooldown: new Map() });
+export interface DetectState {
+  frames: Map<string, Frame[]>; limit: Map<string, boolean>; cooldown: Map<string, number>;
+  /** 窗口内价格的单调队列:lo 队首是窗口最低帧,hi 队首是窗口最高帧 */
+  lo: Map<string, Frame[]>; hi: Map<string, Frame[]>;
+  /** 封板状态属于哪个交易日(换日清掉) */
+  day?: string;
+}
+export const newDetectState = (): DetectState => ({ frames: new Map(), limit: new Map(), cooldown: new Map(), lo: new Map(), hi: new Map() });
+/** 清掉价格窗口(竞价 / 午休 / 收盘后的报价不进比较基准);封板状态另管 */
+export function clearPriceWindow(st: DetectState): void { st.frames.clear(); st.lo.clear(); st.hi.clear(); }
+
+/** 单调队列:新帧进队前把队尾比它「差」的弹掉,再把滑出窗口的队首弹掉 */
+function monoPush(map: Map<string, Frame[]>, code: string, f: Frame, dominated: (back: Frame) => boolean): Frame[] {
+  const q = map.get(code) ?? [];
+  while (q.length && dominated(q[q.length - 1]!)) q.pop();
+  q.push(f);
+  while (q.length && f.t - q[0]!.t > SURGE_WINDOW_MS) q.shift();
+  map.set(code, q);
+  return q;
+}
+const span = (ms: number) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} 秒` : `${Math.round(ms / 60_000)} 分钟`);
 
 const signed = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
 
@@ -82,18 +102,21 @@ export function detect(st: DetectState, code: string, q: { name: string; price: 
     st.cooldown.set(k, t);
     out.push({ ts, code, name: q.name, kind, change_pct: change === null ? null : roundTo(change, 2), price: q.price, pct: q.pct, msg, sources });
   };
+  const frame = { t, price: q.price };
   const frames = st.frames.get(code) ?? [];
-  frames.push({ t, price: q.price });
+  frames.push(frame);
   if (frames.length > FRAME_KEEP) frames.splice(0, frames.length - FRAME_KEEP);
   st.frames.set(code, frames);
+  const lo = monoPush(st.lo, code, frame, (b) => b.price >= q.price)[0]!;
+  const hi = monoPush(st.hi, code, frame, (b) => b.price <= q.price)[0]!;
   const today = q.pct === null ? "" : `,今日 ${signed(q.pct)}`;
-  // 规则①:窗口里最早的一帧和现在比;至少攒够 1 分钟才判
-  const old = frames.find((f) => t - f.t <= SURGE_WINDOW_MS);
-  if (old && old.price > 0 && t - old.t >= SURGE_MIN_SPAN_MS) {
-    const delta = (q.price / old.price - 1) * 100;
-    const mins = Math.round((t - old.t) / 60_000);
-    if (delta >= SURGE_PCT - 1e-9) emit("急拉", `${mins} 分钟 ${signed(delta)}(现价 ${q.price}${today})`, delta);
-    else if (delta <= -SURGE_PCT + 1e-9) emit("急跌", `${mins} 分钟 ${signed(delta)}(现价 ${q.price}${today})`, delta);
+  // 规则①:现价和 3 分钟窗口里的最低 / 最高一帧比;窗口至少攒够 1 分钟才判
+  const first = frames.find((f) => t - f.t <= SURGE_WINDOW_MS);
+  if (first && t - first.t >= SURGE_MIN_SPAN_MS) {
+    const up = lo.price > 0 ? (q.price / lo.price - 1) * 100 : 0;
+    const down = hi.price > 0 ? (q.price / hi.price - 1) * 100 : 0;
+    if (up >= SURGE_PCT - 1e-9) emit("急拉", `${span(t - lo.t)} ${signed(up)}(现价 ${q.price}${today})`, up);
+    else if (down <= -SURGE_PCT + 1e-9) emit("急跌", `${span(t - hi.t)} ${signed(down)}(现价 ${q.price}${today})`, down);
   }
   // 规则②:涨停价来自行情本身(含创业板 / 科创板 20%、北交所 30%);第一次见到只记状态不报
   if (q.limit_up !== null && q.limit_up > 0) {
@@ -436,7 +459,7 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
     }
   }
   // 竞价、午休、收盘后的报价不进连续竞价的比较基准:下一段重新攒
-  if (!live) { st.detect.frames.clear(); st.detect.limit.clear(); }
+  if (!live) { clearPriceWindow(st.detect); st.detect.limit.clear(); }
 
   const row = (code: string, name = ""): WatchRow => {
     const q = st.quotes.get(code);
@@ -492,6 +515,8 @@ export async function shortlineWatchAct(ctx: ServiceContext, body: Record<string
     st = { ...st, lists, quotes: new Map(st.quotes), detect: {
       frames: new Map([...st.detect.frames].map(([code, frames]) => [code, [...frames]])),
       limit: new Map(st.detect.limit), cooldown: new Map(st.detect.cooldown),
+      lo: new Map([...st.detect.lo].map(([code, q]) => [code, [...q]])), hi: new Map([...st.detect.hi].map(([code, q]) => [code, [...q]])),
+      day: st.detect.day,
     }, alerts: [...st.alerts], focusAt: 0, inflight: null, last: null, lastAt: 0 };
     states.set(ctx.dataRoot, st);
   }
