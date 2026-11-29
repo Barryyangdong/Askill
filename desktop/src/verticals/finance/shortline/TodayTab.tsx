@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useAiPage } from "../../../core/ai/pageContext";
+import { DataState } from "@/components/ui/DataState";
 import type { Panel } from "./api";
 import { BoardLadderPanel } from "./BoardLadderPanel";
 import { ConsecPremiumCard, CycleCard, LadderCard, MoneyEffectCard, PromotionCard } from "./EmotionCards";
@@ -18,18 +19,19 @@ export interface TodayPanels {
   ladder: Panel<BoardLadderResult>;
 }
 
-/** 一块还在取 / 没取到时占的位;取到了才把内容画出来 */
+/** 一块还在取 / 没取到时占的位（统一走 DataState）;取到了才把内容画出来 */
 export function Slot<T>({ p, title, children, minH = "min-h-[8rem]" }: { p: Panel<T>; title: string; children: (r: T) => ReactNode; minH?: string }) {
   if (p.state === "loading") {
-    return <div className={`glass flex items-center justify-center p-4 ${minH}`}><p role="status" className="text-sm text-muted-foreground">{title}加载中…</p></div>;
+    return <div className={`panel p-3 ${minH}`}>
+      <h3 className="mb-2 text-body font-semibold text-1">{title}</h3>
+      <DataState loading rows={3} source={title} />
+    </div>;
   }
   if (!p.result) {
-    return (
-      <div className={`glass p-4 ${minH}`}>
-        <h3 className="mb-1 text-sm font-semibold">{title}</h3>
-        <p role="status" className="text-sm text-muted-foreground">这次没取到:{p.why || "原因不明"}。不代表没有,可点右上角刷新重试。</p>
-      </div>
-    );
+    return <div className="panel p-3">
+      <h3 className="mb-1 text-body font-semibold text-1">{title}</h3>
+      <DataState error={`${p.why || "原因不明"}。不代表没有`} errorTitle="这次没取到" />
+    </div>;
   }
   return <>{children(p.result)}</>;
 }

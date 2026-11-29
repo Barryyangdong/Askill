@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { DataState } from "@/components/ui/DataState";
 import { Gauge } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { EChart } from "@/components/ui/EChart";
@@ -151,13 +152,12 @@ export function ReviewBoardMetrics({ day, revision }: { day: string; revision: n
           {i > 0 && <span className="text-micro text-muted-foreground">晋级 {percent(row.promotion)}</span>}
         </div>)}
       </dl>
-    </> : <p role="status" className="py-4 text-xs text-muted-foreground">
-      {loading.metrics ? "正在读取当日打板指标…" : error || "所选交易日暂无可用打板数据。"}
-    </p>}
+    </> : loading.metrics ? <DataState loading skeleton="metric" source="当日打板指标" />
+      : error ? <DataState error={error} errorTitle="打板指标没取到" /> : <DataState status="empty" emptyText="所选交易日暂无可用打板数据。" />}
     <div className="mt-3 border-t border-border/60 pt-2">
       <h4 className="text-xs text-muted-foreground">近 15 个交易日</h4>
       {anyTrend ? <EChart option={option} height={206} />
-        : <p role="status" className="py-4 text-xs text-muted-foreground">{loading.trend ? "正在读取历史打板指标…" : "历史打板指标暂未取得。"}</p>}
+        : loading.trend ? <DataState loading skeleton="chart" /> : <DataState status="empty" emptyText="历史打板指标暂未取得。" />}
       {anyTrend && missingDates.length > 0 && <p className="text-micro leading-5 text-muted-foreground">
         {missingDates.join("、")} 未取得当日数据。
       </p>}

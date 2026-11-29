@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { DataState } from "@/components/ui/DataState";
 import { Activity } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { EChart } from "@/components/ui/EChart";
@@ -95,7 +96,7 @@ export function ReviewSentimentRhythm({ day, revision }: { day: string; revision
       <span className="sm:ml-auto">退潮 &lt; 40　震荡 40–59　升温 ≥ 60</span>
     </div>
     {option ? <EChart option={option} height={258} /> :
-      <p role="status" className="py-6 text-center text-xs text-muted-foreground">{loading ? "正在读取近 15 个交易日的收盘读数…" : error || emptyReason}</p>}
+      loading ? <DataState loading skeleton="chart" source="近 15 个交易日的收盘读数" /> : error ? <DataState error={error} errorTitle="情绪节奏没取到" /> : <DataState status="empty" emptyText={emptyReason} />}
     {option && (error || missing.length > 0) && <p role="status" className="text-xs text-muted-foreground">
       {error || `${missing.map(point => point.date.slice(5)).join("、")} 部分读数缺失。`}
     </p>}

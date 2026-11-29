@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { DataState } from "@/components/ui/DataState";
 import { TriangleAlert } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -37,9 +38,8 @@ function AlertList({ kind, rows, loading, problem, filtered }: {
       {rows && <span className="font-normal tabular-nums text-muted-foreground">{rows.length} 只</span>}
       {kind === "near" && <ReviewBadge>接近度观察</ReviewBadge>}
     </h4>
-    {!rows?.length ? <p role="status" className="text-xs leading-5 text-muted-foreground">
-      {rows ? filtered ? "当前筛选下无记录。" : empty[kind] : problem || (loading ? "正在核对数据…" : "数据暂不可用。")}
-    </p> : <ul className="divide-y divide-border/45">
+    {!rows?.length ? (rows ? <DataState status="empty" emptyText={filtered ? "当前筛选下无记录。" : empty[kind]} />
+      : loading && !problem ? <DataState loading rows={2} source="异动数据" /> : <DataState error={problem || "数据暂不可用。"} errorTitle="没取到" />) : <ul className="divide-y divide-border/45">
       {rows.map(row => <li key={row.code} className="py-2 text-xs">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <strong>{row.name}</strong><span className="font-mono text-muted-foreground">{row.code}</span>

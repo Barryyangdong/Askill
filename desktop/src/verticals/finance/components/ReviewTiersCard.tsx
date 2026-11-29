@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { DataState } from "@/components/ui/DataState";
 import { Layers, RefreshCw } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { ContextHelp } from "@/components/ui/ContextHelp";
@@ -38,8 +39,8 @@ export function ReviewTiersCard({ data, loading, error, bizDay, onRefresh }: {
     </div>
 
     {!bizDay && <p className="py-3 text-sm text-muted-foreground">{loading ? "等业务日…" : "业务日没拿到,分档没算(见页面上方的缺口)。"}</p>}
-    {error && <p role="alert" className="mb-3 text-xs alert-error">{error}</p>}
-    {loading && !data && bizDay && <p role="status" className="py-3 text-sm text-muted-foreground">正在取 {bizDay} 和前两个交易日的涨停池…</p>}
+    {error && <DataState error={error} errorTitle="涨停分档没取到" onRetry={onRefresh} className="mb-2" />}
+    {loading && !data && bizDay && <DataState loading rows={3} source={`${bizDay} 和前两个交易日的涨停池`} />}
 
     {data && <>
       <div className="mb-3 mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">

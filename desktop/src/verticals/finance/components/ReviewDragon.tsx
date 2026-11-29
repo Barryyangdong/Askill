@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { DataState } from "@/components/ui/DataState";
 import { ArrowDownUp, ChartNoAxesCombined, ListFilter } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { EChart } from "@/components/ui/EChart";
@@ -189,9 +190,8 @@ function DragonList({ day, revision, trend }: PageProps & { trend: TrendState })
         {!trend.data && estimates.length > 0 && <p role="status" className="mb-2 text-xs text-muted-foreground">
           {trend.loading ? "正在汇总历史披露，当前显示所选交易日记录。" : "历史汇总暂未取得，当前显示所选交易日记录。"}
         </p>}
-        {!estimates.length ? <p role="status" className="py-4 text-xs text-muted-foreground">
-          {trend.loading ? "正在汇总历史席位披露…" : trend.error || "所选日期附近暂未取得可估算的游资披露记录。"}
-        </p> :
+        {!estimates.length ? (trend.loading ? <DataState loading skeleton="table" rows={4} /> : trend.error ? <DataState error={trend.error} errorTitle="游资披露没取到" />
+          : <DataState status="empty" emptyText="所选日期附近暂未取得可估算的游资披露记录。" />) :
           <div className="overflow-x-auto">
             <table aria-label={selectedLabel} className="w-full whitespace-nowrap text-left text-xs">
               <thead className="border-b border-border/60 bg-muted/35 text-muted-foreground">
@@ -208,7 +208,7 @@ function DragonList({ day, revision, trend }: PageProps & { trend: TrendState })
               </tbody>
             </table>
           </div>}
-      </> : !data ? <p role="status" className="py-5 text-sm text-muted-foreground">{loading ? "正在读取龙虎榜披露…" : "待取得席位披露。"}</p> :
+      </> : !data ? (loading ? <DataState loading skeleton="table" rows={4} source="龙虎榜披露" /> : <DataState status="empty" emptyText="待取得席位披露。" />) :
       !ranked.length ? <p className="py-4 text-xs text-muted-foreground">本日暂未取得可核验的{selectedLabel}记录。</p> :
         <div className="overflow-x-auto">
           <table aria-label={selectedLabel} className="w-full whitespace-nowrap text-left text-xs">
@@ -304,7 +304,7 @@ function DragonTrend({ day, trend, summary }: { day: string; trend: TrendState; 
         onClick={() => setMetric(id)}>{id === "turnover" ? "成交额" : "净额"}</button>)}
     </div>
     {pointsAvailable && option ? <EChart option={option} height={260} /> :
-      <p role="status" className="py-5 text-sm text-muted-foreground">{loading ? "正在读取收盘龙虎榜趋势…" : error || "所选区间暂未取得趋势数据。"}</p>}
+      (loading ? <DataState loading skeleton="chart" source="收盘龙虎榜趋势" /> : error ? <DataState error={error} errorTitle="龙虎榜趋势没取到" /> : <DataState status="empty" emptyText="所选区间暂未取得趋势数据。" />)}
     {data && <SourceNotes source={data.source} gaps={data.gaps} />}
   </GlassCard>;
 }

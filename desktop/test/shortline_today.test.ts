@@ -107,19 +107,19 @@ test("今日情绪：四项读数、反馈矩阵、梯队断层、题材、首�
 
 test("今日情绪：还在取的块写「加载中」，没取到的块写原因、并说明不代表没有；其他块照常显示", async () => {
   const loading = await renderToday({ ...ALL, facts: LOADING, themes: LOADING, firstboard: LOADING, cycle: LOADING, ladder: LOADING });
-  assert.match(loading, /连板天梯加载中…/);
+  assert.match(loading, /连板天梯 加载中/);
   assert.match(loading, /昨日涨停股表现/);
-  assert.match(loading, /昨日强势股分板位反馈加载中…/);
-  assert.match(loading, /题材事件树加载中…/);
-  assert.match(loading, /首板明细加载中…/);
+  assert.match(loading, /昨日强势股分板位反馈 加载中/);
+  assert.match(loading, /题材事件树 加载中/);
+  assert.match(loading, /首板明细 加载中/);
 
   const failed = await renderToday({ ...ALL, facts: done(null, { status: "failed", why: "东财接口 502" }) });
-  assert.match(failed, /昨日强势股分板位反馈 这次没取到:东财接口 502。不代表没有/);
+  assert.match(failed, /昨日强势股分板位反馈 这次没取到 东财接口 502。不代表没有/);
   assert.match(failed, /昨日涨停股表现/, "其他块照常显示");
   assert.match(failed, /远程股份/);
 
   const none = await renderToday({ emotion: LOADING, facts: LOADING, themes: LOADING, firstboard: LOADING, cycle: LOADING, ladder: LOADING }, null);
-  assert.match(none, /昨日强势股今日表现加载中…/);
+  assert.match(none, /昨日强势股今日表现 加载中/);
   assert.doesNotMatch(none, /复盘日/, "没拿到业务日就不写日期");
 });
 

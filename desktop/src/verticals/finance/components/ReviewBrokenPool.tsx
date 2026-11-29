@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { DataState } from "@/components/ui/DataState";
 import { CircleAlert } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -94,10 +95,10 @@ export function ReviewBrokenPool({ day, revision }: { day: string; revision: num
       </select>
       {pool && <span className="ml-auto text-xs text-muted-foreground">显示 {Math.min(filtered.length, Number(limit))} / {filtered.length} 只</span>}
     </div>
-    {!ordered.length ? <p role="status" className="py-5 text-xs text-muted-foreground">{pool
-      ? stage !== "all" && rows.some(row => row.stage === null) ? "前一交易日资料不足，暂时无法划分板位。"
-        : rows.length ? "当前筛选下没有记录。" : "该交易日没有炸板记录。"
-      : loading ? "正在读取收盘炸板池…" : error}</p> :
+    {!ordered.length ? (pool
+      ? <DataState status="empty" emptyText={stage !== "all" && rows.some(row => row.stage === null) ? "前一交易日资料不足，暂时无法划分板位。"
+        : rows.length ? "当前筛选下没有记录。" : "该交易日没有炸板记录。"} />
+      : loading ? <DataState loading skeleton="table" rows={4} source="收盘炸板池" /> : <DataState error={error || "原因不明"} errorTitle="炸板池没取到" />) :
       <div className="overflow-x-auto">
         <table aria-label="收盘炸板明细" className="w-full min-w-[40rem] whitespace-nowrap text-left text-xs">
           <thead className="border-y border-border/60 bg-muted/25 text-muted-foreground">
