@@ -51,12 +51,12 @@
 
 <table>
 <tr><th nowrap>一级栏目</th><th nowrap>相关功能</th></tr>
-<tr><td nowrap>盯盘</td><td>市场动态、竞价与盘中、个股行情、市场资讯；相关入口：市场快照</td></tr>
+<tr><td nowrap>今日</td><td>盯盘、市场资讯；相关入口：竞价与盘中</td></tr>
 <tr><td nowrap>复盘</td><td>盘面、题材、AI 解读、历史与统计、次日验证</td></tr>
-<tr><td nowrap>选手分析</td><td>选手分析</td></tr>
-<tr><td nowrap>研究</td><td>个股研究、题材研究、模式研究、历史验证、观察计划、研报资料、研究记录；相关入口：多空观点、产业信号、候选筛选</td></tr>
-<tr><td nowrap>游资蒸馏</td><td>游资研判</td></tr>
-<tr><td nowrap>我的</td><td>自选与持仓、交易日志、事件日历、随身看板</td></tr>
+<tr><td nowrap>个股</td><td>个股行情、个股研究、多空观点</td></tr>
+<tr><td nowrap>研究</td><td>题材与产业、模式研究、历史验证、研报资料、研究记录；相关入口：产业信号、候选筛选</td></tr>
+<tr><td nowrap>人物</td><td>游资、选手</td></tr>
+<tr><td nowrap>我的</td><td>自选与持仓、交易日志、观察计划、事件日历、随身看板</td></tr>
 </table>
 
 ### 盯盘
