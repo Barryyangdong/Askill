@@ -212,7 +212,7 @@ export function AiConsole({ open, onClose, send, configured, copy, renderReplyAc
             <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
               {/* 目录读不出来（存储里的数据坏了）≠ 没聊过：别说「还没有记录」，之前的对话内容还在（第四轮审计 D3） */}
               {threads.length === 0 && (
-                <p className="px-1 py-2 text-[11px] leading-relaxed text-muted-foreground/60">
+                <p className="px-1 py-2 text-micro leading-relaxed text-3">
                   {directoryReadable()
                     ? "还没有记录。聊过的对话会按时间排在这儿，随时点回去接着聊。"
                     : "聊天记录的目录暂时读不出来（浏览器里存的数据格式不对），之前的对话内容没有删。"}
@@ -228,13 +228,13 @@ export function AiConsole({ open, onClose, send, configured, copy, renderReplyAc
                 >
                   <button onClick={() => setThreadId(t.id)} className="min-w-0 flex-1 text-left">
                     <span className="block truncate">{t.title ? (displayText ? displayText(t.title) : t.title) : "（空对话）"}</span>
-                    <span className="block text-[10px] text-muted-foreground/60">{whenLabel(t.updatedAt)}</span>
+                    <span className="block text-micro text-3">{whenLabel(t.updatedAt)}</span>
                   </button>
                   <button
                     onClick={() => dropThread(t.id)}
                     title="删掉这条记录"
                     aria-label="删掉这条记录"
-                    className="shrink-0 text-muted-foreground/40 opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100"
+                    className="shrink-0 text-3 opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100"
                   >
                     <X className="h-3 w-3" />
                   </button>

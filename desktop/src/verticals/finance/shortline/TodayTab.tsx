@@ -69,7 +69,7 @@ export function TodayTab({ day, panels, showDate = true, onOpenThemes, section }
   return (
     <div className="review-workbench space-y-4">
       {show("emotion") && e && (
-        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[12px] text-muted-foreground">
+        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-xs text-muted-foreground">
           <span>{(showDate || day !== e.date) && <>复盘日 <b className="text-foreground">{e.date}</b>{e.prev_date && "，"}</>}{e.prev_date && <>对比前一交易日 {e.prev_date}</>}</span>
           {e.promotion?.limit_up_count != null && (
             <span>涨停 <b className="text-danger">{e.promotion.limit_up_count}</b> 家(前一交易日 {e.promotion.prev_limit_up_count ?? "—"} 家)</span>
@@ -77,7 +77,7 @@ export function TodayTab({ day, panels, showDate = true, onOpenThemes, section }
         </div>
       )}
       {show("emotion") && e?.settled === false && (
-        <p role="status" className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[12px] text-warning">
+        <p role="status" className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
           未结算 · 读数仍会变化 · 暂不保存快照
         </p>
       )}

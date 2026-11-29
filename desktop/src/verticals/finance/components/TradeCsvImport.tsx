@@ -195,7 +195,7 @@ export function TradeCsvImport({ method, hide, onDone }: { method: CostMethod; h
               className="inline-flex items-center gap-1.5 rounded-lg bg-selected px-4 py-1.5 text-sm font-medium text-1 hover:bg-layer disabled:opacity-50">
               {busy && !preview ? <Loader2 className="h-4 w-4 animate-spin" /> : null}检查
             </button>
-            {hide && <span className="text-[11px] text-muted-foreground">隐私模式下输入框里的内容显示成圆点</span>}
+            {hide && <span className="text-micro text-muted-foreground">隐私模式下输入框里的内容显示成圆点</span>}
           </div>
           {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
           {parsed && !parsed.ok && <p role="alert" className="text-xs text-destructive">{parsed.error}</p>}
@@ -257,7 +257,7 @@ export function TradeCsvImport({ method, hide, onDone }: { method: CostMethod; h
                   className="inline-flex items-center gap-1.5 rounded-lg bg-selected px-4 py-2 text-sm font-medium text-1 hover:bg-layer disabled:opacity-50">
                   {busy && preview ? <Loader2 className="h-4 w-4 animate-spin" /> : null}导入选中的 {chosen.length} 笔
                 </button>
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-micro text-muted-foreground">
                   {rechecking ? "正在按新的勾选重新核对，核对完才能导入。" : "写进去之前先把原文件备份到数据目录；要么全部写进去，要么一笔都不写。"}{skipped > 0 && `有 ${skipped} 笔写进去后不参与计算（原因见上），确认无误再导入。`}
                 </span>
               </div>

@@ -10,7 +10,7 @@ export function ViewSlot<T>({ st, label, slow, children }: { st: ViewState<T>; l
     return (
       <div className="glass flex min-h-[10rem] flex-col items-center justify-center gap-1 p-6 text-center">
         <p role="status" className="text-sm text-muted-foreground">{label}加载中…</p>
-        {slow && <p className="text-[11px] text-muted-foreground/70">{slow}</p>}
+        {slow && <p className="text-micro text-3">{slow}</p>}
       </div>
     );
   }
@@ -35,7 +35,7 @@ export function ViewSlot<T>({ st, label, slow, children }: { st: ViewState<T>; l
 export function GapsAndSource({ gaps, source }: { gaps: string[]; source: string }) {
   if (!gaps.length && !source) return null;
   return (
-    <div className="space-y-1 text-[11px] leading-relaxed">
+    <div className="space-y-1 text-micro leading-relaxed">
       {gaps.map((g) => <Notice key={g} role="status" className="text-2">{g}</Notice>)}
       {source && <ContextHelp label="数据来源">来源:{source}</ContextHelp>}
     </div>

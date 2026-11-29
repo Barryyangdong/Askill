@@ -44,7 +44,7 @@ export function FirstBoardPanel({ fb, embedded, stockNotes }: { fb: FirstBoardRe
         </span>
       </div>
       {fb.reason_note && (
-        <p className="mb-2 flex items-start gap-1.5 text-[11px] text-muted-foreground">
+        <p className="mb-2 flex items-start gap-1.5 text-micro text-muted-foreground">
           <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" /> 涨停原因:{fb.reason_note}
         </p>
       )}
@@ -54,9 +54,9 @@ export function FirstBoardPanel({ fb, embedded, stockNotes }: { fb: FirstBoardRe
         <p className="py-4 text-center text-sm text-muted-foreground">这一天没有首板涨停股</p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-[12px]">
+          <table className="w-full text-xs">
             <thead className="bg-card">
-              <tr className="border-b border-border text-left text-[11px] text-muted-foreground">
+              <tr className="border-b border-border text-left text-micro text-muted-foreground">
                 {["名称", "首封", "炸板", "收盘", "涨幅", "成交额", "流通市值", "涨停原因", "行业", ""].map((h) => (
                   <th key={h} className="whitespace-nowrap px-2 py-1.5 font-medium">{h}</th>
                 ))}
@@ -66,21 +66,21 @@ export function FirstBoardPanel({ fb, embedded, stockNotes }: { fb: FirstBoardRe
               {stocks.map((s) => (
                 <tr key={s.code} title={stockNotes?.get(s.code)} className="border-b border-border/30">
                   <td className="whitespace-nowrap px-2 py-1.5">
-                    <span className="font-medium">{s.name}</span> <span className="text-[10px] text-muted-foreground">{s.code}</span>
-                    {s.rebound && <span className="ml-1 rounded bg-warning/15 px-1 text-[10px] font-bold text-warning">反包</span>}
+                    <span className="font-medium">{s.name}</span> <span className="text-micro text-muted-foreground">{s.code}</span>
+                    {s.rebound && <span className="ml-1 rounded bg-warning/15 px-1 text-micro font-bold text-warning">反包</span>}
                   </td>
                   <td className="whitespace-nowrap px-2 py-1.5 font-mono text-muted-foreground">{hhmm(s.first_seal)}</td>
                   <td className="whitespace-nowrap px-2 py-1.5 font-mono">{s.broken_times > 0 ? <span className="text-warning">{s.broken_times} 次</span> : <span className="text-muted-foreground">0</span>}</td>
-                  <td className="px-2 py-1.5 font-mono">{finite(s.close) ?? "—"}</td>
-                  <td className={cn("px-2 py-1.5 font-mono", pctColor(s.ret))}>{signed(s.ret)}</td>
-                  <td className="whitespace-nowrap px-2 py-1.5 font-mono text-muted-foreground">{yi(s.amount)}</td>
-                  <td className="whitespace-nowrap px-2 py-1.5 font-mono text-muted-foreground">{yi(s.float_cap)}</td>
-                  <td className="max-w-56 px-2 py-1.5 text-[11px]">{s.reason || <span className="text-muted-foreground">—</span>}</td>
-                  <td className="whitespace-nowrap px-2 py-1.5 text-[11px] text-muted-foreground">{s.sector}</td>
+                  <td className="px-2 py-1.5 num">{finite(s.close) ?? "—"}</td>
+                  <td className={cn("px-2 py-1.5 num", pctColor(s.ret))}>{signed(s.ret)}</td>
+                  <td className="whitespace-nowrap px-2 py-1.5 num text-muted-foreground">{yi(s.amount)}</td>
+                  <td className="whitespace-nowrap px-2 py-1.5 num text-muted-foreground">{yi(s.float_cap)}</td>
+                  <td className="max-w-56 px-2 py-1.5 text-micro">{s.reason || <span className="text-muted-foreground">—</span>}</td>
+                  <td className="whitespace-nowrap px-2 py-1.5 text-micro text-muted-foreground">{s.sector}</td>
                   <td className="whitespace-nowrap px-2 py-1.5 text-right">
                     {draft && (
                       <button type="button" onClick={() => draft(firstBoardPrompt(fb.date, s))} aria-label={`问 AI:${s.name}为什么涨停`} title="把这只票的问题放进右侧 AI 输入框,看过再发"
-                        className="inline-flex items-center gap-1 rounded-md border border-line-strong px-2 py-0.5 text-[11px] text-1 hover:bg-layer">
+                        className="inline-flex items-center gap-1 rounded-md border border-line-strong px-2 py-0.5 text-micro text-1 hover:bg-layer">
                         <SquareTerminal className="h-3 w-3" /> 问 AI
                       </button>
                     )}

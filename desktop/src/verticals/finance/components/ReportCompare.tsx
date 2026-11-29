@@ -24,8 +24,8 @@ interface Result { diffs: AlertDiff[] | null; diffsErr: string; sections: Sectio
 function DataRow({ d }: { d: AlertDiff }) {
   return <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-b border-border/30 py-1.5 text-sm last:border-0">
     {/* 红涨绿跌:这里的颜色只分种类,不用红绿 */}
-    <span className={d.kind === "removed" ? "rounded bg-warning/15 px-1.5 py-0.5 text-[11px] text-warning"
-      : d.kind === "added" ? "rounded bg-selected px-1.5 py-0.5 text-[11px] text-1" : "rounded bg-muted/60 px-1.5 py-0.5 text-[11px]"}>{KIND_CN[d.kind]}</span>
+    <span className={d.kind === "removed" ? "rounded bg-warning/15 px-1.5 py-0.5 text-micro text-warning"
+      : d.kind === "added" ? "rounded bg-selected px-1.5 py-0.5 text-micro text-1" : "rounded bg-muted/60 px-1.5 py-0.5 text-micro"}>{KIND_CN[d.kind]}</span>
     <span className="font-medium" title={d.field}>{fieldLabel(d.field)}</span>
     <span className="text-xs text-muted-foreground">{d.base && d.next && d.base.period !== d.next.period ? `${d.base.period} → ${d.next.period}` : d.period}</span>
     {/* 两侧各挂自己的证据 id:一条变化要能追回两边分别出自哪条证据 */}
@@ -41,7 +41,7 @@ function DataRow({ d }: { d: AlertDiff }) {
 
 function SectionRow({ s }: { s: SectionDiff }) {
   const head = <>
-    <span className={cn("rounded px-1.5 py-0.5 text-[11px]", s.status === "same" ? "bg-muted/40 text-muted-foreground"
+    <span className={cn("rounded px-1.5 py-0.5 text-micro", s.status === "same" ? "bg-muted/40 text-muted-foreground"
       : s.status === "removed" ? "bg-warning/15 text-warning" : s.status === "added" ? "bg-selected text-1" : "bg-muted/60")}>{SEC_CN[s.status]}</span>
     <span className={cn("font-medium", s.status === "same" && "text-muted-foreground")}>{s.title}</span>
     {s.status !== "same" && <span className="text-xs text-muted-foreground">{s.added ? `+${s.added} 行` : ""}{s.added && s.removed ? " " : ""}{s.removed ? `−${s.removed} 行` : ""}</span>}
@@ -125,7 +125,7 @@ export function ReportCompare({ current, runs, report }: { current: RunListItem;
         </select>
       </label>
     </div>
-    <p className="mb-3 text-[11px] leading-5 text-muted-foreground">
+    <p className="mb-3 text-micro leading-5 text-muted-foreground">
       旧 {when(older)}({older.run_id})→ 新 {when(newer)}({newer.run_id})。只并列两次写了什么,不解读涨跌;证据和计算编号每次都会重新生成,比较时已经忽略。
     </p>
     {!result ? <p className="text-sm text-muted-foreground">正在比较…</p> : <div className="space-y-4">
@@ -160,7 +160,7 @@ export function ReportCompare({ current, runs, report }: { current: RunListItem;
         </h4>
         {result.reportNote && <p className="text-xs text-muted-foreground">{result.reportNote}</p>}
         {result.sections && <>
-          <p className="mb-1 text-[11px] text-muted-foreground">报告由模型撰写,措辞每次会有出入;点开一节看具体哪几行不一样(− 旧版,+ 新版)。</p>
+          <p className="mb-1 text-micro text-muted-foreground">报告由模型撰写,措辞每次会有出入;点开一节看具体哪几行不一样(− 旧版,+ 新版)。</p>
           <ul className="divide-y divide-border/30">{result.sections.map((s, i) => <SectionRow key={`${s.title}-${i}`} s={s} />)}</ul>
         </>}
       </section>

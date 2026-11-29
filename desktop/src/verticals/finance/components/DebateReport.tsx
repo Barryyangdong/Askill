@@ -34,7 +34,7 @@ export function DebateReport({ content }: { content: string }) {
     <div className="prose prose-sm dark:prose-invert max-w-none break-words text-foreground prose-table:text-sm">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ ...noRemoteImages, ...outline.components,
         a: ({ href, children }) => href?.startsWith("#debate-ref-")
-          ? <button type="button" onClick={() => setReferencesOpen(true)} className="mx-0.5 text-[11px] text-muted-foreground underline decoration-border underline-offset-2 hover:text-1" aria-label={`查看引用 ${String(children)}`}>{children}</button>
+          ? <button type="button" onClick={() => setReferencesOpen(true)} className="mx-0.5 text-micro text-muted-foreground underline decoration-border underline-offset-2 hover:text-1" aria-label={`查看引用 ${String(children)}`}>{children}</button>
           : <a href={href} target="_blank" rel="noreferrer">{children}</a>,
       }}>{body}</ReactMarkdown>
     </div>

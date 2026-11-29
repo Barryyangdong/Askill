@@ -63,23 +63,23 @@ export function EarningsBriefCard({ symbol, onData }: { symbol: string; onData: 
     {data && <>
       {(up || c || data.forecast) && <div className="mb-4 grid gap-3 md:grid-cols-3">
         {up && <div className={BOX}>
-          <p className="text-[11px] text-muted-foreground">下一份财报</p>
+          <p className="text-micro text-muted-foreground">下一份财报</p>
           <p className="mt-0.5 text-sm font-medium leading-5">{up.label}</p>
           <p className="font-mono text-base font-bold tabular-nums">{up.date}</p>
           {up.days !== null && <p className="text-xs text-muted-foreground">{daysText(up.days)}</p>}
-          <p className="mt-1 text-[11px] leading-4 text-muted-foreground">{up.note}</p>
+          <p className="mt-1 text-micro leading-4 text-muted-foreground">{up.note}</p>
         </div>}
         {c && <div className={BOX}>
-          <p className="text-[11px] text-muted-foreground">{c.label}</p>
-          <p className="mt-0.5 font-mono text-base font-bold tabular-nums">{c.mean}{c.unit && <span className="ml-1 text-xs font-normal text-muted-foreground">{c.unit}</span>}</p>
+          <p className="text-micro text-muted-foreground">{c.label}</p>
+          <p className="mt-0.5 num text-base font-bold tabular-nums">{c.mean}{c.unit && <span className="ml-1 text-xs font-normal text-muted-foreground">{c.unit}</span>}</p>
           <p className="text-xs tabular-nums text-muted-foreground">区间 {consensusRange(c)}</p>
           {c.dispersion?.status === "ok" && c.dispersion.display && <p className="text-xs text-muted-foreground">最高 ÷ 最低 {c.dispersion.display}(越大分歧越大)</p>}
           {c.revenue_mean !== null && <p className="text-xs text-muted-foreground">营收预期均值 {amountText(c.revenue_mean, c.unit)}</p>}
         </div>}
         {data.forecast && <div className={BOX}>
-          <p className="text-[11px] text-muted-foreground">业绩预告(下一期)</p>
+          <p className="text-micro text-muted-foreground">业绩预告(下一期)</p>
           <p className="mt-0.5 text-sm leading-5">{forecastText(data.forecast)}</p>
-          <p className="mt-1 text-[11px] text-muted-foreground">公司自己公布的预告,以公告为准</p>
+          <p className="mt-1 text-micro text-muted-foreground">公司自己公布的预告,以公告为准</p>
         </div>}
       </div>}
 
@@ -97,25 +97,25 @@ export function EarningsBriefCard({ symbol, onData }: { symbol: string; onData: 
               {data.history.map((h) => <tr key={h.id} className="border-b border-border/30 last:border-0">
                 <td className="whitespace-nowrap px-2 py-2 align-top font-medium">{h.id}</td>
                 <td className="whitespace-nowrap px-2 py-2 align-top text-xs text-muted-foreground">{publishedText(h, data.market)}</td>
-                <td className="whitespace-nowrap px-2 py-2 align-top font-mono text-xs tabular-nums">
+                <td className="whitespace-nowrap px-2 py-2 align-top num text-xs tabular-nums">
                   {h.reaction_day ?? "—"}
-                  {h.merged.length > 0 && <span className="block font-sans text-[11px] text-muted-foreground">和 {h.merged.join("、")} 同一天</span>}
+                  {h.merged.length > 0 && <span className="block font-sans text-micro text-muted-foreground">和 {h.merged.join("、")} 同一天</span>}
                 </td>
-                <td className="whitespace-nowrap px-2 py-2 align-top font-mono tabular-nums" title={h.move?.reason || undefined}>{moveText(h)}</td>
-                <td className="px-2 py-2 align-top text-xs leading-5 text-foreground/85">{h.surprise ? surpriseText(h.surprise) : <span className="text-muted-foreground">—</span>}</td>
+                <td className="whitespace-nowrap px-2 py-2 align-top num tabular-nums" title={h.move?.reason || undefined}>{moveText(h)}</td>
+                <td className="px-2 py-2 align-top text-xs leading-5 text-1">{h.surprise ? surpriseText(h.surprise) : <span className="text-muted-foreground">—</span>}</td>
               </tr>)}
             </tbody>
           </table>
         </div>
-        {data.reaction && <p className="mt-2 text-xs leading-5 text-foreground/85">{reactionLine(data.reaction)}</p>}
-        {data.intraday && <p className="mt-1 text-[11px] text-warning">最近一次的反应日就是今天、还没收盘:涨跌按最新价,收盘后会变。</p>}
+        {data.reaction && <p className="mt-2 text-xs leading-5 text-1">{reactionLine(data.reaction)}</p>}
+        {data.intraday && <p className="mt-1 text-micro text-warning">最近一次的反应日就是今天、还没收盘:涨跌按最新价,收盘后会变。</p>}
       </>}
 
       {data.gaps.length > 0 && <div className="mt-4">
         <h4 className="mb-1 text-xs font-semibold">没取到的</h4>
         <ul className="space-y-1 text-xs text-muted-foreground">{data.gaps.map((g) => <li key={g}>{g}</li>)}</ul>
       </div>}
-      <p className="mt-3 text-[11px] leading-4 text-muted-foreground/80">
+      <p className="mt-3 text-micro leading-4 text-2">
         来源:{data.sources.join("、")}{data.fetched_at && <> · 取于 {shortTime(data.fetched_at)}(北京时间){data.cached ? ",用的是缓存" : ""}</>}。
         {MOVE_RULE};财报日以公司公告为准。
       </p>

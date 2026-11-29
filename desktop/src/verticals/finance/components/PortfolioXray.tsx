@@ -107,7 +107,7 @@ export function XrayBanner({ x, onOpen }: { x: PortfolioXrayState; onOpen: () =>
         <button onClick={onOpen} className="ml-auto text-xs font-normal text-muted-foreground underline-offset-2 hover:underline">看体检明细 / 改提醒线</button>
       </div>
       <ul className="mt-1.5 space-y-0.5 pl-6 text-xs text-muted-foreground">
-        {shown.map((b, i) => <li key={i}><span className="text-foreground/70">{b.group}</span> · {b.text}</li>)}
+        {shown.map((b, i) => <li key={i}><span className="text-2">{b.group}</span> · {b.text}</li>)}
       </ul>
       {x.breaches.length > 3 && (
         <button onClick={() => setOpen(!open)} className="mt-1 pl-6 text-xs text-muted-foreground hover:text-foreground">
@@ -165,7 +165,7 @@ function ThresholdEditor({ value, onChange }: { value: XrayThresholds; onChange:
           >恢复起点值</button>
         </FormActions>
       </FormToolbar>
-      <p className="mt-2 text-[11px] leading-5 text-muted-foreground">
+      <p className="mt-2 text-micro leading-5 text-muted-foreground">
         提醒线由你自己定，留空就不提醒这一项。起点值只是方便第一次用，不是我们的建议；超线只说明数字超过了你设的线，不代表好坏。
       </p>
       {err && <p role="alert" className="mt-1 text-xs text-destructive">{err}</p>}
@@ -176,9 +176,9 @@ function ThresholdEditor({ value, onChange }: { value: XrayThresholds; onChange:
 function Tile({ k, v, sub, title }: { k: string; v: string; sub?: string; title?: string }) {
   return (
     <div className="rounded-lg bg-muted/30 p-3" title={title}>
-      <p className="text-[11px] text-muted-foreground">{k}</p>
-      <p className="mt-0.5 font-mono text-base font-bold">{v}</p>
-      {sub && <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">{sub}</p>}
+      <p className="text-micro text-muted-foreground">{k}</p>
+      <p className="mt-0.5 num text-base font-bold">{v}</p>
+      {sub && <p className="mt-0.5 text-micro leading-4 text-muted-foreground">{sub}</p>}
     </div>
   );
 }
@@ -215,7 +215,7 @@ function GroupView({ g, palette }: { g: XrayGroup; palette: ReturnType<typeof us
               <div>
                 <p className="mb-1 text-xs font-medium">资金占比 vs 风险贡献</p>
                 <EChart option={risk} height={Math.max(160, 48 + g.positions.length * 34)} />
-                <p className="text-[11px] text-muted-foreground">风险贡献明显高于资金占比的，是组合波动的主要来源；加起来是 100%。</p>
+                <p className="text-micro text-muted-foreground">风险贡献明显高于资金占比的，是组合波动的主要来源；加起来是 100%。</p>
               </div>
             )}
             {corr && (
@@ -234,9 +234,9 @@ function GroupView({ g, palette }: { g: XrayGroup; palette: ReturnType<typeof us
                     <div className="flex items-center gap-2 text-xs">
                       <span title={b.name} className={`w-32 shrink-0 truncate sm:w-52 ${NON_INDUSTRY_BUCKETS.includes(b.name) ? "text-muted-foreground" : ""}`}>{b.name}</span>
                       <div className="h-2 flex-1 rounded bg-muted/40"><div className="h-2 rounded bg-primary/70" style={{ width: `${Math.min(100, (b.weight ?? 0) * 100)}%` }} /></div>
-                      <span className="w-14 text-right font-mono">{pct(b.weight)}</span>
+                      <span className="w-14 text-right num">{pct(b.weight)}</span>
                     </div>
-                    <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground sm:pl-[13.5rem]">{bucketMembers(g, b.symbols)}</p>
+                    <p className="mt-0.5 text-micro leading-4 text-muted-foreground sm:pl-[13.5rem]">{bucketMembers(g, b.symbols)}</p>
                   </div>
                 ))}
               </div>
@@ -247,12 +247,12 @@ function GroupView({ g, palette }: { g: XrayGroup; palette: ReturnType<typeof us
       {g.gaps.length > 0 && (
         <div className="mb-3">
           <p className="mb-1 text-xs font-medium">缺口</p>
-          <ul className="space-y-0.5 text-[11px] text-muted-foreground">
+          <ul className="space-y-0.5 text-micro text-muted-foreground">
             {g.gaps.map((x, i) => <li key={i}><span className="font-mono">{x.name ? `${x.name} ${x.symbol}` : x.symbol}</span>：{x.reason}</li>)}
           </ul>
         </div>
       )}
-      <div className="space-y-0.5 text-[11px] leading-5 text-muted-foreground">
+      <div className="space-y-0.5 text-micro leading-5 text-muted-foreground">
         {g.notes.map((n) => <p key={n}>{n}</p>)}
         {g.sources.length > 0 && <p>价格来源：{g.sources.join("、")}</p>}
       </div>
@@ -293,7 +293,7 @@ export function PortfolioXrayCard({ x }: { x: PortfolioXrayState }) {
           {r.view.gaps.length > 0 && (
             <div className="border-t border-border/40 pt-3">
               <p className="mb-1 text-xs font-medium">没有纳入体检</p>
-              <ul className="space-y-0.5 text-[11px] text-muted-foreground">
+              <ul className="space-y-0.5 text-micro text-muted-foreground">
                 {r.view.gaps.map((g, i) => <li key={i}><span className="font-mono">{g.name ? `${g.name} ${g.symbol}` : g.symbol}</span>：{g.reason}</li>)}
               </ul>
             </div>

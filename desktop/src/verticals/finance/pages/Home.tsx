@@ -31,7 +31,7 @@ export function Home() {
           {HOME_FEATURE_GROUPS.map((group) => (
             <div key={group.title} data-feature-category className="glass min-w-0 p-3">
               <div className="mb-2 flex items-center gap-2 border-b border-primary/15 pb-2">
-                <h3 className="text-[13px] font-semibold">{group.title}</h3>
+                <h3 className="text-sm font-semibold">{group.title}</h3>
               </div>
               <div className="grid gap-1.5">
                 {group.features.map(({ to, title, detail }) => (

@@ -197,13 +197,13 @@ function BacktestWorkspace() {
               if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); }
             }} disabled={running} rows={2}
               placeholder="例如：验证过去五年，某个均线策略在贵州茅台上是否跑赢买入持有…（Shift+Enter 换行）"
-              className="max-h-36 min-h-[52px] flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none placeholder:text-muted-foreground/70 disabled:opacity-50" />
+              className="max-h-36 min-h-[52px] flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none placeholder:text-3 disabled:opacity-50" />
             <button onClick={() => void send()} disabled={!draft.trim() || running}
               className="ai-send grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground transition-opacity disabled:opacity-35" aria-label="发送">
               {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
             </button>
           </div>
-          <p className="mt-2 text-center text-[11px] text-muted-foreground/65">可以离开或刷新页面，任务在后台继续；完整结果保留在任务中心，报告由服务端归档。</p>
+          <p className="mt-2 text-center text-micro text-3">可以离开或刷新页面，任务在后台继续；完整结果保留在任务中心，报告由服务端归档。</p>
           {archiveError && <p className="mt-2 text-center text-xs text-destructive">{archiveError}</p>}
         </div>
       </GlassCard>

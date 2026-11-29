@@ -52,14 +52,14 @@ export function ReportHistory({ kind, notes, onChange, renderContent }: { kind: 
                   <button onClick={() => setOpenId(open ? null : n.id)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
                     {open ? <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />}
                     <span className="min-w-0 flex-1 truncate text-sm font-medium">{shown(n.title)}</span>
-                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground/70">{stamp(n.ts)}</span>
+                    <span className="shrink-0 font-mono text-micro text-3">{stamp(n.ts)}</span>
                   </button>
                   <button disabled={deleting === n.id} onClick={async () => {
                     setDeleting(n.id); setError("");
                     try { onChange(await deleteNote(n.id)); }
                     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
                     finally { setDeleting(null); }
-                  }} className="text-muted-foreground/60 hover:text-destructive disabled:opacity-40" title="删除这份记录">
+                  }} className="text-3 hover:text-destructive disabled:opacity-40" title="删除这份记录">
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>

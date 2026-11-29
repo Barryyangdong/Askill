@@ -71,17 +71,17 @@ const KIND_STYLE: Record<AlertKind, string> = {
 function Price({ r }: { r: WatchRow }) {
   if (finite(r.price) === null) return <span className="text-muted-foreground">没取到</span>;
   return (
-    <span className="font-mono tabular-nums">
+    <span className="num tabular-nums">
       {r.price}
-      {!r.today && <span className="ml-1 text-[10px] text-muted-foreground" title={r.quote_time ? `行情时间 ${r.quote_time}` : undefined}>非今日</span>}
+      {!r.today && <span className="ml-1 text-micro text-muted-foreground" title={r.quote_time ? `行情时间 ${r.quote_time}` : undefined}>非今日</span>}
     </span>
   );
 }
 
 function Name({ r }: { r: WatchRow }) {
   const selection = useContext(StockSelection);
-  if (selection) return <span className="whitespace-nowrap"><button type="button" aria-label={`查看 ${r.name || r.code} 走势`} aria-pressed={selection.code === normalizeMarketSymbol(r.code)} onClick={() => selection.pick(r)} className="inline-flex min-h-11 min-w-11 items-center font-medium text-primary hover:underline md:min-h-0 md:min-w-0">{r.name || r.code}</button> <span className="font-mono text-[11px] text-muted-foreground">{r.code}</span></span>;
-  return <span className="whitespace-nowrap"><JourneyLink to={`/research?symbol=${encodeURIComponent(r.code)}`} className="font-medium hover:text-1">{r.name}</JourneyLink> <span className="font-mono text-[11px] text-muted-foreground">{r.code}</span></span>;
+  if (selection) return <span className="whitespace-nowrap"><button type="button" aria-label={`查看 ${r.name || r.code} 走势`} aria-pressed={selection.code === normalizeMarketSymbol(r.code)} onClick={() => selection.pick(r)} className="inline-flex min-h-11 min-w-11 items-center font-medium text-primary hover:underline md:min-h-0 md:min-w-0">{r.name || r.code}</button> <span className="font-mono text-micro text-muted-foreground">{r.code}</span></span>;
+  return <span className="whitespace-nowrap"><JourneyLink to={`/research?symbol=${encodeURIComponent(r.code)}`} className="font-medium hover:text-1">{r.name}</JourneyLink> <span className="font-mono text-micro text-muted-foreground">{r.code}</span></span>;
 }
 
 type Col = { key: string; head: string; cell: (r: never) => ReactNode; className?: string };
@@ -95,7 +95,7 @@ function StockTable<R extends WatchRow>({ rows, cols, empty, label }: { rows: R[
     if (bv === null) return -1;
     return sort === "asc" ? av - bv : bv - av;
   });
-  if (!rows.length) return <div className="py-6 text-[13px] text-muted-foreground"><p>{empty}</p>
+  if (!rows.length) return <div className="py-6 text-sm text-muted-foreground"><p>{empty}</p>
     {(label === "自选" || label === "持仓") && <JourneyLink className="mt-3 inline-block rounded border border-border px-3 py-1.5 text-primary hover:bg-muted" to={`/my-stocks?tab=${label === "自选" ? "watch" : "hold"}`}>{label === "自选" ? "添加自选" : "管理持仓"}</JourneyLink>}
   </div>;
   return (
@@ -105,8 +105,8 @@ function StockTable<R extends WatchRow>({ rows, cols, empty, label }: { rows: R[
         <select aria-label={`${label}排序`} value={sort} onChange={e => setSort(e.target.value)} className="rounded border border-border bg-background px-2 py-1 text-xs"><option value="original">默认顺序</option><option value="desc">涨幅优先</option><option value="asc">跌幅优先</option><option value="amount">成交额优先</option></select>
         <span className="text-xs text-muted-foreground">{shown.length} / {rows.length} 只</span>
       </div>
-      <table aria-label={label} className="data-table w-full text-left text-[12px]">
-        <thead className="text-[11px] text-muted-foreground">
+      <table aria-label={label} className="data-table w-full text-left text-xs">
+        <thead className="text-micro text-muted-foreground">
           <tr>{cols.map((c) => <th key={c.key} className={cn("whitespace-nowrap px-2 py-1 font-medium", c.className)}>{c.head}</th>)}<th className="px-2 py-1 text-right font-medium">报价时间</th></tr>
         </thead>
         <tbody>
@@ -125,13 +125,13 @@ function StockTable<R extends WatchRow>({ rows, cols, empty, label }: { rows: R[
 
 const NAME: Col = { key: "name", head: "名称", cell: (r: WatchRow) => <Name r={r} /> };
 const PRICE: Col = { key: "price", head: "现价", cell: (r: WatchRow) => <Price r={r} />, className: "text-right" };
-const PCT: Col = { key: "pct", head: "今日", cell: (r: WatchRow) => <span className={cn("font-mono font-semibold tabular-nums", pctColor(r.pct))}>{signed(r.pct)}</span>, className: "text-right" };
-const AMOUNT: Col = { key: "amount", head: "成交额", cell: (r: WatchRow) => <span className="font-mono text-muted-foreground">{yi(r.amount_yuan)}</span>, className: "text-right" };
-const PNL: Col = { key: "pnl", head: "浮动盈亏", cell: (r: WatchRow & { pnl_pct: number | null }) => <span className={cn("font-mono tabular-nums", pctColor(r.pnl_pct))}>{signed(r.pnl_pct)}</span>, className: "text-right" };
-const BOARDS: Col = { key: "boards", head: "昨日", cell: (r: LadderWatchRow) => <span className="font-mono font-bold text-1">{r.label}</span> };
+const PCT: Col = { key: "pct", head: "今日", cell: (r: WatchRow) => <span className={cn("num font-semibold tabular-nums", pctColor(r.pct))}>{signed(r.pct)}</span>, className: "text-right" };
+const AMOUNT: Col = { key: "amount", head: "成交额", cell: (r: WatchRow) => <span className="num text-muted-foreground">{yi(r.amount_yuan)}</span>, className: "text-right" };
+const PNL: Col = { key: "pnl", head: "浮动盈亏", cell: (r: WatchRow & { pnl_pct: number | null }) => <span className={cn("num tabular-nums", pctColor(r.pnl_pct))}>{signed(r.pnl_pct)}</span>, className: "text-right" };
+const BOARDS: Col = { key: "boards", head: "昨日", cell: (r: LadderWatchRow) => <span className="num font-bold text-1">{r.label}</span> };
 const SECTOR: Col = { key: "sector", head: "行业", cell: (r: LadderWatchRow) => <span className="text-muted-foreground">{r.sector || "—"}</span> };
-const SEAL: Col = { key: "seal", head: "", cell: (r: LadderWatchRow) => (r.at_limit ? <span className="rounded bg-danger/15 px-1.5 py-0.5 text-[10px] font-bold text-danger">封住</span> : null) };
-const RANK: Col = { key: "rank", head: "#", cell: (r: WatchRow & { rank: number }) => <span className="font-mono text-muted-foreground">{r.rank || "—"}</span> };
+const SEAL: Col = { key: "seal", head: "", cell: (r: LadderWatchRow) => (r.at_limit ? <span className="rounded bg-danger/15 px-1.5 py-0.5 text-micro font-bold text-danger">封住</span> : null) };
+const RANK: Col = { key: "rank", head: "#", cell: (r: WatchRow & { rank: number }) => <span className="num text-muted-foreground">{r.rank || "—"}</span> };
 
 function EmptyWatchlist({onPublic,onRefresh}: {onPublic:()=>void;onRefresh?:()=>void}) {
   const [input,setInput] = useState("");
@@ -165,7 +165,7 @@ function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: WatchView
   return (
     <Section icon={Zap} title="盘中异动"
       hint={`急拉 / 急跌(${v.rules.window_min} 分钟内 ±${v.rules.surge_pct}%)· 封板 / 开板 · 同一只同一类 ${v.rules.cooldown_min} 分钟内不重复。客观行情事件,不是推荐也不是预测。`}>
-      <div className="mb-2 flex flex-wrap items-center gap-2 text-[12px]">
+      <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
         <div role="group" aria-label="急拉急跌的幅度" className="inline-flex items-center gap-1 rounded-lg border border-border/60 p-0.5">
           {THRESHOLDS.map((t) => (
             <button key={t} type="button" aria-pressed={threshold === t} onClick={() => onThreshold(t)}
@@ -182,10 +182,10 @@ function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: WatchView
             </button>
           ))}
         </div>
-        <span className="text-[11px] text-muted-foreground">封板 / 开板不受幅度筛选限制</span>
+        <span className="text-micro text-muted-foreground">封板 / 开板不受幅度筛选限制</span>
       </div>
       {shown.length === 0 ? (
-        <p role="status" className="text-[13px] text-muted-foreground">
+        <p role="status" className="text-sm text-muted-foreground">
           {v.alerts.length ? `按当前筛选没有异动(今天共记下 ${v.alerts.length} 条)。`
             : v.detecting ? "还没有异动。急拉、急跌、封板、开板会实时出现在这里。"
             : `${v.phase_label},不判断异动${v.trading_day === false ? "" : ";连续竞价时段(9:30–11:30、13:00–14:57)页面开着就会盯"}。`}
@@ -193,13 +193,13 @@ function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: WatchView
       ) : (
         <ul aria-label="异动列表" className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
           {shown.map((a, i) => (
-            <li key={`${a.ts}-${a.code}-${a.kind}-${i}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
+            <li key={`${a.ts}-${a.code}-${a.kind}-${i}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
               <span className="font-mono text-muted-foreground">{a.ts}</span>
-              <span className={cn("rounded border px-1.5 py-0.5 text-[11px] font-medium", KIND_STYLE[a.kind])}>{a.kind}</span>
+              <span className={cn("rounded border px-1.5 py-0.5 text-micro font-medium", KIND_STYLE[a.kind])}>{a.kind}</span>
               <span className="font-medium">{a.name}</span>
-              <span className="font-mono text-[11px] text-muted-foreground">{a.code}</span>
+              <span className="font-mono text-micro text-muted-foreground">{a.code}</span>
               <span className="text-muted-foreground">{a.msg}</span>
-              {a.sources.map((s) => <span key={s} className="rounded border border-line-strong bg-selected px-1.5 py-0.5 text-[10px] text-1">{s}</span>)}
+              {a.sources.map((s) => <span key={s} className="rounded border border-line-strong bg-selected px-1.5 py-0.5 text-micro text-1">{s}</span>)}
             </li>
           ))}
         </ul>
@@ -248,7 +248,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
     : v.trading_day === false || v.phase === "weekend" ? v.quote_day : null;
   return (
     <StockSelection.Provider value={{ code: selected?.code ?? null, pick: row => { previewOpener.current = document.activeElement as HTMLElement; setCompareOpen(false); setObservationOpen(false); setSelected({ code: row.code, name: row.name }); } }}><div className="space-y-4">
-      <div aria-label="交易阶段与报价时间" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded border border-border bg-card p-3 text-[12px]">
+      <div aria-label="交易阶段与报价时间" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded border border-border bg-card p-3 text-xs">
         <span className={cn("inline-flex items-center gap-1.5 rounded border px-2.5 py-0.5",
           detecting ? "border-danger/50 bg-danger/10 text-danger" : "border-border/60 text-muted-foreground")}>
           <Radio className={cn("h-3.5 w-3.5", detecting && "animate-pulse")} />
@@ -256,7 +256,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
         </span>
         {paused
           ? <span role="status" className="text-warning">页面在后台,已暂停刷新(北京时间 {v.clock} 的读数);切回来就接着取</span>
-          : <span className="text-muted-foreground">北京时间 <b className="font-mono text-foreground">{v.clock}</b> · {v.detecting ? "每 3 秒刷新" : `每 ${Math.round(v.poll_ms / 1000)} 秒刷新`};实际时效以行情时间为准</span>}
+          : <span className="text-muted-foreground">北京时间 <b className="num text-foreground">{v.clock}</b> · {v.detecting ? "每 3 秒刷新" : `每 ${Math.round(v.poll_ms / 1000)} 秒刷新`};实际时效以行情时间为准</span>}
         <span>行情日期 <b>{v.quote_day ?? "未知"}</b></span>
         <span>当前池最后有效报价 <b>{latest ? `${quoteDay} ${latest.toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })}` : "未取得"}</b></span>
         {reviewDay && <JourneyLink className="font-medium text-primary hover:underline" to={`/shortline?date=${reviewDay}`}>查看{reviewDay === v.date ? "本" : "上一"}交易日复盘 · {reviewDay}</JourneyLink>}
@@ -290,16 +290,16 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
 
       <div hidden={pool !== "ladder"}><Section icon={Layers} title={v.ladder ? `昨日梯队(${v.ladder.sample_date} 涨停 ${v.ladder.rows.length} 只,最高 ${v.ladder.highest} 板)` : "昨日梯队"}
         hint="上一个交易日收盘仍封在涨停的票,今天走得怎么样。「封住」= 现价在涨停价(只在连续竞价和收盘后说)。">
-        {!v.ladder ? <p className="text-[13px] text-muted-foreground">昨日梯队这次没取到,看下面的说明。</p> : (
+        {!v.ladder ? <p className="text-sm text-muted-foreground">昨日梯队这次没取到,看下面的说明。</p> : (
           <>
             {ls && (
-              <p className="mb-2 text-[12px] text-muted-foreground">
+              <p className="mb-2 text-xs text-muted-foreground">
                 {ls.sample === 0 ? ladderLine(ls, v) : (
                   <>取到今天行情 <b className="text-foreground">{ls.sample}/{ls.total}</b> 只 · 上涨 <b className="text-danger">{ls.up}</b> · 下跌 <b className="text-success">{ls.down}</b> · 封住 <b className={ls.sealed === null ? "" : "text-danger"}>{ls.sealed ?? "—"}</b></>
                 )}
               </p>
             )}
-            <div role="group" aria-label="梯队按板位筛" className="mb-2 inline-flex items-center gap-1 rounded-lg border border-border/60 p-0.5 text-[12px]">
+            <div role="group" aria-label="梯队按板位筛" className="mb-2 inline-flex items-center gap-1 rounded-lg border border-border/60 p-0.5 text-xs">
               {([[1, "全部"], [2, "2板以上"], [3, "3板以上"]] as const).map(([n, label]) => (
                 <button key={n} type="button" aria-pressed={ladderMin === n} onClick={() => onLadderMin(n)}
                   className={cn("rounded-md px-2 py-0.5", ladderMin === n ? "bg-selected font-medium text-1" : "text-muted-foreground hover:text-foreground")}>
@@ -314,12 +314,12 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
 
       <div className="space-y-4" hidden={pool !== "bigcap" && pool !== "turnover"}>
         <div hidden={pool !== "bigcap"}><Section icon={Building2} title={v.bigcap ? `大票涨幅前十(500 亿以上 ${v.bigcap.total} 只)` : "大票涨幅前十"} hint="市值 500 亿以上的票每 30 秒取一次;下面附跌幅前五。">
-          {!v.bigcap ? <p className="text-[13px] text-muted-foreground">大票名单这次没取到。</p> : (
+          {!v.bigcap ? <p className="text-sm text-muted-foreground">大票名单这次没取到。</p> : (
             <>
               <StockTable label="大票涨幅前十" rows={v.bigcap.top} cols={[NAME, PRICE, PCT, AMOUNT]} empty="大票行情还没取到。" />
               {v.bigcap.bottom.length > 0 && (
                 <div className="mt-3 border-t border-dashed border-border pt-2">
-                  <div className="mb-1 text-[11px] font-semibold text-muted-foreground">跌幅前五</div>
+                  <div className="mb-1 text-micro font-semibold text-muted-foreground">跌幅前五</div>
                   <StockTable label="大票跌幅前五" rows={v.bigcap.bottom} cols={[NAME, PRICE, PCT, AMOUNT]} empty="" />
                 </div>
               )}
@@ -327,7 +327,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
           )}
         </Section></div>
         <div hidden={pool !== "turnover"}><Section icon={BarChart3} title={v.turnover ? `昨日成交额前十(${v.turnover.date})` : "昨日成交额前十"} hint="上一个交易日成交额最大的十只,看今天的表现;成交额是今天的。">
-          {!v.turnover ? <p className="text-[13px] text-muted-foreground">昨日成交额前十这次没取到。</p>
+          {!v.turnover ? <p className="text-sm text-muted-foreground">昨日成交额前十这次没取到。</p>
             : <StockTable label="昨日成交额前十" rows={v.turnover.rows} cols={[RANK, NAME, PRICE, PCT, AMOUNT]} empty="没有数据。" />}
         </Section></div>
       </div>

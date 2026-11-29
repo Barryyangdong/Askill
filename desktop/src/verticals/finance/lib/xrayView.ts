@@ -284,7 +284,7 @@ export function correlationOption(g: XrayGroup, p: ChartPalette): Obj | null {
     },
     series: [{
       type: "heatmap", data, itemStyle: { borderColor: p.grid, borderWidth: 1 },
-      label: { show: n <= 12, fontSize: 10, color: p.strong, formatter: (x: { value: [number, number, number | string] }) =>
+      label: { show: n <= 12, fontSize: 11, color: p.strong, formatter: (x: { value: [number, number, number | string] }) =>
         (typeof x.value[2] === "number" ? x.value[2].toFixed(2) : "") },
     }],
   };

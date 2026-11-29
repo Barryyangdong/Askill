@@ -115,7 +115,7 @@ function ParticipantWorkspace({membership,matches,onRefresh,onManage,epoch}:{mem
     setImportOpen(false);setMessage("已导入所选交易日的数据。");setError("");
     setParams({matchId:saved.matchId,divisionId:saved.divisionId,date:saved.date,revision:String(saved.revision)});onRefresh();
   }
-  const controls="flex flex-col gap-1 text-[11px] text-muted-foreground";
+  const controls="flex flex-col gap-1 text-micro text-muted-foreground";
   const canResume=!params.size&&matches.some(m=>m.matchId===resume.get("matchId")&&m.divisionId===resume.get("divisionId")&&m.dates.includes(resume.get("date")??""));
   const drafts=listPlayerTableDrafts(membership, pick?.matchId??(matchId||undefined));
   return <section className="space-y-4"><div className="flex flex-wrap items-center gap-2">

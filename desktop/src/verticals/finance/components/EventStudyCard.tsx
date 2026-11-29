@@ -36,7 +36,7 @@ function Summary({ v }: { v: EventView }) {
       <div className="overflow-x-auto">
         <table className="w-full min-w-[600px] text-sm">
           <thead>
-            <tr className="border-b border-border/60 text-left text-[11px] text-muted-foreground">
+            <tr className="border-b border-border/60 text-left text-micro text-muted-foreground">
               <th className="px-2 py-2 font-medium">累计超额收益</th>
               {v.horizons.map((h) => <th key={h.key} className={th}>{h.label}</th>)}
             </tr>
@@ -44,16 +44,16 @@ function Summary({ v }: { v: EventView }) {
           <tbody>
             {rows.map((g) => (
               <tr key={g.key} className="border-b border-border/30 align-top">
-                <td className="px-2 py-2">{g.label}<span className="block text-[11px] text-muted-foreground">{g.events} 次</span></td>
+                <td className="px-2 py-2">{g.label}<span className="block text-micro text-muted-foreground">{g.events} 次</span></td>
                 {v.horizons.map((h) => {
                   const s = g.horizons[h.key];
                   return s && s.mean !== null ? (
                     <td key={h.key} className="px-2 py-2 text-right">
-                      <span className={cn("font-mono font-semibold", tone(s.mean))}>{pctSigned(s.mean)}</span>
-                      <span className="block text-[11px] text-muted-foreground">中位 {pctSigned(s.median)} · 上涨 {share(s.positiveShare)} · {s.n} 次</span>
+                      <span className={cn("num font-semibold", tone(s.mean))}>{pctSigned(s.mean)}</span>
+                      <span className="block text-micro text-muted-foreground">中位 {pctSigned(s.median)} · 上涨 {share(s.positiveShare)} · {s.n} 次</span>
                     </td>
                   ) : (
-                    <td key={h.key} className="px-2 py-2 text-right text-[11px] text-muted-foreground" title={`少于 ${v.minEvents} 次不给平均`}>
+                    <td key={h.key} className="px-2 py-2 text-right text-micro text-muted-foreground" title={`少于 ${v.minEvents} 次不给平均`}>
                       不给平均<span className="block">能算 {s?.n ?? 0} 次</span>
                     </td>
                   );
@@ -63,9 +63,9 @@ function Summary({ v }: { v: EventView }) {
           </tbody>
         </table>
       </div>
-      <p className="mt-1 text-[11px] text-muted-foreground">每格是平均值；「上涨」是这一档超额收益大于 0 的次数占比。</p>
-      {sameAsAll.map((g) => <p key={g.key} className="text-[11px] text-muted-foreground">这 {g.events} 次全部是{g.label}，所以没有单列这一组。</p>)}
-      {rows.filter((g) => g.note).map((g) => <p key={g.key} className="text-[11px] text-muted-foreground">{g.label}：{g.note}</p>)}
+      <p className="mt-1 text-micro text-muted-foreground">每格是平均值；「上涨」是这一档超额收益大于 0 的次数占比。</p>
+      {sameAsAll.map((g) => <p key={g.key} className="text-micro text-muted-foreground">这 {g.events} 次全部是{g.label}，所以没有单列这一组。</p>)}
+      {rows.filter((g) => g.note).map((g) => <p key={g.key} className="text-micro text-muted-foreground">{g.label}：{g.note}</p>)}
     </div>
   );
 }
@@ -80,7 +80,7 @@ function EventTable({ v }: { v: EventView }) {
       <div className="overflow-x-auto">
         <table className="w-full min-w-[720px] text-xs">
           <thead>
-            <tr className="border-b border-border/60 text-left text-[11px] text-muted-foreground">
+            <tr className="border-b border-border/60 text-left text-micro text-muted-foreground">
               <th className="px-2 py-1.5 font-medium">{eventDateLabel(v.kind)}</th>
               <th className="px-2 py-1.5 font-medium">事件</th>
               {v.horizons.map((h) => <th key={h.key} className={th}>{h.label}</th>)}
@@ -93,16 +93,16 @@ function EventTable({ v }: { v: EventView }) {
                 <tr key={e.day0} className="border-b border-border/30 align-top">
                   <td className="whitespace-nowrap px-2 py-1.5 font-mono">
                     {e.date}
-                    {e.day0 !== e.date && <span className="block font-sans text-[11px] text-muted-foreground">第 0 天 {e.day0}</span>}
+                    {e.day0 !== e.date && <span className="block font-sans text-micro text-muted-foreground">第 0 天 {e.day0}</span>}
                   </td>
                   <td className="px-2 py-1.5">
                     {e.label}
-                    <span className="block text-[11px] leading-4 text-muted-foreground">{e.detail}</span>
-                    {flags.map((f) => <span key={f} className="block text-[11px] leading-4 text-warning">{f}</span>)}
+                    <span className="block text-micro leading-4 text-muted-foreground">{e.detail}</span>
+                    {flags.map((f) => <span key={f} className="block text-micro leading-4 text-warning">{f}</span>)}
                   </td>
                   {v.horizons.map((h) => {
                     const x = e.values[h.key] ?? null;
-                    return <td key={h.key} className={cn("px-2 py-1.5 text-right font-mono", tone(x))}>{pctSigned(x)}</td>;
+                    return <td key={h.key} className={cn("px-2 py-1.5 text-right num", tone(x))}>{pctSigned(x)}</td>;
                   })}
                 </tr>
               );
@@ -130,7 +130,7 @@ function Upcoming({ v }: { v: EventView }) {
           <li key={u.date}><span className="font-mono">{u.date}</span> <span className="text-muted-foreground">{u.detail}</span></li>
         ))}
       </ul>
-      <p className="mt-1 text-[11px] text-muted-foreground">还没发生，只列出来，不算涨跌；排期以公司公告为准，可能调整。</p>
+      <p className="mt-1 text-micro text-muted-foreground">还没发生，只列出来，不算涨跌；排期以公司公告为准，可能调整。</p>
     </div>
   );
 }
@@ -145,7 +145,7 @@ function Result({ v }: { v: EventView }) {
       {option && v.path && (
         <div className="mb-4">
           <EChart option={option} height={220} />
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-micro text-muted-foreground">
             窗口完整、没有停牌的 {v.path.n} 次，从事件前第 {v.pre} 个交易日起累计的超额收益，每天取平均和中位数；横轴是相对第 0 天的交易日。
           </p>
         </div>
@@ -154,12 +154,12 @@ function Result({ v }: { v: EventView }) {
       {v.gaps.length > 0 && (
         <div className="mb-3">
           <p className="mb-1 text-xs font-medium">没有算进来</p>
-          <ul className="space-y-0.5 text-[11px] text-muted-foreground">
+          <ul className="space-y-0.5 text-micro text-muted-foreground">
             {v.gaps.map((g, i) => <li key={i}>{g.date ? <span className="font-mono">{g.date} </span> : null}{g.label}：{g.reason}</li>)}
           </ul>
         </div>
       )}
-      <div className="space-y-0.5 text-[11px] leading-5 text-muted-foreground">
+      <div className="space-y-0.5 text-micro leading-5 text-muted-foreground">
         {v.notes.map((n) => <p key={n}>{n}</p>)}
         {v.sources.length > 0 && <p>数据来源：{v.sources.join("、")}</p>}
       </div>

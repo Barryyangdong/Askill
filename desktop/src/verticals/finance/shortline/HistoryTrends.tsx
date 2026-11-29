@@ -33,7 +33,7 @@ export function HistoryTrends({ r }: { r: HistoryResult }) {
           <span className="text-muted-foreground">{t.count}/{rows.length} 日{rows.some(row => row.settled === false) && <span className="ml-2 text-warning">含未收盘</span>}</span>
         </div>
         {t.count ? <>
-          <div className="mt-1 text-[11px] tabular-nums text-muted-foreground">{reading(t.min, metric.kind, metric.unit)} — {reading(t.max, metric.kind, metric.unit)}</div>
+          <div className="mt-1 text-micro tabular-nums text-muted-foreground">{reading(t.min, metric.kind, metric.unit)} — {reading(t.max, metric.kind, metric.unit)}</div>
           <svg viewBox="0 0 320 116" className="w-full text-primary" role="img" aria-label={`${metric.label}走势，缺数据处断线，逐日数值见下表`}>
             <path d="M16 96H304" stroke="currentColor" opacity=".15" />
             {t.segments.map((points, i) => <polyline key={i} points={points} fill="none" stroke="currentColor" strokeWidth="1.5" />)}
@@ -41,7 +41,7 @@ export function HistoryTrends({ r }: { r: HistoryResult }) {
               <title>{p.row.date} · {reading(p.value, metric.kind, metric.unit)}{p.row.settled === false ? " · 未收盘" : ""}</title>
             </circle>)}
           </svg>
-          <div className="flex justify-between text-[10px] tabular-nums text-muted-foreground"><span>{rows[0]?.date}</span><span>{rows.at(-1)?.date}</span></div>
+          <div className="flex justify-between text-micro tabular-nums text-muted-foreground"><span>{rows[0]?.date}</span><span>{rows.at(-1)?.date}</span></div>
         </> : <p className="py-10 text-center text-xs text-muted-foreground">没有可画的读数</p>}
       </div>;
     })}

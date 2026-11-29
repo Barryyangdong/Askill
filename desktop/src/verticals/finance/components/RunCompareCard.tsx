@@ -34,11 +34,11 @@ export function RunCompareTable({ res }: { res: RunCompareResult }) {
                 <th key={r.run_id} scope="col" title={`运行标识：${r.run_id}`} className={cn("whitespace-nowrap px-3 py-2 text-left font-normal", r.run_id === res.run_id && "bg-layer")}>
                   <span className="flex items-center gap-1.5 font-medium text-foreground">
                     {engineName(r.engine)}
-                    {r.run_id === res.run_id && <span className="rounded bg-selected px-1.5 py-0.5 text-[10px] text-1">这次</span>}
+                    {r.run_id === res.run_id && <span className="rounded bg-selected px-1.5 py-0.5 text-micro text-1">这次</span>}
                   </span>
-                  <span className="block text-[11px] text-muted-foreground">{when(r.started_at)}</span>
-                  <span className="block text-[11px] text-muted-foreground">{statusText(r.status)}</span>
-                  <span className="block max-w-[10rem] truncate text-[10px] text-muted-foreground/70" title={engineDetail(r.engine)}>{engineDetail(r.engine)}</span>
+                  <span className="block text-micro text-muted-foreground">{when(r.started_at)}</span>
+                  <span className="block text-micro text-muted-foreground">{statusText(r.status)}</span>
+                  <span className="block max-w-[10rem] truncate text-micro text-3" title={engineDetail(r.engine)}>{engineDetail(r.engine)}</span>
                 </th>
               ))}
             </tr>
@@ -48,10 +48,10 @@ export function RunCompareTable({ res }: { res: RunCompareResult }) {
               <tr key={row.label} className="border-b border-border/30 last:border-0">
                 <th scope="row" className="sticky left-0 min-w-[9rem] max-w-[12rem] bg-card py-1.5 pr-3 text-left font-normal">
                   <span className="text-foreground">{row.label}</span>
-                  {row.hint && <span className="block text-[10px] text-muted-foreground">{row.hint}</span>}
+                  {row.hint && <span className="block text-micro text-muted-foreground">{row.hint}</span>}
                 </th>
                 {res.runs.map((r) => (
-                  <td key={r.run_id} className={cn("whitespace-nowrap px-3 py-1.5 font-mono tabular-nums", r.run_id === res.run_id && "bg-layer")}>{row.value(r)}</td>
+                  <td key={r.run_id} className={cn("whitespace-nowrap px-3 py-1.5 num tabular-nums", r.run_id === res.run_id && "bg-layer")}>{row.value(r)}</td>
                 ))}
               </tr>
             ))}
@@ -110,7 +110,7 @@ export function RunCompareCard({ current, onRunWith, researchBusy = false }: {
         </button>
         {res && <SaveNoteButton key={res.runs.map((r) => r.run_id).join(",")} kind="研究对比" title={`${label} 各次研究过程对比`} content={compareMarkdown(res, statusText)} />}
       </div>
-      <p className="mb-3 text-[11px] leading-5 text-muted-foreground">
+      <p className="mb-3 text-micro leading-5 text-muted-foreground">
         把这家公司的几次研究并排：取了多少资料、实际引用多少、报告数字对不对得上、写出了哪些缺口。{COMPARE_BASIS}
       </p>
       {err && <p role="alert" className="text-sm text-destructive">{err}</p>}
@@ -151,7 +151,7 @@ export function AskAnother({ res, agents, agentsErr, launch, researchBusy, onPic
             ))}
           </div>
         )}
-      <p className="mt-2 text-[11px] leading-5 text-muted-foreground">
+      <p className="mt-2 text-micro leading-5 text-muted-foreground">
         取数范围沿用这次的「{SCOPE[scope]}」；用那家订阅的额度，只这一次，不改「接入 AI」里的设置。
         {researchBusy && <span className="text-warning"> 页面上方还有一次研究在跑，跑完才能再开。</span>}
       </p>

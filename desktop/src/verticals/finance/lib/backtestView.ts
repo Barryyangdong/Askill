@@ -389,7 +389,7 @@ export function monthlyOption(v: BacktestView, p: ChartPalette, which: "ret" | "
     },
     series: [{
       type: "heatmap", data, itemStyle: { borderColor: p.grid, borderWidth: 1 },
-      label: { show: true, fontSize: 10, color: p.strong, formatter: (x: { value: [number, number, number] }) => (x.value[2] * 100).toFixed(1) },
+      label: { show: true, fontSize: 11, color: p.strong, formatter: (x: { value: [number, number, number] }) => (x.value[2] * 100).toFixed(1) },
     }],
   };
 }
@@ -483,7 +483,7 @@ export function sensitivityOption(s: Sensitivity, metric: SensitivityMetric, p: 
       },
       {
         type: "heatmap", data: skipped, itemStyle: { color: p.grid, borderColor: p.grid, borderWidth: 1 },
-        label: { show: true, fontSize: 10, color: p.text, formatter: (x: { data: { why: string } }) => SKIP_LABEL[x.data.why] ?? "—" },
+        label: { show: true, fontSize: 11, color: p.text, formatter: (x: { data: { why: string } }) => SKIP_LABEL[x.data.why] ?? "—" },
       },
     ],
   };

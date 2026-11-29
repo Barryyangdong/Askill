@@ -121,7 +121,7 @@ export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, 
       base.series=series;base.legend={...base.legend as object,data:bands.map(([,label])=>label)};
     }
     if(lines.length&&series?.[0])series[0]={...series[0],markLine:{silent:true,symbol:'none',lineStyle:{type:'dashed',color:'#d4a017'},label:{formatter:'{b}',position:'insideEndTop'},data:lines.map(l=>({name:`${l.label} · ${l.price}`,yAxis:l.price}))}};
-    if(events.length&&series?.[0])series[0]={...series[0],markPoint:{symbol:'pin',symbolSize:30,itemStyle:{color:'#667085'},label:{formatter:'公',fontSize:10},tooltip:{show:false},data:events.map(e=>({name:`${e.date} · ${e.items.length} 条公告`,coord:[e.date,e.price]}))}};
+    if(events.length&&series?.[0])series[0]={...series[0],markPoint:{symbol:'pin',symbolSize:30,itemStyle:{color:'#667085'},label:{formatter:'公',fontSize: 11},tooltip:{show:false},data:events.map(e=>({name:`${e.date} · ${e.items.length} 条公告`,coord:[e.date,e.price]}))}};
     return base;
   }, [view,palette,annotations.value,requestKey,hide,replayActive,events]);
   const aShare = view ? view.market === "a_share" : aShareCode;
@@ -167,7 +167,7 @@ export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, 
         if(e.key==='ArrowRight'){e.preventDefault();setStep(Math.min(sourceView.bars-1,replayIndex+1));}
       }} className="mb-3 flex flex-wrap items-center gap-3 rounded border border-border p-3 text-xs">
         <button type="button" disabled={replayIndex <= 0} onClick={() => setStep(replayIndex - 1)} className="disabled:opacity-40">前一交易日</button>
-        <strong className="font-mono">{view.last}</strong>
+        <strong className="num">{view.last}</strong>
         <button type="button" disabled={replayIndex >= sourceView.bars - 1} onClick={() => setStep(replayIndex + 1)} className="disabled:opacity-40">后一交易日</button>
         <input type="range" aria-label="回看交易日" className="min-w-24 flex-1" min={0} max={sourceView.bars - 1} value={replayIndex} onChange={e => setStep(Number(e.target.value))} />
       </div>}
@@ -175,12 +175,12 @@ export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, 
         <>
           <div className="mb-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-xs">
             <span className="text-muted-foreground">{s.dates[last]}</span>
-            <span>收盘 <b className={`font-mono text-sm ${tone(s.change[last])}`}>{fmtPrice(s.close[last] ?? null)}</b></span>
-            <span className={`font-mono ${tone(s.change[last])}`}>{fmtChange(s.change[last] ?? null)}</span>
-            <span className="text-muted-foreground">开 <span className="font-mono text-foreground">{fmtPrice(s.open[last] ?? null)}</span></span>
-            <span className="text-muted-foreground">高 <span className="font-mono text-foreground">{fmtPrice(s.high[last] ?? null)}</span></span>
-            <span className="text-muted-foreground">低 <span className="font-mono text-foreground">{fmtPrice(s.low[last] ?? null)}</span></span>
-            {view.volumeUnit && <span className="text-muted-foreground">量 <span className="font-mono text-foreground">{fmtVolume(s.volume[last] ?? null)}</span> {view.volumeUnit}</span>}
+            <span>收盘 <b className={`num text-sm ${tone(s.change[last])}`}>{fmtPrice(s.close[last] ?? null)}</b></span>
+            <span className={`num ${tone(s.change[last])}`}>{fmtChange(s.change[last] ?? null)}</span>
+            <span className="text-muted-foreground">开 <span className="num text-foreground">{fmtPrice(s.open[last] ?? null)}</span></span>
+            <span className="text-muted-foreground">高 <span className="num text-foreground">{fmtPrice(s.high[last] ?? null)}</span></span>
+            <span className="text-muted-foreground">低 <span className="num text-foreground">{fmtPrice(s.low[last] ?? null)}</span></span>
+            {view.volumeUnit && <span className="text-muted-foreground">量 <span className="num text-foreground">{fmtVolume(s.volume[last] ?? null)}</span> {view.volumeUnit}</span>}
           </div>
           <EChart option={option} height={compact ? 280 : 420} syncGroup={syncGroup&&!replayActive?`${syncGroup}:${requestKey}`:undefined} />
           {eventsVisible&&<div className="mt-2 text-xs text-muted-foreground">
@@ -188,7 +188,7 @@ export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, 
           </div>}
           {!replayActive&&<ChartAnnotations lines={annotations.value.lines} context={requestKey} ready={annotations.ready} hide={hide} error={annotations.error} save={lines=>annotations.save({...annotations.value,lines})}/>}
           {structure && <KlineStructure view={view} />}
-          <div className="mt-2 space-y-0.5 text-[11px] leading-5 text-muted-foreground">
+          <div className="mt-2 space-y-0.5 text-micro leading-5 text-muted-foreground">
             {minute&&<p>最近最多 320 根 · 北京时间 · 末根可能未结束</p>}
             {!replayActive && view.notes.length>0&&<ContextHelp label="数据口径与限制">{view.notes.map((n) => <p key={n}>{n}</p>)}</ContextHelp>}
             <DataStamp mode="history" dataAt={view.last} fetchedAt={view.fetchedAt} source={view.source} cached={view.cached} />

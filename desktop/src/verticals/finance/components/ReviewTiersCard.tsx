@@ -87,7 +87,7 @@ export function ReviewTiersCard({ data, loading, error, bizDay, onRefresh }: {
                       {unknown > 0 && <ReviewBadge>板数不明 · {unknown} 只</ReviewBadge>}
                     </div>
                   </>}
-                  <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-foreground/90">
+                  <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-1">
                     {g.stocks.map(s => <span className="inline-flex items-baseline gap-1" key={s.symbol}>
                       {s.name || s.symbol}{s.boards != null && s.boards > 1 && <BoardBadge boards={s.boards} />}
                     </span>)}
@@ -127,7 +127,7 @@ export function ReviewTiersCard({ data, loading, error, bizDay, onRefresh }: {
         <h4 className="mb-1 text-xs font-semibold">没取到的</h4>
         <ul className="space-y-1 text-xs text-muted-foreground">{data.gaps.map((g) => <li key={g}>{g}</li>)}</ul>
       </div>}
-      <p className="mt-3 text-[11px] text-muted-foreground/80">来源:{data.source}。行业用东财涨停池自带的行业名(东财截成最长 4 个字,原样显示);题材标签是同花顺的市场叙事,不是核验过的因果。</p>
+      <p className="mt-3 text-micro text-2">来源:{data.source}。行业用东财涨停池自带的行业名(东财截成最长 4 个字,原样显示);题材标签是同花顺的市场叙事,不是核验过的因果。</p>
     </>}
   </GlassCard>;
 }

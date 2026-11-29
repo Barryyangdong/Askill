@@ -13,8 +13,8 @@ const BTN = "inline-flex items-center gap-1.5 rounded-lg border border-border/60
 
 function CritCell({ c, when }: { c: Crit; when: string }) {
   return <td className="px-2 py-2 align-top">
-    <span className={cn("block whitespace-nowrap font-mono text-xs tabular-nums", c.reached ? "text-warning" : "text-foreground/90")}>{showPair(c)}</span>
-    <span className="block whitespace-nowrap text-[11px] text-muted-foreground">{c.reached ? `${when === "今天" ? when : `${when.slice(5)} `}已达到` : `标准 ${limitText(c)}`}</span>
+    <span className={cn("block whitespace-nowrap num text-xs tabular-nums", c.reached ? "text-warning" : "text-1")}>{showPair(c)}</span>
+    <span className="block whitespace-nowrap text-micro text-muted-foreground">{c.reached ? `${when === "今天" ? when : `${when.slice(5)} `}已达到` : `标准 ${limitText(c)}`}</span>
   </td>;
 }
 
@@ -24,18 +24,18 @@ function Row({ r, res }: { r: AbnormalRow; res: AbnormalResult }) {
   return <tr className="border-b border-border/30 last:border-0">
     <td className="px-2 py-2 align-top">
       <span className="block whitespace-nowrap font-medium">{r.name || "—"}</span>
-      <span className="block whitespace-nowrap font-mono text-[11px] text-muted-foreground">{r.symbol} · {r.board_label}</span>
-      {p.notes.map((n) => <span key={n} className="block text-[11px] text-muted-foreground/80">{n}</span>)}
+      <span className="block whitespace-nowrap font-mono text-micro text-muted-foreground">{r.symbol} · {r.board_label}</span>
+      {p.notes.map((n) => <span key={n} className="block text-micro text-2">{n}</span>)}
     </td>
     <CritCell c={p.abnormal} when={when} />
     <CritCell c={p.severe10} when={when} />
     <CritCell c={p.severe30} when={when} />
     <td className="whitespace-nowrap px-2 py-2 align-top text-xs text-muted-foreground">
       向上 {p.same_dir.up} · 向下 {p.same_dir.down}
-      <span className="block text-[11px]">第 {p.same_dir.need} 次构成严重</span>
+      <span className="block text-micro">第 {p.same_dir.need} 次构成严重</span>
     </td>
     <td className="px-2 py-2 align-top">
-      <span className={cn("inline-block whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[11px] tabular-nums", levelTone(p.level))}>{levelText(p.level)}</span>
+      <span className={cn("inline-block whitespace-nowrap rounded-md border px-1.5 py-0.5 text-micro tabular-nums", levelTone(p.level))}>{levelText(p.level)}</span>
     </td>
   </tr>;
 }
@@ -87,14 +87,14 @@ export function AbnormalCard({ codes, onData }: { codes: string[]; onData: (r: A
     </div>
     <p className="mb-3 text-xs leading-5 text-muted-foreground">
       自选里的 A 股离交易所「异常波动 / 严重异常波动」标准还有多远:累计涨跌幅减去基准指数的同期涨跌幅,和标准比。
-      按公开规则推算,<span className="text-foreground/80">以交易所公告为准</span>;只看离标准多远,不判断方向、不预测。
+      按公开规则推算,<span className="text-2">以交易所公告为准</span>;只看离标准多远,不判断方向、不预测。
     </p>
 
     {error && <p role="alert" className="mb-3 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-xs text-destructive">{error}</p>}
     {loading && !data && <p role="status" className="py-4 text-sm text-muted-foreground">正在取日 K 推算…每只一次,自选多的话要十几秒。</p>}
 
     {data && parts && <>
-      <p className="mb-2 text-[11px] text-muted-foreground">
+      <p className="mb-2 text-micro text-muted-foreground">
         {data.as_of ? <>截至 {data.as_of}{data.intraday ? " · 盘中按最新价估算,收盘后才是正式口径" : " 收盘"}</> : "这次没有算出来的"}
         {data.fetched_at && <> · 日 K 取于 {shortTime(data.fetched_at)}(北京时间){data.cached ? ",用的是缓存" : ""}</>}
       </p>
@@ -121,7 +121,7 @@ export function AbnormalCard({ codes, onData }: { codes: string[]; onData: (r: A
         <h4 className="mb-1 text-xs font-semibold">最近 30 个交易日按规则推算达到过的</h4>
         <ul className="space-y-1 text-xs text-muted-foreground">
           {recent.map(({ r, t }) => <li key={`${r.symbol}-${t.date}-${t.kind}`}>
-            <span className="text-foreground/90">{r.name ? `${r.name} ` : ""}{r.symbol}</span> · {t.date} {TRIGGER_LABEL[t.kind]}({DIR_LABEL[t.dir]}):{t.why}
+            <span className="text-1">{r.name ? `${r.name} ` : ""}{r.symbol}</span> · {t.date} {TRIGGER_LABEL[t.kind]}({DIR_LABEL[t.dir]}):{t.why}
           </li>)}
         </ul>
       </div>}

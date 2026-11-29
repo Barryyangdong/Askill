@@ -38,7 +38,7 @@ function Row({ k, v, mono }: { k: string; v: React.ReactNode; mono?: boolean }) 
   return (
     <div className="flex items-baseline gap-3 border-b border-border/40 py-2 text-sm last:border-0">
       <span className="w-24 shrink-0 text-muted-foreground">{k}</span>
-      <span className={mono ? "min-w-0 flex-1 break-all font-mono text-xs" : "min-w-0 flex-1 break-all"}>{v}</span>
+      <span className={mono ? "min-w-0 flex-1 break-all num text-xs" : "min-w-0 flex-1 break-all"}>{v}</span>
     </div>
   );
 }
@@ -446,11 +446,11 @@ function AiSettings() {
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 font-medium">
                         {m.name}
-                        <span className={`rounded px-1 py-0.5 text-[9px] ${detected?.available ? "bg-selected text-1" : "bg-muted/60 text-muted-foreground"}`}>{badge}</span>
+                        <span className={`rounded px-1 py-0.5 text-micro ${detected?.available ? "bg-selected text-1" : "bg-muted/60 text-muted-foreground"}`}>{badge}</span>
                         {on && <Check className="h-3.5 w-3.5 text-3" />}
                       </div>
-                      <div className="truncate text-[11px] text-muted-foreground">{m.description}</div>
-                      <div className="mt-0.5 truncate text-[10px] text-muted-foreground" title={detected?.detail}>
+                      <div className="truncate text-micro text-muted-foreground">{m.description}</div>
+                      <div className="mt-0.5 truncate text-micro text-muted-foreground" title={detected?.detail}>
                         {detected?.version ?? detected?.detail ?? (agentErr ? "本机状态未取得" : "正在读取本机状态")}
                       </div>
                     </div>
@@ -514,7 +514,7 @@ function AiSettings() {
                   </option>
                 ))}
               </select>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
+              <p className="mt-1.5 text-micro leading-relaxed text-muted-foreground">
                 {(() => {
                   const st = verificationOf(providerOfModel(apiId));
                   if (st === "verified") return "产品用真实 key 实测过这一家（对话、工具调用、结构化产出），记录在 providers/ 模板里。";
@@ -532,7 +532,7 @@ function AiSettings() {
                 placeholder="https://api.deepseek.com" className={`${INPUT} font-mono text-xs`} />
               {/* 百炼系模板留了占位让用户替换 —— 没替换后端会拒，这里先说清楚 */}
               {/[{<][A-Za-z_]/.test(baseURL) && (
-                <p className="mt-1 text-[11px] text-destructive">把 {"{…}"} 换成你自己的值（百炼控制台里的 WorkspaceId）</p>
+                <p className="mt-1 text-micro text-destructive">把 {"{…}"} 换成你自己的值（百炼控制台里的 WorkspaceId）</p>
               )}
             </div>
             <div>
@@ -544,7 +544,7 @@ function AiSettings() {
               <label htmlFor="ai-api-key" className="mb-1.5 block text-xs font-medium text-muted-foreground">API Key</label>
               <input id="ai-api-key" disabled={testing} type="password" value={apiKey} onChange={(e) => { setApiKey(e.target.value); setMsg(""); setMsgErr(""); }}
                 placeholder="sk-…" className={`${INPUT} font-mono text-xs`} />
-              <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">
+              <p className="mt-1.5 text-micro leading-relaxed text-muted-foreground">
                 为避免每次重填，key 会保存在当前浏览器的本机配置中；它不是系统钥匙串，也不承诺加密。
                 只建议在可信的个人电脑使用，共享电脑用完请点击“忘记配置”。key 不进入仓库、后端配置、日志或研究产物。
               </p>
@@ -583,10 +583,10 @@ function AiSettings() {
           <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {runtimeFeatures.map(({ icon: Icon, title, text }) => <div key={title} className="rounded-xl border border-border/60 bg-background/25 p-3">
               <div className="flex items-center gap-2 text-sm font-semibold"><Icon className="h-4 w-4 text-3" />{title}</div>
-              <p className="mt-1 text-[11px] text-muted-foreground">{text}</p>
+              <p className="mt-1 text-micro text-muted-foreground">{text}</p>
             </div>)}
           </div>
-          <div className="mt-3 flex justify-end"><span className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium ${runtimeState.cls}`}><span className="h-1.5 w-1.5 rounded bg-current" />{runtimeState.label}</span></div>
+          <div className="mt-3 flex justify-end"><span className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-micro font-medium ${runtimeState.cls}`}><span className="h-1.5 w-1.5 rounded bg-current" />{runtimeState.label}</span></div>
         </GlassCard>
       </div>
 
@@ -600,7 +600,7 @@ function AiSettings() {
               <h3 className="font-semibold">后台默认 AI 来源</h3>
               {info.provider.kind === "api" && (
                 <span
-                  className={`ml-auto inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] ${
+                  className={`ml-auto inline-flex items-center gap-1 rounded px-2 py-0.5 text-micro ${
                     info.provider.key_present ? "bg-selected text-1" : "bg-error/10 text-error"
                   }`}
                 >
@@ -663,7 +663,7 @@ function AiSettings() {
               <li>用模型 API 时,在启动服务的那个终端里 <span className="font-mono text-xs">export</span> 该模板要求的密钥变量</li>
               <li>重启服务;回到这一页看「凭据就绪」</li>
             </ol>
-            <p className="mt-2 flex items-start gap-1.5 text-xs text-muted-foreground/80">
+            <p className="mt-2 flex items-start gap-1.5 text-xs text-2">
               <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-2" />
               密钥不要写进配置文件 —— 配置文件会被读进产品,也可能被一起拷走。
             </p>

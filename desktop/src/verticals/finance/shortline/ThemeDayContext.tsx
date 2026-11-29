@@ -27,9 +27,9 @@ export function ThemeMarketClose({ day, revision }: { day: string; revision: num
   return <section className="glass space-y-3 p-4" aria-label="当日大盘">
     <header className="flex items-baseline justify-between"><h3>当日大盘</h3><time className="text-xs text-muted-foreground">{day}</time></header>
     <dl className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
-      <div><dt>上涨 / 下跌</dt><dd className="mt-1 font-mono text-base"><b className="text-danger">{market?.up ?? "—"}</b> / <b className="text-success">{market?.down ?? "—"}</b></dd></div>
-      <div><dt>涨停 / 跌停</dt><dd className="mt-1 font-mono text-base">{counts?.up ?? record?.limitUp ?? "—"} / {counts?.down ?? record?.limitDown ?? "—"}</dd></div>
-      <div><dt>沪深京成交额</dt><dd className="mt-1 whitespace-nowrap font-mono text-sm">{yiText(market?.amount ?? null)}</dd></div>
+      <div><dt>上涨 / 下跌</dt><dd className="mt-1 num text-base"><b className="text-danger">{market?.up ?? "—"}</b> / <b className="text-success">{market?.down ?? "—"}</b></dd></div>
+      <div><dt>涨停 / 跌停</dt><dd className="mt-1 num text-base">{counts?.up ?? record?.limitUp ?? "—"} / {counts?.down ?? record?.limitDown ?? "—"}</dd></div>
+      <div><dt>沪深京成交额</dt><dd className="mt-1 whitespace-nowrap num text-sm">{yiText(market?.amount ?? null)}</dd></div>
       <div><dt>市场涨跌面</dt><dd className="mt-1 text-base">{market?.label || "—"}</dd></div>
     </dl>
     {error && <p role="status" className="text-xs text-muted-foreground">{error}</p>}

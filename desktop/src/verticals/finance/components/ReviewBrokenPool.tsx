@@ -120,6 +120,6 @@ export function ReviewBrokenPool({ day, revision }: { day: string; revision: num
           </tr>)}</tbody>
         </table>
       </div>}
-    {!!pool?.gaps.length && <p className="mt-2 text-[11px] text-muted-foreground">{pool.gaps.join(" ")}</p>}
+    {!!pool?.gaps.length && <p className="mt-2 text-micro text-muted-foreground">{pool.gaps.join(" ")}</p>}
   </GlassCard>;
 }

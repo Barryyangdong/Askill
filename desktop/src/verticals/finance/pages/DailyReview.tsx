@@ -36,7 +36,7 @@ import { cn } from "@/lib/utils";
 // 对中国用户最不易看错（Simon 2026-07-05 确认；非国际绿涨惯例，是有意选择，勿改）。
 // 容 null:行情缺项时显示灰色的「—」,不套涨跌色
 const pctColor = (p: number | null | undefined) =>
-  p == null ? "text-muted-foreground/40" : p > 0 ? "text-danger" : p < 0 ? "text-success" : "text-muted-foreground";
+  p == null ? "text-3" : p > 0 ? "text-danger" : p < 0 ? "text-success" : "text-muted-foreground";
 const fmt = (v: number | null, digits = 2) => v == null ? "—" : v.toLocaleString("zh-CN", { maximumFractionDigits: digits });
 const pctText = (v: number | null | undefined, digits = 2) => v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(digits)}%`;
 const shareText = (v: number | null | undefined) => v == null ? "—" : `${(v * 100).toFixed(1)}%`;
@@ -74,17 +74,17 @@ function BlockHead({ title, page, id, date, extra }: { title: string; page: Page
   return <div className="mb-2">
     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
       <h3 className="text-sm font-semibold">{title}</h3>
-      {date && !stale && <span className="text-[11px] text-muted-foreground">{date}</span>}
-      {stale && <span className="rounded border border-warning/40 px-1.5 text-[11px] text-warning">{stale}</span>}
+      {date && !stale && <span className="text-micro text-muted-foreground">{date}</span>}
+      {stale && <span className="rounded border border-warning/40 px-1.5 text-micro text-warning">{stale}</span>}
       {extra}
     </div>
-    {b?.via_fallback && <p className="mt-0.5 text-[11px] text-warning">{b.via_fallback.note}</p>}
+    {b?.via_fallback && <p className="mt-0.5 text-micro text-warning">{b.via_fallback.note}</p>}
   </div>;
 }
 
 /** 块没取到 / 还在取 */
 function Pending({ page, id, done }: { page: PageResult | null; id: ReviewBlockId; done: boolean }) {
-  if (!done) return <p className="py-4 text-center text-sm text-muted-foreground/60">加载中…</p>;
+  if (!done) return <p className="py-4 text-center text-sm text-3">加载中…</p>;
   return <p role="status" className="py-4 text-center text-sm text-muted-foreground">{blockWhy(blockOf(page, id)).replace(/[。.!！]+$/, "")}。</p>;
 }
 
@@ -103,9 +103,9 @@ export function closedReviewPage(base: PageResult, details: PageResult[]) {
 
 function Stat({ k, v, sub, tone, title }: { k: string; v: ReactNode; sub?: ReactNode; tone?: string; title?: string }) {
   return <div className="rounded-lg border border-border/60 bg-muted/20 p-3" title={title}>
-    <p className="text-[11px] text-muted-foreground">{k}</p>
-    <p className={cn("mt-0.5 font-mono text-lg font-bold tabular-nums", tone)}>{v}</p>
-    {sub && <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">{sub}</p>}
+    <p className="text-micro text-muted-foreground">{k}</p>
+    <p className={cn("mt-0.5 num text-lg font-bold tabular-nums", tone)}>{v}</p>
+    {sub && <p className="mt-0.5 text-micro leading-4 text-muted-foreground">{sub}</p>}
   </div>;
 }
 
@@ -117,15 +117,15 @@ function BreadthCard({ breadth: B, page: pageMeta, done: ovDone, error }: {
     grid: { left: 36, right: 8, top: 18, bottom: 24 },
     tooltip: { trigger: "axis", backgroundColor: palette.tooltipBg, textStyle: { color: palette.tooltipText },
       formatter: (ps: { dataIndex: number; value: number }[]) => `${B.buckets[ps[0]!.dataIndex]!.label}:${ps[0]!.value} 只` },
-    xAxis: { type: "category", data: B.buckets.map((b) => bucketShort(b.key, b.label)), axisLabel: { color: palette.text, fontSize: 10, interval: 0, hideOverlap: false }, axisLine: { lineStyle: { color: palette.axis } } },
-    yAxis: { type: "value", axisLabel: { color: palette.text, fontSize: 10 }, splitLine: { lineStyle: { color: palette.grid } } },
-    series: [{ type: "bar", data: B.buckets.map((b) => ({ value: b.count, itemStyle: { color: b.key > 0 ? palette.rise : b.key < 0 ? palette.fall : palette.benchmark } })), label: { show: true, position: "top", fontSize: 9, color: palette.text } }],
+    xAxis: { type: "category", data: B.buckets.map((b) => bucketShort(b.key, b.label)), axisLabel: { color: palette.text, fontSize: 11, interval: 0, hideOverlap: false }, axisLine: { lineStyle: { color: palette.axis } } },
+    yAxis: { type: "value", axisLabel: { color: palette.text, fontSize: 11 }, splitLine: { lineStyle: { color: palette.grid } } },
+    series: [{ type: "bar", data: B.buckets.map((b) => ({ value: b.count, itemStyle: { color: b.key > 0 ? palette.rise : b.key < 0 ? palette.fall : palette.benchmark } })), label: { show: true, position: "top", fontSize: 11, color: palette.text } }],
   } : null, [B, palette]);
 
   return (
     <GlassCard className="mb-4">
       <BlockHead title="个股涨跌分布" page={pageMeta} id="breadth" date={B?.date ?? null}
-        extra={B && <span className="text-[11px] text-muted-foreground">上涨 {B.up ?? "—"} · 平盘 {B.flat ?? "—"} · 下跌 {B.down ?? "—"} · {B.fromDailyBars ? "涨超 5%" : "涨 5% 以上"} {B.up5 ?? "—"} · {B.fromDailyBars ? "跌超 5%" : "跌 5% 以上"} {B.down5 ?? "—"}</span>} />
+        extra={B && <span className="text-micro text-muted-foreground">上涨 {B.up ?? "—"} · 平盘 {B.flat ?? "—"} · 下跌 {B.down ?? "—"} · {B.fromDailyBars ? "涨超 5%" : "涨 5% 以上"} {B.up5 ?? "—"} · {B.fromDailyBars ? "跌超 5%" : "跌 5% 以上"} {B.down5 ?? "—"}</span>} />
       {B?.fromDailyBars && <p className="mb-2 text-xs text-muted-foreground">通达信盘后日行情 · 以收盘对昨收计算，涨跌幅每 1% 一档，超过 9% 的两档含涨跌停。</p>}
       {B?.exchangeFromDailyBars && !B.fromDailyBars && <p className="mb-2 text-xs text-muted-foreground">分布按东方财富盘后归档统计，涨停和跌停分别单列。下表按通达信日行情统计，各所家数与图表覆盖范围可能不同。</p>}
       {!B ? <p role="status" className="py-4 text-sm text-muted-foreground">{error || (ovDone ? blockWhy(blockOf(pageMeta, "breadth")) : "正在读取收盘涨跌分布…")}</p> : <>
@@ -140,10 +140,10 @@ function BreadthCard({ breadth: B, page: pageMeta, done: ovDone, error }: {
                   <td className="px-2 py-1.5 font-mono text-danger">{x.up ?? "—"}</td>
                   <td className="px-2 py-1.5 font-mono text-success">{x.down ?? "—"}</td>
                   <td className="px-2 py-1.5 font-mono">{x.flat ?? "—"}</td>
-                  <td className="px-2 py-1.5 font-mono">{yiText(x.amount)}</td>
+                  <td className="px-2 py-1.5 num">{yiText(x.amount)}</td>
                 </tr>
               ))}
-              <tr><td className="px-2 py-1.5 text-muted-foreground">合计</td><td colSpan={3} className="px-2 py-1.5 text-[11px] text-muted-foreground">{B.exchangeFromDailyBars ? "通达信沪深京有成交且收盘、昨收有效的 A 股，剔除 B 股、基金和停牌股票。" : "三所家数口径与上面的分布不同。"}</td><td className="px-2 py-1.5 font-mono">{yiText(B.amount)}</td></tr>
+              <tr><td className="px-2 py-1.5 text-muted-foreground">合计</td><td colSpan={3} className="px-2 py-1.5 text-micro text-muted-foreground">{B.exchangeFromDailyBars ? "通达信沪深京有成交且收盘、昨收有效的 A 股，剔除 B 股、基金和停牌股票。" : "三所家数口径与上面的分布不同。"}</td><td className="px-2 py-1.5 num">{yiText(B.amount)}</td></tr>
             </tbody>
           </table>
         </div>
@@ -176,10 +176,10 @@ function FundsCards({ flow: F, turnover: TV, page: pageMeta, flowDone, turnoverD
                 <div className="space-y-1.5">
                   {col.rows.map((s, i) => (
                     <div key={s.name} className="flex items-center gap-3 border-b border-border/30 pb-1.5 text-sm last:border-0">
-                      <span className="w-5 text-xs text-muted-foreground/50">{i + 1}</span>
+                      <span className="w-5 text-xs text-3">{i + 1}</span>
                       <span className="flex-1 truncate" title={s.leader ? `领涨 ${s.leader}` : undefined}>{s.name}</span>
-                      <span className={cn("font-mono text-xs", pctColor(s.pct))}>{pctText(s.pct)}</span>
-                      <span className={cn("w-24 text-right font-mono text-xs", pctColor(s.net))}>{signedYi(s.net)}</span>
+                      <span className={cn("num text-xs", pctColor(s.pct))}>{pctText(s.pct)}</span>
+                      <span className={cn("w-24 text-right num text-xs", pctColor(s.net))}>{signedYi(s.net)}</span>
                     </div>
                   ))}
                 </div>
@@ -188,7 +188,7 @@ function FundsCards({ flow: F, turnover: TV, page: pageMeta, flowDone, turnoverD
           ))}
         </div>
       )}
-      {F && <p className="mt-2 text-[11px] text-muted-foreground">{F.source === "新浪" ? "新浪按其行业分类统计，净额为流入减流出。" : F.source === "东财" ? "东财主力净额按超大单和大单统计。" : "大波浪按申万一级行业汇总，该榜只展示净额两端的行业。"}
+      {F && <p className="mt-2 text-micro text-muted-foreground">{F.source === "新浪" ? "新浪按其行业分类统计，净额为流入减流出。" : F.source === "东财" ? "东财主力净额按超大单和大单统计。" : "大波浪按申万一级行业汇总，该榜只展示净额两端的行业。"}
         {F.source === "大波浪·申万一级" && F.date && <a className="ml-2 text-primary hover:underline" href={`https://www.yyqyx.com/moneyflow/${encodeURIComponent(F.date)}`} target="_blank" rel="noreferrer">当日来源</a>}
       </p>}
     </GlassCard>
@@ -207,12 +207,12 @@ function FundsCards({ flow: F, turnover: TV, page: pageMeta, flowDone, turnoverD
             <tbody>
               {TV.rows.map((s, i) => (
                 <tr key={s.code} className="border-b border-border/30">
-                  <td className="px-2 py-2 font-mono text-xs text-muted-foreground/50">{i + 1}</td>
-                  <td className="whitespace-nowrap px-2 py-2"><span className="font-medium">{s.name || s.code}</span> <span className="text-xs text-muted-foreground/60">{s.code}</span></td>
-                  <td className="px-2 py-2 font-mono">{fmt(s.price)}</td>
-                  <td className={cn("px-2 py-2 font-mono", pctColor(s.pct))}>{pctText(s.pct)}</td>
-                  <td className="whitespace-nowrap px-2 py-2 font-mono">{yiText(s.amount)}</td>
-                  {hasMcap && <td className="whitespace-nowrap px-2 py-2 font-mono text-muted-foreground">{yiText(s.mcap)}</td>}
+                  <td className="px-2 py-2 num text-xs text-3">{i + 1}</td>
+                  <td className="whitespace-nowrap px-2 py-2"><span className="font-medium">{s.name || s.code}</span> <span className="text-xs text-3">{s.code}</span></td>
+                  <td className="px-2 py-2 num">{fmt(s.price)}</td>
+                  <td className={cn("px-2 py-2 num", pctColor(s.pct))}>{pctText(s.pct)}</td>
+                  <td className="whitespace-nowrap px-2 py-2 num">{yiText(s.amount)}</td>
+                  {hasMcap && <td className="whitespace-nowrap px-2 py-2 num text-muted-foreground">{yiText(s.mcap)}</td>}
                   {hasIndustry && <td className="whitespace-nowrap px-2 py-2 text-xs text-muted-foreground">{s.industry}</td>}
                 </tr>
               ))}
@@ -631,8 +631,8 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
   const amountOption = useMemo(() => T && T.amounts.length ? {
     grid: { left: 52, right: 64, top: 16, bottom: 28 },
     tooltip: { trigger: "axis", backgroundColor: palette.tooltipBg, textStyle: { color: palette.tooltipText }, valueFormatter: (v: unknown) => `${fmt(Number(v), 0)} 亿` },
-    xAxis: { type: "category", data: T.amounts.map((a) => a.date.slice(5)), axisLabel: { color: palette.text, fontSize: 10 }, axisLine: { lineStyle: { color: palette.axis } } },
-    yAxis: { type: "value", axisLabel: { color: palette.text, fontSize: 10, formatter: (v: number) => `${fmt(v, 0)}` }, splitLine: { lineStyle: { color: palette.grid } } },
+    xAxis: { type: "category", data: T.amounts.map((a) => a.date.slice(5)), axisLabel: { color: palette.text, fontSize: 11 }, axisLine: { lineStyle: { color: palette.axis } } },
+    yAxis: { type: "value", axisLabel: { color: palette.text, fontSize: 11, formatter: (v: number) => `${fmt(v, 0)}` }, splitLine: { lineStyle: { color: palette.grid } } },
     series: [{
       // 盘中没收完的那根用灰色,和收完的日子区分开
       type: "bar", name: "两市成交额", itemStyle: { color: palette.primary },
@@ -640,8 +640,8 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
       markLine: {
         symbol: "none", lineStyle: { type: "dashed" },
         data: [
-          ...(T.ma20 ? [{ yAxis: Math.round(T.ma20 / 1e8), name: "20 日均", lineStyle: { color: palette.strong }, label: { formatter: "20 日均", color: palette.text, fontSize: 10 } }] : []),
-          ...(T.ma60 ? [{ yAxis: Math.round(T.ma60 / 1e8), name: "60 日均", lineStyle: { color: palette.benchmark }, label: { formatter: "60 日均", color: palette.text, fontSize: 10 } }] : []),
+          ...(T.ma20 ? [{ yAxis: Math.round(T.ma20 / 1e8), name: "20 日均", lineStyle: { color: palette.strong }, label: { formatter: "20 日均", color: palette.text, fontSize: 11 } }] : []),
+          ...(T.ma60 ? [{ yAxis: Math.round(T.ma60 / 1e8), name: "60 日均", lineStyle: { color: palette.benchmark }, label: { formatter: "60 日均", color: palette.text, fontSize: 11 } }] : []),
         ],
       },
     }],
@@ -650,8 +650,8 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
   const marginOption = useMemo(() => M && M.series.length ? {
     grid: { left: 56, right: 12, top: 16, bottom: 28 },
     tooltip: { trigger: "axis", backgroundColor: palette.tooltipBg, textStyle: { color: palette.tooltipText }, valueFormatter: (v: unknown) => `${fmt(Number(v), 0)} 亿` },
-    xAxis: { type: "category", data: M.series.map((x) => x.date.slice(5)), axisLabel: { color: palette.text, fontSize: 10 }, axisLine: { lineStyle: { color: palette.axis } } },
-    yAxis: { type: "value", scale: true, axisLabel: { color: palette.text, fontSize: 10, formatter: (v: number) => `${fmt(v, 0)}` }, splitLine: { lineStyle: { color: palette.grid } } },
+    xAxis: { type: "category", data: M.series.map((x) => x.date.slice(5)), axisLabel: { color: palette.text, fontSize: 11 }, axisLine: { lineStyle: { color: palette.axis } } },
+    yAxis: { type: "value", scale: true, axisLabel: { color: palette.text, fontSize: 11, formatter: (v: number) => `${fmt(v, 0)}` }, splitLine: { lineStyle: { color: palette.grid } } },
     series: [{ type: "line", name: "两融余额", showSymbol: false, data: M.series.map((x) => (x.balance === null ? null : Math.round(x.balance / 1e8))), lineStyle: { color: palette.primary, width: 2 }, itemStyle: { color: palette.primary } }],
   } : null, [M, palette]);
 
@@ -676,7 +676,7 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         {standalone && <span className="text-muted-foreground">
           业务日 <span className="font-medium text-foreground">{bizDay}</span>
-          {ctx?.review_reason && <span className="ml-1 text-muted-foreground/70">（{ctx.review_reason}）</span>}
+          {ctx?.review_reason && <span className="ml-1 text-3">（{ctx.review_reason}）</span>}
         </span>}
         {standalone && pageMeta.mixed_ages && <span className="text-warning">各数据源的取数日期不同</span>}
         {standalone && ctx?.realtime_matches_review_day === false && <span className="text-warning">实时快照与业务日不同，数据日期见各项指标。</span>}
@@ -732,15 +732,15 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
       ? [1, 2, 3, 4].map((i) => (
           <GlassCard key={i} className="p-3">
             <p className="text-xs text-muted-foreground">{ovDone ? "指数没取到" : "加载中…"}</p>
-            <p className="mt-1 font-mono text-lg font-bold text-muted-foreground/40">—</p>
+            <p className="mt-1 num text-lg font-bold text-3">—</p>
           </GlassCard>
         ))
       : idx.map((i) => (
           <GlassCard key={i.code} className="p-3">
             <p className="truncate text-xs text-muted-foreground">{i.name}</p>
-            <p className={cn("mt-1 font-mono text-lg font-bold", pctColor(i.chg))}>{fmt(i.close)}</p>
+            <p className={cn("mt-1 num text-lg font-bold", pctColor(i.chg))}>{fmt(i.close)}</p>
             <p className={cn("text-xs", pctColor(i.chg))}>{pctText(i.chg)}</p>
-            <p className="mt-1 text-[11px] text-muted-foreground">20 日 <span className={pctColor(i.r20)}>{pctText(i.r20, 1)}</span> · 60 日 <span className={pctColor(i.r60)}>{pctText(i.r60, 1)}</span></p>
+            <p className="mt-1 text-micro text-muted-foreground">20 日 <span className={pctColor(i.r20)}>{pctText(i.r20, 1)}</span> · 60 日 <span className={pctColor(i.r60)}>{pctText(i.r60, 1)}</span></p>
           </GlassCard>
         ))}
   </div>
@@ -756,13 +756,13 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
   <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
     {globalIdx.map((g) => (
       <GlassCard key={g.key} className="p-3">
-        <p className="truncate text-xs text-muted-foreground">{g.name} <span className="text-muted-foreground/40">{g.region}</span></p>
-        <p title={`取数时间：${g.fetched_at ?? "未知"}；价格证据：${g.evidence_id ?? "未取得"}`} className={cn("mt-1 font-mono text-lg font-bold", g.change_pct == null ? "text-foreground" : pctColor(g.change_pct))}>{g.price ?? "—"}</p>
+        <p className="truncate text-xs text-muted-foreground">{g.name} <span className="text-3">{g.region}</span></p>
+        <p title={`取数时间：${g.fetched_at ?? "未知"}；价格证据：${g.evidence_id ?? "未取得"}`} className={cn("mt-1 num text-lg font-bold", g.change_pct == null ? "text-foreground" : pctColor(g.change_pct))}>{g.price ?? "—"}</p>
         <p className={cn("text-xs", g.change_pct == null ? "text-muted-foreground" : pctColor(g.change_pct))}>
           {g.change_pct == null ? "—" : `${g.change_pct > 0 ? "+" : ""}${g.change_pct}%`}
         </p>
-        <p className="mt-1 text-[11px] text-muted-foreground">{g.fetched_at ? `取数：${new Date(g.fetched_at).toLocaleString()}` : "取数时间未知"}</p>
-        {g.note && <p role="status" className="mt-1 text-[11px] text-muted-foreground">{g.note}</p>}
+        <p className="mt-1 text-micro text-muted-foreground">{g.fetched_at ? `取数：${new Date(g.fetched_at).toLocaleString()}` : "取数时间未知"}</p>
+        {g.note && <p role="status" className="mt-1 text-micro text-muted-foreground">{g.note}</p>}
       </GlassCard>
     ))}
   </div>
@@ -770,8 +770,8 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
   );
 
   const stockTable = (<>
-    <p className="mb-1.5 text-[11px] text-muted-foreground">连板股(2 板以上连续涨停)· 价格与成交额是业务日那天的 · 题材是同花顺的市场叙事,不是核验过的因果 · 非推荐 / 非预测</p>
-   {lianban.length === 0 ? <p className="text-xs text-muted-foreground/70">{S?.stocks.length ? "这一天没有 2 板以上的个股" : "涨停池没取到"}</p> : (
+    <p className="mb-1.5 text-micro text-muted-foreground">连板股(2 板以上连续涨停)· 价格与成交额是业务日那天的 · 题材是同花顺的市场叙事,不是核验过的因果 · 非推荐 / 非预测</p>
+   {lianban.length === 0 ? <p className="text-xs text-3">{S?.stocks.length ? "这一天没有 2 板以上的个股" : "涨停池没取到"}</p> : (
      <div className="overflow-x-auto">
        <table className="w-full text-sm">
          <thead>
@@ -782,12 +782,12 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
          <tbody>
            {lianban.slice(0, 40).map((s) => (
              <tr key={s.code} className="border-b border-border/30">
-               <td className="whitespace-nowrap px-2 py-2"><span className="font-medium">{s.name || s.code}</span> <span className="text-xs text-muted-foreground/60">{s.code}</span></td>
+               <td className="whitespace-nowrap px-2 py-2"><span className="font-medium">{s.name || s.code}</span> <span className="text-xs text-3">{s.code}</span></td>
                <td className="whitespace-nowrap px-2 py-2"><BoardBadge boards={s.boards!} /></td>
                <td className="px-2 py-2 font-mono text-xs">{s.firstSeal ?? "—"}</td>
-               <td className="px-2 py-2 font-mono">{fmt(s.price)}</td>
-               <td className="whitespace-nowrap px-2 py-2 font-mono text-muted-foreground">{yiText(s.amount)}</td>
-               <td className="whitespace-nowrap px-2 py-2 font-mono text-muted-foreground">{yiText(s.floatCap)}</td>
+               <td className="px-2 py-2 num">{fmt(s.price)}</td>
+               <td className="whitespace-nowrap px-2 py-2 num text-muted-foreground">{yiText(s.amount)}</td>
+               <td className="whitespace-nowrap px-2 py-2 num text-muted-foreground">{yiText(s.floatCap)}</td>
                <td className="whitespace-nowrap px-2 py-2">{s.industry && <ReviewBadge>{s.industry}</ReviewBadge>}</td>
                <td className="min-w-[10rem] px-2 py-2">
                  {s.reason ? <div className="flex flex-wrap gap-1" title={s.reason}>
@@ -820,20 +820,20 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
               {idx.map((i) => (
                 <tr key={i.code} className="border-b border-border/30">
                   <td className="whitespace-nowrap px-2 py-2 font-medium">{i.name}</td>
-                  <td className="px-2 py-2 font-mono">{fmt(i.close)}</td>
-                  {[i.chg, i.r5, i.r20, i.r60, i.r250, i.ytd].map((v, k) => <td key={k} className={cn("whitespace-nowrap px-2 py-2 font-mono", pctColor(v))}>{pctText(v)}</td>)}
-                  <td className={cn("whitespace-nowrap px-2 py-2 font-mono", pctColor(i.offHigh))} title={i.high250Date ? `一年最高收盘 ${fmt(i.high250)}(${i.high250Date})` : undefined}>{pctText(i.offHigh)}</td>
+                  <td className="px-2 py-2 num">{fmt(i.close)}</td>
+                  {[i.chg, i.r5, i.r20, i.r60, i.r250, i.ytd].map((v, k) => <td key={k} className={cn("whitespace-nowrap px-2 py-2 num", pctColor(v))}>{pctText(v)}</td>)}
+                  <td className={cn("whitespace-nowrap px-2 py-2 num", pctColor(i.offHigh))} title={i.high250Date ? `一年最高收盘 ${fmt(i.high250)}(${i.high250Date})` : undefined}>{pctText(i.offHigh)}</td>
                   <td className="whitespace-nowrap px-2 py-2 text-xs">
                     {([["20", i.ma20], ["60", i.ma60], ["250", i.ma250]] as const).map(([n, ma]) => {
                       const a = aboveMa(i.close, ma);
-                      return <span key={n} title={ma == null ? `${n} 日均线没算出来(日线不够)` : `${n} 日均线 ${fmt(ma)}`} className={cn("mr-1.5", a === null ? "text-muted-foreground/50" : a ? "text-danger" : "text-success")}>{a === null ? "—" : a ? "上" : "下"}</span>;
+                      return <span key={n} title={ma == null ? `${n} 日均线没算出来(日线不够)` : `${n} 日均线 ${fmt(ma)}`} className={cn("mr-1.5", a === null ? "text-3" : a ? "text-danger" : "text-success")}>{a === null ? "—" : a ? "上" : "下"}</span>;
                     })}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <p className="mt-2 text-[11px] text-muted-foreground">N 日涨跌 = 最新收盘 ÷ N 个交易日前收盘 − 1;离一年高点 = 最新收盘 ÷ 250 日最高收盘 − 1;「上 / 下」= 收盘在均线上方 / 下方。{T.missing.length > 0 && <span className="text-warning"> 缺:{T.missing.join(";")}</span>}</p>
+          <p className="mt-2 text-micro text-muted-foreground">N 日涨跌 = 最新收盘 ÷ N 个交易日前收盘 − 1;离一年高点 = 最新收盘 ÷ 250 日最高收盘 − 1;「上 / 下」= 收盘在均线上方 / 下方。{T.missing.length > 0 && <span className="text-warning"> 缺:{T.missing.join(";")}</span>}</p>
         </div>
       )}
     </GlassCard>
@@ -841,13 +841,13 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
     <div className="mb-4 grid gap-3 lg:grid-cols-2">
       <GlassCard className="min-w-0">
         <BlockHead title="沪深两市成交额趋势（亿元）" page={pageMeta} id="trend" date={T?.amountDate ?? null}
-          extra={T?.lastAmount != null && <span className="text-[11px] text-muted-foreground">{T.partial ? `今天盘中累计 ${yiText(T.lastAmount)}(灰色那根,还没收完)` : `最新 ${yiText(T.lastAmount)}`} · 20 日均 {yiText(T.ma20)} · 60 日均 {yiText(T.ma60)}</span>} />
+          extra={T?.lastAmount != null && <span className="text-micro text-muted-foreground">{T.partial ? `今天盘中累计 ${yiText(T.lastAmount)}(灰色那根,还没收完)` : `最新 ${yiText(T.lastAmount)}`} · 20 日均 {yiText(T.ma20)} · 60 日均 {yiText(T.ma60)}</span>} />
         {!amountOption ? <Pending page={pageMeta} id="trend" done={ovDone} /> : <EChart option={amountOption} height={220} />}
-        <p className="mt-1 text-[11px] text-muted-foreground">沪深两市成交额 = 上证指数成交额 + 深证综指成交额;虚线是{T?.partial ? "截至上一个交易日(不含今天没收完的)" : "截至最新一天"}的 20 / 60 日均值。</p>
+        <p className="mt-1 text-micro text-muted-foreground">沪深两市成交额 = 上证指数成交额 + 深证综指成交额;虚线是{T?.partial ? "截至上一个交易日(不含今天没收完的)" : "截至最新一天"}的 20 / 60 日均值。</p>
       </GlassCard>
       <GlassCard className="min-w-0">
         <BlockHead title="两融余额(亿元)" page={pageMeta} id="margin" date={M?.date ?? null}
-          extra={<span className="text-[11px] text-muted-foreground">T 日数据 T+1 发布</span>} />
+          extra={<span className="text-micro text-muted-foreground">T 日数据 T+1 发布</span>} />
         {!marginOption || !M ? <Pending page={pageMeta} id="margin" done={indicatorsDone} /> : <>
           <EChart option={marginOption} height={160} />
           <div className="mt-2 grid grid-cols-3 gap-2">
@@ -868,7 +868,7 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
           <Stat k="10 年国债收益率" v={V.y10 != null ? `${V.y10}%` : "—"} sub={V.y10Date ?? undefined} />
           <Stat k="差值(百分点)" v={V.dySpread != null ? `${V.dySpread > 0 ? "+" : ""}${V.dySpread}` : "—"} sub={V.date && V.y10Date && V.date !== V.y10Date ? "两项数据日期不同，差值待更新" : `股息率 − 国债 · 盈利收益率 − 国债 ${V.eySpread == null ? "—" : `${V.eySpread > 0 ? "+" : ""}${V.eySpread}`}`} />
         </div>
-        <p className="mt-2 text-[11px] text-muted-foreground">盈利收益率 = 1 ÷ 市盈率 = {V.ey ?? "—"}%。市盈率、股息率是中证官网指标文件(总股本口径,不含市净率),国债是中债国债收益率曲线。只是两组收益率的差,不是估值高低的判断。</p>
+        <p className="mt-2 text-micro text-muted-foreground">盈利收益率 = 1 ÷ 市盈率 = {V.ey ?? "—"}%。市盈率、股息率是中证官网指标文件(总股本口径,不含市净率),国债是中债国债收益率曲线。只是两组收益率的差,不是估值高低的判断。</p>
       </>}
     </GlassCard>
   </>);
@@ -880,7 +880,7 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
 
   const dragonSummary = (<>
     <BlockHead title="龙虎榜净买卖摘要" page={pageMeta} id="dragon" date={D?.date ?? null}
-      extra={D && <span className="text-[11px] text-muted-foreground">{D.stocks} 只上榜</span>} />
+      extra={D && <span className="text-micro text-muted-foreground">{D.stocks} 只上榜</span>} />
     {!D ? <Pending page={pageMeta} id="dragon" done={fundsDone} /> : (D.buy.length + D.sell.length === 0) ? <p className="py-3 text-sm text-muted-foreground">这一天的榜单还没出(龙虎榜收盘后才发布)或为空。</p> : (
       <div className="grid gap-4 md:grid-cols-2">
         {[
@@ -893,11 +893,11 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
               {col.rows.map((x) => (
                 <div key={x.code} className="border-b border-border/30 pb-1.5 text-sm last:border-0">
                   <div className="flex items-center gap-2">
-                    <span className="flex-1 truncate"><span className="font-medium">{x.name || x.code}</span> <span className="text-xs text-muted-foreground/60">{x.code}</span></span>
-                    <span className={cn("font-mono text-xs", pctColor(x.pct))}>{pctText(x.pct)}</span>
-                    <span className={cn("w-24 text-right font-mono text-xs", pctColor(x.net))}>{signedYi(x.net)}</span>
+                    <span className="flex-1 truncate"><span className="font-medium">{x.name || x.code}</span> <span className="text-xs text-3">{x.code}</span></span>
+                    <span className={cn("num text-xs", pctColor(x.pct))}>{pctText(x.pct)}</span>
+                    <span className={cn("w-24 text-right num text-xs", pctColor(x.net))}>{signedYi(x.net)}</span>
                   </div>
-                  <p className="truncate text-[11px] text-muted-foreground" title={x.reason}>{x.reason}</p>
+                  <p className="truncate text-micro text-muted-foreground" title={x.reason}>{x.reason}</p>
                 </div>
               ))}
             </div>
@@ -905,7 +905,7 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
         ))}
       </div>
     )}
-    <p className="mt-2 text-[11px] text-muted-foreground">同一只可能因几条上榜理由各出现一次(统计区间不同),净额不相加,每只只列一条。</p>
+    <p className="mt-2 text-micro text-muted-foreground">同一只可能因几条上榜理由各出现一次(统计区间不同),净额不相加,每只只列一条。</p>
   </>);
 
   if (overview && layout.renderSection) {
@@ -1042,7 +1042,7 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
                 <Stat k="其中上涨的" v={shareText(S.yesterday?.upShare)} sub={S.yesterday ? `${S.yesterday.up} 涨 / ${S.yesterday.down} 跌` : "没取到"} />
                 <Stat k="晋级(又涨停)" v={shareText(S.promotionAll?.rate)} sub={S.promotionAll ? `${S.promotionAll.promoted} / ${S.promotionAll.base} 只` : S.promotionGap || "—"} />
               </div>
-              <p className="mt-2 text-[11px] text-muted-foreground">昨天涨停的那批今天逐只算:接力买入的人今天平均赚没赚钱。封板率 {shareText(S.sealRate)}(涨停 ÷(涨停 + 炸板))。</p>
+              <p className="mt-2 text-micro text-muted-foreground">昨天涨停的那批今天逐只算:接力买入的人今天平均赚没赚钱。封板率 {shareText(S.sealRate)}(涨停 ÷(涨停 + 炸板))。</p>
             </GlassCard>
             <GlassCard className="min-w-0">
               <BlockHead title="亏钱效应" page={pageMeta} id="sentiment" date={S.dates.sentiment} />
@@ -1051,7 +1051,7 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
                 <Stat k="炸板" v={S.zb ?? "—"} sub={`炸板率 ${shareText(S.sealRate === null ? null : 1 - S.sealRate)}`} />
                 <Stat k="昨日涨停今大跌" v={S.yesterday ? `${S.yesterday.loss5} 只` : "—"} sub={S.yesterday ? `跌 5% 以上;其中跌 9% 以上 ${S.yesterday.loss9}` : "没取到"} />
               </div>
-              <p className="mt-2 text-[11px] text-muted-foreground">炸板 = 盘中摸到涨停又打开;昨日涨停今天大跌 = 接力被套。</p>
+              <p className="mt-2 text-micro text-muted-foreground">炸板 = 盘中摸到涨停又打开;昨日涨停今天大跌 = 接力被套。</p>
             </GlassCard>
           </div>
 
@@ -1106,7 +1106,7 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
       </Section>
 
       </details>}
-      {!reporting && <p className="mb-2 flex items-center gap-1.5 text-[11px] text-muted-foreground"><Landmark className="h-3.5 w-3.5" /> <BarChart3 className="h-3.5 w-3.5" /> 数据来自东财、腾讯、新浪、同花顺、中证指数、中债等公开来源,各块标了自己的数据日与口径。</p>}
+      {!reporting && <p className="mb-2 flex items-center gap-1.5 text-micro text-muted-foreground"><Landmark className="h-3.5 w-3.5" /> <BarChart3 className="h-3.5 w-3.5" /> 数据来自东财、腾讯、新浪、同花顺、中证指数、中债等公开来源,各块标了自己的数据日与口径。</p>}
       {standalone && <Disclaimer />}
     </div>
   );

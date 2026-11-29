@@ -52,7 +52,7 @@ function GroupRows({ g, hide }: { g: VaGroup; hide: boolean }) {
                 <ul className="mt-1 space-y-0.5">{g.skipped.map((s, i) => <li key={i}>· {mask(`${s.what}:${s.why}`)}</li>)}</ul>
               </details>
             )}
-            {g.notes.map((n, i) => <p key={i} className="mt-0.5 text-muted-foreground/80">{mask(n)}</p>)}
+            {g.notes.map((n, i) => <p key={i} className="mt-0.5 text-2">{mask(n)}</p>)}
           </td>
         </tr>
       )}

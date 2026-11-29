@@ -26,9 +26,9 @@ export function Panel({ title, hint, actions, children, className }: { title: Re
 export function Tile({ k, v, sub, cls, title }: { k: string; v: string; sub?: ReactNode; cls?: string; title?: string }) {
   return (
     <div className="min-w-0 rounded-lg bg-muted/30 p-3" title={title}>
-      <p className="text-[11px] text-muted-foreground">{k}</p>
-      <p className={cn("mt-0.5 truncate font-mono text-base font-bold tabular-nums", cls)}>{v}</p>
-      {sub && <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">{sub}</p>}
+      <p className="text-micro text-muted-foreground">{k}</p>
+      <p className={cn("mt-0.5 truncate num text-base font-bold tabular-nums", cls)}>{v}</p>
+      {sub && <p className="mt-0.5 text-micro leading-4 text-muted-foreground">{sub}</p>}
     </div>
   );
 }
@@ -38,11 +38,11 @@ export function GroupTable({ title, hint, groups, hide, empty }: { title: string
   const rows = groups.filter((g) => g.count > 0);
   return (
     <Panel title={title} hint={hint}>
-      {!rows.length ? <p className="text-[12px] text-muted-foreground">{empty ?? "还没有可分组的交易"}</p> : (
+      {!rows.length ? <p className="text-xs text-muted-foreground">{empty ?? "还没有可分组的交易"}</p> : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[460px] text-[12px] tabular-nums">
+          <table className="w-full min-w-[460px] text-xs tabular-nums">
             <thead>
-              <tr className="border-b border-border text-[11px] text-muted-foreground">
+              <tr className="border-b border-border text-micro text-muted-foreground">
                 <th className="py-1.5 pr-2 text-left font-normal">分组</th>
                 <th className="px-2 py-1.5 text-right font-normal">笔数</th>
                 <th className="px-2 py-1.5 text-right font-normal">平均每笔</th>
@@ -57,7 +57,7 @@ export function GroupTable({ title, hint, groups, hide, empty }: { title: string
                   <td className="py-1.5 pr-2 font-medium">{g.key}</td>
                   <td className="px-2 py-1.5 text-right">
                     {g.scored}/{g.count}
-                    {g.scored > 0 && g.scored < SMALL_SAMPLE && <span className="ml-1 text-[10px] text-warning">样本少</span>}
+                    {g.scored > 0 && g.scored < SMALL_SAMPLE && <span className="ml-1 text-micro text-warning">样本少</span>}
                   </td>
                   <td className={cn("px-2 py-1.5 text-right font-semibold", tone(g.avg))}>{pctSigned(g.avg)}</td>
                   <td className="px-2 py-1.5 text-right">{ratePct(g.win_rate)}</td>
@@ -68,7 +68,7 @@ export function GroupTable({ title, hint, groups, hide, empty }: { title: string
                   </td>
                   <td className={cn("px-2 py-1.5 text-right", tone(g.net_pnl))}>
                     {hideIf(hide, moneySigned(g.net_pnl))}
-                    {g.net_pnl !== null && g.money_scored < g.count && <span className="ml-1 text-[10px] text-muted-foreground">{g.money_scored} 笔</span>}
+                    {g.net_pnl !== null && g.money_scored < g.count && <span className="ml-1 text-micro text-muted-foreground">{g.money_scored} 笔</span>}
                   </td>
                 </tr>
               ))}
@@ -76,7 +76,7 @@ export function GroupTable({ title, hint, groups, hide, empty }: { title: string
           </table>
         </div>
       )}
-      <p className="mt-2 text-[10px] text-muted-foreground/80">笔数写成「有盈亏的 / 全部」;胜率不算持平;净盈亏只加有成交明细的、已卖出的部分。</p>
+      <p className="mt-2 text-micro text-2">笔数写成「有盈亏的 / 全部」;胜率不算持平;净盈亏只加有成交明细的、已卖出的部分。</p>
     </Panel>
   );
 }
@@ -86,7 +86,7 @@ export function Notes({ items, kind = "muted" }: { items: readonly (string | nul
   const xs = items.filter((x): x is string => typeof x === "string" && !!x.trim());
   if (!xs.length) return null;
   return (
-    <div className={cn("space-y-1 text-[11px] leading-relaxed", kind === "warn" ? "text-2" : "text-muted-foreground")}>
+    <div className={cn("space-y-1 text-micro leading-relaxed", kind === "warn" ? "text-2" : "text-muted-foreground")}>
       {xs.map((x) => kind === "warn" ? <Notice key={x} role="status">{x}</Notice> : <p key={x}>{x}</p>)}
     </div>
   );
@@ -98,7 +98,7 @@ export function Slot<T>({ st, label, slow, children }: { st: Load<T>; label: str
     return (
       <div className="glass flex min-h-[8rem] flex-col items-center justify-center gap-1 p-6 text-center">
         <p role="status" className="text-sm text-muted-foreground">{label}加载中…</p>
-        {slow && <p className="text-[11px] text-muted-foreground/70">{slow}</p>}
+        {slow && <p className="text-micro text-3">{slow}</p>}
       </div>
     );
   }
@@ -114,7 +114,7 @@ export function PlannedToggle({ value, onChange }: { value: boolean | null; onCh
     <div role="group" aria-label="按不按计划" className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5">
       {([["按计划", true], ["计划外", false]] as const).map(([label, v]) => (
         <button key={label} type="button" aria-pressed={value === v} onClick={() => onChange(value === v ? null : v)}
-          className={cn("rounded-md px-2 py-1 text-[12px] transition-colors", value === v ? "bg-selected font-medium text-1" : "text-muted-foreground hover:text-foreground")}>
+          className={cn("rounded-md px-2 py-1 text-xs transition-colors", value === v ? "bg-selected font-medium text-1" : "text-muted-foreground hover:text-foreground")}>
           {label}
         </button>
       ))}
@@ -123,5 +123,5 @@ export function PlannedToggle({ value, onChange }: { value: boolean | null; onCh
 }
 
 export const INPUT = "rounded-lg border border-border bg-card px-2.5 py-1.5 text-sm outline-none focus:border-primary/60";
-export const BTN = "inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-[12px] font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50";
-export const BTN_GHOST = "inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-[12px] text-muted-foreground hover:text-foreground disabled:opacity-50";
+export const BTN = "inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50";
+export const BTN_GHOST = "inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50";

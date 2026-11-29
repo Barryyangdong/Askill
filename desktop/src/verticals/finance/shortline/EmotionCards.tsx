@@ -25,7 +25,7 @@ export function Card({ icon: Icon, title, hint, caliber, available, reason, chil
         <ContextHelp label="口径">{hint}{caliber && <p className="mt-2 whitespace-pre-line">{plain(caliber)}</p>}</ContextHelp>
       </div>
       {available ? children : (
-        <p className="text-[13px] text-muted-foreground">这一项没算出来{reason ? `:${plain(reason)}` : ""}</p>
+        <p className="text-sm text-muted-foreground">这一项没算出来{reason ? `:${plain(reason)}` : ""}</p>
       )}
     </div>
   );
@@ -35,15 +35,15 @@ export function Card({ icon: Icon, title, hint, caliber, available, reason, chil
 export function Stat({ label, value, valueClass }: { label: string; value: string; valueClass?: string }) {
   return (
     <div>
-      <div className={cn("font-mono text-2xl font-bold tabular-nums", valueClass)}>{value}</div>
-      <div className="text-[11px] text-muted-foreground">{label}</div>
+      <div className={cn("num text-2xl font-bold tabular-nums", valueClass)}>{value}</div>
+      <div className="text-micro text-muted-foreground">{label}</div>
     </div>
   );
 }
 
 function Partial({ c }: { c?: Parameters<typeof coverageNote>[0] }) {
   const t = coverageNote(c);
-  return t ? <p role="status" className="mt-2 text-[11px] text-warning">{t}</p> : null;
+  return t ? <p role="status" className="mt-2 text-micro text-warning">{t}</p> : null;
 }
 
 export function MoneyEffectCard({ me }: { me: MoneyEffect }) {
@@ -63,7 +63,7 @@ export function MoneyEffectCard({ me }: { me: MoneyEffect }) {
         <Stat label="中位数" value={signed(me.median)} valueClass={tone(me.median)} />
         <Stat label="均值" value={signed(me.avg)} valueClass={tone(me.avg)} />
       </div>
-      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-dashed border-border pt-2 text-[12px] text-muted-foreground">
+      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-dashed border-border pt-2 text-xs text-muted-foreground">
         <span>样本 {me.sample ?? "—"} 只</span>
         <span>翻红率 <b className="text-foreground">{rate(me.positive_rate)}</b></span>
         <span>再度涨停 <b className="text-foreground">{rate(me.limit_up_again_rate)}</b></span>
@@ -89,7 +89,7 @@ export function PromotionCard({ pr }: { pr: Promotion }) {
       <Stat label="整体晋级率" value={rate(pr.overall?.rate)} />
       <div className="mt-3 space-y-1.5 border-t border-dashed border-border pt-2">
         {tiers.map(([name, t]) => (
-          <div key={name} className="flex items-center gap-2 text-[12px]">
+          <div key={name} className="flex items-center gap-2 text-xs">
             <span className="w-20 shrink-0 text-muted-foreground">{name}</span>
             <div className="h-1.5 flex-1 overflow-hidden rounded-xs bg-muted">
               {finite(t.rate) != null && <div className="h-full rounded-xs bg-primary" style={{ width: `${Math.round(finite(t.rate)! * 100)}%` }} />}
@@ -97,7 +97,7 @@ export function PromotionCard({ pr }: { pr: Promotion }) {
             <span className="w-24 shrink-0 text-right tabular-nums">{t.promoted}/{t.base}({rate(t.rate)})</span>
           </div>
         ))}
-        {!tiers.length && <p className="text-[12px] text-muted-foreground">昨日没有可算的连板档</p>}
+        {!tiers.length && <p className="text-xs text-muted-foreground">昨日没有可算的连板档</p>}
       </div>
     </Card>
   );
@@ -117,7 +117,7 @@ export function ConsecPremiumCard({ cp }: { cp: ConsecPremium }) {
         <Stat label="中位数" value={signed(cp.median)} valueClass={tone(cp.median)} />
         <Stat label="均值" value={signed(cp.avg)} valueClass={tone(cp.avg)} />
       </div>
-      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-dashed border-border pt-2 text-[12px] text-muted-foreground">
+      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-dashed border-border pt-2 text-xs text-muted-foreground">
         <span>样本 {cp.sample ?? "—"} 只</span>
         <span>翻红率 <b className="text-foreground">{rate(cp.positive_rate)}</b></span>
       </div>
@@ -139,13 +139,13 @@ export function LadderCard({ lg }: { lg: LadderGap }) {
     >
       <div className="flex flex-wrap items-end gap-1.5">
         {rows.map((r) => r.count != null ? (
-          <span key={r.board} className="rounded-md bg-selected px-2 py-1 text-[13px] font-semibold tabular-nums text-1">{r.board}板 × {r.count}</span>
+          <span key={r.board} className="rounded-md bg-selected px-2 py-1 text-sm font-semibold tabular-nums text-1">{r.board}板 × {r.count}</span>
         ) : (
-          <span key={r.board} className="rounded-md border border-dashed border-danger/50 px-2 py-1 text-[13px] font-semibold tabular-nums text-danger">{r.board}板 缺</span>
+          <span key={r.board} className="rounded-md border border-dashed border-danger/50 px-2 py-1 text-sm font-semibold tabular-nums text-danger">{r.board}板 缺</span>
         ))}
-        {!rows.length && <span className="text-[13px] text-muted-foreground">没有 2 板以上</span>}
+        {!rows.length && <span className="text-sm text-muted-foreground">没有 2 板以上</span>}
       </div>
-      <p className={cn("mt-3 border-t border-dashed border-border pt-2 text-[12px]", lg.continuous === false ? "text-danger" : "text-muted-foreground")}>
+      <p className={cn("mt-3 border-t border-dashed border-border pt-2 text-xs", lg.continuous === false ? "text-danger" : "text-muted-foreground")}>
         {ladderNote(lg)}
       </p>
     </Card>
@@ -170,7 +170,7 @@ export function CycleCard({ cy }: { cy: EmotionCycle }) {
         <Stat label={`起点 ${cy.trough_date ?? "—"}`} value={`第 ${cy.day_n ?? "—"} 天`} />
         <Stat label="涨停池周期分" value={finite(cy.current_score) != null ? finite(cy.current_score)!.toFixed(2) : "—"} valueClass={trendColor(cy.trend)} />
       </div>
-      <p className="mt-2 rounded-md bg-muted/40 px-2.5 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
+      <p className="mt-2 rounded-md bg-muted/40 px-2.5 py-1.5 text-micro leading-relaxed text-muted-foreground">
         启发式,不是精确周期划分。全市场压成一个数,而不同题材可能同时处在启动 / 高潮 / 退潮。
       </p>
       {series.length > 0 && (
@@ -188,15 +188,15 @@ export function CycleCard({ cy }: { cy: EmotionCycle }) {
           </div>
           <div className="mt-1 flex gap-1">
             {series.map((d, i) => (
-              <span key={d.date} className={cn("flex-1 text-center text-[9px] leading-tight tabular-nums",
-                d.date === cy.trough_date ? "font-bold text-danger" : i === series.length - 1 ? "font-bold text-foreground" : "text-muted-foreground/70")}>
+              <span key={d.date} className={cn("flex-1 text-center text-micro leading-tight tabular-nums",
+                d.date === cy.trough_date ? "font-bold text-danger" : i === series.length - 1 ? "font-bold text-foreground" : "text-3")}>
                 {d.date.slice(5).replace("-", "/")}
               </span>
             ))}
           </div>
         </div>
       )}
-      <p className="mt-1.5 text-[12px] text-muted-foreground">
+      <p className="mt-1.5 text-xs text-muted-foreground">
         近 {cy.window ?? "—"} 个交易日 · 距窗口低点第 {cy.day_n ?? "—"} 天
         {cy.trend && <> · <b className={trendColor(cy.trend)}>{cy.trend}</b></>}
         {finite(cy.pctile) != null && ` · 位于近 ${cy.window ?? "—"} 日区间 ${Math.round(finite(cy.pctile)! * 100)}% 分位`}
@@ -206,7 +206,7 @@ export function CycleCard({ cy }: { cy: EmotionCycle }) {
         </>}
       </p>
       {cy.requested_window != null && cy.window != null && cy.window < cy.requested_window && (
-        <p role="status" className="mt-1 text-[11px] text-warning">要的是 {cy.requested_window} 天,只取到 {cy.window} 天</p>
+        <p role="status" className="mt-1 text-micro text-warning">要的是 {cy.requested_window} 天,只取到 {cy.window} 天</p>
       )}
     </Card>
   );

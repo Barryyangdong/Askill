@@ -68,7 +68,7 @@ function useSubmit() {
 function MsgLine({ m, hide = false }: { m: Msg; hide?: boolean }) {
   if (!m) return null;
   // 后端的报错会带上股数(「卖出 300 股超过…」),隐私模式下按措辞遮
-  return <p role="status" className={cn("text-[12px]", m.ok ? "text-muted-foreground" : "text-destructive")}>{hide ? maskPrivateText(m.text) : m.text}</p>;
+  return <p role="status" className={cn("text-xs", m.ok ? "text-muted-foreground" : "text-destructive")}>{hide ? maskPrivateText(m.text) : m.text}</p>;
 }
 
 /**
@@ -119,14 +119,14 @@ function FillRows({ fills, hide, onChange }: { fills: FillDraft[]; hide: boolean
     <div className="space-y-1.5">
       {fills.map((f, i) => (
         <div key={i} className="flex flex-wrap items-center gap-1.5">
-          <span className={cn("w-9 rounded px-1.5 py-1 text-center text-[11px] font-bold", f.type === "buy" ? "bg-danger/15 text-danger" : "bg-success/15 text-success")}>
+          <span className={cn("w-9 rounded px-1.5 py-1 text-center text-micro font-bold", f.type === "buy" ? "bg-danger/15 text-danger" : "bg-success/15 text-success")}>
             {f.type === "buy" ? "买" : "卖"}
           </span>
-          <input type="date" aria-label={`第 ${i + 1} 笔成交日期`} value={f.date} onChange={(e) => set(i, { date: e.target.value })} className={cn(INPUT, "py-1 text-[12px]")} />
-          <input {...secret(hide)} inputMode="decimal" aria-label={`第 ${i + 1} 笔成交价`} placeholder="成交价" value={f.price} onChange={(e) => set(i, { price: e.target.value })} className={cn(INPUT, "w-24 py-1 text-[12px]")} />
-          <input {...secret(hide)} inputMode="numeric" aria-label={`第 ${i + 1} 笔股数`} placeholder="股数" value={f.shares} onChange={(e) => set(i, { shares: e.target.value })} className={cn(INPUT, "w-24 py-1 text-[12px]")} />
-          <input {...secret(hide)} inputMode="decimal" aria-label={`第 ${i + 1} 笔费用`} placeholder="费用(不填按费率估)" value={f.fee} onChange={(e) => set(i, { fee: e.target.value })} className={cn(INPUT, "w-36 py-1 text-[12px]")} />
-          <button type="button" aria-label={`删掉第 ${i + 1} 笔`} onClick={() => onChange(fills.filter((_, j) => j !== i))} className="p-1 text-muted-foreground/60 hover:text-destructive">
+          <input type="date" aria-label={`第 ${i + 1} 笔成交日期`} value={f.date} onChange={(e) => set(i, { date: e.target.value })} className={cn(INPUT, "py-1 text-xs")} />
+          <input {...secret(hide)} inputMode="decimal" aria-label={`第 ${i + 1} 笔成交价`} placeholder="成交价" value={f.price} onChange={(e) => set(i, { price: e.target.value })} className={cn(INPUT, "w-24 py-1 text-xs")} />
+          <input {...secret(hide)} inputMode="numeric" aria-label={`第 ${i + 1} 笔股数`} placeholder="股数" value={f.shares} onChange={(e) => set(i, { shares: e.target.value })} className={cn(INPUT, "w-24 py-1 text-xs")} />
+          <input {...secret(hide)} inputMode="decimal" aria-label={`第 ${i + 1} 笔费用`} placeholder="费用(不填按费率估)" value={f.fee} onChange={(e) => set(i, { fee: e.target.value })} className={cn(INPUT, "w-36 py-1 text-xs")} />
+          <button type="button" aria-label={`删掉第 ${i + 1} 笔`} onClick={() => onChange(fills.filter((_, j) => j !== i))} className="p-1 text-3 hover:text-destructive">
             <Trash2 className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -247,12 +247,12 @@ export function RecordForm({ today, playbooks, openShares, hide, act }: {
       <div role="group" aria-label="记哪一种" className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5">
         {([["fills", "有成交明细"], ["manual", "只记盈亏%"]] as const).map(([k, label]) => (
           <button key={k} type="button" disabled={partial || pending} aria-pressed={mode === k} onClick={() => { setMode(k); setMsg(null); }}
-            className={cn("rounded-md px-2.5 py-1 text-[12px]", mode === k ? "bg-selected font-medium text-1" : "text-muted-foreground hover:text-foreground")}>
+            className={cn("rounded-md px-2.5 py-1 text-xs", mode === k ? "bg-selected font-medium text-1" : "text-muted-foreground hover:text-foreground")}>
             {label}
           </button>
         ))}
       </div>
-      <p className="text-[11px] leading-relaxed text-muted-foreground">
+      <p className="text-micro leading-relaxed text-muted-foreground">
         {mode === "fills"
           ? "成交会写进「我的股票」的交易流水,盈亏按流水扣掉佣金、印花税、过户费算(费用不填就按页面底部的费率估);成交要改要删也去那里。"
           : "没有成交明细时用这个:只记一个盈亏百分比,参与胜率、平均每笔这些统计,不算金额、不进持仓。"}
@@ -267,30 +267,30 @@ export function RecordForm({ today, playbooks, openShares, hide, act }: {
       </div>
       <input aria-label="备注" value={note} onChange={(e) => setNote(e.target.value)} placeholder="当时为什么做这笔(复盘时最值钱的一栏)" className={cn(INPUT, "w-full")} />
       {open !== undefined && mode === "fills" && (
-        <p className="text-[11px] text-warning">这只股票还有 {hideIf(hide, sharesText(open))} 股没卖完:新成交会并进那一笔。</p>
+        <p className="text-micro text-warning">这只股票还有 {hideIf(hide, sharesText(open))} 股没卖完:新成交会并进那一笔。</p>
       )}
       {mode === "fills" && (
         <>
-          <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3 text-[12px]">
+          <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3 text-xs">
             <span className="font-semibold">计划退出</span>
-            <span className="text-[11px] text-muted-foreground">下单时就想好的价位(在险资金按计划止损算;事后补的会标出来)</span>
+            <span className="text-micro text-muted-foreground">下单时就想好的价位(在险资金按计划止损算;事后补的会标出来)</span>
             <label className="flex items-center gap-1.5">
               <span className="text-muted-foreground">亏到</span>
-              <input {...secret(hide)} inputMode="decimal" aria-label="计划止损价" value={stop} onChange={(e) => setStop(e.target.value)} placeholder="止损价" className={cn(INPUT, "w-24 py-1 text-right text-[12px]")} />
+              <input {...secret(hide)} inputMode="decimal" aria-label="计划止损价" value={stop} onChange={(e) => setStop(e.target.value)} placeholder="止损价" className={cn(INPUT, "w-24 py-1 text-right text-xs")} />
               <span className="text-muted-foreground">就走</span>
             </label>
             <label className="flex items-center gap-1.5">
               <span className="text-muted-foreground">赚到</span>
-              <input {...secret(hide)} inputMode="decimal" aria-label="计划目标价" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="目标价(可选)" className={cn(INPUT, "w-28 py-1 text-right text-[12px]")} />
+              <input {...secret(hide)} inputMode="decimal" aria-label="计划目标价" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="目标价(可选)" className={cn(INPUT, "w-28 py-1 text-right text-xs")} />
               <span className="text-muted-foreground">就走</span>
             </label>
           </div>
           <div className="space-y-2 border-t border-border pt-3">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[12px] font-semibold">成交明细</span>
-              <span className="text-[11px] text-muted-foreground">同一笔交易的几次买卖一起记(分批、隔日卖都行);中间卖光过的要分开记。</span>
-              <button type="button" onClick={() => setFills([...fills, emptyFill("buy", today)])} className="rounded border border-danger/40 px-2 py-0.5 text-[11px] text-danger hover:bg-danger/10">+ 买入</button>
-              <button type="button" onClick={() => setFills([...fills, emptyFill("sell", today)])} className="rounded border border-success/40 px-2 py-0.5 text-[11px] text-success hover:bg-success/10">+ 卖出</button>
+              <span className="text-xs font-semibold">成交明细</span>
+              <span className="text-micro text-muted-foreground">同一笔交易的几次买卖一起记(分批、隔日卖都行);中间卖光过的要分开记。</span>
+              <button type="button" onClick={() => setFills([...fills, emptyFill("buy", today)])} className="rounded border border-danger/40 px-2 py-0.5 text-micro text-danger hover:bg-danger/10">+ 买入</button>
+              <button type="button" onClick={() => setFills([...fills, emptyFill("sell", today)])} className="rounded border border-success/40 px-2 py-0.5 text-micro text-success hover:bg-success/10">+ 卖出</button>
             </div>
             <FillRows fills={fills} hide={hide} onChange={setFills} />
           </div>
@@ -350,20 +350,20 @@ export function TagEditor({ row, playbooks, hide, act, onDone }: { row: JournalR
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[12px] font-semibold">编辑标注</span>
+        <span className="text-xs font-semibold">编辑标注</span>
         <PlaybookSelect value={playbook} onChange={setPlaybook} playbooks={playbooks} />
         <PlannedToggle value={planned} onChange={setPlanned} />
-        <label className="flex items-center gap-1.5 text-[12px]">
+        <label className="flex items-center gap-1.5 text-xs">
           <span className="text-muted-foreground">止损</span>
-          <input {...secret(hide)} inputMode="decimal" aria-label="计划止损价" value={stop} onChange={(e) => setStop(e.target.value)} className={cn(INPUT, "w-24 py-1 text-right text-[12px]")} />
+          <input {...secret(hide)} inputMode="decimal" aria-label="计划止损价" value={stop} onChange={(e) => setStop(e.target.value)} className={cn(INPUT, "w-24 py-1 text-right text-xs")} />
         </label>
-        <label className="flex items-center gap-1.5 text-[12px]">
+        <label className="flex items-center gap-1.5 text-xs">
           <span className="text-muted-foreground">目标</span>
-          <input {...secret(hide)} inputMode="decimal" aria-label="计划目标价" value={target} onChange={(e) => setTarget(e.target.value)} className={cn(INPUT, "w-24 py-1 text-right text-[12px]")} />
+          <input {...secret(hide)} inputMode="decimal" aria-label="计划目标价" value={target} onChange={(e) => setTarget(e.target.value)} className={cn(INPUT, "w-24 py-1 text-right text-xs")} />
         </label>
       </div>
       <input aria-label="备注" value={note} onChange={(e) => setNote(e.target.value)} placeholder="备注" className={cn(INPUT, "w-full")} />
-      <p className="text-[11px] text-muted-foreground">清空的栏会被删掉。止损 / 目标改了会按今天重新记时间;建仓后才写的会标「事后补」。</p>
+      <p className="text-micro text-muted-foreground">清空的栏会被删掉。止损 / 目标改了会按今天重新记时间;建仓后才写的会标「事后补」。</p>
       <div className="flex flex-wrap items-center gap-3">
         <SubmitBtn busy={busy} onClick={submit}>保存</SubmitBtn>
         <button type="button" onClick={onDone} className={BTN_GHOST}>取消</button>
@@ -395,11 +395,11 @@ export function ManualEditor({ row, playbooks, act, onDone }: { row: JournalRow;
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[12px] font-semibold">改补记</span>
-        <input type="date" aria-label="日期" value={date} onChange={(e) => setDate(e.target.value)} className={cn(INPUT, "py-1 text-[12px]")} />
-        <input aria-label="简称" value={name} onChange={(e) => setName(e.target.value)} placeholder="简称" className={cn(INPUT, "w-28 py-1 text-[12px]")} />
+        <span className="text-xs font-semibold">改补记</span>
+        <input type="date" aria-label="日期" value={date} onChange={(e) => setDate(e.target.value)} className={cn(INPUT, "py-1 text-xs")} />
+        <input aria-label="简称" value={name} onChange={(e) => setName(e.target.value)} placeholder="简称" className={cn(INPUT, "w-28 py-1 text-xs")} />
         <PlaybookSelect value={playbook} onChange={setPlaybook} playbooks={playbooks} />
-        <input aria-label="盈亏%" value={pnl} onChange={(e) => setPnl(e.target.value)} placeholder="盈亏%" className={cn(INPUT, "w-24 py-1 text-[12px]")} />
+        <input aria-label="盈亏%" value={pnl} onChange={(e) => setPnl(e.target.value)} placeholder="盈亏%" className={cn(INPUT, "w-24 py-1 text-xs")} />
         <PlannedToggle value={planned} onChange={setPlanned} />
       </div>
       <input aria-label="备注" value={note} onChange={(e) => setNote(e.target.value)} placeholder="备注" className={cn(INPUT, "w-full")} />
@@ -423,27 +423,27 @@ export function AppendFill({ row, today, hide, act, onDone }: { row: JournalRow;
     if (await run(() => act({ action: "record", symbol: row.symbol, ...(row.name ? { name: row.name } : {}), fills: f.fills }), "已补上")) onDone();
   };
   return (
-    <div className="flex flex-wrap items-center gap-2 text-[12px]">
+    <div className="flex flex-wrap items-center gap-2 text-xs">
       <span className="font-semibold">补一笔成交</span>
       <span className="text-muted-foreground">现在还有 {hideIf(hide, sharesText(open))} 股</span>
       <div role="group" aria-label="买还是卖" className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5">
         {(["sell", "buy"] as const).map((v) => (
           <button key={v} type="button" aria-pressed={fill.type === v} onClick={() => setFill({ ...fill, type: v })}
-            className={cn("rounded-md px-2 py-1 text-[11px]", fill.type === v ? (v === "sell" ? "bg-success/15 text-success" : "bg-danger/15 text-danger") : "text-muted-foreground hover:text-foreground")}>
+            className={cn("rounded-md px-2 py-1 text-micro", fill.type === v ? (v === "sell" ? "bg-success/15 text-success" : "bg-danger/15 text-danger") : "text-muted-foreground hover:text-foreground")}>
             {v === "sell" ? "卖出" : "加仓"}
           </button>
         ))}
       </div>
-      <input type="date" aria-label="成交日期" value={fill.date} onChange={(e) => setFill({ ...fill, date: e.target.value })} className={cn(INPUT, "py-1 text-[12px]")} />
-      <input {...secret(hide)} inputMode="decimal" aria-label="成交价" placeholder="成交价" value={fill.price} onChange={(e) => setFill({ ...fill, price: e.target.value })} className={cn(INPUT, "w-24 py-1 text-[12px]")} />
-      <input {...secret(hide)} inputMode="numeric" aria-label="股数" placeholder="股数" value={fill.shares} onChange={(e) => setFill({ ...fill, shares: e.target.value })} className={cn(INPUT, "w-24 py-1 text-[12px]")} />
+      <input type="date" aria-label="成交日期" value={fill.date} onChange={(e) => setFill({ ...fill, date: e.target.value })} className={cn(INPUT, "py-1 text-xs")} />
+      <input {...secret(hide)} inputMode="decimal" aria-label="成交价" placeholder="成交价" value={fill.price} onChange={(e) => setFill({ ...fill, price: e.target.value })} className={cn(INPUT, "w-24 py-1 text-xs")} />
+      <input {...secret(hide)} inputMode="numeric" aria-label="股数" placeholder="股数" value={fill.shares} onChange={(e) => setFill({ ...fill, shares: e.target.value })} className={cn(INPUT, "w-24 py-1 text-xs")} />
       {fill.type === "sell" && open > 0 && (
-        <button type="button" onClick={() => setFill({ ...fill, shares: String(open) })} className="text-[11px] text-primary hover:underline">全部</button>
+        <button type="button" onClick={() => setFill({ ...fill, shares: String(open) })} className="text-micro text-primary hover:underline">全部</button>
       )}
-      <input {...secret(hide)} inputMode="decimal" aria-label="费用" placeholder="费用(可不填)" value={fill.fee} onChange={(e) => setFill({ ...fill, fee: e.target.value })} className={cn(INPUT, "w-28 py-1 text-[12px]")} />
+      <input {...secret(hide)} inputMode="decimal" aria-label="费用" placeholder="费用(可不填)" value={fill.fee} onChange={(e) => setFill({ ...fill, fee: e.target.value })} className={cn(INPUT, "w-28 py-1 text-xs")} />
       <SubmitBtn busy={busy} onClick={submit}>保存</SubmitBtn>
       <button type="button" onClick={onDone} className={BTN_GHOST}>取消</button>
-      <span className="text-[11px] text-muted-foreground/70">建仓日期和下单时写的计划止损都原样保留</span>
+      <span className="text-micro text-3">建仓日期和下单时写的计划止损都原样保留</span>
       <MsgLine m={msg} hide={hide} />
     </div>
   );
@@ -478,18 +478,18 @@ export function FeeSettings({ settings, act }: { settings: JournalSettings; act:
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-sm font-semibold">交易费率</h3>
-        {settings.fees_default && <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] text-warning">还在用初值</span>}
+        {settings.fees_default && <span className="rounded bg-warning/15 px-1.5 py-0.5 text-micro text-warning">还在用初值</span>}
       </div>
-      <p className="text-[11px] leading-relaxed text-muted-foreground">
+      <p className="text-micro leading-relaxed text-muted-foreground">
         所有盈亏都按净额算:毛盈亏 − 佣金 − 印花税 − 过户费。成交里填了实际费用的以那个为准,没填的按这里估(列表里标「费估」)。
         对高换手的短线打法,费用不是小数:一堆薄利交易扣完费可能接近持平甚至转亏。初值不是推荐值,改成自己券商的真实费率。
       </p>
       <div className="flex flex-wrap gap-3">
         {FEE_KEYS.map((k) => (
-          <label key={k} className="flex items-center gap-1.5 text-[12px]">
+          <label key={k} className="flex items-center gap-1.5 text-xs">
             <span className="text-muted-foreground">{settings.labels.fees[k]}</span>
             <input inputMode="decimal" aria-label={settings.labels.fees[k]} value={draft[k]} disabled={busy}
-              onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} className={cn(INPUT, "w-28 py-1 text-right text-[12px]")} />
+              onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} className={cn(INPUT, "w-28 py-1 text-right text-xs")} />
           </label>
         ))}
       </div>
@@ -498,7 +498,7 @@ export function FeeSettings({ settings, act }: { settings: JournalSettings; act:
         {!settings.fees_default && <button type="button" onClick={restore} disabled={busy} className={BTN_GHOST}>改回初值</button>}
         <MsgLine m={msg} />
       </div>
-      <p className="text-[11px] text-muted-foreground/70">万 2.5 填 0.00025;印花税 0.05% 填 0.0005;最低佣金按元填。</p>
+      <p className="text-micro text-3">万 2.5 填 0.00025;印花税 0.05% 填 0.0005;最低佣金按元填。</p>
     </div>
   );
 }
@@ -528,17 +528,17 @@ export function RulesEditor({ settings, act, onDone }: { settings: JournalSettin
   };
   return (
     <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
-      <p className="text-[11px] leading-relaxed text-muted-foreground">
+      <p className="text-micro leading-relaxed text-muted-foreground">
         这些数是<b className="text-foreground">你自己的规矩</b>,不是推荐值:资金量和打法不同,合理的数差得远。按自己的习惯填,系统只照着检查。
       </p>
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {RULE_KEYS.map((k) => (
-          <label key={k} className="flex items-center justify-between gap-2 text-[12px]">
+          <label key={k} className="flex items-center justify-between gap-2 text-xs">
             <span className="text-muted-foreground">{settings.labels.rules[k]}</span>
             <span className="flex items-center gap-1">
               <input inputMode="decimal" aria-label={settings.labels.rules[k]} value={draft[k]} disabled={busy}
-                onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} className={cn(INPUT, "w-20 py-1 text-right text-[12px]")} />
-              <span className="w-16 text-[11px] text-muted-foreground">{RULE_UNIT[k]}</span>
+                onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} className={cn(INPUT, "w-20 py-1 text-right text-xs")} />
+              <span className="w-16 text-micro text-muted-foreground">{RULE_UNIT[k]}</span>
             </span>
           </label>
         ))}
@@ -548,7 +548,7 @@ export function RulesEditor({ settings, act, onDone }: { settings: JournalSettin
         {!settings.rules_default && <button type="button" onClick={restore} disabled={busy} className={BTN_GHOST}>改回初值</button>}
         <MsgLine m={msg} />
       </div>
-      <p className="text-[11px] text-muted-foreground/70">
+      <p className="text-micro text-3">
         初值:{RULE_KEYS.map((k) => `${settings.labels.rules[k]} ${ruleValueText(k, settings.defaults.rules[k])}`).join(" · ")}
       </p>
     </div>
@@ -565,13 +565,13 @@ export function EquityBaseEditor({ value, hide, hint, act }: { value: number | n
     await run(() => act({ action: "settings", equity_base: v }), v === null ? "已清掉账户规模" : "已保存");
   };
   return (
-    <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2.5 text-[12px]">
+    <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2.5 text-xs">
       <span className="text-muted-foreground">账户规模(元)</span>
       <input {...secret(hide)} inputMode="decimal" aria-label="账户规模" value={draft} onChange={(e) => setDraft(e.target.value)}
-        placeholder="填了才有占比" className={cn(INPUT, "w-32 py-1 text-right text-[12px]")} />
+        placeholder="填了才有占比" className={cn(INPUT, "w-32 py-1 text-right text-xs")} />
       <SubmitBtn busy={busy} onClick={save}>保存</SubmitBtn>
       <MsgLine m={msg} hide={hide} />
-      {hint && <span className="text-[11px] text-muted-foreground">{hint}</span>}
+      {hint && <span className="text-micro text-muted-foreground">{hint}</span>}
     </div>
   );
 }

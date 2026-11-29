@@ -33,7 +33,7 @@ function CheckCell({ c }: { c: CandidateCheck | undefined }) {
   if (!c) return <td className="px-3 py-2 text-xs text-muted-foreground">—</td>;
   const meta = STATE_META[c.state];
   return <td className="px-3 py-2 align-top">
-    <span className={cn("inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[11px] leading-4", meta.tone)}>
+    <span className={cn("inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-micro leading-4", meta.tone)}>
       <StateIcon state={c.state} />{meta.label}
     </span>
     <span className="mt-0.5 block whitespace-nowrap text-xs tabular-nums text-muted-foreground">{c.shown}</span>
@@ -146,7 +146,7 @@ export function Candidates() {
 
         <div className="grid gap-x-5 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">
           {METRICS.map((m) => <fieldset key={m.id} className="min-w-0">
-            <legend className="mb-1.5 text-xs text-muted-foreground">{m.label}<span className="ml-1 text-muted-foreground/70">({m.unit})</span>{m.hint && <span className="ml-1.5 text-[11px] text-muted-foreground/70">{m.hint}</span>}</legend>
+            <legend className="mb-1.5 text-xs text-muted-foreground">{m.label}<span className="ml-1 text-3">({m.unit})</span>{m.hint && <span className="ml-1.5 text-micro text-3">{m.hint}</span>}</legend>
             <div className="flex items-center gap-2">
               <input type="text" inputMode="decimal" aria-label={`${m.label}下限`} placeholder="不限" value={form.ranges[m.id].min}
                 onChange={(e) => setRange(m.id, "min", e.target.value)} className={INPUT} />
@@ -232,7 +232,7 @@ export function Candidates() {
 
       {data.gaps.length > 0 && <GlassCard>
         <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold"><SearchX className="h-4 w-4 text-muted-foreground" />没取到的({data.gaps.length})</h2>
-        <p className="mb-2 text-[11px] text-muted-foreground">没取到的不算「不满足」,也不代表真的不符合。</p>
+        <p className="mb-2 text-micro text-muted-foreground">没取到的不算「不满足」,也不代表真的不符合。</p>
         <ul className="space-y-1 text-xs text-muted-foreground">{data.gaps.map((g) => <li key={g}>{g}</li>)}</ul>
       </GlassCard>}
     </div>}

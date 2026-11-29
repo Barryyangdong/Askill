@@ -382,14 +382,14 @@ export function MyReports() {
       />
 
       <div className="mb-4 grid gap-2 sm:grid-cols-2">
-        <div className="flex items-center gap-2 rounded-xl border border-primary/20 bg-layer px-3 py-2 text-xs text-foreground/80">
+        <div className="flex items-center gap-2 rounded-xl border border-primary/20 bg-layer px-3 py-2 text-xs text-2">
           <Search className="h-4 w-4 text-3" /> 正文已建立本地检索索引
         </div>
-        <div className="flex items-center gap-2 rounded-xl border border-primary/20 bg-layer px-3 py-2 text-xs text-foreground/80">
+        <div className="flex items-center gap-2 rounded-xl border border-primary/20 bg-layer px-3 py-2 text-xs text-2">
           <Bot className="h-4 w-4 text-3" /> AI 回答会标注研报 id 与页码
         </div>
       </div>
-      <p className="mb-4 text-[11px] leading-relaxed text-muted-foreground">
+      <p className="mb-4 text-micro leading-relaxed text-muted-foreground">
         隐私说明：原文件不会上传。材料任务只读取勾选文件；系统会根据目标自动选择处理方式。
         模型只会收到本轮需要的已提取正文或命中片段，正式报告保存在本机。
         未识别出代码的文件仍可在对话中检索。识别出的 A 股、港股、美股代码会用于归档分组、对话检索和同一标的个股研究的自动召回。
@@ -410,7 +410,7 @@ export function MyReports() {
 
         <textarea value={objective} onChange={(e) => setObjective(e.target.value)} disabled={taskBusy || busy || deleting} rows={3}
           maxLength={8000} placeholder="例如：找出这些研报中关于收入变化、原因和风险提示的原文段落"
-          className="w-full resize-y rounded-xl border border-border/70 bg-background/45 px-3 py-2.5 text-sm outline-none placeholder:text-muted-foreground/65 focus:border-primary/60 disabled:opacity-50" />
+          className="w-full resize-y rounded-xl border border-border/70 bg-background/45 px-3 py-2.5 text-sm outline-none placeholder:text-3 focus:border-primary/60 disabled:opacity-50" />
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-muted-foreground">已选 {selected.length} 份 · 由系统自动判断</p>
           <button type="button" onClick={() => void submitTask()} disabled={!selected.length || !objective.trim() || taskBusy || busy || deleting || !!deepRunId}
@@ -430,14 +430,14 @@ export function MyReports() {
           </p>
           <p className="mt-1 text-xs leading-5 text-muted-foreground">{routeDecision.reason}</p>
         </div>}
-        {taskNotice && <div className="mt-3 rounded-xl border border-warning/30 bg-warning/[0.06] p-3 text-sm text-foreground/80">{taskNotice}</div>}
+        {taskNotice && <div className="mt-3 rounded-xl border border-warning/30 bg-warning/[0.06] p-3 text-sm text-2">{taskNotice}</div>}
         {resultRun && <div className="mt-3 break-all text-sm"><JourneyLink className="text-primary underline" to={researchResultHref(resultRun)} context={{symbol: ""}}>打开本次研究进度与结果</JourneyLink><span className="ml-2">运行 ID：{resultRun}</span>{deepRunId === resultRun && !taskBusy && <button type="button" className="ml-3 text-primary underline" onClick={() => void retryDeep()}>重试查询原研究</button>}</div>}
         {linkedRun && !resultRun && <p role="alert" className="mt-3 text-sm text-warning">研究运行编号无效。</p>}
         <Link className="mt-3 inline-block text-xs text-primary underline" to="/tasks">在任务中心查找深研记录</Link>
         {taskError && <div className="mt-3 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{taskError}</div>}
         {taskAnswer && <div className="research-paper mt-4 rounded border border-border">
           <p className="mb-3 text-xs font-semibold text-muted-foreground">任务结果</p>
-          <div className="prose prose-sm dark:prose-invert max-w-none prose-blockquote:border-primary/40 prose-blockquote:text-foreground/85">
+          <div className="prose prose-sm dark:prose-invert max-w-none prose-blockquote:border-primary/40 prose-blockquote:text-1">
             <ReportAnswer content={taskAnswer} />
           </div>
         </div>}
@@ -471,7 +471,7 @@ export function MyReports() {
             <span className="text-sm font-medium">
               {busy ? "上传中…" : taskBusy ? "材料任务进行中，暂不能更换资料" : "把研报拖到这里，或点击选择文件"}
             </span>
-            <span className="text-xs text-muted-foreground/70">
+            <span className="text-xs text-3">
               支持 PDF / DOCX / TXT / MD / CSV，单个 ≤ 25MB，可一次多选
             </span>
           </button>
@@ -525,7 +525,7 @@ export function MyReports() {
       {!loaded&&!err ? <p role="status" className="py-8 text-center text-sm text-muted-foreground">正在读取本地资料库…</p> : reports.length === 0 ? (
         <GlassCard>
           <div className="flex flex-col items-center gap-2 py-10 text-center text-sm text-muted-foreground">
-            <FolderOpen className="h-8 w-8 text-muted-foreground/40" />
+            <FolderOpen className="h-8 w-8 text-3" />
           {err ? "资料列表未取得，请重试；这不代表资料库为空。" : "还没有归档的研报。把研报拖进上面的框，正文提取成功后就会进入本地资料库。"}
           </div>
         </GlassCard>
@@ -546,7 +546,7 @@ export function MyReports() {
                     <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium">{r.name}</p>
-                      <p className="text-[11px] text-muted-foreground/60">
+                      <p className="text-micro text-3">
                         {r.ext} · {fmtSize(r.size)} · {r.pages ? `${r.pages} 页 · ` : ""}{r.chars.toLocaleString()} 字 · {fmtDate(r.ts)}
                         {r.truncated ? " · 正文超长，已截取前 100 万字" : " · 已接入 Agent"}
                       </p>
@@ -557,7 +557,7 @@ export function MyReports() {
                     >预览</button>
                     <button
                       onClick={() => download(r)}
-                      className="shrink-0 text-muted-foreground/60 hover:text-1"
+                      className="shrink-0 text-3 hover:text-1"
                       title="下载"
                     >
                       <Download className="h-4 w-4" />
@@ -565,7 +565,7 @@ export function MyReports() {
                     <button
                       onClick={() => { previewSequence.current += 1; panelOrigin.current = "manual"; setPanel({ kind: "delete", report: r }); }}
                       disabled={taskBusy || busy || deleting}
-                      className="shrink-0 text-muted-foreground/50 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-35"
+                      className="shrink-0 text-3 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-35"
                       title="删除"
                     >
                       <Trash2 className="h-3.5 w-3.5" />

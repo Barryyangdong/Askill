@@ -184,7 +184,7 @@ export function AiComposer({
           发送
         </button>}
       </div>
-      {onStop && <p className="mt-2 text-[11px] text-muted-foreground">可先写下一问，当前回答结束后手动发送；草稿不会自动提交。</p>}
+      {onStop && <p className="mt-2 text-micro text-muted-foreground">可先写下一问，当前回答结束后手动发送；草稿不会自动提交。</p>}
     </div>
   );
 }

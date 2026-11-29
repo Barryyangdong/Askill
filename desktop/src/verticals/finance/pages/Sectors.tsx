@@ -43,7 +43,7 @@ export function Sectors() {
                 <div className="mb-1 flex items-center gap-2">
                   <h3 className="text-base font-bold">{s.label}</h3>
                   {s.hot && (
-                    <span className="inline-flex items-center gap-0.5 rounded bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                    <span className="inline-flex items-center gap-0.5 rounded bg-accent/15 px-1.5 py-0.5 text-micro font-medium text-accent">
                       <Flame className="h-3 w-3" /> 热门
                     </span>
                   )}
@@ -61,7 +61,7 @@ export function Sectors() {
         ))}
       </div>
 
-      <p className="mt-4 text-center text-xs text-muted-foreground/60">
+      <p className="mt-4 text-center text-xs text-3">
         共 {sectors.length} 个板块，其中 {hotCount} 个热门 · 这里只给研究方法，内容由你的 AI 查资料产出，每个数字都要写明来源
       </p>
       <Disclaimer />

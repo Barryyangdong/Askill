@@ -52,9 +52,9 @@ const DOSSIER_HINT = "多空双方拿到的是同一份接口实时拉取的数�
 export function DebateDossier({ progress, missing }: { progress: { title: string; ok: boolean }[]; missing: string[] }) {
   if (!progress.length && !missing.length) return null;
   return <div className="mt-4 border-t border-border/40 pt-3">
-    <p className="mb-2 text-[11px] text-muted-foreground">{DOSSIER_HINT}</p>
-    <div className="flex flex-wrap gap-x-4 gap-y-1.5">{progress.map(p => <span key={p.title} className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">{p.ok ? <CheckCircle2 className="h-3 w-3 text-3/70" /> : <Circle className="h-3 w-3 text-muted-foreground/40" />}{p.title}</span>)}</div>
-    {missing.length > 0 && <p className="mt-2 text-[11px] text-warning">资料限制：{missing.join("、")}（双方立论时不得臆测这部分）</p>}
+    <p className="mb-2 text-micro text-muted-foreground">{DOSSIER_HINT}</p>
+    <div className="flex flex-wrap gap-x-4 gap-y-1.5">{progress.map(p => <span key={p.title} className="inline-flex items-center gap-1 text-micro text-muted-foreground">{p.ok ? <CheckCircle2 className="h-3 w-3 text-3/70" /> : <Circle className="h-3 w-3 text-3" />}{p.title}</span>)}</div>
+    {missing.length > 0 && <p className="mt-2 text-micro text-warning">资料限制：{missing.join("、")}（双方立论时不得臆测这部分）</p>}
   </div>;
 }
 export function restoredDebateRounds(value: unknown, fallback: number): number {
@@ -74,7 +74,7 @@ export function restoredDebateRounds(value: unknown, fallback: number): number {
 function AuditBar({ a }: { a: DebateNumberAudit }) {
   if (!a.total && !a.badMath.length) return null;
   return (
-    <div className="mt-3 border-t border-border/40 pt-2 text-[11px]">
+    <div className="mt-3 border-t border-border/40 pt-2 text-micro">
       {a.badMath.length > 0 && (
         <div className="mb-1.5 rounded bg-error/[0.07] p-2">
           <Notice tone="error" className="font-semibold text-1">
@@ -435,7 +435,7 @@ export function Debate({ symbol, active = true, onBusy }: { symbol: string; acti
             <div className="mb-2 flex items-center gap-2">
               <Swords className="h-4 w-4 text-muted-foreground" />
               <span className="text-sm font-semibold">{s.label}</span>
-              <span className="ml-auto text-[11px] text-muted-foreground">{s.done ? "已完成" : s.status === "failed" ? "未完成" : s.status === "cancelled" ? "已中止" : running ? "生成预览 · 数字待复核" : "未确认完成"}</span>
+              <span className="ml-auto text-micro text-muted-foreground">{s.done ? "已完成" : s.status === "failed" ? "未完成" : s.status === "cancelled" ? "已中止" : running ? "生成预览 · 数字待复核" : "未确认完成"}</span>
             </div>
             {s.content ? <DebateReport content={s.content} /> : <p className="py-4 text-sm text-muted-foreground">{running && s.status === "running" ? "正在组织观点，正文返回后将在这里逐段显示…" : "这个环节没有返回可用正文。"}</p>}
             {s.audit && <AuditBar a={s.audit} />}
@@ -448,7 +448,7 @@ export function Debate({ symbol, active = true, onBusy }: { symbol: string; acti
       {stages.length === 0 && !running && (
         <GlassCard className="mt-4">
           <div className="flex flex-col items-center gap-2 py-10 text-center text-sm text-muted-foreground">
-            <Swords className="h-8 w-8 text-muted-foreground/40" />
+            <Swords className="h-8 w-8 text-3" />
             点「开始辩论」。后端会先拉一份客观事实底稿，再让多方 / 空方基于同一份数据互相质疑。
             <span className="text-xs">默认包含独立立论、交叉质询、回应修正与综合判断。</span>
           </div>

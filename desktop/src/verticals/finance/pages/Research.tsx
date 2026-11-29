@@ -448,9 +448,9 @@ export function Research() {
               <div className="form-toolbar-summary text-sm">
                 <span className="font-semibold">{stockName || chartSymbol}</span>
                 {stockName && <span className="font-mono text-xs text-muted-foreground">{chartSymbol}</span>}
-                {market && <span className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">{MARKET_CN[market]}</span>}
+                {market && <span className="rounded border border-border px-1.5 py-0.5 text-micro text-muted-foreground">{MARKET_CN[market]}</span>}
                 {q?.price != null && (
-                  <span className={cn("font-mono text-xs", q.change_pct == null ? "text-muted-foreground" : q.change_pct > 0 ? "text-danger" : q.change_pct < 0 ? "text-success" : "text-muted-foreground")}>
+                  <span className={cn("num text-xs", q.change_pct == null ? "text-muted-foreground" : q.change_pct > 0 ? "text-danger" : q.change_pct < 0 ? "text-success" : "text-muted-foreground")}>
                     {q.price}{q.change_pct != null && ` ${q.change_pct > 0 ? "+" : ""}${q.change_pct}%`}
                   </span>
                 )}
@@ -570,7 +570,7 @@ export function Research() {
         <GlassCard className="mb-4">
           <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
             <h3 className="font-semibold">{active.run_id}</h3>
-            <span className="rounded bg-muted/50 px-2 py-0.5 text-[11px]">{STATUS_CN[active.status] ?? active.status}</span>
+            <span className="rounded bg-muted/50 px-2 py-0.5 text-micro">{STATUS_CN[active.status] ?? active.status}</span>
             {active.evidence_count !== null && <span className="text-xs text-muted-foreground">证据 {active.evidence_count} 条</span>}
             {active.calculation_count !== null && <span className="text-xs text-muted-foreground">计算 {active.calculation_count} 项</span>}
           </div>

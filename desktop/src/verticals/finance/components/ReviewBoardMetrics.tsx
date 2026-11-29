@@ -89,14 +89,14 @@ export function ReviewBoardMetrics({ day, revision }: { day: string; revision: n
     animation: false,
     color: [palette.primary, palette.fall, palette.rise, "#c58b20"],
     grid: { left: 42, right: 41, top: 51, bottom: 26 },
-    legend: { top: 4, itemWidth: 10, itemHeight: 7, textStyle: { color: palette.text, fontSize: 10 } },
+    legend: { top: 4, itemWidth: 10, itemHeight: 7, textStyle: { color: palette.text, fontSize: 11 } },
     tooltip: { trigger: "axis", backgroundColor: palette.tooltipBg, textStyle: { color: palette.tooltipText } },
     xAxis: { type: "category", data: trend.map(row => row.date.slice(5)),
-      axisLabel: { color: palette.text, fontSize: 10, hideOverlap: true }, axisLine: { lineStyle: { color: palette.axis } } },
+      axisLabel: { color: palette.text, fontSize: 11, hideOverlap: true }, axisLine: { lineStyle: { color: palette.axis } } },
     yAxis: [
-      { type: "value", axisLabel: { color: palette.text, fontSize: 10, formatter: "{value}%" },
+      { type: "value", axisLabel: { color: palette.text, fontSize: 11, formatter: "{value}%" },
         splitLine: { lineStyle: { color: palette.grid, type: "dashed" } } },
-      { type: "value", min: 0, minInterval: 1, axisLabel: { color: palette.text, fontSize: 10, formatter: "{value} 板" }, splitLine: { show: false } },
+      { type: "value", min: 0, minInterval: 1, axisLabel: { color: palette.text, fontSize: 11, formatter: "{value} 板" }, splitLine: { show: false } },
     ],
     series: [
       { name: "炸板率", values: trend.map(row => row.m?.failure_rate), axis: 0 },
@@ -140,14 +140,14 @@ export function ReviewBoardMetrics({ day, revision }: { day: string; revision: n
           <dt className="text-xs text-muted-foreground">{stat.key}</dt>
           <dd className={cn("mt-1 text-base font-semibold tabular-nums", (stat.signed ?? 0) > 0 ? "text-danger" : (stat.signed ?? 0) < 0 ? "text-success" : "")}>{stat.value}</dd>
           {stat.sample !== undefined && stat.total != null && stat.sample < stat.total &&
-            <p className="text-[10px] text-muted-foreground">样本 {stat.sample} / {stat.total}</p>}
+            <p className="text-micro text-muted-foreground">样本 {stat.sample} / {stat.total}</p>}
         </div>)}
       </dl>
       <dl className="mt-2 grid grid-cols-3 gap-1.5">
         {current.ladder.map((row, i) => <div key={periods[i]} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 rounded border border-border/60 px-2 py-1 text-xs">
           <dt className="text-muted-foreground">{periods[i]}</dt>
           <dd className="font-semibold tabular-nums">{row.count}</dd>
-          {i > 0 && <span className="text-[10px] text-muted-foreground">晋级 {percent(row.promotion)}</span>}
+          {i > 0 && <span className="text-micro text-muted-foreground">晋级 {percent(row.promotion)}</span>}
         </div>)}
       </dl>
     </> : <p role="status" className="py-4 text-xs text-muted-foreground">
@@ -157,10 +157,10 @@ export function ReviewBoardMetrics({ day, revision }: { day: string; revision: n
       <h4 className="text-xs text-muted-foreground">近 15 个交易日</h4>
       {anyTrend ? <EChart option={option} height={206} />
         : <p role="status" className="py-4 text-xs text-muted-foreground">{loading.trend ? "正在读取历史打板指标…" : "历史打板指标暂未取得。"}</p>}
-      {anyTrend && missingDates.length > 0 && <p className="text-[11px] leading-5 text-muted-foreground">
+      {anyTrend && missingDates.length > 0 && <p className="text-micro leading-5 text-muted-foreground">
         {missingDates.join("、")} 未取得当日数据。
       </p>}
-      {anyTrend && partialDates.length > 0 && <p className="text-[11px] leading-5 text-muted-foreground">
+      {anyTrend && partialDates.length > 0 && <p className="text-micro leading-5 text-muted-foreground">
         {partialDates.join("、")} 部分指标缺数据。
       </p>}
     </div>

@@ -198,7 +198,7 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
                   <CalendarClock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1">{shown(c.statement)}</span>
                   <span className="font-mono text-xs text-muted-foreground">{fmtDate(c.due) || "未定日期"}</span>
-                  <span className="rounded bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground">{verdictLabel(c.type, c.status)}</span>
+                  <span className="rounded bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground">{verdictLabel(c.type, c.status)}</span>
                 </div>
               ))}
             </div>
@@ -212,7 +212,7 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
                 <div key={c.id} className="flex flex-wrap items-baseline gap-2 border-b border-border/30 py-1.5 text-sm last:border-0">
                   <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-destructive/80" />
                   <span className="min-w-0 flex-1">{shown(c.statement)}</span>
-                  <span className="rounded bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground">{verdictLabel(c.type, c.status)}</span>
+                  <span className="rounded bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground">{verdictLabel(c.type, c.status)}</span>
                 </div>
               ))}
             </div>
@@ -280,7 +280,7 @@ export function ThesisRecordView({ record: t, hide, disabled = false, onUpdate }
   return <article id={`observation-${t.id}`} tabIndex={-1} className="scroll-mt-20 rounded border border-border bg-muted/20 p-3 focus:outline focus:outline-1 focus:outline-primary">
     <div className="flex flex-wrap items-baseline gap-2">
       <span className="font-medium">{shown(t.title)}</span>
-      <span className="rounded bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground">{THESIS_STATUS_LABEL[String(t.status ?? "")] ?? shown(t.status)}</span>
+      <span className="rounded bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground">{THESIS_STATUS_LABEL[String(t.status ?? "")] ?? shown(t.status)}</span>
       {fmtDate(t.review_by) && <span className="text-xs text-muted-foreground">复核 {fmtDate(t.review_by)}</span>}
     </div>
     {t.statement ? <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">{shown(t.statement)}</p> : null}

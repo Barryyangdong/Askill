@@ -211,9 +211,9 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
                           showAdjacent(index + (e.key === "ArrowDown" ? 1 : -1));
                         }}>{label}</button>
                         : <JourneyLink context={origin} to={href} className="font-semibold text-primary">{label}</JourneyLink>}
-                      <small className="block font-mono text-[10px] text-muted-foreground">{stock.code}</small>
-                      {historical && <small className="block whitespace-nowrap text-[10px] text-muted-foreground" title={`最近涨停 ${historical.lastHit}，窗口内 ${historical.hitDays} 个交易日涨停`}>{historical.lastHit.slice(5)} · {historical.hitDays}日</small>}
-                      {linked && role && <span className="rounded bg-selected px-1 text-[10px] text-1">{role}</span>}
+                      <small className="block font-mono text-micro text-muted-foreground">{stock.code}</small>
+                      {historical && <small className="block whitespace-nowrap text-micro text-muted-foreground" title={`最近涨停 ${historical.lastHit}，窗口内 ${historical.hitDays} 个交易日涨停`}>{historical.lastHit.slice(5)} · {historical.hitDays}日</small>}
+                      {linked && role && <span className="rounded bg-selected px-1 text-micro text-1">{role}</span>}
                     </td>
                     <td className="whitespace-nowrap px-1 text-right">
                       <span className={cn(sample && sample.boards === highest && highest > 1 && "font-semibold text-warning")}>
