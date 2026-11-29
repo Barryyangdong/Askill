@@ -89,6 +89,28 @@ class TestLimitRules:
         assert not S.is_limit_down_row({"code": "600001", "name": "ST甲", "ret": -5.0}, "2026-10-09")
         assert not S.is_limit_down_row({"code": "600000"})
 
+    def test_limit_prices_round_half_up_to_cent(self):
+        """跌停价与涨停价同一算法:前收 ×(1±限幅),Decimal 四舍五入到分(审查 D #6)。"""
+        assert S.limit_prices(1.50, "600001", "ST甲", "2026-05-08") == (1.43, 1.58)
+        assert S.limit_prices(1.05, "600000", "", "2026-10-09") == (0.95, 1.16)
+        assert S.limit_prices(1.04, "600000", "", "2026-10-09") == (0.94, 1.14)
+        assert S.limit_prices(1.15, "600000", "", "2026-10-09")[1] == 1.27, "浮点 1.15×1.1=1.2649… 也要进到 1.27"
+
+    def test_low_price_and_st_limit_down_by_price(self):
+        """低价股和 ST 的跌停跌幅不到「限幅 − 0.3」:按跌停价逐分比较,不能按跌幅漏掉。"""
+        def row(code, name, prev, close):
+            return {"code": code, "name": name, "close": close, "ret": (close / prev - 1) * 100}
+        assert S.is_limit_down_row(row("600001", "ST甲", 1.50, 1.43), "2026-05-08"), "ST 跌 4.67% 是跌停"
+        assert S.is_limit_down_row(row("600000", "", 1.05, 0.95), "2026-10-09"), "1.05 → 0.95 跌 9.52% 是跌停"
+        assert S.is_limit_down_row(row("600000", "", 1.04, 0.94), "2026-10-09"), "1.04 → 0.94 跌 9.62% 是跌停"
+        assert not S.is_limit_down_row(row("600000", "", 1.04, 0.95), "2026-10-09"), "差一分没到跌停价"
+        assert S.is_limit_up_row(row("600000", "", 1.04, 1.14), "2026-10-09") is True, "没有涨停价时按前收推出的涨停价比"
+        assert S.is_limit_up_row(row("600000", "", 1.04, 1.13), "2026-10-09") is False
+
+    def test_limit_down_prefers_pool_membership(self):
+        assert S.is_limit_down_row({"code": "600000", "ret": -3.0}, dt_codes={"600000"})
+        assert not S.is_limit_down_row({"code": "600000", "ret": -10.0}, dt_codes=set())
+
 
 class TestBoardLabel:
     """反包票要写「N天M板」,不能被东财连板数 = 1 抹成「1板」(欢瑞世纪 2026-07-31)。两种写法都认。"""

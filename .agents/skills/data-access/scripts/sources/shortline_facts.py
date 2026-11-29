@@ -56,8 +56,8 @@ def loss_effect(date: str, prev: Optional[str] = None) -> dict:
                 "available": True, "prev_date": prev, "source": "settled", **S.settled_cov(date, n),
                 "deep_loss_5_count": len(deep5), "deep_loss_5_rate": round(len(deep5) / n, 3),
                 "deep_loss_7_count": sum(1 for r in got if r["ret"] <= -7),
-                # 定稿记录没有跌停价,按各自制度的跌幅上限判
-                "limit_down_count": sum(1 for r in got if S.is_limit_down_row(r, date)),
+                # 有当天跌停池按池;没有就按反推昨收算出的跌停价逐分比(低价股、ST 不再漏)
+                "limit_down_count": sum(1 for r in got if S.is_limit_down_row(r, date, {x["code"] for x in today["dt"]} if today is not None else None)),
                 "worst": round(min(r["ret"] for r in got), 2),
                 "market_limit_down": len(today["dt"]) if today is not None else None,
                 "prev_broken_recovery": None,   # 需要昨日炸板股,定稿记录不含

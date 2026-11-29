@@ -17,6 +17,7 @@ import re
 import sys
 import unicodedata
 from datetime import datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Callable, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -173,20 +174,47 @@ def is_limit_up_ret(ret: float, code: Any, name: Any = "", day: Optional[str] = 
     return ret >= limit_pct(code, name, day) - tol
 
 
+def limit_prices(prev_close: float, code: Any, name: Any = "", day: Optional[str] = None) -> tuple[float, float]:
+    """(跌停价, 涨停价):前收 ×(1 ± 限幅),Decimal 四舍五入到分 —— 与回测引擎 ``_exchange_band`` 同一算法。
+    浮点里 1.15 × 1.1 = 1.2649…,会舍成 1.26,交易所是 1.27。"""
+    pct = Decimal(str(limit_pct(code, name, day))) / 100
+    pc, cent = Decimal(str(prev_close)), Decimal("0.01")
+    return (float((pc * (1 - pct)).quantize(cent, ROUND_HALF_UP)), float((pc * (1 + pct)).quantize(cent, ROUND_HALF_UP)))
+
+
+def _prev_close_of(row: dict) -> Optional[float]:
+    """由收盘价和(原始精度的)涨跌幅反推昨收,取到分;推不出返回 None。"""
+    close, ret = row.get("close"), row.get("ret")
+    if not isinstance(close, (int, float)) or not isinstance(ret, (int, float)) or close <= 0 or ret <= -100:
+        return None
+    prev = round(close / (1 + ret / 100), 2)
+    return prev if prev > 0 else None
+
+
 def is_limit_up_row(row: dict, day: Optional[str] = None) -> Optional[bool]:
-    """这一行当天涨停了吗:优先「现价 == 涨停价」,缺价格时按制度推定;涨跌幅也没有就是不知道。"""
+    """这一行当天涨停了吗:优先「现价 == 涨停价」;没给涨停价时按反推的昨收算涨停价逐分比;都不行才按制度推定;
+    涨跌幅也没有就是不知道。"""
     close, limit = row.get("close"), row.get("limit_price")
     if isinstance(close, (int, float)) and isinstance(limit, (int, float)) and limit > 0:
         # 按分比:差一分钱(10.99 对 11.00)就是没封住。原来 abs(差) < 0.011 会把差一分算成涨停
         return round(close * 100) == round(limit * 100)
+    prev = _prev_close_of(row)
+    if prev is not None:
+        return round(close * 100) == round(limit_prices(prev, row.get("code", ""), row.get("name", ""), day)[1] * 100)
     ret = row.get("ret")
     if ret is None:
         return None
     return is_limit_up_ret(ret, row.get("code", ""), row.get("name", ""), day)
 
 
-def is_limit_down_row(row: dict, day: Optional[str] = None) -> bool:
-    """按这只票自己的制度判跌停(留 0.3 个点余量)。统一 -9.8% 会把 20cm 跌 12% 也算成跌停。"""
+def is_limit_down_row(row: dict, day: Optional[str] = None, dt_codes: Optional[set] = None) -> bool:
+    """这一行当天跌停了吗(审查 D #6):有当天跌停池就以池为准;否则按反推的昨收算跌停价、和收盘价逐分比;
+    都没有才按「跌幅 ≤ −(限幅 − 0.3)」推定。原来只按跌幅推定,低价股(前收 1.04 → 0.94 只跌 9.6%)和 ST 会漏。"""
+    if dt_codes is not None:
+        return row.get("code") in dt_codes
+    prev = _prev_close_of(row)
+    if prev is not None:
+        return round(row["close"] * 100) == round(limit_prices(prev, row.get("code", ""), row.get("name", ""), day)[0] * 100)
     ret = row.get("ret")
     if ret is None:
         return False
