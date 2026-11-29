@@ -227,7 +227,7 @@ export function ThemeTreeView({ t, onOpenThemes }: { t?: ThemeTree; onOpenThemes
     <Section
       icon={Network}
       title={onOpenThemes ? "当日题材" : "题材事件树"}
-      action={onOpenThemes && <button type="button" onClick={() => onOpenThemes()} className="ml-auto text-xs text-primary hover:underline">查看题材复盘</button>}
+      action={onOpenThemes && <button type="button" onClick={() => onOpenThemes()} className="ml-auto text-xs text-2 underline-offset-2 hover:text-1 hover:underline">查看题材复盘</button>}
       hint={"按涨停原因题材聚合(公开涨停揭秘或问财,源站归因非公司确认),不是行业分类 —— 「兵装重组」「间接投资长鑫科技」"
         + "这类事件在行业分类里找不到。每行按复盘顺序摆:昨日反馈 → 几点首封 → 扩散几只 → 梯队多高 → 炸了几个。"}
       available={t?.available}
@@ -242,7 +242,7 @@ export function ThemeTreeView({ t, onOpenThemes }: { t?: ThemeTree; onOpenThemes
             {themes.map((n) => (
               <div key={n.tag} className="border-b border-border/40 pb-2 last:border-0 last:pb-0">
                 <div className="flex flex-wrap items-center gap-2 text-sm">
-                  {onOpenThemes ? <button type="button" className="font-semibold text-primary hover:underline" onClick={() => onOpenThemes(n.tag)}>{n.tag}</button>
+                  {onOpenThemes ? <button type="button" className="font-semibold text-1 underline-offset-2 hover:underline" onClick={() => onOpenThemes(n.tag)}>{n.tag}</button>
                     : <span className="font-semibold">{n.tag}</span>}
                   <span className={cn("rounded px-1.5 py-0.5 text-micro font-bold", STATE_TONE[n.state] || "bg-muted text-muted-foreground")}>{n.state}</span>
                   <span className="tabular-nums text-muted-foreground">
@@ -298,7 +298,7 @@ export function Themes({ ts }: { ts?: ThemeStructure }) {
           <div className="flex items-end gap-1.5">
             {timeline.map((x) => (
               <div key={x.slot} className="flex-1 text-center">
-                <div className="mx-auto w-full rounded-t bg-primary/60" style={{ height: `${Math.max(3, ((finite(x.count) ?? 0) / maxSlot) * 44)}px` }} />
+                <div className="mx-auto w-full rounded-t bg-flat/50" style={{ height: `${Math.max(3, ((finite(x.count) ?? 0) / maxSlot) * 44)}px` }} />
                 <div className="mt-1 text-micro tabular-nums text-foreground">{x.count}</div>
                 <div className="text-micro leading-tight text-muted-foreground">{x.slot}</div>
               </div>
@@ -311,7 +311,7 @@ export function Themes({ ts }: { ts?: ThemeStructure }) {
           <div key={t.sector} className="flex items-center gap-2 text-xs tabular-nums">
             <span className="w-20 shrink-0 truncate font-semibold" title={t.sector}>{t.sector}</span>
             <span className="flex gap-0.5">
-              {Array.from({ length: Math.min(t.limit_up, 12) }).map((_, i) => <span key={i} className="h-3 w-1.5 rounded-sm bg-primary/70" />)}
+              {Array.from({ length: Math.min(t.limit_up, 12) }).map((_, i) => <span key={i} className="h-3 w-1.5 rounded-sm bg-up/60" />)}
             </span>
             <span className="shrink-0 text-muted-foreground">
               {t.limit_up}只 · 最高{t.highest}板

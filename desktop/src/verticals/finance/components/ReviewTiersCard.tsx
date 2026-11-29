@@ -9,8 +9,8 @@ import { cn } from "@/lib/utils";
 
 const BTN = "inline-flex items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50";
 const TIER_STYLE = {
-  mainline: { tone: "gold", panel: "border-warning/25 border-l-warning/70 bg-warning/5" },
-  today: { tone: "blue", panel: "border-primary/25 border-l-primary/60 bg-layer" },
+  mainline: { tone: "gold", panel: "border-line border-l-up/70 bg-layer" },
+  today: { tone: "blue", panel: "border-line border-l-line-strong bg-layer" },
   scattered: { tone: "neutral", panel: "border-border/60 bg-muted/15" },
   single: { tone: "neutral", panel: "border-border/60 bg-muted/15" },
 } as const satisfies Record<TierId, { tone: "gold" | "blue" | "neutral"; panel: string }>;

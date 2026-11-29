@@ -156,7 +156,7 @@ function DragonList({ day, revision, trend }: PageProps & { trend: TrendState })
       aria-sort={current ? (sort.ascending ? "ascending" : "descending") : "none"}>
       <button type="button" className="inline-flex items-center gap-1 hover:text-foreground"
         onClick={() => setSort({ field, ascending: current && !sort.ascending })}>
-        {children}<ArrowDownUp aria-hidden="true" className={cn("h-3 w-3", current ? "text-primary" : "opacity-50")} />
+        {children}<ArrowDownUp aria-hidden="true" className={cn("h-3 w-3", current ? "text-1" : "opacity-50")} />
       </button>
     </th>;
   }

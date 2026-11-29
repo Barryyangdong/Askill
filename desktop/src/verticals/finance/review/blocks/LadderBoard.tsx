@@ -19,6 +19,7 @@ const CALIBER = "板数 = 东财涨停池的连板数;断板后又涨停(反包)
   + "灰色删除线 = 昨天在下一层、今天没接上的,悬停看去向:跌停 / 炸板(盘中封过又打开)/ 没涨停。"
   + "同一层按首次封板时间从早到晚排;「炸N」= 当天开板 N 次。题材是同花顺涨停揭秘的编辑归因。";
 const FIRST_SHOWN = 30;
+const FELL_SHOWN = 6;
 
 function stockTitle(s: LadderStock): string {
   const tags = safeArray<string>(s.tags).filter(Boolean);
@@ -68,7 +69,10 @@ function LevelColumn({ lv, prevOk, step, first }: { lv: LadderLevel; prevOk: boo
       {stocks.length === 0 && fell.length === 0 ? <p className="px-2 py-1.5 text-caption text-3">断层</p> : (
         <ul className={cn("ladder-chips", first && "ladder-chips-first")}>
           {shown.map(s => <StockBadge key={s.code} s={s} />)}
-          {fell.map(f => <FellBadge key={`fell-${f.code}`} f={f} />)}
+          {fell.slice(0, FELL_SHOWN).map(f => <FellBadge key={`fell-${f.code}`} f={f} />)}
+          {fell.length > FELL_SHOWN && <li className="ladder-chip ladder-chip-fell" title={fell.slice(FELL_SHOWN).map(f => `${f.name} ${f.outcome}${f.ret != null ? ` ${signed(f.ret)}` : ""}`).join("\n")}>
+            <span className="truncate">另 {fell.length - FELL_SHOWN} 只断板</span>
+          </li>}
         </ul>
       )}
       {first && stocks.length > FIRST_SHOWN && (

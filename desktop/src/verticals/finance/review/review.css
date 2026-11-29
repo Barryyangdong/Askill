@@ -25,10 +25,10 @@ a.stock-name:hover, button.stock-name:hover, .stock-name:is(a, button):focus-vis
 .review-band { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 @media (max-width: 1280px) { .review-band { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 640px) { .review-band, .review-index-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.band-pct { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; min-width: 0; }
-.band-pct-track { position: relative; display: block; width: 28px; height: 2px; background: hsl(var(--bg-3)); overflow: hidden; }
+.band-pct-line { position: absolute; left: 12px; right: 12px; bottom: 6px; height: 2px; background: hsl(var(--bg-3)); overflow: hidden; }
 .band-pct-fill { position: absolute; inset: 0 auto 0 0; background: hsl(var(--text-3)); }
-.band-pct-extreme { background: hsl(var(--warn)); }
+.band-pct-extreme { background: hsl(var(--text-1)); }
+.review-band .metric-strip-cell { padding-bottom: 14px; }
 
 /* 章节标题收一档，图标 16px */
 .review-chapter > h2 { font-size: var(--fs-title); font-weight: 600; }

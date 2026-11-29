@@ -53,7 +53,7 @@ function AlertList({ kind, rows, loading, problem, filtered }: {
         </p>}
         {kind === "disclosures" && row.title && <p className="mt-1">
           {row.url && /^https:\/\/(?:www|static)\.cninfo\.com\.cn\//.test(row.url)
-            ? <a href={row.url} target="_blank" rel="noreferrer" className="text-primary hover:underline">{row.title}</a> : row.title}
+            ? <a href={row.url} target="_blank" rel="noreferrer" className="text-1 underline-offset-2 hover:underline">{row.title}</a> : row.title}
         </p>}
         {kind === "monitor" && <p className="mt-1 tabular-nums text-muted-foreground">监控期 {row.start} — {row.end}</p>}
       </li>)}

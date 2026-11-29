@@ -82,8 +82,8 @@ export const REVIEW_SECTIONS: SectionDef[] = [
     { key: "today", render: (_d, s) => s.emotion },
   ] },
   { id: "relay", title: "涨停与接力", icon: Layers3, blocks: [
-    { key: "metrics", render: d => dated(d, day => <ReviewBoardMetrics key={day} day={day} revision={d.refreshNonce} />) },
     { key: "ladder", render: (_d, s) => s.ladder },
+    { key: "metrics", render: d => dated(d, day => <ReviewBoardMetrics key={day} day={day} revision={d.refreshNonce} />) },
     { key: "lianban", render: d => <LianbanTable short={d.R.short} page={d.page} /> },
     { key: "seal", render: (_d, s) => s.seal },
     { key: "broken", render: d => dated(d, day => <ReviewBrokenPool key={day} day={day} revision={d.refreshNonce} />) },

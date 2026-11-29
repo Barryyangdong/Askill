@@ -92,7 +92,7 @@ export function PromotionCard({ pr }: { pr: Promotion }) {
           <div key={name} className="flex items-center gap-2 text-xs">
             <span className="w-20 shrink-0 text-muted-foreground">{name}</span>
             <div className="h-1.5 flex-1 overflow-hidden rounded-xs bg-muted">
-              {finite(t.rate) != null && <div className="h-full rounded-xs bg-primary" style={{ width: `${Math.round(finite(t.rate)! * 100)}%` }} />}
+              {finite(t.rate) != null && <div className="h-full rounded-xs bg-flat/70" style={{ width: `${Math.round(finite(t.rate)! * 100)}%` }} />}
             </div>
             <span className="w-24 shrink-0 text-right tabular-nums">{t.promoted}/{t.base}({rate(t.rate)})</span>
           </div>
@@ -181,7 +181,7 @@ export function CycleCard({ cy }: { cy: EmotionCycle }) {
               return (
                 <div key={d.date}
                   title={`${d.date} 情绪分 ${sc ?? "—"}|涨停 ${d.limit_up ?? "—"} 家|最高 ${d.highest_consec ?? "—"} 板`}
-                  className={cn("flex-1 rounded-t", sc == null ? "bg-muted" : d.date === cy.trough_date ? "bg-danger" : "bg-primary/50")}
+                  className={cn("flex-1 rounded-t", sc == null ? "bg-muted" : d.date === cy.trough_date ? "bg-danger" : "bg-flat/50")}
                   style={sc == null ? undefined : { height: `${Math.max(6, Math.round(sc * 100))}%` }} />
               );
             })}

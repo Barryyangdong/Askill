@@ -20,7 +20,7 @@ function ResultList({ items }: { items: ItemResult[] }) {
 function CheckNotice({ message, retry }: { message: string; retry: () => void }) {
   return <div className="flex flex-wrap items-center gap-3">
     <p role="status">{message}</p>
-    <button type="button" className="text-xs text-primary hover:underline" onClick={retry}>重新读取</button>
+    <button type="button" className="text-xs text-2 underline-offset-2 hover:text-1 hover:underline" onClick={retry}>重新读取</button>
   </div>;
 }
 
@@ -65,7 +65,7 @@ export function ReviewCheckSummary({ day, refreshNonce, onOpen }: { day: string;
   return <section ref={section} className="glass p-4 text-sm">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="font-semibold">昨日条件验证</h3>
-      <button type="button" onClick={onOpen} className="text-xs text-primary hover:underline">写下次日验证条件</button>
+      <button type="button" onClick={onOpen} className="text-xs text-2 underline-offset-2 hover:text-1 hover:underline">写下次日验证条件</button>
     </header>
     <div className="mt-3 space-y-2">
       {nearby ? <CheckData key={day} day={day} refreshNonce={refreshNonce} />

@@ -43,15 +43,15 @@ function BandDelta({ c }: { c: Cell }) {
   </span>;
 }
 
-function PercentileBar({ p }: { p: number | null }) {
-  if (p == null) return <span className="band-pct" aria-hidden="true" />;
+/** 20 日分位：标签行右侧写数，格子底部一条 2px 细条；两头（≥85% / ≤15%）细条用正文色 */
+function PercentileTag({ p }: { p: number | null }) {
+  if (p == null) return null;
+  return <span className="num shrink-0 text-micro text-3" title={`近 20 个交易日分位 ${Math.round(p * 100)}%(比这么多比例的日子高或持平)`}>20日 {Math.round(p * 100)}%</span>;
+}
+function PercentileLine({ p }: { p: number | null }) {
+  if (p == null) return null;
   const extreme = p >= 0.85 || p <= 0.15;
-  return (
-    <span className="band-pct" title={`近 20 个交易日分位 ${Math.round(p * 100)}%(比这么多比例的日子高或持平)`}>
-      <span className="band-pct-track"><span className={cn("band-pct-fill", extreme && "band-pct-extreme")} style={{ width: `${Math.max(3, Math.round(p * 100))}%` }} /></span>
-      <span className="num text-micro text-3">{Math.round(p * 100)}</span>
-    </span>
-  );
+  return <span className="band-pct-line" aria-hidden="true"><span className={cn("band-pct-fill", extreme && "band-pct-extreme")} style={{ width: `${Math.max(2, Math.round(p * 100))}%` }} /></span>;
 }
 
 export function MetricBand({ data }: { data: ReviewData }) {
@@ -111,18 +111,18 @@ export function MetricBand({ data }: { data: ReviewData }) {
     <div className="panel metric-strip review-band mb-2" role="group" aria-label="收盘指标带">
       {cells.map(c => {
         const body = <>
-          <p className="truncate text-micro text-2" title={c.hint}>{c.label}</p>
+          <p className="flex items-baseline justify-between gap-2 text-micro text-2"><span className="truncate" title={c.hint}>{c.label}</span><PercentileTag p={c.percentile} /></p>
           {(!c.ready && loading) ? <div className="mt-1.5"><Skeleton shape="metric" /></div> : <>
             <div className="mt-1 truncate text-metric font-semibold leading-tight text-1">{c.value}</div>
-            <div className="mt-0.5 flex items-center justify-between gap-2 truncate text-caption">
+            <div className="mt-0.5 truncate text-caption">
               {c.sub && c.cur == null ? c.sub : <BandDelta c={c} />}
-              <PercentileBar p={c.percentile} />
             </div>
+            <PercentileLine p={c.percentile} />
           </>}
         </>;
         return c.href
-          ? <a key={c.key} href={c.href} className="metric-strip-cell block hover:bg-layer">{body}</a>
-          : <div key={c.key} className="metric-strip-cell">{body}</div>;
+          ? <a key={c.key} href={c.href} className="metric-strip-cell relative block hover:bg-layer">{body}</a>
+          : <div key={c.key} className="metric-strip-cell relative">{body}</div>;
       })}
     </div>
   );
