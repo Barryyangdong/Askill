@@ -4,6 +4,7 @@ import { exchangeHeadline, yiText } from "@/lib/marketReview";
 import { readHistoricalBreadth, peekHistoricalBreadth } from "@/lib/historicalBreadth";
 import { readLimits } from "@/components/ReviewMarketCharts";
 import type { RotationTheme } from "./types";
+import { Num } from "@/components/ui/Num";
 
 export function ThemeMarketClose({ day, revision }: { day: string; revision: number }) {
   const [breadth, setBreadth] = useState(() => peekHistoricalBreadth(day));
@@ -24,13 +25,13 @@ export function ThemeMarketClose({ day, revision }: { day: string; revision: num
   const record = breadth?.date === day ? breadth : null;
   const market = exchangeHeadline(record) ?? record;
   const counts = limits?.date === day ? limits : null;
-  return <section className="glass space-y-3 p-4" aria-label="当日大盘">
-    <header className="flex items-baseline justify-between"><h3>当日大盘</h3><time className="text-xs text-muted-foreground">{day}</time></header>
+  return <section className="glass space-y-3 p-3" aria-label="当日大盘">
+    <header className="flex items-baseline justify-between"><h3>当日大盘</h3><time className="num text-xs text-3">{day}</time></header>
     <dl className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
-      <div><dt>上涨 / 下跌</dt><dd className="mt-1 num text-base"><b className="text-danger">{market?.up ?? "—"}</b> / <b className="text-success">{market?.down ?? "—"}</b></dd></div>
-      <div><dt>涨停 / 跌停</dt><dd className="mt-1 num text-base">{counts?.up ?? record?.limitUp ?? "—"} / {counts?.down ?? record?.limitDown ?? "—"}</dd></div>
-      <div><dt>沪深京成交额</dt><dd className="mt-1 whitespace-nowrap num text-sm">{yiText(market?.amount ?? null)}</dd></div>
-      <div><dt>市场涨跌面</dt><dd className="mt-1 text-base">{market?.label || "—"}</dd></div>
+      <div><dt className="text-micro text-2">上涨 / 下跌</dt><dd className="mt-1 text-title font-semibold"><Num value={market?.up} digits={0} colorBy="up" /><span className="mx-1 text-3">/</span><Num value={market?.down} digits={0} colorBy="down" /></dd></div>
+      <div><dt className="text-micro text-2">涨停 / 跌停</dt><dd className="mt-1 text-title font-semibold"><Num value={counts?.up ?? record?.limitUp} digits={0} colorBy="up" /><span className="mx-1 text-3">/</span><Num value={counts?.down ?? record?.limitDown} digits={0} colorBy="down" /></dd></div>
+      <div><dt className="text-micro text-2">沪深京成交额</dt><dd className="mt-1 whitespace-nowrap num text-title font-semibold">{yiText(market?.amount ?? null)}</dd></div>
+      <div><dt className="text-micro text-2">市场涨跌面</dt><dd className="mt-1 text-title font-semibold">{market?.label || "—"}</dd></div>
     </dl>
     {error && <p role="status" className="text-xs text-muted-foreground">{error}</p>}
   </section>;

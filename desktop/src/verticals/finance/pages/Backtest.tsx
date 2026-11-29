@@ -204,7 +204,7 @@ function BacktestWorkspace() {
             </button>
           </div>
           <p className="mt-2 text-center text-micro text-3">可以离开或刷新页面，任务在后台继续；完整结果保留在任务中心，报告由服务端归档。</p>
-          {archiveError && <p className="mt-2 text-center text-xs text-destructive">{archiveError}</p>}
+          {archiveError && <p className="mt-2 text-center text-xs text-destructive err-icon">{archiveError}</p>}
         </div>
       </GlassCard>
 

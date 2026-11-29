@@ -53,7 +53,7 @@ export function WeeklyCompareButton() {
       {state.kind === "busy" && <p role="status" className="text-micro text-muted-foreground">{state.text}</p>}
       {state.kind === "saved" && <p role="status" className="text-micro text-1">已存进<Link to="/notes" className="underline">研究记录</Link>：{state.count} 只股票（只在本机）</p>}
       {state.kind === "empty" && <p role="status" className="max-w-sm text-right text-micro text-muted-foreground">{state.text}</p>}
-      {state.kind === "error" && <p role="alert" className="max-w-sm text-right text-micro text-destructive">{state.text}</p>}
+      {state.kind === "error" && <p role="alert" className="max-w-sm text-right text-micro text-destructive err-icon">{state.text}</p>}
     </div>
   );
 }

@@ -30,12 +30,13 @@ import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { PERSONAL_DATA_WITHHELD, hideIf, maskPrivateText } from "@/lib/privacy";
 import { PERSONAL_TRADES_TO_AI } from "@/lib/brand";
 import { currencyLabel } from "@/lib/marketSymbol";
+import { signClass } from "@/components/ui/numFormat";
 
 const REFRESH_MS = 30 * 60 * 1000; // 每半小时自动刷新
 const TRADES_SHOWN = 30;
 // 🔴 容 null:行情拉不到时这些是 null,显示「—」而不是 0 —— 0 会看着像"正好不赚不亏"
 const pnlColor = (v: number | null) =>
-  v == null ? "text-3" : v > 0 ? "text-danger" : v < 0 ? "text-success" : "text-muted-foreground";
+  signClass(v);
 const fmt = (v: number | null) => (v == null ? "—" : v.toLocaleString("zh-CN", { maximumFractionDigits: 2 }));
 // 单价类（现价/成本/清仓价）最多 4 位小数：ETF/基金常见 3-4 位，截断成 2 位会与市值/盈亏对不上账
 const fmtPx = (v: number | null) => (v == null ? "—" : v.toLocaleString("zh-CN", { maximumFractionDigits: 4 }));
@@ -284,13 +285,13 @@ export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
             {migration.migrated.length > 0 && <p>已把 {migration.migrated.length} 条旧持有记录转成「期初持仓」流水，数量和成本照旧；没写建立日期的按今天记，可以删掉重记。</p>}
             {migration.removed_stale.length > 0 && <p>删掉了 {migration.removed_stale.length} 条旧持有记录（已转成流水的，或你确认不要的）。</p>}
             {migration.backup && <p className="mt-1">改动前的原文件备份在数据目录的 <span className="font-mono">{migration.backup}</span>，里面有恢复说明。</p>}
-            {migration.failed.map((f) => <p key={f.position_id} className="mt-1 text-destructive">{f.symbol}：{show(f.why)}</p>)}
+            {migration.failed.map((f) => <p key={f.position_id} className="mt-1 text-destructive err-icon">{f.symbol}：{show(f.why)}</p>)}
           </div>
         </div>
       )}
 
       {data?.migration_error && (
-        <p role="alert" className="mb-4 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
+        <p role="alert" className="mb-4 text-xs alert-error">
           旧持有记录这次没能自动转成流水：{show(data.migration_error)}。下次打开会再试；在那之前这些记录仍算持有，但不进下面的持仓明细。
         </p>
       )}
@@ -474,7 +475,7 @@ export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
       </div>
 
       {err && (
-        <div className="mb-4 flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+        <div className="mb-4 flex items-center gap-2 text-sm alert-error">
           <AlertCircle className="h-4 w-4 shrink-0" /> {err}
         </div>
       )}

@@ -169,7 +169,7 @@ export function Candidates() {
       </form>
     </GlassCard>
 
-    {error && <p role="alert" className="mb-4 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-xs text-destructive">{error}</p>}
+    {error && <p role="alert" className="mb-4 text-xs alert-error">{error}</p>}
     {loading && !data && <p role="status" className="mb-4 text-sm text-muted-foreground">正在取数…指数成分股要分批取行情,第一次可能要十几秒到半分钟。</p>}
 
     {data && <div className="space-y-5">

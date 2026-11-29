@@ -152,7 +152,7 @@ function TradeTable({ v, env, hide, act }: { v: Ready; env: Load<EnvView>; hide:
   return (
     <Panel title={`逐笔(${v.rows.length} 笔)`} hint="入场日新的在前。成交要改要删去「我的股票」的交易流水;这里改的是打法、备注、止损这些标注。"
       actions={<Link to="/my-stocks?tab=hold" className="text-xs text-primary hover:underline">去改成交流水</Link>}>
-      {msg && <p role="status" className="mb-2 text-xs text-destructive">{msg}</p>}
+      {msg && <p role="status" className="mb-2 text-xs text-destructive err-icon">{msg}</p>}
       <div className="overflow-x-auto">
         <table className="w-full min-w-[880px] text-xs tabular-nums">
           <thead>

@@ -9,6 +9,7 @@ import { shortTime } from "@/lib/chatSources";
 import { cn } from "@/lib/utils";
 import { createReviewCache } from "../shortline/reviewCache";
 import { ReviewBadge } from "./ReviewBadge";
+import { signClass } from "@/components/ui/numFormat";
 
 type Balance = { buy: number | null; sell: number | null; net: number | null };
 type Seat = Balance & { name: string; seat?: string };
@@ -70,7 +71,8 @@ function useDragonData<T>(day: string, revision: number, read: (day: string, ref
 }
 
 const number = (v: number | null | undefined) => typeof v === "number" && Number.isFinite(v) ? v : null;
-const signColor = (v: number | null | undefined) => (v ?? 0) > 0 ? "text-danger" : (v ?? 0) < 0 ? "text-success" : "text-muted-foreground";
+/** 涨跌着色统一走 numFormat.signClass（0 和缺数 = 平盘色） */
+const signColor = (v: number | null | undefined) => signClass(v);
 function amount(v: number | null | undefined, signed = false) {
   const n = number(v);
   if (n === null) return "—";

@@ -11,6 +11,7 @@ import { pctSigned } from "@/lib/perfView";
 import { hideIf } from "@/lib/privacy";
 import { parseReplay, replayOption, type ReplayGroup, type ReplayResult, type ReplayScenario } from "@/lib/replayView";
 import { cn } from "@/lib/utils";
+import { signClass } from "@/components/ui/numFormat";
 
 /** 回放要逐只取十几年的日线，只在点按钮时跑；同一组持仓半小时内记住结果，离开页面再回来不用重跑。 */
 const CACHE_MS = 30 * 60 * 1000;
@@ -70,7 +71,8 @@ export function useScenarioReplay(holdings: Holding[]): ScenarioReplayState {
 }
 
 // 红涨绿跌；没有数是灰色
-const tone = (v: number | null) => (v == null ? "text-muted-foreground" : v > 0 ? "text-danger" : v < 0 ? "text-success" : "");
+/** 涨跌着色统一走 numFormat.signClass（0 和缺数 = 平盘色） */
+const tone = (v: number | null) => signClass(v);
 const moneySigned = (v: number | null) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`);
 const share = (v: number | null) => (v == null ? "—" : `${(v * 100).toFixed(1)}%`);
 

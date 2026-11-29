@@ -100,7 +100,7 @@ export function XrayBanner({ x, onOpen }: { x: PortfolioXrayState; onOpen: () =>
   }
   const shown = open ? x.breaches : x.breaches.slice(0, 3);
   return (
-    <div role="status" className="mb-4 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2.5 text-sm">
+    <div role="status" className="mb-4 text-sm alert-warn">
       <div className="flex items-center gap-2 font-medium">
         <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
         持仓体检：{x.breaches.length} 项超过你设的提醒线
@@ -168,7 +168,7 @@ function ThresholdEditor({ value, onChange }: { value: XrayThresholds; onChange:
       <p className="mt-2 text-micro leading-5 text-muted-foreground">
         提醒线由你自己定，留空就不提醒这一项。起点值只是方便第一次用，不是我们的建议；超线只说明数字超过了你设的线，不代表好坏。
       </p>
-      {err && <p role="alert" className="mt-1 text-xs text-destructive">{err}</p>}
+      {err && <p role="alert" className="mt-1 text-xs text-destructive err-icon">{err}</p>}
     </div>
   );
 }

@@ -152,7 +152,7 @@ export function Calendar() {
       {data && <span className="ml-auto text-2">{data.window.from} 至 {data.window.to}(北京时间)· 自选和持仓共 {data.symbols.length} 只</span>}
     </div>
 
-    {error && <p role="alert" className="mb-4 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-xs text-destructive">{error}</p>}
+    {error && <p role="alert" className="mb-4 text-xs alert-error">{error}</p>}
     {!data && !error && <p role="status" className="text-sm text-muted-foreground">正在取数…第一次要逐只查,自选多时需要十几秒到半分钟。</p>}
 
     <CalendarTargets hide={hide} revision={verdicts?.generated_at??''}/>

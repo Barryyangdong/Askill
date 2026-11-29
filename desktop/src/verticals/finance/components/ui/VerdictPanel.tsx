@@ -74,7 +74,7 @@ function DueRow({ it, today, onSaved, hide }: { hide: boolean; it: VerdictItem; 
           <button type="button" disabled={busy} onClick={() => { setChoice(null); setErr(""); }} className={cn(BTN, "text-muted-foreground")}>取消</button>
         </div>
       </div>}
-    {err && <p role="alert" className="mt-2 text-xs text-destructive">{err}</p>}
+    {err && <p role="alert" className="mt-2 text-xs text-destructive err-icon">{err}</p>}
   </li>;
 }
 
@@ -132,7 +132,7 @@ export function VerdictPanel({ data, error, onChanged, loading=false, onRetry, h
           <button type="button" disabled={busyId === j.id} onClick={() => void reopen(j.id, j.record)} className={cn(BTN, "shrink-0 self-start text-muted-foreground")}>改回待判</button>
         </li>)}</ul>
       </div>}
-      {err && <p role="alert" className="mt-2 text-xs text-destructive">{err}</p>}
+      {err && <p role="alert" className="mt-2 text-xs text-destructive err-icon">{err}</p>}
     </GlassCard>
     </fieldset>
   </>;

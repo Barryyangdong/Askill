@@ -430,11 +430,11 @@ export function MyReports() {
           </p>
           <p className="mt-1 text-xs leading-5 text-muted-foreground">{routeDecision.reason}</p>
         </div>}
-        {taskNotice && <div className="mt-3 rounded-xl border border-warning/30 bg-warning/[0.06] p-3 text-sm text-2">{taskNotice}</div>}
+        {taskNotice && <div className="mt-3 text-sm text-2 alert-warn">{taskNotice}</div>}
         {resultRun && <div className="mt-3 break-all text-sm"><JourneyLink className="text-primary underline" to={researchResultHref(resultRun)} context={{symbol: ""}}>打开本次研究进度与结果</JourneyLink><span className="ml-2">运行 ID：{resultRun}</span>{deepRunId === resultRun && !taskBusy && <button type="button" className="ml-3 text-primary underline" onClick={() => void retryDeep()}>重试查询原研究</button>}</div>}
         {linkedRun && !resultRun && <p role="alert" className="mt-3 text-sm text-warning">研究运行编号无效。</p>}
         <Link className="mt-3 inline-block text-xs text-primary underline" to="/tasks">在任务中心查找深研记录</Link>
-        {taskError && <div className="mt-3 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{taskError}</div>}
+        {taskError && <div className="mt-3 text-sm alert-error">{taskError}</div>}
         {taskAnswer && <div className="research-paper mt-4 rounded border border-border">
           <p className="mb-3 text-xs font-semibold text-muted-foreground">任务结果</p>
           <div className="prose prose-sm dark:prose-invert max-w-none prose-blockquote:border-primary/40 prose-blockquote:text-1">
@@ -494,9 +494,9 @@ export function MyReports() {
       </GlassCard>
 
       {citationError && <div role="alert" className="mb-4 text-sm text-destructive">{citationError} <button type="button" className="underline" onClick={() => void load()}>重新读取列表</button></div>}
-      {downloadError && <div role="alert" className="mb-4 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{downloadError.message} <button type="button" className="ml-2 underline" onClick={() => void download(downloadError.report)}>重试下载</button></div>}
+      {downloadError && <div role="alert" className="mb-4 text-sm alert-error">{downloadError.message} <button type="button" className="ml-2 underline" onClick={() => void download(downloadError.report)}>重试下载</button></div>}
       {err && (
-        <div className="mb-4 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+        <div className="mb-4 text-sm alert-error">
           {err} <button type="button" className="ml-2 underline" onClick={()=>void load()}>重新读取列表</button>
         </div>
       )}
@@ -512,11 +512,11 @@ export function MyReports() {
           <p className="mb-3 text-xs text-muted-foreground">本地提取的正文，不保留原文件版式；完整文件可下载查看。{panel.truncated ? "内容较长，此处仅显示前 10 万字或已提取部分。" : ""}</p>
           {panel.page && <p className="mb-2 text-xs text-1">引用指向第 {panel.page} 页，正文加载后将定位到对应页。</p>}
           <button type="button" onClick={() => void download(panel.report)} className="mb-3 text-sm text-primary">下载完整原文件</button>
-          {panel.downloadError && <p role="alert" className="mb-3 text-sm text-destructive">{panel.downloadError}</p>}
+          {panel.downloadError && <p role="alert" className="mb-3 text-sm text-destructive err-icon">{panel.downloadError}</p>}
           {panel.error ? <p role="alert">{panel.error} <button type="button" className="ml-2 underline" onClick={()=>void preview(panel.report,panel.page,panelOrigin.current ?? "manual")}>重新读取正文</button></p> : panel.text === undefined ? <p role="status">正在读取正文…</p> : <ReportText key={panel.report.id} text={panel.text} page={panel.page} />}
         </> : <>
           <p className="mb-4 text-sm">将从本地资料库移除这份研报及正文索引，此操作不可撤销。</p>
-          {panel.error && <p role="alert" className="mb-3 text-sm text-destructive">{panel.error}</p>}
+          {panel.error && <p role="alert" className="mb-3 text-sm text-destructive err-icon">{panel.error}</p>}
           <button type="button" disabled={deleting} onClick={() => void remove(panel.report)} className="rounded-lg bg-destructive/15 px-3 py-2 text-destructive">{deleting ? "删除中…" : "确认删除"}</button>
         </>}
       </dialog>}

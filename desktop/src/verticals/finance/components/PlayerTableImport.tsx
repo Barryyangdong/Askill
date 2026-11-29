@@ -118,7 +118,7 @@ function TableEditor({onPreview,busy,match,membership,draftId,onNew}:ImportProps
         <button type="button" className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-40" disabled={busy || (!table && Boolean(raw.trim()))} onClick={()=>void collect(false)}>预览这批选手</button>
       </div>
     </div>}
-    {error && <p role="alert" className="mt-2 text-xs text-destructive">{error}</p>}
+    {error && <p role="alert" className="mt-2 text-xs text-destructive err-icon">{error}</p>}
     {(raw || staged) && <div className="mt-2 flex gap-3 text-xs">
       <button type="button" className="text-primary" onClick={onNew}>保留草稿并新建</button>
       <button type="button" onClick={()=>{if(window.confirm('丢弃这份草稿的全部暂存页和当前文本？')){discardPlayerTableDraft(membership,match.matchId,draftId);onNew();}}}>丢弃这份草稿</button>

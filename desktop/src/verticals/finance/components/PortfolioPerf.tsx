@@ -8,6 +8,7 @@ import { ApiError, backend } from "@/lib/backend";
 import type { Trade } from "@/lib/holdings";
 import { parsePerf, pctSigned, perfOption, type PerfGroup, type PerfResult } from "@/lib/perfView";
 import { hideIf } from "@/lib/privacy";
+import { signClass } from "@/components/ui/numFormat";
 
 /** 同一份流水半小时内不重算：历史价格一天才变一次，没必要每次进页面都重取几年的日线。 */
 const CACHE_MS = 30 * 60 * 1000;
@@ -63,7 +64,8 @@ export function usePortfolioPerf(trades: readonly Trade[]): PortfolioPerfState {
 }
 
 // 红涨绿跌；没有数是灰色
-const tone = (v: number | null) => (v == null ? "text-muted-foreground" : v > 0 ? "text-danger" : v < 0 ? "text-success" : "");
+/** 涨跌着色统一走 numFormat.signClass（0 和缺数 = 平盘色） */
+const tone = (v: number | null) => signClass(v);
 const money = (v: number | null) => (v == null ? "—" : v.toLocaleString("zh-CN", { maximumFractionDigits: 2 }));
 const moneySigned = (v: number | null) => (v == null ? "—" : `${v > 0 ? "+" : ""}${money(v)}`);
 
@@ -111,7 +113,7 @@ function GroupView({ g, hide, palette }: { g: PerfGroup; hide: boolean; palette:
         </>
       )}
       {g.warnings.length > 0 && (
-        <ul role="status" className="mb-3 space-y-1 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
+        <ul role="status" className="mb-3 space-y-1 text-xs alert-warn">
           {g.warnings.map((w) => <li key={w} className="flex gap-1.5"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />{w}</li>)}
         </ul>
       )}

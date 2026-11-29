@@ -20,6 +20,7 @@ import {api,type Announcement} from '../lib/api';
 import {chartEvents} from '../lib/chartEvents';
 import {Link} from 'react-router-dom';
 import { ChartCache, chartRequest, currentChart, intelEntry, looksLikeAShare, type Period, type Adjust } from "../lib/chartRequest";
+import { signClass } from "@/components/ui/numFormat";
 
 // Memory-only, bounded reuse. Never persist quote data or cache failures.
 const chartCache = new ChartCache<KlineResult>();
@@ -127,7 +128,7 @@ export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, 
   const aShare = view ? view.market === "a_share" : aShareCode;
   const s = view?.series;
   const last = s ? s.dates.length - 1 : -1;
-  const tone = (x: number | null | undefined) => (x == null || x === 0 ? "" : x > 0 ? "text-danger" : "text-success");
+  const tone = (x: number | null | undefined) => signClass(x);
 
   return (
     <GlassCard className="mb-4">

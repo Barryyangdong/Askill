@@ -60,8 +60,8 @@ export function QuickAiConnect({ onDismiss, storageStatus }: { onDismiss: () => 
         </div>
         <h2 id="quick-ai-title" className="mt-5 text-2xl font-semibold">请接入AI</h2>
         <p id="quick-ai-description" className="mt-2 text-sm leading-6 text-muted-foreground">选择已有订阅，点击即可测试接入。连接成功后，直接开始研究。</p>
-        {storageStatus === "broken" && <p role="alert" className="mt-3 text-xs text-destructive">原有配置无法读取，请重新接入；测试失败不会覆盖原配置。</p>}
-        {storageStatus === "unavailable" && <p role="alert" className="mt-3 text-xs text-destructive">浏览器阻止了本地存储。请允许此页面保存配置后再连接。</p>}
+        {storageStatus === "broken" && <p role="alert" className="mt-3 text-xs text-destructive err-icon">原有配置无法读取，请重新接入；测试失败不会覆盖原配置。</p>}
+        {storageStatus === "unavailable" && <p role="alert" className="mt-3 text-xs text-destructive err-icon">浏览器阻止了本地存储。请允许此页面保存配置后再连接。</p>}
         <div className="mt-6 space-y-2">
           {OPTIONS.map(({ provider, label, detail }) => (
             <button key={provider} type="button" data-connect-provider={provider} disabled={Boolean(busy) || storageStatus === "unavailable"}
@@ -74,7 +74,7 @@ export function QuickAiConnect({ onDismiss, storageStatus }: { onDismiss: () => 
         </div>
         <p className="mt-3 text-micro leading-5 text-muted-foreground">测试会发送一条简短探针，使用所选订阅额度，不读取私人研究资料。</p>
         {busy && <p role="status" className="mt-3 text-sm text-1">正在实测连接，请稍候…</p>}
-        {error && <p role="alert" className="mt-3 rounded-lg border border-destructive/25 bg-destructive/5 p-3 text-sm leading-6 text-destructive">{error} 可到其他接入方式查看登录与安装说明。</p>}
+        {error && <p role="alert" className="mt-3 text-sm leading-6 alert-error">{error} 可到其他接入方式查看登录与安装说明。</p>}
         <Link to="/settings" onClick={dismiss} className="mt-5 flex items-center justify-between rounded-xl border border-border px-4 py-3 text-sm hover:bg-muted/50">
           <span>其他接入方式<span className="mt-1 block text-xs text-muted-foreground">DeepSeek、MiMo 等 API · 登录与安装帮助</span></span><ArrowRight className="h-4 w-4" />
         </Link>

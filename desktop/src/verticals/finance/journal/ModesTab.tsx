@@ -62,7 +62,7 @@ function Editor({ draft, playbooks, act, onDone }: { draft: Draft; playbooks: re
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" onClick={save} disabled={busy} className={BTN}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}保存</button>
         <button type="button" onClick={onDone} className={BTN_GHOST}>取消</button>
-        {msg && <p role="status" className="text-xs text-destructive">{msg}</p>}
+        {msg && <p role="status" className="text-xs text-destructive err-icon">{msg}</p>}
       </div>
     </div>
   );
@@ -141,7 +141,7 @@ export function ModesTab({ modes, playbooks, act }: { modes: Modes; playbooks: r
       hint="打法改过之后,改动前后的统计不能混在一起算:混了那个平均数谁都用不上。写下来并带版本,业绩就能按版本分段,回答「上次那个改动到底是好是坏」;也给「按计划」一个具体的参照。胜率不算持平,和「自我体检」同一口径。"
       actions={!editing && <button type="button" onClick={() => setEditing(blank(playbooks[0] ?? ""))} className={BTN}>+ 新建模式卡</button>}>
       {editing && <div className="mb-3"><Editor key={editing.card_id ?? "new"} draft={editing} playbooks={playbooks} act={act} onDone={() => setEditing(null)} /></div>}
-      {msg && <p role="status" className="mb-2 text-xs text-destructive">{msg}</p>}
+      {msg && <p role="status" className="mb-2 text-xs text-destructive err-icon">{msg}</p>}
       {!modes.available ? <p className="text-xs text-muted-foreground">{modes.reason}。</p> : (
         <div className="space-y-3">
           <p className="text-micro leading-relaxed text-muted-foreground">{modes.note}</p>

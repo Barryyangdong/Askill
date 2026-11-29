@@ -194,7 +194,7 @@ export function AiConsole({ open, onClose, send, configured, copy, renderReplyAc
 
       {!configured ? (
         <div className="flex-1 space-y-3 overflow-auto p-4 text-sm">
-          <div className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-xs text-muted-foreground">
+          <div className="text-xs text-muted-foreground alert-warn">
             {copy.notice}
           </div>
           {renderSetup?.()}

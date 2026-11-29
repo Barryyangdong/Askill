@@ -59,9 +59,9 @@ function readBars(day: string, symbol: string) {
   }), rows => rows.length ? 3600000 : 60000);
 }
 
-function useBars(day: string, members: readonly Member[], selected?: string, showBenchmark = false) {
+function useBars(day: string, members: readonly Member[], selected?: string, showBenchmark = false, limit = sampleLimit) {
   const all = [...new Set(members.map(m => ticker(m.code)).filter((s): s is string => s !== null))];
-  const codes = selected ? [ticker(selected)].filter((s): s is string => s !== null) : all.slice(0, sampleLimit);
+  const codes = selected ? [ticker(selected)].filter((s): s is string => s !== null) : all.slice(0, limit);
   const symbols = showBenchmark || codes.length ? [reference, ...codes].join(",") : "";
   const key = day + ":" + symbols;
   const [result, setResult] = useState<{ key: string; rows: Record<string, Candle[]>; loading: boolean } | null>(null);
@@ -102,8 +102,9 @@ export function themePriceMetrics(bars: Candle[], benchmark: Candle[]): Price {
   return { close, change: change(1), return10: change(10), return20: change(20) };
 }
 
+/** 成分股不分页、整表可滚动，所以行情要取全（上限 200 只，3 路并发，按日缓存） */
 export function useThemePrices(day: string, members: readonly Member[]) {
-  const { rows, loading } = useBars(day, members);
+  const { rows, loading } = useBars(day, members, undefined, false, 200);
   const byCode: Record<string, Price> = {};
   for (const [symbol, bars] of Object.entries(rows))
     if (symbol !== reference) byCode[symbol.slice(2)] = themePriceMetrics(bars, rows[reference] ?? []);

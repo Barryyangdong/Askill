@@ -505,3 +505,34 @@
 .data-stale { filter: saturate(0); opacity: .7; }
 /* AI 面板左边线：强调色 1px 标记 */
 .ai-surface.ai-dock-panel { border: 1px solid hsl(var(--line-strong)); border-left-color: hsl(var(--accent)); border-radius: var(--radius-float); box-shadow: var(--shadow-float); }
+
+/*
+ * 状态提示条：错误 = 橙色圆圈图标，警告 = 琥珀三角图标；底色 8% 状态色，不描边。
+ * 图标用 mask 画在 ::before 里，老代码只要换 class 就能配上图标（错误必须配图标）。
+ */
+@layer components {
+  .alert-error, .alert-warn { position: relative; border: 0; border-radius: var(--radius-control); padding: 8px 12px 8px 32px; color: hsl(var(--text-1)); }
+  .alert-error { background: hsl(var(--error) / .08); }
+  .alert-warn { background: hsl(var(--warn) / .08); }
+  .alert-error::before, .alert-warn::before, .err-icon::before, .warn-icon::before {
+    content: ""; position: absolute; width: 14px; height: 14px;
+    -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat;
+  }
+  .alert-error::before, .alert-warn::before { left: 11px; top: 10px; }
+  .alert-error::before, .err-icon::before {
+    background-color: hsl(var(--error));
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cline x1='12' x2='12' y1='8' y2='12'/%3E%3Cline x1='12' x2='12.01' y1='16' y2='16'/%3E%3C/svg%3E");
+  }
+  .alert-warn::before, .warn-icon::before {
+    background-color: hsl(var(--warn));
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3'/%3E%3Cpath d='M12 9v4'/%3E%3Cpath d='M12 17h.01'/%3E%3C/svg%3E");
+  }
+  /* 已经自带图标的提示条：不再叠加 ::before，图标改用状态色 */
+  .alert-error:has(> svg:first-child), .alert-warn:has(> svg:first-child) { padding-left: 12px; }
+  .alert-error:has(> svg:first-child)::before, .alert-warn:has(> svg:first-child)::before { display: none; }
+  .alert-error > svg:first-child { color: hsl(var(--error)); }
+  .alert-warn > svg:first-child { color: hsl(var(--warn)); }
+  /* 行内错误文字：左侧 12px 图标 */
+  .err-icon, .warn-icon { position: relative; padding-left: 18px; }
+  .err-icon::before, .warn-icon::before { left: 0; top: .3em; width: 12px; height: 12px; }
+}

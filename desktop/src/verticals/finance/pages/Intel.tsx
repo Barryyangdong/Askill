@@ -202,7 +202,7 @@ function InvestmentNewsPanel() {
       </div>
 
       {err && (
-        <div className="mb-3 flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+        <div className="mb-3 flex items-center gap-2 text-sm alert-error">
           <AlertCircle className="h-4 w-4 shrink-0" /> {err}
         </div>
       )}
@@ -276,7 +276,7 @@ function InvestmentNewsPanel() {
                 ) : dg?.needKey ? (
                   <p className="text-sm text-muted-foreground">Agent 还没有可用模型。<Link to="/settings" className="text-primary">先选择模型</Link>，即可一键提炼本赛道今日要点。</p>
                 ) : dg?.err ? (
-                  <p className="text-sm text-destructive">{dg.err}</p>
+                  <p className="text-sm text-destructive err-icon">{dg.err}</p>
                 ) : (
                   <button onClick={() => genDigest(cur)}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-selected px-3 py-1.5 text-sm font-medium text-1 hover:bg-layer">
@@ -419,7 +419,7 @@ function WatchlistFeed({ kind, focused }: { kind: "filings" | "news"; focused?:s
       </div>
 
       {err && (
-        <div className="mb-3 flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+        <div className="mb-3 flex items-center gap-2 text-sm alert-error">
           <AlertCircle className="h-4 w-4 shrink-0" /> {err}
         </div>
       )}

@@ -173,7 +173,7 @@ function NewDebatePage() {
             )}
           </FormActions>
         </FormToolbar>
-        {err && <p role="alert" className="mt-2 text-xs text-destructive">{err}</p>}
+        {err && <p role="alert" className="mt-2 text-xs text-destructive err-icon">{err}</p>}
       </GlassCard>
       <Debate key={code} symbol={code} onBusy={setBusy} />
       <Disclaimer />

@@ -31,12 +31,14 @@ import { peekHistoricalBreadth, readHistoricalBreadth } from "@/lib/historicalBr
 import { peekArchivedMarket, peekDailyMarket, peekDailyTiers, readDailyMarket, readDailyIndices, readDailyTiers, type ReviewMode } from "@/lib/dailyReviewData";
 import { archivedOverview, loadMarketOverview, peekMarketOverview } from "@/lib/dailyMarketOverview";
 import { cn } from "@/lib/utils";
+import { signClass } from "@/components/ui/numFormat";
+import { Num } from "@/components/ui/Num";
 
 // A股红涨绿跌。全球市场（美股/港股指数）**也沿用红涨**——与整个看板及东财等中国平台一致，
 // 对中国用户最不易看错（Simon 2026-07-05 确认；非国际绿涨惯例，是有意选择，勿改）。
 // 容 null:行情缺项时显示灰色的「—」,不套涨跌色
 const pctColor = (p: number | null | undefined) =>
-  p == null ? "text-3" : p > 0 ? "text-danger" : p < 0 ? "text-success" : "text-muted-foreground";
+  signClass(p);
 const fmt = (v: number | null, digits = 2) => v == null ? "—" : v.toLocaleString("zh-CN", { maximumFractionDigits: digits });
 const pctText = (v: number | null | undefined, digits = 2) => v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(digits)}%`;
 const shareText = (v: number | null | undefined) => v == null ? "—" : `${(v * 100).toFixed(1)}%`;
@@ -101,12 +103,18 @@ export function closedReviewPage(base: PageResult, details: PageResult[]) {
   return { ...base, context: { ...base.context, realtime_matches_review_day: true }, mixed_ages: false, blocks };
 }
 
+/** 指标带里的一格：11px 标签 + 22px 数值 + 12px 补充（放在 .metric-strip 容器里，格间竖线分隔） */
 function Stat({ k, v, sub, tone, title }: { k: string; v: ReactNode; sub?: ReactNode; tone?: string; title?: string }) {
-  return <div className="rounded-lg border border-border/60 bg-muted/20 p-3" title={title}>
-    <p className="text-micro text-muted-foreground">{k}</p>
-    <p className={cn("mt-0.5 num text-lg font-bold tabular-nums", tone)}>{v}</p>
-    {sub && <p className="mt-0.5 text-micro leading-4 text-muted-foreground">{sub}</p>}
+  return <div className="metric-strip-cell" title={title}>
+    <p className="truncate text-micro text-2">{k}</p>
+    <p className={cn("mt-1 truncate num text-metric font-semibold text-1", tone)}>{v}</p>
+    {sub && <p className="mt-0.5 truncate text-xs text-3">{sub}</p>}
   </div>;
+}
+
+/** 「上涨 / 下跌」这类成对的家数：固定方向着色，斜杠用三级文字色 */
+function UpDown({ up, down }: { up: number | null | undefined; down: number | null | undefined }) {
+  return <><Num value={up} digits={0} colorBy="up" /><span className="mx-1 text-3">/</span><Num value={down} digits={0} colorBy="down" /></>;
 }
 
 function BreadthCard({ breadth: B, page: pageMeta, done: ovDone, error }: {
@@ -330,11 +338,11 @@ function HistoricalMarket({ day, refreshNonce, report, archived, ...layout }: Ma
     return <>
       {render("market", <>
         <h3 className="text-sm font-semibold">收盘概况</h3>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <Stat k="上涨 / 下跌" v={totals ? <><span className="text-danger">{totals.up ?? "—"}</span> / <span className="text-success">{totals.down ?? "—"}</span></> : "—"} />
+        <div className="panel metric-strip mb-2">
+          <Stat k="上涨 / 下跌" v={totals ? <UpDown up={totals.up} down={totals.down} /> : "—"} />
           <Stat k="沪深京成交额" v={yiText(totals?.amount ?? null)} />
-          <Stat k="涨停 / 跌停" v={`${breadth?.limitUp ?? "—"} / ${breadth?.limitDown ?? "—"}`} sub="东财分布中单列的涨跌停档" />
-          <a href="#review-ladder" className="rounded-lg focus-visible:outline-primary"><Stat k="最高连板" v={heights.length ? `${Math.max(...heights)} 板` : "—"} sub="收盘涨停池" /></a>
+          <Stat k="涨停 / 跌停" v={<UpDown up={breadth?.limitUp} down={breadth?.limitDown} />} sub="东财分布中单列的涨跌停档" />
+          <a href="#review-ladder" className="block hover:bg-layer"><Stat k="最高连板" v={heights.length ? `${Math.max(...heights)} 板` : "—"} sub="收盘涨停池" /></a>
         </div>
         <ReviewMarketCharts day={day} revision={refreshNonce} />
         <BreadthCard breadth={breadth} page={null} done={Boolean(breadthError || breadth)} error={breadthError} />
@@ -662,7 +670,7 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
   }
   const marketNotices = (<>
     {pageErr && (
-    <div className="mb-4 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+    <div className="mb-4 text-xs alert-error">
       {pageMeta ? "部分指标未取得" : "市场数据未取得"}：{pageErr}
     </div>
   )}
@@ -699,8 +707,8 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
     sub={S ? <>2 板及以上 {S.lianban ?? "—"} 只{S.label && <> · 题材热度 <span className="text-1">{S.label}</span></>}</> : ovDone ? "没取到" : "加载中"} />;
 
   const closingOverview = (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-    <Stat k={threeMarkets ? "沪深京涨跌面" : B ? (B.fromDailyBars ? "涨跌面 · 通达信日行情" : "涨跌面 · 东财分布") : "涨跌面"} title={BREADTH_RULE} v={headline ? <><span className="text-danger">{headline.up ?? "—"}</span> / <span className="text-success">{headline.down ?? "—"}</span></> : "—"}
+    <div className="panel metric-strip mb-2">
+    <Stat k={threeMarkets ? "沪深京涨跌面" : B ? (B.fromDailyBars ? "涨跌面 · 通达信日行情" : "涨跌面 · 东财分布") : "涨跌面"} title={BREADTH_RULE} v={headline ? <UpDown up={headline.up} down={headline.down} /> : "—"}
       sub={headline && B ? <>上涨占比 {shareText(headline.upShare)}{headline.label && <> · <span className="text-1">{headline.label}</span></>}{staleNote(pageMeta, "breadth", B.date) && " · 此刻快照"}</> : ovDone ? "没取到" : "加载中"} />
     {threeMarkets?.amount != null ? <Stat k={`沪深京成交额 · ${B?.date?.slice(5) ?? ""}`} v={yiText(threeMarkets.amount)}
       sub={T?.lastAmount != null && T.amountDate === B?.date ? `沪深两市 ${yiText(T.lastAmount)}` : "三所 A 股收盘成交额"} /> : <Stat k={`沪深两市成交额${T?.amountDate ? ` · ${T.amountDate.slice(5)}` : ""}${T?.partial ? " · 盘中累计" : ""}`} v={T?.lastAmount != null ? yiText(T.lastAmount) : "—"}
@@ -708,10 +716,10 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
       sub={T?.lastAmount == null ? (ovDone ? "没取到" : "加载中")
         : T.partial ? <>还没收完 · 上一个交易日 {yiText(T.prevAmount)} · 20 日均 {yiText(T.ma20)}</>
         : <>比 20 日均 <span className={pctColor(T.vsMa20)}>{pctText(T.vsMa20, 1)}</span> · 60 日均 <span className={pctColor(T.vsMa60)}>{pctText(T.vsMa60, 1)}</span></>} />}
-    <Stat k="涨停 / 跌停 · 东财股票池" v={S ? <><span className="text-danger">{S.zt ?? "—"}</span> / <span className="text-success">{S.dt ?? "—"}</span></> : "—"}
+    <Stat k="涨停 / 跌停 · 东财股票池" v={S ? <UpDown up={S.zt} down={S.dt} /> : "—"}
       sub={S ? <>炸板 {S.zb ?? "—"} · 封板率 {shareText(S.sealRate)}</> : ovDone ? "没取到" : "加载中"} />
-    {layout.renderSection ? <a href="#review-ladder" className="rounded-lg focus-visible:outline-primary">{heightStat}</a> : heightStat}
-    {standalone && <Stat k="昨日涨停今日" v={<span className={pctColor(S?.yesterday?.avg)}>{pctText(S?.yesterday?.avg)}</span>}
+    {layout.renderSection ? <a href="#review-ladder" className="block hover:bg-layer">{heightStat}</a> : heightStat}
+    {standalone && <Stat k="昨日涨停今日" v={<Num value={S?.yesterday?.avg} unit="%" signed colorBy="sign" />}
       sub={S?.yesterday ? <>平均涨跌 · 上涨占比 {shareText(S.yesterday.upShare)} · 晋级 {shareText(S.promotionAll?.rate)}</> : ovDone ? "没取到" : "加载中"} />
     }
     {!layout.renderSection && <Stat k="站上 20 日线的指数" title="收盘价 ≥ 均线的指数个数 / 取到的指数个数;只是位置关系" v={aboveCount("ma20")}
@@ -727,21 +735,21 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
   );
 
   const indexQuotes = (
-    <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <div className="panel metric-strip mb-4">
     {idx.length === 0
       ? [1, 2, 3, 4].map((i) => (
-          <GlassCard key={i} className="p-3">
-            <p className="text-xs text-muted-foreground">{ovDone ? "指数没取到" : "加载中…"}</p>
-            <p className="mt-1 num text-lg font-bold text-3">—</p>
-          </GlassCard>
+          <div key={i} className="metric-strip-cell">
+            {ovDone ? <><p className="text-micro text-3">指数没取到</p><p className="mt-1 num text-metric font-semibold text-4">—</p></>
+              : <div className="space-y-2 py-0.5" aria-label="加载中"><div className="skeleton h-2.5 w-12" /><div className="skeleton h-5 w-24" /><div className="skeleton h-2.5 w-16" /></div>}
+          </div>
         ))
       : idx.map((i) => (
-          <GlassCard key={i.code} className="p-3">
-            <p className="truncate text-xs text-muted-foreground">{i.name}</p>
-            <p className={cn("mt-1 num text-lg font-bold", pctColor(i.chg))}>{fmt(i.close)}</p>
-            <p className={cn("text-xs", pctColor(i.chg))}>{pctText(i.chg)}</p>
-            <p className="mt-1 text-micro text-muted-foreground">20 日 <span className={pctColor(i.r20)}>{pctText(i.r20, 1)}</span> · 60 日 <span className={pctColor(i.r60)}>{pctText(i.r60, 1)}</span></p>
-          </GlassCard>
+          <div key={i.code} className="metric-strip-cell">
+            <p className="truncate text-micro text-2">{i.name}</p>
+            <p className="mt-1"><Num value={i.close} className={cn("text-metric font-semibold", pctColor(i.chg))} /></p>
+            <p className="text-xs"><Num value={i.chg} unit="%" signed colorBy="sign" /></p>
+            <p className="mt-1 text-xs text-3">20 日 <Num value={i.r20} digits={1} unit="%" signed colorBy="sign" /> · 60 日 <Num value={i.r60} digits={1} unit="%" signed colorBy="sign" /></p>
+          </div>
         ))}
   </div>
   );
@@ -996,13 +1004,13 @@ function DailyMarketContent({ section, selectedDay, expectedDay, archived, histo
           </button>
         </div>
         {needConfig && (
-          <div className="mt-3 flex items-center gap-2 rounded-lg border border-warning/30 bg-warning/5 p-3 text-sm text-muted-foreground">
+          <div className="mt-3 flex items-center gap-2 text-sm text-muted-foreground alert-warn">
             <AlertCircle className="h-4 w-4 shrink-0 text-warning" />
             Agent 还没有可用模型。<Link context={{date:bizDay??undefined}} to="/settings" className="text-primary">先为 Agent 选择模型</Link>，之后一键出复盘。
           </div>
         )}
         {reviewErr && (
-          <div className="mt-3 flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+          <div className="mt-3 flex items-center gap-2 text-sm alert-error">
             <AlertCircle className="h-4 w-4 shrink-0" /> {reviewErr}
           </div>
         )}

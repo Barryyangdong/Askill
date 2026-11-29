@@ -90,7 +90,7 @@ export function AbnormalCard({ codes, onData }: { codes: string[]; onData: (r: A
       按公开规则推算,<span className="text-2">以交易所公告为准</span>;只看离标准多远,不判断方向、不预测。
     </p>
 
-    {error && <p role="alert" className="mb-3 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-xs text-destructive">{error}</p>}
+    {error && <p role="alert" className="mb-3 text-xs alert-error">{error}</p>}
     {loading && !data && <p role="status" className="py-4 text-sm text-muted-foreground">正在取日 K 推算…每只一次,自选多的话要十几秒。</p>}
 
     {data && parts && <>

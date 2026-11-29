@@ -134,7 +134,7 @@ export function VaImportCard() {
       {info && !info.exists && !preview && !result && dir.trim() === info.default_dir && (
         <p className="mt-2 text-xs text-muted-foreground">旧版默认的数据目录在这台电脑上没找到；没用过旧版就不用管，装在别处的话把路径填进上面。</p>
       )}
-      {err && <p role="alert" className="mt-2 text-xs text-destructive">{masker(hide)(err)}</p>}
+      {err && <p role="alert" className="mt-2 text-xs text-destructive err-icon">{masker(hide)(err)}</p>}
       {preview && <VaImportPreviewView p={preview} hide={hide} />}
       {preview && (preview.total > 0 ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">

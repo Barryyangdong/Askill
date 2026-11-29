@@ -38,7 +38,7 @@ export function UpdateBanner() {
           <a href={latest.url} target="_blank" rel="noreferrer" className="text-primary underline-offset-2 hover:underline">看看更新了什么</a>
         </p>
         <p className="mt-1 text-muted-foreground">{upgradeSteps(info.install)}</p>
-        {err && <p role="alert" className="mt-1 text-destructive">没能保存：{err}</p>}
+        {err && <p role="alert" className="mt-1 text-destructive err-icon">没能保存：{err}</p>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <button disabled={busy} onClick={() => void act("skip")} className="rounded-md border border-border px-2.5 py-1 hover:bg-muted disabled:opacity-50">这个版本不再提示</button>

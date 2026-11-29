@@ -53,7 +53,7 @@ export function AiMessages({
   return (
     <div ref={ref} className={cn("flex-1 space-y-3 overflow-auto p-4 text-sm", className)}>
       {msgs.length === 0 && notice && (
-        <div data-ai-notice className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-xs text-muted-foreground">
+        <div data-ai-notice className="text-xs text-muted-foreground alert-warn">
           {notice}
         </div>
       )}
@@ -78,7 +78,7 @@ export function AiMessages({
       {loading && <AiWaiting progress={progress} />}
       {info && <p role="status" className="rounded-lg border border-border bg-muted/20 p-2 text-xs text-muted-foreground">{info}</p>}
       {err && (
-        <div role="alert" className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">
+        <div role="alert" className="flex items-center gap-2 text-xs alert-error">
           <AlertCircle className="h-3.5 w-3.5 shrink-0" /> {err}
         </div>
       )}

@@ -37,7 +37,7 @@ export function ReportHistory({ kind, notes, onChange, renderContent }: { kind: 
             className="w-full rounded-xl border border-border/70 bg-background/55 py-2 pl-9 pr-3 text-xs outline-none focus:border-primary/60" />
         </label>
       </div>
-      {error && <p className="text-xs text-destructive">{error}</p>}
+      {error && <p className="text-xs text-destructive err-icon">{error}</p>}
       {rows.length === 0 ? (
         <GlassCard className="py-9 text-center text-sm text-muted-foreground">
           {query ? "没有匹配的记录。" : `完成一次${kind}后，报告会自动出现在这里。`}

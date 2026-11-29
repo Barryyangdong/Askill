@@ -3,6 +3,7 @@ import { ChevronRight, FolderTree, Pencil, Plus, Trash2 } from "lucide-react";
 import { SymbolSearch } from "@/components/SymbolSearch";
 import { ThemePriceChart, useThemePrices } from "./ThemePriceChart";
 import { parseThemeStocks, useThemeCatalog, type ManagedTheme, type ThemeCommand, type ThemeSource, type ThemeStock } from "./themeCatalog";
+import { signClass } from "@/components/ui/numFormat";
 
 export { useThemeCatalog };
 export type { ManagedTheme, ThemeSource, ThemeStock };
@@ -118,7 +119,7 @@ export function ThemeManagement({ day, catalog, sources, onReview, onSelect, onS
     </aside>
     <section className="glass min-w-0 space-y-4 p-4" aria-label="题材管理详情">
       {catalog.error && <p role="alert">{catalog.error} <button type="button" className={button} onClick={()=>void catalog.reload()}>重新读取</button></p>}
-      {fault && <p role="alert" className="text-sm text-destructive">{fault}</p>}
+      {fault && <p role="alert" className="text-sm text-destructive err-icon">{fault}</p>}
       {message && <p role="status" className="text-sm text-1">{message}</p>}
       {form ? <form className="space-y-3" onSubmit={ev=>{ev.preventDefault();
         if (form==="create") {
@@ -193,7 +194,7 @@ export function ThemeManagement({ day, catalog, sources, onReview, onSelect, onS
             <td className="px-2 py-2 tabular-nums">{prices[s.code]?.close?.toFixed(2) ?? "—"}</td>
             {(["change","return10","return20"] as const).map(field=>{
               const value=prices[s.code]?.[field];
-              return <td key={field} className={`px-2 py-2 tabular-nums ${value==null?"text-muted-foreground":value>0?"text-danger":value<0?"text-success":""}`}>{value==null?"—":`${value>0?"+":""}${value.toFixed(2)}%`}</td>;
+              return <td key={field} className={`px-2 py-2 tabular-nums ${signClass(value)}`}>{value==null?"—":`${value>0?"+":""}${value.toFixed(2)}%`}</td>;
             })}
             {(mine||onStock)&&<td className="space-x-2 px-2 py-2">
             {onStock && <button type="button" className="text-xs text-muted-foreground hover:underline" onClick={()=>onStock(s)}>个股资料</button>}

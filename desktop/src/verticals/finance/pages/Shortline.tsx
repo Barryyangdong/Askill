@@ -200,7 +200,7 @@ function ReviewWorkspace() {
       </>}
 
       {head?.contextError && !noDay && (
-        <p className="mb-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+        <p className="mb-3 text-xs alert-error">
           没拿到交易日历:{head.contextError}。{date ? "按你选的日期去取。" : "选一个日期再看。"}
         </p>
       )}

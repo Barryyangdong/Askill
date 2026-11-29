@@ -133,7 +133,7 @@ export function ReportCompare({ current, runs, report }: { current: RunListItem;
         <h4 className="mb-1.5 flex flex-wrap items-baseline gap-2 text-sm font-medium">关键数据
           {result.diffs && <span className="text-xs font-normal text-muted-foreground">变了 {count(result.diffs, (d) => !isNotice(d) && d.kind === "changed")} · 新增 {count(result.diffs, (d) => !isNotice(d) && d.kind === "added")} · 消失 {count(result.diffs, (d) => !isNotice(d) && d.kind === "removed")}</span>}
         </h4>
-        {result.diffsErr && <p className="text-xs text-destructive">{result.diffsErr}</p>}
+        {result.diffsErr && <p className="text-xs text-destructive err-icon">{result.diffsErr}</p>}
         {result.diffs && (() => {
           const nums = result.diffs.filter((d) => !isNotice(d));
           const notices = result.diffs.filter(isNotice);

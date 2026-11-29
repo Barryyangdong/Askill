@@ -195,7 +195,7 @@ export function SamplesTab({ day, refreshNonce, onBusy }: ViewTabProps) {
         <WindowPicker value={days} options={SAMPLE_WINDOWS} onChange={setDays} label="涨停样本看多少个交易日" />
       </div>
       {/* 这段警告不能删也不能弱化:样本是「事后知道封住了」的名单,冲板失败的票完全不在统计里 */}
-      <div className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs leading-relaxed text-warning">
+      <div className="flex items-start gap-2 text-xs leading-relaxed alert-warn">
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
         <span>{r?.sample_caveat || "样本是收盘仍在涨停池里的事后名单,包含一字板等未必能成交的股票,未排除排队买不到的情况。冲板失败且未回封的股票不在样本内。没有成交模拟,不能推导真实交易收益或打法期望。"}</span>
       </div>

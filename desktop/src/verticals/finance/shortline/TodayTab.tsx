@@ -77,7 +77,7 @@ export function TodayTab({ day, panels, showDate = true, onOpenThemes, section }
         </div>
       )}
       {show("emotion") && e?.settled === false && (
-        <p role="status" className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
+        <p role="status" className="text-xs alert-warn">
           未结算 · 读数仍会变化 · 暂不保存快照
         </p>
       )}

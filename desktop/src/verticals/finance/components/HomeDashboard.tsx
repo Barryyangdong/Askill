@@ -16,6 +16,7 @@ import { applyOrder, currencyRank, sortRows, visibleOrder, visibleSort, type Sor
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { hideIf } from "@/lib/privacy";
 import { cn } from "@/lib/utils";
+import { signClass } from "@/components/ui/numFormat";
 
 /**
  * 首页上半部分：先看市场和自己的股票，再往下才是对话（Simon 2026-10-09：「大家不会想上来就问问题，而是看自己的股票到底怎么样」）。
@@ -32,7 +33,7 @@ const WATCH_SHOWN = 10;
 const MARKETS = ["CN", "HK", "US"] as const;
 
 const tone = (v: number | null | undefined) =>
-  v == null || v === 0 ? "text-muted-foreground" : v > 0 ? "text-danger" : "text-success";
+  signClass(v);
 const pct = (v: number | null | undefined) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(2)}%`);
 const money = (v: number | null) => (v == null ? "—" : v.toLocaleString("zh-CN", { maximumFractionDigits: 2 }));
 const signedMoney = (v: number | null) => (v == null ? "—" : `${v > 0 ? "+" : ""}${money(v)}`);
@@ -219,7 +220,7 @@ export function HoldingsCard({ view, err, rows, live, pending }: {
         <h2 className="flex items-center gap-1.5"><Wallet className="h-3.5 w-3.5 text-3" /> 我的持仓<span className="text-xs font-normal text-muted-foreground">（{rows.length}）</span></h2>
         <Link to="/my-stocks?tab=hold" className="inline-flex items-center gap-1 text-xs text-primary">记一笔、看收益<ArrowRight className="h-3.5 w-3.5" /></Link>
       </div>
-      {err ? <p role="status" className="px-3 py-8 text-center text-sm text-destructive">持仓没读出来（{err}），请稍后再试；这不表示没有持仓。</p>
+      {err ? <p role="status" className="px-3 py-8 text-center text-sm text-destructive err-icon">持仓没读出来（{err}），请稍后再试；这不表示没有持仓。</p>
         : view === null ? <p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">正在读持仓…</p>
         : rows.length === 0 ? (
           <p className="px-3 py-8 text-center text-sm text-muted-foreground">

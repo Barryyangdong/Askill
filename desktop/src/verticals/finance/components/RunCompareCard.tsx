@@ -113,7 +113,7 @@ export function RunCompareCard({ current, onRunWith, researchBusy = false }: {
       <p className="mb-3 text-micro leading-5 text-muted-foreground">
         把这家公司的几次研究并排：取了多少资料、实际引用多少、报告数字对不对得上、写出了哪些缺口。{COMPARE_BASIS}
       </p>
-      {err && <p role="alert" className="text-sm text-destructive">{err}</p>}
+      {err && <p role="alert" className="text-sm text-destructive err-icon">{err}</p>}
       {res && <RunCompareTable res={res} />}
       {res && onRunWith && (
         <AskAnother res={res} agents={agents} agentsErr={agentsErr} launch={launch} researchBusy={researchBusy}
@@ -134,7 +134,7 @@ export function AskAnother({ res, agents, agentsErr, launch, researchBusy, onPic
   return (
     <div className="mt-4 border-t border-border/40 pt-3">
       <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-foreground"><UserPlus className="h-3.5 w-3.5 text-3" /> 请另一家 Agent 也研究这只</p>
-      {agentsErr ? <p className="text-xs text-destructive">没查到本机有哪些 Agent：{agentsErr}</p>
+      {agentsErr ? <p className="text-xs text-destructive err-icon">没查到本机有哪些 Agent：{agentsErr}</p>
         : agents === null ? <p className="text-xs text-muted-foreground">正在查本机已登录的 Agent…</p>
         : choices.length === 0 ? (
           <p className="text-xs leading-5 text-muted-foreground">

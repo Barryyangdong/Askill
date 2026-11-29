@@ -43,7 +43,7 @@ function StaleBadge({ observedAt, fetchError }: { observedAt?: string | null; fe
 function SpotCard({ g }: { g: GpuSpot }) {
   if (g.err) {
     return (
-      <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4">
+      <div className="alert-error">
         <div className="font-mono text-sm font-semibold">{g.gpu}</div>
         <p className="mt-2 flex items-start gap-1.5 text-xs text-destructive">
           <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> 抓取失败：{g.err}
@@ -275,12 +275,12 @@ function GpuRentPanel() {
       </div>
 
       {err && (
-        <div className="mb-3 flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+        <div className="mb-3 flex items-center gap-2 text-sm alert-error">
           <AlertCircle className="h-4 w-4 shrink-0" /> {err}
         </div>
       )}
       {data?.errors && data.errors.length > 0 && (
-        <div className="mb-3 rounded-lg border border-warning/30 bg-warning/5 p-3 text-xs text-warning">
+        <div className="mb-3 text-xs alert-warn">
           <p className="mb-1 font-medium">本轮有数据源抓取失败（对应区块显示上一次的数据）：</p>
           {data.errors.map((e, i) => <p key={i}>· {e}</p>)}
         </div>

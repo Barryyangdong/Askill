@@ -69,7 +69,7 @@ function ObservationEditor({ symbol }: { symbol: string }) {
       </div>
     </div>
     <p className="mb-3 text-xs text-muted-foreground">手动记录 · 本地台账 · 不计入明日验证战绩</p>
-    {error && <p role="alert" className="mb-3 text-xs text-destructive">{error}</p>}
+    {error && <p role="alert" className="mb-3 text-xs text-destructive err-icon">{error}</p>}
     {loading && <p role="status" className="text-xs text-muted-foreground">正在读取观察记录…</p>}
     {adding && !hide && <form className="mb-4 space-y-3 border-b border-border pb-4" onSubmit={async e => {
       e.preventDefault();

@@ -49,11 +49,11 @@ export function formatNum(value: number | null | undefined, opt: NumFormat = {})
   return `${sign}${body}${mag}${unit}`;
 }
 
-/** 方向：value 相对 base（默认 0）。四舍五入到显示精度后为 0 的算平 */
-export function toneOf(value: number | null | undefined, base = 0, digits = 2): NumTone {
+/** 方向：value 相对 base（默认 0）。给了 digits 时按显示精度四舍五入后判断（+0.00 算平）；不给就按原值 */
+export function toneOf(value: number | null | undefined, base = 0, digits?: number): NumTone {
   const n = finiteNum(value);
   if (n == null) return "flat";
-  const d = Number((n - base).toFixed(Math.max(digits, 0)));
+  const d = digits == null ? n - base : Number((n - base).toFixed(Math.max(digits, 0)));
   return d > 0 ? "up" : d < 0 ? "down" : "flat";
 }
 
@@ -66,6 +66,6 @@ export const TONE_TEXT: Record<NumTone, string> = {
 };
 
 /** 一步到位：给涨跌幅、盈亏这类数取颜色 class（替代各页面自写的 signColor / pctColor 三元式） */
-export function signClass(value: number | null | undefined, base = 0, digits = 2): string {
+export function signClass(value: number | null | undefined, base = 0, digits?: number): string {
   return TONE_TEXT[toneOf(value, base, digits)];
 }

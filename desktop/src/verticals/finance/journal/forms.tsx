@@ -300,7 +300,7 @@ export function RecordForm({ today, playbooks, openShares, hide, act }: {
         <SubmitBtn busy={busy || partial || pending} onClick={() => submit()}>记录</SubmitBtn>
         <MsgLine m={msg} hide={hide} />
       </div>
-      {(partial || pending) && <div role="alert" className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-warning">
+      {(partial || pending) && <div role="alert" className="text-xs alert-warn">
         上次提交的结果需要核对。请先刷新并检查下方交易记录和「我的股票」流水，确认成交是否写入及标注是否完整，再开始新记录。
         <button type="button" className={cn(BTN_GHOST, "ml-2")} onClick={async () => {
           const id = pendingId;

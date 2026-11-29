@@ -104,7 +104,7 @@ function WorkBuddyLocation({ status, onSave }: { status: LocalAgentStatus | unde
           {busy ? "正在检测…" : custom || saved ? "换成这个位置" : "保存并检测"}
         </button>
       </div>
-      {error && <p className="text-destructive">{error}</p>}
+      {error && <p className="text-destructive err-icon">{error}</p>}
     </div>
   );
 }
@@ -312,7 +312,7 @@ function AiSettings() {
   const runtimeState = info
     ? { label: "✓ 本地 API 已连接", cls: "border-line-strong text-2" }
     : err
-      ? { label: "本地 API 未连接", cls: "border-destructive/25 bg-destructive/[0.08] text-destructive" }
+      ? { label: "本地 API 未连接", cls: "alert-error" }
       : { label: "正在检测", cls: "border-border bg-muted/40 text-muted-foreground" };
   const selectedRuntime = !configured
     ? "等待连接 AI"
@@ -359,7 +359,7 @@ function AiSettings() {
 
       {err && (
         <GlassCard className="border-destructive/40">
-          <p className="text-sm text-destructive">读不到后端配置:{err}</p>
+          <p className="text-sm text-destructive err-icon">读不到后端配置:{err}</p>
           <p className="mt-1 text-xs text-muted-foreground">
             先把编排器 API 起起来:<span className="font-mono">node orchestrator/src/api.ts --port {API_PORT}</span>
           </p>
@@ -419,10 +419,10 @@ function AiSettings() {
             <p className="rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
               自动识别 WorkBuddy 内置 CLI；若版本不兼容，Skill 会配置官方 CodeBuddy CLI，必要时打开官方扫码授权。已有可用 CLI 登录可直接复用。
             </p>
-            <p className="rounded-lg border border-warning/25 bg-warning/[0.05] px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+            <p className="text-xs leading-relaxed text-muted-foreground alert-warn">
               三家都可运行对话、有界材料任务和六阶段个股研究；研究阶段只开放产品受控的数据工具（MCP）。
             </p>
-            {agentErr && <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-xs text-destructive">
+            {agentErr && <div role="alert" className="flex flex-wrap items-center gap-2 text-xs alert-error">
               <span className="min-w-0 break-words">本机 Agent 状态检测失败：{agentErr}</span>
               <button type="button" disabled={testing || rechecking} className="underline" onClick={recheck}>
                 {rechecking ? "正在重新检测…" : "重新检测"}
@@ -532,7 +532,7 @@ function AiSettings() {
                 placeholder="https://api.deepseek.com" className={`${INPUT} font-mono text-xs`} />
               {/* 百炼系模板留了占位让用户替换 —— 没替换后端会拒，这里先说清楚 */}
               {/[{<][A-Za-z_]/.test(baseURL) && (
-                <p className="mt-1 text-micro text-destructive">把 {"{…}"} 换成你自己的值（百炼控制台里的 WorkspaceId）</p>
+                <p className="mt-1 text-micro text-destructive err-icon">把 {"{…}"} 换成你自己的值（百炼控制台里的 WorkspaceId）</p>
               )}
             </div>
             <div>
@@ -638,7 +638,7 @@ function AiSettings() {
             ) : (
               <p className="text-sm text-muted-foreground">没有配置。</p>
             )}
-            {info.config_error && <p className="mt-2 text-xs text-destructive">{info.config_error}</p>}
+            {info.config_error && <p className="mt-2 text-xs text-destructive err-icon">{info.config_error}</p>}
             {info.ignored_legacy.length > 0 && (
               <p className="mt-2 text-xs text-muted-foreground">
                 这些是 v1 的旧配置，v2 已不再使用，可以删掉：<span className="font-mono">{info.ignored_legacy.join("、")}</span>

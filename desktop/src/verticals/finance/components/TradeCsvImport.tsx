@@ -197,8 +197,8 @@ export function TradeCsvImport({ method, hide, onDone }: { method: CostMethod; h
             </button>
             {hide && <span className="text-micro text-muted-foreground">隐私模式下输入框里的内容显示成圆点</span>}
           </div>
-          {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-          {parsed && !parsed.ok && <p role="alert" className="text-xs text-destructive">{parsed.error}</p>}
+          {error && <p role="alert" className="text-xs text-destructive err-icon">{error}</p>}
+          {parsed && !parsed.ok && <p role="alert" className="text-xs text-destructive err-icon">{parsed.error}</p>}
           {parsed?.ok && (
             <>
               <p className="text-xs text-muted-foreground">
@@ -241,7 +241,7 @@ export function TradeCsvImport({ method, hide, onDone }: { method: CostMethod; h
                 </table>
               </div>
               {existingIssues.length > 0 && (
-                <div role="alert" className="rounded-lg border border-warning/30 bg-warning/5 p-2.5 text-xs text-warning">
+                <div role="alert" className="text-xs alert-warn">
                   <p>按现在的勾选写进去以后，已记的 {existingIssues.length} 笔会不参与计算（现在是能算的）：</p>
                   <ul className="mt-1 list-disc pl-5">
                     {existingIssues.slice(0, 10).map((x) => (

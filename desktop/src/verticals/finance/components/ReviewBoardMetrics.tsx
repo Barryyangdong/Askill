@@ -8,6 +8,7 @@ import { backend } from "@/lib/backend";
 import { cn } from "@/lib/utils";
 import { createReviewCache } from "../shortline/reviewCache";
 import { ReviewBadge } from "./ReviewBadge";
+import { signClass } from "@/components/ui/numFormat";
 
 type Stage = "all" | "first" | "chain";
 type Board = "main" | "all";
@@ -138,7 +139,7 @@ export function ReviewBoardMetrics({ day, revision }: { day: string; revision: n
       <dl className="grid grid-cols-2 gap-1.5 min-[460px]:grid-cols-3">
         {stats.map(stat => <div key={stat.key} className="min-w-0 rounded-lg border border-border/60 bg-muted/20 px-2 py-1.5">
           <dt className="text-xs text-muted-foreground">{stat.key}</dt>
-          <dd className={cn("mt-1 text-base font-semibold tabular-nums", (stat.signed ?? 0) > 0 ? "text-danger" : (stat.signed ?? 0) < 0 ? "text-success" : "")}>{stat.value}</dd>
+          <dd className={cn("mt-1 text-base font-semibold tabular-nums", signClass(stat.signed))}>{stat.value}</dd>
           {stat.sample !== undefined && stat.total != null && stat.sample < stat.total &&
             <p className="text-micro text-muted-foreground">样本 {stat.sample} / {stat.total}</p>}
         </div>)}

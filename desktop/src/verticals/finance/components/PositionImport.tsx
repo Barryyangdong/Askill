@@ -62,7 +62,7 @@ export function PositionImport({ onFill, existingCodes }: { onFill: (values: Pos
       {busy && <button type="button" onClick={cancel} className="rounded border border-border px-3 py-2 text-sm">取消转写</button>}
     </div>
     <p className="mt-2 text-xs text-muted-foreground">每批最多 10 份，单份 8 MB、合计 20 MB。Excel 请先导出为 CSV；PDF 资料归档请使用「我的研报」。</p>
-    {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
+    {error && <p role="alert" className="mt-3 text-sm text-destructive err-icon">{error}</p>}
     {notice && <p role="status" className="mt-3 text-sm">{notice}</p>}
     {result && <div className="mt-4 space-y-3" aria-live="polite">
       {result.warnings.map((w, i) => <p key={i} className="text-sm text-muted-foreground">转写提示：{w}</p>)}

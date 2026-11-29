@@ -57,7 +57,7 @@ export function EarningsBriefCard({ symbol, onData }: { symbol: string; onData: 
       下一份财报什么时候出、市场预期多少;过去几次财报出来后第一个交易日涨跌多少、实际和预期差多少。{PAST_ONLY}。
     </p>
 
-    {error && <p role="alert" className="mb-3 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-xs text-destructive">{error}</p>}
+    {error && <p role="alert" className="mb-3 text-xs alert-error">{error}</p>}
     {loading && !data && <p role="status" className="py-3 text-sm text-muted-foreground">正在取财报日、预期和日 K…</p>}
 
     {data && <>

@@ -9,6 +9,7 @@ import { EVENT_BENCHMARK, eventDateLabel, eventFlags, eventKindsFor, eventOption
 import { marketOfSymbol } from "@/lib/marketSymbol";
 import { pctSigned } from "@/lib/perfView";
 import { cn } from "@/lib/utils";
+import { signClass } from "@/components/ui/numFormat";
 
 /** 要取公告和多年日线，只在点按钮时跑；同一只、同一类事件半小时内记住结果，换票再换回来不用重跑。 */
 const CACHE_MS = 30 * 60 * 1000;
@@ -24,7 +25,8 @@ const FIRST_ROWS = 10;
 export interface EventStudyData { symbol: string; result: EventResult }
 
 // 红涨绿跌；没有数是灰色
-const tone = (v: number | null) => (v == null ? "text-muted-foreground" : v > 0 ? "text-danger" : v < 0 ? "text-success" : "");
+/** 涨跌着色统一走 numFormat.signClass（0 和缺数 = 平盘色） */
+const tone = (v: number | null) => signClass(v);
 const share = (v: number | null) => (v == null ? "—" : `${Math.round(v * 100)}%`);
 
 function Summary({ v }: { v: EventView }) {

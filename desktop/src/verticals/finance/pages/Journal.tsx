@@ -69,7 +69,7 @@ export function Journal() {
         )}
       />
       {staleWhy && st.state === "done" && (
-        <p role="status" className="mb-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">这次没读到最新数据({staleWhy}),下面是上一次读到的。</p>
+        <p role="status" className="mb-3 text-xs alert-warn">这次没读到最新数据({staleWhy}),下面是上一次读到的。</p>
       )}
       <PageTabs label="交易日志的分页" value={tab} onChange={pick} options={TABS} />
 

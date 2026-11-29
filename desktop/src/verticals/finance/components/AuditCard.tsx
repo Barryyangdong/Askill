@@ -149,7 +149,7 @@ export function AuditCard() {
         </p>
       )}
       {busy === "verify" && <p role="status" className="text-sm text-muted-foreground">正在逐个文件重算指纹…</p>}
-      {err && <p role="alert" className="mt-2 text-sm text-destructive">{err}</p>}
+      {err && <p role="alert" className="mt-2 text-sm text-destructive err-icon">{err}</p>}
 
       {report && names && (
         <div className="mt-2">

@@ -180,13 +180,13 @@ export function Notes() {
                     {reflectId === n.id && (reflectText || reflectErr) && (
                       <div className="mt-3 rounded-lg border border-violet-500/30 bg-violet-500/[0.05] p-3">
                         {reflectErr ? (
-                          <p className="text-xs text-destructive">{reflectErr}</p>
+                          <p className="text-xs text-destructive err-icon">{reflectErr}</p>
                         ) : (
                           <>
                             <div className="prose prose-sm dark:prose-invert max-w-none text-foreground">
                               <ReactMarkdown remarkPlugins={[remarkGfm]} components={noRemoteImages}>{shown(reflectText)}</ReactMarkdown>
                             </div>
-                            {saveError && <p role="alert" className="text-xs text-destructive">保存失败：{saveError}，请重试。</p>}
+                            {saveError && <p role="alert" className="text-xs text-destructive err-icon">保存失败：{saveError}，请重试。</p>}
                             {!reflecting && (
                               <button onClick={() => saveReflection(n)} disabled={reflectSaved||saving}
                                 className="mt-2 inline-flex items-center gap-1.5 text-micro text-muted-foreground hover:text-foreground disabled:opacity-50">

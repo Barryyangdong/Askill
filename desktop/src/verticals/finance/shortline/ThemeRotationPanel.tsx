@@ -43,17 +43,18 @@ type Metric = "count" | "rank" | "height";
 function Cell({ v, rank, max, height, metric, heatmap, cell, selected, onSelect }: MatrixSelection & { v: number | null; rank: number | null; height:number|null; metric:Metric; heatmap:boolean; max: number; cell: ThemeCell }) {
   if (v == null) return <td className="px-1 py-1 text-center text-3" title="这天没取到或说不准,按缺数处理(不是 0)">—</td>;
   if (v === 0) return <td className="px-1 py-1 text-center text-3">·</td>;
-  const alpha = 0.18 + 0.62 * Math.min(1, v / Math.max(1, max));
+  const alpha = [0.08, 0.16, 0.28, 0.45, 0.7][Math.min(4, Math.floor(Math.min(1, v / Math.max(1, max)) * 5 - 1e-9))]!;
   // 浅格子上白字在浅色主题里看不清:浅的用正文色,深的用白字
   const active = selected?.date === cell.date && selected?.tag === cell.tag;
   const contents = metric === "height" ? (height == null ? "—" : height + "板") : metric === "rank" ? (rank == null ? "—" : "#" + rank) :
     <>{v}{rank != null && <sup className="ml-0.5 text-micro font-normal opacity-80">#{rank}</sup>}</>;
   const classes = cn("relative inline-flex min-w-[2rem] items-center justify-center rounded px-1.5 text-xs",
-    heatmap ? (alpha >= 0.45 ? "text-white" : "text-foreground") : "text-danger", rank != null && rank <= 3 && "font-extrabold ring-1 ring-warning/70");
-  const style = heatmap ? { backgroundColor: `hsl(var(--danger) / ${alpha.toFixed(2)})` } : undefined;
+    heatmap ? (alpha >= 0.45 ? "text-white" : "text-1") : "text-up", "num", rank != null && rank <= 3 && "font-semibold");
+  // 热力：只用涨色的透明度分 5 档（.08 / .16 / .28 / .45 / .7），只数越多越红
+  const style = heatmap ? { backgroundColor: `hsl(var(--up) / ${alpha})` } : undefined;
   return (
     <td className="px-1 py-1 text-center">
-      {onSelect && cell.date ? <button type="button" className={cn(classes, "min-h-11 min-w-11 hover:underline focus-visible:outline md:min-h-8 md:min-w-8", active && "outline outline-2 outline-primary")}
+      {onSelect && cell.date ? <button type="button" className={cn(classes, "min-h-11 min-w-11 focus-visible:outline md:min-h-7 md:min-w-8", active && "outline outline-1 outline-offset-1 outline-[hsl(var(--accent))]")}
         style={style} data-date={cell.date} aria-pressed={active} aria-label={`${cell.date} ${cell.tag}，${v} 只涨停，查看样本`}
         onClick={() => onSelect(cell)}>{contents}</button>
         : <span className={cn(classes, "h-6")} style={style}>{contents}</span>}
@@ -62,10 +63,10 @@ function Cell({ v, rank, max, height, metric, heatmap, cell, selected, onSelect 
 }
 
 function statusColor(t: RotationTheme): string {
-  if (!t.today) return "text-success";
-  if (t.status.startsWith("连续")) return "text-danger font-semibold";
-  if (t.status.includes("回流") || t.status.includes("首次")) return "text-warning";
-  return "text-muted-foreground";
+  if (!t.today) return "text-down";
+  if (t.status.startsWith("连续")) return "text-up font-medium";
+  if (t.status.includes("回流") || t.status.includes("首次")) return "text-1";
+  return "text-2";
 }
 
 function Row({ t, max, dates, metric, rail, stats, ...selection }: MatrixSelection & { t: RotationTheme; max: number; dates: string[]; metric: Metric; heatmap: boolean; rail?: boolean; stats: boolean }) {

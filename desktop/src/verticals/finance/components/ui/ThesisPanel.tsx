@@ -265,7 +265,7 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
       )}
 
       {savedNote && <p className="mt-2 text-xs text-1">{savedNote}</p>}
-      {err && <p role="alert" className="mt-2 text-xs text-destructive">{err}
+      {err && <p role="alert" className="mt-2 text-xs text-destructive err-icon">{err}
         {!ready && <button type="button" className="ml-2 underline" onClick={() => void load(symbol)}>重试读取</button>}</p>}
     </GlassCard>
   );
