@@ -44,7 +44,7 @@ test("全球指数失败进入可见状态与 AI 摘要，不静默消失", asyn
     readDailyIndices, readDailyMarket, peekDailyMarket: () => undefined,
     setGlobalIdx: noop,
     setGlobalDone: (v: boolean) => { globalDone = v; }, setGlobalErr: (v: string | null) => { globalErr = v; },
-    setPageErr: noop, setPageMeta: (v: unknown) => { pageMeta = v; }, setOvDone: noop,
+    setPageErr: noop, setPageMeta: (v: unknown) => { pageMeta = v; }, setOvDone: noop, setParts: noop, partsOf: () => ({}),
   }) as (refresh?: boolean, view?: string) => Promise<void>;
   const first = load();
   assert.equal(pageMeta, null, "刷新开始必须撤下旧业务日，不能等新请求返回才清理");

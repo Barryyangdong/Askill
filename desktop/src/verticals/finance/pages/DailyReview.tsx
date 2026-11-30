@@ -28,10 +28,11 @@ import { TIER_PROMPT_RULES, tiersSummary, type ReviewTiersResult } from "@/lib/r
 import { allowsPublishedHistory, parseBreadth, parseReview, reviewLines, type Breadth, type MarketReview } from "@/lib/marketReview";
 import { peekHistoricalBreadth, readHistoricalBreadth } from "@/lib/historicalBreadth";
 import { peekArchivedMarket, peekDailyMarket, peekDailyTiers, readDailyMarket, readDailyIndices, readDailyTiers, type ReviewMode } from "@/lib/dailyReviewData";
-import { archivedOverview, loadMarketOverview, peekMarketOverview } from "@/lib/dailyMarketOverview";
+import { archivedOverview, loadMarketOverview, partsOf, peekMarketOverview, type OverviewParts } from "@/lib/dailyMarketOverview";
 import { cn } from "@/lib/utils";
 import { HistoricalFundsCards, FundsCards, verifiedEnvelope } from "../review/blocks/FundsCards";
 import { ReviewSections, type ReviewSectionId, type SectionRenderer, type SectionSlots } from "../review/sections";
+import { isModeRejected, resolveTense } from "../review/tense";
 
 export type { ReviewSectionId };
 
@@ -62,6 +63,10 @@ export interface ReviewData {
   breadth: Breadth | null;
   breadthError: string;
   ovDone: boolean;
+  /** 首屏三组查询（涨跌停与连板 / 涨跌面 / 指数与成交额）各自的进度；指标带每格和各面板按自己依赖的那组显示 */
+  parts: OverviewParts;
+  /** 用户要的是盘中，这一页只有收盘口径，已回落到最近收盘日（页面给说明条，不报错） */
+  fellBack: boolean;
   pageErr: string | null;
   indicatorsDone: boolean;
   indicatorsError: string;
@@ -72,6 +77,8 @@ export interface ReviewData {
   global: { indices: GlobalIndex[]; error: string | null; done: boolean };
   standalone: boolean;
   onRetry: () => void;
+  /** 只重取没回来的那几组（已回来的走缓存），给单格 / 单面板的「重试」用 */
+  onRetryParts: () => void;
 }
 
 function useMarketDetail(query: "review_indicators" | "review_funds", enabled: boolean, mode: ReviewMode,
@@ -192,9 +199,10 @@ function useDailyMarket({ section, selectedDay, expectedDay, archived, refreshNo
   const [basePage, setPageMeta] = useState<PageResult | null>(() => archived ?? (overview ? peekMarketOverview(mode, selectedDay) : peekDailyMarket(mode, fullQuery, selectedDay) ?? null));
   const [pageErr, setPageErr] = useState<string | null>(null);
   const [ovDone, setOvDone] = useState(Boolean(archived || (basePage && (!overview || basePage.blocks.length === 4))));
+  const [parts, setParts] = useState<OverviewParts>(() => partsOf(ovDone ? "done" : "loading"));
 
   const loadPage = async (refresh = false, view: ReviewMode = mode) => {
-    if (archived) { setGlobalDone(true); setOvDone(true); return; }
+    if (archived) { setGlobalDone(true); setOvDone(true); setParts(partsOf("done")); return; }
     if (fetchingRef.current || reviewLoading) return;
     fetchingRef.current = true;
     forceTiers.current = refresh;
@@ -202,6 +210,7 @@ function useDailyMarket({ section, selectedDay, expectedDay, archived, refreshNo
     const mine = () => my === loadSeq.current;
     const cached = refresh ? null : overview ? peekMarketOverview(view, selectedDay) : peekDailyMarket(view, fullQuery, selectedDay) ?? null;
     setOvDone(Boolean(cached && (!overview || cached.blocks.length === 4))); setPageMeta(cached); setPageErr(null);
+    setParts(partsOf("loading"));
     if (standalone) {
       setGlobalDone(false); setGlobalErr(null); setGlobalIdx([]);
     } else {
@@ -212,11 +221,11 @@ function useDailyMarket({ section, selectedDay, expectedDay, archived, refreshNo
       .finally(() => { if (mine()) setGlobalDone(true); });
     // 默认要「今天·盘中」:盘中打开就是此刻的市场;盘前 / 收盘后 / 休市日后端不理会 live,照常给完整的一天
     const pageTask = (overview
-      ? loadMarketOverview(view, refresh, selectedDay, (page, error) => { if (mine()) { setPageMeta(page); setPageErr(error); } })
+      ? loadMarketOverview(view, refresh, selectedDay, (page, error, groups) => { if (mine()) { setPageMeta(page); setPageErr(error); setParts(groups); } })
       : readDailyMarket(view, refresh, fullQuery, selectedDay).then(v => { if (mine()) setPageMeta(v); }))
       // 不吞:取不到这一屏 = 业务日与缺口保护都没了,必须让用户看见
       .catch((e) => { if (mine()) { setPageMeta(null); setPageErr(e instanceof Error ? e.message : String(e)); } })
-      .finally(() => { if (mine()) setOvDone(true); });
+      .finally(() => { if (mine()) { setOvDone(true); if (!overview) setParts(partsOf("done")); } });
     await Promise.allSettled([globalTask, pageTask]);
     if (mine()) fetchingRef.current = false;
   };
@@ -235,6 +244,14 @@ function useDailyMarket({ section, selectedDay, expectedDay, archived, refreshNo
     // loadPage 每次渲染都是新函数，只在这几个输入变化时重取
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedDay, archived, enabled, initialMode]);
+
+  /** 单格 / 单面板的「重试」：另起一轮，已回来的组走缓存，没回来的那组接着等或重发 */
+  const retryParts = () => {
+    if (reviewLoading) return;
+    loadSeq.current++;
+    fetchingRef.current = false;
+    void loadPage(false);
+  };
 
   const switchMode = (m: ReviewMode) => {
     if (m === mode || fetchingRef.current || reviewLoading) return;
@@ -387,7 +404,7 @@ function useDailyMarket({ section, selectedDay, expectedDay, archived, refreshNo
   const fundsCards = <FundsCards flow={F} turnover={TV} page={pageMeta} flowDone={fundsDone} turnoverDone={fundsDone} flowError={funds.error} turnoverError={funds.error} />;
 
   return {
-    mode, switchMode, loadPage, bizDay, ctx, dayMatches, pageMeta, R, ovDone, pageErr, dataReady,
+    mode, switchMode, loadPage, retryParts, bizDay, ctx, dayMatches, pageMeta, R, ovDone, parts, pageErr, dataReady,
     indicatorsDone, fundsDone, indicatorsError: indicators.error, tiersCard, fundsCards,
     breadth: historicalBreadth ?? R.breadth,
     global: { indices: globalIdx, error: globalErr, done: globalDone },
@@ -408,8 +425,10 @@ export function useMarketReview({ day, recentDay, refreshNonce, mode, section }:
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [past, section, refreshNonce]);
   const historicalOnly = Boolean(past && !archived);
+  // 复盘的几个查询只有收盘口径：顶栏切到「盘中」时不把 live 传过去（后端会拒），回落到最近收盘日
+  const tense = resolveTense(section, mode);
   const daily = useDailyMarket({
-    section, selectedDay: day, expectedDay: day ?? recentDay, archived, refreshNonce, mode, enabled: !historicalOnly,
+    section, selectedDay: day, expectedDay: day ?? recentDay, archived, refreshNonce, mode: mode === undefined ? undefined : tense.mode, enabled: !historicalOnly,
   });
   // 业务日和所选日对不上（比如默认日变了）：退回按日取
   const mismatch = !historicalOnly && (day ?? recentDay) && daily.bizDay && (day ?? recentDay) !== daily.bizDay ? (day ?? recentDay)! : null;
@@ -427,7 +446,11 @@ export function useMarketReview({ day, recentDay, refreshNonce, mode, section }:
     breadth: historical || archived ? hist.breadth : daily.breadth,
     breadthError: hist.breadthError,
     ovDone: historical ? Boolean(hist.breadth || hist.breadthError) : daily.ovDone,
-    pageErr: historical ? null : daily.pageErr,
+    parts: historical ? { ...partsOf("done"), breadth: { state: hist.breadth ? "done" : hist.breadthError ? "error" : "loading", error: hist.breadthError || undefined } }
+      : archived ? partsOf("done") : daily.parts,
+    fellBack: tense.fellBack,
+    // 时态被后端拒了（别处仍把 live 传过去）不当成取数失败：页面按回落处理
+    pageErr: historical || isModeRejected(daily.pageErr) ? null : daily.pageErr,
     indicatorsDone: historical ? true : daily.indicatorsDone,
     indicatorsError: historical ? "" : daily.indicatorsError,
     fundsDone: historical ? true : daily.fundsDone,
@@ -437,6 +460,7 @@ export function useMarketReview({ day, recentDay, refreshNonce, mode, section }:
     global: daily.global,
     standalone: section === "snapshot",
     onRetry: () => { void daily.loadPage(true); },
+    onRetryParts: daily.retryParts,
   };
   return { data, daily, historical, archived };
 }
