@@ -181,16 +181,18 @@ export function CycleCard({ cy }: { cy: EmotionCycle }) {
               return (
                 <div key={d.date}
                   title={`${d.date} 情绪分 ${sc ?? "—"}|涨停 ${d.limit_up ?? "—"} 家|最高 ${d.highest_consec ?? "—"} 板`}
-                  className={cn("flex-1 rounded-t", sc == null ? "bg-muted" : d.date === cy.trough_date ? "bg-danger" : "bg-flat/50")}
+                  className={cn("min-w-0 flex-1 rounded-t", sc == null ? "bg-muted" : d.date === cy.trough_date ? "bg-danger" : "bg-flat/50")}
                   style={sc == null ? undefined : { height: `${Math.max(6, Math.round(sc * 100))}%` }} />
               );
             })}
           </div>
           <div className="mt-1 flex gap-1">
             {series.map((d, i) => (
-              <span key={d.date} className={cn("flex-1 text-center text-micro leading-tight tabular-nums",
+              // 窄列里十个日期排不下会被截:只标首日、起点、当天,其余看柱子的悬停提示
+              <span key={d.date} className={cn("min-w-0 flex-1 whitespace-nowrap text-micro leading-tight tabular-nums",
+                i === 0 ? "text-left" : i === series.length - 1 ? "flex justify-end" : "flex justify-center",
                 d.date === cy.trough_date ? "font-bold text-danger" : i === series.length - 1 ? "font-bold text-foreground" : "text-3")}>
-                {d.date.slice(5).replace("-", "/")}
+                {i === 0 || i === series.length - 1 || d.date === cy.trough_date ? d.date.slice(5).replace("-", "/") : ""}
               </span>
             ))}
           </div>
