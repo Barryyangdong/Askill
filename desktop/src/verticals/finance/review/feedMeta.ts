@@ -198,7 +198,7 @@ export const FEED_PANELS: Record<string, FeedPanelMeta> = Object.fromEntries([
   P({ id: "relay.ladder", section: "relay", title: "连板天梯", priority: 1, place: "full", chrome: "inner", keep: true, watch: ["highest", "promotion12"], lazy: true }),
   P({ id: "relay.firstboard", section: "relay", title: "首板明细", priority: 3, place: "full", chrome: "own", lazy: true,
     summary: r => count(r.firstCount, "只") }),
-  P({ id: "relay.metrics", section: "relay", title: "打板指标", priority: 2, place: "main", chrome: "own", watch: ["brokenRate"], lazy: true, clamp: 184 }),
+  P({ id: "relay.metrics", section: "relay", title: "打板指标", priority: 2, place: "main", chrome: "own", watch: ["brokenRate"], lazy: true, clamp: 172 }),
   P({ id: "relay.seal", section: "relay", title: "封板质量", priority: 2, place: "side", chrome: "own", watch: ["brokenRate"], lazy: true }),
   P({ id: "relay.system", section: "relay", title: "不同涨跌幅制度表现", priority: 3, place: "full", chrome: "inner", lazy: true,
     summary: () => "10cm / 20cm / 北交所 / ST 分开看" }),

@@ -18,10 +18,11 @@ export function conclusionOf(r: FeedReadings): ConclusionPart[] {
 /** 结论行的几段；compact = 吸顶条里的短版（只留前三段） */
 export function ConclusionParts({ parts, compact = false }: { parts: ConclusionPart[]; compact?: boolean }) {
   const shown = compact ? parts.slice(0, 3) : parts;
+  // 分隔点跟在前一段后面：换行时不会出现在行首
   return <>{shown.map((p, i) => <span key={p.key} className="whitespace-nowrap">
-    {i > 0 && <span className="feed-sep" aria-hidden="true">·</span>}
     <span className={cn("num", p.key === "breadth" && "feed-conclusion-lead")}>{p.text}</span>
     {p.trend && <span className={cn("feed-conclusion-arrow", p.hotter ? "text-up" : "text-down")} aria-label={p.trend === "up" ? "比前一交易日高" : "比前一交易日低"}>{p.trend === "up" ? "↑" : "↓"}</span>}
+    {i < shown.length - 1 && <span className="feed-sep" aria-hidden="true">·</span>}
   </span>)}</>;
 }
 
