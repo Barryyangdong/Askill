@@ -1,5 +1,5 @@
 /**
- * 进出沉浸式复盘：盘面页头部的入口按钮「沉浸式 F」和快捷键 F；
+ * 进出沉浸式复盘：信息流吸顶条右侧的入口按钮「沉浸式 F」和快捷键 F（输入框里不触发，见 core/lib/hotkeys）；
  * 进来时记下来路（退出时回到原页面原位置），顺手请求浏览器真全屏（要在点击 / 按键这一下里请求）。
  */
 import { useCallback, useEffect } from "react";
@@ -123,16 +123,16 @@ export function useEnterImmersive() {
   }, [navigate, pathname, search]);
 }
 
-/** 盘面页头部的入口：按钮 + 快捷键 F */
+/** 信息流吸顶条上的入口（经 ReviewBoard 的 actions 传进去）：克制的次级按钮 + 快捷键 F */
 export function ImmersiveEntry() {
   const enter = useEnterImmersive();
   useRestoreAfterImmersive();
   useHotkey("f", () => enter(), { description: "沉浸式复盘", group: "复盘" });
   return (
     <button type="button" onClick={enter} aria-keyshortcuts="F" title="全屏看板：7 个场景，←/→ 切换，空格自动巡航"
-      className="inline-flex items-center gap-1 rounded border border-border/60 px-2 py-1 text-xs text-muted-foreground hover:text-foreground">
-      <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />沉浸式
-      <kbd className="ml-0.5 font-sans text-micro text-3">F</kbd>
+      className="feed-action">
+      <Maximize2 size={13} strokeWidth={1.75} aria-hidden="true" /><span className="feed-action-label">沉浸式</span>
+      <kbd>F</kbd>
     </button>
   );
 }

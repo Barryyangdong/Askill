@@ -171,7 +171,6 @@ function ReviewWorkspace() {
   const themeView = tab === "themes";
   const reviewActions = <>
     {/* 日期、「同日盘中」「回到默认」已由顶栏交易日条接管（◀ ▶ / 盘中｜收盘 / 最新） */}
-    {tab === "today" && !blocked && <ImmersiveEntry />}
     <button type="button" onClick={refresh} disabled={busy}
       className="inline-flex items-center gap-1 rounded border border-border/60 px-2 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
       aria-label="刷新" title="重新取当前分页"><RefreshCw className={cn("h-3.5 w-3.5", busy && "animate-spin")} />{!themeView && "刷新"}</button>
@@ -202,7 +201,8 @@ function ReviewWorkspace() {
       {bad ? <BadDay why={bad} onReset={date ? resetDay : null} />
         : noDay ? <p role="status" className="glass p-6 text-sm text-muted-foreground">没拿到复盘日({noDay}),先不取数。在顶栏交易日条上选一个日期再看,或点右上角刷新重试。</p>
         : tab === "today" && marketReady ? <ReviewBoard day={day} date={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} panels={panels}
-            refreshNonce={refreshNonce} onThemes={tag => pickTab("themes", false, tag)} onVerify={() => pickTab("verify", true)} />
+            refreshNonce={refreshNonce} onThemes={tag => pickTab("themes", false, tag)} onVerify={() => pickTab("verify", true)}
+            actions={<ImmersiveEntry />} />
         : tab === "market-report" && marketReady ? <MarketInterpretation day={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} refreshNonce={refreshNonce} />
         : !viewProps ? <p role="status" className="glass p-6 text-sm text-muted-foreground">正在确定复盘日…</p>
         : tab === "themes" ? <ThemeWorkspace key={day} {...viewProps} />

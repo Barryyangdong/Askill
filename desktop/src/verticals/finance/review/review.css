@@ -218,6 +218,11 @@ main:has(> .review-feed), main:has(.review-feed) {
 .feed-switch[aria-checked="true"] { color: hsl(var(--text-1)); }
 .feed-switch[aria-checked="true"] .feed-switch-track { background: hsl(var(--accent) / .28); box-shadow: inset 0 0 0 1px hsl(var(--accent)); }
 .feed-switch[aria-checked="true"] .feed-switch-thumb { transform: translateX(10px); background: hsl(var(--text-1)); }
+/* 吸顶条右侧的次级按钮（沉浸式入口）：细线框、次级文字色，不抢章节导航 */
+.feed-action { display: inline-flex; align-items: center; gap: 6px; flex: none; height: var(--h-compact); padding: 0 8px; border-radius: var(--radius-control); box-shadow: inset 0 0 0 1px hsl(var(--line-strong)); font-size: var(--fs-caption); color: hsl(var(--text-2)); white-space: nowrap; transition: color var(--dur) var(--ease), background-color var(--dur) var(--ease); }
+.feed-action:hover { color: hsl(var(--text-1)); background: hsl(var(--bg-2)); }
+.feed-action:focus-visible { outline: 1px solid hsl(var(--accent)); outline-offset: 1px; }
+.feed-action kbd { font-family: inherit; font-size: var(--fs-micro); line-height: 1; color: hsl(var(--text-3)); }
 /* 整页阅读进度：吸顶条底边上的一条细线 */
 .feed-bar-line { position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: hsl(var(--text-2)); transform-origin: left; transform: scaleX(var(--page-progress, 0)); opacity: 0; transition: opacity var(--dur) var(--ease); }
 .feed-bar[data-stuck] .feed-bar-line { opacity: 1; }
@@ -226,6 +231,7 @@ main:has(> .review-feed), main:has(.review-feed) {
 }
 @container feed (max-width: 720px) {
   .feed-nav-read, .feed-nav-no { display: none; }
+  .feed-action-label, .feed-action kbd { display: none; }
   .feed-bar-core > div:nth-child(n+3) { display: none; }
   .feed-bar-core .feed-change { display: none; }
   .feed-bar-summary { gap: 10px; }
