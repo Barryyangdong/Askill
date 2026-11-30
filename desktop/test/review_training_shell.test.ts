@@ -21,7 +21,8 @@ test('已收盘与历史盘面共用目录顺序，天梯和次日验证各有�
       const html = r.html(() => createElement(MemoryRouter, {}, createElement(AiPageProvider, {}, createElement(ReviewBoard, {
         date: fixture.date, day: fixture.date, recentDay, panels, refreshNonce: 0, onThemes() {}, onVerify() {},
       }))), {});
-      assert.deepEqual(Array.from(html.matchAll(/<a[^>]+href="#review-([^"]+)"[^>]*>/g), m => m[1]).slice(0, 6), ids);
+      // 目录 = 吸顶条里的章节导航（页头指标带里「最高连板」那格另有一个跳天梯的链接，不算目录）
+      assert.deepEqual(Array.from(html.matchAll(/<a[^>]+href="#review-([^"]+)"[^>]+data-nav="[^"]+"[^>]*>/g), m => m[1]), ids);
       assert.deepEqual(Array.from(html.matchAll(/<section[^>]+id="review-([^"]+)"[^>]+aria-labelledby="review-heading-/g), m => m[1]), ids);
       const chapters = html.split(/<section[^>]+aria-labelledby="review-heading-[^"]+"[^>]*>/);
       assert.match(chapters[3], /id="review-ladder"/);

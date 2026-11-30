@@ -222,3 +222,39 @@ test("复盘首屏与展开明细共用完整市场报告的端点、备源和�
   });
   assert.deepEqual(all.sort(), complete.blocks.map(block => block.id).sort());
 });
+
+test("复盘各查询只有收盘口径(带 live 被拒);盘中脉搏认 live,只取情绪计数和涨跌分布两块", async () => {
+  const pages = currentPlugin().pageQueries!;
+  const liveModes = currentPlugin().pageContext?.modes ?? [];
+  assert.ok(liveModes.includes("live"));
+  const closedOnly = ["review", "review_summary", "review_limits", "review_breadth", "review_trend", "review_indicators", "review_funds"];
+  for (const name of closedOnly) {
+    assert.deepEqual(pages[name]!.modes, [], `${name} 只给收盘数据`);
+    await assert.rejects(() => pageQuery(ctx(), { query: name, mode: "live" }),
+      (e: unknown) => e instanceof ServiceError && e.code === "bad_mode" && /不支持看法/.test(e.message), `${name} 带 live 应被拒`);
+  }
+  const pulse = pages.review_pulse!;
+  assert.equal(pulse.needsContext, true);
+  assert.equal(pulse.modes, undefined, "没单独声明 modes ⇒ 沿用垂类上下文的 [live]");
+  assert.equal(pulse.verifyBusinessDate, undefined, "盘中读数不按收盘日核验");
+  assert.deepEqual(pulse.blocks.map(block => block.id), ["sentiment", "breadth"]);
+  // 两块就是盘中那一屏(market_snapshot)里的同名块:端点、注入方式一致
+  pulse.blocks.forEach(block => assert.deepEqual(block, pages.market_snapshot!.blocks.find(b => b.id === block.id)));
+  // 带 live 能通过看法校验并把上下文注入情绪计数那块(这里换掉真实取数)
+  const calls: { endpoint: string; args?: Record<string, unknown> }[] = [];
+  const fetch = (async (_ctx: unknown, req: { endpoint: string; args?: Record<string, unknown> }) => {
+    calls.push({ endpoint: req.endpoint, args: req.args });
+    const evidence = req.endpoint === "fetch_trade_calendar" ? [
+      { id: "ev-1", field: "last_trading_day", value: "2026-08-27", unit: "日期", period: "2026-08-27", raw_ref: null, source: "test" },
+      { id: "ev-2", field: "previous_trading_day", value: "2026-08-26", unit: "日期", period: "2026-08-26", raw_ref: null, source: "test" },
+      { id: "ev-3", field: "is_today_trading_day", value: true, unit: "布尔", period: "2026-08-27", raw_ref: null, source: "test" },
+      { id: "ev-4", field: "session_phase", value: "trading", unit: "枚举", period: "2026-08-27", raw_ref: null, source: "test" },
+    ] : [{ id: "ev-9", field: "limit_up_count", value: 41, unit: "家", period: "2026-08-27", raw_ref: null, source: "test" }];
+    return { envelope: { status: "ok", evidence, errors: [], missing: [] }, duration_ms: 1, cached: false, fetched_at: "2026-08-27T02:30:00.000Z" };
+  }) as never;
+  const page = await pageQuery(ctx(), { query: "review_pulse", mode: "live" }, { fetch });
+  assert.equal(page.context?.live, true);
+  assert.equal(page.context?.review_date, "2026-08-27", "盘中看今天");
+  assert.deepEqual(page.blocks.map(block => [block.id, block.status]), [["sentiment", "ok"], ["breadth", "ok"]]);
+  assert.deepEqual(calls.find(call => call.endpoint === "em_limit_up_sentiment")?.args, { date: "20260827" });
+});

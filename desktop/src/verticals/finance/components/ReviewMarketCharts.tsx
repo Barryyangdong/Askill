@@ -10,6 +10,7 @@ import { backend, num, rows } from "@/lib/backend";
 import { parseChartSettings } from "@/lib/chartAnnotations";
 import { useLocalPreference } from "../hooks/useLocalPreference";
 import { createReviewCache } from "../shortline/reviewCache";
+import { clipOutliers, clipSegments } from "../review/outlier";
 
 const trendDays = 15;
 const chartHeight = 310;
@@ -88,7 +89,8 @@ function useReviewChart<T>(day: string, revision: number, read: (day: string, re
   return { data, error, loading };
 }
 
-type ChartProps = { day: string; revision: number };
+/** height：图的高度（信息流里用矮一些的） */
+type ChartProps = { day: string; revision: number; height?: number };
 
 export function ReviewMarketCharts(props: ChartProps) {
   return <div className="mb-4 grid grid-cols-1 gap-2 lg:grid-cols-2">
@@ -117,7 +119,7 @@ const rateOf = (p: LimitPoint) => {
   return null;
 };
 
-export function ReviewLimitTrend({ day, revision }: ChartProps) {
+export function ReviewLimitTrend({ day, revision, height = chartHeight }: ChartProps) {
   const { data, error, loading } = useReviewChart(day, revision, readLimits, limitCache.peek(day));
   const palette = usePalette();
   const available = data?.filter(p => p.up !== null || p.down !== null).length ?? 0;
@@ -132,22 +134,37 @@ export function ReviewLimitTrend({ day, revision }: ChartProps) {
     const argmax = (xs: (number | null)[]) => xs.reduce<number>((best, v, i) => v !== null && (best < 0 || v > (xs[best] ?? -1)) ? i : best, -1);
     const upPeak = argmax(ups);
     const downPeak = argmax(downs);
-    // 只标最新点和区间极值，其余数值看 tooltip
-    const labelAt = (keep: Set<number>, color: string, position: "top" | "bottom") => (value: number | null, i: number) =>
-      value === null ? null : { value: position === "bottom" ? -value : value,
-        label: keep.has(i) ? { show: true, position, color, fontSize: 11, fontWeight: 600, formatter: String(value) } : { show: false } };
+    // 异常值（如涨停 417 家对平时 30–60 家）：按其余日子定刻度，这根柱子截断、另标真实值（规则见 review/outlier.ts）
+    const upClip = clipOutliers(ups), downClip = clipOutliers(downs);
+    const upCut = new Set(upClip.clipped), downCut = new Set(downClip.clipped);
     // 上下对称的整齐刻度：-b, -b/2, 0, b/2, b（b 取 20 的倍数，顶上留出标签位置）
-    const peak = Math.max(...ups.map(v => v ?? 0), ...downs.map(v => v ?? 0), 10);
-    const bound = Math.ceil(peak * 1.15 / 20) * 20;
+    const bound = Math.max(upClip.bound, downClip.bound);
+    // 只标最新点和区间极值，其余数值看 tooltip；截断的柱子标在柱头上
+    const side = (values: (number | null)[], cut: Set<number>, keep: Set<number>, color: string, position: "top" | "bottom") => {
+      const sign = position === "bottom" ? -1 : 1;
+      const label = (value: number) => ({ show: true, position, color, fontSize: 11, fontWeight: 600, formatter: String(value) });
+      const segs = values.map((v, i) => clipSegments(v, cut.has(i), bound));
+      return {
+        main: segs.map((seg, i) => seg.main === null ? null : { value: sign * seg.main, label: keep.has(i) && !cut.has(i) ? label(values[i]!) : { show: false } }),
+        gap: segs.map(seg => seg.gap === null ? null : sign * seg.gap),
+        tip: segs.map((seg, i) => seg.tip === null ? null : { value: sign * seg.tip, label: label(values[i]!) }),
+        any: cut.size > 0,
+      };
+    };
+    const up = side(ups, upCut, new Set([lastIndex, upPeak]), palette.rise, "top");
+    const down = side(downs, downCut, new Set([lastIndex, downPeak]), palette.fall, "bottom");
+    const bar = (name: string, color: string, data: unknown[]) => ({ name, type: "bar", stack: "limit", barMaxWidth: 14, itemStyle: { color }, data });
     return {
       animation: false,
       grid: { left: 8, right: hasRate ? 40 : 8, top: 20, bottom: 20, containLabel: true },
       tooltip: { trigger: "axis", axisPointer: { type: "shadow", shadowStyle: { color: "rgba(127,127,127,.08)" } },
         formatter: (items: { dataIndex: number }[]) => {
-          const p = data[items[0]?.dataIndex ?? 0];
+          const index = items[0]?.dataIndex ?? 0;
+          const p = data[index];
           if (!p) return "";
           const r = rateOf(p);
-          return `${p.date}<br/>涨停 ${p.up ?? "缺"} 家　跌停 ${p.down ?? "缺"} 家${r === null ? "" : `<br/>炸板率 ${r.toFixed(1)}%`}`;
+          const cut = upCut.has(index) || downCut.has(index) ? "<br/>超出刻度，柱子已截断" : "";
+          return `${p.date}<br/>涨停 ${p.up ?? "缺"} 家　跌停 ${p.down ?? "缺"} 家${r === null ? "" : `<br/>炸板率 ${r.toFixed(1)}%`}${cut}`;
         } },
       xAxis: { type: "category", data: data.map(p => p.date.slice(5)), axisLabel: { hideOverlap: true } },
       yAxis: [
@@ -157,15 +174,23 @@ export function ReviewLimitTrend({ day, revision }: ChartProps) {
           axisLabel: { formatter: "{value}%" } }] : []),
       ],
       series: [
-        { name: "涨停", type: "bar", stack: "limit", barMaxWidth: 14, itemStyle: { color: palette.rise },
-          data: ups.map(labelAt(new Set([lastIndex, upPeak]), palette.rise, "top")) },
-        { name: "跌停", type: "bar", stack: "limit", barMaxWidth: 14, itemStyle: { color: palette.fall },
-          data: downs.map(labelAt(new Set([lastIndex, downPeak]), palette.fall, "bottom")) },
+        bar("涨停", palette.rise, up.main),
+        bar("跌停", palette.fall, down.main),
+        // 截断的柱子：断口（透明）+ 柱头（标真实值）
+        ...(up.any ? [bar("涨停断口", "transparent", up.gap), bar("涨停柱头", palette.rise, up.tip)] : []),
+        ...(down.any ? [bar("跌停断口", "transparent", down.gap), bar("跌停柱头", palette.fall, down.tip)] : []),
         ...(hasRate ? [{ name: "炸板率", type: "line", yAxisIndex: 1, data: rates, symbol: "none", connectNulls: false,
           lineStyle: { color: palette.benchmark, width: 1.5 }, itemStyle: { color: palette.benchmark } }] : []),
       ],
     };
   }, [data, palette]);
+  const cutNote = useMemo(() => {
+    if (!data) return "";
+    const ups = clipOutliers(data.map(p => p.up)).clipped.map(i => `${data[i]!.date.slice(5)} 涨停 ${data[i]!.up} 家`);
+    const downs = clipOutliers(data.map(p => p.down)).clipped.map(i => `${data[i]!.date.slice(5)} 跌停 ${data[i]!.down} 家`);
+    const all = [...ups, ...downs];
+    return all.length ? `${all.join("、")}远高于其余交易日，柱子按其余日子的刻度截断，标的是真实值。` : "";
+  }, [data]);
   const lastRate = last ? rateOf(last) : null;
   return <Panel className="min-w-0"
     title={<span className="inline-flex items-center gap-1.5">涨跌停家数<Caliber text={`近 ${trendDays} 个交易日，东财收盘涨停池和跌停池口径。只统计已收盘且有证据的读数，缺值时柱子留空。`} /></span>}
@@ -176,7 +201,8 @@ export function ReviewLimitTrend({ day, revision }: ChartProps) {
     </span> : `近 ${trendDays} 个交易日`}>
     <DataState loading={loading && !available} error={!available ? error : ""} empty={!available}
       emptyText="这几天没有已核验的涨跌停读数" errorTitle="涨跌停趋势没取到" skeleton="chart">
-      {option && <EChart option={option} height={chartHeight} />}
+      {option && <EChart option={option} height={height} />}
+      {cutNote && <p className="text-caption text-3" data-clip-note>{cutNote}</p>}
       {data?.some(p => p.up === null || p.down === null) && <p className="text-caption text-3">部分交易日读数暂缺，图中留空。</p>}
     </DataState>
     {!!available && error && <p role="status" className="text-caption text-warn">本次刷新没取到新数据，显示的是上次的。</p>}
@@ -190,7 +216,7 @@ const pctLabel = (value: number) => {
 };
 const AVERAGE_COLOR = "#F5A524";
 
-export function ReviewIndexIntraday({ day, revision }: ChartProps) {
+export function ReviewIndexIntraday({ day, revision, height = chartHeight }: ChartProps) {
   const { data, loading, error } = useReviewChart(day, revision, readMinutes, minuteArchive.peek(day) ?? minuteCache.peek(day));
   const p = usePalette();
   const settings = useLocalPreference("chart-settings", () => parseChartSettings(null), parseChartSettings);
@@ -313,7 +339,7 @@ export function ReviewIndexIntraday({ day, revision }: ChartProps) {
     </span> : undefined}>
     <DataState loading={loading && !data} error={!data || !option ? error : ""} empty={!data || !option}
       emptyText={emptyText} errorTitle="分时没取到" skeleton="chart">
-      <EChart option={option ?? {}} height={chartHeight} />
+      <EChart option={option ?? {}} height={height} />
       <details className="text-caption text-2">
         <summary className="w-fit cursor-pointer text-3 hover:text-1">{support === undefined ? "设置支撑位" : `支撑位 ${support}（手动）`}</summary>
         <form className="mt-2 flex flex-wrap items-center gap-2" onSubmit={event => {
