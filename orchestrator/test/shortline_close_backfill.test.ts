@@ -7,7 +7,7 @@ import { test } from "node:test";
 import "../src/finance/register.ts";
 import { resetCalendarCache } from "../src/finance/shortline/calendar_cache.ts";
 import {
-  backfillCandidates, backfillWindowOpen, closeBackfill, kickCloseBackfill, loadBackfillState, missingCloseEndpoints, resetCloseBackfill,
+  backfillCandidates, backfillWindowOpen, closeBackfill, kickCloseBackfill, loadBackfillState, missingCloseEndpoints, resetCloseBackfill, warmShortlineHistory,
 } from "../src/finance/shortline/close_backfill.ts";
 import { CLOSE_FETCH_ENDPOINTS } from "../src/finance/shortline/close_fetch.ts";
 import { clockOf } from "../src/finance/shortline/intraday.ts";
@@ -165,4 +165,25 @@ test("15:00 以后按当天去要收盘数据:盘中取的快照不拿来充当�
     const ep = (reg?.endpoints ?? []).find((e: { id?: string }) => e.id === t.endpoint) as { cache_settles_at?: string } | undefined;
     assert.equal(ep?.cache_settles_at, "15:00+08:00", t.endpoint);
   }
+});
+
+test("情绪历史预热:只取保留期内还没快照的日子,从近到远,进了交易时段就停", async () => {
+  const ctx = ctxOf();
+  const dates = ["2026-10-20", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27"];
+  writeSnap(ctx.dataRoot, "cn_shortline_daily", "2026-11-26", "2026-11-26T08:00:00.000Z");
+  resetSnapshotMemory();
+  const { fetch, calls } = fakeFetch(ctx);
+  const signal = new AbortController().signal;
+  const warmed = await warmShortlineHistory(ctx, { today: "2026-11-30", tradingDates: dates, signal, fetch });
+  // 10-20 超出 28 天保留期不取;11-26 已有快照不取
+  assert.deepEqual(warmed, ["2026-11-27", "2026-11-25", "2026-11-24", "2026-11-23"]);
+  assert.deepEqual(calls, warmed.map((d) => `cn_shortline_daily@${d}`));
+  // 再跑一遍:都有快照了,一次也不取
+  const again = fakeFetch(ctx);
+  assert.deepEqual(await warmShortlineHistory(ctx, { today: "2026-11-30", tradingDates: dates, signal, fetch: again.fetch }), []);
+  // 交易时段:一天也不取
+  const ctx2 = ctxOf();
+  const closed = fakeFetch(ctx2);
+  assert.deepEqual(await warmShortlineHistory(ctx2, { today: "2026-11-30", tradingDates: dates, signal, fetch: closed.fetch, windowOpen: () => false }), []);
+  assert.equal(closed.calls.length, 0);
 });

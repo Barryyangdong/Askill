@@ -153,6 +153,36 @@ export async function closeBackfill(ctx: ServiceContext, opts: {
   return report;
 }
 
+/** 盘面的分位和「较昨日」要用近 20 个交易日的每日情绪读数;没缓存过的日子逐天现取,冷启动下整页要等一分多钟 */
+export const HISTORY_WARM_DAYS = 20;
+
+/**
+ * 情绪历史预热:把最近 20 个交易日里还没有 `cn_shortline_daily` 快照的日子在后台取一遍(保留期内才取),
+ * 这样第一次打开盘面时分位和较昨日不用现算。一天一个、逐个取,每取之前看一次时段;失败不重试,下次再补。
+ */
+export async function warmShortlineHistory(ctx: ServiceContext, opts: {
+  today: string; tradingDates: readonly string[]; signal: AbortSignal; fetch?: Fetch; days?: number; windowOpen?: () => boolean;
+}): Promise<string[]> {
+  const fetch = opts.fetch ?? fetchEndpoint;
+  const oldest = shiftDays(opts.today, -SOURCE_RETENTION_DAYS);
+  const open = opts.windowOpen ?? (() => true);
+  const warmed: string[] = [];
+  // 从近到远:最近的日子对「较昨日」最要紧
+  for (const day of backfillCandidates(opts.tradingDates, opts.today, opts.days ?? HISTORY_WARM_DAYS).reverse()) {
+    opts.signal.throwIfAborted();
+    if (day < oldest) break;
+    if (readSnapshot<FetchResult>(ctx.dataRoot, snapshotKey("cn_shortline_daily", "", { date: day }))) continue;
+    if (!open()) break;
+    try {
+      await fetch(ctx, { endpoint: "cn_shortline_daily", args: { date: day }, consistency: { mode: "prefer_cache" }, signal: opts.signal });
+      warmed.push(day);
+    } catch (e) {
+      if (opts.signal.aborted) throw e;
+    }
+  }
+  return warmed;
+}
+
 /** 交易时段里不补(不和盯盘抢东财限速);午休和收盘后可以 */
 export function backfillWindowOpen(hm: string): boolean {
   return !((hm >= "09:15" && hm < "11:35") || (hm >= "13:00" && hm < "15:05"));
@@ -187,7 +217,10 @@ export function kickCloseBackfill(ctx: ServiceContext, opts: { now?: Date; force
     const dates = cachedCalendar(ctx.dataRoot, day, hm)?.tradingDates ?? [];
     // 每个端点之前按真实时钟再看一次时段(force 也一样:交易时段严格不跑)
     const windowOpen = opts.windowOpen ?? (() => backfillWindowOpen(clockOf(new Date()).hm));
-    return closeBackfill(ctx, { today: day, tradingDates: dates, signal: controller.signal, fetch, windowOpen });
+    const report = await closeBackfill(ctx, { today: day, tradingDates: dates, signal: controller.signal, fetch, windowOpen });
+    const warmed = await warmShortlineHistory(ctx, { today: day, tradingDates: dates, signal: controller.signal, fetch, windowOpen });
+    if (warmed.length) report.note = [report.note, `情绪历史预热 ${warmed.length} 天`].filter(Boolean).join(";");
+    return report;
   })().then((r) => {
     if (r?.note) log(`[notify] ${day} ${hm} ${r.note}`);
     return r;
