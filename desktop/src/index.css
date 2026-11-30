@@ -586,5 +586,13 @@ li[data-row-active] { background: hsl(var(--bg-3)); box-shadow: inset 2px 0 0 hs
   background-color: hsl(var(--bg-2));
 }
 
+/*
+ * 控件形状统一（全站兜底）：输入框、下拉、文本框和描边按钮一律 4px 圆角，不随老代码的 rounded-lg / xl / 2xl 变成胶囊或大圆角；
+ * 文本输入聚焦时描边换强调色。新代码请用 <Button> 和 h-control 输入框。
+ */
+:is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea):is(.rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl),
+:is(button, a):is(.rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl).border { border-radius: var(--radius-control); }
+:is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea).border:focus { border-color: hsl(var(--accent) / .7); }
+
 /* 命令面板的输入框：整个面板就是它的焦点态，输入框本身不再画焦点环 */
 .cmdk-input, .cmdk-input:focus-visible { outline: none; box-shadow: none; background: transparent !important; border: 0 !important; }

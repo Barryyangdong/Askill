@@ -162,7 +162,7 @@ export function AiConsole({ open, onClose, send, configured, copy, renderReplyAc
           dragRef.current = { y: e.clientY, h: height };
         }}
         title="拖动改变高度"
-        className="absolute inset-x-0 top-0 h-1.5 cursor-ns-resize hover:bg-primary/30"
+        className="absolute inset-x-0 top-0 h-1.5 cursor-ns-resize hover:bg-accent/30"
       />
       <div className="ai-surface-header flex items-center justify-between gap-2 border-b border-border/60 px-4 py-2.5">
         <span className="flex min-w-0 items-center gap-2 text-sm font-semibold">
@@ -205,7 +205,7 @@ export function AiConsole({ open, onClose, send, configured, copy, renderReplyAc
           <aside className="flex w-48 shrink-0 flex-col border-r border-border/60">
             <button
               onClick={startNew}
-              className="m-2 flex items-center justify-center gap-1.5 rounded-lg border border-border px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:border-line-strong hover:text-1"
+              className="m-2 flex items-center justify-center gap-1.5 rounded border border-line-strong px-2 py-1.5 text-caption text-2 transition-colors hover:bg-layer hover:text-1"
             >
               <MessageSquarePlus className="h-3.5 w-3.5" /> 新对话
             </button>

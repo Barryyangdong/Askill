@@ -20,10 +20,10 @@ export function ObservationDraftButton({ reply, question, initialSymbol = "", in
   const { on: hide } = usePrivacyMode();
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const code = normalizeMarketSymbol(symbol);
-  const input = "w-full rounded border border-border bg-background px-3 py-2 text-xs";
+  const input = "w-full rounded border border-line-strong bg-3 px-2.5 py-1.5 text-caption";
   return <div className="mt-2">
-    <button type="button" disabled={hide} aria-expanded={open && !hide} className="text-xs text-primary disabled:opacity-40" onClick={() => setOpen(v => !v)}>转为观察草稿</button>
-    {open && !hide && <section aria-label={initialNote ? "复盘观察草稿" : "AI 回答整理的观察草稿"} className="mt-2 rounded border border-border p-3">
+    <button type="button" disabled={hide} aria-expanded={open && !hide} className="text-caption text-2 underline-offset-2 hover:text-1 hover:underline disabled:opacity-40" onClick={() => setOpen(v => !v)}>转为观察草稿</button>
+    {open && !hide && <section aria-label={initialNote ? "复盘观察草稿" : "AI 回答整理的观察草稿"} className="mt-2 rounded-lg bg-layer p-3">
       {saved ? <p role="status" className="text-xs">观察已保存。<JourneyLink to={`/research?symbol=${encodeURIComponent(saved.symbol)}#observation-${encodeURIComponent(saved.id)}`} className="text-primary">查看记录</JourneyLink> · <JourneyLink to={`/observations?symbol=${encodeURIComponent(saved.symbol)}&thesis=${encodeURIComponent(saved.id)}`} className="text-primary">设置核验条件</JourneyLink></p> : <form className="space-y-2" onSubmit={async e => {
         e.preventDefault();
         if (writing.current || !code || !title.trim() || !statement.trim() || statement.length > 4000) return;
@@ -42,7 +42,7 @@ export function ObservationDraftButton({ reply, question, initialSymbol = "", in
         <textarea className={input} aria-label="草稿依据来源" placeholder="核对后的依据与来源" maxLength={1000} value={note} onChange={e => setNote(e.target.value)} />
         <label className="flex items-center gap-2 text-xs">复核日期<input type="date" className={input} value={date} onChange={e => setDate(e.target.value)} /></label>
         {error && <p role="alert" className="text-xs text-warning">{error}</p>}
-        <button type="submit" disabled={busy || !code || !title.trim() || !statement.trim() || statement.length > 4000} className="rounded border border-border px-3 py-2 text-xs disabled:opacity-40">{busy ? "保存中…" : "确认保存观察"}</button>
+        <button type="submit" disabled={busy || !code || !title.trim() || !statement.trim() || statement.length > 4000} className="h-7 rounded border border-line-strong px-3 text-caption text-1 hover:bg-layer disabled:opacity-40">{busy ? "保存中…" : "确认保存观察"}</button>
       </form>}
     </section>}
   </div>;

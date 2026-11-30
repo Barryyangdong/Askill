@@ -34,7 +34,7 @@ export function ReportHistory({ kind, notes, onChange, renderContent }: { kind: 
         <label className="relative w-full sm:w-64">
           <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索主题或报告内容"
-            className="w-full rounded-xl border border-border/70 bg-background/55 py-2 pl-9 pr-3 text-xs outline-none focus:border-primary/60" />
+            className="h-8 w-full rounded border border-line-strong bg-3 pl-9 pr-3 text-caption outline-none" />
         </label>
       </div>
       {error && <p className="text-xs text-destructive err-icon">{error}</p>}
@@ -64,7 +64,7 @@ export function ReportHistory({ kind, notes, onChange, renderContent }: { kind: 
                   </button>
                 </div>
                 {open && <div className="border-t border-border/40 px-4 py-4">
-                  <JourneyLink className="mb-3 inline-block text-xs text-primary" to={`/notes?id=${encodeURIComponent(n.id)}`}>在研究记录中打开</JourneyLink>
+                  <JourneyLink className="mb-3 inline-block text-caption text-2 underline-offset-2 hover:text-1 hover:underline" to={`/notes?id=${encodeURIComponent(n.id)}`}>在研究记录中打开</JourneyLink>
                   {renderContent ? renderContent(shown(n.content)) : <div className="prose prose-sm dark:prose-invert max-w-none text-foreground prose-table:text-sm">
                     <ReportAnswer content={shown(n.content)} displayName={hide ? maskPrivateText : undefined} />
                   </div>}

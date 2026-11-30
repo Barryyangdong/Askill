@@ -222,25 +222,25 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
 
       {!hide && <div className="flex flex-wrap gap-2">
         <button disabled={!ready || saving} onClick={() => { setAdding("thesis"); setErr(""); }}
-          className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs hover:bg-muted/40">
+          className="inline-flex h-7 items-center gap-1 rounded border border-line-strong px-2.5 text-caption text-1 hover:bg-layer">
           <Plus className="h-3.5 w-3.5" /> 写论点
         </button>
         <button disabled={!ready || saving} onClick={() => { setAdding("criterion"); setErr(""); }}
-          className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs hover:bg-muted/40">
+          className="inline-flex h-7 items-center gap-1 rounded border border-line-strong px-2.5 text-caption text-1 hover:bg-layer">
           <Plus className="h-3.5 w-3.5" /> 加判据
         </button>
       </div>}
 
       {adding && !hide && (
-        <div className="mt-3 space-y-2 rounded-lg border border-border/60 p-3">
+        <div className="mt-3 space-y-2 rounded-lg bg-layer p-3">
           {adding === "thesis" && (
             <input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })}
               placeholder="论点标题，比如「产能护城河，绕不开」"
-              className="w-full rounded-lg border border-border bg-background/60 px-3 py-2 text-sm" />
+              className="w-full rounded border border-line-strong bg-3 px-2.5 py-1.5 text-body" />
           )}
           {adding === "criterion" && (
             <select value={draft.type} onChange={(e) => setDraft({ ...draft, type: e.target.value })}
-              className="rounded-lg border border-border bg-background/60 px-3 py-2 text-sm">
+              className="h-8 rounded border border-line-strong bg-3 px-2.5 text-body">
               <option value="decision_point">裁决点（到期必判）</option>
               <option value="falsifier">证伪条件（触发即认错）</option>
             </select>
@@ -248,12 +248,12 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
           <textarea value={draft.statement} onChange={(e) => setDraft({ ...draft, statement: e.target.value })}
             rows={3}
             placeholder={adding === "thesis" ? "为什么持有 / 为什么关注" : "写清楚什么情况下算成立、什么情况下算被推翻"}
-            className="w-full rounded-lg border border-border bg-background/60 px-3 py-2 text-sm" />
+            className="w-full rounded border border-line-strong bg-3 px-2.5 py-1.5 text-body" />
           <div className="flex flex-wrap items-center gap-2">
             <label className="text-xs text-muted-foreground">
               {adding === "thesis" ? "复核日" : "到期日"}
               <input type="date" value={draft.due} onChange={(e) => setDraft({ ...draft, due: e.target.value })}
-                className="ml-2 rounded-lg border border-border bg-background/60 px-2 py-1 text-sm" />
+                className="ml-2 h-7 rounded border border-line-strong bg-3 px-2 text-body" />
             </label>
             <button onClick={() => void save()} disabled={saving || !ready}
               className="rounded-lg bg-selected px-3 py-1.5 text-xs font-medium text-1 ring-1 ring-primary/30 hover:bg-layer disabled:opacity-50">
@@ -275,9 +275,9 @@ export function ThesisRecordView({ record: t, hide, disabled = false, onUpdate }
   const shown = (value: unknown) => hide ? maskPrivateText(String(value ?? "")) : String(value ?? "");
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ title: "", statement: "", note: "", review_by: "" });
-  const field = "w-full rounded border border-border bg-background px-3 py-2 text-sm";
-  const button = "rounded border border-border px-2 py-1 text-xs text-muted-foreground hover:text-1 disabled:opacity-40";
-  return <article id={`observation-${t.id}`} tabIndex={-1} className="scroll-mt-20 rounded border border-border bg-muted/20 p-3 focus:outline focus:outline-1 focus:outline-primary">
+  const field = "w-full rounded border border-line-strong bg-3 px-2.5 py-1.5 text-body";
+  const button = "h-7 rounded border border-line-strong px-2 text-caption text-2 hover:bg-layer hover:text-1 disabled:opacity-40";
+  return <article id={`observation-${t.id}`} tabIndex={-1} className="panel scroll-mt-20 p-3 focus:outline focus:outline-1 focus:outline-accent">
     <div className="flex flex-wrap items-baseline gap-2">
       <span className="font-medium">{shown(t.title)}</span>
       <span className="rounded bg-muted/60 px-1.5 py-0.5 text-micro text-muted-foreground">{THESIS_STATUS_LABEL[String(t.status ?? "")] ?? shown(t.status)}</span>
