@@ -1,0 +1,31 @@
+# 交接说明（2026-11-30）
+
+这份文档给接手本项目的 Claude Code 会话或开发者看，记录 2026-11-29 至 11-30 这一轮审查和改造的结论、当前状态和后续事项。
+
+## 当前状态
+- 分支 `askill-review-fixes`，基于 `main` 的 `45f793e`，约 90 个提交，尚未合并进 `main`。
+- 审查文档（带结论、P0 清单、路线图）：https://claude.ai/artifact/9RBsDndYUarx7yKmPMqs4e
+- 沉浸式复盘设计稿：https://claude.ai/artifact/WSFRvFrKebsZm3ZibUceVv
+- 测试基线：desktop 716 例中 2 例失败（`distillation` 缺 Router、`kline_http_compat` 依赖 .venv），改造前就存在；orchestrator 的失败均为环境类（缺 .venv、以 root 运行）。desktop 测试用 `node --test --test-concurrency=1 test/*.test.ts` 跑，并发跑会抢 5173 端口。
+
+## 用户的偏好（项目主人是产品经理，用中文沟通）
+- 界面气质：扁平、极简、高级、有科技感、带一点炫酷，参考苹果和谷歌的克制；不要 AI 味（渐变铺色、光晕堆叠、emoji、胶囊按钮、仪表盘或粒子装饰、营销腔文案）。详见 `design-brief.md`。
+- 复盘要两种模式并存且都做深：非全屏是上下滚动的信息流；全屏“沉浸式”是大屏看板，不对面板做取舍，全部面板靠场景编排纳入。详见 `review-modes-spec.md`。
+- 希望直接动手改，而不是只给文档；可以拆子代理并行。改动要有测试，界面改动要截图自查。
+- 提交身份：Barryyangdong <243870007@qq.com>，conventional commit，中文消息。
+
+## 这一轮做了什么
+1. 五条线代码级审查（`review/`）：前端架构、界面交互、后端与安全、数据计算、AI 与工程化。
+2. 第一批修复：数据计算正确性、后端稳定性与安全、设计系统与去噪（`worklog/data-done.md`、`backend-done.md`、`ui-done.md`）。
+3. 第二批：交互骨架（全局交易日、⌘K 键盘精灵、快捷键、个股抽屉、非模态 AI 侧栏、新导航）和盘面、题材、今日三页重做（`skeleton-done.md`、`pages-done.md`、`integration-done.md`）。
+4. 独立复核及其修复（`independent-review.md`）。
+5. 盘面复盘两种模式：面板注册表 `desktop/src/verticals/finance/review/panelRegistry.ts`，沉浸式 `desktop/src/verticals/finance/immersive/`，信息流 `review/feed/`（`immersive-done.md`、`feed-done.md`、`modes-integration-done.md`）。
+
+## 后续事项
+- 把信息流和沉浸式两种模式铺到题材、今日、历史与统计等页面（复用面板注册表和场景框架）。
+- 审查里尚未做的大项：TanStack Query 数据层、Hono + zod 接口契约、常驻 Python worker、进程拆分、状态数据迁 SQLite、prompt 目录化与评测、品牌与版本号统一、README 瘦身、lint/format 接入。优先级见审查文档的路线图。
+- 需要在真实行情下确认：沉浸式真全屏与换日数字滚动；情绪历史后台预热后的首屏耗时；盘中时态说明条。
+- 已知小问题：盘面页 F/J/K 开头的拼音不唤起键盘精灵；`sections.tsx` 的合成版式与 `FEED_UNITS` 两套分组未合并；手机端 AI 半屏会盖住底部 Tab；交易日历只核对近 30 天。
+
+## 本机启动
+双击仓库根目录的 `启动短线王.command`（未入库，见 `.git/info/exclude`）：缺 Node / Python 时下载到 `.tools/`，首次运行 `scripts/setup`，然后 `scripts/start`，页面在 http://127.0.0.1:5940。
