@@ -10,17 +10,18 @@ import { BlockHead, Pending, fmt } from "./common";
 /** 连板股成交明细（2 板以上）：默认收起，展开状态跨日期保留 */
 export function LianbanTable({ short: S }: { short: ShortTerm | null; page?: PageResult | null }) {
   const [folded, setOpen] = useFold("review:lianban", false);
-  // 看板格里明细直接摊开（格子自己滚动），不再套一层折叠
-  const open = usePanelVariant() === "board" || folded;
+  // 看板格里明细直接摊开（格子自己滚动），不再套一层折叠，标题由格子画
+  const board = usePanelVariant() === "board";
+  const open = board || folded;
   const lianban = S ? S.stocks.filter((x) => (x.boards ?? 0) >= 2) : [];
   if (!S || lianban.length === 0) return null;
   return (
     <Panel className="mb-2" dense>
-      <details open={open} onToggle={e => setOpen(e.currentTarget.open)}>
-        <summary className="flex h-8 cursor-pointer items-center gap-2 px-3 text-body font-semibold text-1">
+      <details open={open} onToggle={e => { if (!board) setOpen(e.currentTarget.open); }}>
+        <summary className={board ? "hidden" : "flex h-8 cursor-pointer items-center gap-2 px-3 text-body font-semibold text-1"}>
           连板股成交明细 <span className="num text-caption font-normal text-3">{lianban.length} 只 · {S.dates.zt}</span>
         </summary>
-        <div className="border-t border-line p-3">
+        <div className={board ? undefined : "border-t border-line p-3"}>
           <p className="mb-1.5 text-micro text-3">价格与成交额是业务日那天的 · 题材是同花顺的市场叙事,不是核验过的因果 · 非推荐 / 非预测</p>
           <div className="overflow-x-auto">
             <table className="data-table review-stock-table w-full text-body">

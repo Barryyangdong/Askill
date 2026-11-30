@@ -7,6 +7,7 @@ import { Num } from "@/components/ui/Num";
 import { Panel } from "@/components/ui/Panel";
 import { usePalette } from "@/components/ui/chartPalette";
 import { blockWhy } from "./common";
+import { usePanelVariant } from "../panelVariant";
 
 /** 涨跌分布横轴用短标签(23 档放得下、不用斜着排);全称在悬停提示里 */
 const bucketShort = (key: number, label: string) =>
@@ -18,10 +19,12 @@ export function BreadthCard({ breadth: B, page, done, error, onRetry }: {
   breadth: Breadth | null; page: PageResult | null; done: boolean; error?: string; onRetry?: () => void;
 }) {
   const palette = usePalette();
+  // 看板格比信息流窄：23 档标签放不下时让图表自己隐藏重叠的，不硬排
+  const board = usePanelVariant() === "board";
   const option = useMemo(() => B && B.buckets.length ? {
     grid: { left: 8, right: 36, top: 18, bottom: 22 },
     tooltip: { trigger: "axis", formatter: (ps: { dataIndex: number; value: number }[]) => `${B.buckets[ps[0]!.dataIndex]!.label}:${ps[0]!.value} 只` },
-    xAxis: { type: "category", data: B.buckets.map((b) => bucketShort(b.key, b.label)), axisLabel: { interval: 0, hideOverlap: false } },
+    xAxis: { type: "category", data: B.buckets.map((b) => bucketShort(b.key, b.label)), axisLabel: board ? { hideOverlap: true } : { interval: 0, hideOverlap: false } },
     yAxis: { type: "value", position: "right", splitNumber: 3 },
     series: [{
       type: "bar", barMaxWidth: 18,
@@ -34,7 +37,7 @@ export function BreadthCard({ breadth: B, page, done, error, onRetry }: {
           return Math.abs(b.key) === 11 || b.count === peak ? String(p.value) : "";
         } },
     }],
-  } : null, [B, palette]);
+  } : null, [B, palette, board]);
   const summary = B && <span className="num min-w-0 truncate text-caption text-3">上涨 {B.up ?? "—"} · 平盘 {B.flat ?? "—"} · 下跌 {B.down ?? "—"} · {B.fromDailyBars ? "涨超 5%" : "涨 5% 以上"} {B.up5 ?? "—"} · {B.fromDailyBars ? "跌超 5%" : "跌 5% 以上"} {B.down5 ?? "—"}</span>;
   return (
     <Panel title="个股涨跌分布" meta={B?.date} actions={summary} className="mb-2">

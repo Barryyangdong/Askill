@@ -37,6 +37,8 @@ export const router = createBrowserRouter([
       // 市场快照和盘面是同一个组件：旧地址跳到盘面的盘中时态（由顶栏交易日条接管日期和时态）
       { path: workspaceRoute("/watch/market"), element: <Moved to="/shortline" /> },   // 不带 mode：带了会被当成用户选的时态，把全站钉在盘中
       { path: workspaceRoute("/shortline"), lazy: async () => ({ Component: (await import("@/pages/Shortline")).Shortline }) },
+      // 沉浸式复盘：全屏看板（盘面页头部「沉浸式 F」进入）；写死的地址排在 :tab 前面
+      { path: workspaceRoute("/shortline/immersive"), lazy: async () => ({ Component: (await import("@/immersive/ImmersiveReview")).ImmersiveReview }) },
       { path: workspaceRoute("/shortline/:tab"), lazy: async () => ({ Component: (await import("@/pages/Shortline")).Shortline }) },
       { path: workspaceRoute("/journal"), lazy: async () => ({ Component: (await import("@/pages/Journal")).Journal }) },
       { path: workspaceRoute("/journal/:tab"), lazy: async () => ({ Component: (await import("@/pages/Journal")).Journal }) },

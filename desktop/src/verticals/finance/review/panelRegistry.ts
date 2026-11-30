@@ -77,24 +77,24 @@ const g = (col: number, row: number, colSpan: number, rowSpan: number): PanelGri
 export const PANEL_META: PanelMeta[] = [
   // 1 市场全景
   { id: "band", title: "收盘指标带", section: "market", scene: 1, grid: g(1, 1, 12, 1), priority: 1, feedBlock: "band", bare: true, flush: true },
-  { id: "intraday", title: "上证指数分时", section: "market", scene: 1, grid: g(1, 3, 5, 1), priority: 1, feedBlock: "charts", chart: { reserve: 64, min: 180 } },
+  { id: "intraday", title: "上证指数分时", section: "market", scene: 1, grid: g(1, 3, 5, 1), priority: 1, feedBlock: "charts", chart: { reserve: 58, min: 180 } },
   { id: "limits", title: "涨跌停家数", section: "market", scene: 1, grid: g(10, 3, 3, 1), priority: 1, feedBlock: "charts", chart: { reserve: 40, min: 180 } },
   { id: "indices", title: "主要指数", section: "market", scene: 1, grid: g(1, 2, 12, 1), priority: 2, feedBlock: "indices", bare: true, flush: true },
   { id: "breadth", title: "个股涨跌分布", section: "market", scene: 1, grid: g(6, 3, 4, 1), priority: 1, feedBlock: "breadth", chart: { reserve: 208, min: 150 } },
   // 2 短线情绪
-  { id: "rhythm", title: "市场情绪节奏", section: "emotion", scene: 2, grid: g(1, 1, 6, 3), priority: 1, feedBlock: "rhythm", chart: { reserve: 64, min: 160 } },
-  { id: "cycle", title: "涨停池周期位置", section: "emotion", scene: 2, grid: g(7, 1, 3, 3), priority: 1, feedBlock: "rhythm" },
-  { id: "moneyEffect", title: "昨日涨停股表现", section: "emotion", scene: 2, grid: g(10, 1, 3, 3), priority: 1, feedBlock: "today-emotion" },
-  { id: "consecPremium", title: "连板溢价", section: "emotion", scene: 2, grid: g(10, 4, 3, 3), priority: 2, feedBlock: "today-emotion" },
-  { id: "feedback", title: "昨日强势股分板位反馈", section: "emotion", scene: 2, grid: g(1, 4, 5, 3), priority: 2, feedBlock: "today-emotion" },
-  { id: "lossEffect", title: "昨日涨停股亏损分布", section: "emotion", scene: 2, grid: g(6, 4, 4, 3), priority: 2, feedBlock: "today-emotion" },
+  { id: "rhythm", title: "市场情绪节奏", section: "emotion", scene: 2, grid: g(1, 1, 5, 4), priority: 1, feedBlock: "rhythm", chart: { reserve: 64, min: 160 } },
+  { id: "cycle", title: "涨停池周期位置", section: "emotion", scene: 2, grid: g(6, 1, 3, 4), priority: 1, feedBlock: "rhythm" },
+  { id: "moneyEffect", title: "昨日涨停股表现", section: "emotion", scene: 2, grid: g(1, 5, 4, 2), priority: 1, feedBlock: "today-emotion" },
+  { id: "consecPremium", title: "连板溢价", section: "emotion", scene: 2, grid: g(5, 5, 4, 2), priority: 2, feedBlock: "today-emotion" },
+  { id: "feedback", title: "昨日强势股分板位反馈", section: "emotion", scene: 2, grid: g(9, 1, 4, 4), priority: 2, feedBlock: "today-emotion" },
+  { id: "lossEffect", title: "昨日涨停股亏损分布", section: "emotion", scene: 2, grid: g(9, 5, 4, 2), priority: 2, feedBlock: "today-emotion" },
   // 3 涨停与接力
   { id: "ladder", title: "连板天梯", section: "relay", scene: 3, grid: g(1, 1, 8, 4), priority: 1, feedBlock: "ladder", flush: true },
   { id: "firstboard", title: "首板明细", section: "relay", scene: 3, grid: g(1, 5, 3, 2), priority: 3, feedBlock: "ladder" },
-  { id: "boardMetrics", title: "打板指标", section: "relay", scene: 3, grid: g(9, 1, 4, 3), priority: 2, feedBlock: "metrics", chart: { reserve: 300, min: 150 } },
+  { id: "boardMetrics", title: "打板指标", section: "relay", scene: 3, grid: g(9, 1, 4, 4), priority: 2, feedBlock: "metrics", chart: { reserve: 330, min: 200 } },
   { id: "lianban", title: "连板股成交明细", section: "relay", scene: 3, grid: g(7, 5, 2, 2), priority: 3, feedBlock: "lianban" },
-  { id: "seal", title: "封板质量", section: "relay", scene: 3, grid: g(9, 4, 4, 2), priority: 2, feedBlock: "seal" },
-  { id: "boardSystem", title: "不同涨跌幅制度表现", section: "relay", scene: 3, grid: g(9, 6, 4, 1), priority: 3, feedBlock: "seal" },
+  { id: "seal", title: "封板质量", section: "relay", scene: 3, grid: g(9, 5, 2, 2), priority: 2, feedBlock: "seal" },
+  { id: "boardSystem", title: "不同涨跌幅制度表现", section: "relay", scene: 3, grid: g(11, 5, 2, 2), priority: 3, feedBlock: "seal" },
   { id: "brokenPool", title: "炸板池", section: "relay", scene: 3, grid: g(4, 5, 3, 2), priority: 2, feedBlock: "broken" },
   // 4 题材与资金
   { id: "themeTree", title: "当日题材", section: "themes", scene: 4, grid: g(1, 1, 5, 3), priority: 1, feedBlock: "tree" },
@@ -112,10 +112,10 @@ export const PANEL_META: PanelMeta[] = [
   { id: "checks", title: "昨日条件验证", section: "risk", scene: 5, grid: g(10, 4, 3, 3), priority: 1, feedBlock: "today-risk" },
   // 6 市场背景
   { id: "trendTable", title: "主要指数的中长期位置", section: "background", scene: 6, grid: g(1, 1, 8, 3), priority: 1, feedBlock: "charts" },
-  { id: "amounts", title: "两市成交额趋势", section: "background", scene: 6, grid: g(1, 4, 4, 3), priority: 2, feedBlock: "charts", chart: { reserve: 40, min: 150 } },
-  { id: "margin", title: "两融余额", section: "background", scene: 6, grid: g(5, 4, 4, 3), priority: 2, feedBlock: "charts", chart: { reserve: 130, min: 120 } },
-  { id: "valuation", title: "沪深300 估值与国债收益率", section: "background", scene: 6, grid: g(9, 1, 4, 3), priority: 2, feedBlock: "charts" },
-  { id: "global", title: "全球指数", section: "background", scene: 6, grid: g(9, 4, 4, 3), priority: 3, feedBlock: "global" },
+  { id: "amounts", title: "两市成交额趋势", section: "background", scene: 6, grid: g(1, 4, 8, 3), priority: 2, feedBlock: "charts", chart: { reserve: 40, min: 150 } },
+  { id: "margin", title: "两融余额", section: "background", scene: 6, grid: g(9, 3, 4, 3), priority: 2, feedBlock: "charts", chart: { reserve: 130, min: 120 } },
+  { id: "valuation", title: "沪深300 估值与国债收益率", section: "background", scene: 6, grid: g(9, 1, 4, 2), priority: 2, feedBlock: "charts" },
+  { id: "global", title: "全球指数", section: "background", scene: 6, grid: g(9, 6, 4, 1), priority: 3, feedBlock: "global" },
 ];
 
 export const panelMeta = (id: string): PanelMeta | undefined => PANEL_META.find(p => p.id === id);

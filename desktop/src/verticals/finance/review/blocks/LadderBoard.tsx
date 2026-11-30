@@ -12,6 +12,7 @@ import { Panel } from "@/components/ui/Panel";
 import { cn } from "@/lib/utils";
 import { promotionFunnel, type FunnelStep } from "../funnel";
 import { useFold } from "../useFold";
+import { useBoardExpanded } from "../panelVariant";
 import { InfoTip } from "./InfoTip";
 
 const CALIBER = "板数 = 东财涨停池的连板数;断板后又涨停(反包)从 1 重新数,标「N天M板」。"
@@ -54,7 +55,10 @@ function FellBadge({ f }: { f: LadderFell }) {
 }
 
 function LevelColumn({ lv, prevOk, step, first }: { lv: LadderLevel; prevOk: boolean; step?: FunnelStep; first?: boolean }) {
-  const [all, setAll] = useFold("review:ladder-first", false);
+  const [folded, setAll] = useFold("review:ladder-first", false);
+  // 沉浸式里放大的面板：首板直接全部列出
+  const expanded = useBoardExpanded();
+  const all = folded || expanded;
   const stocks = safeArray<LadderStock>(lv.stocks);
   const fell = safeArray<LadderFell>(lv.fell);
   const shown = first && !all ? stocks.slice(0, FIRST_SHOWN) : stocks;
@@ -75,7 +79,7 @@ function LevelColumn({ lv, prevOk, step, first }: { lv: LadderLevel; prevOk: boo
           </li>}
         </ul>
       )}
-      {first && stocks.length > FIRST_SHOWN && (
+      {first && stocks.length > FIRST_SHOWN && !expanded && (
         <button type="button" onClick={() => setAll(!all)} aria-expanded={all} className="mx-2 mb-2 h-7 rounded px-2 text-caption text-2 hover:bg-layer hover:text-1">
           {all ? "收起" : `展开全部 ${stocks.length} 只`}
         </button>

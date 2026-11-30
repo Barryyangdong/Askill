@@ -10,6 +10,10 @@ export type PanelVariant = "feed" | "board";
 export const PanelVariantContext = createContext<PanelVariant>("feed");
 export const BoardChartHeightContext = createContext<number | null>(null);
 
+/** 看板里放大到全屏的面板：明细全部摊开（等同信息流里展开的状态） */
+export const BoardExpandedContext = createContext(false);
+export const useBoardExpanded = (): boolean => useContext(BoardExpandedContext);
+
 export function usePanelVariant(variant?: PanelVariant): PanelVariant {
   const inherited = useContext(PanelVariantContext);
   return variant ?? inherited;

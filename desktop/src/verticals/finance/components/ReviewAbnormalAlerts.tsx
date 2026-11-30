@@ -29,12 +29,14 @@ const empty: Record<Kind, string> = {
 };
 const pct = (value: number) => `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
 
-function AlertList({ kind, rows, loading, problem, filtered }: {
+function AlertList({ kind, rows, loading, problem, filtered, solo }: {
   kind: Kind; rows: AlertRow[] | null | undefined; loading: boolean; problem?: string; filtered: boolean;
+  /** 单独成格（看板）：类别名已经在格子标题里，这里只留只数 */
+  solo?: boolean;
 }) {
-  return <section className="border-t border-border/60 pt-3">
+  return <section className={solo ? undefined : "border-t border-border/60 pt-3"}>
     <h4 className="mb-2 flex flex-wrap items-center gap-2 text-xs font-semibold">
-      {titles[kind]}
+      {!solo && titles[kind]}
       {rows && <span className="font-normal tabular-nums text-muted-foreground">{rows.length} 只</span>}
       {kind === "near" && <ReviewBadge>接近度观察</ReviewBadge>}
     </h4>
@@ -102,7 +104,7 @@ export function ReviewAbnormalAlerts({ day, revision, only }: { day: string; rev
       {(Object.keys(titles) as Kind[]).filter(kind => !only || kind === only).map(kind => {
         const rows = data?.blocks[kind];
         const visible = rows?.filter(row => beijing || row.market !== "BJ");
-        return <AlertList key={kind} kind={kind} rows={rows ? visible : rows} loading={loading}
+        return <AlertList key={kind} kind={kind} solo={Boolean(only)} rows={rows ? visible : rows} loading={loading}
           problem={data?.gaps[kind] ?? error} filtered={!!rows?.length && !visible?.length} />;
       })}
     </div>

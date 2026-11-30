@@ -416,7 +416,7 @@ export function BoardSystemSection({ bb }: { bb?: ByBoard }) {
     <div className="glass px-4 py-3">
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex w-full flex-wrap items-center gap-1.5 text-left">
         {open ? <ChevronDown className="h-4 w-4 text-3" /> : <ChevronRight className="h-4 w-4 text-3" />}
-        <span className="text-sm font-semibold">不同涨跌幅制度表现</span>
+        <span data-panel-title className="text-sm font-semibold">不同涨跌幅制度表现</span>
         <span className="text-micro text-muted-foreground">有涨停的 {keys.length} 类 · 10cm / 20cm / 北交所 / ST 的晋级生态不同,混算对不上任何一种打法</span>
         {extinct.length > 0 && (
           <span className="ml-auto rounded bg-success/15 px-1.5 py-0.5 text-micro font-bold text-success">{extinct.join("、")} 当天零涨停</span>

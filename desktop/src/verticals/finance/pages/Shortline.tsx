@@ -23,6 +23,7 @@ import type { EmotionResult } from "@/shortline/types";
 import { navTitle } from "@/lib/nav";
 import { reviewNavigation } from "@/lib/reviewNavigation";
 import { usePageTradingDay } from "@/lib/tradingDay";
+import { ImmersiveEntry } from "@/immersive/entry";
 
 type Section = "today" | "themes" | "review" | "weekly" | "verify";
 type Tab = Section | "weekreview" | "market-report" | "history" | "samples" | "structure";
@@ -170,6 +171,7 @@ function ReviewWorkspace() {
   const themeView = tab === "themes";
   const reviewActions = <>
     {/* 日期、「同日盘中」「回到默认」已由顶栏交易日条接管（◀ ▶ / 盘中｜收盘 / 最新） */}
+    {tab === "today" && !blocked && <ImmersiveEntry />}
     <button type="button" onClick={refresh} disabled={busy}
       className="inline-flex items-center gap-1 rounded border border-border/60 px-2 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
       aria-label="刷新" title="重新取当前分页"><RefreshCw className={cn("h-3.5 w-3.5", busy && "animate-spin")} />{!themeView && "刷新"}</button>
