@@ -5,7 +5,7 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { CONCLUSION_RULES, conclusionParts, type ConclusionPart } from "../conclusion";
-import { changeSentence, moodOf, type FeedReadings } from "../feedMeta";
+import { changeSentence, moodOf, type FeedReadings } from "../readingRules";
 import { InfoTip } from "../blocks/InfoTip";
 
 export function conclusionOf(r: FeedReadings): ConclusionPart[] {

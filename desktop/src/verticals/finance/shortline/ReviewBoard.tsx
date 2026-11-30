@@ -5,8 +5,10 @@
  * ├ 吸顶条：滚过结论区后出现摘要行（结论短句 + 4 个核心读数 + 进度）；章节导航滚动联动
  * └ 6 章：每章先一句话读数 + 关键读数，再按优先级排面板（核心整行 / 重要两列 + 窄侧列 / 明细折成一行）
  *
- * 面板从哪来：沿用 review/sections.tsx 的 6 段配置（REVIEW_SECTIONS 的 block），按 `${章节}.${block.key}` 到
- * review/feedMeta.ts 查优先级、列、折叠等元数据；今日情绪那几块（原来整块塞进插槽）在这里拆成单块面板。
+ * 面板从哪来：面板注册表（review/panelRegistry.ts）。每章有哪几块、放哪一列、默认折不折读 FEED_UNITS，
+ * 优先级取自块里的注册表面板，章节读数读注册表的 sectionReadout()——和沉浸式看板是同一张表。
+ * 这里只管「这一块在信息流里怎么画」（FEED_VIEWS：拆开的今日情绪、换了高度的图）；没单独写画法的块沿用
+ * review/sections.tsx 的合成版式，再没有就按注册表逐个画面板组件，所以新登记的面板不会漏画。
  * 接线：日期（date / recentDay）和时段（mode）都从 props 进来，换日期不需要整树重挂。
  */
 import { useEffect, type ReactNode } from "react";
@@ -18,8 +20,11 @@ import { ReviewSentimentRhythm } from "@/components/ReviewSentimentRhythm";
 import { useTradingDay } from "@/lib/tradingDay";
 import { useMarketReview, type DetailKey, type ReviewData } from "../pages/DailyReview";
 import type { ReviewMode } from "@/lib/dailyReviewData";
-import { REVIEW_SECTIONS, type ReviewSectionId, type SectionDef } from "../review/sections";
-import { coreReadings, feedPanelMeta, panelChanges, readingChange, chapterReadout, type FeedSectionId } from "../review/feedMeta";
+import { REVIEW_SECTIONS, type ReviewSectionId } from "../review/sections";
+import { coreReadings, panelChanges, readingChange, type FeedSectionId } from "../review/readingRules";
+import { REVIEW_SECTION_META, feedUnitsOf, sectionReadout, type FeedPanelMeta } from "../review/panelRegistry";
+import { reviewPanel, type PanelToday } from "../review/panels";
+import { PanelVariantContext } from "../review/panelVariant";
 import { MetricBand } from "../review/blocks/MetricBand";
 import { BreadthCard, ExchangeBreakdown } from "../review/blocks/BreadthCard";
 import { IndexQuotes } from "../review/blocks/IndexQuotes";
@@ -103,63 +108,57 @@ export function ReviewBoard({ day, date, recentDay, mode, refreshNonce, panels, 
   const partError = (key: keyof typeof data.parts) => data.parts[key].error ?? "";
   const { emotion, facts, themes, firstboard, cycle, ladder } = panels;
 
-  /** 拆开或换了画法的 block：键是 `${章节}.${block.key}`，值是这个 block 在信息流里对应的面板 */
-  const custom: Record<string, [string, ReactNode][]> = {
+  /** 信息流里单独写了画法的块（键 = 注册表 FEED_UNITS 的 id）；值为 null = 这一天不画 */
+  const views: Record<string, ReactNode> = {
     // 指标带放在页头
-    "market.band": [],
-    "market.charts": data.day ? [["market.charts", <ReviewMarketCharts day={data.day} revision={refreshNonce} height={236} />]] : [],
-    "market.indices": data.variant === "historical" ? [] : [["market.indices", <IndexQuotes layout="list" indices={data.R.trend?.indices ?? []} done={partDone("trend")} error={partError("trend")} onRetry={data.onRetryParts} />]],
-    "market.breadth": [
-      ["market.breadth", <BreadthCard part="chart" breadth={data.breadth} page={data.page} done={partDone("breadth")}
-        error={data.breadthError || (data.breadth ? "" : partError("breadth"))} onRetry={data.onRetryParts} />],
-      ["market.exchanges", <ExchangeBreakdown breadth={data.breadth} done={partDone("breadth")}
-        error={data.breadthError || (data.breadth ? "" : partError("breadth"))} onRetry={data.onRetryParts} />],
-    ],
-    "market.live": data.liveAvailable && !data.fellBack ? [["market.live", <Link to="/watch" className="feed-inline-link">看今日盘中</Link>]] : [],
-    "emotion.rhythm": [
-      ...(data.day ? [["emotion.rhythm", <ReviewSentimentRhythm key={data.day} day={data.day} revision={refreshNonce} height={208} />] as [string, ReactNode]] : []),
-      ["emotion.cycle", <Body p={cycle} name="涨停池周期位置">{c => <CycleCard cy={c.cycle ?? OFF} />}</Body>],
-    ],
-    "emotion.today": [
-      ["emotion.money", <Body p={emotion} name="昨日涨停股表现" skeleton="metric">{r => <MoneyEffectCard me={r.money_effect ?? (OFF as MoneyEffect)} />}</Body>],
-      ["emotion.premium", <Body p={emotion} name="昨日连板股溢价" skeleton="metric">{r => <ConsecPremiumCard cp={r.consec_premium ?? (OFF as ConsecPremium)} />}</Body>],
-      ["emotion.matrix", <Body p={facts} name="分板位反馈" skeleton="table">{f => <Matrix fm={f.feedback} />}</Body>],
-      ["emotion.loss", <Body p={facts} name="亏损分布">{f => <LossEffectSection le={f.loss_effect} />}</Body>],
-    ],
-    "relay.ladder": [
-      ["relay.ladder", <LadderBoard p={ladder} />],
-      ["relay.firstboard", <Body p={firstboard} name="首板明细" skeleton="table">{fb => <FirstBoardPanel fb={fb} />}</Body>],
-    ],
-    "relay.lianban": [["relay.lianban", <Demand data={data} need={["indicators"]}><LianbanTable short={data.R.short} page={data.page} flat /></Demand>]],
-    "relay.seal": [
-      ["relay.seal", <Body p={facts} name="封板质量" skeleton="metric">{f => <SealQualitySection sq={f.seal_quality} />}</Body>],
-      ["relay.system", <Body p={facts} name="不同涨跌幅制度">{f => <BoardSystemSection bb={f.by_board} />}</Body>],
-    ],
-    "themes.tree": [["themes.tree", <Body p={themes} name="当日题材">{t => <ThemeTreeView t={t.tree} onOpenThemes={onThemes} />}</Body>]],
-    "themes.timing": [["themes.timing", <Body p={facts} name="首封时段分布" skeleton="chart">{f => <Themes ts={f.themes} />}</Body>]],
-    "risk.today": [
-      ["risk.events", <Body p={facts} name="关键盘面事件">{f => <Ledger el={f.events} />}</Body>],
-      ...(day ? [["risk.check", <ReviewCheckSummary day={day} refreshNonce={refreshNonce} onOpen={onVerify} />] as [string, ReactNode]] : []),
-    ],
+    "market.band": null,
+    "market.charts": data.day ? <ReviewMarketCharts day={data.day} revision={refreshNonce} height={236} /> : null,
+    "market.indices": data.variant === "historical" ? null : <IndexQuotes layout="list" indices={data.R.trend?.indices ?? []} done={partDone("trend")} error={partError("trend")} onRetry={data.onRetryParts} />,
+    "market.breadth": <BreadthCard part="chart" breadth={data.breadth} page={data.page} done={partDone("breadth")}
+      error={data.breadthError || (data.breadth ? "" : partError("breadth"))} onRetry={data.onRetryParts} />,
+    "market.exchanges": <ExchangeBreakdown breadth={data.breadth} done={partDone("breadth")}
+      error={data.breadthError || (data.breadth ? "" : partError("breadth"))} onRetry={data.onRetryParts} />,
+    "market.live": data.liveAvailable && !data.fellBack ? <Link to="/watch" className="feed-inline-link">看今日盘中</Link> : null,
+    "emotion.rhythm": data.day ? <ReviewSentimentRhythm key={data.day} day={data.day} revision={refreshNonce} height={208} /> : null,
+    "emotion.cycle": <Body p={cycle} name="涨停池周期位置">{c => <CycleCard cy={c.cycle ?? OFF} />}</Body>,
+    "emotion.money": <Body p={emotion} name="昨日涨停股表现" skeleton="metric">{r => <MoneyEffectCard me={r.money_effect ?? (OFF as MoneyEffect)} />}</Body>,
+    "emotion.premium": <Body p={emotion} name="昨日连板股溢价" skeleton="metric">{r => <ConsecPremiumCard cp={r.consec_premium ?? (OFF as ConsecPremium)} />}</Body>,
+    "emotion.matrix": <Body p={facts} name="分板位反馈" skeleton="table">{f => <Matrix fm={f.feedback} />}</Body>,
+    "emotion.loss": <Body p={facts} name="亏损分布">{f => <LossEffectSection le={f.loss_effect} />}</Body>,
+    "relay.ladder": <LadderBoard p={ladder} />,
+    "relay.firstboard": <Body p={firstboard} name="首板明细" skeleton="table">{fb => <FirstBoardPanel fb={fb} />}</Body>,
+    "relay.lianban": <Demand data={data} need={["indicators"]}><LianbanTable short={data.R.short} page={data.page} flat /></Demand>,
+    "relay.seal": <Body p={facts} name="封板质量" skeleton="metric">{f => <SealQualitySection sq={f.seal_quality} />}</Body>,
+    "relay.system": <Body p={facts} name="不同涨跌幅制度">{f => <BoardSystemSection bb={f.by_board} />}</Body>,
+    "themes.tree": <Body p={themes} name="当日题材">{t => <ThemeTreeView t={t.tree} onOpenThemes={onThemes} />}</Body>,
+    "themes.timing": <Body p={facts} name="首封时段分布" skeleton="chart">{f => <Themes ts={f.themes} />}</Body>,
+    "risk.events": <Body p={facts} name="关键盘面事件">{f => <Ledger el={f.events} />}</Body>,
+    "risk.check": day ? <ReviewCheckSummary day={day} refreshNonce={refreshNonce} onOpen={onVerify} /> : null,
   };
-  /** 没拆开的 block 里，哪几块要用按需取的明细 */
+  /** 没单独写画法的块里，哪几块要用按需取的明细 */
   const needs: Record<string, DetailKey[]> = {
     "themes.tiers": ["tiers"], "themes.funds": ["funds"], "themes.dragon": ["funds"], "background.charts": ["indicators"],
   };
-  const itemsOf = (section: SectionDef): FeedItem[] => section.blocks.flatMap(block => {
-    const id = `${section.id}.${block.key}`;
-    const pairs = custom[id] ?? (() => {
-      const node = block.render(data, {});
-      if (node == null || node === false) return [];
-      return [[id, needs[id] ? <Demand data={data} need={needs[id]}>{node}</Demand> : node] as [string, ReactNode]];
-    })();
-    return pairs.map(([key, node]) => ({ meta: feedPanelMeta(key, section.id as FeedSectionId), node }));
+  const today: PanelToday = { day, panels, refreshNonce, onThemes, onVerify };
+  const nodeOf = (unit: FeedPanelMeta): ReactNode => {
+    if (unit.id in views) return views[unit.id];
+    // 沿用 6 段版面里同名块的合成版式（并排的图、带摘要的龙虎榜）
+    const block = REVIEW_SECTIONS.find(s => s.id === unit.section)?.blocks.find(b => `${unit.section}.${b.key}` === unit.id);
+    const node = block ? block.render(data, {}) : unit.panels.length
+      ? <PanelVariantContext.Provider value="feed">{unit.panels.map(id => { const View = reviewPanel(id)!.component; return <View key={id} data={data} today={today} variant="feed" />; })}</PanelVariantContext.Provider>
+      : null;
+    if (node == null || node === false) return null;
+    return needs[unit.id] ? <Demand data={data} need={needs[unit.id]!}>{node}</Demand> : node;
+  };
+  const itemsOf = (section: ReviewSectionId): FeedItem[] => feedUnitsOf(section).flatMap(unit => {
+    const node = nodeOf(unit);
+    return node == null || node === false ? [] : [{ meta: unit, node }];
   });
 
-  const chapters = REVIEW_SECTIONS.map(section => ({ section, items: itemsOf(section) }));
+  const chapters = REVIEW_SECTION_META.map(section => ({ section, items: itemsOf(section.id) }));
   const nav: NavChapter[] = chapters.map(({ section, items }) => {
     const id = section.id as FeedSectionId;
-    const readout = chapterReadout(id, readings);
+    const readout = sectionReadout(id, readings);
     const changed = readout.stats.some(s => s.change && readingChange(s.change, readings).significant)
       || items.some(it => panelChanges(it.meta.watch, readings).length > 0);
     return { id, title: section.title, short: readout.short,

@@ -1,11 +1,12 @@
 /**
- * 信息流里的一块面板：按 feedMeta 决定外壳（统一的头 / 组件自带头 / 无外壳）、是否折成一行摘要、
+ * 信息流里的一块面板：按面板注册表的信息流版面（FEED_UNITS）决定外壳（统一的头 / 组件自带头 / 无外壳）、是否折成一行摘要、
  * 标题旁的 ⓘ 与「较昨日」标记、过高时截住、滚到附近才挂载、进入视口时轻微浮现。
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { defaultOpen, foldSummary, panelChanges, type FeedPanelMeta, type FeedReadings, type ReadingChange } from "../feedMeta";
+import { panelChanges, type FeedReadings, type ReadingChange } from "../readingRules";
+import { defaultOpen, foldSummary, type FeedPanelMeta } from "../panelRegistry";
 import { InfoTip } from "../blocks/InfoTip";
 import { useFold } from "../useFold";
 import { LazyMount } from "./LazyMount";
@@ -67,7 +68,7 @@ export function FeedPanel({ meta, readings, children }: { meta: FeedPanelMeta; r
 
   const lazy = (node: ReactNode) => meta.lazy ? <LazyMount>{node}</LazyMount> : node;
   // 一个 block 里自带几块面板、且不是明细：只管排布和浮现，头由组件自己画
-  if (meta.chrome === "inner" && meta.priority < 3) {
+  if (meta.chrome === "inner" && !meta.fold) {
     return <div ref={ref as React.RefObject<HTMLDivElement>} className="feed-group feed-reveal" data-panel={meta.id} data-priority={meta.priority}>{lazy(children)}</div>;
   }
   const change = panelChanges(meta.watch, readings)[0];

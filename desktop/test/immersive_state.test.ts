@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { REVIEW_SECTION_META, SCENES, sectionReadout } from "../src/verticals/finance/review/panelRegistry.ts";
+import { EMPTY_READINGS, type FeedReadings } from "../src/verticals/finance/review/readingRules.ts";
 import {
   CRUISE_MS, canGoBack, escapeTarget, exitHref, immersiveHref, initialImmersive, layoutMode, marketTone, mountedScenes, pageTiles,
-  reduceImmersive, sceneFromSearch, sceneOffset, sceneReading, searchWithScene, toScene, type ImmersiveAction, type ImmersiveState,
+  reduceImmersive, sceneFromSearch, sceneOffset, searchWithScene, toScene, type ImmersiveAction, type ImmersiveState,
 } from "../src/verticals/finance/immersive/sceneState.ts";
 
 const run = (state: ImmersiveState, ...actions: ImmersiveAction[]) => actions.reduce(reduceImmersive, state);
@@ -109,10 +111,12 @@ test("排布档位与小屏分页：不到 1280×720 每个场景分两屏，核
   assert.deepEqual(pageTiles(tiles.slice(0, 2)).length, 1, "两格以内不分页");
 });
 
-test("顶栏读数与结论光晕：读数取第一个有数的面板；强 = 涨色、弱 = 跌色、震荡 = 中性", () => {
-  assert.equal(sceneReading(["rhythm", "moneyEffect"], { rhythm: null, moneyEffect: "昨涨停 +3.20%" }), "昨涨停 +3.20%");
-  assert.equal(sceneReading(["rhythm", "moneyEffect"], { rhythm: "情绪 82 升温", moneyEffect: "昨涨停 +3.20%" }), "情绪 82 升温");
-  assert.equal(sceneReading(["ladder"], {}), null);
+test("顶栏读数与结论光晕：场景读数就是信息流同一章的短读数；强 = 涨色、弱 = 跌色、震荡 = 中性", () => {
+  // 沉浸式顶栏每个场景的读数和信息流章节导航上的短读数是注册表里的同一条规则
+  const r: FeedReadings = { ...EMPTY_READINGS, upShare: 0.856, breadthLabel: "普涨", moneyMedian: 3.2, highest: 5, topTheme: "人形机器人", topThemeCount: 39 };
+  assert.deepEqual(SCENES.filter(s => s.section).map(s => sectionReadout(s.section!, r).short),
+    ["普涨 86%", "中位 +3.20%", "最高 5 板", "人形机器人 39", "", ""]);
+  assert.deepEqual(SCENES.filter(s => s.section).map(s => s.section), REVIEW_SECTION_META.map(s => s.id), "场景 1–6 和信息流 6 章一一对应");
   assert.deepEqual([0.86, 0.55, 0.5, 0.45, 0.44, 0.1].map(v => marketTone(v)), ["strong", "strong", "neutral", "neutral", "weak", "weak"]);
   assert.deepEqual([marketTone(null, "普涨"), marketTone(null, "冰点"), marketTone(null, "中性"), marketTone(undefined)], ["strong", "weak", "neutral", "neutral"]);
 });

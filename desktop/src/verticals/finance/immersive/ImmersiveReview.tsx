@@ -15,7 +15,8 @@ import { isImeComposing, useHotkey } from "../../../core/lib/hotkeys";
 import { useMarketReview, type ReviewData } from "../pages/DailyReview";
 import { exchangeHeadline } from "@/lib/marketReview";
 import { breadthLabelOf } from "../review/conclusion";
-import { SCENES, type SceneId } from "../review/panelRegistry";
+import { SCENES, sectionReadout, type SceneId } from "../review/panelRegistry";
+import { useFeedReadings } from "../review/feed/useFeedReadings";
 import { reviewPanel, type PanelToday } from "../review/panels";
 import "../review/review.css";
 import "./immersive.css";
@@ -26,7 +27,7 @@ import { clearEntry, enterFullscreen, handBackAnchor, leaveFullscreen, readEntry
 import { useMarketTone } from "./overview";
 import {
   CRUISE_MS, canGoBack, escapeTarget, exitHref, initialImmersive, layoutMode, mountedScenes, reduceImmersive, sceneFromSearch,
-  sceneOffset, sceneReading, searchWithScene, type ImmersiveAction, type ImmersiveState, type LayoutMode,
+  sceneOffset, searchWithScene, type ImmersiveAction, type ImmersiveState, type LayoutMode,
 } from "./sceneState";
 import { SCENE_DEFS, allTakeaways, type TileContext } from "./scenes";
 import { useImmersiveDay, type ImmersiveDay } from "./useImmersiveData";
@@ -125,12 +126,14 @@ function Board({ shell }: { shell: Shell }) {
   const takeaways = useMemo(() => allTakeaways({ data, today, rhythmScore }), [data, today, rhythmScore]);
   const ctx: TileContext = useMemo(() => ({ data, today, takeaways, rhythmScore }), [data, today, takeaways, rhythmScore]);
   const tone = useMarketTone(data);
+  const { readings } = useFeedReadings(data, day.panels);
 
   const head = exchangeHeadline(data.breadth) ?? data.breadth;
   const statuses = sceneStatuses(data, today);
   const items: SceneNavItem[] = SCENES.map((s, i) => ({
     status: statuses[i]!,
-    reading: s.id === 0 ? head?.label ?? breadthLabelOf(head?.upShare) : sceneReading(s.keyPanels, takeaways),
+    // 场景读数 = 信息流里同一章导航上的短读数（面板注册表的 sectionReadout，一条规则两处用）
+    reading: s.section == null ? head?.label ?? breadthLabelOf(head?.upShare) : sectionReadout(s.section, readings).short || null,
   }));
 
   // 放大的面板：记下它从哪个格子长出来；收回时先播缩回动画再卸载

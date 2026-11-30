@@ -14,7 +14,7 @@ import { Num } from "@/components/ui/Num";
 import { Skeleton } from "@/components/ui/DataState";
 import { cn } from "@/lib/utils";
 import type { ReviewData } from "../../pages/DailyReview";
-import { CHANGE_DEFS, type ChangeKey } from "../feedMeta";
+import { CHANGE_DEFS, type ChangeKey } from "../readingRules";
 import { percentileOf, previousValue } from "../percentile";
 import { historyReading, useLimitSeries, useReviewHistory } from "../useReviewExtras";
 
@@ -111,7 +111,7 @@ function BandCell({ c, deltaWaiting, onRetry }: { c: Cell; deltaWaiting: boolean
     : <div className="metric-strip-cell relative" data-cell={c.key} data-state={waiting ? "loading" : c.has ? "ready" : "empty"}>{body}</div>;
 }
 
-/** 这一格和前一交易日比是否显著变化（阈值同 feedMeta.CHANGE_DEFS） */
+/** 这一格和前一交易日比是否显著变化（阈值同 readingRules.CHANGE_DEFS） */
 function cellChanged(c: Cell): boolean {
   if (!c.change || c.cur == null || c.prev == null) return false;
   const def = CHANGE_DEFS[c.change];

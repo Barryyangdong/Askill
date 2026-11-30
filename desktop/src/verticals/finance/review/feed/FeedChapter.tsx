@@ -1,11 +1,12 @@
 /**
- * 信息流的一章：先是「一句话读数 + 2–4 个关键读数」（程序按 feedMeta 的规则拼），再按优先级排面板：
+ * 信息流的一章：先是「一句话读数 + 2–4 个关键读数」（规则挂在面板注册表的章节上），再按优先级排面板：
  *   整行的核心面板 → 两列瀑布（主列 + 窄侧列；主列里「half」两两并排）→ 明细（默认折成一行摘要）。
  * 「只看变化」开着时只留核心面板和有显著变化的面板，读数也只留变化的那几项。
  */
 import { Fragment, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { CHAPTER_RULES, changedStats, chapterReadout, panelVisible, readingChange, type FeedPanelMeta, type FeedReadings, type FeedSectionId } from "../feedMeta";
+import { changedStats, readingChange, type FeedReadings, type FeedSectionId } from "../readingRules";
+import { panelVisible, sectionMeta, sectionReadout, type FeedPanelMeta } from "../panelRegistry";
 import { InfoTip } from "../blocks/InfoTip";
 import { FeedPanel } from "./FeedPanel";
 
@@ -31,14 +32,14 @@ export function FeedChapter({ id, index, title, items, readings, onlyChanges, pe
   /** 这一章的读数还有来源没回来 */
   pending: boolean;
 }) {
-  const readout = chapterReadout(id, readings);
+  const readout = sectionReadout(id, readings);
   const stats = onlyChanges ? changedStats(readout.stats, readings) : readout.stats.slice(0, 4);
   const visible = items.filter(it => panelVisible(it.meta, readings, onlyChanges));
   const hidden = items.length - visible.length;
-  const top = visible.filter(it => it.meta.priority < 3 && it.meta.place === "full");
-  const main = visible.filter(it => it.meta.priority < 3 && (it.meta.place === "main" || it.meta.place === "half"));
-  const side = visible.filter(it => it.meta.priority < 3 && it.meta.place === "side");
-  const folds = visible.filter(it => it.meta.priority === 3);
+  const top = visible.filter(it => !it.meta.fold && it.meta.place === "full");
+  const main = visible.filter(it => !it.meta.fold && (it.meta.place === "main" || it.meta.place === "half"));
+  const side = visible.filter(it => !it.meta.fold && it.meta.place === "side");
+  const folds = visible.filter(it => it.meta.fold);
   const panel = (it: FeedItem) => <FeedPanel key={it.meta.id} meta={it.meta} readings={readings}>{it.node}</FeedPanel>;
   return (
     <section id={`review-${id}`} tabIndex={-1} aria-labelledby={`review-heading-${id}`} className="feed-chapter" data-chapter={id}>
@@ -51,7 +52,7 @@ export function FeedChapter({ id, index, title, items, readings, onlyChanges, pe
               ? <span className="num">{readout.sentence}</span>
               : pending ? <span className="skeleton inline-block h-3 w-56 align-middle" aria-label="这一章的读数还在取" />
               : <span className="text-3">这一章的读数没取到，面板里有各自的原因</span>}
-            <InfoTip label={`${title}这句话的规则`}>按固定规则拼出来的一句，不是判断。{CHAPTER_RULES[id]}缺数的段不写。</InfoTip>
+            <InfoTip label={`${title}这句话的规则`}>按固定规则拼出来的一句，不是判断。{sectionMeta(id).rule}缺数的段不写。</InfoTip>
           </p>
         </div>
         {stats.length > 0 && <dl className="feed-chapter-stats">

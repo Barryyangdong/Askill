@@ -140,11 +140,6 @@ export function pageTiles<T extends { priority: number }>(tiles: T[], pages = 2)
   return out;
 }
 
-/** 顶栏每个场景的关键读数：按 keyPanels 的顺序取第一个有数的 */
-export function sceneReading(keyPanels: string[], takeaways: Record<string, string | null | undefined>): string | null {
-  for (const id of keyPanels) { const t = takeaways[id]; if (t) return t; }
-  return null;
-}
 
 /** 结论区光晕的颜色：强 = 涨色，弱 = 跌色，震荡 = 中性（按上涨占比，和结论行的涨跌面标签同一套分界） */
 export type MarketTone = "strong" | "weak" | "neutral";

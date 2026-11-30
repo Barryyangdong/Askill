@@ -1,29 +1,18 @@
 /**
- * 盘面「信息流」（非全屏模式）的元数据与规则，全部是纯函数、不引 React。
- *
- * 这份文件是给面板注册表（review/panels.tsx）合并用的：
- *   · FEED_PANELS：每个面板的优先级、列、默认折叠、折叠摘要、关注的读数（「较昨日」标记与「只看变化」用）、ⓘ 文案。
- *     键 = `${章节 id}.${面板键}`。面板键沿用 review/sections.tsx 里 block 的 key；
- *     一个 block 里装了几块的（今日情绪那几块插槽），拆成几条，键是这里起的（如 emotion.money）。
- *   · FEED_CHAPTERS：每章的一句话读数与 2–4 个关键读数（程序按固定规则拼，规则见各函数注释与 CHAPTER_RULES）。
- *   · readingChange / panelChanged：和前一交易日比是否「显著变化」的判定。
+ * 盘面读数的规则（纯函数、不引 React），信息流和沉浸式共用：
+ *   · FeedReadings：这一屏的一份扁平读数（review/feed/readings.ts 的 collectReadings() 产出）。
+ *   · readingChange / panelChanges：和前一交易日比是否「显著变化」的判定。
+ *   · 每章的一句话读数与 2–4 个关键读数（程序按固定规则拼，规则原文见 CHAPTER_RULES）。
+ *     这些规则挂在面板注册表的章节上（review/panelRegistry.ts 的 REVIEW_SECTION_META.readout），
+ *     界面一律经注册表的 sectionReadout() 取，不直接引这里的规则表。
+ *   · 吸顶条的 4 个核心读数、结论区副句、光晕强弱。
+ * 面板的优先级、放哪一列、默认折不折，不在这里：在面板注册表（PANEL_META / FEED_UNITS）。
  *
  * 规则沿用 conclusion.ts 的做法：只陈述读数，不判断、不预测；缺数的段整段省略，不用 0 顶上。
  */
 import { CONCLUSION_EPS, breadthLabelOf } from "./conclusion.ts";
 
 export type FeedSectionId = "market" | "emotion" | "relay" | "themes" | "risk" | "background";
-export const FEED_SECTION_ORDER: FeedSectionId[] = ["market", "emotion", "relay", "themes", "risk", "background"];
-
-/** 1 核心（整行大卡）/ 2 重要（两列并排）/ 3 明细（默认折成一行摘要） */
-export type FeedPriority = 1 | 2 | 3;
-/**
- * 面板放哪：
- *   hero = 页头（结论区下面，不属于任何章节的栅格）
- *   full = 章节内整行
- *   main = 主列整行；half = 主列里两列并排；side = 窄侧列（小读数面板；窄屏排到主列后面）
- */
-export type FeedPlace = "hero" | "full" | "main" | "half" | "side";
 
 /** 信息流用到的全部读数（一份扁平的数；缺的为 null） */
 export interface FeedReadings {
@@ -139,114 +128,6 @@ export function panelChanges(watch: readonly ChangeKey[] | undefined, r: FeedRea
   return (watch ?? []).map(key => readingChange(key, r)).filter(c => c.significant);
 }
 
-/* ---------- 面板元数据 ---------- */
-
-export interface FeedPanelMeta {
-  /** `${章节}.${面板键}` */
-  id: string;
-  section: FeedSectionId;
-  title: string;
-  priority: FeedPriority;
-  place: FeedPlace;
-  /**
-   * 外壳：
-   *   own   = 信息流给面板画统一的头（标题 / ⓘ / 较昨日 / 折叠），组件自带的标题隐藏
-   *   inner = 组件自己画头（一个 block 里有几块面板时用），信息流只管排布和折叠
-   *   bare  = 不加任何外壳（指标带、提示条）
-   */
-  chrome: "own" | "inner" | "bare";
-  /** 优先级 3 默认折叠；也可以单独指定 */
-  defaultOpen?: boolean;
-  /** 折叠成一行时写在标题后面的摘要；返回空串就只写标题 */
-  summary?: (r: FeedReadings) => string;
-  /** 这块面板反映哪几项读数（显著变化时标题旁标「较昨日」，「只看变化」时保留） */
-  watch?: readonly ChangeKey[];
-  /** 「只看变化」开着时也始终保留（核心面板） */
-  keep?: boolean;
-  /** 标题旁 ⓘ 的口径说明 */
-  info?: string;
-  /** 内容超过这个高度（px）先截住，给「展开全部」 */
-  clamp?: number;
-  /** 不在首屏时等滚到附近再挂载（挂载才发请求） */
-  lazy?: boolean;
-}
-
-const count = (v: number | null, unit: string) => (v == null ? "" : `${v} ${unit}`);
-const yi = (v: number | null) => (v == null ? null : v / 1e8);
-
-const P = (m: FeedPanelMeta) => m;
-
-export const FEED_PANELS: Record<string, FeedPanelMeta> = Object.fromEntries([
-  /* 市场全景 */
-  P({ id: "market.band", section: "market", title: "指标带", priority: 1, place: "hero", chrome: "bare", keep: true }),
-  P({ id: "market.notices", section: "market", title: "数据提示", priority: 1, place: "full", chrome: "bare", keep: true }),
-  P({ id: "market.charts", section: "market", title: "上证分时 · 涨跌停家数", priority: 1, place: "main", chrome: "inner", keep: true, watch: ["limitUp", "limitDown"] }),
-  P({ id: "market.breadth", section: "market", title: "个股涨跌分布", priority: 2, place: "main", chrome: "own",
-    info: "涨跌幅每 1% 一档，涨停、跌停单列。东财盘后归档口径；三所家数按通达信日行情统计（有成交且收盘、昨收有效的 A 股，剔除 B 股、基金和停牌），两种样本各自统计，家数可能不同。" }),
-  P({ id: "market.indices", section: "market", title: "主要指数", priority: 2, place: "side", chrome: "own" }),
-  P({ id: "market.exchanges", section: "market", title: "三所家数与成交额", priority: 2, place: "side", chrome: "own", watch: ["amount"] }),
-  P({ id: "market.live", section: "market", title: "看今日盘中", priority: 3, place: "full", chrome: "bare", keep: true }),
-  /* 短线情绪 */
-  P({ id: "emotion.rhythm", section: "emotion", title: "市场情绪节奏", priority: 1, place: "main", chrome: "own", keep: true, lazy: true }),
-  P({ id: "emotion.cycle", section: "emotion", title: "涨停池周期位置", priority: 2, place: "side", chrome: "own", lazy: true }),
-  P({ id: "emotion.money", section: "emotion", title: "昨日涨停股表现", priority: 2, place: "half", chrome: "own", watch: ["moneyMedian"], lazy: true }),
-  P({ id: "emotion.premium", section: "emotion", title: "昨日连板股溢价", priority: 2, place: "half", chrome: "own", lazy: true }),
-  P({ id: "emotion.loss", section: "emotion", title: "昨日涨停股亏损分布", priority: 2, place: "side", chrome: "own", watch: ["deepLoss"], lazy: true }),
-  P({ id: "emotion.matrix", section: "emotion", title: "昨日强势股分板位反馈", priority: 3, place: "full", chrome: "own", lazy: true,
-    summary: r => r.yztLimitDown == null ? "各板位今天落到哪一档" : `各板位今天落到哪一档 · 跌停 ${r.yztLimitDown} 只` }),
-  /* 涨停与接力 */
-  P({ id: "relay.ladder", section: "relay", title: "连板天梯", priority: 1, place: "full", chrome: "inner", keep: true, watch: ["highest", "promotion12"], lazy: true }),
-  P({ id: "relay.firstboard", section: "relay", title: "首板明细", priority: 3, place: "full", chrome: "own", lazy: true,
-    summary: r => count(r.firstCount, "只") }),
-  P({ id: "relay.metrics", section: "relay", title: "打板指标", priority: 2, place: "main", chrome: "own", watch: ["brokenRate"], lazy: true, clamp: 172 }),
-  P({ id: "relay.seal", section: "relay", title: "封板质量", priority: 2, place: "side", chrome: "own", watch: ["brokenRate"], lazy: true }),
-  P({ id: "relay.system", section: "relay", title: "不同涨跌幅制度表现", priority: 3, place: "full", chrome: "inner", lazy: true,
-    summary: () => "10cm / 20cm / 北交所 / ST 分开看" }),
-  P({ id: "relay.lianban", section: "relay", title: "连板股成交明细", priority: 3, place: "full", chrome: "own", lazy: true,
-    summary: r => count(r.consecCount, "只") }),
-  P({ id: "relay.broken", section: "relay", title: "炸板池", priority: 3, place: "full", chrome: "own", watch: ["brokenRate"], lazy: true,
-    summary: r => [r.brokenCount == null ? "" : `炸板 ${r.brokenCount} 只`, r.brokenRate == null ? "" : `炸板率 ${Math.round(r.brokenRate * 100)}%`].filter(Boolean).join(" · ") }),
-  /* 题材与资金 */
-  P({ id: "themes.tree", section: "themes", title: "当日题材", priority: 1, place: "main", chrome: "own", keep: true, lazy: true, clamp: 244 }),
-  P({ id: "themes.tiers", section: "themes", title: "涨停行业分布", priority: 3, place: "full", chrome: "own", lazy: true,
-    summary: r => r.limitUp == null ? "按行业分档" : `涨停 ${r.limitUp} 只按行业分档`, info: "行业用东财涨停池自带的行业名；「连续集中」= 今天同一行业 ≥ 3 只涨停且前两个交易日每天也 ≥ 2 只。" }),
-  P({ id: "themes.timing", section: "themes", title: "首封时段与行业分布", priority: 2, place: "side", chrome: "own", lazy: true }),
-  P({ id: "themes.funds", section: "themes", title: "行业资金与成交额前 20", priority: 3, place: "full", chrome: "inner", lazy: true,
-    summary: r => r.turnoverTopName ? `成交额 ${r.turnoverTopName}${r.turnoverTopAmount == null ? "" : ` ${Math.round(yi(r.turnoverTopAmount)!)} 亿`}居首` : "" }),
-  P({ id: "themes.dragon", section: "themes", title: "龙虎榜", priority: 3, place: "full", chrome: "inner", lazy: true,
-    summary: () => "成交趋势 · 席位明细" }),
-  /* 风险与验证 */
-  P({ id: "risk.alerts", section: "risk", title: "严重异动预警", priority: 1, place: "half", chrome: "own", keep: true, lazy: true, clamp: 248 }),
-  P({ id: "risk.events", section: "risk", title: "关键盘面事件", priority: 2, place: "half", chrome: "own", lazy: true, clamp: 248 }),
-  P({ id: "risk.check", section: "risk", title: "昨日条件验证", priority: 2, place: "side", chrome: "own", keep: true, lazy: true }),
-  /* 市场背景 */
-  P({ id: "background.charts", section: "background", title: "指数位置 · 量能 · 两融 · 估值", priority: 3, place: "full", chrome: "inner", lazy: true,
-    summary: r => r.volVsMa20 == null ? "" : `成交额比 20 日均量${r.volVsMa20 >= 0 ? "高" : "低"} ${Math.abs(r.volVsMa20).toFixed(1)}%` }),
-  P({ id: "background.global", section: "background", title: "全球市场快照", priority: 3, place: "full", chrome: "bare", lazy: true }),
-].map(m => [m.id, m]));
-
-/** 注册表里没有的面板（以后新加的 block）：按「重要、主列整行、自带外壳」处理，保证不会漏画 */
-export function feedPanelMeta(id: string, section: FeedSectionId): FeedPanelMeta {
-  return FEED_PANELS[id] ?? { id, section, title: id, priority: 2, place: "main", chrome: "inner", lazy: true };
-}
-
-/** 优先级 3 默认折叠，其余默认展开；meta.defaultOpen 可以单独改 */
-export function defaultOpen(meta: FeedPanelMeta): boolean {
-  return meta.defaultOpen ?? meta.priority < 3;
-}
-
-/** 折叠成一行时的文字：「首板明细 · 388 只」 */
-export function foldSummary(meta: FeedPanelMeta, r: FeedReadings): string {
-  const extra = meta.summary?.(r).trim() ?? "";
-  return extra ? `${meta.title} · ${extra}` : meta.title;
-}
-
-/** 「只看变化」开着时这块面板留不留：核心面板始终留；其余要有关注的读数显著变化 */
-export function panelVisible(meta: FeedPanelMeta, r: FeedReadings, onlyChanges: boolean): boolean {
-  if (!onlyChanges) return true;
-  return Boolean(meta.keep) || panelChanges(meta.watch, r).length > 0;
-}
-
 /* ---------- 章节的一句话读数 ---------- */
 
 export type Tone = "up" | "down" | "flat";
@@ -281,7 +162,8 @@ export const CHAPTER_RULES: Record<FeedSectionId, string> = {
   background: "主要指数站上 20 / 60 / 250 日线的个数；成交额比 20 日均量高低多少。",
 };
 
-type Rule = (r: FeedReadings) => ChapterReadout;
+export type ChapterRule = (r: FeedReadings) => ChapterReadout;
+type Rule = ChapterRule;
 
 const market: Rule = r => {
   const label = r.breadthLabel || breadthLabelOf(r.upShare);
@@ -377,11 +259,8 @@ const background: Rule = r => {
   return { sentence, short: r.volVsMa20 == null ? "" : `量 ${signedPct(r.volVsMa20, 0)}`, stats };
 };
 
-export const FEED_CHAPTERS: Record<FeedSectionId, Rule> = { market, emotion, relay, themes, risk, background };
-
-export function chapterReadout(section: FeedSectionId, r: FeedReadings): ChapterReadout {
-  return FEED_CHAPTERS[section](r);
-}
+/** 每章的读数规则；由面板注册表挂到章节上（REVIEW_SECTION_META.readout），界面经 sectionReadout() 取 */
+export const CHAPTER_READOUTS: Record<FeedSectionId, Rule> = { market, emotion, relay, themes, risk, background };
 
 /** 「只看变化」时章节读数只留有显著变化的那几项 */
 export function changedStats(stats: ChapterStat[], r: FeedReadings): ChapterStat[] {

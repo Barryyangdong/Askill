@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { ArrowUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { isImeComposing, useHotkey } from "../../../../core/lib/hotkeys";
-import type { CoreReading, FeedSectionId } from "../feedMeta";
+import type { CoreReading, FeedSectionId } from "../readingRules";
 import { ChangeTag } from "./FeedPanel";
 import { activeChapter, digitChapter, scrollProgress, stepChapter } from "./nav";
 

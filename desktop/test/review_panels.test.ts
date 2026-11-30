@@ -78,6 +78,12 @@ test("版面文件不再各自列面板：sections 只从注册表拿，盘面�
   const sections = read("review/sections.tsx");
   assert.match(sections, /feedBlocksOf\(id\)/);
   assert.match(sections, /REVIEW_SECTION_META\.map/);
+  // 信息流和沉浸式也都读注册表：信息流按 FEED_UNITS 排、章节读数走 sectionReadout；沉浸式顶栏的场景读数同一条规则
+  const board = read("shortline/ReviewBoard.tsx");
+  assert.match(board, /feedUnitsOf\(section\)/);
+  assert.match(board, /sectionReadout\(id, readings\)/);
+  assert.match(read("immersive/ImmersiveReview.tsx"), /sectionReadout\(s\.section, readings\)/);
+  assert.ok(!fs.existsSync(new URL("../src/verticals/finance/review/feedMeta.ts", import.meta.url)), "信息流不再有自己的一份面板元数据");
   const panels = read("review/panels.tsx");
   // 盘面页用到的每个面板组件，注册表的组件表里都有
   for (const name of ["MetricBand", "ReviewIndexIntraday", "ReviewLimitTrend", "IndexQuotes", "BreadthCard", "ReviewSentimentRhythm", "CycleCard",

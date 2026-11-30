@@ -5,7 +5,7 @@
 import { exchangeHeadline, type Breadth, type MarketReview } from "../../lib/marketReview.ts";
 import type { HistoryResult } from "@/shortline/viewTypes";
 import type { BoardLadderResult, CycleResult, EmotionResult, FactsResult, FirstBoardResult, ThemesResult } from "@/shortline/types";
-import { EMPTY_READINGS, type FeedReadings } from "../feedMeta.ts";
+import { EMPTY_READINGS, type FeedReadings } from "../readingRules.ts";
 import { historyReading, previousValue } from "../percentile.ts";
 
 /** 涨跌停序列的一天（同 ReviewMarketCharts 的 readLimits） */

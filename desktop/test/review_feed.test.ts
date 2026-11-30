@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  EMPTY_READINGS, FEED_PANELS, FEED_SECTION_ORDER, changeSentence, changedStats, chapterReadout, coreReadings, defaultOpen, feedPanelMeta,
-  foldSummary, moodOf, panelChanges, panelVisible, readingChange, type FeedReadings,
-} from "../src/verticals/finance/review/feedMeta.ts";
+  EMPTY_READINGS, changeSentence, changedStats, coreReadings, moodOf, panelChanges, readingChange, type FeedReadings,
+} from "../src/verticals/finance/review/readingRules.ts";
+import {
+  FEED_PANELS, FEED_UNITS, PANEL_META, REVIEW_SECTION_META, defaultOpen, feedIssues, feedUnitsOf, foldSummary, panelVisible, sectionMeta, sectionReadout,
+  type FeedUnit,
+} from "../src/verticals/finance/review/panelRegistry.ts";
+
+const chapterReadout = sectionReadout;
+const FEED_SECTION_ORDER = REVIEW_SECTION_META.map(s => s.id);
 import { CLIP_GAP, CLIP_MAIN, CLIP_TIP, clipOutliers, clipSegments } from "../src/verticals/finance/review/outlier.ts";
 import { fallbackNotice, isModeRejected, resolveTense, supportsLive } from "../src/verticals/finance/review/tense.ts";
 import { activeChapter, digitChapter, scrollProgress, stepChapter } from "../src/verticals/finance/review/feed/nav.ts";
@@ -56,10 +62,10 @@ test("章节读数：按固定规则拼一句话和 2–4 个关键读数，缺�
   assert.equal(chapterReadout("risk", { ...EMPTY_READINGS, eventsLoss: 0, eventsSplit: 0, eventsGain: 0 }).sentence, "没有关键盘面事件");
 });
 
-test("面板元数据：优先级 3 默认折叠成一行摘要，其余默认展开；没登记的面板按重要面板处理", () => {
+test("信息流版面读面板注册表：优先级取自面板，明细默认折成一行摘要，其余默认展开", () => {
   const folded = Object.values(FEED_PANELS).filter(meta => !defaultOpen(meta)).map(meta => meta.id).sort();
   assert.deepEqual(folded, ["background.charts", "background.global", "emotion.matrix", "market.live", "relay.broken", "relay.firstboard",
-    "relay.lianban", "relay.system", "themes.dragon", "themes.funds", "themes.tiers"].sort());
+    "relay.lianban", "relay.system", "themes.dragon", "themes.funds", "themes.tiers", "themes.timing"].sort());
   assert.ok(Object.values(FEED_PANELS).every(meta => meta.id.startsWith(`${meta.section}.`)), "键 = 章节.面板");
   assert.equal(foldSummary(FEED_PANELS["relay.firstboard"]!, { ...hot, firstCount: 388 }), "首板明细 · 388 只");
   assert.equal(foldSummary(FEED_PANELS["relay.firstboard"]!, EMPTY_READINGS), "首板明细", "缺数只写标题");
@@ -67,11 +73,44 @@ test("面板元数据：优先级 3 默认折叠成一行摘要，其余默认�
   assert.equal(foldSummary(FEED_PANELS["relay.lianban"]!, hot), "连板股成交明细 · 14 只");
   assert.equal(foldSummary(FEED_PANELS["themes.funds"]!, hot), "行业资金与成交额前 20 · 成交额 宁德时代 120 亿居首");
   assert.equal(foldSummary(FEED_PANELS["background.charts"]!, hot), "指数位置 · 量能 · 两融 · 估值 · 成交额比 20 日均量高 23.7%");
-  const unknown = feedPanelMeta("relay.newblock", "relay");
-  assert.deepEqual([unknown.priority, unknown.place, unknown.chrome, defaultOpen(unknown)], [2, "main", "inner", true]);
-  // 核心面板整行或主列，页头只有指标带
+  // 优先级只有注册表一份：信息流的块不自己写，取成员面板里最高的那个
+  const byId = new Map(PANEL_META.map(p => [p.id, p]));
+  for (const unit of FEED_UNITS) {
+    assert.ok(!("priority" in unit), `${unit.id} 不另写优先级`);
+    const meta = FEED_PANELS[unit.id]!;
+    assert.equal(meta.priority, unit.panels.length ? Math.min(...unit.panels.map(id => byId.get(id)!.priority)) : 3, unit.id);
+    assert.equal(meta.title, unit.title ?? byId.get(unit.panels[0]!)!.title, `${unit.id} 的标题`);
+    // 不写 fold 的块：明细（优先级 3）折叠，其余展开
+    if (unit.fold === undefined) assert.equal(defaultOpen(meta), meta.priority < 3, unit.id);
+  }
+  // 核心面板整行或主列（局部视图除外），页头只有指标带
   assert.deepEqual(Object.values(FEED_PANELS).filter(meta => meta.place === "hero").map(meta => meta.id), ["market.band"]);
-  assert.ok(Object.values(FEED_PANELS).filter(meta => meta.priority === 1).every(meta => meta.place !== "side"));
+  assert.ok(Object.values(FEED_PANELS).filter(meta => meta.priority === 1 && !meta.part).every(meta => meta.place !== "side"));
+});
+
+test("信息流版面里没有注册表之外的面板，注册表的每个面板也都排进了信息流", () => {
+  assert.deepEqual(feedIssues(), []);
+  const ids = new Set(PANEL_META.map(p => p.id));
+  const listed = FEED_UNITS.flatMap(u => u.panels);
+  assert.deepEqual(listed.filter(id => !ids.has(id)), [], "信息流里的面板都在注册表里");
+  assert.deepEqual([...ids].filter(id => !listed.includes(id)), [], "注册表的面板都排进了信息流");
+  // 不是面板的块只有两条：数据不全的提示、看今日盘中的链接
+  assert.deepEqual(FEED_UNITS.filter(u => u.panels.length === 0).map(u => u.id), ["market.notices", "market.live"]);
+  // 每章的块和章节对得上，6 章都有内容
+  for (const s of REVIEW_SECTION_META) {
+    const units = feedUnitsOf(s.id);
+    assert.ok(units.length >= 2, `${s.title} 有面板`);
+    assert.ok(units.every(u => u.panels.every(id => PANEL_META.find(p => p.id === id)!.section === s.id)));
+    assert.equal(typeof s.readout, "function");
+    assert.ok(sectionMeta(s.id).rule.length > 0, `${s.title} 的读数规则有原文`);
+  }
+  // 自检拦得住：注册表之外的面板、跨章节、漏排、同一面板排两处
+  const unit = (patch: Partial<FeedUnit>): FeedUnit => ({ id: "relay.x", panels: ["ladder"], place: "main", chrome: "own", ...patch });
+  assert.match(feedIssues([...FEED_UNITS, unit({ panels: ["nope"] })]).join("；"), /nope 不在面板注册表里/);
+  assert.match(feedIssues([...FEED_UNITS, unit({ id: "themes.x", part: true })]).join("；"), /ladder 属于 relay 段/);
+  assert.match(feedIssues([...FEED_UNITS, unit({})]).join("；"), /ladder 同时排在 relay.ladder 和 relay.x/);
+  assert.match(feedIssues(FEED_UNITS.filter(u => u.id !== "relay.seal")).join("；"), /面板 seal 没有排进信息流/);
+  assert.match(feedIssues([...FEED_UNITS, unit({ panels: [] })]).join("；"), /没标 aux/);
 });
 
 test("只看变化：和前一交易日比达到阈值才算显著；面板和读数只留变化的，核心面板始终保留", () => {

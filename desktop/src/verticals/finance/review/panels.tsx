@@ -100,10 +100,12 @@ const VIEWS: Record<string, Pick<ReviewPanel, "component" | "takeaway">> = {
   indices: {
     component: ({ data: d }) => d.variant === "historical"
       ? <Empty text={`${d.day ?? "这一天"}没有主要指数的收盘归档。`} />
-      : <IndexQuotes indices={d.R.trend?.indices ?? []} done={d.ovDone} />,
+      // 各组查询各自结束（不互相等）：指数只看趋势那一组，涨跌分布只看涨跌面那一组
+      : <IndexQuotes indices={d.R.trend?.indices ?? []} done={d.parts.trend.state !== "loading"} error={d.parts.trend.error ?? ""} onRetry={d.onRetryParts} />,
   },
   breadth: {
-    component: ({ data: d }) => <BreadthCard breadth={d.breadth} page={d.page} done={d.ovDone} error={d.breadthError} onRetry={d.onRetry} />,
+    component: ({ data: d }) => <BreadthCard breadth={d.breadth} page={d.page} done={d.parts.breadth.state !== "loading"}
+      error={d.breadthError || (d.breadth ? "" : d.parts.breadth.error ?? "")} onRetry={d.onRetryParts} />,
     takeaway: ({ data }) => {
       const head = exchangeHeadline(data.breadth) ?? data.breadth;
       return head?.up != null ? `上涨 ${head.up}` : null;

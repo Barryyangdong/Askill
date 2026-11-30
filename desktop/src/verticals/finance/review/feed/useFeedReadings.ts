@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import type { ReviewData } from "../../pages/DailyReview";
 import type { TodayPanels } from "@/shortline/TodayTab";
 import type { Panel } from "@/shortline/api";
-import type { FeedReadings, FeedSectionId } from "../feedMeta";
+import type { FeedReadings, FeedSectionId } from "../readingRules";
 import { useLimitSeries, useReviewHistory } from "../useReviewExtras";
 import type { BandFallback } from "../blocks/MetricBand";
 import { collectReadings } from "./readings";
