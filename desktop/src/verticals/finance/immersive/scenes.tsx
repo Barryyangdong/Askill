@@ -12,7 +12,8 @@ import { OverviewConclusion, OverviewMetrics, OverviewEvents, OverviewFeedback, 
 
 export interface TileContext { data: ReviewData; today: PanelToday; takeaways: Record<string, string | null>; rhythmScore: number | null }
 
-export interface TileDef {
+/** 看板格的定义；C = 渲染时拿到的上下文（盘面是 TileContext，题材看板有自己的） */
+export interface TileDef<C = TileContext> {
   key: string;
   title: string;
   /** 放大时打开注册表里的哪个面板；null = 不能放大 */
@@ -25,10 +26,13 @@ export interface TileDef {
   flush?: boolean;
   chart?: ChartFit;
   className?: string;
-  meta?: (ctx: TileContext) => ReactNode;
-  aside?: (ctx: TileContext) => ReactNode;
-  render: (ctx: TileContext) => ReactNode;
+  meta?: (ctx: C) => ReactNode;
+  aside?: (ctx: C) => ReactNode;
+  render: (ctx: C) => ReactNode;
 }
+
+/** SceneGrid 需要的最小场景形状：栅格模板 + 格子 */
+export interface GridScene<C = TileContext> { id: number; columns: string; rows: string; tiles: TileDef<C>[] }
 
 export interface SceneDef extends SceneMeta {
   /** grid-template-columns */

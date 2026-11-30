@@ -10,6 +10,13 @@ export const IMMERSIVE_PATH = "/shortline/immersive";
 /** 退出后回到的页面（盘面） */
 export const REVIEW_PATH = "/shortline";
 
+/**
+ * 一块看板的来回地址：board = 看板路由，page = 退出回到的页面，keys = 进出时带过去、带回来的地址参数
+ * （在看板里改过其中任何一个，退出就不再「后退」，而是跳到带新参数的页面）。
+ */
+export interface BoardRoute { board: string; page: string; keys: readonly string[] }
+export const REVIEW_ROUTE: BoardRoute = { board: IMMERSIVE_PATH, page: REVIEW_PATH, keys: ["date", "mode"] };
+
 export interface ImmersiveState {
   scene: SceneId;
   /** 小屏分页：场景内第几屏（0 / 1）；大屏恒为 0 */
@@ -33,17 +40,30 @@ export type ImmersiveAction =
 
 export const initialImmersive = (scene: SceneId = 0): ImmersiveState => ({ scene, page: 0, focus: null, cruising: false });
 
-export function toScene(value: unknown): SceneId | null {
+/** 看板里直达场景的数字键：0 … 场景数 − 1（盘面 0–6，题材看板 0–3；其余数字仍交给键盘精灵） */
+export const sceneDigits = (count: number = SCENE_COUNT): string[] => Array.from({ length: count }, (_, i) => String(i));
+
+/** 场景总数不写 = 盘面的 7 个场景；别的看板（题材）传自己的场景数 */
+export function toScene(value: unknown, count: number = SCENE_COUNT): SceneId | null {
   const n = typeof value === "string" && /^\d$/.test(value) ? Number(value) : typeof value === "number" ? value : NaN;
-  return Number.isInteger(n) && n >= 0 && n < SCENE_COUNT ? (n as SceneId) : null;
+  return Number.isInteger(n) && n >= 0 && n < count ? (n as SceneId) : null;
 }
 
-const wrap = (n: number): SceneId => (((n % SCENE_COUNT) + SCENE_COUNT) % SCENE_COUNT) as SceneId;
+const wrapIn = (count: number) => (n: number): SceneId => (((n % count) + count) % count) as SceneId;
 
 export function reduceImmersive(state: ImmersiveState, action: ImmersiveAction): ImmersiveState {
+  return reduceScenes(state, action, SCENE_COUNT);
+}
+/** 同一套状态机，场景数可变（reduceImmersive = 盘面 7 个场景） */
+export function sceneReducer(count: number) {
+  return (state: ImmersiveState, action: ImmersiveAction): ImmersiveState => reduceScenes(state, action, count);
+}
+
+function reduceScenes(state: ImmersiveState, action: ImmersiveAction, count: number): ImmersiveState {
+  const wrap = wrapIn(count);
   switch (action.type) {
     case "goto": {
-      const scene = toScene(action.scene);
+      const scene = toScene(action.scene, count);
       if (scene == null) return state;
       // 手动切场景：收起放大的面板，巡航停下
       return { scene, page: 0, focus: null, cruising: false };
@@ -67,13 +87,14 @@ export function reduceImmersive(state: ImmersiveState, action: ImmersiveAction):
 }
 
 /** 相对当前场景的位置（−3…3，环形最短路）：0 当前，±1 相邻，其余不挂载 */
-export function sceneOffset(scene: number, current: number): number {
-  const half = Math.floor(SCENE_COUNT / 2);
-  return ((scene - current + SCENE_COUNT + half) % SCENE_COUNT) - half;
+export function sceneOffset(scene: number, current: number, count: number = SCENE_COUNT): number {
+  const half = Math.floor(count / 2);
+  return ((scene - current + count + half) % count) - half;
 }
 /** 只挂载当前场景和相邻场景；切换动画期间上一个场景再留一会儿（keep） */
-export function mountedScenes(current: number, keep: number | null = null): SceneId[] {
-  const set = new Set<number>([wrap(current - 1), current, wrap(current + 1)]);
+export function mountedScenes(current: number, keep: number | null = null, count: number = SCENE_COUNT): SceneId[] {
+  const w = wrapIn(count);
+  const set = new Set<number>([w(current - 1), current, w(current + 1)]);
   if (keep != null) set.add(keep);
   return [...set].sort((a, b) => a - b) as SceneId[];
 }
@@ -87,9 +108,9 @@ export function escapeTarget(s: { overlayOpen: boolean; drawerOpen: boolean; foc
 }
 
 /** 地址里的 ?scene=：缺失或不合法都回到总览 */
-export function sceneFromSearch(search: string | URLSearchParams): SceneId {
+export function sceneFromSearch(search: string | URLSearchParams, count: number = SCENE_COUNT): SceneId {
   const params = typeof search === "string" ? new URLSearchParams(search) : search;
-  return toScene(params.get("scene")) ?? 0;
+  return toScene(params.get("scene"), count) ?? 0;
 }
 /** 把场景写进地址（只动 scene，不动 date / mode 和别的参数） */
 export function searchWithScene(search: string | URLSearchParams, scene: SceneId): URLSearchParams {
@@ -98,31 +119,31 @@ export function searchWithScene(search: string | URLSearchParams, scene: SceneId
   return next;
 }
 /** 从盘面进沉浸式的地址：带上当前的 date / mode，从总览开始 */
-export function immersiveHref(search: string | URLSearchParams, scene: SceneId = 0): string {
+export function immersiveHref(search: string | URLSearchParams, scene: SceneId = 0, route: BoardRoute = REVIEW_ROUTE): string {
   const from = new URLSearchParams(typeof search === "string" ? search : search.toString());
   const next = new URLSearchParams();
-  for (const key of ["date", "mode"]) { const v = from.get(key); if (v) next.set(key, v); }
+  for (const key of route.keys) { const v = from.get(key); if (v) next.set(key, v); }
   next.set("scene", String(scene));
-  return `${IMMERSIVE_PATH}?${next}`;
+  return `${route.board}?${next}`;
 }
 /** 退出沉浸式回盘面的地址：带回 date / mode（在沉浸式里换过日子就回到新的那天），丢掉 scene */
-export function exitHref(search: string | URLSearchParams): string {
+export function exitHref(search: string | URLSearchParams, route: BoardRoute = REVIEW_ROUTE): string {
   const from = new URLSearchParams(typeof search === "string" ? search : search.toString());
   const next = new URLSearchParams();
-  for (const key of ["date", "mode"]) { const v = from.get(key); if (v) next.set(key, v); }
+  for (const key of route.keys) { const v = from.get(key); if (v) next.set(key, v); }
   const q = next.toString();
-  return q ? `${REVIEW_PATH}?${q}` : REVIEW_PATH;
+  return q ? `${route.page}?${q}` : route.page;
 }
 /**
  * 退出时能不能直接「后退」回原页面（保留原来的滚动位置）：
  * 进来时记下了来路，且日期 / 时态没在沉浸式里改过；否则跳到带新日期的盘面。
  */
-export function canGoBack(entry: { from: string } | null, search: string | URLSearchParams): boolean {
+export function canGoBack(entry: { from: string } | null, search: string | URLSearchParams, route: BoardRoute = REVIEW_ROUTE): boolean {
   if (!entry) return false;
   const [path, q = ""] = entry.from.split("?");
-  if (path !== REVIEW_PATH) return false;
+  if (path !== route.page) return false;
   const a = new URLSearchParams(q), b = new URLSearchParams(typeof search === "string" ? search : search.toString());
-  return (a.get("date") ?? "") === (b.get("date") ?? "") && (a.get("mode") ?? "") === (b.get("mode") ?? "");
+  return route.keys.every(key => (a.get(key) ?? "") === (b.get(key) ?? ""));
 }
 
 /** 排布档位：按 1920×1080 设计，1440×900 同一套栅格；再小就每个场景分两屏 */

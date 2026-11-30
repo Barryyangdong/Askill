@@ -2,6 +2,7 @@
  * 沉浸式顶栏（52px）：品牌 · 交易日步进 · 定稿状态 · 场景导航（每个场景一个关键读数 + 加载状态点）· 快捷键提示 · 巡航 · 全屏 · 退出。
  * 巡航时底边一条细进度条，走完一格切下一个场景。
  */
+import type { ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Maximize, Minimize, Pause, Play } from "lucide-react";
 import { dayLabel } from "@/lib/tradingCalendar";
 import type { TradingDay } from "@/lib/tradingDay";
@@ -13,11 +14,20 @@ import { CRUISE_MS } from "./sceneState";
 
 export type SceneStatus = "loading" | "ready" | "error";
 export interface SceneNavItem { reading: string | null; status: SceneStatus }
+/** 顶栏导航上的一个场景（盘面用注册表的 SCENES，题材看板传自己的） */
+export interface SceneTab { id: SceneId; title: string; short: string }
 
 const STATUS_LABEL: Record<SceneStatus, string> = { loading: "加载中", ready: "已就绪", error: "有没取到的" };
 
-export function ImmersiveTopBar({ td, status, scene, items, cruising, cruiseKey, fullscreen, pages, page, onScene, onCruise, onFullscreen, onExit }: {
+export function ImmersiveTopBar({ td, status, scene, items, cruising, cruiseKey, fullscreen, pages, page, onScene, onCruise, onFullscreen, onExit,
+  scenes = SCENES, label = "沉浸式复盘", slot, hints }: {
   td: TradingDay;
+  scenes?: SceneTab[];
+  label?: string;
+  /** 定稿状态后面的附加控件（题材看板的题材切换） */
+  slot?: ReactNode;
+  /** 替换右侧的快捷键提示 */
+  hints?: ReactNode;
   /** 定稿状态：文字 + 是否已定稿（null = 还在确定复盘日） */
   status: { text: string; settled: boolean } | null;
   scene: SceneId;
@@ -36,7 +46,7 @@ export function ImmersiveTopBar({ td, status, scene, items, cruising, cruiseKey,
   return (
     <header className="imm-top">
       <span className="imm-brand">{PRODUCT_NAME}</span>
-      <span className="imm-top-label">沉浸式复盘</span>
+      <span className="imm-top-label">{label}</span>
       <div className="imm-day" role="group" aria-label="交易日">
         <button type="button" aria-label="上一个交易日" title="上一个交易日 [" onClick={() => td.step(-1)} className="imm-icon-btn"><ChevronLeft className="h-4 w-4" strokeWidth={1.75} /></button>
         <span className="num imm-day-label" aria-live="polite">{dayLabel(td.date)}</span>
@@ -46,9 +56,10 @@ export function ImmersiveTopBar({ td, status, scene, items, cruising, cruiseKey,
         <span className="status-dot" style={{ background: `hsl(var(${status ? (status.settled ? "--live" : "--delay") : "--offline"}))` }} aria-hidden="true" />
         {status?.text ?? "正在确定复盘日"}
       </span>
+      {slot}
 
       <nav className="imm-nav" aria-label="场景">
-        {SCENES.map((s, i) => {
+        {scenes.map((s, i) => {
           const item = items[i];
           const active = s.id === scene;
           return (
@@ -66,7 +77,7 @@ export function ImmersiveTopBar({ td, status, scene, items, cruising, cruiseKey,
       </nav>
 
       <div className="imm-hints" aria-hidden="true">
-        <span><kbd>[</kbd> <kbd>]</kbd> 换日</span><span><kbd>←</kbd> <kbd>→</kbd> 场景</span><span><kbd>Enter</kbd> 放大</span><span><kbd>{formatCombo("mod+j")}</kbd> 问 AI</span>
+        {hints ?? <><span><kbd>[</kbd> <kbd>]</kbd> 换日</span><span><kbd>←</kbd> <kbd>→</kbd> 场景</span><span><kbd>Enter</kbd> 放大</span><span><kbd>{formatCombo("mod+j")}</kbd> 问 AI</span></>}
       </div>
       <button type="button" onClick={onCruise} aria-pressed={cruising} title={`自动巡航：每个场景 ${CRUISE_MS / 1000} 秒，任意按键暂停（空格）`} className="imm-top-btn">
         {cruising ? <Pause className="h-3.5 w-3.5" strokeWidth={1.75} /> : <Play className="h-3.5 w-3.5" strokeWidth={1.75} />}{cruising ? "暂停" : "巡航"}

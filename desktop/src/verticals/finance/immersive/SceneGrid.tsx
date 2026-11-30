@@ -5,10 +5,10 @@
 import { useMemo, type CSSProperties } from "react";
 import { PanelFrame } from "./PanelFrame";
 import { pageTiles, type LayoutMode } from "./sceneState";
-import type { SceneDef, TileContext, TileDef } from "./scenes";
+import type { GridScene, TileDef } from "./scenes";
 
 /** 小屏一屏里的摆法：条状格子各占一整行（按内容高），其余两两一行（等高） */
-export function pagedLayout(tiles: Pick<TileDef, "key" | "bare">[]): { rows: string; place: Record<string, { column: string; row: string }> } {
+export function pagedLayout(tiles: Pick<TileDef<unknown>, "key" | "bare">[]): { rows: string; place: Record<string, { column: string; row: string }> } {
   const rows: string[] = [];
   const place: Record<string, { column: string; row: string }> = {};
   const cells = tiles.filter(t => !t.bare);
@@ -21,12 +21,12 @@ export function pagedLayout(tiles: Pick<TileDef, "key" | "bare">[]): { rows: str
   return { rows: rows.join(" "), place };
 }
 
-export function scenePages(scene: SceneDef, mode: LayoutMode): TileDef[][] {
+export function scenePages<C>(scene: GridScene<C>, mode: LayoutMode): TileDef<C>[][] {
   return mode === "grid" ? [scene.tiles] : pageTiles(scene.tiles);
 }
 
-export function SceneGrid({ scene, mode, page, ctx, onExpand }: {
-  scene: SceneDef; mode: LayoutMode; page: number; ctx: TileContext;
+export function SceneGrid<C>({ scene, mode, page, ctx, onExpand }: {
+  scene: GridScene<C>; mode: LayoutMode; page: number; ctx: C;
   onExpand: (panelId: string, origin: DOMRect) => void;
 }) {
   const pages = useMemo(() => scenePages(scene, mode), [scene, mode]);

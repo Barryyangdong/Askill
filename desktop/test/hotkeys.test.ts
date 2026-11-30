@@ -91,6 +91,8 @@ test("表格行导航：J/K、方向键、Home/End，到头不越界", () => {
   assert.equal(nextRow(-1, 0, "j"), null);
 });
 
+import { sceneDigits } from "../src/verticals/finance/immersive/sceneState.ts";
+import { SCENE_COUNT } from "../src/verticals/finance/review/panelRegistry.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -172,9 +174,12 @@ test("盘面两种模式的键位：信息流不占数字键（敲代码进键�
   run(ev("f"));
   assert.deepEqual(fired, ["f"]);
   assert.doesNotMatch(fs.readFileSync(path.join(SRC, "verticals/finance/immersive/entry.tsx"), "utf8"), /allowInInput/);
-  // 沉浸式里数字 0–6 切场景（7–9 不占）；速查浮层的脚注跟着改口
-  const immersive = specsOf("verticals/finance/immersive/ImmersiveReview.tsx");
+  // 沉浸式里数字 0–6 切场景（7–9 不占），题材看板 0–3；速查浮层的脚注跟着改口
+  // 看板外壳（immersive/shell.tsx）按场景数登记数字键：useHotkey(sceneDigits(count), …)
+  assert.match(fs.readFileSync(path.join(SRC, "verticals/finance/immersive/shell.tsx"), "utf8"), /useHotkey\(sceneDigits\(count\)/);
+  const immersive = [...specsOf("verticals/finance/immersive/shell.tsx"), ...sceneDigits(SCENE_COUNT)];
   assert.deepEqual(immersive.filter((s) => /^[0-9]$/.test(s)), ["0", "1", "2", "3", "4", "5", "6"]);
+  assert.deepEqual(sceneDigits(4), ["0", "1", "2", "3"]);
   const help = fs.readFileSync(path.join(SRC, "verticals/finance/components/GlobalHotkeys.tsx"), "utf8");
   assert.match(help, /digitsRegistered\(listed\)/);
   assert.match(help, /这一屏的数字键用来切场景/);

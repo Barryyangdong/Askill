@@ -24,6 +24,7 @@ import { navTitle } from "@/lib/nav";
 import { reviewNavigation } from "@/lib/reviewNavigation";
 import { usePageTradingDay } from "@/lib/tradingDay";
 import { ImmersiveEntry } from "@/immersive/entry";
+import { THEME_ROUTE } from "@/immersive/themeRoute";
 
 type Section = "today" | "themes" | "review" | "weekly" | "verify";
 type Tab = Section | "weekreview" | "market-report" | "history" | "samples" | "structure";
@@ -180,7 +181,11 @@ function ReviewWorkspace() {
     <div className={themeView ? "theme-review-page" : undefined}>
       {themeView ? <header className="theme-review-toolbar">
         <h1>题材</h1>
-        <div className="theme-review-actions">{reviewActions}</div>
+        <div className="theme-review-actions">
+          {viewProps && !bad && !noDay && new URLSearchParams(location.search).get("themeView") !== "manage" && <ImmersiveEntry route={THEME_ROUTE} group="题材" description="题材看板（全屏）"
+            title="全屏看板：总览 / 轮动 / 详情 / 消息 4 个场景，←/→ 切换，J/K 换题材，空格自动巡航" />}
+          {reviewActions}
+        </div>
       </header> : <>
         <WorkspaceJourney date={day} />
         <PageHeader title={navTitle(tab === "today" ? "/shortline" : `/shortline/${tab}`)} subtitle={headBusy && !day ? "正在确定复盘日…" : !date ? ctx?.review_reason : undefined} actions={reviewActions} />

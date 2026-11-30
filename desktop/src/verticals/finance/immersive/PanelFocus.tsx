@@ -2,7 +2,7 @@
  * 面板放大：从格子的位置长到整屏（共享元素过渡，220ms），Esc / 点「收回」缩回去。
  * 放大后是这个面板的完整内容：明细全部摊开，图表吃满高度。
  */
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Minimize2 } from "lucide-react";
 import { SCENES } from "../review/panelRegistry";
 import { BoardChartHeightContext, BoardExpandedContext, PanelVariantContext } from "../review/panelVariant";
@@ -18,9 +18,21 @@ export function PanelFocus({ panel, origin, ctx, closing, onClose, onClosed }: {
   /** 正在收回：播完缩回动画后调 onClosed */
   closing: boolean; onClose: () => void; onClosed: () => void;
 }) {
+  const View = panel.component;
+  return <FocusFrame id={panel.id} title={panel.title} meta={SCENES[panel.scene]!.title} aside={ctx.takeaways[panel.id]} chart={panel.chart}
+    origin={origin} closing={closing} onClose={onClose} onClosed={onClosed}>
+    <View data={ctx.data} today={ctx.today} variant="board" />
+  </FocusFrame>;
+}
+
+/** 放大的外框（盘面、题材看板共用）：从格子的位置长出来，收回时缩回去 */
+export function FocusFrame({ id, title, meta, aside, chart, origin, closing, onClose, onClosed, children }: {
+  id: string; title: string; meta?: ReactNode; aside?: ReactNode; chart?: { reserve: number };
+  origin: DOMRect | null; closing: boolean; onClose: () => void; onClosed: () => void; children: ReactNode;
+}) {
   const root = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
-  const chartHeight = useChartHeight(body, panel.chart ? { reserve: panel.chart.reserve, min: 240 } : undefined, 40);
+  const chartHeight = useChartHeight(body, chart ? { reserve: chart.reserve, min: 240 } : undefined, 40);
   const from = () => {
     const el = root.current;
     if (!el || !origin) return null;
@@ -47,15 +59,13 @@ export function PanelFocus({ panel, origin, ctx, closing, onClose, onClosed }: {
     return () => { anim.onfinish = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [closing]);
-  const View = panel.component;
-  const takeaway = ctx.takeaways[panel.id];
   return <>
     <div className="imm-focus-scrim" data-closing={closing || undefined} onClick={onClose} aria-hidden="true" />
-    <section ref={root} role="dialog" aria-label={`${panel.title}（放大）`} tabIndex={-1} className="imm-focus" data-focus-panel={panel.id}>
+    <section ref={root} role="dialog" aria-label={`${title}（放大）`} tabIndex={-1} className="imm-focus" data-focus-panel={id}>
       <header className="imm-tile-head">
-        <h2 className="imm-tile-title">{panel.title}</h2>
-        <span className="imm-tile-meta">{SCENES[panel.scene]!.title}</span>
-        {takeaway && <span className="imm-tile-aside">{takeaway}</span>}
+        <h2 className="imm-tile-title">{title}</h2>
+        {meta != null && <span className="imm-tile-meta">{meta}</span>}
+        {aside != null && aside !== "" && <span className="imm-tile-aside">{aside}</span>}
         <button type="button" className="imm-focus-close" onClick={onClose}>
           <Minimize2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />Esc 收回
         </button>
@@ -63,7 +73,7 @@ export function PanelFocus({ panel, origin, ctx, closing, onClose, onClosed }: {
       <div ref={body} className="imm-body imm-focus-body">
         <PanelVariantContext.Provider value="board">
           <BoardChartHeightContext.Provider value={chartHeight}>
-            <BoardExpandedContext.Provider value><div className="imm-content"><View data={ctx.data} today={ctx.today} variant="board" /></div></BoardExpandedContext.Provider>
+            <BoardExpandedContext.Provider value><div className="imm-content">{children}</div></BoardExpandedContext.Provider>
           </BoardChartHeightContext.Provider>
         </PanelVariantContext.Provider>
       </div>

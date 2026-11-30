@@ -5,87 +5,27 @@ import { DataState } from "@/components/ui/DataState";
 import { Tabs } from "@/components/ui/Tabs";
 import { InfoTip } from "../review/blocks/InfoTip";
 import "../review/review.css";
-import { loadNotes } from "@/lib/notes";
-import { readRhythm } from "@/components/ReviewSentimentRhythm";
 import { ThemePriceChart, useThemePrices } from "./ThemePriceChart";
 import { Num } from "@/components/ui/Num";
 import { ThemeNews } from "./ThemeNews";
 import { hhmm } from "./format";
 import { cn } from "@/lib/utils";
-import { readDailyTiers } from "@/lib/dailyReviewData";
-import { normalizeMarketSymbol } from "@/lib/marketSymbol";
 import { JourneyLink } from "@/components/JourneyLink";
-import { backend } from "@/lib/backend";
-import { LOADING, loadBlocks, panelOf, type BlockQuery, type Panel } from "./api";
-import { createReviewCache, reviewTtl } from "./reviewCache";
 import { ROTATION_CALIBER, ThemeRotationSection, type ThemeCell } from "./ThemeRotationPanel";
-import type { BoardLadderResult, ThemeRotationResult, ThemesResult } from "./types";
 import type { ViewTabProps } from "./WeeklyTab";
 import { useThemeHistoryMembers } from "./themeHistoryMembers";
 import { StockLink } from "@/components/StockLink";
 import { isImeComposing, useHotkey } from "../../../core/lib/hotkeys";
+import { detailData, useThemeDesk, type DetailProps, type HistoryMembers, type ThemeCatalogEntry } from "./themeDeskData";
+import { LazyMount } from "../review/feed/LazyMount";
+import { THEME_CHAPTERS, type ThemeChapterId } from "./themeBoard";
+import { landscapeReadout, strengthRows, themeChapterReadout, type ThemeChapterInput, type ThemeReadout } from "./themeReadings";
+import { DriversList, LandscapeBand, ThemeReadingsBand } from "./themeBoardPanels";
+import { ThemeChapter, ThemeFeedNav, useChapterSpy, type ChapterState } from "./ThemeFeed";
 import "./themeReviewDesk.css";
+import "./themeBoard.css";
 
-const rotationIds = ["rotation"];
-const themeIds = ["themes", "firstboard"];
-const ladderIds = ["ladder"];
-const extendedRotation = createReviewCache<Panel<ThemeRotationResult>>(10);
-
-function readExtendedRotation(day: string, refresh: boolean) {
-  return extendedRotation.read(day, refresh, async () => {
-    const { envelope, cached, fetched_at } = await backend.fetch("cn_shortline_theme_rotation", {args:{date:day,days:10},refresh});
-    const status = envelope.status === "ok" || envelope.status === "partial" ? envelope.status : "failed";
-    const panel = panelOf<ThemeRotationResult>({id:"rotation",title:"题材轮动",note:ROTATION_CALIBER,status,envelope:{...envelope},cached,fetched_at});
-    if (panel.state !== "done" || panel.result?.date !== day || !panel.result.rotation?.available)
-      throw new Error("未取得该日的十日轮动");
-    return panel;
-  }, panel => reviewTtl(day, panel.state === "done" && panel.status === "ok"));
-}
-
-function useMarketPanel<T extends { date: string }>(query: BlockQuery, ids: string[], date: string | undefined, nonce: number): Panel<T> {
-  const [record, setRecord] = useState<{date: string; nonce: number; panel: Panel<T>} | null>(null);
-  const lastNonce = useRef(nonce);
-  useEffect(() => {
-    const refresh = lastNonce.current !== nonce;
-    lastNonce.current = nonce;
-    if (!date) return;
-    let current = true;
-    void loadBlocks(query, ids, date, refresh).then(blocks => {
-      if (!current) return;
-      let panel = blocks[ids[0]!] as Panel<T>;
-      if (panel.state === "done" && panel.result && panel.result.date !== date) {
-        panel = { ...panel, result: null, status: "missing", why: "数据日期与所选交易日不一致" };
-      }
-      setRecord({date, nonce, panel});
-    });
-    return () => { current = false; };
-  }, [query, ids, date, nonce]);
-  return record?.date === date && record?.nonce === nonce ? record.panel : LOADING;
-}
-
-export type ThemeCatalogEntry = { id?: string; name: string; path?: string; description?: string; members: {code: string; name?: string; role?: string}[] };
-type DetailProps = {
-  cell: ThemeCell; themes: Panel<ThemesResult>; ladder: Panel<BoardLadderResult>; reviewDay: string;
-  managed?: ThemeCatalogEntry; linked?: boolean;
-};
-type HistoryMembers = ReturnType<typeof useThemeHistoryMembers>;
-
-function detailData({ cell, themes, ladder, managed }: DetailProps) {
-  const tree = themes.state === "done" && themes.result?.date === cell.date ? themes.result.tree : null;
-  const node = !managed && tree?.available ? tree.themes?.find(t => t.tag === cell.tag) : null;
-  const book = ladder.state === "done" && ladder.result?.date === cell.date ? ladder.result.ladder : null;
-  const levels = book?.available ? book.levels ?? [] : [];
-  const stocks = levels.flatMap(level => level.stocks);
-  const reasons = new Map(stocks.map(stock => [stock.code, stock.reason]));
-  const byCode = new Map((node?.members ?? []).map(stock => [stock.code, stock]));
-  const custom = new Set(managed?.members.map(s => s.code));
-  for (const stock of stocks) {
-    if ((managed ? custom.has(stock.code) : stock.tags?.includes(cell.tag)) && !byCode.has(stock.code)) byCode.set(stock.code, stock);
-  }
-  const members = [...byCode.values()].sort((a, b) => b.boards - a.boards || a.code.localeCompare(b.code));
-  const all = [...members.map(s => ({code:s.code, name:s.name})), ...(managed?.members ?? []).filter(s => !byCode.has(s.code))];
-  return {tree, node, reasons, byCode, members, all};
-}
+export type { ThemeCatalogEntry } from "./themeDeskData";
 
 type MemberMetric = "height" | "seal" | "close" | "change" | "return10" | "return20";
 const memberColumns: { key: MemberMetric; title: string }[] = [
@@ -286,98 +226,19 @@ interface ThemeReviewProps extends ViewTabProps {
   managedThemes?: ThemeCatalogEntry[];
 }
 
-function useCatalogTrend(entry: ThemeCatalogEntry | undefined, dates: string[], revision: number) {
-  const daysKey = dates.join(",");
-  const memberKey = entry?.members.map(s => s.code).sort().join(",") ?? "";
-  const id = entry?.id;
-  const name = entry?.name;
-  const signature = JSON.stringify([id, name, daysKey, memberKey, revision]);
-  const [result, setResult] = useState<{key: string; series: (number|null)[]; highest: (number|null)[]}>();
-  const last = useRef(revision);
-  useEffect(() => {
-    if (!id) return;
-    let active = true;
-    const force = last.current !== revision;
-    last.current = revision;
-    const codes = new Set(memberKey.split(","));
-    void Promise.all(daysKey.split(",").map(async date => {
-      try {
-        const day = await readDailyTiers(date, force);
-        if (day.date !== date || day.total == null || (!day.groups.length && day.total > 0)) return null;
-        const stocks = day.groups.flatMap(group => group.stocks.filter(stock =>
-          id.startsWith("source:东财涨停行业|") ? group.industry === name :
-          id.startsWith("source:同花顺涨停题材|") ? stock.tags.includes(name || "") :
-          codes.has(normalizeMarketSymbol(stock.symbol) ?? "")));
-        const heights = stocks.flatMap(s => s.boards == null ? [] : [s.boards]);
-        if (!stocks.length && id.startsWith("source:同花顺涨停题材|") && day.gaps?.length) return null;
-        return { count: stocks.length, max: heights.length ? Math.max(...heights) : null };
-      } catch { return null; }
-    })).then(points => {
-      if (active) setResult({key:signature, series: points.map(p => p?.count ?? null), highest:points.map(p => p?.max ?? null)});
-    });
-    return () => { active = false; };
-  }, [id, name, daysKey, memberKey, revision, signature]);
-  return result?.key === signature ? result : undefined;
-}
-
 export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selectedThemeId, selectedDate, onSelectTheme, onManageTheme, onActiveTheme, managedThemes = [], longWindow=false, onWindowChange }: ThemeReviewProps) {
   // 矩阵没取到时的「重试」：只重取轮动这一块
   const [retry, setRetry] = useState(0);
-  const rotation = useMarketPanel<ThemeRotationResult>("shortline_rotation", rotationIds, day, refreshNonce + retry * 1_000_000);
-  const [extended,setExtended] = useState<{day:string; revision:number; panel?:Panel<ThemeRotationResult>}>();
-  const rotationRefresh = useRef(refreshNonce);
-  useEffect(() => {
-    if (!longWindow) return;
-    let active = true;
-    const refresh = rotationRefresh.current !== refreshNonce;
-    rotationRefresh.current = refreshNonce;
-    void readExtendedRotation(day,refresh).then(panel => { if (active) setExtended({day,revision:refreshNonce,panel}); })
-      .catch(() => { if (active) setExtended({day,revision:refreshNonce}); });
-    return () => { active = false; };
-  },[day,longWindow,refreshNonce]);
-  const extendedNow = extended?.day === day && extended.revision === refreshNonce ? extended : undefined;
-  const matrix = longWindow ? extendedNow?.panel ?? rotation : rotation;
   const [choice, setChoice] = useState<{reviewDay:string; cell:ThemeCell; id?:string}>();
-  const [notes,setNotes] = useState(loadNotes);
-  const [market,setMarket] = useState<{date:string; scores:Record<string,number|null>}>();
-  const rhythmRefresh=useRef(refreshNonce);
-  useEffect(() => {
-    let active=true;
-    const force=rhythmRefresh.current !== refreshNonce;
-    rhythmRefresh.current=refreshNonce;
-    void readRhythm(day,force).then(r=>{if(active && r.date===day)setMarket({date:day,scores:Object.fromEntries(r.series.map(p=>[p.date,p.score]))});})
-      .catch(()=>{ if(active)setMarket(undefined); });
-    return ()=>{active=false;};
-  },[day,refreshNonce]);
-  const rot = matrix.state === "done" ? matrix.result?.rotation : null;
-  const rows = rot?.themes ?? [];
-  const dates = rot?.dates?.length ? rot.dates : [day];
-  const local = choice?.reviewDay === day ? choice.cell : undefined;
-  const refThemes = useMarketPanel<ThemesResult>("shortline_themes", themeIds, day, refreshNonce);
-  const tree = refThemes.state === "done" && refThemes.result?.tree?.available ? refThemes.result.tree.themes : [];
-  const names = [...new Set([...rows.map(r => r.tag), ...(tree ?? []).map(t => t.tag), ...(selectedTheme && !selectedThemeId ? [selectedTheme] : [])])];
-  const defaultManaged = !names.length && rotation.state === "done" && refThemes.state === "done" ? managedThemes[0] : undefined;
-  const identity = selectedTheme ? selectedThemeId : local ? choice?.id : defaultManaged?.id;
-  const managed = useMemo(() => identity ? managedThemes.find(t => t.id === identity) ?? {id:identity,name:selectedTheme || "",members:[]} : undefined,
-    [identity,managedThemes,selectedTheme]);
-  const name = managed?.name || selectedTheme || local?.tag || names[0] || "";
-  const requestedDate = selectedDate ?? (local?.tag === name ? local.date : undefined);
-  const date = requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) && requestedDate <= day ? requestedDate : day;
+  const desk_ = useThemeDesk({ day, refreshNonce, longWindow, retry, selectedTheme, selectedThemeId, selectedDate, managedThemes,
+    local: choice?.reviewDay === day ? { cell: choice.cell, id: choice.id } : undefined });
+  const { matrix, extendedNow, rot, rows, dates, tree, names, identity, managed, name, date, busy, cell, detailProps, detail, trend, status, notes, setNotes, scores, ladder } = desk_;
+  const { all, reasons, members } = detail;
   useEffect(()=>{ if (name) onActiveTheme?.(name,identity,date); },[name,identity,date,onActiveTheme]);
-  const previous = useMarketPanel<ThemesResult>("shortline_themes", themeIds, date === day ? undefined : date, refreshNonce);
-  const themes = date === day ? refThemes : previous;
-  const ladder = useMarketPanel<BoardLadderResult>("shortline_ladder", ladderIds, date, refreshNonce);
-  const busy = rotation.state === "loading" || themes.state === "loading" || ladder.state === "loading";
   useEffect(() => { onBusy(busy); return () => onBusy(false); }, [busy, onBusy]);
-  const cell = { date, tag:name };
-  const props = { cell, themes, ladder, reviewDay:day, managed };
-  const {node,all,reasons,members} = useMemo(() => detailData(props),[date,name,themes,ladder,managed,day]);
-  const catalogTrend = useCatalogTrend(managed, dates, refreshNonce);
-  const trend = managed ? catalogTrend : rows.find(r => r.tag === name);
   // 手机上逐层进入：先题材列表，点了再进详情
   type Pane = "topics" | "detail";
   const [pane,setPane] = useState<Pane>(selectedTheme ? "detail" : "topics");
-  const [analysisPane,setAnalysisPane] = useState<"members" | "news" | "outlook">("members");
   const [memberScope,setMemberScope] = useState<"day" | "history">("day");
   const showHistory = memberScope === "history" && !identity;
   const history = useThemeHistoryMembers(name, [...dates.filter(d => d < date),date], showHistory, refreshNonce);
@@ -385,6 +246,7 @@ export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selec
   const [search,setSearch] = useState("");
   const rail = useRef<HTMLElement>(null);
   const detailsScroll = useRef<HTMLDivElement>(null);
+  const feedNav = useRef<HTMLElement>(null);
   useEffect(() => {
     if (detailsScroll.current) detailsScroll.current.scrollTop = 0;
   },[identity,name,date]);
@@ -439,16 +301,30 @@ export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selec
   const matches = (label:string) => label.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
   const library = managedThemes.filter(t => matches(t.path || t.name));
   const marketNames = names.filter(matches);
-  const index = dates.indexOf(date);
   const dateOptions = dates.includes(date) ? dates : [...dates, date].sort();
   const selectedIndex = dateOptions.indexOf(date);
-  const status = date === day && trend && "status" in trend ? trend.status : node?.state;
   const pending = busy ? <DataState loading skeleton="text" rows={4} className="p-3" /> : <DataState status="empty" emptyText="该交易日暂无题材样本。" className="p-3" />;
-  const readings: [string, number | string | null | undefined, string?][] = [
-    ["涨停", node?.limit_up ?? trend?.series[index], "up"], ["首板", node?.first_boards], ["连板", node?.consec_boards],
-    ["最高板", node?.highest ?? trend?.highest[index]], ["炸板", node?.broken], ["跌停", node?.limit_down, "down"], ["最早首封", node?.first_seal ? hhmm(node.first_seal) : null],
-  ];
+
+  // 读数：页头格局（不随所选题材变）+ 右栏每章一句话（规则在 themeReadings.ts）
+  const landscape = useMemo(() => landscapeReadout(rot?.dates?.at(-1) === day ? rows : null, tree), [rot, rows, tree, day]);
+  const strength = useMemo(() => strengthRows(rot?.dates?.at(-1) === day ? rows : null, tree), [rot, rows, tree, day]);
+  const expectation = findExpectation(notes, name, date, identity)?.content ?? null;
+  const chapterInput: ThemeChapterInput = {
+    node: detail.node ?? null, count: trend?.series[desk_.index] ?? null, highest: trend?.highest[desk_.index] ?? null,
+    status: date === day && trend && "status" in trend ? trend.status : null,
+    members, reasons: members.filter(s => reasons.get(s.code)).length, expectation,
+  };
+  const readouts = Object.fromEntries(THEME_CHAPTERS.map(c => [c.id, themeChapterReadout(c.id, chapterInput)])) as Record<ThemeChapterId, ThemeReadout>;
+  const detailLoading = desk_.themes.state === "loading" || ladder.state === "loading";
+  const navItems = Object.fromEntries(THEME_CHAPTERS.map(c => [c.id, {
+    short: readouts[c.id].short,
+    state: (c.id === "news" || c.id === "outlook" ? "ready" : detailLoading ? "loading" : readouts[c.id].sentence ? "ready" : "missing") as ChapterState,
+  }])) as Record<ThemeChapterId, { short: string; state: ChapterState }>;
+  const spy = useChapterSpy(detailsScroll, feedNav, `${identity ?? name}:${date}`);
+  const pickStrength = (tag: string) => select({ tag, date: day });
+
   return <div ref={desk} className="theme-review-desk" data-pane={pane}>
+    <LandscapeBand readout={landscape} loading={busy} strength={strength} selected={identity ? undefined : name} onSelect={pickStrength} />
     <div className="theme-desk-columns">
       <aside ref={rail} aria-label="题材导航" className="theme-desk-rail panel">
         <div className="theme-desk-source">
@@ -462,17 +338,11 @@ export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selec
           {longWindow && !extendedNow?.panel && <p role="status" className="px-3 pt-2 text-caption text-3">{extendedNow ? "十日数据暂未取得，当前显示近 5 日。" : "正在补齐近 10 个交易日…"}</p>}
           <ThemeRotationSection rail p={matrix} onSelect={select} selected={identity ? {date} : cell} onRetry={() => setRetry(n => n + 1)}
             expectation={(tag,d,id)=>findExpectation(notes,tag,d,id)?.content} managedOutlook={managed}
-            scores={market?.date===day ? market.scores : {}} />
+            scores={scores} />
         </div>
         <div hidden={!directory} className="theme-directory">
-          <label className="block p-2"><input type="search" aria-label="搜索题材目录" placeholder="搜索市场题材或自管题材" value={search} onChange={e => setSearch(e.target.value)} className="h-8 w-full rounded border border-line-strong bg-selected px-2 text-body"/></label>
-          <div className="theme-directory-list">
-            {library.length>0 && <h3>题材库</h3>}
-            {library.map(t=><button key={t.id} aria-pressed={t.id===identity} onClick={() => select({tag:t.name,date},t.id)}>{t.path || t.name}</button>)}
-            {marketNames.length>0 && <h3>市场题材</h3>}
-            {marketNames.map(tag=><button key={tag} aria-pressed={!identity && name===tag} onClick={() => select({tag,date})}>{tag}</button>)}
-            {!library.length && !marketNames.length && <p className="p-3 text-body text-3">{search ? "没有匹配的题材" : busy ? "正在读取目录…" : "该日暂无题材"}</p>}
-          </div>
+          <ThemeDirectory search={search} onSearch={setSearch} library={library} marketNames={marketNames} identity={identity} name={name} busy={busy}
+            onPick={(tag, id) => select({tag,date}, id)} />
         </div>
       </aside>
       <section className="theme-desk-detail panel" aria-label="题材详情">
@@ -489,37 +359,56 @@ export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selec
         </header>
         <div className="theme-detail-scroll" ref={detailsScroll} tabIndex={0} aria-label="题材分析内容">
         {name ? <>
-          <dl className="theme-readings" aria-label="当日题材读数">
-            {readings.map(([label, v, tone]) => <div key={label}><dt>{label}</dt><dd className={cn("num", v != null && v !== 0 && tone === "up" && "text-up", v != null && v !== 0 && tone === "down" && "text-down")}>{v ?? "—"}</dd></div>)}
-            <div className="theme-readings-note"><dt>口径</dt><dd>{!managed || /^source:(?:同花顺|东财)/.test(identity ?? "") ? "涨停归因" : identity?.startsWith("source:") ? "标准行业成分" : "自管名单"}</dd></div>
-          </dl>
-          {managed?.description && <p className="px-3 pb-2 text-body text-2">{managed.description}</p>}
-          {managed && <div className="flex flex-wrap gap-1 px-3 pb-2" role="group" aria-label="题材历史涨停与板高">{dates.map((d,i) =>
-            <button key={d} aria-pressed={d===date} onClick={() => select({tag:name,date:d},identity)}
-              className="rounded px-2 py-1 text-left text-caption text-2 hover:bg-layer aria-pressed:bg-selected aria-pressed:text-1">
-              <time className="num">{d.slice(5)}</time><span className="num block">{trend?.series[i] ?? "—"} 只 · {trend?.highest[i] ?? "—"} 板</span>
-            </button>)}</div>}
-          <ThemePriceChart day={date} name={name} members={all} compact/>
-          <div className="theme-subtabs">
-            <Tabs variant="segment" size="sm" label="题材详情视图" value={analysisPane} onChange={setAnalysisPane}
-              options={[{ key: "members", label: "成分股", badge: all.length || undefined }, { key: "news", label: "题材消息" }, { key: "outlook", label: "预期与实测" }]} />
-            {analysisPane === "members" && !identity && <Tabs variant="segment" size="sm" label="股票样本范围" value={memberScope} onChange={setMemberScope} className="ml-auto"
-              options={[{ key: "day", label: "当日涨停" }, { key: "history", label: "历史活跃股" }]} />}
-          </div>
-          {analysisPane === "members" && <div className="theme-desk-members">
-            <ThemeMembers key={`${date}:${identity ?? name}:${showHistory}`} {...props} linked history={showHistory ? history : undefined}/>
-            {members.some(s => reasons.get(s.code)) && !showHistory && <details className="theme-drivers">
-              <summary>盘面驱动线索 <span className="num text-3">{members.filter(s=>reasons.get(s.code)).length}</span></summary>
-              <ul>{members.filter(s=>reasons.get(s.code)).map(s=><li key={s.code}><StockLink code={s.code} name={s.name} className="stock-name" meta={{ reason: reasons.get(s.code) ?? null, themes: [name], date }} /> <span className="text-2">{reasons.get(s.code)}</span></li>)}</ul>
-              <p className="text-caption text-3">来自当日涨停原因标签，属于公开行情归因。</p>
-            </details>}
-          </div>}
-          {analysisPane==="news" && <ThemeNews key={"news:" + date} day={date} name={name} members={all} />}
-          <div hidden={analysisPane!=="outlook"} className="theme-outlook-wrap">
-            <ThemeExpectations key={`outlook:${identity ?? name}:${date}`} name={name} identity={identity} date={date} dates={dates.filter(d => d <= date)} trend={trend} notes={notes} onSave={setNotes}/>
-          </div>
+          <ThemeFeedNav navRef={feedNav} active={spy.active} onJump={spy.jump} items={navItems} inDesk={inDesk} />
+          <ThemeChapter id="trend" readout={readouts.trend} pending={detailLoading}>
+            <ThemeReadingsBand desk={desk_} />
+            {managed?.description && <p className="px-3 pb-2 pt-2 text-body text-2">{managed.description}</p>}
+            {managed && <div className="flex flex-wrap gap-1 px-3 py-2" role="group" aria-label="题材历史涨停与板高">{dates.map((d,i) =>
+              <button key={d} aria-pressed={d===date} onClick={() => select({tag:name,date:d},identity)}
+                className="rounded px-2 py-1 text-left text-caption text-2 hover:bg-layer aria-pressed:bg-selected aria-pressed:text-1">
+                <time className="num">{d.slice(5)}</time><span className="num block">{trend?.series[i] ?? "—"} 只 · {trend?.highest[i] ?? "—"} 板</span>
+              </button>)}</div>}
+            <ThemePriceChart day={date} name={name} members={all} compact/>
+          </ThemeChapter>
+          <ThemeChapter id="members" readout={readouts.members} pending={detailLoading}
+            tools={!identity && <Tabs variant="segment" size="sm" label="股票样本范围" value={memberScope} onChange={setMemberScope}
+              options={[{ key: "day", label: "当日涨停" }, { key: "history", label: "历史活跃股" }]} />}>
+            <div className="theme-desk-members">
+              <ThemeMembers key={`${date}:${identity ?? name}:${showHistory}`} {...detailProps} linked history={showHistory ? history : undefined}/>
+            </div>
+          </ThemeChapter>
+          <ThemeChapter id="drivers" readout={readouts.drivers} pending={detailLoading}>
+            <DriversList key={`${date}:${identity ?? name}`} desk={desk_} />
+          </ThemeChapter>
+          <ThemeChapter id="news" readout={readouts.news} pending={false}>
+            <LazyMount root=".theme-detail-scroll" minHeight={160} margin={240}>
+              <ThemeNews key={"news:" + date} day={date} name={name} members={all} />
+            </LazyMount>
+          </ThemeChapter>
+          <ThemeChapter id="outlook" readout={readouts.outlook} pending={false}>
+            <div className="theme-outlook-wrap">
+              <ThemeExpectations key={`outlook:${identity ?? name}:${date}`} name={name} identity={identity} date={date} dates={dates.filter(d => d <= date)} trend={trend} notes={notes} onSave={setNotes}/>
+            </div>
+          </ThemeChapter>
         </> : pending}</div>
       </section>
     </div>
   </div>;
+}
+
+/** 题材目录：自管题材库 + 当日市场题材，可搜索 */
+export function ThemeDirectory({ search, onSearch, library, marketNames, identity, name, busy, onPick }: {
+  search: string; onSearch: (v: string) => void; library: ThemeCatalogEntry[]; marketNames: string[];
+  identity?: string; name: string; busy: boolean; onPick: (tag: string, id?: string) => void;
+}) {
+  return <>
+    <label className="block p-2"><input type="search" aria-label="搜索题材目录" placeholder="搜索市场题材或自管题材" value={search} onChange={e => onSearch(e.target.value)} className="h-8 w-full rounded border border-line-strong bg-selected px-2 text-body"/></label>
+    <div className="theme-directory-list">
+      {library.length>0 && <h3>题材库</h3>}
+      {library.map(t=><button key={t.id} aria-pressed={t.id===identity} onClick={() => onPick(t.name,t.id)}>{t.path || t.name}</button>)}
+      {marketNames.length>0 && <h3>市场题材</h3>}
+      {marketNames.map(tag=><button key={tag} aria-pressed={!identity && name===tag} onClick={() => onPick(tag)}>{tag}</button>)}
+      {!library.length && !marketNames.length && <p className="p-3 text-body text-3">{search ? "没有匹配的题材" : busy ? "正在读取目录…" : "该日暂无题材"}</p>}
+    </div>
+  </>;
 }

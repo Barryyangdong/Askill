@@ -6,7 +6,7 @@ import { useCallback, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Maximize2 } from "lucide-react";
 import { isImeComposing, useHotkey } from "../../../core/lib/hotkeys";
-import { immersiveHref } from "./sceneState";
+import { REVIEW_ROUTE, immersiveHref, type BoardRoute } from "./sceneState";
 
 const ENTRY_KEY = "askill-immersive-entry";
 type KeyboardLock = { lock?: (keys: string[]) => Promise<void>; unlock?: () => void };
@@ -113,23 +113,25 @@ export async function leaveFullscreen(): Promise<void> {
   if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
 }
 
-export function useEnterImmersive() {
+export function useEnterImmersive(route: BoardRoute = REVIEW_ROUTE) {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   return useCallback(() => {
     rememberEntry(pathname + search);
     void enterFullscreen();
-    navigate(immersiveHref(search));
-  }, [navigate, pathname, search]);
+    navigate(immersiveHref(search, 0, route));
+  }, [navigate, pathname, search, route]);
 }
 
 /** 信息流吸顶条上的入口（经 ReviewBoard 的 actions 传进去）：克制的次级按钮 + 快捷键 F */
-export function ImmersiveEntry() {
-  const enter = useEnterImmersive();
+export function ImmersiveEntry({ route = REVIEW_ROUTE, group = "盘面", description = "沉浸式复盘", title = "全屏看板：7 个场景，←/→ 切换，空格自动巡航" }: {
+  route?: BoardRoute; group?: string; description?: string; title?: string;
+} = {}) {
+  const enter = useEnterImmersive(route);
   useRestoreAfterImmersive();
-  useHotkey("f", () => enter(), { description: "沉浸式复盘", group: "盘面" });
+  useHotkey("f", () => enter(), { description, group });
   return (
-    <button type="button" onClick={enter} aria-keyshortcuts="F" title="全屏看板：7 个场景，←/→ 切换，空格自动巡航"
+    <button type="button" onClick={enter} aria-keyshortcuts="F" title={title}
       className="feed-action">
       <Maximize2 size={13} strokeWidth={1.75} aria-hidden="true" /><span className="feed-action-label">沉浸式</span>
       <kbd>F</kbd>
