@@ -1,8 +1,8 @@
 import { Link } from "react-router-dom";
-import { Flame, ChevronRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useAiPage } from "../../../core/ai/pageContext";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Panel } from "@/components/ui/Panel";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import sectorsData from "@/data/sectors.json";
 import { sectorSteps, sectorTabs } from "@/lib/sectorPrompts";
@@ -32,36 +32,36 @@ export function Sectors() {
     <div>
       <PageHeader
         title="产业研究"
-        subtitle={`${sectors.length} 个板块 · 产业链研究`}
+        description={`${sectors.length} 个板块的产业链研究方法。这里只给步骤和提示词，内容由你的 AI 查资料产出。`}
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {sectors.map((s) => (
-          <Link key={s.key} to={`/sectors/${s.key}`}>
-            <GlassCard glow={s.hot} className="flex h-full flex-col justify-between">
+          <Link key={s.key} to={`/sectors/${s.key}`} className="group">
+            <Panel className="h-full transition-colors group-hover:bg-layer" bodyClassName="flex h-full flex-col justify-between p-3">
               <div>
                 <div className="mb-1 flex items-center gap-2">
-                  <h3 className="text-base font-bold">{s.label}</h3>
+                  <h3 className="text-title font-semibold text-1">{s.label}</h3>
                   {s.hot && (
-                    <span className="inline-flex items-center gap-0.5 rounded bg-accent/15 px-1.5 py-0.5 text-micro font-medium text-accent">
-                      <Flame className="h-3 w-3" /> 热门
+                    <span className="rounded-xs bg-layer px-1.5 py-0.5 text-micro text-2 group-hover:bg-selected">
+                      热门
                     </span>
                   )}
                 </div>
-                <p className="text-xs leading-relaxed text-muted-foreground">{s.tagline}</p>
+                <p className="text-caption leading-relaxed text-2">{s.tagline}</p>
               </div>
-              <div className="mt-3 flex items-center justify-between border-t border-border/50 pt-3 text-xs">
-                <span className="text-muted-foreground">
+              <div className="mt-3 flex items-center justify-between border-t border-line pt-2 text-caption">
+                <span className="num text-3">
                   {s.verified ? `${s.nodes.length} 个环节 · ` : ""}{sectorSteps(s).length} 步研究提示词
                 </span>
-                <ChevronRight className="h-4 w-4 text-3" />
+                <ChevronRight className="h-3.5 w-3.5 text-3 group-hover:text-1" strokeWidth={1.75} />
               </div>
-            </GlassCard>
+            </Panel>
           </Link>
         ))}
       </div>
 
-      <p className="mt-4 text-center text-xs text-3">
+      <p className="mt-4 text-center text-caption text-3">
         共 {sectors.length} 个板块，其中 {hotCount} 个热门 · 这里只给研究方法，内容由你的 AI 查资料产出，每个数字都要写明来源
       </p>
       <Disclaimer />

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { Navigate, useSearchParams } from "react-router-dom";
-import { FlaskConical, Play, FileText, Loader2, CandlestickChart, Share2, Swords, Star, Check } from "lucide-react";
+import { FlaskConical, Play, Loader2, CandlestickChart, Share2, Swords, Star, Check } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { FormActions, FormField, FormToolbar } from "@/components/ui/FormToolbar";
 import { PageTabs } from "@/components/ui/PageTabs";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Panel } from "@/components/ui/Panel";
+import { Button } from "@/components/ui/Button";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { backend, ApiError, type RunListItem, type ResearchStatus } from "@/lib/backend";
@@ -422,11 +423,11 @@ export function Research() {
     <div>
       <PageHeader
         title="个股深挖"
-        subtitle="个股概览与深度研究" description="选一只股票：走势、财报、事件回看直接看；要完整研究再切到「深度研究」。A 股、港股、美股都支持"
+        description="走势、财报、事件回看直接看；要完整研究再切到「深度研究」。A 股、港股、美股都支持。"
       />
 
       {/* 选股：只在这里选一次，两个分页共用 */}
-      <GlassCard className="mb-4">
+      <Panel className="mb-4">
         <FormToolbar>
           <FormField label="代码 / 名称 / 拼音">
             <SymbolSearch
@@ -441,27 +442,26 @@ export function Research() {
             />
           </FormField>
           <FormActions>
-            <button onClick={() => choose(symbol)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted/40">
-              <CandlestickChart className="h-4 w-4" /> 看这只
-            </button>
+            <Button variant="secondary" onClick={() => choose(symbol)}>
+              看这只
+            </Button>
             {chartSymbol && (
-              <div className="form-toolbar-summary text-sm">
-                <span className="font-semibold">{stockName || chartSymbol}</span>
-                {stockName && <span className="font-mono text-xs text-muted-foreground">{chartSymbol}</span>}
-                {market && <span className="rounded border border-border px-1.5 py-0.5 text-micro text-muted-foreground">{MARKET_CN[market]}</span>}
+              <div className="form-toolbar-summary text-body">
+                <span className="font-semibold text-1">{stockName || chartSymbol}</span>
+                {stockName && <span className="font-mono text-caption text-3">{chartSymbol}</span>}
+                {market && <span className="rounded-xs bg-layer px-1.5 py-0.5 text-micro text-2">{MARKET_CN[market]}</span>}
                 {q?.price != null && (
-                  <span className={cn("num text-xs", signClass(q.change_pct))}>
+                  <span className={cn("num text-body", signClass(q.change_pct))}>
                     {q.price}{q.change_pct != null && ` ${q.change_pct > 0 ? "+" : ""}${q.change_pct}%`}
                   </span>
                 )}
                 <button onClick={addWatch} disabled={inWatch}
-                  className="inline-flex items-center gap-1 rounded-md border border-border/60 px-2 py-0.5 text-xs text-muted-foreground hover:text-1 disabled:hover:text-muted-foreground">
+                  className="inline-flex h-7 items-center gap-1 rounded px-2 text-caption text-2 hover:bg-layer hover:text-1 disabled:hover:bg-transparent disabled:hover:text-2">
                   {inWatch ? <><Check className="h-3 w-3" /> 已在自选</> : <><Star className="h-3 w-3" /> 加入自选</>}
                 </button>
                 {market === "CN" && (
                   <JourneyLink to={`/debate?symbol=${encodeURIComponent(chartSymbol)}`} title="同一份数据，多方与空方各自立论、互相质疑"
-                    className="inline-flex items-center gap-1 rounded-md border border-border/60 px-2 py-0.5 text-xs text-muted-foreground hover:text-1">
+                    className="inline-flex h-7 items-center gap-1 rounded px-2 text-caption text-2 hover:bg-layer hover:text-1">
                     <Swords className="h-3 w-3" /> 多空辩论
                   </JourneyLink>
                 )}
@@ -469,12 +469,12 @@ export function Research() {
             )}
           </FormActions>
         </FormToolbar>
-        {pickErr && <p role="alert" className="mt-2 text-xs text-destructive err-icon">{pickErr}</p>}
+        {pickErr && <p role="alert" className="mt-2 text-caption text-1 err-icon">{pickErr}</p>}
         {/* 字母既可能是美股代码也可能是拼音（gzmt）：查不到这只的行情时说出来，别让下面一排卡片各报各的错 */}
         {chartSymbol && q === null && market !== "CN" && (
-          <p className="mt-2 text-xs text-warning">没查到 {chartSymbol} 的行情。输入的是名称或拼音的话，请在下拉里选一个；是代码的话请核对。</p>
+          <p className="mt-2 text-caption text-warn">没查到 {chartSymbol} 的行情。输入的是名称或拼音的话，请在下拉里选一个；是代码的话请核对。</p>
         )}
-      </GlassCard>
+      </Panel>
 
       <PageTabs label="个股分页" value={tab} onChange={pickTab} options={[
         { key: "overview", label: "概览", icon: CandlestickChart },
@@ -492,42 +492,38 @@ export function Research() {
           {/* 我的论点与判据：先看事实，再对照自己写下的判断；事件日历指引用户来这里写（审计第三轮 C7） */}
           <ThesisPanel key={chartSymbol} symbol={chartSymbol} name={stockName || undefined} />
         </> : (
-          <GlassCard className="mb-4">
-            <h3 className="mb-2 font-semibold">先在上面选一只股票</h3>
-            <p className="text-sm leading-6 text-muted-foreground">
-              选好就能直接看：<b className="text-foreground">K 线走势</b>（日线 / 周线 / 月线和常用指标）、
-              <b className="text-foreground">财报前瞻与复盘</b>（下一份财报日、预期、过去几次财报后的涨跌）、
-              <b className="text-foreground">事件回看</b>（过去同类事件前后的平均走势）。不用接 AI，A 股、港股、美股都行。
+          <Panel className="mb-4">
+            <h3 className="mb-2 text-body font-semibold text-1">先在上面选一只股票</h3>
+            <p className="text-body leading-6 text-2">
+              选好就能直接看：<b className="font-medium text-1">K 线走势</b>（日线、周线、月线和常用指标）、
+              <b className="font-medium text-1">财报前瞻与复盘</b>（下一份财报日、预期、过去几次财报后的涨跌）、
+              <b className="font-medium text-1">事件回看</b>（过去同类事件前后的平均走势）。不用接 AI，A 股、港股、美股都行。
             </p>
             {watchCodes.length > 0 && (
               <div className="mt-3">
-                <p className="mb-1.5 text-xs text-muted-foreground">从自选里挑一只：</p>
+                <p className="mb-1.5 text-caption text-3">从自选里挑一只：</p>
                 <div className="flex flex-wrap gap-1.5">
                   {watchCodes.slice(0, 12).map((c) => (
                     <button key={c} onClick={() => choose(c)}
-                      className="rounded-md border border-border px-2 py-1 text-xs hover:border-line-strong hover:text-1">
-                      {watchQuotes[c]?.name || c}{watchQuotes[c]?.name && <span className="ml-1 font-mono text-muted-foreground">{c}</span>}
+                      className="h-7 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer">
+                      {watchQuotes[c]?.name || c}{watchQuotes[c]?.name && <span className="ml-1 font-mono text-3">{c}</span>}
                     </button>
                   ))}
                 </div>
               </div>
             )}
-          </GlassCard>
+          </Panel>
         )}
       </div>
 
       <div hidden={tab !== "research"}>
-      <GlassCard className="mb-4">
-        <div className="mb-3 flex items-center gap-2">
-          <FlaskConical className="h-4 w-4 text-3" />
-          <h3 className="font-semibold">跑一次研究{chartSymbol && <span className="ml-1.5 font-normal text-muted-foreground">· {stockName ? `${stockName}（${chartSymbol}）` : chartSymbol}</span>}</h3>
-        </div>
+      <Panel className="mb-4" title="跑一次研究" meta={chartSymbol ? (stockName ? `${stockName}（${chartSymbol}）` : chartSymbol) : undefined}>
         <FormToolbar>
           <FormField label="取数范围">
             <select aria-label="取数范围"
               value={scope}
               onChange={(e) => setScope(e.target.value as "core" | "full")}
-              className="rounded-lg border border-border bg-background/60 px-3 py-2 text-sm"
+              className="h-8 rounded border border-line-strong bg-selected px-2 text-body outline-none focus:border-accent"
             >
               <option value="core">核心（快，够形成判断）</option>
               <option value="full">完整（含适用的扩展数据，较慢）</option>
@@ -537,48 +533,48 @@ export function Research() {
             <button
               onClick={() => void start()}
               disabled={!chartSymbol || starting || active?.status === "running" || active?.status === "cancelling" || active?.status === "finalizing"}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-selected px-4 py-2 text-sm font-medium text-1 ring-1 ring-primary/30 hover:bg-layer disabled:opacity-50"
+              className="inline-flex h-8 items-center gap-1.5 rounded bg-accent px-3 text-body font-medium text-white hover:bg-accent/90 disabled:opacity-50"
             >
-              {starting || active?.status === "running" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+              {starting || active?.status === "running" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" strokeWidth={1.75} />}
               开始
             </button>
             {(active?.status === "running" || active?.status === "cancelling") && (
               <button onClick={() => void cancel()} disabled={cancelling || active.status === "cancelling"}
-                className="rounded-lg border border-border px-4 py-2 text-sm disabled:opacity-50">
+                className="h-8 rounded border border-line-strong px-3 text-body text-1 hover:bg-layer disabled:opacity-50">
                 {cancelling || active.status === "cancelling" ? "正在取消，等待后台停止…" : "取消研究"}
               </button>
             )}
         </FormActions>
         </FormToolbar>
-        {!chartSymbol && <p className="mt-2.5 text-xs text-1">先在页头选一只股票。</p>}
+        {!chartSymbol && <p className="mt-2.5 text-caption text-2">先在页头选一只股票。</p>}
         {researchBusy && activeCode !== chartSymbol && (
-          <p className="mt-2.5 text-xs text-warning">下面还在跑的是 {activeCode ?? "另一只股票"} 的研究；它结束后才能为当前这只开始。</p>
+          <p className="mt-2.5 text-caption text-warn">下面还在跑的是 {activeCode ?? "另一只股票"} 的研究；它结束后才能为当前这只开始。</p>
         )}
         {/* 不用固定时长承诺掩盖不同来源和校验重试的差异。 */}
-        <p className="mt-2.5 text-xs leading-relaxed text-muted-foreground">
-          六阶段：公司画像 → 财务 → 一致预期 → 估值 → 风险 → 成稿。一次完整研究会多轮调用你配置的模型，并按标的获取适用数据。取数、模型响应和校验重试会影响耗时，<b className="text-foreground">可能需要数十分钟或更久</b>，
+        <p className="mt-2.5 text-caption leading-relaxed text-3">
+          六阶段：公司画像 → 财务 → 一致预期 → 估值 → 风险 → 成稿。一次完整研究会多轮调用你配置的模型，并按标的获取适用数据。取数、模型响应和校验重试会影响耗时，<b className="font-medium text-1">可能需要数十分钟或更久</b>，
           消耗你自己的模型额度。产出是一份带证据 id、确定性计算、数据缺口与裁决点的报告 ——
           每个数字都能追回它的来源。
         </p>
-        {err && <p role="alert" className="mt-2 text-xs text-destructive err-icon">{err}</p>}
-        {confirm && confirm.code === chartSymbol && <p role="status" className="mt-2 text-xs text-1">{confirm.text}</p>}
+        {err && <p role="alert" className="mt-2 text-caption text-1 err-icon">{err}</p>}
+        {confirm && confirm.code === chartSymbol && <p role="status" className="mt-2 text-caption text-1">{confirm.text}</p>}
         {/* 🔴 轮询断了要说话:停掉却不说,页面会一直显示"进行中"、开始按钮一直禁用,
             而研究其实可能已经跑完了 —— 用户只会以为它卡住了。 */}
-        {watchErr && <p className="mt-2 text-xs text-warning">{watchErr}</p>}
-      </GlassCard>
+        {watchErr && <p className="mt-2 text-caption text-warn">{watchErr}</p>}
+      </Panel>
 
       {active && (
-        <GlassCard className="mb-4">
+        <Panel className="mb-4">
           <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h3 className="font-semibold">{active.run_id}</h3>
-            <span className="rounded bg-muted/50 px-2 py-0.5 text-micro">{STATUS_CN[active.status] ?? active.status}</span>
-            {active.evidence_count !== null && <span className="text-xs text-muted-foreground">证据 {active.evidence_count} 条</span>}
-            {active.calculation_count !== null && <span className="text-xs text-muted-foreground">计算 {active.calculation_count} 项</span>}
+            <h3 className="font-mono text-body font-semibold text-1">{active.run_id}</h3>
+            <span className="rounded-xs bg-layer px-1.5 py-0.5 text-micro text-2">{STATUS_CN[active.status] ?? active.status}</span>
+            {active.evidence_count !== null && <span className="num text-caption text-3">证据 {active.evidence_count} 条</span>}
+            {active.calculation_count !== null && <span className="num text-caption text-3">计算 {active.calculation_count} 项</span>}
           </div>
           {/* 阶段逐个显示 —— 用户要知道它在哪一步，而不是看一个转圈 */}
           <ResearchProgress run={active} labels={STAGE_CN} statuses={STATUS_CN} />
           {active.failure && <ResearchFailureNotice failure={active.failure} />}
-        </GlassCard>
+        </Panel>
       )}
 
       {/* 「和上次比变了什么」:同一家公司任选两次研究,关键数据逐条对齐、报告逐节比 */}
@@ -588,25 +584,24 @@ export function Research() {
         onRunWith={(provider, endpoints) => runWith(currentRun, provider, endpoints)} />}
 
       {report && (
-        <GlassCard className="mb-4">
+        <Panel className="mb-4">
           <div className="mb-2 flex flex-wrap items-center gap-2">
-            <FileText className="h-4 w-4 text-3" />
-            <h3 className="font-semibold">{report.run_id} 的报告</h3>
+            <h3 className="text-body font-semibold text-1"><span className="font-mono">{report.run_id}</span> 的报告</h3>
             {report.availability === "ready" && report.report && <SaveNoteButton kind="研究报告" title={`研究报告 · ${report.run_id}`} content={report.report} context={{symbol: chartSymbol}} />}
             {/* 分享卡只给通过最终校验的报告(后端同一个判据,也会拒) */}
             {report.availability === "ready" && <button type="button" onClick={() => setSharing((v) => !v)} aria-expanded={sharing}
-              className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground">
-              <Share2 className="h-3.5 w-3.5" /> {sharing ? "收起分享卡" : "分享卡"}
+              className="ml-auto inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer">
+              <Share2 className="h-3.5 w-3.5" strokeWidth={1.75} /> {sharing ? "收起分享卡" : "分享卡"}
             </button>}
           </div>
           {sharing && report.availability === "ready" && <ShareCardPanel runId={report.run_id} />}
           <ResearchReport result={report} />
-        </GlassCard>
+        </Panel>
       )}
 
-      <GlassCard className="mb-4">
+      <Panel className="mb-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-semibold">研究归档</h3>
+          <h3 className="text-body font-semibold text-1">研究归档</h3>
           <div className="flex flex-wrap items-baseline gap-2">
             {chartSymbol && runs.length > 0 && (
               <SegmentedToggle label="归档范围" value={archiveAll ? "all" : "mine"} onChange={(v) => setArchiveAll(v === "all")}
@@ -617,21 +612,21 @@ export function Research() {
         </div>
         {runsErr ? (
           // 🔴 取不到 ≠ 没有:接口挂了要说是挂了,不能显示成"还没有研究运行"
-          <p className="text-sm text-destructive err-icon">归档列表没取到：{runsErr}</p>
+          <p className="text-body text-1 err-icon">归档列表没取到：{runsErr}</p>
         ) : runs.length === 0 ? (
-          <p className="text-sm text-muted-foreground">还没有研究运行。选好股票点「开始」就能跑第一次。</p>
+          <p className="text-body text-3">还没有研究运行。选好股票点「开始」就能跑第一次。</p>
         ) : shownRuns.length === 0 ? (
-          <p className="text-sm text-muted-foreground">这只还没跑过研究。<button onClick={() => setArchiveAll(true)} className="text-primary hover:underline">看全部归档</button></p>
+          <p className="text-body text-3">这只还没跑过研究。<button onClick={() => setArchiveAll(true)} className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">看全部归档</button></p>
         ) : (
-          <div className="space-y-1.5">
+          <div className="divide-y divide-line">
             {shownRuns.map((r) => (
               <ResearchRunItem key={r.run_id} run={r} onOpen={(id) => void openReport(id)}
                 onDelete={(id) => void removeRun(id)} deleting={deleting === r.run_id} />
             ))}
-            {delErr && <p className="pt-1 text-xs text-destructive err-icon">删除失败：{delErr}</p>}
+            {delErr && <p className="pt-1 text-caption text-1 err-icon">删除失败：{delErr}</p>}
           </div>
         )}
-      </GlassCard>
+      </Panel>
       </div>
 
       <Disclaimer />

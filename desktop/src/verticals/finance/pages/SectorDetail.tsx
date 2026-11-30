@@ -3,7 +3,7 @@ import { useParams, Link } from "react-router-dom";
 import { ArrowLeft, Check, Copy, Send } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useAiDraft, useAiPage } from "../../../core/ai/pageContext";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Panel } from "@/components/ui/Panel";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import sectorsData from "@/data/sectors.json";
 import { sectorSteps, sectorTabs, type SectorStep } from "@/lib/sectorPrompts";
@@ -29,32 +29,32 @@ export function StepCard({ step, onSend }: { step: SectorStep; onSend: ((text: s
     }
   };
   return (
-    <GlassCard className="p-4">
+    <Panel>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="shrink-0 rounded bg-selected px-2 py-0.5 font-mono text-xs font-semibold text-1">第 {step.n} 步</span>
-          <h3 className="min-w-0 text-sm font-semibold">{step.title}</h3>
+          <span className="num shrink-0 rounded-xs bg-layer px-1.5 py-0.5 text-micro text-2">第 {step.n} 步</span>
+          <h3 className="min-w-0 text-body font-semibold text-1">{step.title}</h3>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <button type="button" onClick={() => void copy()}
-            className="inline-flex items-center gap-1 rounded-md border border-border/60 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground">
-            {copied === "ok" ? <Check className="h-3.5 w-3.5 text-2" /> : <Copy className="h-3.5 w-3.5" />}
+            className="inline-flex h-7 items-center gap-1 rounded px-2 text-caption text-2 hover:bg-layer hover:text-1">
+            {copied === "ok" ? <Check className="h-3.5 w-3.5 text-2" /> : <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />}
             {copied === "ok" ? "已复制" : "复制"}
           </button>
           {onSend && (
             <button type="button" onClick={() => onSend(step.prompt)} title="填进右上角「问 Agent」的输入框，看过再发送"
-              className="inline-flex items-center gap-1 rounded-md bg-selected px-2.5 py-1 text-xs text-1 hover:bg-layer">
-              <Send className="h-3.5 w-3.5" /> 发给 Agent
+              className="inline-flex h-7 items-center gap-1 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer">
+              <Send className="h-3.5 w-3.5" strokeWidth={1.75} /> 发给 Agent
             </button>
           )}
         </div>
       </div>
       <details className="mt-2">
-        <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">看提示词全文</summary>
-        <pre className="mt-2 whitespace-pre-wrap rounded-lg bg-muted/40 p-3 font-sans text-xs leading-relaxed text-muted-foreground">{step.prompt}</pre>
+        <summary className="cursor-pointer text-caption text-3 hover:text-1">看提示词全文</summary>
+        <pre className="mt-2 whitespace-pre-wrap rounded bg-layer p-3 font-sans text-caption leading-relaxed text-2">{step.prompt}</pre>
       </details>
-      {copied === "fail" && <p className="mt-2 text-xs text-warning">复制没成功，可以展开全文手动选中复制。</p>}
-    </GlassCard>
+      {copied === "fail" && <p className="mt-2 text-caption text-warn">复制没成功，可以展开全文手动选中复制。</p>}
+    </Panel>
   );
 }
 
@@ -77,8 +77,8 @@ export function SectorDetail() {
 
   if (!sector) {
     return (
-      <div className="py-20 text-center text-muted-foreground">
-        未找到该板块。<Link to="/sectors" className="text-primary">返回产业研究</Link>
+      <div className="py-20 text-center text-body text-3">
+        未找到该板块。<Link to="/sectors" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">返回产业研究</Link>
       </div>
     );
   }
@@ -87,8 +87,8 @@ export function SectorDetail() {
 
   return (
     <div>
-      <Link to="/sectors" className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="h-4 w-4" /> 产业研究
+      <Link to="/sectors" className="mb-3 inline-flex items-center gap-1 text-caption text-2 hover:text-1">
+        <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} /> 产业研究
       </Link>
 
       <PageHeader
@@ -98,10 +98,10 @@ export function SectorDetail() {
 
       {sector.verified && sector.nodes.length > 0 && (
         <div className="mb-6">
-          <h3 className="mb-3 text-sm font-semibold text-muted-foreground">核心环节（{sector.nodes.length}）</h3>
-          <div className="flex flex-wrap gap-2.5">
+          <h3 className="mb-2 text-body font-semibold text-1">核心环节 <span className="num font-normal text-3">{sector.nodes.length}</span></h3>
+          <div className="flex flex-wrap gap-1.5">
             {sector.nodes.map((n) => (
-              <span key={n} className="rounded border border-primary/40 bg-primary/15 px-3.5 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-layer">
+              <span key={n} className="rounded bg-layer px-2.5 py-1 text-body text-1">
                 {n}
               </span>
             ))}
@@ -110,13 +110,13 @@ export function SectorDetail() {
       )}
 
       <section>
-        <h3 className="text-sm font-semibold">让 AI 一步步梳理这个板块（{steps.length} 步）</h3>
-        <p className="mb-3 mt-1 text-xs leading-relaxed text-muted-foreground">
+        <h3 className="text-body font-semibold text-1">让 AI 一步步梳理这个板块 <span className="num font-normal text-3">{steps.length} 步</span></h3>
+        <p className="mb-3 mt-1 text-caption leading-relaxed text-3">
           先读研报，再按栏目一页页写。按顺序来：点「发给 Agent」把这一步填进右上角的输入框，看过再发送；
           回答下面点「存进记录」，攒成这个板块的研究笔记。也可以「复制」贴到你自己常用的 AI 里。
           这里只给研究方法，内容由 AI 当场查资料产出，每个数字都要它写明来源。
         </p>
-        <div className="space-y-3">
+        <div className="space-y-2">
           {steps.map((s) => <StepCard key={`${sector.key}:${s.n}`} step={s} onSend={send} />)}
         </div>
       </section>

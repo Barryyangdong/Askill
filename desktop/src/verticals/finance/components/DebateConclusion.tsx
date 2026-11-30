@@ -16,11 +16,11 @@ export function conclusionSections(content: string) {
 export function DebateConclusion({ content, provisional = false }: { content: string; provisional?: boolean }) {
   const sections = conclusionSections(content);
   return <section aria-label="辩论综合判断" className="space-y-3">
-    {provisional && <p role="status" className="text-xs text-muted-foreground">综合判断生成中 · 以下内容尚未定稿</p>}
-    <div className="grid gap-3 lg:grid-cols-2">
+    {provisional && <p role="status" className="text-caption text-3">综合判断生成中 · 以下内容尚未定稿</p>}
+    <div className="grid gap-2 lg:grid-cols-2">
       {sections.map((section, index) => <article key={`${index}-${section.title}`}
-        className={`min-w-0 rounded-lg border p-4 ${index === 0 ? "border-primary/30 bg-layer lg:col-span-2" : "border-border bg-card"}`}>
-        <h3 className="mb-3 text-sm font-semibold">{section.title}</h3>
+        className={`panel min-w-0 p-3 ${index === 0 ? "border-l border-accent/70 lg:col-span-2" : ""}`}>
+        <h3 className="mb-2 text-body font-semibold text-1">{section.title}</h3>
         <DebateReport content={section.body} />
       </article>)}
     </div>

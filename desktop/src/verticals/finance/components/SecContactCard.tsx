@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { LoaderCircle } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Panel } from "@/components/ui/Panel";
 import { backend, type SecContactStatus } from "@/lib/backend";
 
-const INPUT = "w-full rounded-lg border border-border bg-background/60 px-3 py-2 text-sm";
-const BUTTON = "inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 hover:bg-muted disabled:opacity-50";
+const INPUT = "h-8 w-full rounded border border-line-strong bg-selected px-2 text-body outline-none focus:border-accent";
+const BUTTON = "inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer disabled:opacity-50";
 
 /**
  * 设置页「美股官方数据(选填)」:SEC 要求访问者留英文姓名和邮箱。
@@ -35,13 +35,13 @@ export function SecContactCard() {
   };
   const showInput = st && st.source !== "env" && (st.source === "none" || editing);
   return (
-    <GlassCard>
-      <h3 className="mb-1 font-semibold">美股官方数据（选填）</h3>
-      <p className="mb-3 text-xs text-muted-foreground">
+    <Panel>
+      <h3 className="mb-1 text-body font-semibold text-1">美股官方数据（选填）</h3>
+      <p className="mb-3 text-caption text-3">
         美国证监会（SEC）要求访问者留下英文姓名和邮箱。填了以后，美股事件回看的业绩日期改用 SEC 官方数据（大银行这类也能取全），
         AI 查美股时也能用上 SEC 的申报和财务数据；不填照旧用东财转载的申报。只存在这台电脑上，只发给 SEC。
       </p>
-      {err && <p role="alert" className="mb-2 text-xs text-destructive err-icon">{err}</p>}
+      {err && <p role="alert" className="mb-2 text-caption text-1 err-icon">{err}</p>}
       {st?.source === "env" && (
         <p className="text-xs">
           已由环境变量 VRA_SEC_CONTACT 指定：<span className="font-mono">{st.masked}</span>
@@ -68,6 +68,6 @@ export function SecContactCard() {
           {editing && <button type="button" disabled={busy} onClick={() => { setEditing(false); setDraft(""); setErr(""); }} className={BUTTON}>取消</button>}
         </form>
       )}
-    </GlassCard>
+    </Panel>
   );
 }

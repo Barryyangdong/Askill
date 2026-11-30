@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Gauge, RefreshCw } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Panel } from "@/components/ui/Panel";
 import { backend, ApiError } from "@/lib/backend";
 import {
   DIR_LABEL, TRIGGER_LABEL, levelText, levelTone, limitText, reachedWhen, ruleLine, showPair, splitRows,
@@ -9,33 +9,33 @@ import {
 import { shortTime } from "@/lib/chatSources";
 import { cn } from "@/lib/utils";
 
-const BTN = "inline-flex items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50";
+const BTN = "inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer disabled:opacity-50";
 
 function CritCell({ c, when }: { c: Crit; when: string }) {
   return <td className="px-2 py-2 align-top">
-    <span className={cn("block whitespace-nowrap num text-xs tabular-nums", c.reached ? "text-warning" : "text-1")}>{showPair(c)}</span>
-    <span className="block whitespace-nowrap text-micro text-muted-foreground">{c.reached ? `${when === "今天" ? when : `${when.slice(5)} `}已达到` : `标准 ${limitText(c)}`}</span>
+    <span className={cn("block whitespace-nowrap num text-xs tabular-nums", c.reached ? "text-warn" : "text-1")}>{showPair(c)}</span>
+    <span className="block whitespace-nowrap text-micro text-3">{c.reached ? `${when === "今天" ? when : `${when.slice(5)} `}已达到` : `标准 ${limitText(c)}`}</span>
   </td>;
 }
 
 function Row({ r, res }: { r: AbnormalRow; res: AbnormalResult }) {
   const p = r.result!;
   const when = reachedWhen(p, res);
-  return <tr className="border-b border-border/30 last:border-0">
+  return <tr className="border-b border-line last:border-0">
     <td className="px-2 py-2 align-top">
       <span className="block whitespace-nowrap font-medium">{r.name || "—"}</span>
-      <span className="block whitespace-nowrap font-mono text-micro text-muted-foreground">{r.symbol} · {r.board_label}</span>
+      <span className="block whitespace-nowrap font-mono text-micro text-3">{r.symbol} · {r.board_label}</span>
       {p.notes.map((n) => <span key={n} className="block text-micro text-2">{n}</span>)}
     </td>
     <CritCell c={p.abnormal} when={when} />
     <CritCell c={p.severe10} when={when} />
     <CritCell c={p.severe30} when={when} />
-    <td className="whitespace-nowrap px-2 py-2 align-top text-xs text-muted-foreground">
+    <td className="whitespace-nowrap px-2 py-2 align-top text-caption text-3">
       向上 {p.same_dir.up} · 向下 {p.same_dir.down}
       <span className="block text-micro">第 {p.same_dir.need} 次构成严重</span>
     </td>
     <td className="px-2 py-2 align-top">
-      <span className={cn("inline-block whitespace-nowrap rounded-md border px-1.5 py-0.5 text-micro tabular-nums", levelTone(p.level))}>{levelText(p.level)}</span>
+      <span className={cn("inline-block whitespace-nowrap rounded border px-1.5 py-0.5 text-micro tabular-nums", levelTone(p.level))}>{levelText(p.level)}</span>
     </td>
   </tr>;
 }
@@ -78,9 +78,9 @@ export function AbnormalCard({ codes, onData }: { codes: string[]; onData: (r: A
   const parts = data ? splitRows(data.rows) : null;
   const recent = data ? data.rows.flatMap((r) => (r.result?.recent ?? []).map((t) => ({ r, t }))).sort((a, b) => b.t.date.localeCompare(a.t.date)) : [];
 
-  return <GlassCard className="mt-4">
+  return <Panel className="mt-4">
     <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-      <h3 className="flex items-center gap-1.5 font-semibold"><Gauge className="h-4 w-4 text-3" /> 异动接近度</h3>
+      <h3 className="flex items-center gap-1.5 text-body font-semibold text-1"><Gauge className="h-4 w-4 text-3" /> 异动接近度</h3>
       <button type="button" onClick={() => void load(true)} disabled={loading} className={BTN} title="不用缓存,重新取日 K">
         <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} /> 重新取
       </button>
@@ -91,10 +91,10 @@ export function AbnormalCard({ codes, onData }: { codes: string[]; onData: (r: A
     </p>
 
     {error && <p role="alert" className="mb-3 text-xs alert-error">{error}</p>}
-    {loading && !data && <p role="status" className="py-4 text-sm text-muted-foreground">正在取日 K 推算…每只一次,自选多的话要十几秒。</p>}
+    {loading && !data && <p role="status" className="py-4 text-body text-3">正在取日 K 推算…每只一次,自选多的话要十几秒。</p>}
 
     {data && parts && <>
-      <p className="mb-2 text-micro text-muted-foreground">
+      <p className="mb-2 text-micro text-3">
         {data.as_of ? <>截至 {data.as_of}{data.intraday ? " · 盘中按最新价估算,收盘后才是正式口径" : " 收盘"}</> : "这次没有算出来的"}
         {data.fetched_at && <> · 日 K 取于 {shortTime(data.fetched_at)}(北京时间){data.cached ? ",用的是缓存" : ""}</>}
       </p>
@@ -102,7 +102,7 @@ export function AbnormalCard({ codes, onData }: { codes: string[]; onData: (r: A
       {parts.shown.length + parts.folded.length > 0 && <div className="-mx-2 overflow-x-auto">
         <table className="w-full min-w-max border-collapse text-sm">
           <thead>
-            <tr className="border-b border-border/60 text-left text-xs text-muted-foreground">
+            <tr className="border-b border-line text-left text-caption text-3">
               {["名称", "3 日累计偏离", "10 日", "30 日", "10 日内同向异常波动", "离标准"].map((h) => <th key={h} scope="col" className="whitespace-nowrap px-2 py-2 font-normal">{h}</th>)}
             </tr>
           </thead>
@@ -112,14 +112,14 @@ export function AbnormalCard({ codes, onData }: { codes: string[]; onData: (r: A
           </tbody>
         </table>
       </div>}
-      {parts.shown.length === 0 && parts.folded.length > 0 && !open && <p className="py-2 text-xs text-muted-foreground">算出来的 {parts.folded.length} 只离标准都不到一半。</p>}
+      {parts.shown.length === 0 && parts.folded.length > 0 && !open && <p className="py-2 text-caption text-3">算出来的 {parts.folded.length} 只离标准都不到一半。</p>}
       {parts.folded.length > 0 && <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={cn(BTN, "mt-2")}>
         {open ? "收起不到一半的" : `展开其余 ${parts.folded.length} 只(离标准都不到一半)`}
       </button>}
 
       {recent.length > 0 && <div className="mt-4">
         <h4 className="mb-1 text-xs font-semibold">最近 30 个交易日按规则推算达到过的</h4>
-        <ul className="space-y-1 text-xs text-muted-foreground">
+        <ul className="space-y-1 text-caption text-3">
           {recent.map(({ r, t }) => <li key={`${r.symbol}-${t.date}-${t.kind}`}>
             <span className="text-1">{r.name ? `${r.name} ` : ""}{r.symbol}</span> · {t.date} {TRIGGER_LABEL[t.kind]}({DIR_LABEL[t.dir]}):{t.why}
           </li>)}
@@ -128,20 +128,20 @@ export function AbnormalCard({ codes, onData }: { codes: string[]; onData: (r: A
 
       {parts.skipped.length > 0 && <div className="mt-4">
         <h4 className="mb-1 text-xs font-semibold">没算出来的({parts.skipped.length})</h4>
-        <ul className="space-y-1 text-xs text-muted-foreground">{parts.skipped.map((r) => <li key={r.symbol}>{r.name ? `${r.name} ` : ""}{r.symbol}:{r.skipped}</li>)}</ul>
+        <ul className="space-y-1 text-caption text-3">{parts.skipped.map((r) => <li key={r.symbol}>{r.name ? `${r.name} ` : ""}{r.symbol}:{r.skipped}</li>)}</ul>
       </div>}
 
       {data.gaps.length > 0 && <div className="mt-4">
         <h4 className="mb-1 text-xs font-semibold">没算的</h4>
-        <ul className="space-y-1 text-xs text-muted-foreground">{data.gaps.map((g) => <li key={g}>{g}</li>)}</ul>
+        <ul className="space-y-1 text-caption text-3">{data.gaps.map((g) => <li key={g}>{g}</li>)}</ul>
       </div>}
 
-      {data.rules.length > 0 && <details className="mt-4 text-xs text-muted-foreground">
+      {data.rules.length > 0 && <details className="mt-4 text-caption text-3">
         <summary className="cursor-pointer select-none">标准和来源</summary>
         <ul className="mt-2 space-y-1">{data.rules.map((r) => <li key={r.board}>{ruleLine(r)}</li>)}</ul>
         <p className="mt-2">「N 个交易日内」指截至当天、长度 1 到 N 天的任一区间;达到后交易所公告,从次一交易日起重新计算,停牌的从复牌日起算;新股上市初期没有涨跌幅限制的几天不算。日 K 用前复权价。</p>
         <p className="mt-1">来源:{data.source}</p>
       </details>}
     </>}
-  </GlassCard>;
+  </Panel>;
 }

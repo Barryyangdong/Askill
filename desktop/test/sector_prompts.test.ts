@@ -88,6 +88,6 @@ test("产业研究页列出全部板块；板块页每一步能复制、能填�
   assert.match(detail, /\{onSend && \(/, "没接上 AI 入口时不显示「发给 Agent」，而不是点了没反应");
   assert.match(detail, /navigator\.clipboard\.writeText\(step\.prompt\)/);
   assert.match(detail, /复制没成功/, "复制失败要说出来");
-  assert.match(detail, /<ArrowLeft className="h-4 w-4" \/> 产业研究/);
+  assert.match(detail, /<ArrowLeft className="h-3\.5 w-3\.5"[^>]*\/> 产业研究/);
   assert.doesNotMatch(detail, /实时核实<\/b>补全中/, "旧的「梳理中」占位卡已换成提示词");
 });

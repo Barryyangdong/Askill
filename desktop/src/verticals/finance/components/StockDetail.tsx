@@ -27,7 +27,7 @@ export function StockDetail({title,onClose,children}:{title:string;onClose:()=>v
     return()=>{narrow.removeEventListener('change',focus);document.removeEventListener('keydown',keyboard);if(opener?.isConnected)opener.focus();};
   },[floating]);
   if(floating)return <StockPreview title={title} onClose={()=>setFloating(false)}>
-    <button type="button" className="m-3 rounded border border-border px-3 py-2 text-xs" onClick={()=>setFloating(false)}>返回分栏</button>{children}
+    <button type="button" className="m-3 h-7 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer" onClick={()=>setFloating(false)}>返回分栏</button>{children}
   </StockPreview>;
   return <section ref={panel} className="stock-detail" aria-label={`${title} 个股详情`}>
     <header className="stock-detail-heading"><strong className="min-w-0 truncate" aria-live="polite">{title}</strong><div className="flex shrink-0 gap-2">

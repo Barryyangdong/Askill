@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { GitCompare } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Panel } from "@/components/ui/Panel";
 import { backend, ApiError, type AlertDiff, type RunListItem } from "@/lib/backend";
 import { comparableRuns, defaultPeer, diffReports, fieldLabel, ordered, showValue, type SectionDiff } from "@/lib/reportDiff";
 import { STATUS as RUN_STATUS } from "./ResearchRunItem";
@@ -22,12 +22,12 @@ const isNotice = (d: AlertDiff) => d.field === "announcement_title";
 interface Result { diffs: AlertDiff[] | null; diffsErr: string; sections: SectionDiff[] | null; reportNote: string }
 
 function DataRow({ d }: { d: AlertDiff }) {
-  return <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-b border-border/30 py-1.5 text-sm last:border-0">
+  return <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-b border-line py-1.5 text-sm last:border-0">
     {/* 红涨绿跌:这里的颜色只分种类,不用红绿 */}
-    <span className={d.kind === "removed" ? "rounded bg-warning/15 px-1.5 py-0.5 text-micro text-warning"
+    <span className={d.kind === "removed" ? "rounded bg-warn/10 px-1.5 py-0.5 text-micro text-warn"
       : d.kind === "added" ? "rounded bg-selected px-1.5 py-0.5 text-micro text-1" : "rounded bg-muted/60 px-1.5 py-0.5 text-micro"}>{KIND_CN[d.kind]}</span>
     <span className="font-medium" title={d.field}>{fieldLabel(d.field)}</span>
-    <span className="text-xs text-muted-foreground">{d.base && d.next && d.base.period !== d.next.period ? `${d.base.period} → ${d.next.period}` : d.period}</span>
+    <span className="text-caption text-3">{d.base && d.next && d.base.period !== d.next.period ? `${d.base.period} → ${d.next.period}` : d.period}</span>
     {/* 两侧各挂自己的证据 id:一条变化要能追回两边分别出自哪条证据 */}
     <span className="ml-auto font-mono text-xs">
       <span title={d.base?.id ? `证据 ${d.base.id} · ${d.base.source}${d.base.as_of ? ` · ${d.base.as_of}` : ""}` : "这一侧没有(新增项)"}
@@ -41,18 +41,18 @@ function DataRow({ d }: { d: AlertDiff }) {
 
 function SectionRow({ s }: { s: SectionDiff }) {
   const head = <>
-    <span className={cn("rounded px-1.5 py-0.5 text-micro", s.status === "same" ? "bg-muted/40 text-muted-foreground"
-      : s.status === "removed" ? "bg-warning/15 text-warning" : s.status === "added" ? "bg-selected text-1" : "bg-muted/60")}>{SEC_CN[s.status]}</span>
+    <span className={cn("rounded px-1.5 py-0.5 text-micro", s.status === "same" ? "bg-layer text-muted-foreground"
+      : s.status === "removed" ? "bg-warn/10 text-warn" : s.status === "added" ? "bg-selected text-1" : "bg-muted/60")}>{SEC_CN[s.status]}</span>
     <span className={cn("font-medium", s.status === "same" && "text-muted-foreground")}>{s.title}</span>
-    {s.status !== "same" && <span className="text-xs text-muted-foreground">{s.added ? `+${s.added} 行` : ""}{s.added && s.removed ? " " : ""}{s.removed ? `−${s.removed} 行` : ""}</span>}
+    {s.status !== "same" && <span className="text-caption text-3">{s.added ? `+${s.added} 行` : ""}{s.added && s.removed ? " " : ""}{s.removed ? `−${s.removed} 行` : ""}</span>}
   </>;
   if (s.status === "same" || !s.ops.length) return <li className="flex flex-wrap items-baseline gap-2 py-1 text-sm">{head}</li>;
   return <li className="py-1 text-sm">
     <details>
       <summary className="flex cursor-pointer flex-wrap items-baseline gap-2">{head}</summary>
-      <ul className="mt-1.5 space-y-1 border-l border-border/60 pl-3 text-xs leading-relaxed">
+      <ul className="mt-1.5 space-y-1 border-l border-line pl-3 text-xs leading-relaxed">
         {s.ops.slice(0, OPS_MAX).map((o, i) => <li key={i} className={o.op === "add" ? "text-foreground" : "text-muted-foreground"}>
-          <span className={cn("mr-1.5 inline-block w-3 font-mono", o.op === "add" ? "text-primary" : "text-muted-foreground")} aria-label={o.op === "add" ? "新版" : "旧版"}>{o.op === "add" ? "+" : "−"}</span>{o.text}
+          <span className={cn("mr-1.5 inline-block w-3 font-mono", o.op === "add" ? "text-1" : "text-3")} aria-label={o.op === "add" ? "新版" : "旧版"}>{o.op === "add" ? "+" : "−"}</span>{o.text}
         </li>)}
         {s.ops.length > OPS_MAX && <li className="text-muted-foreground">还有 {s.ops.length - OPS_MAX} 行没列出</li>}
       </ul>
@@ -105,22 +105,22 @@ export function ReportCompare({ current, runs, report }: { current: RunListItem;
   }, [current.run_id, peerKey, report.report]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!peers.length) {
-    return <GlassCard className="mb-4">
-      <div className="mb-1 flex items-center gap-2"><GitCompare className="h-4 w-4 text-3" /><h3 className="font-semibold">和另一次研究比较</h3></div>
-      <p className="text-sm text-muted-foreground">{allErr ? `以前的研究列表没取到(${allErr}),没法确定有没有可以比较的那一次。`
+    return <Panel className="mb-4">
+      <div className="mb-1 flex items-center gap-2"><GitCompare className="h-4 w-4 text-3" /><h3 className="text-body font-semibold text-1">和另一次研究比较</h3></div>
+      <p className="text-body text-3">{allErr ? `以前的研究列表没取到(${allErr}),没法确定有没有可以比较的那一次。`
         : !all ? "正在找这家公司以前的研究…"
         : all.length >= ALL_MAX ? `最近 ${ALL_MAX} 次研究里,这家公司只有这一次 —— 再跑一次才能比较「变了什么」。`
         : "这家公司还只有这一次研究 —— 再跑一次才能比较「变了什么」。"}</p>
-    </GlassCard>;
+    </Panel>;
   }
   const [older, newer] = peer ? ordered(current, peer) : [current, current];
   const count = <T,>(xs: T[], f: (x: T) => boolean) => xs.filter(f).length;
-  return <GlassCard className="mb-4">
+  return <Panel className="mb-4">
     <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-      <span className="flex items-center gap-2"><GitCompare className="h-4 w-4 text-3" /><h3 className="font-semibold">和另一次研究比较</h3></span>
-      <label className="flex min-w-0 max-w-full items-center gap-2 text-xs text-muted-foreground">
+      <span className="flex items-center gap-2"><GitCompare className="h-4 w-4 text-3" /><h3 className="text-body font-semibold text-1">和另一次研究比较</h3></span>
+      <label className="flex min-w-0 max-w-full items-center gap-2 text-caption text-3">
         <span className="shrink-0">对比</span>
-        <select value={peer?.run_id ?? ""} onChange={(e) => setPeerId(e.target.value)} className="min-w-0 max-w-full truncate rounded-lg border border-border bg-background/60 px-2 py-1 text-xs text-foreground">
+        <select value={peer?.run_id ?? ""} onChange={(e) => setPeerId(e.target.value)} className="min-w-0 max-w-full truncate rounded border border-line-strong bg-selected px-2 py-1 text-xs text-foreground">
           {peers.map((p) => <option key={p.run_id} value={p.run_id}>{when(p)}{p.status === "complete" ? "" : `(${(p.status && RUN_STATUS[p.status]) || p.status || "状态未知"})`} · {p.run_id}</option>)}
         </select>
       </label>
@@ -128,23 +128,23 @@ export function ReportCompare({ current, runs, report }: { current: RunListItem;
     <p className="mb-3 text-micro leading-5 text-muted-foreground">
       旧 {when(older)}({older.run_id})→ 新 {when(newer)}({newer.run_id})。只并列两次写了什么,不解读涨跌;证据和计算编号每次都会重新生成,比较时已经忽略。
     </p>
-    {!result ? <p className="text-sm text-muted-foreground">正在比较…</p> : <div className="space-y-4">
+    {!result ? <p className="text-body text-3">正在比较…</p> : <div className="space-y-4">
       <section>
         <h4 className="mb-1.5 flex flex-wrap items-baseline gap-2 text-sm font-medium">关键数据
           {result.diffs && <span className="text-xs font-normal text-muted-foreground">变了 {count(result.diffs, (d) => !isNotice(d) && d.kind === "changed")} · 新增 {count(result.diffs, (d) => !isNotice(d) && d.kind === "added")} · 消失 {count(result.diffs, (d) => !isNotice(d) && d.kind === "removed")}</span>}
         </h4>
-        {result.diffsErr && <p className="text-xs text-destructive err-icon">{result.diffsErr}</p>}
+        {result.diffsErr && <p className="text-caption text-1 err-icon">{result.diffsErr}</p>}
         {result.diffs && (() => {
           const nums = result.diffs.filter((d) => !isNotice(d));
           const notices = result.diffs.filter(isNotice);
           return <>
             {nums.length === 0
-              ? <p className="text-sm text-muted-foreground">股价、估值、财务、一致预期等数字两次之间没有变化。</p>
+              ? <p className="text-body text-3">股价、估值、财务、一致预期等数字两次之间没有变化。</p>
               : <div>{nums.slice(0, 40).map((d, i) => <DataRow key={`${d.key}-${i}`} d={d} />)}
-                {nums.length > 40 && <p className="pt-1 text-xs text-muted-foreground">还有 {nums.length - 40} 条没列出</p>}</div>}
+                {nums.length > 40 && <p className="pt-1 text-caption text-3">还有 {nums.length - 40} 条没列出</p>}</div>}
             {notices.length > 0 && <details className="mt-2 text-sm">
-              <summary className="cursor-pointer text-muted-foreground hover:text-foreground">公告:新增 {count(notices, (d) => d.kind === "added")} 条、消失 {count(notices, (d) => d.kind === "removed")} 条(两次取到的公告范围不同也会出现在这里)</summary>
-              <ul className="mt-1.5 space-y-1 border-l border-border/60 pl-3 text-xs">
+              <summary className="cursor-pointer text-muted-foreground hover:text-1">公告:新增 {count(notices, (d) => d.kind === "added")} 条、消失 {count(notices, (d) => d.kind === "removed")} 条(两次取到的公告范围不同也会出现在这里)</summary>
+              <ul className="mt-1.5 space-y-1 border-l border-line pl-3 text-xs">
                 {notices.slice(0, OPS_MAX).map((d, i) => <li key={`${d.key}-${i}`} className={d.kind === "removed" ? "text-muted-foreground" : undefined}>
                   <span className="mr-2 font-mono text-muted-foreground">{(d.next ?? d.base)?.period}</span>{d.kind === "removed" ? "(这次没有)" : ""}{String((d.next ?? d.base)?.value ?? "")}
                 </li>)}
@@ -158,12 +158,12 @@ export function ReportCompare({ current, runs, report }: { current: RunListItem;
         <h4 className="mb-1.5 flex flex-wrap items-baseline gap-2 text-sm font-medium">报告各章节
           {result.sections && <span className="text-xs font-normal text-muted-foreground">改了 {count(result.sections, (s) => s.status === "changed")} · 新增 {count(result.sections, (s) => s.status === "added")} · 删掉 {count(result.sections, (s) => s.status === "removed")} · 没变 {count(result.sections, (s) => s.status === "same")}</span>}
         </h4>
-        {result.reportNote && <p className="text-xs text-muted-foreground">{result.reportNote}</p>}
+        {result.reportNote && <p className="text-caption text-3">{result.reportNote}</p>}
         {result.sections && <>
-          <p className="mb-1 text-micro text-muted-foreground">报告由模型撰写,措辞每次会有出入;点开一节看具体哪几行不一样(− 旧版,+ 新版)。</p>
-          <ul className="divide-y divide-border/30">{result.sections.map((s, i) => <SectionRow key={`${s.title}-${i}`} s={s} />)}</ul>
+          <p className="mb-1 text-micro text-3">报告由模型撰写,措辞每次会有出入;点开一节看具体哪几行不一样(− 旧版,+ 新版)。</p>
+          <ul className="divide-y divide-line">{result.sections.map((s, i) => <SectionRow key={`${s.title}-${i}`} s={s} />)}</ul>
         </>}
       </section>
     </div>}
-  </GlassCard>;
+  </Panel>;
 }

@@ -34,19 +34,19 @@ export function DebateReport({ content }: { content: string }) {
     <div className="prose prose-sm dark:prose-invert max-w-none break-words text-foreground prose-table:text-sm">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ ...noRemoteImages, ...outline.components,
         a: ({ href, children }) => href?.startsWith("#debate-ref-")
-          ? <button type="button" onClick={() => setReferencesOpen(true)} className="mx-0.5 text-micro text-muted-foreground underline decoration-border underline-offset-2 hover:text-1" aria-label={`查看引用 ${String(children)}`}>{children}</button>
+          ? <button type="button" onClick={() => setReferencesOpen(true)} className="mx-0.5 text-micro text-2 underline decoration-line-strong underline-offset-2 hover:text-1" aria-label={`查看引用 ${String(children)}`}>{children}</button>
           : <a href={href} target="_blank" rel="noreferrer">{children}</a>,
       }}>{body}</ReactMarkdown>
     </div>
-    {!!references.length && <details className="mt-3 text-xs text-muted-foreground" open={referencesOpen} onToggle={e => setReferencesOpen(e.currentTarget.open)}>
+    {!!references.length && <details className="mt-3 text-caption text-3" open={referencesOpen} onToggle={e => setReferencesOpen(e.currentTarget.open)}>
       <summary className="cursor-pointer py-1">引用依据（{references.length}）</summary>
-      <ol className="mt-2 max-h-56 space-y-1 overflow-auto rounded border border-border bg-muted/20 p-3">
+      <ol className="mt-2 max-h-56 space-y-1 overflow-auto rounded bg-layer p-3 text-2">
         {references.map((ref, i) => <li key={ref} className="break-all">〔{i + 1}〕 {ref}</li>)}
       </ol>
     </details>}
-    <details className="mt-1 text-xs text-muted-foreground" open={originalOpen} onToggle={e => setOriginalOpen(e.currentTarget.open)}>
+    <details className="mt-1 text-caption text-3" open={originalOpen} onToggle={e => setOriginalOpen(e.currentTarget.open)}>
       <summary className="cursor-pointer py-1">查看原始正文</summary>
-      {originalOpen && <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded border border-border p-3">{content}</pre>}
+      {originalOpen && <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-layer p-3 font-mono text-micro text-2">{content}</pre>}
     </details>
   </div>;
 }

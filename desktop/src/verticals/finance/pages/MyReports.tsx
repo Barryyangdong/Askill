@@ -9,7 +9,9 @@ import { useSearchParams } from "react-router-dom";
 import { ReportAnswer } from "../components/ReportAnswer";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useAiPage } from "../../../core/ai/pageContext";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Panel } from "@/components/ui/Panel";
+import { Button } from "@/components/ui/Button";
+import { InfoTip } from "../review/blocks/InfoTip";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { api, ApiError, downloadReport, type MyReport } from "@/lib/api";
 import {
@@ -378,73 +380,68 @@ export function MyReports() {
     <div>
       <PageHeader
         title="我的研报"
-        subtitle="本地资料库 · 原文件仅存本机" description="上传后自动提取正文并进入本地资料库；对话会检索引用，A 股研报还能进入个股研究。原文件只保存在本机。"
+        description="上传后自动提取正文进本地资料库，对话检索时标注研报 id 与页码。原文件只存本机。"
       />
 
-      <div className="mb-4 grid gap-2 sm:grid-cols-2">
-        <div className="flex items-center gap-2 rounded-xl border border-primary/20 bg-layer px-3 py-2 text-xs text-2">
-          <Search className="h-4 w-4 text-3" /> 正文已建立本地检索索引
-        </div>
-        <div className="flex items-center gap-2 rounded-xl border border-primary/20 bg-layer px-3 py-2 text-xs text-2">
-          <Bot className="h-4 w-4 text-3" /> AI 回答会标注研报 id 与页码
-        </div>
-      </div>
-      <p className="mb-4 text-micro leading-relaxed text-muted-foreground">
-        隐私说明：原文件不会上传。材料任务只读取勾选文件；系统会根据目标自动选择处理方式。
-        模型只会收到本轮需要的已提取正文或命中片段，正式报告保存在本机。
-        未识别出代码的文件仍可在对话中检索。识别出的 A 股、港股、美股代码会用于归档分组、对话检索和同一标的个股研究的自动召回。
+      <p className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-3">
+        <span className="inline-flex items-center gap-1.5"><Search className="h-3.5 w-3.5" strokeWidth={1.75} />正文已建立本地检索索引</span>
+        <span className="inline-flex items-center gap-1.5"><Bot className="h-3.5 w-3.5" strokeWidth={1.75} />AI 回答标注研报 id 与页码</span>
+        <span className="inline-flex items-center">隐私说明<InfoTip label="隐私说明">
+          原文件不会上传。材料任务只读取勾选文件；系统会根据目标自动选择处理方式。
+          模型只会收到本轮需要的已提取正文或命中片段，正式报告保存在本机。
+          未识别出代码的文件仍可在对话中检索。识别出的 A 股、港股、美股代码会用于归档分组、对话检索和同一标的个股研究的自动召回。
+        </InfoTip></span>
       </p>
 
-      <GlassCard className="ai-surface mb-4 border-primary/25">
-        <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+      <section className="ai-surface mb-4 p-3">
+        <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="flex items-center gap-2 text-sm font-semibold"><Bot className="h-4 w-4 text-3" /> 材料任务</h2>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">勾选下方资料，直接描述目标。系统会自动选择合适的处理方式，并说明原因。</p>
+            <h2 className="flex items-center gap-2 text-body font-semibold text-1"><Bot className="h-4 w-4 text-2" strokeWidth={1.75} /> 材料任务</h2>
+            <p className="mt-1 text-caption leading-5 text-3">勾选下方资料，直接描述目标。系统会自动选择合适的处理方式，并说明原因。</p>
           </div>
-          <button type="button" disabled={!reports.length || taskBusy || busy || deleting}
-            onClick={() => setSelected(selected.length === reports.length ? [] : reports.map((report) => report.id))}
-            className="rounded-lg border border-border/70 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-40">
+          <Button size="sm" variant="ghost" disabled={!reports.length || taskBusy || busy || deleting}
+            onClick={() => setSelected(selected.length === reports.length ? [] : reports.map((report) => report.id))}>
             {selected.length === reports.length && reports.length ? "取消全选" : "选择全部"}
-          </button>
+          </Button>
         </div>
 
         <textarea value={objective} onChange={(e) => setObjective(e.target.value)} disabled={taskBusy || busy || deleting} rows={3}
           maxLength={8000} placeholder="例如：找出这些研报中关于收入变化、原因和风险提示的原文段落"
-          className="w-full resize-y rounded-xl border border-border/70 bg-background/45 px-3 py-2.5 text-sm outline-none placeholder:text-3 focus:border-primary/60 disabled:opacity-50" />
+          className="w-full resize-y rounded border border-line-strong bg-selected px-3 py-2 text-body outline-none placeholder:text-3 focus:border-accent disabled:opacity-50" />
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-muted-foreground">已选 {selected.length} 份 · 由系统自动判断</p>
+          <p className="text-caption text-3"><span className="num">已选 {selected.length} 份</span> · 由系统自动判断</p>
           <button type="button" onClick={() => void submitTask()} disabled={!selected.length || !objective.trim() || taskBusy || busy || deleting || !!deepRunId}
-            className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-35">
-            {taskBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+            className="inline-flex h-8 items-center gap-1.5 rounded bg-accent px-3 text-body font-medium text-white hover:bg-accent/90 disabled:opacity-35">
+            {taskBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" strokeWidth={1.75} />}
             {taskBusy ? "正在判断并处理…" : "开始任务"}
           </button>
           {taskBusy && deepRunId && <button type="button" onClick={() => void cancelDeep()} disabled={cancelPending}
-            className="rounded-xl border border-border px-4 py-2 text-sm disabled:opacity-50">
+            className="h-8 rounded border border-line-strong px-3 text-body text-1 hover:bg-layer disabled:opacity-50">
             {cancelPending ? "正在取消…" : "取消研究"}
           </button>}
         </div>
 
-        {routeDecision && <div className="mt-4 rounded-xl border border-primary/20 bg-layer p-3">
-          <p className="flex items-center gap-2 text-sm font-medium"><Route className="h-4 w-4 text-3" />
+        {routeDecision && <div className="mt-3 rounded bg-layer p-3">
+          <p className="flex items-center gap-2 text-body font-medium text-1"><Route className="h-3.5 w-3.5 text-3" strokeWidth={1.75} />
             系统选择：{TARGET_LABELS[routeDecision.target]}
           </p>
-          <p className="mt-1 text-xs leading-5 text-muted-foreground">{routeDecision.reason}</p>
+          <p className="mt-1 text-caption leading-5 text-2">{routeDecision.reason}</p>
         </div>}
-        {taskNotice && <div className="mt-3 text-sm text-2 alert-warn">{taskNotice}</div>}
-        {resultRun && <div className="mt-3 break-all text-sm"><JourneyLink className="text-primary underline" to={researchResultHref(resultRun)} context={{symbol: ""}}>打开本次研究进度与结果</JourneyLink><span className="ml-2">运行 ID：{resultRun}</span>{deepRunId === resultRun && !taskBusy && <button type="button" className="ml-3 text-primary underline" onClick={() => void retryDeep()}>重试查询原研究</button>}</div>}
-        {linkedRun && !resultRun && <p role="alert" className="mt-3 text-sm text-warning">研究运行编号无效。</p>}
-        <Link className="mt-3 inline-block text-xs text-primary underline" to="/tasks">在任务中心查找深研记录</Link>
-        {taskError && <div className="mt-3 text-sm alert-error">{taskError}</div>}
-        {taskAnswer && <div className="research-paper mt-4 rounded border border-border">
-          <p className="mb-3 text-xs font-semibold text-muted-foreground">任务结果</p>
+        {taskNotice && <div className="mt-3 text-body alert-warn">{taskNotice}</div>}
+        {resultRun && <div className="mt-3 break-all text-body text-2"><JourneyLink className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={researchResultHref(resultRun)} context={{symbol: ""}}>打开本次研究进度与结果</JourneyLink><span className="ml-2 text-caption text-3">运行 ID <span className="font-mono">{resultRun}</span></span>{deepRunId === resultRun && !taskBusy && <button type="button" className="ml-3 text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" onClick={() => void retryDeep()}>重试查询原研究</button>}</div>}
+        {linkedRun && !resultRun && <p role="alert" className="mt-3 text-body text-warn">研究运行编号无效。</p>}
+        <Link className="mt-3 inline-block text-caption text-2 underline decoration-line-strong underline-offset-2 hover:text-1" to="/tasks">在任务中心查找深研记录</Link>
+        {taskError && <div className="mt-3 text-body alert-error">{taskError}</div>}
+        {taskAnswer && <div className="research-paper mt-4 rounded">
+          <p className="mb-3 text-body font-semibold text-1">任务结果</p>
           <div className="prose prose-sm dark:prose-invert max-w-none prose-blockquote:border-primary/40 prose-blockquote:text-1">
             <ReportAnswer content={taskAnswer} />
           </div>
         </div>}
-      </GlassCard>
+      </section>
 
       {/* 上传区 */}
-      <GlassCard className="mb-4">
+      <Panel className="mb-4">
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -457,21 +454,21 @@ export function MyReports() {
             if (!taskBusy && !deleting && e.dataTransfer.files.length) upload(e.dataTransfer.files);
           }}
           className={cn(
-            "rounded-xl border-2 border-dashed text-center transition-colors",
-            drag ? "border-primary bg-primary/10" : "border-border hover:border-line-strong hover:bg-layer",
+            "rounded border border-dashed text-center transition-colors",
+            drag ? "border-accent bg-accent/10" : "border-line-strong hover:bg-layer",
           )}
         >
           <button type="button" onClick={() => inputRef.current?.click()} disabled={busy || deleting || taskBusy}
-            className="flex w-full flex-col items-center justify-center gap-2 rounded-[inherit] py-10 disabled:cursor-not-allowed disabled:opacity-50">
+            className="flex w-full flex-col items-center justify-center gap-1.5 rounded-[inherit] py-8 disabled:cursor-not-allowed disabled:opacity-50">
             {busy ? (
-              <Loader2 className="h-7 w-7 animate-spin text-primary" />
+              <Loader2 className="h-5 w-5 animate-spin text-2" />
             ) : (
-              <Upload className="h-7 w-7 text-primary" />
+              <Upload className="h-5 w-5 text-2" strokeWidth={1.75} />
             )}
-            <span className="text-sm font-medium">
+            <span className="text-body font-medium text-1">
               {busy ? "上传中…" : taskBusy ? "材料任务进行中，暂不能更换资料" : "把研报拖到这里，或点击选择文件"}
             </span>
-            <span className="text-xs text-3">
+            <span className="text-caption text-3">
               支持 PDF / DOCX / TXT / MD / CSV，单个 ≤ 25MB，可一次多选
             </span>
           </button>
@@ -487,85 +484,81 @@ export function MyReports() {
             }}
           />
         </div>
-        {!!uploads.length && <div className="mt-3 text-sm" aria-live="polite">
+        {!!uploads.length && <div className="mt-3 text-body text-2" aria-live="polite">
           <ul>{uploads.map(row => <li key={row.id} className="break-all">{row.name} · {row.state}{row.error && ` · ${row.error}`}</li>)}</ul>
-          {uploads.some(row => row.state === "失败") && <button type="button" disabled={busy || deleting || taskBusy} onClick={() => void upload([], true)} className="mt-2 text-primary underline">仅重试失败文件</button>}
+          {uploads.some(row => row.state === "失败") && <button type="button" disabled={busy || deleting || taskBusy} onClick={() => void upload([], true)} className="mt-2 text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">仅重试失败文件</button>}
         </div>}
-      </GlassCard>
+      </Panel>
 
-      {citationError && <div role="alert" className="mb-4 text-sm text-destructive">{citationError} <button type="button" className="underline" onClick={() => void load()}>重新读取列表</button></div>}
-      {downloadError && <div role="alert" className="mb-4 text-sm alert-error">{downloadError.message} <button type="button" className="ml-2 underline" onClick={() => void download(downloadError.report)}>重试下载</button></div>}
+      {citationError && <div role="alert" className="mb-4 text-body alert-error">{citationError} <button type="button" className="underline" onClick={() => void load()}>重新读取列表</button></div>}
+      {downloadError && <div role="alert" className="mb-4 text-body alert-error">{downloadError.message} <button type="button" className="ml-2 underline" onClick={() => void download(downloadError.report)}>重试下载</button></div>}
       {err && (
-        <div className="mb-4 text-sm alert-error">
+        <div className="mb-4 text-body alert-error">
           {err} <button type="button" className="ml-2 underline" onClick={()=>void load()}>重新读取列表</button>
         </div>
       )}
 
       {panel && <dialog ref={dialogRef} aria-labelledby="report-panel-title"
         onCancel={(e) => { e.preventDefault(); e.stopPropagation(); closePanel(); }}
-        className="w-[min(48rem,92vw)] max-h-[85vh] rounded-xl border border-border bg-background p-5 text-foreground backdrop:bg-black/60">
+        className="floating w-[min(48rem,92vw)] max-h-[85vh] p-4 text-1 backdrop:bg-black/60">
         <div className="mb-3 flex items-start justify-between gap-3">
-          <h2 id="report-panel-title" className="break-all font-semibold">{panel.kind === "preview" ? "正文预览" : "确认删除"} · {panel.report.name}</h2>
-          <button type="button" autoFocus disabled={deleting} onClick={closePanel} className="shrink-0 text-primary">关闭</button>
+          <h2 id="report-panel-title" className="break-all text-title font-semibold">{panel.kind === "preview" ? "正文预览" : "确认删除"} · {panel.report.name}</h2>
+          <button type="button" autoFocus disabled={deleting} onClick={closePanel} className="shrink-0 text-body text-2 hover:text-1">关闭</button>
         </div>
         {panel.kind === "preview" ? <>
-          <p className="mb-3 text-xs text-muted-foreground">本地提取的正文，不保留原文件版式；完整文件可下载查看。{panel.truncated ? "内容较长，此处仅显示前 10 万字或已提取部分。" : ""}</p>
-          {panel.page && <p className="mb-2 text-xs text-1">引用指向第 {panel.page} 页，正文加载后将定位到对应页。</p>}
-          <button type="button" onClick={() => void download(panel.report)} className="mb-3 text-sm text-primary">下载完整原文件</button>
-          {panel.downloadError && <p role="alert" className="mb-3 text-sm text-destructive err-icon">{panel.downloadError}</p>}
+          <p className="mb-3 text-caption text-3">本地提取的正文，不保留原文件版式；完整文件可下载查看。{panel.truncated ? "内容较长，此处仅显示前 10 万字或已提取部分。" : ""}</p>
+          {panel.page && <p className="mb-2 text-caption text-1">引用指向第 {panel.page} 页，正文加载后将定位到对应页。</p>}
+          <button type="button" onClick={() => void download(panel.report)} className="mb-3 text-body text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">下载完整原文件</button>
+          {panel.downloadError && <p role="alert" className="mb-3 text-body text-1 err-icon">{panel.downloadError}</p>}
           {panel.error ? <p role="alert">{panel.error} <button type="button" className="ml-2 underline" onClick={()=>void preview(panel.report,panel.page,panelOrigin.current ?? "manual")}>重新读取正文</button></p> : panel.text === undefined ? <p role="status">正在读取正文…</p> : <ReportText key={panel.report.id} text={panel.text} page={panel.page} />}
         </> : <>
-          <p className="mb-4 text-sm">将从本地资料库移除这份研报及正文索引，此操作不可撤销。</p>
-          {panel.error && <p role="alert" className="mb-3 text-sm text-destructive err-icon">{panel.error}</p>}
-          <button type="button" disabled={deleting} onClick={() => void remove(panel.report)} className="rounded-lg bg-destructive/15 px-3 py-2 text-destructive">{deleting ? "删除中…" : "确认删除"}</button>
+          <p className="mb-4 text-body text-1">将从本地资料库移除这份研报及正文索引，此操作不可撤销。</p>
+          {panel.error && <p role="alert" className="mb-3 text-body text-1 err-icon">{panel.error}</p>}
+          <button type="button" disabled={deleting} onClick={() => void remove(panel.report)} className="h-8 rounded border border-error/50 px-3 text-body text-error hover:bg-error/10 disabled:opacity-50">{deleting ? "删除中…" : "确认删除"}</button>
         </>}
       </dialog>}
 
       {/* 列表（按正文里识别到的标的代码分组） */}
-      {!loaded&&!err ? <p role="status" className="py-8 text-center text-sm text-muted-foreground">正在读取本地资料库…</p> : reports.length === 0 ? (
-        <GlassCard>
-          <div className="flex flex-col items-center gap-2 py-10 text-center text-sm text-muted-foreground">
-            <FolderOpen className="h-8 w-8 text-3" />
+      {!loaded&&!err ? <p role="status" className="py-8 text-center text-body text-3">正在读取本地资料库…</p> : reports.length === 0 ? (
+        <Panel>
+          <div className="flex flex-col items-center gap-2 py-10 text-center text-body text-3">
+            <FolderOpen className="h-5 w-5 text-3" strokeWidth={1.75} />
           {err ? "资料列表未取得，请重试；这不代表资料库为空。" : "还没有归档的研报。把研报拖进上面的框，正文提取成功后就会进入本地资料库。"}
           </div>
-        </GlassCard>
+        </Panel>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-3">
           {grouped.map(([group, items]) => (
-            <GlassCard key={group}>
-              <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">
-                <span className="rounded bg-selected px-2 py-0.5 text-xs text-1">{group}</span>
-                <span className="text-xs font-normal text-muted-foreground">{items.length} 份</span>
-              </h3>
-              <div className="divide-y divide-border/30">
+            <Panel key={group} title={group} meta={<span className="num">{items.length} 份</span>} bodyClassName="px-3 py-0">
+              <div className="divide-y divide-line">
                 {items.map((r) => (
                   <div key={r.id} className="flex items-center gap-3 py-2.5">
                     <input type="checkbox" checked={selected.includes(r.id)} onChange={() => toggleReport(r.id)}
                       aria-label={`选择 ${r.name}`} disabled={taskBusy || busy || deleting}
-                      className="h-4 w-4 shrink-0 accent-primary" />
-                    <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      className="h-3.5 w-3.5 shrink-0 accent-[hsl(var(--accent))]" />
+                    <FileText className="h-4 w-4 shrink-0 text-3" strokeWidth={1.75} />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">{r.name}</p>
-                      <p className="text-micro text-3">
+                      <p className="truncate text-body font-medium text-1">{r.name}</p>
+                      <p className="num text-caption text-3">
                         {r.ext} · {fmtSize(r.size)} · {r.pages ? `${r.pages} 页 · ` : ""}{r.chars.toLocaleString()} 字 · {fmtDate(r.ts)}
                         {r.truncated ? " · 正文超长，已截取前 100 万字" : " · 已接入 Agent"}
                       </p>
                     </div>
                     <button
                       onClick={() => void preview(r)} disabled={taskBusy || busy || deleting}
-                      className="shrink-0 text-xs text-primary disabled:opacity-35" title="预览正文"
+                      className="shrink-0 rounded px-1.5 py-0.5 text-caption text-2 hover:bg-layer hover:text-1 disabled:opacity-35" title="预览正文"
                     >预览</button>
                     <button
                       onClick={() => download(r)}
                       className="shrink-0 text-3 hover:text-1"
                       title="下载"
                     >
-                      <Download className="h-4 w-4" />
+                      <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
                     </button>
                     <button
                       onClick={() => { previewSequence.current += 1; panelOrigin.current = "manual"; setPanel({ kind: "delete", report: r }); }}
                       disabled={taskBusy || busy || deleting}
-                      className="shrink-0 text-3 hover:text-destructive disabled:cursor-not-allowed disabled:opacity-35"
+                      className="shrink-0 text-3 hover:text-error disabled:cursor-not-allowed disabled:opacity-35"
                       title="删除"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -573,7 +566,7 @@ export function MyReports() {
                   </div>
                 ))}
               </div>
-            </GlassCard>
+            </Panel>
           ))}
         </div>
       )}
