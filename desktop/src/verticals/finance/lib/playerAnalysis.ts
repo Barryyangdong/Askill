@@ -37,6 +37,6 @@ export const holdingsLabels: Record<string,string> = {complete:"完整",empty:"�
 export function ratio(value: number | null | undefined) {
   return value == null ? "—" : new Intl.NumberFormat("zh-CN",{style:"percent",maximumFractionDigits:2}).format(value);
 }
-export const playerControl = "rounded border border-border bg-background px-2.5 py-1.5 text-xs disabled:opacity-50";
-export const playerTabs = "rounded border border-border px-3 py-1.5 text-xs aria-pressed:border-primary/60 aria-pressed:bg-primary/10 aria-pressed:text-primary";
+export const playerControl = "h-7 rounded border border-line-strong bg-transparent px-2.5 text-caption text-1 transition-colors hover:bg-layer disabled:opacity-50";
+export const playerTabs = "h-6 rounded-[3px] px-2.5 text-caption text-2 transition-colors hover:text-1 aria-pressed:bg-selected aria-pressed:font-medium aria-pressed:text-1";
 

@@ -54,23 +54,23 @@ export function PlayerImport({onImported,membership,initialMatch}:{onImported:(s
   }
   return <GlassCard className="space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-semibold">导入比赛数据</h2>
-      {match&&<a href={`https://www.tgb.cn/spmatch/matchAll?tid=${encodeURIComponent(match.matchId)}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-primary">打开本场官网榜单 <ExternalLink size={13}/></a>}</div>
+      {match&&<a href={`https://www.tgb.cn/spmatch/matchAll?tid=${encodeURIComponent(match.matchId)}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-2 underline-offset-2 hover:text-1 hover:underline">打开本场官网榜单 <ExternalLink size={13}/></a>}</div>
     <p className="text-xs leading-5 text-muted-foreground">用本人已报名的账号在官网读取可见数据，再按比赛和交易日预览导入。</p>
     <div hidden={Boolean(preview)}><label className="flex items-center gap-2 text-xs">我参加的比赛<select className={playerControl} disabled={busy} value={matchId} onChange={e=>{setMatchId(e.target.value);setError("");setFileName("");}}>{membership.matches.map(m=><option key={m.matchId} value={m.matchId}>{m.name} · {m.matchId}</option>)}</select></label>
       {match&&<><PlayerContestReader match={match} userId={membership.userId}/><PlayerTableImport key={membership.userId+":"+matchId} membership={membership} match={match} busy={busy} onPreview={(data,draftId)=>{setFileName("");return previewData(data,draftId);}}/></>}
-      <details className="border-t border-border pt-3"><summary className="cursor-pointer text-sm">使用 JSON 文件</summary>
+      <details className="border-t border-line pt-3"><summary className="cursor-pointer text-sm">使用 JSON 文件</summary>
         <div className="mt-3 flex flex-wrap items-center gap-3"><input className="hidden" ref={file} type="file" accept=".json,application/json" onChange={e=>{const item=e.target.files?.[0];if(item)void readFile(item);}}/>
         <button className={playerControl+" inline-flex items-center gap-2"} disabled={busy} onClick={()=>file.current?.click()}><FileUp size={14}/>选择 JSON 文件</button>
-        <a className="text-xs text-primary" href={"data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify({...template,matchId,matchName:match?.name},null,2))} download="选手分析-格式示例.json">下载格式示例</a></div>
+        <a className="text-xs text-2 underline-offset-2 hover:text-1 hover:underline" href={"data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify({...template,matchId,matchName:match?.name},null,2))} download="选手分析-格式示例.json">下载格式示例</a></div>
         <p className="mt-2 text-xs text-muted-foreground">收益和仓位按小数填写，例如 0.5 表示 50%。未取得的字段留空，选手 ID 跨日保持一致。</p></details></div>
     {busy&&<p role="status" className="text-xs">正在处理数据…</p>}
-    {preview&&<div className="space-y-2 rounded border border-border p-3 text-sm"><strong>核对导入预览</strong>
+    {preview&&<div className="space-y-2 rounded bg-layer p-3 text-sm"><strong>核对导入预览</strong>
       <p>{preview.matchName} · {preview.divisionName} · {preview.date} · {preview.playerCount} 名选手</p>
       {fileName&&<p className="text-xs text-muted-foreground">{fileName}</p>}
-      {preview.warnings?.map(w=><p key={w} className="text-xs text-warning">{w}</p>)}
+      {preview.warnings?.map(w=><p key={w} className="text-xs text-warn">{w}</p>)}
       <div className="flex gap-2"><button className={playerControl} disabled={busy} onClick={()=>void commit()}>确认导入</button>
       <button className={playerControl} disabled={busy} onClick={()=>{setPreview(null);setFileName("");setError("");}}>重新选择</button></div></div>}
-    {error&&<p role="alert" className="text-sm text-warning">{error}</p>}
+    {error&&<p role="alert" className="text-body text-error">{error}</p>}
   </GlassCard>;
 }
 

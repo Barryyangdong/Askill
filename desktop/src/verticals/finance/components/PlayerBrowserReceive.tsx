@@ -57,9 +57,9 @@ export function PlayerBrowserReceive({nonce,membership,onSaved}:{nonce:string;me
   return <GlassCard className="space-y-2"><h2 className="font-semibold">接收浏览器采集结果</h2>
     {preview&&activeMembership(membership)?<>
       <p className="text-sm">{preview.matchName} · {preview.date} · {preview.playerCount} 名选手</p>
-      {preview.warnings.map(w=><p className="text-xs text-warning" key={w}>{w}</p>)}
+      {preview.warnings.map(w=><p className="text-xs text-warn" key={w}>{w}</p>)}
       <button className={playerControl} disabled={saving} onClick={()=>void save()}>{saving?"正在保存…":"保存并查看分析"}</button>
     </>:!error&&<p role="status" className="text-sm text-muted-foreground">{snapshot?(activeMembership(membership)?"正在核对当日榜单…":"已收到榜单，请在下方核验本机参赛账号。"):"等待比赛页发送已采集的榜单…"}</p>}
-    {error&&<p role="alert" className="text-xs text-warning">{error}</p>}
+    {error&&<p role="alert" className="text-xs text-error">{error}</p>}
   </GlassCard>;
 }

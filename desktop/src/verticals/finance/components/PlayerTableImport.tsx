@@ -5,7 +5,7 @@ import { combinePlayerPages, type PlayerTablePage } from '../lib/playerTablePage
 import type { EnrolledMatch, PlayerMembership } from '../lib/playerEnrollment';
 import { discardPlayerTableDraft, listPlayerTableDrafts, readPlayerTableDraft, savePlayerTableDraft } from '../lib/playerTableDrafts';
 
-const inputClass = 'w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm';
+const inputClass = 'w-full rounded-md border border-line bg-background px-2 py-1.5 text-sm';
 const emptyMeta: TableMeta = {matchId:'', matchName:'', divisionId:'', divisionName:'', date:'', previousTradeDate:'', rankComplete:false};
 const labels = [
   ['matchName','比赛名称'], ['matchId','比赛标识'], ['divisionName','赛组名称'], ['divisionId','赛组标识'],
@@ -26,7 +26,7 @@ export function PlayerTableImport(props:ImportProps) {
   const available=listPlayerTableDrafts(props.membership,props.match.matchId).filter(d=>d.id!==draftId);
   return <>
     {available.length>0&&<div className="mt-3 space-y-1 text-xs"><p>本场未提交的录入草稿</p>
-      {available.map(d=><button key={d.id} type="button" className="block text-primary" disabled={props.busy}
+      {available.map(d=><button key={d.id} type="button" className="block text-2 underline-offset-2 hover:text-1 hover:underline" disabled={props.busy}
         onClick={()=>setDraftId(d.id)}>继续录入 · {d.division || '待选赛组'}{d.division && d.divisionId && d.division!==d.divisionId ? '（'+d.divisionId+'）' : ''} · {d.date || '待选日期'} · 已暂存 {d.stagedCount} 人 · 草稿 {d.id}</button>)}
     </div>}
     <TableEditor key={draftId} {...props} draftId={draftId} onNew={()=>setDraftId(newDraftId())}/>
@@ -81,7 +81,7 @@ function TableEditor({onPreview,busy,match,membership,draftId,onNew}:ImportProps
     }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }
-  return <details open={initial ? true : undefined} className="mt-3 rounded-md border border-border p-3 text-sm">
+  return <details open={initial ? true : undefined} className="mt-3 rounded bg-layer p-3 text-body">
     <summary className="cursor-pointer font-medium">从表格粘贴</summary>
     <p className="my-2 text-xs text-muted-foreground">复制同一赛组、同一交易日的表格并保留表头。官网主页或战绩链接可用于识别选手 ID，纯文本需含 ID 列。收益与仓位按百分数填写，25 或 25% 都表示 25%。</p>
     <p className="mb-2 text-xs text-muted-foreground">草稿保存在当前标签页。资格到期后，重新核验本人账号可继续录入。刷新或关闭标签页会清除草稿。</p>
@@ -98,9 +98,9 @@ function TableEditor({onPreview,busy,match,membership,draftId,onNew}:ImportProps
       }}
       onChange={e=>{setRaw(e.target.value);setPageSequence(undefined);setTable(undefined);setError('');}}
       placeholder="在这里粘贴用制表符分列的表格"/>
-    <button type="button" disabled={!raw.trim() || busy} className="mt-1 text-primary disabled:opacity-40" onClick={readColumns}>识别表头</button>
+    <button type="button" disabled={!raw.trim() || busy} className="mt-1 text-2 underline-offset-2 hover:text-1 hover:underline disabled:opacity-40" onClick={readColumns}>识别表头</button>
     {staged && <div role="status" className="mt-2 flex flex-wrap items-center gap-3 text-xs"><span>{staged.divisionName} · {staged.date} · 已暂存 {staged.players.length} 名选手，可继续粘贴下一页。</span>
-      <button type="button" disabled={busy} className="text-primary" onClick={()=>{setStaged(null);setStagedSequence(undefined);setStagedMaskedRank(false);setMeta({...meta,rankComplete:false});}}>清空暂存</button></div>}
+      <button type="button" disabled={busy} className="text-2 underline-offset-2 hover:text-1 hover:underline" onClick={()=>{setStaged(null);setStagedSequence(undefined);setStagedMaskedRank(false);setMeta({...meta,rankComplete:false});}}>清空暂存</button></div>}
     {(staged || table) && <div className="mt-3 space-y-3">
       <div className="grid gap-2 sm:grid-cols-3">{labels.map(([key,label])=><label key={key} className="text-xs">{label}
         <input readOnly={Boolean(staged)||key==="matchId"||key==="matchName"} className={inputClass} type={key === 'date' || key === 'previousTradeDate' ? 'date':'text'} value={meta[key]}
@@ -114,13 +114,13 @@ function TableEditor({onPreview,busy,match,membership,draftId,onNew}:ImportProps
       <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={meta.rankComplete}
         onChange={e=>setMeta({...meta,rankComplete:e.target.checked})}/>我已核对本次导入包含该赛组完整的累计收益榜</label>
       <div className="flex items-center gap-3">
-        {table && <button type="button" className="text-primary disabled:opacity-40" disabled={busy} onClick={()=>void collect(true)}>暂存并添加下一页</button>}
-        <button type="button" className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-40" disabled={busy || (!table && Boolean(raw.trim()))} onClick={()=>void collect(false)}>预览这批选手</button>
+        {table && <button type="button" className="text-2 underline-offset-2 hover:text-1 hover:underline disabled:opacity-40" disabled={busy} onClick={()=>void collect(true)}>暂存并添加下一页</button>}
+        <button type="button" className="inline-flex h-8 items-center rounded bg-accent px-3 font-medium text-white hover:bg-accent/90 disabled:opacity-40" disabled={busy || (!table && Boolean(raw.trim()))} onClick={()=>void collect(false)}>预览这批选手</button>
       </div>
     </div>}
     {error && <p role="alert" className="mt-2 text-xs text-destructive err-icon">{error}</p>}
     {(raw || staged) && <div className="mt-2 flex gap-3 text-xs">
-      <button type="button" className="text-primary" onClick={onNew}>保留草稿并新建</button>
+      <button type="button" className="text-2 underline-offset-2 hover:text-1 hover:underline" onClick={onNew}>保留草稿并新建</button>
       <button type="button" onClick={()=>{if(window.confirm('丢弃这份草稿的全部暂存页和当前文本？')){discardPlayerTableDraft(membership,match.matchId,draftId);onNew();}}}>丢弃这份草稿</button>
     </div>}</fieldset>
   </details>;

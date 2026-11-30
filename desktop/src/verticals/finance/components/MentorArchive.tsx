@@ -3,7 +3,7 @@ import { mentorApi, type Dialogue, type Profile, type SourceRecord } from '@/lib
 
 export function ArchiveLink({ path }: { path?: string }) {
   if (!path || !path.startsWith('/mentor-archives/')) return null;
-  return <a className="ml-3 text-xs text-primary underline" href={path} target="_blank" rel="noreferrer">查看本地原帖与配图</a>;
+  return <a className="ml-3 text-xs text-2 underline underline-offset-2 hover:text-1" href={path} target="_blank" rel="noreferrer">查看本地原帖与配图</a>;
 }
 
 function savedNote(key: string, legacyKeys: string[] = []) {
@@ -70,7 +70,7 @@ export function ForumPractice({profile,savedOnly=false}: {profile: Profile; save
   if (!items.length) return null;
   const current = Math.min(index, items.length - 1);
   const {exercise,quote,note,noteKey,legacyKeys} = items[current]!;
-  return <section className="rounded-lg border border-border bg-card p-4 space-y-3">
+  return <section className="panel p-4 space-y-3">
     <h2 className="font-semibold">{useReference ? (savedOnly ? '参考资料练习笔记' : '参考资料对照练习') : (savedOnly ? '原帖练习笔记' : '原帖对照练习')}</h2>
     {items.length > 1 && <nav className="flex items-center gap-3 text-sm" aria-label="切换练习题">
       <button type="button" className="mentor-button" disabled={!current} onClick={() => setIndex(current-1)}>上一题</button>
@@ -84,7 +84,7 @@ export function ForumPractice({profile,savedOnly=false}: {profile: Profile; save
 }
 
 function SourceLinks({url,archivePath}: {url?:string; archivePath?:string}) {
-  return <>{url && /^https?:\/\//i.test(url) && <a href={url} target="_blank" rel="noreferrer" className="text-xs text-primary underline">查看原始出处</a>}
+  return <>{url && /^https?:\/\//i.test(url) && <a href={url} target="_blank" rel="noreferrer" className="text-xs text-2 underline underline-offset-2 hover:text-1">查看原始出处</a>}
     <ArchiveLink path={archivePath}/></>;
 }
 
@@ -94,7 +94,7 @@ function PracticeNote({prompt,quote,name,noteKey,legacyKeys,reference}: {prompt:
   return <div className="space-y-3">
     <p className="text-sm">{prompt}</p>
     <textarea aria-label={reference ? "我的参考资料练习笔记" : "我的原帖练习笔记"} placeholder={reference ? "先写下你的理解，再核对整理资料" : "先写下你的判断，再核对楼主原话"} maxLength={2400} value={draft}
-      className="w-full rounded border border-border bg-background p-2 text-sm" onChange={e => {
+      className="w-full rounded border border-line-strong bg-selected p-2 text-sm" onChange={e => {
         const next=e.target.value; setDraft(next);
         try {
           if (next) localStorage.setItem(noteKey,next); else localStorage.removeItem(noteKey);
@@ -142,15 +142,15 @@ export function MentorDialogues({ id, path }: { id: string; path: string }) {
   const needle = query.trim().toLowerCase();
   const matches = needle ? rows.filter(r => [r.date,r.questionAuthor,r.answerAuthor,r.question,r.answer,r.answerReplyId,r.questionReplyId]
     .some(value => String(value).toLowerCase().includes(needle))) : rows;
-  return <section className="rounded-lg border border-border bg-card p-4 space-y-3">
+  return <section className="panel p-4 space-y-3">
     <h2 className="font-semibold">已核对的原帖对话</h2>
-    <input className="w-full rounded border border-border bg-background px-3 py-2 text-sm" type="search" aria-label="搜索原帖对话"
+    <input className="w-full rounded border border-line-strong bg-selected px-3 py-2 text-sm" type="search" aria-label="搜索原帖对话"
       placeholder="搜索原话、发言人或回复 ID" value={query} onChange={e => { setQuery(e.target.value); setLimit(12); }}/>
     <p className="text-xs text-muted-foreground" role="status">{matches.length} 组对话</p>
-    {matches.slice(0,limit).map((r,i) => <article key={r.answerReplyId && r.questionReplyId ? r.answerReplyId+'-'+r.questionReplyId : i} className="border-t border-border pt-3 text-sm">
+    {matches.slice(0,limit).map((r,i) => <article key={r.answerReplyId && r.questionReplyId ? r.answerReplyId+'-'+r.questionReplyId : i} className="border-t border-line pt-3 text-sm">
       <p className="text-xs text-muted-foreground">{r.date} · {r.questionAuthor}</p>
       <p className="my-2 whitespace-pre-wrap">{r.question || '这条发言含配图，可在原帖查看。'}</p>
-      <details><summary className="cursor-pointer text-primary">看{r.answerAuthor}的回复</summary>
+      <details><summary className="cursor-pointer text-2 hover:text-1">看{r.answerAuthor}的回复</summary>
         <blockquote className="my-2 whitespace-pre-wrap">{r.answer || '这条回复含配图，可在原帖查看。'}</blockquote>
         <SourceLinks archivePath={r.archivePath} url={r.url}/></details>
     </article>)}
@@ -171,15 +171,15 @@ export function MentorRecords({id,count}: {id:string;count:number}) {
     }, e => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : '读取资料失败。'); });
     return () => controller.abort();
   },[id,attempt]);
-  return <section className="space-y-3 border-t border-border pt-4">
+  return <section className="space-y-3 border-t border-line pt-4">
     <h3 className="font-semibold">图片、OCR 与原始资料 · {count} 条</h3>
     {error ? <p role="alert">{error} <button className="mentor-button" onClick={() => retry(n=>n+1)}>重试</button></p> :
       !records ? <p role="status">正在读取资料…</p> : <>
-        {records.slice(0,limit).map((row,i) => <article key={i} className="space-y-2 rounded border border-border p-3">
+        {records.slice(0,limit).map((row,i) => <article key={i} className="space-y-2 rounded bg-layer p-3">
           <p className="text-xs text-muted-foreground">{row.date} · {row.source}</p>
           {row.imageUrl && (localResource(row.imageUrl) || /^https?:\/\//i.test(row.imageUrl)) && <a href={row.imageUrl} target="_blank" rel="noreferrer">
             <img src={row.imageUrl} alt={row.source + ' 原图'} loading="lazy" referrerPolicy="no-referrer" className="max-h-60 max-w-full object-contain"/>
-            <span className="text-xs text-primary underline">打开原图</span></a>}
+            <span className="text-xs text-2 underline underline-offset-2 hover:text-1">打开原图</span></a>}
           {row.text && <p className="whitespace-pre-wrap text-sm">{row.text}</p>}
           <SourceLinks url={row.url} archivePath={row.archivePath}/>
         </article>)}

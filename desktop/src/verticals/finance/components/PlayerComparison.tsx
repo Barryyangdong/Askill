@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { backend } from "../lib/backend";
 import { playerControl,ratio,type Player } from "../lib/playerAnalysis";
 import { EChart } from "./ui/EChart";
+import { chartTokens } from "./ui/echartsTheme";
+import { useThemeVersion } from "./ui/chartPalette";
 import { DataTable,stockTitle } from "./PlayerAnalysisTable";
 
 interface Comparison {
@@ -15,16 +17,22 @@ function period(dates:string[]){
 }
 function ReturnsChart({comparison,labels}:{comparison:Comparison;labels:string[]}){
   const {series,dates,commonReturnDates}=comparison;
+  useThemeVersion();
   if(!series.some(row=>row.returns.some(value=>value!==null)))return <p>观察区间内暂无已披露的累计收益。</p>;
+  const t=chartTokens(), colors=[t.text1,t.accent,t.warn];
   return <figure aria-label="选手累计收益趋势图">
-    <figcaption>累计收益趋势 · 共同披露 {period(commonReturnDates)}</figcaption>
+    <figcaption className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-2">
+      <span className="text-1">累计收益趋势</span>
+      {labels.map((name,i)=><span key={name} className="inline-flex items-center gap-1"><i aria-hidden="true" className="status-dot" style={{background:colors[i]}}/>{name}</span>)}
+      <span className="text-3">共同披露 {period(commonReturnDates)}</span>
+    </figcaption>
     <EChart height={220} option={{
-      animation:false, color:["#287bd1","#cb691f","#2f9369"],
-      grid:{top:42,bottom:32,left:58,right:16},legend:{type:"scroll",textStyle:{color:"#768599"}},
+      animation:false, color:colors,
+      grid:{top:16,bottom:28,left:8,right:48},legend:{show:false},
       tooltip:{trigger:"axis",renderMode:"richText",valueFormatter:(value:unknown)=>typeof value==="number"?value+"%":"—"},
       xAxis:{type:"category",data:dates,axisLabel:{formatter:(date:string)=>date.slice(5)}},
       yAxis:{type:"value",scale:true,axisLabel:{formatter:"{value}%"}},
-      series:labels.map((name,i)=>({name,type:"line",connectNulls:false,showSymbol:true,symbolSize:6,
+      series:labels.map((name,i)=>({name,type:"line",connectNulls:false,showSymbol:true,symbolSize:4,lineStyle:{width:1.5},
         symbol:["circle","diamond","triangle"][i],
         data:series.map(day=>{const value=day.returns[i];return value==null?null:Number((value*100).toFixed(4));})}))
     }}/>
@@ -48,10 +56,10 @@ export function PlayerComparison({ids,names,query,remove}:{ids:string[];names:Ma
   if(!ids.length)return null;
   const current=data?.key===key?data:null, comparison=current?.result;
   const labels=ids.map(id=>(names.get(id)?.name??"选手")+" ("+id+")");
-  return <section className="my-3 space-y-2 rounded border border-border p-3 text-sm" aria-label="同期对比">
+  return <section className="my-3 space-y-2 rounded bg-layer p-3 text-body" aria-label="同期对比">
     <h3 className="font-semibold">同期对比</h3>
     <div className="flex flex-wrap gap-2">{ids.map((id,i)=><button key={id} className={playerControl} onClick={()=>remove(id)} aria-label={"移除 "+labels[i]}>{labels[i]} ×</button>)}</div>
-    {!ready?<p>再选择一位选手，可同时比较 2–3 人。</p>:current?.error?<p role="alert">{current.error} <button onClick={()=>{setData(null);setRetry(n=>n+1);}}>重试</button></p>:!comparison?<p role="status">正在读取同期记录…</p>:<>
+    {!ready?<p>再选择一位选手，可同时比较 2–3 人。</p>:current?.error?<p role="alert" className="text-error">{current.error} <button className="underline" onClick={()=>{setData(null);setRetry(n=>n+1);}}>重试</button></p>:!comparison?<p role="status">正在读取同期记录…</p>:<>
       <p>观察区间 {period(comparison.dates)} · 快照 v{q.get("revision")}</p>
       <ReturnsChart comparison={comparison} labels={labels}/>
       <DataTable labels={["指标",...labels]}>

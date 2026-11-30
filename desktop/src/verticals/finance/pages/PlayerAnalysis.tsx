@@ -60,8 +60,8 @@ export function PlayerAnalysis(){
       {receipt&&<PlayerBrowserReceive key={receipt} nonce={receipt} membership={member} onSaved={saved=>{
         setParams({matchId:saved.matchId,divisionId:saved.divisionId,date:saved.date,revision:String(saved.revision)},{replace:true});refresh();
       }}/>}
-      {bindError&&<p role="alert" className="text-sm text-warning">{bindError}</p>}
-      {scopeError&&<p role="alert" className="text-sm text-warning">{scopeError} <button onClick={refresh}>重新读取</button></p>}
+      {bindError&&<p role="alert" className="text-body text-error">{bindError}</p>}
+      {scopeError&&<p role="alert" className="text-body text-error">{scopeError} <button onClick={refresh}>重新读取</button></p>}
       {member?.expired&&<button className={playerControl} disabled={checking} onClick={async()=>{
         setChecking(true);setBindError("");
         try{await backend.playerAnalysisAction({action:"bindProfile",userId:member.userId});}
@@ -126,14 +126,14 @@ function ParticipantWorkspace({membership,matches,onRefresh,onManage,epoch}:{mem
     <button className={playerControl+" inline-flex items-center gap-1.5"} onClick={onRefresh}><RefreshCw size={13}/>重读本地数据</button></div>
     {privateMode?<GlassCard>隐私模式已开启，退出后查看选手和持仓。</GlassCard>:<>
     {message&&<p role="status" className="text-xs text-1">{message}</p>}
-    {error&&<p role="alert" className="text-sm text-warning">{error}</p>}
+    {error&&<p role="alert" className="text-body text-error">{error}</p>}
     {!importOpen&&!pick&&<p className="text-sm text-muted-foreground">该比赛尚无本地快照。点击「登录并采集」读取首份榜单，也可手动导入。</p>}
     {importOpen&&<section id="player-import-source"><PlayerImport key={matchId} initialMatch={pick?.matchId??matchId} membership={membership} onImported={imported}/></section>}
     {matches&&matches.length>0&&<GlassCard className="flex flex-wrap items-end gap-3">
       <label className={controls}>比赛 · 赛组<select className={playerControl} value={pick?matches.indexOf(pick):""} onChange={e=>{const m=matches[Number(e.target.value)];if(m){setMessage("");setParams({matchId:m.matchId,divisionId:m.divisionId});}}}>
         {!pick&&<option value="">请选择赛事</option>}{matches.map((m,i)=><option key={m.matchId+"|"+m.divisionId} value={i}>{m.matchName} · {m.divisionName}</option>)}</select></label>
       {pick&&<><label className={controls}>交易日<select className={playerControl} value={date} onChange={e=>update({date:e.target.value,revision:null,asOf:null,player:null,symbol:null})}>{pick.dates.map(d=><option key={d}>{d}</option>)}</select></label>
-      <details className="basis-full border-t border-border pt-2">
+      <details className="basis-full border-t border-line pt-2">
         <summary className="cursor-pointer text-xs text-muted-foreground">
           分析口径 · {basis === "today" ? "当日榜" : "前一交易日榜"} · 前后各 {size}{pct ? "%" : " 名"}{result ? " · v" + result.revision : ""}
         </summary>
@@ -143,7 +143,7 @@ function ParticipantWorkspace({membership,matches,onRefresh,onManage,epoch}:{mem
       <label className={controls}>{pct?"每组百分比（%）":"每组人数"}<input key={(pct?"p":"n")+size} type="number" min={1} max={pct?50:10000} defaultValue={size} className={playerControl+" w-24"} onBlur={e=>{const v=Number(e.target.value);if(Number.isSafeInteger(v)&&v>0&&v<=(pct?50:10000)&&v!==Number(size))update({[pct?"groupPct":"groupSize"]:String(v)});else e.target.value=size;}} onKeyDown={e=>{if(e.key==="Enter"&&!isImeComposing(e))e.currentTarget.blur();}}/></label>
       {result&&<label className={controls}>数据版本<select className={playerControl} value={params.get("revision")||""} onChange={e=>update({revision:e.target.value,asOf:null})}><option value="">最新（v{result.versions[0]?.revision??result.revision}）</option>{result.versions.map(v=><option key={v.revision} value={v.revision}>v{v.revision} · {v.importedAt.slice(0,10)}</option>)}</select></label>}</div></details></>}
     </GlassCard>}
-    {pick&&firstDay&&!params.has("rankBasis")&&<p className="text-sm text-muted-foreground">本地尚无更早快照，当前按 {date} 的榜单分组。 <button className="text-primary" onClick={onManage}>查看同步与历史补采</button></p>}
+    {pick&&firstDay&&!params.has("rankBasis")&&<p className="text-sm text-muted-foreground">本地尚无更早快照，当前按 {date} 的榜单分组。 <button className="text-2 underline-offset-2 hover:text-1 hover:underline" onClick={onManage}>查看同步与历史补采</button></p>}
     {!error&&(!matches||(key&&!result))&&<p role="status" className="text-sm text-muted-foreground">正在读取本地赛事数据…</p>}
     {result&&pick&&<PlayerResults key={key} result={result} contest={pick} query={key} onReload={()=>setReload(v=>v+1)}/>}
     </>}

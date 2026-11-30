@@ -35,13 +35,13 @@ export function PlayerScreenshot({player,query,seq,onSaved}:{player:Player;query
       ...(exposure!==undefined?{exposure:exposure/100}:{}),...(level?{holdingsState:level,symbols:codes.trim().split(/[\s,，、;；]+/).filter(Boolean)}:{})});
     onSaved(result.revision);
   }
-  return <section className="mt-3 space-y-2 border-t border-border pt-3"><h3 className="text-sm font-semibold">报单原图</h3>
-    <div className="flex flex-wrap gap-3 text-xs">{official?<a className="text-primary" href={official} target="_blank" rel="noreferrer">到选手战绩页查看 {date} 原图 ↗</a>:<span className="text-muted-foreground">这条记录缺少可定位的官网战绩链接。</span>}
-    {official&&<button className="text-primary" disabled={busy} onClick={()=>void act(async()=>{
+  return <section className="mt-3 space-y-2 border-t border-line pt-3"><h3 className="text-sm font-semibold">报单原图</h3>
+    <div className="flex flex-wrap gap-3 text-xs">{official?<a className="text-2 underline-offset-2 hover:text-1 hover:underline" href={official} target="_blank" rel="noreferrer">到选手战绩页查看 {date} 原图 ↗</a>:<span className="text-muted-foreground">这条记录缺少可定位的官网战绩链接。</span>}
+    {official&&<button className="text-2 underline-offset-2 hover:text-1 hover:underline" disabled={busy} onClick={()=>void act(async()=>{
       await backend.playerSync({action:"report",url:"https://www.tgb.cn/spmatch/matchAll?tid="+encodeURIComponent(scope.matchId??""),...scope});
       setNotice("正在比赛专用窗口打开该选手的官网战绩页。查看当日报单原图后，可关闭窗口。");
     })}>使用已连接的比赛账号查看</button>}
-    {player.screenshot&&(["exposure","holdings"] as const).filter(field=>player.screenshot?.[field]).map(field=><button key={field} className="text-primary" disabled={busy} onClick={()=>void act(async()=>{
+    {player.screenshot&&(["exposure","holdings"] as const).filter(field=>player.screenshot?.[field]).map(field=><button key={field} className="text-2 underline-offset-2 hover:text-1 hover:underline" disabled={busy} onClick={()=>void act(async()=>{
       q.set("mode","screenshot");q.set("field",field);q.set("playerId",player.id);
       setOriginal((await backend.playerAnalysis<{image:string}>(q)).image);})}>查看{field==="exposure"?"仓位":"持仓"}核对图</button>)}
     {original&&<button onClick={()=>setOriginal("")}>收起原图</button>}</div>

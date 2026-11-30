@@ -84,7 +84,7 @@ export function PlayerSync({onChanged,membership=null,compact=false}:{onChanged:
       <details className="text-sm"><summary className="cursor-pointer">用已登录的默认浏览器采集</summary>
         <p className="mt-2 text-xs text-muted-foreground">先在下方核验本人参赛记录，再在上方填写该场比赛链接，即可获取本场读取书签。</p>
       </details>}
-    {state?.contests.map(c=><div key={c.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+    {state?.contests.map(c=><div key={c.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
       <div className="min-w-0"><p className="text-sm font-medium">{c.name||"比赛 "+c.id}</p><p className="text-xs text-muted-foreground">{c.message}{c.lastDate?" · 最近入库 "+c.lastDate:""}</p></div>
       <div className="flex flex-wrap gap-2"><button className={playerControl} disabled={sending} onClick={()=>void openContest(contestUrl(c.id))}>用默认浏览器打开</button>
       <button className={playerControl} disabled={disabled} onClick={()=>void act({action:"connect",url:contestUrl(c.id)})}>重新连接同步账号</button>
@@ -100,7 +100,7 @@ export function PlayerSync({onChanged,membership=null,compact=false}:{onChanged:
         <span className="text-muted-foreground">按官网当前可选日期逐日读取，已有快照自动跳过。</span>
       </form>}
     </div>)}
-    {state?.windows&&(state.time||state.contests.some(c=>c.userId&&!c.paused))&&<div className="space-y-2 border-t border-border pt-3">
+    {state?.windows&&(state.time||state.contests.some(c=>c.userId&&!c.paused))&&<div className="space-y-2 border-t border-line pt-3">
       <div className="flex flex-wrap items-center gap-2 text-sm"><label>盘后自动同步 <input className={playerControl} type="time" value={time} onChange={e=>setTime(e.target.value)}/></label>
       <button className={playerControl} disabled={disabled||!time} onClick={()=>void act({action:"schedule",time})}>{state.time?"更新时间":"启用定时"}</button>
       {state.time&&<button className={playerControl} disabled={disabled} onClick={()=>void act({action:"schedule",time:""})}>关闭定时</button>}</div>
@@ -113,6 +113,6 @@ export function PlayerSync({onChanged,membership=null,compact=false}:{onChanged:
       <div className="mt-3 space-y-3">{settings}{compact&&standings}</div></details>:<><h2 className="font-semibold">淘股吧比赛</h2>{settings}</>}
     {!compact&&standings}
     {state?.message&&<p className="text-xs text-muted-foreground" role="status">{state.message}</p>}
-    {error&&<p role="alert" className="text-xs text-warning">{error} <button type="button" onClick={()=>setError("")} aria-label="关闭提示">关闭</button></p>}
+    {error&&<p role="alert" className="text-xs text-error">{error} <button type="button" onClick={()=>setError("")} aria-label="关闭提示">关闭</button></p>}
   </GlassCard>;
 }
