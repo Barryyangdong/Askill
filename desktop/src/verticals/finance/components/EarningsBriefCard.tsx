@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CalendarClock, RefreshCw } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Panel } from "@/components/ui/Panel";
 import { backend, ApiError } from "@/lib/backend";
 import {
   MOVE_RULE, PAST_ONLY, amountText, consensusRange, daysText, forecastText, moveText, publishedText, reactionLine, surpriseText,
@@ -9,8 +9,8 @@ import {
 import { shortTime } from "@/lib/chatSources";
 import { cn } from "@/lib/utils";
 
-const BTN = "inline-flex items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50";
-const BOX = "rounded-lg border border-border/50 px-3 py-2.5";
+const BTN = "inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer disabled:opacity-50";
+const BOX = "rounded bg-layer/50 px-3 py-2.5";
 
 /**
  * 个股页:财报前瞻与复盘。查到的主体变了就重新取(竞态守卫:慢请求回来时已经换了票就丢掉)。
@@ -46,9 +46,9 @@ export function EarningsBriefCard({ symbol, onData }: { symbol: string; onData: 
 
   const up = data?.upcoming;
   const c = data?.consensus;
-  return <GlassCard className="mb-4">
+  return <Panel className="mb-4">
     <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-      <h3 className="flex items-center gap-1.5 text-sm font-semibold"><CalendarClock className="h-4 w-4 text-3" /> 财报前瞻与复盘</h3>
+      <h3 className="flex items-center gap-1.5 text-body font-semibold text-1"><CalendarClock className="h-4 w-4 text-3" /> 财报前瞻与复盘</h3>
       <button type="button" onClick={() => void load(true)} disabled={loading} className={BTN} title="不用缓存,全部重新取">
         <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} /> 重新取
       </button>
@@ -58,28 +58,28 @@ export function EarningsBriefCard({ symbol, onData }: { symbol: string; onData: 
     </p>
 
     {error && <p role="alert" className="mb-3 text-xs alert-error">{error}</p>}
-    {loading && !data && <p role="status" className="py-3 text-sm text-muted-foreground">正在取财报日、预期和日 K…</p>}
+    {loading && !data && <p role="status" className="py-3 text-body text-3">正在取财报日、预期和日 K…</p>}
 
     {data && <>
       {(up || c || data.forecast) && <div className="mb-4 grid gap-3 md:grid-cols-3">
         {up && <div className={BOX}>
-          <p className="text-micro text-muted-foreground">下一份财报</p>
+          <p className="text-micro text-3">下一份财报</p>
           <p className="mt-0.5 text-sm font-medium leading-5">{up.label}</p>
-          <p className="font-mono text-base font-bold tabular-nums">{up.date}</p>
-          {up.days !== null && <p className="text-xs text-muted-foreground">{daysText(up.days)}</p>}
+          <p className="font-mono text-title font-semibold tabular-nums">{up.date}</p>
+          {up.days !== null && <p className="text-caption text-3">{daysText(up.days)}</p>}
           <p className="mt-1 text-micro leading-4 text-muted-foreground">{up.note}</p>
         </div>}
         {c && <div className={BOX}>
-          <p className="text-micro text-muted-foreground">{c.label}</p>
-          <p className="mt-0.5 num text-base font-bold tabular-nums">{c.mean}{c.unit && <span className="ml-1 text-xs font-normal text-muted-foreground">{c.unit}</span>}</p>
+          <p className="text-micro text-3">{c.label}</p>
+          <p className="mt-0.5 num text-title font-semibold tabular-nums">{c.mean}{c.unit && <span className="ml-1 text-xs font-normal text-muted-foreground">{c.unit}</span>}</p>
           <p className="text-xs tabular-nums text-muted-foreground">区间 {consensusRange(c)}</p>
-          {c.dispersion?.status === "ok" && c.dispersion.display && <p className="text-xs text-muted-foreground">最高 ÷ 最低 {c.dispersion.display}(越大分歧越大)</p>}
-          {c.revenue_mean !== null && <p className="text-xs text-muted-foreground">营收预期均值 {amountText(c.revenue_mean, c.unit)}</p>}
+          {c.dispersion?.status === "ok" && c.dispersion.display && <p className="text-caption text-3">最高 ÷ 最低 {c.dispersion.display}(越大分歧越大)</p>}
+          {c.revenue_mean !== null && <p className="text-caption text-3">营收预期均值 {amountText(c.revenue_mean, c.unit)}</p>}
         </div>}
         {data.forecast && <div className={BOX}>
-          <p className="text-micro text-muted-foreground">业绩预告(下一期)</p>
+          <p className="text-micro text-3">业绩预告(下一期)</p>
           <p className="mt-0.5 text-sm leading-5">{forecastText(data.forecast)}</p>
-          <p className="mt-1 text-micro text-muted-foreground">公司自己公布的预告,以公告为准</p>
+          <p className="mt-1 text-micro text-3">公司自己公布的预告,以公告为准</p>
         </div>}
       </div>}
 
@@ -89,17 +89,17 @@ export function EarningsBriefCard({ symbol, onData }: { symbol: string; onData: 
           {/* 最后一列(实际和预期)可以折行;窄屏整表横向滚动 */}
           <table className="w-full min-w-[640px] border-collapse text-sm">
             <thead>
-              <tr className="border-b border-border/60 text-left text-xs text-muted-foreground">
+              <tr className="border-b border-line text-left text-caption text-3">
                 {["报告期", "发布", "反应日", "当天涨跌", "实际和预期"].map((h) => <th key={h} scope="col" className="whitespace-nowrap px-2 py-2 font-normal">{h}</th>)}
               </tr>
             </thead>
             <tbody>
-              {data.history.map((h) => <tr key={h.id} className="border-b border-border/30 last:border-0">
+              {data.history.map((h) => <tr key={h.id} className="border-b border-line last:border-0">
                 <td className="whitespace-nowrap px-2 py-2 align-top font-medium">{h.id}</td>
-                <td className="whitespace-nowrap px-2 py-2 align-top text-xs text-muted-foreground">{publishedText(h, data.market)}</td>
+                <td className="whitespace-nowrap px-2 py-2 align-top text-caption text-3">{publishedText(h, data.market)}</td>
                 <td className="whitespace-nowrap px-2 py-2 align-top num text-xs tabular-nums">
                   {h.reaction_day ?? "—"}
-                  {h.merged.length > 0 && <span className="block font-sans text-micro text-muted-foreground">和 {h.merged.join("、")} 同一天</span>}
+                  {h.merged.length > 0 && <span className="block font-sans text-micro text-3">和 {h.merged.join("、")} 同一天</span>}
                 </td>
                 <td className="whitespace-nowrap px-2 py-2 align-top num tabular-nums" title={h.move?.reason || undefined}>{moveText(h)}</td>
                 <td className="px-2 py-2 align-top text-xs leading-5 text-1">{h.surprise ? surpriseText(h.surprise) : <span className="text-muted-foreground">—</span>}</td>
@@ -108,17 +108,17 @@ export function EarningsBriefCard({ symbol, onData }: { symbol: string; onData: 
           </table>
         </div>
         {data.reaction && <p className="mt-2 text-xs leading-5 text-1">{reactionLine(data.reaction)}</p>}
-        {data.intraday && <p className="mt-1 text-micro text-warning">最近一次的反应日就是今天、还没收盘:涨跌按最新价,收盘后会变。</p>}
+        {data.intraday && <p className="mt-1 text-micro text-warn">最近一次的反应日就是今天、还没收盘:涨跌按最新价,收盘后会变。</p>}
       </>}
 
       {data.gaps.length > 0 && <div className="mt-4">
         <h4 className="mb-1 text-xs font-semibold">没取到的</h4>
-        <ul className="space-y-1 text-xs text-muted-foreground">{data.gaps.map((g) => <li key={g}>{g}</li>)}</ul>
+        <ul className="space-y-1 text-caption text-3">{data.gaps.map((g) => <li key={g}>{g}</li>)}</ul>
       </div>}
       <p className="mt-3 text-micro leading-4 text-2">
         来源:{data.sources.join("、")}{data.fetched_at && <> · 取于 {shortTime(data.fetched_at)}(北京时间){data.cached ? ",用的是缓存" : ""}</>}。
         {MOVE_RULE};财报日以公司公告为准。
       </p>
     </>}
-  </GlassCard>;
+  </Panel>;
 }

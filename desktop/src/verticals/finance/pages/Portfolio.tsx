@@ -248,7 +248,7 @@ export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
   });
 
   const fields = FIELDS_OF[form.type];
-  const input = "rounded-lg border border-border bg-black/20 px-3 py-2 text-sm outline-none focus:border-primary/50";
+  const input = "h-8 rounded border border-line-strong bg-3 px-2.5 text-body text-1 outline-none placeholder:text-3 focus:border-accent";
 
   return (
     <div>
@@ -279,7 +279,7 @@ export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
       </div>
 
       {migration && (
-        <div role="status" className="mb-4 flex items-start gap-2 rounded-lg border border-primary/30 bg-layer p-3 text-xs text-muted-foreground">
+        <div role="status" className="mb-4 flex items-start gap-2 rounded bg-layer px-3 py-2.5 text-caption text-2">
           <Archive className="mt-0.5 h-4 w-4 shrink-0 text-3" />
           <div>
             {migration.migrated.length > 0 && <p>已把 {migration.migrated.length} 条旧持有记录转成「期初持仓」流水，数量和成本照旧；没写建立日期的按今天记，可以删掉重记。</p>}
@@ -297,7 +297,7 @@ export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
       )}
 
       {imported && (
-        <div role="status" className="mb-4 flex items-start gap-2 rounded-lg border border-primary/30 bg-layer p-3 text-xs text-muted-foreground">
+        <div role="status" className="mb-4 flex items-start gap-2 rounded bg-layer px-3 py-2.5 text-caption text-2">
           <Archive className="mt-0.5 h-4 w-4 shrink-0 text-3" />
           <div>
             <p>已从表格导入 {imported.imported} 笔流水，持仓和收益率按新的流水重新算了。</p>
@@ -443,7 +443,7 @@ export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
               <input aria-label="流水日期" value={form.date} onChange={e => set({ date: e.target.value })} placeholder="YYYY-MM-DD" maxLength={10} className={cn(input, "w-36")} />
               <input type="date" aria-label="用日历选择日期" title="用日历选择日期"
                 value={/^\d{4}-\d{2}-\d{2}$/.test(form.date) ? form.date : ""} onChange={e => set({ date: e.target.value })}
-                className="w-10 rounded-lg border border-border bg-black/20 p-2 text-transparent outline-none focus:border-primary/50" />
+                className="h-8 w-10 rounded border border-line-strong bg-3 p-2 text-transparent outline-none focus:border-accent" />
             </div>
           </FormField>
           {fields.map((k) => {
@@ -481,7 +481,7 @@ export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
       )}
 
       {/* 持仓表 */}
-      <GlassCard glow>
+      <GlassCard>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <h3 className="font-semibold">持仓明细</h3>
@@ -502,7 +502,7 @@ export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
           </div>
         </div>
         {issues.length > 0 && (
-          <div role="alert" className="mb-3 rounded-lg border border-primary/30 bg-layer p-3 text-xs">
+          <div role="alert" className="mb-3 rounded bg-layer px-3 py-2.5 text-caption">
             <p className="font-medium text-1">有 {issues.length} 笔流水数据不对，没参与计算。跳过的卖出会让之后的持有数偏大，请先改好（删掉重记）。</p>
             <ul className="mt-1.5 space-y-0.5 text-muted-foreground">
               {issues.map((i) => <li key={i.id}><span className="font-mono">{i.date || "无日期"}</span> · {TRADE_TYPE_LABELS[i.type as TradeType] ?? i.type} · {nameOf(i.symbol) || i.symbol}：{show(i.why)}</li>)}
@@ -567,7 +567,7 @@ export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
       <div className="mb-2 flex items-center justify-between">
         <h3 className="text-sm font-semibold text-muted-foreground">交易流水（{trades.length} 笔）</h3>
         {trades.length > TRADES_SHOWN && (
-          <button onClick={() => setAllTrades((v) => !v)} className="text-xs text-primary">{allTrades ? `只看最近 ${TRADES_SHOWN} 笔` : `显示全部 ${trades.length} 笔`}</button>
+          <button onClick={() => setAllTrades((v) => !v)} className="text-xs text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">{allTrades ? `只看最近 ${TRADES_SHOWN} 笔` : `显示全部 ${trades.length} 笔`}</button>
         )}
       </div>
       <GlassCard className="mb-4">

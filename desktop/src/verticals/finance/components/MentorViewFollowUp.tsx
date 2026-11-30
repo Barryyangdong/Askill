@@ -44,14 +44,14 @@ export function MentorViewFollowUp({view, date}: {view: PersonView; date: string
     <h3>追问本版观点</h3>
     {ready ? <form className="relative grid gap-2" onSubmit={submit}>
       <label className="sr-only" htmlFor="mentor-view-question">关于此人物和截面的问题</label>
-      <textarea id="mentor-view-question" className="w-full rounded border border-border bg-background p-2 text-sm"
+      <textarea id="mentor-view-question" className="w-full rounded border border-line-strong bg-selected p-2 text-sm"
         rows={2} maxLength={1200} disabled={busy} value={question}
         placeholder="为什么把这个方向放在备选？什么变化会让判断失效？"
         onChange={event => {setQuestion(event.target.value); setReply(undefined); setError('');}}/>
       <button className="mentor-button justify-self-start" disabled={busy || !question.trim()}>
         {busy ? '正在核对本版依据…' : '提问'}
       </button>
-    </form> : <p><Link className="text-primary underline" to="/settings">接入 AI</Link> 后可针对本版行情与人物依据提问。</p>}
+    </form> : <p><Link className="text-2 underline underline-offset-2 hover:text-1" to="/settings">接入 AI</Link> 后可针对本版行情与人物依据提问。</p>}
     {error && <p role="alert">{error}</p>}
     {reply && <div aria-live="polite"><p>{reply.answer}</p><details>
       <summary>本次回答引用的依据</summary><div className="mv-evidence">

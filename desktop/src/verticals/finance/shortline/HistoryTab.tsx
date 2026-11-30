@@ -27,8 +27,8 @@ export function deltaText(delta: number, kind: ReadingKind, unit: string): strin
   return `${sign}${Number.isInteger(a) ? a : a.toFixed(1)}${unit}`;
 }
 
-const hot = (hotter: boolean) => (hotter ? "text-danger" : "text-success");
-const hotBadge = (hotter: boolean) => (hotter ? "bg-danger/15 text-danger" : "bg-success/15 text-success");
+const hot = (hotter: boolean) => (hotter ? "text-up" : "text-down");
+const hotBadge = (hotter: boolean) => (hotter ? "bg-up/15 text-up" : "bg-down/15 text-down");
 
 function StatsView({ c }: { c: HistoryContext }) {
   const items = c.available ? safeArray<ContextItem>(c.items).filter((it) => finite(it.value) != null) : [];
@@ -47,18 +47,18 @@ function StatsView({ c }: { c: HistoryContext }) {
         <>
           <div className="space-y-1.5">
             {items.map((it) => (
-              <div key={it.key} className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-                <span className="w-28 shrink-0 text-muted-foreground">{it.label}</span>
-                <span className="w-16 font-bold">{reading(it.value, it.kind, it.unit)}</span>
+              <div key={it.key} className="num flex flex-wrap items-center gap-2 text-caption">
+                <span className="w-28 shrink-0 text-2">{it.label}</span>
+                <span className="w-16 font-semibold text-1">{reading(it.value, it.kind, it.unit)}</span>
                 {it.percentile != null ? (
                   <>
-                    <span className="relative h-1.5 w-24 overflow-hidden rounded-xs bg-muted">
+                    <span className="relative h-1 w-24 overflow-hidden rounded-xs bg-layer">
                       <span className={cn("absolute inset-y-0 left-0 rounded-xs",
-                        it.extreme === "偏热" ? "bg-danger" : it.extreme === "偏冷" ? "bg-success" : "bg-primary/60")}
+                        it.extreme === "偏热" ? "bg-up" : it.extreme === "偏冷" ? "bg-down" : "bg-flat")}
                         style={{ width: `${Math.max(2, Math.min(100, it.percentile * 100))}%` }} />
                     </span>
-                    <span className="w-10 text-muted-foreground">{Math.round(it.percentile * 100)}%</span>
-                    {it.extreme && <span className={cn("rounded px-1.5 py-0.5 text-micro font-bold", hotBadge(it.extreme === "偏热"))}>{it.extreme}</span>}
+                    <span className="w-10 text-2">{Math.round(it.percentile * 100)}%</span>
+                    {it.extreme && <span className={cn("rounded-xs px-1.5 py-0.5 text-micro font-medium", hotBadge(it.extreme === "偏热"))}>{it.extreme}</span>}
                     {it.hist_median != null && <span className="text-micro text-3">历史中位 {reading(it.hist_median, it.kind, it.unit)}</span>}
                   </>
                 ) : (
@@ -67,8 +67,8 @@ function StatsView({ c }: { c: HistoryContext }) {
               </div>
             ))}
           </div>
-          <p className="mt-2 border-t border-border pt-2 text-micro text-muted-foreground">
-            对比复盘日之前的 <b className="text-foreground">{c.sample_days}</b> 个交易日
+          <p className="mt-2 border-t border-line pt-2 text-micro text-3">
+            对比复盘日之前的 <b className="num font-medium text-1">{c.sample_days}</b> 个交易日
             {ranked ? ` · 可计算分位的 ${ranked} 项中，${c.extreme_count} 项偏热或偏冷` : " · 样本不足，暂时无法判断历史位置"}
             {c.sample_days < 30 && " · 样本还短,现在的分位仅供粗判"}
           </p>
@@ -94,17 +94,17 @@ function DiffView({ d }: { d: HistoryDiff }) {
       reason={d.available ? undefined : d.reason}
     >
       {d.available && (changes.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{comparisonSummary(d)}</p>
+        <p className="text-body text-3">{comparisonSummary(d)}</p>
       ) : (
         <div className="space-y-1.5">
           {changes.map((c) => (
-            <div key={c.key} className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-              <span className="w-28 shrink-0 text-muted-foreground">{c.label}</span>
+            <div key={c.key} className="num flex flex-wrap items-center gap-2 text-caption">
+              <span className="w-28 shrink-0 text-2">{c.label}</span>
               <span className="text-2">{reading(c.prev, c.kind, c.unit)}</span>
-              <span className={cn("font-bold", hot(c.hotter))}>{c.delta > 0 ? "↑" : "↓"}</span>
-              <span className="font-bold">{reading(c.cur, c.kind, c.unit)}</span>
-              <span className="text-micro text-muted-foreground">({deltaText(c.delta, c.kind, c.unit)})</span>
-              <span className={cn("rounded px-1.5 py-0.5 text-micro font-bold", hotBadge(c.hotter))}>{c.hotter ? "转热" : "转冷"}</span>
+              <span className={cn("font-semibold", hot(c.hotter))}>{c.delta > 0 ? "↑" : "↓"}</span>
+              <span className="font-semibold text-1">{reading(c.cur, c.kind, c.unit)}</span>
+              <span className="text-micro text-3">({deltaText(c.delta, c.kind, c.unit)})</span>
+              <span className={cn("rounded-xs px-1.5 py-0.5 text-micro font-medium", hotBadge(c.hotter))}>{c.hotter ? "转热" : "转冷"}</span>
             </div>
           ))}
           {comparisonSummary(d) && <p className="mt-2 text-micro text-3">{comparisonSummary(d)}</p>}
@@ -134,27 +134,27 @@ function SeriesTable({ r }: { r: HistoryResult }) {
   return (
     <Section icon={Table2} title="逐日读数" hint="从新到旧。取不到的日子写原因、不填 0;没收盘的日子数字还会变。">
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[640px] text-xs tabular-nums">
+        <table className="num w-full min-w-[640px] text-caption">
           <thead>
-            <tr className="border-b border-border/60 text-micro text-muted-foreground">
+            <tr className="border-b border-line text-micro text-3">
               <th className="py-1.5 pr-3 text-left font-medium">日期</th>
               {readings.map((x) => <th key={x.key} className="px-2 py-1.5 text-right font-medium">{x.label}</th>)}
             </tr>
           </thead>
           <tbody>
             {lines.map((ln) => ln.kind === "gap" ? (
-              <tr key={`gap-${ln.to}`} className="border-b border-border/40 text-2">
+              <tr key={`gap-${ln.to}`} className="border-b border-line text-3">
                 <td className="py-1.5 pr-3">{ln.count > 1 ? `${ln.from} ~ ${ln.to}` : ln.to}</td>
                 <td colSpan={readings.length} className="px-2 py-1.5 text-micro">
                   {ln.count > 1 ? `${ln.count} 个交易日` : ""}没取到{ln.note ? `:${ln.note}` : ""}
                 </td>
               </tr>
             ) : (
-              <tr key={ln.row.date} className={cn("border-b border-border/40 last:border-0", ln.row.date === r.date && "bg-layer")}>
-                <td className="py-1.5 pr-3 text-muted-foreground">
-                  <JourneyLink context={{date:r.date}} to={`/shortline?date=${encodeURIComponent(ln.row.date)}`} className="text-primary hover:underline" aria-label={`复盘 ${ln.row.date}`}>{ln.row.date}</JourneyLink>
-                  {ln.row.settled === false && <span className="ml-1 text-micro text-warning">未收盘</span>}
-                  {ln.row.status === "partial" && <span className="ml-1 text-micro text-warning" title={ln.row.note}>部分</span>}
+              <tr key={ln.row.date} className={cn("border-b border-line last:border-0", ln.row.date === r.date && "bg-layer")}>
+                <td className="py-1.5 pr-3 font-mono text-2">
+                  <JourneyLink context={{date:r.date}} to={`/shortline?date=${encodeURIComponent(ln.row.date)}`} className="text-1 underline-offset-2 hover:underline" aria-label={`复盘 ${ln.row.date}`}>{ln.row.date}</JourneyLink>
+                  {ln.row.settled === false && <span className="ml-1 font-sans text-micro text-warn">未收盘</span>}
+                  {ln.row.status === "partial" && <span className="ml-1 font-sans text-micro text-warn" title={ln.row.note}>部分</span>}
                 </td>
                 {readings.map((x) => {
                   const v = finite(ln.row.values?.[x.key]);
@@ -218,7 +218,7 @@ export function HistoryTab({ day, refreshNonce, onBusy }: ViewTabProps) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">六项读数在近 {days} 个交易日里的位置和走势</p>
+        <p className="text-caption text-3">六项读数在近 {days} 个交易日里的位置和走势</p>
         <WindowPicker value={days} options={HISTORY_WINDOWS} onChange={setDays} label="情绪历史看多少个交易日" />
       </div>
       <ViewSlot st={st} label="情绪历史" slow="第一次取要逐日拉东财数据,可能要几十秒">{(d) => <HistoryView r={d} />}</ViewSlot>

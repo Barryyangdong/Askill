@@ -23,17 +23,17 @@ export function PlayerPublicCatalog() {
   }
   return <div className="space-y-2 text-xs">
     <div className="flex flex-wrap items-center gap-3">
-      <button type="button" className="rounded-md border border-border px-3 py-1.5 hover:bg-muted disabled:opacity-50" disabled={loading} onClick={load}>
+      <button type="button" className="inline-flex h-7 items-center rounded border border-line-strong px-3 font-medium hover:bg-layer disabled:opacity-50" disabled={loading} onClick={load}>
         {loading ? '正在读取赛事目录…' : catalog ? '刷新公开赛事目录' : '读取公开赛事目录'}
       </button>
-      <a className="text-primary hover:underline" href="https://www.tgb.cn/spmatch/index/" target="_blank" rel="noreferrer">全部比赛 ↗</a>
+      <a className="text-2 underline-offset-2 hover:text-1 hover:underline" href="https://www.tgb.cn/spmatch/index/" target="_blank" rel="noreferrer">全部比赛 ↗</a>
     </div>
     {error && <p role="alert" className="text-destructive err-icon">{error}</p>}
     {catalog && <div className="overflow-x-auto"><table className="w-full text-left tabular-nums">
       <caption className="py-1 text-left text-muted-foreground">淘股吧首页公开赛事 · {new Date(catalog.fetchedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})} 读取</caption>
       <thead className="text-muted-foreground"><tr>{['比赛','赛事标识','主办方','参赛人数'].map(label=><th className="p-2 font-medium" key={label}>{label}</th>)}</tr></thead>
-      <tbody>{catalog.rows.map(row=><tr key={row.matchId} className="border-t border-border">
-        <td className="p-2"><a className="text-primary hover:underline" href={row.url} target="_blank" rel="noreferrer">{row.name} ↗</a></td>
+      <tbody>{catalog.rows.map(row=><tr key={row.matchId} className="border-t border-line">
+        <td className="p-2"><a className="text-2 underline-offset-2 hover:text-1 hover:underline" href={row.url} target="_blank" rel="noreferrer">{row.name} ↗</a></td>
         <td className="p-2">{row.matchId}</td><td className="p-2">{row.organizer ?? '—'}</td><td className="p-2">{row.players ?? '—'}</td>
       </tr>)}</tbody>
     </table></div>}

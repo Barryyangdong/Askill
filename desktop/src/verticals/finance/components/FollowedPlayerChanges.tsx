@@ -22,8 +22,8 @@ export function FollowedPlayerChanges({analysis:a,followed,revision,select}:{ana
     <ul className="max-h-80 overflow-auto">{a.players.filter(p=>followed.has(p.id)).map(p=>{
       const fact=changes.get(p.id);
       const group=a.groups.top.ids.includes(p.id)?"领先组":a.groups.bottom.ids.includes(p.id)?"落后组":a.groupReason?"分组待定":"未在首尾组";
-      return <li key={p.id} className="space-y-1 border-t border-border py-2 text-xs">
-        <button className="text-sm text-primary" onClick={()=>select(p.id)}>{p.name} →</button>
+      return <li key={p.id} className="space-y-1 border-t border-line py-2 text-xs">
+        <button className="text-sm text-2 underline-offset-2 hover:text-1 hover:underline" onClick={()=>select(p.id)}>{p.name} →</button>
         <span> · {group} · {reportLabels[p.state]} · {holdingsLabels[p.holdingsState]}</span>
         <p>{p.migration==="new"?"新晋领先组 · ":p.migration==="out"?"跌出领先组 · ":p.migration==="stayed"?"留在领先组 · ":""}
           {fact?[fact.added.length?"新增持有 "+fact.added.map(stockTitle).join("、"):"",fact.exited.length?"退出持有 "+fact.exited.map(stockTitle).join("、"):""].filter(Boolean).join("；"):

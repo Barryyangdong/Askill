@@ -26,7 +26,7 @@ export function VisibleStandings({day, initiallyOpen=false}: {day: VisibleDay; i
   const distributions = useMemo(() => visibleDistributions(rows ?? []), [rows]);
   const list = useMemo(() => visiblePlayerList(rows ?? [], search, sort), [rows, search, sort]);
   const pages = Math.max(1, Math.ceil(list.length / 50)), current = Math.min(page, pages - 1);
-  return <details open={open} className="group/standings border-t border-border text-sm" onToggle={e => setOpen(e.currentTarget.open)}>
+  return <details open={open} className="group/standings border-t border-line text-sm" onToggle={e => setOpen(e.currentTarget.open)}>
     <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 py-3 [&::-webkit-details-marker]:hidden">
       <span className="text-base font-semibold">官网可见榜单</span>
       <time dateTime={day.day} className="tabular-nums text-muted-foreground">{day.day}</time>
@@ -40,11 +40,11 @@ export function VisibleStandings({day, initiallyOpen=false}: {day: VisibleDay; i
       <div className="player-distributions"><div className="distribution-pair">{distributions.map(({title,labels,counts}) =>
         <PlayerDistribution key={title} title={title} population={rows.length} rows={labels.map((label,i)=>({label,count:counts[i]!}))}/>
       )}</div><p className="mt-3 text-xs text-muted-foreground">统计包含官网沿用值。</p></div>
-      <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4"><h3 className="mr-auto text-base font-semibold">选手名单</h3><input aria-label="搜索公开榜选手" placeholder="搜索选手名称或 ID" className={playerControl} value={search} onChange={e => {setSearch(e.target.value);setPage(0);}}/>
+      <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4"><h3 className="mr-auto text-base font-semibold">选手名单</h3><input aria-label="搜索公开榜选手" placeholder="搜索选手名称或 ID" className={playerControl} value={search} onChange={e => {setSearch(e.target.value);setPage(0);}}/>
         <select aria-label="公开榜排序" className={playerControl} value={sort} onChange={e => {setSort(e.target.value as keyof typeof sortLabels);setPage(0);}}>
           {Object.entries(sortLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></div>
       {list.length ? <div className="overflow-x-auto"><table aria-label="官网选手名单" className="w-full whitespace-nowrap text-left text-sm tabular-nums [&_th]:px-2 [&_td]:px-2 [&_td]:py-2 [&_th]:font-medium [&_th]:text-muted-foreground [&_thead]:text-xs [&_tr>:nth-child(3)]:text-right [&_tr>:nth-child(4)]:text-right [&_tr>:nth-child(5)]:text-right"><thead><tr>{["总排名","选手","累计收益","当日收益","仓位","可见持仓"].map(h => <th scope="col" key={h} className="py-2">{h}</th>)}</tr></thead><tbody>
-        {list.slice(current*50,(current+1)*50).map(p => <tr key={p.id} className="border-t border-border"><td className="p-2">{p.rank ?? "—"}</td><td>{p.name}</td><td>{ratio(p.totalReturn)}</td><td>{ratio(p.dayReturn)}</td><td>{ratio(p.exposure)}</td><td>{visibleHoldings(p)}</td></tr>)}
+        {list.slice(current*50,(current+1)*50).map(p => <tr key={p.id} className="border-t border-line"><td className="p-2">{p.rank ?? "—"}</td><td>{p.name}</td><td>{ratio(p.totalReturn)}</td><td>{ratio(p.dayReturn)}</td><td>{ratio(p.exposure)}</td><td>{visibleHoldings(p)}</td></tr>)}
       </tbody></table></div> : <p role="status">没有匹配的选手。</p>}
       <div className="flex items-center justify-end gap-2 text-xs">{list.length} 条{pages>1 && <><button className={playerControl} disabled={!current} onClick={() => setPage(current-1)}>上一页</button>{current+1} / {pages}<button className={playerControl} disabled={current+1>=pages} onClick={() => setPage(current+1)}>下一页</button></>}</div>
     </div>}

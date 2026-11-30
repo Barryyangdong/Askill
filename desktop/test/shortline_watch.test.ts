@@ -177,9 +177,9 @@ test("竞价与盘中路径:时点状态、09:25 竞价强弱、路径表(09:25 
     assert.match(t, /最高标\(9 板\)· 客观读数 新华传媒 600825 · 出版 \+10\.00%/);
     assert.match(t, /09:25 09:25:20 \+1\.20% \+1\.50% 高开 60% 3 42\/43 — — — — — —/, "竞价那行没有全市场家数");
     assert.match(t, /10:00 10:00:20 -0\.80% -0\.50% 红盘 60% 3 30\/43 52 13 4 10板 80% 25%/);
-    assert.match(html, /text-warning">30\/43</, "样本不到八成标黄");
-    assert.match(html, /\+1\.20%<\/div><div class="[^"]*bg-danger\/60/, "正的路径柱红");
-    assert.match(html, /-0\.80%<\/div><div class="[^"]*bg-success\/60/, "负的路径柱绿");
+    assert.match(html, /text-warn">30\/43</, "样本不到八成标黄");
+    assert.match(html, /\+1\.20%<\/div><div class="[^"]*bg-up\/60/, "正的路径柱红");
+    assert.match(html, /-0\.80%<\/div><div class="[^"]*bg-down\/60/, "负的路径柱绿");
     assert.match(t, /涨停家数 预期走高 昨天 69家 · 主线还在 10:00 52家 走低 暂不成立/);
     assert.match(t, /赚钱效应 预期走高 昨天 \+1\.95% 09:25 \+1\.20% 判不了/);
     assert.match(t, /题材集中度 .*这项只在收盘后才有读数,盘中不判断/);

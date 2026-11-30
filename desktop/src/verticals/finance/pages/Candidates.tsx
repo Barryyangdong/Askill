@@ -20,7 +20,7 @@ import { PRESETS_KEY, parsePresets } from "@/lib/candidatePresets";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 
 const BTN = "inline-flex items-center gap-1.5 rounded-lg border border-border/60 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50";
-const INPUT = "w-full min-w-0 rounded-lg border border-border bg-background/60 px-2.5 py-1.5 text-sm tabular-nums";
+const INPUT = "num h-8 w-full min-w-0 rounded border border-line-strong bg-3 px-2.5 text-body text-1 outline-none placeholder:text-3 focus:border-accent";
 const FORM_KEY = "vr-candidates-form";
 const LEDGER_LINK: Record<string, { to: string; label: string }> = { watch: { to: "/my-stocks?tab=watch", label: "自选股" }, position: { to: "/my-stocks?tab=hold", label: "我的持仓" } };
 
@@ -137,7 +137,7 @@ export function Candidates() {
         <FormToolbar>
           <FormField label="范围">
             <select aria-label="候选范围" value={form.universe} onChange={(e) => update({ ...form, universe: e.target.value as UniverseId })}
-              className="rounded-lg border border-border bg-background/60 px-3 py-2 text-sm">
+              className="h-8 rounded border border-line-strong bg-3 px-2.5 text-body text-1 outline-none placeholder:text-3 focus:border-accent">
               {UNIVERSES.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
             </select>
           </FormField>
@@ -189,7 +189,7 @@ export function Candidates() {
         {rows.length === 0
           ? <p className="py-6 text-center text-sm text-muted-foreground">
             {data.universe.size > 0 ? "这一组没有。" : `${data.universe.label}里没有可以核对的 A 股。`}
-            {data.universe.size === 0 && LEDGER_LINK[data.universe.id] && <>可以先去 <Link to={LEDGER_LINK[data.universe.id]!.to} className="text-primary hover:underline">{LEDGER_LINK[data.universe.id]!.label}</Link> 加几只。</>}
+            {data.universe.size === 0 && LEDGER_LINK[data.universe.id] && <>可以先去 <Link to={LEDGER_LINK[data.universe.id]!.to} className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">{LEDGER_LINK[data.universe.id]!.label}</Link> 加几只。</>}
             {data.gaps.length ? "下面有没取到的,请一并看。" : ""}
           </p>
           : <div className="-mx-2 overflow-x-auto">
@@ -207,7 +207,7 @@ export function Candidates() {
                   <td className="px-3 py-2 align-top font-mono text-xs">{r.symbol}</td>
                   <td className="whitespace-nowrap px-3 py-2 align-top">{r.name || "—"}</td>
                   {data.conditions.map((c) => <CheckCell key={c.id} c={r.checks.find((x) => x.id === c.id)} />)}
-                  <td className="px-3 py-2 align-top"><Link to={`/research?symbol=${encodeURIComponent(r.symbol)}`} className="whitespace-nowrap text-xs text-primary hover:underline">去研究</Link></td>
+                  <td className="px-3 py-2 align-top"><Link to={`/research?symbol=${encodeURIComponent(r.symbol)}`} className="whitespace-nowrap text-xs text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">去研究</Link></td>
                 </tr>)}
               </tbody>
             </table>

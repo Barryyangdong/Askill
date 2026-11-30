@@ -7,6 +7,9 @@ import { useState } from "react";
 import { Database, Landmark, Shuffle, Trash2 } from "lucide-react";
 import { backend } from "@/lib/backend";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/Button";
+
+const FIELD = "h-7 rounded border border-line-strong bg-selected px-2 text-caption text-1";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { cleanReason } from "./api";
 import { Section } from "./FactsPanels";
@@ -31,9 +34,9 @@ function ShiftView({ r }: { r: StructureResult }) {
       caliber={`两个窗口各取逐日读数的中位数来比(一两天涨停潮或大面就能把均值拉飞)。\n占比类读数变动超过 ${Math.round(th.share_abs * 100)} 个百分点、家数类变动超过 ${Math.round(th.count_rel * 100)}% 才算「明显移位」;每个窗口至少要 ${th.min_days} 天才比。\n移位只说明结构变了,不说明为什么 —— 先看下面的字段清单和制度事件。`}
       available={st.available} reason={st.reason ?? undefined}>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[420px] text-xs tabular-nums">
+        <table className="num w-full min-w-[420px] text-caption">
           <thead>
-            <tr className="border-b border-border/60 text-micro text-muted-foreground">
+            <tr className="border-b border-line text-micro text-3">
               <th className="py-1.5 pr-3 text-left font-medium">读数</th>
               <th className="px-2 py-1.5 text-right font-medium">最近(日中位)</th>
               <th className="px-2 py-1.5 text-right font-medium">之前(日中位)</th>
@@ -42,11 +45,11 @@ function ShiftView({ r }: { r: StructureResult }) {
           </thead>
           <tbody>
             {safeArray<MetricShift>(st.metrics).map((m) => (
-              <tr key={m.metric} className="border-b border-border/40 last:border-0">
-                <td className="py-1.5 pr-3 text-muted-foreground">{m.label}</td>
-                <td className="px-2 py-1.5 text-right font-semibold">{shiftVal(m, m.recent)}</td>
-                <td className="px-2 py-1.5 text-right text-muted-foreground">{shiftVal(m, m.prior)}</td>
-                <td className={cn("px-2 py-1.5", m.shifted ? "text-warning" : "text-muted-foreground")}>
+              <tr key={m.metric} className="border-b border-line last:border-0">
+                <td className="py-1.5 pr-3 text-2">{m.label}</td>
+                <td className="px-2 py-1.5 text-right font-semibold text-1">{shiftVal(m, m.recent)}</td>
+                <td className="px-2 py-1.5 text-right text-2">{shiftVal(m, m.prior)}</td>
+                <td className={cn("px-2 py-1.5", m.shifted ? "text-warn" : "text-3")}>
                   {m.shifted ? "明显移位" : "稳定"}
                   {shiftDelta(m) && ` (${shiftDelta(m)})`}
                 </td>
@@ -55,7 +58,7 @@ function ShiftView({ r }: { r: StructureResult }) {
           </tbody>
         </table>
       </div>
-      {safeArray<string>(st.skipped).length > 0 && <p className="mt-1 text-micro text-muted-foreground">没比的:{st.skipped.join("、")}</p>}
+      {safeArray<string>(st.skipped).length > 0 && <p className="mt-1 text-micro text-3">没比的:{st.skipped.join("、")}</p>}
     </Section>
   );
 }
@@ -65,23 +68,23 @@ function DriftView({ r }: { r: StructureResult }) {
   return (
     <Section icon={Database} title="数据源字段有没有变"
       hint="数据源改字段会在派生曲线上造出一个假断点,跟市场无关。这里按天比对东财几张池返回的字段清单。">
-      {pools.length === 0 ? <p className="text-sm text-muted-foreground">还没有可比对的字段记录。</p> : (
+      {pools.length === 0 ? <p className="text-body text-3">还没有可比对的字段记录。</p> : (
         <div className="space-y-2">
           {pools.map((p) => (
-            <div key={p.pool} className="text-xs">
+            <div key={p.pool} className="text-caption">
               <div className="flex flex-wrap items-center gap-2">
-                <b>{p.label}</b>
-                <span className={cn("rounded px-1.5 py-0.5 text-micro font-bold",
-                  !p.detectable ? "bg-muted text-muted-foreground" : p.changed ? "bg-warning/15 text-warning" : "bg-muted text-2")}>
+                <b className="font-medium text-1">{p.label}</b>
+                <span className={cn("rounded-xs px-1.5 py-0.5 text-micro font-medium",
+                  !p.detectable ? "bg-layer text-3" : p.changed ? "border border-warn/60 text-warn" : "bg-layer text-2")}>
                   {!p.detectable ? "判断不了" : p.changed ? "字段变过" : "稳定"}
                 </span>
-                <span className="text-micro text-muted-foreground">{p.days} 天</span>
+                <span className="num text-micro text-3">{p.days} 天</span>
               </div>
               {p.changed && (
-                <ul className="ml-3 mt-0.5 space-y-0.5 text-micro text-muted-foreground">
+                <ul className="ml-3 mt-0.5 space-y-0.5 text-micro text-3">
                   {safeArray<PoolDrift["versions"][number]>(p.versions).map((v) => <li key={v.since}>{v.since} ~ {v.until}:{v.count ?? "—"} 个字段</li>)}
-                  {!!p.added?.length && <li className="text-warning">新增:{p.added.join("、")}</li>}
-                  {!!p.removed?.length && <li className="text-warning">去掉:{p.removed.join("、")}</li>}
+                  {!!p.added?.length && <li className="text-warn">新增:{p.added.join("、")}</li>}
+                  {!!p.removed?.length && <li className="text-warn">去掉:{p.removed.join("、")}</li>}
                 </ul>
               )}
               {p.note && <p className="text-micro text-2">{p.note}</p>}
@@ -127,39 +130,38 @@ function RegimeView({ r, onChanged }: { r: StructureResult; onChanged: () => voi
 
   return (
     <Section icon={Landmark} title="制度事件" hint={plain(r.regime_note)}>
-      {events.length === 0 ? <p className="text-sm text-muted-foreground">还没登记。涨跌幅改制、号段启用、连板口径变化这类规则变化,在这里记一笔。</p> : (
+      {events.length === 0 ? <p className="text-body text-3">还没登记。涨跌幅改制、号段启用、连板口径变化这类规则变化,在这里记一笔。</p> : (
         <ul className="space-y-1.5">
           {events.map((e) => (
-            <li key={e.id} className="flex items-start gap-2 text-xs">
-              <span className="w-24 shrink-0 tabular-nums text-muted-foreground">{e.date}</span>
+            <li key={e.id} className="flex items-start gap-2 text-caption">
+              <span className="w-24 shrink-0 font-mono text-3">{e.date}</span>
               <span className="min-w-0 flex-1">
                 <b>{e.title}</b>
-                {e.upcoming && <span className="ml-1.5 rounded bg-info/15 px-1.5 py-0.5 text-micro font-bold text-info">还没施行</span>}
-                {e.note && <span className="block text-micro text-muted-foreground">{e.note}</span>}
+                {e.upcoming && <span className="ml-1.5 rounded-xs border border-line-strong px-1.5 py-0.5 text-micro font-medium text-2">还没施行</span>}
+                {e.note && <span className="block text-micro text-3">{e.note}</span>}
               </span>
               {confirming === e.id ? (
                 <span className="flex shrink-0 items-center gap-1 text-micro">
-                  <button type="button" onClick={() => remove(e.id)} disabled={busy} className="rounded bg-destructive/15 px-1.5 py-0.5 text-destructive hover:bg-destructive/25">确认删除</button>
-                  <button type="button" onClick={() => setConfirming(null)} className="rounded px-1.5 py-0.5 text-muted-foreground hover:text-foreground">取消</button>
+                  <button type="button" onClick={() => remove(e.id)} disabled={busy} className="rounded border border-error/50 px-1.5 py-0.5 text-error hover:bg-error/10">确认删除</button>
+                  <button type="button" onClick={() => setConfirming(null)} className="rounded px-1.5 py-0.5 text-2 hover:text-1">取消</button>
                 </span>
               ) : (
                 <button type="button" aria-label={`删除制度事件:${e.title}`} onClick={() => setConfirming(e.id)} disabled={busy}
-                  className="shrink-0 rounded p-1 text-3 hover:text-foreground"><Trash2 className="h-3.5 w-3.5" /></button>
+                  className="shrink-0 rounded p-1 text-3 hover:text-1"><Trash2 className="h-3.5 w-3.5" /></button>
               )}
             </li>
           ))}
         </ul>
       )}
-      <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-dashed border-border pt-3">
+      <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-line pt-3">
         <input type="date" aria-label="制度事件的日期" value={date} onChange={(e) => setDate(e.target.value)}
-          className="rounded border border-border bg-card px-2 py-1 text-xs [color-scheme:dark]" />
+          className={cn(FIELD, "font-mono [color-scheme:dark]")} />
         <input aria-label="制度事件的标题" value={title} maxLength={120} placeholder="改了什么(如:创业板涨跌幅改为 20%)" onChange={(e) => setTitle(e.target.value)}
-          className="min-w-[14rem] flex-1 rounded border border-border bg-card px-2 py-1 text-xs" />
+          className={cn(FIELD, "min-w-[14rem] flex-1")} />
         <input aria-label="制度事件的备注" value={note} maxLength={500} placeholder="备注(可选)" onChange={(e) => setNote(e.target.value)}
-          className="min-w-[10rem] flex-1 rounded border border-border bg-card px-2 py-1 text-xs" />
-        <button type="button" onClick={add} disabled={!canAdd}
-          className="rounded bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-40">登记</button>
-        {msg && <span role="status" className={cn("text-xs", msg.ok ? "text-muted-foreground" : "text-destructive")}>{msg.text}</span>}
+          className={cn(FIELD, "min-w-[10rem] flex-1")} />
+        <Button size="sm" variant="primary" onClick={add} disabled={!canAdd}>登记</Button>
+        {msg && <span role="status" className={cn("text-caption", msg.ok ? "text-2" : "err-icon text-error")}>{msg.text}</span>}
       </div>
       <p className="mt-1 text-micro text-3">日期可以是周末(规则常在周末公布),也可以是还没到的施行日。</p>
     </Section>
@@ -182,9 +184,9 @@ export function structureSummary(r: StructureResult): string {
 export function StructureView({ r, onChanged }: { r: StructureResult; onChanged: () => void }) {
   return (
     <div className="space-y-4">
-      <div className={cn("rounded-lg border px-3 py-2 text-xs leading-relaxed",
-        safeArray(r.structure.shifted).length || safeArray(r.field_changed).length ? "border-warning/40 bg-warning/10 text-warning" : "border-border bg-muted/20 text-muted-foreground")}>
-        <p><b className="text-foreground">{plain(r.summary)}</b></p>
+      <div className={cn("text-caption leading-relaxed",
+        safeArray(r.structure.shifted).length || safeArray(r.field_changed).length ? "alert-warn text-2" : "panel px-4 py-3 text-2")}>
+        <p><b className="text-body font-semibold text-1">{plain(r.summary)}</b></p>
         <p className="mt-0.5">{plain(r.note)}</p>
       </div>
       <div className="grid gap-4 xl:grid-cols-2">

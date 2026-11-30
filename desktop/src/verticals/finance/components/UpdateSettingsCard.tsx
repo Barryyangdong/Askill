@@ -47,7 +47,7 @@ export function UpdateSettingsCard() {
           {info.update_available && info.latest && (
             <p className="mt-1 text-xs">
               {upgradeSteps(info.install)}{" "}
-              <a href={info.latest.url} target="_blank" rel="noreferrer" className="text-primary hover:underline">看看更新了什么</a>
+              <a href={info.latest.url} target="_blank" rel="noreferrer" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">看看更新了什么</a>
             </p>
           )}
           <div className="mt-3 flex flex-wrap gap-2 text-xs">

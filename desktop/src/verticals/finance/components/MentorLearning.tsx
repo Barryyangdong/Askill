@@ -4,9 +4,9 @@ import { caseObservation, profileCoverage } from "./mentorProfile";
 import { ArchiveLink, ForumPractice } from "./MentorArchive";
 import { mentorApi, type Example, type Lesson, type Method, type Profile, type Today } from "@/lib/distillation";
 
-const panel = "space-y-3 rounded-lg border border-border bg-card p-4 sm:p-5";
+const panel = "space-y-3 panel p-4";
 const sub = "text-sm leading-6 text-muted-foreground";
-const button = "rounded border border-border bg-background px-3 py-2 text-sm hover:border-line-strong disabled:opacity-50";
+const button = "inline-flex min-h-7 items-center rounded border border-line-strong px-3 py-1 text-body font-medium text-1 transition-colors hover:bg-layer disabled:opacity-50";
 
 export function HistoricalScene({ lesson }: { lesson: Lesson }) {
   const { scene, market } = lesson;
@@ -31,7 +31,7 @@ export function HistoricalScene({ lesson }: { lesson: Lesson }) {
       {["上证指数","市场广度","强弱反馈","接力梯队"].map(group => {
         const metrics = scene.metrics.filter(m => groupFor(m.key) === group);
         if (!metrics.length) return null;
-        return <article key={group} className="rounded border border-border p-3">
+        return <article key={group} className="rounded bg-layer p-3">
           <h4 className="mb-2 font-semibold">{group}</h4>
           {group === "上证指数" && <dl className="grid grid-cols-2 gap-2 text-sm">{metrics.map(m =>
             <div key={m.key}><dt>{m.label}</dt><dd>{m.value}{m.unit}</dd></div>)}</dl>}
@@ -48,8 +48,8 @@ export function HistoricalScene({ lesson }: { lesson: Lesson }) {
               const members = metrics.find(m => m.key === "ladder" + (i + 1))?.members;
               return <div key={i} className="space-y-1 text-xs"><div className="flex items-center gap-2">
               <span className="w-12">{["一板","二板","三板","四板以上"][i]}</span>
-              <div aria-hidden="true" className="h-2 flex-1 overflow-hidden rounded bg-muted">
-                <div className="h-full bg-primary" style={{width: (100 * n / Math.max(1,...ladder)) + "%"}}/>
+              <div aria-hidden="true" className="h-2 flex-1 overflow-hidden rounded-xs bg-selected">
+                <div className="h-full bg-[hsl(var(--text-3))]" style={{width: (100 * n / Math.max(1,...ladder)) + "%"}}/>
               </div><span className="w-9 text-right tabular-nums">{n} 家</span>
               </div>
                 {!!members?.length && <p className="text-xs text-muted-foreground">代表代码 · {members.join("、")}</p>}
@@ -58,15 +58,15 @@ export function HistoricalScene({ lesson }: { lesson: Lesson }) {
             <p className="text-xs text-muted-foreground">按连续收盘近涨停估算</p>
           </div>}
           <details className="mt-2 text-xs text-muted-foreground">
-            <summary className="cursor-pointer text-primary">指标口径与来源</summary>
-            <dl>{metrics.map(m => <div key={m.key} className="mt-2 border-t border-border pt-2">
+            <summary className="cursor-pointer text-2 hover:text-1">指标口径与来源</summary>
+            <dl>{metrics.map(m => <div key={m.key} className="mt-2 border-t border-line pt-2">
               <dt className="font-semibold">{m.label} · {m.value}{m.unit}</dt><dd>{m.definition}</dd><dd>{m.source}</dd>
             </div>)}</dl>
           </details>
         </article>;
       })}
     </div> : <p className={sub}>市场情绪、连板和板块强弱缺少同期证据。</p>}
-    <div className="rounded border-l-2 border-primary bg-muted/30 p-3">
+    <div className="rounded border-l-2 border-accent bg-layer p-3">
       <h4 className="text-sm font-medium">判断之前，先核对两件事</h4>
       <ol className="ml-5 mt-1 list-decimal space-y-1 text-sm">
         <li>{up != null && down != null && pct != null
@@ -77,7 +77,7 @@ export function HistoricalScene({ lesson }: { lesson: Lesson }) {
           : lesson.positionPct == null ? "原帖披露了哪些操作条件？要作出开仓判断，还需要什么证据？" : "现有仓位占用了多少空间？新增标的前，你还要看到哪条可核对的条件？"}</li>
       </ol>
     </div>
-    {!!scene?.missing.length && <div className="rounded bg-muted/40 p-3">
+    {!!scene?.missing.length && <div className="rounded bg-layer p-3">
       <h4 className="text-sm font-medium">现有史料未覆盖</h4>
       <ul className="mt-1 space-y-1 text-sm">{scene.missing.map(x => <li key={x.label}>{x.label} · {x.reason}</li>)}</ul>
     </div>}
@@ -90,7 +90,7 @@ export function ShortlineScene({ today }: { today: Today }) {
     {today.shortline ? <>
       <p className={sub}>{today.shortline.date} 收盘 · 分项核对情绪、接力和板块</p>
       <div className="grid items-start gap-3 md:grid-cols-3">{today.shortline.groups.map(g =>
-        <article key={g.title} className="rounded border border-border p-3">
+        <article key={g.title} className="rounded bg-layer p-3">
           <h4 className="font-medium">{g.title}</h4>
           <dl className="my-2 space-y-2 text-sm">{g.rows.map((r, i) =>
             <div key={i}><dt className="text-xs text-muted-foreground">{r.label}</dt><dd>{r.value}</dd></div>)}</dl>
@@ -103,7 +103,7 @@ export function ShortlineScene({ today }: { today: Today }) {
 }
 
 function ExampleReview({ example }: { example: Example }) {
-  return <div className="space-y-2 rounded bg-muted/40 p-3 text-sm">
+  return <div className="space-y-2 rounded bg-layer p-3 text-sm">
     <strong>{example.date} · {example.role === "support" ? "支持案例" : "边界与反例"}</strong>
     <p>历史记录 · {example.reveal.summary}</p>
     <p>方法解读 · {example.note}</p>
@@ -111,7 +111,7 @@ function ExampleReview({ example }: { example: Example }) {
       <summary>核对原始记录</summary>
       {example.reveal.sources.map((source, i) => <p key={i}>{source}</p>)}
       {example.reveal.sourcePosts?.map(p =>
-        <p key={p.archivePath ?? p.url}>{/^https?:\/\//i.test(p.url) ? <a className="text-primary underline" href={p.url} target="_blank" rel="noreferrer">{p.title}</a> : p.title}
+        <p key={p.archivePath ?? p.url}>{/^https?:\/\//i.test(p.url) ? <a className="text-2 underline underline-offset-2 hover:text-1" href={p.url} target="_blank" rel="noreferrer">{p.title}</a> : p.title}
           <ArchiveLink path={p.archivePath}/></p>)}
     </details>
   </div>;
@@ -136,12 +136,12 @@ export function MethodExamples({ profileId, method, cases, onHint, practice }: {
   if (!linked.length) return null;
   return <div className="space-y-2">
     {practice && <p className={sub}>先盲练可保留独立初答；直接看解读会将该方法的配对题标为已提示。</p>}
-    {linked.map(c => <div key={c.id} className="flex flex-wrap items-center gap-2 border-t border-border pt-2">
+    {linked.map(c => <div key={c.id} className="flex flex-wrap items-center gap-2 border-t border-line pt-2">
       <span className="mr-auto text-sm">{c.date} 收盘{c.hinted && " · 已看对照"}</span>
       {practice && <button className={button} onClick={() => practice(c.id)}>练习这个现场</button>}
       <button className={button} disabled={busy} onClick={() => void show(c.id)}>查看历史记录与方法解读</button>
     </div>)}
-    {error && <p role="alert" className="text-sm text-warning">{error}</p>}
+    {error && <p role="alert" className="text-body text-error">{error}</p>}
     {example && <ExampleReview example={example}/>}
   </div>;
 }
@@ -157,7 +157,7 @@ export function MethodsPanel({ profile, practice, onHint }: {
     <h2 className="text-lg font-semibold">整理资料</h2>
     {sources.map(source => <details key={JSON.stringify([source.url,source.title,source.date])}>
       <summary>{source.title} · {source.date}</summary><p className="whitespace-pre-wrap">{source.text}</p>
-      <a href={source.url} target="_blank" rel="noreferrer" className="text-primary underline">查看资料出处</a>
+      <a href={source.url} target="_blank" rel="noreferrer" className="text-2 underline underline-offset-2 hover:text-1">查看资料出处</a>
     </details>)}
   </section>;
   const quote = method && profile.quotes.find(q => q.date === method.quoteDate && (!method.quoteUrl || q.url === method.quoteUrl));
@@ -193,7 +193,7 @@ export function MethodsPanel({ profile, practice, onHint }: {
         <table className="w-full text-left text-sm">
           <thead className="text-xs text-muted-foreground"><tr><th className="pb-2">观察维度</th>
             <th className="px-2 pb-2">记录值</th><th className="pb-2">对照说明</th></tr></thead>
-          <tbody>{behavior.metrics.map(m => <tr key={m.label} className="border-t border-border">
+          <tbody>{behavior.metrics.map(m => <tr key={m.label} className="border-t border-line">
             <th className="py-2 font-medium">{m.label}</th><td className="px-2">{m.value}</td><td>{m.comparison}</td>
           </tr>)}</tbody>
         </table>
@@ -205,19 +205,19 @@ export function MethodsPanel({ profile, practice, onHint }: {
     {method && <div className="grid items-start gap-4 lg:grid-cols-[minmax(180px,250px)_1fr]">
     <aside className={panel}><h2 className="font-semibold">从一个交易问题开始</h2>
       {methods.map(m => <button key={m.id} aria-pressed={m.id === method.id}
-        className={button + (m.id === method.id ? " w-full text-left font-semibold text-primary" : " w-full text-left")}
+        className={button + (m.id === method.id ? " w-full text-left bg-selected text-1" : " w-full text-left")}
         onClick={() => select(m.id)}>{m.title}</button>)}
     </aside>
     <article className={panel}>
       <h2 className="text-lg font-semibold">{method.title}</h2>
       {quote && <h3 className="text-sm font-semibold">他在讨论什么</h3>}
-      {quote && <blockquote className="space-y-2 border-l-2 border-primary pl-3 text-sm">
+      {quote && <blockquote className="space-y-2 border-l border-line-strong pl-3 text-sm">
         <p>{quote.text}</p>
         <footer className={sub}>{quote.date} · {/^https?:\/\//i.test(quote.url)
-          ? <a className="text-primary underline" href={quote.url} target="_blank" rel="noreferrer">{quote.source}</a>
+          ? <a className="text-2 underline underline-offset-2 hover:text-1" href={quote.url} target="_blank" rel="noreferrer">{quote.source}</a>
           : quote.source}<ArchiveLink path={quote.archivePath}/></footer>
       </blockquote>}
-      {method.pairedEvidence && <section className="rounded bg-muted/40 p-3">
+      {method.pairedEvidence && <section className="rounded bg-layer p-3">
         <h3 className="text-sm font-semibold">同日持仓与原话对照</h3>
         <p className="mt-1 text-sm">{method.pairedEvidence.date} · {method.pairedEvidence.stock}</p>
         <p className={sub}>{method.pairedEvidence.note}</p>
@@ -226,7 +226,7 @@ export function MethodsPanel({ profile, practice, onHint }: {
       <h3 className="text-sm font-semibold">{method.pairedEvidence ? '结合实盘提炼的方法' : '从原话提炼的方法'}</h3><p className="text-sm">{method.principle}</p>
       <dl className="space-y-2 text-sm"><div><dt className="font-medium">什么时候观察</dt><dd>{method.trigger}</dd></div>
         <div><dt className="font-medium">应用边界</dt><dd>{method.limits}</dd></div></dl>
-      {method.testResult && <div className="rounded border border-border p-3">
+      {method.testResult && <div className="rounded bg-layer p-3">
         <h3 className="text-sm font-semibold">这项条件在实盘样本中是否成立</h3>
         <dl className="mt-2 grid grid-cols-4 gap-2 text-sm">
           {([["覆盖",method.testResult.total],["可核定",method.testResult.known],
@@ -250,7 +250,7 @@ export function ReferenceProfile({profile}: {profile: Profile}) {
     <p className={sub}>根据公开资料整理，供学习和复盘参考。</p>
     <dl className="grid gap-3 sm:grid-cols-2">{reference.metrics.filter(m => ['持仓周期','同时持仓','第一重仓占比'].includes(m.label)).map((m, i) => <div key={i}><dt className="text-sm font-medium">{m.label}</dt><dd className="text-sm">{m.value}</dd></div>)}</dl>
     {reference.rules.length > 0 && <h3 className="font-semibold">关注什么</h3>}
-    {reference.rules.map((rule, i) => <article key={i} className="space-y-2 rounded border border-border p-3">
+    {reference.rules.map((rule, i) => <article key={i} className="space-y-2 rounded bg-layer p-3">
       <h4 className="font-medium">{rule.title}</h4><p className="text-sm">{rule.observation ?? rule.condition}</p>
       {rule.reversal && <dl className="space-y-1 text-sm">
         <dt className="font-medium">适用条件</dt><dd>{rule.condition}</dd>
@@ -258,7 +258,7 @@ export function ReferenceProfile({profile}: {profile: Profile}) {
         {rule.limits && <><dt className="font-medium">资料边界</dt><dd>{rule.limits}</dd></>}
       </dl>}
       {!!rule.sourceLinks?.length && <div className="flex flex-wrap gap-3 text-xs">
-        {rule.sourceLinks.map(link=><a className="text-primary underline" href={link.url}
+        {rule.sourceLinks.map(link=><a className="text-2 underline underline-offset-2 hover:text-1" href={link.url}
           key={link.url} target="_blank" rel="noreferrer">{link.date} 来源</a>)}
       </div>}
     </article>)}

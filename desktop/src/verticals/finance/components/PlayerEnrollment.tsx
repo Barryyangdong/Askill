@@ -27,7 +27,7 @@ export function PlayerEnrollment({membership,onChecking,onVerified,onMatch}:{mem
   }
   return <GlassCard className="space-y-2">
     <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">{active?"已核验的参赛记录":"核验参赛记录"}</h2>
-      <a href="https://www.tgb.cn/spmatch/index/" target="_blank" rel="noreferrer" className="text-xs text-primary">淘股吧比赛报名 ↗</a></div>
+      <a href="https://www.tgb.cn/spmatch/index/" target="_blank" rel="noreferrer" className="text-xs text-2 underline-offset-2 hover:text-1 hover:underline">淘股吧比赛报名 ↗</a></div>
     {membership&&<p className="text-xs text-muted-foreground">账号 {membership.userId} · 最近核验 {new Date(membership.checkedAt).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai"})} · {membership.expired||Date.parse(membership.expiresAt)<=Date.now()?"已到期，请重新核验":membership.matches.length+" 场在赛记录"}</p>}
     {membership?.canRebind&&<p className="text-xs text-muted-foreground">首次导入前可更正本人主页。导入后，此本地数据区固定关联该账号。</p>}
     {active&&<><p className="text-sm">{membership.matches.map(m=>m.name).join("、")}</p><p className="text-xs text-muted-foreground">以上是所填主页的公开在赛记录。当前支持本地导入，读取官网近期持仓仍需本人登录并具有该场权限。</p></>}
@@ -37,7 +37,7 @@ export function PlayerEnrollment({membership,onChecking,onVerified,onMatch}:{mem
       <input className={playerControl+" min-w-56"} aria-label="已报名的淘股吧比赛链接" value={link} onChange={e=>setLink(e.target.value)} placeholder="已报名的比赛链接（可选）"/>
       <button disabled={busy||!(membership||input.trim())} className={playerControl}>{busy?"正在核验…":membership?"重新核验参赛记录":"核验我的比赛"}</button>
     </form>
-    {error&&<p role="alert" className="text-xs text-warning">{error}</p>}
+    {error&&<p role="alert" className="text-xs text-error">{error}</p>}
     {!active&&<PlayerPublicCatalog/>}
   </GlassCard>;
 }

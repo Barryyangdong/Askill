@@ -55,7 +55,7 @@ export function QuickAiConnect({ onDismiss, storageStatus }: { onDismiss: () => 
       className="m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-primary/30 bg-card p-0 text-foreground shadow-float backdrop:bg-black/70">
       <div className="p-6 sm:p-7">
         <div className="flex items-start justify-between gap-3">
-          <span className="rounded-xl border border-line-strong bg-selected p-3 text-1"><SquareTerminal className="h-6 w-6" /></span>
+          <span className="rounded-lg bg-selected p-3 text-1"><SquareTerminal className="h-6 w-6" /></span>
           <button type="button" onClick={dismiss} aria-label="暂不接入，先浏览" className="rounded-lg p-2 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button>
         </div>
         <h2 id="quick-ai-title" className="mt-5 text-2xl font-semibold">请接入AI</h2>
@@ -65,7 +65,7 @@ export function QuickAiConnect({ onDismiss, storageStatus }: { onDismiss: () => 
         <div className="mt-6 space-y-2">
           {OPTIONS.map(({ provider, label, detail }) => (
             <button key={provider} type="button" data-connect-provider={provider} disabled={Boolean(busy) || storageStatus === "unavailable"}
-              onClick={() => void connect(provider)} className="group flex w-full items-center gap-3 rounded-xl border border-border bg-muted/20 p-4 text-left transition-colors hover:border-line-strong hover:bg-layer disabled:cursor-wait disabled:opacity-60">
+              onClick={() => void connect(provider)} className="group flex w-full items-center gap-3 rounded-lg bg-layer p-4 text-left transition-colors hover:border-line-strong hover:bg-layer disabled:cursor-wait disabled:opacity-60">
               {busy === provider ? <LoaderCircle className="h-5 w-5 shrink-0 animate-spin text-3" /> : <Terminal className="h-5 w-5 shrink-0 text-3" />}
               <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{label}</span><span className="mt-1 block text-xs leading-5 text-muted-foreground">{busy === provider ? "正在检测并测试连接…" : detail}</span></span>
               <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-1" />
@@ -75,7 +75,7 @@ export function QuickAiConnect({ onDismiss, storageStatus }: { onDismiss: () => 
         <p className="mt-3 text-micro leading-5 text-muted-foreground">测试会发送一条简短探针，使用所选订阅额度，不读取私人研究资料。</p>
         {busy && <p role="status" className="mt-3 text-sm text-1">正在实测连接，请稍候…</p>}
         {error && <p role="alert" className="mt-3 text-sm leading-6 alert-error">{error} 可到其他接入方式查看登录与安装说明。</p>}
-        <Link to="/settings" onClick={dismiss} className="mt-5 flex items-center justify-between rounded-xl border border-border px-4 py-3 text-sm hover:bg-muted/50">
+        <Link to="/settings" onClick={dismiss} className="mt-5 flex items-center justify-between rounded-lg px-4 py-3 text-body text-2 hover:bg-layer hover:text-1">
           <span>其他接入方式<span className="mt-1 block text-xs text-muted-foreground">DeepSeek、MiMo 等 API · 登录与安装帮助</span></span><ArrowRight className="h-4 w-4" />
         </Link>
       </div>

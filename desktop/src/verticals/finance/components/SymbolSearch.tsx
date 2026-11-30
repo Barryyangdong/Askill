@@ -160,22 +160,22 @@ export function SymbolSearch({ value, onChange, onPick, onEnter, markets, placeh
           aria-autocomplete="list"
           autoComplete="off"
           spellCheck={false}
-          className="w-full rounded-lg border border-border bg-background/60 py-2 pl-8 pr-8 font-mono text-sm outline-none focus:border-primary/60"
+          className="w-full rounded border border-line-strong bg-selected py-2 pl-8 pr-8 font-mono text-sm outline-none focus:border-accent"
         />
         {loading && <Loader2 className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-muted-foreground" />}
       </div>
       {showName && <p className="symbol-search-feedback truncate text-muted-foreground" title={showName}>{showName}</p>}
-      {error && !open && <p role="status" className="symbol-search-feedback text-warning">{error}</p>}
+      {error && !open && <p role="status" className="symbol-search-feedback text-warn">{error}</p>}
       {showList && place && createPortal(
         <ul id={listId} role="listbox" style={place}
-          className="z-50 max-h-72 overflow-auto rounded-lg border border-border bg-card p-1 shadow-float">
+          className="z-50 max-h-72 overflow-auto floating p-1">
           {matches.map((m, i) => (
             <li key={m.symbol} id={listId + "-" + i} role="option" aria-selected={i === hi}
               onMouseDown={(e) => { e.preventDefault(); pick(m); }}
               onMouseEnter={() => setHi(i)}
-              className={cn("flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-sm", i === hi && "bg-muted/60")}>
+              className={cn("flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-sm", i === hi && "bg-muted/60")}>
               <span className="min-w-0 flex-1 truncate">{m.name}</span>
-              <span className="font-mono text-xs text-muted-foreground">{m.symbol}</span>
+              <span className="font-mono text-caption text-3">{m.symbol}</span>
               <span className="w-12 shrink-0 text-right text-micro text-2">{matchTag(m)}</span>
             </li>
           ))}
@@ -183,7 +183,7 @@ export function SymbolSearch({ value, onChange, onPick, onEnter, markets, placeh
         document.body,
       )}
       {empty && place && createPortal(
-        <div style={place} className="z-50 rounded-lg border border-border bg-card px-3 py-2 text-xs text-muted-foreground shadow-float">
+        <div style={place} className="z-50 floating px-3 py-2 text-caption text-3">
           {markets?.length ? `没找到${markets.map((m) => MARKET_TAG[m]).join(" / ")}里匹配的标的` : "没找到匹配的标的"}，也可以直接输入代码
         </div>,
         document.body,

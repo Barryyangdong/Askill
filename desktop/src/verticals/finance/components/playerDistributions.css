@@ -1,23 +1,23 @@
 .player-distributions { container-type: inline-size; }
 .distribution-pair { display: grid; gap: 1.5rem; }
-.player-distribution { min-width: 0; font-family: system-ui, "Microsoft YaHei", sans-serif; font-variant-numeric: tabular-nums; }
+.player-distribution { min-width: 0; font-variant-numeric: tabular-nums; }
 .player-distribution h3 { margin: 0; font-size: var(--fs-title); font-weight: 600; color: hsl(var(--foreground)); }
 .distribution-coverage { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin: .35rem 0 .75rem; font-size: var(--fs-caption); color: hsl(var(--muted-foreground)); }
 .player-distribution table { width: 100%; table-layout: fixed; border-collapse: collapse; white-space: nowrap; }
 .player-distribution th, .player-distribution td { padding: .42rem 0; line-height: 1.35; text-align: right; }
 .player-distribution th:first-child { text-align: left; }
-.player-distribution thead th { font-weight: 500; font-size: var(--fs-caption); color: hsl(var(--muted-foreground)); border-bottom: 1px solid hsl(var(--border)); }
+.player-distribution thead th { font-weight: 500; font-size: var(--fs-caption); color: hsl(var(--muted-foreground)); border-bottom: 1px solid hsl(var(--line)); }
 .player-distribution thead th:nth-child(2) { width: 3.4rem; }
 .player-distribution thead th:last-child { width: 6rem; }
 .player-distribution tbody th { font-weight: 400; }
 .player-distribution tbody { font-size: var(--fs-body); }
 .player-distribution tbody td:last-child { color: hsl(var(--muted-foreground)); }
 .distribution-range { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: .65rem; align-items: center; }
-.distribution-track { display: block; height: 4px; background: hsl(var(--muted)); }
-.distribution-track i { display: block; height: 100%; background: hsl(var(--muted-foreground) / .65); }
-.player-distribution tr[data-peak="true"] .distribution-track i { background: hsl(var(--primary)); }
+.distribution-track { display: block; height: 4px; background: hsl(var(--bg-3)); }
+.distribution-track i { display: block; height: 100%; background: hsl(var(--text-3)); }
+.player-distribution tr[data-peak="true"] .distribution-track i { background: hsl(var(--text-1)); }
 .player-distribution tr[data-peak="true"] td { font-weight: 600; color: hsl(var(--foreground)); }
-.player-distribution td button { min-width: 2.4rem; text-align: right; color: hsl(var(--primary)); text-decoration: underline; text-underline-offset: .18rem; }
+.player-distribution td button { min-width: 2.4rem; text-align: right; color: hsl(var(--text-1)); font-family: var(--font-num); text-decoration: underline; text-decoration-color: hsl(var(--line-strong)); text-underline-offset: .18rem; }
 @container (min-width: 50rem) {
   .distribution-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(2rem, 4cqw, 5rem); }
 }

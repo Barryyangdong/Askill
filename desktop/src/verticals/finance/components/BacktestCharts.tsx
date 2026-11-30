@@ -1,8 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { LineChart as LineIcon } from "lucide-react";
 
 import { EChart } from "@/components/ui/EChart";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Panel } from "@/components/ui/Panel";
 import { usePalette } from "@/components/ui/chartPalette";
 import { SegmentedToggle as Toggle } from "@/components/ui/SegmentedToggle";
 import {
@@ -15,8 +14,8 @@ function Section({ title, note, children }: { title: string; note?: string; chil
   return (
     <section className="space-y-2">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-semibold">{title}</h3>
-        {note && <p className="text-micro text-muted-foreground">{note}</p>}
+        <h3 className="text-body font-semibold text-1">{title}</h3>
+        {note && <p className="text-caption text-3">{note}</p>}
       </div>
       {children}
     </section>
@@ -42,12 +41,7 @@ export function BacktestCharts({ view }: { view: BacktestView }) {
   const years = view.monthly?.years.length ?? 0;
 
   return (
-    <GlassCard className="space-y-6">
-      <div className="flex items-center gap-2">
-        <LineIcon className="h-4 w-4 text-3" />
-        <h2 className="text-base font-semibold">回测图表</h2>
-        <span className="text-xs text-muted-foreground">图里的数直接取自回测工具，与上面的报告同源</span>
-      </div>
+    <Panel title="回测图表" meta="图里的数直接取自回测工具，和上面的报告同源" bodyClassName="space-y-6 p-3">
 
       {equity && <Section title={`累计收益：策略对${view.benchmarkLabel}`}
         note={view.benchmarkIsSelf ? "没有取到指数，对照是标的等权买入持有" : "对照是价格序列，不含分红再投资"}>
@@ -70,17 +64,17 @@ export function BacktestCharts({ view }: { view: BacktestView }) {
       </div>}
 
       {c && <Section title="扣费前后对照" note="同一套信号把费用和滑点设为零再跑一遍，只用来量成本；现实里做不到零成本">
-        {"error" in c ? <p className="text-xs text-muted-foreground">{c.error}</p> : <div className="space-y-2">
+        {"error" in c ? <p className="text-caption text-2">{c.error}</p> : <div className="space-y-2">
           <div className="max-w-xl overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="text-muted-foreground"><tr className="border-b border-border/60 text-left">
+            <table className="w-full text-caption">
+              <thead className="text-micro text-3"><tr className="border-b border-line text-left">
                 <th className="py-1.5 font-medium">指标</th><th className="text-right font-medium">实际（扣费和滑点）</th>
                 <th className="text-right font-medium">不计成本</th>
               </tr></thead>
               <tbody>{COST_ROWS.map((r) => {
                 const signed = r.key === "total_return" || r.key === "annual_return";
                 return (
-                  <tr key={r.key} className="border-b border-border/30">
+                  <tr key={r.key} className="border-b border-line">
                     <td className="py-1.5">{r.label}</td>
                     <td className={`text-right num ${signed ? tone(c.actual[r.key]) : ""}`}>{r.fmt(c.actual[r.key])}</td>
                     <td className={`text-right num ${signed ? tone(c.free[r.key]) : ""}`}>{r.fmt(c.free[r.key])}</td>
@@ -89,23 +83,23 @@ export function BacktestCharts({ view }: { view: BacktestView }) {
               })}</tbody>
             </table>
           </div>
-          <p className="text-xs leading-5">{costSummary(c)}</p>
-          {c.note && <p className="text-micro leading-4 text-muted-foreground">{c.note}</p>}
+          <p className="text-caption leading-5 text-2">{costSummary(c)}</p>
+          {c.note && <p className="text-caption leading-4 text-3">{c.note}</p>}
         </div>}
       </Section>}
 
       {(view.drawdowns.length > 0 || rb) && <div className="grid gap-6 xl:grid-cols-2">
         {view.drawdowns.length > 0 && <Section title="最深的几段回撤">
           <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="text-muted-foreground"><tr className="border-b border-border/60 text-left">
+            <table className="w-full text-caption">
+              <thead className="text-micro text-3"><tr className="border-b border-line text-left">
                 <th className="py-1.5 font-medium">开始</th><th className="font-medium">谷底</th><th className="font-medium">恢复</th>
                 <th className="text-right font-medium">深度</th><th className="text-right font-medium">持续（交易日）</th>
               </tr></thead>
               <tbody>{view.drawdowns.map((d) => (
-                <tr key={d.start} className="border-b border-border/30">
-                  <td className="py-1.5 font-mono">{d.start}</td><td className="font-mono">{d.trough}</td>
-                  <td className="font-mono">{d.end ?? <span className="text-warning">未恢复</span>}</td>
+                <tr key={d.start} className="border-b border-line">
+                  <td className="py-1.5 num">{d.start}</td><td className="num">{d.trough}</td>
+                  <td className="num">{d.end ?? <span className="text-warn">未恢复</span>}</td>
                   <td className={`text-right num ${tone(d.depth)}`}>{pct(d.depth, 2)}</td>
                   <td className="text-right num">{d.bars}</td>
                 </tr>
@@ -114,23 +108,23 @@ export function BacktestCharts({ view }: { view: BacktestView }) {
           </div>
         </Section>}
         {rb && <Section title="稳健性检验" note="同一段历史上的检验，不代表未来表现">
-          <div className="space-y-3 text-xs leading-5">
+          <div className="space-y-3 text-caption leading-5 text-2">
             {rb.bootstrap && ("error" in rb.bootstrap
-              ? <p className="text-muted-foreground">夏普区间没有算出来：{rb.bootstrap.error}</p>
+              ? <p className="text-3">夏普区间没有算出来：{rb.bootstrap.error}</p>
               : <p>夏普比率 {pct(rb.bootstrap.confidence, 0)} 区间：<b className="num">{fixed(rb.bootstrap.ci_lower)} ~ {fixed(rb.bootstrap.ci_upper)}</b>，
                 {bootstrapBase(rb.bootstrap)}里为正的比例 <b className="num">{sharePct(rb.bootstrap.prob_positive)}</b>。</p>)}
             {rb.segments && ("error" in rb.segments
-              ? <p className="text-muted-foreground">分段检验没有做：{rb.segments.error}</p>
+              ? <p className="text-3">分段检验没有做：{rb.segments.error}</p>
               : <>
-                <p>把净值切成 {rb.segments.n_windows ?? "—"} 段，其中 <b className="font-mono">{rb.segments.profitable_windows ?? "—"}</b> 段赚钱。</p>
+                <p>把净值切成 {rb.segments.n_windows ?? "—"} 段，其中 <b className="num">{rb.segments.profitable_windows ?? "—"}</b> 段赚钱。</p>
                 <div className="overflow-x-auto"><table className="w-full">
-                  <thead className="text-muted-foreground"><tr className="border-b border-border/60 text-left">
+                  <thead className="text-micro text-3"><tr className="border-b border-line text-left">
                     <th className="py-1.5 font-medium">区间</th><th className="text-right font-medium">收益</th>
                     <th className="text-right font-medium">夏普</th><th className="text-right font-medium">最大回撤</th>
                   </tr></thead>
                   <tbody>{rb.segments.windows.map((w) => (
-                    <tr key={w.window} className="border-b border-border/30">
-                      <td className="py-1.5 font-mono">{w.start} ~ {w.end}</td>
+                    <tr key={w.window} className="border-b border-line">
+                      <td className="py-1.5 num">{w.start} ~ {w.end}</td>
                       <td className={`text-right num ${tone(w.return)}`}>{pct(w.return, 1)}</td>
                       <td className="text-right num">{fixed(w.sharpe)}</td>
                       <td className="text-right num">{pct(w.max_dd, 1)}</td>
@@ -146,14 +140,14 @@ export function BacktestCharts({ view }: { view: BacktestView }) {
         note="参数在你给的值附近各换几档重跑，看结论稳不稳。不代表最优参数，也不代表未来表现。">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Toggle value={metric} onChange={setMetric} options={SENSITIVITY_METRICS} />
-          <p className="text-xs text-muted-foreground">
+          <p className="text-caption text-2">
             {s.positiveShare !== null && <>跑出结果的 {s.runs} 格里，{sharePct(s.positiveShare)} 收益为正，区间 {pct(s.returnMin)} ~ {pct(s.returnMax)}。</>}
             {Object.keys(s.fixed).length > 0 && <> 固定不动：{Object.entries(s.fixed).map(([k, v]) => `${paramLabel(k)} ${v}`).join("、")}。</>}
-            {!s.complete && <span className="text-warning"> 超过时间上限，网格没有跑完。</span>}
+            {!s.complete && <span className="text-warn"> 超过时间上限，网格没有跑完。</span>}
           </p>
         </div>
         <EChart option={sens} height={Math.max(300, s.y.values.length * 40 + 110)} />
       </Section>}
-    </GlassCard>
+    </Panel>
   );
 }

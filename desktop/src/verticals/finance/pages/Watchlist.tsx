@@ -259,7 +259,7 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
             }}
             rows={2}
             placeholder={"如：600519 茅台 AAPL 腾讯\n000858, gzmt, 09988.HK"}
-            className="min-w-0 flex-[1_1_240px] resize-y rounded-lg border border-border bg-black/20 px-3 py-2 text-sm outline-none focus:border-primary/50"
+            className="min-w-0 flex-[1_1_240px] resize-y rounded border border-line-strong bg-3 px-2.5 py-1.5 text-body text-1 outline-none placeholder:text-3 focus:border-accent"
           />
           <button
             onClick={() => void add()}
@@ -280,7 +280,7 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
             {pending.map((it) => {
               const code = codeFallback(it);
               return (
-                <div key={it.query} className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border/50 bg-black/10 px-2.5 py-1.5 text-xs">
+                <div key={it.query} className="flex flex-wrap items-center gap-1.5 rounded bg-layer px-2.5 py-1.5 text-caption">
                   <span className="font-medium">{it.query}</span>
                   <span className="text-3">{it.reason}</span>
                   {it.matches.map((m) => (
@@ -308,7 +308,7 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
       </GlassCard>
 
       <div className={cn("stock-list-detail", current && previewOpen && "stock-list-detail-open")}>
-      <GlassCard glow className="mb-4">
+      <GlassCard className="mb-4">
         <div className="mb-2 flex items-center justify-between">
           <h3 className="flex items-center gap-1.5 font-semibold">
             <Star className="h-4 w-4 text-3" /> 自选总览
@@ -368,7 +368,7 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
                       {...rowNav.rowProps(index)}
                       onClick={() => { setPicked(c); setPreviewOpen(true); }}
                       className={cn("cursor-pointer border-b border-border/30 transition-colors hover:bg-muted/40",
-                        sel && "bg-primary/10 shadow-[inset_2px_0_0_hsl(var(--primary))] hover:bg-layer")}>
+                        sel && "bg-selected shadow-[inset_2px_0_0_hsl(var(--accent))]")}>
                       <td className="px-2 py-2.5 font-medium">
                         {/* 骨架接线：名称点开个股抽屉（⌘ 点击开完整页）；点行的其它地方照旧在下面看走势 */}
                         <StockLink code={c} name={watchDisplayName(c, q?.name)} />
@@ -408,7 +408,7 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
         <StockDetail title={quotes[current]?.name || current} onClose={() => setPreviewOpen(false)}>
         <KlineCard compact symbol={normalizeMarketSymbol(current) ?? current} title={quotes[current]?.name || watchNameOf(current) || undefined}
           action={<Link to={`/research?symbol=${encodeURIComponent(current)}`} title="在个股页看财报、事件回看和研究"
-            className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-primary hover:underline">个股页<ArrowRight className="h-3.5 w-3.5" /></Link>} />
+            className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">个股页<ArrowRight className="h-3.5 w-3.5" /></Link>} />
         <ObservationCards symbol={normalizeMarketSymbol(current) ?? current} />
         </StockDetail>
       )}

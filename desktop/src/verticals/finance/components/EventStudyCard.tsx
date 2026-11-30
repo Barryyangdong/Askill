@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarSearch, Loader2, Play, RefreshCw } from "lucide-react";
 
 import { EChart } from "@/components/ui/EChart";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Panel } from "@/components/ui/Panel";
 import { usePalette } from "@/components/ui/chartPalette";
 import { ApiError, backend } from "@/lib/backend";
 import { EVENT_BENCHMARK, eventDateLabel, eventFlags, eventKindsFor, eventOption, parseEvents, summaryRows, type EventKind, type EventResult, type EventView } from "@/lib/eventStudyView";
@@ -38,24 +38,24 @@ function Summary({ v }: { v: EventView }) {
       <div className="overflow-x-auto">
         <table className="w-full min-w-[600px] text-sm">
           <thead>
-            <tr className="border-b border-border/60 text-left text-micro text-muted-foreground">
+            <tr className="border-b border-line text-left text-micro text-3">
               <th className="px-2 py-2 font-medium">累计超额收益</th>
               {v.horizons.map((h) => <th key={h.key} className={th}>{h.label}</th>)}
             </tr>
           </thead>
           <tbody>
             {rows.map((g) => (
-              <tr key={g.key} className="border-b border-border/30 align-top">
-                <td className="px-2 py-2">{g.label}<span className="block text-micro text-muted-foreground">{g.events} 次</span></td>
+              <tr key={g.key} className="border-b border-line align-top">
+                <td className="px-2 py-2">{g.label}<span className="block text-micro text-3">{g.events} 次</span></td>
                 {v.horizons.map((h) => {
                   const s = g.horizons[h.key];
                   return s && s.mean !== null ? (
                     <td key={h.key} className="px-2 py-2 text-right">
                       <span className={cn("num font-semibold", tone(s.mean))}>{pctSigned(s.mean)}</span>
-                      <span className="block text-micro text-muted-foreground">中位 {pctSigned(s.median)} · 上涨 {share(s.positiveShare)} · {s.n} 次</span>
+                      <span className="block text-micro text-3">中位 {pctSigned(s.median)} · 上涨 {share(s.positiveShare)} · {s.n} 次</span>
                     </td>
                   ) : (
-                    <td key={h.key} className="px-2 py-2 text-right text-micro text-muted-foreground" title={`少于 ${v.minEvents} 次不给平均`}>
+                    <td key={h.key} className="px-2 py-2 text-right text-micro text-3" title={`少于 ${v.minEvents} 次不给平均`}>
                       不给平均<span className="block">能算 {s?.n ?? 0} 次</span>
                     </td>
                   );
@@ -65,9 +65,9 @@ function Summary({ v }: { v: EventView }) {
           </tbody>
         </table>
       </div>
-      <p className="mt-1 text-micro text-muted-foreground">每格是平均值；「上涨」是这一档超额收益大于 0 的次数占比。</p>
-      {sameAsAll.map((g) => <p key={g.key} className="text-micro text-muted-foreground">这 {g.events} 次全部是{g.label}，所以没有单列这一组。</p>)}
-      {rows.filter((g) => g.note).map((g) => <p key={g.key} className="text-micro text-muted-foreground">{g.label}：{g.note}</p>)}
+      <p className="mt-1 text-micro text-3">每格是平均值；「上涨」是这一档超额收益大于 0 的次数占比。</p>
+      {sameAsAll.map((g) => <p key={g.key} className="text-micro text-3">这 {g.events} 次全部是{g.label}，所以没有单列这一组。</p>)}
+      {rows.filter((g) => g.note).map((g) => <p key={g.key} className="text-micro text-3">{g.label}：{g.note}</p>)}
     </div>
   );
 }
@@ -82,7 +82,7 @@ function EventTable({ v }: { v: EventView }) {
       <div className="overflow-x-auto">
         <table className="w-full min-w-[720px] text-xs">
           <thead>
-            <tr className="border-b border-border/60 text-left text-micro text-muted-foreground">
+            <tr className="border-b border-line text-left text-micro text-3">
               <th className="px-2 py-1.5 font-medium">{eventDateLabel(v.kind)}</th>
               <th className="px-2 py-1.5 font-medium">事件</th>
               {v.horizons.map((h) => <th key={h.key} className={th}>{h.label}</th>)}
@@ -92,15 +92,15 @@ function EventTable({ v }: { v: EventView }) {
             {rows.map((e) => {
               const flags = eventFlags(e, v.post);
               return (
-                <tr key={e.day0} className="border-b border-border/30 align-top">
+                <tr key={e.day0} className="border-b border-line align-top">
                   <td className="whitespace-nowrap px-2 py-1.5 font-mono">
                     {e.date}
-                    {e.day0 !== e.date && <span className="block font-sans text-micro text-muted-foreground">第 0 天 {e.day0}</span>}
+                    {e.day0 !== e.date && <span className="block font-sans text-micro text-3">第 0 天 {e.day0}</span>}
                   </td>
                   <td className="px-2 py-1.5">
                     {e.label}
                     <span className="block text-micro leading-4 text-muted-foreground">{e.detail}</span>
-                    {flags.map((f) => <span key={f} className="block text-micro leading-4 text-warning">{f}</span>)}
+                    {flags.map((f) => <span key={f} className="block text-micro leading-4 text-warn">{f}</span>)}
                   </td>
                   {v.horizons.map((h) => {
                     const x = e.values[h.key] ?? null;
@@ -113,7 +113,7 @@ function EventTable({ v }: { v: EventView }) {
         </table>
       </div>
       {v.events.length > FIRST_ROWS && (
-        <button type="button" onClick={() => setAll((x) => !x)} className="mt-1 text-xs text-primary hover:underline">
+        <button type="button" onClick={() => setAll((x) => !x)} className="mt-1 text-xs text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">
           {all ? "收起" : `显示全部 ${v.events.length} 次`}
         </button>
       )}
@@ -125,14 +125,14 @@ function EventTable({ v }: { v: EventView }) {
 function Upcoming({ v }: { v: EventView }) {
   if (!v.upcoming.length) return null;
   return (
-    <div className="mb-4 rounded-lg border border-border/60 px-3 py-2">
+    <div className="mb-4 rounded bg-layer/50 px-3 py-2">
       <p className="mb-1 text-xs font-medium">已经排期、还没到的{v.kindLabel}</p>
       <ul className="space-y-0.5 text-xs">
         {v.upcoming.map((u) => (
           <li key={u.date}><span className="font-mono">{u.date}</span> <span className="text-muted-foreground">{u.detail}</span></li>
         ))}
       </ul>
-      <p className="mt-1 text-micro text-muted-foreground">还没发生，只列出来，不算涨跌；排期以公司公告为准，可能调整。</p>
+      <p className="mt-1 text-micro text-3">还没发生，只列出来，不算涨跌；排期以公司公告为准，可能调整。</p>
     </div>
   );
 }
@@ -147,7 +147,7 @@ function Result({ v }: { v: EventView }) {
       {option && v.path && (
         <div className="mb-4">
           <EChart option={option} height={220} />
-          <p className="text-micro text-muted-foreground">
+          <p className="text-micro text-3">
             窗口完整、没有停牌的 {v.path.n} 次，从事件前第 {v.pre} 个交易日起累计的超额收益，每天取平均和中位数；横轴是相对第 0 天的交易日。
           </p>
         </div>
@@ -156,7 +156,7 @@ function Result({ v }: { v: EventView }) {
       {v.gaps.length > 0 && (
         <div className="mb-3">
           <p className="mb-1 text-xs font-medium">没有算进来</p>
-          <ul className="space-y-0.5 text-micro text-muted-foreground">
+          <ul className="space-y-0.5 text-micro text-3">
             {v.gaps.map((g, i) => <li key={i}>{g.date ? <span className="font-mono">{g.date} </span> : null}{g.label}：{g.reason}</li>)}
           </ul>
         </div>
@@ -212,33 +212,33 @@ export function EventStudyCard({ symbol, onData }: { symbol: string; onData: (d:
 
   const busy = loading === k;
   return (
-    <GlassCard className="mb-4">
+    <Panel className="mb-4">
       <div className="mb-1 flex flex-wrap items-center gap-2">
-        <h3 className="flex items-center gap-1.5 text-sm font-semibold"><CalendarSearch className="h-4 w-4 text-3" /> 事件回看</h3>
-        <span className="text-xs text-muted-foreground">这只股票过去每次{market === "CN" ? "事件" : "发业绩"}前后，相对{bench}多涨或少涨了多少</span>
+        <h3 className="flex items-center gap-1.5 text-body font-semibold text-1"><CalendarSearch className="h-4 w-4 text-3" /> 事件回看</h3>
+        <span className="text-caption text-3">这只股票过去每次{market === "CN" ? "事件" : "发业绩"}前后，相对{bench}多涨或少涨了多少</span>
       </div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <div role="group" aria-label="事件类型" className="flex min-w-0 flex-wrap rounded-lg border border-border/60 p-0.5">
+        <div role="group" aria-label="事件类型" className="flex min-w-0 flex-wrap rounded bg-layer p-0.5">
           {kinds.map((x) => (
             <button key={x.key} type="button" onClick={() => setKind(x.key)} aria-pressed={kind === x.key}
-              className={cn("rounded-md px-2.5 py-1 text-xs", kind === x.key ? "bg-primary/15 text-foreground" : "text-muted-foreground hover:text-foreground")}>
+              className={cn("rounded px-2.5 py-1 text-xs", kind === x.key ? "bg-selected font-medium text-1" : "text-muted-foreground hover:text-1")}>
               {x.label}
             </button>
           ))}
         </div>
         <button type="button" onClick={run} disabled={busy}
-          className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50">
+          className="ml-auto inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer disabled:opacity-50">
           {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : result ? <RefreshCw className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
           {result ? "重新回看" : "开始回看"}
         </button>
       </div>
       {busy && (
-        <p role="status" className="mb-3 text-sm text-muted-foreground">
+        <p role="status" className="mb-3 text-body text-3">
           {market === "US" ? "正在翻这只股票的 SEC 申报、再取多年日线，大约要半分钟到一分钟…" : "正在取这只股票的历次记录和多年日线，大约要十几秒到一分钟…"}
         </p>
       )}
       {!result && !busy && (
-        <p className="text-sm text-muted-foreground">
+        <p className="text-body text-3">
           {market === "CN"
             ? "选一类事件（业绩预告、股东增减持、回购方案、机构调研、龙虎榜上榜、限售解禁），列出这只股票历史上每一次事件前 5 个交易日到后 20 个交易日、相对沪深300指数的累计超额收益（限售解禁还会列出已经排期的），"
             : market === "HK"
@@ -247,8 +247,8 @@ export function EventStudyCard({ symbol, onData }: { symbol: string; onData: (d:
           次数够 8 次再给平均。要取多年数据，不会自动运行，点「开始回看」开始。只描述过去，不代表下一次。
         </p>
       )}
-      {result && !result.ok && <p role="alert" className="text-sm text-muted-foreground">这次回看没做成：{result.error}</p>}
+      {result && !result.ok && <p role="alert" className="text-body text-3">这次回看没做成：{result.error}</p>}
       {result?.ok && <Result v={result.view} />}
-    </GlassCard>
+    </Panel>
   );
 }

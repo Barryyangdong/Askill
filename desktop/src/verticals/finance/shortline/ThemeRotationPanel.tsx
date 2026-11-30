@@ -182,14 +182,14 @@ export function ThemeRotationView({ r, rail, scores, expectation, managedOutlook
   </>;
   return (
     <div className={rail ? "theme-rotation-rail flex min-h-0 flex-1 flex-col gap-2" : "space-y-2"}>
-      <div className="flex flex-wrap items-center gap-2"><input aria-label="筛选题材或代表股" value={filter} onChange={e=>setFilter(e.target.value)} placeholder="筛选题材或代表股" className={cn("rounded border border-border bg-background px-3 py-2 text-xs", rail && "min-w-24 flex-1")}/><select aria-label="题材排序" value={order} onChange={e=>setOrder(e.target.value)} className="rounded border border-border bg-background px-3 py-2 text-xs"><option value="today">当日涨停数</option><option value="continuity">窗口活跃天数</option><option value="top3">进入前三天数</option></select>{!rail && <span className="text-xs text-muted-foreground">{themes.length} 个已加载题材 · 缺失留空</span>}</div>
+      <div className="flex flex-wrap items-center gap-2"><input aria-label="筛选题材或代表股" value={filter} onChange={e=>setFilter(e.target.value)} placeholder="筛选题材或代表股" className={cn("h-7 rounded border border-line-strong bg-selected px-2 text-caption text-1 placeholder:text-3", rail && "min-w-24 flex-1")}/><select aria-label="题材排序" value={order} onChange={e=>setOrder(e.target.value)} className="h-7 rounded border border-line-strong bg-selected px-1.5 text-caption text-1"><option value="today">当日涨停数</option><option value="continuity">窗口活跃天数</option><option value="top3">进入前三天数</option></select>{!rail && <span className="text-xs text-muted-foreground">{themes.length} 个已加载题材 · 缺失留空</span>}</div>
       {!rail && missing.length > 0 && (
-        <p role="status" className="text-xs text-warning">
+        <p role="status" className="text-xs text-warn">
           {missing.join("、")} 没取到:那几列画「—」,按缺数处理(不是 0),跨过它们的「连续」「回流」会注明说不准。
         </p>
       )}
       {!rail && partial.length > 0 && (
-        <p role="status" className="text-xs text-warning">
+        <p role="status" className="text-xs text-warn">
           {partial.join("、")} 有沪深涨停股没有涨停原因:那几天没出现的题材画「—」(可能有),出现的只数是下限。
         </p>
       )}
@@ -209,7 +209,7 @@ export function ThemeRotationView({ r, rail, scores, expectation, managedOutlook
                   <th key={d} scope="col" aria-current={rail && selection.selected?.date === d ? "date" : undefined} className={cn("whitespace-nowrap px-1 py-1.5 text-center font-medium num",rail && selection.selected?.date === d && "heat-day-current")} title={day && !day.available ? day.reason : undefined}>
                     {mmdd(d)}
                     <span className="block text-micro font-normal text-3">{day?.available ? `${day.limit_up ?? "—"}` : "没取到"}</span>
-                    {day?.available && !!day.unknown && <span className="block text-micro font-normal text-warning">缺原因 {day.unknown}</span>}
+                    {day?.available && !!day.unknown && <span className="block text-micro font-normal text-warn">缺原因 {day.unknown}</span>}
                   </th>
                 );
               })}

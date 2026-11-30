@@ -42,9 +42,9 @@ const isTab = (v: string | undefined): v is Tab => v === "today" || v === "theme
 /** 选的日子不能复盘:整页一句话说清,不在每一块里各报一遍 */
 function BadDay({ why, onReset }: { why: string; onReset: (() => void) | null }) {
   return (
-    <div className="glass p-6 text-sm">
-      <p role="status" className="font-medium">{why},这一天没有可复盘的盘面。</p>
-      <p className="mt-1 text-muted-foreground">换一个交易日再看{onReset && <>,或 <button type="button" onClick={onReset} className="text-1 underline underline-offset-2">回到默认的复盘日</button></>}。</p>
+    <div className="panel p-6 text-body">
+      <p role="status" className="font-medium text-1">{why},这一天没有可复盘的盘面。</p>
+      <p className="mt-1 text-2">换一个交易日再看{onReset && <>,或 <button type="button" onClick={onReset} className="text-1 underline underline-offset-2">回到默认的复盘日</button></>}。</p>
     </div>
   );
 }
@@ -70,7 +70,7 @@ export function Shortline() {
     else navigate('/inbox');
   };
   // 换日子不再整页重挂：盘面按日重取、丢弃旧日结果（useMarketReview），表头按序号只认最后一次
-  return <>{params.get('reminder') && <p role="note" className="mb-3 text-sm">{params.get('reminder')==='premarket'?`提醒日 ${params.get('reminderDay')??'未记录'}；前一交易日样本 ${requested}`:`收盘摘要业务日 ${requested}；此页展示历史情绪，完整摘要请返回原消息。`} <button type="button" onClick={backToInbox} className="text-primary underline">返回提醒</button></p>}<ReviewWorkspace /></>;
+  return <>{params.get('reminder') && <p role="note" className="mb-3 text-body text-2">{params.get('reminder')==='premarket'?`提醒日 ${params.get('reminderDay')??'未记录'}；前一交易日样本 ${requested}`:`收盘摘要业务日 ${requested}；此页展示历史情绪，完整摘要请返回原消息。`} <button type="button" onClick={backToInbox} className="text-primary underline">返回提醒</button></p>}<ReviewWorkspace /></>;
 }
 function ReviewWorkspace() {
   const { tab: rawTab } = useParams();
@@ -173,7 +173,7 @@ function ReviewWorkspace() {
   const reviewActions = <>
     {/* 日期、「同日盘中」「回到默认」已由顶栏交易日条接管（◀ ▶ / 盘中｜收盘 / 最新） */}
     <button type="button" onClick={refresh} disabled={busy}
-      className="inline-flex items-center gap-1 rounded border border-border/60 px-2 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
+      className="inline-flex h-7 items-center gap-1 rounded border border-line-strong px-2 text-caption text-2 transition-colors hover:bg-layer hover:text-1 disabled:opacity-50"
       aria-label="刷新" title="重新取当前分页"><RefreshCw className={cn("h-3.5 w-3.5", busy && "animate-spin")} />{!themeView && "刷新"}</button>
   </>;
 
@@ -192,7 +192,7 @@ function ReviewWorkspace() {
       </>}
 
       {head?.contextError && !noDay && (
-        <p className="mb-3 text-xs alert-error">
+        <p className="mb-3 text-caption alert-error">
           没拿到交易日历:{head.contextError}。{date ? "按你选的日期去取。" : "在顶栏交易日条上选一个日期再看。"}
         </p>
       )}
@@ -204,12 +204,12 @@ function ReviewWorkspace() {
       )}
 
       {bad ? <BadDay why={bad} onReset={date ? resetDay : null} />
-        : noDay ? <p role="status" className="glass p-6 text-sm text-muted-foreground">没拿到复盘日({noDay}),先不取数。在顶栏交易日条上选一个日期再看,或点右上角刷新重试。</p>
+        : noDay ? <p role="status" className="panel p-6 text-body text-2">没拿到复盘日({noDay}),先不取数。在顶栏交易日条上选一个日期再看,或点右上角刷新重试。</p>
         : tab === "today" && marketReady ? <ReviewBoard day={day} date={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} panels={panels}
             refreshNonce={refreshNonce} onThemes={tag => pickTab("themes", false, tag)} onVerify={() => pickTab("verify", true)}
             actions={<ImmersiveEntry />} />
         : tab === "market-report" && marketReady ? <MarketInterpretation day={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} refreshNonce={refreshNonce} />
-        : !viewProps ? <p role="status" className="glass p-6 text-sm text-muted-foreground">正在确定复盘日…</p>
+        : !viewProps ? <p role="status" className="panel p-6 text-body text-3">正在确定复盘日…</p>
         : tab === "themes" ? <ThemeWorkspace key={day} {...viewProps} />
         : tab === "review" ? <ReviewTab key={day} {...viewProps} />
         : tab === "weekreview" ? <WeeklyReviewTab key={day} {...viewProps} />

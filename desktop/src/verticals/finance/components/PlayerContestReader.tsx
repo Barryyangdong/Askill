@@ -18,7 +18,7 @@ export function PlayerContestReader({match,userId,title="从官网读取全场�
     const link=document.createElement('a');link.href=url;link.download='短线王-比赛读取书签.html';link.click();
     setTimeout(()=>URL.revokeObjectURL(url),30000);
   }
-  return <details className="my-3 rounded-md border border-border p-3 text-sm">
+  return <details className="my-3 rounded bg-layer p-3 text-body">
     <summary className="cursor-pointer font-medium">{title}</summary>
     <ol className="my-2 list-decimal space-y-1 pl-5 text-xs leading-5 text-muted-foreground">
       <li>首次使用时下载本场书签，在 Chrome 或 Edge 的书签管理器中导入。</li>

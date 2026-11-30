@@ -8,23 +8,26 @@ import { Notice } from "@/components/ui/Notice";
 export function ViewSlot<T>({ st, label, slow, children }: { st: ViewState<T>; label: string; slow?: string; children: (d: T) => ReactNode }) {
   if (st.state === "loading") {
     return (
-      <div className="glass flex min-h-[10rem] flex-col items-center justify-center gap-1 p-6 text-center">
-        <p role="status" className="text-sm text-muted-foreground">{label}加载中…</p>
-        {slow && <p className="text-micro text-3">{slow}</p>}
+      <div aria-busy="true" className="panel space-y-3 p-4">
+        <p role="status" className="text-body text-2">{label}加载中…</p>
+        {slow && <p className="text-caption text-3">{slow}</p>}
+        <div className="space-y-2" aria-hidden="true">
+          <span className="skeleton block h-3 w-2/3" /><span className="skeleton block h-3 w-1/2" /><span className="skeleton block h-3 w-3/5" />
+        </div>
       </div>
     );
   }
   if (st.state === "failed") {
     return (
-      <div className="glass p-6">
-        <p role="status" className="text-sm text-muted-foreground">{label}这次没取到:{st.why || "原因不明"}。不代表没有,可点右上角刷新重试。</p>
+      <div className="panel p-4">
+        <p role="status" className="err-icon text-body text-2">{label}这次没取到:{st.why || "原因不明"}。不代表没有,可点右上角刷新重试。</p>
       </div>
     );
   }
   return (
     <>
       {st.stale !== undefined && (
-        <p role="status" className="mb-2 text-xs text-warning">{label}最近一次刷新没取到:{st.stale || "原因不明"}。下面是上一次取到的内容。</p>
+        <p role="status" className="mb-2 text-caption text-warn">{label}最近一次刷新没取到:{st.stale || "原因不明"}。下面是上一次取到的内容。</p>
       )}
       {children(st.data)}
     </>
@@ -45,10 +48,10 @@ export function GapsAndSource({ gaps, source }: { gaps: string[]; source: string
 /** 看多少个交易日 */
 export function WindowPicker({ value, options, onChange, label }: { value: number; options: number[]; onChange: (n: number) => void; label: string }) {
   return (
-    <div role="group" aria-label={label} className="inline-flex items-center gap-1 rounded-lg border border-border/60 p-0.5 text-xs">
+    <div role="group" aria-label={label} className="inline-flex items-center gap-0.5 rounded bg-layer p-0.5 text-caption">
       {options.map((n) => (
         <button key={n} type="button" aria-pressed={value === n} onClick={() => onChange(n)}
-          className={cn("rounded-md px-2 py-0.5 tabular-nums", value === n ? "bg-selected font-medium text-1" : "text-muted-foreground hover:text-foreground")}>
+          className={cn("num h-6 rounded-[3px] px-2 transition-colors", value === n ? "bg-selected font-medium text-1" : "text-2 hover:text-1")}>
           近 {n} 天
         </button>
       ))}

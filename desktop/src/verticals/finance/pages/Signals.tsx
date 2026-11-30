@@ -1,92 +1,111 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import {
-  Thermometer, RefreshCw, Loader2, AlertCircle, Info, Gauge, CalendarClock, History, LineChart,
-} from "lucide-react";
+import { RefreshCw, Loader2, AlertCircle, History } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { useArchiveThenRefresh } from "../../../core/data/useArchiveThenRefresh";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Panel } from "@/components/ui/Panel";
+import { Tabs } from "@/components/ui/Tabs";
+import { Button } from "@/components/ui/Button";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { EChart } from "@/components/ui/EChart";
+import { chartTokens } from "@/components/ui/echartsTheme";
+import { useThemeVersion } from "@/components/ui/chartPalette";
+import { InfoTip } from "../review/blocks/InfoTip";
 import { api, type GpuRentData, type GpuSpot, type ForwardMonth } from "@/lib/api";
-import { cn } from "@/lib/utils";
 
 // 产业信号：每期从公开零鉴权数据源移植一个「一句话信号」小栏目，逐期在此添加。
 const TABS = [
-  { key: "gpu-rent", label: "GPU租金", icon: Thermometer, desc: "近一年走势 + 现货中位价 + 远期资金预期" },
+  { key: "gpu-rent", label: "GPU租金", desc: "近一年走势、现货中位价、远期资金预期" },
 ];
 
-// 各型号折线颜色（主题橙留给旗舰 B200；中性灰文字两种主题下都可读）
-const GPU_COLORS: Record<string, string> = {
-  "B200": "#f97316", "H100 SXM": "#0ea5e9", "A100 SXM4": "#a78bfa",
-};
-const AXIS_COLOR = "#78716c";
-const SPLIT_COLOR = "rgba(120,113,108,.18)";
-const TOOLTIP_STYLE = {
-  backgroundColor: "rgba(28,25,23,.92)", borderColor: "rgba(120,113,108,.3)",
-  textStyle: { color: "#e7e5e4", fontSize: 12 },
-};
+// 各型号折线颜色：按图表系列色（主文字色 / 琥珀 / 灰），红绿只表示涨跌
+const GPU_ORDER = ["B200", "H100 SXM", "A100 SXM4"];
+function gpuColor(gpu: string): string {
+  const t = chartTokens();
+  return [t.text1, t.warn, t.flat][GPU_ORDER.indexOf(gpu)] ?? t.text2;
+}
+
+/** 标题行里的内联图例：● 名称 */
+function InlineLegend({ items }: { items: { name: string; color: string; dashed?: boolean }[] }) {
+  return (
+    <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption font-normal text-2">
+      {items.map((it) => (
+        <span key={it.name} className="inline-flex items-center gap-1.5">
+          {it.dashed
+            ? <span aria-hidden="true" className="inline-block w-3 border-t border-dashed" style={{ borderColor: it.color }} />
+            : <span aria-hidden="true" className="status-dot" style={{ background: it.color }} />}
+          {it.name}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** 小节标题：13px 加粗 + 右侧元信息 */
+function SectionHead({ title, meta, children }: { title: string; meta?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+      <h4 className="text-body font-semibold text-1">{title}</h4>
+      {children}
+      {meta != null && <span className="ml-auto text-caption text-3">{meta}</span>}
+    </div>
+  );
+}
 
 // 数据是旧值回填（本轮抓取失败）时的提示徽标
 function StaleBadge({ observedAt, fetchError }: { observedAt?: string | null; fetchError?: string }) {
   return (
     <span
-      className="inline-flex items-center gap-1 rounded bg-warning/15 px-2 py-0.5 text-micro text-warning"
+      className="inline-flex items-center gap-1 rounded-xs bg-warn/10 px-1.5 py-0.5 text-micro text-warn"
       title={fetchError ? `本轮抓取失败：${fetchError}` : undefined}
     >
-      <History className="h-3 w-3" /> 本轮抓取失败 · 显示 {observedAt || "上次"} 的数据
+      <History className="h-3 w-3" strokeWidth={1.75} /> 本轮没取到，显示 {observedAt || "上次"} 的数据
     </span>
   );
 }
 
-function SpotCard({ g }: { g: GpuSpot }) {
+function SpotCell({ g }: { g: GpuSpot }) {
+  const head = (
+    <dt className="flex items-center justify-between gap-2 text-micro text-2">
+      <span className="inline-flex items-center gap-1.5">
+        <span aria-hidden="true" className="status-dot" style={{ background: gpuColor(g.gpu) }} />{g.gpu}
+      </span>
+      {g.stale && <StaleBadge observedAt={g.observed_at} fetchError={g.fetch_error} />}
+    </dt>
+  );
   if (g.err) {
     return (
-      <div className="alert-error">
-        <div className="font-mono text-sm font-semibold">{g.gpu}</div>
-        <p className="mt-2 flex items-start gap-1.5 text-xs text-destructive">
-          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> 抓取失败：{g.err}
-        </p>
+      <div className="metric-strip-cell">
+        {head}
+        <dd className="mt-1 flex items-start gap-1.5 text-caption text-2">
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-error" strokeWidth={1.75} /> 没取到：{g.err}
+        </dd>
       </div>
     );
   }
   if (g.unavailable) {
     return (
-      <div className="rounded-xl border border-border/60 bg-muted/20 p-4">
-        <div className="flex items-center justify-between">
-          <span className="font-mono text-sm font-semibold">{g.gpu}</span>
-          {g.stale && <StaleBadge observedAt={g.observed_at} fetchError={g.fetch_error} />}
-        </div>
-        <p className="mt-2 text-sm text-muted-foreground">{g.note || "当前无在租报价"}</p>
-        <p className="mt-1 text-micro text-3">这是市场状态，不是数据故障。</p>
+      <div className="metric-strip-cell">
+        {head}
+        <dd className="mt-1 text-body text-2">{g.note || "当前无在租报价"}</dd>
+        <dd className="mt-0.5 text-caption text-3">这是市场状态，不是数据故障。</dd>
       </div>
     );
   }
   return (
-    <div className="rounded-xl border border-primary/25 bg-layer p-4">
-      <div className="flex items-center justify-between">
-        <span className="flex items-center gap-1.5 font-mono text-sm font-semibold">
-          <span className="h-2 w-2 rounded-full" style={{ background: GPU_COLORS[g.gpu] || "#f97316" }} />
-          {g.gpu}
-        </span>
-        {g.stale && <StaleBadge observedAt={g.observed_at} fetchError={g.fetch_error} />}
-      </div>
-      <div className="mt-2 flex items-baseline gap-2">
-        <span className="text-3xl font-extrabold tracking-tight text-1">${g.median?.toFixed(2)}</span>
-        <span className="text-xs text-muted-foreground">/卡·时（中位）</span>
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-micro text-muted-foreground">
-        <span>
-          = 上方曲线最新点
-          {g.asof_ts != null && `（${new Date(g.asof_ts * 1000).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} 观测）`}
-        </span>
+    <div className="metric-strip-cell">
+      {head}
+      <dd className="mt-1 flex items-baseline gap-1.5">
+        <span className="num text-metric font-semibold text-1">${g.median?.toFixed(2)}</span>
+        <span className="text-caption text-3">/卡·时（中位）</span>
+      </dd>
+      <dd className="mt-0.5 text-caption text-3">
+        {g.asof_ts != null && <span className="num">{new Date(g.asof_ts * 1000).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} 观测</span>}
         {g.available_gpus != null && g.total_gpus != null && g.total_gpus > 0 && (
-          <span>
-            可租 {g.available_gpus} / 共 {g.total_gpus} 张（{Math.round((1 - g.available_gpus / g.total_gpus) * 100)}% 在租）
-          </span>
+          <span className="num">{g.asof_ts != null && " · "}可租 {g.available_gpus} / 共 {g.total_gpus} 张，{Math.round((1 - g.available_gpus / g.total_gpus) * 100)}% 在租</span>
         )}
-      </div>
+      </dd>
     </div>
   );
 }
@@ -99,49 +118,38 @@ function ForwardMonthPanel({ m }: { m: ForwardMonth }) {
     : im.bound === "above" ? `高于 $${im.value}（最高档之上）`
     : `低于 $${im.value}（最低档之下）`;
   const mlIndex = m.distribution.findIndex((b) => b.label === m.most_likely.label);
+  const themeVersion = useThemeVersion();
 
-  const option = useMemo(() => ({
-    grid: { left: 44, right: 16, top: 24, bottom: 44 },
-    tooltip: {
-      trigger: "axis" as const, ...TOOLTIP_STYLE,
-      valueFormatter: (v: unknown) => `${v}%`,
-    },
-    xAxis: {
-      type: "category" as const,
-      data: m.distribution.map((b) => b.label),
-      axisLabel: { color: AXIS_COLOR, fontSize: 11, rotate: 32 },
-      axisLine: { lineStyle: { color: SPLIT_COLOR } },
-      axisTick: { show: false },
-    },
-    yAxis: {
-      type: "value" as const,
-      axisLabel: { color: AXIS_COLOR, fontSize: 11, formatter: "{value}%" },
-      splitLine: { lineStyle: { color: SPLIT_COLOR } },
-    },
-    series: [{
-      name: "概率", type: "bar" as const, barMaxWidth: 34,
-      data: m.distribution.map((b, i) => ({
-        value: +(b.p * 100).toFixed(1),
-        itemStyle: { color: i === mlIndex ? "#f97316" : "rgba(249,115,22,.32)", borderRadius: [4, 4, 0, 0] },
-      })),
-    }],
-  }), [m, mlIndex]);
+  const option = useMemo(() => {
+    const t = chartTokens();
+    return {
+      grid: { left: 8, right: 8, top: 16, bottom: 8, containLabel: true },
+      tooltip: { trigger: "axis" as const, valueFormatter: (v: unknown) => `${v}%` },
+      xAxis: { type: "category" as const, data: m.distribution.map((b) => b.label), axisLabel: { rotate: 32 } },
+      yAxis: { type: "value" as const, axisLabel: { formatter: "{value}%" } },
+      series: [{
+        name: "概率", type: "bar" as const, barMaxWidth: 28,
+        data: m.distribution.map((b, i) => ({
+          value: +(b.p * 100).toFixed(1),
+          itemStyle: { color: i === mlIndex ? t.text1 : t.lineStrong },
+        })),
+      }],
+    };
+  }, [m, mlIndex, themeVersion]);
 
   return (
     <div>
       {/* 一句话总结：预期多少钱 + 概率多少 */}
-      <div className="mb-3 rounded-xl border border-primary/25 bg-layer p-3.5 text-sm leading-relaxed">
-        市场当前对 <b className="font-mono">{m.month}</b> 月均租金（B200）的预期：
-        {impliedText && <>中位约 <b className="text-1">{impliedText}</b>/卡·时，</>}
-        最可能落在 <b className="text-1">{m.most_likely.label}</b>
-        （概率 <b className="text-1">{(m.most_likely.p * 100).toFixed(0)}%</b>）。
-        <span className="text-xs text-muted-foreground">
-          按 Ornn 跨平台指数的整月平均结算——是「整月均价」，与上方「此刻」的现货挂单价口径不同，数值不能直接对比。
-        </span>
-      </div>
-      <EChart option={option} height={230} />
-      <p className="mt-1 text-center text-micro text-3">
-        {m.month} 月均租金落在各价位区间的预期概率 · {m.close_date} 结算
+      <p className="mb-2 text-body leading-6 text-2">
+        市场对 <span className="num text-1">{m.month}</span> 月均租金（B200）的预期：
+        {impliedText && <>中位约 <span className="num font-semibold text-1">{impliedText}</span>/卡·时，</>}
+        最可能落在 <span className="num font-semibold text-1">{m.most_likely.label}</span>
+        （概率 <span className="num font-semibold text-1">{(m.most_likely.p * 100).toFixed(0)}%</span>）。
+        <InfoTip label="远期口径">按 Ornn 跨平台指数的整月平均结算，是「整月均价」，和上面「此刻」的现货挂单价口径不同，数值不能直接对比。</InfoTip>
+      </p>
+      <EChart option={option} height={220} />
+      <p className="mt-1 text-caption text-3">
+        {m.month} 月均租金落在各价位区间的预期概率 · <span className="num">{m.close_date}</span> 结算
       </p>
     </div>
   );
@@ -161,38 +169,27 @@ function GpuRentPanel() {
   const month = months[Math.min(activeMonth, Math.max(months.length - 1, 0))];
   const histGpus = data?.history?.gpus || [];
   const histStale = histGpus.filter((g) => g.stale);
+  // 主题切换后图表颜色跟着重算
+  const themeVersion = useThemeVersion();
 
   // 主图：近一年三条日线。刻意不把 Kalshi 远期画进来——它按 Ornn 指数「整月平均」
   // 结算，与 Vast 日中位是两个市场两种口径，拼在一条线上会误导（实测就被看出"冲突"）。
-  const trendOption = useMemo(() => {
-    const series: Record<string, unknown>[] = histGpus
-      .filter((g) => g.points && g.points.length > 0)
-      .map((g) => ({
-        name: g.gpu, type: "line", showSymbol: false,
-        data: g.points!.map(([t, v]) => [t * 1000, v]),
-        lineStyle: { width: 1.8 }, itemStyle: { color: GPU_COLORS[g.gpu] || "#f97316" },
-        emphasis: { focus: "series" },
-      }));
-    return {
-      grid: { left: 44, right: 20, top: 40, bottom: 28 },
-      legend: { top: 4, textStyle: { color: AXIS_COLOR, fontSize: 11 }, itemWidth: 16 },
-      tooltip: {
-        trigger: "axis" as const, ...TOOLTIP_STYLE,
-        valueFormatter: (v: unknown) => (typeof v === "number" ? `$${v.toFixed(2)}` : `${v}`),
-      },
-      xAxis: {
-        type: "time" as const,
-        axisLabel: { color: AXIS_COLOR, fontSize: 11 },
-        axisLine: { lineStyle: { color: SPLIT_COLOR } },
-      },
-      yAxis: {
-        type: "value" as const,
-        axisLabel: { color: AXIS_COLOR, fontSize: 11, formatter: "${value}" },
-        splitLine: { lineStyle: { color: SPLIT_COLOR } },
-      },
-      series,
-    };
-  }, [histGpus]);
+  const drawn = useMemo(() => histGpus.filter((g) => g.points && g.points.length > 0), [histGpus]);
+  const trendOption = useMemo(() => ({
+    grid: { left: 8, right: 8, top: 12, bottom: 8, containLabel: true },
+    tooltip: {
+      trigger: "axis" as const,
+      valueFormatter: (v: unknown) => (typeof v === "number" ? `$${v.toFixed(2)}` : `${v}`),
+    },
+    xAxis: { type: "time" as const },
+    yAxis: { type: "value" as const, scale: true, axisLabel: { formatter: "${value}" } },
+    series: drawn.map((g) => ({
+      name: g.gpu, type: "line", showSymbol: false,
+      data: g.points!.map(([ts, v]) => [ts * 1000, v]),
+      lineStyle: { width: 1.5, color: gpuColor(g.gpu) }, itemStyle: { color: gpuColor(g.gpu) },
+      emphasis: { focus: "series" },
+    })),
+  }), [drawn, themeVersion]);
 
   const settledText = (fw?.settled || [])
     .map((s) => `${s.month} 实际落在 ${s.lo != null && s.hi != null ? `$${s.lo}~${s.hi}` : s.lo != null ? `≥$${s.lo}` : `<$${s.hi}`} 档`)
@@ -201,7 +198,9 @@ function GpuRentPanel() {
   // 预期曲线（term structure）：已结算月的实际落点 + 各在市结算月的隐含预期中位。
   // 两段都是 Ornn 指数「月均」口径——同一把尺子，连成一条时间线是合法的
   // （与 Vast 日中位历史曲线不同口径，所以这张图独立放在远期区、不与上方主图混）。
+  const hasCurve = months.some((m) => m.implied_median?.bound === "exact");
   const curveOption = useMemo(() => {
+    if (!hasCurve) return null;
     // 只画有完整区间的结算月：单边结果（全 yes / 全 no）只是「高于/低于某档」的
     // 开放区间，画成精确点就是把边界当实际值——那些月留在下方文字行里表述
     const actual = (fw?.settled || [])
@@ -219,172 +218,152 @@ function GpuRentPanel() {
       if (e) return e.mid;
       return i === lastActualIdx ? actual[actual.length - 1]!.mid : null;
     });
+    const tk = chartTokens();
     return {
-      grid: { left: 44, right: 20, top: 34, bottom: 28 },
-      legend: { top: 2, textStyle: { color: AXIS_COLOR, fontSize: 11 }, itemWidth: 16 },
+      grid: { left: 8, right: 8, top: 12, bottom: 8, containLabel: true },
       tooltip: {
-        trigger: "axis" as const, ...TOOLTIP_STYLE,
+        trigger: "axis" as const,
         valueFormatter: (v: unknown) => (typeof v === "number" ? `$${v.toFixed(2)}` : "—"),
       },
-      xAxis: {
-        type: "category" as const, data: cats,
-        axisLabel: { color: AXIS_COLOR, fontSize: 11, rotate: 28 },
-        axisLine: { lineStyle: { color: SPLIT_COLOR } },
-        axisTick: { show: false },
-      },
-      yAxis: {
-        type: "value" as const, scale: true,
-        axisLabel: { color: AXIS_COLOR, fontSize: 11, formatter: "${value}" },
-        splitLine: { lineStyle: { color: SPLIT_COLOR } },
-      },
+      xAxis: { type: "category" as const, data: cats, axisLabel: { rotate: 28 } },
+      yAxis: { type: "value" as const, scale: true, axisLabel: { formatter: "${value}" } },
       series: [
         {
           name: "已结算月实际（区间中点）", type: "line" as const, data: actualData,
-          symbol: "circle", symbolSize: 7, lineStyle: { width: 2 },
-          itemStyle: { color: "#8095b5" }, connectNulls: false,
+          symbol: "circle", symbolSize: 5, showSymbol: true, lineStyle: { width: 1.5, color: tk.text2 },
+          itemStyle: { color: tk.text2 }, connectNulls: false,
         },
         {
           name: "市场预期中位", type: "line" as const, data: expectedData,
-          symbol: "circle", symbolSize: 5, lineStyle: { width: 2, type: "dashed" as const },
-          itemStyle: { color: "#f97316" }, connectNulls: false,
+          symbol: "circle", symbolSize: 4, showSymbol: true, lineStyle: { width: 1.5, type: "dashed" as const, color: tk.warn },
+          itemStyle: { color: tk.warn }, connectNulls: false,
         },
       ],
     };
-  }, [fw, months]);
-  const hasCurve = months.some((m) => m.implied_median?.bound === "exact");
+  }, [fw, months, hasCurve, themeVersion]);
 
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-          <span>{hasData ? `更新于 ${data!.generated_at}` : "历史 / 现货 / 远期三条腿，都来自零鉴权公开接口"}</span>
-          {/* 🔴 先给存档、后台刷 ⇒ 用户必须看得出他现在看的是哪一份 */}
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-3">
+          <span className="num">{hasData ? `更新于 ${data!.generated_at}` : "历史、现货、远期三组数，都来自零鉴权公开接口"}</span>
+          {/* 先给存档、后台刷：用户必须看得出他现在看的是哪一份 */}
           {refreshing && hasData && (
-            <span className="inline-flex items-center gap-1 rounded bg-selected px-2 py-0.5 text-micro text-1">
-              <Loader2 className="h-3 w-3 animate-spin" /> 刷新中（下面是上次的存档）
+            <span className="inline-flex items-center gap-1 rounded-xs bg-layer px-1.5 py-0.5 text-micro text-2">
+              <Loader2 className="h-3 w-3 animate-spin" /> 刷新中，下面是上次的存档
             </span>
           )}
           {loading && <span role="status" className="text-micro">正在取数据…</span>}
-          {staleNote && <span className="text-micro text-warning">{staleNote}</span>}
+          {staleNote && <span className="text-micro text-warn">{staleNote}</span>}
         </span>
-        <button onClick={refresh} disabled={refreshing}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground disabled:opacity-50">
-          {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-          {refreshing ? "抓取中…（远期 123 张合约逐档拉取，约 1 分钟）" : "刷新"}
-        </button>
+        <Button size="sm" variant="secondary" onClick={refresh} disabled={refreshing}
+          icon={refreshing ? <Loader2 className="animate-spin" /> : <RefreshCw strokeWidth={1.75} />}>
+          {refreshing ? "抓取中，远期合约逐档拉取约 1 分钟" : "刷新"}
+        </Button>
       </div>
 
       {err && (
-        <div className="mb-3 flex items-center gap-2 text-sm alert-error">
+        <div className="mb-3 flex items-center gap-2 text-body alert-error">
           <AlertCircle className="h-4 w-4 shrink-0" /> {err}
         </div>
       )}
       {data?.errors && data.errors.length > 0 && (
-        <div className="mb-3 text-xs alert-warn">
-          <p className="mb-1 font-medium">本轮有数据源抓取失败（对应区块显示上一次的数据）：</p>
+        <div className="mb-3 text-caption alert-warn">
+          <p className="mb-1 font-medium">本轮有数据源没取到，对应区块显示上一次的数据：</p>
           {data.errors.map((e, i) => <p key={i}>· {e}</p>)}
         </div>
       )}
 
       {!hasData && !err && !loading && !refreshing ? (
-        <div className="rounded-lg border border-dashed border-border/70 p-8 text-center text-sm text-3">
-          还没有抓取数据，点上方<b className="text-foreground">「刷新」</b>拉取（约 30 秒）。
-        </div>
+        <p className="py-8 text-center text-body text-3">
+          还没有抓取数据。点右上角「刷新」拉取，约 30 秒。
+        </p>
       ) : hasData && (
-        <>
+        <div className="space-y-6">
           {/* ① 近一年走势 */}
-          <div className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold">
-            <LineChart className="h-4 w-4 text-3" /> 近一年租金走势 · 每日中位价
-            {histStale.length > 0 && <StaleBadge observedAt={histStale[0]!.observed_at} fetchError={histStale[0]!.fetch_error} />}
-          </div>
-          <p className="mb-2 text-micro text-3">
-            {data!.history_source}
-          </p>
-          {histGpus.some((g) => g.points?.length) ? (
-            <EChart option={trendOption} height={320} />
-          ) : (
-            <p className="py-6 text-center text-sm text-3">
-              历史序列暂不可用{histGpus.find((g) => g.err) ? `：${histGpus.find((g) => g.err)!.err}` : ""}
-            </p>
-          )}
+          <section>
+            <SectionHead title="近一年租金走势 · 每日中位价" meta={data!.history_source}>
+              {drawn.length > 0 && <InlineLegend items={drawn.map((g) => ({ name: g.gpu, color: gpuColor(g.gpu) }))} />}
+              {histStale.length > 0 && <StaleBadge observedAt={histStale[0]!.observed_at} fetchError={histStale[0]!.fetch_error} />}
+            </SectionHead>
+            {drawn.length ? (
+              <EChart option={trendOption} height={300} />
+            ) : (
+              <p className="py-6 text-center text-body text-3">
+                历史序列暂不可用{histGpus.find((g) => g.err) ? `：${histGpus.find((g) => g.err)!.err}` : ""}
+              </p>
+            )}
+          </section>
 
           {/* ② 现货 */}
-          <div className="mb-1.5 mt-6 flex items-center gap-1.5 text-sm font-semibold">
-            <Gauge className="h-4 w-4 text-3" /> 现货租金 · 最新观测值
-          </div>
-          <p className="mb-3 text-micro text-3">{data!.spot_source}</p>
-          <div className="grid gap-3 sm:grid-cols-3">
-            {data!.spot.gpus.map((g) => <SpotCard key={g.gpu} g={g} />)}
-          </div>
+          <section>
+            <SectionHead title="现货租金 · 最新观测值" meta={data!.spot_source} />
+            <dl className="metric-strip rounded-lg bg-layer/40" aria-label="现货租金">
+              {data!.spot.gpus.map((g) => <SpotCell key={g.gpu} g={g} />)}
+            </dl>
+            <p className="mt-1 text-caption text-3">中位价 = 上方曲线的最新点。</p>
+          </section>
 
           {/* ③ 远期 */}
-          <div className="mb-1.5 mt-6 flex items-center gap-1.5 text-sm font-semibold">
-            <CalendarClock className="h-4 w-4 text-3" /> 远期 · 全球资金的预期概率（仅 B200）
-            {fw?.stale && <StaleBadge observedAt={fw.observed_at} fetchError={fw.fetch_error} />}
-          </div>
-          <p className="mb-3 text-micro text-3">
-            {data!.forward_source}
-            {fw?.n_contracts != null && ` · 在市合约 ${fw.n_contracts} 张 · 有报价结算月 ${months.length} 个${
-              fw.n_months != null && fw.n_months > months.length ? `（另 ${fw.n_months - months.length} 个月暂无报价）` : ""}`}
-          </p>
-          {fw?.err ? (
-            <p className="flex items-start gap-1.5 text-xs text-destructive">
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> 抓取失败：{fw.err}
-            </p>
-          ) : fw?.unavailable ? (
-            <p className="text-sm text-muted-foreground">{fw.note}（市场状态，非故障）</p>
-          ) : months.length > 0 ? (
-            <>
-              {/* 预期曲线：远期是涨是跌一眼看清（实线=已结算实际，虚线=各月预期中位，同为月均口径） */}
-              {hasCurve && (
-                <div className="mb-4">
-                  <EChart option={curveOption} height={240} />
-                  <p className="mt-1 text-center text-micro text-3">
-                    同一把尺子（Ornn 指数月均）：实线 = 已结算月的实际落点（取区间中点），虚线 = 各结算月的市场预期中位
+          <section>
+            <SectionHead title="远期 · 全球资金的预期概率（仅 B200）"
+              meta={<>{data!.forward_source}
+                {fw?.n_contracts != null && ` · 在市合约 ${fw.n_contracts} 张 · 有报价结算月 ${months.length} 个${
+                  fw.n_months != null && fw.n_months > months.length ? `（另 ${fw.n_months - months.length} 个月暂无报价）` : ""}`}</>}>
+              {fw?.stale && <StaleBadge observedAt={fw.observed_at} fetchError={fw.fetch_error} />}
+            </SectionHead>
+            {fw?.err ? (
+              <p className="flex items-start gap-1.5 text-caption text-2">
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-error" strokeWidth={1.75} /> 没取到：{fw.err}
+              </p>
+            ) : fw?.unavailable ? (
+              <p className="text-body text-2">{fw.note}（市场状态，不是故障）</p>
+            ) : months.length > 0 ? (
+              <>
+                {/* 预期曲线：实线 = 已结算实际，虚线 = 各月预期中位，同为月均口径 */}
+                {curveOption && (
+                  <div className="mb-4">
+                    <div className="mb-1 flex items-center gap-2">
+                      <InlineLegend items={[
+                        { name: "已结算月实际（区间中点）", color: chartTokens().text2 },
+                        { name: "市场预期中位", color: chartTokens().warn, dashed: true },
+                      ]} />
+                      <InfoTip label="预期曲线口径">同一把尺子（Ornn 指数月均）：实线是已结算月的实际落点（取区间中点），虚线是各结算月的市场预期中位。</InfoTip>
+                    </div>
+                    <EChart option={curveOption} height={220} />
+                  </div>
+                )}
+                <Tabs variant="chip" size="sm" label="远期结算月" className="mb-3"
+                  value={month?.month ?? ""}
+                  options={months.map((m) => ({ key: m.month, label: <span className="num">{m.month}</span> }))}
+                  onChange={(key) => setActiveMonth(Math.max(0, months.findIndex((m) => m.month === key)))} />
+                {month && <ForwardMonthPanel m={month} />}
+                {settledText && (
+                  <p className="mt-3 text-caption text-3">
+                    已结算月份（月均实际落点，可与上方历史曲线互证）：<span className="num">{settledText}</span>
                   </p>
-                </div>
-              )}
-              <div className="mb-3 flex flex-wrap gap-2">
-                {months.map((m, i) => (
-                  <button key={m.month} onClick={() => setActiveMonth(i)}
-                    className={cn(
-                      "rounded border px-3 py-1 font-mono text-xs transition-colors",
-                      i === Math.min(activeMonth, months.length - 1)
-                        ? "border-line-strong bg-selected font-medium text-1"
-                        : "border-primary/25 text-muted-foreground hover:border-line-strong hover:text-foreground",
-                    )}>
-                    {m.month}
-                  </button>
-                ))}
-              </div>
-              {month && <ForwardMonthPanel m={month} />}
-              {settledText && (
-                <p className="mt-3 text-micro text-3">
-                  已结算月份（月均实际落点，可与上方历史曲线互证）：{settledText}
-                </p>
-              )}
-            </>
-          ) : fw?.lowest ? (
-            <p className="text-sm leading-6 text-muted-foreground">
-              <span className="num text-foreground">{fw.lowest.month}</span> 合约月：公开预期市场给出的「月均租价低于最低档{" "}
-              <span className="num text-foreground">${fw.lowest.strike_usd}</span>/卡时」的概率约{" "}
-              <span className="num text-foreground">{(fw.lowest.p_below * 100).toFixed(1)}%</span>。
-              <span className="block text-micro text-3">只有这一个读数：这次没取到逐档阶梯，不画分布、不算中位数。</span>
-            </p>
-          ) : (
-            <p className="text-sm text-muted-foreground">这次的取数结果里没有远期这一项。</p>
-          )}
+                )}
+              </>
+            ) : fw?.lowest ? (
+              <p className="text-body leading-6 text-2">
+                <span className="num text-1">{fw.lowest.month}</span> 合约月：公开预期市场给出的「月均租价低于最低档{" "}
+                <span className="num text-1">${fw.lowest.strike_usd}</span>/卡时」的概率约{" "}
+                <span className="num text-1">{(fw.lowest.p_below * 100).toFixed(1)}%</span>。
+                <span className="block text-caption text-3">只有这一个读数：这次没取到逐档阶梯，不画分布、不算中位数。</span>
+              </p>
+            ) : (
+              <p className="text-body text-2">这次的取数结果里没有远期这一项。</p>
+            )}
+          </section>
 
           {/* ④ 怎么读 */}
-          <div className="mt-6 rounded-xl border border-border/60 bg-muted/20 p-4">
-            <div className="mb-2 flex items-center gap-1.5 text-sm font-semibold">
-              <Info className="h-4 w-4 text-3" /> 怎么读这组数（三条口径边界）
-            </div>
-            <ol className="list-decimal space-y-1 pl-5 text-xs leading-relaxed text-muted-foreground">
+          <section className="border-t border-line pt-4">
+            <SectionHead title="怎么读这组数（三条口径边界）" />
+            <ol className="list-decimal space-y-1 pl-5 text-caption leading-relaxed text-2">
               {data!.how_to_read.map((h, i) => <li key={i}>{h}</li>)}
             </ol>
-          </div>
-        </>
+          </section>
+        </div>
       )}
     </div>
   );
@@ -406,29 +385,20 @@ export function Signals() {
 
   return (
     <div>
-      <PageHeader title="产业信号" subtitle="产业数据跟踪" description="一句话产业信号：零鉴权公开数据直连，逐期添加小栏目" />
+      <PageHeader title="产业信号" description="零鉴权公开数据直连，每期加一个小栏目。" />
 
-      <div className="mb-4 flex flex-wrap gap-2">
-        {TABS.map(({ key, label, icon: Icon }) => (
-          <button key={key} onClick={() => navigate(`/signals/${key}`)}
-            className={cn("inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm transition-colors",
-              tab === key ? "bg-selected font-medium text-1" : "text-muted-foreground hover:bg-muted/50")}>
-            <Icon className="h-4 w-4" /> {label}
-          </button>
-        ))}
-      </div>
+      {TABS.length > 1 && (
+        <Tabs variant="nav" label="产业信号小栏目" className="mb-4" value={tab}
+          options={TABS.map(({ key, label }) => ({ key, label }))}
+          onChange={(key) => navigate(`/signals/${key}`)} />
+      )}
 
-      <GlassCard glow>
-        <div className="mb-3 flex items-center gap-2">
-          <cur.icon className="h-5 w-5 text-primary" />
-          <h3 className="font-semibold">{cur.label}</h3>
-          <span className="text-xs text-muted-foreground">{cur.desc}</span>
-        </div>
+      <Panel title={cur.label} meta={cur.desc}>
         {cur.key === "gpu-rent" && <GpuRentPanel />}
-      </GlassCard>
+      </Panel>
 
-      <p className="mt-3 text-micro text-3">
-        只呈现公开接口的价格事实与合约报价，不产出「过剩 / 短缺」的判断、不构成任何建议——怎么解读，交给你自己接入的 AI（工具名 query_gpu_rent）。
+      <p className="mt-3 text-caption text-3">
+        只呈现公开接口的价格事实与合约报价，不产出「过剩 / 短缺」的判断，不构成任何建议；怎么解读交给你自己接入的 AI（工具名 query_gpu_rent）。
       </p>
       <Disclaimer />
     </div>

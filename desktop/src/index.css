@@ -569,10 +569,11 @@ li[data-row-active] { background: hsl(var(--bg-3)); box-shadow: inset 2px 0 0 hs
 }
 
 /* 控件描边：输入框、按钮、链接按钮上的边框用控件描边色（#2A2F38），分隔线色太淡，看不出是可点的 */
-:is(input, select, textarea, button, a, label, summary):is(.border-border, .border-border\/40, .border-border\/50, .border-border\/60, .border-border\/70, .border-border\/80) {
+/* 用属性选择器：Tailwind 会把选择器里的 .border-border 改写成 *，那样全站按钮都会被加上描边 */
+:is(input, select, textarea, button, a, label, summary):is([class~="border-border"], [class*="border-border/"]) {
   border-color: hsl(var(--line-strong));
 }
-:is(input:not([type="checkbox"]):not([type="radio"]), select, textarea):is(.bg-background, .bg-transparent, .bg-card):is(.border, .border-border) { background-color: hsl(var(--bg-3)); }
+:is(input:not([type="checkbox"]):not([type="radio"]), select, textarea):is(.bg-background, .bg-transparent, .bg-card):is(.border, [class~="border-border"]) { background-color: hsl(var(--bg-3)); }
 .page-header-actions > :is(button, a, label), .theme-review-actions > :is(button, a, label) { height: 28px; border-radius: var(--radius-control); }
 
 /*
@@ -586,5 +587,33 @@ li[data-row-active] { background: hsl(var(--bg-3)); box-shadow: inset 2px 0 0 hs
   background-color: hsl(var(--bg-2));
 }
 
+/*
+ * 控件形状统一（全站兜底）：输入框、下拉、文本框和描边按钮一律 4px 圆角，不随老代码的 rounded-lg / xl / 2xl 变成胶囊或大圆角；
+ * 文本输入聚焦时描边换强调色。新代码请用 <Button> 和 h-control 输入框。
+ */
+:is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea):is(.rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl),
+:is(button, a):is(.rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl).border { border-radius: var(--radius-control); }
+:is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea).border:focus { border-color: hsl(var(--accent) / .7); }
+
 /* 命令面板的输入框：整个面板就是它的焦点态，输入框本身不再画焦点环 */
 .cmdk-input, .cmdk-input:focus-visible { outline: none; box-shadow: none; background: transparent !important; border: 0 !important; }
+
+/* 全站通用小件（原在 review/review.css，任何页面都能用 <StockLink> 和 <InfoTip>） */
+/* 股票名：正文色，悬停出下划线（不再用亮蓝） */
+.stock-name { color: hsl(var(--text-1)); font-weight: 500; text-underline-offset: 2px; }
+a.stock-name:hover, button.stock-name:hover, .stock-name:is(a, button):focus-visible, tr:hover .stock-name.is-link { text-decoration: underline; }
+
+/* ⓘ 悬停卡 */
+.info-tip-card {
+  position: absolute; z-index: 40; top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: min(360px, 80vw); padding: 8px 10px;
+  font-size: var(--fs-caption); font-weight: 400; line-height: 1.7; color: hsl(var(--text-2)); white-space: normal; text-align: left;
+  /* 收起时 display:none：只藏起来（visibility）的卡仍占滚动宽度，贴右边的 ⓘ 会把手机页面撑出横向滚动 */
+  display: none;
+}
+.info-tip:hover > .info-tip-card, .info-tip:focus-within > .info-tip-card { display: block; }
+
+
+/* 行内文字链接：主文字色 + 细下划线，悬停下划线加深。正文里不用蓝字链接（强调色每屏 ≤3 处） */
+.link { color: hsl(var(--text-1)); text-decoration: underline; text-decoration-color: hsl(var(--line-strong)); text-underline-offset: 2px; transition: text-decoration-color var(--dur) var(--ease); }
+.link:hover { text-decoration-color: currentColor; }

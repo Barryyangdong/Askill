@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { useSearchParams } from 'react-router-dom';
 import { Check, ChevronDown, Upload, UserPlus } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
+import { signClass } from '@/components/ui/numFormat';
+import { cn } from '@/lib/utils';
 import { PageTabs } from '@/components/ui/PageTabs';
 import { MentorInsightDesk, MethodReadings } from '@/components/MentorInsight';
 import { MentorViewpointDesk } from '@/components/MentorViewpoint';
@@ -12,11 +14,11 @@ import { choices, mentorApi, type Attempt, type Choice, type Decision, type Less
 import './mentorDesk.css';
 import { isImeComposing } from '../../../core/lib/hotkeys';
 
-const panel = 'rounded-lg border border-border bg-card p-4 sm:p-5 space-y-3';
-const field = 'w-full rounded border border-border bg-background px-3 py-2 text-sm';
-const button = 'rounded border border-border bg-background px-3 py-2 text-sm hover:border-line-strong disabled:opacity-50';
-const primary = 'rounded bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50';
-const muted = 'text-sm leading-6 text-muted-foreground';
+const panel = 'panel p-4 space-y-3';
+const field = 'w-full rounded border border-line-strong bg-selected px-3 py-2 text-body text-1';
+const button = 'inline-flex min-h-7 items-center rounded border border-line-strong px-3 py-1 text-body font-medium text-1 transition-colors hover:bg-layer disabled:opacity-50';
+const primary = 'inline-flex h-8 items-center rounded bg-accent px-3 text-body font-medium text-white transition-colors hover:bg-accent/90 disabled:opacity-50';
+const muted = 'text-body leading-6 text-2';
 const errorText = (e: unknown) => e instanceof Error ? e.message : '操作未完成，请重试。';
 type SectionKey = 'desk' | 'insight' | 'archive' | 'study' | 'materials';
 const studyTabs = ['方法研习', '历史盲练', '人物原话', '原帖对话', '今日盘面', '学习档案'] as const;
@@ -48,14 +50,14 @@ function useAction() {
     pending(true); setError('');
     try { await work(); } catch (e) { setError(errorText(e)); } finally { pending(false); }
   }
-  return { busy, run, errorNode: error && <p className="text-sm text-warning" role="alert">{error}</p> };
+  return { busy, run, errorNode: error && <p className="alert-error text-body" role="alert">{error}</p> };
 }
 
 function MarketRow({ market }: { market: Market | null }) {
   if (!market) return <p className={muted}>缺少对应时点的指数数据。</p>;
-  return <dl className="grid grid-cols-3 gap-2 rounded bg-muted/40 p-3">
+  return <dl className="metric-strip">
     {([['pct', '上证当日'], ['d5', '近五日'], ['d20', '近二十日']] as const).map(([key, label]) =>
-      <div key={key}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 font-medium tabular-nums">{market[key] == null ? '缺数据' : market[key] + '%'}</dd></div>)}
+      <div key={key} className="metric-strip-cell"><dt className="text-micro text-3">{label}</dt><dd className={cn('num mt-0.5 text-title font-semibold', market[key] == null ? 'text-3' : signClass(market[key]))}>{market[key] == null ? '缺数据' : market[key] + '%'}</dd></div>)}
   </dl>;
 }
 
@@ -97,7 +99,7 @@ export function PracticeGuide({ profile, open }: { profile: Profile; open: (id: 
     }
   }
   return <section className={panel}><h2 className="font-semibold">下一次练什么</h2>
-    {last && <blockquote className="border-l-2 border-border pl-3 text-sm"><p>上次的依据 · {last.reason}</p><p>上次的条件 · {last.condition}</p></blockquote>}
+    {last && <blockquote className="border-l border-line-strong pl-3 text-body text-2"><p>上次的依据 · {last.reason}</p><p>上次的条件 · {last.condition}</p></blockquote>}
     <p className={muted}>{task}</p>{next ? <button className={button} onClick={() => open(next.id)}>练习 {next.date} 的{next.evidenceType === 'author_post' ? '原帖案例' : '盘面'} →</button> : <p className={muted}>当前资料包的独立练习已完成或已看过对照，可以回看初答，补写复盘。</p>}
   </section>;
 }
@@ -116,23 +118,23 @@ function DecisionForm({ busy, submit, label, draftKey, lesson }: { draftKey: str
     if (reason.trim() && condition.trim()) submit({ choice, reason: reason.trim(), condition: condition.trim() });
   }
   return <form onSubmit={send} className="space-y-3">
-    <fieldset disabled={busy}><legend className="mb-2 text-sm font-medium">我的判断</legend><div className="flex flex-wrap gap-2">
+    <fieldset disabled={busy}><legend className="mb-2 text-body font-medium">我的判断</legend><div className="flex flex-wrap gap-2">
       {(Object.entries(lessonChoices(lesson)) as [Choice, string][]).map(([id, text]) => <label key={id} className={button}><input className="mr-2" type="radio" name="choice" checked={choice === id} onChange={() => choose(id)}/>{text}</label>)}
     </div></fieldset>
-    <label className="block text-sm">判断依据<textarea className={field} required maxLength={500} rows={2} value={reason} onChange={e => setReason(e.target.value)} placeholder="你看到了哪条盘面或持仓证据？"/></label>
-    <label className="block text-sm">改变判断的条件<textarea className={field} required maxLength={500} rows={2} value={condition} onChange={e => setCondition(e.target.value)} placeholder="下一交易日出现什么情况，你会调整计划？"/></label>
+    <label className="block space-y-1 text-body text-2">判断依据<textarea className={field} required maxLength={500} rows={2} value={reason} onChange={e => setReason(e.target.value)} placeholder="你看到了哪条盘面或持仓证据？"/></label>
+    <label className="block space-y-1 text-body text-2">改变判断的条件<textarea className={field} required maxLength={500} rows={2} value={condition} onChange={e => setCondition(e.target.value)} placeholder="下一交易日出现什么情况，你会调整计划？"/></label>
     <button className={primary} disabled={busy || !reason.trim() || !condition.trim()}>{busy ? '正在保存…' : label}</button>
   </form>;
 }
 
 function DecisionRead({ decision, lesson }: { decision: Decision; lesson?: Lesson }) {
-  return <div className="space-y-1 border-l-2 border-primary pl-3 text-sm"><strong>{lessonChoices(lesson)[decision.choice]}</strong><p>依据 · {decision.reason}</p><p>复核条件 · {decision.condition}</p></div>;
+  return <div className="space-y-1 border-l-2 border-accent pl-3 text-body"><strong>{lessonChoices(lesson)[decision.choice]}</strong><p>依据 · {decision.reason}</p><p>复核条件 · {decision.condition}</p></div>;
 }
 
 function NoteForm({ saved, label, busy, submit }: { saved?: string; label: string; busy: boolean; submit: (v: string) => void }) {
   const [text, setText] = useState(saved ?? '');
   return <form className="space-y-2" onSubmit={e => { e.preventDefault(); if (text.trim()) submit(text.trim()); }}>
-    <label className="block text-sm">{label}<textarea className={field} value={text} rows={2} maxLength={800} onChange={e => setText(e.target.value)}/></label>
+    <label className="block space-y-1 text-body text-2">{label}<textarea className={field} value={text} rows={2} maxLength={800} onChange={e => setText(e.target.value)}/></label>
     <button className={button} disabled={busy || !text.trim() || saved === text.trim()}>保存{label}</button>
   </form>;
 }
@@ -140,13 +142,13 @@ function NoteForm({ saved, label, busy, submit }: { saved?: string; label: strin
 export function LessonPanel({ id, lesson, answer, update }: { id: string; lesson: Lesson; answer?: Attempt; update: (a: Attempt) => void }) {
   const act = useAction();
   return <section className={panel}>
-    <header><p className="text-xs text-muted-foreground">{lesson.date} · {lesson.evidenceType === 'author_post' ? '原帖案例' : '收盘现场'}</p><h2 className="mt-1 text-lg font-semibold">{lesson.prompt}</h2></header>
-    {lesson.context && <section className="rounded border border-border p-3">
+    <header><p className="num text-caption text-3">{lesson.date} · {lesson.evidenceType === 'author_post' ? '原帖案例' : '收盘现场'}</p><h2 className="mt-1 text-title font-semibold">{lesson.prompt}</h2></header>
+    {lesson.context && <section className="rounded bg-layer p-3">
       <h3 className="font-medium">作答时可用的原帖</h3>
-      <blockquote className="my-2 whitespace-pre-wrap text-sm">{lesson.context.text}</blockquote>
+      <blockquote className="my-2 whitespace-pre-wrap text-body">{lesson.context.text}</blockquote>
       <p className={muted}>{lesson.context.date} · {lesson.context.source}</p>
       {answer && <><ArchiveLink path={lesson.context.archivePath}/>{/^https?:\/\//i.test(lesson.context.url) &&
-        <a className="ml-3 text-xs text-primary underline" target="_blank" rel="noreferrer" href={lesson.context.url}>淘股吧来源页</a>}</>}
+        <a className="ml-3 text-caption text-2 underline underline-offset-2 hover:text-1" target="_blank" rel="noreferrer" href={lesson.context.url}>淘股吧来源页</a>}</>}
     </section>}
     <MarketRow market={lesson.market}/>
     <HistoricalScene lesson={lesson}/>
@@ -161,12 +163,12 @@ export function LessonPanel({ id, lesson, answer, update }: { id: string; lesson
           {answer.reveal.sources.map((s,i) => <li key={i}>{s}</li>)}
         </ul>
         {answer.reveal.sourcePosts?.map(p => <p key={p.archivePath ?? p.url}>
-          {/^https?:\/\//i.test(p.url) ? <a className="text-primary underline" target="_blank" rel="noreferrer" href={p.url}>{p.title}</a> : p.title}
+          {/^https?:\/\//i.test(p.url) ? <a className="text-2 underline underline-offset-2 hover:text-1" target="_blank" rel="noreferrer" href={p.url}>{p.title}</a> : p.title}
           <ArchiveLink path={p.archivePath}/>
         </p>)}
       </details>
       <h3 className="font-medium">练习反馈</h3><p className={muted}>{answer.feedback}</p>
-      {answer.coach ? <div className="rounded bg-muted/40 p-3"><strong className="text-sm">AI 教练 · 案例与作答标签追问</strong><p className="whitespace-pre-wrap text-sm">{answer.coach}</p></div> :
+      {answer.coach ? <div className="rounded bg-layer p-3"><strong className="text-body">AI 教练 · 案例与作答标签追问</strong><p className="whitespace-pre-wrap text-body">{answer.coach}</p></div> :
         <button className={button} disabled={act.busy} onClick={() => void act.run(async () => { const coach = await mentorApi.coach(id, lesson.id); update({ ...answer, coach: coach.text }); })}>请 AI 根据案例与作答标签追问</button>}
       <NoteForm saved={answer.revision} busy={act.busy} label="复盘笔记" submit={v => void act.run(async () => update(await mentorApi.revise(id, lesson.id, v)))}/>
     </> : <DecisionForm draftKey={id + lesson.id} lesson={lesson} busy={act.busy} label="保存初答并揭晓" submit={v => void act.run(async () => { update(await mentorApi.answer(id, lesson.id, v)); writeLocal(id + lesson.id, ''); })}/>}
@@ -182,9 +184,9 @@ function TodayPanel({ profile, update, open, onHint }: { onHint: (ids: string[])
   const date = value.date;
   const plan = profile.plans.find(p => p.date === date);
   async function compare() { const current = await mentorApi.compare(profile.id); setValue(current); reveal(true); onHint(current.matches.map(m => m.caseId)); }
-  return <section className={panel}><header><p className="text-xs text-muted-foreground">{date ?? '行情日期待确认'} · 收盘复盘</p><h2 className="mt-1 text-lg font-semibold">下一交易日要考虑新开仓吗？</h2></header>
+  return <section className={panel}><header><p className="num text-caption text-3">{date ?? '行情日期待确认'} · 收盘复盘</p><h2 className="mt-1 text-title font-semibold">下一交易日要考虑新开仓吗？</h2></header>
     <MarketRow market={value.market}/><ShortlineScene today={value}/><p className={muted}>{value.summary}</p>
-    {value.asOf && <p className="text-xs text-muted-foreground">数据截至 {value.asOf}</p>}
+    {value.asOf && <p className="text-caption text-3">数据截至 {value.asOf}</p>}
     {date && value.status === 'ready' && <>
       {plan ? <DecisionRead decision={plan}/> : <DecisionForm draftKey={profile.id + date} label="保存我的计划" busy={act.busy} submit={v => void act.run(async () => { update(await mentorApi.plan(profile.id, date, v, revealed)); writeLocal(profile.id + date, ''); if (profile.cases.length) await compare(); })}/>}
       {!profile.cases.length ? <p className={muted}>这位人物暂无可供对照的历史案例。</p> : !revealed ? <button className={button} disabled={act.busy} onClick={() => void act.run(compare)}>查看历史对照</button> :
@@ -215,7 +217,7 @@ function Workspace({ id, tab, setTab }: { id: string; tab: Tab; setTab: (tab: Ta
   const method = profile.methods?.find(m => m.id === methodId && lesson && m.exampleIds.includes(lesson.id));
   const markHint = (caseId: string) => setValue(p => p && ({ ...p, cases: p.cases.map(c => c.id === caseId ? { ...c, hinted: true } : c) }));
   const resources = archiveResources(profile);
-  const archiveLink = resources.home && <a className="text-sm text-primary underline"
+  const archiveLink = resources.home && <a className="text-body text-2 underline underline-offset-2 hover:text-1"
     href={resources.home} target="_blank" rel="noreferrer">打开本地原帖与截图档案</a>;
 
   function caseStatus(c: Lesson) {
@@ -237,8 +239,8 @@ function Workspace({ id, tab, setTab }: { id: string; tab: Tab; setTab: (tab: Ta
           <div className="max-h-52 space-y-1 overflow-auto lg:max-h-[64vh]">
             {profile.cases.map(c => (
               <button key={c.id} aria-pressed={lesson.id === c.id} onClick={() => select(c.id)}
-                className={'block w-full rounded p-2 text-left text-sm ' + (lesson.id === c.id ? 'bg-muted font-medium' : '')}>
-                {c.date}<span className="ml-2 text-xs text-muted-foreground">{caseStatus(c)}</span>
+                className={'block w-full rounded p-2 text-left text-body transition-colors hover:bg-layer ' + (lesson.id === c.id ? 'bg-selected font-medium text-1' : 'text-2')}>
+                <span className="num">{c.date}</span><span className="ml-2 text-caption text-3">{caseStatus(c)}</span>
               </button>
             ))}
           </div>
@@ -274,13 +276,13 @@ function Workspace({ id, tab, setTab }: { id: string; tab: Tab; setTab: (tab: Ta
         {!!profile.recordCount && <MentorRecords id={id} count={profile.recordCount}/>}
         <input type="search" className={field} aria-label="搜索人物原话" placeholder="搜索原话、日期或回复 ID"
           value={quoteSearch} onChange={e => {setQuoteSearch(e.target.value); more(12);}}/>
-        <p role="status" className="text-xs text-muted-foreground">{matches.length} 条发言</p>
+        <p role="status" className="text-caption text-3">{matches.length} 条发言</p>
         {matches.slice(0, quoteLimit).map((q, i) => (
-          <article className="border-t border-border pt-3" key={i}>
-            <time className="text-xs text-muted-foreground">{q.date} · 本人发言</time>
-            <blockquote className="my-2 whitespace-pre-wrap text-sm">{q.text}</blockquote>
+          <article className="border-t border-line pt-3" key={i}>
+            <time className="num text-caption text-3">{q.date} · 本人发言</time>
+            <blockquote className="my-2 whitespace-pre-wrap text-body">{q.text}</blockquote>
             {/^https?:\/\//i.test(q.url)
-              ? <a className="text-xs text-primary underline" target="_blank" rel="noreferrer" href={q.url}>{q.source}</a>
+              ? <a className="text-caption text-2 underline underline-offset-2 hover:text-1" target="_blank" rel="noreferrer" href={q.url}>{q.source}</a>
               : <small>{q.source}</small>}<ArchiveLink path={q.archivePath}/>
           </article>
         ))}
@@ -407,7 +409,7 @@ export function MentorPicker({items, current, onSelect, onCreate, onImported}: {
           const file = e.currentTarget.files?.[0]; e.currentTarget.value = '';
           if (file) void save(() => importPackFile(file), onImported);
         }}/>
-        <a className="text-xs text-muted-foreground underline" href="/mentor-pack-format.md" target="_blank" rel="noreferrer">人物包格式</a>
+        <a className="text-caption text-3 underline underline-offset-2 hover:text-1" href="/mentor-pack-format.md" target="_blank" rel="noreferrer">人物包格式</a>
       </div>
       {error && <p className="mentor-error" role="alert">{error}</p>}
     </div>

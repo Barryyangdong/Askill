@@ -203,5 +203,5 @@ test("限售解禁：已经排期的单独列出、进上下文，不算涨跌�
   assert.ok(plain.ok && plain.view.upcoming.length === 0 && !eventContextText(plain).includes("已经排期"));
   const card = readFileSync(new URL("../src/verticals/finance/components/EventStudyCard.tsx", import.meta.url), "utf8");
   assert.ok(card.includes("<Upcoming v={v} />") && card.includes("{eventDateLabel(v.kind)}"));
-  assert.ok(card.includes('className="flex min-w-0 flex-wrap rounded-lg border'), "七个按钮窄屏要能换行");
+  assert.ok(card.includes('className="flex min-w-0 flex-wrap'), "七个按钮窄屏要能换行");
 });

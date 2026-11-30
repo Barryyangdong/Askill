@@ -117,7 +117,7 @@ export function Notes() {
           </button>
         )}
       />
-      {returnTo && <p className="mb-3 text-xs"><Link className="text-primary" to={returnTo}>← 返回来源</Link></p>}
+      {returnTo && <p className="mb-3 text-xs"><Link className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={returnTo}>← 返回来源</Link></p>}
 
       <div className="mb-4 flex flex-wrap gap-2">
         <input aria-label="搜索研究记录" placeholder="搜索标题或正文" value={query} onChange={e=>setQuery(e.target.value)} className="min-w-0 flex-1 rounded border border-border bg-background px-3 py-2 text-sm" />
@@ -136,7 +136,7 @@ export function Notes() {
         </GlassCard>
       ) : (
         <div className="space-y-2">
-          {!loading&&notes.length>0&&!visibleNotes.length&&<p role="status" className="py-8 text-center text-sm text-muted-foreground">没有匹配的记录。<button type="button" className="ml-2 text-primary" onClick={()=>{setQuery('');setKind('all');setOpenId(null);setParams(previous=>{const next=new URLSearchParams(previous);next.delete('id');return next;});}}>清除筛选</button></p>}
+          {!loading&&notes.length>0&&!visibleNotes.length&&<p role="status" className="py-8 text-center text-sm text-muted-foreground">没有匹配的记录。<button type="button" className="ml-2 text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" onClick={()=>{setQuery('');setKind('all');setOpenId(null);setParams(previous=>{const next=new URLSearchParams(previous);next.delete('id');return next;});}}>清除筛选</button></p>}
           {visibleNotes.map((n) => {
             const open = openId === n.id;
             const sourceHref = recordSourceHref(n.source);
@@ -160,7 +160,7 @@ export function Notes() {
                 </div>
                 {open && (
                   <div className="border-t border-border/40 px-4 py-3">
-                    <div className="mb-3 flex gap-3 text-xs">{sourceHref && <Link className="text-primary" to={sourceHref}>返回记录来源</Link>}{n.symbol && <><JourneyLink className="text-primary" context={{date:""}} to={`/research?${destination}`}>继续研究</JourneyLink><JourneyLink className="text-primary" context={{date:""}} to={`/observations?${destination}`}>继续观察</JourneyLink></>}</div>
+                    <div className="mb-3 flex gap-3 text-xs">{sourceHref && <Link className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={sourceHref}>返回记录来源</Link>}{n.symbol && <><JourneyLink className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" context={{date:""}} to={`/research?${destination}`}>继续研究</JourneyLink><JourneyLink className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" context={{date:""}} to={`/observations?${destination}`}>继续观察</JourneyLink></>}</div>
                     <div className="prose prose-sm dark:prose-invert max-w-none text-foreground">
                       <ReportAnswer content={shown(n.content)} displayName={hide ? maskPrivateText : undefined} />
                     </div>

@@ -29,7 +29,7 @@ function AtRiskPanel({ a, settings, hide, act }: { a: AtRisk; settings: JournalS
   }
   return (
     <Panel title="按计划止损估算的在险资金" hint={hint}>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="metric-strip -mx-4 -mt-4 border-b border-line">
         <Tile k="有止损的合计在险(元)" v={minus(a.total_at_risk, hide)} cls={a.total_at_risk > 0 ? "text-success" : undefined} sub={pctOf(a.at_risk_of_equity_pct)} />
         <Tile k="在场" v={`${a.position_count} 笔`} sub={`你的上限 ${a.rules.max_positions} 只${a.rules.is_default ? "(初值)" : ""}`} />
         <Tile k="占用本金(元)" v={hideIf(hide, money(a.total_capital))} sub={pctOf(a.capital_of_equity_pct)} />
@@ -87,7 +87,7 @@ function EquityPanel({ eq, hide }: { eq: Equity; hide: boolean }) {
   const onlyBest = eq.net_without_best1 < 0 && eq.net_pnl > 0;
   return (
     <Panel title="权益曲线的形状" hint={<>累计赚多少没什么信息量;要看回撤多深、多久没创新高、盈利是不是靠少数几笔。{eq.date_note && <> {eq.date_note}</>}</>}>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="metric-strip -mx-4 -mt-4 border-b border-line">
         <Tile k={`净盈亏(${eq.trades} 笔,元)`} v={hideIf(hide, moneySigned(eq.net_pnl))} cls={tone(eq.net_pnl)} />
         <Tile k="距高点回撤(元)" v={minus(eq.current_drawdown, hide)} cls={eq.current_drawdown > 0 ? "text-success" : undefined} sub={`史上最大 ${minus(eq.max_drawdown, hide)}`} />
         <Tile k="没创新高" v={`${eq.trades_since_peak} 笔`} sub={eq.longest_underwater ? `最长 ${eq.longest_underwater} 笔没创新高` : undefined} />

@@ -5,7 +5,7 @@ import { saveBlob } from "@/lib/download";
 import { CARD_SIZE, STATEMENT, drawShareCard, shareSummary, type CardLayout, type ShareCardResult } from "@/lib/shareCard";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 
-const BTN = "inline-flex items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50";
+const BTN = "inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2.5 text-caption text-1 hover:bg-layer disabled:opacity-50";
 const LAYOUTS: { key: CardLayout; label: string }[] = [{ key: "portrait", label: "竖版(手机)" }, { key: "landscape", label: "横版" }];
 
 /**

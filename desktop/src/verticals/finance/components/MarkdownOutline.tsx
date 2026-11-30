@@ -19,6 +19,6 @@ export function useMarkdownOutline(content:string) {
   h2:({node,children,...props})=><h2 {...props} id={ids.get(node?.position?.start.line??-1)}>{children}</h2>,
   h3:({node,children,...props})=><h3 {...props} id={ids.get(node?.position?.start.line??-1)}>{children}</h3>,
  };
- const outline=headings.length>1?<nav aria-label="报告目录" className="not-prose mb-4 rounded border border-border p-3 text-xs"><strong>报告目录</strong><ol className="mt-2 max-h-40 space-y-1 overflow-auto">{headings.map(h=><li key={h.line} className={h.level===3?"ml-4":""}><a className="text-primary" href={`#${ids.get(h.line)}`}>{h.title}</a></li>)}</ol></nav>:null;
+ const outline=headings.length>1?<nav aria-label="报告目录" className="not-prose mb-4 rounded bg-layer/50 p-3 text-xs"><strong>报告目录</strong><ol className="mt-2 max-h-40 space-y-1 overflow-auto">{headings.map(h=><li key={h.line} className={h.level===3?"ml-4":""}><a className="text-primary" href={`#${ids.get(h.line)}`}>{h.title}</a></li>)}</ol></nav>:null;
  return {outline,components};
 }

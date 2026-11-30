@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Check, ClipboardCopy, Loader2, ShieldAlert, ShieldCheck } from "lucide-react";
 
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Panel } from "@/components/ui/Panel";
 import { ApiError, backend, type LedgerRecord, type RunListItem } from "@/lib/backend";
 import { HEAD_CAVEAT, auditHeadline, filesText, fmtAt, issueSubject, type AuditIssue, type AuditIssueKind, type AuditNames, type AuditReport, type HeadCheck } from "@/lib/auditView";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
@@ -35,7 +35,7 @@ function IssueGroup({ title, items, names, shown }: { title: string; items: Audi
   return (
     <div className="mb-3">
       <p className="mb-1 text-xs font-medium text-foreground">{title}（{items.length}）</p>
-      <ul className="space-y-1 text-xs text-muted-foreground">
+      <ul className="space-y-1 text-caption text-3">
         {list.map((i) => (
           <li key={`${i.subject}:${i.ref}`} className="break-words">
             <span className="text-foreground">{shown(issueSubject(i, names))}</span>
@@ -45,7 +45,7 @@ function IssueGroup({ title, items, names, shown }: { title: string; items: Audi
         ))}
       </ul>
       {items.length > FIRST && (
-        <button type="button" onClick={() => setAll(!all)} className="mt-1 text-micro text-muted-foreground hover:text-foreground">
+        <button type="button" onClick={() => setAll(!all)} className="mt-1 text-micro text-3 hover:text-1">
           {all ? "收起" : `显示全部 ${items.length} 条`}
         </button>
       )}
@@ -53,7 +53,7 @@ function IssueGroup({ title, items, names, shown }: { title: string; items: Audi
   );
 }
 
-const BTN = "inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50";
+const BTN = "inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer disabled:opacity-50";
 
 /** 核对结论 + 逐条问题 + 处理按钮（单独拆出来方便测试） */
 export function AuditFindings({ report, names, shown, busy, onRegister }: {
@@ -64,14 +64,14 @@ export function AuditFindings({ report, names, shown, busy, onRegister }: {
   const count = (k: AuditIssueKind) => report.issues.filter((i) => i.kind === k).length;
   return (
     <>
-      <p className={cn("mb-3 flex items-start gap-1.5 text-sm", headline.tone === "ok" ? "text-foreground" : headline.tone === "warn" ? "text-warning" : "text-destructive")}>
+      <p className={cn("mb-3 flex items-start gap-1.5 text-sm", headline.tone === "ok" ? "text-foreground" : headline.tone === "warn" ? "text-warn" : "text-destructive")}>
         {headline.tone === "ok" ? <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" /> : <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />}
         <span>{headline.text}</span>
       </p>
       {report.problems.length > 0 && (
         <div className="mb-3">
           <p className="mb-1 text-xs font-medium text-foreground">登记簿本身（{report.problems.length}）</p>
-          <ul className="space-y-1 text-xs text-muted-foreground">
+          <ul className="space-y-1 text-caption text-3">
             {report.problems.map((p) => <li key={`${p.line}:${p.why}`}>第 {p.line} 行：{p.why}</li>)}
           </ul>
         </div>
@@ -134,40 +134,40 @@ export function AuditCard() {
   }
 
   return (
-    <GlassCard className="mt-4">
+    <Panel className="mt-4">
       <div className="mb-1 flex flex-wrap items-center gap-2">
-        <h3 className="flex items-center gap-1.5 text-sm font-semibold"><ShieldCheck className="h-4 w-4 text-3" /> 防篡改核对</h3>
-        <span className="text-xs text-muted-foreground">研究结束、记录保存时都会在本地登记簿里记一个指纹</span>
+        <h3 className="flex items-center gap-1.5 text-body font-semibold text-1"><ShieldCheck className="h-4 w-4 text-3" /> 防篡改核对</h3>
+        <span className="text-caption text-3">研究结束、记录保存时都会在本地登记簿里记一个指纹</span>
         <button type="button" onClick={verify} disabled={busy !== null} className={cn(BTN, "ml-auto")}>
           {busy === "verify" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
           {report ? "重新核对" : "核对"}
         </button>
       </div>
       {!report && !busy && (
-        <p className="text-sm text-muted-foreground">
+        <p className="text-body text-3">
           点「核对」检查研究报告、证据、原始数据和研究记录、持仓流水等有没有被人绕开软件改过或删掉。只读，不会改任何东西。
         </p>
       )}
-      {busy === "verify" && <p role="status" className="text-sm text-muted-foreground">正在逐个文件重算指纹…</p>}
-      {err && <p role="alert" className="mt-2 text-sm text-destructive err-icon">{err}</p>}
+      {busy === "verify" && <p role="status" className="text-body text-3">正在逐个文件重算指纹…</p>}
+      {err && <p role="alert" className="mt-2 text-body text-1 err-icon">{err}</p>}
 
       {report && names && (
         <div className="mt-2">
           <AuditFindings report={report} names={names} shown={shown} busy={busy !== null} onRegister={register} />
 
-          <div className="rounded-lg border border-border/60 p-3">
-            <p className="mb-2 text-xs text-muted-foreground">{HEAD_CAVEAT}</p>
+          <div className="rounded bg-layer/50 p-3">
+            <p className="mb-2 text-caption text-3">{HEAD_CAVEAT}</p>
             {report.head_text ? (
               <div className="mb-3 flex flex-wrap items-center gap-2">
-                <code className="min-w-0 flex-1 select-all break-all rounded bg-muted/40 px-2 py-1 font-mono text-micro text-foreground">{report.head_text}</code>
+                <code className="min-w-0 flex-1 select-all break-all rounded bg-layer px-2 py-1 font-mono text-micro text-foreground">{report.head_text}</code>
                 <button type="button" onClick={copyHead} className={BTN}>
                   {copied ? <Check className="h-3.5 w-3.5" /> : <ClipboardCopy className="h-3.5 w-3.5" />}{copied ? "已复制" : "复制链头"}
                 </button>
               </div>
-            ) : <p className="mb-3 text-xs text-muted-foreground">登记簿还是空的，没有链头。</p>}
+            ) : <p className="mb-3 text-caption text-3">登记簿还是空的，没有链头。</p>}
             <div className="flex flex-wrap items-center gap-2">
               <input value={saved} onChange={(e) => { setSaved(e.target.value); setHeadResult(null); }} placeholder="粘贴以前保存的链头"
-                aria-label="以前保存的链头" className="min-w-0 flex-1 rounded-lg border border-border bg-transparent px-2 py-1.5 font-mono text-micro" />
+                aria-label="以前保存的链头" className="min-w-0 flex-1 rounded border border-line-strong bg-selected px-2 py-1.5 font-mono text-micro" />
               <button type="button" onClick={checkSaved} disabled={busy !== null || !saved.trim()} className={BTN}>
                 {busy === "head" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}核对链头
               </button>
@@ -176,6 +176,6 @@ export function AuditCard() {
           </div>
         </div>
       )}
-    </GlassCard>
+    </Panel>
   );
 }

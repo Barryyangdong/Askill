@@ -9,7 +9,7 @@ import { shortTime } from "@/lib/chatSources";
 import { cn } from "@/lib/utils";
 
 const errText = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : String(e));
-const BTN = "rounded-lg border border-border/60 px-2.5 py-1 text-xs hover:text-foreground disabled:opacity-50";
+const BTN = "h-7 rounded border border-line-strong px-2.5 text-caption text-1 hover:bg-layer disabled:opacity-50";
 
 function who(symbol: string | null, name: string) {
   if (!symbol) return null;
@@ -35,9 +35,9 @@ function DueRow({ it, today, onSaved, hide }: { hide: boolean; it: VerdictItem; 
     } catch (e) { setErr(`没存上:${errText(e)}`); } finally { setBusy(false); }
   };
 
-  return <li id={`criterion-${it.id}`} tabIndex={-1} className="rounded-xl border border-border/50 p-3">
+  return <li id={`criterion-${it.id}`} tabIndex={-1} className="border-t border-line py-3 first:border-t-0">
     <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
-      <span className="rounded-md border border-primary/50 px-1.5 py-0.5 text-micro leading-4 text-1">{labels.label}</span>
+      <span className="rounded-xs border border-line-strong px-1.5 py-0.5 text-micro leading-4 text-1">{labels.label}</span>
       {who(it.symbol, it.name)}
       <span className="text-xs text-muted-foreground">到期 {it.due}{it.overdue_days > 0 ? ` · 过了 ${it.overdue_days} 天` : " · 今天到期"}</span>
       {it.thesis && <span className="text-xs text-muted-foreground">· 论点:{it.thesis}</span>}
@@ -65,9 +65,9 @@ function DueRow({ it, today, onSaved, hide }: { hide: boolean; it: VerdictItem; 
         <label className="block text-xs text-muted-foreground">
           标记为「{verdictLabel(it.type, choice)}」,写一句依据(可不填)
           {hide ? <input type="password" autoComplete="off" value={note} onChange={e => setNote(e.target.value)} maxLength={1000}
-            className="mt-1 w-full rounded-lg border border-border bg-transparent px-2.5 py-1.5 text-sm" /> :
+            className="mt-1 w-full rounded border border-line-strong bg-3 px-2.5 py-1.5 text-body" /> :
           <textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={1000} rows={2}
-            className="mt-1 w-full rounded-lg border border-border/60 bg-transparent px-2.5 py-1.5 text-sm text-foreground outline-none focus:border-primary/60" />}
+            className="mt-1 w-full rounded border border-line-strong bg-3 px-2.5 py-1.5 text-body text-1 outline-none" />}
         </label>
         <div className="flex gap-2">
           <button type="button" disabled={busy} onClick={() => void save()} className={cn(BTN, "border-line-strong bg-selected text-1")}>{busy ? "保存中…" : "确认"}</button>
@@ -79,11 +79,19 @@ function DueRow({ it, today, onSaved, hide }: { hide: boolean; it: VerdictItem; 
 }
 
 /** 到期的判据 + 校准表。数据由页面取,标记后调 onChanged 让页面重取 */
+/** 快照时间按本机时区写成 MM-DD HH:mm；解析不了就原样显示 */
+function snapStamp(iso: string) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 export function VerdictPanel({ data, error, onChanged, loading=false, onRetry, hide = false }: { hide?: boolean; data: VerdictResult | null; error: string; onChanged: () => void; loading?: boolean; onRetry?: () => void }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [err, setErr] = useState("");
 
-  if (!data) return <GlassCard><p role={error?"alert":"status"}>{error?`判据回看没取到:${error}`:"正在读取判据…"}</p>{onRetry&&<button disabled={loading} onClick={onRetry}>重试判据</button>}</GlassCard>;
+  if (!data) return <GlassCard className="flex items-center gap-3 text-caption"><p role={error?"alert":"status"} className={error?"text-error":"text-3"}>{error?`判据回看没取到:${error}`:"正在读取判据…"}</p>{onRetry&&<button disabled={loading} onClick={onRetry} className="ml-auto h-7 rounded border border-line-strong px-2.5 text-1 hover:bg-layer disabled:opacity-50">重试判据</button>}</GlassCard>;
 
   const reopen = async (id: string, record: VerdictResult["judged"][number]["record"]) => {
     setBusyId(id); setErr("");
@@ -93,12 +101,14 @@ export function VerdictPanel({ data, error, onChanged, loading=false, onRetry, h
 
   const total = data.calibration.reduce((n, r) => n + r.met + r.broken + r.dropped + r.due_unjudged + r.upcoming + r.no_due, 0);
   return <>
-    <p role="status">判据快照 {data.generated_at}{loading?' · 正在核验，暂不可写':error?' · 未更新，暂不可写':''}</p>
-    {error&&<p role="alert">判据刷新失败：{error}</p>}
-    {onRetry&&<button disabled={loading} onClick={onRetry}>重新读取判据</button>}
-    {!data.due.length&&<p>没有到期待判的判据。</p>}
-    <fieldset disabled={!!error||loading}>
-    {data.due.length > 0 && <GlassCard className="border-primary/30">
+    <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-3">
+      <p role="status" className="num" title={data.generated_at}>判据快照 {snapStamp(data.generated_at)}{loading?' · 正在核验，暂不可写':error?' · 未更新，暂不可写':''}</p>
+      {!data.due.length&&<p>没有到期待判的判据。</p>}
+      {onRetry&&<button disabled={loading} onClick={onRetry} className="ml-auto text-2 underline decoration-line-strong underline-offset-2 hover:text-1 disabled:opacity-50">重新读取判据</button>}
+    </div>
+    {error&&<p role="alert" className="alert-error mb-2">判据刷新失败：{error}</p>}
+    <fieldset disabled={!!error||loading} className="m-0 min-w-0 space-y-3 border-0 p-0">
+    {data.due.length > 0 && <GlassCard className="border-l-2 border-l-accent">
       <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold"><ClipboardCheck className="h-4 w-4 text-3" />到期的判据({data.due.length})</h2>
       <p className="mb-3 text-micro leading-5 text-muted-foreground">到了你写的日子。下面列出写下以来的公司公告,对照后自己标记;只记兑现与否,不算涨跌。</p>
       <ul className="space-y-3">{data.due.map((it) => <DueRow hide={hide} key={it.id} it={it} today={data.today} onSaved={onChanged} />)}</ul>
@@ -109,10 +119,10 @@ export function VerdictPanel({ data, error, onChanged, loading=false, onRetry, h
       <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold"><History className="h-4 w-4 text-muted-foreground" />判据回看</h2>
       <p className="mb-3 text-micro leading-5 text-muted-foreground">只数你写的判据有没有兑现,不算涨跌、不算胜率。</p>
       {total === 0
-        ? <p className="text-sm text-muted-foreground">还没有判据。在 <Link to="/research" className="text-primary hover:underline">个股研究</Link> 页选一只股票,「概览」最下面的「我的论点与判据」里写一条带到期日的裁决点,到期时这里和「提醒」会告诉你。</p>
+        ? <p className="text-sm text-muted-foreground">还没有判据。在 <Link to="/research" className="text-1 underline underline-offset-2">个股研究</Link> 页选一只股票,「概览」最下面的「我的论点与判据」里写一条带到期日的裁决点,到期时这里和「提醒」会告诉你。</p>
         : <div className="grid gap-3 sm:grid-cols-2">{data.calibration.map((r) => {
           const cells: [string, number][] = [[r.met_label, r.met], [r.broken_label, r.broken], ["不再跟踪", r.dropped], ["到期没判", r.due_unjudged], ["还没到期", r.upcoming], ["没写到期日", r.no_due]];
-          return <div key={r.type} className="rounded-xl border border-border/50 p-3">
+          return <div key={r.type} className="border-t border-line py-3 first:border-t-0">
             <p className="mb-2 text-xs font-medium">{r.label}</p>
             <dl className="grid grid-cols-3 gap-2 text-center">{cells.map(([k, v]) => <div key={k} className="flex flex-col-reverse rounded-lg bg-muted/30 px-1 py-1.5">
               <dt className="text-micro text-muted-foreground">{k}</dt><dd className="text-base font-semibold tabular-nums">{v}</dd>
@@ -125,7 +135,7 @@ export function VerdictPanel({ data, error, onChanged, loading=false, onRetry, h
         <ul className="space-y-2">{data.judged.map((j) => <li key={j.id} className="flex flex-col gap-1 border-b border-border/30 pb-2 text-sm last:border-0 sm:flex-row sm:items-baseline sm:gap-3">
           <span className="shrink-0 font-mono text-xs text-muted-foreground">{j.judged_at || "日期没记"}</span>
           <span className="min-w-0 flex-1">
-            <span className="mr-1.5 rounded border border-border px-1 text-micro text-muted-foreground">{TYPE_LABEL[j.type].label}·{verdictLabel(j.type, j.status)}</span>
+            <span className="mr-1.5 rounded-xs border border-line-strong px-1 text-micro text-2">{TYPE_LABEL[j.type].label}·{verdictLabel(j.type, j.status)}</span>
             {who(j.symbol, j.name)}<span>{privateDisplay(hide, j.statement)}</span>
             {j.verdict_note && <span className="mt-0.5 block text-xs text-muted-foreground">依据:{privateDisplay(hide, j.verdict_note)}</span>}
           </span>

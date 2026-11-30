@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Columns3, Loader2, UserPlus } from "lucide-react";
 
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Panel } from "@/components/ui/Panel";
 import { ApiError, backend, type LocalAgentStatus, type RunListItem } from "@/lib/backend";
 import {
   COMPARE_BASIS, ROWS, SCOPE, agentChoices, compareMarkdown, compareNotes, engineDetail, engineName, scopeOf, when,
@@ -21,14 +21,14 @@ export function RunCompareTable({ res }: { res: RunCompareResult }) {
   return (
     <>
       {notes.length > 0 && (
-        <ul className="mb-3 space-y-1 text-xs text-muted-foreground">
+        <ul className="mb-3 space-y-1 text-caption text-3">
           {notes.map((n) => <li key={n}>· {n}</li>)}
         </ul>
       )}
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-xs">
           <thead>
-            <tr className="border-b border-border/60 align-bottom">
+            <tr className="border-b border-line align-bottom">
               <th scope="col" className="sticky left-0 min-w-[9rem] max-w-[12rem] bg-card py-2 pr-3 text-left font-normal text-muted-foreground">研究过程</th>
               {res.runs.map((r) => (
                 <th key={r.run_id} scope="col" title={`运行标识：${r.run_id}`} className={cn("whitespace-nowrap px-3 py-2 text-left font-normal", r.run_id === res.run_id && "bg-layer")}>
@@ -36,8 +36,8 @@ export function RunCompareTable({ res }: { res: RunCompareResult }) {
                     {engineName(r.engine)}
                     {r.run_id === res.run_id && <span className="rounded bg-selected px-1.5 py-0.5 text-micro text-1">这次</span>}
                   </span>
-                  <span className="block text-micro text-muted-foreground">{when(r.started_at)}</span>
-                  <span className="block text-micro text-muted-foreground">{statusText(r.status)}</span>
+                  <span className="block text-micro text-3">{when(r.started_at)}</span>
+                  <span className="block text-micro text-3">{statusText(r.status)}</span>
                   <span className="block max-w-[10rem] truncate text-micro text-3" title={engineDetail(r.engine)}>{engineDetail(r.engine)}</span>
                 </th>
               ))}
@@ -45,10 +45,10 @@ export function RunCompareTable({ res }: { res: RunCompareResult }) {
           </thead>
           <tbody>
             {ROWS.map((row) => (
-              <tr key={row.label} className="border-b border-border/30 last:border-0">
+              <tr key={row.label} className="border-b border-line last:border-0">
                 <th scope="row" className="sticky left-0 min-w-[9rem] max-w-[12rem] bg-card py-1.5 pr-3 text-left font-normal">
                   <span className="text-foreground">{row.label}</span>
-                  {row.hint && <span className="block text-micro text-muted-foreground">{row.hint}</span>}
+                  {row.hint && <span className="block text-micro text-3">{row.hint}</span>}
                 </th>
                 {res.runs.map((r) => (
                   <td key={r.run_id} className={cn("whitespace-nowrap px-3 py-1.5 num tabular-nums", r.run_id === res.run_id && "bg-layer")}>{row.value(r)}</td>
@@ -101,11 +101,11 @@ export function RunCompareCard({ current, onRunWith, researchBusy = false }: {
   }
 
   return (
-    <GlassCard className="mb-4">
+    <Panel className="mb-4">
       <div className="mb-1 flex flex-wrap items-center gap-2">
-        <h3 className="flex items-center gap-2 font-semibold"><Columns3 className="h-4 w-4 text-3" /> 各次研究过程对比</h3>
+        <h3 className="flex items-center gap-2 text-body font-semibold text-1"><Columns3 className="h-4 w-4 text-3" /> 各次研究过程对比</h3>
         <button type="button" onClick={() => void load()} disabled={busy}
-          className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50">
+          className="ml-auto inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer disabled:opacity-50">
           {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{res ? "重新对比" : "对比"}
         </button>
         {res && <SaveNoteButton key={res.runs.map((r) => r.run_id).join(",")} kind="研究对比" title={`${label} 各次研究过程对比`} content={compareMarkdown(res, statusText)} />}
@@ -113,13 +113,13 @@ export function RunCompareCard({ current, onRunWith, researchBusy = false }: {
       <p className="mb-3 text-micro leading-5 text-muted-foreground">
         把这家公司的几次研究并排：取了多少资料、实际引用多少、报告数字对不对得上、写出了哪些缺口。{COMPARE_BASIS}
       </p>
-      {err && <p role="alert" className="text-sm text-destructive err-icon">{err}</p>}
+      {err && <p role="alert" className="text-body text-1 err-icon">{err}</p>}
       {res && <RunCompareTable res={res} />}
       {res && onRunWith && (
         <AskAnother res={res} agents={agents} agentsErr={agentsErr} launch={launch} researchBusy={researchBusy}
           onPick={(c) => void runWith(c, scopeOf(res))} />
       )}
-    </GlassCard>
+    </Panel>
   );
 }
 
@@ -132,20 +132,20 @@ export function AskAnother({ res, agents, agentsErr, launch, researchBusy, onPic
   const choices = agents ? agentChoices(agents, res) : [];
   const scope = scopeOf(res);
   return (
-    <div className="mt-4 border-t border-border/40 pt-3">
+    <div className="mt-4 border-t border-line pt-3">
       <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-foreground"><UserPlus className="h-3.5 w-3.5 text-3" /> 请另一家 Agent 也研究这只</p>
-      {agentsErr ? <p className="text-xs text-destructive err-icon">没查到本机有哪些 Agent：{agentsErr}</p>
-        : agents === null ? <p className="text-xs text-muted-foreground">正在查本机已登录的 Agent…</p>
+      {agentsErr ? <p className="text-caption text-1 err-icon">没查到本机有哪些 Agent：{agentsErr}</p>
+        : agents === null ? <p className="text-caption text-3">正在查本机已登录的 Agent…</p>
         : choices.length === 0 ? (
           <p className="text-xs leading-5 text-muted-foreground">
-            本机没有已登录的订阅 Agent（Codex / Claude Code / WorkBuddy）。到<Link to="/settings" className="text-primary hover:underline">「接入 AI」</Link>登录一家，这里就能一键请它再研究；
+            本机没有已登录的订阅 Agent（Codex / Claude Code / WorkBuddy）。到<Link to="/settings" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">「接入 AI」</Link>登录一家，这里就能一键请它再研究；
             用 API 的话，在「接入 AI」换一个模型，再点页面上方的「开始」。
           </p>
         ) : (
           <div className="flex flex-wrap gap-2">
             {choices.map((c) => (
               <button key={c.provider} type="button" onClick={() => onPick(c)} disabled={researchBusy || launch?.state === "starting"}
-                className="rounded-lg border border-line-strong bg-selected px-3 py-1.5 text-xs text-1 hover:bg-layer disabled:opacity-50">
+                className="h-7 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer disabled:opacity-50">
                 用 {c.name} 研究{c.count > 0 && <span className="ml-1 text-muted-foreground">（表里已有 {c.count} 次）</span>}
               </button>
             ))}
@@ -153,9 +153,9 @@ export function AskAnother({ res, agents, agentsErr, launch, researchBusy, onPic
         )}
       <p className="mt-2 text-micro leading-5 text-muted-foreground">
         取数范围沿用这次的「{SCOPE[scope]}」；用那家订阅的额度，只这一次，不改「接入 AI」里的设置。
-        {researchBusy && <span className="text-warning"> 页面上方还有一次研究在跑，跑完才能再开。</span>}
+        {researchBusy && <span className="text-warn"> 页面上方还有一次研究在跑，跑完才能再开。</span>}
       </p>
-      {launch && <p role="status" className={cn("mt-1.5 text-xs", launch.state === "failed" ? "text-destructive" : "text-primary")}>{launch.text}</p>}
+      {launch && <p role="status" className={cn("mt-1.5 text-xs", launch.state === "failed" ? "text-error" : "text-1")}>{launch.text}</p>}
     </div>
   );
 }

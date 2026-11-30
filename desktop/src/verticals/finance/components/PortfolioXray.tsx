@@ -155,7 +155,7 @@ function ThresholdEditor({ value, onChange }: { value: XrayThresholds; onChange:
               onChange={(e) => setDraft({ ...draft, [f.key]: e.target.value })}
               onBlur={(e) => commit(f.key, f.unit, e.target.value)}
               onKeyDown={(e) => { if (!isImeComposing(e) && e.key === "Enter") commit(f.key, f.unit, (e.target as HTMLInputElement).value); }}
-              className="w-24 rounded-md border border-border bg-background/60 px-2 py-1 font-mono text-sm"
+              className="num h-7 w-24 rounded border border-line-strong bg-3 px-2 text-body text-1 outline-none focus:border-accent"
             />
           </FormField>
         ))}
@@ -234,7 +234,7 @@ function GroupView({ g, palette }: { g: XrayGroup; palette: ReturnType<typeof us
                   <div key={b.name}>
                     <div className="flex items-center gap-2 text-xs">
                       <span title={b.name} className={`w-32 shrink-0 truncate sm:w-52 ${NON_INDUSTRY_BUCKETS.includes(b.name) ? "text-muted-foreground" : ""}`}>{b.name}</span>
-                      <div className="h-2 flex-1 rounded bg-muted/40"><div className="h-2 rounded bg-primary/70" style={{ width: `${Math.min(100, (b.weight ?? 0) * 100)}%` }} /></div>
+                      <div className="h-2 flex-1 rounded bg-muted/40"><div className="h-2 rounded bg-[hsl(var(--text-3))]" style={{ width: `${Math.min(100, (b.weight ?? 0) * 100)}%` }} /></div>
                       <span className="w-14 text-right num">{pct(b.weight)}</span>
                     </div>
                     <p className="mt-0.5 text-micro leading-4 text-muted-foreground sm:pl-[13.5rem]">{bucketMembers(g, b.symbols)}</p>

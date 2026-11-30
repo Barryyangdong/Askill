@@ -8,7 +8,7 @@ import { Bot, Loader2, Plus, Send, UserRound } from "lucide-react";
 import {ReportAnswer} from "../components/ReportAnswer";
 
 import { PageHeader } from "@/components/ui/PageHeader";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Button } from "@/components/ui/Button";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { ReportHistory } from "@/components/ui/ReportHistory";
 import { JourneyLink } from "../components/JourneyLink";
@@ -158,60 +158,59 @@ function BacktestWorkspace() {
 
   return (
     <div className="space-y-5">
-      <PageHeader title="回测" subtitle="历史假设验证" description="把想验证的假设直接告诉 Agent。它会补齐必要条件、选择工具、执行回测，并自动保存完整报告。"
-        actions={messages.length > 0 && <button disabled={running} onClick={reset} className="inline-flex items-center gap-1.5 rounded-lg border border-border/70 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground">
-          <Plus className="h-3.5 w-3.5" /> 新建会话
-        </button>} />
+      <PageHeader title="回测" description="把想验证的假设告诉 Agent，它补齐条件、执行回测并保存完整报告。"
+        actions={messages.length > 0 && <Button size="sm" variant="secondary" disabled={running} onClick={reset} icon={<Plus strokeWidth={1.75} />}>
+          新建会话
+        </Button>} />
 
 
-      {messages.length||jobId||running?<details className="mb-3 rounded border border-border p-3 text-xs"><summary className="cursor-pointer text-muted-foreground">实验预设与规则说明</summary><div className="mt-3"><BacktestStarters disabled={running} onChoose={text=>setDraft(text)}/></div></details>:<BacktestStarters disabled={running} onChoose={text=>setDraft(text)} />}
+      {messages.length||jobId||running?<details className="mb-3 text-caption"><summary className="cursor-pointer text-2 hover:text-1">实验预设与规则说明</summary><div className="mt-3"><BacktestStarters disabled={running} onChoose={text=>setDraft(text)}/></div></details>:<BacktestStarters disabled={running} onChoose={text=>setDraft(text)} />}
       <BacktestOutcome result={result} hide={hide}/>
-      <GlassCard className="ai-surface !p-0 overflow-hidden border-primary/25">
-        <div className="ai-surface-header flex items-center gap-3 border-b border-border/60 px-5 py-4">
-          <div className="grid h-9 w-9 place-items-center rounded-xl bg-selected text-1"><Bot className="h-5 w-5" /></div>
-          <p className="text-sm font-semibold">回测 Agent</p>
+      <section className="ai-surface overflow-hidden">
+        <div className="ai-surface-header flex h-10 items-center gap-2 px-4">
+          <Bot className="h-4 w-4 text-2" strokeWidth={1.75} />
+          <p className="text-body font-semibold">回测 Agent</p>
         </div>
 
-        <div className="min-h-[360px] max-h-[620px] space-y-5 overflow-y-auto px-5 py-5">
-          {messages.length === 0 && !running && <div className="mx-auto flex max-w-xl flex-col items-center py-16 text-center">
-            <Bot className="mb-4 h-9 w-9 text-primary/60" />
-            <p className="text-base font-medium">想验证什么，直接说。</p>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">可以从一句不完整的想法开始。Agent 会判断还缺哪些标的、时间范围、规则或对照，再继续追问。</p>
+        <div className="min-h-[320px] max-h-[620px] space-y-4 overflow-y-auto px-4 py-4">
+          {messages.length === 0 && !running && <div className="mx-auto flex max-w-xl flex-col items-center py-14 text-center">
+            <p className="text-title font-medium text-1">想验证什么，直接说。</p>
+            <p className="mt-2 text-body leading-6 text-2">可以从一句不完整的想法开始。Agent 会判断还缺哪些标的、时间范围、规则或对照，再继续追问。</p>
           </div>}
           {messages.map((m) => <div key={m.id} className={`flex gap-3 ${m.role === "user" ? "justify-end" : "justify-start"}`}>
-            {m.role === "agent" && <div className="mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-selected text-1"><Bot className="h-4 w-4" /></div>}
-            <div className={`max-w-[86%] rounded-2xl px-4 py-3 text-sm leading-6 ${m.role === "user" ? "ai-message-user" : "ai-message-assistant"}`}>
-              {m.role === "agent" ? <details open><summary className="cursor-pointer text-xs text-primary">{m.content.length<2400?'Agent 回复':'完整报告、假设与数据口径'}</summary><div className="prose prose-sm dark:prose-invert mt-2 max-w-none prose-table:text-sm"><ReportAnswer content={shown(m.content)} displayName={hide ? maskPrivateText : undefined} /></div></details> : <div className="whitespace-pre-wrap">{shown(m.content)}</div>}
+            {m.role === "agent" && <div className="mt-1 grid h-6 w-6 shrink-0 place-items-center rounded bg-layer text-2"><Bot className="h-3.5 w-3.5" strokeWidth={1.75} /></div>}
+            <div className={`max-w-[86%] px-3 py-2 text-body leading-6 ${m.role === "user" ? "ai-message-user" : "ai-message-assistant"}`}>
+              {m.role === "agent" ? <details open><summary className="cursor-pointer text-caption text-2 hover:text-1">{m.content.length<2400?'Agent 回复':'完整报告、假设与数据口径'}</summary><div className="prose prose-sm dark:prose-invert mt-2 max-w-none prose-table:text-sm"><ReportAnswer content={shown(m.content)} displayName={hide ? maskPrivateText : undefined} /></div></details> : <div className="whitespace-pre-wrap">{shown(m.content)}</div>}
             </div>
-            {m.role === "user" && <div className="mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground"><UserRound className="h-4 w-4" /></div>}
+            {m.role === "user" && <div className="mt-1 grid h-6 w-6 shrink-0 place-items-center rounded bg-layer text-3"><UserRound className="h-3.5 w-3.5" strokeWidth={1.75} /></div>}
           </div>)}
-          {running && <div className="flex items-center gap-3 text-sm text-muted-foreground">
-            <div className="grid h-7 w-7 place-items-center rounded-lg bg-selected text-1"><Loader2 className="h-4 w-4 animate-spin" /></div>
+          {running && <div className="flex items-center gap-3 text-body text-2">
+            <div className="grid h-6 w-6 place-items-center rounded bg-layer text-2"><Loader2 className="h-3.5 w-3.5 animate-spin" /></div>
             <BacktestProgress canCancel={Boolean(jobId)} phase={jobPhase} startedAt={jobStarted} onCancel={async()=>{if(jobId){try{await backend.cancelBackgroundJob(jobId);}catch{setArchiveError('中止请求未送达，请重试。');throw Error('cancel_failed');}}}}/>
           </div>}
           <div ref={bottomRef} />
         </div>
 
-        <div className="ai-composer border-t border-border/60 p-4">
-          <div className="ai-input flex items-end gap-3 rounded-2xl border border-border p-2 focus-within:border-primary/60">
+        <div className="ai-composer border-t border-line p-3">
+          <div className="ai-input flex items-end gap-2 border p-1.5">
             <textarea value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !isImeComposing(e)) { e.preventDefault(); void send(); }
             }} disabled={running} rows={2}
               placeholder="例如：验证过去五年，某个均线策略在贵州茅台上是否跑赢买入持有…（Shift+Enter 换行）"
-              className="max-h-36 min-h-[52px] flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none placeholder:text-3 disabled:opacity-50" />
+              className="max-h-36 min-h-[52px] flex-1 resize-none bg-transparent px-2 py-1.5 text-body outline-none placeholder:text-3 disabled:opacity-50" />
             <button onClick={() => void send()} disabled={!draft.trim() || running}
-              className="ai-send grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground transition-opacity disabled:opacity-35" aria-label="发送">
+              className="ai-send grid h-8 w-8 shrink-0 place-items-center rounded transition-opacity disabled:opacity-35" aria-label="发送">
               {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
             </button>
           </div>
-          <p className="mt-2 text-center text-micro text-3">可以离开或刷新页面，任务在后台继续；完整结果保留在任务中心，报告由服务端归档。</p>
-          {archiveError && <p className="mt-2 text-center text-xs text-destructive err-icon">{archiveError}</p>}
+          <p className="mt-2 text-center text-caption text-3">可以离开或刷新页面，任务在后台继续；完整结果保留在任务中心，报告由服务端归档。</p>
+          {archiveError && <p className="mt-2 text-center text-caption text-1 err-icon">{archiveError}</p>}
         </div>
-      </GlassCard>
+      </section>
 
       {view && <BacktestCharts view={view} />}
 
-      {jobId && <p className="mb-3 text-xs"><JourneyLink className="text-primary" to={`/tasks?job=${encodeURIComponent(jobId)}`}>返回本轮任务</JourneyLink></p>}
+      {jobId && <p className="mb-3 text-caption"><JourneyLink className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={`/tasks?job=${encodeURIComponent(jobId)}`}>返回本轮任务</JourneyLink></p>}
       <ReportHistory kind="回测" notes={notes} onChange={setNotes} />
       <Disclaimer />
     </div>

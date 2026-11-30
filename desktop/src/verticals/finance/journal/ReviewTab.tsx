@@ -13,7 +13,7 @@ function InboxPanel({ inbox, hide }: { inbox: Inbox; hide: boolean }) {
   const title = "值得回头看一眼的";
   if (!inbox.available) return <Panel title={title}><p className="text-xs text-muted-foreground">{inbox.reason}。</p></Panel>;
   return (
-    <Panel title={<>{title}<span className="ml-2 rounded bg-selected px-2 py-0.5 text-micro font-semibold text-1">{inbox.count} / {inbox.scanned} 笔</span></>}
+    <Panel title={<>{title}<span className="num ml-2 text-caption font-normal text-3">{inbox.count} / {inbox.scanned} 笔</span></>}
       hint={inbox.note}>
       <Notes kind="warn" items={[
         !inbox.baseline.history_enough && `交易还不到 ${inbox.baseline.min_history} 笔,「和自己的习惯比」那几类暂时不查:几笔的中位数不是习惯。`,
@@ -21,18 +21,18 @@ function InboxPanel({ inbox, hide }: { inbox: Inbox; hide: boolean }) {
         inbox.excursion_hint,
       ]} />
       {!inbox.items.length ? <p className="mt-2 text-xs text-muted-foreground">最近的单子里没有特别不寻常的。</p> : (
-        <div className="mt-2 max-h-[28rem] space-y-2 overflow-y-auto">
+        <div className="mt-2 max-h-[28rem] divide-y divide-line overflow-y-auto">
           {inbox.items.map((it) => (
-            <div key={it.key} className="rounded-lg border border-border bg-muted/10 p-2.5">
-              <div className="flex flex-wrap items-baseline gap-2 text-xs">
-                <span className="tabular-nums text-muted-foreground">{it.date}</span>
-                <b>{it.name || it.symbol}</b>
-                {it.playbook && <span className="rounded bg-muted px-1.5 py-0.5 text-micro">{it.playbook}</span>}
-                <span className={cn("font-semibold tabular-nums", tone(it.pnl_pct))}>{pctSigned(it.pnl_pct)}</span>
-                {!it.closed && <span className="rounded bg-selected px-1.5 py-0.5 text-micro text-1">还在手上</span>}
+            <div key={it.key} className="py-2.5">
+              <div className="flex flex-wrap items-baseline gap-2 text-caption">
+                <span className="num text-3">{it.date}</span>
+                <b className="font-medium text-1">{it.name || it.symbol}</b>
+                {it.playbook && <span className="rounded-xs bg-layer px-1.5 py-0.5 text-micro text-2">{it.playbook}</span>}
+                <span className={cn("num font-semibold", tone(it.pnl_pct))}>{pctSigned(it.pnl_pct)}</span>
+                {!it.closed && <span className="rounded-xs border border-line-strong px-1.5 py-px text-micro text-2">还在手上</span>}
               </div>
               <ul className="mt-1 space-y-0.5">
-                {it.flags.map((f) => <li key={f.key} className="text-micro text-muted-foreground">· {maskJournalText(f.text, hide)}</li>)}
+                {it.flags.map((f) => <li key={f.key} className="text-caption text-2">· {maskJournalText(f.text, hide)}</li>)}
               </ul>
               {it.note && <p className="mt-1 text-micro text-2">备注:{hide ? "••••" : it.note}</p>}
             </div>
@@ -54,9 +54,9 @@ function ExcursionPanel({ st }: { st: Load<ExcursionView> }) {
         if (!x.available) return <Panel title={title} hint={hint}><p className="mb-2 text-xs text-muted-foreground">{x.reason}。</p>{foot}</Panel>;
         return (
           <Panel title={title} hint={hint}>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="metric-strip -mx-4 -mt-4 border-b border-line">
               <Tile k="捕获率中位数" v={ratePct(x.median_capture_rate)} sub={`${x.capture_samples} 笔有过浮盈`} />
-              <Tile k="盈利回吐中位数" v={pctSigned(x.median_give_back)} cls="text-warning" />
+              <Tile k="盈利回吐中位数" v={pctSigned(x.median_give_back)} cls="text-warn" />
               <Tile k="最大浮亏中位数" v={pctSigned(x.median_mae)} cls={tone(x.median_mae)} />
               <Tile k="进场就不对 / 深亏扛回来" v={`${x.bad_entry_count} / ${x.endured_count}`} sub={x.same_day_count ? `${x.same_day_count} 笔同日进出` : undefined} />
             </div>
@@ -113,10 +113,10 @@ function ExcursionPanel({ st }: { st: Load<ExcursionView> }) {
 }
 
 const CELLS: { key: Quadrant; tag?: string; tint: string }[] = [
-  { key: "right_win", tint: "border-border bg-muted/20" },
-  { key: "right_lose", tag: "执行问题", tint: "border-warning/40 bg-warning/10" },
-  { key: "wrong_win", tag: "运气", tint: "border-warning/40 bg-warning/10" },
-  { key: "wrong_lose", tag: "判断问题", tint: "border-border bg-muted/20" },
+  { key: "right_win", tint: "" },
+  { key: "right_lose", tag: "执行问题", tint: "before:absolute before:inset-y-3 before:left-0 before:w-0.5 before:bg-warn" },
+  { key: "wrong_win", tag: "运气", tint: "before:absolute before:inset-y-3 before:left-0 before:w-0.5 before:bg-warn" },
+  { key: "wrong_lose", tag: "判断问题", tint: "" },
 ];
 
 function AttributionPanel({ st, hide }: { st: Load<AttributionView>; hide: boolean }) {
@@ -133,19 +133,19 @@ function AttributionPanel({ st, hide }: { st: Load<AttributionView>; hide: boole
         if (!a.available) return <Panel title={title} hint={hint}><p className="mb-2 text-xs text-muted-foreground">{a.reason}。</p><Notes items={skips} /><Notes kind="warn" items={a.gaps ?? []} /></Panel>;
         return (
           <Panel title={title} hint={<>{hint} {a.note}</>}>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {CELLS.map((c) => {
                 const q = a.quadrants[c.key];
                 return (
-                  <div key={c.key} className={cn("rounded-lg border p-3", q.days > 0 ? c.tint : "border-border bg-muted/10")}>
+                  <div key={c.key} className={cn("relative rounded bg-layer p-3", q.days > 0 && c.tint)}>
                     <div className="flex flex-wrap items-baseline gap-1.5">
-                      <span className="text-xs font-semibold">{a.quadrant_labels[c.key]}</span>
-                      {c.tag && q.days > 0 && <span className="text-micro text-warning">{c.tag}</span>}
+                      <span className="text-caption font-semibold text-1">{a.quadrant_labels[c.key]}</span>
+                      {c.tag && q.days > 0 && <span className="text-micro text-warn">{c.tag}</span>}
                     </div>
                     <div className="mt-1 flex items-baseline gap-2">
-                      <span className={cn("text-lg font-bold tabular-nums", !q.days && "text-3")}>{q.days}</span>
+                      <span className={cn("num text-metric font-medium", q.days ? "text-1" : "text-4")}>{q.days}</span>
                       <span className="text-micro text-muted-foreground">天</span>
-                      {q.days > 0 && <span className={cn("text-xs font-semibold tabular-nums", tone(q.pnl))}>{hideIf(hide, moneySigned(q.pnl))} 元</span>}
+                      {q.days > 0 && <span className={cn("num text-caption font-semibold", tone(q.pnl))}>{hideIf(hide, moneySigned(q.pnl))} 元</span>}
                     </div>
                     {q.days > 0 && <p className="mt-1 text-micro text-2">{q.days_list.slice(-6).join("、")}{q.days_list.length > 6 && " 等"}</p>}
                   </div>
@@ -154,7 +154,7 @@ function AttributionPanel({ st, hide }: { st: Load<AttributionView>; hide: boole
             </div>
             <p className="mt-2.5 text-micro text-muted-foreground">
               共 {a.days_counted} 个有盈亏的交易日({a.window.from} 至 {a.window.to})
-              {!a.enough_samples && <b className="text-warning"> · 不到 {a.min_days} 天,样本太少,别急着下结论</b>}
+              {!a.enough_samples && <b className="font-medium text-warn"> · 不到 {a.min_days} 天,样本太少,别急着下结论</b>}
             </p>
             <Notes items={skips} />
             <Notes kind="warn" items={a.gaps} />

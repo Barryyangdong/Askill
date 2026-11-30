@@ -70,7 +70,7 @@ export function StockDrawer() {
       style={mobile ? undefined : { right, width: DRAWER_WIDTH }}
       className={cn(
         "stock-drawer floating fixed z-30 flex flex-col overflow-hidden",
-        mobile ? "inset-x-0 bottom-0 h-[85dvh] rounded-b-none" : "bottom-2 top-12 mr-2 rounded-xl",
+        mobile ? "inset-x-0 bottom-0 h-[85dvh] rounded-b-none" : "bottom-2 top-12 mr-2 rounded-lg",
       )}>
       <DrawerBody key={current.symbol} symbol={current.symbol} meta={current.meta} onClose={close} />
     </aside>

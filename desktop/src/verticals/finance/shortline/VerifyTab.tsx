@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ClipboardCheck, History, PenLine, Plus, X } from "lucide-react";
 import { backend } from "@/lib/backend";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/Button";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { cleanReason } from "./api";
 import { Section } from "./FactsPanels";
@@ -33,13 +34,15 @@ export function moveRule(eps: number, kind: ReadingKind, unit: string): string {
   return `变动超过 ${epsText(eps, kind, unit)} 才算升降`;
 }
 
-const DIR_TONE: Record<Direction, string> = { up: "bg-danger/15 text-danger", down: "bg-success/15 text-success", flat: "bg-muted text-muted-foreground" };
+const DIR_TONE: Record<Direction, string> = { up: "bg-up/15 text-up", down: "bg-down/15 text-down", flat: "bg-layer text-2" };
+/** 输入框：28px、4px 圆角、选中底色 */
+const FIELD = "h-7 rounded border border-line-strong bg-selected px-2 text-caption text-1";
 
 function Verdict({ v }: { v: boolean | null }) {
-  if (v === null) return <span className="rounded bg-muted px-1.5 py-0.5 text-micro font-bold text-muted-foreground">判不了</span>;
+  if (v === null) return <span className="rounded-xs bg-layer px-1.5 py-0.5 text-micro font-medium text-3">判不了</span>;
   return v
-    ? <span className="rounded bg-selected px-1.5 py-0.5 text-micro font-bold text-1">成立</span>
-    : <span className="rounded bg-muted px-1.5 py-0.5 text-micro font-bold text-2">不成立</span>;
+    ? <span className="rounded-xs bg-selected px-1.5 py-0.5 text-micro font-medium text-1">成立</span>
+    : <span className="rounded-xs bg-layer px-1.5 py-0.5 text-micro font-medium text-2">不成立</span>;
 }
 
 /** 汇总一句:分母只算判得了的;超额只在有基准的那批上算 */
@@ -57,7 +60,7 @@ function Baseline({ x }: { x: Pick<ItemResult, "baseline" | "baseline_samples" |
   if (x.baseline == null) return x.baseline_reason ? <p className="text-micro text-3">基准发生率算不出:{x.baseline_reason}</p> : null;
   return (
     <p className="text-micro text-muted-foreground">
-      这个方向历史上出现过 {rate(x.baseline)}({x.baseline_samples} 对可比日){x.baseline_note && <span className="text-warning"> · {x.baseline_note}</span>}
+      这个方向历史上出现过 {rate(x.baseline)}({x.baseline_samples} 对可比日){x.baseline_note && <span className="text-warn"> · {x.baseline_note}</span>}
     </p>
   );
 }
@@ -68,26 +71,26 @@ export function CheckView({ c }: { c: Check }) {
   return (
     <Section icon={ClipboardCheck} title={`${c.set_date} 晚写的条件 → ${c.date} 对账`}
       hint="读数按这两天收盘的值比;变动没超过噪声阈值算「持平」。">
-      {c.provisional && <p role="status" className="mb-2 text-xs text-warning">{c.date} 还没收盘(或东财还没定稿):结果是暂定的,不计入累计战绩。</p>}
-      {results.length === 0 ? <p className="text-sm text-muted-foreground">{c.set_date} 那晚没写条件。</p> : (
-        <div className="space-y-2">
+      {c.provisional && <p role="status" className="mb-2 text-caption text-warn">{c.date} 还没收盘(或东财还没定稿):结果是暂定的,不计入累计战绩。</p>}
+      {results.length === 0 ? <p className="text-body text-3">{c.set_date} 那晚没写条件。</p> : (
+        <div className="divide-y divide-line">
           {results.map((x) => (
-            <div key={x.id} className="rounded-lg border border-border/60 bg-muted/10 px-3 py-2">
-              <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
+            <div key={x.id} className="py-2 first:pt-0">
+              <div className="flex flex-wrap items-center gap-1.5 text-body font-semibold text-1">
                 {x.label}
-                <span className={cn("rounded px-1.5 py-0.5 text-micro font-bold", DIR_TONE[x.direction])}>写的:{x.direction_label}</span>
-                <span className="text-xs font-normal text-muted-foreground">实际:{x.actual_label ?? "读数没取到"}</span>
+                <span className={cn("rounded-xs px-1.5 py-0.5 text-micro font-medium", DIR_TONE[x.direction])}>写的:{x.direction_label}</span>
+                <span className="text-caption font-normal text-2">实际:{x.actual_label ?? "读数没取到"}</span>
                 <Verdict v={x.verified} />
-                {x.late && <span className="rounded bg-warning/15 px-1.5 py-0.5 text-micro font-bold text-warning" title="下一场开盘竞价(09:15)以后才写或改的">事后,不计入</span>}
+                {x.late && <span className="rounded-xs border border-warn/60 px-1.5 py-0.5 text-micro font-medium text-warn" title="下一场开盘竞价(09:15)以后才写或改的">事后,不计入</span>}
               </div>
-              <p className="mt-0.5 text-micro tabular-nums text-2">
+              <p className="num mt-0.5 text-micro text-2">
                 {c.set_date} {reading(x.prev_value, x.kind, x.unit)} → {c.date} {reading(x.cur_value, x.kind, x.unit)} · {moveRule(x.eps, x.kind, x.unit)}
               </p>
-              {x.reason && <p className="text-micro text-muted-foreground">理由:{x.reason}</p>}
+              {x.reason && <p className="text-micro text-3">理由:{x.reason}</p>}
               <Baseline x={x} />
             </div>
           ))}
-          <p className="border-t border-border pt-2 text-xs text-muted-foreground">{summaryText(c.summary)}</p>
+          <p className="pt-2 text-caption text-2">{summaryText(c.summary)}</p>
         </div>
       )}
     </Section>
@@ -131,31 +134,31 @@ export function PlanEditor({ r, onSaved }: { r: VerifyResult; onSaved: () => voi
     <Section icon={PenLine} title={`${r.date} 晚写给下一个交易日的条件`}
       hint={`自己写下的,明天才会想回来看对没对。一个读数一条,最多 ${MAX_ITEMS} 条;下一个交易日 09:15 开盘竞价以后就不能再写或改 —— 看过盘再写的判断不算数。`}>
       <div className="space-y-2">
-        {items.length === 0 && <p className="text-sm text-muted-foreground">这晚还没写条件。</p>}
+        {items.length === 0 && <p className="text-body text-3">这晚还没写条件。</p>}
         {items.map((it, i) => {
           const m = byKey.get(it.metric);
           const s = savedBy.get(it.metric);
           return (
-            <div key={i} className="rounded-lg border border-border/60 px-3 py-2">
+            <div key={i} className="rounded bg-layer px-3 py-2">
               <div className="flex flex-wrap items-center gap-1.5">
                 <select aria-label={`第 ${i + 1} 条的读数`} value={it.metric} onChange={(e) => put(i, { metric: e.target.value })}
-                  className="rounded border border-border bg-card px-2 py-1 text-xs">
+                  className={FIELD}>
                   {metrics.filter((x) => x.key === it.metric || !used.has(x.key)).map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
                 </select>
                 <select aria-label={`第 ${i + 1} 条的方向`} value={it.direction} onChange={(e) => put(i, { direction: e.target.value as Direction })}
-                  className="rounded border border-border bg-card px-2 py-1 text-xs">
+                  className={FIELD}>
                   {directions.map((d) => <option key={d.key} value={d.key}>明天{d.label}</option>)}
                 </select>
                 <input aria-label={`第 ${i + 1} 条的理由`} value={it.reason} maxLength={REASON_MAX} placeholder="为什么(可选)"
                   onChange={(e) => put(i, { reason: e.target.value })}
-                  className="min-w-[12rem] flex-1 rounded border border-border bg-card px-2 py-1 text-xs" />
+                  className={cn(FIELD, "min-w-[12rem] flex-1")} />
                 <button type="button" aria-label={`删掉第 ${i + 1} 条`} onClick={() => setItems(items.filter((_, j) => j !== i))}
-                  className="rounded p-1 text-3 hover:text-foreground"><X className="h-3.5 w-3.5" /></button>
+                  className="rounded p-1 text-3 hover:text-1"><X className="h-3.5 w-3.5" /></button>
               </div>
               {m && (
-                <p className="mt-1 text-micro text-muted-foreground">
+                <p className="mt-1 text-micro text-3">
                   {m.hint}
-                  {s && s.base_value != null && <> · 今天 <b className="text-foreground">{reading(s.base_value, m.kind, m.unit)}</b></>}
+                  {s && s.base_value != null && <> · 今天 <b className="num font-medium text-1">{reading(s.base_value, m.kind, m.unit)}</b></>}
                   {` · ${moveRule(m.eps, m.kind, m.unit)}`}
                 </p>
               )}
@@ -165,17 +168,15 @@ export function PlanEditor({ r, onSaved }: { r: VerifyResult; onSaved: () => voi
         })}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button type="button" disabled={items.length >= MAX_ITEMS || !free.length}
-          onClick={() => setItems([...items, { metric: free[0]!.key, direction: directions[0]?.key ?? "up", reason: "" }])}
-          className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-40">
-          <Plus className="h-3.5 w-3.5" /> 加一条
-        </button>
-        <button type="button" onClick={save} disabled={saving || !dirty}
-          className="rounded bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-40">
+        <Button size="sm" variant="secondary" icon={<Plus />} disabled={items.length >= MAX_ITEMS || !free.length}
+          onClick={() => setItems([...items, { metric: free[0]!.key, direction: directions[0]?.key ?? "up", reason: "" }])}>
+          加一条
+        </Button>
+        <Button size="sm" variant="primary" onClick={save} disabled={saving || !dirty}>
           {saving ? "保存中…" : "保存"}
-        </button>
-        {dirty && !saving && <span className="text-micro text-warning">有改动还没保存</span>}
-        {msg && <span role="status" className={cn("text-xs", msg.ok ? "text-muted-foreground" : "text-destructive")}>{msg.text}</span>}
+        </Button>
+        {dirty && !saving && <span className="text-micro text-warn">有改动还没保存</span>}
+        {msg && <span role="status" className={cn("text-caption", msg.ok ? "text-2" : "err-icon text-error")}>{msg.text}</span>}
       </div>
     </Section>
   );
@@ -186,19 +187,19 @@ export function TrackView({ t }: { t: VerifyResult["track"] }) {
   return (
     <Section icon={History} title="累计战绩" hint={`${t.from} ~ ${t.to} 之间写过并已对账的条件。事后写的、对账那天还没收盘的,不计入。`}>
       {t.summary.total === 0 && !t.excluded_late && !t.excluded_provisional
-        ? <p className="text-sm text-muted-foreground">这段时间还没有对过账的条件。</p>
+        ? <p className="text-body text-3">这段时间还没有对过账的条件。</p>
         : (
           <>
-            <p className="text-sm">{summaryText(t.summary) || "没有计入的条件"}</p>
+            <p className="text-body text-1">{summaryText(t.summary) || "没有计入的条件"}</p>
             {(t.excluded_late > 0 || t.excluded_provisional > 0) && (
-              <p className="mt-1 text-micro text-muted-foreground">
+              <p className="mt-1 text-micro text-3">
                 没计入:{t.excluded_late > 0 && `事后写的 ${t.excluded_late} 条`}{t.excluded_late > 0 && t.excluded_provisional > 0 && "、"}{t.excluded_provisional > 0 && `对账日还没收盘的 ${t.excluded_provisional} 条`}
               </p>
             )}
             {days.length > 0 && (
-              <ul className="mt-2 space-y-0.5 text-xs tabular-nums text-muted-foreground">
+              <ul className="num mt-2 space-y-0.5 text-caption text-2">
                 {[...days].reverse().map((d) => (
-                  <li key={d.set_date}>{d.set_date} → {d.date}:{d.total} 条,判得了 {d.decided},成立 <b className="text-foreground">{d.hit}</b>{d.excluded ? `,不计入 ${d.excluded}` : ""}</li>
+                  <li key={d.set_date}>{d.set_date} → {d.date}:{d.total} 条,判得了 {d.decided},成立 <b className="font-medium text-1">{d.hit}</b>{d.excluded ? `,不计入 ${d.excluded}` : ""}</li>
                 ))}
               </ul>
             )}

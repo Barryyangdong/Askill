@@ -103,7 +103,7 @@ export function AiMessages({
               className={cn(
                 "text-xs transition-colors",
                 suggestionStyle === "tasks"
-                  ? "rounded-lg border border-border bg-muted/35 px-3 py-2.5 text-left leading-5 hover:border-line-strong hover:bg-layer hover:text-1"
+                  ? "rounded bg-layer px-3 py-2.5 text-left leading-5 hover:bg-selected hover:text-1"
                   : "flex h-8 w-full items-center rounded bg-layer px-2.5 text-left text-2 hover:bg-selected hover:text-1",
               )}>
               {s}
@@ -223,7 +223,7 @@ export function AiComposer({
           )}
         />
         {onStop ? <button type="button" onClick={onStop}
-          className="ai-send shrink-0 rounded-lg border border-line-strong px-3 py-2 text-1 hover:bg-layer">
+          className="ai-send shrink-0 rounded border border-line-strong px-3 py-2 text-1 hover:bg-layer">
           停止
         </button> : <button type="button" onClick={fire} disabled={disabled}
           className="ai-send shrink-0 rounded-lg bg-selected px-3 py-2 text-1 hover:bg-layer disabled:opacity-40">
