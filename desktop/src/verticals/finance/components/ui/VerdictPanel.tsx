@@ -102,7 +102,7 @@ export function VerdictPanel({ data, error, onChanged, loading=false, onRetry, h
   const total = data.calibration.reduce((n, r) => n + r.met + r.broken + r.dropped + r.due_unjudged + r.upcoming + r.no_due, 0);
   return <>
     <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-3">
-      <p role="status" className="num">判据快照 {snapStamp(data.generated_at)}{loading?' · 正在核验，暂不可写':error?' · 未更新，暂不可写':''}</p>
+      <p role="status" className="num" title={data.generated_at}>判据快照 {snapStamp(data.generated_at)}{loading?' · 正在核验，暂不可写':error?' · 未更新，暂不可写':''}</p>
       {!data.due.length&&<p>没有到期待判的判据。</p>}
       {onRetry&&<button disabled={loading} onClick={onRetry} className="ml-auto text-2 underline decoration-line-strong underline-offset-2 hover:text-1 disabled:opacity-50">重新读取判据</button>}
     </div>

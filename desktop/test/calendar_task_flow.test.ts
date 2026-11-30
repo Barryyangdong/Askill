@@ -226,6 +226,6 @@ test('真实渲染：历史 A 成果；判据刷新失败保留快照且禁写',
  const {HistoricalDebateResult}=await r.load('/src/verticals/finance/pages/HistoricalDebate.tsx');const {VerdictPanel}=await r.load('/src/verticals/finance/components/ui/VerdictPanel.tsx');const {MemoryRouter}=await r.load('react-router-dom');
  const render=(component:any,props:any)=>r.html(()=>createElement(MemoryRouter,null,createElement(component,props)),{});
  const html=render(HistoricalDebateResult,{job:{id:'A',key:'debate:600000',title:'旧轮 A',status:'completed',events:[{event:{type:'done',state:{stages:[{id:'bull',label:'多方',text:'仅 A 的成果',status:'done'}]}}}]}});assert.match(textOf(html),/仅 A 的成果/);assert.match(textOf(html),/无法可靠关联/);
- const data={generated_at:'2026-11-17T00:00:00Z',today:'2026-11-17',due:[],judged:[],calibration:[],gaps:[]};const stale=render(VerdictPanel,{data,error:'offline',onChanged(){}});assert.match(stale,/<fieldset disabled/);assert.match(textOf(stale),/2026-11-17T00:00:00Z/);assert.match(textOf(stale),/未更新/);
+ const data={generated_at:'2026-11-17T00:00:00Z',today:'2026-11-17',due:[],judged:[],calibration:[],gaps:[]};const stale=render(VerdictPanel,{data,error:'offline',onChanged(){}});assert.match(stale,/<fieldset disabled/);assert.match(textOf(stale),/判据快照 11-1[67] \d{2}:\d{2}/);assert.match(stale,/title="2026-11-17T00:00:00Z"/);assert.match(textOf(stale),/未更新/);
 }));
 
