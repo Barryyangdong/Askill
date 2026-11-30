@@ -7,21 +7,25 @@ import { useCallback, useState } from "react";
 const memory = new Map<string, boolean>();
 const PREFIX = "askill-fold:";
 
-function read(key: string, initial: boolean): boolean {
+type Scope = "session" | "local";
+const storeOf = (scope: Scope) => (scope === "local" ? (typeof localStorage === "undefined" ? null : localStorage) : (typeof sessionStorage === "undefined" ? null : sessionStorage));
+
+function read(key: string, initial: boolean, scope: Scope): boolean {
   if (memory.has(key)) return memory.get(key)!;
   try {
-    const raw = typeof sessionStorage === "undefined" ? null : sessionStorage.getItem(PREFIX + key);
+    const raw = storeOf(scope)?.getItem(PREFIX + key) ?? null;
     if (raw === "1" || raw === "0") return raw === "1";
   } catch { /* 隐私模式等读不到时用默认值 */ }
   return initial;
 }
 
-export function useFold(key: string, initial: boolean): [boolean, (open: boolean) => void] {
-  const [open, setOpenState] = useState(() => read(key, initial));
+/** scope = "local"：记在本机（下次打开还在），信息流的面板折叠和「只看变化」用；默认只记本次会话 */
+export function useFold(key: string, initial: boolean, scope: Scope = "session"): [boolean, (open: boolean) => void] {
+  const [open, setOpenState] = useState(() => read(key, initial, scope));
   const setOpen = useCallback((next: boolean) => {
     memory.set(key, next);
-    try { sessionStorage.setItem(PREFIX + key, next ? "1" : "0"); } catch { /* 存不了就只留在内存里 */ }
+    try { storeOf(scope)?.setItem(PREFIX + key, next ? "1" : "0"); } catch { /* 存不了就只留在内存里 */ }
     setOpenState(next);
-  }, [key]);
+  }, [key, scope]);
   return [open, setOpen];
 }

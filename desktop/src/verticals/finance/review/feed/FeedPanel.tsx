@@ -38,7 +38,7 @@ export function ChangeTag({ change, bare = false, short = false }: { change: Rea
 
 /** 内容超过 max 先截住，给「展开全部」；展开状态记在本次会话里 */
 function Clamp({ id, max, children }: { id: string; max: number; children: ReactNode }) {
-  const [expanded, setExpanded] = useFold(`feed-clamp:${id}`, false);
+  const [expanded, setExpanded] = useFold(`feed-clamp:${id}`, false, "local");
   const inner = useRef<HTMLDivElement>(null);
   const [over, setOver] = useState(false);
   useLayoutEffect(() => {
@@ -61,7 +61,7 @@ function Clamp({ id, max, children }: { id: string; max: number; children: React
 }
 
 export function FeedPanel({ meta, readings, children }: { meta: FeedPanelMeta; readings: FeedReadings; children: ReactNode }) {
-  const [open, setOpen] = useFold(`feed:${meta.id}`, defaultOpen(meta));
+  const [open, setOpen] = useFold(`feed:${meta.id}`, defaultOpen(meta), "local");
   const ref = useReveal<HTMLElement>();
   if (meta.chrome === "bare") return <div className="feed-bare" data-panel={meta.id}>{children}</div>;
 

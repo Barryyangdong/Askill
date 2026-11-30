@@ -257,7 +257,7 @@ main:has(> .review-feed), main:has(.review-feed) {
   .feed-cols[data-side] { grid-template-columns: minmax(0, 1fr) var(--feed-side); }
   .feed-cols[data-side] > .feed-side { grid-template-columns: minmax(0, 1fr); }
 }
-@container feed (min-width: 1560px) { .review-feed { --feed-side: 380px; } }
+@container feed (min-width: 1560px) { .feed-cols { --feed-side: 380px; } }
 .feed-folds { display: grid; gap: 4px; }
 
 /* ---------- 面板外壳 ---------- */
@@ -370,3 +370,4 @@ main:has(> .review-feed), main:has(.review-feed) {
 /* 侧列窄：组件里超出的行截掉，不压到面板外面 */
 .feed-side .feed-panel-body :is(.market-panel, .emotion-card) { overflow-x: hidden; }
 .feed-side .feed-panel[data-chrome="own"]:has(.feed-panel-body :is(div, header):has(> h3)) > .feed-panel-head { padding-right: 64px; }
+.review-feed .stock-name, .review-feed [data-stock-link] { white-space: nowrap; }

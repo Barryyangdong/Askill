@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowUp } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useHotkey } from "../../../../core/lib/hotkeys";
+import { isImeComposing, useHotkey } from "../../../../core/lib/hotkeys";
 import type { CoreReading, FeedSectionId } from "../feedMeta";
 import { ChangeTag } from "./FeedPanel";
 import { activeChapter, digitChapter, scrollProgress, stepChapter } from "./nav";
@@ -120,7 +120,7 @@ export function FeedBar({ chapters, conclusion, core, onlyChanges, onToggleChang
         <nav aria-label="盘面目录" className="feed-nav"
           onKeyDown={event => {
             const dir = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
-            if (!dir || event.metaKey || event.ctrlKey || event.altKey) return;
+            if (!dir || isImeComposing(event) || event.metaKey || event.ctrlKey || event.altKey) return;
             const next = stepChapter(order, active, dir as 1 | -1);
             if (!next) return;
             event.preventDefault();

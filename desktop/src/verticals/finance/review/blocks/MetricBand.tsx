@@ -106,7 +106,7 @@ function BandCell({ c, deltaWaiting, onRetry }: { c: Cell; deltaWaiting: boolean
       <PercentileLine p={c.percentile} />
     </>}
   </>;
-  return c.href && c.has
+  return c.href
     ? <a href={c.href} className="metric-strip-cell relative block hover:bg-layer" data-cell={c.key}>{body}</a>
     : <div className="metric-strip-cell relative" data-cell={c.key} data-state={waiting ? "loading" : c.has ? "ready" : "empty"}>{body}</div>;
 }
