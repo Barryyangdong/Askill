@@ -4,11 +4,14 @@ import { MarketBadge } from "@/components/ui/MarketBadge";
 import { Num } from "@/components/ui/Num";
 import { Panel } from "@/components/ui/Panel";
 import { useFold } from "../useFold";
+import { usePanelVariant } from "../panelVariant";
 import { BlockHead, Pending, fmt } from "./common";
 
 /** 连板股成交明细（2 板以上）：默认收起，展开状态跨日期保留 */
 export function LianbanTable({ short: S }: { short: ShortTerm | null; page?: PageResult | null }) {
-  const [open, setOpen] = useFold("review:lianban", false);
+  const [folded, setOpen] = useFold("review:lianban", false);
+  // 看板格里明细直接摊开（格子自己滚动），不再套一层折叠
+  const open = usePanelVariant() === "board" || folded;
   const lianban = S ? S.stocks.filter((x) => (x.boards ?? 0) >= 2) : [];
   if (!S || lianban.length === 0) return null;
   return (

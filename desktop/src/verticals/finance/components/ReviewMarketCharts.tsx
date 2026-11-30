@@ -117,7 +117,7 @@ const rateOf = (p: LimitPoint) => {
   return null;
 };
 
-function ReviewLimitTrend({ day, revision }: ChartProps) {
+export function ReviewLimitTrend({ day, revision }: ChartProps) {
   const { data, error, loading } = useReviewChart(day, revision, readLimits, limitCache.peek(day));
   const palette = usePalette();
   const available = data?.filter(p => p.up !== null || p.down !== null).length ?? 0;
@@ -190,7 +190,7 @@ const pctLabel = (value: number) => {
 };
 const AVERAGE_COLOR = "#F5A524";
 
-function ReviewIndexIntraday({ day, revision }: ChartProps) {
+export function ReviewIndexIntraday({ day, revision }: ChartProps) {
   const { data, loading, error } = useReviewChart(day, revision, readMinutes, minuteArchive.peek(day) ?? minuteCache.peek(day));
   const p = usePalette();
   const settings = useLocalPreference("chart-settings", () => parseChartSettings(null), parseChartSettings);

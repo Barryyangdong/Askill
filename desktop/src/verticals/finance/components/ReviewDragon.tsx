@@ -309,8 +309,11 @@ function DragonTrend({ day, trend, summary }: { day: string; trend: TrendState; 
   </GlassCard>;
 }
 
-export function ReviewDragon({ summary, ...props }: PageProps & { summary?: ReactNode }) {
+/** only：只画趋势或席位明细（看板格里各占一格）；不给 = 两块都画 */
+export function ReviewDragon({ summary, only, ...props }: PageProps & { summary?: ReactNode; only?: "trend" | "seats" }) {
   const trend = useDragonData(props.day, props.revision, readTrend, trendCache.peek(props.day));
+  if (only === "trend") return <DragonTrend day={props.day} trend={trend} summary={summary} />;
+  if (only === "seats") return <DragonList {...props} trend={trend} />;
   return <div className="mt-4 grid gap-3">
     <DragonTrend day={props.day} trend={trend} summary={summary} />
     <DragonList {...props} trend={trend} />

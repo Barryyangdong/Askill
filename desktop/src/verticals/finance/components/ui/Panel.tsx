@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
+import { usePanelVariant, type PanelVariant } from "../../review/panelVariant";
 
 export interface PanelProps {
   /** 面板标题，13px / 600 */
@@ -17,10 +18,26 @@ export interface PanelProps {
   bodyClassName?: string;
   children?: ReactNode;
   "aria-label"?: string;
+  /** feed = 信息流里的卡片（默认）；board = 看板格里的内容：外框和标题由格子画，这里只留元信息和正文 */
+  variant?: PanelVariant;
 }
 
 /** 无描边面板：面板底色 + 6px 圆角，头部 32px。分隔靠底色明度和 1px 线，不用边框和阴影。 */
-export function Panel({ title, meta, actions, dense, as: Tag = "section", id, className, bodyClassName, children, ...rest }: PanelProps) {
+export function Panel({ title, meta, actions, dense, as: Tag = "section", id, className, bodyClassName, children, variant, ...rest }: PanelProps) {
+  const board = usePanelVariant(variant) === "board";
+  if (board) {
+    return (
+      <Tag id={id} aria-label={rest["aria-label"]} className="panel-board min-w-0">
+        {(meta != null || actions != null) && (
+          <header className="panel-board-head flex min-h-7 items-center gap-2 pb-1">
+            {meta != null && <span className="min-w-0 truncate text-caption text-3">{meta}</span>}
+            {actions != null && <div className="ml-auto flex min-w-0 items-center gap-1">{actions}</div>}
+          </header>
+        )}
+        <div className={bodyClassName}>{children}</div>
+      </Tag>
+    );
+  }
   const head = title != null || meta != null || actions != null;
   return (
     <Tag id={id} aria-label={rest["aria-label"]} className={cn("panel min-w-0", className)}>

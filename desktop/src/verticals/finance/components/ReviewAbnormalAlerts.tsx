@@ -61,7 +61,10 @@ function AlertList({ kind, rows, loading, problem, filtered }: {
   </section>;
 }
 
-export function ReviewAbnormalAlerts({ day, revision }: { day: string; revision: number }) {
+export type AbnormalKind = Kind;
+
+/** only：只画其中一类（看板格里三类各占一格）；不给 = 三类都画 */
+export function ReviewAbnormalAlerts({ day, revision, only }: { day: string; revision: number; only?: Kind }) {
   const [data, setData] = useState(() => cache.peek(day));
   const [loading, setLoading] = useState(!data);
   const [error, setError] = useState("");
@@ -96,7 +99,7 @@ export function ReviewAbnormalAlerts({ day, revision }: { day: string; revision:
       </label>
     </div>
     <div className="space-y-3">
-      {(Object.keys(titles) as Kind[]).map(kind => {
+      {(Object.keys(titles) as Kind[]).filter(kind => !only || kind === only).map(kind => {
         const rows = data?.blocks[kind];
         const visible = rows?.filter(row => beijing || row.market !== "BJ");
         return <AlertList key={kind} kind={kind} rows={rows ? visible : rows} loading={loading}

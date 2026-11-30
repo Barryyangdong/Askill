@@ -9,6 +9,7 @@ import { CanvasRenderer } from "echarts/renderers";
 
 import { ECHARTS_THEMES, currentEchartsTheme, type EchartsThemeName } from "./echartsTheme";
 import { useThemeVersion } from "./chartPalette";
+import { useBoardChartHeight } from "../../review/panelVariant";
 
 // 按需注册：全量 echarts 约 1MB，这里只打包用到的折线 / 柱状 / 热力图 / K 线与基础组件。
 // 热力图要配连续型 visualMap；长序列（回测净值、K 线）要配缩放条。
@@ -30,7 +31,9 @@ const groupUsers=new Map<string,number>();
 // 轻量 ECharts 容器：初始化 / 跟随窗口 resize / 卸载时 dispose。
 // 主题策略：默认套全局主题 askill-dark / askill-light（坐标轴、网格、tooltip、系列色），
 // 页面切换主题时整图按新主题重建。option 里写死的颜色仍然优先。
-export function EChart({ option, height = 300, syncGroup, theme }: Props) {
+export function EChart({ option, height: ownHeight = 300, syncGroup, theme }: Props) {
+  // 看板格里高度由格子给（沉浸式面板填满格子），其余地方用调用方写的高度
+  const height = useBoardChartHeight() ?? ownHeight;
   const ref = useRef<HTMLDivElement>(null);
   const inst = useRef<echarts.ECharts | null>(null);
   const [failed, setFailed] = useState(false);

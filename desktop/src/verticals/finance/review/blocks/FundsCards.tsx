@@ -13,16 +13,19 @@ type Flow = ReturnType<typeof parseBoardFlow>;
 type Turnover = ReturnType<typeof parseTurnover>;
 
 /** 行业资金流向 + 个股成交额前 20 */
-export function FundsCards({ flow: F, turnover: TV, page, flowDone, turnoverDone, flowError, turnoverError }: {
+export type FundsPart = "flow" | "turnover";
+
+/** only：只画其中一榜（看板格里两榜各占一格）；不给 = 两榜都画 */
+export function FundsCards({ flow: F, turnover: TV, page, flowDone, turnoverDone, flowError, turnoverError, only }: {
   flow: Flow; turnover: Turnover; page: PageResult | null;
-  flowDone: boolean; turnoverDone: boolean; flowError?: string; turnoverError?: string;
+  flowDone: boolean; turnoverDone: boolean; flowError?: string; turnoverError?: string; only?: FundsPart;
 }) {
   const flowIn = F ? F.rows.filter((x) => x.net !== null && x.net > 0).slice(0, 8) : [];
   const flowOut = F ? F.rows.filter((x) => x.net !== null && x.net < 0).sort((a, b) => a.net! - b.net!).slice(0, 8) : [];
   const hasIndustry = !!TV?.rows.some((r) => r.industry);
   const hasMcap = !!TV?.rows.some((r) => r.mcap !== null);
   return <>
-    <Panel className="mb-2">
+    {only !== "turnover" && <Panel className="mb-2">
       <BlockHead title={`行业资金流向${F ? `(${F.source}口径)` : ""}`} page={page} id="board_flow" date={F?.date ?? null} />
       {flowError ? <DataState error={flowError} errorTitle="行业资金没取到" />
         : !F || F.rows.length === 0 ? <Pending page={page} id="board_flow" done={flowDone} skeleton="table" /> : (
@@ -52,9 +55,9 @@ export function FundsCards({ flow: F, turnover: TV, page, flowDone, turnoverDone
       {F && <p className="mt-2 text-micro text-3">{F.source === "新浪" ? "新浪按其行业分类统计，净额为流入减流出。" : F.source === "东财" ? "东财主力净额按超大单和大单统计。" : "大波浪按申万一级行业汇总，该榜只展示净额两端的行业。"}
         {F.source === "大波浪·申万一级" && F.date && <a className="ml-2 text-2 underline-offset-2 hover:text-1 hover:underline" href={`https://www.yyqyx.com/moneyflow/${encodeURIComponent(F.date)}`} target="_blank" rel="noreferrer">当日来源</a>}
       </p>}
-    </Panel>
+    </Panel>}
 
-    <Panel className="mb-2">
+    {only !== "flow" && <Panel className="mb-2">
       <BlockHead title="个股成交额前 20" page={page} id="turnover" date={TV?.date ?? null} />
       {turnoverError ? <DataState error={turnoverError} errorTitle="成交额榜没取到" />
         : !TV || TV.rows.length === 0 ? <Pending page={page} id="turnover" done={turnoverDone} skeleton="table" /> : (
@@ -81,7 +84,7 @@ export function FundsCards({ flow: F, turnover: TV, page, flowDone, turnoverDone
           </table>
         </div>
       )}
-    </Panel>
+    </Panel>}
   </>;
 }
 
@@ -112,7 +115,7 @@ export function verifiedEnvelope(page: PageResult | undefined, id: ReviewBlockId
 }
 
 /** 历史日的资金两榜：按日单独取；有当日归档就直接用 */
-export function HistoricalFundsCards({day, refreshNonce, archived}: {day: string; refreshNonce: number; archived?: PageResult}) {
+export function HistoricalFundsCards({day, refreshNonce, archived, only}: {day: string; refreshNonce: number; archived?: PageResult; only?: FundsPart}) {
   const flowEnv = verifiedEnvelope(archived, "board_flow", day);
   const turnoverEnv = verifiedEnvelope(archived, "turnover", day);
   const flowArchive = useMemo(() => parseBoardFlow(flowEnv), [flowEnv]);
@@ -121,5 +124,5 @@ export function HistoricalFundsCards({day, refreshNonce, archived}: {day: string
   const turnover = useHistoricalRanking(historicalTurnover, day, refreshNonce, turnoverArchive);
   return <FundsCards flow={flow.data} turnover={turnover.data} page={null}
     flowDone={Boolean(flow.data || flow.error)} turnoverDone={Boolean(turnover.data || turnover.error)}
-    flowError={flow.error} turnoverError={turnover.error} />;
+    flowError={flow.error} turnoverError={turnover.error} only={only} />;
 }
