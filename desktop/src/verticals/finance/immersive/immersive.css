@@ -51,7 +51,7 @@ html[data-immersive] .stock-drawer { top: 60px; }
 .imm-hints { display: none; align-items: center; gap: 14px; font-size: var(--fs-caption); color: hsl(var(--text-3)); }
 @media (min-width: 1800px) { .imm-hints { display: flex; } }
 
-.imm-nav { display: flex; align-self: stretch; align-items: stretch; margin: 0 auto; min-width: 0; }
+.imm-nav { display: flex; flex: 1 1 auto; align-self: stretch; align-items: stretch; justify-content: safe center; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .imm-nav-item {
   position: relative; display: flex; flex-direction: column; justify-content: center; gap: 1px;
   min-width: 78px; padding: 0 12px; text-align: left; color: hsl(var(--text-2));
@@ -156,7 +156,9 @@ html[data-immersive] .stock-drawer { top: 60px; }
 .imm-metric-bar > span { display: block; height: 100%; background: hsl(var(--accent)); transition: width 420ms var(--ease); }
 
 /* 总览：连板天梯 */
-.imm-ladder { display: flex; height: 100%; min-height: 0; }
+.imm-ladder { display: flex; height: 100%; min-height: 0; container-type: inline-size; }
+/* 窄格子里先保名字：收掉首封时间，列内边距收一档 */
+@container (max-width: 620px) { .imm-ladder-col { padding: 12px 8px; } .imm-chip { padding: 0 6px; } .imm-chip > .num { display: none; } }
 .imm-ladder-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; padding: 12px; border-left: 1px solid hsl(var(--line)); }
 .imm-ladder-col:first-child { border-left: 0; }
 .imm-ladder-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 4px; overflow: hidden; }
@@ -217,7 +219,7 @@ html[data-immersive] .stock-drawer { top: 60px; }
 .imm-root[data-layout="paged"] .imm-top { gap: 10px; }
 .imm-root[data-layout="paged"] .imm-top-label,
 .imm-root[data-layout="paged"] .imm-status { display: none; }
-.imm-root[data-layout="paged"] .imm-nav { flex: 1; margin: 0; overflow-x: auto; scrollbar-width: none; }
+.imm-root[data-layout="paged"] .imm-nav { justify-content: flex-start; }
 .imm-root[data-layout="paged"] .imm-nav-item { min-width: 0; padding: 0 8px; }
 @media (max-width: 1440px) { .imm-top-label { display: none; } .imm-nav-item { min-width: 70px; padding: 0 10px; } }
 @media (max-width: 760px) {

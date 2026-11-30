@@ -11,7 +11,7 @@ import { readRhythm } from "@/components/ReviewSentimentRhythm";
 import { DataState } from "@/components/ui/DataState";
 import { useStockDrawer } from "@/lib/stockDrawer";
 import { useAiDockState } from "../../../core/ai/dockState";
-import { useHotkey } from "../../../core/lib/hotkeys";
+import { isImeComposing, useHotkey } from "../../../core/lib/hotkeys";
 import { useMarketReview, type ReviewData } from "../pages/DailyReview";
 import { exchangeHeadline } from "@/lib/marketReview";
 import { breadthLabelOf } from "../review/conclusion";
@@ -33,13 +33,18 @@ import { useImmersiveDay, type ImmersiveDay } from "./useImmersiveData";
 
 const SLIDE_MS = 220;
 
-function useWindowMode(): LayoutMode {
+/** 排布档位按看板自己的大小算（不是窗口）：AI 侧栏并排打开时看板变窄，该分页就分页 */
+function useBoardMode(root: React.RefObject<HTMLElement | null>): LayoutMode {
   const [mode, setMode] = useState<LayoutMode>(() => layoutMode(window.innerWidth, window.innerHeight));
   useEffect(() => {
-    const read = () => setMode(layoutMode(window.innerWidth, window.innerHeight));
-    window.addEventListener("resize", read);
-    return () => window.removeEventListener("resize", read);
-  }, []);
+    const el = root.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const read = () => setMode(layoutMode(el.clientWidth, el.clientHeight));
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [root]);
   return mode;
 }
 
@@ -143,7 +148,12 @@ function Board({ shell }: { shell: Shell }) {
   const settled = data.variant !== "live" || live === false;
   const fetched = day.panels.emotion.state === "done" ? day.panels.emotion.fetched_at : null;
   const clock = fetched ? new Date(fetched).toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit", timeZone: "Asia/Shanghai" }) : "";
-  const status = day.headBusy && !data.day ? null : { settled: !live && settled, text: `${live ? "盘中" : settled ? "收盘定稿" : "收盘"}${clock ? ` ${clock}` : ""}` };
+  // 整屏没取到（也不是只能按日取的历史日）：不谎报「定稿」
+  const missing = data.ovDone && !data.page && data.variant !== "historical";
+  const status = day.headBusy && !data.day ? null
+    : !data.ovDone ? { settled: false, text: "加载中" }
+    : missing ? { settled: false, text: "这一屏没取全" }
+    : { settled: !live && settled, text: `${live ? "盘中" : settled ? "收盘定稿" : "收盘"}${clock ? ` ${clock}` : ""}` };
 
   return <>
     <ImmersiveTopBar td={day.td} status={status} scene={state.scene} items={items} cruising={state.cruising}
@@ -152,7 +162,7 @@ function Board({ shell }: { shell: Shell }) {
       onFullscreen={shell.onFullscreen} onExit={shell.onExit} />
     <main className="imm-stage" data-tone={tone} aria-label={`${SCENES[state.scene]!.title}场景`}>
       {mountedScenes(state.scene, shell.keep).map(id => (
-        <SceneSlide key={id} offset={sceneOffset(id, state.scene)} enterFrom={shell.dir}>
+        <SceneSlide key={id} offset={sceneOffset(id, state.scene)} enterFrom={shell.dir} covered={Boolean(focused)}>
           <SceneGrid scene={SCENE_DEFS[id]!} mode={mode} page={id === state.scene ? state.page : 0} ctx={ctx} onExpand={expand} />
         </SceneSlide>
       ))}
@@ -165,15 +175,15 @@ function Board({ shell }: { shell: Shell }) {
 const collapseRef: { current: (() => void) | null } = { current: null };
 const pagesRef = { current: 1 };
 
-/** 一个场景的滑轨位置：当前 0，相邻 ±1（屏外）。新挂载到当前位置的场景先放在来的那一侧，下一帧滑进来 */
-function SceneSlide({ offset, enterFrom, children }: { offset: number; enterFrom: number; children: React.ReactNode }) {
+/** 一个场景的滑轨位置：当前 0，相邻 ±1（屏外）。新挂载到当前位置的场景先放在来的那一侧，下一帧滑进来。屏外的、被放大面板盖住的不接收焦点 */
+function SceneSlide({ offset, enterFrom, covered, children }: { offset: number; enterFrom: number; covered: boolean; children: React.ReactNode }) {
   const clamp = (n: number) => Math.max(-1, Math.min(1, n));
   const [pos, setPos] = useState(() => (offset === 0 && enterFrom ? clamp(enterFrom) : clamp(offset)));
   useEffect(() => {
     const frame = requestAnimationFrame(() => setPos(clamp(offset)));
     return () => cancelAnimationFrame(frame);
   }, [offset]);
-  return <div className="imm-scene" style={{ transform: `translateX(calc(${pos} * (100% + 20px)))` }} inert={offset !== 0} aria-hidden={offset !== 0 || undefined}>{children}</div>;
+  return <div className="imm-scene" style={{ transform: `translateX(calc(${pos} * (100% + 20px)))` }} inert={offset !== 0 || covered} aria-hidden={offset !== 0 || undefined}>{children}</div>;
 }
 
 export function ImmersiveReview() {
@@ -181,7 +191,8 @@ export function ImmersiveReview() {
   const { search } = useLocation();
   const [params, setParams] = useSearchParams();
   const day = useImmersiveDay();
-  const mode = useWindowMode();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const mode = useBoardMode(rootRef);
   const fullscreen = useFullscreenFlag();
   const urlScene = sceneFromSearch(params);
   const [state, rawDispatch] = useReducer(reduceImmersive, urlScene, initialImmersive);
@@ -260,6 +271,7 @@ export function ImmersiveReview() {
     if (!state.cruising) return;
     const pause = (e: Event) => {
       if (e instanceof KeyboardEvent) {
+        if (isImeComposing(e)) return;
         if (e.key === " " || ["Shift", "Control", "Alt", "Meta"].includes(e.key)) return;
         // 这一下只用来暂停：不再触发场景切换、键盘精灵、退出（带 ⌘ / Ctrl 的组合键照常，如 ⌘K、⌘J）
         if (!e.metaKey && !e.ctrlKey) { e.preventDefault(); e.stopPropagation(); }
@@ -301,7 +313,7 @@ export function ImmersiveReview() {
   const shell: Shell = { state, dispatch, mode, fullscreen, onFullscreen: toggleFullscreen, onExit: exit, day, dir, keep };
 
   return (
-    <div className="imm-root" style={{ right }} data-layout={mode}>
+    <div ref={rootRef} className="imm-root" style={{ right }} data-layout={mode}>
       {day.blocked || !day.marketReady
         ? <>
           <ImmersiveTopBar td={day.td} status={null} scene={state.scene} items={[]} cruising={false} cruiseKey="" fullscreen={fullscreen} pages={1} page={0}

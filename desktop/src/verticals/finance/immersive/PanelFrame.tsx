@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { Maximize2 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { isImeComposing } from "../../../core/lib/hotkeys";
 import { BoardChartHeightContext, PanelVariantContext } from "../review/panelVariant";
 
 export interface ChartFit { reserve: number; min?: number }
@@ -50,6 +51,7 @@ export function PanelFrame({ tileId, title, meta, aside, bare, flush, chart, ind
   const chartHeight = useChartHeight(body, chart, flush ? 0 : 24);
   const expand = () => { if (onExpand && root.current) onExpand(root.current.getBoundingClientRect()); };
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (isImeComposing(e)) return;
     if (e.key === "Enter" && e.target === e.currentTarget && onExpand) { e.preventDefault(); e.stopPropagation(); expand(); }
   };
   const onDoubleClick = (e: MouseEvent<HTMLElement>) => {

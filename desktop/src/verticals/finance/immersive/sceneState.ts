@@ -2,7 +2,7 @@
  * 沉浸式复盘的状态逻辑（纯函数，有单测）：场景导航、分页、面板放大、自动巡航、Esc 分层、地址同步。
  * 组件只负责把按键 / 点击翻译成动作，和把状态画出来。
  */
-import { SCENE_COUNT, type SceneId } from "../review/panelRegistry";
+import { SCENE_COUNT, type SceneId } from "../review/panelRegistry.ts";
 
 /** 巡航：每个场景停多久 */
 export const CRUISE_MS = 20_000;

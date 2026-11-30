@@ -5,7 +5,7 @@
 import { useCallback, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Maximize2 } from "lucide-react";
-import { useHotkey } from "../../../core/lib/hotkeys";
+import { isImeComposing, useHotkey } from "../../../core/lib/hotkeys";
 import { immersiveHref } from "./sceneState";
 
 const ENTRY_KEY = "askill-immersive-entry";
@@ -75,10 +75,13 @@ export function useRestoreAfterImmersive(): void {
       for (const type of events) main.removeEventListener(type, finish);
     };
     // 用户自己动了，或者时限到了：这次恢复结束
-    const finish = () => { pendingRestore = null; stop(); };
+    const finish = (e?: Event) => {
+      if (e instanceof KeyboardEvent && isImeComposing(e)) return;
+      pendingRestore = null; stop();
+    };
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(apply);
     if (main.firstElementChild) observer?.observe(main.firstElementChild);
-    const timer = window.setTimeout(finish, Math.max(0, (pendingRestore?.until ?? 0) - Date.now()));
+    const timer = window.setTimeout(() => finish(), Math.max(0, (pendingRestore?.until ?? 0) - Date.now()));
     for (const type of events) main.addEventListener(type, finish, { passive: true });
     apply();
     return stop;

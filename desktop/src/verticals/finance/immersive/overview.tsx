@@ -75,7 +75,7 @@ export function OverviewConclusion({ data }: OverviewProps) {
       <p className="imm-kicker">今日结论 · 程序按规则生成 <InfoTip label="结论行的规则">{CONCLUSION_RULES}</InfoTip></p>
       <p className="imm-hero-line">
         {hero.length === 0
-          ? (loading ? <span className="skeleton inline-block h-8 w-72 align-middle" aria-label="加载中" /> : <span className="text-3">还没有可以下结论的读数</span>)
+          ? (loading ? <span className="skeleton inline-block h-8 w-72 align-middle" aria-label="加载中" /> : <span className="text-page font-normal text-3">还没有可以下结论的读数</span>)
           : hero.map((p, i) => <span key={p.key} className="whitespace-nowrap">
               {i > 0 && <span className="imm-hero-sep" aria-hidden="true"> · </span>}{heroPart(p, input)}
             </span>)}
@@ -135,7 +135,7 @@ export function OverviewMetrics({ data, today, rhythmScore }: OverviewProps) {
     { key: "dt", label: "跌停", ready: limitDown != null || !pending, bar: share(limitDownPct),
       value: <RollNum value={limitDown} colorBy="down" />, sub: delta(limitDown, limitDownPrev) },
     { key: "top", label: "最高连板", ready: highest != null || !pending, bar: share(top.percentile),
-      value: <><RollNum value={highest} /><span className="ml-1 text-title font-normal text-2">板</span></>,
+      value: <><RollNum value={highest} />{highest != null && <span className="ml-1 text-title font-normal text-2">板</span>}</>,
       sub: topStock ? <StockLink code={topStock.code} name={topStock.name} meta={{ boards: topStock.boards, reason: topStock.reason, date: day }} className="font-normal text-2" /> : "—" },
     { key: "mood", label: "情绪读数", ready: rhythmScore != null || history.done, bar: rhythmScore == null ? null : share(rhythmScore / 100),
       value: <RollNum value={rhythmScore} />, sub: rhythmScore == null ? "—" : `${phaseOf(rhythmScore)} · 升温 ≥ 60` },
