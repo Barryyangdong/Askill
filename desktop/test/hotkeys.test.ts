@@ -145,6 +145,43 @@ test("全局快捷键不占拼音首字母：没有 G 序列，单字母只用�
   assert.deepEqual(typed, ["g", "j"], "第一个字母就打开精灵，后面的字母进精灵的输入框");
 });
 
+test("盘面两种模式的键位：信息流不占数字键（敲代码进键盘精灵），沉浸式 0–6 切场景；F 在输入框里不触发", () => {
+  const specsOf = (file: string) => {
+    const src = fs.readFileSync(path.join(SRC, file), "utf8");
+    return [...src.matchAll(/useHotkey\(\s*(\[[^\]]*\]|"[^"]*")/g)].flatMap((m) => [...m[1]!.matchAll(/"([^"]+)"/g)].map((x) => x[1]!));
+  };
+  // 信息流页面登记的键：吸顶条（章节跳转）+ 沉浸式入口。没有数字键，章节跳转是 J/K 和 Shift+↓/↑
+  const feed = [...specsOf("verticals/finance/review/feed/FeedBar.tsx"), ...specsOf("verticals/finance/immersive/entry.tsx")];
+  assert.deepEqual(feed.filter((s) => /^[0-9]$/.test(s)), [], "信息流不登记数字键");
+  assert.deepEqual([...feed].sort(), ["f", "j", "k", "shift+down", "shift+up"]);
+  const fired: string[] = [];
+  const entries = feed.map((s) => entry(s, () => { fired.push(s); }));
+  const elf: string[] = [];
+  const run = (e: ReturnType<typeof ev>) => dispatchKeyDown(e, { entries, pending: null, now: 0, isMac: false, unhandled: (x: { key: string }) => { elf.push(x.key); return true; } });
+  for (const k of ["6", "0", "0", "5", "1", "9"]) run(ev(k));
+  assert.deepEqual([fired, elf.join("")], [[], "600519"], "直接敲 600519：每一位都交给键盘精灵");
+  assert.ok(["0", "3", "6"].every((k) => isElfKey({ key: k, target: body })));
+  // J / K、Shift+↓ / Shift+↑ 换章；裸的 ↓ ↑ 留给页面滚动
+  run(ev("j")); run(ev("k")); run(ev("ArrowDown", { shiftKey: true })); run(ev("ArrowUp", { shiftKey: true })); run(ev("ArrowDown"));
+  assert.deepEqual(fired, ["j", "k", "shift+down", "shift+up"]);
+  // F 进沉浸式：输入框 / 文本域 / 可编辑区里不触发，按着修饰键（⌘F / Ctrl+F 页内查找）也不触发
+  fired.length = 0;
+  for (const target of [input, { tagName: "TEXTAREA" }, { tagName: "DIV", isContentEditable: true }, { tagName: "DIV", getAttribute: () => "textbox" }]) run(ev("f", { target }));
+  run(ev("f", { ctrlKey: true })); run(ev("f", { metaKey: true })); run(ev("f", { isComposing: true }));
+  assert.deepEqual(fired, [], "在打字的地方、带修饰键、输入法组字时 F 都不进沉浸式");
+  run(ev("f"));
+  assert.deepEqual(fired, ["f"]);
+  assert.doesNotMatch(fs.readFileSync(path.join(SRC, "verticals/finance/immersive/entry.tsx"), "utf8"), /allowInInput/);
+  // 沉浸式里数字 0–6 切场景（7–9 不占）；速查浮层的脚注跟着改口
+  const immersive = specsOf("verticals/finance/immersive/ImmersiveReview.tsx");
+  assert.deepEqual(immersive.filter((s) => /^[0-9]$/.test(s)), ["0", "1", "2", "3", "4", "5", "6"]);
+  const help = fs.readFileSync(path.join(SRC, "verticals/finance/components/GlobalHotkeys.tsx"), "utf8");
+  assert.match(help, /digitsRegistered\(listed\)/);
+  assert.match(help, /这一屏的数字键用来切场景/);
+  const digits = (list: { spec: string }[]) => list.some((r) => /^[0-9]$/.test(r.spec));
+  assert.deepEqual([digits(feed.map((spec) => ({ spec }))), digits(immersive.map((spec) => ({ spec })))], [false, true]);
+});
+
 test("题材页的 J / K 只在题材页焦点区域里生效，别处留给键盘精灵", () => {
   const src = fs.readFileSync(path.join(SRC, "verticals/finance/shortline/ThemeReview.tsx"), "utf8");
   assert.match(src, /useHotkey\("j",[^\n]*inDesk\(e\)/);

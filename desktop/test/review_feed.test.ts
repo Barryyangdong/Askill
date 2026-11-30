@@ -12,7 +12,7 @@ const chapterReadout = sectionReadout;
 const FEED_SECTION_ORDER = REVIEW_SECTION_META.map(s => s.id);
 import { CLIP_GAP, CLIP_MAIN, CLIP_TIP, clipOutliers, clipSegments } from "../src/verticals/finance/review/outlier.ts";
 import { fallbackNotice, isModeRejected, resolveTense, supportsLive } from "../src/verticals/finance/review/tense.ts";
-import { activeChapter, digitChapter, scrollProgress, stepChapter } from "../src/verticals/finance/review/feed/nav.ts";
+import { activeChapter, scrollProgress, stepChapter } from "../src/verticals/finance/review/feed/nav.ts";
 import { collectReadings } from "../src/verticals/finance/review/feed/readings.ts";
 import { backend } from "../src/verticals/finance/lib/backend.ts";
 import { loadMarketOverview, partsOf, type OverviewParts } from "../src/verticals/finance/lib/dailyMarketOverview.ts";
@@ -191,7 +191,7 @@ test("盘中时态回落：复盘页只有收盘口径，要「盘中」时回�
   assert.match(fallbackNotice(null, null).title, /最近一个收盘日/);
 });
 
-test("章节导航：滚动联动取已过吸顶线的最后一章，J/K 到头不循环，数字直达", () => {
+test("章节导航：滚动联动取已过吸顶线的最后一章，J/K 到头不循环", () => {
   const boxes = [{ id: "market", top: -900, height: 800 }, { id: "emotion", top: -100, height: 600 }, { id: "relay", top: 500, height: 900 }];
   const now = activeChapter(boxes, 120);
   assert.deepEqual([now.id, now.index], ["emotion", 1]);
@@ -203,7 +203,6 @@ test("章节导航：滚动联动取已过吸顶线的最后一章，J/K 到头�
   assert.equal(stepChapter(FEED_SECTION_ORDER, "market", -1), null);
   assert.equal(stepChapter(FEED_SECTION_ORDER, "background", 1), null);
   assert.equal(stepChapter(FEED_SECTION_ORDER, null, 1), "market");
-  assert.deepEqual(["1", "6", "7", "0", "j"].map(key => digitChapter(FEED_SECTION_ORDER, key)), ["market", "background", null, null, null]);
   assert.deepEqual([scrollProgress(0, 4000, 900), scrollProgress(1550, 4000, 900), scrollProgress(9999, 4000, 900), scrollProgress(0, 800, 900)], [0, 0.5, 1, 0]);
 });
 

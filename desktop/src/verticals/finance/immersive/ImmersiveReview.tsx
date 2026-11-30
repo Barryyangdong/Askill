@@ -290,7 +290,7 @@ export function ImmersiveReview() {
   // 快捷键（后登记的先拿到：盖住键盘精灵的数字键）
   const drawerOpen = useStockDrawer(s => Boolean(s.current));
   useHotkey(["left", "right"], e => { dispatch({ type: e.key === "ArrowLeft" ? "prev" : "next" }); }, { description: "上一个 / 下一个场景", group: "沉浸式" });
-  useHotkey(["0", "1", "2", "3", "4", "5", "6"], e => { dispatch({ type: "goto", scene: Number(e.key) }); }, { description: "直达场景 0–6", group: "沉浸式" });
+  useHotkey(["0", "1", "2", "3", "4", "5", "6"], e => { dispatch({ type: "goto", scene: Number(e.key) }); }, { description: "直达场景 0–6（输代码用 ⌘K 或敲字母）", group: "沉浸式" });
   useHotkey(["up", "down"], e => {
     if (pagesRef.current < 2 || stateRef.current.focus) return false;
     dispatch({ type: "page", dir: e.key === "ArrowUp" ? -1 : 1, pages: pagesRef.current });

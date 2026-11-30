@@ -1,4 +1,4 @@
-/** 章节导航的纯函数：滚动联动（当前章节 + 章内阅读进度）、J/K 跳转、数字直达。 */
+/** 章节导航的纯函数：滚动联动（当前章节 + 章内阅读进度）、J/K 跳转。数字键留给键盘精灵（敲代码搜股票），不用来跳章节。 */
 
 export interface ChapterBox<T extends string = string> { id: T; top: number; height: number }
 
@@ -23,12 +23,6 @@ export function stepChapter<T extends string>(order: readonly T[], current: T | 
   if (at < 0) return dir > 0 ? order[0]! : null;
   const next = at + dir;
   return next < 0 || next >= order.length ? null : order[next]!;
-}
-
-/** 数字键 1–N 直达第 N 章 */
-export function digitChapter<T extends string>(order: readonly T[], key: string): T | null {
-  if (!/^[1-9]$/.test(key)) return null;
-  return order[Number(key) - 1] ?? null;
 }
 
 export function scrollProgress(scrollTop: number, scrollHeight: number, clientHeight: number): number {

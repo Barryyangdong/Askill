@@ -31,6 +31,11 @@ const STATIC_ROWS: { spec: string; description: string; group: string }[] = [
 ];
 const GROUP_ORDER = ["通用", "交易日", "表格"];
 
+/** 登记的快捷键里有没有裸数字键（有 = 这一屏敲数字不会唤起键盘精灵） */
+export function digitsRegistered(listed: readonly { spec: string }[]): boolean {
+  return listed.some(r => /^[0-9]$/.test(r.spec));
+}
+
 function ShortcutHelp() {
   const open = useShell((s) => s.help);
   const setHelp = useShell((s) => s.setHelp);
@@ -45,6 +50,8 @@ function ShortcutHelp() {
   }, [open, setHelp]);
   if (!open) return null;
   const rows = [...listed, ...STATIC_ROWS];
+  // 当前页面把数字键登记成了快捷键（沉浸式的场景直达）：脚注别再说「直接敲代码」
+  const digitsTaken = digitsRegistered(listed);
   const groups = [...GROUP_ORDER, ...new Set(rows.map((r) => r.group))].filter((g, i, a) => a.indexOf(g) === i);
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center bg-canvas/60 px-2 pt-[12vh]" data-overlay-open
@@ -73,7 +80,9 @@ function ShortcutHelp() {
             );
           })}
         </div>
-        <p className="mt-3 border-t border-line pt-2 text-caption text-3">不在输入框里时，直接敲代码或拼音就能搜股票（键盘精灵）；去别的页面用 {formatCombo("mod+k")} 敲页面名。</p>
+        <p className="mt-3 border-t border-line pt-2 text-caption text-3">{digitsTaken
+          ? <>这一屏的数字键用来切场景：搜股票用 {formatCombo("mod+k")}，或直接敲拼音字母（键盘精灵）。</>
+          : <>不在输入框里时，直接敲代码或拼音就能搜股票（键盘精灵）；去别的页面用 {formatCombo("mod+k")} 敲页面名。</>}</p>
       </div>
     </div>
   );

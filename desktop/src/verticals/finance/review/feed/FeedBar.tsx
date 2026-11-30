@@ -2,7 +2,8 @@
  * 信息流的吸顶条：
  *   上一行（滚过结论区后出现）：结论短句 + 4 个核心读数 + 整页进度 + 回到顶部；
  *   下一行：章节导航，滚动联动（当前章节下划线随章内阅读进度推进），每章名旁是状态点和一句短读数。
- * 键盘：J / K 下一章 / 上一章（Shift+↓ / Shift+↑ 同），数字 1–6 直达；焦点在导航上时 ←→↑↓ 也能换章。
+ * 键盘：J / K 下一章 / 上一章（Shift+↓ / Shift+↑ 同）；焦点在导航上时 ←→↑↓ 也能换章。
+ * 数字键不占：这一页直接敲数字是唤起命令面板输股票代码（键盘精灵），和别的页面一致。
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowUp } from "lucide-react";
@@ -10,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { isImeComposing, useHotkey } from "../../../../core/lib/hotkeys";
 import type { CoreReading, FeedSectionId } from "../readingRules";
 import { ChangeTag } from "./FeedPanel";
-import { activeChapter, digitChapter, scrollProgress, stepChapter } from "./nav";
+import { activeChapter, scrollProgress, stepChapter } from "./nav";
 
 export interface NavChapter { id: FeedSectionId; title: string; short: string; state: "loading" | "ready" | "changed" | "missing" }
 
@@ -99,7 +100,6 @@ export function FeedBar({ chapters, conclusion, core, onlyChanges, onToggleChang
   const free = (e: KeyboardEvent) => !(e.target instanceof HTMLElement && e.target.closest("[role='dialog'], [data-row-nav], table"));
   useHotkey(["j", "shift+down"], e => free(e) && (jump(stepChapter(order, active, 1)), true), { description: "下一章", group: "盘面" });
   useHotkey(["k", "shift+up"], e => free(e) && (jump(stepChapter(order, active, -1)), true), { description: "上一章", group: "盘面" });
-  useHotkey(["1", "2", "3", "4", "5", "6"], e => free(e) && (jump(digitChapter(order, e.key)), true), { description: "直达第 1–6 章", group: "盘面" });
 
   return (
     <div ref={bar} className="feed-bar" data-stuck={stuck || undefined}>
