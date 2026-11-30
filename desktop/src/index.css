@@ -569,10 +569,11 @@ li[data-row-active] { background: hsl(var(--bg-3)); box-shadow: inset 2px 0 0 hs
 }
 
 /* 控件描边：输入框、按钮、链接按钮上的边框用控件描边色（#2A2F38），分隔线色太淡，看不出是可点的 */
-:is(input, select, textarea, button, a, label, summary):is(.border-border, .border-border\/40, .border-border\/50, .border-border\/60, .border-border\/70, .border-border\/80) {
+/* 用属性选择器：Tailwind 会把选择器里的 .border-border 改写成 *，那样全站按钮都会被加上描边 */
+:is(input, select, textarea, button, a, label, summary):is([class~="border-border"], [class*="border-border/"]) {
   border-color: hsl(var(--line-strong));
 }
-:is(input:not([type="checkbox"]):not([type="radio"]), select, textarea):is(.bg-background, .bg-transparent, .bg-card):is(.border, .border-border) { background-color: hsl(var(--bg-3)); }
+:is(input:not([type="checkbox"]):not([type="radio"]), select, textarea):is(.bg-background, .bg-transparent, .bg-card):is(.border, [class~="border-border"]) { background-color: hsl(var(--bg-3)); }
 .page-header-actions > :is(button, a, label), .theme-review-actions > :is(button, a, label) { height: 28px; border-radius: var(--radius-control); }
 
 /*
