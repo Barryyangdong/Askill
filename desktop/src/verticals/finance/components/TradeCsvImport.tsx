@@ -189,7 +189,7 @@ export function TradeCsvImport({ method, hide, onDone }: { method: CostMethod; h
           </div>
           <textarea aria-label="表格内容" value={text} onChange={(e) => { setText(e.target.value); if (parsed) reset(); }} rows={6} spellCheck={false} style={secret}
             placeholder={"日期,类型,代码,名称,数量,价格,费用\n2025-01-02,买入,600519,贵州茅台,100,1500,5"}
-            className="w-full rounded-lg border border-border bg-black/20 px-3 py-2 font-mono text-xs outline-none focus:border-primary/50" />
+            className="w-full rounded border border-line-strong bg-3 px-2.5 py-1.5 font-mono text-caption text-1 outline-none placeholder:text-3 focus:border-accent" />
           <div className="flex flex-wrap items-center gap-2">
             <button onClick={() => void check()} disabled={busy || !text.trim()}
               className="inline-flex items-center gap-1.5 rounded-lg bg-selected px-4 py-1.5 text-sm font-medium text-1 hover:bg-layer disabled:opacity-50">
@@ -207,7 +207,7 @@ export function TradeCsvImport({ method, hide, onDone }: { method: CostMethod; h
               </p>
               <div className="max-h-80 overflow-auto rounded-lg border border-border/50">
                 <table className="w-full text-xs">
-                  <thead className="sticky top-0 bg-background/95 text-muted-foreground">
+                  <thead className="sticky top-0 bg-2 text-3">
                     <tr className="text-left">
                       <th className="w-8 px-2 py-1.5"><span className="sr-only">导入</span></th>
                       <th className="px-2 py-1.5 font-normal">行</th>

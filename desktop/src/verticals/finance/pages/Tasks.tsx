@@ -95,24 +95,24 @@ export function Tasks() {
         {visibleJobs.map(row => {
           const body = <><span className="flex justify-between gap-2 text-sm"><strong>{row.title}</strong><span>{row.label}</span></span>
             <span className="mt-1 block break-all text-xs text-muted-foreground">{row.date && new Date(row.date).toLocaleString("zh-CN")}{row.href && ` · ${row.id}`}</span></>;
-          const cls = "block w-full rounded border p-3 text-left ";
+          const cls = "block w-full rounded border p-3 text-left transition-colors hover:bg-layer ";
           return row.href
-            ? <JourneyLink key={'run:'+row.id} className={cls+'border-border'} context={{symbol: ""}} to={row.href}>{body}</JourneyLink>
-            : <button key={'job:'+row.id} aria-pressed={selected === row.id} className={cls+(selected === row.id ? "border-primary" : "border-border")}
+            ? <JourneyLink key={'run:'+row.id} className={cls+'border-transparent bg-layer/40'} context={{symbol: ""}} to={row.href}>{body}</JourneyLink>
+            : <button key={'job:'+row.id} aria-pressed={selected === row.id} className={cls+(selected === row.id ? "border-transparent bg-selected shadow-[inset_2px_0_0_hsl(var(--accent))]" : "border-transparent bg-layer/40")}
                 onClick={() => setParams(previous => { const next = new URLSearchParams(previous); next.set("job",row.id); return next; }, {replace:true})}>{body}</button>;
         })}
         {(hasOlderRuns || beforeRun) && <div className="flex gap-3 text-xs">
-          {beforeRun && <button type="button" className="text-primary underline" onClick={() => { setRuns(null); setHasOlderRuns(false); setRunPages(p => p.slice(0,-1)); }}>上一页深研</button>}
-          {hasOlderRuns && runs?.length && <button type="button" className="text-primary underline" onClick={() => { setRunPages(p => [...p, runs[runs.length-1]!.run_id]); setHasOlderRuns(false); setRuns(null); }}>查看更早的深研</button>}
+          {beforeRun && <button type="button" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" onClick={() => { setRuns(null); setHasOlderRuns(false); setRunPages(p => p.slice(0,-1)); }}>上一页深研</button>}
+          {hasOlderRuns && runs?.length && <button type="button" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" onClick={() => { setRunPages(p => [...p, runs[runs.length-1]!.run_id]); setHasOlderRuns(false); setRuns(null); }}>查看更早的深研</button>}
         </div>}
       </section>
       <section className="min-w-0 rounded border border-border p-4">
         {detailError&&<p role="alert" className="mb-3 text-sm text-warning">{detailError} <button type="button" className="underline" onClick={()=>setRefreshVersion(n=>n+1)}>重试</button></p>}
         {!detail ? <p role="status" className="text-sm text-muted-foreground">{selected ? (detailError ? "任务内容尚未取得。" : "正在读取所选任务…") : "选择任务查看阶段和已生成内容。"}</p> : <>
           <div className="mb-4 flex flex-wrap items-center gap-3 text-sm"><strong>{detail.title} · {jobStatusLabel(detail)}</strong>
-            {detail.key.startsWith("debate:") && <JourneyLink className="text-primary" to={`/debate?job=${encodeURIComponent(detail.id)}&symbol=${encodeURIComponent(detail.key.slice(7))}`}>打开辩论</JourneyLink>}
-            {detail.key.startsWith("guided:backtest:")&&<JourneyLink className="text-primary" to={`/backtest?job=${encodeURIComponent(detail.id)}`}>查看回测结果 / 继续补充</JourneyLink>}
-            {archiveMatch?.job===detail.id?<JourneyLink className="text-primary" to={`/notes?id=${encodeURIComponent(archiveMatch.id)}`}>查看本轮记录</JourneyLink>:<><JourneyLink className="text-primary" to="/notes">浏览全部记录</JourneyLink><span className="text-xs text-muted-foreground">本轮归档尚无法可靠关联，请以任务内成果为准。</span></>}
+            {detail.key.startsWith("debate:") && <JourneyLink className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={`/debate?job=${encodeURIComponent(detail.id)}&symbol=${encodeURIComponent(detail.key.slice(7))}`}>打开辩论</JourneyLink>}
+            {detail.key.startsWith("guided:backtest:")&&<JourneyLink className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={`/backtest?job=${encodeURIComponent(detail.id)}`}>查看回测结果 / 继续补充</JourneyLink>}
+            {archiveMatch?.job===detail.id?<JourneyLink className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={`/notes?id=${encodeURIComponent(archiveMatch.id)}`}>查看本轮记录</JourneyLink>:<><JourneyLink className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to="/notes">浏览全部记录</JourneyLink><span className="text-xs text-muted-foreground">本轮归档尚无法可靠关联，请以任务内成果为准。</span></>}
             {detail.status === "running" && <button className="text-warning" onClick={() => void backend.cancelBackgroundJob(detail.id).catch(() => setError("中止请求未送达，请重试。"))}>中止任务</button>}
           </div>
           {detail.error && <p role="alert" className="mb-3 text-sm text-warning">{detail.error}</p>}

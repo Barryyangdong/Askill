@@ -50,7 +50,7 @@ function Editor({ draft, playbooks, act, onDone }: { draft: Draft; playbooks: re
       {TEXT_FIELDS.map(([k, label]) => (
         <label key={k} className="block text-xs">
           <span className="text-muted-foreground">{label}</span>
-          <textarea rows={2} value={d.text[k]} onChange={(e) => setD({ ...d, text: { ...d.text, [k]: e.target.value } })} className={cn(INPUT, "mt-1 w-full resize-y text-xs")} />
+          <textarea rows={2} value={d.text[k]} onChange={(e) => setD({ ...d, text: { ...d.text, [k]: e.target.value } })} className={cn(INPUT, "mt-1 h-auto w-full resize-y py-1.5 text-caption")} />
         </label>
       ))}
       {d.card_id && (

@@ -6,7 +6,7 @@ import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { maskPrivateText } from "@/lib/privacy";
 import { writtenText, type VaGroup, type VaImportInfo, type VaImportPreview, type VaImportResult } from "@/lib/vaImport";
 
-const INPUT = "w-full rounded-lg border border-border bg-background/60 px-3 py-2 text-sm";
+const INPUT = "h-8 w-full rounded border border-line-strong bg-3 px-2.5 text-body text-1 outline-none placeholder:text-3 focus:border-accent";
 const BUTTON = "inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 hover:bg-muted disabled:opacity-50";
 /** 列表太长时先显示几条,其余折起来 */
 const SHOW = 6;
@@ -23,7 +23,7 @@ function Folded({ items: raw, title, tone, hide }: { items: string[]; title: str
       <ul className="mt-1 space-y-0.5 text-muted-foreground">{items.slice(0, SHOW).map((x, i) => <li key={i}>· {x}</li>)}</ul>
       {items.length > SHOW && (
         <details className="mt-0.5">
-          <summary className="cursor-pointer text-primary">还有 {items.length - SHOW} 条</summary>
+          <summary className="cursor-pointer text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">还有 {items.length - SHOW} 条</summary>
           <ul className="mt-1 space-y-0.5 text-muted-foreground">{items.slice(SHOW).map((x, i) => <li key={i}>· {x}</li>)}</ul>
         </details>
       )}
@@ -139,7 +139,7 @@ export function VaImportCard() {
       {preview && (preview.total > 0 ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => void run()} disabled={!!busy}
-            className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50">
+            className="inline-flex h-7 items-center gap-1.5 rounded bg-accent px-2.5 text-caption font-medium text-white hover:bg-accent/90 disabled:opacity-50">
             {busy === "import" && <LoaderCircle className="h-3 w-3 animate-spin" />}导入这 {preview.total} 项
           </button>
           <span className="text-xs text-muted-foreground">先备份涉及的台账文件再写。</span>

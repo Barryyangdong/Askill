@@ -70,7 +70,7 @@ export function WorkBuddyWorkspaceSetup({ id }: { id: string }) {
   if (!id || dismissed) return null;
   return <section aria-label="WorkBuddy 接入进度" className="mb-3 flex flex-wrap items-center gap-3 rounded border p-2 text-xs">
     <span role="status">{message}</span>
-    {done && <><Link className="text-primary" to="/settings">接入 AI 设置</Link>
+    {done && <><Link className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to="/settings">接入 AI 设置</Link>
       <button type="button" onClick={() => setDismissed(true)}>关闭提示</button></>}
   </section>;
 }

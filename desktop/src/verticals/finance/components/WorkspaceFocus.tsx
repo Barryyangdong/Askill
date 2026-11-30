@@ -27,7 +27,7 @@ export function WorkspaceFocus() {
   return <section aria-label="工作场景" className="mb-5 rounded border border-border px-4 pt-3 pb-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="text-sm font-medium">工作场景</h2>
-      <Link to="/companion" className="text-xs text-primary">随身看板 →</Link>
+      <Link to="/companion" className="text-xs text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">随身看板 →</Link>
     </div>
     <PageTabs label="工作场景选择" options={MODES.map(({ key, label }) => ({ key, label }))} value={current.key}
       onChange={next => { setMode(next); storageSet("Askill-home-focus", next); }} />

@@ -44,7 +44,7 @@ function Row({ k, v, mono }: { k: string; v: React.ReactNode; mono?: boolean }) 
   );
 }
 
-const INPUT = "w-full rounded-lg border border-border bg-background/60 px-3 py-2 text-sm";
+const INPUT = "h-8 w-full rounded border border-line-strong bg-3 px-2.5 text-body text-1 outline-none placeholder:text-3 focus:border-accent";
 
 function runtimeLabel(provider?: string): string {
   if (provider === "cli-codex") return "Codex Agent";
@@ -79,7 +79,7 @@ function WorkBuddyLocation({ status, onSave }: { status: LocalAgentStatus | unde
     } finally { setBusy(false); }
   };
   return (
-    <div className="space-y-2 rounded-lg border border-border/60 bg-muted/25 p-3 text-xs leading-relaxed text-muted-foreground">
+    <div className="space-y-2 rounded bg-layer p-3 text-caption leading-relaxed text-2">
       {custom || saved ? (
         <div className="flex flex-wrap items-center gap-2">
           <span>{custom ? "正在使用你指定的 WorkBuddy 位置。" : "你之前指定的 WorkBuddy 位置现在找不到程序了（可能已移动或卸载）。"}</span>
@@ -354,12 +354,12 @@ function AiSettings() {
       />
 
       {!configured && <GlassCard className="mb-5">
-        <h2 className="text-lg font-semibold">先连接 AI</h2>
-        <p className="mt-1 text-sm text-muted-foreground">有 Codex、Claude Code 或 WorkBuddy / CodeBuddy 就选订阅接入；只有模型 API 就选 API 接入。连接一次，以后直接使用。</p>
+        <h2 className="text-title font-semibold">先连接 AI</h2>
+        <p className="mt-1 text-body text-2">有 Codex、Claude Code 或 WorkBuddy / CodeBuddy 就选订阅接入；只有模型 API 就选 API 接入。连接一次，以后直接使用。</p>
       </GlassCard>}
 
       {err && (
-        <GlassCard className="border-destructive/40">
+        <GlassCard className="mb-4">
           <p className="text-sm text-destructive err-icon">读不到后端配置:{err}</p>
           <p className="mt-1 text-xs text-muted-foreground">
             先把编排器 API 起起来:<span className="font-mono">node orchestrator/src/api.ts --port {API_PORT}</span>
@@ -370,9 +370,9 @@ function AiSettings() {
       {/* 第一张卡只解决“AI 从哪里来”。 */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="mt-1 text-lg font-bold">一、连接 AI</h2>
+          <h2 className="text-title font-semibold">一、连接 AI</h2>
         </div>
-        <span className="text-xs text-muted-foreground">订阅登录或自带 API key</span>
+        <span className="text-caption text-3">订阅登录或自带 API key</span>
       </div>
       <div className="mb-4 flex items-start gap-2 rounded bg-layer p-3 text-xs text-2">
         <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-2" strokeWidth={1.75} />
@@ -385,7 +385,7 @@ function AiSettings() {
 
       <div className="mb-4 grid grid-cols-2 gap-2">
         <button type="button" disabled={testing} onClick={() => setMode("subscription")} aria-pressed={mode === "subscription"}
-          className={`glass p-3 text-left ${mode === "subscription" ? "ring-1 ring-primary/60" : "hover:border-line-strong"}`}>
+          className={`glass p-3 text-left ${mode === "subscription" ? "bg-selected ring-1 ring-accent/60" : "hover:bg-layer"}`}>
           <div className="flex items-center gap-2">
             <SquareTerminal className="h-5 w-5 text-3" />
             <h3 className="font-semibold">订阅接入</h3>
@@ -397,7 +397,7 @@ function AiSettings() {
         </button>
 
         <button type="button" disabled={testing} onClick={() => setMode("api")} aria-pressed={mode === "api"}
-          className={`glass p-3 text-left ${mode === "api" ? "ring-1 ring-primary/60" : "hover:border-line-strong"}`}>
+          className={`glass p-3 text-left ${mode === "api" ? "bg-selected ring-1 ring-accent/60" : "hover:bg-layer"}`}>
           <div className="flex items-center gap-2">
             <KeyRound className="h-5 w-5 text-3" />
             <h3 className="font-semibold">API 接入</h3>
@@ -417,7 +417,7 @@ function AiSettings() {
               <b className="text-foreground">不会悄悄换成别家</b>；登录凭据留在各自的 CLI 里，本产品不读取也不保存。
               Qwen Code 当前需 API key / Coding Plan，DeepSeek CLI 也需 API key，放在右侧 API 接入。
             </p>
-            <p className="rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+            <p className="rounded bg-layer px-3 py-2 text-caption leading-relaxed text-2">
               自动识别 WorkBuddy 内置 CLI；若版本不兼容，Skill 会配置官方 CodeBuddy CLI，必要时打开官方扫码授权。已有可用 CLI 登录可直接复用。
             </p>
             <p className="text-xs leading-relaxed text-muted-foreground alert-warn">
@@ -440,10 +440,10 @@ function AiSettings() {
                       : detected?.status === "probe_failed" || agentErr ? "检测失败" : "检测中";
                 return (
                   <button key={m.id} disabled={disabled} onClick={() => { setCliId(m.id); setMsg(""); setMsgErr(""); }}
-                    className={`flex min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors ${
-                      disabled ? "cursor-not-allowed border-border/50 opacity-55"
-                        : on ? "border-primary/50 bg-primary/10" : "border-border hover:bg-muted/40"}`}>
-                    <Terminal className={`h-4 w-4 shrink-0 ${on ? "text-primary" : "text-muted-foreground"}`} />
+                    className={`flex min-w-0 items-center gap-2.5 rounded border px-3 py-2.5 text-left transition-colors ${
+                      disabled ? "cursor-not-allowed border-line opacity-55"
+                        : on ? "border-accent bg-selected" : "border-line-strong hover:bg-layer"}`}>
+                    <Terminal className={`h-4 w-4 shrink-0 ${on ? "text-1" : "text-3"}`} />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 font-medium">
                         {m.name}
@@ -473,7 +473,7 @@ function AiSettings() {
                     ? <>已检测到 Codex CLI，但状态检测没有通过：{codex.detail}。</>
                     : <>正在检测本机 Codex 状态…</>;
               return (
-                <p className="rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+                <p className="rounded bg-layer px-3 py-2 text-caption leading-relaxed text-2">
                   {help}
                 </p>
               );
@@ -489,7 +489,7 @@ function AiSettings() {
                     ? <>已检测到 WorkBuddy / CodeBuddy，但当前版本无法建立受限连接：请先更新 WorkBuddy 或官方 CLI。</>
                     : <>正在检测本机 CodeBuddy 状态…</>;
               return (
-                <p className="rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+                <p className="rounded bg-layer px-3 py-2 text-caption leading-relaxed text-2">
                   {help}
                 </p>
               );
@@ -497,7 +497,7 @@ function AiSettings() {
             <fieldset disabled={testing}><WorkBuddyLocation status={agentOf("cli-codebuddy")} onSave={saveCodeBuddyPath} /></fieldset>
             {!agentErr && SUBSCRIPTION_MODELS.some((m) => agentOf(m.provider)?.status !== "ready") && (
               <button type="button" onClick={() => void recheck()} disabled={rechecking || testing}
-                className="inline-flex items-center gap-1.5 text-xs text-primary hover:underline disabled:cursor-wait disabled:opacity-60">
+                className="inline-flex items-center gap-1.5 text-xs text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current disabled:cursor-wait disabled:opacity-60">
                 <RefreshCw className={`h-3.5 w-3.5 ${rechecking ? "animate-spin" : ""}`} />
                 {rechecking ? "正在重新检测…" : "已在终端装好或登录？重新检测"}
               </button>
@@ -557,12 +557,12 @@ function AiSettings() {
 
       {/* 接入后 AI 能做什么。没有开关：页面上的请求一律可以联网、取数、计算 */}
       <div data-testid="agent-runtime-card">
-        <GlassCard glow className="relative mb-5 overflow-hidden border-primary/25">
+        <GlassCard className="relative mb-5 overflow-hidden">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="max-w-2xl">
               <div className="mt-1.5 flex items-center gap-2">
                 <Cpu className="h-5 w-5 text-3" />
-                <h2 className="text-xl font-extrabold tracking-tight">二、接入后能做什么</h2>
+                <h2 className="text-title font-semibold">二、接入后能做什么</h2>
               </div>
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
                 {localSubscriptionRuntime
@@ -572,7 +572,7 @@ function AiSettings() {
               </p>
             </div>
           </div>
-          <div className="mt-4 rounded-xl border border-border/60 bg-background/30 p-3 text-xs leading-5 text-muted-foreground">
+          <div className="mt-3 rounded bg-layer px-3 py-2.5 text-caption leading-5 text-2">
             {!configured ? (
               <><b className="text-foreground">等待连接 AI。</b> 连接成功后，对话、研究、辩论和回测都用这一个来源。</>
             ) : localSubscriptionRuntime ? (
@@ -581,10 +581,10 @@ function AiSettings() {
               <><b className="text-foreground">当前：模型 API。</b> 按问题需要使用联网和工具，复杂研究可能耗时较长。</>
             )}
           </div>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            {runtimeFeatures.map(({ icon: Icon, title, text }) => <div key={title} className="rounded-xl border border-border/60 bg-background/25 p-3">
-              <div className="flex items-center gap-2 text-sm font-semibold"><Icon className="h-4 w-4 text-3" />{title}</div>
-              <p className="mt-1 text-micro text-muted-foreground">{text}</p>
+          <div className="metric-strip mt-3">
+            {runtimeFeatures.map(({ icon: Icon, title, text }) => <div key={title} className="metric-strip-cell">
+              <div className="flex items-center gap-1.5 text-body font-semibold text-1"><Icon className="h-3.5 w-3.5 text-3" />{title}</div>
+              <p className="mt-1 text-caption leading-5 text-3">{text}</p>
             </div>)}
           </div>
           <div className="mt-3 flex justify-end"><span className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-micro font-medium ${runtimeState.cls}`}><span className="h-1.5 w-1.5 rounded bg-current" />{runtimeState.label}</span></div>
@@ -592,7 +592,7 @@ function AiSettings() {
       </div>
 
       {info && (
-        <details className="mb-4 rounded-xl border border-border/60 bg-card/20 p-3">
+        <details className="mb-4 border-t border-line pt-3">
           <summary className="cursor-pointer text-xs font-medium text-muted-foreground">高级运行信息</summary>
           <div className="mt-3 space-y-4">
           <GlassCard>

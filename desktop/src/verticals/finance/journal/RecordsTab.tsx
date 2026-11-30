@@ -20,14 +20,14 @@ function Overview({ v, hide }: { v: Ready; hide: boolean }) {
   const o = v.stats.overall;
   return (
     <Panel title="自我体检" hint="只统计你自己记的交易:胜率不算持平;平均、最好、最差按盈亏百分比算,和仓位无关;净盈亏只加有成交明细、已经卖出的部分,已扣费用。">
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="metric-strip -mx-4 -mt-4 mb-0 border-b border-line">
         <Tile k="平均每笔" v={pctSigned(o.avg)} cls={tone(o.avg)} />
         <Tile k="胜率" v={ratePct(o.win_rate)} />
         <Tile k="最好一笔" v={pctSigned(o.best)} cls={tone(o.best)} />
         <Tile k="最差一笔" v={pctSigned(o.worst)} cls={tone(o.worst)} />
         <Tile k="净盈亏(元)" v={hideIf(hide, moneySigned(o.net_pnl))} cls={tone(o.net_pnl)} sub={`${o.money_scored} 笔有成交明细`} />
       </div>
-      <p className="mt-3 border-t border-border pt-2 text-micro text-muted-foreground">
+      <p className="mt-3 text-caption text-3">
         共 {o.count} 笔({o.scored} 笔有盈亏)。这是对你自己历史行为的统计,不预测市场,也不给下一笔建议。
       </p>
     </Panel>
@@ -82,7 +82,7 @@ function Problems({ v, act }: { v: Ready; act: Act }) {
         {v.invalid_cards > 0 && <Notice className="text-2">{v.invalid_cards} 张模式卡不合台账规则,没参与统计(可能在台账里被改过)。</Notice>}
         {msg && <Notice tone="error" role="status" className="text-1">{msg}</Notice>}
       </div>
-      <Link to="/my-stocks?tab=hold" className="mt-2 inline-block text-xs text-primary hover:underline">去「我的股票」看交易流水</Link>
+      <Link to="/my-stocks?tab=hold" className="mt-2 inline-block text-xs text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">去「我的股票」看交易流水</Link>
     </Panel>
   );
 }
@@ -145,13 +145,13 @@ function TradeTable({ v, env, hide, act }: { v: Ready; env: Load<EnvView>; hide:
     return (
       <div className="glass py-12 text-center text-sm text-muted-foreground">
         还没有记录。记第一笔试试:入场那天的情绪和板位会自动对上。
-        <p className="mt-2 text-xs">用过旧版 Vibe AStock?到<Link to="/settings" className="text-primary hover:underline">「接入 AI」</Link>页最下面的「从旧版导入」把以前的记录搬过来。</p>
+        <p className="mt-2 text-xs">用过旧版 Vibe AStock?到<Link to="/settings" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">「接入 AI」</Link>页最下面的「从旧版导入」把以前的记录搬过来。</p>
       </div>
     );
   }
   return (
     <Panel title={`逐笔(${v.rows.length} 笔)`} hint="入场日新的在前。成交要改要删去「我的股票」的交易流水;这里改的是打法、备注、止损这些标注。"
-      actions={<Link to="/my-stocks?tab=hold" className="text-xs text-primary hover:underline">去改成交流水</Link>}>
+      actions={<Link to="/my-stocks?tab=hold" className="text-xs text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">去改成交流水</Link>}>
       {msg && <p role="status" className="mb-2 text-xs text-destructive err-icon">{msg}</p>}
       <div className="overflow-x-auto">
         <table className="w-full min-w-[880px] text-xs tabular-nums">

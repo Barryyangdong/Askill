@@ -32,11 +32,11 @@ export function HomeTasks() {
     document.addEventListener("visibilitychange", visible);
     return () => { ++seq.current; document.removeEventListener("visibilitychange", visible); };
   }, []);
-  if (tasks?.length === 0 && !error) return <div className="mb-3 flex justify-between text-xs text-muted-foreground"><span>暂无到期待办</span><Link to="/calendar" className="text-primary">查看观察日历 →</Link></div>;
+  if (tasks?.length === 0 && !error) return <div className="mb-3 flex justify-between text-xs text-muted-foreground"><span>暂无到期待办</span><Link to="/calendar" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">查看观察日历 →</Link></div>;
   return <section aria-label="到期待办" className="mb-5 rounded border border-border p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="text-sm font-medium">到期待办 <span className="tabular-nums text-1">{tasks?.length ?? "—"}</span></h2>
-      <div className="flex items-center gap-3 text-xs text-muted-foreground"><span>{day} · 北京时间</span><button type="button" disabled={busy} onClick={() => void load()} className="text-primary disabled:opacity-50">{busy ? "更新中…" : "刷新待办"}</button><Link to="/calendar" className="text-primary">查看全部</Link></div>
+      <div className="flex items-center gap-3 text-xs text-muted-foreground"><span>{day} · 北京时间</span><button type="button" disabled={busy} onClick={() => void load()} className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current disabled:opacity-50">{busy ? "更新中…" : "刷新待办"}</button><Link to="/calendar" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">查看全部</Link></div>
     </div>
     {error && <p role="alert" className="mt-2 text-xs text-warning">{error}{tasks && stale && " · 下方保留上次读取结果"}</p>}
     {!tasks && !error && <p role="status" className="mt-3 text-xs text-muted-foreground">正在读取本地记录…</p>}

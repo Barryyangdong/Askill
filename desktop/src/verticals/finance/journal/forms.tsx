@@ -122,10 +122,10 @@ function FillRows({ fills, hide, onChange }: { fills: FillDraft[]; hide: boolean
           <span className={cn("w-9 rounded px-1.5 py-1 text-center text-micro font-bold", f.type === "buy" ? "bg-danger/15 text-danger" : "bg-success/15 text-success")}>
             {f.type === "buy" ? "买" : "卖"}
           </span>
-          <input type="date" aria-label={`第 ${i + 1} 笔成交日期`} value={f.date} onChange={(e) => set(i, { date: e.target.value })} className={cn(INPUT, "py-1 text-xs")} />
-          <input {...secret(hide)} inputMode="decimal" aria-label={`第 ${i + 1} 笔成交价`} placeholder="成交价" value={f.price} onChange={(e) => set(i, { price: e.target.value })} className={cn(INPUT, "w-24 py-1 text-xs")} />
-          <input {...secret(hide)} inputMode="numeric" aria-label={`第 ${i + 1} 笔股数`} placeholder="股数" value={f.shares} onChange={(e) => set(i, { shares: e.target.value })} className={cn(INPUT, "w-24 py-1 text-xs")} />
-          <input {...secret(hide)} inputMode="decimal" aria-label={`第 ${i + 1} 笔费用`} placeholder="费用(不填按费率估)" value={f.fee} onChange={(e) => set(i, { fee: e.target.value })} className={cn(INPUT, "w-36 py-1 text-xs")} />
+          <input type="date" aria-label={`第 ${i + 1} 笔成交日期`} value={f.date} onChange={(e) => set(i, { date: e.target.value })} className={cn(INPUT, "h-7 text-caption")} />
+          <input {...secret(hide)} inputMode="decimal" aria-label={`第 ${i + 1} 笔成交价`} placeholder="成交价" value={f.price} onChange={(e) => set(i, { price: e.target.value })} className={cn(INPUT, "w-24 h-7 text-caption")} />
+          <input {...secret(hide)} inputMode="numeric" aria-label={`第 ${i + 1} 笔股数`} placeholder="股数" value={f.shares} onChange={(e) => set(i, { shares: e.target.value })} className={cn(INPUT, "w-24 h-7 text-caption")} />
+          <input {...secret(hide)} inputMode="decimal" aria-label={`第 ${i + 1} 笔费用`} placeholder="费用(不填按费率估)" value={f.fee} onChange={(e) => set(i, { fee: e.target.value })} className={cn(INPUT, "w-36 h-7 text-caption")} />
           <button type="button" aria-label={`删掉第 ${i + 1} 笔`} onClick={() => onChange(fills.filter((_, j) => j !== i))} className="p-1 text-3 hover:text-destructive">
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -396,10 +396,10 @@ export function ManualEditor({ row, playbooks, act, onDone }: { row: JournalRow;
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-semibold">改补记</span>
-        <input type="date" aria-label="日期" value={date} onChange={(e) => setDate(e.target.value)} className={cn(INPUT, "py-1 text-xs")} />
-        <input aria-label="简称" value={name} onChange={(e) => setName(e.target.value)} placeholder="简称" className={cn(INPUT, "w-28 py-1 text-xs")} />
+        <input type="date" aria-label="日期" value={date} onChange={(e) => setDate(e.target.value)} className={cn(INPUT, "h-7 text-caption")} />
+        <input aria-label="简称" value={name} onChange={(e) => setName(e.target.value)} placeholder="简称" className={cn(INPUT, "w-28 h-7 text-caption")} />
         <PlaybookSelect value={playbook} onChange={setPlaybook} playbooks={playbooks} />
-        <input aria-label="盈亏%" value={pnl} onChange={(e) => setPnl(e.target.value)} placeholder="盈亏%" className={cn(INPUT, "w-24 py-1 text-xs")} />
+        <input aria-label="盈亏%" value={pnl} onChange={(e) => setPnl(e.target.value)} placeholder="盈亏%" className={cn(INPUT, "w-24 h-7 text-caption")} />
         <PlannedToggle value={planned} onChange={setPlanned} />
       </div>
       <input aria-label="备注" value={note} onChange={(e) => setNote(e.target.value)} placeholder="备注" className={cn(INPUT, "w-full")} />
@@ -434,13 +434,13 @@ export function AppendFill({ row, today, hide, act, onDone }: { row: JournalRow;
           </button>
         ))}
       </div>
-      <input type="date" aria-label="成交日期" value={fill.date} onChange={(e) => setFill({ ...fill, date: e.target.value })} className={cn(INPUT, "py-1 text-xs")} />
-      <input {...secret(hide)} inputMode="decimal" aria-label="成交价" placeholder="成交价" value={fill.price} onChange={(e) => setFill({ ...fill, price: e.target.value })} className={cn(INPUT, "w-24 py-1 text-xs")} />
-      <input {...secret(hide)} inputMode="numeric" aria-label="股数" placeholder="股数" value={fill.shares} onChange={(e) => setFill({ ...fill, shares: e.target.value })} className={cn(INPUT, "w-24 py-1 text-xs")} />
+      <input type="date" aria-label="成交日期" value={fill.date} onChange={(e) => setFill({ ...fill, date: e.target.value })} className={cn(INPUT, "h-7 text-caption")} />
+      <input {...secret(hide)} inputMode="decimal" aria-label="成交价" placeholder="成交价" value={fill.price} onChange={(e) => setFill({ ...fill, price: e.target.value })} className={cn(INPUT, "w-24 h-7 text-caption")} />
+      <input {...secret(hide)} inputMode="numeric" aria-label="股数" placeholder="股数" value={fill.shares} onChange={(e) => setFill({ ...fill, shares: e.target.value })} className={cn(INPUT, "w-24 h-7 text-caption")} />
       {fill.type === "sell" && open > 0 && (
-        <button type="button" onClick={() => setFill({ ...fill, shares: String(open) })} className="text-micro text-primary hover:underline">全部</button>
+        <button type="button" onClick={() => setFill({ ...fill, shares: String(open) })} className="text-micro text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">全部</button>
       )}
-      <input {...secret(hide)} inputMode="decimal" aria-label="费用" placeholder="费用(可不填)" value={fill.fee} onChange={(e) => setFill({ ...fill, fee: e.target.value })} className={cn(INPUT, "w-28 py-1 text-xs")} />
+      <input {...secret(hide)} inputMode="decimal" aria-label="费用" placeholder="费用(可不填)" value={fill.fee} onChange={(e) => setFill({ ...fill, fee: e.target.value })} className={cn(INPUT, "w-28 h-7 text-caption")} />
       <SubmitBtn busy={busy} onClick={submit}>保存</SubmitBtn>
       <button type="button" onClick={onDone} className={BTN_GHOST}>取消</button>
       <span className="text-micro text-3">建仓日期和下单时写的计划止损都原样保留</span>

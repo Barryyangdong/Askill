@@ -101,7 +101,7 @@ export function ObservationCardView({ card, conditions, hide, disabled, onSave }
       <div className="flex flex-wrap items-center gap-2"><h4 className="text-sm font-medium">{shown(text(card, "title"))}</h4><span className="text-xs text-muted-foreground">{STATUS[text(card, "status")] ?? "观察中"}{card.review_by ? ` · 复核 ${text(card, "review_by")}` : ""}</span></div>
       <p className="mt-2 whitespace-pre-wrap break-words text-sm">{shown(text(card, "statement"))}</p>
       {Boolean(card.note) && <ContextHelp label="观察依据"><ObservationEvidence text={shown(text(card, "note"))} hide={hide}/></ContextHelp>}
-      <ul className="mt-3 space-y-2">{conditions.filter(c => c.thesis_id === card.id && (!c.symbol || c.symbol === card.symbol)).map(c => <li key={c.id} className="border-l-2 border-primary/30 pl-3 text-xs">
+      <ul className="mt-3 space-y-2">{conditions.filter(c => c.thesis_id === card.id && (!c.symbol || c.symbol === card.symbol)).map(c => <li key={c.id} className="border-l-2 border-line-strong pl-3 text-xs">
         <p className="whitespace-pre-wrap break-words">{shown(text(c, "statement"))}</p>
         <p className="mt-1 text-muted-foreground">{STATUS[text(c, "status")] ?? "待回看"}{c.due ? ` · ${c.due}` : ""}</p>
         {Boolean(c.verdict_note) && <p className="mt-1 whitespace-pre-wrap break-words">回看依据：{shown(text(c, "verdict_note"))}</p>}
@@ -113,7 +113,7 @@ export function ObservationCardView({ card, conditions, hide, disabled, onSave }
 function ConditionForm({ disabled, onSave }: { disabled: boolean; onSave: (statement: string, due: string) => Promise<boolean> }) {
   const [statement, setStatement] = useState("");
   const [due, setDue] = useState("");
-  return <details className="mt-3 text-xs"><summary className="cursor-pointer text-primary">添加回看条件</summary>
+  return <details className="mt-3 text-xs"><summary className="cursor-pointer text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">添加回看条件</summary>
     <form className="mt-2 space-y-2" onSubmit={async e => { e.preventDefault(); if (statement.trim() && due && await onSave(statement.trim(), due)) { setStatement(""); setDue(""); } }}>
       <textarea className={INPUT} aria-label="回看条件" placeholder="届时核对什么事实" maxLength={1000} required value={statement} onChange={e => setStatement(e.target.value)} />
       <label className="flex items-center gap-2">到期日期<input type="date" required className={INPUT} value={due} onChange={e => setDue(e.target.value)} /></label>
