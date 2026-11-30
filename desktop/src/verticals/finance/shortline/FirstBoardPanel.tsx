@@ -67,10 +67,10 @@ export function FirstBoardPanel({ fb, embedded, stockNotes }: { fb: FirstBoardRe
                 <tr key={s.code} title={stockNotes?.get(s.code)} className="border-b border-border/30">
                   <td className="whitespace-nowrap px-2 py-1.5">
                     <span className="font-medium">{s.name}</span> <span className="text-micro text-muted-foreground">{s.code}</span>
-                    {s.rebound && <span className="ml-1 rounded bg-warning/15 px-1 text-micro font-bold text-warning">反包</span>}
+                    {s.rebound && <span className="ml-1 rounded bg-warn/15 px-1 text-micro font-bold text-warn">反包</span>}
                   </td>
-                  <td className="whitespace-nowrap px-2 py-1.5 font-mono text-muted-foreground">{hhmm(s.first_seal)}</td>
-                  <td className="whitespace-nowrap px-2 py-1.5 font-mono">{s.broken_times > 0 ? <span className="text-warning">{s.broken_times} 次</span> : <span className="text-muted-foreground">0</span>}</td>
+                  <td className="whitespace-nowrap px-2 py-1.5 font-mono text-3">{hhmm(s.first_seal)}</td>
+                  <td className="num whitespace-nowrap px-2 py-1.5">{s.broken_times > 0 ? <span className="text-warn">{s.broken_times} 次</span> : <span className="text-3">0</span>}</td>
                   <td className="px-2 py-1.5 num">{finite(s.close) ?? "—"}</td>
                   <td className={cn("px-2 py-1.5 num", pctColor(s.ret))}>{signed(s.ret)}</td>
                   <td className="whitespace-nowrap px-2 py-1.5 num text-muted-foreground">{yi(s.amount)}</td>
@@ -80,7 +80,7 @@ export function FirstBoardPanel({ fb, embedded, stockNotes }: { fb: FirstBoardRe
                   <td className="whitespace-nowrap px-2 py-1.5 text-right">
                     {draft && (
                       <button type="button" onClick={() => draft(firstBoardPrompt(fb.date, s))} aria-label={`问 AI:${s.name}为什么涨停`} title="把这只票的问题放进右侧 AI 输入框,看过再发"
-                        className="inline-flex items-center gap-1 rounded-md border border-line-strong px-2 py-0.5 text-micro text-1 hover:bg-layer">
+                        className="inline-flex items-center gap-1 rounded border border-line-strong px-2 py-0.5 text-micro text-1 hover:bg-layer">
                         <SquareTerminal className="h-3 w-3" /> 问 AI
                       </button>
                     )}

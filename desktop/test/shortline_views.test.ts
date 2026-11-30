@@ -84,7 +84,7 @@ test("近 5 天：五个交易日、并列最高标、龙头谱系在高点；�
     const t2 = textOf(html);
     assert.match(t2, /2026-09-28 没取到 5板 — — 那天涨停池没取到/);
     assert.doesNotMatch(t2, /当前最高标/);
-    assert.match(html, /text-success">-12\.30%</, "回撤是跌,绿色");
+    assert.match(html, /text-down">-12\.30%</, "回撤是跌,绿色");
 
     const s = weeklySummary({ ...FX.weekly, days: [gap, ...FX.weekly.days.slice(1)] });
     assert.match(s, /2026-09-28:涨停 没取到,最高 5 板,炸板率 没取到/);

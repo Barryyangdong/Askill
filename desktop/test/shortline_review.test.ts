@@ -58,14 +58,14 @@ test("写好的复盘:汇总在前带建议,正文的证据编号换成角标、
     // 汇总排第一,建议的读数和方向用名字写
     assert.ok(t.indexOf("汇总") < t.indexOf("情绪 赚钱效应"));
     assert.match(t, /AI 建议明天看这几个读数 涨停家数 上升 如果涨停继续增加,说明情绪延续 炸板率 下降 另有 1 条建议不在读数清单里,没采用 加进明日验证/);
-    assert.match(html, /bg-danger\/15 text-danger">上升</, "上升红");
-    assert.match(html, /bg-success\/15 text-success">下降</, "下降绿");
+    assert.match(html, /bg-up\/15 text-up">上升</, "上升红");
+    assert.match(html, /bg-down\/15 text-down">下降</, "下降绿");
     // 角标:按查看依据的序号;[A, B] 两个都认;资料包里没有的标红问号
     assert.match(t, /涨停 69 只 \[1\] ,比昨天多 69-43=26 只。/);
     assert.match(t, /炸板率 16\.9% \[1\] \[2\] ;另见 \[\?\] 。/);
     assert.doesNotMatch(t.slice(0, t.indexOf("查看依据")), /ev-aaaaaaaaaaaa/, "正文里不露出编号原文(只在查看依据里)");
     assert.match(html, /title="limit_up_count = 69只 \(2026-10-09\) \[ev-aaaaaaaaaaaa\]"/, "角标悬停看原行");
-    assert.match(html, /title="资料包里没有 ev-deadbeef0000" class="cursor-help font-bold text-destructive">\[\?\]/);
+    assert.match(html, /title="资料包里没有 ev-deadbeef0000" class="cursor-help font-semibold text-error">\[\?\]/);
     assert.match(t, /有 1 处算式重算对不上\(算式是它自己写的\): 「4\+1=6」→ 重算应为 5\.00/);
     assert.match(t, /引了 1 个资料包里没有的证据编号/);
     assert.match(t, /数字 3 个: 2 个对得上资料包 · 1 个写了算式且重算通过 · 1 个没有交代出处 \(不等于错,但这一档没经过核对\)/);

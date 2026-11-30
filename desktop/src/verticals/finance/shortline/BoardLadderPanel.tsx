@@ -24,7 +24,7 @@ const TILE_GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(100%,7.25rem),1fr
 
 const OUTCOME_TEXT: Record<LadderFell["outcome"], string> = {
   跌停: cn(DOWN_TEXT, "font-semibold"),
-  炸板: "text-warning",
+  炸板: "text-warn",
   没涨停: "text-muted-foreground",
   没取到: "text-3",
 };
@@ -43,26 +43,26 @@ function stockTitle(s: LadderStock): string {
 function StockChip({ s }: { s: LadderStock }) {
   const theme = safeArray<string>(s.tags).find(Boolean);
   return (
-    <li title={stockTitle(s)} className="min-w-0 rounded-md border border-border/70 bg-muted/15 px-2.5 py-1.5">
+    <li title={stockTitle(s)} className="min-w-0 rounded bg-layer px-2.5 py-1.5">
       <div className="flex flex-wrap items-baseline gap-x-1.5 text-micro">
-        <span className="num tabular-nums text-1">{hhmm(s.first_seal)}</span>
-        {s.board && s.board !== "10cm" && <span className="text-muted-foreground">{s.board}</span>}
-        {s.broken_times > 0 && <span className="text-warning">炸{s.broken_times}</span>}
+        <span className="font-mono text-2">{hhmm(s.first_seal)}</span>
+        {s.board && s.board !== "10cm" && <span className="text-3">{s.board}</span>}
+        {s.broken_times > 0 && <span className="text-warn">炸{s.broken_times}</span>}
       </div>
-      <div className="flex flex-wrap items-baseline gap-x-1 text-xs">
-        <strong className="break-words">{s.name}</strong>
-        {s.rebound && <span className="rounded bg-warning/15 px-1 text-micro font-semibold text-warning">{s.label}</span>}
+      <div className="flex flex-wrap items-baseline gap-x-1 text-caption">
+        <strong className="stock-name break-words font-medium text-1">{s.name}</strong>
+        {s.rebound && <span className="rounded-xs border border-warn/60 px-1 text-micro font-medium text-warn">{s.label}</span>}
       </div>
-      <p className="truncate text-micro text-muted-foreground">{theme ?? "—"}</p>
+      <p className="truncate text-micro text-3">{theme ?? "—"}</p>
     </li>
   );
 }
 
 function FellChip({ f }: { f: LadderFell }) {
   return (
-    <li title={`${f.name} ${f.code} · 昨天 ${f.prev_label} · 今天${f.outcome}`} className="min-w-0 rounded-md border border-dashed border-border/70 px-2.5 py-1.5">
-      <p className={cn("num text-micro tabular-nums", pctColor(f.ret))}>{signed(f.ret)}</p>
-      <p className="break-words text-xs font-medium text-muted-foreground">{f.name}</p>
+    <li title={`${f.name} ${f.code} · 昨天 ${f.prev_label} · 今天${f.outcome}`} className="min-w-0 rounded border border-dashed border-line-strong px-2.5 py-1.5">
+      <p className={cn("num text-micro", pctColor(f.ret))}>{signed(f.ret)}</p>
+      <p className="break-words text-caption font-medium text-2">{f.name}</p>
       <div className="flex flex-wrap items-baseline gap-x-1 text-micro">
         <span className={OUTCOME_TEXT[f.outcome]}>{f.outcome}</span>
         {f.prev_label !== `${f.prev_boards}板` && <span className="text-muted-foreground">{f.prev_label}</span>}
@@ -113,7 +113,7 @@ function LevelRow({ lv, prevAvailable, firstBoard }: { lv: LadderLevel; prevAvai
               <span className="text-micro text-muted-foreground">{fellSummary(fell)}</span>
               {fell.length > FELL_SHOWN && (
                 <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
-                  className="text-micro text-primary underline-offset-2 hover:underline">
+                  className="text-micro text-2 underline underline-offset-2 hover:text-1">
                   {open ? "收起" : `展开其余 ${fell.length - FELL_SHOWN} 只`}
                 </button>
               )}
@@ -169,7 +169,7 @@ export function BoardLadderPanel({ r, firstBoard, emotion }: { r: BoardLadderRes
       ) : (
         <>
           {!prevOk && (
-            <p role="status" className="mb-1 flex items-start gap-1.5 text-micro text-warning">
+            <p role="status" className="mb-1 flex items-start gap-1.5 text-micro text-warn">
               <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" /> {lad.prev_note || "前一交易日的涨停池没取到"}:只列今天各层的名单,晋级和没接上的算不了。
             </p>
           )}

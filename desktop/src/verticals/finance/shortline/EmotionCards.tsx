@@ -35,7 +35,7 @@ export function Card({ icon: Icon, title, hint, caliber, available, reason, chil
 export function Stat({ label, value, valueClass }: { label: string; value: string; valueClass?: string }) {
   return (
     <div>
-      <div className={cn("num text-2xl font-bold tabular-nums", valueClass)}>{value}</div>
+      <div className={cn("num text-metric font-semibold", valueClass)}>{value}</div>
       <div className="text-micro text-muted-foreground">{label}</div>
     </div>
   );
@@ -43,7 +43,7 @@ export function Stat({ label, value, valueClass }: { label: string; value: strin
 
 function Partial({ c }: { c?: Parameters<typeof coverageNote>[0] }) {
   const t = coverageNote(c);
-  return t ? <p role="status" className="mt-2 text-micro text-warning">{t}</p> : null;
+  return t ? <p role="status" className="mt-2 text-micro text-warn">{t}</p> : null;
 }
 
 export function MoneyEffectCard({ me }: { me: MoneyEffect }) {
@@ -63,10 +63,10 @@ export function MoneyEffectCard({ me }: { me: MoneyEffect }) {
         <Stat label="中位数" value={signed(me.median)} valueClass={tone(me.median)} />
         <Stat label="均值" value={signed(me.avg)} valueClass={tone(me.avg)} />
       </div>
-      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-dashed border-border pt-2 text-xs text-muted-foreground">
+      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-line pt-2 text-xs text-muted-foreground">
         <span>样本 {me.sample ?? "—"} 只</span>
-        <span>翻红率 <b className="text-foreground">{rate(me.positive_rate)}</b></span>
-        <span>再度涨停 <b className="text-foreground">{rate(me.limit_up_again_rate)}</b></span>
+        <span>翻红率 <b className="text-1">{rate(me.positive_rate)}</b></span>
+        <span>再度涨停 <b className="text-1">{rate(me.limit_up_again_rate)}</b></span>
       </div>
       <Partial c={me} />
     </Card>
@@ -87,11 +87,11 @@ export function PromotionCard({ pr }: { pr: Promotion }) {
       available={pr.available} reason={pr.reason}
     >
       <Stat label="整体晋级率" value={rate(pr.overall?.rate)} />
-      <div className="mt-3 space-y-1.5 border-t border-dashed border-border pt-2">
+      <div className="mt-3 space-y-1.5 border-t border-line pt-2">
         {tiers.map(([name, t]) => (
           <div key={name} className="flex items-center gap-2 text-xs">
             <span className="w-20 shrink-0 text-muted-foreground">{name}</span>
-            <div className="h-1.5 flex-1 overflow-hidden rounded-xs bg-muted">
+            <div className="h-1.5 flex-1 overflow-hidden rounded-xs bg-layer">
               {finite(t.rate) != null && <div className="h-full rounded-xs bg-flat/70" style={{ width: `${Math.round(finite(t.rate)! * 100)}%` }} />}
             </div>
             <span className="w-24 shrink-0 text-right tabular-nums">{t.promoted}/{t.base}({rate(t.rate)})</span>
@@ -117,9 +117,9 @@ export function ConsecPremiumCard({ cp }: { cp: ConsecPremium }) {
         <Stat label="中位数" value={signed(cp.median)} valueClass={tone(cp.median)} />
         <Stat label="均值" value={signed(cp.avg)} valueClass={tone(cp.avg)} />
       </div>
-      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-dashed border-border pt-2 text-xs text-muted-foreground">
+      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-line pt-2 text-xs text-muted-foreground">
         <span>样本 {cp.sample ?? "—"} 只</span>
-        <span>翻红率 <b className="text-foreground">{rate(cp.positive_rate)}</b></span>
+        <span>翻红率 <b className="text-1">{rate(cp.positive_rate)}</b></span>
       </div>
       <Partial c={cp} />
     </Card>
@@ -139,13 +139,13 @@ export function LadderCard({ lg }: { lg: LadderGap }) {
     >
       <div className="flex flex-wrap items-end gap-1.5">
         {rows.map((r) => r.count != null ? (
-          <span key={r.board} className="rounded-md bg-selected px-2 py-1 text-sm font-semibold tabular-nums text-1">{r.board}板 × {r.count}</span>
+          <span key={r.board} className="num rounded bg-selected px-2 py-1 text-body font-semibold text-1">{r.board}板 × {r.count}</span>
         ) : (
-          <span key={r.board} className="rounded-md border border-dashed border-danger/50 px-2 py-1 text-sm font-semibold tabular-nums text-danger">{r.board}板 缺</span>
+          <span key={r.board} className="num rounded border border-dashed border-up/50 px-2 py-1 text-body font-semibold text-up">{r.board}板 缺</span>
         ))}
         {!rows.length && <span className="text-sm text-muted-foreground">没有 2 板以上</span>}
       </div>
-      <p className={cn("mt-3 border-t border-dashed border-border pt-2 text-xs", lg.continuous === false ? "text-danger" : "text-muted-foreground")}>
+      <p className={cn("mt-3 border-t border-line pt-2 text-xs", lg.continuous === false ? "text-up" : "text-muted-foreground")}>
         {ladderNote(lg)}
       </p>
     </Card>
@@ -170,18 +170,18 @@ export function CycleCard({ cy }: { cy: EmotionCycle }) {
         <Stat label={`起点 ${cy.trough_date ?? "—"}`} value={`第 ${cy.day_n ?? "—"} 天`} />
         <Stat label="涨停池周期分" value={finite(cy.current_score) != null ? finite(cy.current_score)!.toFixed(2) : "—"} valueClass={trendColor(cy.trend)} />
       </div>
-      <p className="mt-2 rounded-md bg-muted/40 px-2.5 py-1.5 text-micro leading-relaxed text-muted-foreground">
+      <p className="mt-2 text-micro leading-relaxed text-3">
         启发式,不是精确周期划分。全市场压成一个数,而不同题材可能同时处在启动 / 高潮 / 退潮。
       </p>
       {series.length > 0 && (
-        <div className="mt-3 border-t border-dashed border-border pt-2">
+        <div className="mt-3 border-t border-line pt-2">
           <div className="flex h-10 items-end gap-1">
             {series.map((d) => {
               const sc = finite(d.score);
               return (
                 <div key={d.date}
                   title={`${d.date} 情绪分 ${sc ?? "—"}|涨停 ${d.limit_up ?? "—"} 家|最高 ${d.highest_consec ?? "—"} 板`}
-                  className={cn("min-w-0 flex-1 rounded-t", sc == null ? "bg-muted" : d.date === cy.trough_date ? "bg-danger" : "bg-flat/50")}
+                  className={cn("min-w-0 flex-1 rounded-t", sc == null ? "bg-layer" : d.date === cy.trough_date ? "bg-up" : "bg-flat/50")}
                   style={sc == null ? undefined : { height: `${Math.max(6, Math.round(sc * 100))}%` }} />
               );
             })}
@@ -191,7 +191,7 @@ export function CycleCard({ cy }: { cy: EmotionCycle }) {
               // 窄列里十个日期排不下会被截:只标首日、起点、当天,其余看柱子的悬停提示
               <span key={d.date} className={cn("min-w-0 flex-1 whitespace-nowrap text-micro leading-tight tabular-nums",
                 i === 0 ? "text-left" : i === series.length - 1 ? "flex justify-end" : "flex justify-center",
-                d.date === cy.trough_date ? "font-bold text-danger" : i === series.length - 1 ? "font-bold text-foreground" : "text-3")}>
+                d.date === cy.trough_date ? "font-bold text-up" : i === series.length - 1 ? "font-bold text-1" : "text-3")}>
                 {i === 0 || i === series.length - 1 || d.date === cy.trough_date ? d.date.slice(5).replace("-", "/") : ""}
               </span>
             ))}
@@ -203,12 +203,12 @@ export function CycleCard({ cy }: { cy: EmotionCycle }) {
         {cy.trend && <> · <b className={trendColor(cy.trend)}>{cy.trend}</b></>}
         {finite(cy.pctile) != null && ` · 位于近 ${cy.window ?? "—"} 日区间 ${Math.round(finite(cy.pctile)! * 100)}% 分位`}
         {series.length > 0 && <>
-          <span className="ml-1.5 inline-block h-2 w-2 rounded-sm bg-danger align-middle" /> 起点
-          <span className="ml-2 font-bold text-foreground">加粗</span> 这一天
+          <span className="ml-1.5 inline-block h-2 w-2 rounded-sm bg-up align-middle" /> 起点
+          <span className="ml-2 font-bold text-1">加粗</span> 这一天
         </>}
       </p>
       {cy.requested_window != null && cy.window != null && cy.window < cy.requested_window && (
-        <p role="status" className="mt-1 text-micro text-warning">要的是 {cy.requested_window} 天,只取到 {cy.window} 天</p>
+        <p role="status" className="mt-1 text-micro text-warn">要的是 {cy.requested_window} 天,只取到 {cy.window} 天</p>
       )}
     </Card>
   );
