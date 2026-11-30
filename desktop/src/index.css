@@ -597,3 +597,19 @@ li[data-row-active] { background: hsl(var(--bg-3)); box-shadow: inset 2px 0 0 hs
 
 /* 命令面板的输入框：整个面板就是它的焦点态，输入框本身不再画焦点环 */
 .cmdk-input, .cmdk-input:focus-visible { outline: none; box-shadow: none; background: transparent !important; border: 0 !important; }
+
+/* 全站通用小件（原在 review/review.css，任何页面都能用 <StockLink> 和 <InfoTip>） */
+/* 股票名：正文色，悬停出下划线（不再用亮蓝） */
+.stock-name { color: hsl(var(--text-1)); font-weight: 500; text-underline-offset: 2px; }
+a.stock-name:hover, button.stock-name:hover, .stock-name:is(a, button):focus-visible, tr:hover .stock-name.is-link { text-decoration: underline; }
+
+/* ⓘ 悬停卡 */
+.info-tip-card {
+  position: absolute; z-index: 40; top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: min(360px, 80vw); padding: 8px 10px;
+  font-size: var(--fs-caption); font-weight: 400; line-height: 1.7; color: hsl(var(--text-2)); white-space: normal; text-align: left;
+  /* 收起时 display:none：只藏起来（visibility）的卡仍占滚动宽度，贴右边的 ⓘ 会把手机页面撑出横向滚动 */
+  display: none;
+}
+.info-tip:hover > .info-tip-card, .info-tip:focus-within > .info-tip-card { display: block; }
+

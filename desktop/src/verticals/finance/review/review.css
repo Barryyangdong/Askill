@@ -1,8 +1,4 @@
-/* 盘面复盘 / 题材 / 今日三页共用的小件。只用 token，不写阴影、渐变、胶囊。 */
-
-/* 股票名：正文色，悬停出下划线（不再用亮蓝） */
-.stock-name { color: hsl(var(--text-1)); font-weight: 500; text-underline-offset: 2px; }
-a.stock-name:hover, button.stock-name:hover, .stock-name:is(a, button):focus-visible, tr:hover .stock-name.is-link { text-decoration: underline; }
+/* 盘面复盘 / 题材 / 今日三页共用的小件。只用 token，不写阴影、渐变、胶囊。股票名和 ⓘ 悬停卡在 index.css（全站通用）。 */
 
 /* 结论行 */
 .review-conclusion {
@@ -12,15 +8,6 @@ a.stock-name:hover, button.stock-name:hover, .stock-name:is(a, button):focus-vis
 .review-conclusion-text { display: flex; flex-wrap: wrap; align-items: center; row-gap: 4px; font-size: var(--fs-title); line-height: 1.5; color: hsl(var(--text-1)); }
 .review-conclusion-meta { font-size: var(--fs-caption); color: hsl(var(--text-3)); white-space: nowrap; }
 
-/* ⓘ 悬停卡 */
-.info-tip-card {
-  position: absolute; z-index: 40; top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
-  width: max-content; max-width: min(360px, 80vw); padding: 8px 10px;
-  font-size: var(--fs-caption); font-weight: 400; line-height: 1.7; color: hsl(var(--text-2)); white-space: normal; text-align: left;
-  /* 收起时 display:none：只藏起来（visibility）的卡仍占滚动宽度，贴右边的 ⓘ 会把手机页面撑出横向滚动 */
-  display: none;
-}
-.info-tip:hover > .info-tip-card, .info-tip:focus-within > .info-tip-card { display: block; }
 /* 题材页左栏工具行的 ⓘ 贴着右边：卡片往左展开 */
 .theme-desk-source .info-tip-card { left: auto; right: 0; transform: none; }
 
