@@ -255,10 +255,11 @@ export function OverviewThemes({ today }: OverviewProps) {
 export function OverviewFunnel({ today }: OverviewProps) {
   return <Ready p={today.panels.ladder} rows={5}>{r => {
     if (!r.ladder?.available) return <Unavailable why={r.ladder?.reason} />;
-    const steps = promotionFunnel(safeArray<LadderLevel>(r.ladder.levels), 7).filter(s => s.boards > 1);
+    const all = promotionFunnel(safeArray<LadderLevel>(r.ladder.levels), 7);
+    const steps = all.filter(s => s.boards > 1);
     const name = (k: number) => (k === 1 ? "首板" : `${k}板`);
     return (
-      <div className="imm-bars" data-few={steps.length < 4 || undefined}>
+      <div className="imm-funnel">
         {steps.length === 0 && <p className="text-body text-3">今天没有连板，漏斗画不出来</p>}
         {steps.map(s => (
           <div key={s.boards} className="imm-bar-row imm-funnel-row">
@@ -268,6 +269,8 @@ export function OverviewFunnel({ today }: OverviewProps) {
             <span className="num text-right font-semibold text-1">{s.rate == null ? "—" : `${Math.round(s.rate * 100)}%`}</span>
           </div>
         ))}
+        {/* 行高固定、靠上排；行少时下面留白，补一行今天各层的只数 */}
+        {all.length > 1 && steps.length <= 4 && <p className="imm-funnel-note num">今日各层 · {all.map(s => `${s.label} ${s.count}`).join(" · ")}</p>}
       </div>
     );
   }}</Ready>;
@@ -335,9 +338,9 @@ export function OverviewFeedback({ today }: OverviewProps) {
         <p className="text-micro text-3">首封时段分布{facts.state === "loading" ? " · 加载中" : timeline.length === 0 ? " · 没取到" : ""}</p>
         <div className="imm-slots" role="img" aria-label={`首封时段分布：${timeline.map(x => `${x.slot} ${x.count} 只`).join("，")}`}>
           {timeline.map(x => (
-            <div key={x.slot} className="imm-slot">
-              <span className="num text-caption text-1">{x.count}</span>
-              <span className="imm-slot-bar" style={{ height: `${Math.max(2, Math.round((finite(x.count) ?? 0) / max * 70))}%` }} />
+            <div key={x.slot} className="imm-slot" data-peak={(finite(x.count) ?? 0) === max && max > 0 ? "1" : undefined}>
+              <span className="num text-caption text-2">{x.count}</span>
+              <span className="imm-slot-bar" style={{ height: `${Math.max(2, Math.round((finite(x.count) ?? 0) / max * 72))}%` }} />
               <span className="num text-micro text-3">{x.slot}</span>
             </div>
           ))}

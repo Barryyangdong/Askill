@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import fs from "node:fs";
 import { REVIEW_SECTION_META, SCENES, sectionReadout } from "../src/verticals/finance/review/panelRegistry.ts";
 import { EMPTY_READINGS, type FeedReadings } from "../src/verticals/finance/review/readingRules.ts";
 import {
@@ -119,4 +120,18 @@ test("顶栏读数与结论光晕：场景读数就是信息流同一章的短�
   assert.deepEqual(SCENES.filter(s => s.section).map(s => s.section), REVIEW_SECTION_META.map(s => s.id), "场景 1–6 和信息流 6 章一一对应");
   assert.deepEqual([0.86, 0.55, 0.5, 0.45, 0.44, 0.1].map(v => marketTone(v)), ["strong", "strong", "neutral", "neutral", "weak", "weak"]);
   assert.deepEqual([marketTone(null, "普涨"), marketTone(null, "冰点"), marketTone(null, "中性"), marketTone(undefined)], ["strong", "weak", "neutral", "neutral"]);
+});
+
+test("总览摘要格的版式：晋级漏斗行高固定、靠上排；首封时段分布用低饱和强调色的细柱，不用近白色大色块", () => {
+  const css = fs.readFileSync(new URL("../src/verticals/finance/immersive/immersive.css", import.meta.url), "utf8");
+  const rule = (selector: string) => css.match(new RegExp(`\\${selector} \\{([^}]*)\\}`))?.[1] ?? "";
+  assert.match(rule(".imm-funnel"), /justify-content: flex-start/);
+  assert.doesNotMatch(rule(".imm-funnel"), /space-between/);
+  assert.match(rule(".imm-funnel-row"), /flex: none; height: 32px/);
+  assert.match(rule(".imm-slot-bar"), /background: hsl\(var\(--accent\) \/ \.3\)/);
+  assert.match(rule(".imm-slot-bar"), /max-width: 28px/);
+  assert.doesNotMatch(rule(".imm-slot-bar"), /--text-1/);
+  assert.match(rule(".imm-slots"), /max-height: 132px/, "柱子高度封顶，不随面板拉高");
+  const overview = fs.readFileSync(new URL("../src/verticals/finance/immersive/overview.tsx", import.meta.url), "utf8");
+  assert.match(overview, /className="imm-funnel"/);
 });
