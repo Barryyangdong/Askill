@@ -1,0 +1,153 @@
+/**
+ * 信息流的吸顶条：
+ *   上一行（滚过结论区后出现）：结论短句 + 4 个核心读数 + 整页进度 + 回到顶部；
+ *   下一行：章节导航，滚动联动（当前章节下划线随章内阅读进度推进），每章名旁是状态点和一句短读数。
+ * 键盘：J / K 下一章 / 上一章（Shift+↓ / Shift+↑ 同），数字 1–6 直达；焦点在导航上时 ←→↑↓ 也能换章。
+ */
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowUp } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { useHotkey } from "../../../../core/lib/hotkeys";
+import type { CoreReading, FeedSectionId } from "../feedMeta";
+import { ChangeTag } from "./FeedPanel";
+import { activeChapter, digitChapter, scrollProgress, stepChapter } from "./nav";
+
+export interface NavChapter { id: FeedSectionId; title: string; short: string; state: "loading" | "ready" | "changed" | "missing" }
+
+const STATE_LABEL = { loading: "还在取", ready: "已就绪", changed: "较昨日有显著变化", missing: "读数没取到" } as const;
+
+export function FeedBar({ chapters, conclusion, core, onlyChanges, onToggleChanges, extra }: {
+  chapters: NavChapter[]; conclusion: ReactNode; core: CoreReading[];
+  onlyChanges: boolean; onToggleChanges: () => void;
+  /** 右侧附加的操作（如沉浸式入口） */
+  extra?: ReactNode;
+}) {
+  const bar = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState<FeedSectionId>(chapters[0]?.id ?? "market");
+  const [stuck, setStuck] = useState(false);
+  const order = chapters.map(c => c.id);
+  const orderKey = order.join(",");
+  /** 程序跳转后，面板陆续挂载会把目标章节往下挤：短时间内对齐几次；用户自己一动就停 */
+  const lock = useRef<{ id: FeedSectionId; timers: number[] } | null>(null);
+
+  useEffect(() => {
+    const el = bar.current;
+    const main = el?.closest("main");
+    if (!el || !main) return;
+    const ids = orderKey.split(",") as FeedSectionId[];
+    let frame = 0;
+    const read = () => {
+      frame = 0;
+      const mainTop = main.getBoundingClientRect().top;
+      const threshold = mainTop + el.offsetHeight + 44;
+      const boxes = ids.flatMap(id => {
+        const node = document.getElementById(`review-${id}`);
+        if (!node) return [];
+        const rect = node.getBoundingClientRect();
+        return [{ id, top: rect.top, height: rect.height }];
+      });
+      const atBottom = main.scrollHeight > main.clientHeight && main.scrollTop + main.clientHeight >= main.scrollHeight - 2;
+      const now = activeChapter(boxes, threshold, atBottom);
+      if (now.id) setActive(now.id);
+      el.style.setProperty("--chapter-progress", now.progress.toFixed(3));
+      el.style.setProperty("--page-progress", scrollProgress(main.scrollTop, main.scrollHeight, main.clientHeight).toFixed(3));
+      // 结论区滚出去了才显示上一行摘要
+      const hero = document.getElementById("review-hero");
+      setStuck(hero ? hero.getBoundingClientRect().bottom < mainTop + 40 : main.scrollTop > 240);
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(read); };
+    const release = () => { lock.current?.timers.forEach(t => window.clearTimeout(t)); lock.current = null; };
+    main.addEventListener("scroll", schedule, { passive: true });
+    main.addEventListener("wheel", release, { passive: true });
+    main.addEventListener("touchstart", release, { passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
+    observer?.observe(main);
+    if (el.parentElement) observer?.observe(el.parentElement);
+    schedule();
+    return () => {
+      main.removeEventListener("scroll", schedule); main.removeEventListener("wheel", release); main.removeEventListener("touchstart", release);
+      observer?.disconnect(); cancelAnimationFrame(frame); release();
+    };
+  }, [orderKey]);
+
+  // 当前项滚进导航条可见范围（窄屏导航横向滚动）
+  useEffect(() => {
+    const nav = bar.current?.querySelector<HTMLElement>(".feed-nav");
+    const item = nav?.querySelector<HTMLElement>('[aria-current="location"]');
+    if (!nav || !item || nav.scrollWidth <= nav.clientWidth) return;
+    const delta = item.getBoundingClientRect().left - nav.getBoundingClientRect().left;
+    if (delta < 0 || delta + item.offsetWidth > nav.clientWidth) nav.scrollLeft += delta - (nav.clientWidth - item.offsetWidth) / 2;
+  }, [active]);
+
+  const jump = useCallback((id: FeedSectionId | null, focus = true) => {
+    if (!id) return false;
+    const target = document.getElementById(`review-${id}`);
+    if (!target) return false;
+    const align = () => target.scrollIntoView({ block: "start" });
+    lock.current?.timers.forEach(t => window.clearTimeout(t));
+    if (focus) target.focus({ preventScroll: true });
+    align();
+    lock.current = { id, timers: [140, 420, 900].map(ms => window.setTimeout(() => { if (lock.current?.id === id) align(); }, ms)) };
+    return true;
+  }, []);
+  const toTop = () => {
+    lock.current?.timers.forEach(t => window.clearTimeout(t)); lock.current = null;
+    bar.current?.closest("main")?.scrollTo({ top: 0 });
+  };
+
+  // 弹层 / 抽屉 / 表格行导航里不抢键
+  const free = (e: KeyboardEvent) => !(e.target instanceof HTMLElement && e.target.closest("[role='dialog'], [data-row-nav], table"));
+  useHotkey(["j", "shift+down"], e => free(e) && (jump(stepChapter(order, active, 1)), true), { description: "下一章", group: "盘面" });
+  useHotkey(["k", "shift+up"], e => free(e) && (jump(stepChapter(order, active, -1)), true), { description: "上一章", group: "盘面" });
+  useHotkey(["1", "2", "3", "4", "5", "6"], e => free(e) && (jump(digitChapter(order, e.key)), true), { description: "直达第 1–6 章", group: "盘面" });
+  useHotkey("c", e => free(e) && (onToggleChanges(), true), { description: "只看变化", group: "盘面" });
+
+  return (
+    <div ref={bar} className="feed-bar" data-stuck={stuck || undefined}>
+      <div className="feed-bar-summary" aria-hidden={!stuck} inert={!stuck}>
+        <div className="feed-bar-conclusion">{conclusion}</div>
+        <dl className="feed-bar-core">
+          {core.map(c => <div key={c.key}>
+            <dt>{c.label}</dt>
+            <dd className={cn("num", c.tone === "up" ? "text-up" : c.tone === "down" ? "text-down" : "text-1")}>{c.text}</dd>
+            {c.change?.significant && <ChangeTag change={c.change} bare />}
+          </div>)}
+        </dl>
+        <span className="feed-bar-progress num" aria-label="整页阅读进度">{order.indexOf(active) + 1}<span className="text-4"> / {order.length}</span></span>
+        <button type="button" className="feed-bar-top" onClick={toTop} title="回到顶部" aria-label="回到顶部"><ArrowUp size={14} strokeWidth={1.75} aria-hidden="true" /></button>
+      </div>
+      <div className="feed-bar-row">
+        <nav aria-label="盘面目录" className="feed-nav"
+          onKeyDown={event => {
+            const dir = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+            if (!dir || event.metaKey || event.ctrlKey || event.altKey) return;
+            const next = stepChapter(order, active, dir as 1 | -1);
+            if (!next) return;
+            event.preventDefault();
+            jump(next, false);
+            bar.current?.querySelector<HTMLElement>(`[data-nav="${next}"]`)?.focus();
+          }}>
+          {chapters.map((c, i) => <a key={c.id} href={`#review-${c.id}`} data-nav={c.id} aria-current={active === c.id ? "location" : undefined}
+            onClick={event => {
+              if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              jump(c.id);
+            }}>
+            <span className="feed-nav-no num" aria-hidden="true">{i + 1}</span>
+            <span className="feed-nav-title">{c.title}</span>
+            <span className="status-dot feed-nav-dot" data-state={c.state} role="img" aria-label={STATE_LABEL[c.state]} title={STATE_LABEL[c.state]} />
+            {c.short && <span className="feed-nav-read num">{c.short}</span>}
+          </a>)}
+        </nav>
+        <div className="feed-bar-tools">
+          <button type="button" role="switch" aria-checked={onlyChanges} className="feed-switch" onClick={onToggleChanges}
+            title="只显示与前一交易日相比有显著变化的读数和面板（C）">
+            <span className="feed-switch-track" aria-hidden="true"><span className="feed-switch-thumb" /></span>只看变化
+          </button>
+          {extra}
+        </div>
+      </div>
+      <span className="feed-bar-line" aria-hidden="true" />
+    </div>
+  );
+}

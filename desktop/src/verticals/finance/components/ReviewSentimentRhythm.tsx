@@ -30,7 +30,7 @@ export function readRhythm(day: string, refresh: boolean) {
 export const phaseOf = (score: number) => score < 40 ? "退潮" : score < 60 ? "震荡" : "升温";
 const bands = ["rgba(36,169,113,.10)", "rgba(36,169,113,.10)", "rgba(205,148,43,.10)", "rgba(220,77,86,.09)", "rgba(220,77,86,.09)"];
 
-export function ReviewSentimentRhythm({ day, revision }: { day: string; revision: number }) {
+export function ReviewSentimentRhythm({ day, revision, height = 258 }: { day: string; revision: number; height?: number }) {
   const [data, setData] = useState(() => cache.peek(day));
   const [loading, setLoading] = useState(!data);
   const [error, setError] = useState("");
@@ -107,7 +107,7 @@ export function ReviewSentimentRhythm({ day, revision }: { day: string; revision
       <span className="sm:ml-auto"><span style={{ color: "#dba54c" }}>●</span> 上涨家数 · 左轴　<span className="text-1">●</span> 情绪读数 · 右轴</span>
       <span>退潮 &lt; 40　震荡 40–59　升温 ≥ 60</span>
     </div>
-    {option ? <EChart option={option} height={258} /> :
+    {option ? <EChart option={option} height={height} /> :
       loading ? <DataState loading skeleton="chart" source="近 15 个交易日的收盘读数" /> : error ? <DataState error={error} errorTitle="情绪节奏没取到" /> : <DataState status="empty" emptyText={emptyReason} />}
     {option && (error || missing.length > 0) && <p role="status" className="text-xs text-muted-foreground">
       {error || `${missing.map(point => point.date.slice(5)).join("、")} 部分读数缺失。`}
