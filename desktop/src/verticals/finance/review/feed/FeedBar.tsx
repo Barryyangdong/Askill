@@ -98,8 +98,8 @@ export function FeedBar({ chapters, conclusion, core, onlyChanges, onToggleChang
 
   // 弹层 / 抽屉 / 表格行导航里不抢键
   const free = (e: KeyboardEvent) => !(e.target instanceof HTMLElement && e.target.closest("[role='dialog'], [data-row-nav], table"));
-  useHotkey(["j", "shift+down"], e => free(e) && (jump(stepChapter(order, active, 1)), true), { description: "下一章", group: "盘面" });
-  useHotkey(["k", "shift+up"], e => free(e) && (jump(stepChapter(order, active, -1)), true), { description: "上一章", group: "盘面" });
+  useHotkey(["j", "shift+down"], e => free(e) && (jump(stepChapter(order, active, 1)), true), { description: "下一章（或 Shift+↓）", group: "盘面" });
+  useHotkey(["k", "shift+up"], e => free(e) && (jump(stepChapter(order, active, -1)), true), { description: "上一章（或 Shift+↑）", group: "盘面" });
 
   return (
     <div ref={bar} className="feed-bar" data-stuck={stuck || undefined}>
@@ -126,13 +126,12 @@ export function FeedBar({ chapters, conclusion, core, onlyChanges, onToggleChang
             jump(next, false);
             bar.current?.querySelector<HTMLElement>(`[data-nav="${next}"]`)?.focus();
           }}>
-          {chapters.map((c, i) => <a key={c.id} href={`#review-${c.id}`} data-nav={c.id} aria-current={active === c.id ? "location" : undefined}
+          {chapters.map(c => <a key={c.id} href={`#review-${c.id}`} data-nav={c.id} aria-current={active === c.id ? "location" : undefined}
             onClick={event => {
               if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
               event.preventDefault();
               jump(c.id);
             }}>
-            <span className="feed-nav-no num" aria-hidden="true">{i + 1}</span>
             <span className="feed-nav-title">{c.title}</span>
             <span className="status-dot feed-nav-dot" data-state={c.state} role="img" aria-label={STATE_LABEL[c.state]} title={STATE_LABEL[c.state]} />
             {c.short && <span className="feed-nav-read num">{c.short}</span>}

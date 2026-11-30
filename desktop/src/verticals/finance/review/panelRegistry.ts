@@ -258,7 +258,7 @@ export const FEED_UNITS: FeedUnit[] = [
   { id: "relay.broken", panels: ["brokenPool"], place: "full", chrome: "own", watch: ["brokenRate"], lazy: true,
     summary: r => [r.brokenCount == null ? "" : `炸板 ${r.brokenCount} 只`, r.brokenRate == null ? "" : `炸板率 ${Math.round(r.brokenRate * 100)}%`].filter(Boolean).join(" · ") },
   /* 题材与资金 */
-  { id: "themes.tree", panels: ["themeTree"], place: "main", chrome: "own", keep: true, lazy: true, clamp: 244 },
+  { id: "themes.tree", panels: ["themeTree"], place: "main", chrome: "own", keep: true, lazy: true, clamp: 208 },
   { id: "themes.tiers", panels: ["tiers"], place: "full", chrome: "own", lazy: true,
     summary: r => r.limitUp == null ? "按行业分档" : `涨停 ${r.limitUp} 只按行业分档`, info: "行业用东财涨停池自带的行业名；「连续集中」= 今天同一行业 ≥ 3 只涨停且前两个交易日每天也 ≥ 2 只。" },
   { id: "themes.timing", panels: ["timing"], place: "full", chrome: "own", lazy: true,
@@ -267,8 +267,8 @@ export const FEED_UNITS: FeedUnit[] = [
     summary: r => r.turnoverTopName ? `成交额 ${r.turnoverTopName}${r.turnoverTopAmount == null ? "" : ` ${Math.round(r.turnoverTopAmount / 1e8)} 亿`}居首` : "" },
   { id: "themes.dragon", panels: ["dragonTrend", "dragonSeats"], title: "龙虎榜", place: "full", chrome: "inner", fold: true, lazy: true, summary: () => "成交趋势 · 席位明细" },
   /* 风险与验证 */
-  { id: "risk.alerts", panels: ["abnormalNear", "abnormalDisclosures", "abnormalMonitor"], title: "严重异动预警", place: "half", chrome: "own", keep: true, lazy: true, clamp: 248 },
-  { id: "risk.events", panels: ["events"], place: "half", chrome: "own", lazy: true, clamp: 248 },
+  { id: "risk.alerts", panels: ["abnormalNear", "abnormalDisclosures", "abnormalMonitor"], title: "严重异动预警", place: "half", chrome: "own", keep: true, lazy: true, clamp: 216 },
+  { id: "risk.events", panels: ["events"], place: "half", chrome: "own", lazy: true, clamp: 216 },
   { id: "risk.check", panels: ["checks"], place: "side", chrome: "own", keep: true, lazy: true },
   /* 市场背景 */
   { id: "background.charts", panels: ["trendTable", "amounts", "margin", "valuation"], title: "指数位置 · 量能 · 两融 · 估值", place: "full", chrome: "inner", fold: true, lazy: true,

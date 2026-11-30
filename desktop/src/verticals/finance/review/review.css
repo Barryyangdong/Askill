@@ -197,7 +197,6 @@ main:has(> .review-feed), main:has(.review-feed) {
 }
 .feed-nav a:hover { color: hsl(var(--text-1)); }
 .feed-nav a:focus-visible { outline: 1px solid hsl(var(--accent)); outline-offset: -2px; border-radius: var(--radius-control); }
-.feed-nav-no { font-size: var(--fs-micro); color: hsl(var(--text-4)); }
 .feed-nav-read { font-size: var(--fs-micro); color: hsl(var(--text-3)); }
 .feed-nav-dot { background: hsl(var(--text-4)); }
 .feed-nav-dot[data-state="loading"] { background: transparent; box-shadow: inset 0 0 0 1px hsl(var(--text-3)); }
@@ -230,7 +229,7 @@ main:has(> .review-feed), main:has(.review-feed) {
   .feed-nav a:not([aria-current="location"]) .feed-nav-read { display: none; }
 }
 @container feed (max-width: 720px) {
-  .feed-nav-read, .feed-nav-no { display: none; }
+  .feed-nav-read { display: none; }
   .feed-action-label, .feed-action kbd { display: none; }
   .feed-bar-core > div:nth-child(n+3) { display: none; }
   .feed-bar-core .feed-change { display: none; }
@@ -238,7 +237,7 @@ main:has(> .review-feed), main:has(.review-feed) {
 }
 
 /* ---------- 章节 ---------- */
-.feed-chapter { min-width: 0; margin-block: 18px 20px; scroll-margin-top: calc(var(--feed-head) + 48px); outline: none; }
+.feed-chapter { min-width: 0; margin-block: 14px 14px; scroll-margin-top: calc(var(--feed-head) + 48px); outline: none; }
 .feed-chapter-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 24px; margin-bottom: 10px; padding: 0 2px; }
 .feed-chapter-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; flex: 1 1 420px; }
 .feed-chapter-no { font-size: var(--fs-micro); color: hsl(var(--text-4)); }

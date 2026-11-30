@@ -127,7 +127,7 @@ export function useEnterImmersive() {
 export function ImmersiveEntry() {
   const enter = useEnterImmersive();
   useRestoreAfterImmersive();
-  useHotkey("f", () => enter(), { description: "沉浸式复盘", group: "复盘" });
+  useHotkey("f", () => enter(), { description: "沉浸式复盘", group: "盘面" });
   return (
     <button type="button" onClick={enter} aria-keyshortcuts="F" title="全屏看板：7 个场景，←/→ 切换，空格自动巡航"
       className="feed-action">
