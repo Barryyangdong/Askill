@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { createReviewCache } from "../shortline/reviewCache";
 import { ReviewBadge } from "./ReviewBadge";
 import { signClass } from "@/components/ui/numFormat";
+import { promotionText, trendAxes, trendLabelShown } from "@/lib/boardMetricsView";
 
 type Stage = "all" | "first" | "chain";
 type Board = "main" | "all";
@@ -90,16 +91,13 @@ export function ReviewBoardMetrics({ day, revision }: { day: string; revision: n
   const option = useMemo(() => ({
     animation: false,
     color: [palette.primary, palette.fall, palette.rise, "#c58b20"],
-    grid: { left: 42, right: 41, top: 51, bottom: 26 },
-    legend: { top: 4, itemWidth: 10, itemHeight: 7, textStyle: { color: palette.text, fontSize: 11 } },
+    grid: { left: 44, right: 40, top: 30, bottom: 26 },
+    // 四条线要有图例才分得清（全局主题默认不显示图例）
+    legend: { show: true, top: 2, left: 0, itemGap: 12, itemWidth: 10, itemHeight: 2, icon: "rect", textStyle: { color: palette.text, fontSize: 11 } },
     tooltip: { trigger: "axis", backgroundColor: palette.tooltipBg, textStyle: { color: palette.tooltipText } },
     xAxis: { type: "category", data: trend.map(row => row.date.slice(5)),
-      axisLabel: { color: palette.text, fontSize: 11, hideOverlap: true }, axisLine: { lineStyle: { color: palette.axis } } },
-    yAxis: [
-      { type: "value", axisLabel: { color: palette.text, fontSize: 11, formatter: "{value}%" },
-        splitLine: { lineStyle: { color: palette.grid, type: "dashed" } } },
-      { type: "value", min: 0, minInterval: 1, axisLabel: { color: palette.text, fontSize: 11, formatter: "{value} 板" }, splitLine: { show: false } },
-    ],
+      axisLabel: { color: palette.text, fontSize: 11, interval: (i: number) => trendLabelShown(i, trend.length) }, axisLine: { lineStyle: { color: palette.axis } } },
+    yAxis: trendAxes(palette),
     series: [
       { name: "炸板率", values: trend.map(row => row.m?.failure_rate), axis: 0 },
       { name: "昨炸板溢价", values: trend.map(row => row.m?.broken_premium?.value), axis: 0 },
@@ -149,7 +147,7 @@ export function ReviewBoardMetrics({ day, revision }: { day: string; revision: n
         {current.ladder.map((row, i) => <div key={periods[i]} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 rounded border border-border/60 px-2 py-1 text-xs">
           <dt className="text-muted-foreground">{periods[i]}</dt>
           <dd className="font-semibold tabular-nums">{row.count}</dd>
-          {i > 0 && <span className="text-micro text-muted-foreground">晋级 {percent(row.promotion)}</span>}
+          {i > 0 && <span className="text-micro text-muted-foreground">晋级 {promotionText(row.promotion)}</span>}
         </div>)}
       </dl>
     </> : loading.metrics ? <DataState loading skeleton="metric" source="当日打板指标" />
