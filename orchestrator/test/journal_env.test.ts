@@ -119,14 +119,15 @@ test("按入场日环境分组:情绪三等分、当时板位;没取到 / 超过
     const r = await journalEnvironment(ctx, {}, sig, NOW);
     assert.ok(r.available, JSON.stringify(r));
     if (!r.available) return;
-    assert.deepEqual(r.regime_cuts, { low: 90, high: 240 });
+    // 6 天按 2 / 2 / 2 三等分(审查 D #10:以前切点差一位,分成 3 / 1 / 2)
+    assert.deepEqual(r.regime_cuts, { low: 45, high: 240 });
     assert.deepEqual([r.scored_days, r.days, r.unsettled_trades, r.scanned], [6, 9, 1, 10]);
     const pick = (g: { key: string; count: number; scored: number; money_scored: number; net_pnl: number | null; win_rate: number | null; avg: number | null; best: number | null; worst: number | null }) =>
       [g.key, g.count, g.scored, g.money_scored, g.net_pnl, g.win_rate, g.avg, g.best, g.worst];
     assert.deepEqual(r.by_regime.map(pick), [
       ["情绪强", 2, 2, 2, 120, 1, 6, 8, 4],
-      ["情绪中", 1, 1, 1, 100, 1, 10, 10, 10],
-      ["情绪弱", 3, 3, 3, -150, 0, -3.33, 0, -5],
+      ["情绪中", 2, 2, 2, 50, 0.5, 2.5, 10, -5],
+      ["情绪弱", 2, 2, 2, -100, 0, -2.5, 0, -5],
       ["环境未覆盖", 3, 3, 2, 80, 0.667, 2, 5, -2],
     ]);
     assert.deepEqual(r.by_board.map(pick), [

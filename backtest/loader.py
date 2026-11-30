@@ -49,7 +49,7 @@ SUPPORTED_INTERVALS = ("1D", "1d", "D", "day", "daily")
 _A_FIELDS = "date,open,high,low,close,preclose,volume,turn,tradestatus"
 #: 不复权的开盘价和前收（adjustflag=3），只给涨跌停判定用：交易所按不复权前收 ×(1±限幅) 四舍五入到分
 #: 定涨跌停价，复权价上算不出这个取整。K 线、撮合、收益仍全用前复权（第四轮审计 D2）
-_A_RAW_FIELDS = "date,open,preclose,tradestatus"
+_A_RAW_FIELDS = "date,open,preclose,tradestatus,isST"
 #: Yahoo 只认这些窗口关键字，给不了起止日期 —— 取覆盖得住的最小那个再切。
 #: 🔴 没有 "max"：interval=1d 配 range=max 时 Yahoo 返回的是**月线**（meta.dataGranularity=1mo），
 #:    以前起点早于 10 年就会落到 max，回测拿月线当日线跑完、结果看着正常。
@@ -623,12 +623,38 @@ class VibeLoader:
             cols = raw.reindex(df.index)
             opened = pd.to_numeric(cols.get("open"), errors="coerce")
             pre = pd.to_numeric(cols.get("pre_close"), errors="coerce")
+            # isST:当天是不是 ST(point-in-time),引擎据此按主板 ST 5%(2026-07-06 前)判涨跌停
+            st = pd.to_numeric(cols["isST"], errors="coerce") if "isST" in cols.columns else None
         except (LoaderError, KeyError, TypeError, ValueError) as exc:
             return df, [], f"不复权开盘价和前收没取到（{exc}），涨跌停按复权价近似判定"
         df = df.assign(raw_open=opened.to_numpy(), raw_pre_close=pre.to_numpy())
+        if st is not None:
+            df = df.assign(is_st=st.to_numpy())
         gaps = int((opened.isna() | pre.isna()).sum())
         note = f"{gaps} 根没有不复权价，这几天的涨跌停按复权价近似判定" if gaps else ""
         return df, [f"unadjusted/{r}" for r in refs], note
+
+    def _with_listing(self, code: str, df: pd.DataFrame) -> tuple[pd.DataFrame, str]:
+        """补 ``ipo_yyyymmdd``(上市日,数值 20240102.0,不放字符串列以免整表数值运算出错)/ ``listing_day``
+        (上市后第几个交易日,1 起):引擎据此判新股上市前几日的涨跌幅。
+
+        上市日在这段日线之前时数不清第几个交易日,``listing_day`` 留空(引擎在上市两周内保守不成交)。
+        取不到上市日不拦回测,只写进来源说明:那样新股前几日仍按普通涨跌幅判。
+        """
+        try:
+            env = _run_fetch("bs_stock_basic", code, {}, self.out_dir / "basic", self.python, self.timeout)
+            if env.get("status") == "failed":
+                raise LoaderError(env.get("note") or "未说明原因")
+            ipo = next((str(e.get("value")) for e in env.get("evidence") or [] if e.get("field") == "ipo_date"), "")
+            ipo_day = date.fromisoformat(ipo)
+        except (LoaderError, KeyError, TypeError, ValueError) as exc:
+            return df, f"上市日期没取到（{exc}），新股上市前几日仍按普通涨跌幅判定"
+        days = pd.Series(df.index.date, index=df.index)
+        if len(df) and ipo_day >= days.iloc[0]:
+            listing = (days >= ipo_day).cumsum().where(days >= ipo_day).astype(float)
+        else:
+            listing = pd.Series(float("nan"), index=df.index)
+        return df.assign(ipo_yyyymmdd=float(ipo_day.strftime("%Y%m%d")), listing_day=listing.to_numpy()), ""
 
     def _fetch_one(self, code: str, start_date: str, end_date: str):
         mkt = market_of(code)
@@ -677,6 +703,8 @@ class VibeLoader:
             df, more_refs, limit_note = self._with_unadjusted(code, start_date, end_date, df)
             refs = refs + more_refs
             notes += [limit_note] if limit_note else []
+            df, listing_note = self._with_listing(code, df)
+            notes += [listing_note] if listing_note else []
 
         prov = SymbolProvenance(
             code=code, market=mkt, endpoint=endpoint, raw_refs=refs, rows=len(df),

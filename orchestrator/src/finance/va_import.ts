@@ -33,7 +33,7 @@ import { backupDir } from "./holdings_view.ts";
 import { B_SHARE, B_SHARE_UNSUPPORTED, tradeOf, type Trade } from "./holdings.ts";
 import { SCHEDULE_TZ } from "./schedule.ts";
 import { PLAYBOOKS, RULE_KEYS, ruleProblem, type RuleKey } from "./journal/defs.ts";
-import { FEE_KEYS, feeProblem } from "./journal/fees.ts";
+import { FEE_KEYS, datedIfDefault, feeProblem } from "./journal/fees.ts";
 import { MODE_CHANGES_MAX, MODE_KIND, MODE_NAME_MAX, MODE_TEXT_FIELDS, MODE_TEXT_MAX, MODE_VERSIONS_MAX } from "./journal/modes.ts";
 import { pyRound, realDay } from "./journal/num.ts";
 import { buildRows, tagOf } from "./journal/rows.ts";
@@ -339,7 +339,7 @@ function planJournal(ctx: ServiceContext, dir: string, snap: ReturnType<typeof l
 function journalWarnings(snap: ReturnType<typeof ledgerSnapshot>, items: readonly JournalItem[], now: Date): string[] {
   if (!items.length) return [];
   const settings = settingsOf(snap.records.journal_settings ?? [], snap.issues.journal_settings ?? []);
-  const fees = settings.fees ?? settings.defaults.fees;
+  const fees = datedIfDefault(settings.fees ?? settings.defaults.fees, settings);
   const base = (snap.records.trade ?? []).map(tradeOf);
   // 真写入时新记录的录入 / 修改时间是写入那一刻,晚于已有的一切:同一天的先后、几条标注谁算数都按这个模拟
   const at = Math.max(now.getTime(), ...[...(snap.records.trade ?? []), ...(snap.records.journal_tag ?? [])]

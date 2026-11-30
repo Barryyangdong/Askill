@@ -568,9 +568,10 @@ def em_dt_pool(date: Optional[str] = None) -> list[dict]:
 
 
 def em_yzt_pool(date: Optional[str] = None) -> list[dict]:
+    """昨日涨停池。⚠️ yfbt 实测是昨日**最后**封板时间(见 shortline_emotion.py),不是首封,字段叫 y_last_seal。"""
     date = date or datetime.now(TZ_SH).strftime("%Y%m%d")
     rows = [{"code": p["c"], "name": p["n"], "price": p["p"] / 1000, "pct": round(p["zdp"], 2), "turnover": round(p["hs"], 2), "amplitude": round(p["zf"], 2), "speed": round(p["zs"], 2),
-             "y_first_seal": _fmt_zt_time(p["yfbt"]), "y_limit_days": p["ylbc"], "industry": p.get("hybk", ""), "zt_stat": _zt_stat(p)} for p in _em_zt_api("getYesterdayZTPool", "zs:desc", date)]
+             "y_last_seal": _fmt_zt_time(p["yfbt"]), "y_limit_days": p["ylbc"], "industry": p.get("hybk", ""), "zt_stat": _zt_stat(p)} for p in _em_zt_api("getYesterdayZTPool", "zs:desc", date)]
     ref = last_raw_ref()
     return [{**r, "_raw": ref} for r in rows]
 

@@ -51,4 +51,6 @@ def test_archived_calendar_recovers_only_a_complete_source_window(tmp_path, monk
         assert result["status"] == "ok" and result["extra"]["restored_calendar_rows"]
         assert result["extra"]["session_phase"] == phase
         assert result["extra"]["reference_quote_day"] == quote_day
+        # 窗口内交易日列表随信封给出(调用方按天缓存日历、找最近 N 个交易日用)
+        assert result["extra"]["trading_dates"] == [r["calendar_date"] for r in rows]
         assert all(row["raw_ref"] == "raw/" + source.name for row in result["evidence"])

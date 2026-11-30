@@ -36,10 +36,10 @@ function leadersText(d: WeeklyDay): string {
 function Sparkline({ l }: { l: LineageItem }) {
   const s = safeArray<{ date: string; cum_ret: number }>(l.series);
   if (s.length < 2) {
-    return <p className="mt-1 text-[12px] text-muted-foreground">{s.length === 1 ? "(当日登顶,暂无后续交易日)" : "(没有后续行情)"}</p>;
+    return <p className="mt-1 text-xs text-muted-foreground">{s.length === 1 ? "(当日登顶,暂无后续交易日)" : "(没有后续行情)"}</p>;
   }
   const vals = s.map((x) => finite(x.cum_ret)).filter((v): v is number => v !== null);
-  if (vals.length < 2) return <p className="mt-1 text-[11px] text-muted-foreground/70">(有效点不足,画不出来)</p>;
+  if (vals.length < 2) return <p className="mt-1 text-micro text-3">(有效点不足,画不出来)</p>;
   const min = Math.min(0, ...vals), max = Math.max(0, ...vals), rng = (max - min) || 1;
   const W = 200, H = 34, n = vals.length;
   const pts = vals.map((v, i) => `${(i / (n - 1) * W).toFixed(1)},${(H - (v - min) / rng * H).toFixed(1)}`).join(" ");
@@ -76,9 +76,9 @@ export function WeeklyView({ r }: { r: WeeklyResult }) {
     <div className="space-y-4">
       <Section icon={CalendarRange} title="近 5 天情绪热度" caliber={HEAT_CALIBER}>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[560px] text-[13px] tabular-nums">
+          <table className="w-full min-w-[560px] text-sm tabular-nums">
             <thead>
-              <tr className="border-b border-border/60 text-left text-[11px] text-muted-foreground">
+              <tr className="border-b border-border/60 text-left text-micro text-muted-foreground">
                 <th className="py-1.5 pr-3 font-medium">日期</th>
                 <th className="py-1.5 pr-3 font-medium">涨停家数</th>
                 <th className="py-1.5 pr-3 text-center font-medium">最高板</th>
@@ -93,7 +93,7 @@ export function WeeklyView({ r }: { r: WeeklyResult }) {
                   <tr key={d.date} className="border-b border-border/40 last:border-0">
                     <td className="py-2 pr-3 text-muted-foreground">
                       {d.date}
-                      {d.settled === false && <span className="ml-1 text-[10px] text-warning">未收盘</span>}
+                      {d.settled === false && <span className="ml-1 text-micro text-warning">未收盘</span>}
                     </td>
                     <td className="w-[38%] py-2 pr-3">
                       {lu == null ? <span className="text-muted-foreground">没取到</span> : (
@@ -103,9 +103,9 @@ export function WeeklyView({ r }: { r: WeeklyResult }) {
                     </td>
                     <td className="py-2 pr-3 text-center font-bold text-danger">{d.highest_board != null ? `${d.highest_board}板` : "—"}</td>
                     <td className="py-2 pr-3 text-right">{rate(d.broken_rate)}</td>
-                    <td className="py-2 text-[12px]">
+                    <td className="py-2 text-xs">
                       {leadersText(d)}
-                      {d.note && <p className="text-[11px] text-warning">{d.note}</p>}
+                      {d.note && <p className="text-micro text-warning">{d.note}</p>}
                     </td>
                   </tr>
                 );
@@ -117,7 +117,7 @@ export function WeeklyView({ r }: { r: WeeklyResult }) {
 
 
       <Section icon={GitBranch} title="龙头谱系 · 前几天的龙头现在怎么样了" caliber={LINEAGE_CALIBER}>
-        {lineage.length === 0 ? <p className="text-[13px] text-muted-foreground">这几天没有可跟踪的最高标。</p> : (
+        {lineage.length === 0 ? <p className="text-sm text-muted-foreground">这几天没有可跟踪的最高标。</p> : (
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {lineage.map((l) => {
               const dd = finite(l.drawdown_from_peak);
@@ -126,11 +126,11 @@ export function WeeklyView({ r }: { r: WeeklyResult }) {
                 <div key={l.code} className={cn("rounded-xl border border-border/60 border-l-4 bg-muted/10 p-3",
                   dd == null ? "border-l-border" : atPeak ? "border-l-danger" : "border-l-success")}>
                   <div className="flex items-baseline justify-between gap-2">
-                    <span className="flex flex-wrap items-baseline gap-1.5 text-[15px] font-bold">
+                    <span className="flex flex-wrap items-baseline gap-1.5 text-title font-bold">
                       {l.name}
                       <span className="text-xs font-normal text-muted-foreground">{l.code}</span>
                       {/* 只标「当前最高标」不写板数:后端按复盘日的最高标判,前几天的高标断板了板数也照样最大 */}
-                      {l.is_current_top && <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-bold text-primary">当前最高标</span>}
+                      {l.is_current_top && <span className="rounded bg-selected px-1.5 py-0.5 text-micro font-bold text-1">当前最高标</span>}
                     </span>
                     <span className={cn("shrink-0 text-lg font-extrabold tabular-nums", dd == null ? "text-muted-foreground" : atPeak ? "text-danger" : "text-success")}>
                       {dd == null ? "—" : atPeak ? "在收盘价区间高点" : signed(dd)}
@@ -139,7 +139,7 @@ export function WeeklyView({ r }: { r: WeeklyResult }) {
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {l.appear_date} 登顶{l.boards_then != null && `(${l.boards_then}板)`} · {l.sector || "行业未知"} · 距区间最高点(收盘价口径)
                   </p>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground/80">
+                  <p className="mt-0.5 text-micro text-2">
                     自登顶累计 <b className={pctColor(l.cum_return_since)}>{signed(l.cum_return_since)}</b>
                     {finite(l.peak_cum_ret) != null && <> · 最高到过 {signed(l.peak_cum_ret)}</>}
                   </p>

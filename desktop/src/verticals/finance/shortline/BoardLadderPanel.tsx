@@ -26,7 +26,7 @@ const OUTCOME_TEXT: Record<LadderFell["outcome"], string> = {
   跌停: cn(DOWN_TEXT, "font-semibold"),
   炸板: "text-warning",
   没涨停: "text-muted-foreground",
-  没取到: "text-muted-foreground/70",
+  没取到: "text-3",
 };
 
 function stockTitle(s: LadderStock): string {
@@ -44,16 +44,16 @@ function StockChip({ s }: { s: LadderStock }) {
   const theme = safeArray<string>(s.tags).find(Boolean);
   return (
     <li title={stockTitle(s)} className="min-w-0 rounded-md border border-border/70 bg-muted/15 px-2.5 py-1.5">
-      <div className="flex flex-wrap items-baseline gap-x-1.5 text-[10px]">
-        <span className="font-mono tabular-nums text-primary">{hhmm(s.first_seal)}</span>
+      <div className="flex flex-wrap items-baseline gap-x-1.5 text-micro">
+        <span className="num tabular-nums text-1">{hhmm(s.first_seal)}</span>
         {s.board && s.board !== "10cm" && <span className="text-muted-foreground">{s.board}</span>}
         {s.broken_times > 0 && <span className="text-warning">炸{s.broken_times}</span>}
       </div>
       <div className="flex flex-wrap items-baseline gap-x-1 text-xs">
         <strong className="break-words">{s.name}</strong>
-        {s.rebound && <span className="rounded bg-warning/15 px-1 text-[10px] font-semibold text-warning">{s.label}</span>}
+        {s.rebound && <span className="rounded bg-warning/15 px-1 text-micro font-semibold text-warning">{s.label}</span>}
       </div>
-      <p className="truncate text-[11px] text-muted-foreground">{theme ?? "—"}</p>
+      <p className="truncate text-micro text-muted-foreground">{theme ?? "—"}</p>
     </li>
   );
 }
@@ -61,9 +61,9 @@ function StockChip({ s }: { s: LadderStock }) {
 function FellChip({ f }: { f: LadderFell }) {
   return (
     <li title={`${f.name} ${f.code} · 昨天 ${f.prev_label} · 今天${f.outcome}`} className="min-w-0 rounded-md border border-dashed border-border/70 px-2.5 py-1.5">
-      <p className={cn("font-mono text-[10px] tabular-nums", pctColor(f.ret))}>{signed(f.ret)}</p>
+      <p className={cn("num text-micro tabular-nums", pctColor(f.ret))}>{signed(f.ret)}</p>
       <p className="break-words text-xs font-medium text-muted-foreground">{f.name}</p>
-      <div className="flex flex-wrap items-baseline gap-x-1 text-[11px]">
+      <div className="flex flex-wrap items-baseline gap-x-1 text-micro">
         <span className={OUTCOME_TEXT[f.outcome]}>{f.outcome}</span>
         {f.prev_label !== `${f.prev_boards}板` && <span className="text-muted-foreground">{f.prev_label}</span>}
       </div>
@@ -98,22 +98,22 @@ function LevelRow({ lv, prevAvailable, firstBoard }: { lv: LadderLevel; prevAvai
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:block">
         <h4 className="text-sm font-bold">{lv.boards === 1 ? "首板" : `${lv.boards}板`}</h4>
         <div className="sm:my-1"><ReviewBadge tone={stocks.length ? "blue" : "neutral"}>{stocks.length} 只</ReviewBadge></div>
-        {promo && <p className="text-[11px] tabular-nums text-muted-foreground">{promo}</p>}
+        {promo && <p className="text-micro tabular-nums text-muted-foreground">{promo}</p>}
       </div>
       <div className="min-w-0 space-y-2">
         {firstBoard && <FirstBoardPanel fb={firstBoard} embedded stockNotes={new Map(stocks.map(s => [s.code, stockTitle(s)]))} />}
         {!firstBoard && stocks.length === 0 ? (
-          <p className="text-[12px] text-muted-foreground">这一层今天没有涨停的。</p>
+          <p className="text-xs text-muted-foreground">这一层今天没有涨停的。</p>
         ) : remaining.length > 0 && (
           <ul className={TILE_GRID}>{remaining.map((s) => <StockChip key={s.code} s={s} />)}</ul>
         )}
         {fell.length > 0 && (
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-x-2">
-              <span className="text-[11px] text-muted-foreground">{fellSummary(fell)}</span>
+              <span className="text-micro text-muted-foreground">{fellSummary(fell)}</span>
               {fell.length > FELL_SHOWN && (
                 <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
-                  className="text-[11px] text-primary underline-offset-2 hover:underline">
+                  className="text-micro text-primary underline-offset-2 hover:underline">
                   {open ? "收起" : `展开其余 ${fell.length - FELL_SHOWN} 只`}
                 </button>
               )}
@@ -144,7 +144,7 @@ export function BoardLadderPanel({ r, firstBoard, emotion }: { r: BoardLadderRes
   return (
     <div className="glass p-4">
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Layers className="h-4 w-4 text-primary" />
+        <Layers className="h-4 w-4 text-3" />
         <h3 className="text-sm font-semibold">连板天梯</h3>
         <Caliber text={CALIBER} />
         {lad.available && (
@@ -152,7 +152,7 @@ export function BoardLadderPanel({ r, firstBoard, emotion }: { r: BoardLadderRes
             <ReviewBadge tone="blue">涨停 {lad.total_limit_up ?? "—"} 家</ReviewBadge>
             <ReviewBadge>连板 {lad.consec_count ?? "—"} 只</ReviewBadge>
             {lad.highest != null && <ReviewBadge tone="gold">最高 {lad.highest} 板</ReviewBadge>}
-            {r.prev_date && <span className="text-[11px] text-muted-foreground">晋级对比 {r.prev_date}</span>}
+            {r.prev_date && <span className="text-micro text-muted-foreground">晋级对比 {r.prev_date}</span>}
           </>
         )}
       </div>
@@ -169,19 +169,19 @@ export function BoardLadderPanel({ r, firstBoard, emotion }: { r: BoardLadderRes
       ) : (
         <>
           {!prevOk && (
-            <p role="status" className="mb-1 flex items-start gap-1.5 text-[11px] text-warning">
+            <p role="status" className="mb-1 flex items-start gap-1.5 text-micro text-warning">
               <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" /> {lad.prev_note || "前一交易日的涨停池没取到"}:只列今天各层的名单,晋级和没接上的算不了。
             </p>
           )}
           {lad.reason_note && (
-            <p className="mb-1 flex items-start gap-1.5 text-[11px] text-muted-foreground">
+            <p className="mb-1 flex items-start gap-1.5 text-micro text-muted-foreground">
               <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" /> 涨停原因:{lad.reason_note}
               {safeArray<string>(lad.reason_missing).length > 0 && `;${safeArray<string>(lad.reason_missing).length} 只沪深涨停股没有原因`}
             </p>
           )}
           {rankedThemes.length > 0 && (
             <div className="mb-2 flex flex-wrap items-center gap-1.5" aria-label="涨停股题材分布">
-              <span className="mr-1 text-[11px] text-muted-foreground">主要题材</span>
+              <span className="mr-1 text-micro text-muted-foreground">主要题材</span>
               {rankedThemes.map(([tag, count]) => <ReviewBadge key={tag} tone={count > 1 ? "blue" : "neutral"}>
                 {tag}<strong className="tabular-nums">{count}</strong>
               </ReviewBadge>)}

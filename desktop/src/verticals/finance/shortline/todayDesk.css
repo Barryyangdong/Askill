@@ -1,0 +1,74 @@
+/* 今日页（盯盘）。终端类页面：面板间距 8px，只用 token。 */
+.today-page, .today-pre, .today-desk { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+
+/* 状态行：阶段灯 · 北京时间 · 行情日期 · 最后报价 · 数据状态入口 */
+.today-status {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px;
+  min-height: 32px; font-size: var(--fs-caption);
+}
+.watch-status { position: relative; }
+.watch-status > summary {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px;
+  border-radius: var(--radius-control); cursor: pointer; list-style: none; color: hsl(var(--text-2));
+}
+.watch-status > summary::-webkit-details-marker { display: none; }
+.watch-status > summary:hover { background: hsl(var(--bg-2)); color: hsl(var(--text-1)); }
+.watch-status-card { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; width: min(420px, 90vw); padding: 12px; }
+.watch-status:not([open]) > .watch-status-card { display: none; }
+
+/* 指标带：7 格一行，窄屏两列 */
+.today-band { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+@media (max-width: 1280px) { .today-band { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+/* 三栏：行情池 | 情绪路径与盘中读数 | 异动流 */
+.today-grid { display: grid; gap: 8px; align-items: start; min-width: 0; }
+.today-grid-3 { grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr) minmax(260px, 300px); }
+.today-grid-2 { grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); }
+.today-grid-selected { grid-template-columns: minmax(0, 1fr) minmax(420px, 1.1fr); }
+.today-grid-selected > .today-middle, .today-grid-selected > .watch-events { grid-column: 1 / -1; }
+@media (max-width: 1280px) {
+  .today-grid-3 { grid-template-columns: minmax(0, 1.2fr) minmax(280px, 1fr); }
+  .today-grid-3 > .watch-events { grid-column: 1 / -1; }
+}
+.today-grid .watch-list { max-height: calc(100dvh - 220px); overflow: auto; overscroll-behavior: contain; }
+.today-grid .watch-list thead th { position: sticky; top: 0; z-index: 1; background: hsl(var(--bg-1)); }
+.today-middle > .glass, .today-middle > .market-panel { padding: 12px; }
+
+/* 异动流：时间戳 · 类型 · 名称与说明 · 来源 */
+.watch-feed-list { max-height: calc(100dvh - 300px); overflow: auto; overscroll-behavior: contain; padding: 4px 0; }
+.watch-feed-list > li { display: grid; grid-template-columns: 56px 36px minmax(0, 1fr) auto; align-items: start; gap: 8px; padding: 6px 12px; border-bottom: 1px solid hsl(var(--line)); }
+.watch-feed-list > li:last-child { border-bottom: 0; }
+.watch-feed-list > li:hover { background: hsl(var(--bg-2)); }
+.watch-feed-kind { padding-top: 1px; }
+
+/* 收盘后：定稿进度 + 开始复盘 */
+.today-close { background: hsl(var(--bg-1)); }
+
+/* 盘前 / 竞价：按板位分组的名单 */
+.today-ladder { display: flex; flex-direction: column; }
+.today-ladder-row { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; align-items: start; padding: 8px 12px; border-bottom: 1px solid hsl(var(--line)); }
+.today-ladder-row:last-child { border-bottom: 0; }
+.today-ladder .ladder-chip { max-width: 160px; }
+
+/* 手机：单栏；行情表改为列表行（名称在左，右侧价格和涨跌） */
+@media (max-width: 900px) {
+  .today-grid-3, .today-grid-2, .today-grid-selected { grid-template-columns: minmax(0, 1fr); }
+  .today-grid .watch-list, .watch-feed-list { max-height: none; }
+}
+@media (max-width: 640px) {
+  .today-band { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .today-status { gap: 2px 10px; }
+  .watch-table thead { display: none; }
+  .watch-table, .watch-table tbody { display: block; }
+  .watch-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 12px; min-height: 44px; padding: 4px 0; border-top: 0 !important; border-bottom: 1px solid hsl(var(--line)); }
+  .watch-table td { padding: 0 !important; border: 0 !important; background: transparent !important; }
+  .watch-table td[data-col="name"] { grid-column: 1; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .watch-table td[data-col="price"] { grid-column: 2; grid-row: 1; }
+  .watch-table td[data-col="pct"] { grid-column: 3; grid-row: 1; min-width: 64px; }
+  .watch-table td[data-col="boards"], .watch-table td[data-col="sector"], .watch-table td[data-col="seal"], .watch-table td[data-col="rank"],
+  .watch-table td[data-col="amount"], .watch-table td[data-col="time"] { display: none; }
+  .watch-table td[data-col="pnl"] { grid-column: 3; grid-row: 2; font-size: var(--fs-caption); }
+  .watch-feed-list > li { grid-template-columns: 48px 32px minmax(0, 1fr); }
+  .watch-feed-list > li > :last-child { grid-column: 3; }
+  .today-ladder-row { grid-template-columns: minmax(0, 1fr); }
+}

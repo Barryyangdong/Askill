@@ -11,15 +11,16 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import mammoth from "mammoth";
-import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { Worker } from "node:worker_threads";
 
 import { atomicWrite, NOFOLLOW_FLAG } from "./fsutil.ts";
 import { currentPlugin } from "./plugin.ts";
 import { splitPageContext } from "./page_context.ts";
+import { ExtractFailure, REPORT_MAX_PAGES, REPORT_MAX_TEXT_CHARS, extractInThread, type Extracted } from "./report_extract.ts";
+
+export { REPORT_MAX_PAGES, REPORT_MAX_TEXT_CHARS };
 
 export const REPORT_MAX_BYTES = 25 * 1024 * 1024;
-export const REPORT_MAX_TEXT_CHARS = 1_000_000;
 export const REPORT_CONTEXT_MAX_CHARS = 12_000;
 const REPORT_ID_RE = /^[0-9a-f]{32}$/;
 // 3:主体代码提取扩到 4 / 9 开头的号段。改了提取规则就要升版本,否则旧索引里的资料永远识别不出来(Codex r25 P2)
@@ -79,7 +80,6 @@ export interface ReportSourceRef {
   page: number | null;
 }
 
-type Extracted = { text: string; pages: number | null; truncated: boolean };
 
 const dataBase = (dataRoot: string) => fs.existsSync(dataRoot) ? fs.realpathSync(dataRoot) : path.resolve(dataRoot);
 const rootOf = (dataRoot: string) => path.join(dataBase(dataRoot), "knowledge", "reports");
@@ -129,67 +129,67 @@ function decodeBase64(input: unknown): Buffer {
   return buf;
 }
 
-function normalText(text: string): string {
-  return text.replace(/\r\n?/g, "\n").replace(/[\t\u00a0]+/g, " ").replace(/[ ]{2,}/g, " ").replace(/\n{4,}/g, "\n\n\n").trim();
+/** PDF / DOCX 解析的线程与资源上限:不在 API 主线程里解析,超时或内存超限就终止 worker */
+export const REPORT_PARSE_TIMEOUT_MS = 60_000;
+export const REPORT_PARSE_MAX_HEAP_MB = 512;
+
+function toLibraryError(e: unknown): ReportLibraryError {
+  if (e instanceof ReportLibraryError) return e;
+  if (e instanceof ExtractFailure) return new ReportLibraryError(e.code, e.message);
+  return new ReportLibraryError("report_parse_failed", `正文提取失败：${e instanceof Error ? e.message : String(e)}`);
 }
 
-function clampText(text: string): { text: string; truncated: boolean } {
-  const clean = normalText(text);
-  if (!clean) throw new ReportLibraryError("report_no_text", "没有从文件中提取到正文；扫描版 PDF 目前需要先做 OCR 再导入");
-  if (clean.length <= REPORT_MAX_TEXT_CHARS) return { text: clean, truncated: false };
-  return { text: clean.slice(0, REPORT_MAX_TEXT_CHARS), truncated: true };
-}
-
-async function extractPdf(buf: Buffer): Promise<Extracted> {
-  let task: ReturnType<typeof getDocument> | null = null;
-  try {
-    task = getDocument({ data: new Uint8Array(buf), useSystemFonts: true, disableFontFace: true });
-    const doc = await task.promise;
-    const chunks: string[] = [];
-    let bodyChars = 0;
-    for (let i = 1; i <= doc.numPages; i += 1) {
-      const page = await doc.getPage(i);
-      const content = await page.getTextContent();
-      const words = content.items.map((item) => ("str" in item ? item.str : "")).filter(Boolean);
-      bodyChars += words.join("").trim().length;
-      chunks.push(`--- 第 ${i} 页 ---\n${words.join(" ")}`);
+/**
+ * 在 worker 线程里提取 PDF / DOCX。超时 → report_parse_timeout;内存超限或 worker 崩溃 → report_parse_failed。
+ * worker 根本起不来(运行环境不支持)时退回当前线程提取,保证功能不丢。
+ */
+export function extractInWorker(ext: string, buf: Buffer, opts: { timeoutMs?: number; maxHeapMb?: number; maxPages?: number; workerUrl?: URL } = {}): Promise<Extracted> {
+  const timeoutMs = opts.timeoutMs ?? REPORT_PARSE_TIMEOUT_MS;
+  return new Promise<Extracted>((resolve, reject) => {
+    let worker: Worker;
+    try {
+      worker = new Worker(opts.workerUrl ?? new URL("./report_extract_worker.ts", import.meta.url), {
+        workerData: { ext, buf: new Uint8Array(buf), maxPages: opts.maxPages ?? REPORT_MAX_PAGES },
+        resourceLimits: { maxOldGenerationSizeMb: opts.maxHeapMb ?? REPORT_PARSE_MAX_HEAP_MB },
+        stdout: false, stderr: false,
+      });
+    } catch {
+      extractInThread(ext, buf, { maxPages: opts.maxPages }).then(resolve, (e) => reject(toLibraryError(e)));
+      return;
     }
-    // 🔴 页码标题是我们自己加的:只按真实文字层判断有没有正文,否则纯扫描件也会"提取成功"(审计 A10)
-    if (!bodyChars) clampText("");
-    return { ...clampText(chunks.join("\n\n")), pages: doc.numPages };
-  } catch (e) {
-    if (e instanceof ReportLibraryError) throw e;
-    throw new ReportLibraryError("report_parse_failed", `PDF 正文提取失败：${e instanceof Error ? e.message : String(e)}`);
-  } finally {
-    await task?.destroy();
-  }
-}
-
-async function extractDocx(buf: Buffer): Promise<Extracted> {
-  try {
-    const result = await mammoth.extractRawText({ buffer: buf });
-    return { ...clampText(result.value), pages: null };
-  } catch (e) {
-    throw new ReportLibraryError("report_parse_failed", `DOCX 正文提取失败：${e instanceof Error ? e.message : String(e)}`);
-  }
-}
-
-async function extractText(buf: Buffer): Promise<Extracted> {
-  try {
-    // Buffer.toString("utf8") 会把非法字节静默换成 �，随后页面仍显示“已建立索引”。
-    // fatal 解码让 GBK / 损坏文件明确失败，避免 Agent 在用户不知情时基于乱码回答。
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(buf);
-    if (text.includes("\u0000")) throw new TypeError("NUL byte");
-    return { ...clampText(text), pages: null };
-  } catch {
-    throw new ReportLibraryError("report_parse_failed", "文本文件不是可读的 UTF-8；请先另存为 UTF-8 后再上传");
-  }
+    let online = false;
+    let done = false;
+    const finish = (fn: () => void) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      void worker.terminate().catch(() => undefined);
+      fn();
+    };
+    const timer = setTimeout(() => finish(() => reject(new ReportLibraryError("report_parse_timeout",
+      `正文提取超过 ${Math.round(timeoutMs / 1000)} 秒仍未完成，已停止；文件可能过大或结构异常，可拆分后再上传`))), timeoutMs);
+    timer.unref?.();
+    worker.once("online", () => { online = true; });
+    worker.once("message", (m: { ok: true; result: Extracted } | { ok: false; code: string; message: string }) => finish(() => {
+      if (m.ok) resolve(m.result);
+      else reject(new ReportLibraryError(m.code, m.message));
+    }));
+    worker.once("error", (e: Error & { code?: string }) => finish(() => {
+      if (e.code === "ERR_WORKER_OUT_OF_MEMORY") {
+        reject(new ReportLibraryError("report_parse_failed", "正文提取占用内存超过上限，已停止；文件可能过大或结构异常，可拆分后再上传"));
+      } else if (!online) {
+        // worker 没起来(环境不支持 / 加载失败):退回当前线程,功能不丢
+        extractInThread(ext, buf, { maxPages: opts.maxPages }).then(resolve, (err) => reject(toLibraryError(err)));
+      } else reject(toLibraryError(e));
+    }));
+    worker.once("exit", (code) => finish(() => reject(new ReportLibraryError("report_parse_failed", `正文提取进程意外退出（${code}）`))));
+  });
 }
 
 export async function extractReportText(ext: string, buf: Buffer): Promise<Extracted> {
-  if (ext === ".pdf") return extractPdf(buf);
-  if (ext === ".docx") return extractDocx(buf);
-  return extractText(buf);
+  if (ext === ".pdf" || ext === ".docx") return extractInWorker(ext, buf);
+  try { return await extractInThread(ext, buf); }
+  catch (e) { throw toLibraryError(e); }
 }
 
 function validRecord(v: unknown): v is ReportRecord {

@@ -19,6 +19,7 @@ import { appendixMarkdown, parseBacktestView, type BacktestView } from "@/lib/ba
 import { useAiPage } from "../../../core/ai/pageContext";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { maskPrivateText } from "@/lib/privacy";
+import { isImeComposing } from '../../../core/lib/hotkeys';
 
 interface Message { id: string; role: "user" | "agent"; content: string }
 // #34：明文局域网页面不提供 crypto.randomUUID；这里只生成 UI 标识，不作为鉴权凭据。
@@ -167,7 +168,7 @@ function BacktestWorkspace() {
       <BacktestOutcome result={result} hide={hide}/>
       <GlassCard className="ai-surface !p-0 overflow-hidden border-primary/25">
         <div className="ai-surface-header flex items-center gap-3 border-b border-border/60 px-5 py-4">
-          <div className="grid h-9 w-9 place-items-center rounded-xl bg-primary/15 text-primary"><Bot className="h-5 w-5" /></div>
+          <div className="grid h-9 w-9 place-items-center rounded-xl bg-selected text-1"><Bot className="h-5 w-5" /></div>
           <p className="text-sm font-semibold">回测 Agent</p>
         </div>
 
@@ -178,14 +179,14 @@ function BacktestWorkspace() {
             <p className="mt-2 text-sm leading-6 text-muted-foreground">可以从一句不完整的想法开始。Agent 会判断还缺哪些标的、时间范围、规则或对照，再继续追问。</p>
           </div>}
           {messages.map((m) => <div key={m.id} className={`flex gap-3 ${m.role === "user" ? "justify-end" : "justify-start"}`}>
-            {m.role === "agent" && <div className="mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary"><Bot className="h-4 w-4" /></div>}
+            {m.role === "agent" && <div className="mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-selected text-1"><Bot className="h-4 w-4" /></div>}
             <div className={`max-w-[86%] rounded-2xl px-4 py-3 text-sm leading-6 ${m.role === "user" ? "ai-message-user" : "ai-message-assistant"}`}>
               {m.role === "agent" ? <details open><summary className="cursor-pointer text-xs text-primary">{m.content.length<2400?'Agent 回复':'完整报告、假设与数据口径'}</summary><div className="prose prose-sm dark:prose-invert mt-2 max-w-none prose-table:text-sm"><ReportAnswer content={shown(m.content)} displayName={hide ? maskPrivateText : undefined} /></div></details> : <div className="whitespace-pre-wrap">{shown(m.content)}</div>}
             </div>
             {m.role === "user" && <div className="mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground"><UserRound className="h-4 w-4" /></div>}
           </div>)}
           {running && <div className="flex items-center gap-3 text-sm text-muted-foreground">
-            <div className="grid h-7 w-7 place-items-center rounded-lg bg-primary/15 text-primary"><Loader2 className="h-4 w-4 animate-spin" /></div>
+            <div className="grid h-7 w-7 place-items-center rounded-lg bg-selected text-1"><Loader2 className="h-4 w-4 animate-spin" /></div>
             <BacktestProgress canCancel={Boolean(jobId)} phase={jobPhase} startedAt={jobStarted} onCancel={async()=>{if(jobId){try{await backend.cancelBackgroundJob(jobId);}catch{setArchiveError('中止请求未送达，请重试。');throw Error('cancel_failed');}}}}/>
           </div>}
           <div ref={bottomRef} />
@@ -194,17 +195,17 @@ function BacktestWorkspace() {
         <div className="ai-composer border-t border-border/60 p-4">
           <div className="ai-input flex items-end gap-3 rounded-2xl border border-border p-2 focus-within:border-primary/60">
             <textarea value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); }
+              if (e.key === "Enter" && !e.shiftKey && !isImeComposing(e)) { e.preventDefault(); void send(); }
             }} disabled={running} rows={2}
               placeholder="例如：验证过去五年，某个均线策略在贵州茅台上是否跑赢买入持有…（Shift+Enter 换行）"
-              className="max-h-36 min-h-[52px] flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none placeholder:text-muted-foreground/70 disabled:opacity-50" />
+              className="max-h-36 min-h-[52px] flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none placeholder:text-3 disabled:opacity-50" />
             <button onClick={() => void send()} disabled={!draft.trim() || running}
               className="ai-send grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground transition-opacity disabled:opacity-35" aria-label="发送">
               {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
             </button>
           </div>
-          <p className="mt-2 text-center text-[11px] text-muted-foreground/65">可以离开或刷新页面，任务在后台继续；完整结果保留在任务中心，报告由服务端归档。</p>
-          {archiveError && <p className="mt-2 text-center text-xs text-destructive">{archiveError}</p>}
+          <p className="mt-2 text-center text-micro text-3">可以离开或刷新页面，任务在后台继续；完整结果保留在任务中心，报告由服务端归档。</p>
+          {archiveError && <p className="mt-2 text-center text-xs text-destructive err-icon">{archiveError}</p>}
         </div>
       </GlassCard>
 

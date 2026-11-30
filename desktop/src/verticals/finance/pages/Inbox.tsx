@@ -14,15 +14,15 @@ import { cn } from "@/lib/utils";
 const INPUT = "rounded-lg border border-border bg-background/60 px-3 py-2 text-sm";
 const BTN = "inline-flex items-center gap-1.5 rounded-lg border border-border/60 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50";
 // 任务状态不用红 / 绿:A 股里红绿是涨跌,「已运行」显示成绿色、「失败」显示成红色容易看反
-const TONE = { ok: "text-foreground/80", warn: "text-warning", bad: "text-warning font-medium", muted: "text-muted-foreground" } as const;
+const TONE = { ok: "text-2", warn: "text-warning", bad: "text-warning font-medium", muted: "text-muted-foreground" } as const;
 
 const errText = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : String(e));
 
 function Switch({ on, label, disabled, onChange }: { on: boolean; label: string; disabled?: boolean; onChange: (v: boolean) => void }) {
   return <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}
     className="inline-flex shrink-0 items-center disabled:cursor-not-allowed disabled:opacity-50">
-    <span aria-hidden="true" className={`relative inline-flex h-5 w-9 items-center rounded-full border transition-colors ${on ? "border-primary bg-primary" : "border-muted-foreground/40 bg-muted"}`}>
-      <span className={`h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform ${on ? "translate-x-[18px]" : "translate-x-[3px]"}`} />
+    <span aria-hidden="true" className={`relative inline-flex h-5 w-9 items-center rounded border transition-colors ${on ? "border-primary bg-primary" : "border-muted-foreground/40 bg-muted"}`}>
+      <span className={`h-3.5 w-3.5 rounded bg-white transition-transform ${on ? "translate-x-[18px]" : "translate-x-[3px]"}`} />
     </span>
   </button>;
 }
@@ -56,7 +56,7 @@ function JobRow({ job, busy, onToggle, onTime, onRun }: { job: NotifyJob; busy: 
       </button>
     </div>
     <p className="mt-2 text-xs leading-5 text-muted-foreground">{job.description}</p>
-    {job.note && <p className="mt-1 text-xs leading-5 text-muted-foreground/80">上次:{job.note}</p>}
+    {job.note && <p className="mt-1 text-xs leading-5 text-2">上次:{job.note}</p>}
   </div>;
 }
 
@@ -84,7 +84,7 @@ function AddWebhook({ onAdd }: { onAdd: (b: { kind: WebhookKind; url: string; se
       placeholder={`${meta.label}机器人的 Webhook 地址`} className={cn(INPUT, "w-full py-1.5 font-mono")} />
     {meta.signLabel && <input aria-label={meta.signLabel} type="password" autoComplete="off" spellCheck={false} value={secret} onChange={(e) => setSecret(e.target.value)}
       placeholder={`${meta.signLabel}(可不填)`} className={cn(INPUT, "w-full py-1.5 font-mono")} />}
-    <p className="text-[11px] leading-5 text-muted-foreground">{meta.hint} 只用「自定义关键词」校验时,消息可能被平台拒收。</p>
+    <p className="text-micro leading-5 text-muted-foreground">{meta.hint} 只用「自定义关键词」校验时,消息可能被平台拒收。</p>
     <button type="submit" disabled={saving || !url.trim()} className={BTN}><Plus className="h-3.5 w-3.5" />{saving ? "添加中…" : "添加"}</button>
   </form>;
 }
@@ -211,19 +211,19 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
 
     <button type="button" className={BTN} disabled={busy!==null} onClick={()=>void load(true)}>{settings ? "刷新通知设置" : "刷新消息 / 重试读取"}</button>
     {loadError && data && <p role="status">刷新失败，以下为上次读取的消息，尚未更新。</p>}
-    {error && <p role="alert" className="mb-4 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-xs text-destructive">{error}</p>}
+    {error && <p role="alert" className="mb-4 text-xs alert-error">{error}</p>}
     {!data && !error && <p role="status" className="text-sm text-muted-foreground">正在读取…</p>}
 
     {data && <div className="mt-4 space-y-5">
-      {!settings && <Section title={`收件箱${inbox!.unread ? ` · ${inbox!.unread} 条未读` : ""}`} icon={<InboxIcon className="h-4 w-4 text-primary" />}>
+      {!settings && <Section title={`收件箱${inbox!.unread ? ` · ${inbox!.unread} 条未读` : ""}`} icon={<InboxIcon className="h-4 w-4 text-3" />}>
         {inbox!.items.length === 0
           ? <p className="py-8 text-center text-sm text-muted-foreground">还没有消息。到点运行后会出现在这里;也可以在右边点「立即运行」先看一眼。</p>
           : <ul className="space-y-2">
-            {inbox!.items.map((x) => { const target=reminderTarget(x);return <li key={x.id} id={`message-${x.id}`} tabIndex={-1} className={cn("rounded-xl border p-3", x.read ? "border-border/50" : "border-primary/40 bg-primary/[0.04]", x.kind === "notice" && "border-warning/40")}>
+            {inbox!.items.map((x) => { const target=reminderTarget(x);return <li key={x.id} id={`message-${x.id}`} tabIndex={-1} className={cn("rounded-xl border p-3", x.read ? "border-border/50" : "border-primary/40 bg-layer", x.kind === "notice" && "border-warning/40")}>
               <div className="flex flex-wrap items-center gap-2">
                 {!x.read && <span aria-label="未读" className="h-2 w-2 rounded-full bg-primary" />}
                 <span className="text-sm font-medium">{privateDisplay(hide, x.title)}</span>
-                <span className="font-mono text-[11px] text-muted-foreground/70">{formatInboxTime(x.at)}</span>
+                <span className="font-mono text-micro text-3">{formatInboxTime(x.at)}</span>
                 <span className="ml-auto flex items-center gap-2">
                   {target.link && <Link aria-label={`打开：${privateDisplay(hide, x.title)}`} to={target.link} state={{ inboxReturn: { source: "inbox-message", key: location.key } }} onClick={() => { returnMessage={id:x.id,key:location.key}; if (!x.read) void act(`read:${x.id}`, "inbox/read", { ids: [x.id] }); }} className="text-xs text-primary hover:underline">打开</Link>}
                   {!x.read && <button type="button" onClick={() => void act(`read:${x.id}`, "inbox/read", { ids: [x.id] })} className="text-xs text-muted-foreground hover:text-foreground">标为已读</button>}
@@ -238,7 +238,7 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
       </Section>}
 
       {settings && <div className="space-y-5">
-        <Section title="定时任务" icon={<Clock className="h-4 w-4 text-primary" />}>
+        <Section title="定时任务" icon={<Clock className="h-4 w-4 text-3" />}>
           {data.jobs.length === 0 ? <p className="text-sm text-muted-foreground">没有可用的定时任务。</p>
             : <div className="space-y-3">{data.jobs.map((j) => <JobRow key={j.id} job={j} busy={busy === `run:${j.id}`}
               onToggle={(v) => void act(`job:${j.id}`, "settings", { jobs: { [j.id]: { enabled: v } } })}
@@ -246,14 +246,14 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
               onRun={() => void act(`run:${j.id}`, "jobs/run", { id: j.id })} />)}</div>}
         </Section>
 
-        <Section title="推送渠道" icon={<Send className="h-4 w-4 text-primary" />}>
+        <Section title="推送渠道" icon={<Send className="h-4 w-4 text-3" />}>
           <p className="mb-3 text-xs leading-5 text-muted-foreground">不开任何渠道也没关系,消息照样进收件箱。推送内容和收件箱里一样,外加一个本机链接。</p>
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border/60 p-3">
               <Switch on={s!.system} label="系统通知" disabled={!s!.system_supported} onChange={(v) => void act("system", "settings", { system: v })} />
               <span className="text-sm">系统通知</span>
               <button type="button" onClick={() => void test("system")} disabled={!s!.system_supported || busy !== null} className={cn(BTN, "ml-auto")}><Send className="h-3.5 w-3.5" />发送测试</button>
-              <p className="w-full text-[11px] leading-5 text-muted-foreground">
+              <p className="w-full text-micro leading-5 text-muted-foreground">
                 {s!.system_supported ? "macOS 第一次使用时,如果没弹出来,到「系统设置 → 通知」里允许「脚本编辑器」。" : "系统通知目前只支持 macOS 和 Linux;Windows 请用群机器人推送。"}
                 {testResult.system && <span className="ml-1 text-foreground">{testResult.system}</span>}
               </p>
@@ -261,18 +261,18 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
             {s!.webhooks.map((h) => <div key={h.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-border/60 p-3">
               <Switch on={h.enabled} label={`${h.enabled ? "停用" : "启用"}${h.label || h.kind_label}`} onChange={(v) => void act(`hook:${h.id}`, "webhooks/update", { id: h.id, enabled: v })} />
               <span className="text-sm">{h.label || h.kind_label}</span>
-              <span className="text-[11px] text-muted-foreground">{h.kind_label} · <span className="font-mono">{h.url}</span>{h.signed ? " · 已签名" : ""}</span>
+              <span className="text-micro text-muted-foreground">{h.kind_label} · <span className="font-mono">{h.url}</span>{h.signed ? " · 已签名" : ""}</span>
               <span className="ml-auto flex gap-2">
                 <button type="button" onClick={() => void test(h.id)} disabled={busy !== null} className={BTN}><Send className="h-3.5 w-3.5" />发送测试</button>
                 <button type="button" aria-label={`删除${h.label || h.kind_label}`} onClick={() => { if (confirm(`删除「${h.label || h.kind_label}」?`)) void act(`hook:${h.id}`, "webhooks/remove", { id: h.id }); }} disabled={busy !== null} className={cn(BTN, "hover:text-destructive")}><Trash2 className="h-3.5 w-3.5" /></button>
               </span>
-              {testResult[h.id] && <p className="w-full text-[11px] text-foreground">{testResult[h.id]}</p>}
+              {testResult[h.id] && <p className="w-full text-micro text-foreground">{testResult[h.id]}</p>}
             </div>)}
           </div>
           <AddWebhook onAdd={(b) => act("hook:add", "webhooks/add", { kind: b.kind, url: b.url.trim(), ...(b.secret.trim() ? { secret: b.secret.trim() } : {}), ...(b.label.trim() ? { label: b.label.trim() } : {}) })} />
         </Section>
 
-        <Section title="免打扰" icon={s!.quiet.enabled ? <BellOff className="h-4 w-4 text-primary" /> : <Bell className="h-4 w-4 text-primary" />}>
+        <Section title="免打扰" icon={s!.quiet.enabled ? <BellOff className="h-4 w-4 text-3" /> : <Bell className="h-4 w-4 text-3" />}>
           <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
             <Switch on={s!.quiet.enabled} label="静默时段" onChange={(v) => void act("quiet", "settings", { quiet: { enabled: v } })} />
             <span className="text-sm text-foreground">静默时段</span>
@@ -280,7 +280,7 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
             到
             <input type="time" aria-label="静默结束" defaultValue={s!.quiet.to} key={`t${s!.quiet.to}`} onBlur={(e) => { if (e.target.value && e.target.value !== s!.quiet.to) void act("quiet", "settings", { quiet: { to: e.target.value } }); }} className={cn(INPUT, "w-[8.5rem] py-1")} />
           </div>
-          <p className="mt-2 text-[11px] leading-5 text-muted-foreground">静默时段里只进收件箱、不推送。同一条内容 24 小时内只推一次;同一个任务两次推送至少间隔
+          <p className="mt-2 text-micro leading-5 text-muted-foreground">静默时段里只进收件箱、不推送。同一条内容 24 小时内只推一次;同一个任务两次推送至少间隔
             <input type="number" min={0} max={1440} aria-label="冷却分钟" defaultValue={s!.cooldown_min} key={`c${s!.cooldown_min}`}
               onBlur={(e) => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= 0 && n <= 1440 && n !== s!.cooldown_min) void act("cooldown", "settings", { cooldown_min: n }); }}
               className={cn(INPUT, "mx-1 w-16 px-2 py-0.5 text-xs")} />分钟。手动运行和发送测试不受这些限制。</p>

@@ -32,6 +32,17 @@ function retainEvent(job: Job, entry: Job["events"][number]) {
   observeResult(job, entry.event);
   return trimmed;
 }
+/** 已结束任务的保留策略:超过天数或超出条数(按最近更新保留)的记录与事件文件一并删除 */
+export interface JobRetention { maxAgeDays: number; maxFinished: number }
+export function jobRetention(env: NodeJS.ProcessEnv = process.env): JobRetention {
+  const num = (raw: string | undefined, fallback: number) => {
+    const n = Number(raw);
+    return raw !== undefined && raw.trim() !== "" && Number.isFinite(n) && n >= 0 ? n : fallback;
+  };
+  return { maxAgeDays: num(env.VRA_JOB_RETENTION_DAYS, 30), maxFinished: Math.floor(num(env.VRA_JOB_RETENTION_MAX, 200)) };
+}
+const FINISHED = new Set<Job["status"]>(["completed", "failed", "cancelled"]);
+
 /** Only public output is persisted. Inputs and credentials remain in the runner closure. */
 export class BackgroundJobs {
   private jobs = new Map<string, Job>();
@@ -41,7 +52,10 @@ export class BackgroundJobs {
   private dir: string;
   private release: () => void;
   private closing = false;
-  constructor(root: string) {
+  private retention: JobRetention;
+  constructor(root: string, opts: { retention?: JobRetention; now?: () => number } = {}) {
+    this.retention = opts.retention ?? jobRetention();
+    this.now = opts.now ?? Date.now;
     this.dir = path.join(root, "background-jobs");
     fs.mkdirSync(this.dir, { recursive: true });
     const release = tryAcquireOwnership(path.join(this.dir, "ownership.sqlite"));
@@ -72,6 +86,33 @@ export class BackgroundJobs {
         this.jobs.set(job.id, job);
       }
     } catch (error) { release(); throw error; }
+    try { this.prune(); }
+    catch { console.error("[background-jobs] 清理过期任务记录失败，已跳过。"); }
+  }
+  private now: () => number;
+  /**
+   * 清理已结束的任务记录:超过保留天数的,以及超出保留条数的最旧的那些。运行中 / 取消中的不动。
+   * 返回删除的任务 id。0 = 关闭对应的限制。
+   */
+  prune(): string[] {
+    const { maxAgeDays, maxFinished } = this.retention;
+    const finished = [...this.jobs.values()]
+      .filter((j) => FINISHED.has(j.status) && !this.controls.has(j.id))
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    const cutoff = this.now() - maxAgeDays * 24 * 3600 * 1000;
+    const doomed = finished.filter((j, i) => (maxAgeDays > 0 && Date.parse(j.updated_at) < cutoff) || (maxFinished > 0 && i >= maxFinished));
+    const removed: string[] = [];
+    for (const job of doomed) {
+      try {
+        fs.rmSync(path.join(this.dir, `${job.id}.json`), { force: true });
+        fs.rmSync(this.journalFile(job.id), { force: true });
+      } catch { continue; }
+      this.jobs.delete(job.id);
+      this.journalled.delete(job.id);
+      if (this.cachedHistory?.id === job.id) this.cachedHistory = null;
+      removed.push(job.id);
+    }
+    return removed;
   }
   /** Stop accepting work; retain ownership until every runner has settled. */
   close() {
@@ -188,6 +229,7 @@ export class BackgroundJobs {
         job.events = [];
       } catch { job.status = "failed"; job.error = "任务状态未能保存到磁盘，请检查磁盘空间和文件权限。"; }
       if (this.closing && !this.controls.size) this.release();
+      else { try { this.prune(); } catch { /* 下次再清 */ } }
     });
     return job.id;
   }

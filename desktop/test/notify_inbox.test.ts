@@ -75,7 +75,7 @@ test("提醒页:地址和密钥用密码框、不进本地存储,说明只在程
   assert.equal(navPageOf("/inbox"), null);
   const reminder = layout.match(/<Link to="\/inbox"[\s\S]*?<\/Link>/)?.[0] ?? "";
   assert.match(reminder, /aria-label=.*unread.*条未读/);
-  assert.match(reminder, /unread>0.*rounded-full/);
+  assert.match(reminder, /unread>0.*status-dot/);
 });
 
 test("操作失败的原因不被随后的自动重读冲掉（第四轮审计 C7）", () => {

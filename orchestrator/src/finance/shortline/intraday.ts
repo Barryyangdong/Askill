@@ -27,6 +27,7 @@ import { localClock, type GateResult } from "../../notify.ts";
 import { ServiceError, fetchEndpoint, ledgerList, type FetchResult, type ServiceContext } from "../../service.ts";
 import { SCHEDULE_TZ, failedNote, pool, rowsOf, symbolOfQuoteKey } from "../schedule.ts";
 import { calendarFromEnvelope, type CalendarFacts } from "../session.ts";
+import { cachedCalendar, rememberCalendar, tradingDatesOf } from "./calendar_cache.ts";
 import { consistencyFor, median, retentionFloor, roundTo, validDate, valuesOf } from "./history.ts";
 import { LEDGER_KIND, actualDirection, factsValuesOf, itemsByDate, metricValues } from "./verification.ts";
 import { DIRECTION_LABELS, VERIFY_METRICS, type Direction, type VerifyMetric } from "./verify_metrics.ts";
@@ -440,13 +441,23 @@ export async function intradayBeat(
 
 // ---------------------------------------------------------------- 开不开市
 
-/** 查交易日历:「今天是不是交易日」那条的日期必须就是今天,对不上就当没取到(与定时任务的门判断同口径)。盯盘也用它 */
+/**
+ * 查交易日历:「今天是不是交易日」那条的日期必须就是今天,对不上就当没取到(与定时任务的门判断同口径)。盯盘也用它。
+ * 今天取到过就按天缓存(calendar_cache.ts),session_phase 按北京时间现算 —— 盯盘 / 全市场扫描每轮都调,
+ * 不再每 30 秒起一个 Python 进程去登录 baostock。
+ */
 export async function fetchTodayCalendar(ctx: ServiceContext, day: string, fetch: Fetch, signal: AbortSignal): Promise<CalendarFacts | null> {
+  const clock = clockOf(new Date());
+  const cached = clock.day === day ? cachedCalendar(ctx.dataRoot, day, clock.hm) : null;
+  if (cached) return cached.facts;
   try {
     const r = await fetch(ctx, { endpoint: "fetch_trade_calendar", symbol: "300308", consistency: { mode: "fresh" }, signal });
     const env = r.envelope as { evidence?: { field?: string; value?: unknown; period?: string }[] };
     const period = (env.evidence ?? []).find((e) => e.field === "is_today_trading_day")?.period;
-    return !failed(env) && period === day ? calendarFromEnvelope(env) : null;
+    const facts = !failed(env) && period === day ? calendarFromEnvelope(env) : null;
+    // 只缓存「真今天」取到的结果(传入别的日期是测试或回放,不进缓存)
+    if (facts && clock.day === day) rememberCalendar(ctx.dataRoot, day, facts, tradingDatesOf(env));
+    return facts;
   } catch (e) {
     if (signal.aborted) throw e;
     return null;

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { DataState } from "@/components/ui/DataState";
 import { Activity } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { EChart } from "@/components/ui/EChart";
@@ -29,7 +30,7 @@ export function readRhythm(day: string, refresh: boolean) {
 export const phaseOf = (score: number) => score < 40 ? "退潮" : score < 60 ? "震荡" : "升温";
 const bands = ["rgba(36,169,113,.10)", "rgba(36,169,113,.10)", "rgba(205,148,43,.10)", "rgba(220,77,86,.09)", "rgba(220,77,86,.09)"];
 
-export function ReviewSentimentRhythm({ day, revision }: { day: string; revision: number }) {
+export function ReviewSentimentRhythm({ day, revision, height = 258 }: { day: string; revision: number; height?: number }) {
   const [data, setData] = useState(() => cache.peek(day));
   const [loading, setLoading] = useState(!data);
   const [error, setError] = useState("");
@@ -56,27 +57,38 @@ export function ReviewSentimentRhythm({ day, revision }: { day: string; revision
   const option = useMemo(() => {
     if (!selected) return null;
     const lastIndex = selected.series.length - 1;
-    const emphasis = (index: number) => index === lastIndex || index % 3 === 0;
+    // 只标最新值和极值（不给每个点都标数）
+    const scores = selected.series.map(point => point.score);
+    const valid = scores.filter((v): v is number => v != null);
+    const hi = valid.length ? Math.max(...valid) : null, lo = valid.length ? Math.min(...valid) : null;
+    const emphasis = (index: number) => index === lastIndex || (scores[index] != null && (scores[index] === hi || scores[index] === lo)
+      && scores.indexOf(scores[index]) === index);
     return {
-      color: ["#dba54c", palette.rise],
+      color: ["#dba54c", palette.strong],
       animation: false,
-      grid: { left: 47, right: 49, top: 42, bottom: 29 },
-      legend: { top: 4, textStyle: { color: palette.text } },
+      grid: { left: 40, right: 32, top: 24, bottom: 29 },
+      legend: { show: false },
       tooltip: { trigger: "axis", backgroundColor: palette.tooltipBg, textStyle: { color: palette.tooltipText } },
       xAxis: { type: "category", data: selected.series.map(point => point.date.slice(5)),
-        axisLabel: { color: palette.text, hideOverlap: true, fontSize: 10 }, axisLine: { lineStyle: { color: palette.axis } } },
+        axisLabel: { color: palette.text, hideOverlap: true, fontSize: 11 }, axisLine: { lineStyle: { color: palette.axis } } },
+      // 两根数值轴：上涨家数在左、情绪读数在右（全局主题默认把数值轴都放右边，两根叠在一起标签会重叠）。
+      // 情绪轴只标 0 / 40 / 60 / 100，正好是退潮 / 震荡 / 升温的分界；家数轴最多 4 个刻度。
       yAxis: [
-        { type: "value", min: 0, axisLabel: { color: palette.text, fontSize: 10 },
+        { type: "value", position: "left", min: 0, splitNumber: 3, axisLabel: { color: palette.text, fontSize: 11, hideOverlap: true,
+            formatter: (v: number) => v >= 1000 ? `${(v / 1000).toLocaleString("zh-CN", { maximumFractionDigits: 1 })}k` : String(v) },
+          axisLine: { show: false }, axisTick: { show: false },
           splitLine: { lineStyle: { color: palette.grid, type: "dashed" } } },
-        { type: "value", min: 0, max: 100, interval: 20, axisLabel: { color: palette.text, fontSize: 10 },
+        { type: "value", position: "right", min: 0, max: 100, interval: 20, axisLine: { show: false }, axisTick: { show: false },
+          axisLabel: { color: palette.text, fontSize: 11, formatter: (v: number) => (v === 0 || v === 40 || v === 60 || v === 100 ? String(v) : "") },
           splitArea: { show: true, areaStyle: { color: bands } }, splitLine: { show: false } },
       ],
       series: [
         { name: "上涨家数", type: "bar", data: selected.series.map(point => point.up), barMaxWidth: 24,
           itemStyle: { color: "#dba54c", opacity: 0.75, borderRadius: [3, 3, 0, 0] },
           tooltip: { valueFormatter: (value: unknown) => value == null ? "缺数据" : `${value} 家` } },
-        { name: "情绪读数", type: "line", yAxisIndex: 1, connectNulls: false, data: selected.series.map(point => point.score), symbolSize: 6,
-          label: { show: true, color: palette.strong, position: "top", fontSize: 10,
+        { name: "情绪读数", type: "line", yAxisIndex: 1, connectNulls: false, data: selected.series.map(point => point.score), symbolSize: 4,
+          lineStyle: { color: palette.strong, width: 1.5 }, itemStyle: { color: palette.strong },
+          label: { show: true, color: palette.strong, position: "top", fontSize: 11,
             formatter: ({ value, dataIndex }: { value: unknown; dataIndex: number }) => value == null || !emphasis(dataIndex) ? "" : String(value) },
           tooltip: { valueFormatter: (value: unknown) => value == null ? "缺数据" : `${value} 分` } },
       ],
@@ -85,17 +97,18 @@ export function ReviewSentimentRhythm({ day, revision }: { day: string; revision
 
   return <GlassCard className="mb-4 min-w-0">
     <div className="flex flex-wrap items-center gap-2">
-      <h3 className="flex items-center gap-1.5 text-sm font-semibold"><Activity className="h-4 w-4 text-primary" />市场情绪节奏</h3>
+      <h3 className="flex items-center gap-1.5 text-sm font-semibold"><Activity className="h-4 w-4 text-3" />市场情绪节奏</h3>
       <ReviewBadge>{day} · 近 15 个交易日</ReviewBadge>
       <ContextHelp>上涨家数来自通达信沪深京 A 股收盘日包，含符合条件的 ST 股，统计有成交且收盘价、昨收有效的股票。情绪读数取「上涨家数 ÷ 有效样本数」和「东财涨停家数 ÷ 东财涨跌停总家数」的平均值，换算为 0–100 分。两项按各自来源口径逐日计算。</ContextHelp>
     </div>
     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
       {latest?.up != null && <span>上涨 <strong className="text-foreground tabular-nums">{latest.up}</strong> / {latest.total} 家</span>}
       {latest?.score != null && <ReviewBadge tone={latest.score >= 60 ? "gold" : "blue"}>{latest.score} 分 · {phaseOf(latest.score)}</ReviewBadge>}
-      <span className="sm:ml-auto">退潮 &lt; 40　震荡 40–59　升温 ≥ 60</span>
+      <span className="sm:ml-auto"><span style={{ color: "#dba54c" }}>●</span> 上涨家数 · 左轴　<span className="text-1">●</span> 情绪读数 · 右轴</span>
+      <span>退潮 &lt; 40　震荡 40–59　升温 ≥ 60</span>
     </div>
-    {option ? <EChart option={option} height={258} /> :
-      <p role="status" className="py-6 text-center text-xs text-muted-foreground">{loading ? "正在读取近 15 个交易日的收盘读数…" : error || emptyReason}</p>}
+    {option ? <EChart option={option} height={height} /> :
+      loading ? <DataState loading skeleton="chart" source="近 15 个交易日的收盘读数" /> : error ? <DataState error={error} errorTitle="情绪节奏没取到" /> : <DataState status="empty" emptyText={emptyReason} />}
     {option && (error || missing.length > 0) && <p role="status" className="text-xs text-muted-foreground">
       {error || `${missing.map(point => point.date.slice(5)).join("、")} 部分读数缺失。`}
     </p>}

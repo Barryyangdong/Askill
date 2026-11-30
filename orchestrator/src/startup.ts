@@ -13,6 +13,7 @@ import { ensureAccessToken, isPlainRemoteHttp, normalizePublicUrl, type AccessTo
 import { readConfiguredDataRoot, resolveDataRoot } from "./data_root.ts";
 import { ACCESS_COOKIE, PRODUCT_NAME } from "./brand.ts";
 import { chooseStartupPorts, DEFAULT_API_PORT, DEFAULT_UI_PORT, portRequestFrom, productAlreadyRunning, takePortArgs, type PortChoice } from "./startup_ports.ts";
+import { ChildSupervisor } from "./supervisor.ts";
 
 export interface StartupArgs {
   openBrowser: boolean;
@@ -236,9 +237,12 @@ export interface ShutdownMonitor {
  * 信号监听必须在首个异步健康检查前装好；否则启动窗口内 Ctrl+C/关闭终端会绕过 finally，
  * 留下 detached 的 API 与界面进程组。
  */
+/** 能报告退出的东西:子进程本身,或守护它的 ChildSupervisor(放弃重启时第三个参数是说明) */
+export type ExitSource = Pick<NodeJS.EventEmitter, "once" | "removeListener">;
+
 export function createShutdownMonitor(
-  api: ChildProcess,
-  ui: ChildProcess,
+  api: ExitSource,
+  ui: ExitSource,
   signalSource: NodeJS.Process = process,
 ): ShutdownMonitor {
   let settled = false;
@@ -254,13 +258,14 @@ export function createShutdownMonitor(
     ["SIGTERM", () => finish({ kind: "signal", signal: "SIGTERM" })],
     ["SIGHUP", () => finish({ kind: "signal", signal: "SIGHUP" })],
   ]);
-  const exited = (label: string, code: number | null, signal: NodeJS.Signals | null) => {
+  const exited = (label: string, code: number | null, signal: NodeJS.Signals | null, detail?: string | null) => {
     finish({
       kind: "child_exit",
-      message: `${label}已停止（${code === null ? `信号 ${signal ?? "未知"}` : `退出码 ${code}`}），另一进程将同步关闭。`,
+      message: detail ? `${detail}另一进程将同步关闭。`
+        : `${label}已停止（${code === null ? `信号 ${signal ?? "未知"}` : `退出码 ${code}`}），另一进程将同步关闭。`,
     });
   };
-  const apiExit = (code: number | null, signal: NodeJS.Signals | null) => exited("本机 API", code, signal);
+  const apiExit = (code: number | null, signal: NodeJS.Signals | null, detail?: string | null) => exited("本机 API", code, signal, detail);
   const uiExit = (code: number | null, signal: NodeJS.Signals | null) => exited("浏览器界面", code, signal);
   for (const [signal, handler] of signalHandlers) signalSource.once(signal, handler);
   api.once("exit", apiExit);
@@ -307,25 +312,27 @@ export async function runStartup(
   }
 
   const detached = true;
-  const api = spawn(process.execPath, ["orchestrator/src/api.ts", "--port", String(ports.api), "--host", "127.0.0.1"], {
+  // 本机 API 由守护器拉起:非 0 退出(崩溃 / 被杀)按 1s、2s、4s…(上限 30s)自动重启,
+  // 连续 5 次失败才放弃并同步关闭页面。退出码 0 视为正常收工,与以前一样同步关闭。
+  const spawnApi = () => spawn(process.execPath, ["orchestrator/src/api.ts", "--port", String(ports.api), "--host", "127.0.0.1"], {
     cwd: repoRoot, env: apiEnv, detached, stdio: "inherit",
   });
+  const api = new ChildSupervisor({ label: "本机 API", spawn: spawnApi, log: (line) => console.error(line) }).start();
   // 绑定策略交给 Vite 配置：默认回环；VRA_LAN=1 开放开发界面；远程模式由 vite preview 对外。API 始终只绑回环。
   // 打包好的页面（--prebuilt）本机模式也由 vite preview 提供，同样只听回环。
   const uiBase = `http://127.0.0.1:${ports.ui}`;
   const ui = access || args.prebuilt
     ? spawn(process.execPath, [viteBin, "preview"], { cwd: desktopDir, env: uiEnv, detached, stdio: "inherit" })
     : spawn("npm", ["run", "dev", "--prefix", "desktop"], { cwd: repoRoot, env: uiEnv, detached, stdio: "inherit" });
-  let apiLaunchError: Error | null = null;
   let uiLaunchError: Error | null = null;
-  api.once("error", (error) => { apiLaunchError = error; });
   ui.once("error", (error) => { uiLaunchError = error; });
   const shutdown = createShutdownMonitor(api, ui);
 
   try {
     const startupOutcome = await Promise.race([
       waitUntilReady({
-        failure: () => childFailure("本机 API", api, apiLaunchError) ?? childFailure("浏览器界面", ui, uiLaunchError),
+        // API 启动期间崩溃由守护器重启;只有它放弃了才算启动失败
+        failure: () => (api.done ? api.giveUpMessage ?? "本机 API 已退出。" : null) ?? childFailure("浏览器界面", ui, uiLaunchError),
         probe: async () => {
           const token = apiToken(repoRoot, env);
           if (!token) return false;
@@ -350,7 +357,8 @@ export async function runStartup(
   } finally {
     shutdown.dispose();
     stopChild(ui);
-    stopChild(api);
+    const apiChild = api.stop();
+    if (apiChild) stopChild(apiChild);
   }
 }
 

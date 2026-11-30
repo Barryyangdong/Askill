@@ -75,3 +75,18 @@ def test_legacy_pool_endpoints_never_write_zero_limit_ups():
     r = MP.em_limit_up_sentiment({"date": "20260801", "zt_count": 0, "zb_count": 3, "dt_count": 0},
                                  _ctx(symbol="MARKET", market="CN", source="eastmoney", ep={"id": "em_limit_up_sentiment"}))
     assert r["status"] == "failed" and not r["evidence"]
+
+
+def test_yesterday_pool_seal_time_is_named_last_seal(monkeypatch):
+    """审查 D #18:东财昨日涨停池的 yfbt 实测是前一天的**最后**封板时间。字段名和给 AI 的证据说明都不能写成「首封」,
+    否则「14:50 首封」会被读成尾盘偷袭首板。今天涨停池的 fbt 才是首封。"""
+    pool = [{"c": "600000", "n": "甲", "p": 11000, "zdp": 3.2, "hs": 5.0, "zf": 6.0, "zs": 0.1, "yfbt": 145000, "ylbc": 1, "hybk": "银行"}]
+    monkeypatch.setattr(em, "_em_zt_api", lambda *a, **k: pool)
+    rows = em.em_yzt_pool("20261009")
+    assert rows[0]["y_last_seal"] == "14:50:00" and "y_first_seal" not in rows[0]
+    r = MP.em_zt_pools(rows, _ctx(symbol="MARKET", market="CN", source="eastmoney", ep={"id": "em_yzt_pool"}, args={"date": "20261009"}))
+    notes = {e.get("note", "") for e in r["evidence"] if e.get("record_key") == "600000"}
+    assert notes and all("昨日最后封板 14:50:00" in n and "首封" not in n for n in notes), notes
+    zt = [{"code": "600001", "name": "乙", "industry": "", "zt_stat": "", "first_seal": "09:31:00", "pct": 10.0}]
+    r = MP.em_zt_pools(zt, _ctx(symbol="MARKET", market="CN", source="eastmoney", ep={"id": "em_zt_pool"}, args={"date": "20261009"}))
+    assert any("首封 09:31:00" in e.get("note", "") for e in r["evidence"] if e.get("record_key") == "600001")

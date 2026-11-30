@@ -84,7 +84,7 @@ test("时段按北京时间分;请求间隔:连续竞价 3 秒、竞价午休 15
     [3000, 3000, 15000, 60000, 60000, 60000]);
 });
 
-test("异动判断:攒够 1 分钟才比;和 3 分钟窗口里最早一帧比,涨跌 ≥ 1.5% 报急拉 / 急跌;5 分钟冷却;封板开板只在状态变化时报", () => {
+test("异动判断:攒够 1 分钟才比;和 3 分钟窗口里最低 / 最高一帧比,涨跌 ≥ 1.5% 报急拉 / 急跌;5 分钟冷却;封板开板只在状态变化时报", () => {
   const st = newDetectState();
   const at = (s: number) => sh("10:00").getTime() + s * 1000;
   const q = (price: number, limit_up: number | null = 11) => ({ name: "甲", price, pct: 1, limit_up });
@@ -95,8 +95,8 @@ test("异动判断:攒够 1 分钟才比;和 3 分钟窗口里最早一帧比,�
   assert.deepEqual([a[0]!.kind, a[0]!.change_pct, a[0]!.sources, a[0]!.ts], ["急拉", 2, ["持仓"], "10:01:00"]);
   assert.match(a[0]!.msg, /1 分钟 \+2\.0%/);
   assert.deepEqual(detect(st, "000001", q(10.4), at(90), "10:01:30", []), [], "5 分钟内同类不再报");
-  // 10@0 已滑出 3 分钟窗口,和窗口内最早的 10.2@30 比:跌 1.96%(要是还和 10@0 比就是 0%)
-  assert.deepEqual(detect(st, "000001", q(10), at(200), "10:03:20", []).map((x) => [x.kind, x.change_pct]), [["急跌", -1.96]]);
+  // 10@0 已滑出 3 分钟窗口,和窗口内最高的 10.4@90 比:跌 3.85%(要是还和 10@0 比就是 0%)
+  assert.deepEqual(detect(st, "000001", q(10), at(200), "10:03:20", []).map((x) => [x.kind, x.change_pct]), [["急跌", -3.85]]);
   assert.deepEqual(detect(st, "000001", q(11), at(210), "10:03:30", []).map((x) => x.kind), ["封板"], "急拉还在冷却,只报封板");
   assert.deepEqual(detect(st, "000001", q(10.5), at(260), "10:04:20", []).map((x) => x.kind), ["开板"]);
   // 冷却:每 30 秒涨 1%,一直满足急拉条件 —— 只在 60 秒和冷却期满的 360 秒报
@@ -110,6 +110,44 @@ test("异动判断:攒够 1 分钟才比;和 3 分钟窗口里最早一帧比,�
   detect(st3, "000002", q(10, null), 0, "", []);
   assert.deepEqual(detect(st3, "000002", q(10, null), 1000, "", []), []);
   assert.equal(st3.limit.size, 0);
+});
+
+test("异动判断:先跌后拉、先拉后跌按窗口内极值比,不漏报不晚报(审查 D #4 反例,每 3 秒一帧)", () => {
+  const q = (price: number) => ({ name: "甲", price, pct: 1, limit_up: null });
+  const path = (t: number) => (t < 120 ? 10 : t < 150 ? 9.9 : t < 210 ? 10.05 : 9.97);
+  const run = (px: (t: number) => number, end: number) => {
+    const st = newDetectState();
+    const out: [number, string, number | null][] = [];
+    for (let t = 0; t <= end; t += 3) for (const a of detect(st, "000001", q(px(t)), t * 1000, "", [])) out.push([t, a.kind, a.change_pct]);
+    return out;
+  };
+  // 10.00 横盘 → 120s 跌到 9.90 → 150s 拉到 10.05(+1.52%)→ 210s 回落 9.97:150s 当即报急拉
+  assert.deepEqual(run(path, 240), [[150, "急拉", 1.52]]);
+  // 同样走势 10.05 一直保持:也在 150s 报,不用等 10.00 滑出窗口
+  assert.deepEqual(run((t) => (t < 210 ? path(t) : 10.05), 300).map((x) => x[0]), [150]);
+  // 先拉后跌:10 → 10.2(120s,急拉 2%) → 10.04(150s,较最高跌 1.57%;和最早一帧比只跌 0.4%,以前漏报)
+  assert.deepEqual(run((t) => (t < 120 ? 10 : t < 150 ? 10.2 : 10.04), 200), [[120, "急拉", 2], [150, "急跌", -1.57]]);
+  // 不到 1 分钟的窗口照样不判
+  assert.deepEqual(run((t) => (t < 30 ? 10 : 10.5), 57), []);
+});
+
+test("和暴力枚举等价:窗口内任意一帧到现价涨跌 ≥ 1.5% 时报(不计冷却,只看首次)", () => {
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+  for (let round = 0; round < 30; round++) {
+    const st = newDetectState();
+    const frames: { t: number; p: number }[] = [];
+    let p = 10, firstAuto: number | null = null, firstBrute: number | null = null;
+    for (let t = 0; t <= 600 && (firstAuto === null || firstBrute === null); t += 3) {
+      p = Math.max(1, p * (1 + (rnd() - 0.5) * 0.01));
+      p = Math.round(p * 100) / 100;
+      frames.push({ t, p });
+      if (firstAuto === null && detect(st, "x", { name: "x", price: p, pct: null, limit_up: null }, t * 1000, "", []).some((a) => a.kind === "急拉" || a.kind === "急跌")) firstAuto = t;
+      const win = frames.filter((f) => t - f.t <= 180);
+      if (firstBrute === null && t - win[0]!.t >= 60 && win.some((f) => Math.abs((p / f.p - 1) * 100) >= 1.5 - 1e-9)) firstBrute = t;
+    }
+    assert.equal(firstAuto, firstBrute, `第 ${round} 组`);
+  }
 });
 
 test("行情读取:只认 6 位个股;成交额万元换成元;行情时间必须是今天、上午过 09:30、下午过 13:00", () => {
@@ -216,7 +254,7 @@ test("盘中轮询:持仓 / 梯队每次现取,大票 30 秒一次;3 分钟内�
   } finally { clean(ctx); }
 });
 
-test("竞价和午休的报价不进比较(VA 同口径):午休清掉比较基准,下午第一帧只记;竞价那一笔不当基准", async () => {
+test("竞价和午休的报价不进比较(VA 同口径):午休只清价格基准、保留封板状态,下午一开盘就开板要报;竞价那一笔不当基准", async () => {
   const ctx = tmpCtx();
   try {
     ledgerUpsert(ctx, { kind: "watch", record: { symbol: "000001", name: "甲" } });
@@ -232,10 +270,10 @@ test("竞价和午休的报价不进比较(VA 同口径):午休清掉比较基�
     assert.equal(atLimit(lunch), null, "午休时不说封没封");
     c.set("13:00:10");
     w.prices["000001"] = { price: 10.8, limit_up: 11, time: "20261012130008" };
-    assert.equal((await poll(ctx, w, c)).alerts.length, 0, "封板状态午休时清掉了:下午第一帧只记,不报开板");
+    assert.deepEqual((await poll(ctx, w, c)).alerts.map((a) => a.kind), ["开板"], "上午封板、午后一开盘就炸:封板状态午休时保留,要报开板");
     c.set("13:01:20");
     w.prices["000001"] = { price: 11, limit_up: 11, time: "20261012130118" };
-    assert.deepEqual((await poll(ctx, w, c)).alerts.map((a) => a.kind).sort(), ["封板", "急拉"].sort(), "下午内部的变化照常报(10.8 → 11 同时是 70 秒涨 1.85%)");
+    assert.deepEqual((await poll(ctx, w, c)).alerts.map((a) => a.kind).sort(), ["开板", "封板", "急拉"].sort(), "下午内部的变化照常报(10.8 → 11 同时是 70 秒涨 1.85%);列表里还有刚才那条开板");
 
     // 开盘竞价:报价时间停在 09:25 的那一笔不进比较
     resetWatchState();

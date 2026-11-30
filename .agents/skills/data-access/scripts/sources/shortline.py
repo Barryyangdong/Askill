@@ -5,7 +5,7 @@
   涨跌幅保留原始精度,不先四舍五入 —— 赚钱效应的均值是逐只平均出来的,先截两位再平均会和旧版对不上。
 - 交易日历用深交所官方日历(`astock_ported.trading_calendar`),不再拿参考股 K 线推。
 - 主板 ST 的涨跌幅按 2026 年修订版交易规则:**2026-07-06 起 10%**,之前 5%(VA 原来一律 5%,新规施行后会把
-  ST 跌 6% 当成跌停)。创业板 2020-08-24 起 20%,之前 10%。
+  ST 跌 6% 当成跌停)。创业板 2020-08-24 起 20%,之前 10%(ST 5%)。
 
 取数层是一次一用的子进程,没有持久缓存;同一进程里按日期记住取到的池子,省掉重复请求(失败不记)。
 """
@@ -17,6 +17,7 @@ import re
 import sys
 import unicodedata
 from datetime import datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Callable, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -164,7 +165,8 @@ def limit_pct(code: Any, name: Any = "", day: Optional[str] = None) -> float:
     if b == "主板ST":
         return 5.0 if (d and d < ST_10PCT_FROM) else 10.0
     if b.startswith("20cm") and str(code).zfill(6).startswith("30") and d and d < CHINEXT_20PCT_FROM:
-        return 10.0
+        # 创业板改革前按深交所主板口径:普通 10%,ST 5%(与回测引擎 _price_limit 一致)
+        return 5.0 if b == "20cm(ST)" else 10.0
     return _LIMIT_PCT[b]
 
 
@@ -173,21 +175,54 @@ def is_limit_up_ret(ret: float, code: Any, name: Any = "", day: Optional[str] = 
     return ret >= limit_pct(code, name, day) - tol
 
 
+def limit_prices(prev_close: float, code: Any, name: Any = "", day: Optional[str] = None) -> tuple[float, float]:
+    """(跌停价, 涨停价):前收 ×(1 ± 限幅),Decimal 四舍五入到分 —— 与回测引擎 ``_exchange_band`` 同一算法。
+    浮点里 1.15 × 1.1 = 1.2649…,会舍成 1.26,交易所是 1.27。"""
+    pct = Decimal(str(limit_pct(code, name, day))) / 100
+    pc, cent = Decimal(str(prev_close)), Decimal("0.01")
+    return (float((pc * (1 - pct)).quantize(cent, ROUND_HALF_UP)), float((pc * (1 + pct)).quantize(cent, ROUND_HALF_UP)))
+
+
+def _prev_close_of(row: dict) -> Optional[float]:
+    """由收盘价和(原始精度的)涨跌幅反推昨收,取到分;推不出返回 None。"""
+    close, ret = row.get("close"), row.get("ret")
+    if not isinstance(close, (int, float)) or not isinstance(ret, (int, float)) or close <= 0 or ret <= -100:
+        return None
+    prev = round(close / (1 + ret / 100), 2)
+    return prev if prev > 0 else None
+
+
 def is_limit_up_row(row: dict, day: Optional[str] = None) -> Optional[bool]:
-    """这一行当天涨停了吗:优先「现价 == 涨停价」,缺价格时按制度推定;涨跌幅也没有就是不知道。"""
+    """这一行当天涨停了吗:优先「现价 == 涨停价」;没给涨停价时按反推的昨收算涨停价逐分比;都不行才按制度推定;
+    涨跌幅也没有就是不知道。"""
     close, limit = row.get("close"), row.get("limit_price")
     if isinstance(close, (int, float)) and isinstance(limit, (int, float)) and limit > 0:
         # 按分比:差一分钱(10.99 对 11.00)就是没封住。原来 abs(差) < 0.011 会把差一分算成涨停
         return round(close * 100) == round(limit * 100)
+    prev = _prev_close_of(row)
+    if prev is not None:
+        return round(close * 100) == round(limit_prices(prev, row.get("code", ""), row.get("name", ""), day)[1] * 100)
     ret = row.get("ret")
     if ret is None:
         return None
     return is_limit_up_ret(ret, row.get("code", ""), row.get("name", ""), day)
 
 
-def is_limit_down_row(row: dict, day: Optional[str] = None) -> bool:
-    """按这只票自己的制度判跌停(留 0.3 个点余量)。统一 -9.8% 会把 20cm 跌 12% 也算成跌停。"""
+def is_limit_down_row(row: dict, day: Optional[str] = None, dt_codes: Optional[set] = None) -> bool:
+    """这一行当天跌停了吗(审查 D #6):有当天跌停池就以池为准;否则按反推的昨收算跌停价、和收盘价逐分比;
+    都没有才按「跌幅 ≤ −(限幅 − 0.3)」推定。原来只按跌幅推定,低价股(前收 1.04 → 0.94 只跌 9.6%)和 ST 会漏。"""
+    if dt_codes is not None:
+        return row.get("code") in dt_codes
     ret = row.get("ret")
+    prev = _prev_close_of(row)
+    if prev is not None:
+        close_cents = round(row["close"] * 100)
+        down_cents = round(limit_prices(prev, row.get("code", ""), row.get("name", ""), day)[0] * 100)
+        if close_cents == down_cents:
+            return True
+        # 涨跌幅只有 2 位小数时,反推的昨收可能差 1 分,跌停价随之差 1 分:只差 1 分时再用跌幅余量兜底
+        if abs(close_cents - down_cents) > 1 or ret is None:
+            return False
     if ret is None:
         return False
     return ret <= -(limit_pct(row.get("code", ""), row.get("name", ""), day) - 0.3)

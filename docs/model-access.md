@@ -169,12 +169,15 @@ node orchestrator/src/run.ts --symbol 300308 --market SZ --provider deepseek --p
 Windows PowerShell 使用 `$env:VRA_LAN="1"` 后运行 `scripts/start.ps1`。后端继续只绑定回环地址(默认 `127.0.0.1:8770`);
 代理先拒绝异源 / 不合法来源,再将合法请求归一化为回环来源。默认端口被占用时换端口会在终端说明,不会静默漂移;用 `--port` / `VRA_UI_PORT` 指定的端口被占用时明确失败。
 
-这不是多用户产品:局域网模式没有登录保护,可达该端口的人可以使用工作台、读取或修改本地资料;
+局域网模式与远程模式共用访问口令门:非本机设备要先用终端打印的局域网链接(`/?access=<口令>`)兑换会话 cookie
+(服务端 HMAC 签名,不含口令原文,30 天有效;`node orchestrator/src/access_sessions.ts revoke` 撤销全部会话),本机回环地址直接放行;
+局域网设备与远程设备一样,不能修改 WorkBuddy 位置、设置页凭据与比赛浏览器同步。
+这不是多用户产品:拿到链接的人可以使用工作台、读取或修改本地资料;
 HTTP 上浏览器到后端这一跳不加密,输入的 API key 与资料有被窃听的风险。仅在受信任局域网主动开启,不对公网映射端口。
 
 ### 远程访问(部署在云端电脑上)
 
-在你自己的云端电脑上用 `scripts/start --remote` 启动:页面带访问口令门(分享链接换 HttpOnly cookie)与来源校验,本机 API 仍只听回环。
+在你自己的云端电脑上用 `scripts/start --remote` 启动:页面带访问口令门(分享链接换成服务端签发的 HttpOnly 会话 cookie,不含口令原文)与来源校验,本机 API 仍只听回环。
 **只用 https 公网地址**,否则使用者在页面里填的 API key 会明文传输。远程模式目前只支持 macOS / Linux。完整步骤见 [AGENTS.md §3](../AGENTS.md)。
 
 ## 6. 加一家新的 provider

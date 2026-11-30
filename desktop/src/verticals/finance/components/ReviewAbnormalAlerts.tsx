@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { DataState } from "@/components/ui/DataState";
 import { TriangleAlert } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -28,18 +29,19 @@ const empty: Record<Kind, string> = {
 };
 const pct = (value: number) => `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
 
-function AlertList({ kind, rows, loading, problem, filtered }: {
+function AlertList({ kind, rows, loading, problem, filtered, solo }: {
   kind: Kind; rows: AlertRow[] | null | undefined; loading: boolean; problem?: string; filtered: boolean;
+  /** 单独成格（看板）：类别名已经在格子标题里，这里只留只数 */
+  solo?: boolean;
 }) {
-  return <section className="border-t border-border/60 pt-3">
+  return <section className={solo ? undefined : "border-t border-border/60 pt-3"}>
     <h4 className="mb-2 flex flex-wrap items-center gap-2 text-xs font-semibold">
-      {titles[kind]}
+      {!solo && titles[kind]}
       {rows && <span className="font-normal tabular-nums text-muted-foreground">{rows.length} 只</span>}
       {kind === "near" && <ReviewBadge>接近度观察</ReviewBadge>}
     </h4>
-    {!rows?.length ? <p role="status" className="text-xs leading-5 text-muted-foreground">
-      {rows ? filtered ? "当前筛选下无记录。" : empty[kind] : problem || (loading ? "正在核对数据…" : "数据暂不可用。")}
-    </p> : <ul className="divide-y divide-border/45">
+    {!rows?.length ? (rows ? <DataState status="empty" emptyText={filtered ? "当前筛选下无记录。" : empty[kind]} />
+      : loading && !problem ? <DataState loading rows={2} source="异动数据" /> : <DataState error={problem || "数据暂不可用。"} errorTitle="没取到" />) : <ul className="divide-y divide-border/45">
       {rows.map(row => <li key={row.code} className="py-2 text-xs">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <strong>{row.name}</strong><span className="font-mono text-muted-foreground">{row.code}</span>
@@ -53,7 +55,7 @@ function AlertList({ kind, rows, loading, problem, filtered }: {
         </p>}
         {kind === "disclosures" && row.title && <p className="mt-1">
           {row.url && /^https:\/\/(?:www|static)\.cninfo\.com\.cn\//.test(row.url)
-            ? <a href={row.url} target="_blank" rel="noreferrer" className="text-primary hover:underline">{row.title}</a> : row.title}
+            ? <a href={row.url} target="_blank" rel="noreferrer" className="text-1 underline-offset-2 hover:underline">{row.title}</a> : row.title}
         </p>}
         {kind === "monitor" && <p className="mt-1 tabular-nums text-muted-foreground">监控期 {row.start} — {row.end}</p>}
       </li>)}
@@ -61,7 +63,10 @@ function AlertList({ kind, rows, loading, problem, filtered }: {
   </section>;
 }
 
-export function ReviewAbnormalAlerts({ day, revision }: { day: string; revision: number }) {
+export type AbnormalKind = Kind;
+
+/** only：只画其中一类（看板格里三类各占一格）；不给 = 三类都画 */
+export function ReviewAbnormalAlerts({ day, revision, only }: { day: string; revision: number; only?: Kind }) {
   const [data, setData] = useState(() => cache.peek(day));
   const [loading, setLoading] = useState(!data);
   const [error, setError] = useState("");
@@ -96,10 +101,10 @@ export function ReviewAbnormalAlerts({ day, revision }: { day: string; revision:
       </label>
     </div>
     <div className="space-y-3">
-      {(Object.keys(titles) as Kind[]).map(kind => {
+      {(Object.keys(titles) as Kind[]).filter(kind => !only || kind === only).map(kind => {
         const rows = data?.blocks[kind];
         const visible = rows?.filter(row => beijing || row.market !== "BJ");
-        return <AlertList key={kind} kind={kind} rows={rows ? visible : rows} loading={loading}
+        return <AlertList key={kind} kind={kind} solo={Boolean(only)} rows={rows ? visible : rows} loading={loading}
           problem={data?.gaps[kind] ?? error} filtered={!!rows?.length && !visible?.length} />;
       })}
     </div>

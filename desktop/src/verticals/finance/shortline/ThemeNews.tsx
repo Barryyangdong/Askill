@@ -89,12 +89,12 @@ function NewsList({ day, name, members }: { day: string; name: string; members: 
     <h3 className="text-sm font-semibold">题材消息与成分股公告</h3>
     <p className="text-xs text-muted-foreground">{day} · 当日收盘前最多 90 条 A 股快讯，按题材、股票名称或代码匹配。每股最多 30 条同日公告，含盘后披露。</p>
     {sorted.length > 0 && <ul className="divide-y divide-border/60">{sorted.map(row =>
-      <li key={row.link} className="space-y-1 py-2"><a href={row.link} target="_blank" rel="noreferrer" className="text-sm hover:text-primary hover:underline">{row.title}</a>
+      <li key={row.link} className="space-y-1 py-2"><a href={row.link} target="_blank" rel="noreferrer" className="text-sm hover:text-1 hover:underline">{row.title}</a>
         <p className="text-xs text-muted-foreground">{row.source} · {row.date}{row.code && " · " + (stocks.get(row.code) || row.code)}</p>
       </li>)}</ul>}
     {(!current || current.loading) && <p role="status" className="text-xs text-muted-foreground">正在读取所选日期的快讯与公告…</p>}
     {current && !current.loading && sorted.length === 0 && <p role="status" className="text-xs text-muted-foreground">已读取的记录中未匹配到相关消息。</p>}
-    {!!current?.missing.length && <p className="text-xs text-warning">未取得：{current.missing.join("、")} <button type="button" onClick={() => setRetry(n => n + 1)} className="text-primary hover:underline">重试</button></p>}
-    {stocks.size > limit && <button type="button" onClick={() => setLimit(n => n + 4)} className="text-xs text-primary hover:underline">查看更多成分股公告（已选 {limit} / {stocks.size}）</button>}
+    {!!current?.missing.length && <p className="text-xs text-warning">未取得：{current.missing.join("、")} <button type="button" onClick={() => setRetry(n => n + 1)} className="text-1 underline-offset-2 hover:underline">重试</button></p>}
+    {stocks.size > limit && <button type="button" onClick={() => setLimit(n => n + 4)} className="text-xs text-2 underline-offset-2 hover:text-1 hover:underline">查看更多成分股公告（已选 {limit} / {stocks.size}）</button>}
   </section>;
 }

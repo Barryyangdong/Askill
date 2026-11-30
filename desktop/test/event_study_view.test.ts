@@ -156,7 +156,7 @@ test("卡片：点了才跑，按票和事件类型记住结果；三个市场�
   assert.ok(card.includes("const result = state.key === k ? state.result : cached(k);"), "每次渲染按当前这只、这类事件查记住的结果");
   assert.ok(card.includes("if (r.ok) cache.set(key, { at: Date.now(), result: r });"), "失败不记住");
   assert.ok(card.includes("useEffect(() => () => { ctl.current?.abort(); setLoading(null); }, [symbol]);"), "换票作废正在跑的");
-  assert.ok(card.includes('v > 0 ? "text-danger" : v < 0 ? "text-success"'), "红涨绿跌");
+  assert.ok(card.includes("const tone = (v: number | null) => signClass(v);"), "红涨绿跌（统一走 numFormat.signClass）");
   const page = readFileSync(new URL("../src/verticals/finance/pages/Research.tsx", import.meta.url), "utf8");
   assert.ok(page.includes("<EventStudyCard symbol={chartSymbol} onData={setEvents} />"));
   assert.ok(!page.includes('=== "CN" && <EventStudyCard'), "不再只给 A 股");

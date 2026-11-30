@@ -64,6 +64,20 @@ def test_indicators_hand_constants_small_series():
     assert d["boll"]["middle"] == pytest.approx(5.0) and d["boll"]["upper"] == pytest.approx(5 + math.sqrt(2 / 3)) and d["boll"]["lower"] == pytest.approx(5 - math.sqrt(2 / 3))
 
 
+def test_rsi_uses_tdx_sma_recursion():
+    """RSI 按通达信 / 同花顺口径:RSI = SMA(MAX(C−LC,0),N,1) ÷ SMA(ABS(C−LC),N,1) × 100,SMA 递推 Y = (X + (N−1)·Y′) / N,
+    首值取第一个变动(审查 D #7)。closes 10, 11, 10.5, 11.5, 11, 12,N = 2:
+    涨幅序列 1,0,1,0,1 → 1, .5, .75, .375, .6875;绝对变动 1,.5,1,.5,1 → 1, .75, .875, .6875, .84375;
+    RSI2 = .6875 / .84375 × 100 = 81.4814…(简单平均版是 66.67)。"""
+    closes = [10, 11, 10.5, 11.5, 11, 12]
+    rows = [{"date": day(i), "open": c, "high": c + 0.5, "low": c - 0.5, "close": c} for i, c in enumerate(closes)]
+    out = indicators.technical_indicators(rows, ma=[2], ema=[2], macd=[2, 3, 2], rsi=[2], kdj=[3, 3, 3], boll=[3, 1.0], min_points=5)
+    assert_contract(out)
+    d = out["details"]
+    assert d["rsi"]["rsi2"] == pytest.approx(0.6875 / 0.84375 * 100, abs=1e-9)
+    assert d["rsi_method"] == "tdx_sma"
+
+
 def test_indicators_constant_series_and_short_windows():
     rows = [{"date": day(i), "open": 10, "high": 10, "low": 10, "close": 10} for i in range(30)]
     out = indicators.technical_indicators(rows)

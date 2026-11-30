@@ -170,3 +170,16 @@ export function listSnapshots(dataRoot: string): { key: string; endpoint: string
 export function resetSnapshotMemory(): void {
   mem.clear();
 }
+
+/**
+ * 按日期取的数据有「定稿时刻」(注册表 `cache_settles_at`,如 `15:00+08:00`):
+ * 过了那天的定稿时刻,定稿之前取的快照(盘中版本)不再当作那天的数据。日期认 YYYY-MM-DD / YYYYMMDD,认不出不管。
+ */
+export function preSettleSnapshot(snap: Snapshot | null, date: unknown, settlesAt: unknown, now = Date.now()): boolean {
+  if (!snap || typeof settlesAt !== "string" || typeof date !== "string") return false;
+  const m = /^(\d{4})-?(\d{2})-?(\d{2})$/.exec(date.trim());
+  if (!m) return false;
+  const cut = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${settlesAt}`);
+  const at = Date.parse(snap.fetched_at);
+  return Number.isFinite(cut) && now >= cut && !(Number.isFinite(at) && at >= cut);
+}

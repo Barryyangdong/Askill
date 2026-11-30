@@ -2,7 +2,7 @@
 export const NAV_ICONS = [
   "Home", "Swords", "Activity", "Flame", "Zap", "Gavel", "Radar", "Thermometer", "LayoutGrid", "CandlestickChart",
   "FlaskConical", "ListFilter", "Star", "Wallet", "CalendarDays", "Bell", "Library", "FileText", "NotebookPen", "Settings", "BookOpenCheck",
-  "Sparkles", "History", "ClipboardCheck", "UsersRound",
+  "History", "ClipboardCheck", "UsersRound",
   // 各板块（sectors.json 的 icon 字段）
   "Bot", "Cpu", "MemoryStick", "Cable", "CircuitBoard", "Microchip", "BatteryFull", "Plane", "Car", "Pill",
   "UtilityPole", "Shield", "Atom", "Rocket", "Dna", "Pickaxe", "BrainCircuit", "Glasses", "BatteryCharging", "Database",
@@ -26,31 +26,53 @@ export interface NavSection {
 }
 
 const page=(to:string,label:string,icon:NavIcon):NavPage=>({to,label,icon});
+/**
+ * 一级栏目按交易日节奏排（2026-11 体验重构）：今日 → 复盘 → 个股 → 研究 → 人物 → 我的，设置固定在底部。
+ * - 「市场快照」和盘面是同一个组件，删掉，旧地址跳到盘面（盘中时态）。
+ * - 「选手分析」「游资蒸馏」各只有 1 页，合进「人物」。
+ * - 个股、题材、人物是实体：除了栏目，还能从 ⌘K 和个股抽屉直接到。
+ * - related：不在侧栏列出、但属于这个栏目的页面（侧栏照样高亮所属栏目；⌘K 里能搜到）。
+ */
 export const NAV_SECTIONS: NavSection[] = [
-  { label: '盯盘', icon: 'Zap', pages: [
-    page('/watch','市场动态','Activity'), page('/watch/intraday','竞价与盘中','Gavel'),
-    page('/workbench','个股行情','CandlestickChart'), page('/intel','市场资讯','Radar'),
-  ], related: [page('/','市场动态','Activity'), page('/watch/market','市场快照','Activity')] },
+  { label: '今日', icon: 'Zap', pages: [
+    { ...page('/watch','盯盘','Activity'), activePaths: ['/watch/intraday'] },
+    page('/intel','市场资讯','Radar'),
+  ], related: [page('/','今日','Activity'), page('/watch/intraday','竞价与盘中','Gavel')] },
   { label: '复盘', icon: 'Flame', pages: [
     { ...page('/shortline','盘面','Flame'), activePaths: ['/daily-review'] },
     page('/shortline/themes','题材','LayoutGrid'),
-    { ...page('/shortline/review','AI 解读','Sparkles'), activePaths: ['/shortline/market-report', '/shortline/weekreview'] },
+    { ...page('/shortline/review','AI 解读','FileText'), activePaths: ['/shortline/market-report', '/shortline/weekreview'] },
     { ...page('/shortline/weekly','历史与统计','History'), activePaths: ['/shortline/history', '/shortline/samples', '/shortline/structure'] },
     page('/shortline/verify','次日验证','ClipboardCheck'),
   ] },
-  { label: '选手分析', icon: 'UsersRound', pages: [page('/player-analysis','选手分析','UsersRound')] },
+  { label: '个股', icon: 'CandlestickChart', pages: [
+    { ...page('/workbench','个股行情','CandlestickChart'), activePaths: ['/s'] },
+    page('/research','个股研究','FlaskConical'),
+    page('/debate','多空观点','Swords'),
+  ] },
   { label: '研究', icon: 'FlaskConical', pages: [
-    page('/research','个股研究','CandlestickChart'), page('/sectors','题材研究','LayoutGrid'),
-    page('/modes','模式研究','FlaskConical'), page('/backtest','历史验证','Activity'),
-    page('/observations','观察计划','ListFilter'), page('/my-reports','研报资料','FileText'),
+    page('/sectors','题材与产业','LayoutGrid'), page('/modes','模式研究','FlaskConical'),
+    page('/backtest','历史验证','Activity'), page('/my-reports','研报资料','FileText'),
     page('/notes','研究记录','NotebookPen'),
-  ], related: [page('/debate','多空观点','Swords'), page('/signals','产业信号','Thermometer'), page('/candidates','候选筛选','ListFilter')] },
-  { label: '游资蒸馏', icon: 'BookOpenCheck', pages: [page('/distillation','游资研判','BookOpenCheck')] },
+  ], related: [page('/signals','产业信号','Thermometer'), page('/candidates','候选筛选','ListFilter')] },
+  { label: '人物', icon: 'UsersRound', pages: [
+    page('/distillation','游资','BookOpenCheck'), page('/player-analysis','选手','UsersRound'),
+  ] },
   { label: '我的', icon: 'Star', pages: [
     page('/my-stocks','自选与持仓','Star'), page('/journal','交易日志','Wallet'),
-    page('/calendar','事件日历','CalendarDays'), page('/companion','随身看板','LayoutGrid'),
+    page('/observations','观察计划','ListFilter'), page('/calendar','事件日历','CalendarDays'),
+    page('/companion','随身看板','LayoutGrid'),
   ] },
   { label: '设置', icon: 'Settings', pages: [page('/settings','设置','Settings')], pinned: true },
+];
+
+/** 手机底部 5 个 Tab：其余页面从侧栏抽屉（二级导航）或搜索进 */
+export const MOBILE_TABS: { label: string; to: string; icon: NavIcon; section: string }[] = [
+  { label: '今日', to: '/watch', icon: 'Zap', section: '今日' },
+  { label: '复盘', to: '/shortline', icon: 'Flame', section: '复盘' },
+  { label: '个股', to: '/workbench', icon: 'CandlestickChart', section: '个股' },
+  { label: '人物', to: '/distillation', icon: 'UsersRound', section: '人物' },
+  { label: '我的', to: '/my-stocks', icon: 'Star', section: '我的' },
 ];
 
 /** 有二级栏目的一级（展开 / 收起、收起侧栏时弹出二级） */
@@ -95,9 +117,10 @@ export function navPageOf(pathname: string, sections: NavSection[] = NAV_SECTION
 export const navTitle = (pathname: string, sections: NavSection[] = NAV_SECTIONS) => navPageOf(pathname, sections)?.page.label ?? "工作空间";
 
 /** 搬了家的旧地址跳去哪：原来的查询参数和锚点照带（如 `?symbol=`），再切到新页面里对应的分页（覆盖原来的 tab）。 */
-export function movedUrl(to: string, search: string, hash: string, tab?: string): string {
+export function movedUrl(to: string, search: string, hash: string, tab?: string, set?: Record<string, string>): string {
   const q = new URLSearchParams(search);
   if (tab) q.set("tab", tab);
+  for (const [k, v] of Object.entries(set ?? {})) q.set(k, v);
   const s = q.toString();
   return `${to}${s ? `?${s}` : ""}${hash}`;
 }

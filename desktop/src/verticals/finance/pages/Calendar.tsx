@@ -37,18 +37,18 @@ function objectLink(e: CalendarEvent) {
 function EventRow({ e, hide }: { e: CalendarEvent; hide: boolean }) {
   const meta = KIND_META[e.kind];
   return <li className="flex flex-col gap-1 rounded-xl border border-border/50 p-3 sm:flex-row sm:items-start sm:gap-3">
-    <span className={cn("w-fit shrink-0 rounded-md border px-1.5 py-0.5 text-[11px] leading-4", meta.tone)}>{meta.label}</span>
+    <span className={cn("w-fit shrink-0 rounded-md border px-1.5 py-0.5 text-micro leading-4", meta.tone)}>{meta.label}</span>
     <div className="min-w-0 flex-1">
       <p className="text-sm">
         {e.symbol && <span className="mr-1.5 font-medium">{e.name || e.symbol}<span className="ml-1 font-mono text-xs text-muted-foreground">{e.name ? e.symbol : ""}</span></span>}
         {/* 宏观的 name 是国家;标题本身以国家开头时(「美国10年期国债拍卖」)不再重复 */}
         {!e.symbol && e.kind === "macro" && e.name && !e.title.startsWith(e.name) && <span className="mr-1.5 text-xs text-muted-foreground">{e.name}</span>}
         <span>{objectLink(e)?<Link className="text-primary underline" to={objectLink(e)!}>{privateDisplay(hide, e.title)} · 查看原记录</Link>:privateDisplay(hide, e.title)}</span>
-        {e.estimated && <span className="ml-1.5 rounded border border-warning/40 px-1 text-[10px] text-warning">预估</span>}
+        {e.estimated && <span className="ml-1.5 rounded border border-warning/40 px-1 text-micro text-warning">预估</span>}
       </p>
       {e.detail.length > 0 && <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{privateDisplay(hide, e.detail.join(" · "))}</p>}
     </div>
-    <span className="shrink-0 text-[11px] leading-5 text-muted-foreground/70 sm:text-right">{e.source}{e.fetched_at && <span className="block">{shortTime(e.fetched_at)} 取</span>}</span>
+    <span className="shrink-0 text-micro leading-5 text-3 sm:text-right">{e.source}{e.fetched_at && <span className="block">{shortTime(e.fetched_at)} 取</span>}</span>
   </li>;
 }
 
@@ -146,13 +146,13 @@ export function Calendar() {
     <div className="mb-4 flex flex-wrap items-center gap-2 text-xs">
       <span className="text-muted-foreground">显示:</span>
       {GROUPS.map((g) => <button key={g} type="button" aria-pressed={groups.has(g)} onClick={() => toggleGroup(g)}
-        className={cn("rounded-full border px-3 py-1", groups.has(g) ? "border-primary/50 bg-primary/10 text-primary" : "border-border/60 text-muted-foreground hover:text-foreground")}>
+        className={cn("rounded border px-3 py-1", groups.has(g) ? "border-line-strong bg-selected text-1" : "border-border/60 text-muted-foreground hover:text-foreground")}>
         {GROUP_LABEL[g]}{data ? ` ${counts[g]}` : ""}
       </button>)}
-      {data && <span className="ml-auto text-muted-foreground/80">{data.window.from} 至 {data.window.to}(北京时间)· 自选和持仓共 {data.symbols.length} 只</span>}
+      {data && <span className="ml-auto text-2">{data.window.from} 至 {data.window.to}(北京时间)· 自选和持仓共 {data.symbols.length} 只</span>}
     </div>
 
-    {error && <p role="alert" className="mb-4 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-xs text-destructive">{error}</p>}
+    {error && <p role="alert" className="mb-4 text-xs alert-error">{error}</p>}
     {!data && !error && <p role="status" className="text-sm text-muted-foreground">正在取数…第一次要逐只查,自选多时需要十几秒到半分钟。</p>}
 
     <CalendarTargets hide={hide} revision={verdicts?.generated_at??''}/>
@@ -169,11 +169,11 @@ export function Calendar() {
           <span className="font-mono text-xs text-warning">{e.date}</span>
           <span className="w-full sm:w-auto sm:flex-1"><EventInline hide={hide} e={e} /></span>
         </li>)}</ul>
-        <p className="mt-3 text-[11px] text-muted-foreground">论点原文在个股研究页可以看到;过了预约日的定期报告以公司公告为准。</p>
+        <p className="mt-3 text-micro text-muted-foreground">论点原文在个股研究页可以看到;过了预约日的定期报告以公司公告为准。</p>
       </GlassCard>}
 
       <GlassCard>
-        <h2 className="mb-4 flex items-center gap-2 text-sm font-semibold"><CalendarDays className="h-4 w-4 text-primary" />时间轴</h2>
+        <h2 className="mb-4 flex items-center gap-2 text-sm font-semibold"><CalendarDays className="h-4 w-4 text-3" />时间轴</h2>
         {byDate.length === 0
           ? <p className="py-6 text-center text-sm text-muted-foreground">{groups.size === 0 ? "上面一类都没选。" : `这 ${data.window.days} 天里,选中的几类没有查到事件。`}{data.gaps.length > 0 ? "下面有没取到的来源,不代表那几只没有事件。" : ""}</p>
           : <ol className="space-y-5">{byDate.map((d) => {
@@ -187,7 +187,7 @@ export function Calendar() {
 
       {data.gaps.length > 0 && <GlassCard>
         <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold"><SearchX className="h-4 w-4 text-muted-foreground" />没查到的({data.gaps.length})</h2>
-        <p className="mb-2 text-[11px] text-muted-foreground">这些来源这次没取到或没有来源,时间轴上没有它们的事件不代表真的没有。</p>
+        <p className="mb-2 text-micro text-muted-foreground">这些来源这次没取到或没有来源,时间轴上没有它们的事件不代表真的没有。</p>
         <ul className="space-y-1 text-xs text-muted-foreground">{data.gaps.map((g) => <li key={g}>{g}</li>)}</ul>
       </GlassCard>}
     </div>}
@@ -196,10 +196,10 @@ export function Calendar() {
 
 function EventInline({ e, hide }: { e: CalendarEvent; hide: boolean }) {
   return <>
-    <span className={cn("mr-1.5 rounded border px-1 text-[10px]", KIND_META[e.kind].tone)}>{KIND_META[e.kind].label}</span>
+    <span className={cn("mr-1.5 rounded border px-1 text-micro", KIND_META[e.kind].tone)}>{KIND_META[e.kind].label}</span>
     {e.symbol && <span className="mr-1 font-medium">{e.name || e.symbol}</span>}
     <span>{objectLink(e)?<Link className="text-primary underline" to={objectLink(e)!}>{privateDisplay(hide, e.title)} · 查看原记录</Link>:privateDisplay(hide, e.title)}</span>
     {e.detail[0] && <span className="ml-1.5 text-xs text-muted-foreground">{privateDisplay(hide, e.detail.join(" · "))}</span>}
-    {e.fetched_at && <span className="ml-1.5 text-[11px] text-muted-foreground/70">{e.source} · {shortTime(e.fetched_at)} 取</span>}
+    {e.fetched_at && <span className="ml-1.5 text-micro text-3">{e.source} · {shortTime(e.fetched_at)} 取</span>}
   </>;
 }

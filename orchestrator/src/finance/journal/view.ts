@@ -25,7 +25,7 @@ import { SCHEDULE_TZ } from "../schedule.ts";
 import { replayTrades, tradeOf, tradeProblem, type Trade } from "../holdings.ts";
 import { DEFAULT_RULES, PLAYBOOKS, RULE_KEYS, RULE_LABELS, ruleProblem, type Rules } from "./defs.ts";
 import { JOURNAL_ONLY_STOCKS, buildEpisodes, isJournalSymbol, type Episode, type EpisodeIssue } from "./episodes.ts";
-import { DEFAULT_FEES, FEE_KEYS, FEE_LABELS, feeProblem, type FeeConfig } from "./fees.ts";
+import { DEFAULT_FEES, FEE_KEYS, FEE_LABELS, customFeeKeys, datedIfDefault, feeProblem, type FeeConfig, type FeeKey } from "./fees.ts";
 import { cachedExcursions, computeExcursions } from "./excursion.ts";
 import { buildInbox, type ExcursionLite } from "./inbox.ts";
 import { MODE_CHANGES_MAX, MODE_KIND, MODE_NAME_MAX, MODE_TEXT_FIELDS, MODE_TEXT_LABELS, MODE_TEXT_MAX, MODE_VERSIONS_MAX, cardOf, isPlaybook, modeChanged, modesPerformance, type ModeCard, type ModeTextField, type ModeVersion } from "./modes.ts";
@@ -40,6 +40,8 @@ export interface JournalSettings {
   /** 生效的费率;null = 设置有问题,算不了(看 problem) */
   fees: FeeConfig | null;
   fees_default: boolean;
+  /** 用户真正改过的费率项(没改的用初值;印花税、过户费没改时按成交日期查表) */
+  fees_custom: FeeKey[];
   rules: Rules;
   rules_default: boolean;
   /** 用户填的账户规模;null = 没填,所有「占账户的比例」都不算 */
@@ -65,19 +67,22 @@ export function settingsOf(recs: readonly LedgerRecord[], issues: readonly Ledge
     labels: { fees: { ...FEE_LABELS }, rules: { ...RULE_LABELS } },
     defaults: { fees: { ...DEFAULT_FEES }, rules: { ...DEFAULT_RULES } },
   };
-  if (!rec) return { ...base, fees: { ...DEFAULT_FEES }, fees_default: true, rules: { ...DEFAULT_RULES }, rules_default: true, equity_base: null, problem: null, raw: null };
+  if (!rec) return { ...base, fees: { ...DEFAULT_FEES }, fees_default: true, fees_custom: [], rules: { ...DEFAULT_RULES }, rules_default: true, equity_base: null, problem: null, raw: null };
   const raw: Record<string, unknown> = Object.fromEntries(Object.entries(rec).filter(([k]) => !["id", "kind", "created_at", "updated_at"].includes(k)));
   const bad = issues.find((i) => i.id === rec.id);
   const rulesSaved = RULE_KEYS.filter((k) => raw[k] !== undefined);
   const rules = { ...DEFAULT_RULES, ...Object.fromEntries(rulesSaved.map((k) => [k, raw[k] as number])) } as Rules;
+  // 只存用户改过的项:没存的用初值(印花税、过户费没改过时按成交日期查表,见 datedIfDefault)
   const feesSaved = FEE_KEYS.filter((k) => raw[k] !== undefined);
+  const custom = customFeeKeys(raw);
   // 🔴 坏了就明说,不退回默认值:退回默认等于悄悄换成一套更宽松(或更严)的口径,用户却以为是自己定的
-  const problem = bad ? `交易日志设置不合台账规则:${bad.why}` : feesSaved.length && feesSaved.length < FEE_KEYS.length ? feeProblem(raw) : null;
+  const problem = bad ? `交易日志设置不合台账规则:${bad.why}` : feesSaved.length ? feeProblem(raw, { partial: true }) : null;
   const eq = typeof raw.equity_base === "number" && raw.equity_base > 0 ? raw.equity_base : null;
   return {
     ...base, raw, problem,
-    fees: problem ? null : feesSaved.length ? (Object.fromEntries(FEE_KEYS.map((k) => [k, raw[k]])) as unknown as FeeConfig) : { ...DEFAULT_FEES },
-    fees_default: !feesSaved.length,
+    fees: problem ? null : { ...DEFAULT_FEES, ...Object.fromEntries(feesSaved.map((k) => [k, raw[k]])) } as FeeConfig,
+    fees_default: !custom.length,
+    fees_custom: custom,
     rules, rules_default: !rulesSaved.length,
     equity_base: eq,
   };
@@ -126,7 +131,7 @@ export interface JournalComputed {
 }
 
 export function computeJournal(d: JournalData, fees: FeeConfig): JournalComputed {
-  const ep = buildEpisodes(d.trades, fees, d.tradeIssues);
+  const ep = buildEpisodes(d.trades, datedIfDefault(fees, d.settings), d.tradeIssues);
   const skipped = new Map(ep.issues.map((i) => [i.id, i.why]));
   const rows = buildRows(ep.episodes, d.tags, skipped, new Set(d.trades.map((t) => t.id)));
   return { episodes: ep.episodes, rows: rows.rows, issues: ep.issues, orphans: rows.orphans, conflicts: rows.conflicts, skipped_non_a: ep.skipped_non_a, orphan_dividends: ep.orphan_dividends };
@@ -317,7 +322,7 @@ function actRecord(ctx: ServiceContext, body: Record<string, unknown>, now: Date
   if (mine.length) bad(`这样记算不了:${mine.map((i) => `第 ${Number(i.id.slice(4)) + 1} 笔 ${i.why}`).join(";")}`);
   const broken = after.filter((i) => !i.id.startsWith("new:") && !before.has(i.id));
   if (broken.length) bad(`这样记会让已记的 ${broken.length} 笔流水算不了:${broken.slice(0, 3).map((i) => `${i.date} ${i.why}`).join(";")}`);
-  const hypo = buildEpisodes([...d.trades, ...pending], fees, d.tradeIssues).episodes;
+  const hypo = buildEpisodes([...d.trades, ...pending], datedIfDefault(fees, d.settings), d.tradeIssues).episodes;
   const holders = new Set(pending.map((t) => hypo.find((e) => e.trade_ids.includes(t.id))?.id ?? ""));
   if (holders.size !== 1) bad("这几笔成交中间卖光过,不是同一笔交易:请分开记");
 
@@ -341,19 +346,23 @@ function actDeleteTag(ctx: ServiceContext, body: Record<string, unknown>): { rem
   return ledgerRemove(ctx, { kind: "journal_tag", id });
 }
 
-/** 改设置:没传的保持原样;传 null = 改回默认(费率是四项一起) */
+/** 改设置:没传的保持原样;传 null = 改回默认(fees: null 四项一起改回;fees 里单项传 null 只改回那一项) */
 function actSettings(ctx: ServiceContext, body: Record<string, unknown>): LedgerRecord {
   const snap = ledgerSnapshot(ctx);
   const cur = settingsOf(snap.records.journal_settings ?? [], snap.issues.journal_settings ?? []);
   // 现有设置坏了:不在坏数据上合并,只用这次传进来的(VA 同样:完整输入可以修好坏配置)
   const rec: Record<string, unknown> = cur.problem ? {} : { ...(cur.raw ?? {}) };
-  if (body.fees !== undefined) {
-    for (const k of FEE_KEYS) delete rec[k];
-    if (body.fees !== null) {
-      if (!isObj(body.fees)) bad("费率格式不对");
-      const p = feeProblem(body.fees as Record<string, unknown>);
-      if (p) bad(p);
-      for (const k of FEE_KEYS) rec[k] = (body.fees as Record<string, unknown>)[k];
+  if (body.fees === null) for (const k of FEE_KEYS) delete rec[k];
+  else if (body.fees !== undefined) {
+    // 只改传进来的项(表单只交用户改过的);没传的保持原样
+    if (!isObj(body.fees)) bad("费率格式不对");
+    const given = body.fees as Record<string, unknown>;
+    for (const k of Object.keys(given)) if (!(FEE_KEYS as string[]).includes(k)) bad(`不认识的费率 ${JSON.stringify(k)}`);
+    const p = feeProblem(given, { partial: true });
+    if (p) bad(p);
+    for (const k of FEE_KEYS) {
+      if (!(k in given)) continue;
+      if (given[k] === null) delete rec[k]; else rec[k] = given[k];
     }
   }
   if (body.rules !== undefined) {
@@ -372,9 +381,8 @@ function actSettings(ctx: ServiceContext, body: Record<string, unknown>): Ledger
     else if (typeof body.equity_base !== "number" || !Number.isFinite(body.equity_base) || body.equity_base <= 0) bad("账户规模要是大于 0 的数字(元)");
     else rec.equity_base = body.equity_base;
   }
-  // 费率只有一部分(坏设置残留)也不让存
-  const left = FEE_KEYS.filter((k) => rec[k] !== undefined);
-  if (left.length && left.length < FEE_KEYS.length) bad(feeProblem(rec) ?? "费率要四项都填");
+  const feeBad = feeProblem(rec, { partial: true });
+  if (feeBad) bad(feeBad);
   const why = ledgerCheck(ctx, "journal_settings", rec);
   if (why) bad(`设置写不进去:${why}`);
   return ledgerUpsert(ctx, { kind: "journal_settings", record: cur.record_id ? { ...rec, id: cur.record_id } : rec });

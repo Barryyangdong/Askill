@@ -28,7 +28,7 @@ export function PlayerPublicCatalog() {
       </button>
       <a className="text-primary hover:underline" href="https://www.tgb.cn/spmatch/index/" target="_blank" rel="noreferrer">全部比赛 ↗</a>
     </div>
-    {error && <p role="alert" className="text-destructive">{error}</p>}
+    {error && <p role="alert" className="text-destructive err-icon">{error}</p>}
     {catalog && <div className="overflow-x-auto"><table className="w-full text-left tabular-nums">
       <caption className="py-1 text-left text-muted-foreground">淘股吧首页公开赛事 · {new Date(catalog.fetchedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})} 读取</caption>
       <thead className="text-muted-foreground"><tr>{['比赛','赛事标识','主办方','参赛人数'].map(label=><th className="p-2 font-medium" key={label}>{label}</th>)}</tr></thead>

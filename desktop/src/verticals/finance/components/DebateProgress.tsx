@@ -24,7 +24,7 @@ export function DebateProgress({ stages, rounds, startedAt, now, running, dossie
         const status = stage?.status ?? "pending";
         const label = status === "done" ? "已完成" : status === "failed" ? "未完成" : status === "cancelled" ? "已中止" : status === "running" ? running ? "生成中" : "未确认完成" : running ? "等待前序环节" : "未运行";
         const end = stage?.finished_at ? Date.parse(stage.finished_at) : now;
-        return <li key={step.id} className={`flex flex-wrap items-center justify-between gap-2 rounded border px-3 py-2 text-xs ${status === "running" ? "border-primary/40 bg-primary/5" : "border-border/60"}`}>
+        return <li key={step.id} className={`flex flex-wrap items-center justify-between gap-2 rounded border px-3 py-2 text-xs ${status === "running" ? "border-primary/40 bg-layer" : "border-border/60"}`}>
           <span>{step.label}</span><span className="text-muted-foreground">{label}{stage?.started_at ? ` · ${elapsedLabel(end - Date.parse(stage.started_at))}` : ""}</span>
         </li>;
       })}

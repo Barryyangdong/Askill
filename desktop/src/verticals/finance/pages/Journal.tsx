@@ -15,6 +15,7 @@ import { RiskTab } from "@/journal/RiskTab";
 import { ReviewTab } from "@/journal/ReviewTab";
 import { ModesTab } from "@/journal/ModesTab";
 import { PlanReview } from "@/journal/PlanReview";
+import { Notice } from "@/components/ui/Notice";
 
 type Tab = "records" | "risk" | "review" | "modes" | "plans";
 const TABS: PageTab<Tab>[] = [
@@ -68,7 +69,7 @@ export function Journal() {
         )}
       />
       {staleWhy && st.state === "done" && (
-        <p role="status" className="mb-3 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">这次没读到最新数据({staleWhy}),下面是上一次读到的。</p>
+        <p role="status" className="mb-3 text-xs alert-warn">这次没读到最新数据({staleWhy}),下面是上一次读到的。</p>
       )}
       <PageTabs label="交易日志的分页" value={tab} onChange={pick} options={TABS} />
 
@@ -77,7 +78,7 @@ export function Journal() {
         : !st.data.available ? (
           <div className="space-y-4">
             <Panel title="交易日志的设置有问题,先修好才能算" hint="读到的设置不完整或不合规则。原来的记录没有动;按自己的账户把费率和规矩重新填一遍、保存,就能恢复。">
-              <p role="status" className="text-[12px] text-warning">⚠️ {st.data.reason}</p>
+              <Notice role="status" className="text-xs text-2">{st.data.reason}</Notice>
             </Panel>
             <section className="glass p-4 sm:p-5"><FeeSettings settings={st.data.settings} act={act} /></section>
             <Panel title="你自己的规矩"><RulesEditor settings={st.data.settings} act={act} /></Panel>
@@ -88,7 +89,7 @@ export function Journal() {
         : tab === "review" ? <ReviewTab inbox={st.data.inbox} excursion={excursion.st} attribution={attribution.st} hide={hide} />
         : <ModesTab modes={st.data.modes} playbooks={st.data.playbooks} act={act} />}
 
-      <p className="mt-6 border-t border-border pt-4 text-xs text-muted-foreground/80">
+      <p className="mt-6 border-t border-border pt-4 text-xs text-2">
         交易日志只存在本机的数据目录里,不上传,也不发给 AI。本页只统计你自己记下的历史行为,不构成投资建议。
       </p>
       <Disclaimer />

@@ -19,10 +19,11 @@ import { auditNumbers } from "../../arithmetic.ts";
 import { ChatError } from "../../chat.ts";
 import type { LedgerRecord } from "../../ledger.ts";
 import { localClock } from "../../notify.ts";
-import { claimTokens, numberBound } from "../../number_fidelity.ts";
+import { claimTokens } from "../../number_fidelity.ts";
 import { ServiceError, agentTurnFor, fetchEndpoint, ledgerCheck, ledgerInsertMany, ledgerList, type ServiceContext } from "../../service.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
 import { validDate } from "./history.ts";
+import { scaledOfEvidence, scaledOfText, shortlineClaims, strictBound, type ScaledValue, type ShortlineClaim } from "./review_numbers.ts";
 import { CITED_MAX, MAX_CONDITIONS, REVIEW_SECTIONS, SECTION_TEXT_MAX, type ReviewSectionId } from "./review_defs.ts";
 import { DIRECTIONS, DIRECTION_LABELS, VERIFY_METRICS, type Direction } from "./verify_metrics.ts";
 
@@ -129,7 +130,13 @@ const LABEL = new Map(REVIEW_SECTIONS.map((s) => [s.id, s.label]));
 // ---------------------------------------------------------------- 资料包
 export interface Evidence { id: string; field: string; value: unknown; unit?: string; period?: string; record_key?: string; note?: string }
 export interface Fetched { source: SourceDef; evidence: Evidence[]; gaps: string[]; settled: boolean | null }
-export interface Dossier { text: string; count: number; values: number[]; lines: Map<string, string>; gaps: string[] }
+export interface Dossier {
+  text: string; count: number; values: number[];
+  /** 同一批出处带上单位量级:核对正文用它(严格比,不再七种倍率乱试) */
+  scaled: ScaledValue[];
+  lines: Map<string, string>; gaps: string[];
+}
+export { shortlineClaims, type ScaledValue };
 
 export function safeNote(v: unknown): string {
   const t = String(v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
@@ -195,6 +202,7 @@ const textNumbers = (t: string) => (t ? claimTokens(t).map((x) => x.n) : []);
 export function renderDossier(parts: Fetched[], date: string): Dossier {
   const out: string[] = [];
   const values: number[] = [];
+  const scaled: ScaledValue[] = [];
   const lines = new Map<string, string>();
   const gaps: string[] = [];
   let count = 0;
@@ -205,9 +213,10 @@ export function renderDossier(parts: Fetched[], date: string): Dossier {
     const seen = new Set<string>();
     for (const e of p.evidence) {
       count++;
-      if (typeof e.value === "number" && Number.isFinite(e.value)) values.push(e.value);
-      else values.push(...textNumbers(valueText(e)));
+      if (typeof e.value === "number" && Number.isFinite(e.value)) { values.push(e.value); scaled.push(scaledOfEvidence(e.value, e.unit)); }
+      else { values.push(...textNumbers(valueText(e))); scaled.push(...scaledOfText(valueText(e))); }
       values.push(...textNumbers(safeNote(e.record_key)), ...textNumbers(safeNote(e.note)));
+      scaled.push(...scaledOfText(safeNote(e.record_key)), ...scaledOfText(safeNote(e.note)));
       lines.set(e.id, evidenceLine(e));
       const k = `${e.field}\u0000${safeNote(e.note)}`;
       out.push(`- ${evidenceLine(e, { note: !seen.has(k), omitPeriod: date })}`);
@@ -215,12 +224,13 @@ export function renderDossier(parts: Fetched[], date: string): Dossier {
     }
   }
   values.push(...gaps.flatMap(textNumbers));
+  scaled.push(...gaps.flatMap(scaledOfText));
   let text = out.join("\n");
   if (text.length > MAX_DOSSIER) {
     text = `${text.slice(0, MAX_DOSSIER)}\n…(资料包过长已截断,后面的证据没进来)`;
     gaps.push(`资料包超过 ${MAX_DOSSIER} 字已截断,后面的证据没进这一段`);
   }
-  return { text, count, values, lines, gaps };
+  return { text, count, values, scaled, lines, gaps };
 }
 
 export async function fetchSource(ctx: ServiceContext, src: SourceDef, date: string, today: string, signal: AbortSignal): Promise<Fetched> {
@@ -252,8 +262,13 @@ async function fetchOne(ctx: ServiceContext, src: SourceDef, date: string, today
 // ---------------------------------------------------------------- 核对
 export interface Audit { total: number; bound: number; derived: number; loose: number; bad_math: { raw: string; stated: number; recomputed: number; percent: boolean }[] }
 
-export function auditText(text: string, known: number[]): Audit {
-  const a = auditNumbers(text, known, (line) => claimTokens(line), numberBound);
+/**
+ * 正文数字核对。🔴 用严格规则(见 review_numbers.ts):计数整数相等、万 / 亿不互换、正负号一致、全角和中文数字照样核。
+ * 只给数字(旧调用方)时按「单位不明」处理。
+ */
+export function auditText(text: string, known: readonly (number | ScaledValue)[]): Audit {
+  const pool: ScaledValue[] = known.map((k) => (typeof k === "number" ? { v: k, scale: null } : k));
+  const a = auditNumbers<ScaledValue, ShortlineClaim>(text, pool, shortlineClaims, () => false, strictBound);
   return {
     total: a.total, bound: a.bound, derived: a.derived, loose: a.loose.length,
     bad_math: a.badMath.slice(0, 20).map((c) => ({ raw: c.raw.slice(0, 200), stated: c.stated, recomputed: c.recomputed, percent: c.percent })),
@@ -439,7 +454,7 @@ async function runStage(s: Session, st: StageState, turn: TurnFn): Promise<void>
     }
     // 汇总段没有自己的资料包:数字和编号对照前面各段的资料包
     const pool_ = summary ? [...s.dossiers.values()] : [s.dossiers.get(st.id)!];
-    const values = pool_.flatMap((d) => d.values);
+    const values = pool_.flatMap((d) => d.scaled);
     const lines = new Map(pool_.flatMap((d) => [...d.lines]));
     const c = citationsOf(body, lines);
     st.text = body;

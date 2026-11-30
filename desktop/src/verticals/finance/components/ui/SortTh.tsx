@@ -33,7 +33,7 @@ export function ReorderToggle({ on, onToggle }: { on: boolean; onToggle: () => v
     <button type="button" onClick={onToggle} aria-pressed={on}
       title={on ? "排好了，退出调整" : "自己排持仓的先后（只记在这台电脑的浏览器里）"}
       className={cn("inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs",
-        on ? "border-primary/50 bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground")}>
+        on ? "border-line-strong bg-selected text-1" : "border-border text-muted-foreground hover:text-foreground")}>
       <ArrowUpDown className="h-3 w-3" />{on ? "完成" : "调整顺序"}
     </button>
   );
@@ -41,7 +41,7 @@ export function ReorderToggle({ on, onToggle }: { on: boolean; onToggle: () => v
 
 /** 一行的上移 / 下移 */
 export function MoveButtons({ name, first, last, onMove }: { name: string; first: boolean; last: boolean; onMove: (delta: -1 | 1) => void }) {
-  const btn = "rounded border border-border p-0.5 text-muted-foreground hover:border-primary/50 hover:text-primary disabled:opacity-25 disabled:hover:border-border disabled:hover:text-muted-foreground";
+  const btn = "rounded border border-border p-0.5 text-muted-foreground hover:border-line-strong hover:text-1 disabled:opacity-25 disabled:hover:border-border disabled:hover:text-muted-foreground";
   return (
     <span className="inline-flex shrink-0 gap-0.5">
       <button type="button" onClick={(e) => { e.stopPropagation(); onMove(-1); }} disabled={first} aria-label={`${name} 上移`} title="上移" className={btn}><ArrowUp className="h-3 w-3" /></button>

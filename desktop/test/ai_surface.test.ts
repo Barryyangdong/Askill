@@ -5,8 +5,9 @@ import test from "node:test";
 const read = (file: string) => fs.readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
 
 test("所有对话入口共用主题适配表面，普通数据卡不染色", () => {
+  // 首页对话（FinanceHomeAgent）随死代码首页删除；FinanceAiDock 只注入 Core 的 AiDock / AiConsole
   for (const file of ["core/ai/AiDock.tsx", "core/ai/AiConsole.tsx",
-    "verticals/finance/components/ui/FinanceAiDock.tsx", "verticals/finance/pages/Backtest.tsx",
+    "verticals/finance/pages/Backtest.tsx",
     "verticals/finance/pages/MyReports.tsx"]) assert.match(read(file), /ai-surface/, file);
   assert.match(read("core/ai/AiMessages.tsx"), /ai-composer/);
   assert.match(read("core/ai/AiMessages.tsx"), /ai-message-assistant/);
@@ -26,7 +27,7 @@ test("所有对话入口共用主题适配表面，普通数据卡不染色", ()
 
 test("侧栏只显示已接入的 AI，不再有 Agent 开关", () => {
   const layout = read("verticals/finance/components/layout/Layout.tsx");
-  assert.match(layout, /data-ai-identity className="mt-1\.5 space-y-0\.5"/);
+  assert.match(layout, /data-ai-identity className="mt-1\.5"/);
   assert.match(layout, /aiConnectionLabel\(aiRuntime\)/);
   assert.doesNotMatch(layout, /AgentToggle/);
   assert.equal(fs.existsSync(new URL("../src/verticals/finance/components/ui/AgentToggle.tsx", import.meta.url)), false);

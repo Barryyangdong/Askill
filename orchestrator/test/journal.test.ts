@@ -455,8 +455,9 @@ test("补记:新建、修改、删除;不收止损;要 A 股和有效日期", wi
   await assert.rejects(act(ctx, { action: "wipe" }), bad(/不认识的动作/));
 }));
 
-test("设置:费率四项一起存或一起改回默认;规矩可以只改一项;坏设置明说、不退回默认", withRoot(async (ctx) => {
-  await assert.rejects(act(ctx, { action: "settings", fees: { commission_rate: 0.0002 } }), bad(/四项都填/));
+test("设置:费率只存改过的项、可以一起改回默认;规矩可以只改一项;坏设置明说、不退回默认", withRoot(async (ctx) => {
+  await assert.rejects(act(ctx, { action: "settings", fees: { nope: 0.0002 } }), bad(/不认识的费率/));
+  await assert.rejects(act(ctx, { action: "settings", fees: { commission_rate: "x" } }), bad(/要是数字/));
   await assert.rejects(act(ctx, { action: "settings", fees: { ...DEFAULT_FEES, stamp_tax_rate: 0.5 } }), bad(/不像费率/));
   await assert.rejects(act(ctx, { action: "settings", rules: { max_positions: 2.5 } }), bad(/整数/));
   await assert.rejects(act(ctx, { action: "settings", rules: { max_unplanned_ratio: 1.5 } }), bad(/0 到 1/));
@@ -488,15 +489,14 @@ test("设置:费率四项一起存或一起改回默认;规矩可以只改一项
   assert.equal(v.settings.rules.max_positions, 3);
   assert.equal(v.settings.equity_base, null);
 
-  // 手改文件留下半套费率:不出数、明说,编辑框拿得到原样设置;存一套完整的就修好
+  // 手改文件留下不合规的费率:不出数、明说,编辑框拿得到原样设置;存一套完整的就修好
   const file = path.join(ctx.dataRoot, "ledger", "journal_settings.json");
   const doc = JSON.parse(fs.readFileSync(file, "utf8"));
-  doc.records[0].commission_rate = 0.0003;
+  doc.records[0].commission_rate = "0.0003";
   fs.writeFileSync(file, JSON.stringify(doc));
   const broken = await view(ctx);
   assert.equal(broken.available, false);
-  assert.match((broken as { reason: string }).reason, /四项都填/);
-  assert.equal(broken.settings.raw?.commission_rate, 0.0003);
+  assert.equal(broken.settings.raw?.commission_rate, "0.0003");
   await act(ctx, { action: "settings", fees });
   assert.equal((await view(ctx)).available, true);
 }));

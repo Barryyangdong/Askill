@@ -18,6 +18,7 @@ import path from "node:path";
 
 import { PROVIDER_ID_RE, apiCapabilityOf, apiVerificationOf, loadProviderProfile, providerUrlError, renamedProviderHint, type StructuredOutputMode } from "./providers.ts";
 import { loadProductConfig } from "./productConfig.ts";
+import { currentRequestIsRemote } from "./request_origin.ts";
 import type { LocalAgentId } from "./local_agent_runtime.ts";
 
 /** 界面传下来的那一份。字段名与开源版一致，便于上游页面直接复用。 */
@@ -131,7 +132,8 @@ export function resolveRuntimeProvider(
   const model = String(llm.model ?? "").trim();
   // 远程访问模式:页面里填的地址由拿到分享链接的人决定 —— 不许借后台去连这台机器自己或任何 IP 上的服务
   // (内网、云元数据)。只管页面传来的 baseURL;后台默认与模板自带的地址不经过这里。
-  if (base && baseEnv.VRA_REMOTE === "1") {
+  // 局域网客户端的请求也算(后台进程本身不是远程模式,见 request_origin.ts 的 currentRequestIsRemote)
+  if (base && (baseEnv.VRA_REMOTE === "1" || currentRequestIsRemote())) {
     const why = remotePageBaseUrlError(base);
     if (why) throw new RuntimeProviderError("remote_base_url_forbidden", why);
   }

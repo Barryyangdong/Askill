@@ -1,8 +1,7 @@
 import { WorkspaceJourney } from "@/components/WorkspaceJourney";
-import { JourneyLink } from "@/components/JourneyLink";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { CalendarDays, RefreshCw, RotateCcw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import type { PageTab } from "@/components/ui/PageTabs";
 import { Disclaimer } from "@/components/ui/Disclaimer";
@@ -23,6 +22,9 @@ import { StructureTab } from "@/shortline/StructureTab";
 import type { EmotionResult } from "@/shortline/types";
 import { navTitle } from "@/lib/nav";
 import { reviewNavigation } from "@/lib/reviewNavigation";
+import { usePageTradingDay } from "@/lib/tradingDay";
+import { ImmersiveEntry } from "@/immersive/entry";
+import { THEME_ROUTE } from "@/immersive/themeRoute";
 
 type Section = "today" | "themes" | "review" | "weekly" | "verify";
 type Tab = Section | "weekreview" | "market-report" | "history" | "samples" | "structure";
@@ -36,14 +38,13 @@ const STATISTICS: PageTab<Tab>[] = [
 ];
 const isTab = (v: string | undefined): v is Tab => v === "today" || v === "themes" || v === "verify"
   || REPORTS.some(option => option.key === v) || STATISTICS.some(option => option.key === v);
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /** 选的日子不能复盘:整页一句话说清,不在每一块里各报一遍 */
 function BadDay({ why, onReset }: { why: string; onReset: (() => void) | null }) {
   return (
     <div className="glass p-6 text-sm">
       <p role="status" className="font-medium">{why},这一天没有可复盘的盘面。</p>
-      <p className="mt-1 text-muted-foreground">换一个交易日再看{onReset && <>,或 <button type="button" onClick={onReset} className="text-primary underline-offset-2 hover:underline">回到默认的复盘日</button></>}。</p>
+      <p className="mt-1 text-muted-foreground">换一个交易日再看{onReset && <>,或 <button type="button" onClick={onReset} className="text-1 underline underline-offset-2">回到默认的复盘日</button></>}。</p>
     </div>
   );
 }
@@ -52,7 +53,8 @@ const ALL_LOADING: TodayPanels = { emotion: LOADING, facts: LOADING, themes: LOA
 
 /**
  * 情绪复盘:短线情绪的温度、钱亏在哪、钱在哪些题材。
- * 看哪一天由地址里的 `?date=` 说了算;不给就用后端算的业务日(盘中看上一个交易日,收盘后看当天)。
+ * 看哪一天、盘中还是收盘由全局交易日（顶栏交易日条，useTradingDay）说了算；它和地址里的 `?date=&mode=` 双向同步，旧链接照常用。
+ * 跟着「最新」时不带日期去取，用后端算的业务日（盘中看上一个交易日，收盘后看当天）。
  * 🔴 屏上的日期一律用后端回来的那天,不用浏览器本地"今天"。
  */
 export function Shortline() {
@@ -67,19 +69,21 @@ export function Shortline() {
     if (origin?.source === 'inbox-message' && typeof origin.key === 'string') navigate(-1);
     else navigate('/inbox');
   };
-  // Date changes start a new workspace; no previous-day panels or generated text flash.
-  return <>{params.get('reminder') && <p role="note" className="mb-3 text-sm">{params.get('reminder')==='premarket'?`提醒日 ${params.get('reminderDay')??'未记录'}；前一交易日样本 ${requested}`:`收盘摘要业务日 ${requested}；此页展示历史情绪，完整摘要请返回原消息。`} <button type="button" onClick={backToInbox} className="text-primary underline">返回提醒</button></p>}<ReviewWorkspace key={requested && ISO_DAY.test(requested) ? requested : 'default'} /></>;
+  // 换日子不再整页重挂：盘面按日重取、丢弃旧日结果（useMarketReview），表头按序号只认最后一次
+  return <>{params.get('reminder') && <p role="note" className="mb-3 text-sm">{params.get('reminder')==='premarket'?`提醒日 ${params.get('reminderDay')??'未记录'}；前一交易日样本 ${requested}`:`收盘摘要业务日 ${requested}；此页展示历史情绪，完整摘要请返回原消息。`} <button type="button" onClick={backToInbox} className="text-primary underline">返回提醒</button></p>}<ReviewWorkspace /></>;
 }
 function ReviewWorkspace() {
   const { tab: rawTab } = useParams();
   const tab: Tab = isTab(rawTab) ? rawTab : "today";
   const navigate = useNavigate();
   const location = useLocation();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
+  const td = usePageTradingDay();
   const reports = REPORTS.some(option => option.key === tab);
   const statistics = STATISTICS.some(option => option.key === tab);
-  const picked = params.get("date");
-  const date = picked && ISO_DAY.test(picked) ? picked : undefined;
+  // 跟着最新 → 不带日期（后端默认复盘日）；钉了某天 → 那天
+  const date = td.pinned ? td.date : undefined;
+  const live = td.mode === "intraday" && !date;
 
   const [head, setHead] = useState<DayHead | null>(null);
   const [defaultDay, setDefaultDay] = useState<string | null>(null);
@@ -151,15 +155,8 @@ function ReviewWorkspace() {
     setRefreshNonce((n) => n + 1);
   };
 
-  const setDate = (d: string | null) => setParams((prev) => {
-    const next = new URLSearchParams(prev);
-    if (d) next.set("date", d); else next.delete("date");
-    next.delete("sampleDate");
-    // A manual date choice leaves the original reminder's context.
-    next.delete("reminder");
-    next.delete("reminderDay");
-    return next;
-  });
+  // 回到默认复盘日：交给全局交易日（顺带清掉 sampleDate / 提醒上下文，见 paramsForTradingDay）
+  const resetDay = () => td.goLatest();
   const pickTab = (t: Tab, focusVerifyPlan = false, theme?: string) => {
     if (t === tab) return;
     const { to, replace, state } = reviewNavigation(t === "today" ? "/shortline" : `/shortline/${t}`, params.toString(), location.state,
@@ -174,16 +171,7 @@ function ReviewWorkspace() {
   const marketReady = !date || Boolean(day);
   const themeView = tab === "themes";
   const reviewActions = <>
-    {day && <JourneyLink to={`/watch/intraday?date=${encodeURIComponent(day)}`} className="rounded border border-border px-2.5 py-1 text-xs text-primary hover:bg-primary/5">同日盘中</JourneyLink>}
-    <label className="inline-flex items-center gap-1.5 rounded border border-border/60 px-2 py-1 text-xs text-muted-foreground">
-      <CalendarDays className="h-3.5 w-3.5" />
-      <span>复盘日</span>
-      <input type="date" aria-label="复盘日" value={date ?? day ?? ""} max={defaultDay ?? undefined}
-        onChange={(ev) => setDate(ev.target.value || null)} className="bg-transparent text-foreground outline-none" />
-    </label>
-    {date && <button type="button" onClick={() => setDate(null)}
-      className="inline-flex items-center gap-1 rounded border border-border/60 px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
-      title="回到默认的复盘日" aria-label="回到默认复盘日"><RotateCcw className="h-3.5 w-3.5" />{!themeView && "回到默认"}</button>}
+    {/* 日期、「同日盘中」「回到默认」已由顶栏交易日条接管（◀ ▶ / 盘中｜收盘 / 最新） */}
     <button type="button" onClick={refresh} disabled={busy}
       className="inline-flex items-center gap-1 rounded border border-border/60 px-2 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
       aria-label="刷新" title="重新取当前分页"><RefreshCw className={cn("h-3.5 w-3.5", busy && "animate-spin")} />{!themeView && "刷新"}</button>
@@ -193,15 +181,19 @@ function ReviewWorkspace() {
     <div className={themeView ? "theme-review-page" : undefined}>
       {themeView ? <header className="theme-review-toolbar">
         <h1>题材</h1>
-        <div className="theme-review-actions">{reviewActions}</div>
+        <div className="theme-review-actions">
+          {viewProps && !bad && !noDay && new URLSearchParams(location.search).get("themeView") !== "manage" && <ImmersiveEntry route={THEME_ROUTE} group="题材" description="题材看板（全屏）"
+            title="全屏看板：总览 / 轮动 / 详情 / 消息 4 个场景，←/→ 切换，J/K 换题材，空格自动巡航" />}
+          {reviewActions}
+        </div>
       </header> : <>
         <WorkspaceJourney date={day} />
         <PageHeader title={navTitle(tab === "today" ? "/shortline" : `/shortline/${tab}`)} subtitle={headBusy && !day ? "正在确定复盘日…" : !date ? ctx?.review_reason : undefined} actions={reviewActions} />
       </>}
 
       {head?.contextError && !noDay && (
-        <p className="mb-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          没拿到交易日历:{head.contextError}。{date ? "按你选的日期去取。" : "选一个日期再看。"}
+        <p className="mb-3 text-xs alert-error">
+          没拿到交易日历:{head.contextError}。{date ? "按你选的日期去取。" : "在顶栏交易日条上选一个日期再看。"}
         </p>
       )}
       {(reports || statistics) && (
@@ -211,11 +203,12 @@ function ReviewWorkspace() {
         </div>
       )}
 
-      {bad ? <BadDay why={bad} onReset={date ? () => setDate(null) : null} />
-        : noDay ? <p role="status" className="glass p-6 text-sm text-muted-foreground">没拿到复盘日({noDay}),先不取数。选一个日期再看,或点右上角刷新重试。</p>
-        : tab === "today" && marketReady ? <ReviewBoard day={day} date={date} recentDay={defaultDay} panels={panels}
-            refreshNonce={refreshNonce} onThemes={tag => pickTab("themes", false, tag)} onVerify={() => pickTab("verify", true)} />
-        : tab === "market-report" && marketReady ? <MarketInterpretation day={date} recentDay={defaultDay} refreshNonce={refreshNonce} />
+      {bad ? <BadDay why={bad} onReset={date ? resetDay : null} />
+        : noDay ? <p role="status" className="glass p-6 text-sm text-muted-foreground">没拿到复盘日({noDay}),先不取数。在顶栏交易日条上选一个日期再看,或点右上角刷新重试。</p>
+        : tab === "today" && marketReady ? <ReviewBoard day={day} date={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} panels={panels}
+            refreshNonce={refreshNonce} onThemes={tag => pickTab("themes", false, tag)} onVerify={() => pickTab("verify", true)}
+            actions={<ImmersiveEntry />} />
+        : tab === "market-report" && marketReady ? <MarketInterpretation day={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} refreshNonce={refreshNonce} />
         : !viewProps ? <p role="status" className="glass p-6 text-sm text-muted-foreground">正在确定复盘日…</p>
         : tab === "themes" ? <ThemeWorkspace key={day} {...viewProps} />
         : tab === "review" ? <ReviewTab key={day} {...viewProps} />

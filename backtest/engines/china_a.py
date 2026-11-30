@@ -4,17 +4,27 @@ Market rules:
   - T+1: cannot sell shares bought today
   - No short selling for retail investors
   - Ordinary-session limits: main board ±10%, ChiNext/STAR ±20%, Beijing ±30%
-  - ChiNext before 2020-08-24: ±10%; historical ST / IPO exceptions not modelled
+  - ChiNext before 2020-08-24: ±10% (ST ±5%)
+  - Main-board ST: ±5% before 2026-07-06 (bar column ``is_st`` from baostock isST)
+  - IPO: no band for the first 5 trading days on STAR, ChiNext (listed from
+    2020-08-24) and main board (listed from 2023-04-10); BSE day 1 no band;
+    older main-board / ChiNext listings day 1 +44% / −36% (bar columns
+    ``ipo_yyyymmdd`` / ``listing_day``). Listing day unknown inside the first two
+    weeks → conservatively no fill.
   - Minimum lot: 100 shares (odd lots can only be sold, not bought)
   - Commission: ¥5 minimum, 0.025% bilateral
-  - Stamp tax: 0.05% sell-side only
-  - Transfer fee: 0.001% bilateral
+  - Stamp tax / transfer fee: by trade date from datasources/cn_equity_fees.json
+    (stamp tax 0.1% sell-only from 2008-09-19, 0.05% from 2023-08-28;
+    transfer fee 0.002% from 2015-08-01, 0.001% from 2022-04-29, bilateral)
 """
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from functools import lru_cache
+from pathlib import Path
 from typing import Optional
 
 import pandas as pd
@@ -28,8 +38,8 @@ class ChinaAEngine(BaseEngine):
     Config keys:
       - commission_rate: default 0.00025 (万2.5)
       - commission_min: default 5.0 (RMB)
-      - stamp_tax: default 0.0005 (万5, sell-only)
-      - transfer_fee: default 0.00001 (万0.1)
+      - stamp_tax: sell-side rate; omitted = by trade date (fee schedule JSON)
+      - transfer_fee: bilateral rate; omitted = by trade date (fee schedule JSON)
       - slippage: default 0.001
     """
 
@@ -38,8 +48,9 @@ class ChinaAEngine(BaseEngine):
         super().__init__(config)
         self.commission_rate: float = config.get("commission_rate", 0.00025)
         self.commission_min: float = config.get("commission_min", 5.0)
-        self.stamp_tax: float = config.get("stamp_tax", 0.0005)
-        self.transfer_fee: float = config.get("transfer_fee", 0.00001)
+        # 显式填了才固定;没填(None)按成交日期查 datasources/cn_equity_fees.json
+        self.stamp_tax: Optional[float] = config.get("stamp_tax")
+        self.transfer_fee: Optional[float] = config.get("transfer_fee")
         self.slippage_rate: float = config.get("slippage", 0.001)
 
     def can_execute(self, symbol: str, direction: int, bar: pd.Series) -> bool:
@@ -62,7 +73,12 @@ class ChinaAEngine(BaseEngine):
             return False
 
         # 3. Price limits, tested at execution time (see _blocked_by_limit).
-        if _blocked_by_limit(self, symbol, direction, bar, _price_limit(symbol, _bar_date(bar))):
+        band = _band_for(symbol, bar)
+        if band == "unknown":
+            return False          # 上市头几天、数不清是第几个交易日:不知道有没有涨跌幅,保守不成交
+        if band is None:
+            return True           # 新股上市前几日不设涨跌幅
+        if _blocked_by_limit(self, symbol, direction, bar, band[0], limit_down=band[1]):
             return False
 
         return True
@@ -74,7 +90,10 @@ class ChinaAEngine(BaseEngine):
             return reason
         if self._bought_today(symbol, bar):
             return "最后一天才买入，按 T+1 当天不能卖"
-        if _closes_at_limit_down(self, symbol, bar, _price_limit(symbol, _bar_date(bar))):
+        band = _band_for(symbol, bar)
+        if band == "unknown":
+            return "最后一天在新股上市头几天、涨跌幅制度不明，保守按卖不出去处理"
+        if band is not None and _closes_at_limit_down(self, symbol, bar, band[1]):
             return "最后一天收盘跌停，卖不出去"
         return None
 
@@ -114,11 +133,15 @@ class ChinaAEngine(BaseEngine):
         notional = size * price
         # Commission: 万2.5, min ¥5
         comm = max(notional * self.commission_rate, self.commission_min)
-        # Transfer fee: 万0.1 bilateral
-        comm += notional * self.transfer_fee
-        # Stamp tax: 万5 sell-only
+        ts = getattr(self, "_bar_ts", None)
+        rates = fee_rates_on(pd.Timestamp(ts).date() if ts is not None else None)
+        # Transfer fee: bilateral, by trade date unless configured
+        comm += notional * (self.transfer_fee if self.transfer_fee is not None else rates["transfer_fee"])
+        # Stamp tax: sell-only since 2008-09-19 (bilateral before), by trade date unless configured
         if not is_open:
-            comm += notional * self.stamp_tax
+            comm += notional * (self.stamp_tax if self.stamp_tax is not None else rates["stamp_tax_sell"])
+        elif self.stamp_tax is None:
+            comm += notional * rates["stamp_tax_buy"]
         return comm
 
     def apply_slippage(self, price: float, direction: int) -> float:
@@ -127,6 +150,33 @@ class ChinaAEngine(BaseEngine):
 
 
 # ── Helpers ──
+
+FEE_SCHEDULE_PATH = Path(__file__).resolve().parents[2] / "datasources" / "cn_equity_fees.json"
+
+
+@lru_cache(maxsize=1)
+def _fee_schedule() -> dict:
+    return json.loads(FEE_SCHEDULE_PATH.read_text(encoding="utf-8"))
+
+
+def _rule_on(schedule: list, day: Optional[date]) -> dict:
+    """生效日不晚于 day 的最后一条;早于第一条按第一条(表里写明未建模);没日期按最新一条。"""
+    if day is None:
+        return schedule[-1]
+    hit = schedule[0]
+    for rule in schedule:
+        if date.fromisoformat(rule["since"]) <= day:
+            hit = rule
+    return hit
+
+
+def fee_rates_on(day: Optional[date]) -> dict:
+    """某个成交日的法定税费率(印花税买 / 卖、过户费),来自 datasources/cn_equity_fees.json。"""
+    table = _fee_schedule()
+    stamp = _rule_on(table["stamp_tax"]["schedule"], day)
+    transfer = _rule_on(table["transfer_fee"]["schedule"], day)
+    return {"stamp_tax_buy": float(stamp["buy"]), "stamp_tax_sell": float(stamp["sell"]),
+            "transfer_fee": float(transfer["sell"])}
 
 
 def _bar_date(bar: pd.Series):
@@ -153,6 +203,7 @@ def _blocked_by_limit(
     bar: pd.Series,
     limit: float,
     position_direction: int | None = None,
+    limit_down: float | None = None,
 ) -> bool:
     """Whether a price-limit band blocks a fill on this bar.
 
@@ -178,6 +229,9 @@ def _blocked_by_limit(
             position being closed: 1 closes a long (a sell, blocked at the
             lower band), -1 closes a short (a buy, blocked at the upper band).
             Defaults to a long close, which is the cash-equity case.
+        limit_down: Lower half-width when the band is asymmetric (A-share
+            old-rule IPO day 1: +44% / −36%). Defaults to ``limit``. The
+            approximate adjusted-scale fallback stays symmetric on ``limit``.
 
     Returns:
         True when the band blocks the fill. False when it does not, and also
@@ -186,7 +240,7 @@ def _blocked_by_limit(
     """
     fill_direction = -(position_direction or 1) if direction == 0 else direction
     buying = direction == 1 or (direction == 0 and position_direction == -1)
-    exact = _exchange_band(bar, limit)
+    exact = _exchange_band(bar, limit, limit_down)
     if exact is not None:
         raw_open, lower, upper = exact
         fill = engine.prospective_fill_price(bar, fill_direction)
@@ -254,7 +308,7 @@ def _cent(value: Decimal) -> float:
     return float(value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
-def _exchange_band(bar: pd.Series, limit: float) -> Optional[tuple[float, float, float]]:
+def _exchange_band(bar: pd.Series, limit: float, limit_down: Optional[float] = None) -> Optional[tuple[float, float, float]]:
     """Return (unadjusted open, limit-down, limit-up) by the exchange rule.
 
     SSE / SZSE / BSE price the band as the unadjusted previous close times
@@ -270,27 +324,84 @@ def _exchange_band(bar: pd.Series, limit: float) -> Optional[tuple[float, float,
         raw_open = float(bar["raw_open"])
         pre = Decimal(str(float(bar["raw_pre_close"])))
         step = Decimal(str(float(limit)))
+        down = Decimal(str(float(limit_down))) if limit_down is not None else step
     except (KeyError, TypeError, ValueError, InvalidOperation):
         return None
-    if not (raw_open > 0) or not pre.is_finite() or pre <= 0 or not step.is_finite() or step <= 0:
+    if not (raw_open > 0) or not pre.is_finite() or pre <= 0 or not step.is_finite() or step <= 0 or not down.is_finite() or down <= 0:
         return None
-    return raw_open, _cent(pre * (1 - step)), _cent(pre * (1 + step))
+    return raw_open, _cent(pre * (1 - down)), _cent(pre * (1 + step))
 
 
-def _price_limit(symbol: str, trading_day: date | None = None) -> float:
+#: 主板 ST 由 5% 改为 10% 的施行日(2026 年修订版交易规则),与取数层 sources/shortline.py 的 ST_10PCT_FROM 同值(有测试守着)
+ST_10PCT_FROM = date(2026, 7, 6)
+#: 主板新股实行注册制、上市前 5 日不设涨跌幅的起始日
+MAIN_BOARD_REG_FROM = date(2023, 4, 10)
+#: 新股上市后多少个自然日内、数不清是第几个交易日时保守不成交(5 个交易日跨长假最多约两周)
+IPO_UNKNOWN_DAYS = 14
+
+
+def _code_of(symbol: str) -> str:
+    return symbol.split(".")[0] if "." in symbol else symbol
+
+
+def _bar_flag(bar: pd.Series, key: str) -> Optional[float]:
+    v = bar.get(key) if hasattr(bar, "get") else None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return None if f != f else f
+
+
+def _band_for(symbol: str, bar: pd.Series):
+    """这根 bar 的涨跌幅:(上限, 下限) / None = 不设涨跌幅 / "unknown" = 上市头几天、数不清第几天。
+
+    bar 上有 ``is_st``(baostock isST,当天的 ST 状态)、``ipo_yyyymmdd`` / ``listing_day``(上市日、上市后第几个交易日)
+    时按它们判;没有这些列时与原来一样按板块的普通涨跌幅。
+    """
+    day = _bar_date(bar)
+    code = _code_of(symbol)
+    st = _bar_flag(bar, "is_st") == 1.0
+    ordinary = _price_limit(symbol, day, is_st=st)
+    ymd = _bar_flag(bar, "ipo_yyyymmdd")
+    try:
+        ipo = date(int(ymd) // 10000, int(ymd) // 100 % 100, int(ymd) % 100) if ymd else None
+    except ValueError:
+        ipo = None
+    if ipo is None or day is None:
+        return (ordinary, ordinary)
+    n = _bar_flag(bar, "listing_day")
+    if n is None:
+        return "unknown" if 0 <= (day - ipo).days <= IPO_UNKNOWN_DAYS else (ordinary, ordinary)
+    if code.startswith(("688", "689")):
+        return None if n <= 5 else (ordinary, ordinary)
+    if code.startswith(("43", "83", "87", "88", "92")):
+        return None if n <= 1 else (ordinary, ordinary)
+    registration = ipo >= date(2020, 8, 24) if code.startswith("30") else ipo >= MAIN_BOARD_REG_FROM
+    if registration:
+        return None if n <= 5 else (ordinary, ordinary)
+    return (0.44, 0.36) if n <= 1 else (ordinary, ordinary)
+
+
+def _price_limit(symbol: str, trading_day: date | None = None, is_st: bool = False) -> float:
     """Determine price limit based on board.
 
     Args:
         symbol: Stock code (e.g. 300001.SZ, 688001.SH, 000001.SZ).
+        is_st: The stock is ST on ``trading_day`` (main board: 5% before 2026-07-06;
+            ChiNext: 5% before the 2020-08-24 reform, 20% after).
 
     Returns:
         Ordinary-session limit. Missing date uses current ordinary-board rules;
-        production bars carry dates. ST and IPO exceptions are disclosed, not inferred.
+        production bars carry dates. IPO exceptions are handled by ``_band_for``.
     """
-    code = symbol.split(".")[0] if "." in symbol else symbol
+    code = _code_of(symbol)
     # SZSE code table: 300000–309799 shares. Match all accepted ChiNext prefixes.
     if code.startswith("30"):
-        return 0.10 if trading_day is not None and trading_day < date(2020, 8, 24) else 0.20
+        # 2020-08-24 创业板改革以前按深交所主板口径:普通 ±10%,ST / *ST ±5%(深交所交易规则 3.3.9);改革后一律 ±20%
+        if trading_day is not None and trading_day < date(2020, 8, 24):
+            return 0.05 if is_st else 0.10
+        return 0.20
     if code.startswith(("688", "689")):
         return 0.20
     # Old and new BSE stock codes; pre-BSE history is rejected by the loader.
@@ -298,5 +409,7 @@ def _price_limit(symbol: str, trading_day: date | None = None) -> float:
         if trading_day is not None and trading_day < date(2021, 11, 15):
             raise ValueError("北交所 2021-11-15 之前的精选层/新三板交易规则未建模")
         return 0.30
-    # Main board: ±10%
+    # Main board: ±10%; ST ±5% before 2026-07-06
+    if is_st and trading_day is not None and trading_day < ST_10PCT_FROM:
+        return 0.05
     return 0.10

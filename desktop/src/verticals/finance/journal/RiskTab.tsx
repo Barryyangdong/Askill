@@ -10,6 +10,7 @@ import {
 } from "@/lib/journal";
 import { BTN_GHOST, Notes, Panel, Tile } from "./bits";
 import { EquityBaseEditor, RulesEditor, type Act } from "./forms";
+import { Notice } from "@/components/ui/Notice";
 
 type Ready = Extract<JournalView, { available: true }>;
 const pctOf = (v: number | null | undefined) => (typeof v === "number" ? `账户 ${v}%` : undefined);
@@ -21,7 +22,7 @@ function AtRiskPanel({ a, settings, hide, act }: { a: AtRisk; settings: JournalS
   if (!a.available) {
     return (
       <Panel title="按计划止损估算的在险资金" hint={hint}>
-        <p className="text-[12px] text-muted-foreground">{a.reason}。</p>
+        <p className="text-xs text-muted-foreground">{a.reason}。</p>
         <EquityBaseEditor value={settings.equity_base} hide={hide} hint={null} act={act} />
       </Panel>
     );
@@ -34,20 +35,20 @@ function AtRiskPanel({ a, settings, hide, act }: { a: AtRisk; settings: JournalS
         <Tile k="占用本金(元)" v={hideIf(hide, money(a.total_capital))} sub={pctOf(a.capital_of_equity_pct)} />
         <Tile k="没写止损" v={`${a.unbounded_count} 笔`} cls={a.unbounded_count > 0 ? "text-warning" : undefined} />
       </div>
-      {a.unbounded_note && <p className="mt-3 rounded-lg bg-warning/10 px-3 py-2 text-[11px] leading-relaxed text-warning">{maskJournalText(a.unbounded_note, hide)}</p>}
+      {a.unbounded_note && <p className="mt-3 rounded-lg bg-warning/10 px-3 py-2 text-micro leading-relaxed text-warning">{maskJournalText(a.unbounded_note, hide)}</p>}
       {a.over_position_limit && (
-        <p className="mt-2 text-[12px] text-warning">在场 {a.over_position_limit.actual} 只,超过你自己写的上限 {a.over_position_limit.limit} 只。</p>
+        <p className="mt-2 text-xs text-warning">在场 {a.over_position_limit.actual} 只,超过你自己写的上限 {a.over_position_limit.limit} 只。</p>
       )}
       {!!a.over_per_trade_limit?.length && (
-        <p className="mt-1 text-[12px] text-warning">
+        <p className="mt-1 text-xs text-warning">
           单笔在险超过你的上限({a.rules.max_loss_per_trade_pct}%):{a.over_per_trade_limit.map((o) => `${o.name || o.code} ${o.pct_of_equity}%`).join("、")}
         </p>
       )}
       <div className="mt-3"><EquityBaseEditor value={a.equity_base} hide={hide} hint={a.equity_base_hint} act={act} /></div>
       <div className="mt-3 overflow-x-auto">
-        <table className="w-full min-w-[560px] text-[12px] tabular-nums">
+        <table className="w-full min-w-[560px] text-xs tabular-nums">
           <thead>
-            <tr className="border-b border-border text-[11px] text-muted-foreground">
+            <tr className="border-b border-border text-micro text-muted-foreground">
               {["买入日", "标的", "股数", "成本", "计划止损", "在险(元)"].map((h, i) => (
                 <th key={h} className={cn("px-2 py-1.5 font-normal", i < 2 ? "text-left" : "text-right")}>{h}</th>
               ))}
@@ -57,16 +58,16 @@ function AtRiskPanel({ a, settings, hide, act }: { a: AtRisk; settings: JournalS
             {a.positions.map((p) => (
               <tr key={p.key} className="border-b border-border/40 last:border-0">
                 <td className="px-2 py-1.5 text-muted-foreground">{p.date}</td>
-                <td className="px-2 py-1.5">{p.name || p.symbol}{p.name && p.name !== p.symbol && <span className="ml-1 text-[10px] text-muted-foreground">{p.symbol}</span>}</td>
+                <td className="px-2 py-1.5">{p.name || p.symbol}{p.name && p.name !== p.symbol && <span className="ml-1 text-micro text-muted-foreground">{p.symbol}</span>}</td>
                 <td className="px-2 py-1.5 text-right">{hideIf(hide, sharesText(p.shares))}</td>
                 <td className="px-2 py-1.5 text-right">{hideIf(hide, priceText(p.avg_cost))}</td>
                 <td className={cn("px-2 py-1.5 text-right", !p.bounded && "text-warning")}>
                   {p.planned_stop === null ? "没写" : hideIf(hide, priceText(p.planned_stop))}
-                  {p.plan_late && <span className="ml-1 text-[10px] text-warning">事后补</span>}
+                  {p.plan_late && <span className="ml-1 text-micro text-warning">事后补</span>}
                 </td>
-                <td className={cn("px-2 py-1.5 text-right font-semibold", p.bounded ? "text-success" : "text-warning")}>
+                <td className={cn("px-2 py-1.5 text-right font-semibold", p.bounded ? "text-2" : "text-warning")}>
                   {p.at_risk === null ? "不知道" : minus(p.at_risk, hide)}
-                  {p.at_risk_pct !== null && <span className="ml-1 text-[10px] font-normal opacity-70">−{p.at_risk_pct}%</span>}
+                  {p.at_risk_pct !== null && <span className="ml-1 text-micro font-normal opacity-70">−{p.at_risk_pct}%</span>}
                 </td>
               </tr>
             ))}
@@ -81,7 +82,7 @@ function EquityPanel({ eq, hide }: { eq: Equity; hide: boolean }) {
   const palette = usePalette();
   const option = useMemo(() => (eq.available ? equityChart(eq.points, palette, hide) : null), [eq, palette, hide]);
   if (!eq.available) {
-    return <Panel title="权益曲线的形状" hint="累计赚多少没什么信息量;要看回撤多深、多久没创新高、盈利是不是靠少数几笔。"><p className="text-[12px] text-muted-foreground">{eq.reason}。</p></Panel>;
+    return <Panel title="权益曲线的形状" hint="累计赚多少没什么信息量;要看回撤多深、多久没创新高、盈利是不是靠少数几笔。"><p className="text-xs text-muted-foreground">{eq.reason}。</p></Panel>;
   }
   const onlyBest = eq.net_without_best1 < 0 && eq.net_pnl > 0;
   return (
@@ -93,16 +94,16 @@ function EquityPanel({ eq, hide }: { eq: Equity; hide: boolean }) {
         <Tile k="Profit Factor" v={eq.profit_factor === null ? "—" : String(eq.profit_factor)} sub={`胜率 ${ratePct(eq.win_rate)} · 盈亏比 ${eq.payoff_ratio ?? "—"}`} />
       </div>
       {hide
-        ? <p className="mt-3 text-[12px] text-muted-foreground">隐私模式下不画曲线:曲线的高低就是每笔盈亏的大小。</p>
+        ? <p className="mt-3 text-xs text-muted-foreground">隐私模式下不画曲线:曲线的高低就是每笔盈亏的大小。</p>
         : option && <div className="mt-3"><EChart option={option} height={240} /></div>}
-      <p className="mt-3 border-t border-border pt-2.5 text-[12px] tabular-nums">
+      <p className="mt-3 border-t border-border pt-2.5 text-xs tabular-nums">
         <span className="text-muted-foreground">去掉最好 1 笔:</span>
         <b className={tone(eq.net_without_best1)}>{hideIf(hide, moneySigned(eq.net_without_best1))}</b>
         <span className="mx-2 text-muted-foreground">·</span>
         <span className="text-muted-foreground">去掉最好 3 笔:</span>
         <b className={tone(eq.net_without_best3)}>{hideIf(hide, moneySigned(eq.net_without_best3))}</b>
-        {onlyBest && <span className="ml-2 text-[11px] text-warning">⚠️ 去掉最好那一笔就是亏的</span>}
-        <span className="ml-2 text-[11px] text-muted-foreground/80">最长连亏 {eq.worst_losing_streak} 笔 · 最差一笔 {hideIf(hide, moneySigned(eq.worst_trade))}</span>
+        {onlyBest && <Notice as="span" className="ml-2 inline-flex text-micro text-2">去掉最好那一笔就是亏的</Notice>}
+        <span className="ml-2 text-micro text-2">最长连亏 {eq.worst_losing_streak} 笔 · 最差一笔 {hideIf(hide, moneySigned(eq.worst_trade))}</span>
       </p>
     </Panel>
   );
@@ -111,7 +112,7 @@ function EquityPanel({ eq, hide }: { eq: Equity; hide: boolean }) {
 const WINDOWS = ["10", "20", "50"] as const;
 
 function RollingPanel({ r, hide }: { r: Rolling; hide: boolean }) {
-  if (!r.available) return <Panel title="最近还在状态上吗" hint="终身统计会把最近的退化藏起来。"><p className="text-[12px] text-muted-foreground">{r.reason}。</p></Panel>;
+  if (!r.available) return <Panel title="最近还在状态上吗" hint="终身统计会把最近的退化藏起来。"><p className="text-xs text-muted-foreground">{r.reason}。</p></Panel>;
   const cols = WINDOWS.map((k) => r.windows[k]);
   const ROWS: { label: string; get: (w?: WindowStats) => string; toneBy?: (w?: WindowStats) => number | null | undefined; title?: string }[] = [
     { label: "笔数", get: (w) => (w ? String(w.trades) : "—") },
@@ -125,9 +126,9 @@ function RollingPanel({ r, hide }: { r: Rolling; hide: boolean }) {
   return (
     <Panel title="最近还在状态上吗" hint={r.note}>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[440px] text-[12px] tabular-nums">
+        <table className="w-full min-w-[440px] text-xs tabular-nums">
           <thead>
-            <tr className="border-b border-border text-[11px] text-muted-foreground">
+            <tr className="border-b border-border text-micro text-muted-foreground">
               <th className="py-1.5 pr-3 text-left font-normal"><span className="sr-only">指标</span></th>
               <th className="px-2 py-1.5 text-right font-normal">终身</th>
               {cols.map((w, i) => (
@@ -141,19 +142,19 @@ function RollingPanel({ r, hide }: { r: Rolling; hide: boolean }) {
                 <td className="py-1.5 pr-3 text-muted-foreground" title={row.title}>{row.label}</td>
                 <td className={cn("px-2 py-1.5 text-right font-semibold", row.toneBy && tone(row.toneBy(r.lifetime)))}>{row.get(r.lifetime)}</td>
                 {cols.map((w, i) => (
-                  <td key={WINDOWS[i]} className={cn("px-2 py-1.5 text-right", w?.enough ? cn("font-semibold", row.toneBy && tone(row.toneBy(w))) : "text-muted-foreground/60")}>{row.get(w)}</td>
+                  <td key={WINDOWS[i]} className={cn("px-2 py-1.5 text-right", w?.enough ? cn("font-semibold", row.toneBy && tone(row.toneBy(w))) : "text-3")}>{row.get(w)}</td>
                 ))}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      {cols.some((w) => w && !w.enough) && <p className="mt-2 text-[11px] text-warning">* 交易笔数还不够这个窗口,数字只是「目前全部」,别当成这个尺度上验证过。</p>}
+      {cols.some((w) => w && !w.enough) && <p className="mt-2 text-micro text-warning">* 交易笔数还不够这个窗口,数字只是「目前全部」,别当成这个尺度上验证过。</p>}
       {typeof drift === "number" && (
-        <p className="mt-2 text-[12px] text-muted-foreground">
+        <p className="mt-2 text-xs text-muted-foreground">
           近 10 笔胜率比终身{drift >= 0 ? "高" : "低"} <b className={tone(drift)}>{Math.round(Math.abs(drift) * 100)} 个百分点</b>
           {typeof r.profit_factor_drift === "number" && `,Profit Factor 差 ${r.profit_factor_drift > 0 ? "+" : ""}${r.profit_factor_drift}`}
-          <span className="ml-1 text-[11px] opacity-70">(你自己的历史统计,不是对下一笔的预测)</span>
+          <span className="ml-1 text-micro opacity-70">(你自己的历史统计,不是对下一笔的预测)</span>
         </p>
       )}
     </Panel>
@@ -161,7 +162,7 @@ function RollingPanel({ r, hide }: { r: Rolling; hide: boolean }) {
 }
 
 function DisciplinePanel({ d, hide }: { d: Discipline; hide: boolean }) {
-  if (!d.available) return <Panel title="纪律值多少钱" hint="如果删掉所有「计划外」交易,账户会是什么样。"><p className="text-[12px] text-muted-foreground">{d.reason}。</p></Panel>;
+  if (!d.available) return <Panel title="纪律值多少钱" hint="如果删掉所有「计划外」交易,账户会是什么样。"><p className="text-xs text-muted-foreground">{d.reason}。</p></Panel>;
   const w = d.what_if_only_planned;
   const rows: [string, typeof d.planned][] = [["按计划", d.planned], ["计划外", d.unplanned], ["没标", d.untagged]];
   return (
@@ -176,9 +177,9 @@ function DisciplinePanel({ d, hide }: { d: Discipline; hide: boolean }) {
         </div>
       )}
       <div className="mt-3 overflow-x-auto">
-        <table className="w-full min-w-[380px] text-[12px] tabular-nums">
+        <table className="w-full min-w-[380px] text-xs tabular-nums">
           <thead>
-            <tr className="border-b border-border text-[11px] text-muted-foreground">
+            <tr className="border-b border-border text-micro text-muted-foreground">
               {["", "笔数", "胜率", "平均每笔", "净盈亏(元)"].map((h, i) => <th key={i} className={cn("px-2 py-1.5 font-normal", i ? "text-right" : "text-left")}>{h}</th>)}
             </tr>
           </thead>
@@ -212,30 +213,30 @@ function RulesPanel({ vi, settings, hide, act }: { vi: Violations; settings: Jou
         </button>
       )}>
       {editing && <div className="mb-3"><RulesEditor settings={settings} act={act} onDone={() => setEditing(false)} /></div>}
-      <p className="mb-2 text-[11px] text-muted-foreground">
+      <p className="mb-2 text-micro text-muted-foreground">
         现在的规矩:{(Object.keys(settings.rules) as RuleKey[]).map((k) => `${settings.labels.rules[k]} ${ruleValueText(k, settings.rules[k])}`).join(" · ")}
       </p>
       <Notes kind="warn" items={statuses.map(([k, s]) => `${label(k)}没法完整核对:${s.replace(/^unavailable[::]?/, "")}`)} />
-      {!vi.available ? <p className="text-[12px] text-muted-foreground">{vi.reason}。</p>
+      {!vi.available ? <p className="text-xs text-muted-foreground">{vi.reason}。</p>
         : vi.violation_count === 0 ? (
-          <p className="mt-1 text-[12px] text-muted-foreground">{statuses.length ? "查得到的范围内没有违反;上面没法核对的规矩不能算通过。" : "查过的规矩都没有违反记录。"}</p>
+          <p className="mt-1 text-xs text-muted-foreground">{statuses.length ? "查得到的范围内没有违反;上面没法核对的规矩不能算通过。" : "查过的规矩都没有违反记录。"}</p>
         ) : (
           <div className="mt-1 max-h-60 space-y-1 overflow-y-auto">
             {vi.violations.map((v, i) => (
-              <div key={`${v.date}-${v.rule}-${i}`} className="flex flex-wrap items-center gap-2 text-[12px] tabular-nums">
+              <div key={`${v.date}-${v.rule}-${i}`} className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
                 <span className="w-20 shrink-0 text-muted-foreground">{v.date}</span>
-                <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-semibold text-warning">{v.label}</span>
+                <span className="rounded bg-warning/15 px-1.5 py-0.5 text-micro font-semibold text-warning">{v.label}</span>
                 <span className="text-muted-foreground">{violationText(v, hide)}</span>
-                <span className="text-[10px] text-muted-foreground/70">(你的上限 {ruleValueText(v.rule, v.limit)})</span>
+                <span className="text-micro text-3">(你的上限 {ruleValueText(v.rule, v.limit)})</span>
               </div>
             ))}
           </div>
         )}
       {vi.available && vi.after_loss_streak.trades > 0 && (
-        <p className="mt-3 border-t border-border pt-2.5 text-[12px] text-muted-foreground">
+        <p className="mt-3 border-t border-border pt-2.5 text-xs text-muted-foreground">
           你连亏 {vi.after_loss_streak.threshold} 笔后又做了 <b className="text-foreground">{vi.after_loss_streak.trades}</b> 笔,
           平均 <b className={tone(vi.after_loss_streak.avg_pct)}>{pctSigned(vi.after_loss_streak.avg_pct)}</b>,胜率 <b className="text-foreground">{ratePct(vi.after_loss_streak.win_rate)}</b>
-          <span className="ml-1 text-[11px] opacity-70">(你自己的历史,不是建议)</span>
+          <span className="ml-1 text-micro opacity-70">(你自己的历史,不是建议)</span>
         </p>
       )}
     </Panel>

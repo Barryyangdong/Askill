@@ -4,7 +4,6 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { HOME_FEATURE_GROUPS } from "../../desktop/src/verticals/finance/lib/homeFeatures.ts";
 import { NAV_SECTIONS, sectionPages } from "../../desktop/src/verticals/finance/lib/nav.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -144,30 +143,16 @@ test("个股深挖只有一个入口、多空辩论是研究工具下单独一�
   assert.match(item, /run\.status/); assert.match(item, /run\.started_at/);
 });
 
-test("首页 Agent 是可发送的真实对话区,不是装饰输入框", () => {
-  const homeSrc = fs.readFileSync(path.join(FINANCE, "pages", "Home.tsx"), "utf8");
+test("AI 侧栏是可发送的真实对话区,不是装饰输入框(首页对话已随死代码首页删除)", () => {
+  // 2026-11 交互骨架：死代码首页（pages/Home.tsx、FinanceHomeAgent）删除，AI 只走顶栏按钮 + 非模态侧栏
+  assert.ok(!fs.existsSync(path.join(FINANCE, "pages", "Home.tsx")), "死代码首页不应复活");
   const dockSrc = fs.readFileSync(path.join(FINANCE, "components", "ui", "FinanceAiDock.tsx"), "utf8");
   const layoutSrc = fs.readFileSync(path.join(FINANCE, "components", "layout", "Layout.tsx"), "utf8");
   const llmSrc = fs.readFileSync(path.join(FINANCE, "lib", "llm.ts"), "utf8");
 
-  assert.match(homeSrc, /<FinanceHomeAgent\s*\/>/,
-    "首页对话可用性必须读取全局 AI 运行状态，不能另开一套后端回落判定");
-  const homeAgent = dockSrc.slice(
-    dockSrc.indexOf("export function FinanceHomeAgent"),
-    dockSrc.indexOf("export function FinanceAiConsole"),
-  );
-  assert.match(homeAgent, /FinanceHomeAgent\(\)/);
-  assert.match(homeAgent, /const configured = runtime\.status === "ok"/);
-  assert.match(homeAgent, /useAiChat\("home-agent",\s*sendTurn\)/);
-  assert.match(homeAgent, /!configured[\s\S]*<AiMessages[\s\S]*<AiComposer/);
-  assert.match(homeAgent, /onPick=\{\(text\) => \{ setDraft\(text\);/,
-    "首页任务模板应先填入输入框，不能点击后立刻冒充已执行");
-  assert.match(homeAgent, /value=\{draft\}[\s\S]*onValueChange=\{setDraft\}/,
-    "预填任务必须允许用户把‘这家公司 / 这个行业’改成真实名称");
-  assert.match(homeAgent, /onSend=\{\(text\) => void chat\.submit\(text\)\}/);
-  assert.match(homeAgent, /onClick=\{chat\.clear\}/);
+  assert.doesNotMatch(dockSrc, /export function FinanceHomeAgent/);
   assert.match(dockSrc, /backend\.chat\(message, session, signal(?:, undefined, onProgress)?\)/,
-    "首页 submit 必须最终接到真实后端对话接口");
+    "侧栏 submit 必须最终接到真实后端对话接口");
   assert.match(dockSrc, /FinanceAiConsole[\s\S]*configured=\{runtime\.status === "ok"\}/);
   assert.match(dockSrc, /FinanceAiDock[\s\S]*configured=\{runtime\.status === "ok"\}/);
   const hasLlmBlock = llmSrc.slice(llmSrc.indexOf("export function hasLlm"), llmSrc.indexOf("export function loadLlm"));
@@ -184,8 +169,10 @@ test("全局 AI 来源在品牌区、对话面板与模型页三处口径一致�
   const dockSrc = fs.readFileSync(path.join(FINANCE, "components", "ui", "FinanceAiDock.tsx"), "utf8");
   const settingsSrc = fs.readFileSync(path.join(FINANCE, "pages", "Settings.tsx"), "utf8");
 
-  // 侧栏小字从 brand.ts 取(VA 与上游 VR 只在 brand.ts 不同)
-  assert.match(layoutSrc, /\{PRODUCT_TAGLINE\}/);
+  // 品牌小字从 brand.ts 取(VA 与上游 VR 只在 brand.ts 不同)。全局去噪后它从侧栏挪到了 设置 → 关于,
+  // 侧栏只留 AI 来源一行;两处都不许把小字写死
+  assert.match(settingsSrc, /\{PRODUCT_TAGLINE\}/);
+  for (const src of [layoutSrc, settingsSrc]) assert.doesNotMatch(src, /短线研究工作台/);
   assert.match(fs.readFileSync(path.join(FINANCE, "lib", "brand.ts"), "utf8"), /PRODUCT_TAGLINE = "短线研究工作台"/);
   assert.match(layoutSrc, /aiConnectionLabel\(aiRuntime\)/);
   const connectionSrc = fs.readFileSync(path.join(FINANCE, "lib", "aiConnection.ts"), "utf8");
@@ -197,7 +184,10 @@ test("全局 AI 来源在品牌区、对话面板与模型页三处口径一致�
       `${name} 里还有 Agent 开关或普通对话的文案`);
   }
   assert.match(dockSrc, /研究助手/);
-  assert.match(dockSrc, /trigger: "问 Agent"/);
+  // 入口在去噪时改成克制的文字按钮「AI ⌘J」;面板里的接入状态和品牌区读同一个来源名(aiSourceName),不写死
+  assert.match(dockSrc, /trigger: "AI"/);
+  assert.match(dockSrc, /已接入 \$\{aiSourceName\(runtime\.config\.source\.provider\)\}/);
+  assert.match(connectionSrc, /已接入AI：\$\{aiSourceName\(runtime\.config\.source\.provider\)\}/);
   assert.match(settingsSrc, /一、连接 AI/);
   assert.match(settingsSrc, /二、接入后能做什么/);
   assert.match(settingsSrc, /等待连接 AI/, "未配置时不能冒充已经选中了某个运行时");
@@ -221,9 +211,10 @@ test("产品能力与密钥文案不许超过代码实际做到的范围", () =>
     `快速复盘段不许承诺实际没有执行的工具或校验:${quickReview}`);
 
   const runtimeBlock = settingsSrc.slice(settingsSrc.indexOf("const runtimeState"), settingsSrc.indexOf("return (", settingsSrc.indexOf("const runtimeState")));
-  assert.match(runtimeBlock, /info\s*\?\s*\{\s*label:\s*"本地 API 已连接"/);
+  // 「✓ 」是去掉绿色以后的状态符号(不只靠颜色表达状态),不是额外的能力承诺
+  assert.match(runtimeBlock, /info\s*\?\s*\{\s*label:\s*"(?:✓ )?本地 API 已连接"/);
   assert.match(runtimeBlock, /err\s*\?\s*\{\s*label:\s*"本地 API 未连接"/);
-  assert.ok(!/label:\s*"(?!本地 API )[^"\n]*已连接"/.test(runtimeBlock),
+  assert.ok(!/label:\s*"(?!(?:✓ )?本地 API )[^"\n]*已连接"/.test(runtimeBlock),
     `运行状态只能证明本地 API 连通:${runtimeBlock}`);
 
   const zhSecurity = readme.slice(readme.indexOf("## 安全与隐私"), readme.indexOf("## 开发与测试"));

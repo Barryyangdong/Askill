@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import sys
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -61,6 +62,61 @@ _GLOBAL_LAYOUT = {
 _NOT_IN_GLOBAL = ("limit_up", "limit_down", "vol_ratio", "pe_static", "amplitude_pct")
 
 
+# 🔴 A 股字段按固定下标取,上游插一个字段就会把别的值静默当成涨停价 / 昨收(审查 D #9)。逐条做不变量检查:
+#    涨跌停价 = 前收 ×(1 ± 限幅)四舍五入到分(限幅 5 / 10 / 20 / 30%,主板老新股首日 +44% / −36%);最高 ≥ 最低、现价在高低之间。
+#    对不上的标 field_anomaly、相关字段置空;一批(≥ 10 条)里超过 20% 的票涨跌停价对不上,判定字段布局变了,整批的涨跌停价都不用。
+#    ⚠️ 注册制新股上市前 5 日无涨跌幅限制,腾讯那时给什么值没实测过:这类票会被标异常、涨跌停价置空(宁可不给,不给错的)。
+#    样本太少(自选只有几只)时一只异常就占 25%:少于 LAYOUT_MIN_SAMPLE 条只逐只标记,除非每一只都对不上。
+#    场内基金(ETF / LOF)的价格是 3 位小数,涨跌停价按厘核对。
+_LIMIT_BANDS = ((0.05, 0.05), (0.10, 0.10), (0.20, 0.20), (0.30, 0.30), (0.44, 0.36))
+LAYOUT_SUSPECT_SHARE = 0.2
+LAYOUT_MIN_SAMPLE = 10
+_FUND_PREFIXES = ("15", "16", "18", "50", "51", "52", "56", "58")
+
+
+def _cent(v: Decimal, scale: int = 100) -> int:
+    return int((v * scale).quantize(Decimal("1"), ROUND_HALF_UP))
+
+
+def _is_fund(q: dict) -> bool:
+    code = str(q.get("query") or "")[-6:]
+    return code.startswith(_FUND_PREFIXES)
+
+
+def _cn_field_problems(q: dict) -> list:
+    """一条 A 股行情的字段一致性问题:limit = 涨跌停价对不上前收;hl = 高低价 / 现价自相矛盾。"""
+    bad = []
+    lc, up, dn = q.get("last_close"), q.get("limit_up"), q.get("limit_down")
+    if lc and up and dn and lc > 0 and up > 0 and dn > 0:
+        scale = 1000 if _is_fund(q) else 100
+        pc, u, d = Decimal(str(lc)), round(up * scale), round(dn * scale)
+        if not any(_cent(pc * (1 + Decimal(str(a))), scale) == u and _cent(pc * (1 - Decimal(str(b))), scale) == d for a, b in _LIMIT_BANDS):
+            bad.append("limit")
+    hi, lo, px = q.get("high"), q.get("low"), q.get("price")
+    if hi and lo and hi > 0 and lo > 0 and (hi < lo or (px and px > 0 and not lo - 1e-6 <= px <= hi + 1e-6)):
+        bad.append("hl")
+    return bad
+
+
+def _check_cn_batch(rows: list) -> None:
+    """对一批 A 股行情做字段一致性检查,就地标 field_anomaly、置空对不上的涨跌停价。"""
+    checked = [q for q in rows if q.get("last_close") and q.get("limit_up") and q.get("limit_down")]
+    flagged = 0
+    for q in rows:
+        bad = _cn_field_problems(q)
+        if bad:
+            q["field_anomaly"] = bad
+            if "limit" in bad:
+                flagged += 1
+                q["limit_up"] = q["limit_down"] = None
+    many = len(checked) >= LAYOUT_MIN_SAMPLE and flagged / len(checked) > LAYOUT_SUSPECT_SHARE
+    every = 3 <= len(checked) == flagged
+    if many or every:
+        for q in rows:
+            q["limit_up"] = q["limit_down"] = None
+            q["field_anomaly"] = sorted(set(q.get("field_anomaly") or []) | {"layout"})
+
+
 def tencent_quotes(codes) -> dict:
     """批量行情:{入参写法: {name, price, last_close, open, change_pct, high, low, amount_wan, turnover_pct, pe_ttm, pb, mcap_yi, float_mcap_yi, limit_up, limit_down, vol_ratio, pe_static, quote_time, is_stale, stale_reason?}}
 
@@ -77,6 +133,7 @@ def tencent_quotes(codes) -> dict:
     r = http_get("https://qt.gtimg.cn/q=" + ",".join(prefixed), headers=_HDR, timeout=10, encoding="gbk", ext="txt")
     r.raise_for_status()
     result: dict = {}
+    cn_rows: list = []
     for line in r.text.strip().split(";"):
         if not line.strip() or "=" not in line or '"' not in line:
             continue
@@ -94,6 +151,8 @@ def tencent_quotes(codes) -> dict:
             q["turnover_pct"] = _opt(vals, layout["turnover_pct"])
             for k in _NOT_IN_GLOBAL:
                 q[k] = None
+        else:
+            cn_rows.append(q)
         # 成交额 / 现价 / 昨收任一缺失:判断不了,不标僵尸(未知 ≠ 停牌)
         q["is_stale"] = bool(q["amount_wan"] == 0 and q["price"] is not None and q["price"] == q["last_close"] and q["price"] > 0)
         if q["is_stale"] and key[2:4] in ("43", "83", "87"):
@@ -101,6 +160,7 @@ def tencent_quotes(codes) -> dict:
         elif q["is_stale"]:
             q["stale_reason"] = "成交量为 0(停牌 / 未开盘 / 废码),报价非当日真实成交"
         result[code] = q
+    _check_cn_batch(cn_rows)
     return result
 
 

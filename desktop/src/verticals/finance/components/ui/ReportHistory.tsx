@@ -28,7 +28,7 @@ export function ReportHistory({ kind, notes, onChange, renderContent }: { kind: 
     <section className="space-y-3 pt-2">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <div className="flex items-center gap-2 text-sm font-semibold"><History className="h-4 w-4 text-primary" /> {kind}记录</div>
+          <div className="flex items-center gap-2 text-sm font-semibold"><History className="h-4 w-4 text-3" /> {kind}记录</div>
           <p className="mt-1 text-xs text-muted-foreground">完整报告保存在本地，可搜索、展开和长期回看。</p>
         </div>
         <label className="relative w-full sm:w-64">
@@ -37,7 +37,7 @@ export function ReportHistory({ kind, notes, onChange, renderContent }: { kind: 
             className="w-full rounded-xl border border-border/70 bg-background/55 py-2 pl-9 pr-3 text-xs outline-none focus:border-primary/60" />
         </label>
       </div>
-      {error && <p className="text-xs text-destructive">{error}</p>}
+      {error && <p className="text-xs text-destructive err-icon">{error}</p>}
       {rows.length === 0 ? (
         <GlassCard className="py-9 text-center text-sm text-muted-foreground">
           {query ? "没有匹配的记录。" : `完成一次${kind}后，报告会自动出现在这里。`}
@@ -52,14 +52,14 @@ export function ReportHistory({ kind, notes, onChange, renderContent }: { kind: 
                   <button onClick={() => setOpenId(open ? null : n.id)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
                     {open ? <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />}
                     <span className="min-w-0 flex-1 truncate text-sm font-medium">{shown(n.title)}</span>
-                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground/70">{stamp(n.ts)}</span>
+                    <span className="shrink-0 font-mono text-micro text-3">{stamp(n.ts)}</span>
                   </button>
                   <button disabled={deleting === n.id} onClick={async () => {
                     setDeleting(n.id); setError("");
                     try { onChange(await deleteNote(n.id)); }
                     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
                     finally { setDeleting(null); }
-                  }} className="text-muted-foreground/60 hover:text-destructive disabled:opacity-40" title="删除这份记录">
+                  }} className="text-3 hover:text-destructive disabled:opacity-40" title="删除这份记录">
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>

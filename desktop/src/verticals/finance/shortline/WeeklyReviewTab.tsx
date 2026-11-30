@@ -62,19 +62,19 @@ export function weekTrades(rows: JournalRow[], from: string, to: string): WeekTr
 export function MyWeekCard({ view, from, to, hide }: { view: JournalView | null; from: string; to: string; hide: boolean }) {
   const head = (
     <p className="mb-2 flex flex-wrap items-baseline gap-x-2 text-sm font-semibold">
-      <span className="inline-flex items-center gap-1.5"><BookOpenCheck className="h-4 w-4 text-primary" /> 本周我的交易</span>
-      <span className="text-[11px] font-normal text-muted-foreground">{md(from)} 到 {md(to)} · 只在本机算、只在这里显示,不发给 AI</span>
+      <span className="inline-flex items-center gap-1.5"><BookOpenCheck className="h-4 w-4 text-3" /> 本周我的交易</span>
+      <span className="text-micro font-normal text-muted-foreground">{md(from)} 到 {md(to)} · 只在本机算、只在这里显示,不发给 AI</span>
     </p>
   );
-  if (!view) return <div className="glass p-4">{head}<p className="text-[12px] text-muted-foreground">交易日志读取中…</p></div>;
-  if (!view.available) return <div className="glass p-4">{head}<p className="text-[12px] text-muted-foreground">交易日志暂时算不了:{view.reason}</p></div>;
+  if (!view) return <div className="glass p-4">{head}<p className="text-xs text-muted-foreground">交易日志读取中…</p></div>;
+  if (!view.available) return <div className="glass p-4">{head}<p className="text-xs text-muted-foreground">交易日志暂时算不了:{view.reason}</p></div>;
   const w = weekTrades(safeArray<JournalRow>(view.rows), from, to);
   const done = w.closed + w.manual;
   return (
     <div className="glass p-4">
       {head}
-      {!done && !w.opened ? <p className="text-[12px] text-muted-foreground">这一周没有卖光的交易,也没有新开的。</p> : (
-        <ul className="space-y-1 text-[12px]">
+      {!done && !w.opened ? <p className="text-xs text-muted-foreground">这一周没有卖光的交易,也没有新开的。</p> : (
+        <ul className="space-y-1 text-xs">
           {done > 0 && (
             <li>
               卖光 <b>{w.closed}</b> 笔{w.manual ? <>、补记 <b>{w.manual}</b> 笔</> : null}:赚 <b className="text-danger">{w.win}</b> · 亏 <b className="text-success">{w.loss}</b>
@@ -86,7 +86,7 @@ export function MyWeekCard({ view, from, to, hide }: { view: JournalView | null;
           {w.opened > 0 && <li className="text-muted-foreground">这一周新开 {w.opened} 笔(含还没卖完的)</li>}
         </ul>
       )}
-      <Link context={{date:to}} to="/journal" className="mt-2 inline-block text-[12px] text-primary">去交易日志看明细 →</Link>
+      <Link context={{date:to}} to="/journal" className="mt-2 inline-block text-xs text-primary">去交易日志看明细 →</Link>
     </div>
   );
 }
@@ -110,11 +110,11 @@ export function WeeklyBody({ v }: { v: Shown }) {
   const parts = v.stages.filter((s) => s.id !== "summary");
   return (
     <div className="space-y-3">
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-micro text-muted-foreground">
         {[v.ai && `${v.ai} 写`, v.when, v.days.length ? `算进来的交易日 ${v.days.map(md).join("、")}` : ""].filter(Boolean).join(" · ")}
       </p>
       {v.settled === false && (
-        <p role="status" className="text-[12px] text-warning">写的时候 {v.date} 还没收盘,那天的数字后来可能变了;收盘后可以再写一版。</p>
+        <p role="status" className="text-xs text-warning">写的时候 {v.date} 还没收盘,那天的数字后来可能变了;收盘后可以再写一版。</p>
       )}
       <div className="grid gap-3 md:grid-cols-2">
         {summary && <StageCard s={summary} wide />}
@@ -170,31 +170,31 @@ export function WeeklyReviewView({ r, onChanged, myWeek, pick: pickProp, onPick 
         <div className="flex flex-wrap items-center gap-2">
           {running ? (
             <>
-              <span role="status" className="inline-flex items-center gap-1.5 text-[13px] text-primary">
+              <span role="status" className="inline-flex items-center gap-1.5 text-sm text-1">
                 <Loader2 className="h-4 w-4 animate-spin" />
                 正在写 {running.stages.filter((s) => s.status !== "pending" && s.status !== "running").length}/{running.stages.length} 段
               </span>
               <button type="button" onClick={stop} disabled={busy}
-                className="inline-flex items-center gap-1 rounded border border-border px-2.5 py-1 text-[12px] hover:bg-muted disabled:opacity-40">
+                className="inline-flex items-center gap-1 rounded border border-border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-40">
                 <Square className="h-3 w-3" /> 停止
               </button>
             </>
           ) : (
             <button type="button" onClick={start} disabled={busy}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-[13px] font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-40">
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-sm font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-40">
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <NotebookPen className="h-4 w-4" />}
               {versions.length ? "再写一版" : `让 AI 写 ${md(r.week_start)} 这一周的周报`}
             </button>
           )}
         </div>
         {needConfig && (
-          <div className="mt-3 flex items-center gap-2 rounded-lg border border-warning/30 bg-warning/5 p-3 text-sm text-muted-foreground">
+          <div className="mt-3 flex items-center gap-2 text-sm text-muted-foreground alert-warn">
             <AlertCircle className="h-4 w-4 shrink-0 text-warning" />
             还没有接入 AI。<Link context={{date:r.date}} to="/settings" className="text-primary">先接入 AI</Link>,之后一键出周报。
           </div>
         )}
-        {err && <p role="alert" className="mt-3 text-[12px] text-destructive">{err}</p>}
-        {!running && lastUnsaved && <p role="status" className="mt-2 text-[12px] text-warning">{lastUnsaved}</p>}
+        {err && <p role="alert" className="mt-3 text-xs text-destructive err-icon">{err}</p>}
+        {!running && lastUnsaved && <p role="status" className="mt-2 text-xs text-warning">{lastUnsaved}</p>}
       </Section>
 
       {myWeek}
@@ -207,7 +207,7 @@ export function WeeklyReviewView({ r, onChanged, myWeek, pick: pickProp, onPick 
                 <span className="text-muted-foreground">这一周写过 {versions.length} 版:</span>
                 {versions.map((x, i) => (
                   <button key={x.id} type="button" aria-pressed={x.id === shown.id} onClick={() => setPick(x.id)}
-                    className={cn("rounded-md border border-border/60 px-2 py-0.5 tabular-nums", x.id === shown.id ? "bg-primary/15 font-medium text-primary" : "text-muted-foreground hover:text-foreground")}>
+                    className={cn("rounded-md border border-border/60 px-2 py-0.5 tabular-nums", x.id === shown.id ? "bg-selected font-medium text-1" : "text-muted-foreground hover:text-foreground")}>
                     截至 {md(x.date)} · {clock(x.finished_at || x.created_at)}{i === 0 ? "(最新)" : ""}
                   </button>
                 ))}

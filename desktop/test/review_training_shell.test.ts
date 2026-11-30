@@ -21,7 +21,8 @@ test('已收盘与历史盘面共用目录顺序，天梯和次日验证各有�
       const html = r.html(() => createElement(MemoryRouter, {}, createElement(AiPageProvider, {}, createElement(ReviewBoard, {
         date: fixture.date, day: fixture.date, recentDay, panels, refreshNonce: 0, onThemes() {}, onVerify() {},
       }))), {});
-      assert.deepEqual(Array.from(html.matchAll(/<a[^>]+href="#review-([^"]+)"[^>]*>/g), m => m[1]).slice(0, 6), ids);
+      // 目录 = 吸顶条里的章节导航（页头指标带里「最高连板」那格另有一个跳天梯的链接，不算目录）
+      assert.deepEqual(Array.from(html.matchAll(/<a[^>]+href="#review-([^"]+)"[^>]+data-nav="[^"]+"[^>]*>/g), m => m[1]), ids);
       assert.deepEqual(Array.from(html.matchAll(/<section[^>]+id="review-([^"]+)"[^>]+aria-labelledby="review-heading-/g), m => m[1]), ids);
       const chapters = html.split(/<section[^>]+aria-labelledby="review-heading-[^"]+"[^>]*>/);
       assert.match(chapters[3], /id="review-ladder"/);
@@ -52,6 +53,8 @@ const tick=async()=>{for(let i=0;i<5;i++)await Promise.resolve();};
 function nodes(x:any):any[]{if(!x)return [];if(Array.isArray(x))return x.flatMap(nodes);if(typeof x!=='object')return [];return [x,...nodes(x.props?.children),...nodes(x.props?.actions)];}
 function words(x:any):string{if(x==null)return '';if(Array.isArray(x))return x.map(words).join(' ');if(typeof x==='object')return words(x.props?.children);return String(x);}
 
+// 页面从全局交易日读日期（lib/tradingDay.ts usePageTradingDay，地址 ?date= 优先）；这里按地址模拟
+const pageTradingDay=(params:URLSearchParams)=>({'@/lib/tradingDay':{usePageTradingDay:()=>{const d=params.get('date');return {date:d??'2026-11-16',pinned:!!d,isLatest:!d,mode:'close',latest:'2026-11-16',goLatest(){}};}}});
 test('复盘页头只保留日期，页内统计和报告切换仍保留来源上下文',async()=>{
  let params=new URLSearchParams('symbol=600001&returnTo=%2Fworkbench%3Fsymbol%3D600001');
  let destination:any; let tab='history';
@@ -59,11 +62,13 @@ test('复盘页头只保留日期，页内统计和报告切换仍保留来源�
   'react-router-dom':{useLocation:()=>({state:null}),useNavigate:()=>(to:any)=>{destination=to;},useParams:()=>({tab}),useSearchParams:()=>[params,(update:any)=>{params=update(params);}]},
   '@/shortline/api':{LOADING:{state:'loading'},badDayReason:()=>null,loadEmotion:async()=>({head:{day:'2026-11-16',context:{review_date:'2026-11-16',review_reason:'盘中查看上一交易日'}},defaultDay:'2026-11-16',emotion:{state:'done',result:null}})},
   '@/lib/nav':{navTitle}, '@/lib/reviewNavigation':{reviewNavigation},
+ ...pageTradingDay(params),
  });
  const Workspace=nodes(h.render(h.exports.Shortline)).find(n=>typeof n.type==='function')!.type;
  h.render(Workspace);await tick();const tree=h.render(Workspace);
  const header=nodes(tree).find(n=>n.props?.title==='历史与统计');assert.ok(header);assert.equal(header.props.subtitle,'盘中查看上一交易日');assert.equal(header.props.description,undefined);
- const inputs=nodes(tree).filter(n=>n.type==='input'&&n.props.type==='date');assert.equal(inputs.length,1);assert.equal(inputs[0].props.value,'2026-11-16');
+ // 2026-11：日期框由顶栏交易日条接管，页头只留刷新
+ const inputs=nodes(tree).filter(n=>n.type==='input'&&n.props.type==='date');assert.equal(inputs.length,0);
  assert.ok(!nodes(tree).some(n=>n.props?.label==='复盘工作区'));
  const stats=nodes(tree).find(n=>n.props?.label==='统计视图')!;
  assert.deepEqual(Array.from(stats.props.options,(t:any)=>t.key),['weekly','history','samples','structure']);
@@ -73,9 +78,10 @@ test('复盘页头只保留日期，页内统计和报告切换仍保留来源�
  assert.equal(ai.props.value,'weekreview');
  assert.deepEqual(Array.from(ai.props.options,(t:any)=>t.key),['review','market-report','weekreview']);
  assert.ok(nodes(tree).some(n=>n.props?.date==='2026-11-16'));
- assert.ok(nodes(tree).some(n=>n.props?.to==='/watch/intraday?date=2026-11-16'));
+ // 「同日盘中」链接删掉：顶栏交易日条的 盘中｜收盘 接管
+ assert.ok(!nodes(tree).some(n=>n.props?.to==='/watch/intraday?date=2026-11-16'));
  assert.doesNotMatch(words(tree),/查看事实 →|默认看|复盘日 2026-11-16/);
- inputs[0].props.onChange({target:{value:'2026-11-13'}});assert.equal(params.get('date'),'2026-11-13');assert.equal(params.get('symbol'),'600001');assert.equal(params.get('returnTo'),'/workbench?symbol=600001');h.dispose();
+ assert.equal(params.get('symbol'),'600001');assert.equal(params.get('returnTo'),'/workbench?symbol=600001');h.dispose();
 });
 test('默认盘面在首屏即挂载，直接打开历史链接时先校验所选日期', async () => {
   await withRenderer(async r => {

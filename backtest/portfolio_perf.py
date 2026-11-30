@@ -113,7 +113,8 @@ def _real_day(s: str) -> bool:
 
 def trade_of(r: Dict[str, Any]) -> Dict[str, Any]:
     return {
-        "id": _str(r.get("id")), "symbol": _str(r.get("symbol")), "name": _str(r.get("name")), "type": _str(r.get("type")),
+        "id": _str(r.get("id")), "symbol": _str(r.get("symbol")), "name": _str(r.get("name")), "account": _str(r.get("account")),
+        "type": _str(r.get("type")),
         "date": _str(r.get("date")), "shares": _num(r.get("shares")), "price": _num(r.get("price")), "fee": _num(r.get("fee")),
         "amount": _num(r.get("amount")), "ratio": _num(r.get("ratio")), "created_at": _str(r.get("created_at")),
     }
@@ -157,12 +158,37 @@ def replay_key(t: Dict[str, Any]) -> Tuple[str, int, str, str]:
     return (t["date"], 0 if t["type"] == "split" else 1, t["created_at"], t["id"])
 
 
+def sell_account_for(n: float, holders: List[Tuple[str, float]]):
+    """没写账户的卖出记到哪一本(与编排器 ``sellAccountFor`` 相同):返回账户名,或 ("why", 原因)。"""
+    own = next((v for a, v in holders if not a), None)
+    if own is not None and own >= n - EPS:
+        return ""
+    named = [(a, v) for a, v in holders if a and v > EPS]
+    if len(named) == 1:
+        return named[0][0]
+    if len(named) > 1:
+        names = "、".join(a for a, _ in named)
+        return ("why", f"卖出没写账户,有多个账户({names})持有这只票,请在这笔卖出里写明账户")
+    return ""
+
+
+def buy_account_for(holders: List[Tuple[str, float]]) -> str:
+    """没写账户的买入记到哪一本(与编排器 ``buyAccountFor`` 相同)。"""
+    if next((v for a, v in holders if not a), 0.0) > EPS:
+        return ""
+    named = [a for a, v in holders if a and v > EPS]
+    return named[0] if len(named) == 1 else ""
+
+
 def replay(trades: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, str]], Dict[str, float]]:
     """按顺序重放股数：返回 (参与计算的流水、跳过的流水和原因、最后每只持有多少股)。
 
     只管股数，不管成本 —— 收益率要的是每天持有多少、哪天进出多少钱；成本法只影响盈亏，不影响这里。
+    按（账户, 代码）分别重放（与编排器 ``replayTrades`` 相同）：A 账户的股不能在 B 账户卖；
+    没写账户的送转对这只票的每个账户都生效;没写账户的买卖按 buy_account_for / sell_account_for 归户。
+    返回的持有股数按代码合计。
     """
-    held: Dict[str, float] = {}
+    held: Dict[Tuple[str, str], float] = {}
     valid: List[Dict[str, Any]] = []
     skipped: List[Dict[str, str]] = []
     for t in sorted(trades, key=replay_key):
@@ -170,22 +196,41 @@ def replay(trades: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dic
         if bad:
             skipped.append({"id": t["id"], "symbol": t["symbol"], "why": bad})
             continue
-        h = held.get(t["symbol"], 0.0)
+        account = t.get("account", "")
         kind = t["type"]
+        if not account and kind in ("opening", "buy", "sell"):
+            holders = [(k[0], v) for k, v in held.items() if k[1] == t["symbol"]]
+            if kind == "sell":
+                pick = sell_account_for(t["shares"], holders)
+                if isinstance(pick, tuple):
+                    skipped.append({"id": t["id"], "symbol": t["symbol"], "why": pick[1]})
+                    continue
+                account = pick
+            else:
+                account = buy_account_for(holders)
+        key = (account, t["symbol"])
+        h = held.get(key, 0.0)
         if kind in ("opening", "buy"):
-            held[t["symbol"]] = (0.0 if h <= EPS else h) + t["shares"]
+            held[key] = (0.0 if h <= EPS else h) + t["shares"]
         elif kind == "sell":
             if t["shares"] > h + EPS:
                 skipped.append({"id": t["id"], "symbol": t["symbol"],
                                 "why": f"卖出 {_js(t['shares'])} 股,超过当时持有的 {_js(_round4(h))} 股(之前的买入或送转可能没录)"})
                 continue
             rest = h - t["shares"]
-            held[t["symbol"]] = 0.0 if rest <= EPS else rest
+            held[key] = 0.0 if rest <= EPS else rest
         elif kind == "split":
             # 空仓时也照收、不改股数：港美股要靠它把拆股前的价格还原（卖光后拆股、之后又买回）
-            held[t["symbol"]] = 0.0 if h <= EPS else h * t["ratio"]
+            keys = [k for k in held if k[1] == t["symbol"]] if not account else [key]
+            for k in keys or [key]:
+                v = held.get(k, 0.0)
+                held[k] = 0.0 if v <= EPS else v * t["ratio"]
         valid.append(t)
-    return valid, skipped, {s: v for s, v in held.items() if v > EPS}
+    total: Dict[str, float] = {}
+    for (_acct, sym), v in held.items():
+        if v > EPS:
+            total[sym] = total.get(sym, 0.0) + v
+    return valid, skipped, total
 
 
 # ---------------------------------------------------------------- 收益率:纯计算

@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { HelpCircle } from "lucide-react";
 import { plain } from "./format";
+import { isImeComposing } from "../../../core/lib/hotkeys";
 
 /** 「口径」小按钮:点开说明这个数到底怎么算的(分母是谁、算不算平盘…)。Esc 或点空白处关掉。移植自 Vibe AStock */
 export function Caliber({ text }: { text: string }) {
@@ -9,7 +10,7 @@ export function Caliber({ text }: { text: string }) {
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !isImeComposing(e)) setOpen(false); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
@@ -22,7 +23,7 @@ export function Caliber({ text }: { text: string }) {
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         title="这个数怎么算的"
-        className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-medium text-muted-foreground/70 transition-colors hover:bg-muted hover:text-foreground"
+        className="flex items-center gap-0.5 rounded px-1 py-0.5 text-micro font-medium text-3 transition-colors hover:bg-muted hover:text-foreground"
       >
         <HelpCircle className="h-3 w-3" />
         口径
@@ -35,7 +36,7 @@ export function Caliber({ text }: { text: string }) {
             id={panelId}
             role="note"
             aria-label="口径说明"
-            className="absolute left-0 top-full z-50 mt-1 block w-[min(30rem,80vw)] whitespace-pre-line rounded-lg border border-border bg-background p-3 text-[11px] leading-relaxed text-foreground shadow-xl"
+            className="absolute left-0 top-full z-50 mt-1 block w-[min(30rem,80vw)] whitespace-pre-line rounded-lg border border-border bg-background p-3 text-micro leading-relaxed text-foreground shadow-float"
           >
             {plain(text)}
           </span>

@@ -61,21 +61,24 @@ test('旧摘要仅取标题业务日，盘前区分提醒日与样本日，缺�
  assert.equal(reminderTarget({title:'旧摘要',lines:[],link:'/daily-review'}).link,undefined);
  assert.equal(reminderTarget({title:'盘前提醒 2026-11-17',lines:[],link:'/shortline'}).link,undefined);
 });
-test('情绪页实际日期处理器：选日、清空和回默认均退出提醒上下文，普通浏览不新增标记',()=>{
- for (const reminder of ['premarket','close','']) for (const action of ['pick','clear','default']) {
-  let params=new URLSearchParams({date:'2026-11-16',keep:'unchanged',...(reminder?{reminder,reminderDay:'2026-11-17'}:{})});
+// 页面从全局交易日读日期（lib/tradingDay.ts usePageTradingDay，地址 ?date= 优先）；这里按地址模拟
+const pageTradingDay=(params:URLSearchParams)=>({'@/lib/tradingDay':{usePageTradingDay:()=>{const d=params.get('date');return {date:d??'2026-11-16',pinned:!!d,isLatest:!d,mode:'close',latest:'2026-11-16',goLatest(){}};}}});
+// 2026-11 交互骨架：复盘页头的日期框和「回到默认」删掉，由顶栏交易日条接管。
+// 「手选日期退出提醒上下文」的规矩搬到 lib/tradingDay.ts 的 paramsForTradingDay（见 trading_day.test.ts）。
+test('情绪页：提醒上下文照常显示；页头不再自带日期框和「回到默认」，交给顶栏交易日条',()=>{
+ for (const reminder of ['premarket','close','']) {
+  const params=new URLSearchParams({date:'2026-11-16',keep:'unchanged',...(reminder?{reminder,reminderDay:'2026-11-17'}:{})});
   const h=harness('../src/verticals/finance/pages/Shortline.tsx',{
-   'react-router-dom':{useLocation:()=>({state:null}),useNavigate:()=>()=>{},useParams:()=>({}),useSearchParams:()=>[params,(update:any)=>{params=update(params);}]},
+   'react-router-dom':{useLocation:()=>({state:null}),useNavigate:()=>()=>{},useParams:()=>({}),useSearchParams:()=>[params,()=>{}]},
    '@/shortline/api':{LOADING:{state:'loading'},badDayReason:()=>null,loadEmotion:()=>new Promise(()=>{})},
+   ...pageTradingDay(params),
   });
   const first=h.render(h.exports.Shortline);if(reminder)assert.match(words(first),/2026-11-16/);
   const Workspace=nodes(first).find(n=>typeof n.type==='function')!.type;
   const workspace=h.render(Workspace);
-  if(action==='default')nodes(workspace).find(n=>n.type==='button'&&/回到默认/.test(words(n)))!.props.onClick();
-  else nodes(workspace).find(n=>n.type==='input'&&n.props.type==='date')!.props.onChange({target:{value:action==='pick'?'2026-11-13':''}});
-  assert.equal(params.get('date'),action==='pick'?'2026-11-13':null);
-  assert.equal(params.get('reminder'),null);assert.equal(params.get('reminderDay'),null);assert.equal(params.get('keep'),'unchanged');
-  assert.doesNotMatch(words(h.render(h.exports.Shortline)),/收盘摘要业务日|前一交易日样本|null/);h.dispose();
+  assert.equal(nodes(workspace).filter(n=>n.type==='input'&&n.props.type==='date').length,0,'不再有原生日期框（英文系统显示 mm/dd/yyyy）');
+  assert.equal(nodes(workspace).filter(n=>n.type==='button'&&/回到默认/.test(words(n))).length,0);
+  h.dispose();
  }
 });
 test('页面内返回只认收件箱导航 state；外部或伪造查询参数走安全首页',()=>{

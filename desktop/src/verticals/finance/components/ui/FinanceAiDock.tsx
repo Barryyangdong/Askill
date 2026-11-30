@@ -5,24 +5,32 @@
  * 🔴 Core 那边一个行业词都不许有（前端边界棘轮会红），所以文案在这儿而不是那儿。
  */
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { Settings, Sparkles, Trash2 } from "lucide-react";
+import { Link, useLocation } from "react-router-dom";
+import { Settings } from "lucide-react";
 
 import { AiConsole } from "../../../../core/ai/AiConsole";
-import { AiDock } from "../../../../core/ai/AiDock";
-import { AiComposer, AiMessages } from "../../../../core/ai/AiMessages";
-import { useAiChat } from "../../../../core/ai/useAiChat";
+import { AiDock, AiDockTrigger } from "../../../../core/ai/AiDock";
+import type { AiAction, AiReply } from "../../../../core/ai/useAiChat";
+import type { AiPage } from "../../../../core/ai/pageContext";
 import { backend } from "@/lib/backend";
 import { useAiRuntime } from "@/hooks/useAiRuntime";
 import { ObservationDraftButton } from "@/components/ui/ObservationDraftButton";
 import { SaveNoteButton } from "@/components/ui/SaveNoteButton";
-import { QuickAiConnect } from "@/components/ui/QuickAiConnect";
 import { ChatAnswer } from "./ChatAnswer";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { maskPrivateText } from "@/lib/privacy";
 import { sourcesMarkdown } from "@/lib/chatSources";
+import { aiSourceName } from "@/lib/aiConnection";
+import { JourneyLink } from "@/components/JourneyLink";
+import { readAiRuntime, type AiRuntimeRead } from "@/lib/llmStore";
 
 const renderReply = (reply: string) => <ChatAnswer content={reply} />;
+
+/** AI 面板上的连接状态：以真实保存并测通的接入为准，和侧栏的状态一致 */
+function runtimeLabel(runtime: AiRuntimeRead): string {
+  if (runtime.status !== "ok" || !runtime.config) return "未接入";
+  return `已接入 ${aiSourceName(runtime.config.source.provider)}`;
+}
 
 /** 隐私模式开着时，对话里自己的金额和股数显示成 ••••（发给 AI 的仍是原文） */
 function usePrivateDisplay() {
@@ -30,38 +38,105 @@ function usePrivateDisplay() {
   return on ? maskPrivateText : undefined;
 }
 
+/**
+ * 研究提案 → 动作卡：写明要启动什么、大概多久、会不会用额度。用户点「执行」才真的启动（见 runAction）。
+ * 🔴 以前是 window.confirm：挡住整页、写不下细节、取消了也不留记录。
+ */
+export function researchAction(task: { id: string; symbol: string; company_name?: string; endpoints: string }, source: string | null): AiAction {
+  const full = task.endpoints === "full";
+  const name = task.company_name ? `${task.company_name}（${task.symbol}）` : task.symbol;
+  return {
+    id: `research:${task.id}`,
+    kind: "start_research",
+    title: `启动${full ? "完整" : "核心"}研究：${name}`,
+    details: [
+      { label: "任务", value: full ? "六阶段研究：公司画像 → 财务 → 一致预期 → 估值 → 风险 → 成稿" : "核心研究：公司画像、财务和估值的关键数据" },
+      { label: "预计耗时", value: full ? "数十分钟或更久，取决于取数和模型响应" : "几分钟到十几分钟，取决于取数和模型响应" },
+      { label: "额度", value: `会消耗${source ? ` ${source} ` : "你接入的 AI "}的额度，在后台运行` },
+      { label: "写入", value: "研究归档（研究页可查看、取消）" },
+    ],
+    state: "pending",
+    args: { proposal: task.id, symbol: task.symbol },
+  };
+}
+
 /** 发一轮对话 —— 两个入口共用同一条通道 */
-async function sendTurn({ message, session, signal, onProgress }: { message: string; session: string; signal: AbortSignal; onProgress?: (text: string) => void }) {
+async function sendTurn({ message, session, signal, onProgress }: { message: string; session: string; signal: AbortSignal; onProgress?: (text: string) => void }): Promise<AiReply> {
   const r = await backend.chat(message, session, signal, undefined, onProgress);
-  const confirmations: string[] = [];
-  for (const task of r.pending_research ?? []) {
-    if (signal.aborted) break;
-    if (!window.confirm(`启动 ${task.company_name || task.symbol}（${task.symbol}）的${task.endpoints === "full" ? "完整" : "核心"}研究？\n这会使用当前所选 AI 的额度，在后台运行。`)) {
-      confirmations.push("研究尚未启动（已取消确认）。");
-      continue;
-    }
-    try {
-      const started = await backend.confirmChatResearch(task.id, signal);
-      confirmations.push(`研究已启动，任务编号：${started.run_id}。可直接在这里询问进度，也可在研究页查看。`);
-    } catch {
-      confirmations.push("未能确认研究启动结果，请先在研究页核对任务列表，避免重复启动。");
-    }
-  }
+  const runtime = readSource();
+  const actions = (r.pending_research ?? []).map((task) => researchAction(task, runtime));
   // 回答下面列「本轮来源」:查了哪些数据(哪个来源、什么时候取的)、读了哪些网页和资料,一条没查也要说
-  const activity = sourcesMarkdown(r)
-    + (confirmations.length ? `\n\n${confirmations.join("\n\n")}` : "");
+  const activity = sourcesMarkdown(r);
   // 触发产出红线被删掉的行要**说出来**：不说的话，用户看到的是一段被悄悄剪过的回答
-  return r.redacted
-    ? `${r.reply}\n\n⚠️ 有 ${r.redacted} 行触发产出红线被移除（不给操作建议）。${activity}`
+  const content = r.redacted
+    ? `${r.reply}\n\n> 有 ${r.redacted} 行触发产出红线被移除（不给操作建议）。${activity}`
     : r.reply + activity;
+  return actions.length ? { content, actions } : content;
+}
+
+/** 动作卡「执行」：确认研究启动；返回任务编号 */
+async function runAction(action: AiAction, signal: AbortSignal): Promise<Partial<AiAction>> {
+  if (action.kind !== "start_research") throw new Error("不认识的动作");
+  try {
+    const started = await backend.confirmChatResearch(String(action.args?.proposal ?? ""), signal);
+    return { state: "done", progress: "已启动，在后台运行", args: { ...action.args, run: started.run_id } };
+  } catch (e) {
+    throw new Error(`没能确认研究是否启动（${e instanceof Error ? e.message : String(e)}）。先到研究页核对任务列表，避免重复启动。`);
+  }
+}
+
+/** 当前接入的 AI 叫什么（动作卡上写「会消耗 xx 的额度」） */
+const readSource = () => {
+  const r = readAiRuntime();
+  return r.status === "ok" && r.config ? aiSourceName(r.config.source.provider) : null;
+};
+
+/** 动作卡执行后原地显示进度：轮询研究状态，每 5 秒一次，结束就停 */
+function ResearchProgress({ action }: { action: AiAction }) {
+  const run = typeof action.args?.run === "string" ? action.args.run : null;
+  const [status, setStatus] = useState<{ text: string; done: boolean } | null>(null);
+  useEffect(() => {
+    if (!run) return;
+    let alive = true;
+    let timer = 0;
+    const tick = async () => {
+      try {
+        const st = await backend.researchStatus(run);
+        if (!alive) return;
+        const doneStages = st.stages.filter((x) => x.status === "done" || x.status === "completed").length;
+        const done = ["completed", "failed", "cancelled"].includes(st.status);
+        setStatus({ text: done ? (st.status === "completed" ? "已完成" : st.failure?.message ?? "没有完成") : `进行中 · ${doneStages}/${st.stages.length || 6} 阶段`, done });
+        if (!done) timer = window.setTimeout(tick, 5000);
+      } catch { if (alive) { setStatus({ text: "进度暂时读不到，可到研究页查看", done: false }); timer = window.setTimeout(tick, 15000); } }
+    };
+    void tick();
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [run]);
+  if (!run) return null;
+  return <p className="mt-1 flex flex-wrap items-center gap-x-2">
+    <span className="font-mono text-micro text-3">{run}</span>
+    {status && <span className="text-2">{status.text}</span>}
+    <JourneyLink to={`/research?symbol=${encodeURIComponent(String(action.args?.symbol ?? ""))}`} className="text-1 underline-offset-2 hover:underline">在研究页查看</JourneyLink>
+  </p>;
+}
+
+/** 页面没登记快捷问题时的 3 个：按栏目给，不放「这个产品能干什么」这类泛泛的问题 */
+export function pageSuggestions(pathname: string): string[] {
+  if (pathname.startsWith("/shortline/themes")) return ["这个题材里谁是核心、谁是跟风？依据是什么", "和上一个交易日比，题材强度变了多少", "题材里今天首次涨停的有哪些"];
+  if (pathname.startsWith("/shortline")) return ["今天情绪处在哪个阶段？列出依据", "连板梯队哪一档断层最明显", "明天最该验证的三个条件"];
+  if (pathname.startsWith("/watch")) return ["昨日涨停股今天的晋级和炸板情况", "自选里异动最大的三只，原因是什么", "盘中有哪些需要注意的风险信号"];
+  if (pathname.startsWith("/workbench") || pathname.startsWith("/research") || pathname.startsWith("/s/")) return ["这只股近 20 日的量价结构", "最近的公告和资讯要点", "和所属题材的龙头比强弱"];
+  if (pathname.startsWith("/distillation") || pathname.startsWith("/player-analysis")) return ["这个人的打法核心是什么，有哪些反例", "放到今天的盘面，他会怎么看", "他的方法在什么情况下失效"];
+  if (pathname.startsWith("/my-stocks") || pathname.startsWith("/journal")) return ["我的持仓里风险最大的是哪只", "最近的交易里重复犯的错", "这一页最重要的三个数字"];
+  return ["这一页最重要的三个数字", "和上一个交易日比有什么变化", "这一页数据的口径和来源"];
 }
 
 const setupLink = () => (
   <Link
     to="/settings"
-    className="flex items-center justify-center gap-2 rounded-lg bg-primary/15 px-3 py-2 text-sm font-medium text-primary hover:bg-primary/25"
+    className="flex h-8 items-center justify-center gap-2 rounded border border-line-strong px-3 text-sm font-medium text-1 hover:bg-layer"
   >
-    <Settings className="h-4 w-4" /> 为 Agent 选择模型
+    <Settings className="h-3.5 w-3.5" strokeWidth={1.75} /> 接入 AI
   </Link>
 );
 
@@ -71,83 +146,6 @@ const replyActions = (reply: string, question: string) => (
     <ObservationDraftButton reply={reply} question={question} />
   </div>
 );
-
-const HOME_SUGGESTIONS = [
-  "今天市场有哪些值得关注的变化？请查最新数据并注明时间。",
-  "帮我研究一家公司的基本面、估值和主要风险。",
-  "AI 算力产业链最近有哪些新变化？请附来源。",
-  "分析一份研报时，哪些结论最需要核对证据？",
-];
-
-/** 首页里的主对话区：打开产品就能聊，不需要先找侧栏或浮动按钮。 */
-export function FinanceHomeAgent() {
-  const runtime = useAiRuntime();
-  const configured = runtime.status === "ok";
-  const chat = useAiChat("home-agent", sendTurn);
-  const displayText = usePrivateDisplay();
-  const [draft, setDraft] = useState("");
-  const [setupOpen, setSetupOpen] = useState(false);
-  useEffect(() => { if (configured) setSetupOpen(false); }, [configured]);
-
-  return (
-    <section
-      id="home-agent"
-      data-home-agent
-      className="ai-surface flex h-[540px] max-h-[calc(100dvh-7rem)] min-h-[390px] flex-col overflow-hidden sm:h-[480px]"
-    >
-      <div className="ai-surface-header flex items-center justify-between gap-3 border-b border-border/60 px-4 py-3 sm:px-5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="rounded-lg bg-primary/10 p-2 text-primary">
-            <Sparkles className="h-4 w-4" />
-          </span>
-          <div className="min-w-0">
-            <h2 className="font-bold">今天，想研究什么？</h2>
-            <p className="text-[11px] leading-5 text-muted-foreground">查数据、找证据、梳理思路</p>
-          </div>
-        </div>
-        {chat.msgs.length > 0 && (
-          <button
-            onClick={chat.clear}
-            title="新对话"
-            aria-label="新对话"
-            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-          >
-            <Trash2 className="h-3.5 w-3.5" /> 清空
-          </button>
-        )}
-      </div>
-
-      <p className="shrink-0 px-5 pt-4 text-xs leading-5 text-muted-foreground">直接说要研究什么。AI 会按需要联网搜索、取数、计算，并跟进研究任务。</p>
-      {!configured && <div className="flex shrink-0 items-center justify-between gap-3 px-5 pt-3 text-xs text-muted-foreground"><span>接入一次，以后打开就能聊。</span><button onClick={() => setSetupOpen(true)} className="rounded-lg border border-primary/30 px-3 py-2 text-primary hover:bg-primary/10">请接入AI</button></div>}
-      <AiMessages
-        msgs={chat.msgs}
-        loading={chat.loading}
-        progress={chat.progress}
-        recoverableQuestion={chat.recoverableQuestion}
-        onRecover={question => setDraft(current => current || question)}
-        err={chat.err}
-        info={chat.info}
-        renderReply={renderReply}
-        suggestions={HOME_SUGGESTIONS}
-        suggestionStyle="tasks"
-        onPick={(text) => { setDraft(text); document.querySelector<HTMLTextAreaElement>("#home-agent textarea")?.focus(); }}
-        renderReplyActions={replyActions}
-        displayText={displayText}
-        className="px-5 py-4"
-      />
-      <AiComposer
-        placeholder="说说要查什么、研究什么…（Shift+Enter 换行）"
-        disabled={chat.loading || !configured}
-        onStop={chat.loading ? chat.abort : undefined}
-        onSend={(text) => void chat.submit(text)}
-        value={draft}
-        onValueChange={setDraft}
-        highlighted
-      />
-      {!configured && setupOpen && <QuickAiConnect storageStatus={runtime.status} onDismiss={() => setSetupOpen(false)} />}
-    </section>
-  );
-}
 
 /** 底部控制台：一条长期对话，跟着你翻页一起走 */
 export function FinanceAiConsole({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -160,10 +158,10 @@ export function FinanceAiConsole({ open, onClose }: { open: boolean; onClose: ()
       configured={runtime.status === "ok"}
       copy={{
         title: "研究助手",
-        runtime: "用你接入的 AI",
-        placeholder: "问点什么…（Shift+Enter 换行）",
+        runtime: runtimeLabel(runtime),
+        placeholder: "问点什么（Shift+Enter 换行）",
         notice: "直接交代任务：AI 可联网搜索、读取网页、取数、计算并查询研究记录。回答附实际工具记录，不构成投资建议。",
-        suggestions: ["帮我理一下最近在关注什么", "我该补哪些功课", "解释一下这个产品能干什么"],
+        suggestions: ["帮我理一下最近在关注什么", "我该补哪些功课", "最近的复盘里反复出现的问题"],
       }}
       send={sendTurn}
       renderReplyActions={replyActions}
@@ -177,14 +175,18 @@ export function FinanceAiConsole({ open, onClose }: { open: boolean; onClose: ()
 export function FinanceAiDock() {
   const runtime = useAiRuntime();
   const displayText = usePrivateDisplay();
+  const { pathname } = useLocation();
   return (
     <AiDock
+      suggestionsFor={(_page: AiPage) => pageSuggestions(pathname)}
+      runAction={runAction}
+      renderActionProgress={(a) => a.kind === "start_research" ? <ResearchProgress action={a} /> : null}
       configured={runtime.status === "ok"}
       copy={{
-        trigger: "问 Agent",
+        trigger: "AI",
         panel: "研究助手",
-        runtime: "用你接入的 AI",
-        placeholder: "就这一页的内容问点什么…",
+        runtime: runtimeLabel(runtime),
+        placeholder: "问这一页",
         notice: "AI 可结合当前页面联网搜索、读取网页、获取数据和运行分析工具；会显示实际调用记录。不构成投资建议。",
       }}
       send={sendTurn}
@@ -194,4 +196,9 @@ export function FinanceAiDock() {
       displayText={displayText}
     />
   );
+}
+
+/** 顶栏上的 AI 入口 */
+export function FinanceAiTrigger() {
+  return <AiDockTrigger label="AI" />;
 }

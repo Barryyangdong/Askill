@@ -32,7 +32,7 @@ export function WorkspaceFocus() {
     <PageTabs label="工作场景选择" options={MODES.map(({ key, label }) => ({ key, label }))} value={current.key}
       onChange={next => { setMode(next); storageSet("Askill-home-focus", next); }} />
     <div className="grid gap-2 sm:grid-cols-3">{current.links.map(link => <Link key={link.to} to={link.to}
-      className="rounded border border-border px-3 py-3 hover:border-primary/50 hover:bg-primary/5">
+      className="rounded border border-border px-3 py-3 hover:border-line-strong hover:bg-layer">
       <span className="block text-sm font-medium">{link.title}<span aria-hidden className="float-right text-muted-foreground">↗</span></span>
       <span className="mt-1 block text-xs text-muted-foreground">{link.detail}</span>
     </Link>)}</div>

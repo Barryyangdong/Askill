@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { StockPreview } from './StockPreview';
+import { isImeComposing } from '../../../core/lib/hotkeys';
 
 /** Stable detail surface shared by market lists; floating is an explicit choice. */
 export function StockDetail({title,onClose,children}:{title:string;onClose:()=>void;children:ReactNode}) {
@@ -13,7 +14,7 @@ export function StockDetail({title,onClose,children}:{title:string;onClose:()=>v
     const focus=()=>{if(narrow.matches)panel.current?.querySelector<HTMLButtonElement>('button')?.focus();};
     focus();narrow.addEventListener('change',focus);
     const keyboard=(event:KeyboardEvent)=>{
-      if(!narrow.matches||event.defaultPrevented)return;
+      if(!narrow.matches||event.defaultPrevented||isImeComposing(event))return;
       if(event.key==='Escape'){event.preventDefault();close.current();}
       if(event.key==='Tab'){
         const elements=[...(panel.current?.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]')??[])].filter(el=>el.getClientRects().length);

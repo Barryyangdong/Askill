@@ -19,11 +19,12 @@ test("近 5 天 · 题材轮动:题材 × 日期的只数和名次,状态写连�
     const done = (result: unknown, why = "") => ({ state: "done", status: result ? "ok" : "failed", result, why, settled: true, cached: false, fetched_at: null });
     const rot = DAY.rotation;
     const t = textOf(r.html(ThemeRotationSection, { p: done(rot) }));
-    assert.match(t, /题材 09-28 涨停 \d+ 09-29 涨停 \d+ 09-30 涨停 \d+ 10-08 涨停 \d+ 10-09 涨停 69 状态/);
-    // 固态电池 [0,7,4,5,4],名次 [-,1,2,1,1]:连续 4 天,4 天进前三
-    assert.match(t, /固态电池 · 7 #1 4 #2 5 #1 4 #1 连续 4 天 4 4 紫竹高科、雄韬股份、丰元股份/);
-    assert.match(t, /AI漫剧 · 1 #14 2 #3 · 4 #1 隔 1 天回流/);
-    assert.match(t, /微短剧 · · · · 3 #3 窗口内首次出现/);
+    assert.match(t, /题材 09-28 \d+ 09-29 \d+ 09-30 \d+ 10-08 \d+ 10-09 69 状态/);
+    // 固态电池 [0,7,4,5,4],名次 [-,1,2,1,1]:连续 4 天,4 天进前三(名次在悬停提示里)
+    assert.match(t, /固态电池 · 7 4 5 4 连续 4 天 4 4 紫竹高科、雄韬股份、丰元股份/);
+    assert.match(r.html(ThemeRotationSection, { p: done(rot) }), /title="09-29 固态电池：涨停 7 只 · 当日第 1 名/);
+    assert.match(t, /AI漫剧 · 1 2 · 4 隔 1 天回流/);
+    assert.match(t, /微短剧 · · · · 3 窗口内首次出现/);
     assert.match(t, /这几天一共 502 个题材标签,表里只列今天前 12 个。客观公开榜单,非推荐 \/ 非预测/);
     assert.doesNotMatch(t, /今天退下去了|昨天还有 2 只以上/, "那天没有退下去的题材,不出这一段");
 
@@ -38,8 +39,8 @@ test("近 5 天 · 题材轮动:题材 × 日期的只数和名次,状态写连�
     const t2 = textOf(r.html(ThemeRotationSection, { p: done(gap) }));
     assert.match(t2, /10-08 没取到/);
     assert.match(t2, /2026-10-08 没取到:那几列画「—」,按缺数处理\(不是 0\)/);
-    assert.match(t2, /固态电池 · 7 #1 4 #2 — 4 #1/);
-    assert.match(t2, /昨天还有 2 只以上、今天一只都没有的: 锂矿 · · 3 #2 — · 今天退下去了/);
+    assert.match(t2, /固态电池 · 7 4 — 4/);
+    assert.match(t2, /昨天还有 2 只以上、今天一只都没有的: 锂矿 · · 3 — · 今天退下去了/);
     const s = rotationSummary(done(gap));
     assert.match(s, /固态电池:0\/7\/4\/缺\/4/);
     assert.match(s, /「缺」= 那天没取到或说不准,不是 0/);
@@ -50,14 +51,14 @@ test("近 5 天 · 题材轮动:题材 × 日期的只数和名次,状态写连�
     part.rotation.days.at(-1).unknown = 2;
     part.rotation.partial_days = ["2026-10-09"];
     const t3 = textOf(r.html(ThemeRotationSection, { p: done(part) }));
-    assert.match(t3, /10-09 涨停 69 缺原因 2/);
+    assert.match(t3, /10-09 69 缺原因 2/);
     assert.match(t3, /2026-10-09 有沪深涨停股没有涨停原因:那几天没出现的题材画「—」\(可能有\),出现的只数是下限/);
     assert.doesNotMatch(t, /缺原因|有沪深涨停股没有涨停原因/, "都有原因时不出这两处");
     assert.match(rotationSummary(done(part)), /有沪深涨停股缺原因的日子\(那天没出现的题材写「缺」,出现的只数是下限\):2026-10-09/);
 
     // 还在取 / 没取到 / 整块没算出来
-    assert.match(textOf(r.html(ThemeRotationSection, { p: { state: "loading" } })), /题材轮动加载中…/);
-    assert.match(textOf(r.html(ThemeRotationSection, { p: done(null, "同花顺超时") })), /这次没取到:同花顺超时。不代表没有/);
+    assert.match(textOf(r.html(ThemeRotationSection, { p: { state: "loading" } })), /加载中/);
+    assert.match(textOf(r.html(ThemeRotationSection, { p: done(null, "同花顺超时") })), /题材轮动没取到 数据源响应超时 (重试 )?不代表没有。 详情 同花顺超时/);
     assert.match(textOf(r.html(ThemeRotationSection, { p: done({ ...rot, rotation: { available: false, reason: "2026-10-09 涨停原因没取到" } }) })), /题材轮动没算出来:2026-10-09 涨停原因没取到/);
     assert.equal(rotationSummary({ state: "loading" }), "题材轮动:还在取,先别据此下结论");
 
@@ -202,8 +203,8 @@ test("涨停样本：封板时间曲线、各打法对基准、样本偏小；�
     assert.match(t, /情绪强 \+0\.34% 胜 44% 283 只次/);
     assert.match(t, /没取到、已剔除的 16 个交易日:2026-08-21、2026-08-24/);
     // VA 把最好 / 最差的颜色写反过:涨红跌绿
-    assert.match(html, /最好 <b class="text-danger">\+24\.12%<\/b>/);
-    assert.match(html, /最差 <b class="text-success">-12\.70%<\/b>/);
+    assert.match(html, /最好 <b class="text-up">\+24\.12%<\/b>/);
+    assert.match(html, /最差 <b class="text-down">-12\.70%<\/b>/);
 
     const off = textOf(r.html(SamplesView, { r: { ...FX.samples, available: false, reason: "取到样本的交易日不足(3/30,至少 5 天)", strategies: [], seal_curve: [] } }));
     assert.match(off, /这个窗口统计不了:取到样本的交易日不足/);
@@ -238,8 +239,8 @@ test("结构变化：比不了写原因；移位按日中位比、占比写个�
       regime_events: [{ id: "e1", date: "2026-10-12", title: "某规则调整", note: "提前公布", upcoming: true }],
     };
     const t2 = textOf(r.html(StructureView, { r: shifted, onChanged: noop }));
-    assert.match(t2, /涨停家数 55 家 40 家 ⚠ 明显移位 \(\+38%\)/);
-    assert.match(t2, /20% 制度占比 32% 20% ⚠ 明显移位 \(\+12 个百分点\)/);
+    assert.match(t2, /涨停家数 55 家 40 家 明显移位 \(\+38%\)/);
+    assert.match(t2, /20% 制度占比 32% 20% 明显移位 \(\+12 个百分点\)/);
     assert.match(t2, /北交所占比 3% 4% 稳定 \(-1 个百分点\)/);
     assert.match(t2, /涨停池 字段变过 14 天 2026-09-14 ~ 2026-09-30:18 个字段 2026-10-08 ~ 2026-10-09:19 个字段 新增:zttj\.new/);
     assert.match(t2, /2026-10-12 某规则调整 还没施行 提前公布/);

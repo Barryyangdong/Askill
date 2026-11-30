@@ -1,91 +1,40 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
-import { ThemeMarketClose, ThemeExpectations, findExpectation } from "./ThemeDayContext";
-import { loadNotes } from "@/lib/notes";
-import { readRhythm } from "@/components/ReviewSentimentRhythm";
+import { ThemeExpectations, findExpectation } from "./ThemeDayContext";
+import { DataState } from "@/components/ui/DataState";
+import { Tabs } from "@/components/ui/Tabs";
+import { InfoTip } from "../review/blocks/InfoTip";
+import "../review/review.css";
 import { ThemePriceChart, useThemePrices } from "./ThemePriceChart";
+import { Num } from "@/components/ui/Num";
 import { ThemeNews } from "./ThemeNews";
-import { ContextHelp } from "../components/ui/ContextHelp";
-import { hhmm, signed } from "./format";
+import { hhmm } from "./format";
 import { cn } from "@/lib/utils";
-import { readDailyTiers } from "@/lib/dailyReviewData";
-import { normalizeMarketSymbol } from "@/lib/marketSymbol";
 import { JourneyLink } from "@/components/JourneyLink";
-import { backend } from "@/lib/backend";
-import { LOADING, loadBlocks, panelOf, type BlockQuery, type Panel } from "./api";
-import { createReviewCache, reviewTtl } from "./reviewCache";
 import { ROTATION_CALIBER, ThemeRotationSection, type ThemeCell } from "./ThemeRotationPanel";
-import type { BoardLadderResult, ThemeRotationResult, ThemesResult } from "./types";
 import type { ViewTabProps } from "./WeeklyTab";
 import { useThemeHistoryMembers } from "./themeHistoryMembers";
+import { StockLink } from "@/components/StockLink";
+import { isImeComposing, useHotkey } from "../../../core/lib/hotkeys";
+import { detailData, useThemeDesk, type DetailProps, type HistoryMembers, type ThemeCatalogEntry } from "./themeDeskData";
+import { LazyMount } from "../review/feed/LazyMount";
+import { THEME_CHAPTERS, type ThemeChapterId } from "./themeBoard";
+import { landscapeReadout, strengthRows, themeChapterReadout, type ThemeChapterInput, type ThemeReadout } from "./themeReadings";
+import { DriversList, LandscapeBand, ThemeReadingsBand } from "./themeBoardPanels";
+import { ThemeChapter, ThemeFeedNav, useChapterSpy, type ChapterState } from "./ThemeFeed";
 import "./themeReviewDesk.css";
+import "./themeBoard.css";
 
-const rotationIds = ["rotation"];
-const themeIds = ["themes", "firstboard"];
-const ladderIds = ["ladder"];
-const extendedRotation = createReviewCache<Panel<ThemeRotationResult>>(10);
+export type { ThemeCatalogEntry } from "./themeDeskData";
 
-function readExtendedRotation(day: string, refresh: boolean) {
-  return extendedRotation.read(day, refresh, async () => {
-    const { envelope, cached, fetched_at } = await backend.fetch("cn_shortline_theme_rotation", {args:{date:day,days:10},refresh});
-    const status = envelope.status === "ok" || envelope.status === "partial" ? envelope.status : "failed";
-    const panel = panelOf<ThemeRotationResult>({id:"rotation",title:"题材轮动",note:ROTATION_CALIBER,status,envelope:{...envelope},cached,fetched_at});
-    if (panel.state !== "done" || panel.result?.date !== day || !panel.result.rotation?.available)
-      throw new Error("未取得该日的十日轮动");
-    return panel;
-  }, panel => reviewTtl(day, panel.state === "done" && panel.status === "ok"));
-}
-
-function useMarketPanel<T extends { date: string }>(query: BlockQuery, ids: string[], date: string | undefined, nonce: number): Panel<T> {
-  const [record, setRecord] = useState<{date: string; nonce: number; panel: Panel<T>} | null>(null);
-  const lastNonce = useRef(nonce);
-  useEffect(() => {
-    const refresh = lastNonce.current !== nonce;
-    lastNonce.current = nonce;
-    if (!date) return;
-    let current = true;
-    void loadBlocks(query, ids, date, refresh).then(blocks => {
-      if (!current) return;
-      let panel = blocks[ids[0]!] as Panel<T>;
-      if (panel.state === "done" && panel.result && panel.result.date !== date) {
-        panel = { ...panel, result: null, status: "missing", why: "数据日期与所选交易日不一致" };
-      }
-      setRecord({date, nonce, panel});
-    });
-    return () => { current = false; };
-  }, [query, ids, date, nonce]);
-  return record?.date === date && record?.nonce === nonce ? record.panel : LOADING;
-}
-
-export type ThemeCatalogEntry = { id?: string; name: string; path?: string; description?: string; members: {code: string; name?: string; role?: string}[] };
-type DetailProps = {
-  cell: ThemeCell; themes: Panel<ThemesResult>; ladder: Panel<BoardLadderResult>; reviewDay: string;
-  managed?: ThemeCatalogEntry; linked?: boolean;
-};
-type HistoryMembers = ReturnType<typeof useThemeHistoryMembers>;
-
-function detailData({ cell, themes, ladder, managed }: DetailProps) {
-  const tree = themes.state === "done" && themes.result?.date === cell.date ? themes.result.tree : null;
-  const node = !managed && tree?.available ? tree.themes?.find(t => t.tag === cell.tag) : null;
-  const book = ladder.state === "done" && ladder.result?.date === cell.date ? ladder.result.ladder : null;
-  const levels = book?.available ? book.levels ?? [] : [];
-  const stocks = levels.flatMap(level => level.stocks);
-  const reasons = new Map(stocks.map(stock => [stock.code, stock.reason]));
-  const byCode = new Map((node?.members ?? []).map(stock => [stock.code, stock]));
-  const custom = new Set(managed?.members.map(s => s.code));
-  for (const stock of stocks) {
-    if ((managed ? custom.has(stock.code) : stock.tags?.includes(cell.tag)) && !byCode.has(stock.code)) byCode.set(stock.code, stock);
-  }
-  const members = [...byCode.values()].sort((a, b) => b.boards - a.boards || a.code.localeCompare(b.code));
-  const all = [...members.map(s => ({code:s.code, name:s.name})), ...(managed?.members ?? []).filter(s => !byCode.has(s.code))];
-  return {tree, node, reasons, byCode, members, all};
-}
-
-type MemberMetric = "height" | "close" | "change" | "return10" | "return20";
+type MemberMetric = "height" | "seal" | "close" | "change" | "return10" | "return20";
 const memberColumns: { key: MemberMetric; title: string }[] = [
-  { key: "height", title: "板位" }, { key: "close", title: "收盘" }, { key: "change", title: "涨跌幅" },
+  { key: "height", title: "板位" }, { key: "seal", title: "首封" }, { key: "close", title: "收盘" }, { key: "change", title: "涨跌幅" },
   { key: "return10", title: "10日" }, { key: "return20", title: "20日" },
 ];
+const COLS = memberColumns.length + 1;
+/** 首封「093000」→ 930，用来排序 */
+const sealOrder = (t?: string | null) => { const v = Number(String(t ?? "").replace(/\D/g, "").slice(0, 4)); return Number.isFinite(v) && v > 0 ? v : null; };
 
 export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) {
   const { cell, themes, ladder, reviewDay, managed, linked, history } = props;
@@ -95,21 +44,20 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
   const all = history ? history.members : todayMembers;
   const [focus, setFocus] = useState("");
   const [filter, setFilter] = useState("");
-  const [page, setPage] = useState(0);
   const [sort, setSort] = useState<{key: MemberMetric; ascending: boolean}>({key: linked ? "change" : "height", ascending: false});
   const roles = new Map(managed?.members.map(stock => [stock.code, stock.role]));
   const isCore = (code: string) => linked && (roles.get(code) === "龙头" || roles.get(code) === "领涨");
   const filtered = all.filter(s => (s.code + (s.name ?? "")).includes(filter.trim()))
     .sort((a,b) => Number(isCore(b.code)) - Number(isCore(a.code)));
   const grouped = linked && !!managed && filtered.some(s => isCore(s.code));
-  const pages = Math.max(1, Math.ceil(filtered.length / 20));
-  const activePage = Math.min(pages - 1, page);
-  const visible = filtered.slice(activePage * 20, activePage * 20 + 20);
+  // 成分股不分页：整表在容器里滚动（表头吸顶）
+  const visible = filtered;
   const quote = useThemePrices(cell.date, linked ? visible : []);
-  const valueFor = (code: string) => sort.key === "height" ? byCode.get(code)?.boards : quote.byCode[code]?.[sort.key];
+  const valueFor = (code: string) => sort.key === "height" ? byCode.get(code)?.boards
+    : sort.key === "seal" ? sealOrder(byCode.get(code)?.first_seal) : quote.byCode[code]?.[sort.key];
   const sorted = [...visible].sort((a, b) => {
     if (grouped && isCore(a.code) !== isCore(b.code)) return Number(isCore(b.code)) - Number(isCore(a.code));
-    if (quote.loading && sort.key !== "height") return 0;
+    if (quote.loading && sort.key !== "height" && sort.key !== "seal") return 0;
     const x = valueFor(a.code), y = valueFor(b.code);
     if (x == null || y == null) return Number(x == null) - Number(y == null);
     return sort.ascending ? x - y : y - x;
@@ -121,7 +69,6 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
   const tableRef = useRef<HTMLTableElement>(null);
   const detailId = useId();
   const activeIndex = sorted.findIndex(s => s.code === focus);
-  const active = linked ? sorted[activeIndex] : undefined;
 
   function memberButton(code: string) {
     return tableRef.current?.querySelector<HTMLButtonElement>(`[data-member="${code}"]`);
@@ -137,18 +84,30 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
   useLayoutEffect(() => {
     if (!focus) return;
     const table = tableRef.current;
-    const scroller = table?.parentElement;
     const row = table?.querySelector(`[data-member="${focus}"]`)?.closest("tr");
-    if (!scroller || !row) return;
+    if (!table || !row) return;
+    // 滚动的是谁：表格自己的滚动框（非联动模式），或者题材详情整栏（联动模式里表格不单独滚）
+    const own = table.parentElement;
+    const ownScrolls = own && own.scrollHeight > own.clientHeight + 1 && getComputedStyle(own).overflowY !== "visible";
+    const desk = row.closest<HTMLElement>(".theme-detail-scroll");
+    const scroller = ownScrolls ? own : desk ?? own;
+    if (!scroller) return;
+    // 行内展开的那一行（涨停原因 + 日 K）也要露出来
+    const expand = row.nextElementSibling?.classList.contains("theme-member-expand") ? row.nextElementSibling : null;
     const item = row.getBoundingClientRect();
+    const bottom = Math.max(item.bottom, expand?.getBoundingClientRect().bottom ?? 0);
     const viewport = scroller.getBoundingClientRect();
     const top = Math.max(viewport.top, table.tHead?.getBoundingClientRect().bottom ?? viewport.top);
-    if (item.top < top) scroller.scrollTop -= top - item.top;
-    else if (item.bottom > viewport.bottom) scroller.scrollTop += item.bottom - viewport.bottom;
+    let next = scroller.scrollTop;
+    if (item.top < top) next -= top - item.top;
+    else if (bottom > viewport.bottom) next += Math.min(bottom - viewport.bottom, item.top - top);
+    // 详情整栏滚动时：走势对照要么整张在、要么整张滚走（子 Tab 吸顶），别停在只露出图底一条的位置
+    const tabs = scroller === desk ? desk.querySelector<HTMLElement>(".theme-subtabs") : null;
+    if (tabs && next > 0 && next < tabs.offsetTop) next = tabs.offsetTop;
+    if (next !== scroller.scrollTop) scroller.scrollTop = next;
   }, [focus, activeIndex]);
 
-  function goToPage(next: number) {
-    setPage(next);
+  function resetScroll() {
     setFocus("");
     tableRef.current?.parentElement?.scrollTo({top: 0});
   }
@@ -167,17 +126,17 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
         }
         {!!all.length && <>
           <input type="search" aria-label="搜索题材内股票" placeholder="股票名称或代码" value={filter}
-            onChange={e => { setFilter(e.target.value); goToPage(0); }}
+            onChange={e => { setFilter(e.target.value); resetScroll(); }}
             className="w-full rounded border border-border bg-background px-2.5 py-1.5 text-xs" />
-          {pages > 1 && <p className="text-xs text-muted-foreground">共 {filtered.length} 只 · 当前页按{memberColumns.find(c => c.key === sort.key)?.title}{sort.ascending ? "升序" : "降序"}</p>}
-          <div className={cn("overflow-auto rounded border border-border/60", linked ? "theme-stock-scroll" : "max-h-[68dvh]")}>
-            <table ref={tableRef} className="w-full min-w-[19.75rem] border-separate border-spacing-0 text-left text-xs">
-              <caption className="sr-only">{linked ? "点击股票行查看日 K，上下方向键切换。列标题可按当前页排序。" : "题材内股票，列标题可按当前页排序"}</caption>
-              <thead className="sticky top-0 z-10 bg-card text-muted-foreground"><tr>
-                <th scope="col" className="border-b border-border px-1.5 py-2 font-medium">股票</th>
-                {memberColumns.map(({key,title}) => <th scope="col" key={key} className="border-b border-border px-1 py-2 text-right font-medium"
+          {filtered.length > 20 && <p className="text-xs text-3">共 {filtered.length} 只 · 按{memberColumns.find(c => c.key === sort.key)?.title}{sort.ascending ? "升序" : "降序"}</p>}
+          <div className={cn(linked ? "theme-stock-scroll" : "max-h-[68dvh] overflow-auto")}>
+            <table ref={tableRef} className="theme-member-table w-full min-w-[19.75rem] border-separate border-spacing-0 text-left text-body">
+              <caption className="sr-only">{linked ? "点击股票行查看日 K，上下方向键切换。列标题可排序。" : "题材内股票，列标题可排序"}</caption>
+              <thead className="sticky top-0 z-10 bg-panel text-caption text-3"><tr>
+                <th scope="col" className="border-b border-line px-1.5 py-1.5 font-medium">股票</th>
+                {memberColumns.map(({key,title}) => <th scope="col" key={key} className="border-b border-line px-1.5 py-1.5 text-right font-medium"
                   aria-sort={key === sort.key ? (sort.ascending ? "ascending" : "descending") : undefined}>
-                  <button type="button" className="whitespace-nowrap hover:text-foreground" aria-label={"按本页" + title + "排序"}
+                  <button type="button" className="whitespace-nowrap hover:text-1" aria-label={"按" + title + "排序"}
                     onClick={() => setSort(prev => ({key, ascending: key === prev.key && !prev.ascending}))}>
                     {title}{sort.key === key && <span aria-hidden="true">{sort.ascending ? "↑" : "↓"}</span>}
                   </button>
@@ -189,46 +148,59 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
                 const historical = historicalByCode.get(stock.code);
                 const expanded = linked && focus === stock.code;
                 const pendingPrice = linked && quote.loading && !price;
-                const label = stock.name || stock.code;
                 const href = "/workbench?symbol=" + stock.code + "&date=" + cell.date;
+                const label = stock.name || stock.code;
                 const reason = reasons.get(stock.code) || (ladder.state === "loading" ? "正在读取当日涨停原因…" : "当日涨停原因原文未取得");
                 return [
                   grouped && (index === 0 || isCore(stock.code) !== isCore(sorted[index - 1]!.code)) &&
                     <tr key={isCore(stock.code) ? "core" : "other"} className="bg-muted/70">
-                      <th colSpan={6} scope="row" className="px-2 py-1.5 text-left font-semibold text-muted-foreground">{isCore(stock.code) ? "核心股票" : "其他成分股"}</th>
+                      <th colSpan={COLS} scope="row" className="px-2 py-1.5 text-left text-caption font-medium text-2">{isCore(stock.code) ? "核心股票" : "其他成分股"}</th>
                     </tr>,
                   <tr key={stock.code} onClick={linked ? () => {
                     setFocus(stock.code);
                     memberButton(stock.code)?.focus({ preventScroll: true });
                   } : undefined}
-                    className={cn("align-middle [&>td]:border-b [&>td]:border-border/40", linked && "theme-member-row cursor-pointer", expanded && "theme-member-current")}>
+                    className={cn("align-middle [&>td]:border-b [&>td]:border-line", linked && "theme-member-row cursor-pointer", expanded && "theme-member-current")}>
                     <td className="min-w-[4.3rem] px-1.5 py-1.5">
                       {linked ? <button type="button" aria-label={"查看" + label + "详情"} aria-expanded={expanded} aria-controls={detailId} data-member={stock.code}
-                        className="block text-left font-semibold text-primary hover:underline"
+                        className="stock-name block text-left hover:underline"
                         onKeyDown={e => {
-                          if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+                          if (isImeComposing(e) || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
                           e.preventDefault();
                           showAdjacent(index + (e.key === "ArrowDown" ? 1 : -1));
                         }}>{label}</button>
-                        : <JourneyLink context={origin} to={href} className="font-semibold text-primary">{label}</JourneyLink>}
-                      <small className="block font-mono text-[10px] text-muted-foreground">{stock.code}</small>
-                      {historical && <small className="block whitespace-nowrap text-[10px] text-muted-foreground" title={`最近涨停 ${historical.lastHit}，窗口内 ${historical.hitDays} 个交易日涨停`}>{historical.lastHit.slice(5)} · {historical.hitDays}日</small>}
-                      {linked && role && <span className="rounded bg-primary/15 px-1 text-[10px] text-primary">{role}</span>}
+                        : <StockLink code={stock.code} name={label} className="stock-name" meta={{ boards: sample?.boards, reason: reasons.get(stock.code) ?? null, themes: [cell.tag], date: cell.date }} />}
+                      <small className="block font-mono text-micro text-3">{stock.code}</small>
+                      {historical && <small className="block whitespace-nowrap text-micro text-muted-foreground" title={`最近涨停 ${historical.lastHit}，窗口内 ${historical.hitDays} 个交易日涨停`}>{historical.lastHit.slice(5)} · {historical.hitDays}日</small>}
+                      {linked && role && <span className="rounded-xs bg-selected px-1 text-micro text-1">{role}</span>}
                     </td>
-                    <td className="whitespace-nowrap px-1 text-right">
-                      <span className={cn(sample && sample.boards === highest && highest > 1 && "font-semibold text-warning")}>
+                    <td className="whitespace-nowrap px-1.5 text-right">
+                      <span className={cn("num", sample && sample.boards > 1 ? "font-semibold text-1" : "text-2", sample && sample.boards === highest && highest > 1 && "text-up")}>
                         {sample?.label || (sample ? sample.boards + "板" : "—")}
                       </span>
                     </td>
-                    <td className="whitespace-nowrap px-1 text-right tabular-nums">{pendingPrice ? "…" : price?.close?.toFixed(2) ?? "—"}</td>
+                    <td className="whitespace-nowrap px-1.5 text-right num text-2">{hhmm(sample?.first_seal)}</td>
+                    <td className="whitespace-nowrap px-1.5 text-right">{pendingPrice ? <span className="skeleton inline-block h-2.5 w-9 align-middle" aria-label="读取中" /> : <Num value={price?.close} />}</td>
                     {[price?.change,price?.return10,price?.return20].map((v,i) => <td key={i}
-                      className={cn("whitespace-nowrap px-1 text-right tabular-nums", v && v > 0 ? "text-danger" : v && v < 0 ? "text-success" : "")}>{pendingPrice ? "…" : signed(v)}</td>)}
+                      className="whitespace-nowrap px-1.5 text-right">{pendingPrice ? <span className="skeleton inline-block h-2.5 w-11 align-middle" aria-label="读取中" /> : <Num value={v} unit="%" signed colorBy="sign" />}</td>)}
                   </tr>,
-                  !linked && <tr key={stock.code + "-detail"}><td colSpan={6} className="bg-muted/20 px-2 py-2">
+                  linked && expanded && <tr key={stock.code + "-expand"} className="theme-member-expand"><td colSpan={COLS} id={detailId}>
+                    <div className="flex items-center gap-2 px-2 pt-2 text-caption">
+                      <StockLink code={stock.code} name={label} className="stock-name" meta={{ boards: sample?.boards, reason: reasons.get(stock.code) ?? null, themes: [cell.tag], date: cell.date }} />
+                      <span className="min-w-0 flex-1 truncate text-2">首封 {hhmm(sample?.first_seal)}{highest>1 && sample?.boards===highest && " · 样本最高板"}{firstSeal && sample?.first_seal===firstSeal && " · 最早首封"}</span>
+                      <button type="button" aria-label="上一只股票" disabled={index===0} onClick={(e)=>{e.stopPropagation();showAdjacent(index-1);}} className="rounded p-1 text-2 hover:bg-layer disabled:opacity-40"><ChevronLeft size={14}/></button>
+                      <button type="button" aria-label="下一只股票" disabled={index===sorted.length-1} onClick={(e)=>{e.stopPropagation();showAdjacent(index+1);}} className="rounded p-1 text-2 hover:bg-layer disabled:opacity-40"><ChevronRight size={14}/></button>
+                      <JourneyLink context={origin} to={href} className="text-2 underline-offset-2 hover:text-1 hover:underline">个股工作台</JourneyLink>
+                      <button type="button" aria-label="收起个股详情" onClick={(e) => { e.stopPropagation(); setFocus(""); memberButton(stock.code)?.focus({ preventScroll:true }); }} className="rounded p-1 text-2 hover:bg-layer"><X size={14}/></button>
+                    </div>
+                    <p className="break-words px-2 pb-1 pt-1 text-caption text-2">{reason}</p>
+                    <div className="theme-member-detail-body" key={stock.code}><ThemePriceChart day={cell.date} name={label} symbol={stock.code} members={all} /></div>
+                  </td></tr>,
+                  !linked && <tr key={stock.code + "-detail"}><td colSpan={COLS} className="bg-layer px-2 py-2">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                       <b>{label}</b><span>首封 {hhmm(sample?.first_seal)}</span>
                       {sample && highest > 1 && sample.boards === highest && <span className="text-warning">样本最高板</span>}
-                      {sample && firstSeal && sample.first_seal === firstSeal && <span className="text-primary">最早首封</span>}{role && <span>{role}</span>}
+                      {sample && firstSeal && sample.first_seal === firstSeal && <span className="text-1">最早首封</span>}{role && <span>{role}</span>}
                     </div>
                     <p className="mt-1 break-words text-xs text-muted-foreground">{reason}</p>
                   </td></tr>,
@@ -238,27 +210,6 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
           </div>
         </>}
         {!!all.length && !filtered.length && <p role="status" className="text-sm">没有匹配的股票。</p>}
-        {pages > 1 && <div className="flex items-center justify-between gap-2 text-xs"><button type="button" disabled={!activePage} onClick={()=>goToPage(activePage-1)} className="disabled:opacity-40">上一页</button><span>{activePage+1} / {pages} · {filtered.length} 只</span><button type="button" disabled={activePage===pages-1} onClick={()=>goToPage(activePage+1)} className="disabled:opacity-40">下一页</button></div>}
-        {linked && <section id={detailId} hidden={!active} aria-label="所选个股详情" className="theme-member-detail">
-          {active && <>
-            <header className="flex items-center gap-2 px-2 py-1.5 text-xs">
-              <span className="min-w-0 flex-1 truncate"><b>{active.name || active.code}</b> <span className="text-muted-foreground">{active.code} {roles.get(active.code)}</span></span>
-              <button type="button" aria-label="上一只股票" disabled={activeIndex===0} onClick={()=>showAdjacent(activeIndex-1)}><ChevronLeft size={16}/></button>
-              <button type="button" aria-label="下一只股票" disabled={activeIndex===sorted.length-1} onClick={()=>showAdjacent(activeIndex+1)}><ChevronRight size={16}/></button>
-              <button type="button" aria-label="收起个股详情" onClick={() => { setFocus(""); memberButton(active.code)?.focus({ preventScroll:true }); }}><X size={15}/></button>
-            </header>
-            <div className="theme-member-detail-body" key={active.code}>
-              <ThemePriceChart day={cell.date} name={active.name || active.code} symbol={active.code} members={all} />
-              <div className="flex flex-wrap gap-x-2 px-2 text-xs text-muted-foreground">
-                <span>首封 {hhmm(byCode.get(active.code)?.first_seal)}</span>
-                {highest>1 && byCode.get(active.code)?.boards===highest && <span className="text-warning">样本最高板</span>}
-                {firstSeal && byCode.get(active.code)?.first_seal===firstSeal && <span className="text-primary">最早首封</span>}
-                <JourneyLink context={origin} to={`/workbench?symbol=${active.code}&date=${cell.date}`} className="ml-auto text-primary hover:underline">个股工作台 ↗</JourneyLink>
-              </div>
-              <p className="break-words px-2 pb-2 pt-1 text-xs text-muted-foreground">{reasons.get(active.code) || (ladder.state==="loading" ? "正在读取当日涨停原因…" : "当日涨停原因原文未取得")}</p>
-            </div>
-          </>}
-        </section>}
         {!history && node && members.length !== node.limit_up && <p className="text-xs text-muted-foreground">当日事件树、天梯及管理名单共匹配 {members.length} 只涨停股。</p>}
         {history ? <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">样本口径</summary><p className="mt-1">按窗口内各交易日的涨停原因匹配同名题材，按股票代码合并。收盘价与区间涨幅以所选样本日为准。</p></details>
           : tree?.source_note && !managed && (linked ? <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">样本口径</summary><p className="mt-1">{tree.source_note}</p></details>
@@ -275,95 +226,19 @@ interface ThemeReviewProps extends ViewTabProps {
   managedThemes?: ThemeCatalogEntry[];
 }
 
-function useCatalogTrend(entry: ThemeCatalogEntry | undefined, dates: string[], revision: number) {
-  const daysKey = dates.join(",");
-  const memberKey = entry?.members.map(s => s.code).sort().join(",") ?? "";
-  const id = entry?.id;
-  const name = entry?.name;
-  const signature = JSON.stringify([id, name, daysKey, memberKey, revision]);
-  const [result, setResult] = useState<{key: string; series: (number|null)[]; highest: (number|null)[]}>();
-  const last = useRef(revision);
-  useEffect(() => {
-    if (!id) return;
-    let active = true;
-    const force = last.current !== revision;
-    last.current = revision;
-    const codes = new Set(memberKey.split(","));
-    void Promise.all(daysKey.split(",").map(async date => {
-      try {
-        const day = await readDailyTiers(date, force);
-        if (day.date !== date || day.total == null || (!day.groups.length && day.total > 0)) return null;
-        const stocks = day.groups.flatMap(group => group.stocks.filter(stock =>
-          id.startsWith("source:东财涨停行业|") ? group.industry === name :
-          id.startsWith("source:同花顺涨停题材|") ? stock.tags.includes(name || "") :
-          codes.has(normalizeMarketSymbol(stock.symbol) ?? "")));
-        const heights = stocks.flatMap(s => s.boards == null ? [] : [s.boards]);
-        if (!stocks.length && id.startsWith("source:同花顺涨停题材|") && day.gaps?.length) return null;
-        return { count: stocks.length, max: heights.length ? Math.max(...heights) : null };
-      } catch { return null; }
-    })).then(points => {
-      if (active) setResult({key:signature, series: points.map(p => p?.count ?? null), highest:points.map(p => p?.max ?? null)});
-    });
-    return () => { active = false; };
-  }, [id, name, daysKey, memberKey, revision, signature]);
-  return result?.key === signature ? result : undefined;
-}
-
 export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selectedThemeId, selectedDate, onSelectTheme, onManageTheme, onActiveTheme, managedThemes = [], longWindow=false, onWindowChange }: ThemeReviewProps) {
-  const rotation = useMarketPanel<ThemeRotationResult>("shortline_rotation", rotationIds, day, refreshNonce);
-  const [extended,setExtended] = useState<{day:string; revision:number; panel?:Panel<ThemeRotationResult>}>();
-  const rotationRefresh = useRef(refreshNonce);
-  useEffect(() => {
-    if (!longWindow) return;
-    let active = true;
-    const refresh = rotationRefresh.current !== refreshNonce;
-    rotationRefresh.current = refreshNonce;
-    void readExtendedRotation(day,refresh).then(panel => { if (active) setExtended({day,revision:refreshNonce,panel}); })
-      .catch(() => { if (active) setExtended({day,revision:refreshNonce}); });
-    return () => { active = false; };
-  },[day,longWindow,refreshNonce]);
-  const extendedNow = extended?.day === day && extended.revision === refreshNonce ? extended : undefined;
-  const matrix = longWindow ? extendedNow?.panel ?? rotation : rotation;
+  // 矩阵没取到时的「重试」：只重取轮动这一块
+  const [retry, setRetry] = useState(0);
   const [choice, setChoice] = useState<{reviewDay:string; cell:ThemeCell; id?:string}>();
-  const [notes,setNotes] = useState(loadNotes);
-  const [market,setMarket] = useState<{date:string; scores:Record<string,number|null>}>();
-  const rhythmRefresh=useRef(refreshNonce);
-  useEffect(() => {
-    let active=true;
-    const force=rhythmRefresh.current !== refreshNonce;
-    rhythmRefresh.current=refreshNonce;
-    void readRhythm(day,force).then(r=>{if(active && r.date===day)setMarket({date:day,scores:Object.fromEntries(r.series.map(p=>[p.date,p.score]))});})
-      .catch(()=>{ if(active)setMarket(undefined); });
-    return ()=>{active=false;};
-  },[day,refreshNonce]);
-  const rot = matrix.state === "done" ? matrix.result?.rotation : null;
-  const rows = rot?.themes ?? [];
-  const dates = rot?.dates?.length ? rot.dates : [day];
-  const local = choice?.reviewDay === day ? choice.cell : undefined;
-  const refThemes = useMarketPanel<ThemesResult>("shortline_themes", themeIds, day, refreshNonce);
-  const tree = refThemes.state === "done" && refThemes.result?.tree?.available ? refThemes.result.tree.themes : [];
-  const names = [...new Set([...rows.map(r => r.tag), ...(tree ?? []).map(t => t.tag), ...(selectedTheme && !selectedThemeId ? [selectedTheme] : [])])];
-  const defaultManaged = !names.length && rotation.state === "done" && refThemes.state === "done" ? managedThemes[0] : undefined;
-  const identity = selectedTheme ? selectedThemeId : local ? choice?.id : defaultManaged?.id;
-  const managed = useMemo(() => identity ? managedThemes.find(t => t.id === identity) ?? {id:identity,name:selectedTheme || "",members:[]} : undefined,
-    [identity,managedThemes,selectedTheme]);
-  const name = managed?.name || selectedTheme || local?.tag || names[0] || "";
-  const requestedDate = selectedDate ?? (local?.tag === name ? local.date : undefined);
-  const date = requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) && requestedDate <= day ? requestedDate : day;
+  const desk_ = useThemeDesk({ day, refreshNonce, longWindow, retry, selectedTheme, selectedThemeId, selectedDate, managedThemes,
+    local: choice?.reviewDay === day ? { cell: choice.cell, id: choice.id } : undefined });
+  const { matrix, extendedNow, rot, rows, dates, tree, names, identity, managed, name, date, busy, cell, detailProps, detail, trend, status, notes, setNotes, scores, ladder } = desk_;
+  const { all, reasons, members } = detail;
   useEffect(()=>{ if (name) onActiveTheme?.(name,identity,date); },[name,identity,date,onActiveTheme]);
-  const previous = useMarketPanel<ThemesResult>("shortline_themes", themeIds, date === day ? undefined : date, refreshNonce);
-  const themes = date === day ? refThemes : previous;
-  const ladder = useMarketPanel<BoardLadderResult>("shortline_ladder", ladderIds, date, refreshNonce);
-  const busy = rotation.state === "loading" || themes.state === "loading" || ladder.state === "loading";
   useEffect(() => { onBusy(busy); return () => onBusy(false); }, [busy, onBusy]);
-  const cell = { date, tag:name };
-  const props = { cell, themes, ladder, reviewDay:day, managed };
-  const {node,all,reasons,members} = useMemo(() => detailData(props),[date,name,themes,ladder,managed,day]);
-  const catalogTrend = useCatalogTrend(managed, dates, refreshNonce);
-  const trend = managed ? catalogTrend : rows.find(r => r.tag === name);
-  type Pane = "topics" | "detail" | "members";
+  // 手机上逐层进入：先题材列表，点了再进详情
+  type Pane = "topics" | "detail";
   const [pane,setPane] = useState<Pane>(selectedTheme ? "detail" : "topics");
-  const [analysisPane,setAnalysisPane] = useState<"overview" | "news" | "outlook">("overview");
   const [memberScope,setMemberScope] = useState<"day" | "history">("day");
   const showHistory = memberScope === "history" && !identity;
   const history = useThemeHistoryMembers(name, [...dates.filter(d => d < date),date], showHistory, refreshNonce);
@@ -371,13 +246,10 @@ export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selec
   const [search,setSearch] = useState("");
   const rail = useRef<HTMLElement>(null);
   const detailsScroll = useRef<HTMLDivElement>(null);
-  const membersScroll = useRef<HTMLDivElement>(null);
+  const feedNav = useRef<HTMLElement>(null);
   useEffect(() => {
     if (detailsScroll.current) detailsScroll.current.scrollTop = 0;
-  },[identity,name,date,analysisPane]);
-  useEffect(() => {
-    if (membersScroll.current) membersScroll.current.scrollTop = 0;
-  },[identity,name,date,showHistory]);
+  },[identity,name,date]);
   const matrixHasSelection = rows.some(r => r.tag === name);
   useEffect(() => {
     if (identity || (name && rot && (!longWindow || extendedNow?.panel) && !matrixHasSelection)) setDirectory(true);
@@ -385,104 +257,158 @@ export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selec
   const select = (c:ThemeCell,id?:string) => {
     const fromRail = rail.current?.contains(document.activeElement);
     setChoice({reviewDay:day, cell:c,id});
-    setPane(current => current === "members" ? current : "detail");
+    setPane("detail");
     onSelectTheme?.(c.tag,id,c.date);
     if (fromRail) requestAnimationFrame(() => {
       if (rail.current && !rail.current.getClientRects().length) detailsScroll.current?.focus({preventScroll:true});
     });
   };
+  // J / K（或焦点不在表格里时的 ↑ / ↓）：在矩阵里切题材，右侧跟着换；矩阵里方向键仍按格子走。
+  // 🔴 J / K 只在焦点落在题材页里（题材导航、详情）时生效：焦点在页面外（body、顶栏）时敲 jd、kdxf 是在用键盘精灵搜股票，
+  //    返回 false 让全局快捷键表把键原样交给精灵。焦点在成分股表里时由表格自己的行导航先处理（defaultPrevented，这里不再动）。
+  const currentName = useRef(name);
+  currentName.current = name;
+  const moveTopic = (step: number): boolean => {
+    if (!step || !rail.current) return false;
+    const list = Array.from(rail.current.querySelectorAll<HTMLTableRowElement>("tr[data-topic]"));
+    if (!list.length || !list[0]!.getClientRects().length) return false;
+    const at = list.findIndex(row => row.dataset.topic === currentName.current);
+    const next = list[at < 0 ? 0 : Math.max(0, Math.min(list.length - 1, at + step))];
+    const button = next?.querySelector<HTMLButtonElement>("button[data-topic-name]");
+    if (!next || !button || next.dataset.topic === currentName.current) return true;
+    button.click();
+    next.scrollIntoView({ block: "nearest" });
+    return true;
+  };
+  const moveRef = useRef(moveTopic);
+  moveRef.current = moveTopic;
+  const desk = useRef<HTMLDivElement>(null);
+  const inDesk = (e: KeyboardEvent) => e.target instanceof HTMLElement && Boolean(desk.current?.contains(e.target)) && !e.target.closest("[role='dialog']");
+  useHotkey("j", (e) => inDesk(e) && moveRef.current(1), { description: "下一个题材（焦点在题材页里）", group: "题材" });
+  useHotkey("k", (e) => inDesk(e) && moveRef.current(-1), { description: "上一个题材（焦点在题材页里）", group: "题材" });
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (isImeComposing(event)) return;
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (target?.closest("input, textarea, select, [contenteditable='true'], [role='dialog'], table")) return;
+      if (moveRef.current(event.key === "ArrowDown" ? 1 : -1)) event.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const matches = (label:string) => label.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
   const library = managedThemes.filter(t => matches(t.path || t.name));
   const marketNames = names.filter(matches);
-  const index = dates.indexOf(date);
   const dateOptions = dates.includes(date) ? dates : [...dates, date].sort();
   const selectedIndex = dateOptions.indexOf(date);
-  const status = date === day && trend && "status" in trend ? trend.status : node?.state;
-  const pending = <p role="status" className="p-4 text-sm text-muted-foreground">{busy ? "正在读取题材…" : "该交易日暂无题材样本。"}</p>;
-  return <div className="theme-review-desk" data-pane={pane}>
-    <nav aria-label="题材分栏" className="theme-desk-switch">
-      <button aria-pressed={pane==="topics"} onClick={() => setPane("topics")}>选题材</button>
-      <button className="theme-switch-compact" aria-pressed={pane==="detail"} onClick={() => setPane("detail")}>题材详情</button>
-      <button className="theme-switch-medium" aria-pressed={pane!=="members"} onClick={() => setPane("detail")}>题材详情</button>
-      <button aria-pressed={pane==="members"} onClick={() => setPane("members")}>成分股</button>
-    </nav>
+  const pending = busy ? <DataState loading skeleton="text" rows={4} className="p-3" /> : <DataState status="empty" emptyText="该交易日暂无题材样本。" className="p-3" />;
+
+  // 读数：页头格局（不随所选题材变）+ 右栏每章一句话（规则在 themeReadings.ts）
+  const landscape = useMemo(() => landscapeReadout(rot?.dates?.at(-1) === day ? rows : null, tree), [rot, rows, tree, day]);
+  const strength = useMemo(() => strengthRows(rot?.dates?.at(-1) === day ? rows : null, tree), [rot, rows, tree, day]);
+  const expectation = findExpectation(notes, name, date, identity)?.content ?? null;
+  const chapterInput: ThemeChapterInput = {
+    node: detail.node ?? null, count: trend?.series[desk_.index] ?? null, highest: trend?.highest[desk_.index] ?? null,
+    status: date === day && trend && "status" in trend ? trend.status : null,
+    members, reasons: members.filter(s => reasons.get(s.code)).length, expectation,
+  };
+  const readouts = Object.fromEntries(THEME_CHAPTERS.map(c => [c.id, themeChapterReadout(c.id, chapterInput)])) as Record<ThemeChapterId, ThemeReadout>;
+  const detailLoading = desk_.themes.state === "loading" || ladder.state === "loading";
+  const navItems = Object.fromEntries(THEME_CHAPTERS.map(c => [c.id, {
+    short: readouts[c.id].short,
+    state: (c.id === "news" || c.id === "outlook" ? "ready" : detailLoading ? "loading" : readouts[c.id].sentence ? "ready" : "missing") as ChapterState,
+  }])) as Record<ThemeChapterId, { short: string; state: ChapterState }>;
+  const spy = useChapterSpy(detailsScroll, feedNav, `${identity ?? name}:${date}`);
+  const pickStrength = (tag: string) => select({ tag, date: day });
+
+  return <div ref={desk} className="theme-review-desk" data-pane={pane}>
+    <LandscapeBand readout={landscape} loading={busy} strength={strength} selected={identity ? undefined : name} onSelect={pickStrength} />
     <div className="theme-desk-columns">
-      <aside ref={rail} aria-label="题材导航" className="theme-desk-rail glass">
-        <div className="theme-desk-source" role="group" aria-label="题材来源">
-          <button aria-pressed={!directory} onClick={() => setDirectory(false)}>轮动矩阵</button>
-          <button aria-pressed={directory} onClick={() => setDirectory(true)}>题材目录</button>
-          {!directory && <button className="ml-auto" aria-pressed={longWindow} onClick={() => onWindowChange?.(!longWindow)} title="切换五日和十日窗口">{longWindow ? "近 10 日" : "近 5 日"}</button>}
-          {!directory && <div className="self-center"><ContextHelp><p>点击题材或日期联动右栏。方向键可以切换题材和交易日。</p><p className="whitespace-pre-line">{ROTATION_CALIBER}</p></ContextHelp></div>}
+      <aside ref={rail} aria-label="题材导航" className="theme-desk-rail panel">
+        <div className="theme-desk-source">
+          <Tabs variant="segment" size="sm" label="题材来源" value={directory ? "directory" : "matrix"}
+            onChange={key => setDirectory(key === "directory")} options={[{ key: "matrix", label: "轮动矩阵" }, { key: "directory", label: "题材目录" }]} />
+          {!directory && <Tabs variant="segment" size="sm" label="窗口" value={longWindow ? "10" : "5"} className="ml-auto"
+            onChange={key => onWindowChange?.(key === "10")} options={[{ key: "5", label: "近 5 日" }, { key: "10", label: "近 10 日" }]} />}
+          {!directory && <InfoTip label="矩阵口径"><span className="block">焦点在题材页里时 J / K 或 ↑ / ↓ 切换题材，矩阵里方向键按格子走。</span><span className="mt-1 block whitespace-pre-line">{ROTATION_CALIBER}</span></InfoTip>}
         </div>
         <div hidden={directory} className="theme-matrix-slot">
-          {longWindow && !extendedNow?.panel && <p role="status" className="px-3 pt-2 text-xs text-muted-foreground">{extendedNow ? "十日数据暂未取得，当前显示近 5 日。" : "正在补齐近 10 个交易日…"}</p>}
-          <ThemeRotationSection rail p={matrix} onSelect={select} selected={identity ? {date} : cell}
+          {longWindow && !extendedNow?.panel && <p role="status" className="px-3 pt-2 text-caption text-3">{extendedNow ? "十日数据暂未取得，当前显示近 5 日。" : "正在补齐近 10 个交易日…"}</p>}
+          <ThemeRotationSection rail p={matrix} onSelect={select} selected={identity ? {date} : cell} onRetry={() => setRetry(n => n + 1)}
             expectation={(tag,d,id)=>findExpectation(notes,tag,d,id)?.content} managedOutlook={managed}
-            scores={market?.date===day ? market.scores : {}} />
+            scores={scores} />
         </div>
-        <div hidden={!directory} className="theme-directory glass">
-          <label className="block p-2"><input type="search" aria-label="搜索题材目录" placeholder="搜索市场题材或自管题材" value={search} onChange={e => setSearch(e.target.value)} className="w-full rounded border border-border bg-background px-2 py-1.5 text-sm"/></label>
-          <div className="theme-directory-list">
-            {library.length>0 && <h3>题材库</h3>}
-            {library.map(t=><button key={t.id} aria-pressed={t.id===identity} onClick={() => select({tag:t.name,date},t.id)}>{t.path || t.name}</button>)}
-            {marketNames.length>0 && <h3>市场题材</h3>}
-            {marketNames.map(tag=><button key={tag} aria-pressed={!identity && name===tag} onClick={() => select({tag,date})}>{tag}</button>)}
-            {!library.length && !marketNames.length && <p className="p-3 text-sm text-muted-foreground">{search ? "没有匹配的题材" : busy ? "正在读取目录…" : "该日暂无题材"}</p>}
-          </div>
+        <div hidden={!directory} className="theme-directory">
+          <ThemeDirectory search={search} onSearch={setSearch} library={library} marketNames={marketNames} identity={identity} name={name} busy={busy}
+            onPick={(tag, id) => select({tag,date}, id)} />
         </div>
       </aside>
-      <section className="theme-desk-detail glass" aria-label="题材详情">
+      <section className="theme-desk-detail panel" aria-label="题材详情">
         <header className="theme-pane-heading">
+          <button type="button" className="theme-back" onClick={() => setPane("topics")} aria-label="返回题材列表"><ChevronLeft size={16}/>题材</button>
           <h2>{name || "题材详情"} {status && <small>{status}</small>}</h2>
           {name && <div className="theme-sample-picker">
             <button type="button" aria-label="上一个样本日" disabled={selectedIndex<=0} onClick={()=>select({tag:name,date:dateOptions[selectedIndex-1]!},identity)}><ChevronLeft size={15}/></button>
             <select aria-label="题材样本日" value={date} onChange={e=>select({tag:name,date:e.target.value},identity)}>{dateOptions.map(d=><option key={d} value={d}>{d.slice(5)}</option>)}</select>
             <button type="button" aria-label="下一个样本日" disabled={selectedIndex===dateOptions.length-1} onClick={()=>select({tag:name,date:dateOptions[selectedIndex+1]!},identity)}><ChevronRight size={15}/></button>
-            <JourneyLink to={'/distillation?' + new URLSearchParams({view:'desk',date,theme:name})} className="rounded border border-border px-2 py-1 text-xs text-primary hover:bg-muted">游资观点</JourneyLink>
-            {onManageTheme && <button onClick={() => onManageTheme(name,identity,date)} className="rounded border border-border px-2 py-1 text-xs text-primary hover:bg-muted" title={managed ? "管理此题材" : "加入题材管理"}>管理</button>}
+            <JourneyLink to={'/distillation?' + new URLSearchParams({view:'desk',date,theme:name})} className="theme-action">游资观点</JourneyLink>
+            {onManageTheme && <button onClick={() => onManageTheme(name,identity,date)} className="theme-action" title={managed ? "管理此题材" : "加入题材管理"}>管理</button>}
           </div>}
         </header>
-        {name && <div className="theme-pane-options" role="group" aria-label="题材详情视图">
-          <button aria-pressed={analysisPane==="overview"} onClick={()=>setAnalysisPane("overview")}>盘面概览</button>
-          <button aria-pressed={analysisPane==="news"} onClick={()=>setAnalysisPane("news")}>题材消息</button>
-          <button aria-pressed={analysisPane==="outlook"} onClick={()=>setAnalysisPane("outlook")}>预期与实测</button>
-        </div>}
         <div className="theme-detail-scroll" ref={detailsScroll} tabIndex={0} aria-label="题材分析内容">
         {name ? <>
-        {analysisPane === "overview" && <>
-        <ThemePriceChart day={date} name={name} members={all} compact/>
-        <section className="glass space-y-2 p-4">
-          <h3>当日题材 <span className="ml-1 text-xs font-normal text-muted-foreground">{!managed || /^source:(?:同花顺|东财)/.test(identity ?? "") ? "涨停归因" : identity?.startsWith("source:") ? "标准行业成分" : "自管名单"}</span></h3>
-          {managed?.description && <p className="text-sm">{managed.description}</p>}
-          <dl className="theme-close-metrics">{[["涨停",node?.limit_up ?? trend?.series[index]],["最高板",node?.highest ?? trend?.highest[index]],["首板",node?.first_boards],["连板",node?.consec_boards],["炸板",node?.broken],["跌停",node?.limit_down],["最早首封",hhmm(node?.first_seal)]].map(([label,v]) =>
-            <div key={label}><dt>{label}</dt><dd>{v ?? "—"}</dd></div>)}</dl>
-          {managed && <div className="flex flex-wrap gap-1" role="group" aria-label="题材历史涨停与板高">{dates.map((d,i) =>
-            <button key={d} aria-pressed={d===date} onClick={() => select({tag:name,date:d},identity)}
-              className="rounded border border-border px-2 py-1 text-left text-xs aria-pressed:border-primary aria-pressed:bg-primary/10">
-              <time>{d.slice(5)}</time><span className="block">{trend?.series[i] ?? "—"} 只 · {trend?.highest[i] ?? "—"} 板</span>
-            </button>)}</div>}
-          {managed && <p className="text-xs text-muted-foreground">{identity?.startsWith("source:") ? "按各交易日来源收录的涨停股统计。" : "按当前管理名单回看各交易日的收盘涨停股。"}</p>}
-        </section>
-        <ThemeMarketClose key={"market:" + date} day={date} revision={refreshNonce}/>
-        <section className="glass space-y-2 p-4"><h3>盘面驱动线索</h3>
-          {members.some(s => reasons.get(s.code)) ? <ul className="space-y-1 text-xs">{members.filter(s=>reasons.get(s.code)).map(s=><li key={s.code}><b>{s.name}</b> · {reasons.get(s.code)}</li>)}</ul> :
-            <p className="text-xs text-muted-foreground">当日题材样本暂无可核验的涨停归因。</p>}
-          <p className="text-xs text-muted-foreground">来自当日涨停原因标签，属于公开行情归因。</p>
-        </section>
-        </>}
-        {analysisPane==="news" && <ThemeNews key={"news:" + date} day={date} name={name} members={all} />}
-        <div hidden={analysisPane!=="outlook"} className="theme-outlook-wrap">
-        <ThemeExpectations key={`outlook:${identity ?? name}:${date}`} name={name} identity={identity} date={date} dates={dates.filter(d => d <= date)} trend={trend} notes={notes} onSave={setNotes}/>
-        </div>
+          <ThemeFeedNav navRef={feedNav} active={spy.active} onJump={spy.jump} items={navItems} inDesk={inDesk} />
+          <ThemeChapter id="trend" readout={readouts.trend} pending={detailLoading}>
+            <ThemeReadingsBand desk={desk_} />
+            {managed?.description && <p className="px-3 pb-2 pt-2 text-body text-2">{managed.description}</p>}
+            {managed && <div className="flex flex-wrap gap-1 px-3 py-2" role="group" aria-label="题材历史涨停与板高">{dates.map((d,i) =>
+              <button key={d} aria-pressed={d===date} onClick={() => select({tag:name,date:d},identity)}
+                className="rounded px-2 py-1 text-left text-caption text-2 hover:bg-layer aria-pressed:bg-selected aria-pressed:text-1">
+                <time className="num">{d.slice(5)}</time><span className="num block">{trend?.series[i] ?? "—"} 只 · {trend?.highest[i] ?? "—"} 板</span>
+              </button>)}</div>}
+            <ThemePriceChart day={date} name={name} members={all} compact/>
+          </ThemeChapter>
+          <ThemeChapter id="members" readout={readouts.members} pending={detailLoading}
+            tools={!identity && <Tabs variant="segment" size="sm" label="股票样本范围" value={memberScope} onChange={setMemberScope}
+              options={[{ key: "day", label: "当日涨停" }, { key: "history", label: "历史活跃股" }]} />}>
+            <div className="theme-desk-members">
+              <ThemeMembers key={`${date}:${identity ?? name}:${showHistory}`} {...detailProps} linked history={showHistory ? history : undefined}/>
+            </div>
+          </ThemeChapter>
+          <ThemeChapter id="drivers" readout={readouts.drivers} pending={detailLoading}>
+            <DriversList key={`${date}:${identity ?? name}`} desk={desk_} />
+          </ThemeChapter>
+          <ThemeChapter id="news" readout={readouts.news} pending={false}>
+            <LazyMount root=".theme-detail-scroll" minHeight={160} margin={240}>
+              <ThemeNews key={"news:" + date} day={date} name={name} members={all} />
+            </LazyMount>
+          </ThemeChapter>
+          <ThemeChapter id="outlook" readout={readouts.outlook} pending={false}>
+            <div className="theme-outlook-wrap">
+              <ThemeExpectations key={`outlook:${identity ?? name}:${date}`} name={name} identity={identity} date={date} dates={dates.filter(d => d <= date)} trend={trend} notes={notes} onSave={setNotes}/>
+            </div>
+          </ThemeChapter>
         </> : pending}</div>
-      </section>
-      <section className="theme-desk-members glass" aria-label="题材成分股" ref={membersScroll} tabIndex={0}>
-        {name && !identity && <div className="theme-pane-options" role="group" aria-label="股票样本范围">
-          <button aria-pressed={!showHistory} onClick={()=>setMemberScope("day")}>当日涨停</button>
-          <button aria-pressed={showHistory} onClick={()=>setMemberScope("history")}>历史活跃股</button>
-        </div>}
-        {name ? <ThemeMembers key={`${date}:${identity ?? name}:${showHistory}`} {...props} linked history={showHistory ? history : undefined}/> : pending}
       </section>
     </div>
   </div>;
+}
+
+/** 题材目录：自管题材库 + 当日市场题材，可搜索 */
+export function ThemeDirectory({ search, onSearch, library, marketNames, identity, name, busy, onPick }: {
+  search: string; onSearch: (v: string) => void; library: ThemeCatalogEntry[]; marketNames: string[];
+  identity?: string; name: string; busy: boolean; onPick: (tag: string, id?: string) => void;
+}) {
+  return <>
+    <label className="block p-2"><input type="search" aria-label="搜索题材目录" placeholder="搜索市场题材或自管题材" value={search} onChange={e => onSearch(e.target.value)} className="h-8 w-full rounded border border-line-strong bg-selected px-2 text-body"/></label>
+    <div className="theme-directory-list">
+      {library.length>0 && <h3>题材库</h3>}
+      {library.map(t=><button key={t.id} aria-pressed={t.id===identity} onClick={() => onPick(t.name,t.id)}>{t.path || t.name}</button>)}
+      {marketNames.length>0 && <h3>市场题材</h3>}
+      {marketNames.map(tag=><button key={tag} aria-pressed={!identity && name===tag} onClick={() => onPick(tag)}>{tag}</button>)}
+      {!library.length && !marketNames.length && <p className="p-3 text-body text-3">{search ? "没有匹配的题材" : busy ? "正在读取目录…" : "该日暂无题材"}</p>}
+    </div>
+  </>;
 }

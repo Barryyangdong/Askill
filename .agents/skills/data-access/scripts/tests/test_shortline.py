@@ -60,6 +60,9 @@ class TestLimitRules:
 
     def test_chinext_was_10pct_before_2020_08_24(self):
         assert S.limit_pct("300750", "", "2020-08-21") == 10.0
+        # 改革前创业板 ST 和深交所主板一样是 5%
+        assert S.limit_pct("300001", "*ST甲", "2020-08-21") == 5.0
+        assert S.limit_pct("300001", "*ST甲", "2020-08-24") == 20.0
         assert S.limit_pct("300750", "", "2020-08-24") == 20.0
         assert S.limit_pct("688981", "", "2020-08-21") == 20.0   # 科创板一开板就是 20%
 
@@ -88,6 +91,28 @@ class TestLimitRules:
         assert S.is_limit_down_row({"code": "600001", "name": "ST甲", "ret": -5.0}, "2026-07-03")
         assert not S.is_limit_down_row({"code": "600001", "name": "ST甲", "ret": -5.0}, "2026-10-09")
         assert not S.is_limit_down_row({"code": "600000"})
+
+    def test_limit_prices_round_half_up_to_cent(self):
+        """跌停价与涨停价同一算法:前收 ×(1±限幅),Decimal 四舍五入到分(审查 D #6)。"""
+        assert S.limit_prices(1.50, "600001", "ST甲", "2026-05-08") == (1.43, 1.58)
+        assert S.limit_prices(1.05, "600000", "", "2026-10-09") == (0.95, 1.16)
+        assert S.limit_prices(1.04, "600000", "", "2026-10-09") == (0.94, 1.14)
+        assert S.limit_prices(1.15, "600000", "", "2026-10-09")[1] == 1.27, "浮点 1.15×1.1=1.2649… 也要进到 1.27"
+
+    def test_low_price_and_st_limit_down_by_price(self):
+        """低价股和 ST 的跌停跌幅不到「限幅 − 0.3」:按跌停价逐分比较,不能按跌幅漏掉。"""
+        def row(code, name, prev, close):
+            return {"code": code, "name": name, "close": close, "ret": (close / prev - 1) * 100}
+        assert S.is_limit_down_row(row("600001", "ST甲", 1.50, 1.43), "2026-05-08"), "ST 跌 4.67% 是跌停"
+        assert S.is_limit_down_row(row("600000", "", 1.05, 0.95), "2026-10-09"), "1.05 → 0.95 跌 9.52% 是跌停"
+        assert S.is_limit_down_row(row("600000", "", 1.04, 0.94), "2026-10-09"), "1.04 → 0.94 跌 9.62% 是跌停"
+        assert not S.is_limit_down_row(row("600000", "", 1.04, 0.95), "2026-10-09"), "差一分没到跌停价"
+        assert S.is_limit_up_row(row("600000", "", 1.04, 1.14), "2026-10-09") is True, "没有涨停价时按前收推出的涨停价比"
+        assert S.is_limit_up_row(row("600000", "", 1.04, 1.13), "2026-10-09") is False
+
+    def test_limit_down_prefers_pool_membership(self):
+        assert S.is_limit_down_row({"code": "600000", "ret": -3.0}, dt_codes={"600000"})
+        assert not S.is_limit_down_row({"code": "600000", "ret": -10.0}, dt_codes=set())
 
 
 class TestBoardLabel:
@@ -723,3 +748,18 @@ def test_registry_entries_resolve():
         mod = importlib.import_module(f"sources.{e['module']}")
         maps = importlib.import_module(f"sources.{e['mapper_module']}")
         assert callable(getattr(mod, e["function"])) and callable(getattr(maps, e["mapper"]))
+
+
+def test_limit_down_with_two_decimal_ret_not_missed():
+    """涨跌幅只有 2 位小数时,反推昨收会差 1 分(前收 95.05 → 跌停 85.55,ret=-9.99 反推出 95.04),不能因此漏判跌停。"""
+    from sources.shortline import limit_prices, is_limit_down_row
+    missed = []
+    for cents in range(9000, 9900):
+        pc = cents / 100
+        down, _ = limit_prices(pc, "600000", "", None)
+        ret = round((down / pc - 1) * 100, 2)
+        if not is_limit_down_row({"code": "600000", "name": "样例", "close": down, "ret": ret}):
+            missed.append(pc)
+    assert missed == []
+    # 离跌停差 2 分以上的,不能被兜底误判
+    assert not is_limit_down_row({"code": "600000", "name": "样例", "close": 85.58, "ret": -9.96})

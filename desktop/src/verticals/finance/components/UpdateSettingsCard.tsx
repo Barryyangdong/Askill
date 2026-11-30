@@ -33,7 +33,7 @@ export function UpdateSettingsCard() {
     <GlassCard>
       <h3 className="mb-1 font-semibold">新版提示</h3>
       <p className="mb-3 text-xs text-muted-foreground">每天去 GitHub 查一次有没有新版本（没查成隔一小时再试），只发送当前版本号；有新版时在页面顶部提示一行。</p>
-      {err && <p role="alert" className="mb-2 text-xs text-destructive">{err}</p>}
+      {err && <p role="alert" className="mb-2 text-xs text-destructive err-icon">{err}</p>}
       {info && (
         <>
           <label className="flex items-center gap-2 text-sm">

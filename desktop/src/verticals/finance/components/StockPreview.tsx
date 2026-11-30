@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { isImeComposing } from '../../../core/lib/hotkeys';
 
 type Geometry = { x: number; y: number; width: number; height: number };
 let remembered: Geometry | null = null;
@@ -23,7 +24,7 @@ export function StockPreview({ title, onClose, children }: { title: string; onCl
   const close = () => { closeRef.current(); if (opener.current?.isConnected) opener.current.focus(); };
   useEffect(() => {
     const resize = () => setGeometry(g => g && fitPreview(g, window.innerWidth, window.innerHeight));
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); close(); } };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !isImeComposing(e)) { e.preventDefault(); close(); } };
     window.addEventListener('resize', resize); document.addEventListener('keydown', key);
     return () => { window.removeEventListener('resize', resize); document.removeEventListener('keydown', key); };
   }, []);
@@ -43,14 +44,14 @@ export function StockPreview({ title, onClose, children }: { title: string; onCl
     <header className="stock-preview-header">
       <button type="button" className="stock-preview-drag" aria-label="移动走势窗口，方向键移动" onPointerDown={e => start(e, false)} {...pointer} onKeyDown={e => {
         const steps: Record<string, number[]> = {ArrowLeft: [-20,0], ArrowRight: [20,0], ArrowUp: [0,-20], ArrowDown: [0,20]};
-        const delta = steps[e.key]; if (delta) { e.preventDefault(); update({...geometry, x: geometry.x + delta[0]!, y: geometry.y + delta[1]!}); }
+        const delta = steps[e.key]; if (delta && !isImeComposing(e)) { e.preventDefault(); update({...geometry, x: geometry.x + delta[0]!, y: geometry.y + delta[1]!}); }
       }}><span aria-hidden="true">⠿</span> {title} · 走势预览</button>
       <button type="button" onClick={() => { remembered = null; update(fitPreview({x:(window.innerWidth-720)/2,y:(window.innerHeight-540)/2,width:720,height:540},window.innerWidth,window.innerHeight)); }}>居中复位</button>
       <button type="button" onClick={close}>关闭</button>
     </header>
     <div className="stock-preview-body">{children}</div>
     <button type="button" className="stock-preview-resize" aria-label="调整走势窗口大小，方向键调整" onPointerDown={e => start(e, true)} {...pointer} onKeyDown={e => {
-      if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) return;
+      if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key) || isImeComposing(e)) return;
       e.preventDefault(); update({...geometry,width:geometry.width+(e.key==='ArrowRight'?20:e.key==='ArrowLeft'?-20:0),height:geometry.height+(e.key==='ArrowDown'?20:e.key==='ArrowUp'?-20:0)});
     }}>◢</button>
   </section>, document.body);

@@ -82,7 +82,7 @@ test("隐私模式：按金额排完转存的手动顺序也先不用（不删�
   assert.deepEqual(visibleOrder(byAmount, true, false), { order: byAmount, masked: true }, "关掉隐私模式又回来，挪动后仍记作从金额来");
   assert.deepEqual(visibleOrder(byAmount, false, true), { order: byAmount, masked: false }, "自己排的先后隐私模式下照用");
   for (const [file, conv, mv] of [
-    ["components/HomeDashboard.tsx", /saved\.setOrder\(shownCodes, HOLD_MASKED\.includes\(sort\.key\) \|\| orderMasked\)/, /saved\.move\(shownCodes, r\.code, d, orderMasked\)/],
+    // 首页 HomeDashboard 随死代码首页删除（2026-11 交互骨架）
     ["pages/Portfolio.tsx", /savedHoldOrder\.setOrder\(shownHoldCodes, !!HOLD_COLS\.find\(\(c\) => c\.key === holdSort\.key\)\?\.masked \|\| holdOrderMasked\)/, /savedHoldOrder\.move\(shownHoldCodes, h\.code, d, holdOrderMasked\)/],
   ] as const) {
     const src = read(file);
@@ -127,18 +127,7 @@ test("记在本机：读回时列名不认识、方向不对、格式坏了都�
 });
 
 test("页面接线：首页持仓合计是对齐的表格；首页和持仓页能排序、能自己排先后（共用一份）；自选整行点选、下面接 K 线", () => {
-  const home = read("components/HomeDashboard.tsx");
-  const totals = home.slice(home.indexOf('aria-label="持仓合计'), home.indexOf("</table>", home.indexOf('aria-label="持仓合计')));
-  for (const h of ["币种", "市值", "持仓盈亏", "收益率", "当日盈亏", "当日涨跌"]) assert.ok(totals.includes(`>${h}</th>`), `合计表缺「${h}」列`);
-  assert.match(totals, /colSpan=\{6\}/, "没取到现价这类说明单独占一行，不挤乱各列");
-  assert.match(totals, /\{p\(money\(t\.market_value\)\)\}/, "合计金额照样经过隐私模式");
-  assert.match(totals, /\{p\(signedMoney\(t\.pnl\)\)\}/);
-  assert.match(totals, /\{p\(signedMoney\(t\.day_pnl\)\)\}/);
-  assert.match(home, /const NUM = "whitespace-nowrap text-right font-mono tabular-nums";/, "数字列右对齐、等宽数字");
-  assert.match(home, /sortRows\(applyOrder\(rows, order, \(r\) => r\.code\), sort, holdValue, holdGroup\)/, "先按自己排的先后，再按表头排");
-  assert.match(home, /k === "market_value" \|\| k === "day_pnl" \? currencyRank\(r\.currency\) : null/, "只有金额的列不跨币种比");
-  assert.match(home, /\{shown\.map\(\(r, i\) =>/);
-
+  // 首页持仓卡（components/HomeDashboard.tsx）随死代码首页删除；持仓页的同一套排序 / 自排先后照旧
   const port = read("pages/Portfolio.tsx");
   assert.match(port, /sortRows\(applyOrder\(holdings, holdOrder, \(h\) => h\.code\), holdSort, holdValue, holdGroup\)/);
   assert.match(port, /\{shownHoldings\.map\(\(h, i\) =>/);
@@ -158,12 +147,7 @@ test("页面接线：首页持仓合计是对齐的表格；首页和持仓页�
   assert.match(port, /pnlColor\(h\.realized_pnl\)\)\}>\{p\(signed\(h\.realized_pnl\)\)\}<\/td>/, "已实现 0 就显示 0，和排序当 0 一致");
   assert.match(port, /\{p\(fmt\(h\.dividends\)\)\}<\/td>/);
 
-  assert.match(home, /const HOLD_MASKED: readonly string\[\] = \["market_value", "day_pnl"\];/);
-  assert.match(home, /const sort = visibleSort\(savedSort, hide, \(k\) => HOLD_MASKED\.includes\(k\)\);/);
-  assert.equal(home.match(/disabled=\{reorder \|\| hide\} disabledTitle=\{hide \? PRIVATE_SORT_TITLE : undefined\}/g)?.length, 2, "首页市值、当日盈亏两列隐私模式下不给排序");
-  assert.match(home, /\{reorder \|\| rows\.length > 1 \? <ReorderToggle/);
-
-  for (const page of [home, port]) {
+  for (const page of [port]) {
     assert.match(page, /useRowOrder\(HOLDINGS_ORDER_KEY\)/, "首页和持仓页共用一份先后");
     assert.match(page, /<ReorderToggle on=\{reorder\} onToggle=\{toggleReorder\} \/>/);
     assert.match(page, /if \(!reorder && saved\w+\) \{ if \(\w+\) [\w.]+\(\w+, [^;]+\); \w+\(null\); \}/,
@@ -200,7 +184,10 @@ test("自选列表提供键盘选择与当前股票标记",async()=>{
   const old=backend.ledger;backend.ledger=async()=>({records:{watch:[{id:"w",symbol:"600519",name:"样本"}]}});
   try {await hydrateWatch();const {Watchlist}=await r.load("/src/verticals/finance/pages/Watchlist.tsx");
    const html=r.html(()=>createElement(MemoryRouter,null,createElement(AiPageProvider,null,createElement(Watchlist))),{});
-   assert.match(html,/<tr[^>]*aria-current="true"/);assert.match(html,/<button[^>]*aria-pressed="true"[^>]*>[\s\S]*?样本/);
+   assert.match(html,/<tr[^>]*aria-current="true"/);
+   // 2026-11：名称改成 StockLink（点开个股抽屉，⌘ 点击开完整页）；整行点选看下面的走势照旧，J/K 移动当前行
+   assert.match(html,/<a[^>]*href="\/s\/600519"[^>]*data-stock-link="600519"[^>]*>样本<\/a>/);
+   assert.match(html,/<tbody[^>]*data-row-nav=""/);
    assert.match(html,/600519/);
   } finally {backend.ledger=old;}
  });

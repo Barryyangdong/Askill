@@ -185,7 +185,7 @@ def test_tencent_quotes_reads_hk_us_by_their_own_layout(monkeypatch):
     common = {1: "x", 3: "100", 4: "99", 37: "5000"}
     class _R:
         text = "\n".join([
-            line("sh600519", {**common, 38: "0.28", 46: "6.28", 47: "1628.6", 48: "1332.5", 49: "0.9", 52: "20.1"}, 53),
+            line("sh600519", {**common, 38: "0.28", 46: "6.28", 47: "108.9", 48: "89.1", 49: "0.9", 52: "20.1"}, 53),   # 涨跌停价 = 前收 99 ×(1 ± 10%)
             line("hk00700", {**common, 38: "0", 46: "TENCENT", 47: "1.25", 48: "663.700", 49: "411.000", 52: "0", 58: "2.97", 59: "0.22"}, 78),
             line("usAAPL", {**common, 38: "0.24", 46: "Apple Inc.", 47: "8.72", 48: "345.34", 49: "242.76", 51: "46.21", 52: "0.31"}, 73),
             line("hk09999", {**common, 46: "X", 58: "0", 59: ""}, 78),
@@ -196,7 +196,7 @@ def test_tencent_quotes_reads_hk_us_by_their_own_layout(monkeypatch):
 
     monkeypatch.setattr(tencent, "http_get", lambda url, **k: _R())
     q = tencent.tencent_quotes("600519,00700,AAPL,09999")
-    assert (q["600519"]["pb"], q["600519"]["turnover_pct"], q["600519"]["limit_up"]) == (6.28, 0.28, 1628.6), "A 股照旧"
+    assert (q["600519"]["pb"], q["600519"]["turnover_pct"], q["600519"]["limit_up"]) == (6.28, 0.28, 108.9), "A 股照旧"
     assert (q["00700"]["pb"], q["00700"]["turnover_pct"]) == (2.97, 0.22)
     assert (q["AAPL"]["pb"], q["AAPL"]["turnover_pct"]) == (46.21, 0.24)
     for c in ("00700", "AAPL"):
@@ -206,7 +206,7 @@ def test_tencent_quotes_reads_hk_us_by_their_own_layout(monkeypatch):
     by = {(e["record_key"], e["field"]): e["value"] for e in got["evidence"]}
     assert by[("00700", "pb")] == 2.97 and by[("AAPL", "turnover_rate")] == 0.24
     assert ("00700", "limit_up_price") not in by and ("AAPL", "volume_ratio") not in by and ("09999", "pb") not in by
-    assert by[("600519", "limit_up_price")] == 1628.6
+    assert by[("600519", "limit_up_price")] == 108.9
 
 
 def test_em_dividend_is_per_10_shares_not_per_share():
@@ -511,3 +511,97 @@ def test_eastmoney_datacenter_business_failure_raises_not_empty(monkeypatch):
     monkeypatch.setattr(eastmoney, "em_json", lambda *a, **k: replies["empty"])
     zero = mappers.em_block_trade(eastmoney.block_trade("600519"), _ctx(market="CN", symbol="600519"))
     assert zero["evidence"][0]["field"] == "block_trade_count" and zero["evidence"][0]["value"] == 0, "明确无数据才是 0 笔"
+
+
+def _tx_line(key, vals):
+    f = [""] * 53
+    for i, v in vals.items():
+        f[i] = str(v)
+    return f'v_{key}="' + "~".join(f) + '";'
+
+
+def _tx_row(name, price, last, up, down, high=None, low=None):
+    return {1: name, 3: price, 4: last, 30: "20261009100000", 33: high if high is not None else price, 34: low if low is not None else price,
+            37: "1000", 47: up, 48: down}
+
+
+def test_tencent_limit_fields_checked_against_last_close(monkeypatch):
+    """审查 D #9:腾讯按固定下标取字段。涨停价应等于前收 × 限幅取整到分;对不上就标字段异常、相关字段置空,
+    不静默当成涨停价(上游字段位移时 47 号位可能变成 52 周高点之类)。"""
+    from sources import mappers_cn, tencent
+
+    class _R:
+        text = "\n".join([
+            _tx_line("sh600000", _tx_row("甲", "10.5", "10.00", "11.00", "9.00")),          # 10%:对
+            _tx_line("sz300750", _tx_row("乙", "200", "200.00", "240.00", "160.00")),       # 20%:对
+            _tx_line("sh600001", _tx_row("ST丙", "1.50", "1.50", "1.58", "1.43")),          # 5%(分位四舍五入):对
+            _tx_line("sh600002", _tx_row("丁", "10.5", "10.00", "13.27", "9.00")),          # 涨停价对不上
+            _tx_line("sh600003", _tx_row("戊", "10.5", "10.00", "11.00", "9.00", high="10.2", low="10.4")),  # 高 < 低
+        ])
+
+        def raise_for_status(self):
+            return None
+
+    monkeypatch.setattr(tencent, "http_get", lambda url, **k: _R())
+    q = tencent.tencent_quotes("600000,300750,600001,600002,600003")
+    for c in ("600000", "300750", "600001"):
+        assert not q[c].get("field_anomaly"), c
+        assert q[c]["limit_up"] is not None
+    assert q["600002"]["field_anomaly"] == ["limit"]
+    assert q["600002"]["limit_up"] is None and q["600002"]["limit_down"] is None, "对不上的涨跌停价不能拿来用"
+    assert q["600003"]["field_anomaly"] == ["hl"]
+    got = mappers_cn.tencent_quotes_map(q, _ctx(market="CN", symbol="MARKET"))
+    assert got["status"] == "partial"
+    assert "字段" in got["degraded"]
+    assert got["extra"]["field_anomalies"] == {"600002": ["limit"], "600003": ["hl"]}
+    assert not any(e["record_key"] == "600002" and e["field"] == "limit_up_price" for e in got["evidence"])
+
+
+def test_tencent_batch_with_many_limit_mismatches_drops_limit_fields(monkeypatch):
+    """一批里超过 20% 的票涨停价对不上:判定上游字段布局变了,整批的涨跌停价都不用。"""
+    from sources import tencent
+
+    rows = [_tx_line(f"sh6000{i:02d}", _tx_row("x", "10.5", "10.00", "11.00", "9.00")) for i in range(8)]
+    rows += [_tx_line(f"sh6001{i:02d}", _tx_row("y", "10.5", "10.00", "12.34", "9.00")) for i in range(4)]
+
+    class _R:
+        text = "\n".join(rows)
+
+        def raise_for_status(self):
+            return None
+
+    monkeypatch.setattr(tencent, "http_get", lambda url, **k: _R())
+    q = tencent.tencent_quotes([f"6000{i:02d}" for i in range(8)] + [f"6001{i:02d}" for i in range(4)])
+    assert all(v["limit_up"] is None and v["limit_down"] is None for v in q.values())
+    assert all("layout" in v["field_anomaly"] for v in q.values())
+
+
+def test_tencent_small_batch_flags_only_the_odd_one(monkeypatch):
+    """自选只有 4 只、其中 1 只对不上(上市前 5 日的新股、退市整理期):只标这一只,别的照常给涨跌停价。
+    样本太少时不判「字段布局变了」—— 除非每一只都对不上。ETF 的价格是 3 位小数,按厘核对。"""
+    from sources import tencent
+
+    def run(lines, codes):
+        class _R:
+            text = "\n".join(lines)
+
+            def raise_for_status(self):
+                return None
+        monkeypatch.setattr(tencent, "http_get", lambda url, **k: _R())
+        return tencent.tencent_quotes(codes)
+
+    ok = [_tx_line(f"sh60000{i}", _tx_row("x", "10.5", "10.00", "11.00", "9.00")) for i in range(3)]
+    odd = _tx_line("sh688999", _tx_row("N新", "50", "20.00", "100.00", "1.00"))
+    q = run(ok + [odd], [f"60000{i}" for i in range(3)] + ["688999"])
+    assert q["688999"]["field_anomaly"] == ["limit"] and q["688999"]["limit_up"] is None
+    for i in range(3):
+        assert not q[f"60000{i}"].get("field_anomaly") and q[f"60000{i}"]["limit_up"] == 11.0
+
+    etf = _tx_line("sh510300", _tx_row("沪深300ETF", "4.001", "4.123", "4.535", "3.711"))
+    q = run(ok[:1] + [etf], ["600000", "510300"])
+    assert not q["510300"].get("field_anomaly"), "ETF 涨跌停价是 3 位小数"
+    assert q["510300"]["limit_up"] == 4.535
+
+    bad = [_tx_line(f"sh60000{i}", _tx_row("x", "10.5", "10.00", "12.34", "9.00")) for i in range(3)]
+    q = run(bad, [f"60000{i}" for i in range(3)])
+    assert all("layout" in v["field_anomaly"] for v in q.values()), "小批量但每只都对不上:仍判布局变了"

@@ -91,8 +91,8 @@ export function writtenScale(line: string, end: number): WrittenScale | null {
   return m[1] === "万亿" ? 1e12 : m[1] === "亿" ? 1e8 : m[1] === "万" ? 1e4 : "pct";
 }
 /** 证据单位的量级:亿元 / 万股 这类带倍数词的按倍数,元 / 股 / 倍 这类是 1;小数 = 比值;认不出(没单位、文本类)= null */
-type EvidenceScale = number | "pct" | "ratio" | null;
-function evidenceScale(unit: unknown): EvidenceScale {
+export type EvidenceScale = number | "pct" | "ratio" | null;
+export function evidenceScale(unit: unknown): EvidenceScale {
   if (typeof unit !== "string" || !unit.trim()) return null;
   const u = unit.trim();
   if (u === "%" || u === "％" || u === "百分点") return "pct";

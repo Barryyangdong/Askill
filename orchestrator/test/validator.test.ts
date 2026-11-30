@@ -510,7 +510,7 @@ test("复算:history_json 计算记录可由 validator 经 calc CLI 复算;raw �
   const p = spawnSync(PY, [path.join(REPO, "calc", "cli.py"), "technical_indicators", "--args", JSON.stringify(args), "--run-dir", cfg.runDir, "--evidence", "ev-aaaaaa"], { encoding: "utf8" });
   assert.equal(p.status, 0, p.stderr);
   const rec = JSON.parse(p.stdout);
-  assert.equal(rec.calc_version, "0.5.0");
+  assert.equal(rec.calc_version, "0.5.1");
   fs.writeFileSync(path.join(cfg.runDir, "calcs", "01_technical_indicators.json"), JSON.stringify(rec));
   let r = verifyCalcs(cfg, loadRun(cfg.runDir, {}));
   assert.ok(r.ok, r.errors.join("|"));

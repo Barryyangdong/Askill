@@ -9,6 +9,9 @@
  *    跳过一笔卖出会让之后的持有数偏大 —— 所以问题清单必须摆在持仓明细旁边,不能藏。
  * 🔴 同一天:先送转(除权日的成交已按新股本计价),其余按录入顺序(created_at)。
  * 🔴 期初持仓的成本可以是负数:分红 / 送转摊薄之后真实存在(开源版 issue #3)。
+ * 🔴 按(账户, 代码)分别重放(审查 D #3):两个账户同一只票合在一起算,均价、清仓判断、已实现盈亏全错。
+ *    页面按代码合并展示时,各账户分别重放后再合计(股数、成本相加;盈亏各自结转后相加),不先合并流水。
+ *    没写账户的送转对这只票的所有账户生效;没写账户的现金分红只有一个账户拿着这只票时记到它名下。
  *
  * 纯函数:不读文件、不取行情。读台账、迁移旧持仓在 `holdings_view.ts`。
  */
@@ -111,7 +114,7 @@ export function tradeProblem(t: Trade): string | null {
 }
 
 interface Book {
-  symbol: string; name: string;
+  account: string; symbol: string; name: string;
   lots: Lot[]; // fifo
   shares: number; cost: number; // average:总股数、总成本
   opened_at: string;
@@ -120,18 +123,78 @@ interface Book {
 
 const heldShares = (b: Book, method: CostMethod) => (method === "fifo" ? b.lots.reduce((s, l) => s + l.shares, 0) : b.shares);
 
+/** 重放分组键:账户 + 代码 */
+export const bookKey = (account: string, symbol: string) => `${account}\u0000${symbol}`;
+
+/**
+ * 没写账户的卖出记到哪一本(持仓页和交易日志同一条规则):
+ * - 无账户那一本自己就够卖:照旧在无账户那一本里配对(全在页面上录的流水都走这里);
+ * - 否则只有一个写了账户的本子拿着这只票:记到它名下(旧持有记录迁移成期初流水时带了账户,页面录的卖出没有账户);
+ * - 多个账户都拿着:不猜,报出来让用户写明账户;
+ * - 都没拿着:落回无账户那一本,照常报卖超。
+ */
+export function sellAccountFor(n: number, holders: readonly { account: string; held: number }[]): { account: string } | { why: string } {
+  const own = holders.find((h) => !h.account);
+  if (own && own.held >= n - EPS) return { account: "" };
+  const named = holders.filter((h) => h.account && h.held > EPS);
+  if (named.length === 1) return { account: named[0]!.account };
+  if (named.length > 1) return { why: `卖出没写账户,有多个账户(${named.map((h) => h.account).join("、")})持有这只票,请在这笔卖出里写明账户` };
+  return { account: "" };
+}
+
+/**
+ * 没写账户的买入:无账户那一本空着、而只有一个写了账户的本子拿着这只票时,记到它名下 ——
+ * 否则「期初带账户 + 页面上补仓 + 一次卖光」会被拆成两本,卖出凑不够任何一本(以前按代码合并时是对的)。
+ */
+export function buyAccountFor(holders: readonly { account: string; held: number }[]): string {
+  if ((holders.find((h) => !h.account)?.held ?? 0) > EPS) return "";
+  const named = holders.filter((h) => h.account && h.held > EPS);
+  return named.length === 1 ? named[0]!.account : "";
+}
+
 export function replayTrades(trades: readonly Trade[], method: CostMethod): ReplayResult {
   const books = new Map<string, Book>();
   const realized: RealizedRow[] = [];
   const dividends: DividendRow[] = [];
   const issues: TradeIssue[] = [];
   const issue = (t: Trade, why: string) => issues.push({ id: t.id, symbol: t.symbol, date: t.date, type: t.type, why });
+  const bookOf = (account: string, symbol: string): Book => {
+    const k = bookKey(account, symbol);
+    let b = books.get(k);
+    if (!b) { b = { account, symbol, name: "", lots: [], shares: 0, cost: 0, opened_at: "", realized: 0, dividends: 0, fees: 0, trades: 0, last: "" }; books.set(k, b); }
+    return b;
+  };
+  const booksOf = (symbol: string) => [...books.values()].filter((x) => x.symbol === symbol);
 
   for (const t of [...trades].sort(replayOrder)) {
     const bad = tradeProblem(t);
     if (bad) { issue(t, bad); continue; }
-    const b = books.get(t.symbol) ?? { symbol: t.symbol, name: "", lots: [], shares: 0, cost: 0, opened_at: "", realized: 0, dividends: 0, fees: 0, trades: 0, last: "" };
-    books.set(t.symbol, b);
+    if (t.type === "split" && !t.account) {
+      // 没写账户的送转是公司行为:这只票的每个账户都按比例变;一个账户都没有时照旧记一本(见下)
+      const all = booksOf(t.symbol);
+      for (const b of all.length ? all : [bookOf("", t.symbol)]) {
+        const held = heldShares(b, method), r = t.ratio!;
+        for (const lot of b.lots) { lot.shares *= r; lot.unit_cost /= r; }
+        if (held > EPS) b.shares *= r;
+        if (t.name) b.name = t.name;
+        b.trades += 1; b.last = t.date;
+      }
+      continue;
+    }
+    let account = t.account;
+    if (t.type === "dividend" && !account) {
+      const all = booksOf(t.symbol);
+      if (all.length === 1) account = all[0]!.account;
+    }
+    if ((t.type === "sell" || t.type === "buy" || t.type === "opening") && !account) {
+      const holders = booksOf(t.symbol).map((x) => ({ account: x.account, held: heldShares(x, method) }));
+      if (t.type === "sell") {
+        const pick = sellAccountFor(t.shares!, holders);
+        if ("why" in pick) { issue(t, pick.why); continue; }
+        account = pick.account;
+      } else account = buyAccountFor(holders);
+    }
+    const b = bookOf(account, t.symbol);
     const held = heldShares(b, method);
     if (t.type === "opening" || t.type === "buy") {
       const n = t.shares!, fee = t.type === "buy" ? (t.fee ?? 0) : 0;
@@ -174,16 +237,24 @@ export function replayTrades(trades: readonly Trade[], method: CostMethod): Repl
     b.trades += 1; b.last = t.date;
   }
 
+  // 各账户分别重放完,再按代码合计给页面:股数、成本相加,已实现盈亏 / 分红 / 费用各自结转后相加
   const holdings: HoldingRow[] = [];
   const closed: ClosedRow[] = [];
-  for (const b of [...books.values()].sort((x, y) => (x.symbol < y.symbol ? -1 : 1))) {
-    const shares = heldShares(b, method);
-    if (shares > EPS) {
-      const costTotal = method === "fifo" ? b.lots.reduce((s, l) => s + l.shares * l.unit_cost, 0) : b.cost;
-      holdings.push({ symbol: b.symbol, name: b.name, shares, unit_cost: costTotal / shares, cost_total: costTotal, opened_at: b.opened_at,
-        lots: method === "fifo" ? b.lots.map((l) => ({ ...l })) : [], realized_pnl: b.realized, dividends: b.dividends, fees: b.fees, trade_count: b.trades });
-    } else if (b.realized !== 0 || b.dividends !== 0) {
-      closed.push({ symbol: b.symbol, name: b.name, realized_pnl: b.realized, dividends: b.dividends, fees: b.fees, last_date: b.last });
+  const bySymbol = new Map<string, Book[]>();
+  for (const b of books.values()) bySymbol.set(b.symbol, [...(bySymbol.get(b.symbol) ?? []), b]);
+  for (const [symbol, group] of [...bySymbol].sort(([x], [y]) => (x < y ? -1 : 1))) {
+    const name = group.reduce((nm, b) => (b.name && (!nm.last || b.last >= nm.last) ? { name: b.name, last: b.last } : nm), { name: "", last: "" }).name;
+    const sum = (f: (b: Book) => number) => group.reduce((a, b) => a + f(b), 0);
+    const realizedPnl = sum((b) => b.realized), divs = sum((b) => b.dividends), fees = sum((b) => b.fees);
+    const open = group.filter((b) => heldShares(b, method) > EPS);
+    if (open.length) {
+      const shares = sum((b) => (heldShares(b, method) > EPS ? heldShares(b, method) : 0));
+      const costTotal = open.reduce((a, b) => a + (method === "fifo" ? b.lots.reduce((s, l) => s + l.shares * l.unit_cost, 0) : b.cost), 0);
+      const lots = method === "fifo" ? open.flatMap((b) => b.lots.map((l) => ({ ...l }))).sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0)) : [];
+      holdings.push({ symbol, name, shares, unit_cost: costTotal / shares, cost_total: costTotal, opened_at: open.map((b) => b.opened_at).sort()[0]!,
+        lots, realized_pnl: realizedPnl, dividends: divs, fees, trade_count: sum((b) => b.trades) });
+    } else if (realizedPnl !== 0 || divs !== 0) {
+      closed.push({ symbol, name, realized_pnl: realizedPnl, dividends: divs, fees, last_date: group.map((b) => b.last).sort().at(-1)! });
     }
   }
   return { method, holdings, closed, realized, dividends, issues };

@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { flattenGroups, rankCommands, scoreItem, type CommandItem } from "../src/core/lib/commandSearch.ts";
+import { COMMANDS, GROUPS, GROUP_ORDER, pageItems } from "../src/verticals/finance/lib/commandItems.ts";
+import { addRecent } from "../src/verticals/finance/lib/recents.ts";
+
+const NOW = Date.parse("2026-11-30T10:00:00+08:00");
+
+test("打分：完全相同 > 开头 > 关键词开头 > 包含 > 子序列；不匹配为 0", () => {
+  const item: CommandItem = { id: "/shortline", group: "页面", label: "盘面", keywords: ["pm", "panmian"] };
+  assert.equal(scoreItem(item, "盘面", NOW), 100);
+  assert.equal(scoreItem(item, "盘", NOW), 80);
+  assert.equal(scoreItem(item, "pm", NOW), 90, "拼音首字母完全对上");
+  assert.equal(scoreItem(item, "pan", NOW), 70);
+  assert.equal(scoreItem(item, "面", NOW), 50);
+  assert.equal(scoreItem(item, "pmn", NOW), 20, "panmian 里按顺序出现");
+  assert.equal(scoreItem(item, "xyz", NOW), 0);
+});
+
+test("最近访问过的加分，越近越多，所以排在最前", () => {
+  const a: CommandItem = { id: "a", group: "个股", label: "中京电子", sub: "002579" };
+  const b: CommandItem = { ...a, id: "b", label: "中京科技", sub: "000001", recentAt: NOW - 60_000 };
+  const c: CommandItem = { ...a, id: "c", label: "中京光电", sub: "000002", recentAt: NOW - 30 * 86_400_000 };
+  const [g] = rankCommands([a, b, c], "中京", ["个股"], 6, NOW);
+  assert.deepEqual(g!.items.map((x) => x.id), ["b", "c", "a"]);
+});
+
+test("后端搜出来的个股不再被前端过滤（拼音 gzmt 名字里没有）", () => {
+  const stock: CommandItem = { id: "600519", group: "个股", label: "贵州茅台", sub: "600519", prematched: true };
+  assert.ok(scoreItem(stock, "gzmt", NOW) > 0);
+});
+
+test("分组顺序固定：最近 → 个股 → 题材 → 人物 → 页面 → 命令；同一项只留一次；每组有上限", () => {
+  const items: CommandItem[] = [
+    { id: "cmd", group: GROUPS.command, label: "盘中 / 收盘 切换", keywords: ["pz"] },
+    { id: "p1", group: GROUPS.page, label: "盘中", keywords: ["pz"] },
+    { id: "s1", group: GROUPS.stock, label: "盘中股", prematched: true },
+    { id: "s1", group: GROUPS.stock, label: "盘中股", prematched: true, recentAt: NOW },
+    ...Array.from({ length: 10 }, (_, i) => ({ id: `t${i}`, group: GROUPS.theme, label: `盘中题材${i}` })),
+  ];
+  const groups = rankCommands(items, "盘中", GROUP_ORDER, 6, NOW);
+  assert.deepEqual(groups.map((g) => g.group), [GROUPS.stock, GROUPS.theme, GROUPS.page, GROUPS.command]);
+  assert.equal(groups[0]!.items.length, 1, "同一只股只出现一次");
+  assert.equal(groups[1]!.items.length, 6);
+  assert.equal(flattenGroups(groups)[0]!.id, "s1", "上下键从第一组第一项开始");
+});
+
+test("页面候选来自导航：拼音首字母能搜到，不重复，含提醒和任务", () => {
+  const pages = pageItems();
+  const ids = pages.map((p) => p.id);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const to of ["/watch", "/shortline/themes", "/distillation", "/player-analysis", "/inbox", "/tasks"]) assert.ok(ids.includes(to), to);
+  assert.ok(!ids.includes("/"), "根路径只是跳转，不列");
+  const [g] = rankCommands(pages, "tc", GROUP_ORDER, 6, NOW);
+  assert.equal(g!.items[0]!.id, "/shortline/themes", "tc → 题材");
+  const [h] = rankCommands(pages, "yz", GROUP_ORDER, 6, NOW);
+  assert.equal(h!.items[0]!.id, "/distillation", "yz → 游资");
+});
+
+test("命令：切换交易日、盘中/收盘、AI、隐私、主题、速查都在；键位写在旁边", () => {
+  const cmds = COMMANDS.map((c) => c.command);
+  for (const c of ["day-prev", "day-next", "day-latest", "mode-toggle", "ai-toggle", "privacy", "theme", "help"]) assert.ok(cmds.includes(c as never), c);
+  assert.equal(COMMANDS.find((c) => c.command === "day-prev")!.hint, "[");
+  const [g] = rankCommands(COMMANDS, "ysms", GROUP_ORDER, 6, NOW);
+  assert.equal((g!.items[0] as (typeof COMMANDS)[number]).command, "privacy");
+});
+
+test("最近访问：同一对象挪到最前，最多 24 条", () => {
+  let list = addRecent([], { kind: "stock", id: "600519", label: "贵州茅台" }, 1);
+  list = addRecent(list, { kind: "page", id: "/watch", label: "盯盘" }, 2);
+  list = addRecent(list, { kind: "stock", id: "600519", label: "贵州茅台" }, 3);
+  assert.deepEqual(list.map((x) => `${x.kind}:${x.id}`), ["stock:600519", "page:/watch"]);
+  for (let i = 0; i < 40; i += 1) list = addRecent(list, { kind: "stock", id: String(i), label: String(i) }, 10 + i);
+  assert.equal(list.length, 24);
+});

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useAiPage } from "../../../core/ai/pageContext";
+import { DataState } from "@/components/ui/DataState";
 import type { Panel } from "./api";
 import { BoardLadderPanel } from "./BoardLadderPanel";
 import { ConsecPremiumCard, CycleCard, LadderCard, MoneyEffectCard, PromotionCard } from "./EmotionCards";
@@ -18,18 +19,19 @@ export interface TodayPanels {
   ladder: Panel<BoardLadderResult>;
 }
 
-/** 一块还在取 / 没取到时占的位;取到了才把内容画出来 */
+/** 一块还在取 / 没取到时占的位（统一走 DataState）;取到了才把内容画出来 */
 export function Slot<T>({ p, title, children, minH = "min-h-[8rem]" }: { p: Panel<T>; title: string; children: (r: T) => ReactNode; minH?: string }) {
   if (p.state === "loading") {
-    return <div className={`glass flex items-center justify-center p-4 ${minH}`}><p role="status" className="text-sm text-muted-foreground">{title}加载中…</p></div>;
+    return <div className={`panel p-3 ${minH}`}>
+      <h3 className="mb-2 text-body font-semibold text-1">{title}</h3>
+      <DataState loading rows={3} source={title} />
+    </div>;
   }
   if (!p.result) {
-    return (
-      <div className={`glass p-4 ${minH}`}>
-        <h3 className="mb-1 text-sm font-semibold">{title}</h3>
-        <p role="status" className="text-sm text-muted-foreground">这次没取到:{p.why || "原因不明"}。不代表没有,可点右上角刷新重试。</p>
-      </div>
-    );
+    return <div className="panel p-3">
+      <h3 className="mb-1 text-body font-semibold text-1">{title}</h3>
+      <DataState error={`${p.why || "原因不明"}。不代表没有`} errorTitle="这次没取到" />
+    </div>;
   }
   return <>{children(p.result)}</>;
 }
@@ -69,7 +71,7 @@ export function TodayTab({ day, panels, showDate = true, onOpenThemes, section }
   return (
     <div className="review-workbench space-y-4">
       {show("emotion") && e && (
-        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[12px] text-muted-foreground">
+        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-xs text-muted-foreground">
           <span>{(showDate || day !== e.date) && <>复盘日 <b className="text-foreground">{e.date}</b>{e.prev_date && "，"}</>}{e.prev_date && <>对比前一交易日 {e.prev_date}</>}</span>
           {e.promotion?.limit_up_count != null && (
             <span>涨停 <b className="text-danger">{e.promotion.limit_up_count}</b> 家(前一交易日 {e.promotion.prev_limit_up_count ?? "—"} 家)</span>
@@ -77,7 +79,7 @@ export function TodayTab({ day, panels, showDate = true, onOpenThemes, section }
         </div>
       )}
       {show("emotion") && e?.settled === false && (
-        <p role="status" className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[12px] text-warning">
+        <p role="status" className="text-xs alert-warn">
           未结算 · 读数仍会变化 · 暂不保存快照
         </p>
       )}

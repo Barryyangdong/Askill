@@ -3,6 +3,7 @@ import { ChevronRight, FolderTree, Pencil, Plus, Trash2 } from "lucide-react";
 import { SymbolSearch } from "@/components/SymbolSearch";
 import { ThemePriceChart, useThemePrices } from "./ThemePriceChart";
 import { parseThemeStocks, useThemeCatalog, type ManagedTheme, type ThemeCommand, type ThemeSource, type ThemeStock } from "./themeCatalog";
+import { signClass } from "@/components/ui/numFormat";
 
 export { useThemeCatalog };
 export type { ManagedTheme, ThemeSource, ThemeStock };
@@ -93,7 +94,7 @@ export function ThemeManagement({ day, catalog, sources, onReview, onSelect, onS
     const id = "id" in theme ? theme.id : sourceId(theme);
     const active = mine ? id === selected?.id : !!source && id === sourceId(source);
     return <button type="button" key={id} aria-pressed={active} aria-label={"parent" in theme && theme.parent ? `${theme.parent} · ${theme.name}` : theme.name}
-      className={`flex w-full items-center gap-2 rounded px-2 py-2 text-left text-sm ${active ? "bg-primary/10 font-semibold text-primary" : "hover:bg-muted"}`}
+      className={`flex w-full items-center gap-2 rounded px-2 py-2 text-left text-sm ${active ? "bg-selected font-semibold text-1" : "hover:bg-muted"}`}
       onClick={() => { clearForm(); if (mine) setSelectedId(id); else setSourceName(id); onSelect?.(theme); }}>
       {child && <ChevronRight aria-hidden="true" size={13} className="ml-3 shrink-0 text-muted-foreground" />}
       <span className="min-w-0 flex-1 break-words">{theme.name}</span><small className="text-muted-foreground">{theme.stocks.length}</small>
@@ -118,8 +119,8 @@ export function ThemeManagement({ day, catalog, sources, onReview, onSelect, onS
     </aside>
     <section className="glass min-w-0 space-y-4 p-4" aria-label="题材管理详情">
       {catalog.error && <p role="alert">{catalog.error} <button type="button" className={button} onClick={()=>void catalog.reload()}>重新读取</button></p>}
-      {fault && <p role="alert" className="text-sm text-destructive">{fault}</p>}
-      {message && <p role="status" className="text-sm text-primary">{message}</p>}
+      {fault && <p role="alert" className="text-sm text-destructive err-icon">{fault}</p>}
+      {message && <p role="status" className="text-sm text-1">{message}</p>}
       {form ? <form className="space-y-3" onSubmit={ev=>{ev.preventDefault();
         if (form==="create") {
           const names=name.split(/[\r\n]+/).map(s=>s.trim()).filter(Boolean);
@@ -188,12 +189,12 @@ export function ThemeManagement({ day, catalog, sources, onReview, onSelect, onS
               onClick={e => {
                 if (e.target instanceof Element && !e.target.closest("button, select, a, input, label")) viewStock(s.code);
               }}><td className="px-2 py-2">
-            <button type="button" aria-pressed={chartCode===s.code} className="text-left font-medium text-primary hover:underline" onClick={()=>viewStock(s.code)}>{s.name||s.code}</button>
+            <button type="button" aria-pressed={chartCode===s.code} className="stock-name text-left hover:underline" onClick={()=>viewStock(s.code)}>{s.name||s.code}</button>
             {s.name&&<small className="ml-1 font-mono text-muted-foreground">{s.code}</small>}</td>
             <td className="px-2 py-2 tabular-nums">{prices[s.code]?.close?.toFixed(2) ?? "—"}</td>
             {(["change","return10","return20"] as const).map(field=>{
               const value=prices[s.code]?.[field];
-              return <td key={field} className={`px-2 py-2 tabular-nums ${value==null?"text-muted-foreground":value>0?"text-danger":value<0?"text-success":""}`}>{value==null?"—":`${value>0?"+":""}${value.toFixed(2)}%`}</td>;
+              return <td key={field} className={`px-2 py-2 tabular-nums ${signClass(value)}`}>{value==null?"—":`${value>0?"+":""}${value.toFixed(2)}%`}</td>;
             })}
             {(mine||onStock)&&<td className="space-x-2 px-2 py-2">
             {onStock && <button type="button" className="text-xs text-muted-foreground hover:underline" onClick={()=>onStock(s)}>个股资料</button>}

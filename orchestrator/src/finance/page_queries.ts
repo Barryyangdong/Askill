@@ -127,6 +127,18 @@ const CLOSED_MARKET_REVIEW: PageQueryDef = {
   }),
 };
 
+/**
+ * 盘中脉搏：复盘页（只有收盘口径）在顶栏切到「盘中」时用的一小条当天读数 —— 涨停 / 炸板 / 跌停三个计数和涨跌家数。
+ * 取自盘中版的那一屏（MARKET_REVIEW，认 mode=live），只要两块，所以很轻；
+ * 复盘的其余查询（review_*）声明了 `modes: []`，带 live 去取会被拒，页面改为回落到最近收盘日并显示这一条。
+ */
+const REVIEW_PULSE: PageQueryDef = {
+  ...MARKET_REVIEW,
+  title: "盘中脉搏",
+  intent: "此刻的市场温度:涨停 / 炸板 / 跌停与涨跌家数(盘中,收盘前还会变)",
+  blocks: MARKET_REVIEW.blocks.filter(block => block.id === "sentiment" || block.id === "breadth"),
+};
+
 function marketProjection(ids: string[]): PageQueryDef {
   return { ...CLOSED_MARKET_REVIEW, blocks: CLOSED_MARKET_REVIEW.blocks.filter(block => ids.includes(block.id)) };
 }
@@ -145,6 +157,7 @@ export const FINANCE_PAGE_QUERIES: Record<string, PageQueryDef> = {
   },
 
   market_snapshot: MARKET_REVIEW,
+  review_pulse: REVIEW_PULSE,
   review: CLOSED_MARKET_REVIEW,
   review_summary: marketProjection(["breadth", "trend", "sentiment", "zt_pool"]),
   review_limits: marketProjection(["sentiment", "zt_pool"]),

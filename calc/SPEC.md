@@ -1,6 +1,6 @@
 # calc 函数契约(SPEC)
 
-口径来源:研究宪法 `methodology/constitution.md` §3(R6.5)。本文件是实现规格;宪法只定口径与判读。版本:`CALC_VERSION = 0.5.0`(formulas.py;0.3.0 新增技术指标 / 筹码分布与 `history_json` 序列输入;0.3.1 新增通用比率 `ratio`;0.4.0 新增财报事件 `earnings.py`;0.5.0 金额支持美元 / 港元、币种不同须带汇率,新增 `fx_convert` / `ttm_from_ytd` / `ttm_yoy_from_ytd`)。
+口径来源:研究宪法 `methodology/constitution.md` §3(R6.5)。本文件是实现规格;宪法只定口径与判读。版本:`CALC_VERSION = 0.5.1`(formulas.py;0.3.0 新增技术指标 / 筹码分布与 `history_json` 序列输入;0.3.1 新增通用比率 `ratio`;0.4.0 新增财报事件 `earnings.py`;0.5.0 金额支持美元 / 港元、币种不同须带汇率,新增 `fx_convert` / `ttm_from_ytd` / `ttm_yoy_from_ytd`;0.5.1 RSI 改为通达信 / 同花顺口径 SMA(X,N,1) 递推)。
 
 ## 0. 通用约定
 
@@ -76,7 +76,7 @@
 
 | 函数 | 定义 | 输入 | not_meaningful | error |
 |---|---|---|---|---|
-| `technical_indicators(klines, ma=[5,10,20,60], ema=[12,26], macd=[12,26,9], rsi=[6,12,24], kdj=[9,3,3], boll=[20,2.0], min_points=30)` | 最新一根的 MA(简单均线)/ EMA(首值为种子,k=2/(n+1))/ MACD(dif=EMA12−EMA26,dea=EMA9(dif),hist=(dif−dea)×2)/ RSI(简单平均,无跌 → 100)/ KDJ(初值 50,RSV 按 n 日高低,高低同价 → 50)/ BOLL(总体标准差);value = 最新收盘价(单位随输入,不换算),全部指标在 details(ma/ema/macd/rsi/kdj/boll/points/window/params) | klines = 行列表 {date, open, high, low, close}(乱序自动按日期升序;重复日期 → error) | 行数 < min_points | 缺列 / 非数 / 非有限 / 重复日期 / 周期非法 |
+| `technical_indicators(klines, ma=[5,10,20,60], ema=[12,26], macd=[12,26,9], rsi=[6,12,24], kdj=[9,3,3], boll=[20,2.0], min_points=30)` | 最新一根的 MA(简单均线)/ EMA(首值为种子,k=2/(n+1))/ MACD(dif=EMA12−EMA26,dea=EMA9(dif),hist=(dif−dea)×2)/ RSI(国内软件口径:SMA(MAX(C−LC,0),N,1) ÷ SMA(ABS(C−LC),N,1) × 100,SMA 递推 Y=(X+(N−1)Y′)/N、首值取第一个变动;一直没动 → 100;details.rsi_method = "tdx_sma")/ KDJ(初值 50,RSV 按 n 日高低,高低同价 → 50)/ BOLL(总体标准差);value = 最新收盘价(单位随输入,不换算),全部指标在 details(ma/ema/macd/rsi/rsi_method/kdj/boll/points/window/params) | klines = 行列表 {date, open, high, low, close}(乱序自动按日期升序;重复日期 → error) | 行数 < min_points | 缺列 / 非数 / 非有限 / 重复日期 / 周期非法 |
 | `chip_distribution(klines, grid_size=300, decay=1.0, min_points=20)` | 首日播种全部流通筹码,逐日按 turn/100×decay 衰减并按三角分布(峰在 (高+低+收)/3)注入;value = 获利比例(小数,= 成本 ≤ 现价的筹码占比);details:avg_cost / cost_90 / cost_70 / concentration_90 / concentration_70 / peak_price / days / window / cum_turnover_pct | klines = {date, high, low, close, turn}(turn 为百分数;应为前复权价并已剔除停牌日 —— 用 history_json.where) | 行数 < min_points | 价格非正 / turn 越界 / grid_size ∉ 50..2000 / decay ∉ (0,5] |
 
 序列输入 `{"history_json": {raw_ref, rows_path, columns, where?}}`(cli.py):从 `<run-dir>/raw/` 加载 JSON / JSONP(取第一个 `{` 到最后一个 `}`),`rows_path` 点路径(`data.sz300308.qfqday`;数字段当列表下标),`columns` 把字段名映射到数组下标或对象键名(必须含 date),`where` 只对对象行生效;路径安全同 history_csv;身份 = {raw_ref, rows_path, columns, where, sha256, rows_used}。

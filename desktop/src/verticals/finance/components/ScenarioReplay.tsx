@@ -11,6 +11,7 @@ import { pctSigned } from "@/lib/perfView";
 import { hideIf } from "@/lib/privacy";
 import { parseReplay, replayOption, type ReplayGroup, type ReplayResult, type ReplayScenario } from "@/lib/replayView";
 import { cn } from "@/lib/utils";
+import { signClass } from "@/components/ui/numFormat";
 
 /** 回放要逐只取十几年的日线，只在点按钮时跑；同一组持仓半小时内记住结果，离开页面再回来不用重跑。 */
 const CACHE_MS = 30 * 60 * 1000;
@@ -70,16 +71,17 @@ export function useScenarioReplay(holdings: Holding[]): ScenarioReplayState {
 }
 
 // 红涨绿跌；没有数是灰色
-const tone = (v: number | null) => (v == null ? "text-muted-foreground" : v > 0 ? "text-danger" : v < 0 ? "text-success" : "");
+/** 涨跌着色统一走 numFormat.signClass（0 和缺数 = 平盘色） */
+const tone = (v: number | null) => signClass(v);
 const moneySigned = (v: number | null) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`);
 const share = (v: number | null) => (v == null ? "—" : `${(v * 100).toFixed(1)}%`);
 
 function Tile({ k, v, sub, cls, title }: { k: string; v: string; sub?: string; cls?: string; title?: string }) {
   return (
     <div className="rounded-lg bg-muted/30 p-3" title={title}>
-      <p className="text-[11px] text-muted-foreground">{k}</p>
-      <p className={cn("mt-0.5 font-mono text-base font-bold", cls)}>{v}</p>
-      {sub && <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">{sub}</p>}
+      <p className="text-micro text-muted-foreground">{k}</p>
+      <p className={cn("mt-0.5 num text-base font-bold", cls)}>{v}</p>
+      {sub && <p className="mt-0.5 text-micro leading-4 text-muted-foreground">{sub}</p>}
     </div>
   );
 }
@@ -89,7 +91,7 @@ function GapList({ title, gaps }: { title: string; gaps: { symbol: string; name:
   return (
     <div className="mt-3">
       <p className="mb-1 text-xs font-medium">{title}</p>
-      <ul className="space-y-0.5 text-[11px] text-muted-foreground">
+      <ul className="space-y-0.5 text-micro text-muted-foreground">
         {gaps.map((x, i) => <li key={i}><span className="font-mono">{x.name ? `${x.name} ${x.symbol}` : x.symbol}</span>：{x.reason}</li>)}
       </ul>
     </div>
@@ -118,18 +120,18 @@ function ScenarioDetail({ s, g, hide, now, palette }: { s: ReplayScenario; g: Re
       ) : (
         <p className="mb-3 text-xs text-muted-foreground">组合数字没给：{s.portfolioNote ?? "这段时期没有可用的价格"}</p>
       )}
-      {p && s.portfolioNote && <p className="mb-2 text-[11px] text-muted-foreground">{s.portfolioNote}</p>}
+      {p && s.portfolioNote && <p className="mb-2 text-micro text-muted-foreground">{s.portfolioNote}</p>}
       {option && (
         <div className="mb-3">
           <EChart option={option} height={240} />
-          <p className="text-[11px] text-muted-foreground">两条线都从这段时期第一天的 0% 起步；停牌的日子按停牌前的收盘价算。</p>
+          <p className="text-micro text-muted-foreground">两条线都从这段时期第一天的 0% 起步；停牌的日子按停牌前的收盘价算。</p>
         </div>
       )}
       {s.holdings.length > 0 && (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[560px] text-xs">
             <thead>
-              <tr className="border-b border-border/60 text-left text-[11px] text-muted-foreground">
+              <tr className="border-b border-border/60 text-left text-micro text-muted-foreground">
                 <th className="px-2 py-1.5 font-medium">持仓</th>
                 {p && <th className="px-2 py-1.5 text-right font-medium" title="在这段时期有价格的几只之间按现在的市值分配">占比</th>}
                 <th className="px-2 py-1.5 text-right font-medium">这段涨跌</th>
@@ -141,9 +143,9 @@ function ScenarioDetail({ s, g, hide, now, palette }: { s: ReplayScenario; g: Re
               {s.holdings.map((h) => (
                 <tr key={h.symbol} className="border-b border-border/30">
                   <td className="px-2 py-1.5">{h.name || h.symbol} <span className="font-mono text-muted-foreground">{h.name ? h.symbol : ""}</span></td>
-                  {p && <td className="px-2 py-1.5 text-right font-mono">{share(h.weight)}</td>}
-                  <td className={cn("px-2 py-1.5 text-right font-mono", tone(h.ret))}>{pctSigned(h.ret)}</td>
-                  {p && <td className={cn("px-2 py-1.5 text-right font-mono", tone(h.contribution))}>{pctSigned(h.contribution)}</td>}
+                  {p && <td className="px-2 py-1.5 text-right num">{share(h.weight)}</td>}
+                  <td className={cn("px-2 py-1.5 text-right num", tone(h.ret))}>{pctSigned(h.ret)}</td>
+                  {p && <td className={cn("px-2 py-1.5 text-right num", tone(h.contribution))}>{pctSigned(h.contribution)}</td>}
                   <td className="px-2 py-1.5 text-muted-foreground">{h.firstDate} → {h.lastDate}{h.haltedDays > 0 ? `，其间 ${h.haltedDays} 个交易日没有价格（多半停牌）` : ""}</td>
                 </tr>
               ))}
@@ -170,7 +172,7 @@ function GroupReplay({ g, hide, now, palette }: { g: ReplayGroup; hide: boolean;
       <div className="mb-4 overflow-x-auto">
         <table className="w-full min-w-[600px] text-sm">
           <thead>
-            <tr className="border-b border-border/60 text-left text-[11px] text-muted-foreground">
+            <tr className="border-b border-border/60 text-left text-micro text-muted-foreground">
               <th className="px-2 py-2 font-medium">时期</th>
               <th className={th}>组合涨跌</th>
               <th className={th}>期间最大回撤</th>
@@ -182,7 +184,7 @@ function GroupReplay({ g, hide, now, palette }: { g: ReplayGroup; hide: boolean;
           <tbody>
             {g.scenarios.map((s) => s.unavailable ? (
               <tr key={s.id} className="border-b border-border/30 text-muted-foreground">
-                <td className="px-2 py-2">{s.label}<span className="block text-[11px]">{s.start} 至 {s.end}</span></td>
+                <td className="px-2 py-2">{s.label}<span className="block text-micro">{s.start} 至 {s.end}</span></td>
                 <td colSpan={5} className="px-2 py-2 text-xs">{s.unavailable}</td>
               </tr>
             ) : (
@@ -190,20 +192,20 @@ function GroupReplay({ g, hide, now, palette }: { g: ReplayGroup; hide: boolean;
                 className={cn("cursor-pointer border-b border-border/30 hover:bg-muted/20", current?.id === s.id && "bg-primary/10")}>
                 <td className="px-2 py-2">
                   <button type="button" onClick={() => setSel(s.id)} aria-pressed={current?.id === s.id} className="text-left">
-                    {s.label}<span className="block text-[11px] text-muted-foreground">{s.start} 至 {s.end}</span>
+                    {s.label}<span className="block text-micro text-muted-foreground">{s.start} 至 {s.end}</span>
                   </button>
                 </td>
-                <td className={cn("px-2 py-2 text-right font-mono", tone(s.portfolio?.ret ?? null))} title={s.portfolio ? undefined : (s.portfolioNote ?? undefined)}>
+                <td className={cn("px-2 py-2 text-right num", tone(s.portfolio?.ret ?? null))} title={s.portfolio ? undefined : (s.portfolioNote ?? undefined)}>
                   {pctSigned(s.portfolio?.ret ?? null)}
                 </td>
-                <td className={cn("px-2 py-2 text-right font-mono", tone(s.portfolio?.maxDrawdown ?? null))}>{pctSigned(s.portfolio?.maxDrawdown ?? null)}</td>
-                <td className={cn("px-2 py-2 text-right font-mono", tone(s.portfolio?.worstDay ?? null))}>{pctSigned(s.portfolio?.worstDay ?? null)}</td>
-                <td className={cn("px-2 py-2 text-right font-mono", tone(s.benchmark?.ret ?? null))} title={s.benchmark ? undefined : (s.benchmarkError ?? undefined)}>
+                <td className={cn("px-2 py-2 text-right num", tone(s.portfolio?.maxDrawdown ?? null))}>{pctSigned(s.portfolio?.maxDrawdown ?? null)}</td>
+                <td className={cn("px-2 py-2 text-right num", tone(s.portfolio?.worstDay ?? null))}>{pctSigned(s.portfolio?.worstDay ?? null)}</td>
+                <td className={cn("px-2 py-2 text-right num", tone(s.benchmark?.ret ?? null))} title={s.benchmark ? undefined : (s.benchmarkError ?? undefined)}>
                   {pctSigned(s.benchmark?.ret ?? null)}
                 </td>
-                <td className="px-2 py-2 text-right font-mono text-muted-foreground">
+                <td className="px-2 py-2 text-right num text-muted-foreground">
                   {s.coverage === null ? "—" : `${Math.round(s.coverage * 100)}%`}
-                  <span className="ml-1 font-sans text-[11px]">（{s.included}/{g.input} 只）</span>
+                  <span className="ml-1 font-sans text-micro">（{s.included}/{g.input} 只）</span>
                 </td>
               </tr>
             ))}
@@ -211,7 +213,7 @@ function GroupReplay({ g, hide, now, palette }: { g: ReplayGroup; hide: boolean;
         </table>
       </div>
       {current && <ScenarioDetail key={current.id} s={current} g={g} hide={hide} now={now} palette={palette} />}
-      <div className="space-y-0.5 text-[11px] leading-5 text-muted-foreground">
+      <div className="space-y-0.5 text-micro leading-5 text-muted-foreground">
         {g.notes.map((n) => <p key={n}>{n}</p>)}
         {g.sources.length > 0 && <p>价格来源：{g.sources.join("、")}</p>}
       </div>
@@ -227,7 +229,7 @@ export function ScenarioReplayCard({ x, hide }: { x: ScenarioReplayState; hide: 
     <section id="scenario-replay" className="mb-4 mt-6 scroll-mt-4">
     <GlassCard>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <History className="h-4 w-4 text-primary" />
+        <History className="h-4 w-4 text-3" />
         <h3 className="font-semibold">历史情景回放</h3>
         <span className="text-xs text-muted-foreground">按现在的持仓比例回看几段历史大跌期；不预测，也不给买卖提示</span>
         <button onClick={x.run} disabled={x.loading}

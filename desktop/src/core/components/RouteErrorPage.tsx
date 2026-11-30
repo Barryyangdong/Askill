@@ -11,7 +11,7 @@ export function RouteErrorPage() {
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-background px-4 py-12 text-foreground">
-      <section role="alert" aria-labelledby="route-error-title" className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-sm sm:p-8">
+      <section role="alert" aria-labelledby="route-error-title" className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 sm:p-8">
         <AlertTriangle aria-hidden="true" className="mb-4 h-8 w-8 text-primary" />
         <h1 id="route-error-title" ref={heading} tabIndex={-1} className="text-xl font-semibold outline-none">
           {notFound ? "没有找到这个页面" : "这个页面暂时无法显示"}

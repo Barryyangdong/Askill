@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { DataState } from "@/components/ui/DataState";
 import { Layers, RefreshCw } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { ContextHelp } from "@/components/ui/ContextHelp";
@@ -9,8 +10,8 @@ import { cn } from "@/lib/utils";
 
 const BTN = "inline-flex items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50";
 const TIER_STYLE = {
-  mainline: { tone: "gold", panel: "border-warning/25 border-l-warning/70 bg-warning/5" },
-  today: { tone: "blue", panel: "border-primary/25 border-l-primary/60 bg-primary/5" },
+  mainline: { tone: "gold", panel: "border-line border-l-up/70 bg-layer" },
+  today: { tone: "blue", panel: "border-line border-l-line-strong bg-layer" },
   scattered: { tone: "neutral", panel: "border-border/60 bg-muted/15" },
   single: { tone: "neutral", panel: "border-border/60 bg-muted/15" },
 } as const satisfies Record<TierId, { tone: "gold" | "blue" | "neutral"; panel: string }>;
@@ -29,7 +30,7 @@ export function ReviewTiersCard({ data, loading, error, bizDay, onRefresh }: {
   return <GlassCard className="mb-6">
     <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        <h3 className="flex items-center gap-1.5 font-semibold"><Layers className="h-4 w-4 text-primary" /> 涨停行业分布</h3>
+        <h3 className="flex items-center gap-1.5 font-semibold"><Layers className="h-4 w-4 text-3" /> 涨停行业分布</h3>
         <ContextHelp>按东财行业归类，对照前两个交易日的涨停数。「最高板」取连板数最多、同板数中首封最早的一只。「梯队」展示各板数的股票只数。档位按固定规则划分，也不是推荐。</ContextHelp>
       </div>
       <button type="button" onClick={onRefresh} disabled={loading || !bizDay} className={BTN} title="重新读取所选复盘日的涨停池">
@@ -38,8 +39,8 @@ export function ReviewTiersCard({ data, loading, error, bizDay, onRefresh }: {
     </div>
 
     {!bizDay && <p className="py-3 text-sm text-muted-foreground">{loading ? "等业务日…" : "业务日没拿到,分档没算(见页面上方的缺口)。"}</p>}
-    {error && <p role="alert" className="mb-3 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2 text-xs text-destructive">{error}</p>}
-    {loading && !data && bizDay && <p role="status" className="py-3 text-sm text-muted-foreground">正在取 {bizDay} 和前两个交易日的涨停池…</p>}
+    {error && <DataState error={error} errorTitle="涨停分档没取到" onRetry={onRefresh} className="mb-2" />}
+    {loading && !data && bizDay && <DataState loading rows={3} source={`${bizDay} 和前两个交易日的涨停池`} />}
 
     {data && <>
       <div className="mb-3 mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -87,7 +88,7 @@ export function ReviewTiersCard({ data, loading, error, bizDay, onRefresh }: {
                       {unknown > 0 && <ReviewBadge>板数不明 · {unknown} 只</ReviewBadge>}
                     </div>
                   </>}
-                  <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-foreground/90">
+                  <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-1">
                     {g.stocks.map(s => <span className="inline-flex items-baseline gap-1" key={s.symbol}>
                       {s.name || s.symbol}{s.boards != null && s.boards > 1 && <BoardBadge boards={s.boards} />}
                     </span>)}
@@ -127,7 +128,7 @@ export function ReviewTiersCard({ data, loading, error, bizDay, onRefresh }: {
         <h4 className="mb-1 text-xs font-semibold">没取到的</h4>
         <ul className="space-y-1 text-xs text-muted-foreground">{data.gaps.map((g) => <li key={g}>{g}</li>)}</ul>
       </div>}
-      <p className="mt-3 text-[11px] text-muted-foreground/80">来源:{data.source}。行业用东财涨停池自带的行业名(东财截成最长 4 个字,原样显示);题材标签是同花顺的市场叙事,不是核验过的因果。</p>
+      <p className="mt-3 text-micro text-2">来源:{data.source}。行业用东财涨停池自带的行业名(东财截成最长 4 个字,原样显示);题材标签是同花顺的市场叙事,不是核验过的因果。</p>
     </>}
   </GlassCard>;
 }

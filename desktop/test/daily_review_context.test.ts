@@ -40,11 +40,11 @@ test("全球指数失败进入可见状态与 AI 摘要，不静默消失", asyn
   const noop = () => {};
   const load = vm.runInNewContext(compile("loadPage"), {
     Error, String, Promise,
-    fetchingRef, forceTiers: {current:false}, reviewLoading: false, mode: "live", overview: false, standalone: true, archived: undefined, fullQuery: "market_snapshot", selectedDay: undefined,
+    fetchingRef, forceTiers: {current:false}, loadSeq: {current:0}, reviewLoading: false, mode: "live", overview: false, standalone: true, archived: undefined, fullQuery: "market_snapshot", selectedDay: undefined,
     readDailyIndices, readDailyMarket, peekDailyMarket: () => undefined,
     setGlobalIdx: noop,
     setGlobalDone: (v: boolean) => { globalDone = v; }, setGlobalErr: (v: string | null) => { globalErr = v; },
-    setPageErr: noop, setPageMeta: (v: unknown) => { pageMeta = v; }, setOvDone: noop,
+    setPageErr: noop, setPageMeta: (v: unknown) => { pageMeta = v; }, setOvDone: noop, setParts: noop, partsOf: () => ({}),
   }) as (refresh?: boolean, view?: string) => Promise<void>;
   const first = load();
   assert.equal(pageMeta, null, "刷新开始必须撤下旧业务日，不能等新请求返回才清理");
@@ -231,27 +231,26 @@ test("盘面、市场解读与实时快照有各自入口；历史日期只展�
     const { MemoryRouter } = await r.load("react-router-dom");
     const render = (View: typeof MarketOverview, day = "2026-10-16") => r.html(() => createElement(MemoryRouter, {},
       createElement(AiPageProvider, {}, createElement(View, {day, recentDay: "2026-10-16", refreshNonce: 0}))), {});
+    // 当日与历史共用同一份 6 段配置；复盘页的插槽按配置的位置插入
     for (const day of ["2026-10-16", "2026-10-09"]) {
       const ids: string[] = [];
       const html = r.html(() => createElement(MemoryRouter, {},
         createElement(AiPageProvider, {}, createElement(MarketOverview, {
           day, recentDay: "2026-10-16", refreshNonce: 0,
-          renderSection: (id: string, content: unknown) => { ids.push(id); return content; },
-          relayDetails: () => "天梯插入点", themeTiming: "首封时段插入点",
+          renderSection: (section: { id: string }, content: unknown) => { ids.push(section.id); return content; },
+          slots: { ladder: "天梯插入点", timing: "首封时段插入点" },
         }))), {});
       assert.deepEqual(ids, ["market", "emotion", "relay", "themes", "risk", "background"]);
-      assert.ok(html.includes('href="#review-ladder"'));
+      assert.ok(html.includes('href="#review-ladder"'), "指标带的最高连板跳到天梯");
       const words = textOf(html);
       for (const [before, after] of [["天梯插入点", "炸板池"], ["首封时段插入点", "个股成交额前 20"]]) {
-        assert.ok(words.indexOf(before) >= 0 && words.indexOf(before) < words.indexOf(after));
+        assert.ok(words.indexOf(before) >= 0 && words.indexOf(before) < words.indexOf(after), `${before} 在 ${after} 之前`);
       }
     }
     const overview = textOf(render(MarketOverview));
-    assert.match(overview, /市场状态/);
-    assert.match(overview, /主要指数/);
+    assert.match(overview, /市场全景/);
+    assert.match(overview, /上涨 \/ 下跌/);
     assert.match(overview, /龙虎榜/);
-    const overviewHtml = render(MarketOverview);
-    assert.equal((overviewHtml.match(/<details open=""/g) ?? []).length >= 3, true);
     assert.match(overview, /全球指数暂无该复盘日的收盘归档/);
     assert.doesNotMatch(overview, /全球市场快照/);
     assert.doesNotMatch(overview, /让 Agent 复盘|市场解读/);
@@ -261,10 +260,10 @@ test("盘面、市场解读与实时快照有各自入口；历史日期只展�
     const past = textOf(render(MarketOverview, "2026-10-09"));
     assert.match(past, /2026-10-09/);
     assert.match(past, /涨停行业分布/);
-    assert.match(past, /收盘涨跌分布/);
+    assert.match(past, /个股涨跌分布/);
     assert.match(past, /行业资金/);
     assert.match(past, /个股成交额前 20/);
-    assert.doesNotMatch(past, /全球市场快照|市场状态/);
+    assert.doesNotMatch(past, /全球市场快照|主要指数的中长期位置/);
     const pastReport = render(MarketInterpretation, "2026-10-09");
     assert.doesNotMatch(pastReport, /<button/);
     assert.match(pastReport, /缺少生成市场报告所需/);
@@ -272,7 +271,7 @@ test("盘面、市场解读与实时快照有各自入口；历史日期只展�
     for (const recentDay of [undefined, "2026-10-16"]) {
       const defaultView = textOf(r.html(() => createElement(MemoryRouter, {},
         createElement(AiPageProvider, {}, createElement(MarketOverview, {recentDay, refreshNonce: 0}))), {}));
-      assert.match(defaultView, /市场状态/);
+      assert.match(defaultView, /市场全景/);
       assert.doesNotMatch(defaultView, /完整市场快照暂不可用/);
     }
   });

@@ -44,23 +44,23 @@ test("实时动态:盯盘中的状态、异动流带来源;持仓只列现价涨
     assert.match(t, /盯盘中 · 上午连续竞价 北京时间 10:01:32 · 每 3 秒刷新/);
     assert.match(t, /10:01:30 封板 新华传媒 600825 触及涨停 8\.8 昨日9板/);
     assert.match(t, /10:01:00 急拉 平安银行 000001 1 分钟 \+2\.0%\(现价 12,今日 \+1\.2%\) 持仓/);
-    assert.match(t, /平安银行 000001 12 \+1\.20% \+20\.00%/, "持仓:现价、今日、浮动盈亏");
+    assert.match(t, /平安银行 000001 12\.00 \+1\.20% \+20\.00%/, "持仓:现价(两位小数)、今日、浮动盈亏");
     assert.match(t, /浦发银行 600000 没取到 —/);
     assert.match(t, /名称 现价 今日 浮动盈亏 报价时间 平安银行/, "持仓表保留读数并展示来源报价时间");
     assert.match(html, /aria-label="持仓排序"/);
     assert.match(html, /aria-label="筛选持仓"/);
-    assert.match(t, /宁德时代 300750 250\.5 非今日/);
+    assert.match(t, /宁德时代 300750 250\.50 非今日/);
     assert.match(t, /昨日梯队\(2026-10-09 涨停 3 只,最高 9 板\)/);
     assert.match(t, /取到今天行情 2\/3 只 · 上涨 1 · 下跌 1 · 封住 1/);
     assert.match(t, /昨日 名称 行业 现价 今日/, "这一列是东财行业,不是题材");
-    assert.match(t, /9板 新华传媒 600825 出版 8\.8 \+10\.00% 封住/);
+    assert.match(t, /9板 新华传媒 600825 出版 8\.80 \+10\.00% 封住/);
     assert.match(t, /大票涨幅前十\(500 亿以上 378 只\)/);
-    assert.match(t, /名称 现价 今日 成交额 报价时间 贵州茅台 600519 1400 -2\.20%/);
-    assert.match(t, /# 名称 现价 今日 成交额 报价时间 1 工业富联 601138 60 \+2\.10% 3\.2 亿/);
-    assert.match(t, /⚠️ 行情这一轮分 9 批取,1 批没取到/);
+    assert.match(t, /名称 现价 今日 成交额 报价时间 贵州茅台 600519 1400\.00 -2\.20%/);
+    assert.match(t, /# 名称 现价 今日 成交额 报价时间 1 工业富联 601138 60\.00 \+2\.10% 3\.2 亿/);
+    assert.match(t, /行情这一轮分 9 批取,1 批没取到/);
     // 红涨绿跌
-    assert.match(html, /text-danger">\+1\.20%</);
-    assert.match(html, /text-success">-3\.50%</);
+    assert.match(html, /text-up">\+1\.20%</);
+    assert.match(html, /text-down">-3\.50%</);
     // 取不到时的提示
     assert.match(textOf(r.html(RoutedLiveView, { ...props, error: "超时" })), /这次没取到:超时。先显示上一次的内容,稍后自动重试/);
     const paused = textOf(r.html(RoutedLiveView, { ...props, paused: true }));
@@ -183,7 +183,7 @@ test("竞价与盘中路径:时点状态、09:25 竞价强弱、路径表(09:25 
     assert.match(t, /涨停家数 预期走高 昨天 69家 · 主线还在 10:00 52家 走低 暂不成立/);
     assert.match(t, /赚钱效应 预期走高 昨天 \+1\.95% 09:25 \+1\.20% 判不了/);
     assert.match(t, /题材集中度 .*这项只在收盘后才有读数,盘中不判断/);
-    assert.match(t, /⚠️ 10:00 的快照文件被改过,已跳过/);
+    assert.match(t, /10:00 的快照文件被改过,已跳过/);
     // 回看以前的日子:没有手动存的按钮;没有竞价快照时说原因
     const old = textOf(r.html(IntradayView, { r: { ...INTRA, today: false, auction: null, auction_reason: "09:25 竞价快照没有:当时程序没开着。过了时点补不回来" }, onCapture: null, capturing: false, captureMsg: null }));
     assert.doesNotMatch(old, /现在存一张|今天/);

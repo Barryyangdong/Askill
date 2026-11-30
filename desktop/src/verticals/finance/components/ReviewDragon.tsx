@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { DataState } from "@/components/ui/DataState";
 import { ArrowDownUp, ChartNoAxesCombined, ListFilter } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { EChart } from "@/components/ui/EChart";
@@ -9,6 +10,7 @@ import { shortTime } from "@/lib/chatSources";
 import { cn } from "@/lib/utils";
 import { createReviewCache } from "../shortline/reviewCache";
 import { ReviewBadge } from "./ReviewBadge";
+import { signClass } from "@/components/ui/numFormat";
 
 type Balance = { buy: number | null; sell: number | null; net: number | null };
 type Seat = Balance & { name: string; seat?: string };
@@ -70,7 +72,8 @@ function useDragonData<T>(day: string, revision: number, read: (day: string, ref
 }
 
 const number = (v: number | null | undefined) => typeof v === "number" && Number.isFinite(v) ? v : null;
-const signColor = (v: number | null | undefined) => (v ?? 0) > 0 ? "text-danger" : (v ?? 0) < 0 ? "text-success" : "text-muted-foreground";
+/** 涨跌着色统一走 numFormat.signClass（0 和缺数 = 平盘色） */
+const signColor = (v: number | null | undefined) => signClass(v);
 function amount(v: number | null | undefined, signed = false) {
   const n = number(v);
   if (n === null) return "—";
@@ -92,14 +95,14 @@ function SeatTags({ seats }: { seats?: Seat[] }) {
   if (!seats?.length) return <span className="text-muted-foreground">—</span>;
   return <div className="flex min-w-36 flex-wrap gap-1 py-0.5">
     {seats.map((seat, index) => <span key={`${seat.name}:${index}`} title={`${seat.seat ? seat.seat + " · " : ""}买入 ${amount(seat.buy)} · 卖出 ${amount(seat.sell)}`}
-      className={cn("rounded border px-1.5 py-0.5 text-[11px]", (seat.net ?? 0) > 0 ? "border-danger/25 bg-danger/10" : (seat.net ?? 0) < 0 ? "border-success/25 bg-success/10" : "border-border/60")}>
+      className={cn("rounded border px-1.5 py-0.5 text-micro", (seat.net ?? 0) > 0 ? "border-danger/25 bg-danger/10" : (seat.net ?? 0) < 0 ? "border-success/25 bg-success/10" : "border-border/60")}>
       {seat.name} <span className={cn("tabular-nums", signColor(seat.net))}>{amount(seat.net, true)}</span>
     </span>)}
   </div>;
 }
 
 function SourceNotes({ source, gaps }: { source: string; gaps: string[] }) {
-  return <div className="mt-3 space-y-1 text-[11px] text-muted-foreground">
+  return <div className="mt-3 space-y-1 text-micro text-muted-foreground">
     {source && <p>来源 {source}</p>}
     {gaps.length > 0 && <details className="text-warning"><summary className="w-fit cursor-pointer">数据缺口（{gaps.length}）</summary>
       <ul className="mt-1 list-inside list-disc">{gaps.map((gap, i) => <li key={i}>{gap}</li>)}</ul>
@@ -154,15 +157,15 @@ function DragonList({ day, revision, trend }: PageProps & { trend: TrendState })
       aria-sort={current ? (sort.ascending ? "ascending" : "descending") : "none"}>
       <button type="button" className="inline-flex items-center gap-1 hover:text-foreground"
         onClick={() => setSort({ field, ascending: current && !sort.ascending })}>
-        {children}<ArrowDownUp aria-hidden="true" className={cn("h-3 w-3", current ? "text-primary" : "opacity-50")} />
+        {children}<ArrowDownUp aria-hidden="true" className={cn("h-3 w-3", current ? "text-1" : "opacity-50")} />
       </button>
     </th>;
   }
   return <GlassCard className="min-w-0">
     <div className="mb-3 flex flex-wrap items-center gap-2">
-      <h3 className="flex items-center gap-1.5 text-sm font-semibold"><ListFilter className="h-4 w-4 text-primary" />龙虎榜席位明细</h3>
+      <h3 className="flex items-center gap-1.5 text-sm font-semibold"><ListFilter className="h-4 w-4 text-3" />龙虎榜席位明细</h3>
       <ReviewBadge>{day}</ReviewBadge>
-      {data?.fetched_at && <span className="text-[11px] text-muted-foreground">取于 {shortTime(data.fetched_at)}（北京时间）</span>}
+      {data?.fetched_at && <span className="text-micro text-muted-foreground">取于 {shortTime(data.fetched_at)}（北京时间）</span>}
       <ContextHelp>合力榜列出双方同向净买入或同向净卖出的股票。游资归类依据已能核验的公开席位对应关系。多日累计上榜记录另有标记。</ContextHelp>
     </div>
     {(tab === "hot" || tab === "joint") && visibleRows.length > 0 && (
@@ -174,7 +177,7 @@ function DragonList({ day, revision, trend }: PageProps & { trend: TrendState })
     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
       <div aria-label="龙虎榜分类" className="flex flex-wrap gap-1">
         {tabs.map(item => <button key={item.id} type="button" aria-pressed={tab === item.id}
-          className={cn("rounded-md px-2 py-1 text-xs", tab === item.id ? "bg-primary/15 font-semibold text-primary" : "text-muted-foreground hover:bg-muted")}
+          className={cn("rounded-md px-2 py-1 text-xs", tab === item.id ? "bg-selected font-semibold text-1" : "text-muted-foreground hover:bg-muted")}
           onClick={() => { setTab(item.id); setSort({ field: "net", ascending: false }); }}>{item.label}</button>)}
       </div>
       <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
@@ -187,9 +190,8 @@ function DragonList({ day, revision, trend }: PageProps & { trend: TrendState })
         {!trend.data && estimates.length > 0 && <p role="status" className="mb-2 text-xs text-muted-foreground">
           {trend.loading ? "正在汇总历史披露，当前显示所选交易日记录。" : "历史汇总暂未取得，当前显示所选交易日记录。"}
         </p>}
-        {!estimates.length ? <p role="status" className="py-4 text-xs text-muted-foreground">
-          {trend.loading ? "正在汇总历史席位披露…" : trend.error || "所选日期附近暂未取得可估算的游资披露记录。"}
-        </p> :
+        {!estimates.length ? (trend.loading ? <DataState loading skeleton="table" rows={4} /> : trend.error ? <DataState error={trend.error} errorTitle="游资披露没取到" />
+          : <DataState status="empty" emptyText="所选日期附近暂未取得可估算的游资披露记录。" />) :
           <div className="overflow-x-auto">
             <table aria-label={selectedLabel} className="w-full whitespace-nowrap text-left text-xs">
               <thead className="border-b border-border/60 bg-muted/35 text-muted-foreground">
@@ -206,7 +208,7 @@ function DragonList({ day, revision, trend }: PageProps & { trend: TrendState })
               </tbody>
             </table>
           </div>}
-      </> : !data ? <p role="status" className="py-5 text-sm text-muted-foreground">{loading ? "正在读取龙虎榜披露…" : "待取得席位披露。"}</p> :
+      </> : !data ? (loading ? <DataState loading skeleton="table" rows={4} source="龙虎榜披露" /> : <DataState status="empty" emptyText="待取得席位披露。" />) :
       !ranked.length ? <p className="py-4 text-xs text-muted-foreground">本日暂未取得可核验的{selectedLabel}记录。</p> :
         <div className="overflow-x-auto">
           <table aria-label={selectedLabel} className="w-full whitespace-nowrap text-left text-xs">
@@ -231,7 +233,7 @@ function DragonList({ day, revision, trend }: PageProps & { trend: TrendState })
                 <td className="px-2 py-2"><strong>{row.name || row.symbol}</strong> <span className="text-muted-foreground">{row.symbol}</span>
                   {row.span === 3 && <span className="ml-1"><ReviewBadge>3 日累计</ReviewBadge></span>}
                   {row.board === "BJ" && <span className="ml-1"><ReviewBadge>北交所</ReviewBadge></span>}
-                  {row.reason && <p title={row.reason} className="mt-0.5 max-w-44 truncate text-[11px] text-muted-foreground">{row.reason}</p>}
+                  {row.reason && <p title={row.reason} className="mt-0.5 max-w-44 truncate text-micro text-muted-foreground">{row.reason}</p>}
                 </td>
                 <td className={cn("px-2 py-2 text-right tabular-nums", signColor(row.pct))}>{percent(row.pct)}</td>
                 {hot && <td className={cn("px-2 py-2 text-right tabular-nums", signColor(row.hot?.net))}>{amount(row.hot?.net, true)}</td>}
@@ -276,7 +278,7 @@ function DragonTrend({ day, trend, summary }: { day: string; trend: TrendState; 
   }, [data, metric, p]);
   return <GlassCard className="min-w-0">
     <div className="mb-3 flex flex-wrap items-center gap-2">
-      <h3 className="flex items-center gap-1.5 text-sm font-semibold"><ChartNoAxesCombined className="h-4 w-4 text-primary" />龙虎榜成交趋势</h3>
+      <h3 className="flex items-center gap-1.5 text-sm font-semibold"><ChartNoAxesCombined className="h-4 w-4 text-3" />龙虎榜成交趋势</h3>
       <ReviewBadge>{day}</ReviewBadge>
       <ContextHelp>成交额为买入额与卖出额之和，净额为买入减卖出。趋势按单日披露逐股去重，避免重复累计多日榜。缺值处断线。</ContextHelp>
     </div>
@@ -290,25 +292,28 @@ function DragonTrend({ day, trend, summary }: { day: string; trend: TrendState; 
             <span>{label}{metric === "net" ? "净额" : "成交额"}</span>
             {metric === "net" && value !== null && value !== 0 && <span className={signColor(value)}>{value > 0 ? "净买" : "净卖"}</span>}
           </div>
-          <p className={cn("mt-0.5 font-mono text-base font-semibold", metric === "net" && signColor(value))}>{amount(value, metric === "net")}</p>
-          <p className="text-[11px] text-muted-foreground">较前一交易日 <span className={signColor(dayChange)}>{percent(dayChange)}</span></p>
+          <p className={cn("mt-0.5 num text-base font-semibold", metric === "net" && signColor(value))}>{amount(value, metric === "net")}</p>
+          <p className="text-micro text-muted-foreground">较前一交易日 <span className={signColor(dayChange)}>{percent(dayChange)}</span></p>
         </div>;
       })}
     </div>
     {summary}
     <div className="mb-2 flex gap-1" aria-label="龙虎榜趋势指标">
       {(["turnover", "net"] as const).map(id => <button type="button" key={id} aria-pressed={id === metric}
-        className={cn("rounded-md px-2 py-1 text-xs", id === metric ? "bg-primary/15 font-semibold text-primary" : "text-muted-foreground hover:bg-muted")}
+        className={cn("rounded-md px-2 py-1 text-xs", id === metric ? "bg-selected font-semibold text-1" : "text-muted-foreground hover:bg-muted")}
         onClick={() => setMetric(id)}>{id === "turnover" ? "成交额" : "净额"}</button>)}
     </div>
     {pointsAvailable && option ? <EChart option={option} height={260} /> :
-      <p role="status" className="py-5 text-sm text-muted-foreground">{loading ? "正在读取收盘龙虎榜趋势…" : error || "所选区间暂未取得趋势数据。"}</p>}
+      (loading ? <DataState loading skeleton="chart" source="收盘龙虎榜趋势" /> : error ? <DataState error={error} errorTitle="龙虎榜趋势没取到" /> : <DataState status="empty" emptyText="所选区间暂未取得趋势数据。" />)}
     {data && <SourceNotes source={data.source} gaps={data.gaps} />}
   </GlassCard>;
 }
 
-export function ReviewDragon({ summary, ...props }: PageProps & { summary?: ReactNode }) {
+/** only：只画趋势或席位明细（看板格里各占一格）；不给 = 两块都画 */
+export function ReviewDragon({ summary, only, ...props }: PageProps & { summary?: ReactNode; only?: "trend" | "seats" }) {
   const trend = useDragonData(props.day, props.revision, readTrend, trendCache.peek(props.day));
+  if (only === "trend") return <DragonTrend day={props.day} trend={trend} summary={summary} />;
+  if (only === "seats") return <DragonList {...props} trend={trend} />;
   return <div className="mt-4 grid gap-3">
     <DragonTrend day={props.day} trend={trend} summary={summary} />
     <DragonList {...props} trend={trend} />
