@@ -22,10 +22,13 @@
 6. 题材页两种模式（`theme-modes-done.md`）。
 5. 盘面复盘两种模式：面板注册表 `desktop/src/verticals/finance/review/panelRegistry.ts`，沉浸式 `desktop/src/verticals/finance/immersive/`，信息流 `review/feed/`（`immersive-done.md`、`feed-done.md`、`modes-integration-done.md`）。
 
+7. 新规范铺到全站和新标志（「王」字 + 阳线 K 线），分支 `ui-rollout`（`worklog/ui-rollout-done.md`）。
+
 ## 后续事项
 - 信息流和沉浸式两种模式已铺到题材页（`worklog/theme-modes-done.md`，看板框架已抽成通用的 `immersive/shell.tsx`）；还要铺到今日、历史与统计等页面。
 - 审查里尚未做的大项：TanStack Query 数据层、Hono + zod 接口契约、常驻 Python worker、进程拆分、状态数据迁 SQLite、prompt 目录化与评测、品牌与版本号统一、README 瘦身、lint/format 接入。优先级见审查文档的路线图。
 - 需要在真实行情下确认：沉浸式真全屏与换日数字滚动；情绪历史后台预热后的首屏耗时；盘中时态说明条。
+- 全站铺开的遗留（`<Field>`、开关组件、Button loading、半角标点、FactsPanels 的 Section）见 `worklog/ui-rollout-done.md` 第 5 节。README 封面和 assets 里的旧标志待仓库主人确认后再换。
 - 已知小问题：盘面页 F/J/K 开头的拼音不唤起键盘精灵；`sections.tsx` 的合成版式与 `FEED_UNITS` 两套分组未合并；手机端 AI 半屏会盖住底部 Tab；交易日历只核对近 30 天。
 
 ## 本机启动
