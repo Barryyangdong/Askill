@@ -33,7 +33,7 @@ import { useNotifyUnread } from "@/hooks/useNotifyUnread";
 import { MOBILE_TABS, NAV_SECTIONS, isGroup, navPageOf, sectionHome as navSectionHome, withSectors, type NavIcon, type NavSection } from "@/lib/nav";
 import sectorsData from "@/data/sectors.json";
 import { BRAND_MARK, PRODUCT_NAME } from "@/lib/brand";
-import brandLogo from "@/lib/askill-logo.png";
+import { BrandMark } from "../ui/BrandMark";
 
 import { readWorkspaceContext, rememberWorkspace, workspaceHref } from "@/lib/workspaceContext";
 import { WorkspaceScroll } from "@/lib/workspaceScroll";
@@ -316,8 +316,8 @@ export function Layout() {
           <div className={cn("border-b border-border", compact ? "p-3" : "px-4 py-3")}>
             <div className="flex items-center justify-between">
               <Link to="/" aria-label={`${PRODUCT_NAME} 首页`} className="flex items-center gap-2.5">
-                <img src={brandLogo} alt="" width={28} height={28} className="size-7 shrink-0" />
-                {!compact && <span className="workspace-brand text-base font-semibold tracking-wide">{BRAND_MARK[0]}{BRAND_MARK[1]}</span>}
+                <BrandMark size={26} />
+                {!compact && <span className="workspace-brand text-title font-semibold tracking-[0.06em] text-1">{BRAND_MARK[0]}{BRAND_MARK[1]}</span>}
               </Link>
               {mobile && <button aria-label="关闭导航" className="p-1" onClick={closeMobileNav}><X className="h-4 w-4" /></button>}
             </div>
