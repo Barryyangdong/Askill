@@ -79,11 +79,19 @@ function DueRow({ it, today, onSaved, hide }: { hide: boolean; it: VerdictItem; 
 }
 
 /** 到期的判据 + 校准表。数据由页面取,标记后调 onChanged 让页面重取 */
+/** 快照时间按本机时区写成 MM-DD HH:mm；解析不了就原样显示 */
+function snapStamp(iso: string) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 export function VerdictPanel({ data, error, onChanged, loading=false, onRetry, hide = false }: { hide?: boolean; data: VerdictResult | null; error: string; onChanged: () => void; loading?: boolean; onRetry?: () => void }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [err, setErr] = useState("");
 
-  if (!data) return <GlassCard><p role={error?"alert":"status"}>{error?`判据回看没取到:${error}`:"正在读取判据…"}</p>{onRetry&&<button disabled={loading} onClick={onRetry}>重试判据</button>}</GlassCard>;
+  if (!data) return <GlassCard className="flex items-center gap-3 text-caption"><p role={error?"alert":"status"} className={error?"text-error":"text-3"}>{error?`判据回看没取到:${error}`:"正在读取判据…"}</p>{onRetry&&<button disabled={loading} onClick={onRetry} className="ml-auto h-7 rounded border border-line-strong px-2.5 text-1 hover:bg-layer disabled:opacity-50">重试判据</button>}</GlassCard>;
 
   const reopen = async (id: string, record: VerdictResult["judged"][number]["record"]) => {
     setBusyId(id); setErr("");
@@ -93,12 +101,14 @@ export function VerdictPanel({ data, error, onChanged, loading=false, onRetry, h
 
   const total = data.calibration.reduce((n, r) => n + r.met + r.broken + r.dropped + r.due_unjudged + r.upcoming + r.no_due, 0);
   return <>
-    <p role="status">判据快照 {data.generated_at}{loading?' · 正在核验，暂不可写':error?' · 未更新，暂不可写':''}</p>
-    {error&&<p role="alert">判据刷新失败：{error}</p>}
-    {onRetry&&<button disabled={loading} onClick={onRetry}>重新读取判据</button>}
-    {!data.due.length&&<p>没有到期待判的判据。</p>}
-    <fieldset disabled={!!error||loading}>
-    {data.due.length > 0 && <GlassCard className="border-primary/30">
+    <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-3">
+      <p role="status" className="num">判据快照 {snapStamp(data.generated_at)}{loading?' · 正在核验，暂不可写':error?' · 未更新，暂不可写':''}</p>
+      {!data.due.length&&<p>没有到期待判的判据。</p>}
+      {onRetry&&<button disabled={loading} onClick={onRetry} className="ml-auto text-2 underline decoration-line-strong underline-offset-2 hover:text-1 disabled:opacity-50">重新读取判据</button>}
+    </div>
+    {error&&<p role="alert" className="alert-error mb-2">判据刷新失败：{error}</p>}
+    <fieldset disabled={!!error||loading} className="m-0 min-w-0 space-y-3 border-0 p-0">
+    {data.due.length > 0 && <GlassCard className="border-l-2 border-l-accent">
       <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold"><ClipboardCheck className="h-4 w-4 text-3" />到期的判据({data.due.length})</h2>
       <p className="mb-3 text-micro leading-5 text-muted-foreground">到了你写的日子。下面列出写下以来的公司公告,对照后自己标记;只记兑现与否,不算涨跌。</p>
       <ul className="space-y-3">{data.due.map((it) => <DueRow hide={hide} key={it.id} it={it} today={data.today} onSaved={onChanged} />)}</ul>

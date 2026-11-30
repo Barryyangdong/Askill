@@ -613,3 +613,7 @@ a.stock-name:hover, button.stock-name:hover, .stock-name:is(a, button):focus-vis
 }
 .info-tip:hover > .info-tip-card, .info-tip:focus-within > .info-tip-card { display: block; }
 
+
+/* 行内文字链接：主文字色 + 细下划线，悬停下划线加深。正文里不用蓝字链接（强调色每屏 ≤3 处） */
+.link { color: hsl(var(--text-1)); text-decoration: underline; text-decoration-color: hsl(var(--line-strong)); text-underline-offset: 2px; transition: text-decoration-color var(--dur) var(--ease); }
+.link:hover { text-decoration-color: currentColor; }
