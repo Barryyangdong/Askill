@@ -362,8 +362,8 @@ main:has(> .review-feed), main:has(.review-feed) {
 .feed-panel-body .emotion-card > p.rounded-md { display: none; }
 .feed-panel-body :is(.emotion-card, .market-panel) > div.mb-4, .feed-panel-body :is(.emotion-card, .market-panel) > div.mb-3 { margin-bottom: 0 !important; }
 /* 天梯：每层名单最多露 9 行，多的在层内滚动，不把整页撑长 */
-.review-feed .ladder-chips { max-height: 238px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-.review-feed .ladder-chips-first { max-height: 238px; }
+.review-feed .ladder-chips { max-height: 186px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.review-feed .ladder-chips-first { max-height: 186px; }
 .feed-group > .mb-4 { margin-bottom: 0 !important; }
 .feed-panel-title { flex: none; }
 .feed-change { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }

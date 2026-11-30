@@ -9,14 +9,14 @@
  * review/feedMeta.ts 查优先级、列、折叠等元数据；今日情绪那几块（原来整块塞进插槽）在这里拆成单块面板。
  * 接线：日期（date / recentDay）和时段（mode）都从 props 进来，换日期不需要整树重挂。
  */
-import { type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { JourneyLink as Link } from "@/components/JourneyLink";
 import { DataState } from "@/components/ui/DataState";
 import { ReviewMarketCharts } from "@/components/ReviewMarketCharts";
 import { ReviewSentimentRhythm } from "@/components/ReviewSentimentRhythm";
 import { useTradingDay } from "@/lib/tradingDay";
-import { useMarketReview } from "../pages/DailyReview";
+import { useMarketReview, type DetailKey, type ReviewData } from "../pages/DailyReview";
 import type { ReviewMode } from "@/lib/dailyReviewData";
 import { REVIEW_SECTIONS, type ReviewSectionId, type SectionDef } from "../review/sections";
 import { coreReadings, feedPanelMeta, panelChanges, readingChange, chapterReadout, type FeedSectionId } from "../review/feedMeta";
@@ -49,6 +49,13 @@ export const weekdayOf = (day: string) => {
 
 const OFF = { available: false } as const;
 
+/** 面板挂载时才去取它要的明细（分档 / 指标 / 资金）：折叠着或还没滚到的面板不发请求 */
+function Demand({ data, need, children }: { data: ReviewData; need: DetailKey[]; children: ReactNode }) {
+  const key = need.join(",");
+  useEffect(() => { key.split(",").forEach(k => data.demand(k as DetailKey)); }, [key, data.demand]);
+  return <>{children}</>;
+}
+
 /** 一块今日情绪的数据：还在取画骨架（8 秒后「比平时慢」），没取到写原因；外壳和标题由信息流的面板统一画 */
 function Body<T>({ p, name, skeleton = "text", children }: { p: Panel<T>; name: string; skeleton?: "text" | "table" | "chart" | "metric"; children: (r: T) => ReactNode }) {
   if (p.state === "loading") return <DataState loading skeleton={skeleton} rows={3} source={name} />;
@@ -74,7 +81,7 @@ type BoardProps = {
 };
 
 export function ReviewBoard({ day, date, recentDay, mode, refreshNonce, panels, onThemes, onVerify, actions }: BoardProps) {
-  const { data } = useMarketReview({ day: date, recentDay, refreshNonce, mode, section: "overview" });
+  const { data } = useMarketReview({ day: date, recentDay, refreshNonce, mode, section: "overview", lazyDetails: true });
   const { readings, pending, band } = useFeedReadings(data, panels);
   const [onlyChanges, setOnlyChanges] = useFold("feed:only-changes", false);
   const td = useTradingDay();
@@ -123,7 +130,7 @@ export function ReviewBoard({ day, date, recentDay, mode, refreshNonce, panels, 
       ["relay.ladder", <LadderBoard p={ladder} />],
       ["relay.firstboard", <Body p={firstboard} name="首板明细" skeleton="table">{fb => <FirstBoardPanel fb={fb} />}</Body>],
     ],
-    "relay.lianban": [["relay.lianban", <LianbanTable short={data.R.short} page={data.page} flat />]],
+    "relay.lianban": [["relay.lianban", <Demand data={data} need={["indicators"]}><LianbanTable short={data.R.short} page={data.page} flat /></Demand>]],
     "relay.seal": [
       ["relay.seal", <Body p={facts} name="封板质量" skeleton="metric">{f => <SealQualitySection sq={f.seal_quality} />}</Body>],
       ["relay.system", <Body p={facts} name="不同涨跌幅制度">{f => <BoardSystemSection bb={f.by_board} />}</Body>],
@@ -135,11 +142,16 @@ export function ReviewBoard({ day, date, recentDay, mode, refreshNonce, panels, 
       ...(day ? [["risk.check", <ReviewCheckSummary day={day} refreshNonce={refreshNonce} onOpen={onVerify} />] as [string, ReactNode]] : []),
     ],
   };
+  /** 没拆开的 block 里，哪几块要用按需取的明细 */
+  const needs: Record<string, DetailKey[]> = {
+    "themes.tiers": ["tiers"], "themes.funds": ["funds"], "themes.dragon": ["funds"], "background.charts": ["indicators"],
+  };
   const itemsOf = (section: SectionDef): FeedItem[] => section.blocks.flatMap(block => {
     const id = `${section.id}.${block.key}`;
     const pairs = custom[id] ?? (() => {
       const node = block.render(data, {});
-      return node == null || node === false ? [] : [[id, node] as [string, ReactNode]];
+      if (node == null || node === false) return [];
+      return [[id, needs[id] ? <Demand data={data} need={needs[id]}>{node}</Demand> : node] as [string, ReactNode]];
     })();
     return pairs.map(([key, node]) => ({ meta: feedPanelMeta(key, section.id as FeedSectionId), node }));
   });

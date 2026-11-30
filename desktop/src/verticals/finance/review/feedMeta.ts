@@ -198,7 +198,7 @@ export const FEED_PANELS: Record<string, FeedPanelMeta> = Object.fromEntries([
   P({ id: "relay.ladder", section: "relay", title: "连板天梯", priority: 1, place: "full", chrome: "inner", keep: true, watch: ["highest", "promotion12"], lazy: true }),
   P({ id: "relay.firstboard", section: "relay", title: "首板明细", priority: 3, place: "full", chrome: "own", lazy: true,
     summary: r => count(r.firstCount, "只") }),
-  P({ id: "relay.metrics", section: "relay", title: "打板指标", priority: 2, place: "main", chrome: "own", watch: ["brokenRate"], lazy: true, clamp: 236 }),
+  P({ id: "relay.metrics", section: "relay", title: "打板指标", priority: 2, place: "main", chrome: "own", watch: ["brokenRate"], lazy: true, clamp: 184 }),
   P({ id: "relay.seal", section: "relay", title: "封板质量", priority: 2, place: "side", chrome: "own", watch: ["brokenRate"], lazy: true }),
   P({ id: "relay.system", section: "relay", title: "不同涨跌幅制度表现", priority: 3, place: "full", chrome: "inner", lazy: true,
     summary: () => "10cm / 20cm / 北交所 / ST 分开看" }),
@@ -207,7 +207,7 @@ export const FEED_PANELS: Record<string, FeedPanelMeta> = Object.fromEntries([
   P({ id: "relay.broken", section: "relay", title: "炸板池", priority: 3, place: "full", chrome: "own", watch: ["brokenRate"], lazy: true,
     summary: r => [r.brokenCount == null ? "" : `炸板 ${r.brokenCount} 只`, r.brokenRate == null ? "" : `炸板率 ${Math.round(r.brokenRate * 100)}%`].filter(Boolean).join(" · ") }),
   /* 题材与资金 */
-  P({ id: "themes.tree", section: "themes", title: "当日题材", priority: 1, place: "main", chrome: "own", keep: true, lazy: true, clamp: 300 }),
+  P({ id: "themes.tree", section: "themes", title: "当日题材", priority: 1, place: "main", chrome: "own", keep: true, lazy: true, clamp: 244 }),
   P({ id: "themes.tiers", section: "themes", title: "涨停行业分布", priority: 3, place: "full", chrome: "own", lazy: true,
     summary: r => r.limitUp == null ? "按行业分档" : `涨停 ${r.limitUp} 只按行业分档`, info: "行业用东财涨停池自带的行业名；「连续集中」= 今天同一行业 ≥ 3 只涨停且前两个交易日每天也 ≥ 2 只。" }),
   P({ id: "themes.timing", section: "themes", title: "首封时段与行业分布", priority: 2, place: "side", chrome: "own", lazy: true }),

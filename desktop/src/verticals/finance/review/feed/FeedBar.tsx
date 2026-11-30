@@ -100,7 +100,6 @@ export function FeedBar({ chapters, conclusion, core, onlyChanges, onToggleChang
   useHotkey(["j", "shift+down"], e => free(e) && (jump(stepChapter(order, active, 1)), true), { description: "下一章", group: "盘面" });
   useHotkey(["k", "shift+up"], e => free(e) && (jump(stepChapter(order, active, -1)), true), { description: "上一章", group: "盘面" });
   useHotkey(["1", "2", "3", "4", "5", "6"], e => free(e) && (jump(digitChapter(order, e.key)), true), { description: "直达第 1–6 章", group: "盘面" });
-  useHotkey("c", e => free(e) && (onToggleChanges(), true), { description: "只看变化", group: "盘面" });
 
   return (
     <div ref={bar} className="feed-bar" data-stuck={stuck || undefined}>
@@ -141,7 +140,7 @@ export function FeedBar({ chapters, conclusion, core, onlyChanges, onToggleChang
         </nav>
         <div className="feed-bar-tools">
           <button type="button" role="switch" aria-checked={onlyChanges} className="feed-switch" onClick={onToggleChanges}
-            title="只显示与前一交易日相比有显著变化的读数和面板（C）">
+            title="只显示与前一交易日相比有显著变化的读数和面板">
             <span className="feed-switch-track" aria-hidden="true"><span className="feed-switch-thumb" /></span>只看变化
           </button>
           {extra}
