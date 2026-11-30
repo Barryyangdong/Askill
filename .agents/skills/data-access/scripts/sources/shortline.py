@@ -213,10 +213,16 @@ def is_limit_down_row(row: dict, day: Optional[str] = None, dt_codes: Optional[s
     都没有才按「跌幅 ≤ −(限幅 − 0.3)」推定。原来只按跌幅推定,低价股(前收 1.04 → 0.94 只跌 9.6%)和 ST 会漏。"""
     if dt_codes is not None:
         return row.get("code") in dt_codes
+    ret = row.get("ret")
     prev = _prev_close_of(row)
     if prev is not None:
-        return round(row["close"] * 100) == round(limit_prices(prev, row.get("code", ""), row.get("name", ""), day)[0] * 100)
-    ret = row.get("ret")
+        close_cents = round(row["close"] * 100)
+        down_cents = round(limit_prices(prev, row.get("code", ""), row.get("name", ""), day)[0] * 100)
+        if close_cents == down_cents:
+            return True
+        # 涨跌幅只有 2 位小数时,反推的昨收可能差 1 分,跌停价随之差 1 分:只差 1 分时再用跌幅余量兜底
+        if abs(close_cents - down_cents) > 1 or ret is None:
+            return False
     if ret is None:
         return False
     return ret <= -(limit_pct(row.get("code", ""), row.get("name", ""), day) - 0.3)

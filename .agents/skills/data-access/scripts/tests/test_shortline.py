@@ -748,3 +748,18 @@ def test_registry_entries_resolve():
         mod = importlib.import_module(f"sources.{e['module']}")
         maps = importlib.import_module(f"sources.{e['mapper_module']}")
         assert callable(getattr(mod, e["function"])) and callable(getattr(maps, e["mapper"]))
+
+
+def test_limit_down_with_two_decimal_ret_not_missed():
+    """涨跌幅只有 2 位小数时,反推昨收会差 1 分(前收 95.05 → 跌停 85.55,ret=-9.99 反推出 95.04),不能因此漏判跌停。"""
+    from sources.shortline import limit_prices, is_limit_down_row
+    missed = []
+    for cents in range(9000, 9900):
+        pc = cents / 100
+        down, _ = limit_prices(pc, "600000", "", None)
+        ret = round((down / pc - 1) * 100, 2)
+        if not is_limit_down_row({"code": "600000", "name": "样例", "close": down, "ret": ret}):
+            missed.append(pc)
+    assert missed == []
+    # 离跌停差 2 分以上的,不能被兜底误判
+    assert not is_limit_down_row({"code": "600000", "name": "样例", "close": 85.58, "ret": -9.96})
