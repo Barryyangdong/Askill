@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import "../src/finance/register.ts";
 import { resetCalendarCache } from "../src/finance/shortline/calendar_cache.ts";
@@ -160,7 +161,7 @@ test("15:00 以后按当天去要收盘数据:盘中取的快照不拿来充当�
   assert.equal(preSettleSnapshot(snap("2026-11-30T14:00:00.000+08:00"), "2026-11-30", "15:00+08:00", Date.parse("2026-11-30T14:30:00+08:00")), false, "还没收盘:盘中版本照用");
   assert.equal(preSettleSnapshot(snap("2026-11-27T16:00:00.000+08:00"), "2026-11-27", "15:00+08:00", at1510), false);
   assert.equal(preSettleSnapshot(snap("2026-11-30T14:00:00.000+08:00"), null, "15:00+08:00", at1510), false, "没给日期不管");
-  const reg = loadRegistry(path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", ".."));
+  const reg = loadRegistry(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".."));
   for (const t of CLOSE_FETCH_ENDPOINTS) {
     const ep = (reg?.endpoints ?? []).find((e: { id?: string }) => e.id === t.endpoint) as { cache_settles_at?: string } | undefined;
     assert.equal(ep?.cache_settles_at, "15:00+08:00", t.endpoint);
