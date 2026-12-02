@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, LoaderCircle, SquareTerminal, Terminal, X } from "lucide-react";
-import { ApiError, backend, friendlyAgentError } from "@/lib/backend";
+import { ApiError, backend, friendlyAgentError, type LocalAgentStatus } from "@/lib/backend";
+import { CodeBuddyStandaloneHelp, needsStandaloneCodeBuddy } from "@/components/ui/CodeBuddyAccessHelp";
 import { LLM_KEY, saveUserLlm } from "@/lib/llmStore";
 import { subscriptionConfig, testAndSaveAi } from "@/lib/aiConnection";
 
@@ -23,6 +24,8 @@ export function QuickAiConnect({ onDismiss, storageStatus }: { onDismiss: () => 
   const inFlight = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  // 桌面版内置命令行接不上时，错误区换成三条走得通的路，不再让人原地重试
+  const [standalone, setStandalone] = useState<LocalAgentStatus | null>(null);
   useEffect(() => {
     const node = dialog.current;
     node?.showModal();
@@ -33,7 +36,7 @@ export function QuickAiConnect({ onDismiss, storageStatus }: { onDismiss: () => 
     if (inFlight.current) return;
     const controller = new AbortController();
     inFlight.current = controller;
-    setBusy(provider); setError("");
+    setBusy(provider); setError(""); setStandalone(null);
     try {
       await testAndSaveAi(subscriptionConfig(provider), {
         read: () => localStorage.getItem(LLM_KEY), probe: backend.llmProbe, save: saveUserLlm,
@@ -43,6 +46,12 @@ export function QuickAiConnect({ onDismiss, storageStatus }: { onDismiss: () => 
       if (!controller.signal.aborted) {
         const label = OPTIONS.find((option) => option.provider === provider)!.label;
         const requiresLogin = e instanceof ApiError && (e.code === "agent_not_ready" || e.code === "agent_not_authenticated");
+        if (requiresLogin && provider === "cli-codebuddy") {
+          // 只问本机服务这张卡的检测结果(种类与授权范围)，不涉及账号信息；问不到就按原提示走
+          const status = await backend.localAgents("cli-codebuddy").then((list) => list.find((x) => x.provider === provider)).catch(() => undefined);
+          if (controller.signal.aborted) return;
+          if (needsStandaloneCodeBuddy(status, true)) { setStandalone(status!); return; }
+        }
         setError(`${label}：${requiresLogin ? LOGIN_HINT[provider] : friendlyAgentError(e)}`);
       }
     } finally {
@@ -74,6 +83,7 @@ export function QuickAiConnect({ onDismiss, storageStatus }: { onDismiss: () => 
         </div>
         <p className="mt-3 text-micro leading-5 text-muted-foreground">测试会发送一条简短探针，使用所选订阅额度，不读取私人研究资料。</p>
         {busy && <p role="status" className="mt-3 text-sm text-1">正在实测连接，请稍候…</p>}
+        {standalone && <div role="alert" className="mt-3 text-sm leading-6 alert-error"><CodeBuddyStandaloneHelp status={standalone} /></div>}
         {error && <p role="alert" className="mt-3 text-sm leading-6 alert-error">{error} 可到其他接入方式查看登录与安装说明。</p>}
         <Link to="/settings" onClick={dismiss} className="mt-5 flex items-center justify-between rounded-lg px-4 py-3 text-body text-2 hover:bg-layer hover:text-1">
           <span>其他接入方式<span className="mt-1 block text-xs text-muted-foreground">DeepSeek、MiMo 等 API · 登录与安装帮助</span></span><ArrowRight className="h-4 w-4" />

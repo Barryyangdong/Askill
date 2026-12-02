@@ -856,8 +856,9 @@ function codeBuddyFallbackFixture(t: TestContext) {
     FAKE_EXEC_MARKER: path.join(cli.dir, "executed"), ...flags,
   });
   configure(standalone, { FAKE_NOT_LOGGED: "1" });
+  // 内置版要带可用凭据才算已登录；只有账号标识的情况见下面「桌面版已登录」两条用例。
   configure(bundled, { FAKE_VERSION: "2.161.0 (CodeBuddy Code)",
-    FAKE_ACCOUNT: JSON.stringify({ uid: "secret-user", type: "personal", userId: "secret-user" }) });
+    FAKE_ACCOUNT: JSON.stringify({ uid: "secret-user", type: "personal", userId: "secret-user", token: "secret-token" }) });
   const calls = (cli: typeof standalone) => fs.existsSync(path.join(cli.dir, "calls"))
     ? fs.readFileSync(path.join(cli.dir, "calls"), "utf8").trim().split("\n") : [];
   // Linux 没有固定候选；macOS 的 /Applications 可能有真实登录。注入候选，三平台都只运行临时替身。
@@ -886,6 +887,63 @@ test("#56 自动找到未登录独立版时，卡片与调用都选择已登录�
   assert.equal(fs.existsSync(path.join(f.standalone.dir, "executed")), false);
   assert.ok(!("cli_path" in status), "HTTP status must omit the local executable path");
   assert.equal((await localAgentRuntime.probeCodeBuddyForSetup(f.env, f.candidates)).cli_path, f.bundled.bin);
+});
+
+test("登录判定：只有账号标识的内置命令行不算已登录，有可用凭据或独立命令行不受影响", () => {
+  const identityOnly = { uid: "secret-user", type: "personal", userId: "secret-user" };
+  const withCredential = { ...identityOnly, token: "secret-token" };
+  const { codeBuddyLoginKind: kind, codeBuddyLoginIsDesktopOnly: desktopOnly } = localAgentRuntime;
+  assert.equal(kind(identityOnly), "native");
+  assert.equal(kind(withCredential), "legacy");
+  assert.equal(kind(null), null);
+  assert.equal(desktopOnly({ kind: kind(identityOnly)! }, true), true, "内置命令行只报账号标识：桌面版登录，对外没有授权");
+  assert.equal(desktopOnly({ kind: kind(identityOnly)! }, false), false, "独立命令行自己保存登录，照旧按已登录");
+  assert.equal(desktopOnly({ kind: kind(withCredential)! }, true), false, "响应里带可用凭据就是已登录");
+  assert.equal(desktopOnly(null, true), false, "没有账号是普通的未登录");
+});
+
+test("桌面版已登录但内置命令行只有账号标识：报 desktop_only，不显示可接入，也不启动对话", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "vra-workbuddy-desktop-only-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const binDir = path.join(root, "WorkBuddy", "resources", "app.asar.unpacked", "cli", "bin");
+  fs.mkdirSync(binDir, { recursive: true });
+  const f = fakeCodeBuddy(binDir);
+  const marker = path.join(root, "executed");
+  const base = { ...PLATFORM_ENV, CODEBUDDY_BIN: f.bin, PATH: "", FAKE_VERSION: "2.176.0 (CodeBuddy Code)", FAKE_EXEC_MARKER: marker };
+  const identityOnly = { ...base, FAKE_ACCOUNT: JSON.stringify({ uid: "secret-user", type: "personal", userId: "secret-user" }) };
+  const status = await probeCodeBuddy(identityOnly);
+  assert.deepEqual([status.status, status.authenticated, status.available, status.login_scope, status.cli_kind],
+    ["not_authenticated", false, false, "desktop_only", "bundled"], "旧字段保持未登录语义，新字段说明原因");
+  assert.equal(status.detail, localAgentRuntime.CODEBUDDY_DESKTOP_ONLY_DETAIL);
+  assert.match(status.detail, /桌面版已登录，但内置命令行对外没有授权/);
+  assert.equal(status.version, "2.176.0 (CodeBuddy Code)");
+  assert.doesNotMatch(JSON.stringify(status), /secret-user/);
+  await assert.rejects(runLocalAgent("codebuddy", { systemPrompt: "规则", userPrompt: "hello", env: identityOnly }),
+    (e: unknown) => e instanceof LocalAgentError && e.code === "agent_not_authenticated" && e.message === localAgentRuntime.CODEBUDDY_DESKTOP_ONLY_DETAIL);
+  assert.equal(fs.existsSync(marker), false, "没有授权就不启动对话");
+
+  // 同一个内置命令行返回可用凭据：已登录，没有 login_scope
+  const authorized = { ...base, FAKE_ACCOUNT: JSON.stringify({ uid: "secret-user", type: "personal", userId: "secret-user", token: "secret-token" }) };
+  const ready = await probeCodeBuddy(authorized);
+  assert.deepEqual([ready.status, ready.authenticated, ready.available, ready.login_scope], ["ready", true, true, undefined]);
+  assert.doesNotMatch(JSON.stringify(ready), /secret-user|secret-token/);
+
+  // 内置命令行里根本没有账号：普通的未登录，不冒充「桌面版已登录」
+  const loggedOut = await probeCodeBuddy({ ...base, FAKE_NOT_LOGGED: "1" });
+  assert.deepEqual([loggedOut.status, loggedOut.login_scope], ["not_authenticated", undefined]);
+});
+
+test("独立命令行未登录、回退找到的内置命令行只有账号标识：不选它，但说明是桌面版授权范围的问题", async (t) => {
+  const f = codeBuddyFallbackFixture(t);
+  f.configure(f.bundled, { FAKE_VERSION: "2.176.0 (CodeBuddy Code)",
+    FAKE_ACCOUNT: JSON.stringify({ uid: "secret-user", type: "personal", userId: "secret-user" }) });
+  const status = await realProbeCodeBuddy(f.env, f.candidates);
+  assert.deepEqual([status.status, status.available, status.login_scope, status.cli_kind],
+    ["not_authenticated", false, "desktop_only", "standalone"]);
+  await assert.rejects(realRunLocalAgent("codebuddy", { systemPrompt: "规则", userPrompt: "hello", env: f.env }, f.candidates),
+    (e: unknown) => e instanceof LocalAgentError && e.code === "agent_not_authenticated");
+  assert.equal(fs.existsSync(path.join(f.bundled.dir, "executed")), false);
+  assert.equal(fs.existsSync(path.join(f.standalone.dir, "executed")), false);
 });
 
 test("#56 Windows 固定候选未登录后才查询系统登记，卡片与调用选择已登录的自定义安装", async (t) => {

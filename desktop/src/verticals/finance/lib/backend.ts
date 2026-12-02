@@ -314,7 +314,8 @@ export const backend = {
     call<{ state: "waiting" | "verified" | "expired" | "failed" }>("/local-agents/codebuddy/handoff", {
       method: "POST", body: JSON.stringify({ action: "claim", id }), signal,
     }),
-  localAgents: () => call<LocalAgentStatus[]>("/local-agents"),
+  localAgents: (provider?: LocalAgentStatus["provider"]) =>
+    call<LocalAgentStatus[]>(provider ? `/local-agents?provider=${encodeURIComponent(provider)}` : "/local-agents"),
   /** WorkBuddy 装在自动检测找不到的位置时手动指定(#50);null = 恢复自动检测。返回重新检测后的状态 */
   setCodeBuddyPath: (path: string | null) => call<LocalAgentStatus>("/local-agents/codebuddy/path", {
     method: "POST", body: JSON.stringify({ path }),
@@ -816,6 +817,10 @@ export interface LocalAgentStatus {
   version: string | null;
   status: "ready" | "not_installed" | "not_authenticated" | "probe_failed";
   detail: string;
+  /** 用的是桌面版自带的命令行，还是使用者自己装的独立命令行(只有 WorkBuddy / CodeBuddy 有) */
+  cli_kind?: "bundled" | "standalone";
+  /** desktop_only：桌面版登录了，但内置命令行对外没有授权；status 仍是 not_authenticated */
+  login_scope?: "desktop_only";
   /** 正在用设置页里手动指定的位置(只有 WorkBuddy / CodeBuddy 有) */
   custom_path?: boolean;
   /** 存着一个手动指定的位置(哪怕已经找不到了):据此给出「恢复自动检测」 */

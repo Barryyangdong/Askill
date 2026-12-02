@@ -8,6 +8,7 @@ import { useAiPage } from "../../../core/ai/pageContext";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { backend, friendlyAgentError, type LocalAgentStatus, type ProductInfo } from "@/lib/backend";
+import { agentBadge, CodeBuddyHelp } from "@/components/ui/CodeBuddyAccessHelp";
 import { API_MODELS, PROVIDER_BASE, SUBSCRIPTION_MODELS, apiPresetForSaved, isCliProvider, modelNameForPreset, providerOfModel, type ProviderId } from "@/lib/ai-models";
 import { clearLlm, loadUserLlm, saveLlm } from "@/lib/llm";
 import { LLM_KEY } from "@/lib/llmStore";
@@ -434,10 +435,7 @@ function AiSettings() {
                 const on = cliId === m.id;
                 const detected = agentOf(m.provider);
                 const disabled = testing || !detected?.available;
-                const badge = detected?.status === "ready" ? "已检测"
-                  : detected?.status === "not_authenticated" ? "未登录"
-                    : detected?.status === "not_installed" ? "未安装"
-                      : detected?.status === "probe_failed" || agentErr ? "检测失败" : "检测中";
+                const badge = agentBadge(detected, Boolean(agentErr));
                 return (
                   <button key={m.id} disabled={disabled} onClick={() => { setCliId(m.id); setMsg(""); setMsgErr(""); }}
                     className={`flex min-w-0 items-center gap-2.5 rounded border px-3 py-2.5 text-left transition-colors ${
@@ -481,17 +479,10 @@ function AiSettings() {
             {(() => {
               const codebuddy = agentOf("cli-codebuddy");
               if (agentErr || codebuddy?.status === "ready") return null;
-              const help = codebuddy?.status === "not_authenticated"
-                ? <>已检测到 CodeBuddy，但没有可用登录态：WorkBuddy 用户请打开应用完成登录；独立 CLI 用户请运行 <span className="font-mono">codebuddy</span> 登录。</>
-                : codebuddy?.status === "not_installed"
-                  ? <>尚未检测到 WorkBuddy 或 CodeBuddy Code：安装并登录 WorkBuddy 桌面版即可；也可运行 <span className="font-mono">npm install -g @tencent-ai/codebuddy-code</span> 安装腾讯官方 CLI。</>
-                  : codebuddy?.status === "probe_failed"
-                    ? <>已检测到 WorkBuddy / CodeBuddy，但当前版本无法建立受限连接：请先更新 WorkBuddy 或官方 CLI。</>
-                    : <>正在检测本机 CodeBuddy 状态…</>;
               return (
-                <p className="rounded bg-layer px-3 py-2 text-caption leading-relaxed text-2">
-                  {help}
-                </p>
+                <div className="rounded bg-layer px-3 py-2 text-caption leading-relaxed text-2">
+                  <CodeBuddyHelp status={codebuddy} />
+                </div>
               );
             })()}
             <fieldset disabled={testing}><WorkBuddyLocation status={agentOf("cli-codebuddy")} onSave={saveCodeBuddyPath} /></fieldset>
