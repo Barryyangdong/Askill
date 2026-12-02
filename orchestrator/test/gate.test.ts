@@ -8,7 +8,7 @@ import { gateRegexps, gateStagePatterns, gatePatterns, gateExemptLines } from ".
 import { stageComplianceErrors } from "../src/validator.ts";
 import { complianceGate, missingSections, normalizeReportStatus, referencedIds, reportStatusToken, probeReportLine } from "../src/gate.ts";
 import { reportSections } from "../src/config.ts";
-import { applyGate } from "../src/chat.ts";
+import { applyGate, applyGateStructured } from "../src/chat.ts";
 
 
 import "../src/finance/register.ts";   // 测试文件也是入口:插件要先注册
@@ -279,4 +279,24 @@ test("🔴 个股涨跌预测也拦(阶段摘要和报告正文);历史涨跌、
     "财报发布后第一个交易日平均上涨 1.2%", "过去五次财报后的平均绝对涨跌是 3.4%", "机构:后市有望继续上涨(新闻标题原文)"]) {
     assert.equal(complianceGate(s).ok, true, s);
   }
+});
+
+test("结构化结果按字段过红线：整份 JSON 写在一行也只换掉命中的那句，结构保持完整", () => {
+  const reply = JSON.stringify({ journal: "情绪回暖，前排有分歧。", watch: [{ stock: "甲公司", why: "建议建仓甲公司。" }, { stock: "乙公司", why: "看分歧后承接。" }] });
+  assert.equal(reply.includes("\n"), false, "一行 JSON");
+  assert.match(applyGate(reply).reply, /^〔该行触发产出红线,已移除〕$/, "逐行处理会把整份结果删掉");
+  const gated = applyGateStructured(reply);
+  assert.equal(gated.redacted, 1);
+  const out = JSON.parse(gated.reply);
+  assert.equal(out.journal, "情绪回暖，前排有分歧。");
+  assert.equal(out.watch[0].stock, "甲公司");
+  assert.equal(out.watch[0].why, "〔该行触发产出红线,已移除〕");
+  assert.equal(out.watch[1].why, "看分歧后承接。");
+  assert.equal(complianceGate(gated.reply).ok, true, "移除后不留红线");
+  // 多行字段只换命中的那一行；没命中原样返回；不是 JSON 就退回逐行
+  const multi = JSON.parse(applyGateStructured(JSON.stringify({ a: "第一行。\n建议建仓甲公司。\n第三行。" })).reply);
+  assert.equal(multi.a, "第一行。\n〔该行触发产出红线,已移除〕\n第三行。");
+  const clean = JSON.stringify({ a: "正常" });
+  assert.deepEqual(applyGateStructured(clean), { reply: clean, redacted: 0 });
+  assert.equal(applyGateStructured("建议建仓甲公司。\n其他").reply, "〔该行触发产出红线,已移除〕\n其他");
 });

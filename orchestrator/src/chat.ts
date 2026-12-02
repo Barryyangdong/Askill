@@ -476,7 +476,8 @@ export async function chatSend(
   }
 
   const clean = scrubKey(turn.raw, rt.runtime === "api" ? rt.api.apiKey : "");
-  const gated = opts.skipGate ? { reply: clean, redacted: 0 } : applyGate(clean);
+  // 指定了输出结构时按字段过红线：有的 CLI 把整份 JSON 写在一行里，逐行移除会把整份结果连同结构一起删掉
+  const gated = opts.skipGate ? { reply: clean, redacted: 0 } : opts.outputSchema !== undefined ? applyGateStructured(clean) : applyGate(clean);
   const redacted = gated.redacted;
   // 数字闸门放在红线之后:被整行移除的内容不用再核对;出处 = 本轮发给模型的全部文字 + 工具结果
   const numbers = opts.numberGate && !opts.skipGate
@@ -703,6 +704,31 @@ export function applyGate(text: string): { reply: string; redacted: number } {
     bad.has(i + 1) ? "〔该行触发产出红线,已移除〕" : l,
   );
   return { reply: lines.join("\n"), redacted: bad.size };
+}
+
+/**
+ * 结构化结果的合规 gate:逐个文字字段过同一道 gate,命中的那句换成标记,JSON 结构保持完整。
+ * 解析不了(模型没按结构回)就退回逐行处理,交给调用方的校验去报错。
+ */
+export function applyGateStructured(text: string): { reply: string; redacted: number } {
+  let parsed: unknown;
+  try { parsed = JSON.parse(text.trim().replace(/^\x60\x60\x60(?:json)?\s*/i, "").replace(/\s*\x60\x60\x60$/, "")); }
+  catch { return applyGate(text); }
+  if (!parsed || typeof parsed !== "object") return applyGate(text);
+  let redacted = 0;
+  const walk = (value: unknown): unknown => {
+    if (typeof value === "string") {
+      if (!value.trim()) return value;
+      const g = applyGate(value);
+      redacted += g.redacted;
+      return g.redacted ? g.reply : value;
+    }
+    if (Array.isArray(value)) return value.map(walk);
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v)]));
+    return value;
+  };
+  const out = walk(parsed);
+  return { reply: redacted ? JSON.stringify(out) : text, redacted };
 }
 
 /** 诊断用:当前有几个活动会话 */

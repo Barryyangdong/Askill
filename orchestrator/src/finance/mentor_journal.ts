@@ -231,7 +231,8 @@ async function generate(ctx: ServiceContext, mentorId: string, persona: MentorPe
   for (let attempt = 0; attempt < 2; attempt++) {
     let reply: string;
     try {
-      const response = await run({ ...ctx, contextText: context, numberGate: false, outputSchema },
+      // 手记提示词近两万字，本机订阅 Agent 写一稿常要两三分钟；默认两分钟会在快写完时被截断
+      const response = await run({ ...ctx, contextText: context, numberGate: false, outputSchema, timeoutMs: 300_000 },
         { llm, session: "mentor-journal", message: attempt ? message + "\n上一稿没通过校验：" + error + "。改掉这一处，其余照旧，重新提交完整的 JSON。" : message });
       reply = response.reply;
     } catch (e) {
