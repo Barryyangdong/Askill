@@ -314,6 +314,9 @@ export const backend = {
     call<{ state: "waiting" | "verified" | "expired" | "failed" }>("/local-agents/codebuddy/handoff", {
       method: "POST", body: JSON.stringify({ action: "claim", id }), signal,
     }),
+  /** 页面上的「一键授权接入」WorkBuddy：start / status / cancel。授权页由官方命令行自己打开，这里只看进度 */
+  codeBuddyConnect: (body: { action: "start"; site?: "cn" | "international"; allow_install?: boolean } | { action: "status" | "cancel"; id: string }, signal?: AbortSignal) =>
+    call<CodeBuddyConnectJob>("/local-agents/codebuddy/connect", { method: "POST", body: JSON.stringify(body), signal }),
   localAgents: (provider?: LocalAgentStatus["provider"]) =>
     call<LocalAgentStatus[]>(provider ? `/local-agents?provider=${encodeURIComponent(provider)}` : "/local-agents"),
   /** WorkBuddy 装在自动检测找不到的位置时手动指定(#50);null = 恢复自动检测。返回重新检测后的状态 */
@@ -806,6 +809,14 @@ export interface SecContactStatus {
   masked: string | null;
   /** 格式对不对(环境变量是部署者自己写的,可能不对) */
   valid: boolean;
+}
+
+export interface CodeBuddyConnectJob {
+  id: string;
+  state: "running" | "done" | "failed" | "cancelled";
+  message: string;
+  code?: string;
+  detail?: string;
 }
 
 export interface LocalAgentStatus {

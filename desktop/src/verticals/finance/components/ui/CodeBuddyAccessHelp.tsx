@@ -24,7 +24,7 @@ export function CodeBuddyStandaloneHelp({ status }: { status: CodeBuddyStatus | 
           : "WorkBuddy 内置命令行没有拿到授权，在这里重试接不上。换一条路："}
       </p>
       <ol className="mt-1 list-decimal space-y-1 pl-5">
-        <li>在 WorkBuddy 里说「启动{PRODUCT_NAME}」，接入流程会装好官方独立命令行并打开官方授权页。</li>
+        <li>点下面的「一键授权接入」，或在 WorkBuddy 里说「启动{PRODUCT_NAME}」：接入流程会装好官方独立命令行并打开官方授权页，扫码确认即可。</li>
         <li>
           自己装官方独立 CodeBuddy 命令行（<span className="font-mono">npm install -g @tencent-ai/codebuddy-code</span>），
           在终端运行 <span className="font-mono">codebuddy</span> 登录，再到「接入 AI」的 WorkBuddy 卡片填它的位置。

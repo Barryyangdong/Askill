@@ -14,6 +14,7 @@ test("WorkBuddy 桌面版已登录但内置命令行没有授权：提示给出�
       const text = textOf(html);
       assert.match(text, /WorkBuddy 桌面版已登录，但内置命令行对外没有授权/);
       assert.match(text, /在 WorkBuddy 里说「启动短线王」/);
+      assert.match(text, /一键授权接入/);
       assert.match(text, /官方授权页/);
       assert.match(text, /官方独立 CodeBuddy 命令行/);
       assert.match(text, /在终端运行 codebuddy 登录/);

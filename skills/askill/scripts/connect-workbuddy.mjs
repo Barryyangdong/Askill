@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs, requireCompatibleRuntime } from './configure-workbuddy.mjs';
-import { installCLI, installedEntry } from './install-codebuddy.mjs';
+import { installCLI, installedEntry, PACKAGE } from './install-codebuddy.mjs';
 
 function problem(code, message) {
   return Object.assign(new Error(message), { code });
@@ -12,18 +12,22 @@ function problem(code, message) {
 export function parseConnectArgs(args) {
   const common = [];
   const seen = new Set();
-  let site = 'cn';
+  let site = 'cn', launch = 'skill', installCli = 'yes';
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i], value = args[i + 1];
-    if (!['--repo', '--ui-url', '--cli-path', '--site'].includes(flag) || seen.has(flag) || !value || value.startsWith('--'))
-      throw new Error('Usage: --repo ABS_REPO --ui-url LOOPBACK_ORIGIN [--cli-path ABS_CLI] [--site cn|international]');
+    if (!['--repo', '--ui-url', '--cli-path', '--site', '--launch', '--install-cli'].includes(flag) || seen.has(flag) || !value || value.startsWith('--'))
+      throw new Error('Usage: --repo ABS_REPO --ui-url LOOPBACK_ORIGIN [--cli-path ABS_CLI] [--site cn|international] [--launch skill|page] [--install-cli yes|no]');
     seen.add(flag);
     if (flag === '--site') site = value;
+    else if (flag === '--launch') launch = value;
+    else if (flag === '--install-cli') installCli = value;
     else common.push(flag, value);
   }
   if (!seen.has('--ui-url')) throw new Error('--ui-url must be the actual running Askill UI origin');
   if (!['cn', 'international'].includes(site)) throw new Error('--site must be cn or international');
-  return { ...parseArgs(common), site };
+  if (!['skill', 'page'].includes(launch)) throw new Error('--launch must be skill or page');
+  if (!['yes', 'no'].includes(installCli)) throw new Error('--install-cli must be yes or no');
+  return { ...parseArgs(common), site, launch, installCli };
 }
 
 const key = file => process.platform === 'win32' ? path.normalize(file).toLowerCase() : path.normalize(file);
@@ -40,13 +44,18 @@ export async function connectWorkBuddy(options, deps) {
   try {
     const instance = await deps.instance(options);
     if (!instance?.ok) return { ...instance, ok: false, verified: false, browser_saved: false };
-    workspaceURL = new URL('/watch', options.uiURL).href;
-    if (instance.capabilities?.workbuddy_browser_handoff && deps.beginHandoff) {
-      try { handoff = await deps.beginHandoff(instance); }
-      catch { deps.onProgress?.('工作台已启动，可先浏览：' + workspaceURL); }
-      if (handoff) workspaceURL = handoff.workspace_url;
-    } else deps.onProgress?.('工作台已启动，可先浏览：' + workspaceURL);
+    // Started from the open workspace page: that page shows progress and saves the result itself.
+    const fromPage = options.launch === 'page';
+    if (!fromPage) {
+      workspaceURL = new URL('/watch', options.uiURL).href;
+      if (instance.capabilities?.workbuddy_browser_handoff && deps.beginHandoff) {
+        try { handoff = await deps.beginHandoff(instance); }
+        catch { deps.onProgress?.('工作台已启动，可先浏览：' + workspaceURL); }
+        if (handoff) workspaceURL = handoff.workspace_url;
+      } else deps.onProgress?.('工作台已启动，可先浏览：' + workspaceURL);
+    }
     stage = 'discovery';
+    deps.onProgress?.('正在检测本机 WorkBuddy / CodeBuddy 命令行…');
     const requested = options.cliPath ? deps.resolve(options.cliPath) : undefined;
     const locked = deps.lockedCli;
     if (requested && locked && key(requested) !== key(locked))
@@ -60,6 +69,7 @@ export async function connectWorkBuddy(options, deps) {
     async function verify() {
       stage = 'verification';
       if (!candidate) return 'agent_not_installed';
+      deps.onProgress?.('正在用一条简短探针实测连接…');
       try {
         const result = await deps.verify(candidate.path);
         if (result?.ok !== true) throw problem('probe_failed', '模型未通过真实连接验证。');
@@ -88,6 +98,9 @@ export async function connectWorkBuddy(options, deps) {
     let status = await verifyAndAuthorize();
     if (!pinned && !candidate?.saved && ['agent_not_installed', 'agent_cli_too_old', 'auth_unsupported'].includes(status)) {
       stage = 'cli_install';
+      if (options.installCli === 'no')
+        throw problem('install_consent_required', '需要先安装腾讯官方独立 CodeBuddy 命令行（npm 包 ' + PACKAGE + '）。');
+      deps.onProgress?.('正在安装腾讯官方独立 CodeBuddy 命令行…');
       const installed = await deps.install(instance.dataRoot);
       const selected = deps.resolve(installed.cli_path);
       if (candidate && key(selected) === key(candidate.path) && installed.reused)
@@ -106,7 +119,7 @@ export async function connectWorkBuddy(options, deps) {
     }
     stage = 'handoff';
     const result = await deps.finish({ repo: options.repo, uiURL: options.uiURL,
-      ...(handoff ? { handoff: handoff.id, openBrowser: false } : {}),
+      ...(handoff ? { handoff: handoff.id, openBrowser: false } : fromPage ? { openBrowser: false } : {}),
       ...(locked ? { expectedCliPath: candidate.path } : persist ? { cliPath: candidate.path } : {}) });
     return result.ok ? { ...result, ...browserInfo(), ...(handoff ? { setup_url: workspaceURL } : {}) } : await failed(result);
   } catch (error) {

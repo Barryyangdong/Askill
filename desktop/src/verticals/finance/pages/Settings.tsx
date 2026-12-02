@@ -9,6 +9,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { backend, friendlyAgentError, type LocalAgentStatus, type ProductInfo } from "@/lib/backend";
 import { agentBadge, CodeBuddyHelp } from "@/components/ui/CodeBuddyAccessHelp";
+import { WorkBuddyAuthorize } from "@/components/ui/WorkBuddyAuthorize";
 import { API_MODELS, PROVIDER_BASE, SUBSCRIPTION_MODELS, apiPresetForSaved, isCliProvider, modelNameForPreset, providerOfModel, type ProviderId } from "@/lib/ai-models";
 import { clearLlm, loadUserLlm, saveLlm } from "@/lib/llm";
 import { LLM_KEY } from "@/lib/llmStore";
@@ -457,6 +458,19 @@ function AiSettings() {
                 );
               })}
             </div>
+            {/* WorkBuddy 还没接通时，卡片点不了：把官方授权的入口直接放在卡片下面（远程访问时服务会拒绝并说明原因） */}
+            {!agentErr && agentOf("cli-codebuddy") && agentOf("cli-codebuddy")?.status !== "ready" && (
+              <div className="rounded border border-line px-3 py-2.5">
+                <p className="mb-2 text-xs font-medium text-1">WorkBuddy 还没接通</p>
+                <WorkBuddyAuthorize onConnected={async () => {
+                  const m = SUBSCRIPTION_MODELS.find((x) => x.provider === "cli-codebuddy")!;
+                  await testAndSaveAi({ provider: m.provider, baseURL: "", apiKey: "", model: m.id },
+                    { read: () => localStorage.getItem(LLM_KEY), probe: backend.llmProbe, save: saveLlm });
+                  setCliId(m.id); setConfigured(true); say(`「${m.name}」连接成功。AI 会按问题需要联网搜索、取数和计算。`);
+                  void refreshAgents();
+                }} />
+              </div>
+            )}
             <ActionRow onSave={testAndSaveCli} onCancel={cancelTest} configured={configured} onForget={forget} msg={msg} msgErr={msgErr} busy={testing} />
             <details><summary className="cursor-pointer text-xs text-muted-foreground">安装与检测帮助</summary>
             {(() => {

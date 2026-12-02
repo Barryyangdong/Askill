@@ -218,3 +218,26 @@ test('cancelled official sign-in leaves the same workspace usable without a seco
   assert.equal(result.workspace_url, workspace_url);
   assert.deepEqual(calls, [['discover', bundled], ['verify', bundled], ['authorize', bundled, 'cn'], 'failed']);
 });
+
+test('started from the open workspace page: no extra tab, no handoff, and the page saves the result itself', async () => {
+  const { calls, deps } = machine({ responses: ['agent_not_authenticated', 'ready'] });
+  let handoffs = 0;
+  deps.beginHandoff = async () => { handoffs++; return { id: 'x', workspace_url: uiURL, failed: async () => {} }; };
+  const result = await connectWorkBuddy({ ...options, launch: 'page' }, { ...deps, onProgress: () => {} });
+  assert.equal(result.ok, true);
+  assert.equal(handoffs, 0);
+  assert.equal(result.workspace_url, undefined);
+  assert.deepEqual(calls.at(-1), ['finish', { ...options, openBrowser: false }]);
+  const parsed = parseConnectArgs(['--repo', repo, '--ui-url', uiURL, '--launch', 'page', '--install-cli', 'no']);
+  assert.deepEqual([parsed.launch, parsed.installCli], ['page', 'no']);
+  assert.throws(() => parseConnectArgs(['--repo', repo, '--ui-url', uiURL, '--launch', 'tab']), /skill or page/);
+});
+
+test('installing the official standalone CLI waits for the user to agree when asked to', async () => {
+  const { calls, deps } = machine({ responses: ['agent_not_authenticated'], authorizeError: ['auth_unsupported'] });
+  const result = await connectWorkBuddy({ ...options, launch: 'page', installCli: 'no' }, deps);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'install_consent_required');
+  assert.equal(result.stage, 'cli_install');
+  assert.ok(!calls.includes('install'));
+});

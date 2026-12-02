@@ -57,6 +57,7 @@ scripts/start     # Windows:scripts\start.cmd
   启动时提示「已经有一个 Vibe AStock 在运行」:让使用者直接打开那个地址,不要终止别的进程去抢端口。
 - 用户通过 WorkBuddy Skill 说「启动短线王」时，按 [Skill 部署流程](skills/askill/references/deployment.md) 启动并运行 `connect-workbuddy.mjs`。核对实例后先开放工作台，在同一次任务中等待官方浏览器授权与真实连接验证，在已打开的工作台完成接入。已有可用授权时直接复用。
 - 手动部署或选用其他模型时，到左侧栏最下方的「接入 AI」选择提供商并测试，测试通过才会保存。账号授权由使用者本人在官方界面完成。
+- 页面里点 WorkBuddy（首次接入弹窗或「接入 AI」卡片的「一键授权接入」）时，本机服务以 `--launch page` 运行同一个 `connect-workbuddy.mjs`：未授权时由官方 CLI 自己打开官方授权页，用户扫码后自动实测并在当前浏览器保存；需要安装官方独立 CLI 时先在页面征得同意（`--install-cli no` 时返回 `install_consent_required`）。远程访问拒绝此入口。
 - Windows 上 WorkBuddy 装在别的盘也会从「已安装的程序」登记或正在运行的 WorkBuddy 里自动找到;
   仍显示「未安装」时:先打开 WorkBuddy 再点「重新检测」,或在「接入 AI」的 WorkBuddy 卡片里填它的安装文件夹,
   或在启动前设环境变量 `CODEBUDDY_BIN` / `CLAUDE_BIN` / `CODEX_BIN`(设了就只认它)。
