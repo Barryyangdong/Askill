@@ -1,0 +1,239 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { ladderStockLines, listMentorJournal, writeMentorJournal, type JournalDeps } from "../src/finance/mentor_journal.ts";
+import { readMentorPersona } from "../src/finance/mentor_persona.ts";
+import { mentorRoute } from "../src/finance/mentors.ts";
+import { mentorToday } from "../src/finance/mentor_market.ts";
+import { mentorShortline } from "../src/finance/mentor_shortline.ts";
+import type { readMentorViewFrames, ViewFrame } from "../src/finance/mentor_view_frames.ts";
+import type { lightChatTurn } from "../src/light_chat.ts";
+import type { fetchEndpoint } from "../src/service.ts";
+
+const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
+const persona = readMentorPersona(repoRoot, "tuixue")!;
+const now = new Date("2026-12-01T20:00:00+08:00");
+const llm = { provider: "codex", model: "demo" };
+
+function setup(t: test.TestContext) {
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mentor-journal-"));
+  t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
+  return { repoRoot, dataRoot, node: process.execPath, python: "python" };
+}
+const closeFrame = (date: string): ViewFrame => ({
+  id: date + "-close-0000000000000000", date, slot: "收盘", asOf: date + "T15:30:00+08:00", kind: "close", candidates: [], gaps: [],
+  facts: [{ id: "limit_up_count", label: "市场涨停", text: "市场涨停 226家。", source: "收盘情绪" },
+    { id: "broken_rate", label: "收盘炸板率", text: "收盘炸板率 13.1%。", source: "收盘情绪" }],
+});
+const frames = (list: ViewFrame[]): typeof readMentorViewFrames => async (_ctx, request) => {
+  const day = list.filter(f => !request.date || f.date === request.date);
+  const selected = request.frameId ? day.find(f => f.id === request.frameId) ?? null : day.at(-1) ?? null;
+  return { date: request.date ?? selected?.date ?? "", available: [], frames: selected ? day.slice(0, day.indexOf(selected) + 1) : [], selected, gaps: [] };
+};
+const stock = (code: string, name: string, boards: number, extra: Record<string, unknown> = {}) => ({
+  code, name, boards, label: boards + "板", first_seal: "092500", last_seal: "092500", broken_times: 0,
+  seal_fund: 155_000_000, amount: 833_115_296, float_cap: 4_580_000_000, turnover: 8.814, reason: "建筑装饰+机器人", ...extra,
+});
+const ladderResult = {
+  ladder: { available: true, levels: [
+    { boards: 5, stocks: [stock("603030", "全筑股份", 5, { label: "8天5板" })], fell: [{ code: "002771", name: "真视通", prev_label: "4板", outcome: "炸板", ret: -3.74 }] },
+    { boards: 3, stocks: [stock("603960", "克来机电", 3, { first_seal: "133005", last_seal: "144010", broken_times: 2 })], fell: [] },
+    { boards: 2, stocks: [
+      stock("000001", "早封弱单", 2, { seal_fund: 10_000_000, amount: 100_000_000 }),
+      stock("000002", "早封强单", 2, { seal_fund: 90_000_000, amount: 100_000_000 }),
+      stock("000003", "午后才封", 2, { first_seal: "131500" }),
+      stock("000004", "开过板的", 2, { broken_times: 1 }),
+    ], fell: [{ code: "000009", name: "一进二没成", prev_label: "1板", outcome: "没涨停", ret: 1.2 }] },
+    { boards: 1, stocks: [stock("000010", "首板股", 1)], fell: [] },
+  ] },
+};
+const sources = (date: string, calls: string[] = []): typeof fetchEndpoint => async (_ctx, request) => {
+  calls.push(request.endpoint + ":" + JSON.stringify(request.consistency));
+  const extra = request.endpoint === "cn_shortline_board_ladder"
+    ? { date, settled: true, result: ladderResult }
+    : { date, settled: true, text: "· 人形机器人［连续 5 天以上］12 1 2 37 38" };
+  return { envelope: { status: "ok", extra, evidence: [] }, cached: true, fetched_at: date + "T16:00:00+08:00" } as unknown as Awaited<ReturnType<typeof fetchEndpoint>>;
+};
+const series = (days: string[]): NonNullable<JournalDeps["series"]> => async (_ctx, date) => ({
+  gaps: [],
+  series: [...days, date].map(d => ({ date: d, status: "ok" as const, settled: true, note: "", cached: true, fetched_at: null,
+    values: { limit_up: 417, highest_board: 6, broken_rate: 0.092, money_effect: 6.27, deep_loss: 2, promotion_1to2: 0.43 } })),
+});
+const draft = (journalTail = "") => ({
+  stageId: persona.cycle.stages[0].id, stageWhy: "涨停 226 家，高标还在。", core: "全筑股份 5 板，是眼下最高的。",
+  modes: persona.modes.map(m => ({ modeId: m.id, fit: "差一步", have: ["有 5 板的高标"], lack: ["明天竞价要有量"] })),
+  watch: [{ stock: "全筑股份", modeId: persona.modes[0].id, why: "5 板，09:25 就封死。", need: "明天竞价有量。", drop: "开盘没人接。" }],
+  plan: { better: "高标继续封死，打板这张卡生效。", asExpected: "高标震荡，只看不动。", worse: "高标补跌，等着。" },
+  avoid: "后排跟风的板不碰。",
+  journal: "今天涨停 226 家，炸板率只有 13.1%，说明封得住。人形机器人连着好几天有涨停，这种有持续性的方向才值得看。高标封得死就跟，封不死就走，别的不用多想。" + journalTail,
+});
+const answer = (body: unknown): typeof lightChatTurn => async () => ({ reply: JSON.stringify(body), redacted: 0, duration_ms: 1, session: "unit" });
+
+test("有档案的人物生成手记并落盘；再生成一次追加新版，旧版不动", async t => {
+  const ctx = setup(t), date = "2026-11-30", calls: string[] = [];
+  const prompts: string[] = [];
+  const run: typeof lightChatTurn = async (opts, req) => {
+    prompts.push(opts.contextText!);
+    assert.equal(req.session, "mentor-journal");
+    assert.equal(opts.numberGate, false);
+    assert.ok(opts.outputSchema);
+    return answer(draft())(opts, req);
+  };
+  const deps: JournalDeps = { run, readFrames: frames([closeFrame(date)]), fetch: sources(date, calls), series: series(["2026-11-26", "2026-11-27"]), now };
+  const first = await writeMentorJournal(ctx, "tuixue", { date, llm }, deps);
+  assert.equal(first.versions, 1);
+  assert.equal(first.entry.slot, "收盘");
+  assert.equal(first.entry.edition, "persona-1");
+  assert.deepEqual(first.entry.unverified, []);
+  assert.equal(first.entry.reading.watch[0].stock, "全筑股份");
+  for (const part of ["市场涨停 226家", "当日个股明细", "全筑股份 603030", "题材多日演变", "近期每日情绪读数", "2026-11-27：涨停家数 417家"]) assert.ok(prompts[0].includes(part), part);
+  assert.doesNotMatch(prompts[0], new RegExp(date + "：涨停家数"), "所选交易日自己的读数不放进「近期」");
+  // 先读缓存，没有才现取；两份收盘资料顺着取
+  assert.deepEqual(calls, ['cn_shortline_board_ladder:{"mode":"cache_only"}', 'cn_shortline_theme_rotation:{"mode":"cache_only"}']);
+
+  const second = await writeMentorJournal(ctx, "tuixue", { date, llm }, deps);
+  assert.equal(second.versions, 2);
+  assert.notEqual(second.entry.id, first.entry.id);
+  const saved = JSON.parse(fs.readFileSync(path.join(ctx.dataRoot, "mentor-journal", "tuixue", date + ".json"), "utf8"));
+  assert.deepEqual(saved.map((v: { id: string }) => v.id), [first.entry.id, second.entry.id]);
+
+  const listed = listMentorJournal(ctx, "tuixue");
+  assert.ok(listed.available);
+  assert.equal(listed.days[0].versions, 2);
+  assert.equal(listed.days[0].latest.id, second.entry.id);
+  assert.equal(listed.persona.stages[0].name, persona.cycle.stages[0].name);
+  assert.equal(listed.persona.modes[0].title, persona.modes[0].title);
+});
+
+test("同一人物同一截面的并发请求只生成一次", async t => {
+  const ctx = setup(t), date = "2026-11-30";
+  let calls = 0;
+  const run: typeof lightChatTurn = async (opts, req) => { calls++; await new Promise(r => setTimeout(r, 20)); return answer(draft())(opts, req); };
+  const deps: JournalDeps = { run, readFrames: frames([closeFrame(date)]), fetch: sources(date), series: series([]), now };
+  const [a, b] = await Promise.all([writeMentorJournal(ctx, "tuixue", { date, llm }, deps), writeMentorJournal(ctx, "tuixue", { date, llm }, deps)]);
+  assert.equal(calls, 1);
+  assert.equal(a.entry.id, b.entry.id);
+  assert.equal(listMentorJournal(ctx, "tuixue").days?.[0].versions, 1);
+});
+
+test("前几个交易日的手记和预案带进提示词并要求对账；当天和更晚的不带", async t => {
+  const ctx = setup(t);
+  const days = ["2026-11-26", "2026-11-27"];
+  const base = (date: string, run: typeof lightChatTurn): JournalDeps =>
+    ({ run, readFrames: frames([closeFrame(date)]), fetch: sources(date), series: series(days.filter(d => d < date)), now });
+  await writeMentorJournal(ctx, "tuixue", { date: "2026-11-27", llm }, base("2026-11-27", answer(draft("这是二十七号写的。"))));
+  await writeMentorJournal(ctx, "tuixue", { date: "2026-12-01", llm }, base("2026-12-01", answer(draft("这是十二月一号写的。"))));
+  let context = "", message = "";
+  const run: typeof lightChatTurn = async (opts, req) => { context = opts.contextText!; message = req.message; return answer({ ...draft(), review: "二十七号等的高标封死兑现了。" })(opts, req); };
+  const out = await writeMentorJournal(ctx, "tuixue", { date: "2026-11-30", llm }, base("2026-11-30", run));
+  assert.match(context, /你前几天的手记/);
+  assert.match(context, /2026-11-27：.*这是二十七号写的。｜当时的预案：超预期 高标继续封死/);
+  assert.doesNotMatch(context, /十二月一号写的/);
+  assert.match(message, /先对账/);
+  assert.equal(out.entry.reading.review, "二十七号等的高标封死兑现了。");
+});
+
+test("个股明细一只一行；3 板以上全收连同掉队的，2 板只收早盘封死的并按封单与成交之比排序", () => {
+  const { lines } = ladderStockLines(ladderResult);
+  assert.deepEqual(lines, [
+    "全筑股份 603030｜5板（8天5板）｜首封 09:25，末封 09:25｜开板 0 次｜封单 1.55 亿｜成交 8.33 亿｜流通 45.80 亿｜换手 8.8%｜建筑装饰+机器人",
+    "真视通 002771｜昨日 4板，今日炸板，涨幅 -3.74%",
+    "克来机电 603960｜3板｜首封 13:30，末封 14:40｜开板 2 次｜封单 1.55 亿｜成交 8.33 亿｜流通 45.80 亿｜换手 8.8%｜建筑装饰+机器人",
+    "以下是 2 板共 4 只里的一部分：09:35 前首封且全天没开过板的，按封单与成交之比取前 2 只",
+    "早封强单 000002｜2板｜首封 09:25，末封 09:25｜开板 0 次｜封单 0.90 亿｜成交 1.00 亿｜流通 45.80 亿｜换手 8.8%｜建筑装饰+机器人",
+    "早封弱单 000001｜2板｜首封 09:25，末封 09:25｜开板 0 次｜封单 0.10 亿｜成交 1.00 亿｜流通 45.80 亿｜换手 8.8%｜建筑装饰+机器人",
+  ]);
+  const many = { ladder: { available: true, levels: [{ boards: 2, stocks: Array.from({ length: 30 }, (_, i) => stock(String(100000 + i), "票" + i, 2, { seal_fund: (i + 1) * 1e6 })) }] } };
+  const capped = ladderStockLines(many).lines;
+  assert.equal(capped.length, 21);
+  assert.match(capped[0], /2 板共 30 只.*取前 20 只/);
+  assert.match(capped[1], /^票29 /);
+  assert.deepEqual(ladderStockLines({ ladder: { available: false, reason: "涨停池没取到" } }), { lines: [], reason: "涨停池没取到" });
+});
+
+test("天梯、题材轮动和近期读数取不到时不传、记缺口，提示词不要求落到个股", async t => {
+  const ctx = setup(t), date = "2026-11-30";
+  let context = "", message = "";
+  const run: typeof lightChatTurn = async (opts, req) => { context = opts.contextText!; message = req.message; return answer({ ...draft(), watch: [] })(opts, req); };
+  const down: typeof fetchEndpoint = async () => { throw new Error("上游连不上"); };
+  const out = await writeMentorJournal(ctx, "tuixue", { date, llm },
+    { run, readFrames: frames([closeFrame(date)]), fetch: down, series: async () => { throw new Error("日 K 没取到"); }, now });
+  assert.doesNotMatch(context, /当日个股明细|题材多日演变|近期每日情绪读数/);
+  assert.doesNotMatch(message, /watch/);
+  assert.equal(out.entry.gaps.length, 3);
+  assert.match(out.entry.gaps[0], /连板天梯没取到（上游连不上），这篇不落到个股/);
+  assert.match(out.entry.gaps[1], /题材轮动没取到/);
+  assert.match(out.entry.gaps[2], /情绪读数没取到（日 K 没取到）/);
+  assert.deepEqual(out.entry.reading.watch, []);
+});
+
+test("盘中截面不带收盘定稿的天梯和题材轮动", async t => {
+  const ctx = setup(t), date = "2026-12-01";
+  const intraday: ViewFrame = { ...closeFrame(date), id: date + "-intraday-0000000000000000", kind: "intraday", slot: "10:00", asOf: date + "T10:00:30+08:00" };
+  const calls: string[] = [];
+  let context = "";
+  const run: typeof lightChatTurn = async (opts, req) => { context = opts.contextText!; return answer({ ...draft(), watch: [] })(opts, req); };
+  const out = await writeMentorJournal(ctx, "tuixue", { date, frameId: intraday.id, llm },
+    { run, readFrames: frames([intraday]), fetch: sources(date, calls), series: series([]), now });
+  assert.deepEqual(calls, []);
+  assert.doesNotMatch(context, /当日个股明细|题材多日演变/);
+  assert.equal(out.entry.slot, "10:00");
+  assert.match(out.entry.gaps[0], /盘中截面不带/);
+});
+
+test("没有人格档案的人物：读取返回 available:false，生成直接拒绝", async t => {
+  const ctx = setup(t);
+  assert.deepEqual(listMentorJournal(ctx, "tgb-0"), { available: false });
+  const never: typeof lightChatTurn = async () => assert.fail("没有档案时不应调用模型");
+  await assert.rejects(writeMentorJournal(ctx, "tgb-0", { date: "2026-11-30", llm }, { run: never, now }), /没有人格档案/);
+  const call = (method: string, parts: string[], fields: Record<string, unknown> = {}) =>
+    mentorRoute(ctx, method, parts, async () => fields, { today: mentorToday, shortline: mentorShortline, coach: never });
+  await assert.rejects(call("GET", ["tgb-0", "journal"]), /没有找到该人物资料包/);
+  assert.deepEqual(await call("GET", ["tuixue", "journal"]), { ...listMentorJournal(ctx, "tuixue") });
+  await assert.rejects(call("POST", ["tgb-0", "journal"], { date: "2026-11-30", llm }), /没有找到该人物资料包/);
+  const list = await call("GET", []) as { mentors: { id: string; persona?: boolean }[] };
+  assert.equal(list.mentors.find(m => m.id === "tuixue")?.persona, true);
+  assert.ok(list.mentors.every(m => m.persona === true), "在册人物都已有人格档案");
+});
+
+test("点了明细外的股票：带着错误重试一次，仍不对就报错且不落盘", async t => {
+  const ctx = setup(t), date = "2026-11-30";
+  const messages: string[] = [];
+  const stranger = { ...draft(), watch: [{ ...draft().watch[0], stock: "某某科技" }] };
+  const run: typeof lightChatTurn = async (opts, req) => { messages.push(req.message); return answer(stranger)(opts, req); };
+  const deps: JournalDeps = { run, readFrames: frames([closeFrame(date)]), fetch: sources(date), series: series([]), now };
+  await assert.rejects(writeMentorJournal(ctx, "tuixue", { date, llm }, deps),
+    (e: Error & { code?: string }) => e.code === "mentor_journal_invalid" && /不在当日个股明细里：某某科技/.test(e.message));
+  assert.equal(messages.length, 2);
+  assert.doesNotMatch(messages[0], /上一稿没通过校验/);
+  assert.match(messages[1], /上一稿没通过校验：盯的票不在当日个股明细里：某某科技/);
+  assert.equal(fs.existsSync(path.join(ctx.dataRoot, "mentor-journal", "tuixue", date + ".json")), false);
+
+  let turn = 0;
+  const fixed: typeof lightChatTurn = async (opts, req) => answer(turn++ ? draft() : stranger)(opts, req);
+  const ok = await writeMentorJournal(ctx, "tuixue", { date, llm }, { ...deps, run: fixed });
+  assert.equal(turn, 2);
+  assert.equal(ok.versions, 1);
+});
+
+test("成稿里资料中没有的数字列出来，不作废整稿", async t => {
+  const ctx = setup(t), date = "2026-11-30";
+  const out = await writeMentorJournal(ctx, "tuixue", { date, llm },
+    { run: answer(draft("另外有 8731 只封板。")), readFrames: frames([closeFrame(date)]), fetch: sources(date), series: series([]), now });
+  assert.deepEqual(out.entry.unverified, ["8731"]);
+  assert.match(out.entry.reading.journal, /8731 只封板/);
+});
+
+test("未来日期、周末、没有盘面的日子和没接入 AI 都直接拒绝，不调用模型", async t => {
+  const ctx = setup(t);
+  const never: typeof lightChatTurn = async () => assert.fail("不应调用模型");
+  const deps: JournalDeps = { run: never, readFrames: frames([]), fetch: sources("2026-11-30"), series: series([]), now };
+  await assert.rejects(writeMentorJournal(ctx, "tuixue", { date: "2026-12-02", llm }, deps), /还没到/);
+  await assert.rejects(writeMentorJournal(ctx, "tuixue", { date: "2026-11-29", llm }, deps), /周末，不是交易日/);
+  await assert.rejects(writeMentorJournal(ctx, "tuixue", { date: "2026-11-30", llm }, deps), /没有可核验的盘面/);
+  await assert.rejects(writeMentorJournal(ctx, "tuixue", { date: "2026-11-30" }, { ...deps, readFrames: frames([closeFrame("2026-11-30")]) }), /接入 AI/);
+  await assert.rejects(writeMentorJournal(ctx, "tuixue", { date: "2026/11/30", llm }, deps), /交易日格式不正确/);
+});

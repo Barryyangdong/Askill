@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { readMentorPersona } from "../src/finance/mentor_persona.ts";
+import { buildPersonaReadingPrompt, checkPersonaReading, unverifiedNumbers, type PersonaReadingInput } from "../src/finance/mentor_persona_reading.ts";
+
+const persona = readMentorPersona(fileURLToPath(new URL("../../", import.meta.url)), "tuixue")!;
+const input: PersonaReadingInput = {
+  persona, date: "2026-11-30", slot: "收盘",
+  facts: ["市场涨停 226 家。", "收盘炸板率 13.1%。", "最高标 全筑股份 5 板。"],
+  themeRotation: "· 人形机器人［连续 5 天以上］12 1 2 37 38",
+  recentDays: [{ date: "2026-11-27", text: "涨停 417 家" }],
+};
+const good = () => ({
+  stageId: persona.cycle.stages[0].id, stageWhy: "涨停从 417 家回到 226 家，龙头还在。", core: "全筑股份 5 板，是眼下最高的。",
+  modes: [{ modeId: persona.modes[0].id, fit: "差一步", have: ["有 5 板的高标"], lack: ["明天竞价要有量"] }],
+  plan: { better: "高标继续封死，打板这张卡生效。", asExpected: "高标震荡，只看不动。", worse: "高标补跌，空仓。" },
+  avoid: "后排跟风的板不碰。",
+  journal: "今天涨停 226 家，比上个交易日的 417 家少了快一半，但炸板率只有 13.1%，说明封得住。人形机器人已经连着好几天有涨停，这种有持续性的方向才值得看。我的做法很简单，高标封得死就跟，封不死就走。",
+});
+
+test("提示词里同时有人格、当天盘面、题材多日演变和近期读数；没有旧手记时不要求对账", () => {
+  const { context, message } = buildPersonaReadingPrompt(input);
+  for (const part of ["人格档案", "【模式】", "交割单里的实际做法", "市场涨停 226 家", "题材多日演变", "近期每日情绪读数"]) assert.ok(context.includes(part), part);
+  assert.doesNotMatch(context, /前几天的手记/);
+  assert.match(message, /第一人称/);
+  assert.match(message, /不写具体价位/);
+  assert.match(message, /模拟视角没有账户/);
+  assert.match(message, /第一篇手记/);
+  assert.ok(message.includes(persona.modes[0].id));
+});
+
+test("有前几天的手记时，手记和预案进提示词，并要求先对账", () => {
+  const { context, message } = buildPersonaReadingPrompt({ ...input, earlier: [{ date: "2026-11-27", journal: "高潮日我不追。", plan: good().plan }] });
+  assert.match(context, /2026-11-27：高潮日我不追。｜当时的预案：超预期/);
+  assert.match(message, /先对账/);
+});
+
+test("成稿里的数字逐个核对：资料里有的放行，没有的列出来，不作废整稿", () => {
+  assert.deepEqual(checkPersonaReading(good(), input).unverified, []);
+  const draft = good();
+  draft.journal += "昨日涨停的票今天中位数涨了 9.11%，一共 8731 只封板。";
+  const checked = checkPersonaReading(draft, input);
+  assert.deepEqual(checked.unverified.sort(), ["8731", "9.11"]);
+  assert.ok(checked.reading.journal.includes("8731 只"));
+  assert.deepEqual(unverifiedNumbers("就两三只能看，13.10% 的炸板率", "炸板率 13.1%"), []);
+});
+
+test("档案里没有的周期阶段或模式会被拒绝", () => {
+  assert.throws(() => checkPersonaReading({ ...good(), stageId: "made-up" }, input), /周期阶段不在档案里/);
+  const draft = good();
+  draft.modes[0].modeId = "made-up";
+  assert.throws(() => checkPersonaReading(draft, input), /模式不在档案里/);
+});
+
+test("条件写成一整句而不是数组时也收下，当成一条", () => {
+  const draft = good() as Record<string, any>;
+  draft.modes[0].have = "有 5 板的高标";
+  draft.modes[0].lack = "";
+  const { reading } = checkPersonaReading(draft, input);
+  assert.deepEqual(reading.modes[0].have, ["有 5 板的高标"]);
+  assert.deepEqual(reading.modes[0].lack, []);
+});
+
+test("给了个股明细才要求落到个股；点到的票必须在明细里，条件里的数字一样要核对", () => {
+  assert.doesNotMatch(buildPersonaReadingPrompt(input).message, /watch/);
+  const withStocks = { ...input, stocks: ["全筑股份 603030｜5板｜首封 09:25｜开板 0 次｜封单 1.55 亿｜流通 45.8 亿"] };
+  const { context, message } = buildPersonaReadingPrompt(withStocks);
+  assert.match(context, /当日个股明细/);
+  assert.match(message, /最多 6 只/);
+  assert.match(message, /不写价位，不写买卖指令/);
+  const pick = { stock: "全筑股份", modeId: persona.modes[0].id, why: "5 板，09:25 就封死，开板 0 次。", need: "明天竞价有量、开盘强于大盘。", drop: "竞价被抢高、开盘没人接。" };
+  const ok = checkPersonaReading({ ...good(), watch: [pick] }, withStocks);
+  assert.equal(ok.reading.watch[0].stock, "全筑股份");
+  assert.deepEqual(ok.unverified, []);
+  assert.deepEqual(checkPersonaReading({ ...good(), watch: [{ ...pick, why: "封单 9.9 亿。" }] }, withStocks).unverified, ["9.9"]);
+  assert.throws(() => checkPersonaReading({ ...good(), watch: [{ ...pick, stock: "某某科技" }] }, withStocks), /不在当日个股明细里：某某科技/);
+  assert.throws(() => checkPersonaReading({ ...good(), watch: [{ ...pick, modeId: "made-up" }] }, withStocks), /模式不在档案里/);
+  assert.deepEqual(checkPersonaReading(good(), withStocks).reading.watch, []);
+});

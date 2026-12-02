@@ -21,6 +21,9 @@ import { itemsByDate, LEDGER_KIND, shortlineVerifyAct } from "./shortline/verifi
 import { ledgerList } from "../service.ts";
 import { askViewpoint, mentorViewpoint } from "./mentor_viewpoint.ts";
 import { reviewIntradayWatches, updateViewWatch } from "./mentor_view_observations.ts";
+import { hasMentorPersona, listMentorJournal, writeMentorJournal } from "./mentor_journal.ts";
+import { mentorBoard, mentorLedger, mentorPersonaView } from "./mentor_board.ts";
+import { mentorDeedImage, mentorDeeds, mentorDeedsMonth } from "./mentor_trades.ts";
 
 const idPattern = /^[a-z][a-z0-9_-]{0,63}$/;
 const sourceUrl = z.url({protocol: /^https?$/});
@@ -216,7 +219,7 @@ export async function mentorRoute(ctx: ServiceContext, method: string, parts: st
   const dir = path.join(ctx.repoRoot, "knowledge", "mentors");
   const customDir = safePath(ctx, "mentor-profiles");
   const files = (root: string) => fs.existsSync(root) ? fs.readdirSync(root).filter(name => /^[a-z][a-z0-9_-]*\.json$/.test(name)).sort() : [];
-  const card = (p: Pack) => ({id:p.id, name:p.name, summary:p.summary, version:p.version, caseCount:p.cases.length, quoteCount:studyMaterials(ctx,p).quotes.length,...(p.displayOrder!==undefined && {displayOrder:p.displayOrder})});
+  const card = (p: Pack) => ({id:p.id, name:p.name, summary:p.summary, version:p.version, caseCount:p.cases.length, quoteCount:studyMaterials(ctx,p).quotes.length,...(p.displayOrder!==undefined && {displayOrder:p.displayOrder}),...(hasMentorPersona(ctx.repoRoot,p.id) && {persona:true})});
   if (method==="GET" && parts.length===1 && parts[0]==="pack-schema") {
     return {...z.toJSONSchema(packSchema,{io:"input"}),title:"Askill 人物包 v1",additionalProperties:false};
   }
@@ -227,7 +230,7 @@ export async function mentorRoute(ctx: ServiceContext, method: string, parts: st
     const incoming=parsed.data;
     const extra=Object.keys(input).filter(k=>!Object.hasOwn(incoming,k));
     if (extra.length) invalid("人物包含有未识别的字段："+extra.join("、"));
-    if (["import-pack","pack-schema"].includes(incoming.id)) invalid("该人物编号用于人物包接口，请更换编号");
+    if (["import-pack","pack-schema","board"].includes(incoming.id)) invalid("该人物编号用于人物包接口，请更换编号");
     const filename=incoming.id+".json";
     if (fs.existsSync(path.join(dir,filename))) invalid("此编号属于内置人物。请在素材管理追加资料，或为新人物使用独立编号");
     if (incoming.archiveEvidence && !incoming.records?.length && !incoming.dialogues?.length) invalid("单文件导入需要在 records 或 dialogues 中提供配套原始记录");
@@ -249,7 +252,8 @@ export async function mentorRoute(ctx: ServiceContext, method: string, parts: st
     writeJson(target,incoming);
     return card(loadPack(customDir,incoming.id));
   }
-  if (!parts.length && (method === "GET" || method === "POST")) {
+  const board = method === "GET" && parts[0] === "board" && parts.length <= 2;
+  if (board || !parts.length && (method === "GET" || method === "POST")) {
     const mentors = [dir,customDir].flatMap(root => files(root).flatMap(name => {
       try {
         if (root === customDir) safePath(ctx, "mentor-profiles", name);
@@ -260,6 +264,7 @@ export async function mentorRoute(ctx: ServiceContext, method: string, parts: st
       }
     }));
     mentors.sort((a,b)=>(a.displayOrder??Number.MAX_SAFE_INTEGER)-(b.displayOrder??Number.MAX_SAFE_INTEGER));
+    if (board) return mentorBoard(ctx,mentors,parts[1]);
     if (method === "GET") return {mentors};
     const name = field(await body(), "name", 36).normalize("NFKC").trim();
     if (!name || /[\u0000-\u001f<>]/u.test(name)) invalid("人物名称含有无效字符");
@@ -270,7 +275,8 @@ export async function mentorRoute(ctx: ServiceContext, method: string, parts: st
     if (!fs.existsSync(target)) writeJson(target, {id,name,version:"1",summary:"由本地收录的公开资料建立人物档案。",methods:[],quotes:[],cases:[]});
     return card(loadPack(customDir, id));
   }
-  if (!parts[0] || parts.length > 2) invalid("无效的人物路径");
+  const deeds = parts[1] === "deeds";
+  if (!parts[0] || parts.length > (deeds ? 4 : 2)) invalid("无效的人物路径");
   if (!idPattern.test(parts[0])) invalid("人物编号无效");
   const isCustom = !fs.existsSync(path.join(dir, parts[0]+".json"));
   if (isCustom) safePath(ctx, "mentor-profiles", parts[0]+".json");
@@ -280,6 +286,20 @@ export async function mentorRoute(ctx: ServiceContext, method: string, parts: st
   const file = safePath(ctx, "mentor-study", pack.id + ".json");
   const action = parts[1];
   if (method==="POST" && action==="viewpoint") return mentorViewpoint(ctx,pack,await body(),services.coach);
+  if (action==="journal") {
+    if (method==="GET") return listMentorJournal(ctx,pack.id);
+    if (method==="POST") return writeMentorJournal(ctx,pack.id,await body(),{run:services.coach});
+    invalid("手记操作无效");
+  }
+  if (method==="GET" && action==="persona") return mentorPersonaView(ctx,pack.id);
+  if (method==="GET" && action==="ledger") return mentorLedger(ctx,pack.id);
+  if (deeds) {
+    if (method!=="GET") invalid("实盘记录只读");
+    if (parts.length===2) return mentorDeeds(ctx,pack.id);
+    if (parts.length===3) return mentorDeedsMonth(ctx,pack.id,parts[2]!);
+    if (parts[2]==="image") return mentorDeedImage(ctx,pack.id,parts[3]!);
+    invalid("无效的实盘记录路径");
+  }
   if (method==="POST" && action==="view-ask") return askViewpoint(ctx,pack,await body(),services.coach);
   if (method==="POST" && action==="view-watch") return updateViewWatch(ctx,pack.id,await body());
   if (method==="POST" && action==="review-observations") {

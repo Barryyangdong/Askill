@@ -6,7 +6,7 @@ import type { ViewWatch } from './mentorViewpoint';
 export const choices = { open: '考虑新开仓', no_open: '暂缓新开仓', unknown: '资料不足' } as const;
 export type Choice = keyof typeof choices;
 export interface Decision { choice: Choice; reason: string; condition: string }
-export interface Mentor { id: string; name: string; summary: string; version: string; caseCount: number; quoteCount: number }
+export interface Mentor { id: string; name: string; summary: string; version: string; caseCount: number; quoteCount: number; /** 有人格档案，盘面研判默认看手记 */ persona?: boolean }
 export interface Market { pct: number | null; d5: number | null; d20: number | null }
 export interface Scene { asOf: string; metrics: {key: string; label: string; members?: string[]; value: number; unit: string; definition: string; source: string}[]; missing: {label: string; reason: string}[] }
 export interface Method { pairedEvidence?: { date: string; stock: string; source: string; note: string }; testResult?: { total: number; known: number; support: number; counter: number }; id: string; title: string; principle: string; trigger: string; limits: string; quoteDate: string; quoteUrl?: string; exampleIds: string[] }

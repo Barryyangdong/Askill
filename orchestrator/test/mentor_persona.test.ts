@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { modesForStage, personaBrief, personaSchema, readMentorPersona, stripPostRefs } from "../src/finance/mentor_persona.ts";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+
+test("退学炒股的人格档案能读出来，模式卡写到了买点和卖点", () => {
+  const persona = readMentorPersona(root, "tuixue")!;
+  assert.equal(persona.name, "退学炒股");
+  assert.ok(persona.modes.length >= 4);
+  for (const mode of persona.modes) {
+    for (const key of ["setup", "pick", "entry", "exit", "invalid"] as const) assert.ok(mode[key].length >= 10, `${mode.title} 的 ${key} 太短`);
+    assert.ok(mode.refs.length >= 1);
+  }
+  assert.ok(persona.modes.some(m => m.cases.length >= 2), "至少一张模式卡带真实案例");
+});
+
+test("档案里的原帖编号都落在蒸馏所用的范围内，留出期的帖子没有混进来", () => {
+  const persona = readMentorPersona(root, "tuixue")!;
+  const all = JSON.stringify(persona).match(/"refs":\[[^\]]*\]/g)!.flatMap(s => JSON.parse(s.slice(7)) as number[]);
+  assert.ok(all.length > 50);
+  assert.ok(all.every(n => n < persona.basis.quotes));
+  for (const m of persona.modes) for (const c of m.cases) assert.ok(c.date < persona.basis.holdoutFrom!, c.date + " 在留出期内");
+});
+
+test("给模型的人格正文不含公开档案那套中性免责句，也不带原帖编号", () => {
+  const brief = personaBrief(readMentorPersona(root, "tuixue")!);
+  assert.match(brief, /买点：/);
+  assert.match(brief, /【不做】/);
+  assert.doesNotMatch(brief, /待核|有待验证|二手整理|refs/);
+});
+
+test("按周期阶段只取当下适用的模式；引用了不存在的阶段会被拒绝", () => {
+  const persona = readMentorPersona(root, "tuixue")!;
+  const stage = persona.modes[0].stages[0];
+  assert.ok(modesForStage(persona, stage).some(m => m.id === persona.modes[0].id));
+  assert.deepEqual(modesForStage(persona, "no-such-stage"), []);
+  const broken = structuredClone(persona);
+  broken.modes[0].stages = ["no-such-stage"];
+  assert.equal(personaSchema.safeParse(broken).success, false);
+  assert.equal(readMentorPersona(root, "../etc"), undefined);
+});
+
+test("没有人格档案的人物返回空，不抛错", () => {
+  assert.equal(readMentorPersona(root, "tgb-0"), undefined);
+  assert.ok(!fs.existsSync(root + "knowledge/mentors/personas/tgb-0.json"));
+});
+
+test("交割单里的实际做法进了档案和人格正文，言行不一的地方有标注", () => {
+  const persona = readMentorPersona(root, "tuixue")!;
+  assert.ok(persona.behavior.length >= 4);
+  const swap = persona.behavior.find(b => b.conflict)!;
+  assert.match(swap.observed, /\d+\/\d+/);
+  const brief = personaBrief(persona);
+  assert.match(brief, /【交割单里的实际做法】/);
+  assert.ok(brief.includes(stripPostRefs(swap.conflict!)));
+  assert.doesNotMatch(brief, /〔\d+|\[\d+\]/, "原帖编号不进给模型的正文");
+  const legacy = structuredClone(persona) as Record<string, unknown>;
+  delete legacy.behavior;
+  assert.deepEqual(personaSchema.parse(legacy).behavior, []);
+});

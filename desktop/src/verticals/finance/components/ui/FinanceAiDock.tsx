@@ -126,7 +126,7 @@ export function pageSuggestions(pathname: string): string[] {
   if (pathname.startsWith("/shortline")) return ["今天情绪处在哪个阶段？列出依据", "连板梯队哪一档断层最明显", "明天最该验证的三个条件"];
   if (pathname.startsWith("/watch")) return ["昨日涨停股今天的晋级和炸板情况", "自选里异动最大的三只，原因是什么", "盘中有哪些需要注意的风险信号"];
   if (pathname.startsWith("/workbench") || pathname.startsWith("/research") || pathname.startsWith("/s/")) return ["这只股近 20 日的量价结构", "最近的公告和资讯要点", "和所属题材的龙头比强弱"];
-  if (pathname.startsWith("/distillation") || pathname.startsWith("/player-analysis")) return ["这个人的打法核心是什么，有哪些反例", "放到今天的盘面，他会怎么看", "他的方法在什么情况下失效"];
+  if (pathname.startsWith("/distillation") || pathname.startsWith("/player-analysis")) return ["他的打法核心是什么，哪几张模式卡最常用", "他说过的和交割单里做的，哪里不一样", "他的方法在什么行情下失效"];
   if (pathname.startsWith("/my-stocks") || pathname.startsWith("/journal")) return ["我的持仓里风险最大的是哪只", "最近的交易里重复犯的错", "这一页最重要的三个数字"];
   return ["这一页最重要的三个数字", "和上一个交易日比有什么变化", "这一页数据的口径和来源"];
 }

@@ -98,44 +98,17 @@ test('默认盘面在首屏即挂载，直接打开历史链接时先校验所�
   });
 });
 
-test('历史链接保留日期，研习主入口可打开真实盲练题目',async()=>{
- const profile={id:'sample',capabilities:{methods:true,practice:true,quotes:true,plans:true},summary:'合成学习资料',cases:[{id:'C1',date:'2026-11-16'}],methods:[{id:'M1',exampleIds:['C1']}],quotes:[{date:'2026-11-16',text:'合成原话'}],plans:[],attempts:[]};
- let params = new URLSearchParams();
- const h=harness('../src/verticals/finance/pages/Distillation.tsx',{
-  '@/components/MentorArchive':{archiveResources:()=>({})},
-  '@/lib/distillation':{choices:{unknown:'待判断'},mentorApi:{list:async()=>({mentors:[{id:'sample',name:'合成人物'}]}),profile:async()=>profile}},
-  'react-router-dom':{useSearchParams:()=>[params,(fn:any)=>{params=fn(params);}]},
- });
- h.render(h.exports.Distillation);await tick();let page=h.render(h.exports.Distillation);
- assert.match(words(page),/游资研判/);
- const tabs = (tree:any) => nodes(tree).find(n=>n.props?.toolbarNav)?.props.toolbarNav;
- assert.equal(tabs(page).props.value,'desk');
- params = new URLSearchParams('mentor=sample&date=2026-11-16');
- page=h.render(h.exports.Distillation);
- assert.equal(tabs(page).props.value,'desk');
- assert.ok(nodes(page).some(n=>n.props?.date==='2026-11-16'&&n.props?.mentor?.id==='sample'));
- params.set('frame','old-frame');params.set('version','old-version');
- page=h.render(h.exports.Distillation);
- assert.ok(nodes(page).some(n=>n.props?.frameId==='old-frame'&&n.props?.viewId==='old-version'));
- tabs(page).props.onChange('insight');page=h.render(h.exports.Distillation);
- assert.equal(tabs(page).props.value,'insight');
- assert.ok(nodes(page).some(n=>n.props?.date==='2026-11-16'&&n.props?.id==='sample'));
- nodes(page).find(n=>n.type==='button'&&words(n)==='人物档案')!.props.onClick();
- assert.equal(params.get('date'),'2026-11-16');page=h.render(h.exports.Distillation);
- const archiveNav = (tree:any) => nodes(tree).find(n=>n.props?.label==='人物档案分类')!;
- assert.equal(archiveNav(page).props.value,'methods');
- assert.ok(nodes(page).some(n=>n.props?.tab==='方法研习'));
- archiveNav(page).props.onChange('sources');page=h.render(h.exports.Distillation);
- assert.equal(archiveNav(page).props.value,'sources');
- assert.equal(params.get('tab'),'人物原话');
- archiveNav(page).props.onChange('materials');page=h.render(h.exports.Distillation);
- assert.equal(archiveNav(page).props.value,'materials');
- assert.equal(params.get('view'),'materials');
- archiveNav(page).props.onChange('methods');page=h.render(h.exports.Distillation);
- nodes(page).find(n=>n.type==='select')!.props.onChange({target:{value:'历史盲练'}});
- page=h.render(h.exports.Distillation);
- const child=nodes(page).find(n=>n.props?.id==='sample'&&n.props?.tab==='历史盲练'&&typeof n.type==='function')!;
- assert.ok(child);
- h.dispose();h.remount();h.render(child.type,child.props);await tick();const tree=h.render(child.type,child.props);
- assert.ok(nodes(tree).some(n=>n.props?.lesson?.id==='C1'));h.dispose();
+// 游资板块 2026-12 重构：原来的「盘面研判 / 人物档案」两级栏目换成一行五个栏目，
+// 页面的落点和各栏目内容在 mentor_hall.test.ts、mentor_journal.test.ts 里按渲染结果断言。
+test('游资旧链接带着日期和人物落到新栏目，不会落空', async () => {
+  await withRenderer(async r => {
+  const { hallLocation } = await r.load('/src/verticals/finance/lib/mentorHall.ts');
+  const at = (query: string) => hallLocation(new URLSearchParams(query));
+  assert.deepEqual(at('mentor=sample&date=2026-11-16'), {tab:'today'});
+  assert.deepEqual(at('mentor=sample&date=2026-11-16&frame=old-frame&version=old-version'), {tab:'today'});
+  assert.deepEqual(at('mentor=sample&view=insight&date=2026-11-16'), {tab:'today'});
+  assert.deepEqual(at('mentor=sample&view=study&tab=历史盲练'), {tab:'drill'});
+  assert.deepEqual(at('mentor=sample&view=study&tab=人物原话'), {tab:'sources',seg:'quotes'});
+  assert.deepEqual(at('mentor=sample&view=materials'), {tab:'sources',seg:'materials'});
+  });
 });
