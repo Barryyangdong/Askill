@@ -12,6 +12,7 @@ import { mentorShortline } from "../src/finance/mentor_shortline.ts";
 import type { readMentorViewFrames, ViewFrame } from "../src/finance/mentor_view_frames.ts";
 import type { lightChatTurn } from "../src/light_chat.ts";
 import type { fetchEndpoint } from "../src/service.ts";
+import { ChatError } from "../src/chat.ts";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const persona = readMentorPersona(repoRoot, "tuixue")!;
@@ -236,4 +237,15 @@ test("未来日期、周末、没有盘面的日子和没接入 AI 都直接拒�
   await assert.rejects(writeMentorJournal(ctx, "tuixue", { date: "2026-11-30", llm }, deps), /没有可核验的盘面/);
   await assert.rejects(writeMentorJournal(ctx, "tuixue", { date: "2026-11-30" }, { ...deps, readFrames: frames([closeFrame("2026-11-30")]) }), /接入 AI/);
   await assert.rejects(writeMentorJournal(ctx, "tuixue", { date: "2026/11/30", llm }, deps), /交易日格式不正确/);
+});
+
+test("AI 那边明确报了原因（比如没授权）：照实告诉用户，不说笼统的没答上来", async t => {
+  const ctx = setup(t), date = "2026-11-30";
+  const deps: JournalDeps = { readFrames: frames([closeFrame(date)]), fetch: sources(date), series: series([]), now,
+    run: async () => { throw new ChatError("agent_not_ready", "当前 AI 登录已失效或尚未完成。请先到「接入 AI」重新连接。"); } };
+  await assert.rejects(writeMentorJournal(ctx, "tuixue", { date, llm }, deps),
+    (e: Error & { code?: string }) => e.code === "agent_not_ready" && /手记没生成：当前 AI 登录已失效/.test(e.message) && !/没答上来/.test(e.message));
+  const other: JournalDeps = { ...deps, run: async () => { throw new Error("stderr 里的原始内容"); } };
+  await assert.rejects(writeMentorJournal(ctx, "tuixue", { date, llm }, other),
+    (e: Error & { code?: string }) => e.code === "mentor_journal_unavailable" && !/stderr/.test(e.message), "未受控的异常正文不外露");
 });

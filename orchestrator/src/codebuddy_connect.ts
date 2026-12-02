@@ -87,6 +87,7 @@ export class CodeBuddyConnects {
   private stop(job: NonNullable<typeof this.job>, state: ConnectState, code: string, detail: string) {
     if (job.state !== "running") return;
     Object.assign(job, { state, code, detail, message: state === "cancelled" ? "已取消" : "接入未完成" });
+    console.log(`[workbuddy-connect] ${state} ${code}`);
     clearTimeout(job.timer);
     // 接入程序收到 SIGTERM 会关掉它拉起的官方命令行，不会留下半截的授权会话
     if (job.child && job.child.exitCode === null) job.child.kill("SIGTERM");
@@ -95,6 +96,8 @@ export class CodeBuddyConnects {
   private settle(job: NonNullable<typeof this.job>, result: { ok: boolean; code?: string; detail?: string }) {
     clearTimeout(job.timer);
     if (job.state !== "running") return;
+    // 只记结论和错误码（不含说明、链接或账号），下次接不上时能从启动日志看出停在哪
+    console.log(`[workbuddy-connect] ${result.ok ? "done" : "failed " + (result.code && CODE.test(result.code) ? result.code : "setup_failed")}`);
     if (result.ok) Object.assign(job, { state: "done", message: "本机服务已通过真实连接测试", code: undefined, detail: undefined });
     else Object.assign(job, { state: "failed", message: "接入未完成", code: result.code && CODE.test(result.code) ? result.code : "setup_failed", detail: clean(result.detail) || "接入未完成。" });
   }

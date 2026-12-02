@@ -6,6 +6,7 @@ import path from "node:path";
 import { z } from "zod";
 import { readJson, sha256Text, writeJson } from "../fsutil.ts";
 import { withLock } from "../ledger.ts";
+import { ChatError } from "../chat.ts";
 import { lightChatTurn } from "../light_chat.ts";
 import { localClock } from "../notify.ts";
 import { checkLlmShape, fetchEndpoint, safePath, ServiceError, type ServiceContext } from "../service.ts";
@@ -235,6 +236,8 @@ async function generate(ctx: ServiceContext, mentorId: string, persona: MentorPe
       reply = response.reply;
     } catch (e) {
       if (e instanceof ServiceError) throw e;
+      // 受控错误码的文案本身就是给用户看的（没授权、额度、超时……），照实转述，不再笼统说没答上来
+      if (e instanceof ChatError) throw new ServiceError(e.code, "手记没生成：" + e.message);
       throw new ServiceError("mentor_journal_unavailable", "AI 这次没答上来，手记没生成。检查「接入 AI」后再试。");
     }
     try {
