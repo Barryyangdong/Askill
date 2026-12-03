@@ -4,8 +4,10 @@ import { readPlayerClipboard } from '../lib/playerClipboard';
 import { combinePlayerPages, type PlayerTablePage } from '../lib/playerTablePages';
 import type { EnrolledMatch, PlayerMembership } from '../lib/playerEnrollment';
 import { discardPlayerTableDraft, listPlayerTableDrafts, readPlayerTableDraft, savePlayerTableDraft } from '../lib/playerTableDrafts';
+import { fieldClass } from './ui/Field';
 
-const inputClass = 'w-full rounded-md border border-line bg-background px-2 py-1.5 text-sm';
+const inputClass = fieldClass('md', { block: true });
+const areaClass = fieldClass('area', { block: true });
 const emptyMeta: TableMeta = {matchId:'', matchName:'', divisionId:'', divisionName:'', date:'', previousTradeDate:'', rankComplete:false};
 const labels = [
   ['matchName','比赛名称'], ['matchId','比赛标识'], ['divisionName','赛组名称'], ['divisionId','赛组标识'],
@@ -86,7 +88,7 @@ function TableEditor({onPreview,busy,match,membership,draftId,onNew}:ImportProps
     <p className="my-2 text-xs text-muted-foreground">复制同一赛组、同一交易日的表格并保留表头。官网主页或战绩链接可用于识别选手 ID，纯文本需含 ID 列。收益与仓位按百分数填写，25 或 25% 都表示 25%。</p>
     <p className="mb-2 text-xs text-muted-foreground">草稿保存在当前标签页。资格到期后，重新核验本人账号可继续录入。刷新或关闭标签页会清除草稿。</p>
     <fieldset disabled={busy}>
-    <textarea className={inputClass} aria-label="赛事表格" rows={4} value={raw}
+    <textarea className={areaClass} aria-label="赛事表格" rows={4} value={raw}
       onPaste={e=>{
         try {
           const source=readPlayerClipboard(e.clipboardData.getData('text/html'),match.spmatchSeq ?? stagedSequence,e.clipboardData.getData('text/plain'));
