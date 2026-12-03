@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * macOS / Linux 产品启动器：预检 → 同时启动本机 API 与浏览器界面 → 等待两端真实可用 → 打开浏览器。
+ * macOS / Linux 产品启动器：预检 → 同时启动本机 API、后台进程与浏览器界面 → 等待页面与 API 真实可用 → 打开浏览器。
  *
  * 这里属于分发 Core，只负责进程、端口与健康检查，不知道任何垂类业务。
  */
@@ -14,7 +14,8 @@ import { ensureAccessToken, isPlainRemoteHttp, normalizePublicUrl, type AccessTo
 import { readConfiguredDataRoot, resolveDataRoot } from "./data_root.ts";
 import { ACCESS_COOKIE, PRODUCT_NAME } from "./brand.ts";
 import { chooseStartupPorts, DEFAULT_API_PORT, DEFAULT_UI_PORT, portRequestFrom, productAlreadyRunning, takePortArgs, type PortChoice } from "./startup_ports.ts";
-import { ChildSupervisor, RESTART_EXIT_CODE } from "./supervisor.ts";
+import { BACKGROUND_PROCESS_ENV } from "./background_services.ts";
+import { ChildSupervisor, RESTART_EXIT_CODE, type SupervisorOptions } from "./supervisor.ts";
 
 export interface StartupArgs {
   openBrowser: boolean;
@@ -93,7 +94,7 @@ export function startupMissingFiles(
 }
 
 /**
- * 两个子进程各拿什么环境。远程模式:访问口令只给页面服务器(平台放在环境变量里的也从 API 那份剥掉);
+ * 子进程各拿什么环境(后台 worker 进程与 API 同一份 apiEnv)。远程模式:访问口令只给页面服务器(平台放在环境变量里的也从 API 那份剥掉);
  * API 只知道自己在远程模式 —— 页面不能改这台机器要运行的程序位置,页面填的模型地址只收 https 公网域名。
  * 本机模式:外面环境里残留的 VRA_REMOTE / VRA_PUBLIC_URL 一律去掉,不能因此对外开放或误开远程限制。
  * 推送里的链接要用对外地址:API 只拿到 VRA_PUSH_LINK_BASE(不是口令,只用来拼链接),不拿 VRA_PUBLIC_URL。
@@ -103,7 +104,8 @@ export function startupChildEnvs(env: NodeJS.ProcessEnv, access: Pick<AccessToke
   { apiEnv: NodeJS.ProcessEnv; uiEnv: NodeJS.ProcessEnv } {
   // 两个进程都知道实际端口：页面服务器按它监听、把 /api 转给对的 API；API 拼推送里的本机链接要用页面端口
   // VRA_LAUNCHER_RESTART:告诉 API 这个启动器会接住「更新完请重启」
-  env = { ...env, VRA_UI_PORT: String(ports.ui), VRA_API_PORT: String(ports.api), VRA_LAUNCHER_RESTART: "1" };
+  // VRA_BACKGROUND_PROCESS=separate:定时任务与后台服务放在独立的 worker 进程(用 apiEnv 启动),API 只处理 HTTP
+  env = { ...env, VRA_UI_PORT: String(ports.ui), VRA_API_PORT: String(ports.api), VRA_LAUNCHER_RESTART: "1", [BACKGROUND_PROCESS_ENV]: "separate" };
   if (!access) {
     const local: NodeJS.ProcessEnv = { ...env };
     delete local.VRA_REMOTE;
@@ -202,6 +204,43 @@ function childFailure(label: string, child: ChildProcess, launchError: Error | n
   if (child.exitCode !== null) return `${label}启动失败（退出码 ${child.exitCode}）。`;
   if (child.signalCode !== null) return `${label}启动失败（信号 ${child.signalCode}）。`;
   return null;
+}
+
+export const WORKER_GIVE_UP_NOTE = "后台进程已停止自动重启:定时任务和持续监测暂停,页面仍可使用。排查上方日志后重新运行启动命令即可恢复。";
+
+export interface BackendSupervisors {
+  /** 本机 API:放弃重启 / 正常收工 / 请求整套重启(退出码 75)时由关停监视器接手 */
+  api: ChildSupervisor;
+  /** 后台进程:崩溃各自重启;放弃重启时只记日志,不连累页面与 API */
+  worker: ChildSupervisor;
+}
+
+/**
+ * 守护本机 API 与后台进程:两者各自按退避重启、互不牵连 —— API 崩溃不打断定时任务和持续监测,反之亦然。
+ * 后台进程放弃重启(连续失败)时只打一行说明,页面照常可用;API 放弃时仍由关停监视器同步关闭整套(与以前一样)。
+ */
+export function superviseBackend(opts: {
+  spawnApi: () => ChildProcess;
+  spawnWorker: () => ChildProcess;
+  log?: (line: string) => void;
+  supervisor?: Omit<SupervisorOptions, "label" | "spawn" | "log">;
+}): BackendSupervisors {
+  const log = opts.log ?? ((line: string) => console.error(line));
+  const api = new ChildSupervisor({ ...opts.supervisor, label: "本机 API", spawn: opts.spawnApi, log }).start();
+  const worker = new ChildSupervisor({ ...opts.supervisor, label: "后台进程", spawn: opts.spawnWorker, log });
+  worker.once("exit", (code: number | null, signal: NodeJS.Signals | null, detail?: string | null) => {
+    log(`[start] ${detail ?? `后台进程已退出(${code === null ? `信号 ${signal ?? "未知"}` : `退出码 ${code}`})。`}${WORKER_GIVE_UP_NOTE}`);
+  });
+  worker.start();
+  return { api, worker };
+}
+
+/** 关停时:先让守护器不再重启,再结束它当前的子进程 */
+export function stopSupervised(supervisors: readonly ChildSupervisor[], kill: (child: ChildProcess) => void = stopChild): void {
+  for (const supervisor of supervisors) {
+    const child = supervisor.stop();
+    if (child) kill(child);
+  }
 }
 
 function stopChild(child: ChildProcess): void {
@@ -316,12 +355,16 @@ export async function runStartup(
   }
 
   const detached = true;
-  // 本机 API 由守护器拉起:非 0 退出(崩溃 / 被杀)按 1s、2s、4s…(上限 30s)自动重启,
-  // 连续 5 次失败才放弃并同步关闭页面。退出码 0 视为正常收工,与以前一样同步关闭。
+  // 本机 API 与后台进程各由一个守护器拉起:非 0 退出(崩溃 / 被杀)按 1s、2s、4s…(上限 30s)自动重启,
+  // 互不牵连。API 连续 5 次失败才放弃并同步关闭页面;退出码 0 视为正常收工,与以前一样同步关闭。
   const spawnApi = () => spawn(process.execPath, ["orchestrator/src/api.ts", "--port", String(ports.api), "--host", "127.0.0.1"], {
     cwd: repoRoot, env: apiEnv, detached, stdio: "inherit",
   });
-  const api = new ChildSupervisor({ label: "本机 API", spawn: spawnApi, log: (line) => console.error(line) }).start();
+  // 后台进程:定时任务 + 持续监测等,不监听任何端口;状态经数据目录交给 API(见 background_services.ts)
+  const spawnWorker = () => spawn(process.execPath, ["orchestrator/src/worker.ts"], {
+    cwd: repoRoot, env: apiEnv, detached, stdio: "inherit",
+  });
+  const { api, worker } = superviseBackend({ spawnApi, spawnWorker });
   // 绑定策略交给 Vite 配置：默认回环；VRA_LAN=1 开放开发界面；远程模式由 vite preview 对外。API 始终只绑回环。
   // 打包好的页面（--prebuilt）本机模式也由 vite preview 提供，同样只听回环。
   const uiBase = `http://127.0.0.1:${ports.ui}`;
@@ -366,8 +409,7 @@ export async function runStartup(
   } finally {
     shutdown.dispose();
     stopChild(ui);
-    const apiChild = api.stop();
-    if (apiChild) stopChild(apiChild);
+    stopSupervised([api, worker]);
   }
 }
 
