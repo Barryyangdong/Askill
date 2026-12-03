@@ -3,43 +3,38 @@
  * 纯展示，不取数；数字全部来自程序按规则算出的报告，这里不改写、不补充。
  * 回测样本不登记给 AI（这个目录不引用页面上下文登记）。
  */
-import { useMemo, useState, type ReactNode } from "react";
-import { Download } from "lucide-react";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
-import { openStock } from "@/lib/stockDrawer";
-import { nextSort, type SortState } from "@/lib/tableSort";
-import { fmtWhen, toneOf, type RunRecord, type SampleStatus, type TacticFunnel, type TacticReport, type TacticSample, type TacticStats } from "@/lib/tactics";
-import { Button } from "@/components/ui/Button";
+import { toneOf, type FunnelItem, type RunRecord, type SamplePage, type TacticFunnel, type TacticReport, type TacticSample, type TacticStats } from "@/lib/tactics";
 import { EChart } from "@/components/ui/EChart";
 import { Notice } from "@/components/ui/Notice";
 import { Panel } from "@/components/ui/Panel";
-import { SortTh } from "@/components/ui/SortTh";
 import { Switch } from "@/components/ui/Switch";
-import { Tabs } from "@/components/ui/Tabs";
 import { usePalette } from "@/components/ui/chartPalette";
-import { StockLink } from "@/components/StockLink";
-import {
-  compareNote, csvFileName, funnelRows, ownerLabel, pageOf, rangeClamped, samplesCsv, selectSamples, shownReturn,
-  statCells, statDeltas, statText, statusCounts, type StatDelta,
-} from "./reportModel";
+import { DeltaTd, DeltaText, DeltaTh } from "./Delta";
+import { TacticSamples } from "./Samples";
+import { TimeNote, When } from "./When";
+import { deltaOf, prevFunnelCount, prevRow, statDelta, statDeltas, type Delta, type StatDelta } from "./compare";
+import { compareNote, funnelRows, ownerLabel, rangeClamped, statCells, statText, type StatKey } from "./reportModel";
 
 export const TACTIC_DISCLAIMER = "历史统计不代表未来收益，不构成投资建议";
 
 const TH = "px-2 py-1.5 text-right font-normal";
 const TD = "px-2 py-1.5 text-right";
 const pctText = (v: number | null | undefined, signed = true) => (v === null || v === undefined || !Number.isFinite(v) ? null : `${signed && v > 0 ? "+" : ""}${v.toFixed(2)}%`);
-const price = (v: number | null) => (v === null || !Number.isFinite(v) ? "—" : v.toFixed(2));
 
 export interface ReportViewProps {
   record: RunRecord;
   /** 进门就打开「对比上一次」（测试和从历史回测列表跳来时用） */
   defaultCompare?: boolean;
+  /** 已经拿到的样本明细第一页（测试直接给；页面上不给，明细自己向服务端一页一页要） */
+  samplesFirst?: SamplePage<TacticSample> | null;
 }
 
-export { downloadCsv, Fact, TH as REPORT_TH, TD as REPORT_TD };
+export { Fact, TH as REPORT_TH, TD as REPORT_TD };
 
-export function ReportView({ record, defaultCompare = false }: ReportViewProps) {
+export function ReportView({ record, defaultCompare = false, samplesFirst }: ReportViewProps) {
   const report = record.report;
   const cmp = compareNote(record);
   const [compare, setCompare] = useState(defaultCompare);
@@ -48,20 +43,22 @@ export function ReportView({ record, defaultCompare = false }: ReportViewProps) 
   }
   const on = compare && cmp.available;
   const deltas = on && record.previous?.stats ? statDeltas(report.stats, record.previous.stats) : null;
+  // 各表的差值要上一次那份报告里的对应块；读不到时各表不加差值列（头部写明），统计格照常比
+  const pr = on ? record.previous_report ?? null : null;
   return (
     <div className="mx-auto flex max-w-screen-xl flex-col gap-2">
-      <Head record={record} report={report} compare={on} onCompare={setCompare} cmp={cmp} />
+      <Head record={record} report={report} compare={on} onCompare={setCompare} cmp={cmp} tablesMissing={on && !pr} />
       <Rules report={report} record={record} />
       <StatsGrid stats={report.stats} deltas={deltas} meta={<>默认档：最长持有 <span className="num">{report.default_hold}</span> 日；收益已扣费用和滑点</>} />
-      <Tiers report={report} />
+      <Tiers report={report} prev={pr ? pr.tiers : undefined} />
       <div className="grid gap-2 lg:grid-cols-2">
         <Distribution buckets={report.distribution} meta="默认档" />
-        <Monthly rows={report.monthly} />
+        <Monthly rows={report.monthly} prev={pr ? pr.monthly : undefined} />
       </div>
-      <Split split={report.split} />
-      <Funnel funnel={report.funnel} meta={`默认档（最长持有 ${report.default_hold} 日）`} />
+      <Split split={report.split} prev={pr ? pr.split : undefined} />
+      <Funnel funnel={report.funnel} meta={`默认档（最长持有 ${report.default_hold} 日）`} prev={pr ? pr.funnel : undefined} />
       <Rejected report={report} />
-      <Samples record={record} report={report} />
+      <TacticSamples record={record} first={samplesFirst} />
       <Foot record={record} report={report} />
     </div>
   );
@@ -73,7 +70,10 @@ function Fact({ k, children }: { k: string; children: ReactNode }) {
   return <div className="min-w-0"><dt className="text-micro text-3">{k}</dt><dd className="num mt-0.5 text-body text-1">{children}</dd></div>;
 }
 
-function Head({ record, report, compare, onCompare, cmp }: { record: RunRecord; report: TacticReport; compare: boolean; onCompare: (v: boolean) => void; cmp: ReturnType<typeof compareNote> }) {
+/** 对比打开了、但上一次那份报告文件读不到：各表没有差值可比，写明 */
+export const TABLES_MISSING = "上一次的报告文件读不到，下面各表没有差值可比；统计格用的是上一次留下的摘要，照常能比。";
+
+function Head({ record, report, compare, onCompare, cmp, tablesMissing }: { record: RunRecord; report: TacticReport; compare: boolean; onCompare: (v: boolean) => void; cmp: ReturnType<typeof compareNote>; tablesMissing: boolean }) {
   const h = report.header;
   const prev = record.previous;
   return (
@@ -84,23 +84,25 @@ function Head({ record, report, compare, onCompare, cmp }: { record: RunRecord; 
           <p className="mt-0.5 text-caption text-3">出自战法「{record.name}」{record.owner.kind === "tactic" ? `第 ${record.owner.version} 版` : "（预设，示例参数）"}，程序按规则回测，没有经过模型。</p>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2 text-caption text-2">
-          <Switch on={compare} onChange={onCompare} disabled={!cmp.available} title={cmp.available ? "统计格下面显示上一次的值和差值" : cmp.reason}>对比上一次</Switch>
+          <Switch on={compare} onChange={onCompare} disabled={!cmp.available} title={cmp.available ? "统计格下面写上一次的值和差值；档位、按月、样本内外、样本去向各表多出「较上次」一列" : cmp.reason}>对比上一次</Switch>
           {!cmp.available && <span className="text-3">{cmp.reason}</span>}
         </div>
       </div>
       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
-        <Fact k="回测时间">{fmtWhen(h.ran_at)}</Fact>
+        <Fact k="回测时间"><When iso={h.ran_at} zone /></Fact>
         <Fact k="数据截止">{h.data_as_of}</Fact>
         <Fact k="区间">{h.range.start} 至 {h.range.end}</Fact>
         <Fact k="交易日">{h.trading_days} 天</Fact>
       </dl>
+      <TimeNote />
       {rangeClamped(h.range) && <p className="mt-2 text-caption text-2">要的是 <span className="num">{h.range.requested_start} 至 {h.range.requested_end}</span>，本机面板只有 <span className="num">{h.panel.first} 至 {h.panel.last}</span>，按能算的这一段算。</p>}
       {h.notes.map((n) => <Notice key={n} className="mt-2 text-caption text-2">{n}</Notice>)}
       <PanelBusyNote panel={h.panel} />
       {compare && prev && (
         <div className="mt-2 border-t border-line pt-2 text-caption text-2">
-          <p>上一次：<span className="num">{fmtWhen(prev.started_at)}</span> · {cmp.version} · <span className="num">{cmp.range}</span></p>
+          <p>上一次：<When iso={prev.started_at} zone className="num" /> · {cmp.version} · <span className="num">{cmp.range}</span><span className="ml-2 text-3">差值 = 这次减上一次，<span className="text-up">↑</span> 变大、<span className="text-down">↓</span> 变小，只说数字的方向。</span></p>
           {cmp.caveats.map((c) => <Notice key={c} className="mt-1">{c}</Notice>)}
+          {tablesMissing && <Notice className="mt-1">{TABLES_MISSING}</Notice>}
         </div>
       )}
       <div className="mt-2 border-t border-line pt-2 text-caption text-2">
@@ -167,7 +169,7 @@ export function StatsGrid({ stats, deltas, meta, title = "统计" }: { stats: Ta
               {d && (
                 <dd className="num mt-1 border-t border-line pt-1 text-micro leading-4 text-3">
                   上次 <span className="text-2">{d.prevText}</span>
-                  <span className={cn("ml-1.5", d.delta === null || d.delta === 0 ? "text-3" : "text-1")}>{d.deltaText}</span>
+                  <DeltaText delta={d.delta} className="ml-1.5" />
                 </dd>
               )}
             </div>
@@ -182,34 +184,38 @@ export function StatsGrid({ stats, deltas, meta, title = "统计" }: { stats: Ta
 
 export function StatCellTd({ stats, k }: { stats: TacticStats; k: Parameters<typeof statText>[1] }) {
   const c = statCells(stats).find((x) => x.key === k)!;
+  // 没算出来的原因可能是一整句：表格里只占一格的宽度，全文放在悬停里
+  if (c.missing && c.text.length > 10) return <td className={cn(TD, "text-3")} title={c.text}><span className="inline-block max-w-[5rem] truncate align-bottom">{c.text}</span></td>;
   return <td className={cn(TD, c.missing ? "text-3" : c.signed ? toneOf(c.value) : "text-1")}>{c.text}</td>;
 }
 
-function Tiers({ report }: { report: TacticReport }) {
+const TIER_KEYS: StatKey[] = ["win_rate", "profit_loss_ratio", "avg_return", "median_return", "avg_excess", "max_gain", "max_loss"];
+
+/** `prev`：上一次的档位表（对比打开时给）；按最长持有天数对上，上一次没有这一档就写没法比 */
+function Tiers({ report, prev }: { report: TacticReport; prev?: TacticReport["tiers"] }) {
+  const cmp = prev !== undefined;
   return (
-    <Panel title="各持有期" meta="同一批信号，最长持有天数不同，各自回测" dense>
+    <Panel title="各持有期" meta={cmp ? "同一批信号，最长持有天数不同，各自回测；「较上次」按同一档比" : "同一批信号，最长持有天数不同，各自回测"} dense>
       <div className="overflow-x-auto">
-        <table className="num w-full min-w-[720px] text-caption">
+        <table className={cn("num w-full text-caption", cmp ? "min-w-[1180px]" : "min-w-[720px]")}>
           <thead><tr className="border-b border-line text-micro text-3">
             <th className="px-3 py-1.5 text-left font-normal">最长持有</th>
-            {["笔数", "胜率", "盈亏比", "平均收益", "中位收益", "平均超额", "最大盈利", "最大亏损", "还在持有", "除权剔除"].map((h) => <th key={h} className={TH}>{h}</th>)}
+            {["笔数", "胜率", "盈亏比", "平均收益", "中位收益", "平均超额", "最大盈利", "最大亏损", "还在持有", "除权剔除"].map((h) => <Fragment key={h}><th className={TH}>{h}</th>{cmp && <DeltaTh />}</Fragment>)}
           </tr></thead>
           <tbody>
             {report.tiers.map((t) => {
               const main = t.hold_days === report.default_hold;
+              const was = cmp ? prevRow(prev, (x) => x.hold_days === t.hold_days) : null;
               return (
                 <tr key={t.hold_days} className={cn("border-b border-line last:border-0", main && "bg-layer")}>
                   <td className="whitespace-nowrap px-3 py-1.5 text-left text-1">{t.hold_days} 日{main && <span className="ml-1.5 rounded-sm border border-line-strong px-1 text-micro text-2">默认</span>}</td>
                   <td className={cn(TD, "text-1")}>{t.stats.n}</td>
-                  <StatCellTd stats={t.stats} k="win_rate" />
-                  <StatCellTd stats={t.stats} k="profit_loss_ratio" />
-                  <StatCellTd stats={t.stats} k="avg_return" />
-                  <StatCellTd stats={t.stats} k="median_return" />
-                  <StatCellTd stats={t.stats} k="avg_excess" />
-                  <StatCellTd stats={t.stats} k="max_gain" />
-                  <StatCellTd stats={t.stats} k="max_loss" />
+                  {cmp && <DeltaTd delta={deltaOf(t.stats.n, was?.stats.n, "int")} />}
+                  {TIER_KEYS.map((k) => <Fragment key={k}><StatCellTd stats={t.stats} k={k} />{cmp && <DeltaTd delta={statDelta(t.stats, was?.stats, k)} />}</Fragment>)}
                   <td className={cn(TD, t.holding ? "text-1" : "text-3")}>{t.holding}</td>
+                  {cmp && <DeltaTd delta={deltaOf(t.holding, was?.holding, "int")} />}
                   <td className={cn(TD, t.ex_right_dropped ? "text-1" : "text-3")}>{t.ex_right_dropped}</td>
+                  {cmp && <DeltaTd delta={deltaOf(t.ex_right_dropped, was?.ex_right_dropped, "int")} />}
                 </tr>
               );
             })}
@@ -252,21 +258,29 @@ export function Distribution({ buckets, meta }: { buckets: TacticReport["distrib
 
 // ------------------------------------------------------------------ 按月
 
-export function Monthly({ rows, title = "按月" }: { rows: TacticReport["monthly"]; title?: string }) {
+/** `prev`：上一次的按月表（对比打开时给）；按月份对上 */
+export function Monthly({ rows, title = "按月", prev }: { rows: TacticReport["monthly"]; title?: string; prev?: TacticReport["monthly"] }) {
+  const cmp = prev !== undefined;
   return (
     <Panel title={title} meta="按事件日所在月份；不到 10 笔的月份只当参考" dense>
       {!rows.length ? <p className="p-3 text-caption text-3">没有计入统计的样本。</p> : (
         <table className="num w-full text-caption">
-          <thead><tr className="border-b border-line text-micro text-3"><th className="px-3 py-1.5 text-left font-normal">月份</th><th className={TH}>笔数</th><th className={TH}>平均收益</th><th className={cn(TH, "pr-3")}>胜率</th></tr></thead>
+          <thead><tr className="border-b border-line text-micro text-3"><th className="px-3 py-1.5 text-left font-normal">月份</th><th className={TH}>笔数</th>{cmp && <DeltaTh />}<th className={TH}>平均收益</th>{cmp && <DeltaTh />}<th className={cn(TH, !cmp && "pr-3")}>胜率</th>{cmp && <DeltaTh className="pr-3" />}</tr></thead>
           <tbody>
-            {rows.map((m) => (
-              <tr key={m.month} className="border-b border-line last:border-0">
-                <td className={cn("px-3 py-1.5 text-left", m.low_sample ? "text-3" : "text-1")}>{m.month}{m.low_sample && <span className="ml-1.5 text-micro text-warn">样本少</span>}</td>
-                <td className={cn(TD, m.low_sample ? "text-3" : "text-1")}>{m.n}</td>
-                <td className={cn(TD, m.low_sample ? "text-3" : toneOf(m.avg_return))}>{pctText(m.avg_return) ?? "没有数"}</td>
-                <td className={cn(TD, "pr-3", m.low_sample ? "text-3" : "text-1")}>{pctText(m.win_rate, false) ?? "没有数"}</td>
-              </tr>
-            ))}
+            {rows.map((m) => {
+              const was = cmp ? prevRow(prev, (x) => x.month === m.month) : null;
+              return (
+                <tr key={m.month} className="border-b border-line last:border-0">
+                  <td className={cn("px-3 py-1.5 text-left", m.low_sample ? "text-3" : "text-1")}>{m.month}{m.low_sample && <span className="ml-1.5 text-micro text-warn">样本少</span>}</td>
+                  <td className={cn(TD, m.low_sample ? "text-3" : "text-1")}>{m.n}</td>
+                  {cmp && <DeltaTd delta={deltaOf(m.n, was?.n, "int")} />}
+                  <td className={cn(TD, m.low_sample ? "text-3" : toneOf(m.avg_return))}>{pctText(m.avg_return) ?? "没有数"}</td>
+                  {cmp && <DeltaTd delta={deltaOf(m.avg_return, was?.avg_return, "pp")} />}
+                  <td className={cn(TD, !cmp && "pr-3", m.low_sample ? "text-3" : "text-1")}>{pctText(m.win_rate, false) ?? "没有数"}</td>
+                  {cmp && <DeltaTd className="pr-3" delta={deltaOf(m.win_rate, was?.win_rate, "pp")} />}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}
@@ -283,8 +297,14 @@ const SPLIT_ROWS: { k: Parameters<typeof statText>[1]; label: string }[] = [
 ];
 
 type SplitOf = NonNullable<TacticReport["split"]>;
-/** `extra`：统计行前面再加的行（模式报告的两段资金收益） */
-export function Split({ split: s, extra }: { split: TacticReport["split"]; extra?: { label: string; cell: (side: SplitOf["in_sample"]) => ReactNode }[] }) {
+/**
+ * `extra`：统计行前面再加的行（模式报告的两段资金收益）；给了 value 才能和上一次比。
+ * `prev`：上一次的样本内外（对比打开时给，可能是 null = 上一次没切）；样本内比样本内、样本外比样本外。
+ */
+export function Split({ split: s, extra, prev }: { split: TacticReport["split"]; extra?: { label: string; cell: (side: SplitOf["in_sample"]) => ReactNode; value?: (side: SplitOf["in_sample"]) => number | null }[]; prev?: TacticReport["split"] }) {
+  const cmp = prev !== undefined;
+  const pin = prev?.split_date ? prev.in_sample : null, pout = prev?.split_date ? prev.out_of_sample : null;
+  const extraDelta = (r: NonNullable<typeof extra>[number], now: SplitOf["in_sample"], was: SplitOf["in_sample"] | null): Delta => deltaOf(r.value ? r.value(now) : null, r.value && was ? r.value(was) : null, "pp");
   if (!s) return <Panel title="样本内 / 样本外"><p className="text-caption text-2">没有切样本外（样本外比例设的是 0）。</p></Panel>;
   if (!s.split_date) {
     return <Panel title="样本内 / 样本外"><p className="text-caption text-2">交易日太少，切不出样本外；下面的统计就是全部。</p>{s.note && <p className="mt-1 text-caption text-3">{s.note}</p>}</Panel>;
@@ -297,26 +317,33 @@ export function Split({ split: s, extra }: { split: TacticReport["split"]; extra
           <thead><tr className="border-b border-line text-micro text-3">
             <th className="px-3 py-1.5 text-left font-normal" />
             <th className={TH}>样本内<span className="block text-3">{side(s.in_sample)}</span></th>
-            <th className={cn(TH, "pr-3")}>样本外<span className="block text-3">{side(s.out_of_sample)}</span></th>
+            {cmp && <DeltaTh />}
+            <th className={cn(TH, !cmp && "pr-3")}>样本外<span className="block text-3">{side(s.out_of_sample)}</span></th>
+            {cmp && <DeltaTh className="pr-3" />}
           </tr></thead>
           <tbody>
             {(extra ?? []).map((r) => (
               <tr key={r.label} className="border-b border-line">
-                <td className="px-3 py-1.5 text-left text-2">{r.label}</td>
+                <td className="whitespace-nowrap px-3 py-1.5 text-left text-2">{r.label}</td>
                 <td className={TD}>{r.cell(s.in_sample)}</td>
-                <td className={cn(TD, "pr-3")}>{r.cell(s.out_of_sample)}</td>
+                {cmp && <DeltaTd delta={extraDelta(r, s.in_sample, pin)} />}
+                <td className={cn(TD, !cmp && "pr-3")}>{r.cell(s.out_of_sample)}</td>
+                {cmp && <DeltaTd className="pr-3" delta={extraDelta(r, s.out_of_sample, pout)} />}
               </tr>
             ))}
             {SPLIT_ROWS.map((r) => (
               <tr key={r.k} className="border-b border-line last:border-0">
-                <td className="px-3 py-1.5 text-left text-2">{r.label}</td>
+                <td className="whitespace-nowrap px-3 py-1.5 text-left text-2">{r.label}</td>
                 <StatCellTd stats={s.in_sample.stats} k={r.k} />
+                {cmp && <DeltaTd delta={statDelta(s.in_sample.stats, pin?.stats, r.k)} />}
                 <StatCellTd stats={s.out_of_sample.stats} k={r.k} />
+                {cmp && <DeltaTd className="pr-3" delta={statDelta(s.out_of_sample.stats, pout?.stats, r.k)} />}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      {cmp && !prev?.split_date && <p className="border-t border-line px-3 py-2 text-caption text-2">上一次没有切出样本外，这张表没法比。</p>}
       <p className="border-t border-line px-3 py-2 text-caption leading-5 text-3">{s.note}</p>
     </Panel>
   );
@@ -329,8 +356,10 @@ const SEG_TONES = ["hsl(var(--line-strong))", "hsl(var(--text-3) / .6)", "hsl(va
 
 type FunnelOf = Pick<TacticFunnel, "selected" | "items" | "sum" | "sum_matches" | "passed_before_rank" | "note"> & Partial<TacticFunnel>;
 /** 样本去向。单条战法的报告带择时和缺数据的条件；模式报告的去向项更多（名额、额度、同题材……），这几项没有 */
-export function Funnel({ funnel: f, meta, id = "tactic-funnel" }: { funnel: FunnelOf; meta?: string; id?: string }) {
+export function Funnel({ funnel: f, meta, id = "tactic-funnel", prev }: { funnel: FunnelOf; meta?: string; id?: string; /** 上一次的样本去向（对比打开时给）；按去向对上 */ prev?: { selected: number; items: FunnelItem[] } | null }) {
   const m = funnelRows(f);
+  const cmp = prev !== undefined;
+  const was = (id: string) => deltaOf(f.items.find((i) => i.id === id)?.count, prevFunnelCount(prev, id), "int");
   const missingBy = f.missing_by_condition ?? [];
   const missingEx = f.missing_examples ?? [];
   const segs = [...m.dropped.filter((r) => r.count > 0), ...(m.countedRow && m.countedRow.count > 0 ? [m.countedRow] : [])];
@@ -351,17 +380,18 @@ export function Funnel({ funnel: f, meta, id = "tactic-funnel" }: { funnel: Funn
         </div>
       )}
       <table className="num mt-3 w-full text-caption">
-        <thead><tr className="border-b border-line text-micro text-3"><th className="py-1.5 text-left font-normal">去向</th><th className={TH}>股票·日</th><th className={cn(TH, "pr-0")}>占选中</th></tr></thead>
+        <thead><tr className="border-b border-line text-micro text-3"><th className="py-1.5 text-left font-normal">去向</th><th className={TH}>股票·日</th>{cmp && <DeltaTh />}<th className={cn(TH, "pr-0")}>占选中</th></tr></thead>
         <tbody>
-          <tr className="border-b border-line"><td className="py-1.5 text-1">选中</td><td className={cn(TD, "text-1")}>{m.selected}</td><td className={cn(TD, "pr-0 text-3")}>{m.selected > 0 ? "100.0%" : "—"}</td></tr>
+          <tr className="border-b border-line"><td className="py-1.5 text-1">选中</td><td className={cn(TD, "text-1")}>{m.selected}</td>{cmp && <DeltaTd delta={deltaOf(m.selected, prev?.selected, "int")} />}<td className={cn(TD, "pr-0 text-3")}>{m.selected > 0 ? "100.0%" : "—"}</td></tr>
           {m.dropped.map((r) => (
             <tr key={r.id} className={cn("border-b border-line", r.count === 0 && "text-3")}>
               <td className={cn("py-1.5 pl-4", r.count ? "text-2" : "text-3")}><span className="mr-1.5 text-3">−</span>{r.label}</td>
               <td className={cn(TD, r.count ? "text-1" : "text-3")}>{r.count}</td>
+              {cmp && <DeltaTd delta={was(r.id)} />}
               <td className={cn(TD, "pr-0", r.count ? "text-2" : "text-3")}>{r.shareText}</td>
             </tr>
           ))}
-          <tr><td className="py-1.5 font-medium text-1">{m.countedRow?.label ?? "计入统计"}</td><td className={cn(TD, "font-medium text-1")}>{m.counted}</td><td className={cn(TD, "pr-0 text-1")}>{m.countedRow?.shareText ?? "—"}</td></tr>
+          <tr><td className="py-1.5 font-medium text-1">{m.countedRow?.label ?? "计入统计"}</td><td className={cn(TD, "font-medium text-1")}>{m.counted}</td>{cmp && <DeltaTd delta={m.countedRow ? was(m.countedRow.id) : deltaOf(null, null, "int")} />}<td className={cn(TD, "pr-0 text-1")}>{m.countedRow?.shareText ?? "—"}</td></tr>
         </tbody>
       </table>
       <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-1 border-t border-line pt-2 text-caption text-2 sm:grid-cols-3">
@@ -406,84 +436,6 @@ function Rejected({ report }: { report: TacticReport }) {
             </li>
           ))}
         </ul>
-      )}
-    </Panel>
-  );
-}
-
-// ------------------------------------------------------------------ 样本明细
-
-function downloadCsv(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url; a.download = name;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function Samples({ record, report }: { record: RunRecord; report: TacticReport }) {
-  const [filter, setFilter] = useState<SampleStatus | "all">("all");
-  const [sort, setSort] = useState<SortState | null>(null);
-  const [page, setPage] = useState(1);
-  const counts = useMemo(() => statusCounts(report.samples), [report.samples]);
-  const rows = useMemo(() => selectSamples(report.samples, filter, sort), [report.samples, filter, sort]);
-  const pg = pageOf(rows, page);
-  const onSort = (key: string, first?: "asc" | "desc") => { setSort((cur) => nextSort(cur, key, first)); setPage(1); };
-  const open = (s: TacticSample) => openStock(s.code, { name: s.name, date: s.event_date });
-  return (
-    <Panel title="样本明细" dense
-      meta={<>排序后进了每天前几只的 <span className="num">{report.samples.length}</span> 条；被挤掉、连续入选、缺数据的只有计数，见样本去向</>}
-      actions={<Button size="sm" variant="secondary" icon={<Download className="h-3.5 w-3.5" strokeWidth={1.75} />} disabled={!rows.length}
-        title="按当前筛选和排序导出全部行；每个持有档各带一列" onClick={() => downloadCsv(csvFileName(record), samplesCsv(rows, report.tiers.map((t) => t.hold_days)))}>导出 CSV</Button>}>
-      <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
-        <Tabs variant="chip" size="sm" label="按去向筛选" value={filter} onChange={(k) => { setFilter(k); setPage(1); }}
-          options={[{ key: "all" as const, label: "全部", badge: report.samples.length }, ...counts.map((c) => ({ key: c.key, label: c.label, badge: c.count }))]} />
-      </div>
-      {!rows.length ? <p className="p-3 text-caption text-3">{report.samples.length ? "这个去向下没有样本。" : "没有进入每天前几只的样本。"}</p> : (
-        <div className="overflow-x-auto">
-          <table className="num w-full min-w-[860px] text-caption">
-            <thead><tr className="border-b border-line text-micro text-3 [&>th]:px-2 [&>th]:py-1.5 [&>th]:font-normal">
-              <SortTh label="事件日" k="event_date" sort={sort} onSort={onSort} className="pl-3 text-left" />
-              <SortTh label="股票" k="code" sort={sort} onSort={onSort} firstDir="asc" className="text-left" />
-              <SortTh label="去向" k="status" sort={sort} onSort={onSort} firstDir="asc" className="text-left" />
-              <SortTh label="买入" k="buy_date" sort={sort} onSort={onSort} right />
-              <SortTh label="卖出" k="sell_date" sort={sort} onSort={onSort} right />
-              <SortTh label="卖出原因" k="exit_reason" sort={sort} onSort={onSort} firstDir="asc" className="text-left" />
-              <SortTh label="收益" k="return" sort={sort} onSort={onSort} right />
-              <SortTh label="超额" k="excess" sort={sort} onSort={onSort} right className="pr-3" />
-            </tr></thead>
-            <tbody>
-              {pg.rows.map((s) => {
-                const ret = shownReturn(s);
-                return (
-                  <tr key={`${s.event_date}-${s.code}`} onClick={() => open(s)} title="点一行看这只股票"
-                    className="cursor-pointer border-b border-line last:border-0 hover:bg-layer">
-                    <td className="whitespace-nowrap py-1.5 pl-3 pr-2 text-2">{s.event_date}</td>
-                    <td className="px-2 py-1.5"><StockLink code={s.code} name={s.name} showCode meta={{ date: s.event_date }} /></td>
-                    <td className={cn("whitespace-nowrap px-2 py-1.5", s.status === "counted" ? "text-2" : "text-1")}>{s.status_label}</td>
-                    <td className={cn(TD, "whitespace-nowrap")}>{s.buy_date ? <><span className="text-2">{s.buy_date}</span> <span className="text-1">{price(s.buy_price)}</span></> : <span className="text-3">没买进</span>}</td>
-                    <td className={cn(TD, "whitespace-nowrap")}>{s.sell_date ? <><span className="text-2">{s.sell_date}</span> <span className="text-1">{price(s.sell_price)}</span></> : <span className="text-3">{s.holding ? "还在持有" : "—"}</span>}</td>
-                    <td className="whitespace-nowrap px-2 py-1.5 text-2">{s.exit_reason ?? <span className="text-3">—</span>}</td>
-                    <td className={cn(TD, "whitespace-nowrap", ret.value === null ? "text-3" : toneOf(ret.value))}>
-                      {pctText(ret.value) ?? (s.buy_date ? "没有数" : "—")}{ret.floating && ret.value !== null && <span className="ml-1 text-micro text-3">浮动</span>}
-                    </td>
-                    <td className={cn(TD, "whitespace-nowrap pr-3", s.excess_pct === null ? "text-3" : toneOf(s.excess_pct))}>{pctText(s.excess_pct) ?? "—"}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {rows.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2 text-caption text-3">
-          <span className="num">第 {pg.from}–{pg.to} 条，共 {pg.total} 条</span>
-          <span className="ml-auto flex items-center gap-1">
-            <Button size="sm" variant="ghost" disabled={pg.page <= 1} onClick={() => setPage(pg.page - 1)}>上一页</Button>
-            <span className="num text-2">{pg.page} / {pg.pages}</span>
-            <Button size="sm" variant="ghost" disabled={pg.page >= pg.pages} onClick={() => setPage(pg.page + 1)}>下一页</Button>
-          </span>
-        </div>
       )}
     </Panel>
   );

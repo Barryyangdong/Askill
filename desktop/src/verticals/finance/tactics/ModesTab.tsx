@@ -18,6 +18,7 @@ import { ModeBook } from "./ModeBook";
 import { ModeEditor } from "./ModeEditor";
 import { ModeOverview, ModeSwitcher } from "./ModeOverview";
 import { ModeRules } from "./ModeRules";
+import { TrashList } from "./Trash";
 import { MODE_FOOTNOTE, emptyMode } from "./modeModel";
 import { parseSettings } from "./settingsModel";
 
@@ -53,6 +54,7 @@ export function ModesTab() {
   const [day, setDay] = useState<{ key: string; day: ModeBookDay | null; error?: string } | null>(null);
   const [date, setDate] = useState<{ id: string; date: string } | null>(null);
   const [panelRefused, setPanelRefused] = useState<{ reason: string; remedy: string } | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
@@ -126,6 +128,15 @@ export function ModesTab() {
     try { await tacticsApi.modeRun(mode.id, settings); setNotice(null); setHistory(null); await load(); }
     catch (e) { setError(e instanceof Error ? e.message : "回测没开始"); }
   };
+  // 取消正在跑的这次：服务端停掉进程、把记录写成「已取消」，不留半截统计
+  const cancelRun = async () => {
+    const runId = mode?.last_run?.status === "running" ? mode.last_run.run_id : null;
+    if (!runId) return;
+    setCancelling(true); setError("");
+    try { const r = await tacticsApi.modeRunCancel(runId); if (alive.current) { setView(r.view); setHistory(null); } }
+    catch (e) { if (alive.current) setError(`没取消成：${e instanceof Error ? e.message : "原因不明"}`); }
+    finally { if (alive.current) setCancelling(false); }
+  };
   const toggleHistory = async () => {
     if (!mode) return;
     if (history?.id === mode.id) { setHistory(null); return; }
@@ -154,7 +165,7 @@ export function ModesTab() {
           record={record && record.runId === lastRunId ? record.record : null} recordError={record && record.runId === lastRunId ? record.error : undefined}
           notice={notice?.id === mode.id ? notice.node : undefined}
           history={history?.id === mode.id ? history.runs : null} historyError={history?.id === mode.id ? history.error : undefined}
-          onSettings={setSettings} onRun={() => void startRun()} onHistory={() => void toggleHistory()}
+          onSettings={setSettings} onRun={() => void startRun()} onCancel={() => void cancelRun()} cancelling={cancelling} trashDays={view.trash?.days} onHistory={() => void toggleHistory()}
           onEdit={() => { const latest = mode.versions.at(-1)!; setEditing({ id: mode.id, version: mode.version, initial: latest.spec, title: `编辑 · ${mode.name}`, booking: !!mode.book?.enabled }); }}
           onDelete={() => void act(() => tacticsApi.modeRemove(mode.id)).then((r) => { if (r) patch({ m: null }); })}
           onBook={(req) => void act(() => tacticsApi.modeToggle(mode.id, req))} />
@@ -171,6 +182,13 @@ export function ModesTab() {
           <div className="mt-3"><Button variant="primary" size="sm" onClick={startNew}>新建模式</Button></div>
           <p className="mt-3 text-micro text-3">{MODE_FOOTNOTE}。</p>
         </div>
+      )}
+      {view.trash && view.trash.modes.length > 0 && (
+        <section className="panel min-w-0" aria-label="模式回收区">
+          <TrashList kind="模式" items={view.trash.modes} days={view.trash.days} busy={busy}
+            onRestore={(id) => void act(() => tacticsApi.modeRestore(id)).then((r) => { if (r) patch({ m: id }); })}
+            onPurge={(id) => void act(() => tacticsApi.modePurge(id))} />
+        </section>
       )}
       {editing && <ModeEditor key={`${editing.id}@${editing.version}`} title={editing.title} version={editing.version} initial={editing.initial} booking={editing.booking}
         indicators={view.indicators} tactics={view.tactics} presets={view.presets} onSave={save} onClose={() => setEditing(null)} />}

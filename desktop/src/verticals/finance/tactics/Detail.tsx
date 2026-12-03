@@ -2,14 +2,15 @@
  * 战法详情（右侧）：头部操作、六格统计、规则文字版、回测设置、本机数据覆盖范围、历史回测。纯展示。
  * 规则文字直接用 Python 渲染好的；统计只来自最近一次回测，没回测过、没跑成、样本不足各写各的，不写成 0。
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { Copy, Pencil, Play, RefreshCw, Settings2 } from "lucide-react";
+import { Copy, Pencil, Play, RefreshCw, Settings2, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { isImeComposing } from "../../../core/lib/hotkeys";
+import { Floating } from "./Floating";
+import { When } from "./When";
 import {
-  LOW_SAMPLE_N, RANGE_MONTHS, fmtNum, fmtPct, fmtWhen, rangeLabel, toneOf,
+  LOW_SAMPLE_N, RANGE_MONTHS, fmtNum, fmtPct, localZone, rangeLabel, toneOf,
   type MyTactic, type PanelStatus, type PresetTactic, type RuleLine, type RunSettings, type RunSummary, type TacticsView,
 } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
@@ -39,6 +40,7 @@ export function detailCells(run: RunSummary | null): DetailCell[] {
   const all = (value: string): DetailCell[] => labels.map((label) => ({ label, value, muted: true }));
   if (!run) return all("未回测");
   if (run.status === "running") return all("回测中");
+  if (run.status === "cancelled") return all("已取消");
   if (run.status !== "done" || !run.stats) return all("没跑成");
   const s = run.stats;
   if (s.n === 0) return [{ label: "笔数", value: "0" }, ...labels.slice(1).map((label) => ({ label, value: "没有样本", muted: true }))];
@@ -162,17 +164,10 @@ export function RunSettingsForm({ settings, panel, onChange }: { settings: RunSe
 function SettingsPop({ settings, panel, onChange }: { settings: RunSettings; panel: PanelStatus | null; onChange: (s: RunSettings) => void }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => { if (!anchor.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !isImeComposing(e)) setOpen(false); };
-    document.addEventListener("mousedown", away); window.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("mousedown", away); window.removeEventListener("keydown", esc); };
-  }, [open]);
   return (
     <span className="tc-pop-anchor" ref={anchor}>
       <Button size="sm" variant="ghost" icon={<Settings2 />} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>回测设置</Button>
-      {open && <div className="tc-pop" style={{ width: "min(24rem, 90vw)", maxHeight: "none" }} role="dialog" aria-label="回测设置"><RunSettingsForm settings={settings} panel={panel} onChange={onChange} /></div>}
+      <Floating open={open} anchor={anchor} onClose={() => setOpen(false)} label="回测设置" width="24rem"><RunSettingsForm settings={settings} panel={panel} onChange={onChange} /></Floating>
     </span>
   );
 }
@@ -182,14 +177,14 @@ function RunLine({ run, current }: { run: RunSummary; current: number | null }) 
   const version = run.owner.kind === "tactic" ? `v${run.owner.version}` : "预设";
   return (
     <tr className="border-t border-line">
-      <td className="num py-1.5 pr-3 text-2">{fmtWhen(run.started_at)}</td>
+      <td className="num py-1.5 pr-3 text-2"><When iso={run.started_at} /></td>
       <td className="num py-1.5 pr-3 text-2">{version}{current !== null && run.owner.version !== current && <span className="ml-1 text-micro text-3">旧版</span>}</td>
       <td className="num py-1.5 pr-3 text-2">{run.range ? `${run.range.start} 至 ${run.range.end}` : rangeLabel(run.settings.range)}</td>
       {run.status === "done" && s ? <>
         <td className="num py-1.5 pr-3 text-right text-1">{s.n}</td>
         <td className="num py-1.5 pr-3 text-right text-1">{s.n ? fmtPct(s.win_rate, 1) : "没有样本"}</td>
         <td className={cn("num py-1.5 pr-3 text-right", s.avg_return === null ? "text-3" : toneOf(s.avg_return))}>{s.avg_return === null ? (s.n ? `不足 ${LOW_SAMPLE_N} 笔` : "—") : fmtPct(s.avg_return, 2, true)}</td>
-      </> : <td colSpan={3} className="py-1.5 pr-3 text-3">{run.status === "running" ? "回测中" : run.status === "refused" ? `没跑成：${run.refused?.reason ?? ""}` : `出错：${run.error ?? ""}`}</td>}
+      </> : <td colSpan={3} className="py-1.5 pr-3 text-3">{run.status === "running" ? "回测中" : run.status === "cancelled" ? "已取消，没有统计" : run.status === "refused" ? `没跑成：${run.refused?.reason ?? ""}` : `出错：${run.error ?? ""}`}</td>}
       <td className="py-1.5 text-right"><Link className="text-caption text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={`/modes/report/${encodeURIComponent(run.run_id)}`}>报告</Link></td>
     </tr>
   );
@@ -212,6 +207,9 @@ export interface TacticDetailProps {
   onVersion?: (v: number) => void;
   onSettings: (s: RunSettings) => void;
   onRun: () => void;
+  /** 取消正在跑的这次回测 */
+  onCancel?: () => void;
+  cancelling?: boolean;
   onEdit: () => void;
   onClone: () => void;
   onToggle: (enabled: boolean) => void;
@@ -257,6 +255,7 @@ export function TacticDetail(p: TacticDetailProps) {
             {mine ? <Button size="sm" icon={<Pencil />} disabled={p.busy} onClick={p.onEdit}>编辑</Button>
               : <Button size="sm" icon={<Copy />} disabled={p.busy} onClick={p.onClone}>另存为我的战法</Button>}
             <Button size="sm" variant="primary" icon={<Play />} loading={running} disabled={!!problem || p.busy} title={problem ?? undefined} onClick={p.onRun}>{running ? "回测中" : "回测"}</Button>
+            {running && p.onCancel && <Button size="sm" variant="ghost" icon={<X />} loading={p.cancelling} disabled={p.cancelling} title="停掉这次回测；不留半截的统计" onClick={p.onCancel}>取消</Button>}
           </div>
         </div>
         {preset && <p className="mt-1.5 text-caption text-2">{preset.description} <span className="text-3">{preset.note}</span></p>}
@@ -272,13 +271,14 @@ export function TacticDetail(p: TacticDetailProps) {
         </dl>
         <div className="mt-2 space-y-1 text-caption text-3">
           {last && last.status === "done" && <p className="num">
-            {fmtWhen(last.started_at)} 回测 · {last.owner.kind === "tactic" ? `v${last.owner.version}` : "预设"} · {last.range ? `${last.range.start} 至 ${last.range.end}` : rangeLabel(last.settings.range)}
+            <When iso={last.started_at} zone /> 回测 · {last.owner.kind === "tactic" ? `v${last.owner.version}` : "预设"} · {last.range ? `${last.range.start} 至 ${last.range.end}` : rangeLabel(last.settings.range)}
             {last.trading_days !== null && ` · ${last.trading_days} 个交易日`}{last.default_hold !== null && ` · 默认看 ${last.default_hold} 日`}
           </p>}
           {last?.status === "done" && last.stats && last.stats.n > 0 && last.stats.low_sample && <Notice>{last.stats.low_sample_reason ?? `样本不足 ${LOW_SAMPLE_N} 笔，均值类读数不显示。`}</Notice>}
           {stale && last?.status === "done" && <Notice>这是 v{last.owner.version} 的回测。规则已经改到 v{mine!.version}，要重新回测。</Notice>}
           {last?.status === "refused" && last.refused && <Notice>上次没跑成：{last.refused.reason}{last.refused.remedy && <span className="text-3">（{last.refused.remedy}）</span>}</Notice>}
           {last?.status === "failed" && <Notice tone="error">上次回测出错：{last.error ?? "原因不明"}</Notice>}
+          {last?.status === "cancelled" && !running && <p>上次回测取消了，没有统计。点「回测」重新跑一次。</p>}
           {!last && !running && <p>还没回测过。点「回测」按下面的设置跑一次。</p>}
         </div>
 
@@ -294,14 +294,14 @@ export function TacticDetail(p: TacticDetailProps) {
         <Panel title="历史回测" meta={<span className="num">{p.history.length} 次 · 每条战法留最近 20 次</span>}>
           {p.historyError ? <Notice tone="error">{p.historyError}</Notice> : p.history.length ? (
             <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-caption">
-              <thead><tr className="text-micro text-3"><th className="py-1 pr-3 font-normal">时间</th><th className="py-1 pr-3 font-normal">版本</th><th className="py-1 pr-3 font-normal">区间</th><th className="py-1 pr-3 text-right font-normal">笔数</th><th className="py-1 pr-3 text-right font-normal">胜率</th><th className="py-1 pr-3 text-right font-normal">平均收益</th><th /></tr></thead>
+              <thead><tr className="text-micro text-3"><th className="py-1 pr-3 font-normal" title="回测是几点跑的，按这台电脑的时区">时间（<span className="num">{localZone()}</span>）</th><th className="py-1 pr-3 font-normal">版本</th><th className="py-1 pr-3 font-normal" title="交易日，北京时间">区间（交易日）</th><th className="py-1 pr-3 text-right font-normal">笔数</th><th className="py-1 pr-3 text-right font-normal">胜率</th><th className="py-1 pr-3 text-right font-normal">平均收益</th><th /></tr></thead>
               <tbody>{p.history.map((r) => <RunLine key={r.run_id} run={r} current={mine ? mine.version : null} />)}</tbody>
             </table></div>
           ) : <p className="text-caption text-3">还没有回测记录。</p>}
         </Panel>
       )}
 
-      <Panel title="规则" meta={mine ? <span className="num">v{shown!.version} · {fmtWhen(shown!.created_at)} 保存{old ? " · 旧版本，只读" : ""}</span> : "只读，另存后可改"}>
+      <Panel title="规则" meta={mine ? <span className="num">v{shown!.version} · <When iso={shown!.created_at} zone /> 保存{old ? " · 旧版本，只读" : ""}</span> : "只读，另存后可改"}>
         <dl className="divide-y divide-line">
           {rules.map((r, i) => (
             <div key={i} className="flex gap-3 py-1.5 text-body leading-6">

@@ -241,6 +241,8 @@ export interface ModeRefInfo {
   state: RefState;
   /** 模式里这一条有没有启用 */
   enabled: boolean;
+  /** 战法删了、但还在回收区（恢复它，这一条就又能用） */
+  in_trash?: boolean;
 }
 
 export interface ModeRunSettings extends RunSettings { capital: number }
@@ -323,9 +325,48 @@ export interface ModeRunRecord extends ModeRunSummary {
   previous: ModeRunSummary | null;
   /** 各战法拆分那一行能跳到哪份战法报告；那条战法没回测过时 run_id 是 null */
   links: { index: number; kind: "tactic" | "preset"; id: string; run_id: string | null }[];
-  /** 这次取的时候没带样本明细 */
+  /** 这次取的时候没带样本明细（明细分页另取：modeRunSamples） */
   samples_omitted: boolean;
+  /** 样本明细一共多少条；老服务端没有这个字段 */
+  samples_total?: number;
+  /** 上一次那份报告里逐表对比要用的几块；上一次的报告文件读不到时是 null */
+  previous_report?: ModePreviousReport | null;
 }
+
+/** 上一次模式报告里用来对比的块（不带样本和资金曲线） */
+export interface ModePreviousReport {
+  stats: ModeStats | null;
+  capital: Partial<Omit<ModeReport["capital"], "note" | "pnl_matches">> | null;
+  position_impact: Partial<ModeReport["position_impact"]> | null;
+  monthly_equity: ModeReport["monthly_equity"];
+  monthly: TacticReport["monthly"];
+  strategies: Pick<ModeStrategyRow, "index" | "name" | "id" | "version" | "n" | "win_rate" | "profit_loss_ratio" | "avg_return" | "stats" | "selected" | "top_ranked" | "bought" | "holding" | "pnl">[];
+  split: ModeReport["split"];
+  funnel: { selected: number; items: FunnelItem[] } | null;
+}
+
+/** 上一次战法报告里用来对比的块（不带样本） */
+export interface TacticPreviousReport {
+  default_hold: number | null;
+  stats: TacticStats | null;
+  tiers: TacticReport["tiers"];
+  monthly: TacticReport["monthly"];
+  split: TacticReport["split"];
+  funnel: { selected: number; items: FunnelItem[] } | null;
+}
+
+/** 样本明细的一页（服务端筛选、排序、分页） */
+export interface SamplePage<T> {
+  total_all: number;
+  counts: { key: string; label: string; count: number }[];
+  total: number; page: number; pages: number; size: number; from: number; to: number;
+  rows: T[];
+}
+export interface SampleQuery { filter?: string; sort?: { key: string; dir: "asc" | "desc" } | null; page?: number; size?: number }
+export interface CsvFile { filename: string; csv: string; rows: number }
+/** 回收区的一行：删掉的战法或模式，到 purge_at 连回测记录一起清理 */
+export interface TrashItem { id: string; name: string; version: number; deleted_at: string; purge_at: string; run_count: number; booking?: boolean }
+export interface TacticsTrash { days: number; tactics: TrashItem[]; modes: TrashItem[] }
 
 /** 账本摘要：设置是用户定的，其余是程序最近一次记到哪 */
 export interface ModeBookSummary {
@@ -415,7 +456,8 @@ export type ModeSaveResult =
 // ------------------------------------------------------------------ 服务端视图（orchestrator/src/finance/tactics.ts）
 
 export type RunOwner = { kind: "tactic"; id: string; version: number } | { kind: "preset"; id: string; version: null };
-export type RunStatus = "running" | "done" | "refused" | "failed";
+/** cancelled = 用户点了取消：进程已停，没有统计和报告 */
+export type RunStatus = "running" | "done" | "refused" | "failed" | "cancelled";
 
 /** 一次回测的摘要：战法库和历史回测列表用，不带样本明细 */
 export interface RunSummary {
@@ -446,6 +488,11 @@ export interface RunRecord extends RunSummary {
   report: TacticReport | null;
   /** 同一条战法（或预设）上一次跑完的回测，用来「对比上一次」；没有就是 null */
   previous: RunSummary | null;
+  /** 上一次那份报告里逐表对比要用的几块；上一次的报告文件读不到时是 null。老服务端没有这个字段 */
+  previous_report?: TacticPreviousReport | null;
+  /** 这次取的时候没带样本明细（明细分页另取：runSamples） */
+  samples_omitted?: boolean;
+  samples_total?: number;
 }
 
 export interface TacticVersion {
@@ -533,9 +580,13 @@ export interface TacticsView {
   running: { run_id: string; owner: RunOwner; started_at: string }[];
   /** 模式（多战法 + 仓位、名额、风控的虚拟账户）；老服务端没有这个字段 */
   modes?: ModeView[];
+  /** 回收区；老服务端没有这个字段 */
+  trash?: TacticsTrash;
   /** 这次没读到的部分及原因（指标目录、预设、面板状态） */
   errors: string[];
 }
+
+export interface CancelResult { ok: true; cancelled: boolean; stopped: boolean; status: RunStatus; view: TacticsView }
 
 export type SaveResult =
   | { ok: true; id: string; version: number; view: TacticsView }
@@ -548,14 +599,23 @@ export const tacticsApi = {
   view: (signal?: AbortSignal) => callBackend<TacticsView>("/view/tactics", { signal }),
   /** 新建（不带 id，base_version 传 0）或保存为新版本（带 id 和读到的最新版本号） */
   save: (req: { id?: string; base_version: number; tactic: TacticAst }) => post<SaveResult>({ action: "save", ...req }),
+  /** 删除 = 移进回收区，30 天内可恢复 */
   remove: (id: string) => post<{ ok: true; view: TacticsView }>({ action: "delete", id }),
+  restore: (id: string) => post<{ ok: true; view: TacticsView }>({ action: "restore", id }),
+  /** 在回收区里彻底删除，恢复不了 */
+  purge: (id: string) => post<{ ok: true; view: TacticsView }>({ action: "purge", id }),
   reorder: (ids: string[]) => post<{ ok: true; view: TacticsView }>({ action: "reorder", ids }),
   toggle: (id: string, enabled: boolean) => post<{ ok: true; view: TacticsView }>({ action: "toggle", id, enabled }),
   clonePreset: (preset: string) => post<{ ok: true; id: string; version: number; view: TacticsView }>({ action: "clone_preset", preset }),
   /** 开始回测：立即返回 run_id，结果用 runGet 轮询 */
   run: (target: { tactic_id: string; version?: number } | { preset: string }, settings: RunSettings) =>
     post<{ run_id: string; status: RunStatus }>({ action: "run", ...target, settings }),
-  runGet: (runId: string, signal?: AbortSignal) => post<RunRecord>({ action: "run_get", run_id: runId }, signal),
+  /** samples: false 时不带样本明细（报告页首屏用；明细用 runSamples 一页一页取） */
+  runGet: (runId: string, signal?: AbortSignal, opts: { samples?: boolean } = {}) => post<RunRecord>({ action: "run_get", run_id: runId, ...opts }, signal),
+  /** 取消在跑的回测：进程停掉，记录写成「已取消」。stopped = 这次请求返回时它已经停了 */
+  runCancel: (runId: string) => post<CancelResult>({ action: "run_cancel", run_id: runId }),
+  runSamples: (runId: string, q: SampleQuery = {}, signal?: AbortSignal) => post<SamplePage<TacticSample>>({ action: "run_samples", run_id: runId, ...q }, signal),
+  runCsv: (runId: string, q: Pick<SampleQuery, "filter" | "sort"> = {}) => post<CsvFile>({ action: "run_csv", run_id: runId, ...q }),
   runs: (target: { tactic_id: string } | { preset: string }, signal?: AbortSignal) => post<{ runs: RunSummary[] }>({ action: "runs", ...target }, signal),
   /** 别的进程正在写面板时不起新的，refused 里是那句进度说明 */
   panelUpdate: () => post<{ ok: true; refused?: { reason: string; remedy: string } | null; view: TacticsView }>({ action: "panel_update" }),
@@ -563,6 +623,11 @@ export const tacticsApi = {
   /** 新建（不带 id，base_version 传 0）或保存为新版本 */
   modeSave: (req: { id?: string; base_version: number; mode: ModeSpec }) => post<ModeSaveResult>({ action: "mode_save", ...req }),
   modeRemove: (id: string) => post<{ ok: true; view: TacticsView }>({ action: "mode_delete", id }),
+  modeRestore: (id: string) => post<{ ok: true; view: TacticsView }>({ action: "mode_restore", id }),
+  modePurge: (id: string) => post<{ ok: true; view: TacticsView }>({ action: "mode_purge", id }),
+  modeRunCancel: (runId: string) => post<CancelResult>({ action: "mode_run_cancel", run_id: runId }),
+  modeRunSamples: (runId: string, q: SampleQuery = {}, signal?: AbortSignal) => post<SamplePage<ModeSample>>({ action: "mode_run_samples", run_id: runId, ...q }, signal),
+  modeRunCsv: (runId: string, q: Pick<SampleQuery, "filter" | "sort"> = {}) => post<CsvFile>({ action: "mode_run_csv", run_id: runId, ...q }),
   /** 启用记账要给开始记账日和初始资金；停用只传 enabled: false */
   modeToggle: (id: string, req: { enabled: false } | { enabled: true; start: string; capital: number; commission_bps?: number; slippage_pct?: number }) =>
     post<{ ok: true; view: TacticsView }>({ action: "mode_toggle", id, ...req }),
@@ -593,6 +658,7 @@ export function runBrief(run: RunSummary | null): { text: string; winRate: numbe
   if (run.status === "running") return { text: "回测中", winRate: null, ratio: null, lowSample: false, tone: "busy" };
   if (run.status === "refused") return { text: "上次没跑成", winRate: null, ratio: null, lowSample: false, tone: "warn" };
   if (run.status === "failed") return { text: "上次出错", winRate: null, ratio: null, lowSample: false, tone: "warn" };
+  if (run.status === "cancelled") return { text: "上次已取消", winRate: null, ratio: null, lowSample: false, tone: "none" };
   const s = run.stats;
   if (!s || s.n === 0) return { text: "没有样本", winRate: null, ratio: null, lowSample: false, tone: "warn" };
   return { text: "", winRate: s.win_rate, ratio: s.profit_loss_ratio, lowSample: s.n < LOW_SAMPLE_N, tone: "ok" };
@@ -614,14 +680,83 @@ export function fmtNum(v: number | null | undefined, digits = 2): string {
   return v === null || v === undefined || !Number.isFinite(v) ? "—" : v.toFixed(digits);
 }
 
-/** ISO 时间 → 「12-03 19:02」（按本机时区） */
-export function fmtWhen(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+// ------------------------------------------------------------------ 时间
+// 两种时间分开写：
+// - 「事件发生的时刻」（回测是几点跑的、规则几点存的、账本几点更新的、几点删的）按这台电脑现在的时区显示，旁边或悬停写出时区；
+// - 交易日、行情时刻是交易所的时间，一律北京时间，原样显示日期并标明，不跟着电脑时区变。
+
+export interface WhenParts {
+  /** 「12-03 22:08」；不是今年的带年份「2025-12-03 22:08」 */
+  text: string;
+  /** 「UTC+9」「UTC+5:30」「UTC-3:30」「UTC」 */
+  zone: string;
+  /** 悬停里的完整写法：「2026-12-03 22:08:31（UTC+9，这台电脑的时区）」 */
+  full: string;
+  /** 这个时区里的日期 YYYY-MM-DD */
+  date: string;
 }
+export interface WhenOptions {
+  /** IANA 时区名；不给 = 这台电脑现在的时区 */
+  timeZone?: string;
+  /** 「现在」，用来判断要不要带年份 */
+  now?: Date;
+}
+
+function zoneFields(d: Date, timeZone?: string): Record<"year" | "month" | "day" | "hour" | "minute" | "second", string> {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(d);
+  const out: Record<string, string> = {};
+  for (const p of parts) out[p.type] = p.value;
+  return out as ReturnType<typeof zoneFields>;
+}
+
+/** 某个时刻在某个时区相对 UTC 差多少分钟（夏令时按那个时刻算） */
+export function zoneOffsetMinutes(d: Date, timeZone?: string): number {
+  const f = zoneFields(d, timeZone);
+  const asUtc = Date.UTC(Number(f.year), Number(f.month) - 1, Number(f.day), Number(f.hour), Number(f.minute), Number(f.second));
+  return Math.round((asUtc - Math.floor(d.getTime() / 1000) * 1000) / 60000);
+}
+
+export function zoneLabel(offsetMinutes: number): string {
+  if (!offsetMinutes) return "UTC";
+  const abs = Math.abs(offsetMinutes), h = Math.floor(abs / 60), m = abs % 60;
+  return `UTC${offsetMinutes > 0 ? "+" : "-"}${h}${m ? `:${String(m).padStart(2, "0")}` : ""}`;
+}
+
+/** 这台电脑现在的时区写法（表头「时间（UTC+9）」用） */
+export function localZone(opts: WhenOptions = {}): string {
+  return zoneLabel(zoneOffsetMinutes(opts.now ?? new Date(), opts.timeZone));
+}
+
+/** 事件发生的时刻，按这台电脑的时区拆成要显示的几段；不是合法时间返回 null */
+export function whenParts(iso: string | null | undefined, opts: WhenOptions = {}): WhenParts | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const f = zoneFields(d, opts.timeZone);
+  const zone = zoneLabel(zoneOffsetMinutes(d, opts.timeZone));
+  const thisYear = zoneFields(opts.now ?? new Date(), opts.timeZone).year;
+  const date = `${f.year}-${f.month}-${f.day}`;
+  return {
+    text: `${f.year === thisYear ? `${f.month}-${f.day}` : date} ${f.hour}:${f.minute}`,
+    zone, date, full: `${date} ${f.hour}:${f.minute}:${f.second}（${zone}，这台电脑的时区）`,
+  };
+}
+
+/** ISO 时间 → 「12-03 22:08」（这台电脑的时区）；要带时区用 fmtWhenZone 或 <When> */
+export function fmtWhen(iso: string | null | undefined, opts: WhenOptions = {}): string {
+  if (!iso) return "—";
+  return whenParts(iso, opts)?.text ?? iso;
+}
+
+/** ISO 时间 → 「12-03 22:08（UTC+9）」 */
+export function fmtWhenZone(iso: string | null | undefined, opts: WhenOptions = {}): string {
+  if (!iso) return "—";
+  const p = whenParts(iso, opts);
+  return p ? `${p.text}（${p.zone}）` : iso;
+}
+
+/** 交易日、行情时刻是交易所时间：标在日期旁边的那句 */
+export const EXCHANGE_TIME_NOTE = "交易日，北京时间";
 
 /** 涨红跌绿的文字色；0 和缺失不上色 */
 export function toneOf(v: number | null | undefined): string {

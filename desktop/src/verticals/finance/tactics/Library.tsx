@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { MoveButtons } from "@/components/ui/SortTh";
 import { Switch } from "@/components/ui/Switch";
 import { Tabs } from "@/components/ui/Tabs";
+import { TrashList } from "./Trash";
 import "./tactics.css";
 
 export type LibraryTab = "preset" | "mine";
@@ -36,7 +37,10 @@ export interface TacticLibraryProps {
   /** 拖动排序：给出排好的全部 id。不传就只有上移 / 下移 */
   onReorder?: (ids: string[]) => void;
   onToggle: (id: string, enabled: boolean) => void;
+  /** 删除 = 移进回收区 */
   onDelete: (id: string) => void;
+  onRestore?: (id: string) => void;
+  onPurge?: (id: string) => void;
 }
 
 /** 把 from 拖到 to 那一行的位置：往下拖落在它后面，往上拖落在它前面 */
@@ -48,7 +52,7 @@ export function dragOrder(ids: readonly string[], from: string, to: string): str
   return next;
 }
 
-export function TacticLibrary({ view, tab, selected, busy, onTab, onSelect, onNew, onMove, onReorder, onToggle, onDelete }: TacticLibraryProps) {
+export function TacticLibrary({ view, tab, selected, busy, onTab, onSelect, onNew, onMove, onReorder, onToggle, onDelete, onRestore, onPurge }: TacticLibraryProps) {
   const [asking, setAsking] = useState("");
   const [drag, setDrag] = useState<{ id: string; over: string | null } | null>(null);
   const drop = (to: string) => {
@@ -85,7 +89,7 @@ export function TacticLibrary({ view, tab, selected, busy, onTab, onSelect, onNe
           {mine.map((t: MyTactic, i) => {
             const active = selected?.kind === "mine" && selected.id === t.id;
             return (
-              <li key={t.id} {...row(active)} data-drag-over={drag && drag.over === t.id && drag.id !== t.id ? "true" : undefined}
+              <li key={t.id} {...row(active)} style={asking === t.id ? { flexWrap: "wrap" } : undefined} data-drag-over={drag && drag.over === t.id && drag.id !== t.id ? "true" : undefined}
                 onDragOver={onReorder && drag ? (e) => { e.preventDefault(); if (drag.over !== t.id) setDrag({ ...drag, over: t.id }); } : undefined}
                 onDrop={onReorder && drag ? (e) => { e.preventDefault(); drop(t.id); } : undefined}>
                 {onReorder && mine.length > 1 && (
@@ -98,8 +102,8 @@ export function TacticLibrary({ view, tab, selected, busy, onTab, onSelect, onNe
                   <Brief run={t.last_run} />
                 </button>
                 {asking === t.id ? (
-                  <span className="flex shrink-0 items-center gap-1" role="alert">
-                    <span className="text-caption text-2">连回测一起删？</span>
+                  <span className="flex w-full basis-full flex-wrap items-center justify-end gap-1" role="alert">
+                    <span className="min-w-0 flex-1 basis-full text-caption text-2">移进回收区？{view.trash?.days ?? 30} 天内可恢复，回测记录跟着走，到期一起清理。</span>
                     <Button size="sm" variant="danger" disabled={busy} onClick={() => { setAsking(""); onDelete(t.id); }}>删除</Button>
                     <Button size="sm" variant="ghost" onClick={() => setAsking("")}>不删</Button>
                   </span>
@@ -107,7 +111,7 @@ export function TacticLibrary({ view, tab, selected, busy, onTab, onSelect, onNe
                   <span className="flex shrink-0 items-center gap-1.5">
                     <MoveButtons name={t.name} first={i === 0} last={i === mine.length - 1} onMove={(d) => onMove(t.id, d)} />
                     <Switch on={t.enabled} disabled={busy} label={`${t.name}：${t.enabled ? "启用中，点一下停用" : "已停用，点一下启用"}`} title={t.enabled ? "启用中" : "已停用"} onChange={(v) => onToggle(t.id, v)} />
-                    <button type="button" aria-label={`删除 ${t.name}`} title="删除" disabled={busy} onClick={() => setAsking(t.id)} className="rounded p-1 text-3 hover:bg-layer hover:text-1 disabled:opacity-40"><Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} /></button>
+                    <button type="button" aria-label={`删除 ${t.name}`} title="删除（移进回收区，可恢复）" disabled={busy} onClick={() => setAsking(t.id)} className="rounded p-1 text-3 hover:bg-layer hover:text-1 disabled:opacity-40"><Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} /></button>
                   </span>
                 )}
               </li>
@@ -121,6 +125,7 @@ export function TacticLibrary({ view, tab, selected, busy, onTab, onSelect, onNe
           <Button size="sm" className="mt-3" onClick={() => onTab("preset")}>看预设</Button>
         </div>
       )}
+      {tab === "mine" && view.trash && onRestore && onPurge && <TrashList kind="战法" items={view.trash.tactics} days={view.trash.days} busy={busy} onRestore={onRestore} onPurge={onPurge} />}
     </section>
   );
 }

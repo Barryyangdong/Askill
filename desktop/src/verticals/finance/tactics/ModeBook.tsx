@@ -5,12 +5,13 @@
 import { RefreshCw } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { fmtMoney, fmtPct, fmtWhen, toneOf, type ModeBookDay, type ModeBookSummary, type ModeSim, type SimPlan } from "@/lib/tactics";
+import { EXCHANGE_TIME_NOTE, fmtMoney, fmtPct, toneOf, type ModeBookDay, type ModeBookSummary, type ModeSim, type SimPlan } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
 import { Panel } from "@/components/ui/Panel";
 import { StockLink } from "@/components/StockLink";
+import { When } from "./When";
 import { MODE_FOOTNOTE, SIM_NOTE, SIM_TAG, holdDayText, latestSellText, sellConditionText, sourceText } from "./modeModel";
 
 const TH = "px-2 py-1.5 text-right font-normal";
@@ -74,10 +75,16 @@ export function ModeBook({ book, day, error, busy, onDate, onRefresh }: ModeBook
           {!book.enabled && <Notice>记账已停用，账本停在 {book.as_of ?? "还没记出第一天"}。重新启用后接着记。</Notice>}
           {book.error && <Notice tone="error">上次没记成：{book.error}</Notice>}
           {book.pending && <Notice>{book.pending}</Notice>}
-          {book.reset && <Notice>{book.reset.reason}<span className="num ml-1 text-3">{fmtWhen(book.reset.at)}</span></Notice>}
+          {book.reset && <Notice>{book.reset.reason}<When iso={book.reset.at} zone className="num ml-1 text-3" /></Notice>}
           {book.notes.map((n) => <Notice key={n}>{n}</Notice>)}
           {error && <Notice tone="error">账本没读到：{error}</Notice>}
         </div>
+        {book.as_of && (
+          <p className="num px-3 pt-2 text-micro text-3">
+            账本记到 <span className="text-2">{book.as_of}</span>（{EXCHANGE_TIME_NOTE}）
+            {book.updated_at && <> · <When iso={book.updated_at} zone /> 更新（这台电脑的时区）</>}
+          </p>
+        )}
         {!sim ? (
           <p role="status" className="p-3 text-caption text-3">{error ? "" : book.updating ? "正在从开始记账日往后记，记完这里自己会更新。" : !day ? "正在读取…" : "账本还没记出第一天。"}</p>
         ) : <>

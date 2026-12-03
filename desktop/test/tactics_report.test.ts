@@ -1,4 +1,5 @@
-// 回测报告页：渲染出来断言用户看得到的内容；纯函数（统计格写法、对比、样本去向、筛选排序分页、CSV）单测。
+// 回测报告页：渲染出来断言用户看得到的内容；纯函数（统计格写法、对比差值、样本去向）单测。
+// 样本明细的筛选、排序、分页和 CSV 在服务端做，测试在 orchestrator/test/tactics.test.ts；这里只测拿到一页以后怎么画。
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -93,6 +94,12 @@ const summary = (over: Obj = {}): Obj => ({
   stats: stats(), default_hold: 5, range: { start: "2026-09-01", end: "2026-12-02" }, trading_days: 60, data_as_of: "2026-12-02", refused: null, error: null, ...over,
 });
 const record = (over: Obj = {}, rep: Obj | null = report()): Obj => ({ ...summary(), tactic: {}, rules_text: [], report: rep, previous: null, ...over });
+/** 服务端给的一页样本明细（run_samples 的形状） */
+const samplePage = (rows: Obj[], over: Obj = {}): Obj => {
+  const counts: Obj[] = [];
+  for (const s of rows) { const hit = counts.find((c) => c.key === s.status); if (hit) hit.count += 1; else counts.push({ key: s.status, label: s.status_label, count: 1 }); }
+  return { total_all: rows.length, counts, total: rows.length, page: 1, pages: 1, size: 50, from: rows.length ? 1 : 0, to: rows.length, rows, ...over };
+};
 
 async function mountView(r: Renderer) {
   const ui = await r.load("/src/verticals/finance/tactics/ReportView.tsx");
@@ -103,7 +110,7 @@ async function mountView(r: Renderer) {
 test("报告各节都在：头部、规则、统计、档位、分布、按月、样本内外、样本去向、缺数据的条件、明细、页脚", async () => {
   await withRenderer(async (r) => {
     const view = await mountView(r);
-    const text = view({ record: record() });
+    const text = view({ record: record(), samplesFirst: samplePage(SAMPLES) });
     // 头部：哪条战法哪个版本、数据截止、区间和交易日、缺口日及原因
     assert.match(text, /二板确认v3/);
     assert.match(text, /出自战法「二板确认」第3版/);
@@ -160,6 +167,11 @@ test("报告各节都在：头部、规则、统计、档位、分布、按月�
     assert.match(text, /中京电子002579开盘涨停买不进没买进———/);
     assert.match(text, /第1–4条，共4条/);
     assert.match(text, /导出CSV/);
+    // 键盘怎么用写在表下面；表体能拿到焦点
+    assert.match(text, /点一下表格后：JK上下移动，Enter打开这只股票/);
+    // 两种时间的口径写明：几点跑的按这台电脑的时区，日期是交易日（北京时间）
+    assert.match(text, /回测时间\d\d-\d\d\d\d:\d\d（UTC[+-]?[\d:]*）/);
+    assert.match(text, /回测时间按这台电脑的时区（UTC[+-]?[\d:]*）显示；数据截止、区间和表里的日期都是交易日，北京时间。/);
     // 页脚：免责声明、成交假设、披露逐条
     assert.match(text, /历史统计不代表未来收益，不构成投资建议/);
     assert.match(text, /佣金万2\.5（单边）·滑点0\.1%·跨除权按因子复权/);
@@ -183,12 +195,15 @@ test("样本不足 20 笔时均值类写原因，不写 0；没有样本、没�
     assert.match(low, /没有切样本外/);
     assert.match(low, /所有条件在整个区间都有数据/);
 
-    const none = view({ record: record({}, report({ stats: lowStats(0), tiers: [], monthly: [], samples: [], distribution: [] })) });
+    const none = view({ record: record({}, report({ stats: lowStats(0), tiers: [], monthly: [], samples: [], distribution: [] })), samplesFirst: samplePage([]) });
     assert.match(none, /胜率没有样本/);
     assert.match(none, /平均收益没有样本/);
     assert.match(none, /覆盖交易日没有样本/);
     assert.match(none, /没有计入统计的样本，画不出分布/);
     assert.match(none, /没有进入每天前几只的样本/);
+    // 明细还没取到（首屏不等它）：写正在读取，不写成没有样本
+    assert.match(low, /正在读取样本明细…/);
+    assert.doesNotMatch(low, /没有进入每天前几只的样本/);
 
     const noSplitDate = view({ record: record({}, report({ split: { ...report().split, split_date: null } })) });
     assert.match(noSplitDate, /交易日太少，切不出样本外/);
@@ -204,6 +219,8 @@ test("样本不足 20 笔时均值类写原因，不写 0；没有样本、没�
 test("区间被夹过要写出来；预设写「预设」；对比上一次：没有上一次时关着并说明，有时逐格写上次的值和差值", async () => {
   await withRenderer(async (r) => {
     const view = await mountView(r);
+    const ui = await r.load("/src/verticals/finance/tactics/ReportView.tsx");
+    const { MemoryRouter } = await r.load("react-router-dom");
     const clamped = report();
     clamped.header.range.requested_start = "2026-06-01";
     clamped.header.notes = ["请求从 2026-06-01 起，本机面板从 2026-08-20 才有"];
@@ -232,24 +249,78 @@ test("区间被夹过要写出来；预设写「预设」；对比上一次：�
     assert.match(on, /上一次：.*·v2·2026-06-01至2026-09-01/);
     assert.match(on, /两次区间不同，只能粗看/);
     assert.match(on, /两次不是同一个版本的规则/);
-    assert.match(on, /胜率48\.25%上次45\.00%\+3\.25个点/);
-    assert.match(on, /盈亏比1\.31上次1\.50−0\.19/);
-    assert.match(on, /笔数143上次120\+23/);
-    assert.match(on, /上次\+0\.92%−0\.50个点/);
+    assert.match(on, /差值=这次减上一次，↑变大、↓变小，只说数字的方向。/);
+    assert.match(on, /胜率48\.25%上次45\.00%↑3\.25/);
+    assert.match(on, /盈亏比1\.31上次1\.50↓0\.19/);
+    assert.match(on, /笔数143上次120↑23/);
+    assert.match(on, /上次\+0\.92%↓0\.50/);
+    // 上一次那份报告读不到：各表不加差值列，写明原因
+    assert.match(on, /上一次的报告文件读不到，下面各表没有差值可比/);
+    assert.doesNotMatch(on, /较上次/);
+
+    // 上一次的报告在：档位、按月、样本内外、样本去向各表多出「较上次」一列，按同一行（持有天数、月份、去向）比
+    const previous_report = {
+      default_hold: 5, stats: prev.stats,
+      tiers: [{ hold_days: 5, stats: stats({ n: 120, win_rate: 45, avg_return: 0.92, profit_loss_ratio: 1.5 }), holding: 3, ex_right_dropped: 1 }],
+      monthly: [{ month: "2026-09", n: 30, avg_return: 1.3, win_rate: 51.2, low_sample: false }],
+      split: { ...report().split, in_sample: { ...report().split.in_sample, stats: stats({ n: 90, win_rate: 50 }) }, out_of_sample: { ...report().split.out_of_sample, stats: stats({ n: 42, win_rate: 52.38 }) } },
+      funnel: { selected: 1700, items: [{ id: "rank_cut", label: "排序后不在每天前几只里", count: 1500 }, { id: "counted", label: "计入统计", count: 120 }] },
+    };
+    const full = r.html(() => createElement(MemoryRouter, {}, createElement(ui.ReportView, { record: record({ previous: prev, previous_report }), defaultCompare: true })), {});
+    const ft = squash(textOf(full));
+    assert.doesNotMatch(ft, /上一次的报告文件读不到/);
+    // 档位：5 日档和上次的 5 日档比；1 日档上次没有，写没法比
+    assert.match(ft, /5日默认143↑2348\.25%↑3\.251\.31↓0\.19\+0\.42%↓0\.50-0\.18%持平\+0\.31%持平\+21\.40%持平-12\.70%持平8↑51持平/);
+    assert.match(ft, /1日150没法比44\.10%没法比/);
+    // 按月：同月比；上次没有的月份没法比
+    assert.match(ft, /2026-0941↑11\+0\.80%↓0\.5051\.20%持平/);
+    assert.match(ft, /2026-12样本少5没法比-1\.53%没法比20\.00%没法比/);
+    // 样本内外：样本内比样本内，样本外比样本外
+    assert.match(ft, /笔数101↑1142持平胜率46\.53%↓3\.4752\.38%持平/);
+    // 样本去向：按去向比；上次没有的去向没法比
+    assert.match(ft, /选中1830↑130100\.0%/);
+    assert.match(ft, /−排序后不在每天前几只里1530↑3083\.6%/);
+    assert.match(ft, /−条件缺数据，无法判定12没法比0\.7%/);
+    assert.match(ft, /计入统计143↑237\.8%/);
+    // 差值只改文字颜色：变大用涨色、变小用跌色、持平和没法比是灰字；不铺底色
+    assert.match(full, /class="num whitespace-nowrap text-up[^"]*"[^>]*data-delta="up">↑23</);
+    assert.match(full, /class="num whitespace-nowrap text-down[^"]*"[^>]*data-delta="down">↓0\.50</);
+    assert.match(full, /class="num whitespace-nowrap text-3[^"]*"[^>]*data-delta="flat">持平</);
+    assert.doesNotMatch(full, /data-delta[^>]*class="[^"]*bg-/);
+    for (const m of full.matchAll(/<(?:span|td)[^>]*data-delta="[^"]*"[^>]*>/g)) assert.doesNotMatch(m[0], /bg-|background/);
+    // 上一次没切样本外：样本内外那张表写明没法比
+    const noPrevSplit = squash(textOf(r.html(() => createElement(MemoryRouter, {}, createElement(ui.ReportView, { record: record({ previous: prev, previous_report: { ...previous_report, split: null } }), defaultCompare: true })), {})));
+    assert.match(noPrevSplit, /上一次没有切出样本外，这张表没法比。/);
 
     const same = view({ record: record({ previous: summary({ run_id: "old" }) }), defaultCompare: true });
     assert.doesNotMatch(same, /只能粗看/);
     assert.match(same, /胜率48\.25%上次48\.25%持平/);
+    // 开关没开：哪张表都没有「较上次」
+    assert.doesNotMatch(squash(textOf(r.html(() => createElement(MemoryRouter, {}, createElement(ui.ReportView, { record: record({ previous: prev, previous_report: { default_hold: 5, stats: prev.stats, tiers: [], monthly: [], split: null, funnel: null } }) })), {}))), /较上次/);
   });
 });
 
-test("报告页的几种状态：回测中、被拒绝原样写原因和怎么办、出错、找不到", async () => {
+test("报告页的几种状态：回测中（能取消）、已取消、被拒绝原样写原因和怎么办、出错、找不到", async () => {
   await withRenderer(async (r) => {
     const page = await r.load("/src/verticals/finance/tactics/ReportPage.tsx");
     const { MemoryRouter } = await r.load("react-router-dom");
     const html = (load: Obj) => r.html(() => createElement(MemoryRouter, {}, createElement(page.TacticReportBody, { load })), {});
     const view = (load: Obj) => squash(textOf(html(load)));
-    assert.match(view({ state: "ready", record: record({ status: "running", finished_at: null, stats: null }, null) }), /二板确认v3回测中/);
+    const runningRec = record({ status: "running", finished_at: null, stats: null }, null);
+    assert.match(view({ state: "ready", record: runningRec }), /二板确认v3回测中/);
+    // 回测中旁边有「取消」；正在取消时按钮不能再点；没取消成写原因
+    const withCancel = (cancel: Obj) => r.html(() => createElement(MemoryRouter, {}, createElement(page.TacticReportBody, { load: { state: "ready", record: runningRec }, cancel })), {});
+    const idle = withCancel({ onCancel() {}, busy: false, error: "" });
+    assert.match(squash(textOf(idle)), /回测中取消/);
+    assert.match(idle, /<button[^>]*title="停掉这次回测；不留半截的统计"[^>]*>/);
+    assert.doesNotMatch(idle, /<button[^>]*disabled=""[^>]*title="停掉这次回测/);
+    assert.match(withCancel({ onCancel() {}, busy: true, error: "" }), /<button[^>]*disabled=""[^>]*>/);
+    assert.match(squash(textOf(withCancel({ onCancel() {}, busy: false, error: "这次回测已经结束了" }))), /没取消成：这次回测已经结束了/);
+    // 已取消：写明没有统计、不留半截结果；不出现统计格
+    const cancelled = view({ state: "ready", record: record({ status: "cancelled", stats: null }, null) });
+    assert.match(cancelled, /这次回测已取消，没有生成统计。/);
+    assert.match(cancelled, /取消的回测不留半截结果/);
+    assert.doesNotMatch(cancelled, /胜率|回测出错/);
     const refused = html({ state: "ready", record: record({ status: "refused", stats: null, refused: { reason: "面板 2026-08-07 还没有算派生列", remedy: "先把面板补完再回测" } }, null) });
     assert.match(squash(textOf(refused)), /这次没跑成，没有生成统计。面板2026-08-07还没有算派生列怎么办：先把面板补完再回测/);
     assert.match(refused, /href="\/modes\?view=tactics&amp;tactic=t1"/);
@@ -278,12 +349,27 @@ test("纯函数：统计格写法、对比差值、样本去向占比", async ()
     assert.deepEqual([noLoss.text, noLoss.missing, noLoss.value], ["没有亏损的样本，盈亏比没有分母", true, null]);
     assert.equal(m.statText(stats(), "max_loss"), "-12.70%");
 
-    const d = m.statDeltas(stats(), stats({ win_rate: 50, n: 143, avg_return: null }));
+    const cmp = await r.load("/src/verticals/finance/tactics/compare.ts");
+    const d = cmp.statDeltas(stats(), stats({ win_rate: 50, n: 143, avg_return: null }));
     const dk = (k: string) => d.find((x: Obj) => x.key === k);
-    assert.equal(dk("win_rate").deltaText, "−1.75 个点");
-    assert.equal(dk("n").deltaText, "持平");
-    assert.equal(dk("avg_return").delta, null);
-    assert.equal(dk("avg_return").deltaText, "没法比");
+    assert.deepEqual([dk("win_rate").delta.dir, dk("win_rate").delta.text, dk("win_rate").prevText], ["down", "↓1.75", "50.00%"]);
+    assert.match(dk("win_rate").delta.title, /上次 50\.00%，这次少 1\.75 个百分点/);
+    assert.deepEqual([dk("n").delta.dir, dk("n").delta.text], ["flat", "持平"]);
+    assert.deepEqual([dk("avg_return").delta.dir, dk("avg_return").delta.text], ["none", "没法比"]);
+    // deltaOf：四种单位；任一边没有数是没法比，不当成 0；差得比显示精度还小算持平
+    assert.deepEqual([cmp.deltaOf(12, 9, "int").text, cmp.deltaOf(9, 12, "int").text, cmp.deltaOf(5, 5, "int").text], ["↑3", "↓3", "持平"]);
+    assert.equal(cmp.deltaOf(1234567, 1000000, "money").text, "↑234,567");
+    assert.match(cmp.deltaOf(1234567, 1000000, "money").title, /这次多 234,567 元/);
+    assert.equal(cmp.deltaOf(1.31, 1.5, "num").text, "↓0.19");
+    assert.equal(cmp.deltaOf(0.4201, 0.42, "pp").dir, "flat");
+    for (const [a, b] of [[null, 1], [1, null], [undefined, 1], [NaN, 1], [1, Infinity]] as const) assert.equal(cmp.deltaOf(a, b, "pp").dir, "none");
+    assert.equal(cmp.deltaOf(0, 0, "int").dir, "flat");
+    // statDelta：上一次没有这一行
+    assert.deepEqual([cmp.statDelta(stats(), null, "win_rate").dir, cmp.statDelta(stats(), undefined, "n").title], ["none", "上一次没有这一行"]);
+    assert.equal(cmp.statDelta(stats(), stats({ n: 100 }), "n").text, "↑43");
+    assert.equal(cmp.prevRow([{ k: 1 }, { k: 2 }], (x: Obj) => x.k === 2).k, 2);
+    assert.equal(cmp.prevRow(null, () => true), null);
+    assert.deepEqual([cmp.prevFunnelCount({ items: [{ id: "a", label: "", count: 7 }] }, "a"), cmp.prevFunnelCount({ items: [] }, "a"), cmp.prevFunnelCount(null, "a")], [7, null, null]);
 
     const f = m.funnelRows(report().funnel);
     assert.equal(f.selected, 1830); assert.equal(f.counted, 143); assert.equal(f.removed, 1687);
@@ -304,48 +390,35 @@ test("纯函数：统计格写法、对比差值、样本去向占比", async ()
   });
 });
 
-test("纯函数：样本筛选、排序、分页和 CSV", async () => {
+test("样本明细：翻页状态、筛选计数、读取中和读不到；收益列显示哪个数；回报告的地址", async () => {
   await withRenderer(async (r) => {
+    const ui = await r.load("/src/verticals/finance/tactics/Samples.tsx");
     const m = await r.load(MODEL);
-    assert.deepEqual(m.statusCounts(SAMPLES).map((x: Obj) => [x.key, x.count]), [["counted", 2], ["holding", 1], ["limit_open", 1]]);
-    assert.deepEqual(m.selectSamples(SAMPLES, "counted", null).map((s: Obj) => s.code), ["600000", "000001"]);
-    // 收益从大到小：持有中的按浮动收益参与，没买进的（没有数）排最后
-    assert.deepEqual(m.selectSamples(SAMPLES, "all", { key: "return", dir: "desc" }).map((s: Obj) => s.code), ["000001", "300750", "600000", "002579"]);
-    assert.deepEqual(m.selectSamples(SAMPLES, "all", { key: "return", dir: "asc" }).map((s: Obj) => s.code), ["600000", "300750", "000001", "002579"]);
-    assert.deepEqual(m.selectSamples(SAMPLES, "all", { key: "event_date", dir: "desc" }).map((s: Obj) => s.code)[0], "300750");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const html = (props: Obj) => r.html(() => createElement(MemoryRouter, {}, createElement(ui.TacticSamples, props)), {});
+    // 服务端给的是第 3 页（共 120 条）：页码、条数、上一页 / 下一页
+    const p3 = html({ record: { run_id: "r1" }, first: samplePage(SAMPLES.slice(0, 2), { total_all: 131, total: 120, page: 3, pages: 3, from: 101, to: 120, counts: [{ key: "counted", label: "计入统计", count: 120 }, { key: "holding", label: "还在持有，没有了结", count: 11 }] }) });
+    const t3 = squash(textOf(p3));
+    assert.match(t3, /排序后进了每天前几只的131条/);
+    assert.match(t3, /全部131计入统计120还在持有，没有了结11/);
+    assert.match(t3, /第101–120条，共120条/);
+    assert.match(t3, /上一页3\/3下一页/);
+    // 表体能拿到焦点，写了键盘怎么用；每行能点
+    assert.match(p3, /<tbody[^>]*tabindex="0"[^>]*data-row-nav=""[^>]*aria-keyshortcuts="J K Enter"/);
+    assert.match(p3, /aria-label="样本明细，J K 上下移动，回车打开这只股票"/);
+    // 没给第一页：正在读取，导出按钮先不能点
+    const loading = html({ record: { run_id: "r1" } });
+    assert.match(squash(textOf(loading)), /正在读取样本明细…/);
+    assert.match(loading, /<button[^>]*disabled=""[^>]*>[\s\S]*?导出 CSV/);
+    // 这个去向下没有 / 一条都没有
+    assert.match(squash(textOf(html({ record: { run_id: "r1" }, first: samplePage([], { total_all: 9 }) }))), /这个去向下没有样本。/);
+    assert.match(squash(textOf(html({ record: { run_id: "r1" }, first: samplePage([]) }))), /没有进入每天前几只的样本。/);
 
-    const many = Array.from({ length: 120 }, (_, i) => i);
-    assert.deepEqual([m.pageOf(many, 1).rows.length, m.pageOf(many, 3).rows.length, m.pageOf(many, 3).from, m.pageOf(many, 3).to, m.pageOf(many, 3).pages], [50, 20, 101, 120, 3]);
-    assert.equal(m.pageOf(many, 99).page, 3);     // 越界落到最后一页
-    assert.equal(m.pageOf(many, 0).page, 1);
-    assert.deepEqual([m.pageOf([], 1).pages, m.pageOf([], 1).from, m.pageOf([], 1).to], [1, 0, 0]);
-
-    assert.equal(m.csvField('甲,乙'), '"甲,乙"');
-    assert.equal(m.csvField('他说"好"'), '"他说""好"""');
-    assert.equal(m.csvField("两\n行"), '"两\n行"');
-    assert.equal(m.csvField("=1+1"), "'=1+1");
-    assert.equal(m.csvField(null), "");
-    assert.equal(m.csvField(-2.98), "-2.98");
-    assert.equal(m.csvField("000001"), "000001");
-    const csv: string = m.samplesCsv([SAMPLES[0], SAMPLES[2], sample({ name: "ST 甲,乙", exit_reason: '止损 "7%"' })]);
-    assert.equal(csv.charCodeAt(0), 0xfeff);
-    const lines = csv.slice(1).split("\r\n");
-    assert.equal(lines[0], "事件日,代码,名称,去向,买入日,买入价,卖出日,卖出价,卖出原因,收益%,超额%,浮动收益%");
-    assert.equal(lines[1], "2026-09-01,600000,浦发银行,计入统计,2026-09-02,11.211,2026-09-03,10.889,断板卖出,-2.98,-3.35,");
-    // 持有中：收益列空着，浮动收益单独一列
-    assert.equal(lines[2], "2026-11-30,300750,宁德时代,还在持有，没有了结,2026-09-02,11.211,,,,,,3.21");
-    assert.equal(lines[3], '2026-09-01,600000,"ST 甲,乙",计入统计,2026-09-02,11.211,2026-09-03,10.889,"止损 ""7%""",-2.98,-3.35,');
-    assert.equal(lines.at(-1), "");
-    // 每个持有档各带一列：已了结给那一档的净收益，还在持有、除权剔除写状态，没买进的空着
-    const tiered = sample({ tiers: { 1: { status: "done", sell_date: "2026-09-03", sell_price: 10.889, exit_reason: "到期", return_pct: -2.98, excess_pct: -3.35, holding: false, float_return_pct: null },
-      5: { status: "holding", sell_date: null, sell_price: null, exit_reason: null, return_pct: null, excess_pct: null, holding: true, float_return_pct: 1.2 },
-      10: { status: "ex_right", sell_date: null, sell_price: null, exit_reason: "持有期跨除权且无法复权", return_pct: null, excess_pct: null, holding: false, float_return_pct: null } } });
-    assert.deepEqual([m.tierCell(tiered, 1), m.tierCell(tiered, 5), m.tierCell(tiered, 10), m.tierCell(tiered, 3), m.tierCell(sample({ tiers: {} }), 1)], [-2.98, "还在持有", "除权剔除", null, null]);
-    const wide = m.samplesCsv([tiered], [1, 5, 10]).slice(1).split("\r\n");
-    assert.match(wide[0], /浮动收益%,1 日档收益%,5 日档收益%,10 日档收益%$/);
-    assert.match(wide[1], /,-2\.98,还在持有,除权剔除$/);
-    assert.equal(m.csvFileName(record({ name: "二板/确认 A" })), "二板_确认_A_v3_20261203-190211-abc123.csv");
+    assert.deepEqual(ui.shownReturn(SAMPLES[0]), { value: -2.98, floating: false });
+    assert.deepEqual(ui.shownReturn(SAMPLES[2]), { value: 3.21, floating: true });
     assert.equal(m.backHref(record()), "/modes?view=tactics&tactic=t1");
+    // 筛选、排序、分页和 CSV 不在页面上再算一遍
+    for (const gone of ["selectSamples", "samplesCsv", "pageOf", "csvField", "statusCounts"]) assert.equal(m[gone], undefined, `${gone} 应该只在服务端`);
   });
 });
 

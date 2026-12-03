@@ -177,7 +177,7 @@ export function refChoices(tactics: readonly MyTactic[], presets: readonly Prese
 }
 
 export function refStateText(r: ModeRefInfo): { text: string; warn: boolean } {
-  if (r.state === "deleted") return { text: "战法已删除，模式跑不了", warn: true };
+  if (r.state === "deleted") return { text: r.in_trash ? "战法在回收区，恢复它才能跑" : "战法已删除，模式跑不了", warn: true };
   if (r.state === "missing_version") return { text: `没有 v${r.version} 这个版本`, warn: true };
   if (r.state === "disabled") return { text: "战法库里停用了，不参与", warn: true };
   if (r.state === "stale") return { text: `战法已有 v${r.latest_version}，模式还用 v${r.version}`, warn: true };
@@ -196,6 +196,7 @@ export function modeCells(run: ModeRunSummary | null, running = false): ModeCell
   const all = (value: string): ModeCell[] => NINE.map((label) => ({ label, value, muted: true }));
   if (running || run?.status === "running") return all("回测中");
   if (!run) return all("未回测");
+  if (run.status === "cancelled") return all("已取消");
   if (run.status !== "done" || !run.stats) return all("没跑成");
   const s = run.stats, c = run.capital;
   const miss = (v: number | null | undefined, text: string, tone?: string): Omit<ModeCell, "label"> => (v === null || v === undefined ? { value: "没算出来", muted: true } : { value: text, tone });
@@ -219,6 +220,7 @@ export function modeBrief(m: Pick<ModeView, "last_run" | "running">): { text: st
   const run = m.last_run;
   if (m.running || run?.status === "running") return { text: "回测中", winRate: null, ratio: null };
   if (!run) return { text: "未回测", winRate: null, ratio: null };
+  if (run.status === "cancelled") return { text: "上次已取消", winRate: null, ratio: null };
   if (run.status !== "done" || !run.stats) return { text: "上次没跑成", winRate: null, ratio: null };
   if (run.stats.n === 0) return { text: "没有成交", winRate: null, ratio: null };
   return { text: "", winRate: run.stats.win_rate === null ? null : fmtPct(run.stats.win_rate, 1), ratio: run.stats.profit_loss_ratio === null ? null : fmtNum(run.stats.profit_loss_ratio) };

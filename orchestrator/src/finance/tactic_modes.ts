@@ -719,7 +719,7 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
       }
       if (mismatch) {
         retried = true;
-        reset = { at: new Date().toISOString(), reason: "账本状态和现在的面板对不上，已从开始记账日重算" };
+        reset = { at: new Date().toISOString(), reason: "账本状态和现在的规则或面板对不上，已从开始记账日重算（预设战法、回测程序更新过，或回补了更早的行情，都会这样）" };
         cur = fresh();
         continue;
       }

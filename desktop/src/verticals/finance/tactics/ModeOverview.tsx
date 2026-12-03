@@ -2,14 +2,15 @@
  * 模式页上半：模式切换条、模式概览（操作、九格、资金曲线、已启用战法）和历史回测。纯展示，取数和动作在 ModesTab。
  * 统计只来自最近一次回测；没回测过、在跑、没跑成各写各的，不写成 0。
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { BookOpen, Pencil, Play, Plus, Settings2, Trash2 } from "lucide-react";
+import { BookOpen, Pencil, Play, Plus, Settings2, Trash2, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { isImeComposing } from "../../../core/lib/hotkeys";
+import { Floating } from "./Floating";
+import { When } from "./When";
 import {
-  fmtMoney, fmtNum, fmtPct, fmtWhen, rangeLabel, toneOf,
+  fmtMoney, fmtNum, fmtPct, localZone, rangeLabel, toneOf,
   type ModeBookSummary, type ModeRunRecord, type ModeRunSettings, type ModeRunSummary, type ModeView, type PanelStatus,
 } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
@@ -31,17 +32,10 @@ export function modeSettingsProblem(s: ModeRunSettings, cov: { first: string | n
 function Pop({ button, label, width = "24rem", align, children }: { button: (p: { open: boolean; toggle: () => void }) => ReactNode; label: string; width?: string; align?: "right"; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => { if (!anchor.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !isImeComposing(e)) setOpen(false); };
-    document.addEventListener("mousedown", away); window.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("mousedown", away); window.removeEventListener("keydown", esc); };
-  }, [open]);
   return (
     <span className="tc-pop-anchor" ref={anchor}>
       {button({ open, toggle: () => setOpen(!open) })}
-      {open && <div className="tc-pop" data-align={align} style={{ width: `min(${width}, 90vw)`, maxHeight: "none" }} role="dialog" aria-label={label}>{children(() => setOpen(false))}</div>}
+      <Floating open={open} anchor={anchor} onClose={() => setOpen(false)} label={label} width={width} align={align}>{children(() => setOpen(false))}</Floating>
     </span>
   );
 }
@@ -106,7 +100,7 @@ function RunLine({ run, current }: { run: ModeRunSummary; current: number }) {
   const s = run.stats, c = run.capital;
   return (
     <tr className="border-t border-line">
-      <td className="num py-1.5 pr-3 text-2">{fmtWhen(run.started_at)}</td>
+      <td className="num py-1.5 pr-3 text-2"><When iso={run.started_at} /></td>
       <td className="num py-1.5 pr-3 text-2">v{run.mode_version}{run.mode_version !== current && <span className="ml-1 text-micro text-3">旧版</span>}</td>
       <td className="num py-1.5 pr-3 text-2">{run.range ? `${run.range.start} 至 ${run.range.end}` : rangeLabel(run.settings.range)}</td>
       {run.status === "done" && s ? <>
@@ -114,7 +108,7 @@ function RunLine({ run, current }: { run: ModeRunSummary; current: number }) {
         <td className="num py-1.5 pr-3 text-right text-1">{s.n ? fmtPct(s.win_rate, 1) : "没有成交"}</td>
         <td className={cn("num py-1.5 pr-3 text-right", toneOf(c?.total_return_pct))}>{fmtPct(c?.total_return_pct, 2, true)}</td>
         <td className="num py-1.5 pr-3 text-right text-2">{c?.max_drawdown_pct === null || c?.max_drawdown_pct === undefined ? "—" : fmtPct(c.max_drawdown_pct)}</td>
-      </> : <td colSpan={4} className="py-1.5 pr-3 text-3">{run.status === "running" ? "回测中" : run.status === "refused" ? `没跑成：${run.refused?.reason ?? ""}` : `出错：${run.error ?? ""}`}</td>}
+      </> : <td colSpan={4} className="py-1.5 pr-3 text-3">{run.status === "running" ? "回测中" : run.status === "cancelled" ? "已取消，没有统计" : run.status === "refused" ? `没跑成：${run.refused?.reason ?? ""}` : `出错：${run.error ?? ""}`}</td>}
       <td className="py-1.5 text-right"><Link className="text-caption text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={`/modes/mode-report/${encodeURIComponent(run.run_id)}`}>报告</Link></td>
     </tr>
   );
@@ -133,8 +127,14 @@ export interface ModeOverviewProps {
   historyError?: string;
   onSettings: (s: ModeRunSettings) => void;
   onRun: () => void;
+  /** 取消正在跑的这次回测 */
+  onCancel?: () => void;
+  cancelling?: boolean;
   onEdit: () => void;
+  /** 删除 = 移进回收区 */
   onDelete: () => void;
+  /** 回收区留几天 */
+  trashDays?: number;
   onHistory: () => void;
   onBook: (req: { enabled: false } | { enabled: true; start: string; capital: number }) => void;
 }
@@ -178,6 +178,7 @@ export function ModeOverview(p: ModeOverviewProps) {
             </Pop>
             <Button size="sm" icon={<Pencil />} disabled={p.busy} onClick={p.onEdit}>编辑</Button>
             <Button size="sm" variant="primary" icon={<Play />} loading={running} disabled={!!problem || p.busy || broken} title={broken ? "模式里有战法已经删了，先改好" : problem ?? undefined} onClick={p.onRun}>{running ? "回测中" : "回测"}</Button>
+            {running && p.onCancel && <Button size="sm" variant="ghost" icon={<X />} loading={p.cancelling} disabled={p.cancelling} title="停掉这次回测；不留半截的统计" onClick={p.onCancel}>取消</Button>}
           </div>
         </div>
         {p.notice && <div className="mt-2 text-caption text-2">{p.notice}</div>}
@@ -193,7 +194,7 @@ export function ModeOverview(p: ModeOverviewProps) {
         </dl>
         <div className="mt-2 space-y-1 text-caption text-3">
           {last?.status === "done" && <p className="num">
-            {fmtWhen(last.started_at)} 回测 · v{last.mode_version} · {last.range ? `${last.range.start} 至 ${last.range.end}` : rangeLabel(last.settings.range)}
+            <When iso={last.started_at} zone /> 回测 · v{last.mode_version} · {last.range ? `${last.range.start} 至 ${last.range.end}` : rangeLabel(last.settings.range)}
             {last.trading_days !== null && ` · ${last.trading_days} 个交易日`}
           </p>}
           {last?.status === "done" && last.stats && last.stats.n > 0 && last.stats.low_sample && <Notice>{last.stats.low_sample_reason ?? "样本不足 20 笔，均值类读数不显示。"}</Notice>}
@@ -201,6 +202,7 @@ export function ModeOverview(p: ModeOverviewProps) {
           {last?.status === "done" && last.notes.map((n) => <Notice key={n}>{n}</Notice>)}
           {last?.status === "refused" && last.refused && <Notice>上次没跑成：{last.refused.reason}{last.refused.remedy && <span className="text-3">（{last.refused.remedy}）</span>}</Notice>}
           {last?.status === "failed" && <Notice tone="error">上次回测出错：{last.error ?? "原因不明"}</Notice>}
+          {last?.status === "cancelled" && !running && <p>上次回测取消了，没有统计。点「回测」重新跑一次。</p>}
           {!last && !running && <p>还没回测过。点「回测」按下面的设置跑一次。</p>}
         </div>
 
@@ -208,8 +210,8 @@ export function ModeOverview(p: ModeOverviewProps) {
           <span className="num text-caption text-2">{settingsBrief(settings)} · 初始资金 {fmtMoney(settings.capital)}</span>
           {problem ? <Notice tone="error" as="span" className="text-caption text-2">{problem}</Notice> : rangeNote(settings.range, cov) && <span className="text-caption text-warn">{rangeNote(settings.range, cov)}</span>}
           <span className="ml-auto">
-            {asking ? <span className="inline-flex flex-wrap items-center gap-1.5 text-caption text-1" role="alert">删掉这个模式？回测记录和账本一起删。
-              <Button size="sm" variant="danger" icon={<Trash2 />} disabled={p.busy} onClick={() => { setAsking(false); p.onDelete(); }}>删掉</Button>
+            {asking ? <span className="inline-flex flex-wrap items-center gap-1.5 text-caption text-1" role="alert">把这个模式移进回收区？{p.trashDays ?? 30} 天内可恢复，回测记录和账本跟着走，到期一起清理{book?.enabled ? "；记账先停，恢复后接着记" : ""}。
+              <Button size="sm" variant="danger" icon={<Trash2 />} disabled={p.busy} onClick={() => { setAsking(false); p.onDelete(); }}>删除</Button>
               <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>不删</Button></span>
               : <button type="button" className="text-caption text-3 underline-offset-2 hover:text-1 hover:underline" disabled={p.busy} onClick={() => setAsking(true)}>删除模式</button>}
           </span>
@@ -220,7 +222,7 @@ export function ModeOverview(p: ModeOverviewProps) {
         <Panel title="历史回测" meta={<span className="num">{p.history.length} 次 · 每个模式留最近 20 次</span>}>
           {p.historyError ? <Notice tone="error">{p.historyError}</Notice> : p.history.length ? (
             <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-left text-caption">
-              <thead><tr className="text-micro text-3"><th className="py-1 pr-3 font-normal">时间</th><th className="py-1 pr-3 font-normal">版本</th><th className="py-1 pr-3 font-normal">区间</th><th className="py-1 pr-3 text-right font-normal">笔数</th><th className="py-1 pr-3 text-right font-normal">胜率</th><th className="py-1 pr-3 text-right font-normal">累计收益</th><th className="py-1 pr-3 text-right font-normal">最大回撤</th><th /></tr></thead>
+              <thead><tr className="text-micro text-3"><th className="py-1 pr-3 font-normal" title="回测是几点跑的，按这台电脑的时区">时间（<span className="num">{localZone()}</span>）</th><th className="py-1 pr-3 font-normal">版本</th><th className="py-1 pr-3 font-normal" title="交易日，北京时间">区间（交易日）</th><th className="py-1 pr-3 text-right font-normal">笔数</th><th className="py-1 pr-3 text-right font-normal">胜率</th><th className="py-1 pr-3 text-right font-normal">累计收益</th><th className="py-1 pr-3 text-right font-normal">最大回撤</th><th /></tr></thead>
               <tbody>{p.history.map((r) => <RunLine key={r.run_id} run={r} current={mode.version} />)}</tbody>
             </table></div>
           ) : <p className="text-caption text-3">还没有回测记录。</p>}
@@ -228,7 +230,7 @@ export function ModeOverview(p: ModeOverviewProps) {
       )}
 
       <div className="grid min-w-0 gap-2 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <Panel title="资金曲线" meta={report ? <span className="num">{report.header.range.start} 至 {report.header.range.end} · 绿色一段是最大回撤 · 下方是每天的仓位</span> : undefined}>
+        <Panel title="资金曲线" meta={report ? <span className="num">{report.header.range.start} 至 {report.header.range.end}（交易日）· 最大回撤的起止、峰值和谷值标在图上</span> : undefined}>
           {report ? <>
             <EquityCurve curve={report.curve} drawdown={report.capital.max_drawdown} initial={report.capital.initial} />
             <p className="num mt-1 text-caption text-3">
@@ -236,7 +238,7 @@ export function ModeOverview(p: ModeOverviewProps) {
               {report.capital.max_drawdown.peak_date && <>（{report.capital.max_drawdown.peak_date} 至 {report.capital.max_drawdown.trough_date}，{report.capital.max_drawdown.recovered_date ? `${report.capital.max_drawdown.recovered_date} 修复` : report.capital.max_drawdown.note ?? "还没修复"}）</>}
               {" · "}空仓日占 {fmtPct(report.capital.flat_days_pct, 1)}
             </p>
-          </> : <p className="text-caption text-3">{p.recordError ? `回测记录没读到：${p.recordError}` : running ? "回测中，跑完这里画资金曲线。" : !last ? "回测之后这里画资金曲线。" : last.status !== "done" ? "上次回测没跑成，没有资金曲线。" : "正在读取…"}</p>}
+          </> : <p className="text-caption text-3">{p.recordError ? `回测记录没读到：${p.recordError}` : running ? "回测中，跑完这里画资金曲线。" : !last ? "回测之后这里画资金曲线。" : last.status === "cancelled" ? "上次回测取消了，没有资金曲线。" : last.status !== "done" ? "上次回测没跑成，没有资金曲线。" : "正在读取…"}</p>}
         </Panel>
         <StrategyTable mode={mode} record={report ? p.record : null} />
       </div>

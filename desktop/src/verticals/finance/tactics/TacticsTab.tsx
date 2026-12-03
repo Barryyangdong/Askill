@@ -55,6 +55,7 @@ export function TacticsTab() {
   const [version, setVersion] = useState<{ id: string; v: number } | null>(null);
   const [polling, setPolling] = useState<string[]>([]);
   const [panelRefused, setPanelRefused] = useState<{ reason: string; remedy: string } | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
@@ -123,6 +124,17 @@ export function TacticsTab() {
       await load();
     } catch (e) { setError(e instanceof Error ? e.message : "回测没开始"); }
   };
+  // 取消正在跑的这次：服务端停掉进程、把记录写成「已取消」，不留半截统计
+  const cancelRun = async () => {
+    if (!target || !selected) return;
+    const last = target.kind === "mine" ? target.tactic.last_run : target.preset.last_run;
+    const runId = view.running.find((r) => (r.owner.kind === "tactic" ? "mine" : "preset") === selected.kind && r.owner.id === selected.id)?.run_id ?? (last?.status === "running" ? last.run_id : null);
+    if (!runId) return;
+    setCancelling(true); setError("");
+    try { const r = await tacticsApi.runCancel(runId); if (alive.current) { setView(r.view); setHistory(null); } }
+    catch (e) { if (alive.current) setError(`没取消成：${e instanceof Error ? e.message : "原因不明"}`); }
+    finally { if (alive.current) setCancelling(false); }
+  };
   const toggleHistory = async () => {
     if (!target) return;
     if (history?.key === ownerKey) { setHistory(null); return; }
@@ -159,14 +171,16 @@ export function TacticsTab() {
           onNew={() => setEditing({ id: null, version: 0, initial: emptyTactic(), title: "新增战法" })}
           onMove={move} onReorder={(ids) => void act(() => tacticsApi.reorder(ids))}
           onToggle={(id, enabled) => void act(() => tacticsApi.toggle(id, enabled))}
-          onDelete={(id) => void act(() => tacticsApi.remove(id)).then((r) => { if (r) patch({ tactic: null }); })} />
+          onDelete={(id) => void act(() => tacticsApi.remove(id)).then((r) => { if (r) patch({ tactic: null }); })}
+          onRestore={(id) => void act(() => tacticsApi.restore(id)).then((r) => { if (r) patch({ tactic: id, preset: null, lib: "mine" }); })}
+          onPurge={(id) => void act(() => tacticsApi.purge(id))} />
         {target ? (
           <TacticDetail target={target} view={view} settings={settings} running={isRunning} busy={busy}
             notice={target.kind === "mine" && notice?.id === target.tactic.id ? notice.node : undefined}
             history={history?.key === ownerKey ? history.runs : null} historyError={history?.key === ownerKey ? history.error : undefined}
             version={target.kind === "mine" && version?.id === target.tactic.id ? version.v : undefined}
             onVersion={(v) => target.kind === "mine" && setVersion({ id: target.tactic.id, v })}
-            onSettings={setSettings} onRun={() => void startRun()}
+            onSettings={setSettings} onRun={() => void startRun()} onCancel={() => void cancelRun()} cancelling={cancelling}
             onEdit={() => { if (target.kind === "mine") { const latest = target.tactic.versions.at(-1)!; setEditing({ id: target.tactic.id, version: target.tactic.version, initial: latest.tactic, title: `编辑 · ${target.tactic.name}` }); } }}
             onClone={() => { if (target.kind === "preset") void act(() => tacticsApi.clonePreset(target.preset.id)).then((r) => { if (r) { setNotice({ id: r.id, node: <Notice role="status">已另存为我的战法，可以改了。</Notice> }); patch({ tactic: r.id, preset: null, lib: "mine" }); } }); }}
             onToggle={(enabled) => { if (target.kind === "mine") void act(() => tacticsApi.toggle(target.tactic.id, enabled)); }}
