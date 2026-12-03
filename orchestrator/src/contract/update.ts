@@ -41,18 +41,18 @@ export const UpdateRequest = z.object({
 });
 export type UpdateRequest = z.infer<typeof UpdateRequest>;
 
-/** POST /update {action: apply | apply_status} 的响应;没跑过时是 {state: "idle"} */
-export const UpdateApplyJob = z.union([
-  z.object({ state: z.literal("idle") }),
-  z.object({
-    state: z.enum(["running", "done", "failed"]),
-    step: z.string(),
-    from: z.string(),
-    to: z.string(),
-    /** done 时:auto = 启动器马上用新代码重启;manual = 请用户自己重启 */
-    restart: z.enum(["auto", "manual"]).optional(),
-    code: z.string().optional(),
-    detail: z.string().optional(),
-  }),
-]);
+/**
+ * POST /update {action: apply | apply_status} 的响应。
+ * 没跑过时只有 {state: "idle"};running / done / failed 时 step、from、to 必有(见 update_apply.ts 的 ApplyJob)。
+ */
+export const UpdateApplyJob = z.object({
+  state: z.enum(["idle", "running", "done", "failed"]),
+  step: z.string().optional(),
+  from: z.string().optional(),
+  to: z.string().optional(),
+  /** done 时:auto = 启动器马上用新代码重启;manual = 请用户自己重启 */
+  restart: z.enum(["auto", "manual"]).optional(),
+  code: z.string().optional(),
+  detail: z.string().optional(),
+});
 export type UpdateApplyJob = z.infer<typeof UpdateApplyJob>;

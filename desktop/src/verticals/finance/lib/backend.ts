@@ -30,6 +30,11 @@ import type { JournalView } from "./journal.ts";
 import type { VaImportInfo, VaImportPreview, VaImportResult } from "./vaImport.ts";
 import type { ReportSource, ToolReceipt } from "./chatSources.ts";
 import type { UpdateActionName, UpdateApplyJob, UpdateInfo } from "./update.ts";
+// 请求 / 响应形状与后端共用一份 zod 契约(只 import type,页面包里没有 zod)。新接口照这个写法接:见 orchestrator/src/contract/common.ts
+import type { Health } from "../../../../../orchestrator/src/contract/common.ts";
+import type { CodeBuddyConnectJob, CodeBuddyConnectRequest, CodeBuddyPathRequest, LocalAgentStatus, WorkBuddyHandoffState } from "../../../../../orchestrator/src/contract/local_agents.ts";
+import type { ShortlineAiCancelRequest, ShortlineAiStartRequest, ShortlineViewQuery, ShortlineIntradayCaptureRequest, ShortlineViewId, ShortlineVerifySaveRequest, ShortlineWatchPollRequest } from "../../../../../orchestrator/src/finance/contract/shortline.ts";
+export type { CodeBuddyConnectJob, LocalAgentStatus, ShortlineViewId };
 
 export class ApiError extends Error {
   readonly status: number;
@@ -278,7 +283,6 @@ async function ensureSelectedLocalAgentReady(llm: unknown, signal?: AbortSignal)
   throw new ApiError(message, 409, code);
 }
 
-export type ShortlineViewId = "shortline_history" | "shortline_limit_trend" | "review_board_metrics" | "review_dragon" | "review_dragon_trend" | "review_sentiment_rhythm" | "shortline_verify" | "shortline_samples" | "shortline_structure" | "shortline_weekly" | "shortline_review" | "shortline_weekly_review";
 
 /** AI 复盘 / AI 周报开工:先确认选中的本地订阅能用,再带上 AI 配置发给后端 */
 async function startShortlineAi<T>(view: "shortline_review" | "shortline_weekly_review", date: string, signal?: AbortSignal): Promise<T> {
@@ -287,7 +291,7 @@ async function startShortlineAi<T>(view: "shortline_review" | "shortline_weekly_
   signal?.throwIfAborted();
   return await call<T>(`/view/${view}`, {
     method: "POST", signal,
-    body: JSON.stringify({ action: "start", date, ai: aiSourceName(String((runtime.llm as { provider?: unknown } | null)?.provider ?? "")), llm: runtime.llm, executionMode: runtime.executionMode }),
+    body: JSON.stringify({ action: "start", date, ai: aiSourceName(String((runtime.llm as { provider?: unknown } | null)?.provider ?? "")), llm: runtime.llm, executionMode: runtime.executionMode } satisfies ShortlineAiStartRequest),
   });
 }
 
@@ -303,7 +307,7 @@ export const backend = {
     return call<ImportResult>("/import", { method: "POST", signal,
       body: JSON.stringify({ kind: "position", files, llm: runtime.llm, executionMode: runtime.executionMode }) });
   },
-  health: () => call<{ ok: boolean; version: string }>("/health"),
+  health: () => call<Health>("/health"),
   product: () => call<ProductInfo>("/product"),
   /** 新版提示:到点了后端才去 GitHub 查(每天一次,没查成隔一小时再试);关掉后不联网 */
   update: () => call<UpdateInfo>("/update"),
@@ -313,17 +317,17 @@ export const backend = {
     method: "POST", body: JSON.stringify(version === undefined ? { action } : { action, version }),
   }),
   claimWorkBuddySetup: (id: string, signal: AbortSignal) =>
-    call<{ state: "waiting" | "verified" | "expired" | "failed" }>("/local-agents/codebuddy/handoff", {
+    call<WorkBuddyHandoffState>("/local-agents/codebuddy/handoff", {
       method: "POST", body: JSON.stringify({ action: "claim", id }), signal,
     }),
   /** 页面上的「一键授权接入」WorkBuddy：start / status / cancel。授权页由官方命令行自己打开，这里只看进度 */
-  codeBuddyConnect: (body: { action: "start"; site?: "cn" | "international"; allow_install?: boolean } | { action: "status" | "cancel"; id: string }, signal?: AbortSignal) =>
+  codeBuddyConnect: (body: CodeBuddyConnectRequest, signal?: AbortSignal) =>
     call<CodeBuddyConnectJob>("/local-agents/codebuddy/connect", { method: "POST", body: JSON.stringify(body), signal }),
   localAgents: (provider?: LocalAgentStatus["provider"]) =>
     call<LocalAgentStatus[]>(provider ? `/local-agents?provider=${encodeURIComponent(provider)}` : "/local-agents"),
   /** WorkBuddy 装在自动检测找不到的位置时手动指定(#50);null = 恢复自动检测。返回重新检测后的状态 */
   setCodeBuddyPath: (path: string | null) => call<LocalAgentStatus>("/local-agents/codebuddy/path", {
-    method: "POST", body: JSON.stringify({ path }),
+    method: "POST", body: JSON.stringify({ path } satisfies CodeBuddyPathRequest),
   }),
   /** SEC 联系方式(选填):只回来源和打码后的样子 */
   secContact: () => call<SecContactStatus>("/settings/sec-contact"),
@@ -438,7 +442,7 @@ export const backend = {
    * 短线(Vibe AStock)的五个视图:情绪历史 / 明日验证 / 涨停样本统计 / 结构变化 / 近 5 天。
    * 结果的类型在 `shortline/viewTypes.ts`;后端见 orchestrator/src/finance/shortline/。
    */
-  shortlineView: <T>(id: ShortlineViewId, query: { date: string; days?: number; refresh?: boolean }, signal?: AbortSignal) => {
+  shortlineView: <T>(id: ShortlineViewId, query: ShortlineViewQuery, signal?: AbortSignal) => {
     const qs = new URLSearchParams({ date: query.date });
     if (query.days !== undefined) qs.set("days", String(query.days));
     if (query.refresh) qs.set("refresh", "1");
@@ -446,30 +450,30 @@ export const backend = {
   },
   /** 明日验证:整晚的条件一起替换(没变的条目不重写) */
   shortlineVerifySave: (date: string, items: { metric: string; direction: string; reason: string }[]) =>
-    call<{ date: string; items: unknown[] }>("/view/shortline_verify", { method: "POST", body: JSON.stringify({ action: "save", date, items }) }),
+    call<{ date: string; items: unknown[] }>("/view/shortline_verify", { method: "POST", body: JSON.stringify({ action: "save", date, items } satisfies ShortlineVerifySaveRequest) }),
   /**
    * AI 复盘:开工后在后台一段段写(切走页面不打断),进度按日期查 `shortlineView("shortline_review")`。
    * 返回的是这次复盘当时的状态(类型见 shortline/viewTypes.ts 的 ReviewRun)。
    */
   shortlineReviewStart: <T>(date: string, signal?: AbortSignal) => startShortlineAi<T>("shortline_review", date, signal),
   shortlineReviewCancel: <T>(id: string) =>
-    call<T>("/view/shortline_review", { method: "POST", body: JSON.stringify({ action: "cancel", id }) }),
+    call<T>("/view/shortline_review", { method: "POST", body: JSON.stringify({ action: "cancel", id } satisfies ShortlineAiCancelRequest) }),
   /** AI 周报:写 date 所在那一周(周一起、到 date 为止);和 AI 复盘一样在后台写,进度按日期查 `shortlineView("shortline_weekly_review")` */
   shortlineWeeklyReviewStart: <T>(date: string, signal?: AbortSignal) => startShortlineAi<T>("shortline_weekly_review", date, signal),
   shortlineWeeklyReviewCancel: <T>(id: string) =>
-    call<T>("/view/shortline_weekly_review", { method: "POST", body: JSON.stringify({ action: "cancel", id }) }),
+    call<T>("/view/shortline_weekly_review", { method: "POST", body: JSON.stringify({ action: "cancel", id } satisfies ShortlineAiCancelRequest) }),
   /**
    * 盯盘 · 实时动态:页面开着时每隔几秒问一次,后台取行情、判断异动(几个窗口共用一份,不会重复报)。
    * 下一次隔多久听后端回的 `poll_ms`。类型见 shortline/watchTypes.ts。
    */
   shortlineWatchPoll: <T>(signal?: AbortSignal, snapshot = false) =>
-    call<T>("/view/shortline_watch", { method: "POST", signal, body: JSON.stringify({ action: "poll", ...(snapshot ? { snapshot: true } : {}) }) }),
+    call<T>("/view/shortline_watch", { method: "POST", signal, body: JSON.stringify({ action: "poll", ...(snapshot ? { snapshot: true as const } : {}) } satisfies ShortlineWatchPollRequest) }),
   /** 盯盘 · 竞价与盘中路径:某天的时点快照、09:25 竞价、昨晚验证条件的盘中读数(不给日期 = 今天) */
   shortlineIntraday: <T>(date: string | null, signal?: AbortSignal) =>
     call<T>(`/view/shortline_intraday${date ? `?date=${encodeURIComponent(date)}` : ""}`, { signal }),
   /** 在时点窗口里手动存一张快照(窗口外后端会说哪几个时间能存) */
   shortlineIntradayCapture: <T>() =>
-    call<T>("/view/shortline_intraday", { method: "POST", body: JSON.stringify({ action: "capture" }) }),
+    call<T>("/view/shortline_intraday", { method: "POST", body: JSON.stringify({ action: "capture" } satisfies ShortlineIntradayCaptureRequest) }),
 
   /**
    * 交易日志(个人交易数据,不进 AI):主视图一次给全(流水切成的交易、分组、风险与纪律、复查清单、模式卡、设置),
@@ -811,37 +815,6 @@ export interface SecContactStatus {
   masked: string | null;
   /** 格式对不对(环境变量是部署者自己写的,可能不对) */
   valid: boolean;
-}
-
-export interface CodeBuddyConnectJob {
-  id: string;
-  state: "running" | "done" | "failed" | "cancelled";
-  message: string;
-  code?: string;
-  detail?: string;
-  /** 正在等用户在官方授权页扫码确认时为 "authorize" */
-  stage?: "authorize";
-  /** 扫码还剩多少毫秒（服务按授权等待上限算好）；只在 stage 为 authorize 时给 */
-  authRemainingMs?: number;
-}
-
-export interface LocalAgentStatus {
-  provider: "cli-codex" | "cli-claude" | "cli-codebuddy";
-  name: "Codex" | "Claude Code" | "WorkBuddy / CodeBuddy";
-  installed: boolean;
-  authenticated: boolean;
-  available: boolean;
-  version: string | null;
-  status: "ready" | "not_installed" | "not_authenticated" | "probe_failed";
-  detail: string;
-  /** 用的是桌面版自带的命令行，还是使用者自己装的独立命令行(只有 WorkBuddy / CodeBuddy 有) */
-  cli_kind?: "bundled" | "standalone";
-  /** desktop_only：桌面版登录了，但内置命令行对外没有授权；status 仍是 not_authenticated */
-  login_scope?: "desktop_only";
-  /** 正在用设置页里手动指定的位置(只有 WorkBuddy / CodeBuddy 有) */
-  custom_path?: boolean;
-  /** 存着一个手动指定的位置(哪怕已经找不到了):据此给出「恢复自动检测」 */
-  saved_path?: boolean;
 }
 
 /** 一段产出里数字的着落。三档分开报 —— 混成一个数等于什么都没说 */
