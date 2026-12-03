@@ -20,7 +20,7 @@ const fields: Record<string,Record<string,Validator>> = {
  '/backtest':{job:identity,mode:identity,version:positive,pattern:identity},
  '/tasks':{job:identity}, '/debate':{job:identity},
  '/settings':{section:choice('notifications','data','ai')},
- '/research':{tab:identity,run:identity}, '/my-stocks':{tab:choice('watch','hold')},
+ '/research':{tab:identity,run:identity}, '/my-stocks':{tab:choice('all','watch','hold'),entry:choice('1')},
  '/my-reports':{report:identity,page:positive,run:identity}, '/notes':{id:identity,q:text,filter:identity},
 };
 function calendarIdentity(source:URLSearchParams, target:URLSearchParams) {

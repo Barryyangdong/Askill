@@ -233,6 +233,8 @@ export interface PortfolioData {
   migration_error: string | null;
   /** 各币种持有中、但没取到行情的只数:它们不在市值 / 成本合计里 */
   unquoted: { currency: CurrencyCode; count: number }[];
+  /** 整批行情没取到时的原因(各只现价都会是 null);取到了是 null。可缺省:旧数据没有这一项 */
+  quote_error?: string | null;
   /** 旧版「清仓记录」(流水之前手记的),只读 + 可删 */
   legacy_closed: ClosedPosition[];
   legacy_closed_invalid: number;
@@ -561,8 +563,9 @@ async function portfolioOf(method: CostMethod = "average", refresh = false): Pro
 
 async function assemble(view: HoldingsView, migration: MigrationResult | null, refresh: boolean, migrationError: string | null = null): Promise<PortfolioData> {
   const codes = view.holdings.map((h) => h.symbol);
+  let quoteError: string | null = null;
   const [quotes, fxRes, led] = await Promise.all([
-    codes.length ? quoteMap(codes, refresh).catch(() => ({}) as Record<string, Quote>) : Promise.resolve({} as Record<string, Quote>),
+    codes.length ? quoteMap(codes, refresh).catch((e: unknown) => { quoteError = `行情没取到:${e instanceof Error && e.message ? e.message : "接口没响应"}`; return {} as Record<string, Quote>; }) : Promise.resolve({} as Record<string, Quote>),
     view.holdings.some((h) => currencyOfSymbol(h.symbol) !== "CNY") ? backend.fetch("fx_rates", { refresh }).catch(() => null) : Promise.resolve(null),
     backend.ledger(),
   ]);
@@ -650,6 +653,7 @@ async function assemble(view: HoldingsView, migration: MigrationResult | null, r
     migration,
     migration_error: migrationError,
     unquoted: [...unquoted].map(([currency, count]) => ({ currency, count })),
+    quote_error: quoteError,
     legacy_closed: legacyClosed,
     legacy_closed_invalid: closedRecords.length - legacyClosed.length,
     legacy_realized_totals: [...legacyRealized].map(([currency, pnl]) => ({ currency, pnl: round2(pnl)! })),
