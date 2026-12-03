@@ -115,7 +115,7 @@ export function Candidates() {
 
   return <div>
     <PageHeader title="候选池"
-      subtitle="逐项核对 · 不排名" description="在自选、持仓或某个指数的成分股里,按你设的条件逐只核对:每一条都写明满足、不满足还是缺数据。只排除、不排名,不打分、不给买卖建议。"
+      subtitle="逐项核对 · 不排名" description="在自选、持仓或某个指数的成分股里，按你设的条件逐只核对：每一条都写明满足、不满足还是缺数据。只排除、不排名，不打分、不给买卖建议。"
       actions={data ? <button type="button" onClick={() => void run(true)} disabled={loading} className={BTN}><RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />{loading ? "取数中…" : "重新取行情"}</button> : undefined} />
 
     <GlassCard className="mb-5">
@@ -142,7 +142,7 @@ export function Candidates() {
               {UNIVERSES.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
             </select>
           </FormField>
-          <FormActions><ContextHelp label="范围口径">指数成分取自中证 / 国证指数官网的成分文件;自选和持仓只核对 A 股。</ContextHelp></FormActions>
+          <FormActions><ContextHelp label="范围口径">指数成分取自中证 / 国证指数官网的成分文件；自选和持仓只核对 A 股。</ContextHelp></FormActions>
         </FormToolbar>
 
         <div className="grid gap-x-5 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -160,18 +160,18 @@ export function Candidates() {
 
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
           <label className="inline-flex items-center gap-2"><input type="checkbox" checked={form.excludeSt} onChange={(e) => update({ ...form, excludeSt: e.target.checked })} />排除 ST / *ST / 退市整理</label>
-          <label className="inline-flex items-center gap-2"><input type="checkbox" checked={form.excludeHalted} onChange={(e) => update({ ...form, excludeHalted: e.target.checked })} />排除当天没有成交的(停牌)</label>
+          <label className="inline-flex items-center gap-2"><input type="checkbox" checked={form.excludeHalted} onChange={(e) => update({ ...form, excludeHalted: e.target.checked })} />排除当天没有成交的（停牌）</label>
           <button type="submit" disabled={loading}
             className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-selected px-4 py-2 text-sm font-medium text-1 ring-1 ring-primary/30 hover:bg-layer disabled:opacity-50">
             <Filter className="h-4 w-4" />{loading ? "核对中…" : "开始核对"}
           </button>
         </div>
-        <ContextHelp label="筛选口径">两头都可以只填一头;区间包含边界。没取到的值单独算「缺数据」,既不算满足也不算不满足。</ContextHelp>
+        <ContextHelp label="筛选口径">两头都可以只填一头；区间包含边界。没取到的值单独算「缺数据」，既不算满足也不算不满足。</ContextHelp>
       </form>
     </GlassCard>
 
     {error && <p role="alert" className="mb-4 text-xs alert-error">{error}</p>}
-    {loading && !data && <p role="status" className="mb-4 text-sm text-muted-foreground">正在取数…指数成分股要分批取行情,第一次可能要十几秒到半分钟。</p>}
+    {loading && !data && <p role="status" className="mb-4 text-sm text-muted-foreground">正在取数…指数成分股要分批取行情，第一次可能要十几秒到半分钟。</p>}
 
     {data && <div className="space-y-5">
       <GlassCard>
@@ -182,16 +182,16 @@ export function Candidates() {
           </button>)}
         </div>
         <p className="mb-1 text-xs text-muted-foreground">
-          {data.universe.label} 共 {data.universe.size} 只{data.universe.as_of ? `(成分文件日期 ${data.universe.as_of},${data.universe.source})` : `(${data.universe.source})`}
-          {data.universe.size > 0 && <>{" · "}行情:{data.quotes.source}{data.quotes.fetched_at ? `,取于 ${shortTime(data.quotes.fetched_at)}(北京时间)${data.quotes.cached ? ",用的是缓存" : ""}` : ",这次没取到"}</>}
+          {data.universe.label} 共 {data.universe.size} 只{data.universe.as_of ? `（成分文件日期 ${data.universe.as_of}，${data.universe.source}）` : `（${data.universe.source}）`}
+          {data.universe.size > 0 && <>{" · "}行情：{data.quotes.source}{data.quotes.fetched_at ? `，取于 ${shortTime(data.quotes.fetched_at)}（北京时间）${data.quotes.cached ? "，用的是缓存" : ""}` : "，这次没取到"}</>}
         </p>
-        <p className="mb-4 text-xs text-muted-foreground">按代码排列,不排名。「全部满足」只说明过了你设的这几条,不是选股结论。</p>
+        <p className="mb-4 text-xs text-muted-foreground">按代码排列，不排名。「全部满足」只说明过了你设的这几条，不是选股结论。</p>
 
         {rows.length === 0
           ? <p className="py-6 text-center text-sm text-muted-foreground">
             {data.universe.size > 0 ? "这一组没有。" : `${data.universe.label}里没有可以核对的 A 股。`}
             {data.universe.size === 0 && LEDGER_LINK[data.universe.id] && <>可以先去 <Link to={LEDGER_LINK[data.universe.id]!.to} className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">{LEDGER_LINK[data.universe.id]!.label}</Link> 加几只。</>}
-            {data.gaps.length ? "下面有没取到的,请一并看。" : ""}
+            {data.gaps.length ? "下面有没取到的，请一并看。" : ""}
           </p>
           : <div className="-mx-2 overflow-x-auto">
             <table className="w-full min-w-max border-collapse text-sm">
@@ -214,7 +214,7 @@ export function Candidates() {
             </table>
           </div>}
         {rows.length > shown.length && <div className="mt-3 text-center">
-          <button type="button" onClick={() => setShownCount((n) => n + PAGE_SIZE)} className={BTN}>再显示 {Math.min(PAGE_SIZE, rows.length - shown.length)} 只(这一组共 {rows.length} 只)</button>
+          <button type="button" onClick={() => setShownCount((n) => n + PAGE_SIZE)} className={BTN}>再显示 {Math.min(PAGE_SIZE, rows.length - shown.length)} 只（这一组共 {rows.length} 只）</button>
         </div>}
       </GlassCard>
 
@@ -232,8 +232,8 @@ export function Candidates() {
       </GlassCard>
 
       {data.gaps.length > 0 && <GlassCard>
-        <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold"><SearchX className="h-4 w-4 text-muted-foreground" />没取到的({data.gaps.length})</h2>
-        <p className="mb-2 text-micro text-muted-foreground">没取到的不算「不满足」,也不代表真的不符合。</p>
+        <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold"><SearchX className="h-4 w-4 text-muted-foreground" />没取到的（{data.gaps.length}）</h2>
+        <p className="mb-2 text-micro text-muted-foreground">没取到的不算「不满足」，也不代表真的不符合。</p>
         <ul className="space-y-1 text-xs text-muted-foreground">{data.gaps.map((g) => <li key={g}>{g}</li>)}</ul>
       </GlassCard>}
     </div>}

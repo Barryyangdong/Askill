@@ -9,7 +9,7 @@ import { BlockHead, Pending, fmt } from "./common";
 
 function LianbanRows({ short: S, lianban }: { short: ShortTerm; lianban: ShortTerm["stocks"] }) {
   return <>
-    <p className="mb-1.5 text-micro text-3">价格与成交额是业务日那天的 · 题材是同花顺的市场叙事,不是核验过的因果 · 非推荐 / 非预测{S.dates.zt ? ` · ${S.dates.zt}` : ""}</p>
+    <p className="mb-1.5 text-micro text-3">价格与成交额是业务日那天的 · 题材是同花顺的市场叙事，不是核验过的因果 · 非推荐 / 非预测{S.dates.zt ? ` · ${S.dates.zt}` : ""}</p>
     <div className="overflow-x-auto">
       <table className="data-table review-stock-table w-full text-body">
         <thead>
@@ -65,7 +65,7 @@ export function DragonSummary({ dragon: D, page, done }: { dragon: Dragon | null
   return (<>
     <BlockHead title="龙虎榜净买卖摘要" page={page} id="dragon" date={D?.date ?? null}
       extra={D && <span className="num text-caption text-3">{D.stocks} 只上榜</span>} />
-    {!D ? <Pending page={page} id="dragon" done={done} skeleton="table" /> : (D.buy.length + D.sell.length === 0) ? <p className="py-2 text-body text-3">这一天的榜单还没出(龙虎榜收盘后才发布)或为空。</p> : (
+    {!D ? <Pending page={page} id="dragon" done={done} skeleton="table" /> : (D.buy.length + D.sell.length === 0) ? <p className="py-2 text-body text-3">这一天的榜单还没出（龙虎榜收盘后才发布）或为空。</p> : (
       <div className="grid gap-4 md:grid-cols-2">
         {[{ title: "净买入居前", rows: D.buy }, { title: "净卖出居前", rows: D.sell }].map((col) => (
           <div key={col.title}>
@@ -86,6 +86,6 @@ export function DragonSummary({ dragon: D, page, done }: { dragon: Dragon | null
         ))}
       </div>
     )}
-    <p className="mt-2 text-micro text-3">同一只可能因几条上榜理由各出现一次(统计区间不同),净额不相加,每只只列一条。</p>
+    <p className="mt-2 text-micro text-3">同一只可能因几条上榜理由各出现一次（统计区间不同），净额不相加，每只只列一条。</p>
   </>);
 }

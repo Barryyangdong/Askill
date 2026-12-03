@@ -53,19 +53,19 @@ test("预览:每类找到 / 要导入 / 以前导过 / 跳过(带原因);对不�
     };
     const t = textOf(r.html(VaImportPreviewView, { p }));
     assert.match(t, /内容 找到 要导入 以前导过 跳过/);
-    assert.match(t, /交易记录 4 3 1 1 跳过的 1 项和原因 · 600000 2026-09-01:成交明细里卖出超过了持有/);
+    assert.match(t, /交易记录 4 3 1 1 跳过的 1 项和原因 · 600000 2026-09-01：成交明细里卖出超过了持有/);
     assert.match(t, /盘中快照 6 4 0 0 旧版早期快照没记价格口径/);
-    assert.match(t, /导入后交易日志里会对不上的\(按新版规则重算\): · 对不上 1/);
+    assert.match(t, /导入后交易日志里会对不上的（按新版规则重算）： · 对不上 1/);
     assert.match(t, /对不上 6 还有 2 条 · 对不上 7 · 对不上 8/, "前 6 条直接显示,其余折起来");
-    assert.match(t, /旧版里这些不导入: · 复盘反思 8 个:新版没有对应的地方/);
+    assert.match(t, /旧版里这些不导入： · 复盘反思 8 个：新版没有对应的地方/);
     const quiet = textOf(r.html(VaImportPreviewView, { p: { ...p, warnings: [], not_imported: [] } }));
     assert.doesNotMatch(quiet, /对不上|不导入/, "没有就不显示标题");
 
     const res = { ...p, backup: "backups/旧版导入备份-2026-10-10-2105", written: { trade: 9, shortline_review: 3 }, failed: [{ what: "盘中快照 2026-10-09 09:25", why: "新版这个时点刚好已经有快照了,没覆盖" }] };
     const rt = textOf(r.html(VaImportResultView, { r: res }));
-    assert.match(rt, /导入了:交易流水 9 条、AI 复盘 3 条。/);
-    assert.match(rt, /备份在数据目录下的 backups\/旧版导入备份-2026-10-10-2105 ,里面的说明写了怎么恢复/);
-    assert.match(rt, /这些没写成\(再导一次会补上,已写的不会重复\): · 盘中快照 2026-10-09 09:25:新版这个时点刚好已经有快照了,没覆盖/);
+    assert.match(rt, /导入了：交易流水 9 条、AI 复盘 3 条。/);
+    assert.match(rt, /备份在数据目录下的 backups\/旧版导入备份-2026-10-10-2105 ，里面的说明写了怎么恢复/);
+    assert.match(rt, /这些没写成（再导一次会补上，已写的不会重复）： · 盘中快照 2026-10-09 09:25：新版这个时点刚好已经有快照了,没覆盖/);
     const none = textOf(r.html(VaImportResultView, { r: { ...res, backup: null, written: {}, failed: [] } }));
     assert.equal(none, "这次没有写进任何东西。");
 
@@ -77,7 +77,7 @@ test("预览:每类找到 / 要导入 / 以前导过 / 跳过(带原因);对不�
     assert.match(shown, /卖出 300 股/);
     const masked = textOf(r.html(VaImportPreviewView, { p: priv, hide: true }));
     for (const s of ["300", "200", "1500"]) assert.ok(!masked.includes(s), `隐私模式下还露出 ${s}`);
-    assert.match(masked, /600000 2026-09-01:卖出 •••• 股/);
+    assert.match(masked, /600000 2026-09-01：卖出 •••• 股/);
     assert.match(masked, /导入的 600000 2026-09-01 那笔算不了/);
     const failed = textOf(r.html(VaImportResultView, { r: { ...res, failed: [{ what: "600000 2026-09-01", why }] }, hide: true }));
     assert.ok(!failed.includes("300 股"), failed);

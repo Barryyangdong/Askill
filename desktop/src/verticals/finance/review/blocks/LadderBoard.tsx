@@ -47,7 +47,7 @@ function StockBadge({ s }: { s: LadderStock }) {
 function FellBadge({ f }: { f: LadderFell }) {
   const why = `${f.name} ${f.code} · 昨天 ${f.prev_label} · 今天${f.outcome}${f.ret != null ? ` ${signed(f.ret)}` : ""}`;
   return (
-    <li className="ladder-chip ladder-chip-fell" title={why} aria-label={`断板:${why}`}>
+    <li className="ladder-chip ladder-chip-fell" title={why} aria-label={`断板：${why}`}>
       <span className="truncate line-through">{f.name}</span>
       <span className="shrink-0 text-micro">{f.outcome === "没涨停" ? signed(f.ret) : f.outcome}</span>
     </li>
@@ -68,7 +68,7 @@ function LevelColumn({ lv, prevOk, step, first }: { lv: LadderLevel; prevOk: boo
       <header className="ladder-col-head">
         <MarketBadge kind="board" n={lv.boards} />
         <span className="num text-body font-semibold text-1">{stocks.length}</span>
-        {promo && <span className="num ml-auto truncate text-micro text-3" title="晋级:昨天下一层升上来的 / 昨天下一层的只数">{promo}{step?.rate != null && <span className="ml-1 text-2">{Math.round(step.rate * 100)}%</span>}</span>}
+        {promo && <span className="num ml-auto truncate text-micro text-3" title="晋级：昨天下一层升上来的 / 昨天下一层的只数">{promo}{step?.rate != null && <span className="ml-1 text-2">{Math.round(step.rate * 100)}%</span>}</span>}
       </header>
       {stocks.length === 0 && fell.length === 0 ? <p className="px-2 py-1.5 text-caption text-3">断层</p> : (
         <ul className={cn("ladder-chips", first && "ladder-chips-first")}>
@@ -126,10 +126,10 @@ export function LadderBoard({ p }: { p: DataPanel<BoardLadderResult> }) {
       meta={lad?.available ? `涨停 ${lad.total_limit_up ?? "—"} · 连板 ${lad.consec_count ?? "—"} · 最高 ${lad.highest ?? "—"} 板${r?.prev_date ? ` · 对比 ${r.prev_date.slice(5)}` : ""}` : undefined}>
       {p.state === "loading" ? <div className="p-3"><DataState loading skeleton="table" rows={4} /></div>
         : !r ? <div className="p-3"><DataState error={p.why || "原因不明"} errorTitle="连板天梯没取到" /></div>
-        : !lad?.available ? <div className="p-3"><DataState status="empty" emptyText={`连板天梯没取到:${lad?.reason || "原因不明"}`} /></div>
+        : !lad?.available ? <div className="p-3"><DataState status="empty" emptyText={`连板天梯没取到：${lad?.reason || "原因不明"}`} /></div>
         : levels.length === 0 ? <div className="p-3"><DataState status="empty" emptyText="这一天没有涨停股" /></div>
         : <>
-          {!prevOk && <p role="status" className="px-3 pt-2 text-caption text-warn">{lad.prev_note || "前一交易日的涨停池没取到"}:只列今天各层的名单,晋级和断板算不了。</p>}
+          {!prevOk && <p role="status" className="px-3 pt-2 text-caption text-warn">{lad.prev_note || "前一交易日的涨停池没取到"}：只列今天各层的名单，晋级和断板算不了。</p>}
           <div className="ladder-grid" style={{ ["--ladder-cols" as string]: Math.max(1, cols.length - 1) }}>
             {cols.map(lv => <LevelColumn key={lv.boards} lv={lv} prevOk={prevOk} step={byBoards.get(lv.boards)} first={lv.boards === 1} />)}
           </div>

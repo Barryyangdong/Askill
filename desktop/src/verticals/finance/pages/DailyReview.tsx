@@ -537,7 +537,7 @@ export function DailyReview() {
             onChange={switchMode} options={[{ key: "live", label: "今天 · 盘中" }, { key: "close", label: "上一个交易日 · 完整" }]} />
         )}
         <button onClick={() => loadPage(true, mode)} disabled={reviewLoading || !dataReady}
-          className="inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2.5 text-caption text-2 hover:text-1 disabled:opacity-50" title="不用缓存,重新取这一屏">
+          className="inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2.5 text-caption text-2 hover:text-1 disabled:opacity-50" title="不用缓存，重新取这一屏">
           <RefreshCw className={cn("h-3.5 w-3.5", !dataReady && "animate-spin")} /> 刷新
         </button>
         {!dataReady && <span role="status" className="text-caption text-3">数据分批返回中…</span>}

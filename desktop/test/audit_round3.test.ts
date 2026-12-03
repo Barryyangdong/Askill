@@ -132,7 +132,7 @@ test("C7 判据表单挂在现在的个股页「概览」里，事件日历的�
   const r = src("pages/Research.tsx");
   const overview = r.slice(r.indexOf('<div hidden={tab !== "overview"}>'), r.indexOf("先在上面选一只股票"));
   assert.ok(overview.includes("<ThesisPanel key={chartSymbol} symbol={chartSymbol} name={stockName || undefined} />"), "按股票区分实例");
-  assert.match(src("components/ui/VerdictPanel.tsx"), /个股研究<\/Link> 页选一只股票,「概览」最下面的「我的论点与判据」/);
+  assert.match(src("components/ui/VerdictPanel.tsx"), /个股研究<\/Link> 页选一只股票，「概览」最下面的「我的论点与判据」/);
 });
 
 const evd = (field: string, value: number | string | null, record_key: string): Evidence => ({

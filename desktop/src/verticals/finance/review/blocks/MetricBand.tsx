@@ -59,7 +59,7 @@ function BandDelta({ c, waiting }: { c: Cell; waiting: boolean }) {
 /** 20 日分位：标签行右侧写数，格子底部一条 2px 细条；两头（≥85% / ≤15%）细条用正文色 */
 function PercentileTag({ p }: { p: number | null }) {
   if (p == null) return null;
-  return <span className="num shrink-0 text-micro text-3" title={`近 20 个交易日分位 ${Math.round(p * 100)}%(比这么多比例的日子高或持平)`}>分位 {Math.round(p * 100)}</span>;
+  return <span className="num shrink-0 text-micro text-3" title={`近 20 个交易日分位 ${Math.round(p * 100)}%（比这么多比例的日子高或持平）`}>分位 {Math.round(p * 100)}</span>;
 }
 function PercentileLine({ p }: { p: number | null }) {
   if (p == null) return null;

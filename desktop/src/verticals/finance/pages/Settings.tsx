@@ -367,9 +367,9 @@ function AiSettings() {
 
       {err && (
         <GlassCard className="mb-4">
-          <p className="text-sm text-destructive err-icon">读不到后端配置:{err}</p>
+          <p className="text-sm text-destructive err-icon">读不到后端配置：{err}</p>
           <p className="mt-1 text-xs text-muted-foreground">
-            先把编排器 API 起起来:<span className="font-mono">node orchestrator/src/api.ts --port {API_PORT}</span>
+            先把编排器 API 起起来：<span className="font-mono">node orchestrator/src/api.ts --port {API_PORT}</span>
           </p>
         </GlassCard>
       )}
@@ -660,23 +660,23 @@ function AiSettings() {
           <GlassCard>
             <div className="mb-2 flex items-center gap-2">
               <KeyRound className="h-4 w-4 text-3" />
-              <h3 className="font-semibold">要改后台默认?</h3>
+              <h3 className="font-semibold">要改后台默认？</h3>
             </div>
             <ol className="list-decimal space-y-1.5 pl-5 text-sm leading-relaxed text-muted-foreground">
               <li>
-                改数据根(见下方)里 <span className="font-mono text-xs">config.json</span> 的{" "}
-                <span className="font-mono text-xs">provider.profile</span>,或设环境变量{" "}
-                <span className="font-mono text-xs">VRA_PROVIDER</span>:模型 API 填模板名(见{" "}
+                改数据根（见下方）里 <span className="font-mono text-xs">config.json</span> 的{" "}
+                <span className="font-mono text-xs">provider.profile</span>，或设环境变量{" "}
+                <span className="font-mono text-xs">VRA_PROVIDER</span>：模型 API 填模板名（见{" "}
                 <span className="font-mono text-xs">providers/</span> 目录),本机订阅填{" "}
                 <span className="font-mono text-xs">cli-claude</span> / <span className="font-mono text-xs">cli-codex</span> /{" "}
                 <span className="font-mono text-xs">cli-codebuddy</span>
               </li>
-              <li>用模型 API 时,在启动服务的那个终端里 <span className="font-mono text-xs">export</span> 该模板要求的密钥变量</li>
-              <li>重启服务;回到这一页看「凭据就绪」</li>
+              <li>用模型 API 时，在启动服务的那个终端里 <span className="font-mono text-xs">export</span> 该模板要求的密钥变量</li>
+              <li>重启服务；回到这一页看「凭据就绪」</li>
             </ol>
             <p className="mt-2 flex items-start gap-1.5 text-xs text-2">
               <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-2" />
-              密钥不要写进配置文件 —— 配置文件会被读进产品,也可能被一起拷走。
+              密钥不要写进配置文件 —— 配置文件会被读进产品，也可能被一起拷走。
             </p>
           </GlassCard>
 
