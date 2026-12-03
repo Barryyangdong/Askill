@@ -69,7 +69,7 @@ test("提醒页:地址和密钥用密码框、不进本地存储,说明只在程
   assert.match(page, /type="password" autoComplete="off" spellCheck=\{false\} value=\{secret\}/);
   assert.doesNotMatch(page, /localStorage|storageSet|sessionStorage/);
   assert.match(page, /电脑关机或程序没开时不会运行/);
-  assert.match(page, /只列事实,不给买卖建议/);
+  assert.match(page, /只列事实，不给买卖建议/);
   assert.match(page, /NOTIFY_CHANGED/);
   const layout = read("components/layout/Layout.tsx");
   assert.equal(navPageOf("/inbox"), null);

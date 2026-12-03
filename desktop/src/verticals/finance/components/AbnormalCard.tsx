@@ -81,22 +81,22 @@ export function AbnormalCard({ codes, onData }: { codes: string[]; onData: (r: A
   return <Panel className="mt-4">
     <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
       <h3 className="flex items-center gap-1.5 text-body font-semibold text-1"><Gauge className="h-4 w-4 text-3" /> 异动接近度</h3>
-      <button type="button" onClick={() => void load(true)} disabled={loading} className={BTN} title="不用缓存,重新取日 K">
+      <button type="button" onClick={() => void load(true)} disabled={loading} className={BTN} title="不用缓存，重新取日 K">
         <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} /> 重新取
       </button>
     </div>
     <p className="mb-3 text-xs leading-5 text-muted-foreground">
-      自选里的 A 股离交易所「异常波动 / 严重异常波动」标准还有多远:累计涨跌幅减去基准指数的同期涨跌幅,和标准比。
-      按公开规则推算,<span className="text-2">以交易所公告为准</span>;只看离标准多远,不判断方向、不预测。
+      自选里的 A 股离交易所「异常波动 / 严重异常波动」标准还有多远：累计涨跌幅减去基准指数的同期涨跌幅，和标准比。
+      按公开规则推算，<span className="text-2">以交易所公告为准</span>；只看离标准多远，不判断方向、不预测。
     </p>
 
     {error && <p role="alert" className="mb-3 text-xs alert-error">{error}</p>}
-    {loading && !data && <p role="status" className="py-4 text-body text-3">正在取日 K 推算…每只一次,自选多的话要十几秒。</p>}
+    {loading && !data && <p role="status" className="py-4 text-body text-3">正在取日 K 推算…每只一次，自选多的话要十几秒。</p>}
 
     {data && parts && <>
       <p className="mb-2 text-micro text-3">
-        {data.as_of ? <>截至 {data.as_of}{data.intraday ? " · 盘中按最新价估算,收盘后才是正式口径" : " 收盘"}</> : "这次没有算出来的"}
-        {data.fetched_at && <> · 日 K 取于 {shortTime(data.fetched_at)}(北京时间){data.cached ? ",用的是缓存" : ""}</>}
+        {data.as_of ? <>截至 {data.as_of}{data.intraday ? " · 盘中按最新价估算，收盘后才是正式口径" : " 收盘"}</> : "这次没有算出来的"}
+        {data.fetched_at && <> · 日 K 取于 {shortTime(data.fetched_at)}（北京时间）{data.cached ? "，用的是缓存" : ""}</>}
       </p>
 
       {parts.shown.length + parts.folded.length > 0 && <div className="-mx-2 overflow-x-auto">
@@ -114,7 +114,7 @@ export function AbnormalCard({ codes, onData }: { codes: string[]; onData: (r: A
       </div>}
       {parts.shown.length === 0 && parts.folded.length > 0 && !open && <p className="py-2 text-caption text-3">算出来的 {parts.folded.length} 只离标准都不到一半。</p>}
       {parts.folded.length > 0 && <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={cn(BTN, "mt-2")}>
-        {open ? "收起不到一半的" : `展开其余 ${parts.folded.length} 只(离标准都不到一半)`}
+        {open ? "收起不到一半的" : `展开其余 ${parts.folded.length} 只（离标准都不到一半）`}
       </button>}
 
       {recent.length > 0 && <div className="mt-4">
@@ -127,7 +127,7 @@ export function AbnormalCard({ codes, onData }: { codes: string[]; onData: (r: A
       </div>}
 
       {parts.skipped.length > 0 && <div className="mt-4">
-        <h4 className="mb-1 text-xs font-semibold">没算出来的({parts.skipped.length})</h4>
+        <h4 className="mb-1 text-xs font-semibold">没算出来的（{parts.skipped.length}）</h4>
         <ul className="space-y-1 text-caption text-3">{parts.skipped.map((r) => <li key={r.symbol}>{r.name ? `${r.name} ` : ""}{r.symbol}:{r.skipped}</li>)}</ul>
       </div>}
 
@@ -139,8 +139,8 @@ export function AbnormalCard({ codes, onData }: { codes: string[]; onData: (r: A
       {data.rules.length > 0 && <details className="mt-4 text-caption text-3">
         <summary className="cursor-pointer select-none">标准和来源</summary>
         <ul className="mt-2 space-y-1">{data.rules.map((r) => <li key={r.board}>{ruleLine(r)}</li>)}</ul>
-        <p className="mt-2">「N 个交易日内」指截至当天、长度 1 到 N 天的任一区间;达到后交易所公告,从次一交易日起重新计算,停牌的从复牌日起算;新股上市初期没有涨跌幅限制的几天不算。日 K 用前复权价。</p>
-        <p className="mt-1">来源:{data.source}</p>
+        <p className="mt-2">「N 个交易日内」指截至当天、长度 1 到 N 天的任一区间；达到后交易所公告，从次一交易日起重新计算，停牌的从复牌日起算；新股上市初期没有涨跌幅限制的几天不算。日 K 用前复权价。</p>
+        <p className="mt-1">来源：{data.source}</p>
       </details>}
     </>}
   </Panel>;

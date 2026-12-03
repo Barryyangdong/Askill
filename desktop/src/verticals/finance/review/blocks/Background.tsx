@@ -56,13 +56,13 @@ export function BackgroundCharts({ page, trend: T, margin: M, valuation: V, done
   const amountPanel = show("amount") && (
       <Panel>
         <BlockHead title="沪深两市成交额趋势（亿元）" page={page} id="trend" date={T?.amountDate ?? null}
-          extra={T?.lastAmount != null && <span className="num text-caption text-3">{T.partial ? `今天盘中累计 ${yiText(T.lastAmount)}(灰色那根,还没收完)` : `最新 ${yiText(T.lastAmount)}`} · 20 日均 {yiText(T.ma20)}</span>} />
+          extra={T?.lastAmount != null && <span className="num text-caption text-3">{T.partial ? `今天盘中累计 ${yiText(T.lastAmount)}（灰色那根，还没收完）` : `最新 ${yiText(T.lastAmount)}`} · 20 日均 {yiText(T.ma20)}</span>} />
         {!amountOption ? <Pending page={page} id="trend" done={done} skeleton="chart" /> : <EChart option={amountOption} height={200} />}
       </Panel>
   );
   const marginPanel = show("margin") && (
       <Panel>
-        <BlockHead title="两融余额(亿元)" page={page} id="margin" date={M?.date ?? null}
+        <BlockHead title="两融余额（亿元）" page={page} id="margin" date={M?.date ?? null}
           extra={<span className="text-caption text-3">T 日数据 T+1 发布</span>} />
         {!marginOption || !M ? <Pending page={page} id="margin" done={indicatorsDone} skeleton="chart" /> : <>
           <EChart option={marginOption} height={140} />
@@ -95,14 +95,14 @@ export function BackgroundCharts({ page, trend: T, margin: M, valuation: V, done
                   <td className="whitespace-nowrap px-2 py-1.5 text-caption">
                     {([["20", i.ma20], ["60", i.ma60], ["250", i.ma250]] as const).map(([n, ma]) => {
                       const a = aboveMa(i.close, ma);
-                      return <span key={n} title={ma == null ? `${n} 日均线没算出来(日线不够)` : `${n} 日均线 ${fmt(ma)}`} className={cn("mr-1.5", a === null ? "text-3" : a ? "text-up" : "text-down")}>{a === null ? "—" : a ? "上" : "下"}</span>;
+                      return <span key={n} title={ma == null ? `${n} 日均线没算出来（日线不够）` : `${n} 日均线 ${fmt(ma)}`} className={cn("mr-1.5", a === null ? "text-3" : a ? "text-up" : "text-down")}>{a === null ? "—" : a ? "上" : "下"}</span>;
                     })}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <p className="mt-2 text-micro text-3">主要指数站上均线 · 20 日 {aboveCount(idx, "ma20")} · 60 日 {aboveCount(idx, "ma60")} · 250 日 {aboveCount(idx, "ma250")}。N 日涨跌 = 最新收盘 ÷ N 个交易日前收盘 − 1;离一年高点 = 最新收盘 ÷ 250 日最高收盘 − 1。{T.missing.length > 0 && <span className="text-warn"> 缺:{T.missing.join(";")}</span>}</p>
+          <p className="mt-2 text-micro text-3">主要指数站上均线 · 20 日 {aboveCount(idx, "ma20")} · 60 日 {aboveCount(idx, "ma60")} · 250 日 {aboveCount(idx, "ma250")}。N 日涨跌 = 最新收盘 ÷ N 个交易日前收盘 − 1；离一年高点 = 最新收盘 ÷ 250 日最高收盘 − 1。{T.missing.length > 0 && <span className="text-warn"> 缺：{T.missing.join("；")}</span>}</p>
         </div>
       )}
     </Panel>}
@@ -116,9 +116,9 @@ export function BackgroundCharts({ page, trend: T, margin: M, valuation: V, done
           <Stat k="市盈率" v={V.pe != null ? `${V.pe} 倍` : "—"} sub={`计算用股本口径 ${V.peCalc ?? "—"} 倍`} />
           <Stat k="股息率" v={V.dy != null ? `${V.dy}%` : "—"} sub={`计算用股本口径 ${V.dyCalc ?? "—"}%`} />
           <Stat k="10 年国债收益率" v={V.y10 != null ? `${V.y10}%` : "—"} sub={V.y10Date ?? undefined} />
-          <Stat k="差值(百分点)" v={V.dySpread != null ? `${V.dySpread > 0 ? "+" : ""}${V.dySpread}` : "—"} sub={V.date && V.y10Date && V.date !== V.y10Date ? "两项数据日期不同，差值待更新" : `股息率 − 国债 · 盈利收益率 − 国债 ${V.eySpread == null ? "—" : `${V.eySpread > 0 ? "+" : ""}${V.eySpread}`}`} />
+          <Stat k="差值（百分点）" v={V.dySpread != null ? `${V.dySpread > 0 ? "+" : ""}${V.dySpread}` : "—"} sub={V.date && V.y10Date && V.date !== V.y10Date ? "两项数据日期不同，差值待更新" : `股息率 − 国债 · 盈利收益率 − 国债 ${V.eySpread == null ? "—" : `${V.eySpread > 0 ? "+" : ""}${V.eySpread}`}`} />
         </div>
-        <p className="mt-2 text-micro text-3">盈利收益率 = 1 ÷ 市盈率 = {V.ey ?? "—"}%。市盈率、股息率是中证官网指标文件(总股本口径),国债是中债国债收益率曲线。只是两组收益率的差,不是估值高低的判断。</p>
+        <p className="mt-2 text-micro text-3">盈利收益率 = 1 ÷ 市盈率 = {V.ey ?? "—"}%。市盈率、股息率是中证官网指标文件（总股本口径），国债是中债国债收益率曲线。只是两组收益率的差，不是估值高低的判断。</p>
       </>}
     </Panel>}
   </>;
