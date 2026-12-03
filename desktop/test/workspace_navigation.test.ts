@@ -44,7 +44,9 @@ test('普通入口不再重复侧栏；个股入口携带股票直达公告', as
   const {WorkspaceNavigation} = await r.load('/src/verticals/finance/components/WorkspaceNavigation.tsx');
   const {MemoryRouter} = await r.load('react-router-dom');
   const render = (route:string) => r.html(() => createElement(MemoryRouter, {initialEntries:[route]}, createElement(WorkspaceNavigation)), {});
-  for (const path of ['/watch','/shortline','/distillation','/intel','/notes','/calendar']) assert.equal(textOf(render(path)), '');
+  for (const path of ['/watch','/shortline','/distillation','/intel','/calendar','/sectors/hbm']) assert.equal(textOf(render(path)), '');
+  // 资料库（研报资料 + 研究记录）在侧栏只占一个入口，两页之间靠这排子导航切换
+  assert.match(textOf(render('/notes')), /研报资料.*研究记录/);
   assert.match(render('/research?symbol=600825'), /href="\/intel\/filings\?symbol=600825/);
  });
 });

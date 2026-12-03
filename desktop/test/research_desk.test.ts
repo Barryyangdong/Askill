@@ -80,3 +80,27 @@ test("规则条件和筛选表单互转不丢字段，条件写成一行人话",
   const rules = [{ id: "a", version: 1 }, { id: "a", version: 2 }, { id: "b", version: 1 }] as any;
   assert.deepEqual(m.latestRules(rules).map((x: any) => `${x.id}${x.version}`), ["a2", "b1"]);
 });
+
+test("资料库：研报资料和研究记录挂同一排子导航；研报页首屏是列表读取状态，上传收进顶栏按钮", async () => {
+  await withRenderer(async (r) => {
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { WorkspaceNavigation } = await r.load("/src/verticals/finance/components/WorkspaceNavigation.tsx");
+    for (const path of ["/notes", "/my-reports"]) {
+      const nav = textOf(r.html(() => createElement(MemoryRouter, { initialEntries: [path] }, createElement(WorkspaceNavigation)), {}));
+      assert.match(nav, /研报资料.*研究记录/);
+    }
+    const modes = textOf(r.html(() => createElement(MemoryRouter, { initialEntries: ["/modes"] }, createElement(WorkspaceNavigation)), {}));
+    assert.match(modes, /模式研究.*条件筛选.*历史验证/);
+
+    const reports = await page(r, "/my-reports", "/src/verticals/finance/pages/MyReports.tsx", "MyReports");
+    assert.match(reports, /研报资料/);
+    assert.match(reports, /上传研报/);
+    assert.match(reports, /材料任务/);
+    assert.doesNotMatch(reports, /开始任务/, "没勾选资料时材料任务只占一行");
+    assert.match(reports, /正在读取本地资料库/);
+
+    const notes = await page(r, "/notes", "/src/verticals/finance/pages/Notes.tsx", "Notes");
+    assert.match(notes, /研究记录/);
+    assert.match(notes, /正在同步研究记录/);
+  });
+});
