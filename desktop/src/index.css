@@ -331,11 +331,28 @@
 .emotion-card { border-top: 0; }
 .workspace-content { font-variant-numeric: tabular-nums; }
 
+/* 开关（components/ui/Switch.tsx）：方角轨道 + 滑块，开着时描边换强调色；不用胶囊、阴影和光晕 */
+.switch { display: inline-flex; align-items: center; gap: 6px; height: var(--h-compact); padding: 0 6px; border-radius: var(--radius-control); font-size: var(--fs-caption); color: hsl(var(--text-2)); white-space: nowrap; flex: none; }
+.switch:hover:not(:disabled) { color: hsl(var(--text-1)); background: hsl(var(--bg-2)); }
+.switch:disabled { cursor: not-allowed; opacity: .5; }
+.switch.switch-bare { padding: 0; height: auto; }
+.switch.switch-bare:hover:not(:disabled) { background: transparent; }
+.switch-track { position: relative; width: 22px; height: 12px; flex: none; border-radius: 2px; background: hsl(var(--bg-3)); box-shadow: inset 0 0 0 1px hsl(var(--line-strong)); transition: background-color var(--dur) var(--ease); }
+.switch-thumb { position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 1px; background: hsl(var(--text-3)); transition: transform var(--dur) var(--ease), background-color var(--dur) var(--ease); }
+.switch[aria-checked="true"] { color: hsl(var(--text-1)); }
+.switch[aria-checked="true"] .switch-track { background: hsl(var(--accent) / .28); box-shadow: inset 0 0 0 1px hsl(var(--accent)); }
+.switch[aria-checked="true"] .switch-thumb { transform: translateX(10px); background: hsl(var(--text-1)); }
+
 /* 助手面板 */
 .ai-surface { color: hsl(var(--text-1)); background: hsl(var(--bg-1)); border: 0; border-radius: var(--radius-panel); box-shadow: none; }
 /* 侧栏形态：贴边，不要圆角；左边线 1px 分隔 */
 .ai-dock-panel { border-radius: 0; }
 .ai-dock-panel.fixed { border-radius: var(--radius-float) var(--radius-float) 0 0; }
+/* 窄屏半屏抽屉：停在底部导航上面（外壳设 --ai-dock-bottom），高度不超过顶栏以下的可用空间 */
+.ai-dock-sheet { bottom: var(--ai-dock-bottom, 0px); height: min(55dvh, calc(100dvh - var(--ai-dock-bottom, 0px) - 2.75rem)); }
+/* 手机底部导航：h-14 + 上边线 + 安全区。沉浸式隐藏底部导航时抽屉回到屏幕底 */
+.has-mobile-tabbar { --ai-dock-bottom: calc(3.5rem + 1px + env(safe-area-inset-bottom, 0px)); }
+html[data-immersive] .has-mobile-tabbar { --ai-dock-bottom: 0px; }
 .ai-dock-resize { transition: background-color var(--dur) var(--ease); }
 .ai-dock-resize:hover, .ai-dock-resize:focus-visible { background: hsl(var(--accent) / .5); outline: none; }
 .ai-surface-header { background: transparent; border-bottom: 1px solid hsl(var(--line)); }

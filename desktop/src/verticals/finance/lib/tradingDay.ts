@@ -5,14 +5,16 @@
  * - 和地址双向同步（`TradingDayUrlSync` 挂在外壳里）：旧书签 `?date=2026-11-20` 打开就是那天；在条上换日子，地址跟着换。
  *   🔴 只在「认交易日」的页面上写地址（复盘、盯盘）：选手分析的 `?date=` 是比赛日，回测的 `?mode=` 是另一回事，不能碰。
  * - 交易日历复用 `fetch_trade_calendar`（后端默认读快照，按天缓存）；这里再按北京日期缓存一份，同一天只取一次。
+ *   每次只返回近 30 天；取到的窗口在本机（localStorage）接成一段已核对历史，核对范围随使用一天天往前延，
+ *   不为此多发请求、不加大窗口。断开一个多月的空档不补（没核对就是没核对），存储不可用时退回只有这次的窗口。
  */
 import { useCallback, useEffect, useRef } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { create } from "zustand";
 
 import {
-  EMPTY_CALENDAR, ISO_DAY, addDays, beijingToday, calendarForMode, calendarFromEnvelope, defaultMode, isWeekend, sessionPhaseNow, snapToTradingDay, stepTradingDay,
-  type CalendarFacts, type TradingMode,
+  EMPTY_CALENDAR, ISO_DAY, addDays, beijingToday, calendarForMode, calendarFromEnvelope, defaultMode, isWeekend, mergeCalendarHistory, sessionPhaseNow, snapToTradingDay, stepTradingDay,
+  type CalendarFacts, type CalendarHistory, type TradingMode,
 } from "./tradingCalendar.ts";
 
 export type { TradingMode } from "./tradingCalendar.ts";
@@ -67,6 +69,20 @@ export function fallbackCalendar(today = beijingToday()): CalendarFacts {
 }
 
 const CACHE_KEY = "askill-trade-calendar";
+const HISTORY_KEY = "askill-trade-calendar-history";
+
+/** 本机的已核对历史；读不到（隐私模式、被清理、格式不对）就当没有 */
+function readHistory(): CalendarHistory | null {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    const h = raw ? JSON.parse(raw) as CalendarHistory : null;
+    return h && typeof h.from === "string" && typeof h.to === "string" && Array.isArray(h.dates) ? h : null;
+  } catch { return null; }
+}
+function writeHistory(h: CalendarHistory | null) {
+  if (!h) return;
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(h)); } catch { /* 不存也能用：只是核对范围不往前延 */ }
+}
 let inflight: Promise<void> | null = null;
 
 type CalendarFetcher = (refresh: boolean) => Promise<{ envelope: unknown }>;
@@ -92,8 +108,10 @@ export function loadTradingCalendar(refresh = false, deps: { today?: string; fet
   useTradingDayStore.setState({ calendarState: "loading" });
   inflight = (deps.fetchCalendar ?? defaultFetcher)(refresh)
     .then((r) => {
-      const facts = calendarFromEnvelope(r.envelope);
-      if (!facts) throw new Error("交易日历的返回里没有交易日");
+      const fetched = calendarFromEnvelope(r.envelope);
+      if (!fetched) throw new Error("交易日历的返回里没有交易日");
+      const { facts, history } = mergeCalendarHistory(fetched, readHistory());
+      writeHistory(history);
       useTradingDayStore.setState({ calendar: facts, calendarState: "ready", calendarError: null, calendarDay: today });
       try { sessionStorage.setItem(CACHE_KEY, JSON.stringify({ day: today, facts })); } catch { /* 不缓存也能用 */ }
     })
@@ -133,7 +151,7 @@ export interface TradingDay {
   calendar: CalendarFacts;
   /** 按当前时态裁过的日历：步进、月历都用它（收盘时态下没收盘的今天算「还没到」） */
   navCalendar: CalendarFacts;
-  /** 日历是 baostock 核对过的（false = 按工作日估计） */
+  /** 日历取到了（false = 全部按工作日估计）；取到了也只有 calendar.verifiedFrom 起的范围核对过 */
   verified: boolean;
   calendarState: CalendarState;
   setDate: (day: string | null) => void;

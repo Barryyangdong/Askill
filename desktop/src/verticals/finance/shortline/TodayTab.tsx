@@ -19,7 +19,7 @@ export interface TodayPanels {
   ladder: Panel<BoardLadderResult>;
 }
 
-/** 一块还在取 / 没取到时占的位（统一走 DataState）;取到了才把内容画出来 */
+/** 一块还在取 / 没取到时占的位（统一走 DataState）；取到了才把内容画出来 */
 export function Slot<T>({ p, title, children, minH = "min-h-[8rem]" }: { p: Panel<T>; title: string; children: (r: T) => ReactNode; minH?: string }) {
   if (p.state === "loading") {
     return <div className={`panel p-3 ${minH}`}>
@@ -74,7 +74,7 @@ export function TodayTab({ day, panels, showDate = true, onOpenThemes, section }
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-xs text-muted-foreground">
           <span>{(showDate || day !== e.date) && <>复盘日 <b className="text-foreground">{e.date}</b>{e.prev_date && "，"}</>}{e.prev_date && <>对比前一交易日 {e.prev_date}</>}</span>
           {e.promotion?.limit_up_count != null && (
-            <span>涨停 <b className="text-danger">{e.promotion.limit_up_count}</b> 家(前一交易日 {e.promotion.prev_limit_up_count ?? "—"} 家)</span>
+            <span>涨停 <b className="text-danger">{e.promotion.limit_up_count}</b> 家（前一交易日 {e.promotion.prev_limit_up_count ?? "—"} 家）</span>
           )}
         </div>
       )}

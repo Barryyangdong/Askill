@@ -204,6 +204,28 @@ test("没接入 AI 时给出去接入的入口且不能点生成；生成出错�
   });
 });
 
+test("生成要好几分钟：照实报已用时间、通常要多久、离开这页会怎样；不画进度条", async () => {
+  await withRenderer(async r => {
+    const { text, html } = await setup(r);
+    const ui = await r.load("/src/verticals/finance/components/MentorJournal.tsx");
+    const parts = await r.load("/src/verticals/finance/components/mentorParts.tsx");
+    const started = Date.now() - 75_000;
+    const busy = text({ list: list(), busy: true, busySince: started, brain: "WorkBuddy" });
+    assert.match(busy, /已用 1 分 1[5-7] 秒/);
+    assert.match(busy, /WorkBuddy 写一篇通常要 2–4 分钟/);
+    assert.match(busy, /离开这页也会接着写完，回来就能看到/);
+    assert.doesNotMatch(html({ list: list(), busy: true, busySince: started }), /role="progressbar"|<progress/);
+    assert.match(text({ list: list(), busy: true, busySince: started }), /写一篇通常要几分钟/, "不是 WorkBuddy 就不说 2–4 分钟");
+    assert.doesNotMatch(text({ list: list(), busy: true }), /已用/, "没给开始时间就不报");
+    assert.doesNotMatch(text({ list: list(), busySince: started }), /已用/, "不在生成就不报");
+
+    const fixed = textOf(r.html(ui.JournalWait, { since: 0, now: 42_900 }));
+    assert.match(fixed, /已用 42 秒/);
+    assert.equal(parts.elapsedText(185_000), "3 分 5 秒");
+    assert.equal(parts.elapsedText(-1), "0 秒");
+  });
+});
+
 test("没有人格档案的人物不渲染这一栏", async () => {
   await withRenderer(async r => {
     const { html } = await setup(r);

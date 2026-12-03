@@ -28,8 +28,8 @@
 - 信息流和沉浸式两种模式已铺到题材页（`worklog/theme-modes-done.md`，看板框架已抽成通用的 `immersive/shell.tsx`）；还要铺到今日、历史与统计等页面。
 - 审查里尚未做的大项：TanStack Query 数据层、Hono + zod 接口契约、常驻 Python worker、进程拆分、状态数据迁 SQLite、prompt 目录化与评测、品牌与版本号统一、README 瘦身、lint/format 接入。优先级见审查文档的路线图。
 - 需要在真实行情下确认：沉浸式真全屏与换日数字滚动；情绪历史后台预热后的首屏耗时；盘中时态说明条。
-- 全站铺开的遗留（`<Field>`、开关组件、Button loading、半角标点、FactsPanels 的 Section）见 `worklog/ui-rollout-done.md` 第 5 节。README 封面和 assets 里的旧标志待仓库主人确认后再换。
-- 已知小问题：盘面页 F/J/K 开头的拼音不唤起键盘精灵；`sections.tsx` 的合成版式与 `FEED_UNITS` 两套分组未合并；手机端 AI 半屏会盖住底部 Tab；交易日历只核对近 30 天。
+- 全站铺开的遗留已收掉 `<Field>`、开关组件、Button loading、交易日志和盘面分页的半角标点、FactsPanels 的 Section（见 `worklog/ui-rollout-done.md` 第 5 节）；剩下的也在那一节。README 封面和 assets 里的旧标志待仓库主人确认后再换。
+- 已知小问题（2026-12-03 已修）：盘面页沉浸式入口改 Shift+F、J/K 只在焦点落在信息流里时换章，F/J/K 开头的拼音照常唤起键盘精灵；6 段版面与信息流合用 `FEED_UNITS` 一套分组；手机端 AI 半屏停在底部 Tab 上面；交易日历每天取到的 30 天窗口在本机接成连续的已核对历史，核对范围随使用往前延（不加大窗口、不多发请求，日历源仍是 baostock 的原有调用；首次使用或断开一个多月后，更早的日子仍按工作日估计，交易日条上写明从哪天起核对过）。
 
 ## 本机启动
 双击仓库根目录的 `启动短线王.command`（未入库，见 `.git/info/exclude`）：缺 Node / Python 时下载到 `.tools/`，首次运行 `scripts/setup`，然后 `scripts/start`，页面在 http://127.0.0.1:5940。

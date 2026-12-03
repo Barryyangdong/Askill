@@ -30,16 +30,16 @@ export function deltaText(delta: number, kind: ReadingKind, unit: string): strin
 const hot = (hotter: boolean) => (hotter ? "text-up" : "text-down");
 const hotBadge = (hotter: boolean) => (hotter ? "bg-up/15 text-up" : "bg-down/15 text-down");
 
-function StatsView({ c }: { c: HistoryContext }) {
+export function StatsView({ c }: { c: HistoryContext }) {
   const items = c.available ? safeArray<ContextItem>(c.items).filter((it) => finite(it.value) != null) : [];
   const ranked = items.filter(it => it.percentile != null).length;
   return (
     <Section
       icon={Gauge}
       title="历史统计位置"
-      hint={"「涨停 40 家」是多还是少?光看绝对值判断不了 —— 要看它在历史上排第几。"
-        + "每行第二个百分数是历史分位(77% = 比 77% 的日子高),不是胜率;两头(≥85% 或 ≤15%)才额外标偏热 / 偏冷。"
-        + "炸板率、跌超5%家数是越高越冷,偏热 / 偏冷已经按这个方向判过。"}
+      hint={"「涨停 40 家」是多还是少？光看绝对值判断不了 —— 要看它在历史上排第几。"
+        + "每行第二个百分数是历史分位（77% = 比 77% 的日子高），不是胜率；两头（≥85% 或 ≤15%）才额外标偏热 / 偏冷。"
+        + "炸板率、跌超5%家数是越高越冷，偏热 / 偏冷已经按这个方向判过。"}
       available={c.available}
       reason={c.available ? undefined : c.reason}
     >
@@ -62,7 +62,7 @@ function StatsView({ c }: { c: HistoryContext }) {
                     {it.hist_median != null && <span className="text-micro text-3">历史中位 {reading(it.hist_median, it.kind, it.unit)}</span>}
                   </>
                 ) : (
-                  <span className="text-micro text-3">样本不足 {c.min_samples} 天,暂不给分位</span>
+                  <span className="text-micro text-3">样本不足 {c.min_samples} 天，暂不给分位</span>
                 )}
               </div>
             ))}
@@ -70,7 +70,7 @@ function StatsView({ c }: { c: HistoryContext }) {
           <p className="mt-2 border-t border-line pt-2 text-micro text-3">
             对比复盘日之前的 <b className="num font-medium text-1">{c.sample_days}</b> 个交易日
             {ranked ? ` · 可计算分位的 ${ranked} 项中，${c.extreme_count} 项偏热或偏冷` : " · 样本不足，暂时无法判断历史位置"}
-            {c.sample_days < 30 && " · 样本还短,现在的分位仅供粗判"}
+            {c.sample_days < 30 && " · 样本还短，现在的分位仅供粗判"}
           </p>
         </>
       )}
@@ -83,7 +83,7 @@ function comparisonSummary(d: Extract<HistoryDiff, {available: true}>) {
   return [d.unchanged_count ? `${d.unchanged_count} 项变化在阈值内` : "", d.missing_count ? `${d.missing_count} 项缺少可比较读数` : ""].filter(Boolean).join("，");
 }
 
-function DiffView({ d }: { d: HistoryDiff }) {
+export function DiffView({ d }: { d: HistoryDiff }) {
   const changes = d.available ? safeArray<DiffChange>(d.changes) : [];
   return (
     <Section
@@ -128,7 +128,7 @@ export function seriesLines(series: DayRow[]): SeriesLine[] {
   return out;
 }
 
-function SeriesTable({ r }: { r: HistoryResult }) {
+export function SeriesTable({ r }: { r: HistoryResult }) {
   const readings = safeArray<Reading>(r.readings);
   const lines = seriesLines(safeArray<DayRow>(r.series));
   return (
@@ -221,7 +221,7 @@ export function HistoryTab({ day, refreshNonce, onBusy }: ViewTabProps) {
         <p className="text-caption text-3">六项读数在近 {days} 个交易日里的位置和走势</p>
         <WindowPicker value={days} options={HISTORY_WINDOWS} onChange={setDays} label="情绪历史看多少个交易日" />
       </div>
-      <ViewSlot st={st} label="情绪历史" slow="第一次取要逐日拉东财数据,可能要几十秒">{(d) => <HistoryView r={d} />}</ViewSlot>
+      <ViewSlot st={st} label="情绪历史" slow="第一次取要逐日拉东财数据，可能要几十秒">{(d) => <HistoryView r={d} />}</ViewSlot>
     </div>
   );
 }

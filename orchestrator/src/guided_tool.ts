@@ -4,6 +4,7 @@
  * Core 只负责四件事：把工具说明交给 Agent、让 Agent 补问、执行垂类工具、
  * 再把真实返回交给 Agent 写成报告。工具叫什么、参数与结果是什么，Core 一概不认识。
  */
+import { renderPrompt } from "./prompt_catalog.ts";
 import crypto from "node:crypto";
 import AjvModule from "ajv";
 
@@ -77,19 +78,13 @@ const AjvCtor = ((AjvModule as unknown as { default?: unknown }).default ?? AjvM
 };
 const validModel = new AjvCtor({ strict: false }).compile(OUTPUT_SCHEMA);
 
-const INSTRUCTIONS = [
-  "你是一个对话驱动的任务 Agent。服务端会给你一个垂类工具的真实能力说明。",
-  "先理解用户要验证的问题，再判断工具要运行还缺哪些信息。不要把整张参数表甩给用户；每轮只问当前真正缺少的一组信息。",
-  "不得编造能力说明里不存在的选项、参数或数据。缺失信息不能擅自猜。",
-  "信息不足时：status=needs_input，message 用自然中文追问；其余字段可留空。",
-  "信息齐全时：status=ready；title/question/hypothesis/logic 填完整；tool_args_json 必须是可解析的 JSON 对象字符串，只放工具需要的参数；document 留空。",
-  "服务端随后会把工具的真实返回再发给你。收到成功结果后：status=complete，基于真实返回写完整 Markdown 报告；不得补造返回中没有的数字。",
-  "报告必须覆盖：问题、假设、执行逻辑、数据与口径、核心结果、限制与可验证结论。只报告验证结果，不给动作建议。",
-  "报告正文以 600–1000 字为目标，六个部分各用短段落或要点，只摘取少量关键结果，不重复抄录整张工具明细表；保留必要的口径、缺口与限制。message 用一句话提示当前结果，不得留空。",
-  "工具拒绝执行或返回错误时：status=needs_input，解释原因并只追问修正所需的信息，不得写成已完成。",
-  "运行错误不等于用户参数有错；没有确定依据时，不要猜测用户需要改变什么。应说明本次失败、尚不能给出结果。",
-  "只输出符合 schema 的 JSON。",
-].join("\n");
+
+/** 一个阶段(规划 / 报告)的完整开发者指令 */
+export function guidedDeveloperInstructions(phase: "plan" | "report", banned: string, correction: string): string {
+  return renderPrompt("core.guided.instructions", {
+    phase_note: renderPrompt(phase === "plan" ? "core.guided.phase-plan" : "core.guided.phase-report"), banned, correction,
+  });
+}
 
 function object(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === "object" && !Array.isArray(v);
@@ -245,7 +240,7 @@ async function ask(
         timeoutMs: Math.max(1,deadline-Date.now()),
         reasoningEffort: phase === "plan" ? "medium" : "low",
         ...(phase === "report" ? {thinkingEnabled:false} : {}),
-        developerInstructions: `${INSTRUCTIONS}\n本轮为${phase === "plan" ? "执行前规划，document 必须为空；不要预写结果或报告" : "工具返回后的报告阶段，tool_args_json 必须为空；不要重新设计参数或重跑工具"}。\n产品内部禁用表达（所有文本字段都不得复述，改用中性的历史事实或参数描述）：${JSON.stringify(gatePatterns())}${correction}`,
+        developerInstructions: guidedDeveloperInstructions(phase, JSON.stringify(gatePatterns()), correction),
         outputSchema: schema,
         preambleText: "",
         skipGate: true,
@@ -270,7 +265,7 @@ async function ask(
       if (!(e instanceof GuidedToolError) || attempt === 1 || e.code === "bad_agent_state") throw e;
       // Retry only this model response, never the real tool. No field filling,
       // JSON repair, gate weakening, or switch to another model source.
-      correction = `\n【唯一一次格式修正】上一条输出未通过 ${e.code}。原因：${e.message}。重新回答本轮问题，必须符合全部 schema 与产品边界；不改变已执行的工具结果，不编造字段或数字。`;
+      correction = "\n" + guidedCorrection(e.code, e.message);
     }
   }
   throw new GuidedToolError("bad_agent_output", "Agent 输出修正失败");
@@ -358,4 +353,9 @@ export async function guidedToolTurn(
     report: document,
     tool_result: toolResult,
   };
+}
+
+/** 工具任务输出没通过时唯一一次修正的说明 */
+export function guidedCorrection(code: string, message: string): string {
+  return renderPrompt("core.guided.correction", { code, message });
 }

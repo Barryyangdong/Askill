@@ -3,6 +3,7 @@
  * 大脑一律是注入的假 runner —— 这里测的是**与大脑无关**的那一份编排;各大脑自己的 turn 行为见
  * direct_stage_agent / local_agent_stage_agent / local_agent_runtime 的测试。
  */
+import { promptRef } from "../src/prompt_catalog.ts";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -422,6 +423,11 @@ test("happy path:六阶段一次通过 → complete,exit 0,manifest 过 schema",
   }
   assert.deepEqual(r.manifest.constitution, { path: path.join(repo, CONSTITUTION_REL), sha256: crypto.createHash("sha256").update(CONSTITUTION).digest("hex") });
   assert.deepEqual(r.manifest.stop_guard, { blocks: 0, terminations: 0 });
+  // 提示词版本:垂类研究施工单全部记下;没有本机 Agent 时不记执行器系统提示
+  assert.ok(r.manifest.prompt_refs?.includes(promptRef("finance.research.common-header")));
+  assert.ok(r.manifest.prompt_refs?.includes(promptRef("finance.research.stage-report")));
+  assert.ok(!r.manifest.prompt_refs?.some((ref) => ref.startsWith("core.research.") || ref.startsWith("core.direct.")));
+  assert.ok(r.manifest.prompt_refs?.includes(promptRef("core.report.extra-sections")));
   const types = runner.logs.map((l) => l.type);
   assert.ok(types.includes("research.started") && types.includes("report.ready") && types.includes("research.finished"));
   assert.equal(types.filter((t) => t === "stage.completed").length, 6);

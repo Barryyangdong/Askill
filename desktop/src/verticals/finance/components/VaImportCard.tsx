@@ -5,8 +5,9 @@ import { backend } from "@/lib/backend";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { maskPrivateText } from "@/lib/privacy";
 import { writtenText, type VaGroup, type VaImportInfo, type VaImportPreview, type VaImportResult } from "@/lib/vaImport";
+import { fieldClass } from "./ui/Field";
 
-const INPUT = "h-8 w-full rounded border border-line-strong bg-3 px-2.5 text-body text-1 outline-none placeholder:text-3 focus:border-accent";
+const INPUT = fieldClass("md", { block: true });
 const BUTTON = "inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 hover:bg-muted disabled:opacity-50";
 /** 列表太长时先显示几条,其余折起来 */
 const SHOW = 6;
@@ -49,7 +50,7 @@ function GroupRows({ g, hide }: { g: VaGroup; hide: boolean }) {
             {g.skipped.length > 0 && (
               <details>
                 <summary className="cursor-pointer text-warning">跳过的 {g.skipped.length} 项和原因</summary>
-                <ul className="mt-1 space-y-0.5">{g.skipped.map((s, i) => <li key={i}>· {mask(`${s.what}:${s.why}`)}</li>)}</ul>
+                <ul className="mt-1 space-y-0.5">{g.skipped.map((s, i) => <li key={i}>· {mask(`${s.what}：${s.why}`)}</li>)}</ul>
               </details>
             )}
             {g.notes.map((n, i) => <p key={i} className="mt-0.5 text-2">{mask(n)}</p>)}
@@ -72,8 +73,8 @@ export function VaImportPreviewView({ p, hide = false }: { p: VaImportPreview; h
           <tbody>{p.groups.map((g) => <GroupRows key={g.key} g={g} hide={hide} />)}</tbody>
         </table>
       </div>
-      <Folded items={p.warnings} title="导入后交易日志里会对不上的(按新版规则重算):" tone="text-warning" hide={hide} />
-      <Folded items={p.not_imported.map((x) => `${x.label} ${x.count} 个:${x.why}`)} title="旧版里这些不导入:" tone="text-muted-foreground" hide={hide} />
+      <Folded items={p.warnings} title="导入后交易日志里会对不上的（按新版规则重算）：" tone="text-warning" hide={hide} />
+      <Folded items={p.not_imported.map((x) => `${x.label} ${x.count} 个：${x.why}`)} title="旧版里这些不导入：" tone="text-muted-foreground" hide={hide} />
     </div>
   );
 }
@@ -83,9 +84,9 @@ export function VaImportResultView({ r, hide = false }: { r: VaImportResult; hid
   const text = writtenText(r.written);
   return (
     <div role="status" className="mt-3 rounded-lg border border-border/60 bg-muted/10 p-3 text-xs">
-      <p className="font-semibold">{text ? `导入了:${text}。` : "这次没有写进任何东西。"}</p>
-      {r.backup && <p className="mt-1 text-muted-foreground">导入前的原样文件备份在数据目录下的 <span className="font-mono">{r.backup}</span>,里面的说明写了怎么恢复。</p>}
-      <Folded items={r.failed.map((f) => `${f.what}:${f.why}`)} title="这些没写成(再导一次会补上,已写的不会重复):" tone="text-destructive" hide={hide} />
+      <p className="font-semibold">{text ? `导入了：${text}。` : "这次没有写进任何东西。"}</p>
+      {r.backup && <p className="mt-1 text-muted-foreground">导入前的原样文件备份在数据目录下的 <span className="font-mono">{r.backup}</span>，里面的说明写了怎么恢复。</p>}
+      <Folded items={r.failed.map((f) => `${f.what}：${f.why}`)} title="这些没写成（再导一次会补上，已写的不会重复）：" tone="text-destructive" hide={hide} />
     </div>
   );
 }

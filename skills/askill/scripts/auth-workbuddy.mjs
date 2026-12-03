@@ -13,6 +13,8 @@ const messages = {
   auth_session_exists: 'CLI 已有登录会话，请先重新验证该会话。',
   auth_failed: '无法确认官方授权状态，请检查 CLI 与网络后重试。',
 };
+// 官方授权页要在这段时间内扫码确认；页面上的倒计时也按它走
+export const AUTH_TIMEOUT_MS = 300_000;
 const failure = code => Object.assign(new Error(messages[code]), { code });
 
 async function acquireLock() {
@@ -31,7 +33,7 @@ async function acquireLock() {
 
 // The official CLI opens the browser, waits for its callback and saves the
 // subscription. Only the RPC status is used; account metadata is never exposed.
-export function runAuthorization(child, { methodId, cwd, signal, timeoutMs, onProgress }) {
+export function runAuthorization(child, { methodId, cwd, signal, timeoutMs, onProgress, onWaiting }) {
   return new Promise((resolve, reject) => {
     let id = 1, pending = '', settled = false;
     const finish = error => {
@@ -53,6 +55,7 @@ export function runAuthorization(child, { methodId, cwd, signal, timeoutMs, onPr
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     };
     const cancel = () => finish(failure('auth_cancelled'));
+    const deadline = Date.now() + timeoutMs;
     const timer = setTimeout(() => finish(failure('auth_timeout')), timeoutMs);
     const send = message => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
     const request = (method, params) => send({ id, method, params });
@@ -79,6 +82,8 @@ export function runAuthorization(child, { methodId, cwd, signal, timeoutMs, onPr
         id++;
         request('authenticate', { methodId });
         onProgress?.('请在官方浏览器页面完成账号授权，完成后将自动验证连接。');
+        // 告诉页面还剩多久：官方授权页从这一刻起等 timeoutMs，到点由下面的计时器结束本次授权
+        onWaiting?.({ timeoutMs: Math.max(0, deadline - Date.now()) });
       } else {
         if (msg.error || !msg.result || typeof msg.result !== 'object') throw failure('auth_failed');
         finish();
@@ -111,7 +116,7 @@ export function runAuthorization(child, { methodId, cwd, signal, timeoutMs, onPr
   });
 }
 
-export async function authorizeWorkBuddy({ repo, cliPath, site = 'cn', realAuthRejected = false, signal, onProgress, timeoutMs = 300_000 }) {
+export async function authorizeWorkBuddy({ repo, cliPath, site = 'cn', realAuthRejected = false, signal, onProgress, onWaiting, timeoutMs = AUTH_TIMEOUT_MS }) {
   if (!path.isAbsolute(repo) || !path.isAbsolute(cliPath) || !['cn', 'international'].includes(site)) throw failure('auth_unsupported');
   if (signal?.aborted) throw failure('auth_cancelled');
   const release = await acquireLock();
@@ -129,7 +134,7 @@ export async function authorizeWorkBuddy({ repo, cliPath, site = 'cn', realAuthR
     const invocation = runtime.executableInvocation(bin, ['--acp', '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', 'none'], env);
     const cwd = path.dirname(bin);
     const child = spawn(invocation.file, invocation.args, { cwd, env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
-    return await runAuthorization(child, { methodId: site === 'cn' ? 'internal' : 'external', cwd, signal, timeoutMs, onProgress });
+    return await runAuthorization(child, { methodId: site === 'cn' ? 'internal' : 'external', cwd, signal, timeoutMs, onProgress, onWaiting });
   } catch (error) { throw failure(Object.hasOwn(messages, error?.code) ? error.code : 'auth_failed'); }
   finally { await release(); }
 }

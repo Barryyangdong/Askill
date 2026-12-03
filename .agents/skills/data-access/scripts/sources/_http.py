@@ -14,13 +14,13 @@ import json
 import os
 import sys
 import threading
-import time
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import UA, em_get as _em_get, save_raw  # noqa: E402
+from shared_throttle import interval_wait  # noqa: E402
 
 
 @dataclass
@@ -191,21 +191,20 @@ class ResourceUnavailable(RuntimeError):
 
 
 class _RateLimiter:
-    def __init__(self, max_per_sec: float):
+    """按主机的最小请求间隔。🔴 跨进程生效(shared_throttle 的状态文件 + 文件锁):
+    页面取数走常驻进程池、研究走一次一进程,进程内计时只管得住自己,管不住别的进程(审查 §4.3)。"""
+
+    def __init__(self, max_per_sec: float, key: str = "_default"):
         self._interval = 1.0 / float(max_per_sec)
-        self._last = 0.0
-        self._lock = threading.Lock()
+        self._key = key
+        self._last = [0.0]   # 状态文件不可用时的进程内退路
 
     def wait(self) -> None:
-        with self._lock:
-            gap = self._interval - (time.monotonic() - self._last)
-            if gap > 0:
-                time.sleep(gap)
-            self._last = time.monotonic()
+        interval_wait(f"official-{self._key}", self._interval, self._last)
 
 
-_LIMITS = {"sec.gov": _RateLimiter(8), "finra.org": _RateLimiter(4), "cboe.com": _RateLimiter(4), "nasdaq.com": _RateLimiter(2),
-           "_default": _RateLimiter(5)}
+_LIMITS = {"sec.gov": _RateLimiter(8, "sec.gov"), "finra.org": _RateLimiter(4, "finra.org"), "cboe.com": _RateLimiter(4, "cboe.com"),
+           "nasdaq.com": _RateLimiter(2, "nasdaq.com"), "_default": _RateLimiter(5)}
 
 
 def _limiter_for(url: str) -> _RateLimiter:

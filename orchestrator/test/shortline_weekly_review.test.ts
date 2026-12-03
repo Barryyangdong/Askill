@@ -17,6 +17,7 @@ import {
 import { detectPython } from "../src/init.ts";
 import { ServiceError, ledgerInsertMany, ledgerList, type ServiceContext } from "../src/service.ts";
 import { listViews } from "../src/views.ts";
+import { promptRef } from "../src/prompt_catalog.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PY = process.env.VRA_PYTHON ?? detectPython(REPO) ?? detectPython(path.join(REPO, "..")) ?? "python3";
@@ -264,6 +265,8 @@ test("链路:本周两天 + 上周三天;各段只看自己的证据;题材只�
     assert.equal(saved.length, 1);
     assert.deepEqual([saved[0]!.date, saved[0]!.week_start, saved[0]!.days, saved[0]!.settled, saved[0]!.ai], ["2026-10-09", "2026-10-05", ["2026-10-08", "2026-10-09"], true, "Claude 订阅"]);
     assert.ok(!("conditions" in saved[0]!), "周报不存明日验证建议");
+    const refs = saved[0]!.prompt_refs as string[];
+    assert.ok(refs.includes(promptRef("finance.weekly.section-summary")) && refs.includes(promptRef("finance.review.delivery")), "周报自己的和共用的资料框都记下");
     assert.equal(r.saved_id, saved[0]!.id);
     assert.deepEqual(ledgerList(ctx, "shortline_review").shortline_review ?? [], [], "不写进日复盘");
 

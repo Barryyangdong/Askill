@@ -1,5 +1,7 @@
 import {beginProgress} from "./guided_progress.ts";
 import { recordSource } from "./source_health.ts";
+import { PyWorkerError, PyWorkerPool, type PyWorkerReply, type PyWorkerStats } from "./pyworker.ts";
+import { pruneRawRing, rawRingPolicy } from "./raw_retention.ts";
 import { documentDossier } from "./debate_documents.ts";
 import {retrievalFocus} from "./retrieval_focus.ts";
 /**
@@ -27,8 +29,9 @@ import { runAlerts, InsufficientRunsError, type AlertDiff } from "./alerts.ts";
 import { NOFOLLOW_FLAG, nowIso, readJson, readJsonIfExists } from "./fsutil.ts";
 import { ChatError, REPLY_TRUNCATED, applyGate, chatSend as chatSendCore, llmProbe as llmProbeCore, parseHeadlineTranslationReply, prepareHeadlineTranslation, translateHeadlines as translateHeadlinesCore, type ChatTurnResult, type HeadlineTranslationResult, type LlmProbeResult } from "./chat.ts";
 import { DirectTransportError, chatCompletion } from "./engines/direct_transport.ts";
-import { REQUEST_LLM_META_VAR, RUNTIME_KEY_VAR, assertExecutionMode, defaultLlm, requestLlmMeta, resolveDirectProvider, resolveRuntimeProvider, resolveSelectedRuntime, runtimeSourceFingerprint, RuntimeProviderError, templateMatrix, type LlmOverride, type DefaultSourceOptions } from "./runtime_provider.ts";
-import { DebateError, MAX_DEBATE_MESSAGE, DEBATE_TURN_TIMEOUT_MS, DEBATE_PREAMBLE, advanceDebate, startDebate, supplementDebate, getDebate, type DebateState, type DebateEvent } from "./debate.ts";
+import { REQUEST_LLM_META_VAR, RUNTIME_KEY_VAR, assertExecutionMode, defaultLlm, requestLlmMeta, resolveDirectProvider, resolveRuntimeProvider, resolveSelectedRuntime, runtimeBrainLabel, runtimeSourceFingerprint, RuntimeProviderError, templateMatrix, type LlmOverride, type DefaultSourceOptions } from "./runtime_provider.ts";
+import { promptRef, renderPrompt } from "./prompt_catalog.ts";
+import { DebateError, MAX_DEBATE_MESSAGE, DEBATE_TURN_TIMEOUT_MS, debatePreamble, debateStagePromptRefs, advanceDebate, startDebate, supplementDebate, getDebate, type DebateState, type DebateEvent } from "./debate.ts";
 import { IngestError, MAX_TOTAL_BYTES, ingestFiles as ingestFilesCore, type IngestFileInput, type IngestResult } from "./ingest.ts";
 import { LedgerError, checkRecord as checkLedgerRecord, insertRecords as insertLedgerRecords, receiptOf, cancelReceipt, kinds as ledgerKindDefs, labels as ledgerLabelDefs, listRecordsChecked, listRecords as listRecordsOf, removeRecord as removeLedgerRecord, replaceRecords as replaceLedgerRecords, upsertRecord as upsertLedgerRecord, type GroupInputs, type LedgerIssue, type LedgerRecord } from "./ledger.ts";
 import { recallKnowledge, type KnowledgeRecall } from "./knowledge.ts";
@@ -337,11 +340,20 @@ async function fetchEndpointCore(
     //    某个自报 132ms 的请求实际等了 1.83s(全在排队)。看板一屏要打五六个端点,这是致命的。
     //    并发安全性已核实:取数器把信封原子写到 fetch/<script>.json,raw 文件名带时间戳+pid+随机,
     //    且调用方拿的是 stdout 不是文件 —— 同端点并发不会互相污染。
-    const p = await runFetchProcess(ctx.python, argv, { cwd: ctx.repoRoot, env: fetchEnv(extra), timeout, signal: controller.signal });
+    //    页面 / 后台 / MCP 这条路径优先交给常驻进程池(见 runPagedFetch);legacy 脚本与池起不来时仍是一次一进程。
+    const p = await runPagedFetch(ctx, ep, scriptsDir, { symbol, args, outDir, extra, timeout, signal: controller.signal },
+      () => runFetchProcess(ctx.python, argv, { cwd: ctx.repoRoot, env: fetchEnv(extra), timeout, signal: controller.signal }));
     const dur = Date.now() - t0;
     let envelope: Record<string, unknown>;
-    try { envelope = JSON.parse(p.stdout) as Record<string, unknown>; }
-    catch { throw new ServiceError("bad_envelope", `取数器未输出合法 JSON(退出码 ${p.status}):${redact(p.stderr || "", 200)}`); }
+    if (p.envelope) envelope = p.envelope;
+    else {
+      try { envelope = JSON.parse(p.stdout) as Record<string, unknown>; }
+      catch { throw new ServiceError("bad_envelope", `取数器未输出合法 JSON(退出码 ${p.status}):${redact(p.stderr || "", 200)}`); }
+    }
+    if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) {
+      throw new ServiceError("bad_envelope", `取数器未输出合法 JSON(退出码 ${p.status}):${redact(p.stderr || "", 200)}`);
+    }
+    noteRawWritten(ctx, session, envelope);
     const result: FetchResult = { envelope, exit_code: p.status, out_dir: rel(ctx, outDir), duration_ms: dur, stderr_tail: redact(p.stderr || "", 300), cached: false, fetched_at: nowIso() };
     // 🔴 只有"真取到了"才写快照。判据取信封自己的 status 与证据条数 ——
     //    `failed` 或一条证据都没有,就是这次没取到,别让它变成用户下次打开看到的东西。
@@ -467,6 +479,112 @@ function runFetchProcess(
       resolve({ status: code, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") });
     });
   });
+}
+
+// ---------------- 常驻取数进程池(页面 / 后台 / MCP 取数) ----------------
+/**
+ * 页面与后台循环取数(几秒一轮的轮询、几十批的批量采集)以前每次冷启动一个 Python,
+ * 持续采集一天上万次(后端审查 §4.1)。现在交给 2–4 个常驻进程(`fetch_endpoint.py --serve`)依次处理。
+ *
+ * - **研究编排不走这里**:编排器用 registry.fetchArgv 一次一进程,每个阶段独立账本、raw 差集按进程算。
+ * - legacy 脚本(各自独立的老脚本)没有常驻模式,照旧一次一进程。
+ * - 池起不来(解释器缺依赖、脚本不支持 --serve 等)或常驻进程崩溃时,这一次退回一次一进程,结果相同。
+ * - 节流:数据源的串行锁、最小请求间隔、入口冷却表都放在进程外的共享状态文件里
+ *   (取数脚本的 common.py / shared_throttle.py),所以池里几个进程之间、以及和研究子进程之间都成立;池本身不增加对外并发
+ *   (同时在途的请求数 ≤ 池大小,以前是调用方并发多少就起多少进程)。
+ * - 关闭:`VRA_PYWORKER=off`;池大小:`VRA_PYWORKER_SIZE`(1–4,默认 3)。
+ */
+const fetchPools = new Map<string, PyWorkerPool>();
+const POOL_FALLBACK = new Set(["unavailable", "crashed", "protocol"]);
+
+function fetchPool(ctx: ServiceContext, scriptsDir: string): PyWorkerPool | null {
+  const mode = String(process.env.VRA_PYWORKER ?? "").trim().toLowerCase();
+  if (mode === "off" || mode === "0" || mode === "false") return null;
+  const key = `${ctx.python}\u0000${ctx.repoRoot}`;
+  let pool = fetchPools.get(key);
+  if (!pool) {
+    const size = Math.min(Math.max(Math.trunc(Number(process.env.VRA_PYWORKER_SIZE)) || 3, 1), 4);
+    pool = new PyWorkerPool({
+      command: ctx.python, args: [path.join(scriptsDir, "fetch_endpoint.py"), "--serve"], cwd: ctx.repoRoot,
+      env: () => fetchEnv({}), size,
+      log: (line) => console.error(line), redact: (s) => redact(s, 300),
+    });
+    fetchPools.set(key, pool);
+  }
+  return pool;
+}
+
+/** 关掉所有常驻取数进程(API 进程退出、测试收尾用) */
+export async function closeFetchPools(): Promise<void> {
+  const pools = [...fetchPools.values()];
+  fetchPools.clear();
+  await Promise.all(pools.map(p => p.close()));
+}
+
+/** 进程池状态(诊断用) */
+export function fetchPoolStats(): PyWorkerStats[] {
+  return [...fetchPools.values()].map(p => p.stats);
+}
+
+type FetchOutcome = { status: number | null; stdout: string; stderr: string; envelope?: Record<string, unknown> };
+
+async function runPagedFetch(
+  ctx: ServiceContext, ep: EndpointDef, scriptsDir: string,
+  req: { symbol: string; args: Record<string, unknown>; outDir: string; extra: Record<string, string>; timeout: number; signal: AbortSignal },
+  argvMode: () => Promise<FetchOutcome>,
+): Promise<FetchOutcome> {
+  const pool = ep.module === "legacy" ? null : fetchPool(ctx, scriptsDir);
+  if (!pool) return argvMode();
+  let reply: PyWorkerReply;
+  try {
+    reply = await pool.call(
+      { endpoint: ep.id, ...(ep.symbol_kind !== "none" ? { symbol: req.symbol } : {}), args: req.args, out_dir: req.outDir },
+      { timeoutMs: req.timeout, signal: req.signal, env: fetchEnv(req.extra) },
+    );
+  } catch (e) {
+    if (!(e instanceof PyWorkerError)) throw e;
+    if (POOL_FALLBACK.has(e.code)) return argvMode();
+    if (e.code === "cancelled") throw new ServiceError("cancelled", "取数已取消");
+    if (e.code === "timeout") throw new ServiceError("spawn_failed", `取数进程超时(${Math.round(req.timeout / 1000)} 秒)已终止`);
+    if (e.code === "overflow") throw new ServiceError("spawn_failed", `取数进程输出超过 ${FETCH_MAX_BUFFER / 1024 / 1024} MB 已终止`);
+    if (e.code === "queue_full") throw new ServiceError("spawn_failed", "取数排队已满,稍后再试");
+    throw new ServiceError("spawn_failed", `取数进程失败:${redact(e.message, 120)}`);
+  }
+  const env = reply.envelope;
+  const stderr = [reply.error, reply.stderr].filter(Boolean).join("\n");
+  return env && typeof env === "object" && !Array.isArray(env)
+    ? { status: reply.exit_code, stdout: "", stderr, envelope: env as Record<string, unknown> }
+    : { status: reply.exit_code, stdout: "", stderr };
+}
+
+/**
+ * 页面 / 后台取数的原始响应"环形保留":`default` 会话(轮询、批量采集、页面卡片都在这里)每新写一批原始文件,
+ * 就把未被快照引用的文件压到最近 N 份(`VRA_RAW_RING`,默认 1000,0 关闭)。按天 / 总量的清理见 raw_retention.ts。
+ */
+const RING_SESSIONS = new Set(["default"]);
+const ringCounters = new Map<string, number>();
+const ringRunning = new Set<string>();
+
+function noteRawWritten(ctx: ServiceContext, session: string, envelope: Record<string, unknown>): void {
+  if (!RING_SESSIONS.has(session)) return;
+  const policy = rawRingPolicy();
+  if (!policy.keep) return;
+  const files = (envelope.extra as { raw_files?: unknown } | undefined)?.raw_files;
+  const n = Array.isArray(files) ? files.length : 0;
+  if (!n) return;
+  const key = `${ctx.dataRoot}\u0000${session}`;
+  ringCounters.set(key, (ringCounters.get(key) ?? 0) + n);
+  const run = () => {
+    // 同一会话同时只跑一次;跑的期间又攒够了就接着再跑一次,保证最后一批也会被压住
+    if (ringRunning.has(key) || (ringCounters.get(key) ?? 0) < policy.every) return;
+    ringCounters.set(key, 0);
+    ringRunning.add(key);
+    pruneRawRing(ctx.dataRoot, session, policy.keep)
+      .then(r => { if (r.errors) console.error(`[raw-ring] ${session}:删除失败 ${r.errors} 个`); },
+        e => console.error(`[raw-ring] ${session}:${redact(e instanceof Error ? e.message : String(e), 200)}`))
+      .finally(() => { ringRunning.delete(key); run(); });
+  };
+  run();
 }
 
 // ---------------- 研究运行 ----------------
@@ -1419,7 +1537,7 @@ export async function debateAdvance(ctx: ServiceContext, req: { id: string; llm?
         onState: state => progress?.({ type: "state", state }), onPreview: (stage, text) => progress?.({ type: "preview", stage, text }) },
       { id: String(req.id), sourceFingerprint, ...(req.stageId ? { stageId: req.stageId } : {}) },
       llm ? async (message, session, signal, timeoutMs) => (await chatSendCore(
-        { repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, python: ctx.python, persistent: false, preambleText: DEBATE_PREAMBLE, thinkingEnabled: false, reasoningEffort: "low", maxMessage: MAX_DEBATE_MESSAGE, timeoutMs: timeoutMs ?? DEBATE_TURN_TIMEOUT_MS, signal,
+        { repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, python: ctx.python, persistent: false, preambleText: debatePreamble(), thinkingEnabled: false, reasoningEffort: "low", maxMessage: MAX_DEBATE_MESSAGE, timeoutMs: timeoutMs ?? DEBATE_TURN_TIMEOUT_MS, signal,
           onPreview: text => progress?.({ type: "preview", stage: req.stageId ?? "", text }) },
         { message, session, llm },
       )).reply : undefined,
@@ -1500,7 +1618,18 @@ export async function debateBackground(ctx: ServiceContext, req: Parameters<type
       const marker = `<!-- run:${latest.id} -->`;
       if (!(ledgerList(ctx, policy.kind)[policy.kind] ?? []).some(r => String(r.body ?? "").includes(marker))) {
         const fields = ledgerKinds(ctx)[policy.kind]?.properties;
+        // 溯源:写成的各阶段用到的提示词版本 + 写稿的大脑;台账种类声明了这两个字段才写
+        const debateDef = currentPlugin().debate!;
+        const done = new Set(latest.stages.filter(s => s.status === "done").map(s => s.id));
+        const refs = [...new Set([
+          promptRef("core.debate.preamble"), ...(debateDef.outputLanguage === "zh" ? [promptRef("core.debate.format-zh")] : []),
+          ...debateDef.stages.filter(s => done.has(s.id)).flatMap(s => debateStagePromptRefs(s)),
+        ])];
+        let brain = "";
+        try { brain = brainLabelOf(ctx, checkLlmShape(req.llm)); } catch { /* 来源解析不了只是少记一项 */ }
         ledgerUpsert(ctx, { kind: policy.kind, record: { category: policy.category, title: `${policy.title} · ${latest.symbol}`, body: body + "\n" + marker,
+          ...(fields?.prompt_refs ? { prompt_refs: refs } : {}),
+          ...(fields?.model && brain ? { model: brain } : {}),
           ...(fields?.symbol ? { symbol: latest.symbol } : {}),
           ...(policy.sourcePage && jobId && fields?.workspace_source ? { workspace_source: { page: policy.sourcePage, job: jobId, symbol: latest.symbol } } : {}) } });
       }
@@ -1516,6 +1645,8 @@ export async function debateBackground(ctx: ServiceContext, req: Parameters<type
  */
 export function agentTurnFor(ctx: ServiceContext, req: { llm?: unknown; executionMode?: unknown }): {
   fingerprint: string;
+  /** 落盘时记的大脑标识(runtimeBrainLabel):不含地址和 key */
+  brain: string;
   turn: (message: string, session: string, signal?: AbortSignal) => Promise<string>;
 } {
   let mode: "agent" | "direct";
@@ -1527,6 +1658,7 @@ export function agentTurnFor(ctx: ServiceContext, req: { llm?: unknown; executio
   const fingerprint = sourceFingerprintOf(ctx, llm);
   return {
     fingerprint,
+    brain: brainLabelOf(ctx, llm),
     turn: async (message, session, signal) => {
       // 🔴 每一轮都会按 llm 重新解析来源:没指定 llm 时用的是「后台默认」,多段任务进行中默认被改成别家,
       //    后面几段就换了模型写(模型 API 还会另行计费)。和开工时记下的来源对不上就停,不混着写
@@ -1807,6 +1939,11 @@ function selectedRuntimeOf(ctx: ServiceContext, llm?: LlmOverride) {
 /** Validate source before side effects. Actual execution must retain this source; no fallback. */
 function assertAgentRuntime(ctx: ServiceContext, llm?: LlmOverride): void { selectedRuntimeOf(ctx, llm); }
 
+/** 落盘产物里的大脑标识;解析不出来时记空,不因为这一项挡住写作 */
+export function brainLabelOf(ctx: ServiceContext, llm?: LlmOverride): string {
+  try { return runtimeBrainLabel(ctx.repoRoot, ctx.dataRoot, llm); } catch { return ""; }
+}
+
 function sourceFingerprintOf(ctx: ServiceContext, llm?: LlmOverride): string {
   try {
     return runtimeSourceFingerprint(ctx.repoRoot, ctx.dataRoot, llm);
@@ -1986,13 +2123,7 @@ export async function chatSend(
         raw = await chatCompletion({
           baseURL: provider.baseURL, apiKey: provider.apiKey, model: provider.model, timeoutMs: 120_000, signal,
           messages: [
-            { role: "system", content: [
-              `你在 ${PRODUCT_NAME} 的模型直连模式中回答一次性问题。`,
-              "不得声称调用了 Agent、工具、网络或持久记忆；只能根据本请求给出的内容作答。",
-              "若提供了本地资料，使用资料时保留 [资料:<id> p.<页码>] 引用；没有页码写 p.-，没看到的不猜。",
-              "只报可核实信息、分析框架与概率，不给操作建议。",
-              NUMBER_GATE_RULE,
-            ].join("\n") },
+            { role: "system", content: directSystemPrompt() },
             { role: "user", content: contextText ? `${contextText}\n\n---\n\n【问题】\n${message}` : message },
           ],
         });
@@ -2359,4 +2490,9 @@ export async function fetchEndpoint(ctx: ServiceContext, req: Parameters<typeof 
     if (!req.signal?.aborted) recordSource(ctx.dataRoot,String(req.endpoint).slice(0,80),false,false,Date.now()-started);
     throw error;
   }
+}
+
+/** 模型直连一次性问答的系统提示 */
+export function directSystemPrompt(): string {
+  return renderPrompt("core.chat.direct", { product_name: PRODUCT_NAME, number_gate_rule: NUMBER_GATE_RULE });
 }

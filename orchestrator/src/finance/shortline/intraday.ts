@@ -21,6 +21,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { writeJson } from "../../fsutil.ts";
+import { tryAcquireOwnershipIn, withOwnershipLock } from "../../process_ownership.ts";
 import { frozenThemePlans, measureGroups, type FrozenGroup } from "../mentor_view_samples.ts";
 import { freshScanBreadth, type ScanBreadth } from "./scan_breadth.ts";
 import { localClock, type GateResult } from "../../notify.ts";
@@ -239,13 +240,25 @@ export function writeNewJson(file: string, obj: unknown): boolean {
   }
 }
 
-/** 同一个数据目录、同一天、同一个时点同时只取一次数:后来的等先来的结果 */
+/** 跨进程锁文件放在快照目录之外的 .locks 里,不和当天的快照混在一起 */
+const lockFile = (dataRoot: string, name: string) => path.join(dataRoot, INTRADAY_DIR_REL, ".locks", name);
+const captureOwner = (dataRoot: string, day: string, slot: Slot) => lockFile(dataRoot, `${day}-${slot.replace(":", "")}.capture.owner`);
+
+/** 另一个进程正在存同一张(定时的在后台进程、手动的在本机 API 进程):这次不再取数 */
+export const CAPTURE_BUSY = "另一个进程正在存这个时点的快照,稍后刷新查看";
+
+/**
+ * 同一个数据目录、同一天、同一个时点同时只取一次数:同进程里后来的等先来的结果;
+ * 跨进程用内核锁标记「正在存」,另一个进程直接返回 busy,不并行取第二份(持有者被强杀时立即释放)。
+ */
 const capturing = new Map<string, Promise<CaptureResult>>();
 function captureOnce(ctx: ServiceContext, day: string, slot: Slot, signal: AbortSignal, deps: CaptureDeps): { mine: boolean; run: Promise<CaptureResult> } {
   const key = `${path.resolve(ctx.dataRoot)}|${day}|${slot}`;
   const cur = capturing.get(key);
   if (cur) return { mine: false, run: cur };
-  const run = captureSnapshot(ctx, slot, signal, deps).finally(() => capturing.delete(key));
+  const release = tryAcquireOwnershipIn(captureOwner(ctx.dataRoot, day, slot));
+  if (!release) return { mine: false, run: Promise.resolve({ ok: false, reason: CAPTURE_BUSY, busy: true }) };
+  const run = captureSnapshot(ctx, slot, signal, deps).finally(() => { capturing.delete(key); release(); });
   capturing.set(key, run);
   return { mine: true, run };
 }
@@ -269,10 +282,17 @@ export function readStatus(dataRoot: string, day: string): Partial<Record<Slot, 
   }
 }
 
-function writeStatus(dataRoot: string, day: string, slot: Slot, st: SlotStatus): void {
-  const all = readStatus(dataRoot, day);
-  all[slot] = st;
-  writeJson(statusFile(dataRoot, day), { slots: all });
+/**
+ * 状态文件的读改写在内核锁里(定时与手动在两个进程里各写各的时点,不互相覆盖);
+ * 这张快照已经存在时不再记成失败 / 跳过(另一个进程刚存上,晚到的失败不能盖掉它)。
+ */
+export function writeStatus(dataRoot: string, day: string, slot: Slot, st: SlotStatus): void {
+  withOwnershipLock(lockFile(dataRoot, `${day}-status.owner`), () => {
+    if (st.state !== "saved" && fs.existsSync(slotFile(dataRoot, day, slot))) return;
+    const all = readStatus(dataRoot, day);
+    all[slot] = st;
+    writeJson(statusFile(dataRoot, day), { slots: all });
+  });
 }
 
 /** 当天留下的有效快照(按时点升序)。坏的、不在有效窗口里的原件保留,不纳入,写进 warnings */
@@ -304,7 +324,7 @@ export function loadDay(dataRoot: string, day: string): { snapshots: Snapshot[];
 type Fetch = (ctx: ServiceContext, req: Parameters<typeof fetchEndpoint>[1]) => Promise<Pick<FetchResult, "envelope">>;
 export interface CaptureDeps { fetch?: Fetch; clock?: () => Date }
 /** `already` = 这个时点在取数期间已经被别的请求存上了;先存的那张保留,这次的不写 */
-export type CaptureResult = { ok: true; snapshot: Snapshot } | { ok: false; reason: string; already?: true };
+export type CaptureResult = { ok: true; snapshot: Snapshot } | { ok: false; reason: string; already?: true; busy?: true };
 
 /** 时点和此刻对不上的原因;对得上 = null */
 export function timingProblem(slot: Slot, hm: string): string | null {
@@ -434,7 +454,8 @@ export async function intradayBeat(
     return;
   }
   const r = await captureOnce(b.ctx, day, slot, b.signal, deps).run;
-  if (!r.ok && r.already) return;
+  // 别的进程先存上 / 正在存:不记这一拍,下一拍看到文件就不再试
+  if (!r.ok && (r.already || r.busy)) return;
   writeStatus(b.ctx.dataRoot, day, slot, r.ok ? { state: "saved", at, tries } : { state: "failed", reason: r.reason, at, tries });
   return `盘中快照 ${slot}:${r.ok ? `已存(昨日涨停 ${r.snapshot.cohort.sample}/${r.snapshot.cohort.expected} 只)` : `没存,${r.reason}`}`;
 }

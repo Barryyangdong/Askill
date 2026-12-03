@@ -16,8 +16,8 @@ function InboxPanel({ inbox, hide }: { inbox: Inbox; hide: boolean }) {
     <Panel title={<>{title}<span className="num ml-2 text-caption font-normal text-3">{inbox.count} / {inbox.scanned} 笔</span></>}
       hint={inbox.note}>
       <Notes kind="warn" items={[
-        !inbox.baseline.history_enough && `交易还不到 ${inbox.baseline.min_history} 笔,「和自己的习惯比」那几类暂时不查:几笔的中位数不是习惯。`,
-        inbox.rules_is_default && "规矩还是初值,「超过自己的规矩」那几类按初值查的。",
+        !inbox.baseline.history_enough && `交易还不到 ${inbox.baseline.min_history} 笔，「和自己的习惯比」那几类暂时不查：几笔的中位数不是习惯。`,
+        inbox.rules_is_default && "规矩还是初值，「超过自己的规矩」那几类按初值查的。",
         inbox.excursion_hint,
       ]} />
       {!inbox.items.length ? <p className="mt-2 text-xs text-muted-foreground">最近的单子里没有特别不寻常的。</p> : (
@@ -34,7 +34,7 @@ function InboxPanel({ inbox, hide }: { inbox: Inbox; hide: boolean }) {
               <ul className="mt-1 space-y-0.5">
                 {it.flags.map((f) => <li key={f.key} className="text-caption text-2">· {maskJournalText(f.text, hide)}</li>)}
               </ul>
-              {it.note && <p className="mt-1 text-micro text-2">备注:{hide ? "••••" : it.note}</p>}
+              {it.note && <p className="mt-1 text-micro text-2">备注：{hide ? "••••" : it.note}</p>}
             </div>
           ))}
         </div>
@@ -46,11 +46,11 @@ function InboxPanel({ inbox, hide }: { inbox: Inbox; hide: boolean }) {
 function ExcursionPanel({ st }: { st: Load<ExcursionView> }) {
   const [open, setOpen] = useState(false);
   const title = "是不是总在最高点前就跑了";
-  const hint = "结果只说了终点。最大浮盈 = 这笔最多曾赚到多少,最大浮亏 = 最多曾亏到多少,都按持有期的日线高低价算,是区间的边界,不代表盘中真能按那个价成交。";
+  const hint = "结果只说了终点。最大浮盈 = 这笔最多曾赚到多少，最大浮亏 = 最多曾亏到多少，都按持有期的日线高低价算，是区间的边界，不代表盘中真能按那个价成交。";
   return (
-    <Slot st={st} label="最大浮盈浮亏" slow="第一次要逐笔取日线,可能要一会儿;取过的会缓存">
+    <Slot st={st} label="最大浮盈浮亏" slow="第一次要逐笔取日线，可能要一会儿；取过的会缓存">
       {(x) => {
-        const foot = <Notes items={[x.not_counted_note && `没算进来:${x.not_counted_note}。`, x.intraday_note]} />;
+        const foot = <Notes items={[x.not_counted_note && `没算进来：${x.not_counted_note}。`, x.intraday_note]} />;
         if (!x.available) return <Panel title={title} hint={hint}><p className="mb-2 text-xs text-muted-foreground">{x.reason}。</p>{foot}</Panel>;
         return (
           <Panel title={title} hint={hint}>
@@ -63,9 +63,9 @@ function ExcursionPanel({ st }: { st: Load<ExcursionView> }) {
             {x.capture_note && <p className="mt-3 border-t border-border pt-2.5 text-micro leading-relaxed text-warning">{x.capture_note}</p>}
             <p className="mt-3 border-t border-border pt-2.5 text-micro leading-relaxed text-warning">{x.bias_note}</p>
             <p className="mt-1 text-micro leading-relaxed text-muted-foreground">{x.caveat}</p>
-            {!x.enough_samples && <p role="status" className="mt-1 text-micro font-semibold text-warning">只有 {x.trades} 笔,样本太少,别下结论。</p>}
+            {!x.enough_samples && <p role="status" className="mt-1 text-micro font-semibold text-warning">只有 {x.trades} 笔，样本太少，别下结论。</p>}
             <div className="mt-1">{foot}</div>
-            <button type="button" onClick={() => setOpen((o) => !o)} className={cn(BTN_GHOST, "mt-2")}>{open ? "收起逐笔" : `看逐笔(${x.items.length} 笔)`}</button>
+            <button type="button" onClick={() => setOpen((o) => !o)} className={cn(BTN_GHOST, "mt-2")}>{open ? "收起逐笔" : `看逐笔（${x.items.length} 笔）`}</button>
             {open && (
               <div className="mt-2 max-h-80 overflow-auto">
                 <table className="w-full min-w-[640px] text-xs tabular-nums">
@@ -85,7 +85,7 @@ function ExcursionPanel({ st }: { st: Load<ExcursionView> }) {
                         {/* 最大浮盈可能是负数:那段最高价从没超过成本,不能写成「+-」也不能涂成涨色 */}
                         <td className={cn("px-2 py-1.5 text-right", r.mfe_pct > 0 ? "text-danger" : "text-muted-foreground")}>
                           {pctSigned(r.mfe_pct)}
-                          {r.mfe_certain !== null && <span className="ml-0.5 text-micro text-3" title="确定赚到过(只算中间完整交易日)">≥{r.mfe_certain}</span>}
+                          {r.mfe_certain !== null && <span className="ml-0.5 text-micro text-3" title="确定赚到过（只算中间完整交易日）">≥{r.mfe_certain}</span>}
                         </td>
                         <td className={cn("px-2 py-1.5 text-right", tone(r.mae_pct))} title={r.certain_note ?? undefined}>{pctSigned(r.mae_pct)}</td>
                         <td className="px-2 py-1.5 text-right text-warning">{pctSigned(r.give_back_pct)}</td>
@@ -120,15 +120,15 @@ const CELLS: { key: Quadrant; tag?: string; tint: string }[] = [
 ];
 
 function AttributionPanel({ st, hide }: { st: Load<AttributionView>; hide: boolean }) {
-  const title = "看错了,还是没执行好";
-  const hint = "把「前一晚写给下一场的验证条件成立没成立」和「那天自己赚没赚」交叉起来。看对了却亏钱和看错了才亏钱是两个病:一个要改执行,一个要改读盘。";
+  const title = "看错了，还是没执行好";
+  const hint = "把「前一晚写给下一场的验证条件成立没成立」和「那天自己赚没赚」交叉起来。看对了却亏钱和看错了才亏钱是两个病：一个要改执行，一个要改读盘。";
   return (
     <Slot st={st} label="判断与执行归因">
       {(a) => {
         const skips = [
-          a.skipped_no_read ? `${a.skipped_no_read} 笔那天前一晚没写验证条件(或还没对账),没算进来` : null,
-          a.skipped_undecided ? `${a.skipped_undecided} 笔那天的条件一半成立一半不成立,不算判对也不算判错` : null,
-          a.skipped_no_amount ? `${a.skipped_no_amount} 笔没有成交明细或还没卖,算不出金额` : null,
+          a.skipped_no_read ? `${a.skipped_no_read} 笔那天前一晚没写验证条件（或还没对账），没算进来` : null,
+          a.skipped_undecided ? `${a.skipped_undecided} 笔那天的条件一半成立一半不成立，不算判对也不算判错` : null,
+          a.skipped_no_amount ? `${a.skipped_no_amount} 笔没有成交明细或还没卖，算不出金额` : null,
         ];
         if (!a.available) return <Panel title={title} hint={hint}><p className="mb-2 text-xs text-muted-foreground">{a.reason}。</p><Notes items={skips} /><Notes kind="warn" items={a.gaps ?? []} /></Panel>;
         return (
@@ -153,8 +153,8 @@ function AttributionPanel({ st, hide }: { st: Load<AttributionView>; hide: boole
               })}
             </div>
             <p className="mt-2.5 text-micro text-muted-foreground">
-              共 {a.days_counted} 个有盈亏的交易日({a.window.from} 至 {a.window.to})
-              {!a.enough_samples && <b className="font-medium text-warn"> · 不到 {a.min_days} 天,样本太少,别急着下结论</b>}
+              共 {a.days_counted} 个有盈亏的交易日（{a.window.from} 至 {a.window.to}）
+              {!a.enough_samples && <b className="font-medium text-warn"> · 不到 {a.min_days} 天，样本太少，别急着下结论</b>}
             </p>
             <Notes items={skips} />
             <Notes kind="warn" items={a.gaps} />

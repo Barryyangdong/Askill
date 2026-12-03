@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PageResult } from "@/lib/backend";
 import { JourneyLink as Link } from "@/components/JourneyLink";
-import { Loader2, RefreshCw, SquareTerminal } from "lucide-react";
+import { RefreshCw, SquareTerminal } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { noRemoteImages } from "../../../core/ai/noRemoteImages";
@@ -488,7 +488,7 @@ function ReportCard({ review, reviewDay, reviewLoading, reviewErr, needConfig, r
   return (
     <Panel title="市场解读" actions={
       <Button variant="primary" size="sm" onClick={runReview} disabled={reviewLoading || !dataReady || !bizDay}
-        icon={reviewLoading ? <Loader2 className="animate-spin" /> : <SquareTerminal />}>
+        loading={reviewLoading} icon={<SquareTerminal />}>
         {!dataReady ? "等待本轮数据…" : !bizDay ? "请先重试获取业务日" : review ? "重新复盘" : `让 Agent 复盘${bizDay ? ` ${bizDay}` : ""}`}
       </Button>} className="mb-4">
       {needConfig && (
@@ -537,7 +537,7 @@ export function DailyReview() {
             onChange={switchMode} options={[{ key: "live", label: "今天 · 盘中" }, { key: "close", label: "上一个交易日 · 完整" }]} />
         )}
         <button onClick={() => loadPage(true, mode)} disabled={reviewLoading || !dataReady}
-          className="inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2.5 text-caption text-2 hover:text-1 disabled:opacity-50" title="不用缓存,重新取这一屏">
+          className="inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2.5 text-caption text-2 hover:text-1 disabled:opacity-50" title="不用缓存，重新取这一屏">
           <RefreshCw className={cn("h-3.5 w-3.5", !dataReady && "animate-spin")} /> 刷新
         </button>
         {!dataReady && <span role="status" className="text-caption text-3">数据分批返回中…</span>}

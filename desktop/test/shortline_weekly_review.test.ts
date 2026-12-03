@@ -72,18 +72,18 @@ test("本周我的交易:写明只在本机、不发给 AI;隐私模式下金额
     const show = (props: Record<string, unknown>) => textOf(r.html(() => createElement(MemoryRouter, null, createElement(MyWeekCard, props)), {}));
     const view = { available: true, rows: ROWS };
     const t = show({ view, from: "2026-10-05", to: "2026-10-09", hide: false });
-    assert.match(t, /本周我的交易 10-05 到 10-09 · 只在本机算、只在这里显示,不发给 AI/);
-    assert.match(t, /卖光 2 笔、补记 1 笔:赚 1 · 亏 2 · 卖光那几笔合计 \+934\.57/);
+    assert.match(t, /本周我的交易 10-05 到 10-09 · 只在本机算、只在这里显示，不发给 AI/);
+    assert.match(t, /卖光 2 笔、补记 1 笔：赚 1 · 亏 2 · 卖光那几笔合计 \+934\.57/);
     assert.match(t, /按计划 2 · 没按计划 1/);
     assert.doesNotMatch(t, /没标/);
-    assert.match(t, /这一周新开 3 笔\(含还没卖完的\)/);
+    assert.match(t, /这一周新开 3 笔（含还没卖完的）/);
     assert.match(t, /去交易日志看明细/);
     const hidden = show({ view, from: "2026-10-05", to: "2026-10-09", hide: true });
     assert.match(hidden, /卖光那几笔合计 •••• /);
     assert.doesNotMatch(hidden, /934/);
     assert.match(hidden, /卖光 2 笔/);
-    assert.match(show({ view: { available: false, reason: "交易流水读不了" }, from: "2026-10-05", to: "2026-10-09", hide: false }), /交易日志暂时算不了:交易流水读不了/);
-    assert.match(show({ view: { available: true, rows: [] }, from: "2026-10-05", to: "2026-10-09", hide: false }), /这一周没有卖光的交易,也没有新开的。/);
+    assert.match(show({ view: { available: false, reason: "交易流水读不了" }, from: "2026-10-05", to: "2026-10-09", hide: false }), /交易日志暂时算不了：交易流水读不了/);
+    assert.match(show({ view: { available: true, rows: [] }, from: "2026-10-05", to: "2026-10-09", hide: false }), /这一周没有卖光的交易，也没有新开的。/);
     assert.match(show({ view: null, from: "2026-10-05", to: "2026-10-09", hide: false }), /交易日志读取中/);
   });
 });
@@ -93,9 +93,9 @@ test("写好的周报:汇总在前;写的 AI、时间、算进来的交易日;�
     const { WeeklyReviewView } = await r.load(FILE);
     const html = r.html(WeeklyReviewView, { r: { ...base, versions: [SAVED, OLDER] }, onChanged: noop, myWeek: createElement("p", null, "【我的交易卡】") });
     const t = textOf(html);
-    assert.match(t, /写 2026-10-05 起这一周\(到 2026-10-09 为止\)/);
+    assert.match(t, /写 2026-10-05 起这一周（到 2026-10-09 为止）/);
     assert.match(t, /再写一版/);
-    assert.match(t, /这一周写过 2 版: 截至 10-09 · 10-10 18:46\(最新\) 截至 10-08 · 10-09 17:00/);
+    assert.match(t, /这一周写过 2 版： 截至 10-09 · 10-10 18:46（最新） 截至 10-08 · 10-09 17:00/);
     assert.match(t, /Claude订阅 写 · 10-10 18:46 写完 · 算进来的交易日 10-08、10-09/);
     assert.doesNotMatch(t, /还没收盘/, "默认看最新那版(已收盘)");
     // 选中的版本由外层传进来时照它显示(外层再用同一个选择生成 Agent 上下文)
@@ -106,7 +106,7 @@ test("写好的周报:汇总在前;写的 AI、时间、算进来的交易日;�
     assert.ok(t.indexOf("本周汇总") < t.indexOf("情绪走势 每天的情绪读数"), "汇总排第一");
     assert.match(t, /涨停从 43 只到 69 只 \[1\] 。/);
     assert.match(t, /验证回看 明日验证对账 跳过 本周没有要对账的明日验证条件/);
-    assert.match(t, /题材 2026-10-08:共 9 条记录.*来源:AI 按这一周每天的情绪读数、题材、最高标和明日验证对账写.*不含个人交易/);
+    assert.match(t, /题材 2026-10-08:共 9 条记录.*来源：AI 按这一周每天的情绪读数、题材、最高标和明日验证对账写.*不含个人交易/);
   });
 });
 
@@ -126,7 +126,7 @@ test("没写过 / 正在写(进度、停止) / 旧版没收盘要说 / 刚才那
     assert.doesNotMatch(t, /算力连续两天/);
 
     const old = textOf(r.html(WeeklyBody, { v: { ...OLDER, stages: OLDER.sections, when: "x" } }));
-    assert.match(old, /写的时候 2026-10-08 还没收盘,那天的数字后来可能变了/);
+    assert.match(old, /写的时候 2026-10-08 还没收盘，那天的数字后来可能变了/);
 
     const failed = { ...run, done: true, error: "AI 没写成", stages: run.stages.map((s) => ({ ...s, status: "failed" })) };
     const f = textOf(r.html(WeeklyReviewView, { r: { ...base, runs: [failed] }, onChanged: noop }));

@@ -54,6 +54,15 @@ const WORKSPACE_SOURCE = { type: "object", additionalProperties: false, required
 } };
 
 /** AI 复盘 / 周报的一段:正文 + 数字核对(三档分开)+ 引到的证据行(「查看依据」) */
+/**
+ * AI 产物的溯源字段(都可选,旧记录没有):用到的提示词版本(prompts/ 的 promptRef)与写稿的大脑标识
+ * (`cli-<agent>` 或 `<模板>/<模型>`,不含地址和 key)。
+ */
+const PROVENANCE = {
+  prompt_refs: { type: "array", maxItems: 120, items: { type: "string", pattern: "^[a-z0-9.-]+@[0-9]+#[0-9a-f]{8}$" } },
+  model: { type: "string", maxLength: 160 },
+};
+
 const reviewSection = (ids: readonly string[]) => ({
   type: "object", additionalProperties: false, required: ["id", "label", "status"],
   properties: {
@@ -108,6 +117,7 @@ export const FINANCE_FIELD_LABELS: Record<string, string> = {
   max_trades_per_day: "单日最多开仓", pause_after_losses: "连亏几笔后停手", max_unplanned_ratio: "计划外占比上限", equity_base: "账户规模",
   versions: "版本", version: "版本号", since: "生效日", changes: "改了什么", saved_at: "保存时间",
   setup: "什么情况下做", entry: "怎么进", exit: "怎么出", sizing: "仓位", phase: "适用的情绪阶段",
+  prompt_refs: "提示词版本", model: "AI 来源",
 };
 
 export const FINANCE_ENUM_LABELS: Record<string, string> = {
@@ -292,6 +302,8 @@ export const FINANCE_LEDGER_KINDS: Record<string, LedgerKindDef> = {
       body: TEXT(100000),
       /** 从旧版导入的(个股深挖),记旧数据的来源,重复导入据此跳过 */
       migrated_from: TEXT(80),
+      /** 多空辩论等 AI 归档的溯源 */
+      ...PROVENANCE,
     },
     required: ["title"],
   },
@@ -367,6 +379,7 @@ export const FINANCE_LEDGER_KINDS: Record<string, LedgerKindDef> = {
       conditions_note: TEXT(300),
       /** 从旧版导入的那一版:记旧数据来源,重复导入据此跳过;页面据此标「旧版导入、没按新版核对」 */
       migrated_from: TEXT(80),
+      ...PROVENANCE,
     },
     required: ["date", "sections"],
   },
@@ -388,6 +401,7 @@ export const FINANCE_LEDGER_KINDS: Record<string, LedgerKindDef> = {
       finished_at: TEXT(40),
       sections: { type: "array", minItems: 1, maxItems: WEEKLY_SECTIONS.length, items: reviewSection(WEEKLY_SECTION_IDS) },
       gaps: { type: "array", maxItems: 80, items: TEXT(400) },
+      ...PROVENANCE,
     },
     required: ["date", "week_start", "sections"],
   },

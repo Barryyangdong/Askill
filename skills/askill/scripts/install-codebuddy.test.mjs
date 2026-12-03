@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { installCLI, installedEntry, PACKAGE } from './install-codebuddy.mjs';
+import { installCLI, installedEntry, installedPackages, PACKAGE } from './install-codebuddy.mjs';
 
 test('fresh machine installs once; paths with spaces and Chinese characters survive; restart reuses installation', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'askill-skill-'));
@@ -88,6 +88,10 @@ test('real npm repairs interrupted installs and relinks a missing Windows launch
     npm(args[0] === 'install' ? [...args.slice(0, -1), tarball] : args);
   };
   await installCLI(prefix, npmCLI, runner);
+  // 镜像核对依赖的前提：真实 npm 把装下的包和它下载时校验过的 integrity 记进锁文件
+  const recorded = installedPackages(prefix).find(p => p.name === PACKAGE);
+  assert.equal(recorded?.version, '1.0.0');
+  assert.match(recorded?.integrity ?? '', /^sha512-/);
   const root = path.join(prefix, 'node_modules', PACKAGE);
   const shim = path.join(prefix, 'node_modules/.bin', process.platform === 'win32' ? 'codebuddy.ps1' : 'codebuddy');
   fs.unlinkSync(shim);

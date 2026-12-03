@@ -10,24 +10,17 @@ import { backend, ApiError } from "@/lib/backend";
 import { NOTIFY_CHANGED, WEBHOOK_KINDS, formatInboxTime, jobStatusLabel, type NotifyJob, type NotifyOverview, type WebhookKind } from "@/lib/notify";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { cn } from "@/lib/utils";
+import { Switch } from "../components/ui/Switch";
+import { fieldClass } from "../components/ui/Field";
 
 // 输入框 32px、4px 圆角、输入底色；按钮与 <Button> 同一套（这里保留原生 button，测试按原生按钮找）
-const INPUT = "h-8 rounded border border-line-strong bg-3 px-2.5 text-body text-1 placeholder:text-3 focus:border-accent focus:outline-none";
+const INPUT = fieldClass("md");
 const BTN = "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-line-strong px-2.5 text-caption text-1 transition-colors hover:bg-layer disabled:pointer-events-none disabled:opacity-50";
 const GHOST = "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2 text-caption text-2 transition-colors hover:bg-layer hover:text-1 disabled:pointer-events-none disabled:opacity-50";
 // 任务状态不用红 / 绿:A 股里红绿是涨跌,「已运行」显示成绿色、「失败」显示成红色容易看反
 const TONE = { ok: "text-2", warn: "text-warn", bad: "text-warn font-medium", muted: "text-3" } as const;
 
 const errText = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : String(e));
-
-function Switch({ on, label, disabled, onChange }: { on: boolean; label: string; disabled?: boolean; onChange: (v: boolean) => void }) {
-  return <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}
-    className="inline-flex shrink-0 items-center disabled:cursor-not-allowed disabled:opacity-50">
-    <span aria-hidden="true" className={`relative inline-flex h-4 w-7 items-center rounded border transition-colors ${on ? "border-accent bg-accent" : "border-line-strong bg-3"}`}>
-      <span className={`h-2.5 w-2.5 rounded-xs transition-transform ${on ? "translate-x-[14px] bg-white" : "translate-x-[2px] bg-[hsl(var(--text-3))]"}`} />
-    </span>
-  </button>;
-}
 
 function Section({ title, icon, meta, actions, children }: { title: string; icon: ReactNode; meta?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return <Panel title={<span className="inline-flex items-center gap-1.5">{icon}{title}</span>} meta={meta} actions={actions} bodyClassName="px-3 py-1">
@@ -77,13 +70,13 @@ function AddWebhook({ onAdd }: { onAdd: (b: { kind: WebhookKind; url: string; se
       <select aria-label="机器人类型" value={kind} onChange={(e) => { setKind(e.target.value as WebhookKind); setSecret(""); }} className={INPUT}>
         {WEBHOOK_KINDS.map((k) => <option key={k.kind} value={k.kind}>{k.label}</option>)}
       </select>
-      <input aria-label="备注名" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="备注名(可不填,如:投研群)" maxLength={40} className={cn(INPUT, "min-w-40 flex-1")} />
+      <input aria-label="备注名" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="备注名（可不填，如：投研群）" maxLength={40} className={cn(INPUT, "min-w-40 flex-1")} />
     </div>
     <input aria-label="Webhook 地址" type="password" autoComplete="off" spellCheck={false} value={url} onChange={(e) => setUrl(e.target.value)}
       placeholder={`${meta.label}机器人的 Webhook 地址`} className={cn(INPUT, "w-full font-mono")} />
     {meta.signLabel && <input aria-label={meta.signLabel} type="password" autoComplete="off" spellCheck={false} value={secret} onChange={(e) => setSecret(e.target.value)}
-      placeholder={`${meta.signLabel}(可不填)`} className={cn(INPUT, "w-full font-mono")} />}
-    <p className="text-caption leading-5 text-3">{meta.hint} 只用「自定义关键词」校验时,消息可能被平台拒收。</p>
+      placeholder={`${meta.signLabel}（可不填）`} className={cn(INPUT, "w-full font-mono")} />}
+    <p className="text-caption leading-5 text-3">{meta.hint} 只用「自定义关键词」校验时，消息可能被平台拒收。</p>
     <button type="submit" disabled={saving || !url.trim()} className={BTN}><Plus className="h-3.5 w-3.5" />{saving ? "添加中…" : "添加"}</button>
   </form>;
 }
@@ -173,8 +166,8 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
     setTestResult((r) => ({ ...r, [channel]: "发送中…" }));
     try {
       const r = await backend.notifyTest(channel);
-      setTestResult((x) => ({ ...x, [channel]: r.ok ? "已发出,去看看有没有收到" : `没发出去:${r.error ?? "原因不明"}` }));
-    } catch (e) { setTestResult((x) => ({ ...x, [channel]: `没发出去:${errText(e)}` })); } finally { setBusy(null); }
+      setTestResult((x) => ({ ...x, [channel]: r.ok ? "已发出，去看看有没有收到" : `没发出去：${r.error ?? "原因不明"}` }));
+    } catch (e) { setTestResult((x) => ({ ...x, [channel]: `没发出去：${errText(e)}` })); } finally { setBusy(null); }
   };
 
   const inbox = data?.inbox;
@@ -191,7 +184,7 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
   const sched = data?.scheduler;
   return <div>
     <PageHeader title={settings ? "通知设置" : "提醒"}
-      description={settings ? "安排定时任务、推送渠道和静默时段。" : "盘前提醒、收盘摘要和待复核事项。只列事实,不给买卖建议。"}
+      description={settings ? "安排定时任务、推送渠道和静默时段。" : "盘前提醒、收盘摘要和待复核事项。只列事实，不给买卖建议。"}
       actions={settings ? <Link to="/inbox" className={BTN}>查看收件箱</Link> : <>
         {inbox && inbox.total > 0 && <>
           <button type="button" onClick={() => void act("read", "inbox/read", { all: true })} disabled={!inbox.unread || busy !== null} className={GHOST}><CheckCheck className="h-3.5 w-3.5" />全部标为已读</button>
@@ -201,7 +194,7 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
       </>} />
 
     {settings && <div role="note" className="mb-4 space-y-1 rounded bg-layer px-3 py-2.5 text-caption leading-5 text-2">
-      <p><b className="font-medium text-1">只在本程序运行时生效：</b>电脑关机或程序没开时不会运行;当天再打开时，过了时刻还没跑的任务会补跑一次。</p>
+      <p><b className="font-medium text-1">只在本程序运行时生效：</b>电脑关机或程序没开时不会运行；当天再打开时，过了时刻还没跑的任务会补跑一次。</p>
       {sched?.gate_note && <p>{sched.gate_note}</p>}
       {sched && !sched.running && <p className="warn-icon text-warn">后台的定时任务现在没有启动（可能设置了 VRA_SCHEDULER=off），下面的任务不会按点运行，只能手动运行。</p>}
       {sched?.gate?.status === "unavailable" && <p className="warn-icon text-warn">今天（{sched.gate.day}）还没判断出该不该运行：{sched.gate.reason}</p>}

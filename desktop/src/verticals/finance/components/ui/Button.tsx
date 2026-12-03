@@ -1,4 +1,5 @@
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { Loader2 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
@@ -9,6 +10,11 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: "sm" | "md";
   /** 左侧图标（lucide，14px） */
   icon?: ReactNode;
+  /**
+   * 正在处理：图标位换成转圈、按钮不可再点、aria-busy。文字照旧由调用方写（「抓取中…」这类进度说明）。
+   * 没有图标的按钮也在左边补一个转圈，宽度变化只有一个图标。
+   */
+  loading?: boolean;
 }
 
 const VARIANT = {
@@ -21,17 +27,17 @@ const VARIANT = {
 
 /** 按钮：4px 圆角，高 28 / 32，无阴影无渐变 */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = "secondary", size = "md", icon, className, children, type = "button", ...rest }, ref,
+  { variant = "secondary", size = "md", icon, loading = false, className, children, type = "button", disabled, ...rest }, ref,
 ) {
   return (
-    <button ref={ref} type={type} {...rest}
+    <button ref={ref} type={type} {...rest} disabled={disabled || loading} aria-busy={loading || undefined}
       className={cn(
         "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 [&_svg]:h-3.5 [&_svg]:w-3.5 [&_svg]:shrink-0",
         variant === "link" ? "" : size === "sm" ? "h-7 px-2 text-caption" : "h-8 px-3 text-body",
         VARIANT[variant],
         className,
       )}>
-      {icon}{children}
+      {loading ? <Loader2 className="animate-spin" aria-hidden="true" /> : icon}{children}
     </button>
   );
 });

@@ -15,11 +15,17 @@ export type ConnectJob = {
   message: string;
   code?: string;
   detail?: string;
+  /** 正在等用户在官方授权页扫码确认时为 "authorize"；其余阶段不给 */
+  stage?: "authorize";
+  /** 扫码还剩多少毫秒（按接入程序报的授权等待上限算，到 0 时接入程序会结束这次授权）；只在 stage 为 authorize 时给 */
+  authRemainingMs?: number;
 };
 
 type Spawner = (file: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; stdio: ["ignore", "pipe", "pipe"]; windowsHide: true }) => ChildProcess;
 
 const OVERALL_TIMEOUT = 15 * 60_000;
+// 接入程序报的扫码等待超过这个就不当真（官方授权页目前等 5 分钟）
+const MAX_AUTH_WAIT = 30 * 60_000;
 const MAX_LINE = 240;
 const CODE = /^[a-z][a-z0-9_]{0,63}$/;
 // 授权页地址带一次性参数：即便某一行进度里出现了网址，也不转给页面
@@ -28,9 +34,10 @@ const URL_LIKE = /https?:\/\/\S+/g;
 export const CONNECT_SCRIPT = path.join("skills", "askill", "scripts", "connect-workbuddy.mjs");
 
 export class CodeBuddyConnects {
-  private job?: ConnectJob & { child?: ChildProcess; timer?: ReturnType<typeof setTimeout> };
-  private opts: { repoRoot: string; uiOrigin: () => string; spawn?: Spawner; node?: string; timeoutMs?: number };
+  private job?: ConnectJob & { child?: ChildProcess; timer?: ReturnType<typeof setTimeout>; authDeadline?: number };
+  private opts: { repoRoot: string; uiOrigin: () => string; spawn?: Spawner; node?: string; timeoutMs?: number; now?: () => number };
   constructor(opts: CodeBuddyConnects["opts"]) { this.opts = opts; }
+  private now() { return (this.opts.now ?? Date.now)(); }
 
   /** 同一时间只跑一个接入；已有在跑的就把它交回去，不再起第二个官方授权页。 */
   start(input: { site?: unknown; allowInstall?: unknown }): ConnectJob {
@@ -58,11 +65,16 @@ export class CodeBuddyConnects {
       while ((end = err.indexOf("\n")) >= 0) {
         const line = err.slice(0, end).trim();
         err = err.slice(end + 1);
-        if (job.state === "running") { const msg = progressLine(line); if (msg) job.message = msg; }
+        if (job.state !== "running") continue;
+        const wait = authWaitMs(line);
+        if (wait !== undefined) { job.authDeadline = this.now() + wait; continue; }
+        const msg = progressLine(line);
+        // 授权之后的下一条进度（实测连接、保存……）说明扫码这一步已经过去
+        if (msg) { job.message = msg; job.authDeadline = undefined; }
       }
       err = err.slice(-8 * 1024);
     });
-    job.timer = setTimeout(() => this.stop(job, "failed", "auth_timeout", "接入超过 15 分钟没有结束，已停止。可以再点一次重新开始。"), this.opts.timeoutMs ?? OVERALL_TIMEOUT);
+    job.timer = setTimeout(() => this.stop(job, "failed", "connect_timeout", "接入超过 15 分钟没有结束，已停止。可以再点一次重新开始。"), this.opts.timeoutMs ?? OVERALL_TIMEOUT);
     job.timer.unref?.();
     // 本机服务退出时一并停掉，不留下孤立的接入程序和官方授权会话
     const onExit = () => { if (child.exitCode === null) child.kill("SIGTERM"); };
@@ -86,7 +98,7 @@ export class CodeBuddyConnects {
 
   private stop(job: NonNullable<typeof this.job>, state: ConnectState, code: string, detail: string) {
     if (job.state !== "running") return;
-    Object.assign(job, { state, code, detail, message: state === "cancelled" ? "已取消" : "接入未完成" });
+    Object.assign(job, { state, code, detail, message: state === "cancelled" ? "已取消" : "接入未完成", authDeadline: undefined });
     console.log(`[workbuddy-connect] ${state} ${code}`);
     clearTimeout(job.timer);
     // 接入程序收到 SIGTERM 会关掉它拉起的官方命令行，不会留下半截的授权会话
@@ -96,6 +108,7 @@ export class CodeBuddyConnects {
   private settle(job: NonNullable<typeof this.job>, result: { ok: boolean; code?: string; detail?: string }) {
     clearTimeout(job.timer);
     if (job.state !== "running") return;
+    job.authDeadline = undefined;
     // 只记结论和错误码（不含说明、链接或账号），下次接不上时能从启动日志看出停在哪
     console.log(`[workbuddy-connect] ${result.ok ? "done" : "failed " + (result.code && CODE.test(result.code) ? result.code : "setup_failed")}`);
     if (result.ok) Object.assign(job, { state: "done", message: "本机服务已通过真实连接测试", code: undefined, detail: undefined });
@@ -103,9 +116,22 @@ export class CodeBuddyConnects {
   }
 
   private view(): ConnectJob {
-    const { id, state, message, code, detail } = this.job!;
-    return { id, state, message, ...(code ? { code } : {}), ...(detail ? { detail } : {}) };
+    const { id, state, message, code, detail, authDeadline } = this.job!;
+    const waiting = state === "running" && authDeadline !== undefined;
+    return { id, state, message, ...(code ? { code } : {}), ...(detail ? { detail } : {}),
+      // 给剩余时长而不是截止时刻：页面按自己收到的时刻倒数，不受两边时钟差影响
+      ...(waiting ? { stage: "authorize" as const, authRemainingMs: Math.max(0, authDeadline - this.now()) } : {}) };
   }
+}
+
+/** 接入程序在发出官方授权时写一行 {"event":"auth_waiting","timeout_ms":N}；认出来就返回 N，否则 undefined。 */
+export function authWaitMs(line: string): number | undefined {
+  if (!line.startsWith("{")) return undefined;
+  try {
+    const json = JSON.parse(line) as { event?: unknown; timeout_ms?: unknown };
+    const ms = json?.event === "auth_waiting" ? json.timeout_ms : undefined;
+    return typeof ms === "number" && Number.isFinite(ms) && ms >= 0 && ms <= MAX_AUTH_WAIT ? Math.round(ms) : undefined;
+  } catch { return undefined; }
 }
 
 function clean(text: unknown): string {

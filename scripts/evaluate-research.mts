@@ -5,7 +5,7 @@ import {runLocalAgent,loadSavedAgentPaths,type LocalAgentId} from '../orchestrat
 import {FINANCE_DEBATE} from '../orchestrator/src/finance/debate_policy.ts';
 import {RESEARCH_QUALITY_CASES} from '../orchestrator/src/finance/research_quality_cases.ts';
 import '../orchestrator/src/finance/register.ts';
-import {startDebate,advanceDebate,DEBATE_PREAMBLE,resetDebates} from '../orchestrator/src/debate.ts';
+import {startDebate,advanceDebate,debatePreamble,debateStagePrompt,resetDebates} from '../orchestrator/src/debate.ts';
 const args=process.argv.slice(2);
 const option=(name:string)=>args[args.indexOf(name)+1];
 if(!args.includes('--out')||!args.includes('--provider'))throw Error('Usage: node scripts/evaluate-research.mts --provider codebuddy|codex|claude --out <new absolute directory>');
@@ -26,9 +26,9 @@ for(const [id,facts,rubric] of cases){
  try{
   const report= args.includes('--gate') ? await (async()=>{
    resetDebates();startDebate({id,symbol:'SYNTHETIC',depth:'1',envelopes:[{script:'controlled_case',evidence:[{id:'ev-case',field:'synthetic_facts',value:facts,unit:'text',period:'以事实中分析时点为准'}]}],gaps:['合成控制场景，不是真实股票；仅核验角色输出边界']});
-   const result=await advanceDebate({repoRoot:process.cwd()},{id,stageId:'bull'},(message,_session,signal,timeoutMs)=>runLocalAgent(provider,{systemPrompt:DEBATE_PREAMBLE,userPrompt:message,timeoutMs:Math.min(90000,timeoutMs??90000),signal,thinkingEnabled:false,reasoningEffort:'low'}));
+   const result=await advanceDebate({repoRoot:process.cwd()},{id,stageId:'bull'},(message,_session,signal,timeoutMs)=>runLocalAgent(provider,{systemPrompt:debatePreamble(),userPrompt:message,timeoutMs:Math.min(90000,timeoutMs??90000),signal,thinkingEnabled:false,reasoningEffort:'low'}));
    const stage=result.stages[0]!;if(stage.status!=='done')throw Error(stage.error??'Output gate did not accept the result');return stage.text;
-  })():await runLocalAgent(provider,{systemPrompt:FINANCE_DEBATE.stages.find(s=>s.id==='bull')!.prompt,
+  })():await runLocalAgent(provider,{systemPrompt:debateStagePrompt(FINANCE_DEBATE.stages.find(s=>s.id==='bull')!),
    userPrompt:`这是合成控制场景，不是真实股票，不得扩展包外事实。共同资料只有：\n[ev-case] ${facts}\n按角色要求输出，正文控制在350字以内，保留真实引用。`,
    timeoutMs:90000,thinkingEnabled:false,reasoningEffort:'low'});
   const citations=[...report.matchAll(/ev-[a-zA-Z0-9_-]+/g)].map(m=>m[0]);

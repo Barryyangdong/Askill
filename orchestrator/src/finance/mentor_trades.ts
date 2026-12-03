@@ -1,5 +1,7 @@
 // 游资板块「实际怎么做」：从本机加工好的三张表（发言 / 持仓 / 成交）里按月取出他的逐笔成交、持仓和当天发言。
-// 原料在 .local/mentor-data/<人物id>/，只在本机，不进仓库，也不交给模型。这里只读，不改表。
+// 本机有加工好的原料（.local/mentor-data/<人物id>/）就读本机的；没有就读随仓库公开的精简表
+// （knowledge/mentors/deeds/<人物id>/：成交、持仓、成交日前后的发言摘录和原帖链接，不带图片）。
+// 两种都不交给模型。这里只读，不改表。
 // 成交分级：A 图内各项齐全且核对通过；B 缺一项（无金额列或日期按发帖日推定）；C 存疑或由持仓相减推算。
 import fs from "node:fs";
 import path from "node:path";
@@ -23,6 +25,8 @@ export interface DeedDay {
 export interface DeedMonth { month: string; deal: number; inferred: number; doubtful: number; snapshots: number; posts: number }
 
 const DATA_DIR = "mentor-data";
+/** 随仓库公开的精简表，相对仓库根目录 */
+const PUBLIC_DIR = ["knowledge", "mentors", "deeds"];
 /** 原图在原料包里的相对位置，按这几个根依次找（都在 .local 下） */
 const IMAGE_ROOTS = ["mentor-raw/all/collection", "mentor-raw/tgb-1116585/codex/collection", ""];
 const POSTS_PER_DAY = 3;
@@ -30,13 +34,16 @@ const POST_CHARS = 160;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MIME: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp" };
 
+interface Source { dir: string; rawImages: boolean }
 interface Loaded { stamp: string; trades: DeedTrade[]; holdings: Map<string, DeedHolding[]>; posts: Map<string, DeedPost[]>; images: Map<string, string> }
 const cache = new Map<string, Loaded>();
 
-function dirOf(ctx: ServiceContext, mentorId: string): string | undefined {
+function dirOf(ctx: ServiceContext, mentorId: string): Source | undefined {
   if (!/^[a-z0-9-]+$/.test(mentorId)) return undefined;
-  const dir = safePath(ctx, DATA_DIR, mentorId);
-  return fs.existsSync(path.join(dir, "trades.jsonl")) ? dir : undefined;
+  const local = safePath(ctx, DATA_DIR, mentorId);
+  if (fs.existsSync(path.join(local, "trades.jsonl"))) return { dir: local, rawImages: true };
+  const shared = path.join(ctx.repoRoot, ...PUBLIC_DIR, mentorId);
+  return fs.existsSync(path.join(shared, "trades.jsonl")) ? { dir: shared, rawImages: false } : undefined;
 }
 
 function* lines(file: string): Generator<Record<string, unknown>> {
@@ -66,7 +73,9 @@ function load(dir: string): Loaded {
 
   const seen = new Set<string>();
   const trades: DeedTrade[] = [];
+  let row = 0;
   for (const r of lines(files[0]!)) {
+    row++;
     const date = str(r.date);
     if (!date || !DAY.test(date)) continue;
     const checks = (r.checks ?? {}) as Record<string, unknown>;
@@ -77,8 +86,9 @@ function load(dir: string): Loaded {
       business: str(r.business) ?? "unknown", image: str(r.image_sha),
       note: r.source === "deal-image" ? (Array.isArray(checks.notes) && checks.notes.length ? String(checks.notes[0]) : null) : str(checks.note),
     };
-    // 同一笔交割在几张图里重复出现时只留一条；没有成交时间的行带上图片编号，避免把同价同量的两笔并掉
-    const key = [t.date, t.time, t.code, t.side, t.price, t.qty, t.source, t.time ? "" : t.image].join("|");
+    // 同一笔交割在几张图里重复出现时只留一条；没有成交时间的行带上图片编号，避免把同价同量的两笔并掉。
+    // 公开表不带图片编号（导出时已按同样规则去过重），没有时间的行就各算各的
+    const key = [t.date, t.time, t.code, t.side, t.price, t.qty, t.source, t.time ? "" : t.image ?? "#" + row].join("|");
     if (seen.has(key)) continue;
     seen.add(key);
     trades.push(t);
@@ -138,9 +148,9 @@ function personaBounds(ctx: ServiceContext, mentorId: string) {
 
 /** 总览：覆盖范围、各级成交数、按月的密度 */
 export function mentorDeeds(ctx: ServiceContext, mentorId: string) {
-  const dir = dirOf(ctx, mentorId);
-  if (!dir) return { available: false as const };
-  const { trades, holdings, posts } = load(dir);
+  const source = dirOf(ctx, mentorId);
+  if (!source) return { available: false as const };
+  const { trades, holdings, posts } = load(source.dir);
   const months = new Map<string, DeedMonth>();
   const month = (d: string) => {
     const key = d.slice(0, 7);
@@ -164,6 +174,8 @@ export function mentorDeeds(ctx: ServiceContext, mentorId: string) {
   const tradeDays = new Set(trades.filter(t => t.source === "deal" && t.level !== "C").map(t => t.date));
   return {
     available: true as const,
+    /** false：读的是公开精简表，原图只在资料包里 */
+    rawImages: source.rawImages,
     ...personaBounds(ctx, mentorId),
     totals: { trades: trades.length, deal, inferred, byLevel, dealDays: tradeDays.size, snapshotDays: holdings.size, postDays: posts.size },
     span: list.length ? { from: list[0]!.month, to: list.at(-1)!.month } : null,
@@ -176,9 +188,9 @@ export function mentorDeeds(ctx: ServiceContext, mentorId: string) {
 /** 某个月：逐日的成交、收盘持仓和当天发言。只列有东西的日子 */
 export function mentorDeedsMonth(ctx: ServiceContext, mentorId: string, month: string) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new ServiceError("bad_request", "月份格式应为 YYYY-MM。");
-  const dir = dirOf(ctx, mentorId);
-  if (!dir) return { available: false as const };
-  const { trades, holdings, posts } = load(dir);
+  const source = dirOf(ctx, mentorId);
+  if (!source) return { available: false as const };
+  const { trades, holdings, posts } = load(source.dir);
   const { holdoutFrom } = personaBounds(ctx, mentorId);
   const dates = new Set<string>();
   for (const t of trades) if (t.date.startsWith(month)) dates.add(t.date);
@@ -196,9 +208,10 @@ export function mentorDeedsMonth(ctx: ServiceContext, mentorId: string, month: s
 /** 原图：只给表里登记过的图，按 sha 找，路径限制在 .local 内 */
 export function mentorDeedImage(ctx: ServiceContext, mentorId: string, sha: string) {
   if (!/^[0-9a-f]{64}$/.test(sha)) throw new ServiceError("bad_request", "图片编号不正确。");
-  const dir = dirOf(ctx, mentorId);
-  if (!dir) throw new ServiceError("not_found", "这位人物还没有加工好的资料。");
-  const rel = load(dir).images.get(sha);
+  const source = dirOf(ctx, mentorId);
+  if (!source) throw new ServiceError("not_found", "这位人物还没有加工好的资料。");
+  if (!source.rawImages) throw new ServiceError("not_found", "原图只在资料包里，公开版本不带图片。");
+  const rel = load(source.dir).images.get(sha);
   if (!rel) throw new ServiceError("not_found", "资料里没有这张图。");
   const mime = MIME[path.extname(rel).toLowerCase()];
   if (!mime) throw new ServiceError("not_found", "这张图的格式无法显示。");

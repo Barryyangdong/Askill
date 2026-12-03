@@ -5,7 +5,7 @@
 import { useCallback, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Maximize2 } from "lucide-react";
-import { isImeComposing, useHotkey } from "../../../core/lib/hotkeys";
+import { formatCombo, isImeComposing, useHotkey } from "../../../core/lib/hotkeys";
 import { REVIEW_ROUTE, immersiveHref, type BoardRoute } from "./sceneState";
 
 const ENTRY_KEY = "askill-immersive-entry";
@@ -123,18 +123,21 @@ export function useEnterImmersive(route: BoardRoute = REVIEW_ROUTE) {
   }, [navigate, pathname, search, route]);
 }
 
-/** 信息流吸顶条上的入口（经 ReviewBoard 的 actions 传进去）：克制的次级按钮 + 快捷键 F */
+/**
+ * 信息流吸顶条上的入口（经 ReviewBoard 的 actions 传进去）：克制的次级按钮 + 快捷键 Shift+F。
+ * 不用裸 F：F 是拼音首字母（fd、fl…），裸 F 留给键盘精灵唤起搜索。
+ */
 export function ImmersiveEntry({ route = REVIEW_ROUTE, group = "盘面", description = "沉浸式复盘", title = "全屏看板：7 个场景，←/→ 切换，空格自动巡航" }: {
   route?: BoardRoute; group?: string; description?: string; title?: string;
 } = {}) {
   const enter = useEnterImmersive(route);
   useRestoreAfterImmersive();
-  useHotkey("f", () => enter(), { description, group });
+  useHotkey("shift+f", () => enter(), { description, group });
   return (
-    <button type="button" onClick={enter} aria-keyshortcuts="F" title={title}
+    <button type="button" onClick={enter} aria-keyshortcuts="Shift+F" title={`${title}（${formatCombo("shift+f")}）`}
       className="feed-action">
       <Maximize2 size={13} strokeWidth={1.75} aria-hidden="true" /><span className="feed-action-label">沉浸式</span>
-      <kbd>F</kbd>
+      <kbd>{formatCombo("shift+f")}</kbd>
     </button>
   );
 }

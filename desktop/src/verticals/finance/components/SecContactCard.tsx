@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import { Panel } from "@/components/ui/Panel";
 import { backend, type SecContactStatus } from "@/lib/backend";
+import { fieldClass } from "./ui/Field";
 
-const INPUT = "h-8 w-full rounded border border-line-strong bg-selected px-2 text-body outline-none focus:border-accent";
+const INPUT = fieldClass("md", { block: true });
 const BUTTON = "inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer disabled:opacity-50";
 
 /**

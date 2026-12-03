@@ -162,6 +162,8 @@ export interface DeedDay { date: string; holdout: boolean; trades: DeedTrade[]; 
 export interface DeedMonth { month: string; deal: number; inferred: number; doubtful: number; snapshots: number; posts: number }
 export type Deeds = {available: false} | {
   available: true; trainTo: string | null; holdoutFrom: string | null;
+  /** false：本机没有原料，读的是随仓库公开的精简表（不带原图） */
+  rawImages?: boolean;
   totals: {trades: number; deal: number; inferred: number; byLevel: Record<TradeLevel, number>; dealDays: number; snapshotDays: number; postDays: number};
   span: {from: string; to: string} | null; months: DeedMonth[]; focus: string | null;
 };

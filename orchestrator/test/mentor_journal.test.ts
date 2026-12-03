@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { promptRef } from "../src/prompt_catalog.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -88,6 +89,7 @@ test("有档案的人物生成手记并落盘；再生成一次追加新版，�
   assert.equal(first.versions, 1);
   assert.equal(first.entry.slot, "收盘");
   assert.equal(first.entry.edition, "persona-1");
+  assert.ok(first.entry.promptRefs?.includes(promptRef("finance.persona.reading")), "每一版手记记下提示词版本");
   assert.deepEqual(first.entry.unverified, []);
   assert.equal(first.entry.reading.watch[0].stock, "全筑股份");
   for (const part of ["市场涨停 226家", "当日个股明细", "全筑股份 603030", "题材多日演变", "近期每日情绪读数", "2026-11-27：涨停家数 417家"]) assert.ok(prompts[0].includes(part), part);
