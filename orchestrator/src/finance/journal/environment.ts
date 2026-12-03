@@ -20,7 +20,7 @@ import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
 import { consistencyFor, noteOf, retentionFloor, valuesOf } from "../shortline/history.ts";
 import { MIN_REGIME_DAYS, REGIMES, entryScore, regimeCuts, regimeOf, type Regime } from "../shortline/samples.ts";
 import type { JournalRow } from "./rows.ts";
-import { groupBy, type Group } from "./stats.ts";
+import { groupBy } from "./stats.ts";
 import { computeJournal, loadJournalData } from "./view.ts";
 
 /** 只看最近这么多笔(同复查清单) */

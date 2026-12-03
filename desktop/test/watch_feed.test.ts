@@ -54,7 +54,7 @@ test("🔴 产业资讯：来源故障在**成功返回的信封**里（extra.fa
 
 test("产业资讯：某个赛道取失败带原因、单独计数，不显示成「暂无更新」", async () => {
   const original = backend.fetch;
-  backend.fetch = async (endpoint, opts) => {
+  backend.fetch = async (_endpoint, opts) => {
     const ind = (opts as { args: { industry: string } }).args.industry;
     if (ind === "chip") throw new ApiError("RSS 超时", 504);
     return { cached: false, fetched_at: "2026-10-09T00:00:00Z", envelope: {

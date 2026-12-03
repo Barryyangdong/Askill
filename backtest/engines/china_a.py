@@ -346,6 +346,8 @@ def _code_of(symbol: str) -> str:
 
 def _bar_flag(bar: pd.Series, key: str) -> Optional[float]:
     v = bar.get(key) if hasattr(bar, "get") else None
+    if v is None:
+        return None
     try:
         f = float(v)
     except (TypeError, ValueError):

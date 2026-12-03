@@ -9,6 +9,8 @@
  * 用法:node orchestrator/src/backend_supervisor.ts --port <API 端口> --host 127.0.0.1
  * 退出:本机 API 放弃重启 / 正常收工时本进程以同样的退出码退出(启动脚本据此关闭页面);收到 Ctrl+C / 关闭信号时
  * 先停止重启再结束两个子进程。后台进程放弃重启只打一行说明,不退出(页面仍可用)。
+ * 一键更新:API 以 75 退出 = 代码已更新,结束旧的后台进程后重新拉起 API 与后台进程(新进程读新代码),
+ * 端口不变,页面服务器不动,页面等到新版本的 API 起来后自己刷新。本守护进程自己的代码要到下次启动才换。
  *
  * 这里属于 Core:只管进程生命周期,不认识任何垂类业务。
  */
@@ -18,7 +20,7 @@ import { fileURLToPath } from "node:url";
 
 import { BACKGROUND_PROCESS_ENV } from "./background_services.ts";
 import { stopChild, stopSupervised, superviseBackend, type BackendSupervisors } from "./startup.ts";
-import type { SupervisorOptions } from "./supervisor.ts";
+import { RESTART_EXIT_CODE, type SupervisorOptions } from "./supervisor.ts";
 
 export interface BackendArgs { port: number; host: string }
 
@@ -34,9 +36,9 @@ export function parseBackendArgs(args: readonly string[]): BackendArgs {
 
 /** 两个子进程的启动参数(可测:不真的起进程) */
 export function backendCommands(args: BackendArgs, repoRoot: string, env: NodeJS.ProcessEnv, execPath = process.execPath) {
-  const childEnv: NodeJS.ProcessEnv = { ...env, [BACKGROUND_PROCESS_ENV]: "separate" };
-  // 更新完成后的「整套重启」(退出码 75)需要外层启动器接住;这里接不住,不告诉 API 可以这样做
-  delete childEnv.VRA_LAUNCHER_RESTART;
+  // VRA_LAUNCHER_RESTART=backend:更新完成后 API 以 75 退出,这里用新代码重新拉起 API 与后台进程;
+  // 页面服务器归 PowerShell 启动脚本管、不重启,所以页面依赖变了时 API 会改报「请手动重开」(见 update_apply.ts)
+  const childEnv: NodeJS.ProcessEnv = { ...env, [BACKGROUND_PROCESS_ENV]: "separate", VRA_LAUNCHER_RESTART: "backend" };
   const opts = { cwd: repoRoot, env: childEnv, stdio: "inherit" as const, windowsHide: true, detached: process.platform !== "win32" };
   return {
     api: { file: execPath, args: [path.join("orchestrator", "src", "api.ts"), "--port", String(args.port), "--host", args.host], opts },
@@ -44,11 +46,18 @@ export function backendCommands(args: BackendArgs, repoRoot: string, env: NodeJS
   };
 }
 
-export interface RunningBackend extends BackendSupervisors {
-  /** 本机 API 守护器结束(放弃 / 收工)时给出退出码 */
+export interface RunningBackend {
+  /** 当前这一代的两个守护器(更新后重启会换新的一代) */
+  readonly api: BackendSupervisors["api"];
+  readonly worker: BackendSupervisors["worker"];
+  /** 第几代(首次为 1,每次更新后重启加 1) */
+  readonly generation: number;
+  /** 本机 API 守护器结束(放弃 / 收工)时给出退出码;更新后重启不算结束 */
   done: Promise<number>;
   stop: () => void;
 }
+
+export const BACKEND_RESTART_NOTE = "已更新到新版本,正在用新代码重启本机 API 与后台进程…";
 
 export function runBackend(opts: {
   spawnApi: () => ChildProcess;
@@ -56,22 +65,53 @@ export function runBackend(opts: {
   log?: (line: string) => void;
   kill?: (child: ChildProcess) => void;
   supervisor?: Omit<SupervisorOptions, "label" | "spawn" | "log">;
+  /** 等旧的后台进程退干净的上限,默认 10 秒 */
+  drainMs?: number;
 }): RunningBackend {
-  const sups = superviseBackend(opts);
+  const log = opts.log ?? ((l: string) => console.error(l));
+  const kill = opts.kill ?? stopChild;
+  let current: BackendSupervisors;
+  let generation = 0;
   let stopped = false;
+  let resolveDone: (code: number) => void = () => {};
+  const done = new Promise<number>((resolve) => { resolveDone = resolve; });
   const stop = () => {
     if (stopped) return;
     stopped = true;
-    stopSupervised([sups.api, sups.worker], opts.kill ?? stopChild);
+    stopSupervised([current.api, current.worker], kill);
   };
-  const done = new Promise<number>((resolve) => {
-    sups.api.once("exit", (code: number | null, _signal: NodeJS.Signals | null, detail?: string | null) => {
-      if (detail) (opts.log ?? ((l: string) => console.error(l)))(`[backend] ${detail}`);
-      stop();
-      resolve(code === 0 ? 0 : code ?? 1);
-    });
+  /** 结束旧的后台进程,等它真的退出(锁和取数进程池随之释放)再起新的一代 */
+  const drain = (child: ChildProcess | null): Promise<void> => new Promise((resolve) => {
+    if (!child || child.exitCode != null || child.signalCode != null) return resolve();
+    const timer = setTimeout(resolve, opts.drainMs ?? 10_000);
+    (timer as { unref?: () => void }).unref?.();
+    child.once("exit", () => { clearTimeout(timer); resolve(); });
+    kill(child);
   });
-  return { ...sups, done, stop };
+  const launch = () => {
+    generation += 1;
+    const sups = superviseBackend(opts);
+    current = sups;
+    sups.api.once("exit", (code: number | null, _signal: NodeJS.Signals | null, detail?: string | null) => {
+      if (stopped) return;
+      if (code === RESTART_EXIT_CODE) {
+        // 更新完成:两个子进程都换成新进程(新进程读到的是新代码);本守护进程自己不换
+        log(`[backend] ${BACKEND_RESTART_NOTE}`);
+        void drain(sups.worker.stop()).then(() => { if (!stopped) launch(); });
+        return;
+      }
+      if (detail) log(`[backend] ${detail}`);
+      stop();
+      resolveDone(code === 0 ? 0 : code ?? 1);
+    });
+  };
+  launch();
+  return {
+    get api() { return current.api; },
+    get worker() { return current.worker; },
+    get generation() { return generation; },
+    done, stop,
+  };
 }
 
 function isEntryPath(argv1: string | undefined): boolean {

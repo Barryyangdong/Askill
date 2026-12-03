@@ -104,9 +104,9 @@ const delta = (cur: number | null, prev: number | null) => (cur == null || prev 
  * 成交额、炸板率在「市场全景」的完整指标带里（放大这一格就是它）。
  */
 export function OverviewMetrics({ data, today, rhythmScore }: OverviewProps) {
-  const { day, refreshNonce, R, breadth } = data;
-  const history = useReviewHistory(day, refreshNonce);
-  const limits = useLimitSeries(day, refreshNonce);
+  const { day, R, breadth } = data;
+  const history = useReviewHistory(day);
+  const limits = useLimitSeries(day);
   const hr = (key: string) => historyReading(history.value, day, key);
   const head = exchangeHeadline(breadth) ?? breadth;
   const lim = limits.value ?? [];

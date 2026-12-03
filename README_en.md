@@ -6,28 +6,19 @@
 
 **Turn every day's market review into homework you can check the next day.**
 
-Askill is a local workspace for short-term traders in China's A-share market. During the session it tracks auction strength, price spikes, and how sentiment moves through the day. After the close it lays out the board ladder, promotion rates, theme rotation, and money flows on one screen. Write your read as a condition, and it is checked automatically at the next close. Every number is computed by the program from public data; AI only interprets it, and each figure it writes has to survive a check.
+Askill is a local workspace for short-term review and tracking in China's A-share market, and it can plug in several Agent brains. During the session it tracks auction strength, price spikes, and how sentiment moves through the day. After the close it lays out the board ladder, promotion rates, theme rotation, and money flows on one screen. Write your read as a condition, and it is checked automatically at the next close. Every number is computed by the program from public data; AI only interprets it, and each figure it writes has to survive a check.
 
 ![Askill immersive review board: today's verdict, board ladder, theme strength, promotion funnel, and how yesterday's limit-up stocks did, on one screen](assets/askill/market-immersive.webp)
 
-[Run from source](#quick-start) · [Screenshots](#screenshots) · [Import the WorkBuddy skill](#workbuddy-skill)
+[Install](#install) · [Screenshots](#screenshots) · [Import the WorkBuddy skill](#workbuddy-skill) · [Documentation](#documentation)
 
 <p align="center">
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
-  <a href="CHANGELOG.md"><img alt="Source version v2.2.0" src="https://img.shields.io/badge/source-v2.2.0-F35D2B"></a>
+  <a href="CHANGELOG.md"><img alt="Source version v2.3.0" src="https://img.shields.io/badge/source-v2.3.0-F35D2B"></a>
   <img alt="China A-shares, short-term" src="https://img.shields.io/badge/market-China%20A--shares-c92a2a">
   <img alt="193 data endpoints" src="https://img.shields.io/badge/data-193%20endpoints-2f9e44">
   <img alt="AI: Claude Code, Codex, WorkBuddy, or a model API" src="https://img.shields.io/badge/AI-Claude%20Code%20%7C%20Codex%20%7C%20WorkBuddy%20%7C%20API-black">
 </p>
-
-## Why Askill
-
-- **Read the whole day on one screen.** The market review opens with a rule-based verdict (broad rally or split market, limit-up count, highest board, first-to-second-board rate), then a metric strip that places each reading against the last 20 trading days. Below it, six chapters run from market overview to sentiment, limit-up relay, themes and flows, risk, and background, each opening with a one-line reading. Press F for the immersive board: seven full-screen scenes built for a second monitor after the close.
-- **Themes with a history.** The rotation matrix lays out how many limit-up stocks each theme had on each of the last 5 or 10 trading days, separating the main line, runners-up, newcomers, returners, and fading themes. Open a theme to see its readings, price comparison, members, limit-up reasons, news, and your own expectations, chapter by chapter.
-- **Reads you can audit.** After the close, write a condition such as "the first-to-second-board rate rises tomorrow". It locks at 09:15 on the next trading day and is checked at that close, building a record over the last 60 trading days, so you can tell repeated calls from single impressions.
-- **AI figures, checked one by one.** The AI review covers sentiment, flows, themes, exchange trading disclosures, and leading stocks. The program sorts each number into three tiers: matches the data pack, shows a formula that recomputes, or gives no source. Evidence IDs open the original row. No stock picks, no price forecasts, no timing signals.
-- **Swap the brain, keep the data local.** Use the WorkBuddy, Claude Code, or Codex you are already signed in to, or any compatible model API. Every brain gets the same controlled tools, checks, and compliance rules. Trades, holdings, cost, and P&L stay on your machine and **are never sent to AI**.
-- **Keyboard-first, like a trading terminal.** ⌘K jumps to a stock by code, name, or pinyin initials; `[` `]` switch trading days; J / K move through lists; `.` hides amounts; ⌘J opens an AI side panel that does not cover the page. Dark "Ink" and light "Paper" themes, and it works on a phone.
 
 The product UI is in Chinese.
 
@@ -54,329 +45,23 @@ The workspace after the close on November 30, 2026, using that day's public mark
   <img src="assets/askill/market-mobile.webp" alt="Askill market review on a phone" width="220">
 </p>
 
-## What else it does
+## Install
 
-- **Watch**: holdings and watchlist, yesterday's limit-up ladder, large caps and turnover leaders, intraday spikes and board seals/breaks; auction strength and sentiment snapshots at six fixed times.
-- **Trader methods**: the repository ships distilled methods for 15 traders, with conditions, reasons to change one's mind, and replayable public cases; compare what each would watch on the same market day. [Methods and public sources](docs/mentor-method-sources.md)
-- **Player Analysis**: compare competition standings and disclosed holdings by trading day, see what the leading and trailing groups hold, and who added or exited.
-- **Company research**: six-stage research for A-shares, Hong Kong, and US stocks (profile → financials → expectations → valuation → risk → report), with sourced raw data and derived figures that keep their formulas; plus bull/bear debate, event studies, and backtests described in plain language.
-- **Trade journal**: each trade is matched to the sentiment tier and board position on its entry day; win rates by setup and by whether you followed the plan; rule checks. Local only.
-- **Scheduled reminders**: pre-market brief, closing summary, watchlist changes, and due criteria, pushed to system notifications or Feishu, WeCom, or DingTalk groups.
-- **Data layer**: 193 data endpoints in 35 layers, 14 of them for short-term work. Runs on Windows, macOS, and Linux, or on a cloud computer opened through a link with an access token.
-
-## Features
-
-The sidebar has **6 primary sections**; settings, tasks and reminders are global controls.
-
-<table>
-<tr><th nowrap>Section</th><th nowrap>Related features</th></tr>
-<tr><td nowrap>Today</td><td>Watch, market news, companion; related: watch replay</td></tr>
-<tr><td nowrap>Review</td><td>Market overview, themes, AI interpretation (with next-day checks), history and statistics</td></tr>
-<tr><td nowrap>Stocks</td><td>Stock page (quotes, research, bull/bear debate)</td></tr>
-<tr><td nowrap>Research</td><td>Industry chains (with industry signals), patterns (with condition screening), historical validation, library (reports and research notes)</td></tr>
-<tr><td nowrap>People</td><td>Hot-money traders, competition players</td></tr>
-<tr><td nowrap>My</td><td>My stocks, trade journal, observation plans, calendar</td></tr>
-</table>
-
-### Two ways to review: feed and immersive board
-
-The market and theme pages each offer two views, built from the same panel list and arranged differently:
-
-- **Feed** (default): scroll top to bottom. The chapter bar stays pinned and highlights where you are; Shift+↓ / ↑ jumps chapters, and "changes only" keeps just the readings that moved noticeably from the day before. At 1440 px wide a full day reads in about four screens.
-- **Immersive board** (press F or click 沉浸式): horizontal scenes, each a full screen of tiles. Seven scenes for the market (overview, market, sentiment, relay, themes, risk, background) and four for themes (overview, rotation, detail, news and expectations). Number keys jump between scenes, cruise mode rotates them on a timer, and true full screen is one click away. Zoom any tile into its full panel; Esc steps back one layer at a time. Date and theme changes go into the URL, and exiting returns you to where you were.
-
-### Keyboard and interface
-
-- **⌘K search**: type a code, name, or pinyin initials (for example "gzmt") to open a stock; outside an input, just start typing digits or letters. Stocks open in a side drawer without leaving the page.
-- **Shortcuts**: `[` `]` switch trading days, `I` toggles intraday / close, J / K move through tables and Enter opens the stock, ⌘J opens the AI panel, `.` toggles privacy mode, `?` lists every shortcut, Esc closes.
-- **AI side panel**: on the right, resizable, never covering the page; it reads the context the current page registers, and evidence IDs in answers are clickable. Trade journal pages register no context.
-- **Two themes**: dark "Ink" and light "Paper", remembered between visits. Numbers are tabular and aligned, red for up and green for down; only floating layers cast shadows, with no gradients or decoration.
-- **Phone**: five sections in a bottom bar; tables and navigation scroll sideways instead of wrapping.
-
-### Watch
-
-Watch has two pages. They refresh on their own while open, stop and say "paused" when the page goes to the background, and fetch only one set of quotes no matter how many windows are open.
-
-**Live moves**
-
-- **Holdings and watchlist**: holdings show price, today's change, and unrealized P&L % (share counts and cost come from the Watchlist and holdings page); the watchlist shows price, today's change, and turnover.
-- **Yesterday's ladder**: how the names still sealed at limit-up at the previous close are doing today, filtered by all / 2 boards and up / 3 boards and up. "Sealed" means the price is at the limit-up price, judged only during continuous trading and after the close. Before today's quotes arrive, the previous trading day's reading is shown and marked "not today".
-- **Large caps and turnover**: the top ten gainers and top five decliners among stocks above 50 billion yuan in market cap, and yesterday's top ten by turnover.
-- **Intraday moves**: a move of 1.5% or more within 3 minutes is logged as a surge or drop, and touching or leaving the limit-up price as sealed or opened; the same name and type is not repeated within 5 minutes. Moves are judged only during continuous trading; the window and seal state reset during the call auctions and the lunch break. Filter by size (≥1.5% / ≥3% / ≥5%) and scope (everything watched / holdings and watchlist only); the day's moves are kept on your computer and still show after a restart. A move is a market event that has already happened, not a recommendation or a forecast.
-- During continuous trading quotes are fetched every 3 seconds (large caps every 30 seconds), otherwise every 15–60 seconds. Quotes are Tencent snapshots, not tick-by-tick, so changes between two snapshots are not seen.
-
-**Auction & intraday**
-
-- **Auction strength**: for yesterday's limit-up names at 09:25, the median and mean auction move, the share opening higher, how many opened more than 5% lower, split by yesterday's board level (a first board and a high streak read differently in the auction), and the highest streak.
-- **Today's sentiment path**: at six snapshots (09:25 / 09:35 / 10:00 / 11:30 / 14:00 / 15:00), the median move of yesterday's limit-up names (how well they are being absorbed) and the market-wide limit-up / failed-seal / limit-down counts, seal rate, and highest streak at that moment, plus the first-to-second-board promotion rate on the same basis as the review. Closing down 2% after opening up 3% and selling off all day is different from closing down 2% after opening down 5% and recovering; the closing value alone cannot tell them apart.
-- **Intraday readings for next-day checks**: last night's conditions are checked against intraday readings first, marked "provisional"; the close is what counts.
-- Snapshots are saved by a scheduled job at each time (up to 6 retries for the same time if it fails), and you can also save one by hand inside a snapshot window; a missed time cannot be filled in later, and is shown as "not saved". On weekends and holidays every time is marked "closed". You can pick a date to look back at snapshots saved before.
-
-### Sentiment review
-
-Review opens on the market overview and includes themes, AI interpretation, history and statistics, and next-day checks. The review date defaults to the most recent trading day that has closed; future dates and non-trading days are refused outright instead of producing "0 limit-ups".
-
-- **Today**: the money-making effect (median and mean move of yesterday's limit-up names today, share in the green, how many hit limit-up again), promotion rates (first to second board, second to third, three boards and up), the board ladder (who is at each streak height, how many names one level down yesterday made it up, and whether the ones that didn't hit limit-down, broke the seal, or never reached limit-up today), the streak premium, the ladder structure (which board level has a gap), how yesterday's strong names did (by what they were yesterday), the money-losing effect, seal quality (never broke, broke and resealed), the sentiment cycle, the theme tree (Tonghuashun limit-up reasons grouped into themes, with iWencai as a supplement), and first-board names. Each block has a "method" note you can open to see how it is computed.
-- **AI review**: five parts (sentiment, money, themes, the dragon-tiger list, leading names), each in a fresh conversation that sees only its own blocks of data, then a summary that suggests conditions for next-day checks, added in one click. Every number is checked by the app in three tiers: matches the data pack, shows a formula that recomputes correctly, or gives no source (a formula that does not recompute is flagged red); evidence IDs are checked one by one, and hovering "see evidence" shows the original row. Data after the review date never enters the data pack; each run is saved as a new version without overwriting older ones.
-- **AI weekly review**: for the week containing the selected day, three parts (sentiment trend, theme rotation, a look back at the checks) plus a summary, checked the same way as the AI review; it opens by listing the weekdays the market was closed. "My trades this week" is computed from the trade journal on your computer, shown only on the page, and never enters the AI data pack or the page context.
-- **Last 5 days**: theme heat, theme rotation, and the lineage of leading names. Theme rotation shows, for each of the last 5 trading days, how many limit-ups each theme had and where it ranked, and marks how many days in a row, a return after a gap, a first appearance in the window, and themes that were there yesterday but gone today; a day that could not be fetched shows "—", not 0. Leaders use forward-adjusted daily candles; names at the same height are ordered by first seal time.
-- **Sentiment history**: where each daily reading sits within the last 10 / 20 / 30 / 60 trading days, compared with the day before.
-- **Next-day checks**: after the close, write directional conditions for the next trading day (for example "limit-up count flat tomorrow" or "first-to-second promotion rate up tomorrow"), each with how often that direction has occurred historically; they are scored automatically after the next close, with a running record over the last 60 trading days. From 09:15 on the next trading day, when the opening auction starts, conditions can no longer be written or edited; anything written after that is marked "after the fact" and left out of the record.
-- **Limit-up samples**: how yesterday's limit-up names did the next day, grouped by playbook (first-board breakout, early first-board seal, and so on), last seal time, and the entry day's sentiment, over the last 20 / 30 / 60 / 90 days. The samples are a list drawn up after the fact, do not account for orders that could not be filled in the queue, and use equal-weighted closing prices; they describe a market phenomenon, not a strategy backtest.
-- **Structural shifts**: the last 10 trading days against the 20 before them, checking whether each reading's daily median has clearly shifted; whether the field lists returned by Eastmoney's pools have changed (a source changing its fields creates false breaks); and a log of rule changes you can record, such as a change to price-limit rules.
-
-Sentiment tiers and cycles are an analytical framework, not objective facts, and no single reading leads directly to a trading conclusion. Eastmoney's limit-up, failed-seal, and limit-down pools only go back about a month; the short-term close fetch saves each trading day's final readings on your computer at 15:35, and once saved they stay available. A reading that could not be fetched says why instead of showing 0. The AI in the review only interprets the data the app fetched; it does not recommend stocks, forecast prices, or time trades.
-
-### Trade journal
-
-Trade journal comes right after Review, with 4 tabs. Its data stays on your computer and **never goes to the AI**: these pages register no page context, and the AI in the lower-right corner says there is nothing on this page to talk about.
-
-- **Trades**: fills are recorded only in the transaction log under My stocks, one ledger; a stock bought from flat and sold back to flat counts as one trade. Each trade is matched automatically to that day's sentiment (strong / middling / weak) and where the stock stood at the time (first board, streak, failed seal, never touched limit-up, with the number of failed seals and the industry). The sentiment score is limit-up count × (1 + highest streak) × (1 − failed-seal rate), split into thirds across the days you actually traded, so strong / middling / weak is relative. Each trade can carry a playbook (breakout, dip buy, relay, half-way, arbitrage, other), whether it followed the plan, a planned stop and target, and a note; group by sentiment, board position, playbook, plan, and holding days to see the trade count, win rate, average per trade, best and worst, and net P&L. Breakeven trades are left out of the win rate, and small groups are marked "small sample". A trade without fills can be recorded as a P&L % only.
-- **Risk & discipline**: capital at risk estimated from your planned stops, the equity curve, how your last 10 / 20 / 50 trades went, and what unplanned trades cost; the rules you write yourself (max loss per trade, max loss per day, max open positions, max new trades per day, max share of unplanned trades) are checked one by one, with the dates of any breaches.
-- **Review**: trades worth a second look, judged entirely against your own baseline (whether a position was large or held long is compared with your own medians, loss limits come from your rules); the best and worst each trade got to (unadjusted Tencent daily candles, only for rounds that were fully sold); and whether a loss came from a wrong read or poor execution (the entry day compared with the next-day checks written the night before).
-- **Playbook cards**: write down your own setups (when they apply, entry, exit, sizing); an edit starts a new version from the next day, and results are split by version.
-
-The journal covers A-share stocks only (fees, stamp duty, and T+1 all follow the rules for A-share stocks); ETFs, convertible bonds, and Hong Kong and US trades are still counted in your holdings but do not enter the journal. The arithmetic follows the old version: moving weighted average cost, with missing fees estimated from your fee rates and marked "est.". Privacy mode masks amounts, share counts, and the prices you wrote (input boxes too), and hides the equity curve. All of this is statistics about your own past behavior; it does not forecast the market or suggest the next trade.
-
-### Home
-
-The home page shows your own stocks first and the chat below them:
-
-- **China and global indices**: SSE Composite, CSI 300, SZSE Component, and ChiNext for A-shares; Dow Jones and Nasdaq Composite for the US; Hang Seng and Hang Seng Tech for Hong Kong.
-- **My watchlist**: price and percentage change; the first 10 are listed and the rest expand on click. Click a name to open it in Company deep dive.
-- **My holdings**: shares and cost come from your transaction ledger; each row shows price, market value, holdings P&L (amount and percentage), and today's P&L. Totals are kept separate for CNY, HKD, and USD and never converted and added together. Today's P&L = (price − previous close) × shares; when a stock had a buy, sell, or share split/bonus on its latest trading day, the previous close alone can't give the answer, so it is left out with the reason shown under the "—". The latest trading day comes from the quote's own trade date first, so holidays are handled too (the quote stays on the last day before the holiday). A missing price or previous close shows "—" with a note, never 0; ledger entries with bad data that were left out of the calculation get the same warning as on the holdings page.
-- **Prices refresh on their own**: watchlist and holdings about every 3 seconds during trading hours while the page is in front; indices every 15 seconds while any of the A-share, Hong Kong, or US markets is open. Hong Kong counts until 16:10, so the closing-auction price is picked up too. Nothing refreshes when markets are closed or the window is in the background; the index strip has a manual refresh button. Quotes are Tencent snapshots, not tick-by-tick data.
-- With privacy mode on, amounts are masked and percentages still show. This part of the home page is read-only: it never starts research, calls a model, or changes your ledger.
-
-Below that, ask questions directly. Other sections also have a chat button in the upper-right corner for discussing the current page.
-
-Once a subscription or model API is connected, the AI searches the web, reads pages, fetches data, and runs calculations as each question needs; questions that need no new data, such as explaining a concept, framing ideas, or translating, are usually answered directly. A full research run starts only after you confirm it; a conversation never turns into one automatically. You can browse every section before connecting AI.
-
-Every answer ends with "Sources this turn": which data was fetched (source, time fetched, number of items, and a note when only part of it came back or a cached snapshot was used), which web pages were read (with links), and which page of which of your uploaded reports was cited, with failed calls listed separately. If nothing was looked up, the answer says so: nothing in it can be traced to a source.
-
-Every number in a chat answer is checked for a source: it has to appear in your message, the current page, the data and web pages fetched, or earlier in the conversation, or be the result of a calculation written out in the answer. A number with no source is replaced by 「（略※）」 ("omitted"), the answer ends with a note saying how many were replaced, and the rest is shown as usual. Numbers that aren't data, such as dates, years, IDs, index names like CSI 300, and moving-average windows, aren't checked, and neither are example figures the answer labels as hypothetical (「假设」). The check confirms that a number appears in those sources, not that it is used correctly. Common-knowledge figures such as board-lot sizes or daily price limits are also replaced when nothing in the conversation backs them up.
-
-### Market snapshot
-
-Daily review shows where the market stands as soon as you open it, and the Agent can write a review from what's on the page. During trading hours it shows today (numbers keep changing until the close); you can switch to the previous trading day for a complete day. From top to bottom:
-
-- **Market state**: eight tiles at a glance — advancers and decliners, Shanghai + Shenzhen turnover against its 20- and 60-day averages, limit-ups / limit-downs / seal rate, the longest limit-up streak, how yesterday's limit-ups did today on average, how many indices are above their 20 / 60 / 250-day moving averages, the 5-day change in margin balance, and the CSI 300 P/E and dividend yield next to the 10-year government bond yield.
-- **Short-term sentiment**: the advance/decline distribution (23 buckets from limit-up to limit-down) and per-exchange counts and turnover for Shanghai, Shenzhen, and Beijing; what yesterday's limit-ups did today (average and median change, share up, share that hit the limit again) and the losing side (limit-downs, failed seals, yesterday's limit-ups down 5% or more today); promotion (how many first-day limit-ups made a second day, second made a third, and so on); and streak stocks (streak length, time first sealed, that day's price and turnover, free-float market cap, industry, and Tonghuashun theme).
-- **Longer term**: 5 / 20 / 60 / 250-day and year-to-date changes for eight major indices, how far each is from its one-year high, and whether it sits above or below its 20 / 60 / 250-day moving average; a 60-day turnover chart with average lines (today's unfinished bar isn't compared with full-day averages); the margin balance trend; and the gaps between the CSI 300 dividend yield, earnings yield, and the 10-year government bond yield.
-- **Where the money went**: sector net inflows and outflows (falls back to Sina when Eastmoney is unavailable, with the method labeled), the top 20 stocks by turnover, and the top net buys and sells on the Dragon-Tiger list.
-
-Each block shows its own data date; the distribution, sector flow, and turnover-ranking sources only serve today, so when you look at the previous trading day they are marked as a snapshot of right now. A block that couldn't be fetched says so and why instead of showing 0. Labels such as 偏强 (firmer) or 活跃 (active) come from fixed thresholds written on the label. Everything is a summary of public data; nothing here predicts the market.
-
-Limit-up stocks are grouped by their Eastmoney industry, compared with the previous two trading days, and sorted into four tiers by count: **sustained** (连续集中: 3 or more limit-ups in the same industry today, and at least 2 on each of the previous two trading days), **today only** (今天集中: 3 or more today, but not at least 2 on both previous days), **scattered** (零散: 2), and **single** (单只: 1). Each industry lists its limit-up stocks, their streak lengths, the top streak (longest streak; on a tie, the one sealed earliest) and the streak ladder (how many stocks at each streak length), and the most frequent Tonghuashun theme tags. Tiers are fixed counting rules: they don't say whether a move will last, and they aren't recommendations. Industry names are Eastmoney's abbreviations (at most 4 characters), and theme tags are Tonghuashun's market narrative, not verified causes. If a previous day's limit-up pool couldn't be fetched, the page says it can't tell whether the concentration is sustained, instead of counting it as 0. When the Agent writes a review, the sector part follows these four tiers in order, with headings of 25 characters or fewer and no hype words.
-
-### Industry research
-
-Industry research lists 20 industry sectors (humanoid robots, AI compute, HBM, optical interconnect, PCB, semiconductor localization, solid-state batteries, nuclear fusion, and more). Each sector comes with a set of step-by-step research prompts: step 1 has the AI read the reports in your library about that sector first, then find public industry reports from this year and last year; each later step produces one page, such as overview, technology roadmap, supply chain and value, global landscape, and certainty map (optical interconnect, HBM, humanoid robots, and PCB use their own pages). Years follow the date you open the page; none are hard-coded.
-
-Copy any step into the AI you usually use, or click **Send to Agent** to drop it into the input box of the chat in the upper-right corner, where you read it before sending; nothing is sent automatically. Click **Save to records** under an answer to build up research notes for that sector.
-
-The sector content isn't pre-filled: the prompts give only the research method, and your AI produces the content from what it finds at the time. Every number must carry a source and year, and anything it can't find is marked 「未查到」 ("not found"). The prompts stay on the industry: companies are described only by their place in the supply chain, with nothing on valuation, buying, or selling.
-
-### Candidate pool
-
-The Candidate pool checks stocks one by one against conditions you set, within a scope you pick: your watchlist, your holdings, or the constituents of the CSI 300, CSI A500, CSI 500, CSI 1000, CSI 2000, SSE 50, STAR 50, or ChiNext index (constituents come from the constituent files on the CSI and CNI index websites). Conditions can be ranges for P/E (TTM), P/B, total market cap, the day's turnover value, and turnover rate, plus excluding ST / \*ST / delisting-period stocks and stocks with no trades that day (suspended). Quotes come from Tencent.
-
-Every stock and every condition shows met, not met, or missing data, with the actual value. Results are split into three groups (all met, missing data, not met), listed by stock code, with no ranking or scoring; "all met" only means a stock passed the conditions you set. A value the source didn't provide counts as missing, not as 0; a loss-making company's P/E is negative and shown as such. Before the open almost nothing has traded yet, so the suspended condition is marked as missing then. Funds, bonds, HK stocks, and US stocks in your watchlist or holdings are not checked, and the page says so. "Research" opens that stock in Company deep dive.
-
-### Company deep dive
-
-Company deep dive starts with picking one A-share, Hong Kong, or US stock, then has two tabs: Overview and Deep research. Picking a stock only opens it; research never starts by itself. For A-shares, a **Bull/bear debate** button in the header opens the debate page with that stock.
-
-Deep research works through six stages: **company profile → financials → earnings expectations → valuation → risk → report**. Alongside the report, each stage keeps its source material, calculations, conflicts between sources, and data gaps: missing data is recorded as a gap, not treated as zero, and results that cannot be verified are not presented as complete.
-
-Hong Kong and US companies go through the same six stages with market-specific rules. The run first checks the company's identity (the names reported by the quote source and the company-profile source must match; if they do not, the report says so). Financials only use figures already published on the research date (filtered by announcement date); quarterly, full-year, and year-to-date figures are labeled separately, and trailing-four-quarter totals are derived from year-to-date figures rather than forced into calendar quarters. When the share price or market cap and the profits are in different currencies (for example, Tencent is quoted in HKD and reports in RMB), the P/E is calculated after converting with the exchange-rate data, copied as is. Consensus uses the current and next fiscal years. The reference quote day follows the market's benchmark (S&P 500 for the US, Hang Seng Index for Hong Kong), and the P/E history percentile uses Baidu Gushitong's P/E TTM series. Hong Kong and US companies do not disclose deducted net profit, so that P/E cell is marked as not obtained; quarter-on-quarter change is not calculated in this version.
-
-Each item under "Inferences" in the report carries one of four confidence tiers: disclosed and confirmed / supported inference / unverified lead / contradicted. Every tier except "unverified lead" must cite an evidence or calculation ID. The report opens with caliber notes when a calculation mixes currencies, TTM and single-quarter calculations end in different periods, the financials are not the latest period due under A-share periodic-report deadlines, or annualizing deducted net profit × 4 is inflated or depressed by seasonality. A number in the report that cites no ID and cannot be traced to this run's data or calculations (or, on a line citing one of your library documents, to the excerpt used) is replaced with "〔未核实〕" (unverified) before delivery; the report opens by saying how many, and the run is marked incomplete. Dates, IDs, and lines or tables stated as assumptions or scenarios are exempt.
-
-The Overview tab shows a candlestick chart with 5/10/20/60-day moving averages and volume, on daily, weekly, or monthly bars; A-shares can switch between forward-adjusted, backward-adjusted, and unadjusted prices. It shows market data only, with no buy or sell markers; Beijing Stock Exchange stocks are not supported yet.
-
-Below the chart is an earnings preview and review card for A-shares, Hong Kong, and US stocks. It shows the next report date (for A-shares, the Eastmoney scheduled disclosure date, which companies can change, so exchange announcements are authoritative; for HK and US stocks, the Yahoo date, labeled as estimated or company-announced), the consensus mean and range (full-year EPS for A-shares, current-quarter EPS for HK and US stocks), and, for A-shares, the company's preliminary earnings estimate for the next period when there is one. For past reports it shows the move on the first trading day after each release (adjusted closing prices, including that day's market move; reports that land on the same day count once), compared with the average absolute move of the previous few, and how far actual results were from expectations (the preliminary estimate range for A-shares, consensus for HK and US stocks). Every number comes from the calculation library. It only describes the past: no forecast for the next report and no target price. Moves for Beijing Stock Exchange stocks aren't supported yet (the quote source doesn't cover them), and anything that couldn't be fetched is listed as a gap. When you ask the Agent from this page (「问 Agent」), the card goes along with your question.
-
-The Overview tab also has an event review. For A-shares, pick one of seven kinds of events—preliminary earnings estimates, major shareholders increasing or reducing their stakes, buyback plans, institutional visits, dragon-tiger list appearances, or lock-up expiries (Eastmoney data)—and it lists every past occurrence for that stock with the cumulative excess return against the CSI 300 from 5 trading days before to 20 trading days after (each day's move minus the index's move that day, added up). It gives the mean, median, and share of positive outcomes for four windows (the 5 days before, days 0–1, days 0–5, and days 0–20) and draws the average path; preliminary estimates are also split into improving (预增, 略增, 扭亏, 减亏) and worsening (预减, 略减, 首亏, 增亏), dragon-tiger appearances into net buying and net selling by the listed trading seats, and lock-up expiries into large (shares actually becoming tradable are at least 1% of total shares) and small. Buybacks count from the day the plan was first announced; institutional visits count from the day the visit record was published (Eastmoney keeps only about the last year); the dragon-tiger list comes out after the close, so day 0 is the next trading day and the listing day's own move falls in the 5 days before; lock-up expiries also show batches already scheduled but not yet reached at the top (listed only, no returns). Hong Kong and US stocks use earnings releases: Hong Kong uses annual, interim, and quarterly results announcements from HKEXnews, and anything published after the 16:00 close starts from the next trading day (on half-day sessions such as Christmas Eve and Lunar New Year's Eve, afternoon releases still count as that day), measured against the Tracker Fund (tracks the Hang Seng Index); US stocks use 8-K filings for results of operations (Item 2.02): with an SEC contact filled in on the Connect AI page (an English name and email, which the SEC requires of every visitor), dates come from the SEC's official full-text search and are complete even for big banks; without it they come from Eastmoney's copy of the filings, which can miss big banks that file over a thousand debt filings a year, and the result suggests filling in the contact. Day 0 is the US Eastern filing date (most companies report after the close, so watch days 0–1), measured against SPY. Foreign issuers (ADRs) report on 6-K and aren't covered; Hong Kong and US daily prices go back only about 10 years, so earlier events are skipped. Announcements on the same day count once; events with a trading halt inside the window are listed but left out of the averages; recent events that haven't reached 20 trading days count only in the windows they've completed; events close enough for their windows to overlap are flagged; with fewer than 8 events no averages are given, only the individual results. A-share prices are forward-adjusted and the CSI 300 is a price index without dividends; Hong Kong and US prices are Yahoo split-adjusted closes, and the comparison ETFs are closes without dividends too. Major-shareholder trades for Hong Kong and US stocks aren't included in this version. Most companies have bought back shares only a few times and institutional visits cover only about a year, so these often have fewer than 8 events and show only the individual results. Data is fetched only when you click Start, and the result goes along when you ask the Agent; it only describes the past, with no forecasts and no buy or sell signals.
-
-Once a company has been researched more than once, you can pick another run to compare when you open a report: key data is lined up item by item as changed / added / gone, each value traceable to its own evidence ID, and the report shows which lines changed in each section. It only puts what the two runs said side by side and does not interpret price moves; evidence and calculation IDs are regenerated on every run, so they are ignored in the comparison.
-
-Research the same stock again with a different Agent, and the research process comparison puts those runs side by side: how much evidence was fetched and how much was actually cited, how many of the report's numbers that cite an evidence or calculation ID actually match it, how many stages had complete data, how many passed validation on the first try, how many gaps were written down, and how long each run took. It compares only the research process—not whether the conclusions were right, and not returns; there is no total score and no ranking, and anything that couldn't be read shows as "—". When the runs used different data scopes or covered only some stages, the page says so first, since the counts then can't be compared directly. Once the comparison is shown, it lists the subscription Agents signed in on this machine (Codex / Claude Code / WorkBuddy); one click has that Agent research the same stock with the same data scope, using its subscription for that run only, without changing your saved AI settings. The comparison can be saved to your research notes, and "This week's comparison" next to the research archive collects every stock researched by at least two different Agents in the last 7 days into one note that stays on this machine.
-
-Once a report passes its checks, you can make a share card: a portrait (phone) or landscape PNG, or copy it as text. The card only carries raw data from this run (price, market cap, P/E, P/B, revenue, net profit attributable to shareholders, and consensus EPS, each with its date and source; when sources give different values for the same period, all of them are listed, up to two per item on the image and three in the text version), how many evidence items, sources, and calculations were used, which data had gaps, and a disclaimer. It leaves out the report's judgments, scores, and target prices.
-
-View progress and request a stop while it runs; the status survives a page refresh. A stop request is not a confirmed stop, and the page shows the two states separately. Reports, evidence, and calculation records are saved in Research records.
-
-### My reports
-
-Import PDF, DOCX, TXT, MD, or CSV files to read, search, and ask questions about them. Citations in answers lead back to the source text; text PDFs keep page references, while scanned PDFs need OCR first. **A citation does not prove an inference is correct: check the source and calculation assumptions.**
-
-Original files are stored and parsed locally; only passages matched by search are sent to the selected model. Local storage does not mean everything runs offline.
-
-### Bull/bear debate and backtesting
-
-**Bull/bear debate** (its own page under Research tools, A-shares only for now; the button in the Company deep dive header brings the current stock along) brings different analytical perspectives to the same material, with supporting arguments, risks, and rebuttals, to surface unresolved disagreements.
-
-**Backtesting** checks explicit historical rules. Describe the rule in plain language; missing conditions are asked for, and the backtest runs once they are complete. Failures and unsupported conditions are stated plainly; an unexecuted task is never presented as a result.
-
-- Index comparison: the CSI 300 Index for A-shares, the S&P 500 ETF (SPY) for US stocks, and the Tracker Fund of Hong Kong (02800.HK, tracking the Hang Seng Index) for Hong Kong stocks. If the index cannot be fetched, the backtest falls back to an equal-weight buy-and-hold of the tested symbols and says so.
-- 43 numeric metrics, plus monthly / yearly return tables and the five deepest drawdowns. Each run is repeated on the same signals with fees and slippage set to zero, so the report shows a before/after-cost comparison and how many percentage points costs took. Four charts appear below the report—cumulative return vs. benchmark, underwater drawdown, monthly return heatmap, and yearly return bars—drawn from the same numbers as the report. Charts show only in the current session; Research records keeps the report and the yearly-return and drawdown tables.
-- Robustness checks (a Sharpe confidence interval and segment tests) and a sensitivity grid over neighboring parameters; the page states that this does not identify optimal parameters or predict future performance.
-- Four built-in rules: buy-and-hold, moving-average crossover, RSI mean reversion, and RSRS timing. RSRS is written from the formulas in Everbright Securities' public 2017 research report: each day, regress the last 18 days' highs on their lows and check whether the slope's z-score crosses ±0.7. The report tuned these parameters on the CSI 300 Index, so they may not hold for individual stocks. The first 617 daily bars only warm up the indicator and are never held, so RSRS needs a longer range (with the default parameters, about 3.5 years for swing and 4.5 years for long-term; a shorter range is refused with the shortfall stated). With fewer than 10 closed trades, the report says the result cannot show whether the method works. It is for historical backtests only and gives no reading for today.
-- Multiple symbols in one run form an equal-weight portfolio. A-share backtests cover individual stocks only; ETFs, indices, and convertible bonds are rejected.
-- On the last day of a backtest, positions that can be sold are closed at the close. Shares bought that day (A-share T+1; after a last-day top-up only the added shares stay, the rest is closed), a position closing locked at limit-down, or one with no quote that day is not given a made-up sale: it stays in ending equity at the close, and the report names it.
-
-Both require a connected AI. Reports are saved in Research records. Historical performance does not predict future results and is not a trading recommendation.
-
-### Watchlist and holdings, research records
-
-Watchlist and holdings has two tabs: Watchlist holds the companies you follow and marks the ones you already hold; Holdings keeps a transaction ledger, with performance, transactions, checkup, and drawdown replay as tabs lower on the page. Click a stock name to open it in Company deep dive. Research records keeps research, backtest, and debate reports by date. A-share, US, and Hong Kong symbols all work.
-
-- Finding stocks: Company deep dive, Bull/bear debate, and Holdings (when recording a transaction) share one search box; "gzmt", "茅台", and "600519" all find Kweichow Moutai. Watchlist accepts a pasted list of symbols, Chinese names, or pinyin initials, and lists candidates when a term is ambiguous. If the search service is unreachable, it falls back to symbols only and says so.
-- Abnormal-volatility proximity: A-share watchlist stocks show how far they are from the exchanges' "abnormal volatility" and "severe abnormal volatility" thresholds: the cumulative deviation over 3, 10, and 30 trading days (the stock's change minus its benchmark index's change over the same period) against each threshold, plus how many same-direction abnormal-volatility events have already occurred within 10 trading days. Thresholds follow the 2026 revised trading rules of the Shanghai, Shenzhen, and Beijing exchanges; results are estimated from the public rules, and exchange announcements are authoritative. It only shows the distance to each threshold, with no view on direction and no forecast. Beijing Stock Exchange stocks (not supported by the quote source), funds, bonds, and US / HK stocks are skipped, and the page says so; the main-board turnover criterion isn't computed because daily bars carry no turnover rate, and the page says that too.
-- Transaction ledger: holdings are recorded as individual transactions—opening position, buy, sell, cash dividend, and bonus shares / split—and replayed by date into current positions, realized P&L, and dividends; cost basis can be first-in-first-out or moving average. Invalid transactions are listed with the reason and left out of the calculation. Totals are kept per currency, plus a reference line converted to CNY at the current exchange rate (rate and date shown). Old one-row-per-stock holdings are converted to "opening position" transactions automatically, after a backup to `ledger/持仓迁移备份-<date>/` in the data folder; a symbol that already has transactions you entered is left for you to decide.
-- Returns: time-weighted return (how the chosen stocks themselves did) and money-weighted return (XIRR, what your money actually earned), separately per currency, with no annualized figure under one year. A-shares use unadjusted prices with share counts converted by the bonus shares you recorded; HK and US prices are restored to what they were at the time using the splits you recorded, so record bonus shares and splits. A stock with no prices is left out and listed as a gap rather than valued at cost; prices go back about 5 years, and positions sold out before that are not counted, with the number stated. Trades recorded without a fee count as zero fee; the notes say how many, and that the return may be overstated.
-- Bulk import from a table: pick a CSV file or paste straight from a spreadsheet; it is parsed on your computer by column name and not sent to AI, and common broker export column names and GBK encoding are recognized. Each row goes through the same checks as entering a transaction by hand; bare numeric codes whose leading zeros a spreadsheet dropped (such as 1 or 700) are rejected so an A-share is never booked as a Hong Kong stock. You preview first (duplicates of existing transactions, rows that would oversell, and existing transactions the batch would make unusable are flagged), and the selected rows are written all together or not at all, after a backup to `ledger/持仓导入备份-<date>/`.
-- Portfolio checkup: computed separately per currency—concentration, annualized volatility, maximum drawdown, one-day 95% VaR / ES, each holding's risk contribution, and pairwise correlations, plus industry exposure (Shenwan level 1 for A-shares; GICS sectors for Hong Kong and US stocks, from Eastmoney company profiles, with US stocks mapped up from Eastmoney's finer industry names), listing the holdings in each industry; ETFs and funds without industry data form their own group and don't count toward the single-industry alert. You set your own alert thresholds; crossings show at the top of the portfolio page. It reports numbers only, with no composite score; missing data is recorded as a gap.
-- Scenario replay: replays several past market drawdowns at your current weights—five for A-shares (the 2015 crash, the January 2016 circuit-breaker drop, 2018, March 2020, and 2021–2024) and four each for Hong Kong and US stocks—showing portfolio return, maximum drawdown within the period, worst day, and the index over the same dates side by side; open a period to see the chart and each holding's contribution. Each currency is replayed on its own with no FX conversion. Holdings that were not yet listed or have no prices are listed as gaps, and when holdings with prices make up less than half of a group's value, no portfolio figure is given. A-shares go back to 2015 and Hong Kong / US stocks about 10 years; A-share ETFs, indexes and convertible bonds cannot be replayed in this version (Hong Kong and US ETFs can). Data is fetched only when you click Start; it looks back only—no forecasts and no trading suggestions.
-- Tamper check: every finished research run and every record saved or deleted in the app gets a fingerprint in a local registry. Click Check at the bottom of Research records to find out whether reports, evidence, raw data, or ledger records were changed or deleted outside the app, and which files changed. The registry sits in the same folder as the data, so anyone who can edit the data can also rewrite the whole registry; the page therefore gives you a chain head to copy and keep somewhere else, and pasting it back later reveals such a rewrite.
-
-Watchlist and portfolio drafts can also be transcribed by AI from screenshots or tables. **Review them and confirm before saving**; an upload never changes the ledger by itself. Selected content is sent to the current AI provider, so remove unrelated sensitive information first. Local temporary files are cleaned up after success, failure, or cancellation; keep the originals for checking. Local cleanup does not mean the model provider deletes content it has already received.
-
-### Scheduled reminders
-
-While the app is running, four messages are put together before the open and after the close on each A-share trading day and land in the inbox on the Reminders page:
-
-- **Pre-market reminder** (09:05 by default): overnight moves of the three major US indices, the FTSE China A50 future (against its previous settlement), and USD/CNY; for the previous trading day's names on a streak of 2 boards or more, whether they are on today's suspension list, and for the 20 highest of them, new filing titles (titles with words such as trading halt, abnormal volatility, inquiry, or share reduction listed first) and which are close to the severe-abnormal-volatility threshold (estimated from the rules; exchange announcements are authoritative); and IPOs open for subscription or listing today. If it is set for the morning and only gets to run after 11:30, it is not sent.
-
-- **Close summary** (15:40 by default): major index moves, limit-up / failed-limit-up / limit-down counts, the longest limit-up streak, the top three industries by main-fund net inflow and outflow, and how many stocks made the Dragon-Tiger list.
-- **Watchlist changes** (16:15 by default): each watchlist stock's change for the day (US and HK stocks show their quote date), titles of new filings for A-share watchlist stocks since the last run (up to 30 stocks), and A-share watchlist stocks at least 70% of the way to an abnormal-volatility threshold (estimated from the rules; exchange announcements are authoritative).
-- **Criteria due** (16:30 by default): verdict criteria and falsifiers in your ledger that have reached their date, with titles of company filings since you wrote them (A-shares), as a reminder to come back and mark them. Criteria due on a weekend are reminded on the next trading day, and each one only once.
-
-Two more jobs run in the background without sending a message: **Short-term close fetch** (15:35 by default) saves the day's final sentiment readings, how yesterday's limit-up names did today, the limit-up structure, the fact tables, and the board ladder on your computer, so sentiment history and next-day checks open without waiting, and the history keeps growing even though Eastmoney only keeps about a month; **intraday snapshots** are saved on trading days at 09:25 / 09:35 / 10:00 / 11:30 / 14:00 / 15:00 for Watch · Auction & intraday, and a missed one cannot be filled in later.
-
-Facts only, no buy or sell suggestions; a block that could not be fetched says so instead of showing 0. Times are Beijing time and can be changed or turned off. Weekends and holidays are skipped; if the trading calendar cannot be fetched, nothing runs that day and the inbox says why. Nothing runs while the computer is off or the app is closed; when you open it later the same day, any task past its time runs once.
-
-Pushes are optional: system notifications (macOS, Linux) and Feishu, WeCom, or DingTalk group bots. Messages go to the inbox either way. Bot URLs and secrets stay on your computer, and the page only shows them masked. You can set quiet hours (inbox only, no pushes); the same message is pushed at most once in 24 hours.
-
-### Event calendar
-
-The Event calendar lays out what is coming up for your watchlist and holdings over the next 7 / 30 / 90 days on one timeline, and every entry names its source:
-
-- A-shares: scheduled periodic-report dates, lock-up expiries (actual shares unlocked), and ex-dividend dates (cash per 10 shares, bonus and conversion shares). Reports past their scheduled date and still unpublished are listed separately.
-- US stocks: earnings dates (Nasdaq); dates that are only estimates are marked as estimated.
-- HK stocks: there is no per-stock event source available yet, and the page says so. The same goes for A-share ETFs, other funds, and bonds, which these sources do not cover.
-- Verdict deadlines, thesis review dates, and to-do due dates from your ledger sit on the same timeline; anything past its date and not yet handled is shown at the top.
-- A macro calendar (Wallstreetcn, high-importance releases only) is hidden by default and can be turned on.
-
-Up to 30 A-share stocks are checked, holdings first. A source that could not be fetched is listed separately, not treated as having no events.
-
-Verdict criteria and falsifiers that are due and not yet judged sit at the top of the page, each with titles of company filings since you wrote it (A-shares; the source returns only the latest 30 filings each time, and the page says so when that does not cover the whole period). You mark them yourself after checking: met / not met for a verdict criterion, not triggered by the deadline / triggered for a falsifier, or stop tracking, with an optional one-line reason; a wrong mark can be reverted to pending. Judged criteria add up to a review table that only counts how many criteria were met. It does not count price moves or win rates.
-
-## Data and markets
-
-The data registry has **193 endpoints across 35 layers**, 14 of them built for short-term work (`cn_shortline_*`): the four sentiment readings, the sentiment cycle, daily readings, six fact tables, the board ladder, the theme tree, theme rotation over the last 5 days, first-board names, how yesterday's limit-up names did today, limit-up structure, intraday sentiment, yesterday's ladder, the top ten by turnover, and large caps. Closed days are cached for good; a day that has not closed is marked "partial" and not cached. The 7 SEC endpoints need an SEC contact filled in on the Connect AI page (or the `VRA_SEC_CONTACT` environment variable); without it they say what's missing. Other coverage includes quotes, candles, tick trades, financial statements, consensus, filings, reports, fund flows, positioning, Southbound flows, A/H premiums, company profiles, options, indices, futures and commodities, corporate events, convertible bonds, SEC / FINRA / CBOE, news, macro data, industry thermometers, hiring, restrictions, and data calendars. A-share data is synced to [a-stock-data](https://github.com/simonlin1212/a-stock-data) v3.10.1; US and Hong Kong data to [global-stock-data](https://github.com/simonlin1212/global-stock-data) v2.0.3.
-
-| | A-shares | US | Hong Kong |
-|---|---|---|---|
-| Watch, sentiment review, board position and sentiment in the trade journal | ✓ | — | — |
-| Data endpoints (coverage differs by market; see the catalog) | ✓ | ✓ | ✓ |
-| Watchlist, portfolio, document library, AI chat | ✓ | ✓ | ✓ |
-| Six-stage company research | ✓ | ✓ | ✓ |
-
-- The short-term features cover A-shares only: limit-up, failed-seal, streak, and ladder readings come from A-share sources such as Eastmoney's limit-up pools, Tonghuashun, and iWencai. The trade journal also covers A-share stocks only (fees, stamp duty, and T+1 follow the rules for A-share stocks); ETFs, convertible bonds, and Hong Kong and US trades are still recorded and valued under Watchlist and holdings, do not enter the journal, and are only counted on the page.
-- Eastmoney's limit-up, failed-seal, and limit-down pools only go back about a month; the short-term close fetch saves each trading day's final readings on your computer at 15:35, and once saved they stay available. Days missed while the app was not running cannot be recovered after about a month; a reading that could not be fetched says why instead of showing 0.
-- See "Company deep dive" above for how Hong Kong and US research differs.
-- A registered endpoint is not a guarantee of third-party uptime; third-party public data may be delayed, incomplete, or wrong.
-
-See [datasources/CATALOG.md](datasources/CATALOG.md) for the endpoint catalog.
-
-## Supported AI
-
-| AI | What you need |
-|---|---|
-| Claude Code subscription | Claude Code installed locally and signed in with a claude.ai subscription |
-| Codex subscription | OpenAI's official Codex CLI (0.160.0 or later) installed locally and signed in with a ChatGPT account via `codex login` |
-| WorkBuddy / CodeBuddy | A locally installed, signed-in WorkBuddy desktop app (which bundles CodeBuddy Code), or Tencent's official CLI `@tencent-ai/codebuddy-code` |
-| Model API | Any Chat Completions–compatible service (DeepSeek, Qwen, Zhipu GLM, Kimi, MiMo, OpenAI, and others): enter the API base URL, model name, and key |
-
-- On first launch the home page shows a setup dialog: a signed-in subscription can be tested and saved in one click, and **Other connection methods** opens Settings for API configuration. You can dismiss the dialog and browse first.
-- Subscriptions use the CLI you have already signed in to on your machine; no key needs to be entered in the page, and the product never reads or copies login files.
-- **Test and save** first runs a real conversation and only takes effect if it succeeds; a failure does not overwrite the active configuration.
-- The selected source is the one used: an unmet prerequisite fails with an error instead of silently switching to another source.
-- A model API must support Chat Completions and tool calling (function calling).
-- No subscription or quota is included; the corresponding service must be available to you.
-- Much of it works without AI: Watch, the sentiment readings, scoring next-day checks, limit-up samples, and the trade journal are all computed by the app; the AI review, AI weekly review, chat, company research, bull/bear debate, and backtesting need an AI connected first.
-
-**How to connect each one:**
-
-- **Codex**: run `npm install -g @openai/codex`, then `codex login` in a terminal to sign in with your ChatGPT account. Return to **Connect AI**, click **Recheck**, and click **Test and save** once it shows as available. A Codex CLI signed in with an API key is not accepted, so a subscription cannot silently turn into pay-as-you-go billing.
-- **Claude Code**: once signed in with a claude.ai subscription, Settings detects it automatically. API-key, Bedrock, and Vertex logins do not count as a subscription.
-- **WorkBuddy / CodeBuddy**: an installed, signed-in WorkBuddy desktop app is detected directly, with no second installation or login. On Windows, an install on another drive or in a custom folder is also found through the installed-programs registry or a running WorkBuddy. Without the desktop app, run `npm install -g @tencent-ai/codebuddy-code`, then run `codebuddy` once to sign in. If WorkBuddy still is not found (the card shows "not installed"), open WorkBuddy and click **Recheck**, or enter its installation folder on the WorkBuddy card, or set `CODEBUDDY_BIN` before starting.
-- **Model API**: open **Connect AI → API access**, choose a provider, enter the API base URL, model name, and key, then click **Test and save**.
-
-If the local status is unclear, run `scripts/doctor` (or `scripts\doctor.ps1` on Windows) for an actionable diagnosis.
-
-<details>
-<summary>Connection details, tool permissions, and LAN access</summary>
-
-- Each research stage is a separate session with access only to five controlled Askill tools (list files, read files, deterministic calculation, write the stage output, write the report); every built-in tool of the subscription CLIs is disabled. The product runs the completion check, identically for all four AI sources.
-- Chat, research, debate, and backtesting in the interface all let the AI use the web and the product's tools. API callers can still send `executionMode: "direct"` for a single answer without tools; company research, bull/bear debate, and Agent-guided backtesting then fail with an error instead of silently degrading.
-- Each subscription accepts only its own subscription login (Codex accepts only a ChatGPT login; Claude accepts only a claude.ai subscription login). API-key environment variables from your shell are not passed to the CLI, so billing cannot silently switch. Research exposes only the controlled product tools; user settings and automatic memory remain off.
-- Exception: Codex reads your own global `$CODEX_HOME/AGENTS.md` (no flag can turn it off). The product sends its own instructions at a higher priority, but settings such as a name or tone in that file can still apply. The product does not load your `config.toml`.
-- If WorkBuddy bundles an older CLI without a no-session-persistence flag, the entire answer runs under a disposable temporary home that is deleted afterward.
-- Each subscription chat starts the corresponding local CLI; response times are not guaranteed.
-- In API mode, the key persists in the current browser profile's local `localStorage` so it does not need to be entered again. It is not an OS keychain and encryption is not guaranteed, so use it only on a trusted personal computer and clear it after use on a shared machine. It is sent to the local backend per request and is not written to the repository, backend configuration, run ledger, or logs.
-- Built-in provider templates: OpenAI, DeepSeek, Qwen, Zhipu GLM, Kimi, and MiMo point to each vendor's official Chat Completions endpoint, plus an untested `selfhosted` placeholder. As of October 11, 2026, none of these templates has been run through the compatibility matrix with a real key, so the interface marks them as "template, untested". Untested templates still work: structured-output requirements go into the prompt, and the product still validates every artifact itself. Only templates tested with a real key are marked "tested".
-- If asked to reconnect, follow the specific error shown (not signed in, login expired, or the connection test failed); not every connection failure means the subscription has expired.
-
-See [docs/model-access.md](docs/model-access.md) and [providers/README.md](providers/README.md).
-
-**LAN access** (optional, off by default): from the repository root, run `VRA_LAN=1 bash scripts/start`;
-in Windows PowerShell, set `$env:VRA_LAN="1"` and run `scripts/start.ps1`. Only the UI is exposed; the backend stays on loopback.
-With the backend already running, `VRA_LAN=1 npm run dev --prefix desktop` also starts the UI.
-**Trusted LANs only**: this shares a single-user workspace, not separate accounts. Anyone who can reach the port can operate it.
-HTTP is unencrypted; API keys, research data, and your trades may travel in plaintext. Never expose this port publicly or on an untrusted network.
-The proxy checks the browser origin before normalizing it. Remote model endpoints still require HTTPS; loopback HTTP is supported.
-See [model access and LAN boundaries](docs/model-access.md#5-自托管模型局域网与远程访问) (Chinese).
-
-</details>
+Pick one of three ways. All of them run on your own computer, and the page is at http://127.0.0.1:5940.
 
 <a id="workbuddy-skill"></a>
 
-## Install Askill with WorkBuddy
+### With the WorkBuddy skill
 
-1. Download the [WorkBuddy skill ZIP](https://raw.githubusercontent.com/Barryyangdong/Askill/main/assets/askill/Askill-WorkBuddy-Skill.zip). In WorkBuddy, open **技能 → 添加技能 → 上传技能** and select the downloaded ZIP. Local deliveries name the same file `Askill-Skill-2.2.0.zip`. The upload limit is 3 MB.
-2. The skill verifies existing workbench 2.2.0 installations and matching checkouts from this repository. After starting the workbench it first updates to the newest official GitHub release, and keeps the current version if the update fails. The traders' trades, positions, and short excerpts of what they posted on trading days ship with the repository, each excerpt linked to its source post. Full post text, images, and OCR archives stay local. To read those materials, keep the full bundle `Askill-2.2.0.zip` in a local folder WorkBuddy can read.
-3. In your workspace, ask WorkBuddy to “Start Askill, connect WorkBuddy, and verify one reply in the workbench.” If you have the full bundle, you can include its local path. If sign-in is required, complete it on the official page and keep the workbench tab open. The same tab finishes setup after verification.
+1. Download the [WorkBuddy skill upload package](https://raw.githubusercontent.com/Barryyangdong/Askill/main/assets/askill/Askill-WorkBuddy-Skill.zip). In WorkBuddy, choose **Skills → Add skill → Upload skill** and select the downloaded ZIP. The local delivery file is named `Askill-Skill-2.3.0.zip`; the upload limit is 3 MB.
+2. This skill can verify and reuse an installed 2.3.0 workbench, or verify this repository's matching source. After starting the workbench it first updates to the latest release on GitHub, and keeps using the current version if the update fails. The traders' trades, holdings, and post excerpts from around each trade day are public in the repository, with links to the original posts; full post archives, original images, and OCR stay local. To consult those originals, place the matching full bundle `Askill-2.3.0.zip` in a local folder WorkBuddy can read.
+3. In a workspace, send: "启动短线王，接入 WorkBuddy，并在工作台验证一次对话。" (Start Askill, connect WorkBuddy, and verify one chat in the workbench.) If you have the full bundle, include its local path in the message. If sign-in is needed, authorize it yourself on the official page and keep the workbench tab open; the verification result returns to that tab.
 
-To use the workbench over mobile data, ask WorkBuddy for a phone access link and open the full link in your phone browser. Keep the computer online while using it. Ask WorkBuddy to close phone access when you finish.
+To check it from your phone while away, send "给我短线王的手机访问链接" (give me Askill's phone access link) and open the full link it returns in your phone's browser. The computer has to stay on and online. When you are done, send "关闭手机穿透" (turn off phone access). See the [phone access guide](skills/askill/references/mobile-access.md) (Chinese) and the [skill instructions](skills/askill/SKILL.md); for maintainer packaging, see [docs/release/workbuddy_en.md](docs/release/workbuddy_en.md).
 
-Maintainers can use Python 3.11 or later at the project root. For a new workbench release, build its full bundle with `scripts/package-workbuddy-delivery.py`. Skill 2.2.0 ships with workbench 2.2.0 and provides up to three examples per language for the WorkBuddy importer.
+### From source
 
-```bash
-python scripts/build-git-workspace-manifest.py --output ../delivery/git-workspace.json
-python scripts/package-workbuddy-delivery.py --output ../delivery/Askill-2.2.0.zip
-python scripts/package-workbuddy-upload.py --bundle ../delivery/Askill-2.2.0.zip --checkout-manifest ../delivery/git-workspace.json --output ../delivery/Askill-Skill-2.2.0.zip
-```
-
-[Skill instructions and deployment guide](skills/askill/SKILL.md)
-
-## Quick start
-
-### Requirements
-
-| Item | Requirement |
-|---|---|
-| Operating system | Windows 11, macOS, or Linux; Windows runs natively and does not require WSL |
-| Node.js | ≥ 22.18; Node 24 LTS recommended |
-| Python | ≥ 3.11; Python 3.12 recommended and currently verified |
-| Git | To clone and update the code |
-| AI | See [Supported AI](#supported-ai); setup does not install Claude Code, Codex, or WorkBuddy |
-
-> Node must be a build with TypeScript support enabled (the official nodejs.org installers and anything installed via nvm / fnm / Volta are): `node -p process.features.typescript` should print `strip` or `transform`. Some Linux distribution packages ship Node compiled without it; starting the app or running tests then fails with `ERR_UNKNOWN_FILE_EXTENSION ".ts"` / `ERR_NO_TYPESCRIPT` — switch to an official build. `npm test` runs this check first and prints the same guidance.
-
-### Install and start
+You need Node.js ≥ 22.18 (24 LTS recommended), Python ≥ 3.11 (3.12 recommended), and Git. It runs on Windows 11, macOS, and Linux; Windows runs natively and does not require WSL.
 
 Windows (PowerShell or Command Prompt):
 
@@ -396,249 +81,79 @@ scripts/setup
 scripts/start
 ```
 
-- Setup (`scripts/setup` or `scripts\setup-windows.cmd`) creates `.venv`, installs Node / Python dependencies, initializes the private data directory, and runs diagnostics.
-- Start (`scripts/start` or `scripts\start.cmd`) checks the installation and ports, starts the local API and the UI together, and opens [http://127.0.0.1:5940](http://127.0.0.1:5940) once both are healthy. No second terminal is needed; Ctrl+C stops both.
-- The ports differ from Vibe Research (5930), so both can run at once, and AI settings, chat history, and sign-in state are not shared between them. Environment variables keep Vibe Research's `VRA_` prefix: if you set `VRA_DATA_ROOT` system-wide, both products use the same data directory, so set it only in front of a single command.
-- Ports: the UI defaults to 5940 and the local API to 8770. If a default port is taken by another program or reserved by the system (on Windows, Hyper-V / WSL often reserve whole port ranges), start switches to a free port, says so in the terminal, and opens the actual address. If a Askill is already running, it tells you to open that one instead.
-  - After a switch, the model API settings and chat history under **Connect AI** need to be set up again at the new address: they live in the browser and are kept per address. The same port conflict always leads to the same replacement port, and once the default port is free again, a restart brings back the original address and settings.
-  - To pin the ports: `scripts/start --port 6940 --api-port 9770` (Windows: `scripts\start.cmd -Port 6940 -ApiPort 9770`), or set `VRA_UI_PORT` / `VRA_API_PORT`. A port you choose yourself is never swapped: if it is unavailable, start stops with an error.
-- On macOS / Linux, use `scripts/start --no-open` to skip opening the browser automatically.
-- Vite proxies `/api/*` locally and adds authentication on the server side. If `VRA_DATA_ROOT` is set, both processes must use the same value.
-- Watch's auto-refresh, the close fetch, and the intraday snapshots all need the app running; nothing runs while the computer is off or the app is closed, and a missed intraday snapshot cannot be filled in later.
+- Setup creates `.venv`, installs dependencies, initializes the private data directory, and runs diagnostics. Start launches the local API and the UI together; Ctrl+C stops both.
+- If a default port is taken, a free one is picked and announced in the terminal; use the address it prints. For ports, Node's TypeScript support, and other details, see [Install and start](docs/install_en.md).
 
-Deployment, interface, and maintenance notes are in [AGENTS.md](AGENTS.md) (Chinese). `desktop/` contains the browser frontend, not a desktop client.
+### Portable package
 
-### Source distribution
+When a release is tagged, CI builds a portable package for Windows x64 and for macOS 14 or later (Apple silicon and Intel), with its own Node and Python, and attaches it to the GitHub Release of the same name. Unzip it and double-click the start file. See [Install and start · Portable package](docs/install_en.md).
 
-Use the **main** branch for this edition of Askill. Older Vibe AStock installers run the upstream product. The portable build scripts target Windows x64 and macOS 14 or later.
+There is no native Mac client; `desktop/` is the browser front end. To open it from a cloud computer or over a LAN, see [Remote and LAN access](docs/remote-access_en.md); to upgrade from v1.x, see [Upgrading from v1.x](docs/upgrade-from-v1_en.md).
 
-### Remote access (cloud computer)
+## What it does
 
-On a macOS / Linux cloud computer:
+- **Market review**: a rule-based verdict, a metric strip with percentiles over the last 20 trading days, then six chapters covering sentiment, limit-up relay, themes and flows, and risk and checks. Press Shift+F for the immersive board, built for a second monitor after the close.
+- **Theme rotation**: how many limit-up stocks each theme had on each of the last 5 or 10 trading days, separating the main line, runners-up, newcomers, returners, and fading themes; open a theme for its readings, price comparison, members, and news.
+- **Watch and audit**: holdings and watchlist, yesterday's ladder, intraday spikes, auction strength, and sentiment at 6 fixed times. Conditions written after the close lock at 09:15 on the next trading day and are checked at that close, building a record over the last 60 trading days.
+- **AI reviews you can check**: sentiment, flows, themes, exchange trading disclosures, and leading stocks. The program sorts every number into three tiers, and evidence IDs open the original row. No stock picks, no price forecasts, no timing signals.
+- **Trade journal**: each trade is matched to the sentiment tier and board position on its entry day; win rates by setup and by whether you followed the plan; rule checks. Local only.
+- **Research and data**: six-stage company research for A-shares, Hong Kong, and US stocks, bull/bear debate, event studies, and backtests described in plain language; 193 data endpoints in 35 layers, 14 of them for short-term work; scheduled reminders pushed to system notifications or Feishu, WeCom, or DingTalk groups.
 
-```bash
-scripts/setup
-scripts/start --remote --no-open --public-url https://<public address the platform assigns to the UI port (default 5940)>
-```
+Full descriptions are in the [feature overview](docs/features/README_en.md): [Watch, review, and reminders](docs/features/shortline_en.md), [Trade journal](docs/features/journal_en.md), [Research tools](docs/features/research_en.md), [Data and markets](docs/features/data_en.md). The repository ships distilled methods and public cases for 15 traders; see [methods and public sources](docs/mentor-method-sources.md) (Chinese).
 
-Once started, the terminal prints a link carrying an access token (`https://…/?access=…`); open it in a browser to use the workbench. For the next 30 days, opening the public address directly is enough. No SSH is needed, and nothing connects back to your own computer. For running in the background, rotating the token, and other details, see [AGENTS.md](AGENTS.md) §3 (Chinese).
+## Supported AI
 
-- Every request for pages, static assets, and the API must pass the access token first; the local API still listens only on loopback.
-- **Use an https public address only**; otherwise API keys entered in the page travel in plaintext. The page must be served from the root address, not a subpath.
-- Anyone with the link can use everything on that computer, including your trade journal and holdings, so keep it to yourself; the startup log also contains the access token.
-- A cloud computer usually has none of your subscription logins, so connect a model API in the page.
-- In remote mode the UI port is never switched automatically, because the platform maps a fixed port: if 5940 is taken, stop whatever holds it, or use `--port` to pick a port the platform exposes.
-- A cloud computer that stays on is a good fit for the close fetch and intraday snapshots, which then never miss a day because your own computer was off.
+| AI | What you need |
+|---|---|
+| Claude Code subscription | Claude Code installed locally and signed in with a claude.ai subscription |
+| Codex subscription | OpenAI's official Codex CLI (0.160.0 or later) installed locally and signed in with a ChatGPT account via `codex login` |
+| WorkBuddy / CodeBuddy | A locally installed, signed-in WorkBuddy desktop app, or Tencent's official CLI `@tencent-ai/codebuddy-code` |
+| Model API | Any service compatible with Chat Completions and tool calling; enter the API base URL, model name, and key |
 
-### Upgrading from v1.x
+- Choose one under **Connect AI** in the app and click **Test and save**. It sends one real chat first and takes effect only if that succeeds; a failure does not overwrite the working configuration. The source you choose is the one used, with no silent fallback to another.
+- Subscriptions use the CLI you are already signed in to; the product does not read or copy login files. The product does not include any subscription or credits.
+- Every brain gets the same controlled tools, checks, and compliance rules. Without AI you can still use watch, sentiment readings, next-day checks, limit-up samples, and the trade journal.
 
-The old v1.x was a Python app (data in `~/.duanxian-agents`, page on port 8910); the new version is a different program and cannot be upgraded in place:
-
-- Clone this repository again and install it as above. You do not need to delete the old folder or data directory; the new version does not touch them.
-- The page address moves from `http://127.0.0.1:8910` to `http://127.0.0.1:5940` (the local API is on 8770).
-- Old data: at the bottom of the "接入 AI" (Connect AI) page, use "从旧版导入" (Import from the old version), preview first, then import. It brings in trades, journal settings (fee rates, rules, account size), playbook cards (with all versions), AI reviews, next-day check conditions, intraday snapshots, and company deep dives; before importing, the ledger files involved are backed up to `ledger/旧版导入备份-<date>/` in the data folder, and the old files are only read. What is not imported (hit-rate evaluations, limit-up pool archives, caches, backtest results, rejected reviews) is listed in the preview with counts and reasons. If you had set `ASTOCK_DATA_HOME` for the old version, the import looks there by default.
-- The import first rehearses against the new rules: trades that could not be computed, existing labels that would be replaced, and fills identical to ones already recorded (possible duplicates) are listed in the preview first; anything that breaks the new rules (unreadable files, symbolic links, files over 30 MB, selling more than held, bad symbols or prices, B-shares, and so on) is skipped with a reason. You can import again; anything already imported is skipped by its source.
-- Connect AI again: Claude Code, Codex, and WorkBuddy subscriptions use the official CLIs already signed in on your computer; the old product-specific Codex login is no longer used.
-- The old ways of starting (`scripts/manage.py`, `启动 Vibe AStock.command / .cmd`) and `VIBE_ALLOW_HOSTS` are no longer used; see above for LAN and remote access.
-
-### Use Askill from Claude Code / Codex / Cursor
-
-Askill provides an MCP interface. Once connected, Claude Code, Codex, Cursor, and other MCP-capable tools can fetch data through Askill (short-term endpoints included), start research runs, and read reports and evidence. Runs started this way are the same ones you see in the web pages. MCP does not read your trade journal or holdings.
-
-Finish setup first, then run these from the repository folder (in Windows PowerShell, replace `"$(pwd)/orchestrator/src/mcp.ts"` with `"$PWD\orchestrator\src\mcp.ts"`).
-
-Claude Code (add `-s user` to make it available in every folder):
-
-```bash
-claude mcp add Askill -- node "$(pwd)/orchestrator/src/mcp.ts"
-```
-
-Codex:
-
-```bash
-codex mcp add Askill -- node "$(pwd)/orchestrator/src/mcp.ts"
-```
-
-Cursor: add the following to `~/.cursor/mcp.json` (or to `.cursor/mcp.json` inside one project) and replace the path with your repository location. If Cursor says it cannot find node, replace `"node"` with the full path printed by `which node`.
-
-```json
-{
-  "mcpServers": {
-    "Askill": {
-      "command": "node",
-      "args": ["/path/to/Askill/orchestrator/src/mcp.ts"]
-    }
-  }
-}
-```
-
-Things you can ask once it is connected:
-
-- "Use vibe-astock to get the short-term sentiment readings and first-board names for October 9, 2026."
-- "Use vibe-astock to pull the latest broker reports and consensus estimates for 600519."
-- "Use vibe-astock to run a research job on 300308, then list the valuation numbers and their sources."
-
-There are 8 tools: 7 read-only (endpoint list, fetch, run status, report, evidence, run list, knowledge file) and 1 that starts a research run (A-shares only for now). The server sends usage instructions when a client connects, and every error says whether retrying will help and what to do next.
-
-- Research runs use this computer's **backend default AI source**; the choice made on the "Connect AI" page does not count. Set `provider.profile` in `.local/config.json` (for example `cli-claude`), or pass an environment variable when adding the server, such as `claude mcp add Askill -e VRA_PROVIDER=cli-claude -- node …` or `codex mcp add Askill --env VRA_PROVIDER=cli-codex -- node …`. Research uses the selected AI's quota.
-- Fetching data and reading reports and evidence need no AI.
+For connection steps and tool permissions, see [Connecting an AI](docs/ai-access_en.md) and the [model access guide](docs/model-access.md) (Chinese). To call Askill over MCP from Claude Code, Codex, or Cursor, see [docs/mcp_en.md](docs/mcp_en.md).
 
 ## Security and privacy
 
-- The trade journal, holdings, and watchlist stay on your computer. Your own trades, holdings, costs, and P&L **are not sent to the AI** (unlike Vibe Research): the trade-journal pages and the "My trades this week" card in the AI weekly review register no page context and never enter an AI data pack; the holdings page only tells the AI that its data is not provided; what Watch, Candidate pool, and Event calendar send to the AI leaves out stocks that appear only because you hold them; and when the AI reads your records during a chat, it gets no trades, holdings, journal entries, or playbook cards. The watchlist, notes, theses, and criteria can go to the AI. The exceptions are your own choice: "recognize from a screenshot or table" for the watchlist and holdings sends the file you pick to the current AI, and whatever you type into a chat yourself is sent to the selected model.
-- Importing from the old version only reads the old files; before importing, the new version's ledger files involved are backed up to `ledger/旧版导入备份-<date>/` with restore instructions.
-- When the AI reads public pages, it may use the third-party Jina Reader service. The target URL, including its query parameters, is sent to that service. Do not submit URLs containing private tokens, internal documents, or signed download credentials. Search queries are also sent to the selected search service.
-- Original research documents stay on the local machine. The model receives only passages selected by server-side search.
-- Keys for the backend's default provider come only from environment variables and are not written to product configuration or the repository.
-- An API key entered in the browser persists in that browser profile's local `localStorage`; it is not an OS keychain and encryption is not guaranteed. It is sent through the local backend to the selected model provider only when used and is not written to backend configuration or logs.
-- Chat can use product-provided web and research tools. Bounded tasks such as document extraction retain task-specific execution restrictions.
-- Document citations use `[资料:<id> p.<page>]`. Missing, incorrect, or unknown citations are rejected by code.
-- Research stages have no network access and can use only five controlled tools. The orchestrator fetches data through controlled scripts and stores
-  raw responses with hashes.
-- The local API binds to `127.0.0.1` by default. Write requests require authentication and JSON.
-- Privacy mode (the eye icon in the upper right): turn it on before recording or taking screenshots, and amounts, share counts, cost prices, and the prices you wrote in the trade journal display as •••• (input boxes show them like passwords), while percentages stay visible; the trade journal's equity curve is not drawn. It masks the screen only and does not change calculations or what is sent to the AI; chat masking works by phrasing, so some wordings may slip through.
-- Update notice: once a day the app asks the GitHub API whether there is a newer stable release (retrying an hour later if a check fails), sending only the current version number. Turn it off at the bottom of the "接入 AI" (Connect AI) page, or set `VRA_UPDATE_CHECK=0` to skip the network check entirely.
-- SEC contact (optional): present only if you fill it in on the "接入 AI" (Connect AI) page. It is stored in `sec-contact.json` in the data folder (this computer only, readable only by you), passed only to fetches that call the SEC, and sent in the request header to the SEC; the page shows it only in masked form. You can also set it with the `VRA_SEC_CONTACT` environment variable, which takes precedence.
-- Tamper check: fingerprints of research results and ledger records are kept in `audit/chain.jsonl` in the data folder, on your computer only. It catches changes made outside the app, but not someone who can also rewrite the registry; to cover that, keep the chain head shown on the page somewhere else.
-- Output is limited to data, analytical frameworks, scenario probabilities, conditions to check, and decision checkpoints. It does not
-  provide position, sizing, target-price, or stop-loss instructions; the stops and targets in the trade journal are your own plans, which the app only uses for bookkeeping.
+- The trade journal, holdings, and watchlist stay on your machine. Your own trades, holdings, cost, and P&L **are never sent to AI**. The exceptions are your own choice: "recognize from screenshot or spreadsheet" for the watchlist and holdings sends the selected file to the current AI, and whatever you write in a chat yourself also goes to the selected model.
+- Original report files stay on your machine; the model receives only the passages the server retrieves, and citations are checked by machine.
+- Keys for the backend's default provider come only from environment variables and are never written to product configuration or the repository.
+- An API key entered in the browser is stored only in that browser's localStorage and sent through the local backend to the selected model provider only when used.
+- Research stages have no network access and can use only five controlled tools; the local API binds to `127.0.0.1` by default. Remote and LAN access require an access token, and remote access uses https only.
+- When the AI reads public web pages, requests may go through the third-party Jina Reader, which receives the target URL. A daily check for new GitHub releases sends only the version number; set `VRA_UPDATE_CHECK=0` to stay fully offline.
 
-## Current boundaries
+The full list (raw data retention, privacy mode, tamper check, SEC contact, and more) is in [Security and privacy](docs/security-privacy_en.md).
 
-Intraday snapshots require the service to be running. A missing quote, undisclosed competition holding or unavailable historical figure is shown as a gap. Remote access is supported on macOS and Linux.
+## Current limits
 
-## Development and tests
-
-### How it works
-
-```text
-Local browser workbench
-Home · watch · sentiment review · trade journal · daily review · industry news · industry research · company deep dive · backtesting · document library
-        │
-        ▼
-Research layer
-193 data endpoints · short-term readings and scoring · six-stage research workflow · calc · validator · report archive
-        │
-        ▼
-Local Agent Runtime and Model Provider
-Route by the selected source (alternative paths, not a chain, no fallback)
-├─ Claude subscription → local Claude Code CLI
-├─ Codex subscription → local Codex CLI (the user's own ChatGPT login)
-├─ WorkBuddy / CodeBuddy → local CodeBuddy Code CLI
-└─ Model API → Chat Completions (the product runs the tool loop locally)
-```
-
-The project enforces its rules at three levels, not just in prompts:
-
-<table>
-<thead>
-<tr><th nowrap>Layer</th><th>Components</th><th>Purpose</th></tr>
-</thead>
-<tbody>
-<tr><td nowrap>Instruction</td><td><code>methodology/constitution.md</code> (research constitution) + <code>.agents/skills/</code> + <code>calc/SPEC.md</code></td><td>Defines financial research discipline, procedures, and the calculation function contract, identically for every AI source</td></tr>
-<tr><td nowrap>Execution</td><td>Controlled-tool whitelist + completion check</td><td>Research stages expose only five controlled tools, with every built-in tool of the subscription CLIs disabled; missing or invalid outputs are sent back to be fixed</td></tr>
-<tr><td nowrap>Orchestration</td><td>orchestrator + validator + calc + gate</td><td>Enforces stages, citations, deterministic calculations, and compliance; every number and evidence ID in the AI review and weekly review is checked by the app</td></tr>
-</tbody>
-</table>
-
-The Codex Harness is no longer bundled as of v2.0.0: the three subscriptions call the official CLIs on the user's machine,
-model APIs go straight to Chat Completions, and the product implements the execution and orchestration layers itself.
-
-### Project structure
-
-| Path | Purpose |
-|---|---|
-| `desktop/` | React + Vite local browser UI |
-| `orchestrator/` | Agent orchestration, validators, API, MCP, chat, document library, and report archive |
-| `orchestrator/src/finance/shortline/` | Short-term readings, Watch, AI review and weekly review, next-day checks, limit-up samples, structural shifts, import from the old version |
-| `orchestrator/src/finance/journal/` | Trade journal: rounds, sentiment and board position, risk and discipline, review, playbook cards |
-| `backtest/` | Deterministic backtest engine and tool entry point |
-| `calc/` | Deterministic calculation library |
-| `datasources/` | Endpoint registry, catalog, and health checks |
-| `.agents/skills/` | Financial research procedures and data tools |
-| `providers/` | Provider templates with no secrets |
-| `methodology/` | Research constitution (`constitution.md`), the top-level discipline for research threads |
-| `AGENTS.md` | Deployment, interface, and maintenance notes |
-| `scripts/` | Setup, start, initialisation, and diagnostics |
-| `.local/` | Private user data, configuration, reports, trades, access token, and run artifacts; gitignored |
-
-The parts shared with Vibe Research keep its layout so its fixes can be merged later; the product name, repository, and ports live in `orchestrator/src/brand.ts` and `desktop/src/verticals/finance/lib/brand.ts`.
-
-### Run one research job from the command line
-
-Windows PowerShell:
-
-```powershell
-node orchestrator/src/run.ts `
-  --symbol 300308 `
-  --market SZ `
-  --provider cli-claude `
-  --python "$PWD\.venv\Scripts\python.exe"
-```
-
-macOS / Linux:
-
-```bash
-node orchestrator/src/run.ts \
-  --symbol 300308 \
-  --market SZ \
-  --provider cli-claude \
-  --python "$(pwd)/.venv/bin/python" < /dev/null
-```
-
-`--provider` picks the AI for the run: `cli-claude` / `cli-codex` / `cli-codebuddy` use a locally signed-in
-subscription, and a template id such as `deepseek` uses a model API (the key comes from the environment variable the
-template declares, such as `DEEPSEEK_API_KEY`). Without it, the backend default applies (`provider.profile` in
-`.local/config.json` or the `VRA_PROVIDER` environment variable); if neither is set, the run fails instead of picking
-one for you.
-
-On every platform and with every AI source, the research thread has no shell, no network, and no workspace write
-permission; it can only read sanitized run files, call deterministic calculations, and write the current stage
-through controlled tools.
-
-A full run depends on data scope, model response times, and validation retries; it can take tens of minutes or longer, with no fixed duration guaranteed. Progress remains visible, and results are written to
-`.local/runs/<run-id>/`. Exit codes: `0` complete, `2` incomplete/stale, and `3` failed.
-
-For Hong Kong or US companies, use `--symbol 00700 --market HK` or `--symbol AAPL --market US`; `--market` is required for both.
-
-### Research run artifacts
-
-- `report.md`: the final research report.
-- `evidence.json`: evidence used in the run, including source, date, and raw reference.
-- `calculations.json`: deterministic inputs, functions, and calculation DAGs.
-- `conflicts.json`: disagreements between sources, without silent resolution.
-- `manifest.json`: the AI source used and its execution guarantees, model, version, stages, status, recalled documents, and run metadata.
-- `viewer.html`: a browser-readable evidence and report viewer.
-
-### Regression checks
-
-```bash
-npm run typecheck --prefix orchestrator
-npm test --prefix orchestrator
-
-npm run typecheck --prefix desktop
-npm test --prefix desktop
-npm run build --prefix desktop
-
-.venv/bin/python -m pytest calc/tests -q
-.venv/bin/python -m pytest backtest/tests -q
-.venv/bin/python -m pytest .agents/skills/data-access/scripts/tests -q
-```
-
-## Project history
-
-Askill builds on Simon Lin's [Vibe AStock](https://github.com/simonlin1212/vibe-astock) v2.1.6. The [changelog](CHANGELOG.md) records the upstream releases.
+Intraday snapshots need the service to be running at each scheduled time. Missing quote data, undisclosed holdings in standings, and history that cannot be reconstructed are marked as missing. Remote access mode supports macOS and Linux.
 
 ## Disclaimer
 
-This tool is for organizing data, research, and looking back at history. It produces research data, analytical frameworks, conditions to check, and decision checkpoints only,
-and does not provide investment decisions, buy or sell recommendations, or position instructions. Sentiment tiers and cycles are an analytical framework, not objective facts;
-limit-up samples describe a market phenomenon, not a strategy backtest. Public data, the app's calculations, your own records, and AI interpretations can all be wrong;
-a citation does not make an inference correct, and past results do not predict future performance. Investing involves risk; users are responsible for verification,
-decisions, and compliance with each data source's terms.
+This tool organizes data, supports research, and reviews history. It produces research data, analytical frameworks, conditions to verify, and decision points; it does not provide investment decisions, buy or sell advice, or position instructions.
+Sentiment tiers and cycles are analytical frameworks, not objective facts; limit-up samples are statistics on market behavior, not strategy backtests. Public data, program calculations, personal records, and AI interpretation can all be wrong;
+a citation does not make an inference correct, and past results do not indicate future performance. Investing carries risk. Verify everything yourself, take responsibility for your decisions, and follow each data source's terms of use.
 
-## License
+## License and attribution
 
-Apache-2.0; see [LICENSE](LICENSE). From v2.0.0 the foundation comes from [Vibe Research](https://github.com/simonlin1212/Vibe-Research) by the same author (MIT); its license notice is in [NOTICE](NOTICE).
+Apache-2.0; see [LICENSE](LICENSE). Askill is built on [Vibe AStock](https://github.com/simonlin1212/vibe-astock) v2.1.6 by Simon Lin; see the [changelog](CHANGELOG.md) for upstream history. Since v2.0.0 the foundation comes from [Vibe Research](https://github.com/simonlin1212/Vibe-Research) (MIT) by the same author; the original license notice is in [NOTICE](NOTICE).
 
 **Upstream author:** Simon Lin · X [@linsizhen](https://x.com/linsizhen) · Email: [simonlin0423@gmail.com](mailto:simonlin0423@gmail.com)
+
+## Documentation
+
+| Topic | Read |
+|---|---|
+| Features | [Feature overview](docs/features/README_en.md) |
+| Install details, portable package | [docs/install_en.md](docs/install_en.md) |
+| Connecting an AI | [docs/ai-access_en.md](docs/ai-access_en.md), [docs/model-access.md](docs/model-access.md) (Chinese) |
+| Remote and LAN access | [docs/remote-access_en.md](docs/remote-access_en.md) |
+| Upgrading from v1.x | [docs/upgrade-from-v1_en.md](docs/upgrade-from-v1_en.md) |
+| MCP | [docs/mcp_en.md](docs/mcp_en.md) |
+| Security and privacy | [docs/security-privacy_en.md](docs/security-privacy_en.md) |
+| Development, architecture, command-line research | [docs/development_en.md](docs/development_en.md), [AGENTS.md](AGENTS.md) (Chinese) |
+| Data endpoint catalog | [datasources/CATALOG.md](datasources/CATALOG.md) |
+| Changelog | [CHANGELOG.md](CHANGELOG.md) |

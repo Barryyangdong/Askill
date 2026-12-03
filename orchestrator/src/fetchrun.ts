@@ -182,7 +182,6 @@ export const runFetchScripts: FetchExecutor = async (cfg, stage, scripts, log, l
       } else {
         if (!fs.existsSync(file)) writeJson(file, failedEnvelope(cfg, script, `脚本退出码 ${p.status} 且未落盘:${(p.stderr || "").slice(-300)}`));
         const injV = applyVoiceInjection(cfg, scenario, script, file), injA = applyAnnouncementInjection(cfg, scenario, script, file);  // 硬测试第 7 / 9 组:在账本算 sha256 之前追加,文件与账本一致
-        const injectedVoice = [...injV, ...injA];
         const overlayKinds = [...(injV.length ? ["inject_voice"] : []), ...(injA.length ? ["inject_announcements"] : [])];
         const st = p.status === 0 ? "ok" : p.status === 2 ? "partial" : "failed";
         entry = { script, argv, exit_code: p.status, duration_ms: dur, status: st, file: `fetch/${script}.json`, sha256: sha256File(file), raw_files: {}, started_at: started, finished_at: nowIso(), stage, ...(overlayKinds.length ? { synthetic_overlay: overlayKinds.join("+") } : {}) };

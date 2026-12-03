@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import type { CachedQuery } from "@/lib/query/cached";
 import { TrendingDown, TrendingUp } from "lucide-react";
 import type { Envelope, PageResult } from "@/lib/backend";
 import { blockEnv, blockOf, parseBoardFlow, parseTurnover, yiText, type ReviewBlockId } from "@/lib/marketReview";
@@ -88,23 +90,15 @@ export function FundsCards({ flow: F, turnover: TV, page, flowDone, turnoverDone
   </>;
 }
 
+/** 历史日的一张排名：当日归档里有就直接用（不再取），否则按日取 */
 function useHistoricalRanking<T extends {date: string | null; rows: unknown[]}>(
-  loader: {peek(day: string): T | undefined; read(day: string, refresh: boolean): Promise<T>},
-  day: string, refreshNonce: number, archived?: T | null,
+  loader: {query: CachedQuery<{ data: T; complete: boolean }, string>},
+  day: string, archived?: T | null,
 ) {
-  const [data, setData] = useState<T | undefined>(() => loader.peek(day));
-  const [error, setError] = useState("");
-  const revision = useRef(refreshNonce);
-  useEffect(() => {
-    const refresh = revision.current !== refreshNonce;
-    revision.current = refreshNonce;
-    if (archived?.date === day && archived.rows.length && !refresh) return;
-    let active = true;
-    setError("");
-    void loader.read(day, refresh).then(value => { if (active) setData(value); })
-      .catch(e => { if (active) setError(e instanceof Error ? e.message : String(e)); });
-    return () => { active = false; };
-  }, [loader, day, refreshNonce, archived]);
+  const hasArchive = archived?.date === day && archived.rows.length > 0;
+  const query = useQuery({ ...loader.query.options(day), enabled: !hasArchive });
+  const data = query.data?.data;
+  const error = query.isError ? (query.error instanceof Error ? query.error.message : String(query.error)) : "";
   return {data: data?.date === day ? data : archived?.date === day ? archived : null, error};
 }
 
@@ -115,13 +109,13 @@ export function verifiedEnvelope(page: PageResult | undefined, id: ReviewBlockId
 }
 
 /** 历史日的资金两榜：按日单独取；有当日归档就直接用 */
-export function HistoricalFundsCards({day, refreshNonce, archived, only}: {day: string; refreshNonce: number; archived?: PageResult; only?: FundsPart}) {
+export function HistoricalFundsCards({day, archived, only}: {day: string; archived?: PageResult; only?: FundsPart}) {
   const flowEnv = verifiedEnvelope(archived, "board_flow", day);
   const turnoverEnv = verifiedEnvelope(archived, "turnover", day);
   const flowArchive = useMemo(() => parseBoardFlow(flowEnv), [flowEnv]);
   const turnoverArchive = useMemo(() => parseTurnover(turnoverEnv), [turnoverEnv]);
-  const flow = useHistoricalRanking(historicalFlow, day, refreshNonce, flowArchive);
-  const turnover = useHistoricalRanking(historicalTurnover, day, refreshNonce, turnoverArchive);
+  const flow = useHistoricalRanking(historicalFlow, day, flowArchive);
+  const turnover = useHistoricalRanking(historicalTurnover, day, turnoverArchive);
   return <FundsCards flow={flow.data} turnover={turnover.data} page={null}
     flowDone={Boolean(flow.data || flow.error)} turnoverDone={Boolean(turnover.data || turnover.error)}
     flowError={flow.error} turnoverError={turnover.error} only={only} />;

@@ -115,7 +115,7 @@ function quotaStore(initial: number) {
 
 test("🔴 合并后仍没存上：不把合并结果交回界面，连续失败不会把别的标签页那轮越并越多（审计第三轮 D4）", async () => {
   const { chatSyncOf, persistChat } = await import("../src/core/ai/useAiChat.ts");
-  const { store, setLimit, restore } = quotaStore(400);
+  const { setLimit, restore } = quotaStore(400);
   const u = (content: string) => ({ role: "user" as const, content });
   const a = (content: string) => ({ role: "assistant" as const, content });
   try {

@@ -543,7 +543,6 @@ export async function askMentor(ctx: ServiceContext, pack: MentorPack, view: Men
     const reversal=reversalFields.extend({sources:ids});
     const fullSchema=z.toJSONSchema(z.object({judgment:section,focus:section,reversal}));
     const repairSchema=z.toJSONSchema(z.object({reversal}));
-    const reversalTask=mentorReversalTask();
     let retained:SpokenOpening|undefined;
     let correction="";
     for (let attempt=0;attempt<2;attempt++) {

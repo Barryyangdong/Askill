@@ -3,18 +3,8 @@
  * 后端每次工具调用都带一条来源说明(cite);这里只负责排成人能读的清单,不补、不猜。
  */
 
-export interface ToolCite {
-  label: string;
-  target?: string;
-  sources?: string[];
-  as_of?: string;
-  count?: number;
-  partial?: boolean;
-  cached?: boolean;
-  links?: { title: string; url: string }[];
-}
-export interface ToolReceipt { name: string; ok: boolean; duration_ms: number; cite?: ToolCite }
-export interface ReportSource { id: string; name: string; page: number | null }
+import type { ReportSource, ToolCite, ToolReceipt } from "../../../../../orchestrator/src/contract/chat.ts";
+export type { ReportSource, ToolCite, ToolReceipt };
 
 export const TOOL_LABEL: Record<string, string> = {
   search_web: "联网搜索", read_web_page: "读取网页", list_endpoints: "查找数据源", fetch_endpoint: "获取数据", list_runs: "查询任务",

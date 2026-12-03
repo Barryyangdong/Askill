@@ -160,7 +160,7 @@ test("画卡片:竖版 / 横版、正常 / 塞满 / 空的,所有字都在画面
     assert.match(h.all, /研究没全部做完:3\/6 个阶段完成/);
     assert.match(h.all, /某某超长名称.*…/, "名称放不下截断");
     // 竖版放不下就截断(不压到左边的品牌,重叠检查兜底);横版宽,放得下全写
-    assert.match(h.all, layout === "portrait" ? /研究编号 run-x+…/ : new RegExp(`研究编号 run-x{70}\n`), "研究编号太长截断");
+    assert.match(h.all, layout === "portrait" ? /研究编号 run-x+…/ : /研究编号 run-x{70}\n/, "研究编号太长截断");
     assert.match(h.all, /还有 \d+ 处;原因见报告「数据缺口」一节/, "缺口放不下写还有几处");
     assert.match(h.all, /另有 \d+ 个来源数值不同,见文字版/, "每项三个来源放不下时注明");
     const shownGaps = h.texts.filter((t) => /^很长的缺口名称/.test(t.text)).length;

@@ -49,8 +49,8 @@ function dateRows(result: FetchResult | null, date: string, endpoint: string, kn
 }
 function completeClose(endpoint:string,rows:Row[],result:FetchResult) {
   if (result.envelope.status!=="ok") return false;
-  if (endpoint===daily) return valueOf(rows,"money_effect_median_ret")!==null && valueOf(rows,"ladder_highest")!==null &&
-    valueOf(rows,"promotion_rate","1进2")!==null && valueOf(rows,"broken_rate")!==null;
+  if (endpoint===daily) return fieldValue(rows,"money_effect_median_ret")!==null && fieldValue(rows,"ladder_highest")!==null &&
+    fieldValue(rows,"promotion_rate","1进2")!==null && fieldValue(rows,"broken_rate")!==null;
   if (endpoint===theme) return rows.some(r=>r.field==="topic_limit_up" && numeric(r.value));
   return true;
 }
@@ -75,7 +75,7 @@ async function readClose(ctx: ServiceContext, endpoint: string, date: string, si
   } catch { signal.throwIfAborted(); }
   return valid ? cached : null;
 }
-function valueOf(rows: Row[], field: string, record?: string) {
+function fieldValue(rows: Row[], field: string, record?: string) {
   const v = rows.find(r => r.field===field && (record === undefined || r.record_key===record))?.value;
   return numeric(v) ? v : null;
 }
@@ -214,13 +214,13 @@ export function frameFromResults(results: Record<string,FetchResult|null>, date:
     frame.sources[endpoint] = sourceName[endpoint]+" · "+result.fetched_at;
     frame.fetchedAt.push(result.fetched_at);
     if (endpoint === daily) {
-      frame.feedback = valueOf(rows,"money_effect_median_ret");
-      frame.promotion = valueOf(rows,"promotion_rate","1进2");
-      frame.broken = valueOf(rows,"broken_rate");
-      frame.height = valueOf(rows,"ladder_highest");
+      frame.feedback = fieldValue(rows,"money_effect_median_ret");
+      frame.promotion = fieldValue(rows,"promotion_rate","1进2");
+      frame.broken = fieldValue(rows,"broken_rate");
+      frame.height = fieldValue(rows,"ladder_highest");
     } else if (endpoint === breadth) {
       const sum = (field: string) => {
-        const counts = ["SH","SZ","BJ"].map(ex => valueOf(rows.filter(r => r.source === "tdx"),field,"exchange|"+ex));
+        const counts = ["SH","SZ","BJ"].map(ex => fieldValue(rows.filter(r => r.source === "tdx"),field,"exchange|"+ex));
         return counts.every(numeric) ? counts.reduce((a,b)=>a+b,0) : null;
       };
       const up = sum("market_up_count"), down = sum("market_down_count");
@@ -242,8 +242,8 @@ export function frameFromResults(results: Record<string,FetchResult|null>, date:
         frame.methodSamples ??= {};
         frame.methodSamples.themes=top.slice(0,3).map(row=>{
           const memberText=String(rows.find(r=>r.field==="topic_members" && r.record_key===row.record_key)?.value ?? "");
-          return {name:clean(row.record_key),count:Number(row.value),previous:valueOf(rows,"topic_prev_members",row.record_key),
-            continued:valueOf(rows,"topic_prev_still_up",row.record_key),
+          return {name:clean(row.record_key),count:Number(row.value),previous:fieldValue(rows,"topic_prev_members",row.record_key),
+            continued:fieldValue(rows,"topic_prev_still_up",row.record_key),
             members:memberText.split("、").flatMap(part=>{
               const match=/^([^（）()]{1,32})（(\d{6})）/.exec(part.trim());
               return match ? [{name:clean(match[1]),code:match[2]!}] : [];
@@ -257,7 +257,7 @@ export function frameFromResults(results: Record<string,FetchResult|null>, date:
           const group=rows.filter(other=>other.record_key===r.record_key);
           const details=[clean(r.record_key)+" 涨停 "+r.value+" 只",
             ...group.filter(other=>Object.hasOwn(fields,other.field ?? "")).map(other=>fields[other.field!]+" "+rowValue(other))];
-          const previous=valueOf(group,"topic_prev_members"), continued=valueOf(group,"topic_prev_still_up");
+          const previous=fieldValue(group,"topic_prev_members"), continued=fieldValue(group,"topic_prev_still_up");
           if (previous!==null && continued!==null && Number.isSafeInteger(previous) && Number.isSafeInteger(continued) && continued>=0 && continued<=previous) {
             details.push(previous===0 ? "昨天没有涨停样本可比" : "昨天涨停的 "+previous+" 只，今天 "+continued+" 只继续涨停");
           } else {

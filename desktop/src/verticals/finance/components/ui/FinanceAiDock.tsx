@@ -104,7 +104,7 @@ function ResearchProgress({ action }: { action: AiAction }) {
         const st = await backend.researchStatus(run);
         if (!alive) return;
         const doneStages = st.stages.filter((x) => x.status === "done" || x.status === "completed").length;
-        const done = ["completed", "failed", "cancelled"].includes(st.status);
+        const done = ["completed", "failed", "cancelled"].includes(st.status ?? "");
         setStatus({ text: done ? (st.status === "completed" ? "已完成" : st.failure?.message ?? "没有完成") : `进行中 · ${doneStages}/${st.stages.length || 6} 阶段`, done });
         if (!done) timer = window.setTimeout(tick, 5000);
       } catch { if (alive) { setStatus({ text: "进度暂时读不到，可到研究页查看", done: false }); timer = window.setTimeout(tick, 15000); } }

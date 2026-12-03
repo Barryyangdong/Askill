@@ -293,6 +293,7 @@ export function Layout() {
       <GlobalHotkeys />
       <CommandPalette />
       <StockDrawer />
+      {/* biome-ignore lint/a11y/useValidAnchor: 跳到正文的链接，href 留给不跑脚本时用，点击时改为移动焦点 */}
       <a className="workspace-skip" href="#workspace-main" onClick={e => {
         e.preventDefault(); setMobileOpen(false);
         requestAnimationFrame(() => mainRef.current?.focus());

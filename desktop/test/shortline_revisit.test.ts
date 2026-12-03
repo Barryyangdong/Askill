@@ -1,29 +1,45 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createReviewCache } from "../src/verticals/finance/shortline/reviewCache.ts";
+import { cachedQuery } from "../src/verticals/finance/lib/query/cached.ts";
+import { createQueryClient } from "../src/verticals/finance/lib/query/client.ts";
 import { withRenderer } from "./helpers/render.ts";
 
-test("复盘切回合并进行中的加载，强刷替换旧请求，跨收盘重新读取", async t => {
+test("复盘切回合并进行中的加载，强刷带 refresh，跨收盘重新读取，按内容定新鲜期", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-19T14:59:55+08:00") });
-  const cache = createReviewCache<string>();
+  const client = createQueryClient();
   let finish!: (v: string) => void;
   let calls = 0;
-  const read = (fresh = false) => cache.read("market", fresh, async () => {
-    calls++;
-    if (calls === 1) return new Promise<string>(resolve => { finish = resolve; });
-    return String(calls);
-  }, () => 60_000);
+  const refreshes: boolean[] = [];
+  const market = cachedQuery<string, string>({
+    client, key: id => ["mkt", "test", id], id: id => id,
+    fetch: async (_id, { refresh }) => {
+      calls++;
+      refreshes.push(refresh);
+      if (calls === 1) return new Promise<string>(resolve => { finish = resolve; });
+      return String(calls);
+    },
+    ttl: value => value === "bad" ? 0 : 60_000,
+  });
+  const read = (fresh = false) => market.read("market", fresh);
   const earlier = read();
-  assert.equal(read(), earlier);
-  assert.equal(await read(true), "2");
+  const joined = read();
+  await Promise.resolve();
+  assert.equal(calls, 1, "进行中的加载合并");
   finish("old");
-  await earlier;
+  assert.equal(await earlier, "old");
+  assert.equal(await joined, "old");
+  assert.equal(market.peek("market"), "old");
+  assert.equal(await read(true), "2");
+  assert.deepEqual(refreshes, [false, true]);
   assert.equal(await read(), "2");
+  // 15:00 收盘是新的交易阶段：不拿盘中的数顶着
   t.mock.timers.tick(5000);
   assert.equal(await read(), "3");
   t.mock.timers.tick(60_000);
+  assert.equal(market.peek("market"), undefined);
   assert.equal(await read(), "4");
+  assert.deepEqual(refreshes, [false, true, false, false]);
 });
 
 test("复盘首页按所选日复用表头和四组市场数据，手动刷新照常取数", async () => {

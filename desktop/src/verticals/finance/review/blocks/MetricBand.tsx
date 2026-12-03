@@ -120,9 +120,9 @@ function cellChanged(c: Cell): boolean {
 }
 
 export function MetricBand({ data, extra, onlyChanges = false }: { data: ReviewData; extra?: BandFallback; onlyChanges?: boolean }) {
-  const { day, refreshNonce, R, breadth: B, parts } = data;
-  const history = useReviewHistory(day, refreshNonce);
-  const limits = useLimitSeries(day, refreshNonce);
+  const { day, R, breadth: B, parts } = data;
+  const history = useReviewHistory(day);
+  const limits = useLimitSeries(day);
   const S = R.short, T = R.trend;
   const h = history.value;
   const hr = (key: string) => historyReading(h, day, key);

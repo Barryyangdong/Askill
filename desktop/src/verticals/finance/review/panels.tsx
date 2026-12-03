@@ -37,7 +37,6 @@ export interface PanelToday {
   /** 业务日（后端确认过的复盘日） */
   day: string | null;
   panels: TodayPanels;
-  refreshNonce: number;
   onThemes?: (tag?: string) => void;
   onVerify?: () => void;
 }
@@ -85,16 +84,16 @@ const background = (only: BackgroundPart) => function BackgroundPanel({ data: d 
   </>;
 };
 const abnormal = (only: "near" | "disclosures" | "monitor") => function AbnormalPanel(p: PanelProps) {
-  return dated(p, day => <ReviewAbnormalAlerts key={day} day={day} revision={p.data.refreshNonce} only={only} />);
+  return dated(p, day => <ReviewAbnormalAlerts key={day} day={day} only={only} />);
 };
 
 const done = <T,>(p: TodayPanels[keyof TodayPanels] | undefined): T | null => (p && p.state === "done" ? (p.result as T | null) : null);
 
 const VIEWS: Record<string, Pick<ReviewPanel, "component" | "takeaway">> = {
   band: { component: ({ data }) => <MetricBand data={data} /> },
-  intraday: { component: p => dated(p, day => <ReviewIndexIntraday day={day} revision={p.data.refreshNonce} />) },
+  intraday: { component: p => dated(p, day => <ReviewIndexIntraday day={day} />) },
   limits: {
-    component: p => dated(p, day => <ReviewLimitTrend day={day} revision={p.data.refreshNonce} />),
+    component: p => dated(p, day => <ReviewLimitTrend day={day} />),
     takeaway: ({ data }) => (data.R.short?.zt != null ? `涨停 ${data.R.short.zt}` : null),
   },
   indices: {
@@ -113,7 +112,7 @@ const VIEWS: Record<string, Pick<ReviewPanel, "component" | "takeaway">> = {
   },
 
   rhythm: {
-    component: p => dated(p, day => <ReviewSentimentRhythm key={day} day={day} revision={p.data.refreshNonce} />),
+    component: p => dated(p, day => <ReviewSentimentRhythm key={day} day={day} />),
     takeaway: ({ rhythmScore }) => (rhythmScore == null ? null : `情绪 ${Math.round(rhythmScore)} ${phaseOf(rhythmScore)}`),
   },
   cycle: {
@@ -150,7 +149,7 @@ const VIEWS: Record<string, Pick<ReviewPanel, "component" | "takeaway">> = {
       return n == null ? null : `${n} 只`;
     },
   },
-  boardMetrics: { component: p => dated(p, day => <ReviewBoardMetrics key={day} day={day} revision={p.data.refreshNonce} />) },
+  boardMetrics: { component: p => dated(p, day => <ReviewBoardMetrics key={day} day={day} />) },
   lianban: {
     component: ({ data: d }) => {
       const S = d.R.short;
@@ -165,7 +164,7 @@ const VIEWS: Record<string, Pick<ReviewPanel, "component" | "takeaway">> = {
   },
   seal: { component: p => withToday(p, t => <Slot p={t.panels.facts} title="封板质量">{f => <SealQualitySection sq={f.seal_quality} />}</Slot>) },
   boardSystem: { component: p => withToday(p, t => <Slot p={t.panels.facts} title="不同涨跌幅制度表现">{f => <BoardSystemSection bb={f.by_board} />}</Slot>) },
-  brokenPool: { component: p => dated(p, day => <ReviewBrokenPool key={day} day={day} revision={p.data.refreshNonce} />) },
+  brokenPool: { component: p => dated(p, day => <ReviewBrokenPool key={day} day={day} />) },
 
   themeTree: {
     component: p => withToday(p, t => <Slot p={t.panels.themes} title="当日题材">{r => <ThemeTreeView t={r.tree} onOpenThemes={t.onThemes} />}</Slot>),
@@ -179,10 +178,10 @@ const VIEWS: Record<string, Pick<ReviewPanel, "component" | "takeaway">> = {
   flow: { component: ({ data }) => pick(data.fundsCards, { only: "flow" }) },
   turnover: { component: ({ data }) => pick(data.fundsCards, { only: "turnover" }) },
   dragonTrend: {
-    component: p => dated(p, day => <ReviewDragon key={day} day={day} revision={p.data.refreshNonce} only="trend"
+    component: p => dated(p, day => <ReviewDragon key={day} day={day} only="trend"
       summary={p.data.R.dragon ? <DragonSummary dragon={p.data.R.dragon} page={p.data.page} done={p.data.fundsDone} /> : undefined} />),
   },
-  dragonSeats: { component: p => dated(p, day => <ReviewDragon key={day} day={day} revision={p.data.refreshNonce} only="seats" />) },
+  dragonSeats: { component: p => dated(p, day => <ReviewDragon key={day} day={day} only="seats" />) },
 
   abnormalNear: { component: abnormal("near") },
   abnormalDisclosures: { component: abnormal("disclosures") },
@@ -197,7 +196,7 @@ const VIEWS: Record<string, Pick<ReviewPanel, "component" | "takeaway">> = {
   },
   checks: {
     component: p => withToday(p, t => t.day
-      ? <ReviewCheckSummary day={t.day} refreshNonce={t.refreshNonce} onOpen={t.onVerify ?? (() => {})} />
+      ? <ReviewCheckSummary day={t.day} onOpen={t.onVerify ?? (() => {})} />
       : <NoDay />),
   },
 

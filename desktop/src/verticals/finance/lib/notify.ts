@@ -42,8 +42,6 @@ export interface NotifyOverview {
   inbox: { items: InboxItem[]; unread: number; total: number };
 }
 
-/** 收件箱有变化(标已读、清空、手动运行)时广播,侧栏的未读数跟着刷新 */
-export const NOTIFY_CHANGED = "vr-notify-changed";
 
 export function jobStatusLabel(job: Pick<NotifyJob, "status" | "running">): { text: string; tone: "ok" | "warn" | "bad" | "muted" } {
   if (job.running || job.status === "running") return { text: "运行中", tone: "muted" };

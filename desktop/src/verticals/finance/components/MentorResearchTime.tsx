@@ -53,16 +53,16 @@ export function MentorResearchTime({
     function outside(event: Event) {
       if (event.target instanceof Node && !picker.current?.contains(event.target)) setOpen(false);
     }
-    function escape(event: KeyboardEvent) {
+    function onEscape(event: KeyboardEvent) {
       if (!isImeComposing(event) && event.key === 'Escape') { event.preventDefault(); dismiss(); }
     }
     document.addEventListener('pointerdown', outside);
     document.addEventListener('focusin', outside);
-    document.addEventListener('keydown', escape);
+    document.addEventListener('keydown', onEscape);
     return () => {
       document.removeEventListener('pointerdown', outside);
       document.removeEventListener('focusin', outside);
-      document.removeEventListener('keydown', escape);
+      document.removeEventListener('keydown', onEscape);
     };
   }, [open]);
 

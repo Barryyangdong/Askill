@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
-import { backend, type Envelope } from "@/lib/backend";
-import { createReviewCache } from "./reviewCache";
+import { useState } from "react";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { backend, withSignal, type Envelope } from "@/lib/backend";
+import { cachedQuery } from "@/lib/query/cached";
+import { queryKeys } from "@/lib/query/keys";
 
 type Member = { code: string; name?: string };
 type Article = { date: string; title: string; link: string; source: string; code?: string };
-const newsCache = createReviewCache<Article[]>(96);
 
 export function themeArticles(envelope: Envelope, day: string, code?: string): Article[] {
   const rows: Article[] = [];
@@ -20,12 +21,15 @@ export function themeArticles(envelope: Envelope, day: string, code?: string): A
   return rows;
 }
 
-async function newsOnDay(day: string) {
-  return newsCache.read("news:" + day, false, async () => {
+/** 某日收盘前的 A 股快讯（最多翻三页） */
+const newsQuery = cachedQuery<Article[], string>({
+  key: day => queryKeys.market.theme("news", day),
+  id: day => day,
+  fetch: async (day, { signal }) => {
     let cursor = Math.floor(Date.parse(day + "T15:00:01+08:00") / 1000);
     const rows: Article[] = [];
     for (let page = 0; page < 3; page++) {
-      const { envelope } = await backend.fetch("wscn_lives", { args: { channel: "a-stock-channel", limit: 30, cursor } });
+      const { envelope } = await withSignal(signal, () => backend.fetch("wscn_lives", { args: { channel: "a-stock-channel", limit: 30, cursor } }));
       if (envelope.status === "failed") throw new Error("A 股快讯暂不可用");
       rows.push(...themeArticles(envelope, day));
       const next = Number(envelope.extra?.next_cursor);
@@ -33,16 +37,36 @@ async function newsOnDay(day: string) {
       cursor = next;
     }
     return rows;
-  }, () => 3600000);
+  },
+  ttl: () => 3600000,
+  acrossPeriods: true,
+});
+
+/** 公告最多两路并发，免得一次几十个请求压在本机服务上 */
+let running = 0;
+const waiters: (() => void)[] = [];
+async function withSlot<T>(work: () => Promise<T>): Promise<T> {
+  if (running >= 2) await new Promise<void>(resolve => waiters.push(resolve));
+  else running++;
+  try { return await work(); }
+  finally {
+    const next = waiters.shift();
+    if (next) next(); else running--;
+  }
 }
 
-export function announcementsOnDay(day: string, code: string, refresh = false) {
-  return newsCache.read(day + ":" + code, refresh, async () => {
-    const { envelope } = await backend.fetch("cninfo_announcements", { symbol: code, args: { day, page_size: 30 }, refresh });
+/** 某股某日的公告（巨潮） */
+export const announcementsQuery = cachedQuery<Article[], { day: string; code: string }>({
+  key: ({ day, code }) => queryKeys.market.stock("announcements", day, code),
+  id: ({ day, code }) => day + ":" + code,
+  fetch: ({ day, code }, { signal, refresh }) => withSlot(async () => {
+    const { envelope } = await withSignal(signal, () => backend.fetch("cninfo_announcements", { symbol: code, args: { day, page_size: 30 }, refresh }));
     if (envelope.status === "failed" || !Array.isArray(envelope.evidence)) throw new Error("公告暂不可用");
     return themeArticles(envelope, day, code);
-  }, () => 3600000);
-}
+  }),
+  ttl: () => 3600000,
+  acrossPeriods: true,
+});
 
 export function ThemeNews({ day, name, members }: { day: string; name: string; members: readonly Member[] }) {
   return <NewsList key={day + ":" + name} day={day} name={name} members={members} />;
@@ -50,38 +74,22 @@ export function ThemeNews({ day, name, members }: { day: string; name: string; m
 
 function NewsList({ day, name, members }: { day: string; name: string; members: readonly Member[] }) {
   const [limit, setLimit] = useState(4);
-  const [retry, setRetry] = useState(0);
+  const client = useQueryClient();
   const stocks = new Map(members.filter(m => /^\d{6}$/.test(m.code)).map(m => [m.code, m.name]));
-  const codesKey = [...stocks.keys()].slice(0, limit).join(",");
-  const [items, setItems] = useState<{ key: string; articles: Article[]; missing: string[]; loading: boolean }>();
-  useEffect(() => {
-    let active = true;
-    const articles: Article[] = [], missing: string[] = [];
-    const codes = codesKey ? codesKey.split(",") : [];
-    let pending = codes.length + 1;
-    const publish = () => {
-      if (active) setItems({key: codesKey, articles: [...articles], missing: [...missing], loading: pending > 0});
-    };
-    async function load(label: string, read: () => Promise<Article[]>) {
-      try { articles.push(...await read()); }
-      catch { missing.push(label); }
-      finally { pending--; publish(); }
-    }
-    publish();
-    void load("快讯", () => newsOnDay(day));
-    async function worker() {
-      while (codes.length && active) {
-        const code = codes.shift()!;
-        await load(code, () => announcementsOnDay(day, code));
-      }
-    }
-    void worker(); void worker();
-    return () => { active = false; };
-  }, [day, codesKey, retry]);
-  const current = items?.key === codesKey ? items : null;
+  const codes = [...stocks.keys()].slice(0, limit);
+  const news = useQuery(newsQuery.options(day));
+  const notices = useQueries({ queries: codes.map(code => announcementsQuery.options({ day, code })) });
+  const reads = [{ label: "快讯", read: news }, ...codes.map((code, i) => ({ label: code, read: notices[i]! }))];
+  const missing = reads.filter(r => r.read.isError).map(r => r.label);
+  // 「重试」只重取没取到的那几份
+  const retry = () => {
+    if (news.isError) void news.refetch();
+    codes.forEach((code, i) => { if (notices[i]!.isError) void client.refetchQueries({ queryKey: announcementsQuery.key({ day, code }), exact: true }); });
+  };
+  const current = { articles: reads.flatMap(r => r.read.data ?? []), missing, loading: reads.some(r => r.read.isPending) };
   const terms = [name, ...stocks.keys(), ...stocks.values()].filter((s): s is string => !!s?.trim() && s.trim().length >= 2);
   const unique = new Map<string, Article>();
-  for (const row of current?.articles ?? []) {
+  for (const row of current.articles) {
     if (row.code || terms.some(term => row.title.includes(term))) unique.set(row.link, row);
   }
   const sorted = [...unique.values()].sort((a, b) => b.date.localeCompare(a.date));
@@ -92,9 +100,9 @@ function NewsList({ day, name, members }: { day: string; name: string; members: 
       <li key={row.link} className="space-y-1 py-2"><a href={row.link} target="_blank" rel="noreferrer" className="text-sm hover:text-1 hover:underline">{row.title}</a>
         <p className="text-xs text-muted-foreground">{row.source} · {row.date}{row.code && " · " + (stocks.get(row.code) || row.code)}</p>
       </li>)}</ul>}
-    {(!current || current.loading) && <p role="status" className="text-xs text-muted-foreground">正在读取所选日期的快讯与公告…</p>}
-    {current && !current.loading && sorted.length === 0 && <p role="status" className="text-xs text-muted-foreground">已读取的记录中未匹配到相关消息。</p>}
-    {!!current?.missing.length && <p className="text-xs text-warning">未取得：{current.missing.join("、")} <button type="button" onClick={() => setRetry(n => n + 1)} className="text-1 underline-offset-2 hover:underline">重试</button></p>}
+    {current.loading && <p role="status" className="text-xs text-muted-foreground">正在读取所选日期的快讯与公告…</p>}
+    {!current.loading && sorted.length === 0 && <p role="status" className="text-xs text-muted-foreground">已读取的记录中未匹配到相关消息。</p>}
+    {!!current.missing.length && <p className="text-xs text-warning">未取得：{current.missing.join("、")} <button type="button" onClick={retry} className="text-1 underline-offset-2 hover:underline">重试</button></p>}
     {stocks.size > limit && <button type="button" onClick={() => setLimit(n => n + 4)} className="text-xs text-2 underline-offset-2 hover:text-1 hover:underline">查看更多成分股公告（已选 {limit} / {stocks.size}）</button>}
   </section>;
 }

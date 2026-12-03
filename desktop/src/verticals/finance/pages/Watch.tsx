@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
+import { useIsFetching, useQueryClient } from "@tanstack/react-query";
+import { queryKeys } from "@/lib/query/keys";
 import { RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Disclaimer } from "@/components/ui/Disclaimer";
@@ -30,8 +32,10 @@ export function Watch({ date: dateProp, stage: stageProp }: { date?: string | nu
   const view = watchView(td);
   const date = dateProp !== undefined ? dateProp : view.date;
   const stage = stageProp ?? (dateProp !== undefined ? undefined : view.stage);
-  const [refreshNonce, setRefreshNonce] = useState(0);
-  const [busy, setBusy] = useState(false);
+  // 刷新：屏上的盯盘查询（轮询、竞价与盘中路径）立刻重取；按钮转不转看还有没有在取的
+  const client = useQueryClient();
+  const busy = useIsFetching({ queryKey: queryKeys.market.watch("intraday") }) > 0;
+  const refresh = () => { void client.refetchQueries({ queryKey: queryKeys.market.watchAll(), type: "active" }); };
 
   return (
     <div className="today-shell">
@@ -40,15 +44,15 @@ export function Watch({ date: dateProp, stage: stageProp }: { date?: string | nu
         actions={<>
           {/* 日期、「同日复盘」「回到今天」由顶栏交易日条接管（[ ] 翻日）；「游资观点台」进 ⌘K。回看历史日没有吸顶条，看板入口放在页头 */}
           {date && <TodayEntry />}
-          <button type="button" onClick={() => setRefreshNonce((n) => n + 1)} disabled={busy}
+          <button type="button" onClick={refresh} disabled={busy}
             className="inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2.5 text-caption text-2 hover:text-1 disabled:opacity-50">
             <RefreshCw className={cn("h-3.5 w-3.5", busy && "animate-spin")} /> 刷新
           </button>
         </>}
       />
       {date
-        ? <IntradayTab key={date} date={date} refreshNonce={refreshNonce} onBusy={setBusy} />
-        : <TodayLive stage={stage} refreshNonce={refreshNonce} onBusy={setBusy} actions={<TodayEntry />} />}
+        ? <IntradayTab key={date} date={date} />
+        : <TodayLive stage={stage} actions={<TodayEntry />} />}
       <Disclaimer />
     </div>
   );
@@ -58,17 +62,10 @@ export function Watch({ date: dateProp, stage: stageProp }: { date?: string | nu
 const TodayEntry = () => <ImmersiveEntry route={TODAY_ROUTE} group="盯盘" description="今日看板（全屏）"
   title="全屏看板：总览 / 盘前与竞价 / 盘中读数 / 行情与异动 4 个场景，←/→ 切换，空格自动巡航" />;
 
-function TodayLive({ stage, refreshNonce, onBusy, actions }: { stage?: TodayStage; refreshNonce: number; onBusy: (b: boolean) => void; actions?: ReactNode }) {
+function TodayLive({ stage, actions }: { stage?: TodayStage; actions?: ReactNode }) {
   const poll = useWatchPoll();
-  const intraday = useIntraday(null, refreshNonce, onBusy);
+  const intraday = useIntraday(null);
   const [drawer, setDrawer] = useState(false);
-  const seen = useRef(refreshNonce);
-  const { refresh } = poll;
-  useEffect(() => {
-    if (seen.current === refreshNonce) return;
-    seen.current = refreshNonce;
-    refresh();
-  }, [refreshNonce, refresh]);
   const open = useCallback(() => setDrawer(true), []);
   const close = useCallback(() => setDrawer(false), []);
   return <>

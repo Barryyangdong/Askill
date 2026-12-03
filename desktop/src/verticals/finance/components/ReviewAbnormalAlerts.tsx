@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { DataState } from "@/components/ui/DataState";
 import { TriangleAlert } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { backend } from "@/lib/backend";
+import { backend, withSignal } from "@/lib/backend";
 import { beijingDay } from "@/lib/homeTasks";
 import { cn } from "@/lib/utils";
-import { createReviewCache } from "../shortline/reviewCache";
+import { cachedQuery } from "@/lib/query/cached";
+import { queryKeys } from "@/lib/query/keys";
 import { ReviewBadge } from "./ReviewBadge";
 
 type Kind = "near" | "disclosures" | "monitor";
@@ -17,9 +19,23 @@ type AlertRow = {
 };
 type Result = { date: string; blocks: Record<Kind, AlertRow[] | null>; gaps: Partial<Record<Kind, string>> };
 
-const cache = createReviewCache<Result>(16, {
-  namespace: "review-abnormal", limit: 8, project: value => value,
-  valid: value => !!value?.date && !!value.blocks && Object.values(value.blocks).some(Array.isArray),
+/** 严重异动预警：当天或有缺口 5 分钟，历史日 1 天；当天的请求总让后端重取 */
+export const abnormalQuery = cachedQuery<Result, string>({
+  key: day => queryKeys.market.panel("abnormal", day),
+  id: day => day,
+  persist: {
+    namespace: "review-abnormal", limit: 8, project: value => value,
+    valid: value => !!value?.date && !!value.blocks && Object.values(value.blocks).some(Array.isArray),
+  },
+  fetch: async (day, { signal, refresh }) => {
+    const { envelope } = await withSignal(signal, () => backend.fetch("cn_review_abnormal", {
+      args: { day }, refresh: refresh || day === beijingDay(),
+    }));
+    const result = envelope.extra as Result | undefined;
+    if (!result || result.date !== day || !result.blocks || !result.gaps) throw new Error("暂无该复盘日可用的异动数据。");
+    return result;
+  },
+  ttl: (result, day) => day === beijingDay() || Object.keys(result.gaps).length ? 300_000 : 86_400_000,
 });
 const titles: Record<Kind, string> = { near: "次日预警", disclosures: "当日严重异动公告", monitor: "严重异动监控中" };
 const empty: Record<Kind, string> = {
@@ -66,31 +82,12 @@ function AlertList({ kind, rows, loading, problem, filtered, solo }: {
 export type AbnormalKind = Kind;
 
 /** only：只画其中一类（看板格里三类各占一格）；不给 = 三类都画 */
-export function ReviewAbnormalAlerts({ day, revision, only }: { day: string; revision: number; only?: Kind }) {
-  const [data, setData] = useState(() => cache.peek(day));
-  const [loading, setLoading] = useState(!data);
-  const [error, setError] = useState("");
+export function ReviewAbnormalAlerts({ day, only }: { day: string; only?: Kind }) {
+  const query = useQuery(abnormalQuery.options(day));
+  const data = query.data;
+  const loading = query.isFetching;
+  const error = query.isError ? "暂未取得该复盘日的异动数据。" : "";
   const [beijing, setBeijing] = useState(false);
-  const priorRevision = useRef(revision);
-  useEffect(() => {
-    let active = true;
-    const refresh = priorRevision.current !== revision;
-    priorRevision.current = revision;
-    setLoading(true);
-    setError("");
-    void cache.read(day, refresh, async () => {
-      const { envelope } = await backend.fetch("cn_review_abnormal", {
-        args: { day }, refresh: refresh || day === beijingDay(),
-      });
-      const result = envelope.extra as Result | undefined;
-      if (!result || result.date !== day || !result.blocks || !result.gaps) throw new Error("暂无该复盘日可用的异动数据。");
-      return result;
-    }, result => day === beijingDay() || Object.keys(result.gaps).length ? 300_000 : 86_400_000)
-      .then(result => { if (active) setData(result); })
-      .catch(() => { if (active) setError("暂未取得该复盘日的异动数据。"); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [day, revision]);
   return <GlassCard className="min-w-0">
     <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1">
       <h3 className="flex items-center gap-1.5 text-sm font-semibold"><TriangleAlert className="h-4 w-4 text-warning" />严重异动预警</h3>

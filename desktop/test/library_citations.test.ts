@@ -10,8 +10,8 @@ test("本地资料引用显示真实文件名；已知页码链接、未知页�
   const missing = "b".repeat(32);
   const content = `证据 [资料:${id} p.2] 未注明 [资料:${id} p.-] 越界 [资料:${id} p.9] 丢失 [资料:${missing} p.1]\n\n\`[资料:${id} p.2]\``;
   const html = renderToStaticMarkup(createElement(ReactMarkdown, {
-    remarkPlugins: [libraryCitations([{ id, name: "中报 <核对>.pdf", pages: 3 }])], children: content,
-  }));
+    remarkPlugins: [libraryCitations([{ id, name: "中报 <核对>.pdf", pages: 3 }])],
+  }, content));
   assert.match(html, /中报 &lt;核对&gt;.pdf/);
   assert.match(html, new RegExp(`href="/my-reports\\?report=${id}&amp;page=2"`));
   assert.doesNotMatch(html, /page=9/);
@@ -22,6 +22,6 @@ test("本地资料引用显示真实文件名；已知页码链接、未知页�
 });
 test('隐私模式遮蔽引用元数据中的名称与标题',async()=>{
  const {maskPrivateText}=await import('../src/verticals/finance/lib/privacy.ts');const id='a'.repeat(32);const content=maskPrivateText(`持仓金额 12345 [资料:${id} p.2]`);
- const html=renderToStaticMarkup(createElement(ReactMarkdown,{remarkPlugins:[libraryCitations([{id,name:'持仓金额 12345.md',pages:3}],maskPrivateText)],children:content}));
+ const html=renderToStaticMarkup(createElement(ReactMarkdown,{remarkPlugins:[libraryCitations([{id,name:'持仓金额 12345.md',pages:3}],maskPrivateText)]},content));
  assert.doesNotMatch(html,/12345/);assert.match(html,/page=2/);assert.match(html,/••••/);
 });

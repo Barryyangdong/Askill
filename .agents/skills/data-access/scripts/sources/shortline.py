@@ -200,7 +200,7 @@ def is_limit_up_row(row: dict, day: Optional[str] = None) -> Optional[bool]:
         # 按分比:差一分钱(10.99 对 11.00)就是没封住。原来 abs(差) < 0.011 会把差一分算成涨停
         return round(close * 100) == round(limit * 100)
     prev = _prev_close_of(row)
-    if prev is not None:
+    if prev is not None and isinstance(close, (int, float)):  # 反推得出昨收时现价一定是数
         return round(close * 100) == round(limit_prices(prev, row.get("code", ""), row.get("name", ""), day)[1] * 100)
     ret = row.get("ret")
     if ret is None:

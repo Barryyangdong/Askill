@@ -24,6 +24,7 @@ node --test --test-concurrency=1 orchestrator/test/*.test.ts
 python -m pytest calc/tests backtest/tests .agents/skills/data-access/scripts/tests -q
 python -m mypy
 npm run typecheck --prefix orchestrator
+npm run lint --prefix orchestrator
 npm run build --prefix desktop
 ```
 
@@ -38,6 +39,8 @@ npm test --prefix orchestrator
 ```
 
 Windows 文件符号链接安全测试需要操作系统赋予创建符号链接的权限，POSIX 命名管道测试需要对应系统能力。环境不具备时记录具体失败，不删除路径安全断言或伪造全部通过。
+
+`npm run lint --prefix orchestrator` 用 Biome 检查前后端、Skill 脚本与发布脚本，配置在仓库根目录 `biome.jsonc`：只做 lint、不做格式化（许多测试按源码文字断言），开着的规则保持零条，关掉的规则旁边写了理由；要打开新规则先把现有命中清零。`npm test --prefix orchestrator` 会先跑这一步，所以 CI 不用单独加步骤。
 
 `python -m mypy` 是 Python 类型检查，配置在仓库根目录 `mypy.ini`。mypy 不随产品安装，开发机装一次：
 `python -m pip install mypy==2.4.0`（与 CI 同版本）。

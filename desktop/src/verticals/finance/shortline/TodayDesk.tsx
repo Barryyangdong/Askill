@@ -97,7 +97,7 @@ export function PathChart({ r, onDetail }: { r: IntradayResult | null; onDetail?
 
 /** 盘前：昨日复盘五个数（情绪历史里那一天的读数） */
 export function YesterdaySummary({ day }: { day: string | null }) {
-  const h = useReviewHistory(day, 0);
+  const h = useReviewHistory(day);
   const read = (k: string) => historyReading(h.value, day, k);
   const zt = read("limit_up"), top = read("highest_board"), br = read("broken_rate"), me = read("money_effect"), p12 = read("promotion_1to2");
   const cells = [

@@ -1,19 +1,38 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import vm from "node:vm";
 import { createElement } from "react";
 import { withRenderer, textOf } from "./helpers/render.ts";
-import ts from "typescript";
 import { api } from "../src/verticals/finance/lib/api.ts";
 import { readDailyIndices, readDailyMarket, readDailyTiers } from "../src/verticals/finance/lib/dailyReviewData.ts";
-import { chatStream } from "../src/verticals/finance/lib/llm.ts";
 import { backend } from "../src/verticals/finance/lib/backend.ts";
-import { TIER_PROMPT_RULES, tiersSummary } from "../src/verticals/finance/lib/reviewTiers.ts";
-import { parseReview, reviewLines } from "../src/verticals/finance/lib/marketReview.ts";
-import { loadMarketOverview, peekMarketOverview } from "../src/verticals/finance/lib/dailyMarketOverview.ts";
+import { overviewOf, peekMarketOverview, type GroupResult } from "../src/verticals/finance/lib/dailyMarketOverview.ts";
 import { readHistoricalBreadth, peekHistoricalBreadth } from "../src/verticals/finance/lib/historicalBreadth.ts";
 import { historicalFlow, historicalTurnover } from "../src/verticals/finance/lib/historicalFunds.ts";
+
+test("全球指数失败进入可见状态，同一查询进行中不叠加请求", async (t) => {
+  const text = fs.readFileSync(new URL("../src/verticals/finance/pages/DailyReview.tsx", import.meta.url), "utf8");
+  let requests = 0;
+  const pageOpts: unknown[] = [];
+  let releasePage!: (v: { blocks: never[]; context: Record<string, never> }) => void;
+  const pagePromise = new Promise<{ blocks: never[]; context: Record<string, never> }>(resolve => { releasePage = resolve; });
+  t.mock.method(api, "globalIndices", async () => { throw new Error("全球指数未接入"); });
+  t.mock.method(backend, "page", (_q: string, opts: unknown) => { requests++; pageOpts.push(opts); return pagePromise; });
+  // 同一查询进行中时再读一次，并进那次请求（TanStack Query 去重），不叠加
+  const first = readDailyMarket("live", false, "market_snapshot");
+  const again = readDailyMarket("live", false, "market_snapshot");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests, 1, "前一轮尚未结束时重复读取不能叠加请求");
+  releasePage({ blocks: [], context: {} });
+  await Promise.all([first, again]);
+  assert.equal(JSON.stringify(pageOpts[0]), JSON.stringify({ mode: "live" }), "默认看今天:盘中打开就是此刻的市场");
+  await readDailyMarket("close", true, "market_snapshot");
+  assert.equal(JSON.stringify(pageOpts[1]), JSON.stringify({ refresh: true }), "切到上一个交易日 = 不带 mode;刷新带 refresh");
+  // 海外指数失败：错误原样上屏，不静默消失
+  const globalErr = await readDailyIndices(false).then(() => null, (e: Error) => e.message);
+  assert.match(globalErr!, /全球指数未接入/);
+  assert.match(text, /const globalErr = global\.isError \?/);
+});
 
 test("回访每日复盘按模式与业务日复用，海外行情独立过期，强刷与失败可重试", async t => {
   let now = Date.parse("2026-11-19T19:00:00+08:00");
@@ -79,13 +98,13 @@ test("盘面当日与历史共用一份版面；历史日期只展示可按日�
     const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
     const { MemoryRouter } = await r.load("react-router-dom");
     const render = (View: typeof MarketOverview, day = "2026-10-16") => r.html(() => createElement(MemoryRouter, {},
-      createElement(AiPageProvider, {}, createElement(View, {day, recentDay: "2026-10-16", refreshNonce: 0}))), {});
+      createElement(AiPageProvider, {}, createElement(View, {day, recentDay: "2026-10-16"}))), {});
     // 当日与历史共用同一份 6 段配置；复盘页的插槽按配置的位置插入
     for (const day of ["2026-10-16", "2026-10-09"]) {
       const ids: string[] = [];
       const html = r.html(() => createElement(MemoryRouter, {},
         createElement(AiPageProvider, {}, createElement(MarketOverview, {
-          day, recentDay: "2026-10-16", refreshNonce: 0,
+          day, recentDay: "2026-10-16",
           renderSection: (section: { id: string }, content: unknown) => { ids.push(section.id); return content; },
           slots: { ladder: "天梯插入点", timing: "首封时段插入点" },
         }))), {});
@@ -112,7 +131,7 @@ test("盘面当日与历史共用一份版面；历史日期只展示可按日�
     assert.doesNotMatch(past, /全球市场快照|主要指数的中长期位置/);
     for (const recentDay of [undefined, "2026-10-16"]) {
       const defaultView = textOf(r.html(() => createElement(MemoryRouter, {},
-        createElement(AiPageProvider, {}, createElement(MarketOverview, {recentDay, refreshNonce: 0}))), {}));
+        createElement(AiPageProvider, {}, createElement(MarketOverview, {recentDay}))), {}));
       assert.match(defaultView, /市场全景/);
       assert.doesNotMatch(defaultView, /完整市场快照暂不可用/);
     }
@@ -186,25 +205,22 @@ test("盘面三个查询同时开始，涨停先显示，成交额未回和涨�
     blocks: ids.map(id => ({id, title: id, note: null, status: "ok", envelope: {}, fetched_at: date + "T16:00:00Z"})),
     oldest_fetched_at: null, mixed_ages: false,
   });
-  const first = Promise.withResolvers<void>();
-  let visible: string[] = [], warning: string | null = null;
-  const task = loadMarketOverview("close", false, day, (result, error) => {
-    visible = result?.blocks.map(block => block.id) ?? [];
-    warning = error;
-    first.resolve();
-  });
+  // useMarketOverview 用 useQueries 同时发三组（同一份 dailyMarketQuery），每组结果回来就重算一屏
+  const settle = (p: Promise<unknown>) => p.then(data => ({ data }) as GroupResult, error => ({ error }) as GroupResult);
+  const tasks = (["review_limits", "review_breadth", "review_trend"] as const).map(query => settle(readDailyMarket("close", false, query, day)));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(pending.size, 3);
   pending.get("review_limits")!.resolve(page("review_limits", ["sentiment", "zt_pool"]));
-  await first.promise;
-  assert.deepEqual(visible, ["sentiment", "zt_pool"]);
-  assert.deepEqual(peekMarketOverview("close", day)?.blocks.map(block => block.id), visible);
+  const limits = await tasks[0]!;
+  let view = overviewOf([limits, {}, {}], day);
+  assert.deepEqual(view.page?.blocks.map(block => block.id), ["sentiment", "zt_pool"]);
+  assert.deepEqual(peekMarketOverview("close", day)?.blocks.map(block => block.id), ["sentiment", "zt_pool"], "回访立即显示已缓存块");
   pending.get("review_breadth")!.reject(new Error("测试上游超时"));
   pending.get("review_trend")!.resolve(page("review_trend", ["trend"], "2026-10-26"));
-  await task;
-  assert.deepEqual(visible, ["sentiment", "zt_pool"]);
-  assert.match(warning!, /测试上游超时/);
-  assert.match(warning!, /时段不一致/);
+  view = overviewOf(await Promise.all(tasks), day);
+  assert.deepEqual(view.page?.blocks.map(block => block.id), ["sentiment", "zt_pool"]);
+  assert.match(view.error!, /测试上游超时/);
+  assert.match(view.error!, /时段不一致/);
 });
 
 test("市场摘要、资金和报告按模式与所选日期独立复用，跨日回复不会进入日期缓存", async t => {

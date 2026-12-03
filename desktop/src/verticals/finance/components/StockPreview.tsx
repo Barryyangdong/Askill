@@ -40,7 +40,7 @@ export function StockPreview({ title, onClose, children }: { title: string; onCl
   };
   if (!geometry || typeof document === 'undefined') return null;
   const pointer = {onPointerMove: move, onPointerUp: () => { drag.current = null; }, onPointerCancel: () => { drag.current = null; }, onLostPointerCapture: () => { drag.current = null; }};
-  return createPortal(<section role="region" aria-label={`${title} · 走势预览`} className="stock-preview-window" style={{left: geometry.x, top: geometry.y, width: geometry.width, height: geometry.height}}>
+  return createPortal(<section aria-label={`${title} · 走势预览`} className="stock-preview-window" style={{left: geometry.x, top: geometry.y, width: geometry.width, height: geometry.height}}>
     <header className="stock-preview-header">
       <button type="button" className="stock-preview-drag" aria-label="移动走势窗口，方向键移动" onPointerDown={e => start(e, false)} {...pointer} onKeyDown={e => {
         const steps: Record<string, number[]> = {ArrowLeft: [-20,0], ArrowRight: [20,0], ArrowUp: [0,-20], ArrowDown: [0,20]};

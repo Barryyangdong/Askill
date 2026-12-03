@@ -7,8 +7,6 @@ import {createElement} from 'react';
 import {withRenderer} from './helpers/render.ts';
 import * as modes from '../src/verticals/finance/lib/modeStudio.ts';
 import * as candidates from '../src/verticals/finance/lib/candidates.ts';
-import {recordSource} from '../src/verticals/finance/lib/recordSource.ts';
-import {readWorkspaceContext} from '../src/verticals/finance/lib/workspaceContext.ts';
 import {journeyHref, workspaceReturn} from '../src/verticals/finance/lib/workspaceJourney.ts';
 import {recordSourceHref} from '../src/verticals/finance/lib/recordSource.ts';
 function harness(path:string, dependencies:Record<string,any>) {

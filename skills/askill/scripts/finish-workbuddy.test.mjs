@@ -138,7 +138,7 @@ test('browser handoff goes to the identified UI and is bound to the running serv
   const id = 'f462ba50-3934-4bfd-a711-520d7dc1392a';
   const fetcher = deps.fetch;
   deps.fetch = async (url, init) => url.pathname.endsWith('/handoff') ? Response.json({id}) : fetcher(url, init);
-  const handoff = await beginBrowserHandoff({uiURL:opts.uiURL}, deps);
+  await beginBrowserHandoff({uiURL:opts.uiURL}, deps);
   assert.deepEqual(opened, [opts.uiURL + '/watch#workbuddy=' + id]);
   const result = await finishWorkBuddy({...opts, handoff:id, openBrowser:false}, deps);
   assert.equal(result.verified, true);

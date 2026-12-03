@@ -18,7 +18,9 @@ test("API token 比较:常量时间实现,结果与逐字比较一致", () => {
 });
 
 test("鉴权路径不再用 === 直接比较 token", () => {
-  const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", "api.ts"), "utf8");
+  // 鉴权在 http/guards.ts(api.ts 只做组装);两处都不许直接比较
+  const src = ["api.ts", "http/guards.ts"].map((f) => fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src", f), "utf8")).join("\n");
+  assert.match(src, /tokenEquals\(req\.headers\.authorization/);
   assert.doesNotMatch(src, /===\s*`Bearer \$\{opts\.token\}`/);
   assert.doesNotMatch(src, /!==\s*opts\.token/);
   assert.doesNotMatch(src, /===\s*opts\.token/);

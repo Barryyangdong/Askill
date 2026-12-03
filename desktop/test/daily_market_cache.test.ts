@@ -2,8 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { backend } from "../src/verticals/finance/lib/backend.ts";
 
-// Load a fresh module to simulate a browser refresh without sharing its in-memory promises.
-const fresh = (revision: number) => import(`../src/verticals/finance/lib/dailyReviewData.ts?reload=${revision}`);
+import { queryClient } from "../src/verticals/finance/lib/query/client.ts";
+
+// 模拟浏览器刷新：清空内存里的查询缓存（本机快照留着），再加载一份新的模块
+const fresh = (revision: number) => { queryClient.clear(); return import(`../src/verticals/finance/lib/dailyReviewData.ts?reload=${revision}`); };
 
 function mockStorage(): Storage {
   return Object.create({

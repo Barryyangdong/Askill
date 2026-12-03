@@ -79,7 +79,6 @@ type BoardProps = {
   recentDay: string | null;
   /** 盘中 / 收盘；盘面只有收盘口径，传「盘中」时回落到最近收盘日并给说明条 */
   mode?: ReviewMode;
-  refreshNonce: number;
   panels: TodayPanels;
   onThemes: (tag?: string) => void;
   onVerify: () => void;
@@ -87,8 +86,8 @@ type BoardProps = {
   actions?: ReactNode;
 };
 
-export function ReviewBoard({ day, date, recentDay, mode, refreshNonce, panels, onThemes, onVerify, actions }: BoardProps) {
-  const { data } = useMarketReview({ day: date, recentDay, refreshNonce, mode, section: "overview", lazyDetails: true });
+export function ReviewBoard({ day, date, recentDay, mode, panels, onThemes, onVerify, actions }: BoardProps) {
+  const { data } = useMarketReview({ day: date, recentDay, mode, section: "overview", lazyDetails: true });
   const { readings, pending, band } = useFeedReadings(data, panels);
   const [onlyChanges, setOnlyChanges] = useFold("feed:only-changes", false);
   const td = useTradingDay();
@@ -114,14 +113,14 @@ export function ReviewBoard({ day, date, recentDay, mode, refreshNonce, panels, 
   const views: Record<string, ReactNode> = {
     // 指标带放在页头
     "market.band": null,
-    "market.charts": data.day ? <ReviewMarketCharts day={data.day} revision={refreshNonce} height={236} /> : null,
+    "market.charts": data.day ? <ReviewMarketCharts day={data.day} height={236} /> : null,
     "market.indices": data.variant === "historical" ? null : <IndexQuotes layout="list" indices={data.R.trend?.indices ?? []} done={partDone("trend")} error={partError("trend")} onRetry={data.onRetryParts} />,
     "market.breadth": <BreadthCard part="chart" breadth={data.breadth} page={data.page} done={partDone("breadth")}
       error={data.breadthError || (data.breadth ? "" : partError("breadth"))} onRetry={data.onRetryParts} />,
     "market.exchanges": <ExchangeBreakdown breadth={data.breadth} done={partDone("breadth")}
       error={data.breadthError || (data.breadth ? "" : partError("breadth"))} onRetry={data.onRetryParts} />,
     "market.live": data.liveAvailable && !data.fellBack ? <Link to="/watch" className="feed-inline-link">看今日盘中</Link> : null,
-    "emotion.rhythm": data.day ? <ReviewSentimentRhythm key={data.day} day={data.day} revision={refreshNonce} height={208} /> : null,
+    "emotion.rhythm": data.day ? <ReviewSentimentRhythm key={data.day} day={data.day} height={208} /> : null,
     "emotion.cycle": <Body p={cycle} name="涨停池周期位置">{c => <CycleCard cy={c.cycle ?? OFF} />}</Body>,
     "emotion.money": <Body p={emotion} name="昨日涨停股表现" skeleton="metric">{r => <MoneyEffectCard me={r.money_effect ?? (OFF as MoneyEffect)} />}</Body>,
     "emotion.premium": <Body p={emotion} name="昨日连板股溢价" skeleton="metric">{r => <ConsecPremiumCard cp={r.consec_premium ?? (OFF as ConsecPremium)} />}</Body>,
@@ -135,13 +134,13 @@ export function ReviewBoard({ day, date, recentDay, mode, refreshNonce, panels, 
     "themes.tree": <Body p={themes} name="当日题材">{t => <ThemeTreeView t={t.tree} onOpenThemes={onThemes} />}</Body>,
     "themes.timing": <Body p={facts} name="首封时段分布" skeleton="chart">{f => <Themes ts={f.themes} />}</Body>,
     "risk.events": <Body p={facts} name="关键盘面事件">{f => <Ledger el={f.events} />}</Body>,
-    "risk.check": day ? <ReviewCheckSummary day={day} refreshNonce={refreshNonce} onOpen={onVerify} /> : null,
+    "risk.check": day ? <ReviewCheckSummary day={day} onOpen={onVerify} /> : null,
   };
   /** 没单独写画法的块里，哪几块要用按需取的明细 */
   const needs: Record<string, DetailKey[]> = {
     "themes.tiers": ["tiers"], "themes.funds": ["funds"], "themes.dragon": ["funds"], "background.charts": ["indicators"],
   };
-  const today: PanelToday = { day, panels, refreshNonce, onThemes, onVerify };
+  const today: PanelToday = { day, panels, onThemes, onVerify };
   const nodeOf = (unit: FeedPanelMeta): ReactNode => {
     if (unit.id in views) return views[unit.id];
     // 沿用 6 段版面里同一块的合成版式（并排的图、带摘要的龙虎榜）

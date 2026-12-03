@@ -219,12 +219,12 @@ export function MentorPicker({items, current, onSelect, onCreate, onImported}: {
     function dismiss(event: PointerEvent) {
       if (event.target instanceof Node && !picker.current?.contains(event.target)) setMenu(null);
     }
-    function escape(event: KeyboardEvent) {
+    function onEscape(event: KeyboardEvent) {
       if (event.key === 'Escape' && !isImeComposing(event)) { setMenu(null); trigger.current?.focus(); }
     }
     document.addEventListener('pointerdown', dismiss);
-    document.addEventListener('keydown', escape);
-    return () => { document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', escape); };
+    document.addEventListener('keydown', onEscape);
+    return () => { document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', onEscape); };
   }, [menu, busy]);
   async function save(load: () => Promise<Mentor>, done: (person: Mentor) => void) {
     if (busy) return;

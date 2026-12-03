@@ -8,15 +8,18 @@
  * 日期与时段从 props 进来（day / recentDay / mode），换日期不再靠父组件 key 整树重挂：
  * 取数 effect 依赖所选日，旧日子晚回来的结果按序号丢弃；展开 / 折叠状态由 review/useFold 保留。
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PageResult } from "@/lib/backend";
 import type { GlobalIndex } from "@/lib/api";
 import { ReviewTiersCard } from "@/components/ReviewTiersCard";
-import type { ReviewTiersResult } from "@/lib/reviewTiers";
 import { allowsPublishedHistory, parseBreadth, parseReview, type Breadth, type MarketReview } from "@/lib/marketReview";
-import { peekHistoricalBreadth, readHistoricalBreadth } from "@/lib/historicalBreadth";
-import { peekArchivedMarket, peekDailyMarket, peekDailyTiers, readDailyMarket, readDailyIndices, readDailyTiers, type ReviewMode } from "@/lib/dailyReviewData";
-import { archivedOverview, loadMarketOverview, partsOf, peekMarketOverview, type OverviewParts } from "@/lib/dailyMarketOverview";
+import { historicalBreadthQuery } from "@/lib/historicalBreadth";
+import { dailyIndicesQuery, dailyMarketQuery, dailyTiersQuery, peekArchivedMarket, type ReviewMode } from "@/lib/dailyReviewData";
+import { archivedOverview, partsOf, useMarketOverview, type OverviewParts } from "@/lib/dailyMarketOverview";
+import { errorText } from "@/lib/query/client";
+import { refreshQueries } from "@/lib/query/cached";
+import { queryKeys } from "@/lib/query/keys";
 import { HistoricalFundsCards, FundsCards, verifiedEnvelope } from "../review/blocks/FundsCards";
 import { ReviewSections, type ReviewSectionId, type SectionRenderer, type SectionSlots } from "../review/sections";
 import { isModeRejected, resolveTense } from "../review/tense";
@@ -44,7 +47,6 @@ export interface ReviewData {
   /** 按日取数的那几块用的日子（所选日 / 确认过的默认日）；还没确认时为 null */
   day: string | null;
   bizDay: string | null;
-  refreshNonce: number;
   page: PageResult | null;
   R: MarketReview;
   breadth: Breadth | null;
@@ -76,81 +78,32 @@ export interface ReviewData {
 export type DetailKey = "tiers" | "indicators" | "funds";
 
 function useMarketDetail(query: "review_indicators" | "review_funds", enabled: boolean, mode: ReviewMode,
-  day: string | undefined, live: boolean | undefined, refreshNonce: number) {
-  const [data, setData] = useState<PageResult | null>(null);
-  const [error, setError] = useState("");
-  const previous = useRef(refreshNonce);
-  useEffect(() => {
-    if (!enabled || !day) return;
-    let active = true;
-    const refresh = previous.current !== refreshNonce;
-    previous.current = refreshNonce;
-    setData(refresh ? null : peekDailyMarket(mode, query, day) ?? null);
-    setError("");
-    void readDailyMarket(mode, refresh, query, day).then(detail => {
-      if (!active) return;
-      if (detail.context.review_date !== day || Boolean(detail.context.live) !== Boolean(live)) {
-        setError("市场时段已变化，请刷新复盘日后再查看明细。");
-        return;
-      }
-      setData(detail);
-    }).catch(e => { if (active) setError(e instanceof Error ? e.message : String(e)); });
-    return () => { active = false; };
-  }, [enabled, mode, day, live, refreshNonce, query]);
-  return { data: data?.context.review_date === day && Boolean(data?.context.live) === Boolean(live) ? data : null, error };
+  day: string | undefined, live: boolean | undefined) {
+  const read = useQuery({ ...dailyMarketQuery.options({ view: mode, query, day: day ?? "" }), enabled: enabled && Boolean(day) });
+  const detail = read.data;
+  const matches = detail?.context.review_date === day && Boolean(detail?.context.live) === Boolean(live);
+  const error = read.isError ? errorText(read.error)
+    : detail && !matches ? "市场时段已变化，请刷新复盘日后再查看明细。" : "";
+  return { data: matches ? detail! : null, error };
 }
 
 /** 历史日（没有当日整屏）：收盘涨跌分布与涨停分档按日取 */
-function useHistoricalDay(day: string | null, refreshNonce: number, archived: PageResult | undefined, enabled: boolean) {
+function useHistoricalDay(day: string | null, archived: PageResult | undefined, enabled: boolean) {
+  const client = useQueryClient();
   const breadthEnv = day ? verifiedEnvelope(archived, "breadth", day) : undefined;
   const snapshot = useMemo(() => parseBreadth(breadthEnv), [breadthEnv]);
-  const [breadth, setBreadth] = useState<{ day: string; value: Breadth } | null>(() => {
-    const cached = day ? peekHistoricalBreadth(day) : undefined;
-    return day && cached ? { day, value: cached } : null;
-  });
-  const [breadthError, setBreadthError] = useState<{ day: string; why: string } | null>(null);
-  const breadthRevision = useRef(refreshNonce);
-  useEffect(() => {
-    if (!enabled || !day) return;
-    const refresh = breadthRevision.current !== refreshNonce;
-    breadthRevision.current = refreshNonce;
-    if (snapshot && !refresh) return;
-    let active = true;
-    setBreadthError(null);
-    void readHistoricalBreadth(day, refresh).then(value => { if (active) setBreadth({ day, value }); })
-      .catch(error => { if (active) setBreadthError({ day, why: error instanceof Error ? error.message : String(error) }); });
-    return () => { active = false; };
-  }, [day, enabled, refreshNonce, snapshot]);
-
-  const [tiers, setTiers] = useState<{ day: string; value: ReviewTiersResult } | null>(null);
-  const [tiersError, setTiersError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [retry, setRetry] = useState(0);
-  const previous = useRef({ refreshNonce, retry });
-  useEffect(() => {
-    if (!enabled || !day || archived) return;
-    let active = true;
-    const force = previous.current.refreshNonce !== refreshNonce || previous.current.retry !== retry;
-    previous.current = { refreshNonce, retry };
-    const cached = force ? null : peekDailyTiers(day) ?? null;
-    setBusy(!cached);
-    setTiers(cached ? { day, value: cached } : null);
-    setTiersError("");
-    void readDailyTiers(day, force).then(value => {
-      if (!active) return;
-      if (value.date !== day) { setTiersError("返回的分档日期与所选复盘日不一致。"); return; }
-      setTiers({ day, value });
-    }).catch(e => {
-      if (active) setTiersError(e instanceof Error ? e.message : String(e));
-    }).finally(() => { if (active) setBusy(false); });
-    return () => { active = false; };
-  }, [day, enabled, refreshNonce, retry, Boolean(archived)]);
-  const current = breadth?.day === day ? breadth.value : null;
+  // 当日归档里有涨跌分布就不再取
+  const breadth = useQuery({ ...historicalBreadthQuery.options(day ?? ""), enabled: enabled && Boolean(day) && !snapshot });
+  const tiersOptions = dailyTiersQuery.options(day ?? "");
+  const tiers = useQuery({ ...tiersOptions, enabled: enabled && Boolean(day) && !archived });
+  const tiersError = tiers.isError ? errorText(tiers.error)
+    : tiers.data && tiers.data.date !== day ? "返回的分档日期与所选复盘日不一致。" : "";
   return {
-    breadth: current ?? snapshot,
-    breadthError: breadthError?.day === day ? breadthError.why : "",
-    tiers: tiers?.day === day ? tiers.value : null, tiersError, tiersBusy: busy || (!!day && !tiers && !tiersError),
-    retryTiers: () => setRetry(n => n + 1),
+    breadth: (breadth.data?.date === day ? breadth.data : null) ?? snapshot,
+    breadthError: breadth.isError ? errorText(breadth.error) : "",
+    tiers: tiers.data?.date === day ? tiers.data : null, tiersError,
+    tiersBusy: tiers.isFetching || (!!day && !tiers.data && !tiersError),
+    retryTiers: () => { void refreshQueries(client, { queryKey: tiersOptions.queryKey, exact: true }); },
   };
 }
 
@@ -161,7 +114,6 @@ type ControllerProps = {
   /** 这一屏应该是哪一天（所选日 / 默认复盘日）；业务日对不上时退回历史按日取 */
   expectedDay?: string | null;
   archived?: PageResult;
-  refreshNonce?: number;
   /** 盘中 / 收盘：盘面默认收盘，快照页默认盘中 */
   mode?: ReviewMode;
   enabled?: boolean;
@@ -171,93 +123,43 @@ type ControllerProps = {
 };
 
 /** 当日整屏（或收盘归档）的取数与 AI 复盘流程 */
-function useDailyMarket({ section, selectedDay, expectedDay, archived, refreshNonce = 0, mode: initialMode, enabled = true, historicalBreadth, lazyDetails = false }: ControllerProps) {
+function useDailyMarket({ section, selectedDay, expectedDay, archived, mode: initialMode, enabled = true, historicalBreadth, lazyDetails = false }: ControllerProps) {
+  const client = useQueryClient();
   const [wanted, setWanted] = useState<Record<DetailKey, boolean>>({ tiers: !lazyDetails, indicators: !lazyDetails, funds: !lazyDetails });
   const demand = useCallback((key: DetailKey) => setWanted(prev => prev[key] ? prev : { ...prev, [key]: true }), []);
   const overview = section === "overview";
   const standalone = section === "snapshot";
-  const fetchingRef = useRef(false);
-  const forceTiers = useRef(false);
-  /** 每一轮取数的序号：换日子后，上一天晚回来的结果直接丢掉 */
-  const loadSeq = useRef(0);
-  const [mode, setMode] = useState<ReviewMode>(initialMode ?? (standalone ? "live" : "close"));
+  // 时态从外面（全局交易日）给就跟着外面；快照页自己切
+  const [chosenMode, setChosenMode] = useState<ReviewMode>(standalone ? "live" : "close");
+  const mode = initialMode ?? chosenMode;
   const fullQuery = standalone ? "market_snapshot" : "review";
-  const [globalIdx, setGlobalIdx] = useState<GlobalIndex[]>([]);
-  const [globalErr, setGlobalErr] = useState<string | null>(null);
-  const [globalDone, setGlobalDone] = useState(false);
 
-  // 盘面按组显示；每组的业务日和时段由服务端给出，合并时核对。
-  // 市场报告继续从完整查询取得同一轮快照。
-  const [basePage, setPageMeta] = useState<PageResult | null>(() => archived ?? (overview ? peekMarketOverview(mode, selectedDay) : peekDailyMarket(mode, fullQuery, selectedDay) ?? null));
-  const [pageErr, setPageErr] = useState<string | null>(null);
-  const [ovDone, setOvDone] = useState(Boolean(archived || (basePage && (!overview || basePage.blocks.length === 4))));
-  const [parts, setParts] = useState<OverviewParts>(() => partsOf(ovDone ? "done" : "loading"));
+  // 海外指数只在快照页取
+  const global = useQuery({ ...dailyIndicesQuery.options(), enabled: enabled && standalone && !archived });
+  const globalIdx = global.data ?? [];
+  const globalErr = global.isError ? (global.error instanceof Error ? global.error.message : "全球指数获取失败") : null;
+  const globalDone = !standalone || Boolean(archived) || !global.isPending || global.isError;
 
-  const loadPage = async (refresh = false, view: ReviewMode = mode) => {
-    if (archived) { setGlobalDone(true); setOvDone(true); setParts(partsOf("done")); return; }
-    if (fetchingRef.current) return;
-    fetchingRef.current = true;
-    forceTiers.current = refresh;
-    const my = ++loadSeq.current;
-    const mine = () => my === loadSeq.current;
-    const cached = refresh ? null : overview ? peekMarketOverview(view, selectedDay) : peekDailyMarket(view, fullQuery, selectedDay) ?? null;
-    setOvDone(Boolean(cached && (!overview || cached.blocks.length === 4))); setPageMeta(cached); setPageErr(null);
-    setParts(partsOf("loading"));
-    if (standalone) {
-      setGlobalDone(false); setGlobalErr(null); setGlobalIdx([]);
-    } else {
-      setGlobalDone(true);
-    }
-    const globalTask = !standalone ? Promise.resolve() : readDailyIndices(refresh).then(v => { if (mine()) setGlobalIdx(v); })
-      .catch((e) => { if (mine()) setGlobalErr(e instanceof Error ? e.message : "全球指数获取失败"); })
-      .finally(() => { if (mine()) setGlobalDone(true); });
-    // 默认要「今天·盘中」:盘中打开就是此刻的市场;盘前 / 收盘后 / 休市日后端不理会 live,照常给完整的一天
-    const pageTask = (overview
-      ? loadMarketOverview(view, refresh, selectedDay, (page, error, groups) => { if (mine()) { setPageMeta(page); setPageErr(error); setParts(groups); } })
-      : readDailyMarket(view, refresh, fullQuery, selectedDay).then(v => { if (mine()) setPageMeta(v); }))
-      // 不吞:取不到这一屏 = 业务日与缺口保护都没了,必须让用户看见
-      .catch((e) => { if (mine()) { setPageMeta(null); setPageErr(e instanceof Error ? e.message : String(e)); } })
-      .finally(() => { if (mine()) { setOvDone(true); if (!overview) setParts(partsOf("done")); } });
-    await Promise.allSettled([globalTask, pageTask]);
-    if (mine()) fetchingRef.current = false;
-  };
-
-  // 所选日 / 归档 / 时段变了就重取（以前依赖为空，换日期只能靠父组件 key 整树重挂）
-  useEffect(() => {
-    if (!enabled) return;
-    // 上一天那一轮作废：序号前进，锁放开
-    loadSeq.current++;
-    fetchingRef.current = false;
-    if (archived) setPageMeta(archived);
-    // 时态从外面（全局交易日）改了：跟着换，并按新时态取（state 要下一轮渲染才更新，这里直接传）
-    const view = initialMode ?? mode;
-    if (view !== mode) setMode(view);
-    void loadPage(false, view);
-    // loadPage 每次渲染都是新函数，只在这几个输入变化时重取
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedDay, archived, enabled, initialMode]);
-
-  /** 单格 / 单面板的「重试」：另起一轮，已回来的组走缓存，没回来的那组接着等或重发 */
-  const retryParts = () => {
-    loadSeq.current++;
-    fetchingRef.current = false;
-    void loadPage(false);
-  };
-
-  const switchMode = (m: ReviewMode) => {
-    if (m === mode || fetchingRef.current) return;
-    setMode(m);
-    void loadPage(false, m);
-  };
+  // 盘面按组显示；每组的业务日和时段由服务端给出，合并时核对。市场报告继续从完整查询取得同一轮快照。
+  // 默认要「今天·盘中」:盘中打开就是此刻的市场;盘前 / 收盘后 / 休市日后端不理会 live,照常给完整的一天
+  const live = !archived && enabled;
+  const groups = useMarketOverview(mode, selectedDay, live && overview);
+  const full = useQuery({ ...dailyMarketQuery.options({ view: mode, query: fullQuery, day: selectedDay ?? "" }), enabled: live && !overview });
+  const basePage: PageResult | null = archived ?? (overview ? groups.page : full.isError ? null : full.data ?? null);
+  // 不吞:取不到这一屏 = 业务日与缺口保护都没了,必须让用户看见
+  const pageErr = archived ? null : overview ? groups.error : full.isError ? errorText(full.error) : null;
+  const ovDone = Boolean(archived) || (overview ? groups.done : full.isSuccess || full.isError);
+  const parts: OverviewParts = archived ? partsOf("done") : overview ? groups.parts : partsOf(ovDone ? "done" : "loading");
+  const pageFetching = !archived && (overview ? groups.fetching : full.isFetching);
 
   /** 这一屏在看哪一天 —— **只认 Core 给的业务日**（拿不到就是 null，不拿本地日期顶上） */
   const bizDay = basePage ? basePage.context.review_date ?? basePage.context.last_trading_day : null;
   const ctx = basePage?.context;
   const dayMatches = Boolean(bizDay && (!expectedDay || expectedDay === bizDay));
   const indicators = useMarketDetail("review_indicators", enabled && overview && !archived && dayMatches && wanted.indicators,
-    mode, bizDay ?? undefined, ctx?.live, refreshNonce);
+    mode, bizDay ?? undefined, ctx?.live);
   const funds = useMarketDetail("review_funds", enabled && overview && !archived && dayMatches && wanted.funds,
-    mode, bizDay ?? undefined, ctx?.live, refreshNonce);
+    mode, bizDay ?? undefined, ctx?.live);
   const pageMeta = useMemo(() => {
     if (!basePage || standalone) return basePage;
     const details = [indicators.data, funds.data].filter((entry): entry is PageResult => Boolean(entry));
@@ -267,54 +169,42 @@ function useDailyMarket({ section, selectedDay, expectedDay, archived, refreshNo
   const R = useMemo(() => parseReview(pageMeta), [pageMeta]);
 
   /**
-   * 涨停分档:要等业务日,按业务日取。`tiersFor` 记「哪一天的已经取完(成功或失败)」——
-   * 复盘按钮只在业务日那天的分档取完后才可用,不会拿上一轮、别的日子的分档去复盘。
+   * 涨停分档:要等业务日,按业务日取。复盘按钮只在业务日那天的分档取完(成功或失败)后才可用,
+   * 不会拿上一轮、别的日子的分档去复盘。
    */
-  const [tiers, setTiers] = useState<ReviewTiersResult | null>(null);
-  const [tiersErr, setTiersErr] = useState("");
-  const [tiersLoading, setTiersLoading] = useState(false);
-  const [tiersFor, setTiersFor] = useState<string | null>(null);
-  const tiersSeq = useRef(0);
-  const loadTiers = async (day: string, refresh: boolean) => {
-    const my = ++tiersSeq.current;
-    setTiersLoading(true);
-    setTiersErr("");
-    setTiersFor(null);
-    try {
-      const r = await readDailyTiers(day, refresh);
-      if (my === tiersSeq.current) setTiers(r);
-    } catch (e) {
-      if (my === tiersSeq.current) { setTiers(null); setTiersErr(e instanceof Error ? e.message : String(e)); }
-    } finally {
-      if (my === tiersSeq.current) { setTiersLoading(false); setTiersFor(day); }
-    }
-  };
-  useEffect(() => {
-    if (enabled && bizDay && dayMatches && wanted.tiers) {
-      void loadTiers(bizDay, forceTiers.current);
-      forceTiers.current = false;
-    }
-    else { tiersSeq.current++; setTiersLoading(false); }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bizDay, overview ? null : basePage, dayMatches, overview, enabled, wanted.tiers]);
+  const tiersWanted = enabled && Boolean(bizDay) && dayMatches && wanted.tiers;
+  const tiersOptions = dailyTiersQuery.options(bizDay ?? "");
+  const tiersRead = useQuery({ ...tiersOptions, enabled: tiersWanted });
+  const tiers = tiersWanted ? tiersRead.data ?? null : null;
+  const tiersErr = tiersWanted && tiersRead.isError ? errorText(tiersRead.error) : "";
+  const tiersLoading = tiersWanted && tiersRead.isFetching;
   // 业务日没拿到(这一屏失败)就没有分档可等;页面那块结束即可
-  const tiersReady = bizDay ? tiersFor === bizDay : ovDone;
-  const dataReady = globalDone && ovDone && tiersReady;
+  const tiersReady = bizDay ? !tiersWanted || (!tiersRead.isFetching && (tiersRead.isSuccess || tiersRead.isError)) : ovDone;
+  const dataReady = globalDone && ovDone && tiersReady && !pageFetching;
   const indicatorsDone = overview ? Boolean(archived || indicators.data || indicators.error) : ovDone;
   const fundsDone = overview ? Boolean(archived || funds.data || funds.error) : ovDone;
 
-  const seenRefresh = useRef(refreshNonce);
-  useEffect(() => {
-    if (!enabled || seenRefresh.current === refreshNonce || !(overview ? ovDone : dataReady) || fetchingRef.current) return;
-    seenRefresh.current = refreshNonce;
-    void loadPage(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshNonce, overview, ovDone, dataReady, enabled]);
+  /** 刷新这一屏：屏上的盘面、明细、分档、海外指数都带 refresh=1 重取（view 和当前不同 = 切时态） */
+  const loadPage = (refresh = false, view: ReviewMode = mode) => {
+    if (archived) return;
+    if (view !== mode) { setChosenMode(view); return; }
+    const filters = { predicate: (q: { queryKey: readonly unknown[] }) => q.queryKey[0] === queryKeys.market.all[0]
+      && (q.queryKey[1] === "page" || q.queryKey[1] === "tiers" || q.queryKey[1] === "indices") };
+    if (refresh) void refreshQueries(client, filters);
+    else void client.refetchQueries({ ...filters, type: "active" });
+  };
+  /** 单格 / 单面板的「重试」：已回来的组走缓存，没回来的那组重发 */
+  const retryParts = () => { groups.retryMissing(); };
+
+  const switchMode = (m: ReviewMode) => {
+    if (m === mode || pageFetching) return;
+    setChosenMode(m);
+  };
 
 
   const tiersCard = (
     <ReviewTiersCard data={bizDay && tiers?.date === bizDay ? tiers : null} loading={tiersLoading || (!bizDay && !ovDone)} error={tiersErr}
-      bizDay={bizDay} onRefresh={() => { if (bizDay) void loadTiers(bizDay, true); }} />
+      bizDay={bizDay} onRefresh={() => { if (bizDay) void refreshQueries(client, { queryKey: tiersOptions.queryKey, exact: true }); }} />
   );
   const { flow: F, turnover: TV } = R;
   const fundsCards = <FundsCards flow={F} turnover={TV} page={pageMeta} flowDone={fundsDone} turnoverDone={fundsDone} flowError={funds.error} turnoverError={funds.error} />;
@@ -327,35 +217,34 @@ function useDailyMarket({ section, selectedDay, expectedDay, archived, refreshNo
   };
 }
 
-export type MarketProps = { day?: string; refreshNonce: number; recentDay?: string | null; mode?: ReviewMode };
+export type MarketProps = { day?: string; recentDay?: string | null; mode?: ReviewMode };
 
 /**
  * 盘面数据：所选日是最近复盘日（或没选）→ 当日整屏；更早的日子 → 本机收盘归档，没有归档就按日取能取的几块。
  * 返回一份 ReviewData 给版面，外加 AI 复盘的状态。
  */
-export function useMarketReview({ day, recentDay, refreshNonce, mode, section, lazyDetails }: MarketProps & { section: ReviewData["section"]; lazyDetails?: boolean }) {
+export function useMarketReview({ day, recentDay, mode, section, lazyDetails }: MarketProps & { section: ReviewData["section"]; lazyDetails?: boolean }) {
   const past = day && recentDay && day !== recentDay ? day : null;
   const archived = useMemo(() => past ? (section === "report" ? peekArchivedMarket(past, "review") : archivedOverview(past)) ?? undefined : undefined,
-    // 归档是本机缓存的快照，只在换日 / 刷新时重读
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [past, section, refreshNonce]);
+    // 归档是本机缓存的快照，只在换日时重读
+    [past, section]);
   const historicalOnly = Boolean(past && !archived);
   // 复盘的几个查询只有收盘口径：顶栏切到「盘中」时不把 live 传过去（后端会拒），回落到最近收盘日
   const tense = resolveTense(section, mode);
   const daily = useDailyMarket({
-    section, selectedDay: day, expectedDay: day ?? recentDay, archived, refreshNonce, mode: mode === undefined ? undefined : tense.mode, enabled: !historicalOnly, lazyDetails,
+    section, selectedDay: day, expectedDay: day ?? recentDay, archived, mode: mode === undefined ? undefined : tense.mode, enabled: !historicalOnly, lazyDetails,
   });
   // 业务日和所选日对不上（比如默认日变了）：退回按日取
   const mismatch = !historicalOnly && (day ?? recentDay) && daily.bizDay && (day ?? recentDay) !== daily.bizDay ? (day ?? recentDay)! : null;
   const histDay = past ?? mismatch;
   const historical = historicalOnly || Boolean(mismatch);
-  const hist = useHistoricalDay(histDay, refreshNonce, archived, Boolean(histDay) && section !== "report");
+  const hist = useHistoricalDay(histDay, archived, Boolean(histDay) && section !== "report");
 
   const variant: ReviewData["variant"] = historical ? "historical" : archived ? "archived" : "live";
   const dateDay = historical ? histDay : (day ?? recentDay ?? daily.bizDay) ?? null;
   const histTiersCard = <ReviewTiersCard data={hist.tiers} loading={hist.tiersBusy} error={hist.tiersError} bizDay={histDay} onRefresh={hist.retryTiers} />;
   const data: ReviewData = {
-    section, variant, day: dateDay, bizDay: historical ? histDay : daily.bizDay, refreshNonce,
+    section, variant, day: dateDay, bizDay: historical ? histDay : daily.bizDay,
     page: historical ? null : daily.pageMeta,
     R: historical ? parseReview(null) : daily.R,
     breadth: historical || archived ? hist.breadth : daily.breadth,
@@ -371,7 +260,7 @@ export function useMarketReview({ day, recentDay, refreshNonce, mode, section, l
     fundsDone: historical ? true : daily.fundsDone,
     liveAvailable: !archived && !historical && Boolean(daily.ctx?.live_available),
     tiersCard: historical ? histTiersCard : daily.tiersCard,
-    fundsCards: histDay ? <HistoricalFundsCards day={histDay} refreshNonce={refreshNonce} archived={archived} /> : daily.fundsCards,
+    fundsCards: histDay ? <HistoricalFundsCards day={histDay} archived={archived} /> : daily.fundsCards,
     global: daily.global,
     standalone: section === "snapshot",
     onRetry: () => { void daily.loadPage(true); },

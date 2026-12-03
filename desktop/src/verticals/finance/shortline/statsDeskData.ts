@@ -1,10 +1,10 @@
 /**
- * 历史与统计的取数：四个后端视图（近 5 天 / 情绪历史 / 涨停样本 / 结构变化）。信息流和全屏看板共用，走同一份缓存（useView 里的 reviewCache）。
+ * 历史与统计的取数：四个后端视图（近 5 天 / 情绪历史 / 涨停样本 / 结构变化）。信息流和全屏看板共用，走同一份查询缓存（useView 的 shortlineViewQuery）。
  * enabled = 哪几章要取：信息流滚到附近才取（情绪历史、涨停样本第一次要逐日拉数据，可能几十秒）；看板一进来四章都取。
  * 时间窗只有一个（近 10 / 20 / 30 / 60 个交易日）：情绪历史和涨停样本同一个窗口，记在本机；
  * 近 5 天固定 5 个交易日、结构变化固定「最近 10 天 vs 之前 20 天」，各自在章节规则里写明。
  */
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { useShortlineView, type ViewState } from "./useView";
 import type { StatsChapterId } from "./statsBoard";
@@ -41,25 +41,19 @@ export function readStatsWindow(): number {
 
 const doneOf = <T,>(st: ViewState<T>): T | null => (st.state === "done" ? st.data : null);
 
-export function useStatsDesk({ day, refreshNonce, onBusy, enabled }: {
-  day: string; refreshNonce: number; onBusy?: (busy: boolean) => void; enabled: Record<StatsChapterId, boolean>;
+export function useStatsDesk({ day, enabled }: {
+  day: string; enabled: Record<StatsChapterId, boolean>;
 }): StatsDesk {
   const [days, setDaysState] = useState(readStatsWindow);
   const setDays = useCallback((n: number) => {
     setDaysState(n);
     try { localStorage.setItem(STATS_WINDOW_KEY, String(n)); } catch { /* 存不了就只管这一次 */ }
   }, []);
-  // 四章各报各的忙：合起来才是页面「刷新」按钮转不转
-  const busy = useRef<Record<string, boolean>>({});
-  const report = useCallback((key: string) => (b: boolean) => {
-    busy.current[key] = b;
-    onBusy?.(Object.values(busy.current).some(Boolean));
-  }, [onBusy]);
-  const busyOf = useMemo(() => ({ weekly: report("weekly"), history: report("history"), samples: report("samples"), structure: report("structure") }), [report]);
-  const [weekly] = useShortlineView<WeeklyResult>("shortline_weekly", enabled.weekly ? day : null, undefined, refreshNonce, busyOf.weekly);
-  const [history] = useShortlineView<HistoryResult>("shortline_history", enabled.history ? day : null, days, refreshNonce, busyOf.history);
-  const [samples] = useShortlineView<SamplesResult>("shortline_samples", enabled.samples ? day : null, days, refreshNonce, busyOf.samples);
-  const [structure, reloadStructure] = useShortlineView<StructureResult>("shortline_structure", enabled.structure ? day : null, undefined, refreshNonce, busyOf.structure);
+  // 刷新与忙碌状态由查询缓存统一管，这里只按章节开关取数
+  const [weekly] = useShortlineView<WeeklyResult>("shortline_weekly", enabled.weekly ? day : null, undefined);
+  const [history] = useShortlineView<HistoryResult>("shortline_history", enabled.history ? day : null, days);
+  const [samples] = useShortlineView<SamplesResult>("shortline_samples", enabled.samples ? day : null, days);
+  const [structure, reloadStructure] = useShortlineView<StructureResult>("shortline_structure", enabled.structure ? day : null, undefined);
   const data: StatsData = useMemo(() => ({ weekly: doneOf(weekly), history: doneOf(history), samples: doneOf(samples), structure: doneOf(structure) }),
     [weekly, history, samples, structure]);
   return { day, weekly, history, samples, structure, reloadStructure, days, setDays, data };

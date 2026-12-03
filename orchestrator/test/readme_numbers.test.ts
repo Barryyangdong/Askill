@@ -13,12 +13,19 @@ import { PRODUCT_SLUG } from "../src/brand.ts";
  * README 里的数字由这里兜住:端点数、层数、栏目数、受控工具数、研究阶段数、上游版本号。
  * 注册表、导航或工具改了而 README 没跟着改,这里变红。
  * 🔴 每条写法都要求「至少找到几处」:README 换了说法、正则一处都没匹配上时也要变红,不能悄悄失效。
+ * README 瘦身后,功能、数据、接入、安全、开发等细节搬进了 docs/;这些页面和 README 一起核对(ZH / EN 是拼起来的全文),
+ * 首屏徽标和「能做什么」里的端点数仍单独要求出现在 README 本身。
  */
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (rel: string) => fs.readFileSync(path.join(REPO, rel), "utf8");
-const ZH = read("README.md");
-const EN = read("README_en.md");
+/** 从 README 搬出去的用户文档;中英各一份,结构相同 */
+const MOVED_DOCS = ["docs/features/README", "docs/features/shortline", "docs/features/journal", "docs/features/research", "docs/features/data",
+  "docs/ai-access", "docs/install", "docs/remote-access", "docs/upgrade-from-v1", "docs/mcp", "docs/security-privacy", "docs/development"];
+const README_ZH = read("README.md");
+const README_EN = read("README_en.md");
+const ZH = [README_ZH, ...MOVED_DOCS.map((d) => read(`${d}.md`))].join("\n\n");
+const EN = [README_EN, ...MOVED_DOCS.map((d) => read(`${d}_en.md`))].join("\n\n");
 
 const ZH_NUM = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
 const EN_NUM = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
@@ -70,6 +77,11 @@ test("README 端点数 / 层数 / 停用数跟数据注册表一致", () => {
 
   // 两边的徽标同一个数
   for (const md of [ZH, EN]) allEqual(md, /badge\/data-(\d+)%20endpoints/g, 1, enabled, "数据端点徽标");
+  // README 本身(不靠 docs)也要写对端点数和层数:徽标 alt + 「能做什么」
+  allEqual(README_ZH, /(\d+) 个数据端点/g, 2, enabled, "中文 README 本身「N 个数据端点」");
+  allEqual(README_ZH, /（(\d+) 层）/g, 1, layers, "中文 README 本身「（N 层）」");
+  allEqual(README_EN, /(\d+) data endpoints/g, 2, enabled, "English README itself 'N data endpoints'");
+  allEqual(README_EN, /data endpoints in (\d+) layers/g, 1, layers, "English README itself 'N data endpoints in M layers'");
   // README 点名停用的是通达信的三个端点;停用别的端点时要改说明
   assert.ok(disabled.every((e) => e.id.startsWith("tdx_")), `停用的不全是通达信端点:${disabled.map((e) => e.id).join(", ")}`);
 });

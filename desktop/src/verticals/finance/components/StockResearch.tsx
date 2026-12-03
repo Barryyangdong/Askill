@@ -212,7 +212,7 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
       });
       setActive({
         run_id: r.run_id, exists: true, status: "running", exit_code: null,
-        stages: [], evidence_count: null, calculation_count: null, finished_at: null,
+        stages: [], evidence_count: null, calculation_count: null, finished_at: null, last_events: [], report: false, viewer: null,
       });
       setActiveCode(code);
       watch(r.run_id);
@@ -241,7 +241,7 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
     setErr("");
     setActive({
       run_id: r.run_id, exists: true, status: "running", exit_code: null,
-      stages: [], evidence_count: null, calculation_count: null, finished_at: null,
+      stages: [], evidence_count: null, calculation_count: null, finished_at: null, last_events: [], report: false, viewer: null,
     });
     setActiveCode(code);
     watch(r.run_id);
@@ -381,7 +381,7 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
       <Panel>
         <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
           <h3 className="font-mono text-body font-semibold text-1">{activeRun.run_id}</h3>
-          <span className="rounded-xs bg-layer px-1.5 py-0.5 text-micro text-2">{STATUS_CN[activeRun.status] ?? activeRun.status}</span>
+          <span className="rounded-xs bg-layer px-1.5 py-0.5 text-micro text-2">{(activeRun.status && STATUS_CN[activeRun.status]) ?? activeRun.status}</span>
           {activeRun.evidence_count !== null && <span className="num text-caption text-3">证据 {activeRun.evidence_count} 条</span>}
           {activeRun.calculation_count !== null && <span className="num text-caption text-3">计算 {activeRun.calculation_count} 项</span>}
         </div>

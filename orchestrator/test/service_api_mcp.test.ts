@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readLedgerDoc, writeLedgerDoc } from "./helpers/ledger_store.ts";
+import { LedgerError, listRecords } from "../src/ledger.ts";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -967,7 +969,7 @@ test("MCP 错误指引:临时故障可重试,配置问题要用户处理,其余�
   assert.match(errorGuide("internal").next, /stderr/);
 });
 
-test("README 的「在 Claude Code / Codex / Cursor 里调用」:命令指向真实入口,服务名用产品短名,工具数与只读数跟 mcp.ts 注册的一致", () => {
+test("docs/mcp(_en).md(原 README「在 Claude Code / Codex / Cursor 里调用」):命令指向真实入口,服务名用产品短名,工具数与只读数跟 mcp.ts 注册的一致", () => {
   const src = fs.readFileSync(path.join(REPO, "orchestrator", "src", "mcp.ts"), "utf8");
   // 按注册调用切段:每段一个工具,只读看它的 annotations(READ_LOCAL 或显式 readOnlyHint: true)
   const regs = src.split("server.registerTool(").slice(1);
@@ -976,8 +978,8 @@ test("README 的「在 Claude Code / Codex / Cursor 里调用」:命令指向真
   const entry = "orchestrator/src/mcp.ts";
   assert.ok(fs.existsSync(path.join(REPO, entry)), "README 里的入口文件要存在");
   const docs = [
-    { file: "README.md", intro: `${PRODUCT_NAME} 提供 MCP 接口`, count: `共 ${regs.length} 个工具：${readOnly} 个只读`, pageChoice: /页面「接入 AI」里的选择不算/ },
-    { file: "README_en.md", intro: `${PRODUCT_SLUG} provides an MCP interface`, count: `There are ${regs.length} tools: ${readOnly} read-only`, pageChoice: /"Connect AI" page does not count/ },
+    { file: "docs/mcp.md", intro: `${PRODUCT_NAME} 提供 MCP 接口`, count: `共 ${regs.length} 个工具：${readOnly} 个只读`, pageChoice: /页面「接入 AI」里的选择不算/ },
+    { file: "docs/mcp_en.md", intro: `${PRODUCT_SLUG} provides an MCP interface`, count: `There are ${regs.length} tools: ${readOnly} read-only`, pageChoice: /"Connect AI" page does not count/ },
   ];
   for (const d of docs) {
     const md = fs.readFileSync(path.join(REPO, d.file), "utf8");
@@ -1001,17 +1003,19 @@ test("台账全量读取也要过 safePath —— 防线只在次要入口生效
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), "vra-outside-"));
   const ctx = { repoRoot: root, dataRoot: root, python: PY, node: process.execPath } as ServiceContext;
 
-  // 先正常写一条,确保目录与文件存在
+  // 先正常写一条(台账在数据库里);旧版文件的位置上被塞了指向区外的链接
   ledgerUpsert(ctx, { kind: "position", record: { symbol: "300308", shares: 1, cost: 1 } });
   const f = path.join(root, "ledger", "position.json");
   fs.writeFileSync(path.join(outside, "evil.json"), JSON.stringify({ schema_version: 1, kind: "position", records: [] }));
-  fs.rmSync(f);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
   fs.symlinkSync(path.join(outside, "evil.json"), f); // 数据区里被塞了指向区外的链接
 
   // 单查会被挡 —— 这条原本就过
   assert.throws(() => ledgerList(ctx, "position"), (e: unknown) => e instanceof ServiceError && e.code === "path_symlink");
   // 🔴 全查是界面的**主入口**,原实现直接调 listAll,绕过了这道防线
   assert.throws(() => ledgerList(ctx), (e: unknown) => e instanceof ServiceError && e.code === "path_symlink");
+  // 台账层自己也不跟着链接去导入区外的文件(不靠调用方先查)
+  assert.throws(() => listRecords(root, "position"), (e: unknown) => e instanceof LedgerError && e.code === "unsafe_path");
 });
 
 /** 真仓库根(读得到注册表)+ 临时数据根(快照不污染本机) */
@@ -1035,14 +1039,13 @@ test("🔴 /ledger 的 records 与 issues 必须来自同一次读盘(分两次�
   assert.deepEqual({ ...snap.issues }, {});
 
   // 手改成不合契约的一条:同一次快照里,它既在 records 里、也在 issues 里 —— 两半对得上
-  const file = path.join(ctx.dataRoot, "ledger", "thesis.json");
-  const d = JSON.parse(fs.readFileSync(file, "utf8")) as { records: Record<string, unknown>[] };
+  const d = readLedgerDoc(ctx.dataRoot, "thesis");
   d.records[0]!.title = 123; // title 应是字符串
-  fs.writeFileSync(file, JSON.stringify(d));
+  writeLedgerDoc(ctx.dataRoot, "thesis", d);
   const bad = ledgerSnapshot(ctx);
   assert.equal(bad.records.thesis?.length, 1, "坏记录仍然返回(不删不改)");
   assert.equal(bad.issues.thesis?.length, 1, "同一份响应里必须同时报出问题");
-  assert.equal(bad.issues.thesis?.[0]!.id, rec.id, "issue 指的就是响应里那条");
+  assert.equal(bad.issues.thesis![0]!.id, rec.id, "issue 指的就是响应里那条");
 });
 
 test("🔴 垂类自管的台账种类(managedWrites)不许经通用接口写或删,读照常;别的种类不受影响", async () => {
@@ -1158,7 +1161,7 @@ test("#27 运行列表和运行页的 CSP 允许同源跳转、仍不许脚本 �
 
 test("🔴 同一份查询并发进来只真取一次(single-flight)—— 否则一屏五个卡片打五次上游", async () => {
   const ctx = realRepoCtx();
-  let spawned = 0;
+  const spawned = 0;
   // 端点用 tx_quotes_batch:参数一致 ⇒ 快照键一致
   const req = { endpoint: "tx_quotes_batch", args: { codes: ["300308"] }, consistency: { mode: "fresh" as const } };
   const orig = process.env.PATH;
@@ -1379,7 +1382,7 @@ test("全局 direct 模式让普通对话与标题翻译走同一份已验证 AP
     assert.ok(calls.every((x) => x.auth === "Bearer test-direct-key"));
     assert.equal(calls[0]?.body.tools, undefined, "直连对话不能偷偷启动 Agent 工具循环");
     assert.ok(calls[1]?.body.response_format, "已验证的结构化直连翻译必须把 schema 发给 provider");
-    const userOf = (i: number) => String((calls[i]?.body.messages as { content?: string }[])[1]?.content ?? "");
+    const userOf = (i: number) => String((calls[i]!.body.messages as { content?: string }[])[1]?.content ?? "");
     assert.equal(userOf(1), JSON.stringify({ items: [{ id: "h1", title: "AI company releases a new model" }] }), "服务端已强制 schema,提示词里不再重复");
 
     // 产品自带模板没有实测记录:不硬传 schema,但必须把 schema 写进提示词,否则模型不知道要返回 items[].zh

@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { createElement } from "react";
 import type { Quote } from "../src/verticals/finance/lib/api.ts";
 import type { HoldingRow, Trade } from "../src/verticals/finance/lib/holdings.ts";
 import { homeHoldings, homeTotals, quoteDay, sessionDay } from "../src/verticals/finance/lib/homeDashboard.ts";
-import { textOf, withRenderer } from "./helpers/render.ts";
 
-const read = (p: string) => readFileSync(new URL(`../src/verticals/finance/${p}`, import.meta.url), "utf8");
 const at = (iso: string) => new Date(iso);
 
 test("行情上的「当日」：周末和开盘前算上一个工作日，按各市场当地时间（含美东夏令时切换）", () => {

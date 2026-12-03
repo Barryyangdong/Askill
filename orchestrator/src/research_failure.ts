@@ -1,10 +1,10 @@
+import { RESEARCH_FAILURE_CODES, type ResearchFailure, type ResearchFailureCode } from "./contract/research.ts";
 /**
  * 只分类执行器的错误通道；不要用于报告、来源文本或模型正常回答。
  * `endpoint_redirect` 不从文字猜：只由模型 API 执行器按传输层的结构化错误码给出（TurnOutcome.failureCode）。
  */
-export const FAILURE_CODES = ["quota", "authentication", "rate_limit", "timeout", "endpoint_redirect"] as const;
-export type ResearchFailureCode = typeof FAILURE_CODES[number];
-export interface ResearchFailure { code: ResearchFailureCode; message: string; action: string; retryable: boolean }
+export const FAILURE_CODES = RESEARCH_FAILURE_CODES;
+export type { ResearchFailure, ResearchFailureCode };
 
 export function classifyResearchFailure(error: string): ResearchFailureCode | null {
   if (/agent_not_authenticated|token_revoked|token_expired|invalid_api_key|not logged in|login required|unauthori[sz]ed|\b401\b/i.test(error)) return "authentication";

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { failLedgerWrites } from "./helpers/ledger_store.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -379,31 +380,20 @@ test("人物研判追加条件保留已写的条件和时间，重试不重复�
 test("🔴 写条件整晚只落一次盘:写盘失败时原来那晚一条不少(审计 2026-10-11 Codex 范围 2 第 4 条)", async () => {
   const ctx = fakeCtx();
   const list = () => ledgerList(ctx, "verification").verification!;
-  const ledgerDir = path.resolve(ctx.dataRoot, "ledger");
-  const realRename = fs.renameSync;
-  let writes = 0;
-  let failFirst = false;
   try {
     ctx.setCfg({ klines: K });
     await act(ctx, { action: "save", date: "2026-10-09", items: [{ metric: "limit_up_count", direction: "up", reason: "A" }, { metric: "broken_rate", direction: "down" }] }, "2026-10-09T12:00:00Z");
-    fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
-      if (String(to).startsWith(ledgerDir + path.sep)) {
-        writes++;
-        if (failFirst) throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
-      }
-      return realRename(from, to);
-    }) as typeof fs.renameSync;
-    // 换成完全不同的两条(要删两条、加两条):只许写一次
+    // 换成完全不同的两条(要删两条、加两条)
     await act(ctx, { action: "save", date: "2026-10-09", items: [{ metric: "highest_board", direction: "flat" }, { metric: "market_limit_down", direction: "up" }] }, "2026-10-09T12:10:00Z");
-    assert.equal(writes, 1, "删和加在同一次写盘里");
     assert.deepEqual(list().map((x) => x.metric).sort(), ["highest_board", "market_limit_down"]);
-    // 磁盘写失败:这晚原样不动,不会只剩一半
-    failFirst = true;
-    await assert.rejects(act(ctx, { action: "save", date: "2026-10-09", items: [{ metric: "limit_up_count", direction: "down" }] }, "2026-10-09T12:20:00Z"));
+    // 写盘失败:删和加在同一个数据库事务里,这晚原样不动,不会只剩一半
+    const undo = failLedgerWrites(ctx.dataRoot, "verification");
+    try {
+      await assert.rejects(act(ctx, { action: "save", date: "2026-10-09", items: [{ metric: "limit_up_count", direction: "down" }] }, "2026-10-09T12:20:00Z"));
+    } finally { undo(); }
     assert.deepEqual(list().map((x) => x.metric).sort(), ["highest_board", "market_limit_down"]);
-  } finally { fs.renameSync = realRename; cleanup(ctx); }
+  } finally { cleanup(ctx); }
 });
-
 test("写条件:今天是工作日、日 K 还没有今天也放行;日 K 取不到放行(对账时照样查事后)", async () => {
   const ctx = fakeCtx();
   try {

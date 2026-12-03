@@ -89,9 +89,9 @@ export function statsExitPage(scene: number, from: string | null | undefined): s
   return m && isStatsChapter(m[1]) ? path : STATS_ROUTE.page;
 }
 
-function Board({ shell, day, refreshNonce, td }: { shell: SceneShell; day: string; refreshNonce: number; td: ReturnType<typeof useImmersiveDay>["td"] }) {
+function Board({ shell, day, td }: { shell: SceneShell; day: string; td: ReturnType<typeof useImmersiveDay>["td"] }) {
   const { state, dispatch, mode } = shell;
-  const desk = useStatsDesk({ day, refreshNonce, enabled: ALL_ON });
+  const desk = useStatsDesk({ day, enabled: ALL_ON });
   useStatsAiPage(desk);
   const readouts = useMemo(() => statsReadouts(desk.data), [desk.data]);
   const conclusion = useMemo(() => statsConclusion(desk.data), [desk.data]);
@@ -149,7 +149,7 @@ export function StatsImmersive() {
   return (
     <div ref={rootRef} className="imm-root" style={{ right }} data-layout={mode}>
       {ready
-        ? <Board shell={shell} day={day.day!} refreshNonce={day.refreshNonce} td={day.td} />
+        ? <Board shell={shell} day={day.day!} td={day.td} />
         : <>
           <ImmersiveTopBar td={day.td} status={null} scene={state.scene} items={[]} cruising={false} cruiseKey="" fullscreen={fullscreen} pages={1} page={0}
             scenes={STATS_SCENES} label="历史与统计"

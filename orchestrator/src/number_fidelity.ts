@@ -672,7 +672,6 @@ export function checkNumberFidelity(report: string, evById: Map<string, Evidence
       }
       const evPool = numbersOf(evIds, evById, calcById);
       const evScaled = scaledEvidenceOf(evIds, evById);
-      const calcPool = numbersOf(calcIds, evById, calcById);
       // 🔴 `startsWith` 允许**截断数字**:display 是 "37.40 倍" 时,报告写 "37.4" 也会命中 ——
       //    而"少写一位有效数字"正是这个判定要抓的东西(Codex fidelity-r1 P1)。
       //    只允许截掉**单位后缀**(剩余部分不以数字开头),不允许截掉数字本身。

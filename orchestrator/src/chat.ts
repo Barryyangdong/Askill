@@ -31,6 +31,8 @@ import { withOutputSchema } from "./providers.ts";
 import { gateNumbers } from "./number_gate.ts";
 import { reportCitationErrors, type ReportSourceRef } from "./report_library.ts";
 import { RuntimeProviderError, resolveSelectedRuntime, type LlmOverride, type ResolvedApiProvider, type ResolvedRuntimeProvider } from "./runtime_provider.ts";
+import type { ChatTurnResult } from "./contract/chat.ts";
+export type { ChatTurnResult };
 
 export class ChatError extends Error {
   code: string;
@@ -41,17 +43,6 @@ export class ChatError extends Error {
   }
 }
 
-export interface ChatTurnResult {
-  session: string;
-  reply: string;
-  /** 触发红线被移除的行数;0 = 原样返回 */
-  redacted: number;
-  duration_ms: number;
-  /** 传了产品工具时才有:本轮每次工具调用的回执(只有名字、成败与耗时) */
-  tool_activity?: ToolReceipt[];
-  /** 开了数字闸门且有数字被略去时才有:略去了几处(回答末尾已附说明) */
-  numbers_masked?: number;
-}
 
 interface Session {
   turns: { role: "user" | "assistant"; text: string }[];

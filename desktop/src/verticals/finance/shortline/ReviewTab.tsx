@@ -22,7 +22,6 @@ import { useShortlineView } from "./useView";
 import type { Direction, PlanItem, ReviewAudit, ReviewCondition, ReviewResult, ReviewRun, ReviewStage, SavedReview, VerifyResult } from "./viewTypes";
 import { GapsAndSource, ViewSlot } from "./ViewBits";
 import { MAX_ITEMS, VERIFY_SUGGESTIONS, VerifyView, usePlanJump, verifySummary } from "./VerifyTab";
-import { useBusyAll } from "./busy";
 import type { ViewTabProps } from "./WeeklyTab";
 import { Notice } from "@/components/ui/Notice";
 
@@ -402,30 +401,21 @@ function ReviewStart({ date }: { date: string }) {
   );
 }
 
-const BUSY_KEYS = ["review", "verify"] as const;
-
 /**
  * 日报:AI 五段复盘 + 明日验证(昨晚条件的对账、今晚写给下一场的条件、累计战绩)。
  * 次日验证分页(/shortline/verify)也是这一页,进来直接滚到明日验证;盘面「写下次日验证条件」再把焦点放进第一个输入。
  */
-export function ReviewTab({ day, refreshNonce, onBusy, jumpToPlan = false, focusPlan = false }: ViewTabProps & { jumpToPlan?: boolean; focusPlan?: boolean }) {
-  const busy = useBusyAll(BUSY_KEYS, onBusy);
-  const [st, reload] = useShortlineView<ReviewResult>("shortline_review", day, undefined, refreshNonce, busy.review);
-  const [vst, reloadVerify] = useShortlineView<VerifyResult>("shortline_verify", day, undefined, refreshNonce, busy.verify);
+export function ReviewTab({ day, jumpToPlan = false, focusPlan = false }: ViewTabProps & { jumpToPlan?: boolean; focusPlan?: boolean }) {
+  // 写的时候隔几秒查一次进度(不带 refresh,只读内存里的状态和台账);标签页藏起来时暂停
+  const [st, reload] = useShortlineView<ReviewResult>("shortline_review", day, undefined, {
+    refetchInterval: (d) => d && safeArray<ReviewRun>(d.runs).some((x) => !x.done) ? POLL_MS : false,
+  });
+  const [vst, reloadVerify] = useShortlineView<VerifyResult>("shortline_verify", day, undefined);
   const r = st.state === "done" ? st.data : null;
   const v = vst.state === "done" ? vst.data : null;
   const [pick, setPick] = useState<string | null>(null);
   useEffect(() => { setPick(null); }, [day]);
   const planRef = usePlanJump(jumpToPlan || focusPlan, focusPlan);
-  const running = !!r && safeArray<ReviewRun>(r.runs).some((x) => !x.done);
-  // 写的时候隔几秒查一次进度(不带 refresh,只读内存里的状态和台账)
-  useEffect(() => {
-    if (!running) return;
-    const t = setTimeout(reload, POLL_MS);
-    return () => clearTimeout(t);
-    // reload 每次渲染是新函数,但只是给计数器加一;按 st 变化重排下一次
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [running, st]);
   useAiPage(r || v ? {
     key: `shortline:review:${day}`,
     title: `AI 日报 ${day}`,

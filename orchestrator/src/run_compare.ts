@@ -16,42 +16,9 @@ import { loadCalcs } from "./merge.ts";
 import { checkNumberFidelity, quotedHistory } from "./number_fidelity.ts";
 import { currentPlugin } from "./plugin.ts";
 import { loadRun } from "./validator.ts";
+import type { RunMetrics } from "./contract/research.ts";
+export type { RunMetrics };
 
-export interface RunMetrics {
-  run_id: string;
-  status: string | null;
-  started_at: string | null;
-  finished_at: string | null;
-  /** 跑这次研究的 Agent:来源名、CLI 自报的版本、模型(本机订阅 CLI 多半不回报模型) */
-  engine: { provider: string | null; version: string | null; model: string | null };
-  /** 取数范围(全量 / 核心):范围不同,证据数量不能直接比 */
-  endpoint_scope: string | null;
-  /** 开始到结束的总用时(含取数) */
-  duration_s: number | null;
-  /** Agent 自己干活的时间(各阶段每一轮相加) */
-  agent_s: number | null;
-  /** 资料齐全的阶段(状态 complete:必需的数据和计算都在)/ 这次要跑的阶段(清单里的执行范围,中途停下时没跑到的也算)。
-   *  其余是资料不完整、跳过、失败或没跑到 */
-  stages: { complete: number; total: number } | null;
-  /** 第一次交上来就过了校验的阶段 / 跑过校验的阶段 */
-  first_pass: { passed: number; total: number } | null;
-  /** 报告里**引了证据或计算编号的那些行**上的数字:对得上的 / 核对了的(没引编号的行不核对,不进分母) */
-  numbers: { exact: number; total: number } | null;
-  /** 取到的证据条数 / 各阶段实际引用的(去重、且确实存在的) */
-  evidence: { fetched: number | null; cited: number | null };
-  /** 各阶段引用的计算 / 本次全部计算 */
-  calcs: { cited: number | null; total: number | null };
-  /** 各阶段自己写出的缺口条数 */
-  gaps: number | null;
-  /** 跨来源对不上的证据 */
-  conflicts: number | null;
-  /** 产出红线命中 */
-  gate_hits: number | null;
-  /** 收尾时被拦回去补做的次数 */
-  stop_blocks: number | null;
-  /** 取数脚本:成功 / 只取到一部分 / 失败(含超时、出错) */
-  fetch: { ok: number; partial: number; failed: number } | null;
-}
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : null);

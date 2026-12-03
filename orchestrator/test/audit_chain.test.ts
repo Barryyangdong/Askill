@@ -3,6 +3,7 @@
  * 每种篡改都真的去改磁盘文件,而不是改内存里的对象 —— 要防的就是绕开软件直接动文件。
  */
 import assert from "node:assert/strict";
+import { editLedgerDb } from "./helpers/ledger_store.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -91,21 +92,19 @@ test("台账:从软件里增改删都登记,核对一致;绕开软件改 / 删 /
     assert.equal(r.entries, 5);
     assert.deepEqual(chainLines(t.ctx).map((l) => (JSON.parse(l) as AuditEntry).action), ["save", "save", "save", "save", "remove"]);
 
-    // 绕开软件:改 a、删 b、手写一条新的
-    const file = path.join(t.ctx.dataRoot, "ledger", "note.json");
-    const data = JSON.parse(fs.readFileSync(file, "utf8"));
-    data.records = data.records.filter((x: { id: string }) => x.id !== b.id)
-      .map((x: { id: string; title: string }) => (x.id === a.id ? { ...x, title: "被人改过" } : x));
-    data.records.push({ ...note("手写的"), id: "note-hand", kind: "note", created_at: FINISHED, updated_at: FINISHED });
-    fs.writeFileSync(file, JSON.stringify(data));
+    // 绕开软件直接改数据库:改 a、删 b、手写一条新的
+    editLedgerDb(t.ctx.dataRoot, "note", {
+      [a.id]: { ...a, title: "被人改过" },
+      [b.id]: null,
+      "note-hand": { ...note("手写的"), id: "note-hand", kind: "note", created_at: FINISHED, updated_at: FINISHED },
+    });
     r = auditVerify(t.ctx);
     assert.equal(r.chain_ok, true, "改的是台账不是登记簿,链本身是通的");
     assert.deepEqual(kinds(t.ctx), [`ledger:changed:note/${a.id}`, `ledger:missing:note/${b.id}`, "ledger:unregistered:note/note-hand"].sort());
     assert.equal(r.issues.find((i) => i.kind === "changed")!.last!.action, "save");
 
     // 从软件里删过的 c 被人手动加回来 → 报「又出现了」,不是普通的改过
-    data.records.push({ ...note("第三条"), id: c!.id, kind: "note", created_at: FINISHED, updated_at: FINISHED });
-    fs.writeFileSync(file, JSON.stringify(data));
+    editLedgerDb(t.ctx.dataRoot, "note", { [c!.id]: { ...note("第三条"), id: c!.id, kind: "note", created_at: FINISHED, updated_at: FINISHED } });
     const back = auditVerify(t.ctx).issues.find((i) => i.ref === `note/${c!.id}`)!;
     assert.equal(back.kind, "changed"); assert.match(back.why, /已删除，现在又出现了/);
 
@@ -163,10 +162,7 @@ test("补登只登没登记的;改过的 / 不见了的要明说才认,认了以
     mkRun(t.ctx, "old");
     const a = ledgerUpsert(t.ctx, { kind: "note", record: note("a") });
     const b = ledgerUpsert(t.ctx, { kind: "note", record: note("b") });
-    const file = path.join(t.ctx.dataRoot, "ledger", "note.json");
-    const data = JSON.parse(fs.readFileSync(file, "utf8"));
-    data.records = data.records.filter((x: { id: string }) => x.id !== b.id).map((x: { id: string }) => (x.id === a.id ? { ...x, title: "改" } : x));
-    fs.writeFileSync(file, JSON.stringify(data));
+    editLedgerDb(t.ctx.dataRoot, "note", { [a.id]: { ...a, title: "改" }, [b.id]: null });
 
     let out = auditRegister(t.ctx, {});
     assert.equal(out.added, 1);

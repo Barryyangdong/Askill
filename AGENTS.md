@@ -4,16 +4,7 @@
 
 你是来帮使用者部署、使用或改造本仓库的 Agent(Claude Code、Codex、WorkBuddy / CodeBuddy、Muse 一类个人云端 Agent……)。动手前先读完这一页。
 
-<a id="workbuddy-release"></a>
-
-### WorkBuddy 技能包的交付基线
-
-- GitHub 公开工作台源码、Skill、人物方法归纳和来源链接，以及「实际怎么做」用到的精简成交、持仓表和成交日前后的发言摘录（每天至多 3 条、每条附原帖链接，用 `scripts/export_public_mentor_deeds.py` 导出到 `knowledge/mentors/deeds/`）。其余论坛原帖全文、原图与裁剪图、OCR、逐字问答及配套完整 ZIP 仅本机交付。用 `scripts/export_public_mentor_profiles.py` 生成公开版人物资料，在独立的公开检出中暂存并审查发布文件。运行 `scripts/build-git-workspace-manifest.py --output <仓库外的清单路径>` 从公开 Git 索引生成小包的核验清单。
-
-- 后续版本沿用 Askill 1.0.6 修复包的安装、启动、WorkBuddy 授权接入和手机穿透能力，继续在 `skills/askill/` 维护。原始对照件为工作区的 `delivery/Askill-1.0.6.zip`，SHA-256 为 `a7395e42af022df6f30c6527a95f2751103787e7f09d5c0010553fa3f4391707`。新版本另存。
-- 用 `scripts/package-workbuddy-delivery.py` 将当次验收过的工作台主体与 Skill 放进同一份完整 ZIP，根目录保留 `SKILL.md`，排除本机私有数据和过往发布 ZIP。部署入口应能定位、校验并使用随包版本。
-- WorkBuddy 的「上传技能」限制为 3 MB，`examples_zh` 和 `examples_en` 各最多 3 个示例。仅更新 Skill 时沿用已验收的配套完整包，并为上传包指定新版本。例如 `python scripts/package-workbuddy-upload.py --bundle ../delivery/Askill-1.0.14.zip --checkout-manifest git-workspace.json --skill-version 1.0.17 --output ../delivery/Askill-Skill-1.0.17.zip`。`git-workspace.json` 为本次公开工作树的校验清单。完整包和小包均用各自的版本号另存。`assets/askill/Askill-WorkBuddy-Skill.zip` 对应公开的上传包，完整包单独本地交付。
-- 从最终完整 ZIP 解压到新目录，核对工作台主体与本次优化版本一致，并通过随包入口验证一项本次改动。核对上传 ZIP 的大小、根目录技能入口和匹配的完整包，从上传包验证配套工作台。复跑 WorkBuddy 接入、手机链接开启／查询／关闭和未授权访问拒绝的回归，确认两份实际交付件分别与其下载件一致。
+维护者发布 WorkBuddy 技能包（完整包与上传小包）时，按 [`docs/release/workbuddy.md`](docs/release/workbuddy.md) 的交付基线执行。
 
 > 研究方法论不在这里。研究线程的最高纪律是 [`methodology/constitution.md`](methodology/constitution.md)(研究宪法),
 > 研究 SOP 在 [`.agents/skills/`](.agents/skills/),计算函数契约在 [`calc/SPEC.md`](calc/SPEC.md)。产品在每个研究阶段把它们放进提示词,对所有大脑一视同仁;
@@ -51,7 +42,7 @@ scripts/start     # Windows:scripts\start.cmd
 
 - `scripts/setup` 创建 `.venv`、安装依赖、生成产品私有层 `.local/` 并跑体检;`scripts/doctor` 可单独再跑(`--json` 给机器读)。
 - `scripts/start` 同时拉起本机 API、后台进程(定时任务与持续监测,不监听端口)与页面,健康检查通过后打开 `http://127.0.0.1:5940`。
-  API 与后台进程各自崩溃各自自动重启、互不牵连;Windows 的 `scripts\start.cmd` 经 `orchestrator/src/backend_supervisor.ts` 用同一套守护(真 Windows 尚未实测)。
+  API 与后台进程各自崩溃各自自动重启、互不牵连;Windows 的 `scripts\start.cmd` 经 `orchestrator/src/backend_supervisor.ts` 用同一套守护,一键更新后自动换新的 API 与后台进程(页面依赖变了仍需手动重开;真 Windows 尚未实测)。
   默认端口(页面 5940、API 8770)被占用或被系统保留时自动换空闲端口并在终端说明,以终端打印的地址为准;
   换了页面端口时,浏览器里存的模型 API 设置和对话记录按地址分开,要在新地址重新设置(终端会提醒;默认端口空出来后重启就回到原来的);
   要固定端口用 `--port` / `--api-port`(Windows `-Port` / `-ApiPort`)或环境变量 `VRA_UI_PORT` / `VRA_API_PORT`,指定的端口不能用时直接报错。
@@ -120,14 +111,7 @@ scripts/start --remote --no-open --public-url https://<平台给页面端口(默
 
 ## 5. 改代码前
 
-### 当前全项目协作入口（2026-11-17）
-
-用户要求只通过主对话沟通，由主负责人持续分派和补派子任务。接续本轮改造先读
-本机已有的协作约定与任务板（如有），
-按其中的模型路由、文件归属、验收和接续规则执行。完成任务后主负责人检查待领取队列，
-主动分配依赖已满足的下一项，不要求用户手动切换子 Agent。不得把协作文档误称为后台执行器。
-共享工作树已有未提交成果，保留并增量修改。多个 Agent 可并行分析与实现，但全量测试集中调度，
-Node 测试使用 `--test-concurrency=1`，不同时启动前后端全量套件，以免本机资源耗尽。
+多 Agent 并行协作时按 [`docs/handoff/collaboration.md`](docs/handoff/collaboration.md) 执行（含保留共享工作树未提交成果、全量测试集中调度、Node 测试使用 `--test-concurrency=1`、不同时启动前后端全量套件的要求）。
 
 ```bash
 cd orchestrator && npm test && npm run typecheck

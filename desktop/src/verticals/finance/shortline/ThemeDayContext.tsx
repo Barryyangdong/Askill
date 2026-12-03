@@ -1,41 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { addNote, type Note } from "@/lib/notes";
-import { exchangeHeadline, yiText } from "@/lib/marketReview";
-import { readHistoricalBreadth, peekHistoricalBreadth } from "@/lib/historicalBreadth";
-import { readLimits } from "@/components/ReviewMarketCharts";
 import type { RotationTheme } from "./types";
-import { Num } from "@/components/ui/Num";
-
-export function ThemeMarketClose({ day, revision }: { day: string; revision: number }) {
-  const [breadth, setBreadth] = useState(() => peekHistoricalBreadth(day));
-  const [limits, setLimits] = useState<{ date: string; up: number | null; down: number | null }>();
-  const [error, setError] = useState("");
-  const last = useRef(revision);
-  useEffect(() => {
-    let active = true;
-    const fresh = last.current !== revision;
-    last.current = revision;
-    setError("");
-    void readHistoricalBreadth(day, fresh).then(r => { if (active) setBreadth(r); })
-      .catch(() => { if (active) setError("当日收盘涨跌家数暂未取得。"); });
-    void readLimits(day, fresh).then(r => { if (active) setLimits(r.find(point => point.date === day)); })
-      .catch(() => { if (active) setLimits(undefined); });
-    return () => { active = false; };
-  }, [day, revision]);
-  const record = breadth?.date === day ? breadth : null;
-  const market = exchangeHeadline(record) ?? record;
-  const counts = limits?.date === day ? limits : null;
-  return <section className="glass space-y-3 p-3" aria-label="当日大盘">
-    <header className="flex items-baseline justify-between"><h3 className="text-body font-semibold text-1">当日大盘</h3><time className="font-mono text-caption text-3">{day}</time></header>
-    <dl className="grid grid-cols-2 gap-3 text-caption sm:grid-cols-4">
-      <div><dt className="text-micro text-2">上涨 / 下跌</dt><dd className="mt-1 text-title font-semibold"><Num value={market?.up} digits={0} colorBy="up" /><span className="mx-1 text-3">/</span><Num value={market?.down} digits={0} colorBy="down" /></dd></div>
-      <div><dt className="text-micro text-2">涨停 / 跌停</dt><dd className="mt-1 text-title font-semibold"><Num value={counts?.up ?? record?.limitUp} digits={0} colorBy="up" /><span className="mx-1 text-3">/</span><Num value={counts?.down ?? record?.limitDown} digits={0} colorBy="down" /></dd></div>
-      <div><dt className="text-micro text-2">沪深京成交额</dt><dd className="mt-1 whitespace-nowrap num text-title font-semibold">{yiText(market?.amount ?? null)}</dd></div>
-      <div><dt className="text-micro text-2">市场涨跌面</dt><dd className="mt-1 text-title font-semibold">{market?.label || "—"}</dd></div>
-    </dl>
-    {error && <p role="status" className="text-caption text-3">{error}</p>}
-  </section>;
-}
 
 const noteTitle = (name: string, day: string, id?: string) => `题材预期 · ${name} · ${day}${id ? " · " + id : ""}`;
 export function findExpectation(notes: Note[], name: string, day: string, id?: string) {

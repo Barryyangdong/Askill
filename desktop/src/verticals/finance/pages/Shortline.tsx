@@ -1,21 +1,19 @@
 import { WorkspaceJourney } from "@/components/WorkspaceJourney";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import type { PageTab } from "@/components/ui/PageTabs";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { cn } from "@/lib/utils";
-import { LOADING, badDayReason, loadBlocks, loadEmotion, type DayHead, type Panel } from "@/shortline/api";
+import { useMarketRefresh, useReviewDay } from "@/shortline/useReviewDay";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { ThemeWorkspace } from "@/shortline/ThemeWorkspace";
 import { ReviewBoard } from "@/shortline/ReviewBoard";
-import type { TodayPanels } from "@/shortline/TodayTab";
 import { ReviewTab } from "@/shortline/ReviewTab";
 import { WeeklyReviewTab } from "@/shortline/WeeklyReviewTab";
 import { StatsFeed } from "@/shortline/StatsFeed";
 import type { StatsChapterId } from "@/shortline/statsBoard";
-import type { EmotionResult } from "@/shortline/types";
 import { navTitle } from "@/lib/nav";
 import { reviewNavigation } from "@/lib/reviewNavigation";
 import { usePageTradingDay } from "@/lib/tradingDay";
@@ -46,7 +44,6 @@ function BadDay({ why, onReset }: { why: string; onReset: (() => void) | null })
   );
 }
 
-const ALL_LOADING: TodayPanels = { emotion: LOADING, facts: LOADING, themes: LOADING, firstboard: LOADING, cycle: LOADING, ladder: LOADING };
 
 /**
  * 情绪复盘:短线情绪的温度、钱亏在哪、钱在哪些题材。
@@ -87,75 +84,9 @@ function ReviewWorkspace() {
   const date = td.pinned ? td.date : undefined;
   const live = td.mode === "intraday" && !date;
 
-  const [head, setHead] = useState<DayHead | null>(null);
-  const [defaultDay, setDefaultDay] = useState<string | null>(null);
-  const [panels, setPanels] = useState<TodayPanels>(ALL_LOADING);
-  const [headBusy, setHeadBusy] = useState(false);
-  const [blocksBusy, setBlocksBusy] = useState(false);
-  const [tabBusy, setTabBusy] = useState(false);
-  // 其余分页的「刷新」:只让当前分页带 refresh=1 重取
-  const [refreshNonce, setRefreshNonce] = useState(0);
-  // 换日期 / 刷新时旧请求可能晚回来:只认最后一次
-  const headSeq = useRef(0);
-  const blockSeq = useRef(0);
-  // 今日情绪的其余几块只在打开「今日情绪」时取,且同一次表头只取一次
-  const blocksFor = useRef<DayHead | null>(null);
-  const refreshBlocks = useRef(false);
-
-  const loadHead = useCallback(async (refresh: boolean) => {
-    const my = ++headSeq.current;
-    ++blockSeq.current;
-    blocksFor.current = null;
-    setHeadBusy(true);
-    setBlocksBusy(false);
-    setPanels(ALL_LOADING);
-    const r = await loadEmotion({ date, refresh });
-    if (my !== headSeq.current) return;
-    if (r.defaultDay) setDefaultDay(r.defaultDay);
-    setPanels((p) => ({ ...p, emotion: r.emotion as Panel<EmotionResult> }));
-    setHead(r.head);
-    setHeadBusy(false);
-  }, [date]);
-
-  useEffect(() => { void loadHead(false); return () => { ++headSeq.current; ++blockSeq.current; }; }, [loadHead]);
-
-  const day = head?.day ?? null;
-  // 这天不能复盘(不是交易日 / 还没到)或没拿到复盘日:整页一句话,其余分页也不去取
-  const bad = date && defaultDay && date > defaultDay
-    ? `所选日期晚于最近已收盘交易日 ${defaultDay}`
-    : headBusy ? null : badDayReason(panels.emotion);
-  const noDay = head && !headBusy && !bad && !day ? head.contextError ?? "没拿到复盘日" : null;
-  const blocked = bad ?? noDay;
-
-  useEffect(() => {
-    if (tab !== "today" || !head || headBusy || blocksFor.current === head) return;
-    blocksFor.current = head;
-    const refresh = refreshBlocks.current;
-    refreshBlocks.current = false;
-    if (blocked || !day) {
-      const none = { state: "done", status: "missing", result: null, why: blocked ?? "没拿到复盘日", settled: null, cached: false, fetched_at: null } as const;
-      setPanels((p) => ({ ...p, facts: none, themes: none, firstboard: none, cycle: none, ladder: none }));
-      return;
-    }
-    const my = ++blockSeq.current;
-    setBlocksBusy(true);
-    const put = (got: Record<string, Panel<unknown>>) => {
-      if (my === blockSeq.current) setPanels((p) => ({ ...p, ...got } as TodayPanels));
-    };
-    void Promise.all([
-      loadBlocks("shortline_facts", ["facts"], day, refresh).then(put),
-      loadBlocks("shortline_themes", ["themes", "firstboard"], day, refresh).then(put),
-      loadBlocks("shortline_cycle", ["cycle"], day, refresh).then(put),
-      loadBlocks("shortline_ladder", ["ladder"], day, refresh).then(put),
-    ]).then(() => { if (my === blockSeq.current) setBlocksBusy(false); });
-  }, [tab, head, headBusy, blocked, day]);
-
-  const busy = headBusy || (tab === "today" ? blocksBusy : tabBusy);
-  const refresh = () => {
-    if (tab === "today") { refreshBlocks.current = true; void loadHead(true); }
-    else if (!day || blocked) void loadHead(true);
-    setRefreshNonce((n) => n + 1);
-  };
+  const { head, defaultDay, day, panels, headBusy, bad, noDay } = useReviewDay({ date, blocks: tab === "today" });
+  // 刷新:屏上(当前分页)的行情查询都带 refresh=1 重取;按钮转不转看还有没有行情查询在取
+  const { busy, refresh } = useMarketRefresh();
 
   // 回到默认复盘日：交给全局交易日（顺带清掉 sampleDate / 提醒上下文，见 paramsForTradingDay）
   const resetDay = () => td.goLatest();
@@ -173,14 +104,14 @@ function ReviewWorkspace() {
   };
 
   const ctx = head?.context;
-  const viewProps = day && !headBusy ? { day, refreshNonce, onBusy: setTabBusy } : null;
+  const viewProps = day && !headBusy ? { day } : null;
   // Default market queries resolve their own trading date. Only a user-selected date
   // needs the calendar check before choosing the current or historical view.
   const marketReady = !date || Boolean(day);
   const themeView = tab === "themes";
   const reviewActions = <>
     {/* 日期、「同日盘中」「回到默认」已由顶栏交易日条接管（◀ ▶ / 盘中｜收盘 / 最新） */}
-    <button type="button" onClick={refresh} disabled={busy}
+    <button type="button" onClick={() => void refresh()} disabled={busy}
       className="inline-flex h-7 items-center gap-1 rounded border border-line-strong px-2 text-caption text-2 transition-colors hover:bg-layer hover:text-1 disabled:opacity-50"
       aria-label="刷新" title="重新取当前分页"><RefreshCw className={cn("h-3.5 w-3.5", busy && "animate-spin")} />{!themeView && "刷新"}</button>
   </>;
@@ -213,7 +144,7 @@ function ReviewWorkspace() {
       {bad ? <BadDay why={bad} onReset={date ? resetDay : null} />
         : noDay ? <p role="status" className="panel p-6 text-body text-2">没拿到复盘日（{noDay}），先不取数。在顶栏交易日条上选一个日期再看，或点右上角刷新重试。</p>
         : tab === "today" && marketReady ? <ReviewBoard day={day} date={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} panels={panels}
-            refreshNonce={refreshNonce} onThemes={tag => pickTab("themes", false, tag)} onVerify={() => pickTab("verify", true)}
+            onThemes={tag => pickTab("themes", false, tag)} onVerify={() => pickTab("verify", true)}
             actions={<ImmersiveEntry />} />
         : !viewProps ? <p role="status" className="panel p-6 text-body text-3">正在确定复盘日…</p>
         : tab === "themes" ? <ThemeWorkspace key={day} {...viewProps} />

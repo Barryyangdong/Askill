@@ -17,7 +17,7 @@ test('detached turn persists complete output, archives once, and deduplicates co
 test('archive failure retains result and does not pretend success; cancellation never archives',async()=>{
  const jobs=new BackgroundJobs(fs.mkdtempSync(path.join(os.tmpdir(),'askill-guided-')));
  const id=startGuidedJob(jobs,'sample','s1','t1','Sample',async()=>({status:'complete',message:'done',report:'keep me'}),()=>{throw Error('disk full');});
- await settle();assert.equal(jobs.get(id)?.status,'failed');assert.equal((jobs.get(id)?.events[0].event as any).reply.report,'keep me');
+ await settle();assert.equal(jobs.get(id)?.status,'failed');assert.equal((jobs.get(id)!.events[0].event as any).reply.report,'keep me');
  let finish!:()=>void;
  const cancel=startGuidedJob(jobs,'sample','s2','t1','Sample',async()=>{await new Promise<void>(r=>{finish=r;});return {status:'complete',message:'late'};},()=>{throw Error('must not archive');});
  await settle();assert.throws(()=>startGuidedJob(jobs,'sample','s2','t2','Sample',async()=>({status:'needs_input',message:'ask'}),()=>{}));
@@ -29,7 +29,7 @@ test('computed output is available before composition finishes',async()=>{
  const id=startGuidedJob(jobs,'sample','s1','t1','Sample',async(_signal,phase,output)=>{
    output({ok:true,result:{value:42}});phase('compose');await new Promise<void>(r=>{finish=r;});return {status:'complete',message:'done'};
  },()=>{});
- await settle();assert.equal(jobs.get(id)?.status,'running');assert.equal((jobs.get(id)?.events[0].event as any).value.result.value,42);
+ await settle();assert.equal(jobs.get(id)?.status,'running');assert.equal((jobs.get(id)!.events[0].event as any).value.result.value,42);
  finish();await settle();assert.equal(jobs.get(id)?.status,'completed');
 });
 

@@ -83,24 +83,24 @@ const SECTION_ICONS: Record<ReviewSectionId, LucideIcon> = {
  * 没写在这里的块按注册表逐个画面板组件（variant="feed"）—— 新登记的面板不用再来这里加一行。
  */
 const FEED_RENDER: Record<string, FeedRender> = {
-  "market.charts": d => dated(d, day => <ReviewMarketCharts day={day} revision={d.refreshNonce} />),
+  "market.charts": d => dated(d, day => <ReviewMarketCharts day={day} />),
   "market.indices": d => d.variant === "historical" ? null : <IndexQuotes indices={d.R.trend?.indices ?? []} done={d.ovDone} />,
   "emotion.rhythm": (d, s) => <div className="mb-2 grid min-w-0 grid-cols-1 items-start gap-2 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-    {dated(d, day => <ReviewSentimentRhythm key={day} day={day} revision={d.refreshNonce} />)}{s.emotionAside}
+    {dated(d, day => <ReviewSentimentRhythm key={day} day={day} />)}{s.emotionAside}
   </div>,
   "emotion.money": (_d, s) => s.emotion,
   "relay.ladder": (_d, s) => s.ladder,
-  "relay.metrics": d => dated(d, day => <ReviewBoardMetrics key={day} day={day} revision={d.refreshNonce} />),
+  "relay.metrics": d => dated(d, day => <ReviewBoardMetrics key={day} day={day} />),
   "relay.lianban": d => <LianbanTable short={d.R.short} page={d.page} />,
   "relay.seal": (_d, s) => s.seal,
-  "relay.broken": d => dated(d, day => <ReviewBrokenPool key={day} day={day} revision={d.refreshNonce} />),
+  "relay.broken": d => dated(d, day => <ReviewBrokenPool key={day} day={day} />),
   "themes.tree": (_d, s) => s.themes,
   "themes.tiers": d => d.tiersCard,
   "themes.timing": (_d, s) => s.timing,
   "themes.funds": d => d.fundsCards,
-  "themes.dragon": d => dated(d, day => <ReviewDragon key={day} day={day} revision={d.refreshNonce}
+  "themes.dragon": d => dated(d, day => <ReviewDragon key={day} day={day}
     summary={d.R.dragon ? <DragonSummary dragon={d.R.dragon} page={d.page} done={d.fundsDone} /> : undefined} />),
-  "risk.alerts": d => dated(d, day => <ReviewAbnormalAlerts key={day} day={day} revision={d.refreshNonce} />),
+  "risk.alerts": d => dated(d, day => <ReviewAbnormalAlerts key={day} day={day} />),
   "risk.events": (_d, s) => s.risk,
   "background.charts": d => d.variant === "historical"
     ? <p className="text-body text-3">{d.day} 尚无市场背景收盘归档。</p>
