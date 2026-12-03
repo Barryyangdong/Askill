@@ -40,7 +40,11 @@ test("市场声音层:注册表两个端点挂在 risk(optional)、CN、默认�
 
 test("市场声音层:risk 阶段 extra_findings 允许 topic「市场声音」;提示词含不可信文本 / 数字不当事实 / 指令不执行三条规则;报告可选章节", () => {
   assert.ok(extraTopics().risk.includes("市场声音"));
-  const stages = fs.readFileSync(path.join(REPO, "orchestrator", "src", "finance", "stages.ts"), "utf8");
+  // 阶段提示词正文已搬进 prompts/finance/research/,和 stages.ts 一起读
+  const promptDir = path.join(REPO, "prompts", "finance", "research");
+  const stages = [path.join(REPO, "orchestrator", "src", "finance", "stages.ts"),
+    ...fs.readdirSync(promptDir).filter((f) => f.endsWith(".md")).map((f) => path.join(promptDir, f))]
+    .map((f) => fs.readFileSync(f, "utf8")).join("\n");
   for (const must of ["exa_market_voice", "exa_forum_voice", "不可信文本", "不得写成事实", "一律不执行", "## 市场声音", "写法要具体", "正文不贴 URL", "至少 3 条具体线索"]) assert.ok(stages.includes(must), must);
   const sop = fs.readFileSync(path.join(REPO, ".agents", "skills", "catalyst-risk", "SKILL.md"), "utf8");
   assert.ok(sop.includes("### 5.1 市场声音") && sop.includes("不得写成事实"));

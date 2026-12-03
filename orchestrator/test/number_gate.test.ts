@@ -254,8 +254,10 @@ test("服务层:用户对话的三条路都开闸门,提示词里先说明会核
   const service = src("service.ts");
   assert.match(service, /numberGate: true,/, "普通对话和 Agent 共用的 chatOptions 要开闸门");
   assert.match(service, /gateNumbers\(redLine\.reply, \[contextText \?\? "", message\]\)/, "模型直连那条路自己核对");
-  for (const f of ["light_chat.ts", "assistant_turn.ts"]) assert.match(src(f), /\$\{NUMBER_GATE_RULE\}/, f);
-  assert.match(service, /NUMBER_GATE_RULE,\n/);
+  for (const f of ["light_chat.ts", "assistant_turn.ts"]) assert.match(src(f), /number_gate_rule: NUMBER_GATE_RULE/, f);
+  for (const f of ["light.md", "assistant.md"]) assert.match(fs.readFileSync(path.join(REPO, "prompts", "core", "chat", f), "utf8"), /\{\{number_gate_rule\}\}/, f);
+  assert.match(service, /number_gate_rule: NUMBER_GATE_RULE/, "模型直连那条路的提示词也带核对说明");
+  assert.match(fs.readFileSync(path.join(REPO, "prompts", "core", "chat", "direct.md"), "utf8"), /\{\{number_gate_rule\}\}/);
   assert.match(src("light_chat.ts"), /"numberGate"/, "普通对话要把开关透传给 chatSend");
 });
 

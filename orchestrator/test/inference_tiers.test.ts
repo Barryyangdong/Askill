@@ -64,7 +64,8 @@ test("四档检查接进了生产阶段 validator", (t) => {
 
 test("宪法、研究技能、报告阶段提示词都写成同一套四档", () => {
   const read = (rel: string) => fs.readFileSync(new URL(`../../${rel}`, import.meta.url), "utf8");
-  for (const rel of ["methodology/constitution.md", ".agents/skills/company-research/SKILL.md", "orchestrator/src/finance/stages.ts"]) {
+  // 报告阶段提示词正文在 prompts/finance/research/stage-report.md(stages.ts 只按 id 渲染)
+  for (const rel of ["methodology/constitution.md", ".agents/skills/company-research/SKILL.md", "prompts/finance/research/stage-report.md"]) {
     const text = read(rel);
     for (const tier of INFERENCE_TIERS) assert.ok(text.includes(tier), `${rel} 没写「${tier}」`);
     assert.doesNotMatch(text, /置信度 ?高 ?\/ ?中 ?\/ ?低|依据 id \+ 置信度/, `${rel} 还留着高/中/低的旧写法`);
