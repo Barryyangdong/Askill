@@ -18,7 +18,8 @@ import { repoRootFromHere, serviceContext, safePath } from "./service.ts";
 // **composition root**:插件在入口注册,Core 模块一律不 import 它
 // (Core 消费者靠副作用 import 硬接某个包,换垂类时靠入口 import 恢复不了 —— ESM 会缓存)。
 import "./finance/register.ts";
-export interface EvidenceLite { id: string; field: string; value: unknown; unit: string; currency?: string; period: string; adjustment?: string; record_key?: string; source: string; script?: string }
+import type { AlertDiff, EvidenceLite } from "./contract/research.ts";
+export type { AlertDiff, EvidenceLite };
 export class InsufficientRunsError extends Error {
   readonly code = "need_two_runs";
 }
@@ -27,7 +28,6 @@ export class InsufficientRunsError extends Error {
  * 也含币种:同一来源两次给了不同币种,是两个事实(一个消失、一个新增),不是"数值变化"(审计 A8)。
  */
 export const alignKey = (e: EvidenceLite) => [e.field, e.period, e.unit, e.currency ?? "", e.adjustment ?? "", e.record_key ?? "", e.source ?? ""].join("|");
-export interface AlertDiff { key: string; field: string; period: string; unit: string; currency?: string; kind: "changed" | "added" | "removed"; base?: EvidenceLite; next?: EvidenceLite }
 const cur = (e: EvidenceLite) => (e.currency ? { currency: e.currency } : {});
 
 /** 变化提醒默认盯的字段**由插件提供** */

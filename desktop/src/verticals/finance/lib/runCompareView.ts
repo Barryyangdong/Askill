@@ -8,27 +8,8 @@
 import { AI_MODELS } from "./ai-models.ts";
 import type { RunListItem } from "./backend.ts";
 
-export interface RunMetrics {
-  run_id: string;
-  status: string | null;
-  started_at: string | null;
-  finished_at: string | null;
-  engine: { provider: string | null; version: string | null; model: string | null };
-  endpoint_scope: string | null;
-  duration_s: number | null;
-  agent_s: number | null;
-  stages: { complete: number; total: number } | null;
-  first_pass: { passed: number; total: number } | null;
-  numbers: { exact: number; total: number } | null;
-  evidence: { fetched: number | null; cited: number | null };
-  calcs: { cited: number | null; total: number | null };
-  gaps: number | null;
-  conflicts: number | null;
-  gate_hits: number | null;
-  stop_blocks: number | null;
-  fetch: { ok: number; partial: number; failed: number } | null;
-}
-export interface RunCompareResult { run_id: string; runs: RunMetrics[]; omitted: number }
+import type { RunCompareResult, RunMetrics } from "../../../../../orchestrator/src/contract/research.ts";
+export type { RunCompareResult, RunMetrics };
 
 export const NA = "—";
 

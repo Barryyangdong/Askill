@@ -17,6 +17,7 @@ import { SECURITY_HEADERS } from "../http/respond.ts";
 import { abortable, handled, jsonBody, on, queryOf, reply, type ApiEnv } from "../http/router.ts";
 import { previousOf } from "./system.ts";
 import type { RouteDeps } from "./deps.ts";
+import type { PageQueryRequest } from "../contract/page.ts";
 
 /** 对话式工具的后台任务:一条用户消息,长度有上限 */
 const GuidedJobMessage = z.string().refine((m) => !!m.trim() && m.length <= 24000);
@@ -34,7 +35,7 @@ export function toolRoutes(app: Hono<ApiEnv>, { ctx, jobs }: RouteDeps): void {
   // 用户在界面上拨过某个块参数的那次查询走 POST:参数是结构化的,塞查询串会变成字符串猜类型。
   // ⚠️ 能拨哪些键由垂类的 `userArgs` 白名单说了算,这里不放宽(见 service.pickUserArgs)。
   on(app, "POST", "/page/:query", abortable(), jsonBody(), async (c) => {
-    const b = c.var.body as { symbol?: string; refresh?: boolean; blockArgs?: Record<string, Record<string, unknown>>; mode?: string };
+    const b = c.var.body as PageQueryRequest;
     return reply(c, 200, await pageQuery(ctx, { query: c.var.parts[1]!, symbol: b?.symbol, refresh: b?.refresh === true, blockArgs: b?.blockArgs, ...(b?.mode !== undefined ? { mode: b.mode } : {}), signal: c.var.signal }));
   });
   // 垂类自带的工具:GET 列清单 / POST 跑一个。Core **不知道**这些工具各自是干什么的。

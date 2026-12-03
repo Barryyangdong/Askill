@@ -278,7 +278,7 @@ export function Research() {
       });
       setActive({
         run_id: r.run_id, exists: true, status: "running", exit_code: null,
-        stages: [], evidence_count: null, calculation_count: null, finished_at: null,
+        stages: [], evidence_count: null, calculation_count: null, finished_at: null, last_events: [], report: false, viewer: null,
       });
       setActiveCode(code);
       watch(r.run_id);
@@ -307,7 +307,7 @@ export function Research() {
     setErr("");
     setActive({
       run_id: r.run_id, exists: true, status: "running", exit_code: null,
-      stages: [], evidence_count: null, calculation_count: null, finished_at: null,
+      stages: [], evidence_count: null, calculation_count: null, finished_at: null, last_events: [], report: false, viewer: null,
     });
     setActiveCode(code);
     watch(r.run_id);
@@ -567,7 +567,7 @@ export function Research() {
         <Panel className="mb-4">
           <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
             <h3 className="font-mono text-body font-semibold text-1">{active.run_id}</h3>
-            <span className="rounded-xs bg-layer px-1.5 py-0.5 text-micro text-2">{STATUS_CN[active.status] ?? active.status}</span>
+            <span className="rounded-xs bg-layer px-1.5 py-0.5 text-micro text-2">{(active.status && STATUS_CN[active.status]) ?? active.status}</span>
             {active.evidence_count !== null && <span className="num text-caption text-3">证据 {active.evidence_count} 条</span>}
             {active.calculation_count !== null && <span className="num text-caption text-3">计算 {active.calculation_count} 项</span>}
           </div>

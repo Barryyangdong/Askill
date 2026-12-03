@@ -8,6 +8,7 @@ import {
   reportDelete, reportDownload, reportPreview, reportUpload, reportsList, researchStatus, startResearch, thermoSeries,
 } from "../service.ts";
 import { ResearchCancelRequest } from "../contract/jobs.ts";
+import type { ResearchStartRequest } from "../contract/research.ts";
 import { HTML_TYPE, sendFile } from "../http/respond.ts";
 import { bodyOf, handled, jsonBody, on, queryOf, reply, type ApiEnv } from "../http/router.ts";
 import type { RouteDeps } from "./deps.ts";
@@ -37,7 +38,7 @@ export function libraryRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
 }
 
 export function runRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
-  on(app, "POST", "/research", jsonBody(), (c) => reply(c, 202, startResearch(ctx, c.var.body as never)));
+  on(app, "POST", "/research", jsonBody(), (c) => reply(c, 202, startResearch(ctx, c.var.body as ResearchStartRequest)));
   on(app, "POST", "/research/cancel",
     jsonBody({ schema: ResearchCancelRequest, invalid: () => { throw new ServiceError("bad_request", "取消只接受研究编号"); } }),
     (c) => reply(c, 200, cancelResearch(ctx, bodyOf(c, ResearchCancelRequest).run_id)));

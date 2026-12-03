@@ -23,6 +23,12 @@ import { UpdateApplyJob, UpdateInfo, UpdateRequest } from "../src/contract/updat
 import { CodeBuddyConnectJob, CodeBuddyConnectRequestShape, LocalAgentStatus, WorkBuddyHandoffBegin, WorkBuddyHandoffRequest, WorkBuddyHandoffState } from "../src/contract/local_agents.ts";
 import { BackgroundJobStartRequest, ResearchCancelRequest } from "../src/contract/jobs.ts";
 import { MentorCard, MentorCreateRequest, MentorList } from "../src/finance/contract/mentors.ts";
+import { ResearchStartRequest, type RunListItem } from "../src/contract/research.ts";
+import { LedgerDeleteRequest, type LedgerOverview } from "../src/contract/ledger.ts";
+import { ReportUploadRequest } from "../src/contract/library.ts";
+import { ChatConfirmResearchRequest, ChatRequest } from "../src/contract/chat.ts";
+import { PageQueryParams, PageQueryRequest } from "../src/contract/page.ts";
+import type { pageQuery, startResearch } from "../src/service.ts";
 import { ReviewRun, ShortlineAiCancelRequest, ShortlineAiStartRequest, ShortlineVerifySaveRequest, ShortlineWatchPollRequest } from "../src/finance/contract/shortline.ts";
 
 // ---------------------------------------------------------------- 编译期:双向可赋值
@@ -35,10 +41,14 @@ const typeChecks: {
   apply: [ApplyJob] extends [z.infer<typeof UpdateApplyJob>] ? true : false;
   /** 契约的分段编号是字符串,服务层也是 */
   review: Same<ServerReviewRun, z.infer<typeof ReviewRun>>;
-} = { update: true, connect: true, agents: true, apply: true, review: true };
+  /** 研究请求体:契约与服务层的参数类型是同一个形状 */
+  research: Same<Parameters<typeof startResearch>[1], z.infer<typeof ResearchStartRequest>>;
+  /** 页面查询请求体的每个字段都能原样交给服务层 */
+  page: [Omit<z.infer<typeof PageQueryRequest>, "refresh">] extends [Omit<Parameters<typeof pageQuery>[1], "query" | "refresh" | "signal">] ? true : false;
+} = { update: true, connect: true, agents: true, apply: true, review: true, research: true, page: true };
 
 test("契约类型与服务层类型一致(编译期已核,这里只防这个对象被删)", () => {
-  assert.deepEqual(Object.values(typeChecks), [true, true, true, true, true]);
+  assert.deepEqual(Object.values(typeChecks), [true, true, true, true, true, true, true]);
 });
 
 // ---------------------------------------------------------------- 运行期:真实响应按契约严格解析
@@ -77,6 +87,14 @@ test("主要接口的真实响应符合共享契约", async () => {
     const listed = MentorList.parse(await call("GET", "/mentors"));
     assert.ok(listed.mentors.every((m) => strict(MentorCard).safeParse(m).success));
     assert.ok(listed.mentors.some((m) => m.id === created.id));
+    // 只有 TS 类型的响应(服务层直接用契约类型标返回值):这里核对顶层键,防止路由层另拼一份
+    const runs = await call("GET", "/runs") as RunListItem[];
+    assert.ok(Array.isArray(runs));
+    const ledger = await call("GET", "/ledger") as LedgerOverview;
+    assert.deepEqual(Object.keys(ledger), ["kinds", "labels", "records", "issues"] satisfies (keyof LedgerOverview)[]);
+    assert.deepEqual(Object.keys(ledger.labels), ["fields", "enums"]);
+    assert.deepEqual(await call("GET", "/reports"), []);
+    assert.equal(await call("GET", "/chat/progress/00000000-0000-4000-8000-000000000000"), null);
   } finally {
     if (prev === undefined) delete process.env.VRA_UPDATE_CHECK; else process.env.VRA_UPDATE_CHECK = prev;
     server.closeAllConnections();
@@ -101,4 +119,12 @@ test("页面发出的请求形状能通过后端路由的同一个 schema", () =
   assert.ok(ShortlineAiCancelRequest.safeParse({ action: "cancel", id: "x" }).success);
   assert.ok(ShortlineVerifySaveRequest.safeParse({ action: "save", date: "2026-01-05", items: [{ metric: "a", direction: "up", reason: "" }] }).success);
   assert.ok(ShortlineWatchPollRequest.safeParse({ action: "poll", snapshot: true }).success);
+  assert.ok(ResearchStartRequest.safeParse({ symbol: "600000", endpoints: "core", knowledge: "on", executionMode: "agent", llm: null }).success);
+  assert.equal(ResearchStartRequest.safeParse({ symbol: "600000", endpoints: "all" }).success, false);
+  assert.ok(PageQueryRequest.safeParse({ symbol: "600000", refresh: true, mode: "live", blockArgs: { a: { n: 5 } } }).success);
+  assert.ok(PageQueryParams.safeParse({ refresh: "1" }).success);
+  assert.ok(ChatRequest.safeParse({ session: "p", message: "hi", executionMode: "agent", llm: undefined, progress_id: "00000000-0000-4000-8000-000000000000" }).success);
+  assert.ok(ChatConfirmResearchRequest.safeParse({ id: "x", executionMode: "agent" }).success);
+  assert.ok(LedgerDeleteRequest.safeParse({ id: "r1" }).success);
+  assert.ok(ReportUploadRequest.safeParse({ name: "a.txt", content: "aGk=" }).success);
 });
