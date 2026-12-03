@@ -88,11 +88,14 @@ test("导航与路由双向对得上 —— 有导航没路由=点了白屏,有�
 
   // 反向:每条静态路由要么在导航里,要么是明示的旧地址兼容跳转。
   const redirects = [...routerSrc.matchAll(/\{\s*path:\s*workspaceRoute\("([^"]+)"\)\s*,\s*element:\s*<(?:Navigate|Moved)\b/g)].map((m) => m[1]!);
-  // 全屏看板不进侧栏，从盘面页 / 题材页里的「全屏看板」入口进；入口真的挂在页面上才算点得到
-  const boards = ["/shortline/immersive", "/shortline/themes/immersive"];
+  // 全屏看板不进侧栏，从盘面、题材、历史与统计、今日页里的「全屏看板」入口进；入口真的挂在页面上才算点得到
+  const boards = ["/shortline/immersive", "/shortline/themes/immersive", "/shortline/stats/immersive", "/watch/immersive"];
   const shortlineSrc = fs.readFileSync(path.join(FINANCE, "pages", "Shortline.tsx"), "utf8");
   assert.ok((shortlineSrc.match(/<ImmersiveEntry\b/g) ?? []).length >= 2, "盘面页和题材页都要挂全屏看板入口");
   assert.match(shortlineSrc, /<ImmersiveEntry route=\{THEME_ROUTE\}/, "题材看板的入口要指向题材路由");
+  assert.match(shortlineSrc, /<ImmersiveEntry route=\{STATS_ROUTE\}/, "历史与统计看板的入口要指向它自己的路由");
+  const watchSrc = fs.readFileSync(path.join(FINANCE, "pages", "Watch.tsx"), "utf8");
+  assert.match(watchSrc, /<ImmersiveEntry route=\{TODAY_ROUTE\}/, "今日看板的入口要挂在今日页上");
   const orphan = staticRoutes.filter((p) => p !== "/" && !navTos.includes(p) && !["/tasks", "/inbox", ...boards].includes(p) && !redirects.includes(p));
   assert.deepEqual(orphan, [], "有路由不在导航里(永远点不到)");
   // 旧地址要跳到导航里还在的页面,不能跳到另一个旧地址或白屏
