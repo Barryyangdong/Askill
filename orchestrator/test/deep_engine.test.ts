@@ -14,11 +14,12 @@ import { TaskRouter } from "../src/task_router.ts";
 import { ServiceError, type ServiceContext } from "../src/service.ts";
 import { researchReportContext } from "../src/orchestrate.ts";
 import { researchFailure } from "../src/research_failure.ts";
+import { detectPython } from "../src/init.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "vra-deep-engine-"));
 const ctx = (dataRoot: string): ServiceContext => ({ repoRoot: REPO, dataRoot,
-  python: path.join(REPO, "..", ".venv", "bin", "python"), node: process.execPath });
+  python: detectPython(REPO) ?? detectPython(path.join(REPO, "..")) ?? "python3", node: process.execPath });
 
 test("Deep 已知启动校验给出操作指引，但不透传异常正文", async (t) => {
   const dataRoot = tmp();
