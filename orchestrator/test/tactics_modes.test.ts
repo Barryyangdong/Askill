@@ -5,9 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import "../src/finance/register.ts";
-import { tacticsAction, tacticsView, tacticsDeps, tacticsIdle, tacticsPanelIdle, type PyReply, type TacticsView } from "../src/finance/tactics.ts";
+import { tacticsAction, tacticsView, tacticsDeps, tacticsIdle, tacticsPanelIdle, tacticsSideIdle, tacticsSideJob, tacticsLimits, type PyReply, type TacticsView } from "../src/finance/tactics.ts";
 import {
-  BOOK_STEP_DAYS, MAX_RUNS_PER_MODE, advanceBook, checkModeSettings, resolveMode, sweepModeTrash, tacticModeBooksJob, tacticModesIdle, weekdaysBetween,
+  BOOK_SCHEMA, BOOK_STEP_DAYS, MAX_RUNS_PER_MODE, advanceBook, checkModeSettings, panelTradingDays, resolveMode, sweepModeTrash, tacticModeBooksJob, tacticModesIdle, weekdaysBetween,
   type BookSummary, type ModeRunRecord, type ModeRunSummary, type ModeView,
 } from "../src/finance/tactic_modes.ts";
 import { ServiceError, ledgerKinds, listTools, runTool, type ServiceContext } from "../src/service.ts";
@@ -26,7 +26,8 @@ const STATS = { n: 373, win_rate: 43.7, profit_loss_ratio: 0.85, avg_return: -1.
 const report = (n = 373) => ({
   header: { ran_at: "2026-12-03T21:33:23+08:00", data_as_of: "2026-12-03", range: { requested_start: "2026-06-03", requested_end: "2026-12-03", start: "2026-06-03", end: "2026-12-03" }, trading_days: 125 },
   stats: { ...STATS, n }, rules_text: ["【战法 1】首板"],
-  capital: { initial: 200000, final: 115209.58, total_return_pct: -42.4, max_drawdown: { pct: 49.37, peak_date: "2026-06-22", trough_date: "2026-11-27", recovered_date: null } },
+  capital: { initial: 200000, final: 115209.58, total_return_pct: -42.4, max_drawdown: { pct: 49.37, peak_date: "2026-06-22", trough_date: "2026-11-27", recovered_date: null },
+    dividends: 184, tracked: { through: "2026-12-08", days: 3, final: 115900.1, pnl: -84099.9, total_return_pct: -42.05, still_holding: 0, curve: [{ date: "2026-12-04", equity: 115500 }] } },
   curve: [{ date: "2026-06-03", equity: 200000 }], samples: [{ code: "600000" }, { code: "600001" }],
   strategies: [{ index: 0, id: "t", version: 1, label: "首板试验（v1）" }, { index: 1, id: "preset:second_board", version: null, label: "二板确认" }],
   statement: "历史统计不代表未来收益，不构成投资建议",
@@ -69,7 +70,12 @@ function fakePython(over: Record<string, Handler> = {}, panelLast = "2026-12-03"
       return {
         ok: true, result: {
           statement: "历史统计不代表未来收益，不构成投资建议", state: { fp, as_of: asOf, steps },
-          sim: { as_of: asOf, start: req.start, days: steps, equity: 200000 + steps * 100, day_pnl: 100, total_pnl: steps * 100, total_pnl_pct: steps * 0.05, position_pct: 40, holdings: [{ code: "600000" }], plan: { open: true, candidates: [{ code: "688000" }] } },
+          // 这一步推进的每一天一条流水（替身里一步只推进一天；休市那一步落回前一个交易日，重复给同一天）
+          steps: [{ date: asOf, equity: 200000 + steps * 100, cash: 120000, position_pct: 40, holdings: 1, day_pnl: 100, cap: 6, no_new: false, buys: 1, sells: 0, dividends: 51,
+            buys_list: [{ code: "600000", at: "盘中 09:32", buy_time: 932 }], sells_list: [], skipped_list: [{ code: "600001", status: "no_trigger", reason: "盘中买点没有触发" }, { code: "600002", status: "no_minute", reason: "缺分钟数据" }],
+            dividends_list: [{ code: "603629", cash: 51 }], risk_triggered: [], next_cap: 6, next_no_new: false }],
+          sim: { as_of: asOf, start: req.start, days: steps, equity: 200000 + steps * 100, day_pnl: 100, total_pnl: steps * 100, total_pnl_pct: steps * 0.05, position_pct: 40, holdings: [{ code: "600000" }], plan: { open: true, candidates: [{ code: "688000" }], open_gate: { risk: "mid", score: 61.6, blocked: false, enforced: false } },
+            calendar: { days: ["2026-11-23", asOf], first: "2026-11-23", last: asOf, source: "面板里真实有行情的交易日" }, dividends_today: [], dividends_total: 51 },
         },
       };
     },
@@ -81,10 +87,13 @@ function fakePython(over: Record<string, Handler> = {}, panelLast = "2026-12-03"
 async function withRoot(fn: (ctx: ServiceContext, root: string) => Promise<void>): Promise<void> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "askill-modes-"));
   const original = tacticsDeps.python;
+  const originalBackfill = tacticsDeps.backfill;
+  tacticsDeps.backfill = async () => ({ ok: true, result: {} });   // 默认不真去联网回补
   try { await fn({ dataRoot: root, repoRoot: REPO, python: "python3", node: process.execPath }, root); }
   finally {
-    await tacticsIdle(); await tacticsPanelIdle(); await tacticModesIdle();
+    await tacticsIdle(); await tacticsPanelIdle(); await tacticModesIdle(); await tacticsSideIdle();
     tacticsDeps.python = original;
+    tacticsDeps.backfill = originalBackfill;
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
@@ -237,7 +246,7 @@ test("模式回测：先返回在跑，跑完落盘摘要和完整报告；概�
 
   const record = (await act(ctx, { action: "mode_run_get", run_id: started.run_id })) as ModeRunRecord;
   assert.deepEqual([record.status, record.mode_id, record.mode_version, record.name, (record.stats as { n: number }).n], ["done", m.id, 1, "首板 + 二板", 17]);
-  assert.deepEqual(record.capital, { initial: 200000, final: 115209.58, total_return_pct: -42.4, max_drawdown_pct: 49.37 });
+  assert.deepEqual(record.capital, { initial: 200000, final: 115209.58, total_return_pct: -42.4, max_drawdown_pct: 49.37, dividends: 184, tracked_through: "2026-12-08", tracked_pnl: -84099.9, tracked_days: 3 });
   assert.deepEqual([record.range, record.trading_days, record.data_as_of], [{ start: "2026-06-03", end: "2026-12-03" }, 125, "2026-12-03"]);
   assert.equal((record.report as { samples: unknown[] }).samples.length, 2);
   assert.deepEqual([record.previous, record.samples_omitted], [null, false]);
@@ -287,7 +296,7 @@ test("每个模式只留最近 20 次；对比上一次指向更早的那次完�
   await act(ctx, { action: "mode_toggle", id: m.id, enabled: true, start: "2026-12-01", capital: 200000 });
   await tacticModesIdle();
   assert.equal(fs.existsSync(path.join(root, "tactics", "books", `${m.id}.json`)), true);
-  assert.deepEqual((last.previous_report as { capital: unknown }).capital, { initial: 200000, final: 115209.58, total_return_pct: -42.4, max_drawdown: { pct: 49.37, peak_date: "2026-06-22", trough_date: "2026-11-27", recovered_date: null } });
+  assert.deepEqual((last.previous_report as { capital: unknown }).capital, { initial: 200000, final: 115209.58, total_return_pct: -42.4, max_drawdown: { pct: 49.37, peak_date: "2026-06-22", trough_date: "2026-11-27", recovered_date: null }, dividends: 184, tracked: { through: "2026-12-08", days: 3, final: 115900.1, pnl: -84099.9, total_return_pct: -42.05, still_holding: 0 } });
   assert.equal("curve" in last.previous_report!, false);
   const bookPath = path.join(root, "tactics", "books", `${m.id}.json`);
   const removed = (await act(ctx, { action: "mode_delete", id: m.id })) as { view: View };
@@ -339,7 +348,7 @@ test("取消模式回测：记成已取消，没有报告；样本明细服务�
   assert.deepEqual([page.total, page.rows.map((r) => r.code), page.counts], [2, ["600002", "600001"], [{ key: "counted", label: "计入统计", count: 2 }]]);
   const csv = (await act(ctx, { action: "mode_run_csv", run_id: done.run_id })) as { filename: string; csv: string; rows: number };
   assert.deepEqual([csv.filename, csv.rows], [`首板_+_二板_v1_${done.run_id}.csv`, 2]);
-  assert.match(csv.csv, /^\uFEFF事件日,代码,名称,战法,/);
+  assert.match(csv.csv, /^\uFEFF事件日,代码,名称,题材,战法,/);
 }));
 
 test("并发：模式回测和战法回测合在一起最多两个", async () => withRoot(async (ctx) => {
@@ -500,15 +509,17 @@ test("Python 说带来的 state 对不上：不带 state 从头再来一次；�
   assert.match((await advanceBook(ctx, m.id)).note, /还没有算好的面板数据/);
 }));
 
-test("隔了很久没记：一次最多逐日补 40 个工作日，更早的直接算到那天", async () => withRoot(async (ctx) => {
+test("隔了很久没记：最近 20 个交易日一天一步，更早的一步算到位", async () => withRoot(async (ctx) => {
   const calls = fakePython();
   const m = await newMode(ctx, (await newTactic(ctx)).id);
   await act(ctx, { action: "mode_toggle", id: m.id, enabled: true, start: "2026-06-01", capital: 200000 });
   await tacticModesIdle();
   const steps = calls.filter((c) => c.action === "mode_book");
-  assert.equal(steps.length, BOOK_STEP_DAYS);
+  assert.equal(BOOK_STEP_DAYS, 20);
+  assert.equal(steps.length, BOOK_STEP_DAYS + 1, "更早的那一段合成一步");
   assert.deepEqual([steps[0]!.state, steps[0]!.start, steps.at(-1)!.as_of], [null, "2026-06-01", "2026-12-03"]);
-  assert.equal(steps[0]!.as_of, weekdaysBetween(null, "2026-06-01", "2026-12-03").at(-BOOK_STEP_DAYS));
+  assert.equal(steps[0]!.as_of, weekdaysBetween(null, "2026-06-01", "2026-12-03").at(-BOOK_STEP_DAYS - 1));
+  assert.equal(steps[1]!.as_of, weekdaysBetween(null, "2026-06-01", "2026-12-03").at(-BOOK_STEP_DAYS));
   assert.deepEqual(weekdaysBetween("2026-12-03", "2026-06-01", "2026-12-03"), []);
   assert.deepEqual(weekdaysBetween("2026-12-03", "2026-06-01", "2026-12-08"), ["2026-12-04", "2026-12-07", "2026-12-08"]);
   assert.deepEqual(weekdaysBetween(null, "2026-12-05", "2026-12-07"), ["2026-12-07"]);
@@ -595,4 +606,155 @@ test("真 Python 冒烟：两条预设组成的模式能校验保存；空面板
   const book = await bookOf(ctx, saved.id);
   assert.match(book.error!, /还没有算好的面板数据/);
   assert.equal(book.as_of, null);
+}));
+
+/** 在数据根里摆出面板的日文件（内容不读，只看有哪几天） */
+function panelFiles(root: string, days: string[]): void {
+  for (const d of days) {
+    const dir = path.join(root, "tactics", "panel", d.slice(0, 4));
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${d}.json.gz`), "");
+  }
+  fs.writeFileSync(path.join(root, "tactics", "panel", "meta.json"), "{}");
+}
+
+test("照面板里真实的交易日记账：休市日不去试；每天留一条流水，买入、卖出、没买成、分红都在；回看哪天给哪天的", async () => withRoot(async (ctx, root) => {
+  const days = ["2026-11-20", "2026-11-23", "2026-11-24", "2026-11-26", "2026-11-27", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"];
+  panelFiles(root, days);
+  assert.deepEqual(panelTradingDays(ctx, null, "2026-11-23", "2026-12-03"), days.slice(1));
+  assert.deepEqual(panelTradingDays(ctx, "2026-12-01", "2026-11-23", "2026-12-03"), ["2026-12-02", "2026-12-03"]);
+  assert.equal(panelTradingDays(ctx, null, "2025-01-01", "2025-12-31"), null, "那一年面板里一天都没有：当成读不到，走工作日的退路");
+  const calls = fakePython();
+  const m = await newMode(ctx, (await newTactic(ctx)).id);
+  await act(ctx, { action: "mode_toggle", id: m.id, enabled: true, start: "2026-11-23", capital: 200000 });
+  await tacticModesIdle();
+  assert.deepEqual(calls.filter((c) => c.action === "mode_book").map((c) => c.as_of), days.slice(1), "11-25 休市：面板里没有这一天，不起进程去试");
+
+  type Got = { dates: string[]; full_dates: string[]; date: string; calendar: string[]; sim: Record<string, unknown> | null; step: Record<string, unknown> | null; steps: Record<string, unknown>[] };
+  const got = (await act(ctx, { action: "mode_book_get", id: m.id })) as Got;
+  assert.deepEqual([got.dates, got.full_dates, got.date], [days.slice(1), days.slice(1), "2026-12-03"]);
+  assert.deepEqual(got.calendar, ["2026-11-23", "2026-12-03"], "交易日历只留最新的一份");
+  assert.equal("calendar" in got.sim!, false, "不在每天的账本里各存一遍");
+  assert.deepEqual((got.sim!.plan as { open_gate: unknown }).open_gate, { risk: "mid", score: 61.6, blocked: false, enforced: false });
+  // 逐日流水：每天一行，列表折成笔数
+  assert.equal(got.steps.length, 8);
+  assert.deepEqual(got.steps.at(-1), { date: "2026-12-03", equity: 200800, cash: 120000, position_pct: 40, holdings: 1, day_pnl: 100, cap: 6, no_new: false, buys: 1, sells: 0, dividends: 51, next_cap: 6, next_no_new: false, skipped: 2, dividend_count: 1, risk: 0 });
+  // 选中那天的完整流水：盘中买入的时刻、没买成的原因、当日分红
+  assert.deepEqual((got.step!.buys_list as { at: string }[])[0]!.at, "盘中 09:32");
+  assert.deepEqual((got.step!.skipped_list as { status: string }[]).map((x) => x.status), ["no_trigger", "no_minute"]);
+  assert.deepEqual(got.step!.dividends_list, [{ code: "603629", cash: 51 }]);
+  const back = (await act(ctx, { action: "mode_book_get", id: m.id, date: "2026-11-26" })) as Got;
+  assert.deepEqual([back.date, back.sim!.as_of, back.step!.date], ["2026-11-26", "2026-11-26", "2026-11-26"]);
+  await assert.rejects(act(ctx, { action: "mode_book_get", id: m.id, date: "2026-11-25" }), code("not_found"));
+}));
+
+test("旧口径的账本（schema 1）：不拿出来当现在的账本，下一次更新从开始记账日按新口径重算并写明原因", async () => withRoot(async (ctx, root) => {
+  fakePython({}, "2026-12-02");
+  const m = await newMode(ctx, (await newTactic(ctx)).id);
+  await act(ctx, { action: "mode_toggle", id: m.id, enabled: true, start: "2026-12-01", capital: 200000 });
+  await tacticModesIdle();
+  const file = path.join(root, "tactics", "books", `${m.id}.json`);
+  const stored = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+  assert.deepEqual([stored.schema, BOOK_SCHEMA], [2, 2]);
+  // 升级前留下的文件：schema 1，没有流水
+  const { steps: _steps, calendar: _calendar, ...old } = stored;
+  fs.writeFileSync(file, JSON.stringify({ ...old, schema: 1 }));
+  const before = (await act(ctx, { action: "mode_book_get", id: m.id })) as { sim: unknown; dates: string[]; steps: unknown[] };
+  assert.deepEqual([before.sim, before.dates, before.steps], [null, [], []], "按旧口径记的数不当成现在的账本给出去");
+
+  const calls = fakePython({}, "2026-12-03");
+  assert.equal((await advanceBook(ctx, m.id)).status, "ok");
+  const redo = calls.filter((c) => c.action === "mode_book");
+  assert.deepEqual([redo.map((c) => c.as_of), redo[0]!.state], [["2026-12-01", "2026-12-02", "2026-12-03"], null], "不带旧 state，从开始记账日重算");
+  const book = await bookOf(ctx, m.id);
+  assert.match(book.reset!.reason, /记账口径升级了（每笔佣金最低 5 元、现金分红单独记进现金、科创板 200 股起和北交所 100 股起按 1 股递增），旧账本接不上，已从开始记账日按新口径重算/);
+  assert.equal((JSON.parse(fs.readFileSync(file, "utf8")) as { schema: number }).schema, 2);
+
+  // Python 自己拒绝旧状态（提示里说的是「重新算一遍」）也同样从头再来
+  let first = true;
+  const again = fakePython({
+    mode_book: (req) => {
+      if (req.state && first) { first = false; return { ok: false, refused: { reason: "账本状态记到 2026-12-03，但给的面板里没有这一天", remedy: "不带 state，从开始记账日重新算一遍" } }; }
+      return { ok: true, result: { state: { as_of: req.as_of }, steps: [{ date: req.as_of }], sim: { as_of: req.as_of, days: 1, equity: 1 } } };
+    },
+  }, "2026-12-04");
+  assert.equal((await advanceBook(ctx, m.id)).status, "ok");
+  assert.equal(again.filter((c) => c.action === "mode_book")[1]!.state, null);
+}));
+
+test("龙虎榜、分钟线晚到，面板把记过的日子重算了：账本从开始记账日按补齐后的数据重算；只动了后面日子的不重算", async () => withRoot(async (ctx) => {
+  fakePython({}, "2026-12-03");
+  const m = await newMode(ctx, (await newTactic(ctx)).id);
+  await act(ctx, { action: "mode_toggle", id: m.id, enabled: true, start: "2026-12-01", capital: 200000 });
+  await tacticModesIdle();
+  assert.equal((await bookOf(ctx, m.id)).as_of, "2026-12-03");
+  const side = (since: string) => { tacticsDeps.backfill = async () => ({ ok: true, result: { panel: { rederived_since: since } } }); };
+
+  // 面板补到 12-04 之后重算了 12-04：账本只记到 12-03，不受影响，接着记一天
+  side("2026-12-04");
+  await new Promise((r) => setTimeout(r, 5));
+  await tacticsSideJob({ ctx, signal, day: "2026-12-04" });
+  let calls = fakePython({}, "2026-12-04");
+  await advanceBook(ctx, m.id);
+  assert.deepEqual(calls.filter((c) => c.action === "mode_book").map((c) => c.as_of), ["2026-12-04"]);
+  assert.equal((await bookOf(ctx, m.id)).reset, null);
+
+  // 第二天补到了 12-04 的龙虎榜，面板从 12-04 起重算：账本已经记过 12-04，要重算
+  side("2026-12-04");
+  await new Promise((r) => setTimeout(r, 5));
+  await tacticsSideJob({ ctx, signal, day: "2026-12-07" });
+  calls = fakePython({}, "2026-12-04");
+  await advanceBook(ctx, m.id);
+  const redo = calls.filter((c) => c.action === "mode_book");
+  assert.deepEqual([redo.map((c) => c.as_of), redo[0]!.state], [["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"], null]);
+  assert.equal((await bookOf(ctx, m.id)).reset!.reason, "2026-12-04 起的龙虎榜、分钟线或分红明细是后来才补到的（面板从那天起重算过），账本已从开始记账日按补齐后的数据重算");
+  // 重算过一次就不再因为同一条记录重算
+  calls = fakePython({}, "2026-12-04");
+  await advanceBook(ctx, m.id);
+  assert.equal(calls.some((c) => c.action === "mode_book"), false);
+}));
+
+test("当天的分钟线、龙虎榜还在取：定时记账先不记并写明原因，取完再记", async () => withRoot(async (ctx) => {
+  fakePython({}, "2026-12-02");
+  const m = await newMode(ctx, (await newTactic(ctx)).id);
+  await act(ctx, { action: "mode_toggle", id: m.id, enabled: true, start: "2026-12-01", capital: 200000 });
+  await tacticModesIdle();
+  const wait = tacticsLimits.jobWaitMs;
+  tacticsLimits.jobWaitMs = 20;
+  try {
+    let finish!: (r: PyReply) => void;
+    tacticsDeps.backfill = () => new Promise<PyReply>((resolve) => { finish = resolve; });
+    await assert.rejects(tacticsSideJob({ ctx, signal, day: "2026-12-03" }), /还在补/);
+    const calls = fakePython({}, "2026-12-03");
+    await assert.rejects(tacticModeBooksJob({ ctx, signal, day: "2026-12-03" }), /今天的分钟线、龙虎榜还在取，取完面板要把今天重算一遍；账本和次日计划等它结束再记/);
+    assert.equal(calls.some((c) => c.action === "mode_book"), false);
+    assert.match((await bookOf(ctx, m.id)).pending!, /还在取/);
+    finish({ ok: true, result: {} });
+    await tacticsSideIdle();
+    assert.deepEqual(await tacticModeBooksJob({ ctx, signal, day: "2026-12-03" }), { messages: [], note: "「首板 + 二板」账本记到 2026-12-03" });
+    assert.equal((await bookOf(ctx, m.id)).pending, null);
+  } finally { tacticsLimits.jobWaitMs = wait; }
+}));
+
+test("模式里的开仓判定、盘中风控、按持仓条件卖出原样交给 Python 校验并存下；回测按读分钟线的时限给", async () => withRoot(async (ctx) => {
+  const calls = fakePython();
+  const t = await newTactic(ctx);
+  const extra = {
+    open_gate: { risk: { low_min: 65, high_max: 35 }, enforce: true },
+    risk: [
+      { when: "close", conditions: [{ ind: "hold_drawdown_pct", op: ">=", value: 8 }], action: "sell_matched" },
+      { when: "intraday", at: 1030, conditions: [{ ind: "acct_day_pnl_pct", op: "<=", value: -2 }], action: "clear_all" },
+    ],
+  };
+  const m = await newMode(ctx, t.id, extra);
+  const sent = calls.find((c) => c.action === "mode_validate")!.mode as Record<string, unknown>;
+  assert.deepEqual([sent.open_gate, sent.risk], [extra.open_gate, extra.risk]);
+  const spec0 = m.view.modes[0]!.versions[0]!.spec as Record<string, unknown>;
+  assert.deepEqual([spec0.open_gate, spec0.risk], [extra.open_gate, extra.risk], "存下来的模式里这些字段都在");
+  let timeout = 0;
+  const inner = tacticsDeps.python;
+  tacticsDeps.python = (c, req, opts) => { if (req.action === "mode_run") timeout = opts.timeoutMs; return inner(c, req, opts); };
+  await runOnce(ctx, m.id);
+  assert.equal(timeout, tacticsLimits.minuteRunTimeoutMs);
+  assert.deepEqual((calls.find((c) => c.action === "mode_run")!.mode as Record<string, unknown>).open_gate, extra.open_gate);
 }));

@@ -7,7 +7,9 @@
  * - 视图 `tactics`：读取 = 指标目录 + 预设 + 我的战法（含各版本、规则文字、最近一次回测摘要）+ 面板状态
  *   + 模式（`tactic_modes.ts` 接进来的那一段）。
  * - 动作：save / delete / restore / purge / reorder / toggle / clone_preset / run / run_cancel / run_get / run_samples / run_csv /
- *   runs / panel_update；`mode_*` 交给 `tactic_modes.ts`。
+ *   runs / panel_update / open_gate / side_status；`mode_*` 交给 `tactic_modes.ts`。
+ * - 收盘后的数据链（契约第 12 节）：先补旁路数据（题材成分、前一天晚到的龙虎榜……）→ 面板补到当天 → 再补当天的龙虎榜、分钟线和
+ *   除权股票的股本（面板里有了当天才取得到）。前一步是定时任务「战法旁路数据回补」，后两步在「战法面板更新」里连着做。
  * - 存储：`<数据根>/tactics/tactics.json`（战法与版本只追加，另存各战法的回测摘要；删掉的战法连回测摘要进 `trash`，
  *   30 天内可恢复）、`<数据根>/tactics/runs/<战法>/<runId>.json`（完整报告，每条战法留最近 20 次）、
  *   `<数据根>/tactics/run-slots/slot-N.owner`（全局同时最多几个回测：跨进程的内核锁）。
@@ -63,11 +65,18 @@ export interface TrashedTactic { tactic: StoredTactic; runs: RunSummary[]; delet
 export interface Store { schema: 1; tactics: StoredTactic[]; runs: Record<string, RunSummary[]>; trash: TrashedTactic[] }
 /** 回收区的一行（战法和模式同一形状） */
 export interface TrashItem { id: string; name: string; version: number; deleted_at: string; purge_at: string; run_count: number; booking?: boolean }
-export interface Preset { id: string; note: string; description: string; tactic: Ast; valid: boolean; rules_text: string[] }
+export interface Preset { id: string; note: string; description: string; tactic: Ast; valid: boolean; rules_text: string[]; explore?: boolean }
+/** 盘中买点组的模板：一键带进编辑器的一组条件 */
+export interface BuyGroupTemplate { id: string; name: string; note: string; description: string; group: Record<string, unknown>; valid: boolean; text: string }
 
 export interface TacticsView {
   indicators: unknown[];
   not_in_phase1: unknown[];
+  /** 各组旁路数据（股本、龙虎榜、分钟线、题材成分……）本机从哪天起有：`indicators` 动作的 `side` 原样 */
+  indicators_side: Record<string, unknown> | null;
+  buy_group_templates: BuyGroupTemplate[];
+  /** 收盘后旁路数据回补的情况（最近两趟：面板更新前、面板更新后） */
+  side: SideView;
   presets: (Preset & { last_run: RunSummary | null; run_count: number })[];
   presets_note: string;
   tactics: { id: string; enabled: boolean; from_preset: string | null; version: number; name: string; versions: Version[]; last_run: RunSummary | null; run_count: number }[];
@@ -101,11 +110,17 @@ export const MAX_TACTICS = 50;
 /** 同时最多几个回测进程（一个回测要把整段面板读进内存） */
 export const MAX_CONCURRENT_RUNS = 2;
 export const RUN_TIMEOUT_MS = 300_000;
+/** 用到分钟线的回测（盘中买点组、跌破分时均价、盘中风控）每个交易日多读一个分钟文件，比纯日线慢得多 */
+export const MINUTE_RUN_TIMEOUT_MS = 1_200_000;
 /** 删掉的战法、模式在回收区留多少天 */
 export const TRASH_DAYS = 30;
 /** 回测的时限和多久看一次「有没有人要取消」：测试里调小 */
-export const tacticsLimits = { runTimeoutMs: RUN_TIMEOUT_MS, cancelCheckMs: 400 };
+export const tacticsLimits = { runTimeoutMs: RUN_TIMEOUT_MS, minuteRunTimeoutMs: MINUTE_RUN_TIMEOUT_MS, cancelCheckMs: 400, jobWaitMs: 240_000 };
 const PANEL_UPDATE_TIMEOUT_MS = 600_000;
+/** 旁路回补：平时几分钟（题材成分约 5 分钟）；每 7 天一轮的股本全量约半小时 */
+const SIDE_TIMEOUT_MS = 3_000_000;
+/** 面板补到当天之后那一趟（不做股本全量）：一个交易日的分钟线一两分钟 */
+const SIDE_LIGHT_TIMEOUT_MS = 900_000;
 /** 定时任务自己有 5 分钟上限，留一点余量让 Python 先于它收尾 */
 const PANEL_JOB_TIMEOUT_MS = 280_000;
 export const QUICK_TIMEOUT_MS = 30_000;
@@ -137,14 +152,15 @@ function shapeReply(raw: unknown): PyReply | null {
 }
 
 /**
- * 起 `python -m backtest.tactics.cli`：stdin 一份 JSON，stdout 一份 JSON。
- * 起不来、超时、被取消、退出码非 0、输出不是 JSON —— 都回 `{ok:false, error}` 并带原因，不抛、更不当成功。
+ * 起一个 Python 模块（`python -m <module> <args>`）：stdin 一份 JSON（可以没有），stdout 一份 JSON。
+ * 起不来、超时、被取消、输出不是 JSON —— 都回 `{ok:false, error}` 并带原因，不抛、更不当成功。
+ * 退出码非 0 而 stdout 是一份合规的「不成立」回复（回补入口被别的进程占着时就是这样）时照那份回复给。
  * 用 `close` 而不是 `exit`：`exit` 时 stdout 可能还没读完，会拿到截断的 JSON。
  */
-function spawnPython(ctx: PyCtx, request: Record<string, unknown>, opts: PyOpts): Promise<PyReply> {
+function spawnModule(ctx: PyCtx, module: string, args: string[], stdin: string | null, opts: PyOpts): Promise<PyReply> {
   return new Promise((resolve) => {
     if (opts.signal?.aborted) { resolve({ ok: false, error: "已取消" }); return; }
-    const child = spawn(ctx.python, ["-m", "backtest.tactics.cli"], {
+    const child = spawn(ctx.python, ["-m", module, ...args], {
       cwd: ctx.repoRoot,
       // 取数那套最小环境（不带任何模型密钥）；数据根显式交过去，Python 才读得到同一份面板
       env: fetchEnv({ VRA_DATA_ROOT: path.resolve(ctx.dataRoot) }),
@@ -173,29 +189,42 @@ function spawnPython(ctx: PyCtx, request: Record<string, unknown>, opts: PyOpts)
       resolve(reply);
     };
     child.stdin.on("error", () => undefined);   // 子进程没读完就退了：交给退出码去报
-    child.stdin.end(JSON.stringify(request));
+    child.stdin.end(stdin ?? "");
     child.stdout.on("data", (chunk: Buffer) => { outLen += chunk.length; if (outLen > PY_MAX_BUFFER) stop("overflow"); else out.push(chunk); });
-    child.stderr.on("data", (chunk: Buffer) => { if (err.length < 64) err.push(chunk); });
+    // 回补会往 stderr 写很多进度：只留最后一段，报错时带上
+    child.stderr.on("data", (chunk: Buffer) => { err.push(chunk); if (err.length > 32) err.shift(); });
     child.on("error", (e) => done({ ok: false, error: `Python 没起来：${redact(e.message, 200)}` }));
     child.on("close", (code) => {
       if (stopped === "timeout") return done({ ok: false, error: `超过 ${Math.round(opts.timeoutMs / 1000)} 秒没跑完，已停止` });
       if (stopped === "cancelled") return done({ ok: false, error: "已取消" });
       if (stopped === "overflow") return done({ ok: false, error: "输出太大，已停止" });
       const text = Buffer.concat(out).toString("utf8");
+      let parsed: unknown;
+      let shaped: PyReply | null = null;
+      try { parsed = JSON.parse(text); shaped = shapeReply(parsed); } catch { parsed = undefined; }
       if (code !== 0) {
+        if (shaped && !shaped.ok) return done(shaped);
         const tail = Buffer.concat(err).toString("utf8").trim().split("\n").slice(-2).join(" / ");
         return done({ ok: false, error: `进程退出码 ${code}：${redact(tail, 200) || "没有报错信息"}` });
       }
-      let parsed: unknown;
-      try { parsed = JSON.parse(text); }
-      catch { return done({ ok: false, error: `输出不是 JSON：${redact(text.slice(0, 200), 200)}` }); }
-      done(shapeReply(parsed) ?? { ok: false, error: `输出的形状不对：${redact(text.slice(0, 200), 200)}` });
+      if (parsed === undefined) return done({ ok: false, error: `输出不是 JSON：${redact(text.slice(0, 200), 200)}` });
+      done(shaped ?? { ok: false, error: `输出的形状不对：${redact(text.slice(0, 200), 200)}` });
     });
   });
 }
 
+/** `python -m backtest.tactics.cli`：请求从 stdin 进 */
+const spawnPython = (ctx: PyCtx, request: Record<string, unknown>, opts: PyOpts): Promise<PyReply> =>
+  spawnModule(ctx, "backtest.tactics.cli", [], JSON.stringify(request), opts);
+/** `python -m backtest.tactics.sources.backfill <args>`：旁路数据回补（联网，慢），不走 cli 的动作表 */
+const spawnBackfill = (ctx: PyCtx, args: string[], opts: PyOpts): Promise<PyReply> =>
+  spawnModule(ctx, "backtest.tactics.sources.backfill", args, null, opts);
+
 /** Python 调用是可替换的依赖：测试里换成替身，不真起进程 */
-export const tacticsDeps: { python(ctx: PyCtx, request: Record<string, unknown>, opts: PyOpts): Promise<PyReply> } = { python: spawnPython };
+export const tacticsDeps: {
+  python(ctx: PyCtx, request: Record<string, unknown>, opts: PyOpts): Promise<PyReply>;
+  backfill(ctx: PyCtx, args: string[], opts: PyOpts): Promise<PyReply>;
+} = { python: spawnPython, backfill: spawnBackfill };
 
 /** 替身抛异常、回了认不出的东西，也收成 `{ok:false, error}` */
 export async function py(ctx: PyCtx, request: Record<string, unknown>, opts: PyOpts): Promise<PyReply> {
@@ -227,6 +256,9 @@ const cancelFile = (ctx: ServiceContext, key: string, runId: string) => safePath
 /** 补面板同时只有一个：页面点的（本机 API 进程）和收盘后的定时任务（后台进程）互相看得到 */
 const panelLock = (ctx: ServiceContext) => safePath(ctx, "tactics", "panel-update.owner");
 const panelStateFile = (ctx: ServiceContext) => safePath(ctx, "tactics", "panel-update.json");
+/** 旁路回补同时只有一趟：定时任务（后台进程）和页面点的面板更新（本机 API 进程）互相看得到 */
+const sideLock = (ctx: ServiceContext) => safePath(ctx, "tactics", "side-backfill.owner");
+const sideStateFile = (ctx: ServiceContext) => safePath(ctx, "tactics", "side-backfill.json");
 
 const TACTIC_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PRESET_ID_RE = /^[a-z][a-z0-9_]{0,39}$/;
@@ -275,11 +307,15 @@ function settled<T extends RunSummary>(ctx: ServiceContext, run: T): T {
 
 // ---------------------------------------------------------------- 视图
 
-export async function loadPresets(ctx: ServiceContext, signal?: AbortSignal): Promise<{ presets: Preset[]; note: string } | { error: string }> {
+export async function loadPresets(ctx: ServiceContext, signal?: AbortSignal): Promise<{ presets: Preset[]; note: string; templates: BuyGroupTemplate[] } | { error: string }> {
   const r = await py(ctx, { action: "presets" }, { timeoutMs: QUICK_TIMEOUT_MS, signal });
   if (!r.ok) return { error: why(r) };
   const list = Array.isArray(r.result.presets) ? (r.result.presets as Preset[]) : [];
-  return { presets: list.filter((p) => p && typeof p.id === "string" && PRESET_ID_RE.test(p.id)), note: typeof r.result.note === "string" ? r.result.note : "" };
+  const templates = Array.isArray(r.result.buy_group_templates) ? (r.result.buy_group_templates as BuyGroupTemplate[]) : [];
+  return {
+    presets: list.filter((p) => p && typeof p.id === "string" && PRESET_ID_RE.test(p.id)), note: typeof r.result.note === "string" ? r.result.note : "",
+    templates: templates.filter((t) => t && typeof t.id === "string" && PRESET_ID_RE.test(t.id) && t.group && typeof t.group === "object"),
+  };
 }
 
 function panelUpdateState(ctx: ServiceContext): { last_at: string | null; error: string | null; refused: { reason: string; remedy: string } | null } {
@@ -361,6 +397,9 @@ export async function tacticsView(ctx: ServiceContext, _query: Record<string, st
   return {
     indicators: ind.ok && Array.isArray(ind.result.indicators) ? ind.result.indicators : [],
     not_in_phase1: ind.ok && Array.isArray(ind.result.not_in_phase1) ? ind.result.not_in_phase1 : [],
+    indicators_side: ind.ok && ind.result.side && typeof ind.result.side === "object" && !Array.isArray(ind.result.side) ? (ind.result.side as Record<string, unknown>) : null,
+    buy_group_templates: "error" in pre ? [] : pre.templates,
+    side: sideView(ctx),
     presets: "error" in pre ? [] : pre.presets.map((p) => { const runs = runsOf(`preset-${p.id}`); return { ...p, last_run: runs.at(-1) ?? null, run_count: runs.length }; }),
     presets_note: "error" in pre ? "" : pre.note,
     tactics: store.tactics.map((t) => {
@@ -532,6 +571,17 @@ export function checkSettings(raw: unknown): RunSettings {
   };
 }
 
+/** 这条战法的回测要不要读分钟线：挂了盘中买点组，或卖点里有「跌破分时均价」 */
+export function usesMinute(tactic: unknown): boolean {
+  if (!tactic || typeof tactic !== "object") return false;
+  const t = tactic as { buy_groups?: unknown; exits?: unknown; fill?: { at?: unknown } };
+  if (Array.isArray(t.buy_groups) && t.buy_groups.length > 0) return true;
+  if (t.fill && typeof t.fill === "object" && t.fill.at === "intraday") return true;
+  return Array.isArray(t.exits) && t.exits.some((e) => !!e && typeof e === "object" && (e as { type?: unknown }).type === "below_vwap");
+}
+/** 回测的时限：读分钟线的放宽（契约第 13 节） */
+export const runTimeoutFor = (tactic: unknown): number => (usesMinute(tactic) ? Math.max(tacticsLimits.runTimeoutMs, tacticsLimits.minuteRunTimeoutMs) : tacticsLimits.runTimeoutMs);
+
 export function newRunId(now: Date): string {
   // 按北京时间起名，和页面上看到的回测时间对得上
   const sh = new Date(now.getTime() + 8 * 3600_000);
@@ -673,7 +723,7 @@ async function startRun(ctx: ServiceContext, body: Record<string, unknown>, sign
     let finished: StoredRun;
     try {
       const { range, ...costs } = settings;
-      const reply = await py(ctx, { action: "run", tactic, range, ...costs }, { timeoutMs: tacticsLimits.runTimeoutMs, signal: cancel.signal });
+      const reply = await py(ctx, { action: "run", tactic, range, ...costs }, { timeoutMs: runTimeoutFor(tactic), signal: cancel.signal });
       // 点了取消：不管 Python 停在哪一步，这次都记成「已取消」，不留统计和报告
       finished = cancel.signal.aborted ? { ...base, status: "cancelled", finished_at: new Date().toISOString() } : finishRun(base, reply, new Date().toISOString());
     } catch (e) {
@@ -782,6 +832,155 @@ function runsOfTarget(ctx: ServiceContext, body: Record<string, unknown>): { run
   return { runs: (readStore(ctx).runs[key] ?? []).map((r) => settled(ctx, r)).reverse() };
 }
 
+// ---------------------------------------------------------------- 旁路数据回补
+
+/** 一趟旁路回补的结果。`phase`：pre = 面板更新之前那一趟；post = 面板补到某天之后接着跑的那一趟（不做股本全量） */
+export interface SideRun {
+  phase: "pre" | "post";
+  /** pre：哪一天跑的（上海时区）；post：面板补到了哪一天 */
+  day: string;
+  started_at: string; finished_at: string | null;
+  /** null = 还在跑；进程没了而没写完的，读出来按「中途停了」算 */
+  ok: boolean | null;
+  /** 没补成的（哪一类、为什么）：有一条这一趟就算没成，下次再跑会接着来 */
+  problems: string[];
+  /** 补了什么、还差什么（比如当天的龙虎榜还没发布） */
+  notes: string[];
+  /** 这一趟让面板从哪天起重算了；没有重算是 null */
+  rederived_since: string | null;
+}
+export interface SideView { running: boolean; pre: SideRun | null; post: SideRun | null }
+interface SideStateFile { pre: SideRun | null; post: SideRun | null; rederived: { at: string; since: string }[] }
+
+function readSideState(ctx: ServiceContext): SideStateFile {
+  try {
+    const raw = JSON.parse(fs.readFileSync(sideStateFile(ctx), "utf8")) as Partial<SideStateFile>;
+    const run = (v: unknown): SideRun | null => (v && typeof v === "object" && typeof (v as SideRun).day === "string" ? (v as SideRun) : null);
+    return { pre: run(raw.pre), post: run(raw.post), rederived: Array.isArray(raw.rederived) ? raw.rederived.filter((e) => e && typeof e.at === "string" && typeof e.since === "string") : [] };
+  } catch { return { pre: null, post: null, rederived: [] }; }
+}
+
+const SIDE_INTERRUPTED = "回补中途停了（服务重启或进程被结束），下次接着来";
+/** 写着「在跑」而回补锁没人拿着：跑它的进程已经没了，照实当成没补成（只在读时换，不落盘） */
+const sideSettled = (run: SideRun | null, running: boolean): SideRun | null =>
+  run && run.ok === null && !running ? { ...run, ok: false, problems: [SIDE_INTERRUPTED] } : run;
+
+export function sideRunning(ctx: ServiceContext): boolean { return ownershipHeld(sideLock(ctx)); }
+export function sideView(ctx: ServiceContext): SideView {
+  const st = readSideState(ctx);
+  const running = sideRunning(ctx);
+  return { running, pre: sideSettled(st.pre, running), post: sideSettled(st.post, running) };
+}
+/** 旁路数据晚到、面板因此重算过的记录（账本据此判断自己是不是按旧数据记的） */
+export function panelRederives(ctx: ServiceContext): { at: string; since: string }[] { return readSideState(ctx).rederived; }
+
+const SIDE_LABEL: Record<string, string> = { calendar: "交易日历", themes: "题材成分", lhb: "龙虎榜", minute: "分钟线", capital: "股本与分红", panel: "面板重算" };
+const objOf = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+
+/** `backfill daily` 的返回（契约第 12 节）→ 没补成的、补了什么、面板从哪天起重算 */
+export function summarizeSide(result: Record<string, unknown>): Pick<SideRun, "problems" | "notes" | "rederived_since"> {
+  const problems: string[] = [];
+  const notes: string[] = [];
+  for (const key of Object.keys(SIDE_LABEL)) {
+    const part = objOf(result[key]);
+    if (typeof part.error === "string" && part.error) problems.push(redact(`${SIDE_LABEL[key]}：${part.error}`, 240));
+    const stopped = objOf(part.stopped);
+    if (typeof stopped.date === "string") problems.push(redact(`${SIDE_LABEL[key]}停在 ${stopped.date}：${String(stopped.reason ?? "")}`, 240));
+  }
+  const lhb = objOf(result.lhb), minute = objOf(result.minute), cap = objOf(result.capital), panel = objOf(result.panel);
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  if (n(lhb.fetched)) notes.push(`龙虎榜补了 ${n(lhb.fetched)} 天`);
+  const pending = Array.isArray(lhb.pending) ? lhb.pending.filter((d): d is string => typeof d === "string") : [];
+  if (pending.length) notes.push(`${pending.join("、")} 的龙虎榜还没发布，下一趟再取；用到龙虎榜的条件这一天先按缺数据算`);
+  if (n(minute.fetched)) notes.push(`分钟线补了 ${n(minute.fetched)} 天`);
+  if (n(minute.left)) notes.push(`分钟线还差 ${n(minute.left)} 天，下一趟接着补`);
+  if (n(cap.failed)) problems.push(`股本有 ${n(cap.failed)} 只没取到`);
+  if (n(cap.fetched)) notes.push(`股本重取 ${n(cap.fetched)} 只（新股 ${n(cap.new)}、除权除息 ${n(cap.ex)}、每周全量 ${n(cap.full)}）`);
+  const since = typeof panel.rederived_since === "string" ? panel.rederived_since : null;
+  if (since) notes.push(`面板从 ${since} 起重算过`);
+  return { problems, notes, rederived_since: since };
+}
+
+const sideJobs = new Map<string, Promise<SideRun>>();
+/** 等本进程里后台的旁路回补收尾（测试用） */
+export async function tacticsSideIdle(): Promise<void> {
+  while (sideJobs.size) await Promise.allSettled([...sideJobs.values()]);
+}
+
+/**
+ * 起一趟旁路回补（后台跑，不跟着调用方的取消信号走：一趟可能比定时任务的 5 分钟上限长）。
+ * 本进程已经有一趟在跑就返回那一趟；别的进程在跑返回 null。结果写进 `side-backfill.json`。
+ */
+export function startSideBackfill(ctx: ServiceContext, phase: "pre" | "post", day: string): Promise<SideRun> | null {
+  const key = path.resolve(ctx.dataRoot);
+  const have = sideJobs.get(key);
+  if (have) return have;
+  const release = tryAcquireOwnershipIn(sideLock(ctx));
+  if (!release) return null;
+  const base: SideRun = { phase, day, started_at: new Date().toISOString(), finished_at: null, ok: null, problems: [], notes: [], rederived_since: null };
+  const save = (run: SideRun) => {
+    const st = readSideState(ctx);
+    const rederived = run.rederived_since && run.finished_at ? [...st.rederived, { at: run.finished_at, since: run.rederived_since }].slice(-30) : st.rederived;
+    writeJson(sideStateFile(ctx), { ...st, [phase]: run, rederived });
+  };
+  const job = (async (): Promise<SideRun> => {
+    let done: SideRun;
+    try {
+      save(base);
+      const r = await tacticsDeps.backfill(ctx, phase === "post" ? ["daily", "--light"] : ["daily"], { timeoutMs: phase === "post" ? SIDE_LIGHT_TIMEOUT_MS : SIDE_TIMEOUT_MS });
+      const reply = shapeReply(r) ?? { ok: false as const, error: "输出的形状不对" };
+      done = reply.ok
+        ? (() => { const sum = summarizeSide(reply.result); return { ...base, finished_at: new Date().toISOString(), ok: sum.problems.length === 0, ...sum }; })()
+        : { ...base, finished_at: new Date().toISOString(), ok: false, problems: [why(reply)] };
+    } catch (e) {
+      done = { ...base, finished_at: new Date().toISOString(), ok: false, problems: [e instanceof Error ? redact(e.message, 200) : "旁路回补没跑成"] };
+    }
+    try { save(done); } catch { /* 状态没记上：锁一放，这一趟读出来是「中途停了」，下次会重跑 */ }
+    return done;
+  })().finally(() => { release(); sideJobs.delete(key); });
+  sideJobs.set(key, job);
+  return job;
+}
+
+/** 等一趟回补，最多等 ms；到点还没完返回 "running"（回补照样在后台接着跑） */
+async function waitSide(job: Promise<SideRun>, ms: number, signal?: AbortSignal): Promise<SideRun | "running"> {
+  let timer: NodeJS.Timeout | undefined;
+  let onAbort: (() => void) | undefined;
+  const late = new Promise<"running">((resolve) => {
+    timer = setTimeout(() => resolve("running"), Math.max(0, ms));
+    timer.unref();
+    onAbort = () => resolve("running");
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+  try { return await Promise.race([job, late]); }
+  finally { if (timer) clearTimeout(timer); if (onAbort) signal?.removeEventListener("abort", onAbort); }
+}
+
+const minutesSince = (iso: string): number => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
+const STILL = (what: string, run: SideRun | null): string => `${what}还在补${run ? `（已经 ${minutesSince(run.started_at)} 分钟）` : ""}`;
+
+/**
+ * 定时任务「战法旁路数据回补」：交易日收盘后、面板更新之前跑。落今天的题材成分快照、刷新交易日历，
+ * 顺带补上前一天晚到的龙虎榜、分钟线，每 7 天一轮股本全量。不推送消息。
+ * 一趟比任务上限长时抛「还在补」，定时机制隔 10 分钟再来看；有一类没补成就抛出原因，重试时接着来（各类都是断点续传）。
+ */
+export async function tacticsSideJob(j: Pick<JobContext, "ctx" | "signal"> & { day?: string; manual?: boolean }): Promise<JobResult> {
+  const status = await py(j.ctx, { action: "panel_status" }, { timeoutMs: QUICK_TIMEOUT_MS, signal: j.signal });
+  if (j.signal.aborted) throw new Error("已取消");
+  if (!status.ok) throw new Error(`面板状态没读到：${why(status)}`);
+  if (status.result.empty === true) return { messages: [], note: "面板还是空的，旁路数据要等面板有了行情才知道补哪些" };
+  const day = j.day ?? new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+  const view = sideView(j.ctx);
+  // 今天这一趟已经补成了（重试或手动再点）：不重复跑
+  if (!j.manual && !view.running && view.pre?.day === day && view.pre.ok === true) return { messages: [], note: view.pre.notes.join("；") || "旁路数据今天已经补过" };
+  const job = startSideBackfill(j.ctx, "pre", day);
+  if (!job) throw new Error(`${STILL("另一个进程的旁路数据", view.pre ?? view.post)}，等它结束`);
+  const out = await waitSide(job, tacticsLimits.jobWaitMs, j.signal);
+  if (out === "running") throw new Error(`${STILL("旁路数据", sideView(j.ctx).pre)}，后台接着补，补完面板再更新`);
+  if (!out.ok) throw new Error(`旁路数据没补全：${out.problems.join("；")}`);
+  return { messages: [], note: out.notes.join("；") || "旁路数据已是最新" };
+}
+
 // ---------------------------------------------------------------- 面板更新
 
 interface PanelOutcome { ok: boolean; note: string; error: string | null; refused?: { reason: string; remedy: string } | null; last?: string | null }
@@ -812,12 +1011,31 @@ async function runPanelUpdate(ctx: ServiceContext, opts: PyOpts): Promise<PanelO
   return out;
 }
 
-/** 页面点的「更新面板」：后台跑，立即返回。已经在更新就什么都不做 */
+/**
+ * 面板补到 `last` 之后接着跑的那一趟旁路回补：这一天的龙虎榜、分钟线、除权股票的股本，面板里有了这一天才取得到；
+ * 取完由 Python 让面板把这一天重算。这一天已经补成过就不再跑。
+ * 返回 `{done: true, note}`，或 `{done: false, reason}`（还在跑 / 没补全）。
+ */
+async function sideAfterPanel(ctx: ServiceContext, last: string, waitMs: number, signal?: AbortSignal): Promise<{ done: true; note: string } | { done: false; reason: string }> {
+  const view = sideView(ctx);
+  if (!view.running && view.post?.day === last && view.post.ok === true) return { done: true, note: view.post.notes.join("；") };
+  const job = startSideBackfill(ctx, "post", last);
+  if (!job) return { done: false, reason: `${STILL("另一个进程的旁路数据", view.post ?? view.pre)}，等它结束` };
+  const out = await waitSide(job, waitMs, signal);
+  if (out === "running") return { done: false, reason: `${STILL(`${last} 的分钟线、龙虎榜`, sideView(ctx).post)}，后台接着补` };
+  if (!out.ok) return { done: false, reason: `${last} 的旁路数据没补全：${out.problems.join("；")}` };
+  return { done: true, note: out.notes.join("；") };
+}
+
+/** 页面点的「更新面板」：后台跑，立即返回。已经在更新就什么都不做。面板补完接着补那一天的旁路数据 */
 function startPanelUpdate(ctx: ServiceContext): void {
   const release = tryAcquireOwnershipIn(panelLock(ctx));
   if (!release) return;
   const id = `panel-${crypto.randomBytes(3).toString("hex")}`;
-  const job = runPanelUpdate(ctx, { timeoutMs: PANEL_UPDATE_TIMEOUT_MS }).then(() => undefined, () => undefined).finally(() => { release(); panelJobs.delete(id); });
+  const job = (async () => {
+    const out = await runPanelUpdate(ctx, { timeoutMs: PANEL_UPDATE_TIMEOUT_MS });
+    if (out.ok && out.last) await sideAfterPanel(ctx, out.last, SIDE_LIGHT_TIMEOUT_MS + 60_000);
+  })().then(() => undefined, () => undefined).finally(() => { release(); panelJobs.delete(id); });
   panelJobs.set(id, job);
 }
 const panelJobs = new Map<string, Promise<void>>();
@@ -830,6 +1048,7 @@ async function panelUpdateAction(ctx: ServiceContext, signal: AbortSignal) {
   const status = await py(ctx, { action: "panel_status" }, { timeoutMs: QUICK_TIMEOUT_MS, signal });
   const busy = status.ok ? panelUpdating(ctx, status.result) : null;
   if (busy) return { ok: true as const, refused: { reason: `${busy.text}，等它结束再更新`, remedy: "面板一次只能有一个任务在写；等它结束后再点一次" }, view: await tacticsView(ctx, {}, signal) };
+  if (sideRunning(ctx)) return { ok: true as const, refused: { reason: "旁路数据（题材成分、龙虎榜、分钟线）正在回补，等它结束再更新面板", remedy: "回补完会自己让面板重算；过几分钟再点一次" }, view: await tacticsView(ctx, {}, signal) };
   startPanelUpdate(ctx);
   return { ok: true as const, refused: null, view: await tacticsView(ctx, {}, signal) };
 }
@@ -839,15 +1058,18 @@ export async function tacticsPanelIdle(): Promise<void> {
 }
 
 /**
- * 定时任务「战法面板更新」：交易日收盘后把面板补到当天。不推送消息。
+ * 定时任务「战法面板更新」：交易日收盘后把面板补到当天，再补当天的龙虎榜、分钟线和除权股票的股本。不推送消息。
  * 没补成就抛错（定时机制会记下原因、隔 10 分钟再试）；面板还是空的不算错 —— 不知道从哪天补起，只说明一句。
+ * 旁路数据那一趟还在跑（前一个任务没补完，或这一趟比任务上限长）也抛出去，重试时接着看，不重复起。
  */
 export async function tacticsPanelJob(j: Pick<JobContext, "ctx" | "signal"> & { day?: string }): Promise<JobResult> {
+  const began = Date.now();
   const status = await py(j.ctx, { action: "panel_status" }, { timeoutMs: QUICK_TIMEOUT_MS, signal: j.signal });
   if (j.signal.aborted) throw new Error("已取消");
   if (!status.ok) throw new Error(`面板状态没读到：${why(status)}`);
   try { sweepTacticTrash(j.ctx); tacticsModeHooks.sweep?.(j.ctx); } catch { /* 回收区没清成不挡补面板 */ }
   if (status.result.empty === true) return { messages: [], note: "面板还是空的，先回补一段历史（python -m backtest.tactics.panel build），之后每天收盘后自动接着补" };
+  if (sideRunning(j.ctx)) { const v = sideView(j.ctx); throw new Error(`${STILL("旁路数据", v.pre?.ok === null ? v.pre : v.post)}，面板等它补完再更新`); }
   const release = tryAcquireOwnershipIn(panelLock(j.ctx));
   if (!release) return { messages: [], note: "面板正在更新（页面上点的），这次不重复跑" };
   try {
@@ -856,8 +1078,39 @@ export async function tacticsPanelJob(j: Pick<JobContext, "ctx" | "signal"> & { 
     // 定时任务只在交易日跑：补完面板还没到今天，就是今天的盘后包还没发布。抛出去让 Core 隔 10 分钟再试，
     // 试够次数仍没有就算了，第二天的更新会一起补上
     if (j.day && out.last && out.last < j.day) throw new Error(`今天（${j.day}）的盘后包还没发布，面板只到 ${out.last}`);
-    return { messages: [], note: out.note };
+    if (!out.last) return { messages: [], note: out.note };
+    const side = await sideAfterPanel(j.ctx, out.last, Math.max(5_000, tacticsLimits.jobWaitMs - (Date.now() - began)), j.signal);
+    if (!side.done) throw new Error(`${out.note}；${side.reason}`);
+    return { messages: [], note: [out.note, side.note].filter(Boolean).join("；") };
   } finally { release(); }
+}
+
+// ---------------------------------------------------------------- 开仓读数与旁路数据状态
+
+/**
+ * 开仓管理读数（契约第 9 节）：按固定公式把某天收盘后的大盘读数折成情绪指数、多空日、开仓打分和风险档。
+ * 页面只给日期和配置；`readings`（盘中定格的读数）这里不收 —— 没有哪个页面入口会交它，放着就是一个能塞任意数字的口子。
+ */
+async function openGateAction(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal) {
+  const request: Record<string, unknown> = { action: "open_gate" };
+  if (body.date !== undefined && body.date !== null) {
+    if (typeof body.date !== "string" || !DAY_RE.test(body.date) || Number.isNaN(Date.parse(body.date))) fail("日期要写成 YYYY-MM-DD");
+    request.date = body.date;
+  }
+  if (body.config !== undefined && body.config !== null) {
+    if (typeof body.config !== "object" || Array.isArray(body.config)) fail("开仓判定配置无效");
+    request.config = body.config;
+  }
+  const r = await py(ctx, request, { timeoutMs: QUICK_TIMEOUT_MS, signal });
+  if (!r.ok) return "refused" in r ? { ok: false as const, refused: r.refused } : fail(`开仓读数没算成：${r.error}`, "tactics_unavailable");
+  return { ok: true as const, gate: r.result };
+}
+
+/** 旁路数据回补到哪了（契约第 12 节的 `side_status` 原样），加上本服务最近两趟回补的情况 */
+async function sideStatusAction(ctx: ServiceContext, signal: AbortSignal) {
+  const r = await py(ctx, { action: "side_status" }, { timeoutMs: QUICK_TIMEOUT_MS, signal });
+  if (!r.ok) fail(`旁路数据状态没读到：${why(r)}`, "tactics_unavailable");
+  return { ok: true as const, status: r.result, side: sideView(ctx) };
 }
 
 // ---------------------------------------------------------------- 动作入口
@@ -879,6 +1132,8 @@ export async function tacticsAction(ctx: ServiceContext, body: Record<string, un
     case "run_csv": return runCsv(ctx, body);
     case "runs": return runsOfTarget(ctx, body);
     case "panel_update": return panelUpdateAction(ctx, signal);
+    case "open_gate": return openGateAction(ctx, body, signal);
+    case "side_status": return sideStatusAction(ctx, signal);
     default:
       if (typeof body.action === "string" && body.action.startsWith("mode_") && tacticsModeHooks.act) return tacticsModeHooks.act(ctx, body, signal);
       return fail("不支持的战法操作");

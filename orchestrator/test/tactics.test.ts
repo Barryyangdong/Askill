@@ -7,8 +7,9 @@ import { fileURLToPath } from "node:url";
 import "../src/finance/register.ts";
 import { spawn, spawnSync } from "node:child_process";
 import {
-  tacticsAction, tacticsView, tacticsDeps, tacticsIdle, tacticsPanelIdle, tacticsPanelJob, checkSettings, sweepTacticTrash, tacticsLimits,
-  MAX_RUNS_PER_TACTIC, TRASH_DAYS, type PyReply, type RunRecord, type RunSummary, type TacticsView,
+  tacticsAction, tacticsView, tacticsDeps, tacticsIdle, tacticsPanelIdle, tacticsPanelJob, tacticsSideIdle, tacticsSideJob, checkSettings, sweepTacticTrash, tacticsLimits,
+  runTimeoutFor, summarizeSide, usesMinute, panelRederives,
+  MAX_RUNS_PER_TACTIC, MINUTE_RUN_TIMEOUT_MS, RUN_TIMEOUT_MS, TRASH_DAYS, type PyReply, type RunRecord, type RunSummary, type TacticsView,
 } from "../src/finance/tactics.ts";
 import { csvField, digestOf, modeSampleSpec, pageSamples, parseQuery, samplesCsv, shortStatus, sortRows, tacticSampleSpec } from "../src/finance/tactic_samples.ts";
 import { ServiceError, ledgerKinds, listTools, runTool, type ServiceContext } from "../src/service.ts";
@@ -42,13 +43,28 @@ function fakePython(over: Record<string, Handler> = {}): Record<string, unknown>
   return calls;
 }
 
+/** `backfill daily` 一切顺利时的返回（契约第 12 节） */
+const SIDE_OK = {
+  calendar: { through: "2026-12-31" }, themes: { skipped: "今天已有快照" }, lhb: { fetched: 0, stopped: null, pending: [], days: 487 },
+  minute: { fetched: 0, stopped: null, left: 0, days: 487 }, capital: { fetched: 0, failed: 0, new: 0, ex: 0, full: 0, changed_ex: {} }, panel: { rederived_since: null },
+};
+/** 旁路回补的替身：记下每次的参数；不给 handler 就一切顺利 */
+function fakeBackfill(handler: (args: string[]) => PyReply | Promise<PyReply> = () => ({ ok: true, result: SIDE_OK })): string[][] {
+  const calls: string[][] = [];
+  tacticsDeps.backfill = async (_ctx, args) => { calls.push(args); return handler(args); };
+  return calls;
+}
+
 async function withRoot(fn: (ctx: ServiceContext, root: string) => Promise<void>): Promise<void> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "askill-tactics-"));
   const original = tacticsDeps.python;
+  const originalBackfill = tacticsDeps.backfill;
+  fakeBackfill();   // 默认不真去联网回补
   try { await fn({ dataRoot: root, repoRoot: REPO, python: "python3", node: process.execPath }, root); }
   finally {
-    await tacticsIdle(); await tacticsPanelIdle();
+    await tacticsIdle(); await tacticsPanelIdle(); await tacticsSideIdle();
     tacticsDeps.python = original;
+    tacticsDeps.backfill = originalBackfill;
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
@@ -339,9 +355,9 @@ test("样本明细在服务端筛选、排序、分页；CSV 一次生成；首�
   assert.equal(csv.filename, `首板试验_v1_${done.run_id}.csv`);
   assert.equal(csv.rows, 4);
   const lines = csv.csv.split("\r\n");
-  assert.equal(lines[0], "\uFEFF事件日,代码,名称,去向,买入日,买入价,卖出日,卖出价,卖出原因,收益%,超额%,浮动收益%,3 日档收益%,5 日档收益%");
-  assert.equal(lines[1], "2026-11-03,600001,甲,计入统计,2026-11-04,10,2026-11-06,11,到期,9.5,8,,9.5,还在持有");
-  assert.equal(lines[2], `2026-11-04,600002,"'=乙,""丙""",还在持有,2026-11-05,20,,,,,,-3.2,除权剔除,`, "公式开头加单引号，逗号和引号转义；还在持有的收益写在浮动那一列");
+  assert.equal(lines[0], "\uFEFF事件日,代码,名称,题材,去向,买入日,买入时间,触发的买点组,买入价,卖出日,卖出价,卖出原因,收益%,超额%,浮动收益%,3 日档收益%,5 日档收益%");
+  assert.equal(lines[1], "2026-11-03,600001,甲,,计入统计,2026-11-04,,,10,2026-11-06,11,到期,9.5,8,,9.5,还在持有");
+  assert.equal(lines[2], `2026-11-04,600002,"'=乙,""丙""",,还在持有,2026-11-05,,,20,,,,,,-3.2,除权剔除,`, "公式开头加单引号，逗号和引号转义；还在持有的收益写在浮动那一列");
   assert.equal(((await act(ctx, { action: "run_csv", run_id: done.run_id, filter: "counted" })) as { rows: number }).rows, 2);
 
   // 分页：页码超出范围落到最后一页
@@ -392,13 +408,15 @@ test("样本的排序、CSV 字段和模式报告那一套：纯函数", () => {
   assert.deepEqual(page.rows.map((r) => r.code), ["600002", "600003", "600001"], "还在持有的按浮动盈亏排");
   assert.deepEqual(page.counts, [{ key: "counted", label: "计入统计", count: 1 }, { key: "holding", label: "还在持有", count: 1 }, { key: "no_quota", label: "额度不足未买", count: 1 }]);
   const lines = samplesCsv(rep, modeSampleSpec, { filter: "all", sort: null }).csv.split("\r\n");
-  assert.equal(lines[1], "2026-11-03,600001,甲,二板,预设,额度不足未买（仓位上限）,,,,,,,,,,,,,,,");
-  assert.equal(lines[2], "2026-11-04,600002,乙,首板,v3,计入统计,,2026-11-05,10,100,1000,12.5,2026-11-07,11,到期,2,9.6,7,96,,");
-  assert.equal(lines[3], "2026-11-05,600003,丙,首板,v3,还在持有,,2026-11-06,,,,,,,,,,,,-4,-40");
+  assert.equal(lines[0], "\uFEFF事件日,代码,名称,题材,战法,战法版本,去向,战法内排名,买入日,买入时间,触发的买点组,买入价,股数,买入金额,买入佣金,仓位%,卖出日,卖出价,卖出股数,卖出佣金,卖出原因,持有天数,持有期现金分红,收益%,超额%,盈亏,浮动收益%,浮动盈亏");
+  const blank = (n: number) => Array.from({ length: n }, () => "");
+  assert.equal(lines[1], ["2026-11-03", "600001", "甲", "", "二板", "预设", "额度不足未买（仓位上限）", ...blank(21)].join(","));
+  assert.equal(lines[2], ["2026-11-04", "600002", "乙", "", "首板", "v3", "计入统计", "", "2026-11-05", "", "", 10, 100, 1000, "", 12.5, "2026-11-07", 11, "", "", "到期", 2, "", 9.6, 7, 96, "", ""].join(","));
+  assert.equal(lines[3], ["2026-11-05", "600003", "丙", "", "首板", "v3", "还在持有", "", "2026-11-06", ...blank(17), -4, -40].join(","));
   assert.throws(() => parseQuery({ sort: { key: "excess", dir: "asc" } }, modeSampleSpec), ServiceError, "模式报告没有超额这一列的排序");
   assert.doesNotThrow(() => parseQuery({ sort: { key: "excess", dir: "asc" } }, tacticSampleSpec));
   const digest = digestOf({ stats: { n: 1 }, capital: { initial: 1, final: 2, note: "长说明" }, curve: [1, 2, 3], samples: rows, strategies: [{ index: 0, name: "首板", n: 3, rejected_conditions: [1] }], monthly_equity: [{ month: "2026-11" }] }, "mode")!;
-  assert.deepEqual([digest.capital, digest.strategies, digest.monthly_equity, "curve" in digest, "samples" in digest], [{ initial: 1, final: 2 }, [{ index: 0, name: "首板", n: 3 }], [{ month: "2026-11" }], false, false]);
+  assert.deepEqual([digest.capital, digest.strategies, digest.monthly_equity, "curve" in digest, "samples" in digest], [{ initial: 1, final: 2, tracked: null }, [{ index: 0, name: "首板", n: 3 }], [{ month: "2026-11" }], false, false]);
   assert.equal(digestOf(null, "tactic"), null);
 });
 
@@ -706,4 +724,183 @@ test("真 Python 冒烟：首板预设能校验、能另存为我的战法", { s
   const run = await runOnce(ctx, { tactic_id: cloned.id });
   assert.equal(run.status, "refused");
   assert.ok(run.refused!.reason);
+}));
+
+test("盘中买点的样本：筛选项里有「买点没触发」「缺分钟数据」，CSV 带买入时间、触发的买点组和题材", () => {
+  const tactic = { buy_groups: [{ name: "竞价弱转强", items: [] }, { items: [] }] };
+  const rows = [
+    { event_date: "2026-06-05", code: "600516", name: "方大炭素", status: "counted", status_label: "计入统计", theme: "碳基半导体", buy_date: "2026-06-08", buy_price: 6.066, buy_time: 932, buy_group: 0, sell_date: "2026-06-09", sell_price: 5.774, exit_reason: "跌破分时均价", return_pct: -4.91, excess_pct: -6.19, holding: false, tiers: {} },
+    { event_date: "2026-06-08", code: "600001", name: "甲", status: "no_trigger", status_label: "盘中买点没有触发", theme: null, holding: false, tiers: {} },
+    { event_date: "2026-06-09", code: "600002", name: "乙", status: "no_minute", status_label: "缺分钟数据（买入日这只股票不在分钟池，或分钟线还没回补到那天）", theme: "机器人", holding: false, tiers: {} },
+    { event_date: "2026-06-10", code: "600003", name: "丙", status: "counted", status_label: "计入统计", theme: "芯片", buy_date: "2026-06-11", buy_price: 10, buy_time: 1015, buy_group: 1, holding: false, return_pct: 1, tiers: {} },
+  ];
+  const rep = { tactic, tiers: [], samples: rows };
+  assert.deepEqual(pageSamples(rep, tacticSampleSpec, parseQuery({}, tacticSampleSpec)).counts.map((c) => [c.key, c.count]), [["counted", 2], ["no_trigger", 1], ["no_minute", 1]]);
+  assert.deepEqual(pageSamples(rep, tacticSampleSpec, parseQuery({ filter: "no_minute" }, tacticSampleSpec)).rows.map((r) => r.code), ["600002"]);
+  assert.deepEqual(pageSamples(rep, tacticSampleSpec, parseQuery({ sort: { key: "buy_time", dir: "desc" } }, tacticSampleSpec)).rows.map((r) => r.code), ["600003", "600516", "600001", "600002"], "没有买入时间的排最后");
+  const lines = samplesCsv(rep, tacticSampleSpec, { filter: "all", sort: null }).csv.split("\r\n");
+  assert.equal(lines[1], "2026-06-05,600516,方大炭素,碳基半导体,计入统计,2026-06-08,09:32,第 1 组「竞价弱转强」,6.066,2026-06-09,5.774,跌破分时均价,-4.91,-6.19,");
+  assert.match(lines[4]!, /,芯片,计入统计,2026-06-11,10:15,第 2 组,10,/);
+  // 模式报告：买点组的名字取自那一笔所属战法；分红、佣金各一列
+  const mode = { mode: { strategies: [{ tactic }, { tactic: {} }] }, samples: [{ event_date: "2026-06-15", code: "002428", name: "云南锗业", strategy: 0, strategy_name: "弱转强（v1）", strategy_id: "t", strategy_version: 1, status: "counted", status_label: "计入统计", themes: ["有色金属概念", "锗"], buy_date: "2026-06-16", buy_time: 933, buy_group: 1, buy_price: 104.835, shares: 400, amount: 41944.79, buy_commission: 10.48, position_pct: 19.48, sell_date: "2026-06-17", sell_price: 97.452, shares_sold: 400, sell_commission: 9.75, exit_reason: "跌破分时均价", hold_days: 1, dividends: 133, return_pct: -7.14, excess_pct: -7.53, pnl: -2993.44, holding: false }] };
+  assert.equal(samplesCsv(mode, modeSampleSpec, { filter: "all", sort: null }).csv.split("\r\n")[1],
+    "2026-06-15,002428,云南锗业,有色金属概念、锗,弱转强（v1）,v1,计入统计,,2026-06-16,09:33,第 2 组,104.835,400,41944.79,10.48,19.48,2026-06-17,97.452,400,9.75,跌破分时均价,1,133,-7.14,-7.53,-2993.44,,");
+  const digest = digestOf({ capital: { initial: 1, final: 2, dividends: 184, tracked: { through: "2026-12-03", days: 3, pnl: 735.07, curve: [1, 2] } } }, "mode")!;
+  assert.deepEqual(digest.capital, { initial: 1, final: 2, dividends: 184, tracked: { through: "2026-12-03", days: 3, pnl: 735.07 } }, "区间后跟踪只带对账用的数，不带曲线");
+});
+
+test("读分钟线的回测时限放宽；纯日线的不变", () => {
+  assert.equal(usesMinute(AST), false);
+  assert.equal(usesMinute({ ...AST, buy_groups: [{ items: [{ ind: "rt_pct", op: ">=", value: 3 }] }] }), true);
+  assert.equal(usesMinute({ ...AST, buy_groups: [], exits: [{ type: "stop_loss", pct: 7 }] }), false);
+  assert.equal(usesMinute({ ...AST, exits: [{ type: "below_vwap", pct: 0, after: 935 }] }), true);
+  assert.equal(usesMinute({ ...AST, fill: { at: "intraday" } }), true);
+  assert.deepEqual([runTimeoutFor(AST), runTimeoutFor({ ...AST, exits: [{ type: "below_vwap" }] })], [RUN_TIMEOUT_MS, MINUTE_RUN_TIMEOUT_MS]);
+  assert.ok(MINUTE_RUN_TIMEOUT_MS >= 4 * RUN_TIMEOUT_MS);
+});
+
+test("视图带上盘中买点组模板、12 条预设的探索标记、各组旁路数据的起点；新字段原样交给 Python 校验", async () => withRoot(async (ctx) => {
+  const template = { id: "auction_weak_to_strong", name: "竞价弱转强", note: "示例参数，非推荐", description: "集合竞价高开", group: { name: "竞价弱转强", items: [{ ind: "auction_pct", op: "between", value: [1, 7] }] }, valid: true, text: "竞价涨幅 介于 1% 到 7%" };
+  const calls = fakePython({
+    indicators: () => ({ ok: true, result: { indicators: [{ id: "rt_pct", layer: "intraday", algo: false, effective_start: "2024-12-02" }], not_in_phase1: [{ label: "盘中封单金额", indicator: "i_seal_fund", reason: "没有历史挂单", tried: ["逐笔"] }], side: { minute: "2024-12-02", lhb: "2024-12-02" }, note: "" } }),
+    presets: () => ({ ok: true, result: { note: "示例参数，非推荐", presets: [{ id: "floor_to_ceiling", note: "示例", description: "地天板", tactic: { ...AST, name: "地天板" }, valid: true, rules_text: [], explore: true }], buy_group_templates: [template, { id: "Bad Id", group: {} }, { id: "no_group" }] } }),
+  });
+  const view = await tacticsView(ctx);
+  assert.deepEqual(view.buy_group_templates, [template], "认不出的模板不给页面");
+  assert.equal(view.presets[0]!.explore, true);
+  assert.deepEqual(view.indicators_side, { minute: "2024-12-02", lhb: "2024-12-02" });
+  assert.deepEqual(view.not_in_phase1, [{ label: "盘中封单金额", indicator: "i_seal_fund", reason: "没有历史挂单", tried: ["逐笔"] }]);
+  assert.deepEqual(view.side, { running: false, pre: null, post: null });
+  const tactic = { ...AST, buy_groups: [template.group], fill: { at: "intraday" }, exits: [{ type: "board_break", when: "watch", days: 2 }, { type: "below_vwap", pct: 1, after: 1000 }, { type: "theme_fade", drop: 2 }, { type: "custom", mode: "any", items: [{ ind: "hold_drawdown_pct", op: ">=", value: 8 }] }] };
+  const saved = await create(ctx, tactic);
+  assert.deepEqual(calls.find((c) => c.action === "validate")!.tactic, tactic, "盘中买点组和新卖点一个字段都不丢");
+  assert.deepEqual(saved.view.tactics[0]!.versions[0]!.tactic.buy_groups, [template.group]);
+}));
+
+test("开仓读数与旁路数据状态：只把日期和配置交给 Python，结果原样回；盘中读数这个口子不开", async () => withRoot(async (ctx) => {
+  const gate = { date: "2026-12-03", emotion: { index: 59.8, tier_label: "中性" }, long_short: { label: "中性日" }, score: { value: 61.6 }, risk: "mid", risk_label: "中", blocked: false, statement: "这是按固定公式把当日读数折算成的分数和档位，只描述已经发生的盘面，不构成投资建议，也不预测以后" };
+  const status = { capital: { codes: 5583 }, lhb: { days: 487, last: "2026-12-03", panel_days_missing: 0 }, minute: { days: 487, last: "2026-12-03", panel_days_missing: 0 }, themes: { snapshots: ["2026-12-04"] }, calendar: { through: "2026-12-31" } };
+  const calls = fakePython({ open_gate: () => ({ ok: true, result: gate }), side_status: () => ({ ok: true, result: status }) });
+  const config = { risk: { low_min: 70, high_max: 30 }, enforce: true };
+  assert.deepEqual(await act(ctx, { action: "open_gate", date: "2026-12-03", config, readings: { zt_count: 999 }, session: "early" }), { ok: true, gate });
+  assert.deepEqual(calls.at(-1), { action: "open_gate", date: "2026-12-03", config }, "页面带来的 readings / session 不往下传");
+  assert.deepEqual(await act(ctx, { action: "open_gate" }), { ok: true, gate });
+  assert.deepEqual(calls.at(-1), { action: "open_gate" });
+  await assert.rejects(act(ctx, { action: "open_gate", date: "12-03" }), code("bad_request"));
+  await assert.rejects(act(ctx, { action: "open_gate", config: [1] }), code("bad_request"));
+  fakePython({ open_gate: () => ({ ok: false, refused: { reason: "2026-12-05 不是面板里的交易日", remedy: "换一个交易日" } }) });
+  assert.deepEqual(await act(ctx, { action: "open_gate", date: "2026-12-05" }), { ok: false, refused: { reason: "2026-12-05 不是面板里的交易日", remedy: "换一个交易日" } });
+  fakePython({ open_gate: () => ({ ok: false, error: "炸了" }) });
+  await assert.rejects(act(ctx, { action: "open_gate" }), code("tactics_unavailable"));
+  fakePython({ side_status: () => ({ ok: true, result: status }) });
+  assert.deepEqual(await act(ctx, { action: "side_status" }), { ok: true, status, side: { running: false, pre: null, post: null } });
+}));
+
+test("旁路回补的结果怎么读：哪类没补成、补了什么、面板从哪天起重算", () => {
+  assert.deepEqual(summarizeSide(SIDE_OK), { problems: [], notes: [], rederived_since: null });
+  const out = summarizeSide({
+    calendar: { error: "ConnectionError: 连不上深交所" }, themes: { themes: 500 },
+    lhb: { fetched: 1, stopped: null, pending: ["2026-12-04"], days: 488 },
+    minute: { fetched: 1, stopped: { date: "2026-12-02", reason: "RuntimeError: 两成股票取不到" }, left: 2, days: 487 },
+    capital: { fetched: 55, failed: 2, new: 1, ex: 54, full: 0 }, panel: { rederived_since: "2026-12-03", last: "2026-12-04" },
+  });
+  assert.deepEqual(out.problems, ["交易日历：ConnectionError: 连不上深交所", "分钟线停在 2026-12-02：RuntimeError: 两成股票取不到", "股本有 2 只没取到"]);
+  assert.deepEqual(out.notes, ["龙虎榜补了 1 天", "2026-12-04 的龙虎榜还没发布，下一趟再取；用到龙虎榜的条件这一天先按缺数据算", "分钟线补了 1 天", "分钟线还差 2 天，下一趟接着补", "股本重取 55 只（新股 1、除权除息 54、每周全量 0）", "面板从 2026-12-03 起重算过"]);
+  assert.equal(out.rederived_since, "2026-12-03");
+});
+
+test("定时任务「旁路数据回补」：排在面板更新之前；补成写结果，当天不重复跑；没补全抛出原因、重试接着来；空面板不联网", async () => withRoot(async (ctx) => {
+  const job = FINANCE_SCHEDULE.jobs.find((j) => j.id === "tactics_side_backfill")!;
+  assert.deepEqual([job.at, job.defaultEnabled], ["16:05", true]);
+  assert.ok(job.at < FINANCE_SCHEDULE.jobs.find((j) => j.id === "tactics_panel_update")!.at, "排在战法面板更新之前（题材成分要先记在今天名下）");
+  assert.ok(job.at > "15:00", "收盘之后");
+  fakePython();
+  const j = { ctx, signal, day: "2026-12-04" };
+
+  // 有一类没补成：抛出是哪一类、为什么；状态里记着
+  let calls = fakeBackfill(() => ({ ok: true, result: { ...SIDE_OK, lhb: { fetched: 0, stopped: { date: "2026-12-03", reason: "RuntimeError: 东财龙虎榜 total 报表不可用" }, pending: [], days: 486 } } }));
+  await assert.rejects(tacticsSideJob(j), /旁路数据没补全：龙虎榜停在 2026-12-03：RuntimeError: 东财龙虎榜 total 报表不可用/);
+  assert.deepEqual(calls, [["daily"]], "面板更新之前那一趟允许做股本的每周全量");
+  let side = (await tacticsView(ctx)).side;
+  assert.deepEqual([side.running, side.pre!.day, side.pre!.ok, side.pre!.problems.length], [false, "2026-12-04", false, 1]);
+
+  // 重试：再跑一趟（各类都是断点续传），这次补成
+  calls = fakeBackfill(() => ({ ok: true, result: { ...SIDE_OK, lhb: { fetched: 1, stopped: null, pending: [], days: 487 }, panel: { rederived_since: "2026-12-03" } } }));
+  assert.deepEqual(await tacticsSideJob(j), { messages: [], note: "龙虎榜补了 1 天；面板从 2026-12-03 起重算过" });
+  assert.equal(calls.length, 1);
+  side = (await tacticsView(ctx)).side;
+  assert.deepEqual([side.pre!.ok, side.pre!.rederived_since], [true, "2026-12-03"]);
+  assert.deepEqual(panelRederives(ctx).map((e) => e.since), ["2026-12-03"], "面板因为晚到的数据重算过：记下来，账本据此判断要不要重算");
+
+  // 今天已经补成：定时重试不再跑；手动点才再跑一趟
+  assert.match((await tacticsSideJob(j)).note!, /龙虎榜补了 1 天/);
+  assert.equal(calls.length, 1);
+  await tacticsSideJob({ ...j, manual: true });
+  assert.equal(calls.length, 2);
+  // 第二天要重新跑
+  await tacticsSideJob({ ...j, day: "2026-12-07" });
+  assert.equal(calls.length, 3);
+
+  // 进程没跑成、被别的进程占着
+  fakeBackfill(() => ({ ok: false, refused: { reason: "另一个进程正在回补「minute」，等它结束再跑", remedy: "等它结束" } }));
+  await assert.rejects(tacticsSideJob({ ...j, day: "2026-12-08" }), /旁路数据没补全：另一个进程正在回补「minute」，等它结束再跑；等它结束/);
+  fakeBackfill(() => { throw new Error("spawn ENOENT"); });
+  await assert.rejects(tacticsSideJob({ ...j, day: "2026-12-08" }), /旁路数据没补全：spawn ENOENT/);
+
+  const none = fakeBackfill();
+  fakePython({ panel_status: () => ({ ok: true, result: { empty: true } }) });
+  assert.match((await tacticsSideJob({ ...j, day: "2026-12-09" })).note!, /面板还是空的/);
+  assert.equal(none.length, 0, "空面板不去联网");
+}));
+
+test("一趟回补比任务上限长：抛「还在补」，后台接着跑；重试时不重复起，补完照常给结果；这期间面板任务等它", async () => withRoot(async (ctx) => {
+  const wait = tacticsLimits.jobWaitMs;
+  tacticsLimits.jobWaitMs = 30;
+  try {
+    fakePython();
+    let finish!: (r: PyReply) => void;
+    const calls = fakeBackfill(() => new Promise<PyReply>((resolve) => { finish = resolve; }));
+    const j = { ctx, signal, day: "2026-12-04" };
+    await assert.rejects(tacticsSideJob(j), /旁路数据还在补（已经 0 分钟），后台接着补，补完面板再更新/);
+    assert.equal((await tacticsView(ctx)).side.running, true);
+    await assert.rejects(tacticsSideJob(j), /旁路数据还在补/);
+    assert.equal(calls.length, 1, "还在跑的那一趟不重复起");
+    await assert.rejects(tacticsPanelJob(j), /旁路数据还在补（已经 0 分钟），面板等它补完再更新/);
+    const refused = (await act(ctx, { action: "panel_update" })) as { refused: { reason: string } | null };
+    assert.match(refused.refused!.reason, /旁路数据（题材成分、龙虎榜、分钟线）正在回补/);
+    finish({ ok: true, result: { ...SIDE_OK, minute: { fetched: 1, stopped: null, left: 0, days: 487 } } });
+    await tacticsSideIdle();
+    assert.deepEqual(await tacticsSideJob(j), { messages: [], note: "分钟线补了 1 天" });
+    assert.equal(calls.length, 1);
+  } finally { tacticsLimits.jobWaitMs = wait; }
+}));
+
+test("面板补到当天后接着取当天的龙虎榜、分钟线（不做股本全量）；同一天补成过就不再取；没补全抛出等重试", async () => withRoot(async (ctx) => {
+  fakePython();
+  const j = { ctx, signal, day: "2026-12-03" };
+  let calls = fakeBackfill(() => ({ ok: true, result: { ...SIDE_OK, lhb: { fetched: 0, stopped: null, pending: ["2026-12-03"], days: 486 }, minute: { fetched: 1, stopped: null, left: 0, days: 487 }, panel: { rederived_since: "2026-12-03" } } }));
+  const done = await tacticsPanelJob(j);
+  assert.deepEqual(calls, [["daily", "--light"]]);
+  assert.equal(done.note, "面板已补到 2026-12-03，这次补了 1 天；2026-12-03 的龙虎榜还没发布，下一趟再取；用到龙虎榜的条件这一天先按缺数据算；分钟线补了 1 天；面板从 2026-12-03 起重算过");
+  const side = (await tacticsView(ctx)).side;
+  assert.deepEqual([side.post!.phase, side.post!.day, side.post!.ok], ["post", "2026-12-03", true]);
+  // 同一天重试（或手动再点）：这一天的旁路数据已经补成，不再取
+  await tacticsPanelJob(j);
+  assert.equal(calls.length, 1);
+
+  // 没补全：面板是补到了，但这次任务算没成，隔 10 分钟再来
+  calls = fakeBackfill(() => ({ ok: true, result: { ...SIDE_OK, minute: { fetched: 0, stopped: { date: "2026-12-04", reason: "RuntimeError: 通达信服务器都连不上" }, left: 1, days: 487 } } }));
+  fakePython({ panel_update: () => ({ ok: true, result: { fetched: ["2026-12-04"], stopped: null, status: { last: "2026-12-04", failed: {} } } }) });
+  await assert.rejects(tacticsPanelJob({ ...j, day: "2026-12-04" }), /面板已补到 2026-12-04，这次补了 1 天；2026-12-04 的旁路数据没补全：分钟线停在 2026-12-04：RuntimeError: 通达信服务器都连不上/);
+  calls = fakeBackfill();
+  assert.match((await tacticsPanelJob({ ...j, day: "2026-12-04" })).note!, /面板已补到 2026-12-04/);
+  assert.equal(calls.length, 1);
+
+  // 页面点的更新面板同样接着取
+  calls = fakeBackfill();
+  fakePython({ panel_update: () => ({ ok: true, result: { fetched: ["2026-12-07"], stopped: null, status: { last: "2026-12-07", failed: {} } } }) });
+  await act(ctx, { action: "panel_update" });
+  await tacticsPanelIdle(); await tacticsSideIdle();
+  assert.deepEqual(calls, [["daily", "--light"]]);
+  assert.equal((await tacticsView(ctx)).side.post!.day, "2026-12-07");
 }));

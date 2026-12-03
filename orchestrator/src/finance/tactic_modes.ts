@@ -15,14 +15,15 @@
  * 🔴 不登记成垂类工具（理由同 `tactics.ts`）：模型拿不到模式、账本、候选和持仓计划，也触发不了回测。
  */
 import fs from "node:fs";
+import path from "node:path";
 import crypto from "node:crypto";
 import { safePath, type ServiceContext } from "../service.ts";
 import { redact } from "../service_redact.ts";
 import { ownershipHeld, tryAcquireOwnershipIn, withOwnershipLock } from "../process_ownership.ts";
 import type { JobContext, JobResult } from "../notify.ts";
 import {
-  DAY_RE, QUICK_TIMEOUT_MS, SLOTS_FULL, TRASH_DAYS, acquireRunSlot, checkSettings, fail, inFlight, newRunId, numOrNull, panelUpdating, purgeAt, py, readJsonCached,
-  readStore, requestCancel, strOrNull, tacticsLimits, tacticsModeHooks, tacticsView, watchCancel, why, writeJson,
+  DAY_RE, QUICK_TIMEOUT_MS, SLOTS_FULL, TRASH_DAYS, acquireRunSlot, checkSettings, fail, inFlight, newRunId, numOrNull, panelRederives, panelUpdating, purgeAt, py, readJsonCached,
+  readStore, requestCancel, sideRunning, strOrNull, tacticsLimits, tacticsModeHooks, tacticsView, watchCancel, why, writeJson,
   type Preset, type PyReply, type RuleLine, type RunSettings, type RunStatus, type Store, type TacticError, type TrashItem,
 } from "./tactics.ts";
 import { CSV_NAME_RE, digestOf, modeSampleSpec, pageSamples, parseQuery as parseSampleQuery, samplesCsv } from "./tactic_samples.ts";
@@ -40,8 +41,12 @@ export interface ModeRunSettings extends RunSettings { capital: number }
 export interface ModeRunSummary {
   run_id: string; mode_id: string; mode_version: number; name: string; status: RunStatus; started_at: string; finished_at: string | null;
   settings: ModeRunSettings; stats: Json | null;
-  /** 资金口径的几项：初始、期末、累计收益、最大回撤 */
-  capital: { initial: number | null; final: number | null; total_return_pct: number | null; max_drawdown_pct: number | null } | null;
+  /** 资金口径的几项：初始、期末、累计收益、最大回撤；`dividends` 区间内收到的现金分红；
+   *  `tracked_*` 是区间结束后接着把没了结的记到哪天、那时的总盈亏（和「已了结 + 浮动」对账用这个，契约第 13 节） */
+  capital: {
+    initial: number | null; final: number | null; total_return_pct: number | null; max_drawdown_pct: number | null;
+    dividends?: number | null; tracked_through?: string | null; tracked_pnl?: number | null; tracked_days?: number | null;
+  } | null;
   range: { start: string; end: string } | null; trading_days: number | null; data_as_of: string | null;
   refused: { reason: string; remedy: string } | null; error: string | null;
   /** 这次回测时库里的情况（某条战法停用了没参与……） */
@@ -76,10 +81,16 @@ export interface BookSummary {
 /** 回收区里的一个模式：模式本身、回测摘要、账本摘要、什么时候删的。报告文件和账本文件留在原处，清理时一起删 */
 interface TrashedMode { mode: StoredMode; runs: ModeRunSummary[]; book: BookSummary | null; deleted_at: string }
 interface ModeStore { schema: 1; modes: StoredMode[]; runs: Record<string, ModeRunSummary[]>; books: Record<string, BookSummary>; trash: TrashedMode[] }
+/**
+ * 账本文件。schema 2（契约第 8、13 节）：Python 的账本状态升到 2（每笔佣金最低 5 元、现金分红单独记、科创板和北交所的手数），
+ * 旧状态接不上；这里多了 `steps`（每个交易日一条流水：资金曲线的一个点加当天的买入、卖出、没买成、分红、风控）
+ * 和 `calendar`（账本起点以来面板里真实有行情的交易日）。旧文件读到就从开始记账日重算。
+ */
 interface BookFile {
-  schema: 1; mode_id: string; fingerprint: string; mode_version: number; start: string; capital: number; commission_bps: number; slippage_pct: number;
-  state: unknown; as_of: string | null; days: Record<string, Json>; updated_at: string;
+  schema: 2; mode_id: string; fingerprint: string; mode_version: number; start: string; capital: number; commission_bps: number; slippage_pct: number;
+  state: unknown; as_of: string | null; days: Record<string, Json>; steps: Record<string, Json>; calendar: string[]; updated_at: string;
 }
+export const BOOK_SCHEMA = 2;
 export type RefState = "ok" | "stale" | "disabled" | "deleted" | "missing_version";
 export interface RefInfo {
   index: number; kind: "tactic" | "preset"; id: string; version: number | null; name: string; latest_version: number | null; state: RefState; enabled: boolean;
@@ -98,11 +109,13 @@ export const MAX_MODES = 20;
 export const MAX_RUNS_PER_MODE = 20;
 /** 每个账本留最近多少个交易日的每日账本 */
 export const MAX_BOOK_DAYS = 250;
-/** 一次最多逐日补多少个工作日的账本；更早的直接算到那天（账户数字不受影响，只是那几天的每日账本不单独留） */
-export const BOOK_STEP_DAYS = 40;
-const BOOK_STEP_TIMEOUT_MS = 120_000;
+/** 一次最多给多少个交易日留完整的每日账本（持仓表和次日计划）；更早的一次算到那天，只留每天的流水 */
+export const BOOK_STEP_DAYS = 20;
+/** 一步可能一次推进很多天，挂了盘中买点组的还要逐日读分钟线 */
+const BOOK_STEP_TIMEOUT_MS = 600_000;
 const DEFAULT_CAPITAL = 200_000;
 const RESET_REASON = "规则变了，账本已从开始记账日重算";
+const SCHEMA_RESET = "记账口径升级了（每笔佣金最低 5 元、现金分红单独记进现金、科创板 200 股起和北交所 100 股起按 1 股递增），旧账本接不上，已从开始记账日按新口径重算";
 
 // ---------------------------------------------------------------- 存储
 
@@ -465,7 +478,12 @@ function finishRun(base: StoredModeRun, reply: PyReply, finishedAt: string): Sto
   const dd = isObj(cap.max_drawdown) ? cap.max_drawdown : {};
   return {
     ...base, status: "done", finished_at: finishedAt, report, stats,
-    capital: { initial: numOrNull(cap.initial), final: numOrNull(cap.final), total_return_pct: numOrNull(cap.total_return_pct), max_drawdown_pct: numOrNull(dd.pct) },
+    capital: {
+      initial: numOrNull(cap.initial), final: numOrNull(cap.final), total_return_pct: numOrNull(cap.total_return_pct), max_drawdown_pct: numOrNull(dd.pct),
+      dividends: numOrNull(cap.dividends),
+      tracked_through: isObj(cap.tracked) ? strOrNull(cap.tracked.through) : null, tracked_pnl: isObj(cap.tracked) ? numOrNull(cap.tracked.pnl) : null,
+      tracked_days: isObj(cap.tracked) ? numOrNull(cap.tracked.days) : null,
+    },
     range: typeof range.start === "string" && typeof range.end === "string" ? { start: range.start, end: range.end } : null,
     trading_days: numOrNull(header.trading_days), data_as_of: strOrNull(header.data_as_of),
     rules_text: Array.isArray(report.rules_text) ? (report.rules_text as unknown[]).map(String) : base.rules_text,
@@ -502,7 +520,9 @@ async function startRun(ctx: ServiceContext, body: Json): Promise<{ run_id: stri
     let finished: StoredModeRun;
     try {
       const { range, ...rest } = settings;
-      const reply = await py(ctx, { action: "mode_run", mode: resolved.mode, range, ...rest }, { timeoutMs: tacticsLimits.runTimeoutMs, signal: cancel.signal });
+      // 模式回测逐日记账，战法里只要有一条读分钟线（盘中买点组、跌破分时均价）或配了盘中风控就慢得多；
+      // 预设由 Python 自己展开、这里看不到规则，所以模式一律按读分钟线的时限给
+      const reply = await py(ctx, { action: "mode_run", mode: resolved.mode, range, ...rest }, { timeoutMs: Math.max(tacticsLimits.runTimeoutMs, tacticsLimits.minuteRunTimeoutMs), signal: cancel.signal });
       // 点了取消：不管 Python 停在哪一步，这次都记成「已取消」，不留统计和报告
       finished = cancel.signal.aborted ? { ...base, status: "cancelled", finished_at: new Date().toISOString() } : finishRun(base, reply, new Date().toISOString());
     } catch (e) {
@@ -619,7 +639,7 @@ function patchBook(ctx: ServiceContext, id: string, patch: Partial<BookSummary>)
   mutate(ctx, (store) => { const b = store.books[id]; if (b) store.books[id] = { ...b, ...patch }; });
 }
 
-/** 从 a（不含）到 b（含）之间的工作日。交易日历这里不知道：节假日交给 Python（它会落到之前最近的交易日），按返回的 as_of 去重 */
+/** 从 a（不含）到 b（含）之间的工作日。读不到面板目录时的退路：节假日交给 Python（它会落到之前最近的交易日），按返回的 as_of 去重 */
 export function weekdaysBetween(after: string | null, from: string, to: string): string[] {
   const out: string[] = [];
   const first = after && after >= from ? after : null;
@@ -630,6 +650,27 @@ export function weekdaysBetween(after: string | null, from: string, to: string):
     if (dow !== 0 && dow !== 6) out.push(d.toISOString().slice(0, 10));
   }
   return out;
+}
+
+/**
+ * 面板里真实有行情的交易日（契约开头：`<数据根>/tactics/panel/<年>/<日期>.json.gz`），取 `from`（含）到 `to`（含）之间、晚于 `after` 的。
+ * 账本照这份日历一天一天记，不再按工作日去试节假日。目录读不到返回 null。
+ */
+export function panelTradingDays(ctx: ServiceContext, after: string | null, from: string, to: string): string[] | null {
+  const base = safePath(ctx, "tactics", "panel");
+  let years: string[];
+  try { years = fs.readdirSync(base).filter((y) => /^\d{4}$/.test(y) && y >= from.slice(0, 4) && y <= to.slice(0, 4)); }
+  catch { return null; }
+  const out: string[] = [];
+  for (const y of years) {
+    let files: string[];
+    try { files = fs.readdirSync(path.join(base, y)); } catch { continue; }
+    for (const f of files) {
+      const m = /^(\d{4}-\d{2}-\d{2})\.json\.gz$/.exec(f);
+      if (m && m[1]! >= from && m[1]! <= to && (!after || m[1]! > after)) out.push(m[1]!);
+    }
+  }
+  return out.length || years.length ? out.sort() : null;
 }
 
 const fingerprint = (mode: Json, b: Pick<BookSummary, "start" | "capital" | "commission_bps" | "slippage_pct">): string =>
@@ -670,22 +711,30 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
     const print = fingerprint(resolved.mode, conf);
     let book = readBook(ctx, id);
     let reset: BookSummary["reset"] | undefined;
-    if (book && (opts.full || book.fingerprint !== print)) {
+    // 旁路数据晚到（龙虎榜、分钟线、分红明细）、面板因此把账本已经记过的日子重算过：那几天是按不全的数据记的
+    const late = book?.as_of ? panelRederives(ctx).filter((e) => e.at > book!.updated_at && e.since <= book!.as_of!).map((e) => e.since).sort()[0] : undefined;
+    if (book && (opts.full || book.schema !== BOOK_SCHEMA || book.fingerprint !== print || late)) {
       const whyReset = opts.full ? "手动重算，账本已从开始记账日重算"
+        : book.schema !== BOOK_SCHEMA ? SCHEMA_RESET
         : book.mode_version !== version.version ? `${RESET_REASON}（模式从 v${book.mode_version} 改到 v${version.version}）`
         : book.start !== conf.start || book.capital !== conf.capital || book.commission_bps !== conf.commission_bps || book.slippage_pct !== conf.slippage_pct
-          ? `${RESET_REASON}（初始资金、费率或开始记账日变了）` : `${RESET_REASON}（引用的战法启停变了）`;
+          ? `${RESET_REASON}（初始资金、费率或开始记账日变了）`
+        : book.fingerprint !== print ? `${RESET_REASON}（引用的战法启停变了）`
+        : `${late} 起的龙虎榜、分钟线或分红明细是后来才补到的（面板从那天起重算过），账本已从开始记账日按补齐后的数据重算`;
       reset = { at: new Date().toISOString(), reason: whyReset };
       book = null;
     }
     const fresh = (): BookFile => ({
-      schema: 1, mode_id: id, fingerprint: print, mode_version: version.version, start: conf.start, capital: conf.capital,
-      commission_bps: conf.commission_bps, slippage_pct: conf.slippage_pct, state: null, as_of: null, days: {}, updated_at: new Date().toISOString(),
+      schema: BOOK_SCHEMA, mode_id: id, fingerprint: print, mode_version: version.version, start: conf.start, capital: conf.capital,
+      commission_bps: conf.commission_bps, slippage_pct: conf.slippage_pct, state: null, as_of: null, days: {}, steps: {}, calendar: [], updated_at: new Date().toISOString(),
     });
     let cur: BookFile = book ?? fresh();
+    const trim = (map: Record<string, Json>) => {
+      const dates = Object.keys(map).sort();
+      for (const d of dates.slice(0, Math.max(0, dates.length - MAX_BOOK_DAYS))) delete map[d];
+    };
     const persist = () => {
-      const dates = Object.keys(cur.days).sort();
-      for (const d of dates.slice(0, Math.max(0, dates.length - MAX_BOOK_DAYS))) delete cur.days[d];
+      trim(cur.days); trim(cur.steps);
       cur.updated_at = new Date().toISOString();
       writeJson(bookFile(ctx, id), cur);
       const sim = cur.as_of ? cur.days[cur.as_of] : undefined;
@@ -694,27 +743,37 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
 
     let retried = false;
     for (;;) {
-      const steps = weekdaysBetween(cur.as_of, conf.start, last).slice(-BOOK_STEP_DAYS);
+      // 照面板里真实的交易日记：最近 BOOK_STEP_DAYS 天一天一步（每天都留完整的账本和次日计划），更早的一步算到位（只留每天的流水）
+      const todo = panelTradingDays(ctx, cur.as_of, conf.start, last) ?? weekdaysBetween(cur.as_of, conf.start, last);
+      const head = todo.slice(0, Math.max(0, todo.length - BOOK_STEP_DAYS));
+      const targets = head.length ? [head.at(-1)!, ...todo.slice(head.length)] : todo;
       let failed: string | null = null;
       let mismatch = false;
       let n = 0;
-      for (const day of steps) {
+      for (const day of targets) {
         if (opts.signal?.aborted) { failed = "已取消"; break; }
         const r = await py(ctx, {
           action: "mode_book", mode: resolved.mode, start: conf.start, as_of: day, capital: conf.capital,
           commission_bps: conf.commission_bps, slippage_pct: conf.slippage_pct, state: cur.state ?? null, include_state: true,
         }, { timeoutMs: BOOK_STEP_TIMEOUT_MS, signal: opts.signal });
         if (!r.ok) {
-          // Python 说带来的 state 和现在的模式对不上（比如回补了更早的历史）：不带 state 从头再来一次
-          if ("refused" in r && cur.state && !retried && /对不上/.test(r.refused.reason)) { mismatch = true; break; }
+          // Python 说带来的 state 和现在的模式对不上（比如回补了更早的历史、记账程序升级了）：不带 state 从头再来一次
+          if ("refused" in r && cur.state && !retried && /对不上|重新算/.test(`${r.refused.reason}${r.refused.remedy}`)) { mismatch = true; break; }
           failed = why(r); break;
         }
         const sim = isObj(r.result.sim) ? r.result.sim : null;
         const asOf = sim ? strOrNull(sim.as_of) : null;
         if (!sim || !asOf) { failed = "账本输出里没有截至日"; break; }
-        // 节假日：Python 落回之前的交易日，这一步没有新的一天
+        // 这一步推进的每一天各留一条流水（一步可能推进好几天）
+        for (const step of Array.isArray(r.result.steps) ? (r.result.steps as unknown[]) : []) {
+          if (isObj(step) && typeof step.date === "string" && DAY_RE.test(step.date)) cur.steps[step.date] = step;
+        }
+        // 节假日（没有面板日历时的退路）：Python 落回之前的交易日，这一步没有新的一天
         if (cur.as_of && asOf <= cur.as_of) continue;
-        cur.days[asOf] = sim; cur.as_of = asOf; cur.state = r.result.state ?? null;
+        // 交易日历只留一份最新的，不在每天的账本里各存一遍
+        const { calendar, ...rest } = sim;
+        if (isObj(calendar) && Array.isArray(calendar.days)) cur.calendar = (calendar.days as unknown[]).filter((d): d is string => typeof d === "string");
+        cur.days[asOf] = rest; cur.as_of = asOf; cur.state = r.result.state ?? null;
         if (++n % 5 === 0) persist();
       }
       if (mismatch) {
@@ -748,16 +807,34 @@ export async function tacticModesIdle(): Promise<void> {
   while (bookJobs.size) await Promise.allSettled([...bookJobs.values()]);
 }
 
+/** 逐日流水表里的一行：资金曲线的一个点，加当天买了几笔、卖了几笔、几只没买成、分红多少、有没有触发风控 */
+function stepRow(step: Json): Json {
+  const count = (v: unknown) => (Array.isArray(v) ? v.length : 0);
+  const { buys_list, sells_list, skipped_list, dividends_list, risk_triggered, ...point } = step;
+  return { ...point, buys: count(buys_list), sells: count(sells_list), skipped: count(skipped_list), dividend_count: count(dividends_list), risk: count(risk_triggered) };
+}
+
 function bookGet(ctx: ServiceContext, body: Json) {
   const id = modeId(body.id);
   const conf = readModes(ctx).books[id];
-  if (!conf) return { book: null, dates: [] as string[], date: null, sim: null };
-  const book = readBook(ctx, id);
-  const dates = book ? Object.keys(book.days).sort() : [];
+  if (!conf) return { book: null, dates: [] as string[], date: null, sim: null, steps: [] as Json[], step: null, calendar: [] as string[], full_dates: [] as string[] };
+  const raw = readBook(ctx, id);
+  // 旧口径的账本文件（schema 1）：数字是按旧口径记的，不拿出来当现在的账本；下一次更新会重算
+  const book = raw && raw.schema === BOOK_SCHEMA ? raw : null;
+  const full = book ? Object.keys(book.days).sort() : [];
+  const stepDates = book ? Object.keys(book.steps ?? {}).sort() : [];
+  // 能回看的日子：留了流水的每一天（留了完整账本的日子是其中靠后的那些）
+  const dates = [...new Set([...stepDates, ...full])].sort();
   const want = typeof body.date === "string" && DAY_RE.test(body.date) ? body.date : null;
   if (want && !dates.includes(want)) fail(`${want} 没有账本（不是交易日，或不在留存的范围里）`, "not_found");
-  const date = want ?? dates.at(-1) ?? null;
-  return { book: { ...conf, updating: ownershipHeld(bookLock(ctx, id)) }, dates, date, sim: date && book ? book.days[date] ?? null : null };
+  const date = want ?? full.at(-1) ?? dates.at(-1) ?? null;
+  return {
+    book: { ...conf, updating: ownershipHeld(bookLock(ctx, id)) }, dates, date,
+    sim: date && book ? book.days[date] ?? null : null,
+    steps: book ? stepDates.map((d) => stepRow(book.steps[d]!)) : [],
+    step: date && book ? book.steps?.[date] ?? null : null,
+    calendar: book?.calendar ?? [], full_dates: full,
+  };
 }
 
 function bookRefresh(ctx: ServiceContext, body: Json): void {
@@ -788,6 +865,8 @@ export async function tacticModeBooksJob(j: Pick<JobContext, "ctx" | "signal"> &
   if (!j.manual && j.day && (!last || last < j.day)) {
     hold(`面板还没到今天（${j.day}）${last ? `，只到 ${last}` : ""}${writing ? `：${writing.text}` : ""}，今天的账本和次日计划还没记；面板补到后自动接着记`);
   }
+  // 当天的分钟线、龙虎榜和除权明细还在取：这时候记，挂了盘中买点组的战法会全记成「缺分钟数据」
+  if (!j.manual && sideRunning(j.ctx)) hold("今天的分钟线、龙虎榜还在取，取完面板要把今天重算一遍；账本和次日计划等它结束再记");
   const notes: string[] = [];
   const errors: string[] = [];
   for (const id of ids) {
