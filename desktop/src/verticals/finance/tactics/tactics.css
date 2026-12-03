@@ -1,0 +1,33 @@
+/* 战法：编辑器抽屉、指标选择器和回测设置的小弹层。只有浮层带阴影，面板靠底色分层。 */
+.tc-scrim { position: fixed; inset: 0; z-index: 60; background: rgb(0 0 0 / .4); }
+.tc-drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 61; width: min(46rem, 100vw); display: flex; flex-direction: column;
+  background: hsl(var(--bg-1)); border-left: 1px solid hsl(var(--line-strong)); box-shadow: var(--shadow-float); animation: tc-in 180ms cubic-bezier(.2,0,0,1); }
+.tc-drawer-head { display: flex; align-items: center; gap: .75rem; min-height: 48px; padding: 0 1rem; border-bottom: 1px solid hsl(var(--line)); }
+.tc-drawer-head h2 { font-size: var(--fs-title); font-weight: 600; color: hsl(var(--text-1)); }
+.tc-drawer-body { flex: 1; overflow: auto; padding: 0 1rem 1rem; }
+.tc-drawer-foot { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .625rem 1rem; border-top: 1px solid hsl(var(--line)); }
+@keyframes tc-in { from { transform: translateX(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .tc-drawer { animation: none; } }
+
+.tc-section { padding: .875rem 0; border-bottom: 1px solid hsl(var(--line)); }
+.tc-section:last-child { border-bottom: 0; }
+.tc-section-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; min-height: 28px; margin-bottom: .5rem; }
+.tc-part { margin: .875rem 0 0; font-size: var(--fs-caption); color: hsl(var(--text-3)); }
+
+/* 一条条件：指标 / 比较符 / 值 / 日偏移 / 参数 / 删除，放不下就换行 */
+.tc-cond { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; padding: .375rem 0; }
+.tc-cond + .tc-cond, .tc-cond-wrap + .tc-cond-wrap { border-top: 1px solid hsl(var(--line)); }
+
+.tc-pop-anchor { position: relative; display: inline-block; }
+.tc-pop { position: absolute; z-index: 70; top: calc(100% + 4px); left: 0; width: min(22rem, 86vw); max-height: 20rem; overflow: auto;
+  background: hsl(var(--bg-2)); border: 1px solid hsl(var(--line-strong)); border-radius: var(--radius-float, 8px); box-shadow: var(--shadow-float); }
+.tc-pop[data-align="right"] { left: auto; right: 0; }
+.tc-pop-item { display: flex; align-items: baseline; gap: .5rem; width: 100%; padding: .375rem .625rem; text-align: left; font-size: var(--fs-caption); color: hsl(var(--text-1)); }
+.tc-pop-item:hover, .tc-pop-item[aria-selected="true"] { background: hsl(var(--bg-3)); }
+.tc-pop-item:disabled { color: hsl(var(--text-4)); }
+
+/* 战法库的一行 */
+.tc-row { display: flex; align-items: center; gap: .5rem; padding: .5rem .75rem; border-left: 2px solid transparent; }
+.tc-row + .tc-row { border-top: 1px solid hsl(var(--line)); }
+.tc-row:hover { background: hsl(var(--bg-2)); }
+.tc-row[data-active="true"] { background: hsl(var(--bg-3)); border-left-color: hsl(var(--accent)); }

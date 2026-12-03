@@ -28,7 +28,9 @@ export const router = createBrowserRouter([
       { path: workspaceRoute("/companion"), lazy: async () => ({ Component: (await import("@/pages/Companion")).Companion }) },
       { path: workspaceRoute("/distillation"), lazy: async () => ({ Component: (await import("@/pages/Distillation")).Distillation }) },
       { path: workspaceRoute("/player-analysis"), lazy: async () => ({ Component: (await import("@/pages/PlayerAnalysis")).PlayerAnalysis }) },
-      { path: workspaceRoute("/modes"), lazy: async () => ({ Component: (await import("@/pages/ModeStudio")).ModeStudio }) },
+      // 模式研究；战法的回测报告 /modes/report/:runId 是它的子页（一次回测一页，runId 是服务端给的），匹配到时整页换成报告
+      { path: workspaceRoute("/modes"), lazy: async () => ({ Component: (await import("@/tactics/ModesRoute")).ModesRoute }),
+        children: [{ path: "report/:runId", lazy: async () => ({ Component: (await import("@/tactics/ReportPage")).TacticReportPage }) }] },
       { path: workspaceRoute("/workbench"), lazy: async () => ({ Component: (await import("@/pages/Workbench")).Workbench }) },
       { path: workspaceRoute("/observations"), lazy: async () => ({ Component: (await import("@/pages/Observations")).Observations }) },
       { path: workspaceRoute("/watch"), lazy: async () => ({ Component: (await import("@/pages/Watch")).Watch }) },
