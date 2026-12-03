@@ -109,12 +109,13 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
     await status.getByText("已收盘",{exact:true}).waitFor();
     assert.equal(await pools.getByRole("tab",{name:"自选",exact:true}).getAttribute("aria-selected"),"true");
     assert.match(await status.innerText(),/2026-10-09 10:00:00/);
-    const closeReview=page.getByRole("link",{name:/查看本交易日复盘/});
+    // 收盘后的复盘入口只留「收盘定稿」里的「开始复盘」一处(状态行不再重复)
+    const closeReview=page.getByRole("link",{name:/开始复盘/});
     assert.equal(new URL((await closeReview.getAttribute("href"))!,base).searchParams.get("date"),review);
     phase="weekend";phaseLabel="周末休市";
     await page.reload();
     await status.getByText("周末休市",{exact:true}).waitFor();
-    await page.getByRole("link",{name:/查看上一交易日复盘/}).waitFor();
+    await page.getByRole("link",{name:/开始复盘/}).waitFor();
 
     stock=false;
     await page.goto(base+"workbench");

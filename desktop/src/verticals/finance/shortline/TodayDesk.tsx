@@ -1,10 +1,11 @@
 /**
  * 今日页（/watch）按交易阶段切换主视图：
  * - 盘前：昨日复盘摘要 · 今日待验证条件 · 昨日梯队
- * - 竞价：昨日涨停股竞价强弱（分板位）· 竞价最强
+ * - 竞价：昨日涨停股竞价强弱（分板位）· 竞价最强（以前再列一遍按竞价涨幅排的梯队名单，和行情池重复，删掉）
  * - 盘中：指标带 + 行情池 / 情绪路径与明日验证盘中读数 / 异动流
  * - 收盘后：收盘定稿进度 + 「开始复盘」，下面保留今天的行情池与异动
  * 交易阶段来自盯盘轮询（v.phase），也可以由外部传入（接全局交易日条时用）。
+ * 状态行在最上面只画一次；缺口、报价覆盖、时点快照、口径收进「数据」抽屉（onOpenData）。
  */
 import { useMemo, type ReactNode } from "react";
 import { ArrowRight, Check, Circle, Loader2 } from "lucide-react";
@@ -12,6 +13,7 @@ import { JourneyLink } from "@/components/JourneyLink";
 import { DataState } from "@/components/ui/DataState";
 import { EChart } from "@/components/ui/EChart";
 import { MarketBadge } from "@/components/ui/MarketBadge";
+import { StockLink } from "@/components/StockLink";
 import { Num } from "@/components/ui/Num";
 import { Panel } from "@/components/ui/Panel";
 import { usePalette } from "@/components/ui/chartPalette";
@@ -64,7 +66,7 @@ export function LiveBand({ v, r }: { v: WatchView; r: IntradayResult | null }) {
 }
 
 /** 情绪路径：各时点昨日涨停股中位涨幅（线）和全市场涨停家数（柱），只标最新值 */
-export function PathChart({ r }: { r: IntradayResult | null }) {
+export function PathChart({ r, onDetail }: { r: IntradayResult | null; onDetail?: () => void }) {
   const palette = usePalette();
   const slots = r?.slots ?? [];
   const option = useMemo(() => {
@@ -88,7 +90,9 @@ export function PathChart({ r }: { r: IntradayResult | null }) {
     };
   }, [slots, palette]);
   return (
-    <Panel title="情绪路径" meta={<><span className="text-1">●</span> 昨涨停中位 <span className="ml-2 text-up">●</span> 涨停家数</>} dense>
+    <Panel title="情绪路径" meta={<><span className="text-1">●</span> 昨涨停中位 <span className="ml-2 text-up">●</span> 涨停家数</>} dense
+      actions={onDetail && r && <button type="button" onClick={onDetail} className="text-caption text-2 underline-offset-2 hover:text-1 hover:underline">
+        各时点读数 <span className="num text-3">{slots.filter(s => s.snapshot).length}/{slots.length}</span></button>}>
       {!r ? <div className="p-3"><DataState loading skeleton="chart" /></div>
         : !option ? <p className="p-3 text-body text-3">{r.today ? "还没有存到时点快照。后台在 09:25 / 09:35 / 10:00 / 11:30 / 14:00 / 15:00 自动存。" : "这一天没存到时点快照。"}</p>
         : <EChart option={option} height={180} />}
@@ -142,7 +146,7 @@ function PlanList({ r }: { r: IntradayResult | null }) {
 }
 
 /** 昨日梯队（按板位分组的名单；盘前没有当日行情，只列名字） */
-function LadderNames({ v, sortByPct }: { v: WatchView | null; sortByPct?: boolean }) {
+function LadderNames({ v }: { v: WatchView | null }) {
   if (!v) return <Panel title="昨日梯队"><DataState loading rows={4} /></Panel>;
   if (!v.ladder) return <Panel title="昨日梯队"><DataState status="empty" emptyText="昨日梯队这次没取到。" /></Panel>;
   const groups = new Map<number, LadderWatchRow[]>();
@@ -152,11 +156,10 @@ function LadderNames({ v, sortByPct }: { v: WatchView | null; sortByPct?: boolea
     <Panel title="昨日梯队" meta={`${v.ladder.sample_date} 涨停 ${v.ladder.rows.length} 只 · 最高 ${v.ladder.highest} 板`} dense>
       <div className="today-ladder">
         {levels.map(([boards, rows]) => {
-          const list = sortByPct ? [...rows].sort((a, b) => (b.pct ?? -99) - (a.pct ?? -99)) : rows;
           return <div key={boards} className="today-ladder-row">
             <span className="flex items-center gap-1.5"><MarketBadge kind="board" n={boards} /><span className="num text-caption text-3">{rows.length}</span></span>
-            <ul className="flex flex-wrap gap-1">{list.map(r => <li key={r.code} className="ladder-chip" title={`${r.name} ${r.code} · ${r.sector}`}>
-              <span className="stock-name truncate">{r.name}</span>
+            <ul className="flex flex-wrap gap-1">{rows.map(r => <li key={r.code} className="ladder-chip" title={`${r.name} ${r.code} · ${r.sector}`}>
+              <StockLink code={r.code} name={r.name} meta={{ boards: r.boards }} className="stock-name truncate" />
               {r.pct != null && r.today && <Num value={r.pct} unit="%" signed colorBy="sign" className="text-micro" />}
             </li>)}</ul>
           </div>;
@@ -175,7 +178,7 @@ function AuctionTop({ v }: { v: WatchView | null }) {
         <ol className="divide-y divide-line">{rows.map((r, i) => <li key={r.code} className="flex h-9 items-center gap-3 px-3 text-body">
           <span className="num w-4 text-caption text-3">{i + 1}</span>
           <MarketBadge kind="board" n={r.boards} />
-          <span className="stock-name min-w-0 flex-1 truncate">{r.name}</span>
+          <span className="min-w-0 flex-1 truncate"><StockLink code={r.code} name={r.name} meta={{ boards: r.boards }} className="stock-name" /></span>
           <span className="text-caption text-3">{r.sector}</span>
           <Num value={r.pct} unit="%" signed colorBy="sign" flash className="w-16 text-right" />
         </li>)}</ol>
@@ -228,41 +231,39 @@ function ClosedProgress({ v, r }: { v: WatchView | null; r: IntradayResult | nul
 }
 
 /** 今日页的主体。stage 不给就按轮询回来的交易阶段 */
-export function TodayDesk({ poll, intraday, stage: forced }: { poll: WatchPoll; intraday: IntradayState; stage?: TodayStage }) {
+export function TodayDesk({ poll, intraday, stage: forced, onOpenData }: { poll: WatchPoll; intraday: IntradayState; stage?: TodayStage; onOpenData?: () => void }) {
   const v = poll.data;
   const r = intraday.state === "done" ? intraday.r : null;
   const stage = forced ?? (v ? stageOf(v.phase, v.trading_day) : null);
   const middle = intraday.state === "failed" ? <DataState error={intraday.why} errorTitle="盘中读数没取到" className="panel px-3" /> : <>
-    <PathChart r={r} />
+    <PathChart r={r} onDetail={onOpenData} />
     {r && <Checks checks={r.checks} date={r.date} closed={r.trading_day === false} today={r.today} />}
   </>;
-  const status = v && <TodayStatusBar v={v} paused={!poll.live} error={poll.error} onRetry={poll.refresh} />;
+  const status = v && <TodayStatusBar v={v} paused={!poll.live} error={poll.error} onRetry={poll.refresh} onOpenData={onOpenData} />;
   if (!stage) return poll.error ? <DataState error={poll.error} errorTitle="今天的行情没取到" onRetry={poll.refresh} /> : <DataState loading skeleton="table" rows={8} source="行情池与报价" />;
   return (
     <div className="today-page" data-stage={stage}>
       <p className="sr-only">交易阶段:{STAGE_TEXT[stage]}</p>
+      {status}
       {stage === "pre" && <div className="today-pre">
-        {status}
         <YesterdaySummary day={v?.ladder?.sample_date ?? r?.checks.set_date ?? null} />
         <div className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
           <PlanList r={r} />
           <LadderNames v={v} />
         </div>
-        <LiveTab poll={poll} hideStatus />
+        <LiveTab poll={poll} hideStatus onOpenData={onOpenData} />
       </div>}
       {stage === "auction" && <div className="today-pre">
-        {status}
         <div className="grid gap-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
           {r ? <Auction snap={r.auction} reason={r.auction_reason} basisLabel={r.basis_labels.open} /> : <Panel title="昨日涨停股 · 竞价强弱"><DataState loading rows={4} /></Panel>}
           <AuctionTop v={v} />
         </div>
-        <LadderNames v={v} sortByPct />
-        <LiveTab poll={poll} hideStatus />
+        <LiveTab poll={poll} hideStatus onOpenData={onOpenData} />
       </div>}
-      {stage === "live" && <LiveTab poll={poll} band={v ? <LiveBand v={v} r={r} /> : null} middle={middle} />}
+      {stage === "live" && <LiveTab poll={poll} hideStatus band={v ? <LiveBand v={v} r={r} /> : null} middle={middle} onOpenData={onOpenData} />}
       {stage === "closed" && <>
         <ClosedProgress v={v} r={r} />
-        <LiveTab poll={poll} band={v ? <LiveBand v={v} r={r} /> : null} middle={middle} />
+        <LiveTab poll={poll} hideStatus band={v ? <LiveBand v={v} r={r} /> : null} middle={middle} onOpenData={onOpenData} />
       </>}
     </div>
   );

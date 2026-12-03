@@ -38,8 +38,9 @@ test("实时动态:盯盘中的状态、异动流带来源;持仓只列现价涨
     const RoutedLiveView = (props: any) => createElement(MemoryRouter, {}, createElement(LiveView, props));
     const props = { v: LIVE, threshold: 1.5, scope: "all", ladderMin: 1, onThreshold: noop, onScope: noop, onLadderMin: noop, error: null };
     const html = r.html(RoutedLiveView, props);
-    assert.match(html, /aria-label="查看 新华传媒 走势"/);
-    assert.doesNotMatch(html, /aria-label="选中股票走势"/, "未点选时不加载图表");
+    // 股票名一律点开全站个股抽屉,不再在页内拆出走势图、对比、观察记录
+    assert.match(html, /data-stock-link="600825"/);
+    assert.doesNotMatch(html, /查看 新华传媒 走势|双股对比|收起走势/);
     const t = textOf(html);
     assert.match(t, /盯盘中 · 上午连续竞价 北京时间 10:01:32 · 每 3 秒刷新/);
     assert.match(t, /10:01:30 封板 新华传媒 600825 触及涨停 8\.8 昨日9板/);
@@ -47,8 +48,9 @@ test("实时动态:盯盘中的状态、异动流带来源;持仓只列现价涨
     assert.match(t, /平安银行 000001 12\.00 \+1\.20% \+20\.00%/, "持仓:现价(两位小数)、今日、浮动盈亏");
     assert.match(t, /浦发银行 600000 没取到 —/);
     assert.match(t, /名称 现价 今日 浮动盈亏 报价时间 平安银行/, "持仓表保留读数并展示来源报价时间");
-    assert.match(html, /aria-label="持仓排序"/);
-    assert.match(html, /aria-label="筛选持仓"/);
+    // 表头点了排序(数字列先从大到小),不再用下拉框;行少时不出筛选框
+    assert.match(html, /<th aria-sort="none"[^>]*><button[^>]*title="按浮动盈亏排序/);
+    assert.doesNotMatch(html, /aria-label="持仓排序"|aria-label="筛选持仓"/);
     assert.match(t, /宁德时代 300750 250\.50 非今日/);
     assert.match(t, /昨日梯队\(2026-10-09 涨停 3 只,最高 9 板\)/);
     assert.match(t, /取到今天行情 2\/3 只 · 上涨 1 · 下跌 1 · 封住 1/);
@@ -57,7 +59,10 @@ test("实时动态:盯盘中的状态、异动流带来源;持仓只列现价涨
     assert.match(t, /大票涨幅前十\(500 亿以上 378 只\)/);
     assert.match(t, /名称 现价 今日 成交额 报价时间 贵州茅台 600519 1400\.00 -2\.20%/);
     assert.match(t, /# 名称 现价 今日 成交额 报价时间 1 工业富联 601138 60\.00 \+2\.10% 3\.2 亿/);
-    assert.match(t, /行情这一轮分 9 批取,1 批没取到/);
+    assert.match(t, /行情这一轮分 9 批取,1 批没取到/, "没有数据抽屉时,提示直接列在状态行下面");
+    const withDrawer = textOf(r.html(RoutedLiveView, { ...props, onOpenData: noop }));
+    assert.match(withDrawer, /数据 · 1 条提示/, "有抽屉时状态行只留入口");
+    assert.doesNotMatch(withDrawer, /行情这一轮分 9 批取/);
     // 红涨绿跌
     assert.match(html, /text-up">\+1\.20%</);
     assert.match(html, /text-down">-3\.50%</);
@@ -107,6 +112,9 @@ test("实时动态:收盘后 / 休市不判断异动,写清原因和刷新间隔
     const closed = textOf(r.html(RoutedLiveView, { ...props, v: { ...LIVE, phase: "closed", phase_label: "已收盘", detecting: false, poll_ms: 60000, alerts: [] } }));
     assert.match(closed, /已收盘 北京时间 10:01:32 · 每 60 秒刷新/);
     assert.match(closed, /已收盘,不判断异动;连续竞价时段\(9:30–11:30、13:00–14:57\)页面开着就会盯/);
+    assert.doesNotMatch(closed, /盘中异动/, "不判断又没有异动时,异动栏不占位置,原因写在状态行");
+    const closedWithAlerts = textOf(r.html(RoutedLiveView, { ...props, v: { ...LIVE, phase: "closed", phase_label: "已收盘", detecting: false, poll_ms: 60000 } }));
+    assert.match(closedWithAlerts, /盘中异动 3 条/, "收盘后今天记下的异动照样列");
     const holiday = textOf(r.html(RoutedLiveView, { ...props, v: { ...LIVE, phase_label: "今天休市", trading_day: false, detecting: false, poll_ms: 60000, alerts: [], ladder: null, bigcap: null, turnover: null } }));
     assert.match(holiday, /今天休市,不判断异动。/);
     assert.match(holiday, /昨日梯队这次没取到/);
@@ -222,5 +230,43 @@ test("给 AI 的竞价与盘中摘要:时点状态、竞价读数、路径、盘
     assert.match(s, /盘中路径:10:00 昨日涨停股中位 -0\.80%,红盘 60%,全市场涨停 52 炸板 13 跌停 4 最高 10板/);
     assert.match(s, /涨停家数 预期走高\(昨 69家\):10:00 52家 暂不成立/);
     assert.match(s, /题材集中度 预期走高\(昨 40%\):只在收盘后判断/);
+  });
+});
+
+test("今日页:状态行只画一次、数据入口打开抽屉;竞价阶段不再重复列一遍梯队名单", async () => {
+  await withRenderer(async (r) => {
+    const { TodayDesk } = await r.load(`${DIR}/TodayDesk.tsx`);
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
+    const poll = { data: LIVE, error: null, live: true, receivedAt: 0, refresh: noop };
+    const desk = (stage: string, v = LIVE) => r.html(() => createElement(AiPageProvider, null, createElement(MemoryRouter, {}, createElement(TodayDesk, { poll: { ...poll, data: v }, intraday: { state: "done", r: INTRA }, stage, onOpenData: noop }))), {});
+    const live = desk("live");
+    assert.equal(live.match(/aria-label="交易阶段与报价时间"/g)?.length, 1, "状态行只有一条");
+    const t = textOf(live);
+    assert.match(t, /数据 · 1 条提示/);
+    assert.match(t, /各时点读数 2\/6/, "情绪路径上能直接看到存了几张,点开是抽屉里的各时点读数");
+    assert.match(t, /盘中异动 3 条/);
+    const auction = desk("auction", { ...LIVE, phase: "auction", phase_label: "集合竞价", detecting: false, alerts: [] });
+    assert.doesNotMatch(auction, /class="today-ladder"/, "竞价阶段的梯队看行情池,不再另列一份按板位分组的名单");
+    assert.match(textOf(auction), /竞价最强 10 只/);
+    assert.doesNotMatch(textOf(auction), /盘中异动/, "竞价不判断异动,异动栏不占位置");
+  });
+});
+
+test("数据抽屉:提示、各名单报价覆盖、时点快照(今天能补存一张)、口径与来源", async () => {
+  await withRenderer(async (r) => {
+    const { WatchDataDrawer } = await r.load(`${DIR}/WatchDataDrawer.tsx`);
+    const html = r.html(WatchDataDrawer, { open: true, onClose: noop, v: LIVE, intraday: { state: "done", r: INTRA }, capture: { capture: noop, capturing: false, captureMsg: "10:00 这张已经存过了。" } });
+    const t = textOf(html);
+    assert.match(t, /这一轮的提示 1 条 行情这一轮分 9 批取,1 批没取到/);
+    assert.match(t, /名单 只数 一分钟内 较早 缺价 时间未知 自选 1 0 1 0 0 持仓 2/);
+    assert.match(t, /今天的时点快照 已存 2\/6/);
+    assert.match(t, /现在存一张 10:00 这张已经存过了。/);
+    assert.match(t, /10:00 10:00:20 -0\.80%/, "各时点读数表在抽屉里");
+    assert.match(t, /连续竞价时每 3 秒,集合竞价和午休每 15 秒,其余时段每 60 秒/);
+    assert.match(t, /来源:腾讯实时行情/);
+    const past = textOf(r.html(WatchDataDrawer, { open: true, onClose: noop, v: LIVE, intraday: { state: "done", r: { ...INTRA, today: false } }, capture: { capture: noop, capturing: false, captureMsg: null } }));
+    assert.doesNotMatch(past, /现在存一张/, "过去的日子补不回来");
+    assert.match(r.html(WatchDataDrawer, { open: false, onClose: noop, v: LIVE, intraday: { state: "loading" } }), /<aside class="today-drawer" hidden=""/);
   });
 });
