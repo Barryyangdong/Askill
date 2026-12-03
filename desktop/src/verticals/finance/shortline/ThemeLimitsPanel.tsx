@@ -9,6 +9,7 @@ import { Panel } from "@/components/ui/Panel";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { useBoardExpanded } from "../review/panelVariant";
 import { BoardFoot, BoardPending, BoardTip, type WatchBoard } from "./watchBoardBits";
+import { ThemeTag } from "./watch/WatchData";
 import { THEME_COLS, parseThemeCols, sealText, themeView, type ThemeCols } from "./watchBoard";
 
 export const THEMES_EVERY_SEC = 20;
@@ -43,7 +44,7 @@ export function ThemeLimitsPanel({ board, initialCols }: { board: WatchBoard; in
         <div className="watch-themes" style={{ ["--cols" as string]: cols }} role="group" aria-label="题材涨停分栏">
           {view.map(t => <section key={t.tag} className="watch-theme-col" aria-label={t.tag}>
             <header>
-              <p className="truncate text-body font-semibold text-1" title={t.tag}>{t.tag}</p>
+              <p className="truncate text-body font-semibold text-1" title={t.tag}><ThemeTag tag={t.tag} className="watch-theme-pick" /></p>
               <p className="num text-caption text-3">
                 涨停 <span className="text-up">{t.limit_up}</span>
                 <span className="mx-1" aria-hidden="true">·</span>

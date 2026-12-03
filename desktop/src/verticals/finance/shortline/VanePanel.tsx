@@ -7,6 +7,7 @@ import { StockLink } from "@/components/StockLink";
 import { Num } from "@/components/ui/Num";
 import { Panel } from "@/components/ui/Panel";
 import { BoardFoot, BoardPending, BoardTip, type WatchBoard } from "./watchBoardBits";
+import { ThemeTag } from "./watch/WatchData";
 import { vaneRoleText } from "./watchBoard";
 
 export const VANE_EVERY_SEC = 15;
@@ -31,7 +32,7 @@ export function VanePanel({ board }: { board: WatchBoard }) {
               {data.themes.map(t => <Fragment key={t.tag}>
                 <tr className="watch-vane-theme">
                   <th scope="rowgroup" colSpan={3}>
-                    <span className="text-1">{t.tag}</span>
+                    <ThemeTag tag={t.tag} className="watch-theme-pick text-1" />
                     <span className="num ml-2 font-normal text-3">昨日涨停 {t.limit_up} 只 · 取到 {t.priced} 只</span>
                   </th>
                   <td className="r" colSpan={2}><span className="mr-1 text-micro font-normal text-3">此刻平均</span><Num value={t.avg_pct} unit="%" signed colorBy="sign" /></td>
