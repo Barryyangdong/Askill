@@ -6,9 +6,12 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { safePath, ServiceError, type ServiceContext } from "../service.ts";
+import { applyLaunchd, launchdLabel } from "./player_sync_launchd.ts";
 
 const worker = fileURLToPath(new URL("./player_sync_worker.ts", import.meta.url));
 const staleMs = 120_000;
+// Weekday sync is registered with Windows Task Scheduler or macOS launchd.
+const schedulerAvailable = process.platform==="win32" || process.platform==="darwin";
 const attemptId=(token:string)=>createHash("sha256").update(token).digest("hex");
 export const syncKey = (ctx:ServiceContext) => createHash("sha256").update(path.resolve(ctx.dataRoot)).digest("hex").slice(0,24);
 export function contestLink(value:unknown) {
@@ -50,8 +53,8 @@ export function syncStatus(ctx:ServiceContext,attempt?:string) {
     return {visibleDays,busy,message:job?(busy?String(job.message):"上次任务中断，可重新同步。"):"",
       connectionError:feedback?String(feedback.message):null,
       contests:db.prepare("SELECT * FROM contests WHERE userId IS NOT NULL ORDER BY id").all(),
-      time:db.prepare("SELECT time FROM settings WHERE id=1").get()?.time??"",windows:process.platform==="win32"};
-  })??{busy:false,message:"",connectionError:null,contests:[],time:"",windows:process.platform==="win32"};
+      time:db.prepare("SELECT time FROM settings WHERE id=1").get()?.time??"",scheduler:schedulerAvailable};
+  })??{busy:false,message:"",connectionError:null,contests:[],time:"",scheduler:schedulerAvailable};
 }
 export function saveVisibleDay(ctx:ServiceContext,id:string,day:string,data:Record<string,unknown>) {
   if(data.matchId!==id || data.date!==day || data.access!=="visible" || !Array.isArray(data.players) || !data.players.length)
@@ -123,17 +126,26 @@ export async function syncAction(ctx:ServiceContext,body:Record<string,unknown>)
     return {dispatched:true};
   } else if(action==="schedule"){
     const time=body.time;
-    if(process.platform!=="win32" || typeof time!=="string" || (time!=="" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)))
-      throw new ServiceError("bad_request","请选择 Windows 本机的有效定时时间。");
+    if(!schedulerAvailable) throw new ServiceError("bad_request","当前系统暂不支持定时同步，请在页面手动同步。");
+    if(typeof time!=="string" || (time!=="" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)))
+      throw new ServiceError("bad_request","请选择有效的定时时间。");
     if(time && !syncStatus(ctx).contests.some(row=>row.userId && !row.paused)) throw new ServiceError("bad_request","请先连接已报名的比赛。");
     const token=reserveJob(ctx,"正在更新系统定时任务");
     try {
-      const script=fileURLToPath(new URL("./player_sync_schedule.ps1",import.meta.url));
-      await promisify(execFile)("powershell.exe",["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",script],
-        {windowsHide:true,timeout:25000,env:{...process.env,ASKILL_NAME:"Askill-PlayerSync-"+syncKey(ctx),
-          ASKILL_NODE:process.execPath,ASKILL_WORKER:worker,ASKILL_DATA:ctx.dataRoot,ASKILL_REPO:ctx.repoRoot,ASKILL_TIME:time}});
+      if(process.platform==="darwin"){
+        await applyLaunchd({label:launchdLabel(syncKey(ctx)),node:process.execPath,worker,dataRoot:ctx.dataRoot,repoRoot:ctx.repoRoot,time});
+      } else {
+        const script=fileURLToPath(new URL("./player_sync_schedule.ps1",import.meta.url));
+        await promisify(execFile)("powershell.exe",["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",script],
+          {windowsHide:true,timeout:25000,env:{...process.env,ASKILL_NAME:"Askill-PlayerSync-"+syncKey(ctx),
+            ASKILL_NODE:process.execPath,ASKILL_WORKER:worker,ASKILL_DATA:ctx.dataRoot,ASKILL_REPO:ctx.repoRoot,ASKILL_TIME:time}});
+      }
       store(ctx,true,db=>db.prepare("INSERT OR REPLACE INTO settings VALUES(1,?)").run(time));
-    } catch {throw new ServiceError("bad_request","Windows 任务计划程序设置失败。请检查当前用户使用任务计划程序的权限。");}
+    } catch {
+      throw new ServiceError("bad_request",process.platform==="darwin"
+        ?"系统定时任务设置失败。请在「系统设置 → 通用 → 登录项」中确认后台项目没有被关闭后重试。"
+        :"Windows 任务计划程序设置失败。请检查当前用户使用任务计划程序的权限。");
+    }
     finally {releaseJob(ctx,token);}
   } else {
     if(action!=="connect" && action!=="sync" && action!=="backfill" && action!=="report") throw new ServiceError("bad_request","未知同步操作。");
