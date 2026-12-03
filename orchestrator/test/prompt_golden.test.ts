@@ -50,6 +50,8 @@ import { followupMessage, followupRepair, viewpointQuestion, viewpointRetryError
 import { coachMessage } from "../src/finance/mentors.ts";
 import { journalRetryMessage } from "../src/finance/mentor_journal.ts";
 import { formatRetryMessage } from "../src/finance/shortline/review.ts";
+import { withOutputSchema } from "../src/providers.ts";
+import { playbookCorrection, playbookDistillMessage } from "../src/finance/mentor_playbook_study.ts";
 import type { RunConfig } from "../src/config.ts";
 import { readPromptCatalog } from "../src/prompt_catalog.ts";
 
@@ -225,6 +227,12 @@ function cases(): Record<string, string> {
   out["fin.coach.default"] = coachMessage(false, "{}");
   out["fin.persona.retry"] = journalRetryMessage("原提示\n第二行", "stocks 缺依据");
   out["fin.review.format-retry"] = formatRetryMessage("原分段提示");
+
+  // ================================================================ 第三批(prompts-3)
+  out["chat.output-schema-note"] = withOutputSchema("原问题\n第二行", { type: "object", required: ["a"], properties: { a: { type: "string" } } }, "prompt").prompt;
+  out["fin.playbook.distill"] = playbookDistillMessage(JSON.stringify({ rules: [{ title: "<中文短标题>", events: ["E1", "E2"] }] }));
+  out["fin.playbook.correction.unsafe"] = playbookCorrection("unsafe");
+  out["fin.playbook.correction.structure"] = playbookCorrection("structure", "rules.0.title too_small");
   return out;
 }
 
