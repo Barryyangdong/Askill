@@ -8,7 +8,6 @@ import { Disclaimer } from "@/components/ui/Disclaimer";
 import { cn } from "@/lib/utils";
 import { LOADING, badDayReason, loadBlocks, loadEmotion, type DayHead, type Panel } from "@/shortline/api";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
-import { MarketInterpretation } from "./DailyReview";
 import { ThemeWorkspace } from "@/shortline/ThemeWorkspace";
 import { ReviewBoard } from "@/shortline/ReviewBoard";
 import type { TodayPanels } from "@/shortline/TodayTab";
@@ -30,12 +29,14 @@ type Section = "today" | "themes" | "review" | "weekly" | "verify";
 type Tab = Section | "weekreview" | "market-report" | "history" | "samples" | "structure";
 
 const REPORTS: PageTab<Tab>[] = [
-  { key: "review", label: "短线日报" }, { key: "market-report", label: "市场解读" }, { key: "weekreview", label: "周报" },
+  { key: "review", label: "短线日报" }, { key: "weekreview", label: "周报" },
 ];
 const STATISTICS: PageTab<Tab>[] = [
   { key: "weekly", label: "近 5 天" }, { key: "history", label: "情绪历史" },
   { key: "samples", label: "涨停样本" }, { key: "structure", label: "结构变化" },
 ];
+/** 已删掉的分页：旧链接换到现在承接它的分页（市场解读 → 短线日报） */
+const MOVED: Record<string, Tab> = { "market-report": "review" };
 const isTab = (v: string | undefined): v is Tab => v === "today" || v === "themes" || v === "verify"
   || REPORTS.some(option => option.key === v) || STATISTICS.some(option => option.key === v);
 
@@ -74,10 +75,15 @@ export function Shortline() {
 }
 function ReviewWorkspace() {
   const { tab: rawTab } = useParams();
-  const tab: Tab = isTab(rawTab) ? rawTab : "today";
+  const moved = rawTab ? MOVED[rawTab] : undefined;
+  const tab: Tab = moved ?? (isTab(rawTab) ? rawTab : "today");
   const navigate = useNavigate();
   const location = useLocation();
   const [params] = useSearchParams();
+  // 旧地址换成新分页的地址（保留 ?date= 等上下文），后退不再回到已删的分页
+  useEffect(() => {
+    if (moved) navigate({ pathname: `/shortline/${moved}`, search: location.search }, { replace: true, state: location.state });
+  }, [moved, navigate, location.search, location.state]);
   const td = usePageTradingDay();
   const reports = REPORTS.some(option => option.key === tab);
   const statistics = STATISTICS.some(option => option.key === tab);
@@ -208,7 +214,6 @@ function ReviewWorkspace() {
         : tab === "today" && marketReady ? <ReviewBoard day={day} date={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} panels={panels}
             refreshNonce={refreshNonce} onThemes={tag => pickTab("themes", false, tag)} onVerify={() => pickTab("verify", true)}
             actions={<ImmersiveEntry />} />
-        : tab === "market-report" && marketReady ? <MarketInterpretation day={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} refreshNonce={refreshNonce} />
         : !viewProps ? <p role="status" className="panel p-6 text-body text-3">正在确定复盘日…</p>
         : tab === "themes" ? <ThemeWorkspace key={day} {...viewProps} />
         : tab === "review" ? <ReviewTab key={day} {...viewProps} />

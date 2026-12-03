@@ -49,7 +49,7 @@ test("每个 ReactMarkdown 都带上图片拦截", () => {
       assert.ok(direct || viaLocal || viaAppendix, `${f.slice(SRC.length)}：${tag.slice(0, 90)} 没带 noRemoteImages`);
     }
   }
-  for (const file of ["AiMessages.tsx", "DebateReport.tsx", "DailyReview.tsx", "Intel.tsx", "Notes.tsx", "ReportAnswer.tsx"]) {
+  for (const file of ["AiMessages.tsx", "DebateReport.tsx", "Intel.tsx", "Notes.tsx", "ReportAnswer.tsx"]) {
     assert.ok(covered.has(file), `未检查 ${file} 的 Markdown 图片拦截`);
   }
   assert.equal(covered.get("ResearchReport.tsx"), 2, "正文与附录都必须经过拦截检查");
