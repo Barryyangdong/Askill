@@ -27,6 +27,16 @@ export const DEPENDENCY_FILES = [
 ];
 
 export type ApplyState = "running" | "done" | "failed";
+export type RestartScope = "all" | "backend";
+
+/** 启动器经 VRA_LAUNCHER_RESTART 告诉 API 它能接住「更新完请重启」(退出码 75):1 = 整套,backend = 只换后端 */
+export function launcherRestart(env: NodeJS.ProcessEnv = process.env): { canRestart: boolean; restartScope: RestartScope } {
+  const v = env.VRA_LAUNCHER_RESTART;
+  return { canRestart: v === "1" || v === "backend", restartScope: v === "backend" ? "backend" : "all" };
+}
+
+/** 页面服务器(vite)用到的依赖清单:变了只重启后端不够,得整套重开 */
+const UI_DEPENDENCY_FILES = new Set(["desktop/package-lock.json", "desktop/package.json"]);
 export interface ApplyJob {
   state: ApplyState;
   step: string;
@@ -45,8 +55,13 @@ export interface ApplyDeps extends UpdateDeps {
   run?: Runner;
   /** 还在跑的后台任务数 */
   busy?: () => number;
-  /** 启动器能不能自动重启(startup.ts 拉起的 API 才能) */
+  /** 启动器能不能自动重启(startup.ts 或 backend_supervisor.ts 拉起的 API 才能) */
   canRestart?: boolean;
+  /**
+   * 自动重启能换掉哪些进程:all = 整套(startup.ts:页面服务器也重启);backend = 只换本机 API 与后台进程
+   * (Windows 的 backend_supervisor.ts,页面服务器由 PowerShell 启动脚本管着、不重启)。默认 all。
+   */
+  restartScope?: RestartScope;
   platform?: NodeJS.Platform;
   /** 测试用:改用本机的仓库;正式运行固定是官方地址 */
   repoUrl?: string;
@@ -139,6 +154,8 @@ export async function applyUpdate(d: ApplyDeps, onStep: (step: string) => void =
   if (ancestor.code !== 0) return fail("diverged", "本机有不在正式版本里的提交，一键更新只做快进，所以没有动。", "检查");
   const deps = await git(d, ["diff", "--name-only", head, target, "--", ...DEPENDENCY_FILES]);
   const depsChanged = deps.code !== 0 || deps.stdout.trim().length > 0;
+  // 读不出变了哪些时按「页面依赖也变了」算(宁可让用户手动重开)
+  const uiDepsChanged = deps.code !== 0 || deps.stdout.split("\n").map((l) => l.trim()).some((f) => UI_DEPENDENCY_FILES.has(f));
 
   onStep(`正在切换到 ${to}…`);
   const moved = branch ? await git(d, ["merge", "--ff-only", "--quiet", target]) : await git(d, ["checkout", "--quiet", "--detach", target]);
@@ -156,8 +173,13 @@ export async function applyUpdate(d: ApplyDeps, onStep: (step: string) => void =
       return fail("install_failed", "新版本的依赖没装上，已退回原版本。请检查网络后重试。", "安装依赖");
     }
   }
-  const restart = d.canRestart && (d.platform ?? process.platform) !== "win32" ? "auto" : "manual";
-  return { state: "done", step: restart === "auto" ? "正在重启…" : "已更新，请重启", ...base, restart };
+  const scope = d.restartScope ?? "all";
+  const win = (d.platform ?? process.platform) === "win32";
+  // 整套重启只有 macOS / Linux 的 startup.ts 做得到;只换后端时,页面依赖变了就得关掉窗口重开(页面服务器还在用旧依赖)
+  const autoOk = !!d.canRestart && (scope === "backend" ? !uiDepsChanged : !win);
+  if (autoOk) return { state: "done", step: "正在重启…", ...base, restart: "auto" };
+  return { state: "done", step: "已更新，请重启", ...base, restart: "manual",
+    ...(d.canRestart && scope === "backend" && uiDepsChanged ? { detail: "页面用到的依赖有变化：请关掉启动窗口，再重新运行启动命令。" } : {}) };
 }
 
 async function rollback(d: ApplyDeps, head: string, branch: string | null) {

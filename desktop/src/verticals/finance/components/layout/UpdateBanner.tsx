@@ -28,7 +28,7 @@ export function UpdateBanner() {
       }, setProgress);
       if (result === "reloaded") { setProgress(`已更新到 v${job.to}，正在刷新页面…`); window.location.reload(); return; }
       setProgress("");
-      if (result === "manual") setFailure(`已更新到 v${job.to}。请关掉运行中的服务，再重新运行启动命令。`);
+      if (result === "manual") setFailure(`已更新到 v${job.to}。${job.detail ?? "请关掉运行中的服务，再重新运行启动命令。"}`);
       else if (result === "timeout") setFailure("已更新，但服务还没重新起来。请看运行启动命令的终端窗口。");
       else setFailure(job.detail ?? "更新没完成，原版本保持不变。");
     } catch (e) {
