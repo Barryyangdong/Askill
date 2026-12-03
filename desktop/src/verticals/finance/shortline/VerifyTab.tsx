@@ -17,6 +17,7 @@ import { useShortlineView } from "./useView";
 import type { Check, Direction, ItemResult, PlanItem, ReadingKind, Summary, TrackDay, VerifyMetric, VerifyResult } from "./viewTypes";
 import { GapsAndSource, ViewSlot } from "./ViewBits";
 import type { ViewTabProps } from "./WeeklyTab";
+import { fieldClass } from "../components/ui/Field";
 
 export const MAX_ITEMS = 8;
 export const REASON_MAX = 200;
@@ -36,7 +37,7 @@ export function moveRule(eps: number, kind: ReadingKind, unit: string): string {
 
 const DIR_TONE: Record<Direction, string> = { up: "bg-up/15 text-up", down: "bg-down/15 text-down", flat: "bg-layer text-2" };
 /** 输入框：28px、4px 圆角、选中底色 */
-const FIELD = "h-7 rounded border border-line-strong bg-selected px-2 text-caption text-1";
+const FIELD = fieldClass("sm");
 
 function Verdict({ v }: { v: boolean | null }) {
   if (v === null) return <span className="rounded-xs bg-layer px-1.5 py-0.5 text-micro font-medium text-3">判不了</span>;

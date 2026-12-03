@@ -10,9 +10,10 @@ import { backend, ApiError } from "@/lib/backend";
 import { NOTIFY_CHANGED, WEBHOOK_KINDS, formatInboxTime, jobStatusLabel, type NotifyJob, type NotifyOverview, type WebhookKind } from "@/lib/notify";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { cn } from "@/lib/utils";
+import { fieldClass } from "../components/ui/Field";
 
 // 输入框 32px、4px 圆角、输入底色；按钮与 <Button> 同一套（这里保留原生 button，测试按原生按钮找）
-const INPUT = "h-8 rounded border border-line-strong bg-3 px-2.5 text-body text-1 placeholder:text-3 focus:border-accent focus:outline-none";
+const INPUT = fieldClass("md");
 const BTN = "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-line-strong px-2.5 text-caption text-1 transition-colors hover:bg-layer disabled:pointer-events-none disabled:opacity-50";
 const GHOST = "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2 text-caption text-2 transition-colors hover:bg-layer hover:text-1 disabled:pointer-events-none disabled:opacity-50";
 // 任务状态不用红 / 绿:A 股里红绿是涨跌,「已运行」显示成绿色、「失败」显示成红色容易看反

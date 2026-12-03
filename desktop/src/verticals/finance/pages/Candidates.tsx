@@ -18,9 +18,10 @@ import { cn } from "@/lib/utils";
 
 import { PRESETS_KEY, parsePresets } from "@/lib/candidatePresets";
 import { ContextHelp } from "@/components/ui/ContextHelp";
+import { fieldClass } from "../components/ui/Field";
 
 const BTN = "inline-flex items-center gap-1.5 rounded-lg border border-border/60 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50";
-const INPUT = "num h-8 w-full min-w-0 rounded border border-line-strong bg-3 px-2.5 text-body text-1 outline-none placeholder:text-3 focus:border-accent";
+const INPUT = fieldClass("md", { block: true, className: "num min-w-0" });
 const FORM_KEY = "vr-candidates-form";
 const LEDGER_LINK: Record<string, { to: string; label: string }> = { watch: { to: "/my-stocks?tab=watch", label: "自选股" }, position: { to: "/my-stocks?tab=hold", label: "我的持仓" } };
 

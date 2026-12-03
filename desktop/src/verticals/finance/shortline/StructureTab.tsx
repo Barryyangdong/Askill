@@ -9,7 +9,7 @@ import { backend } from "@/lib/backend";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
 
-const FIELD = "h-7 rounded border border-line-strong bg-selected px-2 text-caption text-1";
+const FIELD = fieldClass("sm");
 import { useAiPage } from "../../../core/ai/pageContext";
 import { cleanReason } from "./api";
 import { Section } from "./FactsPanels";
@@ -18,6 +18,7 @@ import { useShortlineView } from "./useView";
 import type { MetricShift, PoolDrift, RegimeEvent, StructureResult, WindowInfo } from "./viewTypes";
 import { GapsAndSource, ViewSlot } from "./ViewBits";
 import type { ViewTabProps } from "./WeeklyTab";
+import { fieldClass } from "../components/ui/Field";
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const shiftVal = (m: MetricShift, v: number) => (m.kind === "share" ? rate(v) : `${Number.isInteger(v) ? v : v.toFixed(1)} 家`);

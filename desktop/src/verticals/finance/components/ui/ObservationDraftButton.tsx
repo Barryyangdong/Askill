@@ -3,6 +3,7 @@ import { JourneyLink } from "../JourneyLink";
 import { backend } from "@/lib/backend";
 import { normalizeMarketSymbol } from "@/lib/marketSymbol";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
+import { fieldClass } from "./Field";
 
 /** A user-reviewed draft from an existing reply. Opening/editing does not call AI or write a ledger. */
 export function ObservationDraftButton({ reply, question, initialSymbol = "", initialNote = "" }: { reply: string; question: string; initialSymbol?: string; initialNote?: string }) {
@@ -20,7 +21,8 @@ export function ObservationDraftButton({ reply, question, initialSymbol = "", in
   const { on: hide } = usePrivacyMode();
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const code = normalizeMarketSymbol(symbol);
-  const input = "w-full rounded border border-line-strong bg-3 px-2.5 py-1.5 text-caption";
+  const input = fieldClass("md", { block: true });
+  const area = fieldClass("area", { block: true });
   return <div className="mt-2">
     <button type="button" disabled={hide} aria-expanded={open && !hide} className="text-caption text-2 underline-offset-2 hover:text-1 hover:underline disabled:opacity-40" onClick={() => setOpen(v => !v)}>转为观察草稿</button>
     {open && !hide && <section aria-label={initialNote ? "复盘观察草稿" : "AI 回答整理的观察草稿"} className="mt-2 rounded-lg bg-layer p-3">
@@ -37,9 +39,9 @@ export function ObservationDraftButton({ reply, question, initialSymbol = "", in
         <p className="text-xs text-muted-foreground">核对股票、理由与来源后再保存；不会自动添加自选或验证条件。</p>
         <input className={input} aria-label="草稿股票代码" placeholder="股票代码" value={symbol} maxLength={20} onChange={e => setSymbol(e.target.value)} required />
         <input className={input} aria-label="草稿标题" value={title} maxLength={120} onChange={e => setTitle(e.target.value)} required />
-        <textarea className={input} aria-label="草稿观察理由" rows={6} value={statement} onChange={e => setStatement(e.target.value)} required />
+        <textarea className={area} aria-label="草稿观察理由" rows={6} value={statement} onChange={e => setStatement(e.target.value)} required />
         <p className={`text-xs ${statement.length > 4000 ? "text-warning" : "text-muted-foreground"}`}>{statement.length}/4000 字{statement.length > 4000 ? " · 请整理后保存，原文未截断" : ""}</p>
-        <textarea className={input} aria-label="草稿依据来源" placeholder="核对后的依据与来源" maxLength={1000} value={note} onChange={e => setNote(e.target.value)} />
+        <textarea className={area} aria-label="草稿依据来源" placeholder="核对后的依据与来源" maxLength={1000} value={note} onChange={e => setNote(e.target.value)} />
         <label className="flex items-center gap-2 text-xs">复核日期<input type="date" className={input} value={date} onChange={e => setDate(e.target.value)} /></label>
         {error && <p role="alert" className="text-xs text-warning">{error}</p>}
         <button type="submit" disabled={busy || !code || !title.trim() || !statement.trim() || statement.length > 4000} className="h-7 rounded border border-line-strong px-3 text-caption text-1 hover:bg-layer disabled:opacity-40">{busy ? "保存中…" : "确认保存观察"}</button>
