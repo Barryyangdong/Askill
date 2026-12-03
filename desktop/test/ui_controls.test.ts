@@ -30,6 +30,23 @@ test("表单控件：标签对上控件，说明 / 出错写在下面；外观�
   });
 });
 
+test("按钮 loading：图标位换成转圈、不能再点、aria-busy；文字照旧", async () => {
+  await withRenderer(async (r) => {
+    const { Button } = await r.load("/src/verticals/finance/components/ui/Button.tsx");
+    const icon = createElement("svg", { "data-icon": "refresh" });
+    const idle = r.html(Button, { icon, children: "刷新" });
+    assert.match(idle, /data-icon="refresh"/);
+    assert.doesNotMatch(idle, /aria-busy|disabled=""|animate-spin/);
+    const busy = r.html(Button, { icon, loading: true, children: "抓取中…" });
+    assert.equal(textOf(busy), "抓取中…");
+    assert.match(busy, /disabled=""/);
+    assert.match(busy, /aria-busy="true"/);
+    assert.match(busy, /animate-spin/);
+    assert.doesNotMatch(busy, /data-icon="refresh"/, "转圈顶替原来的图标，不并排两个");
+    assert.match(r.html(Button, { loading: true, children: "保存" }), /animate-spin/, "没图标的按钮也补一个转圈");
+  });
+});
+
 test("开关：role=switch 报开关状态；有字时字就是名字，没字时用 label；全站一份样式", async () => {
   await withRenderer(async (r) => {
     const { Switch } = await r.load("/src/verticals/finance/components/ui/Switch.tsx");

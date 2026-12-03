@@ -179,7 +179,7 @@ export function WeeklyReviewView({ r, onChanged, myWeek, pick: pickProp, onPick 
             </>
           ) : (
             <Button variant="primary" onClick={start} disabled={busy}
-              icon={busy ? <Loader2 className="animate-spin" /> : <NotebookPen />}>
+              loading={busy} icon={<NotebookPen />}>
               {versions.length ? "再写一版" : `让 AI 写 ${md(r.week_start)} 这一周的周报`}
             </Button>
           )}

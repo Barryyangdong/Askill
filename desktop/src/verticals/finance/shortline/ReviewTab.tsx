@@ -307,7 +307,7 @@ export function ReviewView({ r, onChanged, pick: pickProp, onPick }: { r: Review
             </>
           ) : (
             <Button variant="primary" onClick={start} disabled={busy}
-              icon={busy ? <Loader2 className="animate-spin" /> : <SquareTerminal />}>
+              loading={busy} icon={<SquareTerminal />}>
               {versions.length ? "再写一版" : `让 AI 复盘 ${r.date}`}
             </Button>
           )}
