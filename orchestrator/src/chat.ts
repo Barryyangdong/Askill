@@ -213,7 +213,7 @@ function publicLocalAgentFailure(error: LocalAgentError): ChatError {
  * 对话线程的完整规则。本机 CLI 与模型 API 都**不加载**项目里的 AGENTS.md / 用户规则,
  * 无工具、无联网、只读与资料引用等对话边界只来自这里。
  */
-function preamble(): string {
+export function preamble(): string {
   const p = currentPlugin();
   return [
     "你现在在**对话模式**,不是研究运行。规则与研究运行不同,请严格照做:",

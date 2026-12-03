@@ -80,8 +80,11 @@ const SYSTEM_PROMPT = `
 产物检查禁止的表达也不能出现在摘要、免责声明或自我说明中；只写中性事实、缺口与修正结果，不复述或列举被禁止的表达。
 严格完成当前阶段产物，最后按给定 JSON Schema 汇报。`.trim();
 
+/** 提示词目录的金标测试用 */
+export const localAgentSystemPrompt = (): string => SYSTEM_PROMPT;
+
 /** 续跑会话的提示词:原阶段任务 + 收工检查的问题清单 */
-function continuationPrompt(prompt: string, message: string): string {
+export function continuationPrompt(prompt: string, message: string): string {
   return `${prompt}\n\n---\n\n` +
     "**这是同一阶段的续跑会话。** 上一次会话结束时，产品的收工检查没有通过：\n\n" +
     `${message}\n\n` +

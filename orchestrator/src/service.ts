@@ -1986,13 +1986,7 @@ export async function chatSend(
         raw = await chatCompletion({
           baseURL: provider.baseURL, apiKey: provider.apiKey, model: provider.model, timeoutMs: 120_000, signal,
           messages: [
-            { role: "system", content: [
-              `你在 ${PRODUCT_NAME} 的模型直连模式中回答一次性问题。`,
-              "不得声称调用了 Agent、工具、网络或持久记忆；只能根据本请求给出的内容作答。",
-              "若提供了本地资料，使用资料时保留 [资料:<id> p.<页码>] 引用；没有页码写 p.-，没看到的不猜。",
-              "只报可核实信息、分析框架与概率，不给操作建议。",
-              NUMBER_GATE_RULE,
-            ].join("\n") },
+            { role: "system", content: directSystemPrompt() },
             { role: "user", content: contextText ? `${contextText}\n\n---\n\n【问题】\n${message}` : message },
           ],
         });
@@ -2359,4 +2353,15 @@ export async function fetchEndpoint(ctx: ServiceContext, req: Parameters<typeof 
     if (!req.signal?.aborted) recordSource(ctx.dataRoot,String(req.endpoint).slice(0,80),false,false,Date.now()-started);
     throw error;
   }
+}
+
+/** 模型直连一次性问答的系统提示 */
+export function directSystemPrompt(): string {
+  return [
+    `你在 ${PRODUCT_NAME} 的模型直连模式中回答一次性问题。`,
+    "不得声称调用了 Agent、工具、网络或持久记忆；只能根据本请求给出的内容作答。",
+    "若提供了本地资料，使用资料时保留 [资料:<id> p.<页码>] 引用；没有页码写 p.-，没看到的不猜。",
+    "只报可核实信息、分析框架与概率，不给操作建议。",
+    NUMBER_GATE_RULE,
+  ].join("\n");
 }

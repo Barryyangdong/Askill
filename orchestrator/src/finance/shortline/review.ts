@@ -399,7 +399,7 @@ export function summaryInputs(s: Session): string[] {
   ];
 }
 
-function messageFor(s: Session, st: StageState): string {
+export function messageFor(s: Session, st: StageState): string {
   const def = SECTIONS.find((x) => x.id === st.id)!;
   const head = `复盘日:${s.date}。资料包里的「今天」只指这一天;没标日期的证据都是这一天的。${s.settled === false ? "这一天还没收盘,数字收盘前还会变,写的时候要说明。" : ""}`;
   if (def.id === "summary") {

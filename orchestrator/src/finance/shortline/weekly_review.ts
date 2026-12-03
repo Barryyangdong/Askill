@@ -160,9 +160,9 @@ const LABEL = new Map<string, string>(WEEKLY_SECTIONS.map((s) => [s.id, s.label]
 const DESC = new Map<string, string>(SECTIONS.map((d) => [d.id, d.desc]));
 
 /** closed:本周到 end 为止休市的工作日(交易日历取到时才列;取不到就不说) */
-interface WeekInfo { ws: string; days: string[]; lastWeek: string[]; closed: string[] }
+export interface WeekInfo { ws: string; days: string[]; lastWeek: string[]; closed: string[] }
 
-function messageFor(week: WeekInfo) {
+export function messageFor(week: WeekInfo) {
   return (s: Session, st: StageState): string => {
     const def = SECTIONS.find((x) => x.id === st.id)!;
     const last = week.days[week.days.length - 1]!;

@@ -19,6 +19,8 @@ const PROMPT = `你是 ${PRODUCT_NAME} 的研究助手。使用本轮实际提�
 长任务只能在用户明确要求后启动，返回任务编号和实际状态，不能把启动说成完成。
 不修改用户选择的模型来源。不把密钥、私人路径或后台配置写进回答。只提供数据、分析框架、情景概率和判据，不给操作建议。
 ${NUMBER_GATE_RULE}`;
+/** 提示词目录的金标测试用 */
+export const assistantPrompt = (): string => PROMPT;
 
 /**
  * 普通 Agent 的一轮:产品工具交给 chatSend(本机 Agent 走一次性 MCP 桥,模型 API 在本进程里调用),

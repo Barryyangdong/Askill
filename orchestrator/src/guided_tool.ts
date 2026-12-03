@@ -91,6 +91,11 @@ const INSTRUCTIONS = [
   "只输出符合 schema 的 JSON。",
 ].join("\n");
 
+/** 一个阶段(规划 / 报告)的完整开发者指令 */
+export function guidedDeveloperInstructions(phase: "plan" | "report", banned: string, correction: string): string {
+  return `${INSTRUCTIONS}\n本轮为${phase === "plan" ? "执行前规划，document 必须为空；不要预写结果或报告" : "工具返回后的报告阶段，tool_args_json 必须为空；不要重新设计参数或重跑工具"}。\n产品内部禁用表达（所有文本字段都不得复述，改用中性的历史事实或参数描述）：${banned}${correction}`;
+}
+
 function object(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === "object" && !Array.isArray(v);
 }
@@ -245,7 +250,7 @@ async function ask(
         timeoutMs: Math.max(1,deadline-Date.now()),
         reasoningEffort: phase === "plan" ? "medium" : "low",
         ...(phase === "report" ? {thinkingEnabled:false} : {}),
-        developerInstructions: `${INSTRUCTIONS}\n本轮为${phase === "plan" ? "执行前规划，document 必须为空；不要预写结果或报告" : "工具返回后的报告阶段，tool_args_json 必须为空；不要重新设计参数或重跑工具"}。\n产品内部禁用表达（所有文本字段都不得复述，改用中性的历史事实或参数描述）：${JSON.stringify(gatePatterns())}${correction}`,
+        developerInstructions: guidedDeveloperInstructions(phase, JSON.stringify(gatePatterns()), correction),
         outputSchema: schema,
         preambleText: "",
         skipGate: true,
