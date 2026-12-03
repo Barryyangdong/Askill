@@ -427,8 +427,11 @@ export function readThermoHistoryFile(runDir: string): (EnvelopeLike & { extra: 
 /** 提示词块(risk / report):逐条列"本次 ← 上次 / 变动"与各自的 ev id;没有信封 → 空串 */
 export function thermoHistoryPromptBlock(runDir: string): string {
   const f = readThermoHistoryFile(runDir);
-  if (!f) return "";
-  const x = f.extra;
+  return f ? thermoHistoryPromptText(f.extra) : "";
+}
+
+/** 温度计历史比较块的文字(纯函数) */
+export function thermoHistoryPromptText(x: Pick<ThermoHistoryFile, "comparisons" | "first_observation">): string {
   const lines = (x.comparisons ?? []).slice(0, 24).map((c) => {
     const ch = c.ids.change_pp ? `变动(百分点)[${c.ids.change_pp}]` : [c.ids.change_abs ? `变动 [${c.ids.change_abs}]` : "", c.ids.change_pct ? `相对变动% [${c.ids.change_pct}]` : ""].filter(Boolean).join(" / ");
     return `   - ${c.endpoint} · ${c.record_key} · ${c.field}:本次 [${c.cur_id}](资料期 ${c.cur_period})← 上次观测 ${c.prev_as_of} [${c.ids.prev}](资料期 ${c.prev_period}${c.period_advanced ? ",已推进" : ",同期"});${ch}`;

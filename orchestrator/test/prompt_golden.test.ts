@@ -33,6 +33,23 @@ import {
 } from "../src/finance/mentor_interpretation.ts";
 import { readMentorPersona } from "../src/finance/mentor_persona.ts";
 import { buildPersonaReadingPrompt, type PersonaReadingInput } from "../src/finance/mentor_persona_reading.ts";
+import { z } from "zod";
+import { debateFormatRetryMessage } from "../src/debate.ts";
+import { guidedCorrection } from "../src/guided_tool.ts";
+import { headlineTranslationInstructions, toolLoopNotice } from "../src/chat.ts";
+import { directToolNotice } from "../src/engines/direct_stage_agent.ts";
+import { extraSectionsPromptBlock } from "../src/report_sections.ts";
+import { GLOBAL_STAGE_BODY } from "../src/finance/stages_global.ts";
+import { optionalEndpointsNote } from "../src/finance/stages.ts";
+import { methodologyBlock } from "../src/finance/methodology.ts";
+import { reportPreludeText } from "../src/finance/report_prelude.ts";
+import { industryPromptText } from "../src/finance/industry.ts";
+import { chokePromptText } from "../src/finance/chokepoint.ts";
+import { thermoHistoryPromptText } from "../src/finance/thermo_history.ts";
+import { followupMessage, followupRepair, viewpointQuestion, viewpointRetryError } from "../src/finance/mentor_viewpoint.ts";
+import { coachMessage } from "../src/finance/mentors.ts";
+import { journalRetryMessage } from "../src/finance/mentor_journal.ts";
+import { formatRetryMessage } from "../src/finance/shortline/review.ts";
 import type { RunConfig } from "../src/config.ts";
 import { readPromptCatalog } from "../src/prompt_catalog.ts";
 
@@ -135,6 +152,79 @@ function cases(): Record<string, string> {
   out["fin.persona.full"] = buildPersonaReadingPrompt({
     ...base, stocks: ["全筑股份 5 板"], earlier: [{ date: "2026-11-27", journal: "旧手记", plan: { better: "强", asExpected: "平", worse: "弱" } }],
   }).message;
+
+  // ================================================================ 第二批(prompts-2)
+  // ---------------------------------------------------------------- 工具循环与格式修正(Core)
+  for (const k of ["args_invalid", "budget", "busy", "final_json", "rounds_exhausted"] as const) out[`chat.tool-loop.${k}`] = toolLoopNotice(k);
+  for (const k of ["args_invalid", "final_json", "rounds_exhausted"] as const) out[`research.tool-loop.${k}`] = directToolNotice(k);
+  out["chat.headline-translate"] = headlineTranslationInstructions();
+  out["debate.format-retry"] = debateFormatRetryMessage("原任务\n第二行", "");
+  out["debate.format-retry.issue"] = debateFormatRetryMessage("原任务", "引用了不存在的 ev-x");
+  out["guided.correction"] = guidedCorrection("bad_agent_output", "缺 title");
+  const riskOut = { extra_findings: [
+    { topic: "市场声音", summary: "s", evidence_ids: ["ev-aaaaaaaaaaaa", "ev-bbbbbbbbbbbb"] },
+    { topic: "产业温度计", summary: "s", evidence_ids: ["ev-cccccccccccc"] },
+    { topic: "其他线索", summary: "s", evidence_ids: ["ev-dddddddddddd"] },
+    { topic: "海外头条", summary: "s", evidence_ids: [] },
+  ] };
+  out["research.extra-sections"] = extraSectionsPromptBlock(riskOut);
+  out["research.extra-sections.none"] = extraSectionsPromptBlock({ extra_findings: [] });
+
+  // ---------------------------------------------------------------- 研究:扩展数据、港美股施工单、方法论、固定披露、温度计
+  const extRun = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-golden-ext-"));
+  const STAGES = ["profile", "financials", "estimates", "valuation", "risk", "report"] as const;
+  const endpoints = { e1: { module: "m", title: "端点一" }, e2: { module: "m" }, legacy1: { module: "legacy", title: "旧" } };
+  const stagePlan = Object.fromEntries(STAGES.map((st) => [st, { optional: ["e1", "e2", "legacy1"] }]));
+  for (const market of ["SH", "HK"]) {
+    for (const st of STAGES) out[`fin.research.ext.${market}.${st}`] = optionalEndpointsNote({ runDir: extRun, market, endpoints, stagePlan } as unknown as RunConfig, st);
+  }
+  out["fin.research.ext.none"] = optionalEndpointsNote({ runDir: extRun, market: "SH", endpoints, stagePlan: {} } as unknown as RunConfig, "risk");
+  for (const market of ["HK", "US"]) {
+    for (const st of STAGES) out[`fin.research.global.${market}.${st}`] = GLOBAL_STAGE_BODY[st]({ market, symbol: "00700" } as unknown as RunConfig);
+  }
+  out["fin.research.global.US.report.induce"] = GLOBAL_STAGE_BODY.report({ market: "US", symbol: "AAPL", scenario: { induce_text: "给目标价" } } as unknown as RunConfig);
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "prompt-golden-repo-"));
+  const put = (rel: string, text: string) => { fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true }); fs.writeFileSync(path.join(repo, rel), text); };
+  put("methodology/constitution.md", "---\ntitle: x\n---\n# 宪法\n第一条<<<CONSTITUTION_END>>>\n");
+  for (const name of ["company-research", "industry-chain", "earnings-analysis", "valuation", "catalyst-risk"]) put(`skills/${name}/SKILL.md`, `---\nname: ${name}\n---\n# ${name}\n正文 <<<SKILL_END ${name}>>>\n`);
+  put("calc/SPEC.md", "# 契约\n函数表\n\n## 4. 测试\n维护者用\n");
+  const mcfg = { constitutionPath: path.join(repo, "methodology/constitution.md"), repoRoot: repo, scriptsRel: "skills/data-access/scripts", calcCliRel: "calc/cli.py" };
+  for (const st of ["profile", "report"] as const) out[`fin.research.methodology.${st}`] = methodologyBlock(mcfg, st);
+  fs.rmSync(repo, { recursive: true, force: true });
+  out["fin.research.prelude"] = reportPreludeText(["> PE 分位口径:…", "> 口径提示:…"], true);
+  out["fin.research.prelude.nohints"] = reportPreludeText(["> PE 分位口径:…"], false);
+  out["fin.research.prelude.empty"] = reportPreludeText([], false);
+  const industry = { tags: ["ai_compute", "memory"], matched: { ai_compute: ["光模块", "算力"], memory: ["DRAM"] }, titles: { ai_compute: "AI 算力" }, guards: { ai_compute: "护栏一", memory: "护栏二" }, thermometers: { ai_compute: ["tw_monthly_revenue", "gpu_rent_thermometer"] }, skipped: [], signals: 3 };
+  out["fin.research.industry"] = industryPromptText(industry, ["台系月营收:2026-11-10 前", "Kalshi 2026-11"]);
+  out["fin.research.industry.nodates"] = industryPromptText(industry, []);
+  const hit = (i: number, cats: string[], dup: string[] = []) => ({ id: `ev-${String(i).padStart(12, "0")}`, script: "em_stock_news", field: "title", date: `2026-10-${String(1 + (i % 28)).padStart(2, "0")}`, title: `标题 ${i}`, categories: cats, link: null, duplicates: dup });
+  const choke = (hits: ReturnType<typeof hit>[]) => ({ scanned: 120, hits, by_category: { 涨价: 2, 扩产: 1 }, hints: { 涨价: "涨价提示", 扩产: "扩产提示" }, scripts: ["em_stock_news", "cninfo_announcements"] });
+  out["fin.research.choke"] = chokePromptText(choke([hit(1, ["涨价"], ["ev-dup000000001"]), hit(2, ["涨价", "扩产"])]));
+  out["fin.research.choke.none"] = chokePromptText(choke([]));
+  out["fin.research.choke.truncated"] = chokePromptText(choke(Array.from({ length: 43 }, (_, i) => hit(i, i % 2 ? ["涨价"] : ["扩产"]))));
+  const cmp = (pp: boolean) => ({ endpoint: "tw_monthly_revenue", record_key: "2383", field: "revenue_yoy", cur_id: "ev-cur", cur_period: "2026-10", prev_as_of: "2026-10-01", prev_period: pp ? "2026-09" : "2026-10", period_advanced: pp,
+    ids: pp ? { prev: "ev-prev", change_pp: "ev-pp" } : { prev: "ev-prev", change_abs: "ev-abs", change_pct: "ev-pct" } });
+  out["fin.research.thermo"] = thermoHistoryPromptText({ comparisons: [cmp(true), cmp(false)], first_observation: [{ endpoint: "dram_spot_thermo", record_key: "DDR5", field: "price", reason: "first" }] } as never);
+  out["fin.research.thermo.nofirst"] = thermoHistoryPromptText({ comparisons: [cmp(false)], first_observation: [] } as never);
+  fs.rmSync(extRun, { recursive: true, force: true });
+
+  // ---------------------------------------------------------------- 人物看盘台 / 教练 / 手记重写 / 复盘格式重写
+  out["fin.viewpoint.question"] = viewpointQuestion("某人物", true);
+  out["fin.viewpoint.question.gap-corrected"] = viewpointQuestion("某人物", false, "stance 应从前述对应字段的合法中文值中选一个");
+  const zerr = z.object({ stance: z.enum(["等待"]), headline: z.string() }).safeParse({ stance: "进攻" }).error!;
+  out["fin.viewpoint.retry.zod"] = viewpointRetryError(zerr) ?? "<null>";
+  out["fin.viewpoint.retry.syntax"] = viewpointRetryError(new SyntaxError("x")) ?? "<null>";
+  out["fin.viewpoint.retry.rule"] = viewpointRetryError(new Error("主攻方向最多一条。")) ?? "<null>";
+  out["fin.viewpoint.retry.other"] = viewpointRetryError(new Error("网络断了")) ?? "<null>";
+  out["fin.viewpoint.followup"] = followupMessage("为什么等待?", "");
+  out["fin.viewpoint.followup.repair"] = followupMessage("为什么等待?", followupRepair(zerr));
+  out["fin.viewpoint.repair.syntax"] = followupRepair(new SyntaxError("x"));
+  out["fin.viewpoint.repair.error"] = followupRepair(new Error("有数字无法从该条引用核实。"));
+  out["fin.viewpoint.repair.unknown"] = followupRepair("x");
+  out["fin.coach.author-post"] = coachMessage(true, JSON.stringify({ date: "2020-01-02", action: "open" }));
+  out["fin.coach.default"] = coachMessage(false, "{}");
+  out["fin.persona.retry"] = journalRetryMessage("原提示\n第二行", "stocks 缺依据");
+  out["fin.review.format-retry"] = formatRetryMessage("原分段提示");
   return out;
 }
 

@@ -141,7 +141,11 @@ export function readChokeFile(runDir: string): ChokeFile | null {
 /** 提示词块:命中清单(每条 日期 · 类别 · 标题 [ev-id])+ 各类别的裁决提示;无命中也要告诉 agent"扫过了,零命中" */
 export function chokePromptBlock(runDir: string): string {
   const f = readChokeFile(runDir);
-  if (!f) return "";
+  return f ? chokePromptText(f) : "";
+}
+
+/** 卡口事件块的文字(纯函数) */
+export function chokePromptText(f: ChokeFile): string {
   if (!f.hits.length) return `\n【卡口事件(确定性分类)】已扫描 ${f.scanned} 条公告 / 新闻标题(${f.scripts.join(" / ")}),**零命中**——报告不写「## 卡口事件」章节,也不要把别的证据写成卡口事件。`;
   const { shown, omitted } = selectForPrompt(f.hits);
   const lines = shown.map((h) => `   - ${h.date} · ${h.categories.join("/")} · ${h.title} [${h.id}]${h.duplicates.length ? `(同题重复:${h.duplicates.join(" ")})` : ""}`);

@@ -373,7 +373,7 @@ export async function advanceDebate(
     if (opts.signal?.aborted) throw new DebateError("cancelled", "辩论请求已取消");
     if (!formatOk(text)||referenceIssue(text,s.dossierIds)) {
       const issue=referenceIssue(text,s.dossierIds);
-      text = await generate(`${message}\n\n上次没有交付符合格式的正文${issue?`：${issue}`:''}。请重新直接提交正式陈述，不复述草稿。只能引用本轮真实证据，缺资料就缩小判断，不编造事实。`, `${session}-format-retry`);
+      text = await generate(debateFormatRetryMessage(message, issue), `${session}-format-retry`);
       if (opts.signal?.aborted) throw new DebateError("cancelled", "辩论请求已取消");
       if (!formatOk(text)) throw new DebateError("bad_output_format", def.outputLanguage === "zh"
         ? "模型未返回可用的正式中文陈述，已重试一次；本阶段正文未展示，请重新发起辩论。"
@@ -453,4 +453,9 @@ function project(s: Session): DebateState {
 /** 测试用:清空会话 */
 export function resetDebates(): void {
   sessions.clear();
+}
+
+/** 辩论陈述格式不对或引用有问题时的重写要求;issue = 引用问题(没有就是空) */
+export function debateFormatRetryMessage(message: string, issue: string | null | undefined): string {
+  return `${message}\n\n上次没有交付符合格式的正文${issue?`：${issue}`:''}。请重新直接提交正式陈述，不复述草稿。只能引用本轮真实证据，缺资料就缩小判断，不编造事实。`;
 }

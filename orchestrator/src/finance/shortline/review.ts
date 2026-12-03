@@ -436,7 +436,7 @@ async function runStage(s: Session, st: StageState, turn: TurnFn): Promise<void>
     let text = await turn(message, key, signal);
     if (signal.aborted) throw new ServiceError("cancelled", "已停止");
     if (!formatOk(text)) {
-      text = await turn(`${message}\n\n上次没有交付符合格式的正文。请重新直接提交正文,不复述草稿。`, `${key}-format-retry`, signal);
+      text = await turn(formatRetryMessage(message), `${key}-format-retry`, signal);
       if (signal.aborted) throw new ServiceError("cancelled", "已停止");
       if (!formatOk(text)) throw new ServiceError("bad_output_format", "模型没有交回可用的中文正文,已重试一次");
     }
@@ -710,4 +710,9 @@ export async function shortlineReviewAct(ctx: ServiceContext, body: Record<strin
   if (body.action === "start") return startReview(ctx, body, signal);
   if (body.action === "cancel") return cancelReview(String(body.id ?? ""));
   throw new ServiceError("bad_request", "只支持 action=start / cancel");
+}
+
+/** 分段正文格式不对时的重写要求 */
+export function formatRetryMessage(message: string): string {
+  return `${message}\n\n上次没有交付符合格式的正文。请重新直接提交正文,不复述草稿。`;
 }

@@ -464,8 +464,7 @@ export async function mentorRoute(ctx: ServiceContext, method: string, parts: st
     };
     const methods = pack.methods.flatMap(m=>[m.support,m.counter].flatMap(e=>e?.caseId===item.id ?
       [{title:m.title,principle:m.principle,limits:m.limits,example:e.note}] : []));
-    const focus = item.evidenceType === "author_post" ? "本题只问次日有无买入，open 表示买入，no_open 表示未买入。历史操作仅有作者在公开帖子里的自述，用“作者自述”归因。不得称有交割单、账户验证，或将买入解读为加仓、新开仓；未披露仓位保持未知。" : "引导区分持仓与新开仓。";
-    const message = "请根据下面的公开历史案例，结合学习者的选择与表述类别，用两句中文提出一个复盘问题。" + focus + "仅讨论历史，避免代言和推荐。材料：" + JSON.stringify({date:item.date,prompt:item.prompt,action:item.reveal.action,summary:entry.reveal.summary,context:item.context,scene:item.scene,holdingCount:item.holdingCount,positionPct:item.positionPct,methods,reasoning});
+    const message = coachMessage(item.evidenceType === "author_post", JSON.stringify({date:item.date,prompt:item.prompt,action:item.reveal.action,summary:entry.reveal.summary,context:item.context,scene:item.scene,holdingCount:item.holdingCount,positionPct:item.positionPct,methods,reasoning}));
     let text: string;
     try { text = (await services.coach(ctx,{llm,message,session:"mentor-coach"})).reply; }
     catch { throw new ServiceError("mentor_coach_unavailable","AI 教练暂不可用，请检查接入 AI。初答和本地反馈已保存。"); }
@@ -482,3 +481,8 @@ export async function mentorRoute(ctx: ServiceContext, method: string, parts: st
   invalid("无效的学习操作");
 }
 
+/** 学习练习的 AI 教练提问;authorPost = 历史操作只有作者公开自述 */
+export function coachMessage(authorPost: boolean, material: string): string {
+  const focus = authorPost ? "本题只问次日有无买入，open 表示买入，no_open 表示未买入。历史操作仅有作者在公开帖子里的自述，用“作者自述”归因。不得称有交割单、账户验证，或将买入解读为加仓、新开仓；未披露仓位保持未知。" : "引导区分持仓与新开仓。";
+  return "请根据下面的公开历史案例，结合学习者的选择与表述类别，用两句中文提出一个复盘问题。" + focus + "仅讨论历史，避免代言和推荐。材料：" + material;
+}
