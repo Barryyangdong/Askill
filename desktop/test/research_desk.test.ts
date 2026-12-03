@@ -33,3 +33,16 @@ test("产业链：板块页左侧列全部板块，右侧是研究步骤；AI �
     assert.match(missing, /没有这个板块/);
   });
 });
+
+test("产业信号独立页撤掉：旧地址跳到 AI 算力的信号视图；产业链不再挂子导航", async () => {
+  await withRenderer(async (r) => {
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { Signals } = await r.load("/src/verticals/finance/pages/Signals.tsx");
+    // SSR 里 <Navigate> 不会真的跳，直接看它要跳去哪
+    assert.equal(Signals().props.to, "/sectors/ai-computing?view=signal");
+
+    const { WorkspaceNavigation } = await r.load("/src/verticals/finance/components/WorkspaceNavigation.tsx");
+    const nav = r.html(() => createElement(MemoryRouter, { initialEntries: ["/sectors/hbm"] }, createElement(WorkspaceNavigation)), {});
+    assert.equal(textOf(nav), "");
+  });
+});

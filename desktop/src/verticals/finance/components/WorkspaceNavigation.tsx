@@ -11,9 +11,9 @@ export function WorkspaceNavigation(){
  const {pathname,search,hash}=useLocation();const context=useContext(WorkspaceContextScope);
  const stockPage = ['/workbench','/research','/debate','/intel'].some(p=>pathname===p||pathname.startsWith(p+'/')) && !!new URLSearchParams(search).get('symbol');
  const experiment = experiments.has(pathname);
- const sector = pathname.startsWith('/sectors') || pathname.startsWith('/signals');
- if(!stockPage && !experiment && !sector)return null;
- const primary:[string,string][] = stockPage ? stock : experiment ? experimentLinks : [['/sectors','题材研究'],['/signals','产业信号']];
+ // 产业链（/sectors）是一页左右两栏，产业信号并在板块里，不再需要这一排子导航
+ if(!stockPage && !experiment)return null;
+ const primary:[string,string][] = stockPage ? stock : experimentLinks;
  const href=(to:string)=>{
   if(pathname===to||pathname.startsWith(to+'/'))return journeyHref(pathname+search+hash,pathname,search,{hash});
   const url=new URL(workspaceHref(to,context),'http://local');const source=new URLSearchParams(search);
@@ -26,7 +26,7 @@ export function WorkspaceNavigation(){
   }
   return journeyHref(url.pathname+url.search,pathname,search,{hash});
  };
- return <nav aria-label={stockPage?'个股功能':(experiment?'模式研究工具':'题材研究工具')} className="workspace-subnav flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-4 py-2 text-xs">
+ return <nav aria-label={stockPage?'个股功能':'模式研究工具'} className="workspace-subnav flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-4 py-2 text-xs">
  {stockPage&&<Link className="mr-2 text-xs text-muted-foreground hover:text-1" to={href('/watch')}>市场总览</Link>}
  <div className="workspace-subnav-track">
  {primary.map(([to, label]) => {
