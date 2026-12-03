@@ -47,33 +47,66 @@ export function detailCells(run: RunSummary | null): DetailCell[] {
   return [
     { label: "笔数", value: String(s.n) },
     { label: "胜率", ...(s.win_rate === null ? { value: "没算出来", muted: true } : { value: fmtPct(s.win_rate, 1) }) },
-    { label: "盈亏比", ...mean(s.profit_loss_ratio, fmtNum(s.profit_loss_ratio)) },
+    // 样本够 20 笔盈亏比也可能没有（没有亏损的样本就没有分母）：写原因，不写成 0
+    { label: "盈亏比", ...(s.profit_loss_ratio === null && !s.low_sample && s.profit_loss_ratio_reason ? { value: s.profit_loss_ratio_reason, muted: true } : mean(s.profit_loss_ratio, fmtNum(s.profit_loss_ratio))) },
     { label: "平均收益", ...mean(s.avg_return, fmtPct(s.avg_return, 2, true), toneOf(s.avg_return)) },
     { label: "最大单笔盈利", ...(s.max_gain === null ? { value: "没算出来", muted: true } : { value: fmtPct(s.max_gain, 2, true), tone: toneOf(s.max_gain) }) },
     { label: "最大单笔亏损", ...(s.max_loss === null ? { value: "没算出来", muted: true } : { value: fmtPct(s.max_loss, 2, true), tone: toneOf(s.max_loss) }) },
   ];
 }
 
-/** 本机面板覆盖到哪：详情页和回测设置里都写 */
-export function PanelCoverage({ panel, errors, onUpdate, busy }: { panel: PanelStatus | null; errors?: string[]; onUpdate?: () => void; busy?: boolean }) {
+/**
+ * 本机面板的情况：已算好（回测能用）到哪天、已下载到哪天、正在补哪一段。详情页和模式页都写。
+ * 有进程在写面板时（页面点的、定时任务、命令行直接跑的回补）不让再点更新，把它登记的那句进度原样写出来。
+ */
+export function PanelCoverage({ panel, errors, onUpdate, busy, refused }: {
+  panel: PanelStatus | null; errors?: string[]; onUpdate?: () => void; busy?: boolean;
+  /** 刚点「补到最近交易日」被拒绝了（别的进程正在写面板）：原样显示 */
+  refused?: { reason: string; remedy: string } | null;
+}) {
   if (!panel) return <Notice className="text-caption text-2">{errors?.find((e) => e.startsWith("面板状态")) ?? "面板状态没读到，原因不明"}。不知道本机数据覆盖到哪，回测可能跑不了。</Notice>;
-  const failed = Object.entries(panel.failed);
-  const update = onUpdate && <Button size="sm" variant="ghost" icon={<RefreshCw />} loading={panel.updating} disabled={busy} onClick={onUpdate}>{panel.updating ? "正在补" : "补到最近交易日"}</Button>;
-  if (panel.empty || !panel.first || !panel.last) {
-    return <div className="flex flex-wrap items-center gap-2"><Notice className="text-caption text-2">本机还没有面板数据，回测跑不了。先回补一段历史（命令行 <span className="font-mono">python -m backtest.tactics.panel build</span>）。</Notice></div>;
+  const failed = Object.entries(panel.failed ?? {});
+  const up = panel.updating;
+  const files = panel.files ?? null;
+  const pending = panel.pending ?? null;
+  const said = refused ?? panel.update_refused ?? null;
+  const progress = up && (
+    <p role="status" className="flex flex-wrap items-baseline gap-x-2 text-2">
+      <span className="inline-flex items-center gap-1.5 text-1"><span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn" aria-hidden="true" />正在补</span>
+      <span>{up.text}</span>
+      {up.inferred && !/推断/.test(up.text) && <span className="text-3">（没有登记进度，是按最近有新文件写入推断的）</span>}
+    </p>
+  );
+  if (panel.empty) {
+    return (
+      <div className="space-y-1 text-caption text-2">
+        <Notice>本机还没有面板数据，回测跑不了。先回补一段历史（命令行 <span className="font-mono">python -m backtest.tactics.panel build</span>）。</Notice>
+        {progress}
+      </div>
+    );
   }
-  const col = panel.columns;
+  const ready = panel.ready !== false && !!panel.first && !!panel.last;
+  const col = panel.columns ?? {};
+  const update = onUpdate && <Button size="sm" variant="ghost" icon={<RefreshCw />} loading={!!up} disabled={busy || !!up} title={up ? "面板一次只能有一个任务在写，等它结束" : undefined} onClick={onUpdate}>{up ? "正在补" : "补到最近交易日"}</Button>;
   return (
     <div className="space-y-1 text-caption text-2">
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span>本机数据 <span className="num text-1">{panel.first}</span> 到 <span className="num text-1">{panel.last}</span>，<span className="num">{panel.days}</span> 个交易日。更早的区间选不了。</span>
+        {ready
+          ? <span>已算好、能回测：<span className="num text-1">{panel.first}</span> 到 <span className="num text-1">{panel.last}</span>，<span className="num">{panel.days}</span> 个交易日。更早的区间选不了。</span>
+          : <span className="text-1">行情已经下载，但派生数据还一天都没算好，现在没法回测。</span>}
         {update}
       </p>
-      <p className="text-3">
+      {files?.first && files.last && (files.first !== panel.first || files.last !== panel.last) && (
+        <p>已下载：<span className="num text-1">{files.first}</span> 到 <span className="num text-1">{files.last}</span>，<span className="num">{files.days}</span> 天。</p>
+      )}
+      {pending && <p>还没算好：<span className="num text-1">{pending.first}</span> 到 <span className="num text-1">{pending.last}</span>，<span className="num">{pending.count}</span> 天。<span className="text-3">{pending.reason}</span></p>}
+      {progress}
+      {said && <Notice>{said.reason}{said.remedy && <span className="text-3">（{said.remedy}）</span>}</Notice>}
+      {ready && <p className="text-3">
         {col.lb?.start && <>连板数从 <span className="num">{col.lb.start}</span> 起可用；</>}
         {col.pool?.start ? <>涨停池快照（首封时间、封单、题材等）从 <span className="num">{col.pool.start}</span> 起，共 <span className="num">{col.pool.days ?? panel.pool_days.length}</span> 天。</> : "本机还没有涨停池快照，用到首封时间、封单、题材的条件都按缺数据处理。"}
-      </p>
-      {panel.gaps.length > 0 && <Notice>中间缺了交易日：{panel.gaps.slice(0, 5).join("、")}{panel.gaps.length > 5 ? ` 等 ${panel.gaps.length} 天` : ""}，这些天起连板数重新起算。</Notice>}
+      </p>}
+      {panel.gaps?.length > 0 && <Notice>中间缺了交易日：{panel.gaps.slice(0, 5).join("、")}{panel.gaps.length > 5 ? ` 等 ${panel.gaps.length} 天` : ""}，这些天起连板数重新起算。</Notice>}
       {failed.length > 0 && <Notice>有 {failed.length} 天没下载成功（{failed.slice(0, 3).map(([d]) => d).join("、")}），再补一次会从那天接着来。</Notice>}
       {panel.update_error && <Notice>上次补面板没成功：{panel.update_error}</Notice>}
     </div>
@@ -184,6 +217,8 @@ export interface TacticDetailProps {
   onToggle: (enabled: boolean) => void;
   onHistory: () => void;
   onPanelUpdate: () => void;
+  /** 刚点更新面板被拒绝了：那句进度说明 */
+  panelRefused?: { reason: string; remedy: string } | null;
 }
 
 export function TacticDetail(p: TacticDetailProps) {
@@ -231,7 +266,7 @@ export function TacticDetail(p: TacticDetailProps) {
           {cells.map((c) => (
             <div key={c.label} className="metric-strip-cell">
               <dt className="truncate text-micro text-2">{c.label}</dt>
-              <dd className={cn("num mt-1 truncate font-semibold", c.muted ? "text-body text-3" : cn("text-metric", c.tone ?? "text-1"))}>{c.value}</dd>
+              <dd className={cn("num mt-1 font-semibold", c.muted ? "text-body leading-5 text-3" : cn("truncate text-metric", c.tone ?? "text-1"))} title={c.muted ? c.value : undefined}>{c.value}</dd>
             </div>
           ))}
         </dl>
@@ -252,7 +287,7 @@ export function TacticDetail(p: TacticDetailProps) {
           <span className="num text-caption text-2">{settingsBrief(settings)}</span>
           {problem ? <Notice tone="error" as="span" className="text-caption text-2">{problem}</Notice> : rangeNote(settings.range, cov) && <span className="text-caption text-warn">{rangeNote(settings.range, cov)}</span>}
         </div>
-        <div className="mt-2"><PanelCoverage panel={view.panel} errors={view.errors} onUpdate={p.onPanelUpdate} busy={p.busy} /></div>
+        <div className="mt-2"><PanelCoverage panel={view.panel} errors={view.errors} onUpdate={p.onPanelUpdate} busy={p.busy} refused={p.panelRefused} /></div>
       </section>
 
       {p.history && (

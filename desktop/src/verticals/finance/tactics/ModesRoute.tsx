@@ -1,9 +1,2 @@
-/** /modes 的路由壳：地址是 /modes/report/:runId 时整页显示回测报告，否则是模式研究。 */
-import { useOutlet } from "react-router-dom";
-
-import { ModeStudio } from "@/pages/ModeStudio";
-
-export function ModesRoute() {
-  const report = useOutlet();
-  return report ?? <ModeStudio />;
-}
+/** /modes 的路由入口：模式研究（战法 / 模式 / 观察）。回测报告是单独的工作台地址（/modes/report/:runId、/modes/mode-report/:runId）。 */
+export { ModeStudio as ModesRoute } from "@/pages/ModeStudio";

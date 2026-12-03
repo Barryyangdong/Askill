@@ -9,20 +9,24 @@ import { callBackend } from "./backend";
 
 // ------------------------------------------------------------------ 指标目录
 
+/** 战法能用的三层 */
 export type IndicatorLayer = "market" | "theme" | "stock";
+/** 目录里还有两层只给模式用：account（风控规则的条件）、holding（只是账本里每只持仓的读数，不能写进条件） */
+export type CatalogLayer = IndicatorLayer | "account" | "holding";
 export type IndicatorType = "number" | "bool" | "enum" | "text";
 export type TacticOp = ">=" | "<=" | ">" | "<" | "between" | "is" | "in" | "not_in";
 
 export interface Indicator {
   id: string;
   label: string;
-  layer: IndicatorLayer;
+  layer: CatalogLayer;
   type: IndicatorType;
   unit: string;
   ops: TacticOp[];
   offsets: boolean;
   param: { name: string; label: string; min: number; max: number; default: number } | null;
-  group: "daily" | "prev" | "lb" | "pool";
+  /** 数据分组：sim = 模式的模拟账户逐日记账算出来的 */
+  group: "daily" | "prev" | "lb" | "pool" | "sim";
   data_start: string;
   approx: boolean;
   source: string;
@@ -105,12 +109,15 @@ export interface TacticStats {
   total_days: number | null;
   low_sample: boolean;
   low_sample_reason: string | null;
+  /** 盈亏比是 null 的原因（没有亏损的样本、没有盈利的样本、样本不足……）；有值时是 null。老报告里没有这个字段 */
+  profit_loss_ratio_reason?: string | null;
 }
 
 export type SampleStatus = "counted" | "holding" | "ex_right" | "halted" | "limit_open" | "no_buy_data";
 
 export interface TacticSampleTier {
-  status: string;
+  /** 这一档自己的状态：done 已了结 / holding 还在持有 / ex_right 持有期跨除权且无法复权，剔除（exit_reason 写的是剔除原因） */
+  status: "done" | "holding" | "ex_right";
   sell_date: string | null;
   sell_price: number | null;
   exit_reason: string | null;
@@ -161,11 +168,12 @@ export interface TacticReport {
     data_as_of: string;
     range: { requested_start: string; requested_end: string; start: string; end: string };
     trading_days: number;
-    panel: { first: string; last: string; days: number };
+    /** first / last / days 是回测能用的那一段；files、pending、updating 与面板状态同义（回补进行中时用来提示数据还在补） */
+    panel: { first: string | null; last: string | null; days: number; files?: PanelSpan | null; pending?: PanelPending | null; updating?: PanelUpdating | null };
     missing_dates: { date: string; reason: string }[];
     no_package_weekdays?: { count: number; dates: string[]; note: string };
     pool_snapshot_days?: { count: number; first: string | null; note: string };
-    costs: { commission_bps: number; slippage_pct: number; ex_right: string; note: string };
+    costs: { commission_bps: number; slippage_pct: number; ex_right: string; note: string; capital?: number };
     notes: string[];
   };
   tactic: TacticAst;
@@ -186,6 +194,223 @@ export interface TacticReport {
   }[];
   disclosures: string[];
 }
+
+// ------------------------------------------------------------------ 模式（契约第 7、8 节；服务端在 orchestrator/src/finance/tactic_modes.ts）
+// 全部是程序按用户规则算的模拟数据：和真实成交、持仓分开，不进台账，也不登记进 AI 的页面上下文。
+
+/** 模式里的一条战法指到哪：我的战法的某个版本，或一条预设 */
+export type StrategyRef = { kind: "tactic"; id: string; version: number } | { kind: "preset"; id: string };
+export interface ModeGate { mode: "always" | "all" | "any"; items: Condition[] }
+export interface ModeStrategy {
+  ref: StrategyRef;
+  enabled: boolean;
+  /** 这条战法每天最多出几只候选；auto = 战法自己的「每天取前几只」 */
+  pick_cap: "auto" | number;
+  /** 每只几成；equal = 当天仓位上限 ÷ 最多持有只数 */
+  lot: "equal" | number;
+  gate: ModeGate;
+  /** 预留几成 */
+  reserve: number;
+}
+export interface ModeTier { weight: number; conditions: Condition[] }
+export type RiskAction = "no_new" | "clear_all" | "reduce_to";
+export interface ModeRisk { when: "close"; conditions: Condition[]; action: RiskAction; value?: number }
+/** 模式：「成」= 总资产的十分之一 */
+export interface ModeSpec {
+  name: string;
+  strategies: ModeStrategy[];
+  tiers: ModeTier[];
+  default_tier: number;
+  max_holdings: number;
+  max_per_stock: number;
+  max_per_theme: number | null;
+  pick_cap: number;
+  take_order: "by_order" | "round_robin";
+  risk: ModeRisk[];
+}
+
+export interface ModeVersion { version: number; created_at: string; name: string; spec: ModeSpec; rules_text: string[]; rules: RuleLine[] }
+
+export type RefState = "ok" | "stale" | "disabled" | "deleted" | "missing_version";
+/** 模式里每条战法现在的情况 */
+export interface ModeRefInfo {
+  index: number; kind: "tactic" | "preset"; id: string; version: number | null; name: string;
+  /** 战法库里最新到第几版 */
+  latest_version: number | null;
+  /** stale = 战法已有更新的版本；disabled = 战法库里停用了；deleted = 战法删了 */
+  state: RefState;
+  /** 模式里这一条有没有启用 */
+  enabled: boolean;
+}
+
+export interface ModeRunSettings extends RunSettings { capital: number }
+export const DEFAULT_MODE_RUN_SETTINGS: ModeRunSettings = { range: { months: 6 }, commission_bps: 2.5, slippage_pct: 0.1, oos_ratio: 0.3, capital: 200000 };
+
+export interface ModeStats extends TacticStats { holding?: number; holding_float_pnl?: number | null; holding_float_pct?: number | null }
+
+export interface ModeRunSummary {
+  run_id: string; mode_id: string; mode_version: number; name: string; status: RunStatus; started_at: string; finished_at: string | null;
+  settings: ModeRunSettings;
+  stats: ModeStats | null;
+  capital: { initial: number | null; final: number | null; total_return_pct: number | null; max_drawdown_pct: number | null } | null;
+  range: { start: string; end: string } | null; trading_days: number | null; data_as_of: string | null;
+  refused: { reason: string; remedy: string } | null; error: string | null;
+  /** 这次回测时库里的情况（某条战法停用了没参与……） */
+  notes: string[];
+}
+
+export interface ModeDrawdown {
+  pct: number | null; amount: number | null; peak_date: string | null; trough_date: string | null; recovered_date: string | null;
+  peak_equity: number | null; trough_equity: number | null; note: string | null;
+}
+export interface ModeCurvePoint {
+  date: string; equity: number; cash: number; market_value: number; position_pct: number; holdings: number; day_pnl: number;
+  day_return_pct: number; drawdown_pct: number; cap: number; no_new: boolean; buys: number; sells: number;
+}
+export interface ModeStrategyRow {
+  index: number; name: string; label: string; id: string | null; version: number | null;
+  n: number; win_rate: number | null; profit_loss_ratio: number | null; avg_return: number | null; stats: TacticStats;
+  selected: number; top_ranked: number; bought: number; holding: number; duplicates_removed: number; pnl: number | null;
+  timing_blocked_days: number; rejected_conditions: TacticReport["rejected_conditions"];
+}
+export interface ModeSample {
+  event_date: string; code: string; name: string;
+  /** 模式里第几条战法（从 0 数） */
+  strategy: number; strategy_name: string; strategy_id: string | null; strategy_version: number | null;
+  /** 去向：样本去向里 gate_off 起的那些 id */
+  status: string; status_label: string;
+  rank_in_strategy: number | null; rank_value: number | null; themes: string[] | null;
+  buy_date: string | null; buy_price: number | null; shares: number | null; amount: number | null; position_pct: number | null;
+  sell_date: string | null; sell_price: number | null; exit_reason: string | null; return_pct: number | null; excess_pct: number | null;
+  pnl: number | null; holding: boolean; hold_days: number | null;
+  float_pnl?: number | null; float_return_pct?: number | null; float_as_of?: string | null;
+}
+export interface ModeSplitSide extends SplitSide { equity_return_pct: number | null }
+
+export interface ModeReport {
+  header: TacticReport["header"];
+  mode: Record<string, unknown>;
+  rules_text: string[];
+  rules: RuleLine[];
+  stats: ModeStats;
+  capital: {
+    initial: number; final: number; total_return_pct: number; pnl: number; realized_pnl: number; float_pnl: number; pnl_matches: boolean;
+    max_drawdown: ModeDrawdown; flat_days: number; flat_days_pct: number; note: string;
+  };
+  position_impact: {
+    slot_full: number; crowded: number; no_quota: number; no_open: number; theme_full: number; already_held: number;
+    flat_days_pct: number; risk_triggered: number; theme_limit_days: number; theme_note: string; note: string;
+  };
+  curve: ModeCurvePoint[];
+  monthly_equity: { month: string; end_equity: number; pnl: number; return_pct: number }[];
+  monthly: TacticReport["monthly"];
+  strategies: ModeStrategyRow[];
+  distribution: TacticReport["distribution"];
+  split: { ratio: number; split_date: string | null; in_sample: ModeSplitSide; out_of_sample: ModeSplitSide; note: string } | null;
+  funnel: { selected: number; items: FunnelItem[]; sum: number; sum_matches: boolean; passed_before_rank: number; note: string };
+  samples: ModeSample[];
+  risk_log: { date: string; rule: number; action: RiskAction; sell: string[] }[];
+  event_days: number;
+  condition_missing_days: { tier: number; gate: number; risk: number; note: string };
+  statement: string;
+  disclosures: string[];
+}
+
+export interface ModeRunRecord extends ModeRunSummary {
+  rules_text: string[];
+  report: ModeReport | null;
+  /** 同一个模式上一次跑完的回测，用来「对比上一次」 */
+  previous: ModeRunSummary | null;
+  /** 各战法拆分那一行能跳到哪份战法报告；那条战法没回测过时 run_id 是 null */
+  links: { index: number; kind: "tactic" | "preset"; id: string; run_id: string | null }[];
+  /** 这次取的时候没带样本明细 */
+  samples_omitted: boolean;
+}
+
+/** 账本摘要：设置是用户定的，其余是程序最近一次记到哪 */
+export interface ModeBookSummary {
+  enabled: boolean; start: string; capital: number; commission_bps: number; slippage_pct: number; enabled_at: string;
+  mode_version: number | null; as_of: string | null; days: number | null;
+  equity: number | null; day_pnl: number | null; total_pnl: number | null; total_pnl_pct: number | null; position_pct: number | null; holdings: number | null;
+  updated_at: string | null;
+  /** 上一次没记成的原因 */
+  error: string | null;
+  /** 该记而还没记的原因（面板还没到当天） */
+  pending: string | null;
+  notes: string[];
+  /** 最近一次从头重算：什么时候、为什么 */
+  reset: { at: string; reason: string } | null;
+  /** 正在记 */
+  updating: boolean;
+}
+
+export interface SimHolding {
+  code: string; name: string; strategy: number; strategy_name: string; strategy_id: string | null; strategy_version: number | null;
+  event_date: string; buy_date: string; buy_price: number; shares: number; cost: number; last_price: number | null; last_price_date: string | null;
+  market_value: number | null; float_pnl: number | null; hold_float_pct: number | null; hold_days: number | null; weight_pct: number | null; themes: string[] | null;
+}
+export interface SimBuy { code: string; name: string; strategy: number; strategy_name: string; event_date: string; price: number; shares: number; amount: number; position_pct: number | null; at: string }
+export interface SimSell { code: string; name: string; strategy: number; strategy_name: string; buy_date: string; price: number; shares: number; amount: number; reason: string; return_pct: number | null; pnl: number | null; at: string }
+export interface SimSkip { code: string; name: string; strategy: number; strategy_name: string; event_date: string; status: string; reason: string }
+export interface PlanCandidate {
+  order: number; code: string; name: string; strategy: number; strategy_name: string; strategy_id: string | null; strategy_version: number | null;
+  event_date: string; rank_in_strategy: number | null; rank_by: string; rank_by_label: string; rank_dir: "desc" | "asc"; rank_value: number | null; rank_text: string;
+  buy_at: string; planned_amount: number; themes: string[] | null; deferred: boolean; note: string | null;
+}
+export interface PlanHolding {
+  code: string; name: string; strategy: number; strategy_name: string; strategy_id: string | null; strategy_version: number | null;
+  buy_date: string; hold_days: number | null; max_hold_days: number | null; days_left: number | null;
+  /** 未来的交易日历面板里没有：按工作日推算的，页面要带「约」 */
+  latest_sell_date: string | null; latest_sell_date_estimated: boolean; latest_sell_text: string;
+  sell_conditions: { type: string; price: number | null; text: string }[];
+  note: string | null;
+}
+export interface SimPlan {
+  for: string; based_on: string; open: boolean; open_reason: string;
+  cap_tenths: number; cap_amount: number; tier: number | null; position_tenths_now: number;
+  free_slots: number; slots_freed_if_planned_sells_fill: number; max_holdings: number;
+  risk_triggered: { rule: number; action: RiskAction; value?: number | null; text: string; sell: string[] }[];
+  candidates: PlanCandidate[];
+  holdings: PlanHolding[];
+  note: string;
+}
+/** 某一天收盘后的账本和下一个交易日的计划（`mode_book` 的 sim） */
+export interface ModeSim {
+  statement: string; as_of: string; start: string; requested_start?: string; days: number; computed_at?: string;
+  initial_capital: number; equity: number; cash: number; market_value: number; position_pct: number;
+  day_pnl: number; day_pnl_pct: number; total_pnl: number; total_pnl_pct: number; peak_equity: number; drawdown_pct: number;
+  holdings: SimHolding[]; buys_today: SimBuy[]; sells_today: SimSell[]; skipped_today: SimSkip[];
+  plan: SimPlan;
+  rules_text: string[]; notes: string[]; note: string;
+}
+export interface ModeBookDay {
+  book: ModeBookSummary | null;
+  /** 有账本的日子（从早到晚） */
+  dates: string[];
+  date: string | null;
+  sim: ModeSim | null;
+}
+
+export interface ModeView {
+  id: string;
+  /** 最新版本号 */
+  version: number;
+  name: string;
+  versions: ModeVersion[];
+  /** 最新版本里每条战法现在的情况 */
+  refs: ModeRefInfo[];
+  /** 引用出了什么问题（战法删了、停用了、有新版本），逐条写明 */
+  problems: string[];
+  last_run: ModeRunSummary | null;
+  run_count: number;
+  running: boolean;
+  /** 没启用过记账是 null */
+  book: ModeBookSummary | null;
+}
+
+export type ModeSaveResult =
+  | { ok: true; id: string; version: number; view: TacticsView }
+  | { ok: false; errors: TacticError[] };
 
 // ------------------------------------------------------------------ 服务端视图（orchestrator/src/finance/tactics.ts）
 
@@ -256,11 +481,29 @@ export interface PresetTactic {
   run_count: number;
 }
 
+export interface PanelSpan { first: string | null; last: string | null; days: number }
+/** 已下载、还没算好派生数据的日子 */
+export interface PanelPending { count: number; first: string; last: string; reason: string }
+/** 谁在写面板（契约第 4 节）。inferred = 没有登记进度，是按最近有新文件写入推断的 */
+export interface PanelUpdating {
+  active: true; inferred: boolean; pid: number | null; since: string | null;
+  action: string | null; range: { start: string; end: string } | null; phase: string | null; current: string | null;
+  /** 一句给人看的话，直接显示 */
+  text: string;
+}
+
 export interface PanelStatus {
+  /** 一个文件都没有才是 true */
   empty: boolean;
+  /** first / last / days：已算好派生数据、回测能用的连续日期段 */
   first: string | null;
   last: string | null;
   days: number;
+  /** false = 一天都还不能用。老数据里没有这个字段 */
+  ready?: boolean;
+  /** 磁盘上已下载的范围（含还没算好的） */
+  files?: PanelSpan | null;
+  pending?: PanelPending | null;
   no_package: string[];
   failed: Record<string, string>;
   gaps: string[];
@@ -269,10 +512,12 @@ export interface PanelStatus {
   built_at: string | null;
   source_first_day: string;
   note: string;
-  /** 本机是否正在补面板（页面点的或收盘后的定时任务） */
-  updating: boolean;
-  /** 上一次补面板没成功的原因 */
+  /** 有没有进程正在写面板（页面点的、收盘后的定时任务、命令行直接跑的回补都算）；null = 没有 */
+  updating: PanelUpdating | null;
+  /** 上一次补面板出错的原因 */
   update_error: string | null;
+  /** 上一次补面板被拒绝（别的进程正在写面板）：reason 和 remedy 原样显示 */
+  update_refused?: { reason: string; remedy: string } | null;
   update_last_at: string | null;
 }
 
@@ -286,6 +531,8 @@ export interface TacticsView {
   panel: PanelStatus | null;
   /** 正在跑的回测 */
   running: { run_id: string; owner: RunOwner; started_at: string }[];
+  /** 模式（多战法 + 仓位、名额、风控的虚拟账户）；老服务端没有这个字段 */
+  modes?: ModeView[];
   /** 这次没读到的部分及原因（指标目录、预设、面板状态） */
   errors: string[];
 }
@@ -310,7 +557,23 @@ export const tacticsApi = {
     post<{ run_id: string; status: RunStatus }>({ action: "run", ...target, settings }),
   runGet: (runId: string, signal?: AbortSignal) => post<RunRecord>({ action: "run_get", run_id: runId }, signal),
   runs: (target: { tactic_id: string } | { preset: string }, signal?: AbortSignal) => post<{ runs: RunSummary[] }>({ action: "runs", ...target }, signal),
-  panelUpdate: () => post<{ ok: true; view: TacticsView }>({ action: "panel_update" }),
+  /** 别的进程正在写面板时不起新的，refused 里是那句进度说明 */
+  panelUpdate: () => post<{ ok: true; refused?: { reason: string; remedy: string } | null; view: TacticsView }>({ action: "panel_update" }),
+
+  /** 新建（不带 id，base_version 传 0）或保存为新版本 */
+  modeSave: (req: { id?: string; base_version: number; mode: ModeSpec }) => post<ModeSaveResult>({ action: "mode_save", ...req }),
+  modeRemove: (id: string) => post<{ ok: true; view: TacticsView }>({ action: "mode_delete", id }),
+  /** 启用记账要给开始记账日和初始资金；停用只传 enabled: false */
+  modeToggle: (id: string, req: { enabled: false } | { enabled: true; start: string; capital: number; commission_bps?: number; slippage_pct?: number }) =>
+    post<{ ok: true; view: TacticsView }>({ action: "mode_toggle", id, ...req }),
+  modeRun: (id: string, settings: ModeRunSettings) => post<{ run_id: string; status: RunStatus }>({ action: "mode_run", id, settings }),
+  /** samples: false 时不带样本明细（模式概览只要统计、资金曲线和各战法拆分） */
+  modeRunGet: (runId: string, opts: { samples?: boolean } = {}, signal?: AbortSignal) => post<ModeRunRecord>({ action: "mode_run_get", run_id: runId, ...opts }, signal),
+  modeRuns: (id: string, signal?: AbortSignal) => post<{ runs: ModeRunSummary[] }>({ action: "mode_runs", id }, signal),
+  /** 某一天的账本和次日计划；不给日期 = 最近一天 */
+  modeBookGet: (id: string, date?: string, signal?: AbortSignal) => post<ModeBookDay>({ action: "mode_book_get", id, ...(date ? { date } : {}) }, signal),
+  /** 把账本记到最近交易日；full = 从开始记账日重算 */
+  modeBookRefresh: (id: string, full = false) => post<{ ok: true; view: TacticsView }>({ action: "mode_book_refresh", id, full }),
 };
 
 // ------------------------------------------------------------------ 展示用的小函数
@@ -338,6 +601,13 @@ export function runBrief(run: RunSummary | null): { text: string; winRate: numbe
 export function fmtPct(v: number | null | undefined, digits = 2, signed = false): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return "—";
   return `${signed && v > 0 ? "+" : ""}${v.toFixed(digits)}%`;
+}
+
+/** 金额（元）：带千分位；signed 时正数带加号 */
+export function fmtMoney(v: number | null | undefined, digits = 0, signed = false): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "—";
+  const body = Math.abs(v).toLocaleString("zh-CN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return `${v < 0 ? "-" : signed && v > 0 ? "+" : ""}${body}`;
 }
 
 export function fmtNum(v: number | null | undefined, digits = 2): string {

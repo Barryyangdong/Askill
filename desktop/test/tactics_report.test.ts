@@ -210,6 +210,16 @@ test("区间被夹过要写出来；预设写「预设」；对比上一次：�
     const preset = view({ record: record({ owner: { kind: "preset", id: "first_board", version: null }, name: "首板" }, clamped) });
     assert.match(preset, /首板预设/);
     assert.match(preset, /要的是2026-06-01至2026-12-02，本机面板只有2026-08-20至2026-12-02/);
+    assert.doesNotMatch(preset, /面板还在补/);
+    // 回补进行中跑的回测：头部多一条实际区间说明，并写明哪一段已下载、还没算好
+    const busy = report();
+    busy.header.notes = ["请求从 2025-12-03 起；2025-04-07 至 2026-04-02 的行情已下载但派生数据还没算好（面板正在回补历史），这次用已算好的最长连续段，实际从 2026-04-03 起算"];
+    busy.header.panel = { first: "2026-04-03", last: "2026-12-02", days: 163, files: { first: "2025-04-07", last: "2026-12-02", days: 404 },
+      pending: { count: 241, first: "2025-04-07", last: "2026-04-02", reason: "要等这一轮回补结束后一起算" },
+      updating: { active: true, inferred: false, pid: 1, since: null, action: "build", range: null, phase: "fetch", current: "2025-04-07", text: "另一个任务正在回补历史 2024-12-02 至 2026-04-02" } };
+    const busyText = view({ record: record({}, busy) });
+    assert.match(busyText, /这次用已算好的最长连续段，实际从2026-04-03起算/);
+    assert.match(busyText, /跑这次回测时面板还在补：另一个任务正在回补历史2024-12-02至2026-04-02。2025-04-07至2026-04-02的行情已下载、派生数据还没算好，这次没用到/);
     assert.match(preset, /请求从2026-06-01起，本机面板从2026-08-20才有/);
     assert.match(preset, /对比上一次没有上一次/);
     assert.doesNotMatch(preset, /上次48/);
@@ -263,6 +273,9 @@ test("纯函数：统计格写法、对比差值、样本去向占比", async ()
     assert.equal(m.statCells(lowStats(0)).find((c: Obj) => c.key === "win_rate").text, "没有样本");
     // 样本够但某个读数是 null（比如没有亏损，盈亏比算不出）：不说成样本不足
     assert.equal(m.statCells(stats({ profit_loss_ratio: null })).find((c: Obj) => c.key === "profit_loss_ratio").text, "没算出来");
+    // 报告给了盈亏比没有数的原因：照写
+    const noLoss = m.statCells(stats({ profit_loss_ratio: null, profit_loss_ratio_reason: "没有亏损的样本，盈亏比没有分母" })).find((c: Obj) => c.key === "profit_loss_ratio");
+    assert.deepEqual([noLoss.text, noLoss.missing, noLoss.value], ["没有亏损的样本，盈亏比没有分母", true, null]);
     assert.equal(m.statText(stats(), "max_loss"), "-12.70%");
 
     const d = m.statDeltas(stats(), stats({ win_rate: 50, n: 143, avg_return: null }));
@@ -323,6 +336,14 @@ test("纯函数：样本筛选、排序、分页和 CSV", async () => {
     assert.equal(lines[2], "2026-11-30,300750,宁德时代,还在持有，没有了结,2026-09-02,11.211,,,,,,3.21");
     assert.equal(lines[3], '2026-09-01,600000,"ST 甲,乙",计入统计,2026-09-02,11.211,2026-09-03,10.889,"止损 ""7%""",-2.98,-3.35,');
     assert.equal(lines.at(-1), "");
+    // 每个持有档各带一列：已了结给那一档的净收益，还在持有、除权剔除写状态，没买进的空着
+    const tiered = sample({ tiers: { 1: { status: "done", sell_date: "2026-09-03", sell_price: 10.889, exit_reason: "到期", return_pct: -2.98, excess_pct: -3.35, holding: false, float_return_pct: null },
+      5: { status: "holding", sell_date: null, sell_price: null, exit_reason: null, return_pct: null, excess_pct: null, holding: true, float_return_pct: 1.2 },
+      10: { status: "ex_right", sell_date: null, sell_price: null, exit_reason: "持有期跨除权且无法复权", return_pct: null, excess_pct: null, holding: false, float_return_pct: null } } });
+    assert.deepEqual([m.tierCell(tiered, 1), m.tierCell(tiered, 5), m.tierCell(tiered, 10), m.tierCell(tiered, 3), m.tierCell(sample({ tiers: {} }), 1)], [-2.98, "还在持有", "除权剔除", null, null]);
+    const wide = m.samplesCsv([tiered], [1, 5, 10]).slice(1).split("\r\n");
+    assert.match(wide[0], /浮动收益%,1 日档收益%,5 日档收益%,10 日档收益%$/);
+    assert.match(wide[1], /,-2\.98,还在持有,除权剔除$/);
     assert.equal(m.csvFileName(record({ name: "二板/确认 A" })), "二板_确认_A_v3_20261203-190211-abc123.csv");
     assert.equal(m.backHref(record()), "/modes?view=tactics&tactic=t1");
   });

@@ -3,7 +3,7 @@
  * 纯函数，不取数。对错由 Python 的 validate 说了算：这里填错了也照样转成 AST 交上去，
  * 让它逐条报回来显示在条件旁边，不在界面上另写一套校验。
  */
-import type { Condition, ConditionGroup, ConditionValue, ExitRule, ExitType, Indicator, IndicatorLayer, TacticAst, TacticError, TacticOp } from "../lib/tactics";
+import type { CatalogLayer, Condition, ConditionGroup, ConditionValue, ExitRule, ExitType, Indicator, IndicatorLayer, TacticAst, TacticError, TacticOp } from "../lib/tactics";
 
 export const LAYER_MAX = 10;
 export const EXIT_MAX = 6;
@@ -207,26 +207,35 @@ export function looseErrors(errors: readonly TacticError[]): TacticError[] {
 
 // ------------------------------------------------------------------ 指标选择器
 
-const LAYER_LABEL: Record<IndicatorLayer, string> = { market: "大盘", theme: "题材", stock: "个股" };
+const LAYER_LABEL: Record<CatalogLayer, string> = { market: "大盘", theme: "题材", stock: "个股", account: "账户（模式的模拟账户）", holding: "持仓" };
 
 /** 每项旁边那句数据起点：快照类写「本机从某日起」，本机没有的写明 */
 export function startHint(ind: Indicator): string {
   if (!ind.available || !ind.effective_start) return "本机没有";
+  if (ind.group === "sim") return "记账起就有";
   return ind.group === "pool" ? `本机从 ${ind.effective_start} 起` : `${ind.effective_start} 起`;
 }
 
 export interface IndicatorGroup { title: string; items: Indicator[] }
 
-/** 某一层能选的指标，按层和数据来源分组；q 按名称、id、说明搜 */
-export function indicatorGroups(indicators: readonly Indicator[], layer: IndicatorLayer, q = "", only?: (i: Indicator) => boolean): IndicatorGroup[] {
+/** 条件能从哪几层里选指标：战法的每一层只有一层；模式的风控规则是大盘层加账户层 */
+export type PickLayers = CatalogLayer | readonly CatalogLayer[];
+
+/**
+ * 某一层（或某几层）能选的指标，按层和数据来源分组；q 按名称、id、说明搜。
+ * 只列指名的层：战法编辑器传的是 market / theme / stock，目录里给模式用的账户层、持仓层不会出现在战法里。
+ */
+export function indicatorGroups(indicators: readonly Indicator[], layer: PickLayers, q = "", only?: (i: Indicator) => boolean): IndicatorGroup[] {
   const needle = q.trim().toLowerCase();
   const hit = (i: Indicator) => !needle || i.label.toLowerCase().includes(needle) || i.id.toLowerCase().includes(needle) || i.note.toLowerCase().includes(needle);
-  const pool = indicators.filter((i) => i.layer === layer && hit(i) && (!only || only(i)));
   const groups: IndicatorGroup[] = [];
-  const daily = pool.filter((i) => i.group !== "pool");
-  const snap = pool.filter((i) => i.group === "pool");
-  if (daily.length) groups.push({ title: layer === "stock" ? `${LAYER_LABEL[layer]} · 日线` : LAYER_LABEL[layer], items: daily });
-  if (snap.length) groups.push({ title: `${LAYER_LABEL[layer]} · 涨停池快照`, items: snap });
+  for (const one of typeof layer === "string" ? [layer] : layer) {
+    const pool = indicators.filter((i) => i.layer === one && hit(i) && (!only || only(i)));
+    const daily = pool.filter((i) => i.group !== "pool");
+    const snap = pool.filter((i) => i.group === "pool");
+    if (daily.length) groups.push({ title: one === "stock" ? `${LAYER_LABEL[one]} · 日线` : LAYER_LABEL[one], items: daily });
+    if (snap.length) groups.push({ title: `${LAYER_LABEL[one]} · 涨停池快照`, items: snap });
+  }
   return groups;
 }
 

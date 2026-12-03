@@ -4,8 +4,9 @@
  * 规则怎么校验、怎么回测、报告长什么样，都在 Python 侧（`backtest/tactics/`，契约见 `backtest/tactics/CONTRACT.md`）；
  * 这里只做四件事：存战法和版本、起 Python 进程、把回测结果落盘、给页面拼一屏。
  *
- * - 视图 `tactics`：读取 = 指标目录 + 预设 + 我的战法（含各版本、规则文字、最近一次回测摘要）+ 面板状态。
- * - 动作：save / delete / reorder / toggle / clone_preset / run / run_get / runs / panel_update。
+ * - 视图 `tactics`：读取 = 指标目录 + 预设 + 我的战法（含各版本、规则文字、最近一次回测摘要）+ 面板状态
+ *   + 模式（`tactic_modes.ts` 接进来的那一段）。
+ * - 动作：save / delete / reorder / toggle / clone_preset / run / run_get / runs / panel_update；`mode_*` 交给 `tactic_modes.ts`。
  * - 存储：`<数据根>/tactics/tactics.json`（战法与版本只追加，另存各战法的回测摘要）、
  *   `<数据根>/tactics/runs/<战法>/<runId>.json`（完整报告，每条战法留最近 20 次）。
  *
@@ -27,8 +28,8 @@ import type { JobContext, JobResult } from "../notify.ts";
 
 // ---------------------------------------------------------------- 形状（与 desktop/.../lib/tactics.ts 同一份）
 
-type Ast = Record<string, unknown>;
-interface RuleLine { section: string; text: string }
+export type Ast = Record<string, unknown>;
+export interface RuleLine { section: string; text: string }
 export interface TacticError { path: string; message: string }
 export type RunOwner = { kind: "tactic"; id: string; version: number } | { kind: "preset"; id: string; version: null };
 export type RunStatus = "running" | "done" | "refused" | "failed";
@@ -43,10 +44,10 @@ export interface RunSummary {
 /** 落盘的完整记录；`run_get` 返回时再补上 previous */
 interface StoredRun extends RunSummary { tactic: Ast; rules_text: string[]; report: Record<string, unknown> | null }
 export interface RunRecord extends StoredRun { previous: RunSummary | null }
-interface Version { version: number; created_at: string; name: string; tactic: Ast; rules_text: string[]; rules: RuleLine[] }
-interface StoredTactic { id: string; enabled: boolean; from_preset: string | null; versions: Version[] }
-interface Store { schema: 1; tactics: StoredTactic[]; runs: Record<string, RunSummary[]> }
-interface Preset { id: string; note: string; description: string; tactic: Ast; valid: boolean; rules_text: string[] }
+export interface Version { version: number; created_at: string; name: string; tactic: Ast; rules_text: string[]; rules: RuleLine[] }
+export interface StoredTactic { id: string; enabled: boolean; from_preset: string | null; versions: Version[] }
+export interface Store { schema: 1; tactics: StoredTactic[]; runs: Record<string, RunSummary[]> }
+export interface Preset { id: string; note: string; description: string; tactic: Ast; valid: boolean; rules_text: string[] }
 
 export interface TacticsView {
   indicators: unknown[];
@@ -54,10 +55,26 @@ export interface TacticsView {
   presets: (Preset & { last_run: RunSummary | null; run_count: number })[];
   presets_note: string;
   tactics: { id: string; enabled: boolean; from_preset: string | null; version: number; name: string; versions: Version[]; last_run: RunSummary | null; run_count: number }[];
-  panel: (Record<string, unknown> & { updating: boolean; update_error: string | null; update_last_at: string | null }) | null;
+  panel: PanelView | null;
   running: { run_id: string; owner: RunOwner; started_at: string }[];
+  /** 模式（多战法 + 仓位、名额、风控的虚拟账户）：`tactic_modes.ts` 填；那个模块没加载时是空数组 */
+  modes: unknown[];
   errors: string[];
 }
+
+/** 谁在写面板：Python 的 `panel_status.updating`（契约第 4 节）原样；只有本服务自己的更新锁拿着时由这里补一份 */
+export interface PanelUpdating {
+  active: true; inferred: boolean; pid: number | null; since: string | null;
+  action: string | null; range: { start: string; end: string } | null; phase: string | null; current: string | null; text: string;
+}
+export type PanelView = Record<string, unknown> & {
+  updating: PanelUpdating | null;
+  /** 上一次补面板真出错的原因 */
+  update_error: string | null;
+  /** 上一次补面板被拒绝（别的进程正在写面板……）：reason / remedy 原样 */
+  update_refused: { reason: string; remedy: string } | null;
+  update_last_at: string | null;
+};
 
 /** 每条战法（或预设）留最近多少次回测 */
 export const MAX_RUNS_PER_TACTIC = 20;
@@ -65,11 +82,11 @@ export const MAX_RUNS_PER_TACTIC = 20;
 export const MAX_TACTICS = 50;
 /** 同时最多几个回测进程（一个回测要把整段面板读进内存） */
 export const MAX_CONCURRENT_RUNS = 2;
-const RUN_TIMEOUT_MS = 300_000;
+export const RUN_TIMEOUT_MS = 300_000;
 const PANEL_UPDATE_TIMEOUT_MS = 600_000;
 /** 定时任务自己有 5 分钟上限，留一点余量让 Python 先于它收尾 */
 const PANEL_JOB_TIMEOUT_MS = 280_000;
-const QUICK_TIMEOUT_MS = 30_000;
+export const QUICK_TIMEOUT_MS = 30_000;
 const PY_MAX_BUFFER = 64 * 1024 * 1024;
 const KILL_GRACE_MS = 3_000;
 
@@ -81,8 +98,8 @@ export type PyReply =
   | { ok: false; refused: { reason: string; remedy: string } }
   | { ok: false; error: string };
 
-type PyCtx = Pick<ServiceContext, "repoRoot" | "dataRoot" | "python">;
-interface PyOpts { timeoutMs: number; signal?: AbortSignal }
+export type PyCtx = Pick<ServiceContext, "repoRoot" | "dataRoot" | "python">;
+export interface PyOpts { timeoutMs: number; signal?: AbortSignal }
 
 /** 回复的形状不对也算出错：不把一坨认不出的东西当成功 */
 function shapeReply(raw: unknown): PyReply | null {
@@ -159,7 +176,7 @@ function spawnPython(ctx: PyCtx, request: Record<string, unknown>, opts: PyOpts)
 export const tacticsDeps: { python(ctx: PyCtx, request: Record<string, unknown>, opts: PyOpts): Promise<PyReply> } = { python: spawnPython };
 
 /** 替身抛异常、回了认不出的东西，也收成 `{ok:false, error}` */
-async function py(ctx: PyCtx, request: Record<string, unknown>, opts: PyOpts): Promise<PyReply> {
+export async function py(ctx: PyCtx, request: Record<string, unknown>, opts: PyOpts): Promise<PyReply> {
   try {
     const reply = await tacticsDeps.python(ctx, request, opts);
     return shapeReply(reply) ?? { ok: false, error: "输出的形状不对" };
@@ -168,11 +185,11 @@ async function py(ctx: PyCtx, request: Record<string, unknown>, opts: PyOpts): P
   }
 }
 
-const why = (r: Exclude<PyReply, { ok: true }>): string => ("refused" in r ? [r.refused.reason, r.refused.remedy].filter(Boolean).join("；") : r.error);
+export const why = (r: Exclude<PyReply, { ok: true }>): string => ("refused" in r ? [r.refused.reason, r.refused.remedy].filter(Boolean).join("；") : r.error);
 
 // ---------------------------------------------------------------- 存储
 
-function fail(message: string, code = "bad_request"): never { throw new ServiceError(code, message); }
+export function fail(message: string, code = "bad_request"): never { throw new ServiceError(code, message); }
 
 const storeFile = (ctx: ServiceContext) => safePath(ctx, "tactics", "tactics.json");
 const storeLock = (ctx: ServiceContext) => safePath(ctx, "tactics", "tactics.json.owner");
@@ -189,11 +206,11 @@ const TACTIC_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const PRESET_ID_RE = /^[a-z][a-z0-9_]{0,39}$/;
 const RUN_ID_RE = /^\d{8}-\d{6}-[0-9a-f]{6}$/;
 const OWNER_KEY_RE = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|preset-[a-z][a-z0-9_]{0,39})$/;
-const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+export const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const ownerKey = (o: RunOwner): string => (o.kind === "preset" ? `preset-${o.id}` : o.id);
 
-function readStore(ctx: ServiceContext): Store {
+export function readStore(ctx: ServiceContext): Store {
   let raw: unknown;
   try { raw = JSON.parse(fs.readFileSync(storeFile(ctx), "utf8")); }
   catch (e) {
@@ -204,7 +221,7 @@ function readStore(ctx: ServiceContext): Store {
   return { schema: 1, tactics: Array.isArray(s.tactics) ? s.tactics : [], runs: s.runs && typeof s.runs === "object" ? s.runs : {} };
 }
 
-function writeJson(file: string, value: unknown): void {
+export function writeJson(file: string, value: unknown): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(3).toString("hex")}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 });
@@ -229,19 +246,51 @@ function settled<T extends RunSummary>(ctx: ServiceContext, run: T): T {
 
 // ---------------------------------------------------------------- 视图
 
-async function loadPresets(ctx: ServiceContext, signal?: AbortSignal): Promise<{ presets: Preset[]; note: string } | { error: string }> {
+export async function loadPresets(ctx: ServiceContext, signal?: AbortSignal): Promise<{ presets: Preset[]; note: string } | { error: string }> {
   const r = await py(ctx, { action: "presets" }, { timeoutMs: QUICK_TIMEOUT_MS, signal });
   if (!r.ok) return { error: why(r) };
   const list = Array.isArray(r.result.presets) ? (r.result.presets as Preset[]) : [];
   return { presets: list.filter((p) => p && typeof p.id === "string" && PRESET_ID_RE.test(p.id)), note: typeof r.result.note === "string" ? r.result.note : "" };
 }
 
-function panelUpdateState(ctx: ServiceContext): { last_at: string | null; error: string | null } {
+function panelUpdateState(ctx: ServiceContext): { last_at: string | null; error: string | null; refused: { reason: string; remedy: string } | null } {
   try {
-    const s = JSON.parse(fs.readFileSync(panelStateFile(ctx), "utf8")) as { last_at?: unknown; error?: unknown };
-    return { last_at: typeof s.last_at === "string" ? s.last_at : null, error: typeof s.error === "string" ? s.error : null };
-  } catch { return { last_at: null, error: null }; }
+    const s = JSON.parse(fs.readFileSync(panelStateFile(ctx), "utf8")) as { last_at?: unknown; error?: unknown; refused?: { reason?: unknown; remedy?: unknown } | null };
+    const refused = s.refused && typeof s.refused.reason === "string" ? { reason: s.refused.reason, remedy: typeof s.refused.remedy === "string" ? s.refused.remedy : "" } : null;
+    return { last_at: typeof s.last_at === "string" ? s.last_at : null, error: typeof s.error === "string" ? s.error : null, refused };
+  } catch { return { last_at: null, error: null, refused: null }; }
 }
+
+/**
+ * 面板的「正在更新」：Python 那边看得到所有拿写入锁的进程（包括命令行直接跑的回补），原样给页面；
+ * 它说没有、而本服务的更新锁有人拿着（刚点了更新，Python 还没拿到写入锁的那一小会儿），补一份自己的。
+ */
+export function panelUpdating(ctx: ServiceContext, status: Record<string, unknown>): PanelUpdating | null {
+  const u = status.updating;
+  if (u && typeof u === "object" && !Array.isArray(u)) {
+    const o = u as Record<string, unknown>;
+    const range = o.range && typeof o.range === "object" ? (o.range as Record<string, unknown>) : null;
+    return {
+      active: true, inferred: o.inferred === true, pid: numOrNull(o.pid), since: strOrNull(o.since), action: strOrNull(o.action),
+      range: range && typeof range.start === "string" && typeof range.end === "string" ? { start: range.start, end: range.end } : null,
+      phase: strOrNull(o.phase), current: strOrNull(o.current), text: strOrNull(o.text) ?? "面板正在更新",
+    };
+  }
+  if (!ownershipHeld(panelLock(ctx))) return null;
+  return { active: true, inferred: false, pid: null, since: null, action: "update", range: null, phase: null, current: null, text: "正在把面板补到最近交易日" };
+}
+
+/** 视图里的面板状态：Python 的 panel_status 原样，加上本服务的更新状态 */
+export function panelView(ctx: ServiceContext, status: Record<string, unknown>): PanelView {
+  const update = panelUpdateState(ctx);
+  return { ...status, updating: panelUpdating(ctx, status), update_error: update.error, update_refused: update.refused, update_last_at: update.last_at };
+}
+
+/** 模式那一段由 `tactic_modes.ts` 加载时接进来：视图多一个 modes，`mode_*` 动作交给它 */
+export const tacticsModeHooks: {
+  view: ((ctx: ServiceContext, store: Store, presets: Preset[]) => unknown[]) | null;
+  act: ((ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>) | null;
+} = { view: null, act: null };
 
 export async function tacticsView(ctx: ServiceContext, _query: Record<string, string> = {}, signal?: AbortSignal): Promise<TacticsView> {
   const quick = { timeoutMs: QUICK_TIMEOUT_MS, signal };
@@ -254,7 +303,6 @@ export async function tacticsView(ctx: ServiceContext, _query: Record<string, st
   if ("error" in pre) errors.push(`预设战法没读到：${pre.error}`);
   if (!status.ok) errors.push(`面板状态没读到：${why(status)}`);
   const runsOf = (key: string) => (store.runs[key] ?? []).map((r) => settled(ctx, r));
-  const update = panelUpdateState(ctx);
   return {
     indicators: ind.ok && Array.isArray(ind.result.indicators) ? ind.result.indicators : [],
     not_in_phase1: ind.ok && Array.isArray(ind.result.not_in_phase1) ? ind.result.not_in_phase1 : [],
@@ -265,9 +313,10 @@ export async function tacticsView(ctx: ServiceContext, _query: Record<string, st
       const latest = t.versions.at(-1)!;
       return { id: t.id, enabled: t.enabled, from_preset: t.from_preset, version: latest.version, name: latest.name, versions: t.versions, last_run: runs.at(-1) ?? null, run_count: runs.length };
     }),
-    panel: status.ok ? { ...status.result, updating: ownershipHeld(panelLock(ctx)), update_error: update.error, update_last_at: update.last_at } : null,
+    panel: status.ok ? panelView(ctx, status.result) : null,
     running: Object.values(store.runs).flat().map((r) => settled(ctx, r)).filter((r) => r.status === "running")
       .map((r) => ({ run_id: r.run_id, owner: r.owner, started_at: r.started_at })),
+    modes: tacticsModeHooks.view ? tacticsModeHooks.view(ctx, store, "error" in pre ? [] : pre.presets) : [],
     errors,
   };
 }
@@ -399,15 +448,15 @@ export function checkSettings(raw: unknown): RunSettings {
   };
 }
 
-function newRunId(now: Date): string {
+export function newRunId(now: Date): string {
   // 按北京时间起名，和页面上看到的回测时间对得上
   const sh = new Date(now.getTime() + 8 * 3600_000);
   const p = (n: number) => String(n).padStart(2, "0");
   return `${sh.getUTCFullYear()}${p(sh.getUTCMonth() + 1)}${p(sh.getUTCDate())}-${p(sh.getUTCHours())}${p(sh.getUTCMinutes())}${p(sh.getUTCSeconds())}-${crypto.randomBytes(3).toString("hex")}`;
 }
 
-/** 在跑的回测（本进程）：数全局并发，也让测试能等它们跑完 */
-const inFlight = new Map<string, Promise<void>>();
+/** 在跑的回测（本进程，战法和模式合在一起数）：数全局并发，也让测试能等它们跑完 */
+export const inFlight = new Map<string, Promise<void>>();
 /** 等本进程里所有后台回测和面板更新收尾（测试用；关服务前也可以等一下） */
 export async function tacticsIdle(): Promise<void> {
   while (inFlight.size) await Promise.allSettled([...inFlight.values()]);
@@ -431,8 +480,8 @@ function putSummary(ctx: ServiceContext, key: string, summary: RunSummary): void
   for (const id of dropped) fs.rmSync(runFile(ctx, key, id), { force: true });
 }
 
-const numOrNull = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
-const strOrNull = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+export const numOrNull = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+export const strOrNull = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
 
 /** 回测跑完：三种结果各写各的状态。被拒绝、出错都不写成「完成」 */
 function finishRun(base: StoredRun, reply: PyReply, finishedAt: string): StoredRun {
@@ -540,13 +589,16 @@ function runsOfTarget(ctx: ServiceContext, body: Record<string, unknown>): { run
 
 // ---------------------------------------------------------------- 面板更新
 
-interface PanelOutcome { ok: boolean; note: string; error: string | null; last?: string | null }
+interface PanelOutcome { ok: boolean; note: string; error: string | null; refused?: { reason: string; remedy: string } | null; last?: string | null }
 
-/** 补到最近交易日。stopped = 某一天下载失败停在那儿了：这次算没成，下次从那天接着来 */
+/**
+ * 补到最近交易日。`stopped` 是 `null` 或 `{date, reason}`（契约第 0 节）：某一天重试后仍下载失败，停在那儿了 ——
+ * 这次算没成，下次从那天接着来。别的进程正在写面板时 Python 直接拒绝，原样记下 reason / remedy，不当成出错。
+ */
 async function runPanelUpdate(ctx: ServiceContext, opts: PyOpts): Promise<PanelOutcome> {
   const r = await py(ctx, { action: "panel_update" }, opts);
   let out: PanelOutcome;
-  if (!r.ok) out = { ok: false, note: "", error: why(r) };
+  if (!r.ok) out = "refused" in r ? { ok: false, note: "", error: null, refused: r.refused } : { ok: false, note: "", error: r.error };
   else {
     const fetched = Array.isArray(r.result.fetched) ? r.result.fetched.length : 0;
     const status = (r.result.status && typeof r.result.status === "object" ? r.result.status : {}) as Record<string, unknown>;
@@ -554,11 +606,14 @@ async function runPanelUpdate(ctx: ServiceContext, opts: PyOpts): Promise<PanelO
     const stopped = r.result.stopped;
     if (stopped) {
       const failedMap = (status.failed && typeof status.failed === "object" ? status.failed : {}) as Record<string, unknown>;
-      const reason = typeof stopped === "string" && typeof failedMap[stopped] === "string" ? `：${failedMap[stopped] as string}` : "";
-      out = { ok: false, note: "", error: redact(`停在 ${typeof stopped === "string" ? stopped : JSON.stringify(stopped)}${reason}（面板到 ${last}，这次补了 ${fetched} 天）`, 300) };
+      // 老写法是日期字符串、原因在 status.failed[日期]；现在是 {date, reason}。两种都认
+      const o = (typeof stopped === "object" ? stopped : { date: stopped }) as { date?: unknown; reason?: unknown };
+      const date = typeof o.date === "string" ? o.date : "某一天";
+      const reason = typeof o.reason === "string" && o.reason ? o.reason : typeof failedMap[date] === "string" ? (failedMap[date] as string) : "";
+      out = { ok: false, note: "", error: redact(`停在 ${date}${reason ? `：${reason}` : ""}（面板到 ${last}，这次补了 ${fetched} 天）`, 300) };
     } else out = { ok: true, note: `面板已补到 ${last}，这次补了 ${fetched} 天`, error: null, last: strOrNull(status.last) };
   }
-  try { writeJson(panelStateFile(ctx), { last_at: new Date().toISOString(), error: out.error }); } catch { /* 状态没记上不影响面板本身 */ }
+  try { writeJson(panelStateFile(ctx), { last_at: new Date().toISOString(), error: out.error, refused: out.refused ?? null }); } catch { /* 状态没记上不影响面板本身 */ }
   return out;
 }
 
@@ -571,6 +626,18 @@ function startPanelUpdate(ctx: ServiceContext): void {
   panelJobs.set(id, job);
 }
 const panelJobs = new Map<string, Promise<void>>();
+
+/**
+ * 页面点「更新面板」：别的进程正在写面板（命令行在回补历史、定时任务在补……）就不起新的，
+ * 把那句进度说明原样回给页面（`refused`）；否则后台开始补。
+ */
+async function panelUpdateAction(ctx: ServiceContext, signal: AbortSignal) {
+  const status = await py(ctx, { action: "panel_status" }, { timeoutMs: QUICK_TIMEOUT_MS, signal });
+  const busy = status.ok ? panelUpdating(ctx, status.result) : null;
+  if (busy) return { ok: true as const, refused: { reason: `${busy.text}，等它结束再更新`, remedy: "面板一次只能有一个任务在写；等它结束后再点一次" }, view: await tacticsView(ctx, {}, signal) };
+  startPanelUpdate(ctx);
+  return { ok: true as const, refused: null, view: await tacticsView(ctx, {}, signal) };
+}
 /** 等本进程里后台的面板更新收尾（测试用） */
 export async function tacticsPanelIdle(): Promise<void> {
   while (panelJobs.size) await Promise.allSettled([...panelJobs.values()]);
@@ -589,7 +656,7 @@ export async function tacticsPanelJob(j: Pick<JobContext, "ctx" | "signal"> & { 
   if (!release) return { messages: [], note: "面板正在更新（页面上点的），这次不重复跑" };
   try {
     const out = await runPanelUpdate(j.ctx, { timeoutMs: PANEL_JOB_TIMEOUT_MS, signal: j.signal });
-    if (!out.ok) throw new Error(`面板没补成：${out.error}`);
+    if (!out.ok) throw new Error(`面板没补成：${out.refused ? [out.refused.reason, out.refused.remedy].filter(Boolean).join("；") : out.error}`);
     // 定时任务只在交易日跑：补完面板还没到今天，就是今天的盘后包还没发布。抛出去让 Core 隔 10 分钟再试，
     // 试够次数仍没有就算了，第二天的更新会一起补上
     if (j.day && out.last && out.last < j.day) throw new Error(`今天（${j.day}）的盘后包还没发布，面板只到 ${out.last}`);
@@ -610,8 +677,10 @@ export async function tacticsAction(ctx: ServiceContext, body: Record<string, un
     case "run": return startRun(ctx, body, signal);
     case "run_get": return runGet(ctx, body);
     case "runs": return runsOfTarget(ctx, body);
-    case "panel_update": startPanelUpdate(ctx); return withView();
-    default: return fail("不支持的战法操作");
+    case "panel_update": return panelUpdateAction(ctx, signal);
+    default:
+      if (typeof body.action === "string" && body.action.startsWith("mode_") && tacticsModeHooks.act) return tacticsModeHooks.act(ctx, body, signal);
+      return fail("不支持的战法操作");
   }
 }
 

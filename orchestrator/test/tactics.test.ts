@@ -312,22 +312,55 @@ test("页面点更新面板：后台跑，成功清掉上次的原因，失败�
   let finish!: (r: PyReply) => void;
   const calls = fakePython({ panel_update: () => new Promise<PyReply>((resolve) => { finish = resolve; }) });
   const started = (await act(ctx, { action: "panel_update" })) as { ok: true; view: TacticsView };
-  assert.equal(started.view.panel!.updating, true);
+  assert.deepEqual([started.view.panel!.updating?.active, started.view.panel!.updating?.action, started.view.panel!.updating?.text], [true, "update", "正在把面板补到最近交易日"]);
   // 已经在更新：再点不报错、不起第二个
-  await act(ctx, { action: "panel_update" });
+  const again = (await act(ctx, { action: "panel_update" })) as { refused: { reason: string; remedy: string } | null };
+  assert.match(again.refused!.reason, /正在把面板补到最近交易日，等它结束再更新/);
   assert.equal(calls.filter((c) => c.action === "panel_update").length, 1);
-  finish({ ok: true, result: { fetched: ["2026-12-03"], stopped: "2026-12-04", status: { last: "2026-12-03", failed: { "2026-12-04": "下载失败：超时" } } } });
+  // stopped 是 {date, reason}：某一天重试后仍下载失败
+  finish({ ok: true, result: { fetched: ["2026-12-03"], stopped: { date: "2026-12-04", reason: "ReadTimeout: 下载超时" }, status: { last: "2026-12-03", failed: { "2026-12-04": "ReadTimeout: 下载超时" } } } });
   await tacticsPanelIdle();
   let panel = (await tacticsView(ctx)).panel!;
-  assert.equal(panel.updating, false);
-  assert.match(panel.update_error!, /停在 2026-12-04：下载失败：超时/);
+  assert.equal(panel.updating, null);
+  assert.match(panel.update_error!, /停在 2026-12-04：ReadTimeout: 下载超时（面板到 2026-12-03，这次补了 1 天）/);
+  assert.equal(panel.update_refused, null);
   assert.ok(panel.update_last_at);
 
   fakePython();
   await act(ctx, { action: "panel_update" });
   await tacticsPanelIdle();
   panel = (await tacticsView(ctx)).panel!;
-  assert.deepEqual([panel.updating, panel.update_error, panel.last], [false, null, "2026-12-02"]);
+  assert.deepEqual([panel.updating, panel.update_error, panel.last], [null, null, "2026-12-02"]);
+}));
+
+test("面板状态原样给页面：已下载、已算好、正在补哪一段；别的进程在写面板时点更新，回那句进度说明、不起新的", async () => withRoot(async (ctx) => {
+  const updating = {
+    active: true, inferred: false, pid: 77010, since: "2026-12-03T20:37:02+08:00", action: "build", range: { start: "2024-12-02", end: "2026-04-02" },
+    phase: "fetch", current: "2025-04-07", text: "另一个任务正在回补历史 2024-12-02 至 2026-04-02（2026-12-03 20:37 开始，正在下载行情，到 2025-04-07）",
+  };
+  const status = {
+    empty: false, first: "2026-04-03", last: "2026-12-03", days: 164, ready: true, files: { first: "2025-04-07", last: "2026-12-03", days: 405 },
+    pending: { count: 241, first: "2025-04-07", last: "2026-04-02", reason: "这些日子的行情已经下载，派生数据要等这一轮回补结束后一起算" }, updating,
+  };
+  const calls = fakePython({ panel_status: () => ({ ok: true, result: status }) });
+  const panel = (await tacticsView(ctx)).panel!;
+  assert.deepEqual([panel.first, panel.last, panel.days, panel.ready], ["2026-04-03", "2026-12-03", 164, true]);
+  assert.deepEqual(panel.files, status.files);
+  assert.deepEqual(panel.pending, status.pending);
+  assert.deepEqual(panel.updating, updating, "Python 登记的进度原样给页面，不盖成布尔值");
+  const clicked = (await act(ctx, { action: "panel_update" })) as { refused: { reason: string; remedy: string } | null; view: TacticsView };
+  assert.match(clicked.refused!.reason, /另一个任务正在回补历史 2024-12-02 至 2026-04-02.*等它结束再更新/);
+  assert.match(clicked.refused!.remedy, /一次只能有一个任务在写/);
+  await tacticsPanelIdle();
+  assert.equal(calls.some((c) => c.action === "panel_update"), false);
+
+  // 刚好撞上：状态里还没有、Python 的 panel_update 自己拒绝了 —— 记成被拒绝，不是出错
+  fakePython({ panel_update: () => ({ ok: false, refused: { reason: "另一个任务正在补到最近交易日，等它结束再更新", remedy: "面板一次只能有一个任务在写；等它结束后再点一次" } }) });
+  await act(ctx, { action: "panel_update" });
+  await tacticsPanelIdle();
+  const after = (await tacticsView(ctx)).panel!;
+  assert.deepEqual([after.update_error, after.update_refused], [null, { reason: "另一个任务正在补到最近交易日，等它结束再更新", remedy: "面板一次只能有一个任务在写；等它结束后再点一次" }]);
+  await assert.rejects(tacticsPanelJob({ ctx, signal }), /面板没补成：另一个任务正在补到最近交易日，等它结束再更新；面板一次只能有一个任务在写/);
 }));
 
 test("收盘后的定时任务：补成写一句结果，没补成抛出原因等重试，空面板只说明", async () => withRoot(async (ctx) => {
@@ -343,6 +376,7 @@ test("收盘后的定时任务：补成写一句结果，没补成抛出原因�
   await assert.rejects(tacticsPanelJob({ ...j, day: "2026-12-04" }), /今天（2026-12-04）的盘后包还没发布，面板只到 2026-12-03/);
   assert.match((await tacticsPanelJob({ ...j, day: "2026-12-03" })).note!, /面板已补到 2026-12-03/);
 
+  // 老写法（日期字符串，原因在 status.failed 里）也还认
   fakePython({ panel_update: () => ({ ok: true, result: { fetched: [], stopped: "2026-12-03", status: { last: "2026-12-02", failed: { "2026-12-03": "下载失败：连不上" } } } }) });
   await assert.rejects(tacticsPanelJob(j), /面板没补成：停在 2026-12-03：下载失败：连不上/);
   assert.match((await tacticsView(ctx)).panel!.update_error!, /连不上/);

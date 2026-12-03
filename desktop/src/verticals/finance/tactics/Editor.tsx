@@ -7,7 +7,7 @@ import { ChevronDown, Plus, Trash2, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { isImeComposing } from "../../../core/lib/hotkeys";
-import type { Indicator, IndicatorLayer, TacticAst, TacticError, TacticOp } from "@/lib/tactics";
+import type { Indicator, TacticAst, TacticError, TacticOp } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
 import { Input, Select } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
@@ -15,20 +15,20 @@ import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import {
   EXIT_MAX, EXIT_TYPES, HOLD_MAX, LAYERS, LAYER_MAX, OP_LABEL, astToForm, catalogOf, changeIndicator, conditionErrors, fieldErrors,
   formToAst, holdChoices, indicatorGroups, isDirty, layerItems, looseErrors, newCondition, startHint, valueKind, withLayerItems,
-  type Catalog, type CondForm, type ExitForm, type LayerKey, type TacticForm,
+  type Catalog, type CondForm, type ExitForm, type LayerKey, type PickLayers, type TacticForm,
 } from "./editorModel";
 import "./tactics.css";
 
 const OFFSETS: { key: string; label: string }[] = [{ key: "0", label: "T" }, { key: "-1", label: "T−1" }, { key: "-2", label: "T−2" }];
 
-function Errors({ items }: { items: string[] }) {
+export function Errors({ items }: { items: string[] }) {
   if (!items.length) return null;
   return <div className="mt-1 space-y-0.5">{items.map((m) => <Notice key={m} tone="error" role="alert" className="text-caption text-2">{m}</Notice>)}</div>;
 }
 
 /** 指标列表：按层和数据来源分组，每项写数据起点；选择器弹层和测试都用它 */
 export function IndicatorList({ indicators, layer, q, value, onPick, only }: {
-  indicators: readonly Indicator[]; layer: IndicatorLayer; q: string; value?: string; onPick: (ind: Indicator) => void; only?: (i: Indicator) => boolean;
+  indicators: readonly Indicator[]; layer: PickLayers; q: string; value?: string; onPick: (ind: Indicator) => void; only?: (i: Indicator) => boolean;
 }) {
   const groups = indicatorGroups(indicators, layer, q, only);
   if (!groups.length) return <p className="px-2.5 py-3 text-caption text-3">{q.trim() ? "没有叫这个的指标" : "这一层没有可用的指标"}</p>;
@@ -49,7 +49,7 @@ export function IndicatorList({ indicators, layer, q, value, onPick, only }: {
 }
 
 export function IndicatorPicker({ indicators, layer, value, onPick, only, label, defaultOpen = false }: {
-  indicators: readonly Indicator[]; layer: IndicatorLayer; value: string; onPick: (ind: Indicator) => void;
+  indicators: readonly Indicator[]; layer: PickLayers; value: string; onPick: (ind: Indicator) => void;
   only?: (i: Indicator) => boolean; label: string; defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -81,8 +81,9 @@ export function IndicatorPicker({ indicators, layer, value, onPick, only, label,
   );
 }
 
-function ConditionRow({ c, indicators, catalog, layer, errors, onChange, onRemove }: {
-  c: CondForm; indicators: readonly Indicator[]; catalog: Catalog; layer: IndicatorLayer; errors: string[];
+/** 一条条件：指标 / 参数 / 比较符 / 值 / 取哪一天 / 删除。战法的四层和模式的仓位档位、启用条件、风控规则都用它 */
+export function ConditionRow({ c, indicators, catalog, layer, errors, onChange, onRemove }: {
+  c: CondForm; indicators: readonly Indicator[]; catalog: Catalog; layer: PickLayers; errors: string[];
   onChange: (next: CondForm) => void; onRemove: () => void;
 }) {
   const ind = catalog.get(c.ind);
@@ -177,7 +178,7 @@ function Layer({ layerKey, form, indicators, catalog, errors, onForm }: {
   );
 }
 
-function AddCondition({ indicators, layer, disabled, onAdd }: { indicators: readonly Indicator[]; layer: IndicatorLayer; disabled?: boolean; onAdd: (ind: Indicator) => void }) {
+export function AddCondition({ indicators, layer, disabled, onAdd }: { indicators: readonly Indicator[]; layer: PickLayers; disabled?: boolean; onAdd: (ind: Indicator) => void }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const anchor = useRef<HTMLSpanElement>(null);
@@ -202,7 +203,7 @@ function AddCondition({ indicators, layer, disabled, onAdd }: { indicators: read
   );
 }
 
-function Row({ label, children, errors = [] }: { label: ReactNode; children: ReactNode; errors?: string[] }) {
+export function Row({ label, children, errors = [] }: { label: ReactNode; children: ReactNode; errors?: string[] }) {
   return (
     <div className="py-1">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5"><span className="w-24 shrink-0 text-caption text-2">{label}</span>{children}</div>

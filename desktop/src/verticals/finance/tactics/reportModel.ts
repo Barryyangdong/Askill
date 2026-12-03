@@ -30,7 +30,7 @@ export interface StatCell {
 
 const pct = (v: number, signed: boolean) => `${signed && v > 0 ? "+" : ""}${v.toFixed(2)}%`;
 
-/** 没有数时写什么：没有样本 / 样本不足 20 笔 / 没算出来 */
+/** 没有数时写什么：没有样本 / 样本不足 20 笔 / 没算出来。盈亏比另有自己的原因（没有亏损的样本就没有分母），见 statCells */
 export function missingText(stats: TacticStats, meanLike: boolean): string {
   if (stats.n === 0) return "没有样本";
   if (meanLike && (stats.low_sample || stats.n < LOW_SAMPLE_N)) return `样本不足 ${LOW_SAMPLE_N} 笔`;
@@ -42,6 +42,11 @@ export function statText(stats: TacticStats, key: StatKey): string {
   return statCells(stats).find((c) => c.key === key)!.text;
 }
 
+/** 盈亏比没有数、而报告给了原因（没有亏损的样本，盈亏比没有分母……）：写原因，不写成「没算出来」 */
+function ratioCell(stats: TacticStats, c: StatCell): StatCell {
+  return c.missing && stats.n > 0 && stats.profit_loss_ratio_reason ? { ...c, text: stats.profit_loss_ratio_reason } : c;
+}
+
 export function statCells(stats: TacticStats): StatCell[] {
   const cell = (key: StatKey, label: string, v: number | null, fmt: (v: number) => string, o: { signed?: boolean; meanLike?: boolean; sub?: string; hint?: string } = {}): StatCell => {
     const ok = v !== null && v !== undefined && Number.isFinite(v);
@@ -51,7 +56,7 @@ export function statCells(stats: TacticStats): StatCell[] {
   const covered = stats.covered_days !== null && stats.total_days !== null;
   return [
     cell("win_rate", "胜率", stats.win_rate, (v) => pct(v, false), { hint: "盈利笔数 ÷ 计入笔数，持平不算盈利" }),
-    cell("profit_loss_ratio", "盈亏比", stats.profit_loss_ratio, (v) => v.toFixed(2), { meanLike: true, hint: "平均盈利 ÷ 平均亏损" }),
+    ratioCell(stats, cell("profit_loss_ratio", "盈亏比", stats.profit_loss_ratio, (v) => v.toFixed(2), { meanLike: true, hint: "盈利样本的平均收益 ÷ 亏损样本平均收益的绝对值" })),
     { key: "n", label: "笔数", value: stats.n, text: String(stats.n), signed: false, missing: false, hint: "计入统计的笔数（已了结）" },
     cell("avg_return", "平均收益", stats.avg_return, (v) => pct(v, true), {
       signed: true, meanLike: true, hint: "每笔等权，已扣佣金、印花税、过户费和滑点",
@@ -133,9 +138,9 @@ export interface FunnelRow {
   counted: boolean;
 }
 
-export function funnelRows(funnel: TacticFunnel): { selected: number; counted: number; dropped: FunnelRow[]; countedRow: FunnelRow | null; removed: number } {
+export function funnelRows(funnel: Pick<TacticFunnel, "selected" | "items">): { selected: number; counted: number; dropped: FunnelRow[]; countedRow: FunnelRow | null; removed: number } {
   const total = funnel.selected;
-  const row = (it: TacticFunnel["items"][number]): FunnelRow => {
+  const row = (it: { id: string; label: string; count: number }): FunnelRow => {
     const share = total > 0 ? it.count / total : null;
     return { id: it.id, label: it.label, count: it.count, share, shareText: share === null ? "—" : sharePct(share), counted: it.id === "counted" };
   };
@@ -206,6 +211,15 @@ export function pageOf<T>(rows: readonly T[], page: number, size = PAGE_SIZE): {
 
 const CSV_HEAD = ["事件日", "代码", "名称", "去向", "买入日", "买入价", "卖出日", "卖出价", "卖出原因", "收益%", "超额%", "浮动收益%"];
 
+const TIER_STATUS: Record<string, string> = { done: "已了结", holding: "还在持有", ex_right: "除权剔除" };
+/** 某一档自己的结果写成一格：已了结给净收益，还在持有、除权剔除写状态；没买进的样本这一档是空的 */
+export function tierCell(s: TacticSample, hold: number): string | number | null {
+  const t = s.tiers?.[String(hold)];
+  if (!t) return null;
+  if (t.status === "done") return t.return_pct;
+  return TIER_STATUS[t.status] ?? t.status;
+}
+
 /** 含逗号、引号、换行的字段加引号，引号写两遍；= + - @ 开头的文字前面加单引号，Excel 不当公式算 */
 export function csvField(v: string | number | null | undefined): string {
   if (v === null || v === undefined) return "";
@@ -215,12 +229,14 @@ export function csvField(v: string | number | null | undefined): string {
 }
 
 /** 带 BOM、CRLF 换行：Excel 直接打开不乱码。代码写成 ="600000" 的话别的工具读不了，这里保持原文 */
-export function samplesCsv(samples: readonly TacticSample[]): string {
-  const lines = [CSV_HEAD.join(",")];
+export function samplesCsv(samples: readonly TacticSample[], holds: readonly number[] = []): string {
+  // 前面几列是默认档；后面每个持有档一列，是那一档自己的结果
+  const lines = [[...CSV_HEAD, ...holds.map((h) => `${h} 日档收益%`)].join(",")];
   for (const s of samples) {
     lines.push([
       s.event_date, s.code, s.name, s.status_label, s.buy_date, s.buy_price, s.sell_date, s.sell_price, s.exit_reason,
       s.holding ? null : s.return_pct, s.excess_pct, s.holding ? s.float_return_pct : null,
+      ...holds.map((h) => tierCell(s, h)),
     ].map(csvField).join(","));
   }
   return `﻿${lines.join("\r\n")}\r\n`;

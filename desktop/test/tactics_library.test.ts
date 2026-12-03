@@ -37,7 +37,7 @@ const preset = (over: Partial<PresetTactic> = {}): PresetTactic => ({
 const PANEL: PanelStatus = {
   empty: false, first: "2026-04-03", last: "2026-12-03", days: 164, no_package: [], failed: {}, gaps: [], pool_days: ["2026-11-23"],
   columns: { daily: { start: "2026-04-03", source: "", note: "" }, lb: { start: "2026-04-10", source: "", note: "" }, pool: { start: "2026-11-23", source: "", note: "", days: 8 } },
-  built_at: "2026-12-03T18:50:00+08:00", source_first_day: "2022-01-04", note: "", updating: false, update_error: null, update_last_at: null,
+  built_at: "2026-12-03T18:50:00+08:00", source_first_day: "2022-01-04", note: "", updating: null, update_error: null, update_last_at: null,
 };
 const view = (over: Partial<TacticsView> = {}): TacticsView => ({
   indicators: [], not_in_phase1: [], presets_note: "示例参数，非推荐：数值是随手定的。", errors: [], running: [], panel: PANEL,
@@ -98,7 +98,8 @@ test("战法详情：头部操作、六格统计、规则文字版、回测设�
     assert.match(text, /选股范围 独立个股 择股 （全部满足）收盘涨停：是；连板数 = 1 板/, "规则逐行，用服务端给的文字");
     assert.match(text, /近 12 个月 · 佣金万 2\.5 · 滑点 0\.1% · 样本外 30%/);
     assert.match(text, /本机数据从 2026-04-03 起，不够 12 个月，实际从 2026-04-03 起算/);
-    assert.match(text, /本机数据 2026-04-03 到 2026-12-03 ， 164 个交易日。更早的区间选不了/);
+    assert.match(text, /已算好、能回测： 2026-04-03 到 2026-12-03 ， 164 个交易日。更早的区间选不了/);
+    assert.doesNotMatch(text, /已下载：|还没算好：|正在补 /, "没有在补、也没有没算好的日子时不写这几行");
     assert.match(text, /连板数从 2026-04-10 起可用.*涨停池快照.*从 2026-11-23 起，共 8 天/);
     assert.match(text, /历史统计不代表未来收益，不构成投资建议/);
     assert.match(html, /href="\/modes\/report\/20261203-190211-a1b2c3"/);
@@ -115,6 +116,10 @@ test("战法详情：头部操作、六格统计、规则文字版、回测设�
     // 一笔都没有
     const zero = textOf(await router(r, createElement(TacticDetail, { ...base, target: { kind: "mine", tactic: mine({ last_run: run({ stats: stats({ n: 0, win_rate: null, profit_loss_ratio: null, avg_return: null, max_gain: null, max_loss: null }) }) }) } })));
     assert.match(zero, /笔数 0 胜率 没有样本 盈亏比 没有样本/);
+
+    // 样本够 20 笔、但没有一笔亏损：盈亏比没有分母，写原因，不写成 0 或「没算出来」
+    const noLoss = textOf(await router(r, createElement(TacticDetail, { ...base, target: { kind: "mine", tactic: mine({ last_run: run({ stats: stats({ profit_loss_ratio: null, profit_loss_ratio_reason: "没有亏损的样本，盈亏比没有分母" }) }) }) } })));
+    assert.match(noLoss, /盈亏比 没有亏损的样本，盈亏比没有分母 平均收益 -0\.44%/);
 
     // 没回测过 / 被拒绝 / 正在跑
     const never = textOf(await router(r, createElement(TacticDetail, { ...base, target: { kind: "mine", tactic: mine({ last_run: null, run_count: 0 }) } })));
@@ -174,6 +179,60 @@ test("选中哪条：地址里指名的优先；没指名时先我的、没有�
     assert.deepEqual(resolveSelection(view({ tactics: [] }), new URLSearchParams("lib=mine")), { tab: "mine", selected: null });
     assert.equal(targetOf(v, { kind: "mine", id: "t2" }).tactic.name, "冰点试错");
     assert.equal(targetOf(v, { kind: "preset", id: "nope" }), null);
+  });
+});
+
+test("面板状态：已下载到哪天、已算好到哪天、正在补哪一段；被拒绝时原样写出那句说明", async () => {
+  await withRenderer(async (r) => {
+    const { PanelCoverage } = await r.load("/src/verticals/finance/tactics/Detail.tsx");
+    const { panelPollMs } = await r.load("/src/verticals/finance/tactics/TacticsTab.tsx");
+    const show = (panel: Partial<PanelStatus> | null, extra: Record<string, unknown> = {}) => r.html(PanelCoverage, { panel: panel ? { ...PANEL, ...panel } : null, onUpdate: noop, ...extra });
+    const building = {
+      active: true as const, inferred: false, pid: 77010, since: "2026-12-03T20:37:02+08:00", action: "build", range: { start: "2024-12-02", end: "2026-04-02" }, phase: "fetch", current: "2025-04-07",
+      text: "另一个任务正在回补历史 2024-12-02 至 2026-04-02（2026-12-03 20:37 开始，正在下载行情，到 2025-04-07）",
+    };
+    const html = show({
+      ready: true, files: { first: "2025-04-07", last: "2026-12-03", days: 405 }, updating: building,
+      pending: { count: 241, first: "2025-04-07", last: "2026-04-02", reason: "这些日子的行情已经下载，派生数据要等这一轮回补结束后一起算，算好之前回测不用它们" },
+    });
+    const text = textOf(html);
+    assert.match(text, /已算好、能回测： 2026-04-03 到 2026-12-03 ， 164 个交易日/);
+    assert.match(text, /已下载： 2025-04-07 到 2026-12-03 ， 405 天/);
+    assert.match(text, /还没算好： 2025-04-07 到 2026-04-02 ， 241 天。 这些日子的行情已经下载.*算好之前回测不用它们/);
+    assert.match(text, /正在补 另一个任务正在回补历史 2024-12-02 至 2026-04-02（2026-12-03 20:37 开始，正在下载行情，到 2025-04-07）/);
+    assert.match(html, /<button[^>]*disabled[^>]*>(?:(?!<\/button>).)*正在补/, "别人在写面板时不让再点更新");
+    // 推断出来的（没有登记进度）：照写那句话
+    const inferred = textOf(show({ updating: { ...building, inferred: true, pid: null, since: null, current: null, text: "有进程正在回补行情" } }));
+    assert.match(inferred, /有进程正在回补行情 （没有登记进度，是按最近有新文件写入推断的）/);
+    // 下载了但一天都没算好
+    const notReady = textOf(show({ ready: false, first: null, last: null, days: 0, files: { first: "2025-04-07", last: "2025-06-30", days: 56 } }));
+    assert.match(notReady, /行情已经下载，但派生数据还一天都没算好，现在没法回测/);
+    assert.match(notReady, /已下载： 2025-04-07 到 2025-06-30/);
+    // 刚点更新被拒绝 / 上一次被拒绝：reason 和 remedy 原样
+    const refused = { reason: "另一个任务正在补到最近交易日，等它结束再更新", remedy: "面板一次只能有一个任务在写；等它结束后再点一次" };
+    assert.match(textOf(show({}, { refused })), /另一个任务正在补到最近交易日，等它结束再更新 （面板一次只能有一个任务在写；等它结束后再点一次）/);
+    assert.match(textOf(show({ update_refused: refused })), /另一个任务正在补到最近交易日/);
+    assert.match(textOf(show({ empty: true, first: null, last: null })), /本机还没有面板数据，回测跑不了/);
+    assert.match(textOf(show(null, { errors: ["面板状态没读到：Python 没起来"] })), /面板状态没读到：Python 没起来/);
+    // 补到最近交易日问得勤，回补历史问得稀
+    assert.equal(panelPollMs({ ...building, action: "update" }), 4000);
+    assert.equal(panelPollMs(building), 20000);
+  });
+});
+
+test("战法库拖动排序：往下拖落在目标后面，往上拖落在目标前面；每行有拖动手柄，上移下移按钮还在", async () => {
+  await withRenderer(async (r) => {
+    const { TacticLibrary, dragOrder } = await r.load("/src/verticals/finance/tactics/Library.tsx");
+    assert.deepEqual(dragOrder(["a", "b", "c", "d"], "a", "c"), ["b", "c", "a", "d"]);
+    assert.deepEqual(dragOrder(["a", "b", "c", "d"], "d", "b"), ["a", "d", "b", "c"]);
+    assert.equal(dragOrder(["a", "b"], "a", "a"), null);
+    assert.equal(dragOrder(["a", "b"], "x", "a"), null);
+    const base = { view: view(), tab: "mine", selected: null, onTab: noop, onSelect: noop, onNew: noop, onMove: noop, onToggle: noop, onDelete: noop };
+    const html = r.html(TacticLibrary, { ...base, onReorder: noop });
+    assert.equal((html.match(/draggable="true"/g) ?? []).length, 4, "每条我的战法一个拖动手柄");
+    assert.match(html, /aria-label="我的首板 上移"/);
+    assert.match(html, /aria-label="我的首板 下移"/);
+    assert.doesNotMatch(r.html(TacticLibrary, base), /draggable/, "没接拖动排序时不出手柄");
   });
 });
 

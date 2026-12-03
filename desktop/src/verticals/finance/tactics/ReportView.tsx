@@ -9,7 +9,7 @@ import { Download } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { openStock } from "@/lib/stockDrawer";
 import { nextSort, type SortState } from "@/lib/tableSort";
-import { fmtWhen, toneOf, type RunRecord, type SampleStatus, type TacticReport, type TacticSample, type TacticStats } from "@/lib/tactics";
+import { fmtWhen, toneOf, type RunRecord, type SampleStatus, type TacticFunnel, type TacticReport, type TacticSample, type TacticStats } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
 import { EChart } from "@/components/ui/EChart";
 import { Notice } from "@/components/ui/Notice";
@@ -37,6 +37,8 @@ export interface ReportViewProps {
   defaultCompare?: boolean;
 }
 
+export { downloadCsv, Fact, TH as REPORT_TH, TD as REPORT_TD };
+
 export function ReportView({ record, defaultCompare = false }: ReportViewProps) {
   const report = record.report;
   const cmp = compareNote(record);
@@ -50,14 +52,14 @@ export function ReportView({ record, defaultCompare = false }: ReportViewProps) 
     <div className="mx-auto flex max-w-screen-xl flex-col gap-2">
       <Head record={record} report={report} compare={on} onCompare={setCompare} cmp={cmp} />
       <Rules report={report} record={record} />
-      <StatsGrid stats={report.stats} hold={report.default_hold} deltas={deltas} />
+      <StatsGrid stats={report.stats} deltas={deltas} meta={<>默认档：最长持有 <span className="num">{report.default_hold}</span> 日；收益已扣费用和滑点</>} />
       <Tiers report={report} />
       <div className="grid gap-2 lg:grid-cols-2">
-        <Distribution report={report} />
-        <Monthly report={report} />
+        <Distribution buckets={report.distribution} meta="默认档" />
+        <Monthly rows={report.monthly} />
       </div>
-      <Split report={report} />
-      <Funnel report={report} />
+      <Split split={report.split} />
+      <Funnel funnel={report.funnel} meta={`默认档（最长持有 ${report.default_hold} 日）`} />
       <Rejected report={report} />
       <Samples record={record} report={report} />
       <Foot record={record} report={report} />
@@ -94,6 +96,7 @@ function Head({ record, report, compare, onCompare, cmp }: { record: RunRecord; 
       </dl>
       {rangeClamped(h.range) && <p className="mt-2 text-caption text-2">要的是 <span className="num">{h.range.requested_start} 至 {h.range.requested_end}</span>，本机面板只有 <span className="num">{h.panel.first} 至 {h.panel.last}</span>，按能算的这一段算。</p>}
       {h.notes.map((n) => <Notice key={n} className="mt-2 text-caption text-2">{n}</Notice>)}
+      <PanelBusyNote panel={h.panel} />
       {compare && prev && (
         <div className="mt-2 border-t border-line pt-2 text-caption text-2">
           <p>上一次：<span className="num">{fmtWhen(prev.started_at)}</span> · {cmp.version} · <span className="num">{cmp.range}</span></p>
@@ -119,6 +122,17 @@ function Head({ record, report, compare, onCompare, cmp }: { record: RunRecord; 
   );
 }
 
+/** 跑这次回测时面板还在补：写明哪一段已下载但没算好、这次没用到 */
+export function PanelBusyNote({ panel }: { panel: TacticReport["header"]["panel"] }) {
+  if (!panel.pending && !panel.updating) return null;
+  return (
+    <p className="mt-2 text-caption text-2">
+      跑这次回测时面板还在补{panel.updating ? `：${panel.updating.text}` : ""}。
+      {panel.pending && <> <span className="num">{panel.pending.first} 至 {panel.pending.last}</span> 的行情已下载、派生数据还没算好，这次没用到；补完后重新回测，能用的区间会变长。</>}
+    </p>
+  );
+}
+
 // ------------------------------------------------------------------ 规则
 
 function Rules({ report, record }: { report: TacticReport; record: RunRecord }) {
@@ -136,11 +150,11 @@ function Rules({ report, record }: { report: TacticReport; record: RunRecord }) 
 
 // ------------------------------------------------------------------ 统计格
 
-function StatsGrid({ stats, hold, deltas }: { stats: TacticStats; hold: number; deltas: StatDelta[] | null }) {
+export function StatsGrid({ stats, deltas, meta, title = "统计" }: { stats: TacticStats; deltas: StatDelta[] | null; meta?: ReactNode; title?: string }) {
   const cells = statCells(stats);
   return (
     <section className="panel min-w-0" aria-label="统计">
-      <header className="flex h-8 items-center gap-2 border-b border-line px-3"><h3 className="text-body font-semibold text-1">统计</h3><span className="text-caption text-3">默认档：最长持有 <span className="num">{hold}</span> 日；收益已扣费用和滑点</span></header>
+      <header className="flex h-8 items-center gap-2 border-b border-line px-3"><h3 className="text-body font-semibold text-1">{title}</h3>{meta && <span className="min-w-0 truncate text-caption text-3">{meta}</span>}</header>
       {stats.low_sample && stats.n > 0 && <Notice className="px-3 pt-2 text-caption text-2">{stats.low_sample_reason ?? "样本不足 20 笔，均值类读数不显示"}</Notice>}
       <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
         {cells.map((c) => {
@@ -148,7 +162,7 @@ function StatsGrid({ stats, hold, deltas }: { stats: TacticStats; hold: number; 
           return (
             <div key={c.key} className="metric-strip-cell">
               <dt className="text-micro text-2" title={c.hint}>{c.label}</dt>
-              <dd className={cn("num mt-1", c.missing ? "text-body text-3" : cn("text-metric font-semibold", c.signed ? toneOf(c.value) : "text-1"))}>{c.text}</dd>
+              <dd className={cn("num mt-1", c.missing ? "text-body leading-5 text-3" : cn("text-metric font-semibold", c.signed ? toneOf(c.value) : "text-1"))}>{c.text}</dd>
               {c.sub && <dd className="num mt-0.5 text-micro leading-4 text-3">{c.sub}</dd>}
               {d && (
                 <dd className="num mt-1 border-t border-line pt-1 text-micro leading-4 text-3">
@@ -166,7 +180,7 @@ function StatsGrid({ stats, hold, deltas }: { stats: TacticStats; hold: number; 
 
 // ------------------------------------------------------------------ 档位
 
-function StatCellTd({ stats, k }: { stats: TacticStats; k: Parameters<typeof statText>[1] }) {
+export function StatCellTd({ stats, k }: { stats: TacticStats; k: Parameters<typeof statText>[1] }) {
   const c = statCells(stats).find((x) => x.key === k)!;
   return <td className={cn(TD, c.missing ? "text-3" : c.signed ? toneOf(c.value) : "text-1")}>{c.text}</td>;
 }
@@ -208,9 +222,8 @@ function Tiers({ report }: { report: TacticReport }) {
 
 // ------------------------------------------------------------------ 分布
 
-function Distribution({ report }: { report: TacticReport }) {
+export function Distribution({ buckets, meta }: { buckets: TacticReport["distribution"]; meta?: string }) {
   const p = usePalette();
-  const buckets = report.distribution;
   const total = buckets.reduce((s, b) => s + b.count, 0);
   const option = useMemo(() => ({
     grid: { left: 8, right: 36, top: 12, bottom: 44 },
@@ -224,7 +237,7 @@ function Distribution({ report }: { report: TacticReport }) {
     }],
   }), [buckets, p]);
   return (
-    <Panel title="单笔收益分布" meta={`默认档 · 计入的 ${total} 笔`}>
+    <Panel title="单笔收益分布" meta={`${meta ? `${meta} · ` : ""}计入的 ${total} 笔`}>
       {total === 0 ? <p className="text-caption text-3">没有计入统计的样本，画不出分布。</p> : <EChart option={option} height={220} />}
       <details className="mt-1 text-caption">
         <summary className="cursor-pointer text-3 hover:text-1">看每档笔数</summary>
@@ -239,14 +252,14 @@ function Distribution({ report }: { report: TacticReport }) {
 
 // ------------------------------------------------------------------ 按月
 
-function Monthly({ report }: { report: TacticReport }) {
+export function Monthly({ rows, title = "按月" }: { rows: TacticReport["monthly"]; title?: string }) {
   return (
-    <Panel title="按月" meta="按事件日所在月份；不到 10 笔的月份只当参考" dense>
-      {!report.monthly.length ? <p className="p-3 text-caption text-3">没有计入统计的样本。</p> : (
+    <Panel title={title} meta="按事件日所在月份；不到 10 笔的月份只当参考" dense>
+      {!rows.length ? <p className="p-3 text-caption text-3">没有计入统计的样本。</p> : (
         <table className="num w-full text-caption">
           <thead><tr className="border-b border-line text-micro text-3"><th className="px-3 py-1.5 text-left font-normal">月份</th><th className={TH}>笔数</th><th className={TH}>平均收益</th><th className={cn(TH, "pr-3")}>胜率</th></tr></thead>
           <tbody>
-            {report.monthly.map((m) => (
+            {rows.map((m) => (
               <tr key={m.month} className="border-b border-line last:border-0">
                 <td className={cn("px-3 py-1.5 text-left", m.low_sample ? "text-3" : "text-1")}>{m.month}{m.low_sample && <span className="ml-1.5 text-micro text-warn">样本少</span>}</td>
                 <td className={cn(TD, m.low_sample ? "text-3" : "text-1")}>{m.n}</td>
@@ -269,8 +282,9 @@ const SPLIT_ROWS: { k: Parameters<typeof statText>[1]; label: string }[] = [
   { k: "max_consecutive_losses", label: "最长连亏" },
 ];
 
-function Split({ report }: { report: TacticReport }) {
-  const s = report.split;
+type SplitOf = NonNullable<TacticReport["split"]>;
+/** `extra`：统计行前面再加的行（模式报告的两段资金收益） */
+export function Split({ split: s, extra }: { split: TacticReport["split"]; extra?: { label: string; cell: (side: SplitOf["in_sample"]) => ReactNode }[] }) {
   if (!s) return <Panel title="样本内 / 样本外"><p className="text-caption text-2">没有切样本外（样本外比例设的是 0）。</p></Panel>;
   if (!s.split_date) {
     return <Panel title="样本内 / 样本外"><p className="text-caption text-2">交易日太少，切不出样本外；下面的统计就是全部。</p>{s.note && <p className="mt-1 text-caption text-3">{s.note}</p>}</Panel>;
@@ -286,6 +300,13 @@ function Split({ report }: { report: TacticReport }) {
             <th className={cn(TH, "pr-3")}>样本外<span className="block text-3">{side(s.out_of_sample)}</span></th>
           </tr></thead>
           <tbody>
+            {(extra ?? []).map((r) => (
+              <tr key={r.label} className="border-b border-line">
+                <td className="px-3 py-1.5 text-left text-2">{r.label}</td>
+                <td className={TD}>{r.cell(s.in_sample)}</td>
+                <td className={cn(TD, "pr-3")}>{r.cell(s.out_of_sample)}</td>
+              </tr>
+            ))}
             {SPLIT_ROWS.map((r) => (
               <tr key={r.k} className="border-b border-line last:border-0">
                 <td className="px-3 py-1.5 text-left text-2">{r.label}</td>
@@ -306,12 +327,15 @@ function Split({ report }: { report: TacticReport }) {
 /** 分段条的灰阶：去掉的各项深浅交替，计入的那一段用强调色 */
 const SEG_TONES = ["hsl(var(--line-strong))", "hsl(var(--text-3) / .6)", "hsl(var(--text-4))", "hsl(var(--text-2) / .55)"];
 
-function Funnel({ report }: { report: TacticReport }) {
-  const f = report.funnel;
+type FunnelOf = Pick<TacticFunnel, "selected" | "items" | "sum" | "sum_matches" | "passed_before_rank" | "note"> & Partial<TacticFunnel>;
+/** 样本去向。单条战法的报告带择时和缺数据的条件；模式报告的去向项更多（名额、额度、同题材……），这几项没有 */
+export function Funnel({ funnel: f, meta, id = "tactic-funnel" }: { funnel: FunnelOf; meta?: string; id?: string }) {
   const m = funnelRows(f);
+  const missingBy = f.missing_by_condition ?? [];
+  const missingEx = f.missing_examples ?? [];
   const segs = [...m.dropped.filter((r) => r.count > 0), ...(m.countedRow && m.countedRow.count > 0 ? [m.countedRow] : [])];
   return (
-    <Panel title="样本去向" meta={`默认档（最长持有 ${report.default_hold} 日）`} id="tactic-funnel">
+    <Panel title="样本去向" meta={meta} id={id}>
       <p className="num text-body text-1">
         选中 <strong className="font-semibold">{m.selected}</strong>
         <span className="mx-2 text-3">→</span>去掉 <strong className="font-semibold">{m.removed}</strong>
@@ -342,18 +366,18 @@ function Funnel({ report }: { report: TacticReport }) {
       </table>
       <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-1 border-t border-line pt-2 text-caption text-2 sm:grid-cols-3">
         <div><dt className="inline text-3">排序前条件满足：</dt><dd className="num inline text-1">{f.passed_before_rank} 个股票·日</dd></div>
-        <div><dt className="inline text-3">择时没过：</dt><dd className="num inline text-1">{f.timing_blocked_days} 天</dd></div>
-        <div><dt className="inline text-3">择时缺数据：</dt><dd className="num inline text-1">{f.timing_missing_days} 天</dd></div>
+        {f.timing_blocked_days !== undefined && <div><dt className="inline text-3">择时没过：</dt><dd className="num inline text-1">{f.timing_blocked_days} 天</dd></div>}
+        {f.timing_missing_days !== undefined && <div><dt className="inline text-3">择时缺数据：</dt><dd className="num inline text-1">{f.timing_missing_days} 天</dd></div>}
       </dl>
       <p className="mt-2 text-caption leading-5 text-3">{f.note}</p>
-      {(f.missing_by_condition.length > 0 || f.missing_examples.length > 0) && (
+      {(missingBy.length > 0 || missingEx.length > 0) && (
         <details className="mt-2 border-t border-line pt-2 text-caption">
-          <summary className="cursor-pointer text-2 hover:text-1">缺数据的是哪些条件（{f.missing_by_condition.length} 条）</summary>
-          <ul className="num mt-1 space-y-0.5">{f.missing_by_condition.map((c) => <li key={c.condition} className="flex justify-between gap-3"><span className="text-2">{c.condition}</span><span className="text-1">{c.count}</span></li>)}</ul>
-          {f.missing_examples.length > 0 && (
+          <summary className="cursor-pointer text-2 hover:text-1">缺数据的是哪些条件（{missingBy.length} 条）</summary>
+          <ul className="num mt-1 space-y-0.5">{missingBy.map((c) => <li key={c.condition} className="flex justify-between gap-3"><span className="text-2">{c.condition}</span><span className="text-1">{c.count}</span></li>)}</ul>
+          {missingEx.length > 0 && (
             <>
               <p className="mt-2 text-micro text-3">例子（最多 50 条）</p>
-              <ul className="mt-1 space-y-0.5">{f.missing_examples.map((e, i) => <li key={i} className="text-2"><span className="num text-3">{e.event_date}</span> {e.name} <span className="font-mono text-micro text-3">{e.code}</span>：{e.conditions.join("；")}</li>)}</ul>
+              <ul className="mt-1 space-y-0.5">{missingEx.map((e, i) => <li key={i} className="text-2"><span className="num text-3">{e.event_date}</span> {e.name} <span className="font-mono text-micro text-3">{e.code}</span>：{e.conditions.join("；")}</li>)}</ul>
             </>
           )}
         </details>
@@ -410,7 +434,7 @@ function Samples({ record, report }: { record: RunRecord; report: TacticReport }
     <Panel title="样本明细" dense
       meta={<>排序后进了每天前几只的 <span className="num">{report.samples.length}</span> 条；被挤掉、连续入选、缺数据的只有计数，见样本去向</>}
       actions={<Button size="sm" variant="secondary" icon={<Download className="h-3.5 w-3.5" strokeWidth={1.75} />} disabled={!rows.length}
-        title="按当前筛选和排序导出全部行" onClick={() => downloadCsv(csvFileName(record), samplesCsv(rows))}>导出 CSV</Button>}>
+        title="按当前筛选和排序导出全部行；每个持有档各带一列" onClick={() => downloadCsv(csvFileName(record), samplesCsv(rows, report.tiers.map((t) => t.hold_days)))}>导出 CSV</Button>}>
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
         <Tabs variant="chip" size="sm" label="按去向筛选" value={filter} onChange={(k) => { setFilter(k); setPage(1); }}
           options={[{ key: "all" as const, label: "全部", badge: report.samples.length }, ...counts.map((c) => ({ key: c.key, label: c.label, badge: c.count }))]} />

@@ -31,3 +31,7 @@
 .tc-row + .tc-row { border-top: 1px solid hsl(var(--line)); }
 .tc-row:hover { background: hsl(var(--bg-2)); }
 .tc-row[data-active="true"] { background: hsl(var(--bg-3)); border-left-color: hsl(var(--accent)); }
+.tc-row[data-drag-over="true"] { box-shadow: inset 0 2px 0 hsl(var(--accent)); }
+.tc-grip { display: inline-flex; flex: none; margin-left: -.375rem; padding: .125rem; color: hsl(var(--text-4)); cursor: grab; }
+.tc-grip:hover { color: hsl(var(--text-2)); }
+.tc-grip:active { cursor: grabbing; }

@@ -113,6 +113,16 @@ test("指标选择器：只列这一层的，快照类单独一组并写本机�
   assert.deepEqual(indicatorGroups(INDICATORS, "market").map((g) => [g.title, g.items.map((i) => i.id)]), [["大盘", ["zt_count"]]]);
   assert.deepEqual(indicatorGroups(INDICATORS, "stock", "涨幅").flatMap((g) => g.items.map((i) => i.id)), ["ret_n"]);
   assert.deepEqual(indicatorGroups(INDICATORS, "stock", "", (i) => i.rankable).flatMap((g) => g.items.map((i) => i.id)), ["lb", "ret_n", "amount"]);
+  // 目录里给模式用的账户层、持仓层：战法的三层里都不出现；模式的风控规则指名要才列
+  const withSim = [...INDICATORS,
+    ind({ id: "acct_drawdown_pct", label: "账户自峰值回撤", layer: "account", group: "sim", offsets: false, unit: "%" }),
+    ind({ id: "hold_days", label: "持有天数", layer: "holding", group: "sim", offsets: false }),
+  ];
+  for (const layer of ["market", "theme", "stock"] as const) {
+    assert.equal(indicatorGroups(withSim, layer).flatMap((g) => g.items).some((i) => i.layer === "account" || i.layer === "holding"), false, layer);
+  }
+  assert.deepEqual(indicatorGroups(withSim, ["market", "account"]).map((g) => [g.title, g.items.map((i) => i.id)]), [["大盘", ["zt_count"]], ["账户（模式的模拟账户）", ["acct_drawdown_pct"]]]);
+  assert.equal(startHint(withSim.at(-2)!), "记账起就有");
   assert.equal(startHint(CATALOG.get("first_seal")!), "本机从 2026-11-23 起");
   assert.equal(startHint(CATALOG.get("lb")!), "2026-04-03 起");
   assert.equal(startHint(CATALOG.get("reason_tag")!), "本机没有");

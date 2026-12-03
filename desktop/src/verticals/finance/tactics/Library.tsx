@@ -1,6 +1,6 @@
 /** 战法库（左栏）：预设和我的两段；每行是名称加最近一次回测的胜率与盈亏比。纯展示。 */
 import { useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { GripVertical, Plus, Trash2 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { fmtNum, fmtPct, runBrief, type MyTactic, type PresetTactic, type RunSummary, type TacticsView } from "@/lib/tactics";
@@ -33,12 +33,29 @@ export interface TacticLibraryProps {
   onSelect: (s: NonNullable<Selection>) => void;
   onNew: () => void;
   onMove: (id: string, delta: -1 | 1) => void;
+  /** 拖动排序：给出排好的全部 id。不传就只有上移 / 下移 */
+  onReorder?: (ids: string[]) => void;
   onToggle: (id: string, enabled: boolean) => void;
   onDelete: (id: string) => void;
 }
 
-export function TacticLibrary({ view, tab, selected, busy, onTab, onSelect, onNew, onMove, onToggle, onDelete }: TacticLibraryProps) {
+/** 把 from 拖到 to 那一行的位置：往下拖落在它后面，往上拖落在它前面 */
+export function dragOrder(ids: readonly string[], from: string, to: string): string[] | null {
+  const i = ids.indexOf(from), j = ids.indexOf(to);
+  if (i < 0 || j < 0 || i === j) return null;
+  const next = ids.filter((x) => x !== from);
+  next.splice(j, 0, from);
+  return next;
+}
+
+export function TacticLibrary({ view, tab, selected, busy, onTab, onSelect, onNew, onMove, onReorder, onToggle, onDelete }: TacticLibraryProps) {
   const [asking, setAsking] = useState("");
+  const [drag, setDrag] = useState<{ id: string; over: string | null } | null>(null);
+  const drop = (to: string) => {
+    const next = drag && onReorder ? dragOrder(view.tactics.map((t) => t.id), drag.id, to) : null;
+    setDrag(null);
+    if (next) onReorder!(next);
+  };
   const mine = view.tactics, presets = view.presets;
   const row = (active: boolean) => ({ className: "tc-row", "data-active": active ? "true" : undefined });
   const pick = "min-w-0 flex-1 text-left";
@@ -68,7 +85,14 @@ export function TacticLibrary({ view, tab, selected, busy, onTab, onSelect, onNe
           {mine.map((t: MyTactic, i) => {
             const active = selected?.kind === "mine" && selected.id === t.id;
             return (
-              <li key={t.id} {...row(active)}>
+              <li key={t.id} {...row(active)} data-drag-over={drag && drag.over === t.id && drag.id !== t.id ? "true" : undefined}
+                onDragOver={onReorder && drag ? (e) => { e.preventDefault(); if (drag.over !== t.id) setDrag({ ...drag, over: t.id }); } : undefined}
+                onDrop={onReorder && drag ? (e) => { e.preventDefault(); drop(t.id); } : undefined}>
+                {onReorder && mine.length > 1 && (
+                  <span draggable={!busy} aria-hidden="true" title="拖动排序（键盘用右边的上移 / 下移）" className="tc-grip"
+                    onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t.id); setDrag({ id: t.id, over: null }); }}
+                    onDragEnd={() => setDrag(null)}><GripVertical className="h-3.5 w-3.5" strokeWidth={1.75} /></span>
+                )}
                 <button type="button" className={cn(pick, !t.enabled && "opacity-60")} aria-current={active ? "true" : undefined} onClick={() => onSelect({ kind: "mine", id: t.id })}>
                   <span className="block truncate text-body font-medium text-1">{t.name} <span className="num text-caption font-normal text-3">v{t.version}</span>{!t.enabled && <span className="ml-1.5 text-micro font-normal text-3">已停用</span>}</span>
                   <Brief run={t.last_run} />

@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Link, useSearchParams } from "react-router-dom";
 
 import { storageGet, storageSet } from "@/lib/storage";
-import { DEFAULT_RUN_SETTINGS, tacticsApi, type RunSettings, type RunSummary, type TacticAst, type TacticError, type TacticsView } from "@/lib/tactics";
+import { DEFAULT_RUN_SETTINGS, tacticsApi, type PanelUpdating, type RunSettings, type RunSummary, type TacticAst, type TacticError, type TacticsView } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { TacticDetail, type DetailTarget } from "./Detail";
@@ -18,6 +18,11 @@ import { parseSettings } from "./settingsModel";
 
 const SETTINGS_KEY = "tactics-run-settings";
 const POLL_MS = 1500;
+
+/** 面板在补时多久看一次：补到最近交易日 4 秒一次；回补历史、推断出来的 20 秒一次 */
+export function panelPollMs(up: PanelUpdating): number {
+  return up.action === "update" && !up.inferred ? 4000 : 20000;
+}
 
 /** 地址栏和数据一起决定现在看哪条：地址里指名的优先，其次我的第一条，再次预设第一条 */
 export function resolveSelection(view: TacticsView, params: URLSearchParams): { tab: LibraryTab; selected: Selection } {
@@ -49,6 +54,7 @@ export function TacticsTab() {
   const [history, setHistory] = useState<{ key: string; runs: RunSummary[]; error?: string } | null>(null);
   const [version, setVersion] = useState<{ id: string; v: number } | null>(null);
   const [polling, setPolling] = useState<string[]>([]);
+  const [panelRefused, setPanelRefused] = useState<{ reason: string; remedy: string } | null>(null);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
@@ -73,10 +79,11 @@ export function TacticsTab() {
     return () => clearTimeout(timer);
   }, [polling, load]);
 
-  // 面板在补：隔几秒看一次补完没有
+  // 面板在补：隔一会儿看一次补完没有。补到最近交易日几十秒就完；回补历史要很久，问得稀一点
   useEffect(() => {
-    if (!view?.panel?.updating) return;
-    const timer = setTimeout(() => void load(), 4000);
+    const up = view?.panel?.updating;
+    if (!up) return;
+    const timer = setTimeout(() => void load(), panelPollMs(up));
     return () => clearTimeout(timer);
   }, [view, load]);
 
@@ -150,7 +157,7 @@ export function TacticsTab() {
           onTab={(t) => { setHistory(null); patch({ lib: t, tactic: null, preset: null }); }}
           onSelect={select}
           onNew={() => setEditing({ id: null, version: 0, initial: emptyTactic(), title: "新增战法" })}
-          onMove={move}
+          onMove={move} onReorder={(ids) => void act(() => tacticsApi.reorder(ids))}
           onToggle={(id, enabled) => void act(() => tacticsApi.toggle(id, enabled))}
           onDelete={(id) => void act(() => tacticsApi.remove(id)).then((r) => { if (r) patch({ tactic: null }); })} />
         {target ? (
@@ -164,7 +171,8 @@ export function TacticsTab() {
             onClone={() => { if (target.kind === "preset") void act(() => tacticsApi.clonePreset(target.preset.id)).then((r) => { if (r) { setNotice({ id: r.id, node: <Notice role="status">已另存为我的战法，可以改了。</Notice> }); patch({ tactic: r.id, preset: null, lib: "mine" }); } }); }}
             onToggle={(enabled) => { if (target.kind === "mine") void act(() => tacticsApi.toggle(target.tactic.id, enabled)); }}
             onHistory={() => void toggleHistory()}
-            onPanelUpdate={() => void act(() => tacticsApi.panelUpdate())} />
+            panelRefused={panelRefused}
+            onPanelUpdate={() => void act(() => tacticsApi.panelUpdate()).then((r) => setPanelRefused(r?.refused ?? null))} />
         ) : (
           <div className="panel p-6">
             <p className="text-body text-2">{tab === "mine" ? "左边还没有自己的战法。" : "预设没读到。"}</p>
