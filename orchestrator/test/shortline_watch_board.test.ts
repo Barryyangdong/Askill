@@ -294,7 +294,7 @@ test("取不到：旧数据留着并标原因；从没取到过就只写原因�
   let broken = false;
   const w = world({ em_market_breadth: () => { if (broken) throw new Error("RuntimeError: 东财涨跌分布超时"); return breadthEnv(); }, cn_shortline_board_ladder: { status: "failed", errors: [{ source: "eastmoney", error: "connection reset" }] } });
   try {
-    const step = async (hms: string) => { const v = await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, w.deps(sh(hms))); await settleWatchBoard(ctx); return shortlineWatchBoard(ctx, false, signal, w.deps(sh(hms))); };
+    const step = async (hms: string) => { await shortlineWatchBoardAct(ctx, { action: "poll" }, signal, w.deps(sh(hms))); await settleWatchBoard(ctx); return shortlineWatchBoard(ctx, false, signal, w.deps(sh(hms))); };
     const a = await step("10:00:00");
     assert.ok(a.breadth.data && !a.breadth.stale);
     assert.deepEqual([a.themes.data, a.themes.stale], [null, false]);

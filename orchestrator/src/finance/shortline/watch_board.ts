@@ -226,7 +226,7 @@ export function themeColumns(levels: readonly LadderLevelIn[], prevTags: Readonl
       for (const tag of prevTags.get(f.code) ?? []) { const g = groups.get(tag); if (g) g.limit_down = (g.limit_down ?? 0) + 1; }
     }
   }
-  const first = (g: ThemeColumn) => g.stocks.reduce((m, s) => (sealKey(s.first_seal) < m ? sealKey(s.first_seal) : m), "999999");
+  const first = (g: ThemeColumn) => g.stocks.map((s) => sealKey(s.first_seal)).sort()[0] ?? "999999";
   for (const g of groups.values()) g.stocks.sort((a, b) => sealKey(a.first_seal).localeCompare(sealKey(b.first_seal)) || b.boards - a.boards || a.code.localeCompare(b.code));
   return [...groups.values()]
     .sort((a, b) => b.limit_up - a.limit_up || b.highest - a.highest || first(a).localeCompare(first(b)) || a.tag.localeCompare(b.tag))
