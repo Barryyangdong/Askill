@@ -9,7 +9,7 @@ import { VisibleStandings, type VisibleDay } from "./PlayerVisibleStandings";
 
 interface Connection {id:string;name:string|null;userId:string|null;lastDate:string|null;message:string;paused:number;lastRun?:string}
 export interface SyncStatus {busy:boolean;message:string;contests:{id:string;name:string|null;userId:string|null;lastDate:string|null;message:string;paused:number}[]}
-interface Status {busy:boolean;message:string;contests:Connection[];visibleDays?:VisibleDay[];time:string;windows:boolean;attempt?:string;connectionError?:string|null}
+interface Status {busy:boolean;message:string;contests:Connection[];visibleDays?:VisibleDay[];time:string;scheduler:boolean;attempt?:string;connectionError?:string|null}
 const contestUrl=(id:string)=>"https://www.tgb.cn/spmatch/matchAll?tid="+encodeURIComponent(id);
 /** compact：旧版页面里折叠成「数据管理」；flat：放在数据抽屉里，直接展开、不加标题和外框 */
 export function PlayerSync({onChanged,membership=null,compact=false,flat=false,onStatus,poke=0}:{onChanged:()=>void;membership?:PlayerMembership|null;compact?:boolean;flat?:boolean;
@@ -113,11 +113,11 @@ export function PlayerSync({onChanged,membership=null,compact=false,flat=false,o
         <span className="text-muted-foreground">按官网当前可选日期逐日读取，已有快照自动跳过。</span>
       </form>}
     </div>)}
-    {state?.windows&&(state.time||state.contests.some(c=>c.userId&&!c.paused))&&<div className="space-y-2 border-t border-line pt-3">
+    {state?.scheduler&&(state.time||state.contests.some(c=>c.userId&&!c.paused))&&<div className="space-y-2 border-t border-line pt-3">
       <div className="flex flex-wrap items-center gap-2 text-sm"><label>盘后自动同步 <input className={playerControl} type="time" value={time} onChange={e=>setTime(e.target.value)}/></label>
       <button className={playerControl} disabled={disabled||!time} onClick={()=>void act({action:"schedule",time})}>{state.time?"更新时间":"启用定时"}</button>
       {state.time&&<button className={playerControl} disabled={disabled} onClick={()=>void act({action:"schedule",time:""})}>关闭定时</button>}</div>
-      <p className="text-xs text-muted-foreground">{state.time?"已启用，每周一至五 "+state.time+"（本机时间）。":"定时未启用。"}电脑开机且 Windows 用户已登录时，可关闭工作台，由系统同步已连接比赛。</p>
+      <p className="text-xs text-muted-foreground">{state.time?"已启用，每周一至五 "+state.time+"（本机时间）。":"定时未启用。"}电脑开机并已登录时，工作台关着也会按时同步已连接的比赛；到点时电脑在睡眠，唤醒后补一次。</p>
     </div>}
   </div>;
   const standings=state?.visibleDays?.map((day,i)=><VisibleStandings key={day.matchId+day.day} day={day} initiallyOpen={!compact&&!flat&&i===0}/>);
