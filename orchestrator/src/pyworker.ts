@@ -1,0 +1,451 @@
+/**
+ * 常驻 Python 进程池(NDJSON 协议)。
+ *
+ * 为什么:页面与后台循环取数频繁,一次一进程时每次都要冷启动解释器、重新 import 依赖库
+ * (CPU 0.1–1 秒),持续采集一天上万次。池里常驻 2–4 个进程,依次处理请求。
+ *
+ * 协议(与 `.agents/skills/data-access/scripts/fetch_endpoint.py --serve` 对应,一行一个 JSON):
+ *   进程启动后先写 `{"ready": true, "protocol": 1, "pid": …}`;
+ *   请求 `{"id": n, …调用方字段, "env": {变化的环境变量}}`;应答 `{"id": n, "exit_code", "envelope", "stderr", "error"?}`。
+ *   stdin 关闭即退出 —— 本进程退出或被杀时管道随之关闭,子进程不会成为孤儿。
+ *
+ * 行为约定:
+ * - 每个子进程同一时刻只处理一个请求;请求排队(有上限,满了直接拒绝,不无限堆积)。
+ * - 每个请求有超时;调用方可用 AbortSignal 取消。正在执行的请求被超时 / 取消时,
+ *   只能杀掉那个子进程(解释器里的调用无法从外部打断),之后按需重启。
+ * - 子进程崩溃、启动失败:连续失败按指数退避再试;退避期间若一个可用进程都没有,
+ *   排队与新来的请求立即以 `unavailable` 失败 —— 调用方据此退回一次一进程的老路径。
+ * - 子进程处理满一定请求数或空闲一段时间后自行退役,控制内存、不占资源。
+ * - 子进程的 stderr 按行转给日志(先过调用方提供的脱敏函数、截断、限速)。
+ * - 池在空闲时不阻止本进程退出;本进程退出时同步杀掉所有子进程。
+ *
+ * 本文件是 Core:不含任何垂类概念,协议里的业务字段由调用方组装。
+ */
+import { spawn, type ChildProcess } from "node:child_process";
+
+export type PyWorkerErrorCode = "unavailable" | "queue_full" | "timeout" | "cancelled" | "crashed" | "overflow" | "protocol" | "closed";
+
+export class PyWorkerError extends Error {
+  readonly code: PyWorkerErrorCode;
+  constructor(code: PyWorkerErrorCode, message: string) {
+    super(message);
+    this.name = "PyWorkerError";
+    this.code = code;
+  }
+}
+
+export interface PyWorkerReply {
+  exit_code: number | null;
+  envelope: unknown;
+  stderr: string;
+  error?: string;
+  /** 处理这次请求的子进程 pid(诊断与测试用) */
+  pid: number;
+}
+
+export interface PyWorkerPoolOptions {
+  command: string;
+  args: string[];
+  cwd: string;
+  /** 子进程启动时的环境(每次启动时取一次) */
+  env: () => Record<string, string>;
+  /** 最多几个子进程,默认 3 */
+  size?: number;
+  /** 排队上限,默认 64 */
+  maxQueue?: number;
+  /** 等 ready 行的时限,默认 20 秒 */
+  startTimeoutMs?: number;
+  /** 每个子进程处理多少个请求后退役,默认 500 */
+  maxRequestsPerWorker?: number;
+  /** 空闲多久退役,默认 5 分钟 */
+  idleMs?: number;
+  /** 单行应答上限,默认 64 MB */
+  maxLineBytes?: number;
+  /** 连续失败的退避:首次等待与上限,默认 1 秒 / 60 秒 */
+  backoffBaseMs?: number;
+  backoffMaxMs?: number;
+  /** 被杀子进程从 SIGTERM 到 SIGKILL 的宽限,默认 2 秒 */
+  killGraceMs?: number;
+  log?: (line: string) => void;
+  /** 写日志前的脱敏 */
+  redact?: (text: string) => string;
+}
+
+export interface PyWorkerCallOptions {
+  timeoutMs: number;
+  signal?: AbortSignal;
+  /** 本次请求希望子进程看到的完整环境;只把与子进程启动时不同的项发过去(null = 本次取消该变量) */
+  env?: Record<string, string>;
+}
+
+export interface PyWorkerStats {
+  workers: number;
+  busy: number;
+  queued: number;
+  spawned: number;
+  served: number;
+  crashes: number;
+  startFailures: number;
+  unavailableUntil: number;
+}
+
+interface Job {
+  id: number;
+  request: Record<string, unknown>;
+  env?: Record<string, string>;
+  resolve: (r: PyWorkerReply) => void;
+  reject: (e: Error) => void;
+  timer: NodeJS.Timeout;
+  signal?: AbortSignal;
+  onAbort?: () => void;
+  settled: boolean;
+  worker?: Worker;
+}
+
+type WorkerState = "starting" | "idle" | "busy" | "retiring" | "dead";
+
+interface Worker {
+  child: ChildProcess;
+  pid: number;
+  state: WorkerState;
+  spawnEnv: Record<string, string>;
+  served: number;
+  job: Job | null;
+  /** 被我们主动停掉的原因;非空时退出不算崩溃 */
+  stopping: PyWorkerErrorCode | "retire" | null;
+  /** 被停掉时是否还没握手(握手前被停 = 启动失败) */
+  stoppedWhileStarting: boolean;
+  buf: Buffer[];
+  bufLen: number;
+  errLine: string;
+  logBudget: number;
+  logWindowStart: number;
+  startTimer: NodeJS.Timeout | null;
+  idleTimer: NodeJS.Timeout | null;
+  killTimer: NodeJS.Timeout | null;
+}
+
+const LIVE = new Set<ChildProcess>();
+let exitHookInstalled = false;
+function installExitHook(): void {
+  if (exitHookInstalled) return;
+  exitHookInstalled = true;
+  process.once("exit", () => { for (const c of LIVE) { try { c.kill("SIGKILL"); } catch { /* 已退出 */ } } });
+}
+
+const LOG_LINES_PER_MIN = 30;
+const LOG_LINE_MAX = 300;
+
+export class PyWorkerPool {
+  readonly #o: Required<Omit<PyWorkerPoolOptions, "log" | "redact">> & Pick<PyWorkerPoolOptions, "log" | "redact">;
+  readonly #workers = new Set<Worker>();
+  readonly #queue: Job[] = [];
+  #nextId = 1;
+  #failures = 0;
+  #retryAt = 0;
+  #retryTimer: NodeJS.Timeout | null = null;
+  #closed = false;
+  #stats = { spawned: 0, served: 0, crashes: 0, startFailures: 0 };
+
+  constructor(opts: PyWorkerPoolOptions) {
+    this.#o = {
+      size: 3, maxQueue: 64, startTimeoutMs: 20_000, maxRequestsPerWorker: 500, idleMs: 300_000,
+      maxLineBytes: 64 * 1024 * 1024, backoffBaseMs: 1_000, backoffMaxMs: 60_000, killGraceMs: 2_000,
+      ...opts,
+    };
+    installExitHook();
+  }
+
+  get stats(): PyWorkerStats {
+    let busy = 0;
+    for (const w of this.#workers) if (w.state === "busy") busy++;
+    return { workers: this.#workers.size, busy, queued: this.#queue.length, ...this.#stats, unavailableUntil: this.#availableNow() ? 0 : this.#retryAt };
+  }
+
+  /** 发一个请求。失败一律抛 PyWorkerError;`unavailable` 表示池现在起不来,调用方应走备用路径。 */
+  call(request: Record<string, unknown>, opts: PyWorkerCallOptions): Promise<PyWorkerReply> {
+    if (this.#closed) return Promise.reject(new PyWorkerError("closed", "进程池已关闭"));
+    if (opts.signal?.aborted) return Promise.reject(new PyWorkerError("cancelled", "已取消"));
+    if (!this.#availableNow()) return Promise.reject(new PyWorkerError("unavailable", "常驻进程暂时起不来"));
+    if (this.#queue.length >= this.#o.maxQueue) return Promise.reject(new PyWorkerError("queue_full", `排队已满(${this.#o.maxQueue})`));
+    return new Promise<PyWorkerReply>((resolve, reject) => {
+      const job: Job = { id: this.#nextId++, request, env: opts.env, resolve, reject, settled: false, signal: opts.signal,
+        timer: setTimeout(() => this.#fail(job, new PyWorkerError("timeout", `超时(${Math.round(opts.timeoutMs / 1000)} 秒)`)), Math.max(1, opts.timeoutMs)) };
+      if (opts.signal) {
+        job.onAbort = () => this.#fail(job, new PyWorkerError("cancelled", "已取消"));
+        opts.signal.addEventListener("abort", job.onAbort, { once: true });
+      }
+      this.#queue.push(job);
+      this.#dispatch();
+    });
+  }
+
+  /** 关闭:拒绝排队请求,关掉子进程的 stdin 让它们自行退出,宽限后强杀。 */
+  async close(): Promise<void> {
+    this.#closed = true;
+    if (this.#retryTimer) { clearTimeout(this.#retryTimer); this.#retryTimer = null; }
+    for (const job of this.#queue.splice(0)) this.#settle(job, new PyWorkerError("closed", "进程池已关闭"));
+    const exits = [...this.#workers].map(w => new Promise<void>(resolve => {
+      if (w.state === "dead") return resolve();
+      w.child.once("close", () => resolve());
+      if (w.job) this.#settle(w.job, new PyWorkerError("closed", "进程池已关闭"));
+      this.#stop(w, "closed");
+    }));
+    await Promise.all(exits);
+  }
+
+  // ---------------- 内部 ----------------
+
+  /** 没有可用子进程而且还在退避期内 = 不可用 */
+  #availableNow(): boolean {
+    if (Date.now() >= this.#retryAt) return true;
+    for (const w of this.#workers) if (w.state === "idle" || w.state === "busy" || w.state === "starting") return true;
+    return false;
+  }
+
+  #dispatch(): void {
+    if (this.#closed) return;
+    while (this.#queue.length) {
+      const idle = [...this.#workers].find(w => w.state === "idle");
+      if (!idle) break;
+      this.#run(idle, this.#queue.shift()!);
+    }
+    if (!this.#queue.length) return;
+    const live = [...this.#workers].filter(w => w.state !== "dead" && w.state !== "retiring");
+    const starting = live.filter(w => w.state === "starting").length;
+    // 需要的新进程数 = 还没被正在启动的进程认领的排队请求,且总数不超过 size
+    const want = Math.min(this.#queue.length - starting, this.#o.size - live.length);
+    if (want <= 0) return;
+    if (Date.now() < this.#retryAt) {
+      if (!live.length) {
+        for (const job of this.#queue.splice(0)) this.#settle(job, new PyWorkerError("unavailable", "常驻进程暂时起不来"));
+      } else this.#scheduleRetry();
+      return;
+    }
+    for (let i = 0; i < want; i++) this.#spawn();
+  }
+
+  #scheduleRetry(): void {
+    if (this.#retryTimer || this.#closed) return;
+    this.#retryTimer = setTimeout(() => { this.#retryTimer = null; this.#dispatch(); }, Math.max(0, this.#retryAt - Date.now()));
+    this.#retryTimer.unref();
+  }
+
+  #spawn(): void {
+    const spawnEnv = this.#o.env();
+    let child: ChildProcess;
+    try {
+      child = spawn(this.#o.command, this.#o.args, { cwd: this.#o.cwd, env: spawnEnv, stdio: ["pipe", "pipe", "pipe"] });
+    } catch (e) {
+      this.#startFailed(`起不来:${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+    this.#stats.spawned++;
+    const w: Worker = { child, pid: child.pid ?? -1, state: "starting", spawnEnv, served: 0, job: null, stopping: null, stoppedWhileStarting: false,
+      buf: [], bufLen: 0, errLine: "", logBudget: LOG_LINES_PER_MIN, logWindowStart: Date.now(), startTimer: null, idleTimer: null, killTimer: null };
+    this.#workers.add(w);
+    LIVE.add(child);
+    w.startTimer = setTimeout(() => { this.#log(w, "启动超时"); this.#stop(w, "timeout"); }, this.#o.startTimeoutMs);
+    child.stdin?.on("error", () => undefined);   // EPIPE:子进程已退,交给 close 处理
+    child.stdout?.on("data", (c: Buffer) => this.#onStdout(w, c));
+    child.stderr?.on("data", (c: Buffer) => this.#onStderr(w, c));
+    child.on("error", (e) => {
+      this.#log(w, `进程错误:${e.message}`);
+      // 起不来(ENOENT / EACCES)时不一定还有 close 事件:没有 pid 就当它已经退出
+      if (child.pid === undefined) this.#onClose(w, null, null);
+    });
+    child.on("close", (code, sig) => this.#onClose(w, code, sig));
+    this.#setRef(w, true);
+  }
+
+  /** 忙时保持本进程存活;空闲时不阻止本进程退出 */
+  #setRef(w: Worker, on: boolean): void {
+    const handles = [w.child, w.child.stdin, w.child.stdout, w.child.stderr] as unknown as ({ ref?: () => void; unref?: () => void } | null)[];
+    for (const h of handles) { try { if (on) h?.ref?.(); else h?.unref?.(); } catch { /* 已关闭 */ } }
+  }
+
+  #onStdout(w: Worker, chunk: Buffer): void {
+    let start = 0;
+    for (;;) {
+      const nl = chunk.indexOf(10, start);
+      if (nl < 0) break;
+      const part = chunk.subarray(start, nl);
+      const line = w.bufLen ? Buffer.concat([...w.buf, part]).toString("utf8") : part.toString("utf8");
+      w.buf = []; w.bufLen = 0;
+      start = nl + 1;
+      this.#onLine(w, line);
+      if (w.state === "dead" || w.stopping) return;
+    }
+    if (start < chunk.length) {
+      const rest = chunk.subarray(start);
+      w.bufLen += rest.length;
+      if (w.bufLen > this.#o.maxLineBytes) {
+        w.buf = []; w.bufLen = 0;
+        if (w.job) this.#settle(w.job, new PyWorkerError("overflow", `应答超过 ${Math.round(this.#o.maxLineBytes / 1024 / 1024)} MB`));
+        this.#stop(w, "overflow");
+        return;
+      }
+      w.buf.push(Buffer.from(rest));
+    }
+  }
+
+  #onLine(w: Worker, line: string): void {
+    if (!line.trim()) return;
+    let msg: Record<string, unknown>;
+    try { msg = JSON.parse(line) as Record<string, unknown>; }
+    catch { return this.#protocolError(w, "应答不是 JSON"); }
+    if (w.state === "starting") {
+      if (msg.ready !== true || msg.protocol !== 1) return this.#protocolError(w, "握手不对");
+      if (w.startTimer) { clearTimeout(w.startTimer); w.startTimer = null; }
+      w.state = "idle";
+      this.#failures = 0;
+      this.#retryAt = 0;
+      this.#idle(w);
+      return;
+    }
+    const job = w.job;
+    if (!job || msg.id !== job.id) return this.#protocolError(w, "应答编号对不上");
+    w.job = null;
+    w.served++;
+    this.#stats.served++;
+    this.#failures = 0;
+    const exit = msg.exit_code;
+    this.#settle(job, null, {
+      exit_code: typeof exit === "number" ? exit : null,
+      envelope: msg.envelope ?? null,
+      stderr: typeof msg.stderr === "string" ? msg.stderr : "",
+      ...(typeof msg.error === "string" ? { error: msg.error } : {}),
+      pid: w.pid,
+    });
+    if (w.served >= this.#o.maxRequestsPerWorker) this.#stop(w, "retire");
+    else this.#idle(w);
+  }
+
+  #protocolError(w: Worker, why: string): void {
+    this.#log(w, `协议错误:${why}`);
+    if (w.job) this.#settle(w.job, new PyWorkerError("protocol", `常驻进程${why}`));
+    this.#stop(w, "protocol");
+  }
+
+  #idle(w: Worker): void {
+    w.state = "idle";
+    this.#setRef(w, false);
+    if (w.idleTimer) clearTimeout(w.idleTimer);
+    w.idleTimer = setTimeout(() => { if (w.state === "idle") this.#stop(w, "retire"); }, this.#o.idleMs);
+    w.idleTimer.unref();
+    this.#dispatch();
+  }
+
+  #run(w: Worker, job: Job): void {
+    if (w.idleTimer) { clearTimeout(w.idleTimer); w.idleTimer = null; }
+    w.state = "busy";
+    w.job = job;
+    job.worker = w;
+    this.#setRef(w, true);
+    const env = envDelta(w.spawnEnv, job.env);
+    const line = JSON.stringify({ ...job.request, id: job.id, ...(env ? { env } : {}) }) + "\n";
+    w.child.stdin?.write(line);
+  }
+
+  /** 超时 / 取消:还在排队就移出队列;正在跑就杀掉那个子进程 */
+  #fail(job: Job, err: PyWorkerError): void {
+    if (job.settled) return;
+    const i = this.#queue.indexOf(job);
+    if (i >= 0) this.#queue.splice(i, 1);
+    const w = job.worker;
+    this.#settle(job, err);
+    if (w && w.job === job) { w.job = null; this.#stop(w, err.code); }
+  }
+
+  #settle(job: Job, err: Error | null, reply?: PyWorkerReply): void {
+    if (job.settled) return;
+    job.settled = true;
+    clearTimeout(job.timer);
+    if (job.onAbort) job.signal?.removeEventListener("abort", job.onAbort);
+    if (err) job.reject(err); else job.resolve(reply!);
+  }
+
+  /** 主动停一个子进程:退役 = 关 stdin 让它自己退;其余 = SIGTERM,宽限后 SIGKILL */
+  #stop(w: Worker, why: PyWorkerErrorCode | "retire"): void {
+    if (w.state === "dead" || w.stopping) return;
+    w.stopping = why;
+    w.stoppedWhileStarting = w.state === "starting";
+    w.state = "retiring";
+    if (w.startTimer) { clearTimeout(w.startTimer); w.startTimer = null; }
+    if (w.idleTimer) { clearTimeout(w.idleTimer); w.idleTimer = null; }
+    try { w.child.stdin?.end(); } catch { /* 已关闭 */ }
+    if (why !== "retire" && why !== "closed") { try { w.child.kill("SIGTERM"); } catch { /* 已退出 */ } }
+    w.killTimer = setTimeout(() => { try { w.child.kill("SIGKILL"); } catch { /* 已退出 */ } }, this.#o.killGraceMs);
+    w.killTimer.unref();
+    // 关闭时保持引用,等子进程真正退出(close() 的 Promise 才能兑现);其余情况不阻止本进程退出
+    this.#setRef(w, why === "closed");
+    // 计划内的停止(退役 / 超时 / 取消)腾出名额,排队的请求可以立刻起新进程;
+    // 出错的停止等进程真正退出、记过失败(决定要不要退避)之后再说
+    if (!w.stoppedWhileStarting && (why === "retire" || why === "timeout" || why === "cancelled")) this.#dispatch();
+  }
+
+  #onClose(w: Worker, code: number | null, sig: NodeJS.Signals | null): void {
+    if (w.state === "dead") return;
+    const wasStarting = w.state === "starting" || w.stoppedWhileStarting;
+    w.state = "dead";
+    this.#workers.delete(w);
+    LIVE.delete(w.child);
+    for (const t of [w.startTimer, w.idleTimer, w.killTimer]) if (t) clearTimeout(t);
+    if (w.errLine) { this.#log(w, w.errLine); w.errLine = ""; }
+    const planned = w.stopping;
+    if (w.job) {
+      this.#settle(w.job, new PyWorkerError("crashed", `常驻进程意外退出(退出码 ${code ?? sig})`));
+      w.job = null;
+    }
+    if (planned === "closed" || (!wasStarting && (planned === "retire" || planned === "timeout" || planned === "cancelled"))) {
+      // 计划内:不算失败
+    } else if (wasStarting) {
+      this.#startFailed(`启动失败(退出码 ${code ?? sig})`);
+      return;
+    } else {
+      this.#stats.crashes++;
+      this.#bumpFailure();
+      this.#log(w, `意外退出(退出码 ${code ?? sig})`);
+    }
+    this.#dispatch();
+  }
+
+  #startFailed(why: string): void {
+    this.#stats.startFailures++;
+    this.#bumpFailure();
+    this.#o.log?.(`[pyworker] ${why}`);
+    this.#dispatch();
+  }
+
+  #bumpFailure(): void {
+    this.#failures++;
+    const wait = Math.min(this.#o.backoffMaxMs, this.#o.backoffBaseMs * 2 ** (this.#failures - 1));
+    this.#retryAt = Date.now() + wait;
+  }
+
+  #onStderr(w: Worker, chunk: Buffer): void {
+    const text = w.errLine + chunk.toString("utf8");
+    const lines = text.split("\n");
+    w.errLine = (lines.pop() ?? "").slice(-LOG_LINE_MAX * 4);
+    for (const l of lines) if (l.trim()) this.#log(w, l);
+  }
+
+  #log(w: Worker, line: string): void {
+    if (!this.#o.log) return;
+    const now = Date.now();
+    if (now - w.logWindowStart > 60_000) { w.logWindowStart = now; w.logBudget = LOG_LINES_PER_MIN; }
+    if (w.logBudget <= 0) return;
+    if (--w.logBudget === 0) { this.#o.log(`[pyworker ${w.pid}] 日志过多,本分钟其余行省略`); return; }
+    const clean = (this.#o.redact ?? ((s: string) => s))(line).slice(0, LOG_LINE_MAX);
+    this.#o.log(`[pyworker ${w.pid}] ${clean}`);
+  }
+}
+
+/** 本次请求的环境相对子进程启动时的差异:新增 / 改变的给值,删除的给 null。没有差异返回 undefined。 */
+export function envDelta(base: Record<string, string>, want?: Record<string, string>): Record<string, string | null> | undefined {
+  if (!want) return undefined;
+  const out: Record<string, string | null> = {};
+  for (const [k, v] of Object.entries(want)) if (base[k] !== v) out[k] = v;
+  for (const k of Object.keys(base)) if (!(k in want)) out[k] = null;
+  return Object.keys(out).length ? out : undefined;
+}

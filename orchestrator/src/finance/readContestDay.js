@@ -185,7 +185,9 @@ export async function readContestDay(scope) {
     const advertised=Number(document.body.innerText.match(/参赛人数[：:]\s*([\d,]+)/)?.[1]?.replaceAll(',',''));
     const rankComplete=records.length===advertised && ranks.length===records.length && validContestRanks(ranks);
     const result={schemaVersion:1,...(visibleOnly?{access:'visible'}:{}),sourceUserId:scope.userId,sourceMatchSeq:scope.seq,matchId:scope.matchId,matchName:scope.matchName,
-      divisionId:'all',divisionName:'全部选手',date,rankComplete,players:records};
+      divisionId:'all',divisionName:'全部选手',date,rankComplete,
+      // 官网页首的参赛人数作为当天应报人数，看板上「有效报单 / 应报」才有分母
+      ...(Number.isSafeInteger(advertised) && advertised>=records.length ? {expected:advertised} : {}),players:records};
     if (scope.date) { controls.remove(); return result; }
     const blob=new Blob([JSON.stringify(result)],{type:'application/json'});
     const download=document.createElement('a');download.href=URL.createObjectURL(blob);

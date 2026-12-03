@@ -131,3 +131,37 @@ test("预览隔离、提交幂等、修订回看、关注持久化与跨日历�
   assert.throws(()=>readPlayerAnalysis(ctx,q),/核验已过期/);
   assert.deepEqual(readPlayerAnalysis(ctx,{}).matches,[]);
 });
+
+test("长赛程只解析最近 61 个交易日做统计，选手时间轴仍给整场；榜单披露计入有效报单",async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"player-window-"));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const ctx={repoRoot:root,dataRoot:root,python:"python",node:process.execPath};
+  await bindPlayerProfile(ctx,"101",new AbortController().signal,async()=>({userId:"101",checkedAt:"",matches:[{matchId:"m",name:"赛事"}]}));
+  const dates:string[]=[];
+  for(const d=new Date("2025-01-02T00:00:00Z");dates.length<70;d.setUTCDate(d.getUTCDate()+1))if(![0,6].includes(d.getUTCDay()))dates.push(d.toISOString().slice(0,10));
+  dates.forEach((date,i)=>{
+    const players=[{id:"a",name:"甲",state:"published",rank:1,exposure:.5,dayReturn:.01,totalReturn:.01*(i+1),holdingsState:"complete",symbols:["600001"]},
+      {id:"b",name:"乙",state:"published",rank:2,exposure:0,dayReturn:-.01,totalReturn:-.01*(i+1),holdingsState:"empty",symbols:[]}];
+    const pre=writePlayerAnalysis(ctx,{action:"previewImport",data:{...sample,date,previousTradeDate:dates[i-1]??null,expected:2,players}});
+    assert.ok("previewId" in pre);
+    writePlayerAnalysis(ctx,{action:"commitImport",previewId:pre.previewId});
+  });
+  const scope={matchId:"m",divisionId:"all",date:dates.at(-1)!,expectedUserId:"101",groupSize:"1"};
+  const out=readPlayerAnalysis(ctx,scope);
+  assert.ok("analysis" in out&&out.analysis);
+  assert.equal(out.analysis.coverage.reported,0);
+  assert.equal(out.analysis.coverage.disclosed,2);
+  const a=out.analysis.players.find(p=>p.id==="a")!;
+  assert.equal(a.windowDays,20);
+  assert.equal(a.disclosedDays,20);
+  assert.equal(a.streak,61);
+  assert.equal(a.streakIsLowerBound,true);
+  const timeline=readPlayerAnalysis(ctx,{...scope,mode:"history",playerId:"a"});
+  assert.ok("history" in timeline);
+  assert.equal(timeline.history.length,70);
+  assert.equal(timeline.history[0].date,dates[0]);
+  assert.equal(Number((timeline.history.at(-1) as {totalReturn:number}).totalReturn.toFixed(4)),.7);
+  const stock=readPlayerAnalysis(ctx,{...scope,mode:"history",symbol:"600001"});
+  assert.ok("history" in stock);
+  assert.equal(stock.history.length,5);
+});

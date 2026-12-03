@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { pruneRawResponses, rawRetentionPolicy } from "../src/raw_retention.ts";
+import { pruneRawResponses, pruneRawRing, rawRetentionPolicy, rawRingPolicy } from "../src/raw_retention.ts";
 
 const DAY = 24 * 3600 * 1000;
 
@@ -76,4 +76,37 @@ test("不跟随符号链接、不碰研究运行目录、关闭时什么都不�
   assert.equal(fs.existsSync(victim), true);
   assert.equal(fs.existsSync(runRaw), true);
   assert.equal(fs.existsSync(old), false);
+});
+
+test("环形保留:配置默认 1000、可关;只留最新 N 个未引用文件,快照引用的不算名额、一律保留", async () => {
+  assert.deepEqual(rawRingPolicy({}), { keep: 1000, every: 200 });
+  assert.equal(rawRingPolicy({ VRA_RAW_RING: "0" }).keep, 0);
+  assert.equal(rawRingPolicy({ VRA_RAW_RETENTION: "off" }).keep, 0);
+  assert.deepEqual(rawRingPolicy({ VRA_RAW_RING: "3" }), { keep: 3, every: 1 });
+  const { root, put } = setup();
+  const files = [5, 4, 3, 2, 1].map((age, i) => put(`f${i}.json`, age / 1000, 10));   // f0 最旧 … f4 最新
+  const referenced = put("ref.json", 9);
+  fs.writeFileSync(path.join(root, "snapshots", "ep-1.json"), JSON.stringify({ schema: 1, payload: { out_dir: "mcp/default",
+    envelope: { evidence: [{ raw_ref: "raw/ref.json" }] } } }));
+  const other = path.join(root, "mcp", "other", "raw");
+  fs.mkdirSync(other, { recursive: true });
+  const untouched = put("o.json", 9, 10, other);
+  const r = await pruneRawRing(root, "default", 2);
+  assert.equal(r.removed, 3);
+  assert.equal(r.protected, 1);
+  assert.deepEqual(files.map(f => fs.existsSync(f)), [false, false, false, true, true]);
+  assert.equal(fs.existsSync(referenced), true);
+  assert.equal(fs.existsSync(untouched), true, "只动指定会话");
+  // 快照换了引用(原子替换,缓存按修改时间 / 大小 / inode 失效):原来被保护的文件变成普通文件
+  const tmp = path.join(root, "snapshots", "ep-1.json.tmp");
+  fs.writeFileSync(tmp, JSON.stringify({ schema: 1, payload: { out_dir: "mcp/default", envelope: { evidence: [{ raw_ref: "raw/f4.json" }] } } }));
+  fs.renameSync(tmp, path.join(root, "snapshots", "ep-1.json"));
+  const r2 = await pruneRawRing(root, "default", 1);
+  assert.equal(fs.existsSync(referenced), false, "不再被引用且最旧 → 删除");
+  assert.equal(fs.existsSync(files[4]!), true, "现在被引用");
+  assert.equal(fs.existsSync(files[3]!), true, "未引用里最新的一个");
+  assert.equal(r2.protected, 1);
+  // 非法会话名 / 关闭:什么都不做
+  assert.equal((await pruneRawRing(root, "../x", 1)).scanned, 0);
+  assert.equal((await pruneRawRing(root, "default", 0)).scanned, 0);
 });

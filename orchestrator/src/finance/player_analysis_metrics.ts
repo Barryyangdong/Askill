@@ -122,7 +122,9 @@ function groupStat(ids: string[], day: DayIndex, prev?: DayIndex) {
     return prior && prior.state!=="withdrawn" && (disclosed(prior) || prior.screenshot?.exposure) && numeric(prior.exposure);
   });
   return {
-    ids, reportedIds: rows.filter(p=>p.state==="reported").map(p=>p.id), reported: rows.filter(p=>p.state==="reported").length, profit: ratio(returns, p => p.dayReturn! > 0),
+    ids, reportedIds: rows.filter(p=>p.state==="reported").map(p=>p.id), reported: rows.filter(p=>p.state==="reported").length,
+    // 当天有数据可用：主动报单 + 官网榜单披露。同步采集的数据只有后者，「主动报单」恒为 0，界面上看「有效报单」
+    disclosedIds: rows.filter(disclosed).map(p=>p.id), disclosed: rows.filter(disclosed).length, profit: ratio(returns, p => p.dayReturn! > 0),
     dayReturn: median(returns, "dayReturn"), exposure: median(exposures, "exposure"),
     rising: ratio(paired, p => p.exposure! > prev!.byId.get(p.id)!.exposure!),
     exposureBins: bins(exposures, ["空仓", "轻仓 (0,30%]", "中仓 (30%,70%]", "重仓 (70%,100%]", "超满仓"], p => {
@@ -168,7 +170,7 @@ function holdings(ids: string[], day: DayIndex, prev?: DayIndex, onlySymbol?: st
   return { stocks, get: (symbol: string) => stocks.get(symbol) ?? emptyHolding(denominator, comparable) };
 }
 function playerStat(row: PlayerRow, history: DayIndex[], followed: Set<string>) {
-  let peak = 0, drawdown = 0, rankDays = 0, topDays = 0, reportDays = 0, navDays = 0;
+  let peak = 0, drawdown = 0, rankDays = 0, topDays = 0, reportDays = 0, disclosedDays = 0, navDays = 0;
   const window = history.slice(0, 20);
   for (const d of [...window].reverse()) {
     const r = d.byId.get(row.id);
@@ -178,6 +180,7 @@ function playerStat(row: PlayerRow, history: DayIndex[], followed: Set<string>) 
       if (d.tenth.has(r.id)) topDays++;
     }
     if (!disclosed(r)) continue;
+    disclosedDays++;
     if (r.state==="reported") reportDays++;
     const nav = r.nav ?? (numeric(r.totalReturn) ? 1 + r.totalReturn : null);
     if (numeric(nav) && nav >= 0 && (peak > 0 || nav > 0)) {
@@ -200,7 +203,7 @@ function playerStat(row: PlayerRow, history: DayIndex[], followed: Set<string>) 
   const streakIsLowerBound = streak > 0 && !history[streak]?.top;
   return { ...row, followed: followed.has(row.id), migration, streak: now ? streak : null, streakIsLowerBound,
     holdingsComparable: Boolean(complete(row) && complete(history[1]?.byId.get(row.id))),
-    rankDays, topDays, reportDays, windowDays: window.length, drawdown: navDays === window.length ? drawdown : null,
+    rankDays, topDays, reportDays, disclosedDays, windowDays: window.length, drawdown: navDays === window.length ? drawdown : null,
     eligible: rankDays === 20 && reportDays === 20 && navDays === 20 };
 }
 export function analyzePlayers(days: PlayerDay[], options: PlayerOptions) {
@@ -230,7 +233,7 @@ export function analyzePlayers(days: PlayerDay[], options: PlayerOptions) {
   const groupReason = !rankDay ? "缺少分组日榜单" : !rankDay.day.rankComplete ? "分组日榜单覆盖不完整" :
     rankDay.size === 0 ? "可排名人数不足" : !rankDay.top || !rankDay.bottom ? "并列边界缺少官方顺序" : null;
   return { date: today.day.date, previousDate, rankBasis, rankDate: rankDay?.day.date ?? null, size: rankDay?.size ?? 0, groupReason,
-    coverage: { expected: today.day.expected ?? null, roster: active.length, reported: groups.all.reported,
+    coverage: { expected: today.day.expected ?? null, roster: active.length, reported: groups.all.reported, disclosed: groups.all.disclosed,
       published: active.filter(r=>r.state==="published").length,
       carried: active.filter(r => r.state === "leave" || r.state === "suspended").length,
       missing: active.filter(r => r.state === "missing").length, unknown: active.filter(r => r.state === "unknown").length,

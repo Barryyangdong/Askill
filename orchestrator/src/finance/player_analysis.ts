@@ -4,7 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ledgerList, safePath, ServiceError, type ServiceContext } from "../service.ts";
 import { registerView } from "../views.ts";
-import { comparePlayers, analyzePlayers, complete, playerHistory, stockHistory, type PlayerOptions } from "./player_analysis_metrics.ts";
+import { comparePlayers, analyzePlayers, complete, stockHistory, type PlayerOptions } from "./player_analysis_metrics.ts";
 import { invalid, normalizePlayerImport, type PlayerImport } from "./player_analysis_import.ts";
 import { recognizeScreenshot, reviewScreenshot } from "./player_screenshot.ts";
 
@@ -16,6 +16,7 @@ const previews = new Map<string, Preview>();
 const limitBytes = 8 * 1024 * 1024;
 // Cache one immutable analysis only; the grant and current watch/follow lists are read on every request.
 let recentAnalysis: {key:string; json:string} | undefined;
+let recentHistory: {key:string; days:PlayerImport[]} | undefined;
 
 function withStore<T>(ctx:ServiceContext, write:boolean, work:(db:DatabaseSync|null)=>T):T {
   // Ownership of snapshots created before enrollment checks cannot be inferred.
@@ -47,6 +48,8 @@ function withStore<T>(ctx:ServiceContext, write:boolean, work:(db:DatabaseSync|n
 }
 
 const freshnessMs = 10 * 60_000;
+/** 分析读取的最近交易日数：20 日窗口 + 前一日 + 连续领先的余量 */
+export const historyDays = 61;
 function membershipOf(db:DatabaseSync|null) {
   const row = db?.prepare("SELECT * FROM binding WHERE id=1").get();
   if (!row) return null;
@@ -151,14 +154,33 @@ export function readPlayerAnalysis(ctx:ServiceContext,q:Record<string,string>) {
     if (!q.mode && recentAnalysis?.key===cacheKey) {
       return {...context,analysis:JSON.parse(recentAnalysis.json) as ReturnType<typeof analyzePlayers>};
     }
-    const history:PlayerImport[]=[];
-    const snapshots=db.prepare(`SELECT s.payload FROM snapshots s JOIN (
-      SELECT tradeDate,MAX(revision) AS revision FROM snapshots WHERE matchId=? AND divisionId=? AND tradeDate<=?
-      AND importedAt<=? AND (tradeDate<>? OR revision=?) GROUP BY tradeDate
-    ) v ON s.tradeDate=v.tradeDate AND s.revision=v.revision
-    WHERE s.matchId=? AND s.divisionId=? ORDER BY s.tradeDate`);
-    for (const row of snapshots.iterate(q.matchId,q.divisionId,date,asOf,date,version.revision,q.matchId,q.divisionId)) {
-      history.push(JSON.parse(String(row.payload)) as PlayerImport);
+    // 每个交易日取截至 asOf 的最新版本；所选日期固定用所选版本
+    const pinned=`SELECT tradeDate,MAX(revision) AS revision FROM snapshots WHERE matchId=? AND divisionId=? AND tradeDate<=?
+      AND importedAt<=? AND (tradeDate<>? OR revision=?) GROUP BY tradeDate`;
+    const pin=[q.matchId,q.divisionId,date,asOf,date,version.revision];
+    if (q.mode==="history" && q.playerId) {
+      // 选手时间轴要整场，但只取这一人的一行：在 SQLite 里拆 JSON，不在 JS 里解析整场快照
+      const rows=db.prepare(`SELECT s.tradeDate AS date,p.value AS row FROM snapshots s JOIN (${pinned}) v
+        ON s.tradeDate=v.tradeDate AND s.revision=v.revision, json_each(s.payload,'$.players') p
+        WHERE s.matchId=? AND s.divisionId=? AND json_extract(p.value,'$.id')=? ORDER BY s.tradeDate`)
+        .all(...pin,q.matchId,q.divisionId,q.playerId);
+      return {...common,history:rows.map(r=>({date:String(r.date),...JSON.parse(String(r.row)) as PlayerImport["players"][number]}))};
+    }
+    // 统计只用到近 20 日窗口、前一日迁移和连续领先（超出窗口按下限标注），一整年的比赛也只解析最近 61 个交易日
+    // 点开股票详情、同期对比都要同一批快照：解析结果按版本缓存一份（快照只读，不会被统计函数改写）
+    const historyKey=JSON.stringify([ctx.dataRoot,q.matchId,q.divisionId,date,lastPublished,asOf,version.revision]);
+    let history:PlayerImport[];
+    if (recentHistory?.key===historyKey) history=recentHistory.days;
+    else {
+      history=[];
+      const snapshots=db.prepare(`SELECT s.payload FROM snapshots s JOIN (
+        SELECT * FROM (${pinned}) ORDER BY tradeDate DESC LIMIT ${historyDays}
+      ) v ON s.tradeDate=v.tradeDate AND s.revision=v.revision
+      WHERE s.matchId=? AND s.divisionId=? ORDER BY s.tradeDate`);
+      for (const row of snapshots.iterate(...pin,q.matchId,q.divisionId)) {
+        history.push(JSON.parse(String(row.payload)) as PlayerImport);
+      }
+      recentHistory={key:historyKey,days:history};
     }
     if (q.mode==="compare") {
       let ids:unknown;
@@ -168,7 +190,6 @@ export function readPlayerAnalysis(ctx:ServiceContext,q:Record<string,string>) {
       return {...common,comparison:comparePlayers(history,options,ids)};
     }
     if (q.mode==="history") {
-      if (q.playerId) return {...common,history:playerHistory(history,date,q.playerId)};
       if (q.symbol) return {...common,history:stockHistory(history,options,q.symbol)};
       invalid("请选择股票或选手");
     }
