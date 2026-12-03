@@ -169,7 +169,9 @@ function Stop-ProcessTree($Process, $Tree) {
 $previousPath = $env:Path
 try {
   $env:Path = (Split-Path -Parent $nodeExe) + [IO.Path]::PathSeparator + $previousPath
-  $api = Start-Process -FilePath $nodeExe -ArgumentList @("orchestrator\src\api.ts", "--port", "$apiPortChosen", "--host", "127.0.0.1") -WorkingDirectory $root -PassThru -NoNewWindow
+  # 后端守护进程:同时拉起本机 API(只处理页面请求)和后台进程(定时任务、持续监测),两者崩溃各自自动重启、互不牵连。
+  # 它的子孙进程都在 $apiTree 里,退出时整棵结束。本机 API 连续失败放弃时它才退出,下面据此关闭页面。
+  $api = Start-Process -FilePath $nodeExe -ArgumentList @("orchestrator\src\backend_supervisor.ts", "--port", "$apiPortChosen", "--host", "127.0.0.1") -WorkingDirectory $root -PassThru -NoNewWindow
   # UI 由 Vite 按 VRA_LAN 决定绑定；默认回环，API 的回环绑定不变。打包好的页面由 vite preview 提供，同样只听回环。
   $viteArgs = @("node_modules\vite\bin\vite.js")
   if ($Prebuilt) { $viteArgs += "preview" }
