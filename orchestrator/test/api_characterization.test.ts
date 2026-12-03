@@ -49,6 +49,19 @@ interface Case {
 
 const state: { reportId?: string } = {};
 
+/** 最小人物包:两道练习、一条方法(支持例 / 反例各一) */
+const MINI_PACK = {
+  id: "chartest", name: "特征测试包", summary: "测试用", version: "1",
+  quotes: [{ date: "2024-01-02", text: "本人原话", source: "测试", url: "https://example.com/a" }],
+  cases: ["2024-01-02", "2024-01-03"].map((date, i) => ({
+    id: `c${i + 1}`, date, nextDate: `2024-01-0${i + 3}`, prompt: "当天收盘,明天开不开新仓?",
+    market: { pct: 1, d5: 2, d20: 3 }, holdingCount: null, positionPct: null,
+    reveal: { action: i ? "no_open" : "open", summary: "次日做法", sources: ["测试"] },
+  })),
+  methods: [{ id: "m1", title: "方法", principle: "原则", trigger: "触发", limits: "限制", quoteDate: "2024-01-02",
+    support: { caseId: "c1", note: "支持" }, counter: { caseId: "c2", note: "反例" } }],
+};
+
 const json = { "content-type": "application/json" };
 const remote = { "x-askill-remote": "1" };
 
@@ -225,6 +238,52 @@ const CASES: Case[] = [
   { name: "mentors 其他接口仍是默认上限", method: "POST", path: "/mentors", body: { name: "x".repeat(300_000) } },
   { name: "mentors 不存在", method: "GET", path: "/mentors/nope" },
   { name: "mentors 未知方法", method: "PUT", path: "/mentors" },
+  // ---- 人物接口逐条(用一份最小人物包;今日盘面 / 研判 / 问答要取数或调 AI,由 mentor_* 单测覆盖)----
+  { name: "mentors 导入最小包", method: "POST", path: "/mentors/import-pack", body: MINI_PACK },
+  { name: "mentors 重复导入同一包", method: "POST", path: "/mentors/import-pack", body: MINI_PACK },
+  { name: "mentors 导入保留编号", method: "POST", path: "/mentors/import-pack", body: { ...MINI_PACK, id: "board" } },
+  { name: "mentors 导入多余字段", method: "POST", path: "/mentors/import-pack", body: { ...MINI_PACK, extra: 1 } },
+  { name: "mentors 导入非 POST", method: "GET", path: "/mentors/import-pack" },
+  { name: "mentors 看板无日期", method: "GET", path: "/mentors/board", statusOnly: true },
+  { name: "mentors POST 看板", method: "POST", path: "/mentors/board", body: {} },
+  { name: "mentors 看板三段", method: "GET", path: "/mentors/board/a/b" },
+  { name: "mentors 编号无效", method: "GET", path: "/mentors/Bad_ID" },
+  { name: "mentors 路径过长", method: "GET", path: "/mentors/chartest/a/b" },
+  { name: "mentors 档案", method: "GET", path: "/mentors/chartest" },
+  { name: "mentors 档案 POST 无案例", method: "POST", path: "/mentors/chartest", body: {} },
+  { name: "mentors 手记", method: "GET", path: "/mentors/chartest/journal" },
+  { name: "mentors 手记写无效", method: "POST", path: "/mentors/chartest/journal", body: {} },
+  { name: "mentors 手记其他方法", method: "DELETE", path: "/mentors/chartest/journal" },
+  { name: "mentors 人格", method: "GET", path: "/mentors/chartest/persona" },
+  { name: "mentors 台账", method: "GET", path: "/mentors/chartest/ledger" },
+  { name: "mentors 实盘", method: "GET", path: "/mentors/chartest/deeds" },
+  { name: "mentors 实盘月份", method: "GET", path: "/mentors/chartest/deeds/2024-01" },
+  { name: "mentors 实盘图片", method: "GET", path: "/mentors/chartest/deeds/image/x.png" },
+  { name: "mentors 实盘四段非图片", method: "GET", path: "/mentors/chartest/deeds/a/b" },
+  { name: "mentors 实盘五段", method: "GET", path: "/mentors/chartest/deeds/a/b/c" },
+  { name: "mentors 实盘只读", method: "POST", path: "/mentors/chartest/deeds", body: {} },
+  { name: "mentors 盘中观察复核无效", method: "POST", path: "/mentors/chartest/review-observations", body: {} },
+  { name: "mentors 观察项无效", method: "POST", path: "/mentors/chartest/view-watch", body: {} },
+  { name: "mentors 对话", method: "GET", path: "/mentors/chartest/dialogues" },
+  { name: "mentors 原始记录", method: "GET", path: "/mentors/chartest/records" },
+  { name: "mentors 资料", method: "GET", path: "/mentors/chartest/materials" },
+  { name: "mentors 资料导入无效", method: "POST", path: "/mentors/chartest/materials", body: {} },
+  { name: "mentors 资料其他方法", method: "DELETE", path: "/mentors/chartest/materials" },
+  { name: "mentors GET 未知动作", method: "GET", path: "/mentors/chartest/nope" },
+  { name: "mentors 计划缺日期", method: "POST", path: "/mentors/chartest/plan", body: {} },
+  { name: "mentors 复核缺日期", method: "POST", path: "/mentors/chartest/review", body: {} },
+  { name: "mentors 案例不存在", method: "POST", path: "/mentors/chartest/example", body: { caseId: "zz" } },
+  { name: "mentors 方法不存在", method: "POST", path: "/mentors/chartest/example", body: { caseId: "c1", methodId: "zz" } },
+  { name: "mentors 方法案例", method: "POST", path: "/mentors/chartest/example", body: { caseId: "c1", methodId: "m1" } },
+  { name: "mentors 未作答先修改", method: "POST", path: "/mentors/chartest/revise", body: { caseId: "c1", revision: "x" } },
+  { name: "mentors 作答缺选择", method: "POST", path: "/mentors/chartest/attempt", body: { caseId: "c1" } },
+  { name: "mentors 作答", method: "POST", path: "/mentors/chartest/attempt", body: { caseId: "c1", choice: "open", reason: "广度好", condition: "如果明天放量" } },
+  { name: "mentors 重复作答", method: "POST", path: "/mentors/chartest/attempt", body: { caseId: "c1", choice: "no_open", reason: "r", condition: "c" } },
+  { name: "mentors 修改", method: "POST", path: "/mentors/chartest/revise", body: { caseId: "c1", revision: "补一句" } },
+  { name: "mentors 教练无 AI", method: "POST", path: "/mentors/chartest/coach", body: { caseId: "c1" } },
+  { name: "mentors 未知学习操作", method: "POST", path: "/mentors/chartest/nope", body: { caseId: "c1" } },
+  { name: "mentors 未知学习操作且未作答", method: "POST", path: "/mentors/chartest/nope", body: { caseId: "c2" } },
+  { name: "mentors 档案(作答后)", method: "GET", path: "/mentors/chartest" },
 ];
 
 interface Recorded {

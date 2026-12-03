@@ -3864,6 +3864,1179 @@
       "message": "无效的人物路径"
     }
   },
+  "mentors 导入最小包": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "107",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "id": "chartest",
+      "name": "特征测试包",
+      "summary": "测试用",
+      "version": "1",
+      "caseCount": 2,
+      "quoteCount": 1
+    }
+  },
+  "mentors 重复导入同一包": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "107",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "id": "chartest",
+      "name": "特征测试包",
+      "summary": "测试用",
+      "version": "1",
+      "caseCount": 2,
+      "quoteCount": 1
+    }
+  },
+  "mentors 导入保留编号": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "90",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "该人物编号用于人物包接口，请更换编号"
+    }
+  },
+  "mentors 导入多余字段": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "77",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "人物包含有未识别的字段：extra"
+    }
+  },
+  "mentors 导入非 POST": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "66",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "没有找到该人物资料包"
+    }
+  },
+  "mentors 看板无日期": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "<LEN>",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    }
+  },
+  "mentors POST 看板": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "66",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "没有找到该人物资料包"
+    }
+  },
+  "mentors 看板三段": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "57",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "无效的人物路径"
+    }
+  },
+  "mentors 编号无效": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "54",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "人物编号无效"
+    }
+  },
+  "mentors 路径过长": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "57",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "无效的人物路径"
+    }
+  },
+  "mentors 档案": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "1320",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "id": "chartest",
+      "name": "特征测试包",
+      "summary": "测试用",
+      "version": "1",
+      "caseCount": 2,
+      "quoteCount": 1,
+      "archiveEvidence": false,
+      "capabilities": {
+        "methods": true,
+        "practice": true,
+        "quotes": true,
+        "plans": true
+      },
+      "quotes": [
+        {
+          "date": "2024-01-02",
+          "text": "本人原话",
+          "source": "测试",
+          "url": "https://example.com/a"
+        }
+      ],
+      "secondarySources": [],
+      "playbook": {
+        "mentorId": "chartest",
+        "version": "0-538241f8b6abf7",
+        "rules": [],
+        "episodes": []
+      },
+      "sourceExercises": [
+        {
+          "quoteUrl": "https://example.com/a",
+          "quoteDate": "2024-01-02",
+          "prompt": "2024-01-02 的发言中，作者怎样说明自己的判断？请结合原文核对。"
+        }
+      ],
+      "recordCount": 0,
+      "archiveResources": {},
+      "methods": [
+        {
+          "id": "m1",
+          "title": "方法",
+          "principle": "原则",
+          "trigger": "触发",
+          "limits": "限制",
+          "quoteDate": "2024-01-02",
+          "exampleIds": [
+            "c1",
+            "c2"
+          ]
+        }
+      ],
+      "cases": [
+        {
+          "id": "c1",
+          "date": "2024-01-02",
+          "nextDate": "2024-01-03",
+          "prompt": "当天收盘,明天开不开新仓?",
+          "market": {
+            "pct": 1,
+            "d5": 2,
+            "d20": 3
+          },
+          "holdingCount": null,
+          "positionPct": null,
+          "hinted": false,
+          "hintSources": [],
+          "methodRules": [],
+          "methodRuleEvidence": []
+        },
+        {
+          "id": "c2",
+          "date": "2024-01-03",
+          "nextDate": "2024-01-04",
+          "prompt": "当天收盘,明天开不开新仓?",
+          "market": {
+            "pct": 1,
+            "d5": 2,
+            "d20": 3
+          },
+          "holdingCount": null,
+          "positionPct": null,
+          "hinted": false,
+          "hintSources": [],
+          "methodRules": [],
+          "methodRuleEvidence": []
+        }
+      ],
+      "attempts": [],
+      "plans": []
+    }
+  },
+  "mentors 档案 POST 无案例": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "57",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "未找到历史案例"
+    }
+  },
+  "mentors 手记": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "19",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "available": false
+    }
+  },
+  "mentors 手记写无效": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "90",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "这位人物还没有人格档案，写不了手记。"
+    }
+  },
+  "mentors 手记其他方法": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "54",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "手记操作无效"
+    }
+  },
+  "mentors 人格": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "19",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "available": false
+    }
+  },
+  "mentors 台账": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "19",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "available": false
+    }
+  },
+  "mentors 实盘": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "19",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "available": false
+    }
+  },
+  "mentors 实盘月份": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "19",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "available": false
+    }
+  },
+  "mentors 实盘图片": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "60",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "图片编号不正确。"
+    }
+  },
+  "mentors 实盘四段非图片": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "63",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "无效的实盘记录路径"
+    }
+  },
+  "mentors 实盘五段": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "57",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "无效的人物路径"
+    }
+  },
+  "mentors 实盘只读": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "54",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "实盘记录只读"
+    }
+  },
+  "mentors 盘中观察复核无效": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "64",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "内容缺失或过长：date"
+    }
+  },
+  "mentors 观察项无效": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "78",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "请指定观察操作及原观点日期。"
+    }
+  },
+  "mentors 对话": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "2",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": []
+  },
+  "mentors 原始记录": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "2",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": []
+  },
+  "mentors 资料": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "28",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "version": 0,
+      "materials": []
+    }
+  },
+  "mentors 资料导入无效": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "93",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "请选择发言、访谈、公开交割或二手整理。"
+    }
+  },
+  "mentors 资料其他方法": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "54",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "资料操作无效"
+    }
+  },
+  "mentors GET 未知动作": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "54",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "请求方法无效"
+    }
+  },
+  "mentors 计划缺日期": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "64",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "内容缺失或过长：date"
+    }
+  },
+  "mentors 复核缺日期": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "64",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "内容缺失或过长：date"
+    }
+  },
+  "mentors 案例不存在": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "57",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "未找到历史案例"
+    }
+  },
+  "mentors 方法不存在": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "51",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "未找到方法"
+    }
+  },
+  "mentors 方法案例": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "157",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "caseId": "c1",
+      "date": "2024-01-02",
+      "note": "支持",
+      "role": "support",
+      "reveal": {
+        "action": "open",
+        "summary": "次日做法",
+        "sources": [
+          "测试"
+        ]
+      },
+      "methodId": "m1"
+    }
+  },
+  "mentors 未作答先修改": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "66",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "请先独立提交这道练习"
+    }
+  },
+  "mentors 作答缺选择": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "57",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "请选择出手判断"
+    }
+  },
+  "mentors 作答": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "508",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "choice": "open",
+      "packVersion": "1",
+      "reason": "广度好",
+      "condition": "如果明天放量",
+      "hinted": true,
+      "at": "<TIME>",
+      "caseId": "c1",
+      "hintSources": [
+        "方法案例 · 方法"
+      ],
+      "reveal": {
+        "action": "open",
+        "summary": "次日做法",
+        "sources": [
+          "测试"
+        ]
+      },
+      "feedback": "你的选择与这次记录一致。前一交易日的持仓未公开，复核你的判断是否有当时的公开依据。回看你写的条件“如果明天放量”，它在下一交易日能被哪一项数据证实或推翻？"
+    }
+  },
+  "mentors 重复作答": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "508",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "choice": "open",
+      "packVersion": "1",
+      "reason": "广度好",
+      "condition": "如果明天放量",
+      "hinted": true,
+      "at": "<TIME>",
+      "caseId": "c1",
+      "hintSources": [
+        "方法案例 · 方法"
+      ],
+      "reveal": {
+        "action": "open",
+        "summary": "次日做法",
+        "sources": [
+          "测试"
+        ]
+      },
+      "feedback": "你的选择与这次记录一致。前一交易日的持仓未公开，复核你的判断是否有当时的公开依据。回看你写的条件“如果明天放量”，它在下一交易日能被哪一项数据证实或推翻？"
+    }
+  },
+  "mentors 修改": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "571",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "choice": "open",
+      "packVersion": "1",
+      "reason": "广度好",
+      "condition": "如果明天放量",
+      "hinted": true,
+      "at": "<TIME>",
+      "caseId": "c1",
+      "hintSources": [
+        "方法案例 · 方法"
+      ],
+      "reveal": {
+        "action": "open",
+        "summary": "次日做法",
+        "sources": [
+          "测试"
+        ]
+      },
+      "feedback": "你的选择与这次记录一致。前一交易日的持仓未公开，复核你的判断是否有当时的公开依据。回看你写的条件“如果明天放量”，它在下一交易日能被哪一项数据证实或推翻？",
+      "revision": "补一句",
+      "revisionAt": "<TIME>"
+    }
+  },
+  "mentors 教练无 AI": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "127",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "mentor_coach_unavailable",
+      "message": "AI 教练暂不可用，请检查接入 AI。初答和本地反馈已保存。"
+    }
+  },
+  "mentors 未知学习操作": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "57",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "无效的学习操作"
+    }
+  },
+  "mentors 未知学习操作且未作答": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "66",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "请先独立提交这道练习"
+    }
+  },
+  "mentors 档案(作答后)": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "1943",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "bodySha": "66294a944ac453e8",
+    "bodyBytes": 1907
+  },
   "cookie 关闭时 login": {
     "status": 404,
     "headerNames": [
