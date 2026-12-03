@@ -26,6 +26,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { WorkBuddyHandoffs } from "./workbuddy_handoff.ts";
 import { CodeBuddyConnects } from "./codebuddy_connect.ts";
+import { RESTART_EXIT_CODE, UpdateRunner } from "./update_apply.ts";
 import { UI_PORT } from "./brand.ts";
 import { BackgroundJobs } from "./background_jobs.ts";
 import { debateBackground } from "./service.ts";
@@ -213,6 +214,12 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
   const jobs = new BackgroundJobs(ctx.dataRoot);
   const workBuddyHandoffs = new WorkBuddyHandoffs();
   // 页面发起的 WorkBuddy 接入：经页面代理回到本服务，所以用启动器告诉我们的页面端口
+  // 一键更新:成功后等页面拿到结论再退出,由启动器用新代码整套重启
+  const updates = new UpdateRunner(() => ({ repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, busy: () => jobs.busy(),
+    canRestart: process.env.VRA_LAUNCHER_RESTART === "1" }), (job) => {
+    console.log(`[update] ${job.state} ${job.from} -> ${job.to || "?"}${job.code ? " " + job.code : ""}`);
+    if (job.state === "done" && job.restart === "auto") setTimeout(() => process.exit(RESTART_EXIT_CODE), 3000).unref?.();
+  });
   const codeBuddyConnects = new CodeBuddyConnects({ repoRoot: ctx.repoRoot,
     uiOrigin: () => `http://127.0.0.1:${/^\d{1,5}$/.test(process.env.VRA_UI_PORT ?? "") ? process.env.VRA_UI_PORT : UI_PORT}` });
   // 整个请求处理包在 withRequestOrigin 里:拿不到 req 的服务层也能知道这次是不是远程(局域网)来的
@@ -269,7 +276,15 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
       if (req.method === "GET" && url.pathname === "/product") return send(res, 200, productInfo(ctx));
       // 新版提示:GET 到点了才去 GitHub 查(每天一次,没查成隔一小时再试,5 秒超时);POST {action: disable|enable|skip|check, version?}
       if (req.method === "GET" && url.pathname === "/update") return send(res, 200, await updateStatus({ repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot }));
-      if (req.method === "POST" && url.pathname === "/update") return send(res, 200, await updateAction({ repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot }, await readBody(req)));
+      if (req.method === "POST" && url.pathname === "/update") {
+        const b = await readBody(req);
+        // 换代码只许在这台电脑上点;远程访问(手机、云端链接)不行
+        if (b.action === "apply" || b.action === "apply_status") {
+          if (remoteSetupRequest(req)) return send(res, 403, { error: "remote_forbidden" });
+          return send(res, 200, b.action === "apply" ? updates.start() : updates.status() ?? { state: "idle" });
+        }
+        return send(res, 200, await updateAction({ repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot }, b));
+      }
       if (req.method === "GET" && url.pathname === "/local-agents") return send(res, 200, await localAgents(ctx, process.env, url.searchParams.get('provider') ?? undefined));
       if (req.method === "POST" && url.pathname === "/local-agents/codebuddy/handoff") {
         if (remoteSetupRequest(req)) {

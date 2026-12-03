@@ -49,6 +49,53 @@ def verify_project(repo, manifest, checkout=False):
         raise WorkspaceMismatch("Source verification was incomplete")
 
 
+OFFICIAL_REPO = "https://github.com/Barryyangdong/Askill.git"
+
+
+def parse_version(text):
+    parts = text.lstrip("v").split(".")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        return None
+    return tuple(int(p) for p in parts)
+
+
+def git(repo, *args):
+    result = subprocess.run(["git", *args], cwd=repo, capture_output=True, encoding="utf-8",
+                            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, timeout=120)
+    return result.returncode, result.stdout
+
+
+def verify_release_checkout(repo, pin, remote=OFFICIAL_REPO):
+    """A clean Git checkout sitting exactly on an official release tag not older than this skill's pin.
+
+    One-click updates move a checkout to the newest release; the skill accepts it without a new upload.
+    The official repository is the trust anchor: the tag must point at the checked-out commit there.
+    """
+    code, top = git(repo, "rev-parse", "--show-toplevel")
+    if code or Path(top.strip()).resolve() != repo.resolve():
+        raise WorkspaceMismatch("Not a Git checkout of the project")
+    code, dirty = git(repo, "status", "--porcelain", "--untracked-files=no")
+    if code or dirty.strip():
+        raise WorkspaceMismatch("The checkout has local changes")
+    code, head = git(repo, "rev-parse", "HEAD")
+    if code:
+        raise WorkspaceMismatch("Cannot read the checked-out commit")
+    code, refs = git(repo, "ls-remote", "--tags", remote)
+    if code:
+        raise WorkspaceMismatch("Cannot reach the official repository to confirm the release")
+    minimum = parse_version(pin["version"])
+    best = None
+    for line in refs.splitlines():
+        sha, _, ref = line.partition("\t")
+        name = ref.removeprefix("refs/tags/").removesuffix("^{}")
+        version = parse_version(name)
+        if sha == head.strip() and version and minimum and version >= minimum and (best is None or version > best):
+            best = version
+    if best is None:
+        raise WorkspaceMismatch(f"The checkout is not an official release at or after {pin['version']}")
+    return ".".join(map(str, best))
+
+
 def check_manifest(manifest, pin):
     if hashlib.sha256(manifest).hexdigest() != pin["manifest_sha256"]:
         raise WorkspaceMismatch(f"Workspace manifest does not match Askill {pin['version']}")
@@ -125,6 +172,14 @@ def resolve(repo, companion, destination):
                 try:
                     verify_project(repo, public_manifest)
                 except WorkspaceMismatch as error:
+                    # Updated in place to a newer official release (one-click update in the workbench).
+                    try:
+                        release = verify_release_checkout(repo, pin)
+                    except (WorkspaceMismatch, OSError, subprocess.TimeoutExpired):
+                        release = None
+                    if release:
+                        return {"verified": True, "action": "reused", "repo": str(repo),
+                                "version": release, "verified_files": "release-tag"}
                     # A full local checkout can contain the original version of the companion files.
                     if not (repo / "desktop/public/mentor-archives").is_dir():
                         raise

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { ArrowUpCircle, X } from "lucide-react";
+import { ArrowUpCircle, LoaderCircle, X } from "lucide-react";
 import { backend } from "@/lib/backend";
-import { announceUpdate, onUpdateChanged, upgradeSteps, type UpdateInfo } from "@/lib/update";
+import { announceUpdate, onUpdateChanged, runUpdate, upgradeSteps, type UpdateInfo } from "@/lib/update";
 
 /** 页面顶部的新版提示:只在后端说有新版时出现。查失败不打扰,原因在「接入 AI」页的「新版提示」里看 */
 export function UpdateBanner() {
@@ -15,8 +15,27 @@ export function UpdateBanner() {
     const off = onUpdateChanged((u) => { setInfo(u); setHidden(false); });
     return () => { alive = false; off(); };
   }, []);
+  // 一键更新的进度:有值时整条提示换成进度,不再显示按钮
+  const [progress, setProgress] = useState("");
+  const [failure, setFailure] = useState("");
   const latest = info?.latest;
   if (hidden || !info?.update_available || !latest) return null;
+  const updateNow = async () => {
+    setFailure(""); setProgress("正在检查能否更新…");
+    try {
+      const { result, job } = await runUpdate({
+        apply: () => backend.updateApply("apply"), status: () => backend.updateApply("apply_status"), health: backend.health,
+      }, setProgress);
+      if (result === "reloaded") { setProgress(`已更新到 v${job.to}，正在刷新页面…`); window.location.reload(); return; }
+      setProgress("");
+      if (result === "manual") setFailure(`已更新到 v${job.to}。请关掉运行中的服务，再重新运行启动命令。`);
+      else if (result === "timeout") setFailure("已更新，但服务还没重新起来。请看运行启动命令的终端窗口。");
+      else setFailure(job.detail ?? "更新没完成，原版本保持不变。");
+    } catch (e) {
+      setProgress("");
+      setFailure(e instanceof Error ? e.message : String(e));
+    }
+  };
   const act = async (action: "skip" | "disable") => {
     setBusy(true);
     setErr("");
@@ -39,14 +58,18 @@ export function UpdateBanner() {
         </p>
         <p className="mt-1 text-muted-foreground">{upgradeSteps(info.install)}</p>
         {err && <p role="alert" className="mt-1 text-destructive err-icon">没能保存：{err}</p>}
+        {progress && <p role="status" className="mt-1 flex items-center gap-1.5 text-1"><LoaderCircle className="h-3.5 w-3.5 animate-spin" />{progress}</p>}
+        {failure && <p role="alert" className="mt-1 text-1">{failure}</p>}
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      {!progress && <div className="flex flex-wrap items-center gap-2">
+        {info.install === "source" && <button disabled={busy} onClick={() => void updateNow()}
+          className="h-7 rounded border border-line-strong bg-selected px-2.5 font-medium text-1 hover:bg-layer disabled:opacity-50">立即更新</button>}
         <button disabled={busy} onClick={() => void act("skip")} className="h-7 rounded border border-line-strong px-2.5 hover:bg-layer disabled:opacity-50">这个版本不再提示</button>
         <button disabled={busy} onClick={() => void act("disable")} title="关掉后不再联网检查；可在「接入 AI」页的「新版提示」里重新打开"
           className="h-7 rounded border border-line-strong px-2.5 hover:bg-layer disabled:opacity-50">关掉新版提示</button>
         <button onClick={() => setHidden(true)} aria-label="这次先不提示" title="这次先不提示（下次打开还会提示）"
           className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><X className="h-3.5 w-3.5" /></button>
-      </div>
+      </div>}
     </div>
   );
 }

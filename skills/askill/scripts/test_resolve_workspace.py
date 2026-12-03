@@ -2,6 +2,8 @@
 import gzip
 import hashlib
 import json
+import os
+import runpy
 from pathlib import Path
 import shutil
 import subprocess
@@ -139,3 +141,38 @@ class WorkspaceResolverTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReleaseCheckoutTest(unittest.TestCase):
+    """A checkout moved to a newer official release by the workbench's one-click update stays valid."""
+
+    def git(self, cwd, *args):
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, encoding="utf-8", env=env).stdout.strip()
+
+    def test_release_tag_checkout(self):
+        ns = runpy.run_path(str(Path(__file__).with_name("resolve-workspace.py")))
+        verify, mismatch = ns["verify_release_checkout"], ns["WorkspaceMismatch"]
+        with tempfile.TemporaryDirectory() as base:
+            official, repo = Path(base, "official"), Path(base, "repo")
+            official.mkdir()
+            self.git(official, "init", "-q", "-b", "main")
+            for version in ("1.0.18", "1.0.19"):
+                (official / "app.txt").write_text(version)
+                self.git(official, "add", "-A")
+                self.git(official, "commit", "-qm", version)
+                self.git(official, "tag", "-a", "v" + version, "-m", version)
+            self.git(base, "clone", "-q", str(official), str(repo))
+            pin = {"version": "1.0.18"}
+            self.assertEqual(verify(repo, pin, remote=str(official)), "1.0.19")
+            with self.assertRaises(mismatch):
+                verify(repo, {"version": "1.0.20"}, remote=str(official))
+            (repo / "app.txt").write_text("changed")
+            with self.assertRaises(mismatch):
+                verify(repo, pin, remote=str(official))
+            self.git(repo, "checkout", "-q", "--", "app.txt")
+            (official / "app.txt").write_text("unreleased")
+            self.git(official, "commit", "-qam", "main only")
+            self.git(repo, "pull", "-q")
+            with self.assertRaises(mismatch):
+                verify(repo, pin, remote=str(official))

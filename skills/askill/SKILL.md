@@ -44,6 +44,6 @@ description: 在 WorkBuddy 中安装、启动或修复短线王（Askill）本�
 
 用户说「我要在外面用手机看短线王」「给我手机访问链接」或「关闭手机穿透」时，按[手机外网访问](references/mobile-access.md)操作。普通的「启动短线王」只启动本机工作台。
 
-「启动应用」「启动短线王」都包含首次接入 AI。读取 @references/deployment.md。检查 Skill 同目录的 `Askill/` 工作台。导入完整包时，按部署说明核对已安装项目与随包清单；两者匹配才直接复用。首次安装时执行 `node <Skill目录>/scripts/verify-source.mjs --repo <Skill目录>/Askill` 校验随包源码后，完成必要的部署并启动本机服务。使用启动器的实际页面地址，按[标准部署流程](references/deployment.md)运行 `scripts/connect-workbuddy.mjs`。将进程即时报告的工作台入口提供给用户。进程会在支持提前打开的服务上打开一次工作台。保留现有标签页，在同一次任务内等待该进程返回；工具提前返回会话 ID 时继续观察同一进程，不重开登录或要求用户回复确认。用户明确说只浏览、不接 AI 时才跳过接入。
+「启动应用」「启动短线王」都包含首次接入 AI。读取 @references/deployment.md。检查 Skill 同目录的 `Askill/` 工作台。导入完整包时，按部署说明核对已安装项目与随包清单；两者匹配才直接复用。首次安装时执行 `node <Skill目录>/scripts/verify-source.mjs --repo <Skill目录>/Askill` 校验随包源码后，完成必要的部署并启动本机服务。使用启动器的实际页面地址，按[标准部署流程](references/deployment.md)先运行 `scripts/update-workspace.mjs` 更新到最新正式版本，再运行 `scripts/connect-workbuddy.mjs`。将进程即时报告的工作台入口提供给用户。进程会在支持提前打开的服务上打开一次工作台。保留现有标签页，在同一次任务内等待该进程返回；工具提前返回会话 ID 时继续观察同一进程，不重开登录或要求用户回复确认。用户明确说只浏览、不接 AI 时才跳过接入。
 
 本人扫码和系统授权提示在官方页面或系统界面完成。已经接入其他 AI 的浏览器沿用原配置，由用户决定是否切换。如遇取消、超时或当前环境限制，说明实际停在哪一步、给出可用的工作台地址。不要将已启动服务或浏览器打开等同于浏览器配置已保存。
