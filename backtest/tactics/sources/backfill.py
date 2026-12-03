@@ -5,10 +5,15 @@
     python -m backtest.tactics.sources.backfill themes             # 题材成分快照（记在今天名下），约 5 分钟
     python -m backtest.tactics.sources.backfill calendar           # 官方交易日历
     python -m backtest.tactics.sources.backfill minute --workers 4 # 分钟线，从最近的交易日往回补，很慢（每个交易日 1 分钟上下）
-    python -m backtest.tactics.sources.backfill daily              # 每天收盘后跑一次：上面各项只补新的
+    python -m backtest.tactics.sources.backfill daily              # 每天收盘后跑：上面各项只补新的，最后让面板把变了的日子重算
+    python -m backtest.tactics.sources.backfill daily --light      # 同上，但这一趟不做股本的每周全量（面板刚补到当天之后接着跑的那一趟用）
     python -m backtest.tactics.sources.backfill status
 
-回补完要让面板把新列并进去：`python -m backtest.tactics.panel update`（或 rederive）。
+单项回补完要让面板把新列并进去：`python -m backtest.tactics.panel update`（或 rederive）；`daily` 自己会做这一步。
+
+`daily` 里的股本不再每天全量重取（约半小时）：只取新股和最近几个面板日有除权除息的股票，每 7 天一轮全量兜底
+（`capital.daily_plan`）。当天的龙虎榜、分钟线和除权明细要等面板里有了当天才取得到，所以每天的顺序是：
+先跑一趟 `daily`（题材成分记在今天名下，顺带补上前一天晚到的）→ `panel update` 把面板补到当天 → 再跑一趟 `daily --light`。
 """
 from __future__ import annotations
 
@@ -41,6 +46,48 @@ def all_codes(root: Optional[Path]) -> list[str]:
     for day in panel.ready_days(root)[-20:]:
         codes.update(r[0] for r in panel.read_day(day, root)["rows"])
     return sorted(codes)
+
+
+EX_LOOKBACK = 5        # 每天那一趟：最近这么多个面板日里除权除息的股票要重取股本
+
+
+def ex_right_days(root: Optional[Path], lookback: int = EX_LOOKBACK) -> dict[str, str]:
+    """最近 lookback 个面板日里除权除息的股票：代码 → 最近一次的面板日（除权因子不是 1 的那天）。"""
+    out: dict[str, str] = {}
+    for day in panel.ready_days(root)[-lookback:]:
+        data = panel.read_day(day, root)
+        idx = {c: i for i, c in enumerate(data["cols"])}
+        if "xr" not in idx:
+            continue
+        for r in data["rows"]:
+            xr = r[idx["xr"]]
+            if xr is not None and abs(float(xr) - 1.0) > 1e-9:
+                out[r[0]] = day
+    return out
+
+
+def missed_dividends(root: Optional[Path], changed: dict[str, str]) -> Optional[str]:
+    """这次才取到分红送转明细、而面板那一天派生时没带上的：返回最早的那个面板日（要从它起重算）；没有是 None。"""
+    since: Optional[str] = None
+    for day in sorted(set(changed.values())):
+        try:
+            have = panel.read_day(day, root).get("xdiv") or {}
+        except (OSError, ValueError):
+            continue
+        if any(code not in have for code, d in changed.items() if d == day):
+            since = day
+            break
+    return since
+
+
+def stale_since(root: Optional[Path]) -> Optional[str]:
+    """面板里第一个旁路数据指纹和派生时不一样的日子（龙虎榜、分钟线、题材成分是后来才补到的）；都一致是 None。"""
+    info = (panel.read_meta(root).get("day_info") or {})
+    for day in panel.list_days(root):
+        known = info.get(day)
+        if known is None or known.get("side") != panel.side_sig(day, root):
+            return day
+    return None
 
 
 def minute_pool(days: list[str], i: int, root: Optional[Path], cache: dict[str, dict]) -> dict[str, dict]:
@@ -112,7 +159,8 @@ def status(root: Optional[Path] = None) -> dict:
 
 
 def run(action: str, *, root: Optional[Path] = None, start: Optional[str] = None, end: Optional[str] = None,
-        workers: int = 4, limit: Optional[int] = None, refresh: bool = False, day: Optional[str] = None) -> Any:
+        workers: int = 4, limit: Optional[int] = None, refresh: bool = False, day: Optional[str] = None,
+        light: bool = False) -> Any:
     if action == "status":
         return status(root)
     if action == "capital":
@@ -127,19 +175,39 @@ def run(action: str, *, root: Optional[Path] = None, start: Optional[str] = None
         return run_minute(root, start, end, workers, limit)
     if action == "daily":
         out: dict[str, Any] = {}
+        today = date.today().isoformat()
+
+        def cap_step() -> Any:
+            return capital.backfill(all_codes(root), root=root, log=_log, ex_days=ex_right_days(root), today=today,
+                                    allow_full=not light)
+
+        # 快的、面板派生当天就要用的在前；股本的每周全量最慢，放在后面
         steps: list[tuple[str, Callable[[], Any]]] = [
             ("calendar", lambda: calendar.refresh(root=root)),
-            ("capital", lambda: capital.backfill(all_codes(root), root=root, refresh=True, log=_log)),
-            ("lhb", lambda: lhb.backfill(panel_days(root, None, None)[-10:], root=root, log=_log)),
-            ("themes", lambda: themes.snapshot(date.today().isoformat(), root=root, log=_log)
-                if date.today().isoformat() not in themes.snapshot_days(root) else {"skipped": "今天已有快照"}),
+            ("themes", lambda: themes.snapshot(today, root=root, log=_log)
+                if today not in themes.snapshot_days(root) else {"skipped": "今天已有快照"}),
+            ("lhb", lambda: lhb.backfill(panel_days(root, None, None)[-10:], root=root, log=_log, today=today)),
             ("minute", lambda: run_minute(root, None, None, workers, 5)),
+            ("capital", cap_step),
         ]
         for name, step in steps:
             try:
                 out[name] = step()
             except Exception as exc:  # noqa: BLE001 - 一项失败不挡其余
                 out[name] = {"error": f"{type(exc).__name__}: {exc}"[:200]}
+        # 让面板把变了的日子重算：旁路文件新到的（指纹变了）、分红明细这次才取到的
+        try:
+            changed = (out.get("capital") or {}).get("changed_ex") or {}
+            since_div = missed_dividends(root, changed) if changed else None
+            since_side = stale_since(root)
+            since = min([d for d in (since_div, since_side) if d], default=None)
+            if since is None:
+                out["panel"] = {"rederived_since": None}
+            else:
+                panel.rederive(root=root, since=since_div)
+                out["panel"] = {"rederived_since": since, "last": next(iter(panel.ready_days(root)[-1:]), None)}
+        except Exception as exc:  # noqa: BLE001 - 面板正在被别的进程写：下次面板更新会把指纹变了的日子补算
+            out["panel"] = {"error": f"{type(exc).__name__}: {exc}"[:200]}
         return out
     raise ValueError(f"没有这个动作：{action}")
 
@@ -153,10 +221,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--limit", type=int)
     parser.add_argument("--refresh", action="store_true")
+    parser.add_argument("--light", action="store_true", help="daily：这一趟不做股本的每周全量")
     args = parser.parse_args(argv)
     try:
         out = run(args.action, start=args.start, end=args.end, workers=args.workers, limit=args.limit,
-                  refresh=args.refresh, day=args.date)
+                  refresh=args.refresh, day=args.date, light=args.light)
     except store.Busy as exc:
         print(json.dumps({"ok": False, "refused": {"reason": str(exc), "remedy": "等它结束"}}, ensure_ascii=False))
         return 2

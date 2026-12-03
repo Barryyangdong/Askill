@@ -1,0 +1,182 @@
+"""每天收盘后那一趟旁路回补：股本只重取新股和除权除息的股票、每 7 天一轮全量兜底；当天还没发布的龙虎榜不落空文件；
+回补完面板把变了的日子重算。不联网：通达信和东财都换成替身。"""
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+from backtest.tactics import panel
+from backtest.tactics.sources import backfill, capital, lhb, store
+
+
+class Frame:
+    def __init__(self, records: list[dict]):
+        self.records = records
+
+    def __len__(self) -> int:
+        return len(self.records)
+
+    def to_dict(self, _orient: str) -> list[dict]:
+        return self.records
+
+
+class Client:
+    """记下取过哪些代码；div 里写了的代码返回一条除权除息记录。"""
+
+    def __init__(self, div: dict[str, tuple[int, int, int, float]] | None = None, fail: set[str] | None = None):
+        self.asked: list[str] = []
+        self.div = div or {}
+        self.fail = fail or set()
+
+    def xdxr(self, symbol: str) -> Frame:
+        self.asked.append(symbol)
+        if symbol in self.fail:
+            raise OSError("连不上")
+        rows = [{"year": 2020, "month": 1, "day": 2, "category": 5, "panhouliutong": 1000.0, "houzongguben": 2000.0,
+                 "panqianliutong": 900.0, "qianzongguben": 2000.0}]
+        if symbol in self.div:
+            y, m, d, cash = self.div[symbol]
+            rows.append({"year": y, "month": m, "day": d, "category": 1, "fenhong": cash, "songzhuangu": 0, "peigu": 0, "peigujia": 0})
+        return Frame(rows)
+
+
+CODES = ["600001", "600002", "600003", "600004"]
+
+
+def seed(tmp_path: Any, *, at: str = "2026-12-01", full_at: str | None = "2026-12-01", codes: list[str] = CODES) -> None:
+    data: dict[str, Any] = {"codes": {c: {"cap": [["2020-01-02", 1000.0, 2000.0]], "div": [], "before": None, "at": at} for c in codes},
+                            "fetched_at": f"{at}T16:00:00"}
+    if full_at:
+        data["full_at"] = full_at
+    store.write_json(capital.path(tmp_path), data)
+
+
+def test_daily_plan_picks_only_new_and_ex_right_codes():
+    data = {"codes": {c: {"at": "2026-12-01"} for c in CODES[:3]}, "full_at": "2026-12-01"}
+    plan = capital.daily_plan(CODES, data, {"600002": "2026-12-03", "600003": "2026-12-01"}, "2026-12-03")
+    # 600004 是新股；600002 上次取数早于除权日；600003 除权日当天已经取过，不重取；600001 没事
+    assert plan["todo"] == ["600004", "600002"] and (plan["new"], plan["ex"], plan["full"]) == (1, 1, 0)
+    assert plan["full_due"] is False
+
+
+def test_daily_plan_full_round_after_seven_days_and_resumes():
+    data = {"codes": {c: {"at": "2026-12-01"} for c in CODES}, "full_at": "2026-12-01"}
+    assert capital.daily_plan(CODES, data, {}, "2026-12-07")["todo"] == []          # 第 6 天还不到
+    plan = capital.daily_plan(CODES, data, {}, "2026-12-08")
+    assert plan["full_due"] and plan["todo"] == CODES and plan["full_started"] == "2026-12-08"
+    # 这一轮跑到一半断了：第二天接着来，只取这一轮开始以来还没取过的
+    data["full_started"] = "2026-12-08"
+    data["codes"]["600001"]["at"] = "2026-12-08"
+    data["codes"]["600002"]["at"] = "2026-12-08"
+    again = capital.daily_plan(CODES, data, {}, "2026-12-09")
+    assert again["todo"] == ["600003", "600004"] and again["full_started"] == "2026-12-08"
+    # 这一趟不许做全量：只剩新股和除权的
+    assert capital.daily_plan(CODES, data, {}, "2026-12-09", allow_full=False)["todo"] == []
+
+
+def test_daily_plan_reads_legacy_file_without_per_code_dates():
+    data = {"codes": {c: {} for c in CODES}, "fetched_at": "2026-12-04T02:09:34"}
+    assert capital.daily_plan(CODES, data, {"600001": "2026-12-04"}, "2026-12-04")["todo"] == []
+    assert capital.daily_plan(CODES, data, {"600001": "2026-12-07"}, "2026-12-07")["todo"] == ["600001"]
+    assert capital.daily_plan(CODES, data, {}, "2026-12-11")["todo"] == CODES        # 满 7 天：全量
+
+
+def test_capital_daily_backfill_fetches_few_and_marks_dates(tmp_path):
+    seed(tmp_path)
+    client = Client(div={"600002": (2026, 12, 3, 5.0)})
+    out = capital.backfill(CODES + ["600005"], root=tmp_path, pause=0, client=client, ex_days={"600002": "2026-12-03"}, today="2026-12-03")
+    assert client.asked == ["600005", "600002"]                                      # 全市场只取了两只
+    assert (out["fetched"], out["new"], out["ex"], out["full"]) == (2, 1, 1, 0)
+    assert out["changed_ex"] == {"600002": "2026-12-03"}                             # 这一天的分红明细是这次才取到的
+    data = store.read_json(capital.path(tmp_path))
+    assert data["codes"]["600002"]["at"] == "2026-12-03" and data["codes"]["600001"]["at"] == "2026-12-01"
+    assert data["codes"]["600002"]["div"] == [["2026-12-03", 5.0, 0.0, 0.0, 0.0]] and data["full_at"] == "2026-12-01"
+    # 同一天再跑：除权日当天已经取过，一只都不取，也不用连服务器
+    quiet = Client()
+    again = capital.backfill(CODES + ["600005"], root=tmp_path, pause=0, client=quiet, ex_days={"600002": "2026-12-03"}, today="2026-12-03")
+    assert quiet.asked == [] and again["fetched"] == 0 and again["changed_ex"] == {}
+
+
+def test_capital_weekly_full_round_marks_done_only_when_complete(tmp_path):
+    seed(tmp_path)
+    flaky = Client(fail={"600003"})
+    out = capital.backfill(CODES, root=tmp_path, pause=0, client=flaky, ex_days={}, today="2026-12-08")
+    assert out["failed"] == 1 and out["full"] == 4
+    data = store.read_json(capital.path(tmp_path))
+    assert data["full_at"] == "2026-12-01" and data["full_started"] == "2026-12-08"   # 没取齐：这一轮不算完
+    ok = Client()
+    done = capital.backfill(CODES, root=tmp_path, pause=0, client=ok, ex_days={}, today="2026-12-09")
+    assert ok.asked == ["600003"] and done["full_at"] == "2026-12-09"                # 接着取剩下的，取齐才记
+    assert "full_started" not in store.read_json(capital.path(tmp_path))
+    # light：到了该全量的日子也不做
+    seed(tmp_path)
+    light = Client()
+    capital.backfill(CODES, root=tmp_path, pause=0, client=light, ex_days={}, today="2026-12-20", allow_full=False)
+    assert light.asked == []
+
+
+def test_capital_refresh_still_fetches_everything(tmp_path):
+    seed(tmp_path)
+    client = Client()
+    out = capital.backfill(CODES, root=tmp_path, pause=0, client=client, refresh=True, today="2026-12-02")
+    assert client.asked == CODES and out["fetched"] == 4
+    assert store.read_json(capital.path(tmp_path))["full_at"] == "2026-12-02"
+
+
+def lhb_get(published: set[str]):
+    def get(_url: str, params: dict) -> dict:
+        day = params["filter"].split("'")[1]
+        if day not in published:
+            return {"code": 9201, "success": False, "result": None}
+        return {"success": True, "result": {"pages": 1, "data": [
+            {"SECURITY_CODE": "600001", "EXPLANATION": "日涨幅偏离值达7%", "BILLBOARD_NET_AMT": 100.0, "OPERATEDEPT_NAME": "机构专用"}]}}
+    return get
+
+
+def test_lhb_does_not_store_empty_board_for_recent_days(tmp_path):
+    days = ["2026-11-30", "2026-12-02", "2026-12-03"]
+    out = lhb.backfill(days, root=tmp_path, pause=0, get=lhb_get({"2026-12-02"}), sleep=lambda _s: None, today="2026-12-03")
+    # 12-03 是今天、查到空榜：当成还没发布，不落盘；11-30 是老日子，空榜照落（查过，没有）
+    assert out["pending"] == ["2026-12-03"] and out["fetched"] == 2
+    assert store.list_days("lhb", tmp_path) == ["2026-11-30", "2026-12-02"]
+    assert store.read_day("lhb", "2026-11-30", tmp_path)["stocks"] == {}
+    later = lhb.backfill(days, root=tmp_path, pause=0, get=lhb_get({"2026-12-02", "2026-12-03"}), sleep=lambda _s: None, today="2026-12-03")
+    assert later["pending"] == [] and store.list_days("lhb", tmp_path)[-1] == "2026-12-03"
+
+
+def raw_rows(prev_close: dict[str, float]) -> list[dict]:
+    rows = [{"market": "sh", "code": "000001", "name": "上证指数", "prev_close": 3000.0, "open": 3000.0, "high": 3010.0,
+             "low": 2990.0, "close": 3005.0, "volume": 1, "amount": 1e11}]
+    for i in range(3000):
+        code = f"60{i:04d}" if i < 2000 else f"688{i - 2000:03d}"
+        pc = prev_close.get(code, 10.0)
+        rows.append({"market": "sh", "code": code, "name": f"股{i}", "prev_close": pc, "open": pc, "high": pc, "low": pc,
+                     "close": 10.0 if code not in prev_close else pc, "volume": 100, "amount": 1000.0})
+    return rows
+
+
+def test_ex_right_days_and_daily_rederive_after_late_dividend(tmp_path, monkeypatch):
+    days = ["2026-03-02", "2026-03-03", "2026-03-04"]
+    # 600007 在 03-04 除权：前收 9.5，不等于前一天的收盘 10
+    panel.build(days[0], days[-1], root=tmp_path, today=date(2026, 3, 10), sleep=lambda _s: None,
+                fetcher=lambda day: raw_rows({"600007": 9.5} if day == days[2] else {}))
+    assert backfill.ex_right_days(tmp_path) == {"600007": "2026-03-04"}
+    assert panel.read_day(days[2], tmp_path)["xdiv"] == {}                           # 派生时股本表里还没有这条明细
+
+    codes = backfill.all_codes(tmp_path)
+    seed(tmp_path, at="2026-03-01", full_at="2026-03-01", codes=codes)
+    client = Client(div={"600007": (2026, 3, 4, 5.0)})
+    monkeypatch.setattr(capital.tdx, "connect", lambda *a, **k: client)
+    monkeypatch.setattr(backfill.calendar, "refresh", lambda **k: {"through": "2026-12-31"})
+    monkeypatch.setattr(backfill.themes, "snapshot_days", lambda root=None: [date.today().isoformat()])
+    monkeypatch.setattr(backfill.lhb, "backfill", lambda days, **k: {"fetched": 0, "stopped": None, "pending": [], "days": 0})
+    monkeypatch.setattr(backfill, "run_minute", lambda *a, **k: {"fetched": 0, "stopped": None, "left": 0, "days": 0})
+    panel.rederive(root=tmp_path)                                                   # 股本表从无到有：先让指纹对上
+    out = backfill.run("daily", root=tmp_path, light=True)
+    assert client.asked == ["600007"]                                                # 只取了除权的那一只
+    assert out["capital"]["changed_ex"] == {"600007": "2026-03-04"}
+    assert out["panel"]["rederived_since"] == "2026-03-04"
+    assert panel.read_day(days[2], tmp_path)["xdiv"] == {"600007": [5.0, 0.0, 0.0, 0.0]}
+    # 再跑一趟：没有新东西，面板不重算
+    again = backfill.run("daily", root=tmp_path, light=True)
+    assert again["capital"]["fetched"] == 0 and again["panel"] == {"rederived_since": None}

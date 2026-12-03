@@ -2,11 +2,13 @@
 
 每只上榜股票：上榜原因、席位类型（inst 机构专用 / north 沪深股通专用 / hot 名录里的游资席位 / branch 其余营业部）、
 游资名（营业部全称对上仓库现有名录 `sources.review_dragon._HOT_LABELS` 的标签；名录是公开示例，不是交易所披露的身份）、
-龙虎榜净买额（元）。没有人上榜的交易日也落一份空文件，表示「查过，没有」。
+龙虎榜净买额（元）。没有人上榜的交易日也落一份空文件，表示「查过，没有」；但最近两天查到空的不落盘——
+多半是当天的榜还没发布（交易所收盘后才出，数据中心更晚），落了空文件以后就再也不会去取了。
 """
 from __future__ import annotations
 
 import time
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -18,6 +20,7 @@ REPORTS = {"total": ("RPT_DAILYBILLBOARD_DETAILSNEW", "TRADE_ID", "1"),
            "buy": ("RPT_BILLBOARD_DAILYDETAILSBUY", "TRADE_ID,BUY", "1,-1"),
            "sell": ("RPT_BILLBOARD_DAILYDETAILSSELL", "TRADE_ID,SELL", "1,-1")}
 SEAT_TYPES = {"inst": "机构专用", "north": "沪深股通专用", "hot": "游资席位（名录内）", "branch": "其他营业部"}
+FRESH_DAYS = 1         # 今天和昨天查到空榜：当成还没发布，不落盘
 HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": "https://data.eastmoney.com/"}
 
 
@@ -93,12 +96,17 @@ def _get(url: str, params: dict) -> dict:
 
 def backfill(days: list[str], *, root: Optional[Path] = None, pause: float = 0.6, retries: int = 3,
              get: Callable[..., dict] = _get, log: Callable[[str], None] = lambda _m: None,
-             sleep: Callable[[float], None] = time.sleep) -> dict:
-    """按日回补（新的在前）。已有的日子跳过；某天重试后仍失败就停在那里，下次接着来。"""
+             sleep: Callable[[float], None] = time.sleep, today: Optional[str] = None) -> dict:
+    """按日回补（新的在前）。已有的日子跳过；某天重试后仍失败就停在那里，下次接着来。
+
+    最近 `FRESH_DAYS` 个自然日内的日子查到空榜不落盘，记进返回的 `pending`（还没发布），下次再取。
+    """
+    fresh_from = (date.fromisoformat(today) if today else date.today()) - timedelta(days=FRESH_DAYS)
     with store.locked("lhb", root):
         have = set(store.list_days("lhb", root))
         labels = hot_labels()
         fetched: list[str] = []
+        pending: list[str] = []
         stopped: Optional[dict] = None
         for day in sorted((d for d in days if d not in have), reverse=True):
             error = ""
@@ -108,6 +116,11 @@ def backfill(days: list[str], *, root: Optional[Path] = None, pause: float = 0.6
                     for kind in ("total", "buy", "sell"):
                         parts.append(_report(kind, day, get))
                         sleep(pause)
+                    if not parts[0] and date.fromisoformat(day) >= fresh_from:
+                        pending.append(day)
+                        log(f"{day} 龙虎榜还没发布（查到的是空榜），先不落盘")
+                        error = ""
+                        break
                     store.write_json(store.day_file("lhb", day, root),
                                      {"date": day, "source": "东财数据中心龙虎榜", "stocks": build_day(parts[0], parts[1], parts[2], labels)})
                     fetched.append(day)
@@ -120,10 +133,12 @@ def backfill(days: list[str], *, root: Optional[Path] = None, pause: float = 0.6
                 stopped = {"date": day, "reason": error}
                 log(f"{day} 龙虎榜取数失败，停在这里：{error}")
                 break
+            if day in pending:
+                continue
             store.progress("lhb", root, current=day, fetched=len(fetched))
             if len(fetched) % 20 == 0:
                 log(f"龙虎榜已取 {len(fetched)} 天，到 {day}")
-        return {"fetched": len(fetched), "stopped": stopped, "days": len(store.list_days("lhb", root))}
+        return {"fetched": len(fetched), "stopped": stopped, "pending": sorted(pending), "days": len(store.list_days("lhb", root))}
 
 
 def load(day: str, root: Optional[Path] = None) -> Optional[dict[str, dict]]:
