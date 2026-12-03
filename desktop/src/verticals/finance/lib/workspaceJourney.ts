@@ -14,7 +14,9 @@ const fields: Record<string,Record<string,Validator>> = {
  '/workbench':{tab:choice('chart','fundamentals','research','debate','overview')},
  '/shortline':{reminder:choice('close','premarket'),reminderDay:day},
  '/observations':{id:identity,thesis:identity,run:identity,pattern:identity,mode:identity,version:positive},
- '/modes':{run:identity,mode:identity,version:positive,pattern:identity,view:choice('patterns','rules')},
+ // view 选哪一栏（战法 / 模式 / 观察，patterns、rules 是观察的旧名）；tactic / preset / lib 是战法栏里选中的那条，m 是模式栏里选中的模式：
+ // 从回测报告点进个股页再「返回」，要回到原来那一栏、原来选中的那条
+ '/modes':{run:identity,mode:identity,version:positive,pattern:identity,view:choice('tactics','modes','watch','patterns','rules'),tactic:identity,preset:identity,m:identity,lib:choice('mine','preset')},
  '/candidates':{pattern:identity,mode:identity,version:positive,rule:identity},
  '/backtest':{job:identity,mode:identity,version:positive,pattern:identity},
  '/tasks':{job:identity}, '/debate':{job:identity},
@@ -60,6 +62,7 @@ export function workspaceReturn(raw: string | null): string | null {
     const alias=WORKSPACE_ALIASES[normalized];
     url.pathname=alias?.path??normalized;
     if(alias?.tab)url.searchParams.set('tab',alias.tab);
+    for(const [key,value] of Object.entries(alias?.set??{}))url.searchParams.set(key,value);
     const route='/'+url.pathname.split('/')[1];
     const query = new URLSearchParams();
     const themeFields = url.pathname === '/shortline/themes' ? {
