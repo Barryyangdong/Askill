@@ -1,7 +1,6 @@
 import { FormActions, FormField, FormToolbar } from "@/components/ui/FormToolbar";
 import { useState, useEffect, useCallback, useRef, type CSSProperties, type ReactNode } from "react";
-import { Link } from "react-router-dom";
-import { Plus, ShieldCheck, RefreshCw, Loader2, Trash2, AlertCircle, Archive, ChevronDown } from "lucide-react";
+import { Plus, ShieldCheck, RefreshCw, Loader2, Trash2, AlertCircle, Archive, X, FileUp } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { PageTabs } from "@/components/ui/PageTabs";
 import { useAiPage } from "../../../core/ai/pageContext";
@@ -31,6 +30,10 @@ import { PERSONAL_DATA_WITHHELD, hideIf, maskPrivateText } from "@/lib/privacy";
 import { PERSONAL_TRADES_TO_AI } from "@/lib/brand";
 import { currencyLabel } from "@/lib/marketSymbol";
 import { signClass } from "@/components/ui/numFormat";
+import { openStock, useStockDrawer } from "@/lib/stockDrawer";
+import { useRowNav } from "../../../core/lib/useRowNav";
+import { isImeComposing } from "../../../core/lib/hotkeys";
+import "../components/myStocks.css";
 
 const REFRESH_MS = 30 * 60 * 1000; // 每半小时自动刷新
 const TRADES_SHOWN = 30;
@@ -98,7 +101,26 @@ export function holdingContextLine(h: Holding): string {
   return `${h.name}(${h.code},${h.currency}) ${h.shares}股 每股成本${h.cost} ${live} 已实现${h.realized_pnl} 分红${h.dividends}`;
 }
 
-export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
+/** 没持仓、没流水时的起步页：三步 + 一个主操作（打开「记一笔 / 导入」抽屉） */
+export function PortfolioStart({ onOpen }: { onOpen: () => void }) {
+  return <section className="ms-start" aria-label="开始记持仓">
+    <h2>先把手上的仓位记下来</h2>
+    <p>持仓、成本和盈亏都由流水算出来，只存在这台电脑上，不发给 AI。</p>
+    <div className="ms-steps">
+      <div className="ms-step"><span>1</span><b>记期初持仓</b><p>开始记账前就有的仓位：写数量和每股成本，日期写建仓日。</p>
+        <button type="button" className="ms-btn" data-primary="" onClick={onOpen}><Plus />记一笔</button></div>
+      <div className="ms-step"><span>2</span><b>或者导入</b><p>券商持仓截图、成交表格都行；识别结果核对后手动确认才保存。</p>
+        <button type="button" className="ms-btn" onClick={onOpen}><FileUp />从截图或表格导入</button></div>
+      <div className="ms-step"><span>3</span><b>之后每笔买卖记一笔</b><p>买入、卖出、分红、送转。成本法可在先进先出和移动加权平均之间切换。</p></div>
+    </div>
+  </section>;
+}
+
+/**
+ * `tabs`：页头下面的「总览 / 自选 / 持仓」切换。
+ * `entryRequested`：地址带 `entry=1` 时打开「记一笔 / 导入」抽屉；关抽屉时调 `onEntryClosed` 把它从地址里去掉。
+ */
+export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tabs?: ReactNode; entryRequested?: boolean; onEntryClosed?: () => void } = {}) {
   // 隐私模式：自己的金额、股数、成交价显示成 ••••；现价是公开行情、百分比推不出本金，照常显示
   const { on: hide } = usePrivacyMode();
   const p = (text: string) => hideIf(hide, text);
@@ -113,8 +135,11 @@ export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
   const [confirmLegacy, setConfirmLegacy] = useState<{ id: string; action: "adopt" | "discard" } | null>(null);
   const [allTrades, setAllTrades] = useState(false);
-  /** 「记一笔 / 导入」面板：没点过就跟着数据走 —— 一笔流水都没有时展开，有了就收起，省得每次打开先翻过一大块表单 */
-  const [entryOpen, setEntryOpen] = useState<boolean | null>(null);
+  /** 「记一笔 / 导入」抽屉。关着时不卸载：填了一半的表单、选好的导入文件都还在，后台识别照常跑 */
+  const [entryOpenState, setEntryOpenState] = useState(entryRequested);
+  useEffect(() => { if (entryRequested) setEntryOpenState(true); }, [entryRequested]);
+  const entryShown = entryOpenState;
+  const setEntryOpen = (open: boolean) => { setEntryOpenState(open); if (!open && entryRequested) onEntryClosed?.(); };
   const [subPick, setSub] = useState<Sub>("perf");
   const set = (patch: Partial<TradeForm>) => setForm((f) => ({ ...f, ...patch }));
   const [notice, setNotice] = useState<MigrationResult | null>(null);
@@ -214,12 +239,20 @@ export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
   };
   const nameOf = (code: string) => holdings.find((h) => h.code === code)?.name || closed.find((c) => c.code === code)?.name || trades.find((t) => t.symbol === code && t.name)?.name || "";
   const shownTrades = [...trades].reverse().slice(0, allTrades ? undefined : TRADES_SHOWN);
-  const entryShown = entryOpen ?? (data !== null && trades.length === 0 && legacy.length === 0);
-  // 自动展开与否只在第一次拿到数据时定：记下第一笔、导入完成后不能自己收起来（截图转写和 CSV 导入还要接着用）
   useEffect(() => {
-    if (entryOpen === null && data !== null) setEntryOpen(trades.length === 0 && legacy.length === 0);
+    if (!entryShown) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !isImeComposing(e) && !document.querySelector("dialog[open]")) setEntryOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data]);
+  }, [entryShown]);
+  // 整行点开个股抽屉；J / K 上下移动（抽屉开着时跟着换），Enter 打开
+  const holdNav = useRowNav({
+    count: shownHoldings.length,
+    onOpen: (i) => { const h = shownHoldings[i]; if (h) openStock(h.code, { name: h.name || h.code }); },
+    onActiveChange: (i) => { const h = shownHoldings[i]; if (h) useStockDrawer.getState().follow(h.code, { name: h.name || h.code }); },
+  });
+  const empty = data !== null && holdings.length === 0 && trades.length === 0 && legacy.length === 0;
   // 持仓明细下面的四块分页显示；没有的那块（没流水就没收益表现，没持仓就没体检和回放）不给分页
   const subs = ([
     trades.length > 0 && { key: "perf", label: "收益表现" },
@@ -257,11 +290,9 @@ export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
         subtitle="持仓与交易流水" description="记下每一笔买卖，持仓、成本和盈亏按流水算出来"
         actions={
           <div className="flex items-center gap-2">
-            <button onClick={() => setEntryOpen(!entryShown)} aria-expanded={entryShown} aria-controls="portfolio-entry"
-              className={cn("inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium",
-                entryShown ? "border border-border text-muted-foreground hover:text-foreground" : "bg-selected text-1 hover:bg-layer")}>
+            <button onClick={() => setEntryOpen(true)} aria-expanded={entryShown} aria-controls="portfolio-entry"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-selected px-3 py-1.5 text-sm font-medium text-1 hover:bg-layer">
               <Plus className="h-4 w-4" /> 记一笔 / 导入
-              <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", entryShown && "rotate-180")} />
             </button>
             <button onClick={() => load(true)} disabled={refreshing}
               className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground disabled:opacity-50">
@@ -338,6 +369,8 @@ export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
       )}
 
       {holdings.length > 0 && <XrayBanner x={xray} onOpen={() => { setSub("xray"); scrollToXray(); }} />}
+
+      {data?.quote_error && holdings.length > 0 && <p role="status" className="mb-3 text-caption text-warn">{data.quote_error}。现价、市值和浮动盈亏暂缺，不当成 0；点「刷新」再试。</p>}
 
       {/* 汇总 */}
       {(totals.length > 0 || extraTotals.length > 0) && (
@@ -418,9 +451,14 @@ export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
         </div>
       )}
 
-      {/* 录入：收起时用 hidden 藏着而不是卸载 —— 填了一半的表单、选好的导入文件都还在 */}
-      <div id="portfolio-entry" hidden={!entryShown}>
-      <PositionImport existingCodes={holdings.map(h => h.code)} onFill={values => {
+      {/* 录入抽屉：关着时用 hidden 藏着而不是卸载 —— 填了一半的表单、选好的导入文件都还在 */}
+      <div className="ms-drawer-scrim" hidden={!entryShown} onClick={() => setEntryOpen(false)} />
+      <aside id="portfolio-entry" className="ms-drawer" hidden={!entryShown} role="dialog" aria-label="记一笔 / 导入" aria-modal={entryShown ? "true" : undefined}>
+      <div className="ms-drawer-head"><h2>记一笔 / 导入</h2>
+        <button type="button" className="ms-drawer-close" onClick={() => setEntryOpen(false)} aria-label="关闭"><X size={15} /></button></div>
+      <div className="ms-drawer-body">
+      {err && <p role="alert" className="flex items-center gap-2 text-sm alert-error"><AlertCircle className="h-4 w-4 shrink-0" /> {err}</p>}
+      <PositionImport hide={hide} existingCodes={holdings.map(h => h.code)} onFill={values => {
         setForm({ ...emptyTradeForm("opening"), symbol: values.symbol, shares: values.shares, price: values.cost });
       }} />
       <GlassCard className="mb-4">
@@ -473,6 +511,7 @@ export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
       </GlassCard>
       <TradeCsvImport method={method} hide={hide} onDone={(d, r) => { setErr(null); setImported(r); void accept(Promise.resolve(d)); }} />
       </div>
+      </aside>
 
       {err && (
         <div className="mb-4 flex items-center gap-2 text-sm alert-error">
@@ -509,8 +548,8 @@ export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
             </ul>
           </div>
         )}
-        {holdings.length === 0 ? (
-          <p className="py-8 text-center text-sm text-3">还没有持仓。开始记账前就有的仓位，用上面的「期初持仓」记一笔。</p>
+        {empty ? <PortfolioStart onOpen={() => setEntryOpen(true)} /> : holdings.length === 0 ? (
+          <p className="py-8 text-center text-sm text-3">现在没有持仓。已卖光的和流水在下面「交易流水」里。</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -523,17 +562,18 @@ export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
                   ))}
                 </tr>
               </thead>
-              <tbody>
+              <tbody {...holdNav.containerProps}>
                 {shownHoldings.map((h, i) => (
-                  <tr key={h.code} className="border-b border-border/30">
+                  <tr key={h.code} {...holdNav.rowProps(i)} onClick={() => openStock(h.code, { name: h.name || h.code })}
+                    title="点开个股抽屉；J / K 上下移动，Enter 打开" className="cursor-pointer border-b border-border/30 transition-colors hover:bg-muted/40">
                     <td className="px-2 py-2.5">
                       {reorder && <span className="mr-1.5 align-middle"><MoveButtons name={h.name || h.code} first={i === 0} last={i === shownHoldings.length - 1} onMove={(d) => savedHoldOrder.move(shownHoldCodes, h.code, d, holdOrderMasked)} /></span>}
-                      <Link to={`/research?symbol=${encodeURIComponent(h.code)}`} title="在个股页看走势、财报和事件回看" className="font-medium hover:text-1 hover:underline">{h.name || h.code}</Link>
+                      <span className="font-medium text-1">{h.name || h.code}</span>
                       <span className="ml-1.5 font-mono text-xs text-3">{h.code}</span>
                       <span className="ml-1.5 rounded border border-border px-1 py-0.5 font-mono text-micro text-muted-foreground">{h.currency}</span>
                       {h.opened_at && <p className="mt-0.5 whitespace-nowrap text-micro text-3">自 {h.opened_at} 持有</p>}
                     </td>
-                    <td className={NUM}>{fmtPx(h.price)}</td>
+                    <td className={NUM}>{h.price === null ? <span className="text-caption text-3" title={data?.quote_error ?? "行情接口没给这只的现价"}>没取到</span> : fmtPx(h.price)}</td>
                     <td className={cn(NUM, "text-muted-foreground")}>{p(fmt(h.shares))}</td>
                     <td className={cn(NUM, "text-muted-foreground")}>{p(fmtPx(h.cost))}</td>
                     <td className={NUM}>{p(fmt(h.market_value))}</td>
@@ -554,16 +594,16 @@ export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
         </p>
       </GlassCard>
 
-      <PageTabs label="持仓的更多内容" className="mt-6" value={sub} onChange={setSub} options={subs} />
+      {!empty && <PageTabs label="持仓的更多内容" className="mt-6" value={sub} onChange={setSub} options={subs} />}
 
-      {sub === "perf" && <PortfolioPerfCard x={perf} hide={hide} legacyPending={legacy.length} />}
+      {!empty && sub === "perf" && <PortfolioPerfCard x={perf} hide={hide} legacyPending={legacy.length} />}
 
-      {sub === "xray" && <PortfolioXrayCard x={xray} />}
+      {!empty && sub === "xray" && <PortfolioXrayCard x={xray} />}
 
-      {sub === "replay" && <ScenarioReplayCard x={replay} hide={hide} />}
+      {!empty && sub === "replay" && <ScenarioReplayCard x={replay} hide={hide} />}
 
       {/* 流水、已卖光、旧清仓记录 */}
-      {sub === "trades" && <>
+      {!empty && sub === "trades" && <>
       <div className="mb-2 flex items-center justify-between">
         <h3 className="text-sm font-semibold text-muted-foreground">交易流水（{trades.length} 笔）</h3>
         {trades.length > TRADES_SHOWN && (
@@ -572,7 +612,7 @@ export function Portfolio({ tabs }: { tabs?: ReactNode } = {}) {
       </div>
       <GlassCard className="mb-4">
         {trades.length === 0 ? (
-          <p className="py-6 text-center text-sm text-3">还没有流水。买入、卖出、分红、送转都在上面记一笔。</p>
+          <p className="py-6 text-center text-sm text-3">还没有流水。买入、卖出、分红、送转都点右上角「记一笔 / 导入」。</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">

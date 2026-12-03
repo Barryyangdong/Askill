@@ -2,13 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { privateDisplay } from "@/lib/privacy";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { CalendarTargets } from "./CalendarTargets";
+import { StockLink } from "@/components/StockLink";
 import { Link } from "react-router-dom";
 import { AlertTriangle, RefreshCw, SearchX } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { backend, ApiError } from "@/lib/backend";
-import { GROUP_LABEL, KIND_META, aiVisibleEvents, dayLabel, groupByDate, type CalendarEvent, type CalendarResult, type EventGroup } from "@/lib/calendar";
+import { GROUP_LABEL, KIND_META, aiVisibleEvents, aiVisibleGaps, dayLabel, groupByDate, type CalendarEvent, type CalendarResult, type EventGroup } from "@/lib/calendar";
 import { PERSONAL_TRADES_TO_AI } from "@/lib/brand";
 import { storageGet, storageSet } from "@/lib/storage";
 import { shortTime } from "@/lib/chatSources";
@@ -46,7 +47,7 @@ function EventRow({ e, hide }: { e: CalendarEvent; hide: boolean }) {
     <span className={cn("w-16 shrink-0 rounded-xs px-1.5 py-0.5 text-center text-micro leading-4", BADGE[meta.group])}>{meta.label}</span>
     <div className="min-w-0 flex-1">
       <p className="text-body text-1">
-        {e.symbol && <span className="mr-1.5 font-medium">{e.name || e.symbol}<span className="ml-1 font-mono text-caption text-3">{e.name ? e.symbol : ""}</span></span>}
+        {e.symbol && <span className="mr-1.5 font-medium"><StockLink code={e.symbol} name={e.name || e.symbol} /><span className="ml-1 font-mono text-caption text-3">{e.name ? e.symbol : ""}</span></span>}
         {/* 宏观的 name 是国家;标题本身以国家开头时(「美国10年期国债拍卖」)不再重复 */}
         {!e.symbol && e.kind === "macro" && e.name && !e.title.startsWith(e.name) && <span className="mr-1.5 text-caption text-3">{e.name}</span>}
         <span>{objectLink(e)?<Link className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={objectLink(e)!}>{privateDisplay(hide, e.title)} · 查看原记录</Link>:privateDisplay(hide, e.title)}</span>
@@ -134,7 +135,7 @@ export function Calendar() {
         + [...(verdicts?.due ?? []).map((v) => `到期判据(${v.due},${v.type === "falsifier" ? "证伪条件" : "裁决点"}) ${v.name || ""}${v.symbol ? `(${v.symbol})` : ""}:${v.statement}\n  ${v.since} 以来公告:${v.facts.length ? `共 ${v.facts_total} 条,最近的:${v.facts.map((f) => `${f.date} ${f.title}`).join(";")}${v.facts_note ? `(${v.facts_note})` : ""}` : v.facts_note || "无"}`),
           ...aiVisibleEvents(data, overdueOther, PERSONAL_TRADES_TO_AI).map((e) => `已过期未处理 ${e.date} ${e.name || e.symbol || ""} ${e.title} ${e.detail.join(";")}`),
           ...aiVisibleEvents(data, data.events, PERSONAL_TRADES_TO_AI).filter((e) => e.kind !== "macro").slice(0, 60).map((e) => `${e.date} ${e.name || ""}${e.symbol ? `(${e.symbol})` : ""} ${e.title} ${e.detail.join(";")} [${e.source}]`)].join("\n")
-        + (data.gaps.length ? `\n没取到:${data.gaps.join(";")}` : "")
+        + (aiVisibleGaps(data, PERSONAL_TRADES_TO_AI).length ? `\n没取到:${aiVisibleGaps(data, PERSONAL_TRADES_TO_AI).join(";")}` : "")
       : "事件日历:还没取到。",
     suggestions: ["未来两周我要回来看哪几件事", "对照公告,把到期判据的相关事实列给我"],
   });
