@@ -241,3 +241,16 @@ test('installing the official standalone CLI waits for the user to agree when as
   assert.equal(result.stage, 'cli_install');
   assert.ok(!calls.includes('install'));
 });
+
+test('安装进度和扫码倒计时都交给页面：安装器拿到进度回调，官方授权拿到等待回调', async () => {
+  const { deps } = machine({ responses: ['agent_not_authenticated', 'agent_not_authenticated', 'ready'], authorizeError: ['auth_unsupported'] });
+  const progress = [], waits = [];
+  deps.onProgress = message => progress.push(message);
+  deps.onAuthWaiting = wait => waits.push(wait);
+  deps.install = async (_, { onProgress }) => { onProgress('npm 官方源下载太慢或连不上，改从国内镜像 npmmirror 下载，装好后和官方源核对…'); return { cli_path: standalone }; };
+  const authorize = deps.authorize;
+  deps.authorize = async args => { args.onWaiting?.({ timeoutMs: 300_000 }); return authorize(args); };
+  assert.equal((await connectWorkBuddy({ ...options, launch: 'page' }, deps)).ok, true);
+  assert.ok(progress.some(line => line.includes('国内镜像')));
+  assert.deepEqual(waits, [{ timeoutMs: 300_000 }, { timeoutMs: 300_000 }]);
+});
