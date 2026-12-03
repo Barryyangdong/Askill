@@ -33,9 +33,12 @@ export type FinanceStage = (typeof FINANCE_STAGES)[number];
 
 export const FINANCE_PLUGIN: Plugin = {
   id: "finance",
-  apiRoute: (ctx, method, parts, body) => parts[0] === "mentors"
-    ? import("./mentors.ts").then(module => module.mentorRoute(ctx, method, parts.slice(1), body))
-    : undefined,
+  // 人物接口 /mentors/...(路由表在 mentors.ts);人物包导入要带整包资料,单独放宽请求体上限
+  apiMounts: [{
+    prefix: "mentors",
+    load: () => import("./mentors.ts").then(module => module.mentorRoutes()),
+    bodyLimits: [{ method: "POST", path: "import-pack", maxBytes: 32 * 1024 * 1024 }],
+  }],
   wrapToolRequest: financeToolRequest,
   stages: FINANCE_STAGES,
 

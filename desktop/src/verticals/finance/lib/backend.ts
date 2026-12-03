@@ -28,8 +28,20 @@ import type { RunCompareResult } from "./runCompareView.ts";
 import type { CostMethod, HoldingsView, ImportPreviewRow, MigrationResult, TradeIssue } from "./holdings.ts";
 import type { JournalView } from "./journal.ts";
 import type { VaImportInfo, VaImportPreview, VaImportResult } from "./vaImport.ts";
-import type { ReportSource, ToolReceipt } from "./chatSources.ts";
 import type { UpdateActionName, UpdateApplyJob, UpdateInfo } from "./update.ts";
+// 请求 / 响应形状与后端共用一份 zod 契约(只 import type,页面包里没有 zod)。新接口照这个写法接:见 orchestrator/src/contract/common.ts
+import type { Health } from "../../../../../orchestrator/src/contract/common.ts";
+import type { AlertsResult, ResearchStartRequest, RunDeleted, RunListItem, RunReport, RunStatus, StartResult } from "../../../../../orchestrator/src/contract/research.ts";
+import type { ResearchCancelRequest } from "../../../../../orchestrator/src/contract/jobs.ts";
+import type { LedgerDeleteRequest, LedgerOverview, LedgerRecord, LedgerRemoved } from "../../../../../orchestrator/src/contract/ledger.ts";
+import type { ReportPreview, ReportRemoved, ReportSummary, ReportUploadRequest } from "../../../../../orchestrator/src/contract/library.ts";
+import type { ChatConfirmResearchRequest, ChatProgress, ChatRequest, ChatResponse } from "../../../../../orchestrator/src/contract/chat.ts";
+import type { PageQueryRequest, PageResult as PageResultContract } from "../../../../../orchestrator/src/contract/page.ts";
+import type { CodeBuddyConnectJob, CodeBuddyConnectRequest, CodeBuddyPathRequest, LocalAgentStatus, WorkBuddyHandoffState } from "../../../../../orchestrator/src/contract/local_agents.ts";
+import type { ShortlineAiCancelRequest, ShortlineAiStartRequest, ShortlineViewQuery, ShortlineIntradayCaptureRequest, ShortlineViewId, ShortlineVerifySaveRequest, ShortlineWatchPollRequest } from "../../../../../orchestrator/src/finance/contract/shortline.ts";
+export type { CodeBuddyConnectJob, LocalAgentStatus, ShortlineViewId };
+export type { AlertDiff, RunListItem } from "../../../../../orchestrator/src/contract/research.ts";
+export type { LedgerRecord };
 
 export class ApiError extends Error {
   readonly status: number;
@@ -278,7 +290,6 @@ async function ensureSelectedLocalAgentReady(llm: unknown, signal?: AbortSignal)
   throw new ApiError(message, 409, code);
 }
 
-export type ShortlineViewId = "shortline_history" | "shortline_limit_trend" | "review_board_metrics" | "review_dragon" | "review_dragon_trend" | "review_sentiment_rhythm" | "shortline_verify" | "shortline_samples" | "shortline_structure" | "shortline_weekly" | "shortline_review" | "shortline_weekly_review";
 
 /** AI 复盘 / AI 周报开工:先确认选中的本地订阅能用,再带上 AI 配置发给后端 */
 async function startShortlineAi<T>(view: "shortline_review" | "shortline_weekly_review", date: string, signal?: AbortSignal): Promise<T> {
@@ -287,7 +298,7 @@ async function startShortlineAi<T>(view: "shortline_review" | "shortline_weekly_
   signal?.throwIfAborted();
   return await call<T>(`/view/${view}`, {
     method: "POST", signal,
-    body: JSON.stringify({ action: "start", date, ai: aiSourceName(String((runtime.llm as { provider?: unknown } | null)?.provider ?? "")), llm: runtime.llm, executionMode: runtime.executionMode }),
+    body: JSON.stringify({ action: "start", date, ai: aiSourceName(String((runtime.llm as { provider?: unknown } | null)?.provider ?? "")), llm: runtime.llm, executionMode: runtime.executionMode } satisfies ShortlineAiStartRequest),
   });
 }
 
@@ -303,7 +314,7 @@ export const backend = {
     return call<ImportResult>("/import", { method: "POST", signal,
       body: JSON.stringify({ kind: "position", files, llm: runtime.llm, executionMode: runtime.executionMode }) });
   },
-  health: () => call<{ ok: boolean; version: string }>("/health"),
+  health: () => call<Health>("/health"),
   product: () => call<ProductInfo>("/product"),
   /** 新版提示:到点了后端才去 GitHub 查(每天一次,没查成隔一小时再试);关掉后不联网 */
   update: () => call<UpdateInfo>("/update"),
@@ -313,17 +324,17 @@ export const backend = {
     method: "POST", body: JSON.stringify(version === undefined ? { action } : { action, version }),
   }),
   claimWorkBuddySetup: (id: string, signal: AbortSignal) =>
-    call<{ state: "waiting" | "verified" | "expired" | "failed" }>("/local-agents/codebuddy/handoff", {
+    call<WorkBuddyHandoffState>("/local-agents/codebuddy/handoff", {
       method: "POST", body: JSON.stringify({ action: "claim", id }), signal,
     }),
   /** 页面上的「一键授权接入」WorkBuddy：start / status / cancel。授权页由官方命令行自己打开，这里只看进度 */
-  codeBuddyConnect: (body: { action: "start"; site?: "cn" | "international"; allow_install?: boolean } | { action: "status" | "cancel"; id: string }, signal?: AbortSignal) =>
+  codeBuddyConnect: (body: CodeBuddyConnectRequest, signal?: AbortSignal) =>
     call<CodeBuddyConnectJob>("/local-agents/codebuddy/connect", { method: "POST", body: JSON.stringify(body), signal }),
   localAgents: (provider?: LocalAgentStatus["provider"]) =>
     call<LocalAgentStatus[]>(provider ? `/local-agents?provider=${encodeURIComponent(provider)}` : "/local-agents"),
   /** WorkBuddy 装在自动检测找不到的位置时手动指定(#50);null = 恢复自动检测。返回重新检测后的状态 */
   setCodeBuddyPath: (path: string | null) => call<LocalAgentStatus>("/local-agents/codebuddy/path", {
-    method: "POST", body: JSON.stringify({ path }),
+    method: "POST", body: JSON.stringify({ path } satisfies CodeBuddyPathRequest),
   }),
   /** SEC 联系方式(选填):只回来源和打码后的样子 */
   secContact: () => call<SecContactStatus>("/settings/sec-contact"),
@@ -331,18 +342,12 @@ export const backend = {
   setSecContact: (contact: string | null) => call<SecContactStatus>("/settings/sec-contact", {
     method: "POST", body: JSON.stringify({ contact }),
   }),
-  reports: () => call<{
-    id: string; name: string; size: number; ext: string; ts: number; uploaded_at: string;
-    chars: number; pages: number | null; truncated: boolean; symbols: string[];
-  }[]>("/reports"),
-  reportUpload: (name: string, content: string) => call<{
-    id: string; name: string; size: number; ext: string; ts: number; uploaded_at: string;
-    chars: number; pages: number | null; truncated: boolean; symbols: string[];
-  }>("/reports", { method: "POST", body: JSON.stringify({ name, content }) }),
-  reportDelete: (id: string) => call<{ removed: boolean }>(`/reports/${encodeURIComponent(id)}/delete`, {
+  reports: () => call<ReportSummary[]>("/reports"),
+  reportUpload: (name: string, content: string) => call<ReportSummary>("/reports", { method: "POST", body: JSON.stringify({ name, content } satisfies ReportUploadRequest) }),
+  reportDelete: (id: string) => call<ReportRemoved>(`/reports/${encodeURIComponent(id)}/delete`, {
     method: "POST", body: JSON.stringify({ id }),
   }),
-  reportPreview: (id: string) => call<{ report: { id: string; name: string }; text: string; truncated: boolean }>(`/reports/${encodeURIComponent(id)}/preview`),
+  reportPreview: (id: string) => call<ReportPreview>(`/reports/${encodeURIComponent(id)}/preview`),
 
   /** 只做内部路由；后端把 AI 来源做成不可逆指纹，执行时换源必须重新路由。 */
   routeTask: (task: ResearchTaskRequest, signal?: AbortSignal) => {
@@ -382,13 +387,7 @@ export const backend = {
       }),
     }),
 
-  ledger: () =>
-    call<{
-      kinds: Record<string, { label: string; properties: Record<string, unknown>; required: string[] }>;
-      labels: { fields: Record<string, string>; enums: Record<string, string> };
-      records: Record<string, LedgerRecord[]>;
-      issues: Record<string, { id: string; why: string }[]>;
-    }>("/ledger"),
+  ledger: () => call<LedgerOverview>("/ledger"),
   watchChange: (action: "add" | "remove" | "replace", symbols: string[]) =>
     call<{ added: number; records: LedgerRecord[] }>("/view/watchlist", { method: "POST", body: JSON.stringify({ action, symbols }) }),
   stopObservation: (id: string) =>
@@ -396,7 +395,7 @@ export const backend = {
   ledgerSave: (kind: string, record: Record<string, unknown>) =>
     call<LedgerRecord>(`/ledger/${encodeURIComponent(kind)}`, { method: "POST", body: JSON.stringify(record) }),
   ledgerDelete: (kind: string, id: string) =>
-    call<{ removed: boolean }>(`/ledger/${encodeURIComponent(kind)}/delete`, { method: "POST", body: JSON.stringify({ id }) }),
+    call<LedgerRemoved>(`/ledger/${encodeURIComponent(kind)}/delete`, { method: "POST", body: JSON.stringify({ id } satisfies LedgerDeleteRequest) }),
 
   /** 研究对比:同一家公司几次研究的过程指标并排(只读,最多 8 次) */
   runCompare: (runId: string) => call<RunCompareResult>(`/runs/${encodeURIComponent(runId)}/compare`),
@@ -438,7 +437,7 @@ export const backend = {
    * 短线(Vibe AStock)的五个视图:情绪历史 / 明日验证 / 涨停样本统计 / 结构变化 / 近 5 天。
    * 结果的类型在 `shortline/viewTypes.ts`;后端见 orchestrator/src/finance/shortline/。
    */
-  shortlineView: <T>(id: ShortlineViewId, query: { date: string; days?: number; refresh?: boolean }, signal?: AbortSignal) => {
+  shortlineView: <T>(id: ShortlineViewId, query: ShortlineViewQuery, signal?: AbortSignal) => {
     const qs = new URLSearchParams({ date: query.date });
     if (query.days !== undefined) qs.set("days", String(query.days));
     if (query.refresh) qs.set("refresh", "1");
@@ -446,30 +445,30 @@ export const backend = {
   },
   /** 明日验证:整晚的条件一起替换(没变的条目不重写) */
   shortlineVerifySave: (date: string, items: { metric: string; direction: string; reason: string }[]) =>
-    call<{ date: string; items: unknown[] }>("/view/shortline_verify", { method: "POST", body: JSON.stringify({ action: "save", date, items }) }),
+    call<{ date: string; items: unknown[] }>("/view/shortline_verify", { method: "POST", body: JSON.stringify({ action: "save", date, items } satisfies ShortlineVerifySaveRequest) }),
   /**
    * AI 复盘:开工后在后台一段段写(切走页面不打断),进度按日期查 `shortlineView("shortline_review")`。
    * 返回的是这次复盘当时的状态(类型见 shortline/viewTypes.ts 的 ReviewRun)。
    */
   shortlineReviewStart: <T>(date: string, signal?: AbortSignal) => startShortlineAi<T>("shortline_review", date, signal),
   shortlineReviewCancel: <T>(id: string) =>
-    call<T>("/view/shortline_review", { method: "POST", body: JSON.stringify({ action: "cancel", id }) }),
+    call<T>("/view/shortline_review", { method: "POST", body: JSON.stringify({ action: "cancel", id } satisfies ShortlineAiCancelRequest) }),
   /** AI 周报:写 date 所在那一周(周一起、到 date 为止);和 AI 复盘一样在后台写,进度按日期查 `shortlineView("shortline_weekly_review")` */
   shortlineWeeklyReviewStart: <T>(date: string, signal?: AbortSignal) => startShortlineAi<T>("shortline_weekly_review", date, signal),
   shortlineWeeklyReviewCancel: <T>(id: string) =>
-    call<T>("/view/shortline_weekly_review", { method: "POST", body: JSON.stringify({ action: "cancel", id }) }),
+    call<T>("/view/shortline_weekly_review", { method: "POST", body: JSON.stringify({ action: "cancel", id } satisfies ShortlineAiCancelRequest) }),
   /**
    * 盯盘 · 实时动态:页面开着时每隔几秒问一次,后台取行情、判断异动(几个窗口共用一份,不会重复报)。
    * 下一次隔多久听后端回的 `poll_ms`。类型见 shortline/watchTypes.ts。
    */
   shortlineWatchPoll: <T>(signal?: AbortSignal, snapshot = false) =>
-    call<T>("/view/shortline_watch", { method: "POST", signal, body: JSON.stringify({ action: "poll", ...(snapshot ? { snapshot: true } : {}) }) }),
+    call<T>("/view/shortline_watch", { method: "POST", signal, body: JSON.stringify({ action: "poll", ...(snapshot ? { snapshot: true as const } : {}) } satisfies ShortlineWatchPollRequest) }),
   /** 盯盘 · 竞价与盘中路径:某天的时点快照、09:25 竞价、昨晚验证条件的盘中读数(不给日期 = 今天) */
   shortlineIntraday: <T>(date: string | null, signal?: AbortSignal) =>
     call<T>(`/view/shortline_intraday${date ? `?date=${encodeURIComponent(date)}` : ""}`, { signal }),
   /** 在时点窗口里手动存一张快照(窗口外后端会说哪几个时间能存) */
   shortlineIntradayCapture: <T>() =>
-    call<T>("/view/shortline_intraday", { method: "POST", body: JSON.stringify({ action: "capture" }) }),
+    call<T>("/view/shortline_intraday", { method: "POST", body: JSON.stringify({ action: "capture" } satisfies ShortlineIntradayCaptureRequest) }),
 
   /**
    * 交易日志(个人交易数据,不进 AI):主视图一次给全(流水切成的交易、分组、风险与纪律、复查清单、模式卡、设置),
@@ -535,23 +534,23 @@ export const backend = {
       if (polling || finished || signal?.aborted) return;
       polling = true;
       try {
-        const status = await call<{ phase: string; completed: number } | null>(`/chat/progress/${progressId}`, { signal });
+        const status = await call<ChatProgress | null>(`/chat/progress/${progressId}`, { signal });
         if (!finished && !signal?.aborted && status) onProgress?.(status.phase === "tool" ? "正在执行受控工具" : status.phase === "waiting" ? `等待模型回复 · 工具已返回 ${status.completed} 次` : "正在接收结果");
       } catch { /* Progress transport is optional; never retry the actual question. */ }
       finally { polling = false; }
     };
     const timer = onProgress ? window.setInterval(() => void poll(), 1500) : undefined;
-    try { return await call<{ session: string; reply: string; redacted: number; duration_ms: number; tool_activity?: ToolReceipt[]; report_sources?: ReportSource[]; pending_research?: { id: string; symbol: string; company_name?: string; endpoints: string }[] }>("/chat", {
+    try { return await call<ChatResponse>("/chat", {
       method: "POST",
       // requestRuntime 已按 `!== undefined` 处理调用方覆盖，显式 null 会继续传给后端形状校验，
       // 不会被真值判断吃掉。AI 来源与执行方式必须在同一请求体里一起发送。
-      body: JSON.stringify({ session, message, executionMode: runtime.executionMode, llm: runtime.llm, progress_id: progressId }),
+      body: JSON.stringify({ session, message, executionMode: runtime.executionMode, llm: runtime.llm, progress_id: progressId } satisfies ChatRequest),
       signal,
     }); } finally { finished = true; if (timer !== undefined) window.clearInterval(timer); }
   },
 
-  confirmChatResearch: (id: string, signal?: AbortSignal) => call<{ run_id: string }>("/chat/confirm-research", {
-    method: "POST", body: JSON.stringify({ id, ...requestRuntime() }), signal,
+  confirmChatResearch: (id: string, signal?: AbortSignal) => call<StartResult>("/chat/confirm-research", {
+    method: "POST", body: JSON.stringify({ id, ...requestRuntime() } satisfies ChatConfirmResearchRequest), signal,
   }),
 
   /**
@@ -711,7 +710,7 @@ export const backend = {
         ...(opts.refresh ? { refresh: true } : {}),
         ...(opts.mode ? { mode: opts.mode } : {}),
         ...(opts.blockArgs ? { blockArgs: opts.blockArgs } : {}),
-      }),
+      } satisfies PageQueryRequest),
     }),
 
   /**
@@ -722,15 +721,15 @@ export const backend = {
    * ⚠️ 它会真的花模型额度、跑十几分钟，所以必须由用户显式点，不能页面一打开就跑。
    * `llm` 给了就只这一次用它（研究对比里「请另一家 Agent 也研究这只」），不改「接入 AI」里存的设置。
    */
-  startResearch: (body: { symbol: string; company_name?: string; market?: string; endpoints?: "core" | "full"; knowledge?: "on" | "off"; stages?: string[] }, llm?: LlmConfig) => {
+  startResearch: (body: Pick<ResearchStartRequest, "symbol" | "company_name" | "market" | "endpoints" | "knowledge" | "stages">, llm?: LlmConfig) => {
     const runtime = requestRuntime(llm);
-    return call<{ run_id: string; log: string; pid?: number }>("/research", {
-      method: "POST", body: JSON.stringify({ ...body, executionMode: runtime.executionMode, llm: runtime.llm }),
+    return call<StartResult>("/research", {
+      method: "POST", body: JSON.stringify({ ...body, executionMode: runtime.executionMode, llm: runtime.llm } satisfies ResearchStartRequest),
     });
   },
 
   researchStatus: (id: string) => call<ResearchStatus>(`/runs/${encodeURIComponent(id)}/status`),
-  cancelResearch: (id: string) => call<ResearchStatus>("/research/cancel", { method: "POST", body: JSON.stringify({ run_id: id }) }),
+  cancelResearch: (id: string) => call<ResearchStatus>("/research/cancel", { method: "POST", body: JSON.stringify({ run_id: id } satisfies ResearchCancelRequest) }),
 
   /**
    * 「昨天以来变了什么」：对齐同一标的最近两次研究。
@@ -738,7 +737,7 @@ export const backend = {
    *    **不能显示成"没有变化"**。这两件事完全不同。
    */
   alerts: (symbol: string, market?: string, base?: string, next?: string) =>
-    call<{ symbol: string; base: string; next: string; diffs: AlertDiff[] }>(
+    call<AlertsResult>(
       `/alerts?symbol=${encodeURIComponent(symbol)}${market ? `&market=${encodeURIComponent(market)}` : ""}`
       + `${base ? `&base=${encodeURIComponent(base)}` : ""}${next ? `&next=${encodeURIComponent(next)}` : ""}`,
     ),
@@ -750,7 +749,7 @@ export const backend = {
    *  统一回 deleted:false,不要让界面弹一句「删除失败:HTTP 404」。 */
   deleteRun: async (id: string) => {
     try {
-      return await call<{ run_id: string; deleted: boolean }>(`/runs/${encodeURIComponent(id)}`, { method: "DELETE" });
+      return await call<RunDeleted>(`/runs/${encodeURIComponent(id)}`, { method: "DELETE" });
     } catch (e) {
       // 只认后端自己发的 not_found 码。光看 404 会把"代理/路由返回的 404"(HTML 错误页 → bad_response,
       // 或路径形状不对 → 通用 not found)也吞成删除成功,界面刷新后一个字的异常都看不见。
@@ -759,16 +758,9 @@ export const backend = {
     }
   },
   report: (id: string) =>
-    call<{ run_id: string; report: string | null; appendix: string | null; availability: "ready" | "unvalidated" | "missing"; run_status: string | null }>(`/runs/${encodeURIComponent(id)}/report`),
+    call<RunReport>(`/runs/${encodeURIComponent(id)}/report`),
 };
 
-export interface LedgerRecord {
-  id: string;
-  kind: string;
-  created_at: string;
-  updated_at: string;
-  [field: string]: unknown;
-}
 
 /** 模板自己声明的实测状态:verified = 实测可用 / unsupported = 实测不可用 / untested = 没测过 */
 export type ApiVerification = "verified" | "unsupported" | "untested";
@@ -811,37 +803,6 @@ export interface SecContactStatus {
   masked: string | null;
   /** 格式对不对(环境变量是部署者自己写的,可能不对) */
   valid: boolean;
-}
-
-export interface CodeBuddyConnectJob {
-  id: string;
-  state: "running" | "done" | "failed" | "cancelled";
-  message: string;
-  code?: string;
-  detail?: string;
-  /** 正在等用户在官方授权页扫码确认时为 "authorize" */
-  stage?: "authorize";
-  /** 扫码还剩多少毫秒（服务按授权等待上限算好）；只在 stage 为 authorize 时给 */
-  authRemainingMs?: number;
-}
-
-export interface LocalAgentStatus {
-  provider: "cli-codex" | "cli-claude" | "cli-codebuddy";
-  name: "Codex" | "Claude Code" | "WorkBuddy / CodeBuddy";
-  installed: boolean;
-  authenticated: boolean;
-  available: boolean;
-  version: string | null;
-  status: "ready" | "not_installed" | "not_authenticated" | "probe_failed";
-  detail: string;
-  /** 用的是桌面版自带的命令行，还是使用者自己装的独立命令行(只有 WorkBuddy / CodeBuddy 有) */
-  cli_kind?: "bundled" | "standalone";
-  /** desktop_only：桌面版登录了，但内置命令行对外没有授权；status 仍是 not_authenticated */
-  login_scope?: "desktop_only";
-  /** 正在用设置页里手动指定的位置(只有 WorkBuddy / CodeBuddy 有) */
-  custom_path?: boolean;
-  /** 存着一个手动指定的位置(哪怕已经找不到了):据此给出「恢复自动检测」 */
-  saved_path?: boolean;
 }
 
 /** 一段产出里数字的着落。三档分开报 —— 混成一个数等于什么都没说 */
@@ -939,7 +900,8 @@ export interface PageContext {
   realtime_matches_review_day?: boolean;
 }
 
-export interface PageResult {
+/** 页面查询的结果:Core 给通用形状,这里把业务上下文与块细化成本垂类实际下发的样子 */
+export interface PageResult extends Omit<PageResultContract, "context" | "blocks"> {
   query: string;
   title: string;
   intent: string;
@@ -950,46 +912,10 @@ export interface PageResult {
   mixed_ages: boolean;
 }
 
-/** 一次研究运行的状态。**阶段是逐个推进的**，界面据此显示进度而不是一个转圈 */
-export interface ResearchStatus {
-  run_id: string;
-  exists: boolean;
-  status: string;
-  exit_code: number | null;
-  stages: { stage: string; status: string; attempts?: number }[];
-  evidence_count: number | null;
-  calculation_count: number | null;
-  finished_at: string | null;
-  last_events?: unknown[];
-  failure?: { code: string; message: string; action: string; retryable: boolean } | null;
-  report?: boolean;
-  viewer?: boolean;
-}
 
-/** 两次研究之间的一条差异。`kind` 分变了 / 新增 / 消失 —— 三者要分开显示，别糊成"有变化" */
-export interface AlertDiff {
-  key: string; field: string; period: string; unit: string;
-  kind: "changed" | "added" | "removed";
-  /** 🔴 `id` 是证据 id —— **必须带出来**:界面上的每个数字都要能点回它出自哪条证据。
-   *  后端一直在给,是界面此前把它丢了。 */
-  base?: { id?: string; value: unknown; period: string; source: string; as_of?: string };
-  next?: { id?: string; value: unknown; period: string; source: string; as_of?: string };
-}
 
-export interface RunListItem {
-  run_id: string;
-  status: string | null;
-  symbol: string | null;
-  /** 名称来自这次研究已落盘的证据，不在前端猜；归档另展示状态与开始时间。 */
-  name: string | null;
-  /** 同代码不同市场不算时间序列 —— 比较两次运行要带上它 */
-  market: string | null;
-  started_at: string | null;
-  finished_at: string | null;
-  stages_done: number | null;
-  stages_total: number | null;
-  test_scenario: boolean;
-}
+/** 一次研究运行的状态(阶段逐个推进,界面据此显示进度)。形状与后端同一份契约 */
+export type ResearchStatus = RunStatus;
 
 /* ---------- 信封读法 ---------- */
 

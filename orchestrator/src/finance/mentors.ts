@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { readJson, sha256Text, writeJson } from "../fsutil.ts";
 import { checkLlmShape, safePath, ServiceError, type ServiceContext } from "../service.ts";
+import { NO_ROUTE, segmentTable, type SegmentRequest, type SegmentRoute } from "../http/segment_table.ts";
 import { lightChatTurn } from "../light_chat.ts";
 import { mentorShortline } from "./mentor_shortline.ts";
 import { mentorToday } from "./mentor_market.ts";
@@ -215,216 +216,292 @@ function localFeedback(item: MentorCase, a: Answer): string {
   return (item.evidenceType === "author_post" ? "本题依据作者公开帖中的自述核对。" : "") + diff + inquiry + "回看你写的条件“" + a.condition.slice(0,160) + "”，它在下一交易日能被哪一项数据证实或推翻？";
 }
 
-export async function mentorRoute(ctx: ServiceContext, method: string, parts: string[], body: (maxBytes?: number) => Promise<Record<string, unknown>>,
-  services = {today: mentorToday, coach: lightChatTurn, shortline:mentorShortline}) {
+type MentorServices = {today: typeof mentorToday; coach: typeof lightChatTurn; shortline: typeof mentorShortline};
+const DEFAULT_MENTOR_SERVICES: MentorServices = {today: mentorToday, coach: lightChatTurn, shortline: mentorShortline};
+
+/** 人物接口每次处理都要的上下文:目录在命中路由时就解析(与原来一样,早于任何业务校验) */
+interface MentorEnv {
+  ctx: ServiceContext;
+  services: MentorServices;
+  /** 内置人物包目录 */
+  dir: string;
+  /** 本机收录的人物包目录 */
+  customDir: string;
+  card: (p: Pack) => ReturnType<typeof mentorCard>;
+}
+
+function mentorCard(ctx: ServiceContext, p: Pack) {
+  return {id:p.id, name:p.name, summary:p.summary, version:p.version, caseCount:p.cases.length, quoteCount:studyMaterials(ctx,p).quotes.length,...(p.displayOrder!==undefined && {displayOrder:p.displayOrder}),...(hasMentorPersona(ctx.repoRoot,p.id) && {persona:true})};
+}
+
+function mentorEnv(ctx: ServiceContext, services: MentorServices): MentorEnv {
   const dir = path.join(ctx.repoRoot, "knowledge", "mentors");
   const customDir = safePath(ctx, "mentor-profiles");
+  return {ctx, services, dir, customDir, card: (p) => mentorCard(ctx, p)};
+}
+
+function listMentors({ctx, dir, customDir, card}: MentorEnv) {
   const files = (root: string) => fs.existsSync(root) ? fs.readdirSync(root).filter(name => /^[a-z][a-z0-9_-]*\.json$/.test(name)).sort() : [];
-  const card = (p: Pack) => ({id:p.id, name:p.name, summary:p.summary, version:p.version, caseCount:p.cases.length, quoteCount:studyMaterials(ctx,p).quotes.length,...(p.displayOrder!==undefined && {displayOrder:p.displayOrder}),...(hasMentorPersona(ctx.repoRoot,p.id) && {persona:true})});
-  if (method==="GET" && parts.length===1 && parts[0]==="pack-schema") {
-    return {...z.toJSONSchema(packSchema,{io:"input"}),title:"Askill 人物包 v1",additionalProperties:false};
-  }
-  if (parts.length===1 && parts[0]==="import-pack" && method==="POST") {
-    const input=await body(32*1024*1024);
-    const parsed=packSchema.safeParse(input);
-    if (!parsed.success) invalid("人物包校验失败："+parsed.error.issues.slice(0,4).map(e=>e.path.join(".")+" "+e.message).join("；"));
-    const incoming=parsed.data;
-    const extra=Object.keys(input).filter(k=>!Object.hasOwn(incoming,k));
-    if (extra.length) invalid("人物包含有未识别的字段："+extra.join("、"));
-    if (["import-pack","pack-schema","board"].includes(incoming.id)) invalid("该人物编号用于人物包接口，请更换编号");
-    const filename=incoming.id+".json";
-    if (fs.existsSync(path.join(dir,filename))) invalid("此编号属于内置人物。请在素材管理追加资料，或为新人物使用独立编号");
-    if (incoming.archiveEvidence && !incoming.records?.length && !incoming.dialogues?.length) invalid("单文件导入需要在 records 或 dialogues 中提供配套原始记录");
-    for (const resource of Object.values(incoming.archiveResources ?? {})) {
-      if (!["public","dist"].some(folder=>fs.existsSync(path.join(ctx.repoRoot,"desktop",folder,resource.slice(1))))) invalid("本机没有安装人物包引用的静态档案："+resource);
+  const mentors = [dir,customDir].flatMap(root => files(root).flatMap(name => {
+    try {
+      if (root === customDir) safePath(ctx, "mentor-profiles", name);
+      return [card(loadPack(root, name.slice(0,-5)))];
+    } catch (error) {
+      if (!(error instanceof ServiceError)) throw error;
+      return [];
     }
-    const target=safePath(ctx,"mentor-profiles",filename);
-    if (fs.existsSync(target)) {
-      const previous=packSchema.parse(readJson(target));
-      if (isDeepStrictEqual(previous,incoming)) return card(loadPack(customDir,incoming.id));
-      if (previous.name!==incoming.name) invalid("该编号已经属于其他人物");
-      const empty=!previous.quotes.length && !previous.cases.length && !previous.methods.length && !previous.records?.length && !previous.dialogues?.length && !previous.referenceProfile && !previous.behavior;
-      if (!empty && previous.version===incoming.version) invalid("同版本的内容不同。追加资料请更新 version");
-      for (const key of ["cases","quotes","methods","records","dialogues","sourceExercises"] as const) {
-        const entries=new Set((incoming[key] ?? []).map(row=>JSON.stringify(row)));
-        if (previous[key]?.some(row=>!entries.has(JSON.stringify(row)))) invalid("追加版本需要保留原有的 "+key+" 记录");
-      }
+  }));
+  mentors.sort((a,b)=>(a.displayOrder??Number.MAX_SAFE_INTEGER)-(b.displayOrder??Number.MAX_SAFE_INTEGER));
+  return mentors;
+}
+
+async function importPack({ctx, dir, customDir, card}: MentorEnv, body: SegmentRequest["body"]) {
+  const input=await body(32*1024*1024);
+  const parsed=packSchema.safeParse(input);
+  if (!parsed.success) invalid("人物包校验失败："+parsed.error.issues.slice(0,4).map(e=>e.path.join(".")+" "+e.message).join("；"));
+  const incoming=parsed.data;
+  const extra=Object.keys(input).filter(k=>!Object.hasOwn(incoming,k));
+  if (extra.length) invalid("人物包含有未识别的字段："+extra.join("、"));
+  if (["import-pack","pack-schema","board"].includes(incoming.id)) invalid("该人物编号用于人物包接口，请更换编号");
+  const filename=incoming.id+".json";
+  if (fs.existsSync(path.join(dir,filename))) invalid("此编号属于内置人物。请在素材管理追加资料，或为新人物使用独立编号");
+  if (incoming.archiveEvidence && !incoming.records?.length && !incoming.dialogues?.length) invalid("单文件导入需要在 records 或 dialogues 中提供配套原始记录");
+  for (const resource of Object.values(incoming.archiveResources ?? {})) {
+    if (!["public","dist"].some(folder=>fs.existsSync(path.join(ctx.repoRoot,"desktop",folder,resource.slice(1))))) invalid("本机没有安装人物包引用的静态档案："+resource);
+  }
+  const target=safePath(ctx,"mentor-profiles",filename);
+  if (fs.existsSync(target)) {
+    const previous=packSchema.parse(readJson(target));
+    if (isDeepStrictEqual(previous,incoming)) return card(loadPack(customDir,incoming.id));
+    if (previous.name!==incoming.name) invalid("该编号已经属于其他人物");
+    const empty=!previous.quotes.length && !previous.cases.length && !previous.methods.length && !previous.records?.length && !previous.dialogues?.length && !previous.referenceProfile && !previous.behavior;
+    if (!empty && previous.version===incoming.version) invalid("同版本的内容不同。追加资料请更新 version");
+    for (const key of ["cases","quotes","methods","records","dialogues","sourceExercises"] as const) {
+      const entries=new Set((incoming[key] ?? []).map(row=>JSON.stringify(row)));
+      if (previous[key]?.some(row=>!entries.has(JSON.stringify(row)))) invalid("追加版本需要保留原有的 "+key+" 记录");
     }
-    writeJson(target,incoming);
-    return card(loadPack(customDir,incoming.id));
   }
-  const board = method === "GET" && parts[0] === "board" && parts.length <= 2;
-  if (board || !parts.length && (method === "GET" || method === "POST")) {
-    const mentors = [dir,customDir].flatMap(root => files(root).flatMap(name => {
-      try {
-        if (root === customDir) safePath(ctx, "mentor-profiles", name);
-        return [card(loadPack(root, name.slice(0,-5)))];
-      } catch (error) {
-        if (!(error instanceof ServiceError)) throw error;
-        return [];
-      }
-    }));
-    mentors.sort((a,b)=>(a.displayOrder??Number.MAX_SAFE_INTEGER)-(b.displayOrder??Number.MAX_SAFE_INTEGER));
-    if (board) return mentorBoard(ctx,mentors,parts[1]);
-    if (method === "GET") return {mentors};
-    const name = field(await body(), "name", 36).normalize("NFKC").trim();
-    if (!name || /[\u0000-\u001f<>]/u.test(name)) invalid("人物名称含有无效字符");
-    const existing = mentors.find(p => p.name === name);
-    if (existing) return existing;
-    const id = "person-" + sha256Text(name).slice(0, 20);
-    const target = safePath(ctx, "mentor-profiles", id + ".json");
-    if (!fs.existsSync(target)) writeJson(target, {id,name,version:"1",summary:"由本地收录的公开资料建立人物档案。",methods:[],quotes:[],cases:[]});
-    return card(loadPack(customDir, id));
+  writeJson(target,incoming);
+  return card(loadPack(customDir,incoming.id));
+}
+
+async function createMentor(env: MentorEnv, body: SegmentRequest["body"]) {
+  const {ctx, customDir, card} = env;
+  const mentors = listMentors(env);
+  const name = field(await body(), "name", 36).normalize("NFKC").trim();
+  if (!name || /[\u0000-\u001f<>]/u.test(name)) invalid("人物名称含有无效字符");
+  const existing = mentors.find(p => p.name === name);
+  if (existing) return existing;
+  const id = "person-" + sha256Text(name).slice(0, 20);
+  const target = safePath(ctx, "mentor-profiles", id + ".json");
+  if (!fs.existsSync(target)) writeJson(target, {id,name,version:"1",summary:"由本地收录的公开资料建立人物档案。",methods:[],quotes:[],cases:[]});
+  return card(loadPack(customDir, id));
+}
+
+/** 某一位人物之下的接口:base 只有原始人物包;其余接口拿合并了本机方法沉淀的 pack 与学习记录文件 */
+interface PersonEnv extends MentorEnv { basePack: Pack }
+interface StudyEnv extends PersonEnv { pack: Pack; file: string }
+
+/** 只用原始人物包的接口(在合并本机沉淀之前处理) */
+const BASE_PERSON_ROUTES: readonly SegmentRoute<PersonEnv>[] = [
+  {method:"POST", path:"distill", handle: async ({body}, {ctx,basePack,services}) => distillMentorPlaybook(ctx,basePack,await body(),services.coach)},
+];
+
+const INSIGHT_ACTIONS = ["insight","ask","condition","synthesis"] as const;
+
+async function insightAction(action: (typeof INSIGHT_ACTIONS)[number], body: SegmentRequest["body"], {ctx,pack,file,services}: StudyEnv) {
+  const input = await body();
+  const date = action === "insight" && input.date === undefined ? undefined : field(input, "date", 10);
+  const result = await mentorInsight(ctx, pack, date, undefined, action === "insight" && input.refresh === true);
+  const insight = withMaterialEvidence(result, result.asOf ? mentorMaterialEvidence(ctx, pack.id, result.asOf, pack.cases) : [], pack);
+  // A later wall clock on the same evening is not a change of evidence.
+  const basis = sha256Text(JSON.stringify({...insight,retrieval:mentorRetrievalFingerprint(pack,insight),asOf:undefined,evidence:insight.evidence.map(e=>({
+    ...e,source:e.source.replace(/ · \d{4}-\d{2}-\d{2}T[\d:.+-]+Z?$/, ""),
+  }))})).slice(0, 24);
+  if (input.basis !== undefined && input.basis !== basis) throw new ServiceError("stale_mentor_basis","研判依据已更新，请刷新研判后重试。");
+  function noteHints(caseIds: string[]) {
+    if (!caseIds.length) return;
+    const state = history(file);
+    const added = caseIds.filter(id => !hintsFor(state,id).includes("人物研判对照"));
+    if (!added.length) return;
+    for (const id of added) markHint(state,id,"人物研判对照");
+    writeJson(file,state);
   }
-  const deeds = parts[1] === "deeds";
-  if (!parts[0] || parts.length > (deeds ? 4 : 2)) invalid("无效的人物路径");
-  if (!idPattern.test(parts[0])) invalid("人物编号无效");
-  const isCustom = !fs.existsSync(path.join(dir, parts[0]+".json"));
-  if (isCustom) safePath(ctx, "mentor-profiles", parts[0]+".json");
-  const basePack = loadPack(isCustom ? customDir : dir, parts[0]);
-  if (method==="POST" && parts[1]==="distill") return distillMentorPlaybook(ctx,basePack,await body(),services.coach);
-  const pack = packWithLocalPlaybook(ctx,basePack);
-  const file = safePath(ctx, "mentor-study", pack.id + ".json");
-  const action = parts[1];
-  if (method==="POST" && action==="viewpoint") return mentorViewpoint(ctx,pack,await body(),services.coach);
-  if (action==="journal") {
-    if (method==="GET") return listMentorJournal(ctx,pack.id);
-    if (method==="POST") return writeMentorJournal(ctx,pack.id,await body(),{run:services.coach});
-    invalid("手记操作无效");
+  if (action === "ask" || action === "synthesis") {
+    const reply = action === "ask" ? await askMentor(ctx, pack, insight, input, services.coach)
+      : await synthesizeMentor(ctx,pack,insight,basis,input,services.coach);
+    if (action === "synthesis" && reply.mode !== "ai") {
+      const archivedSynthesis = savedSynthesis(ctx,pack,insight.date,basis);
+      if (archivedSynthesis) return {...reply,archivedSynthesis};
+    }
+    noteHints(reply.evidence.flatMap(item => item.caseId ? [item.caseId] : []));
+    return reply;
   }
-  if (method==="GET" && action==="persona") return mentorPersonaView(ctx,pack.id);
-  if (method==="GET" && action==="ledger") return mentorLedger(ctx,pack.id);
-  if (deeds) {
-    if (method!=="GET") invalid("实盘记录只读");
-    if (parts.length===2) return mentorDeeds(ctx,pack.id);
-    if (parts.length===3) return mentorDeedsMonth(ctx,pack.id,parts[2]!);
-    if (parts[2]==="image") return mentorDeedImage(ctx,pack.id,parts[3]!);
-    invalid("无效的实盘记录路径");
+  if (action === "condition") {
+    const condition = insight.conditions.find(item => item.metric === input.metric);
+    if (!condition) invalid("本次研判没有这条可验证的条件");
+    await shortlineVerifyAct(ctx, {action:"append",date:insight.date,items:[condition]}, AbortSignal.timeout(60_000));
+    return {date:insight.date,metric:condition.metric};
   }
-  if (method==="POST" && action==="view-ask") return askViewpoint(ctx,pack,await body(),services.coach);
-  if (method==="POST" && action==="view-watch") return updateViewWatch(ctx,pack.id,await body());
-  if (method==="POST" && action==="review-observations") {
+  noteHints(insight.hintedCaseIds);
+  const stored = insight.conditions.length ? itemsByDate(ledgerList(ctx, LEDGER_KIND)[LEDGER_KIND] ?? []).byDate.get(insight.date) ?? [] : [];
+  const referenceChecks = pack.referenceProfile && packEvidenceAtClose(pack.referenceProfile.asOf,insight.date)
+    ? pack.referenceProfile.rules.map(rule => ({title:rule.title, observation:rule.observation ?? rule.condition}))
+    : [];
+  return {...insight,basis,referenceChecks,synthesis:savedSynthesis(ctx,pack,insight.date,basis,input.llm),savedMetrics:insight.conditions.filter(c => stored.some(s => s.metric === c.metric && s.direction === c.direction)).map(c => c.metric)};
+}
+
+/** 人物学习页的整份档案(GET /mentors/:id) */
+export type MentorStudyProfile = ReturnType<typeof studyProfile>;
+
+function studyProfile({ctx,pack,file}: StudyEnv) {
+  const state = history(file);
+  const {quotes,secondarySources} = studyMaterials(ctx,pack);
+  const playbook=buildMentorPlaybook(pack,new Date().toISOString());
+  const capabilities = {methods:playbook.rules.length>0 || !!pack.referenceProfile || pack.methods.length > 0 || secondarySources.length > 0, practice:pack.cases.length > 0,
+    quotes:quotes.length > 0, plans:true};
+  const archiveResources=pack.archiveResources ?? (pack.archiveEvidence && !pack.records && !pack.dialogues ? {home:"/mentor-archives/people/"+pack.id+".html",dialogues:"/mentor-dialogues/"+pack.id+".json"} : {});
+  return {id:pack.id,name:pack.name,summary:pack.summary,version:pack.version,caseCount:pack.cases.length,quoteCount:quotes.length,archiveEvidence:pack.archiveEvidence === true,capabilities,quotes,secondarySources,behavior:pack.behavior,referenceProfile:pack.referenceProfile,
+    playbook,sourceExercises:pack.sourceExercises ?? defaultExercises(quotes),recordCount:pack.records?.length ?? 0,
+    archiveResources:{...archiveResources,...(pack.dialogues?.length && {dialogues:"/api/mentors/"+pack.id+"/dialogues"})},
+    methods:pack.methods.map(({support,counter,...method}) => ({
+      ...method,testResult:methodCounts(pack,method.id) ?? method.testResult,exampleIds:[support,counter].flatMap(e=>e?[e.caseId]:[]).sort(),
+    })),
+    cases:pack.cases.map(({id,date,nextDate,prompt,market,holdingCount,positionPct,scene,context,evidenceType}) => {
+      const facts=archiveMeasurements({date,market,scene});
+      const prefix=pack.id+"/market/"+date+"/";
+      const evidence = [
+        ...(facts.breadth===null ? [] : [{id:prefix+"breadth",kind:"market",date,title:"市场广度",text:`历史涨跌幅样本中上涨占涨跌家数的 ${facts.breadth.toFixed(2)}%，分母剔除平盘。`,source:scene!.metrics.find(m=>m.key==="up")!.source}]),
+        ...(facts.premium===null ? [] : [{id:prefix+"feedback",kind:"market",date,title:"昨日近涨停组平均涨幅",text:`昨日近涨停组平均涨幅 ${facts.premium.toFixed(2)}%`,source:scene!.metrics.find(m=>m.key==="premium")!.source}]),
+        ...(positionPct===null ? [] : [{id:pack.id+"/position/"+date,kind:"behavior",date,title:"历史收盘仓位",text:`${positionPct}%`,source:"人物资料包 · 收盘仓位"}]),
+      ];
+      const rules=buildMethodReadings(pack,date,{...facts,position:positionPct},{breadth:facts.breadth===null?undefined:prefix+"breadth",premium:facts.premium===null?undefined:prefix+"feedback",position:pack.id+"/position/"+date});
+      const ids = new Set(rules.flatMap(rule=>rule.evidenceIds));
+      return {id,date,nextDate,prompt,market,holdingCount,positionPct,scene,...(context && {context}),...(evidenceType && {evidenceType}),hinted:state.hintedCases.includes(id),hintSources:hintsFor(state,id),
+        methodRules:rules,methodRuleEvidence:evidence.filter(e=>ids.has(e.id))};
+    }),
+    attempts:state.attempts, plans:state.plans};
+}
+
+async function todayView(method: string, {ctx,pack,file,services}: StudyEnv) {
+  const today = await services.today(ctx, pack.cases);
+  const shortline = today.date && today.status !== "unavailable"
+    ? await services.shortline(ctx,today.date) : null;
+  const validation = typeof pack.validationSummary === "string" ? pack.validationSummary : "";
+  if (method === "GET") {
+    const summary = today.matches.length ? "可展开历史对照，或先写下自己的判断。" : today.summary;
+    return {...today, shortline, summary:summary + validation, matches:[]};
+  }
+  if (today.status === "ready" && today.date) {
+    const state = history(file);
+    state.hintedDates = [...new Set([...state.hintedDates, today.date])];
+    for (const match of today.matches) markHint(state,match.caseId,"今日盘面对照");
+    writeJson(file,state);
+  }
+  return {...today, shortline, summary:today.summary + validation};
+}
+
+async function planAction(action: "plan" | "review", body: SegmentRequest["body"], {ctx,pack,file,services}: StudyEnv) {
+  const input = await body();
+  const date = field(input,"date",10);
+  const today = await services.today(ctx,pack.cases);
+  const state = history(file);
+  let plan = state.plans.find(p=>p.date === date);
+  if (action === "plan") {
+    if (plan) return plan;
+    if (today.date !== date || today.status !== "ready" || !today.asOf || !today.market) invalid("请使用已更新的完整收盘数据保存计划");
+    plan = {date,market:today.market,asOf:today.asOf,...answer(input,state.hintedDates.includes(date),pack.version)};
+    state.plans.push(plan);
+  } else {
+    if (!plan || today.status === "unavailable" || !today.date || today.date <= date) invalid("需要下一交易日的收盘数据后再复核计划");
+    plan.review = field(input,"review"); plan.reviewAt = new Date().toISOString();
+  }
+  writeJson(file,state);
+  return plan;
+}
+
+/** 练习类接口的公共前置:读请求体、找题、读学习记录(顺序与报错同原来) */
+async function practice(body: SegmentRequest["body"], {pack,file}: StudyEnv) {
+  const input = await body();
+  const item = pack.cases.find(c=>c.id === input.caseId);
+  if (!item) invalid("未找到历史案例");
+  const state = history(file);
+  return {input, item, state, entry: state.attempts.find(a=>a.caseId === item.id)};
+}
+
+/** 需要先有初答的练习接口 */
+async function answered(body: SegmentRequest["body"], env: StudyEnv) {
+  const p = await practice(body, env);
+  if (!p.entry) invalid("请先独立提交这道练习");
+  return {...p, entry: p.entry};
+}
+
+async function coachAction(body: SegmentRequest["body"], env: StudyEnv) {
+  const {pack,file,services,ctx} = env;
+  const {input,item,entry} = await answered(body, env);
+  if (entry.coach) return {text:entry.coach};
+  if (entry.packVersion !== pack.version) invalid("此练习来自较早的资料版本，请查看保存的历史反馈");
+  const llm = checkLlmShape(input.llm);
+  const reasoning = {
+    choice: entry.choice,
+    practice: entry.hinted ? "提示后作答" : "独立作答",
+    reasonCategory: /指数|涨跌|涨幅|跌幅/.test(entry.reason) ? "提及指数" :
+      /仓位|空仓|持仓/.test(entry.reason) ? "提及仓位" : "其他依据",
+    conditionCategory: /如果|若|一旦|突破|跌破|超过|低于|高于/.test(entry.condition) ? "提及条件或阈值" : "其他表述",
+  };
+  const methods = pack.methods.flatMap(m=>[m.support,m.counter].flatMap(e=>e?.caseId===item.id ?
+    [{title:m.title,principle:m.principle,limits:m.limits,example:e.note}] : []));
+  const message = coachMessage(item.evidenceType === "author_post", JSON.stringify({date:item.date,prompt:item.prompt,action:item.reveal.action,summary:entry.reveal.summary,context:item.context,scene:item.scene,holdingCount:item.holdingCount,positionPct:item.positionPct,methods,reasoning}));
+  let text: string;
+  try { text = (await services.coach(ctx,{llm,message,session:"mentor-coach"})).reply; }
+  catch { throw new ServiceError("mentor_coach_unavailable","AI 教练暂不可用，请检查接入 AI。初答和本地反馈已保存。"); }
+  if (item.evidenceType==="author_post" && /交割单|账户验证|新开仓|开新仓|加仓|满仓|重仓|轻仓/.test(text)) {
+    text = "本题依据作者对次日买入情况的公开自述。回到前一天收盘，你写下的哪个条件能用当时的资料核对？";
+  }
+  const latest = history(file);
+  const saved = latest.attempts.find(a=>a.caseId === item.id);
+  if (!saved) invalid("初答已不存在，请刷新");
+  saved.coach ??= text;
+  writeJson(file,latest);
+  return {text:saved.coach};
+}
+
+/**
+ * 某一位人物之下(`/mentors/:id/...`)的接口,路径相对人物编号之后。按顺序匹配;
+ * 最后几条兜底给出与原来相同的报错(方法不对 / 手记、资料、实盘记录的无效操作 / 无效的学习操作)。
+ */
+const STUDY_ROUTES: readonly SegmentRoute<StudyEnv>[] = [
+  {method:"POST", path:"viewpoint", handle: async ({body}, {ctx,pack,services}) => mentorViewpoint(ctx,pack,await body(),services.coach)},
+  {method:"GET", path:"journal", handle: (_req, {ctx,pack}) => listMentorJournal(ctx,pack.id)},
+  {method:"POST", path:"journal", handle: async ({body}, {ctx,pack,services}) => writeMentorJournal(ctx,pack.id,await body(),{run:services.coach})},
+  {method:"*", path:"journal", handle: () => invalid("手记操作无效")},
+  {method:"GET", path:"persona", handle: (_req, {ctx,pack}) => mentorPersonaView(ctx,pack.id)},
+  {method:"GET", path:"ledger", handle: (_req, {ctx,pack}) => mentorLedger(ctx,pack.id)},
+  {method:"GET", path:"deeds", handle: (_req, {ctx,pack}) => mentorDeeds(ctx,pack.id)},
+  {method:"GET", path:"deeds/:month", handle: ({params}, {ctx,pack}) => mentorDeedsMonth(ctx,pack.id,params.month!)},
+  {method:"GET", path:"deeds/image/:name", handle: ({params}, {ctx,pack}) => mentorDeedImage(ctx,pack.id,params.name!)},
+  {method:"*", path:"deeds/*", handle: ({method}) => invalid(method!=="GET" ? "实盘记录只读" : "无效的实盘记录路径")},
+  {method:"POST", path:"view-ask", handle: async ({body}, {ctx,pack,services}) => askViewpoint(ctx,pack,await body(),services.coach)},
+  {method:"POST", path:"view-watch", handle: async ({body}, {ctx,pack}) => updateViewWatch(ctx,pack.id,await body())},
+  {method:"POST", path:"review-observations", handle: async ({body}, {ctx,pack}) => {
     const input=await body();
     const date=field(input,"date",10), asOf=field(input,"asOf",40);
     if (!isoDay.safeParse(date).success || !z.iso.datetime({offset:true}).safeParse(asOf).success) invalid("复盘日期或数据时间无效。");
     return reviewIntradayWatches(ctx,pack.id,date,asOf);
-  }
-  if (method==="GET" && action==="dialogues") return pack.dialogues ?? [];
-  if (method==="GET" && action==="records") return pack.records ?? [];
-  if (action === "materials") {
-    if (method === "GET") return listMentorMaterials(ctx, pack.id);
-    if (method === "POST") return importMentorMaterial(ctx, pack.id, await body(256 * 1024));
-    invalid("资料操作无效");
-  }
-  if (method === "POST" && (action === "insight" || action === "ask" || action === "condition" || action === "synthesis")) {
-    const input = await body();
-    const date = action === "insight" && input.date === undefined ? undefined : field(input, "date", 10);
-    const result = await mentorInsight(ctx, pack, date, undefined, action === "insight" && input.refresh === true);
-    const insight = withMaterialEvidence(result, result.asOf ? mentorMaterialEvidence(ctx, pack.id, result.asOf, pack.cases) : [], pack);
-    // A later wall clock on the same evening is not a change of evidence.
-    const basis = sha256Text(JSON.stringify({...insight,retrieval:mentorRetrievalFingerprint(pack,insight),asOf:undefined,evidence:insight.evidence.map(e=>({
-      ...e,source:e.source.replace(/ · \d{4}-\d{2}-\d{2}T[\d:.+-]+Z?$/, ""),
-    }))})).slice(0, 24);
-    if (input.basis !== undefined && input.basis !== basis) throw new ServiceError("stale_mentor_basis","研判依据已更新，请刷新研判后重试。");
-    function noteHints(caseIds: string[]) {
-      if (!caseIds.length) return;
-      const state = history(file);
-      const added = caseIds.filter(id => !hintsFor(state,id).includes("人物研判对照"));
-      if (!added.length) return;
-      for (const id of added) markHint(state,id,"人物研判对照");
-      writeJson(file,state);
-    }
-    if (action === "ask" || action === "synthesis") {
-      const reply = action === "ask" ? await askMentor(ctx, pack, insight, input, services.coach)
-        : await synthesizeMentor(ctx,pack,insight,basis,input,services.coach);
-      if (action === "synthesis" && reply.mode !== "ai") {
-        const archivedSynthesis = savedSynthesis(ctx,pack,insight.date,basis);
-        if (archivedSynthesis) return {...reply,archivedSynthesis};
-      }
-      noteHints(reply.evidence.flatMap(item => item.caseId ? [item.caseId] : []));
-      return reply;
-    }
-    if (action === "condition") {
-      const condition = insight.conditions.find(item => item.metric === input.metric);
-      if (!condition) invalid("本次研判没有这条可验证的条件");
-      await shortlineVerifyAct(ctx, {action:"append",date:insight.date,items:[condition]}, AbortSignal.timeout(60_000));
-      return {date:insight.date,metric:condition.metric};
-    }
-    noteHints(insight.hintedCaseIds);
-    const stored = insight.conditions.length ? itemsByDate(ledgerList(ctx, LEDGER_KIND)[LEDGER_KIND] ?? []).byDate.get(insight.date) ?? [] : [];
-    const referenceChecks = pack.referenceProfile && packEvidenceAtClose(pack.referenceProfile.asOf,insight.date)
-      ? pack.referenceProfile.rules.map(rule => ({title:rule.title, observation:rule.observation ?? rule.condition}))
-      : [];
-    return {...insight,basis,referenceChecks,synthesis:savedSynthesis(ctx,pack,insight.date,basis,input.llm),savedMetrics:insight.conditions.filter(c => stored.some(s => s.metric === c.metric && s.direction === c.direction)).map(c => c.metric)};
-  }
-  if (method === "GET" && !action) {
-    const state = history(file);
-    const {quotes,secondarySources} = studyMaterials(ctx,pack);
-    const playbook=buildMentorPlaybook(pack,new Date().toISOString());
-    const capabilities = {methods:playbook.rules.length>0 || !!pack.referenceProfile || pack.methods.length > 0 || secondarySources.length > 0, practice:pack.cases.length > 0,
-      quotes:quotes.length > 0, plans:true};
-    const archiveResources=pack.archiveResources ?? (pack.archiveEvidence && !pack.records && !pack.dialogues ? {home:"/mentor-archives/people/"+pack.id+".html",dialogues:"/mentor-dialogues/"+pack.id+".json"} : {});
-    return {id:pack.id,name:pack.name,summary:pack.summary,version:pack.version,caseCount:pack.cases.length,quoteCount:quotes.length,archiveEvidence:pack.archiveEvidence === true,capabilities,quotes,secondarySources,behavior:pack.behavior,referenceProfile:pack.referenceProfile,
-      playbook,sourceExercises:pack.sourceExercises ?? defaultExercises(quotes),recordCount:pack.records?.length ?? 0,
-      archiveResources:{...archiveResources,...(pack.dialogues?.length && {dialogues:"/api/mentors/"+pack.id+"/dialogues"})},
-      methods:pack.methods.map(({support,counter,...method}) => ({
-        ...method,testResult:methodCounts(pack,method.id) ?? method.testResult,exampleIds:[support,counter].flatMap(e=>e?[e.caseId]:[]).sort(),
-      })),
-      cases:pack.cases.map(({id,date,nextDate,prompt,market,holdingCount,positionPct,scene,context,evidenceType}) => {
-        const facts=archiveMeasurements({date,market,scene});
-        const prefix=pack.id+"/market/"+date+"/";
-        const evidence = [
-          ...(facts.breadth===null ? [] : [{id:prefix+"breadth",kind:"market",date,title:"市场广度",text:`历史涨跌幅样本中上涨占涨跌家数的 ${facts.breadth.toFixed(2)}%，分母剔除平盘。`,source:scene!.metrics.find(m=>m.key==="up")!.source}]),
-          ...(facts.premium===null ? [] : [{id:prefix+"feedback",kind:"market",date,title:"昨日近涨停组平均涨幅",text:`昨日近涨停组平均涨幅 ${facts.premium.toFixed(2)}%`,source:scene!.metrics.find(m=>m.key==="premium")!.source}]),
-          ...(positionPct===null ? [] : [{id:pack.id+"/position/"+date,kind:"behavior",date,title:"历史收盘仓位",text:`${positionPct}%`,source:"人物资料包 · 收盘仓位"}]),
-        ];
-        const rules=buildMethodReadings(pack,date,{...facts,position:positionPct},{breadth:facts.breadth===null?undefined:prefix+"breadth",premium:facts.premium===null?undefined:prefix+"feedback",position:pack.id+"/position/"+date});
-        const ids = new Set(rules.flatMap(rule=>rule.evidenceIds));
-        return {id,date,nextDate,prompt,market,holdingCount,positionPct,scene,...(context && {context}),...(evidenceType && {evidenceType}),hinted:state.hintedCases.includes(id),hintSources:hintsFor(state,id),
-          methodRules:rules,methodRuleEvidence:evidence.filter(e=>ids.has(e.id))};
-      }),
-      attempts:state.attempts, plans:state.plans};
-  }
-  if (action === "today" && (method === "POST" || method === "GET")) {
-    const today = await services.today(ctx, pack.cases);
-    const shortline = today.date && today.status !== "unavailable"
-      ? await services.shortline(ctx,today.date) : null;
-    const validation = typeof pack.validationSummary === "string" ? pack.validationSummary : "";
-    if (method === "GET") {
-      const summary = today.matches.length ? "可展开历史对照，或先写下自己的判断。" : today.summary;
-      return {...today, shortline, summary:summary + validation, matches:[]};
-    }
-    if (today.status === "ready" && today.date) {
-      const state = history(file);
-      state.hintedDates = [...new Set([...state.hintedDates, today.date])];
-      for (const match of today.matches) markHint(state,match.caseId,"今日盘面对照");
-      writeJson(file,state);
-    }
-    return {...today, shortline, summary:today.summary + validation};
-  }
-  if (method !== "POST") invalid("请求方法无效");
-  const input = await body();
-  if (action === "plan" || action === "review") {
-    const date = field(input,"date",10);
-    const today = await services.today(ctx,pack.cases);
-    const state = history(file);
-    let plan = state.plans.find(p=>p.date === date);
-    if (action === "plan") {
-      if (plan) return plan;
-      if (today.date !== date || today.status !== "ready" || !today.asOf || !today.market) invalid("请使用已更新的完整收盘数据保存计划");
-      plan = {date,market:today.market,asOf:today.asOf,...answer(input,state.hintedDates.includes(date),pack.version)};
-      state.plans.push(plan);
-    } else {
-      if (!plan || today.status === "unavailable" || !today.date || today.date <= date) invalid("需要下一交易日的收盘数据后再复核计划");
-      plan.review = field(input,"review"); plan.reviewAt = new Date().toISOString();
-    }
-    writeJson(file,state);
-    return plan;
-  }
-  const item = pack.cases.find(c=>c.id === input.caseId);
-  if (!item) invalid("未找到历史案例");
-  const state = history(file);
-  if (action === "example") {
+  }},
+  {method:"GET", path:"dialogues", handle: (_req, {pack}) => pack.dialogues ?? []},
+  {method:"GET", path:"records", handle: (_req, {pack}) => pack.records ?? []},
+  {method:"GET", path:"materials", handle: (_req, {ctx,pack}) => listMentorMaterials(ctx, pack.id)},
+  {method:"POST", path:"materials", handle: async ({body}, {ctx,pack}) => importMentorMaterial(ctx, pack.id, await body(256 * 1024))},
+  {method:"*", path:"materials", handle: () => invalid("资料操作无效")},
+  ...INSIGHT_ACTIONS.map((action): SegmentRoute<StudyEnv> => ({method:"POST", path:action, handle: ({body}, env) => insightAction(action, body, env)})),
+  {method:"GET", path:"", handle: (_req, env) => studyProfile(env)},
+  {method:["GET","POST"], path:"today", handle: ({method}, env) => todayView(method, env)},
+  {method:"POST", path:"plan", handle: ({body}, env) => planAction("plan", body, env)},
+  {method:"POST", path:"review", handle: ({body}, env) => planAction("review", body, env)},
+  {method:"POST", path:"example", handle: async ({body}, env) => {
+    const {input,item,state} = await practice(body, env);
+    const {pack,file} = env;
     const method = pack.methods.find(m=>m.id === input.methodId);
     if (!method) invalid("未找到方法");
     const role = method.support?.caseId === item.id ? "support" : method.counter?.caseId === item.id ? "counter" : null;
@@ -436,50 +513,68 @@ export async function mentorRoute(ctx: ServiceContext, method: string, parts: st
     if (paired) markHint(state,paired.caseId,"已看配对案例 · " + method.title);
     writeJson(file,state);
     return {caseId:item.id,date:item.date,note:method[role]!.note,role,reveal:item.reveal,methodId:method.id,...(item.evidenceType && {evidenceType:item.evidenceType})};
-  }
-  let entry = state.attempts.find(a=>a.caseId === item.id);
-  if (action === "attempt") {
+  }},
+  {method:"POST", path:"attempt", handle: async ({body}, env) => {
+    const {input,item,state,entry} = await practice(body, env);
     if (entry) return entry;
-    const a = answer(input,state.hintedCases.includes(item.id),pack.version);
-    entry = {...a,caseId:item.id,...(item.evidenceType && {evidenceType:item.evidenceType}),hintSources:[...hintsFor(state,item.id)],reveal:item.reveal,feedback:localFeedback(item,a)};
-    state.attempts.push(entry);
-    writeJson(file,state);
-    return entry;
-  }
-  if (!entry) invalid("请先独立提交这道练习");
-  if (action === "revise") {
+    const a = answer(input,state.hintedCases.includes(item.id),env.pack.version);
+    const created = {...a,caseId:item.id,...(item.evidenceType && {evidenceType:item.evidenceType}),hintSources:[...hintsFor(state,item.id)],reveal:item.reveal,feedback:localFeedback(item,a)};
+    state.attempts.push(created);
+    writeJson(env.file,state);
+    return created;
+  }},
+  {method:"POST", path:"revise", handle: async ({body}, env) => {
+    const {input,state,entry} = await answered(body, env);
     entry.revision = field(input,"revision"); entry.revisionAt = new Date().toISOString();
-    writeJson(file,state);
+    writeJson(env.file,state);
     return entry;
-  }
-  if (action === "coach") {
-    if (entry.coach) return {text:entry.coach};
-    if (entry.packVersion !== pack.version) invalid("此练习来自较早的资料版本，请查看保存的历史反馈");
-    const llm = checkLlmShape(input.llm);
-    const reasoning = {
-      choice: entry.choice,
-      practice: entry.hinted ? "提示后作答" : "独立作答",
-      reasonCategory: /指数|涨跌|涨幅|跌幅/.test(entry.reason) ? "提及指数" :
-        /仓位|空仓|持仓/.test(entry.reason) ? "提及仓位" : "其他依据",
-      conditionCategory: /如果|若|一旦|突破|跌破|超过|低于|高于/.test(entry.condition) ? "提及条件或阈值" : "其他表述",
-    };
-    const methods = pack.methods.flatMap(m=>[m.support,m.counter].flatMap(e=>e?.caseId===item.id ?
-      [{title:m.title,principle:m.principle,limits:m.limits,example:e.note}] : []));
-    const message = coachMessage(item.evidenceType === "author_post", JSON.stringify({date:item.date,prompt:item.prompt,action:item.reveal.action,summary:entry.reveal.summary,context:item.context,scene:item.scene,holdingCount:item.holdingCount,positionPct:item.positionPct,methods,reasoning}));
-    let text: string;
-    try { text = (await services.coach(ctx,{llm,message,session:"mentor-coach"})).reply; }
-    catch { throw new ServiceError("mentor_coach_unavailable","AI 教练暂不可用，请检查接入 AI。初答和本地反馈已保存。"); }
-    if (item.evidenceType==="author_post" && /交割单|账户验证|新开仓|开新仓|加仓|满仓|重仓|轻仓/.test(text)) {
-      text = "本题依据作者对次日买入情况的公开自述。回到前一天收盘，你写下的哪个条件能用当时的资料核对？";
-    }
-    const latest = history(file);
-    const saved = latest.attempts.find(a=>a.caseId === item.id);
-    if (!saved) invalid("初答已不存在，请刷新");
-    saved.coach ??= text;
-    writeJson(file,latest);
-    return {text:saved.coach};
-  }
-  invalid("无效的学习操作");
+  }},
+  {method:"POST", path:"coach", handle: ({body}, env) => coachAction(body, env)},
+  {method:"POST", path:"*", handle: async ({body}, env) => { await answered(body, env); return invalid("无效的学习操作"); }},
+  {method:"*", path:"*", handle: () => invalid("请求方法无效")},
+];
+
+const baseTable = segmentTable(BASE_PERSON_ROUTES);
+const studyTable = segmentTable(STUDY_ROUTES);
+
+/** `/mentors/:id/...`:先校验人物路径与编号、读人物包,再交给上面两张表 */
+async function personRoute(req: SegmentRequest, env: MentorEnv) {
+  const {ctx, dir, customDir} = env;
+  const parts = req.parts;
+  const deeds = parts[1] === "deeds";
+  if (!parts[0] || parts.length > (deeds ? 4 : 2)) invalid("无效的人物路径");
+  if (!idPattern.test(parts[0])) invalid("人物编号无效");
+  const isCustom = !fs.existsSync(path.join(dir, parts[0]+".json"));
+  if (isCustom) safePath(ctx, "mentor-profiles", parts[0]+".json");
+  const basePack = loadPack(isCustom ? customDir : dir, parts[0]);
+  const sub = {method: req.method, parts: parts.slice(1), body: req.body};
+  const base = await baseTable(sub, {...env, basePack});
+  if (base !== NO_ROUTE) return base;
+  const pack = packWithLocalPlaybook(ctx,basePack);
+  const file = safePath(ctx, "mentor-study", pack.id + ".json");
+  return studyTable(sub, {...env, basePack, pack, file});
+}
+
+/** `/mentors/...` 的路由表(路径相对 `mentors`)。顺序即优先级,最后一条把其余路径都交给某位人物 */
+const MENTOR_ROUTES: readonly SegmentRoute<MentorEnv>[] = [
+  {method:"GET", path:"pack-schema", handle: () => ({...z.toJSONSchema(packSchema,{io:"input"}),title:"Askill 人物包 v1",additionalProperties:false})},
+  {method:"POST", path:"import-pack", handle: ({body}, env) => importPack(env, body)},
+  {method:"GET", path:"board/:date?", handle: ({params}, env) => mentorBoard(env.ctx,listMentors(env),params.date)},
+  {method:"GET", path:"", handle: (_req, env) => ({mentors: listMentors(env)})},
+  {method:"POST", path:"", handle: ({body}, env) => createMentor(env, body)},
+  {method:"*", path:"*", handle: (req, env) => personRoute(req, env)},
+];
+
+/** 插件挂载用:把人物路由表绑定到服务上下文(services 只在单测里替换) */
+export function mentorRoutes(services: MentorServices = DEFAULT_MENTOR_SERVICES): SegmentRoute<ServiceContext>[] {
+  return MENTOR_ROUTES.map(r => ({...r, handle: (req, ctx) => r.handle(req, mentorEnv(ctx, services))}));
+}
+
+/** 直接按方法与路径段调用人物接口(单测与旧调用方用;本机 API 走 Plugin.apiMounts) */
+export async function mentorRoute(ctx: ServiceContext, method: string, parts: string[], body: (maxBytes?: number) => Promise<Record<string, unknown>>,
+  services: MentorServices = DEFAULT_MENTOR_SERVICES) {
+  const out = await segmentTable(mentorRoutes(services))({method, parts, body}, ctx);
+  return out === NO_ROUTE ? invalid("无效的人物路径") : out;
 }
 
 /** 学习练习的 AI 教练提问;authorPost = 历史操作只有作者公开自述 */

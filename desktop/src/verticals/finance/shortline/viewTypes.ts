@@ -1,7 +1,10 @@
 /**
  * 短线五个视图返回的界面数据(后端见 orchestrator/src/finance/shortline/:history / verification / samples / structure / weekly)。
  * 字段照后端抄;界面只读,取不到的一律是 null,不是 0。
+ * AI 复盘的进度、明日验证判据已改用与后端共用的契约(orchestrator/src/finance/contract/shortline.ts),其余仍照抄,按同样写法逐步迁过去。
  */
+import type { Direction, ReviewAudit, ReviewCondition, ReviewRun as ReviewRunContract } from "../../../../../orchestrator/src/finance/contract/shortline.ts";
+export type { Direction, ReviewAudit, ReviewCondition };
 
 export type ReadingKind = "count" | "rate" | "pct";
 
@@ -43,7 +46,6 @@ export interface HistoryResult {
 }
 
 // ---------------------------------------------------------------- 明日验证
-export type Direction = "up" | "down" | "flat";
 export interface VerifyMetric { key: string; label: string; hint: string; eps: number; higher_is_hotter: boolean; unit: string; kind: ReadingKind }
 export interface Summary {
   total: number; decided: number; hit: number; rate: number | null; undecidable: number;
@@ -170,19 +172,13 @@ export type ReviewSectionId = "sentiment" | "capital" | "theme" | "dragon_tiger"
 /** AI 周报的分段(orchestrator/src/finance/shortline/weekly_review.ts);和日复盘共用一套段落显示 */
 export type WeeklySectionId = "trend" | "themes" | "verify" | "summary";
 export type ReviewStageStatus = "pending" | "running" | "done" | "failed" | "skipped" | "cancelled";
-export interface ReviewAudit { total: number; bound: number; derived: number; loose: number; bad_math: { raw: string; stated: number; recomputed: number; percent: boolean }[] }
 export interface ReviewStage {
   id: ReviewSectionId | WeeklySectionId; label: string; desc: string; status: ReviewStageStatus;
   text: string; error?: string; evidence_count: number;
   audit?: ReviewAudit; cited?: { id: string; line: string }[]; unknown_cites?: string[];
 }
-export interface ReviewCondition { metric: string; direction: Direction; reason: string }
-export interface ReviewRun {
-  id: string; date: string; settled: boolean | null; ai: string; started_at: string; finished_at: string | null;
-  stages: ReviewStage[]; gaps: string[]; conditions: ReviewCondition[]; conditions_note: string;
-  done: boolean; outcome: "running" | "completed" | "completed_with_errors" | "failed" | "cancelled";
-  saved_id: string | null; save_error: string | null;
-}
+/** 分段编号在界面上收窄到日复盘 / 周报两组(契约里是字符串) */
+export type ReviewRun = Omit<ReviewRunContract, "stages"> & { stages: ReviewStage[] };
 export interface SavedReview {
   id: string; date: string; settled: boolean | null; ai: string; started_at: string; finished_at: string; created_at: string;
   sections: ReviewStage[]; gaps: string[]; conditions: ReviewCondition[]; conditions_note: string;

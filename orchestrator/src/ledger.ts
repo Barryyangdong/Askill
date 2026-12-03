@@ -28,6 +28,8 @@ import { nowIso } from "./fsutil.ts";
 import { LEDGER_ENVELOPE_KEYS, currentPlugin, hasPlugin, type LedgerKindDef } from "./plugin.ts";
 import { OwnershipLockTimeout, withOwnershipLock } from "./process_ownership.ts";
 import { STATE_DB, STATE_DIR, StateDbError, stateDb, stateDbPath, writeTx } from "./state_db.ts";
+import type { LedgerIssue, LedgerRecord } from "./contract/ledger.ts";
+export type { LedgerIssue, LedgerRecord };
 
 export type { LedgerKindDef };
 
@@ -40,14 +42,6 @@ function newAjv(): InstanceType<typeof AjvCtor> {
   return applyCoreFormats(new AjvCtor({ allErrors: true, strict: false }));
 }
 
-/** Core 拥有的信封字段;其余字段由垂类声明。**这四个键垂类不许重名**(注册期校验) */
-export interface LedgerRecord {
-  id: string;
-  kind: string;
-  created_at: string;
-  updated_at: string;
-  [field: string]: unknown;
-}
 
 /** 与契约同一份定义,别在这里再写一遍(两处各写一份 = 迟早漂移) */
 export const ENVELOPE_KEYS = LEDGER_ENVELOPE_KEYS;
@@ -478,11 +472,6 @@ function newId(kind: string): string {
   return `${kind}-${crypto.randomUUID()}`;
 }
 
-/** 一条不符合垂类契约的磁盘记录。**不删不改**,只是把问题说出来 */
-export interface LedgerIssue {
-  id: string;
-  why: string;
-}
 
 /**
  * 读一种记录,并按**垂类契约**逐条复核。

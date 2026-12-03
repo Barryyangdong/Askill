@@ -1,5 +1,6 @@
-type Phase = "waiting" | "tool" | "complete" | "failed";
-export interface ChatProgress { phase: Phase; completed: number }
+import type { ChatProgress } from "./contract/chat.ts";
+export type { ChatProgress };
+type Phase = ChatProgress["phase"];
 const entries = new Map<string, { value: ChatProgress; updated: number }>();
 const keyOf = (root: string, id: string) => JSON.stringify([root, id]);
 export function beginChatProgress(root: string, id: unknown) {
