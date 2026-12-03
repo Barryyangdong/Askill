@@ -5,7 +5,7 @@ import test from "node:test";
 import { withRenderer } from "./helpers/render.ts";
 import { PERSONAL_TRADES_TO_AI } from "../src/verticals/finance/lib/brand.ts";
 import { PERSONAL_DATA_WITHHELD } from "../src/verticals/finance/lib/privacy.ts";
-import { aiVisibleEvents, type CalendarEvent, type CalendarResult } from "../src/verticals/finance/lib/calendar.ts";
+import { aiVisibleEvents, aiVisibleGaps, type CalendarEvent, type CalendarResult } from "../src/verticals/finance/lib/calendar.ts";
 import type { CandidateResult } from "../src/verticals/finance/lib/candidates.ts";
 
 test("本仓库不把持仓发给 AI", () => {
@@ -58,4 +58,15 @@ test("事件日历给 AI 的事件:只在持仓里的股票不给公司事件;�
   ];
   assert.deepEqual(aiVisibleEvents(r, events, false).map((e) => e.title), ["自己的判据", "两边都在", "自选解禁", "CPI"]);
   assert.equal(aiVisibleEvents(r, events, true).length, events.length);
+});
+
+test("事件日历给 AI 的「没取到」:提到只在持仓里的股票的那几条不带名字,只说条数", () => {
+  const r: Pick<CalendarResult, "symbols" | "gaps"> = {
+    symbols: [{ symbol: "000001", name: "平安银行", origin: ["持有"] }, { symbol: "300750", name: "宁德时代", origin: ["自选"] }],
+    gaps: ["平安银行 000001 解禁:没取到", "宁德时代 300750 分红:没取到", "宏观日历:没取到"],
+  };
+  const out = aiVisibleGaps(r, false);
+  assert.ok(!out.join(";").includes("000001") && !out.join(";").includes("平安银行"));
+  assert.deepEqual(out, ["宁德时代 300750 分红:没取到", "宏观日历:没取到", "另有 1 条来源没取到(涉及持仓,不列出)"]);
+  assert.deepEqual(aiVisibleGaps(r, true), r.gaps);
 });

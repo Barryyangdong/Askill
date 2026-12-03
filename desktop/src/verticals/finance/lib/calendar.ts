@@ -38,6 +38,18 @@ export function aiVisibleEvents(r: Pick<CalendarResult, "symbols">, events: read
   return events.filter((e) => !(e.symbol && heldOnly.has(e.symbol) && KIND_META[e.kind].group === "company"));
 }
 
+/**
+ * 发给 AI 的「没取到」清单:后端的缺口原文会带上股票名和代码(「平安银行 000001 解禁:没取到」),
+ * 只在持仓里的股票不能借这条口子进 AI。提到这些代码的整条换成一句不带名字的说明。
+ */
+export function aiVisibleGaps(r: Pick<CalendarResult, "symbols" | "gaps">, sendHoldings: boolean): string[] {
+  if (sendHoldings) return [...r.gaps];
+  const heldOnly = r.symbols.filter((s) => !s.origin.includes("自选")).map((s) => s.symbol);
+  const kept = r.gaps.filter((g) => !heldOnly.some((s) => g.includes(s)));
+  const dropped = r.gaps.length - kept.length;
+  return dropped ? [...kept, `另有 ${dropped} 条来源没取到(涉及持仓,不列出)`] : kept;
+}
+
 export const KIND_META: Record<EventKind, { label: string; group: EventGroup; tone: string }> = {
   disclosure: { label: "定期报告", group: "company", tone: "border-sky-500/40 text-sky-600 dark:text-sky-300" },
   earnings: { label: "财报日", group: "company", tone: "border-sky-500/40 text-sky-600 dark:text-sky-300" },
