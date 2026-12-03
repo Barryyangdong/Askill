@@ -3,7 +3,7 @@ import fs from "node:fs";
 import test from "node:test";
 import { withRenderer } from "./helpers/render.ts";
 import {
-  GRID_COLUMNS, PANEL_META, REVIEW_SECTION_META, SCENES, feedBlocksOf, panelsOfScene, registryIssues, type PanelMeta,
+  GRID_COLUMNS, PANEL_META, REVIEW_SECTION_META, SCENES, feedUnitsOf, panelsOfScene, registryIssues, type PanelMeta,
 } from "../src/verticals/finance/review/panelRegistry.ts";
 
 const read = (path: string) => fs.readFileSync(new URL(`../src/verticals/finance/${path}`, import.meta.url), "utf8");
@@ -43,7 +43,7 @@ test("面板注册表：自检能发现重叠、越界和落在总览的面板",
 
 test("盘面页渲染的面板集合 == 注册表：6 段版面从注册表派生，每个面板都接了组件", async () => {
   await withRenderer(async r => {
-    const { REVIEW_SECTIONS } = await r.load("/src/verticals/finance/review/sections.tsx");
+    const { REVIEW_SECTIONS, sectionIssues, COVERED } = await r.load("/src/verticals/finance/review/sections.tsx");
     const { REVIEW_PANELS, ORPHAN_VIEWS } = await r.load("/src/verticals/finance/review/panels.tsx");
     const { SCENE_DEFS } = await r.load("/src/verticals/finance/immersive/scenes.tsx");
     type Block = { key: string; panels: string[]; render: unknown };
@@ -54,9 +54,12 @@ test("盘面页渲染的面板集合 == 注册表：6 段版面从注册表派�
     const rendered = sections.flatMap(s => s.blocks.flatMap(b => b.panels));
     assert.deepEqual(rendered, PANEL_META.map(p => p.id), "信息流画的面板 = 注册表（顺序也一致）");
     for (const s of sections) {
-      assert.deepEqual(s.blocks.filter(b => b.panels.length).map(b => b.key), feedBlocksOf(s.id as "market").map(b => b.key));
+      // 分块只有一份：6 段的块 = 信息流版面 FEED_UNITS 的块（局部视图由主体面板画，不单列）
+      assert.deepEqual(s.blocks.map(b => `${s.id}.${b.key}`), feedUnitsOf(s.id as "market").filter(u => !u.part).map(u => u.id));
       for (const b of s.blocks) assert.equal(typeof b.render, "function");
     }
+    assert.deepEqual(sectionIssues(), [], "合成版式和插槽覆盖的键都在 FEED_UNITS 里");
+    assert.deepEqual(Object.keys(COVERED as object).sort(), ["emotion.cycle", "emotion.loss", "emotion.matrix", "emotion.premium", "relay.firstboard", "relay.system", "risk.check"]);
     // 不是面板的块只有两条：数据不全的提示、看今日盘中的链接
     assert.deepEqual(sections.flatMap(s => s.blocks.filter(b => b.panels.length === 0).map(b => `${s.id}.${b.key}`)), ["market.notices", "market.live"]);
     // 组件表和注册表一一对应
@@ -76,7 +79,8 @@ test("盘面页渲染的面板集合 == 注册表：6 段版面从注册表派�
 
 test("版面文件不再各自列面板：sections 只从注册表拿，盘面页的块组件都登记在 panels.tsx", () => {
   const sections = read("review/sections.tsx");
-  assert.match(sections, /feedBlocksOf\(id\)/);
+  assert.match(sections, /feedUnitsOf\(id\)/);
+  assert.doesNotMatch(read("review/panelRegistry.ts"), /feedBlock/, "注册表不再另记一套信息流分组");
   assert.match(sections, /REVIEW_SECTION_META\.map/);
   // 信息流和沉浸式也都读注册表：信息流按 FEED_UNITS 排、章节读数走 sectionReadout；沉浸式顶栏的场景读数同一条规则
   const board = read("shortline/ReviewBoard.tsx");

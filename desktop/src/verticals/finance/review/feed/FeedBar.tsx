@@ -2,16 +2,18 @@
  * 信息流的吸顶条：
  *   上一行（滚过结论区后出现）：结论短句 + 4 个核心读数 + 整页进度 + 回到顶部；
  *   下一行：章节导航，滚动联动（当前章节下划线随章内阅读进度推进），每章名旁是状态点和一句短读数。
- * 键盘：J / K 下一章 / 上一章（Shift+↓ / Shift+↑ 同）；焦点在导航上时 ←→↑↓ 也能换章。
- * 数字键不占：这一页直接敲数字是唤起命令面板输股票代码（键盘精灵），和别的页面一致。
+ * 键盘：Shift+↓ / Shift+↑ 下一章 / 上一章，随时可用；J / K 同，但只在焦点落在信息流里时生效
+ * （点过正文或目录之后），焦点不在信息流里时 J、K 和其他字母一样交给键盘精灵，拼音 jd、kd 照常唤起搜索。
+ * 焦点在导航上时 ←→↑↓ 也能换章。数字键不占：直接敲数字是唤起命令面板输股票代码（键盘精灵），和别的页面一致。
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { isImeComposing, useHotkey } from "../../../../core/lib/hotkeys";
 import type { CoreReading, FeedSectionId } from "../readingRules";
+import { Switch } from "@/components/ui/Switch";
 import { ChangeTag } from "./FeedPanel";
-import { activeChapter, scrollProgress, stepChapter } from "./nav";
+import { activeChapter, feedHasFocus, scrollProgress, stepChapter } from "./nav";
 
 export interface NavChapter { id: FeedSectionId; title: string; short: string; state: "loading" | "ready" | "changed" | "missing" }
 
@@ -98,8 +100,12 @@ export function FeedBar({ chapters, conclusion, core, onlyChanges, onToggleChang
 
   // 弹层 / 抽屉 / 表格行导航里不抢键
   const free = (e: KeyboardEvent) => !(e.target instanceof HTMLElement && e.target.closest("[role='dialog'], [data-row-nav], table"));
-  useHotkey(["j", "shift+down"], e => free(e) && (jump(stepChapter(order, active, 1)), true), { description: "下一章（或 Shift+↓）", group: "盘面" });
-  useHotkey(["k", "shift+up"], e => free(e) && (jump(stepChapter(order, active, -1)), true), { description: "上一章（或 Shift+↑）", group: "盘面" });
+  // J / K 是拼音首字母：只在焦点落在信息流里时换章，别处交给键盘精灵（返回 false 往下传）
+  const inFeed = (e: KeyboardEvent) => free(e) && feedHasFocus(e.target, bar.current);
+  useHotkey("shift+down", e => free(e) && (jump(stepChapter(order, active, 1)), true), { description: "下一章（焦点在信息流里时也可按 J）", group: "盘面" });
+  useHotkey("shift+up", e => free(e) && (jump(stepChapter(order, active, -1)), true), { description: "上一章（焦点在信息流里时也可按 K）", group: "盘面" });
+  useHotkey("j", e => inFeed(e) && (jump(stepChapter(order, active, 1)), true));
+  useHotkey("k", e => inFeed(e) && (jump(stepChapter(order, active, -1)), true));
 
   return (
     <div ref={bar} className="feed-bar" data-stuck={stuck || undefined}>
@@ -138,10 +144,7 @@ export function FeedBar({ chapters, conclusion, core, onlyChanges, onToggleChang
           </a>)}
         </nav>
         <div className="feed-bar-tools">
-          <button type="button" role="switch" aria-checked={onlyChanges} className="feed-switch" onClick={onToggleChanges}
-            title="只显示与前一交易日相比有显著变化的读数和面板">
-            <span className="feed-switch-track" aria-hidden="true"><span className="feed-switch-thumb" /></span>只看变化
-          </button>
+          <Switch on={onlyChanges} onChange={onToggleChanges} title="只显示与前一交易日相比有显著变化的读数和面板">只看变化</Switch>
           {extra}
         </div>
       </div>

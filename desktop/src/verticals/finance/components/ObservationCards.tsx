@@ -8,8 +8,10 @@ import { ContextHelp } from "@/components/ui/ContextHelp";
 
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { maskPrivateText } from "@/lib/privacy";
+import { fieldClass } from "./ui/Field";
 
-const INPUT = "w-full rounded border border-border bg-background px-3 py-2 text-sm";
+const INPUT = fieldClass("md", { block: true });
+const AREA = fieldClass("area", { block: true });
 const BTN = "rounded border border-border px-3 py-1.5 text-xs hover:bg-muted disabled:opacity-50";
 const text = (r: LedgerRecord, key: string) => typeof r[key] === "string" ? r[key] as string : "";
 const STATUS: Record<string, string> = { active: "观察中", paused: "暂停", closed: "已结束", pending: "待回看", met: "已达成", broken: "已触发", dropped: "已放弃" };
@@ -79,8 +81,8 @@ function ObservationEditor({ symbol }: { symbol: string }) {
       }
     }}>
       <input className={INPUT} aria-label="观察标题" placeholder="观察标题" required maxLength={120} value={title} onChange={e => setTitle(e.target.value)} />
-      <textarea className={INPUT} aria-label="观察理由" placeholder="关注理由与待核实的问题" required maxLength={4000} value={reason} onChange={e => setReason(e.target.value)} />
-      <textarea className={INPUT} aria-label="观察依据" placeholder="依据、来源与数据日期（可选）" maxLength={1000} value={evidence} onChange={e => setEvidence(e.target.value)} />
+      <textarea className={AREA} aria-label="观察理由" placeholder="关注理由与待核实的问题" required maxLength={4000} value={reason} onChange={e => setReason(e.target.value)} />
+      <textarea className={AREA} aria-label="观察依据" placeholder="依据、来源与数据日期（可选）" maxLength={1000} value={evidence} onChange={e => setEvidence(e.target.value)} />
       <div className="flex flex-wrap items-center gap-3">
         <label className="flex items-center gap-2 text-xs">复核日期<input type="date" className={INPUT} value={date} onChange={e => setDate(e.target.value)} /></label>
         <button type="submit" disabled={busy || loading || !title.trim() || !reason.trim()} className={BTN}>{busy ? "保存中…" : "保存观察"}</button>
@@ -115,7 +117,7 @@ function ConditionForm({ disabled, onSave }: { disabled: boolean; onSave: (state
   const [due, setDue] = useState("");
   return <details className="mt-3 text-xs"><summary className="cursor-pointer text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">添加回看条件</summary>
     <form className="mt-2 space-y-2" onSubmit={async e => { e.preventDefault(); if (statement.trim() && due && await onSave(statement.trim(), due)) { setStatement(""); setDue(""); } }}>
-      <textarea className={INPUT} aria-label="回看条件" placeholder="届时核对什么事实" maxLength={1000} required value={statement} onChange={e => setStatement(e.target.value)} />
+      <textarea className={AREA} aria-label="回看条件" placeholder="届时核对什么事实" maxLength={1000} required value={statement} onChange={e => setStatement(e.target.value)} />
       <label className="flex items-center gap-2">到期日期<input type="date" required className={INPUT} value={due} onChange={e => setDue(e.target.value)} /></label>
       <button type="submit" className={BTN} disabled={disabled || !statement.trim() || !due}>保存条件</button>
     </form>

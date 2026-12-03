@@ -105,7 +105,7 @@ function tagBody(playbook: string, planned: boolean | null, note: string): Recor
 function PlaybookSelect({ value, onChange, playbooks, label = "打法" }: { value: string; onChange: (v: string) => void; playbooks: readonly string[]; label?: string }) {
   return (
     <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={INPUT}>
-      <option value="">打法(不填)</option>
+      <option value="">打法（不填）</option>
       {playbooks.map((p) => <option key={p} value={p}>{p}</option>)}
     </select>
   );
@@ -125,7 +125,7 @@ function FillRows({ fills, hide, onChange }: { fills: FillDraft[]; hide: boolean
           <input type="date" aria-label={`第 ${i + 1} 笔成交日期`} value={f.date} onChange={(e) => set(i, { date: e.target.value })} className={cn(INPUT, "h-7 text-caption")} />
           <input {...secret(hide)} inputMode="decimal" aria-label={`第 ${i + 1} 笔成交价`} placeholder="成交价" value={f.price} onChange={(e) => set(i, { price: e.target.value })} className={cn(INPUT, "w-24 h-7 text-caption")} />
           <input {...secret(hide)} inputMode="numeric" aria-label={`第 ${i + 1} 笔股数`} placeholder="股数" value={f.shares} onChange={(e) => set(i, { shares: e.target.value })} className={cn(INPUT, "w-24 h-7 text-caption")} />
-          <input {...secret(hide)} inputMode="decimal" aria-label={`第 ${i + 1} 笔费用`} placeholder="费用(不填按费率估)" value={f.fee} onChange={(e) => set(i, { fee: e.target.value })} className={cn(INPUT, "w-36 h-7 text-caption")} />
+          <input {...secret(hide)} inputMode="decimal" aria-label={`第 ${i + 1} 笔费用`} placeholder="费用（不填按费率估）" value={f.fee} onChange={(e) => set(i, { fee: e.target.value })} className={cn(INPUT, "w-36 h-7 text-caption")} />
           <button type="button" aria-label={`删掉第 ${i + 1} 笔`} onClick={() => onChange(fills.filter((_, j) => j !== i))} className="p-1 text-3 hover:text-destructive">
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -174,7 +174,7 @@ export function RecordForm({ today, playbooks, openShares, hide, act }: {
 
   const submit = async () => {
     if (partial || pending || pendingRecord() !== null) return;
-    if (!A_SHARE.test(code)) { setMsg({ ok: false, text: "代码要是 6 位数字(交易日志只管 A 股)" }); return; }
+    if (!A_SHARE.test(code)) { setMsg({ ok: false, text: "代码要是 6 位数字（交易日志只管 A 股）" }); return; }
     let body: JournalAction;
     try {
       const tags = tagBody(playbook, planned, note);
@@ -185,13 +185,13 @@ export function RecordForm({ today, playbooks, openShares, hide, act }: {
         const plan = { ...(s !== null ? { planned_stop: s } : {}), ...(t !== null ? { planned_target: t } : {}) };
         // 🔴 并进还没卖完的那一笔时,带标注会把那一笔原来的标注整条换掉
         if (open !== undefined && Object.keys({ ...tags, ...plan }).length) {
-          throw new Error("这只股票还有一笔没卖完,新成交会并进那一笔。只填成交再记;打法、备注、止损在下面交易记录里用「编辑标注」改");
+          throw new Error("这只股票还有一笔没卖完，新成交会并进那一笔。只填成交再记；打法、备注、止损在下面交易记录里用「编辑标注」改");
         }
         body = { action: "record", symbol: code, ...(name.trim() ? { name: name.trim() } : {}), fills: f.fills, ...tags, ...plan };
       } else {
         if (!DAY.test(date)) throw new Error("日期没填");
         const p = parseNum(pnl);
-        if (p === undefined) throw new Error("盈亏% 要是数字,例如 3.2 或 -5");
+        if (p === undefined) throw new Error("盈亏% 要是数字，例如 3.2 或 -5");
         body = { action: "manual", symbol: code, date, ...(name.trim() ? { name: name.trim() } : {}), ...tags, ...(p !== null ? { pnl_pct: p } : {}) };
       }
     } catch (e) {
@@ -217,7 +217,7 @@ export function RecordForm({ today, playbooks, openShares, hide, act }: {
       }
     }
     let rejected = false;
-    const ok = await run(() => act(body), mode === "fills" ? "已记录,成交也进了「我的股票」的交易流水" : "已补记", (error) => {
+    const ok = await run(() => act(body), mode === "fills" ? "已记录，成交也进了「我的股票」的交易流水" : "已补记", (error) => {
       rejected = mode === "fills" && error instanceof ApiError && error.code === "record_rejected";
       dispatchPartial({ type: "failed", error, mode });
     });
@@ -254,26 +254,26 @@ export function RecordForm({ today, playbooks, openShares, hide, act }: {
       </div>
       <p className="text-micro leading-relaxed text-muted-foreground">
         {mode === "fills"
-          ? "成交会写进「我的股票」的交易流水,盈亏按流水扣掉佣金、印花税、过户费算(费用不填就按页面底部的费率估);成交要改要删也去那里。"
-          : "没有成交明细时用这个:只记一个盈亏百分比,参与胜率、平均每笔这些统计,不算金额、不进持仓。"}
+          ? "成交会写进「我的股票」的交易流水，盈亏按流水扣掉佣金、印花税、过户费算（费用不填就按页面底部的费率估）；成交要改要删也去那里。"
+          : "没有成交明细时用这个：只记一个盈亏百分比，参与胜率、平均每笔这些统计，不算金额、不进持仓。"}
       </p>
       <div className="flex flex-wrap gap-2">
         {mode === "manual" && <input type="date" aria-label="日期" value={date} onChange={(e) => setDate(e.target.value)} className={INPUT} />}
         <input aria-label="代码" value={symbol} onChange={(e) => setSymbol(e.target.value)} placeholder="代码 如 002879" inputMode="numeric" className={cn(INPUT, "w-32")} />
-        <input aria-label="简称" value={name} onChange={(e) => setName(e.target.value)} placeholder="简称(可选)" className={cn(INPUT, "w-32")} />
+        <input aria-label="简称" value={name} onChange={(e) => setName(e.target.value)} placeholder="简称（可选）" className={cn(INPUT, "w-32")} />
         <PlaybookSelect value={playbook} onChange={setPlaybook} playbooks={playbooks} />
         {mode === "manual" && <input aria-label="盈亏%" value={pnl} onChange={(e) => setPnl(e.target.value)} placeholder="盈亏% 如 3.2 / -5" className={cn(INPUT, "w-32")} />}
         <PlannedToggle value={planned} onChange={setPlanned} />
       </div>
-      <input aria-label="备注" value={note} onChange={(e) => setNote(e.target.value)} placeholder="当时为什么做这笔(复盘时最值钱的一栏)" className={cn(INPUT, "w-full")} />
+      <input aria-label="备注" value={note} onChange={(e) => setNote(e.target.value)} placeholder="当时为什么做这笔（复盘时最值钱的一栏）" className={cn(INPUT, "w-full")} />
       {open !== undefined && mode === "fills" && (
-        <p className="text-micro text-warning">这只股票还有 {hideIf(hide, sharesText(open))} 股没卖完:新成交会并进那一笔。</p>
+        <p className="text-micro text-warning">这只股票还有 {hideIf(hide, sharesText(open))} 股没卖完：新成交会并进那一笔。</p>
       )}
       {mode === "fills" && (
         <>
           <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3 text-xs">
             <span className="font-semibold">计划退出</span>
-            <span className="text-micro text-muted-foreground">下单时就想好的价位(在险资金按计划止损算;事后补的会标出来)</span>
+            <span className="text-micro text-muted-foreground">下单时就想好的价位（在险资金按计划止损算；事后补的会标出来）</span>
             <label className="flex items-center gap-1.5">
               <span className="text-muted-foreground">亏到</span>
               <input {...secret(hide)} inputMode="decimal" aria-label="计划止损价" value={stop} onChange={(e) => setStop(e.target.value)} placeholder="止损价" className={cn(INPUT, "w-24 py-1 text-right text-xs")} />
@@ -281,14 +281,14 @@ export function RecordForm({ today, playbooks, openShares, hide, act }: {
             </label>
             <label className="flex items-center gap-1.5">
               <span className="text-muted-foreground">赚到</span>
-              <input {...secret(hide)} inputMode="decimal" aria-label="计划目标价" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="目标价(可选)" className={cn(INPUT, "w-28 py-1 text-right text-xs")} />
+              <input {...secret(hide)} inputMode="decimal" aria-label="计划目标价" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="目标价（可选）" className={cn(INPUT, "w-28 py-1 text-right text-xs")} />
               <span className="text-muted-foreground">就走</span>
             </label>
           </div>
           <div className="space-y-2 border-t border-border pt-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold">成交明细</span>
-              <span className="text-micro text-muted-foreground">同一笔交易的几次买卖一起记(分批、隔日卖都行);中间卖光过的要分开记。</span>
+              <span className="text-micro text-muted-foreground">同一笔交易的几次买卖一起记（分批、隔日卖都行）；中间卖光过的要分开记。</span>
               <button type="button" onClick={() => setFills([...fills, emptyFill("buy", today)])} className="rounded border border-danger/40 px-2 py-0.5 text-micro text-danger hover:bg-danger/10">+ 买入</button>
               <button type="button" onClick={() => setFills([...fills, emptyFill("sell", today)])} className="rounded border border-success/40 px-2 py-0.5 text-micro text-success hover:bg-success/10">+ 卖出</button>
             </div>
@@ -363,7 +363,7 @@ export function TagEditor({ row, playbooks, hide, act, onDone }: { row: JournalR
         </label>
       </div>
       <input aria-label="备注" value={note} onChange={(e) => setNote(e.target.value)} placeholder="备注" className={cn(INPUT, "w-full")} />
-      <p className="text-micro text-muted-foreground">清空的栏会被删掉。止损 / 目标改了会按今天重新记时间;建仓后才写的会标「事后补」。</p>
+      <p className="text-micro text-muted-foreground">清空的栏会被删掉。止损 / 目标改了会按今天重新记时间；建仓后才写的会标「事后补」。</p>
       <div className="flex flex-wrap items-center gap-3">
         <SubmitBtn busy={busy} onClick={submit}>保存</SubmitBtn>
         <button type="button" onClick={onDone} className={BTN_GHOST}>取消</button>
@@ -440,7 +440,7 @@ export function AppendFill({ row, today, hide, act, onDone }: { row: JournalRow;
       {fill.type === "sell" && open > 0 && (
         <button type="button" onClick={() => setFill({ ...fill, shares: String(open) })} className="text-micro text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">全部</button>
       )}
-      <input {...secret(hide)} inputMode="decimal" aria-label="费用" placeholder="费用(可不填)" value={fill.fee} onChange={(e) => setFill({ ...fill, fee: e.target.value })} className={cn(INPUT, "w-28 h-7 text-caption")} />
+      <input {...secret(hide)} inputMode="decimal" aria-label="费用" placeholder="费用（可不填）" value={fill.fee} onChange={(e) => setFill({ ...fill, fee: e.target.value })} className={cn(INPUT, "w-28 h-7 text-caption")} />
       <SubmitBtn busy={busy} onClick={submit}>保存</SubmitBtn>
       <button type="button" onClick={onDone} className={BTN_GHOST}>取消</button>
       <span className="text-micro text-3">建仓日期和下单时写的计划止损都原样保留</span>
@@ -471,10 +471,10 @@ export function FeeSettings({ settings, act }: { settings: JournalSettings; act:
       fees[k] = v;
     }
     if (!Object.keys(fees).length) { setMsg({ ok: true, text: "费率没有改动" }); return; }
-    await run(() => act({ action: "settings", fees }), "费率已保存,盈亏已按新费率重算");
+    await run(() => act({ action: "settings", fees }), "费率已保存，盈亏已按新费率重算");
   };
   const restore = async () => {
-    if (!window.confirm("把费率改回初值?初值不是你的真实费率,统计会带着偏差。")) return;
+    if (!window.confirm("把费率改回初值？初值不是你的真实费率，统计会带着偏差。")) return;
     if (await run(() => act({ action: "settings", fees: null }), "已改回初值")) {
       setDraft(Object.fromEntries(FEE_KEYS.map((k) => [k, String(settings.defaults.fees[k])])) as Record<FeeKey, string>);
     }
@@ -486,9 +486,9 @@ export function FeeSettings({ settings, act }: { settings: JournalSettings; act:
         {settings.fees_default && <span className="rounded bg-warning/15 px-1.5 py-0.5 text-micro text-warning">还在用初值</span>}
       </div>
       <p className="text-micro leading-relaxed text-muted-foreground">
-        所有盈亏都按净额算:毛盈亏 − 佣金 − 印花税 − 过户费。成交里填了实际费用的以那个为准,没填的按这里估(列表里标「费估」)。
-        对高换手的短线打法,费用不是小数:一堆薄利交易扣完费可能接近持平甚至转亏。初值不是推荐值,改成自己券商的真实费率。
-        印花税、过户费没改过时按成交日期取当时的法定税率;只保存你改过的那几项,清空某一项就改回初值。
+        所有盈亏都按净额算：毛盈亏 − 佣金 − 印花税 − 过户费。成交里填了实际费用的以那个为准，没填的按这里估（列表里标「费估」）。
+        对高换手的短线打法，费用不是小数：一堆薄利交易扣完费可能接近持平甚至转亏。初值不是推荐值，改成自己券商的真实费率。
+        印花税、过户费没改过时按成交日期取当时的法定税率；只保存你改过的那几项，清空某一项就改回初值。
       </p>
       <div className="flex flex-wrap gap-3">
         {FEE_KEYS.map((k) => (
@@ -511,7 +511,7 @@ export function FeeSettings({ settings, act }: { settings: JournalSettings; act:
 
 const RULE_KEYS: RuleKey[] = ["max_loss_per_trade_pct", "max_loss_per_day_pct", "max_positions", "max_trades_per_day", "pause_after_losses", "max_unplanned_ratio"];
 const RULE_UNIT: Record<RuleKey, string> = {
-  max_loss_per_trade_pct: "%", max_loss_per_day_pct: "%(占账户)", max_positions: "只", max_trades_per_day: "笔", pause_after_losses: "笔", max_unplanned_ratio: "(0~1)",
+  max_loss_per_trade_pct: "%", max_loss_per_day_pct: "%（占账户）", max_positions: "只", max_trades_per_day: "笔", pause_after_losses: "笔", max_unplanned_ratio: "(0~1)",
 };
 
 /** 自己的规矩。这些数是用户自己的规矩,不是推荐值;系统只照着检查 */
@@ -535,7 +535,7 @@ export function RulesEditor({ settings, act, onDone }: { settings: JournalSettin
   return (
     <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
       <p className="text-micro leading-relaxed text-muted-foreground">
-        这些数是<b className="text-foreground">你自己的规矩</b>,不是推荐值:资金量和打法不同,合理的数差得远。按自己的习惯填,系统只照着检查。
+        这些数是<b className="text-foreground">你自己的规矩</b>，不是推荐值：资金量和打法不同，合理的数差得远。按自己的习惯填，系统只照着检查。
       </p>
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {RULE_KEYS.map((k) => (
@@ -555,7 +555,7 @@ export function RulesEditor({ settings, act, onDone }: { settings: JournalSettin
         <MsgLine m={msg} />
       </div>
       <p className="text-micro text-3">
-        初值:{RULE_KEYS.map((k) => `${settings.labels.rules[k]} ${ruleValueText(k, settings.defaults.rules[k])}`).join(" · ")}
+        初值：{RULE_KEYS.map((k) => `${settings.labels.rules[k]} ${ruleValueText(k, settings.defaults.rules[k])}`).join(" · ")}
       </p>
     </div>
   );
@@ -567,12 +567,12 @@ export function EquityBaseEditor({ value, hide, hint, act }: { value: number | n
   const { busy, msg, setMsg, run } = useSubmit();
   const save = async () => {
     const v = parseNum(draft);
-    if (v === undefined || (v !== null && v <= 0)) { setMsg({ ok: false, text: "账户规模要是大于 0 的数(元)" }); return; }
+    if (v === undefined || (v !== null && v <= 0)) { setMsg({ ok: false, text: "账户规模要是大于 0 的数（元）" }); return; }
     await run(() => act({ action: "settings", equity_base: v }), v === null ? "已清掉账户规模" : "已保存");
   };
   return (
     <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2.5 text-xs">
-      <span className="text-muted-foreground">账户规模(元)</span>
+      <span className="text-muted-foreground">账户规模（元）</span>
       <input {...secret(hide)} inputMode="decimal" aria-label="账户规模" value={draft} onChange={(e) => setDraft(e.target.value)}
         placeholder="填了才有占比" className={cn(INPUT, "w-32 py-1 text-right text-xs")} />
       <SubmitBtn busy={busy} onClick={save}>保存</SubmitBtn>

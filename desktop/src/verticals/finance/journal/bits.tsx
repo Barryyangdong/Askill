@@ -6,6 +6,7 @@ import { hideIf } from "@/lib/privacy";
 import { moneySigned, pctSigned, ratePct, tone, type Group } from "@/lib/journal";
 import type { Load } from "./useJournal";
 import { Notice } from "@/components/ui/Notice";
+import { fieldClass } from "../components/ui/Field";
 
 /** 少于这么多笔有盈亏,分组读数只是噪声(VA 同) */
 export const SMALL_SAMPLE = 10;
@@ -48,7 +49,7 @@ export function GroupTable({ title, hint, groups, hide, empty }: { title: string
                 <th className="px-2 py-1.5 text-right font-normal">平均每笔</th>
                 <th className="px-2 py-1.5 text-right font-normal">胜率</th>
                 <th className="px-2 py-1.5 text-right font-normal">最好 / 最差</th>
-                <th className="px-2 py-1.5 text-right font-normal">净盈亏(元)</th>
+                <th className="px-2 py-1.5 text-right font-normal">净盈亏（元）</th>
               </tr>
             </thead>
             <tbody>
@@ -76,7 +77,7 @@ export function GroupTable({ title, hint, groups, hide, empty }: { title: string
           </table>
         </div>
       )}
-      <p className="mt-2 text-micro text-3">笔数写成「有盈亏的 / 全部」;胜率不算持平;净盈亏只加有成交明细的、已卖出的部分。</p>
+      <p className="mt-2 text-micro text-3">笔数写成「有盈亏的 / 全部」；胜率不算持平；净盈亏只加有成交明细的、已卖出的部分。</p>
     </Panel>
   );
 }
@@ -103,7 +104,7 @@ export function Slot<T>({ st, label, slow, children }: { st: Load<T>; label: str
     );
   }
   if (st.state === "failed") {
-    return <div className="panel p-4"><p role="status" className="alert-error text-caption">{label}这次没取到:{st.why || "原因不明"}。可点右上角刷新重试。</p></div>;
+    return <div className="panel p-4"><p role="status" className="alert-error text-caption">{label}这次没取到：{st.why || "原因不明"}。可点右上角刷新重试。</p></div>;
   }
   return <>{children(st.data)}</>;
 }
@@ -123,6 +124,6 @@ export function PlannedToggle({ value, onChange }: { value: boolean | null; onCh
 }
 
 /** 输入框 32px、4px 圆角、输入底色；按钮与 components/ui/Button 同一套尺寸（主按钮每屏一个） */
-export const INPUT = "h-8 rounded border border-line-strong bg-3 px-2.5 text-body text-1 outline-none placeholder:text-3 focus:border-accent";
+export const INPUT = fieldClass("md");
 export const BTN = "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded bg-accent px-3 text-body font-medium text-white transition-colors hover:bg-accent/90 disabled:pointer-events-none disabled:opacity-50";
 export const BTN_GHOST = "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-line-strong px-2.5 text-caption text-1 transition-colors hover:bg-layer disabled:pointer-events-none disabled:opacity-50";

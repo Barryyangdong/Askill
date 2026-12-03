@@ -29,3 +29,9 @@ export function scrollProgress(scrollTop: number, scrollHeight: number, clientHe
   const span = scrollHeight - clientHeight;
   return span <= 0 ? 0 : Math.min(1, Math.max(0, scrollTop / span));
 }
+
+/** 按键的落点在不在这条吸顶条所属的信息流（.review-feed）里 */
+export function feedHasFocus(target: unknown, bar: { closest: (sel: string) => { contains: (n: Node) => boolean } | null } | null): boolean {
+  const feed = bar?.closest(".review-feed");
+  return Boolean(feed && target && typeof target === "object" && feed.contains(target as Node));
+}

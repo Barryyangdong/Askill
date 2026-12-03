@@ -36,17 +36,17 @@ function leadersText(d: WeeklyDay): string {
 function Sparkline({ l }: { l: LineageItem }) {
   const s = safeArray<{ date: string; cum_ret: number }>(l.series);
   if (s.length < 2) {
-    return <p className="mt-1 text-caption text-3">{s.length === 1 ? "(当日登顶,暂无后续交易日)" : "(没有后续行情)"}</p>;
+    return <p className="mt-1 text-caption text-3">{s.length === 1 ? "（当日登顶，暂无后续交易日）" : "（没有后续行情）"}</p>;
   }
   const vals = s.map((x) => finite(x.cum_ret)).filter((v): v is number => v !== null);
-  if (vals.length < 2) return <p className="mt-1 text-micro text-3">(有效点不足,画不出来)</p>;
+  if (vals.length < 2) return <p className="mt-1 text-micro text-3">（有效点不足，画不出来）</p>;
   const min = Math.min(0, ...vals), max = Math.max(0, ...vals), rng = (max - min) || 1;
   const W = 200, H = 34, n = vals.length;
   const pts = vals.map((v, i) => `${(i / (n - 1) * W).toFixed(1)},${(H - (v - min) / rng * H).toFixed(1)}`).join(" ");
   const zeroY = (H - (0 - min) / rng * H).toFixed(1);
   const up = vals[vals.length - 1]! >= 0;
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} width="200" height="34" className="mt-1.5" role="img" aria-label={`登顶以来累计涨跌走势,最新 ${signed(vals[vals.length - 1])}`}>
+    <svg viewBox={`0 0 ${W} ${H}`} width="200" height="34" className="mt-1.5" role="img" aria-label={`登顶以来累计涨跌走势，最新 ${signed(vals[vals.length - 1])}`}>
       <line x1="0" x2={W} y1={zeroY} y2={zeroY} stroke="hsl(var(--line-strong))" strokeDasharray="2,2" />
       <polyline points={pts} fill="none" stroke={up ? "hsl(var(--up))" : "hsl(var(--down))"} strokeWidth="1.5" />
     </svg>
@@ -137,7 +137,7 @@ export function WeeklyView({ r }: { r: WeeklyResult }) {
                     </span>
                   </div>
                   <p className="mt-0.5 text-caption text-3">
-                    {l.appear_date} 登顶{l.boards_then != null && `(${l.boards_then}板)`} · {l.sector || "行业未知"} · 距区间最高点(收盘价口径)
+                    {l.appear_date} 登顶{l.boards_then != null && `(${l.boards_then}板)`} · {l.sector || "行业未知"} · 距区间最高点（收盘价口径）
                   </p>
                   <p className="num mt-0.5 text-micro text-2">
                     自登顶累计 <b className={pctColor(l.cum_return_since)}>{signed(l.cum_return_since)}</b>

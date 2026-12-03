@@ -84,6 +84,7 @@ main:has(> .review-feed), main:has(.review-feed) {
   background-size: 24px 24px;
 }
 .review-feed { min-width: 0; container: feed / inline-size; --feed-gap: 8px; --feed-head: 36px; --feed-side: 328px; }
+.review-feed:focus { outline: none; }
 .feed-sep { margin: 0 8px; color: hsl(var(--text-4)); }
 .feed-inline-link { font-size: var(--fs-caption); color: hsl(var(--text-2)); text-underline-offset: 2px; }
 .feed-inline-link:hover { color: hsl(var(--text-1)); text-decoration: underline; }
@@ -197,13 +198,6 @@ main:has(> .review-feed), main:has(.review-feed) {
 .feed-nav a[aria-current="location"]::before { background: hsl(var(--line-strong)); }
 .feed-nav a[aria-current="location"]::after { background: hsl(var(--accent)); transform-origin: left; transform: scaleX(max(.06, var(--chapter-progress, 0))); }
 .feed-bar-tools { display: flex; align-items: center; gap: 8px; flex: none; }
-.feed-switch { display: inline-flex; align-items: center; gap: 6px; height: var(--h-compact); padding: 0 6px; border-radius: var(--radius-control); font-size: var(--fs-caption); color: hsl(var(--text-2)); white-space: nowrap; }
-.feed-switch:hover { color: hsl(var(--text-1)); background: hsl(var(--bg-2)); }
-.feed-switch-track { position: relative; width: 22px; height: 12px; border-radius: 2px; background: hsl(var(--bg-3)); box-shadow: inset 0 0 0 1px hsl(var(--line-strong)); transition: background-color var(--dur) var(--ease); }
-.feed-switch-thumb { position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 1px; background: hsl(var(--text-3)); transition: transform var(--dur) var(--ease), background-color var(--dur) var(--ease); }
-.feed-switch[aria-checked="true"] { color: hsl(var(--text-1)); }
-.feed-switch[aria-checked="true"] .feed-switch-track { background: hsl(var(--accent) / .28); box-shadow: inset 0 0 0 1px hsl(var(--accent)); }
-.feed-switch[aria-checked="true"] .feed-switch-thumb { transform: translateX(10px); background: hsl(var(--text-1)); }
 /* 吸顶条右侧的次级按钮（沉浸式入口）：细线框、次级文字色，不抢章节导航 */
 .feed-action { display: inline-flex; align-items: center; gap: 6px; flex: none; height: var(--h-compact); padding: 0 8px; border-radius: var(--radius-control); box-shadow: inset 0 0 0 1px hsl(var(--line-strong)); font-size: var(--fs-caption); color: hsl(var(--text-2)); white-space: nowrap; transition: color var(--dur) var(--ease), background-color var(--dur) var(--ease); }
 .feed-action:hover { color: hsl(var(--text-1)); background: hsl(var(--bg-2)); }
@@ -284,7 +278,7 @@ main:has(> .review-feed), main:has(.review-feed) {
   display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 8px; white-space: nowrap;
 }
 .feed-panel[data-chrome="own"] .feed-panel-body :is(div, header):has(> h3):not(.glass):not(.panel) > svg { display: none; }
-.feed-panel[data-chrome="own"] .feed-panel-body :is(div, header):has(> h3):not(.glass):not(.panel) > :is(span, p, div):not(.relative):not(.info-tip) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.feed-panel[data-chrome="own"] .feed-panel-body :is(div, header):has(> h3):not(.glass):not(.panel) > :is(span, p, div):not(.relative):not(.info-tip):not(.panel-actions) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .feed-panel[data-chrome="own"]:has(.feed-panel-body :is(div, header):has(> h3)) > .feed-panel-head { padding-right: 58%; }
 .feed-panel[data-chrome="own"] > .feed-panel-head .feed-change { overflow: hidden; text-overflow: ellipsis; }
 
@@ -339,7 +333,7 @@ main:has(> .review-feed), main:has(.review-feed) {
   .feed-stat { text-align: left; }
   .feed-stat dd { font-size: var(--fs-body); }
   .feed-chapter-sentence { align-items: flex-start; }
-  .feed-switch { padding: 0 2px; }
+  .feed-bar-tools .switch { padding: 0 2px; }
   .feed-panel[data-chrome="own"] .feed-panel-body :is(div, header):has(> h3):not(.glass):not(.panel) { max-width: 46%; }
   .feed-panel[data-chrome="own"]:has(.feed-panel-body :is(div, header):has(> h3)) > .feed-panel-head { padding-right: 48%; }
   .feed-pulse-actions { margin-left: 0; }

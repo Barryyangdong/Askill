@@ -240,7 +240,7 @@ export function TodayDesk({ poll, intraday, stage: forced }: { poll: WatchPoll; 
   if (!stage) return poll.error ? <DataState error={poll.error} errorTitle="今天的行情没取到" onRetry={poll.refresh} /> : <DataState loading skeleton="table" rows={8} source="行情池与报价" />;
   return (
     <div className="today-page" data-stage={stage}>
-      <p className="sr-only">交易阶段:{STAGE_TEXT[stage]}</p>
+      <p className="sr-only">交易阶段：{STAGE_TEXT[stage]}</p>
       {stage === "pre" && <div className="today-pre">
         {status}
         <YesterdaySummary day={v?.ladder?.sample_date ?? r?.checks.set_date ?? null} />

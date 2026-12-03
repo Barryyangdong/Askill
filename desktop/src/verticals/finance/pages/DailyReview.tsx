@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PageResult } from "@/lib/backend";
 import { JourneyLink as Link } from "@/components/JourneyLink";
-import { Loader2, RefreshCw, SquareTerminal } from "lucide-react";
+import { RefreshCw, SquareTerminal } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { noRemoteImages } from "../../../core/ai/noRemoteImages";
@@ -488,7 +488,7 @@ function ReportCard({ review, reviewDay, reviewLoading, reviewErr, needConfig, r
   return (
     <Panel title="市场解读" actions={
       <Button variant="primary" size="sm" onClick={runReview} disabled={reviewLoading || !dataReady || !bizDay}
-        icon={reviewLoading ? <Loader2 className="animate-spin" /> : <SquareTerminal />}>
+        loading={reviewLoading} icon={<SquareTerminal />}>
         {!dataReady ? "等待本轮数据…" : !bizDay ? "请先重试获取业务日" : review ? "重新复盘" : `让 Agent 复盘${bizDay ? ` ${bizDay}` : ""}`}
       </Button>} className="mb-4">
       {needConfig && (

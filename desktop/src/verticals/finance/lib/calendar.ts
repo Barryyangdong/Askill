@@ -38,15 +38,15 @@ export function aiVisibleEvents(r: Pick<CalendarResult, "symbols">, events: read
   return events.filter((e) => !(e.symbol && heldOnly.has(e.symbol) && KIND_META[e.kind].group === "company"));
 }
 
-export const KIND_META: Record<EventKind, { label: string; group: EventGroup; tone: string }> = {
-  disclosure: { label: "定期报告", group: "company", tone: "border-sky-500/40 text-sky-600 dark:text-sky-300" },
-  earnings: { label: "财报日", group: "company", tone: "border-sky-500/40 text-sky-600 dark:text-sky-300" },
-  dividend: { label: "除权除息", group: "company", tone: "border-violet-500/40 text-violet-600 dark:text-violet-300" },
-  lockup: { label: "解禁", group: "company", tone: "border-amber-500/50 text-amber-700 dark:text-amber-300" },
-  criterion: { label: "我的判据", group: "ledger", tone: "border-primary/50 text-primary" },
-  review: { label: "我的论点", group: "ledger", tone: "border-primary/50 text-primary" },
-  action: { label: "我的待办", group: "ledger", tone: "border-primary/50 text-primary" },
-  macro: { label: "宏观", group: "macro", tone: "border-border text-muted-foreground" },
+export const KIND_META: Record<EventKind, { label: string; group: EventGroup }> = {
+  disclosure: { label: "定期报告", group: "company" },
+  earnings: { label: "财报日", group: "company" },
+  dividend: { label: "除权除息", group: "company" },
+  lockup: { label: "解禁", group: "company" },
+  criterion: { label: "我的判据", group: "ledger" },
+  review: { label: "我的论点", group: "ledger" },
+  action: { label: "我的待办", group: "ledger" },
+  macro: { label: "宏观", group: "macro" },
 };
 
 export const GROUP_LABEL: Record<EventGroup, string> = { company: "公司事件", ledger: "我的台账", macro: "宏观" };

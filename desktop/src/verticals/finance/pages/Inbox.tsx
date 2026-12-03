@@ -10,24 +10,17 @@ import { backend, ApiError } from "@/lib/backend";
 import { NOTIFY_CHANGED, WEBHOOK_KINDS, formatInboxTime, jobStatusLabel, type NotifyJob, type NotifyOverview, type WebhookKind } from "@/lib/notify";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { cn } from "@/lib/utils";
+import { Switch } from "../components/ui/Switch";
+import { fieldClass } from "../components/ui/Field";
 
 // 输入框 32px、4px 圆角、输入底色；按钮与 <Button> 同一套（这里保留原生 button，测试按原生按钮找）
-const INPUT = "h-8 rounded border border-line-strong bg-3 px-2.5 text-body text-1 placeholder:text-3 focus:border-accent focus:outline-none";
+const INPUT = fieldClass("md");
 const BTN = "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-line-strong px-2.5 text-caption text-1 transition-colors hover:bg-layer disabled:pointer-events-none disabled:opacity-50";
 const GHOST = "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2 text-caption text-2 transition-colors hover:bg-layer hover:text-1 disabled:pointer-events-none disabled:opacity-50";
 // 任务状态不用红 / 绿:A 股里红绿是涨跌,「已运行」显示成绿色、「失败」显示成红色容易看反
 const TONE = { ok: "text-2", warn: "text-warn", bad: "text-warn font-medium", muted: "text-3" } as const;
 
 const errText = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : String(e));
-
-function Switch({ on, label, disabled, onChange }: { on: boolean; label: string; disabled?: boolean; onChange: (v: boolean) => void }) {
-  return <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)}
-    className="inline-flex shrink-0 items-center disabled:cursor-not-allowed disabled:opacity-50">
-    <span aria-hidden="true" className={`relative inline-flex h-4 w-7 items-center rounded border transition-colors ${on ? "border-accent bg-accent" : "border-line-strong bg-3"}`}>
-      <span className={`h-2.5 w-2.5 rounded-xs transition-transform ${on ? "translate-x-[14px] bg-white" : "translate-x-[2px] bg-[hsl(var(--text-3))]"}`} />
-    </span>
-  </button>;
-}
 
 function Section({ title, icon, meta, actions, children }: { title: string; icon: ReactNode; meta?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return <Panel title={<span className="inline-flex items-center gap-1.5">{icon}{title}</span>} meta={meta} actions={actions} bodyClassName="px-3 py-1">

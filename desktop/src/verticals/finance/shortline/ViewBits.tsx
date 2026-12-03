@@ -20,14 +20,14 @@ export function ViewSlot<T>({ st, label, slow, children }: { st: ViewState<T>; l
   if (st.state === "failed") {
     return (
       <div className="panel p-4">
-        <p role="status" className="err-icon text-body text-2">{label}这次没取到:{st.why || "原因不明"}。不代表没有,可点右上角刷新重试。</p>
+        <p role="status" className="err-icon text-body text-2">{label}这次没取到：{st.why || "原因不明"}。不代表没有，可点右上角刷新重试。</p>
       </div>
     );
   }
   return (
     <>
       {st.stale !== undefined && (
-        <p role="status" className="mb-2 text-caption text-warn">{label}最近一次刷新没取到:{st.stale || "原因不明"}。下面是上一次取到的内容。</p>
+        <p role="status" className="mb-2 text-caption text-warn">{label}最近一次刷新没取到：{st.stale || "原因不明"}。下面是上一次取到的内容。</p>
       )}
       {children(st.data)}
     </>
@@ -40,7 +40,7 @@ export function GapsAndSource({ gaps, source }: { gaps: string[]; source: string
   return (
     <div className="space-y-1 text-micro leading-relaxed">
       {gaps.map((g) => <Notice key={g} role="status" className="text-2">{g}</Notice>)}
-      {source && <ContextHelp label="数据来源">来源:{source}</ContextHelp>}
+      {source && <ContextHelp label="数据来源">来源：{source}</ContextHelp>}
     </div>
   );
 }

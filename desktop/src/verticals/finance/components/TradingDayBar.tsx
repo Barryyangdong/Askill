@@ -8,7 +8,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { useTradingDay } from "@/lib/tradingDay";
-import { dayLabel, monthGrid, selectable, stepTradingDay, type MonthCell } from "@/lib/tradingCalendar";
+import { calendarNote, dayLabel, monthGrid, selectable, stepTradingDay, type MonthCell } from "@/lib/tradingCalendar";
 import { formatCombo, isImeComposing } from "../../../core/lib/hotkeys";
 
 const WEEK_HEAD = ["一", "二", "三", "四", "五", "六", "日"];
@@ -28,7 +28,7 @@ export function TradingDayBar({ compact = false }: { compact?: boolean }) {
         <ChevronLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
       </button>
       <button ref={anchor} type="button" onClick={() => setOpen((v) => !v)} aria-haspopup="dialog" aria-expanded={open}
-        title={td.verified ? "选择交易日" : "交易日历还没核对（30 天外按工作日估计）"}
+        title={calendarNote(td.verified, td.calendar).title}
         className={cn("flex h-7 items-center rounded px-1.5 text-body hover:bg-layer", open && "bg-layer")}>
         <span className="num font-medium text-1">{td.date.slice(5)}</span>
         <span className="ml-1 text-2">{dayLabel(td.date).slice(6)}</span>
@@ -148,7 +148,7 @@ function TradingCalendarPopover({ onClose, anchor, alignRight = false }: { onClo
         })}
       </div>
       <div className="mt-2 flex items-center justify-between border-t border-line pt-2 text-micro text-3">
-        <span>{td.verified ? "灰色为休市日" : "日历未核对：按工作日估计"}</span>
+        <span>{calendarNote(td.verified, td.calendar).footer}</span>
         <button type="button" onClick={() => { td.goLatest(); onClose(); }} className="rounded px-1.5 py-0.5 text-2 hover:bg-selected hover:text-1">最新 {td.latest.slice(5)}</button>
       </div>
     </div>
