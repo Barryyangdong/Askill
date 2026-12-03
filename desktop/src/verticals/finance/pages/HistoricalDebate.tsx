@@ -4,6 +4,9 @@ import { backend, type BackgroundJob } from '../lib/backend';
 import { DebateReport } from '../components/DebateReport';
 import { pollWhileVisible } from '../lib/pollLoop';
 import { jobStatusLabel } from '../lib/taskResults';
+import { AuditBar } from '../components/StockDebate';
+
+const STAGE_STATUS: Record<string,string> = {done:'已完成',failed:'未完成',cancelled:'已中止',running:'未确认完成',pending:'未运行'};
 
 export function validateDebateJob(job: BackgroundJob, id: string, symbol: string) {
   if (job.id !== id || !/^debate:\d{6}$/.test(job.key) || (symbol && job.key !== `debate:${symbol}`)) throw Error('任务 ID 或股票不匹配，未打开其他轮次。');
@@ -15,7 +18,11 @@ export function HistoricalDebateResult({job}: {job: BackgroundJob}) {
     {job.error&&<p role="alert" className="text-body text-1 err-icon">{job.error}</p>}
     {state && 'state' in state ? state.state.stages.map(s=>{
       const preview=[...(job.events??[])].reverse().map(r=>r.event).find(e=>e.type==='preview'&&e.stage===s.id);
-      return <section key={s.id} className="panel p-3"><h2 className="mb-2 text-body font-semibold text-1">{s.label} <span className="font-normal text-3">· {s.status}</span></h2><DebateReport content={s.text||(preview&&'text'in preview?preview.text:'')}/></section>;
+      const text=s.text||(preview&&'text'in preview?preview.text:'');
+      return <section key={s.id} className="panel p-3"><h2 className="mb-2 text-body font-semibold text-1">{s.label} <span className="font-normal text-3">· {STAGE_STATUS[s.status]??s.status}</span></h2>
+        {s.error&&s.status!=='done'&&<p role="alert" className="mb-2 text-caption text-1 err-icon">没完成的原因：{s.error}</p>}
+        {text?<DebateReport content={text}/>:<p className="text-body text-3">这个环节没有保存正文。</p>}
+        {s.audit&&<AuditBar a={s.audit}/>}</section>;
     }):<p className="text-body text-3">本轮尚无已保存阶段内容。</p>}
     <p className="text-caption text-3">本轮归档尚无法可靠关联；这里仅展示该任务已保存的成果。<Link to="/notes" className="ml-2 text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">浏览全部记录</Link></p>
   </section>;
