@@ -28,8 +28,11 @@ from sources.mappers import ev, extracted, out  # noqa: E402
 _HDR = {"User-Agent": "Mozilla/5.0", "Referer": "https://gu.qq.com/"}
 _RANK = "https://proxy.finance.qq.com/cgi/cgi-bin/rank/pt/getRank"
 _MEMBERS = "https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList"
-_MINUTE = "https://web.ifzq.gtimg.cn/appstock/app/minute/query"
-_KLINE = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
+# 同一份接口挂在三个主机上：第一个被源站风控拦下（实测连续请求多了回 501 跳转页）时换下一个
+_IFZQ_HOSTS = ("https://web.ifzq.gtimg.cn", "https://ifzq.gtimg.cn", "https://proxy.finance.qq.com/ifzqgtimg")
+_MINUTE = "/appstock/app/minute/query"
+# fqkline 对板块代码只回当天一根；newfqkline 板块与个股都回满 count 根
+_KLINE = "/appstock/app/newfqkline/get"
 _FUND = "https://proxy.finance.qq.com/cgi/cgi-bin/fundflow/hsfundtab"
 _QT = "https://qt.gtimg.cn/q="
 
@@ -62,6 +65,18 @@ def _json(url: str, params: dict) -> dict:
     if not isinstance(j, dict):
         raise ValueError("腾讯板块接口返回的不是对象")
     return j
+
+
+def _ifzq(path: str, params: dict) -> dict:
+    """分时 / 日线：按主机顺序试，前一个报错(被拦、超时、不是 JSON)才换下一个。"""
+    last: Optional[Exception] = None
+    for host in _IFZQ_HOSTS:
+        try:
+            return _json(host + path, params)
+        except Exception as e:  # noqa: BLE001 —— 换主机再试,全败才抛最后一个
+            last = e
+    assert last is not None
+    raise last
 
 
 def _data(j: dict) -> dict:
@@ -210,7 +225,7 @@ def board_members_map(result: dict, ctx: dict) -> dict:
 
 
 def _minute(code: str) -> dict:
-    d = _json(_MINUTE, {"code": code}).get("data") or {}
+    d = _ifzq(_MINUTE, {"code": code}).get("data") or {}
     node = d.get(code) or {}
     inner = (node.get("data") or {}) if isinstance(node, dict) else {}
     date = str(inner.get("date") or "")
@@ -244,8 +259,8 @@ def _fund(code: str) -> dict:
 
 
 def _kline(code: str, count: int) -> dict:
-    d = (_json(_KLINE, {"param": f"{code},day,,,{count},qfq"}).get("data") or {}).get(code) or {}
-    rows = d.get("day") or d.get("qfqday") or []
+    d = (_ifzq(_KLINE, {"param": f"{code},day,,,{count},{'' if code.startswith('pt') else 'qfq'}"}).get("data") or {}).get(code) or {}
+    rows = d.get("qfqday") or d.get("day") or []
     bars = []
     for r in rows:
         if isinstance(r, list) and len(r) >= 6 and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(r[0])):

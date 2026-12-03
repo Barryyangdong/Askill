@@ -4805,7 +4805,7 @@
         "parts": 3
       },
       "cache_max_age_sec": 30,
-      "endpoint_label": "web.ifzq.gtimg.cn minute/query + fqkline/get; proxy.finance.qq.com fundflow/hsfundtab",
+      "endpoint_label": "web.ifzq.gtimg.cn minute/query + newfqkline/get; proxy.finance.qq.com fundflow/hsfundtab",
       "notes": "parts = minute / fund / kline 的子集(不给 = 全取)。codes 可以是板块代码(pt 开头)或带市场前缀的个股代码(个股分时另带累计成交额)。板块点位是腾讯编的板块指数;分钟主力净流入是当日累计值(元)。"
     },
     {

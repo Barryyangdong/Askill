@@ -76,7 +76,7 @@ def test_members_keep_only_a_shares_and_isolate_one_failed_board(monkeypatch):
 
 def test_series_parses_minute_fund_kline_and_keeps_part_errors(monkeypatch):
     def fake(url, params):
-        if url == t._MINUTE:
+        if url.endswith(t._MINUTE):
             return {'data': {'pt02GN0001': {'data': {'date': '20261203', 'data': ['0930 100.5 10', '0931 101 25', 'bad']}, 'qt': {'pt02GN0001': ['2', 'x', 'c', '101', '100']}}}}
         if url == t._FUND:
             return {'code': 0, 'data': {'todayFundTrend': {'minList': [
@@ -94,6 +94,25 @@ def test_series_parses_minute_fund_kline_and_keeps_part_errors(monkeypatch):
         t.board_series(['pt02GN0001'], ['ticks'])
     with pytest.raises(ValueError):
         t.board_series(['pt02GN0001'], ['kline'])   # 要的全没取到
+
+
+def test_minute_and_kline_fall_back_to_next_host_and_board_kline_keeps_all_bars(monkeypatch):
+    seen = []
+
+    def fake(url, params):
+        seen.append(url)
+        if url.startswith(t._IFZQ_HOSTS[0]):
+            raise RuntimeError('501 被源站拦了')
+        assert url == t._IFZQ_HOSTS[1] + t._KLINE and params['param'] == 'pt02GN0001,day,,,30,'   # 板块代码不带复权标记
+        return {'data': {'pt02GN0001': {'day': [['2026-12-02', '10', '11', '12', '9', '100', {}, '2.0'], ['2026-12-03', '11', '12', '13', '10', '120', {}, '2.1']]}}}
+    monkeypatch.setattr(t, '_json', fake)
+    b = t.board_series(['pt02GN0001'], ['kline'], 30)['boards'][0]
+    assert [x['date'] for x in b['kline']['bars']] == ['2026-12-02', '2026-12-03'] and b['kline']['bars'][-1]['close'] == 12.0
+    assert seen == [t._IFZQ_HOSTS[0] + t._KLINE, t._IFZQ_HOSTS[1] + t._KLINE]
+
+    monkeypatch.setattr(t, '_json', lambda url, params: (_ for _ in ()).throw(RuntimeError(url)))
+    with pytest.raises(ValueError, match='ifzqgtimg'):   # 三个主机都不行：报最后一个的原因
+        t.board_series(['pt02GN0001'], ['kline'])
 
 
 def test_scan_quotes_carry_auction_volumes_only_during_call_auction(monkeypatch):
