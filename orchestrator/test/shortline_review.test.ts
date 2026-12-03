@@ -16,6 +16,7 @@ import {
 import { detectPython } from "../src/init.ts";
 import { ServiceError, agentTurnFor, ledgerList, type ServiceContext } from "../src/service.ts";
 import { listViews } from "../src/views.ts";
+import { promptRef } from "../src/prompt_catalog.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PY = process.env.VRA_PYTHON ?? detectPython(REPO) ?? detectPython(path.join(REPO, "..")) ?? "python3";
@@ -324,6 +325,9 @@ test("链路:各段只看自己的证据;之后的数不进;只给当天的来�
     assert.equal(saved.length, 1);
     assert.equal(saved[0]!.ai, "Claude 订阅");
     assert.equal(saved[0]!.settled, true);
+    // 溯源:记下这次用到的提示词版本(注入的 turn 没有大脑标识,就不写 model)
+    assert.ok((saved[0]!.prompt_refs as string[]).includes(promptRef("finance.review.section-summary")));
+    assert.ok(!("model" in saved[0]!));
     const v = await shortlineReview(ctx, { date: DATE }, sig());
     assert.equal(v.versions.length, 1);
     assert.equal(v.versions[0]!.sections.find((x) => x.id === "sentiment")!.text, TEXTS.sentiment);

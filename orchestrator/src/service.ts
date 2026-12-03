@@ -27,8 +27,8 @@ import { runAlerts, InsufficientRunsError, type AlertDiff } from "./alerts.ts";
 import { NOFOLLOW_FLAG, nowIso, readJson, readJsonIfExists } from "./fsutil.ts";
 import { ChatError, REPLY_TRUNCATED, applyGate, chatSend as chatSendCore, llmProbe as llmProbeCore, parseHeadlineTranslationReply, prepareHeadlineTranslation, translateHeadlines as translateHeadlinesCore, type ChatTurnResult, type HeadlineTranslationResult, type LlmProbeResult } from "./chat.ts";
 import { DirectTransportError, chatCompletion } from "./engines/direct_transport.ts";
-import { REQUEST_LLM_META_VAR, RUNTIME_KEY_VAR, assertExecutionMode, defaultLlm, requestLlmMeta, resolveDirectProvider, resolveRuntimeProvider, resolveSelectedRuntime, runtimeSourceFingerprint, RuntimeProviderError, templateMatrix, type LlmOverride, type DefaultSourceOptions } from "./runtime_provider.ts";
-import { renderPrompt } from "./prompt_catalog.ts";
+import { REQUEST_LLM_META_VAR, RUNTIME_KEY_VAR, assertExecutionMode, defaultLlm, requestLlmMeta, resolveDirectProvider, resolveRuntimeProvider, resolveSelectedRuntime, runtimeBrainLabel, runtimeSourceFingerprint, RuntimeProviderError, templateMatrix, type LlmOverride, type DefaultSourceOptions } from "./runtime_provider.ts";
+import { promptRef, renderPrompt } from "./prompt_catalog.ts";
 import { DebateError, MAX_DEBATE_MESSAGE, DEBATE_TURN_TIMEOUT_MS, debatePreamble, advanceDebate, startDebate, supplementDebate, getDebate, type DebateState, type DebateEvent } from "./debate.ts";
 import { IngestError, MAX_TOTAL_BYTES, ingestFiles as ingestFilesCore, type IngestFileInput, type IngestResult } from "./ingest.ts";
 import { LedgerError, checkRecord as checkLedgerRecord, insertRecords as insertLedgerRecords, receiptOf, cancelReceipt, kinds as ledgerKindDefs, labels as ledgerLabelDefs, listRecordsChecked, listRecords as listRecordsOf, removeRecord as removeLedgerRecord, replaceRecords as replaceLedgerRecords, upsertRecord as upsertLedgerRecord, type GroupInputs, type LedgerIssue, type LedgerRecord } from "./ledger.ts";
@@ -1501,7 +1501,18 @@ export async function debateBackground(ctx: ServiceContext, req: Parameters<type
       const marker = `<!-- run:${latest.id} -->`;
       if (!(ledgerList(ctx, policy.kind)[policy.kind] ?? []).some(r => String(r.body ?? "").includes(marker))) {
         const fields = ledgerKinds(ctx)[policy.kind]?.properties;
+        // 溯源:写成的各阶段用到的提示词版本 + 写稿的大脑;台账种类声明了这两个字段才写
+        const debateDef = currentPlugin().debate!;
+        const done = new Set(latest.stages.filter(s => s.status === "done").map(s => s.id));
+        const refs = [...new Set([
+          promptRef("core.debate.preamble"), ...(debateDef.outputLanguage === "zh" ? [promptRef("core.debate.format-zh")] : []),
+          ...debateDef.stages.filter(s => done.has(s.id)).flatMap(s => s.promptRefs ?? []),
+        ])];
+        let brain = "";
+        try { brain = brainLabelOf(ctx, checkLlmShape(req.llm)); } catch { /* 来源解析不了只是少记一项 */ }
         ledgerUpsert(ctx, { kind: policy.kind, record: { category: policy.category, title: `${policy.title} · ${latest.symbol}`, body: body + "\n" + marker,
+          ...(fields?.prompt_refs ? { prompt_refs: refs } : {}),
+          ...(fields?.model && brain ? { model: brain } : {}),
           ...(fields?.symbol ? { symbol: latest.symbol } : {}),
           ...(policy.sourcePage && jobId && fields?.workspace_source ? { workspace_source: { page: policy.sourcePage, job: jobId, symbol: latest.symbol } } : {}) } });
       }
@@ -1517,6 +1528,8 @@ export async function debateBackground(ctx: ServiceContext, req: Parameters<type
  */
 export function agentTurnFor(ctx: ServiceContext, req: { llm?: unknown; executionMode?: unknown }): {
   fingerprint: string;
+  /** 落盘时记的大脑标识(runtimeBrainLabel):不含地址和 key */
+  brain: string;
   turn: (message: string, session: string, signal?: AbortSignal) => Promise<string>;
 } {
   let mode: "agent" | "direct";
@@ -1528,6 +1541,7 @@ export function agentTurnFor(ctx: ServiceContext, req: { llm?: unknown; executio
   const fingerprint = sourceFingerprintOf(ctx, llm);
   return {
     fingerprint,
+    brain: brainLabelOf(ctx, llm),
     turn: async (message, session, signal) => {
       // 🔴 每一轮都会按 llm 重新解析来源:没指定 llm 时用的是「后台默认」,多段任务进行中默认被改成别家,
       //    后面几段就换了模型写(模型 API 还会另行计费)。和开工时记下的来源对不上就停,不混着写
@@ -1807,6 +1821,11 @@ function selectedRuntimeOf(ctx: ServiceContext, llm?: LlmOverride) {
 
 /** Validate source before side effects. Actual execution must retain this source; no fallback. */
 function assertAgentRuntime(ctx: ServiceContext, llm?: LlmOverride): void { selectedRuntimeOf(ctx, llm); }
+
+/** 落盘产物里的大脑标识;解析不出来时记空,不因为这一项挡住写作 */
+export function brainLabelOf(ctx: ServiceContext, llm?: LlmOverride): string {
+  try { return runtimeBrainLabel(ctx.repoRoot, ctx.dataRoot, llm); } catch { return ""; }
+}
 
 function sourceFingerprintOf(ctx: ServiceContext, llm?: LlmOverride): string {
   try {

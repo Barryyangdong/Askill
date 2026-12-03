@@ -322,6 +322,8 @@ export interface ReviewRun {
 }
 export interface Session extends Omit<ReviewRun, "outcome"> {
   spec: RunSpec;
+  /** 写这份稿的大脑(runtimeBrainLabel);测试注入的 turn 没有 */
+  model?: string;
   dossiers: Map<string, Dossier>;
   abort: AbortController;
   finishedAt: number | null;
@@ -345,6 +347,8 @@ export interface RunSpec {
   summarySkip: string;
   /** 存台账时额外的字段(周报的 week_start、days) */
   extra: Record<string, unknown>;
+  /** 这种稿用到的提示词版本(promptRef),存台账时一并记下 */
+  promptRefs: string[];
 }
 
 const sessions = new Map<string, Session>();
@@ -488,6 +492,9 @@ function save(ctx: ServiceContext, s: Session): void {
     gaps: s.gaps.slice(0, 80).map((g) => g.slice(0, 400)),
     ...(s.spec.conditions ? { conditions: s.conditions } : {}),
     ...(s.conditions_note ? { conditions_note: s.conditions_note.slice(0, 300) } : {}),
+    // 溯源:同一天的两版结论不同时,能分清是资料、模型还是提示词变了(旧记录没有这两项)
+    ...(s.spec.promptRefs.length ? { prompt_refs: s.spec.promptRefs } : {}),
+    ...(s.model ? { model: s.model } : {}),
   };
   const why = ledgerCheck(ctx, s.spec.kind, record);
   if (why) { s.save_error = `没存上:${why}`; return; }
@@ -533,7 +540,7 @@ export const aiName = (body: Record<string, unknown>) => typeof body.ai === "str
  * 资料包备好以后:建一次会话,在后台一段段跑,跑完存台账。立即返回当前状态。
  * 资料都没取到的段由调用方标成 skipped 传进来。
  */
-export function launchRun(ctx: ServiceContext, spec: RunSpec, init: { date: string; settled: boolean | null; ai: string; stages: StageState[]; gaps: string[]; dossiers: Map<string, Dossier> }, turn: TurnFn, now: Date): ReviewRun {
+export function launchRun(ctx: ServiceContext, spec: RunSpec, init: { date: string; settled: boolean | null; ai: string; model?: string; stages: StageState[]; gaps: string[]; dossiers: Map<string, Dossier> }, turn: TurnFn, now: Date): ReviewRun {
   let resolveFinished!: () => void;
   const s: Session = {
     id: `r${now.getTime().toString(36)}${crypto.randomBytes(4).toString("hex")}`,
@@ -572,7 +579,7 @@ export async function startReview(ctx: ServiceContext, body: Record<string, unkn
 
 async function prepareReview(ctx: ServiceContext, body: Record<string, unknown>, date: string, today: string, signal: AbortSignal, now: Date, turn?: TurnFn): Promise<ReviewRun> {
   // 没接 AI 就别白取一遍数
-  const agent = turn ? { turn, fingerprint: "" } : agentTurnFor(ctx, body);
+  const agent = turn ? { turn, fingerprint: "", brain: "" } : agentTurnFor(ctx, body);
   const ai = aiName(body);
 
   const used = [...new Set(SECTIONS.flatMap((d) => d.sources))];
@@ -593,8 +600,8 @@ async function prepareReview(ctx: ServiceContext, body: Record<string, unknown>,
       : { id: def.id, label, desc: def.desc, status: "skipped", text: "", error: `资料都没取到,这一段不写:${d.gaps.join(";") || "原因不明"}`, evidence_count: 0 };
   });
   const gaps = [...new Set([...fetched.values()].flatMap((f) => f.gaps))];
-  const spec: RunSpec = { kind: LEDGER_KIND, group: date, noun: "复盘", message: messageFor, conditions: true, summarySkip: "前面五段都没写成,不汇总", extra: {} };
-  return launchRun(ctx, spec, { date, settled: emotion.settled, ai, stages, gaps, dossiers }, agent.turn, now);
+  const spec: RunSpec = { kind: LEDGER_KIND, group: date, noun: "复盘", message: messageFor, conditions: true, summarySkip: "前面五段都没写成,不汇总", extra: {}, promptRefs: REVIEW_PROMPT_REFS() };
+  return launchRun(ctx, spec, { date, settled: emotion.settled, ai, ...(agent.brain ? { model: agent.brain } : {}), stages, gaps, dossiers }, agent.turn, now);
 }
 
 /** 停一次复盘 / 周报。只认这个台账种类的(日复盘页停不掉周报,反过来也一样) */

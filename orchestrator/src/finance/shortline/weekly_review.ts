@@ -223,7 +223,7 @@ export async function startWeeklyReview(ctx: ServiceContext, body: Record<string
 }
 
 async function prepareWeekly(ctx: ServiceContext, body: Record<string, unknown>, end: string, ws: string, today: string, signal: AbortSignal, now: Date, turn?: TurnFn): Promise<ReviewRun> {
-  const agent = turn ? { turn, fingerprint: "" } : agentTurnFor(ctx, body);
+  const agent = turn ? { turn, fingerprint: "", brain: "" } : agentTurnFor(ctx, body);
   const ai = aiName(body);
 
   const { window, gap } = await tradeWindow(ctx, end, WINDOW_DAYS, signal);
@@ -279,9 +279,9 @@ async function prepareWeekly(ctx: ServiceContext, body: Record<string, unknown>,
 
   const spec: RunSpec = {
     kind: LEDGER_KIND, group: ws, noun: "周报", message: messageFor(week), conditions: false,
-    summarySkip: "前面三段都没写成,不汇总", extra: { week_start: ws, days },
+    summarySkip: "前面三段都没写成,不汇总", extra: { week_start: ws, days }, promptRefs: WEEKLY_PROMPT_REFS(),
   };
-  return launchRun(ctx, spec, { date: last, settled: trendOf(last).settled, ai, stages, gaps, dossiers }, agent.turn, now);
+  return launchRun(ctx, spec, { date: last, settled: trendOf(last).settled, ai, ...(agent.brain ? { model: agent.brain } : {}), stages, gaps, dossiers }, agent.turn, now);
 }
 
 // ---------------------------------------------------------------- 视图

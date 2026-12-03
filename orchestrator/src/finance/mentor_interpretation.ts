@@ -609,7 +609,8 @@ export async function askMentor(ctx: ServiceContext, pack: MentorPack, view: Men
 
 type Reply = Awaited<ReturnType<typeof askMentor>> & {note?:string};
 const groundingVersion = 17;
-type Stored = { runtime: string; groundingVersion?: number; reply: Reply };
+/** promptRefs:这一条缓存用到的提示词版本(旧缓存没有,照样能读) */
+type Stored = { runtime: string; groundingVersion?: number; promptRefs?: string[]; reply: Reply };
 // The WorkBuddy connection picker calls its subscription "codebuddy". The CLI
 // uses the signed-in account's model for both this label and an omitted model.
 const workBuddyDefaults = [null,"codebuddy"].map(model => sha256Text(JSON.stringify(["cli-codebuddy",model,null])));
@@ -657,7 +658,7 @@ export async function synthesizeMentor(ctx: ServiceContext, pack: MentorPack, vi
   const question = mentorSynthesisQuestion();
   const work = askMentor(ctx,pack,view,{llm,question},run,true).then(reply=>{
     if (reply.mode === "ai") {
-      try { writeJson(file,[...cachedViews(file),{runtime,groundingVersion,reply}]); }
+      try { writeJson(file,[...cachedViews(file),{runtime,groundingVersion,promptRefs:MENTOR_PROMPT_REFS(),reply}]); }
       catch { return {...reply,note:["note" in reply && typeof reply.note==="string" ? reply.note : "","本次观点已生成，本机缓存写入失败。"].filter(Boolean).join(" ")}; }
     }
     return reply;
