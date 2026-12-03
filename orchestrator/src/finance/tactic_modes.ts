@@ -5,9 +5,9 @@
  * `backtest/tactics/CONTRACT.md` 第 7、8 节）。这里只做：存模式和版本、把对「我的战法」的引用换成完整规则再交给 Python、
  * 起回测、把账本一天一天接着记下去并落盘。
  *
- * - 接在视图 `tactics` 上：读取多一个 `modes`；动作 `mode_save / mode_delete / mode_toggle / mode_run / mode_run_get /
- *   mode_runs / mode_book_get / mode_book_refresh`。
- * - 存储：`<数据根>/tactics/modes.json`（模式与版本只追加、回测摘要、账本摘要）、
+ * - 接在视图 `tactics` 上：读取多一个 `modes`；动作 `mode_save / mode_delete / mode_restore / mode_purge / mode_toggle /
+ *   mode_run / mode_run_cancel / mode_run_get / mode_run_samples / mode_run_csv / mode_runs / mode_book_get / mode_book_refresh`。
+ * - 存储：`<数据根>/tactics/modes.json`（模式与版本只追加、回测摘要、账本摘要；删掉的模式连回测摘要和账本摘要进 `trash`，30 天内可恢复）、
  *   `tactics/mode-runs/<模式>/<runId>.json`（完整报告，每个模式留最近 20 次）、
  *   `tactics/books/<模式>.json`（虚拟账本：算它时用的设置、不透明的 state、每天的账本与次日计划）。
  *
@@ -21,10 +21,11 @@ import { redact } from "../service_redact.ts";
 import { ownershipHeld, tryAcquireOwnershipIn, withOwnershipLock } from "../process_ownership.ts";
 import type { JobContext, JobResult } from "../notify.ts";
 import {
-  DAY_RE, MAX_CONCURRENT_RUNS, QUICK_TIMEOUT_MS, RUN_TIMEOUT_MS, checkSettings, fail, inFlight, newRunId, numOrNull, panelUpdating, py, readStore,
-  strOrNull, tacticsModeHooks, tacticsView, why, writeJson,
-  type Preset, type PyReply, type RuleLine, type RunSettings, type RunStatus, type Store, type TacticError,
+  DAY_RE, QUICK_TIMEOUT_MS, SLOTS_FULL, TRASH_DAYS, acquireRunSlot, checkSettings, fail, inFlight, newRunId, numOrNull, panelUpdating, purgeAt, py, readJsonCached,
+  readStore, requestCancel, strOrNull, tacticsLimits, tacticsModeHooks, tacticsView, watchCancel, why, writeJson,
+  type Preset, type PyReply, type RuleLine, type RunSettings, type RunStatus, type Store, type TacticError, type TrashItem,
 } from "./tactics.ts";
+import { CSV_NAME_RE, digestOf, modeSampleSpec, pageSamples, parseQuery as parseSampleQuery, samplesCsv } from "./tactic_samples.ts";
 
 // ---------------------------------------------------------------- 形状（与 desktop/.../lib/tactics.ts 同一份）
 
@@ -49,6 +50,10 @@ export interface ModeRunSummary {
 interface StoredModeRun extends ModeRunSummary { rules_text: string[]; report: Json | null }
 export interface ModeRunRecord extends StoredModeRun {
   previous: ModeRunSummary | null;
+  /** 上一次那份报告里用来逐表对比的几块（资金、按月、各战法、样本内外、样本去向、仓位影响）；报告文件读不到时是 null */
+  previous_report: Json | null;
+  /** 样本明细一共多少条 */
+  samples_total: number;
   /** 各战法拆分那一行能跳到哪份战法报告：没有回测过是 null */
   links: { index: number; kind: "tactic" | "preset"; id: string; run_id: string | null }[];
   samples_omitted: boolean;
@@ -68,13 +73,19 @@ export interface BookSummary {
   /** 最近一次从头重算：什么时候、为什么 */
   reset: { at: string; reason: string } | null;
 }
-interface ModeStore { schema: 1; modes: StoredMode[]; runs: Record<string, ModeRunSummary[]>; books: Record<string, BookSummary> }
+/** 回收区里的一个模式：模式本身、回测摘要、账本摘要、什么时候删的。报告文件和账本文件留在原处，清理时一起删 */
+interface TrashedMode { mode: StoredMode; runs: ModeRunSummary[]; book: BookSummary | null; deleted_at: string }
+interface ModeStore { schema: 1; modes: StoredMode[]; runs: Record<string, ModeRunSummary[]>; books: Record<string, BookSummary>; trash: TrashedMode[] }
 interface BookFile {
   schema: 1; mode_id: string; fingerprint: string; mode_version: number; start: string; capital: number; commission_bps: number; slippage_pct: number;
   state: unknown; as_of: string | null; days: Record<string, Json>; updated_at: string;
 }
 export type RefState = "ok" | "stale" | "disabled" | "deleted" | "missing_version";
-export interface RefInfo { index: number; kind: "tactic" | "preset"; id: string; version: number | null; name: string; latest_version: number | null; state: RefState; enabled: boolean }
+export interface RefInfo {
+  index: number; kind: "tactic" | "preset"; id: string; version: number | null; name: string; latest_version: number | null; state: RefState; enabled: boolean;
+  /** 战法删了、但还在回收区（恢复它，这一条就又能用） */
+  in_trash?: boolean;
+}
 export interface ModeView {
   id: string; version: number; name: string; versions: ModeVersion[]; refs: RefInfo[]; problems: string[];
   last_run: ModeRunSummary | null; run_count: number; running: boolean;
@@ -103,6 +114,7 @@ const runDir = (ctx: ServiceContext, id: string) => safePath(ctx, "tactics", "mo
 const runLock = (ctx: ServiceContext, id: string) => safePath(ctx, "tactics", "mode-runs", id, "run.owner");
 const runFile = (ctx: ServiceContext, id: string, runId: string) => safePath(ctx, "tactics", "mode-runs", id, `${runId}.json`);
 const bookFile = (ctx: ServiceContext, id: string) => safePath(ctx, "tactics", "books", `${id}.json`);
+const cancelFile = (ctx: ServiceContext, id: string, runId: string) => safePath(ctx, "tactics", "mode-runs", id, `${runId}.cancel`);
 /** 一个账本同时只有一个进程在记：页面点的（本机 API 进程）和收盘后的定时任务（后台进程）互相看得到 */
 const bookLock = (ctx: ServiceContext, id: string) => safePath(ctx, "tactics", "books", `${id}.owner`);
 
@@ -114,13 +126,14 @@ function readModes(ctx: ServiceContext): ModeStore {
   let raw: unknown;
   try { raw = JSON.parse(fs.readFileSync(modesFile(ctx), "utf8")); }
   catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { schema: 1, modes: [], runs: {}, books: {} };
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { schema: 1, modes: [], runs: {}, books: {}, trash: [] };
     throw e;   // 文件坏了要让人看见，不能当成「没有模式」再把它覆盖掉
   }
   const s = (raw && typeof raw === "object" ? raw : {}) as Partial<ModeStore>;
   return {
     schema: 1, modes: Array.isArray(s.modes) ? s.modes : [],
     runs: s.runs && typeof s.runs === "object" ? s.runs : {}, books: s.books && typeof s.books === "object" ? s.books : {},
+    trash: Array.isArray(s.trash) ? s.trash.filter((t) => t && t.mode && typeof t.deleted_at === "string") : [],
   };
 }
 
@@ -184,7 +197,11 @@ export function resolveMode(spec: unknown, tactics: Store, live: boolean): Resol
     if (!ref) { errors.push({ path: `strategies[${i}]`, message: "这一条还没选战法" }); return rest; }
     if (ref.kind === "preset") return { preset: ref.id, ...rest };
     const stored = tactics.tactics.find((t) => t.id === ref.id);
-    if (!stored) { errors.push({ path: `strategies[${i}]`, message: "引用的战法已经删掉了，换一条或把这一条移除" }); return rest; }
+    if (!stored) {
+      const trashed = tactics.trash.some((t) => t.tactic.id === ref.id);
+      errors.push({ path: `strategies[${i}]`, message: trashed ? "引用的战法在回收区：恢复它，或换一条、把这一条移除" : "引用的战法已经删掉了，换一条或把这一条移除" });
+      return rest;
+    }
     const version = stored.versions.find((v) => v.version === ref.version);
     if (!version) { errors.push({ path: `strategies[${i}]`, message: `「${stored.versions.at(-1)?.name ?? "战法"}」没有 v${ref.version} 这个版本` }); return rest; }
     if (live && !stored.enabled && rest.enabled !== false) {
@@ -207,7 +224,11 @@ function refInfos(spec: ModeSpec, tactics: Store, presets: Preset[]): RefInfo[] 
       return { index, kind: "preset", id: ref.id, version: null, name: typeof p?.tactic?.name === "string" ? p.tactic.name : ref.id, latest_version: null, state: "ok", enabled };
     }
     const stored = tactics.tactics.find((t) => t.id === ref.id);
-    if (!stored) return { index, kind: "tactic", id: ref.id, version: ref.version, name: "已删除的战法", latest_version: null, state: "deleted", enabled };
+    if (!stored) {
+      const trashed = tactics.trash.find((t) => t.tactic.id === ref.id);
+      const name = trashed?.tactic.versions.find((v) => v.version === ref.version)?.name ?? trashed?.tactic.versions.at(-1)?.name;
+      return { index, kind: "tactic", id: ref.id, version: ref.version, name: name ?? "已删除的战法", latest_version: null, state: "deleted", enabled, ...(trashed ? { in_trash: true } : {}) };
+    }
     const latest = stored.versions.at(-1)!;
     const mine = stored.versions.find((v) => v.version === ref.version);
     const state: RefState = !mine ? "missing_version" : !stored.enabled ? "disabled" : latest.version !== ref.version ? "stale" : "ok";
@@ -218,7 +239,8 @@ function refInfos(spec: ModeSpec, tactics: Store, presets: Preset[]): RefInfo[] 
 function refProblems(refs: RefInfo[]): string[] {
   const out: string[] = [];
   for (const r of refs) {
-    if (r.state === "deleted") out.push(`第 ${r.index + 1} 条引用的战法已经删掉了：回测和记账都跑不了，编辑模式把它换掉或移除`);
+    if (r.state === "deleted" && r.in_trash) out.push(`「${r.name}」在回收区：回测和记账都跑不了，到战法库的回收区把它恢复，或编辑模式把它换掉`);
+    else if (r.state === "deleted") out.push(`第 ${r.index + 1} 条引用的战法已经删掉了：回测和记账都跑不了，编辑模式把它换掉或移除`);
     else if (r.state === "missing_version") out.push(`「${r.name}」没有 v${r.version} 这个版本：编辑模式重新选一次`);
     else if (r.state === "disabled" && r.enabled) out.push(`「${r.name}」在战法库里停用了：回测和记账里这一条不参与`);
     else if (r.state === "stale") out.push(`「${r.name}」已经改到 v${r.latest_version}，模式用的还是 v${r.version}`);
@@ -288,19 +310,75 @@ async function save(ctx: ServiceContext, body: Json, signal: AbortSignal) {
   return { ok: true as const, ...saved, view: await tacticsView(ctx, {}, signal) };
 }
 
+/**
+ * 删除 = 移进回收区：模式、各版本、回测摘要和账本摘要一起挪过去，报告文件和账本文件留在原处；在回收区期间不记账。
+ * `TRASH_DAYS` 天内可以原样恢复（原来在记账的，恢复后接着记）；到期或点「彻底删除」才真的删掉。
+ */
 function remove(ctx: ServiceContext, body: Json): void {
   const id = modeId(body.id);
-  if (ownershipHeld(runLock(ctx, id))) fail("这个模式正在回测，等它跑完再删", "tactic_busy");
+  if (ownershipHeld(runLock(ctx, id))) fail("这个模式正在回测，等它跑完（或先取消）再删", "tactic_busy");
   if (ownershipHeld(bookLock(ctx, id))) fail("这个模式的账本正在更新，等它记完再删", "tactic_busy");
   mutate(ctx, (store) => {
-    if (!store.modes.some((m) => m.id === id)) fail("这个模式已经不在了");
+    const mode = store.modes.find((m) => m.id === id);
+    if (!mode) fail("这个模式已经不在了");
     store.modes = store.modes.filter((m) => m.id !== id);
+    store.trash = [...store.trash.filter((t) => t.mode.id !== id), { mode, runs: store.runs[id] ?? [], book: store.books[id] ?? null, deleted_at: new Date().toISOString() }];
     delete store.runs[id];
     delete store.books[id];
   });
+}
+
+function restore(ctx: ServiceContext, body: Json): void {
+  const id = modeId(body.id);
+  const booking = mutate(ctx, (store) => {
+    const item = store.trash.find((t) => t.mode.id === id);
+    if (!item) fail("回收区里没有这个模式（可能已经到期清理了）");
+    if (store.modes.length >= MAX_MODES) fail(`模式最多 ${MAX_MODES} 个，先删掉不用的再恢复`);
+    store.trash = store.trash.filter((t) => t.mode.id !== id);
+    store.modes.push(item.mode);
+    if (item.runs.length) store.runs[id] = item.runs;
+    if (item.book) store.books[id] = item.book;
+    return !!item.book?.enabled;
+  });
+  // 原来在记账的：在回收区那几天没记，恢复后后台接着记到最近交易日
+  if (booking) startBookAdvance(ctx, id, false);
+}
+
+function eraseFiles(ctx: ServiceContext, id: string): void {
   fs.rmSync(runDir(ctx, id), { recursive: true, force: true });
   fs.rmSync(bookFile(ctx, id), { force: true });
   fs.rmSync(bookLock(ctx, id), { force: true });
+}
+
+/** 在回收区里彻底删除：不等到期，模式、回测记录和账本现在就删，恢复不了 */
+function purge(ctx: ServiceContext, body: Json): void {
+  const id = modeId(body.id);
+  mutate(ctx, (store) => {
+    if (!store.trash.some((t) => t.mode.id === id)) fail("回收区里没有这个模式");
+    store.trash = store.trash.filter((t) => t.mode.id !== id);
+  });
+  eraseFiles(ctx, id);
+}
+
+const expired = (deletedAt: string, now: number): boolean => !(Date.parse(deletedAt) + TRASH_DAYS * 86_400_000 > now);
+
+/** 回收区里到期的模式：从库里拿掉，连回测报告和账本文件一起删。没有到期的就不写盘 */
+export function sweepModeTrash(ctx: ServiceContext, now = Date.now()): string[] {
+  if (!readModes(ctx).trash.some((t) => expired(t.deleted_at, now))) return [];
+  const gone = mutate(ctx, (store) => {
+    const out = store.trash.filter((t) => expired(t.deleted_at, now)).map((t) => t.mode.id);
+    store.trash = store.trash.filter((t) => !out.includes(t.mode.id));
+    return out;
+  });
+  for (const id of gone) eraseFiles(ctx, id);
+  return gone;
+}
+
+function modeTrashItems(ctx: ServiceContext): TrashItem[] {
+  return readModes(ctx).trash.map((t) => {
+    const latest = t.mode.versions.at(-1);
+    return { id: t.mode.id, name: latest?.name ?? "", version: latest?.version ?? 0, deleted_at: t.deleted_at, purge_at: purgeAt(t.deleted_at), run_count: t.runs.length, booking: !!t.book?.enabled };
+  }).sort((a, b) => b.deleted_at.localeCompare(a.deleted_at));
 }
 
 /** 今天（上海时区）的日期：开始记账日不能在未来 */
@@ -403,9 +481,11 @@ async function startRun(ctx: ServiceContext, body: Json): Promise<{ run_id: stri
   if (!version) fail("这个版本不存在");
   const resolved = resolveMode(version.spec, readStore(ctx), true);
   if (resolved.errors.length) fail(`模式跑不了：${resolved.errors.map((e) => e.message).join("；")}`, "mode_broken");
-  if (inFlight.size >= MAX_CONCURRENT_RUNS) fail(`已经有 ${MAX_CONCURRENT_RUNS} 个回测在跑，等其中一个跑完再来`, "tactic_busy");
-  const release = tryAcquireOwnershipIn(runLock(ctx, id));
-  if (!release) fail("这个模式正在回测，等它跑完再来", "tactic_busy");
+  const lock = tryAcquireOwnershipIn(runLock(ctx, id));
+  if (!lock) fail("这个模式正在回测，等它跑完再来", "tactic_busy");
+  const slot = acquireRunSlot(ctx);
+  if (!slot) { lock(); fail(SLOTS_FULL, "tactic_busy"); }
+  const release = () => { slot(); lock(); };
   const runId = newRunId(new Date());
   const base: StoredModeRun = {
     run_id: runId, mode_id: id, mode_version: version.version, name: version.name, status: "running",
@@ -416,15 +496,19 @@ async function startRun(ctx: ServiceContext, body: Json): Promise<{ run_id: stri
     writeJson(runFile(ctx, id, runId), base);
     putSummary(ctx, id, summaryOf(base));
   } catch (e) { release(); throw e; }
-  // 后台跑：不跟着这次请求的取消信号走（页面切走了回测照样跑完落盘），只受 300 秒上限约束
+  // 后台跑：不跟着这次请求的取消信号走（页面切走了回测照样跑完落盘），只受时限和用户点的「取消」约束
+  const cancel = watchCancel(runId, cancelFile(ctx, id, runId));
   const job = (async () => {
     let finished: StoredModeRun;
     try {
       const { range, ...rest } = settings;
-      finished = finishRun(base, await py(ctx, { action: "mode_run", mode: resolved.mode, range, ...rest }, { timeoutMs: RUN_TIMEOUT_MS }), new Date().toISOString());
+      const reply = await py(ctx, { action: "mode_run", mode: resolved.mode, range, ...rest }, { timeoutMs: tacticsLimits.runTimeoutMs, signal: cancel.signal });
+      // 点了取消：不管 Python 停在哪一步，这次都记成「已取消」，不留统计和报告
+      finished = cancel.signal.aborted ? { ...base, status: "cancelled", finished_at: new Date().toISOString() } : finishRun(base, reply, new Date().toISOString());
     } catch (e) {
       finished = { ...base, status: "failed", finished_at: new Date().toISOString(), error: e instanceof Error ? redact(e.message, 200) : "回测没跑完" };
     }
+    cancel.stop();
     try {
       // 跑的过程中模式被删了、或这条记录已经被挤出最近 20 次：不再写回去
       const still = (readModes(ctx).runs[id] ?? []).some((r) => r.run_id === runId);
@@ -462,19 +546,64 @@ function strategyLinks(ctx: ServiceContext, report: Json | null): ModeRunRecord[
   });
 }
 
-/** `samples: false` 时不带样本明细（报告里最大的一块）：模式概览只要统计、资金曲线和各战法拆分 */
-function runGet(ctx: ServiceContext, body: Json): ModeRunRecord {
+function wantedRun(ctx: ServiceContext, body: Json): { run: StoredModeRun; store: ModeStore } {
   if (typeof body.run_id !== "string" || !RUN_ID_RE.test(body.run_id)) fail("回测记录不存在", "not_found");
-  const found = findRun(ctx, body.run_id);
-  if (!found) fail("回测记录不存在（每个模式只留最近 20 次）", "not_found");
-  const list = (readModes(ctx).runs[found.mode_id] ?? []).map((r) => settled(ctx, r));
+  const run = findRun(ctx, body.run_id);
+  if (!run) fail("回测记录不存在（每个模式只留最近 20 次）", "not_found");
+  const store = readModes(ctx);
+  if (store.trash.some((t) => t.mode.id === run.mode_id)) fail("这个模式在回收区，恢复之后才能看它的回测", "not_found");
+  return { run, store };
+}
+
+/**
+ * `samples: false` 时不带样本明细（报告里最大的一块，分页另取 `mode_run_samples`）：首屏只要统计、资金曲线和各表。
+ * `previous_report` 是上一次那份报告里逐表对比要用的几块，不带样本和曲线。
+ */
+function runGet(ctx: ServiceContext, body: Json): ModeRunRecord {
+  const { run: found, store } = wantedRun(ctx, body);
+  const list = (store.runs[found.mode_id] ?? []).map((r) => settled(ctx, r));
   const at = list.findIndex((r) => r.run_id === body.run_id);
-  // 对比上一次：同一个模式更早的、最近一条跑完的。没跑完的、被拒绝的不拿来比
+  // 对比上一次：同一个模式更早的、最近一条跑完的。没跑完的、被拒绝的、取消的不拿来比
   const previous = (at >= 0 ? list.slice(0, at) : []).filter((r) => r.status === "done").at(-1) ?? null;
+  let previousReport: Json | null = null;
+  if (previous) {
+    try { previousReport = digestOf((JSON.parse(fs.readFileSync(runFile(ctx, found.mode_id, previous.run_id), "utf8")) as StoredModeRun).report, "mode"); }
+    catch { previousReport = null; }   // 上一次的报告文件没了：只剩摘要能比
+  }
   const run = settled(ctx, found);
+  const total = Array.isArray(run.report?.samples) ? run.report.samples.length : 0;
   const omit = body.samples === false && !!run.report;
   const report = omit ? { ...run.report, samples: [] } : run.report;
-  return { ...run, report, previous, links: strategyLinks(ctx, run.report), samples_omitted: omit };
+  return { ...run, report, previous, previous_report: previousReport, links: strategyLinks(ctx, run.report), samples_omitted: omit, samples_total: total };
+}
+
+function doneReport(ctx: ServiceContext, body: Json): { run: StoredModeRun; report: Json } {
+  const { run: found } = wantedRun(ctx, body);
+  const run = readJsonCached<StoredModeRun>(runFile(ctx, found.mode_id, found.run_id));
+  if (run.status !== "done" || !run.report) fail("这次回测没有生成报告，没有样本明细", "not_found");
+  return { run, report: run.report };
+}
+
+/** 样本明细的一页：筛选、排序、分页都在这里做 */
+function runSamples(ctx: ServiceContext, body: Json) {
+  return pageSamples(doneReport(ctx, body).report, modeSampleSpec, parseSampleQuery(body, modeSampleSpec));
+}
+
+/** 按当前筛选和排序导出全部行：一次生成整份 CSV */
+function runCsv(ctx: ServiceContext, body: Json) {
+  const { run, report } = doneReport(ctx, body);
+  const name = run.name.replace(CSV_NAME_RE, "_").slice(0, 40) || "模式";
+  return { filename: `${name}_v${run.mode_version}_${run.run_id}.csv`, ...samplesCsv(report, modeSampleSpec, parseSampleQuery(body, modeSampleSpec)) };
+}
+
+/** 取消一次在跑的模式回测：停掉 Python，记录写成「已取消」，不留统计和报告。已经跑完的不动 */
+async function runCancel(ctx: ServiceContext, body: Json, signal: AbortSignal) {
+  const { run: found } = wantedRun(ctx, body);
+  const run = settled(ctx, found);
+  let stopped = false;
+  if (run.status === "running") stopped = await requestCancel(run.run_id, cancelFile(ctx, run.mode_id, run.run_id), runLock(ctx, run.mode_id));
+  const now = settled(ctx, findRun(ctx, run.run_id) ?? run);
+  return { ok: true as const, cancelled: now.status === "cancelled", stopped, status: now.status, view: await tacticsView(ctx, {}, signal) };
 }
 
 function runsOf(ctx: ServiceContext, body: Json): { runs: ModeRunSummary[] } {
@@ -643,6 +772,7 @@ function bookRefresh(ctx: ServiceContext, body: Json): void {
  * 面板还没到当天就不记，写明原因并抛出去（定时机制隔 10 分钟再试）；试够次数仍没有，第二天会连今天一起补上。
  */
 export async function tacticModeBooksJob(j: Pick<JobContext, "ctx" | "signal"> & { day?: string; manual?: boolean }): Promise<JobResult> {
+  try { sweepModeTrash(j.ctx); } catch { /* 回收区没清成不挡记账 */ }
   const store = readModes(j.ctx);
   const ids = store.modes.map((m) => m.id).filter((id) => store.books[id]?.enabled);
   if (!ids.length) return { messages: [], note: "没有启用记账的模式" };
@@ -676,9 +806,14 @@ async function modesAction(ctx: ServiceContext, body: Json, signal: AbortSignal)
   switch (body.action) {
     case "mode_save": return save(ctx, body, signal);
     case "mode_delete": remove(ctx, body); return withView();
+    case "mode_restore": restore(ctx, body); return withView();
+    case "mode_purge": purge(ctx, body); return withView();
     case "mode_toggle": toggle(ctx, body); return withView();
     case "mode_run": return startRun(ctx, body);
+    case "mode_run_cancel": return runCancel(ctx, body, signal);
     case "mode_run_get": return runGet(ctx, body);
+    case "mode_run_samples": return runSamples(ctx, body);
+    case "mode_run_csv": return runCsv(ctx, body);
     case "mode_runs": return runsOf(ctx, body);
     case "mode_book_get": return bookGet(ctx, body);
     case "mode_book_refresh": bookRefresh(ctx, body); return withView();
@@ -688,3 +823,5 @@ async function modesAction(ctx: ServiceContext, body: Json, signal: AbortSignal)
 
 tacticsModeHooks.view = modesView;
 tacticsModeHooks.act = modesAction;
+tacticsModeHooks.trash = modeTrashItems;
+tacticsModeHooks.sweep = (ctx) => { sweepModeTrash(ctx); };

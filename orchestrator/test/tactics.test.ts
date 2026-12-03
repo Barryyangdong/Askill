@@ -5,10 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import "../src/finance/register.ts";
+import { spawn, spawnSync } from "node:child_process";
 import {
-  tacticsAction, tacticsView, tacticsDeps, tacticsIdle, tacticsPanelIdle, tacticsPanelJob, checkSettings,
-  MAX_RUNS_PER_TACTIC, type PyReply, type RunRecord, type RunSummary, type TacticsView,
+  tacticsAction, tacticsView, tacticsDeps, tacticsIdle, tacticsPanelIdle, tacticsPanelJob, checkSettings, sweepTacticTrash, tacticsLimits,
+  MAX_RUNS_PER_TACTIC, TRASH_DAYS, type PyReply, type RunRecord, type RunSummary, type TacticsView,
 } from "../src/finance/tactics.ts";
+import { csvField, digestOf, modeSampleSpec, pageSamples, parseQuery, samplesCsv, shortStatus, sortRows, tacticSampleSpec } from "../src/finance/tactic_samples.ts";
 import { ServiceError, ledgerKinds, listTools, runTool, type ServiceContext } from "../src/service.ts";
 import { currentPlugin } from "../src/plugin.ts";
 import { FINANCE_SCHEDULE } from "../src/finance/schedule.ts";
@@ -115,10 +117,290 @@ test("排序、启停、删除、预设另存", async () => withRoot(async (ctx,
   assert.equal(fs.existsSync(path.join(root, "tactics", "runs", a.id, `${done.run_id}.json`)), true);
   const removed = (await act(ctx, { action: "delete", id: a.id })) as { view: TacticsView };
   assert.deepEqual(removed.view.tactics.map((t) => t.name), ["首板", "乙"]);
-  assert.equal(fs.existsSync(path.join(root, "tactics", "runs", a.id)), false, "回测记录跟着战法一起删");
-  await assert.rejects(act(ctx, { action: "run_get", run_id: done.run_id }), code("not_found"));
+  await assert.rejects(act(ctx, { action: "run_get", run_id: done.run_id }), (e: unknown) => code("not_found")(e) && /在回收区/.test((e as Error).message));
   await assert.rejects(act(ctx, { action: "nope" }), /不支持/);
 }));
+
+test("删除是进回收区：30 天内原样恢复（版本、启停、回测记录都回来），到期或彻底删除才真的删", async () => withRoot(async (ctx, root) => {
+  fakePython();
+  const a = await create(ctx, { ...AST, name: "甲" });
+  await act(ctx, { action: "save", id: a.id, base_version: 1, tactic: { ...AST, name: "甲二" } });
+  await act(ctx, { action: "toggle", id: a.id, enabled: false });
+  const b = await create(ctx, { ...AST, name: "乙" });
+  const done = await runOnce(ctx, { tactic_id: a.id });
+  const dir = path.join(root, "tactics", "runs", a.id);
+
+  const removed = (await act(ctx, { action: "delete", id: a.id })) as { view: TacticsView };
+  assert.deepEqual(removed.view.tactics.map((t) => t.name), ["乙"]);
+  const item = removed.view.trash.tactics[0]!;
+  assert.deepEqual([removed.view.trash.days, item.id, item.name, item.version, item.run_count], [30, a.id, "甲二", 2, 1]);
+  assert.equal(Date.parse(item.purge_at) - Date.parse(item.deleted_at), TRASH_DAYS * 86_400_000);
+  assert.equal(fs.existsSync(path.join(dir, `${done.run_id}.json`)), true, "回测报告留在原处，跟着战法一起等");
+  await assert.rejects(act(ctx, { action: "run", tactic_id: a.id, settings: SETTINGS }), /已经不在了/);
+  await assert.rejects(act(ctx, { action: "delete", id: a.id }), /已经不在了/);
+
+  const back = (await act(ctx, { action: "restore", id: a.id })) as { view: TacticsView };
+  const restored = back.view.tactics.find((t) => t.id === a.id)!;
+  assert.deepEqual([back.view.tactics.map((t) => t.name), restored.version, restored.enabled, restored.run_count, restored.last_run!.run_id], [["乙", "甲二"], 2, false, 1, done.run_id]);
+  assert.deepEqual(back.view.trash.tactics, []);
+  assert.equal(((await act(ctx, { action: "run_get", run_id: done.run_id })) as RunRecord).status, "done");
+  await assert.rejects(act(ctx, { action: "restore", id: a.id }), /回收区里没有/);
+
+  // 到期：差一秒不清，过了才清；清的时候报告文件一起删
+  await act(ctx, { action: "delete", id: a.id });
+  const deletedAt = Date.parse((await tacticsView(ctx)).trash.tactics[0]!.deleted_at);
+  assert.deepEqual(sweepTacticTrash(ctx, deletedAt + TRASH_DAYS * 86_400_000 - 1000), []);
+  assert.equal((await tacticsView(ctx)).trash.tactics.length, 1);
+  assert.deepEqual(sweepTacticTrash(ctx, deletedAt + TRASH_DAYS * 86_400_000), [a.id]);
+  assert.equal(fs.existsSync(dir), false, "到期清理：回测记录跟着一起删");
+  assert.deepEqual((await tacticsView(ctx)).trash.tactics, []);
+  await assert.rejects(act(ctx, { action: "run_get", run_id: done.run_id }), code("not_found"));
+
+  // 彻底删除：不等到期
+  const run2 = await runOnce(ctx, { tactic_id: b.id });
+  await act(ctx, { action: "delete", id: b.id });
+  await assert.rejects(act(ctx, { action: "purge", id: a.id }), /回收区里没有/);
+  const purged = (await act(ctx, { action: "purge", id: b.id })) as { view: TacticsView };
+  assert.deepEqual([purged.view.tactics, purged.view.trash.tactics], [[], []]);
+  assert.equal(fs.existsSync(path.join(root, "tactics", "runs", b.id, `${run2.run_id}.json`)), false);
+  // 老数据没有 trash 字段照样能读
+  fs.writeFileSync(path.join(root, "tactics", "tactics.json"), JSON.stringify({ schema: 1, tactics: [], runs: {} }));
+  assert.deepEqual((await tacticsView(ctx)).trash.tactics, []);
+}));
+
+test("取消回测：停掉进程，记成已取消，没有统计和报告；跑完的不受影响；对比上一次不拿它来比", async () => withRoot(async (ctx, root) => {
+  let aborted = 0;
+  let hang = true;
+  fakePython({ run: (req) => hang ? new Promise<PyReply>((resolve) => {
+    const sig = (req as { __signal?: AbortSignal }).__signal!;
+    sig.addEventListener("abort", () => { aborted++; resolve({ ok: false, error: "已取消" }); });
+  }) : { ok: true, result: report(9) } });
+  // 替身拿不到取消信号：包一层把它塞进请求里
+  const inner = tacticsDeps.python;
+  tacticsDeps.python = (c, req, opts) => inner(c, { ...req, __signal: opts.signal }, opts);
+  const t = await create(ctx);
+  hang = false;
+  const first = await runOnce(ctx, { tactic_id: t.id });
+  hang = true;
+  const started = (await act(ctx, { action: "run", tactic_id: t.id, settings: SETTINGS })) as { run_id: string };
+  const out = (await act(ctx, { action: "run_cancel", run_id: started.run_id })) as { cancelled: boolean; stopped: boolean; status: string; view: TacticsView };
+  assert.deepEqual([out.cancelled, out.stopped, out.status, aborted], [true, true, "cancelled", 1]);
+  assert.deepEqual([out.view.running.length, out.view.tactics[0]!.last_run!.status], [0, "cancelled"]);
+  const record = (await act(ctx, { action: "run_get", run_id: started.run_id })) as RunRecord;
+  assert.deepEqual([record.status, record.report, record.stats, record.error, record.refused], ["cancelled", null, null, null, null]);
+  assert.ok(record.finished_at);
+  assert.deepEqual(fs.readdirSync(path.join(root, "tactics", "runs", t.id)).filter((f) => f.endsWith(".cancel")), [], "取消记号用完就删");
+  // 再取消一次、取消已经跑完的：照实回现在的状态，不改记录
+  assert.deepEqual(await act(ctx, { action: "run_cancel", run_id: started.run_id }).then((r) => [(r as typeof out).cancelled, (r as typeof out).stopped]), [true, false]);
+  assert.deepEqual(await act(ctx, { action: "run_cancel", run_id: first.run_id }).then((r) => [(r as typeof out).cancelled, (r as typeof out).status]), [false, "done"]);
+  await assert.rejects(act(ctx, { action: "run_cancel", run_id: "20260101-000000-abcdef" }), code("not_found"));
+  // 取消之后槽位和这条战法的锁都放了：马上能再跑；上一次指向更早那次跑完的
+  hang = false;
+  const again = await runOnce(ctx, { tactic_id: t.id });
+  assert.deepEqual([again.status, again.previous!.run_id], ["done", first.run_id]);
+}));
+
+test("别的进程放的取消记号：跑回测的这个进程自己看到并停下", async () => withRoot(async (ctx, root) => {
+  const old = tacticsLimits.cancelCheckMs;
+  tacticsLimits.cancelCheckMs = 20;
+  try {
+    const inner0 = fakePython({ run: (req) => new Promise<PyReply>((resolve) => { (req as { __signal?: AbortSignal }).__signal!.addEventListener("abort", () => resolve({ ok: false, error: "已取消" })); }) });
+    void inner0;
+    const inner = tacticsDeps.python;
+    tacticsDeps.python = (c, req, opts) => inner(c, { ...req, __signal: opts.signal }, opts);
+    const t = await create(ctx);
+    const started = (await act(ctx, { action: "run", tactic_id: t.id, settings: SETTINGS })) as { run_id: string };
+    // 不经过本进程的取消开关，只放记号文件（另一个进程点取消时就是这样）
+    fs.writeFileSync(path.join(root, "tactics", "runs", t.id, `${started.run_id}.cancel`), "x");
+    await tacticsIdle();
+    assert.equal(((await act(ctx, { action: "run_get", run_id: started.run_id })) as RunRecord).status, "cancelled");
+  } finally { tacticsLimits.cancelCheckMs = old; }
+}));
+
+const PYTHON = [path.join(REPO, ".venv", "bin", "python"), "python3"].find((p) => spawnSync(p, ["-c", "pass"]).status === 0);
+/** 一个真的、会一直睡下去的 Python 进程当回测：校验和读状态照常回话，`run` / `mode_run` 记下自己的 pid 然后睡 */
+function sleepyRepo(root: string): string {
+  const repo = path.join(root, "fake-repo");
+  fs.mkdirSync(path.join(repo, "backtest", "tactics"), { recursive: true });
+  fs.writeFileSync(path.join(repo, "backtest", "__init__.py"), "");
+  fs.writeFileSync(path.join(repo, "backtest", "tactics", "__init__.py"), "");
+  fs.writeFileSync(path.join(repo, "backtest", "tactics", "cli.py"), [
+    "import json, os, sys, time",
+    "req = json.load(sys.stdin)",
+    "a = req.get('action')",
+    "if a in ('run', 'mode_run'):",
+    "    open(os.path.join(os.environ['VRA_DATA_ROOT'], 'fake.pid'), 'w').write(str(os.getpid()))",
+    "    time.sleep(120)",
+    "    print(json.dumps({'ok': True, 'result': {}}))",
+    "elif a == 'validate':",
+    "    print(json.dumps({'ok': True, 'result': {'valid': True, 'errors': [], 'rules': [], 'rules_text': [], 'tactic': req['tactic']}}))",
+    "else:",
+    "    print(json.dumps({'ok': True, 'result': {'empty': False, 'first': '2026-08-20', 'last': '2026-12-02', 'days': 68, 'indicators': [], 'presets': [], 'note': ''}}))",
+  ].join("\n"));
+  return repo;
+}
+const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+async function waitFor<T>(read: () => T | null | undefined | false, ms = 10_000): Promise<T> {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const v = read();
+    if (v) return v;
+    if (Date.now() > deadline) throw new Error("等太久了");
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+test("真进程：取消把 Python 杀掉、记成已取消；超时把它杀掉、记成失败并写明超了多久", { skip: !PYTHON || process.platform === "win32" ? "没有可用的 python" : false }, async () => withRoot(async (base, root) => {
+  const ctx = { ...base, repoRoot: sleepyRepo(root), python: PYTHON! };
+  const pidFile = path.join(root, "fake.pid");
+  const t = await create(ctx);
+
+  const started = (await act(ctx, { action: "run", tactic_id: t.id, settings: SETTINGS })) as { run_id: string };
+  const pid = Number(await waitFor(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, "utf8")));
+  assert.equal(alive(pid), true);
+  const out = (await act(ctx, { action: "run_cancel", run_id: started.run_id })) as { cancelled: boolean; stopped: boolean };
+  assert.deepEqual([out.cancelled, out.stopped], [true, true]);
+  assert.equal(alive(pid), false, "Python 进程已经没了");
+  const record = (await act(ctx, { action: "run_get", run_id: started.run_id })) as RunRecord;
+  assert.deepEqual([record.status, record.report, record.stats], ["cancelled", null, null]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, "tactics", "runs", t.id, `${started.run_id}.json`), "utf8")).status, "cancelled");
+
+  fs.rmSync(pidFile);
+  const old = tacticsLimits.runTimeoutMs;
+  tacticsLimits.runTimeoutMs = 1500;
+  try {
+    const slow = (await act(ctx, { action: "run", tactic_id: t.id, settings: SETTINGS })) as { run_id: string };
+    const pid2 = Number(await waitFor(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, "utf8")));
+    await tacticsIdle();
+    assert.equal(alive(pid2), false, "超时的进程也被杀掉");
+    const timed = (await act(ctx, { action: "run_get", run_id: slow.run_id })) as RunRecord;
+    assert.deepEqual([timed.status, timed.report], ["failed", null]);
+    assert.match(timed.error!, /超过 2 秒没跑完，已停止/);
+  } finally { tacticsLimits.runTimeoutMs = old; }
+}));
+
+test("全局并发跨进程也成立：别的进程占满两个槽位时这里起不了回测，它一退出就能起", { skip: process.platform === "win32" ? "只在 POSIX 上测" : false }, async () => withRoot(async (ctx, root) => {
+  fakePython();
+  const t = await create(ctx);
+  const lockModule = path.join(REPO, "orchestrator", "src", "process_ownership.ts");
+  const slots = path.join(root, "tactics", "run-slots");
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `
+    import { tryAcquireOwnershipIn } from ${JSON.stringify(lockModule)};
+    const held = [0, 1].map((i) => tryAcquireOwnershipIn(${JSON.stringify(slots)} + "/slot-" + i + ".owner"));
+    console.log(held.every(Boolean) ? "held" : "failed");
+    setInterval(() => {}, 1000);
+  `], { stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    const said = await new Promise<string>((resolve) => child.stdout.once("data", (d: Buffer) => resolve(d.toString().trim())));
+    assert.equal(said, "held");
+    await assert.rejects(act(ctx, { action: "run", tactic_id: t.id, settings: SETTINGS }), (e: unknown) => code("tactic_busy")(e) && /已经有 2 个回测在跑/.test((e as Error).message));
+    assert.equal((await tacticsView(ctx)).tactics[0]!.last_run, null, "被拒的不留记录，这条战法的锁也放了");
+  } finally {
+    child.kill("SIGKILL");
+    await new Promise((r) => child.once("exit", r));
+  }
+  // 那个进程被强杀：内核立即放锁，不用等超时
+  assert.equal((await runOnce(ctx, { tactic_id: t.id })).status, "done");
+}));
+
+const SAMPLES = [
+  { event_date: "2026-11-03", code: "600001", name: "甲", status: "counted", status_label: "计入统计", buy_date: "2026-11-04", buy_price: 10, sell_date: "2026-11-06", sell_price: 11, exit_reason: "到期", return_pct: 9.5, excess_pct: 8, holding: false, float_return_pct: null, tiers: { "3": { status: "done", return_pct: 9.5 }, "5": { status: "holding", return_pct: null } } },
+  { event_date: "2026-11-04", code: "600002", name: "=乙,\"丙\"", status: "holding", status_label: "还在持有", buy_date: "2026-11-05", buy_price: 20, sell_date: null, sell_price: null, exit_reason: null, return_pct: null, excess_pct: null, holding: true, float_return_pct: -3.2, tiers: { "3": { status: "ex_right", return_pct: null } } },
+  { event_date: "2026-11-05", code: "600003", name: "丁", status: "limit_open", status_label: "开盘涨停买不进", buy_date: null, buy_price: null, sell_date: null, sell_price: null, exit_reason: null, return_pct: null, excess_pct: null, holding: false, float_return_pct: null },
+  { event_date: "2026-11-06", code: "600004", name: "戊", status: "counted", status_label: "计入统计", buy_date: "2026-11-07", buy_price: 5, sell_date: "2026-11-10", sell_price: 4.5, exit_reason: "止损", return_pct: -10.4, excess_pct: -9, holding: false, float_return_pct: null, tiers: {} },
+];
+
+test("样本明细在服务端筛选、排序、分页；CSV 一次生成；首屏可以不带明细", async () => withRoot(async (ctx) => {
+  const many = Array.from({ length: 120 }, (_, i) => ({ ...SAMPLES[i % 4]!, code: String(600000 + i) }));
+  let samples: unknown[] = SAMPLES;
+  fakePython({ run: () => ({ ok: true, result: { ...report(4), tiers: [{ hold_days: 3 }, { hold_days: 5 }], samples } }) });
+  const t = await create(ctx);
+  const done = await runOnce(ctx, { tactic_id: t.id });
+  const brief = (await act(ctx, { action: "run_get", run_id: done.run_id, samples: false })) as RunRecord;
+  assert.deepEqual([(brief.report as { samples: unknown[] }).samples, brief.samples_omitted, brief.samples_total], [[], true, 4]);
+  assert.deepEqual([done.samples_omitted, done.samples_total], [false, 4]);
+
+  type Page = ReturnType<typeof pageSamples>;
+  const page = (body: Record<string, unknown>) => act(ctx, { action: "run_samples", run_id: done.run_id, ...body }) as Promise<Page>;
+  const all = await page({});
+  assert.deepEqual([all.total_all, all.total, all.page, all.pages, all.from, all.to, all.rows.length], [4, 4, 1, 1, 1, 4, 4]);
+  assert.deepEqual(all.counts, [{ key: "counted", label: "计入统计", count: 2 }, { key: "holding", label: "还在持有", count: 1 }, { key: "limit_open", label: "开盘涨停买不进", count: 1 }]);
+  // 收益：还在持有的按浮动收益排；没有数的不论升降都在最后
+  assert.deepEqual((await page({ sort: { key: "return", dir: "desc" } })).rows.map((r) => r.code), ["600001", "600002", "600004", "600003"]);
+  assert.deepEqual((await page({ sort: { key: "return", dir: "asc" } })).rows.map((r) => r.code), ["600004", "600002", "600001", "600003"]);
+  const counted = await page({ filter: "counted", sort: { key: "event_date", dir: "desc" } });
+  assert.deepEqual([counted.total, counted.total_all, counted.rows.map((r) => r.code)], [2, 4, ["600004", "600001"]]);
+  assert.deepEqual((await page({ filter: "halted" })).rows, []);
+  for (const bad of [{ sort: { key: "name", dir: "asc" } }, { sort: { key: "return", dir: "up" } }, { page: 0 }, { size: 5 }, { size: 500 }, { filter: "a b" }]) {
+    await assert.rejects(page(bad), code("bad_request"), JSON.stringify(bad));
+  }
+
+  const csv = (await act(ctx, { action: "run_csv", run_id: done.run_id, filter: "all", sort: { key: "code", dir: "asc" } })) as { filename: string; csv: string; rows: number };
+  assert.equal(csv.filename, `首板试验_v1_${done.run_id}.csv`);
+  assert.equal(csv.rows, 4);
+  const lines = csv.csv.split("\r\n");
+  assert.equal(lines[0], "\uFEFF事件日,代码,名称,去向,买入日,买入价,卖出日,卖出价,卖出原因,收益%,超额%,浮动收益%,3 日档收益%,5 日档收益%");
+  assert.equal(lines[1], "2026-11-03,600001,甲,计入统计,2026-11-04,10,2026-11-06,11,到期,9.5,8,,9.5,还在持有");
+  assert.equal(lines[2], `2026-11-04,600002,"'=乙,""丙""",还在持有,2026-11-05,20,,,,,,-3.2,除权剔除,`, "公式开头加单引号，逗号和引号转义；还在持有的收益写在浮动那一列");
+  assert.equal(((await act(ctx, { action: "run_csv", run_id: done.run_id, filter: "counted" })) as { rows: number }).rows, 2);
+
+  // 分页：页码超出范围落到最后一页
+  samples = many;
+  const big = await runOnce(ctx, { tactic_id: t.id });
+  const p3 = (await act(ctx, { action: "run_samples", run_id: big.run_id, page: 3 })) as Page;
+  assert.deepEqual([p3.total, p3.pages, p3.page, p3.from, p3.to, p3.rows.length, p3.rows[0]!.code], [120, 3, 3, 101, 120, 20, "600100"]);
+  const over = (await act(ctx, { action: "run_samples", run_id: big.run_id, page: 9, size: 100 })) as Page;
+  assert.deepEqual([over.page, over.pages, over.from, over.to], [2, 2, 101, 120]);
+
+  // 没有报告的回测没有明细
+  fakePython({ run: () => ({ ok: false, error: "炸了" }) });
+  const failed = await runOnce(ctx, { tactic_id: t.id });
+  await assert.rejects(act(ctx, { action: "run_samples", run_id: failed.run_id }), code("not_found"));
+  await assert.rejects(act(ctx, { action: "run_csv", run_id: failed.run_id }), code("not_found"));
+}));
+
+test("对比上一次：带上上一次报告里的档位、按月、样本内外和去向，不带样本", async () => withRoot(async (ctx, root) => {
+  let n = 0;
+  const full = () => ({ ...report(30 + n++), tiers: [{ hold_days: 3, stats: { n: 10 + n } }], monthly: [{ month: "2026-11", n: 7 }], split: { ratio: 0.3, split_date: "2026-11-10" }, funnel: { selected: 50, items: [{ id: "counted", label: "计入统计", count: 30 }], note: "很长的说明" } });
+  fakePython({ run: () => ({ ok: true, result: full() }) });
+  const t = await create(ctx);
+  const first = await runOnce(ctx, { tactic_id: t.id });
+  assert.equal(first.previous_report, null);
+  const second = await runOnce(ctx, { tactic_id: t.id });
+  const prev = second.previous_report as Record<string, unknown>;
+  assert.deepEqual(prev.tiers, [{ hold_days: 3, stats: { n: 11 } }]);
+  assert.deepEqual([prev.default_hold, prev.monthly, prev.split, prev.funnel], [5, [{ month: "2026-11", n: 7 }], { ratio: 0.3, split_date: "2026-11-10" }, { selected: 50, items: [{ id: "counted", label: "计入统计", count: 30 }] }]);
+  assert.equal("samples" in prev, false);
+  // 上一次的报告文件没了：摘要还能比，逐表的那几块是 null
+  fs.rmSync(path.join(root, "tactics", "runs", t.id, `${first.run_id}.json`));
+  const again = (await act(ctx, { action: "run_get", run_id: second.run_id })) as RunRecord;
+  assert.deepEqual([again.previous!.run_id, again.previous_report], [first.run_id, null]);
+}));
+
+test("样本的排序、CSV 字段和模式报告那一套：纯函数", () => {
+  assert.deepEqual(sortRows([{ v: 2 }, { v: null }, { v: 2 }, { v: 9 }].map((r, i) => ({ ...r, i })), { key: "v", dir: "desc" }, (r) => r.v).map((r) => r.i), [3, 0, 2, 1], "值一样的按原来的先后，没有数的在最后");
+  assert.deepEqual([csvField("+1"), csvField("a\nb"), csvField(NaN), csvField(null), csvField(1.5)], ["'+1", '"a\nb"', "", "", "1.5"]);
+  assert.equal(shortStatus("额度不足未买（仓位上限、预留、单票上限或现金不够）"), "额度不足未买");
+  const rows = [
+    { event_date: "2026-11-03", code: "600001", name: "甲", strategy: 1, strategy_name: "二板", strategy_id: "preset:second_board", strategy_version: null, status: "no_quota", status_label: "额度不足未买（仓位上限）", holding: false, pnl: null, return_pct: null },
+    { event_date: "2026-11-04", code: "600002", name: "乙", strategy: 0, strategy_name: "首板", strategy_id: "t", strategy_version: 3, status: "counted", status_label: "计入统计", buy_date: "2026-11-05", buy_price: 10, shares: 100, amount: 1000, position_pct: 12.5, sell_date: "2026-11-07", sell_price: 11, exit_reason: "到期", hold_days: 2, return_pct: 9.6, excess_pct: 7, pnl: 96, holding: false },
+    { event_date: "2026-11-05", code: "600003", name: "丙", strategy: 0, strategy_name: "首板", strategy_id: "t", strategy_version: 3, status: "holding", status_label: "还在持有", buy_date: "2026-11-06", holding: true, pnl: null, return_pct: null, float_pnl: -40, float_return_pct: -4 },
+  ];
+  const rep = { samples: rows, funnel: { items: [{ id: "gate_off" }, { id: "no_quota" }, { id: "holding" }, { id: "counted" }] } };
+  const q = parseQuery({ sort: { key: "pnl", dir: "desc" } }, modeSampleSpec);
+  const page = pageSamples(rep, modeSampleSpec, q);
+  assert.deepEqual(page.rows.map((r) => r.code), ["600002", "600003", "600001"], "还在持有的按浮动盈亏排");
+  assert.deepEqual(page.counts, [{ key: "counted", label: "计入统计", count: 1 }, { key: "holding", label: "还在持有", count: 1 }, { key: "no_quota", label: "额度不足未买", count: 1 }]);
+  const lines = samplesCsv(rep, modeSampleSpec, { filter: "all", sort: null }).csv.split("\r\n");
+  assert.equal(lines[1], "2026-11-03,600001,甲,二板,预设,额度不足未买（仓位上限）,,,,,,,,,,,,,,,");
+  assert.equal(lines[2], "2026-11-04,600002,乙,首板,v3,计入统计,,2026-11-05,10,100,1000,12.5,2026-11-07,11,到期,2,9.6,7,96,,");
+  assert.equal(lines[3], "2026-11-05,600003,丙,首板,v3,还在持有,,2026-11-06,,,,,,,,,,,,-4,-40");
+  assert.throws(() => parseQuery({ sort: { key: "excess", dir: "asc" } }, modeSampleSpec), ServiceError, "模式报告没有超额这一列的排序");
+  assert.doesNotThrow(() => parseQuery({ sort: { key: "excess", dir: "asc" } }, tacticSampleSpec));
+  const digest = digestOf({ stats: { n: 1 }, capital: { initial: 1, final: 2, note: "长说明" }, curve: [1, 2, 3], samples: rows, strategies: [{ index: 0, name: "首板", n: 3, rejected_conditions: [1] }], monthly_equity: [{ month: "2026-11" }] }, "mode")!;
+  assert.deepEqual([digest.capital, digest.strategies, digest.monthly_equity, "curve" in digest, "samples" in digest], [{ initial: 1, final: 2 }, [{ index: 0, name: "首板", n: 3 }], [{ month: "2026-11" }], false, false]);
+  assert.equal(digestOf(null, "tactic"), null);
+});
 
 test("回测：先返回「在跑」，跑完落盘摘要和完整报告", async () => withRoot(async (ctx, root) => {
   let finish!: (r: PyReply) => void;
