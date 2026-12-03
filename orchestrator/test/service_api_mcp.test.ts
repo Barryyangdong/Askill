@@ -969,7 +969,7 @@ test("MCP 错误指引:临时故障可重试,配置问题要用户处理,其余�
   assert.match(errorGuide("internal").next, /stderr/);
 });
 
-test("README 的「在 Claude Code / Codex / Cursor 里调用」:命令指向真实入口,服务名用产品短名,工具数与只读数跟 mcp.ts 注册的一致", () => {
+test("docs/mcp(_en).md(原 README「在 Claude Code / Codex / Cursor 里调用」):命令指向真实入口,服务名用产品短名,工具数与只读数跟 mcp.ts 注册的一致", () => {
   const src = fs.readFileSync(path.join(REPO, "orchestrator", "src", "mcp.ts"), "utf8");
   // 按注册调用切段:每段一个工具,只读看它的 annotations(READ_LOCAL 或显式 readOnlyHint: true)
   const regs = src.split("server.registerTool(").slice(1);
@@ -978,8 +978,8 @@ test("README 的「在 Claude Code / Codex / Cursor 里调用」:命令指向真
   const entry = "orchestrator/src/mcp.ts";
   assert.ok(fs.existsSync(path.join(REPO, entry)), "README 里的入口文件要存在");
   const docs = [
-    { file: "README.md", intro: `${PRODUCT_NAME} 提供 MCP 接口`, count: `共 ${regs.length} 个工具：${readOnly} 个只读`, pageChoice: /页面「接入 AI」里的选择不算/ },
-    { file: "README_en.md", intro: `${PRODUCT_SLUG} provides an MCP interface`, count: `There are ${regs.length} tools: ${readOnly} read-only`, pageChoice: /"Connect AI" page does not count/ },
+    { file: "docs/mcp.md", intro: `${PRODUCT_NAME} 提供 MCP 接口`, count: `共 ${regs.length} 个工具：${readOnly} 个只读`, pageChoice: /页面「接入 AI」里的选择不算/ },
+    { file: "docs/mcp_en.md", intro: `${PRODUCT_SLUG} provides an MCP interface`, count: `There are ${regs.length} tools: ${readOnly} read-only`, pageChoice: /"Connect AI" page does not count/ },
   ];
   for (const d of docs) {
     const md = fs.readFileSync(path.join(REPO, d.file), "utf8");
