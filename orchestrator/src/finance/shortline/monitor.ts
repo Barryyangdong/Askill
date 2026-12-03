@@ -8,6 +8,7 @@ import {clockOf,fetchTodayCalendar} from './intraday.ts';
 import { evaluateObservations } from "../observation_rules.ts";
 import {tickModes} from "../mode_studio.ts";
 import {tickMarket,cancelMarket} from "./market_scan.ts";
+import { shortlineWatchThemes } from "./watch_themes.ts";
 import { loopIsLocal, loopOwnerFile, loopRunningAnywhere, markLocalLoop, readControl, readStatusFile, statusFile, writeControl, writePrivateJson } from "./monitor_state.ts";
 
 interface CoverageGap {from:string;to:string;reason:string}
@@ -86,7 +87,9 @@ function runLoop(ctx:ServiceContext,release:()=>void):()=>void {
       sync();
       if(!disposed&&current.enabled&&['auction','morning','afternoon','closing_auction'].includes(phaseOf(new Date()))){
         const calendar=await fetchTodayCalendar(ctx,clockOf(new Date()).day,fetchEndpoint,controller.signal);
-        if(!disposed&&current.enabled&&calendar?.is_today_trading_day===true)await tickMarket(ctx,controller.signal);
+        if(!disposed&&current.enabled&&calendar?.is_today_trading_day===true){await tickMarket(ctx,controller.signal);
+          // 页面关着也照常攒题材分时、事件和回放帧(这一步不等取数,只用手上的报价算一遍)
+          if(!disposed)await shortlineWatchThemes(ctx,true,{},controller.signal).catch(()=>{});}
       }
     }catch{if(!disposed)current.error='全市场采集未完成，请查看覆盖记录。';}
     finally{if(!disposed){marketTimer=setTimeout(marketLoop,current.enabled?Math.max(1000,30000-(Date.now()-started)):3000);marketTimer.unref();}}

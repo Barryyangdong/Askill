@@ -201,7 +201,9 @@ export function volumeRead(v: {
 
 // ---------------------------------------------------------------- 纯计算：题材涨停
 
-export interface LadderStockIn { code: string; name: string; board?: string; boards: number; label: string; first_seal: string | null; broken_times?: number; tags: string[] }
+export interface LadderStockIn { code: string; name: string; board?: string; boards: number; label: string; first_seal: string | null; broken_times?: number; tags: string[];
+  /** 涨停池给的封单金额（元）和最后封板时间；源站没给是 null */
+  seal_fund?: number | null; last_seal?: string | null }
 export interface LadderLevelIn { boards: number; stocks: LadderStockIn[]; fell?: { code: string; outcome: string }[] }
 
 const sealKey = (t: string | null) => t ?? "999999";
@@ -362,11 +364,11 @@ export interface BoardDeps {
   bars?: (ctx: ServiceContext, r: FetchOut) => Bar[];
 }
 
-interface Slot<T> { key: string; data: T | null; reason: string | null; at: number; okAt: number | null; inflight: Promise<void> | null }
-const slot = <T>(): Slot<T> => ({ key: "", data: null, reason: null, at: 0, okAt: null, inflight: null });
+export interface Slot<T> { key: string; data: T | null; reason: string | null; at: number; okAt: number | null; inflight: Promise<void> | null }
+export const slot = <T>(): Slot<T> => ({ key: "", data: null, reason: null, at: 0, okAt: null, inflight: null });
 
 interface RawBreadth { date: string; dist: Distribution | null; distReason: string | null; amount: number | null; bj: number | null; notes: string[] }
-interface LadderDay { date: string; prev_date: string | null; settled: boolean; levels: LadderLevelIn[]; total: number; covered: number; note: string; reasonOk: boolean }
+export interface LadderDay { date: string; prev_date: string | null; settled: boolean; levels: LadderLevelIn[]; total: number; covered: number; note: string; reasonOk: boolean }
 interface VaneRaw { sample: string; quoteDay: string; picks: VanePick[]; quotes: Map<string, WQuote>; notes: string[] }
 
 interface State {
@@ -420,7 +422,7 @@ const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace
  * 到点了就在后台取一次。取到 → 换成新的；loader 说「现在没有」→ 清掉旧的、留原因；出错 → 旧的留着、标原因。
  * key 变了（换日）旧数据立刻作废。
  */
-function drive<T>(s: Slot<T>, key: string, ttl: number, now: () => number, load: () => Promise<{ data: T } | { none: string }>): void {
+export function drive<T>(s: Slot<T>, key: string, ttl: number, now: () => number, load: () => Promise<{ data: T } | { none: string }>): void {
   if (s.key !== key) { s.key = key; s.data = null; s.reason = null; s.at = 0; s.okAt = null; }
   if (s.inflight || now() - s.at < ttl) return;
   s.inflight = load()
@@ -431,7 +433,7 @@ function drive<T>(s: Slot<T>, key: string, ttl: number, now: () => number, load:
     .catch((e) => { if (s.key === key) s.reason = `这次没取到：${why(e) || "原因不明"}`; })
     .finally(() => { s.at = now(); s.inflight = null; });
 }
-const block = <T>(s: Slot<unknown>, data: T | null, idle: string | null): BoardBlock<T> => ({
+export const block = <T>(s: Slot<unknown>, data: T | null, idle: string | null): BoardBlock<T> => ({
   data, reason: data === null ? (idle ?? s.reason ?? "正在取") : s.reason,
   as_of: data !== null && s.okAt !== null ? new Date(s.okAt).toISOString() : null, stale: data !== null && s.reason !== null,
 });
@@ -496,6 +498,7 @@ function ladderOf(env: unknown): LadderDay | string {
       return /^\d{6}$/.test(code) ? [{
         code, name: str(s.name) || code, board: str(s.board), boards: num(s.boards) ?? boards, label: str(s.label) || `${boards}板`,
         first_seal: /^\d{6}$/.test(str(s.first_seal)) ? str(s.first_seal) : null, broken_times: num(s.broken_times) ?? 0,
+        seal_fund: num(s.seal_fund), last_seal: /^\d{6}$/.test(str(s.last_seal)) ? str(s.last_seal) : null,
         tags: Array.isArray(s.tags) ? s.tags.filter((t): t is string => typeof t === "string" && !!t) : [],
       }] : [];
     });
@@ -750,3 +753,17 @@ export async function shortlineWatchBoardAct(ctx: ServiceContext, body: Record<s
   if (body.action !== "poll") throw new ServiceError("bad_request", "action 只能是 poll");
   return shortlineWatchBoard(ctx, true, signal, deps);
 }
+
+// ---------------------------------------------------------------- 给盯盘其余面板（watch_themes.ts）读的
+
+/** 手上的连板天梯：今天这一场的（题材涨停那一块取的，未定稿时每 20 秒换一次）和已定稿的那几天的 */
+export function boardLadders(ctx: ServiceContext): { today: LadderDay | null; get(date: string): LadderDay | null } {
+  const st = states.get(ctx.dataRoot);
+  const today = st?.themes.data?.day ?? null;
+  return { today, get: (date) => (today?.date === date ? today : st?.ladders.get(date) ?? null) };
+}
+/** 在后台取一次某个已定稿交易日的连板天梯（取过、正在取都不重复） */
+export function wantSettledLadder(ctx: ServiceContext, date: string, fetch: Fetch = fetchEndpoint): void {
+  void settledLadder(ctx, stateOf(ctx), date, fetch, new AbortController().signal).catch(() => {});
+}
+export type BoardFetch = Fetch;
