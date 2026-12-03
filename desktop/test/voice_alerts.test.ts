@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { withRenderer, textOf } from "./helpers/render.ts";
 import {
   ALERT_KINDS, QUEUE_MAX, appendVoiceLog, chineseVoices, clampCooldown, createVoiceState, defaultVoiceSettings, enqueueVoice, ingestAlerts,
-  parseVoiceSettings, spokenInt, spokenPct, voiceLine, voiceMatches, type VoiceSettings,
+  parseVoiceSettings, spokenInt, spokenPct, voiceLine, voiceMatches, VOICE_EVENT_TYPES, type VoiceSettings,
 } from "../src/verticals/finance/shortline/voiceAlerts.ts";
 
 type Alert = Parameters<typeof voiceMatches>[0];
@@ -15,7 +15,8 @@ const ON: VoiceSettings = { ...defaultVoiceSettings(), on: true };
 test("默认关；设置读回来时坏字段回默认、冷却夹在 1–60 分钟", () => {
   const d = defaultVoiceSettings();
   assert.equal(d.on, false);
-  assert.deepEqual(Object.keys(d.rules), ALERT_KINDS);
+  assert.deepEqual(Object.keys(d.rules), VOICE_EVENT_TYPES.map(t => t.key), "注册表里每一类都有默认设置");
+  assert.deepEqual(Object.keys(d.rules).slice(0, 4), ALERT_KINDS);
   assert.ok(ALERT_KINDS.every(k => d.rules[k].on && d.rules[k].cooldownMin === 5));
   assert.deepEqual(parseVoiceSettings(null), d);
   assert.deepEqual(parseVoiceSettings("{坏的"), d);
@@ -147,7 +148,7 @@ test("「语音播报」设置：总开关、静音、音色与试播、四类�
     assert.match(text, /语音播报 静音，只留文字记录/);
     assert.match(text, /音色 自动 婷婷（zh-CN） 美嘉（zh-TW） 试播/);
     assert.match(html, /<option value="v2" selected="">美嘉（zh-TW）<\/option>/);
-    assert.match(text, /事件 播报 同一只冷却 急拉 分钟 急跌 分钟 封板 分钟 开板 分钟/);
+    assert.match(text, /事件 播报 同一对象冷却 个股异动 急拉 分钟 急跌 分钟 封板 分钟 开板 分钟 风向标 风向标涨跌停 分钟 大盘 大盘监控 分钟 题材 题材等级升降 分钟 新题材 分钟 持仓 · 只在本机播，文案不含金额和股数 持仓状态变化 分钟/);
     for (const kind of ALERT_KINDS) assert.match(html, new RegExp(`aria-label="播报${kind}"`));
     assert.match(html, /role="switch" aria-checked="false" aria-label="播报开板"/);
     assert.match(html, /role="switch" aria-checked="true" aria-label="播报封板"/);
@@ -176,6 +177,6 @@ test("数据抽屉里有「语音播报」一节（服务端渲染下按不支�
     const { WatchDataDrawer } = await r.load(`${DIR}/WatchDataDrawer.tsx`);
     const text = textOf(r.html(WatchDataDrawer, { open: true, onClose: noop, v: null, intraday: { state: "loading" } }));
     assert.match(text, /语音播报 新到的异动念出来；设置记在本机/);
-    assert.match(text, /事件 播报 同一只冷却/);
+    assert.match(text, /事件 播报 同一对象冷却/);
   });
 });

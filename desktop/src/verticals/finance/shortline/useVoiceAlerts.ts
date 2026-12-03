@@ -9,7 +9,6 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { create } from "zustand";
 import { storageGet, storageSet } from "@/lib/storage";
 import type { WatchPoll } from "./useWatchPoll";
-import type { AlertKind } from "./watchTypes";
 import {
   VOICE_STORAGE_KEY, appendVoiceLog, chineseVoices, createVoiceState, enqueueVoice, ingestAlerts, parseVoiceSettings,
   type VoiceItem, type VoiceRule, type VoiceSettings,
@@ -22,7 +21,8 @@ interface VoiceStore {
   /** 浏览器拦住了出声时的说明 */
   blocked: string | null;
   update: (patch: Partial<Omit<VoiceSettings, "rules">>) => void;
-  updateRule: (kind: AlertKind, patch: Partial<VoiceRule>) => void;
+  /** kind = 事件类型注册表里的 key */
+  updateRule: (kind: string, patch: Partial<VoiceRule>) => void;
   record: (items: VoiceItem[]) => void;
   setBlocked: (why: string | null) => void;
 }
@@ -34,7 +34,7 @@ export const useVoiceStore = create<VoiceStore>((set) => ({
   log: [],
   blocked: null,
   update: (patch) => set(s => ({ settings: save({ ...s.settings, ...patch }) })),
-  updateRule: (kind, patch) => set(s => ({ settings: save({ ...s.settings, rules: { ...s.settings.rules, [kind]: { ...s.settings.rules[kind], ...patch } } }) })),
+  updateRule: (kind, patch) => set(s => ({ settings: save({ ...s.settings, rules: { ...s.settings.rules, [kind]: { ...s.settings.rules[kind]!, ...patch } } }) })),
   record: (items) => set(s => ({ log: appendVoiceLog(s.log, items) })),
   setBlocked: (blocked) => set({ blocked }),
 }));
@@ -117,7 +117,7 @@ export function testVoice() {
 
 /**
  * 把盯盘轮询接到语音播报上。enabled = false（回看历史日）时不处理。
- * 每一轮：新到的异动按设置筛、去重、冷却后，记进文字记录；没静音、页面可见、浏览器支持时排队念出来。
+ * 每一轮：新到的异动和事件（事件类型见 voiceAlerts.ts 的注册表）按设置筛、去重、冷却后，记进文字记录；没静音、页面可见、浏览器支持时排队念出来。
  */
 export function useVoiceAlerts(poll: WatchPoll, enabled = true) {
   const settings = useVoiceStore(s => s.settings);

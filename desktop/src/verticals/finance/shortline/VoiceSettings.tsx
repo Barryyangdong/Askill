@@ -8,11 +8,11 @@ import { Switch } from "@/components/ui/Switch";
 import { Tabs } from "@/components/ui/Tabs";
 import { cn } from "@/lib/utils";
 import { testVoice, useChineseVoices, useVoiceStore, voiceSupported, type VoiceOption } from "./useVoiceAlerts";
+import { Fragment } from "react";
 import {
-  ALERT_KINDS, ALERT_THRESHOLDS, COOLDOWN_MAX, COOLDOWN_MIN, VOICE_STATUS_TEXT, clampCooldown,
+  ALERT_THRESHOLDS, COOLDOWN_MAX, COOLDOWN_MIN, VOICE_EVENT_TYPES, VOICE_GROUPS, VOICE_STATUS_TEXT, clampCooldown,
   type VoiceItem, type VoiceRule, type VoiceScope, type VoiceSettings,
 } from "./voiceAlerts";
-import type { AlertKind } from "./watchTypes";
 
 export const VOICE_UNSUPPORTED = "这个浏览器不支持语音合成（speechSynthesis），没法播报。";
 const CONTROL = "h-7 rounded border border-line-strong bg-selected px-2 text-caption text-1 disabled:opacity-50";
@@ -28,7 +28,7 @@ export function VoiceToggleView({ on, muted, supported, latest, onChange }: {
       </span>}
       {!supported && <span className="text-caption text-3">浏览器不支持语音</span>}
       <Switch on={supported && on} onChange={onChange} disabled={!supported}
-        title={!supported ? VOICE_UNSUPPORTED : on ? "关掉语音播报" : "打开后，新到的急拉、急跌、封板、开板会念出来；规则在「数据」里的「语音播报」"}>
+        title={!supported ? VOICE_UNSUPPORTED : on ? "关掉语音播报" : "打开后，新到的急拉、急跌、封板、开板等事件会念出来；规则在「数据」里的「语音播报」"}>
         <Volume2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />语音{supported && on && muted ? "（静音）" : ""}
       </Switch>
     </span>
@@ -52,7 +52,8 @@ export interface VoiceSettingsViewProps {
   /** 异动按几分钟窗口判（后端口径，只用来写说明） */
   windowMin?: number;
   onChange: (patch: Partial<Omit<VoiceSettings, "rules">>) => void;
-  onRule: (kind: AlertKind, patch: Partial<VoiceRule>) => void;
+  /** kind = 事件类型注册表里的 key */
+  onRule: (kind: string, patch: Partial<VoiceRule>) => void;
   onTest: () => void;
 }
 
@@ -78,20 +79,27 @@ export function VoiceSettingsView({ settings, supported, voices, log, blocked, w
       </div>
 
       <table className="data-table w-full text-left" aria-label="播报哪些事件">
-        <thead className="text-micro text-3"><tr><th className="py-1 pr-2 font-medium">事件</th><th className="px-2 py-1 font-medium">播报</th><th className="px-2 py-1 font-medium">同一只冷却</th></tr></thead>
-        <tbody>{ALERT_KINDS.map(kind => {
-          const rule = settings.rules[kind];
-          return <tr key={kind} className="border-t border-line">
-            <td className="py-1.5 pr-2 text-1">{kind}</td>
-            <td className="px-2 py-1.5"><Switch on={rule.on} disabled={off} label={`播报${kind}`} onChange={on => onRule(kind, { on })} /></td>
-            <td className="px-2 py-1.5">
-              <label className="inline-flex items-center gap-1.5">
-                <input type="number" inputMode="numeric" min={COOLDOWN_MIN} max={COOLDOWN_MAX} step={1} aria-label={`${kind}冷却分钟数`} disabled={off || !rule.on}
-                  className={cn(CONTROL, "num w-14")} value={rule.cooldownMin} onChange={e => onRule(kind, { cooldownMin: clampCooldown(e.target.value) })} />
-                分钟
-              </label>
-            </td>
-          </tr>;
+        <thead className="text-micro text-3"><tr><th className="py-1 pr-2 font-medium">事件</th><th className="px-2 py-1 font-medium">播报</th><th className="px-2 py-1 font-medium">同一对象冷却</th></tr></thead>
+        <tbody>{VOICE_GROUPS.map(group => {
+          const types = VOICE_EVENT_TYPES.filter(t => t.group === group);
+          if (!types.length) return null;
+          return <Fragment key={group}>
+            <tr className="border-t border-line"><th scope="rowgroup" colSpan={3} className="pb-0.5 pt-2 text-left text-micro font-medium text-3">{group}{group === "持仓" && " · 只在本机播，文案不含金额和股数"}</th></tr>
+            {types.map(t => {
+              const rule = settings.rules[t.key] ?? { on: t.defaultOn, cooldownMin: t.defaultCooldownMin };
+              return <tr key={t.key} className="border-t border-line">
+                <td className="py-1.5 pr-2 text-1" title={t.desc}>{t.name}</td>
+                <td className="px-2 py-1.5"><Switch on={rule.on} disabled={off} label={`播报${t.name}`} onChange={on => onRule(t.key, { on })} /></td>
+                <td className="px-2 py-1.5">
+                  <label className="inline-flex items-center gap-1.5">
+                    <input type="number" inputMode="numeric" min={COOLDOWN_MIN} max={COOLDOWN_MAX} step={1} aria-label={`${t.name}冷却分钟数`} disabled={off || !rule.on}
+                      className={cn(CONTROL, "num w-14")} value={rule.cooldownMin} onChange={e => onRule(t.key, { cooldownMin: clampCooldown(e.target.value) })} />
+                    分钟
+                  </label>
+                </td>
+              </tr>;
+            })}
+          </Fragment>;
         })}</tbody>
       </table>
 
@@ -108,6 +116,7 @@ export function VoiceSettingsView({ settings, supported, voices, log, blocked, w
 
       <ul className="space-y-1 text-3">
         <li>只播打开之后新到的异动（{windowMin} 分钟内的急拉、急跌，封板、开板）；打开前已有的不补播，封板、开板不受幅度限制。</li>
+        <li>风向标、大盘、题材、持仓这几类要等后端在盯盘轮询里给出对应事件才会播；没给的时候开着也不出声。范围选「只播持仓与自选」只筛个股异动。</li>
         <li>一次念一条，最多排 3 条，积压时丢掉最旧的；到手时已过去两分钟以上的不念；页面切到后台不念。</li>
         <li>文案只说名称、事件和幅度，不含价格、金额、股数，也不是买卖建议。「只播持仓与自选」在本机浏览器里筛，不发给任何接口。</li>
       </ul>
