@@ -53,6 +53,8 @@ export interface DebateNumberAudit {
   loose: number;
   /** 🔴 算式是它自己写的、结果对不上 —— 唯一可以断言「这里错了」的一类 */
   badMath: { raw: string; stated: number; recomputed: number; percent: boolean }[];
+  /** 待核对那一档的数字原文(去重,最多 30 个):界面逐个列出,不让人自己去正文里找 */
+  unsourced?: string[];
 }
 
 export interface DebateStageState {
@@ -212,6 +214,7 @@ function auditStageText(text: string, known: number[]): DebateNumberAudit {
   return {
     total: a.total, bound: a.bound, derived: a.derived, loose: a.loose.length,
     badMath: a.badMath.map((c) => ({ raw: c.raw, stated: c.stated, recomputed: c.recomputed, percent: c.percent })),
+    unsourced: [...new Set(a.loose.map((l) => l.raw.trim()).filter(Boolean))].slice(0, 30),
   };
 }
 
