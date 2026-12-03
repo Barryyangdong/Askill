@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
-  <a href="CHANGELOG.md"><img alt="上游源码基线 v2.1.6" src="https://img.shields.io/badge/source-v2.1.6-F35D2B"></a>
+  <a href="CHANGELOG.md"><img alt="源码版本 v2.2.0" src="https://img.shields.io/badge/source-v2.2.0-F35D2B"></a>
   <img alt="A 股短线" src="https://img.shields.io/badge/market-A%20%E8%82%A1-c92a2a">
   <img alt="193 个数据端点" src="https://img.shields.io/badge/data-193%20endpoints-2f9e44">
   <img alt="AI：Claude Code、Codex、WorkBuddy 或模型 API" src="https://img.shields.io/badge/AI-Claude%20Code%20%7C%20Codex%20%7C%20WorkBuddy%20%7C%20API-black">
@@ -336,18 +336,18 @@ HTTP 不加密，API key、研究资料和交易记录可能明文传输；不�
 
 ## 用 WorkBuddy 安装短线王
 
-1. 下载 [WorkBuddy 技能上传包](https://raw.githubusercontent.com/Barryyangdong/Askill/main/assets/askill/Askill-WorkBuddy-Skill.zip)。在 WorkBuddy 选择「技能 → 添加技能 → 上传技能」，选中下载的 ZIP。本地交付文件名为 `Askill-Skill-1.0.18.zip`，上传上限为 3 MB。
-2. 这版 Skill 可以校验并复用已安装的 1.0.18 工作台，也可以校验本仓库的配套源码。游资原帖、原图及 OCR 归档保留在本机。需要查阅这些原始资料时，将配套完整包 `Askill-1.0.18.zip` 放在 WorkBuddy 能读取的本机目录。
+1. 下载 [WorkBuddy 技能上传包](https://raw.githubusercontent.com/Barryyangdong/Askill/main/assets/askill/Askill-WorkBuddy-Skill.zip)。在 WorkBuddy 选择「技能 → 添加技能 → 上传技能」，选中下载的 ZIP。本地交付文件名为 `Askill-Skill-2.2.0.zip`，上传上限为 3 MB。
+2. 这版 Skill 可以校验并复用已安装的 2.2.0 工作台，也可以校验本仓库的配套源码；启动工作台后先更新到 GitHub 上最新的正式版本，更新失败就照常用当前版本。游资原帖、原图及 OCR 归档保留在本机。需要查阅这些原始资料时，将配套完整包 `Askill-2.2.0.zip` 放在 WorkBuddy 能读取的本机目录。
 3. 在工作空间发送「启动短线王，接入 WorkBuddy，并在工作台验证一次对话。」有配套完整包时，可在消息中附上它的本机路径。如需登录，在官方页面完成本人授权，保持工作台标签页打开，验证结果会回到同一页。
 
 要在外面用手机看，发送「给我短线王的手机访问链接」，然后用手机浏览器打开返回的完整链接。电脑需要保持开机、联网。用完发送「关闭手机穿透」。[手机访问说明](skills/askill/references/mobile-access.md)
 
-维护者用 Python 3.11 或更高版本在项目根目录打包。工作台更新时用 `scripts/package-workbuddy-delivery.py` 生成新的完整包。Skill 1.0.18 配套工作台 1.0.18，按 WorkBuddy 的要求在每种语言中最多提供三个示例。
+维护者用 Python 3.11 或更高版本在项目根目录打包。工作台更新时用 `scripts/package-workbuddy-delivery.py` 生成新的完整包。Skill 2.2.0 配套工作台 2.2.0，按 WorkBuddy 的要求在每种语言中最多提供三个示例。
 
 ```bash
 python scripts/build-git-workspace-manifest.py --output ../delivery/git-workspace.json
-python scripts/package-workbuddy-delivery.py --output ../delivery/Askill-1.0.18.zip
-python scripts/package-workbuddy-upload.py --bundle ../delivery/Askill-1.0.18.zip --checkout-manifest ../delivery/git-workspace.json --output ../delivery/Askill-Skill-1.0.18.zip
+python scripts/package-workbuddy-delivery.py --output ../delivery/Askill-2.2.0.zip
+python scripts/package-workbuddy-upload.py --bundle ../delivery/Askill-2.2.0.zip --checkout-manifest ../delivery/git-workspace.json --output ../delivery/Askill-Skill-2.2.0.zip
 ```
 
 [查看技能说明和部署流程](skills/askill/SKILL.md)
