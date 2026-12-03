@@ -8,23 +8,41 @@ import { NAV_SECTIONS, sectionPages, type NavSection } from "./nav.ts";
 export const GROUPS = { recent: "最近", stock: "个股", theme: "题材", person: "人物", page: "页面", command: "命令" } as const;
 export const GROUP_ORDER: string[] = [GROUPS.recent, GROUPS.stock, GROUPS.theme, GROUPS.person, GROUPS.page, GROUPS.command];
 
-/** 页面名的拼音首字母（没有拼音库：手写一份，页面就这么多） */
+/** 页面名的拼音首字母（没有拼音库：手写一份，页面就这么多）。改了导航里的名字要跟着改，测试守着每页都有。 */
 const PINYIN: Record<string, string> = {
-  盯盘: "dp dingpan", 市场资讯: "sczx", 今日: "jr jinri", 竞价与盘中: "jjypz jingjia", 盘面: "pm panmian", 题材: "tc ticai",
-  "AI 解读": "aijd jiedu", 历史与统计: "lsytj", 次日验证: "cryz", 个股行情: "gghq", 个股研究: "ggyj", 多空观点: "dkgd",
-  题材与产业: "tcycy", 模式研究: "msyj", 历史验证: "lsyz huice", 研报资料: "ybzl", 研究记录: "yjjl", 产业信号: "cyxh",
-  候选筛选: "hxsx", 游资: "yz youzi", 选手: "xs xuanshou", 自选与持仓: "zxycc zixuan", 交易日志: "jyrz", 观察计划: "gcjh",
-  事件日历: "sjrl", 随身看板: "ssbk", 设置: "sz shezhi jrai 接入AI",
+  盯盘: "dp dingpan", 市场资讯: "sczx zixun", 随身看板: "ssbk", 今日: "jr jinri", 盯盘回看: "dphk jjypz jingjia 竞价与盘中",
+  盘面: "pm panmian", 题材: "tc ticai", "AI 解读": "aijd jiedu rb zb 日报 周报", 历史与统计: "lsytj tj tongji",
+  个股: "gg gegu hq gghq 行情", 产业链: "cyl chanye tcycy", 模式研究: "msyj", 历史验证: "lsyz huice hc",
+  资料库: "zlk ziliao ybzl 研报", 游资: "yz youzi", 选手: "xs xuanshou",
+  我的股票: "wdgp zxycc zixuan chicang 自选 持仓", 交易日志: "jyrz", 观察计划: "gcjh", 事件日历: "sjrl",
+  设置: "sz shezhi jrai 接入AI",
 };
 
-export interface PageItem extends CommandItem { kind: "page"; to: string }
+export interface PageItem extends CommandItem {
+  kind: "page"; to: string;
+  /** 跳转时带上的 location.state（如次日验证把焦点放进第一个输入框） */
+  state?: Record<string, unknown>;
+}
 
-/** 不在侧栏、但用户会直接找的去处：顶栏图标、全屏看板、设置里的分区 */
-const EXTRA_PAGES: { to: string; label: string; sub?: string; keywords: string[] }[] = [
+/**
+ * 不在侧栏、但用户会直接找的去处：顶栏图标、全屏看板、设置里的分区，以及合页以后的页内栏目直达
+ * （个股页的深度研究 / 多空辩论、交易日志的两个栏目、日报里的明日验证、产业链的信号视图……）。
+ */
+const EXTRA_PAGES: { to: string; label: string; sub?: string; keywords: string[]; state?: Record<string, unknown> }[] = [
   { to: "/inbox", label: "提醒", keywords: ["tx", "tixing", "inbox"] },
   { to: "/tasks", label: "任务进度", keywords: ["rwjd", "tasks"] },
   { to: "/shortline/immersive", label: "沉浸式复盘", sub: "复盘", keywords: ["cjs", "chenjinshi", "fp", "全屏", "看板", "immersive"] },
   { to: "/shortline/themes/immersive", label: "题材看板", sub: "复盘", keywords: ["tckb", "全屏", "沉浸式"] },
+  { to: "/shortline/verify", label: "次日验证", sub: "复盘 · 日报", keywords: ["cryz", "mryz", "明日验证", "yanzheng", "验证条件"], state: { focusVerifyPlan: true } },
+  { to: "/workbench?tab=research", label: "个股 · 深度研究", sub: "个股", keywords: ["ggsdyj", "sdyj", "ggyj", "shendu", "个股研究", "研究"] },
+  { to: "/workbench?tab=debate", label: "个股 · 多空辩论", sub: "个股", keywords: ["ggdkbl", "dkbl", "dkgd", "duokong", "多空观点", "辩论"] },
+  { to: "/sectors/ai-computing?view=signal", label: "产业信号", sub: "产业链", keywords: ["cyxh", "xinhao", "gpu", "算力", "租金"] },
+  { to: "/candidates", label: "条件筛选", sub: "模式研究", keywords: ["tjsx", "hxsx", "候选筛选", "shaixuan"] },
+  { to: "/notes", label: "研究记录", sub: "资料库", keywords: ["yjjl", "biji", "笔记"] },
+  { to: "/my-stocks?tab=all", label: "我的股票 · 总览", sub: "我的", keywords: ["wdgpzl", "zl", "zonglan", "总览"] },
+  { to: "/my-stocks?tab=hold&entry=1", label: "记一笔", sub: "我的股票 · 持仓", keywords: ["jyb", "jiyibi", "记账", "买入", "卖出", "成交"] },
+  { to: "/journal/review", label: "哪里亏的", sub: "交易日志", keywords: ["nlkd", "kuisun", "亏损", "复查"] },
+  { to: "/journal/plans", label: "按计划了吗", sub: "交易日志", keywords: ["ajhlm", "jihua", "纪律", "计划"] },
   { to: "/settings?section=data", label: "数据与更新", sub: "设置", keywords: ["sjygx", "更新", "升级", "旧版导入", "监测", "gx"] },
   { to: "/settings?section=remote", label: "手机与远程", sub: "设置", keywords: ["sjyyc", "shouji", "手机", "远程", "穿透", "yc"] },
   { to: "/settings?section=privacy", label: "隐私与备份", sub: "设置", keywords: ["ysybf", "隐私", "备份", "bf"] },
@@ -45,7 +63,11 @@ export function pageItems(sections: NavSection[] = NAV_SECTIONS): PageItem[] {
       });
     }
   }
-  for (const x of EXTRA_PAGES) if (!seen.has(x.to)) { seen.add(x.to); out.push({ kind: "page", id: x.to, to: x.to, group: GROUPS.page, label: x.label, sub: x.sub, keywords: x.keywords }); }
+  for (const x of EXTRA_PAGES) {
+    if (seen.has(x.to)) continue;
+    seen.add(x.to);
+    out.push({ kind: "page", id: x.to, to: x.to, group: GROUPS.page, label: x.label, sub: x.sub, keywords: x.keywords, ...(x.state ? { state: x.state } : {}) });
+  }
   return out;
 }
 

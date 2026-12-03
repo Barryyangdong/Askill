@@ -25,11 +25,11 @@ test('actual router retains all routes, aliases, lazy loading and exact safe ret
  assert.equal(cases.length,40);
  for(const path of cases){assert.ok(matchRoutes(routes,path),path);assert.ok(isWorkspacePath(path),path);assert.ok(workspaceReturn(path),path);}
  for(const path of ['/workbench/unknown','/watch/unknown','/calendar/unknown','/shortline/history/deeper','/unknown']){assert.equal(matchRoutes(routes,path),null);assert.equal(workspaceReturn(path),null);}
- for(const [path,to,tab] of [['/','/watch',undefined],['/daily-review','/shortline',undefined],['/stock-data','/research',undefined],['/watchlist','/my-stocks','watch'],['/portfolio','/my-stocks','hold'],['/watch/market','/shortline',undefined],['/s','/workbench',undefined]]){
+ for(const [path,to,tab] of [['/','/watch',undefined],['/daily-review','/shortline',undefined],['/stock-data','/workbench',undefined],['/watchlist','/my-stocks','watch'],['/portfolio','/my-stocks','hold'],['/watch/market','/shortline',undefined],['/s','/workbench',undefined]]){
   const route=children.find((r:any)=>r.path===path);assert.equal(route.element.props.to,to);assert.equal(route.element.props.tab,tab);
  }
  assert.equal(workspaceReturn('/watchlist?symbol=600000&tab=hold'),'/my-stocks?symbol=600000&tab=watch');
- assert.equal(workspaceReturn('/stock-data?symbol=600000'),'/research?symbol=600000');
+ assert.equal(workspaceReturn('/stock-data?symbol=600000'),'/workbench?symbol=600000');
  assert.equal(children.find((r:any)=>r.path==='/watch/market').element.props.set,undefined,'旧链接不带 mode：带了会经 TradingDayUrlSync 把全站钉在盘中');
  // /s/:symbol：路由给的参数已经解码过，不能再解一次（%25E4 → 「%E4」再解会抛 URIError 进错误页）
  const alias=children.find((r:any)=>r.path==='/s/:symbol').element.type;

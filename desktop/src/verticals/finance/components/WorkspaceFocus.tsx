@@ -7,7 +7,7 @@ const MODES = [
   { key: "prepare", label: "盘前", links: [
     { to: "/shortline/verify", title: "观察条件", detail: "查看上次计划与验证" },
     { to: "/calendar", title: "事件日历", detail: "关注对象的日程" },
-    { to: "/watch/intraday", title: "竞价与盘中", detail: "查看已记录快照" },
+    { to: "/watch/intraday", title: "盯盘回看", detail: "查看已记录的竞价与盘中快照" },
   ] },
   { key: "watch", label: "盘中", links: [
     { to: "/watch", title: "行情与异动", detail: "进入上次查看的行情池" },

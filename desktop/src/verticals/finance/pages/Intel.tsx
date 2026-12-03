@@ -1,5 +1,4 @@
 import { digestIdentity } from "../lib/digestIdentity";
-import { intelReturnLocation, workbenchRestore } from "../lib/workbenchIntel";
 import { EventsStatus } from "../components/EventsStatus";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -26,7 +25,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * 地址里的栏目（/intel/:tab）。「公告」和「新闻」是同一件事（自选股最近有什么消息）的两种来源，
- * 页面上合成一个栏目「自选动态」，用筛选 Chip 切；两个地址照旧能用（个股工作台的「公告与资讯」跳 /intel/filings）。
+ * 页面上合成一个栏目「自选动态」，用筛选 Chip 切；两个地址照旧能用（个股页子导航的「公告与新闻」跳 /intel/filings）。
  */
 const TABS = [
   { key: "investment-news", label: "赛道资讯", group: "investment-news", desc: "12 个赛道的全球公开资讯，AI 翻译标题、提炼要点" },
@@ -403,7 +402,7 @@ function WatchlistFeed({ kind, focused }: { kind: "filings" | "news"; focused?:s
       <div className="py-6 text-body">
         <p className="text-1">自选里还没有股票，这里还没有可汇总的{kind === "filings" ? "公告" : "新闻"}。</p>
         <ol className="mt-2 space-y-0.5 text-caption text-3">
-          <li>1. 到「自选与持仓」加几只 A 股</li>
+          <li>1. 到「我的股票」加几只 A 股</li>
           <li>2. 回到这里，按时间倒序汇总它们最近的公告和新闻</li>
           <li>3. 点股票名看走势，点标题看原文</li>
         </ol>
@@ -503,7 +502,7 @@ export function Intel() {
         ))}
       </div>
 
-      {focused&&["filings","news"].includes(cur.key)&&<div className="mb-3 flex items-center gap-3 text-caption text-2"><span>仅查看 <span className="font-mono">{focused}</span></span><button className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" onClick={()=>navigate(`/intel/${cur.key}`)}>查看全部自选</button><Link className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={intelReturnLocation(focused, workbenchRestore(params).group, workbenchRestore(params).firstSymbol ?? focused, params.get("groupSymbol"))}>返回个股工作台</Link></div>}
+      {focused&&["filings","news"].includes(cur.key)&&<div className="mb-3 flex items-center gap-3 text-caption text-2"><span>仅查看 <span className="font-mono">{focused}</span></span><button className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" onClick={()=>navigate(`/intel/${cur.key}`)}>查看全部自选</button><Link className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={`/workbench?symbol=${focused}`}>返回个股</Link></div>}
       {/* meta 印的是源名，不是「已接入」：别的栏目接的是别的源 */}
       <Panel title={cur.group === "filings" ? "自选动态" : cur.label} meta={cur.desc}
         actions={cur.group === "filings" && <Tabs variant="chip" size="sm" label="自选动态的来源" value={cur.key} onChange={(kind) => navigate({ pathname: `/intel/${kind}`, search: focused ? `?${params.toString()}` : "" })}

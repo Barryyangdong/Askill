@@ -28,40 +28,41 @@ export interface NavSection {
 const page=(to:string,label:string,icon:NavIcon):NavPage=>({to,label,icon});
 /**
  * 一级栏目按交易日节奏排（2026-11 体验重构）：今日 → 复盘 → 个股 → 研究 → 人物 → 我的，设置固定在底部。
- * - 「市场快照」和盘面是同一个组件，删掉，旧地址跳到盘面（盘中时态）。
- * - 「选手分析」「游资蒸馏」各只有 1 页，合进「人物」。
- * - 个股、题材、人物是实体：除了栏目，还能从 ⌘K 和个股抽屉直接到。
+ * 2026-12 导航统一（各线合页之后）：
+ * - 今日：竞价与盘中是盯盘的回看（同一个组件）；随身看板首屏是盘面，从「我的」挪来。
+ * - 复盘：市场解读删掉、次日验证并进日报，都高亮「AI 解读」；近 5 天 / 情绪历史 / 涨停样本 / 结构变化合成「历史与统计」一页。
+ * - 个股：行情、深度研究、多空辩论是同一个个股页的栏目，侧栏只列一项。
+ * - 研究：产业信号并进产业链；条件筛选归模式研究；研报资料和研究记录合成「资料库」（页内子导航切换）。
+ * - activePaths：不在侧栏单列、但打开时高亮这一项的地址（旧地址、同页的另一个入口）。
  * - related：不在侧栏列出、但属于这个栏目的页面（侧栏照样高亮所属栏目；⌘K 里能搜到）。
  */
 export const NAV_SECTIONS: NavSection[] = [
   { label: '今日', icon: 'Zap', pages: [
     { ...page('/watch','盯盘','Activity'), activePaths: ['/watch/intraday'] },
     page('/intel','市场资讯','Radar'),
-  ], related: [page('/','今日','Activity'), page('/watch/intraday','竞价与盘中','Gavel')] },
+    page('/companion','随身看板','LayoutGrid'),
+  ], related: [page('/','今日','Activity'), page('/watch/intraday','盯盘回看','Gavel')] },
   { label: '复盘', icon: 'Flame', pages: [
     { ...page('/shortline','盘面','Flame'), activePaths: ['/daily-review'] },
     page('/shortline/themes','题材','LayoutGrid'),
-    { ...page('/shortline/review','AI 解读','FileText'), activePaths: ['/shortline/market-report', '/shortline/weekreview'] },
-    { ...page('/shortline/weekly','历史与统计','History'), activePaths: ['/shortline/history', '/shortline/samples', '/shortline/structure'] },
-    page('/shortline/verify','次日验证','ClipboardCheck'),
+    { ...page('/shortline/review','AI 解读','FileText'), activePaths: ['/shortline/verify', '/shortline/weekreview'] },
+    { ...page('/shortline/history','历史与统计','History'), activePaths: ['/shortline/weekly', '/shortline/samples', '/shortline/structure'] },
   ] },
   { label: '个股', icon: 'CandlestickChart', pages: [
-    { ...page('/workbench','个股行情','CandlestickChart'), activePaths: ['/s'] },
-    page('/research','个股研究','FlaskConical'),
-    page('/debate','多空观点','Swords'),
+    { ...page('/workbench','个股','CandlestickChart'), activePaths: ['/s', '/research', '/debate'] },
   ] },
   { label: '研究', icon: 'FlaskConical', pages: [
-    page('/sectors','题材与产业','LayoutGrid'), page('/modes','模式研究','FlaskConical'),
-    page('/backtest','历史验证','Activity'), page('/my-reports','研报资料','FileText'),
-    page('/notes','研究记录','NotebookPen'),
-  ], related: [page('/signals','产业信号','Thermometer'), page('/candidates','候选筛选','ListFilter')] },
+    { ...page('/sectors','产业链','LayoutGrid'), activePaths: ['/signals'] },
+    { ...page('/modes','模式研究','FlaskConical'), activePaths: ['/candidates'] },
+    page('/backtest','历史验证','Activity'),
+    { ...page('/my-reports','资料库','FileText'), activePaths: ['/notes'] },
+  ] },
   { label: '人物', icon: 'UsersRound', pages: [
     page('/distillation','游资','BookOpenCheck'), page('/player-analysis','选手','UsersRound'),
   ] },
   { label: '我的', icon: 'Star', pages: [
-    page('/my-stocks','自选与持仓','Star'), page('/journal','交易日志','Wallet'),
+    page('/my-stocks','我的股票','Star'), page('/journal','交易日志','Wallet'),
     page('/observations','观察计划','ListFilter'), page('/calendar','事件日历','CalendarDays'),
-    page('/companion','随身看板','LayoutGrid'),
   ] },
   { label: '设置', icon: 'Settings', pages: [page('/settings','设置','Settings')], pinned: true },
 ];
@@ -94,7 +95,7 @@ export function withSectors(sections: NavSection[], sectors: readonly SectorLink
 }
 
 /**
- * 这个地址属于哪个页面：本身或它下面的子路径（/intel/news 算资讯雷达）。首页只认 "/" 本身。
+ * 这个地址属于哪个页面：本身或它下面的子路径（/intel/news 算市场资讯）。首页只认 "/" 本身。
  * 几个都对得上时取地址最长的那个：接了板块以后 /sectors/humanoid 算「人形机器人」，不算产业研究总览。
  */
 export function navPageOf(pathname: string, sections: NavSection[] = NAV_SECTIONS): { section: NavSection; page: NavPage } | null {

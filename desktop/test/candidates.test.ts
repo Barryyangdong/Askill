@@ -71,7 +71,7 @@ test("页面:不排名、不给建议、缺数据单独列出、条件只存在�
   assert.doesNotMatch(src, /目标价|评级|买入|卖出|推荐|得分|排行/);
   assert.match(src, /to=\{`\/research\?symbol=\$\{encodeURIComponent\(r\.symbol\)\}`\}/);
   assert.deepEqual(NAV_SECTIONS.filter(s => !s.pinned).map(s => s.label), ["今日", "复盘", "个股", "研究", "人物", "我的"]);
-  assert.ok(NAV_SECTIONS.find(s => s.label === "研究")?.related?.some(p => p.to === "/candidates"));
+  assert.ok(NAV_SECTIONS.find(s => s.label === "研究")?.pages.find(p => p.to === "/modes")?.activePaths?.includes("/candidates"), "条件筛选归模式研究");
   assert.match(src, /watch: \{ to: "\/my-stocks\?tab=watch", label: "自选股" \}, position: \{ to: "\/my-stocks\?tab=hold", label: "我的持仓" \}/);
 });
 

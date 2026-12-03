@@ -11,8 +11,7 @@ const choice = (...values:string[]):Validator => value => values.includes(value)
 const text: Validator = value => value.length > 0 && value.length <= 200 && !/[\x00-\x1f\x7f]/.test(value);
 const fields: Record<string,Record<string,Validator>> = {
  '/watch':{tab:choice('live','intraday'),filter:identity},
- '/workbench':{group:choice('1','2','3'),firstSymbol:symbol},
- '/intel':{group:choice('1','2','3'),firstSymbol:symbol,groupSymbol:symbol},
+ '/workbench':{tab:choice('chart','fundamentals','research','debate','overview')},
  '/shortline':{reminder:choice('close','premarket'),reminderDay:day},
  '/observations':{id:identity,thesis:identity,run:identity,pattern:identity,mode:identity,version:positive},
  '/modes':{run:identity,mode:identity,version:positive,pattern:identity,view:choice('patterns','rules')},

@@ -119,7 +119,7 @@ export function VerdictPanel({ data, error, onChanged, loading=false, onRetry, h
       <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold"><History className="h-4 w-4 text-muted-foreground" />判据回看</h2>
       <p className="mb-3 text-micro leading-5 text-muted-foreground">只数你写的判据有没有兑现,不算涨跌、不算胜率。</p>
       {total === 0
-        ? <p className="text-sm text-muted-foreground">还没有判据。在 <Link to="/research" className="text-1 underline underline-offset-2">个股研究</Link> 页选一只股票,「概览」最下面的「我的论点与判据」里写一条带到期日的裁决点,到期时这里和「提醒」会告诉你。</p>
+        ? <p className="text-sm text-muted-foreground">还没有判据。在 <Link to="/workbench?tab=chart" className="text-1 underline underline-offset-2">个股</Link> 页选一只股票,「走势」栏目右侧的「我的观察」里写一条带到期日的裁决点,到期时这里和「提醒」会告诉你。</p>
         : <div className="grid gap-3 sm:grid-cols-2">{data.calibration.map((r) => {
           const cells: [string, number][] = [[r.met_label, r.met], [r.broken_label, r.broken], ["不再跟踪", r.dropped], ["到期没判", r.due_unjudged], ["还没到期", r.upcoming], ["没写到期日", r.no_due]];
           return <div key={r.type} className="border-t border-line py-3 first:border-t-0">

@@ -15,7 +15,7 @@ import {
   pickJournalDay, sharesText, tone, tradeSortMasked, tradeSortValue, violationText,
   type EnvView, type JournalRow, type JournalView, type TradeFilter,
 } from "@/lib/journal";
-import { isTypingTarget } from "../../../core/lib/hotkeys";
+import { isImeComposing, isTypingTarget } from "../../../core/lib/hotkeys";
 import { useRowNav } from "../../../core/lib/useRowNav";
 import { BTN, BTN_GHOST, Chips, Drawer, Panel, Tile } from "./bits";
 import { EnvCell, MoneyCell } from "./cells";
@@ -60,7 +60,7 @@ export function DayPanel({ v, day, days, onDay, hide, onOpen }: {
           const r = l.row;
           const acts = [l.buys ? `买 ${hideIf(hide, sharesText(l.bought))} 股` : "", l.sells ? `卖 ${hideIf(hide, sharesText(l.sold))} 股` : ""].filter(Boolean).join(" · ");
           return (
-            <div key={r.key} role="button" tabIndex={0} className="jr-day-line" onClick={() => onOpen(r.key)} onKeyDown={(e) => { if (e.key === "Enter") onOpen(r.key); }}>
+            <div key={r.key} role="button" tabIndex={0} className="jr-day-line" onClick={() => onOpen(r.key)} onKeyDown={(e) => { if (e.key === "Enter" && !isImeComposing(e)) onOpen(r.key); }}>
               <span className="min-w-0 truncate"><b className="font-medium text-1">{r.name || r.symbol}</b>{r.name && r.name !== r.symbol && <span className="ml-1 font-mono text-micro text-3">{r.symbol}</span>}</span>
               <span className="min-w-0 truncate text-caption text-2">
                 {r.kind === "manual" ? "补记" : acts}
@@ -240,7 +240,7 @@ export function RecordsTab({ v, env, hide, act, want = null, onImport, onRecord 
   useEffect(() => {
     if (!detail) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target) || (e.key !== "j" && e.key !== "k")) return;
+      if (isImeComposing(e) || e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target) || (e.key !== "j" && e.key !== "k")) return;
       const i = detail.list.indexOf(detail.key);
       const next = detail.list[Math.max(0, Math.min(detail.list.length - 1, i + (e.key === "j" ? 1 : -1)))];
       if (!next || next === detail.key) return;

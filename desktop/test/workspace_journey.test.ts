@@ -29,11 +29,11 @@ test('core choices and safe source return render without backend',async()=>{
   const {WorkspaceJourney}=await r.load('/src/verticals/finance/components/WorkspaceJourney.tsx');
   const {MemoryRouter}=await r.load('react-router-dom');
   const render=(route:string)=>r.html(()=>createElement(MemoryRouter,{initialEntries:[route]},createElement(WorkspaceJourney)),{});
-  const source='/workbench?symbol=600000&date=2026-11-16&group=2&firstSymbol=000001&key=secret';
+  const source='/workbench?symbol=600000&date=2026-11-16&tab=debate&group=2&key=secret';
   const journey=render(`/shortline?symbol=600000&returnTo=${encodeURIComponent(source)}`);
-  assert.match(textOf(journey),/返回个股行情/);
+  assert.match(textOf(journey),/返回个股/);
   const links=[...journey.matchAll(/href="([^"]+)"/g)].map(m=>m[1]!.replaceAll('&amp;','&'));
-  assert.deepEqual(links,['/workbench?symbol=600000&date=2026-11-16&group=2&firstSymbol=000001']);
+  assert.deepEqual(links,['/workbench?symbol=600000&date=2026-11-16&tab=debate']);
   for(const route of ['/shortline','/shortline?returnTo=https%3A%2F%2Fevil.invalid','/shortline?returnTo=%2Funknown','/shortline?symbol=600000&returnTo=%2Fshortline%3Fsymbol%3D600000']){
    assert.equal(render(route),'');
   }

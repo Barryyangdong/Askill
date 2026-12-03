@@ -18,6 +18,7 @@ import { shortTime } from "@/lib/chatSources";
 import { storageGet, storageSet } from "@/lib/storage";
 import { PERSONAL_TRADES_TO_AI } from "@/lib/brand";
 import { useAiPage } from "../../../core/ai/pageContext";
+import { isImeComposing } from "../../../core/lib/hotkeys";
 import { cn } from "@/lib/utils";
 
 import { PRESETS_KEY, parsePresets } from "@/lib/candidatePresets";
@@ -179,7 +180,7 @@ export function Candidates() {
       {rule && <p className="mb-3 text-caption text-2">正在修订模式规则「{rule.name}」v{rule.version}，保存会追加 v{rule.version + 1}，旧版本留在已有组合和快照里。</p>}
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <input aria-label="一句话写条件" maxLength={500} value={plain} onChange={(e) => setPlain(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); if (plain.trim()) fromSentence(); } }}
+          onKeyDown={(e) => { if (e.key === "Enter" && !isImeComposing(e)) { e.preventDefault(); if (plain.trim()) fromSentence(); } }}
           placeholder="一句话写条件，如：自选，非 ST，成交额 ≥ 1 亿，量比 ≥ 1.5" className="h-8 min-w-0 flex-1 rounded border border-line-strong bg-3 px-2.5 text-body text-1 outline-none placeholder:text-3 focus:border-accent" />
         <button type="button" className={BTN} disabled={!plain.trim()} onClick={fromSentence}>填进条件</button>
       </div>

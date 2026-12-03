@@ -6,7 +6,6 @@ import {runInNewContext} from 'node:vm';
 import ts from 'typescript';
 import {withRenderer} from './helpers/render.ts';
 import {workspaceReturn,journeyHref} from '../src/verticals/finance/lib/workspaceJourney.ts';
-import {workbenchRestore,intelReturnLocation} from '../src/verticals/finance/lib/workbenchIntel.ts';
 import {normalizeMarketSymbol} from '../src/verticals/finance/lib/marketSymbol.ts';
 import {taskRows} from '../src/verticals/finance/lib/taskResults.ts';
 import * as stockPage from '../src/verticals/finance/lib/stockPage.ts';
@@ -79,8 +78,6 @@ test('stock page handlers → stock navigation and observation link → return k
    }
   }
  });
- const lib=new URL(intelReturnLocation('600009',2,'600001','600009'),'https://test.invalid');
- assert.deepEqual(workbenchRestore(lib.searchParams),{symbol:'600009',group:2,firstSymbol:'600001'});
  h.dispose();
 });
 test('JourneyLink with Calendar source → return link restores original reminder lookup',async()=>{

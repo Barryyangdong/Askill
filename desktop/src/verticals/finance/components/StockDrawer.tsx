@@ -180,8 +180,8 @@ function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta
         <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />{watching ? "已在自选" : "加入自选"}
       </button>
       {watchMsg && <span role="status" className="text-caption text-3">{watchMsg}</span>}
-      <Link to={`/research?symbol=${encodeURIComponent(symbol)}`} className="ml-auto text-caption text-2 hover:text-1">研究</Link>
-      <Link to={`/debate?symbol=${encodeURIComponent(symbol)}`} className="text-caption text-2 hover:text-1">多空</Link>
+      <Link to={`/workbench?symbol=${encodeURIComponent(symbol)}&tab=research`} className="ml-auto text-caption text-2 hover:text-1">研究</Link>
+      <Link to={`/workbench?symbol=${encodeURIComponent(symbol)}&tab=debate`} className="text-caption text-2 hover:text-1">多空</Link>
     </footer>
   </>;
 }

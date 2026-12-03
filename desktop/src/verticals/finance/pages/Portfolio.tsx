@@ -89,7 +89,7 @@ const TYPE_HINT: Record<TradeType, string> = {
 
 type Sub = "perf" | "trades" | "xray" | "replay";
 
-/** `tabs`：放在页头下面的「自选 / 持仓」切换（这一页挂在「自选与持仓」里）。 */
+/** `tabs`：放在页头下面的「自选 / 持仓」切换（这一页挂在「我的股票」里）。 */
 /** 给 AI 的一行持仓：没取到现价就直说，不写成「现价null 浮盈null」（第四轮审计 C4） */
 /** 持仓页登记给 AI 的上下文。Vibe AStock:持仓、成本、盈亏都不发给 AI(见 brand.ts),只给一段说明 */
 export const portfolioAiContext = (full: string): string => (PERSONAL_TRADES_TO_AI ? full : PERSONAL_DATA_WITHHELD);

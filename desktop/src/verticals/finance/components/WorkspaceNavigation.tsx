@@ -9,7 +9,7 @@ const experimentLinks:[string,string][]=[['/modes','模式研究'],['/candidates
 // 资料库：研报原文和自己存下的研究记录是同一类东西（可引用的材料），两页并成一组
 const library = new Set(['/my-reports','/notes']);
 const libraryLinks:[string,string][]=[['/my-reports','研报资料'],['/notes','研究记录']];
-const stock:[string,string][]=[['/workbench','行情'],['/intel/filings','公告与资讯'],['/research','研究'],['/debate','多空观点']];
+const stock:[string,string][]=[['/workbench','行情'],['/intel/filings','公告与新闻'],['/research','深度研究'],['/debate','多空辩论']];
 export function WorkspaceNavigation(){
  const {pathname,search,hash}=useLocation();const context=useContext(WorkspaceContextScope);
  const stockPage = ['/workbench','/research','/debate','/intel'].some(p=>pathname===p||pathname.startsWith(p+'/')) && !!new URLSearchParams(search).get('symbol');

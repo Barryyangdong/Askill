@@ -64,13 +64,6 @@ test('赛道要点晚到内容保留在原资讯批次并记录真实来源',asy
  assert.equal(state[digestIdentity(ib)].text,'新要点');assert.equal(state[digestIdentity(ia)].text,'旧要点');assert.match(state[digestIdentity(ia)].sources,/https:\/\/old.example\/a/);
 });
 
-test('工作台第二组资讯返回保留第一组与活动组',async()=>{
- const {intelReturnLocation,workbenchRestore}=await import('../src/verticals/finance/lib/workbenchIntel.ts');
- const link=intelReturnLocation('600001',2,'600000');
- const params=new URLSearchParams(link.split('?')[1]);
- assert.deepEqual(workbenchRestore(params),{symbol:'600001',group:2,firstSymbol:'600000'});
- assert.deepEqual(workbenchRestore(new URLSearchParams('symbol=600001')),{symbol:'600001',group:1,firstSymbol:null});
-});
 test('弹窗下载失败反馈留在当前预览，重试成功清除反馈',async()=>{
  const c:any={previewSequence:{current:1},downloadSequence:{current:0},setDownloadError:()=>{},panel:{kind:'preview',report:{id:'r',name:'报告'}},ApiError:class extends Error{},setPanel:(fn:any)=>{c.panel=fn(c.panel);},setErr:()=>{},downloadReport:async()=>{throw Error('offline');}};
  const download=vm.runInNewContext(handler('MyReports','download'),c);await download(c.panel.report);assert.match(c.panel.downloadError,/下载失败/);c.downloadReport=async()=>{};await download(c.panel.report);assert.equal(c.panel.downloadError,undefined);
@@ -79,11 +72,11 @@ test('旧引用正文请求迟到不会覆盖新预览',async()=>{
  const pending:any[]=[];const c:any={previewSequence:{current:0},panelOrigin:{current:null},panel:null,setPanel:(v:any)=>{c.panel=typeof v==='function'?v(c.panel):v;},backend:{reportPreview:(id:string)=>new Promise(resolve=>pending.push({id,resolve}))},friendlyAgentError:String,Number};
  const preview=vm.runInNewContext(handler('MyReports','preview'),c);const a=preview({id:'A',pages:1},'1','citation');const b=preview({id:'B',pages:1},'1','citation');pending[1].resolve({text:'B 正文'});await b;pending[0].resolve({text:'A 正文'});await a;assert.equal(c.panel.report.id,'B');assert.equal(c.panel.text,'B 正文');
 });
-test('公告切换新闻保留返回工作台所需参数',()=>{
+test('公告切换新闻保留看的那只股票',()=>{
  const source=ts.createSourceFile('Intel',fs.readFileSync(new URL('../src/verticals/finance/pages/Intel.tsx',import.meta.url),'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let expr='';
  const visit=(n:ts.Node)=>{if(ts.isJsxAttribute(n)&&n.name.getText(source)==='onClick'&&n.initializer&&n.initializer.getText(source).includes('navigate(`/intel/${key}'))expr=(n.initializer as ts.JsxExpression).expression!.getText(source);ts.forEachChild(n,visit);};visit(source);assert.ok(expr);
  let target='';const c={navigate:(url:string)=>{target=url;},key:'news',focused:'600001',params:new URLSearchParams('symbol=600001&group=2&firstSymbol=600000')};vm.runInNewContext(ts.transpileModule(`(${expr})`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c)();
- const q=new URLSearchParams(target.split('?')[1]);assert.equal(q.get('group'),'2');assert.equal(q.get('firstSymbol'),'600000');
+ const q=new URLSearchParams(target.split('?')[1]);assert.equal(target.split('?')[0],'/intel/news');assert.equal(q.get('symbol'),'600001');
 });
 test('同一顶层时间、不同赛道来源的要点不会共用',async()=>{
  const {digestIdentity}=await import('../src/verticals/finance/lib/digestIdentity.ts');const a={key:'gpu',items:[{time:'t',source:'s',title:'标题',url:'https://a.example'}]};const b={...a,items:[{...a.items[0],url:'https://b.example'}]};assert.notEqual(digestIdentity(a),digestIdentity(b));assert.equal(digestIdentity(a),digestIdentity({...a}));
@@ -95,14 +88,6 @@ test('正文回包不会抹掉下载错误，关闭重开后旧下载不污染',
  const old=download(r);c.err='';c.previewSequence.current++;c.panel=null;const newer=preview(r);rejectDownload(Error('offline'));await old;assert.equal(c.panel.downloadError,undefined);assert.equal(c.err,'');pending.shift()({text:'新正文'});await newer;
 });
 
-test('锁定面板返回恢复联动组对象，兼容旧地址',async()=>{
- const {intelReturnLocation}=await import('../src/verticals/finance/lib/workbenchIntel.ts');
- for(const [group,first,expected] of [[1,'600000','600000'],[2,'600000','600001']] as const){
-  const url=intelReturnLocation('600002',group,first,group===1?'600000':'600001');const q=new URLSearchParams(url.split('?')[1]);assert.equal(q.get('symbol'),expected);assert.equal(q.get('firstSymbol'),first);assert.equal(q.get('group'),String(group));
- }
- const legacy=new URLSearchParams(intelReturnLocation('600002',2,'600000','!bad').split('?')[1]);assert.equal(legacy.get('symbol'),'600002');
- const international=new URLSearchParams(intelReturnLocation('600002',2,'AAPL','00700.HK').split('?')[1]);assert.equal(international.get('symbol'),'00700.HK');
-});
 test('下载失败重试成功清除下载错误，保留其他列表错误',async()=>{
  const c:any={previewSequence:{current:1},downloadSequence:{current:0},panel:{kind:'preview',report:{id:'r',name:'报告'}},err:'上传失败',downloadError:null,ApiError:class extends Error{},setPanel:(fn:any)=>{c.panel=fn(c.panel);},setErr:(v:any)=>{c.err=typeof v==='function'?v(c.err):v;},setDownloadError:(v:any)=>{c.downloadError=typeof v==='function'?v(c.downloadError):v;},downloadReport:async()=>{throw Error('offline');}};
  const download=vm.runInNewContext(handler('MyReports','download'),c);await download(c.panel.report);assert.ok(c.downloadError);c.downloadReport=async()=>{};await download(c.panel.report);assert.equal(c.downloadError,null);assert.equal(c.panel.downloadError,undefined);assert.equal(c.err,'上传失败');

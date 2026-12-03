@@ -69,6 +69,25 @@ test("每个导航页面都写了拼音首字母；全屏看板和设置分区�
   assert.equal(top("jrai"), "/settings");
 });
 
+test("合页以后的直达项：个股栏目、交易日志栏目、记一笔、总览、产业信号、次日验证都能搜到", () => {
+  const pages = pageItems();
+  const top = (q: string) => rankCommands(pages, q, GROUP_ORDER, 6, NOW)[0]!.items[0]! as (typeof pages)[number];
+  assert.equal(top("sdyj").to, "/workbench?tab=research");
+  assert.equal(top("dkbl").to, "/workbench?tab=debate");
+  assert.equal(top("jyb").to, "/my-stocks?tab=hold&entry=1");
+  assert.equal(top("nlkd").to, "/journal/review");
+  assert.equal(top("ajhlm").to, "/journal/plans");
+  assert.equal(top("wdgpzl").to, "/my-stocks?tab=all");
+  assert.equal(top("cyxh").to, "/sectors/ai-computing?view=signal", "产业信号落到产业链的信号视图");
+  const verify = top("cryz");
+  assert.equal(verify.to, "/shortline/verify", "次日验证落到日报里的明日验证段");
+  assert.deepEqual(verify.state, { focusVerifyPlan: true }, "并把焦点放进第一个输入");
+  assert.equal(top("jjypz").label, "盯盘回看", "竞价与盘中改名盯盘回看，旧拼音还能搜到");
+  assert.equal(top("gg").to, "/workbench");
+  const labels = pages.map((p) => p.label);
+  for (const gone of ["个股行情", "个股研究", "多空观点", "竞价与盘中", "自选与持仓", "题材与产业", "研报资料", "候选筛选"]) assert.ok(!labels.includes(gone), gone);
+});
+
 test("命令：切换交易日、盘中/收盘、AI、隐私、主题、速查都在；键位写在旁边", () => {
   const cmds = COMMANDS.map((c) => c.command);
   for (const c of ["day-prev", "day-next", "day-latest", "mode-toggle", "ai-toggle", "privacy", "theme", "help"]) assert.ok(cmds.includes(c as never), c);
