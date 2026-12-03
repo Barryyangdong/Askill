@@ -1,0 +1,35 @@
+// 「研究」栏目重做后的界面行为：渲染出来断言用户看得到的内容。
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createElement } from "react";
+import { withRenderer, textOf } from "./helpers/render.ts";
+
+async function page(r: any, path: string, file: string, name: string, routePath?: string) {
+  const { MemoryRouter, Routes, Route } = await r.load("react-router-dom");
+  const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
+  const mod = await r.load(file);
+  const el = routePath
+    ? createElement(Routes, null, createElement(Route, { path: routePath, element: createElement(mod[name]) }))
+    : createElement(mod[name]);
+  return textOf(r.html(() => createElement(MemoryRouter, { initialEntries: [path] }, createElement(AiPageProvider, null, el)), {}));
+}
+
+test("产业链：板块页左侧列全部板块，右侧是研究步骤；AI 算力下挂着 GPU 租金信号", async () => {
+  await withRenderer(async (r) => {
+    const steps = await page(r, "/sectors/hbm", "/src/verticals/finance/pages/SectorDetail.tsx", "SectorDetail", "/sectors/:key");
+    assert.match(steps, /产业链/);
+    assert.match(steps, /人形机器人.*AI 算力.*HBM/, "左侧列出全部板块");
+    assert.match(steps, /让 AI 一步步梳理这个板块/);
+    assert.match(steps, /发给 Agent|复制/);
+    assert.doesNotMatch(steps, /产业信号/, "没有挂信号的板块不显示信号切换");
+
+    const signal = await page(r, "/sectors/ai-computing?view=signal", "/src/verticals/finance/pages/SectorDetail.tsx", "SectorDetail", "/sectors/:key");
+    assert.match(signal, /研究步骤/);
+    assert.match(signal, /产业信号 · GPU 租金/);
+    assert.match(signal, /正在取数据/, "信号视图首屏是读取状态，不是空态");
+    assert.doesNotMatch(signal, /让 AI 一步步梳理这个板块/);
+
+    const missing = await page(r, "/sectors/nope", "/src/verticals/finance/pages/SectorDetail.tsx", "SectorDetail", "/sectors/:key");
+    assert.match(missing, /没有这个板块/);
+  });
+});

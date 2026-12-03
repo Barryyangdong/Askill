@@ -150,7 +150,7 @@ test("C8 GPU 远期：取到的最低档和概率要显示；没报价、取失�
   assert.match(gpuForwardOf({ evidence: [evd("gpu_forward_p_below_lowest_strike", 0.23, "KXB200MS:2026-11")], errors: [] })?.err ?? "", /不完整/, "缺最低档不显示半截");
   assert.match(gpuForwardOf({ evidence: [evd("gpu_forward_p_below_lowest_strike", 1.7, "KXB200MS:2026-11"), evd("gpu_forward_lowest_strike_usd", 2.5, "KXB200MS:2026-11")], errors: [] })?.err ?? "", /不完整/, "概率超出 0–1 不显示");
   assert.equal(gpuForwardOf({ evidence: [], errors: [] }), null);
-  const page = src("pages/Signals.tsx");
+  const page = src("components/GpuRentPanel.tsx");
   assert.ok(page.includes(") : fw?.lowest ? ("), "页面有最低档这一支");
   assert.ok(page.includes("这次的取数结果里没有远期这一项。"), "什么都没有时说明，不留空白");
   assert.ok(src("lib/api.ts").includes("forward: gpuForwardOf(e),"));

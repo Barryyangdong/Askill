@@ -78,16 +78,16 @@ test("视频提示词里会过期的说法，改成让 AI 查最新进度", () =
   assert.match(steps("pcb"), /哪一档值得深入研究、哪一档只需跟踪/);
 });
 
-test("产业研究页列出全部板块；板块页每一步能复制、能填进「问 Agent」（不自动发送）", () => {
+test("产业链：入口直接落到上次看的板块，板块页左侧常驻全部板块；每一步能复制、能填进「问 Agent」（不自动发送）", () => {
   const list = read("verticals/finance/pages/Sectors.tsx");
-  assert.match(list, /const sectors = sectorsData\.sectors;/, "不再只列已核实的");
-  assert.match(list, /title="产业研究"/);
+  assert.match(list, /rememberedSector\(\)/, "进门落到上次看的板块，不再先给卡片墙");
   const detail = read("verticals/finance/pages/SectorDetail.tsx");
+  assert.match(detail, /const sectors = sectorsData\.sectors;/, "左侧列出全部板块，不只已核实的");
+  assert.match(detail, /title="产业链"/);
   assert.match(detail, /const send = useAiDraft\(\);/);
 
   assert.match(detail, /\{onSend && \(/, "没接上 AI 入口时不显示「发给 Agent」，而不是点了没反应");
   assert.match(detail, /navigator\.clipboard\.writeText\(step\.prompt\)/);
   assert.match(detail, /复制没成功/, "复制失败要说出来");
-  assert.match(detail, /<ArrowLeft className="h-3\.5 w-3\.5"[^>]*\/> 产业研究/);
   assert.doesNotMatch(detail, /实时核实<\/b>补全中/, "旧的「梳理中」占位卡已换成提示词");
 });
