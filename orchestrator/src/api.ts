@@ -26,7 +26,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { WorkBuddyHandoffs } from "./workbuddy_handoff.ts";
 import { CodeBuddyConnects } from "./codebuddy_connect.ts";
-import { RESTART_EXIT_CODE, UpdateRunner } from "./update_apply.ts";
+import { RESTART_EXIT_CODE, UpdateRunner, launcherRestart } from "./update_apply.ts";
 import { UI_PORT } from "./brand.ts";
 import { BackgroundJobs } from "./background_jobs.ts";
 import { validatePromptCatalog } from "./prompt_catalog.ts";
@@ -222,7 +222,7 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
   // 页面发起的 WorkBuddy 接入：经页面代理回到本服务，所以用启动器告诉我们的页面端口
   // 一键更新:成功后等页面拿到结论再退出,由启动器用新代码整套重启
   const updates = new UpdateRunner(() => ({ repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, busy: () => jobs.busy(),
-    canRestart: process.env.VRA_LAUNCHER_RESTART === "1" }), (job) => {
+    ...launcherRestart() }), (job) => {
     console.log(`[update] ${job.state} ${job.from} -> ${job.to || "?"}${job.code ? " " + job.code : ""}`);
     if (job.state === "done" && job.restart === "auto") setTimeout(() => process.exit(RESTART_EXIT_CODE), 3000).unref?.();
   });

@@ -7,7 +7,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { backendCommands, parseBackendArgs, runBackend } from "../src/backend_supervisor.ts";
+import { BACKEND_RESTART_NOTE, backendCommands, parseBackendArgs, runBackend } from "../src/backend_supervisor.ts";
+import { RESTART_EXIT_CODE } from "../src/supervisor.ts";
 import { backgroundInSeparateProcess } from "../src/background_services.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -20,7 +21,7 @@ function fakes(maxFailures = 5) {
   let pid = 10;
   const make = (k: "api" | "worker") => () => { const c = Object.assign(new EventEmitter(), { pid: pid++ }); spawned[k].push(c); return c as unknown as ChildProcess; };
   const backend = runBackend({
-    spawnApi: make("api"), spawnWorker: make("worker"), log: (l) => logs.push(l), kill: (c) => killed.push(c.pid!),
+    spawnApi: make("api"), spawnWorker: make("worker"), log: (l) => logs.push(l), kill: (c) => killed.push(c.pid!), drainMs: 1_000,
     supervisor: { maxFailures, now: () => 0, setTimer: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; },
       clearTimer: (h) => { const i = timers.indexOf(h as never); if (i >= 0) timers.splice(i, 1); } },
   });
@@ -33,7 +34,7 @@ test("参数:端口必填、只绑回环", () => {
   assert.throws(() => parseBackendArgs(["--port", "8790", "--host", "0.0.0.0"]), /回环/);
 });
 
-test("两个子进程:双进程形态标记、隐藏窗口、API 只绑回环;不声明能接住「更新后整套重启」", () => {
+test("两个子进程:双进程形态标记、隐藏窗口、API 只绑回环;声明只能重启后端(页面服务器不在这里)", () => {
   const cmd = backendCommands({ port: 8790, host: "127.0.0.1" }, REPO, { PATH: "x", VRA_LAUNCHER_RESTART: "1", CODEBUDDY_BIN: "C:\\wb\\codebuddy.exe" }, "node");
   assert.deepEqual(cmd.api.args.slice(1), ["--port", "8790", "--host", "127.0.0.1"]);
   assert.match(cmd.api.args[0]!, /api\.ts$/);
@@ -42,7 +43,7 @@ test("两个子进程:双进程形态标记、隐藏窗口、API 只绑回环;�
     assert.equal(backgroundInSeparateProcess(c.opts.env), true);
     assert.equal(c.opts.windowsHide, true);
     assert.equal(c.opts.cwd, REPO);
-    assert.equal(c.opts.env.VRA_LAUNCHER_RESTART, undefined);
+    assert.equal(c.opts.env.VRA_LAUNCHER_RESTART, "backend");
     assert.equal(c.opts.env.CODEBUDDY_BIN, "C:\\wb\\codebuddy.exe", "WorkBuddy 位置等环境变量照传");
   }
 });
@@ -74,4 +75,40 @@ test("Windows 启动脚本由后端守护进程拉起 API 与后台进程,子孙
   assert.match(ps, /\$api = Start-Process -FilePath \$nodeExe -ArgumentList @\("orchestrator\\src\\backend_supervisor\.ts", "--port", "\$apiPortChosen", "--host", "127\.0\.0\.1"\) -WorkingDirectory \$root -PassThru -NoNewWindow/);
   assert.doesNotMatch(ps, /"orchestrator\\src\\api\.ts"/, "不再直接起单进程的 API");
   assert.match(ps, /Stop-ProcessTree \$api \$apiTree/);
+});
+
+test("一键更新后(API 以 75 退出):先结束旧的后台进程,等它退出,再用新进程拉起 API 与后台进程;守护进程不结束", async () => {
+  const f = fakes();
+  let finished = false;
+  void f.backend.done.then(() => { finished = true; });
+  const oldWorker = f.spawned.worker[0]!;
+  f.spawned.api[0]!.emit("exit", RESTART_EXIT_CODE, null);
+  assert.deepEqual(f.killed, [oldWorker.pid], "先结束旧的后台进程");
+  assert.equal(f.spawned.api.length, 1, "旧后台进程还没退出前不起新的");
+  oldWorker.emit("exit", 143, null);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual([f.spawned.api.length, f.spawned.worker.length, f.backend.generation], [2, 2, 2]);
+  assert.ok(f.logs.some((l) => l.includes(BACKEND_RESTART_NOTE)));
+  assert.equal(f.timers.length, 0, "不是退避重启,是立即换新");
+  // 新一代照常守护:之后再崩溃只重启自己
+  f.spawned.worker[1]!.emit("exit", 1, null);
+  f.timers.shift()!.fn();
+  assert.deepEqual([f.spawned.api.length, f.spawned.worker.length], [2, 3]);
+  // 再更新一次也行
+  f.spawned.api[1]!.emit("exit", RESTART_EXIT_CODE, null);
+  f.spawned.worker[2]!.emit("exit", 143, null);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(f.backend.generation, 3);
+  assert.equal(finished, false);
+  f.backend.stop();
+  assert.ok(f.killed.includes(f.spawned.api[2]!.pid) && f.killed.includes(f.spawned.worker[3]!.pid), "关停结束的是最新一代");
+});
+
+test("更新后重启途中收到关停:不再拉起新一代", async () => {
+  const f = fakes();
+  f.spawned.api[0]!.emit("exit", RESTART_EXIT_CODE, null);
+  f.backend.stop();
+  f.spawned.worker[0]!.emit("exit", 143, null);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual([f.spawned.api.length, f.spawned.worker.length], [1, 1]);
 });
