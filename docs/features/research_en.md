@@ -61,6 +61,39 @@ Original files are stored and parsed locally; only passages matched by search ar
 
 Both require a connected AI. Reports are saved in Research records. Historical performance does not predict future results and is not a trading recommendation.
 
+## Trading modes
+
+The "Tactics" and "Modes" pages under Research → Mode research. You write the rules; every number is computed by the program from those rules and never passes through a model. Backtests, the book, and the plan are never sent to AI and are never written to the trade journal or holdings.
+
+**Tactic**: one set of buy and sell rules, written in layers: which stocks to exclude, what market conditions to trade in, theme conditions, stock conditions, then ranking, how many to take per day, whether to buy at the next trading day's open or close, the longest holding period, and exits such as stop-loss and take-profit. Conditions come from the indicator catalog, where each item states its definition and the first date it has data for. Built-in presets can be backtested as they are or copied and edited. Each save is a new version; old versions are kept.
+
+**Backtest report**: win rate, profit/loss ratio, average and median return, largest single gain and loss, longest losing streak, each computed per holding-period tier, plus a monthly table, an in-sample versus out-of-sample comparison, a funnel showing how many samples each step removed and why, and every trade. Conventions:
+
+- Stocks are selected after the close on day T and filled on the next trading day; a stock that opens at its limit-up price counts as not bought, a position cannot be sold on the day it is bought, and a sale blocked by limit-down is deferred to the first day it can be sold.
+- Returns are net of commission (default 2.5 basis points per side), stamp duty, transfer fee, and slippage (default 0.1%).
+- By default the last 30% of trading days in the range are held out of sample; both parts use the same rules and are reported separately.
+- With fewer than 20 samples, win rate and profit/loss ratio are not shown; the report says "not enough samples" instead of 0.
+- "Compare with previous run" puts each number next to the last finished run of the same tactic and writes the change as an arrow and a number; when the two runs differ in range or settings, the page says the comparison is only rough.
+- The trade table is paged by the local service and can be sorted, filtered, and exported to CSV; J / K move between rows and Enter opens the stock.
+- A running backtest can be cancelled; the last 20 runs per tactic are kept.
+
+**Mode**: several tactics combined with position tiers (how much of the account may be invested under which market conditions), a maximum number of holdings, per-stock and per-theme limits, daily candidate slots, and risk controls (for example, no new positions for a few days after the account loses a set amount in one day). A mode backtest matches trades day by day from a starting capital (default CNY 200,000); its report adds the equity curve, maximum drawdown (the chart marks the peak and the trough it fell to), monthly returns, each tactic's contribution, and slot crowding. Orders are in lots of 100 shares (200 minimum on the STAR Market), commission has a CNY 5 minimum per trade, and cash dividends are credited to cash on the ex-dividend date.
+
+**Simulated book**: after you turn on booking for a mode, the program writes one page per day from the start date you choose, under the same rules: what was bought and sold that day, closing holdings, cash, and total equity. On each trading day the market panel updates at 16:45 and the book is written at 17:00 (the service has to be running; missed days are filled in by the next booking run or when you click "Update", up to 40 days per run). If the panel has not reached that day, nothing is booked and the book states why, then continues once the panel catches up; triggering the same day twice does not book it twice. If the mode's rules, start date, capital, or fees change, the book is recomputed from the start date under the new rules and records when and why. The book is a virtual account, not your real holdings.
+
+**Next-day plan**: once the day is booked, the page lists what the rules would do on the next trading day: the position cap, the candidates, and the conditions under which each holding would be sold. It is a list of what the rules would do, not buy or sell advice.
+
+**How times are shown**: backtest times and book update times are shown in this computer's time zone, with the zone stated next to them; data cut-off dates, backtest ranges, and dates in the book and tables are trading days in Beijing time.
+
+**Deleting**: a deleted tactic or mode goes to the trash first, can be restored within 30 days, and is purged after that; one that is being backtested or booked cannot be deleted.
+
+**Limits**:
+
+- Daily bars start at 2022-01-04 at the earliest; limit-up pool readings such as first-seal time, sealed orders, and themes exist only for days this machine kept a snapshot of. The per-theme limit applies only on those days, and the report states how many.
+- Daily bars do not show the order of intraday events, so when stop-loss and take-profit are both touched on the same day the stop-loss is used; slippage is a fixed percentage and does not model queueing or volume impact.
+- A risk control of the form "no new positions for N days after drawdown reaches X" never clears on its own once the account is flat, because the drawdown no longer shrinks; the page warns about this.
+- Neither historical backtests nor the simulated book indicate future results.
+
 ## Watchlist and holdings, research records
 
 Watchlist and holdings has two tabs: Watchlist holds the companies you follow and marks the ones you already hold; Holdings keeps a transaction ledger, with performance, transactions, checkup, and drawdown replay as tabs lower on the page. Click a stock name to open it in Company deep dive. Research records keeps research, backtest, and debate reports by date. A-share, US, and Hong Kong symbols all work.
