@@ -223,13 +223,13 @@ test("盘面、市场解读与实时快照有各自入口；历史日期只展�
     const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
     const { MemoryRouter } = await r.load("react-router-dom");
     const render = (View: typeof MarketOverview, day = "2026-10-16") => r.html(() => createElement(MemoryRouter, {},
-      createElement(AiPageProvider, {}, createElement(View, {day, recentDay: "2026-10-16", refreshNonce: 0}))), {});
+      createElement(AiPageProvider, {}, createElement(View, {day, recentDay: "2026-10-16"}))), {});
     // 当日与历史共用同一份 6 段配置；复盘页的插槽按配置的位置插入
     for (const day of ["2026-10-16", "2026-10-09"]) {
       const ids: string[] = [];
       const html = r.html(() => createElement(MemoryRouter, {},
         createElement(AiPageProvider, {}, createElement(MarketOverview, {
-          day, recentDay: "2026-10-16", refreshNonce: 0,
+          day, recentDay: "2026-10-16",
           renderSection: (section: { id: string }, content: unknown) => { ids.push(section.id); return content; },
           slots: { ladder: "天梯插入点", timing: "首封时段插入点" },
         }))), {});
@@ -263,7 +263,7 @@ test("盘面、市场解读与实时快照有各自入口；历史日期只展�
     assert.match(textOf(render(DailyReview)), /市场快照/);
     for (const recentDay of [undefined, "2026-10-16"]) {
       const defaultView = textOf(r.html(() => createElement(MemoryRouter, {},
-        createElement(AiPageProvider, {}, createElement(MarketOverview, {recentDay, refreshNonce: 0}))), {}));
+        createElement(AiPageProvider, {}, createElement(MarketOverview, {recentDay}))), {}));
       assert.match(defaultView, /市场全景/);
       assert.doesNotMatch(defaultView, /完整市场快照暂不可用/);
     }
