@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { backend } from "../lib/backend";
-import { playerControl,ratio,type Player } from "../lib/playerAnalysis";
+import { ratio,type Player } from "../lib/playerAnalysis";
 import { EChart } from "./ui/EChart";
 import { chartTokens } from "./ui/echartsTheme";
 import { useThemeVersion } from "./ui/chartPalette";
@@ -56,11 +56,11 @@ export function PlayerComparison({ids,names,query,remove}:{ids:string[];names:Ma
   if(!ids.length)return null;
   const current=data?.key===key?data:null, comparison=current?.result;
   const labels=ids.map(id=>(names.get(id)?.name??"选手")+" ("+id+")");
-  return <section className="my-3 space-y-2 rounded bg-layer p-3 text-body" aria-label="同期对比">
-    <h3 className="font-semibold">同期对比</h3>
-    <div className="flex flex-wrap gap-2">{ids.map((id,i)=><button key={id} className={playerControl} onClick={()=>remove(id)} aria-label={"移除 "+labels[i]}>{labels[i]} ×</button>)}</div>
-    {!ready?<p>再选择一位选手，可同时比较 2–3 人。</p>:current?.error?<p role="alert" className="text-error">{current.error} <button className="underline" onClick={()=>{setData(null);setRetry(n=>n+1);}}>重试</button></p>:!comparison?<p role="status">正在读取同期记录…</p>:<>
-      <p>观察区间 {period(comparison.dates)} · 快照 v{q.get("revision")}</p>
+  // 选中的人和「移出」按钮在选手表上方的对比托盘里，这里只放对比结果
+  void remove;
+  return <section className="space-y-2 py-3 text-body" aria-label="同期对比">
+    {!ready?<p className="text-caption text-3">在表格最右列再勾一位，最多同时比 3 人。</p>:current?.error?<p role="alert" className="text-error">{current.error} <button type="button" className="underline" onClick={()=>{setData(null);setRetry(n=>n+1);}}>重试</button></p>:!comparison?<p role="status" className="text-caption text-3">正在读取同期记录…</p>:<>
+      <p className="text-caption text-3">观察区间 {period(comparison.dates)} · 快照 v{q.get("revision")}</p>
       <ReturnsChart comparison={comparison} labels={labels}/>
       <DataTable labels={["指标",...labels]}>
         <tr><td>累计收益 · {comparison.commonReturnDates.at(-1)??"无共同披露日"}</td>{comparison.members.map(p=><td key={p.id}>{ratio(p.totalReturn)}</td>)}</tr>
@@ -68,10 +68,10 @@ export function PlayerComparison({ids,names,query,remove}:{ids:string[];names:Ma
         <tr><td>最大回撤 · 共同净值日 {period(comparison.navDates)}</td>{comparison.members.map(p=><td key={p.id}>{ratio(p.drawdown)}</td>)}</tr>
         <tr><td>进前 10% · 共同可判定 {comparison.rankDates.length} 日</td>{comparison.members.map(p=><td key={p.id}>{p.topDays??"—"}</td>)}</tr>
       </DataTable>
-      <p className="text-xs text-muted-foreground">最大回撤要求共同区间内净值连续、起点有效且至少两日。</p>
+      <p className="text-caption text-3">最大回撤要求共同区间内净值连续、起点有效且至少两日。</p>
       <p>收盘持仓重合 · {q.get("date")} · {comparison.overlap===null?"持仓披露不足":comparison.overlap.union===0?"均已确认空仓":
         comparison.overlap.symbols.length+" / "+comparison.overlap.union+" 只（交集 / 并集） "+comparison.overlap.symbols.map(stockTitle).join("、")}</p>
-      <details><summary className="cursor-pointer">逐日核对累计收益</summary><DataTable labels={["日期",...labels]}>{comparison.series.map(d=><tr key={d.date}><td>{d.date}</td>{d.returns.map((v,i)=><td key={ids[i]}>{ratio(v)}</td>)}</tr>)}</DataTable></details>
+      <details><summary className="cursor-pointer text-caption text-2">逐日核对累计收益</summary><DataTable labels={["日期",...labels]}>{comparison.series.map(d=><tr key={d.date}><td>{d.date}</td>{d.returns.map((v,i)=><td key={ids[i]}>{ratio(v)}</td>)}</tr>)}</DataTable></details>
     </>}
   </section>;
 }

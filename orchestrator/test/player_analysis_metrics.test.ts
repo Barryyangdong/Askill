@@ -60,7 +60,7 @@ test("actual zero and partial coverage stay distinct, with no stale or synthetic
   const sample = day("2026-11-24",[player("乙",1,[],{state:"leave"}),player("甲",2,[],{state:"suspended"}),
     player("丙",3,[],{state:"missing"}),player("丁",4,[],{state:"unknown"})],{rankComplete:false});
   const out = analyzePlayers([friday,sample],{date:sample.date,rankBasis:"today"});
-  assert.deepEqual(out.coverage,{expected:null,roster:4,reported:0,published:0,carried:2,missing:1,unknown:1,complete:0});
+  assert.deepEqual(out.coverage,{expected:null,roster:4,reported:0,disclosed:0,published:0,carried:2,missing:1,unknown:1,complete:0});
   assert.equal(out.groups.all.profit.value,null);
   assert.equal(out.groups.all.exposure.value,null);
   assert.equal(out.groups.top.ids.length,0);

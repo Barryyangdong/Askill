@@ -4,7 +4,7 @@ export interface Contest {
 export interface Metric { value: number | null; numerator: number | null; denominator: number; ids: string[] }
 export interface Bin { label: string; ids: string[] }
 export interface Group {
-  ids: string[]; reportedIds: string[]; reported: number; profit: Metric; dayReturn: Metric; exposure: Metric; rising: Metric;
+  ids: string[]; reportedIds: string[]; reported: number; disclosedIds?: string[]; disclosed?: number; profit: Metric; dayReturn: Metric; exposure: Metric; rising: Metric;
   exposureBins: Bin[]; returnBins: Bin[];
 }
 export interface Holdings {
@@ -18,11 +18,11 @@ export interface PlayerRow {
 }
 export interface Player extends PlayerRow {
   followed: boolean; migration: string | null; streak: number | null; streakIsLowerBound:boolean; topDays: number; rankDays: number;
-  holdingsComparable: boolean; windowDays: number; reportDays: number; drawdown: number | null; eligible: boolean;
+  holdingsComparable: boolean; windowDays: number; reportDays: number; disclosedDays?: number; drawdown: number | null; eligible: boolean;
 }
 export interface Analysis {
   date: string; previousDate: string | null; rankDate: string | null; rankBasis: string; size: number; groupReason: string | null;
-  coverage: { expected: number | null; reported: number; published?:number; carried: number; missing: number; unknown: number; complete: number; roster: number };
+  coverage: { expected: number | null; reported: number; disclosed?: number; published?:number; carried: number; missing: number; unknown: number; complete: number; roster: number };
   groups: Record<'all'|'top'|'bottom',Group>; stocks: Stock[]; players: Player[]; digest: {symbol:string;text:string}[];
 }
 export interface AnalysisResult {
@@ -40,3 +40,37 @@ export function ratio(value: number | null | undefined) {
 export const playerControl = "h-7 rounded border border-line-strong bg-transparent px-2.5 text-caption text-1 transition-colors hover:bg-layer disabled:opacity-50";
 export const playerTabs = "h-6 rounded-[3px] px-2.5 text-caption text-2 transition-colors hover:text-1 aria-pressed:bg-selected aria-pressed:font-medium aria-pressed:text-1";
 
+
+export type GroupKey = "all" | "top" | "bottom";
+export const groupKeys: GroupKey[] = ["all", "top", "bottom"];
+export const groupLabels: Record<GroupKey, string> = {all:"全组", top:"领先组", bottom:"落后组"};
+export const migrationLabels: Record<string, string> = {new:"新晋", stayed:"留榜", out:"跌出"};
+/** 持有率：分母为 0 时没有可读样本，返回 null 而不是 0 */
+export function holdRate(h: Holdings): number | null {
+  return h.denominator ? h.holders.length / h.denominator : null;
+}
+/** 带正负号的整数，缺失显示「—」 */
+export function signedInt(value: number | null | undefined) {
+  return value == null ? "—" : value > 0 ? "+" + value : String(value);
+}
+/** 偏好差（百分点） */
+export function pp(value: number | null | undefined) {
+  return value == null ? "—" : (value > 0 ? "+" : "") + value.toFixed(1);
+}
+/** 「2026-11-20」→「11-20 周五」 */
+export function dayLabel(date: string) {
+  const d = new Date(date + "T00:00:00Z");
+  if (!Number.isFinite(d.getTime())) return date;
+  return date.slice(5) + " 周" + "日一二三四五六"[d.getUTCDay()];
+}
+
+/** 有效报单：主动报单 + 官网榜单披露。同步采集的数据只有后者；旧版后端没有这个字段时按两项相加 */
+export function disclosedCount(c: Analysis["coverage"]) {
+  return c.disclosed ?? c.reported + (c.published ?? 0);
+}
+export function disclosedIdsOf(g: Group, byState: (id: string) => string | undefined) {
+  return g.disclosedIds ?? g.ids.filter(id => ["reported","published"].includes(byState(id) ?? ""));
+}
+export function disclosedDaysOf(p: Player) {
+  return p.disclosedDays ?? p.reportDays;
+}
