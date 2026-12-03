@@ -128,10 +128,10 @@ test("C6 体检横幅的「看明细」先切到体检分页再定位", () => {
   assert.ok(src("pages/Portfolio.tsx").includes('<XrayBanner x={xray} onOpen={() => { setSub("xray"); scrollToXray(); }} />'));
 });
 
-test("C7 判据表单挂在现在的个股页「概览」里，事件日历的指引说的就是这里", () => {
-  const r = src("pages/Research.tsx");
-  const overview = r.slice(r.indexOf('<div hidden={tab !== "overview"}>'), r.indexOf("先在上面选一只股票"));
-  assert.ok(overview.includes("<ThesisPanel key={chartSymbol} symbol={chartSymbol} name={stockName || undefined} />"), "按股票区分实例");
+test("C7 判据表单挂在个股页「走势」栏目的「我的观察」里", () => {
+  const r = src("components/StockPage.tsx");
+  const chart = r.slice(r.indexOf('<div hidden={tab !== "chart"}'), r.indexOf('<div hidden={tab !== "fundamentals"}'));
+  assert.ok(chart.includes("<ThesisPanel key={symbol} symbol={symbol} name={stockName || undefined} />"), "按股票区分实例");
   assert.match(src("components/ui/VerdictPanel.tsx"), /个股研究<\/Link> 页选一只股票,「概览」最下面的「我的论点与判据」/);
 });
 

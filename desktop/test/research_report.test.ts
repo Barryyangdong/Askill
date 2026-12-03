@@ -60,8 +60,8 @@ test("研究报告区区分未校验、缺失与资料不完整，不渲染未�
       appendix: "| id | 来源 |\n| --- | --- |\n| ev-a | A |",
     } }));
     assert.doesNotMatch(invalid.split("</article>")[0], /<a /);
-    const page = fs.readFileSync(`${root}/src/verticals/finance/pages/Research.tsx`, "utf8");
+    const page = fs.readFileSync(`${root}/src/verticals/finance/components/StockResearch.tsx`, "utf8");
     assert.match(page, /<ResearchReport result=\{report\} \/>/);
-    assert.match(page, /report\.run_id === active\.run_id/);
+    assert.match(page, /report\.run_id === activeRun\.run_id/);
   } finally { await server.close(); }
 });

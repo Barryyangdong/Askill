@@ -135,11 +135,11 @@ test("数字格式", () => {
 });
 
 test("研究页接上走势卡：走 K 线工具、要序列、切换时丢掉旧请求", () => {
-  const page = readFileSync(new URL("../src/verticals/finance/pages/Research.tsx", import.meta.url), "utf8");
+  const page = readFileSync(new URL("../src/verticals/finance/components/StockPage.tsx", import.meta.url), "utf8");
   const card = readFileSync(new URL("../src/verticals/finance/components/KlineCard.tsx", import.meta.url), "utf8");
   const chart = readFileSync(new URL("../src/verticals/finance/components/ui/EChart.tsx", import.meta.url), "utf8");
-  assert.match(page, /import \{ KlineCard \} from "\.\.\/components\/KlineCard"/);
-  assert.match(page, /<KlineCard symbol=\{chartSymbol\} \/>/);
+  assert.match(page, /import \{ KlineCard \} from "\.\/KlineCard"/);
+  assert.match(page, /<KlineCard key=\{`\$\{symbol\}:\$\{asOf \?\? "latest"\}`\} symbol=\{symbol\} asOf=\{asOf\}/);
   assert.match(card, /backend\.runTool<unknown>\("kline", body, ctl\.signal[,)]/);
   assert.match(card, /return \(\) => ctl\.abort\(\)/);
   assert.match(chart, /CandlestickChart, GridComponent/, "K 线图要按需注册，否则画出来是空白");

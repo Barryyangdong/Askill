@@ -76,16 +76,17 @@ test("页面:不排名、不给建议、缺数据单独列出、条件只存在�
 });
 
 test("个股页读 ?symbol=:选股只换正在看的那只、显示走势,不自动开始研究", () => {
-  const src = read("pages/Research.tsx");
-  assert.match(src, /const chartSymbol = normalizeMarketSymbol\(params\.get\("symbol"\)\) \?\? "";/, "正在看哪只只认地址里的 symbol");
-  assert.match(src, /useEffect\(\(\) => \{ setSymbol\(chartSymbol\); \}, \[chartSymbol\]\);/, "搜索框跟着地址里的 symbol，没选股票时清空");
-  const from = src.indexOf("const choose = (raw: string) =>");
-  const choose = src.slice(from, src.indexOf("\n  };", from));
-  assert.match(choose, /normalizeMarketSymbol\(raw\)/);
-  assert.match(choose, /setQuery\(\{ symbol: c, run: null \}, false\)/);
-  assert.doesNotMatch(choose, /start\(|startResearch/, "选股不开始研究");
+  const page = read("components/StockPage.tsx");
+  assert.match(page, /const requested = normalizeMarketSymbol\(params\.get\("symbol"\)\);/, "地址里的 symbol 优先");
+  const from = page.indexOf("const select = (raw: string, fromList = false) =>");
+  const select = page.slice(from, page.indexOf("\n  };", from));
+  assert.match(select, /normalizeMarketSymbol\(raw\)/);
+  assert.match(select, /setQuery\(\{ symbol: code, run: null,/);
+  assert.doesNotMatch(select, /start\(|startResearch/, "选股不开始研究");
+  assert.doesNotMatch(page, /startResearch|debateStream/, "个股页本身不发起研究或辩论");
+  const src = read("components/StockResearch.tsx");
   // start 这个名字只出现两次：定义一次、「开始」按钮里调用一次 —— 别处（effect、选股、打开报告）都不许碰它
-  assert.deepEqual(src.match(/(?<![\w.$])start(?!\w)/g), ["start", "start"], "只有深度研究分页里的「开始」按钮会启动研究");
+  assert.deepEqual(src.match(/(?<![\w.$])start(?!\w)/g), ["start", "start"], "只有深度研究栏目里的「开始」按钮会启动研究");
   assert.match(src, /onClick=\{\(\) => void start\(\)\}/);
   // 带进来的代码会触发一次名称搜索;没点输入框时结果不弹下拉
   const search = read("components/SymbolSearch.tsx");

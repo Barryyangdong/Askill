@@ -157,11 +157,11 @@ test("卡片：点了才跑，按票和事件类型记住结果；三个市场�
   assert.ok(card.includes("if (r.ok) cache.set(key, { at: Date.now(), result: r });"), "失败不记住");
   assert.ok(card.includes("useEffect(() => () => { ctl.current?.abort(); setLoading(null); }, [symbol]);"), "换票作废正在跑的");
   assert.ok(card.includes("const tone = (v: number | null) => signClass(v);"), "红涨绿跌（统一走 numFormat.signClass）");
-  const page = readFileSync(new URL("../src/verticals/finance/pages/Research.tsx", import.meta.url), "utf8");
-  assert.ok(page.includes("<EventStudyCard symbol={chartSymbol} onData={setEvents} />"));
+  const page = readFileSync(new URL("../src/verticals/finance/components/StockPage.tsx", import.meta.url), "utf8");
+  assert.ok(page.includes("<EventStudyCard symbol={symbol} onData={setEvents} />"));
   assert.ok(!page.includes('=== "CN" && <EventStudyCard'), "不再只给 A 股");
   assert.ok(card.includes("const kind = kinds.some((x) => x.key === picked) ? picked : kinds[0]?.key ?? picked;"), "换到别的市场时不沿用这个市场没有的类型");
-  assert.ok(page.includes("events && events.symbol === chartSymbol ? `\\n\\n${eventContextText(events.result)}` : \"\""));
+  assert.ok(page.includes("events && events.symbol === symbol ? `\\n\\n${eventContextText(events.result)}` : \"\""));
 });
 
 test("事件类型按市场给：A 股七类，港美股只有业绩公布；对照随市场换", () => {
