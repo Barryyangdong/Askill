@@ -88,11 +88,14 @@ test("导航与路由双向对得上 —— 有导航没路由=点了白屏,有�
 
   // 反向:每条静态路由要么在导航里,要么是明示的旧地址兼容跳转。
   const redirects = [...routerSrc.matchAll(/\{\s*path:\s*workspaceRoute\("([^"]+)"\)\s*,\s*element:\s*<(?:Navigate|Moved)\b/g)].map((m) => m[1]!);
-  // 全屏看板不进侧栏，从盘面页 / 题材页里的「全屏看板」入口进；入口真的挂在页面上才算点得到
-  const boards = ["/shortline/immersive", "/shortline/themes/immersive"];
+  // 全屏看板不进侧栏，从盘面、题材、历史与统计、今日页里的「全屏看板」入口进；入口真的挂在页面上才算点得到
+  const boards = ["/shortline/immersive", "/shortline/themes/immersive", "/shortline/stats/immersive", "/watch/immersive"];
   const shortlineSrc = fs.readFileSync(path.join(FINANCE, "pages", "Shortline.tsx"), "utf8");
   assert.ok((shortlineSrc.match(/<ImmersiveEntry\b/g) ?? []).length >= 2, "盘面页和题材页都要挂全屏看板入口");
   assert.match(shortlineSrc, /<ImmersiveEntry route=\{THEME_ROUTE\}/, "题材看板的入口要指向题材路由");
+  assert.match(shortlineSrc, /<ImmersiveEntry route=\{STATS_ROUTE\}/, "历史与统计看板的入口要指向它自己的路由");
+  const watchSrc = fs.readFileSync(path.join(FINANCE, "pages", "Watch.tsx"), "utf8");
+  assert.match(watchSrc, /<ImmersiveEntry route=\{TODAY_ROUTE\}/, "今日看板的入口要挂在今日页上");
   const orphan = staticRoutes.filter((p) => p !== "/" && !navTos.includes(p) && !["/tasks", "/inbox", ...boards].includes(p) && !redirects.includes(p));
   assert.deepEqual(orphan, [], "有路由不在导航里(永远点不到)");
   // 旧地址要跳到导航里还在的页面,不能跳到另一个旧地址或白屏
@@ -224,8 +227,15 @@ test("产品能力与密钥文案不许超过代码实际做到的范围", () =>
   assert.ok(!/label:\s*"(?!(?:✓ )?本地 API )[^"\n]*已连接"/.test(runtimeBlock),
     `运行状态只能证明本地 API 连通:${runtimeBlock}`);
 
-  const zhSecurity = readme.slice(readme.indexOf("## 安全与隐私"), readme.indexOf("## 开发与测试"));
-  const enSecurity = english.slice(english.indexOf("## Security and privacy"), english.indexOf("## Development and tests"));
+  // 截到下一个二级标题;找不到小节时 section 为空,下面的 match 会直接变红
+  const section = (md: string, head: string) => {
+    const start = md.indexOf(`\n${head}\n`);
+    if (start < 0) return "";
+    const end = md.indexOf("\n## ", start + head.length + 1);
+    return md.slice(start, end < 0 ? undefined : end);
+  };
+  const zhSecurity = section(readme, "## 安全与隐私");
+  const enSecurity = section(english, "## Security and privacy");
   assert.match(zhSecurity, /后端默认 provider 的 key 只走环境变量/);
   assert.match(zhSecurity, /浏览器里填写的 API key[^\n]*localStorage/);
   assert.match(zhSecurity, /仅在调用时经本机后端转给所选模型服务商/);
@@ -236,13 +246,15 @@ test("产品能力与密钥文案不许超过代码实际做到的范围", () =>
   assert.ok(!/Secrets via environment variables only/i.test(enSecurity), "English README 不能继续声称全部密钥只走环境变量");
 });
 
-test("README 架构图区分本地 Agent 运行时与模型供应商；Codex Harness 只能以「已移除」的身份出现", () => {
-  const readme = fs.readFileSync(path.join(REPO, "README.md"), "utf8");
-  const english = fs.readFileSync(path.join(REPO, "README_en.md"), "utf8");
+test("架构图（已从 README 移到 docs/development(_en).md）区分本地 Agent 运行时与模型供应商；Codex Harness 只能以「已移除」的身份出现", () => {
+  const read = (rel: string) => fs.readFileSync(path.join(REPO, rel), "utf8");
+  // 架构图在开发文档里;README 本身也不许把 Codex Harness 写成现行底座
+  const readme = `${read("README.md")}\n${read("docs/development.md")}`;
+  const english = `${read("README_en.md")}\n${read("docs/development_en.md")}`;
 
   for (const [name, source] of [["中文", readme], ["英文", english]] as const) {
-    assert.match(source, /Local Agent Runtime/, `${name} README 架构图没有本地 Agent 运行时`);
-    assert.match(source, /Model Provider/, `${name} README 架构图没有把模型供应商拆成独立一层`);
+    assert.match(source, /Local Agent Runtime/, `${name} 开发文档架构图没有本地 Agent 运行时`);
+    assert.match(source, /Model Provider/, `${name} 开发文档架构图没有把模型供应商拆成独立一层`);
     // v2 不再内置 Harness:提到它的每一行都必须同时说明已经移除,不能再当成现行底座介绍
     const stale = source.split("\n").filter((line) => /Codex Harness/i.test(line) && !/不再|移除|removed|no longer|dropped/i.test(line));
     assert.deepEqual(stale, [], `${name} README 仍把 Codex Harness 当现行底座:${stale.join(" | ")}`);

@@ -265,7 +265,7 @@ async function ask(
       if (!(e instanceof GuidedToolError) || attempt === 1 || e.code === "bad_agent_state") throw e;
       // Retry only this model response, never the real tool. No field filling,
       // JSON repair, gate weakening, or switch to another model source.
-      correction = `\n【唯一一次格式修正】上一条输出未通过 ${e.code}。原因：${e.message}。重新回答本轮问题，必须符合全部 schema 与产品边界；不改变已执行的工具结果，不编造字段或数字。`;
+      correction = "\n" + guidedCorrection(e.code, e.message);
     }
   }
   throw new GuidedToolError("bad_agent_output", "Agent 输出修正失败");
@@ -353,4 +353,9 @@ export async function guidedToolTurn(
     report: document,
     tool_result: toolResult,
   };
+}
+
+/** 工具任务输出没通过时唯一一次修正的说明 */
+export function guidedCorrection(code: string, message: string): string {
+  return renderPrompt("core.guided.correction", { code, message });
 }

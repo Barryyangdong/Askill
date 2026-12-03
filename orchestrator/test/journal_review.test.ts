@@ -2,6 +2,7 @@
  * 交易日志第三段:模式卡、最大浮盈浮亏、判断 vs 执行归因。期望值都是手算的(写在每个用例上方)。
  */
 import assert from "node:assert/strict";
+import { readLedgerDoc, writeLedgerDoc } from "./helpers/ledger_store.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -171,10 +172,9 @@ test("模式卡写入:建卡当天是第一版;内容改了开新版本、次日
   if (v.modes.available) assert.deepEqual(v.modes.cards.map((c) => [c.name, c.version_count, c.matched_trades]), [["首板接力", 3, 0]]);
 
   // 台账里一张坏卡:不用、计数;不能在它上面改
-  const file = path.join(ctx.dataRoot, "ledger", "mode_card.json");
-  const doc = JSON.parse(fs.readFileSync(file, "utf8")) as { records: Record<string, unknown>[] };
+  const doc = readLedgerDoc(ctx.dataRoot, "mode_card");
   doc.records.push({ id: "broken", kind: "mode_card", created_at: "2026-10-01T00:00:00.000Z", updated_at: "2026-10-01T00:00:00.000Z", name: "坏卡", playbook: "打板", versions: [] });
-  fs.writeFileSync(file, JSON.stringify(doc));
+  writeLedgerDoc(ctx.dataRoot, "mode_card", doc);
   assert.equal((await view(ctx)).invalid_cards, 1);
   await assert.rejects(save({ name: "a", playbook: "打板", card_id: "broken" }), bad(/不合台账规则/));
 

@@ -1,5 +1,6 @@
 import {beginProgress} from "./guided_progress.ts";
 import { recordSource } from "./source_health.ts";
+import { cachedRunRow, forgetRun } from "./run_index.ts";
 import { PyWorkerError, PyWorkerPool, type PyWorkerReply, type PyWorkerStats } from "./pyworker.ts";
 import { pruneRawRing, rawRingPolicy } from "./raw_retention.ts";
 import { documentDossier } from "./debate_documents.ts";
@@ -26,12 +27,12 @@ import type { AssistantTool, ToolCite, ToolReceipt } from "./assistant_bridge.ts
 import { FETCH_ENV_KEYS, RUN_ID_RE, stages as packStages, fetchEnv } from "./config.ts";
 import { researchFailure } from "./research_failure.ts";
 import { runAlerts, InsufficientRunsError, type AlertDiff } from "./alerts.ts";
-import { NOFOLLOW_FLAG, nowIso, readJson, readJsonIfExists } from "./fsutil.ts";
+import { NOFOLLOW_FLAG, nowIso, readJson, readJsonIfExists, tailLines } from "./fsutil.ts";
 import { ChatError, REPLY_TRUNCATED, applyGate, chatSend as chatSendCore, llmProbe as llmProbeCore, parseHeadlineTranslationReply, prepareHeadlineTranslation, translateHeadlines as translateHeadlinesCore, type ChatTurnResult, type HeadlineTranslationResult, type LlmProbeResult } from "./chat.ts";
 import { DirectTransportError, chatCompletion } from "./engines/direct_transport.ts";
 import { REQUEST_LLM_META_VAR, RUNTIME_KEY_VAR, assertExecutionMode, defaultLlm, requestLlmMeta, resolveDirectProvider, resolveRuntimeProvider, resolveSelectedRuntime, runtimeBrainLabel, runtimeSourceFingerprint, RuntimeProviderError, templateMatrix, type LlmOverride, type DefaultSourceOptions } from "./runtime_provider.ts";
 import { promptRef, renderPrompt } from "./prompt_catalog.ts";
-import { DebateError, MAX_DEBATE_MESSAGE, DEBATE_TURN_TIMEOUT_MS, debatePreamble, advanceDebate, startDebate, supplementDebate, getDebate, type DebateState, type DebateEvent } from "./debate.ts";
+import { DebateError, MAX_DEBATE_MESSAGE, DEBATE_TURN_TIMEOUT_MS, debatePreamble, debateStagePromptRefs, advanceDebate, startDebate, supplementDebate, getDebate, type DebateState, type DebateEvent } from "./debate.ts";
 import { IngestError, MAX_TOTAL_BYTES, ingestFiles as ingestFilesCore, type IngestFileInput, type IngestResult } from "./ingest.ts";
 import { LedgerError, checkRecord as checkLedgerRecord, insertRecords as insertLedgerRecords, receiptOf, cancelReceipt, kinds as ledgerKindDefs, labels as ledgerLabelDefs, listRecordsChecked, listRecords as listRecordsOf, removeRecord as removeLedgerRecord, replaceRecords as replaceLedgerRecords, upsertRecord as upsertLedgerRecord, type GroupInputs, type LedgerIssue, type LedgerRecord } from "./ledger.ts";
 import { recallKnowledge, type KnowledgeRecall } from "./knowledge.ts";
@@ -49,6 +50,14 @@ import { CredentialError, authEnvValue, savedCredential } from "./saved_credenti
 import { runMetrics, type RunMetrics } from "./run_compare.ts";
 import { AuditError, appendAudit, checkHead, formatHead, ledgerSeal, registerAudit, verifyAudit, type AuditInput, type AuditReport, type AuditSnapshot, type HeadCheck } from "./audit_chain.ts";
 import { PRODUCT_NAME } from "./brand.ts";
+import type { AlertsResult, RunCompareResult, RunListItem, RunReport, RunStatus, StartResult } from "./contract/research.ts";
+import type { LedgerKindDef, LedgerLabels, LedgerRemoved } from "./contract/ledger.ts";
+import type { ReportPreview, ReportRemoved, ReportSummary } from "./contract/library.ts";
+import type { PageBlockResult, PageResult } from "./contract/page.ts";
+import type { ChatResponse, ResearchProposal } from "./contract/chat.ts";
+/** 响应类型的唯一定义在 src/contract/(前端同一份);这里转出,旧的 import 路径照常可用 */
+export type { PageBlockResult, PageResult, ReportSummary, ResearchProposal, RunStatus, StartResult };
+export type ChatServiceResult = ChatResponse;
 
 export { redact } from "./service_redact.ts";
 
@@ -588,7 +597,6 @@ function noteRawWritten(ctx: ServiceContext, session: string, envelope: Record<s
 }
 
 // ---------------- 研究运行 ----------------
-export interface StartResult { run_id: string; run_dir: string; log: string; pid: number | undefined }
 export interface ResearchTaskContext {
   /** 统一任务层传入的本次研究关注点；只进当前子进程，不写公开启动参数。 */
   taskObjective?: string;
@@ -695,7 +703,6 @@ export function startResearch(ctx: ServiceContext, req: { symbol: string; compan
   }
 }
 
-export interface RunStatus { run_id: string; exists: boolean; status: string | null; exit_code: number | null; stages: { stage: string; status: string; attempts: number }[]; evidence_count: number | null; calculation_count: number | null; finished_at: string | null; last_events: Record<string, unknown>[]; report: boolean; viewer: string | null; failure?: ReturnType<typeof researchFailure> }
 
 function runDirOf(ctx: ServiceContext, runId: unknown): { id: string; dir: string } {
   const id = assertRunId(runId);
@@ -713,7 +720,7 @@ export function researchStatus(ctx: ServiceContext, runId: string, lastEvents = 
   let events: Record<string, unknown>[] = [];
   if (fs.existsSync(evPath)) {
     const n = Math.min(Math.max(Number(lastEvents) || 8, 1), 50);
-    const lines = fs.readFileSync(evPath, "utf8").trim().split("\n").filter(Boolean);
+    const lines = tailLines(evPath, n); // 只读文件尾部:日志可达数 MB,页面轮询频繁
     events = lines.slice(-n).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return { raw: l.slice(0, 200) }; } });
   }
   const stages = ((m?.stages as { stage: string; status: string; attempts: number }[] | undefined) ?? []).map((s) => ({ stage: s.stage, status: s.status, attempts: s.attempts }));
@@ -762,7 +769,7 @@ function manifestCompletion(m: Record<string, unknown> | null): { ready: boolean
   return { ready, status: !ready && (status === "complete" || status === "incomplete") ? "unvalidated" : status };
 }
 
-export function getReport(ctx: ServiceContext, runId: string): { run_id: string; report: string | null; appendix: string | null; availability: "ready" | "unvalidated" | "missing"; run_status: string | null } {
+export function getReport(ctx: ServiceContext, runId: string): RunReport {
   const { id } = runDirOf(ctx, runId);
   const completion = reportCompletion(ctx, id);
   const p = safePath(ctx, "runs", id, "report.md");
@@ -808,7 +815,7 @@ export const COMPARE_MAX = 8;
  * 换一家 Agent 跑失败了本身就是要看到的事实),按开始时间从新到旧最多摆 `COMPARE_MAX` 次,
  * 这一次总在里面。只读;各项指标见 run_compare.ts,读不到的给 null。
  */
-export function compareRuns(ctx: ServiceContext, runId: string): { run_id: string; runs: RunMetrics[]; omitted: number } {
+export function compareRuns(ctx: ServiceContext, runId: string): RunCompareResult {
   const { id } = runDirOf(ctx, runId);
   const manifestOf = (d: string): Record<string, unknown> | null => {
     try {
@@ -857,7 +864,7 @@ export function compareRuns(ctx: ServiceContext, runId: string): { run_id: strin
 export function evidenceAlerts(
   ctx: ServiceContext,
   req: { symbol: string; market?: string; base?: string; next?: string },
-): { symbol: string; base: string; next: string; diffs: AlertDiff[] } {
+): AlertsResult {
   const symbol = String(req.symbol ?? "").trim();
   if (!symbol) throw new ServiceError("bad_symbol", "要给一个代码");
   try {
@@ -904,14 +911,14 @@ export function runCompanyName(ctx: ServiceContext, runId: string): string | nul
   return null;
 }
 
-export function listRuns(ctx: ServiceContext, limit = 50, before?: string): { run_id: string; status: string | null; symbol: string | null; name: string | null; market: string | null; started_at: string | null; finished_at: string | null; stages_done: number | null; stages_total: number | null; test_scenario: boolean }[] {
+export function listRuns(ctx: ServiceContext, limit = 50, before?: string): RunListItem[] {
   if (before !== undefined) assertRunId(before);
   const root = path.join(path.resolve(ctx.dataRoot), "runs");
   if (!fs.existsSync(root)) return [];
   const n = Math.min(Math.max(Number(limit) || 50, 1), 500);
   return fs.readdirSync(root, { withFileTypes: true })
     .filter(entry => entry.isDirectory() && RUN_ID_RE.test(entry.name) && (!before || entry.name < before))
-    .map(entry => entry.name).sort().reverse().slice(0, n).map((d) => {
+    .map(entry => entry.name).sort().reverse().slice(0, n).map((d) => cachedRunRow(ctx.dataRoot, d, [path.join(root, d, "manifest.json"), ...(currentPlugin().runNameSources ?? []).map((src) => path.join(root, d, "fetch", src.file))], () => {
     let m: Record<string, unknown> | null = null;
     try { const mp = safePath(ctx, "runs", d, "manifest.json"); if (fs.existsSync(mp) && fs.lstatSync(mp).isFile()) m = readJsonIfExists<Record<string, unknown>>(mp); } catch { m = null; }  // manifest 是链接 → 当作不可读
     // 阶段明细读不出来时给 null,**不给 0** —— 0 会被读成"一个阶段都没跑",而真相是"不知道"
@@ -924,7 +931,8 @@ export function listRuns(ctx: ServiceContext, limit = 50, before?: string): { ru
       controlStatus = control ? (control.finished_at ? control.state : decision === "cancel" ? "cancelling" : decision === "finalize" ? "finalizing" : "running") : null;
       controlFinished = control?.finished_at ?? null;
     } catch { controlStatus = "unknown"; }
-    return {
+    // 只缓存清单已写明结束的运行:那之后列表这一行只由清单和取数文件决定,不再看控制记录
+    return { cacheable: !!m?.finished_at, row: {
       run_id: d,
       status: m?.finished_at ? manifestCompletion(m).status : controlStatus ?? manifestCompletion(m).status,
       symbol: (m?.symbol as string) ?? null,
@@ -937,8 +945,8 @@ export function listRuns(ctx: ServiceContext, limit = 50, before?: string): { ru
       stages_done: st ? st.filter((s) => s?.status === "complete").length : null,
       stages_total: st ? st.length : null,
       test_scenario: m?.test_scenario === true,
-    };
-  });
+    } };
+  }));
 }
 
 /**
@@ -1010,6 +1018,7 @@ export function deleteRun(ctx: ServiceContext, runId: string): { run_id: string;
     throw new ServiceError("delete_failed", `删除没能完成(${code}),这次归档可能只删掉了一部分,请检查该运行目录的权限或是否被其他程序占用`);
   }
   auditQuietly(ctx, [{ subject: "run", ref: id, action: "remove", content: null }]);
+  forgetRun(ctx.dataRoot, id);
   return { run_id: id, deleted: true };
 }
 
@@ -1030,53 +1039,7 @@ export function knowledgeRecall(ctx: ServiceContext, symbol: string, market: str
 /** 台账的记录种类(界面据此渲染表单);垂类没声明台账就是空表 */
 /* ---------------- 界面查询(BFF):按名字要一屏数据 ---------------- */
 
-export interface PageBlockResult {
-  id: string; title: string; note?: string;
-  business_date?: string;
-  /** 默认收起(界面的事;数据照常取回) */
-  collapsed?: boolean;
-  /**
-   * 🔴 **跟着信封走,不是"调用没抛异常"就算 ok**。
-   *    取数器可以正常退出却在信封里写 `status:"failed"`(如上游改了签名、参数不被接受),
-   *    此前这里一律记成 ok ⇒ 一个证据 0 条、带 traceback 的块在界面上显示成正常,
-   *    而调用方按 status 做的"缺口保护"永远不会触发 —— **看着在保护,其实一条都匹配不上**。
-   *  missing = 取数调用本身失败(抛异常);failed / partial = 取数器跑了但自报没取全。
-   */
-  status: "ok" | "partial" | "failed" | "missing";
-  /** 取不到时说清是什么问题(界面要显示,不能只留空白) */
-  error?: string;
-  fetched_at?: string; cached?: boolean;
-  /**
-   * 这一块允许用户改的参数键 + 当前生效值。
-   * 🔴 界面**照它渲染选择器**,不自己写死一份可选项 —— 写死的那份迟早与后端对不上,
-   *    而对不上的表现是"选了没反应"或"选项里没有真实存在的那个"。
-   */
-  user_args?: readonly string[];
-  applied_args?: Record<string, unknown>;
-  envelope?: Record<string, unknown>;
-  /**
-   * 主源没取到、这一块的数据来自垂类声明的**备用端点**。界面必须显示 `note`(备源的口径),
-   * 不能当成主源的数。不带端点 id —— 界面不该认识端点名。
-   */
-  via_fallback?: { note: string; primary_status: "failed" | "missing"; primary_error?: string };
-  /** 备用端点也没取到时的原因(此时 status / error 仍是主源的) */
-  fallback_error?: string;
-}
 
-export interface PageResult {
-  query: string; title: string; intent: string;
-  /** 业务日期上下文(这一页在看哪一天、为什么)。不需要解析的页面为 null */
-  context: Record<string, unknown> | null;
-  blocks: PageBlockResult[];
-  /** 整屏最旧的取数时刻。**整页的新鲜度不能好过它最差的那一块** */
-  oldest_fetched_at: string | null;
-  /**
-   * 各块的取数时刻是否跨了不同的天。
-   * 🔴 只在每块标"X 分钟前"不够:一屏并排的几块可能差好几天,而用户会把它们当成同一时刻的快照
-   *    (Codex 架构评审 arch-r1 §F-1)。
-   */
-  mixed_ages: boolean;
-}
 
 /**
  * 取一屏数据。**页面只说自己要哪个查询,不点名物理端点**。
@@ -1277,8 +1240,8 @@ export async function pageQuery(
   };
 }
 
-export function ledgerKinds(_ctx: ServiceContext): Record<string, { label: string; properties: Record<string, unknown>; required: string[] }> {
-  const out: Record<string, { label: string; properties: Record<string, unknown>; required: string[] }> = {};
+export function ledgerKinds(_ctx: ServiceContext): Record<string, LedgerKindDef> {
+  const out: Record<string, LedgerKindDef> = {};
   for (const [k, def] of Object.entries(ledgerKindDefs())) {
     out[k] = { label: def.label, properties: { ...def.properties }, required: [...def.required] };
   }
@@ -1289,7 +1252,7 @@ export function ledgerKinds(_ctx: ServiceContext): Record<string, { label: strin
  * 字段 / 枚举的显示名。**Core 一个都不认识** —— 原样透传给界面。
  * 没声明的字段界面退回原键名,所以这里不做补全、也不报缺。
  */
-export function ledgerLabels(_ctx: ServiceContext): { fields: Record<string, string>; enums: Record<string, string> } {
+export function ledgerLabels(_ctx: ServiceContext): LedgerLabels {
   const l = ledgerLabelDefs();
   return { fields: { ...l.fields }, enums: { ...l.enums } };
 }
@@ -1623,7 +1586,7 @@ export async function debateBackground(ctx: ServiceContext, req: Parameters<type
         const done = new Set(latest.stages.filter(s => s.status === "done").map(s => s.id));
         const refs = [...new Set([
           promptRef("core.debate.preamble"), ...(debateDef.outputLanguage === "zh" ? [promptRef("core.debate.format-zh")] : []),
-          ...debateDef.stages.filter(s => done.has(s.id)).flatMap(s => s.promptRefs ?? []),
+          ...debateDef.stages.filter(s => done.has(s.id)).flatMap(s => debateStagePromptRefs(s)),
         ])];
         let brain = "";
         try { brain = brainLabelOf(ctx, checkLlmShape(req.llm)); } catch { /* 来源解析不了只是少记一项 */ }
@@ -1820,7 +1783,7 @@ export function assertGenericLedgerWrite(ctx: ServiceContext, kind: unknown): vo
   if (def.managedWrites === true) throw new ServiceError("managed_kind", `「${def.label}」只能在它自己的页面里改`);
 }
 
-export function ledgerRemove(ctx: ServiceContext, req: { kind: string; id: string }): { removed: boolean } {
+export function ledgerRemove(ctx: ServiceContext, req: { kind: string; id: string }): LedgerRemoved {
   const k = ledgerGuard(ctx, req.kind);
   let removed: boolean;
   try { removed = removeLedgerRecord(ctx.dataRoot, k, String(req.id ?? "")); } catch (e) { asServiceError(e); }
@@ -1953,13 +1916,7 @@ function sourceFingerprintOf(ctx: ServiceContext, llm?: LlmOverride): string {
   }
 }
 
-export interface ChatServiceResult extends ChatTurnResult {
-  report_sources: { id: string; name: string; page: number | null }[];
-  tool_activity?: ToolReceipt[];
-  pending_research?: ResearchProposal[];
-}
 
-export interface ResearchProposal { id: string; symbol: string; market?: string; company_name?: string; endpoints: "core" | "full" }
 const researchProposals = new Map<string, { proposal: ResearchProposal; dataRoot: string; source: string; expires: number }>();
 
 export function confirmChatResearch(ctx: ServiceContext, req: { id?: unknown; llm?: LlmOverride; executionMode?: unknown }, start = startResearch): StartResult {
@@ -2196,10 +2153,6 @@ export async function chatSend(
 
 // ---------------- 用户资料库 ----------------
 // 原文件与提取文本都在用户数据根；API 只返回展示字段，不回传 sha256 / 磁盘路径。
-export interface ReportSummary {
-  id: string; name: string; size: number; ext: string; ts: number; uploaded_at: string;
-  chars: number; pages: number | null; truncated: boolean; symbols: string[];
-}
 
 const reportSummary = (r: ReportRecord): ReportSummary => ({
   id: r.id, name: r.name, size: r.size, ext: r.ext.replace(/^\./, "").toUpperCase(), ts: r.ts, uploaded_at: r.uploaded_at,
@@ -2216,13 +2169,13 @@ export async function reportUpload(ctx: ServiceContext, req: { name?: unknown; c
   catch (e) { if (e instanceof ReportLibraryError) throw new ServiceError(e.code, e.message); throw e; }
 }
 
-export async function reportDelete(ctx: ServiceContext, req: { id?: unknown }): Promise<{ removed: boolean }> {
+export async function reportDelete(ctx: ServiceContext, req: { id?: unknown }): Promise<ReportRemoved> {
   try { return { removed: await removeReport(ctx.dataRoot, req?.id) }; }
   catch (e) { if (e instanceof ReportLibraryError) throw new ServiceError(e.code, e.message); throw e; }
 }
 
 /** Local authenticated preview of extracted text, never raw HTML or filesystem paths. */
-export function reportPreview(ctx: ServiceContext, id: unknown) {
+export function reportPreview(ctx: ServiceContext, id: unknown): ReportPreview | null {
   try {
     const found = reportText(ctx.dataRoot, id);
     return found ? { report: reportSummary(found.record), text: found.text.slice(0, 100_000),

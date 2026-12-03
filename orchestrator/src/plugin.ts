@@ -350,8 +350,13 @@ export interface Plugin {
     readonly uiArgs?: Readonly<Record<string, string | number | boolean>>;
     readonly archive?: {kind:string;category:string;sections:readonly string[];sourcePage?:string};
   }>>;
+  /**
+   * 垂类自带的本机 API 接口:每个挂载点占一个一级路径(`/<prefix>/...`),路由表按「方法 + 路径段」声明
+   * (写法见 src/http/segment_table.ts)。本机 API 在只读页面之后、各组内置路由之前处理它们;
+   * 表里没有一条接时继续交给内置路由。路由表用 `load` 懒加载,第一次请求时才读入。
+   */
+  readonly apiMounts?: readonly ApiMount[];
   /** 可选的界面工具请求包装；未指定策略时不调用，工具执行和取消仍由 run 管理。 */
-  readonly apiRoute?: (ctx: import("./service.ts").ServiceContext, method: string, parts: string[], body: (maxBytes?: number) => Promise<Record<string, unknown>>) => Promise<unknown> | undefined;
   readonly wrapToolRequest?: (args: { dataRoot: string; repoRoot: string; python: string; name: string; input: unknown; policy: "prefer" | "fresh"; signal?: AbortSignal; run: () => Promise<unknown> }) => Promise<unknown>;
   /**
    * **界面查询契约**(BFF):页面按**名字**要一屏数据,而不是自己去点名物理端点。
@@ -808,10 +813,17 @@ export const PLUGIN_SCHEMA = {
         stages: {
           type: "array", minItems: 2,
           items: {
-            type: "object", additionalProperties: false, required: ["id", "label", "sees", "prompt"],
+            type: "object", additionalProperties: false, required: ["id", "label", "sees"],
             properties: {
               id: { type: "string", pattern: "^[a-z][a-z0-9_]{0,31}$" },
               label: NONBLANK, sees: strArray({ uniqueItems: true }), prompt: NONBLANK,
+              promptTemplate: {
+                type: "object", additionalProperties: false, required: ["id"],
+                properties: {
+                  id: NONBLANK,
+                  vars: { type: "object", additionalProperties: { oneOf: [{ type: "string" }, { type: "object", additionalProperties: false, required: ["prompt"], properties: { prompt: NONBLANK } }] } },
+                },
+              },
               promptRefs: strArray({ uniqueItems: true }),
             },
           },
@@ -934,9 +946,38 @@ const UNSAFE_KEYS = ["__proto__", "constructor", "prototype"];
  *    以前整份清单都是手抄的:加一个可选槽位要同时改 schema 与这里,漏了就是
  *    「schema 里明明声明了,注册却说这是契约之外的字段」。加 tools 时真踩过。
  */
+/** 插件挂到本机 API 上的一组接口(见 Plugin.apiMounts) */
+export interface ApiMount {
+  /** 一级路径段,如 `notes` 对应 `/notes`、`/notes/...` */
+  readonly prefix: string;
+  /** 路由表(路径相对 prefix);懒加载,第一次命中这个前缀时才调用(加载失败下次再试) */
+  readonly load: () => Promise<readonly import("./http/segment_table.ts").SegmentRoute<import("./service.ts").ServiceContext>[]>;
+  /**
+   * 个别接口的请求体上限(默认 256 KB,处理函数可以再调小):原始方法与原始路径完全相同
+   * (`/<prefix>/<path>`,不做斜杠合并)时生效。
+   */
+  readonly bodyLimits?: readonly { readonly method: string; readonly path: string; readonly maxBytes: number }[];
+}
+
+function checkApiMounts(mounts: unknown): void {
+  if (!Array.isArray(mounts)) throw new Error("Plugin.apiMounts 必须是数组");
+  const seen = new Set<string>();
+  for (const m of mounts as ApiMount[]) {
+    if (!m || typeof m.prefix !== "string" || !/^[a-z][a-z0-9-]*$/.test(m.prefix)) throw new Error("Plugin.apiMounts 的 prefix 必须是小写字母开头的一段路径");
+    if (seen.has(m.prefix)) throw new Error(`Plugin.apiMounts 的 prefix「${m.prefix}」重复`);
+    seen.add(m.prefix);
+    if (typeof m.load !== "function") throw new Error(`Plugin.apiMounts「${m.prefix}」的 load 必须是函数`);
+    for (const b of m.bodyLimits ?? []) {
+      if (!b || typeof b.method !== "string" || typeof b.path !== "string" || !Number.isInteger(b.maxBytes) || b.maxBytes <= 0) {
+        throw new Error(`Plugin.apiMounts「${m.prefix}」的 bodyLimits 写法不对`);
+      }
+    }
+  }
+}
+
 const NON_SCHEMA_SLOTS = [
   "quoteDecision", "baselinePeriod", "marketRegion", "buildStagePrompt", "buildRewritePrompt",
-  "apiRoute",
+  "apiMounts",
   "wrapToolRequest",
   "lexicon", "afterFetch", "beforeFetch", "transformFetch", "afterRun", "doctorChecks", "seriesFor",
   "gate", "pageContext", "reportRecall", "mcpGuide", "runNameSources", "savedCredentials",
@@ -1200,6 +1241,9 @@ function checkRelations(d: Decl): void {
       const seenIds: string[] = [];
       for (const st of dbg.stages) {
         if (seenIds.includes(st.id)) throw new Error(`Plugin.debate.stages 里的 id 重复:${st.id}`);
+        // 角色指令:文字和提示词目录二选一(都没有 = 角色空白,都有 = 不知道该用哪份)
+        const sx = st as { prompt?: unknown; promptTemplate?: unknown };
+        if ((sx.prompt === undefined) === (sx.promptTemplate === undefined)) throw new Error(`Plugin.debate.stages.${st.id} 的 prompt 与 promptTemplate 必须二选一`);
         for (const ref of st.sees) {
           if (!seenIds.includes(ref)) {
             throw new Error(`Plugin.debate.stages.${st.id}.sees 指向 ${ref},但它不在自己前面(那时还没跑,永远读不到)`);
@@ -1362,7 +1406,7 @@ function register(plugin: Plugin): void {
   if (beforeFetch !== undefined && typeof beforeFetch !== "function") throw new Error("Plugin.beforeFetch 必须是函数或不提供");
   const buildRewritePrompt = plugin.buildRewritePrompt;
   const buildStagePrompt = plugin.buildStagePrompt;
-  const apiRoute = plugin.apiRoute;
+  const apiMounts = plugin.apiMounts;
   const wrapToolRequest = plugin.wrapToolRequest;
   // 可选函数插槽:同样**只读一次**,且不进 ajv 投影(那里 additionalProperties:false,函数过不去)
   const afterFetch = plugin.afterFetch;
@@ -1526,7 +1570,7 @@ function register(plugin: Plugin): void {
   for (const [k, fn] of [["quoteDecision", quoteDecision], ["baselinePeriod", baselinePeriod], ["marketRegion", marketRegion], ["buildStagePrompt", buildStagePrompt], ["buildRewritePrompt", buildRewritePrompt]] as const) {
     if (typeof fn !== "function") throw new Error(`Plugin.${k} 必须是函数`);
   }
-  if (apiRoute !== undefined && typeof apiRoute !== "function") throw new Error("Plugin.apiRoute 必须是函数");
+  if (apiMounts !== undefined) checkApiMounts(apiMounts);
   if (wrapToolRequest !== undefined && typeof wrapToolRequest !== "function") throw new Error("Plugin.wrapToolRequest 必须是函数");
   // ⓪ 原对象的键集:ajv 只看得到投影后的 `decl`,多余字段得在这里比
   // 🔴 允许的键**从 schema 派生**,不手写第二份。
@@ -1617,7 +1661,7 @@ function register(plugin: Plugin): void {
     ...((d as { debate?: unknown }).debate === undefined ? {} : { debate: (d as { debate?: Plugin["debate"] }).debate }),
     ...(d.pageQueries === undefined ? {} : { pageQueries: d.pageQueries }),
     ...(d.tools === undefined ? {} : { tools: d.tools }),
-    ...(apiRoute === undefined ? {} : { apiRoute }),
+    ...(apiMounts === undefined ? {} : { apiMounts: Object.freeze(apiMounts.map((m) => Object.freeze({ ...m, ...(m.bodyLimits && { bodyLimits: Object.freeze(m.bodyLimits.map((b) => Object.freeze({ ...b }))) }) }))) }),
     ...(wrapToolRequest === undefined ? {} : { wrapToolRequest }),
     // pageContext 含函数,没进 ajv 的 decl —— 从原插件对象直接带过来(同 quoteDecision 那批)
     ...(plugin.pageContext === undefined ? {} : { pageContext: plugin.pageContext }),

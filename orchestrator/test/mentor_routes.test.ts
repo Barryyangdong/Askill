@@ -7,7 +7,7 @@ import { mentorRoute } from "../src/finance/mentors.ts";
 import { buildMentorInsight } from "../src/finance/mentor_insight.ts";
 import { emptyFrame } from "../src/finance/mentor_insight_market.ts";
 import { retrieveMentorEvidence } from "../src/finance/mentor_retrieval.ts";
-import type {MentorPack} from "../src/finance/mentors.ts";
+import type {MentorPack, MentorStudyProfile} from "../src/finance/mentors.ts";
 import {materialActionCheck} from "../src/finance/mentor_material_validation.ts";
 import {mentorToday} from "../src/finance/mentor_market.ts";
 import {mentorShortline} from "../src/finance/mentor_shortline.ts";
@@ -30,7 +30,7 @@ test("公开帖案例可以独立作答，未知持仓保留为空，揭晓按�
   const file=path.join(dir,"forum.json");fs.writeFileSync(file,JSON.stringify(pack));
   const ctx={repoRoot:root,dataRoot:path.join(root,"local"),python:"python",node:process.execPath};
   const call=(method:string,parts:string[],fields:Record<string,unknown>={})=>mentorRoute(ctx,method,parts,async()=>fields);
-  const profile=await call("GET",["forum"]);
+  const profile=await call("GET",["forum"]) as MentorStudyProfile;
   assert.ok("cases" in profile && Array.isArray(profile.cases));
   assert.equal(profile.cases[0].evidenceType,"author_post");
   assert.equal(profile.cases[0].context?.date,item.context.date);

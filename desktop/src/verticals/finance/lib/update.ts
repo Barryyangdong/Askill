@@ -2,19 +2,9 @@
  * 新版提示(后端 GET/POST /update)。后端每天去 GitHub 查一次最新正式发布(没查成隔一小时再试);
  * 这里只负责把「有新版」说成人话:免安装包和源码安装的升级做法不一样。
  */
-export interface UpdateInfo {
-  current: string;
-  install: "portable" | "source";
-  enabled: boolean;
-  env_disabled: boolean;
-  skip_version: string | null;
-  checked_at: string | null;
-  latest: { version: string; url: string; published_at: string | null } | null;
-  error: string | null;
-  update_available: boolean;
-}
-
-export type UpdateActionName = "disable" | "enable" | "skip" | "check";
+// 形状与后端共用一份契约(orchestrator/src/contract/update.ts),这里只 import type,不把 zod 打进页面
+import type { UpdateActionName, UpdateApplyJob, UpdateInfo } from "../../../../../orchestrator/src/contract/update.ts";
+export type { UpdateActionName, UpdateApplyJob, UpdateInfo };
 
 /** 顶部提示条和设置页各拿一份状态:任一边改了开关就广播新状态,另一边跟着变,不用刷新页面 */
 export const UPDATE_CHANGED = "vr:update-changed";
@@ -46,16 +36,6 @@ export function updateStatusText(u: UpdateInfo): string {
   return "已是最新版本。";
 }
 
-/** 一键更新的进度(后端 POST /update {action:"apply" | "apply_status"}) */
-export interface UpdateApplyJob {
-  state: "idle" | "running" | "done" | "failed";
-  step?: string;
-  from?: string;
-  to?: string;
-  restart?: "auto" | "manual";
-  code?: string;
-  detail?: string;
-}
 
 const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
   if (signal?.aborted) return reject(signal.reason);

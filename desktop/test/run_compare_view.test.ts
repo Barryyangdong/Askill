@@ -28,14 +28,15 @@ const bare = (): RunMetrics => run({
 });
 const cell = (label: string, r: RunMetrics) => ROWS.find((x) => x.label === label)!.value(r);
 
-test("研究对比:前端的 RunMetrics 与后端逐字段一致(只比字段,不比注释)", () => {
-  const block = (p: string) => {
-    const src = fs.readFileSync(fileURLToPath(new URL(p, import.meta.url)), "utf8");
-    const m = src.match(/export interface RunMetrics \{[\s\S]*?\n\}/);
-    assert.ok(m, p);
-    return m[0].replace(/\/\*\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "").replace(/\s+/g, "");
-  };
-  assert.equal(block("../src/verticals/finance/lib/runCompareView.ts"), block("../../orchestrator/src/run_compare.ts"));
+test("研究对比:前后端的 RunMetrics 是共享契约里的同一份定义,两边都不再手抄", () => {
+  const read = (p: string) => fs.readFileSync(fileURLToPath(new URL(p, import.meta.url)), "utf8");
+  const contract = read("../../orchestrator/src/contract/research.ts");
+  assert.match(contract, /export interface RunMetrics \{/);
+  for (const p of ["../src/verticals/finance/lib/runCompareView.ts", "../../orchestrator/src/run_compare.ts"]) {
+    const src = read(p);
+    assert.doesNotMatch(src, /export interface RunMetrics\b/, p);
+    assert.match(src, /import type \{[^}]*\bRunMetrics\b[^}]*\} from "[./]+(?:[^"]*\/)?contract\/research\.ts"/, p);
+  }
 });
 
 test("研究对比:Agent 名用设置页的叫法,订阅档如实说模型没回报;用时、比值、没数据都有固定写法", () => {

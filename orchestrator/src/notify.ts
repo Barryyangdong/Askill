@@ -22,6 +22,7 @@ import path from "node:path";
 
 import { UI_PORT } from "./brand.ts";
 import { NOFOLLOW_FLAG, restrictPrivateFileAsync, writeJson } from "./fsutil.ts";
+import { ownershipHeld, tryAcquireOwnershipIn, withOwnershipLock } from "./process_ownership.ts";
 import { ServiceError, type ServiceContext } from "./service.ts";
 
 // ---------------------------------------------------------------- 契约
@@ -291,8 +292,16 @@ function serial<T>(fn: () => T | Promise<T>): Promise<T> {
   return p;
 }
 
+/**
+ * 跨进程的读改写:双进程形态下定时任务(写 state / 收件箱)和本机 API(标已读、清空)在两个进程里,
+ * 进程内排队管不到对方 —— 同步的读改写整段再持一把内核锁(process_ownership.ts:持有者进程退出即释放)。
+ */
+function serialLocked<T>(dataRoot: string, fn: () => T): Promise<T> {
+  return serial(() => withOwnershipLock(notifyPath(dataRoot, "io.owner"), fn));
+}
+
 function mutateState(dataRoot: string, fn: (s: State) => void): Promise<State> {
-  return serial(() => {
+  return serialLocked(dataRoot, () => {
     const s = loadState(dataRoot);
     fn(s);
     writeJson(fileOf(dataRoot, "state"), s);
@@ -302,7 +311,7 @@ function mutateState(dataRoot: string, fn: (s: State) => void): Promise<State> {
 
 function addInbox(dataRoot: string, items: InboxItem[]): Promise<void> {
   if (!items.length) return Promise.resolve();
-  return serial(() => {
+  return serialLocked(dataRoot, () => {
     const all = [...items, ...loadInbox(dataRoot)].slice(0, INBOX_MAX);
     writeJson(fileOf(dataRoot, "inbox"), { version: 1, items: all });
   });
@@ -310,7 +319,7 @@ function addInbox(dataRoot: string, items: InboxItem[]): Promise<void> {
 
 /** Local-only notices; this does not transmit to configured external channels. */
 export async function localNotice(dataRoot:string, item:Omit<InboxItem,"read"|"kind"|"at">) {
-  await serial(() => {
+  await serialLocked(dataRoot, () => {
     const all=loadInbox(dataRoot);
     if(all.some(x=>x.id===item.id)) return;
     writeJson(fileOf(dataRoot,"inbox"),{version:1,items:[{...item,read:false,kind:"message",at:new Date().toISOString()},...all].slice(0,INBOX_MAX)});
@@ -602,9 +611,17 @@ async function deliver(ctx: ServiceContext, job: ScheduledJobDef, messages: Noti
   return [...new Set(notes.filter(Boolean))].join(";");
 }
 
+/** 某个任务「正在运行」的跨进程标记:持有者进程活着才算(被强杀时内核自动释放,不会一直显示运行中) */
+const jobOwnerFile = (dataRoot: string, id: string) => notifyPath(dataRoot, `running-${id.replace(/[^\w-]/g, "_")}.owner`);
+/** 调度器在跑的跨进程标记(双进程形态下页面所在的 API 进程据此显示「定时任务在运行」) */
+const schedulerOwnerFile = (dataRoot: string) => notifyPath(dataRoot, "scheduler.owner");
+
 async function runJob(ctx: ServiceContext, def: ScheduleDef, job: ScheduledJobDef, now: Date, manual: boolean, deps: Deps): Promise<JobState> {
   const key = `${ctx.dataRoot}\0${job.id}`;
   if (running.has(key)) throw new ServiceError("notify_busy", `「${job.label}」正在运行,等它跑完再试`);
+  // 另一个进程(定时任务所在的后台进程 / 页面手动运行所在的 API 进程)正在跑同一个任务
+  const release = tryAcquireOwnershipIn(jobOwnerFile(ctx.dataRoot, job.id));
+  if (!release) throw new ServiceError("notify_busy", `「${job.label}」正在运行,等它跑完再试`);
   running.add(key);
   const { day, hm } = localClock(now, def.timeZone);
   try {
@@ -640,6 +657,7 @@ async function runJob(ctx: ServiceContext, def: ScheduleDef, job: ScheduledJobDe
     }
   } finally {
     running.delete(key);
+    release();
   }
 }
 
@@ -783,21 +801,37 @@ export async function tick(ctx: ServiceContext, opts: { now?: Date; clock?: () =
 
 let schedulerTimer: NodeJS.Timeout | null = null;
 
-/** 后台每分钟一拍。只在 API 入口(main)启动;`VRA_SCHEDULER=off` 关闭 */
-export function startScheduler(ctx: ServiceContext, opts: { intervalMs?: number; log?: (line: string) => void } = {}): () => void {
+/** 后台每分钟一拍。由后台所在的进程启动(单进程形态 = API 入口 main;双进程形态 = worker.ts);`VRA_SCHEDULER=off` 关闭 */
+export function startScheduler(ctx: ServiceContext, opts: { intervalMs?: number; firstDelayMs?: number; def?: ScheduleDef | null; log?: (line: string) => void } = {}): () => void {
   if (schedulerTimer) return () => undefined;
   const log = opts.log ?? ((line: string) => console.error(line));
   const beat = () => {
-    tick(ctx).then((r) => {
+    tick(ctx, opts.def === undefined ? {} : { def: opts.def }).then((r) => {
       if (r.ran.length) log(`[notify] ${r.day} ${r.hm} ${r.ran.map((x) => `${x.id}=${x.status}`).join(" ")}`);
       if (r.beat) log(`[notify] ${r.day} ${r.hm} ${scrubSecrets(r.beat)}`);
     }).catch((e) => log(`[notify] 调度出错:${scrubSecrets(e instanceof Error ? e.message : String(e))}`));
   };
-  const first = setTimeout(beat, 5_000);
+  // 跨进程标记「调度器在跑」:进程活着就一直持有,退出(含被强杀)时内核释放。拿不到 = 别的进程也开着调度,
+  // 照常起定时器(每一拍的 tick.lock 保证同一时刻只有一个在调度)
+  let releaseOwner: (() => void) | null = null;
+  try { releaseOwner = tryAcquireOwnershipIn(schedulerOwnerFile(ctx.dataRoot)); }
+  catch (e) { log(`[notify] 调度标记没建成:${scrubSecrets(e instanceof Error ? e.message : String(e))}`); }
+  const first = setTimeout(beat, opts.firstDelayMs ?? 5_000);
   schedulerTimer = setInterval(beat, opts.intervalMs ?? 60_000);
   first.unref();
   schedulerTimer.unref();
-  return () => { clearTimeout(first); if (schedulerTimer) clearInterval(schedulerTimer); schedulerTimer = null; };
+  return () => { clearTimeout(first); if (schedulerTimer) clearInterval(schedulerTimer); schedulerTimer = null; releaseOwner?.(); releaseOwner = null; };
+}
+
+/** 调度器是否在跑:本进程起了,或另一个进程(双进程形态下的后台进程)正持有调度标记 */
+export function schedulerActive(dataRoot: string): boolean {
+  if (schedulerTimer !== null) return true;
+  try { return ownershipHeld(schedulerOwnerFile(dataRoot)); } catch { return false; }
+}
+
+function jobBusy(dataRoot: string, id: string): boolean {
+  if (running.has(`${dataRoot}\0${id}`)) return true;
+  try { return ownershipHeld(jobOwnerFile(dataRoot, id)); } catch { return false; }
 }
 
 // ---------------------------------------------------------------- 接口
@@ -809,7 +843,7 @@ export function notifyOverview(ctx: ServiceContext, opts: { def?: ScheduleDef | 
   const inbox = loadInbox(ctx.dataRoot);
   return {
     scheduler: {
-      running: schedulerTimer !== null,
+      running: schedulerActive(ctx.dataRoot),
       registered: def !== null,
       time_zone: def?.timeZone ?? null,
       gate_note: def?.gateNote ?? "",
@@ -818,7 +852,7 @@ export function notifyOverview(ctx: ServiceContext, opts: { def?: ScheduleDef | 
     },
     jobs: (def?.jobs ?? []).map((j) => {
       const st = state.jobs[j.id] ?? {};
-      const busy = running.has(`${ctx.dataRoot}\0${j.id}`);
+      const busy = jobBusy(ctx.dataRoot, j.id);
       // 记着「运行中」、这个进程里却没在跑:上次跑到一半程序被关掉或重启了,别一直显示运行中
       const cut = st.status === "running" && !busy;
       return {
@@ -943,7 +977,7 @@ export async function notifyAction(ctx: ServiceContext, action: string, body: un
     case "inbox/read": {
       onlyKeys(b, ["ids", "all"]);
       const ids = b.all === true ? null : Array.isArray(b.ids) && b.ids.every((x) => typeof x === "string") ? new Set(b.ids as string[]) : bad("要么 all:true,要么给 ids");
-      await serial(() => {
+      await serialLocked(ctx.dataRoot, () => {
         const items = loadInbox(ctx.dataRoot).map((x) => (ids === null || ids.has(x.id) ? { ...x, read: true } : x));
         writeJson(fileOf(ctx.dataRoot, "inbox"), { version: 1, items });
       });
@@ -951,7 +985,7 @@ export async function notifyAction(ctx: ServiceContext, action: string, body: un
     }
     case "inbox/clear": {
       onlyKeys(b, []);
-      await serial(() => writeJson(fileOf(ctx.dataRoot, "inbox"), { version: 1, items: [] }));
+      await serialLocked(ctx.dataRoot, () => writeJson(fileOf(ctx.dataRoot, "inbox"), { version: 1, items: [] }));
       return notifyOverview(ctx, { def });
     }
     default:

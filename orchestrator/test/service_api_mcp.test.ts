@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readLedgerDoc, writeLedgerDoc } from "./helpers/ledger_store.ts";
+import { LedgerError, listRecords } from "../src/ledger.ts";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -266,34 +268,59 @@ test("测试 PID 信号不得把空文件或零当作进程号", () => {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test("断开 /debate 取数请求会结束子进程，不继续取下一源或创建空辩论", async () => {
-  const ctx = fakeCtx();
-  const pidFile = path.join(ctx.repoRoot, "fetch.pid");
-  const script = path.join(ctx.repoRoot, ".agents", "skills", "data-access", "scripts", "fetch_endpoint.py");
-  // Publish atomically: existsSync may otherwise observe an empty file before write finishes.
-  fs.writeFileSync(script, `import os,time\np=${JSON.stringify(pidFile)}\nwith open(p+'.tmp','w') as f:\n f.write(str(os.getpid()))\nos.replace(p+'.tmp',p)\ntime.sleep(30)\n`);
-  const server = createApiServer(ctx, { token: TOKEN });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const request = http.request({ host: "127.0.0.1", port: (server.address() as { port: number }).port,
-    path: "/debate", method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" } });
-  request.on("error", () => { /* 断开请求是本测试的输入 */ });
-  let pid: number | undefined;
-  try {
-    request.end(JSON.stringify({ symbol: "300308", session: "http-dossier-cancel", llm: SYNTH_LLM }));
-    await waitUntil(() => fs.existsSync(pidFile));
-    pid = readTestPid(pidFile);
-    request.destroy();
-    await waitUntil(() => { try { process.kill(pid!, 0); return false; } catch { return true; } });
-    assert.equal(getDebate("http-dossier-cancel"), null);
-    assert.equal(fs.readdirSync(path.join(ctx.dataRoot, "mcp")).length, 1, "取消后不能再开下一源取数");
-  } finally {
-    request.destroy();
-    if (pid) { try { process.kill(pid, "SIGKILL"); } catch { /* 已退出 */ } }
-    server.closeAllConnections();
-    await new Promise<void>(resolve => server.close(() => resolve()));
-    await removeTestTemp(ctx.repoRoot);
-  }
-});
+// 取数默认走常驻进程池(pyworker.ts,`--serve` 协议:先握手,收到请求才开始取数);池关掉或起不来时退回一次一进程。
+// 两条路径的保证相同:正在处理这次请求的那个 Python 进程,在 HTTP 请求断开后被结束。
+// (这条测试早于进程池:当初的假脚本不会握手,池里的进程一直卡在启动阶段、请求只在排队,
+//  断开时没有"正在处理它的进程"可杀,于是等满 20 秒启动超时才退出 —— 测的已经不是取消链路了。)
+for (const mode of ["pool", "process"] as const) {
+  test(`断开 /debate 取数请求会结束子进程，不继续取下一源或创建空辩论(${mode === "pool" ? "常驻进程池" : "一次一进程"})`, async () => {
+    const ctx = fakeCtx();
+    const pidFile = path.join(ctx.repoRoot, "fetch.pid");
+    const modeFile = path.join(ctx.repoRoot, "fetch.mode");
+    const script = path.join(ctx.repoRoot, ".agents", "skills", "data-access", "scripts", "fetch_endpoint.py");
+    // 处理请求的进程在开始"取数"时发布自己的 pid(原子替换,existsSync 不会读到半个文件),然后一直卡住
+    fs.writeFileSync(script, `import os,sys,time,json
+p=${JSON.stringify(pidFile)}
+def busy(mode):
+    open(${JSON.stringify(modeFile)},'w').write(mode)
+    with open(p+'.tmp','w') as f:
+        f.write(str(os.getpid()))
+    os.replace(p+'.tmp',p)
+    time.sleep(30)
+if '--serve' in sys.argv:
+    print(json.dumps({"ready": True, "protocol": 1, "pid": os.getpid()}), flush=True)
+    if sys.stdin.readline():
+        busy('serve')
+else:
+    busy('argv')
+`);
+    const before = process.env.VRA_PYWORKER;
+    if (mode === "process") process.env.VRA_PYWORKER = "off";
+    const server = createApiServer(ctx, { token: TOKEN });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const request = http.request({ host: "127.0.0.1", port: (server.address() as { port: number }).port,
+      path: "/debate", method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" } });
+    request.on("error", () => { /* 断开请求是本测试的输入 */ });
+    let pid: number | undefined;
+    try {
+      request.end(JSON.stringify({ symbol: "300308", session: "http-dossier-cancel", llm: SYNTH_LLM }));
+      await waitUntil(() => fs.existsSync(pidFile));
+      pid = readTestPid(pidFile);
+      assert.equal(fs.readFileSync(modeFile, "utf8"), mode === "pool" ? "serve" : "argv", "取数没走预期的那条路径");
+      request.destroy();
+      await waitUntil(() => { try { process.kill(pid!, 0); return false; } catch { return true; } });
+      assert.equal(getDebate("http-dossier-cancel"), null);
+      assert.equal(fs.readdirSync(path.join(ctx.dataRoot, "mcp")).length, 1, "取消后不能再开下一源取数");
+    } finally {
+      if (before === undefined) delete process.env.VRA_PYWORKER; else process.env.VRA_PYWORKER = before;
+      request.destroy();
+      if (pid) { try { process.kill(pid, "SIGKILL"); } catch { /* 已退出 */ } }
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      await removeTestTemp(ctx.repoRoot);
+    }
+  });
+}
 
 test("断开 /debate/advance：后台默认与界面 API 来源都把取消传到模型请求，整场可观察为中止", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "vra-debate-http-"));
@@ -942,7 +969,7 @@ test("MCP 错误指引:临时故障可重试,配置问题要用户处理,其余�
   assert.match(errorGuide("internal").next, /stderr/);
 });
 
-test("README 的「在 Claude Code / Codex / Cursor 里调用」:命令指向真实入口,服务名用产品短名,工具数与只读数跟 mcp.ts 注册的一致", () => {
+test("docs/mcp(_en).md(原 README「在 Claude Code / Codex / Cursor 里调用」):命令指向真实入口,服务名用产品短名,工具数与只读数跟 mcp.ts 注册的一致", () => {
   const src = fs.readFileSync(path.join(REPO, "orchestrator", "src", "mcp.ts"), "utf8");
   // 按注册调用切段:每段一个工具,只读看它的 annotations(READ_LOCAL 或显式 readOnlyHint: true)
   const regs = src.split("server.registerTool(").slice(1);
@@ -951,8 +978,8 @@ test("README 的「在 Claude Code / Codex / Cursor 里调用」:命令指向真
   const entry = "orchestrator/src/mcp.ts";
   assert.ok(fs.existsSync(path.join(REPO, entry)), "README 里的入口文件要存在");
   const docs = [
-    { file: "README.md", intro: `${PRODUCT_NAME} 提供 MCP 接口`, count: `共 ${regs.length} 个工具：${readOnly} 个只读`, pageChoice: /页面「接入 AI」里的选择不算/ },
-    { file: "README_en.md", intro: `${PRODUCT_SLUG} provides an MCP interface`, count: `There are ${regs.length} tools: ${readOnly} read-only`, pageChoice: /"Connect AI" page does not count/ },
+    { file: "docs/mcp.md", intro: `${PRODUCT_NAME} 提供 MCP 接口`, count: `共 ${regs.length} 个工具：${readOnly} 个只读`, pageChoice: /页面「接入 AI」里的选择不算/ },
+    { file: "docs/mcp_en.md", intro: `${PRODUCT_SLUG} provides an MCP interface`, count: `There are ${regs.length} tools: ${readOnly} read-only`, pageChoice: /"Connect AI" page does not count/ },
   ];
   for (const d of docs) {
     const md = fs.readFileSync(path.join(REPO, d.file), "utf8");
@@ -976,17 +1003,19 @@ test("台账全量读取也要过 safePath —— 防线只在次要入口生效
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), "vra-outside-"));
   const ctx = { repoRoot: root, dataRoot: root, python: PY, node: process.execPath } as ServiceContext;
 
-  // 先正常写一条,确保目录与文件存在
+  // 先正常写一条(台账在数据库里);旧版文件的位置上被塞了指向区外的链接
   ledgerUpsert(ctx, { kind: "position", record: { symbol: "300308", shares: 1, cost: 1 } });
   const f = path.join(root, "ledger", "position.json");
   fs.writeFileSync(path.join(outside, "evil.json"), JSON.stringify({ schema_version: 1, kind: "position", records: [] }));
-  fs.rmSync(f);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
   fs.symlinkSync(path.join(outside, "evil.json"), f); // 数据区里被塞了指向区外的链接
 
   // 单查会被挡 —— 这条原本就过
   assert.throws(() => ledgerList(ctx, "position"), (e: unknown) => e instanceof ServiceError && e.code === "path_symlink");
   // 🔴 全查是界面的**主入口**,原实现直接调 listAll,绕过了这道防线
   assert.throws(() => ledgerList(ctx), (e: unknown) => e instanceof ServiceError && e.code === "path_symlink");
+  // 台账层自己也不跟着链接去导入区外的文件(不靠调用方先查)
+  assert.throws(() => listRecords(root, "position"), (e: unknown) => e instanceof LedgerError && e.code === "unsafe_path");
 });
 
 /** 真仓库根(读得到注册表)+ 临时数据根(快照不污染本机) */
@@ -1010,10 +1039,9 @@ test("🔴 /ledger 的 records 与 issues 必须来自同一次读盘(分两次�
   assert.deepEqual({ ...snap.issues }, {});
 
   // 手改成不合契约的一条:同一次快照里,它既在 records 里、也在 issues 里 —— 两半对得上
-  const file = path.join(ctx.dataRoot, "ledger", "thesis.json");
-  const d = JSON.parse(fs.readFileSync(file, "utf8")) as { records: Record<string, unknown>[] };
+  const d = readLedgerDoc(ctx.dataRoot, "thesis");
   d.records[0]!.title = 123; // title 应是字符串
-  fs.writeFileSync(file, JSON.stringify(d));
+  writeLedgerDoc(ctx.dataRoot, "thesis", d);
   const bad = ledgerSnapshot(ctx);
   assert.equal(bad.records.thesis?.length, 1, "坏记录仍然返回(不删不改)");
   assert.equal(bad.issues.thesis?.length, 1, "同一份响应里必须同时报出问题");

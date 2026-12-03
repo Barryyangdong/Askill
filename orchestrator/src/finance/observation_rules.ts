@@ -4,6 +4,7 @@ import { fetchEndpoint, ledgerList, ledgerReplace, ledgerUpsert, ServiceError, t
 import { localNotice } from "../notify.ts";
 import { wquotesOf, type WQuote } from "./shortline/watch.ts";
 import { registerView } from "../views.ts";
+import { tryAcquireOwnershipIn } from "../process_ownership.ts";
 
 export interface ObservationRule {metric:"price"|"pct"|"amount_yuan";operator:"gte"|"lte";value:number}
 export function evaluateRule(rule:ObservationRule,quote:WQuote|undefined,now:Date,createdAt:string) {
@@ -16,14 +17,13 @@ export function evaluateRule(rule:ObservationRule,quote:WQuote|undefined,now:Dat
   if(value===null||!Number.isFinite(value))return {status:"unknown",reason:"指标缺失"};
   return {status:(rule.operator==="gte"?value>=rule.value:value<=rule.value)?"triggered":"waiting",reason:"",value,quote_time:t};
 }
-const active=new Set<string>();
 interface PendingNotice {id:string;symbol:string;statement:string;reason:string}
 function readJsonFile<T>(file:string,fallback:T):T {
   try { return JSON.parse(fs.readFileSync(file,"utf8")) as T; }
   catch(error) { if((error as NodeJS.ErrnoException).code==="ENOENT")return fallback; throw error; }
 }
 function writeJsonFile(file:string,value:unknown) {
-  fs.writeFileSync(file+".tmp",JSON.stringify(value),{mode:0o600});fs.renameSync(file+".tmp",file);
+  const tmp=`${file}.${process.pid}.tmp`;fs.writeFileSync(tmp,JSON.stringify(value),{mode:0o600});fs.renameSync(tmp,file);
 }
 async function deliverPending(ctx:ServiceContext,file:string,pending:PendingNotice[]) {
   const records=ledgerList(ctx,"criterion").criterion??[];
@@ -36,9 +36,14 @@ async function deliverPending(ctx:ServiceContext,file:string,pending:PendingNoti
     pending.splice(pending.indexOf(item),1);writeJsonFile(file,pending);
   }
 }
+/**
+ * 同一数据目录同时只评估一轮:observation-notices.json / observation-checks.json 在整轮(跨多次取数 await)
+ * 里按内存副本读改写,两个进程(或同进程两次调用)交错就会互相覆盖。用内核锁 observation-eval.owner 标记,
+ * 持有者进程退出(含被强杀)立即释放;拿不到 = 别处正在评估,这一轮跳过。
+ */
 export async function evaluateObservations(ctx:ServiceContext,signal:AbortSignal) {
-  if(active.has(ctx.dataRoot))return;
-  active.add(ctx.dataRoot);
+  const release=tryAcquireOwnershipIn(path.join(ctx.dataRoot,"observation-eval.owner"));
+  if(!release)return;
   try {
     const noticeFile=path.join(ctx.dataRoot,"observation-notices.json");
     const pending=readJsonFile<PendingNotice[]>(noticeFile,[]);
@@ -72,8 +77,8 @@ export async function evaluateObservations(ctx:ServiceContext,signal:AbortSignal
       }
       await deliverPending(ctx,noticeFile,pending);
     }
-    fs.writeFileSync(file+".tmp",JSON.stringify(checks),{mode:0o600});fs.renameSync(file+".tmp",file);
-  } finally {active.delete(ctx.dataRoot);}
+    writeJsonFile(file,checks);
+  } finally {release();}
 }
 registerView({
   id: "observation_checks", label: "条件核验",

@@ -80,32 +80,32 @@ const rules = (summary: boolean) => renderPrompt("finance.review.rules", {
   length_rule: renderPrompt(summary ? "finance.review.length-summary" : "finance.review.length-section"),
 });
 
-interface SectionDef { id: ReviewSectionId; sources: string[]; desc: string; prompt: string }
+interface SectionDef { id: ReviewSectionId; sources: string[]; desc: string; prompt: () => string }
 
 const SECTIONS: SectionDef[] = [
   {
     id: "sentiment", sources: ["emotion", "cycle", "facts"], desc: "赚钱效应、晋级率、连板溢价、封板质量、亏钱效应、情绪周期",
-    prompt: renderPrompt("finance.review.section-sentiment"),
+    prompt: () => renderPrompt("finance.review.section-sentiment"),
   },
   {
     id: "capital", sources: ["trend", "margin", "turnover", "board_flow"], desc: "两市成交额、两融、成交额前十、行业资金流",
-    prompt: renderPrompt("finance.review.section-capital"),
+    prompt: () => renderPrompt("finance.review.section-capital"),
   },
   {
     id: "theme", sources: ["themes", "firstboard"], desc: "题材事件树、首板名单",
-    prompt: renderPrompt("finance.review.section-theme"),
+    prompt: () => renderPrompt("finance.review.section-theme"),
   },
   {
     id: "dragon_tiger", sources: ["dragon"], desc: "上榜只数、净买额居前和居后",
-    prompt: renderPrompt("finance.review.section-dragon-tiger"),
+    prompt: () => renderPrompt("finance.review.section-dragon-tiger"),
   },
   {
     id: "leader", sources: ["emotion", "ladder", "facts"], desc: "最高标、梯队断层、昨日梯队反馈、分制度最高板",
-    prompt: renderPrompt("finance.review.section-leader"),
+    prompt: () => renderPrompt("finance.review.section-leader"),
   },
   {
     id: "summary", sources: [], desc: "最重要的几点、分项之间的矛盾、明日验证建议",
-    prompt: renderPrompt("finance.review.section-summary", {
+    prompt: () => renderPrompt("finance.review.section-summary", {
       max_conditions: String(MAX_CONDITIONS),
       metric_list: VERIFY_METRICS.map((m) => `\n- ${m.key}:${m.label}(${m.kind === "count" ? `差 ${Math.max(1, Math.ceil(m.eps))}${m.unit}以上` : m.kind === "pct" ? `变动超过 ${m.eps} 个百分点` : `变动超过 ${Math.round(m.eps * 100)} 个百分点`}才算升降)`).join(""),
     }),
@@ -398,13 +398,13 @@ export function messageFor(s: Session, st: StageState): string {
     return [
       head,
       ...summaryInputs(s),
-      renderPrompt("finance.review.role", { role: def.prompt }),
+      renderPrompt("finance.review.role", { role: def.prompt() }),
       rules(true),
       renderPrompt("finance.review.delivery"),
     ].filter(Boolean).join("\n\n");
   }
   const d = s.dossiers.get(def.id)!;
-  return [head, ...sectionFrame(d, def.prompt, rules(false))].filter(Boolean).join("\n\n");
+  return [head, ...sectionFrame(d, def.prompt(), rules(false))].filter(Boolean).join("\n\n");
 }
 
 /** 分项段(日复盘与周报共用):资料框、缺口、角色、写法、交付格式 */
@@ -436,7 +436,7 @@ async function runStage(s: Session, st: StageState, turn: TurnFn): Promise<void>
     let text = await turn(message, key, signal);
     if (signal.aborted) throw new ServiceError("cancelled", "已停止");
     if (!formatOk(text)) {
-      text = await turn(`${message}\n\n上次没有交付符合格式的正文。请重新直接提交正文,不复述草稿。`, `${key}-format-retry`, signal);
+      text = await turn(formatRetryMessage(message), `${key}-format-retry`, signal);
       if (signal.aborted) throw new ServiceError("cancelled", "已停止");
       if (!formatOk(text)) throw new ServiceError("bad_output_format", "模型没有交回可用的中文正文,已重试一次");
     }
@@ -710,4 +710,9 @@ export async function shortlineReviewAct(ctx: ServiceContext, body: Record<strin
   if (body.action === "start") return startReview(ctx, body, signal);
   if (body.action === "cancel") return cancelReview(String(body.id ?? ""));
   throw new ServiceError("bad_request", "只支持 action=start / cancel");
+}
+
+/** 分段正文格式不对时的重写要求 */
+export function formatRetryMessage(message: string): string {
+  return `${message}\n\n${renderPrompt("finance.review.format-retry")}`;
 }

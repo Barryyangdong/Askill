@@ -13,6 +13,8 @@ import path from "node:path";
 import { restrictPrivateFileAsync } from "./fsutil.ts";
 import { complianceGate } from "./gate.ts";
 import { z } from "zod";
+import type { ToolCite, ToolReceipt } from "./contract/chat.ts";
+export type { ToolCite, ToolReceipt };
 
 export interface AssistantTool {
   name: string;
@@ -23,27 +25,7 @@ export interface AssistantTool {
   cite?: (args: never, result: unknown) => ToolCite | null | undefined;
 }
 
-/** 一次调用用到的来源。只放展示字段:不放本机路径、令牌、原始结果 */
-export interface ToolCite {
-  /** 来源名:数据端点标题 / 联网搜索 / 研究报告 … */
-  label: string;
-  /** 查的对象:代码 / 关键词 / 运行编号 */
-  target?: string;
-  /** 实际给出数据的来源 */
-  sources?: string[];
-  /** 数据的取得时间 */
-  as_of?: string;
-  /** 拿到几条 */
-  count?: number;
-  /** 只拿到一部分(网页正文截断也算) */
-  partial?: boolean;
-  /** 用的是上次的快照,没有重新取 */
-  cached?: boolean;
-  /** 公开网页(只收 http / https,不带账号密码) */
-  links?: { title: string; url: string }[];
-}
 
-export interface ToolReceipt { name: string; ok: boolean; duration_ms: number; cite?: ToolCite }
 
 const clip = (v: unknown, n: number): string => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, n) : "");
 const publicUrl = (v: unknown): string => {

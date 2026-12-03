@@ -1,12 +1,13 @@
 import type { Plugin } from "../plugin.ts";
-import { promptRefs, renderPrompt } from "../prompt_catalog.ts";
 
-// 角色指令在 prompts/finance/debate/;共用纪律 rules 拼在每个角色前面
-const RULES = renderPrompt("finance.debate.rules");
-const role = (id: string, side?: string) => ({
-  prompt: renderPrompt(`finance.debate.${id}`, side === undefined ? { rules: RULES } : { rules: RULES, side }),
-  promptRefs: promptRefs(["finance.debate.rules", `finance.debate.${id}`]),
-});
+// 角色指令在 prompts/finance/debate/;共用纪律 rules 拼在每个角色前面。
+// 只写提示词 id,不在这里渲染:注册插件发生在 import 时,目录坏了要由启动检查 / 体检报出来
+const RULES = { prompt: "finance.debate.rules" } as const;
+const role = (id: string, side?: string) => {
+  const vars: Record<string, string | { prompt: string }> = { rules: RULES };
+  if (side !== undefined) vars.side = side;
+  return { promptTemplate: { id: `finance.debate.${id}`, vars } };
+};
 const opening = (side: string) => role("opening", side);
 const challenge = (side: string) => role("challenge", side);
 const reply = (side: string) => role("reply", side);
