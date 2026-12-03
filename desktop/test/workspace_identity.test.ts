@@ -65,12 +65,14 @@ test('stock page handlers → stock navigation and observation link → return k
     assert.equal(params.get('symbol'),expected);
     assert.ok(nodes(tree).some(n=>n.type==='h1'&&words(n.props.children).includes(expected)));
    }
-   const render=(component:any,p:Record<string,any>={})=>r.html(()=>createElement(MemoryRouter,{initialEntries:[`/workbench?${params}`]},createElement(component,p)),{});
-   const nav=render(WorkspaceNavigation);
+   const render=(component:any,p:Record<string,any>={},at=`/workbench?${params}`)=>r.html(()=>createElement(MemoryRouter,{initialEntries:[at]},createElement(component,p)),{});
+   // 个股页自己有栏目，不挂子导航；跳到公告与新闻后，子导航带着股票和日期回个股各栏目
+   assert.equal(render(WorkspaceNavigation),'');
+   const nav=render(WorkspaceNavigation,{},`/intel/filings?${params}`);
    const observation=nodes(tree).find(n=>n.type==='JourneyLink'&&n.props.to===`/observations?symbol=${expected}`);
    assert.ok(observation,'当前个股页提供所选股票的观察入口');
    const businessLink=render(JourneyLink,observation.props);
-   for(const [html,path] of [[nav,'/research'],[nav,'/intel/filings'],[nav,'/debate'],[nav,'/watch'],[businessLink,'/observations']]){
+   for(const [html,path] of [[nav,'/research'],[nav,'/workbench'],[nav,'/debate'],[nav,'/watch'],[businessLink,'/observations']]){
     const target=new URL(linkTo(html!,path!),'https://test.invalid');
     assert.equal(target.searchParams.get('symbol'),expected);
     const back=new URL(target.searchParams.get('returnTo')!,'https://test.invalid');

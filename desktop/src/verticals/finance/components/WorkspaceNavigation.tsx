@@ -12,7 +12,8 @@ const libraryLinks:[string,string][]=[['/my-reports','研报资料'],['/notes','
 const stock:[string,string][]=[['/workbench','行情'],['/intel/filings','公告与新闻'],['/research','深度研究'],['/debate','多空辩论']];
 export function WorkspaceNavigation(){
  const {pathname,search,hash}=useLocation();const context=useContext(WorkspaceContextScope);
- const stockPage = ['/workbench','/research','/debate','/intel'].some(p=>pathname===p||pathname.startsWith(p+'/')) && !!new URLSearchParams(search).get('symbol');
+ // 个股页（/workbench、/research、/debate）自己有「走势 / 财报和事件 / 深度研究 / 多空辩论」栏目，这一排只在从个股跳到公告与新闻时出现，用来回到个股
+ const stockPage = (pathname==='/intel'||pathname.startsWith('/intel/')) && !!new URLSearchParams(search).get('symbol');
  const experiment = experiments.has(pathname);
  // 产业链（/sectors）是一页左右两栏，产业信号并在板块里，不再需要这一排子导航
  const shelf = library.has(pathname);
