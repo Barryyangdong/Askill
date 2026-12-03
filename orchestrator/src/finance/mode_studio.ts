@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import crypto from "node:crypto";
 import { safePath, ServiceError, type ServiceContext } from "../service.ts";
+import { ownershipHeld, tryAcquireOwnershipIn, withOwnershipLock } from "../process_ownership.ts";
 import { registerView } from "../views.ts";
 import { candidatePool, METRICS, UNIVERSES, parseRanges, type CandidateResult } from "./candidates.ts";
 
@@ -15,7 +16,7 @@ function read(ctx:ServiceContext):Store {
   try{return JSON.parse(fs.readFileSync(file(ctx),"utf8")) as Store;}
   catch(e){if((e as NodeJS.ErrnoException).code==="ENOENT")return {rules:[],combinations:[],runs:[]};throw e;}
 }
-function write(ctx:ServiceContext,s:Store){fs.mkdirSync(ctx.dataRoot,{recursive:true});const tmp=safePath(ctx,"mode-studio.json.tmp");fs.writeFileSync(tmp,JSON.stringify(s),{mode:0o600});fs.renameSync(tmp,file(ctx));}
+function write(ctx:ServiceContext,s:Store){fs.mkdirSync(ctx.dataRoot,{recursive:true});const tmp=safePath(ctx,`mode-studio.json.${process.pid}.tmp`);fs.writeFileSync(tmp,JSON.stringify(s),{mode:0o600});fs.renameSync(tmp,file(ctx));}
 function fail(message:string):never{throw new ServiceError("bad_request",message);}
 function nameOf(value:unknown){if(typeof value!=="string"||!value.trim()||value.trim().length>60)fail("名称需为 1–60 个字符");return value.trim();}
 export function validateModeQuery(raw:unknown):Record<string,string>{
@@ -41,9 +42,21 @@ export function combineSamples(results:CandidateResult[],refs:{id:string;version
   }
   return samples;
 }
-const running=new Set<string>();
+/**
+ * 跨进程:模式工作室的文件既被页面(本机 API 进程)改,也被持续监测的后台进程改(跟踪状态、观察结果)。
+ * - 每次读 → 改 → 写都在 mode-studio.json.owner 这把内核锁里,读的是锁内最新内容,两边不互相覆盖;
+ * - 「观察」要取好几秒数:同一数据目录同时只跑一个,用 mode-studio-observe.owner 标记,页面手动观察
+ *   与后台定时观察互相看得到,不会把同一轮跑两遍。持有者进程被强杀时内核立即释放。
+ */
+const storeLock=(ctx:ServiceContext)=>safePath(ctx,"mode-studio.json.owner");
+const observeOwner=(ctx:ServiceContext)=>safePath(ctx,"mode-studio-observe.owner");
+function mutate(ctx:ServiceContext,fn:(s:Store)=>void):Store{
+  return withOwnershipLock(storeLock(ctx),()=>{const s=read(ctx);fn(s);write(ctx,s);return s;});
+}
 export async function modeAction(ctx:ServiceContext,body:Record<string,unknown>,signal:AbortSignal){
-  const store=read(ctx);const now=new Date().toISOString();
+  const now=new Date().toISOString();
+  if(body.action==="observe")return observe(ctx,body,signal);
+  mutate(ctx,store=>{
   if(body.action==="create_preset"){
     const templates:Record<string,{name:string;query:Record<string,string>}>={
       active:{name:'量能活跃观察',query:{universe:'watch',exclude_st:'1',amount_min:'1',volume_ratio_min:'1.5'}},
@@ -54,13 +67,12 @@ export async function modeAction(ctx:ServiceContext,body:Record<string,unknown>,
     const rule:Rule={id:crypto.randomUUID(),version:1,name:preset.name,query:validateModeQuery(preset.query),created_at:now};
     store.rules.push(rule);
     store.combinations.push({id:crypto.randomUUID(),version:1,name:preset.name,rules:[{id:rule.id,version:1}],limit:10,created_at:now});
-    write(ctx,store);
   }else if(body.action==="save_rule"){
     const id=typeof body.id==="string"?body.id:crypto.randomUUID();
     const previous=store.rules.filter(r=>r.id===id).at(-1);
     if(body.id&&!previous)fail("原规则不存在");
     if((previous?.version??0)!==body.base_version)fail("规则已变化，请刷新后再保存");
-    store.rules.push({id,version:(previous?.version??0)+1,name:nameOf(body.name),query:validateModeQuery(body.query),created_at:now});write(ctx,store);
+    store.rules.push({id,version:(previous?.version??0)+1,name:nameOf(body.name),query:validateModeQuery(body.query),created_at:now});
   }else if(body.action==="save_combination"){
     if(!Array.isArray(body.rules)||!body.rules.length||body.rules.length>10)fail("组合需要 1–10 个规则版本");
     const refs=body.rules.map((r:unknown)=>{const ref=r as {id:string;version:number};if(!ref||!store.rules.some(x=>x.id===ref.id&&x.version===ref.version))fail("规则版本不存在");return {id:ref.id,version:ref.version};});
@@ -69,43 +81,57 @@ export async function modeAction(ctx:ServiceContext,body:Record<string,unknown>,
     const id=typeof body.id==="string"?body.id:crypto.randomUUID();const previous=store.combinations.filter(c=>c.id===id).at(-1);
     if(body.id&&!previous)fail("原组合不存在");
     if((previous?.version??0)!==body.base_version)fail("组合已变化，请刷新后再保存");
-    store.combinations.push({id,version:(previous?.version??0)+1,name:nameOf(body.name),rules:refs,limit:Number(body.limit),created_at:now});write(ctx,store);
+    store.combinations.push({id,version:(previous?.version??0)+1,name:nameOf(body.name),rules:refs,limit:Number(body.limit),created_at:now});
   }else if(body.action==="track"){
     if(typeof body.enabled!=="boolean"||!store.combinations.some(c=>c.id===body.id&&c.version===body.version))fail("组合版本或开关无效");
     const key=`${body.id}@${body.version}`;
     store.tracking??={};
-    store.tracking[key]={enabled:body.enabled,enabled_at:now,last_attempt:null,error:null};write(ctx,store);
-  }else if(body.action==="observe"){
+    store.tracking[key]={enabled:body.enabled,enabled_at:now,last_attempt:null,error:null};
+  }else fail("不支持的模式操作");
+  });
+  return read(ctx);
+}
+async function observe(ctx:ServiceContext,body:Record<string,unknown>,signal:AbortSignal){
+    const store=read(ctx);
     const combination=store.combinations.find(c=>c.id===body.id&&c.version===body.version);if(!combination)fail("组合版本不存在");
-    if(running.has(ctx.dataRoot))fail("已有模式观察正在取数，请稍后查看");running.add(ctx.dataRoot);
+    const release=tryAcquireOwnershipIn(observeOwner(ctx));
+    if(!release)throw new ServiceError("mode_busy","已有模式观察正在取数，请稍后查看");
     try{
       const rules=combination.rules.map(ref=>store.rules.find(r=>r.id===ref.id&&r.version===ref.version)!);
       const results:CandidateResult[]=[];
       for(const rule of rules){if(signal.aborted)throw Error("观察已取消");results.push(await candidatePool(ctx,{...rule.query,refresh:"1"},signal));}
       if(signal.aborted)throw Error("观察已取消");
       const samples=combineSamples(results,combination.rules,combination.limit);
-      const current=read(ctx); // Preserve versions saved while fetching.
+      mutate(ctx,current=>{ // Preserve versions saved while fetching (in either process).
       const previous=current.runs.filter(r=>r.combination.id===combination.id&&r.combination.version===combination.version).at(-1);
       const old=new Set(previous?.samples.filter(s=>s.status==="included").map(s=>s.symbol)??[]);
       const chosen=new Set(samples.filter(s=>s.status==="included").map(s=>s.symbol));
       const absent=[...old].filter(s=>!chosen.has(s));
       const uncertain=absent.filter(symbol=>!samples.some(s=>s.symbol===symbol)||samples.some(s=>s.symbol===symbol&&s.status==='missing'));
-      current.runs.push({id:crypto.randomUUID(),created_at:new Date().toISOString(),combination,rules,results,samples,added:[...chosen].filter(s=>!old.has(s)),removed:absent.filter(s=>!uncertain.includes(s)),uncertain,previous_id:previous?.id??null});write(ctx,current);
-    }finally{running.delete(ctx.dataRoot);}
-  }else fail("不支持的模式操作");
+      current.runs.push({id:crypto.randomUUID(),created_at:new Date().toISOString(),combination,rules,results,samples,added:[...chosen].filter(s=>!old.has(s)),removed:absent.filter(s=>!uncertain.includes(s)),uncertain,previous_id:previous?.id??null});
+      });
+    }finally{release();}
   return read(ctx);
 }
 /** Called only during confirmed continuous sessions, with global monitoring enabled. */
 export async function tickModes(ctx:ServiceContext,signal:AbortSignal){
-  if(running.has(ctx.dataRoot))return;
+  if(ownershipHeld(observeOwner(ctx)))return;
   for(const [key,tracking] of Object.entries(read(ctx).tracking??{})){
     if(signal.aborted)return;
     if(!tracking.enabled||(tracking.last_attempt&&Date.now()-Date.parse(tracking.last_attempt)<15*60*1000))continue;
     const [id,version]=key.split('@');
-    const store=read(ctx);const current=store.tracking?.[key];if(!current?.enabled)continue;
-    current.last_attempt=new Date().toISOString();current.error=null;write(ctx,store);
+    let due=false;
+    mutate(ctx,store=>{const current=store.tracking?.[key];if(!current?.enabled)return;
+      // 锁内再看一次:另一个进程刚尝试过就不重复
+      if(current.last_attempt&&Date.now()-Date.parse(current.last_attempt)<15*60*1000)return;
+      current.last_attempt=new Date().toISOString();current.error=null;due=true;});
+    if(!due)continue;
     try{await modeAction(ctx,{action:'observe',id,version:Number(version)},signal);}
-    catch{const latest=read(ctx);if(latest.tracking?.[key]){latest.tracking[key]!.error='本轮观察未完成；下个周期重试，不补造中断期间样本。';write(ctx,latest);}}
+    catch(e){
+      // 页面那边正好在手动观察:这轮让给它(它的结果就是这一轮),不记失败、不再补跑
+      if(e instanceof ServiceError&&e.code==="mode_busy")return;
+      mutate(ctx,latest=>{if(latest.tracking?.[key])latest.tracking[key]!.error='本轮观察未完成；下个周期重试，不补造中断期间样本。';});
+    }
   }
 }
 registerView({id:"mode_studio",label:"模式工作室",run:async ctx=>read(ctx),act:modeAction});

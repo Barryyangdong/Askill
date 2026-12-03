@@ -19,7 +19,7 @@ import { withRequestOrigin } from "./request_origin.ts";
 import { startRawRetention } from "./raw_retention.ts";
 import { WorkBuddyHandoffs } from "./workbuddy_handoff.ts";
 import { CodeBuddyConnects } from "./codebuddy_connect.ts";
-import { RESTART_EXIT_CODE, UpdateRunner } from "./update_apply.ts";
+import { RESTART_EXIT_CODE, UpdateRunner, launcherRestart } from "./update_apply.ts";
 import { BackgroundJobs } from "./background_jobs.ts";
 import { ServiceError, closeFetchPools, redact, safePath, serviceContext, type ServiceContext } from "./service.ts";
 import { NOFOLLOW_FLAG, restrictPrivateFile } from "./fsutil.ts";
@@ -46,7 +46,7 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
   const workBuddyHandoffs = new WorkBuddyHandoffs();
   // 一键更新:成功后等页面拿到结论再退出,由启动器用新代码整套重启
   const updates = new UpdateRunner(() => ({ repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, busy: () => jobs.busy(),
-    canRestart: process.env.VRA_LAUNCHER_RESTART === "1" }), (job) => {
+    ...launcherRestart() }), (job) => {
     console.log(`[update] ${job.state} ${job.from} -> ${job.to || "?"}${job.code ? " " + job.code : ""}`);
     if (job.state === "done" && job.restart === "auto") setTimeout(() => process.exit(RESTART_EXIT_CODE), 3000).unref?.();
   });

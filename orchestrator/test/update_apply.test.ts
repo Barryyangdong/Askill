@@ -12,7 +12,7 @@ const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, 
   env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } }).trim();
 
 /** 官方仓库(带 v1.0.0、v1.1.0 两个标签)+ 用户从 v1.0.0 克隆下来的本机项目 */
-function fixture(t: test.TestContext, opts: { depsChange?: boolean } = {}) {
+function fixture(t: test.TestContext, opts: { depsChange?: boolean; desktopDeps?: boolean } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "update-apply-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const official = path.join(root, "official");
@@ -20,10 +20,13 @@ function fixture(t: test.TestContext, opts: { depsChange?: boolean } = {}) {
   sh(official, "init", "-q", "-b", "main");
   fs.mkdirSync(path.join(official, "orchestrator"));
   fs.writeFileSync(path.join(official, "orchestrator/package.json"), '{"version":"1.0.0"}\n');
+  fs.mkdirSync(path.join(official, "desktop"));
+  fs.writeFileSync(path.join(official, "desktop/package.json"), '{"name":"d"}\n');
   fs.writeFileSync(path.join(official, "app.txt"), "v1\n");
   sh(official, "add", "-A"); sh(official, "commit", "-qm", "v1"); sh(official, "tag", "v1.0.0");
   fs.writeFileSync(path.join(official, "app.txt"), "v1.1\n");
   if (opts.depsChange) fs.writeFileSync(path.join(official, "orchestrator/package.json"), '{"version":"1.1.0","dependencies":{"x":"1"}}\n');
+  if (opts.desktopDeps) fs.writeFileSync(path.join(official, "desktop/package.json"), '{"name":"d","dependencies":{"y":"1"}}\n');
   sh(official, "add", "-A"); sh(official, "commit", "-qm", "v1.1"); sh(official, "tag", "v1.1.0");
   fs.writeFileSync(path.join(official, "app.txt"), "unreleased\n");
   sh(official, "commit", "-qam", "main 上没发布的改动");
@@ -131,4 +134,29 @@ test("本机 API 以 75 退出：守护器不原地拉起，启动器收到「�
   assert.deepEqual(await monitor.wait, { kind: "restart" });
   assert.equal(spawns, 1);
   monitor.dispose();
+});
+
+test("Windows 后端守护(只换 API 与后台进程):自动重启;页面依赖变了才改成手动并说明原因", async t => {
+  const a = fixture(t);
+  const auto = await applyUpdate({ ...a.deps, platform: "win32", restartScope: "backend" });
+  assert.deepEqual([auto.state, auto.restart], ["done", "auto"]);
+  const b = fixture(t, { depsChange: true });
+  const backendDeps = await applyUpdate({ ...b.deps, platform: "win32", restartScope: "backend" });
+  assert.deepEqual([backendDeps.state, backendDeps.restart], ["done", "auto"], "只有后端依赖变了:新进程用新依赖,照样自动");
+  const c = fixture(t, { desktopDeps: true });
+  const ui = await applyUpdate({ ...c.deps, platform: "win32", restartScope: "backend" });
+  assert.deepEqual([ui.state, ui.restart], ["done", "manual"]);
+  assert.match(ui.detail ?? "", /页面用到的依赖有变化/);
+  const d = fixture(t);
+  const whole = await applyUpdate({ ...d.deps, platform: "win32" });
+  assert.equal(whole.restart, "manual", "Windows 上没有能整套重启的启动器");
+  const e = fixture(t, { desktopDeps: true });
+  assert.equal((await applyUpdate(e.deps)).restart, "auto", "macOS / Linux 整套重启:页面服务器也换,页面依赖变了也自动");
+});
+
+test("启动器经环境变量声明能接住的重启范围", async () => {
+  const { launcherRestart } = await import("../src/update_apply.ts");
+  assert.deepEqual(launcherRestart({ VRA_LAUNCHER_RESTART: "1" }), { canRestart: true, restartScope: "all" });
+  assert.deepEqual(launcherRestart({ VRA_LAUNCHER_RESTART: "backend" }), { canRestart: true, restartScope: "backend" });
+  assert.deepEqual(launcherRestart({}), { canRestart: false, restartScope: "all" });
 });
