@@ -1,6 +1,6 @@
 /**
  * 盘面面板注册表（纯数据，不引组件）：盘面页的每一个面板登记一条。
- * 信息流（shortline/ReviewBoard.tsx 的 6 章）、市场快照的 6 段（review/sections.tsx）和沉浸式看板（immersive/ 的 7 个场景）
+ * 信息流（shortline/ReviewBoard.tsx 的 6 章）、市场快照的 6 段（review/sections.tsx，同样按 FEED_UNITS 分块）和沉浸式看板（immersive/ 的 7 个场景）
  * 都从这里派生，所以「沉浸式不做取舍」是结构保证的：面板只要登记了，就一定落在 1–6 某个场景的某个格子里。
  * 三样东西只在这里有一份：
  *   · 优先级 priority（PANEL_META）：信息流的排布和沉浸式小屏分页都读它；
@@ -27,8 +27,6 @@ export interface PanelMeta {
   scene: PanelSceneId;
   grid: PanelGrid;
   priority: PanelPriority;
-  /** 信息流里和谁排在同一块（同一个键的相邻面板合成一块渲染） */
-  feedBlock: string;
   /** 看板格里不画 36px 面板头（指标带这类自带标签的条） */
   bare?: boolean;
   /** 看板格正文贴边（表格、指标带） */
@@ -87,66 +85,54 @@ export const SCENE_COUNT = SCENES.length;
 
 const g = (col: number, row: number, colSpan: number, rowSpan: number): PanelGrid => ({ col, row, colSpan, rowSpan });
 
-/** 顺序 = 信息流里的顺序；同一段内相邻且 feedBlock 相同的面板在信息流里合成一块 */
+/** 顺序 = 段内的顺序；面板在信息流里怎么分块看 FEED_UNITS（下面），这里不再另记一份分组 */
 export const PANEL_META: PanelMeta[] = [
   // 1 市场全景
-  { id: "band", title: "收盘指标带", section: "market", scene: 1, grid: g(1, 1, 12, 1), priority: 1, feedBlock: "band", bare: true, flush: true },
-  { id: "intraday", title: "上证指数分时", section: "market", scene: 1, grid: g(1, 3, 5, 1), priority: 1, feedBlock: "charts", chart: { reserve: 58, min: 180 } },
-  { id: "limits", title: "涨跌停家数", section: "market", scene: 1, grid: g(10, 3, 3, 1), priority: 1, feedBlock: "charts", chart: { reserve: 40, min: 180 } },
-  { id: "indices", title: "主要指数", section: "market", scene: 1, grid: g(1, 2, 12, 1), priority: 2, feedBlock: "indices", bare: true, flush: true },
-  { id: "breadth", title: "个股涨跌分布", section: "market", scene: 1, grid: g(6, 3, 4, 1), priority: 1, feedBlock: "breadth", chart: { reserve: 208, min: 150 } },
+  { id: "band", title: "收盘指标带", section: "market", scene: 1, grid: g(1, 1, 12, 1), priority: 1, bare: true, flush: true },
+  { id: "intraday", title: "上证指数分时", section: "market", scene: 1, grid: g(1, 3, 5, 1), priority: 1, chart: { reserve: 58, min: 180 } },
+  { id: "limits", title: "涨跌停家数", section: "market", scene: 1, grid: g(10, 3, 3, 1), priority: 1, chart: { reserve: 40, min: 180 } },
+  { id: "indices", title: "主要指数", section: "market", scene: 1, grid: g(1, 2, 12, 1), priority: 2, bare: true, flush: true },
+  { id: "breadth", title: "个股涨跌分布", section: "market", scene: 1, grid: g(6, 3, 4, 1), priority: 1, chart: { reserve: 208, min: 150 } },
   // 2 短线情绪
-  { id: "rhythm", title: "市场情绪节奏", section: "emotion", scene: 2, grid: g(1, 1, 5, 4), priority: 1, feedBlock: "rhythm", chart: { reserve: 64, min: 160 } },
-  { id: "cycle", title: "涨停池周期位置", section: "emotion", scene: 2, grid: g(6, 1, 3, 4), priority: 2, feedBlock: "rhythm" },
-  { id: "moneyEffect", title: "昨日涨停股表现", section: "emotion", scene: 2, grid: g(1, 5, 4, 2), priority: 1, feedBlock: "today-emotion" },
-  { id: "consecPremium", title: "连板溢价", section: "emotion", scene: 2, grid: g(5, 5, 4, 2), priority: 2, feedBlock: "today-emotion" },
-  { id: "feedback", title: "昨日强势股分板位反馈", section: "emotion", scene: 2, grid: g(9, 1, 4, 4), priority: 3, feedBlock: "today-emotion" },
-  { id: "lossEffect", title: "昨日涨停股亏损分布", section: "emotion", scene: 2, grid: g(9, 5, 4, 2), priority: 2, feedBlock: "today-emotion" },
+  { id: "rhythm", title: "市场情绪节奏", section: "emotion", scene: 2, grid: g(1, 1, 5, 4), priority: 1, chart: { reserve: 64, min: 160 } },
+  { id: "cycle", title: "涨停池周期位置", section: "emotion", scene: 2, grid: g(6, 1, 3, 4), priority: 2 },
+  { id: "moneyEffect", title: "昨日涨停股表现", section: "emotion", scene: 2, grid: g(1, 5, 4, 2), priority: 1 },
+  { id: "consecPremium", title: "连板溢价", section: "emotion", scene: 2, grid: g(5, 5, 4, 2), priority: 2 },
+  { id: "feedback", title: "昨日强势股分板位反馈", section: "emotion", scene: 2, grid: g(9, 1, 4, 4), priority: 3 },
+  { id: "lossEffect", title: "昨日涨停股亏损分布", section: "emotion", scene: 2, grid: g(9, 5, 4, 2), priority: 2 },
   // 3 涨停与接力
-  { id: "ladder", title: "连板天梯", section: "relay", scene: 3, grid: g(1, 1, 8, 4), priority: 1, feedBlock: "ladder", flush: true },
-  { id: "firstboard", title: "首板明细", section: "relay", scene: 3, grid: g(1, 5, 3, 2), priority: 3, feedBlock: "ladder" },
-  { id: "boardMetrics", title: "打板指标", section: "relay", scene: 3, grid: g(9, 1, 4, 4), priority: 2, feedBlock: "metrics", chart: { reserve: 330, min: 200 } },
-  { id: "lianban", title: "连板股成交明细", section: "relay", scene: 3, grid: g(7, 5, 2, 2), priority: 3, feedBlock: "lianban" },
-  { id: "seal", title: "封板质量", section: "relay", scene: 3, grid: g(9, 5, 2, 2), priority: 2, feedBlock: "seal" },
-  { id: "boardSystem", title: "不同涨跌幅制度表现", section: "relay", scene: 3, grid: g(11, 5, 2, 2), priority: 3, feedBlock: "seal" },
-  { id: "brokenPool", title: "炸板池", section: "relay", scene: 3, grid: g(4, 5, 3, 2), priority: 3, feedBlock: "broken" },
+  { id: "ladder", title: "连板天梯", section: "relay", scene: 3, grid: g(1, 1, 8, 4), priority: 1, flush: true },
+  { id: "firstboard", title: "首板明细", section: "relay", scene: 3, grid: g(1, 5, 3, 2), priority: 3 },
+  { id: "boardMetrics", title: "打板指标", section: "relay", scene: 3, grid: g(9, 1, 4, 4), priority: 2, chart: { reserve: 330, min: 200 } },
+  { id: "lianban", title: "连板股成交明细", section: "relay", scene: 3, grid: g(7, 5, 2, 2), priority: 3 },
+  { id: "seal", title: "封板质量", section: "relay", scene: 3, grid: g(9, 5, 2, 2), priority: 2 },
+  { id: "boardSystem", title: "不同涨跌幅制度表现", section: "relay", scene: 3, grid: g(11, 5, 2, 2), priority: 3 },
+  { id: "brokenPool", title: "炸板池", section: "relay", scene: 3, grid: g(4, 5, 3, 2), priority: 3 },
   // 4 题材与资金
-  { id: "themeTree", title: "当日题材", section: "themes", scene: 4, grid: g(1, 1, 5, 3), priority: 1, feedBlock: "tree" },
-  { id: "tiers", title: "涨停行业分布", section: "themes", scene: 4, grid: g(6, 1, 4, 3), priority: 3, feedBlock: "tiers" },
-  { id: "timing", title: "首封时段与行业分布", section: "themes", scene: 4, grid: g(10, 1, 3, 3), priority: 3, feedBlock: "timing" },
-  { id: "flow", title: "行业资金流向", section: "themes", scene: 4, grid: g(1, 4, 3, 3), priority: 2, feedBlock: "funds" },
-  { id: "turnover", title: "个股成交额前 20", section: "themes", scene: 4, grid: g(4, 4, 3, 3), priority: 3, feedBlock: "funds" },
-  { id: "dragonTrend", title: "龙虎榜成交趋势", section: "themes", scene: 4, grid: g(7, 4, 3, 3), priority: 2, feedBlock: "dragon", chart: { reserve: 210, min: 150 } },
-  { id: "dragonSeats", title: "龙虎榜席位明细", section: "themes", scene: 4, grid: g(10, 4, 3, 3), priority: 3, feedBlock: "dragon" },
+  { id: "themeTree", title: "当日题材", section: "themes", scene: 4, grid: g(1, 1, 5, 3), priority: 1 },
+  { id: "tiers", title: "涨停行业分布", section: "themes", scene: 4, grid: g(6, 1, 4, 3), priority: 3 },
+  { id: "timing", title: "首封时段与行业分布", section: "themes", scene: 4, grid: g(10, 1, 3, 3), priority: 3 },
+  { id: "flow", title: "行业资金流向", section: "themes", scene: 4, grid: g(1, 4, 3, 3), priority: 2 },
+  { id: "turnover", title: "个股成交额前 20", section: "themes", scene: 4, grid: g(4, 4, 3, 3), priority: 3 },
+  { id: "dragonTrend", title: "龙虎榜成交趋势", section: "themes", scene: 4, grid: g(7, 4, 3, 3), priority: 2, chart: { reserve: 210, min: 150 } },
+  { id: "dragonSeats", title: "龙虎榜席位明细", section: "themes", scene: 4, grid: g(10, 4, 3, 3), priority: 3 },
   // 5 风险与验证
-  { id: "abnormalNear", title: "严重异动预警", section: "risk", scene: 5, grid: g(6, 1, 4, 3), priority: 1, feedBlock: "alerts" },
-  { id: "abnormalDisclosures", title: "严重异动公告", section: "risk", scene: 5, grid: g(6, 4, 4, 3), priority: 2, feedBlock: "alerts" },
-  { id: "abnormalMonitor", title: "严重异动监控中", section: "risk", scene: 5, grid: g(10, 1, 3, 3), priority: 2, feedBlock: "alerts" },
-  { id: "events", title: "关键盘面事件", section: "risk", scene: 5, grid: g(1, 1, 5, 6), priority: 1, feedBlock: "today-risk" },
-  { id: "checks", title: "昨日条件验证", section: "risk", scene: 5, grid: g(10, 4, 3, 3), priority: 2, feedBlock: "today-risk" },
+  { id: "abnormalNear", title: "严重异动预警", section: "risk", scene: 5, grid: g(6, 1, 4, 3), priority: 1 },
+  { id: "abnormalDisclosures", title: "严重异动公告", section: "risk", scene: 5, grid: g(6, 4, 4, 3), priority: 2 },
+  { id: "abnormalMonitor", title: "严重异动监控中", section: "risk", scene: 5, grid: g(10, 1, 3, 3), priority: 2 },
+  { id: "events", title: "关键盘面事件", section: "risk", scene: 5, grid: g(1, 1, 5, 6), priority: 1 },
+  { id: "checks", title: "昨日条件验证", section: "risk", scene: 5, grid: g(10, 4, 3, 3), priority: 2 },
   // 6 市场背景
-  { id: "trendTable", title: "主要指数的中长期位置", section: "background", scene: 6, grid: g(1, 1, 8, 3), priority: 1, feedBlock: "charts" },
-  { id: "amounts", title: "两市成交额趋势", section: "background", scene: 6, grid: g(1, 4, 8, 3), priority: 2, feedBlock: "charts", chart: { reserve: 40, min: 150 } },
-  { id: "margin", title: "两融余额", section: "background", scene: 6, grid: g(9, 3, 4, 3), priority: 2, feedBlock: "charts", chart: { reserve: 130, min: 120 } },
-  { id: "valuation", title: "沪深300 估值与国债收益率", section: "background", scene: 6, grid: g(9, 1, 4, 2), priority: 2, feedBlock: "charts" },
-  { id: "global", title: "全球指数", section: "background", scene: 6, grid: g(9, 6, 4, 1), priority: 3, feedBlock: "global" },
+  { id: "trendTable", title: "主要指数的中长期位置", section: "background", scene: 6, grid: g(1, 1, 8, 3), priority: 1 },
+  { id: "amounts", title: "两市成交额趋势", section: "background", scene: 6, grid: g(1, 4, 8, 3), priority: 2, chart: { reserve: 40, min: 150 } },
+  { id: "margin", title: "两融余额", section: "background", scene: 6, grid: g(9, 3, 4, 3), priority: 2, chart: { reserve: 130, min: 120 } },
+  { id: "valuation", title: "沪深300 估值与国债收益率", section: "background", scene: 6, grid: g(9, 1, 4, 2), priority: 2 },
+  { id: "global", title: "全球指数", section: "background", scene: 6, grid: g(9, 6, 4, 1), priority: 3 },
 ];
 
 export const panelMeta = (id: string): PanelMeta | undefined => PANEL_META.find(p => p.id === id);
 export const panelsOfScene = (scene: SceneId): PanelMeta[] => PANEL_META.filter(p => p.scene === scene);
 export const panelsOfSection = (section: ReviewSectionId): PanelMeta[] => PANEL_META.filter(p => p.section === section);
-
-/** 信息流的一块：同一段内相邻且 feedBlock 相同的面板 */
-export interface FeedBlockMeta { key: string; panels: string[] }
-export function feedBlocksOf(section: ReviewSectionId): FeedBlockMeta[] {
-  const blocks: FeedBlockMeta[] = [];
-  for (const p of panelsOfSection(section)) {
-    const last = blocks.at(-1);
-    if (last && last.key === p.feedBlock) last.panels.push(p.id);
-    else blocks.push({ key: p.feedBlock, panels: [p.id] });
-  }
-  return blocks;
-}
 
 /** 注册表自检：重复 id、越界、同场景格子重叠、段和场景对不上。返回问题列表（空 = 没问题） */
 export function registryIssues(panels: PanelMeta[] = PANEL_META, scenes: SceneMeta[] = SCENES): string[] {
@@ -172,10 +158,6 @@ export function registryIssues(panels: PanelMeta[] = PANEL_META, scenes: SceneMe
         cells.set(key, p.id);
       }
     }
-  }
-  for (const section of new Set(panels.map(p => p.section))) {
-    const keys = feedBlocksOf(section).map(b => b.key);
-    if (new Set(keys).size !== keys.length) issues.push(`${section} 段里同一个信息流块被别的面板隔开了`);
   }
   return issues;
 }
