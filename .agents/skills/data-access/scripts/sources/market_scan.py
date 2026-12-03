@@ -15,12 +15,30 @@ def quotes_batch(codes):
     return tencent_quotes(codes)
 
 
+AUCTION_FIELDS = (('bid1_vol', 'auction_match_volume'), ('bid2_vol', 'auction_unmatched_buy'), ('ask2_vol', 'auction_unmatched_sell'))
+
+
 def quotes_map(result, ctx):
+    """全市场扫描只留它用得上的字段。行情时间落在 09:15–09:29 的票另带集合竞价的三个量(手):
+    虚拟匹配量(买一量)、没匹配上的买量(买二量)、没匹配上的卖量(卖二量)—— 腾讯五档在竞价时段的摆法,其余时段不带。"""
     from sources.mappers_cn import tencent_quotes_map
     mapped = tencent_quotes_map(result, ctx)
-    keep = {'price', 'last_close', 'open', 'high', 'low', 'change_pct', 'turnover_amount', 'limit_up_price', 'quote_time'}
+    keep = {'price', 'last_close', 'open', 'high', 'low', 'change_pct', 'turnover_amount', 'limit_up_price', 'limit_down_price', 'float_market_cap', 'quote_time'}
     mapped['evidence'] = [e for e in mapped.get('evidence', []) if e['field'] in keep]
     mapped['missing'] = [e for e in mapped.get('missing', []) if e['field'] in keep]
+    by_key = {}
+    for e in mapped['evidence']:
+        if e['field'] == 'quote_time':
+            by_key[e.get('record_key')] = e
+    for code, q in result.items():
+        stamp = str((q or {}).get('quote_time') or '')
+        anchor = by_key.get(str(code))
+        if not anchor or not re.fullmatch(r'\d{14}', stamp) or not '091500' <= stamp[8:] < '093000':
+            continue
+        for src, field in AUCTION_FIELDS:
+            v = q.get(src)
+            if isinstance(v, (int, float)) and math.isfinite(v) and v >= 0:
+                mapped['evidence'].append({**anchor, 'id': f"{anchor['id']}:{field}", 'field': field, 'value': v, 'unit': '手'})
     return mapped
 
 

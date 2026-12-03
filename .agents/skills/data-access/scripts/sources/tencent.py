@@ -144,7 +144,9 @@ def tencent_quotes(codes) -> dict:
         code = key_of.get(key, key[2:])
         q = {"name": vals[1], "price": _f(vals, 3), "last_close": _f(vals, 4), "open": _f(vals, 5), "change_amt": _f(vals, 31), "change_pct": _f(vals, 32), "high": _f(vals, 33), "low": _f(vals, 34),
              "amount_wan": _f(vals, 37), "turnover_pct": _f(vals, 38), "pe_ttm": _f(vals, 39), "amplitude_pct": _f(vals, 43), "float_mcap_yi": _f(vals, 44), "mcap_yi": _f(vals, 45), "pb": _f(vals, 46),
-             "limit_up": _f(vals, 47), "limit_down": _f(vals, 48), "vol_ratio": _f(vals, 49), "pe_static": _f(vals, 52), "quote_time": vals[30].strip(), "query": key}
+             "limit_up": _f(vals, 47), "limit_down": _f(vals, 48), "vol_ratio": _f(vals, 49), "pe_static": _f(vals, 52), "quote_time": vals[30].strip(), "query": key,
+             # 买一 / 卖一 / 买二 / 卖二的挂单量(手)。集合竞价时买一 = 卖一 = 虚拟匹配量,买二或卖二 = 没匹配上的量;只有全市场扫描的竞价读数用
+             "bid1_vol": _f(vals, 10), "bid2_vol": _f(vals, 12), "ask1_vol": _f(vals, 20), "ask2_vol": _f(vals, 22)}
         layout = _GLOBAL_LAYOUT.get(key[:2].lower())
         if layout:
             q["pb"] = _opt(vals, layout["pb"], zero_is_missing=True)   # 真实公司市净率不会恰好是 0

@@ -4725,6 +4725,88 @@
       "cache_max_age_sec": 5,
       "stages": {},
       "notes": "仅该端点允许最多200只；严格市场前缀代码、保留源时间戳及逐行证据；不改变其他端点限制。"
+    },
+    {
+      "id": "tx_board_rank",
+      "title": "腾讯板块实时榜(申万一级 / 二级行业、概念:涨跌幅、成交额、主力净流入 / 流入 / 流出、上涨家数 / 成分股数、领涨股)",
+      "layer": "1 行情",
+      "market": [
+        "CN"
+      ],
+      "source": "tencent",
+      "compliance": "cn-public",
+      "module": "tx_boards",
+      "symbol_kind": "none",
+      "mapper_module": "tx_boards",
+      "enabled": true,
+      "stages": {},
+      "function": "board_rank",
+      "mapper": "board_rank_map",
+      "args": {
+        "board_type": "all"
+      },
+      "cache_max_age_sec": 20,
+      "endpoint_label": "proxy.finance.qq.com rank/pt/getRank",
+      "notes": "board_type = hy / hy2 / gn / all。成交额与主力净流入单位万元、市值亿元;主力 = 超大单 + 大单(单笔 ≥ 20 万元或 ≥ 6 万股),和东财主力净额不是同一口径;只有当日,信封 extra.result 是整张榜。"
+    },
+    {
+      "id": "tx_board_members",
+      "title": "腾讯板块成分股(一批板块逐个翻完:代码、名称、现价、涨跌幅、流通 / 总市值、成交额)",
+      "layer": "1 行情",
+      "market": [
+        "CN"
+      ],
+      "source": "tencent",
+      "compliance": "cn-public",
+      "module": "tx_boards",
+      "symbol_kind": "none",
+      "mapper_module": "tx_boards",
+      "enabled": true,
+      "stages": {},
+      "function": "board_members",
+      "mapper": "board_members_map",
+      "args": {
+        "codes": [
+          "pt01801081"
+        ]
+      },
+      "arg_array_limits": {
+        "codes": 40
+      },
+      "cache_max_age_sec": 600,
+      "endpoint_label": "proxy.finance.qq.com rank/hs/getBoardRankList",
+      "notes": "一次最多 40 个板块;某个板块取不到只记在它自己名下并标 partial。成分股是源站此刻的名单,不认日期。"
+    },
+    {
+      "id": "tx_board_series",
+      "title": "腾讯板块序列(板块指数当日分时、日线、当日逐分钟主力净流入)",
+      "layer": "1 行情",
+      "market": [
+        "CN"
+      ],
+      "source": "tencent",
+      "compliance": "cn-public",
+      "module": "tx_boards",
+      "symbol_kind": "none",
+      "mapper_module": "tx_boards",
+      "enabled": true,
+      "stages": {},
+      "function": "board_series",
+      "mapper": "board_series_map",
+      "args": {
+        "codes": [
+          "pt01801081"
+        ],
+        "parts": null,
+        "count": 120
+      },
+      "arg_array_limits": {
+        "codes": 12,
+        "parts": 3
+      },
+      "cache_max_age_sec": 30,
+      "endpoint_label": "web.ifzq.gtimg.cn minute/query + fqkline/get; proxy.finance.qq.com fundflow/hsfundtab",
+      "notes": "parts = minute / fund / kline 的子集(不给 = 全取)。点位是腾讯编的板块指数;分钟主力净流入是当日累计值(元)。"
     }
   ]
 }

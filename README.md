@@ -16,7 +16,7 @@
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
   <a href="CHANGELOG.md"><img alt="源码版本 v2.3.0" src="https://img.shields.io/badge/source-v2.3.0-F35D2B"></a>
   <img alt="A 股短线" src="https://img.shields.io/badge/market-A%20%E8%82%A1-c92a2a">
-  <img alt="193 个数据端点" src="https://img.shields.io/badge/data-193%20endpoints-2f9e44">
+  <img alt="196 个数据端点" src="https://img.shields.io/badge/data-196%20endpoints-2f9e44">
   <img alt="AI：Claude Code、Codex、WorkBuddy 或模型 API" src="https://img.shields.io/badge/AI-Claude%20Code%20%7C%20Codex%20%7C%20WorkBuddy%20%7C%20API-black">
 </p>
 
@@ -96,7 +96,7 @@ scripts/start
 - **AI 复盘可核对**：情绪、资金、题材、龙虎榜、龙头五段，每个数字由程序分三档核对，证据编号能点开回看原始那一行。不荐股、不预测涨跌、不给买卖时机。
 - **交易日志**：每笔交易自动对上入场那天的情绪档和板位，按打法、是否按计划分组看胜率，纪律逐条检查。只在本机。
 - **交易模式**：把买卖规则分层写成战法（41 个可选指标），程序按规则回测，给出胜率、盈亏比、样本去向和逐笔明细；再把几条战法配上仓位档位、名额和风控组成模式，回测资金曲线和最大回撤，启用记账后每天收盘记一笔模拟账本，并列出下一个交易日按规则的清单。规则是你自己定的，数字都由程序算、不经过模型；日线行情最早从 2022-01-04 起，首封时间、封单、题材这类涨停池读数只有本机留过快照的日子才有。
-- **研究与数据**：A 股、港股、美股六阶段个股研究，多空辩论、事件回看和用自然语言描述规则的回测；193 个数据端点（35 层），其中 14 个短线专用；定时提醒可推到系统通知或飞书、企业微信、钉钉群。
+- **研究与数据**：A 股、港股、美股六阶段个股研究，多空辩论、事件回看和用自然语言描述规则的回测；196 个数据端点（35 层），其中 14 个短线专用；定时提醒可推到系统通知或飞书、企业微信、钉钉群。
 
 完整功能说明见[功能总览](docs/features/README.md)：[盯盘、复盘与提醒](docs/features/shortline.md)、[交易日志](docs/features/journal.md)、[研究工具](docs/features/research.md)、[数据与市场](docs/features/data.md)。仓库自带 15 位游资整理后的打法和公开案例，见[人物方法与公开来源](docs/mentor-method-sources.md)。
 

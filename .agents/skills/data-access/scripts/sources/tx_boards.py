@@ -1,0 +1,296 @@
+"""腾讯板块:行业 / 概念板块的实时榜、成分股、分时 / 日线 / 分钟主力净流入。零鉴权。
+
+- 板块榜(tx_board_rank):申万一级(hy,约 31 个)、申万二级(hy2,约 124 个)、概念(gn,约 800 个)的实时涨跌幅、成交额、
+  主力净流入 / 流入 / 流出、上涨家数 / 成分股数、领涨股。一次把要的几类全翻完(每页 200 个)。
+- 成分股(tx_board_members):给一批板块代码,逐个翻完成分股(代码、名称、现价、涨跌幅、流通 / 总市值、成交额)。
+- 板块序列(tx_board_series):板块指数的当日分时、日线,和当日逐分钟的主力净流入(累计值)。
+
+口径(源站原样,不换算):
+- 成交额、主力净流入 / 流入 / 流出:**万元**;流通市值、总市值:**亿元**;分钟主力净流入:**元**(当日累计)。
+- 「主力」是腾讯的口径:逐笔成交里单笔 ≥ 20 万元或 ≥ 6 万股的算主力(= 超大单 + 大单),和东财的「主力净额」不是同一个算法,不能互相比较。
+- 板块指数的点位是腾讯自己编的指数,不是成分股流通市值加权的涨跌幅(那个由上层用成分股报价自己算)。
+
+只取数,不排名打分;取不到就抛错或标缺,不写成 0。
+"""
+from __future__ import annotations
+
+import os
+import re
+import sys
+import time
+from typing import Any, Optional
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from sources._http import http_get  # noqa: E402
+from sources.mappers import ev, extracted, out  # noqa: E402
+
+_HDR = {"User-Agent": "Mozilla/5.0", "Referer": "https://gu.qq.com/"}
+_RANK = "https://proxy.finance.qq.com/cgi/cgi-bin/rank/pt/getRank"
+_MEMBERS = "https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList"
+_MINUTE = "https://web.ifzq.gtimg.cn/appstock/app/minute/query"
+_KLINE = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
+_FUND = "https://proxy.finance.qq.com/cgi/cgi-bin/fundflow/hsfundtab"
+_QT = "https://qt.gtimg.cn/q="
+
+BOARD_TYPES = ("hy", "hy2", "gn")
+_KIND = {"hy": "industry1", "hy2": "industry2", "gn": "concept"}
+_CODE = re.compile(r"pt[0-9A-Za-z]{6,10}")
+_PAGE = 200
+_MAX_PAGES = 12
+_GAP_SEC = 0.12
+MEMBER_CODES_MAX = 40
+SERIES_CODES_MAX = 12
+SERIES_PARTS = ("minute", "fund", "kline")
+
+
+def _f(v: Any) -> Optional[float]:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if x == x and x not in (float("inf"), float("-inf")) else None
+
+
+def _json(url: str, params: dict) -> dict:
+    r = http_get(url, params=params, headers=_HDR, timeout=10, ext="json")
+    r.raise_for_status()
+    j = r.json()
+    if not isinstance(j, dict):
+        raise ValueError("腾讯板块接口返回的不是对象")
+    return j
+
+
+def _data(j: dict) -> dict:
+    if j.get("code") not in (0, "0"):
+        raise ValueError(f"腾讯板块接口返回 code={j.get('code')} {str(j.get('msg') or '')[:60]}")
+    d = j.get("data")
+    if not isinstance(d, dict):
+        raise ValueError("腾讯板块接口没有 data")
+    return d
+
+
+def _pages(url: str, params: dict) -> tuple[list[dict], int]:
+    """翻到 total 条为止;短页 / 空页就停。返回 (行, 源站说的总数)。"""
+    rows: list[dict] = []
+    total = 0
+    for page in range(_MAX_PAGES):
+        d = _data(_json(url, {**params, "offset": page * _PAGE, "count": _PAGE}))
+        got = [x for x in (d.get("rank_list") or []) if isinstance(x, dict)]
+        total = int(_f(d.get("total")) or 0) or total
+        rows += got
+        if not got or len(got) < _PAGE or (total and len(rows) >= total):
+            break
+        time.sleep(_GAP_SEC)
+    return rows, total
+
+
+def _uniq(rows: list[dict], key: str) -> list[dict]:
+    return list({r[key]: r for r in reversed(rows)}.values())[::-1]
+
+
+def _up_total(zgb: Any) -> tuple[Optional[int], Optional[int]]:
+    m = re.fullmatch(r"(\d+)/(\d+)", str(zgb or "").strip())
+    return (int(m.group(1)), int(m.group(2))) if m else (None, None)
+
+
+def _board_row(x: dict, kind: str) -> Optional[dict]:
+    code = str(x.get("code") or "")
+    if not _CODE.fullmatch(code) or not x.get("name"):
+        return None
+    up, total = _up_total(x.get("zgb"))
+    raw_lead = x.get("lzg")
+    lead: dict = raw_lead if isinstance(raw_lead, dict) else {}
+    return {
+        "code": code, "name": str(x["name"]), "kind": kind,
+        "pct": _f(x.get("zdf")), "speed_pct": _f(x.get("speed")), "amount_wan": _f(x.get("turnover")),
+        "float_cap_yi": _f(x.get("ltsz")), "total_cap_yi": _f(x.get("zsz")),
+        "main_net_wan": _f(x.get("zljlr")), "main_in_wan": _f(x.get("zllr")), "main_out_wan": _f(x.get("zllc")),
+        "up": up, "members": total,
+        "leader": {"symbol": str(lead.get("code") or ""), "name": str(lead.get("name") or ""), "pct": _f(lead.get("zdf"))} if lead.get("code") else None,
+    }
+
+
+def _source_time(code: str) -> str:
+    """板块行情的时间戳(YYYYMMDDHHMMSS):板块榜接口自己不带时间,另问一次腾讯行情。取不到返回空串。"""
+    try:
+        r = http_get(_QT + code, headers=_HDR, timeout=8, encoding="gbk", ext="txt")
+        vals = r.text.split('"')[1].split("~")
+        stamp = vals[30].strip() if len(vals) > 30 else ""
+        return stamp if re.fullmatch(r"\d{14}", stamp) else ""
+    except Exception:
+        return ""
+
+
+def board_rank(board_type: str = "all") -> dict:
+    """板块实时榜。board_type: hy(申万一级)/ hy2(申万二级)/ gn(概念)/ all(三类都取)。
+
+    返回 {boards: [{code, name, kind(industry1|industry2|concept), pct(%), speed_pct(%), amount_wan, float_cap_yi, total_cap_yi,
+    main_net_wan, main_in_wan, main_out_wan, up(上涨家数), members(成分股数), leader}], totals: {类: 源站说的个数}, got: {类: 实际取到},
+    source_time(YYYYMMDDHHMMSS,取不到为空)}。某一类没翻全时 got < totals,映射层标 partial。
+    """
+    types = BOARD_TYPES if board_type == "all" else (board_type,)
+    if any(t not in BOARD_TYPES for t in types):
+        raise ValueError(f"board_type 须为 {list(BOARD_TYPES)} 或 all")
+    boards: list[dict] = []
+    totals: dict[str, int] = {}
+    got: dict[str, int] = {}
+    for t in types:
+        rows, total = _pages(_RANK, {"board_type": t, "sort_type": "priceRatio", "direct": "down"})
+        parsed = [b for b in (_board_row(x, _KIND[t]) for x in rows) if b]
+        uniq = _uniq(parsed, "code")
+        boards += uniq
+        totals[t], got[t] = total or len(uniq), len(uniq)
+        time.sleep(_GAP_SEC)
+    if not boards:
+        raise ValueError("腾讯板块榜是空的")
+    return {"board_type": board_type, "boards": boards, "totals": totals, "got": got, "source_time": _source_time(boards[0]["code"])}
+
+
+def board_rank_map(result: dict, ctx: dict) -> dict:
+    ref = extracted(ctx, result)
+    stamp = result.get("source_time") or ""
+    period = f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}" if stamp else (ctx.get("as_of") or "")
+    mctx = {**ctx, "symbol": "MARKET", "market": "CN"}
+    evs = [ev(mctx, "board_count", result["got"][t], "个", period, record_key=t, raw_ref=ref,
+              note="腾讯板块榜;成交额 / 主力净流入单位万元,市值亿元;主力 = 超大单 + 大单(单笔 ≥ 20 万元或 ≥ 6 万股)") for t in result["got"]]
+    short = [t for t in result["got"] if result["got"][t] < result["totals"].get(t, 0)]
+    missing = [{"field": "board_count", "record_key": t, "reason": f"源站说有 {result['totals'][t]} 个,只取到 {result['got'][t]} 个"} for t in short]
+    if not stamp:
+        missing.append({"field": "source_time", "reason": "板块行情时间戳没取到,不知道这份榜是哪天几点的"})
+    return out(evs, extra={"result": result}, missing=missing, status="partial" if missing else None)
+
+
+def _member_row(x: dict) -> Optional[dict]:
+    sym = str(x.get("code") or "")
+    if not re.fullmatch(r"(?:sh|sz|bj)\d{6}", sym):
+        return None
+    return {"symbol": sym, "name": str(x.get("name") or ""), "price": _f(x.get("zxj")), "pct": _f(x.get("zdf")),
+            "float_cap_yi": _f(x.get("ltsz")), "total_cap_yi": _f(x.get("zsz")), "amount_wan": _f(x.get("turnover"))}
+
+
+def board_members(codes: Any) -> dict:
+    """一批板块的成分股。codes: 板块代码数组(pt 开头,最多 40 个)。
+
+    返回 {boards: [{code, total(源站说的只数), members: [{symbol, name, price, pct(%), float_cap_yi, total_cap_yi, amount_wan}], error?}]}。
+    某个板块取不到只记在它自己的 error 里,不拖垮整批;全部取不到才抛错。
+    """
+    if not isinstance(codes, list) or not 1 <= len(codes) <= MEMBER_CODES_MAX or any(not isinstance(c, str) or not _CODE.fullmatch(c) for c in codes):
+        raise ValueError(f"codes 须为 1..{MEMBER_CODES_MAX} 个 pt 开头的板块代码")
+    boards: list[dict] = []
+    for code in dict.fromkeys(codes):
+        try:
+            rows, total = _pages(_MEMBERS, {"_appver": "11.17.0", "board_code": code, "sort_type": "priceRatio", "direct": "down"})
+            members = [m for m in (_member_row(x) for x in rows) if m]
+            members = _uniq(members, "symbol")
+            boards.append({"code": code, "total": total or len(members), "members": members})
+        except Exception as e:  # noqa: BLE001  一个板块失败不拖垮整批
+            boards.append({"code": code, "total": 0, "members": [], "error": f"{type(e).__name__}: {str(e)[:120]}"})
+        time.sleep(_GAP_SEC)
+    if all(b.get("error") for b in boards):
+        raise ValueError(f"{len(boards)} 个板块的成分股都没取到:{boards[0]['error']}")
+    return {"boards": boards}
+
+
+def board_members_map(result: dict, ctx: dict) -> dict:
+    ref = extracted(ctx, result)
+    period = ctx.get("as_of") or ""
+    evs, missing = [], []
+    for b in result["boards"]:
+        if b.get("error"):
+            missing.append({"field": "member_count", "record_key": b["code"], "reason": b["error"]})
+            continue
+        evs.append(ev({**ctx, "symbol": "MARKET", "market": "CN"}, "member_count", len(b["members"]), "只", period, record_key=b["code"], raw_ref=ref))
+        if len(b["members"]) < b["total"]:
+            missing.append({"field": "member_count", "record_key": b["code"], "reason": f"源站说有 {b['total']} 只,只取到 {len(b['members'])} 只"})
+    return out(evs, extra={"result": result}, missing=missing, status="partial" if missing else None)
+
+
+def _minute(code: str) -> dict:
+    d = _json(_MINUTE, {"code": code}).get("data") or {}
+    node = d.get(code) or {}
+    inner = (node.get("data") or {}) if isinstance(node, dict) else {}
+    date = str(inner.get("date") or "")
+    points = []
+    for line in inner.get("data") or []:
+        parts = str(line).split()
+        if len(parts) >= 3 and re.fullmatch(r"\d{4}", parts[0]) and _f(parts[1]) is not None:
+            points.append({"time": f"{parts[0][:2]}:{parts[0][2:]}", "price": _f(parts[1]), "volume_cum": _f(parts[2])})
+    qt = ((node.get("qt") or {}).get(code) or []) if isinstance(node, dict) else []
+    if not re.fullmatch(r"\d{8}", date) or not points:
+        raise ValueError("板块分时是空的")
+    return {"date": f"{date[:4]}-{date[4:6]}-{date[6:]}", "prev_close": _f(qt[4]) if len(qt) > 4 else None, "points": points}
+
+
+def _fund(code: str) -> dict:
+    d = _data(_json(_FUND, {"code": code, "type": "todayFundTrend", "klineNeedDay": 20}))
+    rows = ((d.get("todayFundTrend") or {}).get("minList")) or []
+    points = []
+    for x in rows:
+        t = str(x.get("time") or "")
+        if re.fullmatch(r"\d{12}", t) and _f(x.get("MainNetInflow")) is not None:
+            points.append({"time": f"{t[8:10]}:{t[10:]}", "main_net_yuan": _f(x.get("MainNetInflow")), "super_net_yuan": _f(x.get("SuperNetInflow")),
+                           "big_net_yuan": _f(x.get("BigNetInflow")), "date": f"{t[:4]}-{t[4:6]}-{t[6:8]}"})
+    if not points:
+        raise ValueError("板块分钟主力净流入是空的")
+    date = points[-1]["date"]
+    return {"date": date, "points": [{k: v for k, v in p.items() if k != "date"} for p in points if p["date"] == date]}
+
+
+def _kline(code: str, count: int) -> dict:
+    d = (_json(_KLINE, {"param": f"{code},day,,,{count},qfq"}).get("data") or {}).get(code) or {}
+    rows = d.get("day") or d.get("qfqday") or []
+    bars = []
+    for r in rows:
+        if isinstance(r, list) and len(r) >= 6 and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(r[0])):
+            o, c, h, lo, v = (_f(r[i]) for i in range(1, 6))
+            if None not in (o, c, h, lo):
+                bars.append({"date": r[0], "open": o, "close": c, "high": h, "low": lo, "volume": v})
+    if not bars:
+        raise ValueError("板块日线是空的")
+    return {"bars": bars}
+
+
+def board_series(codes: Any, parts: Any = None, count: int = 120) -> dict:
+    """板块指数的当日分时 / 日线 / 逐分钟主力净流入。codes: 最多 12 个板块代码;parts: minute / fund / kline 的子集(不给 = 三样都取)。
+
+    返回 {boards: [{code, minute?: {date, prev_close, points:[{time, price, volume_cum}]}, fund?: {date, points:[{time, main_net_yuan(累计), super_net_yuan, big_net_yuan}]},
+    kline?: {bars:[{date, open, close, high, low, volume}]}, errors: {part: 原因}}]}。
+    """
+    if not isinstance(codes, list) or not 1 <= len(codes) <= SERIES_CODES_MAX or any(not isinstance(c, str) or not _CODE.fullmatch(c) for c in codes):
+        raise ValueError(f"codes 须为 1..{SERIES_CODES_MAX} 个 pt 开头的板块代码")
+    want = list(SERIES_PARTS) if parts is None else parts
+    if not isinstance(want, list) or not want or any(p not in SERIES_PARTS for p in want):
+        raise ValueError(f"parts 须为 {list(SERIES_PARTS)} 的子集")
+    count = int(count)
+    if not 2 <= count <= 640:
+        raise ValueError("count 须在 2..640")
+    loaders = {"minute": _minute, "fund": _fund, "kline": lambda c: _kline(c, count)}
+    boards = []
+    for code in dict.fromkeys(codes):
+        b: dict = {"code": code, "errors": {}}
+        for p in dict.fromkeys(want):
+            try:
+                b[p] = loaders[p](code)
+            except Exception as e:  # noqa: BLE001
+                b["errors"][p] = f"{type(e).__name__}: {str(e)[:120]}"
+            time.sleep(_GAP_SEC)
+        boards.append(b)
+    if all(len(b["errors"]) == len(set(want)) for b in boards):
+        raise ValueError(f"板块序列一样都没取到:{next(iter(boards[0]['errors'].values()))}")
+    return {"boards": boards, "parts": list(dict.fromkeys(want))}
+
+
+def board_series_map(result: dict, ctx: dict) -> dict:
+    ref = extracted(ctx, result)
+    mctx = {**ctx, "symbol": "MARKET", "market": "CN"}
+    evs, missing = [], []
+    for b in result["boards"]:
+        for p, why in b["errors"].items():
+            missing.append({"field": f"{p}_points", "record_key": b["code"], "reason": why})
+        if "minute" in b:
+            evs.append(ev(mctx, "minute_points", len(b["minute"]["points"]), "根", b["minute"]["date"], record_key=b["code"], raw_ref=ref, note="腾讯板块指数分时;点位是腾讯编的指数"))
+        if "fund" in b:
+            evs.append(ev(mctx, "fund_points", len(b["fund"]["points"]), "根", b["fund"]["date"], record_key=b["code"], raw_ref=ref, note="逐分钟主力净流入,当日累计,元;主力 = 超大单 + 大单"))
+        if "kline" in b:
+            evs.append(ev(mctx, "kline_bars", len(b["kline"]["bars"]), "根", b["kline"]["bars"][-1]["date"], record_key=b["code"], raw_ref=ref))
+    return out(evs, extra={"result": result}, missing=missing, status="partial" if missing else None)
