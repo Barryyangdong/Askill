@@ -336,5 +336,11 @@ export const FINANCE_SCHEDULE: ScheduleDef = {
       // 箭头包一层:verdicts.ts 反过来引用本文件,直接写函数名在加载顺序颠倒时会读到未初始化的绑定
       run: (j) => verdictDue(j),
     },
+    {
+      id: "tactics_panel_update", label: "战法面板更新", at: "16:45", defaultEnabled: true,
+      description: "A 股收盘后把战法回测用的日线面板补到当天(通达信盘后包,一个交易日约 10 秒),并合并当天的涨停池定稿快照。排在短线收盘取数之后;当天的包还没发布或下载失败时写明原因,隔 10 分钟再试。面板还是空的不会自动回补历史。不推送消息。",
+      // 动态导入:和上面几条同一个写法,不让定时清单的加载顺序牵扯到战法模块
+      run: async (j) => (await import("./tactics.ts")).tacticsPanelJob(j),
+    },
   ],
 };

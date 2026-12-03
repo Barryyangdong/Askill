@@ -8,6 +8,7 @@
 import "./register.ts";
 import "./shortline/monitor.ts";
 import "./mode_studio.ts";
+import "./tactics.ts";
 import "./watchlist.ts";
 import "./shortline/pattern_lab.ts";
 import "./plan_review.ts";

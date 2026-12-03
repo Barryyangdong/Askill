@@ -332,6 +332,8 @@ export const FINANCE_PLUGIN: Plugin = {
     perf: { label: "收益率", module: "backtest.portfolio_perf", requiresAgent: false, timeoutMs: 180_000 },
     // 找标的：搜索框联想和自选批量粘贴用，只读公开搜索接口、不落盘、不用模型。批量最多 30 个、东财限流每次约 1 秒。
     search: { label: "找标的", module: "backtest.symbol_search", requiresAgent: false, timeoutMs: 90_000 },
+    // 战法回测（backtest.tactics.cli）故意不登记在这里：登记了就进助手的工具目录，模型能自己跑回测、读样本。
+    // 它只由页面经 /view/tactics 触发，进程由 tactics.ts 自己起（要显式带上数据根）。
   },
 
   /** 普通对话的资料召回:金融文档常见的类型词不算文件名主体;「研报」是明确指向资料库的说法(#39) */
