@@ -1,0 +1,779 @@
+{
+ "schema": 1,
+ "note": "示例参数，非推荐：数值是为了演示这类形态怎么写成规则而随手定的，没有经过挑选，也不代表有效。",
+ "presets": [
+  {
+   "id": "first_board",
+   "note": "示例参数，非推荐：数值是为了演示这类形态怎么写成规则而随手定的，没有经过挑选，也不代表有效。",
+   "description": "当日第一次涨停（连板数为 1）、不是一字板。",
+   "tactic": {
+    "name": "首板",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 60
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": []
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "zt",
+       "op": "is",
+       "value": true
+      },
+      {
+       "ind": "lb",
+       "op": "between",
+       "value": [
+        1,
+        1
+       ]
+      },
+      {
+       "ind": "yz",
+       "op": "is",
+       "value": false
+      }
+     ]
+    },
+    "rank": {
+     "by": "amount",
+     "dir": "desc",
+     "top": 5,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [
+     {
+      "type": "board_break",
+      "when": "same_day"
+     },
+     {
+      "type": "stop_loss",
+      "pct": 7
+     }
+    ],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 5,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "second_board",
+   "note": "示例参数，非推荐：数值是为了演示这类形态怎么写成规则而随手定的，没有经过挑选，也不代表有效。",
+   "description": "当日是第二个连板、不是一字板。",
+   "tactic": {
+    "name": "二板确认",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 60
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": []
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "lb",
+       "op": "between",
+       "value": [
+        2,
+        2
+       ]
+      },
+      {
+       "ind": "yz",
+       "op": "is",
+       "value": false
+      }
+     ]
+    },
+    "rank": {
+     "by": "amount",
+     "dir": "desc",
+     "top": 5,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [
+     {
+      "type": "board_break",
+      "when": "same_day"
+     },
+     {
+      "type": "stop_loss",
+      "pct": 7
+     }
+    ],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 5,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "third_board_plus",
+   "note": "示例参数，非推荐：数值是为了演示这类形态怎么写成规则而随手定的，没有经过挑选，也不代表有效。",
+   "description": "当日连板数不少于 3、不是一字板。",
+   "tactic": {
+    "name": "三连板及以上",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 60
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": []
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "lb",
+       "op": ">=",
+       "value": 3
+      },
+      {
+       "ind": "yz",
+       "op": "is",
+       "value": false
+      }
+     ]
+    },
+    "rank": {
+     "by": "lb",
+     "dir": "desc",
+     "top": 3,
+     "skip_prev_selected": false
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [
+     {
+      "type": "board_break",
+      "when": "same_day"
+     },
+     {
+      "type": "stop_loss",
+      "pct": 7
+     }
+    ],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 5,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "streak_first_down",
+   "note": "示例参数，非推荐：数值是为了演示这类形态怎么写成规则而随手定的，没有经过挑选，也不代表有效。",
+   "description": "前一日还在连板（不少于 2 板），当日没涨停且收跌。",
+   "tactic": {
+    "name": "连板首阴",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 60
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": []
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "lb",
+       "op": ">=",
+       "value": 2,
+       "offset": -1
+      },
+      {
+       "ind": "zt",
+       "op": "is",
+       "value": false
+      },
+      {
+       "ind": "pct",
+       "op": "<",
+       "value": 0
+      }
+     ]
+    },
+    "rank": {
+     "by": "amount",
+     "dir": "desc",
+     "top": 5,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [
+     {
+      "type": "stop_loss",
+      "pct": 7
+     },
+     {
+      "type": "take_profit",
+      "pct": 15
+     }
+    ],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 5,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "break_then_rebound",
+   "note": "示例参数，非推荐：数值是为了演示这类形态怎么写成规则而随手定的，没有经过挑选，也不代表有效。",
+   "description": "两天前在连板（不少于 2 板），前一日断板，当日重新涨停。",
+   "tactic": {
+    "name": "断板反包",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 60
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": []
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "lb",
+       "op": ">=",
+       "value": 2,
+       "offset": -2
+      },
+      {
+       "ind": "zt",
+       "op": "is",
+       "value": false,
+       "offset": -1
+      },
+      {
+       "ind": "zt",
+       "op": "is",
+       "value": true
+      },
+      {
+       "ind": "yz",
+       "op": "is",
+       "value": false
+      }
+     ]
+    },
+    "rank": {
+     "by": "amount",
+     "dir": "desc",
+     "top": 5,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [
+     {
+      "type": "board_break",
+      "when": "same_day"
+     },
+     {
+      "type": "stop_loss",
+      "pct": 7
+     }
+    ],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 5,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "broken_board_next_day",
+   "note": "示例参数，非推荐：数值是为了演示这类形态怎么写成规则而随手定的，没有经过挑选，也不代表有效。",
+   "description": "当日触及涨停没封住（炸板），次日开盘买入。",
+   "tactic": {
+    "name": "炸板次日",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 60
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": []
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "zb",
+       "op": "is",
+       "value": true
+      },
+      {
+       "ind": "pct",
+       "op": ">=",
+       "value": 3
+      }
+     ]
+    },
+    "rank": {
+     "by": "amount",
+     "dir": "desc",
+     "top": 5,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [
+     {
+      "type": "stop_loss",
+      "pct": 7
+     },
+     {
+      "type": "take_profit",
+      "pct": 15
+     }
+    ],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 5,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "weak_to_strong",
+   "note": "示例参数，非推荐：数值是为了演示这类形态怎么写成规则而随手定的，没有经过挑选，也不代表有效。这是日线上的近似写法；按集合竞价判的「竞价弱转强」需要竞价数据，第一期没有。",
+   "description": "两天前涨停，前一日没封住或收跌，当日高开并收涨不少于 5%。",
+   "tactic": {
+    "name": "弱转强",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 60
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": []
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "zt",
+       "op": "is",
+       "value": true,
+       "offset": -2
+      },
+      {
+       "ind": "zt",
+       "op": "is",
+       "value": false,
+       "offset": -1
+      },
+      {
+       "ind": "open_pct",
+       "op": ">=",
+       "value": 2
+      },
+      {
+       "ind": "pct",
+       "op": ">=",
+       "value": 5
+      }
+     ]
+    },
+    "rank": {
+     "by": "amount",
+     "dir": "desc",
+     "top": 5,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [
+     {
+      "type": "stop_loss",
+      "pct": 7
+     },
+     {
+      "type": "take_profit",
+      "pct": 15
+     }
+    ],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 5,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "low_first_board",
+   "note": "示例参数，非推荐：数值是为了演示这类形态怎么写成规则而随手定的，没有经过挑选，也不代表有效。",
+   "description": "首板，且近 20 日只涨停过这一次、近 20 日涨幅不超过 20%。",
+   "tactic": {
+    "name": "低位首板",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 60
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": []
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "zt",
+       "op": "is",
+       "value": true
+      },
+      {
+       "ind": "lb",
+       "op": "between",
+       "value": [
+        1,
+        1
+       ]
+      },
+      {
+       "ind": "yz",
+       "op": "is",
+       "value": false
+      },
+      {
+       "ind": "zt_count_n",
+       "op": "<=",
+       "value": 1,
+       "param": 20
+      },
+      {
+       "ind": "ret_n",
+       "op": "<=",
+       "value": 20,
+       "param": 20
+      }
+     ]
+    },
+    "rank": {
+     "by": "amount",
+     "dir": "desc",
+     "top": 5,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [
+     {
+      "type": "board_break",
+      "when": "same_day"
+     },
+     {
+      "type": "stop_loss",
+      "pct": 7
+     }
+    ],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 5,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
+   "id": "ice_point_first_board",
+   "note": "示例参数，非推荐：数值是为了演示这类形态怎么写成规则而随手定的，没有经过挑选，也不代表有效。",
+   "description": "市场涨停家数很少或跌停家数很多的日子里的首板。",
+   "tactic": {
+    "name": "冰点首板",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     },
+     {
+      "ind": "list_days",
+      "op": "<",
+      "value": 60
+     },
+     {
+      "ind": "board",
+      "op": "in",
+      "value": [
+       "bse"
+      ]
+     }
+    ],
+    "timing": {
+     "mode": "any",
+     "items": [
+      {
+       "ind": "zt_count",
+       "op": "<=",
+       "value": 25
+      },
+      {
+       "ind": "dt_count",
+       "op": ">=",
+       "value": 20
+      }
+     ]
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "zt",
+       "op": "is",
+       "value": true
+      },
+      {
+       "ind": "lb",
+       "op": "between",
+       "value": [
+        1,
+        1
+       ]
+      },
+      {
+       "ind": "yz",
+       "op": "is",
+       "value": false
+      }
+     ]
+    },
+    "rank": {
+     "by": "amount",
+     "dir": "desc",
+     "top": 5,
+     "skip_prev_selected": true
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [
+     {
+      "type": "board_break",
+      "when": "same_day"
+     },
+     {
+      "type": "stop_loss",
+      "pct": 7
+     }
+    ],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 5,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  }
+ ]
+}
