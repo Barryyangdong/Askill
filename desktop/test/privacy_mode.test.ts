@@ -68,7 +68,7 @@ test("隐私模式接到了持仓、导入预览、对话、研究记录和顶�
   assert.equal((portfolio.match(/\{p\(`\$\{/g) ?? []).length, 3, "持仓浮盈、旧清仓逐条与合计三处盈亏金额都要遮");
   for (const why of ["show(i.why)", "show(l.why)", "show(f.why)"]) assert.ok(portfolio.includes(why), `说明文字 ${why} 里的股数要按措辞遮`);
   assert.match(portfolio, /hide \? maskPrivateText\(text\) : text/);
-  assert.match(portfolio, /\{fmtPx\(h\.price\)\}/, "现价是公开行情，不遮");
+  assert.match(portfolio, /: fmtPx\(h\.price\)\}/, "现价是公开行情，不遮");
   assert.match(portfolio, /\$\{h\.pnl_pct\}%/, "盈亏百分比不遮");
   assert.match(portfolio, /context: aiContext/, "发给 AI 的仍是原值");
 

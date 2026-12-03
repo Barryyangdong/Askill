@@ -1613,8 +1613,12 @@ export async function debateBackground(ctx: ServiceContext, req: Parameters<type
       const body = [`# ${policy.title} · ${latest.symbol}`, "", `状态：${statusLabel}`, `共同资料：${latest.evidence_count}`, ...latest.gaps, "",
         ...latest.stages.filter(s => s.status === "done").sort((a,b) => Number(b.id === currentPlugin().debate?.comparisonStage) - Number(a.id === currentPlugin().debate?.comparisonStage)).flatMap(s => [
           `## ${s.label}`, "", s.text, "", "### 数字复核", s.audit ? `数字 ${s.audit.total} 个 · 来源吻合 ${s.audit.bound} · 自算通过 ${s.audit.derived} · 待核对 ${s.audit.loose}` : "未提供复核结果",
-          ...(s.audit?.badMath ?? []).map(b=>`- 算式：${b.raw}；重算结果：${b.recomputed}${b.percent?"%":""}`), "", "---", "",
-        ])].join("\n");
+          ...(s.audit?.badMath ?? []).map(b=>`- 算式：${b.raw}；重算结果：${b.recomputed}${b.percent?"%":""}`),
+          ...(s.audit?.unsourced?.length ? [`- 待核对的数字：${s.audit.unsourced.join("、")}`] : []), "", "---", "",
+        ]),
+        // 没完成的环节照实写进归档：哪一段、为什么没成
+        ...latest.stages.filter(s => s.status === "failed" || s.status === "cancelled").flatMap(s => [`- 未完成：${s.label}${s.error ? `（${s.error}）` : ""}`]),
+      ].join("\n");
       const marker = `<!-- run:${latest.id} -->`;
       if (!(ledgerList(ctx, policy.kind)[policy.kind] ?? []).some(r => String(r.body ?? "").includes(marker))) {
         const fields = ledgerKinds(ctx)[policy.kind]?.properties;

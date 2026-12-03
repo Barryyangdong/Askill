@@ -8,6 +8,11 @@
 - 沉浸式复盘设计稿：https://claude.ai/artifact/WSFRvFrKebsZm3ZibUceVv
 - 测试基线：desktop 716 例中 2 例失败（`distillation` 缺 Router、`kline_http_compat` 依赖 .venv），改造前就存在；orchestrator 的失败均为环境类（缺 .venv、以 root 运行）。desktop 测试用 `node --test --test-concurrency=1 test/*.test.ts` 跑，并发跑会抢 5173 端口。
 
+## 2026-12-03 全站深度优化（分支 opt/integration）
+- 按游资页、选手页重做的同一套做法（`docs/handoff/worklog/` 下的 opt-*-done.md 各线记录），把除盘面、题材、游资、选手外的页面逐页体检、合并、精简：今日、复盘其余（AI 解读、历史与统计）、个股（三页合一）、研究（产业链、模式研究、资料库）、交易日志（四个栏目）、我的股票总览、设置六分区。
+- 导航改成 6 个一级、18 个侧栏入口，旧地址都保留；最终导航树见 `worklog/opt-integration-nav-done.md`，未落地的更大合并见 `ia-proposal.md`。
+- 删掉的整页功能：市场解读（浏览器直连模型、数字不核对）、产业信号单页（并进产业链）。
+
 ## 用户的偏好（项目主人是产品经理，用中文沟通）
 - 界面气质：扁平、极简、高级、有科技感、带一点炫酷，参考苹果和谷歌的克制；不要 AI 味（渐变铺色、光晕堆叠、emoji、胶囊按钮、仪表盘或粒子装饰、营销腔文案）。详见 `design-brief.md`。
 - 复盘要两种模式并存且都做深：非全屏是上下滚动的信息流；全屏“沉浸式”是大屏看板，不对面板做取舍，全部面板靠场景编排纳入。详见 `review-modes-spec.md`。

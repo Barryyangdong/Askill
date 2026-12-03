@@ -1,12 +1,10 @@
-/** 最近五个交易日的热度与最高板跟踪。 */
+/** 历史与统计 · 近 5 个交易日的热度与龙头谱系(页面在 StatsFeed.tsx，面板登记在 statsPanels.tsx)。ViewTabProps 是复盘各分页共用的入参。 */
 import { CalendarRange, GitBranch } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useAiPage } from "../../../core/ai/pageContext";
 import { Section } from "./FactsPanels";
 import { finite, pctColor, rate, safeArray, signed } from "./format";
-import { useShortlineView } from "./useView";
 import type { LineageItem, WeeklyDay, WeeklyResult } from "./viewTypes";
-import { GapsAndSource, ViewSlot } from "./ViewBits";
+import { GapsAndSource } from "./ViewBits";
 
 export interface ViewTabProps { day: string; refreshNonce: number; onBusy: (busy: boolean) => void }
 
@@ -165,16 +163,4 @@ export function WeeklyView({ r }: { r: WeeklyResult }) {
       <GapsAndSource gaps={safeArray<string>(r.gaps)} source={r.source} />
     </div>
   );
-}
-
-export function WeeklyTab({ day, refreshNonce, onBusy }: ViewTabProps) {
-  const [st] = useShortlineView<WeeklyResult>("shortline_weekly", day, undefined, refreshNonce, onBusy);
-  const r = st.state === "done" ? st.data : null;
-  useAiPage(r ? {
-    key: `shortline:weekly:${day}`,
-    title: `近 5 天情绪 ${day}`,
-    context: weeklySummary(r),
-    suggestions: ["这 5 天的情绪变化体现在哪些读数上", "前几天的最高板现在表现如何"],
-  } : null);
-  return <ViewSlot st={st} label="近 5 天热度">{(d) => <WeeklyView r={d} />}</ViewSlot>;
 }

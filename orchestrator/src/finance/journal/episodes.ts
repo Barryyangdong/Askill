@@ -35,7 +35,7 @@ export const CN_NOT_STOCK = /^(?:[15]\d{5}|0[12]\d{4}|204\d{3})$/;
 export const isJournalSymbol = (symbol: string): boolean => A_SHARE.test(symbol) && !CN_NOT_STOCK.test(symbol);
 export const JOURNAL_ONLY_STOCKS = "交易日志只管 A 股股票:代码要是 6 位数字,ETF、基金、债券、可转债、回购不记";
 const EPS = 1e-8;
-export const T0_WARNING = "部分卖出没证明有足够的隔夜底仓,不认定为可执行的 A 股做 T";
+export const T0_WARNING = "有卖出超过了当天开盘前持有的股数(当天买进的当天不能卖),没证明有足够的隔夜底仓,不认定为可执行的 A 股做 T";
 
 export interface EpisodeFill {
   trade_id: string;
@@ -59,6 +59,8 @@ export interface Episode {
   /** 从期初持仓开始:第一天不是真实买入日,持有天数偏短 */
   from_opening: boolean;
   has_split: boolean;
+  /** 这一轮里最后一次送转的日子(没有 = null):之前写下的止损价是送转前的价位,不能直接和送转后的成本比 */
+  last_split: string | null;
   /** 这一轮里到账的现金分红(元),不计入盈亏 */
   dividends: number;
   /** 开这一轮那笔流水的录入时间(同日入场时排先后用) */
@@ -98,7 +100,7 @@ export interface EpisodeResult {
 interface Builder {
   id: string; symbol: string; name: string; created_at: string;
   trade_ids: string[]; fills: EpisodeFill[];
-  from_opening: boolean; has_split: boolean; dividends: number;
+  from_opening: boolean; has_split: boolean; last_split: string | null; dividends: number;
   peak: number;
   gross: number; rCost: number; rShares: number; rFee: number;
   byDate: Map<string, number>;
@@ -125,7 +127,7 @@ function finalize(b: Builder, pos: number, cost: number): Episode {
       : sum(buys.map((f) => f.price * f.shares)) / buyShares;
   const ep: Episode = {
     id: b.id, symbol: b.symbol, name: b.name, trade_ids: b.trade_ids, fills: b.fills,
-    from_opening: b.from_opening, has_split: b.has_split, dividends: pyRound(b.dividends, 2),
+    from_opening: b.from_opening, has_split: b.has_split, last_split: b.last_split, dividends: pyRound(b.dividends, 2),
     created_at: b.created_at, first_buy: buys[0]!.date,
     last_sell: sells.length ? sells[sells.length - 1]!.date : null,
     closed: sells.length > 0 && pos <= EPS,
@@ -179,7 +181,7 @@ export function buildEpisodes(trades: readonly Trade[], cfg: FeeConfig, ledgerIs
     //    没写账户的分红只有一个账户拿着这只票时挂到它名下;没写账户的买卖按 buyAccountFor / sellAccountFor 归户
     if (t.type === "split" && !t.account) {
       const all = [...books].filter(([k]) => k.endsWith(`\u0000${t.symbol}`)).map(([, v]) => v);
-      for (const b of all) if (b.cur && b.pos > EPS) { b.pos *= t.ratio!; b.sellable *= t.ratio!; b.cur.trade_ids.push(t.id); b.cur.has_split = true; }
+      for (const b of all) if (b.cur && b.pos > EPS) { b.pos *= t.ratio!; b.sellable *= t.ratio!; b.cur.trade_ids.push(t.id); b.cur.has_split = true; b.cur.last_split = t.date; }
       continue;
     }
     let account = t.account;
@@ -205,7 +207,7 @@ export function buildEpisodes(trades: readonly Trade[], cfg: FeeConfig, ledgerIs
       // 空仓时的送转不改股数(持仓页同样不改)
       if (bk.cur && bk.pos > EPS) {
         bk.pos *= t.ratio!; bk.sellable *= t.ratio!;
-        bk.cur.trade_ids.push(t.id); bk.cur.has_split = true;
+        bk.cur.trade_ids.push(t.id); bk.cur.has_split = true; bk.cur.last_split = t.date;
       }
       continue;
     }
@@ -221,7 +223,7 @@ export function buildEpisodes(trades: readonly Trade[], cfg: FeeConfig, ledgerIs
       if (!bk.cur || bk.pos <= EPS) {
         bk.cur = {
           id: t.id, symbol: t.symbol, name: "", created_at: t.created_at, trade_ids: [], fills: [],
-          from_opening: t.type === "opening", has_split: false, dividends: 0,
+          from_opening: t.type === "opening", has_split: false, last_split: null, dividends: 0,
           peak: 0, gross: 0, rCost: 0, rShares: 0, rFee: 0, byDate: new Map(), unverified: false,
         };
         bk.pos = 0; bk.cost = 0; bk.fee = 0;

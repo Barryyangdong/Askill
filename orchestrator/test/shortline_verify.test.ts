@@ -272,6 +272,23 @@ test("被检验那一场没收盘:对账标暂定,不进战绩;前一晚没写�
   } finally { cleanup(ctx); }
 });
 
+test("视图给出「这晚的条件锁了没有」:下一场 09:15 起锁;复盘日就是今天不锁;下一场说不准不锁(保存时照样判事后)", async () => {
+  const ctx = fakeCtx();
+  try {
+    const daily = Object.fromEntries(K.map((d, i) => [d, day(40 + i)]));
+    ctx.setCfg({ klines: K, daily });
+    const before = await run(ctx, { date: "2026-10-08" }, "2026-10-09T01:14:00Z");
+    assert.deepEqual([before.plan.locked, before.plan.next], [false, "2026-10-09"]);
+    const after = await run(ctx, { date: "2026-10-08" }, "2026-10-09T01:15:00Z");
+    assert.deepEqual([after.plan.locked, after.plan.next], [true, "2026-10-09"]);
+    const today = await run(ctx, { date: "2026-10-09" }, "2026-10-09T12:00:00Z");
+    assert.deepEqual([today.plan.locked, today.plan.next], [false, null]);
+    // 日 K 里还没有下一场、日历也没取到:说不准,不锁
+    const unsure = await run(ctx, { date: "2026-10-09" }, "2026-10-12T02:00:00Z");
+    assert.deepEqual([unsure.plan.locked, unsure.plan.next], [false, null]);
+  } finally { cleanup(ctx); }
+});
+
 test("取不到的说清楚:日 K 没取到就没有前一晚;事实表没取到相关条件判不了;台账里坏的条目计数", async () => {
   const ctx = fakeCtx();
   try {

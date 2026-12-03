@@ -504,7 +504,7 @@ export function FeeSettings({ settings, act }: { settings: JournalSettings; act:
         {!settings.fees_default && <button type="button" onClick={restore} disabled={busy} className={BTN_GHOST}>改回初值</button>}
         <MsgLine m={msg} />
       </div>
-      <p className="text-micro text-3">万 2.5 填 0.00025;印花税 0.05% 填 0.0005;最低佣金按元填。</p>
+      <p className="text-micro text-3">万 2.5 填 0.00025；印花税 0.05% 填 0.0005；最低佣金按元填。</p>
     </div>
   );
 }

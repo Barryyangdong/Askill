@@ -430,3 +430,13 @@ print(json.dumps({'script':ep,'status':'partial','extra':{'degraded':'复权因�
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test("数字复核把待核对的数字原文逐个带出来，资料包里有的不算", async () => {
+  resetDebates();
+  startDebate({ id: "unsourced-list", symbol: "600825", depth: "1", envelopes: [ENV([{ id: "ev-a", field: "pe_ttm", value: 12.5 }])], gaps: [] });
+  const state = await advanceDebate({ repoRoot: process.cwd() }, { id: "unsourced-list", stageId: "bull" },
+    async () => "市盈率 12.5 倍 [ev-a]，毛利率 37.8%，同比再增 37.8%。");
+  const audit = state.stages.find(s => s.id === "bull")!.audit!;
+  assert.equal(audit.loose, 2);
+  assert.deepEqual(audit.unsourced, ["37.8%"], "同一个数字只列一次，资料包里的 12.5 不列");
+});

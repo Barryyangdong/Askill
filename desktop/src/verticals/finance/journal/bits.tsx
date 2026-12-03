@@ -1,5 +1,7 @@
 /** 交易日志各分页共用的小件:面板、读数格、分组表、提示行、慢视图的加载与失败 */
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { X } from "lucide-react";
+import { isImeComposing } from "../../../core/lib/hotkeys";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { cn } from "@/lib/utils";
 import { hideIf } from "@/lib/privacy";
@@ -7,6 +9,7 @@ import { moneySigned, pctSigned, ratePct, tone, type Group } from "@/lib/journal
 import type { Load } from "./useJournal";
 import { Notice } from "@/components/ui/Notice";
 import { fieldClass } from "../components/ui/Field";
+import "./journal.css";
 
 /** 少于这么多笔有盈亏,分组读数只是噪声(VA 同) */
 export const SMALL_SAMPLE = 10;
@@ -127,3 +130,45 @@ export function PlannedToggle({ value, onChange }: { value: boolean | null; onCh
 export const INPUT = fieldClass("md");
 export const BTN = "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded bg-accent px-3 text-body font-medium text-white transition-colors hover:bg-accent/90 disabled:pointer-events-none disabled:opacity-50";
 export const BTN_GHOST = "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-line-strong px-2.5 text-caption text-1 transition-colors hover:bg-layer disabled:pointer-events-none disabled:opacity-50";
+
+/**
+ * 右侧抽屉:导入、记一笔、费率、单笔详情。Esc 或点遮罩关;关着就不渲染里面的表单(后台写动作照常走完,完成后页面刷新)。
+ * 里面开着原生确认框时 Esc 不关抽屉。
+ */
+export function Drawer({ title, open, onClose, children, actions }: { title: ReactNode; open: boolean; onClose: () => void; children: ReactNode; actions?: ReactNode }) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !isImeComposing(e) && !document.querySelector("dialog[open]")) onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+  if (!open) return null;
+  return (
+    <>
+      <div className="jr-scrim" onClick={onClose} />
+      <aside className="jr-drawer" role="dialog" aria-modal="true" aria-label={typeof title === "string" ? title : undefined}>
+        <div className="jr-drawer-head">
+          <h2>{title}</h2>
+          <div className="ml-auto flex items-center gap-2">
+            {actions}
+            <button type="button" onClick={onClose} aria-label="关上" title="关上（Esc）" className="rounded p-1 text-3 hover:bg-layer hover:text-1"><X className="h-4 w-4" strokeWidth={1.75} /></button>
+          </div>
+        </div>
+        <div className="jr-drawer-body">{children}</div>
+      </aside>
+    </>
+  );
+}
+
+/** 筛选 Chip 一排 */
+export function Chips<T extends string>({ value, options, onChange, label }: { value: T; options: readonly { key: T; label: string; count?: number }[]; onChange: (v: T) => void; label: string }) {
+  return (
+    <div role="group" aria-label={label} className="jr-chips">
+      {options.map((o) => (
+        <button key={o.key} type="button" aria-pressed={value === o.key} onClick={() => onChange(o.key)} className="jr-chip">
+          {o.label}{o.count !== undefined && <span className="num text-3">{o.count}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}

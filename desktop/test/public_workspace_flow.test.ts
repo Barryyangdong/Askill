@@ -45,11 +45,8 @@ test('复制完成迟到不显示到另一提示词',async()=>{
  const a={n:1,title:'A',prompt:'A prompt'},b={n:1,title:'B',prompt:'B prompt'};let tree=h.render(h.exports.StepCard,{step:a,onSend:null});nodes(tree).find(n=>n.type==='button').props.onClick();h.render(h.exports.StepCard,{step:b,onSend:null});pending.resolve();await tick();tree=h.render(h.exports.StepCard,{step:b,onSend:null});assert.doesNotMatch(words(tree),/已复制/);h.dispose();
 });
 test('首次 GPU 读取不会显示已确认空态',()=>{
- const h=harness('../src/verticals/finance/pages/Signals.tsx',{'react-router-dom':{useParams:()=>({}),useNavigate:()=>()=>{}},'../../../core/data/useArchiveThenRefresh':{useArchiveThenRefresh:()=>({data:null,err:null,loading:true,refreshing:false,staleNote:null,refresh:()=>{}})},'@/lib/utils':{cn:()=>''}});
- const page = h.render(h.exports.Signals);
- const panel = nodes(page).find(n => typeof n.type === 'function' && n.type.name === 'GpuRentPanel');
- assert.ok(panel);
- const tree = h.render(panel.type);
+ const h=harness('../src/verticals/finance/components/GpuRentPanel.tsx',{'../../../core/data/useArchiveThenRefresh':{useArchiveThenRefresh:()=>({data:null,err:null,loading:true,refreshing:false,staleNote:null,refresh:()=>{}})},'@/lib/utils':{cn:()=>''}});
+ const tree = h.render(h.exports.GpuRentPanel);
  const status = nodes(tree).find(n => n.props.role === 'status');
  assert.match(words(status), /正在取数据/);
  assert.doesNotMatch(words(tree), /还没有抓取数据|还没有存档/);

@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { cn } from "@/lib/utils";
 import { IntradayTab, useIntraday } from "@/shortline/IntradayTab";
 import { TodayDesk, type TodayStage } from "@/shortline/TodayDesk";
+import { WatchDataDrawer } from "@/shortline/WatchDataDrawer";
 import { useWatchPoll } from "@/shortline/useWatchPoll";
 import { usePageTradingDay, watchView } from "@/lib/tradingDay";
 import { ImmersiveEntry } from "@/immersive/entry";
@@ -15,8 +16,9 @@ import "../shortline/todayDesk.css";
 
 /**
  * 今日（盯盘）：按交易阶段排成上下滚动的信息流（盘前 / 竞价 / 盘中 / 收盘后），见 shortline/TodayDesk.tsx；
- * 吸顶条右侧「沉浸式 F」进全屏看板（/watch/immersive，immersive/TodayImmersive.tsx）。
- * 不再有「实时动态 / 竞价与盘中」两层 Tab、页头「游资观点台」按钮和页面里的告警列表（数据源问题收进状态行的「数据」入口）。
+ * 吸顶条右侧「沉浸式 Shift+F」进全屏看板（/watch/immersive，immersive/TodayImmersive.tsx）。
+ * 不再有「实时动态 / 竞价与盘中」两层 Tab、页头「游资观点台」按钮和页面里的告警列表。
+ * 数据缺口、报价覆盖、时点快照（含「现在存一张」）和口径收进右侧「数据」抽屉，状态行上一个按钮打开。
  *
  * 接线：日期和盘中 / 收盘读全局交易日（useTradingDay，与地址 ?date=&mode= 同步，旧链接照常用），规则见 watchView。
  * props 仍可覆盖（测试、嵌入）：
@@ -34,9 +36,9 @@ export function Watch({ date: dateProp, stage: stageProp }: { date?: string | nu
   return (
     <div className="today-shell">
       <PageHeader
-        title="盯盘"
+        title={date ? "盯盘回看" : "盯盘"}
         actions={<>
-          {/* 日期、「同日复盘」「回到今天」由顶栏交易日条接管；「游资观点台」进 ⌘K。回看历史日没有吸顶条，看板入口放在页头 */}
+          {/* 日期、「同日复盘」「回到今天」由顶栏交易日条接管（[ ] 翻日）；「游资观点台」进 ⌘K。回看历史日没有吸顶条，看板入口放在页头 */}
           {date && <TodayEntry />}
           <button type="button" onClick={() => setRefreshNonce((n) => n + 1)} disabled={busy}
             className="inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2.5 text-caption text-2 hover:text-1 disabled:opacity-50">
@@ -59,6 +61,7 @@ const TodayEntry = () => <ImmersiveEntry route={TODAY_ROUTE} group="盯盘" desc
 function TodayLive({ stage, refreshNonce, onBusy, actions }: { stage?: TodayStage; refreshNonce: number; onBusy: (b: boolean) => void; actions?: ReactNode }) {
   const poll = useWatchPoll();
   const intraday = useIntraday(null, refreshNonce, onBusy);
+  const [drawer, setDrawer] = useState(false);
   const seen = useRef(refreshNonce);
   const { refresh } = poll;
   useEffect(() => {
@@ -66,5 +69,11 @@ function TodayLive({ stage, refreshNonce, onBusy, actions }: { stage?: TodayStag
     seen.current = refreshNonce;
     refresh();
   }, [refreshNonce, refresh]);
-  return <TodayDesk poll={poll} intraday={intraday.st} stage={stage} actions={actions} />;
+  const open = useCallback(() => setDrawer(true), []);
+  const close = useCallback(() => setDrawer(false), []);
+  return <>
+    <TodayDesk poll={poll} intraday={intraday.st} stage={stage} onOpenData={open} actions={actions} />
+    <WatchDataDrawer open={drawer} onClose={close} v={poll.data} intraday={intraday.st}
+      capture={{ capture: () => void intraday.capture(), capturing: intraday.capturing, captureMsg: intraday.captureMsg }} />
+  </>;
 }

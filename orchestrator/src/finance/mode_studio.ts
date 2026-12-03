@@ -8,7 +8,9 @@ import { candidatePool, METRICS, UNIVERSES, parseRanges, type CandidateResult } 
 interface Rule { id:string; version:number; name:string; query:Record<string,string>; created_at:string }
 interface Combination {id:string;version:number;name:string;rules:{id:string;version:number}[];limit:number;created_at:string}
 interface Sample {symbol:string;name:string;rule:string;status:"included"|"unmet"|"missing"|"duplicate"|"capacity";checks:CandidateResult["rows"][number]["checks"]}
-interface Experiment {id:string;created_at:string;combination:Combination;rules:Rule[];results:CandidateResult[];samples:Sample[];added:string[];removed:string[];uncertain:string[];previous_id:string|null}
+/** 快照里的取数结果只留范围、行情来源和缺口；逐只读数已经在 samples 里，不再存第二份 */
+type StoredResult=Omit<CandidateResult,"rows">;
+interface Experiment {id:string;created_at:string;combination:Combination;rules:Rule[];results:StoredResult[];samples:Sample[];added:string[];removed:string[];uncertain:string[];previous_id:string|null}
 interface Tracking {enabled:boolean;enabled_at:string;last_attempt:string|null;error:string|null}
 interface Store {rules:Rule[];combinations:Combination[];runs:Experiment[];tracking?:Record<string,Tracking>}
 function file(ctx:ServiceContext){return safePath(ctx,"mode-studio.json");}
@@ -50,6 +52,14 @@ export function combineSamples(results:CandidateResult[],refs:{id:string;version
  */
 const storeLock=(ctx:ServiceContext)=>safePath(ctx,"mode-studio.json.owner");
 const observeOwner=(ctx:ServiceContext)=>safePath(ctx,"mode-studio-observe.owner");
+/**
+ * 快照上限：盘中自动留存每 15 分钟一份，一个组合一天约 16 份；不设上限文件随天数线性变大，
+ * 每次读写（含每个自动留存周期）都要整份解析。超过上限丢最旧的，规则和组合版本不受影响。
+ * 封顶在 mutate 的锁内做：读到的是最新内容，两个进程各自追加也不会超出上限。
+ */
+export const MAX_RUNS=1000;
+export function trimRuns<T>(runs:T[]):T[]{return runs.length>MAX_RUNS?runs.slice(-MAX_RUNS):runs;}
+const stripRows=(r:CandidateResult):StoredResult=>{const {rows:_rows,...rest}=r;return rest;};
 function mutate(ctx:ServiceContext,fn:(s:Store)=>void):Store{
   return withOwnershipLock(storeLock(ctx),()=>{const s=read(ctx);fn(s);write(ctx,s);return s;});
 }
@@ -108,7 +118,8 @@ async function observe(ctx:ServiceContext,body:Record<string,unknown>,signal:Abo
       const chosen=new Set(samples.filter(s=>s.status==="included").map(s=>s.symbol));
       const absent=[...old].filter(s=>!chosen.has(s));
       const uncertain=absent.filter(symbol=>!samples.some(s=>s.symbol===symbol)||samples.some(s=>s.symbol===symbol&&s.status==='missing'));
-      current.runs.push({id:crypto.randomUUID(),created_at:new Date().toISOString(),combination,rules,results,samples,added:[...chosen].filter(s=>!old.has(s)),removed:absent.filter(s=>!uncertain.includes(s)),uncertain,previous_id:previous?.id??null});
+      current.runs.push({id:crypto.randomUUID(),created_at:new Date().toISOString(),combination,rules,results:results.map(stripRows),samples,added:[...chosen].filter(s=>!old.has(s)),removed:absent.filter(s=>!uncertain.includes(s)),uncertain,previous_id:previous?.id??null});
+      current.runs=trimRuns(current.runs);
       });
     }finally{release();}
   return read(ctx);

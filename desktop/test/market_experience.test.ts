@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ChartCache, chartRequest, currentChart, intelEntry, sameQuoteList } from "../src/verticals/finance/lib/chartRequest.ts";
+import { ChartCache, chartRequest, currentChart, sameQuoteList } from "../src/verticals/finance/lib/chartRequest.ts";
 import { quoteFailure, quoteSnapshotTime } from "../src/verticals/finance/lib/quoteSnapshot.ts";
 import { withRenderer, textOf } from "./helpers/render.ts";
 import { createElement } from "react";
@@ -44,13 +44,6 @@ test("报价源时间及名单", () => {
   assert.equal(quoteFailure(1, ["600519"]), null);
   assert.equal(sameQuoteList(["AAPL"], "600519"), false);
   assert.equal(sameQuoteList(["600519"], "600519"), true);
-});
-test("锁定面板入口保留查看对象和组对象", () => {
-  for (const group of [1,2]) {
-    const url = new URL(intelEntry("600003", group, "600001", group === 1 ? "600001" : "600002"), "https://example.test");
-    assert.equal(url.searchParams.get("symbol"), "600003"); assert.equal(url.searchParams.get("firstSymbol"), "600001");
-    assert.equal(url.searchParams.get("groupSymbol"), group === 1 ? "600001" : "600002");
-  }
 });
 test("自选与报价状态渲染", async () => withRenderer(async r => {
   const {WatchStatus} = await r.load("/src/verticals/finance/pages/Workbench.tsx");

@@ -11,7 +11,7 @@ export function isWorkspacePath(path: string): boolean {
  });
 }
 export const WORKSPACE_ALIASES: Record<string,{path:string;tab?:string}> = {
- '/':{path:'/watch'}, '/daily-review':{path:'/shortline'}, '/stock-data':{path:'/research'},
+ '/':{path:'/watch'}, '/daily-review':{path:'/shortline'}, '/stock-data':{path:'/workbench'},
  '/watchlist':{path:'/my-stocks',tab:'watch'}, '/portfolio':{path:'/my-stocks',tab:'hold'},
  '/watch/market':{path:'/shortline'}, '/s':{path:'/workbench'},
 };

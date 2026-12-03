@@ -11,7 +11,7 @@ let n = 0;
 /** 只填风险计算会读的字段 */
 function ep(f: Partial<Episode>): Episode {
   return {
-    id: `e${(n += 1)}`, symbol: "600000", name: "", trade_ids: [], fills: [], from_opening: false, has_split: false, dividends: 0,
+    id: `e${(n += 1)}`, symbol: "600000", name: "", trade_ids: [], fills: [], from_opening: false, has_split: false, last_split: null, dividends: 0,
     created_at: "", first_buy: "2025-01-01", last_sell: null, closed: false, buy_shares: 0, sell_shares: 0, open_shares: 0,
     avg_cost: 10, amount: 10000, avg_sell: null, gross_pnl: null, fees: null, fees_are_estimated: null, realized_pnl: null,
     realized_by_date: null, realized_pct: null, hold_days: null, settlement_warning: null, ...f,
@@ -23,7 +23,7 @@ function row(f: Partial<JournalRow> & { ep?: Partial<Episode> | null }): Journal
   const episode = e === null ? null : ep({ symbol: rest.symbol ?? "600000", first_buy: rest.date ?? "2025-01-01", realized_pnl: rest.realized_pnl ?? null, hold_days: rest.hold_days ?? null, ...(e ?? {}) });
   return {
     key, kind: episode ? "episode" : "manual", symbol: "600000", name: "", date: "2025-01-01", created_at: `2026-01-01T00:00:${String(n % 60).padStart(2, "0")}.000Z`,
-    episode, tag_id: null, playbook: null, as_planned: null, planned_stop: null, planned_target: null, plan_late: false, note: "",
+    episode, tag_id: null, playbook: null, as_planned: null, planned_stop: null, planned_target: null, plan_late: false, plan_before_split: false, note: "",
     pnl_pct: null, realized_pnl: null, hold_days: null, ...rest,
   };
 }

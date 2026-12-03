@@ -3,16 +3,15 @@ import { Upload, Loader2 } from "lucide-react";
 import { backend } from "@/lib/backend";
 import { encodeImportFiles, positionValues, type ImportResult, type PositionValues } from "@/lib/importPositions";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { hideIf } from "@/lib/privacy";
 
-export function PositionImport({ onFill, existingCodes }: { onFill: (values: PositionValues) => void; existingCodes: readonly string[] }) {
+/** `hide`：隐私模式，由持仓页传进来（SSR 测试拿不到 usePrivacyMode 的状态） */
+export function PositionImport({ onFill, existingCodes, hide }: { onFill: (values: PositionValues) => void; existingCodes: readonly string[]; hide: boolean }) {
   const [files, setFiles] = useState<File[]>([]);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const { on: hide } = usePrivacyMode();
   const [reviewed, setReviewed] = useState<Record<number, boolean>>({});
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => { active.current?.abort(); active.current = null; }, []);

@@ -4,7 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 const backtest = readFileSync(new URL("../src/verticals/finance/pages/Backtest.tsx", import.meta.url), "utf8");
-const debate = readFileSync(new URL("../src/verticals/finance/pages/Debate.tsx", import.meta.url), "utf8");
+const debate = readFileSync(new URL("../src/verticals/finance/components/StockDebate.tsx", import.meta.url), "utf8");
 const history = readFileSync(new URL("../src/verticals/finance/components/ui/ReportHistory.tsx", import.meta.url), "utf8");
 
 test("#34 回测初始化 ID 在没有 crypto.randomUUID 的 HTTP 环境仍可生成", () => {

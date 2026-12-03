@@ -8,13 +8,11 @@ import { Disclaimer } from "@/components/ui/Disclaimer";
 import { cn } from "@/lib/utils";
 import { LOADING, badDayReason, loadBlocks, loadEmotion, type DayHead, type Panel } from "@/shortline/api";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
-import { MarketInterpretation } from "./DailyReview";
 import { ThemeWorkspace } from "@/shortline/ThemeWorkspace";
 import { ReviewBoard } from "@/shortline/ReviewBoard";
 import type { TodayPanels } from "@/shortline/TodayTab";
 import { ReviewTab } from "@/shortline/ReviewTab";
 import { WeeklyReviewTab } from "@/shortline/WeeklyReviewTab";
-import { VerifyTab } from "@/shortline/VerifyTab";
 import { StatsFeed } from "@/shortline/StatsFeed";
 import type { StatsChapterId } from "@/shortline/statsBoard";
 import type { EmotionResult } from "@/shortline/types";
@@ -29,14 +27,14 @@ type Section = "today" | "themes" | "review" | "weekly" | "verify";
 type Tab = Section | "weekreview" | "market-report" | "history" | "samples" | "structure";
 
 const REPORTS: PageTab<Tab>[] = [
-  { key: "review", label: "短线日报" }, { key: "market-report", label: "市场解读" }, { key: "weekreview", label: "周报" },
+  { key: "review", label: "日报" }, { key: "weekreview", label: "周报" },
 ];
-const STATISTICS: PageTab<Tab>[] = [
-  { key: "weekly", label: "近 5 天" }, { key: "history", label: "情绪历史" },
-  { key: "samples", label: "涨停样本" }, { key: "structure", label: "结构变化" },
-];
+/** 历史与统计：四个旧分页合成一条信息流（StatsFeed），旧地址各自滚到那一章 */
+const STATISTICS: Tab[] = ["weekly", "history", "samples", "structure"];
+/** 已删掉的分页：旧链接换到现在承接它的分页（市场解读 → 日报） */
+const MOVED: Record<string, Tab> = { "market-report": "review" };
 const isTab = (v: string | undefined): v is Tab => v === "today" || v === "themes" || v === "verify"
-  || REPORTS.some(option => option.key === v) || STATISTICS.some(option => option.key === v);
+  || REPORTS.some(option => option.key === v) || STATISTICS.includes(v as Tab);
 
 /** 选的日子不能复盘:整页一句话说清,不在每一块里各报一遍 */
 function BadDay({ why, onReset }: { why: string; onReset: (() => void) | null }) {
@@ -73,13 +71,18 @@ export function Shortline() {
 }
 function ReviewWorkspace() {
   const { tab: rawTab } = useParams();
-  const tab: Tab = isTab(rawTab) ? rawTab : "today";
+  const moved = rawTab ? MOVED[rawTab] : undefined;
+  const tab: Tab = moved ?? (isTab(rawTab) ? rawTab : "today");
   const navigate = useNavigate();
   const location = useLocation();
   const [params] = useSearchParams();
+  // 旧地址换成新分页的地址（保留 ?date= 等上下文），后退不再回到已删的分页
+  useEffect(() => {
+    if (moved) navigate({ pathname: `/shortline/${moved}`, search: location.search }, { replace: true, state: location.state });
+  }, [moved, navigate, location.search, location.state]);
   const td = usePageTradingDay();
   const reports = REPORTS.some(option => option.key === tab);
-  const statistics = STATISTICS.some(option => option.key === tab);
+  const statistics = STATISTICS.includes(tab);
   // 跟着最新 → 不带日期（后端默认复盘日）；钉了某天 → 那天
   const date = td.pinned ? td.date : undefined;
   const live = td.mode === "intraday" && !date;
@@ -212,7 +215,6 @@ function ReviewWorkspace() {
         : tab === "today" && marketReady ? <ReviewBoard day={day} date={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} panels={panels}
             refreshNonce={refreshNonce} onThemes={tag => pickTab("themes", false, tag)} onVerify={() => pickTab("verify", true)}
             actions={<ImmersiveEntry />} />
-        : tab === "market-report" && marketReady ? <MarketInterpretation day={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} refreshNonce={refreshNonce} />
         : !viewProps ? <p role="status" className="panel p-6 text-body text-3">正在确定复盘日…</p>
         : tab === "themes" ? <ThemeWorkspace key={day} {...viewProps} />
         : tab === "review" ? <ReviewTab key={day} {...viewProps} />
@@ -220,7 +222,7 @@ function ReviewWorkspace() {
         : statistics ? <StatsFeed key={day} {...viewProps} chapter={tab as StatsChapterId} onChapter={pickChapter}
             actions={<ImmersiveEntry route={STATS_ROUTE} group="历史与统计" description="历史与统计看板（全屏）"
               title="全屏看板：总览 / 近 5 天 / 情绪历史 / 涨停样本 / 结构变化 5 个场景，←/→ 切换，空格自动巡航" />} />
-        : tab === "verify" ? <VerifyTab key={day} {...viewProps} focusPlan={Boolean(location.state?.focusVerifyPlan)} />
+        : tab === "verify" ? <ReviewTab key={day} {...viewProps} jumpToPlan focusPlan={Boolean(location.state?.focusVerifyPlan)} />
         : null}
 
       <Disclaimer />

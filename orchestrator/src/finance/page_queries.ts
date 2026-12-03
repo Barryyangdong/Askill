@@ -179,7 +179,7 @@ export const FINANCE_PAGE_QUERIES: Record<string, PageQueryDef> = {
   },
 
   radar: {
-    title: "资讯雷达",
+    title: "市场资讯",
     intent: "一手信源与市场声音 —— 只当线索,不当事实",
     blocks: [
       // 🔴 头条放最前:它是**需求侧一手线索**,而不是又一条新闻瀑布

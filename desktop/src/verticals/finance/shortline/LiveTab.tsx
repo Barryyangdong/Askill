@@ -1,38 +1,36 @@
-import { JourneyLink } from "@/components/JourneyLink";
-import { StockDetail } from "@/components/StockDetail";
-import { SymbolSearch } from "@/components/SymbolSearch";
-import { addWatch } from "@/lib/watchlist";
-import { StockLink } from "@/components/StockLink";
-import { openStock, useStockDrawer } from "@/lib/stockDrawer";
-import { useRowNav } from "../../../core/lib/useRowNav";
 /**
  * 盯盘 · 实时动态:持仓与自选、昨日梯队、大票、昨日成交额前十的当下读数,和盘中异动流。
  * 移植自 Vibe AStock v2.0.0 的「实时动态」「昨日梯队」两页(合成一页);异动规则同 VA:
  * 3 分钟内涨跌 ≥ 1.5% 记急拉 / 急跌,碰到 / 离开涨停价记封板 / 开板,同一只同一类 5 分钟不重复。
  * 只列客观读数,不排序打分、不给买卖倾向。
+ *
+ * 2026-12 体检:股票名一律点开全站个股抽屉(原来的页内走势、双股对比、观察记录三件套删掉,抽屉里都有入口);
+ * 表头可排序(记在本机),J/K 切行;不判断异动的时段不再占一整栏写「不判断」,一句话收进状态行;
+ * 数据缺口、报价覆盖、时点快照收进「数据」抽屉(见 WatchDataDrawer.tsx)。
  */
-import { useSearchParams } from "react-router-dom";
-import { normalizeMarketSymbol } from "@/lib/marketSymbol";
-import { storageGet, storageSet } from "@/lib/storage";
+import { useEffect, useState, type ReactNode } from "react";
+import { JourneyLink } from "@/components/JourneyLink";
+import { SymbolSearch } from "@/components/SymbolSearch";
+import { StockLink } from "@/components/StockLink";
 import { Tabs } from "@/components/ui/Tabs";
 import { Num } from "@/components/ui/Num";
 import { Panel } from "@/components/ui/Panel";
 import { MarketBadge } from "@/components/ui/MarketBadge";
 import { DataState } from "@/components/ui/DataState";
-import { MonitorStatus } from "@/components/MonitorStatus";
-import { MarketCoverage } from "@/components/MarketCoverage";
-import { createContext, useContext, lazy, Suspense, useState, useEffect, useRef, type ReactNode } from "react";
+import { SortTh } from "@/components/ui/SortTh";
+import { useTableSort } from "@/hooks/useTableSort";
+import { sortRows, type SortValue } from "@/lib/tableSort";
+import { addWatch } from "@/lib/watchlist";
+import { normalizeMarketSymbol } from "@/lib/marketSymbol";
+import { openStock, useStockDrawer } from "@/lib/stockDrawer";
+import { storageGet, storageSet } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import { useAiPage } from "../../../core/ai/pageContext";
+import { useRowNav } from "../../../core/lib/useRowNav";
 import { finite, signed, yi } from "./format";
 import type { WatchPoll } from "./useWatchPoll";
 import { quoteCoverage, quoteEpoch } from "./quoteCoverage";
 import type { AlertKind, LadderWatchRow, WatchAlert, WatchRow, WatchView } from "./watchTypes";
-
-const LazyKlineCard = lazy(() => import("@/components/KlineCard").then(m => ({ default: m.KlineCard })));
-const LazyObservationCards = lazy(() => import("@/components/ObservationCards").then(m => ({ default: m.ObservationCards })));
-const LazyStockComparison = lazy(() => import("@/components/StockComparison").then(m => ({ default: m.StockComparison })));
-const StockSelection = createContext<{ code: string | null; pick: (row: WatchRow) => void } | null>(null);
 
 export const THRESHOLDS = [1.5, 3, 5];
 export type Scope = "all" | "mine";
@@ -67,6 +65,11 @@ function ladderLine(ls: ReturnType<typeof ladderStats>, v: WatchView): string {
   return `取到今天行情 ${ls.sample}/${ls.total} 只 · 上涨 ${ls.up} · 下跌 ${ls.down} · 封住 ${ls.sealed ?? "—"}`;
 }
 
+/** 这一轮回包里所有名单的行(未去重),报价覆盖和「最后报价」都按它算 */
+export function allRows(v: WatchView): WatchRow[] {
+  return [...v.watchlist, ...v.holdings, ...(v.ladder?.rows ?? []), ...(v.bigcap?.top ?? []), ...(v.bigcap?.bottom ?? []), ...(v.turnover?.rows ?? [])];
+}
+
 /** 异动类型：封板 = 涨停实底，开板 = 炸板描边，急拉 / 急跌 = 涨跌色文字 */
 function KindTag({ kind }: { kind: AlertKind }) {
   if (kind === "封板") return <MarketBadge kind="limitUp">封板</MarketBadge>;
@@ -84,24 +87,30 @@ function Price({ r }: { r: WatchRow }) {
   );
 }
 
+/** 股票名统一用 StockLink:点开个股抽屉(走势、公告、观察记录都从抽屉进),⌘ 点击开完整页 */
 function Name({ r }: { r: WatchRow }) {
-  const selection = useContext(StockSelection);
-  if (selection) return <span className="whitespace-nowrap"><button type="button" aria-label={`查看 ${r.name || r.code} 走势`} aria-pressed={selection.code === normalizeMarketSymbol(r.code)} onClick={() => selection.pick(r)} className="stock-name inline-flex min-h-11 min-w-11 items-center hover:underline md:min-h-0 md:min-w-0">{r.name || r.code}</button> <span className="font-mono text-micro text-3">{r.code}</span></span>;
-  // 股票名统一用 StockLink（点开个股抽屉，⌘ 点击开完整页）
   const boards = "boards" in r && typeof r.boards === "number" ? r.boards : undefined;
   return <StockLink code={r.code} name={r.name} showCode meta={{ boards }} className="stock-name" />;
 }
 
-type Col = { key: string; head: string; cell: (r: never) => ReactNode; className?: string };
+type Col = { key: string; head: string; cell: (r: never) => ReactNode; className?: string;
+  /** 可排序的列给取值;文字列 firstDir 写 asc */
+  sort?: (r: never) => SortValue; firstDir?: "asc" | "desc" };
+
+const quoteClock = (r: WatchRow) => {
+  const t = quoteEpoch(r.quote_time);
+  return t === null ? "未知" : new Date(t).toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
+};
+
 function StockTable<R extends WatchRow>({ rows, cols, empty, label }: { rows: R[]; cols: Col[]; empty: string; label: string }) {
   const [search, setSearch] = useState("");
-  const [sort, setSort] = useState("original");
-  const shown = rows.filter(r => `${r.name} ${r.code}`.toLowerCase().includes(search.trim().toLowerCase()));
-  if (sort !== "original") shown.sort((a, b) => {
-    const av = finite(sort === "amount" ? a.amount_yuan : a.pct), bv = finite(sort === "amount" ? b.amount_yuan : b.pct);
-    if (av === null) return bv === null ? 0 : 1;
-    if (bv === null) return -1;
-    return sort === "asc" ? av - bv : bv - av;
+  const keys = cols.filter(c => c.sort).map(c => c.key);
+  const { sort, onSort } = useTableSort(`Askill-watch-sort-${label}`, keys);
+  const q = search.trim().toLowerCase();
+  const filtered = q ? rows.filter(r => `${r.name} ${r.code}`.toLowerCase().includes(q)) : rows;
+  const shown = sortRows(filtered, sort, (r, key) => {
+    const col = cols.find(c => c.key === key);
+    return col?.sort ? (col.sort as (x: R) => SortValue)(r) : null;
   });
   // J/K 移动当前行，Enter 打开个股抽屉；抽屉开着时跟着当前行换股票
   const nav = useRowNav({ count: shown.length, onOpen: (i) => { const r = shown[i]; if (r) openStock(r.code, { name: r.name }); },
@@ -110,20 +119,22 @@ function StockTable<R extends WatchRow>({ rows, cols, empty, label }: { rows: R[
     emptyAction={(label === "自选" || label === "持仓") && <JourneyLink className="inline-flex h-7 items-center rounded border border-line-strong px-2.5 text-caption text-1 hover:bg-layer" to={`/my-stocks?tab=${label === "自选" ? "watch" : "hold"}`}>{label === "自选" ? "添加自选" : "管理持仓"}</JourneyLink>} />;
   return (
     <div className="overflow-x-auto">
-      <div className="mb-2 flex flex-wrap items-center gap-2">
+      {rows.length > 8 && <div className="mb-1.5 flex items-center gap-2">
         <input aria-label={`筛选${label}`} placeholder="名称 / 代码" value={search} onChange={e => setSearch(e.target.value)} className="h-7 w-32 rounded border border-line-strong bg-selected px-2 text-caption" />
-        <select aria-label={`${label}排序`} value={sort} onChange={e => setSort(e.target.value)} className="h-7 rounded border border-line-strong bg-selected px-1.5 text-caption"><option value="original">默认顺序</option><option value="desc">涨幅优先</option><option value="asc">跌幅优先</option><option value="amount">成交额优先</option></select>
-        <span className="num text-caption text-3">{shown.length} / {rows.length} 只</span>
-      </div>
+        {q && <span className="num text-caption text-3">{shown.length} / {rows.length} 只</span>}
+      </div>}
       <table aria-label={label} className="data-table watch-table w-full text-left text-body">
         <thead className="text-caption text-3">
-          <tr>{cols.map((c) => <th key={c.key} className={cn("whitespace-nowrap px-2 py-1.5 font-medium", c.className)}>{c.head}</th>)}<th className="px-2 py-1.5 text-right font-medium">报价时间</th></tr>
+          <tr>{cols.map((c) => c.sort
+            ? <SortTh key={c.key} label={c.head} k={c.key} sort={sort} onSort={onSort} firstDir={c.firstDir} right={c.className?.includes("text-right")} className="whitespace-nowrap px-2 py-1.5 font-medium" />
+            : <th key={c.key} className={cn("whitespace-nowrap px-2 py-1.5 font-medium", c.className)}>{c.head}</th>)}
+            <th className="px-2 py-1.5 text-right font-medium" title="行情来源给的报价时间；实际时效以它为准">报价时间</th></tr>
         </thead>
         <tbody {...nav.containerProps}>
           {shown.map((r, i) => (
             <tr key={r.code} className="border-t border-line" {...nav.rowProps(i)}>
               {cols.map((c) => <td key={c.key} data-col={c.key} className={cn("whitespace-nowrap px-2 py-1.5", c.className)}>{(c.cell as (x: R) => ReactNode)(r)}</td>)}
-              <td data-col="time" className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-caption text-3" title={r.quote_time ?? "来源未提供时间"}>{quoteEpoch(r.quote_time) === null ? "未知" : new Date(quoteEpoch(r.quote_time)!).toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })}{!r.today && " · 非今日"}</td>
+              <td data-col="time" className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-caption text-3" title={r.quote_time ?? "来源未提供时间"}>{quoteClock(r)}{!r.today && " · 非今日"}</td>
             </tr>
           ))}
         </tbody>
@@ -133,13 +144,13 @@ function StockTable<R extends WatchRow>({ rows, cols, empty, label }: { rows: R[
   );
 }
 
-const NAME: Col = { key: "name", head: "名称", cell: (r: WatchRow) => <Name r={r} /> };
+const NAME: Col = { key: "name", head: "名称", cell: (r: WatchRow) => <Name r={r} />, sort: (r: WatchRow) => r.name || r.code, firstDir: "asc" };
 const PRICE: Col = { key: "price", head: "现价", cell: (r: WatchRow) => <Price r={r} />, className: "text-right" };
-const PCT: Col = { key: "pct", head: "今日", cell: (r: WatchRow) => <span className="font-semibold"><Num value={r.pct} unit="%" signed colorBy="sign" flash /></span>, className: "text-right" };
-const AMOUNT: Col = { key: "amount", head: "成交额", cell: (r: WatchRow) => <span className="num text-2">{yi(r.amount_yuan)}</span>, className: "text-right" };
-const PNL: Col = { key: "pnl", head: "浮动盈亏", cell: (r: WatchRow & { pnl_pct: number | null }) => <Num value={r.pnl_pct} unit="%" signed colorBy="sign" />, className: "text-right" };
-const BOARDS: Col = { key: "boards", head: "昨日", cell: (r: LadderWatchRow) => <span className="num font-semibold text-1">{r.label}</span> };
-const SECTOR: Col = { key: "sector", head: "行业", cell: (r: LadderWatchRow) => <span className="text-2">{r.sector || "—"}</span> };
+const PCT: Col = { key: "pct", head: "今日", cell: (r: WatchRow) => <span className="font-semibold"><Num value={r.pct} unit="%" signed colorBy="sign" flash /></span>, className: "text-right", sort: (r: WatchRow) => r.pct };
+const AMOUNT: Col = { key: "amount", head: "成交额", cell: (r: WatchRow) => <span className="num text-2">{yi(r.amount_yuan)}</span>, className: "text-right", sort: (r: WatchRow) => r.amount_yuan };
+const PNL: Col = { key: "pnl", head: "浮动盈亏", cell: (r: WatchRow & { pnl_pct: number | null }) => <Num value={r.pnl_pct} unit="%" signed colorBy="sign" />, className: "text-right", sort: (r: WatchRow & { pnl_pct: number | null }) => r.pnl_pct };
+const BOARDS: Col = { key: "boards", head: "昨日", cell: (r: LadderWatchRow) => <span className="num font-semibold text-1">{r.label}</span>, sort: (r: LadderWatchRow) => r.boards };
+const SECTOR: Col = { key: "sector", head: "行业", cell: (r: LadderWatchRow) => <span className="text-2">{r.sector || "—"}</span>, sort: (r: LadderWatchRow) => r.sector, firstDir: "asc" };
 const SEAL: Col = { key: "seal", head: "", cell: (r: LadderWatchRow) => (r.at_limit ? <MarketBadge kind="limitUp">封住</MarketBadge> : null) };
 const RANK: Col = { key: "rank", head: "#", cell: (r: WatchRow & { rank: number }) => <span className="num text-3">{r.rank || "—"}</span> };
 
@@ -160,7 +171,12 @@ function EmptyWatchlist({onPublic,onRefresh}: {onPublic:()=>void;onRefresh?:()=>
     finally { setBusy(false); }
   };
   return <div className="space-y-3 py-2 text-body">
-    <p className="text-2">自选里还没有 A 股。</p>
+    <p className="text-1">自选里还没有 A 股。</p>
+    <ol className="space-y-0.5 text-caption text-3">
+      <li>1. 搜一只票加进自选，盘中这里每 3 秒刷新它的现价和涨跌</li>
+      <li>2. 它的急拉、急跌、封板、开板会进异动流</li>
+      <li>3. 收盘后点「开始复盘」看全天</li>
+    </ol>
     <div className="flex flex-wrap items-center gap-2">
       <SymbolSearch ariaLabel="搜索添加自选股" value={input} onChange={setInput} markets={["CN"]} placeholder="名称 / 代码 / 拼音" onEnter={()=>void save()} disabled={busy}/>
       <button type="button" disabled={busy} className="inline-flex h-8 items-center rounded border border-line-strong px-3 text-caption text-1 hover:bg-layer" onClick={()=>void save()}>{busy?"正在添加…":"添加自选"}</button>
@@ -174,7 +190,7 @@ export function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: Wa
   const shown = filterAlerts(v.alerts, threshold, scope);
   return (
     <Panel title="盘中异动" meta={v.alerts.length ? `${v.alerts.length} 条` : undefined} dense className="watch-feed"
-      actions={<span className="text-micro text-3" title={`急拉 / 急跌（${v.rules.window_min} 分钟内 ±${v.rules.surge_pct}%）· 封板 / 开板 · 同一只同一类 ${v.rules.cooldown_min} 分钟内不重复。客观行情事件，不是推荐也不是预测。`}>口径</span>}>
+      actions={<span className="text-micro text-3" title={`急拉 / 急跌（${v.rules.window_min} 分钟内 ±${v.rules.surge_pct}%）· 封板 / 开板 · 同一只同一类 ${v.rules.cooldown_min} 分钟内不重复。封板 / 开板不受幅度筛选限制。客观行情事件，不是推荐也不是预测。`}>口径</span>}>
       <div className="flex flex-wrap items-center gap-2 px-3 pt-2">
         <Tabs variant="chip" size="sm" label="急拉急跌的幅度" value={String(threshold)} onChange={k => onThreshold(Number(k))}
           options={THRESHOLDS.map(t => ({ key: String(t), label: `≥${t}%` }))} />
@@ -185,7 +201,7 @@ export function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: Wa
         <p role="status" className="px-3 py-3 text-body text-3">
           {v.alerts.length ? `按当前筛选没有异动（今天共记下 ${v.alerts.length} 条）。`
             : v.detecting ? "还没有异动。急拉、急跌、封板、开板会实时出现在这里。"
-            : `${v.phase_label}，不判断异动${v.trading_day === false ? "" : "；连续竞价时段（9:30–11:30、13:00–14:57）页面开着就会盯"}。`}
+            : idleLine(v)}
         </p>
       ) : (
         <ol aria-label="异动列表" className="watch-feed-list">
@@ -194,7 +210,7 @@ export function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: Wa
               <span className="font-mono text-caption text-3">{a.ts}</span>
               <span className="watch-feed-kind"><KindTag kind={a.kind} /></span>
               <span className="min-w-0">
-                <span className="stock-name">{a.name}</span> <span className="font-mono text-micro text-3">{a.code}</span>
+                <StockLink code={a.code} name={a.name} showCode className="stock-name" />
                 <span className="block truncate text-caption text-2" title={a.msg}>{a.msg}</span>
               </span>
               <span className="text-micro text-3">{a.sources.join(" · ")}</span>
@@ -202,58 +218,61 @@ export function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: Wa
           ))}
         </ol>
       )}
-      <p className="px-3 pb-2 text-micro text-3">封板 / 开板不受幅度筛选限制</p>
     </Panel>
   );
 }
 
-/** 数据源状态入口：行情缺口、来源、后台监测、覆盖率收在一个按钮里，不在页面里堆提示 */
-export function WatchStatusEntry({ notes, source }: { notes: string[]; source?: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <details className="watch-status" onToggle={e => setOpen(e.currentTarget.open)}>
-      <summary aria-label="数据状态">
-        <span className={cn("status-dot", notes.length ? "bg-warn" : "bg-live")} aria-hidden="true" />
-        <span>{notes.length ? `数据 · ${notes.length} 条提示` : "数据正常"}</span>
-      </summary>
-      <div className="watch-status-card floating">
-        {notes.length > 0 && <ul className="space-y-1">{notes.map(n => <li key={n} className="text-caption text-2">{n}</li>)}</ul>}
-        {source && <p className="mt-2 text-micro text-3">来源：{source}</p>}
-        {open && <div className="mt-3 space-y-3"><MonitorStatus /><MarketCoverage /></div>}
-      </div>
-    </details>
-  );
+/** 不判断异动时的一句话（收盘后、休市、盘前、午休） */
+export function idleLine(v: WatchView): string {
+  return `${v.phase_label}，不判断异动${v.trading_day === false ? "" : "；连续竞价时段（9:30–11:30、13:00–14:57）页面开着就会盯"}。`;
 }
 
 /** 行情池的四个视图（segment）；以前的「成交额」并进「大票」下面 */
 const POOLS = ["ladder", "watchlist", "holdings", "bigcap"] as const;
 type Pool = typeof POOLS[number];
 
-/** 状态行：交易阶段、北京时间、行情日期、最后报价、数据状态入口（今日页各阶段共用） */
-export function TodayStatusBar({ v, paused = false, error = null, onRetry, latest = null, quoteDay, reviewDay = null }: {
-  v: WatchView; paused?: boolean; error?: string | null; onRetry?: () => void; latest?: Date | null; quoteDay?: string; reviewDay?: string | null;
+/**
+ * 状态行：交易阶段灯 · 北京时间与刷新间隔 · 最后报价 · 数据入口（今日页各阶段共用，只画一次）。
+ * 最后报价按这一轮回包里所有名单算（不随当前行情池变）。
+ */
+export function TodayStatusBar({ v, paused = false, error = null, onRetry, onOpenData }: {
+  v: WatchView; paused?: boolean; error?: string | null; onRetry?: () => void;
+  /** 打开「数据」抽屉;不给(单独渲染时)就把提示直接列在状态行下面 */
+  onOpenData?: () => void;
 }) {
   const detecting = v.detecting && !paused;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 10_000); return () => clearInterval(t); }, []);
+  const cov = quoteCoverage(allRows(v), now);
+  const latest = cov.latest == null ? null : new Date(cov.latest);
+  const latestText = latest ? `${latest.toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" })} ${latest.toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })}` : "未取得";
+  const stale = cov.old + cov.missing + cov.unknown;
   return (
-    <div aria-label="交易阶段与报价时间" className="today-status">
+    <div className="today-status-wrap">
+      <div aria-label="交易阶段与报价时间" className="today-status">
         <span className="inline-flex items-center gap-1.5 text-1">
           <span className={cn("status-dot", detecting ? "bg-live" : paused ? "bg-warn" : "bg-flat")} aria-hidden="true" />
           {detecting ? `盯盘中 · ${v.phase_label}` : v.phase_label}
         </span>
         {paused
           ? <span role="status" className="text-warn">页面在后台，已暂停刷新（北京时间 {v.clock} 的读数）；切回来就接着取</span>
-          : <span className="text-2">北京时间 <b className="num font-medium text-1">{v.clock}</b> · {v.detecting ? "每 3 秒刷新" : `每 ${Math.round(v.poll_ms / 1000)} 秒刷新`}；实际时效以行情时间为准</span>}
-        <span className="text-3">行情日期 <span className="num text-2">{v.quote_day ?? "未知"}</span></span>
-        <span className="text-3">最后报价 <span className="num text-2">{latest ? `${quoteDay} ${latest.toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })}` : "未取得"}</span></span>
-        {reviewDay && <JourneyLink className="text-2 underline-offset-2 hover:text-1 hover:underline" to={`/shortline?date=${reviewDay}`}>查看{reviewDay === v.date ? "本" : "上一"}交易日复盘 · {reviewDay}</JourneyLink>}
+          : <span className="text-2" title="实际时效以每只股票的行情时间为准">北京时间 <b className="num font-medium text-1">{v.clock}</b> · {v.detecting ? "每 3 秒刷新" : `每 ${Math.round(v.poll_ms / 1000)} 秒刷新`}</span>}
+        <span className="text-3">最后报价 <span className="num text-2">{latestText}</span></span>
+        {!v.detecting && !paused && <span className="text-3">{idleLine(v)}</span>}
         {error && <span role="alert" className="text-warn">这次没取到：{error}。先显示上一次的内容，稍后自动重试 {onRetry && <button type="button" onClick={onRetry} className="underline">立即重试</button>}</span>}
         {v.updating && <span role="status" className="text-warn">显示 {v.snapshot_at ? new Date(v.snapshot_at).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : "时间未知"} 的快照，正在更新</span>}
-        <span className="ml-auto"><WatchStatusEntry notes={v.notes} source={v.source} /></span>
+        {onOpenData && <button type="button" onClick={onOpenData} className="today-data-btn ml-auto" aria-haspopup="dialog"
+          title={`提示 ${v.notes.length} 条 · 报价超过一分钟或缺价 ${stale} 只`}>
+          <span className={cn("status-dot", v.notes.length ? "bg-warn" : "bg-live")} aria-hidden="true" />
+          {v.notes.length ? `数据 · ${v.notes.length} 条提示` : "数据与口径"}
+        </button>}
       </div>
+      {!onOpenData && v.notes.length > 0 && <ul className="mt-1 space-y-0.5">{v.notes.map(n => <li key={n} className="text-caption text-warn">{n}</li>)}</ul>}
+    </div>
   );
 }
 
-export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope, onLadderMin, error, paused = false, band, middle, onRetry, hideStatus = false, alerts = true }: {
+export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope, onLadderMin, error, paused = false, band, middle, onRetry, hideStatus = false, onOpenData, alerts = true }: {
   v: WatchView; threshold: number; scope: Scope; ladderMin: LadderFilter;
   onThreshold: (n: number) => void; onScope: (s: Scope) => void; onLadderMin: (n: LadderFilter) => void;
   error: string | null;
@@ -264,8 +283,9 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
   /** 中间栏（情绪路径、明日验证的盘中读数） */
   middle?: ReactNode;
   onRetry?: () => void;
-  /** 状态行已经在上面画过（盘前 / 竞价视图）时不再重复 */
+  /** 状态行已经在上面画过时不再重复 */
   hideStatus?: boolean;
+  onOpenData?: () => void;
   /** 异动流另放（看板里行情池、异动各占一格）时不画 */
   alerts?: boolean;
 }) {
@@ -274,42 +294,34 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
     return saved === "turnover" ? "bigcap" : saved && (POOLS as readonly string[]).includes(saved) ? saved as Pool : null;
   });
   const pool: Pool = chosenPool ?? (v.personal_unavailable ? "ladder" : "watchlist");
-  const [compareOpen, setCompareOpen] = useState(false);
-  const [observationOpen, setObservationOpen] = useState(false);
-  const [query, setQuery] = useSearchParams();
-  const previewOpener = useRef<HTMLElement | null>(null);
-  const code = normalizeMarketSymbol(query.get("symbol"));
-
-  const selected = code ? { code, name: [...v.watchlist, ...v.holdings, ...(v.ladder?.rows ?? []), ...(v.bigcap?.top ?? []), ...(v.bigcap?.bottom ?? []), ...(v.turnover?.rows ?? [])].find(r => normalizeMarketSymbol(r.code) === code)?.name ?? "" } : null;
-  const setSelected = (value: { code: string; name: string } | null) => setQuery(previous => {
-    const next = new URLSearchParams(previous);
-    if (value) next.set("symbol", value.code); else next.delete("symbol");
-    return next;
-  });
-  const setPool = (next: Pool) => { setSelected(null); setCompareOpen(false); setPoolState(next); storageSet("Askill-watch-pool", next); };
+  const setPool = (next: Pool) => { setPoolState(next); storageSet("Askill-watch-pool", next); };
   const ls = v.ladder ? ladderStats(v.ladder.rows) : null;
   const ladderRows = (v.ladder?.rows ?? []).filter((r) => r.boards >= ladderMin);
   const poolRows = pool === "watchlist" ? v.watchlist : pool === "holdings" ? v.holdings : pool === "bigcap" ? [...(v.bigcap?.top ?? []), ...(v.bigcap?.bottom ?? []), ...(v.turnover?.rows ?? [])] : ladderRows;
-  const [coverageNow,setCoverageNow]=useState(Date.now);
-  useEffect(()=>{const timer=setInterval(()=>setCoverageNow(Date.now()),10000);return()=>clearInterval(timer);},[]);
+  const [coverageNow, setCoverageNow] = useState(Date.now);
+  useEffect(() => { const timer = setInterval(() => setCoverageNow(Date.now()), 10000); return () => clearInterval(timer); }, []);
   const coverage = quoteCoverage(poolRows, coverageNow);
-  const latest = coverage.latest == null ? null : new Date(coverage.latest);
-  const quoteDay = latest?.toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" });
-  const reviewDay = v.trading_day === true && v.phase === "closed" ? v.date
-    : v.trading_day === false || v.phase === "weekend" ? v.quote_day : null;
+  // 只在有问题时才说覆盖;全是一分钟内的报价就只写只数
+  const coverageNote = [coverage.old && `较早报价 ${coverage.old}`, coverage.missing && `缺价 ${coverage.missing}`, coverage.unknown && `时间未知 ${coverage.unknown}`].filter(Boolean).join(" · ");
+  // 不判断异动又没有记下异动(盘前、休市):异动栏不占位置,原因写在状态行
+  const showFeed = alerts && (v.detecting || v.alerts.length > 0);
+  const cols = (middle ? 1 : 0) + (showFeed ? 1 : 0);
   return (
-    <StockSelection.Provider value={{ code: selected?.code ?? null, pick: row => { previewOpener.current = document.activeElement as HTMLElement; setCompareOpen(false); setObservationOpen(false); setSelected({ code: row.code, name: row.name }); } }}><div className="today-desk">
-      {!hideStatus && <TodayStatusBar v={v} paused={paused} error={error} onRetry={onRetry} latest={latest} quoteDay={quoteDay} reviewDay={reviewDay} />}
+    <div className="today-desk">
+      {!hideStatus && <TodayStatusBar v={v} paused={paused} error={error} onRetry={onRetry} onOpenData={onOpenData} />}
       {band}
 
-      <div className={cn("today-grid", middle ? "today-grid-3" : alerts ? "today-grid-2" : "today-grid-1", selected && "today-grid-selected")}>
+      <div className={cn("today-grid", cols === 2 ? "today-grid-3" : cols === 1 ? "today-grid-2" : "today-grid-1")}>
         <section className="watch-list panel min-w-0" aria-label="行情池">
           <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
             <Tabs variant="segment" size="sm" label="行情池" value={pool} onChange={setPool} options={[
               { key: "ladder", label: "昨日梯队" }, { key: "watchlist", label: "自选" },
               { key: "holdings", label: "持仓" }, { key: "bigcap", label: "大票" },
             ]} />
-            {poolRows.length > 0 && <span aria-label="当前池报价覆盖" className="num ml-auto text-micro text-3" title={`一分钟内 ${coverage.fresh} · 较早报价 ${coverage.old} · 缺价 ${coverage.missing} · 时间未知 ${coverage.unknown}`}>当前池 {coverage.total} 只 · 一分钟内 {coverage.fresh} · 较早报价 {coverage.old} · 缺价 {coverage.missing} · 时间未知 {coverage.unknown}</span>}
+            {poolRows.length > 0 && <span aria-label="当前池报价覆盖" className="num ml-auto text-micro text-3"
+              title={`一分钟内 ${coverage.fresh} · 较早报价 ${coverage.old} · 缺价 ${coverage.missing} · 时间未知 ${coverage.unknown}`}>
+              {coverage.total} 只{coverageNote && <span className="text-warn"> · {coverageNote}</span>}
+            </span>}
           </div>
           <div className="px-3 pb-3">
           {v.personal_unavailable && <p role="status" className="my-2 text-caption text-warn">个人台账暂未读到。仍可查看昨日梯队、大票和成交额样本。</p>}
@@ -325,17 +337,17 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
 
           <div hidden={pool !== "ladder"} className="pt-2">
             <h3 className="mb-1 text-caption font-medium text-2">{v.ladder ? `昨日梯队（${v.ladder.sample_date} 涨停 ${v.ladder.rows.length} 只，最高 ${v.ladder.highest} 板）` : "昨日梯队"}</h3>
-            {!v.ladder ? <p className="text-body text-3">昨日梯队这次没取到，看数据状态里的说明。</p> : (
+            {!v.ladder ? <p className="text-body text-3">昨日梯队这次没取到，看「数据」里的说明。</p> : (
               <>
-                {ls && (
-                  <p className="mb-2 text-caption text-2">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  {ls && <p className="text-caption text-2">
                     {ls.sample === 0 ? ladderLine(ls, v) : (
                       <>取到今天行情 <b className="num font-medium text-1">{ls.sample}/{ls.total}</b> 只 · 上涨 <Num value={ls.up} digits={0} colorBy="up" flash /> · 下跌 <Num value={ls.down} digits={0} colorBy="down" flash /> · 封住 <b className={cn("num font-medium", ls.sealed === null ? "text-2" : "text-up")}>{ls.sealed ?? "—"}</b></>
                     )}
-                  </p>
-                )}
-                <Tabs variant="chip" size="sm" label="梯队按板位筛" value={String(ladderMin)} onChange={k => onLadderMin(Number(k) as LadderFilter)} className="mb-2"
-                  options={[{ key: "1", label: "全部" }, { key: "2", label: "2板以上" }, { key: "3", label: "3板以上" }]} />
+                  </p>}
+                  <Tabs variant="chip" size="sm" label="梯队按板位筛" value={String(ladderMin)} onChange={k => onLadderMin(Number(k) as LadderFilter)}
+                    options={[{ key: "1", label: "全部" }, { key: "2", label: "2板以上" }, { key: "3", label: "3板以上" }]} />
+                </div>
                 <StockTable label="昨日梯队" rows={ladderRows} cols={[BOARDS, NAME, SECTOR, PRICE, PCT, SEAL]} empty="这个板位以上没有票。" />
               </>
             )}
@@ -360,23 +372,10 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
           </div>
           </div>
         </section>
-        {selected && <StockDetail title={selected.name || selected.code} onClose={() => setSelected(null)}>
-          <Suspense fallback={<p role="status" className="flex h-80 items-center justify-center text-body text-3">正在打开 {selected.name || selected.code} 的图表…</p>}>
-            <LazyKlineCard compact symbol={selected.code} title={selected.name} action={<>
-              <button type="button" aria-expanded={compareOpen} onClick={() => setCompareOpen(open => !open)} className="h-7 rounded border border-line-strong px-2 text-caption">双股对比</button>
-              <button type="button" aria-expanded={observationOpen} onClick={() => setObservationOpen(open => !open)} className="h-7 rounded border border-line-strong px-2 text-caption">观察记录</button>
-              <JourneyLink to={`/observations?symbol=${encodeURIComponent(selected.code)}`} className="text-caption text-2 underline-offset-2 hover:text-1 hover:underline">建立观察计划</JourneyLink>
-              <JourneyLink to={`/workbench?symbol=${encodeURIComponent(selected.code)}`} className="text-caption text-2 underline-offset-2 hover:text-1 hover:underline">个股工作台</JourneyLink>
-              <button type="button" onClick={() => setSelected(null)} className="h-7 rounded border border-line-strong px-2 text-caption">收起走势</button>
-            </>} />
-          </Suspense>
-          {compareOpen && selected && <Suspense fallback={<p role="status">正在打开对比…</p>}><LazyStockComparison key={selected.code} initialSymbol={selected.code} /></Suspense>}
-          {observationOpen && <Suspense fallback={<p role="status">正在打开观察记录…</p>}><LazyObservationCards symbol={selected.code} /></Suspense>}
-        </StockDetail>}
         {middle && <div className="today-middle min-w-0 space-y-2">{middle}</div>}
-        {alerts && <aside className="watch-events" aria-label="盘中异动"><AlertFeed v={v} threshold={threshold} scope={scope} onThreshold={onThreshold} onScope={onScope} /></aside>}
+        {showFeed && <aside className="watch-events" aria-label="盘中异动"><AlertFeed v={v} threshold={threshold} scope={scope} onThreshold={onThreshold} onScope={onScope} /></aside>}
       </div>
-    </div></StockSelection.Provider>
+    </div>
   );
 }
 
@@ -410,7 +409,7 @@ export function liveSummary(v: WatchView): string {
 }
 
 /** 盘中实时那一块（行情池 + 异动流）。页面按交易阶段决定外面再包什么 */
-export function LiveTab({ poll, band, middle, hideStatus }: { poll: WatchPoll; band?: ReactNode; middle?: ReactNode; hideStatus?: boolean }) {
+export function LiveTab({ poll, band, middle, hideStatus, onOpenData }: { poll: WatchPoll; band?: ReactNode; middle?: ReactNode; hideStatus?: boolean; onOpenData?: () => void }) {
   const { data, error, live, refresh } = poll;
   const [threshold, setThreshold] = useState(THRESHOLDS[0]!);
   const [scope, setScope] = useState<Scope>("all");
@@ -426,7 +425,7 @@ export function LiveTab({ poll, band, middle, hideStatus }: { poll: WatchPoll; b
       : error ? <DataState error={`实时动态这次没取到：${error}。稍后自动重试。`} errorTitle="实时动态没取到" onRetry={refresh} />
       : <DataState loading skeleton="table" rows={8} source="行情池与报价" />;
   }
-  return <LiveView v={data} threshold={threshold} scope={scope} ladderMin={ladderMin} onThreshold={setThreshold} onScope={setScope} onLadderMin={setLadderMin} error={error} paused={!live} band={band} middle={middle} onRetry={refresh} hideStatus={hideStatus} />;
+  return <LiveView v={data} threshold={threshold} scope={scope} ladderMin={ladderMin} onThreshold={setThreshold} onScope={setScope} onLadderMin={setLadderMin} error={error} paused={!live} band={band} middle={middle} onRetry={refresh} hideStatus={hideStatus} onOpenData={onOpenData} />;
 }
 
 /** 看板里的行情池一格：和盯盘页同一个组件，只是异动流另占一格、状态行放在别处 */
@@ -447,7 +446,7 @@ export function AlertTile({ poll }: { poll: WatchPoll }) {
 }
 
 function TileWaiting({ poll }: { poll: WatchPoll }) {
-  return !poll.live ? <DataState status="empty" emptyText="页面在后台,先不取行情;切回来就开始取。" />
+  return !poll.live ? <DataState status="empty" emptyText="页面在后台，先不取行情；切回来就开始取。" />
     : poll.error ? <DataState error={`实时动态这次没取到：${poll.error}。稍后自动重试。`} errorTitle="实时动态没取到" onRetry={poll.refresh} />
     : <DataState loading skeleton="table" rows={6} source="行情池与报价" />;
 }

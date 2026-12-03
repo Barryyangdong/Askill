@@ -246,7 +246,7 @@ test("模型擂台界面:按钮只列已登录的、跑着研究时禁用;没有
     assert.doesNotMatch(first, /请另一家 Agent/, "对比出来之前不列");
   } finally { await server.close(); }
 
-  const page = fs.readFileSync(fileURLToPath(new URL("../src/verticals/finance/pages/Research.tsx", import.meta.url)), "utf8");
+  const page = fs.readFileSync(fileURLToPath(new URL("../src/verticals/finance/components/StockResearch.tsx", import.meta.url)), "utf8");
   const fn = page.match(/const runWith = async[\s\S]*?\n  \};/)![0];
   assert.match(fn, /backend\.startResearch\(\{[\s\S]*endpoints,[\s\S]*\}, subscriptionConfig\(provider\)\)/);
   assert.doesNotMatch(fn, /setReport\(null\)/, "报告留着,对比卡就在旁边");

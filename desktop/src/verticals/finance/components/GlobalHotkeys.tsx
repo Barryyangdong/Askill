@@ -12,14 +12,15 @@ import { tradingDayActions } from "@/lib/tradingDay";
 import { togglePrivacyMode } from "@/hooks/usePrivacyMode";
 import { useShell } from "@/lib/shell";
 import { formatCombo, isImeComposing, useHotkey, useHotkeyList } from "../../../core/lib/hotkeys";
+import { GLOBAL_KEYS } from "@/lib/commandItems";
 
 export function GlobalHotkeys() {
   const setHelp = useShell((s) => s.setHelp);
-  useHotkey("[", () => { tradingDayActions.step(-1); }, { description: "上一个交易日", group: "交易日" });
-  useHotkey("]", () => { tradingDayActions.step(1); }, { description: "下一个交易日", group: "交易日" });
-  useHotkey("i", () => tradingDayActions.toggleMode(), { description: "盘中 / 收盘", group: "交易日" });
-  useHotkey(".", () => togglePrivacyMode(), { description: "隐私模式", group: "通用" });
-  useHotkey(["?", "shift+/"], () => setHelp(!useShell.getState().help), { description: "快捷键速查", group: "通用" });
+  useHotkey(GLOBAL_KEYS.dayPrev, () => { tradingDayActions.step(-1); }, { description: "上一个交易日", group: "交易日" });
+  useHotkey(GLOBAL_KEYS.dayNext, () => { tradingDayActions.step(1); }, { description: "下一个交易日", group: "交易日" });
+  useHotkey(GLOBAL_KEYS.mode, () => tradingDayActions.toggleMode(), { description: "盘中 / 收盘", group: "交易日" });
+  useHotkey(GLOBAL_KEYS.privacy, () => togglePrivacyMode(), { description: "隐私模式", group: "通用" });
+  useHotkey([GLOBAL_KEYS.help, "shift+/"], () => setHelp(!useShell.getState().help), { description: "快捷键速查", group: "通用" });
   return <ShortcutHelp />;
 }
 

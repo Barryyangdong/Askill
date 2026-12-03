@@ -266,6 +266,8 @@ export interface AtRiskPosition {
   key: string; symbol: string; name: string; date: string; playbook: string | null;
   shares: number; avg_cost: number; capital: number;
   planned_stop: number | null; planned_target: number | null; plan_late: boolean;
+  /** 止损是送转之前写的:价位和送转后的成本对不上,在险按「不知道」算 */
+  stop_before_split: boolean;
   at_risk: number | null; at_risk_pct: number | null; bounded: boolean;
 }
 
@@ -281,9 +283,12 @@ export function atRisk(rows: readonly JournalRow[], rules: Rules, rulesDefault: 
       key: r.key, symbol: r.symbol, name: r.name, date: ep.first_buy, playbook: r.playbook,
       shares, avg_cost: cost, capital: pyRound(cost * shares, 2),
       planned_stop: stop, planned_target: r.planned_target, plan_late: r.plan_late,
+      stop_before_split: !!stop && r.plan_before_split,
       at_risk: null, at_risk_pct: null, bounded: false,
     };
-    if (stop) {
+    // 🔴 送转前写的止损(10 转 10 之前写 18 元,成本已经从 20 变成 10):直接比会算成「止损高于成本、在险 0」,
+    //    把风险藏起来。分不清是送转前还是后写的,一律按不知道算,请用户按送转后的价位重写一次
+    if (stop && !item.stop_before_split) {
       // 止损高于成本时在险是 0(已锁定盈利),不算负数 —— 负数会把总数拉低,看着像风险更小
       item.at_risk = pyRound(Math.max(0, (cost - stop) * shares), 2);
       item.at_risk_pct = pyRound(Math.max(0, 1 - stop / cost) * 100, 2);
@@ -324,6 +329,11 @@ export function atRisk(rows: readonly JournalRow[], rules: Rules, rulesDefault: 
       .map((p) => ({ name: p.name, code: p.symbol, pct_of_equity: pyRound((p.at_risk! / equityBase) * 100, 2) }));
   } else out.equity_base_hint = "填了账户规模才能给占比 —— 绝对金额说明不了这个风险相对你的账户算大还是小。";
   if (codes > Math.trunc(rules.max_positions)) out.over_position_limit = { actual: codes, limit: Math.trunc(rules.max_positions) };
-  if (unbounded.length) out.unbounded_note = `另有 ${unbounded.length} 笔没写计划止损、占用本金 ${money0(unboundedCapital)} 元,最坏情况无从估计 —— 它们没算进上面的总在险,所以那个数是下限。`;
+  if (unbounded.length) {
+    const stale = unbounded.filter((p) => p.stop_before_split).length;
+    const what = stale === unbounded.length ? "的止损是送转之前写的(价位对不上送转后的成本)"
+      : stale ? `没写计划止损或止损是送转之前写的(${stale} 笔)` : "没写计划止损";
+    out.unbounded_note = `另有 ${unbounded.length} 笔${what}、占用本金 ${money0(unboundedCapital)} 元,最坏情况无从估计 —— 它们没算进上面的总在险,所以那个数是下限。`;
+  }
   return out;
 }

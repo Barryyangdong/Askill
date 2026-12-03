@@ -19,7 +19,7 @@ import {usePrivacyMode} from '../hooks/usePrivacyMode';
 import {api,type Announcement} from '../lib/api';
 import {chartEvents} from '../lib/chartEvents';
 import {Link} from 'react-router-dom';
-import { ChartCache, chartRequest, currentChart, intelEntry, looksLikeAShare, type Period, type Adjust } from "../lib/chartRequest";
+import { ChartCache, chartRequest, currentChart, looksLikeAShare, type Period, type Adjust } from "../lib/chartRequest";
 import { signClass } from "@/components/ui/numFormat";
 import { isImeComposing } from '../../../core/lib/hotkeys';
 
@@ -34,7 +34,7 @@ const ADJUSTS: { key: Adjust; label: string }[] = [{ key: "qfq", label: "前复�
  * 个股走势：K 线 + 均线 + 成交量。数据来自 K 线工具（不需要接 AI）。
  * 🔴 只画行情，不画买卖点；红涨绿跌。
  */
-export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, compact = false, syncGroup, intelGroup, intelFirstSymbol, intelGroupSymbol, onChartDay }: { symbol: string; title?: string; action?: ReactNode; initialPeriod?: Period; asOf?: string; compact?: boolean; syncGroup?:string; intelGroup?:number; intelFirstSymbol?:string; intelGroupSymbol?:string; onChartDay?:(symbol:string, day:string | undefined)=>void }) {
+export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, compact = false, onChartDay }: { symbol: string; title?: string; action?: ReactNode; initialPeriod?: Period; asOf?: string; compact?: boolean; onChartDay?:(symbol:string, day:string | undefined)=>void }) {
   const palette = usePalette();
   const annotations=useLocalPreference('chart-settings',()=>parseChartSettings(null),parseChartSettings);
   const {on:hide}=usePrivacyMode();
@@ -184,9 +184,9 @@ export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, 
             <span className="text-muted-foreground">低 <span className="num text-foreground">{fmtPrice(s.low[last] ?? null)}</span></span>
             {view.volumeUnit && <span className="text-muted-foreground">量 <span className="num text-foreground">{fmtVolume(s.volume[last] ?? null)}</span> {view.volumeUnit}</span>}
           </div>
-          <EChart option={option} height={compact ? 280 : 420} syncGroup={syncGroup&&!replayActive?`${syncGroup}:${requestKey}`:undefined} />
+          <EChart option={option} height={compact ? 280 : 420} />
           {eventsVisible&&<div className="mt-2 text-caption text-3">
-            {!eventData||eventData.code!==eventCode?'正在加载公告…':eventData.error??<><Link className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={intelGroup ? intelEntry(eventCode, intelGroup, intelFirstSymbol ?? "", intelGroupSymbol ?? symbol) : `/intel/filings?symbol=${eventCode}`}>查看本股公告 →</Link><span className="ml-3">当前日线内 {events.length} 个披露日</span><details className="mt-1"><summary className="cursor-pointer">公告明细与口径</summary><p>仅覆盖接口返回的近期公告；按披露日期标记，不代表当日开盘前可得，也不解释涨跌原因。非交易日公告见公告列表，历史回看不显示。</p>{events.slice().reverse().map(e=><div className="mt-2" key={e.date}><b>{e.date}</b>{e.items.map((item,i)=><p key={i}>{item.title}</p>)}</div>)}</details></>}
+            {!eventData||eventData.code!==eventCode?'正在加载公告…':eventData.error??<><Link className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={`/intel/filings?symbol=${eventCode}`}>查看本股公告 →</Link><span className="ml-3">当前日线内 {events.length} 个披露日</span><details className="mt-1"><summary className="cursor-pointer">公告明细与口径</summary><p>仅覆盖接口返回的近期公告；按披露日期标记，不代表当日开盘前可得，也不解释涨跌原因。非交易日公告见公告列表，历史回看不显示。</p>{events.slice().reverse().map(e=><div className="mt-2" key={e.date}><b>{e.date}</b>{e.items.map((item,i)=><p key={i}>{item.title}</p>)}</div>)}</details></>}
           </div>}
           {!replayActive&&<ChartAnnotations lines={annotations.value.lines} context={requestKey} ready={annotations.ready} hide={hide} error={annotations.error} save={lines=>annotations.save({...annotations.value,lines})}/>}
           {structure && <KlineStructure view={view} />}

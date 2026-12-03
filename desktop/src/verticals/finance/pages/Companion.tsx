@@ -4,7 +4,7 @@ import {backend,type BackgroundJob} from '../lib/backend';
 import {jobStatusLabel} from '../lib/taskResults';
 import {PageHeader} from '../components/ui/PageHeader';
 import {HomeTasks} from '../components/HomeTasks';
-import {MonitorStatus} from '../components/MonitorStatus';
+import {CompanionMarket} from './CompanionMarket';
 import {usePrivacyMode} from '../hooks/usePrivacyMode';
 import {maskPrivateText} from '../lib/privacy';
 
@@ -28,5 +28,18 @@ export function Companion(){
   };
   retryRef.current=load;load();return()=>{gone=true;generation++;clear();controller?.abort();retryRef.current=()=>{};};
  },[]);
- return <div className="mx-auto max-w-3xl"><PageHeader title="随身看板" subtitle="观察、提醒与研究进度"/><div className="mb-4 grid grid-cols-2 gap-2">{[['/observations','观察条件'],['/inbox','提醒收件箱'],['/shortline','盘后复盘'],['/workbench','完整工作台']].map(([to,label])=><Link key={to} to={to!} className="panel flex min-h-12 items-center justify-center px-3 text-body text-1 transition-colors hover:bg-layer">{label}</Link>)}</div><MonitorStatus/><button type="button" className="mb-3 inline-flex h-7 items-center rounded border border-line-strong px-3 text-caption font-medium text-1 transition-colors hover:bg-layer" onClick={()=>retryRef.current()}>刷新研究任务</button>{error&&<p role="status" className="mb-3 text-xs text-warn">{error}</p>}{updated&&<p className="mb-3 text-xs text-muted-foreground">任务状态更新 {updated} · 服务运行时每 5 秒检查</p>}<HomeTasks/>{jobs?<CompanionJobs jobs={jobs} hide={hide}/>:<p role="status" className="p-3 text-xs text-muted-foreground">{error?"研究任务尚未加载":"正在读取研究任务…"}</p>}<details className="mt-4 text-xs text-muted-foreground"><summary className="cursor-pointer">跨设备连接</summary><p className="mt-2">本页是窄屏入口。手机必须通过部署者已配置的 HTTPS 访问地址连接同一服务；localhost 只指向当前设备。关闭电脑服务后不能继续接收更新。此入口不自动开放端口，不绕过原有访问认证。</p><Link className="mt-2 inline-block text-2 underline-offset-2 hover:text-1 hover:underline" to="/settings">查看部署与连接设置 →</Link></details></div>;
+ const links:[string,string][]=[['/watch','盯盘'],['/observations','观察计划'],['/inbox','提醒收件箱'],['/shortline','盘面复盘']];
+ return <div className="mx-auto max-w-3xl">
+  <PageHeader title="随身看板" subtitle="手机上看一眼：盘面、到期待办、研究进度"/>
+  <CompanionMarket/>
+  <nav aria-label="常用入口" className="mb-4 grid grid-cols-4 gap-2">{links.map(([to,label])=><Link key={to} to={to} className="panel flex min-h-11 items-center justify-center px-2 text-body text-1 transition-colors hover:bg-layer">{label}</Link>)}</nav>
+  <HomeTasks/>
+  <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+   <button type="button" className="inline-flex h-7 items-center rounded border border-line-strong px-3 text-caption font-medium text-1 transition-colors hover:bg-layer" onClick={()=>retryRef.current()}>刷新研究任务</button>
+   {updated&&<span>任务状态 {updated} · 服务运行时每 5 秒检查</span>}
+  </div>
+  {error&&<p role="status" className="mb-3 text-xs text-warn">{error}</p>}
+  {jobs?<CompanionJobs jobs={jobs} hide={hide}/>:<p role="status" className="p-3 text-xs text-muted-foreground">{error?"研究任务尚未加载":"正在读取研究任务…"}</p>}
+  <details className="mt-4 text-xs text-muted-foreground"><summary className="cursor-pointer">在手机上打开</summary><p className="mt-2">手机必须通过部署者已配置的 HTTPS 访问地址连接同一服务；localhost 只指向当前设备。关闭电脑服务后不能继续接收更新。此入口不自动开放端口，不绕过原有访问认证。</p><Link className="mt-2 inline-block text-2 underline-offset-2 hover:text-1 hover:underline" to="/settings">查看部署与连接设置 →</Link></details>
+ </div>;
 }

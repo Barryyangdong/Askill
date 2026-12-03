@@ -10,13 +10,12 @@ export type TodayStage = "pre" | "auction" | "live" | "closed";
 export const TODAY_STAGES: TodayStage[] = ["pre", "auction", "live", "closed"];
 export const STAGE_TEXT: Record<TodayStage, string> = { pre: "盘前", auction: "集合竞价", live: "盘中", closed: "收盘后" };
 
-export type TodayChapterId = "yesterday" | "plan" | "auction" | "ladder" | "band" | "close" | "path" | "market";
+export type TodayChapterId = "yesterday" | "plan" | "auction" | "band" | "close" | "path" | "market";
 export interface TodayChapterMeta { id: TodayChapterId; title: string }
 export const TODAY_CHAPTERS: TodayChapterMeta[] = [
   { id: "yesterday", title: "昨日复盘" },
   { id: "plan", title: "今日待验证" },
   { id: "auction", title: "竞价" },
-  { id: "ladder", title: "昨日梯队" },
   { id: "band", title: "盘中读数" },
   { id: "close", title: "收盘定稿" },
   { id: "path", title: "情绪路径与验证" },
@@ -27,7 +26,7 @@ export const todayChapter = (id: TodayChapterId): TodayChapterMeta => TODAY_CHAP
 /** 每个阶段的信息流排哪几章（先看这个阶段最要紧的） */
 export const TODAY_FEED: Record<TodayStage, TodayChapterId[]> = {
   pre: ["yesterday", "plan", "market"],
-  auction: ["auction", "ladder", "market"],
+  auction: ["auction", "market"],
   live: ["band", "market", "path"],
   closed: ["close", "path", "market"],
 };
@@ -65,7 +64,7 @@ export const TODAY_PANELS: TodayPanelMeta[] = [
   { id: "plan", title: "今日待验证", scene: 1, grid: g(1, 2, 4, 1), priority: 1, feed: { pre: "plan" } },
   { id: "auction", title: "昨日涨停股 · 竞价强弱", scene: 1, grid: g(5, 2, 5, 1), priority: 1, feed: { auction: "auction" } },
   { id: "auctionTop", title: "竞价最强 10 只", scene: 1, grid: g(10, 2, 3, 2), priority: 2, feed: { auction: "auction" }, live: true, flush: true },
-  { id: "ladderNames", title: "昨日梯队", scene: 1, grid: g(1, 3, 9, 1), priority: 2, feed: { pre: "plan", auction: "ladder" }, live: true, flush: true },
+  { id: "ladderNames", title: "昨日梯队", scene: 1, grid: g(1, 3, 9, 1), priority: 2, feed: { pre: "plan" }, live: true, flush: true },
   // 2 盘中读数
   { id: "close", title: "收盘定稿", scene: 2, grid: g(1, 1, 12, 1), priority: 1, feed: { closed: "close" }, bare: true },
   { id: "band", title: "盘中指标带", scene: 2, grid: g(1, 2, 12, 1), priority: 1, feed: { live: "band", closed: "close" }, bare: true },

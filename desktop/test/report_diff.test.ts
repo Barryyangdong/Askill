@@ -86,7 +86,7 @@ test("逐行对齐保持顺序;太大时退回按集合比", () => {
 });
 
 test("研究页用新的对比组件,不再只比最近两次", () => {
-  const src = readFileSync(new URL("../src/verticals/finance/pages/Research.tsx", import.meta.url), "utf8");
+  const src = readFileSync(new URL("../src/verticals/finance/components/StockResearch.tsx", import.meta.url), "utf8");
   assert.match(src, /<ReportCompare /);
   assert.doesNotMatch(src, /该公司最近两次研究的变化/);
 });

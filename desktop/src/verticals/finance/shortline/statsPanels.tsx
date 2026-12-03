@@ -7,11 +7,11 @@ import { safeArray } from "./format";
 import { GapsAndSource, ViewSlot, WindowPicker } from "./ViewBits";
 import type { ViewState } from "./useView";
 import type { StatsChapterId } from "./statsBoard";
-import type { StatsDesk } from "./statsDeskData";
+import { STATS_WINDOWS, type StatsDesk } from "./statsDeskData";
 import { WeeklyHeat, WeeklyLineage } from "./WeeklyTab";
-import { DiffView, HISTORY_WINDOWS, SeriesTable, StatsView } from "./HistoryTab";
+import { DiffView, SeriesTable, StatsView } from "./HistoryTab";
 import { HistoryTrends } from "./HistoryTrends";
-import { SAMPLE_WINDOWS, SampleCaveat, SamplesExcluded, SamplesWindow, SealCurve, StrategyGrid } from "./SamplesTab";
+import { SampleCaveat, SamplesExcluded, SamplesWindow, SealCurve, StrategyGrid } from "./SamplesTab";
 import { DriftView, RegimeView, ShiftView, StructureVerdict } from "./StructureTab";
 import type { HistoryResult, SamplesResult, SealBucket, StructureResult, WeeklyResult } from "./viewTypes";
 
@@ -58,11 +58,10 @@ export function ChapterGaps({ desk, chapter }: { desk: StatsDesk; chapter: Stats
 /** 看板里放缺口与来源的那一格（每章一格） */
 export const GAPS_TILE: Record<string, StatsChapterId> = { lineage: "weekly", series: "history", strategies: "samples", regime: "structure" };
 
-/** 章节头右侧的窗口选择（情绪历史、涨停样本） */
+/** 章节头右侧的窗口选择（情绪历史、涨停样本）：两章同一个时间窗，换哪边两章一起换 */
 export function ChapterTools({ desk, chapter }: { desk: StatsDesk; chapter: StatsChapterId }) {
-  if (chapter === "history") return <WindowPicker value={desk.historyDays} options={HISTORY_WINDOWS} onChange={desk.setHistoryDays} label="情绪历史看多少个交易日" />;
-  if (chapter === "samples") return <WindowPicker value={desk.sampleDays} options={SAMPLE_WINDOWS} onChange={desk.setSampleDays} label="涨停样本看多少个交易日" />;
-  return null;
+  if (chapter !== "history" && chapter !== "samples") return null;
+  return <WindowPicker value={desk.days} options={STATS_WINDOWS} onChange={desk.setDays} label="统计看多少个交易日（情绪历史和涨停样本共用）" />;
 }
 
 /** 明细折起来时的一行摘要 */
