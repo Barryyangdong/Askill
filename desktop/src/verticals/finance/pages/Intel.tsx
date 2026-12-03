@@ -1,9 +1,8 @@
 import { digestIdentity } from "../lib/digestIdentity";
-import { intelReturnLocation, workbenchRestore } from "../lib/workbenchIntel";
 import { EventsStatus } from "../components/EventsStatus";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { TrendingUp, FileText, Newspaper, Rss, RefreshCw, Loader2, ExternalLink, AlertCircle, SquareTerminal, Star } from "lucide-react";
+import { RefreshCw, Loader2, ExternalLink, AlertCircle, SquareTerminal, Star } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { noRemoteImages } from "../../../core/ai/noRemoteImages";
@@ -16,19 +15,31 @@ import { Disclaimer } from "@/components/ui/Disclaimer";
 import { SaveNoteButton } from "@/components/ui/SaveNoteButton";
 import { api, ApiError, type RadarData, type Industry, type Announcement, type NewsItem, type MacroProbability, type MacroProbItem } from "@/lib/api";
 import { displayedHeadlineTranslation, hasChinese, headlineNeedsTranslation, loadHeadlineTranslationCache, saveHeadlineTranslationCache, splitHeadlineBatches } from "@/lib/headlineTranslation";
-import { storageObject } from "@/lib/storage";
+import { storageGet, storageObject, storageSet } from "@/lib/storage";
+import { StockLink } from "@/components/StockLink";
+import { Tabs } from "@/components/ui/Tabs";
 import { allFailedMessage, gatherWatchFeed } from "@/lib/watchFeed";
 import { loadWatch } from "@/lib/watchlist";
 import { hasLlm, chatStream, translateHeadlineBatch } from "@/lib/llm";
 import { cn } from "@/lib/utils";
 
-// 顺序即侧栏子栏目顺序（Layout 的 INTEL_LINKS 与此一致）
+/**
+ * 地址里的栏目（/intel/:tab）。「公告」和「新闻」是同一件事（自选股最近有什么消息）的两种来源，
+ * 页面上合成一个栏目「自选动态」，用筛选 Chip 切；两个地址照旧能用（个股页子导航的「公告与新闻」跳 /intel/filings）。
+ */
 const TABS = [
-  { key: "investment-news", label: "Investment News", icon: Rss, integrated: true, desc: "12 赛道全球公开 RSS 资讯（集成自 investment-news 仓库）" },
-  { key: "news", label: "公开新闻", icon: Newspaper, integrated: false, desc: "汇总关注列表里各个股的近期新闻（公开源）" },
-  { key: "filings", label: "A股公告", icon: FileText, integrated: false, desc: "汇总关注列表里各个股的近期公告（东财公开披露）" },
-  { key: "events", label: "事件概率", icon: TrendingUp, integrated: true, desc: "全球宏观预期概率 —— 预测市场的公开定价（Polymarket / Kalshi），只读、免登录" },
+  { key: "investment-news", label: "赛道资讯", group: "investment-news", desc: "12 个赛道的全球公开资讯，AI 翻译标题、提炼要点" },
+  { key: "filings", label: "自选公告", group: "filings", desc: "自选股最近的公告（东财公开披露）" },
+  { key: "news", label: "自选新闻", group: "filings", desc: "自选股最近的新闻（公开源）" },
+  { key: "events", label: "事件概率", group: "events", desc: "预测市场对宏观事件的公开定价（Polymarket / Kalshi）" },
 ];
+/** 栏目条上的三个栏目（自选公告 / 自选新闻 合成「自选动态」） */
+const GROUPS = [
+  { key: "investment-news", label: "赛道资讯" },
+  { key: "filings", label: "自选动态" },
+  { key: "events", label: "事件概率" },
+];
+const LAST_TAB = "Askill-intel-tab";
 
 interface Digest { loading?: boolean; text?: string; err?: string; needKey?: boolean; sources?: string; generation?: string }
 interface TitleTranslation {
@@ -388,9 +399,15 @@ function WatchlistFeed({ kind, focused }: { kind: "filings" | "news"; focused?:s
 
   if (!codes.length) {
     return (
-      <p className="py-8 text-center text-body text-3">
-        还没有关注股票。到<Link to="/my-stocks?tab=watch" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">自选与持仓</Link>加自选（6 位代码），这里会汇总它们的{kind === "filings" ? "公告" : "新闻"}。
-      </p>
+      <div className="py-6 text-body">
+        <p className="text-1">自选里还没有股票，这里还没有可汇总的{kind === "filings" ? "公告" : "新闻"}。</p>
+        <ol className="mt-2 space-y-0.5 text-caption text-3">
+          <li>1. 到「我的股票」加几只 A 股</li>
+          <li>2. 回到这里，按时间倒序汇总它们最近的公告和新闻</li>
+          <li>3. 点股票名看走势，点标题看原文</li>
+        </ol>
+        <Link to="/my-stocks?tab=watch" className="mt-3 inline-flex h-8 items-center rounded border border-line-strong px-3 text-caption text-1 hover:bg-layer">添加自选</Link>
+      </div>
     );
   }
 
@@ -398,7 +415,7 @@ function WatchlistFeed({ kind, focused }: { kind: "filings" | "news"; focused?:s
     <div>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 text-caption text-3">
-          <Star className="h-3.5 w-3.5" strokeWidth={1.75} /> {focused?`当前股票 ${focused}`:`关注 ${codes.length} 只`} · 共 {rows.length} 条{kind === "filings" ? "公告" : "新闻"}（近期）
+          <Star className="h-3.5 w-3.5" strokeWidth={1.75} /> {focused?`当前股票 ${focused}`:`自选 ${codes.length} 只`} · 共 {rows.length} 条{kind === "filings" ? "公告" : "新闻"}（近期）
           {/* 🔴 先给存档、后台刷 ⇒ 得让人看得出现在这一屏是哪一份 */}
           {refreshing && rows.length > 0 && (
             <span className="inline-flex items-center gap-1 rounded-xs bg-layer px-1.5 py-0.5 text-micro text-2">
@@ -434,14 +451,15 @@ function WatchlistFeed({ kind, focused }: { kind: "filings" | "news"; focused?:s
       ) : (
         <div className="space-y-2">
           {rows.map((r, i) => (
-            <a key={i} href={r.url || undefined} target={r.url ? "_blank" : undefined} rel="noreferrer"
-              className={cn("group flex items-baseline gap-3 border-b border-line pb-2 text-body last:border-0", r.url && "cursor-pointer")}>
+            // 股票名点开个股抽屉，标题点开原文；两个链接分开，不嵌套
+            <div key={i} className="group flex items-baseline gap-3 border-b border-line pb-2 text-body last:border-0">
               <span className="w-20 shrink-0 num text-caption text-3">{(r.when || "").slice(kind === "filings" ? 0 : 5, kind === "filings" ? 10 : 16)}</span>
-              <span className="w-16 shrink-0 truncate text-caption text-1" title={r.code}>{r.name}</span>
+              <span className="w-20 shrink-0 truncate text-caption"><StockLink code={r.code} name={r.name} /></span>
               {kind === "filings" && r.meta && <span className="hidden w-20 shrink-0 truncate text-caption text-3 sm:block">{r.meta}</span>}
-              <span className="flex-1 group-hover:text-1">{r.title}</span>
-              {r.url && <ExternalLink className="mt-0.5 h-3 w-3 shrink-0 text-transparent group-hover:text-2" />}
-            </a>
+              {r.url
+                ? <a href={r.url} target="_blank" rel="noreferrer" className="flex flex-1 items-baseline gap-1 hover:text-1">{r.title}<ExternalLink className="h-3 w-3 shrink-0 text-transparent group-hover:text-2" /></a>
+                : <span className="flex-1">{r.title}</span>}
+            </div>
           ))}
         </div>
       )}
@@ -450,40 +468,45 @@ function WatchlistFeed({ kind, focused }: { kind: "filings" | "news"; focused?:s
 }
 
 export function Intel() {
-  // 当前 Tab 由路由驱动（/intel/:tab），可以直接收藏、分享；侧栏只到资讯雷达这一级。不认识的参数回落到第一个
+  // 当前 Tab 由路由驱动（/intel/:tab），可以直接收藏、分享；侧栏只到市场资讯这一级。不认识的参数回落到上次看的栏目
   const { tab: tabParam } = useParams();
   const navigate = useNavigate();
   const [params]=useSearchParams();
   const requested=params.get("symbol")??"";
   const focused=/^\d{6}$/.test(requested)?requested:undefined;
-  const tab = TABS.some((t) => t.key === tabParam) ? tabParam! : TABS[0]!.key;
+  // 没带栏目时落到上次看的栏目（第一次来是赛道资讯：不用先加自选就有内容）
+  const [remembered] = useState(() => storageGet(LAST_TAB));
+  const tab = TABS.some((t) => t.key === tabParam) ? tabParam! : TABS.some((t) => t.key === remembered) ? remembered! : TABS[0]!.key;
   const cur = TABS.find((t) => t.key === tab)!;
+  useEffect(() => { storageSet(LAST_TAB, tab); }, [tab]);
 
   useAiPage({
     key: `intel:${tab}`,
-    title: `资讯雷达 · ${cur.label}`,
-    context: `资讯雷达 · 当前栏目「${cur.label}」。可选栏目：${TABS.map((t) => t.label).join("、")}。`,
+    title: `市场资讯 · ${cur.label}`,
+    context: `市场资讯 · 当前栏目「${cur.label}」。可选栏目：${TABS.map((t) => t.label).join("、")}。`,
     suggestions: ["这个栏目适合看什么", "帮我把要点提炼一下", "有哪些值得追的线索"],
   });
 
   return (
     <div>
-      <PageHeader title="资讯雷达" description="新闻、公告、事件概率，多个公开源汇在一处。" />
+      <PageHeader title="市场资讯" />
 
       {/* 栏目：导航形态（下划线指示），由路由驱动 */}
       <div role="tablist" aria-label="资讯栏目" className="mb-4 flex max-w-full items-center gap-1 overflow-x-auto border-b border-line [scrollbar-width:none]">
-        {TABS.map(({ key, label }) => (
-          <button key={key} role="tab" aria-selected={tab === key} onClick={() => navigate(`/intel/${key}${focused ? `?${params.toString()}` : ""}`)}
+        {GROUPS.map(({ key, label }) => (
+          <button key={key} role="tab" aria-selected={cur.group === key} onClick={() => navigate(`/intel/${key}${focused ? `?${params.toString()}` : ""}`)}
             className={cn("relative inline-flex shrink-0 items-center whitespace-nowrap px-2.5 py-2 text-body transition-colors",
-              tab === key ? "font-medium text-1 after:absolute after:inset-x-2.5 after:-bottom-px after:h-0.5 after:bg-accent" : "text-2 hover:text-1")}>
+              cur.group === key ? "font-medium text-1 after:absolute after:inset-x-2.5 after:-bottom-px after:h-0.5 after:bg-accent" : "text-2 hover:text-1")}>
             {label}
           </button>
         ))}
       </div>
 
-      {focused&&["filings","news"].includes(cur.key)&&<div className="mb-3 flex items-center gap-3 text-caption text-2"><span>仅查看 <span className="font-mono">{focused}</span></span><button className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" onClick={()=>navigate(`/intel/${cur.key}`)}>查看全部自选</button><Link className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={intelReturnLocation(focused, workbenchRestore(params).group, workbenchRestore(params).firstSymbol ?? focused, params.get("groupSymbol"))}>返回个股工作台</Link></div>}
+      {focused&&["filings","news"].includes(cur.key)&&<div className="mb-3 flex items-center gap-3 text-caption text-2"><span>仅查看 <span className="font-mono">{focused}</span></span><button className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" onClick={()=>navigate(`/intel/${cur.key}`)}>查看全部自选</button><Link className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={`/workbench?symbol=${focused}`}>返回个股</Link></div>}
       {/* meta 印的是源名，不是「已接入」：别的栏目接的是别的源 */}
-      <Panel title={cur.label} meta={cur.desc}>
+      <Panel title={cur.group === "filings" ? "自选动态" : cur.label} meta={cur.desc}
+        actions={cur.group === "filings" && <Tabs variant="chip" size="sm" label="自选动态的来源" value={cur.key} onChange={(kind) => navigate({ pathname: `/intel/${kind}`, search: focused ? `?${params.toString()}` : "" })}
+          options={[{ key: "filings", label: "公告" }, { key: "news", label: "新闻" }]} />}>
         {cur.key === "investment-news" ? (
           <InvestmentNewsPanel />
         ) : cur.key === "filings" ? (
@@ -494,14 +517,12 @@ export function Intel() {
           <EventsPanel />
         ) : (
           <>
-            <p className="py-8 text-center text-body text-3">这个数据源还在规划。可以先看「Investment News」的 12 赛道公开资讯，或用「A股公告」「公开新闻」看关注股动态。</p>
+            <p className="py-8 text-center text-body text-3">这个栏目还在规划。</p>
           </>
         )}
       </Panel>
 
-      <p className="mt-3 text-caption text-3">
-        只做公开信息聚合、不做推荐、不预测涨跌。公告 / 新闻均来自你关注列表里个股的公开披露与公开源；赛道资讯已按合规词表过滤。今日要点由本地 Agent 组织数据，再交给你选择的模型完成推理。
-      </p>
+      <p className="mt-3 text-caption text-3">只做公开信息聚合，不推荐、不预测涨跌。今日要点由你接入的模型根据这一批资讯提炼。</p>
       <Disclaimer />
     </div>
   );

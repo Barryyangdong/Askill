@@ -171,6 +171,14 @@ test("明日验证：对账写成立 / 不成立 / 判不了，事后写的标�
     // 今晚的条件:今天的值、阈值、基准
     assert.match(t, /情绪的天花板，压缩=周期见顶 · 今天 9板 · 差 1板就算升降 这个方向历史上出现过 23%\(13 对可比日\) · 少见方向,判对一次含量高/);
 
+    // 下一场已开盘竞价:这晚的条件只读,没有编辑框和保存
+    const lockedHtml = r.html(VerifyView, { r: { ...filled, plan: { ...filled.plan, locked: true, next: "2026-10-12" } }, onSaved: noop });
+    const locked = textOf(lockedHtml);
+    assert.match(locked, /2026-10-12 已开盘竞价，这晚的条件锁了，不能再写或改。 最高连板高度 明天下降 今天 9板 理由：9 板已经很高/);
+    assert.doesNotMatch(locked, /加一条|保存/);
+    assert.doesNotMatch(lockedHtml, /<select/);
+    assert.match(verifySummary({ ...filled, plan: { ...filled.plan, locked: true, next: "2026-10-12" } }), /2026-10-12 已开盘竞价,2026-10-09 晚的条件锁了/);
+
     const prov = textOf(r.html(VerifyView, { r: { ...filled, check: { ...filled.check, provisional: true } }, onSaved: noop }));
     assert.match(prov, /2026-10-09 还没收盘（或东财还没定稿）：结果是暂定的，不计入累计战绩/);
 
@@ -286,4 +294,32 @@ test("🔴 AI 复盘写作中某一次静默刷新没取到:进度留着、标�
     const src = readFileSync(new URL(`../src/verticals/finance/shortline/${f}`, import.meta.url), "utf8");
     assert.match(src, /const r = st\.state === "done" \? st\.data : null;/, `${f}:轮询按留着的内容判断写完没有`);
   }
+});
+
+test("历史与统计信息流:情绪历史和涨停样本共用一个时间窗(近 10/20/30/60 天),选过的记在本机", async () => {
+  await withRenderer(async (r) => {
+    const { ChapterTools } = await r.load(`${DIR}/statsPanels.tsx`);
+    const { STATS_WINDOWS, STATS_WINDOW_KEY, readStatsWindow } = await r.load(`${DIR}/statsDeskData.ts`);
+    assert.deepEqual(STATS_WINDOWS, [10, 20, 30, 60], "情绪历史后端最多 60 天、涨停样本最少 10 天");
+    const desk = { days: 20, setDays: noop };
+    const history = r.html(ChapterTools, { desk, chapter: "history" });
+    const samples = r.html(ChapterTools, { desk, chapter: "samples" });
+    assert.equal(history, samples, "两章是同一个选择器、同一个值");
+    assert.match(textOf(history), /近 10 天 近 20 天 近 30 天 近 60 天/);
+    assert.match(history, /aria-label="统计看多少个交易日（情绪历史和涨停样本共用）"/);
+    assert.match(history, /aria-pressed="true"[^>]*>近 <!-- -->20<!-- --> 天|aria-pressed="true"[^>]*>近 20 天/);
+    assert.equal(r.html(ChapterTools, { desk, chapter: "weekly" }), "", "近 5 天、结构变化窗口固定,不给选");
+    assert.equal(r.html(ChapterTools, { desk, chapter: "structure" }), "");
+    const store = new Map<string, string>();
+    const g = globalThis as { localStorage?: unknown };
+    const prev = g.localStorage;
+    g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
+    try {
+      assert.equal(readStatsWindow(), 30, "没选过默认 30 天");
+      store.set(STATS_WINDOW_KEY, "60");
+      assert.equal(readStatsWindow(), 60);
+      store.set(STATS_WINDOW_KEY, "90");
+      assert.equal(readStatsWindow(), 30, "旧版涨停样本的 90 天档不再有,回到默认");
+    } finally { g.localStorage = prev; }
+  });
 });

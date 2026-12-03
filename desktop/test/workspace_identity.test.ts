@@ -6,9 +6,9 @@ import {runInNewContext} from 'node:vm';
 import ts from 'typescript';
 import {withRenderer} from './helpers/render.ts';
 import {workspaceReturn,journeyHref} from '../src/verticals/finance/lib/workspaceJourney.ts';
-import {workbenchRestore,intelReturnLocation} from '../src/verticals/finance/lib/workbenchIntel.ts';
 import {normalizeMarketSymbol} from '../src/verticals/finance/lib/marketSymbol.ts';
 import {taskRows} from '../src/verticals/finance/lib/taskResults.ts';
+import * as stockPage from '../src/verticals/finance/lib/stockPage.ts';
 function harness(path:string, dependencies:Record<string,any>) {
   let interval:any; let slots:any[]=[], i=0, effects:any[]=[], pending:any[]=[];
   const react = {
@@ -28,50 +28,57 @@ function harness(path:string, dependencies:Record<string,any>) {
 }
 
 function nodes(x:any):any[]{if(!x)return [];if(Array.isArray(x))return x.flatMap(nodes);if(typeof x!=='object')return [];return [x,...nodes(x.props?.children),...nodes(x.props?.actions)];}
+function words(x:any):string{if(x==null)return '';if(Array.isArray(x))return x.map(words).join(' ');if(typeof x==='object')return words(x.props?.children);return String(x);}
 
 const decode=(s:string)=>s.replaceAll('&amp;','&');
 function linkTo(html:string,path:string){const links=[...html.matchAll(/href="([^"]+)"/g)].map(m=>decode(m[1]!));const result=links.find(s=>s.split('?')[0]===path);assert.ok(result,`${path} link exists`);return result;}
-test('actual group and stock handlers → stock navigation and observation link → LIB-compatible return',async()=>{
+test('stock page handlers → stock navigation and observation link → return keeps stock and date',async()=>{
  let params=new URLSearchParams('symbol=600001&date=2026-11-16&source=/watch&returnTo=%2Fwatch');
- const saved={symbol:'600001',groups:{'1':'600001','2':'600002','3':'600003'},panels:[]};
- const h=harness('../src/verticals/finance/pages/Workbench.tsx',{
+ const h=harness('../src/verticals/finance/components/StockPage.tsx',{
   'react-router-dom':{useSearchParams:()=>[params,(update:any)=>{params=typeof update==='function'?update(params):update;}]},
-  '../hooks/useLocalPreference':{useLocalPreference:()=>({value:saved,ready:true,save:()=>{},error:null})},
-  '../lib/workbenchIntel':{workbenchRestore},'../lib/marketSymbol':{normalizeMarketSymbol},
-  '../lib/backend':{backend:{ledger:()=>new Promise(()=>{})}},'../hooks/useLiveQuotes':{useLiveQuotes:()=>({})},
-  '../components/JourneyLink':{JourneyLink:'JourneyLink'},
+  '../lib/marketSymbol':{normalizeMarketSymbol,marketOfSymbol:()=>'CN'},
+  '../lib/workspaceContext':{readWorkspaceContext:(raw:string)=>{const d=JSON.parse(raw).date;return {date:/^\d{4}-\d{2}-\d{2}$/.test(d??'')?d:undefined};}},
+  '../lib/workspaceJourney':{workspaceReturn},
+  '../lib/tradingDay':{useTradingDay:()=>({date:'2026-11-20',pinned:false,isLatest:true,goLatest(){}})},
+  '../lib/recents':{useRecents:()=>[],pushRecent(){}},
+  '../lib/storage':{storageGet:()=>null,storageSet(){}},
+  '../lib/notes':{loadNotes:()=>[],hydrateNotes:()=>new Promise(()=>{})},
+  '../lib/backend':{backend:{ledger:()=>new Promise(()=>{}),runs:()=>new Promise(()=>{})}},
+  '../hooks/useLiveQuotes':{useLiveQuotes:()=>({quotes:{},loading:false,error:null,updatedAt:null,polling:false,settled:null,refresh(){}})},
+  './ui/numFormat':{formatNum:()=>'—',signClass:()=>''},
+  './ResearchRunItem':{STATUS:{}},
+  './JourneyLink':{JourneyLink:'JourneyLink'},
+  '../lib/stockPage':stockPage,
  });
- h.render(h.exports.Workbench);let tree=h.render(h.exports.Workbench);
- nodes(tree).find(n=>n.props?.['aria-label']==='当前联动组')!.props.onChange({target:{value:'2'}});
- tree=h.render(h.exports.Workbench);
- assert.equal(params.get('symbol'),'600002');assert.equal(params.get('group'),'2');assert.equal(params.get('firstSymbol'),'600001');
- assert.ok(nodes(tree).some(n=>n.props?.subtitle==='当前股票 600002'));
+ const props={route:'workbench'};
+ h.render(h.exports.StockPage,props);let tree=h.render(h.exports.StockPage,props);
+ assert.ok(nodes(tree).some(n=>n.type==='h1'&&words(n.props.children).includes('600001')),'页头写明当前股票');
  await withRenderer(async r=>{
   const {MemoryRouter}=await r.load('react-router-dom');
   const {WorkspaceNavigation}=await r.load('/src/verticals/finance/components/WorkspaceNavigation.tsx');
   const {JourneyLink}=await r.load('/src/verticals/finance/components/JourneyLink.tsx');
-  for(const expected of ['600002','600009']){
+  for(const expected of ['600001','600009']){
    if(expected==='600009'){
     nodes(tree).find(n=>n.props?.placeholder==='切换股票 / 代码 / 拼音')!.props.onPick({symbol:expected});
-    tree=h.render(h.exports.Workbench);
+    tree=h.render(h.exports.StockPage,props);
+    assert.equal(params.get('symbol'),expected);
+    assert.ok(nodes(tree).some(n=>n.type==='h1'&&words(n.props.children).includes(expected)));
    }
-   const render=(component:any,props:Record<string,any>={})=>r.html(()=>createElement(MemoryRouter,{initialEntries:[`/workbench?${params}`]},createElement(component,props)),{});
-   const nav=render(WorkspaceNavigation);
+   const render=(component:any,p:Record<string,any>={},at=`/workbench?${params}`)=>r.html(()=>createElement(MemoryRouter,{initialEntries:[at]},createElement(component,p)),{});
+   // 个股页自己有栏目，不挂子导航；跳到公告与新闻后，子导航带着股票和日期回个股各栏目
+   assert.equal(render(WorkspaceNavigation),'');
+   const nav=render(WorkspaceNavigation,{},`/intel/filings?${params}`);
    const observation=nodes(tree).find(n=>n.type==='JourneyLink'&&n.props.to===`/observations?symbol=${expected}`);
-   assert.ok(observation,'当前工作台提供所选股票的观察入口');
+   assert.ok(observation,'当前个股页提供所选股票的观察入口');
    const businessLink=render(JourneyLink,observation.props);
-   for(const [html,path] of [[nav,'/research'],[nav,'/intel/filings'],[nav,'/debate'],[nav,'/watch'],[businessLink,'/observations']]){
+   for(const [html,path] of [[nav,'/research'],[nav,'/workbench'],[nav,'/debate'],[nav,'/watch'],[businessLink,'/observations']]){
     const target=new URL(linkTo(html!,path!),'https://test.invalid');
     assert.equal(target.searchParams.get('symbol'),expected);
     const back=new URL(target.searchParams.get('returnTo')!,'https://test.invalid');
-    assert.equal(back.searchParams.get('symbol'),expected);assert.equal(back.searchParams.get('group'),'2');assert.equal(back.searchParams.get('firstSymbol'),'600001');assert.equal(back.searchParams.get('date'),'2026-11-16');
+    assert.equal(back.searchParams.get('symbol'),expected);assert.equal(back.searchParams.get('date'),'2026-11-16');
    }
   }
  });
- const lib=new URL(intelReturnLocation('600009',2,'600001','600009'),'https://test.invalid');
- assert.deepEqual(workbenchRestore(lib.searchParams),{symbol:'600009',group:2,firstSymbol:'600001'});
- nodes(tree).find(n=>n.props?.['aria-label']==='当前联动组')!.props.onChange({target:{value:'1'}});
- tree=h.render(h.exports.Workbench);assert.equal(params.get('symbol'),'600001');assert.equal(params.has('group'),false);
  h.dispose();
 });
 test('JourneyLink with Calendar source → return link restores original reminder lookup',async()=>{

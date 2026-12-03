@@ -31,10 +31,10 @@ The sidebar has **6 primary sections**; settings, tasks and reminders are global
 
 <table>
 <tr><th nowrap>Section</th><th nowrap>Related features</th></tr>
-<tr><td nowrap>Today</td><td>Watch, market news; related: auction and intraday</td></tr>
-<tr><td nowrap>Review</td><td>Market overview, themes, AI interpretation, history and statistics, next-day checks</td></tr>
-<tr><td nowrap>Stocks</td><td>Stock quotes, stock research, bull/bear views</td></tr>
-<tr><td nowrap>Research</td><td>Themes and industries, patterns, historical validation, reports, research records; related: industry signals, candidate screening</td></tr>
+<tr><td nowrap>Today</td><td>Watch, market news, companion; related: watch replay</td></tr>
+<tr><td nowrap>Review</td><td>Market overview, themes, AI interpretation (with next-day checks), history and statistics</td></tr>
+<tr><td nowrap>Stocks</td><td>Stock page (quotes, research, bull/bear debate)</td></tr>
+<tr><td nowrap>Research</td><td>Industry chains (with industry signals), patterns (with condition screening), historical validation, library (reports and research notes)</td></tr>
 <tr><td nowrap>People</td><td>Hot-money traders, competition players</td></tr>
-<tr><td nowrap>My</td><td>Watchlist and holdings, trade journal, observation plans, calendar, companion</td></tr>
+<tr><td nowrap>My</td><td>My stocks, trade journal, observation plans, calendar</td></tr>
 </table>

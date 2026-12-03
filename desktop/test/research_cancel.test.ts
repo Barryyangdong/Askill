@@ -6,7 +6,7 @@ import ts from "typescript";
 import { backend, ApiError } from "../src/verticals/finance/lib/backend.ts";
 
 function callback(page: string, name: string) {
-  const source = ts.createSourceFile(page, fs.readFileSync(new URL(`../src/verticals/finance/pages/${page}.tsx`, import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const source = ts.createSourceFile(page, fs.readFileSync(new URL(`../src/verticals/finance/${page.includes("/") ? page : `pages/${page}`}.tsx`, import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const found: ts.Expression[] = [];
   const visit = (node: ts.Node) => {
     if (ts.isVariableDeclaration(node) && node.name.getText(source) === name && node.initializer) found.push(node.initializer);
@@ -34,8 +34,8 @@ test("研究页面取消后继续等待确认；晚到的另一次运行回包�
   backend.cancelResearch = async () => new Promise((done) => { resolve = done; });
   const wanted = { current: "a" };
   const active: unknown[] = [], watched: string[] = [];
-  const run = vm.runInNewContext(callback("Research", "cancel"), {
-    active: { run_id: "a", status: "running" }, cancelling: false, backend, ApiError,
+  const run = vm.runInNewContext(callback("components/StockResearch", "cancel"), {
+    activeRun: { run_id: "a", status: "running" }, cancelling: false, backend, ApiError,
     watchGeneration: { current: 0 }, timer: { current: null }, window: { clearInterval: () => {} },
     wantRun: wanted, setCancelling: () => {}, setErr: () => {}, setActive: (st: unknown) => active.push(st), watch: (id: string) => watched.push(id),
   }) as () => Promise<void>;
@@ -75,7 +75,7 @@ test("同一运行重开轮询时丢弃旧响应，已取消不会回退成正�
     backend: { researchStatus: () => new Promise((resolve) => replies.push(resolve)) }, ApiError,
     setWatchErr: () => {}, setActive: (st: unknown) => states.push(st), loadRuns: () => {},
   };
-  const watch = vm.runInNewContext(callback("Research", "watch"), context) as (id: string) => void;
+  const watch = vm.runInNewContext(callback("components/StockResearch", "watch"), context) as (id: string) => void;
   watch("a"); intervals[0]!(); intervals[0]!();
   assert.equal(replies.length, 1, "同一代不能叠加请求");
   watch("a"); intervals[1]!();

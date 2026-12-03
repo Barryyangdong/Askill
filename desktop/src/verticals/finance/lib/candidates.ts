@@ -109,6 +109,23 @@ export function candidateQuery(f: CandidateForm, refresh = false): string {
   return q.toString();
 }
 
+/** 表单 → 模式规则的条件（和后端 validateModeQuery 同一套字段；不带 refresh） */
+export function formToModeQuery(f: CandidateForm): Record<string, string> {
+  const q = Object.fromEntries(new URLSearchParams(candidateQuery(f)));
+  if (!f.excludeSt) q.exclude_st = "0";
+  return q;
+}
+
+/** 模式规则的条件 → 表单（修订规则时载入）；不认识的字段丢掉 */
+export function modeQueryToForm(q: Record<string, string>): CandidateForm {
+  const out = defaultForm();
+  if (UNIVERSES.some((u) => u.id === q.universe)) out.universe = q.universe as UniverseId;
+  for (const m of METRICS) out.ranges[m.id] = { min: (q[`${m.id}_min`] ?? "").slice(0, 20), max: (q[`${m.id}_max`] ?? "").slice(0, 20) };
+  out.excludeSt = q.exclude_st === "1";
+  out.excludeHalted = q.exclude_halted === "1";
+  return out;
+}
+
 /** 三组的顺序:先看过了全部条件的,再看缺数据的,不满足的放最后 */
 export const VERDICT_TABS: { key: CheckState; label: string }[] = [
   { key: "met", label: "全部满足" },

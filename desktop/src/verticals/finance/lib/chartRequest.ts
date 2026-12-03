@@ -33,11 +33,6 @@ export class ChartCache<T> {
   }
 }
 
-export function intelEntry(symbol: string, group: number, firstSymbol: string, groupSymbol: string) {
-  const params = new URLSearchParams({symbol, group: String(group), firstSymbol, groupSymbol});
-  return `/intel/filings?${params}`;
-}
-
 export function currentChart<T>(key: string, result: {key:string; res:T} | null): T | null {
   return result?.key === key ? result.res : null;
 }

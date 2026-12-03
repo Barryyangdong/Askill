@@ -1,0 +1,37 @@
+/* 交易日志这一页自己的样式(抽屉、起步页、筛选 Chip、逐笔选中行、一天的复盘)。只用全局 token。 */
+
+/* 右侧抽屉:导入、记一笔、费率、单笔详情 */
+.jr-scrim { position: fixed; inset: 0; z-index: 60; background: rgb(0 0 0 / .4); }
+.jr-drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 61; width: min(40rem, 100vw); display: flex; flex-direction: column;
+  background: hsl(var(--bg-1)); border-left: 1px solid hsl(var(--line-strong)); box-shadow: var(--shadow-float); animation: jr-in 180ms cubic-bezier(.2,0,0,1); }
+.jr-drawer-head { display: flex; align-items: center; gap: .75rem; min-height: 48px; padding: 0 1rem; border-bottom: 1px solid hsl(var(--line)); }
+.jr-drawer-head h2 { font-size: var(--fs-title); font-weight: 600; color: hsl(var(--text-1)); }
+.jr-drawer-body { flex: 1; overflow: auto; padding: 1rem; display: grid; gap: 1rem; align-content: start; }
+.jr-drawer-body > .glass, .jr-drawer-body > .panel { background: transparent; padding: 0; }
+@keyframes jr-in { from { transform: translateX(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .jr-drawer { animation: none; } }
+
+/* 筛选 Chip */
+.jr-chips { display: inline-flex; flex-wrap: wrap; gap: .25rem; }
+.jr-chip { display: inline-flex; align-items: center; gap: .25rem; height: 24px; padding: 0 .5rem; border-radius: var(--radius-control);
+  color: hsl(var(--text-2)); font-size: var(--fs-caption); border: 1px solid hsl(var(--line-strong)); transition: background-color 120ms cubic-bezier(.2,0,0,1); }
+.jr-chip:hover { color: hsl(var(--text-1)); background: hsl(var(--bg-2)); }
+.jr-chip[aria-pressed="true"] { color: hsl(var(--text-1)); background: hsl(var(--bg-3)); border-color: hsl(var(--accent)); }
+
+/* 逐笔表:整行可点,J/K 选中的那行 */
+.jr-row { cursor: pointer; }
+.jr-row:hover { background: hsl(var(--bg-2)); }
+.jr-row:focus-visible { outline: 1px solid hsl(var(--accent)); outline-offset: -1px; }
+
+/* 起步页 */
+.jr-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid hsl(var(--line)); }
+.jr-step { padding: .75rem .75rem .75rem 0; border-right: 1px solid hsl(var(--line)); }
+.jr-step + .jr-step { padding-left: .75rem; }
+.jr-step:last-child { border-right: 0; }
+.jr-step b { display: block; font-size: var(--fs-caption); color: hsl(var(--text-3)); font-weight: 500; }
+@media (max-width: 640px) { .jr-steps { grid-template-columns: 1fr; } .jr-step { border-right: 0; border-bottom: 1px solid hsl(var(--line)); padding-left: 0 !important; } }
+
+/* 一天的复盘:每一笔一行 */
+.jr-day-line { display: grid; grid-template-columns: minmax(7rem, 1.2fr) minmax(0, 2fr) auto; gap: .75rem; align-items: baseline; padding: .5rem 0; border-bottom: 1px solid hsl(var(--line)); cursor: pointer; }
+.jr-day-line:last-child { border-bottom: 0; }
+.jr-day-line:hover { background: hsl(var(--bg-2)); }

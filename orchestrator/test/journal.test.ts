@@ -17,6 +17,8 @@ import { DEFAULT_FEES, estimateFee } from "../src/finance/journal/fees.ts";
 import { mean, median, pyRound, sum } from "../src/finance/journal/num.ts";
 import { buildRows, type JournalRow, type Tag } from "../src/finance/journal/rows.ts";
 import { bucketStats, journalStats } from "../src/finance/journal/stats.ts";
+import { atRisk } from "../src/finance/journal/risk.ts";
+import { DEFAULT_RULES } from "../src/finance/journal/defs.ts";
 import { journalAct, journalView, type JournalView } from "../src/finance/journal/view.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -247,9 +249,55 @@ test("标注:挂到包含那笔流水的一轮;多条只认最后修改的;挂�
   assert.equal(legacy.rows[0]!.plan_late, false);
 });
 
+test("送转:之前写的止损价对不上送转后的成本,在险按不知道算,不能算成「止损高于成本、在险 0」", () => {
+  // 20 元买 1000 股,写止损 18;10 转 10 之后成本 10 元、2000 股。18 > 10 直接比会得出在险 0
+  const b = tr({ type: "buy", date: "2025-07-01", shares: 1000, price: 20, fee: 5 });
+  const sp = tr({ type: "split", date: "2025-07-10", ratio: 2 });
+  const ep = buildEpisodes([b, sp], DEFAULT_FEES);
+  const e = ep.episodes[0]!;
+  assert.equal(e.last_split, "2025-07-10");
+  assert.equal(e.avg_cost, 10);
+  const before = tag({ trade_id: b.id, planned_stop: 18, planned_at: "2025-07-01T02:00:00.000Z" });
+  const rows = buildRows(ep.episodes, [before], new Map(), new Set([b.id, sp.id])).rows;
+  assert.equal(rows[0]!.plan_before_split, true);
+  const a = atRisk(rows, DEFAULT_RULES, true, 100000);
+  assert.ok(a.available);
+  if (!a.available) return;
+  assert.equal(a.positions[0]!.stop_before_split, true);
+  assert.equal(a.positions[0]!.at_risk, null);
+  assert.equal(a.total_at_risk, 0);
+  assert.equal(a.unbounded_count, 1);
+  assert.match(a.unbounded_note!, /送转之前写的/);
+  // 送转之后按新价位重写的止损照常算:(10 − 9) × 2000
+  const after = tag({ trade_id: b.id, planned_stop: 9, planned_at: "2025-07-11T02:00:00.000Z" });
+  const rows2 = buildRows(ep.episodes, [after], new Map(), new Set([b.id, sp.id])).rows;
+  assert.equal(rows2[0]!.plan_before_split, false);
+  const a2 = atRisk(rows2, DEFAULT_RULES, true, 100000);
+  assert.ok(a2.available && a2.positions[0]!.at_risk === 2000);
+  // 没记写下时间的旧数据分不清前后:按不知道算
+  const legacy = buildRows(ep.episodes, [tag({ trade_id: b.id, planned_stop: 9 })], new Map(), new Set([b.id, sp.id])).rows;
+  assert.equal(legacy[0]!.plan_before_split, true);
+  // 没有送转的不受影响
+  const plain = buildEpisodes([tr({ type: "buy", date: "2025-07-01", shares: 100, price: 10, fee: 5 })], DEFAULT_FEES);
+  assert.equal(plain.episodes[0]!.last_split, null);
+});
+
+test("T+1:同一天卖光又买回再卖,第二次卖出超过开盘前持有,标底仓未核;隔天卖的不标", () => {
+  const b1 = tr({ type: "buy", date: "2025-08-01", shares: 1000, price: 20, fee: 5 });
+  const s1 = tr({ type: "sell", date: "2025-08-04", shares: 1000, price: 21, fee: 5 });
+  const b2 = tr({ type: "buy", date: "2025-08-04", shares: 500, price: 21, fee: 5 });
+  const s2 = tr({ type: "sell", date: "2025-08-04", shares: 500, price: 22, fee: 5 });
+  const r = buildEpisodes([b1, s1, b2, s2], DEFAULT_FEES);
+  const [second, first] = r.episodes;
+  assert.equal(first!.first_buy, "2025-08-01");
+  assert.equal(first!.settlement_warning, null);
+  assert.equal(second!.settlement_warning, T0_WARNING);
+  assert.match(T0_WARNING, /当天买进的当天不能卖/);
+});
+
 const row = (f: Partial<JournalRow>): JournalRow => ({
   key: `r${(n += 1)}`, kind: "episode", symbol: "600519", name: "", date: "2025-01-01", created_at: "", episode: null, tag_id: null,
-  playbook: null, as_planned: null, planned_stop: null, planned_target: null, plan_late: false, note: "",
+  playbook: null, as_planned: null, planned_stop: null, planned_target: null, plan_late: false, plan_before_split: false, note: "",
   pnl_pct: null, realized_pnl: null, hold_days: null, ...f,
 });
 

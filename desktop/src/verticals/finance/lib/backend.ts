@@ -830,6 +830,8 @@ export interface DebateNumberAudit {
   loose: number;
   /** 🔴 算式是它自己写的、结果对不上 —— 唯一能断言「这里错了」的一类 */
   badMath: { raw: string; stated: number; recomputed: number; percent: boolean }[];
+  /** 待核对那一档的数字原文（去重，最多 30 个）；旧后端没有这一项 */
+  unsourced?: string[];
 }
 export interface DebateStage {
   started_at?: string;

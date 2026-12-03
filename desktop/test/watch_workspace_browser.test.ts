@@ -109,16 +109,17 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
     await status.getByText("已收盘",{exact:true}).waitFor();
     assert.equal(await pools.getByRole("tab",{name:"自选",exact:true}).getAttribute("aria-selected"),"true");
     assert.match(await status.innerText(),/2026-10-09 10:00:00/);
-    const closeReview=page.getByRole("link",{name:/查看本交易日复盘/});
+    // 收盘后的复盘入口只留「收盘定稿」里的「开始复盘」一处(状态行不再重复)
+    const closeReview=page.getByRole("link",{name:/开始复盘/});
     assert.equal(new URL((await closeReview.getAttribute("href"))!,base).searchParams.get("date"),review);
     phase="weekend";phaseLabel="周末休市";
     await page.reload();
     await status.getByText("周末休市",{exact:true}).waitFor();
-    await page.getByRole("link",{name:/查看上一交易日复盘/}).waitFor();
+    await page.getByRole("link",{name:/开始复盘/}).waitFor();
 
     stock=false;
     await page.goto(base+"workbench");
-    await page.getByText("请搜索股票以打开走势图、公告和观察条件。").waitFor();
+    await page.getByText("从一只股票开始").waitFor();
     assert.equal(await page.locator('[data-panel="chart"]').count(),0);
     await page.goto(base+"shortline/themes?"+new URLSearchParams({date:review,sampleDate:sample,theme:"固态电池"}));
     await page.getByRole("button",{name:"查看紫竹高科详情"}).click();
@@ -150,13 +151,9 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
     await page.getByRole("link",{name:/当日披露样本/}).waitFor();
     const positions=await page.locator("[data-panel]").evaluateAll(panels=>Object.fromEntries(panels.map(p=>[(p as HTMLElement).dataset.panel,p.getBoundingClientRect().top])));
     assert.ok(positions.chart! < positions.events! && positions.events! < positions.plan!);
-    assert.equal(await page.getByLabel("当前联动组").isVisible(),false);
-    await page.getByText("编辑布局",{exact:true}).focus();
-    await page.keyboard.press("Enter");
-    await page.getByLabel("当前联动组").waitFor();
     assert.ok(await page.locator("main").evaluate(el=>el.scrollWidth<=el.clientWidth));
     await page.goto(base+"journal?date="+review+"&returnTo="+encodeURIComponent("/shortline/weekreview?date="+review));
-    await page.getByRole("tablist",{name:"交易日志的分页"}).getByRole("tab",{name:"风险与纪律"}).click();
+    await page.getByRole("tablist",{name:"交易日志的栏目"}).getByRole("tab",{name:"按计划了吗"}).click();
     assert.equal(new URL(page.url()).searchParams.get("returnTo"),"/shortline/weekreview?date="+review);
     await page.goto(base+"companion");
     for(const id of ["A","B"]){
@@ -179,16 +176,10 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
     ledgerError = false;
     await recovery.getByRole("button",{name:"重试台账"}).click();
     await recovery.waitFor({state:"hidden"});
-    prefs.set("/preferences/workbench",{symbol:"000001",panels:[
-      {id:"events",span:4,height:310},{id:"chart",span:8,locked:"000001"},{id:"compare",span:6,hidden:true},
-    ]});
-    await page.goto(base+"workbench?symbol=002058");
-    await page.getByRole("region",{name:"所选股票走势"}).waitFor();
-    await page.getByRole("region",{name:"行情图表"}).getByRole("heading",{name:/000001/}).waitFor();
-    await page.getByText("编辑布局",{exact:true}).click();
-    assert.equal(await page.getByLabel("公告与事件高度").inputValue(),"310");
-    await page.getByRole("button",{name:"恢复默认布局"}).click();
-    await page.getByRole("region",{name:"观察与验证"}).waitFor();
+    // 个股页记住上次看的那只：不带代码再进来，落到 002058 的走势
+    await page.goto(base+"workbench");
+    await page.waitForURL("**/workbench?symbol=002058**");
+    await page.getByRole("region",{name:"我的观察"}).waitFor();
     assert.deepEqual(consoleErrors.filter(message=>message.includes("Maximum update depth")),[]);
   } finally {
     await browser.close();

@@ -1,6 +1,7 @@
 // 情绪复盘 · AI 复盘:字段照后端 orchestrator/src/finance/shortline/review.ts,断言用户看得到什么。
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createElement } from "react";
 import { textOf, withRenderer } from "./helpers/render.ts";
 
 const FILE = "/src/verticals/finance/shortline/ReviewTab.tsx";
@@ -76,6 +77,28 @@ test("写好的复盘:汇总在前带建议,正文的证据编号换成角标、
     assert.match(t, /龙头 最高标 最高 9 板。/);
     assert.doesNotMatch(t.slice(t.indexOf("龙头 最高标")), /数字 0 个/, "没有数字不写核对行");
     assert.match(t, /首板名单\(按首封时间\):共 57 条记录.*来源：AI 按这一天/);
+  });
+});
+
+test("日报页:AI 复盘在上,明日验证嵌在下面,两份各自加载", async () => {
+  await withRenderer(async (r) => {
+    const { ReviewTab } = await r.load(FILE);
+    const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
+    const t = textOf(r.html(() => createElement(AiPageProvider, {}, createElement(ReviewTab, { day: "2026-10-09", refreshNonce: 0, onBusy: noop })), {}));
+    assert.match(t, /AI 复盘加载中… .*明日验证 明日验证加载中…/);
+  });
+});
+
+test("这晚的条件锁了:AI 建议照样显示,不给「加进明日验证」", async () => {
+  await withRenderer(async (r) => {
+    const { ReviewBody } = await r.load(FILE);
+    const v = { ...SAVED, stages: SAVED.sections, when: "x" };
+    const open = textOf(r.html(ReviewBody, { v, r: base, plan: { locked: false, onAdopted: noop } }));
+    assert.match(open, /加进明日验证/);
+    const locked = textOf(r.html(ReviewBody, { v, r: base, plan: { locked: true, onAdopted: noop } }));
+    assert.match(locked, /AI 建议明天看这几个读数 涨停家数 上升/);
+    assert.match(locked, /下一个交易日已开盘竞价，这晚的条件锁了，建议只作参考。/);
+    assert.doesNotMatch(locked, /加进明日验证/);
   });
 });
 

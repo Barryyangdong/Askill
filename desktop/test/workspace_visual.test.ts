@@ -32,8 +32,7 @@ test("六项主导航与设置归属正确，保留真实 AI 入口", () => {
   assert.match(layout, /open && "rotate-180"/);
   assert.doesNotMatch(layout, /ChevronDown|ChevronRight|-rotate-90/);
   assert.match(read("verticals/finance/pages/Intel.tsx"), /navigate\(`\/intel\/\$\{key\}\$\{focused/);
-  assert.match(read("verticals/finance/pages/Signals.tsx"), /navigate\(`\/signals\/\$\{key\}`\)/);
-  assert.match(read("verticals/finance/pages/Sectors.tsx"), /to=\{`\/sectors\/\$\{s\.key\}`\}/);
+  assert.match(read("verticals/finance/pages/SectorDetail.tsx"), /to=\{`\/sectors\/\$\{s\.key\}`\}/);
   // 一级文字进第一个页面，箭头只展开 / 收起；展开状态按栏目记住，没点过就跟着当前页走
   assert.match(layout, /const isOpen = \(s: NavSection\) => openGroups\[s\.label\] \?\? here\?\.section === s;/);
   assert.match(layout, /const groupKey = \(label: string\) => `vr-nav3-\$\{label\}`;/);

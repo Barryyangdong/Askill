@@ -1,20 +1,15 @@
 /**
- * 情绪复盘 · 涨停样本:前一天涨停的票,第二天收盘表现的历史统计(按打法、按封板时间、按入场那天的情绪强弱分开)。
+ * 历史与统计 · 涨停样本(页面在 StatsFeed.tsx，面板登记在 statsPanels.tsx):前一天涨停的票,第二天收盘表现的历史统计(按打法、按封板时间、按入场那天的情绪强弱分开)。
  * 移植自 Vibe AStock v2.0.0 的「历史统计」页,事后名单的警告原样保留、不弱化;
  * 和 VA 的不同:最好 / 最差按红涨绿跌上色(VA 那里写反了)。
  */
-import { useState } from "react";
 import { Clock3, ListChecks } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useAiPage } from "../../../core/ai/pageContext";
 import { Section } from "./FactsPanels";
 import { finite, pctColor, rate, safeArray, signed } from "./format";
-import { useShortlineView } from "./useView";
 import { REGIMES, type Regime, type SamplesResult, type SealBucket, type Stats, type StrategyDay, type StrategyResult } from "./viewTypes";
-import { GapsAndSource, ViewSlot, WindowPicker } from "./ViewBits";
-import type { ViewTabProps } from "./WeeklyTab";
+import { GapsAndSource } from "./ViewBits";
 
-export const SAMPLE_WINDOWS = [20, 30, 60, 90];
 /** 「全体涨停」是基准线,其它打法对照它才知道有没有多赚 */
 export const BASELINE = "全体涨停";
 const SMALL_SAMPLE = 60;
@@ -212,27 +207,4 @@ export function samplesSummary(r: SamplesResult): string {
   }
   if (r.gaps.length) out.push(`缺口:${r.gaps.join(";")}`);
   return out.join("\n");
-}
-
-export function SamplesTab({ day }: ViewTabProps) {
-  const [days, setDays] = useState(30);
-  const [st] = useShortlineView<SamplesResult>("shortline_samples", day, days);
-  const r = st.state === "done" ? st.data : null;
-  useAiPage(r ? {
-    key: `shortline:samples:${day}:${days}`,
-    title: `涨停样本 ${day}`,
-    context: samplesSummary(r),
-    suggestions: ["哪种打法相对「全体涨停」基准真的多赚,样本够不够", "情绪强弱对次日表现影响有多大", "封板时间曲线的悬崖在哪个时段"],
-  } : null);
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-caption text-3">前一天涨停的票，第二天收盘怎么样 · 不是策略回测</p>
-        <WindowPicker value={days} options={SAMPLE_WINDOWS} onChange={setDays} label="涨停样本看多少个交易日" />
-      </div>
-      {/* 这段警告不能删也不能弱化:样本是「事后知道封住了」的名单,冲板失败的票完全不在统计里 */}
-      <SampleCaveat text={r?.sample_caveat} />
-      <ViewSlot st={st} label="涨停样本" slow="第一次取要逐日拉东财数据，可能要几十秒">{(d) => <SamplesView r={d} />}</ViewSlot>
-    </div>
-  );
 }

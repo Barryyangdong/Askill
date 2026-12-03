@@ -267,7 +267,8 @@ export function intradaySummary(r: IntradayResult): string {
 
 export type IntradayState = { state: "loading" } | { state: "done"; r: IntradayResult } | { state: "failed"; why: string };
 
-/** 竞价与盘中路径：按日取；今天的页面开着每分钟重读一次（时点到了后台自动存），页面切走时停 */
+/** 竞价与盘中路径：按日取；今天还有待存时点时，页面开着每分钟重读一次（时点到了后台自动存），页面切走时停。
+ * 15:00 那张存好（或休市）以后读数不会再变，不再空转 */
 export function intradayOptions(date: string | null) {
   return {
     queryKey: queryKeys.market.watch("intraday", date ?? "today"),
@@ -275,7 +276,8 @@ export function intradayOptions(date: string | null) {
     staleTime: 0,
     retry: false,
     refetchIntervalInBackground: false,
-    refetchInterval: (query: { state: { data?: IntradayResult } }) => query.state.data?.today ? 60_000 : false as const,
+    refetchInterval: (query: { state: { data?: IntradayResult } }) =>
+      query.state.data?.today && query.state.data.slots.some((s) => s.state === "upcoming") ? 60_000 : false as const,
   };
 }
 

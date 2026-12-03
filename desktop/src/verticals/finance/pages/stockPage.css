@@ -1,0 +1,58 @@
+/* 个股页：页头（名称、代码、状态灯、切换）、最近看过、指标带、栏目、走势栏的主次两列。
+   面板不描边，靠底色分层；标签 2px 圆角；字号只用规范里的 8 级。 */
+.sp-page { display:grid; gap:.75rem; align-content:start; min-width:0; }
+.sp-page :is(button,a,summary,[tabindex]):focus-visible { outline:1px solid hsl(var(--accent)); outline-offset:1px; }
+.sp-page h1,.sp-page h2 { margin:0; }
+
+.sp-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.5rem 1rem; min-width:0; }
+.sp-identity { display:flex; align-items:baseline; flex-wrap:wrap; gap:.35rem .6rem; min-width:0; }
+.sp-identity h1 { font-size:var(--fs-page); font-weight:600; line-height:1.35; color:hsl(var(--text-1)); overflow-wrap:anywhere; }
+.sp-tag { display:inline-flex; align-items:center; height:18px; padding:0 .375rem; border-radius:var(--radius-badge); background:hsl(var(--bg-3)); color:hsl(var(--text-2)); font-size:var(--fs-micro); }
+.sp-status { display:inline-flex; align-items:center; gap:.4rem; color:hsl(var(--text-2)); font-size:var(--fs-caption); white-space:nowrap; }
+.sp-status i { width:6px; height:6px; border-radius:50%; background:hsl(var(--text-3)); flex:none; }
+.sp-status i[data-state=live] { background:hsl(var(--down)); }
+.sp-status i[data-state=history] { background:hsl(var(--warn)); }
+.sp-status i[data-state=error] { background:hsl(var(--error, var(--warn))); }
+.sp-actions { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem; }
+
+.sp-btn { display:inline-flex; align-items:center; gap:.375rem; height:28px; padding:0 .625rem; border-radius:var(--radius-control); border:1px solid hsl(var(--line-strong)); color:hsl(var(--text-1)); font-size:var(--fs-caption); white-space:nowrap; transition:background-color var(--dur) var(--ease); }
+.sp-btn:hover:not(:disabled) { background:hsl(var(--bg-2)); }
+.sp-btn:disabled { opacity:.5; }
+.sp-btn[data-primary] { background:hsl(var(--accent)); border-color:hsl(var(--accent)); color:#fff; }
+.sp-btn[data-primary]:hover { background:hsl(var(--accent) / .88); }
+.sp-link { color:hsl(var(--text-1)); font-size:var(--fs-caption); text-decoration:underline; text-decoration-color:hsl(var(--line-strong)); text-underline-offset:2px; }
+.sp-link:hover { text-decoration-color:currentColor; }
+
+/* 最近看过 / 自选：一行横滑的文字按钮，不做胶囊 */
+.sp-recent { display:flex; align-items:center; gap:.25rem; min-width:0; overflow-x:auto; scrollbar-width:none; font-size:var(--fs-caption); }
+.sp-recent::-webkit-scrollbar { display:none; }
+.sp-recent > span:first-child { flex:none; margin-inline-end:.25rem; }
+.sp-recent button { flex:none; height:24px; padding:0 .5rem; border-radius:var(--radius-control); color:hsl(var(--text-2)); white-space:nowrap; }
+.sp-recent button:hover { background:hsl(var(--bg-2)); color:hsl(var(--text-1)); }
+
+/* 指标带里能点的格子：研究、辩论的近况点了直接进栏目 */
+.sp-cell-link { color:inherit; font:inherit; text-align:start; }
+.sp-cell-link:hover { text-decoration:underline; text-decoration-color:hsl(var(--line-strong)); text-underline-offset:3px; }
+
+/* 走势栏：图在左占主位，公告、观察、自选在右；窄屏顺序是图 → 公告 → 观察 → 自选 */
+.sp-grid { display:grid; grid-template-columns:minmax(0,1fr); gap:.5rem; align-items:start; }
+@media (min-width:1100px) { .sp-grid { grid-template-columns:minmax(0,2fr) minmax(280px,1fr); } }
+.sp-side { display:grid; gap:.5rem; min-width:0; align-content:start; }
+.sp-panel-head { display:flex; align-items:center; gap:.5rem; height:32px; padding:0 .75rem; border-bottom:1px solid hsl(var(--line)); color:hsl(var(--text-1)); font-size:var(--fs-body); font-weight:600; }
+.sp-head-link { margin-inline-start:auto; color:hsl(var(--text-2)); font-size:var(--fs-caption); font-weight:400; }
+.sp-head-link:hover { color:hsl(var(--text-1)); }
+.sp-watch-row { display:flex; width:100%; justify-content:space-between; gap:.5rem; padding:.4rem .5rem; border-bottom:1px solid hsl(var(--line)); font-size:var(--fs-caption); text-align:start; }
+.sp-watch-row:hover { background:hsl(var(--bg-2)); }
+.sp-watch-row[aria-current] { background:hsl(var(--bg-3)); }
+.sp-stack { display:grid; gap:.75rem; min-width:0; align-content:start; }
+
+/* 起步页：三步 + 一个主操作 */
+.sp-start { display:grid; gap:.75rem; padding:1.25rem; }
+.sp-start h2 { font-size:var(--fs-title); font-weight:600; color:hsl(var(--text-1)); }
+.sp-start > .sp-btn { justify-self:start; }
+.sp-steps { display:grid; gap:.5rem; margin:0; padding:0; list-style:none; }
+@media (min-width:900px) { .sp-steps { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+.sp-steps li { display:grid; gap:.25rem; padding:.75rem; border-radius:var(--radius-panel); background:hsl(var(--bg-2)); }
+.sp-steps b { color:hsl(var(--text-3)); font-size:var(--fs-micro); font-weight:500; }
+.sp-steps strong { color:hsl(var(--text-1)); font-size:var(--fs-body); font-weight:600; }
+.sp-steps p { margin:0; color:hsl(var(--text-2)); font-size:var(--fs-caption); line-height:1.6; }

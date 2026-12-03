@@ -79,7 +79,8 @@ export interface VerifyResult {
   metrics: VerifyMetric[];
   directions: { key: Direction; label: string }[];
   check: Check;
-  plan: { date: string; items: PlanItem[] };
+  /** locked:下一场已开盘竞价(09:15 起),这晚的条件不能再写或改;next = 下一场(说不准时 null)。旧后端不给这两项 */
+  plan: { date: string; items: PlanItem[]; locked?: boolean; next?: string | null };
   track: { from: string; to: string; summary: Summary; days: TrackDay[]; excluded_late: number; excluded_provisional: number };
   generated_at: string;
   gaps: string[];

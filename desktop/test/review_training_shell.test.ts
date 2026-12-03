@@ -82,7 +82,8 @@ test('复盘页头只保留日期，页内统计和报告切换仍保留来源�
  tab='weekreview';
  const ai=nodes(h.render(Workspace)).find(n=>n.props?.label==='报告类型')!;
  assert.equal(ai.props.value,'weekreview');
- assert.deepEqual(Array.from(ai.props.options,(t:any)=>t.key),['review','market-report','weekreview']);
+ assert.deepEqual(Array.from(ai.props.options,(t:any)=>t.key),['review','weekreview']);
+ ai.props.onChange('review');assert.equal(destination.pathname,'/shortline/review');assert.match(destination.search,/symbol=600001/);
  assert.ok(nodes(tree).some(n=>n.props?.date==='2026-11-16'));
  // 「同日盘中」链接删掉：顶栏交易日条的 盘中｜收盘 接管
  assert.ok(!nodes(tree).some(n=>n.props?.to==='/watch/intraday?date=2026-11-16'));
@@ -100,7 +101,6 @@ test('默认盘面在首屏即挂载，直接打开历史链接时先校验所�
           createElement(Route, { path: '/shortline/:tab?', element: createElement(Shortline) })))), {}));
     assert.match(firstPaint('/shortline'), /主要指数/);
     assert.doesNotMatch(firstPaint('/shortline?date=2026-11-12'), /主要指数/);
-    assert.doesNotMatch(firstPaint('/shortline/market-report'), /正在确定复盘日…/);
   });
 });
 

@@ -44,8 +44,7 @@ export const TODAY_HERO_RULE = "取最新一张盘中时点快照：全市场涨
 export const TODAY_RULES: Record<TodayChapterId, string> = {
   yesterday: "取情绪历史里前一个交易日的读数：涨停、最高连板、炸板率、1进2、昨涨停今日中位。",
   plan: "前一晚写下的验证条件，只列条件；盘中才有读数。昨日梯队按板位分组。",
-  auction: "09:25 竞价快照里昨日涨停股的高开比例和中位；竞价最强按此刻涨幅排。",
-  ladder: "昨日涨停股按板位分组，组内按此刻涨幅从高到低。",
+  auction: "09:25 竞价快照里昨日涨停股的高开比例和中位；竞价最强按此刻涨幅排（昨日梯队不再按竞价涨幅另列一遍，和竞价最强、行情池重复）。",
   band: "最新一张时点快照的全市场读数；昨日涨停股此刻的红绿只数按实时报价算。",
   close: "15:00 收盘快照存好、15:30 前后涨停池定稿、18:00 后龙虎榜和两融到齐。",
   path: "后台在 09:25 / 09:35 / 10:00 / 11:30 / 14:00 / 15:00 自动存时点快照；验证条件按每个时点的读数对照预期方向。",
@@ -124,12 +123,6 @@ export function todayChapterReadout(id: TodayChapterId, v: WatchView | null, r: 
       if (!a || num(a.cohort?.median) == null) return EMPTY;
       return { sentence: `竞价：昨日涨停股中位 ${sgn(a.cohort.median)}，高开 ${pct(a.cohort.up_rate)}，取到 ${a.cohort.sample}/${a.cohort.expected} 只。`,
         short: sgn(a.cohort.median), stats: [{ label: "竞价中位", text: sgn(a.cohort.median), tone: tone(a.cohort.median) }, { label: "高开", text: pct(a.cohort.up_rate) }] };
-    }
-    case "ladder": {
-      if (!v?.ladder) return EMPTY;
-      const ls = ladderNow(v.ladder.rows);
-      return { sentence: `昨日涨停 ${ls.total} 只，最高 ${v.ladder.highest} 板${ls.sample ? `；此刻上涨 ${ls.up}、下跌 ${ls.down}` : ""}。`, short: `${ls.total} 只`,
-        stats: [{ label: "昨涨停", text: `${ls.total} 只` }, { label: "最高", text: `${v.ladder.highest} 板` }] };
     }
   }
 }

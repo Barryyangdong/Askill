@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
+import { textOf, withRenderer } from "./helpers/render.ts";
 import { api, ApiError, SAVED_REFRESH_FAILED } from "../src/verticals/finance/lib/api.ts";
 import { backend, type FetchResult } from "../src/verticals/finance/lib/backend.ts";
 import {
@@ -10,12 +11,12 @@ import {
 
 const form = (patch: Partial<TradeForm>): TradeForm => ({ ...emptyTradeForm(), symbol: "600519", date: "2026-09-01", ...patch });
 
-test("「记一笔 / 导入」默认开不开只在第一次拿到数据时定：记下第一笔、导入完成后不自己收起", () => {
-  const page = fs.readFileSync(new URL("../src/verticals/finance/pages/Portfolio.tsx", import.meta.url), "utf8");
-  assert.match(page, /useEffect\(\(\) => \{\n    if \(entryOpen === null && data !== null\) setEntryOpen\(trades\.length === 0 && legacy\.length === 0\);/);
-  assert.match(page, /\}, \[data\]\);/);
-  assert.match(page, /aria-controls="portfolio-entry"/);
-  assert.match(page, /<div id="portfolio-entry" hidden=\{!entryShown\}>/);
+test("没持仓、没流水时持仓页给三步起步页，主操作打开「记一笔 / 导入」抽屉", async () => {
+  await withRenderer(async (r) => {
+    const { PortfolioStart } = await r.load("/src/verticals/finance/pages/Portfolio.tsx");
+    const text = textOf(r.html(PortfolioStart, { onOpen: () => {} }));
+    for (const s of ["先把手上的仓位记下来", "记期初持仓", "从截图或表格导入", "核对后手动确认才保存", "不发给 AI"]) assert.ok(text.includes(s), s);
+  });
 });
 
 test("记一笔:每类只交自己的字段;不对的写原因,空着不当 0", () => {

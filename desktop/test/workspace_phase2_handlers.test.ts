@@ -7,8 +7,6 @@ import {createElement} from 'react';
 import {withRenderer} from './helpers/render.ts';
 import * as modes from '../src/verticals/finance/lib/modeStudio.ts';
 import * as candidates from '../src/verticals/finance/lib/candidates.ts';
-import {recordSource} from '../src/verticals/finance/lib/recordSource.ts';
-import {readWorkspaceContext} from '../src/verticals/finance/lib/workspaceContext.ts';
 import {journeyHref, workspaceReturn} from '../src/verticals/finance/lib/workspaceJourney.ts';
 import {recordSourceHref} from '../src/verticals/finance/lib/recordSource.ts';
 function harness(path:string, dependencies:Record<string,any>) {
@@ -35,7 +33,7 @@ function words(x:any):string{if(x==null)return '';if(Array.isArray(x))return x.m
 
 
 test('actual ModeStudio record handler persists run and restores that run without latest fallback',async()=>{
- let params=new URLSearchParams('date=2026-11-16');
+ let params=new URLSearchParams('date=2026-11-16&view=rules');
  const run=(id:string)=>({id,created_at:'2026-11-16T03:00:00Z',combination:{name:id,version:1},rules:[],results:[],samples:[],added:[],removed:[],previous_id:null});
  const data={rules:[],combinations:[],runs:[run('R1'),run('R2')]};
  const h=harness('../src/verticals/finance/pages/ModeStudio.tsx',{
@@ -57,6 +55,7 @@ test('actual candidate fetch handler → actual row JourneyLink prioritizes row 
   '@/lib/candidates':candidates,'@/lib/storage':{storageGet:()=>null,storageSet:()=>{}},
   '../hooks/useLocalPreference':{useLocalPreference:()=>({value:[],ready:true,save:()=>{}})},
   '@/lib/backend':{backend:{candidates:async()=>result},ApiError:Error},'@/lib/utils':{cn:()=>''},
+  'react-router-dom':{useSearchParams:()=>[new URLSearchParams(),()=>{}]},
  });
  let tree=h.render(h.exports.Candidates);
  const submit=nodes(tree).find(n=>n.type==='form'&&typeof n.props.onSubmit==='function');
@@ -68,23 +67,6 @@ test('actual candidate fetch handler → actual row JourneyLink prioritizes row 
   const target=new URL(html.match(/href="([^"]+)"/)![1]!.replaceAll('&amp;','&'),'https://test.invalid');assert.equal(target.searchParams.get('symbol'),'600002');
   const source=new URL(target.searchParams.get('returnTo')!,'https://test.invalid');assert.equal(source.searchParams.get('mode'),'M1');assert.equal(source.searchParams.get('pattern'),'P1');assert.equal(source.searchParams.get('version'),'2');
  });h.dispose();
-});
-
-test('actual daily-review save props and SaveNote handler retain report day after page business day changes',async()=>{
- const source=readFileSync(new URL('../src/verticals/finance/pages/DailyReview.tsx',import.meta.url),'utf8');
- const ast=ts.createSourceFile('DailyReview.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
- let button:ts.JsxSelfClosingElement|undefined;
- const visit=(node:ts.Node)=>{if(ts.isJsxSelfClosingElement(node)&&node.tagName.getText(ast)==='SaveNoteButton')button=node;ts.forEachChild(node,visit);};visit(ast);assert.ok(button);
- const compiled=ts.transpileModule(`const captured=${button.getText(ast)}; exports.captured=captured;`,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
- const captured:any={};runInNewContext(compiled,{exports:captured,require:()=>({jsx:(_type:any,props:any)=>props}),SaveNoteButton:()=>{},reviewDay:'2026-11-13',bizDay:'2026-11-16',review:'合成复盘正文'});
- const requests:any[]=[];
- const h=harness('../src/verticals/finance/components/ui/SaveNoteButton.tsx',{
-  'react-router-dom':{useLocation:()=>({pathname:'/daily-review',search:'?date=2026-11-16',hash:''})},
-  '@/lib/notes':{addNote:async(...args:any[])=>{requests.push(args);},canSaveNoteSource:()=>true},
-  '../../lib/recordSource':{recordSource},'../../lib/workspaceContext':{readWorkspaceContext},
- });
- const tree=h.render(h.exports.SaveNoteButton,captured.captured);await nodes(tree).find(n=>n.type==='button')!.props.onClick();
- assert.equal(requests.length,1);assert.equal(requests[0][3].date,'2026-11-13');assert.equal(requests[0][3].page,'/shortline');assert.match(requests[0][1],/2026-11-13/);h.dispose();
 });
 
 test('Notes 失效记录清除筛选后恢复全部，同时保留来源且不自动打开另一条',async()=>{

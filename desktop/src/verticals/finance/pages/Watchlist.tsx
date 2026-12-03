@@ -65,7 +65,7 @@ const saveLive = (on: boolean) => {
   }
 };
 
-/** `tabs`：放在页头下面的「自选 / 持仓」切换（这一页挂在「自选与持仓」里）。 */
+/** `tabs`：放在页头下面的「自选 / 持仓」切换（这一页挂在「我的股票」里）。 */
 export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
   const [codes, setCodes] = useState<string[]>(loadWatch);
   // 自选里哪些也在持仓里：只是个标记，取不到不影响自选本身
@@ -378,7 +378,7 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
                         {c}
                         {q && <span className="ml-1.5 rounded border border-border px-1 py-0.5 text-micro">{q.currency}</span>}
                       </td>
-                      <td className={cn(NUM, color(q?.change_pct))}>{q?.price ?? "—"}</td>
+                      <td className={cn(NUM, color(q?.change_pct))}>{q?.price ?? (quotesSettled ? <span className="text-caption text-3" title={error ?? "行情接口没给这只的现价"}>没取到</span> : "—")}</td>
                       <td className={cn(NUM, color(q?.change_pct))}>{q ? pct(q.change_pct) : "—"}</td>
                       <td className={cn(NUM, "text-muted-foreground")}>{q?.pe_ttm ?? "—"}</td>
                       <td className={cn(NUM, "text-muted-foreground")}>{q?.pb ?? "—"}</td>

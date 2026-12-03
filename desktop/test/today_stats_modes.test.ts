@@ -118,7 +118,7 @@ test("看板总览和信息流章节画出来的是读数本身；持仓不出�
 
     const done = (data: unknown) => ({ state: "done", data });
     const desk = { day: "2026-10-09", weekly: done(views.weekly), history: done(views.history), samples: done(views.samples), structure: done(views.structure),
-      reloadStructure() {}, historyDays: 30, setHistoryDays() {}, sampleDays: 30, setSampleDays() {}, data: statsData };
+      reloadStructure() {}, days: 30, setDays() {}, data: statsData };
     const sctx = { desk, readouts: statsReadouts(statsData), conclusion: statsConclusion(statsData) };
     const sov = STATS_SCENE_DEFS[0].tiles as { key: string; render: (c: unknown) => ReactNode }[];
     assert.match(wrap(sov.find(t => t.key === "ov-hero")!.render(sctx)), /近 5 天涨停 33→69 · 1 项偏热/);

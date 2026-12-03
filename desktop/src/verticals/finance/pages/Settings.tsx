@@ -20,6 +20,10 @@ import { UpdateSettingsCard } from "@/components/UpdateSettingsCard";
 import { SecContactCard } from "@/components/SecContactCard";
 import { VaImportCard } from "@/components/VaImportCard";
 import { PreferenceBackup } from "@/components/PreferenceBackup";
+import { MonitorStatus } from "@/components/MonitorStatus";
+import { AiStarter, PrivacySettings, RemoteSettings, SETTINGS_TABS, SettingsStatus, isLocalHost, settingsTabOf, type StatusLight } from "@/components/SettingsPanels";
+import { usePrivacyMode } from "@/hooks/usePrivacyMode";
+import { aiSourceName } from "@/lib/aiConnection";
 import { API_PORT, PRODUCT_NAME, PRODUCT_TAGLINE, REPO_URL } from "@/lib/brand";
 import { isImeComposing } from "../../../core/lib/hotkeys";
 import { fieldClass } from "../components/ui/Field";
@@ -139,32 +143,48 @@ function ActionRow(
   );
 }
 
-type SettingsSection = "ai" | "notifications" | "data" | "about";
-const SETTINGS_SECTIONS: { key: SettingsSection; label: string }[] = [
-  { key: "ai", label: "AI 接入" }, { key: "notifications", label: "通知" }, { key: "data", label: "数据与维护" }, { key: "about", label: "关于" },
-];
-
 export function Settings() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const section = params.has("setup") ? "ai" : params.get("section") || "ai";
+  const section = settingsTabOf(params);
+  const runtime = useAiRuntime();
+  const privacy = usePrivacyMode();
+  // 本机服务连没连上：整页只读一次，AI 大脑分区也用它（不再各取一遍）
+  const [info, setInfo] = useState<ProductInfo | null>(null);
+  const [infoErr, setInfoErr] = useState("");
+  useEffect(() => {
+    backend.product()
+      .then(setInfo)
+      .catch((e: unknown) => setInfoErr(e instanceof Error ? e.message : String(e)));
+  }, []);
+  const host = typeof window === "undefined" ? "127.0.0.1" : window.location.host;
+  const local = typeof window === "undefined" || isLocalHost(window.location.hostname);
+  const lights: StatusLight[] = [
+    { label: "AI 大脑", value: runtime.status === "ok" && runtime.config ? aiSourceName(runtime.config.source.provider) : "未接入", tone: runtime.status === "ok" && runtime.config ? "ok" : "off", to: "/settings" },
+    { label: "本机服务", value: info ? `已连接 · ${info.version}` : infoErr ? "未连接" : "正在检测", tone: info ? "ok" : infoErr ? "warn" : "off", to: "/settings?section=data" },
+    { label: "访问方式", value: local ? "本机" : `远程 · ${host}`, tone: local ? "off" : "ok", to: "/settings?section=remote" },
+  ];
   return <>
     {/* 分区跟着地址走（?section=），换分区就是换地址：前进后退、书签都对得上 */}
-    <Tabs variant="nav" label="设置分类" className="mb-4" value={section as SettingsSection} options={SETTINGS_SECTIONS}
+    <Tabs variant="nav" label="设置分类" className="mb-3" value={section} options={SETTINGS_TABS.map(([key, label]) => ({ key, label }))}
       onChange={(id) => navigate(id === "ai" ? "/settings" : "/settings?section=" + id)} />
-    {section === "notifications" ? <Inbox settings /> : section === "data" ? <DataSettings /> : section === "about" ? <AboutSettings /> : <AiSettings />}
+    {section !== "about" && section !== "notifications" && <SettingsStatus lights={lights} />}
+    {section === "notifications" ? <Inbox settings />
+      : section === "data" ? <DataSettings />
+      : section === "remote" ? <><PageHeader title="手机与远程" description="在手机或别的电脑上打开这台电脑的工作台。" /><RemoteSettings local={local} host={host} /></>
+      : section === "privacy" ? <><PageHeader title="隐私与备份" description="录屏遮挡、哪些东西永远不交给 AI、设置备份。" /><PrivacySettings privacyOn={privacy.on} onTogglePrivacy={privacy.toggle}><PreferenceBackup /></PrivacySettings></>
+      : section === "about" ? <AboutSettings />
+      : <AiSettings info={info} err={infoErr} />}
   </>;
 }
 
-function AiSettings() {
+function AiSettings({ info, err }: { info: ProductInfo | null; err: string }) {
   const [setupParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
   const setupWorkBuddy = setupParams.get("setup") === "workbuddy";
   const runtime = useAiRuntime();
-  const [info, setInfo] = useState<ProductInfo | null>(null);
   const [agents, setAgents] = useState<LocalAgentStatus[]>([]);
-  const [err, setErr] = useState("");
   const [agentErr, setAgentErr] = useState("");
   const existing = loadUserLlm();
   const existingIsCli = existing ? isCliProvider(existing.provider) : false;
@@ -203,12 +223,7 @@ function AiSettings() {
     return run;
   }, []);
 
-  useEffect(() => {
-    backend.product()
-      .then(setInfo)
-      .catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e)));
-    void refreshAgents();
-  }, [refreshAgents]);
+  useEffect(() => { void refreshAgents(); }, [refreshAgents]);
 
   const agentOf = (provider: ProviderId) => agents.find((x) => x.provider === provider);
 
@@ -360,10 +375,7 @@ function AiSettings() {
         subtitle="模型与连接" description="连接订阅或 API 后就能用：AI 会按问题需要联网搜索、取数和计算，也能跑六阶段研究、多空辩论和回测。"
       />
 
-      {!configured && <GlassCard className="mb-5">
-        <h2 className="text-title font-semibold">先连接 AI</h2>
-        <p className="mt-1 text-body text-2">有 Codex、Claude Code 或 WorkBuddy / CodeBuddy 就选订阅接入；只有模型 API 就选 API 接入。连接一次，以后直接使用。</p>
-      </GlassCard>}
+      {!configured && <AiStarter />}
 
       {err && (
         <GlassCard className="mb-4">
@@ -375,7 +387,7 @@ function AiSettings() {
       )}
 
       {/* 第一张卡只解决“AI 从哪里来”。 */}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+      <div id="ai-connect" className="mb-3 flex scroll-mt-4 flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-title font-semibold">一、连接 AI</h2>
         </div>
@@ -727,7 +739,7 @@ function AboutSettings() {
 
 function DataSettings() {
   return (<div className="space-y-4">
-      <PageHeader title="数据与维护" description="备份工作区偏好、导入旧版数据并查看更新。" />
-      <PreferenceBackup /><VaImportCard /><UpdateSettingsCard /><SecContactCard />
+      <PageHeader title="数据与更新" description="后台监测、版本更新、从旧版导入和美股官方数据。" />
+      <MonitorStatus /><UpdateSettingsCard /><VaImportCard /><SecContactCard />
     </div>);
 }

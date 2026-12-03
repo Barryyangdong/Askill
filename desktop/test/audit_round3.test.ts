@@ -87,15 +87,6 @@ test("C3 持仓变了重新体检时先撤下旧结果，横幅和 AI 上下文�
   assert.ok(src("pages/Portfolio.tsx").includes("(xray.result?.ok ? `\\n${xrayContextText(xray.result.view, xray.breaches)}` : \"\")"), "给 AI 的只有当前结果");
 });
 
-test("C4 每日复盘记下按哪天写的：保存用那一天，业务日变了要说明", () => {
-  const p = src("pages/DailyReview.tsx");
-  const runReview = p.slice(p.indexOf("const runReview = async"), p.indexOf("const prompt ="));
-  assert.ok(runReview.includes("setReviewDay(bizDay);"), "开写时记下业务日");
-  assert.ok(p.includes("title={`每日复盘 ${reviewDay ?? \"（业务日未知）\"}`}"), "保存标题用写的那天，不用现在这一屏的");
-  assert.ok(!p.includes("title={`每日复盘 ${bizDay"), "不再用当前业务日命名旧正文");
-  assert.match(p, /reviewDay !== bizDay && \(\s*<p[^>]*>这份复盘是按 \{reviewDay \?\? "业务日未知"\} 的数据写的/);
-});
-
 test("C5 保存状态按内容和来源隔离，迟到成功或失败不覆盖当前保存", async () => {
   const pending: {resolve:(v:unknown)=>void;reject:(e:Error)=>void}[]=[];
   const h=componentHarness("components/ui/SaveNoteButton.tsx",{
@@ -128,11 +119,11 @@ test("C6 体检横幅的「看明细」先切到体检分页再定位", () => {
   assert.ok(src("pages/Portfolio.tsx").includes('<XrayBanner x={xray} onOpen={() => { setSub("xray"); scrollToXray(); }} />'));
 });
 
-test("C7 判据表单挂在现在的个股页「概览」里，事件日历的指引说的就是这里", () => {
-  const r = src("pages/Research.tsx");
-  const overview = r.slice(r.indexOf('<div hidden={tab !== "overview"}>'), r.indexOf("先在上面选一只股票"));
-  assert.ok(overview.includes("<ThesisPanel key={chartSymbol} symbol={chartSymbol} name={stockName || undefined} />"), "按股票区分实例");
-  assert.match(src("components/ui/VerdictPanel.tsx"), /个股研究<\/Link> 页选一只股票，「概览」最下面的「我的论点与判据」/);
+test("C7 判据表单挂在个股页「走势」栏目的「我的观察」里", () => {
+  const r = src("components/StockPage.tsx");
+  const chart = r.slice(r.indexOf('<div hidden={tab !== "chart"}'), r.indexOf('<div hidden={tab !== "fundamentals"}'));
+  assert.ok(chart.includes("<ThesisPanel key={symbol} symbol={symbol} name={stockName || undefined} />"), "按股票区分实例");
+  assert.match(src("components/ui/VerdictPanel.tsx"), /个股<\/Link> 页选一只股票[,，]「走势」栏目右侧的「我的观察」/);
 });
 
 const evd = (field: string, value: number | string | null, record_key: string): Evidence => ({
@@ -150,7 +141,7 @@ test("C8 GPU 远期：取到的最低档和概率要显示；没报价、取失�
   assert.match(gpuForwardOf({ evidence: [evd("gpu_forward_p_below_lowest_strike", 0.23, "KXB200MS:2026-11")], errors: [] })?.err ?? "", /不完整/, "缺最低档不显示半截");
   assert.match(gpuForwardOf({ evidence: [evd("gpu_forward_p_below_lowest_strike", 1.7, "KXB200MS:2026-11"), evd("gpu_forward_lowest_strike_usd", 2.5, "KXB200MS:2026-11")], errors: [] })?.err ?? "", /不完整/, "概率超出 0–1 不显示");
   assert.equal(gpuForwardOf({ evidence: [], errors: [] }), null);
-  const page = src("pages/Signals.tsx");
+  const page = src("components/GpuRentPanel.tsx");
   assert.ok(page.includes(") : fw?.lowest ? ("), "页面有最低档这一支");
   assert.ok(page.includes("这次的取数结果里没有远期这一项。"), "什么都没有时说明，不留空白");
   assert.ok(src("lib/api.ts").includes("forward: gpuForwardOf(e),"));
