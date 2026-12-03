@@ -47,3 +47,35 @@ export function ownershipHeld(file: string): boolean {
   release();
   return false;
 }
+
+/**
+ * 跨进程排他执行 `fn`(同步):锁是 `<target>.lockdb` 上的 SQLite 写锁(`BEGIN IMMEDIATE`)。
+ *
+ * 与旧的「硬链接锁文件 + 判 PID 死活回收」相比:持有者进程退出或被强杀时内核立即释放,
+ * 不存在「判定旧锁失效 → 删除」那一步,也就没有两个进程同时以为自己拿到锁的窗口。
+ * 锁文件留在原地不删(删掉再建会让两个进程各锁一个文件)。等待超过 `waitMs` 返回 `{ busy: true }`。
+ * 同一进程里对同一个 target 嵌套调用会等到超时(与旧实现相同):调用方不要在持锁时再锁同一个目标。
+ */
+export function withExclusive<T>(target: string, waitMs: number, fn: () => T): { busy: true } | { busy: false; value: T } {
+  const file = `${target}.lockdb`;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  try { fs.closeSync(fs.openSync(file, fs.constants.O_CREAT | fs.constants.O_WRONLY, 0o600)); }
+  catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
+  const db = new DatabaseSync(file);
+  try {
+    try {
+      db.exec(`PRAGMA busy_timeout=${Math.max(0, Math.floor(waitMs))}; BEGIN IMMEDIATE`);
+    } catch (error) {
+      if (((error as { errcode?: number }).errcode ?? 0) % 256 === 5) return { busy: true };
+      throw error;
+    }
+    owners.add(db);
+    try {
+      return { busy: false, value: fn() };
+    } finally {
+      owners.delete(db);
+    }
+  } finally {
+    db.close(); // 关闭即释放写锁(事务里没写任何页,不留日志文件)
+  }
+}

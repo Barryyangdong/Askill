@@ -26,7 +26,7 @@ import os from "node:os";
 import path from "node:path";
 import { localClock } from "../notify.ts";
 import { nowIso } from "../fsutil.ts";
-import type { LedgerRecord } from "../ledger.ts";
+import { exportLedgerKind, type LedgerRecord } from "../ledger.ts";
 import { ServiceError, ledgerCheck, ledgerInsertMany, ledgerSnapshot, safePath, type ServiceContext } from "../service.ts";
 import { PRODUCT_NAME } from "../brand.ts";
 import { backupDir } from "./holdings_view.ts";
@@ -886,22 +886,24 @@ const KIND_LABELS: Record<string, string> = {
 function backup(ctx: ServiceContext, now: Date, kinds: readonly string[], snapshots: number): string {
   const dir = backupDir(ctx, now, VA_IMPORT_BACKUP_PREFIX);
   fs.mkdirSync(dir, { recursive: true });
+  // 台账在数据库里:按旧版文件格式导出导入前的内容。没有记录的种类也导出一份空的 ——
+  // 恢复时复制回去就是「这种台账回到空」,与导入前一致
   const copied: string[] = [], absent: string[] = [];
   for (const k of kinds) {
-    const src = safePath(ctx, "ledger", `${k}.json`);
-    if (fs.existsSync(src)) { fs.copyFileSync(src, path.join(dir, `${k}.json`), fs.constants.COPYFILE_EXCL); copied.push(k); } else absent.push(k);
+    safePath(ctx, "ledger", `${k}.json`);
+    (exportLedgerKind(ctx.dataRoot, k, path.join(dir, `${k}.json`)) ? copied : absent).push(k);
   }
   const at = localClock(now, SCHEDULE_TZ);
   const lines = [
     `# ${VA_IMPORT_BACKUP_PREFIX}`, "",
     `时间:${at.day} ${at.hm}(${SCHEDULE_TZ})`,
     "原因:从旧版导入数据(交易日志、模式卡、AI 复盘、明日验证、个股深挖等)", "",
-    "这个文件夹里是导入前的原样文件:",
+    "这个文件夹里是导入前的台账内容(从数据库导出,文件格式与旧版相同):",
     ...copied.map((k) => `- ${k}.json:${KIND_LABELS[k] ?? k}`),
-    ...(absent.length ? [`- 导入前还没有:${absent.map((k) => `${k}.json(${KIND_LABELS[k] ?? k})`).join("、")}`] : []),
+    ...(absent.length ? [`- 导入前还没有记录(空文件):${absent.map((k) => `${k}.json(${KIND_LABELS[k] ?? k})`).join("、")}`] : []),
     "",
-    `恢复:先退出 ${PRODUCT_NAME},把这里的文件复制回上一级 ledger 文件夹、覆盖同名文件;`
-      + (absent.length ? `导入前没有的(${absent.map((k) => `${k}.json`).join("、")})从 ledger 里删掉;` : "") + "再打开就回到导入前。",
+    `恢复:先退出 ${PRODUCT_NAME},把这里的 .json 文件复制回上一级 ledger 文件夹(文件名不变),再打开 ——`
+      + "软件会用它们整份替换对应的台账,替换前的内容另存到 ledger/数据库迁移备份-<日期>/,就回到导入前。",
     ...(snapshots ? ["", `盘中快照:这次新建了 ${snapshots} 个快照文件(在 shortline/intraday 下按日期分的文件夹里,带「从旧版导入」字样),只新建、没覆盖任何已有文件;不要的话直接删掉那几个文件。`] : []),
     "",
     "旧版的数据目录没有动过。",

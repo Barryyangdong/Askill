@@ -113,12 +113,16 @@ test("导入:写进新版各处、先备份;交易日志按轮拆开、标注挂
   assert.deepEqual(r.written, { trade: 9, journal_tag: 6, journal_settings: 1, mode_card: 1, shortline_review: 3, verification: 3, note: 1, intraday: 2 });
   assert.equal(hashTree(va), before, "旧目录不能动");
 
-  // 备份:只备份导入前已经有的台账文件,README 说清怎么恢复
+  // 备份:这次要写的每种台账都导出导入前的内容(导入前没有记录的是空文件,恢复时复制回去就回到空),README 说清怎么恢复
   assert.match(r.backup!, /^ledger\/旧版导入备份-\d{4}-\d{2}-\d{2}/);
   const bdir = path.join(ctx.dataRoot, r.backup!);
-  assert.deepEqual(fs.readdirSync(bdir).sort(), ["README.md", "note.json"]);
+  assert.deepEqual(fs.readdirSync(bdir).sort(), ["README.md", "journal_settings.json", "journal_tag.json", "mode_card.json", "note.json", "shortline_review.json", "trade.json", "verification.json"]);
+  const backedUp = (k: string) => (JSON.parse(fs.readFileSync(path.join(bdir, `${k}.json`), "utf8")) as { records: { title?: string }[] }).records;
+  assert.deepEqual(backedUp("note").map((n) => n.title), ["已有的笔记"]);
+  assert.deepEqual(backedUp("trade"), []);
   const readme = fs.readFileSync(path.join(bdir, "README.md"), "utf8");
-  assert.match(readme, /导入前还没有:trade\.json/);
+  assert.match(readme, /导入前还没有记录\(空文件\):[^\n]*trade\.json/);
+  assert.match(readme, /整份替换对应的台账/);
   assert.match(readme, /新建了 2 个快照文件/);
   assert.match(readme, /旧版的数据目录没有动过/);
 
