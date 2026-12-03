@@ -7,7 +7,9 @@ import { candidatePool, METRICS, UNIVERSES, parseRanges, type CandidateResult } 
 interface Rule { id:string; version:number; name:string; query:Record<string,string>; created_at:string }
 interface Combination {id:string;version:number;name:string;rules:{id:string;version:number}[];limit:number;created_at:string}
 interface Sample {symbol:string;name:string;rule:string;status:"included"|"unmet"|"missing"|"duplicate"|"capacity";checks:CandidateResult["rows"][number]["checks"]}
-interface Experiment {id:string;created_at:string;combination:Combination;rules:Rule[];results:CandidateResult[];samples:Sample[];added:string[];removed:string[];uncertain:string[];previous_id:string|null}
+/** 快照里的取数结果只留范围、行情来源和缺口；逐只读数已经在 samples 里，不再存第二份 */
+type StoredResult=Omit<CandidateResult,"rows">;
+interface Experiment {id:string;created_at:string;combination:Combination;rules:Rule[];results:StoredResult[];samples:Sample[];added:string[];removed:string[];uncertain:string[];previous_id:string|null}
 interface Tracking {enabled:boolean;enabled_at:string;last_attempt:string|null;error:string|null}
 interface Store {rules:Rule[];combinations:Combination[];runs:Experiment[];tracking?:Record<string,Tracking>}
 function file(ctx:ServiceContext){return safePath(ctx,"mode-studio.json");}
@@ -42,6 +44,13 @@ export function combineSamples(results:CandidateResult[],refs:{id:string;version
   return samples;
 }
 const running=new Set<string>();
+/**
+ * 快照上限：盘中自动留存每 15 分钟一份，一个组合一天约 16 份；不设上限文件随天数线性变大，
+ * 每次读写（含每个自动留存周期）都要整份解析。超过上限丢最旧的，规则和组合版本不受影响。
+ */
+export const MAX_RUNS=1000;
+export function trimRuns<T>(runs:T[]):T[]{return runs.length>MAX_RUNS?runs.slice(-MAX_RUNS):runs;}
+const stripRows=(r:CandidateResult):StoredResult=>{const {rows:_rows,...rest}=r;return rest;};
 export async function modeAction(ctx:ServiceContext,body:Record<string,unknown>,signal:AbortSignal){
   const store=read(ctx);const now=new Date().toISOString();
   if(body.action==="create_preset"){
@@ -90,7 +99,7 @@ export async function modeAction(ctx:ServiceContext,body:Record<string,unknown>,
       const chosen=new Set(samples.filter(s=>s.status==="included").map(s=>s.symbol));
       const absent=[...old].filter(s=>!chosen.has(s));
       const uncertain=absent.filter(symbol=>!samples.some(s=>s.symbol===symbol)||samples.some(s=>s.symbol===symbol&&s.status==='missing'));
-      current.runs.push({id:crypto.randomUUID(),created_at:new Date().toISOString(),combination,rules,results,samples,added:[...chosen].filter(s=>!old.has(s)),removed:absent.filter(s=>!uncertain.includes(s)),uncertain,previous_id:previous?.id??null});write(ctx,current);
+      current.runs.push({id:crypto.randomUUID(),created_at:new Date().toISOString(),combination,rules,results:results.map(stripRows),samples,added:[...chosen].filter(s=>!old.has(s)),removed:absent.filter(s=>!uncertain.includes(s)),uncertain,previous_id:previous?.id??null});current.runs=trimRuns(current.runs);write(ctx,current);
     }finally{running.delete(ctx.dataRoot);}
   }else fail("不支持的模式操作");
   return read(ctx);
