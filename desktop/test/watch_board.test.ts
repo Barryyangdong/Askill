@@ -197,12 +197,12 @@ test("题材涨停面板：每栏题材名、涨停家数、跌停家数，栏�
   });
 });
 
-test("注册表：题材涨停在盘中、收盘后的「题材与排名」一章；看板在行情与异动场景", () => {
+test("注册表：题材涨停在盘中、收盘后的「题材与排名」一章；全屏看板在「题材与排名」场景", () => {
   assert.deepEqual(todayBoardIssues(), []);
   assert.ok(TODAY_FEED.live.includes("themes") && TODAY_FEED.closed.includes("themes"));
   assert.ok(!TODAY_FEED.pre.includes("themes") && !TODAY_FEED.auction.includes("themes"));
   assert.equal(todayPanelsOf("live", "themes")[0]!.id, "themes");
-  assert.equal(TODAY_PANELS.find(p => p.id === "themes")!.scene, 3);
+  assert.equal(TODAY_PANELS.find(p => p.id === "themes")!.scene, 4);
 });
 
 // ---------------------------------------------------------------- 综合排名
@@ -267,7 +267,7 @@ test("综合排名面板：四张榜各 20 行，可按板块看；涨速榜还�
 test("注册表：综合排名和题材涨停同在「题材与排名」一章；看板里行情池、异动、排名同一行不重叠", () => {
   assert.deepEqual(todayBoardIssues(), []);
   assert.deepEqual(todayPanelsOf("live", "themes").map(p => p.id).slice(0, 2), ["themes", "ranks"]);
-  assert.equal(TODAY_PANELS.find(p => p.id === "ranks")!.scene, 3);
+  assert.equal(TODAY_PANELS.find(p => p.id === "ranks")!.scene, 4);
 });
 
 // ---------------------------------------------------------------- 昨日风向标
@@ -323,13 +323,18 @@ test("注册表：四个面板都登记了；盘中信息流的章节和各章�
     const { TODAY_SCENE_DEFS } = await load("/src/verticals/finance/immersive/TodayImmersive.tsx");
     const tiles = TODAY_SCENE_DEFS.flatMap((s: { tiles: { key: string; render: (c: unknown) => ReactNode }[] }) => s.tiles) as { key: string; render: (c: unknown) => ReactNode }[];
     const poll = { data: null, live: true, error: null, refresh() {} };
-    const ctx = { poll, r: null, intradayError: null, intradayLoading: false, replay: null, stage: "live", board: { view: boardView({ themes: block(THEMES), ranks: block(ranks(true)), vane: block(VANE) }), error: null } };
+    const ctx = { mode: "live", poll, r: null, intraday: { state: "loading" }, frame: null, replay: null, stage: "live", board: { view: boardView({ themes: block(THEMES), ranks: block(ranks(true)), vane: block(VANE) }), error: null } };
     const seen = Object.fromEntries(["breadth", "themes", "ranks", "vane"].map(id => [id, text(tiles.find(t => t.key === id)!.render(ctx))]));
     assert.match(seen.breadth!, /此刻成交额/);
     assert.match(seen.themes!, /机器人/);
     assert.match(seen.ranks!, /涨幅榜/);
     assert.match(seen.vane!, /龙一股份/);
-    // 回看历史日：四个面板都明说只在看今天时刷新，不拿今天的读数冒充
-    for (const id of ["breadth", "themes", "ranks", "vane"]) assert.match(text(tiles.find(t => t.key === id)!.render({ ...ctx, replay: "2026-11-28" })), /回看 2026-11-28：.+只在看今天时实时刷新/);
+    // 回放（时点快照那一路没有这四块的逐分钟记录）：原地写「这块不支持回放」和原因，不拿实时读数冒充
+    const replay = { date: "2026-11-28", minute: 630, clock: "10:30", source: null, channels: ["intraday"], pinned: true };
+    for (const id of ["breadth", "themes", "ranks", "vane"]) {
+      const off = text(tiles.find(t => t.key === id)!.render({ ...ctx, mode: "replay", replay }));
+      assert.match(off, /这块不支持回放 回放的记录里没有涨跌分布、题材和排名。/);
+      assert.doesNotMatch(off, /机器人|龙一股份|此刻成交额/);
+    }
   });
 });

@@ -102,7 +102,7 @@ test("看板总览和信息流章节画出来的是读数本身；持仓不出�
     const wrap = (node: ReactNode) => textOf(r.html(() => createElement(MemoryRouter, {}, createElement(AiPageProvider, {}, node)), {}));
 
     const poll = { data: WATCH, live: true, error: null, refresh() {} };
-    const tctx = { poll, r: INTRADAY, intradayError: null, intradayLoading: false, replay: null, stage: "live" };
+    const tctx = { mode: "live", poll, r: INTRADAY, intraday: { state: "done", r: INTRADAY }, board: { view: null, error: null }, frame: null, replay: null, stage: "live" };
     const ov = TODAY_SCENE_DEFS[0].tiles as { key: string; render: (c: unknown) => ReactNode }[];
     const hero = wrap(ov.find(t => t.key === "ov-hero")!.render(tctx));
     assert.match(hero, /盘中 10:55/);
@@ -111,10 +111,10 @@ test("看板总览和信息流章节画出来的是读数本身；持仓不出�
     assert.match(band, /涨停 48/);
     assert.match(band, /异动 2 条/);
     assert.doesNotMatch(hero + band, /私密持仓股|88\.8/);
-    // 回看历史日：实时面板明说只在看今天时刷新，不拿今天的行情冒充
+    // 回放：时点快照里没有逐分钟的异动，原地写不支持，不拿今天的行情冒充
     const tiles = TODAY_SCENE_DEFS.flatMap((s: { tiles: { key: string; render: (c: unknown) => ReactNode }[] }) => s.tiles);
-    const replay = wrap(tiles.find((t: { key: string }) => t.key === "alerts")!.render({ ...tctx, replay: "2026-11-28" }));
-    assert.match(replay, /回看 2026-11-28：异动流只在看今天时实时刷新/);
+    const replay = wrap(tiles.find((t: { key: string }) => t.key === "alerts")!.render({ ...tctx, mode: "replay", replay: { date: "2026-11-28", minute: 630, clock: "10:30", source: null, channels: ["intraday"], pinned: true } }));
+    assert.match(replay, /这块不支持回放 回放的记录里没有个股报价与异动。/);
 
     const done = (data: unknown) => ({ state: "done", data });
     const desk = { day: "2026-10-09", weekly: done(views.weekly), history: done(views.history), samples: done(views.samples), structure: done(views.structure),
