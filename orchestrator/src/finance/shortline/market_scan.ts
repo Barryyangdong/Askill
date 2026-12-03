@@ -9,7 +9,11 @@ import {phaseOf,detect,newDetectState,type Alert} from './watch.ts';
 import {monitorLoopElsewhere,writePrivateJson} from './monitor_state.ts';
 
 type Stock={symbol:string;name:string};
-export type MarketQuote=Stock&{price:number|null;pct:number|null;open:number|null;last_close:number|null;high:number|null;low:number|null;amount:number|null;limit_up:number|null;quote_time:string;source?:string};
+export type MarketQuote=Stock&{price:number|null;pct:number|null;open:number|null;last_close:number|null;high:number|null;low:number|null;amount:number|null;limit_up:number|null;quote_time:string;source?:string;
+ /** 跌停价、流通市值(亿元)、成交量(手;科创板源站给的是股)。备源没有这些,旧扫描文件里也没有 */
+ limit_down?:number|null;float_cap?:number|null;volume?:number|null;
+ /** 只在行情时间落在 09:15–09:29 时有:集合竞价的虚拟匹配量、没匹配上的买量 / 卖量(手) */
+ auction?:{match:number|null;unmatched_buy:number|null;unmatched_sell:number|null}};
 interface Scan {day:string;inventory_at:string|null;expected:number|null;stocks:Stock[];quotes:MarketQuote[];started_at:string|null;completed_at:string|null;duration_ms:number|null;running:boolean;error:string|null;failed_batches:number;repaired:number;cycle:number}
 const states=new Map<string,Scan>();
 const active=new Map<string,Promise<void>>();
@@ -69,7 +73,7 @@ async function scan(ctx:ServiceContext,signal:AbortSignal){
      const stock=batch.find(s=>s.symbol===row.key);if(!stock)continue;
      const val=(f:string)=>row.f[f]?.value;
      const price=number(val('price')),prev=number(val('last_close'));
-     quotes.set(stock.symbol,{...stock,price,pct:number(val('change_pct'))??(price!==null&&prev!==null&&prev>0?(price/prev-1)*100:null),open:number(val('open')),last_close:prev,high:number(val('high')),low:number(val('low')),amount:number(val('turnover_amount')),limit_up:number(val('limit_up_price')),quote_time:typeof val('quote_time')==='string'?String(val('quote_time')):'',source:endpoint==='cn_market_quotes'?'腾讯':'新浪备源'});
+     quotes.set(stock.symbol,{...stock,price,pct:number(val('change_pct'))??(price!==null&&prev!==null&&prev>0?(price/prev-1)*100:null),open:number(val('open')),last_close:prev,high:number(val('high')),low:number(val('low')),amount:number(val('turnover_amount')),limit_up:number(val('limit_up_price')),limit_down:number(val('limit_down_price')),float_cap:number(val('float_market_cap')),volume:number(val('turnover_volume')),...(row.f.auction_match_volume?{auction:{match:number(val('auction_match_volume')),unmatched_buy:number(val('auction_unmatched_buy')),unmatched_sell:number(val('auction_unmatched_sell'))}}:{}),quote_time:typeof val('quote_time')==='string'?String(val('quote_time')):'',source:endpoint==='cn_market_quotes'?'腾讯':'新浪备源'});
     }
    }catch{if(signal.aborted)throw Error('采集已中止');s.failed_batches++;}
   };

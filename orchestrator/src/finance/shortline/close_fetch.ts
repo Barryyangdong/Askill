@@ -39,6 +39,8 @@ export async function shortlineCloseFetch(j: JobContext, fetch: Fetch = fetchEnd
   // 全没取到才算失败(定时任务会隔 10 分钟再试);取到一部分照实写
   // 顺带在后台补取最近几个交易日漏掉的收盘定稿(程序在那几天收盘后没开着),不占用本任务的时限
   if (!j.manual && fetch === fetchEndpoint) (await import("./close_backfill.ts")).kickCloseBackfill(j.ctx, { now: j.now, force: true });
+  // 题材名单(一级 / 二级题材的成分股)每天收盘后取一次,在后台跑(约两分钟),不占用本任务的时限
+  if (fetch === fetchEndpoint) (await import("./theme_universe.ts")).kickUniverse(j.ctx);
   if (!ok.length) throw new Error(`${j.day} 的短线数据都没取到:${bad.join(";")}`);
   return { messages: [], note: `${j.day} 已取好:${ok.join("、")}${bad.length ? `;没取到:${bad.join(";")}` : ""}` };
 }
