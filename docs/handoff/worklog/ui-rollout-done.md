@@ -29,9 +29,12 @@
 - 盘面信息流 1440 宽现在是 4.15 屏：回退到改造前同样是 4.15，是当天数据量变多，不是这轮造成的。
 
 ## 5. 遗留
-- 交易日志全页和若干老页面文案仍是半角标点（测试按原文匹配），没批量改。
-- 交易日志分页 Tab、设置分区 Tab 还是 `.workspace-tabs` 老实现（外观已一致）。
-- `FactsPanels` 的 `Section` 标题区没换成 `<Panel>`：信息流和看板的 CSS 依赖它现在的结构，要和 `review.css`、`immersive.css` 一起改。
-- 共享层还缺 `<Field>`（输入框 / 下拉）和开关组件，几处各自拼了同一串类名；Button 还缺 `loading` 态。
-- `lib/calendar.ts` 的 `KIND_META.tone` 已不再使用，可以删。
-- 选手分析的结果页、历史 / 样本 / 次日验证的加载完成态没截到（本机没数据或截图时还在取数）。
+2026-12-03 收掉了下面打勾的几项：
+
+- [x] 半角标点：交易日志全页、盘面各分页（竞价与盘中、次日验证、结构、样本、近 5 天、情绪历史、AI 复盘 / 周报、盘面事实面板、题材轮动）的界面文案改全角，测试按新文案断言。只动直接画在页面上的文案；函数里拼给 AI 的页面上下文、后端返回的原文没动。其余老页面（研究、产业、人物等）还没扫。
+- [ ] 交易日志分页 Tab、设置分区 Tab 还是 `.workspace-tabs` 老实现（外观已一致）。
+- [x] `FactsPanels` 的 `Section` 换成 `<Panel>`：口径和说明（InfoTip）放标题条右侧；Panel 的操作区带 `panel-actions` 类，信息流外壳挪右侧元素时不截断它（浮层不被裁）；看板里 Panel 自动换成 `panel-board`，`immersive.css` 不用改。
+- [x] 共享层补上 `components/ui/Field.tsx`（`fieldClass` / `Input` / `Select` / `Textarea` / 带标签的 `Field`）和 `components/ui/Switch.tsx`（样式在 `index.css` 的 `.switch`）；提醒、交易日志、设置、候选、导入、结构、次日验证、工作台、观察卡改用。Button 加 `loading`（转圈顶替图标、不可点、`aria-busy`），七处手拼的转圈改用它。
+- [x] `lib/calendar.ts` 的 `KIND_META.tone` 已删。
+- [ ] 选手分析的结果页、历史 / 样本 / 次日验证的加载完成态没截到（本机没数据或截图时还在取数）。
+- [ ] 还有几处表单（`ThemeManagement`、`PlayerTableImport`）输入框和文本框共用一个类名，没拆成 `fieldClass` 的单行 / 多行两种。
