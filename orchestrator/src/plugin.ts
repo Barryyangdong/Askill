@@ -808,10 +808,17 @@ export const PLUGIN_SCHEMA = {
         stages: {
           type: "array", minItems: 2,
           items: {
-            type: "object", additionalProperties: false, required: ["id", "label", "sees", "prompt"],
+            type: "object", additionalProperties: false, required: ["id", "label", "sees"],
             properties: {
               id: { type: "string", pattern: "^[a-z][a-z0-9_]{0,31}$" },
               label: NONBLANK, sees: strArray({ uniqueItems: true }), prompt: NONBLANK,
+              promptTemplate: {
+                type: "object", additionalProperties: false, required: ["id"],
+                properties: {
+                  id: NONBLANK,
+                  vars: { type: "object", additionalProperties: { oneOf: [{ type: "string" }, { type: "object", additionalProperties: false, required: ["prompt"], properties: { prompt: NONBLANK } }] } },
+                },
+              },
               promptRefs: strArray({ uniqueItems: true }),
             },
           },
@@ -1200,6 +1207,9 @@ function checkRelations(d: Decl): void {
       const seenIds: string[] = [];
       for (const st of dbg.stages) {
         if (seenIds.includes(st.id)) throw new Error(`Plugin.debate.stages 里的 id 重复:${st.id}`);
+        // 角色指令:文字和提示词目录二选一(都没有 = 角色空白,都有 = 不知道该用哪份)
+        const sx = st as { prompt?: unknown; promptTemplate?: unknown };
+        if ((sx.prompt === undefined) === (sx.promptTemplate === undefined)) throw new Error(`Plugin.debate.stages.${st.id} 的 prompt 与 promptTemplate 必须二选一`);
         for (const ref of st.sees) {
           if (!seenIds.includes(ref)) {
             throw new Error(`Plugin.debate.stages.${st.id}.sees 指向 ${ref},但它不在自己前面(那时还没跑,永远读不到)`);

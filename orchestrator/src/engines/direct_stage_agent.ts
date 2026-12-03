@@ -20,6 +20,7 @@
  * 阶段产物不全 / 校验不过就把问题清单作为下一条用户消息喂回去,让它接着修。
  */
 import path from "node:path";
+import { renderPrompt } from "../prompt_catalog.ts";
 
 import { nowIso } from "../fsutil.ts";
 import { withOutputSchema } from "../providers.ts";
@@ -305,9 +306,5 @@ export const WRITE_TOOL_NAMES: readonly string[] = RUN_TOOLS.filter((t) => t.nam
 
 /** 研究阶段工具循环里喂回模型的固定说明 */
 export function directToolNotice(kind: "args_invalid" | "final_json" | "rounds_exhausted"): string {
-  switch (kind) {
-    case "args_invalid": return "arguments 不是合法 JSON，请重新给出这次调用的参数。";
-    case "final_json": return "现在请**不要再调用工具**，只用规定的 JSON 格式汇报本轮结果。";
-    case "rounds_exhausted": return "工具调用轮数已达上限。请**不要再调用工具**，用现在已有的材料，按规定的 JSON 格式汇报本轮结果。";
-  }
+  return renderPrompt(kind === "args_invalid" ? "core.direct.tool-args-invalid" : kind === "final_json" ? "core.direct.final-json" : "core.direct.tool-rounds-exhausted");
 }

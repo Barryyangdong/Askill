@@ -7,6 +7,7 @@ import '../src/finance/register.ts';
 import {currentPlugin} from '../src/plugin.ts';
 import {upsertRecord} from '../src/ledger.ts';
 import {latestArchivedComparison,type ServiceContext} from '../src/service.ts';
+import {debateStagePromptRefs} from '../src/debate.ts';
 test('latest server archive selects exact subject and excludes audit appendix',async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'askill-baseline-'));
  try{
@@ -20,13 +21,15 @@ test('latest server archive selects exact subject and excludes audit appendix',a
 test('辩论各角色带上提示词版本;归档记录可以写溯源字段,旧记录不写照样能读',()=>{
  const def=currentPlugin().debate!;
  for(const s of def.stages){
-  assert.ok(s.promptRefs?.length,`${s.id} 没有 promptRefs`);
-  assert.ok(s.promptRefs!.every(r=>/^finance\.debate\.[a-z-]+@\d+#[0-9a-f]{8}$/.test(r)),s.id);
+  const refs=debateStagePromptRefs(s);
+  assert.equal(refs.length,2,`${s.id}:角色 + 共用纪律两份`);
+  assert.ok(refs.every(r=>/^finance\.debate\.[a-z-]+@\d+#[0-9a-f]{8}$/.test(r)),s.id);
+  assert.equal(s.prompt,undefined,`${s.id}:角色指令只写提示词 id,到用时才渲染`);
  }
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'askill-provenance-'));
  try{
-  const rec=upsertRecord(root,'note',{category:'debate',title:'多空辩论 · 600825',body:'## 综合判断\n有溯源',prompt_refs:[...def.stages[0]!.promptRefs!],model:'cli-claude'});
-  assert.deepEqual(rec.prompt_refs,def.stages[0]!.promptRefs);
+  const rec=upsertRecord(root,'note',{category:'debate',title:'多空辩论 · 600825',body:'## 综合判断\n有溯源',prompt_refs:debateStagePromptRefs(def.stages[0]!),model:'cli-claude'});
+  assert.deepEqual(rec.prompt_refs,debateStagePromptRefs(def.stages[0]!));
   assert.throws(()=>upsertRecord(root,'note',{category:'debate',title:'多空辩论 · 600825',body:'x',prompt_refs:['不是引用']}));
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });

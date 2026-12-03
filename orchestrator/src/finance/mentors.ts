@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { renderPrompt } from "../prompt_catalog.ts";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -483,6 +484,6 @@ export async function mentorRoute(ctx: ServiceContext, method: string, parts: st
 
 /** 学习练习的 AI 教练提问;authorPost = 历史操作只有作者公开自述 */
 export function coachMessage(authorPost: boolean, material: string): string {
-  const focus = authorPost ? "本题只问次日有无买入，open 表示买入，no_open 表示未买入。历史操作仅有作者在公开帖子里的自述，用“作者自述”归因。不得称有交割单、账户验证，或将买入解读为加仓、新开仓；未披露仓位保持未知。" : "引导区分持仓与新开仓。";
-  return "请根据下面的公开历史案例，结合学习者的选择与表述类别，用两句中文提出一个复盘问题。" + focus + "仅讨论历史，避免代言和推荐。材料：" + material;
+  const focus = renderPrompt(authorPost ? "finance.mentor.coach-focus-author-post" : "finance.mentor.coach-focus-default");
+  return renderPrompt("finance.mentor.coach", { focus, material });
 }

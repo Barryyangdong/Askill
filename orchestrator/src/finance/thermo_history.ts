@@ -20,6 +20,7 @@
  *     (磁盘账本只是审计副本,这是 backfill 能做到的最强复核;在线路径账本在内存)。
  */
 import crypto from "node:crypto";
+import { renderPrompt } from "../prompt_catalog.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -437,7 +438,10 @@ export function thermoHistoryPromptText(x: Pick<ThermoHistoryFile, "comparisons"
     return `   - ${c.endpoint} · ${c.record_key} · ${c.field}:本次 [${c.cur_id}](资料期 ${c.cur_period})← 上次观测 ${c.prev_as_of} [${c.ids.prev}](资料期 ${c.prev_period}${c.period_advanced ? ",已推进" : ",同期"});${ch}`;
   });
   const firsts = (x.first_observation ?? []).slice(0, 8).map((r) => `${r.endpoint}·${r.record_key}·${r.field}`);
-  return `\n【温度计历史比较】账本信封 ${THERMO_SCRIPT}(fetch/${THERMO_SCRIPT}.json;上次值 / 变动都是证据,各有自己的 ev id;数值照抄 value):\n${lines.join("\n")}${firsts.length ? `\n   首次观测、无历史:${firsts.join("、")}` : ""}\n   写法:每个温度计的段落里,本次值、上次值(带观测日期)、变动各自带 [ev-id];**"两点不成线"这句护栏必须与历史数字同段**;不得把上次值写成本次值,不得把变动写成趋势或预测;同期重取(变动 0)要写明"上游未更新"。`;
+  return "\n" + renderPrompt("finance.research.thermo-history", {
+    script: THERMO_SCRIPT, lines: lines.join("\n"),
+    first_note: firsts.length ? "\n" + renderPrompt("finance.research.thermo-first", { firsts: firsts.join("、") }) : "",
+  });
 }
 
 /** 回填:扫 runs 目录里已完成、非测试场景的运行,把温度计观测补进序列(幂等;给首次启用 / 迁移用) */

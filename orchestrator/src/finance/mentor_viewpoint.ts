@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { renderPrompt } from "../prompt_catalog.ts";
 import { sha256Text } from "../fsutil.ts";
 import { lightChatTurn } from "../light_chat.ts";
 import { gateNumbers } from "../number_gate.ts";
@@ -241,39 +242,32 @@ function resultOf(raw:string, base:Viewpoint, frame:ViewFrame, prev:ViewFrame|un
 }
 /** 看盘台研判的提问;correction = 上一稿没通过时的修正要求 */
 export function viewpointQuestion(mentorName:string, fullWindow:boolean, correction?:string):string {
-  return [
-        "你在短线王看盘台，根据"+mentorName+"的打法手册研读截至所选时点当天能够取得的整份盘面。观察依据用 P，行情用 M。用短线选手看盘能直接听懂的语言，不模仿口头禅、不冒充本人，不虚构操作、资金流或经历。",
-        "先审视提供的指数、涨跌分布、情绪、题材、核心股、资金、盘中过程及异动记录。选与这位人物的方法最有关的事实，并找一个能印证或质疑它的不同盘面维度。说明两者合在一起意味着什么，哪个信号尚缺，什么具体变化会改判。标题写当日判断，正文两三句。",
-        "methodLevel 决定判断口气：tested 可按检验范围推断；candidate 只提出有待验证的条件；contested 必须说清分歧；secondary 只用中性语气提出待核问题，不用第一人称。禁止把候选、反例和二手线索写成稳定打法或本人真实意见。",
-        "有对应事实才写方向卡，没有值得单独跟踪的题材可以返回空数组。allowedLead 为真的方向才可主攻，并在总观点与方向卡中引用全部 leadIds。备选、回避仅允许有 tested 规则支持的条件判断，其余只能等待。题材排序需要逐日证据。",
-        "用逐日证据才可断言持续多日。市场的连续数据不能代替这个题材的逐日数据。对于没有给出的确认信号，只能说明仍要等什么。",
-        ...(fullWindow?[]:["本次缺少连续三个交易日的完整题材对照。只描述当天已经看到的现象；昨日涨停组在当日的反馈可以使用。改判用「如果下个交易日……」描述未来条件。不要用「近三日」「这几天」「连续多日」描述题材或重复手册的观察窗。"]),
-        "总观点引用本次人物方法和支撑判断的 M 编号，有多个盘面维度时至少引用两个维度。引用中应看得到正文使用的实际数字和名称。点名题材时给出该题材的证据；方向卡的 play 同时引用其题材事实与方法。",
-        "提交 JSON，含 stance、headline、summary、reconsider、evidenceIds，以及 directions（0 到 4 条，各含 candidateId、rank、role、play、evidenceIds）。candidateId 只填 T 编号，evidenceIds 只填 P/M 编号。",
-        "以下字段逐字使用一个中文值，不翻译，不增添说明。stance 选「偏进攻」「有条件观察」「等待」「偏防守」；每条方向的 rank 选「主攻观察」「备选」「等待」「回避」；role 选「前排核心待核」「容量中军待核」「同组跟随」「后排补涨待核」「题材代表样本」。",
-        "headline、summary、reconsider、play 是直接展示给读者的正文。只讲眼前判断，禁止在正文附来源、编号、括号引用、P/M/T 代号或解释写法。来源编号只放 evidenceIds，题材编号只放 candidateId。没有独立于总观点的判断，directions 返回 []，不必凑足四条。",
-        ...(correction===undefined?[]:["修正上一稿指定字段："+correction]),
-  ].join("\n");
+  return renderPrompt("finance.mentor.viewpoint", {
+    mentor_name: mentorName,
+    window_gap: fullWindow ? "" : "\n" + renderPrompt("finance.mentor.viewpoint-window-gap"),
+    correction: correction === undefined ? "" : "\n" + renderPrompt("finance.mentor.viewpoint-correction", { error: correction }),
+  });
 }
 
 /** 上一稿为什么要重写(喂回模型);null = 不是可修正的输出问题,不再重试 */
 export function viewpointRetryError(e:unknown):string|null {
   if (e instanceof z.ZodError) return e.issues.slice(0,3).map(issue=>issue.path.join(".")+
-    (issue.code==="invalid_value"?" 应从前述对应字段的合法中文值中选一个，须逐字一致。":" "+issue.message)).join("；").slice(0,220);
-  if (e instanceof SyntaxError) return "输出无法解析为 JSON 对象，请直接提交结构化对象。";
+    " "+(issue.code==="invalid_value"?renderPrompt("finance.mentor.viewpoint-fix-enum"):issue.message)).join("；").slice(0,220);
+  if (e instanceof SyntaxError) return renderPrompt("finance.mentor.viewpoint-fix-json");
   if (e instanceof Error && /须|方向|数字|重复|候选|杜撰|校验|主攻|来源编号/.test(e.message)) return e.message.slice(0,150);
   return null;
 }
 
 /** 追问已发布观点的提问;repair 为空或以换行开头的修正说明 */
 export function followupMessage(question:string, repair:string):string {
-  return "沿用这一版推演的取舍与证据上限，直接回答用户问的条件。询问依据时可解释此版规则及检验范围。只用冻结的观点与证据，不增加原稿没有的主攻排序、不代本人编造经历、交易或原话。返回含 answer 和 evidenceIds 的 JSON，引用须覆盖人物与行情。资料缺失时说清哪一点还看不出来。用户问题："+question+repair;
+  return renderPrompt("finance.mentor.followup", { question, repair });
 }
 
 /** 追问回答没通过时的修正说明 */
 export function followupRepair(e:unknown):string {
-  return "\n修正上一稿："+(e instanceof z.ZodError?e.issues.map(i=>i.path.join(".")).slice(0,2).join("、")+"字段不符合约定。":
-    e instanceof SyntaxError?"直接返回一个完整JSON对象。":e instanceof Error?e.message.slice(0,150):"请核对引用。");
+  const reason=e instanceof z.ZodError?renderPrompt("finance.mentor.followup-fix-fields",{fields:e.issues.map(i=>i.path.join(".")).slice(0,2).join("、")}):
+    e instanceof SyntaxError?renderPrompt("finance.mentor.followup-fix-json"):e instanceof Error?e.message.slice(0,150):renderPrompt("finance.mentor.followup-fix-unknown");
+  return "\n"+renderPrompt("finance.mentor.followup-repair",{reason});
 }
 
 async function generate(ctx:ServiceContext, base:Viewpoint, frame:ViewFrame, prev:ViewFrame|undefined, llm:Llm, runtime:string, run:typeof lightChatTurn) {

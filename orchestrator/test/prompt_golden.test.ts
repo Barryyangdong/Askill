@@ -16,7 +16,7 @@ import "../src/finance/register.ts";
 import { preamble } from "../src/chat.ts";
 import { assistantPrompt } from "../src/assistant_turn.ts";
 import { lightPrompt } from "../src/light_chat.ts";
-import { debateFormatInstruction, debatePreamble } from "../src/debate.ts";
+import { debateFormatInstruction, debatePreamble, debateStagePrompt } from "../src/debate.ts";
 import { guidedDeveloperInstructions } from "../src/guided_tool.ts";
 import { continuationPrompt, localAgentSystemPrompt } from "../src/engines/local_agent_stage_agent.ts";
 import { systemPrompt as quickSystemPrompt } from "../src/engines/quick_engine.ts";
@@ -74,7 +74,7 @@ function cases(): Record<string, string> {
   out["ingest.system"] = ingestSystemPrompt();
 
   // ---------------------------------------------------------------- 多空辩论角色
-  for (const st of FINANCE_DEBATE.stages) out[`fin.debate.${st.id}`] = st.prompt;
+  for (const st of FINANCE_DEBATE.stages) out[`fin.debate.${st.id}`] = debateStagePrompt(st);
 
   // ---------------------------------------------------------------- AI 复盘 / 周报
   const stage = (id: string, label: string, status: StageState["status"], text = "", error?: string): StageState =>
