@@ -1,4 +1,4 @@
-# 战法契约（第一期战法 + 第二期模式）
+# 战法契约（战法 + 模式 + 开仓读数）
 
 「战法」是用户配置的一条买卖规则；「模式」是几条战法加仓位、名额、风控合成的一个虚拟账户（第 7、8 节）。
 规则由程序确定性回测，不经模型；模型拿不到也改不了这里的任何数字。
@@ -7,7 +7,9 @@
 - 入口：`python -m backtest.tactics.cli`（stdin 一份 JSON 请求，stdout 一份 JSON 结果）
 - 指标目录：`backtest/tactics/indicators.json`
 - 预设战法：`backtest/tactics/presets.json`
-- 第一期没有的指标：`backtest/tactics/not_in_phase1.json`（也见本文第 5 节）
+- 做不了或只能做一部分的指标：`backtest/tactics/not_in_phase1.json`（也见本文第 5 节）
+- 旁路数据（股本与分红、龙虎榜、分钟线、题材成分、交易日历）：`<数据根>/tactics/side/`，回补入口 `python -m backtest.tactics.sources.backfill`（第 12 节）
+- **最近一次契约变化集中列在第 13 节**，服务端和页面对接先看那一节
 - 面板：`<数据根>/tactics/panel/<年>/<日期>.json.gz` 与 `meta.json`。数据根 = 环境变量 `VRA_DATA_ROOT`，否则仓库下 `.local/`
 
 ## 0. 进程契约
@@ -24,8 +26,8 @@
 
 | action | 请求里还要带 | result |
 |---|---|---|
-| `indicators` | 无 | `{indicators[], panel, not_in_phase1[], note}` |
-| `presets` | 无 | `{note, presets[{id, note, description, tactic, valid, rules_text[]}]}` |
+| `indicators` | 无 | `{indicators[], panel, not_in_phase1[{label, indicator, reason, tried[]}], side, note}` |
+| `presets` | 无 | `{note, presets[{id, note, description, tactic, valid, rules_text[], explore?}], buy_group_templates[{id, name, note, description, group, valid, text}]}` |
 | `validate` | `tactic` | `{valid, errors[{path, message}], rules[{section, text}], rules_text[], tactic(补完默认值)}` |
 | `run` | `tactic`、`range`、可选设置 | 回测报告，见第 3 节 |
 | `panel_status` | 无 | 面板覆盖范围与缺口，见第 4 节 |
@@ -33,7 +35,9 @@
 | `panel_build` | `start`、`end` | 同上：回补一段历史（联网，每个交易日约 10 秒外加限速） |
 | `mode_validate` | `mode` | `{valid, errors[{path, message}], rules[{section, text}], rules_text[], mode(补完默认值), statement}`，见第 7 节 |
 | `mode_run` | `mode`、`range`、可选设置 | 模式回测报告，见第 7 节 |
-| `mode_book` | `mode`、`start`、可选 `as_of` / `state` / 设置 | `{sim, statement, state}`：模拟账本与次日计划，见第 8 节 |
+| `mode_book` | `mode`、`start`、可选 `as_of` / `state` / 设置 | `{sim, steps[], statement, state}`：模拟账本与次日计划，见第 8 节 |
+| `open_gate` | 可选 `date` / `readings` / `config` / `session` | 开仓管理读数：情绪指数、多空日、开仓打分、绝对规则，见第 9 节 |
+| `side_status` | 无 | 旁路数据回补到哪了，见第 12 节 |
 
 `panel_update` / `panel_build` 的返回：
 
@@ -69,23 +73,27 @@
 }
 ```
 
-- `layer`：`market`（战法的择时；模式的仓位档位、启用条件、风控）、`theme`（只能放在择题材）、`stock`（股票池和择股）、
-  `account`（账户层：只能放在模式的风控规则里）、`holding`（持仓层：第二期只作为模拟账本里每只持仓的读数，还不能写进条件）。
-  战法编辑器只该列 `market / theme / stock` 三层；把 `account / holding` 写进战法会被 `validate` 拒绝。
+- `layer`：`market` 大盘（战法的择时、自定义卖出条件；模式的仓位档位、启用条件、风控）、`theme` 题材（只能放在择题材）、
+  `stock` 个股盘后（股票池、择股、自定义卖出条件）、`intraday` 个股盘中（**只能放进盘中买点组** `buy_groups`）、
+  `holding` 持仓（战法的自定义卖出条件、模式风控的 `sell_matched`）、`account` 账户（只能放在模式的风控规则里）。
+  放错地方会被 `validate` 拒绝，错误文字里写明这一层能放在哪。
 - `type`：`number` / `bool` / `enum`（带 `values: [{value, label}]`）/ `text`（题材词）。
 - `ops`：这个指标能用的比较符。`number` 是 `>= <= > < between`；`bool` 是 `is`；`enum` 和 `text` 是 `is in not_in`。
 - `offsets`：能不能取 T−1、T−2（`false` 的只能取 T 日）。
 - `param`：带参数 N 的指标给出范围和默认值；没有参数的是 `null`。标签里的「N」渲染时替换成实际值。
 - `group`：数据分组，决定本机从哪天起有数——`daily`（当日日线自算）、`prev`（要用到前一交易日）、`lb`（连板数）、`pool`（涨停池快照）、
-  `sim`（模式的模拟账户逐日记账算出来的，有行情就有；`effective_start` 取 `daily` 的起点）。
-- `data_start`：源头上最早能有数的日子。`pool` 组写的是本机最早一份快照的日子（2026-11-23），换一台机器会不同。
-- `approx`：近似口径（`st`、`list_days`）。
+  `cap`（历史股本；没有股本时退回涨停池快照日）、`lhb`（龙虎榜）、`minute`（分钟线）、`seal`（涨停池快照或逐笔推算，有一个就有）、
+  `theme`（题材成分快照）、`theme_any`（题材成分快照或涨停原因快照，有一个就有）、`roll`（近 250 日滚动）、`algo`（自定算法，要若干天历史）、
+  `sim`（模式的模拟账户逐日记账算出来的，有行情就有）、`live`（没有历史来源，回测里恒为缺数据）。
+- `data_start`：源头上最早能有数的日子（含近似口径）；`live` 组是 `null`。本机实际起点看 `effective_start`。
+- `approx`：近似口径，原因写在 `note` 里（用现在的题材成分回看历史、逐笔推算首封、分钟池内排名……）。
+- `algo`：我们自己定的确定性算法（公式在第 9、10 节），不是行情源直接给的数，也不是竞品的公式。界面应当标出来。
 - `rankable`：能不能当排序依据（个股层的数值指标）。
 
 `indicators` 动作在每一项上多返回两个字段：`effective_start`（本机实际从哪天起有数，`null` = 本机完全没有）和 `available`。
 界面应当按 `effective_start` 提示，而不是静态的 `data_start`。
 
-### 第一期的 41 个指标
+### 最初的 41 个指标
 
 大盘层（13）：`zt_count` 涨停家数、`dt_count` 跌停家数、`max_lb` 最高连板、`zb_rate` 炸板率、`up_ratio` 上涨占比、
 `first_board_count` 首板家数、`multi_board_count` 连板家数、`zt_premium` 昨日涨停溢价、`promote_rate` 连板晋级率、
@@ -101,14 +109,22 @@
 **只有当日涨停、且本机存了那天涨停池快照的股票有值**，其余一律是缺数据。
 
 题材层（3）：`theme_zt_count` 题材涨停家数、`theme_max_lb` 题材最高连板、`theme_rank` 题材内连板数排名（1 = 龙一）。
-题材 = 当日涨停原因按「+」拆开的题材词；一只股票可以属于多个题材。
+题材的口径后来换了：有题材成分快照时，题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业，看得到没涨停的成分股；
+没有快照的机器退回「当日涨停原因按『+』拆开的题材词」。一只股票可以属于多个题材。见第 10 节。
 
 ### 第二期加的 6 个指标（模式用）
 
 账户层（4，`layer: "account"`，都只能取当日、不带参数）：`acct_holdings` 当前持有几只、`acct_position_pct` 已用仓位（%）、
 `acct_day_pnl_pct` 账户当日盈亏（%）、`acct_drawdown_pct` 账户自峰值回撤（%，正数 = 回撤了多少）。
 持仓层（2，`layer: "holding"`）：`hold_float_pct` 持仓浮盈亏（%）、`hold_days` 持有天数（买入日 = 0）。
-它们的值来自模式的模拟账户（不是真实账户），口径见每一项的 `note`。目录现在一共 47 项。
+它们的值来自模式的模拟账户（不是真实账户），口径见每一项的 `note`。
+
+### 对标补齐后：139 项
+
+大盘 40、题材 26、个股盘后 42、个股盘中 19、持仓 5、账户 7。逐项的口径、来源、是否近似、是否自定算法都在 `indicators.json` 的
+`note / source / approx / algo` 里，这里不重抄；自定算法的公式在第 9、10 节，盘中指标的口径在第 11 节。
+原来在涨停池快照里才有的 `turnover`、`float_cap` 现在用历史股本算（`group: cap`），全市场任意日都有；
+`first_seal`、`broken_times` 在快照日以外用逐笔成交价推算（`group: seal`，近似，只覆盖分钟池）。
 
 口径要点：
 
@@ -147,6 +163,7 @@
     {"ind": "ret_n", "op": "<=", "value": 40, "param": 10}
   ]},
   "rank": {"by": "amount", "dir": "desc", "top": 5, "skip_prev_selected": true},
+  "buy_groups": [],
   "fill": {"at": "open", "skip_limit_open": true, "defer_days": 0},
   "exits": [
     {"type": "board_break", "when": "same_day"},
@@ -186,10 +203,11 @@
 | `rank.dir` | `desc` | `desc` 从大到小 / `asc` 从小到大 |
 | `rank.top` | `5` | 每天取前几只，1–50 |
 | `rank.skip_prev_selected` | `true` | 先去掉前一交易日条件已满足的（连续入选只算首次），再排序取前 N |
-| `fill.at` | `open` | `open` T+1 开盘价买 / `close` T+1 收盘价买 |
-| `fill.skip_limit_open` | `true` | 开盘（`close` 时是收盘）在涨停价，或加上滑点会越过涨停价，视为买不进 |
+| `buy_groups` | `[]` | 盘中买点组，最多 5 组：`[{name?, items: [C…]}]`，每组 1–10 条，只能用 `intraday` 层指标、不能带日偏移。组与组之间任一满足即买，组内要同一分钟全部满足。见第 11 节 |
+| `fill.at` | `open` | `open` T+1 开盘价买 / `close` T+1 收盘价买 / `intraday` T+1 盘中按买点组买。填了 `buy_groups` 时 `normalize` 一律把它归成 `intraday`；没填 `buy_groups` 而写 `intraday` 会被拒绝 |
+| `fill.skip_limit_open` | `true` | 开盘（`close` 时是收盘；盘中买点时是触发后下一分钟的开盘）在涨停价，或加上滑点会越过涨停价，视为买不进 |
 | `fill.defer_days` | `0` | 买不进或停牌最多顺延几个交易日，0–5 |
-| `exits` | `[]` | 卖点，可叠加，同一类型只能一条，最多 6 条 |
+| `exits` | `[]` | 卖点，可叠加，同一类型只能一条，最多 8 条 |
 | `hold_days` | `[1,3,5,10]` | 最长持有的档位，1–60 的整数，最多 6 档，各档同时回测 |
 | `default_hold` | 最大的一档 | 报告的主统计、漏斗、明细按这一档 |
 | `expire_at` | `close` | 到期 `open` 开盘卖 / `close` 收盘卖 |
@@ -199,15 +217,17 @@
 
 | type | 参数 | 判法（日线） |
 |---|---|---|
-| `board_break` | `when`: `same_day` / `observe` | 当日收盘没涨停。`same_day` 当天收盘卖；`observe` 次日开盘卖 |
+| `board_break` | `when`: `same_day` / `observe` / `watch`；`days` 1–5（只在 `watch` 时） | 当日收盘没涨停。`same_day` 当天收盘卖；`observe` 次日开盘卖；`watch` 断板后观察：之后 `days` 个交易日内重新涨停就取消，否则在第 `days` 天收盘卖 |
 | `stop_loss` | `pct` (0, 50] | 当日最低价 ≤ 买入价 × (1 − pct%)。成交价取开盘价和止损价里较低的 |
 | `take_profit` | `pct` | 当日最高价 ≥ 买入价 × (1 + pct%)。成交价取开盘价和止盈价里较高的 |
 | `trailing` | `pct` | 当日最低价 ≤ 买入后（到前一日为止）最高价 × (1 − pct%) |
 | `limit_broken` | 无 | 当日炸板（触及涨停没封住），当天收盘卖 |
+| `below_vwap` | `pct` 0–5（默认 0）、`after` HHMM（默认 935） | 用 1 分钟线判：`after` 起某一分钟收盘价 < 到那一刻的分时均价 × (1 − pct%)，按**下一分钟的开盘价**卖。那天这只持仓没有分钟线就不判（报告的 `minute.missing_hold_days` 记数） |
+| `theme_fade` | `drop` 1–5（默认 2）、`when`: `observe`（默认）/ `same_day` | 入选时的主题材（样本的 `theme`）退出龙头池（阶段 = `fading`），或天梯等级一天降了 `drop` 级以上。没有题材成分的日子不判 |
+| `custom` | `mode`: `all` / `any`、`items: [C…]`（1–10 条）、`when`: `same_day`（默认）/ `observe` | 自定义卖出条件，每天收盘后判。条件可以用持仓层（`hold_float_pct`、`hold_peak_pct`、`hold_drawdown_pct`、`hold_days`、`hold_no_high_days`）、个股盘后层和大盘层指标；缺数据按不满足 |
 
-同一天多个卖点触发时的顺序：开盘的卖单（顺延下来的、到期开盘卖）→ 盘中的止损 / 移动止损（取先触及的那个）→ 止盈 → 收盘的断板、炸板、到期。
-止损和止盈同一天都触及时按止损算。**买入当天不能卖（T+1）**；买入当天收盘就断板或炸板的，最早次日开盘卖。
-「跌破分时均价」「题材退潮」第一期不支持，写了会被校验拒绝。
+同一天多个卖点触发时的顺序：开盘的卖单（顺延下来的、到期开盘卖）→ 盘中的止损 / 移动止损 / 跌破分时均价 / 模式的盘中风控（同一天都触发时取成交价高的那个，即按先触及的算）→ 止盈 → 收盘的断板、炸板、题材退潮、自定义条件、到期。
+止损和止盈同一天都触及时按止损算。**买入当天不能卖（T+1）**；买入当天收盘就断板、炸板或题材退潮的，最早次日开盘卖。
 
 ### 校验与规则文字
 
@@ -473,21 +493,20 @@
 - 上市交易日数：上市日取自 `stock-name-history.json`。面板起点之后上市的逐日数，是准的；
   起点之前上市的按自然日 × 244 ÷ 365 估算，标为近似。新股头几天是否不设涨跌幅，按上市日与当日简称的 N / C 前缀判。
 
-## 5. 第一期没有的指标
+## 5. 做不了、或只能做一部分的
 
-| 没有的 | 原因 |
-|---|---|
-| 量比、分时量能 | 要分钟线或逐笔成交；盘后包只有日线 |
-| 集合竞价（竞价涨幅、竞价量额、竞价弱转强） | 没有可回补的历史竞价数据；现有竞价端点只有当天 |
-| 全部盘中指标与盘中买点组 | 没有历史分钟线面板；第一期只在收盘后选股、T+1 开盘或收盘成交 |
-| 历史概念 / 行业归属 | 概念成分只有当前口径，用当前归属回测是前视 |
-| 题材等级、题材天梯、题材资金流向 | 需要逐日的题材定级和资金流历史，本机没有 |
-| 龙头 / 领涨等地位标签（按题材全体成分股排） | 题材层只有涨停原因快照，看不到没涨停的成分股 |
-| 全市场任意日的换手率、流通市值 | 盘后包没有股本；这两项只在涨停池快照里有，且只覆盖当日涨停股 |
-| 快照日以外的封单金额、首封时间、开板次数、涨停原因题材 | 东财涨停池只留约一个月；同花顺涨停原因没有可回补的历史接口 |
-| 卖点：跌破分时均价、题材退潮 | 前者要分时数据，后者要题材定级历史 |
-| 把持仓层、账户层指标写进战法条件 | 单条战法回测没有账户。第二期起模式有模拟账户：账户层指标可用在模式的风控规则里，持仓层只作为账本读数（第 7、8 节） |
-| 盘中判的风控（`when` 只有 `close`）、持仓层条件、部分减仓 | 第二期的风控每天收盘后判一次、次日执行，整只卖出 |
+完整清单（含每一项试过哪些来源）在 `not_in_phase1.json`，`indicators` 动作原样返回在 `not_in_phase1`。
+
+| 项 | 现状 | 原因 |
+|---|---|---|
+| 盘中封单金额 `i_seal_fund` | 目录里有，回测恒为缺数据（`group: live`） | 要逐分钟的委托队列快照；历史逐笔只有成交，没有挂单 |
+| 竞价委买额 | 用 09:25 撮合成交额 `auction_amt` 代替，标近似 | 集合竞价阶段的委托量历史上取不到 |
+| 封单金额 `seal_fund`（快照日以外） | 只有本机存过涨停池快照的日子有 | 东财涨停池只留约一个月 |
+| 北交所的分钟线、股本 | 北交所股票没有盘中指标；换手率、市值只在快照日有 | 通达信历史逐笔、除权除息接口对北交所返回空 |
+| 分钟池以外股票的盘中指标 | 挂了买点组而买入日不在分钟池的记「缺分钟数据」 | 逐笔合成分钟线每只每天一次请求，只回补了当日或前两日触及过涨停的沪深股票 |
+| 按日的真实历史题材归属 | 题材层指标照做，第一份成分快照之前的日子标近似（带前视） | 概念 / 行业成分只有当前口径 |
+| 严重异动的交易所原口径 | `leader_abn_room` 是近似 | 偏离基准统一用上证指数，没有算同向异常波动次数那一条 |
+| 题材资金流向 | 没做 | 没有历史来源 |
 
 单条战法的报告里没有：资金曲线、最大回撤、因名额已满没买的信号数、同刻被挤掉的笔数、无持仓日占比。这些在模式回测报告里（第 7 节）。
 
@@ -497,12 +516,12 @@
 - 三值逻辑：`all` 里有一条不满足就是不满足，否则有一条缺数据就是缺数据；`any` 里有一条满足就是满足，否则有缺数据就是缺数据。
   股票池剔除按 `any`。缺数据的股票记进漏斗，不计入统计。
 - 排序：值缺失的排在最后；同值按代码升序。
-- 买入：T+1 开盘价或收盘价加滑点。买入日停牌、涨停买不进时按 `defer_days` 顺延，用完仍买不进就记进漏斗。
+- 买入：T+1 开盘价或收盘价加滑点；有盘中买点组时按第 11 节逐分钟撮合。买入日停牌、涨停买不进、买点没触发时按 `defer_days` 顺延，用完仍买不进就记进漏斗；买入日没有分钟数据直接记「缺分钟数据」，不顺延。
   `skip_limit_open: false` 时涨停也按能买进算，成交价不超过涨停价。
 - 卖出：跌停价卖不出（价格在跌停价、或减去滑点后低于跌停价）时顺延到下一个交易日开盘；开盘封跌停、盘中打开过的按当日收盘卖
   （日线看不到打开的时刻）。持有期内停牌的日子不能卖，到期日停牌顺延到复牌开盘。`defer_on_limit_down: false` 时跌停也按能卖出算。
 - 持有天数按市场交易日数，买入日是第 0 天，第 H 天到期。
-- 费用：佣金按请求给的比例单边计（不设 5 元最低：按单笔收益率统计，没有资金量）；印花税、过户费按成交日查
+- 费用（单条战法回测）：佣金按请求给的比例单边计（不设 5 元最低：按单笔收益率统计，没有资金量；模式回测有资金量，按 5 元最低收，见第 7 节）；印花税、过户费按成交日查
   `datasources/cn_equity_fees.json`（`china_a.fee_rates_on`）。整手口径不适用，原因相同。
 - 单条战法的回测每笔等权，不输出当天的候选、仓位或买卖计划；候选、仓位、账本和次日计划只在模式里有（第 7、8 节）。
 
@@ -535,7 +554,9 @@
   "take_order": "round_robin",
   "risk": [
     {"when": "close", "conditions": [{"ind": "acct_day_pnl_pct", "op": "<=", "value": -3}], "action": "no_new", "value": 2},
-    {"when": "close", "conditions": [{"ind": "acct_drawdown_pct", "op": ">=", "value": 10}], "action": "reduce_to", "value": 3}
+    {"when": "close", "conditions": [{"ind": "acct_drawdown_pct", "op": ">=", "value": 10}], "action": "reduce_to", "value": 3},
+    {"when": "close", "conditions": [{"ind": "hold_drawdown_pct", "op": ">=", "value": 8}], "action": "sell_matched"},
+    {"when": "intraday", "at": 1030, "conditions": [{"ind": "acct_day_pnl_pct", "op": "<=", "value": -2}], "action": "clear_all"}
   ]
 }
 ```
@@ -567,11 +588,13 @@
 
 | 字段 | 说明 |
 |---|---|
-| `when` | 只有 `"close"`：每天收盘后判一次，下一个交易日执行 |
-| `conditions` | 1–10 条，全部满足才触发。可用大盘层和账户层指标；账户层只能取当日（`offset` 0） |
+| `when` | `"close"`（默认）：每天收盘后判一次，下一个交易日执行。`"intraday"`：每天在 `at`（HHMM，0931–1455）那一刻判，当场执行，口径见下面第 11 条 |
+| `conditions` | 1–10 条，全部满足才触发。`close` 的规则可用大盘层、账户层、持仓层指标（账户层、持仓层只能取当日）；`intraday` 的规则只能用账户层的四个读数：`acct_holdings`、`acct_position_pct`、`acct_day_pnl_pct`、`acct_drawdown_pct` |
 | `action: "no_new"` | 不开新仓。`value` = 几个交易日（1–20，默认 1） |
 | `action: "clear_all"` | 下一个交易日开盘全部卖出（跌停卖不出按战法的顺延规则），当天不开新仓。不填 `value` |
 | `action: "reduce_to"` | 下一个交易日开盘减仓到 `value` 成以内（0–10），当天仓位上限不超过 `value`。**整只卖**，从浮亏最多的卖起（同值按代码），卖到够为止 |
+| `action: "sell_matched"` | 只用于 `close`：规则里用了持仓层条件时必须是这个动作（反过来它也至少要有一条持仓层条件）。逐只持仓判，大盘层 / 账户层条件对所有持仓相同；满足的那几只下一个交易日开盘卖，卖出原因「风控卖出（持仓条件满足）」。不填 `value` |
+| `open_gate`（模式顶层字段） | 开仓判定配置，结构见第 9 节；`null`（默认）= 不配。`enforce: true` 时，收盘后判出高风险（绝对规则触发，或开仓打分 ≤ `risk.high_max`）则下一个交易日不开新仓 |
 
 几条规则同时触发时全部执行。条件缺数据按不满足算（天数记在报告的 `condition_missing_days`）。
 注意规则是照字面执行的：例如「账户自峰值回撤 ≥ 8% → 不开新仓」，空仓之后回撤不会自己变小，这条规则会一直触发、再也不开仓。
@@ -593,7 +616,7 @@ T 日 = 任意一个交易日。
    收盘的卖出 → 收盘买入（`fill.at = close` 的战法）。开盘卖出回笼的资金开盘就能用；盘中和收盘卖出的资金只有收盘买入时能用。
    盘中、收盘才卖掉的持仓，在开盘那一刻仍占着名额。
 4. **一只候选买不买得进**，按这个顺序判，第一条不过就记在那一项：
-   买入日停牌（`halted`）、开盘涨停买不进（`limit_open`）——这两项按战法的 `defer_days` 顺延，用完才记 →
+   买入日停牌（`halted`）、涨停买不进（`limit_open`）、盘中买点没触发（`no_trigger`）——这三项按战法的 `defer_days` 顺延，用完才记；买入日没有分钟数据（`no_minute`）不顺延 →
    仓位上限是 0 或风控禁止开新仓（`no_open`）→ 已经持有这只（`already_held`，不分是哪条战法买的）→
    这一刻开始时一个空余名额都没有（`slot_full`）→ 这一刻开始时有名额、但被排在前面的候选用完了（`crowded`）→
    同题材已满（`theme_full`）→ 额度不够买一手（`no_quota`）→ 买入。
@@ -601,14 +624,16 @@ T 日 = 任意一个交易日。
    仓位上限剩余的额度 = 仓位上限 − 已占用 − 其他战法还没用完的预留（启用条件当天不满足的战法不占预留）。
    「总资产」「已占用」都按**前一交易日收盘**的数算（当天新买的按成本算），所以 T 日收盘后就能把 T+1 的额度算出来，
    次日计划和回测里实际发生的买入是同一套数。
-   按整手：100 股一手，科创板最少 200 股；金额不够一手记 `no_quota`；够一手但不够原定金额的，按够得着的整手买。
+   手数：主板、创业板 100 股一手；科创板 200 股起、之后 1 股递增；北交所 100 股起、之后 1 股递增。金额不够起买量记 `no_quota`；够起买量但不够原定金额的，按够得着的买。佣金不到 5 元按 5 元收，可能因此少买一手。
 6. **卖出**：每条战法用自己的卖点和默认持有档（`default_hold`），判法与第一期完全相同（第 2、6 节）。
-7. **题材**：一只持仓的题材 = 它入选当天涨停原因里的题材词。只有本机存了那天涨停原因快照、且这只票当天涨停才有；
-   没有题材的候选不受 `max_per_theme` 限制。报告的 `position_impact.theme_note` 写明区间里有几天有快照。
-8. **除权**：持有期跨除权日，市值和卖出金额都按除权因子换回买入时的口径（相当于分红送转全部折进持仓），不单独记现金分红。
+7. **题材**：一只持仓的题材 = 它入选当天的主题材（所属题材里当日涨停家数最多的那个；有题材成分快照时）。没有成分快照的机器退回「入选当天涨停原因里的题材词」。
+   没有题材的候选不受 `max_per_theme` 限制。报告的 `position_impact.theme_note` 写明区间里有几天有题材数据。
+8. **除权**：除权日有分红送转明细（面板日的 `xdiv`，来自通达信除权除息记录）的，现金分红按每股派现记进现金（不扣红利税），送转股加到股数（向下取整）；没有明细的（北交所、含配股的）把除权因子折进持仓。卖点的触发价始终按除权因子换算。
    面板缺口（除权因子未知）当天，持仓按缺口前的收盘市值了结、不计入统计（`ex_right`）。
-9. **费用**：与第一期同一口径——佣金按成交金额单边计、不设 5 元最低；印花税、过户费按成交日查；滑点买入加价、卖出减价。
-10. 区间最后一天还持有的记 `holding`（给浮动盈亏），最后一天选中的记 `no_buy_data`；不看区间之后的数据。
+9. **费用**：佣金按成交金额单边计，**每笔最低 5 元**（佣金比例设成 0 时不收）；印花税、过户费按成交日查；滑点买入加价、卖出减价。单笔的 `return_pct` = (卖出回笼 + 持有期现金分红 − 买入总成本) ÷ 买入总成本，按这一笔实际的现金进出算。
+10. **区间之后**：区间最后一天之后不再选股，但已经选出的候选和没卖掉的持仓接着记，直到全部了结或面板最后一天（`capital.tracked`）。到面板最后一天还没卖掉的记 `holding`，还没等到买入日的记 `no_buy_data`。资金曲线、复利总收益、最大回撤只算区间内。
+11. **盘中风控**（`when: "intraday"`）：在 `at` 那一刻，按「开盘前的持仓 × 那一刻的价格」估算账户读数（有分钟线的用不晚于 `at` 的最后一根收盘价，没有的用当日开盘价；当天开盘那一轮的买卖不算进去）。触发后：`clear_all` / `reduce_to` 按 `at` 之后下一分钟的开盘价卖（没有分钟线的持仓按当日收盘价卖，近似；停牌的卖不了；当天买的受 T+1 限制不卖），卖出原因「盘中风控卖出」；`no_new` 和 `clear_all` 让当天 `at` 之后的盘中买入和收盘买入都记 `no_open`，`reduce_to` 把它们的仓位上限压到 `value`。那天完全没有分钟数据时不判（记进 `condition_missing_days.risk`）。
+12. **当天的先后（有盘中买点时）**：开盘卖出 → 开盘买入 → 盘中买点（按成交时刻先后，同一分钟按候选顺序）→ 收盘买入。盘中买入只用得上开盘卖出回笼的资金。
 
 ### 请求
 
@@ -767,8 +792,8 @@ T 日 = 任意一个交易日。
       "holdings": [{
         "code": "600000", "name": "…", "strategy": 0, "strategy_name": "首板（v3）", "strategy_id": "t_ab12", "strategy_version": 3,
         "buy_date": "2026-12-02", "hold_days": 1, "max_hold_days": 5, "days_left": 4,
-        "latest_sell_date": "2026-12-09", "latest_sell_date_estimated": true,
-        "latest_sell_text": "最晚再持有 4 个交易日，到期按收盘价卖出（约 2026-12-09，按工作日推算，遇节假日顺延）",
+        "latest_sell_date": "2026-12-09", "latest_sell_date_estimated": false,
+        "latest_sell_text": "最晚再持有 4 个交易日，到期按收盘价卖出（2026-12-09，按交易所公布的休市安排）",
         "sell_conditions": [
           {"type": "stop_loss", "price": 10.23, "text": "止损：最低价跌到 10.23 元（买入价下方 7%）"},
           {"type": "board_break", "price": null, "text": "断板卖出：收盘没涨停，当天收盘卖"}
@@ -807,8 +832,178 @@ T 日 = 任意一个交易日。
   （不开仓时是 0；实际还受名额、同题材、剩余额度、现金、整手约束）；`deferred: true` 是更早选中、因停牌或涨停没买进、按战法的顺延规则再试的。
 - `holdings` 每只持仓的处理：`sell_conditions` 是这只票所属战法的卖出条件，带价位的给了具体价格（止损价、止盈价、按到 T 日为止最高价算的移动止损价，
   跨除权已换算成当前价格口径）；`type: "pending"` 表示已经定了明天开盘卖（风控、断板观察、跌停顺延下来的）。
-  `days_left` 还能持有几个交易日，`latest_sell_date` 最晚卖出日——未来的交易日历面板里没有，是**按工作日推算**的（`latest_sell_date_estimated` 恒为 `true`），
-  遇节假日会往后顺延，页面要带上「约」。这些价位是用户自己规则里的卖出条件，不是目标价。
+  `days_left` 还能持有几个交易日，`latest_sell_date` 最晚卖出日——先用面板里的交易日，再往后用深交所官方交易日历（`side/calendar.json`，`backfill calendar` 刷新）；日历覆盖到的 `latest_sell_date_estimated` 是 `false`，没覆盖到的才按工作日推算并标 `true`（页面这时带上「约」）。这些价位是用户自己规则里的卖出条件，不是目标价。
+- 每只持仓多了 `hold_peak_pct`、`hold_drawdown_pct`、`hold_no_high_days`、`buy_time`、`dividends`；`sim` 多了 `dividends_today`、`dividends_total`、`open_gate`（as_of 那天收盘的开仓读数，结构同第 9 节）、`calendar`（`{days[], first, last, source}`：账本起点到 as_of 之间面板里真实有行情的交易日）；`plan.open_gate` 是 `{risk, score, blocked, enforced}`。
+- **一次推进多天**：`mode_book` 带着 `state` 调用时，从 `state.as_of` 的下一个交易日一直记到 `as_of`（或面板最后一天），中间隔了几天都行；不带 `state` 就从 `start` 记到底。返回顶层的 `steps` 是这一次推进的逐日记录，每项 = 资金曲线的一个点（`date / equity / cash / market_value / position_pct / holdings / day_pnl / day_return_pct / drawdown_pct / cap / no_new / buys / sells / dividends`）加 `buys_list`、`sells_list`、`skipped_list`、`dividends_list`、`risk_triggered`、`next_cap`、`next_no_new`。`sim.buys_today` 等仍然只是最后一天的。
+- 状态的 `schema` 升到 2（持仓多了分红和股数变化）：旧状态会被拒绝并提示「不带 state，从开始记账日重新算一遍」。
 
-Python 侧的纯函数（服务端也可以直接看这两个的签名）：`portfolio.book_days(mode, days, start, config=, starts=, capital=, state=)`
-→ `{"sim", "state"}`（`days` 是截至 T 日的面板日列表）；`portfolio.run_mode_days(mode, days, start, end, …)` → 报告正文。
+Python 侧的纯函数（服务端也可以直接看这两个的签名）：`portfolio.book_days(mode, days, start, config=, starts=, capital=, state=, calendar=)`
+→ `{"sim", "state", "steps"}`（`days` 是截至 T 日的面板日列表）；`portfolio.run_mode_days(mode, days, start, end, …)` → 报告正文。
+
+## 9. 开仓管理读数（`open_gate`）
+
+代码在 `backtest/tactics/gate.py`，纯函数，不联网、不经模型。**全部是把已经发生的读数按固定公式折成分数和档位的分析框架，
+不是买卖建议，也不预测以后**；返回里带 `statement`，页面要原样显示。公式是我们自己定的（`algo: true`），不是竞品的。
+
+请求：
+
+```json
+{"action": "open_gate"}
+{"action": "open_gate", "date": "2026-12-03", "config": {"risk": {"low_min": 70, "high_max": 30}}}
+{"action": "open_gate", "session": "early", "readings": {"zt_count": 41, "zb_rate": 30, "up_ratio": 55, "…": "盯盘页在 10:30 定格的大盘读数"}}
+```
+
+- 不给 `readings`：读面板 `date`（默认最后一天）收盘后的大盘读数，`session` 只能是 `close`。
+- 给 `readings`（指标 id → 数值，缺的就是缺数据）：服务端自己在盘中某一刻定格读数后传进来；`session`：`early` 早盘 / `late` 尾盘 / `close`，只是标签，公式相同。
+- `config`：和模式的 `open_gate` 字段同一个结构，只写要改的部分；也可以直接把整个模式放进来（取它的 `open_gate`）。
+
+默认配置（`gate.DEFAULT`）：
+
+| 读数 | 公式 |
+|---|---|
+| 情绪指数 0–100 | 六项各自线性折成 0–100 分（两头截断）后按权重平均：涨停家数 20→0 分、100→100 分，权重 20；炸板率 50→0、15→100，权重 15；连板晋级率 10→0、50→100，权重 15；昨日涨停溢价 −3→0、4→100，权重 20；上涨占比 20→0、75→100，权重 15；跌停家数 30→0、2→100，权重 15。有数的分项权重不到一半时不出分 |
+| 五档 | 分界 20 / 40 / 60 / 80：`ice` 冰点、`cold` 低迷、`neutral` 中性、`warm` 活跃、`hot` 高潮 |
+| 多空日 | 五条判据：上证涨跌幅 ≥ 0、上涨占比 ≥ 50、昨日涨停溢价 ≥ 0、炸板率 ≤ 35、连板晋级率 ≥ 25。满足 ≥ 4 条 `long` 多头日；≤ 1 条 `short` 空头日；其余 `neutral`。缺的判据足以改变结论时是 `null` |
+| 开仓打分 0–100 | 情绪指数（0→0、100→100）权重 40；连板晋级率（10→50）15；昨日涨停溢价（−3→4）15；主线题材涨停家数 `main_zt_count`（3→10）15；上证距 20 日均线 `sh_ma20_dist`（−3→3）15 |
+| 绝对规则 | 任一触发即 `blocked`：主线题材跌停 `main_dt_count` ≥ 2、龙头跌停 `leader_dt_count` ≥ 2、昨日最高板今日跌停 `prev_top_dt` |
+| 开仓风险 | 绝对规则触发 = `high`；否则打分 ≥ `risk.low_min`（65）= `low`，≤ `risk.high_max`（35）= `high`，其间 `mid` |
+
+配置结构：`{emotion: {items: [{ind, lo, hi, weight}], tiers: [四个分界]}, long_short: {criteria: [{ind, op, value}], long_min, short_max},
+score: {items: […]}, rules: [{ind, op, value}], risk: {low_min, high_max}, enforce}`。`lo` 是 0 分的读数、`hi` 是 100 分的读数（`lo > hi` 表示越小越好）。
+`ind` 可以是任何大盘层指标 id。`enforce` 只在模式回测和账本里生效（第 7 节）。校验错误的 `path` 形如 `open_gate.emotion.items[0]`。
+
+返回：
+
+```json
+{
+  "date": "2026-12-03", "session": "close", "session_label": "收盘", "source": "panel",
+  "emotion": {"index": 59.8, "tier": "neutral", "tier_label": "中性", "tiers": [20, 40, 60, 80], "tier_labels": ["冰点", "低迷", "中性", "活跃", "高潮"],
+              "items": [{"ind": "zt_count", "label": "涨停家数", "raw": 88, "zero_at": 20, "full_at": 100, "weight": 20, "score": 85.0, "missing": false}]},
+  "long_short": {"verdict": "neutral", "label": "中性日", "met": 3, "unknown": 0, "total": 5, "long_min": 4, "short_max": 1,
+                 "criteria": [{"ind": "sh_index_pct", "text": "上证指数涨跌幅 ≥ 0", "raw": -0.21, "met": false}]},
+  "score": {"value": 52.3, "items": [{"…": "同 emotion.items"}]},
+  "rules": [{"ind": "prev_top_dt", "text": "昨日最高板今日跌停", "raw": false, "hit": false}],
+  "blocked": false, "blocked_text": null, "risk": "mid", "risk_label": "中",
+  "readings": {"…": "用到的原始读数"}, "config": {"…": "合并默认值后的配置"},
+  "statement": "这是按固定公式把当日读数折算成的分数和档位，只描述已经发生的盘面，不构成投资建议，也不预测以后"
+}
+```
+
+面板里存的大盘层指标 `emotion_index`、`market_mood`、`long_short_day`、`open_score`、`open_risk` 用的是默认配置，可以直接写进择时、仓位档位、启用条件和风控。
+
+## 10. 自定算法的口径（`algo: true`）
+
+代码在 `backtest/tactics/readings.py`，每个面板日派生时算好存进面板（`market` 的扩展键、`themes` 题材表、`lead` 龙头名单）。只用当日和更早的数据。
+
+**题材**：有成分快照时，题材 = 腾讯概念板块（成分 5 至 300 只）+ 全部申万二级行业。成分只有当前口径：第一份快照之前的面板日用那份快照回看
+（`themes.approx = true`，带前视，题材层和依赖题材的指标都标 `approx`）；从快照日起每个交易日 `backfill themes` 落一份，之后是当日真实口径。
+主题材 = 一只股票所属题材里当日涨停家数最多的（平手取题材涨幅高的，再平手按名称）。
+
+| 读数 | 算法 |
+|---|---|
+| 题材涨跌幅 | 成分股当日涨跌幅等权平均（不是流通市值加权） |
+| 天梯等级 0–5 | 涨停 ≥ 10 且最高 ≥ 4 板 = 5；涨停 ≥ 7 或（≥ 5 且 ≥ 3 板）= 4；涨停 ≥ 5 或（≥ 3 且 ≥ 2 板）= 3；涨停 ≥ 3 = 2；有涨停 = 1；没有 = 0。强弱：4–5 强、2–3 中、0–1 弱 |
+| 龙头池 | 当日涨停 ≥ 3 家的题材按（涨停家数、最高连板、涨幅）从大到小取前 5；涨停股 80% 以上已在更强的入池题材里的跳过（去掉同一批股票的重复题材） |
+| 题材阶段（`theme_outlook`） | 今天入池且此前 5 日不在 = `new`；今天入池、昨天不在、此前 5 日在过 = `return`；连续在池 ≥ 3 日且排前 2 = `main`；其余在池 = `secondary`；昨天在池今天不在 = `fading`；否则 `none`。只描述今天，不预测明天 |
+| 风向标 | 题材是不是前一交易日 / 今日龙头池前 3 名：`prev_top` / `today_top` / `both` / `none` |
+| 主线 | 龙头池第一名；`theme_direction`：主线涨停不足 5 家 = `scattered`，与前一交易日主线相同 = `focused`，否则 `rotating` |
+| 龙头 | 龙头池各题材的龙一（题材内连板数最高、同板数先封板的）+ 全市场最高板。`leader_dt_count` = 前一交易日的龙头今日跌停的只数 |
+| 大盘周期 / 小周期 / 节奏 | 沿用 `cn_shortline_cycle`：涨停家数、最高连板、(1 − 炸板率) 在近 10 个面板日（小周期 5 个）窗口内各自归一化后取平均得分。窗口最低 = `ice`，最高 = `climax`，较前一日转弱 = `ebb`，其余在高低点下半 = `recover`、上半 = `rise`。节奏看得分最近两天的走向（阈值 0.03）：`up2 / up / flat / down / down2` |
+| 当日行情 | 上涨占比 ≥ 70% `broad_up`；≤ 30% `broad_down`；上证涨而上涨占比 < 45% `index_only`；上证跌而上涨占比 > 55% `stocks_only`；其余 `mixed` |
+| 趋势状态（`trend_outlook`） | 上证收盘 > 5 日均线 > 20 日均线 = `up`；收盘 < 5 日 < 20 日 = `down`；其余 `range`。只描述均线排列 |
+| 多空强度 | (上涨家数 − 下跌家数) ÷ (上涨家数 + 下跌家数) × 100 |
+| 距严重异动剩余 | 龙头池各题材龙一：min(100 − 近 10 日偏离值, 200 − 近 30 日偏离值)，取最小；偏离基准统一用上证指数，是近似 |
+| 地位标签 | 全市场最高板（≥ 2 板）`mkt_leader`；主题材在池且是龙一 / 龙二 `theme_leader` / `theme_second`；主题材在池且涨幅排前 3 `front`；其余 `none` |
+
+近 1 年涨停次数、封板成功率按这只股票在面板里的近 250 个面板日算；不足 120 日是缺数据。量比 = 当日成交量 ÷ 前 5 日平均成交量，前 5 日有停牌是缺数据。
+
+## 11. 盘中口径
+
+代码在 `backtest/tactics/intraday.py`。分钟线来自通达信历史逐笔合成的 1 分钟线（第 12 节），只覆盖分钟池。
+
+- **时点**：`k = 0` 是 09:25 集合竞价撮合完的那一刻（当天有竞价成交时），之后每根 1 分钟线一个时点（这一分钟走完的那一刻）。没有成交的分钟没有线。
+- **无前视**：时点 k 的读数只用这一刻及之前的成交。买点在时点 k 满足，按**下一根分钟线的开盘价**（加滑点、不超过涨停价）成交，不用同一分钟的收盘价。
+- **买点组**：组与组之间任一满足即触发（先满足的组在前），组内要在同一个时点全部满足；缺数据的条件算不满足。
+- **涨停买不进**：下一根开盘在涨停价（或加滑点越过涨停价）时不成交，继续等后面的触发；一天都没成交、且曾因涨停被挡过记 `limit_open`，否则记 `no_trigger`。
+  `skip_limit_open: false` 时照买。
+- **14:57 起不成交**（收盘集合竞价）。
+- **缺分钟数据**：买入日这只股票没有分钟线（不在分钟池，或那天还没回补）记 `no_minute`，不顺延、不计入统计；报告漏斗里单列。
+- 样本多三个字段：`buy_time`（成交时刻 HHMM）、`buy_group`（触发的是第几组，从 0 数）、`theme`（入选当天的主题材）。
+- 盘中买入的那一笔，超额收益的基准用上证指数当日收盘（没有指数分钟线）。
+- 各盘中指标的算法见 `indicators.json` 的 `note`；`i_mkt_rank` 只在当天分钟池里排、`i_theme_rank` 只在有分钟线的成分股里排，都是近似。
+
+## 12. 旁路数据与回补
+
+`<数据根>/tactics/side/`，代码在 `backtest/tactics/sources/`。面板派生时并进去；旁路数据变了，`panel update` / `panel rederive` 会把受影响的日子重算。
+
+| 数据 | 来源 | 文件 | 说明 |
+|---|---|---|---|
+| 股本与分红送转 | 通达信除权除息 / 股本变迁（mootdx `xdxr`，每只一次请求） | `capital.json.gz` | 历史流通 A 股、总股本、每 10 股派现送转；北交所没有 |
+| 龙虎榜 | 东财数据中心三张报表（上榜明细、买方席位、卖方席位） | `lhb/<年>/<日期>.json.gz` | 席位类型按营业部名称判；游资名对仓库现有名录 |
+| 分钟线 | 通达信历史逐笔合成 1 分钟线（含 09:25 竞价那一笔） | `minute/<年>/<日期>.json.gz` | 分钟池 = 当日或前两个交易日触及过涨停的沪深股票；与日线成交量差 3% 以上的记进 `bad`、不用 |
+| 题材成分 | 腾讯板块（概念 + 申万二级） | `themes/<日期>.json.gz` | 只有当前口径，按日落盘 |
+| 交易日历 | 深交所官方 | `calendar.json` | 最晚卖出日用 |
+
+```
+python -m backtest.tactics.sources.backfill status
+python -m backtest.tactics.sources.backfill daily                 # 每天收盘后跑一次：题材成分、龙虎榜、分钟线、日历
+python -m backtest.tactics.sources.backfill capital|lhb|themes|calendar|minute [--start --end --date --workers --limit --refresh]
+```
+
+每类一把文件锁（另一个进程在跑时直接拒绝，不排队）；都是断点续传，中断后同一条命令接着来；请求之间有间隔。
+`side_status` 动作返回 `{capital: {codes, fetched_at}, lhb: {days, first, last, panel_days_missing}, minute: {…}, themes: {snapshots[]}, calendar: {through}, panel}`。
+面板 `meta.json` 的 `columns` 多了 `cap / lhb / minute / theme / roll / algo` 各组的 `start`，`indicators` 动作据此给 `effective_start`。
+面板日文件多了：行里的 `fs ts lhb seat hot mfs mot auc zt250 touch250 n250` 列、`xdiv`（当日除权的分红送转明细）、`themes`（题材表）、`lead`（龙头名单）、`side`。
+
+## 13. 本次契约变化（给服务端和页面）
+
+**新增的动作**
+
+- `open_gate`（第 9 节）、`side_status`（第 12 节）。服务端的动作白名单要加上。
+
+**`indicators`**
+
+- 目录从 47 项到 139 项；`layer` 多了 `intraday`；每项多了 `algo`（布尔）；`group` 多了 `cap lhb minute seal theme theme_any roll algo live`。
+- `data_start` 可能是 `null`（`i_seal_fund`）。`effective_start` 为 `null` 的指标界面应当置灰并显示 `note`。
+- `not_in_phase1` 每项的字段变成 `{label, indicator, reason, tried[]}`（以前是 `{label, reason}`）。
+- 返回多了 `side`（各组数据本机起点）。
+- `turnover`、`float_cap` 的 `group` 从 `pool` 改成 `cap`；`first_seal`、`broken_times` 改成 `seal`；`theme_zt_count`、`theme_max_lb`、`theme_rank` 改成 `theme_any`。
+
+**战法 AST**
+
+- 新字段 `buy_groups`（最多 5 组）。有它时 `normalize` 把 `fill.at` 归成 `"intraday"`；`fill.at` 的合法值多了 `"intraday"`。
+- `exits` 上限 6 → 8；新类型 `below_vwap {pct, after}`、`theme_fade {drop, when}`、`custom {mode, items, when}`；`board_break.when` 多了 `"watch"`，配 `days`。
+- 自定义卖出条件（`custom.items`）可用持仓层、个股盘后层、大盘层指标。
+- 规则文字多了【盘中买点】段；【选股范围】看题材那一行的文字变了。错误文字里各层「能放在哪」的说法变了。
+
+**战法回测报告**
+
+- 漏斗多两项：`no_minute`（缺分钟数据）、`no_trigger`（盘中买点没有触发）；`limit_open` 的含义扩到「触发后下一分钟开在涨停价」。
+- 样本多 `buy_time`、`buy_group`、`theme`；卖出原因多「跌破分时均价」「题材退潮」「自定义条件卖出」。
+- 顶层多 `minute`：`{used, missing_hold_days, note}`（没用到分钟线时是 `null`）。
+
+**模式**
+
+- 模式顶层多 `open_gate`（默认 `null`）。
+- 风控规则：`when` 多了 `"intraday"`（配 `at`）；`action` 多了 `"sell_matched"`；`close` 规则的条件可以用持仓层指标。
+- 账户层多三个指标：`acct_candidates`、`acct_bought_today`、`acct_bought_tenths`；持仓层多三个：`hold_peak_pct`、`hold_drawdown_pct`、`hold_no_high_days`。
+- 记账口径变了（同一个模式、同一段区间，数字会和以前不一样）：每笔佣金最低 5 元；科创板 200 股起 1 股递增、北交所 100 股起 1 股递增；现金分红单独记、送转加股数；
+  单笔 `return_pct` 按实际现金进出算。
+- 模式回测报告：`capital` 多 `dividends`、`dividend_log[]`、`tracked {through, days, final, pnl, total_return_pct, still_holding, curve[], note}`；
+  **`realized_pnl`、`float_pnl` 和样本是记到 `tracked.through` 的，`final` / `total_return_pct` / 资金曲线 / 最大回撤仍只算区间内**——页面如果把
+  `final − initial` 和 `realized_pnl + float_pnl` 摆在一起，要用 `tracked.pnl` 对后者。
+  样本多 `buy_time`、`buy_group`、`buy_commission`、`sell_commission`、`shares_sold`、`dividends`；买卖记录多 `commission`，买入的 `at` 可能是「盘中 HH:MM」。
+  漏斗多 `no_minute`、`no_trigger`。`curve` 每个点多 `dividends`。`header.costs` 多 `min_commission`。
+- `mode_book`：顶层多 `steps[]`；`sim` 多 `calendar`、`open_gate`、`dividends_today`、`dividends_total`；持仓多五个字段；`plan.open_gate`；
+  `latest_sell_date_estimated` 不再恒为 `true`；候选的 `buy_at` 可能是「盘中买点」；状态 `schema` 1 → 2，旧状态要重算。
+
+**预设**
+
+- `presets` 从 9 条到 12 条（`first_board_pullback` 首板回调、`zt_pullback_low_buy` 涨停回调低吸、`floor_to_ceiling` 地天板——带 `explore: true`，样本极少）；
+  返回多 `buy_group_templates`（竞价弱转强、均价线上放量走强、炸板后回封前），每条带 `note`「示例参数，非推荐」。
+
+**服务端要留意**
+
+- 用到分钟线的回测（有 `buy_groups`、`below_vwap` 或盘中风控）每个交易日多读一个分钟文件，比纯日线慢，超时要放宽。
+- 每天收盘后除了 `panel_update`，还要先跑一次 `python -m backtest.tactics.sources.backfill daily`（没有对应的 CLI 动作，是单独的入口），否则新的一天没有龙虎榜、分钟线和题材成分，
+  相关指标当天是缺数据。
