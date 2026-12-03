@@ -23,7 +23,7 @@ The product UI is in Chinese.
 - **Company research**: six-stage research for A-shares, Hong Kong, and US stocks (profile → financials → expectations → valuation → risk → report), with sourced raw data and derived figures that keep their formulas; plus bull/bear debate, event studies, and backtests described in plain language.
 - **Trade journal**: each trade is matched to the sentiment tier and board position on its entry day; win rates by setup and by whether you followed the plan; rule checks. Local only.
 - **Scheduled reminders**: pre-market brief, closing summary, watchlist changes, and due criteria, pushed to system notifications or Feishu, WeCom, or DingTalk groups.
-- **Data layer**: 193 data endpoints in 35 layers, 14 of them for short-term work. Runs on Windows, macOS, and Linux, or on a cloud computer opened through a link with an access token.
+- **Data layer**: 197 data endpoints in 35 layers, 14 of them for short-term work. Runs on Windows, macOS, and Linux, or on a cloud computer opened through a link with an access token.
 
 ## Primary sections
 
