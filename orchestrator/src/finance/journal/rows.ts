@@ -60,6 +60,11 @@ export interface JournalRow {
   planned_target: number | null;
   /** 止损 / 目标是在买入日之后才写下的(在险资金口径会失真,页面标出来) */
   plan_late: boolean;
+  /**
+   * 止损 / 目标是这一轮最后一次送转之前写的(或没记写下时间、分不清):那是送转前的价位,
+   * 和送转后的成本不能直接比,在险资金按「不知道」算。没有送转或没写计划 = false。
+   */
+  plan_before_split: boolean;
   note: string;
   /** 一轮 = 按流水算的已实现 %(还没卖过是 null);补记 = 用户填的 */
   pnl_pct: number | null;
@@ -101,7 +106,7 @@ export function buildRows(
       manual.push({
         key: t.id, kind: "manual", symbol: t.symbol, name: t.name, date: t.date, created_at: t.created_at, episode: null, tag_id: t.id,
         playbook: t.playbook, as_planned: t.as_planned, planned_stop: t.planned_stop, planned_target: t.planned_target,
-        plan_late: false, note: t.note, pnl_pct: t.pnl_pct, realized_pnl: null, hold_days: null,
+        plan_late: false, plan_before_split: false, note: t.note, pnl_pct: t.pnl_pct, realized_pnl: null, hold_days: null,
       });
       continue;
     }
@@ -131,6 +136,8 @@ export function buildRows(
       planned_stop: t?.planned_stop ?? null, planned_target: t?.planned_target ?? null,
       // 没记标注时间(旧数据)不算事后:不知道就不指控
       plan_late: planDay !== null && planDay > ep.first_buy,
+      plan_before_split: !!t && (t.planned_stop !== null || t.planned_target !== null) && ep.last_split !== null
+        && (planDay === null || planDay < ep.last_split),
       note: t?.note ?? "",
       // 有明细的只按流水算:标注里的 pnl_pct 只给补记用(标注接口对有明细的拒收)
       pnl_pct: ep.realized_pct,

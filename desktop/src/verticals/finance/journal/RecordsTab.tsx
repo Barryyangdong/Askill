@@ -1,58 +1,92 @@
-/** 交易日志 · 交易记录:记一笔、自我体检、分组读数(情绪环境 / 板位 / 打法 / 计划 / 持有)、逐笔列表、费率 */
-import { Fragment, useMemo, useState } from "react";
+/**
+ * 交易日志 · 最近做了什么(进门的默认视图):某一天的复盘(跟着全局交易日,默认最近一个有交易的日子)、
+ * 手上还没卖的在险资金、算不了的记录、逐笔表(可排序、Chip 筛选、整行点开详情、J/K 上下)。
+ * 记一笔、导入、费率都在页头按钮打开的抽屉里。
+ */
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { hideIf, maskPrivateText } from "@/lib/privacy";
+import { SortTh, PRIVATE_SORT_TITLE } from "@/components/ui/SortTh";
+import { loadSort, nextSort, saveSort, sortRows, visibleSort, type SortDir, type SortState } from "@/lib/tableSort";
 import {
-  boardText, maskJournalText, money, moneySigned, pctSigned, ratePct, rowState, sharesText, tone,
-  type EnvRow, type EnvView, type JournalRow, type JournalView,
+  TRADE_FILTERS, TRADE_SORT_KEYS, boardText, dayRecap, filterTrades, journalDays, maskJournalText, moneySigned, pctSigned,
+  pickJournalDay, sharesText, tone, tradeSortMasked, tradeSortValue, violationText,
+  type EnvView, type JournalRow, type JournalView, type TradeFilter,
 } from "@/lib/journal";
-import { BTN_GHOST, GroupTable, Notes, Panel, Slot, Tile } from "./bits";
-import { AppendFill, FeeSettings, ManualEditor, RecordForm, TagEditor, type Act } from "./forms";
+import { isTypingTarget } from "../../../core/lib/hotkeys";
+import { useRowNav } from "../../../core/lib/useRowNav";
+import { BTN, BTN_GHOST, Chips, Drawer, Panel, Tile } from "./bits";
+import { EnvCell, MoneyCell } from "./cells";
+import type { Act } from "./forms";
+import { AtRiskPanel } from "./AtRiskPanel";
+import { TradeDetail } from "./TradeDetail";
 import type { Load } from "./useJournal";
 import { Notice } from "@/components/ui/Notice";
 
 type Ready = Extract<JournalView, { available: true }>;
 const PAGE = 100;
+const SORT_KEY = "journal.trades.sort";
+const WEEK = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+const weekday = (d: string) => WEEK[new Date(`${d}T00:00:00Z`).getUTCDay()] ?? "";
 
-function Overview({ v, hide }: { v: Ready; hide: boolean }) {
-  const o = v.stats.overall;
+/** 某一天做了什么:当天的买卖、落袋、违反了哪几条自己的规矩、被点名值得回头看的 */
+export function DayPanel({ v, day, days, onDay, hide, onOpen }: {
+  v: Ready; day: string; days: readonly string[]; onDay: (d: string) => void; hide: boolean; onOpen: (key: string) => void;
+}) {
+  const recap = useMemo(() => dayRecap(v, day), [v, day]);
+  const i = days.indexOf(day);
+  const older = i >= 0 ? days[i + 1] : undefined, newer = i > 0 ? days[i - 1] : undefined;
   return (
-    <Panel title="自我体检" hint="只统计你自己记的交易:胜率不算持平;平均、最好、最差按盈亏百分比算,和仓位无关;净盈亏只加有成交明细、已经卖出的部分,已扣费用。">
-      <div className="metric-strip -mx-4 -mt-4 mb-0 border-b border-line">
-        <Tile k="平均每笔" v={pctSigned(o.avg)} cls={tone(o.avg)} />
-        <Tile k="胜率" v={ratePct(o.win_rate)} />
-        <Tile k="最好一笔" v={pctSigned(o.best)} cls={tone(o.best)} />
-        <Tile k="最差一笔" v={pctSigned(o.worst)} cls={tone(o.worst)} />
-        <Tile k="净盈亏(元)" v={hideIf(hide, moneySigned(o.net_pnl))} cls={tone(o.net_pnl)} sub={`${o.money_scored} 笔有成交明细`} />
+    <Panel
+      title={<>{day} {weekday(day)} 做了什么</>}
+      hint="这一天有买卖的每一笔(补记按记的日子)。落袋 = 这一天卖出的净额,已扣费用;分两天卖的按卖出那天分开算。顶栏换交易日,这里跟着跳到不晚于那天的最近一个有交易的日子。"
+      actions={(
+        <div className="flex items-center gap-1">
+          <button type="button" disabled={!older} onClick={() => older && onDay(older)} aria-label="上一个有交易的日子" title={older ? `上一个有交易的日子 ${older}` : "更早没有交易了"} className={cn(BTN_GHOST, "px-1.5")}><ChevronLeft className="h-3.5 w-3.5" /></button>
+          <button type="button" disabled={!newer} onClick={() => newer && onDay(newer)} aria-label="下一个有交易的日子" title={newer ? `下一个有交易的日子 ${newer}` : "这已经是最近一天"} className={cn(BTN_GHOST, "px-1.5")}><ChevronRight className="h-3.5 w-3.5" /></button>
+        </div>
+      )}>
+      <div className="metric-strip -mx-4 -mt-4 border-b border-line">
+        <Tile k="买 / 卖" v={`${recap.buys} / ${recap.sells} 笔`} />
+        <Tile k="当天落袋(元)" v={recap.realized === null ? "—" : hideIf(hide, moneySigned(recap.realized))} cls={tone(recap.realized)}
+          sub={recap.closedWin + recap.closedLoss ? `卖完 ${recap.closedWin} 赚 ${recap.closedLoss} 亏` : recap.sells ? undefined : "这天没卖"} />
+        <Tile k="违反自己的规矩" v={`${recap.violations.length} 条`} cls={recap.violations.length ? "text-warn" : undefined} />
+        <Tile k="值得回头看" v={`${recap.flags.length} 笔`} cls={recap.flags.length ? "text-warn" : undefined} />
       </div>
-      <p className="mt-3 text-caption text-3">
-        共 {o.count} 笔({o.scored} 笔有盈亏)。这是对你自己历史行为的统计,不预测市场,也不给下一笔建议。
-      </p>
-    </Panel>
-  );
-}
-
-/** 情绪环境、板位两组(要取当天的盘面,慢,单独加载) */
-function EnvGroups({ env, hide }: { env: Load<EnvView>; hide: boolean }) {
-  return (
-    <Slot st={env} label="按入场日环境分组" slow="第一次要逐日取情绪和涨停池,可能要十几秒;取过的会缓存">
-      {(e) => !e.available ? (
-        <Panel title="按情绪环境 / 当时板位" hint={e.reason}><Notes items={e.gaps ?? []} kind="warn" /></Panel>
-      ) : (
-        <>
-          <GroupTable title="按情绪环境" hide={hide} groups={e.by_regime}
-            hint="同一套打法在情绪强和情绪弱的日子完全是两回事:这是最该看的一组。按入场那天的情绪分数,在你自己交易过的日子里三等分。" />
-          <GroupTable title="按当时板位" hide={hide} groups={e.by_board}
-            hint="你买的那天它是首板、连板、炸板,还是根本没碰涨停。" />
-          <div className="lg:col-span-2">
-            <Notes items={[e.note, e.unsettled_trades ? `${e.unsettled_trades} 笔入场日当天还没收盘,收盘后才分组` : null]} />
-            <Notes items={e.gaps} kind="warn" />
-          </div>
-        </>
+      <div className="mt-2">
+        {recap.lines.map((l) => {
+          const r = l.row;
+          const acts = [l.buys ? `买 ${hideIf(hide, sharesText(l.bought))} 股` : "", l.sells ? `卖 ${hideIf(hide, sharesText(l.sold))} 股` : ""].filter(Boolean).join(" · ");
+          return (
+            <div key={r.key} role="button" tabIndex={0} className="jr-day-line" onClick={() => onOpen(r.key)} onKeyDown={(e) => { if (e.key === "Enter") onOpen(r.key); }}>
+              <span className="min-w-0 truncate"><b className="font-medium text-1">{r.name || r.symbol}</b>{r.name && r.name !== r.symbol && <span className="ml-1 font-mono text-micro text-3">{r.symbol}</span>}</span>
+              <span className="min-w-0 truncate text-caption text-2">
+                {r.kind === "manual" ? "补记" : acts}
+                {l.entry && r.kind !== "manual" && <span className="ml-1 text-3">· 入场</span>}
+                {r.playbook && <span className="ml-1 text-3">· {r.playbook}</span>}
+                {r.as_planned === false && <span className="ml-1 text-warn">· 计划外</span>}
+                {r.note && <span className="ml-1 text-3">· {hide ? maskPrivateText(maskJournalText(r.note, true)) : r.note}</span>}
+              </span>
+              <span className="num whitespace-nowrap text-right text-caption">
+                {l.realized !== null && <b className={tone(l.realized)}>{hideIf(hide, moneySigned(l.realized))}</b>}
+                {r.episode?.closed && r.episode.last_sell === day
+                  ? <span className={cn("ml-2", tone(r.pnl_pct))}>{pctSigned(r.pnl_pct)}</span>
+                  : r.kind === "manual" ? <span className={tone(r.pnl_pct)}>{pctSigned(r.pnl_pct)}</span>
+                    : r.episode && !r.episode.closed ? <span className="ml-2 text-3">还没卖完</span> : null}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      {(recap.violations.length > 0 || recap.flags.length > 0) && (
+        <ul className="mt-3 space-y-1 border-t border-line pt-2.5 text-caption text-2">
+          {recap.violations.map((x, k) => <li key={`v${k}`}><span className="text-warn">{x.label}</span> · {violationText(x, hide)}</li>)}
+          {recap.flags.flatMap((it) => it.flags.map((f) => <li key={`${it.key}-${f.key}`}><b className="font-medium text-1">{it.name || it.symbol}</b> · {maskJournalText(f.text, hide)}</li>))}
+        </ul>
       )}
-    </Slot>
+    </Panel>
   );
 }
 
@@ -66,7 +100,7 @@ function Problems({ v, act }: { v: Ready; act: Act }) {
   const tags = [...v.orphans.map((p) => ({ ...p, what: "对不上交易的标注" })), ...v.conflicts.map((p) => ({ ...p, what: "重复的标注" }))];
   if (!v.issues.length && !tags.length && !v.skipped_non_a.length && !v.orphan_dividends && !v.invalid_cards) return null;
   return (
-    <Panel title="有几条记录算不了" hint="这些没进上面的统计。成交流水的问题去「我的股票」的交易流水里改;多出来的标注可以直接删。">
+    <Panel title="有几条记录算不了" hint="这些没进统计。成交流水的问题去「我的股票」的交易流水里改;多出来的标注可以直接删。">
       <div className="space-y-1.5 text-xs">
         {v.issues.map((p) => (
           <Notice key={p.id} className="text-2">{p.date} {p.symbol} 的一笔流水:{p.why}</Notice>
@@ -87,171 +121,147 @@ function Problems({ v, act }: { v: Ready; act: Act }) {
   );
 }
 
-function EnvCell({ e, env }: { e: EnvRow | undefined; env: Load<EnvView> }) {
-  if (env.state === "loading") return <span className="text-3">…</span>;
-  if (!e) return <span className="text-3">—</span>;
-  if (e.regime === null) return <span className="text-3">当天未收盘</span>;
-  // 读数取到了、只是你交易过的日子还太少,不三等分:别写成「环境未覆盖」又跟着一个赚钱效应
-  const fewDays = e.regime === "环境未覆盖" && e.score !== null;
-  return (
-    <span className="text-muted-foreground" title={fewDays ? "取到情绪读数的交易日还太少,暂不分强中弱" : undefined}>
-      {fewDays ? "天数少 · 不分强中弱" : e.regime}
-      {e.money_effect !== null && <> · 赚钱效应 <span className={tone(e.money_effect)}>{pctSigned(e.money_effect)}</span></>}
-    </span>
-  );
-}
+const COLS: { k: string; label: string; first?: SortDir; right?: boolean }[] = [
+  { k: "date", label: "入场日" }, { k: "name", label: "标的", first: "asc" }, { k: "playbook", label: "打法", first: "asc" },
+  { k: "pnl", label: "盈亏", right: true }, { k: "money", label: "金额 / 持有" },
+];
 
-function MoneyCell({ r, hide }: { r: JournalRow; hide: boolean }) {
-  const ep = r.episode;
-  if (!ep) return <span className="text-3">补记</span>;
-  const est = ep.fees_are_estimated ? " · 费估" : "";
-  if (ep.closed) {
-    return (
-      <span className="text-muted-foreground" title={ep.gross_pnl !== null && ep.fees !== null && !hide ? `毛 ${money(ep.gross_pnl)} − 费用 ${money(ep.fees)}` : undefined}>
-        <b className={tone(ep.realized_pnl)}>{hideIf(hide, moneySigned(ep.realized_pnl))}</b>
-        <span className="text-micro">{est}</span>
-        {ep.hold_days !== null && ` · 持 ${ep.hold_days} 天`}
-        {ep.settlement_warning && <span className="text-warning" title={ep.settlement_warning}> · 底仓未核</span>}
-      </span>
-    );
-  }
-  return (
-    <span className="text-muted-foreground">
-      <span className="text-warning">没卖完</span> · {hideIf(hide, sharesText(ep.open_shares))} 股
-      {ep.realized_pnl !== null
-        ? <> · 已卖部分 <b className={tone(ep.realized_pnl)}>{hideIf(hide, moneySigned(ep.realized_pnl))}</b></>
-        : <> · 占用 {hideIf(hide, money(ep.amount))}</>}
-    </span>
-  );
-}
-
-type Editing = { key: string; what: "tag" | "manual" | "fill" } | null;
-
-function TradeTable({ v, env, hide, act }: { v: Ready; env: Load<EnvView>; hide: boolean; act: Act }) {
+/** 逐笔:表头排序、Chip 筛选、整行点开详情、焦点在表里时 J/K 上下、Enter 打开 */
+export function TradeTable({ v, env, hide, onOpen, selected }: { v: Ready; env: Load<EnvView>; hide: boolean; onOpen: (key: string, list: readonly string[]) => void; selected: string | null }) {
   const [shown, setShown] = useState(PAGE);
-  const [editing, setEditing] = useState<Editing>(null);
-  const [msg, setMsg] = useState("");
+  const [filter, setFilter] = useState<TradeFilter>("all");
+  const [sortRaw, setSortRaw] = useState<SortState | null>(() => loadSort(SORT_KEY, TRADE_SORT_KEYS));
+  const sort = visibleSort(sortRaw, hide, tradeSortMasked);
+  const onSort = (k: string, first?: SortDir) => { const s = nextSort(sortRaw, k, first); setSortRaw(s); saveSort(SORT_KEY, s); };
   const envBy = useMemo(() => new Map(env.state === "done" && env.data.available ? env.data.rows.map((e) => [e.key, e]) : []), [env]);
-  const rows = v.rows.slice(0, shown);
-  const toggle = (key: string, what: "tag" | "manual" | "fill") => setEditing((cur) => (cur?.key === key && cur.what === what ? null : { key, what }));
-  const drop = async (r: JournalRow) => {
-    if (!r.tag_id) return;
-    const ask = r.kind === "manual" ? "删掉这条补记?删了不能恢复。" : "清掉这笔交易的标注(打法、按计划、备注、止损)?成交流水不受影响。";
-    if (!window.confirm(ask)) return;
-    setMsg("");
-    try { await act({ action: "delete_tag", id: r.tag_id }); } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
-  };
-  if (!v.rows.length) {
-    return (
-      <div className="glass py-12 text-center text-sm text-muted-foreground">
-        还没有记录。记第一笔试试:入场那天的情绪和板位会自动对上。
-        <p className="mt-2 text-xs">用过旧版 Vibe AStock?到<Link to="/settings" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">「接入 AI」</Link>页最下面的「从旧版导入」把以前的记录搬过来。</p>
-      </div>
-    );
-  }
+  const all = useMemo(() => sortRows(filterTrades(v.rows, filter), sort, tradeSortValue), [v.rows, filter, sort]);
+  const rows = all.slice(0, shown);
+  const keys = useMemo(() => all.map((r) => r.key), [all]);
+  const nav = useRowNav({ count: rows.length, onOpen: (i) => onOpen(rows[i]!.key, keys) });
+  const counts = useMemo(() => Object.fromEntries(TRADE_FILTERS.map((f) => [f.key, filterTrades(v.rows, f.key).length])), [v.rows]);
   return (
-    <Panel title={`逐笔(${v.rows.length} 笔)`} hint="入场日新的在前。成交要改要删去「我的股票」的交易流水;这里改的是打法、备注、止损这些标注。"
-      actions={<Link to="/my-stocks?tab=hold" className="text-xs text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">去改成交流水</Link>}>
-      {msg && <p role="status" className="mb-2 text-xs text-destructive err-icon">{msg}</p>}
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[880px] text-xs tabular-nums">
-          <thead>
-            <tr className="border-b border-border text-micro text-muted-foreground">
-              {["入场日", "标的", "打法", "盈亏", "金额 / 持有", "当时情绪", "当时板位", "备注", ""].map((h, i) => (
-                <th key={i} className="px-2 py-2 text-left font-normal">{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => {
-              const state = rowState(r);
-              const e = envBy.get(r.key);
-              const open = editing?.key === r.key ? editing.what : null;
-              return (
-                <Fragment key={r.key}>
-                  <tr className="border-b border-border/40 align-top last:border-0">
-                    <td className="whitespace-nowrap px-2 py-2">{r.date}</td>
-                    <td className="whitespace-nowrap px-2 py-2">
-                      <b>{r.name || r.symbol}</b>{r.name && r.name !== r.symbol && <span className="ml-1 text-micro text-muted-foreground">{r.symbol}</span>}
-                    </td>
-                    <td className="whitespace-nowrap px-2 py-2">
-                      {r.playbook ? <span className="rounded bg-muted px-1.5 py-0.5 text-micro">{r.playbook}</span> : <span className="text-3">—</span>}
-                      {r.as_planned === false && <span className="ml-1 text-micro text-warning">计划外</span>}
-                      {r.as_planned === true && <span className="ml-1 text-micro text-muted-foreground">按计划</span>}
-                    </td>
-                    <td className={cn("whitespace-nowrap px-2 py-2 font-semibold", tone(r.pnl_pct))}>{pctSigned(r.pnl_pct)}</td>
-                    <td className="px-2 py-2"><MoneyCell r={r} hide={hide} /></td>
-                    <td className="px-2 py-2"><EnvCell e={e} env={env} /></td>
-                    <td className="whitespace-nowrap px-2 py-2 text-muted-foreground">{env.state === "loading" ? "…" : boardText(e)}</td>
-                    <td className="max-w-[220px] px-2 py-2 text-muted-foreground">
-                      <span className="line-clamp-2" title={hide ? maskPrivateText(maskJournalText(r.note, true)) : r.note}>{hide ? maskPrivateText(maskJournalText(r.note, true)) : r.note}</span>
-                      {r.planned_stop !== null && (
-                        <span className="block text-micro text-2">
-                          止损 {hideIf(hide, String(r.planned_stop))}{r.planned_target !== null && ` · 目标 ${hideIf(hide, String(r.planned_target))}`}
-                          {r.plan_late && <span className="text-warning"> · 事后补</span>}
-                        </span>
-                      )}
-                    </td>
-                    <td className="whitespace-nowrap px-2 py-2">
-                      <div className="flex items-center justify-end gap-1.5">
-                        {state === "open" && <button type="button" onClick={() => toggle(r.key, "fill")} className={BTN_GHOST}>补成交</button>}
-                        <button type="button" onClick={() => toggle(r.key, r.kind === "manual" ? "manual" : "tag")} className={BTN_GHOST}>
-                          {r.kind === "manual" ? "改" : "标注"}
-                        </button>
-                        {r.tag_id && (
-                          <button type="button" onClick={() => drop(r)} title={r.kind === "manual" ? "删掉这条补记" : "清掉标注"} aria-label={r.kind === "manual" ? "删掉这条补记" : "清掉标注"}
-                            className="p-1 text-3 hover:text-destructive">
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+    <Panel title={`逐笔(${v.rows.length} 笔)`} hint="点表头排序,再点反过来,第三下恢复入场日新的在前。整行点开看成交、价位和标注;焦点在表里时 J / K 上下、Enter 打开。成交要改要删去「我的股票」的交易流水。"
+      actions={<Chips label="筛选逐笔" value={filter} onChange={(f) => { setFilter(f); setShown(PAGE); }} options={TRADE_FILTERS.map((f) => ({ ...f, count: counts[f.key] }))} />}>
+      {!all.length ? <p className="text-caption text-3">这个筛选下没有交易。</p> : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[820px] text-xs tabular-nums">
+            <thead>
+              <tr className="border-b border-border text-micro text-muted-foreground [&>th]:px-2 [&>th]:py-2 [&>th]:text-left [&>th]:font-normal">
+                {COLS.map((c) => (
+                  <SortTh key={c.k} k={c.k} label={c.label} sort={sort} onSort={onSort} firstDir={c.first} right={c.right}
+                    disabled={hide && tradeSortMasked(c.k)} disabledTitle={PRIVATE_SORT_TITLE} />
+                ))}
+                <th>当时情绪</th><th>当时板位</th><th>备注</th>
+              </tr>
+            </thead>
+            <tbody {...nav.containerProps} aria-label="逐笔交易">
+              {rows.map((r: JournalRow, i) => {
+                const e = envBy.get(r.key);
+                return (
+                    <tr key={r.key} {...nav.rowProps(i)} aria-selected={nav.active === i || selected === r.key}
+                      onClick={() => { nav.setActive(i); onOpen(r.key, keys); }}
+                      className="jr-row border-b border-border/40 align-top last:border-0">
+                      <td className="whitespace-nowrap px-2 py-2">{r.date}</td>
+                      <td className="whitespace-nowrap px-2 py-2">
+                        <b>{r.name || r.symbol}</b>{r.name && r.name !== r.symbol && <span className="ml-1 text-micro text-muted-foreground">{r.symbol}</span>}
+                      </td>
+                      <td className="whitespace-nowrap px-2 py-2">
+                        {r.playbook ? <span className="rounded bg-muted px-1.5 py-0.5 text-micro">{r.playbook}</span> : <span className="text-3">—</span>}
+                        {r.as_planned === false && <span className="ml-1 text-micro text-warning">计划外</span>}
+                        {r.as_planned === true && <span className="ml-1 text-micro text-muted-foreground">按计划</span>}
+                      </td>
+                      <td className={cn("whitespace-nowrap px-2 py-2 text-right font-semibold", tone(r.pnl_pct))}>{pctSigned(r.pnl_pct)}</td>
+                      <td className="px-2 py-2"><MoneyCell r={r} hide={hide} /></td>
+                      <td className="px-2 py-2"><EnvCell e={e} env={env} /></td>
+                      <td className="whitespace-nowrap px-2 py-2 text-muted-foreground">{env.state === "loading" ? "…" : boardText(e)}</td>
+                      <td className="max-w-[220px] px-2 py-2 text-muted-foreground">
+                        <span className="line-clamp-2" title={hide ? maskPrivateText(maskJournalText(r.note, true)) : r.note}>{hide ? maskPrivateText(maskJournalText(r.note, true)) : r.note}</span>
+                        {r.planned_stop !== null && (
+                          <span className="block text-micro text-2">
+                            止损 {hideIf(hide, String(r.planned_stop))}{r.planned_target !== null && ` · 目标 ${hideIf(hide, String(r.planned_target))}`}
+                            {r.plan_late && <span className="text-warning"> · 事后补</span>}
+                          </span>
                         )}
-                      </div>
-                    </td>
-                  </tr>
-                  {open && (
-                    <tr className="border-b border-border/40 bg-muted/20">
-                      <td colSpan={9} className="px-2 py-3">
-                        {open === "tag" ? <TagEditor row={r} playbooks={v.playbooks} hide={hide} act={act} onDone={() => setEditing(null)} />
-                          : open === "manual" ? <ManualEditor row={r} playbooks={v.playbooks} act={act} onDone={() => setEditing(null)} />
-                          : <AppendFill row={r} today={v.today} hide={hide} act={act} onDone={() => setEditing(null)} />}
                       </td>
                     </tr>
-                  )}
-                </Fragment>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      {v.rows.length > shown && (
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {all.length > shown && (
         <button type="button" onClick={() => setShown((n) => n + PAGE)} className={cn(BTN_GHOST, "mt-3")}>
-          再显示 {Math.min(PAGE, v.rows.length - shown)} 笔(还有 {v.rows.length - shown} 笔)
+          再显示 {Math.min(PAGE, all.length - shown)} 笔(还有 {all.length - shown} 笔)
         </button>
       )}
     </Panel>
   );
 }
 
-export function RecordsTab({ v, env, hide, act }: { v: Ready; env: Load<EnvView>; hide: boolean; act: Act }) {
-  const openBy = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const e of v.episodes) if (!e.closed) m.set(e.symbol, e.open_shares);
-    return m;
-  }, [v.episodes]);
+/** 没有任何交易时的起步页:三步 + 一个主操作 */
+export function StartPage({ onImport, onRecord }: { onImport: () => void; onRecord: () => void }) {
+  const steps: [string, string][] = [
+    ["1 · 把成交记进来", "导入券商导出的成交单(CSV / Excel 另存的表格),或者手动记一笔。成交只存在本机。"],
+    ["2 · 给每笔标上打法和止损", "打板、低吸、接力……按没按计划、下单时的止损。入场那天的情绪和板位会自动对上。"],
+    ["3 · 回来看哪里亏的", "记满十来笔,就能看出情绪弱的日子是不是更差、计划外的单子是不是亏得更多。"],
+  ];
+  return (
+    <section className="panel p-4 sm:p-5">
+      <h2 className="text-title font-semibold text-1">还没有交易记录</h2>
+      <p className="mt-1 text-caption text-3">交易日志按你自己的成交算盈亏、对上当天盘面,只统计你自己的历史行为,不给买卖建议。</p>
+      <div className="jr-steps mt-4">
+        {steps.map(([h, t]) => <div key={h} className="jr-step"><b>{h}</b><p className="mt-1 text-caption text-2">{t}</p></div>)}
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <button type="button" onClick={onImport} className={BTN}>导入成交单</button>
+        <button type="button" onClick={onRecord} className={BTN_GHOST}>手动记一笔</button>
+        <span className="text-micro text-3">用过旧版 Vibe AStock?到<Link to="/settings" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">「接入 AI」</Link>页最下面的「从旧版导入」。</span>
+      </div>
+    </section>
+  );
+}
+
+export function RecordsTab({ v, env, hide, act, want = null, onImport, onRecord }: {
+  v: Ready; env: Load<EnvView>; hide: boolean; act: Act;
+  /** 全局交易日(钉了某天时):复盘跳到不晚于它的最近一个有交易的日子 */
+  want?: string | null;
+  onImport?: () => void; onRecord?: () => void;
+}) {
+  const days = useMemo(() => journalDays(v.rows), [v.rows]);
+  const [picked, setPicked] = useState<string | null>(null);
+  // 顶栏换了交易日:跟着跳;自己点了前后翻页就用点的
+  useEffect(() => { setPicked(null); }, [want]);
+  const day = picked && days.includes(picked) ? picked : pickJournalDay(days, want);
+  const [detail, setDetail] = useState<{ key: string; list: readonly string[] } | null>(null);
+  const open = useCallback((key: string, list?: readonly string[]) => setDetail({ key, list: list ?? v.rows.map((r) => r.key) }), [v.rows]);
+  const row = detail ? v.rows.find((r) => r.key === detail.key) : undefined;
+  // 详情开着:J/K 换上一笔 / 下一笔(按表里现在的先后)
+  useEffect(() => {
+    if (!detail) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target) || (e.key !== "j" && e.key !== "k")) return;
+      const i = detail.list.indexOf(detail.key);
+      const next = detail.list[Math.max(0, Math.min(detail.list.length - 1, i + (e.key === "j" ? 1 : -1)))];
+      if (!next || next === detail.key) return;
+      e.preventDefault(); e.stopPropagation();
+      setDetail({ ...detail, key: next });
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [detail]);
+
+  if (!v.rows.length) return <StartPage onImport={onImport ?? (() => undefined)} onRecord={onRecord ?? (() => undefined)} />;
   return (
     <div className="space-y-4">
-      <Panel title="记一笔">
-        <RecordForm today={v.today} playbooks={v.playbooks} hide={hide} act={act} openShares={(s) => openBy.get(s)} />
-      </Panel>
+      {day && <DayPanel v={v} day={day} days={days} onDay={setPicked} hide={hide} onOpen={(k) => open(k)} />}
+      {v.at_risk.available && v.at_risk.position_count > 0 && <AtRiskPanel a={v.at_risk} settings={v.settings} hide={hide} act={act} />}
       <Problems v={v} act={act} />
-      <Overview v={v} hide={hide} />
-      <div className="grid gap-4 lg:grid-cols-2">
-        <EnvGroups env={env} hide={hide} />
-        <GroupTable title="按打法" hide={hide} groups={v.stats.by_playbook} hint="打板、低吸、接力……哪种更适合你。没填打法的单独一组。" />
-        <GroupTable title="按是否按计划" hide={hide} groups={v.stats.by_planned} hint="「计划外」的单子是不是亏得更多:最容易发现纪律问题的一组。" />
-        <GroupTable title="按持有周期" hide={hide} groups={v.stats.by_hold} hint="按自然日分组;同日买卖不等于核实过能做 T。" />
-      </div>
-      <TradeTable v={v} env={env} hide={hide} act={act} />
-      <section className="glass p-4 sm:p-5"><FeeSettings settings={v.settings} act={act} /></section>
+      <TradeTable v={v} env={env} hide={hide} onOpen={open} selected={detail?.key ?? null} />
+      <Drawer open={!!row} onClose={() => setDetail(null)} title="这一笔"
+        actions={detail && detail.list.length > 1 ? <span className="num text-micro text-3">{detail.list.indexOf(detail.key) + 1} / {detail.list.length} · J / K 换</span> : undefined}>
+        {row && <TradeDetail key={row.key} r={row} v={v} env={env} hide={hide} act={act} onDone={() => setDetail(null)} />}
+      </Drawer>
     </div>
   );
 }
