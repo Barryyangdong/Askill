@@ -6,7 +6,8 @@
     {"ok": false, "refused": {reason, remedy}}     这个请求不成立（不是出错，是结论）
     {"ok": false, "error": "..."}                  真出错了
 
-动作：indicators / presets / validate / run / panel_status / panel_update / panel_build。
+动作：indicators / presets / validate / run / panel_status / panel_update / panel_build，
+以及模式的 mode_validate / mode_run / mode_book（账本与次日计划）。
 """
 from __future__ import annotations
 
@@ -22,11 +23,12 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parent.parent))
 
 from backtest.stdio_utf8 import force_utf8_stdio  # noqa: E402
-from backtest.tactics import panel  # noqa: E402
+from backtest.tactics import panel, portfolio  # noqa: E402
 from backtest.tactics.ast import catalog, normalize, render, render_text, validate  # noqa: E402
 from backtest.tactics.report import Refused, effective_starts, run_backtest  # noqa: E402
 
-ACTIONS = ("indicators", "presets", "validate", "run", "panel_status", "panel_update", "panel_build")
+ACTIONS = ("indicators", "presets", "validate", "run", "panel_status", "panel_update", "panel_build",
+           "mode_validate", "mode_run", "mode_book")
 
 
 def _public_error(exc: Exception) -> str:
@@ -41,7 +43,7 @@ def indicators() -> dict:
     starts = effective_starts(status)
     items = []
     for spec in catalog().values():
-        local = starts.get(spec["group"])
+        local = starts.get("daily" if spec["group"] == "sim" else spec["group"])   # sim = 模拟账户算的，有行情就有
         effective = max(local, spec["data_start"]) if local else None
         items.append({**spec, "effective_start": effective, "available": effective is not None})
     missing = json.loads((_HERE / "not_in_phase1.json").read_text(encoding="utf-8"))
@@ -79,6 +81,18 @@ def handle(req: Any) -> dict:
                                            "rules_text": render_text(tactic), "tactic": normalize(tactic)}}
         if action == "run":
             return {"ok": True, "result": run_backtest(req)}
+        if action == "mode_validate":
+            errors = portfolio.validate_mode(req.get("mode"))
+            if errors:
+                return {"ok": True, "result": {"valid": False, "errors": errors, "rules": [], "rules_text": []}}
+            mode = portfolio.normalize_mode(req["mode"])
+            return {"ok": True, "result": {"valid": True, "errors": [], "rules": portfolio.render_mode(mode),
+                                           "rules_text": portfolio.render_mode_text(mode), "mode": mode,
+                                           "statement": portfolio.STATEMENT}}
+        if action == "mode_run":
+            return {"ok": True, "result": portfolio.run_mode(req)}
+        if action == "mode_book":
+            return {"ok": True, "result": portfolio.mode_book(req)}
         if action == "panel_status":
             return {"ok": True, "result": panel.status()}
         if action == "panel_update":
@@ -86,8 +100,10 @@ def handle(req: Any) -> dict:
         return {"ok": True, "result": panel.build(str(req.get("start") or ""), str(req.get("end") or ""))}
     except Refused as exc:
         return {"ok": False, "refused": {"reason": exc.reason, "remedy": exc.remedy}}
+    except panel.PanelBusy as exc:
+        return {"ok": False, "refused": {"reason": str(exc), "remedy": "面板一次只能有一个任务在写；等它结束后再点一次"}}
     except panel.PanelError as exc:
-        return {"ok": False, "refused": {"reason": str(exc), "remedy": "检查日期，或先回补面板"}}
+        return {"ok": False, "refused": {"reason": str(exc), "remedy": "检查日期，或先回补一段历史行情"}}
     except (ValueError, TypeError, OSError) as exc:
         return {"ok": False, "error": _public_error(exc)}
     except Exception as exc:  # noqa: BLE001

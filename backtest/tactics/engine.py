@@ -32,7 +32,8 @@ FUNNEL_LABEL = {
     "counted": "计入统计",
 }
 EXIT_REASON = {"board_break": "断板卖出", "stop_loss": "止损", "take_profit": "止盈", "trailing": "移动止损",
-               "limit_broken": "炸板卖出", "expire": "到期卖出"}
+               "limit_broken": "炸板卖出", "expire": "到期卖出",
+               "risk_clear": "风控清仓", "risk_reduce": "风控减仓", "panel_gap": "面板缺口，按缺口前收盘价了结"}
 NEVER = "9999-12-31"
 
 
@@ -52,6 +53,7 @@ class Leg:
     deferred: int = 0
     sell_date: Optional[str] = None
     sell_px: Optional[float] = None
+    sell_at: Optional[str] = None   # open = 开盘成交；close = 盘中或收盘成交
     reason: Optional[str] = None
     ret: Optional[float] = None
     bench: Optional[float] = None
@@ -403,22 +405,42 @@ class Engine:
 
     # ── 买入 ──
 
-    def _fill_pending(self, ctx: DayCtx) -> None:
-        still: list[Sample] = []
+    def fill_check(self, s: Sample, ctx: DayCtx) -> tuple[str, float]:
+        """这一天能不能按成交假设买进。→ (买不进的原因，能买进时是空串；成交价，含滑点、不超过涨停价)。"""
         fill = self.t["fill"]
         slip = self.cfg.slippage
+        row: dict = ctx.rows.get(s.code) or {}
+        if not row or row["halt"]:
+            return "halted", 0.0
+        px = row["o"] if fill["at"] == "open" else row["c"]
+        up = row["up"]
+        limited = up is not None and not row["nolimit"]
+        if limited and fill["skip_limit_open"] and (px >= up - EPS or px * (1 + slip) > up + EPS):
+            return "limit_open", 0.0
+        buy = px * (1 + slip)
+        return "", min(buy, up) if limited else buy
+
+    def fill_apply(self, s: Sample, ctx: DayCtx, buy: float) -> None:
+        fill = self.t["fill"]
+        row = ctx.rows[s.code]
+        s.status, s.buy_date, s.buy_px, s.buy_idx = "filled", ctx.date, buy, ctx.idx
+        if ctx.index:
+            s.bench_buy = ctx.index["o"] if fill["at"] == "open" else ctx.index["c"]
+        peak = max(buy, row["h"]) if fill["at"] == "open" else buy
+        s.legs = {h: Leg(h, peak) for h in self.holds}
+        s.last_close, s.last_date = row["c"], ctx.date
+        s.last_bench = ctx.index["c"] if ctx.index else None
+        # 买入当天不能卖（T+1）：当天收盘就断板 / 炸板的，最早次日开盘卖
+        for leg in s.legs.values():
+            if "board_break" in self.exits and not row["zt"]:
+                leg.pending = "board_break"
+            elif "limit_broken" in self.exits and row["zb"]:
+                leg.pending = "limit_broken"
+
+    def _fill_pending(self, ctx: DayCtx) -> None:
+        still: list[Sample] = []
         for s in self.pending:
-            fail = ""
-            px = 0.0
-            row: dict = ctx.rows.get(s.code) or {}
-            if not row or row["halt"]:
-                fail = "halted"
-            else:
-                px = row["o"] if fill["at"] == "open" else row["c"]
-                up = row["up"]
-                if up is not None and not row["nolimit"]:
-                    if fill["skip_limit_open"] and (px >= up - EPS or px * (1 + slip) > up + EPS):
-                        fail = "limit_open"
+            fail, buy = self.fill_check(s, ctx)
             if fail:
                 if s.attempts_left > 0:
                     s.attempts_left -= 1
@@ -427,22 +449,7 @@ class Engine:
                 else:
                     s.status = fail
                 continue
-            buy = px * (1 + slip)
-            if row["up"] is not None and not row["nolimit"]:
-                buy = min(buy, row["up"])
-            s.status, s.buy_date, s.buy_px, s.buy_idx = "filled", ctx.date, buy, ctx.idx
-            if ctx.index:
-                s.bench_buy = ctx.index["o"] if fill["at"] == "open" else ctx.index["c"]
-            peak = max(buy, row["h"]) if fill["at"] == "open" else buy
-            s.legs = {h: Leg(h, peak) for h in self.holds}
-            s.last_close, s.last_date = row["c"], ctx.date
-            s.last_bench = ctx.index["c"] if ctx.index else None
-            # 买入当天不能卖（T+1）：当天收盘就断板 / 炸板的，最早次日开盘卖
-            for leg in s.legs.values():
-                if "board_break" in self.exits and not row["zt"]:
-                    leg.pending = "board_break"
-                elif "limit_broken" in self.exits and row["zb"]:
-                    leg.pending = "limit_broken"
+            self.fill_apply(s, ctx, buy)
             self.open.append(s)
         self.pending = still
 
@@ -468,7 +475,7 @@ class Engine:
         cost = (s.buy_px or 0.0) * (1 + cfg.commission + buy_rates["transfer_fee"] + buy_rates["stamp_tax_buy"])
         fill = px * (1 - cfg.slippage)
         proceeds = fill * s.factor * (1 - cfg.commission - sell_rates["transfer_fee"] - sell_rates["stamp_tax_sell"])
-        leg.status, leg.sell_date, leg.sell_px, leg.reason = "done", ctx.date, fill, reason
+        leg.status, leg.sell_date, leg.sell_px, leg.reason, leg.sell_at = "done", ctx.date, fill, reason, at
         leg.ret = (proceeds / cost - 1) * 100
         if s.bench_buy and ctx.index:
             leg.bench = (ctx.index["o" if at == "open" else "c"] / s.bench_buy - 1) * 100

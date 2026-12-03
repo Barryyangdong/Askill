@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "note": "data_start 是这个指标在源头上最早能有数的日子；本机实际从哪天起有数，看 CLI indicators 动作返回的 effective_start（取决于本机面板回补到哪天、存了哪些天的涨停池快照）。",
+ "note": "data_start 是这个指标在源头上最早能有数的日子；本机实际从哪天起有数，看 CLI indicators 动作返回的 effective_start（取决于本机面板回补到哪天、存了哪些天的涨停池快照）。 账户层（account）和持仓层（holding）的指标来自模式的模拟账户，只在模式里用：账户层可写进风控规则，持仓层第二期只作为账本里每只持仓的读数。",
  "indicators": [
   {
    "id": "zt_count",
@@ -912,6 +912,138 @@
    "approx": false,
    "source": "本机涨停池定稿快照（东财涨停池 + 同花顺涨停原因）",
    "note": "该股在题材内按连板数从高到低的名次（1 = 龙一、2 = 龙二）；连板数相同按首封时间早的在前，再按代码。题材 = 当日涨停原因里的题材词；一只股票可以属于多个题材，任一题材满足本层条件即通过。只统计当日涨停股",
+   "rankable": false
+  },
+  {
+   "id": "acct_holdings",
+   "label": "当前持有几只",
+   "layer": "account",
+   "type": "number",
+   "unit": "只",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "sim",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "source": "模式的模拟账户逐日记账算出（不是真实账户）",
+   "note": "模拟账户当日收盘后持有的股票只数",
+   "rankable": false
+  },
+  {
+   "id": "acct_position_pct",
+   "label": "已用仓位",
+   "layer": "account",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "sim",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "source": "模式的模拟账户逐日记账算出（不是真实账户）",
+   "note": "模拟账户当日收盘后的持仓市值 ÷ 总资产 × 100",
+   "rankable": false
+  },
+  {
+   "id": "acct_day_pnl_pct",
+   "label": "账户当日盈亏",
+   "layer": "account",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "sim",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "source": "模式的模拟账户逐日记账算出（不是真实账户）",
+   "note": "模拟账户当日收盘总资产 ÷ 前一交易日收盘总资产 − 1；记账第一天是 0",
+   "rankable": false
+  },
+  {
+   "id": "acct_drawdown_pct",
+   "label": "账户自峰值回撤",
+   "layer": "account",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "sim",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "source": "模式的模拟账户逐日记账算出（不是真实账户）",
+   "note": "（开始记账以来的最高收盘总资产 − 当日收盘总资产）÷ 最高收盘总资产 × 100；正数表示回撤了多少，创新高当天是 0",
+   "rankable": false
+  },
+  {
+   "id": "hold_float_pct",
+   "label": "持仓浮盈亏",
+   "layer": "holding",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "sim",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "source": "模式的模拟账户逐日记账算出（不是真实账户）",
+   "note": "这只持仓按当日收盘价算的浮动盈亏 ÷ 买入成本（含买入费用，不含卖出费用）；跨除权按除权因子复权",
+   "rankable": false
+  },
+  {
+   "id": "hold_days",
+   "label": "持有天数",
+   "layer": "holding",
+   "type": "number",
+   "unit": "日",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "sim",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "source": "模式的模拟账户逐日记账算出（不是真实账户）",
+   "note": "买入日是第 0 天，之后每个市场交易日加 1（停牌的日子也算）",
    "rankable": false
   }
  ]

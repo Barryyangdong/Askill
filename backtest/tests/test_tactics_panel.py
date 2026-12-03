@@ -1,6 +1,9 @@
 """战法面板：涨跌停价、板块比例、连板、炸板 / 一字、除权因子、大盘读数、回补的断点续传。不联网。"""
 from __future__ import annotations
 
+import json
+import os
+import time
 from datetime import date
 
 import pytest
@@ -214,3 +217,124 @@ def test_name_history_st_and_listed():
     assert names.listed("600001") == "2020-01-02" and names.listed("600002") is None
     assert names.is_st("600001", "2024-01-02") is False and names.is_st("600001", "2026-01-02") is True
     assert names.is_st("600002", "2026-01-02") is None
+
+
+# ── 写入锁、进度、回补期间的可用范围 ──
+
+KW = {"today": date(2026, 4, 1), "fetcher": fake_records, "sleep": lambda _s: None}
+
+
+def test_writer_lock_is_exclusive_and_status_reports_updating(tmp_path):
+    days = business_days(4, "2026-03-02")
+    panel.build(days[2], days[3], root=tmp_path, **KW)
+    assert panel.status(tmp_path)["updating"] is None
+    with panel.writing(tmp_path, "build", days[0], days[1]) as progress:
+        progress.set(current=days[1])
+        up = panel.status(tmp_path)["updating"]
+        assert up["active"] and not up["inferred"] and up["action"] == "build" and up["pid"] == os.getpid()
+        assert up["range"] == {"start": days[0], "end": days[1]} and up["phase"] == "fetch" and up["current"] == days[1]
+        assert up["since"][-6] in "+-" and "回补历史" in up["text"] and days[0] in up["text"]
+        # 第二个写入者拿不到锁：拒绝，原因是给人看的话
+        for call in (lambda: panel.build(days[0], days[1], root=tmp_path, **KW), lambda: panel.update(root=tmp_path, **KW),
+                     lambda: panel.rederive(root=tmp_path)):
+            with pytest.raises(panel.PanelBusy, match="另一个任务正在回补历史"):
+                call()
+        assert panel.list_days(tmp_path) == days[2:]
+    assert panel.status(tmp_path)["updating"] is None and not (panel.panel_dir(tmp_path) / panel.PROGRESS_NAME).exists()
+    out = panel.build(days[0], days[1], root=tmp_path, **KW)           # 锁放开后照常
+    assert out["status"]["updating"] is None and out["status"]["days"] == 4
+
+
+def test_cli_reports_busy_as_refusal(tmp_path, monkeypatch):
+    from backtest.tactics import cli
+    days = business_days(2, "2026-03-02")
+    panel.build(days[0], days[1], root=tmp_path, **KW)
+    monkeypatch.setenv("VRA_DATA_ROOT", str(tmp_path))
+    with panel.writing(tmp_path, "update"):
+        out = cli.handle({"action": "panel_update"})
+        assert out["ok"] is False and "另一个任务正在补到最近交易日" in out["refused"]["reason"]
+        assert "等它结束" in out["refused"]["remedy"]
+        assert cli.handle({"action": "panel_status"})["result"]["updating"]["action"] == "update"
+
+
+def backfilling(tmp_path) -> list[str]:
+    """已有后 4 天算好的面板，前 3 天的行情刚下载、还没算派生列（回补历史进行到一半的样子）。"""
+    days = business_days(7, "2026-03-02")
+    panel.build(days[3], days[6], root=tmp_path, **KW)
+    for day in days[:3]:
+        panel.write_day(panel.raw_day(day, fake_records(day)), tmp_path)
+    return days
+
+
+def test_status_during_backfill_is_consistent_with_columns(tmp_path):
+    days = backfilling(tmp_path)
+    status = panel.status(tmp_path)
+    assert (status["first"], status["last"], status["days"], status["ready"]) == (days[3], days[6], 4, True)
+    assert status["first"] == status["columns"]["daily"]["start"]                  # 两个口径一致
+    assert status["files"] == {"first": days[0], "last": days[6], "days": 7}
+    assert status["pending"]["count"] == 3 and (status["pending"]["first"], status["pending"]["last"]) == (days[0], days[2])
+    assert "回测不用它们" in status["pending"]["reason"]
+    assert panel.ready_days(tmp_path) == days[3:]
+    # 没登记进度的旧版进程：刚有新文件写入就推断还在回补；文件旧了就不再这么说
+    up = status["updating"]
+    assert up["active"] and up["inferred"] and up["since"] is None and up["range"] == {"start": days[0], "end": days[2]}
+    old = time.time() - 3600
+    for year in panel.panel_dir(tmp_path).glob("[0-9][0-9][0-9][0-9]"):
+        os.utime(year, (old, old))
+    assert panel.status(tmp_path)["updating"] is None
+    # 回补结束、派生列算完：三处范围重新一致
+    panel.rederive(root=tmp_path)
+    done = panel.status(tmp_path)
+    assert (done["first"], done["days"], done["pending"], done["columns"]["daily"]["start"]) == (days[0], 7, None, days[0])
+    assert [panel.read_day(d, tmp_path)["chain_index"] for d in days] == list(range(7))
+    assert not (panel.panel_dir(tmp_path) / panel.DERIVE_TMP).exists()
+
+
+def test_run_during_backfill_uses_longest_ready_segment(tmp_path, monkeypatch):
+    from backtest.tests.test_tactics_support import tactic
+    from backtest.tactics import report as rep
+    days = backfilling(tmp_path)
+    today = date(2026, 4, 1)
+    req = {"tactic": tactic(), "range": {"start": days[0], "end": days[6]}, "oos_ratio": 0}
+    out = rep.run_backtest(req, root=tmp_path, today=today)
+    header = out["header"]
+    assert header["range"] == {"requested_start": days[0], "requested_end": days[6], "start": days[3], "end": days[6]}
+    assert any("还没算好" in n and "已算好的最长连续段" in n and days[3] in n for n in header["notes"])
+    assert header["panel"]["first"] == days[3] and header["panel"]["pending"]["count"] == 3
+    assert header["panel"]["files"]["first"] == days[0] and header["ran_at"][-6] in "+-"
+    # 请求的区间整段都还没算好：拒绝，说的是人话
+    with pytest.raises(rep.Refused) as exc:
+        rep.run_backtest({**req, "range": {"start": days[0], "end": days[2]}}, root=tmp_path, today=today)
+    assert "还没算好" in exc.value.reason and days[3] in exc.value.reason and "python" not in exc.value.remedy
+    # 一天都没算好
+    raw_only = tmp_path / "raw"
+    panel.write_day(panel.raw_day(days[0], fake_records(days[0])), raw_only)
+    with pytest.raises(rep.Refused) as exc:
+        rep.run_backtest(req, root=raw_only, today=today)
+    assert "一天都没算好" in exc.value.reason and "python" not in exc.value.remedy
+    # 读的中途面板被重算（派生链接不上）：重读几次仍不稳就拒绝，不拿半新半旧的数据算
+    monkeypatch.setattr(rep.time, "sleep", lambda _s: None)
+    broken = panel.read_day(days[5], tmp_path)
+    broken["chain_index"] = 99
+    panel.write_day(broken, tmp_path)
+    with pytest.raises(rep.Refused, match="正在重算派生数据"):
+        rep.run_backtest(req, root=tmp_path, today=today)
+    assert panel.chain_broken(panel.read_day(days[4], tmp_path), broken)
+    assert not panel.chain_broken(None, broken) and panel.chain_broken(None, {"derived": False})
+
+
+def test_interrupted_rederive_is_marked_and_redone(tmp_path):
+    days = business_days(5, "2026-03-02")
+    panel.build(days[0], days[4], root=tmp_path, **KW)
+    meta = panel.read_meta(tmp_path)
+    meta["deriving"] = {"since": days[2]}                 # 换文件的中途进程死了
+    panel.write_meta(meta, tmp_path)
+    status = panel.status(tmp_path)
+    assert (status["first"], status["last"], status["days"]) == (days[0], days[1], 2) and status["pending"]["first"] == days[2]
+    tampered = panel.read_day(days[3], tmp_path)
+    tampered["chain_index"] = 77
+    panel.write_day(tampered, tmp_path)
+    panel.update(root=tmp_path, today=date.fromisoformat(days[4]))          # 没有新日子要取，也会把没算完的接着算完
+    assert panel.status(tmp_path)["days"] == 5 and "deriving" not in panel.read_meta(tmp_path)
+    assert panel.read_day(days[3], tmp_path)["chain_index"] == 3
+    assert json.loads((panel.panel_dir(tmp_path) / "meta.json").read_text(encoding="utf-8"))["first"] == days[0]

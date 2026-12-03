@@ -159,7 +159,14 @@ def _check_items(items: list, path: str, layer: str, err) -> None:
         check_condition(cond, f"{path}[{i}]", layer, err)
 
 
-def check_condition(cond: Any, path: str, layer: str, err) -> None:
+LAYER_TEXT = {"market": "大盘层，只能放在择时里（模式里还可以放进仓位档位、启用条件和风控）", "theme": "题材层，只能放在择题材里",
+              "stock": "个股层，只能放在股票池或择股里", "account": "账户层，只能放在模式的风控规则里",
+              "holding": "持仓层，只作为模拟账本里每只持仓的读数，还不能写进条件"}
+
+
+def check_condition(cond: Any, path: str, layer: Any, err) -> None:
+    """layer：允许的指标层，一个层名或几个层名的元组。"""
+    allowed_layers = (layer,) if isinstance(layer, str) else tuple(layer)
     if not isinstance(cond, dict):
         err(path, "条件必须是 {ind, op, value} 对象")
         return
@@ -171,9 +178,8 @@ def check_condition(cond: Any, path: str, layer: str, err) -> None:
         err(f"{path}.ind", f"没有「{cond.get('ind')}」这个指标（第一期没有的指标见 CONTRACT.md）")
         return
     label = spec["label"]
-    if spec["layer"] != layer:
-        layers = {"market": "大盘层，只能放在择时里", "theme": "题材层，只能放在择题材里", "stock": "个股层，只能放在股票池或择股里"}
-        err(f"{path}.ind", f"「{label}」是{layers[spec['layer']]}")
+    if spec["layer"] not in allowed_layers:
+        err(f"{path}.ind", f"「{label}」是{LAYER_TEXT[spec['layer']]}")
     op = cond.get("op")
     if op not in spec["ops"]:
         err(f"{path}.op", f"「{label}」不支持比较符 {op!r}，可用：{'、'.join(spec['ops'])}")

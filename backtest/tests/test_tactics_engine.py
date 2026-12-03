@@ -255,6 +255,15 @@ def test_fewer_than_twenty_samples_gives_no_means():
     assert st["win_rate"] == pytest.approx(66.67) and st["avg_return"] is not None
     assert st["avg_return_ci90"][0] < st["avg_return"] < st["avg_return_ci90"][1]
     assert st["profit_loss_ratio"] == pytest.approx(1.0, abs=0.05) and st["avg_excess"] is not None
+    assert st["profit_loss_ratio_reason"] is None and "少于" in few["stats"]["profit_loss_ratio_reason"]
+    # 样本够 20 笔、但没有一笔亏损（或没有一笔盈利）：盈亏比是 null，原因写在 profit_loss_ratio_reason
+    from backtest.tactics.report import stats
+    wins = stats([{"ret": 1.0 + i / 10, "excess": 0.5, "event_date": D[1], "order": i} for i in range(20)], 5)
+    assert wins["profit_loss_ratio"] is None and wins["profit_loss_ratio_reason"] == "没有亏损的样本，盈亏比没有分母"
+    assert wins["avg_return"] is not None and not wins["low_sample"]
+    losses = stats([{"ret": -1.0, "excess": None, "event_date": D[1], "order": i} for i in range(20)], 5)
+    assert losses["profit_loss_ratio"] is None and "没有盈利的样本" in losses["profit_loss_ratio_reason"]
+    assert stats([], 5)["profit_loss_ratio_reason"] == "没有计入统计的样本"
     assert st["max_consecutive_losses"] == 1 and st["covered_days"] == 1
     assert sum(b["count"] for b in many["distribution"]) == 24
     assert many["monthly"] == [{"month": D[1][:7], "n": 24, "avg_return": st["avg_return"], "win_rate": st["win_rate"],

@@ -1,6 +1,7 @@
-# 战法契约（第一期）
+# 战法契约（第一期战法 + 第二期模式）
 
-「战法」是用户配置的一条买卖规则。规则由程序确定性回测，不经模型；模型拿不到也改不了这里的任何数字。
+「战法」是用户配置的一条买卖规则；「模式」是几条战法加仓位、名额、风控合成的一个虚拟账户（第 7、8 节）。
+规则由程序确定性回测，不经模型；模型拿不到也改不了这里的任何数字。
 前端和 Node 侧按本文件对接。字段以本文件和 `indicators.json` 为准，两者冲突时以代码为准并请改文档。
 
 - 入口：`python -m backtest.tactics.cli`（stdin 一份 JSON 请求，stdout 一份 JSON 结果）
@@ -30,6 +31,18 @@
 | `panel_status` | 无 | 面板覆盖范围与缺口，见第 4 节 |
 | `panel_update` | 无 | `{fetched[], stopped, status}`：补到最近交易日（联网，慢） |
 | `panel_build` | `start`、`end` | 同上：回补一段历史（联网，每个交易日约 10 秒外加限速） |
+| `mode_validate` | `mode` | `{valid, errors[{path, message}], rules[{section, text}], rules_text[], mode(补完默认值), statement}`，见第 7 节 |
+| `mode_run` | `mode`、`range`、可选设置 | 模式回测报告，见第 7 节 |
+| `mode_book` | `mode`、`start`、可选 `as_of` / `state` / 设置 | `{sim, statement, state}`：模拟账本与次日计划，见第 8 节 |
+
+`panel_update` / `panel_build` 的返回：
+
+- `fetched`：这次新下载的日期数组（字符串，可能为空）。
+- `stopped`：`null`，或 `{"date": "YYYY-MM-DD", "reason": "错误类型: 说明"}`。是**对象**，不是日期字符串：这一天重试 3 次后仍下载失败，
+  停在这里（它之前的已经存好并算过派生列）；同一条原因也记在 `status.failed[date]`。下次再跑从这一天接着来。
+- `status`：补完后的 `panel_status`（第 4 节）。
+- 另一个进程正在写面板时不排队，直接 `refused`：`reason` 形如「另一个任务正在回补历史 2024-12-02 至 2026-04-02（2026-12-03 20:37 开始，
+  正在下载行情，到 2025-03-04），等它结束再更新」，`remedy` 是「面板一次只能有一个任务在写；等它结束后再点一次」。
 
 可以用 `python -m backtest.tactics.cli`，也可以直接 `python backtest/tactics/cli.py`。
 
@@ -56,12 +69,15 @@
 }
 ```
 
-- `layer`：`market`（只能放在择时）、`theme`（只能放在择题材）、`stock`（股票池和择股）。
+- `layer`：`market`（战法的择时；模式的仓位档位、启用条件、风控）、`theme`（只能放在择题材）、`stock`（股票池和择股）、
+  `account`（账户层：只能放在模式的风控规则里）、`holding`（持仓层：第二期只作为模拟账本里每只持仓的读数，还不能写进条件）。
+  战法编辑器只该列 `market / theme / stock` 三层；把 `account / holding` 写进战法会被 `validate` 拒绝。
 - `type`：`number` / `bool` / `enum`（带 `values: [{value, label}]`）/ `text`（题材词）。
 - `ops`：这个指标能用的比较符。`number` 是 `>= <= > < between`；`bool` 是 `is`；`enum` 和 `text` 是 `is in not_in`。
 - `offsets`：能不能取 T−1、T−2（`false` 的只能取 T 日）。
 - `param`：带参数 N 的指标给出范围和默认值；没有参数的是 `null`。标签里的「N」渲染时替换成实际值。
-- `group`：数据分组，决定本机从哪天起有数——`daily`（当日日线自算）、`prev`（要用到前一交易日）、`lb`（连板数）、`pool`（涨停池快照）。
+- `group`：数据分组，决定本机从哪天起有数——`daily`（当日日线自算）、`prev`（要用到前一交易日）、`lb`（连板数）、`pool`（涨停池快照）、
+  `sim`（模式的模拟账户逐日记账算出来的，有行情就有；`effective_start` 取 `daily` 的起点）。
 - `data_start`：源头上最早能有数的日子。`pool` 组写的是本机最早一份快照的日子（2026-11-23），换一台机器会不同。
 - `approx`：近似口径（`st`、`list_days`）。
 - `rankable`：能不能当排序依据（个股层的数值指标）。
@@ -87,12 +103,22 @@
 题材层（3）：`theme_zt_count` 题材涨停家数、`theme_max_lb` 题材最高连板、`theme_rank` 题材内连板数排名（1 = 龙一）。
 题材 = 当日涨停原因按「+」拆开的题材词；一只股票可以属于多个题材。
 
+### 第二期加的 6 个指标（模式用）
+
+账户层（4，`layer: "account"`，都只能取当日、不带参数）：`acct_holdings` 当前持有几只、`acct_position_pct` 已用仓位（%）、
+`acct_day_pnl_pct` 账户当日盈亏（%）、`acct_drawdown_pct` 账户自峰值回撤（%，正数 = 回撤了多少）。
+持仓层（2，`layer: "holding"`）：`hold_float_pct` 持仓浮盈亏（%）、`hold_days` 持有天数（买入日 = 0）。
+它们的值来自模式的模拟账户（不是真实账户），口径见每一项的 `note`。目录现在一共 47 项。
+
 口径要点：
 
 - 涨停 = 收盘价 ≥ 涨停价；炸板 = 最高价触及涨停价而收盘没封住；一字 = 最低价 ≥ 涨停价。
 - 涨跌停价 = 前收 × (1 ± 比例)，Decimal 四舍五入到分；比例和新股不设涨跌幅的天数取自 `backtest/engines/china_a.py`
   （主板 10%、主板 ST 5%（2026-07-06 起 10%）、创业板 / 科创板 20%、北交所 30%；新股上市头几天不设涨跌幅，不算涨停）。
   北交所例外：涨停价向下取到分、跌停价向上取到分。`china_a.py` 对北交所也是四舍五入，与真实涨停价对拍会高 1 分，这里单独处理（见 `limits.limit_prices`）。
+  **已知的口径差异（待 `china_a.py` 那边定）**：同一只北交所股票、同一个前收，`backtest/engines/china_a.py`（回测页的引擎）算出的涨停价
+  可能比这里高 1 分、跌停价低 1 分（例：前收 18.92，这里 24.59，`china_a._cent` 是 24.60）。战法 / 模式回测以这里为准；
+  `china_a.py` 不在战法这条线的改动范围内，没有动。两边对北交所的涨跌停判定因此可能差在「刚好封在涨停价」的那些日子。
 - 大盘层的涨停、炸板、连板不含 ST 和不设涨跌幅的新股，跌停含 ST（与 `scripts/build_market_history.py` 相同）。
   昨日涨停溢价取的是中位数。
 - 连板数从面板起点起数。面板第一天就在涨停的股票不知道是第几板，在它断板之前 `lb` 是缺数据；
@@ -240,7 +266,19 @@
 | `oos_ratio` | `0.3` | 样本外比例，0–0.5；0 = 不切 |
 | `ex_right` | `adjust` | `adjust` 跨除权复权 / `drop` 跨除权的样本剔除 |
 
-区间会被夹到面板覆盖范围内（头部 `notes` 里说明）；结束日在未来、与面板没有交集、面板是空的，都是 `refused`。
+区间会被夹到面板「已算好派生列的连续日期段」内（第 4 节的 `first` 至 `last`），头部 `notes` 里说明实际用的区间和原因。
+回补历史进行中也能跑：已下载但还没算好的日子不用，用已有的最长连续段，`notes` 里会有一条
+「请求从 … 起；… 至 … 的行情已下载但派生数据还没算好（面板正在回补历史），这次用已算好的最长连续段，实际从 … 起算」。
+确实没法跑才 `refused`，`reason` / `remedy` 都是给人看的话（不含命令行）：
+
+| 情形 | reason（大意） |
+|---|---|
+| 面板是空的 | 本机还没有战法面板数据 |
+| 行情下载了但一天都没算好 | 行情已经下载，但派生数据还一天都没算好，现在没法回测（后面带正在跑的任务说明） |
+| 请求的区间整段都还没算好 | … 至 … 的行情已经下载，但派生数据还没算好（面板正在回补历史）；现在能回测的是 … 至 … |
+| 与面板没有交集 | 本机面板只覆盖 … 至 …，和请求的区间没有交集 |
+| 读的中途面板正在被重算 | 面板正在重算派生数据，这一刻读到的内容不完整（重读 3 次仍不稳才拒绝） |
+| 结束日在未来、区间写反、设置越界、规则没过校验 | 各有说明 |
 
 ### 报告
 
@@ -251,7 +289,8 @@
     "data_as_of": "2026-12-02",
     "range": {"requested_start": "2026-09-01", "requested_end": "2026-12-02", "start": "2026-09-01", "end": "2026-12-02"},
     "trading_days": 60,
-    "panel": {"first": "2026-08-20", "last": "2026-12-02", "days": 68},
+    "panel": {"first": "2026-08-20", "last": "2026-12-02", "days": 68,
+              "files": {"first": "2026-08-20", "last": "2026-12-02", "days": 68}, "pending": null, "updating": null},
     "missing_dates": [{"date": "2026-10-20", "reason": "下载失败：…"}],
     "no_package_weekdays": {"count": 6, "dates": ["2026-10-01"], "note": "…"},
     "pool_snapshot_days": {"count": 7, "first": "2026-11-23", "note": "…"},
@@ -265,7 +304,7 @@
   "stats": {
     "n": 143, "win_rate": 48.25, "profit_loss_ratio": 1.31, "avg_return": 0.42, "avg_return_ci90": [-0.35, 1.19],
     "median_return": -0.18, "avg_excess": 0.31, "max_gain": 21.4, "max_loss": -12.7, "max_consecutive_losses": 6,
-    "covered_days": 52, "total_days": 60, "low_sample": false, "low_sample_reason": null
+    "covered_days": 52, "total_days": 60, "low_sample": false, "low_sample_reason": null, "profit_loss_ratio_reason": null
   },
   "tiers": [
     {"hold_days": 1, "stats": {"…": "同 stats"}, "holding": 0, "ex_right_dropped": 0},
@@ -327,9 +366,19 @@
 
 要点：
 
+- **`header.ran_at`**：跑这次回测的时刻，ISO 8601、精确到秒、**带时区偏移，用的是本机时区**（`datetime.now().astimezone()`），
+  例如东八区的机器是 `+08:00`，别的时区是别的偏移；面板的 `built_at`、`updating.since`、账本的 `computed_at` 同一写法。
+  页面按偏移换算显示即可，不要假设一定是 `+08:00`。
+- **`header.panel`**：`first / last / days` 是回测能用的那一段；`files`、`pending`、`updating` 与 `panel_status` 同义（第 4 节），
+  回补进行中时页面可据此提示「数据还在补」。
 - **统计**（`stats`、`tiers[].stats`、`split.*.stats` 同一形状）：收益单位是 %，已扣佣金、印花税、过户费和滑点。
   `n < 20` 时 `avg_return`、`avg_return_ci90`、`avg_excess`、`profit_loss_ratio` 是 `null`，`low_sample: true`，原因在 `low_sample_reason`；
   胜率、中位数、最大单笔盈亏、最长连亏仍给。`n = 0` 时全部是 `null`。
+- **盈亏比何时是 null**：`profit_loss_ratio = 盈利样本的平均收益 ÷ |亏损样本的平均收益|`。样本够 20 笔时它仍可能是 `null`：
+  没有一笔亏损（没有分母）、没有一笔盈利、或所有样本收益都是 0。原因写在 `profit_loss_ratio_reason`
+  （「没有亏损的样本，盈亏比没有分母」「没有盈利的样本，盈亏比没有分子」「所有样本收益都是 0」）；样本不足时它与 `low_sample_reason` 相同；
+  有值时是 `null`。页面应显示这个原因，不要显示成 0 或「没算出来」。
+- **`avg_excess`** 样本够 20 笔时也可能是 `null`：有样本的买卖日缺上证指数（盘后包里没有），就不出平均超额。
 - **超额**：这一笔的净收益 − 同一买卖时点的上证指数涨跌幅（开盘对开盘、收盘对收盘；盘中触发的卖出按当日指数收盘）。
 - **90% 区间**：正态近似（均值 ± 1.645 × 标准差 ÷ √n）。样本之间不独立，区间偏窄。
 - **按月**：按事件日所在月份；`n < 10` 的月份 `low_sample: true`，界面淡化。
@@ -339,6 +388,9 @@
 - **样本明细**：只列排序后进入前 N 的样本（计入、持有中、除权剔除、买入日停牌、涨停买不进、买入日还没有行情）。
   缺数据、连续入选、排序被挤掉的只有计数；缺数据另给 `missing_by_condition` 和最多 50 条 `missing_examples`。
   `status`：`counted` / `holding` / `ex_right` / `halted` / `limit_open` / `no_buy_data`。
+  `tiers[档].status` 是这一档自己的状态，取值只有三个：`done`（已了结，对应顶层的 `counted`）、`holding`（还在持有）、
+  `ex_right`（持有期跨除权且无法复权，剔除；这时 `exit_reason` 写的是剔除原因）。没买进的样本 `tiers` 是空对象 `{}`。
+  顶层 `status` 与默认档的对应：`done → counted`、`holding → holding`、`ex_right → ex_right`。
   `holding: true` 的样本没有 `return_pct`，`float_return_pct` 是按面板最后一个收盘价算的浮动收益（不含卖出费用），不进统计。
   `tiers` 是每一档自己的结果；顶层的卖出字段是默认档。
 - **被拒绝的条件**：条件用到的指标在回测区间的一部分（或全部）交易日里本机没有数据。这些日子里该条件不参与判定，
@@ -351,17 +403,45 @@
 
 ```json
 {
-  "empty": false, "first": "2026-08-20", "last": "2026-12-02", "days": 68,
+  "empty": false, "first": "2026-04-03", "last": "2026-12-03", "days": 164, "ready": true,
+  "files": {"first": "2025-04-07", "last": "2026-12-03", "days": 405},
+  "pending": {"count": 241, "first": "2025-04-07", "last": "2026-04-02", "reason": "这些日子的行情已经下载，派生数据……要等这一轮回补结束后一起算，算好之前回测不用它们"},
+  "updating": {"active": true, "inferred": false, "pid": 77010, "since": "2026-12-03T20:37:02+08:00", "action": "build",
+               "range": {"start": "2024-12-02", "end": "2026-04-02"}, "phase": "fetch", "current": "2025-04-07",
+               "text": "另一个任务正在回补历史 2024-12-02 至 2026-04-02（2026-12-03 20:37 开始，正在下载行情，到 2025-04-07）"},
   "no_package": ["2026-10-01"], "failed": {}, "gaps": [], "pool_days": ["2026-11-23"],
   "columns": {
-    "daily": {"start": "2026-08-20", "source": "…", "note": "…"},
-    "prev": {"start": "2026-08-21", "source": "…", "note": "…"},
-    "lb": {"start": "2026-08-28", "source": "…", "note": "…"},
+    "daily": {"start": "2026-04-03", "source": "…", "note": "…"},
+    "prev": {"start": "2026-04-07", "source": "…", "note": "…"},
+    "lb": {"start": "2026-04-10", "source": "…", "note": "…"},
     "pool": {"start": "2026-11-23", "source": "…", "days": 7, "note": "…"}
   },
   "built_at": "2026-12-03T18:50:00+08:00", "source_first_day": "2022-01-04", "note": "…"
 }
 ```
+
+- **`first / last / days`**：已算好派生列、回测能用的**连续日期段**（等长取靠后的一段）。与 `columns.daily.start` 永远是同一个口径：
+  回补历史的中途，新下载的日子还没算派生列，`first` 不会提前变成它们。`ready: false` = 一天都还不能用（这时 `first / last` 是 `null`）。
+- **`files`**：磁盘上已下载的范围（含还没算好的）。**`empty`** 按 `files` 判：一个文件都没有才是 `true`。
+- **`pending`**：已下载、还没算好派生列的日子（`null` = 没有）。向前回补时，更早的一天会改变后面所有日子的连板数、除权因子起点，
+  所以要等这一轮下载结束后整条链一起重算；重算前回测继续用上一版完整的数据。
+- **`updating`**：有没有进程正在写面板，`null` = 没有。
+  - `active`：恒为 `true`（没有就是整个字段为 `null`）。
+  - `inferred: false`：对方拿着写入锁，下面的字段是它自己登记的。`since` 从何时起（本机时区）；`action`：`build` 回补历史 /
+    `update` 补到最近交易日 / `rederive` 重算派生数据；`range` 在补哪一段（`rederive` 时是 `null`）；`phase`：`fetch` 下载中 / `derive` 重算中；
+    `current` 进行到哪一天；`pid`。
+  - `inferred: true`：没有锁，是推断的——有 `pending` 的日子，且最近 3 分钟内面板目录有新文件写入。升级到带锁的版本之前起的回补进程
+    （或别的不走锁的写入）就是这样；这时 `since`、`pid`、`current` 是 `null`，`range` 是 `pending` 的范围。
+  - `text`：一句给人看的话，可以直接显示。
+  - 服务端自己的 `panel-update.owner` 锁只管页面点的和定时任务的更新；命令行直接跑的 `panel build` 要靠这里的 `updating` 才看得到。
+    两个标志合并显示（任一为真即「正在更新」）。
+- **写入锁**：`build` / `update` / `rederive` 全程持有 `<面板目录>/.writer.lock`（`flock`，Windows 上是 `msvcrt.locking`），
+  进度写在同目录的 `updating.json`，结束（或进程死掉、锁自动释放）后失效。拿不到锁不排队，返回 `refused`（见第 0 节）。读的一方不拿锁。
+- **重算派生列是先写后换**：结果先写进 `<面板目录>/.derive/`，全部算完再逐个文件改名换上去，所以重算进行中别的进程读到的仍是上一版
+  完整的派生数据。换文件的那一小会儿在 `meta.json` 里留 `deriving: {since}`；进程在这中间死掉，`since` 及之后的日子回到 `pending`，
+  下一次更新（没有新日子要取也会）从那里重算。回测读面板时逐日自检派生链（`prev_date`、`chain_index`），读到半新半旧的就重读，
+  3 次仍不稳才拒绝。
+- `gaps`、`pool_days` 只列 `first` 至 `last` 之间的日子。
 
 - 行情来自通达信每日盘后包（`tdx_daily_package`，不复权日线，实测最早 2022-01-04）。一个交易日约 2.7MB，下载约 10 秒。
 - 面板是一条不断的链：只能从已有范围向两头接着补；回补区间和已有范围之间隔着的日子会一起补上。
@@ -406,9 +486,10 @@
 | 全市场任意日的换手率、流通市值 | 盘后包没有股本；这两项只在涨停池快照里有，且只覆盖当日涨停股 |
 | 快照日以外的封单金额、首封时间、开板次数、涨停原因题材 | 东财涨停池只留约一个月；同花顺涨停原因没有可回补的历史接口 |
 | 卖点：跌破分时均价、题材退潮 | 前者要分时数据，后者要题材定级历史 |
-| 持仓层、账户层指标，仓位、名额、资金曲线 | 第一期只做单条战法的样本统计，不做多战法合成的虚拟账户 |
+| 把持仓层、账户层指标写进战法条件 | 单条战法回测没有账户。第二期起模式有模拟账户：账户层指标可用在模式的风控规则里，持仓层只作为账本读数（第 7、8 节） |
+| 盘中判的风控（`when` 只有 `close`）、持仓层条件、部分减仓 | 第二期的风控每天收盘后判一次、次日执行，整只卖出 |
 
-报告里因此也没有：资金曲线、最大回撤、因名额已满没买的信号数、同刻被挤掉的笔数、无持仓日占比。
+单条战法的报告里没有：资金曲线、最大回撤、因名额已满没买的信号数、同刻被挤掉的笔数、无持仓日占比。这些在模式回测报告里（第 7 节）。
 
 ## 6. 引擎口径汇总
 
@@ -423,4 +504,311 @@
 - 持有天数按市场交易日数，买入日是第 0 天，第 H 天到期。
 - 费用：佣金按请求给的比例单边计（不设 5 元最低：按单笔收益率统计，没有资金量）；印花税、过户费按成交日查
   `datasources/cn_equity_fees.json`（`china_a.fee_rates_on`）。整手口径不适用，原因相同。
-- 每笔等权。不输出当天的候选、仓位或买卖计划。
+- 单条战法的回测每笔等权，不输出当天的候选、仓位或买卖计划；候选、仓位、账本和次日计划只在模式里有（第 7、8 节）。
+
+## 7. 模式（组合回测）
+
+「模式」= 几条战法 + 仓位档位、名额、单票 / 同题材上限、每天候选上限、取票方式、预留、风控，合成一个虚拟账户逐日记账。
+代码在 `backtest/tactics/portfolio.py`。每条战法的选股、排序、去连续入选、成交假设、卖点、费率、滑点、T+1、涨跌停顺延都用第一期的引擎，口径不另写。
+这是程序按用户规则算的确定性结果：不经模型；页面要写明每一笔出自哪条战法的哪个版本（字段里都带着），并显示 `statement`。
+
+### 模式 JSON
+
+```json
+{
+  "name": "首板 + 二板",
+  "strategies": [
+    {"id": "t_ab12", "version": 3, "tactic": {"…": "第 2 节的完整 AST"}, "enabled": true,
+     "pick_cap": "auto", "lot": 2, "gate": {"mode": "always", "items": []}, "reserve": 0},
+    {"preset": "second_board", "lot": "equal", "reserve": 2,
+     "gate": {"mode": "all", "items": [{"ind": "zt_count", "op": ">=", "value": 30}]}}
+  ],
+  "tiers": [
+    {"weight": 8, "conditions": [{"ind": "zt_count", "op": ">=", "value": 60}]},
+    {"weight": 3, "conditions": [{"ind": "zt_count", "op": "<", "value": 30}]}
+  ],
+  "default_tier": 6,
+  "max_holdings": 5,
+  "max_per_stock": 2,
+  "max_per_theme": 2,
+  "pick_cap": 6,
+  "take_order": "round_robin",
+  "risk": [
+    {"when": "close", "conditions": [{"ind": "acct_day_pnl_pct", "op": "<=", "value": -3}], "action": "no_new", "value": 2},
+    {"when": "close", "conditions": [{"ind": "acct_drawdown_pct", "op": ">=", "value": 10}], "action": "reduce_to", "value": 3}
+  ]
+}
+```
+
+「成」= 总资产的十分之一，可以带小数。条件 `C` 与第 2 节同一形状。
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `name` | 必填 | 最多 40 字 |
+| `strategies` | 必填 | 1–10 条，至少启用一条。数组顺序就是「按战法顺序取票」的顺序 |
+| `strategies[].tactic` | 与 `preset` 二选一 | 完整的战法 AST（Python 读不到服务端存的战法，**引用要由服务端换成完整 AST 再传**） |
+| `strategies[].preset` | — | 预设战法的 id（`presets.json`），Python 自己取；`normalize` 后 `id` 是 `preset:<id>` |
+| `strategies[].id` / `version` | `null` | 只是标签：原样带进样本、账本、计划的 `strategy_id` / `strategy_version`，名称显示成「战法名（v3）」 |
+| `strategies[].enabled` | `true` | 停用的不参与，也不占预留 |
+| `strategies[].pick_cap` | `"auto"` | 这条战法每天最多出几只候选，1–50；`auto` = 战法自己的「每天取前几只」 |
+| `strategies[].lot` | `"equal"` | 每只几成（0–10]；`equal` = 当天仓位上限 ÷ 最多持有只数 |
+| `strategies[].gate` | `{"mode": "always"}` | 启用条件：`always` 一直启用；`all` / `any` + `items`（大盘层条件，1–10 条）。当天不满足时这条战法当天选出的票不买，也不占预留 |
+| `strategies[].reserve` | `0` | 预留几成（0–10）：这部分额度别的战法不能用。启用的战法预留相加不能超过 10 |
+| `tiers` | `[]` | 仓位档位，最多 6 档：`{weight: 几成(0–10), conditions: [大盘层条件，1–10 条，全部满足]}`。每天收盘后从上往下判，先满足的一档生效 |
+| `default_tier` | `10` | 没有一档满足时用几成（0–10）。0 = 空仓 |
+| `max_holdings` | `5` | 最多同时持有几只，1–50 |
+| `max_per_stock` | `2` | 单票上限，几成（0–10] |
+| `max_per_theme` | `null` | 同题材最多几只（1–50）；`null` = 不限 |
+| `pick_cap` | `10` | 模式每天候选上限，1–100 |
+| `take_order` | `"by_order"` | `by_order` 按战法顺序依次取完 / `round_robin` 各战法轮流各取一只 |
+| `risk` | `[]` | 风控规则，最多 6 条：`{when, conditions, action, value}` |
+
+风控规则：
+
+| 字段 | 说明 |
+|---|---|
+| `when` | 只有 `"close"`：每天收盘后判一次，下一个交易日执行 |
+| `conditions` | 1–10 条，全部满足才触发。可用大盘层和账户层指标；账户层只能取当日（`offset` 0） |
+| `action: "no_new"` | 不开新仓。`value` = 几个交易日（1–20，默认 1） |
+| `action: "clear_all"` | 下一个交易日开盘全部卖出（跌停卖不出按战法的顺延规则），当天不开新仓。不填 `value` |
+| `action: "reduce_to"` | 下一个交易日开盘减仓到 `value` 成以内（0–10），当天仓位上限不超过 `value`。**整只卖**，从浮亏最多的卖起（同值按代码），卖到够为止 |
+
+几条规则同时触发时全部执行。条件缺数据按不满足算（天数记在报告的 `condition_missing_days`）。
+注意规则是照字面执行的：例如「账户自峰值回撤 ≥ 8% → 不开新仓」，空仓之后回撤不会自己变小，这条规则会一直触发、再也不开仓。
+页面最好在用户这样配时提醒一句（Python 不拦）。
+
+`mode_validate` 的返回与 `validate` 同形：`errors[].path` 指到出错位置（如 `strategies[1].tactic.stock.items[0].value`、`risk[0].value`、`tiers[0].conditions`）；
+通过时 `rules` / `rules_text` 是逐行中文（【战法 1】【仓位档位】【名额】【候选】【风控 1】【记账】），`mode` 是补完默认值、预设换成完整 AST 的结果。
+
+### 记账口径（逐日）
+
+T 日 = 任意一个交易日。
+
+1. **T 日收盘后选股**：每条启用的战法照第一期的口径出当天的前 N 只（筛选、缺数据、去掉前一日已入选的、排序）。
+   然后：启用条件不满足的整条去掉（`gate_off`）→ 超过战法 `pick_cap` 的去掉（`strategy_cap`）→ 按 `take_order` 合并 →
+   同一只票被后面的战法再选中、或已经在待买候选里的，判重去掉（`duplicate`，记在先取到它的那条战法名下）→ 超过模式 `pick_cap` 的去掉（`mode_cap`）。
+   剩下的是 T+1 的候选，顺序就是买入时的先后。
+2. **T 日收盘后定 T+1 的仓位上限和风控**：按 T 日的大盘读数判仓位档位；按 T 日收盘后的账户读数判风控。
+3. **T+1 当天的先后**：开盘的卖出（风控卖出、顺延下来的卖单、到期开盘卖）→ 开盘买入（`fill.at = open` 的战法）→ 盘中的止损 / 止盈 →
+   收盘的卖出 → 收盘买入（`fill.at = close` 的战法）。开盘卖出回笼的资金开盘就能用；盘中和收盘卖出的资金只有收盘买入时能用。
+   盘中、收盘才卖掉的持仓，在开盘那一刻仍占着名额。
+4. **一只候选买不买得进**，按这个顺序判，第一条不过就记在那一项：
+   买入日停牌（`halted`）、开盘涨停买不进（`limit_open`）——这两项按战法的 `defer_days` 顺延，用完才记 →
+   仓位上限是 0 或风控禁止开新仓（`no_open`）→ 已经持有这只（`already_held`，不分是哪条战法买的）→
+   这一刻开始时一个空余名额都没有（`slot_full`）→ 这一刻开始时有名额、但被排在前面的候选用完了（`crowded`）→
+   同题材已满（`theme_full`）→ 额度不够买一手（`no_quota`）→ 买入。
+5. **买多少**：金额 = min（这条战法的每只金额，单票上限，仓位上限剩余的额度，现金）。
+   仓位上限剩余的额度 = 仓位上限 − 已占用 − 其他战法还没用完的预留（启用条件当天不满足的战法不占预留）。
+   「总资产」「已占用」都按**前一交易日收盘**的数算（当天新买的按成本算），所以 T 日收盘后就能把 T+1 的额度算出来，
+   次日计划和回测里实际发生的买入是同一套数。
+   按整手：100 股一手，科创板最少 200 股；金额不够一手记 `no_quota`；够一手但不够原定金额的，按够得着的整手买。
+6. **卖出**：每条战法用自己的卖点和默认持有档（`default_hold`），判法与第一期完全相同（第 2、6 节）。
+7. **题材**：一只持仓的题材 = 它入选当天涨停原因里的题材词。只有本机存了那天涨停原因快照、且这只票当天涨停才有；
+   没有题材的候选不受 `max_per_theme` 限制。报告的 `position_impact.theme_note` 写明区间里有几天有快照。
+8. **除权**：持有期跨除权日，市值和卖出金额都按除权因子换回买入时的口径（相当于分红送转全部折进持仓），不单独记现金分红。
+   面板缺口（除权因子未知）当天，持仓按缺口前的收盘市值了结、不计入统计（`ex_right`）。
+9. **费用**：与第一期同一口径——佣金按成交金额单边计、不设 5 元最低；印花税、过户费按成交日查；滑点买入加价、卖出减价。
+10. 区间最后一天还持有的记 `holding`（给浮动盈亏），最后一天选中的记 `no_buy_data`；不看区间之后的数据。
+
+### 请求
+
+```json
+{"action": "mode_run", "mode": {"…": "上面的模式 JSON"}, "range": {"months": 6},
+ "capital": 200000, "commission_bps": 2.5, "slippage_pct": 0.1, "oos_ratio": 0.3}
+```
+
+`range`、`commission_bps`、`slippage_pct`、`oos_ratio` 与第 3 节相同；`capital` 是初始资金（元），默认 200000，范围 1 万到 10 亿。
+除权固定按复权处理（没有 `ex_right` 选项）。拒绝的情形与第 3 节相同，外加模式没通过校验。
+
+### 报告
+
+```json
+{
+  "header": {"…": "与第 3 节相同；costs 里多一个 capital"},
+  "mode": {"…": "补完默认值的模式"},
+  "rules_text": ["【战法 1】首板（v3）：每天最多 5 只候选……", "【仓位档位】……"],
+  "rules": [{"section": "战法 1", "text": "…"}],
+  "stats": {"…": "与第 3 节的 stats 同形", "holding": 5, "holding_float_pnl": 268.26, "holding_float_pct": 0.34},
+  "capital": {
+    "initial": 200000.0, "final": 213400.5, "total_return_pct": 6.7, "pnl": 13400.5,
+    "realized_pnl": 13132.24, "float_pnl": 268.26, "pnl_matches": true,
+    "max_drawdown": {"pct": 12.38, "amount": 27782.22, "peak_date": "2026-06-25", "trough_date": "2026-07-06",
+                     "recovered_date": null, "peak_equity": 224489.92, "trough_equity": 196707.7, "note": "到区间结束还没有回到回撤前的高点"},
+    "flat_days": 12, "flat_days_pct": 9.6, "note": "…"
+  },
+  "position_impact": {"slot_full": 31, "crowded": 83, "no_quota": 131, "no_open": 0, "theme_full": 2, "already_held": 21,
+                      "flat_days_pct": 9.6, "risk_triggered": 4, "theme_limit_days": 8, "theme_note": "…", "note": "…"},
+  "curve": [{"date": "2026-06-03", "equity": 200000.0, "cash": 200000.0, "market_value": 0.0, "position_pct": 0.0,
+             "holdings": 0, "day_pnl": 0.0, "day_return_pct": 0.0, "drawdown_pct": 0.0, "cap": 6.0, "no_new": false,
+             "buys": 0, "sells": 0}],
+  "monthly_equity": [{"month": "2026-06", "end_equity": 223780.0, "pnl": 23780.0, "return_pct": 11.89}],
+  "monthly": [{"month": "2026-06", "n": 41, "avg_return": 0.8, "win_rate": 51.2, "low_sample": false}],
+  "strategies": [{"index": 0, "name": "首板", "label": "首板（v3）", "id": "t_ab12", "version": 3,
+                  "n": 251, "win_rate": 44.62, "profit_loss_ratio": 0.94, "avg_return": -0.63, "stats": {"…": "…"},
+                  "selected": 7246, "top_ranked": 625, "bought": 254, "holding": 3, "duplicates_removed": 0, "pnl": -35929.4,
+                  "timing_blocked_days": 0, "rejected_conditions": []}],
+  "distribution": [{"lo": null, "hi": -10.0, "label": "低于 -10%", "count": 3}],
+  "split": {"ratio": 0.3, "split_date": "2026-10-14",
+            "in_sample": {"start": "…", "end": "…", "trading_days": 87, "stats": {"…": "…"}, "equity_return_pct": -4.1},
+            "out_of_sample": {"start": "…", "end": "…", "trading_days": 38, "stats": {"…": "…"}, "equity_return_pct": 2.3},
+            "note": "…"},
+  "funnel": {"selected": 8290, "items": [{"id": "missing", "label": "条件缺数据，无法判定", "count": 0}],
+             "sum": 8290, "sum_matches": true, "passed_before_rank": 8290, "note": "…"},
+  "samples": [{
+    "event_date": "2026-06-03", "code": "600000", "name": "…", "strategy": 1, "strategy_name": "二板确认",
+    "strategy_id": "preset:second_board", "strategy_version": null, "status": "counted", "status_label": "计入统计",
+    "rank_in_strategy": 1, "rank_value": 63.3327, "themes": null,
+    "buy_date": "2026-06-04", "buy_price": 93.093, "shares": 400, "amount": 37246.88, "position_pct": 18.62,
+    "sell_date": "2026-06-05", "sell_price": 95.904, "exit_reason": "断板卖出", "return_pct": 2.91, "excess_pct": 3.13,
+    "pnl": 1085.56, "holding": false, "hold_days": 1
+  }],
+  "risk_log": [{"date": "2026-07-03", "rule": 0, "action": "no_new", "sell": []}],
+  "event_days": 125,
+  "condition_missing_days": {"tier": 0, "gate": 0, "risk": 0, "note": "…"},
+  "statement": "历史统计不代表未来收益，不构成投资建议",
+  "disclosures": ["历史统计不代表未来收益，不构成投资建议。", "…"]
+}
+```
+
+上面的数字只是为了说明形状。要点：
+
+- **统计 `stats`**：已了结的每一笔的净收益率（%），形状和口径同第 3 节（含 `profit_loss_ratio_reason`、样本少于 20 笔不出均值）；
+  多三项：`holding` 持有中笔数、`holding_float_pnl` 浮动盈亏（元）、`holding_float_pct`（相对这些持仓的成本）。
+  `covered_days` 是有了结样本的事件日数。
+- **`capital`**：`total_return_pct` 是复利总收益 = 区间最后一天总资产 ÷ 初始资金 − 1。总资产 = 现金 + 持仓按当日收盘价的市值（停牌按最近收盘价）。
+  `max_drawdown`：`peak_date` 回撤前的高点日、`trough_date` 最低点日、`recovered_date` 回到高点的那天（`null` = 到区间结束没回去，或没有回撤过，看 `note`）。
+  `flat_days_pct` 无持仓日占比（收盘时一只都没有的交易日 ÷ 区间交易日）。`pnl_matches` 是自检：总盈亏 = 已了结盈亏 + 浮动盈亏。
+- **`position_impact`**：`slot_full` 因名额已满没买的信号数、`crowded` 同刻被挤掉的笔数，其余是别的没买原因的笔数；`risk_triggered` 风控触发次数。
+- **`curve`**：区间内每个交易日一条。`position_pct` 仓位 %；`cap` 当天生效的仓位上限（成）；`no_new` 当天是否禁止开新仓。
+  第一天只选股不买入，总资产等于初始资金。
+- **`monthly_equity`**：按月的资金收益（月末总资产 ÷ 上月末总资产 − 1，第一个月对初始资金）。`monthly` 是按事件日所在月份的单笔统计，同第 3 节。
+- **`strategies`**：各战法拆分。`selected` 该战法选中的股票·日；`top_ranked` 进了该战法每天前 N 的；`bought` 买进的；
+  `duplicates_removed` 被判重去掉的；`pnl` 这条战法的盈亏（元，含持有中的浮动）；`stats` 是它自己的整套统计；
+  `rejected_conditions` 同第 3 节（它用到的指标本机哪些日子没有）。
+- **`split`**：单笔统计按事件日归段；`equity_return_pct` 是切分日前后两段的资金收益，是同一个账户接着记的（样本外开始时可能带着样本内买的持仓）。
+- **样本去向 `funnel`**：`selected` = 各战法「条件满足 + 因缺数据无法判定」的股票·日逐条相加（同一只票被两条战法选中算两次，其中一次在 `duplicate`）。
+  `items` 依次是（`id`）：`missing` 条件缺数据、`consecutive` 连续入选只算首次、`rank_cut` 排序后不在该战法每天前几只里、
+  `gate_off` 启用条件不满足、`strategy_cap` 超出该战法每天候选上限、`duplicate` 被判重去掉、`mode_cap` 超出模式每天候选上限、
+  `no_buy_data` 买入日还没有行情、`halted` 买入日停牌、`limit_open` 开盘涨停买不进、`no_open` 空仓未买（档位为 0 或风控禁开）、
+  `already_held` 已持有、`slot_full` 名额已满未买、`crowded` 同刻被挤掉、`theme_full` 同题材已满未买、`no_quota` 额度不足未买、
+  `ex_right` 面板缺口了结不计入、`holding` 还在持有、`counted` 计入统计。各项相加等于 `selected`，`sum_matches` 是自检。
+- **样本明细 `samples`**：进了各战法每天前 N 的每一只（`missing` / `consecutive` / `rank_cut` 只有计数）。`status` 是上面 `gate_off` 起的那些 id。
+  `strategy` 是模式里第几条战法（从 0 数），`strategy_name` 带版本；`shares` 买入股数、`amount` 买入金额（含费用）、`position_pct` 买入时占总资产 %；
+  `pnl` 这一笔的盈亏（元）；持有中的另有 `float_pnl`、`float_return_pct`、`float_as_of`。没买进的这些字段是 `null`。
+- **`statement`、`disclosures`** 必须随报告显示。
+
+## 8. 模拟账本与次日计划
+
+`mode_book`：给定模式、开始记账日和截至日，输出截至日（T 日）收盘后的账本和下一个交易日（T+1）的计划。
+和模式回测是同一个模拟器、同一套口径；只用到日期 ≤ T 的面板。这是虚拟账户，不是真实成交，和用户真实的成交、持仓分开，服务端要分开存。
+
+### 请求
+
+```json
+{"action": "mode_book", "mode": {"…": "模式 JSON"}, "start": "2026-11-02", "as_of": "2026-12-03",
+ "capital": 200000, "commission_bps": 2.5, "slippage_pct": 0.1, "state": null, "include_state": true}
+```
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `start` | 必填 | 开始记账日。那天收盘后第一次选股，下一个交易日第一次买入。早于本机能用的行情起点时从起点记起，`sim.notes` 里说明 |
+| `as_of` | 面板最后一天 | 截至日 T。不是交易日或面板还没到，就落到它之前最近的一个交易日并说明 |
+| `capital` / `commission_bps` / `slippage_pct` | 同 `mode_run` | |
+| `state` | `null` | 上一次返回的 `state`，原样传回来就从它记到的那天接着算；不给就从 `start` 从头算。两种算法结果相同（有测试守着） |
+| `include_state` | `true` | `false` 时返回里 `state` 是 `null` |
+
+`state` 是不透明的 JSON 对象（账户、持仓、待买候选、资金曲线、样本记录；几百 KB 以内，不含行情），服务端只管存和传回，不要读里面的字段。
+它带着模式、资金、费率、开始记账日的指纹：这几样任一变了，带旧 `state` 会被拒绝（「账本状态和现在的模式或设置对不上」），应当不带 `state` 重算。
+续算时引擎用面板重放之前 70 个交易日来预热，所以面板里要有 `state` 记到的那一天。
+**回补了更早的历史之后**（面板起点前移会改变起点附近的连板数和除权因子），旧 `state` 仍能接着用，但它之前那些天是按旧面板算的；
+要完全一致就不带 `state` 重算一遍。
+
+拒绝的情形：模式没过校验、日期格式不对或在未来、开始记账日之后还没有算好的行情、`state` 对不上、面板空或正在重算（同第 3 节）。
+
+### 返回
+
+```json
+{
+  "statement": "历史统计不代表未来收益，不构成投资建议",
+  "state": {"…": "不透明，下次原样传回"},
+  "sim": {
+    "statement": "历史统计不代表未来收益，不构成投资建议",
+    "as_of": "2026-12-03", "start": "2026-11-02", "requested_start": "2026-11-02", "days": 24,
+    "computed_at": "2026-12-03T21:30:00+08:00",
+    "initial_capital": 200000.0, "equity": 204310.2, "cash": 124310.2, "market_value": 80000.0, "position_pct": 39.16,
+    "day_pnl": 1210.0, "day_pnl_pct": 0.596, "total_pnl": 4310.2, "total_pnl_pct": 2.16,
+    "peak_equity": 206000.0, "drawdown_pct": 0.82,
+    "account": {"acct_holdings": 2.0, "acct_position_pct": 39.156, "acct_day_pnl_pct": 0.596, "acct_drawdown_pct": 0.82},
+    "holdings": [{
+      "code": "600000", "name": "…", "strategy": 0, "strategy_name": "首板（v3）", "strategy_id": "t_ab12", "strategy_version": 3,
+      "event_date": "2026-12-01", "buy_date": "2026-12-02", "buy_price": 11.0, "shares": 3600, "cost": 39610.0,
+      "last_price": 11.6, "last_price_date": "2026-12-03", "market_value": 41760.0, "float_pnl": 2150.0,
+      "hold_float_pct": 5.43, "hold_days": 1, "weight_pct": 20.44, "themes": ["机器人"]
+    }],
+    "buys_today": [{"code": "…", "name": "…", "strategy": 0, "strategy_name": "首板（v3）", "event_date": "2026-12-02",
+                    "price": 11.0, "shares": 3600, "amount": 39610.0, "position_pct": 19.5, "at": "开盘"}],
+    "sells_today": [{"code": "…", "name": "…", "strategy": 0, "strategy_name": "首板（v3）", "buy_date": "2026-11-28",
+                     "price": 9.4, "shares": 4000, "amount": 37580.0, "reason": "止损", "return_pct": -7.1, "pnl": -2870.0,
+                     "at": "盘中或收盘"}],
+    "skipped_today": [{"code": "…", "name": "…", "strategy": 1, "strategy_name": "二板确认", "event_date": "2026-12-02",
+                       "status": "slot_full", "reason": "名额已满未买"}],
+    "plan": {
+      "for": "下一个交易日", "based_on": "2026-12-03",
+      "open": true, "open_reason": "仓位上限 6 成（默认档）",
+      "cap_tenths": 6.0, "cap_amount": 122586.12, "tier": null, "position_tenths_now": 3.92,
+      "free_slots": 3, "slots_freed_if_planned_sells_fill": 0, "max_holdings": 5,
+      "risk_triggered": [],
+      "candidates": [{
+        "order": 1, "code": "688000", "name": "…", "strategy": 0, "strategy_name": "首板（v3）", "strategy_id": "t_ab12",
+        "strategy_version": 3, "event_date": "2026-12-03", "rank_in_strategy": 1, "rank_by": "amount", "rank_by_label": "成交额",
+        "rank_dir": "desc", "rank_value": 63.3327, "rank_text": "按「成交额」从大到小排在该战法当天第 1 名",
+        "buy_at": "开盘", "planned_amount": 40862.04, "themes": ["芯片"], "deferred": false, "note": null
+      }],
+      "holdings": [{
+        "code": "600000", "name": "…", "strategy": 0, "strategy_name": "首板（v3）", "strategy_id": "t_ab12", "strategy_version": 3,
+        "buy_date": "2026-12-02", "hold_days": 1, "max_hold_days": 5, "days_left": 4,
+        "latest_sell_date": "2026-12-09", "latest_sell_date_estimated": true,
+        "latest_sell_text": "最晚再持有 4 个交易日，到期按收盘价卖出（约 2026-12-09，按工作日推算，遇节假日顺延）",
+        "sell_conditions": [
+          {"type": "stop_loss", "price": 10.23, "text": "止损：最低价跌到 10.23 元（买入价下方 7%）"},
+          {"type": "board_break", "price": null, "text": "断板卖出：收盘没涨停，当天收盘卖"}
+        ],
+        "note": "任一条件触发即卖；跌停卖不出、停牌的日子顺延"
+      }],
+      "note": "候选按这个顺序在下一个交易日尝试买入；能不能买进、买多少，要到那天……逐只判。金额按今天收盘的总资产算。"
+    },
+    "rules_text": ["【战法 1】……"],
+    "notes": [], "panel": {"first": "…", "last": "…", "days": 406, "pending": null, "updating": null},
+    "costs": {"commission_bps": 2.5, "slippage_pct": 0.1, "ex_right": "adjust", "capital": 200000.0, "note": "…"},
+    "note": "这是程序按模式里的规则逐日记的虚拟账户，不是真实成交，也和真实持仓分开。"
+  }
+}
+```
+
+全部模拟结果都在 `sim` 对象下（没有再逐个加 `sim_` 前缀）；固定的声明文字在顶层 `statement` 和 `sim.statement`，页面必须显示。
+
+**账本（T 日收盘后）**
+
+- `start` 实际开始记账日；`days` 已记了几个交易日；`computed_at` 算这一次的时刻（本机时区）。
+- `equity` 总资产、`cash` 现金、`market_value` 持仓市值、`position_pct` 总仓位 %；`day_pnl` / `day_pnl_pct` 当日盈亏；
+  `total_pnl` / `total_pnl_pct` 累计盈亏（相对初始资金）；`drawdown_pct` 自峰值回撤。`account` 是四个账户层指标当天的值。
+- `holdings` 持仓表：`hold_float_pct`、`hold_days` 就是两个持仓层指标；`last_price` 是当日收盘价（停牌时是最近一个收盘，日期在 `last_price_date`）；
+  `cost` 含买入费用。
+- `buys_today` / `sells_today`：T 日当天的买入、卖出（卖出带 `reason`，与回测的 `exit_reason` 同一套文字；风控卖出是「风控清仓」「风控减仓」）。
+  `skipped_today`：T 日当天没买成的候选和原因（`status` 是第 7 节样本去向的 id）。
+
+**次日计划（T+1）**
+
+- `open` 明日是否开仓，`open_reason` 是原因（仓位档位为 0、风控触发了哪一条、或正常的仓位上限说明）。
+- `cap_tenths` / `cap_amount` 仓位上限（成 / 元，按 T 日收盘总资产）；`tier` 生效的是第几档（从 0 数，`null` = 默认档）；
+  `position_tenths_now` 现在占了几成；`free_slots` 空余名额；`slots_freed_if_planned_sells_fill` 计划在明天开盘卖出的持仓只数（卖成了会多出这么多名额）。
+- `risk_triggered`：T 日收盘触发的风控，`{rule(第几条), action, value, text, sell[要卖的代码]}`。
+- `candidates` 候选票，`order` 是尝试买入的顺序。`rank_by*` / `rank_value` / `rank_text` 是排序依据；`planned_amount` 是按规则每只打算用的金额
+  （不开仓时是 0；实际还受名额、同题材、剩余额度、现金、整手约束）；`deferred: true` 是更早选中、因停牌或涨停没买进、按战法的顺延规则再试的。
+- `holdings` 每只持仓的处理：`sell_conditions` 是这只票所属战法的卖出条件，带价位的给了具体价格（止损价、止盈价、按到 T 日为止最高价算的移动止损价，
+  跨除权已换算成当前价格口径）；`type: "pending"` 表示已经定了明天开盘卖（风控、断板观察、跌停顺延下来的）。
+  `days_left` 还能持有几个交易日，`latest_sell_date` 最晚卖出日——未来的交易日历面板里没有，是**按工作日推算**的（`latest_sell_date_estimated` 恒为 `true`），
+  遇节假日会往后顺延，页面要带上「约」。这些价位是用户自己规则里的卖出条件，不是目标价。
+
+Python 侧的纯函数（服务端也可以直接看这两个的签名）：`portfolio.book_days(mode, days, start, config=, starts=, capital=, state=)`
+→ `{"sim", "state"}`（`days` 是截至 T 日的面板日列表）；`portfolio.run_mode_days(mode, days, start, end, …)` → 报告正文。

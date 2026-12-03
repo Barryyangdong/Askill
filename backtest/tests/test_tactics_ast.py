@@ -134,8 +134,10 @@ def test_catalog_shape_and_required_indicators():
     for spec in cat.values():
         assert set(spec) >= {"id", "label", "layer", "type", "unit", "ops", "offsets", "param", "data_start", "approx",
                              "source", "note", "group"}
-        assert spec["layer"] in ("market", "theme", "stock") and spec["type"] in ("number", "bool", "enum", "text")
-        assert spec["group"] in ("daily", "prev", "lb", "pool") and spec["label"] and spec["note"]
+        assert spec["layer"] in ("market", "theme", "stock", "account", "holding")
+        assert spec["type"] in ("number", "bool", "enum", "text")
+        assert spec["group"] in ("daily", "prev", "lb", "pool", "sim") and spec["label"] and spec["note"]
+        assert (spec["group"] == "sim") == (spec["layer"] in ("account", "holding"))
     assert cat["list_days"]["approx"] and cat["st"]["approx"] and cat["first_seal"]["group"] == "pool"
 
 
@@ -165,8 +167,12 @@ def test_cli_handle_contract(tmp_path, monkeypatch):
     status = cli.handle({"action": "panel_status"})
     assert status["ok"] and status["result"]["empty"]
     refused = cli.handle({"action": "run", "tactic": tactic(), "range": {"months": 3}})
-    assert refused == {"ok": False, "refused": {"reason": "本机还没有战法面板数据",
-                                                "remedy": "先回补面板：python -m backtest.tactics.panel build --start <起> --end <止>"}}
+    assert refused["ok"] is False and refused["refused"]["reason"] == "本机还没有战法面板数据"
+    assert "python" not in refused["refused"]["remedy"] and "回补" in refused["refused"]["remedy"]     # 给人看的话，不是命令行
+    # 账户层 / 持仓层指标不能写进战法
+    wrong = cli.handle({"action": "validate", "tactic": tactic(timing={"mode": "all", "items": [
+        {"ind": "acct_drawdown_pct", "op": ">=", "value": 5}]})})["result"]
+    assert not wrong["valid"] and "账户层" in wrong["errors"][0]["message"]
     assert "空的" in cli.handle({"action": "panel_update"})["refused"]["reason"]
     assert "未来日期" in cli.handle({"action": "panel_build", "start": "2099-01-01", "end": "2099-01-02"})["refused"]["reason"]
 

@@ -8,6 +8,8 @@
 - 首封时间、封单、开板次数、换手、流通市值、涨停原因只在本机有 `cn_shortline_board_ladder` 定稿快照的日子合并，
   其余日子为 null，原因写在当日文件的 `pool.reason` 与 meta。
 - 面板是一条不断的链：只能从已有范围向两头接着补，中间下载失败就停，不留洞。
+- 写面板（build / update / rederive）要先拿到 `<面板目录>/.writer.lock` 这把跨进程文件锁；拿着锁的进程把进度写在
+  `updating.json`。读的一方（回测）不拿锁，只读「已算好派生列的连续日期段」（ready_days）。
 
     python -m backtest.tactics.panel build --start 2026-09-01 --end 2026-12-02
     python -m backtest.tactics.panel update
@@ -19,12 +21,14 @@ import argparse
 import gzip
 import json
 import os
+import shutil
 import statistics
 import sys
 import time
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Iterator, Optional
+from typing import IO, Any, Callable, Iterator, Optional
 
 from backtest.tactics.limits import (EPS, NameHistory, board_of, day_flags, is_stock, limit_band, limit_prices,
                                      name_is_st)
@@ -53,6 +57,17 @@ class PanelError(ValueError):
     """面板请求不成立（未来日期、非交易日、区间不对）。"""
 
 
+class PanelBusy(PanelError):
+    """另一个进程正在写面板。"""
+
+
+LOCK_NAME = ".writer.lock"
+PROGRESS_NAME = "updating.json"
+DERIVE_TMP = ".derive"
+INFER_SECONDS = 180                   # 没有锁的旧版进程：有未派生的日子且这么多秒内有新文件，推断它还在写
+ACTION_TEXT = {"build": "回补历史", "update": "补到最近交易日", "rederive": "重算派生数据"}
+
+
 def local_root() -> Path:
     env = os.environ.get("VRA_DATA_ROOT")
     return Path(env).resolve() if env else REPO_ROOT / ".local"
@@ -78,8 +93,9 @@ def read_day(day: str, root: Optional[Path] = None) -> dict:
         return json.load(fh)
 
 
-def write_day(data: dict, root: Optional[Path] = None) -> None:
-    path = day_path(data["date"], root)
+def write_day(data: dict, root: Optional[Path] = None, *, base: Optional[Path] = None) -> None:
+    """base 给了就写到 base/<年>/<日期>.json.gz（重算派生列时先写到临时目录）。"""
+    path = day_path(data["date"], root) if base is None else base / data["date"][:4] / f"{data['date']}.json.gz"
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     with gzip.open(tmp, "wt", encoding="utf-8") as fh:
@@ -105,6 +121,173 @@ def write_meta(meta: dict, root: Optional[Path] = None) -> None:
     tmp = base / "meta.json.tmp"
     tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     tmp.replace(base / "meta.json")
+
+
+# ── 写入锁与进度 ──
+
+def _try_lock(fh: IO[str]) -> bool:
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+def _unlock(fh: IO[str]) -> None:
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+def _read_progress(root: Optional[Path]) -> Optional[dict]:
+    try:
+        data = json.loads((panel_dir(root) / PROGRESS_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _updating_text(info: dict) -> str:
+    what = ACTION_TEXT.get(str(info.get("action")), "更新面板")
+    rng = info.get("range") or {}
+    span = f" {rng['start']} 至 {rng['end']}" if rng.get("start") and rng.get("end") else ""
+    since = str(info.get("since") or "")
+    at = f"（{since[:16].replace('T', ' ')} 开始" if since else "（"
+    phase = "正在重算派生数据" if info.get("phase") == "derive" else "正在下载行情"
+    current = f"，到 {info['current']}" if info.get("current") else ""
+    return f"另一个任务正在{what}{span}{at}{'，' if since else ''}{phase}{current}）"
+
+
+class _Progress:
+    def __init__(self, root: Optional[Path], info: dict):
+        self.root, self.info = root, info
+        self.flush()
+
+    def set(self, **changes: Any) -> None:
+        self.info.update(changes)
+        self.flush()
+
+    def flush(self) -> None:
+        base = panel_dir(self.root)
+        tmp = base / (PROGRESS_NAME + ".tmp")
+        try:
+            tmp.write_text(json.dumps(self.info, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(base / PROGRESS_NAME)
+        except OSError:
+            pass
+
+
+@contextmanager
+def writing(root: Optional[Path], action: str, start: Optional[str] = None, end: Optional[str] = None) -> Iterator[_Progress]:
+    """拿面板的写入锁（跨进程、非阻塞）。拿不到就抛 PanelBusy，原因是给人看的话。"""
+    base = panel_dir(root)
+    base.mkdir(parents=True, exist_ok=True)
+    fh = open(base / LOCK_NAME, "a+", encoding="utf-8")
+    got = False
+    for _attempt in range(5):                # status 探测时会短暂占一下锁，稍等再试
+        got = _try_lock(fh)
+        if got:
+            break
+        time.sleep(0.1)
+    if not got:
+        fh.close()
+        raise PanelBusy(_updating_text(_read_progress(root) or {}) + "，等它结束再更新")
+    try:
+        yield _Progress(root, {"pid": os.getpid(), "since": datetime.now().astimezone().isoformat(timespec="seconds"),
+                               "action": action, "range": {"start": start, "end": end} if start and end else None,
+                               "phase": "fetch" if action != "rederive" else "derive", "current": None})
+    finally:
+        try:
+            (base / PROGRESS_NAME).unlink()
+        except OSError:
+            pass
+        _unlock(fh)
+        fh.close()
+
+
+def updating(root: Optional[Path] = None, pending: Optional[dict] = None) -> Optional[dict]:
+    """有没有进程正在写面板。None = 没有。
+
+    拿着写入锁的进程：按它写的进度回答。没拿锁的旧版进程（升级前起的回补）看不到锁，只能推断：
+    有还没算派生列的日子，且最近 INFER_SECONDS 秒内有新的面板文件写入。
+    """
+    base = panel_dir(root)
+    lock = base / LOCK_NAME
+    if lock.exists():
+        try:
+            fh = open(lock, "a+", encoding="utf-8")
+        except OSError:
+            fh = None
+        if fh is not None:
+            try:
+                held = not _try_lock(fh)
+                if not held:
+                    _unlock(fh)
+            finally:
+                fh.close()
+            if held:
+                info = _read_progress(root) or {}
+                return {"active": True, "inferred": False, "pid": info.get("pid"), "since": info.get("since"),
+                        "action": info.get("action"), "range": info.get("range"), "phase": info.get("phase"),
+                        "current": info.get("current"), "text": _updating_text(info)}
+    if pending:
+        newest = 0.0
+        for year in base.glob("[0-9][0-9][0-9][0-9]"):
+            try:
+                newest = max(newest, year.stat().st_mtime)
+            except OSError:
+                continue
+        if newest and time.time() - newest < INFER_SECONDS:
+            return {"active": True, "inferred": True, "pid": None, "since": None, "action": "build",
+                    "range": {"start": pending["first"], "end": pending["last"]}, "phase": "fetch", "current": None,
+                    "text": f"有进程正在回补行情（{pending['first']} 至 {pending['last']} 已下载、还没算好；"
+                            "这个进程没有登记进度，是按最近几分钟有新文件写入推断的）"}
+    return None
+
+
+def ready_days(root: Optional[Path] = None, meta: Optional[dict] = None) -> list[str]:
+    """已算好派生列的最长连续日期段（等长取靠后的一段）。回测只读这一段。
+
+    算好 = 上一次完整重算时记进 meta.day_info 的日子；重算被打断时，打断点之后的日子不算。
+    """
+    meta = meta if meta is not None else read_meta(root)
+    info = meta.get("day_info") or {}
+    broken = str((meta.get("deriving") or {}).get("since") or NEVER_DAY)
+    best: list[str] = []
+    run: list[str] = []
+    for day in list_days(root):
+        if day in info and day < broken:
+            run.append(day)
+            continue
+        if len(run) >= len(best):
+            best = run
+        run = []
+    return run if len(run) >= len(best) else best
+
+
+NEVER_DAY = "9999-12-31"
+
+
+def chain_broken(prev: Optional[dict], day: dict) -> bool:
+    """读面板时的自检：这一天是不是接在前一天后面算出来的。正在重算时可能读到新旧混在一起的文件。"""
+    if not day.get("derived"):
+        return True
+    if prev is None or day.get("gap_before"):
+        return False
+    return day.get("prev_date") != prev["date"] or day.get("chain_index") != int(prev.get("chain_index", -2)) + 1
 
 
 def iter_days(start: str, end: str, root: Optional[Path] = None) -> Iterator[dict]:
@@ -381,10 +564,13 @@ def _parse(value: str, what: str) -> date:
 
 def build(start: str, end: str, *, root: Optional[Path] = None, pause: float = 1.5, retries: int = 3,
           fetcher: Callable[[str], list[dict]] = fetch_package, today: Optional[date] = None,
-          log: Callable[[str], None] = lambda _msg: None, sleep: Callable[[float], None] = time.sleep) -> dict:
+          log: Callable[[str], None] = lambda _msg: None, sleep: Callable[[float], None] = time.sleep,
+          action: str = "build") -> dict:
     """回补 [start, end]。已有的日子不重下；失败的日子下次再跑会重试（断点续传）。
 
     面板必须是一条不断的链：请求的区间会自动接到已有范围上；任何一天下载失败就停在那一天，不跳过。
+    全程拿着写入锁；别的进程正在写时抛 PanelBusy。返回里的 stopped：None = 没有中途停下；
+    {"date", "reason"} = 这一天重试后仍下载失败，停在这里（它之前的已经存好）。
     """
     today = today or datetime.now().date()
     first, last = _parse(start, "起始日"), _parse(end, "结束日")
@@ -396,6 +582,14 @@ def build(start: str, end: str, *, root: Optional[Path] = None, pause: float = 1
         raise PanelError(f"盘后包最早只到 {SOURCE_FIRST_DAY}")
     if first.isoformat() < SOURCE_FIRST_DAY:
         first = date.fromisoformat(SOURCE_FIRST_DAY)
+    with writing(root, action, first.isoformat(), last.isoformat()) as progress:
+        return _build(first, last, root=root, pause=pause, retries=retries, fetcher=fetcher, today=today, log=log,
+                      sleep=sleep, progress=progress)
+
+
+def _build(first: date, last: date, *, root: Optional[Path], pause: float, retries: int,
+           fetcher: Callable[[str], list[dict]], today: date, log: Callable[[str], None],
+           sleep: Callable[[float], None], progress: _Progress) -> dict:
     have = list_days(root)
     if have:
         have_first, have_last = date.fromisoformat(have[0]), date.fromisoformat(have[-1])
@@ -414,6 +608,7 @@ def build(start: str, end: str, *, root: Optional[Path] = None, pause: float = 1
     for order in (forward, backward):
         for day in order:
             error: Optional[str] = None
+            progress.set(current=day)
             for attempt in range(retries):
                 try:
                     write_day(raw_day(day, fetcher(day)), root)
@@ -440,16 +635,29 @@ def build(start: str, end: str, *, root: Optional[Path] = None, pause: float = 1
             sleep(pause)
         if stopped is not None:
             break
-    rederive(root=root, meta=meta, since=min(fetched) if fetched else None)
-    return {"fetched": fetched, "stopped": stopped, "status": status(root)}
+    progress.set(phase="derive", current=None)
+    _rederive(root=root, meta=meta, since=min(fetched) if fetched else None, progress=progress)
+    return {"fetched": fetched, "stopped": stopped, "status": status(root, _self_writing=True)}
 
 
 def rederive(*, root: Optional[Path] = None, meta: Optional[dict] = None, since: Optional[str] = None) -> None:
-    """从第一个需要重算的日子起按日期顺序重算派生列，并刷新 meta。
+    """从第一个需要重算的日子起按日期顺序重算派生列，并刷新 meta（拿写入锁）。
 
     需要重算：还没派生过、日期不早于 since、或这一天的涨停池快照从无到有（或反过来）。它之后的日子全部跟着重算。
     """
+    with writing(root, "rederive") as progress:
+        _rederive(root=root, meta=meta, since=since, progress=progress)
+
+
+def _rederive(*, root: Optional[Path], meta: Optional[dict], since: Optional[str], progress: _Progress) -> None:
+    """重算结果先写到临时目录，全部算完再一起换上去：换之前别的进程读到的仍是上一版完整的派生数据。
+
+    换的那一小会儿（逐个文件改名）在 meta 里留 `deriving` 标记；进程在这中间死掉，下次重算从标记的日子起重来。
+    """
     meta = meta if meta is not None else read_meta(root)
+    interrupted = (meta.get("deriving") or {}).get("since")
+    if interrupted:
+        since = min(since, str(interrupted)) if since else str(interrupted)
     days = list_days(root)
     info: dict[str, dict] = meta.setdefault("day_info", {})
     for gone in [d for d in info if d not in set(days)]:
@@ -463,13 +671,26 @@ def rederive(*, root: Optional[Path] = None, meta: Optional[dict] = None, since:
             break
     if start is not None:
         names = NameHistory.load()
+        tmp = panel_dir(root) / DERIVE_TMP
+        shutil.rmtree(tmp, ignore_errors=True)
         prev: Optional[dict] = read_day(days[start - 1], root) if start > 0 else None
+        fresh: dict[str, dict] = {}
         for day in days[start:]:
             data = derive_day(read_day(day, root), prev, names, pools.get(day))
-            write_day(data, root)
-            info[day] = {"gap": bool(data["gap_before"]), "pool": bool(data["pool"]["available"]),
-                         "lb_null": data["market"].get("max_lb") is None, "prev": data["prev_date"] is not None}
+            write_day(data, root, base=tmp)
+            fresh[day] = {"gap": bool(data["gap_before"]), "pool": bool(data["pool"]["available"]),
+                          "lb_null": data["market"].get("max_lb") is None, "prev": data["prev_date"] is not None}
             prev = data
+            progress.info["current"] = day
+            if len(fresh) % 20 == 0:
+                progress.flush()
+        meta["deriving"] = {"since": days[start]}
+        write_meta(meta, root)
+        for day in days[start:]:
+            (tmp / day[:4] / f"{day}.json.gz").replace(day_path(day, root))
+        info.update(fresh)
+        meta.pop("deriving", None)
+        shutil.rmtree(tmp, ignore_errors=True)
     refresh_meta(meta, root)
 
 
@@ -505,24 +726,37 @@ def update(*, root: Optional[Path] = None, today: Optional[date] = None, **kwarg
     """补到最近交易日。面板还是空的时不知道从哪天起，拒绝并提示先 build。"""
     have = list_days(root)
     if not have:
-        raise PanelError("面板还是空的，先用 build --start --end 回补一段历史")
+        raise PanelError("面板还是空的，不知道从哪天补起；先回补一段历史行情（要给起止日期）")
     today = today or datetime.now().date()
     start = date.fromisoformat(have[-1]) + timedelta(days=1)
     if start > today:
         rederive(root=root)
         return {"fetched": [], "stopped": None, "status": status(root)}
-    return build(start.isoformat(), today.isoformat(), root=root, today=today, **kwargs)
+    return build(start.isoformat(), today.isoformat(), root=root, today=today, action="update", **kwargs)
 
 
-def status(root: Optional[Path] = None) -> dict:
+def status(root: Optional[Path] = None, *, _self_writing: bool = False) -> dict:
+    """first / last / days 说的是「已算好、回测能用」的那一段（与 columns 同一口径）；磁盘上有哪些文件看 files。"""
     meta = read_meta(root)
-    days = list_days(root)
+    files = list_days(root)
+    ready = ready_days(root, meta)
+    ready_set = set(ready)
+    waiting = [d for d in files if d not in ready_set]
+    pending: Optional[dict] = None
+    if waiting:
+        pending = {"count": len(waiting), "first": waiting[0], "last": waiting[-1],
+                   "reason": "这些日子的行情已经下载，派生数据（涨跌停、连板、除权因子等）要等这一轮回补结束后一起算，算好之前回测不用它们"}
     return {
-        "empty": not days, "first": days[0] if days else None, "last": days[-1] if days else None,
-        "days": len(days), "no_package": meta.get("no_package", []), "failed": meta.get("failed", {}),
-        "gaps": meta.get("gaps", []), "pool_days": meta.get("pool_days", []), "columns": meta.get("columns", {}),
+        "empty": not files, "first": ready[0] if ready else None, "last": ready[-1] if ready else None,
+        "days": len(ready), "ready": bool(ready),
+        "files": {"first": files[0] if files else None, "last": files[-1] if files else None, "days": len(files)},
+        "pending": pending, "updating": None if _self_writing else updating(root, pending),
+        "no_package": meta.get("no_package", []), "failed": meta.get("failed", {}),
+        "gaps": [d for d in meta.get("gaps", []) if d in ready_set],
+        "pool_days": [d for d in meta.get("pool_days", []) if d in ready_set], "columns": meta.get("columns", {}),
         "built_at": meta.get("built_at"), "source_first_day": SOURCE_FIRST_DAY,
-        "note": "no_package 是源站返回 404 的工作日（节假日，或源站缺包）；gaps 是前收对不上昨收、判为中间缺了交易日的日子",
+        "note": "first / last / days 是已算好、回测能用的连续日期段；files 是磁盘上已下载的范围；pending 是已下载还没算好的日子；"
+                "no_package 是源站返回 404 的工作日（节假日，或源站缺包）；gaps 是前收对不上昨收、判为中间缺了交易日的日子",
     }
 
 
@@ -549,7 +783,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         else:
             out = status()
     except PanelError as exc:
-        print(json.dumps({"ok": False, "refused": {"reason": str(exc)}}, ensure_ascii=False))
+        print(json.dumps({"ok": False, "refused": {"reason": str(exc), "remedy": ""}}, ensure_ascii=False))
         return 2
     print(json.dumps({"ok": True, "result": out}, ensure_ascii=False))
     return 0
