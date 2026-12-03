@@ -121,7 +121,9 @@ export function StockPage({ route }: { route: StockRoute }) {
     return next;
   }, { replace }), [setParams]);
   // 没带代码进来、落到了上次看的那只：把它写进地址，刷新、分享、后退都还是这只
-  useEffect(() => { if (!requested && symbol) setQuery({ symbol }); }, [requested, symbol, setQuery]);
+  //（带着研究运行编号进来时不写：研究栏目会按那次运行把股票切过去）
+  const runLink = params.has("run");
+  useEffect(() => { if (!requested && symbol && !runLink) setQuery({ symbol }); }, [requested, symbol, runLink, setQuery]);
   useEffect(() => { if (symbol) storageSet(LAST_KEY, JSON.stringify({ symbol, tab })); }, [symbol, tab]);
   const select = (raw: string, fromList = false) => {
     const code = normalizeMarketSymbol(raw);
@@ -318,7 +320,7 @@ export function StockPage({ route }: { route: StockRoute }) {
 
         <div hidden={tab !== "research"}>
           {mounted.has("research") && <StockResearch symbol={symbol} name={stockName} picked={picked.current.has(symbol)} active={tab === "research"}
-            onSymbol={code => select(code)} onBusy={setResearchBusy} />}
+            explicit={!!requested} onSymbol={code => setQuery({ symbol: code }, false)} onBusy={setResearchBusy} />}
         </div>
 
         <div hidden={tab !== "debate"}>

@@ -50,7 +50,7 @@ export const STATUS_CN: Record<string, string> = {
 
 const RUNNING = ["running", "cancelling", "finalizing"];
 
-export function StockResearch({ symbol: chartSymbol, name: stockName, picked, active, onSymbol, onBusy }: {
+export function StockResearch({ symbol: chartSymbol, name: stockName, picked, active, explicit = true, onSymbol, onBusy }: {
   /** 规范代码；空 = 还没选股票 */
   symbol: string;
   name: string;
@@ -58,6 +58,8 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
   picked: boolean;
   /** 栏目正在显示（藏起来时不登记 AI 上下文） */
   active: boolean;
+  /** 股票是地址里点名的（false = 个股页按上次看的补的：带着运行编号进来时以那次运行为准） */
+  explicit?: boolean;
   /** 打开别的股票的归档报告时，请页头把股票切过去 */
   onSymbol: (code: string) => void;
   onBusy?: (busy: boolean) => void;
@@ -304,13 +306,13 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
         if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) throw new Error("原研究运行信息无效");
         const m=manifest as {symbol?:unknown;market?:unknown};
         const symbol=typeof m.symbol === "string" ? normalizeMarketSymbol(m.symbol) : null;
-        if (!symbol || (chartSymbol && chartSymbol!==symbol)) throw new Error("原研究运行与当前股票不匹配");
+        if (!symbol || (explicit && chartSymbol && chartSymbol!==symbol)) throw new Error("原研究运行与当前股票不匹配");
         setRuns(previous=>previous.some(r=>r.run_id===requestedRun)?previous:[{run_id:requestedRun,symbol,market:typeof m.market==='string'?m.market:null,name:null,status:null,started_at:null,finished_at:null,stages_done:null,stages_total:null,test_scenario:false},...previous]);
       }).catch(e=>{if(!ctl.signal.aborted)setErr(`${e instanceof Error?e.message:"原研究运行无法读取"}；未打开其他运行。`);});
       return () => ctl.abort();
     }
     openedFromQuery.current = requestedRun;
-    if (chartSymbol && normalizeMarketSymbol(match.symbol) !== chartSymbol) { setErr("原研究运行与股票不匹配；未打开其他运行。"); return; }
+    if (explicit && chartSymbol && normalizeMarketSymbol(match.symbol) !== chartSymbol) { setErr("原研究运行与股票不匹配；未打开其他运行。"); return; }
     void openReport(requestedRun);
     // 路由身份变化才重新定位；打开过程有自己的序号隔离。
     // eslint-disable-next-line react-hooks/exhaustive-deps
