@@ -37,7 +37,7 @@ FUNNEL_LABEL = {
 EXIT_REASON = {"board_break": "断板卖出", "stop_loss": "止损", "take_profit": "止盈", "trailing": "移动止损",
                "limit_broken": "炸板卖出", "expire": "到期卖出", "below_vwap": "跌破分时均价", "theme_fade": "题材退潮",
                "custom": "自定义条件卖出", "risk_intraday": "盘中风控卖出",
-               "risk_clear": "风控清仓", "risk_reduce": "风控减仓", "panel_gap": "面板缺口，按缺口前收盘价了结"}
+               "risk_clear": "风控清仓", "risk_reduce": "风控减仓", "risk_sell": "风控卖出（持仓条件满足）", "panel_gap": "面板缺口，按缺口前收盘价了结"}
 NEVER = "9999-12-31"
 
 

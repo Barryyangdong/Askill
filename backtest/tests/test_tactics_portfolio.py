@@ -77,10 +77,9 @@ def test_validate_mode_reports_paths_and_renders_rules():
     paths = {e["path"] for e in validate_mode(bad)}
     assert {"strategies[0].tactic.name", "strategies[0].lot", "strategies[0].pick_cap", "strategies[0].gate.items[0].ind",
             "strategies[1].preset", "strategies", "tiers[0].weight", "tiers[0].conditions", "max_holdings", "max_per_theme",
-            "take_order", "risk[0].when", "risk[0].value", "risk[0].conditions[0].offset", "risk[1].action",
-            "risk[1].conditions[0].ind"} <= paths
+            "take_order", "risk[0].when", "risk[0].value", "risk[0].conditions[0].offset", "risk[1].action"} <= paths
     assert validate_mode([1])[0]["message"] == "模式必须是一个 JSON 对象"
-    # 账户层指标不能放进战法；持仓层还不能写进条件
+    # 账户层指标不能放进战法
     msg = [e["message"] for e in validate_mode(mode({"tactic": tactic(timing={"mode": "all", "items": [
         {"ind": "acct_holdings", "op": ">=", "value": 1}]})}))]
     assert any("账户层" in m for m in msg)
@@ -143,7 +142,7 @@ def test_theme_cap_only_on_days_with_reason_snapshot():
     assert [st[f"60000{i}@{D[4][-5:]}#0"] for i in (1, 2)] == ["counted", "counted"]
     assert by_code(report, "600001")["themes"] == ["机器人", "液冷"]
     note = report["position_impact"]["theme_note"]
-    assert report["position_impact"]["theme_limit_days"] == 1 and "有 1 个有快照" in note and "不生效" in note
+    assert report["position_impact"]["theme_limit_days"] == 1 and "有 1 个有，" in note and "不生效" in note
     assert run(days, mode({"tactic": hold(1), "lot": 1}))["position_impact"]["theme_note"] is None
 
 

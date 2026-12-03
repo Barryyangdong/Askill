@@ -147,9 +147,13 @@ def test_presets_are_valid_and_marked_as_examples():
     presets = out["result"]["presets"]
     assert [p["id"] for p in presets] == ["first_board", "second_board", "third_board_plus", "streak_first_down",
                                           "break_then_rebound", "broken_board_next_day", "weak_to_strong",
-                                          "low_first_board", "ice_point_first_board"]
+                                          "low_first_board", "ice_point_first_board", "first_board_pullback",
+                                          "zt_pullback_low_buy", "floor_to_ceiling"]
     for p in presets:
         assert p["valid"] and p["rules_text"] and "示例参数，非推荐" in p["note"]
+    assert presets[-1]["explore"] and "样本" in presets[-1]["note"]
+    templates = out["result"]["buy_group_templates"]
+    assert templates[0]["id"] == "auction_weak_to_strong" and all(t["valid"] and t["text"] and "非推荐" in t["note"] for t in templates)
 
 
 def test_cli_handle_contract(tmp_path, monkeypatch):

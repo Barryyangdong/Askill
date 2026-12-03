@@ -7,7 +7,8 @@
     {"ok": false, "error": "..."}                  真出错了
 
 动作：indicators / presets / validate / run / panel_status / panel_update / panel_build，
-以及模式的 mode_validate / mode_run / mode_book（账本与次日计划）。
+模式的 mode_validate / mode_run / mode_book（账本与次日计划），
+open_gate（开仓管理读数：情绪指数、多空日、开仓打分、绝对规则），side_status（旁路数据回补到哪了）。
 """
 from __future__ import annotations
 
@@ -23,12 +24,51 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parent.parent))
 
 from backtest.stdio_utf8 import force_utf8_stdio  # noqa: E402
-from backtest.tactics import panel, portfolio  # noqa: E402
-from backtest.tactics.ast import catalog, normalize, render, render_text, validate  # noqa: E402
+from backtest.tactics import gate, panel, portfolio  # noqa: E402
+from backtest.tactics.sources import backfill as side_backfill  # noqa: E402
+from backtest.tactics.ast import catalog, condition_text, normalize, render, render_text, validate  # noqa: E402
 from backtest.tactics.report import Refused, effective_starts, run_backtest  # noqa: E402
 
 ACTIONS = ("indicators", "presets", "validate", "run", "panel_status", "panel_update", "panel_build",
-           "mode_validate", "mode_run", "mode_book")
+           "mode_validate", "mode_run", "mode_book", "open_gate", "side_status")
+SESSIONS = {"early": "早盘（10:30 定格的读数）", "late": "尾盘（14:30 定格的读数）", "close": "收盘"}
+
+
+def open_gate(req: dict) -> dict:
+    """开仓管理读数。请求：{date?（默认面板最后一天）, readings?（直接给大盘层读数，盯盘页盘中用）, config?, session?}。
+    config 的结构和模式里的 open_gate 相同；不给就用默认权重和阈值。"""
+    config = req.get("config")
+    if isinstance(config, dict) and isinstance(config.get("open_gate"), dict):
+        config = config["open_gate"]                       # 也接受直接传整个模式
+    errors = gate.validate_config(config, "config")
+    if errors:
+        raise Refused("开仓判定配置没有通过校验：" + "；".join(f"{e['path']} {e['message']}" for e in errors[:5]), "按提示改好再算")
+    session = req.get("session", "close")
+    if session not in SESSIONS:
+        raise Refused("session 只能是 early（早盘）、late（尾盘）或 close（收盘）", "检查 session")
+    readings = req.get("readings")
+    day = None
+    if readings is None:
+        if session != "close":
+            raise Refused("面板里只有收盘后的读数；早盘、尾盘的判定要把那一刻定格的大盘读数放在 readings 里传进来",
+                          "传 readings，或把 session 改成 close")
+        days = panel.ready_days()
+        if not days:
+            raise Refused("本机还没有算好的面板", "先回补行情")
+        day = str(req.get("date") or days[-1])
+        if day not in days:
+            raise Refused(f"面板里没有 {day} 这一天（能用的是 {days[0]} 至 {days[-1]}）", "换一个交易日")
+        readings = panel.read_day(day).get("market") or {}
+    elif not isinstance(readings, dict):
+        raise Refused("readings 必须是 {指标 id: 数值} 的对象", "检查 readings")
+    out = gate.evaluate(readings, config, session)
+    used = sorted({i["ind"] for block in ("emotion", "score") for i in gate.merged(config)[block]["items"]} |
+                  {r["ind"] for r in gate.merged(config)["long_short"]["criteria"]} | {r["ind"] for r in gate.merged(config)["rules"]})
+    return {**out, "date": day, "session_label": SESSIONS[session], "source": "panel" if day else "request",
+            "readings": {k: readings.get(k) for k in used if k != "emotion_index"}, "config": gate.merged(config),
+            "enforce_note": "enforce 只在模式回测和模拟账本里生效：高风险时下一个交易日不开新仓；这个动作只算读数",
+            "note": "早盘、尾盘和收盘用的是同一套公式，区别只在读数取自哪一刻；多空日的判据、打分的分项和权重都在 config 里，可以改"}
+
 
 
 def _public_error(exc: Exception) -> str:
@@ -58,7 +98,14 @@ def presets() -> dict:
     for item in data["presets"]:
         errors = validate(item["tactic"])
         out.append({**item, "valid": not errors, "rules_text": render_text(item["tactic"]) if not errors else []})
-    return {"note": data["note"], "presets": out}
+    templates = []
+    for item in data.get("buy_group_templates", []):
+        probe = {"name": "模板", "stock": {"mode": "all", "items": [{"ind": "zt", "op": "is", "value": True}]},
+                 "buy_groups": [item["group"]]}
+        errors = validate(probe)
+        templates.append({**item, "valid": not errors,
+                          "text": "；".join(condition_text(c) for c in item["group"]["items"]) if not errors else ""})
+    return {"note": data["note"], "presets": out, "buy_group_templates": templates}
 
 
 def handle(req: Any) -> dict:
@@ -93,6 +140,10 @@ def handle(req: Any) -> dict:
             return {"ok": True, "result": portfolio.run_mode(req)}
         if action == "mode_book":
             return {"ok": True, "result": portfolio.mode_book(req)}
+        if action == "open_gate":
+            return {"ok": True, "result": open_gate(req)}
+        if action == "side_status":
+            return {"ok": True, "result": side_backfill.status()}
         if action == "panel_status":
             return {"ok": True, "result": panel.status()}
         if action == "panel_update":
