@@ -33,7 +33,12 @@ def quotes_map(result, ctx):
     for code, q in result.items():
         stamp = str((q or {}).get('quote_time') or '')
         anchor = by_key.get(str(code))
-        if not anchor or not re.fullmatch(r'\d{14}', stamp) or not '091500' <= stamp[8:] < '093000':
+        if not anchor:
+            continue
+        vol = (q or {}).get('volume_lot')
+        if isinstance(vol, (int, float)) and math.isfinite(vol) and vol >= 0:   # 成交量(手):上层用成交额 ÷ 成交量算分时均价
+            mapped['evidence'].append({**anchor, 'id': f"{anchor['id']}:turnover_volume", 'field': 'turnover_volume', 'value': vol, 'unit': '手'})
+        if not re.fullmatch(r'\d{14}', stamp) or not '091500' <= stamp[8:] < '093000':
             continue
         for src, field in AUCTION_FIELDS:
             v = q.get(src)

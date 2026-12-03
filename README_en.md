@@ -16,7 +16,7 @@ Askill is a local workspace for short-term review and tracking in China's A-shar
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
   <a href="CHANGELOG.md"><img alt="Source version v2.3.0" src="https://img.shields.io/badge/source-v2.3.0-F35D2B"></a>
   <img alt="China A-shares, short-term" src="https://img.shields.io/badge/market-China%20A--shares-c92a2a">
-  <img alt="196 data endpoints" src="https://img.shields.io/badge/data-196%20endpoints-2f9e44">
+  <img alt="197 data endpoints" src="https://img.shields.io/badge/data-197%20endpoints-2f9e44">
   <img alt="AI: Claude Code, Codex, WorkBuddy, or a model API" src="https://img.shields.io/badge/AI-Claude%20Code%20%7C%20Codex%20%7C%20WorkBuddy%20%7C%20API-black">
 </p>
 
@@ -97,7 +97,7 @@ There is no native Mac client; `desktop/` is the browser front end. To open it f
 - **Watch and audit**: holdings and watchlist, yesterday's ladder, intraday spikes, auction strength, and sentiment at 6 fixed times. Conditions written after the close lock at 09:15 on the next trading day and are checked at that close, building a record over the last 60 trading days.
 - **AI reviews you can check**: sentiment, flows, themes, exchange trading disclosures, and leading stocks. The program sorts every number into three tiers, and evidence IDs open the original row. No stock picks, no price forecasts, no timing signals.
 - **Trade journal**: each trade is matched to the sentiment tier and board position on its entry day; win rates by setup and by whether you followed the plan; rule checks. Local only.
-- **Research and data**: six-stage company research for A-shares, Hong Kong, and US stocks, bull/bear debate, event studies, and backtests described in plain language; 196 data endpoints in 35 layers, 14 of them for short-term work; scheduled reminders pushed to system notifications or Feishu, WeCom, or DingTalk groups.
+- **Research and data**: six-stage company research for A-shares, Hong Kong, and US stocks, bull/bear debate, event studies, and backtests described in plain language; 197 data endpoints in 35 layers, 14 of them for short-term work; scheduled reminders pushed to system notifications or Feishu, WeCom, or DingTalk groups.
 
 Full descriptions are in the [feature overview](docs/features/README_en.md): [Watch, review, and reminders](docs/features/shortline_en.md), [Trade journal](docs/features/journal_en.md), [Research tools](docs/features/research_en.md), [Data and markets](docs/features/data_en.md). The repository ships distilled methods and public cases for 15 traders; see [methods and public sources](docs/mentor-method-sources.md) (Chinese).
 

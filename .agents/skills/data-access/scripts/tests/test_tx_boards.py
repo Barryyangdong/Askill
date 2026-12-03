@@ -101,11 +101,38 @@ def test_scan_quotes_carry_auction_volumes_only_during_call_auction(monkeypatch)
         return {'evidence': [{'id': f'ev-{c}-{f}', 'field': f, 'value': 1, 'unit': 'x', 'record_key': c} for c in result for f in ('price', 'quote_time', 'pe_ttm', 'float_market_cap', 'limit_down_price')], 'missing': []}
     import sources.mappers_cn as mc
     monkeypatch.setattr(mc, 'tencent_quotes_map', fake_map)
-    result = {'sh600000': {'quote_time': '20261204092001', 'bid1_vol': 120.0, 'bid2_vol': 0.0, 'ask2_vol': 35.0},
+    result = {'sh600000': {'quote_time': '20261204092001', 'volume_lot': 0.0, 'bid1_vol': 120.0, 'bid2_vol': 0.0, 'ask2_vol': 35.0},
               'sz000001': {'quote_time': '20261204093001', 'bid1_vol': 9.0, 'bid2_vol': 1.0, 'ask2_vol': 2.0}}
     evs = ms.quotes_map(result, {})['evidence']
     assert 'pe_ttm' not in {e['field'] for e in evs} and {'float_market_cap', 'limit_down_price'} <= {e['field'] for e in evs}
     auction = {(e['record_key'], e['field']): e for e in evs if e['field'].startswith('auction_')}
     assert set(auction) == {('sh600000', 'auction_match_volume'), ('sh600000', 'auction_unmatched_buy'), ('sh600000', 'auction_unmatched_sell')}
     assert auction[('sh600000', 'auction_unmatched_sell')]['value'] == 35.0 and auction[('sh600000', 'auction_match_volume')]['unit'] == '手'
+    assert [e['record_key'] for e in evs if e['field'] == 'turnover_volume'] == ['sh600000'], '没有成交量的票不带,不写成 0'
     assert len({e['id'] for e in evs}) == len(evs)
+
+
+def test_series_accepts_stock_codes_and_keeps_amount(monkeypatch):
+    monkeypatch.setattr(t, '_json', lambda url, params: {'data': {'sz000001': {'data': {'date': '20261203', 'data': ['0930 12.18 16552 20160336.00']}, 'qt': {'sz000001': ['51', 'x', 'c', '12.1', '12.11']}}}})
+    b = t.board_series(['sz000001'], ['minute'])['boards'][0]
+    assert b['minute']['points'] == [{'time': '09:30', 'price': 12.18, 'volume_cum': 16552.0, 'amount_cum': 20160336.0}] and b['minute']['prev_close'] == 12.11
+    with pytest.raises(ValueError):
+        t.board_series(['000001'], ['minute'])
+
+
+def test_auction_open_takes_only_the_0925_match(monkeypatch):
+    class R:
+        def __init__(self, text): self.text = text
+        def raise_for_status(self): pass
+    bodies = {'sz000001': 'v_detail_data_sz000001=[0,"0/09:25:00/12.18/0.05/16552/20160336/B|1/09:30:00/12.17/-0.01/2155/2624117/S"];',
+              'sh600000': 'v_detail_data_sh600000=[0,"0/09:30:03/10.00/0.00/5/5000/B"];', 'sz000002': 'v_detail_data_sz000002=[0,""];'}
+    monkeypatch.setattr(t, 'http_get', lambda url, params=None, **kw: R(bodies[params['c']]))
+    r = t.auction_open(['sz000001', 'sh600000', 'sz000002'])
+    assert r['rows'] == [{'symbol': 'sz000001', 'time': '09:25:00', 'price': 12.18, 'volume_lot': 16552.0, 'amount_yuan': 20160336.0}]
+    assert '不是 09:25' in r['errors']['sh600000'] and 'sz000002' in r['errors']
+    m = t.auction_open_map(r, {'as_of': '2026-12-03'})
+    assert m['status'] == 'partial' and m['evidence'][0]['value'] == 20160336.0 and len(m['missing']) == 2
+    with pytest.raises(ValueError):
+        t.auction_open(['sh600000'])
+    with pytest.raises(ValueError):
+        t.auction_open(['pt01801081'])

@@ -3,7 +3,8 @@
 - 板块榜(tx_board_rank):申万一级(hy,约 31 个)、申万二级(hy2,约 124 个)、概念(gn,约 800 个)的实时涨跌幅、成交额、
   主力净流入 / 流入 / 流出、上涨家数 / 成分股数、领涨股。一次把要的几类全翻完(每页 200 个)。
 - 成分股(tx_board_members):给一批板块代码,逐个翻完成分股(代码、名称、现价、涨跌幅、流通 / 总市值、成交额)。
-- 板块序列(tx_board_series):板块指数的当日分时、日线,和当日逐分钟的主力净流入(累计值)。
+- 板块序列(tx_board_series):板块指数(或个股)的当日分时、日线,和当日逐分钟的主力净流入(累计值)。
+- 竞价成交(tx_auction_open):一批个股当日 09:25 集合竞价撮合的那一笔(价、量、额),取自逐笔成交的第一页。
 
 口径(源站原样,不换算):
 - 成交额、主力净流入 / 流入 / 流出:**万元**;流通市值、总市值:**亿元**;分钟主力净流入:**元**(当日累计)。
@@ -35,6 +36,9 @@ _QT = "https://qt.gtimg.cn/q="
 BOARD_TYPES = ("hy", "hy2", "gn")
 _KIND = {"hy": "industry1", "hy2": "industry2", "gn": "concept"}
 _CODE = re.compile(r"pt[0-9A-Za-z]{6,10}")
+_STOCK = re.compile(r"(?:sh|sz|bj)\d{6}")
+_TICKS = "https://stock.gtimg.cn/data/index.php"
+AUCTION_CODES_MAX = 60
 _PAGE = 200
 _MAX_PAGES = 12
 _GAP_SEC = 0.12
@@ -214,7 +218,10 @@ def _minute(code: str) -> dict:
     for line in inner.get("data") or []:
         parts = str(line).split()
         if len(parts) >= 3 and re.fullmatch(r"\d{4}", parts[0]) and _f(parts[1]) is not None:
-            points.append({"time": f"{parts[0][:2]}:{parts[0][2:]}", "price": _f(parts[1]), "volume_cum": _f(parts[2])})
+            point = {"time": f"{parts[0][:2]}:{parts[0][2:]}", "price": _f(parts[1]), "volume_cum": _f(parts[2])}
+            if len(parts) >= 4 and _f(parts[3]) is not None:
+                point["amount_cum"] = _f(parts[3])   # 个股才有:累计成交额(元)
+            points.append(point)
     qt = ((node.get("qt") or {}).get(code) or []) if isinstance(node, dict) else []
     if not re.fullmatch(r"\d{8}", date) or not points:
         raise ValueError("板块分时是空的")
@@ -251,13 +258,13 @@ def _kline(code: str, count: int) -> dict:
 
 
 def board_series(codes: Any, parts: Any = None, count: int = 120) -> dict:
-    """板块指数的当日分时 / 日线 / 逐分钟主力净流入。codes: 最多 12 个板块代码;parts: minute / fund / kline 的子集(不给 = 三样都取)。
+    """板块指数(或个股)的当日分时 / 日线 / 逐分钟主力净流入。codes: 最多 12 个板块代码(pt 开头)或个股代码(sh600519 这种,分时另带累计成交额 amount_cum);parts: minute / fund / kline 的子集(不给 = 三样都取)。
 
     返回 {boards: [{code, minute?: {date, prev_close, points:[{time, price, volume_cum}]}, fund?: {date, points:[{time, main_net_yuan(累计), super_net_yuan, big_net_yuan}]},
     kline?: {bars:[{date, open, close, high, low, volume}]}, errors: {part: 原因}}]}。
     """
-    if not isinstance(codes, list) or not 1 <= len(codes) <= SERIES_CODES_MAX or any(not isinstance(c, str) or not _CODE.fullmatch(c) for c in codes):
-        raise ValueError(f"codes 须为 1..{SERIES_CODES_MAX} 个 pt 开头的板块代码")
+    if not isinstance(codes, list) or not 1 <= len(codes) <= SERIES_CODES_MAX or any(not isinstance(c, str) or not (_CODE.fullmatch(c) or _STOCK.fullmatch(c)) for c in codes):
+        raise ValueError(f"codes 须为 1..{SERIES_CODES_MAX} 个板块代码(pt 开头)或带市场前缀的个股代码")
     want = list(SERIES_PARTS) if parts is None else parts
     if not isinstance(want, list) or not want or any(p not in SERIES_PARTS for p in want):
         raise ValueError(f"parts 须为 {list(SERIES_PARTS)} 的子集")
@@ -293,4 +300,48 @@ def board_series_map(result: dict, ctx: dict) -> dict:
             evs.append(ev(mctx, "fund_points", len(b["fund"]["points"]), "根", b["fund"]["date"], record_key=b["code"], raw_ref=ref, note="逐分钟主力净流入,当日累计,元;主力 = 超大单 + 大单"))
         if "kline" in b:
             evs.append(ev(mctx, "kline_bars", len(b["kline"]["bars"]), "根", b["kline"]["bars"][-1]["date"], record_key=b["code"], raw_ref=ref))
+    return out(evs, extra={"result": result}, missing=missing, status="partial" if missing else None)
+
+
+def auction_open(codes: Any) -> dict:
+    """一批个股当日集合竞价撮合的那一笔。codes: 带市场前缀的个股代码,最多 60 个。
+
+    返回 {rows: [{symbol, time(HH:MM:SS), price, volume_lot(手), amount_yuan}], errors: {symbol: 原因}}。
+    取的是逐笔成交第一页的第一笔;它的时间不在 09:25 那一分钟(停牌、没有竞价成交)的票不进 rows,原因记在 errors。
+    逐笔只有当日,不认日期;全部没取到才抛错。
+    """
+    if not isinstance(codes, list) or not 1 <= len(codes) <= AUCTION_CODES_MAX or any(not isinstance(c, str) or not _STOCK.fullmatch(c) for c in codes):
+        raise ValueError(f"codes 须为 1..{AUCTION_CODES_MAX} 个带市场前缀的个股代码")
+    rows: list[dict] = []
+    errors: dict[str, str] = {}
+    for sym in dict.fromkeys(codes):
+        try:
+            r = http_get(_TICKS, params={"appn": "detail", "action": "data", "c": sym, "p": 0}, headers=_HDR, timeout=8, encoding="gbk", ext="txt")
+            r.raise_for_status()
+            body = r.text.split('"')[1] if '"' in r.text else ""
+            first = body.split("|")[0].split("/") if body else []
+            if len(first) < 6 or not re.fullmatch(r"\d{2}:\d{2}:\d{2}", first[1]):
+                errors[sym] = "逐笔第一页是空的"
+            elif not first[1].startswith("09:25"):
+                errors[sym] = f"第一笔成交在 {first[1]},不是 09:25 的集合竞价"
+            else:
+                price, vol, amount = _f(first[2]), _f(first[4]), _f(first[5])
+                if price is None or vol is None or amount is None:
+                    errors[sym] = "竞价那一笔的价 / 量 / 额不是数"
+                else:
+                    rows.append({"symbol": sym, "time": first[1], "price": price, "volume_lot": vol, "amount_yuan": amount})
+        except Exception as e:  # noqa: BLE001
+            errors[sym] = f"{type(e).__name__}: {str(e)[:100]}"
+        time.sleep(_GAP_SEC / 2)
+    if not rows:
+        raise ValueError(f"{len(errors)} 只的竞价成交都没取到:{next(iter(errors.values()))}")
+    return {"rows": rows, "errors": errors}
+
+
+def auction_open_map(result: dict, ctx: dict) -> dict:
+    ref = extracted(ctx, result)
+    period = ctx.get("as_of") or ""
+    mctx = {**ctx, "market": "CN"}
+    evs = [ev(mctx, "auction_amount", r["amount_yuan"], "元", period, record_key=r["symbol"], raw_ref=ref, note="09:25 集合竞价撮合成交额(逐笔第一笔)") for r in result["rows"]]
+    missing = [{"field": "auction_amount", "record_key": k, "reason": v} for k, v in result["errors"].items()]
     return out(evs, extra={"result": result}, missing=missing, status="partial" if missing else None)
