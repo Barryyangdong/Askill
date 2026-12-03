@@ -458,7 +458,7 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
         <button type="button" className="ms-drawer-close" onClick={() => setEntryOpen(false)} aria-label="关闭"><X size={15} /></button></div>
       <div className="ms-drawer-body">
       {err && <p role="alert" className="flex items-center gap-2 text-sm alert-error"><AlertCircle className="h-4 w-4 shrink-0" /> {err}</p>}
-      <PositionImport existingCodes={holdings.map(h => h.code)} onFill={values => {
+      <PositionImport hide={hide} existingCodes={holdings.map(h => h.code)} onFill={values => {
         setForm({ ...emptyTradeForm("opening"), symbol: values.symbol, shares: values.shares, price: values.cost });
       }} />
       <GlassCard className="mb-4">
