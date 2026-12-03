@@ -10,7 +10,7 @@ export type TodayStage = "pre" | "auction" | "live" | "closed";
 export const TODAY_STAGES: TodayStage[] = ["pre", "auction", "live", "closed"];
 export const STAGE_TEXT: Record<TodayStage, string> = { pre: "盘前", auction: "集合竞价", live: "盘中", closed: "收盘后" };
 
-export type TodayChapterId = "yesterday" | "plan" | "auction" | "band" | "close" | "path" | "market";
+export type TodayChapterId = "yesterday" | "plan" | "auction" | "band" | "close" | "path" | "market" | "themes";
 export interface TodayChapterMeta { id: TodayChapterId; title: string }
 export const TODAY_CHAPTERS: TodayChapterMeta[] = [
   { id: "yesterday", title: "昨日复盘" },
@@ -20,6 +20,7 @@ export const TODAY_CHAPTERS: TodayChapterMeta[] = [
   { id: "close", title: "收盘定稿" },
   { id: "path", title: "情绪路径与验证" },
   { id: "market", title: "行情与异动" },
+  { id: "themes", title: "题材与排名" },
 ];
 export const todayChapter = (id: TodayChapterId): TodayChapterMeta => TODAY_CHAPTERS.find(c => c.id === id)!;
 
@@ -27,8 +28,8 @@ export const todayChapter = (id: TodayChapterId): TodayChapterMeta => TODAY_CHAP
 export const TODAY_FEED: Record<TodayStage, TodayChapterId[]> = {
   pre: ["yesterday", "plan", "market"],
   auction: ["auction", "market"],
-  live: ["band", "market", "path"],
-  closed: ["close", "path", "market"],
+  live: ["band", "market", "themes", "path"],
+  closed: ["close", "themes", "path", "market"],
 };
 
 export type TodaySceneId = 0 | 1 | 2 | 3;
@@ -37,7 +38,7 @@ export const TODAY_SCENES: TodaySceneMeta[] = [
   { id: 0, title: "总览", short: "总览", rows: "auto minmax(0, 1fr) minmax(0, 1fr)", rowCount: 3 },
   { id: 1, title: "盘前与竞价", short: "盘前", rows: "auto minmax(0, 1fr) minmax(0, 1fr)", rowCount: 3 },
   { id: 2, title: "盘中读数", short: "盘中", rows: "auto auto minmax(0, 1fr) minmax(0, 1fr)", rowCount: 4 },
-  { id: 3, title: "行情与异动", short: "行情", rows: "auto minmax(0, 1fr)", rowCount: 2 },
+  { id: 3, title: "行情与异动", short: "行情", rows: "auto minmax(0, 1fr) minmax(0, 1fr)", rowCount: 3 },
 ];
 export const TODAY_SCENE_COUNT = TODAY_SCENES.length;
 
@@ -79,6 +80,8 @@ export const TODAY_PANELS: TodayPanelMeta[] = [
   { id: "status", title: "交易阶段与报价", scene: 3, grid: g(1, 1, 12, 1), priority: 1, feed: ALL("hero"), live: true, bare: true },
   { id: "pool", title: "行情池", scene: 3, grid: g(1, 2, 8, 1), priority: 1, feed: ALL("market"), live: true, flush: true },
   { id: "alerts", title: "盘中异动", scene: 3, grid: g(9, 2, 4, 1), priority: 1, feed: ALL("market"), live: true, flush: true },
+  // 盘中面板（读 shortline_watch_board 那一条轮询）：信息流里在盘中、收盘后两个阶段的「题材与排名」一章
+  { id: "themes", title: "题材涨停", scene: 3, grid: g(1, 3, 12, 1), priority: 1, feed: { live: "themes", closed: "themes" }, live: true, flush: true },
 ];
 
 export const todayPanelMeta = (id: string): TodayPanelMeta | undefined => TODAY_PANELS.find(p => p.id === id);

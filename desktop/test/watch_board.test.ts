@@ -3,9 +3,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createElement, type ReactNode } from "react";
 import { withRenderer, textOf } from "./helpers/render.ts";
-import { boardFoot, breadthBars, breadthShares, clockText, sealText, volumeCells, yiText } from "../src/verticals/finance/shortline/watchBoard.ts";
+import { boardFoot, boardReadout, breadthBars, breadthShares, clockText, parseThemeCols, sealText, themeView, volumeCells, yiText } from "../src/verticals/finance/shortline/watchBoard.ts";
 import { TODAY_FEED, TODAY_PANELS, todayBoardIssues, todayPanelsOf } from "../src/verticals/finance/shortline/todayBoard.ts";
-import type { BoardBlock, BreadthData, Distribution, VolumeRead, WatchBoardView } from "../src/verticals/finance/shortline/watchTypes.ts";
+import type { BoardBlock, BreadthData, Distribution, ThemeColumn, ThemeLimitsData, ThemeStock, VolumeRead, WatchBoardView } from "../src/verticals/finance/shortline/watchTypes.ts";
 
 const DAY = "2026-12-03", PREV = "2026-12-02";
 const block = <T,>(data: T | null, extra: Partial<BoardBlock<T>> = {}): BoardBlock<T> => ({ data, reason: null, as_of: "2026-12-03T02:32:05.000Z", stale: false, ...extra });
@@ -134,4 +134,72 @@ test("注册表：涨跌分布并在「盘中读数」一章指标带下面（�
   assert.equal(meta.scene, 2);
   assert.equal(meta.live, true);
   assert.ok(TODAY_FEED.live.includes("band"));
+});
+
+// ---------------------------------------------------------------- 题材涨停
+
+const stock = (code: string, name: string, boards: number, seal: string | null, pct: number | null = 10.01): ThemeStock =>
+  ({ code, name, boards, label: boards > 1 ? `${boards}连板` : "首板", first_seal: seal, broken_times: 0, pct, board: "10cm" });
+const col = (tag: string, n: number, down: number | null, highest = 1): ThemeColumn => ({
+  tag, limit_up: n, limit_down: down, highest,
+  stocks: Array.from({ length: n }, (_, i) => stock(String(600100 + tag.charCodeAt(0) % 50 * 20 + i), `${tag}${i + 1}号`, i === 0 ? highest : 1, `09${String(30 + i).padStart(2, "0")}00`)),
+});
+const THEME_TAGS: [string, number, number | null, number][] = [["机器人", 12, 1, 4], ["算力", 9, 0, 3], ["固态电池", 7, 0, 2], ["创新药", 5, 2, 1], ["低空经济", 4, 0, 1], ["消费电子", 3, 0, 1], ["军工", 3, null, 2], ["稀土", 2, 0, 1], ["短剧", 2, 0, 1]];
+const THEMES: ThemeLimitsData = {
+  date: DAY, prev_date: PREV, settled: false, total_limit_up: 41, reason_covered: 39, reason_note: "来源：同花顺涨停揭秘",
+  themes: THEME_TAGS.map(([tag, n, down, highest]) => col(tag, n, down, highest)), priced: 41,
+};
+
+test("题材涨停的分栏：取前几栏，每栏先列几只、多的收成「另有 N 只」（只多 1 只就不收）；栏数只认 3 / 5 / 8", () => {
+  const view = themeView(THEMES.themes, 5, 8);
+  assert.deepEqual(view.map(t => t.tag), ["机器人", "算力", "固态电池", "创新药", "低空经济"]);
+  assert.deepEqual(view.map(t => [t.shown.length, t.rest]), [[8, 4], [9, 0], [7, 0], [5, 0], [4, 0]], "9 只的那栏只多 1 只，全列出来");
+  assert.equal(themeView(THEMES.themes, 3, 8, ["机器人"])[0]!.rest, 0, "点开的栏全列");
+  assert.equal(themeView(THEMES.themes, 8, 8).length, 8);
+  assert.deepEqual(["3", 5, "8", "10", null, "abc"].map(parseThemeCols), [3, 5, 8, 5, 5, 5]);
+});
+
+test("「题材与排名」一章开头的一句话：涨停家数最多的三个题材；没取到时不写", () => {
+  const ro = boardReadout(boardView({ themes: block(THEMES) }));
+  assert.equal(ro.sentence, "2026-12-03 涨停 41 只，按涨停原因归组，家数最多的是机器人 12 只、算力 9 只、固态电池 7 只。");
+  assert.equal(ro.short, "机器人 12");
+  assert.deepEqual(boardReadout(boardView()), { sentence: "", short: "", stats: [] });
+  assert.deepEqual(boardReadout(null), { sentence: "", short: "", stats: [] });
+});
+
+test("题材涨停面板：每栏题材名、涨停家数、跌停家数，栏内个股带连板标记、涨幅、首封时间；跌停没法算时写「—」", async () => {
+  await panels(async ({ text, html, load }) => {
+    const { ThemeLimitsPanel } = await load("/src/verticals/finance/shortline/ThemeLimitsPanel.tsx");
+    const board = { view: boardView({ themes: block(THEMES) }), error: null };
+    const five = text(createElement(ThemeLimitsPanel, { board, initialCols: 5 }));
+    assert.match(five, /2026-12-03 涨停 41 只 · 有涨停原因 39 只 · 盘中未定稿/);
+    assert.match(five, /机器人\s*涨停 12\s*·\s*跌停 1\s*·\s*最高 4 板/);
+    assert.match(five, /创新药\s*涨停 5\s*·\s*跌停 2/);
+    assert.match(five, /机器人1号\s*4板\s*\+10\.01%\s*09:30/, "名称、连板标记、涨幅、首封时间");
+    assert.match(five, /另有 4 只/);
+    assert.doesNotMatch(five, /机器人9号/, "收起来的不画");
+    assert.match(five, /另有 4 个题材没列出：消费电子 3、军工 3、稀土 2、短剧 2/);
+    assert.match(five, /多原因|有几个原因就在几个题材里各算一次/, "口径在 ⓘ 里");
+    assert.match(five, /约每 20 秒刷新/);
+    assert.equal((html(createElement(ThemeLimitsPanel, { board, initialCols: 5 })).match(/class="watch-theme-col"/g) ?? []).length, 5);
+    for (const n of [3, 8] as const) assert.equal((html(createElement(ThemeLimitsPanel, { board, initialCols: n })).match(/class="watch-theme-col"/g) ?? []).length, n);
+    const eight = text(createElement(ThemeLimitsPanel, { board, initialCols: 8 }));
+    assert.match(eight, /军工\s*涨停 3\s*·\s*跌停 —/, "昨日原因没取到：跌停写「—」，不写 0");
+    assert.match(eight, /3 栏\s*5 栏\s*8 栏/);
+
+    const none = text(createElement(ThemeLimitsPanel, { board: { view: boardView({ themes: block({ ...THEMES, themes: [], total_limit_up: 0, reason_covered: 0 }) }), error: null } }));
+    assert.match(none, /这一刻还没有涨停的票/);
+    const early = text(createElement(ThemeLimitsPanel, { board: { view: boardView({ themes: idle("09:25 集合竞价撮合后才有今天的涨停池") }), error: null } }));
+    assert.match(early, /09:25 集合竞价撮合后才有今天的涨停池/);
+    const noPct = text(createElement(ThemeLimitsPanel, { board: { view: boardView({ themes: block({ ...THEMES, themes: [{ ...col("机器人", 1, 0), stocks: [stock("600101", "缺价股份", 1, "093100", null)] }] }) }), error: null } }));
+    assert.match(noPct, /缺价股份\s*—\s*09:31/, "没扫到涨幅写「—」");
+  });
+});
+
+test("注册表：题材涨停在盘中、收盘后的「题材与排名」一章；看板在行情与异动场景", () => {
+  assert.deepEqual(todayBoardIssues(), []);
+  assert.ok(TODAY_FEED.live.includes("themes") && TODAY_FEED.closed.includes("themes"));
+  assert.ok(!TODAY_FEED.pre.includes("themes") && !TODAY_FEED.auction.includes("themes"));
+  assert.equal(todayPanelsOf("live", "themes")[0]!.id, "themes");
+  assert.equal(TODAY_PANELS.find(p => p.id === "themes")!.scene, 3);
 });

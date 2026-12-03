@@ -170,3 +170,15 @@
   .watch-breadth-label { font-size: 10px; letter-spacing: -0.02em; }
   .watch-breadth-dist { padding-left: 4px; padding-right: 4px; }
 }
+
+/* 题材涨停：一个题材一栏，栏数 3 / 5 / 8（--cols）；面板不够宽时每栏不小于 212px，多出来的栏折到下一行，不横向滚动 */
+.watch-themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(212px, calc(100% / var(--cols, 5) - 1px)), 1fr)); overflow: hidden; }
+.watch-theme-col { min-width: 0; padding-bottom: 6px; box-shadow: -1px 0 0 hsl(var(--line)), 0 -1px 0 hsl(var(--line)); }
+.watch-theme-col > header { padding: 8px 10px 6px; }
+.watch-theme-col > ul > li { display: grid; grid-template-columns: minmax(0, 1fr) auto 50px 38px; align-items: center; gap: 6px; height: 26px; padding: 0 10px; font-size: var(--fs-body); }
+.watch-theme-col > ul > li:hover { background: hsl(var(--bg-2)); }
+.watch-theme-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; color: hsl(var(--text-1)); }
+.watch-theme-tag { grid-column: 2; padding: 0 4px; font-size: var(--fs-micro); line-height: 16px; color: hsl(var(--text-2)); border: 1px solid hsl(var(--line-strong)); border-radius: var(--radius-badge); white-space: nowrap; }
+.watch-theme-pct { grid-column: 3; text-align: right; font-size: var(--fs-caption); }
+.watch-theme-time { grid-column: 4; text-align: right; font-size: var(--fs-caption); color: hsl(var(--text-3)); }
+.watch-theme-col > .live-ladder-more-btn { margin: 4px 10px 0; }

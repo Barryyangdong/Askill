@@ -2,8 +2,8 @@
  * 今日页（/watch）的信息流，按交易阶段排章（面板清单和每阶段的章节在 todayBoard.ts，和全屏看板同一份）：
  * - 盘前：昨日复盘 → 今日待验证（验证条件 · 昨日梯队）→ 行情与异动
  * - 竞价：竞价（昨日涨停股竞价强弱 · 竞价最强）→ 行情与异动（实时连板天梯 · 行情池；按竞价涨幅再列一遍的昨日梯队和竞价最强、行情池重复，不排）
- * - 盘中：盘中读数（指标带）→ 行情与异动（实时连板天梯 · 行情池 · 异动流）→ 情绪路径与验证
- * - 收盘后：收盘定稿（进度 + 「开始复盘」+ 指标带）→ 情绪路径与验证 → 行情与异动
+ * - 盘中：盘中读数（指标带 · 涨跌分布与量能）→ 行情与异动（实时连板天梯 · 行情池 · 异动流）→ 题材与排名（题材涨停 · 综合排名 · 昨日风向标）→ 情绪路径与验证
+ * - 收盘后：收盘定稿（进度 + 「开始复盘」+ 指标带 · 涨跌分布与量能）→ 题材与排名 → 情绪路径与验证 → 行情与异动
  * 交易阶段来自盯盘轮询（v.phase），也可以由外部传入（接全局交易日条时用）。
  * 状态行只在页头「此刻」下面画一次；缺口、报价覆盖、时点快照、口径收进「数据」抽屉（onOpenData，见 WatchDataDrawer.tsx）。
  * 股票名一律点开全站个股抽屉（StockLink）。
@@ -25,6 +25,8 @@ import { Auction, Checks, latestSnapshot, type IntradayState } from "./IntradayT
 import { ladderStats, LiveTab, TodayStatusBar } from "./LiveTab";
 import { LiveLadder } from "./LiveLadderPanel";
 import { BreadthPanel } from "./BreadthPanel";
+import { ThemeLimitsPanel } from "./ThemeLimitsPanel";
+import { boardReadout } from "./watchBoard";
 import { useWatchBoard } from "./useWatchBoard";
 import { reading } from "./format";
 import type { WatchPoll } from "./useWatchPoll";
@@ -263,14 +265,15 @@ export function TodayDesk({ poll, intraday, stage: forced, actions, onOpenData }
     close: <ClosedProgress v={v} r={r} />,
     band: v ? <LiveBand v={v} r={r} /> : null,
     breadth: <BreadthPanel board={board} />,
+    themes: <ThemeLimitsPanel board={board} />,
     path: intradayFailed ?? <PathChart r={r} onDetail={onOpenData} />,
     checks: r ? <Checks checks={r.checks} date={r.date} closed={r.trading_day === false} today={r.today} /> : null,
     liveLadder: <LiveLadder v={v} />,
     pool: <LiveTab poll={poll} hideStatus onOpenData={onOpenData} />,
   };
   const chapters = TODAY_FEED[stage];
-  const readouts = Object.fromEntries(chapters.map(c => [c, todayChapterReadout(c, v, r)])) as Record<TodayChapterId, ReturnType<typeof todayChapterReadout>>;
-  const pendingOf = (c: TodayChapterId) => c === "market" ? !v : intraday.state === "loading";
+  const readouts = Object.fromEntries(chapters.map(c => [c, c === "themes" ? boardReadout(board.view) : todayChapterReadout(c, v, r)])) as Record<TodayChapterId, ReturnType<typeof todayChapterReadout>>;
+  const pendingOf = (c: TodayChapterId) => c === "market" ? !v : c === "themes" ? !board.view && !board.error : intraday.state === "loading";
   const nav: NavChapter<TodayChapterId>[] = chapters.map(c => ({ id: c, title: todayChapter(c).title, short: readouts[c].short,
     state: readouts[c].sentence ? "ready" : pendingOf(c) ? "loading" : "missing" }));
   const status = v && <TodayStatusBar v={v} paused={!poll.live} error={poll.error} onRetry={poll.refresh} onOpenData={onOpenData} />;

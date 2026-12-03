@@ -19,6 +19,7 @@ import { Auction, Checks, PathTable, useIntraday } from "../shortline/IntradayTa
 import { AlertTile, PoolTile, TodayStatusBar, liveSummary } from "../shortline/LiveTab";
 import { LiveLadder } from "../shortline/LiveLadderPanel";
 import { BreadthPanel } from "../shortline/BreadthPanel";
+import { ThemeLimitsPanel } from "../shortline/ThemeLimitsPanel";
 import { useWatchBoard } from "../shortline/useWatchBoard";
 import { NO_BOARD, type WatchBoard } from "../shortline/watchBoardBits";
 import { AuctionTop, ClosedProgress, LadderNames, LiveBand, PathChart, PlanList, YesterdaySummary } from "../shortline/TodayDesk";
@@ -77,6 +78,7 @@ const VIEWS: Record<string, (ctx: TodayTileContext) => ReactNode> = {
     : <DataState loading rows={1} source="行情池与报价" />,
   pool: ctx => ctx.replay ? <ReplayNote day={ctx.replay} what="行情池" /> : <PoolTile poll={ctx.poll} />,
   alerts: ctx => ctx.replay ? <ReplayNote day={ctx.replay} what="异动流" /> : <AlertTile poll={ctx.poll} />,
+  themes: ctx => ctx.replay ? <ReplayNote day={ctx.replay} what="题材涨停" /> : <ThemeLimitsPanel board={ctx.board ?? NO_BOARD} />,
 };
 
 /** 指标带只有快照（回看历史日、轮询还没回来）：全市场家数和昨日涨停股读数 */

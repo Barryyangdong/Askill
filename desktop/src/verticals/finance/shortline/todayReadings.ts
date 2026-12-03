@@ -48,6 +48,7 @@ export const TODAY_RULES: Record<TodayChapterId, string> = {
   band: "最新一张时点快照的全市场读数；昨日涨停股此刻的红绿只数按实时报价算。涨跌分布与量能约 30 秒取一次，口径见面板的 ⓘ。",
   close: "15:00 收盘快照存好、15:30 前后涨停池定稿、18:00 后龙虎榜和两融到齐。涨跌分布与量能是收盘时的读数。",
   path: "后台在 09:25 / 09:35 / 10:00 / 11:30 / 14:00 / 15:00 自动存时点快照；验证条件按每个时点的读数对照预期方向。",
+  themes: "题材按涨停原因归组，一只票有几个原因就在几个题材里各算一次；各面板的取数来源、刷新间隔和口径见各自的 ⓘ。都是已经发生的行情，不是推荐。",
   market: "昨日梯队取到今天行情的只数、红绿只数和封住只数；异动按急拉 / 急跌 / 封板 / 开板记，客观行情事件，不是推荐。",
 };
 
@@ -107,6 +108,8 @@ export function todayChapterReadout(id: TodayChapterId, v: WatchView | null, r: 
           { label: "异动", text: `${v.alerts.length} 条` },
         ] };
     }
+    // 「题材与排名」的读数来自另一条轮询（watchBoard.ts 的 boardReadout），由页面接上
+    case "themes": return EMPTY;
     case "yesterday": {
       const d = v?.ladder?.sample_date ?? r?.checks.set_date;
       if (!d) return EMPTY;
