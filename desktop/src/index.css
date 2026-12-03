@@ -336,6 +336,11 @@
 /* 侧栏形态：贴边，不要圆角；左边线 1px 分隔 */
 .ai-dock-panel { border-radius: 0; }
 .ai-dock-panel.fixed { border-radius: var(--radius-float) var(--radius-float) 0 0; }
+/* 窄屏半屏抽屉：停在底部导航上面（外壳设 --ai-dock-bottom），高度不超过顶栏以下的可用空间 */
+.ai-dock-sheet { bottom: var(--ai-dock-bottom, 0px); height: min(55dvh, calc(100dvh - var(--ai-dock-bottom, 0px) - 2.75rem)); }
+/* 手机底部导航：h-14 + 上边线 + 安全区。沉浸式隐藏底部导航时抽屉回到屏幕底 */
+.has-mobile-tabbar { --ai-dock-bottom: calc(3.5rem + 1px + env(safe-area-inset-bottom, 0px)); }
+html[data-immersive] .has-mobile-tabbar { --ai-dock-bottom: 0px; }
 .ai-dock-resize { transition: background-color var(--dur) var(--ease); }
 .ai-dock-resize:hover, .ai-dock-resize:focus-visible { background: hsl(var(--accent) / .5); outline: none; }
 .ai-surface-header { background: transparent; border-bottom: 1px solid hsl(var(--line)); }
