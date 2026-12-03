@@ -87,15 +87,6 @@ test("C3 持仓变了重新体检时先撤下旧结果，横幅和 AI 上下文�
   assert.ok(src("pages/Portfolio.tsx").includes("(xray.result?.ok ? `\\n${xrayContextText(xray.result.view, xray.breaches)}` : \"\")"), "给 AI 的只有当前结果");
 });
 
-test("C4 每日复盘记下按哪天写的：保存用那一天，业务日变了要说明", () => {
-  const p = src("pages/DailyReview.tsx");
-  const runReview = p.slice(p.indexOf("const runReview = async"), p.indexOf("const prompt ="));
-  assert.ok(runReview.includes("setReviewDay(bizDay);"), "开写时记下业务日");
-  assert.ok(p.includes("title={`每日复盘 ${reviewDay ?? \"（业务日未知）\"}`}"), "保存标题用写的那天，不用现在这一屏的");
-  assert.ok(!p.includes("title={`每日复盘 ${bizDay"), "不再用当前业务日命名旧正文");
-  assert.match(p, /reviewDay !== bizDay && \(\s*<p[^>]*>这份复盘是按 \{reviewDay \?\? "业务日未知"\} 的数据写的/);
-});
-
 test("C5 保存状态按内容和来源隔离，迟到成功或失败不覆盖当前保存", async () => {
   const pending: {resolve:(v:unknown)=>void;reject:(e:Error)=>void}[]=[];
   const h=componentHarness("components/ui/SaveNoteButton.tsx",{

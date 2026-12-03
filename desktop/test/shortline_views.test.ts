@@ -171,6 +171,14 @@ test("明日验证：对账写成立 / 不成立 / 判不了，事后写的标�
     // 今晚的条件:今天的值、阈值、基准
     assert.match(t, /情绪的天花板，压缩=周期见顶 · 今天 9板 · 差 1板就算升降 这个方向历史上出现过 23%\(13 对可比日\) · 少见方向,判对一次含量高/);
 
+    // 下一场已开盘竞价:这晚的条件只读,没有编辑框和保存
+    const lockedHtml = r.html(VerifyView, { r: { ...filled, plan: { ...filled.plan, locked: true, next: "2026-10-12" } }, onSaved: noop });
+    const locked = textOf(lockedHtml);
+    assert.match(locked, /2026-10-12 已开盘竞价,这晚的条件锁了,不能再写或改。 最高连板高度 明天下降 今天 9板 理由:9 板已经很高/);
+    assert.doesNotMatch(locked, /加一条|保存/);
+    assert.doesNotMatch(lockedHtml, /<select/);
+    assert.match(verifySummary({ ...filled, plan: { ...filled.plan, locked: true, next: "2026-10-12" } }), /2026-10-12 已开盘竞价,2026-10-09 晚的条件锁了/);
+
     const prov = textOf(r.html(VerifyView, { r: { ...filled, check: { ...filled.check, provisional: true } }, onSaved: noop }));
     assert.match(prov, /2026-10-09 还没收盘\(或东财还没定稿\):结果是暂定的,不计入累计战绩/);
 
@@ -285,4 +293,20 @@ test("🔴 AI 复盘写作中某一次静默刷新没取到:进度留着、标�
     const src = readFileSync(new URL(`../src/verticals/finance/shortline/${f}`, import.meta.url), "utf8");
     assert.match(src, /const r = st\.state === "done" \? st\.data : null;/, `${f}:轮询按留着的内容判断写完没有`);
   }
+});
+
+test("历史与统计合成一页:目录、共用时间窗,样本和结构滚到附近才取;从 /samples 进来直接取样本", async () => {
+  await withRenderer(async (r) => {
+    const { StatsPage } = await r.load(`${DIR}/StatsPage.tsx`);
+    const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
+    const page = (focus: string) => textOf(r.html(() => createElement(AiPageProvider, {}, createElement(StatsPage, { day: "2026-10-09", refreshNonce: 0, onBusy: noop, focus })), {}));
+    const t = page("weekly");
+    assert.match(t, /今天在历史里 走势 龙头后来 涨停次日 结构变了没有 逐日读数 近 10 天 近 20 天 近 30 天 近 60 天/);
+    assert.match(t, /今天在历史里 和前 30 个交易日比 情绪历史加载中…/);
+    assert.match(t, /龙头后来 固定近 5 个交易日 近 5 天热度加载中…/);
+    assert.match(t, /涨停次日 .* 读取涨停样本 结构变了没有 固定最近 10 个交易日对比之前 20 个 读取结构变化/);
+    const s = page("samples");
+    assert.match(s, /事后名单.*涨停样本加载中…/);
+    assert.match(s, /读取结构变化/);
+  });
 });

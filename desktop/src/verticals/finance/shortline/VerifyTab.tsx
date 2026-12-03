@@ -5,18 +5,15 @@
  *   - 「事后」:下一场开盘竞价(09:15)以后才写或改的条件照样对账,但不计入命中率。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ClipboardCheck, History, PenLine, Plus, X } from "lucide-react";
+import { ClipboardCheck, History, Lock, PenLine, Plus, X } from "lucide-react";
 import { backend } from "@/lib/backend";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
-import { useAiPage } from "../../../core/ai/pageContext";
 import { cleanReason } from "./api";
 import { Section } from "./FactsPanels";
 import { rate, reading, safeArray } from "./format";
-import { useShortlineView } from "./useView";
 import type { Check, Direction, ItemResult, PlanItem, ReadingKind, Summary, TrackDay, VerifyMetric, VerifyResult } from "./viewTypes";
-import { GapsAndSource, ViewSlot } from "./ViewBits";
-import type { ViewTabProps } from "./WeeklyTab";
+import { GapsAndSource } from "./ViewBits";
 
 export const MAX_ITEMS = 8;
 export const REASON_MAX = 200;
@@ -101,6 +98,30 @@ type Draft = { metric: string; direction: Direction; reason: string };
 const toDraft = (items: PlanItem[]): Draft[] => items.map((x) => ({ metric: x.metric, direction: x.direction, reason: x.reason ?? "" }));
 const sameDrafts = (a: Draft[], b: Draft[]) => JSON.stringify(a) === JSON.stringify(b);
 
+/** 下一场已经开盘竞价:这晚的条件只读,不给编辑框和保存 */
+function LockedPlan({ r, hint }: { r: VerifyResult; hint: string }) {
+  const saved = safeArray<PlanItem>(r.plan?.items);
+  return (
+    <Section icon={Lock} title={`${r.date} 晚写给下一个交易日的条件`} hint={hint}>
+      <p role="status" className="mb-2 text-caption text-2">{r.plan.next ?? "下一个交易日"} 已开盘竞价,这晚的条件锁了,不能再写或改。</p>
+      {saved.length === 0 ? <p className="text-body text-3">这晚没写条件。</p> : (
+        <ul className="divide-y divide-line">
+          {saved.map((x) => (
+            <li key={x.id} className="py-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 text-body text-1">
+                {x.label}
+                <span className={cn("rounded-xs px-1.5 py-0.5 text-micro font-medium", DIR_TONE[x.direction])}>明天{x.direction_label}</span>
+                {x.base_value != null && <span className="num text-micro text-3">今天 {reading(x.base_value, x.kind, x.unit)}</span>}
+              </div>
+              {x.reason && <p className="text-micro text-3">理由:{x.reason}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
 export function PlanEditor({ r, onSaved }: { r: VerifyResult; onSaved: () => void }) {
   const metrics = safeArray<VerifyMetric>(r.metrics);
   const directions = safeArray<{ key: Direction; label: string }>(r.directions);
@@ -130,9 +151,10 @@ export function PlanEditor({ r, onSaved }: { r: VerifyResult; onSaved: () => voi
     } finally { setSaving(false); }
   }
 
+  const hint = `自己写下的,明天才会想回来看对没对。一个读数一条,最多 ${MAX_ITEMS} 条;下一个交易日 09:15 开盘竞价以后就不能再写或改 —— 看过盘再写的判断不算数。`;
+  if (r.plan?.locked) return <LockedPlan r={r} hint={hint} />;
   return (
-    <Section icon={PenLine} title={`${r.date} 晚写给下一个交易日的条件`}
-      hint={`自己写下的,明天才会想回来看对没对。一个读数一条,最多 ${MAX_ITEMS} 条;下一个交易日 09:15 开盘竞价以后就不能再写或改 —— 看过盘再写的判断不算数。`}>
+    <Section icon={PenLine} title={`${r.date} 晚写给下一个交易日的条件`} hint={hint}>
       <div className="space-y-2">
         {items.length === 0 && <p className="text-body text-3">这晚还没写条件。</p>}
         {items.map((it, i) => {
@@ -209,6 +231,8 @@ export function TrackView({ t }: { t: VerifyResult["track"] }) {
   );
 }
 
+export const VERIFY_SUGGESTIONS = ["结合这一天的情绪读数,明天哪几个读数值得写成验证条件", "上一晚的条件哪些对了、哪些错了,错在哪", "我写的条件是不是太容易成立了(看基准发生率)"];
+
 export function verifySummary(r: VerifyResult): string {
   const out = [`明日验证:复盘日 ${r.date}。条件写在复盘那晚,下一个交易日收盘后对账;变动没超过噪声阈值算持平。`];
   const c = r.check;
@@ -222,6 +246,7 @@ export function verifySummary(r: VerifyResult): string {
     if (rs.length) out.push(summaryText(c.summary));
   }
   const plan = safeArray<PlanItem>(r.plan?.items);
+  if (r.plan?.locked) out.push(`${r.plan.next ?? "下一个交易日"} 已开盘竞价,${r.date} 晚的条件锁了,不能再写或改。`);
   out.push(plan.length ? `${r.date} 晚写给下一个交易日的条件:` + plan.map((x) => `${x.label}${x.direction_label}(今天 ${reading(x.base_value, x.kind, x.unit)})${x.reason ? `,理由:${x.reason}` : ""}`).join(";") : `${r.date} 晚还没写条件。`);
   const t = r.track;
   out.push(`累计战绩(${t.from} ~ ${t.to}):${summaryText(t.summary) || "还没有计入的条件"}`);
@@ -243,24 +268,16 @@ export function VerifyView({ r, onSaved, planRef }: { r: VerifyResult; onSaved: 
   );
 }
 
-export function VerifyTab({ day, refreshNonce, onBusy, focusPlan = false }: ViewTabProps & { focusPlan?: boolean }) {
-  const focused = useRef(false);
-  const focusEditor = useCallback((el: HTMLDivElement | null) => {
-    if (!el || !focusPlan || focused.current) return;
-    focused.current = true;
-    el.scrollIntoView({ block: "start" });
-    (el.querySelector<HTMLElement>("select, button:not(:disabled)") ?? el).focus({ preventScroll: true });
-  }, [focusPlan]);
-  const [st, reload] = useShortlineView<VerifyResult>("shortline_verify", day, undefined, refreshNonce, onBusy);
-  const r = st.state === "done" ? st.data : null;
-  useAiPage(r ? {
-    key: `shortline:verify:${day}`,
-    title: `明日验证 ${day}`,
-    context: verifySummary(r),
-    suggestions: ["结合这一天的情绪读数,明天哪几个读数值得写成验证条件", "上一晚的条件哪些对了、哪些错了,错在哪", "我写的条件是不是太容易成立了(看基准发生率)"],
-  } : null);
-  return (
-    <ViewSlot st={st} label="明日验证">{(d) => <VerifyView r={d} onSaved={reload} planRef={focusEditor} />}</ViewSlot>
-  );
+/**
+ * 打开时把「这晚的条件」滚到眼前;focus 时再把焦点放进第一个输入(盘面「写下次日验证条件」带过来的)。
+ * 日报页里嵌的明日验证和单独的次日验证分页共用。
+ */
+export function usePlanJump(jump: boolean, focus: boolean) {
+  const done = useRef(false);
+  return useCallback((el: HTMLDivElement | null) => {
+    if (!el || !jump || done.current) return;
+    done.current = true;
+    el.scrollIntoView?.({ block: "start" });
+    if (focus) (el.querySelector<HTMLElement>("select, button:not(:disabled)") ?? el).focus({ preventScroll: true });
+  }, [jump, focus]);
 }
-
