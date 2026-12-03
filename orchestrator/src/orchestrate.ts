@@ -250,9 +250,12 @@ async function runResearchInner(cfg: RunConfig, deps: Deps, onlyStages?: Stage[]
     engine: { kind: runtimeKind, binary: sdk.binary, ...(capabilities ? { capabilities } : {}) },
     constitution: { path: cfg.constitutionPath, sha256: sha256File(cfg.constitutionPath) },
     // 提示词目录里这次研究会用到的那几份(promptRef = id@version#sha8,只记引用不记正文):
-    // 垂类的阶段施工单 + 本机 Agent 执行器的系统提示。和宪法 sha 一起,回头能分清结果差别来自哪一层
+    // 垂类的阶段施工单 + 报告扩展章节清单 + 执行器自己的提示(本机 Agent 的系统提示 / 模型 API 工具循环的固定说明)。
+    // 和宪法 sha 一起,回头能分清结果差别来自哪一层
     prompt_refs: [
       ...(runtimeKind === "local_agent" ? promptRefsWithPrefix("core.research.") : []),
+      ...(runtimeKind === "direct" ? promptRefsWithPrefix("core.direct.") : []),
+      ...promptRefsWithPrefix("core.report."),
       ...promptRefsWithPrefix(`${currentPlugin().id}.research.`),
     ],
     stop_guard: { blocks: 0, terminations: 0 },

@@ -30,6 +30,7 @@ import { RESTART_EXIT_CODE, UpdateRunner } from "./update_apply.ts";
 import { UI_PORT } from "./brand.ts";
 import { BackgroundJobs } from "./background_jobs.ts";
 import { validatePromptCatalog } from "./prompt_catalog.ts";
+import { checkDebatePrompts } from "./debate.ts";
 import { debateBackground } from "./service.ts";
 
 import { IMPORT_MAX_TOTAL_BYTES, ServiceError, closeFetchPools, auditCheckHead, auditRegister, auditVerify, chatSend, compareRuns, llmProbe, translateHeadlines, evidenceAlerts, guidedToolTurn, listTools, runToolRequest, fetchEndpoint, ingestFiles, debateAdvance, debateStart, ledgerKinds, ledgerLabels, ledgerList, localAgents, productInfo, ledgerRemove, ledgerSnapshot, ledgerUpsert, assertGenericLedgerWrite, pageQuery, getEvidence, credentialStatus, setCodeBuddyLocation, setCredential, getReport, knowledgeRecall, listEndpoints, listRuns, readRunFile, redact, reportDelete, reportDownload, reportPreview, reportUpload, reportsList, researchStatus, safePath, serviceContext, deleteRun, startResearch, thermoSeries, type ServiceContext } from "./service.ts";
@@ -702,7 +703,7 @@ async function main(): Promise<void> {
   if (!loopback && !process.env.VRA_API_TOKEN) { console.error("[api] 非回环地址绑定必须显式设置 VRA_API_TOKEN"); process.exit(2); }
   const ctx = serviceContext();
   // 提示词目录启动时整体校验一次:缺文件、frontmatter 或变量对不上就不起服务,别等到用户点了 AI 才报错
-  try { validatePromptCatalog(); }
+  try { validatePromptCatalog(); checkDebatePrompts(); }
   catch (e) { console.error(`[api] ${e instanceof Error ? e.message : String(e)}`); process.exit(2); }
   loadSavedAgentPaths(ctx.dataRoot);
   // 双进程形态(启动器设 VRA_BACKGROUND_PROCESS=separate):定时任务与后台服务都在 worker.ts 进程里,

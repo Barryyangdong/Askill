@@ -31,7 +31,7 @@ import { ChatError, REPLY_TRUNCATED, applyGate, chatSend as chatSendCore, llmPro
 import { DirectTransportError, chatCompletion } from "./engines/direct_transport.ts";
 import { REQUEST_LLM_META_VAR, RUNTIME_KEY_VAR, assertExecutionMode, defaultLlm, requestLlmMeta, resolveDirectProvider, resolveRuntimeProvider, resolveSelectedRuntime, runtimeBrainLabel, runtimeSourceFingerprint, RuntimeProviderError, templateMatrix, type LlmOverride, type DefaultSourceOptions } from "./runtime_provider.ts";
 import { promptRef, renderPrompt } from "./prompt_catalog.ts";
-import { DebateError, MAX_DEBATE_MESSAGE, DEBATE_TURN_TIMEOUT_MS, debatePreamble, advanceDebate, startDebate, supplementDebate, getDebate, type DebateState, type DebateEvent } from "./debate.ts";
+import { DebateError, MAX_DEBATE_MESSAGE, DEBATE_TURN_TIMEOUT_MS, debatePreamble, debateStagePromptRefs, advanceDebate, startDebate, supplementDebate, getDebate, type DebateState, type DebateEvent } from "./debate.ts";
 import { IngestError, MAX_TOTAL_BYTES, ingestFiles as ingestFilesCore, type IngestFileInput, type IngestResult } from "./ingest.ts";
 import { LedgerError, checkRecord as checkLedgerRecord, insertRecords as insertLedgerRecords, receiptOf, cancelReceipt, kinds as ledgerKindDefs, labels as ledgerLabelDefs, listRecordsChecked, listRecords as listRecordsOf, removeRecord as removeLedgerRecord, replaceRecords as replaceLedgerRecords, upsertRecord as upsertLedgerRecord, type GroupInputs, type LedgerIssue, type LedgerRecord } from "./ledger.ts";
 import { recallKnowledge, type KnowledgeRecall } from "./knowledge.ts";
@@ -1623,7 +1623,7 @@ export async function debateBackground(ctx: ServiceContext, req: Parameters<type
         const done = new Set(latest.stages.filter(s => s.status === "done").map(s => s.id));
         const refs = [...new Set([
           promptRef("core.debate.preamble"), ...(debateDef.outputLanguage === "zh" ? [promptRef("core.debate.format-zh")] : []),
-          ...debateDef.stages.filter(s => done.has(s.id)).flatMap(s => s.promptRefs ?? []),
+          ...debateDef.stages.filter(s => done.has(s.id)).flatMap(s => debateStagePromptRefs(s)),
         ])];
         let brain = "";
         try { brain = brainLabelOf(ctx, checkLlmShape(req.llm)); } catch { /* 来源解析不了只是少记一项 */ }

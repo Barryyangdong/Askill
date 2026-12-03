@@ -426,7 +426,8 @@ test("happy path:六阶段一次通过 → complete,exit 0,manifest 过 schema",
   // 提示词版本:垂类研究施工单全部记下;没有本机 Agent 时不记执行器系统提示
   assert.ok(r.manifest.prompt_refs?.includes(promptRef("finance.research.common-header")));
   assert.ok(r.manifest.prompt_refs?.includes(promptRef("finance.research.stage-report")));
-  assert.ok(!r.manifest.prompt_refs?.some((ref) => ref.startsWith("core.research.")));
+  assert.ok(!r.manifest.prompt_refs?.some((ref) => ref.startsWith("core.research.") || ref.startsWith("core.direct.")));
+  assert.ok(r.manifest.prompt_refs?.includes(promptRef("core.report.extra-sections")));
   const types = runner.logs.map((l) => l.type);
   assert.ok(types.includes("research.started") && types.includes("report.ready") && types.includes("research.finished"));
   assert.equal(types.filter((t) => t === "stage.completed").length, 6);

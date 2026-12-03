@@ -123,23 +123,23 @@ const rules = (summary: boolean) => renderPrompt("finance.weekly.rules", {
   length_rule: renderPrompt(summary ? "finance.weekly.length-summary" : "finance.weekly.length-section"),
 });
 
-interface SectionDef { id: WeeklySectionId; desc: string; prompt: string }
+interface SectionDef { id: WeeklySectionId; desc: string; prompt: () => string }
 const SECTIONS: SectionDef[] = [
   {
     id: "trend", desc: "涨停家数、最高板、炸板率、赚钱效应、亏钱效应、晋级率逐日走势,和上周比",
-    prompt: renderPrompt("finance.weekly.section-trend"),
+    prompt: () => renderPrompt("finance.weekly.section-trend"),
   },
   {
     id: "themes", desc: "每天的头部题材、题材状态、集中度、最高标换没换人",
-    prompt: renderPrompt("finance.weekly.section-themes"),
+    prompt: () => renderPrompt("finance.weekly.section-themes"),
   },
   {
     id: "verify", desc: "本周明日验证的对账:几条成立、哪些读数判断得准",
-    prompt: renderPrompt("finance.weekly.section-verify"),
+    prompt: () => renderPrompt("finance.weekly.section-verify"),
   },
   {
     id: "summary", desc: "这一周最重要的几点、分项之间的矛盾、下周看什么",
-    prompt: renderPrompt("finance.weekly.section-summary"),
+    prompt: () => renderPrompt("finance.weekly.section-summary"),
   },
 ];
 const LABEL = new Map<string, string>(WEEKLY_SECTIONS.map((s) => [s.id, s.label]));
@@ -166,13 +166,13 @@ export function messageFor(week: WeekInfo) {
       return [
         head,
         ...summaryInputs(s),
-        renderPrompt("finance.review.role", { role: def.prompt }),
+        renderPrompt("finance.review.role", { role: def.prompt() }),
         rules(true),
         renderPrompt("finance.review.delivery"),
       ].filter(Boolean).join("\n\n");
     }
     const d = s.dossiers.get(def.id)!;
-    return [head, ...sectionFrame(d, def.prompt, rules(false))].filter(Boolean).join("\n\n");
+    return [head, ...sectionFrame(d, def.prompt(), rules(false))].filter(Boolean).join("\n\n");
   };
 }
 
