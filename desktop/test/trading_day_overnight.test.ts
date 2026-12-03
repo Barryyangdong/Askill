@@ -38,3 +38,27 @@ test("页面开过夜：北京日期变了就重取交易日历，今天不会�
   await loadTradingCalendar(false, { today: "2026-11-30", fetchCalendar });
   assert.equal(calls.length, 3);
 });
+
+test("取到的日历窗口接进本机历史：第二天打开时核对范围往前延，没有多发请求", async () => {
+  const store = new Map<string, string>();
+  const fake = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } };
+  const had = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { value: fake, configurable: true, writable: true });
+  try {
+    const calls: string[] = [];
+    const env = (from: string, dates: string[]) => ({ envelope: { extra: { window: [from, dates.at(-1)], trading_dates: dates, last_trading_day: dates.at(-1) } } });
+    let next = env("2026-10-28", ["2026-10-29", "2026-11-27"]);
+    const fetchCalendar = async () => { calls.push("fetch"); return next; };
+    useTradingDayStore.setState({ calendarState: "idle", calendarDay: null });
+    await loadTradingCalendar(false, { today: "2026-11-27", fetchCalendar });
+    next = env("2026-10-31", ["2026-11-27", "2026-11-30"]);
+    await loadTradingCalendar(false, { today: "2026-11-30", fetchCalendar });
+    const cal = useTradingDayStore.getState().calendar;
+    assert.equal(calls.length, 2, "每天还是只取一次");
+    assert.equal(cal.verifiedFrom, "2026-10-28", "前一天的窗口接上了");
+    assert.deepEqual(cal.tradingDates, ["2026-10-29", "2026-11-27", "2026-11-30"]);
+    assert.ok(store.has("askill-trade-calendar-history"));
+  } finally {
+    if (had) Object.defineProperty(globalThis, "localStorage", had); else delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
+});
