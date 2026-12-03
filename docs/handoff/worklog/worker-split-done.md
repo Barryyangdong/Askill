@@ -70,7 +70,7 @@ startup.ts（启动器，macOS / Linux）
 
 ## 6. 没验证 / 遗留
 
-- Windows：第二轮已改为经后端守护进程运行（见第 7 节），真 Windows 仍未实测。
+- Windows：第二轮已改为经后端守护进程运行（见第 7 节），第三轮接住更新后重启（见第 8 节），真 Windows 仍未实测。
 - 远程模式、LAN 模式、免安装包（macOS 的 `start-portable.sh` 走 `scripts/start --prebuilt`）走同一启动器，代码路径已覆盖，但只实测了本机 `--prebuilt` 模式。
 - 更新后整套重启（退出码 75）只由单元测试覆盖，没有端到端实测。
 - 模式工作室、条件核验、盘中快照状态的跨进程读改写竞态：第二轮已修（见第 7 节）。
@@ -84,7 +84,7 @@ startup.ts（启动器，macOS / Linux）
 
 - 新增 `orchestrator/src/backend_supervisor.ts`：复用 `startup.ts` 的 `superviseBackend`，拉起 `api.ts` 与 `worker.ts`（都带 `VRA_BACKGROUND_PROCESS=separate`、`windowsHide`），各自按退避重启。API 放弃重启或正常收工时，它带同样的退出码结束并关掉后台进程；Ctrl+C / 关闭信号先停重启再结束两个子进程；后台进程放弃只打一行说明。
 - `scripts/start.ps1` 只改了一行：原来直接起 `api.ts` 的 `Start-Process` 换成起 `backend_supervisor.ts`（端口、`--host 127.0.0.1` 不变）。端口选择与回退、页面进程、就绪检查、进程树记录与清理（`$apiTree` 会收进它的子孙）、`CODEBUDDY_BIN` 等环境变量都照旧。`start.cmd`、免安装包的 `start-portable.ps1` 都经 `start.ps1`，不用改。
-- 子进程拿不到 `VRA_LAUNCHER_RESTART`：PowerShell 启动器接不住「更新后整套重启」，与改动前一致（更新后需要手动重开）。
+- （第三轮已改：守护进程接住更新后的重启，见第 8 节。）
 - 验证：`test/backend_supervisor.test.ts`（参数、子进程环境、崩溃隔离、API 放弃时收尾、关停、ps1 接线）。macOS 上直接运行守护进程实测：强杀 API、强杀后台进程都各自 1 秒后重启，另一方 pid 不变；SIGINT 后全部退出。**真 Windows 未验证**（Ctrl+C 在控制台进程组里的传递、`taskkill /T` 清理新增的一层进程，都需要在 Windows 上跑一次）。
 
 ### 7.2 跨进程读改写竞态
@@ -100,3 +100,11 @@ startup.ts（启动器，macOS / Linux）
 | 盘中快照 `status.json` | 无锁读改写 | 锁内读改写；快照文件已存在时，晚到的失败 / 跳过不再盖掉「已存」 |
 
 验证：`test/cross_process_races.test.ts`（6 例，真子进程）：两个进程同时各存 150 条规则 / 各写 150 次状态都不丢（临时去掉锁跑过，会丢：规则只剩 116 条、状态测试失败）；持锁时手动观察说明在忙、后台观察让出；条件核验在别处评估时跳过（对照：锁释放后真去取数）；快照手动补存在别处存时不取数；强杀持有者后锁立即可用。
+
+## 8. 第三轮（分支 `worker-split-3`）：Windows 一键更新后自动重启
+
+- `backend_supervisor.ts`：API 以 75 退出（一键更新装好新代码后的约定）时，不结束守护进程，而是先结束旧的后台进程并等它退出（最多 10 秒），再用新进程拉起 API 与后台进程，新一代读到新代码；之后的崩溃隔离、退避重启照旧；重启途中收到关停就不再拉起。
+- 子进程环境带 `VRA_LAUNCHER_RESTART=backend`（macOS / Linux 启动器仍是 `1`，表示整套重启）。`update_apply.launcherRestart()` 解析它：`1` → 整套，`backend` → 只能换后端。
+- 页面服务器（`start.ps1` 起的 vite 或 `--prebuilt` 的静态服务）不在守护范围、不重启。vite 开发模式下页面源码改动会热更新；但 `desktop/package.json` / `desktop/package-lock.json` 变了时需要重新装依赖并重启 vite，在 PowerShell 启动器里做风险太大，所以这种情况仍报「手动」，横幅写明「页面用到的依赖有变化：请关掉启动窗口，再重新运行启动命令。」其余情况（含只有后端依赖变了，新进程直接用新装的依赖）报「自动」，页面照常轮询到新版本后刷新。
+- 局限：守护进程自身（`backend_supervisor.ts`）仍是旧代码，下次手动启动才换；它的逻辑很薄，一般无影响。`--prebuilt` 模式下页面静态文件是否随更新重建，沿用 `update_apply` 原有逻辑，本轮未改。
+- 验证：`test/backend_supervisor.test.ts`（75 退出 → 先杀旧后台进程、等退出、起第二代，不走退避；新一代崩溃仍只重启自己；再更新一次得第三代；关停结束最新一代；重启途中关停不再拉起）、`test/update_apply.test.ts`（Windows + backend：自动；只后端依赖变：自动；页面依赖变：手动并带原因；Windows 无声明：手动；POSIX 整套：页面依赖变也自动；`launcherRestart` 解析）。**真 Windows 未验证**，也没有端到端跑过一次真实更新。
