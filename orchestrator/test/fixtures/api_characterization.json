@@ -1,0 +1,3553 @@
+{
+  "origin 非本机": {
+    "status": 403,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "28",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "forbidden_origin"
+    }
+  },
+  "origin 本机放行": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "29",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "ok": true,
+      "version": "<VERSION>"
+    }
+  },
+  "sec-fetch-site 跨站": {
+    "status": 403,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "32",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "forbidden_cross_site"
+    }
+  },
+  "sec-fetch-site same-site 也拒": {
+    "status": 403,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "32",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "forbidden_cross_site"
+    }
+  },
+  "POST 非 JSON": {
+    "status": 415,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "37",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "content_type_must_be_json"
+    }
+  },
+  "POST 无 content-type": {
+    "status": 415,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "37",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "content_type_must_be_json"
+    }
+  },
+  "无鉴权": {
+    "status": 401,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "24",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "unauthorized"
+    }
+  },
+  "错 token": {
+    "status": 401,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "24",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "unauthorized"
+    }
+  },
+  "跨站先于鉴权": {
+    "status": 403,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "28",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "forbidden_origin"
+    }
+  },
+  "login 错 token": {
+    "status": 401,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "24",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "unauthorized"
+    }
+  },
+  "login 成功": {
+    "status": 302,
+    "headerNames": [
+      "Set-Cookie",
+      "Location",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection",
+      "Transfer-Encoding"
+    ],
+    "headers": {
+      "set-cookie": "vibe_astock_token=characterization-token-0123456789; HttpOnly; SameSite=Strict; Path=/",
+      "location": "/ui",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close",
+      "transfer-encoding": "chunked"
+    },
+    "body": ""
+  },
+  "POST login 不是登录": {
+    "status": 404,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "21",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "not found"
+    }
+  },
+  "cookie 访问白名单 /ui": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Content-Security-Policy",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "text/html; charset=utf-8",
+      "content-length": "1214",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; sandbox allow-same-origin",
+      "connection": "close"
+    },
+    "body": "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>短线王 · 运行列表</title><style>body{font-family:-apple-system,'PingFang SC',sans-serif;margin:0;background:#f6f7f9;color:#1f2328}header{background:#1f2d3d;color:#fff;padding:14px 20px}main{padding:16px 20px}table{border-collapse:collapse;background:#fff;font-size:14px}th,td{border:1px solid #e2e8f0;padding:6px 10px;text-align:left}th{background:#eef2f7}a{color:#1d4ed8}pre{background:#fff;border:1px solid #e2e8f0;padding:12px;white-space:pre-wrap;font-size:13px}.tag{padding:1px 6px;border-radius:4px;background:#e2e8f0}.complete{background:#d1fae5}.failed{background:#fee2e2}.incomplete,.stale{background:#fef3c7}</style></head><body><header><h1>短线王 · 运行列表</h1><div>本机只读页面,只列出运行记录。</div></header><main><table><thead><tr><th>run_id</th><th>主体</th><th>状态</th><th>开始</th><th>结束</th><th></th></tr></thead><tbody><tr><td><a href=\"/ui/runs/r1\">r1</a></td><td>300308</td><td><span class=\"tag complete\">complete</span></td><td><TIME></td><td><TIME></td><td><a href=\"/runs/r1/viewer\">查看器</a></td></tr></tbody></table></main></body></html>"
+  },
+  "cookie 访问 /runs": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "219",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": [
+      {
+        "run_id": "r1",
+        "status": "complete",
+        "symbol": "300308",
+        "name": null,
+        "market": null,
+        "started_at": "<TIME>",
+        "finished_at": "<TIME>",
+        "stages_done": 1,
+        "stages_total": 1,
+        "test_scenario": false
+      }
+    ]
+  },
+  "cookie 访问 /runs/r1/status": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "287",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "run_id": "r1",
+      "exists": true,
+      "status": "complete",
+      "exit_code": 0,
+      "stages": [
+        {
+          "stage": "profile",
+          "status": "complete",
+          "attempts": 1
+        }
+      ],
+      "evidence_count": 1,
+      "calculation_count": 0,
+      "finished_at": "<TIME>",
+      "last_events": [],
+      "report": true,
+      "viewer": "runs/r1/viewer.html",
+      "failure": null
+    }
+  },
+  "cookie 访问非白名单 /health": {
+    "status": 401,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "24",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "unauthorized"
+    }
+  },
+  "cookie 访问 /runs/r1/evidence 不在白名单": {
+    "status": 401,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "24",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "unauthorized"
+    }
+  },
+  "cookie 不能 POST": {
+    "status": 401,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "24",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "unauthorized"
+    }
+  },
+  "ui 列表": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Content-Security-Policy",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "text/html; charset=utf-8",
+      "content-length": "1214",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; sandbox allow-same-origin",
+      "connection": "close"
+    },
+    "body": "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>短线王 · 运行列表</title><style>body{font-family:-apple-system,'PingFang SC',sans-serif;margin:0;background:#f6f7f9;color:#1f2328}header{background:#1f2d3d;color:#fff;padding:14px 20px}main{padding:16px 20px}table{border-collapse:collapse;background:#fff;font-size:14px}th,td{border:1px solid #e2e8f0;padding:6px 10px;text-align:left}th{background:#eef2f7}a{color:#1d4ed8}pre{background:#fff;border:1px solid #e2e8f0;padding:12px;white-space:pre-wrap;font-size:13px}.tag{padding:1px 6px;border-radius:4px;background:#e2e8f0}.complete{background:#d1fae5}.failed{background:#fee2e2}.incomplete,.stale{background:#fef3c7}</style></head><body><header><h1>短线王 · 运行列表</h1><div>本机只读页面,只列出运行记录。</div></header><main><table><thead><tr><th>run_id</th><th>主体</th><th>状态</th><th>开始</th><th>结束</th><th></th></tr></thead><tbody><tr><td><a href=\"/ui/runs/r1\">r1</a></td><td>300308</td><td><span class=\"tag complete\">complete</span></td><td><TIME></td><td><TIME></td><td><a href=\"/runs/r1/viewer\">查看器</a></td></tr></tbody></table></main></body></html>"
+  },
+  "ui 运行": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Content-Security-Policy",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "text/html; charset=utf-8",
+      "content-length": "1095",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; sandbox allow-same-origin",
+      "connection": "close"
+    },
+    "body": "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>短线王 · r1</title><style>body{font-family:-apple-system,'PingFang SC',sans-serif;margin:0;background:#f6f7f9;color:#1f2328}header{background:#1f2d3d;color:#fff;padding:14px 20px}main{padding:16px 20px}table{border-collapse:collapse;background:#fff;font-size:14px}th,td{border:1px solid #e2e8f0;padding:6px 10px;text-align:left}th{background:#eef2f7}a{color:#1d4ed8}pre{background:#fff;border:1px solid #e2e8f0;padding:12px;white-space:pre-wrap;font-size:13px}.tag{padding:1px 6px;border-radius:4px;background:#e2e8f0}.complete{background:#d1fae5}.failed{background:#fee2e2}.incomplete,.stale{background:#fef3c7}</style></head><body><header><h1>r1 · <span class=\"tag complete\">complete</span></h1><div><a style=\"color:#9cf\" href=\"/ui\">← 运行列表</a> · 证据 1 · 计算 0 · <a style=\"color:#9cf\" href=\"/runs/r1/viewer\">打开证据查看器</a></div></header><main><h2>阶段</h2><ul><li>profile <span class=\"tag complete\">complete</span> × 1</li></ul><h2>report.md</h2><pre># 报告\n</pre></main></body></html>"
+  },
+  "ui 运行不存在": {
+    "status": 404,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "23",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "no such run"
+    }
+  },
+  "ui 坏编码": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "84",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_path",
+      "message": "网址编码无效，请从栏目入口重新打开"
+    }
+  },
+  "未知路由": {
+    "status": 404,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "21",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "not found"
+    }
+  },
+  "未知方法": {
+    "status": 404,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "21",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "not found"
+    }
+  },
+  "尾斜杠精确路由": {
+    "status": 404,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "21",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "not found"
+    }
+  },
+  "双斜杠精确路由": {
+    "status": 404,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "21",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "not found"
+    }
+  },
+  "preference-backup GET": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "287",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "version": 1,
+      "created_at": "<TIME>",
+      "preferences": {
+        "workspace": {
+          "revision": 0,
+          "value": null
+        },
+        "candidate-presets": {
+          "revision": 0,
+          "value": null
+        },
+        "candidate-form": {
+          "revision": 0,
+          "value": null
+        },
+        "workbench": {
+          "revision": 0,
+          "value": null
+        },
+        "chart-settings": {
+          "revision": 0,
+          "value": null
+        }
+      }
+    }
+  },
+  "preference-backup POST 坏": {
+    "status": 500,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "20",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "internal"
+    }
+  },
+  "source-health": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "2",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": []
+  },
+  "preferences GET": {
+    "status": 500,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "20",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "internal"
+    }
+  },
+  "preferences POST 冲突": {
+    "status": 409,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "69",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "设置保存失败或版本已变化，请重新载入。"
+    }
+  },
+  "preferences POST 新建": {
+    "status": 409,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "69",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "设置保存失败或版本已变化，请重新载入。"
+    }
+  },
+  "preferences 尾斜杠": {
+    "status": 500,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "20",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "internal"
+    }
+  },
+  "preferences 三段": {
+    "status": 404,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "21",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "not found"
+    }
+  },
+  "background-jobs 列表": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "2",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": []
+  },
+  "background-jobs 不存在": {
+    "status": 404,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "27",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "任务不存在"
+    }
+  },
+  "background-jobs 取消": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "19",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "requested": false
+    }
+  },
+  "background-jobs 取消带尾段": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "19",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "requested": false
+    }
+  },
+  "background-jobs 参数无效": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "30",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "任务参数无效"
+    }
+  },
+  "background-jobs 种类无效": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "30",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "任务参数无效"
+    }
+  },
+  "health": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "29",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "ok": true,
+      "version": "<VERSION>"
+    }
+  },
+  "product": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "566",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "version": "<VERSION>",
+      "provider": {
+        "profile": null,
+        "kind": null,
+        "label": null,
+        "base_url": null,
+        "env_key": null,
+        "key_present": null,
+        "verification": null
+      },
+      "defaults": {
+        "model": null,
+        "max_retries": 2,
+        "gate_retries": 2,
+        "turn_timeout_min": 30,
+        "fetch_timeout_sec": 180
+      },
+      "provider_templates": {},
+      "capabilities": {
+        "workbuddy_require_ready": true,
+        "workbuddy_match_path": true,
+        "workbuddy_browser_handoff": true
+      },
+      "paths": {
+        "data_root": "<ROOT>/.local",
+        "python": "python3-not-used"
+      },
+      "sources": [
+        "builtin"
+      ],
+      "ignored_legacy": [],
+      "config_error": null
+    }
+  },
+  "update GET": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "163",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "enabled": true,
+      "skip_version": null,
+      "checked_at": null,
+      "latest": null,
+      "error": null,
+      "current": "<VERSION>",
+      "install": "source",
+      "env_disabled": true,
+      "update_available": false
+    }
+  },
+  "update apply 远程": {
+    "status": 403,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "28",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "remote_forbidden"
+    }
+  },
+  "update apply_status 远程": {
+    "status": 403,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "28",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "remote_forbidden"
+    }
+  },
+  "update apply_status 本机": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "16",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "state": "idle"
+    }
+  },
+  "update 未知动作": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "90",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_update_action",
+      "message": "action 只能是 disable / enable / skip / check"
+    }
+  },
+  "update disable": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "164",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "enabled": false,
+      "skip_version": null,
+      "checked_at": null,
+      "latest": null,
+      "error": null,
+      "current": "<VERSION>",
+      "install": "source",
+      "env_disabled": true,
+      "update_available": false
+    }
+  },
+  "update skip 坏版本": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "85",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_update_action",
+      "message": "要跳过的版本号看不懂,例如 2.1.0"
+    }
+  },
+  "local-agents GET": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "<LEN>",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    }
+  },
+  "handoff 远程": {
+    "status": 403,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "28",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "remote_forbidden"
+    }
+  },
+  "handoff 缺编号": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "60",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "缺少本次接入编号"
+    }
+  },
+  "handoff 未知": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "54",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "未知接入操作"
+    }
+  },
+  "handoff claim 外部编号": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "19",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "state": "expired"
+    }
+  },
+  "handoff fail": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "11",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "ok": true
+    }
+  },
+  "handoff 非对象体": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "60",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "缺少本次接入编号"
+    }
+  },
+  "connect 远程": {
+    "status": 403,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "28",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "remote_forbidden"
+    }
+  },
+  "connect 未知动作": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "54",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "未知接入操作"
+    }
+  },
+  "connect status 过期": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "82",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "connect_expired",
+      "message": "这次接入已经结束，请重新开始"
+    }
+  },
+  "connect cancel 过期": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "82",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "connect_expired",
+      "message": "这次接入已经结束，请重新开始"
+    }
+  },
+  "match 远程": {
+    "status": 403,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "28",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "remote_forbidden"
+    }
+  },
+  "match 相对路径": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "68",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_agent_path",
+      "message": "需要 CLI 文件绝对路径"
+    }
+  },
+  "path require_ready 非布尔": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "71",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_agent_path",
+      "message": "require_ready 必须是布尔值"
+    }
+  },
+  "path 远程": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "166",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "remote_forbidden",
+      "message": "远程访问模式下不能在页面里修改 WorkBuddy 的位置：请部署者用环境变量 CODEBUDDY_BIN 指定后重启"
+    }
+  },
+  "settings 未知": {
+    "status": 404,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "21",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "not found"
+    }
+  },
+  "settings sec-contact": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "45",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "source": "none",
+      "masked": null,
+      "valid": false
+    }
+  },
+  "settings sec-contact 远程写": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "165",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "remote_forbidden",
+      "message": "远程访问模式下不能在页面里修改 SEC 联系方式：请部署者用环境变量 VRA_SEC_CONTACT 设置后重启"
+    }
+  },
+  "endpoints": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "2",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": []
+  },
+  "page 未知": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "238",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "unknown_query",
+      "message": "view_limits, review_breadth, review_trend, review_indicators, review_funds, signals, radar, sectors, shortline, shortline_facts, shortline_themes, shortline_cycle, shortline_ladder, shortline_rotation"
+    }
+  },
+  "page POST 未知": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "238",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "unknown_query",
+      "message": "view_limits, review_breadth, review_trend, review_indicators, review_funds, signals, radar, sectors, shortline, shortline_facts, shortline_themes, shortline_cycle, shortline_ladder, shortline_rotation"
+    }
+  },
+  "tools": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "324",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "tools": [
+        {
+          "name": "backtest",
+          "label": "回测"
+        },
+        {
+          "name": "calc",
+          "label": "确定性计算"
+        },
+        {
+          "name": "kline",
+          "label": "K 线"
+        },
+        {
+          "name": "xray",
+          "label": "持仓体检"
+        },
+        {
+          "name": "replay",
+          "label": "历史情景回放"
+        },
+        {
+          "name": "events",
+          "label": "事件回看"
+        },
+        {
+          "name": "perf",
+          "label": "收益率"
+        },
+        {
+          "name": "search",
+          "label": "找标的"
+        }
+      ]
+    }
+  },
+  "tool 未知": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "118",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_tool_request",
+      "message": "工具请求必须只包含 input、executionMode 和可选 llm、cachePolicy"
+    }
+  },
+  "guided-progress": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "4",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": null
+  },
+  "guided-tool 未知": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "57",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "not_found",
+      "message": "没有这个工具:nope"
+    }
+  },
+  "guided-job 不支持": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "42",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "此工具不支持后台任务"
+    }
+  },
+  "debate stream 坏代码": {
+    "status": 200,
+    "headerNames": [
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Content-Type",
+      "X-Accel-Buffering",
+      "Connection",
+      "Transfer-Encoding"
+    ],
+    "headers": {
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "content-type": "application/x-ndjson; charset=utf-8",
+      "x-accel-buffering": "no",
+      "connection": "close",
+      "transfer-encoding": "chunked"
+    },
+    "body": {
+      "type": "error",
+      "message": "还没有选择 AI 来源：请在页面「接入 AI」里选一个，或在 <数据根>/config.json 写 provider.profile、或设环境变量 VRA_PROVIDER"
+    }
+  },
+  "debate 坏代码": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "204",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "ai_source_not_configured",
+      "message": "还没有选择 AI 来源：请在页面「接入 AI」里选一个，或在 <数据根>/config.json 写 provider.profile、或设环境变量 VRA_PROVIDER"
+    }
+  },
+  "debate advance 不存在": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "204",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "ai_source_not_configured",
+      "message": "还没有选择 AI 来源：请在页面「接入 AI」里选一个，或在 <数据根>/config.json 写 provider.profile、或设环境变量 VRA_PROVIDER"
+    }
+  },
+  "fetch 未知端点": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "68",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "unknown_endpoint",
+      "message": "注册表无端点 \"nope\""
+    }
+  },
+  "tasks 无效": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "68",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "invalid_task_request",
+      "message": "任务请求缺少 task"
+    }
+  },
+  "tasks resume 无效": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "95",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "invalid_task_resume",
+      "message": "恢复请求缺少合法运行编号或路由指纹"
+    }
+  },
+  "chat confirm 无效": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "90",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "confirmation_expired",
+      "message": "研究确认已过期，请重新提出任务"
+    }
+  },
+  "chat progress": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "4",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": null
+  },
+  "chat progress 空": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "4",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": null
+  },
+  "chat 坏进度编号": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "76",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_progress_id",
+      "message": "任务状态编号无效或已占用"
+    }
+  },
+  "translate 无效": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "84",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_translation_items",
+      "message": "标题翻译每批只接受 1–16 条"
+    }
+  },
+  "llm-probe 失效接入": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "90",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "invalid_handoff",
+      "message": "本次 WorkBuddy 接入已失效，请重新连接"
+    }
+  },
+  "import 无效": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "204",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "ai_source_not_configured",
+      "message": "还没有选择 AI 来源：请在页面「接入 AI」里选一个，或在 <数据根>/config.json 写 provider.profile、或设环境变量 VRA_PROVIDER"
+    }
+  },
+  "reports 列表": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "2",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": []
+  },
+  "reports 上传无效": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "61",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_report_name",
+      "message": "资料文件名无效"
+    }
+  },
+  "reports 上传": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "198",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "id": "<HEX32>",
+      "name": "笔记.txt",
+      "size": 38,
+      "ext": "TXT",
+      "ts": 0,
+      "uploaded_at": "<TIME>",
+      "chars": 18,
+      "pages": null,
+      "truncated": false,
+      "symbols": []
+    }
+  },
+  "reports 下载": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Content-Disposition",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "text/plain; charset=utf-8",
+      "content-length": "38",
+      "content-disposition": "attachment; filename*=UTF-8''%E7%AC%94%E8%AE%B0.txt",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": "示例资料正文 300308 一些文字"
+  },
+  "reports 预览": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "275",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "report": {
+        "id": "<HEX32>",
+        "name": "笔记.txt",
+        "size": 38,
+        "ext": "TXT",
+        "ts": 0,
+        "uploaded_at": "<TIME>",
+        "chars": 18,
+        "pages": null,
+        "truncated": false,
+        "symbols": []
+      },
+      "text": "示例资料正文 300308 一些文字",
+      "truncated": false
+    }
+  },
+  "reports 删除": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "16",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "removed": true
+    }
+  },
+  "reports 删除不存在": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "54",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_report_id",
+      "message": "资料 id 无效"
+    }
+  },
+  "reports 下载不存在": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "54",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_report_id",
+      "message": "资料 id 无效"
+    }
+  },
+  "reports 预览不存在": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "54",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_report_id",
+      "message": "资料 id 无效"
+    }
+  },
+  "research 无效": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "52",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_symbol",
+      "message": "非法代码 \"\""
+    }
+  },
+  "research cancel 多余字段": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "63",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "取消只接受研究编号"
+    }
+  },
+  "research cancel 不存在": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "97",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "cancel_unavailable",
+      "message": "此研究未由当前版本启动，无法安全取消"
+    }
+  },
+  "runs 删除不存在": {
+    "status": 404,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "53",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "run_id": "nope",
+      "deleted": false,
+      "error": "not_found"
+    }
+  },
+  "runs 列表": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "219",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": [
+      {
+        "run_id": "r1",
+        "status": "complete",
+        "symbol": "300308",
+        "name": null,
+        "market": null,
+        "started_at": "<TIME>",
+        "finished_at": "<TIME>",
+        "stages_done": 1,
+        "stages_total": 1,
+        "test_scenario": false
+      }
+    ]
+  },
+  "alerts 无代码": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "53",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_symbol",
+      "message": "要给一个代码"
+    }
+  },
+  "runs status": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "287",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "run_id": "r1",
+      "exists": true,
+      "status": "complete",
+      "exit_code": 0,
+      "stages": [
+        {
+          "stage": "profile",
+          "status": "complete",
+          "attempts": 1
+        }
+      ],
+      "evidence_count": 1,
+      "calculation_count": 0,
+      "finished_at": "<TIME>",
+      "last_events": [],
+      "report": true,
+      "viewer": "runs/r1/viewer.html",
+      "failure": null
+    }
+  },
+  "runs report": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "100",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "run_id": "r1",
+      "report": "# 报告\n",
+      "appendix": null,
+      "availability": "ready",
+      "run_status": "complete"
+    }
+  },
+  "runs compare": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "504",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "run_id": "r1",
+      "runs": [
+        {
+          "run_id": "r1",
+          "status": "complete",
+          "started_at": "<TIME>",
+          "finished_at": "<TIME>",
+          "engine": {
+            "provider": null,
+            "version": null,
+            "model": null
+          },
+          "endpoint_scope": null,
+          "duration_s": 600,
+          "agent_s": null,
+          "stages": {
+            "complete": 1,
+            "total": 1
+          },
+          "first_pass": {
+            "passed": 0,
+            "total": 1
+          },
+          "numbers": null,
+          "evidence": {
+            "fetched": null,
+            "cited": null
+          },
+          "calcs": {
+            "cited": null,
+            "total": null
+          },
+          "gaps": null,
+          "conflicts": null,
+          "gate_hits": null,
+          "stop_blocks": null,
+          "fetch": null
+        }
+      ],
+      "omitted": 0
+    }
+  },
+  "runs evidence": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "99",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "run_id": "r1",
+      "total": 1,
+      "items": [
+        {
+          "id": "ev-111111",
+          "field": "price",
+          "value": 9,
+          "source": "tencent"
+        }
+      ]
+    }
+  },
+  "runs manifest": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "330",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "run_id": "r1",
+      "symbol": "300308",
+      "status": "complete",
+      "exit_code": 0,
+      "stages": [
+        {
+          "stage": "profile",
+          "status": "complete",
+          "attempts": 1
+        }
+      ],
+      "evidence_count": 1,
+      "calculation_count": 0,
+      "started_at": "<TIME>",
+      "finished_at": "<TIME>"
+    }
+  },
+  "runs manifest 不存在": {
+    "status": 404,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "23",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "no such run"
+    }
+  },
+  "runs viewer": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Content-Security-Policy",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "text/html; charset=utf-8",
+      "content-length": "13",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; script-src 'sha256-uHDbu5/0rdGPAaH6jZeaAWVCOwUVXfp8Ff5+lakHkJ0='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; sandbox allow-scripts",
+      "connection": "close"
+    },
+    "body": "<html></html>"
+  },
+  "runs viewer 不存在": {
+    "status": 404,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "21",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "no viewer"
+    }
+  },
+  "runs 未知子路径": {
+    "status": 404,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "21",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "not found"
+    }
+  },
+  "runs 多余尾段": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "287",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "run_id": "r1",
+      "exists": true,
+      "status": "complete",
+      "exit_code": 0,
+      "stages": [
+        {
+          "stage": "profile",
+          "status": "complete",
+          "attempts": 1
+        }
+      ],
+      "evidence_count": 1,
+      "calculation_count": 0,
+      "finished_at": "<TIME>",
+      "last_events": [],
+      "report": true,
+      "viewer": "runs/r1/viewer.html",
+      "failure": null
+    }
+  },
+  "knowledge": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "4",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": null
+  },
+  "series 不在白名单": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "58",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "unknown_endpoint",
+      "message": "未知端点:nope"
+    }
+  },
+  "series 坏编码": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "84",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_path",
+      "message": "网址编码无效，请从栏目入口重新打开"
+    }
+  },
+  "notify": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "2686",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "bodySha": "81dbdf73388647bd",
+    "bodyBytes": 2686
+  },
+  "notify 未知动作": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "57",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "not_found",
+      "message": "没有这个操作:nope"
+    }
+  },
+  "notify 四段": {
+    "status": 404,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "21",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "not found"
+    }
+  },
+  "view 未知": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "57",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "not_found",
+      "message": "没有这个视图:nope"
+    }
+  },
+  "view POST 未知": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "57",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "not_found",
+      "message": "没有这个视图:nope"
+    }
+  },
+  "view player_sync 远程": {
+    "status": 403,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "95",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "local_only",
+      "message": "请从本机工作台管理比赛浏览器和定时同步。"
+    }
+  },
+  "view player_sync 远程任意方法": {
+    "status": 403,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "95",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "local_only",
+      "message": "请从本机工作台管理比赛浏览器和定时同步。"
+    }
+  },
+  "ledger 全部": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "19296",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "bodySha": "87c8fff8cff8dc15",
+    "bodyBytes": 19296
+  },
+  "ledger 种类": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "11",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "note": []
+    }
+  },
+  "ledger 未知种类": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "70",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "unknown_kind",
+      "message": "台账没有这个种类 \"nope\""
+    }
+  },
+  "ledger 写 record null": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "57",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_record",
+      "message": "record 必须是对象"
+    }
+  },
+  "ledger 写未知种类": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "70",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "unknown_kind",
+      "message": "台账没有这个种类 \"nope\""
+    }
+  },
+  "ledger 删除缺编号": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "58",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_id",
+      "message": "id 必须是非空字符串"
+    }
+  },
+  "audit": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "243",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "entries": 0,
+      "head": null,
+      "chain_ok": true,
+      "problems": [],
+      "issues": [
+        {
+          "subject": "run",
+          "ref": "r1",
+          "kind": "unregistered",
+          "why": "还没登记（功能上线前做的，或结束时没登记上）"
+        }
+      ],
+      "consistent": {
+        "run": 0,
+        "ledger": 0
+      },
+      "head_text": null
+    }
+  },
+  "audit register 空": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "359",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "added": 1,
+      "report": {
+        "entries": 1,
+        "head": {
+          "seq": 1,
+          "hash": "<SHA256>",
+          "at": "<TIME>"
+        },
+        "chain_ok": true,
+        "problems": [],
+        "issues": [],
+        "consistent": {
+          "run": 1,
+          "ledger": 0
+        },
+        "head_text": "登记簿第 1 条 · <MINUTE> · <SHA256>"
+      }
+    }
+  },
+  "audit check-head 空": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "63",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_head",
+      "message": "请粘贴以前保存的链头"
+    }
+  },
+  "坏 JSON": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "59",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_json",
+      "message": "请求体不是合法 JSON"
+    }
+  },
+  "请求体过大": {
+    "status": 413,
+    "headerNames": [
+      "Connection",
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options"
+    ],
+    "headers": {
+      "connection": "close",
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "54",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "error": "body_too_large",
+      "message": "请求体过大"
+    }
+  },
+  "空请求体": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "53",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_run_id",
+      "message": "非法 run-id \"\""
+    }
+  },
+  "mentors 列表": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "14",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "mentors": []
+    }
+  },
+  "mentors 新建": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "171",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "id": "person-<ID>",
+      "name": "特征测试人物",
+      "summary": "由本地收录的公开资料建立人物档案。",
+      "version": "1",
+      "caseCount": 0,
+      "quoteCount": 0
+    }
+  },
+  "mentors 看板": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "<LEN>",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    }
+  },
+  "mentors pack-schema": {
+    "status": 200,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "<LEN>",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "bodyBytes": 1
+  },
+  "mentors 导入无效": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "242",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "ed string, received number；name Invalid input: expected string, received undefined；summary Invalid input: expected string, received undefined；version Invalid input: expected string, received undefined"
+    }
+  },
+  "mentors 导入放宽上限": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "242",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "ed string, received number；name Invalid input: expected string, received undefined；summary Invalid input: expected string, received undefined；version Invalid input: expected string, received undefined"
+    }
+  },
+  "mentors 其他接口仍是默认上限": {
+    "status": 413,
+    "headerNames": [
+      "Connection",
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options"
+    ],
+    "headers": {
+      "connection": "close",
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "54",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff"
+    },
+    "body": {
+      "error": "body_too_large",
+      "message": "请求体过大"
+    }
+  },
+  "mentors 不存在": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "66",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "没有找到该人物资料包"
+    }
+  },
+  "mentors 未知方法": {
+    "status": 400,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "57",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "bad_request",
+      "message": "无效的人物路径"
+    }
+  },
+  "cookie 关闭时 login": {
+    "status": 404,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "53",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "cookie login disabled (non-loopback bind)"
+    }
+  },
+  "cookie 关闭时 cookie 无效": {
+    "status": 401,
+    "headerNames": [
+      "Content-Type",
+      "Content-Length",
+      "Cache-Control",
+      "Referrer-Policy",
+      "X-Content-Type-Options",
+      "Connection"
+    ],
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": "24",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "connection": "close"
+    },
+    "body": {
+      "error": "unauthorized"
+    }
+  }
+}
