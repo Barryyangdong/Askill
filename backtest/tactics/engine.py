@@ -528,8 +528,10 @@ class Engine:
         if ind == "vol_ratio":
             if pos < 5 or hist[pos - 5][0] != ctx.idx - 5:
                 return None
-            base = sum(hist[i][4] for i in range(pos - 5, pos)) / 5
-            return hist[pos][4] / base if base > 0 else None
+            before = [hist[i][4] for i in range(pos - 5, pos)]
+            if min(before) <= 0:                               # 前 5 日里有停牌
+                return None
+            return hist[pos][4] / (sum(before) / 5)
         if n is None:
             return None
         if ind == "ret_n":
@@ -732,6 +734,16 @@ class Engine:
                     leg.pending = "board_break"
             elif "limit_broken" in self.exits and row["zb"]:
                 leg.pending = "limit_broken"
+            elif self._faded(s, ctx):                          # 买入当天题材就退潮了：最早次日开盘卖
+                leg.pending = "theme_fade"
+
+    def _faded(self, s: Sample, ctx: DayCtx) -> bool:
+        """入选时的主题材今天是不是退潮了：退出龙头池，或天梯等级一天降了 drop 级以上。没有题材成分的日子不判。"""
+        if "theme_fade" not in self.exits or not s.theme or not ctx.modern:
+            return False
+        info = ctx.themes.get(s.theme) or {}
+        drop = int(self.exits["theme_fade"].get("drop", 2))
+        return info.get("stage") == "fading" or (info.get("level_chg") or 0) <= -drop
 
     def _fill_pending(self, ctx: DayCtx) -> None:
         still: list[Sample] = []
@@ -842,11 +854,7 @@ class Engine:
             else:
                 item = self.exits["below_vwap"]
                 vwap_hit = intraday.scan_below_vwap(me, float(item.get("pct", 0)), int(item.get("after", 935)))
-        faded = False
-        if "theme_fade" in self.exits and s.theme and ctx.modern:
-            info = ctx.themes.get(s.theme) or {}
-            drop = int(self.exits["theme_fade"].get("drop", 2))
-            faded = info.get("stage") == "fading" or (info.get("level_chg") or 0) <= -drop
+        faded = self._faded(s, ctx)
         for leg in legs:
             done = False
             # 1) 开盘：顺延下来的卖单、到期开盘卖
