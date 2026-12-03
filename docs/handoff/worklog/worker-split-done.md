@@ -1,0 +1,79 @@
+# 本机 API 与后台进程拆分（2026-12-03）
+
+对应审查 C-backend §3.1（P0-R1：API 崩溃 = 整个产品停机、盯盘与 09:25 快照中断）与 §7.3（独立采集进程）。分支 `worker-split`，基于 `round-2026-12`。
+
+## 1. 现在的进程形态
+
+```
+startup.ts（启动器，macOS / Linux）
+ ├─ api     orchestrator/src/api.ts     只处理 HTTP，不起任何定时器或后台循环      ← ChildSupervisor
+ ├─ worker  orchestrator/src/worker.ts  定时任务调度 + 已注册的后台服务，不监听端口  ← ChildSupervisor
+ └─ ui      vite（dev / preview）
+```
+
+- 启动器给 API 和 worker 同一份 `apiEnv`（远程模式下同样拿不到访问口令），并带上 `VRA_BACKGROUND_PROCESS=separate`。
+- 两个守护器各自按 1s、2s、4s…（上限 30s）退避重启，互不牵连：
+  - API 崩溃：只重启 API，worker 里的调度和监测不停；
+  - worker 崩溃：只重启 worker，页面照常可用，监测页如实显示「后台进程未在运行（正在自动重启）」，恢复后照旧记一段覆盖缺口，不补造异动；
+  - worker 连续 5 次失败放弃：只打一行说明（定时任务和持续监测暂停、页面仍可用），不关页面；
+  - API 放弃、正常收工、退出码 75（更新完成）：与以前相同，由关停监视器处理，75 仍整套重启；
+  - Ctrl+C / SIGTERM / SIGHUP：先让两个守护器停止重启，再结束页面、API、worker 三棵进程组。
+- worker 收到 SIGTERM / SIGINT：停调度、停后台服务、关常驻取数进程池，以 143 退出（单独被杀时守护器会拉起，整套关停时守护器已先停）。未捕获异常同 API 一样走 `installProcessGuards`。
+- 没有 `VRA_BACKGROUND_PROCESS=separate` 时仍是单进程（API 进程里跑调度和后台服务），这是 Windows `scripts\start.ps1`、直接运行 `api.ts`、测试里 `createApiServer` 的形态，行为与以前一致。
+
+## 2. 搬到 worker 的内容
+
+| 内容 | 位置 | 说明 |
+|---|---|---|
+| 定时任务调度（每分钟一拍） | `notify.ts startScheduler` | 盘前提醒、收盘取数、收盘摘要、自选变化、判据到期 |
+| 每拍钩子 | `finance/schedule.ts beat` | 盘中快照（含 09:25）、最近 5 个交易日收盘补取与情绪历史预热 |
+| 持续监测两个循环 | `finance/shortline/monitor.ts` | 盯盘轮询 + 异动判断、判据观察、模式观察、全市场覆盖采集 |
+| 原始响应保留清理 | `raw_retention.ts` | 双进程形态下只在 worker 注册 |
+| 常驻取数进程池 | `service.ts` | 两个进程各有一个池，各自关停时关掉 |
+
+没有搬：`BackgroundJobs`（对话、辩论、引导等由页面请求发起、进度在请求进程里读）仍在 API 进程。它们要搬得先做审查 §3.4 的统一任务队列。
+
+## 3. API 怎么拿到 worker 的状态
+
+不开新端口、不加 IPC，全部经数据目录的文件，「对方还活着吗」用 SQLite 内核锁判断（`process_ownership.ts`，持有者进程退出或被强杀时内核立即释放，不靠 PID、不靠超时）。
+
+| 页面看到的 | 以前（进程内存） | 现在 |
+|---|---|---|
+| 定时任务是否在运行 | `schedulerTimer !== null` | 调度器持有 `notify/scheduler.owner`，API 用 `ownershipHeld` 探测 |
+| 某个任务正在运行 | 进程内 `running` 集合 | 运行时持有 `notify/running-<id>.owner`；另一进程在跑同一任务时手动运行返回 `notify_busy`，页面不会误标「中断」 |
+| 收件箱 / 任务状态读改写 | 进程内排队 | 进程内排队 + `ledger.withLock` 文件锁（两个进程都会写收件箱） |
+| 持续监测开关 | 进程内状态 | API 写 `monitor-control.json`，循环每轮读 |
+| 持续监测运行状态 | 进程内状态 | 循环写 `monitor.json`，API 读；循环所在进程持有 `monitor-loop.owner`，不在时如实说明 |
+| 盯盘实时结果 | 页面请求自己轮询，与监测循环共用进程内状态 | 循环每轮写 `shortline/watch-live.json`（0600），API 在结果新鲜、同一天、台账未变时直接返回；否则自己取数但**不判异动**，异动从当天归档读 |
+| 全市场覆盖、形态实验用的报价 | 进程内状态 | API 按 `market-scan.json` 的修改时间重新读；异动从当天归档读；循环在别的进程时手动刷新不重复判异动 |
+
+单进程形态下这些文件照写，读的时候直接用内存。
+
+监测循环同一数据目录只跑一份：拿不到 `monitor-loop.owner` 时每 5 秒重试（更新后整套重启，旧 worker 还没退干净时新 worker 先等着）。
+
+节流：数据源串行锁、最小间隔、入口冷却本来就在进程外的共享文件里（`common.py` / `shared_throttle.py`），两个进程池之间同样成立；池大小仍各自受 `VRA_PYWORKER_SIZE` 限制。
+
+## 4. 崩溃隔离的实测（本机，非默认端口 5970/8790，工作树内临时数据目录）
+
+`node orchestrator/src/startup.ts --prebuilt --no-open --port 5970 --api-port 8790`（页面用占位 dist，不碰主检出的 vite 缓存），开启持续监测后：
+
+1. `kill -9` API：守护器 1 秒后拉起新 API（新 pid）；worker pid 不变，`monitor.json` 的 `last_at` 持续前进、`started_at` 不变、没有新缺口；新 API 立即读到监测状态。
+2. `kill -9` worker：API pid 不变；1 秒内页面显示「后台进程未在运行（正在自动重启）」；新 worker 起来后监测继续，`interruptions` 加 1，缺口记为「服务重启，期间未覆盖」（约 4 秒）；定时任务状态显示在运行。
+3. 页面关闭监测：worker 下一轮读到开关并停下，`monitor.json.enabled=false`。
+4. 对启动器发 SIGINT：页面、API、worker 全部退出，启动器退出码 0，没有残留的 `fetch_endpoint.py --serve`。
+5. 盯盘请求在监测开着时约 50 ms 返回（直接用 worker 那一轮结果）。
+
+## 5. 测试
+
+- 新增 `orchestrator/test/worker_split.test.ts`（12 例）：假子进程测守护器接线（worker 崩溃不动 API、API 崩溃不动 worker、75 整套重启、worker 放弃不关页面、关停两个都停）；worker 按拍跑定时任务、停后不再有拍、`VRA_SCHEDULER=off`；双进程形态下 `createApiServer` 不启动任何后台服务；用真子进程持锁测跨进程所有权、任务互斥、监测与盯盘的文件交接（含不重复判异动及单进程对照）。
+- 跑过（逐个文件串行）：worker_split、startup、supervisor、update_apply、schedule、notify、shortline_watch、core_purity、process_guards、market_patterns、schedule_watch_job、api_shutdown、pyworker、mode_studio、observation_rules、knowledge_viewer、askill_observation_flow；`npm run typecheck` 通过。没有跑全量套件。
+
+## 6. 没验证 / 遗留
+
+- **Windows 未改、未验证**：`scripts\start.ps1` 仍直接起 `api.ts`、没有守护器，所以仍是单进程，没有崩溃隔离。要在 Windows 上拆分，需要在 ps1 里同样起 `worker.ts` 并设 `VRA_BACKGROUND_PROCESS=separate`，再补重启逻辑，需要 Windows 机器验证。
+- 远程模式、LAN 模式、免安装包（macOS 的 `start-portable.sh` 走 `scripts/start --prebuilt`）走同一启动器，代码路径已覆盖，但只实测了本机 `--prebuilt` 模式。
+- 更新后整套重启（退出码 75）只由单元测试覆盖，没有端到端实测。
+- 仍存在、但不是这次引入的读改写竞态：`mode-studio.json`、`observation-*` 文件在 await 之间读改写，以前同进程也会交错；现在页面手动「观察」与 worker 的 `tickModes` 在两个进程里，进程内 `running` 集合互相看不到，极端情况下可能重复跑一次观察。盘中快照手动补拍与 worker 定时拍：快照文件 O_EXCL 新建不会重复，状态文件是读改写。
+- `ledger.withLock` 自述的「回收死锁时有窗口」仍在（只在持有者崩溃后回收时出现）；现在确实有两个常驻进程写台账（worker 的判据观察会写 criterion），根治仍是审查 §7.2 的 SQLite 迁移。
+- `watch-live.json` 含自选 / 持仓的价格与涨跌（不含股数、成本），权限 0600，只在本机数据目录。
+- 两个进程池同时存在时，Python 常驻进程最多 2×3 个（以前 3 个）；对外并发仍受共享节流文件约束。
