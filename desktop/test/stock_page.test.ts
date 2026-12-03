@@ -89,3 +89,20 @@ test("辩论数字复核：资料里找不到的数字逐个列出，算式重�
     assert.doesNotMatch(old, /找不到、也没写算式/, "旧后端没有原文列表时只给计数");
   });
 });
+
+test("任务中心打开的历史辩论：环节状态说中文，没完成写原因，数字复核照样列出", async () => {
+  await withRenderer(async r => {
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { HistoricalDebateResult } = await r.load("/src/verticals/finance/pages/HistoricalDebate.tsx");
+    const job = { id: "A", key: "debate:600000", title: "旧轮 A", status: "completed", events: [{ event: { type: "done", state: { stages: [
+      { id: "bull", label: "多方立论", text: "多方正文", status: "done", audit: { total: 2, bound: 1, derived: 0, loose: 1, unsourced: ["8.8%"], badMath: [] } },
+      { id: "bear", label: "空方立论", text: "", status: "failed", error: "provider_timeout:模型超时" },
+    ] } } }] };
+    const text = textOf(r.html(() => createElement(MemoryRouter, null, createElement(HistoricalDebateResult, { job })), {}));
+    assert.match(text, /多方立论 · 已完成/);
+    assert.match(text, /空方立论 · 未完成/);
+    assert.doesNotMatch(text, /· (done|failed)/);
+    assert.match(text, /没完成的原因：provider_timeout:模型超时/);
+    assert.match(text, /找不到、也没写算式的数字： ?8\.8%/);
+  });
+});
