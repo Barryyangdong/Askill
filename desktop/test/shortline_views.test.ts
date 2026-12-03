@@ -126,8 +126,8 @@ test("情绪历史：分位与偏热、和前一天比只列真变化、连续�
     assert.equal(deltaText(26, "count", "家"), "+26家");
 
     const off = textOf(showHistory({ r: { ...FX.history, context: { available: false, reason: "样本只有 3 天" }, diff: { available: false, reason: "前一交易日没取到" } } }));
-    assert.match(off, /这一项没算出来:样本只有 3 天/);
-    assert.match(off, /这一项没算出来:前一交易日没取到/);
+    assert.match(off, /这一项没算出来：样本只有 3 天/);
+    assert.match(off, /这一项没算出来：前一交易日没取到/);
 
     const s = historySummary(FX.history);
     assert.match(s, /最高连板 9板 分位 100%\(偏热\)/);
@@ -221,7 +221,7 @@ test("结构变化：比不了写原因；移位按日中位比、占比写个�
     const { StructureView, structureSummary } = await r.load(`${DIR}/StructureTab.tsx`);
     const t = textOf(r.html(StructureView, { r: FX.structure, onChanged: noop }));
     assert.match(t, /结构比较暂不可用\(最近 10 个交易日取到 10 天、之前 20 个交易日取到 4 天,每个窗口至少要 5 天\)/);
-    assert.match(t, /这一项没算出来:最近 10 个交易日取到 10 天、之前 20 个交易日取到 4 天/);
+    assert.match(t, /这一项没算出来：最近 10 个交易日取到 10 天、之前 20 个交易日取到 4 天/);
     assert.match(t, /涨停池 稳定 14 天/);
     assert.match(t, /昨日涨停池 稳定 14 天/);
     assert.match(t, /还没登记。/);

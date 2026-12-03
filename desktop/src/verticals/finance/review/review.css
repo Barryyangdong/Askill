@@ -278,7 +278,7 @@ main:has(> .review-feed), main:has(.review-feed) {
   display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 8px; white-space: nowrap;
 }
 .feed-panel[data-chrome="own"] .feed-panel-body :is(div, header):has(> h3):not(.glass):not(.panel) > svg { display: none; }
-.feed-panel[data-chrome="own"] .feed-panel-body :is(div, header):has(> h3):not(.glass):not(.panel) > :is(span, p, div):not(.relative):not(.info-tip) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.feed-panel[data-chrome="own"] .feed-panel-body :is(div, header):has(> h3):not(.glass):not(.panel) > :is(span, p, div):not(.relative):not(.info-tip):not(.panel-actions) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .feed-panel[data-chrome="own"]:has(.feed-panel-body :is(div, header):has(> h3)) > .feed-panel-head { padding-right: 58%; }
 .feed-panel[data-chrome="own"] > .feed-panel-head .feed-change { overflow: hidden; text-overflow: ellipsis; }
 

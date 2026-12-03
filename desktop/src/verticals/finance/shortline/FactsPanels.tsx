@@ -8,27 +8,34 @@ import { useState, type ReactNode } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight, Layers3, ListTree, Lock, Network, Rows3, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Caliber } from "./Caliber";
-import { ContextHelp } from "@/components/ui/ContextHelp";
+import { Panel } from "@/components/ui/Panel";
+import { InfoTip } from "../review/blocks/InfoTip";
 import { countColor, coverageNote, finite, hhmm, pctColor, plain, rate, ratioOf, safeArray, safeRecord, signed, strengthColor, tierOrder } from "./format";
 import type { BoardStat, ByBoard, EventLedger, FeedbackCell, FeedbackDetail, FeedbackMatrix, LedgerEvent, LossEffect, SealQuality, ThemeNode, ThemeRow, ThemeStructure, ThemeTree } from "./types";
 
+/**
+ * 盘面各页的一块面板：共享层的 <Panel>（32px 标题条 + 正文），这里只把图标、口径、说明、操作摆进去。
+ * 口径（Caliber）和说明（ⓘ 悬停 / 聚焦出卡片）放在标题条右侧，不再在标题行里展开一大段字。
+ * 信息流（review.css 的统一外壳）和看板（immersive.css）都按 <Panel> 的结构收标题、挪右侧元素。
+ */
 export function Section({ icon: Icon, title, hint, caliber, available, reason, action, children }: {
   icon: LucideIcon; title: string; hint?: string; caliber?: string;
   available?: boolean; reason?: string; action?: ReactNode; children: ReactNode;
 }) {
+  const tools = caliber || hint || action;
   return (
-    <div className="glass market-panel p-4">
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Icon className="h-4 w-4 text-3" />
-        <h3 className="text-sm font-semibold">{title}</h3>
+    // glass：沿用老选择器（页面里 .glass 的间距、信息流的去底色）；看板里 Panel 自己换成 panel-board
+    <Panel className="glass market-panel"
+      title={<span className="inline-flex min-w-0 items-center gap-1.5"><Icon className="h-3.5 w-3.5 shrink-0 text-3" strokeWidth={1.75} aria-hidden="true" /><span className="truncate">{title}</span></span>}
+      actions={tools ? <>
         {caliber && <Caliber text={caliber} />}
-        {hint && <ContextHelp>{hint}</ContextHelp>}
+        {hint && <InfoTip label="说明">{hint}</InfoTip>}
         {action}
-      </div>
+      </> : undefined}>
       {available === false
-        ? <p className="text-sm text-muted-foreground">这一项没算出来:{plain(reason) || "原因不明"}</p>
+        ? <p className="text-body text-3">这一项没算出来：{plain(reason) || "原因不明"}</p>
         : children}
-    </div>
+    </Panel>
   );
 }
 

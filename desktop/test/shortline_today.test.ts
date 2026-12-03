@@ -39,11 +39,11 @@ test("各章节独立组织反馈、天梯首板、周期与风险，同一份�
     assert.doesNotMatch(emotion, /<h3[^>]*>(连板天梯|涨停池周期位置|首板明细)/);
     const relay = section("relay");
     assert.match(relay, /id="review-ladder"/);
-    assert.equal((relay.match(/<h3[^>]*>首板明细/g) ?? []).length, 1);
-    assert.doesNotMatch(relay, /<h3[^>]*>(晋级率|梯队结构|封板质量)/);
-    assert.match(section("cycle"), /<h3[^>]*>涨停池周期位置/);
-    assert.match(section("timing"), /<h3[^>]*>首封时段与行业分布/);
-    assert.match(section("risk"), /<h3[^>]*>关键盘面事件/);
+    assert.equal((relay.match(/<h3[^>]*>(?:<[^>]+>)*首板明细/g) ?? []).length, 1);
+    assert.doesNotMatch(relay, /<h3[^>]*>(?:<[^>]+>)*(晋级率|梯队结构|封板质量)/);
+    assert.match(section("cycle"), /<h3[^>]*>(?:<[^>]+>)*涨停池周期位置/);
+    assert.match(section("timing"), /<h3[^>]*>(?:<[^>]+>)*首封时段与行业分布/);
+    assert.match(section("risk"), /<h3[^>]*>(?:<[^>]+>)*关键盘面事件/);
   });
 });
 
