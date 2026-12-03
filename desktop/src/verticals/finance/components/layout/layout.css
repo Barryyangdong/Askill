@@ -1,0 +1,6 @@
+/* 手机：AI 半屏停在底部 Tab 上方，不盖住 Tab（Tab 高 3.5rem，加上 iPhone 底部安全区）。
+   沉浸式里底部 Tab 藏起来了（immersive.css），半屏照旧贴底。 */
+html:not([data-immersive]) [data-mobile-tabbar] .ai-dock-panel.fixed {
+  bottom: calc(3.5rem + env(safe-area-inset-bottom));
+  max-height: calc(100dvh - 3.5rem - env(safe-area-inset-bottom) - 2.75rem);
+}

@@ -8,6 +8,9 @@
  *   handler 返回 false = 「这次不归我管」：接着交给同一个键的其他登记，最后交给键盘精灵。
  * - 输入法正在组字（isComposing / Process / keyCode 229）时任何快捷键都不触发；页面自己的 onKeyDown 用 `isImeComposing` 判断。
  * - 速查浮层（?）读 `listHotkeys()`：只列写了 `description` 的。
+ * - 页面登记的裸字母键（盘面 F / J / K）会和拼音抢第一个字母：这类键先「压住」HOLD_MS，
+ *   期间接着敲了别的字母或数字，就当是在打拼音，两个字一起交给键盘精灵（fz → 方正证券）；
+ *   没接着敲（或按住连发、再按同一个字母、按了别的键）才执行。i / u / v 不会打头拼音，不压；登记时写 `immediate` 也不压。
  *
  * 🔴 Core：这里不认识任何页面和行业词，只管键。
  */
@@ -19,6 +22,8 @@ export interface KeyLike {
   ctrlKey?: boolean;
   altKey?: boolean;
   shiftKey?: boolean;
+  /** 按住不放的连发 */
+  repeat?: boolean;
 }
 
 export interface Combo {
@@ -104,6 +109,8 @@ export interface HotkeyOptions {
   enabled?: boolean;
   /** 默认 true */
   preventDefault?: boolean;
+  /** 裸字母键也立刻执行，不为键盘精灵压住（见文件头） */
+  immediate?: boolean;
 }
 
 export type HotkeyHandler = (e: KeyboardEvent) => void | boolean;
@@ -118,6 +125,11 @@ let installed = false;
 /** 序列的第一键已按下：等第二键（1.2 秒内） */
 let pending: { combo: Combo; at: number } | null = null;
 const SEQUENCE_MS = 1200;
+/** 裸字母快捷键压住多久等下一个字（拼音首字母连敲的间隔一般在 200ms 内） */
+export const HOLD_MS = 320;
+/** 压住的裸字母快捷键：等下一键或超时 */
+let held: Held | null = null;
+export interface Held { key: string; fire: () => void }
 /** 序列没接上时，第一键和第二键怎么办（交给键盘精灵：gz → 命令面板带入 "gz"） */
 let sequenceFallback: ((keys: string) => void) | null = null;
 /** 没有任何快捷键处理的可打印键（键盘精灵用） */
@@ -178,9 +190,27 @@ export function dispatchKeyDown(
     isMac: boolean;
     sequenceFallback?: ((keys: string) => void) | null;
     unhandled?: ((e: never) => boolean) | null;
+    /** 压住裸字母快捷键（不传 = 立刻执行，单测里的老写法） */
+    hold?: (h: Held) => void;
+    /** 当前压着的（没有就是 null） */
+    held?: () => Held | null;
+    /** 清掉压着的（并取消它的计时） */
+    release?: () => void;
   },
 ): { pending: { combo: Combo; at: number } | null } {
   if (e.defaultPrevented || isImeComposing(e)) return { pending: env.pending };
+  // 压着一个裸字母：接着敲的是别的字母 / 数字 = 在打拼音，两个字一起进键盘精灵；否则先把压着的执行掉
+  const prior = env.held?.();
+  if (prior) {
+    env.release?.();
+    const k = e.key.toLowerCase();
+    if (env.sequenceFallback && isElfKey(e) && k !== prior.key) {
+      e.preventDefault();
+      env.sequenceFallback(prior.key + e.key);
+      return { pending: null };
+    }
+    prior.fire();
+  }
   let pend = env.pending && env.now - env.pending.at > SEQUENCE_MS ? null : env.pending;
   let list = [...env.entries].reverse();
   for (;;) {
@@ -188,6 +218,14 @@ export function dispatchKeyDown(
     if (r.kind === "fire") {
       pend = null;
       const entry = list[r.index]!;
+      const combo = entry.combos[0]!;
+      if (env.hold && entry.combos.length === 1 && holdable(combo) && !entry.options.immediate && !e.repeat) {
+        // 先压住：这一下可能是拼音的第一个字母
+        e.preventDefault();
+        const rest = list.slice(r.index);
+        env.hold({ key: combo.key, fire: () => { runChain(e, rest, env.unhandled ?? null); } });
+        return { pending: null };
+      }
       const result = entry.handler.current(e as never);
       // 返回 false：这次不归它管，往下传（同键的其他登记、再到键盘精灵），不吞键
       if (result === false) { list = list.filter((_, i) => i !== r.index); continue; }
@@ -210,8 +248,38 @@ export function dispatchKeyDown(
   }
 }
 
+/** 能压住的键：不带修饰键的单个字母，拼音不会用它打头的 i / u / v 除外 */
+function holdable(c: Combo): boolean {
+  return !c.mod && !c.alt && !c.shift && /^[a-z]$/.test(c.key) && !"iuv".includes(c.key);
+}
+
+/** 压住的键超时或被下一键冲掉时执行：同一个键的登记按顺序问，都说不归它管就交给键盘精灵 */
+function runChain(e: KeyLike & { target?: unknown }, list: readonly { combos: Combo[]; handler: { current: (e: never) => void | boolean }; options: HotkeyOptions }[], elf: ((e: never) => boolean) | null) {
+  for (const it of list) {
+    if (it.options.enabled === false || it.combos.length !== 1 || !matchCombo(e, it.combos[0]!, isMacPlatform())) continue;
+    if (it.handler.current(e as never) !== false) return;
+  }
+  elf?.(e as never);
+}
+
+let heldTimer: ReturnType<typeof setTimeout> | null = null;
+function releaseHeld() {
+  if (heldTimer) clearTimeout(heldTimer);
+  heldTimer = null;
+  held = null;
+}
+
 function onKeyDown(e: KeyboardEvent) {
-  const r = dispatchKeyDown(e, { entries, pending, now: Date.now(), isMac: isMacPlatform(), sequenceFallback, unhandled });
+  const r = dispatchKeyDown(e, {
+    entries, pending, now: Date.now(), isMac: isMacPlatform(), sequenceFallback, unhandled,
+    held: () => held,
+    release: releaseHeld,
+    hold: (h) => {
+      releaseHeld();
+      held = h;
+      heldTimer = setTimeout(() => { const x = held; releaseHeld(); x?.fire(); }, HOLD_MS);
+    },
+  });
   pending = r.pending;
 }
 
@@ -266,4 +334,4 @@ export function isElfKey(e: KeyLike & { target?: unknown }): boolean {
 }
 
 /** 测试用：清空登记 */
-export function __resetHotkeys() { entries = []; pending = null; relist(); }
+export function __resetHotkeys() { entries = []; pending = null; releaseHeld(); relist(); }

@@ -26,7 +26,7 @@ test("SEC 联系方式:读状态走 GET,保存 / 清除走 POST {contact}", asyn
   assert.deepEqual(JSON.parse(String(calls[2].init?.body)), { contact: null });
 });
 
-test("SEC 联系方式卡片:在设置的数据与维护页;说清用途和去向;只显示打码后的样子", () => {
+test("SEC 联系方式卡片:在设置的数据与更新页;说清用途和去向;只显示打码后的样子", () => {
   const settings = src("pages/Settings.tsx");
   assert.match(settings, /<SecContactCard \/>/);
   const card = src("components/SecContactCard.tsx");

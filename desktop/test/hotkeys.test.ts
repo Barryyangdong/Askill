@@ -92,6 +92,7 @@ test("表格行导航：J/K、方向键、Home/End，到头不越界", () => {
 });
 
 import { sceneDigits } from "../src/verticals/finance/immersive/sceneState.ts";
+import { COMMANDS, GLOBAL_KEYS } from "../src/verticals/finance/lib/commandItems.ts";
 import { SCENE_COUNT } from "../src/verticals/finance/review/panelRegistry.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -132,7 +133,8 @@ test("输入法组字时任何快捷键都不触发", () => {
 test("全局快捷键不占拼音首字母：没有 G 序列，单字母只用拼音不会打头的 i / u / v；gjzq、gtja 整串进键盘精灵", () => {
   const src = fs.readFileSync(path.join(SRC, "verticals/finance/components/GlobalHotkeys.tsx"), "utf8");
   assert.ok(!/registerHotkey\(`g /.test(src) && !/useHotkey\(\s*"g /.test(src), "不再登记 G 加字母的跳转");
-  const specs = [...src.matchAll(/useHotkey\(\s*(\[[^\]]*\]|"[^"]*")/g)].flatMap((m) => [...m[1]!.matchAll(/"([^"]+)"/g)].map((x) => x[1]!));
+  // 键位只写在 commandItems 的 GLOBAL_KEYS 一处（GlobalHotkeys 登记、命令面板提示都从它取）
+  const specs = [...Object.values(GLOBAL_KEYS), "shift+/"].filter((s) => !s.startsWith("mod+"));
   assert.ok(specs.length >= 4);
   for (const s of specs) {
     assert.ok(!/\s/.test(s.trim()), `不用序列：${s}`);
@@ -202,4 +204,58 @@ test("所有自己处理按键的地方都先看输入法是否在组字", () =>
     return /onKeyDown=|["']keydown["']/.test(s) && !s.includes("isImeComposing");
   }).map((f) => path.relative(SRC, f));
   assert.deepEqual(missing, []);
+});
+
+test("盘面的 F / J / K 不再吞拼音：先压住，接着敲字母就整串进键盘精灵，没接着敲才执行", () => {
+  const fired: string[] = [];
+  const elf: string[] = [];
+  let held: { key: string; fire: () => void } | null = null;
+  const entries = ["f", "j", "k", "i"].map((s) => entry(s, () => { fired.push(s); }));
+  const env = () => ({
+    entries, pending: null, now: 0, isMac: false,
+    sequenceFallback: (keys: string) => { elf.push(keys); },
+    unhandled: (x: { key: string }) => { elf.push(x.key); return true; },
+    held: () => held, release: () => { held = null; }, hold: (h: { key: string; fire: () => void }) => { held = h; },
+  });
+  const run = (e: ReturnType<typeof ev>) => dispatchKeyDown(e, env());
+  // fzzq：F 压住，z 接上 → 「fz」进精灵，F 不执行
+  const f = ev("f");
+  run(f);
+  assert.equal(f.defaultPrevented, true, "压住的键不往下传");
+  assert.deepEqual(fired, []);
+  run(ev("z"));
+  assert.deepEqual([fired, elf], [[], ["fz"]]);
+  assert.equal(held, null);
+  // 单按 J：超时后执行（这里手动触发超时）
+  run(ev("j"));
+  const timeout = held as { fire: () => void } | null;
+  held = null; timeout!.fire();
+  assert.deepEqual(fired, ["j"]);
+  // J 再 J（连按两下换两章）：第二下先把第一下执行掉，自己再压住
+  fired.length = 0;
+  run(ev("j")); run(ev("j"));
+  assert.deepEqual(fired, ["j"]);
+  assert.equal((held as { key: string } | null)?.key, "j");
+  // 按别的键（Esc、[）：压着的先执行
+  run(ev("Escape"));
+  assert.deepEqual(fired, ["j", "j"]);
+  // 按住连发不压，i 不会打头拼音也不压
+  fired.length = 0;
+  run(ev("k", { repeat: true })); run(ev("i"));
+  assert.deepEqual(fired, ["k", "i"]);
+  assert.equal(held, null);
+  // 压住的键超时后：handler 说不归它管（焦点不在它的区域），照样交给键盘精灵
+  elf.length = 0;
+  const notMine = [entry("k", () => false)];
+  dispatchKeyDown(ev("k"), { ...env(), entries: notMine });
+  const h = held as { fire: () => void } | null; held = null; h!.fire();
+  assert.deepEqual(elf, ["k"]);
+});
+
+test("命令面板旁边写的键位就是真登记的键位（同一份 GLOBAL_KEYS）", () => {
+  const hint = (c: string) => COMMANDS.find((x) => x.command === c)?.hint;
+  assert.deepEqual([hint("day-prev"), hint("day-next"), hint("mode-toggle"), hint("privacy"), hint("help"), hint("ai-toggle")],
+    [GLOBAL_KEYS.dayPrev, GLOBAL_KEYS.dayNext, GLOBAL_KEYS.mode, GLOBAL_KEYS.privacy, GLOBAL_KEYS.help, GLOBAL_KEYS.ai]);
+  const dock = fs.readFileSync(path.join(SRC, "core/ai/AiDock.tsx"), "utf8");
+  assert.ok(dock.includes(`useHotkey("${GLOBAL_KEYS.ai}"`), "AI 侧栏登记的键和命令面板写的一致");
 });

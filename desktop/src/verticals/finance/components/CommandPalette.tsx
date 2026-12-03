@@ -21,7 +21,7 @@ import { tradingDayActions } from "@/lib/tradingDay";
 import { beijingToday, dayLabel } from "@/lib/tradingCalendar";
 import { togglePrivacyMode } from "@/hooks/usePrivacyMode";
 import { toggleTheme } from "@/hooks/useTheme";
-import { COMMANDS, GROUPS, GROUP_ORDER, pageItems, parseDayQuery, type CommandId } from "@/lib/commandItems";
+import { COMMANDS, GLOBAL_KEYS, GROUPS, GROUP_ORDER, pageItems, parseDayQuery, type CommandId } from "@/lib/commandItems";
 import { useThemeCatalog } from "@/shortline/themeCatalog";
 import { mentorApi } from "@/lib/distillation";
 import sectorsData from "@/data/sectors.json";
@@ -87,7 +87,7 @@ export function CommandPalette() {
   const navigate = useNavigate();
 
   // ⌘K：开 / 关
-  useHotkey("mod+k", () => { if (useShell.getState().palette.open) closePalette(); else openPalette(""); },
+  useHotkey(GLOBAL_KEYS.palette, () => { if (useShell.getState().palette.open) closePalette(); else openPalette(""); },
     { description: "命令面板 / 搜索", group: "通用", allowInInput: true });
   // 键盘精灵：没人处理的数字 / 字母（以及没接上的两键序列），都进面板
   useEffect(() => {
