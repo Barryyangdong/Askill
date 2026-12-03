@@ -11,12 +11,9 @@ import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { ThemeWorkspace } from "@/shortline/ThemeWorkspace";
 import { ReviewBoard } from "@/shortline/ReviewBoard";
 import type { TodayPanels } from "@/shortline/TodayTab";
-import { WeeklyTab } from "@/shortline/WeeklyTab";
-import { HistoryTab } from "@/shortline/HistoryTab";
 import { ReviewTab } from "@/shortline/ReviewTab";
+import { StatsPage, type StatsFocus } from "@/shortline/StatsPage";
 import { WeeklyReviewTab } from "@/shortline/WeeklyReviewTab";
-import { SamplesTab } from "@/shortline/SamplesTab";
-import { StructureTab } from "@/shortline/StructureTab";
 import type { EmotionResult } from "@/shortline/types";
 import { navTitle } from "@/lib/nav";
 import { reviewNavigation } from "@/lib/reviewNavigation";
@@ -30,14 +27,12 @@ type Tab = Section | "weekreview" | "market-report" | "history" | "samples" | "s
 const REPORTS: PageTab<Tab>[] = [
   { key: "review", label: "日报" }, { key: "weekreview", label: "周报" },
 ];
-const STATISTICS: PageTab<Tab>[] = [
-  { key: "weekly", label: "近 5 天" }, { key: "history", label: "情绪历史" },
-  { key: "samples", label: "涨停样本" }, { key: "structure", label: "结构变化" },
-];
+/** 历史与统计:四个旧分页合成一页(StatsPage),旧地址各自落到页内那一段 */
+const STATISTICS: Tab[] = ["weekly", "history", "samples", "structure"];
 /** 已删掉的分页：旧链接换到现在承接它的分页（市场解读 → 日报） */
 const MOVED: Record<string, Tab> = { "market-report": "review" };
 const isTab = (v: string | undefined): v is Tab => v === "today" || v === "themes" || v === "verify"
-  || REPORTS.some(option => option.key === v) || STATISTICS.some(option => option.key === v);
+  || REPORTS.some(option => option.key === v) || STATISTICS.includes(v as Tab);
 
 /** 选的日子不能复盘:整页一句话说清,不在每一块里各报一遍 */
 function BadDay({ why, onReset }: { why: string; onReset: (() => void) | null }) {
@@ -85,7 +80,7 @@ function ReviewWorkspace() {
   }, [moved, navigate, location.search, location.state]);
   const td = usePageTradingDay();
   const reports = REPORTS.some(option => option.key === tab);
-  const statistics = STATISTICS.some(option => option.key === tab);
+  const statistics = STATISTICS.includes(tab);
   // 跟着最新 → 不带日期（后端默认复盘日）；钉了某天 → 那天
   const date = td.pinned ? td.date : undefined;
   const live = td.mode === "intraday" && !date;
@@ -201,10 +196,9 @@ function ReviewWorkspace() {
           没拿到交易日历:{head.contextError}。{date ? "按你选的日期去取。" : "在顶栏交易日条上选一个日期再看。"}
         </p>
       )}
-      {(reports || statistics) && (
+      {reports && (
         <div className="mb-4">
-          <SegmentedToggle label={reports ? "报告类型" : "统计视图"} value={tab}
-            options={reports ? REPORTS : STATISTICS} onChange={pickTab} />
+          <SegmentedToggle label="报告类型" value={tab} options={REPORTS} onChange={pickTab} />
         </div>
       )}
 
@@ -217,11 +211,9 @@ function ReviewWorkspace() {
         : tab === "themes" ? <ThemeWorkspace key={day} {...viewProps} />
         : tab === "review" ? <ReviewTab key={day} {...viewProps} />
         : tab === "weekreview" ? <WeeklyReviewTab key={day} {...viewProps} />
-        : tab === "weekly" ? <WeeklyTab key={day} {...viewProps} />
-        : tab === "history" ? <HistoryTab key={day} {...viewProps} />
+        : statistics ? <StatsPage key={day} {...viewProps} focus={tab as StatsFocus} />
         : tab === "verify" ? <ReviewTab key={day} {...viewProps} jumpToPlan focusPlan={Boolean(location.state?.focusVerifyPlan)} />
-        : tab === "samples" ? <SamplesTab key={day} {...viewProps} />
-        : <StructureTab key={day} {...viewProps} />}
+        : null}
 
       <Disclaimer />
     </div>

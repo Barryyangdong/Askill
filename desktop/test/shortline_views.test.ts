@@ -294,3 +294,19 @@ test("🔴 AI 复盘写作中某一次静默刷新没取到:进度留着、标�
     assert.match(src, /const r = st\.state === "done" \? st\.data : null;/, `${f}:轮询按留着的内容判断写完没有`);
   }
 });
+
+test("历史与统计合成一页:目录、共用时间窗,样本和结构滚到附近才取;从 /samples 进来直接取样本", async () => {
+  await withRenderer(async (r) => {
+    const { StatsPage } = await r.load(`${DIR}/StatsPage.tsx`);
+    const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
+    const page = (focus: string) => textOf(r.html(() => createElement(AiPageProvider, {}, createElement(StatsPage, { day: "2026-10-09", refreshNonce: 0, onBusy: noop, focus })), {}));
+    const t = page("weekly");
+    assert.match(t, /今天在历史里 走势 龙头后来 涨停次日 结构变了没有 逐日读数 近 10 天 近 20 天 近 30 天 近 60 天/);
+    assert.match(t, /今天在历史里 和前 30 个交易日比 情绪历史加载中…/);
+    assert.match(t, /龙头后来 固定近 5 个交易日 近 5 天热度加载中…/);
+    assert.match(t, /涨停次日 .* 读取涨停样本 结构变了没有 固定最近 10 个交易日对比之前 20 个 读取结构变化/);
+    const s = page("samples");
+    assert.match(s, /事后名单.*涨停样本加载中…/);
+    assert.match(s, /读取结构变化/);
+  });
+});

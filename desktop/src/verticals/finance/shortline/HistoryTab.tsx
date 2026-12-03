@@ -1,22 +1,16 @@
 import { JourneyLink } from "@/components/JourneyLink";
 /**
- * 情绪复盘 · 情绪历史:六项读数近 N 个交易日的走势,复盘日在历史里排第几,和前一天比哪几项真变了。
+ * 历史与统计 · 情绪历史的几块(页面在 StatsPage.tsx):六项读数近 N 个交易日的走势,复盘日在历史里排第几,和前一天比哪几项真变了。
  * 「历史统计位置」「今日 vs 昨日」移植自 Vibe AStock v2.0.0 的 StatsView / DiffView,口径说明原样保留;
  * 转热 = 红、转冷 = 绿(和涨跌同一套)。
  */
 import { HistoryTrends } from "./HistoryTrends";
-import { useState } from "react";
 import { ArrowLeftRight, Gauge, Table2 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useAiPage } from "../../../core/ai/pageContext";
 import { Section } from "./FactsPanels";
 import { finite, pctColor, reading, safeArray } from "./format";
-import { useShortlineView } from "./useView";
 import type { ContextItem, DayRow, DiffChange, HistoryContext, HistoryDiff, HistoryResult, Reading, ReadingKind } from "./viewTypes";
-import { GapsAndSource, ViewSlot, WindowPicker } from "./ViewBits";
-import type { ViewTabProps } from "./WeeklyTab";
-
-export const HISTORY_WINDOWS = [10, 20, 30, 60];
+import { GapsAndSource } from "./ViewBits";
 
 /** 变化量:比率和涨跌幅都按「个百分点」说,家数 / 板数带单位 */
 export function deltaText(delta: number, kind: ReadingKind, unit: string): string {
@@ -30,7 +24,7 @@ export function deltaText(delta: number, kind: ReadingKind, unit: string): strin
 const hot = (hotter: boolean) => (hotter ? "text-up" : "text-down");
 const hotBadge = (hotter: boolean) => (hotter ? "bg-up/15 text-up" : "bg-down/15 text-down");
 
-function StatsView({ c }: { c: HistoryContext }) {
+export function StatsView({ c }: { c: HistoryContext }) {
   const items = c.available ? safeArray<ContextItem>(c.items).filter((it) => finite(it.value) != null) : [];
   const ranked = items.filter(it => it.percentile != null).length;
   return (
@@ -83,7 +77,7 @@ function comparisonSummary(d: Extract<HistoryDiff, {available: true}>) {
   return [d.unchanged_count ? `${d.unchanged_count} 项变化在阈值内` : "", d.missing_count ? `${d.missing_count} 项缺少可比较读数` : ""].filter(Boolean).join("，");
 }
 
-function DiffView({ d }: { d: HistoryDiff }) {
+export function DiffView({ d }: { d: HistoryDiff }) {
   const changes = d.available ? safeArray<DiffChange>(d.changes) : [];
   return (
     <Section
@@ -128,7 +122,7 @@ export function seriesLines(series: DayRow[]): SeriesLine[] {
   return out;
 }
 
-function SeriesTable({ r }: { r: HistoryResult }) {
+export function SeriesTable({ r }: { r: HistoryResult }) {
   const readings = safeArray<Reading>(r.readings);
   const lines = seriesLines(safeArray<DayRow>(r.series));
   return (
@@ -201,27 +195,6 @@ export function HistoryView({ r }: { r: HistoryResult }) {
       <HistoryTrends r={r} />
       <SeriesTable r={r} />
       <GapsAndSource gaps={safeArray<string>(r.gaps)} source={r.source} />
-    </div>
-  );
-}
-
-export function HistoryTab({ day, refreshNonce, onBusy }: ViewTabProps) {
-  const [days, setDays] = useState(30);
-  const [st] = useShortlineView<HistoryResult>("shortline_history", day, days, refreshNonce, onBusy);
-  const r = st.state === "done" ? st.data : null;
-  useAiPage(r ? {
-    key: `shortline:history:${day}:${days}`,
-    title: `情绪历史 ${day}`,
-    context: historySummary(r),
-    suggestions: ["复盘日的情绪在近一个月里算热还是冷?哪几项在两头", "和前一天比哪几项真的变了,方向一致吗", "这段时间情绪有没有明显的拐点"],
-  } : null);
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-caption text-3">六项读数在近 {days} 个交易日里的位置和走势</p>
-        <WindowPicker value={days} options={HISTORY_WINDOWS} onChange={setDays} label="情绪历史看多少个交易日" />
-      </div>
-      <ViewSlot st={st} label="情绪历史" slow="第一次取要逐日拉东财数据,可能要几十秒">{(d) => <HistoryView r={d} />}</ViewSlot>
     </div>
   );
 }

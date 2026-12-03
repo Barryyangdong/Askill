@@ -1,5 +1,5 @@
 /**
- * 情绪复盘 · 结构变化:所有历史统计都隐含「过去和现在是同一个游戏」,这个假设经常不成立。
+ * 历史与统计 · 结构变化(页面在 StatsPage.tsx):所有历史统计都隐含「过去和现在是同一个游戏」,这个假设经常不成立。
  * 三类分开看:市场结构真的移位了 / 数据源改了字段 / 制度改了(人工登记)。把前两类读成第三类,就会基于一个假信号调整打法。
  * 移植自 Vibe AStock v2.0.0 的「结构漂移检测」和制度日历;登记 / 删除制度事件走台账。
  */
@@ -10,14 +10,11 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
 
 const FIELD = "h-7 rounded border border-line-strong bg-selected px-2 text-caption text-1";
-import { useAiPage } from "../../../core/ai/pageContext";
 import { cleanReason } from "./api";
 import { Section } from "./FactsPanels";
 import { plain, rate, safeArray } from "./format";
-import { useShortlineView } from "./useView";
 import type { MetricShift, PoolDrift, RegimeEvent, StructureResult, WindowInfo } from "./viewTypes";
-import { GapsAndSource, ViewSlot } from "./ViewBits";
-import type { ViewTabProps } from "./WeeklyTab";
+import { GapsAndSource } from "./ViewBits";
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const shiftVal = (m: MetricShift, v: number) => (m.kind === "share" ? rate(v) : `${Number.isInteger(v) ? v : v.toFixed(1)} 家`);
@@ -196,19 +193,5 @@ export function StructureView({ r, onChanged }: { r: StructureResult; onChanged:
       <RegimeView r={r} onChanged={onChanged} />
       <GapsAndSource gaps={safeArray<string>(r.gaps)} source={r.source} />
     </div>
-  );
-}
-
-export function StructureTab({ day, refreshNonce, onBusy }: ViewTabProps) {
-  const [st, reload] = useShortlineView<StructureResult>("shortline_structure", day, undefined, refreshNonce, onBusy);
-  const r = st.state === "done" ? st.data : null;
-  useAiPage(r ? {
-    key: `shortline:structure:${day}`,
-    title: `结构变化 ${day}`,
-    context: structureSummary(r),
-    suggestions: ["最近的涨停结构和之前比变了吗,可能是哪一类原因", "数据源字段变化会影响哪些历史统计", "登记的制度事件前后,哪些读数不能直接比"],
-  } : null);
-  return (
-    <ViewSlot st={st} label="结构变化">{(d) => <StructureView r={d} onChanged={reload} />}</ViewSlot>
   );
 }

@@ -9,14 +9,11 @@ import { ClipboardCheck, History, Lock, PenLine, Plus, X } from "lucide-react";
 import { backend } from "@/lib/backend";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
-import { useAiPage } from "../../../core/ai/pageContext";
 import { cleanReason } from "./api";
 import { Section } from "./FactsPanels";
 import { rate, reading, safeArray } from "./format";
-import { useShortlineView } from "./useView";
 import type { Check, Direction, ItemResult, PlanItem, ReadingKind, Summary, TrackDay, VerifyMetric, VerifyResult } from "./viewTypes";
-import { GapsAndSource, ViewSlot } from "./ViewBits";
-import type { ViewTabProps } from "./WeeklyTab";
+import { GapsAndSource } from "./ViewBits";
 
 export const MAX_ITEMS = 8;
 export const REASON_MAX = 200;
@@ -283,19 +280,4 @@ export function usePlanJump(jump: boolean, focus: boolean) {
     el.scrollIntoView?.({ block: "start" });
     if (focus) (el.querySelector<HTMLElement>("select, button:not(:disabled)") ?? el).focus({ preventScroll: true });
   }, [jump, focus]);
-}
-
-export function VerifyTab({ day, refreshNonce, onBusy, focusPlan = false }: ViewTabProps & { focusPlan?: boolean }) {
-  const focusEditor = usePlanJump(focusPlan, focusPlan);
-  const [st, reload] = useShortlineView<VerifyResult>("shortline_verify", day, undefined, refreshNonce, onBusy);
-  const r = st.state === "done" ? st.data : null;
-  useAiPage(r ? {
-    key: `shortline:verify:${day}`,
-    title: `明日验证 ${day}`,
-    context: verifySummary(r),
-    suggestions: VERIFY_SUGGESTIONS,
-  } : null);
-  return (
-    <ViewSlot st={st} label="明日验证">{(d) => <VerifyView r={d} onSaved={reload} planRef={focusEditor} />}</ViewSlot>
-  );
 }
