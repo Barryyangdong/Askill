@@ -34,6 +34,7 @@ import {
 import { readMentorPersona } from "../src/finance/mentor_persona.ts";
 import { buildPersonaReadingPrompt, type PersonaReadingInput } from "../src/finance/mentor_persona_reading.ts";
 import type { RunConfig } from "../src/config.ts";
+import { readPromptCatalog } from "../src/prompt_catalog.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const GOLDEN = path.join(HERE, "fixtures", "prompt-golden.json");
@@ -147,4 +148,24 @@ test("提示词金标:迁移进 prompts/ 后,同样的输入渲染出逐字节�
   const golden = JSON.parse(fs.readFileSync(GOLDEN, "utf8")) as Record<string, string>;
   assert.deepEqual(Object.keys(now).sort(), Object.keys(golden).sort(), "金标用例集合变了");
   for (const [k, v] of Object.entries(golden)) assert.equal(now[k], v, `提示词 ${k} 和迁移前不一致`);
+});
+
+test("提示词改了内容就要升 version:sha 变了而 version 没变,拦下", () => {
+  const VERSIONS = path.join(HERE, "fixtures", "prompt-versions.json");
+  const now = Object.fromEntries([...readPromptCatalog().values()].map((e) => [e.id, `${e.version}#${e.sha256.slice(0, 8)}`]));
+  if (process.env.PROMPT_GOLDEN_WRITE === "1") {
+    fs.writeFileSync(VERSIONS, JSON.stringify(now, null, 2) + "\n");
+    return;
+  }
+  const seen = JSON.parse(fs.readFileSync(VERSIONS, "utf8")) as Record<string, string>;
+  const stale: string[] = [];
+  for (const [id, cur] of Object.entries(now)) {
+    const before = seen[id];
+    if (!before) { stale.push(`${id}:新加的提示词,用 PROMPT_GOLDEN_WRITE=1 记下来`); continue; }
+    const [v0, sha0] = before.split("#"), [v1, sha1] = cur.split("#");
+    if (sha0 !== sha1 && Number(v1) <= Number(v0)) stale.push(`${id}:内容变了,version 要从 ${v0} 往上加`);
+    else if (sha0 !== sha1 || v0 !== v1) stale.push(`${id}:已升版,用 PROMPT_GOLDEN_WRITE=1 更新记录`);
+  }
+  for (const id of Object.keys(seen)) if (!(id in now)) stale.push(`${id}:已删除,用 PROMPT_GOLDEN_WRITE=1 更新记录`);
+  assert.deepEqual(stale, []);
 });
