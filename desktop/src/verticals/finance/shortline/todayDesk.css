@@ -182,3 +182,14 @@
 .watch-theme-pct { grid-column: 3; text-align: right; font-size: var(--fs-caption); }
 .watch-theme-time { grid-column: 4; text-align: right; font-size: var(--fs-caption); color: hsl(var(--text-3)); }
 .watch-theme-col > .live-ladder-more-btn { margin: 4px 10px 0; }
+
+/* 综合排名：四张榜并排，面板窄了自动折成两列 / 一列 */
+.watch-ranks { display: grid; grid-template-columns: repeat(auto-fit, minmax(216px, 1fr)); overflow: hidden; }
+.watch-rank-list { min-width: 0; padding-bottom: 6px; box-shadow: -1px 0 0 hsl(var(--line)), 0 -1px 0 hsl(var(--line)); }
+.watch-rank-list > header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 8px 12px 4px; white-space: nowrap; }
+.watch-rank-list > ol > li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto 54px; align-items: center; gap: 6px; height: 26px; padding: 0 12px; font-size: var(--fs-body); }
+.watch-rank-list > ol > li:hover { background: hsl(var(--bg-2)); }
+.watch-rank-no { font-size: var(--fs-caption); color: hsl(var(--text-3)); }
+.watch-rank-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; color: hsl(var(--text-1)); }
+.watch-rank-value { text-align: right; white-space: nowrap; }
+.watch-rank-sub { text-align: right; font-size: var(--fs-caption); white-space: nowrap; }

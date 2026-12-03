@@ -26,6 +26,7 @@ import { ladderStats, LiveTab, TodayStatusBar } from "./LiveTab";
 import { LiveLadder } from "./LiveLadderPanel";
 import { BreadthPanel } from "./BreadthPanel";
 import { ThemeLimitsPanel } from "./ThemeLimitsPanel";
+import { RanksPanel } from "./RanksPanel";
 import { boardReadout } from "./watchBoard";
 import { useWatchBoard } from "./useWatchBoard";
 import { reading } from "./format";
@@ -266,6 +267,7 @@ export function TodayDesk({ poll, intraday, stage: forced, actions, onOpenData }
     band: v ? <LiveBand v={v} r={r} /> : null,
     breadth: <BreadthPanel board={board} />,
     themes: <ThemeLimitsPanel board={board} />,
+    ranks: <RanksPanel board={board} />,
     path: intradayFailed ?? <PathChart r={r} onDetail={onOpenData} />,
     checks: r ? <Checks checks={r.checks} date={r.date} closed={r.trading_day === false} today={r.today} /> : null,
     liveLadder: <LiveLadder v={v} />,

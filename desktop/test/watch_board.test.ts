@@ -3,9 +3,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createElement, type ReactNode } from "react";
 import { withRenderer, textOf } from "./helpers/render.ts";
-import { boardFoot, boardReadout, breadthBars, breadthShares, clockText, parseThemeCols, sealText, themeView, volumeCells, yiText } from "../src/verticals/finance/shortline/watchBoard.ts";
+import { boardFoot, boardReadout, breadthBars, breadthShares, clockText, parseThemeCols, rankValue, sealText, themeView, volumeCells, yiText } from "../src/verticals/finance/shortline/watchBoard.ts";
 import { TODAY_FEED, TODAY_PANELS, todayBoardIssues, todayPanelsOf } from "../src/verticals/finance/shortline/todayBoard.ts";
-import type { BoardBlock, BreadthData, Distribution, ThemeColumn, ThemeLimitsData, ThemeStock, VolumeRead, WatchBoardView } from "../src/verticals/finance/shortline/watchTypes.ts";
+import type { BoardBlock, BreadthData, Distribution, RankBoard, RankLists, RankRow, RanksData, ThemeColumn, ThemeLimitsData, ThemeStock, VolumeRead, WatchBoardView } from "../src/verticals/finance/shortline/watchTypes.ts";
 
 const DAY = "2026-12-03", PREV = "2026-12-02";
 const block = <T,>(data: T | null, extra: Partial<BoardBlock<T>> = {}): BoardBlock<T> => ({ data, reason: null, as_of: "2026-12-03T02:32:05.000Z", stale: false, ...extra });
@@ -202,4 +202,69 @@ test("注册表：题材涨停在盘中、收盘后的「题材与排名」一�
   assert.ok(!TODAY_FEED.pre.includes("themes") && !TODAY_FEED.auction.includes("themes"));
   assert.equal(todayPanelsOf("live", "themes")[0]!.id, "themes");
   assert.equal(TODAY_PANELS.find(p => p.id === "themes")!.scene, 3);
+});
+
+// ---------------------------------------------------------------- 综合排名
+
+const rrow = (code: string, name: string, pct: number, amountYi: number | null, speed: number | null = null): RankRow =>
+  ({ code, name, price: 12.34, pct, amount_yuan: amountYi == null ? null : amountYi * 1e8, speed_pct: speed });
+const lists = (prefix: string, base: string, speed: boolean): RankLists => ({
+  gainers: Array.from({ length: 20 }, (_, i) => rrow(`${base}${String(i).padStart(3, "0")}`, `${prefix}涨${i + 1}`, 20 - i * 0.5, 5 + i)),
+  losers: Array.from({ length: 20 }, (_, i) => rrow(`${base}${String(100 + i)}`, `${prefix}跌${i + 1}`, -10 + i * 0.3, 3 + i)),
+  amount: Array.from({ length: 20 }, (_, i) => rrow(`${base}${String(200 + i)}`, `${prefix}额${i + 1}`, i % 2 ? -1.25 : 2.5, 167.3 - i * 5)),
+  speed: speed ? Array.from({ length: 20 }, (_, i) => rrow(`${base}${String(300 + i)}`, `${prefix}速${i + 1}`, 4.2, 9, 3.6 - i * 0.1)) : null,
+});
+const ranks = (speed: boolean, over: Partial<RanksData> = {}): RanksData => ({
+  date: DAY, scanned_at: "2026-12-03T02:31:40.000Z", sample: 5380, expected: 5380,
+  boards: { all: lists("全", "600", speed), main: lists("主", "601", speed), chinext: lists("创", "300", speed), star: lists("科", "688", speed), bse: { gainers: [], losers: [], amount: [], speed: speed ? [] : null } },
+  counts: { all: 5380, main: 3150, chinext: 1380, star: 590, bse: 260 }, speed_window_sec: speed ? 180 : null,
+  speed_reason: speed ? null : "扫描还没攒够轮次（要有约 3 分钟前的一轮），涨速榜稍后出", ...over,
+});
+
+test("排名里右边那个数：涨跌幅榜写带符号的涨跌幅，涨速榜写涨速，成交额榜写金额", () => {
+  const row = rrow("600000", "某某", -3.5, 167.3, 2.4);
+  assert.deepEqual(rankValue("gainers", row), { text: "-3.50%", tone: "down" });
+  assert.deepEqual(rankValue("speed", row), { text: "+2.40%", tone: "up" });
+  assert.deepEqual(rankValue("amount", row), { text: "167.3 亿" });
+  assert.deepEqual(rankValue("speed", { ...row, speed_pct: null }), { text: "—" });
+});
+
+test("综合排名面板：四张榜各 20 行，可按板块看；涨速榜还没有时写原因；没扫全时写出来", async () => {
+  await panels(async ({ text, html, load }) => {
+    const { RanksPanel } = await load("/src/verticals/finance/shortline/RanksPanel.tsx");
+    const board = { view: boardView({ ranks: block(ranks(true)) }), error: null };
+    const all = text(createElement(RanksPanel, { board }));
+    assert.match(all, /2026-12-03 · 全部 5380 只 · 10:31:40 扫描/);
+    assert.match(all, /全部\s*主板\s*创业板\s*科创板\s*北交所/, "板块过滤");
+    for (const title of ["涨幅榜", "跌幅榜", "涨速榜", "成交额榜"]) assert.ok(all.includes(title), `缺少 ${title}`);
+    assert.match(all, /1\s*全涨1\s*\+20\.00%\s*12\.34/);
+    assert.match(all, /20\s*全涨20\s*\+10\.50%/);
+    assert.match(all, /1\s*全跌1\s*-10\.00%/);
+    assert.match(all, /1\s*全速1\s*\+3\.60%\s*\+4\.20%/, "涨速榜：涨速 + 今日涨跌幅");
+    assert.match(all, /1\s*全额1\s*167\.3 亿\s*\+2\.50%/);
+    assert.match(all, /涨速是和 180 秒前那一轮扫描比/);
+    assert.match(all, /约每 30 秒刷新/);
+    assert.equal((html(createElement(RanksPanel, { board })).match(/class="watch-rank-no num"/g) ?? []).length, 80);
+
+    const chinext = text(createElement(RanksPanel, { board, initialBoard: "chinext" as RankBoard }));
+    assert.match(chinext, /创业板 1380 只/);
+    assert.match(chinext, /创涨1/);
+    assert.doesNotMatch(chinext, /全涨1|主涨1/, "只列这个板块的");
+    const bse = text(createElement(RanksPanel, { board, initialBoard: "bse" as RankBoard }));
+    assert.match(bse, /北交所这一轮没有可排的票/);
+
+    const fresh = text(createElement(RanksPanel, { board: { view: boardView({ ranks: block(ranks(false, { sample: 4100 })) }), error: null } }));
+    assert.match(fresh, /扫描还没攒够轮次（要有约 3 分钟前的一轮），涨速榜稍后出/);
+    assert.match(fresh, /只扫到 4100\/5380/);
+    assert.doesNotMatch(fresh, /全速1/);
+
+    const off = text(createElement(RanksPanel, { board: { view: boardView({ ranks: idle("全市场扫描还没跑过：开着盯盘页，交易时段会自动扫") }), error: null } }));
+    assert.match(off, /全市场扫描还没跑过/);
+  });
+});
+
+test("注册表：综合排名和题材涨停同在「题材与排名」一章；看板里行情池、异动、排名同一行不重叠", () => {
+  assert.deepEqual(todayBoardIssues(), []);
+  assert.deepEqual(todayPanelsOf("live", "themes").map(p => p.id).slice(0, 2), ["themes", "ranks"]);
+  assert.equal(TODAY_PANELS.find(p => p.id === "ranks")!.scene, 3);
 });

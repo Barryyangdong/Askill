@@ -78,10 +78,11 @@ export const TODAY_PANELS: TodayPanelMeta[] = [
   { id: "slots", title: "各时点读数", scene: 2, grid: g(10, 4, 3, 1), priority: 3, feed: {}, flush: true },
   // 3 行情与异动
   { id: "status", title: "交易阶段与报价", scene: 3, grid: g(1, 1, 12, 1), priority: 1, feed: ALL("hero"), live: true, bare: true },
-  { id: "pool", title: "行情池", scene: 3, grid: g(1, 2, 8, 1), priority: 1, feed: ALL("market"), live: true, flush: true },
-  { id: "alerts", title: "盘中异动", scene: 3, grid: g(9, 2, 4, 1), priority: 1, feed: ALL("market"), live: true, flush: true },
+  { id: "pool", title: "行情池", scene: 3, grid: g(1, 2, 5, 1), priority: 1, feed: ALL("market"), live: true, flush: true },
+  { id: "alerts", title: "盘中异动", scene: 3, grid: g(6, 2, 3, 1), priority: 1, feed: ALL("market"), live: true, flush: true },
   // 盘中面板（读 shortline_watch_board 那一条轮询）：信息流里在盘中、收盘后两个阶段的「题材与排名」一章
   { id: "themes", title: "题材涨停", scene: 3, grid: g(1, 3, 12, 1), priority: 1, feed: { live: "themes", closed: "themes" }, live: true, flush: true },
+  { id: "ranks", title: "综合排名", scene: 3, grid: g(9, 2, 4, 1), priority: 2, feed: { live: "themes", closed: "themes" }, live: true, flush: true },
 ];
 
 export const todayPanelMeta = (id: string): TodayPanelMeta | undefined => TODAY_PANELS.find(p => p.id === id);
