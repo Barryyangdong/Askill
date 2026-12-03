@@ -1,0 +1,133 @@
+/**
+ * 语音盯盘的界面：页头的开关（VoiceToggle）和「数据」抽屉里的「语音播报」一节（VoiceSettingsBlock）。
+ * 两个 *View 组件只收 props（测试直接渲染它们）；带状态的包装读 useVoiceAlerts.ts 里的那一份设置。
+ */
+import { Volume2 } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { Switch } from "@/components/ui/Switch";
+import { Tabs } from "@/components/ui/Tabs";
+import { cn } from "@/lib/utils";
+import { testVoice, useChineseVoices, useVoiceStore, voiceSupported, type VoiceOption } from "./useVoiceAlerts";
+import {
+  ALERT_KINDS, ALERT_THRESHOLDS, COOLDOWN_MAX, COOLDOWN_MIN, VOICE_STATUS_TEXT, clampCooldown,
+  type VoiceItem, type VoiceRule, type VoiceScope, type VoiceSettings,
+} from "./voiceAlerts";
+import type { AlertKind } from "./watchTypes";
+
+export const VOICE_UNSUPPORTED = "这个浏览器不支持语音合成（speechSynthesis），没法播报。";
+const CONTROL = "h-7 rounded border border-line-strong bg-selected px-2 text-caption text-1 disabled:opacity-50";
+
+/** 页头：语音开关 + 最近一条播报的文字（页面内提示，不依赖系统通知） */
+export function VoiceToggleView({ on, muted, supported, latest, onChange }: {
+  on: boolean; muted: boolean; supported: boolean; latest: VoiceItem | null; onChange: (next: boolean) => void;
+}) {
+  return (
+    <span className="inline-flex min-w-0 items-center gap-2">
+      {supported && on && latest && <span role="status" aria-live="polite" className="max-w-64 truncate text-caption text-2" title={`${latest.ts} ${latest.text}（${VOICE_STATUS_TEXT[latest.status]}）`}>
+        <span className="num text-3">{latest.ts}</span> {latest.text}
+      </span>}
+      {!supported && <span className="text-caption text-3">浏览器不支持语音</span>}
+      <Switch on={supported && on} onChange={onChange} disabled={!supported}
+        title={!supported ? VOICE_UNSUPPORTED : on ? "关掉语音播报" : "打开后，新到的急拉、急跌、封板、开板会念出来；规则在「数据」里的「语音播报」"}>
+        <Volume2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />语音{supported && on && muted ? "（静音）" : ""}
+      </Switch>
+    </span>
+  );
+}
+
+export function VoiceToggle() {
+  const on = useVoiceStore(s => s.settings.on);
+  const muted = useVoiceStore(s => s.settings.muted);
+  const latest = useVoiceStore(s => s.log[0] ?? null);
+  const update = useVoiceStore(s => s.update);
+  return <VoiceToggleView on={on} muted={muted} supported={voiceSupported()} latest={latest} onChange={next => update({ on: next })} />;
+}
+
+export interface VoiceSettingsViewProps {
+  settings: VoiceSettings;
+  supported: boolean;
+  voices: VoiceOption[];
+  log: VoiceItem[];
+  blocked?: string | null;
+  /** 异动按几分钟窗口判（后端口径，只用来写说明） */
+  windowMin?: number;
+  onChange: (patch: Partial<Omit<VoiceSettings, "rules">>) => void;
+  onRule: (kind: AlertKind, patch: Partial<VoiceRule>) => void;
+  onTest: () => void;
+}
+
+export function VoiceSettingsView({ settings, supported, voices, log, blocked, windowMin = 3, onChange, onRule, onTest }: VoiceSettingsViewProps) {
+  const off = !supported;
+  return (
+    <div className="space-y-3 text-caption text-2">
+      {off && <p role="status" className="text-warn">{VOICE_UNSUPPORTED}</p>}
+      {blocked && !off && <p role="status" className="text-warn">{blocked}</p>}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <Switch on={!off && settings.on} disabled={off} onChange={on => onChange({ on })}>语音播报</Switch>
+        <Switch on={settings.muted} disabled={off} onChange={muted => onChange({ muted })}>静音，只留文字记录</Switch>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="inline-flex items-center gap-2">音色
+          <select aria-label="音色" className={cn(CONTROL, "max-w-56")} disabled={off} value={voices.some(v => v.id === settings.voice) ? settings.voice : ""} onChange={e => onChange({ voice: e.target.value })}>
+            <option value="">自动</option>
+            {voices.map(v => <option key={v.id} value={v.id}>{v.label}</option>)}
+          </select>
+        </label>
+        <Button size="sm" disabled={off} onClick={onTest}>试播</Button>
+        {!off && voices.length === 0 && <span className="text-3">没列出中文音色，用浏览器默认的</span>}
+      </div>
+
+      <table className="data-table w-full text-left" aria-label="播报哪些事件">
+        <thead className="text-micro text-3"><tr><th className="py-1 pr-2 font-medium">事件</th><th className="px-2 py-1 font-medium">播报</th><th className="px-2 py-1 font-medium">同一只冷却</th></tr></thead>
+        <tbody>{ALERT_KINDS.map(kind => {
+          const rule = settings.rules[kind];
+          return <tr key={kind} className="border-t border-line">
+            <td className="py-1.5 pr-2 text-1">{kind}</td>
+            <td className="px-2 py-1.5"><Switch on={rule.on} disabled={off} label={`播报${kind}`} onChange={on => onRule(kind, { on })} /></td>
+            <td className="px-2 py-1.5">
+              <label className="inline-flex items-center gap-1.5">
+                <input type="number" inputMode="numeric" min={COOLDOWN_MIN} max={COOLDOWN_MAX} step={1} aria-label={`${kind}冷却分钟数`} disabled={off || !rule.on}
+                  className={cn(CONTROL, "num w-14")} value={rule.cooldownMin} onChange={e => onRule(kind, { cooldownMin: clampCooldown(e.target.value) })} />
+                分钟
+              </label>
+            </td>
+          </tr>;
+        })}</tbody>
+      </table>
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <span className="inline-flex items-center gap-2">范围
+          <Tabs variant="chip" size="sm" label="语音播报范围" value={settings.scope} onChange={(scope: VoiceScope) => onChange({ scope })}
+            options={[{ key: "all", label: "全部" }, { key: "mine", label: "只播持仓与自选" }]} />
+        </span>
+        <span className="inline-flex items-center gap-2">急拉急跌幅度
+          <Tabs variant="chip" size="sm" label="语音播报的幅度门槛" value={String(settings.threshold)} onChange={k => onChange({ threshold: Number(k) })}
+            options={ALERT_THRESHOLDS.map(t => ({ key: String(t), label: `≥${t}%` }))} />
+        </span>
+      </div>
+
+      <ul className="space-y-1 text-3">
+        <li>只播打开之后新到的异动（{windowMin} 分钟内的急拉、急跌，封板、开板）；打开前已有的不补播，封板、开板不受幅度限制。</li>
+        <li>一次念一条，最多排 3 条，积压时丢掉最旧的；到手时已过去两分钟以上的不念；页面切到后台不念。</li>
+        <li>文案只说名称、事件和幅度，不含价格、金额、股数，也不是买卖建议。「只播持仓与自选」在本机浏览器里筛，不发给任何接口。</li>
+      </ul>
+
+      <div>
+        <p className="mb-1 font-medium text-1">文字记录 <span className="num font-normal text-3">{log.length} 条</span></p>
+        {log.length === 0 ? <p className="text-3">{settings.on && !off ? "还没有播报。" : "打开语音播报后，播过的会记在这里。"}</p>
+          : <ol aria-label="播报记录" className="divide-y divide-line">{log.slice(0, 12).map(item => <li key={item.id} className="flex items-baseline gap-2 py-1">
+              <span className="font-mono text-3">{item.ts}</span>
+              <span className="min-w-0 flex-1 truncate text-1">{item.text}</span>
+              <span className={cn("shrink-0 text-micro", item.status === "spoken" ? "text-2" : "text-3")}>{VOICE_STATUS_TEXT[item.status]}</span>
+            </li>)}</ol>}
+      </div>
+    </div>
+  );
+}
+
+export function VoiceSettingsBlock({ windowMin }: { windowMin?: number }) {
+  const { settings, log, blocked, update, updateRule } = useVoiceStore();
+  const voices = useChineseVoices();
+  return <VoiceSettingsView settings={settings} supported={voiceSupported()} voices={voices} log={log} blocked={blocked} windowMin={windowMin}
+    onChange={update} onRule={updateRule} onTest={testVoice} />;
+}

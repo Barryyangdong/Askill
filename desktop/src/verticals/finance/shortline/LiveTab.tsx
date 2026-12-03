@@ -31,8 +31,10 @@ import { finite, signed, yi } from "./format";
 import type { WatchPoll } from "./useWatchPoll";
 import { quoteCoverage, quoteEpoch } from "./quoteCoverage";
 import type { AlertKind, LadderWatchRow, WatchAlert, WatchRow, WatchView } from "./watchTypes";
+import { ALERT_THRESHOLDS } from "./voiceAlerts";
 
-export const THRESHOLDS = [1.5, 3, 5];
+/** 急拉急跌的幅度档位（和语音播报同一份） */
+export const THRESHOLDS = ALERT_THRESHOLDS;
 export type Scope = "all" | "mine";
 export type LadderFilter = 1 | 2 | 3;
 

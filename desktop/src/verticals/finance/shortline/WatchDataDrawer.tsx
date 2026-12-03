@@ -1,5 +1,5 @@
 /**
- * 盯盘的「数据」抽屉：这一轮取数的缺口、各行情池的报价覆盖、今天的时点快照（能手动补存一张）、口径和来源。
+ * 盯盘的「数据」抽屉：这一轮取数的缺口、语音播报的设置、各行情池的报价覆盖、今天的时点快照（能手动补存一张）、口径和来源。
  * 原来这些散在状态行的弹层、行情池标题后面的一长串覆盖数字、和单独的「竞价与盘中」页里；
  * 后台监测和全市场行情覆盖在顶栏的数据状态灯里，这里不再重复。
  * 抽屉关着也不影响轮询；Esc 关闭。
@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { isImeComposing } from "../../../core/lib/hotkeys";
 import { PathTable, SlotStrip, type IntradayState } from "./IntradayTab";
 import { quoteCoverage } from "./quoteCoverage";
+import { VoiceSettingsBlock } from "./VoiceSettings";
 import type { WatchRow, WatchView } from "./watchTypes";
 
 export interface CaptureControl { capture: () => void; capturing: boolean; captureMsg: string | null }
@@ -56,6 +57,10 @@ export function WatchDataDrawer({ open, onClose, v, intraday, capture }: {
           {!v ? <DataState loading rows={2} />
             : v.notes.length ? <ul className="space-y-1">{v.notes.map(n => <li key={n} className="text-body text-warn">{n}</li>)}</ul>
             : <p className="text-body text-2">这一轮取数没有缺口。</p>}
+        </Block>
+
+        <Block title="语音播报" meta="新到的异动念出来；设置记在本机">
+          <VoiceSettingsBlock windowMin={v?.rules.window_min} />
         </Block>
 
         {v && <Block title="报价覆盖" meta="按行情时间算,一分钟内算新">

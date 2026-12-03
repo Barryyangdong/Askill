@@ -8,6 +8,8 @@ import { cn } from "@/lib/utils";
 import { IntradayTab, useIntraday } from "@/shortline/IntradayTab";
 import { TodayDesk, type TodayStage } from "@/shortline/TodayDesk";
 import { WatchDataDrawer } from "@/shortline/WatchDataDrawer";
+import { VoiceToggle } from "@/shortline/VoiceSettings";
+import { useVoiceAlerts } from "@/shortline/useVoiceAlerts";
 import { useWatchPoll } from "@/shortline/useWatchPoll";
 import { usePageTradingDay, watchView } from "@/lib/tradingDay";
 import { ImmersiveEntry } from "@/immersive/entry";
@@ -21,6 +23,7 @@ import "../shortline/todayDesk.css";
  * 吸顶条右侧「沉浸式 Shift+F」进全屏看板（/watch/immersive，immersive/TodayImmersive.tsx）。
  * 不再有「实时动态 / 竞价与盘中」两层 Tab、页头「游资观点台」按钮和页面里的告警列表。
  * 数据缺口、报价覆盖、时点快照（含「现在存一张」）和口径收进右侧「数据」抽屉，状态行上一个按钮打开。
+ * 页头「语音」开关：新到的急拉、急跌、封板、开板用浏览器语音念出来（shortline/useVoiceAlerts.ts），规则在「数据」抽屉里。
  *
  * 接线：日期和盘中 / 收盘读全局交易日（useTradingDay，与地址 ?date=&mode= 同步，旧链接照常用），规则见 watchView。
  * props 仍可覆盖（测试、嵌入）：
@@ -44,6 +47,8 @@ export function Watch({ date: dateProp, stage: stageProp }: { date?: string | nu
         actions={<>
           {/* 日期、「同日复盘」「回到今天」由顶栏交易日条接管（[ ] 翻日）；「游资观点台」进 ⌘K。回看历史日没有吸顶条，看板入口放在页头 */}
           {date && <TodayEntry />}
+          {/* 语音盯盘只对今天的实时轮询有意义；规则在「数据」抽屉的「语音播报」 */}
+          {!date && <VoiceToggle />}
           <button type="button" onClick={refresh} disabled={busy}
             className="inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2.5 text-caption text-2 hover:text-1 disabled:opacity-50">
             <RefreshCw className={cn("h-3.5 w-3.5", busy && "animate-spin")} /> 刷新
@@ -64,6 +69,7 @@ const TodayEntry = () => <ImmersiveEntry route={TODAY_ROUTE} group="盯盘" desc
 
 function TodayLive({ stage, actions }: { stage?: TodayStage; actions?: ReactNode }) {
   const poll = useWatchPoll();
+  useVoiceAlerts(poll);
   const intraday = useIntraday(null);
   const [drawer, setDrawer] = useState(false);
   const open = useCallback(() => setDrawer(true), []);

@@ -1,0 +1,139 @@
+/**
+ * 语音盯盘的出声和状态（浏览器 Web Speech API 的 speechSynthesis，没有新依赖）。规则（去重、冷却、排队、文案）在 voiceAlerts.ts。
+ * - 设置存本机浏览器（localStorage），页头开关和「数据」抽屉里的设置读同一份。
+ * - 页面不可见时不播；总开关关掉、离开页面时把没播完的停掉。
+ * - 浏览器不支持 speechSynthesis 时什么都不播，界面上开关置灰并写明原因。
+ * 这里只读轮询回来的异动；不向任何接口发送数据。
+ */
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { create } from "zustand";
+import { storageGet, storageSet } from "@/lib/storage";
+import type { WatchPoll } from "./useWatchPoll";
+import type { AlertKind } from "./watchTypes";
+import {
+  VOICE_STORAGE_KEY, appendVoiceLog, chineseVoices, createVoiceState, enqueueVoice, ingestAlerts, parseVoiceSettings,
+  type VoiceItem, type VoiceRule, type VoiceSettings,
+} from "./voiceAlerts";
+
+interface VoiceStore {
+  settings: VoiceSettings;
+  /** 文字记录（新的在前，只在这次打开页面期间留着） */
+  log: VoiceItem[];
+  /** 浏览器拦住了出声时的说明 */
+  blocked: string | null;
+  update: (patch: Partial<Omit<VoiceSettings, "rules">>) => void;
+  updateRule: (kind: AlertKind, patch: Partial<VoiceRule>) => void;
+  record: (items: VoiceItem[]) => void;
+  setBlocked: (why: string | null) => void;
+}
+
+const save = (settings: VoiceSettings) => { storageSet(VOICE_STORAGE_KEY, JSON.stringify(settings)); return settings; };
+
+export const useVoiceStore = create<VoiceStore>((set) => ({
+  settings: parseVoiceSettings(storageGet(VOICE_STORAGE_KEY)),
+  log: [],
+  blocked: null,
+  update: (patch) => set(s => ({ settings: save({ ...s.settings, ...patch }) })),
+  updateRule: (kind, patch) => set(s => ({ settings: save({ ...s.settings, rules: { ...s.settings.rules, [kind]: { ...s.settings.rules[kind], ...patch } } }) })),
+  record: (items) => set(s => ({ log: appendVoiceLog(s.log, items) })),
+  setBlocked: (blocked) => set({ blocked }),
+}));
+
+export const voiceSupported = (): boolean =>
+  typeof window !== "undefined" && "speechSynthesis" in window && typeof window.SpeechSynthesisUtterance === "function";
+
+export interface VoiceOption { id: string; label: string }
+let voiceCache: VoiceOption[] = [];
+const NO_VOICES: VoiceOption[] = [];
+function readVoices() {
+  const list = voiceSupported() ? chineseVoices(window.speechSynthesis.getVoices()) : [];
+  const next = list.map(v => ({ id: v.voiceURI, label: `${v.name}（${v.lang}）` }));
+  if (next.length !== voiceCache.length || next.some((v, i) => v.id !== voiceCache[i]!.id)) voiceCache = next;
+  return voiceCache;
+}
+function subscribeVoices(fn: () => void) {
+  if (!voiceSupported()) return () => {};
+  window.speechSynthesis.addEventListener?.("voiceschanged", fn);
+  return () => window.speechSynthesis.removeEventListener?.("voiceschanged", fn);
+}
+/** 浏览器里的中文音色（有的浏览器要等一会儿才列得出来） */
+export const useChineseVoices = (): VoiceOption[] => useSyncExternalStore(subscribeVoices, readVoices, () => NO_VOICES);
+
+// 出声：一次只念一条，后面的排队（最多 3 条，积压丢最旧的）
+let queue: VoiceItem[] = [];
+let speaking = false;
+let guard: ReturnType<typeof setTimeout> | undefined;
+
+function utter(speech: string, voiceId: string, done: () => void) {
+  const u = new window.SpeechSynthesisUtterance(speech);
+  u.lang = "zh-CN";
+  const voice = voiceId ? window.speechSynthesis.getVoices().find(v => v.voiceURI === voiceId) : undefined;
+  if (voice) { u.voice = voice; u.lang = voice.lang; }
+  let finished = false;
+  const finish = () => { if (finished) return; finished = true; clearTimeout(guard); done(); };
+  u.onend = finish;
+  u.onerror = (e) => {
+    // 没有用户点击过页面时浏览器不让出声
+    if (e.error === "not-allowed") useVoiceStore.getState().setBlocked("浏览器要先在页面上点一下才允许出声。");
+    finish();
+  };
+  // 个别浏览器念完不回调：最多等 15 秒
+  guard = setTimeout(finish, 15_000);
+  window.speechSynthesis.speak(u);
+}
+
+function drain() {
+  if (speaking || !queue.length) return;
+  if (document.hidden) { markDropped(queue); queue = []; return; }
+  const item = queue.shift()!;
+  speaking = true;
+  utter(item.speech, useVoiceStore.getState().settings.voice, () => { speaking = false; drain(); });
+}
+
+const markDropped = (items: VoiceItem[]) => { if (items.length) useVoiceStore.getState().record(items.map(i => ({ ...i, status: "dropped" as const }))); };
+
+function speakItems(items: VoiceItem[]) {
+  const next = enqueueVoice(queue, items);
+  queue = next.queue;
+  markDropped(next.dropped);
+  drain();
+}
+
+export function stopVoice() {
+  queue = [];
+  speaking = false;
+  clearTimeout(guard);
+  if (voiceSupported()) window.speechSynthesis.cancel();
+}
+
+/** 试播：用当前音色念一句示例（不进文字记录） */
+export function testVoice() {
+  if (!voiceSupported()) return;
+  stopVoice();
+  useVoiceStore.getState().setBlocked(null);
+  speaking = true;
+  utter("语音播报试播。示例股份，三分钟急拉百分之三点二", useVoiceStore.getState().settings.voice, () => { speaking = false; drain(); });
+}
+
+/**
+ * 把盯盘轮询接到语音播报上。enabled = false（回看历史日）时不处理。
+ * 每一轮：新到的异动按设置筛、去重、冷却后，记进文字记录；没静音、页面可见、浏览器支持时排队念出来。
+ */
+export function useVoiceAlerts(poll: WatchPoll, enabled = true) {
+  const settings = useVoiceStore(s => s.settings);
+  const state = useRef(createVoiceState());
+  const view = poll.data;
+  useEffect(() => {
+    if (!view || !enabled) return;
+    const items = ingestAlerts(state.current, view, settings);
+    if (!items.length) return;
+    const canSpeak = voiceSupported() && !document.hidden;
+    const marked = items.map(i => i.status === "spoken" && !canSpeak ? { ...i, status: voiceSupported() ? "dropped" as const : "muted" as const } : i);
+    useVoiceStore.getState().record(marked);
+    const say = marked.filter(i => i.status === "spoken");
+    if (say.length) speakItems(say);
+  }, [view, enabled, settings]);
+  // 关掉总开关或静音：没念完的停掉
+  useEffect(() => { if (!settings.on || settings.muted) stopVoice(); }, [settings.on, settings.muted]);
+  useEffect(() => stopVoice, []);
+}

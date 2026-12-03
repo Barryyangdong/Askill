@@ -20,6 +20,7 @@ import { AlertTile, PoolTile, TodayStatusBar, liveSummary } from "../shortline/L
 import { LiveLadder } from "../shortline/LiveLadderPanel";
 import { AuctionTop, ClosedProgress, LadderNames, LiveBand, PathChart, PlanList, YesterdaySummary } from "../shortline/TodayDesk";
 import { useWatchPoll, type WatchPoll } from "../shortline/useWatchPoll";
+import { useVoiceAlerts } from "../shortline/useVoiceAlerts";
 import { STAGE_TEXT, TODAY_OVERVIEW, TODAY_PANELS, TODAY_SCENES, TODAY_SCENE_COUNT, todayPanelMeta, type TodayStage } from "../shortline/todayBoard";
 import { TODAY_HERO_RULE, stageOf, todayChapterReadout, todayConclusion, todayCore } from "../shortline/todayReadings";
 import type { IntradayResult } from "../shortline/watchTypes";
@@ -119,6 +120,8 @@ export function TodayImmersive() {
   const shell = useSceneShell({ count: TODAY_SCENE_COUNT, route: TODAY_ROUTE, group: "今日看板", root: rootRef });
   const { state, dispatch, mode, right } = shell;
   const poll = useWatchPoll();
+  // 语音盯盘跟着盯盘页头的开关走（看板里不另设开关）；回看历史日不播
+  useVoiceAlerts(poll, !replay);
   const intraday = useIntraday(replay);
   const r = intraday.st.state === "done" ? intraday.st.r : null;
   const v = poll.data;
