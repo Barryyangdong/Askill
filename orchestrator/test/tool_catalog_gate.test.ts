@@ -12,9 +12,11 @@ import { fileURLToPath } from "node:url";
 import "../src/finance/register.ts";
 import { FINANCE_PLUGIN } from "../src/finance/plugin.ts";
 import { complianceGate } from "../src/gate.ts";
+import { detectPython } from "../src/init.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const PYTHON = process.env.VRA_PYTHON ?? (process.platform === "win32" ? "python" : "python3");
+// 和其他调真实 Python 的测试一样优先用仓库 .venv:系统 python3 多半没装 pandas 等取数依赖
+const PYTHON = process.env.VRA_PYTHON ?? detectPython(REPO) ?? (process.platform === "win32" ? "python" : "python3");
 
 function strings(v: unknown): string[] {
   if (typeof v === "string") return [v];
