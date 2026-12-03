@@ -1,0 +1,752 @@
+/**
+ * 盯盘 · 盘中四个面板的读数：涨跌分布与量能、题材涨停、综合排名、昨日风向标。
+ *
+ * 和 3 秒一轮的盯盘轮询（watch.ts）分开：这里的数据是全市场级的，各自按自己的间隔取，页面每 15 秒左右来问一次。
+ * 页面的请求**不等取数**：每一块到点了就在后台取，请求立刻拿走上一次的结果（第一次还没有时写明「正在取」，页面 2 秒后再问）。
+ *
+ * | 块 | 来源 | 连续竞价里多久取一次 |
+ * |---|---|---|
+ * | 涨跌分布、两市成交额 | em_market_breadth（东财涨跌分布 23 档 + 三所成交额） | 30 秒 |
+ * | 昨日全天成交额 | em_market_trend（上证指数 + 深证综指，和上一行同口径） | 每天一次 |
+ * | 昨日同刻进度 | cn_review_index_minutes（上证指数昨日分时成交额） | 每天一次 |
+ * | 题材涨停 | cn_shortline_board_ladder（东财涨停池 + 同花顺 / 问财涨停原因） | 20 秒 |
+ * | 综合排名 | 全市场扫描 market-scan.json（腾讯报价，30 秒一轮） | 跟着扫描 |
+ * | 昨日风向标 | 昨日的 cn_shortline_board_ladder（已定稿）+ tx_quotes_batch + tx_kline | 报价 15 秒，其余每天一次 |
+ *
+ * 午休 5 分钟、其余时段 10 分钟取一次。取不到的写明原因，不写成 0；全是已经发生的读数，不排序打分、不给买卖倾向。
+ */
+import { boardOf, klineBars, type Bar } from "../abnormal.ts";
+import { ServiceError, fetchEndpoint, type FetchResult, type ServiceContext } from "../../service.ts";
+import type { CalendarFacts } from "../session.ts";
+import { failedNote, pool, rowsOf } from "../schedule.ts";
+import { roundTo } from "./history.ts";
+import { clockOf, fetchTodayCalendar } from "./intraday.ts";
+import { marketQuotes, marketScanMeta, tickMarket, type MarketQuote } from "./market_scan.ts";
+import { monitorLoopElsewhere } from "./monitor_state.ts";
+import { phaseOf, wquotesOf, type Phase, type WQuote } from "./watch.ts";
+
+export const BREADTH_EVERY_MS = 30_000;
+export const THEMES_EVERY_MS = 20_000;
+export const VANE_EVERY_MS = 15_000;
+export const LUNCH_EVERY_MS = 5 * 60_000;
+export const IDLE_EVERY_MS = 10 * 60_000;
+export const BOARD_POLL_MS = 15_000;
+export const RANK_TOP = 20;
+export const THEME_TOP = 10;
+export const VANE_THEMES = 5;
+/** 涨速：和大约 3 分钟前那一轮扫描比；两轮之间隔 150–330 秒才算 */
+export const SPEED_TARGET_MS = 180_000;
+export const SPEED_MIN_MS = 150_000;
+export const SPEED_MAX_MS = 330_000;
+/** 昨日同刻的成交进度不到这个比例就不推算全天（开盘头几分钟误差太大） */
+export const PROJECT_MIN_PROGRESS = 0.05;
+export const BOARD_SOURCE = "东财涨跌分布与三所成交额、东财涨停池 + 同花顺 / 问财涨停原因、全市场扫描（腾讯报价）、腾讯实时行情与日线";
+
+// ---------------------------------------------------------------- 形状
+
+export interface BoardBlock<T> {
+  data: T | null;
+  /** 没有数据、或最近一次没取到的原因 */
+  reason: string | null;
+  /** 这份数据是什么时候取到的 */
+  as_of: string | null;
+  /** 最近一次没取到，data 是上一次的 */
+  stale: boolean;
+}
+
+export type BinSide = "up" | "flat" | "down";
+export interface BreadthBin { key: string; label: string; count: number; side: BinSide; limit: boolean }
+export interface Distribution { bins: BreadthBin[]; up: number; flat: number; down: number; total: number }
+export interface VolumeRead {
+  /** 沪深两市截至此刻的成交额（元） */
+  amount_yuan: number | null;
+  bj_amount_yuan: number | null;
+  prev_date: string | null;
+  prev_full_yuan: number | null;
+  /** 昨日上证指数截至同一时刻的成交额占它全天的比例 */
+  progress: number | null;
+  progress_clock: string | null;
+  /** 昨日全天 × 进度（估算，不是源站给的数） */
+  prev_same_time_yuan: number | null;
+  /** 此刻成交额 ÷ 进度 */
+  projected_yuan: number | null;
+  /** 推算全天（收盘后是实际全天）相对昨日全天的变化 % */
+  change_pct: number | null;
+  closed: boolean;
+  /** 为什么没有推算 */
+  reason: string | null;
+}
+export interface BreadthData { date: string; dist: Distribution | null; dist_reason: string | null; volume: VolumeRead; notes: string[] }
+
+export interface ThemeStock { code: string; name: string; boards: number; label: string; first_seal: string | null; broken_times: number; pct: number | null; board: string }
+export interface ThemeColumn { tag: string; limit_up: number; limit_down: number | null; highest: number; stocks: ThemeStock[] }
+export interface ThemeLimitsData {
+  date: string; prev_date: string | null; settled: boolean;
+  total_limit_up: number; reason_covered: number; reason_note: string;
+  themes: ThemeColumn[];
+  /** 涨停股里取到此刻涨幅的只数 */
+  priced: number;
+}
+
+export type RankBoard = "all" | "main" | "chinext" | "star" | "bse";
+export const RANK_BOARDS: RankBoard[] = ["all", "main", "chinext", "star", "bse"];
+export interface RankRow { code: string; name: string; price: number; pct: number; amount_yuan: number | null; speed_pct: number | null }
+export interface RankLists { gainers: RankRow[]; losers: RankRow[]; amount: RankRow[]; speed: RankRow[] | null }
+export interface RanksData {
+  date: string; scanned_at: string; sample: number; expected: number | null;
+  boards: Record<RankBoard, RankLists>; counts: Record<RankBoard, number>;
+  speed_window_sec: number | null; speed_reason: string | null;
+}
+
+export interface VaneStock {
+  code: string; name: string; roles: string[]; boards: number; label: string; first_seal: string | null;
+  prev_pct: number | null; d3_pct: number | null; pct: number | null;
+}
+export interface VaneTheme { tag: string; limit_up: number; avg_pct: number | null; priced: number; stocks: VaneStock[] }
+export interface VaneData { sample_date: string; quote_date: string; themes: VaneTheme[]; notes: string[] }
+
+export interface WatchBoardView {
+  date: string; clock: string; phase: Phase;
+  trading_day: boolean | null;
+  /** 这些读数说的是哪个交易日（休市时是上一个交易日） */
+  quote_day: string | null;
+  /** 现在在不在交易时段（集合竞价到收盘集合竞价，午休不算） */
+  session: boolean;
+  poll_ms: number;
+  /** 有哪一块第一次还在取 */
+  updating: boolean;
+  breadth: BoardBlock<BreadthData>;
+  themes: BoardBlock<ThemeLimitsData>;
+  ranks: BoardBlock<RanksData>;
+  vane: BoardBlock<VaneData>;
+  source: string;
+}
+
+// ---------------------------------------------------------------- 纯计算：涨跌分布与量能
+
+const BIN_DEFS: { key: string; label: string; side: BinSide; limit: boolean; from: number[] }[] = [
+  { key: "limit_up", label: "涨停", side: "up", limit: true, from: [11] },
+  { key: "up7", label: "7%以上", side: "up", limit: false, from: [8, 9, 10] },
+  { key: "up5", label: "5~7%", side: "up", limit: false, from: [6, 7] },
+  { key: "up2", label: "2~5%", side: "up", limit: false, from: [3, 4, 5] },
+  { key: "up0", label: "0~2%", side: "up", limit: false, from: [1, 2] },
+  { key: "flat", label: "平", side: "flat", limit: false, from: [0] },
+  { key: "down0", label: "-2~0%", side: "down", limit: false, from: [-1, -2] },
+  { key: "down2", label: "-5~-2%", side: "down", limit: false, from: [-3, -4, -5] },
+  { key: "down5", label: "-7~-5%", side: "down", limit: false, from: [-6, -7] },
+  { key: "down7", label: "-7%以下", side: "down", limit: false, from: [-8, -9, -10] },
+  { key: "limit_down", label: "跌停", side: "down", limit: true, from: [-11] },
+];
+
+/**
+ * 东财 23 档（涨停 / 涨超 9% 未涨停 / 每 1% 一档 / 平 / … / 跌停）并成 11 档。
+ * 档位不全（少于 23 档）不出分布：缺的那档补 0 会把家数算少，而且看不出来。
+ */
+export function breadthBins(buckets: readonly { key: number; count: number }[]): Distribution | null {
+  const by = new Map<number, number>();
+  for (const b of buckets) if (Number.isInteger(b.key) && Number.isFinite(b.count) && b.count >= 0) by.set(b.key, b.count);
+  for (let k = -11; k <= 11; k++) if (!by.has(k)) return null;
+  const bins = BIN_DEFS.map((d) => ({ key: d.key, label: d.label, side: d.side, limit: d.limit, count: d.from.reduce((n, k) => n + by.get(k)!, 0) }));
+  const sum = (side: BinSide) => bins.filter((b) => b.side === side).reduce((n, b) => n + b.count, 0);
+  const up = sum("up"), flat = sum("flat"), down = sum("down");
+  return { bins, up, flat, down, total: up + flat + down };
+}
+
+export interface MinutePoint { time: string; amount: number }
+
+/**
+ * 昨日成交进度：到 hms 这一刻，昨日上证指数已经成交了全天的几成。
+ * 分时每根是「这一分钟结束时」的成交额（09:30 那根含集合竞价）；这一分钟没走完的部分按秒数折算。
+ * 午休按 11:30 算，15:00 以后是 1；09:30 以前、分时不全（少于 240 根）或全天为 0 时不给。
+ */
+export function progressAt(points: readonly MinutePoint[], hms: string): { ratio: number; clock: string } | null {
+  const valid = points.filter((p) => /^\d{2}:\d{2}$/.test(p.time) && Number.isFinite(p.amount) && p.amount >= 0);
+  const total = valid.reduce((n, p) => n + p.amount, 0);
+  if (valid.length < 240 || !(total > 0)) return null;
+  let hm = hms.slice(0, 5), sec = Number(hms.slice(6, 8)) || 0;
+  if (hm < "09:30") return null;
+  if (hm >= "15:00") { hm = "15:00"; sec = 0; }
+  else if (hm >= "11:30" && hm < "13:00") { hm = "11:30"; sec = 0; }
+  let done = 0, next = 0;
+  const after = minuteAfter(hm);
+  for (const p of valid) {
+    if (p.time <= hm) done += p.amount;
+    else if (p.time === after) next = p.amount;
+  }
+  return { ratio: Math.min(1, (done + next * (sec / 60)) / total), clock: hm };
+}
+function minuteAfter(hm: string): string {
+  const m = Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5)) + 1;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}
+
+export function volumeRead(v: {
+  amount: number | null; bj: number | null; prevDate: string | null; prevFull: number | null;
+  progress: { ratio: number; clock: string } | null; progressReason: string | null; closed: boolean;
+}): VolumeRead {
+  const base: VolumeRead = {
+    amount_yuan: v.amount, bj_amount_yuan: v.bj, prev_date: v.prevDate, prev_full_yuan: v.prevFull,
+    progress: null, progress_clock: null, prev_same_time_yuan: null, projected_yuan: null, change_pct: null, closed: v.closed, reason: null,
+  };
+  const change = (now: number) => (v.prevFull !== null && v.prevFull > 0 ? roundTo((now / v.prevFull - 1) * 100, 1) : null);
+  if (v.amount === null) return { ...base, reason: "两市成交额没取到" };
+  if (v.closed) return { ...base, change_pct: change(v.amount), reason: "已收盘，全天成交额就是此刻的数，不用推算" };
+  if (!v.progress) return { ...base, reason: v.progressReason ?? "昨日分时没取到，不推算" };
+  const { ratio, clock } = v.progress;
+  const out = { ...base, progress: roundTo(ratio, 4), progress_clock: clock, prev_same_time_yuan: v.prevFull === null ? null : Math.round(v.prevFull * ratio) };
+  if (ratio < PROJECT_MIN_PROGRESS) return { ...out, reason: `开盘不久：昨日这时只成交了全天的 ${(ratio * 100).toFixed(1)}%，误差太大，先不推算` };
+  const projected = Math.round(v.amount / ratio);
+  return { ...out, projected_yuan: projected, change_pct: change(projected), reason: v.prevFull === null ? "昨日全天成交额没取到，推算值没有对比" : null };
+}
+
+// ---------------------------------------------------------------- 纯计算：题材涨停
+
+export interface LadderStockIn { code: string; name: string; board?: string; boards: number; label: string; first_seal: string | null; broken_times?: number; tags: string[] }
+export interface LadderLevelIn { boards: number; stocks: LadderStockIn[]; fell?: { code: string; outcome: string }[] }
+
+const sealKey = (t: string | null) => t ?? "999999";
+
+/**
+ * 按涨停原因里的题材标签分栏：一只票有几个标签就在几栏里各算一次。
+ * 跌停家数 = 昨日涨停股里今天跌停、且昨日涨停原因含这个标签的只数（今天没涨停的票没有今天的原因，只能用昨日的）；
+ * 昨日原因没取到时不给（null），不写成 0。栏按涨停家数排，栏内按首封时间排。
+ */
+export function themeColumns(levels: readonly LadderLevelIn[], prevTags: ReadonlyMap<string, string[]> | null, pct: ReadonlyMap<string, number>, top = THEME_TOP): ThemeColumn[] {
+  const groups = new Map<string, ThemeColumn>();
+  for (const lv of levels) for (const s of lv.stocks) for (const tag of s.tags) {
+    const g = groups.get(tag) ?? { tag, limit_up: 0, limit_down: prevTags ? 0 : null, highest: 0, stocks: [] };
+    g.limit_up += 1;
+    g.highest = Math.max(g.highest, s.boards);
+    g.stocks.push({ code: s.code, name: s.name, boards: s.boards, label: s.label, first_seal: s.first_seal, broken_times: s.broken_times ?? 0, pct: pct.get(s.code) ?? null, board: s.board ?? "" });
+    groups.set(tag, g);
+  }
+  if (prevTags) {
+    for (const lv of levels) for (const f of lv.fell ?? []) {
+      if (f.outcome !== "跌停") continue;
+      for (const tag of prevTags.get(f.code) ?? []) { const g = groups.get(tag); if (g) g.limit_down = (g.limit_down ?? 0) + 1; }
+    }
+  }
+  const first = (g: ThemeColumn) => g.stocks.reduce((m, s) => (sealKey(s.first_seal) < m ? sealKey(s.first_seal) : m), "999999");
+  for (const g of groups.values()) g.stocks.sort((a, b) => sealKey(a.first_seal).localeCompare(sealKey(b.first_seal)) || b.boards - a.boards || a.code.localeCompare(b.code));
+  return [...groups.values()]
+    .sort((a, b) => b.limit_up - a.limit_up || b.highest - a.highest || first(a).localeCompare(first(b)) || a.tag.localeCompare(b.tag))
+    .slice(0, top);
+}
+
+// ---------------------------------------------------------------- 纯计算：综合排名
+
+const rankBoardOf = (code: string): RankBoard | null => {
+  const b = boardOf(code);
+  return b === "sh_main" || b === "sz_main" ? "main" : b === "chinext" ? "chinext" : b === "star" ? "star" : b === "bse" ? "bse" : null;
+};
+
+export interface SpeedFrame { t: number; prices: Map<string, number> }
+
+/** 挑一轮离「3 分钟前」最近、且间隔在 150–330 秒之间的扫描做基准 */
+export function speedBase(frames: readonly SpeedFrame[], now: number): SpeedFrame | null {
+  let best: SpeedFrame | null = null;
+  for (const f of frames) {
+    const age = now - f.t;
+    if (age < SPEED_MIN_MS || age > SPEED_MAX_MS) continue;
+    if (!best || Math.abs(age - SPEED_TARGET_MS) < Math.abs(now - best.t - SPEED_TARGET_MS)) best = f;
+  }
+  return best;
+}
+
+/**
+ * 全市场报价 → 涨幅 / 跌幅 / 成交额 / 涨速四张榜，全部和分板块各取前 N。
+ * 只算报价时间是 day 这一天、有现价和涨跌幅的票；成交额缺的不进成交额榜；涨速基准没有时涨速榜整张不出（null）。
+ */
+export function rankLists(quotes: readonly MarketQuote[], day: string, base: ReadonlyMap<string, number> | null, top = RANK_TOP): { boards: Record<RankBoard, RankLists>; counts: Record<RankBoard, number>; sample: number } {
+  const ymd = day.replaceAll("-", "");
+  const rows: (RankRow & { board: RankBoard | null })[] = [];
+  for (const q of quotes) {
+    const m = /^(?:sh|sz|bj)(\d{6})$/.exec(q.symbol);
+    if (!m || q.price === null || !(q.price > 0) || q.pct === null || !Number.isFinite(q.pct) || !q.quote_time.startsWith(ymd)) continue;
+    const ref = base?.get(q.symbol);
+    rows.push({
+      code: m[1]!, name: q.name, price: q.price, pct: roundTo(q.pct, 2), amount_yuan: q.amount === null ? null : Math.round(q.amount * 1e4),   // 扫描里是万元
+      speed_pct: ref !== undefined && ref > 0 ? roundTo((q.price / ref - 1) * 100, 2) : null, board: rankBoardOf(m[1]!),
+    });
+  }
+  const strip = (r: RankRow & { board: RankBoard | null }): RankRow => ({ code: r.code, name: r.name, price: r.price, pct: r.pct, amount_yuan: r.amount_yuan, speed_pct: r.speed_pct });
+  const pick = (xs: typeof rows, cmp: (a: RankRow, b: RankRow) => number) => [...xs].sort((a, b) => cmp(a, b) || a.code.localeCompare(b.code)).slice(0, top).map(strip);
+  const lists = (xs: typeof rows): RankLists => ({
+    gainers: pick(xs, (a, b) => b.pct - a.pct),
+    losers: pick(xs, (a, b) => a.pct - b.pct),
+    amount: pick(xs.filter((r) => r.amount_yuan !== null), (a, b) => b.amount_yuan! - a.amount_yuan!),
+    speed: base ? pick(xs.filter((r) => r.speed_pct !== null), (a, b) => b.speed_pct! - a.speed_pct!) : null,
+  });
+  const boards = {} as Record<RankBoard, RankLists>;
+  const counts = {} as Record<RankBoard, number>;
+  for (const b of RANK_BOARDS) {
+    const xs = b === "all" ? rows : rows.filter((r) => r.board === b);
+    boards[b] = lists(xs);
+    counts[b] = xs.length;
+  }
+  return { boards, counts, sample: rows.length };
+}
+
+// ---------------------------------------------------------------- 纯计算：昨日风向标
+
+export const ROLE_TOP = "昨日最高板";
+export const ROLE_EARLY = "昨日首封最早";
+export interface VanePick { tag: string; limit_up: number; members: LadderStockIn[]; picks: { stock: LadderStockIn; roles: string[] }[] }
+
+/**
+ * 昨日涨停家数最多的几个题材，每个题材挑：昨日连板最高的（至少 2 板才算，最多 2 只，同高度的先封的在前）和首封最早的 2 只。
+ * 角色只写事实（「昨日最高板」「昨日首封最早」），不判谁是龙头。
+ */
+export function vanePicks(levels: readonly LadderLevelIn[], themes = VANE_THEMES): VanePick[] {
+  const groups = new Map<string, LadderStockIn[]>();
+  for (const lv of levels) for (const s of lv.stocks) for (const tag of s.tags) groups.set(tag, [...(groups.get(tag) ?? []), s]);
+  const bySeal = (a: LadderStockIn, b: LadderStockIn) => sealKey(a.first_seal).localeCompare(sealKey(b.first_seal)) || b.boards - a.boards || a.code.localeCompare(b.code);
+  return [...groups.entries()]
+    .map(([tag, members]) => ({ tag, members: [...members].sort(bySeal), highest: Math.max(...members.map((m) => m.boards)) }))
+    .sort((a, b) => b.members.length - a.members.length || b.highest - a.highest || a.tag.localeCompare(b.tag))
+    .slice(0, themes)
+    .map(({ tag, members, highest }) => {
+      const picks: VanePick["picks"] = [];
+      const add = (stock: LadderStockIn, role: string) => {
+        const hit = picks.find((p) => p.stock.code === stock.code);
+        if (hit) hit.roles.push(role); else picks.push({ stock, roles: [role] });
+      };
+      if (highest >= 2) for (const s of members.filter((m) => m.boards === highest).slice(0, 2)) add(s, ROLE_TOP);
+      for (const s of members.filter((m) => m.first_seal).slice(0, 2)) add(s, ROLE_EARLY);
+      return { tag, limit_up: members.length, members, picks };
+    });
+}
+
+/**
+ * 此刻涨幅只认行情时间是 quoteDay 的报价。近 3 日 = 现价 ÷ quoteDay 之前第 3 个交易日的收盘价 − 1（含今天此刻，前复权日线）；
+ * 昨日涨幅 = 昨日收盘 ÷ 前日收盘 − 1。日线最后一根不是 sampleDay（没更新到昨天）时这两项都不给。
+ * 题材平均 = 该题材昨日全部涨停股里取到此刻涨幅的那些的简单平均。
+ */
+export function vaneThemes(picks: readonly VanePick[], quotes: ReadonlyMap<string, WQuote>, bars: ReadonlyMap<string, Bar[]>, sampleDay: string, quoteDay: string): VaneTheme[] {
+  const ymd = quoteDay.replaceAll("-", "");
+  const live = (code: string) => { const q = quotes.get(code); return q && q.quote_time.startsWith(ymd) ? q : null; };
+  return picks.map((p) => {
+    const pcts = p.members.flatMap((m) => { const q = live(m.code); return q && q.pct !== null ? [q.pct] : []; });
+    return {
+      tag: p.tag, limit_up: p.limit_up, priced: pcts.length,
+      avg_pct: pcts.length ? roundTo(pcts.reduce((a, b) => a + b, 0) / pcts.length, 2) : null,
+      stocks: p.picks.map(({ stock, roles }) => {
+        const q = live(stock.code);
+        const before = (bars.get(stock.code) ?? []).filter((b) => b.date < quoteDay);
+        const fresh = before.length >= 2 && before[before.length - 1]!.date === sampleDay;
+        const last = fresh ? before[before.length - 1]!.close : null;
+        const prior = fresh ? before[before.length - 2]!.close : null;
+        const base3 = fresh && before.length >= 3 ? before[before.length - 3]!.close : null;
+        return {
+          code: stock.code, name: stock.name, roles, boards: stock.boards, label: stock.label, first_seal: stock.first_seal,
+          prev_pct: last !== null && prior !== null && prior > 0 ? roundTo((last / prior - 1) * 100, 2) : null,
+          d3_pct: q && q.price !== null && base3 !== null && base3 > 0 ? roundTo((q.price / base3 - 1) * 100, 2) : null,
+          pct: q?.pct ?? null,
+        };
+      }),
+    };
+  });
+}
+
+// ---------------------------------------------------------------- 取数与缓存
+
+type FetchOut = Pick<FetchResult, "envelope"> & Partial<Pick<FetchResult, "out_dir" | "fetched_at" | "cached">>;
+type Fetch = (ctx: ServiceContext, req: Parameters<typeof fetchEndpoint>[1]) => Promise<FetchOut>;
+export interface BoardDeps {
+  fetch?: Fetch; clock?: () => Date;
+  /** 全市场扫描的结果与元信息（测试里换成固定的） */
+  scan?: (ctx: ServiceContext) => { quotes: MarketQuote[]; day: string; completed_at: string | null; expected: number | null };
+  /** 让全市场扫描跑一轮（它自己按 30 秒节拍去重）；测试里换成记数的 */
+  tick?: (ctx: ServiceContext) => void;
+  /** 日线信封 → 收盘序列 */
+  bars?: (ctx: ServiceContext, r: FetchOut) => Bar[];
+}
+
+interface Slot<T> { key: string; data: T | null; reason: string | null; at: number; okAt: number | null; inflight: Promise<void> | null }
+const slot = <T>(): Slot<T> => ({ key: "", data: null, reason: null, at: 0, okAt: null, inflight: null });
+
+interface RawBreadth { date: string; dist: Distribution | null; distReason: string | null; amount: number | null; bj: number | null; notes: string[] }
+interface LadderDay { date: string; prev_date: string | null; settled: boolean; levels: LadderLevelIn[]; total: number; covered: number; note: string; reasonOk: boolean }
+interface VaneRaw { sample: string; quoteDay: string; picks: VanePick[]; quotes: Map<string, WQuote>; notes: string[] }
+
+interface State {
+  cal: { facts: CalendarFacts | null; at: number; ok: boolean; day: string };
+  breadth: Slot<RawBreadth>;
+  trend: Slot<Map<string, number>>;
+  minutes: Slot<MinutePoint[]>;
+  themes: Slot<{ day: LadderDay; prevTags: Map<string, string[]> | null }>;
+  vane: Slot<VaneRaw>;
+  /** 已定稿的那些天的连板天梯（昨日的题材与板位），一天取一次 */
+  ladders: Map<string, LadderDay>;
+  ladderFlights: Map<string, Promise<LadderDay | string>>;
+  bars: Map<string, Bar[]>;
+  frames: SpeedFrame[];
+  ranks: { stamp: string; data: RanksData } | null;
+  scanAskedAt: number;
+}
+const states = new Map<string, State>();
+const stateOf = (ctx: ServiceContext): State => {
+  let st = states.get(ctx.dataRoot);
+  if (!st) {
+    st = { cal: { facts: null, at: 0, ok: false, day: "" }, breadth: slot(), trend: slot(), minutes: slot(), themes: slot(), vane: slot(),
+      ladders: new Map(), ladderFlights: new Map(), bars: new Map(), frames: [], ranks: null, scanAskedAt: 0 };
+    states.set(ctx.dataRoot, st);
+  }
+  return st;
+};
+/** 测试用：清掉进程里的状态 */
+export function resetWatchBoard(): void { states.clear(); }
+/** 测试用：等后台在取的都回来 */
+export async function settleWatchBoard(ctx: ServiceContext): Promise<void> {
+  const st = states.get(ctx.dataRoot);
+  if (!st) return;
+  for (let i = 0; i < 6; i++) {
+    const pending = [st.breadth, st.trend, st.minutes, st.themes, st.vane].map((s) => s.inflight).filter(Boolean);
+    if (!pending.length) return;
+    await Promise.all(pending);
+  }
+}
+
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+const failed = (env: unknown) => !env || typeof env !== "object" || (env as { status?: unknown }).status === "failed";
+const extraOf = (env: unknown): Record<string, unknown> => {
+  const x = (env as { extra?: unknown } | null)?.extra;
+  return x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>) : {};
+};
+const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^[A-Za-z_][\w.]*(Error|Exception|NotAvailable|Timeout)?:\s*/, "").slice(0, 120);
+
+/**
+ * 到点了就在后台取一次。取到 → 换成新的；loader 说「现在没有」→ 清掉旧的、留原因；出错 → 旧的留着、标原因。
+ * key 变了（换日）旧数据立刻作废。
+ */
+function drive<T>(s: Slot<T>, key: string, ttl: number, now: () => number, load: () => Promise<{ data: T } | { none: string }>): void {
+  if (s.key !== key) { s.key = key; s.data = null; s.reason = null; s.at = 0; s.okAt = null; }
+  if (s.inflight || now() - s.at < ttl) return;
+  s.inflight = load()
+    .then((r) => {
+      if (s.key !== key) return;
+      if ("data" in r) { s.data = r.data; s.reason = null; s.okAt = now(); } else { s.data = null; s.reason = r.none; s.okAt = null; }
+    })
+    .catch((e) => { if (s.key === key) s.reason = `这次没取到：${why(e) || "原因不明"}`; })
+    .finally(() => { s.at = now(); s.inflight = null; });
+}
+const block = <T>(s: Slot<unknown>, data: T | null, idle: string | null): BoardBlock<T> => ({
+  data, reason: data === null ? (idle ?? s.reason ?? "正在取") : s.reason,
+  as_of: data !== null && s.okAt !== null ? new Date(s.okAt).toISOString() : null, stale: data !== null && s.reason !== null,
+});
+
+async function loadBreadth(ctx: ServiceContext, quoteDay: string | null, fetch: Fetch, signal: AbortSignal): Promise<{ data: RawBreadth } | { none: string }> {
+  const r = await fetch(ctx, { endpoint: "em_market_breadth", consistency: { mode: "fresh" }, signal });
+  if (failed(r.envelope)) throw new Error(failedNote(r.envelope) || "东财涨跌分布与三所成交额都没取到");
+  const date = str(extraOf(r.envelope).date);
+  if (quoteDay && date && date !== quoteDay) return { none: `源站给的是 ${date} 的读数，不是 ${quoteDay} 的，先不用` };
+  const buckets: { key: number; count: number }[] = [];
+  const amounts = new Map<string, number>();
+  for (const row of rowsOf(r.envelope)) {
+    const dist = /^dist\|(-?\d+)$/.exec(row.key), ex = /^exchange\|(SH|SZ|BJ)$/.exec(row.key);
+    const count = num(row.f.market_dist_count?.value), amount = num(row.f.market_turnover_amount?.value);
+    if (dist && count !== null) buckets.push({ key: Number(dist[1]), count });
+    if (ex && amount !== null && amount > 0) amounts.set(ex[1]!, amount);
+  }
+  const dist = breadthBins(buckets);
+  const sh = amounts.get("SH"), sz = amounts.get("SZ");
+  const notes: string[] = [];
+  if (sh === undefined || sz === undefined) notes.push(`${[sh === undefined ? "沪市" : "", sz === undefined ? "深市" : ""].filter(Boolean).join("、")}成交额没取到，两市合计不出`);
+  return { data: {
+    date: date || quoteDay || "", dist, distReason: dist ? null : buckets.length ? "涨跌分布档位不全，这次不画" : "涨跌分布这次没取到",
+    amount: sh !== undefined && sz !== undefined ? sh + sz : null, bj: amounts.get("BJ") ?? null, notes,
+  } };
+}
+
+async function loadTrend(ctx: ServiceContext, fetch: Fetch, signal: AbortSignal): Promise<{ data: Map<string, number> } | { none: string }> {
+  const r = await fetch(ctx, { endpoint: "em_market_trend", signal });
+  if (failed(r.envelope)) throw new Error(failedNote(r.envelope) || "两市历史成交额没取到");
+  const by = new Map<string, number>();
+  for (const row of rowsOf(r.envelope)) {
+    const m = /^amount\|(\d{4}-\d{2}-\d{2})$/.exec(row.key), v = num(row.f.market_amount_total?.value);
+    if (m && v !== null && v > 0) by.set(m[1]!, v);
+  }
+  return by.size ? { data: by } : { none: "两市历史成交额这次是空的" };
+}
+
+async function loadMinutes(ctx: ServiceContext, prev: string, fetch: Fetch, signal: AbortSignal): Promise<{ data: MinutePoint[] } | { none: string }> {
+  const r = await fetch(ctx, { endpoint: "cn_review_index_minutes", args: { date: prev }, signal });
+  if (failed(r.envelope)) throw new Error(failedNote(r.envelope) || `${prev} 的上证指数分时没取到`);
+  if (extraOf(r.envelope).complete !== true) return { none: `${prev} 的上证指数分时不全，不拿来推算` };
+  const points = rowsOf(r.envelope).flatMap((row): MinutePoint[] => {
+    const m = /^minute\|(\d{2}:\d{2})$/.exec(row.key), v = num(row.f.index_minute_amount?.value);
+    return m && v !== null ? [{ time: m[1]!, amount: v }] : [];
+  });
+  return points.length >= 240 ? { data: points } : { none: `${prev} 的上证指数分时不全，不拿来推算` };
+}
+
+function ladderOf(env: unknown): LadderDay | string {
+  const res = extraOf(env).result as Record<string, unknown> | undefined;
+  const lad = res?.ladder as Record<string, unknown> | undefined;
+  if (!res || !lad) return "连板天梯没有返回结果";
+  if (lad.available !== true) return str(lad.reason) || "涨停池没取到";
+  const levels = (Array.isArray(lad.levels) ? lad.levels : []).flatMap((x): LadderLevelIn[] => {
+    const lv = x as Record<string, unknown>;
+    const boards = num(lv.boards);
+    if (boards === null) return [];
+    const stocks = (Array.isArray(lv.stocks) ? lv.stocks : []).flatMap((y): LadderStockIn[] => {
+      const s = y as Record<string, unknown>;
+      const code = str(s.code);
+      return /^\d{6}$/.test(code) ? [{
+        code, name: str(s.name) || code, board: str(s.board), boards: num(s.boards) ?? boards, label: str(s.label) || `${boards}板`,
+        first_seal: /^\d{6}$/.test(str(s.first_seal)) ? str(s.first_seal) : null, broken_times: num(s.broken_times) ?? 0,
+        tags: Array.isArray(s.tags) ? s.tags.filter((t): t is string => typeof t === "string" && !!t) : [],
+      }] : [];
+    });
+    const fell = (Array.isArray(lv.fell) ? lv.fell : []).flatMap((y) => {
+      const f = y as Record<string, unknown>;
+      return /^\d{6}$/.test(str(f.code)) ? [{ code: str(f.code), outcome: str(f.outcome) }] : [];
+    });
+    return [{ boards, stocks, fell }];
+  });
+  return {
+    date: str(res.date), prev_date: str(res.prev_date) || null, settled: res.settled === true, levels,
+    total: num(lad.total_limit_up) ?? levels.reduce((n, lv) => n + lv.stocks.length, 0), covered: num(lad.reason_covered) ?? 0,
+    note: str(lad.reason_note), reasonOk: lad.reason_available === true,
+  };
+}
+
+/** 已定稿那天的连板天梯（昨日的板位、首封时间、涨停原因）。当天取过就不再取 */
+function settledLadder(ctx: ServiceContext, st: State, date: string, fetch: Fetch, signal: AbortSignal): Promise<LadderDay | string> {
+  const hit = st.ladders.get(date);
+  if (hit) return Promise.resolve(hit);
+  // 题材涨停和风向标会同时要同一天：只取一次
+  const flying = st.ladderFlights.get(date);
+  if (flying) return flying;
+  const run = (async (): Promise<LadderDay | string> => {
+    const r = await fetch(ctx, { endpoint: "cn_shortline_board_ladder", args: { date }, signal });
+    if (failed(r.envelope)) return failedNote(r.envelope) || `${date} 的涨停池没取到`;
+    const day = ladderOf(r.envelope);
+    if (typeof day === "string") return day;
+    if (!day.reasonOk) return `${date} 的涨停原因没取到${day.note ? `（${day.note}）` : ""}`;
+    if (day.settled) { st.ladders.set(date, day); if (st.ladders.size > 4) st.ladders.delete(st.ladders.keys().next().value!); }
+    return day;
+  })().finally(() => { st.ladderFlights.delete(date); });
+  st.ladderFlights.set(date, run);
+  return run;
+}
+const tagsBy = (day: LadderDay) => new Map(day.levels.flatMap((lv) => lv.stocks.map((s) => [s.code, s.tags] as const)));
+
+async function loadThemes(ctx: ServiceContext, st: State, date: string, fetch: Fetch, signal: AbortSignal): Promise<{ data: { day: LadderDay; prevTags: Map<string, string[]> | null } } | { none: string }> {
+  const r = await fetch(ctx, { endpoint: "cn_shortline_board_ladder", args: { date }, signal });
+  if (failed(r.envelope)) throw new Error(failedNote(r.envelope) || `${date} 的涨停池没取到`);
+  const day = ladderOf(r.envelope);
+  if (typeof day === "string") throw new Error(day);
+  if (day.date !== date) return { none: `源站给的是 ${day.date || "别的日子"} 的涨停池，不是 ${date} 的，先不用` };
+  if (!day.reasonOk) return { none: `涨停原因没取到${day.note ? `（${day.note}）` : ""}。不用行业分类顶替题材` };
+  let prevTags: Map<string, string[]> | null = null;
+  if (day.prev_date) {
+    const prev = await settledLadder(ctx, st, day.prev_date, fetch, signal).catch(() => "");
+    if (typeof prev !== "string") prevTags = tagsBy(prev);
+  }
+  return { data: { day, prevTags } };
+}
+
+async function quotesFor(ctx: ServiceContext, codes: string[], fresh: boolean, fetch: Fetch, signal: AbortSignal): Promise<{ quotes: Map<string, WQuote>; failedBatches: number }> {
+  const batches: string[][] = [];
+  for (let i = 0; i < codes.length; i += 50) batches.push(codes.slice(i, i + 50));
+  const envs = await pool(batches, 3, async (b) => {
+    try {
+      const r = await fetch(ctx, { endpoint: "tx_quotes_batch", args: { codes: b }, ...(fresh ? { consistency: { mode: "fresh" as const } } : {}), signal });
+      return failed(r.envelope) ? undefined : r.envelope;
+    } catch (e) {
+      if (signal.aborted) throw e;
+      return undefined;
+    }
+  });
+  return { quotes: wquotesOf(envs.filter(Boolean)), failedBatches: envs.filter((e) => !e).length };
+}
+
+async function loadVane(ctx: ServiceContext, st: State, sample: string, quoteDay: string, fresh: boolean, deps: Required<Pick<BoardDeps, "fetch" | "bars">>, signal: AbortSignal): Promise<{ data: VaneRaw } | { none: string }> {
+  const day = await settledLadder(ctx, st, sample, deps.fetch, signal);
+  if (typeof day === "string") throw new Error(day);
+  const picks = vanePicks(day.levels);
+  if (!picks.length) return { none: `${sample} 的涨停股没有归出题材` };
+  const notes: string[] = [];
+  const codes = [...new Set(picks.flatMap((p) => p.members.map((m) => m.code)))].slice(0, 200);
+  const { quotes, failedBatches } = await quotesFor(ctx, codes, fresh, deps.fetch, signal);
+  if (failedBatches) notes.push(`行情有 ${failedBatches} 批没取到，题材平均只算取到的`);
+  const shown = [...new Set(picks.flatMap((p) => p.picks.map((x) => x.stock.code)))];
+  const bse = shown.filter((c) => boardOf(c) === "bse");
+  if (bse.length) notes.push(`北交所 ${bse.length} 只没有日线来源，昨日涨幅和近 3 日不给`);
+  const need = shown.filter((c) => boardOf(c) !== "bse" && !st.bars.has(`${sample}|${c}`));
+  let missed = 0;
+  await pool(need, 3, async (code) => {
+    const got = async (cons: { consistency?: { mode: "fresh" } }) => {
+      const r = await deps.fetch(ctx, { endpoint: "tx_kline", symbol: code, args: { count: 8 }, ...cons, signal });
+      return failed(r.envelope) ? [] : deps.bars(ctx, r).filter((b) => b.date < quoteDay);
+    };
+    try {
+      // 本地有旧快照时它停在取的那天：最后一根不是昨天就重取一次
+      let bars = await got({});
+      if (bars[bars.length - 1]?.date !== sample) bars = await got({ consistency: { mode: "fresh" } });
+      if (bars[bars.length - 1]?.date === sample) st.bars.set(`${sample}|${code}`, bars); else missed++;
+    } catch (e) {
+      if (signal.aborted) throw e;
+      missed++;
+    }
+  });
+  for (const k of st.bars.keys()) if (!k.startsWith(`${sample}|`)) st.bars.delete(k);
+  if (missed) notes.push(`${missed} 只的日线没取到或没更新到 ${sample}，昨日涨幅和近 3 日不给`);
+  return { data: { sample, quoteDay, picks, quotes, notes } };
+}
+
+// ---------------------------------------------------------------- 视图
+
+async function calendar(ctx: ServiceContext, st: State, day: string, nowMs: number, fetch: Fetch, signal: AbortSignal): Promise<CalendarFacts | null> {
+  if (st.cal.day === day && nowMs - st.cal.at < (st.cal.ok ? 30 * 60_000 : 60_000)) return st.cal.facts;
+  const facts = await fetchTodayCalendar(ctx, day, fetch as Parameters<typeof fetchTodayCalendar>[2], signal);
+  st.cal = { facts, at: nowMs, ok: facts !== null, day };
+  return facts;
+}
+
+const SESSION: Phase[] = ["auction", "morning", "afternoon", "closing_auction"];
+const defaultScan = (ctx: ServiceContext) => { const m = marketScanMeta(ctx); return { quotes: marketQuotes(ctx), day: m.day, completed_at: m.completed_at, expected: m.expected }; };
+/** 页面带动的扫描和请求解耦：页面关了，这一轮照常扫完 */
+const defaultTick = (ctx: ServiceContext) => { void tickMarket(ctx, new AbortController().signal).catch(() => {}); };
+
+function ranksBlock(ctx: ServiceContext, st: State, env: { quoteDay: string | null; continuous: boolean; session: boolean; nowMs: number; drive: boolean }, deps: Required<Pick<BoardDeps, "scan" | "tick">>): BoardBlock<RanksData> {
+  const none = (reason: string): BoardBlock<RanksData> => ({ data: null, reason, as_of: null, stale: false });
+  if (!env.quoteDay) return none("交易日历没取到，不知道该看哪一天的报价");
+  const scan = deps.scan(ctx);
+  const ymd = env.quoteDay.replaceAll("-", "");
+  const todays = scan.completed_at ? scan.quotes.filter((q) => q.quote_time.startsWith(ymd)).length : 0;
+  const completed = scan.completed_at ? Date.parse(scan.completed_at) : 0;
+  // 页面开着、别的进程没在扫时，由页面带动扫一轮：交易时段跟 30 秒节拍，其余时段只在没有这一天的报价时补一轮（10 分钟内不重复要）
+  if (env.drive && !monitorLoopElsewhere(ctx.dataRoot)) {
+    const due = env.session ? env.nowMs - completed >= 30_000 : todays < 1000 && env.nowMs - st.scanAskedAt >= IDLE_EVERY_MS;
+    if (due) { st.scanAskedAt = env.nowMs; deps.tick(ctx); }
+  }
+  if (!scan.completed_at || todays < 1000) return none(`全市场扫描还没有 ${env.quoteDay} 的报价${env.drive ? "，正在扫（约半分钟）" : ""}`);
+  // 攒涨速：每轮扫描记一帧现价；两帧之间断了 2 分钟以上（午休、页面关过）就从头攒
+  const last = st.frames[st.frames.length - 1];
+  if (env.continuous && (!last || completed > last.t)) {
+    if (last && completed - last.t > 120_000) st.frames = [];
+    st.frames.push({ t: completed, prices: new Map(scan.quotes.flatMap((q) => (q.price !== null && q.price > 0 && q.quote_time.startsWith(ymd) ? [[q.symbol, q.price] as const] : []))) });
+    if (st.frames.length > 14) st.frames.splice(0, st.frames.length - 14);
+  } else if (!env.continuous) st.frames = [];
+  const base = env.continuous ? speedBase(st.frames, completed) : null;
+  const stamp = `${env.quoteDay}|${scan.completed_at}|${base?.t ?? 0}`;
+  if (st.ranks?.stamp !== stamp) {
+    const r = rankLists(scan.quotes, env.quoteDay, base?.prices ?? null);
+    const span = st.frames.length ? Math.round((completed - st.frames[0]!.t) / 1000) : 0;
+    st.ranks = { stamp, data: {
+      date: env.quoteDay, scanned_at: scan.completed_at, sample: r.sample, expected: scan.expected, boards: r.boards, counts: r.counts,
+      speed_window_sec: base ? Math.round((completed - base.t) / 1000) : null,
+      speed_reason: base ? null : !env.continuous ? "涨速只在连续竞价时段算" : `涨速要和约 3 分钟前的那一轮扫描比，现在只攒了 ${span} 秒`,
+    } };
+  }
+  const age = env.nowMs - completed;
+  const late = env.session && age > 120_000;
+  return { data: st.ranks.data, reason: late ? `全市场扫描已经 ${Math.round(age / 60_000)} 分钟没更新` : null, as_of: scan.completed_at, stale: late };
+}
+
+/**
+ * `POST /view/shortline_watch_board {action:"poll"}`：页面每隔十几秒调一次，到点的块在后台取，立刻返回手上的。
+ * `GET /view/shortline_watch_board`：只读手上的，不带动取数（读永远不写盘）。
+ */
+export async function shortlineWatchBoard(ctx: ServiceContext, driveFetch: boolean, signal: AbortSignal, deps: BoardDeps = {}): Promise<WatchBoardView> {
+  const fetch: Fetch = deps.fetch ?? fetchEndpoint;
+  const clock = deps.clock ?? (() => new Date());
+  const scan = deps.scan ?? defaultScan, tick = deps.tick ?? defaultTick;
+  const bars = deps.bars ?? ((c: ServiceContext, r: FetchOut) => klineBars(c, r.envelope, r.out_dir ?? ""));
+  const now = clock(), nowMs = now.getTime();
+  const { day, hm, hms } = clockOf(now);
+  const phase = phaseOf(now);
+  const st = stateOf(ctx);
+  const cal = driveFetch || (st.cal.day === day && st.cal.ok) ? await calendar(ctx, st, day, nowMs, fetch, signal) : st.cal.day === day ? st.cal.facts : null;
+  const tradingDay = cal ? cal.is_today_trading_day : phase === "weekend" ? false : null;
+  const quoteDay = cal?.last_trading_day ?? (tradingDay === null && phase !== "weekend" ? day : null);
+  const open = tradingDay !== false && quoteDay === day;
+  const session = open && SESSION.includes(phase);
+  const continuous = open && (phase === "morning" || phase === "afternoon");
+  /** 这一天的盘还没收完（开盘前也算：数字还会变） */
+  const unsettled = open && phase !== "closed";
+  const every = (base: number) => (session ? base : open && phase === "lunch" ? LUNCH_EVERY_MS : IDLE_EVERY_MS);
+  const bg = new AbortController().signal;   // 后台取数和发起它的请求解耦
+  const t = () => clock().getTime();
+
+  // ---- 涨跌分布与量能
+  const preOpen = open && phase === "pre_open";
+  let breadthIdle: string | null = null;
+  if (!quoteDay) breadthIdle = "交易日历没取到，不知道该看哪一天";
+  else if (preOpen) breadthIdle = "09:15 集合竞价开始后才有今天的涨跌分布";
+  else if (driveFetch) drive(st.breadth, quoteDay, every(BREADTH_EVERY_MS), t, () => loadBreadth(ctx, quoteDay, fetch, bg));
+  const prevDay = open ? cal?.previous_trading_day ?? null : null;
+  if (driveFetch && quoteDay && !preOpen) {
+    drive(st.trend, quoteDay, st.trend.data && st.trend.key === quoteDay ? Infinity : 120_000, t, () => loadTrend(ctx, fetch, bg));
+    if (unsettled && prevDay) drive(st.minutes, prevDay, st.minutes.data && st.minutes.key === prevDay ? Infinity : 120_000, t, () => loadMinutes(ctx, prevDay, fetch, bg));
+  }
+  const rawB = st.breadth.key === quoteDay && !preOpen ? st.breadth.data : null;
+  let breadth: BreadthData | null = null;
+  if (rawB) {
+    const trend = st.trend.key === quoteDay ? st.trend.data : null;
+    const prevDate = trend ? [...trend.keys()].filter((d) => d < rawB.date).sort().pop() ?? null : null;
+    const minutes = prevDay && st.minutes.key === prevDay ? st.minutes.data : null;
+    const closed = !unsettled;
+    const progress = !closed && minutes && (!prevDate || prevDate === prevDay) ? progressAt(minutes, hms) : null;
+    const progressReason = closed ? null : hm < "09:30" ? "09:30 开盘后才推算" : !prevDay ? "交易日历没取到，不知道昨日是哪天"
+      : prevDate && prevDate !== prevDay ? "昨日成交额和交易日历对不上，不推算" : st.minutes.reason ?? (st.minutes.inflight ? "昨日分时正在取" : "昨日分时没取到，不推算");
+    breadth = {
+      date: rawB.date, dist: rawB.dist, dist_reason: rawB.distReason,
+      volume: volumeRead({ amount: rawB.amount, bj: rawB.bj, prevDate, prevFull: prevDate ? trend!.get(prevDate)! : null, progress, progressReason, closed }),
+      notes: [...rawB.notes, ...(!trend ? [st.trend.reason ? `昨日全天成交额${st.trend.reason}` : "昨日全天成交额正在取（约 20 秒）"] : [])],
+    };
+  }
+
+  // ---- 题材涨停
+  let themesIdle: string | null = null;
+  if (!quoteDay) themesIdle = "交易日历没取到，不知道该看哪一天";
+  else if (open && hm < "09:25") themesIdle = "09:25 集合竞价撮合后才有今天的涨停池";
+  else if (driveFetch) drive(st.themes, quoteDay, every(THEMES_EVERY_MS), t, () => loadThemes(ctx, st, quoteDay, fetch, bg));
+  const rawT = st.themes.key === quoteDay && !themesIdle ? st.themes.data : null;
+
+  // ---- 综合排名（先算：题材涨停里个股的此刻涨幅也取自这份扫描）
+  const ranks = ranksBlock(ctx, st, { quoteDay, continuous, session, nowMs, drive: driveFetch }, { scan, tick });
+  let themes: ThemeLimitsData | null = null;
+  if (rawT) {
+    const ymd = rawT.day.date.replaceAll("-", "");
+    const pct = new Map<string, number>();
+    for (const q of scan(ctx).quotes) if (q.pct !== null && q.quote_time.startsWith(ymd)) pct.set(q.symbol.slice(2), roundTo(q.pct, 2));
+    const columns = themeColumns(rawT.day.levels, rawT.prevTags, pct);
+    themes = {
+      date: rawT.day.date, prev_date: rawT.day.prev_date, settled: rawT.day.settled, total_limit_up: rawT.day.total, reason_covered: rawT.day.covered,
+      reason_note: rawT.day.note, themes: columns, priced: rawT.day.levels.reduce((n, lv) => n + lv.stocks.filter((s) => pct.has(s.code)).length, 0),
+    };
+  }
+
+  // ---- 昨日风向标：交易日用日历里的上一个交易日；休市时用「上一个交易日」的前一个（题材涨停那块带回来的）
+  const sample = open ? cal?.previous_trading_day ?? null : rawT?.day.prev_date ?? null;
+  let vaneIdle: string | null = null;
+  if (!quoteDay || !sample) vaneIdle = !quoteDay ? "交易日历没取到，不知道昨日是哪天" : "还不知道上一个交易日是哪天（等题材涨停那一块取到）";
+  else if (driveFetch) drive(st.vane, `${sample}>${quoteDay}`, every(VANE_EVERY_MS), t, () => loadVane(ctx, st, sample, quoteDay, session, { fetch, bars }, bg));
+  const rawV = sample && quoteDay && st.vane.key === `${sample}>${quoteDay}` ? st.vane.data : null;
+  const vane: VaneData | null = rawV ? {
+    sample_date: rawV.sample, quote_date: rawV.quoteDay,
+    themes: vaneThemes(rawV.picks, rawV.quotes, new Map([...st.bars].flatMap(([k, v]) => (k.startsWith(`${rawV.sample}|`) ? [[k.slice(rawV.sample.length + 1), v] as const] : []))), rawV.sample, rawV.quoteDay),
+    notes: rawV.notes,
+  } : null;
+
+  const first = (s: Slot<unknown>, has: boolean) => !has && s.inflight !== null;
+  const updating = first(st.breadth, !!rawB) || first(st.themes, !!rawT) || first(st.vane, !!rawV);
+  return {
+    date: day, clock: hms, phase, trading_day: tradingDay, quote_day: quoteDay, session,
+    poll_ms: updating ? 2_000 : session ? BOARD_POLL_MS : open && phase === "lunch" ? 60_000 : 120_000, updating,
+    breadth: block(st.breadth, breadth, breadthIdle),
+    themes: block(st.themes, themes, themesIdle),
+    ranks,
+    vane: block(st.vane, vane, vaneIdle),
+    source: BOARD_SOURCE,
+  };
+}
+
+export async function shortlineWatchBoardAct(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, deps: BoardDeps = {}): Promise<WatchBoardView> {
+  if (body.action !== "poll") throw new ServiceError("bad_request", "action 只能是 poll");
+  return shortlineWatchBoard(ctx, true, signal, deps);
+}

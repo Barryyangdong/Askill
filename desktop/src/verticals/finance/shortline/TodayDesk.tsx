@@ -24,6 +24,8 @@ import { weekdayOf } from "./ReviewBoard";
 import { Auction, Checks, latestSnapshot, type IntradayState } from "./IntradayTab";
 import { ladderStats, LiveTab, TodayStatusBar } from "./LiveTab";
 import { LiveLadder } from "./LiveLadderPanel";
+import { BreadthPanel } from "./BreadthPanel";
+import { useWatchBoard } from "./useWatchBoard";
 import { reading } from "./format";
 import type { WatchPoll } from "./useWatchPoll";
 import type { IntradayResult, LadderWatchRow, WatchView } from "./watchTypes";
@@ -248,6 +250,8 @@ export function TodayDesk({ poll, intraday, stage: forced, actions, onOpenData }
   const r = intraday.state === "done" ? intraday.r : null;
   const stage = forced ?? (v ? stageOf(v.phase, v.trading_day) : null);
   const conclusion = useMemo(() => stage ? todayConclusion(stage, v, r) : null, [stage, v, r]);
+  // 盘中四个面板共用的一条轮询（盘前、竞价的信息流里没有这些面板，不问）
+  const board = useWatchBoard(stage === "live" || stage === "closed");
   if (!stage) return poll.error ? <DataState error={poll.error} errorTitle="今天的行情没取到" onRetry={poll.refresh} /> : <DataState loading skeleton="table" rows={8} source="行情池与报价" />;
   const intradayFailed = intraday.state === "failed" ? <DataState error={intraday.why} errorTitle="盘中读数没取到" className="panel px-3" /> : null;
   const parts: Record<string, ReactNode> = {
@@ -258,6 +262,7 @@ export function TodayDesk({ poll, intraday, stage: forced, actions, onOpenData }
     auctionTop: <AuctionTop v={v} />,
     close: <ClosedProgress v={v} r={r} />,
     band: v ? <LiveBand v={v} r={r} /> : null,
+    breadth: <BreadthPanel board={board} />,
     path: intradayFailed ?? <PathChart r={r} onDetail={onOpenData} />,
     checks: r ? <Checks checks={r.checks} date={r.date} closed={r.trading_day === false} today={r.today} /> : null,
     liveLadder: <LiveLadder v={v} />,

@@ -133,3 +133,40 @@
 .imm-content .live-ladder-panel, .imm-content .live-ladder-panel > div, .imm-content .panel-board:has(> div > .live-ladder-wrap), .imm-content .panel-board:has(> div > .live-ladder-wrap) > div:last-child { height: 100%; min-height: 0; }
 .imm-content .panel-board:has(> div > .live-ladder-wrap) { display: flex; flex-direction: column; }
 .imm-content .panel-board:has(> div > .live-ladder-wrap) > div:last-child { flex: 1; height: auto; }
+
+/* 盯盘 · 盘中面板（涨跌分布与量能、题材涨停、综合排名、昨日风向标）共用：脚注 */
+.watch-board-foot { padding: 6px 12px 8px; font-size: var(--fs-caption); color: hsl(var(--text-3)); border-top: 1px solid hsl(var(--line)); }
+.watch-board-foot[data-stale="true"] { color: hsl(var(--warn)); }
+.imm-content .watch-board-foot { padding-left: 0; padding-right: 0; }
+
+/* 涨跌分布与量能：左 11 档柱图 + 比例条，右量能四格；按面板自己的宽度折成上下两段 */
+.watch-breadth-wrap { container: watch-breadth / inline-size; min-width: 0; }
+.watch-breadth { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+.watch-breadth-dist { min-width: 0; padding: 10px 12px 12px; }
+.watch-breadth-bars { display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 4px; }
+.watch-breadth-bars > li { display: grid; grid-template-rows: auto 88px auto; min-width: 0; text-align: center; }
+.watch-breadth-count { font-size: var(--fs-caption); line-height: 16px; color: hsl(var(--text-2)); }
+.watch-breadth-track { position: relative; border-bottom: 1px solid hsl(var(--line-strong)); }
+.watch-breadth-track > i { position: absolute; left: 18%; right: 18%; bottom: 0; background: hsl(var(--flat) / .55); border-radius: 1px 1px 0 0; }
+.watch-breadth-bars > li[data-side="up"] .watch-breadth-track > i { background: hsl(var(--up) / .6); }
+.watch-breadth-bars > li[data-side="down"] .watch-breadth-track > i { background: hsl(var(--down) / .6); }
+.watch-breadth-bars > li[data-side="up"][data-limit="true"] .watch-breadth-track > i { background: hsl(var(--up-strong)); }
+.watch-breadth-bars > li[data-side="down"][data-limit="true"] .watch-breadth-track > i { background: hsl(var(--down-strong)); }
+.watch-breadth-bars > li[data-side="up"] .watch-breadth-count { color: hsl(var(--up)); }
+.watch-breadth-bars > li[data-side="down"] .watch-breadth-count { color: hsl(var(--down)); }
+.watch-breadth-label { margin-top: 4px; font-size: var(--fs-micro); line-height: 14px; color: hsl(var(--text-3)); white-space: nowrap; overflow: hidden; text-overflow: clip; font-variant-numeric: tabular-nums; }
+.watch-breadth-share { margin-top: 12px; }
+.watch-breadth-share-bar { display: flex; height: 4px; margin-bottom: 6px; gap: 1px; overflow: hidden; border-radius: 1px; }
+.watch-breadth-share-bar > i[data-side="up"] { background: hsl(var(--up)); }
+.watch-breadth-share-bar > i[data-side="flat"] { background: hsl(var(--flat)); }
+.watch-breadth-share-bar > i[data-side="down"] { background: hsl(var(--down)); }
+.watch-breadth-volume { grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: stretch; border-left: 1px solid hsl(var(--line)); }
+@container watch-breadth (max-width: 760px) {
+  .watch-breadth { grid-template-columns: minmax(0, 1fr); }
+  .watch-breadth-volume { border-left: 0; border-top: 1px solid hsl(var(--line)); }
+}
+@container watch-breadth (max-width: 440px) {
+  .watch-breadth-bars { gap: 1px; }
+  .watch-breadth-label { font-size: 10px; letter-spacing: -0.02em; }
+  .watch-breadth-dist { padding-left: 4px; padding-right: 4px; }
+}

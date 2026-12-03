@@ -18,6 +18,9 @@ import "./immersive.css";
 import { Auction, Checks, PathTable, useIntraday } from "../shortline/IntradayTab";
 import { AlertTile, PoolTile, TodayStatusBar, liveSummary } from "../shortline/LiveTab";
 import { LiveLadder } from "../shortline/LiveLadderPanel";
+import { BreadthPanel } from "../shortline/BreadthPanel";
+import { useWatchBoard } from "../shortline/useWatchBoard";
+import { NO_BOARD, type WatchBoard } from "../shortline/watchBoardBits";
 import { AuctionTop, ClosedProgress, LadderNames, LiveBand, PathChart, PlanList, YesterdaySummary } from "../shortline/TodayDesk";
 import { useWatchPoll, type WatchPoll } from "../shortline/useWatchPoll";
 import { useVoiceAlerts } from "../shortline/useVoiceAlerts";
@@ -42,6 +45,8 @@ export interface TodayTileContext {
   /** 回看的那天；null = 今天 */
   replay: string | null;
   stage: TodayStage;
+  /** 盘中四个面板（涨跌分布、题材涨停、综合排名、昨日风向标）的那一条轮询；不给 = 还在取 */
+  board?: WatchBoard;
 }
 
 const TWELVE = "repeat(12, minmax(0, 1fr))";
@@ -63,6 +68,7 @@ const VIEWS: Record<string, (ctx: TodayTileContext) => ReactNode> = {
   close: ctx => ctx.replay ? <Panel className="today-close" dense><p className="board-note">回看 {ctx.replay}：收盘定稿进度只对今天有意义。</p></Panel> : <ClosedProgress v={ctx.poll.data} r={ctx.r} />,
   band: ctx => ctx.replay || !ctx.poll.data ? <SnapshotBand ctx={ctx} /> : <LiveBand v={ctx.poll.data} r={ctx.r} />,
   liveLadder: ctx => ctx.replay ? <ReplayNote day={ctx.replay} what="连板天梯的此刻涨幅" /> : <LiveLadder v={ctx.poll.data} />,
+  breadth: ctx => ctx.replay ? <ReplayNote day={ctx.replay} what="涨跌分布与量能" /> : <BreadthPanel board={ctx.board ?? NO_BOARD} />,
   path: ctx => ctx.intradayError ? <DataState error={ctx.intradayError} errorTitle="盘中读数没取到" /> : <PathChart r={ctx.r} />,
   checks: ctx => ctx.r ? <Checks checks={ctx.r.checks} date={ctx.r.date} closed={ctx.r.trading_day === false} today={ctx.r.today} /> : <Waiting ctx={ctx} title="验证条件" />,
   slots: ctx => ctx.r ? <PathTable slots={ctx.r.slots} closed={ctx.r.trading_day === false} today={ctx.r.today} /> : <Waiting ctx={ctx} title="时点快照" />,
@@ -126,7 +132,8 @@ export function TodayImmersive() {
   const r = intraday.st.state === "done" ? intraday.st.r : null;
   const v = poll.data;
   const stage: TodayStage = replay ? "closed" : view.stage ?? (v ? stageOf(v.phase, v.trading_day) : "live");
-  const ctx: TodayTileContext = { poll, r, replay, stage, intradayLoading: intraday.st.state === "loading",
+  const board = useWatchBoard(!replay);
+  const ctx: TodayTileContext = { poll, r, replay, stage, board, intradayLoading: intraday.st.state === "loading",
     intradayError: intraday.st.state === "failed" ? intraday.st.why : null };
 
   useAiPage(v && !replay ? { key: "watch:live", title: `盯盘 · 实时动态 ${v.date}`, context: liveSummary(v),

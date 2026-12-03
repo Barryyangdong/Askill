@@ -45,6 +45,8 @@ export function coverage(stocks:Stock[],quotes:MarketQuote[],expected:number|nul
 }
 function view(ctx:ServiceContext,query:Record<string,string>={}){const s=state(ctx);const term=(query.q??'').trim();const now=Date.now();const rows=s.quotes.filter(q=>!term||q.symbol.includes(term)||q.name.includes(term)).sort((a,b)=>(b.amount??-1)-(a.amount??-1));return {...s,health:marketHealth(ctx.dataRoot,clockOf(new Date()).day),stocks:undefined,quotes:undefined,alerts:alertsOf(ctx),coverage:coverage(s.stocks,s.quotes,s.expected,now),rows:rows.slice(0,200).map(q=>({...q,age_ms:quoteAge(q.quote_time,now)})),matched:rows.length,phase:phaseOf(new Date()),cadence_ms:MARKET_CADENCE_MS,source:'新浪沪深京名单 · 腾讯时间戳报价（失败时新浪备源）',scope_note:'源端名单核验；每轮分批轮询，不是同一时刻的推送快照。停牌或无新成交也计入旧报价，不冒充实时覆盖。'};}
 export function marketQuotes(ctx:ServiceContext){return state(ctx).quotes;}
+/** 这一轮扫描是哪天的、什么时候扫完的（盯盘的综合排名用来判断新旧、攒涨速） */
+export function marketScanMeta(ctx:ServiceContext){const s=state(ctx);return {day:s.day,completed_at:s.completed_at,running:s.running||active.has(ctx.dataRoot),error:s.error,expected:s.expected};}
 async function scan(ctx:ServiceContext,signal:AbortSignal){
  signal=AbortSignal.any([signal,AbortSignal.timeout(180000)]);
  const s=state(ctx),start=Date.now(),day=clockOf(new Date()).day;s.running=true;s.started_at=new Date().toISOString();s.error=null;
