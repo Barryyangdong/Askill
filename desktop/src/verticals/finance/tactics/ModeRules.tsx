@@ -1,0 +1,100 @@
+/**
+ * 模式的「仓位与候选」：只读地列出仓位档位、名额、候选、战法分配和风控规则，右上角「编辑」开抽屉。
+ * 文字版是 Python 按模式规则渲染好的，这里不自己拼条件的句子。
+ */
+import { Pencil } from "lucide-react";
+
+import { cn } from "@/lib/utils";
+import type { ModeView } from "@/lib/tactics";
+import { Button } from "@/components/ui/Button";
+import { Notice } from "@/components/ui/Notice";
+import { Panel } from "@/components/ui/Panel";
+import { splitRuleText } from "./Detail";
+import { RISK_TRAP_NOTE, THEME_LIMIT_NOTE, hasDrawdownRule, refStateText, refVersionText } from "./modeModel";
+
+const TH = "px-2 py-1.5 text-left font-normal";
+const TD = "px-2 py-1.5 text-left";
+
+export function ModeRules({ mode, onEdit, busy }: { mode: ModeView; onEdit?: () => void; busy?: boolean }) {
+  const v = mode.versions.find((x) => x.version === mode.version) ?? mode.versions.at(-1);
+  if (!v) return null;
+  const spec = v.spec;
+  const rules = v.rules.length ? v.rules : v.rules_text.map(splitRuleText);
+  const line = (section: string) => rules.find((r) => r.section === section)?.text;
+  const strategyLine = (i: number) => line(`战法 ${i + 1}`);
+  const riskLines = rules.filter((r) => r.section.startsWith("风控"));
+  const tiles: { label: string; value: string; sub?: string }[] = [
+    { label: "默认仓位", value: `${spec.default_tier} 成`, sub: spec.tiers.length ? `另有 ${spec.tiers.length} 档按条件` : "没有按条件的档位" },
+    { label: "最多持有", value: `${spec.max_holdings} 只` },
+    { label: "单票上限", value: `${spec.max_per_stock} 成` },
+    { label: "同题材上限", value: spec.max_per_theme === null ? "不限" : `${spec.max_per_theme} 只` },
+    { label: "模式候选上限", value: `每天 ${spec.pick_cap} 只` },
+    { label: "取票方式", value: spec.take_order === "round_robin" ? "各战法轮流" : "按战法顺序" },
+  ];
+  return (
+    <Panel title="仓位与候选" meta={<span className="num">v{v.version} · 「成」= 总资产的十分之一</span>} dense
+      actions={onEdit && <Button size="sm" variant="ghost" icon={<Pencil />} disabled={busy} onClick={onEdit}>编辑</Button>}>
+      <dl className="metric-strip grid-cols-2 sm:grid-cols-3 xl:grid-cols-6" aria-label="仓位与名额">
+        {tiles.map((t) => (
+          <div key={t.label} className="metric-strip-cell">
+            <dt className="truncate text-micro text-2">{t.label}</dt>
+            <dd className="num mt-1 truncate text-body font-semibold text-1">{t.value}</dd>
+            {t.sub && <dd className="mt-0.5 truncate text-micro text-3">{t.sub}</dd>}
+          </div>
+        ))}
+      </dl>
+
+      <div className="border-t border-line">
+        <p className="px-3 pt-2 text-caption text-2">仓位档位 <span className="text-3">每天收盘后从上往下判，先满足的一档生效</span></p>
+        <p className="px-3 pb-2 pt-1 text-body leading-6 text-1">{line("仓位档位")?.replace(/^每天收盘后从上往下判，先满足的一档生效[：:]\s*/, "") ?? `没有按条件的档位，每天都是 ${spec.default_tier} 成`}</p>
+      </div>
+
+      <div className="border-t border-line">
+        <p className="px-3 pt-2 text-caption text-2">战法分配 <span className="text-3">按这个顺序取票</span></p>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[720px] text-caption">
+            <thead><tr className="border-b border-line text-micro text-3">
+              <th className="px-3 py-1.5 text-left font-normal">顺序</th><th className={TH}>战法</th><th className={TH}>每天最多候选</th><th className={TH}>每只</th><th className={TH}>启用条件</th><th className={cn(TH, "pr-3")}>预留</th>
+            </tr></thead>
+            <tbody>
+              {spec.strategies.map((s, i) => {
+                const ref = mode.refs.find((r) => r.index === i);
+                const st = ref ? refStateText(ref) : null;
+                const on = s.enabled !== false;
+                // 「首板：每天最多 …；每只 …；全部满足才启用：…；预留 …」里的启用条件那一段
+                const gate = s.gate?.mode === "always" || !s.gate ? "一直启用" : (strategyLine(i)?.split("；").find((x) => /才启用/.test(x)) ?? (s.gate.mode === "all" ? "全部满足才启用" : "任一满足就启用"));
+                return (
+                  <tr key={i} className={cn("border-b border-line align-top last:border-0", !on && "text-3")}>
+                    <td className="num px-3 py-1.5 text-left text-3">{i + 1}</td>
+                    <td className={TD}>
+                      <span className={on ? "text-1" : "text-3"}>{ref?.name ?? "没选战法"}</span>
+                      {ref && <span className="num ml-1.5 text-3">{refVersionText(ref)}</span>}
+                      {st?.text && <span className={cn("ml-1.5 text-micro", st.warn ? "text-warn" : "text-3")}>{st.text}</span>}
+                    </td>
+                    <td className={cn(TD, "num", on ? "text-2" : "text-3")}>{s.pick_cap === "auto" ? "按战法自己的「每天取前几只」" : `${s.pick_cap} 只`}</td>
+                    <td className={cn(TD, "num", on ? "text-2" : "text-3")}>{s.lot === "equal" ? "按最多持有只数等分" : `${s.lot} 成`}</td>
+                    <td className={cn(TD, on ? "text-2" : "text-3")}>{gate}</td>
+                    <td className={cn(TD, "num pr-3", on ? "text-2" : "text-3")}>{s.reserve ? `${s.reserve} 成` : "不预留"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="border-t border-line px-3 py-2">
+        <p className="text-caption text-2">风控规则 <span className="text-3">每天收盘后判，下一个交易日执行</span></p>
+        {riskLines.length ? <ul className="mt-1 space-y-0.5 text-body leading-6 text-1">{riskLines.map((r) => <li key={r.section}><span className="mr-2 text-caption text-3">{r.section}</span>{r.text.replace(/^每天收盘后判，/, "")}</li>)}</ul>
+          : <p className="mt-1 text-caption text-3">没有风控规则。</p>}
+        {hasDrawdownRule(spec) && <Notice className="mt-2 text-caption text-2">{RISK_TRAP_NOTE}</Notice>}
+      </div>
+      <div className="space-y-0.5 border-t border-line px-3 py-2 text-caption leading-5 text-3">
+        {line("名额") && <p>{line("名额")}</p>}
+        {line("候选") && <p>{line("候选")}</p>}
+        {line("记账") && <p>{line("记账")}</p>}
+        {spec.max_per_theme !== null && !/快照/.test(line("名额") ?? "") && <p>{THEME_LIMIT_NOTE}</p>}
+      </div>
+    </Panel>
+  );
+}

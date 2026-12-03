@@ -1,0 +1,255 @@
+/**
+ * 模式的当日账本和次日计划。账本是程序按规则逐日记的虚拟账户（常驻「模拟盘」标记），和真实成交、持仓分开：
+ * 不进台账，不登记给 AI。次日计划是「按规则明天会怎么做」的清单，不是买卖建议；推算出来的日期带「约」，价位带「估」。
+ */
+import { RefreshCw } from "lucide-react";
+
+import { cn } from "@/lib/utils";
+import { fmtMoney, fmtPct, fmtWhen, toneOf, type ModeBookDay, type ModeBookSummary, type ModeSim, type SimPlan } from "@/lib/tactics";
+import { Button } from "@/components/ui/Button";
+import { Select } from "@/components/ui/Field";
+import { Notice } from "@/components/ui/Notice";
+import { Panel } from "@/components/ui/Panel";
+import { StockLink } from "@/components/StockLink";
+import { MODE_FOOTNOTE, SIM_NOTE, SIM_TAG, holdDayText, latestSellText, sellConditionText, sourceText } from "./modeModel";
+
+const TH = "px-2 py-1.5 text-right font-normal";
+const TD = "px-2 py-1.5 text-right";
+const price = (v: number | null | undefined) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : v.toFixed(2));
+
+/** 「模拟盘」标记：账本和次日计划的每个面板头上都有 */
+export function SimTag() {
+  return <span className="shrink-0 rounded-sm border border-warn/50 px-1 text-micro font-medium text-warn" title={SIM_NOTE}>{SIM_TAG}</span>;
+}
+
+function Tile({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: string }) {
+  return (
+    <div className="metric-strip-cell">
+      <dt className="truncate text-micro text-2">{label}</dt>
+      <dd className={cn("num mt-1 truncate text-metric font-semibold", tone ?? "text-1")}>{value}</dd>
+      {sub && <dd className="num mt-0.5 truncate text-micro text-3">{sub}</dd>}
+    </div>
+  );
+}
+
+export interface ModeBookProps {
+  book: ModeBookSummary | null;
+  /** 取到的那一天；null = 还没取到 */
+  day: ModeBookDay | null;
+  error?: string;
+  busy?: boolean;
+  onDate: (date: string) => void;
+  onRefresh: (full: boolean) => void;
+}
+
+export function ModeBook({ book, day, error, busy, onDate, onRefresh }: ModeBookProps) {
+  if (!book) {
+    return (
+      <Panel title={<span className="inline-flex items-center gap-2">当日账本<SimTag /></span>} meta={SIM_NOTE}>
+        <p className="text-body text-2">这个模式还没启用记账。</p>
+        <p className="mt-1 text-caption text-3">在上面点「启用记账」，给一个开始记账日和初始资金，程序从那天起按规则逐日记，之后每天收盘后接着记，并列出下一个交易日按规则会怎么做。</p>
+      </Panel>
+    );
+  }
+  const sim = day?.sim ?? null;
+  const dates = day?.dates ?? [];
+  const latest = dates.at(-1) ?? null;
+  const head = (
+    <span className="inline-flex items-center gap-2">当日账本<SimTag /></span>
+  );
+  const actions = (
+    <>
+      {dates.length > 0 && (
+        <Select size="sm" aria-label="看哪一天的账本" className="num" value={day?.date ?? ""} onChange={(e) => onDate(e.target.value)}>
+          {[...dates].reverse().map((d) => <option key={d} value={d}>{d}{d === latest ? "（最近）" : ""}</option>)}
+        </Select>
+      )}
+      <Button size="sm" variant="ghost" icon={<RefreshCw />} loading={book.updating} disabled={busy || book.updating || !book.enabled} title={book.enabled ? "按现在的面板接着记到最近交易日" : "记账已停用"} onClick={() => onRefresh(false)}>{book.updating ? "正在记" : "记到最近交易日"}</Button>
+    </>
+  );
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <Panel title={head} meta={SIM_NOTE} actions={actions} dense>
+        <div className="space-y-1 px-3 pt-2 text-caption text-2 empty:hidden">
+          {!book.enabled && <Notice>记账已停用，账本停在 {book.as_of ?? "还没记出第一天"}。重新启用后接着记。</Notice>}
+          {book.error && <Notice tone="error">上次没记成：{book.error}</Notice>}
+          {book.pending && <Notice>{book.pending}</Notice>}
+          {book.reset && <Notice>{book.reset.reason}<span className="num ml-1 text-3">{fmtWhen(book.reset.at)}</span></Notice>}
+          {book.notes.map((n) => <Notice key={n}>{n}</Notice>)}
+          {error && <Notice tone="error">账本没读到：{error}</Notice>}
+        </div>
+        {!sim ? (
+          <p role="status" className="p-3 text-caption text-3">{error ? "" : book.updating ? "正在从开始记账日往后记，记完这里自己会更新。" : !day ? "正在读取…" : "账本还没记出第一天。"}</p>
+        ) : <>
+          <dl className="metric-strip mt-2 grid-cols-2 border-t border-line sm:grid-cols-3 xl:grid-cols-5" aria-label="账户">
+            <Tile label="总资产" value={fmtMoney(sim.equity)} sub={`现金 ${fmtMoney(sim.cash)} · 市值 ${fmtMoney(sim.market_value)}`} />
+            <Tile label="当日盈亏" value={fmtMoney(sim.day_pnl, 0, true)} sub={fmtPct(sim.day_pnl_pct, 2, true)} tone={toneOf(sim.day_pnl)} />
+            <Tile label="累计盈亏" value={fmtMoney(sim.total_pnl, 0, true)} sub={`${fmtPct(sim.total_pnl_pct, 2, true)} · 回撤 ${fmtPct(sim.drawdown_pct)}`} tone={toneOf(sim.total_pnl)} />
+            <Tile label="总仓位" value={fmtPct(sim.position_pct, 1)} sub={`持有 ${sim.holdings.length} 只`} />
+            <Tile label="开始记账日" value={sim.start} sub={`已记 ${sim.days} 个交易日 · 初始 ${fmtMoney(sim.initial_capital)}`} />
+          </dl>
+          {sim.requested_start && sim.requested_start !== sim.start && <p className="border-t border-line px-3 py-1.5 text-caption text-3">要的开始记账日是 <span className="num">{sim.requested_start}</span>，那天不是交易日或本机没有数据，实际从 <span className="num">{sim.start}</span> 起记。</p>}
+          <Holdings sim={sim} />
+        </>}
+      </Panel>
+      {sim && (
+        <div className="grid min-w-0 gap-2 lg:grid-cols-2">
+          <Buys sim={sim} />
+          <Sells sim={sim} />
+        </div>
+      )}
+      {sim && <ModePlan sim={sim} latest={day?.date === latest} />}
+    </div>
+  );
+}
+
+function Holdings({ sim }: { sim: ModeSim }) {
+  return (
+    <div className="border-t border-line">
+      <p className="px-3 pt-2 text-caption text-2">持仓 <span className="num text-3">{sim.as_of} 收盘 · {sim.holdings.length} 只</span></p>
+      {!sim.holdings.length ? <p className="px-3 pb-3 pt-1 text-caption text-3">这一天收盘后空仓。</p> : (
+        <div className="overflow-x-auto">
+          <table className="num w-full min-w-[720px] text-caption">
+            <thead><tr className="border-b border-line text-micro text-3">
+              <th className="px-3 py-1.5 text-left font-normal">股票</th><th className="px-2 py-1.5 text-left font-normal">战法</th><th className={TH}>买入日</th><th className={TH}>成本</th><th className={TH}>收盘</th><th className={TH}>浮盈</th><th className={TH}>市值</th><th className={cn(TH, "pr-3")}>仓位</th>
+            </tr></thead>
+            <tbody>
+              {sim.holdings.map((h) => (
+                <tr key={`${h.code}-${h.buy_date}`} className="border-b border-line last:border-0">
+                  <td className="px-3 py-1.5"><StockLink code={h.code} name={h.name} showCode meta={{ date: sim.as_of }} /></td>
+                  <td className="whitespace-nowrap px-2 py-1.5 text-left text-2">{sourceText(h)}</td>
+                  <td className={cn(TD, "whitespace-nowrap text-2")}>{h.buy_date}{h.hold_days !== null && <span className="ml-1 text-3">{holdDayText(h.hold_days)}</span>}</td>
+                  <td className={cn(TD, "text-1")}>{price(h.buy_price)}</td>
+                  <td className={cn(TD, "text-1")} title={h.last_price_date && h.last_price_date !== sim.as_of ? `停牌，按 ${h.last_price_date} 的收盘价` : undefined}>{price(h.last_price)}{h.last_price_date && h.last_price_date !== sim.as_of && <span className="ml-1 text-micro text-3">停牌</span>}</td>
+                  <td className={cn(TD, "whitespace-nowrap", toneOf(h.float_pnl))}>{fmtMoney(h.float_pnl, 0, true)} <span className="text-micro">{fmtPct(h.hold_float_pct, 2, true)}</span></td>
+                  <td className={cn(TD, "text-1")}>{fmtMoney(h.market_value)}</td>
+                  <td className={cn(TD, "pr-3 text-2")}>{fmtPct(h.weight_pct, 1)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Buys({ sim }: { sim: ModeSim }) {
+  return (
+    <Panel title={<span className="inline-flex items-center gap-2">今日买入<SimTag /></span>} meta={<span className="num">{sim.as_of} · {sim.buys_today.length} 笔</span>} dense>
+      {!sim.buys_today.length ? <p className="p-3 text-caption text-3">这一天没有买入。</p> : (
+        <div className="overflow-x-auto"><table className="num w-full min-w-[420px] text-caption">
+          <thead><tr className="border-b border-line text-micro text-3"><th className="px-3 py-1.5 text-left font-normal">股票</th><th className="px-2 py-1.5 text-left font-normal">战法</th><th className={TH}>成交价</th><th className={TH}>金额</th><th className={cn(TH, "pr-3")}>仓位</th></tr></thead>
+          <tbody>{sim.buys_today.map((b) => (
+            <tr key={`${b.code}-${b.strategy}`} className="border-b border-line last:border-0">
+              <td className="px-3 py-1.5"><StockLink code={b.code} name={b.name} showCode meta={{ date: sim.as_of }} /></td>
+              <td className="whitespace-nowrap px-2 py-1.5 text-left text-2">{b.strategy_name}</td>
+              <td className={cn(TD, "whitespace-nowrap text-1")}>{price(b.price)} <span className="text-micro text-3">{b.at}</span></td>
+              <td className={cn(TD, "text-1")}>{fmtMoney(b.amount)}</td>
+              <td className={cn(TD, "pr-3 text-2")}>{fmtPct(b.position_pct, 1)}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+      {sim.skipped_today.length > 0 && (
+        <details className="border-t border-line px-3 py-2 text-caption">
+          <summary className="cursor-pointer text-2 hover:text-1">今天按规则该买而没买的 <span className="num">{sim.skipped_today.length}</span> 只</summary>
+          <ul className="mt-1 space-y-0.5">{sim.skipped_today.map((s) => <li key={`${s.code}-${s.strategy}`} className="text-2"><StockLink code={s.code} name={s.name} meta={{ date: s.event_date }} /> <span className="text-3">{s.strategy_name} · {s.reason}</span></li>)}</ul>
+        </details>
+      )}
+    </Panel>
+  );
+}
+
+function Sells({ sim }: { sim: ModeSim }) {
+  return (
+    <Panel title={<span className="inline-flex items-center gap-2">今日卖出<SimTag /></span>} meta={<span className="num">{sim.as_of} · {sim.sells_today.length} 笔</span>} dense>
+      {!sim.sells_today.length ? <p className="p-3 text-caption text-3">这一天没有卖出。</p> : (
+        <div className="overflow-x-auto"><table className="num w-full min-w-[460px] text-caption">
+          <thead><tr className="border-b border-line text-micro text-3"><th className="px-3 py-1.5 text-left font-normal">股票</th><th className="px-2 py-1.5 text-left font-normal">原因</th><th className={TH}>成交价</th><th className={TH}>盈亏</th><th className={cn(TH, "pr-3")}>收益</th></tr></thead>
+          <tbody>{sim.sells_today.map((s) => (
+            <tr key={`${s.code}-${s.buy_date}`} className="border-b border-line align-top last:border-0">
+              <td className="px-3 py-1.5"><StockLink code={s.code} name={s.name} showCode meta={{ date: sim.as_of }} /><span className="block text-micro text-3">{s.strategy_name} · {s.buy_date} 买</span></td>
+              <td className="px-2 py-1.5 text-left text-2">{s.reason}</td>
+              <td className={cn(TD, "whitespace-nowrap text-1")}>{price(s.price)} <span className="text-micro text-3">{s.at}</span></td>
+              <td className={cn(TD, toneOf(s.pnl))}>{fmtMoney(s.pnl, 0, true)}</td>
+              <td className={cn(TD, "pr-3", toneOf(s.return_pct))}>{fmtPct(s.return_pct, 2, true)}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </Panel>
+  );
+}
+
+/** 次日计划：明天按规则开不开仓、候选、持仓的卖出条件。每块写明出自哪条战法哪个版本 */
+export function ModePlan({ sim, latest = true }: { sim: ModeSim; latest?: boolean }) {
+  const plan: SimPlan = sim.plan;
+  return (
+    <Panel title={<span className="inline-flex items-center gap-2">次日计划<SimTag /></span>} meta={<>按 <span className="num">{plan.based_on}</span> 收盘后的数据，列的是{plan.for}按规则会怎么做{latest ? "" : "（回看的是当时的计划）"}</>} dense>
+      <dl className="metric-strip grid-cols-2 sm:grid-cols-4" aria-label="明日开仓">
+        <div className="metric-strip-cell">
+          <dt className="text-micro text-2">明日开不开仓</dt>
+          <dd className="mt-1 text-body font-semibold text-1">{plan.open ? "按规则可以开新仓" : "按规则不开新仓"}</dd>
+          <dd className="mt-0.5 text-caption leading-5 text-2">{plan.open_reason}</dd>
+        </div>
+        <Tile label="仓位上限" value={`${plan.cap_tenths} 成`} sub={`约 ${fmtMoney(plan.cap_amount)} 元 · 现在 ${plan.position_tenths_now} 成`} />
+        <Tile label="空余名额" value={`${plan.free_slots} 只`} sub={`最多持有 ${plan.max_holdings} 只${plan.slots_freed_if_planned_sells_fill ? ` · 计划卖出成交再空 ${plan.slots_freed_if_planned_sells_fill} 只` : ""}`} />
+        <Tile label="候选" value={`${plan.candidates.length} 只`} sub={`持仓计划 ${plan.holdings.length} 只`} />
+      </dl>
+      {plan.risk_triggered.length > 0 && (
+        <div className="space-y-1 border-t border-line px-3 py-2 text-caption text-2">
+          {plan.risk_triggered.map((r, i) => <Notice key={i}>风控 {r.rule + 1} 触发：{r.text}</Notice>)}
+        </div>
+      )}
+
+      <div className="border-t border-line">
+        <p className="px-3 pt-2 text-caption text-2">候选票 <span className="text-3">按这个顺序在{plan.for}尝试买入；金额按今天收盘的总资产估</span></p>
+        {!plan.candidates.length ? <p className="px-3 pb-3 pt-1 text-caption text-3">{plan.open ? "各战法今天都没有选出候选。" : "不开新仓，没有候选。"}</p> : (
+          <div className="overflow-x-auto"><table className="num w-full min-w-[720px] text-caption">
+            <thead><tr className="border-b border-line text-micro text-3">
+              <th className="px-3 py-1.5 text-left font-normal">顺序</th><th className="px-2 py-1.5 text-left font-normal">股票</th><th className="px-2 py-1.5 text-left font-normal">出自</th><th className="px-2 py-1.5 text-left font-normal">排序依据</th><th className={TH}>买入时点</th><th className={cn(TH, "pr-3")}>计划金额</th>
+            </tr></thead>
+            <tbody>{plan.candidates.map((c) => (
+              <tr key={`${c.code}-${c.strategy}`} className="border-b border-line align-top last:border-0">
+                <td className="px-3 py-1.5 text-left text-3">{c.order}</td>
+                <td className="px-2 py-1.5 text-left"><StockLink code={c.code} name={c.name} showCode meta={{ date: c.event_date }} />{c.deferred && <span className="ml-1.5 text-micro text-warn">顺延</span>}{c.note && <span className="block text-micro text-3">{c.note}</span>}</td>
+                <td className="whitespace-nowrap px-2 py-1.5 text-left text-2">{sourceText(c)}</td>
+                <td className="px-2 py-1.5 text-left text-2">{c.rank_text}{c.rank_value !== null && <span className="ml-1 text-3">（{c.rank_value}）</span>}</td>
+                <td className={cn(TD, "whitespace-nowrap text-2")}>{c.buy_at}</td>
+                <td className={cn(TD, "whitespace-nowrap pr-3 text-1")}><span className="mr-1 text-micro text-3">估</span>{fmtMoney(c.planned_amount)}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </div>
+
+      <div className="border-t border-line">
+        <p className="px-3 pt-2 text-caption text-2">持仓计划 <span className="text-3">每只持仓按它那条战法的卖出规则，明天什么情况下卖</span></p>
+        {!plan.holdings.length ? <p className="px-3 pb-3 pt-1 text-caption text-3">没有持仓。</p> : (
+          <div className="overflow-x-auto"><table className="w-full min-w-[720px] text-caption">
+            <thead><tr className="border-b border-line text-micro text-3">
+              <th className="px-3 py-1.5 text-left font-normal">股票</th><th className="px-2 py-1.5 text-left font-normal">出自</th><th className="px-2 py-1.5 text-left font-normal">卖出条件</th><th className={cn(TH, "pr-3")}>最晚卖出日</th>
+            </tr></thead>
+            <tbody>{plan.holdings.map((h) => (
+              <tr key={`${h.code}-${h.buy_date}`} className="border-b border-line align-top last:border-0">
+                <td className="px-3 py-1.5"><StockLink code={h.code} name={h.name} showCode /><span className="num block text-micro text-3">{h.buy_date} 买{h.hold_days !== null ? ` · ${holdDayText(h.hold_days)}` : ""}</span></td>
+                <td className="whitespace-nowrap px-2 py-1.5 text-2">{sourceText(h)}</td>
+                <td className="px-2 py-1.5 text-2">
+                  {h.sell_conditions.length ? <ul className="space-y-0.5">{h.sell_conditions.map((c, i) => { const t = sellConditionText(c); return <li key={i}>{t.estimated && <span className="mr-1 text-micro text-3">估</span>}{t.text}</li>; })}</ul> : <span className="text-3">这条战法没有卖点，到期卖</span>}
+                  {h.note && <p className="mt-0.5 text-micro text-3">{h.note}</p>}
+                </td>
+                <td className={cn(TD, "num whitespace-nowrap pr-3 text-1")} title={h.latest_sell_text}>{latestSellText(h)}{h.days_left !== null && <span className="block text-micro text-3">还剩 {h.days_left} 个交易日</span>}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </div>
+      <div className="border-t border-line px-3 py-2 text-caption leading-5 text-3">
+        <p>{plan.note}</p>
+        <p>带「约」的日期是按工作日推算的（未来的交易日历本机没有），遇到节假日会往后顺延；带「估」的金额按 <span className="num">{plan.based_on}</span> 收盘的总资产算、移动止损的触发价按到这天为止的最高价算，明天会变。</p>
+        <p className="mt-1 font-medium text-2">{MODE_FOOTNOTE}。这是按你定的规则列出的清单，不是买卖建议。</p>
+      </div>
+    </Panel>
+  );
+}

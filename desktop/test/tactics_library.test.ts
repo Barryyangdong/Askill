@@ -236,7 +236,7 @@ test("战法库拖动排序：往下拖落在目标后面，往上拖落在目�
   });
 });
 
-test("模式研究：分段是「战法 / 观察」，默认落在战法；旧地址落到观察，经典战法和我的规则都还在", async () => {
+test("模式研究：分段是「战法 / 模式 / 观察」，默认落在战法；带 m 的落到模式；旧地址落到观察，经典战法和我的规则都还在", async () => {
   await withRenderer(async (r) => {
     const { MemoryRouter } = await r.load("react-router-dom");
     const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
@@ -244,7 +244,7 @@ test("模式研究：分段是「战法 / 观察」，默认落在战法；旧�
     const page = (path: string) => textOf(r.html(() => createElement(MemoryRouter, { initialEntries: [path] }, createElement(AiPageProvider, null, createElement(ModeStudio))), {}));
     const home = page("/modes");
     assert.match(home, /模式研究/);
-    assert.match(home, /战法 观察/);
+    assert.match(home, /战法 模式 观察/);
     assert.match(home, /正在读取战法/, "默认落在战法");
     assert.doesNotMatch(home, /正在读取自定义模式与版本/);
     for (const old of ["/modes?view=rules", "/modes?view=patterns", "/modes?pattern=leader", "/modes?run=abc", "/modes?view=watch"]) {
@@ -255,6 +255,12 @@ test("模式研究：分段是「战法 / 观察」，默认落在战法；旧�
       assert.doesNotMatch(watch, /正在读取战法/, old);
     }
     assert.match(page("/modes?tactic=t1"), /正在读取战法/);
+    for (const path of ["/modes?view=modes", "/modes?m=6f1c2a34-0000-4000-8000-000000000001"]) {
+      const modes = page(path);
+      assert.match(modes, /正在读取模式…/, path);
+      assert.doesNotMatch(modes, /正在读取战法|正在读取自定义模式与版本/, path);
+    }
+    assert.match(page("/modes?mode=abc"), /正在读取自定义模式与版本/, "旧地址里的 mode 是观察组合，仍落到观察");
   });
 });
 

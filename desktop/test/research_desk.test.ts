@@ -47,11 +47,11 @@ test("产业信号独立页撤掉：旧地址跳到 AI 算力的信号视图；�
   });
 });
 
-test("模式研究：战法和观察两个视图；观察里经典战法和我的规则都在，条件只在条件筛选里写，能存成模式规则", async () => {
+test("模式研究：战法、模式和观察三个视图；观察里经典战法和我的规则都在，条件只在条件筛选里写，能存成模式规则", async () => {
   await withRenderer(async (r) => {
     const home = await page(r, "/modes", "/src/verticals/finance/pages/ModeStudio.tsx", "ModeStudio");
     assert.match(home, /模式研究/);
-    assert.match(home, /战法 观察/, "分段是「战法 / 观察」");
+    assert.match(home, /战法 模式 观察/, "分段是「战法 / 模式 / 观察」");
     assert.match(home, /正在读取战法/, "默认落到战法");
     assert.doesNotMatch(home, /正在读取自定义模式与版本|正在读取模式…/, "默认不在观察");
 
