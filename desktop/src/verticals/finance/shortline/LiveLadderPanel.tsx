@@ -4,19 +4,18 @@
  * 布局（分赛道、定高度、错开、折叠）在 liveLadder.ts；这里只管画。点标签打开全站个股抽屉（StockLink）。
  * 标签只用 1px 描边和文字色分涨跌，不铺底色。
  */
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { StockLink } from "@/components/StockLink";
 import { DataState } from "@/components/ui/DataState";
 import { Panel } from "@/components/ui/Panel";
 import { cn } from "@/lib/utils";
 import { InfoTip } from "../review/blocks/InfoTip";
-import { LADDER_TICKS, ladderY, liveLadderLayout, type LadderItem, type LadderLane, type LiveLadderLayout } from "./liveLadder";
+import { LADDER_AXIS_PX, LADDER_TICKS, fitLiveLadder, ladderY, liveLadderLayout, type LadderItem, type LadderLane, type LiveLadderLayout } from "./liveLadder";
 import type { WatchView } from "./watchTypes";
 
-/** 一列标签的宽度（并成一条的赛道要多写板位）和右侧「另有 N 只」的留白（px），赛道最小宽度按它算 */
-const colPx = (lane: LadderLane) => (lane.merged ? 136 : 108);
-const gutterPx = (lane: LadderLane) => (lane.more.length ? 44 : 0);
+/** 还没量到容器时（首屏、服务端渲染）先按这个宽度和图高排 */
+const DEFAULT_BOX = { width: 1000, plot: 320 };
 /** 封板 / 跌停栏每条赛道先列几行，多的收进「另有 N 只」 */
 const ZONE_ROWS = 3;
 
@@ -39,7 +38,7 @@ export function ladderCaliber(layout: LiveLadderLayout | null, v: WatchView | nu
 
 function Tag({ item, showBoards }: { item: LadderItem; showBoards: boolean }) {
   return <>
-    {item.tag && <span className="live-ladder-tag" title={item.tag === "创" ? "创业板" : item.tag === "科" ? "科创板" : "北交所"}>{item.tag}</span>}
+    {item.tag && <sup className="live-ladder-tag" title={item.tag === "创" ? "创业板" : item.tag === "科" ? "科创板" : "北交所"}>{item.tag}</sup>}
     {showBoards && <span className="num text-micro text-3">{item.boards}板</span>}
   </>;
 }
@@ -82,21 +81,43 @@ function LaneDetail({ lane, onClose }: { lane: LadderLane; onClose: () => void }
   </div>;
 }
 
-/** 图本身（数据当 props 传进来，测试直接渲染它） */
-export function LiveLadderChart({ v, initialExpanded = [] }: { v: WatchView; initialExpanded?: string[] }) {
+/**
+ * 图本身（数据当 props 传进来，测试直接渲染它）。各赛道的宽度、列数按容器实际宽度分，防重叠间隔按图区实际高度算
+ * （ResizeObserver 量；box 是量到之前的初值，测试里用它指定宽高）。
+ */
+export function LiveLadderChart({ v, initialExpanded = [], box: initialBox = DEFAULT_BOX }: { v: WatchView; initialExpanded?: string[]; box?: { width: number; plot: number } }) {
   const [expanded, setExpanded] = useState<string[]>(initialExpanded);
   const [detail, setDetail] = useState<string | null>(null);
+  const [box, setBox] = useState(initialBox);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const axisRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current, axis = axisRef.current;
+    if (!wrap || !axis) return;
+    const read = () => {
+      const width = wrap.clientWidth, plot = axis.clientHeight;
+      if (width > 0 && plot > 0) setBox(prev => prev.width === width && prev.plot === plot ? prev : { width, plot });
+    };
+    read();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(read);
+    observer.observe(wrap);
+    observer.observe(axis);
+    return () => observer.disconnect();
+  }, []);
   const rows = v.ladder?.rows;
-  const layout = useMemo(() => rows ? liveLadderLayout(rows, { date: v.date, expanded }) : null, [rows, v.date, expanded]);
-  if (!layout) return null;
+  const fit = useMemo(() => rows ? fitLiveLadder(rows, { date: v.date, expanded, width: box.width, plotHeight: box.plot }) : null, [rows, v.date, expanded, box]);
+  if (!fit) return null;
+  const { layout, sizes } = fit;
   const { lanes } = layout;
+  const gutterPx = (lane: LadderLane) => sizes[lanes.indexOf(lane)]?.gutter ?? 0;
   const sealedLabel = layout.sealedBy === "field" ? "已封板" : "涨停价";
-  const columns = `44px ${lanes.map(l => `minmax(${l.cols * colPx(l) + gutterPx(l)}px, ${l.cols}fr)`).join(" ")}`;
+  const columns = `${LADDER_AXIS_PX}px ${sizes.map(s => `${s.width}px`).join(" ")}`;
   const anySealed = layout.sealed > 0, anyDown = layout.down > 0;
   const opened = lanes.find(l => l.key === detail);
   const toggleGreen = (key: string) => setExpanded(list => list.includes(key) ? list.filter(k => k !== key) : [...list, key]);
   return (
-    <div className="live-ladder-wrap">
+    <div className="live-ladder-wrap" ref={wrapRef}>
       <div className="live-ladder" role="group" aria-label="实时连板天梯" style={{ gridTemplateColumns: columns }}>
         <div className="live-ladder-corner" style={{ gridColumn: 1, gridRow: 1 }} />
         {lanes.map((l, i) => <div key={l.key} className="live-ladder-head" style={{ gridColumn: i + 2, gridRow: 1 }}>
@@ -114,7 +135,7 @@ export function LiveLadderChart({ v, initialExpanded = [] }: { v: WatchView; ini
           </div>)}
         </>}
 
-        <div className="live-ladder-axis" style={{ gridColumn: 1, gridRow: 3 }} aria-hidden="true">
+        <div className="live-ladder-axis" ref={axisRef} style={{ gridColumn: 1, gridRow: 3 }} aria-hidden="true">
           <div className="live-ladder-plot-in">
             {LADDER_TICKS.map(t => <span key={t} className="num" style={{ top: `${ladderY(t) * 100}%` }}>{t > 0 ? `+${t}` : t}%</span>)}
           </div>

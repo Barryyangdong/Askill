@@ -2,7 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createElement } from "react";
 import { withRenderer, textOf } from "./helpers/render.ts";
-import { boardTag, inferLimit, ladderY, limitPctOf, liveLadderLayout } from "../src/verticals/finance/shortline/liveLadder.ts";
+import {
+  LADDER_AXIS_PX, LADDER_CHIP_PX, LADDER_COL_MAX_PX, LADDER_GUTTER_PX, LADDER_PLOT_PAD_PX, boardTag, fitLiveLadder, inferLimit, ladderColPx, ladderGapPct,
+  ladderLaneSizes, ladderY, limitPctOf, liveLadderLayout,
+} from "../src/verticals/finance/shortline/liveLadder.ts";
 import { TODAY_FEED, todayBoardIssues, todayPanelsOf } from "../src/verticals/finance/shortline/todayBoard.ts";
 
 const DAY = "2026-12-03";
@@ -111,6 +114,76 @@ test("翻绿超过阈值就折叠，只留跌得最深的几只；点开（expan
   assert.equal(open.greens.length, 0);
   assert.equal(open.chips.length + open.more.reduce((n, m) => n + m.items.length, 0), 9);
   assert.equal(liveLadderLayout(rows.slice(0, 4), { date: DAY, greenFold: 3 }).lanes[0]!.greens.length, 0, "刚好 3 只翻绿不折");
+});
+
+// 一份接近真实的梯队：7 档板位、首板 37 只，涨跌幅挤在一起（用固定的伪随机数）
+function crowd(): Row[] {
+  let seed = 11;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const out: Row[] = [];
+  const add = (boards: number, n: number, base: number) => { for (let i = 0; i < n; i++) out.push(row(String(base + out.length), boards, Math.round((rnd() * 18 - 9) * 100) / 100)); };
+  add(7, 1, 600000); add(6, 1, 600000); add(5, 2, 600000); add(4, 2, 300000); add(3, 4, 600000); add(2, 9, 600000); add(1, 37, 600000);
+  return out;
+}
+
+test("按容器宽度分赛道：1280 / 1440 / 1920 屏的内容区宽度下总宽都不超；只数多的赛道列数多，放不下的进「另有 N 只」", () => {
+  const rows = crowd();
+  let lastCols = 0;
+  for (const width of [820, 1008, 1168, 1650]) {
+    const fit = fitLiveLadder(rows, { date: DAY, width, plotHeight: 320 });
+    assert.ok(fit.total <= width, `${width}: 总宽 ${fit.total}`);
+    assert.equal(fit.total, LADDER_AXIS_PX + fit.sizes.reduce((n, x) => n + x.width, 0));
+    fit.layout.lanes.forEach((lane, i) => {
+      const size = fit.sizes[i]!;
+      assert.equal(lane.cols, size.cols);
+      // 每列至少放得下一个完整的标签；有「另有 N 只」的赛道留了位置
+      if (width >= 1008) assert.ok(size.width >= size.cols * ladderColPx(lane.merged) + size.gutter, `${width} ${lane.title}`);
+      assert.ok(size.width <= size.cols * LADDER_COL_MAX_PX + size.gutter, `${width} ${lane.title} 每列有上限`);
+      if (lane.more.length) assert.equal(size.gutter, LADDER_GUTTER_PX, `${width} ${lane.title}`);
+      // 一只不丢：图上 + 另有 N 只 + 折叠的翻绿 + 封板 + 跌停 + 缺价 = 这条赛道的只数
+      assert.equal(lane.chips.length + lane.more.reduce((n, m) => n + m.items.length, 0) + lane.greens.length + lane.sealed.length + lane.down.length + lane.missing, lane.total);
+    });
+    const cols = fit.sizes.map(x => x.cols);
+    assert.ok(cols.at(-1)! >= Math.max(...cols.slice(0, -1)), `${width}: 首板赛道列数最多 ${cols}`);
+    assert.ok(cols.at(-1)! <= 4, "列数有上限");
+    const sum = cols.reduce((n, c) => n + c, 0);
+    assert.ok(sum >= lastCols, `越宽列越多：${width} ${cols}`);
+    lastCols = sum;
+  }
+  assert.deepEqual(fitLiveLadder(rows, { date: DAY, width: 1650, plotHeight: 320 }).sizes.map(x => x.cols), [1, 1, 1, 2, 2, 4], "够宽时回到按只数想要的列数");
+  assert.ok(fitLiveLadder(rows, { date: DAY, width: 1008, plotHeight: 320 }).sizes.map(x => x.cols).reduce((n, c) => n + c, 0) < 11, "窄的时候少排几列");
+  // 分列的规则本身：先各 1 列，余下的给每列只数最多的
+  const sizes = ladderLaneSizes([{ count: 2, merged: true, gutter: false }, { count: 9, merged: false, gutter: true }, { count: 40, merged: false, gutter: true }], LADDER_AXIS_PX + 144 + 116 * 4 + 2 * LADDER_GUTTER_PX);
+  assert.deepEqual(sizes.map(x => [x.cols, x.width, x.gutter]), [[1, 144, 0], [1, 116 + 44, 44], [3, 116 * 3 + 44, 44]]);
+  // 每条 1 列都放不下：按比例压窄（总宽仍不超）；压到每条 80 为止，再窄才横向滚动
+  const tight = ladderLaneSizes(Array.from({ length: 6 }, () => ({ count: 9, merged: false, gutter: true })), 900);
+  assert.deepEqual(tight.map(x => [x.cols, x.width]), Array.from({ length: 6 }, () => [1, 142]));
+  assert.ok(LADDER_AXIS_PX + tight.reduce((n, x) => n + x.width, 0) <= 900);
+  assert.deepEqual(ladderLaneSizes([{ count: 9, merged: false, gutter: false }, { count: 40, merged: false, gutter: false }], 100).map(x => [x.cols, x.width]), [[1, 80], [1, 80]]);
+});
+
+test("按图的实际高度算防重叠间隔：160 / 292 / 600 高的图上，同一列相邻标签都不压住", () => {
+  assert.equal(ladderGapPct(400), 1);
+  assert.equal(ladderGapPct(200), 2);
+  const rows = crowd();
+  let lastDrawn = -1;
+  for (const plotHeight of [160, 320, 620]) {
+    const inner = plotHeight - 2 * LADDER_PLOT_PAD_PX;
+    const fit = fitLiveLadder(rows, { date: DAY, width: 1168, plotHeight });
+    assert.equal(fit.gapPct, ladderGapPct(inner));
+    let drawn = 0;
+    for (const lane of fit.layout.lanes) {
+      drawn += lane.chips.length;
+      for (let col = 0; col < lane.cols; col++) {
+        const ys = lane.chips.filter(c => c.col === col).map(c => c.y * inner).sort((a, b) => a - b);
+        for (let i = 1; i < ys.length; i++) assert.ok(ys[i]! - ys[i - 1]! >= LADDER_CHIP_PX - 1e-6, `高 ${plotHeight} ${lane.title} 第 ${col} 列：${ys[i - 1]} 和 ${ys[i]}`);
+      }
+      const marks = lane.more.map(m => m.y * inner);
+      for (let i = 1; i < marks.length; i++) assert.ok(marks[i]! - marks[i - 1]! >= LADDER_CHIP_PX - 1e-6, `高 ${plotHeight} ${lane.title} 的「另有 N 只」`);
+    }
+    assert.ok(drawn >= lastDrawn, `图越高画得下的越多：${plotHeight} ${drawn}`);
+    lastDrawn = drawn;
+  }
 });
 
 test("注册表：实时连板天梯排在竞价、盘中「行情与异动」一章的最前面，盘前和收盘后不排；格子不重叠", () => {

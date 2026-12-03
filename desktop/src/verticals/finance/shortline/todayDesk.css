@@ -86,7 +86,7 @@
 }
 
 /* 实时连板天梯图：赛道（列）× 表头 / 封板栏 / 涨跌幅刻度 / 跌停栏（行）。标签只用 1px 描边和文字色分涨跌，不铺底色 */
-.live-ladder-wrap { min-width: 0; }
+.live-ladder-wrap { min-width: 0; width: 100%; overflow: hidden; }
 .live-ladder { display: grid; grid-template-rows: auto auto minmax(320px, 1fr) auto; overflow-x: auto; overscroll-behavior-x: contain; }
 .live-ladder-head { min-width: 0; padding: 8px 8px 6px; border-left: 1px solid hsl(var(--line)); border-bottom: 1px solid hsl(var(--line)); }
 .live-ladder-corner { border-bottom: 1px solid hsl(var(--line)); }
@@ -94,7 +94,8 @@
 .live-ladder-cell { min-width: 0; padding: 6px 8px; border-left: 1px solid hsl(var(--line)); }
 .live-ladder-cell[data-zone="sealed"] { border-bottom: 1px solid hsl(var(--line)); }
 .live-ladder-cell[data-zone="down"] { border-top: 1px solid hsl(var(--line)); min-height: 12px; }
-.live-ladder-zone { display: flex; flex-wrap: wrap; gap: 4px; }
+.live-ladder-zone { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.live-ladder-zone > li { max-width: 100%; }
 .live-ladder-axis, .live-ladder-plot { position: relative; min-width: 0; }
 .live-ladder-plot { border-left: 1px solid hsl(var(--line)); }
 .live-ladder-plot-in { position: absolute; inset: 14px 0; }
@@ -114,7 +115,9 @@
 .live-ladder-chip[data-zone][data-tone="down"] .live-ladder-name { color: hsl(var(--down)); }
 .live-ladder-chip > span:first-child { flex: 1 1 auto; min-width: 0; overflow: hidden; }
 .live-ladder-name { font-weight: 500; }
-.live-ladder-tag { flex: none; font-size: var(--fs-micro); line-height: 1; color: hsl(var(--text-3)); }
+/* 板块角标：名称后的上标小字，紧贴名称，不挤占名称的宽度 */
+.live-ladder-tag { flex: none; position: relative; top: -4px; margin-left: -2px; font-size: var(--fs-micro); line-height: 1; vertical-align: baseline; color: hsl(var(--text-3)); }
+.live-ladder-chip .live-ladder-name { overflow: hidden; text-overflow: ellipsis; }
 .live-ladder-pct { flex: none; margin-left: auto; font-size: var(--fs-micro); color: hsl(var(--text-2)); }
 .live-ladder-chip[data-tone="up"] .live-ladder-pct { color: hsl(var(--up)); }
 .live-ladder-chip[data-tone="down"] .live-ladder-pct { color: hsl(var(--down)); }
@@ -126,4 +129,7 @@
 @media (prefers-reduced-motion: reduce) { .live-ladder-plot .live-ladder-chip { transition: none; } }
 /* 看板格里：图跟着格子高度走 */
 .imm-content .live-ladder-wrap { height: 100%; display: flex; flex-direction: column; }
-.imm-content .live-ladder { flex: 1; grid-template-rows: auto auto minmax(160px, 1fr) auto; }
+.imm-content .live-ladder { flex: 1; min-height: 0; grid-template-rows: auto auto minmax(120px, 1fr) auto; }
+.imm-content .live-ladder-panel, .imm-content .live-ladder-panel > div, .imm-content .panel-board:has(> div > .live-ladder-wrap), .imm-content .panel-board:has(> div > .live-ladder-wrap) > div:last-child { height: 100%; min-height: 0; }
+.imm-content .panel-board:has(> div > .live-ladder-wrap) { display: flex; flex-direction: column; }
+.imm-content .panel-board:has(> div > .live-ladder-wrap) > div:last-child { flex: 1; height: auto; }

@@ -105,6 +105,8 @@ export interface LiveLadderOptions {
   expanded?: Iterable<string>;
   /** 赛道横向排几列（按只数）；默认 ≤3 只 1 列、≤10 只 2 列、≤24 只 3 列、其余 4 列 */
   colsOf?: (count: number) => number;
+  /** 按赛道 key 指定列数（按容器宽度分配出来的，见 fitLiveLadder）；优先于 colsOf */
+  cols?: Record<string, number>;
 }
 
 export const LADDER_TOP = 10;
@@ -116,25 +118,31 @@ export const ladderY = (pct: number) => (LADDER_TOP - Math.max(LADDER_BOTTOM, Ma
 
 const defaultCols = (count: number) => (count <= 3 ? 1 : count <= 10 ? 2 : count <= 24 ? 3 : 4);
 
-export function liveLadderLayout(rows: LadderWatchRow[], options: LiveLadderOptions): LiveLadderLayout {
-  const { date, maxLanes = 6, gapPct = 1.3, greenFold = 6, colsOf = defaultCols } = options;
-  const expanded = new Set(options.expanded ?? []);
+export interface LadderGroup { key: string; boards: number; merged: boolean; rows: LadderWatchRow[] }
+/** 分赛道：按昨日板位从高到低；超过 maxLanes 条时最高几档并成一条 */
+export function ladderGroups(rows: LadderWatchRow[], maxLanes = 6): LadderGroup[] {
   const levels = [...new Set(rows.map(r => r.boards))].sort((a, b) => b - a);
   const lanesWanted = Math.max(1, maxLanes);
   // 最高的几档并成一条：并进去的最低板位 = 第 lanesWanted 高的那一档
   const mergeFrom = levels.length > lanesWanted ? levels[levels.length - lanesWanted]! : null;
-  const groups: { boards: number; merged: boolean; rows: LadderWatchRow[] }[] = [];
+  const groups: LadderGroup[] = [];
   for (const level of levels) {
     const inMerged = mergeFrom !== null && level >= mergeFrom;
-    const key = inMerged ? mergeFrom! : level;
-    let group = groups.find(x => x.boards === key);
-    if (!group) groups.push(group = { boards: key, merged: inMerged, rows: [] });
+    const boards = inMerged ? mergeFrom! : level;
+    let group = groups.find(x => x.boards === boards);
+    if (!group) groups.push(group = { key: inMerged ? `${boards}+` : String(boards), boards, merged: inMerged, rows: [] });
     group.rows.push(...rows.filter(r => r.boards === level));
   }
+  return groups;
+}
+
+export function liveLadderLayout(rows: LadderWatchRow[], options: LiveLadderOptions): LiveLadderLayout {
+  const { date, maxLanes = 6, gapPct = 1.3, greenFold = 6, colsOf = defaultCols } = options;
+  const expanded = new Set(options.expanded ?? []);
+  const groups = ladderGroups(rows, maxLanes);
 
   let fromField = 0, fromInfer = 0;
-  const lanes = groups.map(({ boards, merged, rows: list }): LadderLane => {
-    const key = merged ? `${boards}+` : String(boards);
+  const lanes = groups.map(({ key, boards, merged, rows: list }): LadderLane => {
     const sealed: LadderItem[] = [], down: LadderItem[] = [], floats: LadderItem[] = [];
     let missing = 0;
     for (const r of list) {
@@ -158,7 +166,7 @@ export function liveLadderLayout(rows: LadderWatchRow[], options: LiveLadderOpti
     const greens = fold ? allGreens.slice(0, allGreens.length - greenFold) : [];
     const drawn = fold ? [...reds, ...allGreens.slice(allGreens.length - greenFold)] : floats;
 
-    const cols = Math.max(1, colsOf(list.length));
+    const cols = Math.max(1, Math.floor(options.cols?.[key] ?? colsOf(list.length)));
     const lastAt: number[] = Array.from({ length: cols }, () => Infinity);
     const chips: LadderChip[] = [];
     const more: (LadderMore & { at: number })[] = [];
@@ -188,4 +196,73 @@ export function liveLadderLayout(rows: LadderWatchRow[], options: LiveLadderOpti
     sealed: sum(l => l.sealed.length), down: sum(l => l.down.length),
     sealedBy: fromField + fromInfer === 0 ? null : fromInfer === 0 ? "field" : fromField === 0 ? "inferred" : "mixed",
   };
+}
+
+/** 尺寸（px）：左侧刻度栏、一列标签（并成一条的赛道要多写板位）、「另有 N 只」的留白、一个标签占的高度（含间隙）、图上下的留白 */
+export const LADDER_AXIS_PX = 44;
+export const LADDER_GUTTER_PX = 44;
+export const LADDER_CHIP_PX = 20;
+export const LADDER_PLOT_PAD_PX = 14;
+/** 一列最宽分到多少（再宽就留白，不把标签拉得很长） */
+export const LADDER_COL_MAX_PX = 220;
+/** 一条赛道最窄压到多少 */
+export const LADDER_LANE_MIN_PX = 80;
+export const ladderColPx = (merged: boolean) => (merged ? 144 : 116);
+/** 按图的实际高度（去掉上下留白后的 px）算防重叠间隔：一个标签的高度折合几个百分点 */
+export const ladderGapPct = (plotPx: number) => LADDER_CHIP_PX / (Math.max(40, plotPx) / (LADDER_TOP - LADDER_BOTTOM));
+
+export interface LaneSize { cols: number; width: number; gutter: number }
+/**
+ * 按容器宽度给各赛道分列数和宽度：每条先给 1 列，再把余下的宽度一列一列加给「每列只数最多」的赛道（不超过它按只数想要的列数），
+ * 最后把零头按列数摊给各赛道（每列有上限）。总宽不超过容器；每条 1 列都放不下时按比例压窄，压到每条 LADDER_LANE_MIN_PX 为止（再窄才横向滚动）。
+ */
+export function ladderLaneSizes(lanes: { count: number; merged: boolean; gutter: boolean }[], width: number): LaneSize[] {
+  const sizes = lanes.map(l => ({ cols: 1, width: 0, gutter: l.gutter ? LADDER_GUTTER_PX : 0 }));
+  const colPx = lanes.map(l => ladderColPx(l.merged));
+  const need = () => sizes.reduce((n, s, i) => n + s.cols * colPx[i]! + s.gutter, 0);
+  const room = Math.max(0, Math.floor(width) - LADDER_AXIS_PX);
+  for (;;) {
+    let best = -1, load = 0;
+    lanes.forEach((l, i) => {
+      const s = sizes[i]!;
+      if (s.cols >= defaultCols(l.count) || need() + colPx[i]! > room) return;
+      if (l.count / s.cols > load) { load = l.count / s.cols; best = i; }
+    });
+    if (best < 0) break;
+    sizes[best]!.cols += 1;
+  }
+  // 每条 1 列也放不下（窄屏、每条都要留白）：按比例压窄，名称放不下的省略；压到 LADDER_LANE_MIN_PX 为止，再窄才横向滚动
+  if (need() > room) {
+    const ratio = room / need();
+    sizes.forEach((s, i) => { s.width = Math.max(LADDER_LANE_MIN_PX, Math.floor((s.cols * colPx[i]! + s.gutter) * ratio)); });
+    return sizes;
+  }
+  const totalCols = sizes.reduce((n, s) => n + s.cols, 0);
+  const spare = Math.max(0, room - need());
+  sizes.forEach((s, i) => {
+    const extra = Math.min(Math.floor(spare * s.cols / totalCols), s.cols * (LADDER_COL_MAX_PX - colPx[i]!));
+    s.width = s.cols * colPx[i]! + s.gutter + Math.max(0, extra);
+  });
+  return sizes;
+}
+
+export interface LiveLadderFit { layout: LiveLadderLayout; sizes: LaneSize[]; total: number; gapPct: number }
+/**
+ * 按容器的实际宽度和图的实际高度排版：先不留「另有 N 只」的留白排一遍，哪条赛道横向放不下就给它留白、重新分列，直到不再变化。
+ * width = 容器宽度（px），plotHeight = 图区高度（px，含上下留白）。
+ */
+export function fitLiveLadder(rows: LadderWatchRow[], options: Omit<LiveLadderOptions, "gapPct" | "cols" | "colsOf"> & { width: number; plotHeight: number }): LiveLadderFit {
+  const { width, plotHeight, ...rest } = options;
+  const gapPct = ladderGapPct(plotHeight - 2 * LADDER_PLOT_PAD_PX);
+  const groups = ladderGroups(rows, rest.maxLanes);
+  const gutter = groups.map(() => false);
+  for (let round = 0; ; round++) {
+    const sizes = ladderLaneSizes(groups.map((g, i) => ({ count: g.rows.length, merged: g.merged, gutter: gutter[i]! })), width);
+    const layout = liveLadderLayout(rows, { ...rest, gapPct, cols: Object.fromEntries(groups.map((g, i) => [g.key, sizes[i]!.cols])) });
+    const missing = layout.lanes.map((l, i) => l.more.length > 0 && !gutter[i]);
+    if (!missing.some(Boolean) || round >= groups.length + 1) {
+      return { layout, sizes, gapPct, total: LADDER_AXIS_PX + sizes.reduce((n, s) => n + s.width, 0) };
+    }
+    missing.forEach((m, i) => { if (m) gutter[i] = true; });
+  }
 }
