@@ -6,15 +6,23 @@
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px;
   min-height: 32px; font-size: var(--fs-caption);
 }
-.watch-status { position: relative; }
-.watch-status > summary {
+.today-data-btn {
   display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px;
-  border-radius: var(--radius-control); cursor: pointer; list-style: none; color: hsl(var(--text-2));
+  border-radius: var(--radius-control); color: hsl(var(--text-2));
 }
-.watch-status > summary::-webkit-details-marker { display: none; }
-.watch-status > summary:hover { background: hsl(var(--bg-2)); color: hsl(var(--text-1)); }
-.watch-status-card { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; width: min(420px, 90vw); padding: 12px; }
-.watch-status:not([open]) > .watch-status-card { display: none; }
+.today-data-btn:hover { background: hsl(var(--bg-2)); color: hsl(var(--text-1)); }
+
+/* 「数据与口径」抽屉：右侧 36rem，180ms 滑入；浮层才有阴影 */
+.today-drawer-scrim { position: fixed; inset: 0; z-index: 60; background: rgb(0 0 0 / .4); }
+.today-drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 61; width: min(36rem, 100vw); display: flex; flex-direction: column; background: hsl(var(--bg-1)); border-left: 1px solid hsl(var(--line-strong)); box-shadow: var(--shadow-float); animation: today-drawer-in 180ms cubic-bezier(.2,0,0,1); }
+.today-drawer[hidden], .today-drawer-scrim[hidden] { display: none; }
+.today-drawer-head { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 16px; border-bottom: 1px solid hsl(var(--line)); }
+.today-drawer-head h2 { font-size: var(--fs-title); font-weight: 600; }
+.today-drawer-body { flex: 1; overflow: auto; padding: 16px; display: grid; gap: 20px; align-content: start; }
+.today-drawer-block + .today-drawer-block { padding-top: 16px; border-top: 1px solid hsl(var(--line)); }
+.today-drawer-body .glass, .today-drawer-body .market-panel { background: transparent; padding: 0; }
+@keyframes today-drawer-in { from { transform: translateX(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .today-drawer { animation: none; } }
 
 /* 指标带：7 格一行，窄屏两列 */
 .today-band { grid-template-columns: repeat(7, minmax(0, 1fr)); }
@@ -23,9 +31,9 @@
 /* 三栏：行情池 | 情绪路径与盘中读数 | 异动流 */
 .today-grid { display: grid; gap: 8px; align-items: start; min-width: 0; }
 .today-grid-3 { grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr) minmax(260px, 300px); }
-.today-grid-2 { grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); }
-.today-grid-selected { grid-template-columns: minmax(0, 1fr) minmax(420px, 1.1fr); }
-.today-grid-selected > .today-middle, .today-grid-selected > .watch-events { grid-column: 1 / -1; }
+.today-grid-2 { grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr); }
+.today-grid-2:not(:has(.today-middle)) { grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); }
+.today-grid-1 { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 1280px) {
   .today-grid-3 { grid-template-columns: minmax(0, 1.2fr) minmax(280px, 1fr); }
   .today-grid-3 > .watch-events { grid-column: 1 / -1; }
@@ -52,7 +60,7 @@
 
 /* 手机：单栏；行情表改为列表行（名称在左，右侧价格和涨跌） */
 @media (max-width: 900px) {
-  .today-grid-3, .today-grid-2, .today-grid-selected { grid-template-columns: minmax(0, 1fr); }
+  .today-grid-3, .today-grid-2, .today-grid-2:not(:has(.today-middle)) { grid-template-columns: minmax(0, 1fr); }
   .today-grid .watch-list, .watch-feed-list { max-height: none; }
 }
 @media (max-width: 640px) {
