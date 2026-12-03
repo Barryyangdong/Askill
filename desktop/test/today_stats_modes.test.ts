@@ -1,0 +1,144 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createElement, type ReactNode } from "react";
+import { withRenderer, textOf } from "./helpers/render.ts";
+import { STATS_CHAPTERS, STATS_PANELS, STATS_SCENES, statsBoardIssues } from "../src/verticals/finance/shortline/statsBoard.ts";
+import { statsConclusion, statsCore, statsReadouts } from "../src/verticals/finance/shortline/statsReadings.ts";
+import { TODAY_CHAPTERS, TODAY_FEED, TODAY_PANELS, TODAY_SCENES, TODAY_STAGES, todayBoardIssues } from "../src/verticals/finance/shortline/todayBoard.ts";
+import { stageOf, todayChapterReadout, todayConclusion, todayCore } from "../src/verticals/finance/shortline/todayReadings.ts";
+
+const views = JSON.parse(readFileSync(new URL("./fixtures/shortline-views-2026-10-09.json", import.meta.url), "utf8"));
+const statsData = { weekly: views.weekly, history: views.history, samples: views.samples, structure: views.structure };
+const EMPTY_STATS = { weekly: null, history: null, samples: null, structure: null };
+
+// 盘中的一份行情池与时点快照（持仓里放一只名字独特、浮盈很大的票，用来确认它不会出现在任何读数里）
+const cohort = (median: number, up_rate: number) => ({ expected: 60, sample: 58, coverage_rate: 0.97, avg: median, median, up_count: 30, down_count: 28, up_rate, deep_loss_5: 2 });
+const snap = (slot: string, median: number, live: Record<string, number> | null) => ({
+  schema: 1, date: "2026-12-03", slot, captured_at: "", clock: slot, drift_minutes: 0, basis: "latest", prev_date: "2026-12-02",
+  cohort: cohort(median, 0.59), live, gaps: [],
+});
+const ladderRow = (code: string, pct: number | null, at_limit: boolean | null) => ({ code, name: `昨板${code}`, boards: 1, sector: "", pct, today: pct != null, at_limit });
+const WATCH = {
+  date: "2026-12-03", clock: "10:55:07", phase: "morning", phase_label: "上午连续竞价", trading_day: true, detecting: false, poll_ms: 3000, quote_day: "2026-12-03",
+  holdings: [{ code: "600999", name: "私密持仓股", price: 10, pct: 9.9, pnl_pct: 88.8 }],
+  watchlist: [],
+  ladder: { sample_date: "2026-12-02", quote_date: "2026-12-03", highest: 6, rows: [ladderRow("000001", 3.2, true), ladderRow("000002", -1.1, false), ladderRow("000003", 0.5, false), ladderRow("000004", null, null)] },
+  turnover: null, bigcap: null,
+  alerts: [{ id: "a1" }, { id: "a2" }],
+  notes: [], rules: { surge_pct: 1.5, window_min: 5, cooldown_min: 10 }, source: "",
+} as any;
+const INTRADAY = {
+  date: "2026-12-03", today: true, trading_day: true,
+  slots: [
+    { slot: "09:35", window_end: "", state: "saved", reason: null, snapshot: snap("09:35", 1.2, { limit_up: 30, broken: 6, limit_down: 2, highest_board: 6, broken_rate: 0.17 }) },
+    { slot: "10:00", window_end: "", state: "saved", reason: null, snapshot: snap("10:00", 2.1, { limit_up: 48, broken: 11, limit_down: 1, highest_board: 6, broken_rate: 0.19 }) },
+    { slot: "11:30", window_end: "", state: "upcoming", reason: null, snapshot: null },
+  ],
+  auction: snap("09:25", 0.2, null), auction_reason: null,
+  checks: { set_date: "2026-12-02", items: [] }, warnings: [], gaps: [], basis_labels: { open: "开盘价", latest: "最新价" }, source: "", generated_at: "",
+} as any;
+
+test("历史与统计、今日的面板注册表自检为空；每章都有面板、每个面板都有场景", () => {
+  assert.deepEqual(statsBoardIssues(), []);
+  assert.deepEqual(todayBoardIssues(), []);
+  assert.deepEqual(STATS_SCENES.map(s => s.title), ["总览", "近 5 天", "情绪历史", "涨停样本", "结构变化"]);
+  for (const c of STATS_CHAPTERS) assert.ok(STATS_PANELS.some(p => p.chapter === c.id), c.id);
+  // 今日每个阶段的信息流章节都在章节表里，每个面板至少在一个阶段排进信息流（行情池里的异动除外：和行情池同画）
+  for (const st of TODAY_STAGES) for (const id of TODAY_FEED[st]) assert.ok(TODAY_CHAPTERS.some(c => c.id === id), `${st}:${id}`);
+  for (const p of TODAY_PANELS) assert.ok(p.scene >= 1 && p.scene < TODAY_SCENES.length, p.id);
+});
+
+test("两张看板的场景 = 注册表：1 号以后的场景把全部面板放下，一个不落", async () => {
+  await withRenderer(async r => {
+    const { STATS_SCENE_DEFS } = await r.load("/src/verticals/finance/immersive/StatsImmersive.tsx");
+    const { TODAY_SCENE_DEFS } = await r.load("/src/verticals/finance/immersive/TodayImmersive.tsx");
+    const keysOf = (defs: { id: number; tiles: { key: string }[] }[]) => defs.filter(s => s.id > 0).flatMap(s => s.tiles.map(t => t.key)).sort();
+    assert.deepEqual(keysOf(STATS_SCENE_DEFS), STATS_PANELS.map(p => p.id).sort());
+    assert.deepEqual(keysOf(TODAY_SCENE_DEFS), TODAY_PANELS.map(p => p.id).sort());
+  });
+});
+
+test("历史与统计读数：四章一句话和结论按数据拼，缺章不写、不写成 0", () => {
+  const ro = statsReadouts(statsData);
+  assert.equal(ro.weekly.sentence, "近 5 个交易日涨停 33→69 家；最高 9 板（新华传媒）；龙头谱系 1 只，1 只在收盘价区间高点。");
+  assert.match(ro.history.sentence, /最高连板偏热/);
+  assert.match(ro.samples.sentence, /全体涨停次日均 \+1\.45%、收红 54%/);
+  assert.equal(ro.structure.short, "不可比");
+  const c = statsConclusion(statsData);
+  assert.deepEqual(c.parts, ["近 5 天涨停 33→69", "1 项偏热", "全体涨停次日均 +1.45%", "结构暂不可比"]);
+  assert.equal(c.mood, "hot");
+  assert.deepEqual(statsCore(statsData).map(x => `${x.label} ${x.text}`), ["涨停 69", "最高 9 板", "两头 1 项", "基准次日 +1.45%"]);
+  assert.deepEqual(statsConclusion(EMPTY_STATS), { parts: [], line: "", mood: null });
+  assert.ok(statsCore(EMPTY_STATS).every(x => x.text === "—"), "没取到写 —，不写 0");
+});
+
+test("今日读数：阶段、此刻结论、各章读数都取全市场和昨日涨停股，不碰持仓", () => {
+  assert.equal(stageOf("pre_open", true), "pre");
+  assert.equal(stageOf("auction", true), "auction");
+  assert.equal(stageOf("closed", true), "closed");
+  assert.equal(stageOf("morning" as any, false), "closed", "休市日按收盘后看");
+  const c = todayConclusion("live", WATCH, INTRADAY);
+  assert.deepEqual(c.parts, ["盘中 10:55", "涨停 48、炸板 11、跌停 1，最高 6 板", "昨涨停中位 +2.10%，红盘 59%"]);
+  assert.equal(c.mood, "hot");
+  assert.deepEqual(todayCore(WATCH, INTRADAY).map(x => `${x.label} ${x.text}`), ["涨停 48", "跌停 1", "昨涨停中位 +2.10%", "昨涨停红/绿 2/1"]);
+  assert.equal(todayChapterReadout("market", WATCH, INTRADAY).sentence, "昨日涨停股取到今天行情 3/4 只：上涨 2、下跌 1、封住 1；今天记下异动 2 条。");
+  assert.equal(todayChapterReadout("path", WATCH, INTRADAY).sentence, "已存 2 个时点快照，最新 10:00；昨晚没写验证条件。");
+  // 盘前没有快照：写前一个交易日和验证条件数
+  assert.deepEqual(todayConclusion("pre", WATCH, INTRADAY).parts, ["盘前 10:55", "前一个交易日 2026-12-02", "昨晚没写验证条件"]);
+  // 都没取到：不写成 0
+  assert.ok(todayCore(null, null).every(x => x.text === "—"));
+  const all = JSON.stringify([c, todayCore(WATCH, INTRADAY), ...TODAY_CHAPTERS.map(ch => todayChapterReadout(ch.id, WATCH, INTRADAY))]);
+  assert.doesNotMatch(all, /私密持仓股|600999|88\.8/);
+});
+
+test("看板总览和信息流章节画出来的是读数本身；持仓不出现在今日看板总览里", async () => {
+  await withRenderer(async r => {
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
+    const { TODAY_SCENE_DEFS } = await r.load("/src/verticals/finance/immersive/TodayImmersive.tsx");
+    const { STATS_SCENE_DEFS } = await r.load("/src/verticals/finance/immersive/StatsImmersive.tsx");
+    const { FlowChapter } = await r.load("/src/verticals/finance/review/feed/Flow.tsx");
+    const wrap = (node: ReactNode) => textOf(r.html(() => createElement(MemoryRouter, {}, createElement(AiPageProvider, {}, node)), {}));
+
+    const poll = { data: WATCH, live: true, error: null, refresh() {} };
+    const tctx = { poll, r: INTRADAY, intradayError: null, intradayLoading: false, replay: null, stage: "live" };
+    const ov = TODAY_SCENE_DEFS[0].tiles as { key: string; render: (c: unknown) => ReactNode }[];
+    const hero = wrap(ov.find(t => t.key === "ov-hero")!.render(tctx));
+    assert.match(hero, /盘中 10:55/);
+    assert.match(hero, /涨停 48、炸板 11、跌停 1，最高 6 板/);
+    const band = wrap(ov.find(t => t.key === "ov-band")!.render(tctx));
+    assert.match(band, /涨停 48/);
+    assert.match(band, /异动 2 条/);
+    assert.doesNotMatch(hero + band, /私密持仓股|88\.8/);
+    // 回看历史日：实时面板明说只在看今天时刷新，不拿今天的行情冒充
+    const tiles = TODAY_SCENE_DEFS.flatMap((s: { tiles: { key: string; render: (c: unknown) => ReactNode }[] }) => s.tiles);
+    const replay = wrap(tiles.find((t: { key: string }) => t.key === "alerts")!.render({ ...tctx, replay: "2026-11-28" }));
+    assert.match(replay, /回看 2026-11-28：异动流只在看今天时实时刷新/);
+
+    const done = (data: unknown) => ({ state: "done", data });
+    const desk = { day: "2026-10-09", weekly: done(views.weekly), history: done(views.history), samples: done(views.samples), structure: done(views.structure),
+      reloadStructure() {}, historyDays: 30, setHistoryDays() {}, sampleDays: 30, setSampleDays() {}, data: statsData };
+    const sctx = { desk, readouts: statsReadouts(statsData), conclusion: statsConclusion(statsData) };
+    const sov = STATS_SCENE_DEFS[0].tiles as { key: string; render: (c: unknown) => ReactNode }[];
+    assert.match(wrap(sov.find(t => t.key === "ov-hero")!.render(sctx)), /近 5 天涨停 33→69 · 1 项偏热/);
+    const heat = wrap((STATS_SCENE_DEFS[1].tiles as { key: string; render: (c: unknown) => ReactNode }[]).find(t => t.key === "heat")!.render(sctx));
+    assert.match(heat, /2026-10-09/);
+
+    const chapter = wrap(createElement(FlowChapter, { id: "samples", index: 3, title: "涨停样本", readout: sctx.readouts.samples, rule: "规则", pending: false }, "正文"));
+    assert.match(chapter, /涨停样本/);
+    assert.match(chapter, /全体涨停次日均 \+1\.45%/);
+    assert.match(chapter, /基准次日均 \+1\.45%/);
+  });
+});
+
+test("退出历史与统计看板：停在哪章回哪章，总览回进来时那章", async () => {
+  await withRenderer(async r => {
+    const { statsExitPage } = await r.load("/src/verticals/finance/immersive/StatsImmersive.tsx");
+    assert.equal(statsExitPage(1, null), "/shortline/weekly");
+    assert.equal(statsExitPage(3, "/shortline/weekly"), "/shortline/samples");
+    assert.equal(statsExitPage(0, "/shortline/structure?date=2026-10-09"), "/shortline/structure");
+    assert.equal(statsExitPage(0, "/shortline/review"), "/shortline/weekly", "报告页不是统计章节，回默认章");
+    assert.equal(statsExitPage(0, null), "/shortline/weekly");
+  });
+});

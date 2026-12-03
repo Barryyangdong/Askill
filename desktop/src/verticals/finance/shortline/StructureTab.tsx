@@ -25,7 +25,7 @@ const shiftVal = (m: MetricShift, v: number) => (m.kind === "share" ? rate(v) : 
 const shiftDelta = (m: MetricShift) => (m.kind === "share" ? `${m.delta > 0 ? "+" : m.delta < 0 ? "-" : ""}${Math.round(Math.abs(m.delta) * 100)} 个百分点` : m.rel_change != null ? `${m.rel_change > 0 ? "+" : ""}${Math.round(m.rel_change * 100)}%` : "");
 const win = (w: WindowInfo, name: string) => `${name} ${w.days} 个交易日(取到 ${w.used} 天${w.from ? `,${w.from} ~ ${w.to}` : ""})`;
 
-function ShiftView({ r }: { r: StructureResult }) {
+export function ShiftView({ r }: { r: StructureResult }) {
   const st = r.structure;
   const th = r.thresholds;
   return (
@@ -63,7 +63,7 @@ function ShiftView({ r }: { r: StructureResult }) {
   );
 }
 
-function DriftView({ r }: { r: StructureResult }) {
+export function DriftView({ r }: { r: StructureResult }) {
   const pools = safeArray<PoolDrift>(r.field_drift);
   return (
     <Section icon={Database} title="数据源字段有没有变"
@@ -96,7 +96,7 @@ function DriftView({ r }: { r: StructureResult }) {
   );
 }
 
-function RegimeView({ r, onChanged }: { r: StructureResult; onChanged: () => void }) {
+export function RegimeView({ r, onChanged }: { r: StructureResult; onChanged: () => void }) {
   const events = safeArray<RegimeEvent>(r.regime_events);
   const [date, setDate] = useState("");
   const [title, setTitle] = useState("");
@@ -181,14 +181,21 @@ export function structureSummary(r: StructureResult): string {
   return out.join("\n");
 }
 
+/** 结构结论条：后端的一句总结和「移位不等于制度变化」的提醒 */
+export function StructureVerdict({ r }: { r: StructureResult }) {
+  return (
+    <div className={cn("text-caption leading-relaxed",
+      safeArray(r.structure.shifted).length || safeArray(r.field_changed).length ? "alert-warn text-2" : "panel px-4 py-3 text-2")}>
+      <p><b className="text-body font-semibold text-1">{plain(r.summary)}</b></p>
+      <p className="mt-0.5">{plain(r.note)}</p>
+    </div>
+  );
+}
+
 export function StructureView({ r, onChanged }: { r: StructureResult; onChanged: () => void }) {
   return (
     <div className="space-y-4">
-      <div className={cn("text-caption leading-relaxed",
-        safeArray(r.structure.shifted).length || safeArray(r.field_changed).length ? "alert-warn text-2" : "panel px-4 py-3 text-2")}>
-        <p><b className="text-body font-semibold text-1">{plain(r.summary)}</b></p>
-        <p className="mt-0.5">{plain(r.note)}</p>
-      </div>
+      <StructureVerdict r={r} />
       <div className="grid gap-4 xl:grid-cols-2">
         <ShiftView r={r} />
         <DriftView r={r} />

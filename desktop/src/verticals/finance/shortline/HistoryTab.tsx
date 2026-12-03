@@ -30,7 +30,7 @@ export function deltaText(delta: number, kind: ReadingKind, unit: string): strin
 const hot = (hotter: boolean) => (hotter ? "text-up" : "text-down");
 const hotBadge = (hotter: boolean) => (hotter ? "bg-up/15 text-up" : "bg-down/15 text-down");
 
-function StatsView({ c }: { c: HistoryContext }) {
+export function StatsView({ c }: { c: HistoryContext }) {
   const items = c.available ? safeArray<ContextItem>(c.items).filter((it) => finite(it.value) != null) : [];
   const ranked = items.filter(it => it.percentile != null).length;
   return (
@@ -83,7 +83,7 @@ function comparisonSummary(d: Extract<HistoryDiff, {available: true}>) {
   return [d.unchanged_count ? `${d.unchanged_count} 项变化在阈值内` : "", d.missing_count ? `${d.missing_count} 项缺少可比较读数` : ""].filter(Boolean).join("，");
 }
 
-function DiffView({ d }: { d: HistoryDiff }) {
+export function DiffView({ d }: { d: HistoryDiff }) {
   const changes = d.available ? safeArray<DiffChange>(d.changes) : [];
   return (
     <Section
@@ -128,7 +128,7 @@ export function seriesLines(series: DayRow[]): SeriesLine[] {
   return out;
 }
 
-function SeriesTable({ r }: { r: HistoryResult }) {
+export function SeriesTable({ r }: { r: HistoryResult }) {
   const readings = safeArray<Reading>(r.readings);
   const lines = seriesLines(safeArray<DayRow>(r.series));
   return (

@@ -33,7 +33,7 @@ function RegimeRow({ name, s }: { name: string; s: Stats }) {
   );
 }
 
-function SealCurve({ curve }: { curve: SealBucket[] }) {
+export function SealCurve({ curve }: { curve: SealBucket[] }) {
   const rows = curve.filter((b) => b.sample > 0);
   return (
     <Section icon={Clock3} title="首板 · 最后封板时间曲线"
@@ -123,41 +123,77 @@ function StrategyCard({ s, base }: { s: StrategyResult; base: number | null }) {
   );
 }
 
-export function SamplesView({ r }: { r: SamplesResult }) {
-  const strategies = safeArray<StrategyResult>(r.strategies);
-  const base = finite(strategies.find((s) => s.name === BASELINE)?.overall?.avg);
-  const missing = safeArray<string>(r.missing_days);
-  const unsettled = safeArray<string>(r.unsettled_days);
+/** 样本口径警示：样本是「事后知道封住了」的名单。这段不能删也不能弱化 */
+export const DEFAULT_CAVEAT = "样本是收盘仍在涨停池里的事后名单,包含一字板等未必能成交的股票,未排除排队买不到的情况。冲板失败且未回封的股票不在样本内。没有成交模拟,不能推导真实交易收益或打法期望。";
+export function SampleCaveat({ text }: { text?: string | null }) {
+  return (
+    <div className="text-caption leading-relaxed text-2 alert-warn">
+      <span>{text || DEFAULT_CAVEAT}</span>
+    </div>
+  );
+}
+
+/** 窗口与情绪环境的划分口径 */
+export function SamplesWindow({ r }: { r: SamplesResult }) {
   const cuts = r.regime_cuts;
   return (
-    <div className="space-y-4">
-      {!r.available ? (
-        <div className="panel p-4 text-body text-2">这个窗口统计不了:{r.reason || "原因不明"}</div>
-      ) : (
-        <>
-          <div className="flex flex-wrap items-start gap-x-6 gap-y-1 text-caption text-3">
-            <span className="num"><span className="font-mono">{r.date_from} ~ {r.date_to}</span> · 请求 {r.days} 个交易日,实际可用 <b className="font-medium text-1">{r.days_used}</b> 天</span>
-            {cuts.low != null && cuts.high != null && (
-              <span>情绪环境 = 入场那天的情绪分(涨停家数 ×(1 + 最高连板)×(1 − 炸板率))在这个窗口里三等分:≤{cuts.low} 算弱,≥{cuts.high} 算强</span>
-            )}
-          </div>
-          <SealCurve curve={safeArray<SealBucket>(r.seal_curve)} />
-          <div className="flex items-center gap-1.5 pt-1">
-            <ListChecks className="h-3.5 w-3.5 text-3" strokeWidth={1.75} />
-            <h3 className="text-body font-semibold text-1">按打法分开看</h3>
-            <span className="text-micro text-3">样本少于 {SMALL_SAMPLE} 只次的标「样本偏小」,读数波动大</span>
-          </div>
-          <div className="grid gap-2 md:grid-cols-2">
-            {strategies.map((s) => <StrategyCard key={s.name} s={s} base={base} />)}
-          </div>
-        </>
+    <div className="flex flex-wrap items-start gap-x-6 gap-y-1 text-caption text-3">
+      <span className="num"><span className="font-mono">{r.date_from} ~ {r.date_to}</span> · 请求 {r.days} 个交易日,实际可用 <b className="font-medium text-1">{r.days_used}</b> 天</span>
+      {cuts.low != null && cuts.high != null && (
+        <span>情绪环境 = 入场那天的情绪分(涨停家数 ×(1 + 最高连板)×(1 − 炸板率))在这个窗口里三等分:≤{cuts.low} 算弱,≥{cuts.high} 算强</span>
       )}
+    </div>
+  );
+}
+
+/** 按打法分开看：每种打法一张卡，对照「全体涨停」基准 */
+export function StrategyGrid({ r, heading = true }: { r: SamplesResult; heading?: boolean }) {
+  const strategies = safeArray<StrategyResult>(r.strategies);
+  const base = finite(strategies.find((s) => s.name === BASELINE)?.overall?.avg);
+  return (
+    <div className="space-y-2">
+      {heading && <div className="flex items-center gap-1.5 pt-1">
+        <ListChecks className="h-3.5 w-3.5 text-3" strokeWidth={1.75} />
+        <h3 className="text-body font-semibold text-1">按打法分开看</h3>
+        <span className="text-micro text-3">样本少于 {SMALL_SAMPLE} 只次的标「样本偏小」,读数波动大</span>
+      </div>}
+      <div className="grid gap-2 md:grid-cols-2">
+        {strategies.map((s) => <StrategyCard key={s.name} s={s} base={base} />)}
+      </div>
+    </div>
+  );
+}
+
+/** 剔除的日子、还没收盘的日子 */
+export function SamplesExcluded({ r }: { r: SamplesResult }) {
+  const missing = safeArray<string>(r.missing_days);
+  const unsettled = safeArray<string>(r.unsettled_days);
+  if (!missing.length && !unsettled.length) return null;
+  return (
+    <div className="space-y-1">
       {missing.length > 0 && (
         <p className="text-micro text-3">
           没取到、已剔除的 {missing.length} 个交易日:{missing.slice(0, 6).join("、")}{missing.length > 6 ? " …" : ""}
         </p>
       )}
       {unsettled.length > 0 && <p role="status" className="text-micro text-warn">还没收盘、没算进去的:{unsettled.join("、")}</p>}
+    </div>
+  );
+}
+
+export function SamplesView({ r }: { r: SamplesResult }) {
+  return (
+    <div className="space-y-4">
+      {!r.available ? (
+        <div className="panel p-4 text-body text-2">这个窗口统计不了:{r.reason || "原因不明"}</div>
+      ) : (
+        <>
+          <SamplesWindow r={r} />
+          <SealCurve curve={safeArray<SealBucket>(r.seal_curve)} />
+          <StrategyGrid r={r} />
+        </>
+      )}
+      <SamplesExcluded r={r} />
       <GapsAndSource gaps={safeArray<string>(r.gaps)} source={r.source} />
     </div>
   );
@@ -195,9 +231,7 @@ export function SamplesTab({ day, refreshNonce, onBusy }: ViewTabProps) {
         <WindowPicker value={days} options={SAMPLE_WINDOWS} onChange={setDays} label="涨停样本看多少个交易日" />
       </div>
       {/* 这段警告不能删也不能弱化:样本是「事后知道封住了」的名单,冲板失败的票完全不在统计里 */}
-      <div className="text-caption leading-relaxed text-2 alert-warn">
-        <span>{r?.sample_caveat || "样本是收盘仍在涨停池里的事后名单,包含一字板等未必能成交的股票,未排除排队买不到的情况。冲板失败且未回封的股票不在样本内。没有成交模拟,不能推导真实交易收益或打法期望。"}</span>
-      </div>
+      <SampleCaveat text={r?.sample_caveat} />
       <ViewSlot st={st} label="涨停样本" slow="第一次取要逐日拉东财数据,可能要几十秒">{(d) => <SamplesView r={d} />}</ViewSlot>
     </div>
   );

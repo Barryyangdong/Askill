@@ -12,19 +12,18 @@ import { MarketInterpretation } from "./DailyReview";
 import { ThemeWorkspace } from "@/shortline/ThemeWorkspace";
 import { ReviewBoard } from "@/shortline/ReviewBoard";
 import type { TodayPanels } from "@/shortline/TodayTab";
-import { WeeklyTab } from "@/shortline/WeeklyTab";
-import { HistoryTab } from "@/shortline/HistoryTab";
 import { ReviewTab } from "@/shortline/ReviewTab";
 import { WeeklyReviewTab } from "@/shortline/WeeklyReviewTab";
 import { VerifyTab } from "@/shortline/VerifyTab";
-import { SamplesTab } from "@/shortline/SamplesTab";
-import { StructureTab } from "@/shortline/StructureTab";
+import { StatsFeed } from "@/shortline/StatsFeed";
+import type { StatsChapterId } from "@/shortline/statsBoard";
 import type { EmotionResult } from "@/shortline/types";
 import { navTitle } from "@/lib/nav";
 import { reviewNavigation } from "@/lib/reviewNavigation";
 import { usePageTradingDay } from "@/lib/tradingDay";
 import { ImmersiveEntry } from "@/immersive/entry";
 import { THEME_ROUTE } from "@/immersive/themeRoute";
+import { STATS_ROUTE } from "@/immersive/statsRoute";
 
 type Section = "today" | "themes" | "review" | "weekly" | "verify";
 type Tab = Section | "weekreview" | "market-report" | "history" | "samples" | "structure";
@@ -163,6 +162,12 @@ function ReviewWorkspace() {
       { theme, focusVerifyPlan, day });
     navigate(to, { replace, state });
   };
+  // 历史与统计是一条信息流：点目录换章只改地址里的章节（替换当前记录，后退不在章节之间来回跳）
+  const pickChapter = (t: StatsChapterId) => {
+    if (t === tab) return;
+    const { to, state } = reviewNavigation(`/shortline/${t}`, params.toString(), location.state, { day });
+    navigate(to, { replace: true, state });
+  };
 
   const ctx = head?.context;
   const viewProps = day && !headBusy ? { day, refreshNonce, onBusy: setTabBusy } : null;
@@ -196,10 +201,9 @@ function ReviewWorkspace() {
           没拿到交易日历:{head.contextError}。{date ? "按你选的日期去取。" : "在顶栏交易日条上选一个日期再看。"}
         </p>
       )}
-      {(reports || statistics) && (
+      {reports && (
         <div className="mb-4">
-          <SegmentedToggle label={reports ? "报告类型" : "统计视图"} value={tab}
-            options={reports ? REPORTS : STATISTICS} onChange={pickTab} />
+          <SegmentedToggle label="报告类型" value={tab} options={REPORTS} onChange={pickTab} />
         </div>
       )}
 
@@ -213,11 +217,11 @@ function ReviewWorkspace() {
         : tab === "themes" ? <ThemeWorkspace key={day} {...viewProps} />
         : tab === "review" ? <ReviewTab key={day} {...viewProps} />
         : tab === "weekreview" ? <WeeklyReviewTab key={day} {...viewProps} />
-        : tab === "weekly" ? <WeeklyTab key={day} {...viewProps} />
-        : tab === "history" ? <HistoryTab key={day} {...viewProps} />
+        : statistics ? <StatsFeed key={day} {...viewProps} chapter={tab as StatsChapterId} onChapter={pickChapter}
+            actions={<ImmersiveEntry route={STATS_ROUTE} group="历史与统计" description="历史与统计看板（全屏）"
+              title="全屏看板：总览 / 近 5 天 / 情绪历史 / 涨停样本 / 结构变化 5 个场景，←/→ 切换，空格自动巡航" />} />
         : tab === "verify" ? <VerifyTab key={day} {...viewProps} focusPlan={Boolean(location.state?.focusVerifyPlan)} />
-        : tab === "samples" ? <SamplesTab key={day} {...viewProps} />
-        : <StructureTab key={day} {...viewProps} />}
+        : null}
 
       <Disclaimer />
     </div>

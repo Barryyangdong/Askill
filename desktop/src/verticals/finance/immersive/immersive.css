@@ -248,3 +248,7 @@ html[data-immersive] .stock-drawer { top: 60px; }
   .imm-scene, .imm-track > span, .imm-metric-bar > span, .imm-slot-bar { transition: none; }
   .imm-cruise { animation: none; opacity: .45; }
 }
+
+/* 今日、历史与统计看板：格子里的一句说明（回看历史日时实时数据的去向等） */
+.board-note { padding: 10px 12px; font-size: var(--fs-body); color: hsl(var(--text-3)); }
+.today-band-board { height: 100%; }

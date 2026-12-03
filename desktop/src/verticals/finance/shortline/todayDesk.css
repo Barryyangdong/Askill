@@ -24,8 +24,14 @@
 .today-grid { display: grid; gap: 8px; align-items: start; min-width: 0; }
 .today-grid-3 { grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr) minmax(260px, 300px); }
 .today-grid-2 { grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); }
+.today-grid-1 { grid-template-columns: minmax(0, 1fr); }
 .today-grid-selected { grid-template-columns: minmax(0, 1fr) minmax(420px, 1.1fr); }
 .today-grid-selected > .today-middle, .today-grid-selected > .watch-events { grid-column: 1 / -1; }
+.today-grid-1.today-grid-selected { grid-template-columns: minmax(0, 1fr); }
+/* 看板格里：行情池、异动流跟着格子高度走，格子自己滚 */
+.imm-content .today-grid .watch-list, .imm-content .watch-feed-list { max-height: none; }
+.imm-content .today-desk, .imm-content .today-grid { gap: 0; }
+.imm-content .watch-list.panel, .imm-content .watch-feed { background: transparent; }
 @media (max-width: 1280px) {
   .today-grid-3 { grid-template-columns: minmax(0, 1.2fr) minmax(280px, 1fr); }
   .today-grid-3 > .watch-events { grid-column: 1 / -1; }
