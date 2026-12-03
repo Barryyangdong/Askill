@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 // Ownership must never depend on GC reachability of a caller's handle.
@@ -24,4 +26,24 @@ export function tryAcquireOwnership(file: string): (() => void) | null {
     owners.delete(db);
     closed = true;
   };
+}
+
+/** 同上,但先建好所在目录 */
+export function tryAcquireOwnershipIn(file: string): (() => void) | null {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  return tryAcquireOwnership(file);
+}
+
+/**
+ * 有没有某个活着的进程(包括本进程)正持有这个所有权文件。
+ * 只探测、不创建:文件不存在 = 从来没人拿过。持有者进程一退出(含被强杀)内核就释放,不会误报。
+ */
+export function ownershipHeld(file: string): boolean {
+  if (!fs.existsSync(file)) return false;
+  let release: (() => void) | null;
+  try { release = tryAcquireOwnership(file); }
+  catch { return false; }
+  if (!release) return true;
+  release();
+  return false;
 }
