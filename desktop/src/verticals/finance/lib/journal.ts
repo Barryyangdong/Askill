@@ -24,6 +24,8 @@ export interface Episode {
   open_shares: number; avg_cost: number; amount: number;
   gross_pnl: number | null; fees: number | null; fees_are_estimated: boolean | null;
   realized_pnl: number | null; realized_pct: number | null; hold_days: number | null;
+  /** 按卖出那天记的净盈亏(分两天减仓时分开);老后端没有这个字段 */
+  realized_by_date?: Record<string, number> | null;
   settlement_warning: string | null;
 }
 export interface JournalRow {
@@ -272,4 +274,112 @@ export function equityChart(points: readonly { date: string; cum_pnl: number; dr
       { name: "距高点回撤", type: "line", showSymbol: false, lineStyle: { width: 1, color: p.fall }, itemStyle: { color: p.fall }, areaStyle: { color: p.fall, opacity: 0.12 }, data: points.map((x) => -x.drawdown) },
     ],
   };
+}
+
+/* ---------------- 某一天做了什么(进门的「最近做了什么」) ---------------- */
+
+/** 有成交(买、卖;期初持仓不算)或补记的日子,新的在前 */
+export function journalDays(rows: readonly JournalRow[]): string[] {
+  const days = new Set<string>();
+  for (const r of rows) {
+    if (!r.episode) { days.add(r.date); continue; }
+    for (const f of r.episode.fills) if (f.type !== "opening") days.add(f.date);
+  }
+  return [...days].sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+}
+
+/** 看哪一天:有 want 就取不晚于它的最近一个有交易的日子;都晚于它就取最早那天;没给 want 取最近一天 */
+export function pickJournalDay(days: readonly string[], want: string | null | undefined): string | null {
+  if (!days.length) return null;
+  if (!want) return days[0]!;
+  return days.find((d) => d <= want) ?? days[days.length - 1]!;
+}
+
+export interface DayLine {
+  row: JournalRow;
+  bought: number; sold: number; buys: number; sells: number;
+  /** 这一天卖出落袋的净额(扣费);这一天没卖或老后端没给 = null */
+  realized: number | null;
+  /** 这一天是不是这一笔的入场日 */
+  entry: boolean;
+}
+export interface DayRecap {
+  day: string; lines: DayLine[]; buys: number; sells: number;
+  /** 这一天卖出落袋合计;一笔都没卖 = null */
+  realized: number | null;
+  /** 这一天卖光、结束的笔数里赚 / 亏的 */
+  closedWin: number; closedLoss: number;
+  violations: Violation[]; flags: InboxItem[];
+}
+
+/**
+ * 某一天的交易:当天有买卖的每一笔各一行(补记按记的日子)、当天落袋多少、当天违反了哪几条自己的规矩、
+ * 当天入场的单子有没有被「值得回头看」点名。只用页面已有的数,不另取行情。
+ */
+export function dayRecap(v: { rows: readonly JournalRow[]; risk: { violations: Violations }; inbox: Inbox }, day: string): DayRecap {
+  const lines: DayLine[] = [];
+  for (const r of v.rows) {
+    if (!r.episode) {
+      if (r.date === day) lines.push({ row: r, bought: 0, sold: 0, buys: 0, sells: 0, realized: null, entry: true });
+      continue;
+    }
+    const fills = r.episode.fills.filter((f) => f.date === day && f.type !== "opening");
+    if (!fills.length) continue;
+    const by = r.episode.realized_by_date?.[day];
+    lines.push({
+      row: r,
+      bought: fills.filter((f) => f.type === "buy").reduce((s, f) => s + f.shares, 0),
+      sold: fills.filter((f) => f.type === "sell").reduce((s, f) => s + f.shares, 0),
+      buys: fills.filter((f) => f.type === "buy").length,
+      sells: fills.filter((f) => f.type === "sell").length,
+      realized: typeof by === "number" ? by : null,
+      entry: r.date === day,
+    });
+  }
+  const sold = lines.filter((l) => l.realized !== null);
+  const closed = lines.filter((l) => l.row.episode?.closed && l.row.episode.last_sell === day);
+  const keys = new Set(lines.map((l) => l.row.key));
+  return {
+    day, lines,
+    buys: lines.reduce((s, l) => s + l.buys, 0),
+    sells: lines.reduce((s, l) => s + l.sells, 0),
+    realized: sold.length ? Math.round(sold.reduce((s, l) => s + l.realized!, 0) * 100) / 100 : null,
+    closedWin: closed.filter((l) => (l.row.pnl_pct ?? 0) > 0).length,
+    closedLoss: closed.filter((l) => (l.row.pnl_pct ?? 0) < 0).length,
+    violations: v.risk.violations.available ? v.risk.violations.violations.filter((x) => x.date === day) : [],
+    flags: v.inbox.available ? v.inbox.items.filter((it) => keys.has(it.key)) : [],
+  };
+}
+
+/* ---------------- 逐笔表的排序与筛选 ---------------- */
+
+export type TradeFilter = "all" | "open" | "loss" | "unplanned";
+export const TRADE_FILTERS: { key: TradeFilter; label: string }[] = [
+  { key: "all", label: "全部" }, { key: "open", label: "还没卖完" }, { key: "loss", label: "亏的" }, { key: "unplanned", label: "计划外" },
+];
+export function filterTrades(rows: readonly JournalRow[], f: TradeFilter): JournalRow[] {
+  if (f === "open") return rows.filter((r) => rowState(r) === "open");
+  if (f === "loss") return rows.filter((r) => (r.pnl_pct ?? 0) < 0);
+  if (f === "unplanned") return rows.filter((r) => r.as_planned === false);
+  return [...rows];
+}
+export const TRADE_SORT_KEYS = ["date", "name", "playbook", "pnl", "money", "hold"] as const;
+/** 金额列:隐私模式下不按它排(排出来的先后会透露金额大小) */
+export const tradeSortMasked = (k: string) => k === "money";
+export function tradeSortValue(r: JournalRow, k: string): number | string | null {
+  switch (k) {
+    case "date": return r.date;
+    case "name": return r.name || r.symbol;
+    case "playbook": return r.playbook;
+    case "pnl": return r.pnl_pct;
+    case "money": return r.realized_pnl;
+    case "hold": return r.hold_days;
+    default: return null;
+  }
+}
+
+/** 分红没进盈亏(和持仓页同口径):除权让卖价变低,算上分红才是这一笔实际的结果 */
+export function withDividends(ep: Episode | null): number | null {
+  if (!ep || !(ep.dividends > 0) || ep.realized_pnl === null) return null;
+  return Math.round((ep.realized_pnl + ep.dividends) * 100) / 100;
 }
