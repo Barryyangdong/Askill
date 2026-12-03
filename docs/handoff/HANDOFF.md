@@ -28,6 +28,7 @@
 5. 盘面复盘两种模式：面板注册表 `desktop/src/verticals/finance/review/panelRegistry.ts`，沉浸式 `desktop/src/verticals/finance/immersive/`，信息流 `review/feed/`（`immersive-done.md`、`feed-done.md`、`modes-integration-done.md`）。
 
 7. 新规范铺到全站和新标志（「王」字 + 阳线 K 线），分支 `ui-rollout`（`worklog/ui-rollout-done.md`）。
+8. 2026-12-03 标志换成字母 K（竖画是一根 K 线，红色折角是两臂）：侧栏、网页图标、README 头像、`assets/icon-source.png` 都已换；512 像素原图和矢量在 `assets/askill/logo*`。
 
 ## 后续事项
 - 信息流和沉浸式两种模式已铺到题材页（`worklog/theme-modes-done.md`，看板框架已抽成通用的 `immersive/shell.tsx`）；还要铺到今日、历史与统计等页面。
