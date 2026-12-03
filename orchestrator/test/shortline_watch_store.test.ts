@@ -13,7 +13,7 @@ import { DEFAULT_WATCH_CONFIG as CFG, configFile, watchConfig, watchConfigAct, w
 import { appendEvents, detectEvents, eventsFile, loadEvents, newEventState, pushPersonalEvents, resetWatchEvents, watchEvents, type EventSnap, type WatchEvent } from "../src/finance/shortline/watch_events.ts";
 import { REPLAY_PANELS, appendFrame, frameAt, framesOf, replayDays, replayFile, resetReplay, watchReplay, type ReplayFrame } from "../src/finance/shortline/watch_replay.ts";
 import {
-  BUILTIN_ID, BUILTIN_LAYOUT, LAYOUTS_MAX, LOCK_RECORDS_KEEP, UNLOCK_PHRASE, lockStateOf, normalizeDoc, scheduleAt, segmentEnd, watchLayout, watchLayouts, watchLayoutsAct, watchLock, watchLockAct,
+  BUILTIN_ID, BUILTIN_LAYOUT, LAYOUTS_MAX, LOCK_RECORDS_KEEP, UNLOCK_PHRASE, CALENDAR_UNKNOWN_NOTE, lockStateOf, normalizeDoc, resetLockCalendar, scheduleAt, segmentEnd, watchLayout, watchLayouts, watchLayoutsAct, watchLock, watchLockAct,
 } from "../src/finance/shortline/watch_store.ts";
 import { listViews, runView, runViewAction } from "../src/views.ts";
 
@@ -221,6 +221,52 @@ test("盯盘模版：只校验基本形状和大小——面板要有面板名�
     fs.writeFileSync(path.join(ctx.dataRoot, "shortline", "watch-layouts.json"), JSON.stringify({ schema: 1, default_id: "a", layouts: [{ id: "a", name: "旧", panels: [] }] }));
     assert.deepEqual((await watchLayouts(ctx)).layouts.map((l) => l.id), [BUILTIN_ID]);
   } finally { clean(ctx); }
+});
+
+test("封盘的交易日判定：没有日历缓存就去取官方交易日历——工作日的法定节假日不算交易日、不封；取不到才按星期几估，并写明节假日可能被误封", async () => {
+  const ctx = tmpCtx();
+  try {
+    resetLockCalendar();
+    const config = { enabled: true, windows: [{ start: "09:00", end: "15:00" }] };
+    await watchLockAct(ctx, { action: "config", config }, signal, sh("08:00"), TD);
+    let calls = 0;
+    const calendar = (isOpen: boolean, period: string, last: string) => (async (_c: ServiceContext, req: { endpoint: string }) => {
+      calls++;
+      assert.equal(req.endpoint, "fetch_trade_calendar");
+      return { envelope: { status: "ok", evidence: [{ field: "last_trading_day", value: last }, { field: "previous_trading_day", value: "2026-09-29" },
+        { field: "is_today_trading_day", value: isOpen, period }, { field: "session_phase", value: isOpen ? "trading" : "non_trading_day" }] } };
+    }) as unknown as NonNullable<Parameters<typeof watchLock>[5]>;
+
+    // 2026-10-01 是周四，国庆休市
+    const holiday = await watchLock(ctx, {}, signal, sh("10:00", "2026-10-01"), undefined, calendar(false, "2026-10-01", "2026-09-30"));
+    assert.deepEqual([holiday.state.trading_day, holiday.state.trading_day_basis, holiday.state.trading_day_note, holiday.state.locked, holiday.state.reason], [false, "calendar", null, false, "今天休市，不封盘"]);
+    assert.equal(calls, 1, "没有缓存：主动取了一次日历");
+
+    // 正常交易日：日历说开市，照封
+    const open = await watchLock(ctx, {}, signal, sh("10:00", "2026-10-12"), undefined, calendar(true, "2026-10-12", "2026-10-12"));
+    assert.deepEqual([open.state.trading_day, open.state.trading_day_basis, open.state.locked, open.state.reason], [true, "calendar", true, "封盘中，到 15:00"]);
+
+    // 日历取不到：按星期几估，如实标明；1 分钟内不重复去取
+    resetLockCalendar();
+    calls = 0;
+    const down = (async () => { calls++; throw new Error("源站挂了"); }) as unknown as NonNullable<Parameters<typeof watchLock>[5]>;
+    const guess = await watchLock(ctx, {}, signal, sh("10:00", "2026-10-01"), undefined, down);
+    assert.deepEqual([guess.state.trading_day, guess.state.trading_day_basis, guess.state.trading_day_note, guess.state.locked], [true, "weekday", CALENDAR_UNKNOWN_NOTE, true]);
+    assert.equal(guess.state.reason, `封盘中，到 15:00；${CALENDAR_UNKNOWN_NOTE}`, "按星期几估出来的封盘，理由里写明节假日可能被误封");
+    await watchLock(ctx, {}, signal, sh("10:00", "2026-10-01"), undefined, down);
+    assert.equal(calls, 1, "刚失败过，1 分钟内不再问");
+    await watchLock(ctx, {}, signal, new Date(sh("10:00", "2026-10-01").getTime() + 61_000), undefined, down);
+    assert.equal(calls, 2, "过了 1 分钟再试");
+    // 日期对不上的日历（源站回的是别的日子）不拿来用
+    resetLockCalendar();
+    const stale = await watchLock(ctx, {}, signal, sh("10:00", "2026-10-01"), undefined, calendar(true, "2026-09-30", "2026-09-30"));
+    assert.equal(stale.state.trading_day_basis, "weekday");
+
+    // 周末：不用问日历
+    calls = 0;
+    const sat = await watchLock(ctx, {}, signal, sh("10:00", "2026-10-10"), undefined, down);
+    assert.deepEqual([sat.state.trading_day, sat.state.locked, sat.state.reason, sat.state.trading_day_note, calls], [false, false, "周末不封盘", null, 0]);
+  } finally { clean(ctx); resetLockCalendar(); }
 });
 
 // ---------------------------------------------------------------- 规则配置

@@ -5,7 +5,8 @@
  * ## 封盘（视图 `shortline_watch_lock`，文件 `<数据根>/shortline/watch-lock.json`）
  * - 配置 `config`：`enabled`；生效时段 `windows`（HH:MM–HH:MM，可多段，最多 6 段，默认 09:00–11:30、13:00–15:00）；
  *   `lunch_locked`（午休 11:30–13:00 照不照封：false 时即使时段盖住了午休，午休也不封）；
- *   `trading_days_only`（只在交易日生效：交易日历的本机缓存说今天开不开市，没有缓存时按周一到周五）；
+ *   `trading_days_only`（只在交易日生效：今天开不开市看交易日历——盯盘共用的那份 baostock 日历，没有当天的缓存就主动取一次；
+ *   实在取不到才按周一到周五估，这时 `trading_day_basis` 是 `weekday`、`trading_day_note` 和封盘理由里都写明节假日可能被当成交易日）；
  *   `pages`（遮哪些形态：board 看板 / feed 信息流 / immersive 全屏看板）。
  * - 此刻的判定 `state`：`locked`、`source`（schedule 时段 / lunch 午休 / temp 临时）、`until`（封到什么时候，ISO）、`until_hm`（北京时间 HH:MM）、
  *   `reason`（一句话：为什么封着 / 为什么没封）、`pages`（此刻哪些形态要遮；临时封盘三种都遮）、`trading_day`。
@@ -28,8 +29,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { ServiceError, type ServiceContext } from "../../service.ts";
+import { ServiceError, fetchEndpoint, type FetchResult, type ServiceContext } from "../../service.ts";
 import { cachedCalendar } from "./calendar_cache.ts";
+import { fetchTodayCalendar } from "./intraday.ts";
 import { writePrivateJson } from "./monitor_state.ts";
 
 const readJson = <T>(file: string): T | null => { try { return JSON.parse(fs.readFileSync(file, "utf8")) as T; } catch { return null; } };
@@ -61,6 +63,8 @@ export interface LockState {
   unlocked_until: string | null;
   /** 今天是不是交易日；basis 写明是交易日历说的还是按星期几估的 */
   trading_day: boolean; trading_day_basis: "calendar" | "weekday";
+  /** 日历没取到、trading_day 是按星期几估的时候写明（节假日可能被当成交易日）；其余是 null */
+  trading_day_note: string | null;
 }
 export interface LockView { config: LockConfig; state: LockState; temp: LockFile["temp"]; records: LockRecord[]; unlock_phrase: string; unlock_reason_min: number; now: string }
 
@@ -112,16 +116,47 @@ export function segmentEnd(c: LockConfig, min: number): number {
   return m;
 }
 
-export interface TradingDay { is: boolean; basis: "calendar" | "weekday" }
-function tradingDayOf(dataRoot: string, now: Date): TradingDay {
+/**
+ * 今天开不开市。basis = calendar：交易日历（盯盘、定时任务共用的那份 baostock 日历，取到一次按天缓存在 calendar_cache.ts）说的；
+ * basis = weekday：日历没取到，只能按星期几估——周末一定休市；周一到周五先当交易日，note 里写明「节假日可能被当成交易日」。
+ */
+export interface TradingDay { is: boolean; basis: "calendar" | "weekday"; note?: string | null }
+type Fetch = (ctx: ServiceContext, req: Parameters<typeof fetchEndpoint>[1]) => Promise<Pick<FetchResult, "envelope">>;
+export const CALENDAR_UNKNOWN_NOTE = "交易日历没取到，先按周一到周五算；今天如果是节假日休市，会被当成交易日";
+const CAL_RETRY_MS = 60_000, CAL_WAIT_MS = 8_000;
+const calAsk = new Map<string, { day: string; failedAt: number; flight: Promise<boolean | null> | null }>();
+export function resetLockCalendar(): void { calAsk.clear(); }
+
+/**
+ * 没有当天的日历缓存时主动去取一次（同一天同时只取一次；最多等 8 秒，等不到这次先按星期几、取数照常在后台走完并进缓存；
+ * 没取到的 1 分钟内不再问）。周末不用问：交易所周末不开市。
+ */
+async function tradingDayOf(ctx: ServiceContext, now: Date, fetch: Fetch, signal: AbortSignal): Promise<TradingDay> {
   const { day, hm, weekend } = shClock(now);
-  try { const c = cachedCalendar(dataRoot, day, hm); if (c) return { is: c.facts.is_today_trading_day, basis: "calendar" }; } catch { /* 没有缓存：按星期几 */ }
-  return { is: !weekend, basis: "weekday" };
+  try { const c = cachedCalendar(ctx.dataRoot, day, hm); if (c) return { is: c.facts.is_today_trading_day, basis: "calendar", note: null }; } catch { /* 没有缓存：去取 */ }
+  if (weekend) return { is: false, basis: "weekday", note: null };
+  let ask = calAsk.get(ctx.dataRoot);
+  if (!ask || ask.day !== day) calAsk.set(ctx.dataRoot, ask = { day, failedAt: 0, flight: null });
+  const slot = ask;
+  if (!slot.flight && now.getTime() - slot.failedAt >= CAL_RETRY_MS) {
+    // 取数用自己的信号：页面这一次请求断了，日历照样取完进缓存
+    slot.flight = fetchTodayCalendar(ctx, day, fetch, new AbortController().signal).then((f) => (f ? f.is_today_trading_day : null), () => null)
+      .then((is) => { slot.flight = null; if (is === null) slot.failedAt = now.getTime(); return is; });
+  }
+  let is: boolean | null = null;
+  if (slot.flight) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), CAL_WAIT_MS); signal.addEventListener("abort", () => resolve(null), { once: true }); });
+    try { is = await Promise.race([slot.flight, waited]); } finally { clearTimeout(timer); }
+  }
+  return is === null ? { is: true, basis: "weekday", note: CALENDAR_UNKNOWN_NOTE } : { is, basis: "calendar", note: null };
 }
 
 export function lockStateOf(f: Pick<LockFile, "config" | "temp" | "unlocked_until">, now: Date, td: TradingDay = { is: !shClock(now).weekend, basis: "weekday" }): LockState {
   const iso = now.toISOString();
-  const base = { trading_day: td.is, trading_day_basis: td.basis };
+  const base = { trading_day: td.is, trading_day_basis: td.basis, trading_day_note: td.note ?? null };
+  // 日历没取到、按星期几估的时候，封着的理由里要说出来（节假日可能被误封）
+  const guess = f.config.trading_days_only && td.note ? `；${td.note}` : "";
   const open = (reason: string): LockState => ({ locked: false, source: null, until: null, until_hm: null, reason, pages: NO_PAGES, unlocked_until: f.unlocked_until && f.unlocked_until > iso ? f.unlocked_until : null, ...base });
   if (f.temp && f.temp.from <= iso && iso < f.temp.until) {
     const hm = shClock(new Date(f.temp.until)).hm;
@@ -135,18 +170,20 @@ export function lockStateOf(f: Pick<LockFile, "config" | "temp" | "unlocked_unti
   const end = hmOf(segmentEnd(f.config, min));
   if (f.unlocked_until && f.unlocked_until > iso) return open(`已强制解锁到这一段结束（${shClock(new Date(f.unlocked_until)).hm}）`);
   if (!LOCK_PAGES.some((k) => f.config.pages[k])) return open("封盘时段内，但三种形态都没选要遮");
-  return { locked: true, source, until: atSh(day, end), until_hm: end, reason: `${source === "lunch" ? "午休封盘中" : "封盘中"}，到 ${end}`, pages: f.config.pages, unlocked_until: null, ...base };
+  return { locked: true, source, until: atSh(day, end), until_hm: end, reason: `${source === "lunch" ? "午休封盘中" : "封盘中"}，到 ${end}${guess}`, pages: f.config.pages, unlocked_until: null, ...base };
 }
 
 const lockView = (f: LockFile, now: Date, td: TradingDay): LockView => ({ config: f.config, state: lockStateOf(f, now, td), temp: f.temp && f.temp.until > now.toISOString() ? f.temp : null,
   records: [...f.records].reverse(), unlock_phrase: UNLOCK_PHRASE, unlock_reason_min: UNLOCK_REASON_MIN, now: now.toISOString() });
-export async function watchLock(ctx: ServiceContext, _q?: Record<string, string>, _s?: AbortSignal, now: Date = new Date(), td?: TradingDay): Promise<LockView> {
-  return lockView(loadLock(ctx.dataRoot), now, td ?? tradingDayOf(ctx.dataRoot, now));
+const NEVER = new AbortController().signal;
+export async function watchLock(ctx: ServiceContext, _q?: Record<string, string>, signal?: AbortSignal, now: Date = new Date(), td?: TradingDay, fetch: Fetch = fetchEndpoint): Promise<LockView> {
+  return lockView(loadLock(ctx.dataRoot), now, td ?? await tradingDayOf(ctx, now, fetch, signal ?? NEVER));
 }
 
-export async function watchLockAct(ctx: ServiceContext, body: Record<string, unknown>, _signal?: AbortSignal, now: Date = new Date(), tdIn?: TradingDay): Promise<LockView> {
+export async function watchLockAct(ctx: ServiceContext, body: Record<string, unknown>, signal?: AbortSignal, now: Date = new Date(), tdIn?: TradingDay, fetch: Fetch = fetchEndpoint): Promise<LockView> {
+  if (body.action !== "config" && body.action !== "lock" && body.action !== "unlock") throw bad("action 只能是 config、lock 或 unlock");
+  const td = tdIn ?? await tradingDayOf(ctx, now, fetch, signal ?? NEVER);
   const f = loadLock(ctx.dataRoot);
-  const td = tdIn ?? tradingDayOf(ctx.dataRoot, now);
   const iso = now.toISOString();
   const record = (kind: LockRecordKind, detail: string, reason: string | null) => { f.records = [...f.records, { at: iso, kind, detail, reason }].slice(-LOCK_RECORDS_KEEP); };
   const reasonOf = (min: number): string | null => {
@@ -177,7 +214,7 @@ export async function watchLockAct(ctx: ServiceContext, body: Record<string, unk
     f.temp = { from: iso, until: until.toISOString(), reason };
     f.unlocked_until = null;
     record("temp_lock", detail, reason);
-  } else if (body.action === "unlock") {
+  } else {
     const state = lockStateOf(f, now, td);
     if (!state.locked) throw bad("现在没有在封盘");
     if (body.confirm !== UNLOCK_PHRASE) throw bad(`确认文字不对，要一字不差地输入「${UNLOCK_PHRASE}」`);
@@ -189,7 +226,7 @@ export async function watchLockAct(ctx: ServiceContext, body: Record<string, unk
       if (again.locked) f.unlocked_until = again.until;
       record("force_unlock", `强制解锁：取消临时封盘${again.locked ? `，并解开到 ${again.until_hm} 的这一段` : ""}`, reason);
     } else { f.unlocked_until = state.until; record("force_unlock", `强制解锁：这一段（到 ${state.until_hm}）不再封，之后的时段照封`, reason); }
-  } else throw bad("action 只能是 config、lock 或 unlock");
+  }
   writePrivateJson(lockFile(ctx.dataRoot), f);
   return lockView(f, now, td);
 }

@@ -48,6 +48,6 @@ registerView({ id: "shortline_watch_themes", label: "盯盘 · 题材面板", ru
 // 🔴 持仓管理只给页面本人看：不登记成任何 AI 工具，不进 MCP、不进聊天上下文（见 watch_positions.ts 文件头）
 registerView({ id: "shortline_watch_positions", label: "盯盘 · 持仓管理（仅本机）", run: (ctx) => shortlineWatchPositions(ctx), act: (ctx, body, signal) => shortlineWatchPositionsAct(ctx, body, signal) });
 registerView({ id: "shortline_watch_replay", label: "盯盘 · 回放帧", run: (ctx, query) => watchReplay(ctx, query), act: (ctx, body, signal) => replayBackfill(ctx, body, signal) });
-registerView({ id: "shortline_watch_lock", label: "盯盘 · 封盘", run: (ctx) => watchLock(ctx), act: (ctx, body) => watchLockAct(ctx, body) });
+registerView({ id: "shortline_watch_lock", label: "盯盘 · 封盘", run: (ctx, query, signal) => watchLock(ctx, query, signal), act: (ctx, body, signal) => watchLockAct(ctx, body, signal) });
 registerView({ id: "shortline_watch_layouts", label: "盯盘 · 模版", maxActionBytes: 512 * 1024, run: (ctx, query) => (query.id === undefined ? watchLayouts(ctx) : watchLayout(ctx, query.id)), act: (ctx, body) => watchLayoutsAct(ctx, body) });
 registerView({ id: "shortline_watch_config", label: "盯盘 · 规则与阈值", run: (ctx) => watchConfigView(ctx), act: (ctx, body) => watchConfigAct(ctx, body) });
