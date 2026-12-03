@@ -170,7 +170,7 @@ function EmptyWatchlist({onPublic,onRefresh}: {onPublic:()=>void;onRefresh?:()=>
   </div>;
 }
 
-function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: WatchView; threshold: number; scope: Scope; onThreshold: (n: number) => void; onScope: (s: Scope) => void }) {
+export function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: WatchView; threshold: number; scope: Scope; onThreshold: (n: number) => void; onScope: (s: Scope) => void }) {
   const shown = filterAlerts(v.alerts, threshold, scope);
   return (
     <Panel title="盘中异动" meta={v.alerts.length ? `${v.alerts.length} 条` : undefined} dense className="watch-feed"
@@ -253,7 +253,7 @@ export function TodayStatusBar({ v, paused = false, error = null, onRetry, lates
   );
 }
 
-export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope, onLadderMin, error, paused = false, band, middle, onRetry, hideStatus = false }: {
+export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope, onLadderMin, error, paused = false, band, middle, onRetry, hideStatus = false, alerts = true }: {
   v: WatchView; threshold: number; scope: Scope; ladderMin: LadderFilter;
   onThreshold: (n: number) => void; onScope: (s: Scope) => void; onLadderMin: (n: LadderFilter) => void;
   error: string | null;
@@ -266,6 +266,8 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
   onRetry?: () => void;
   /** 状态行已经在上面画过（盘前 / 竞价视图）时不再重复 */
   hideStatus?: boolean;
+  /** 异动流另放（看板里行情池、异动各占一格）时不画 */
+  alerts?: boolean;
 }) {
   const [chosenPool, setPoolState] = useState<Pool | null>(() => {
     const saved = storageGet("Askill-watch-pool");
@@ -300,7 +302,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
       {!hideStatus && <TodayStatusBar v={v} paused={paused} error={error} onRetry={onRetry} latest={latest} quoteDay={quoteDay} reviewDay={reviewDay} />}
       {band}
 
-      <div className={cn("today-grid", middle ? "today-grid-3" : "today-grid-2", selected && "today-grid-selected")}>
+      <div className={cn("today-grid", middle ? "today-grid-3" : alerts ? "today-grid-2" : "today-grid-1", selected && "today-grid-selected")}>
         <section className="watch-list panel min-w-0" aria-label="行情池">
           <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
             <Tabs variant="segment" size="sm" label="行情池" value={pool} onChange={setPool} options={[
@@ -372,7 +374,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
           {observationOpen && <Suspense fallback={<p role="status">正在打开观察记录…</p>}><LazyObservationCards symbol={selected.code} /></Suspense>}
         </StockDetail>}
         {middle && <div className="today-middle min-w-0 space-y-2">{middle}</div>}
-        <aside className="watch-events" aria-label="盘中异动"><AlertFeed v={v} threshold={threshold} scope={scope} onThreshold={onThreshold} onScope={onScope} /></aside>
+        {alerts && <aside className="watch-events" aria-label="盘中异动"><AlertFeed v={v} threshold={threshold} scope={scope} onThreshold={onThreshold} onScope={onScope} /></aside>}
       </div>
     </div></StockSelection.Provider>
   );
@@ -425,4 +427,27 @@ export function LiveTab({ poll, band, middle, hideStatus }: { poll: WatchPoll; b
       : <DataState loading skeleton="table" rows={8} source="行情池与报价" />;
   }
   return <LiveView v={data} threshold={threshold} scope={scope} ladderMin={ladderMin} onThreshold={setThreshold} onScope={setScope} onLadderMin={setLadderMin} error={error} paused={!live} band={band} middle={middle} onRetry={refresh} hideStatus={hideStatus} />;
+}
+
+/** 看板里的行情池一格：和盯盘页同一个组件，只是异动流另占一格、状态行放在别处 */
+export function PoolTile({ poll }: { poll: WatchPoll }) {
+  const { data, error, live, refresh } = poll;
+  const [ladderMin, setLadderMin] = useState<LadderFilter>(1);
+  if (!data) return <TileWaiting poll={poll} />;
+  return <LiveView v={data} threshold={THRESHOLDS[0]!} scope="all" ladderMin={ladderMin} onThreshold={() => {}} onScope={() => {}} onLadderMin={setLadderMin}
+    error={error} paused={!live} onRetry={refresh} hideStatus alerts={false} />;
+}
+
+/** 看板里的异动流一格（阈值、范围自己记） */
+export function AlertTile({ poll }: { poll: WatchPoll }) {
+  const [threshold, setThreshold] = useState(THRESHOLDS[0]!);
+  const [scope, setScope] = useState<Scope>("all");
+  if (!poll.data) return <TileWaiting poll={poll} />;
+  return <AlertFeed v={poll.data} threshold={threshold} scope={scope} onThreshold={setThreshold} onScope={setScope} />;
+}
+
+function TileWaiting({ poll }: { poll: WatchPoll }) {
+  return !poll.live ? <DataState status="empty" emptyText="页面在后台,先不取行情;切回来就开始取。" />
+    : poll.error ? <DataState error={`实时动态这次没取到：${poll.error}。稍后自动重试。`} errorTitle="实时动态没取到" onRetry={poll.refresh} />
+    : <DataState loading skeleton="table" rows={6} source="行情池与报价" />;
 }

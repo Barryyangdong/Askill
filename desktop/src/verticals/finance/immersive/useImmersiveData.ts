@@ -11,7 +11,8 @@ import { usePageTradingDay } from "@/lib/tradingDay";
 
 const ALL_LOADING: TodayPanels = { emotion: LOADING, facts: LOADING, themes: LOADING, firstboard: LOADING, cycle: LOADING, ladder: LOADING };
 
-export function useImmersiveDay() {
+/** blocks = false：只要复盘日（题材以外的看板，如历史与统计），不取盘面那几块 */
+export function useImmersiveDay({ blocks = true }: { blocks?: boolean } = {}) {
   const td = usePageTradingDay();
   // 跟着最新 → 不带日期（后端默认复盘日）；钉了某天 → 那天
   const date = td.pinned ? td.date : undefined;
@@ -49,7 +50,7 @@ export function useImmersiveDay() {
   const blocked = bad ?? noDay;
 
   useEffect(() => {
-    if (!head || headBusy) return;
+    if (!head || headBusy || !blocks) return;
     const refresh = refreshBlocks.current;
     refreshBlocks.current = false;
     if (blocked || !day) {
