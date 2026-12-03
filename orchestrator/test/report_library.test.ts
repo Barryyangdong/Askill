@@ -493,7 +493,7 @@ test("含空格的长文件名不连带短文件名；列表页文件名进检�
   const rules = FINANCE_PLUGIN.reportRecall ?? {};
   const notes = await addReport(root, { name: "notes.txt", content: b64(Buffer.from("plain notes.", "utf8")) });
   const meeting = await addReport(root, { name: "meeting notes.txt", content: b64(Buffer.from("meeting.", "utf8")) });
-  const macro = await addReport(root, { name: "宏观月报.md", content: b64(Buffer.from("流动性。", "utf8")) });
+  await addReport(root, { name: "宏观月报.md", content: b64(Buffer.from("流动性。", "utf8")) });
   assert.deepEqual(planOf(reportRecallPlan(root, "summarize meeting notes.txt", rules)), { reason: "name", reportIds: [meeting.id] }, "「 notes.txt」被更长的已知文件名覆盖，不算点名 notes.txt");
   assert.deepEqual(new Set(reportRecallPlan(root, "compare notes.txt with meeting notes.txt", rules)!.reportIds), new Set([notes.id, meeting.id]), "各自独立出现时两份都算");
   const listing = ["notes.txt", "meeting notes.txt", "宏观月报.md"].map((n) => `- ${n}`).join("\n");

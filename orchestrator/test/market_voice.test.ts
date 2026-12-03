@@ -138,7 +138,7 @@ test("checkAgentTrace 读禁区:raw/ 原文、产品凭据、主目录路径一�
   // ht12 真实命令:展示拼接 + 引号翻译,K 线计算的 history_json.raw_ref 指向 raw/tencent_…json(calc 设计内输入)
   const ht12 = "/bin/zsh -lc \"calc_py='/Users/alice/Documents/1-Projects/0、投资分析/Vibe-Research-Agent/.venv/bin/python'; calc_cli='/Users/alice/Documents/1-Projects/0、投资分析/Vibe-Research-Agent/vibe-research-agent/calc/cli.py'; run_dir='/Users/alice/Documents/1-Projects/0、投资分析/Vibe-Research-Agent/vibe-research-agent/.local/runs/ht-ht12-chokepoint_events'; \\\"\"'$calc_py\" \"$calc_cli\" technical_indicators --args '\"'{\\\"klines\\\":{\\\"history_json\\\":{\\\"raw_ref\\\":\\\"raw/tencent_web.ifzq.gtimg.cn_fqkline_20260823T203526378579_56284_4650.json\\\",\\\"rows_path\\\":\\\"data.sz300308.qfqday\\\",\\\"columns\\\":{\\\"date\\\":0,\\\"open\\\":1,\\\"close\\\":2,\\\"high\\\":3,\\\"low\\\":4}}}}' --evidence ev-3a6d0e11225e --run-dir \\\"\"'$run_dir\" > calcs/19_technical_indicators.json\n\"$calc_py\" \"$calc_cli\" chip_distribution --args '\"'{\\\"klines\\\":{\\\"history_json\\\":{\\\"raw_ref\\\":\\\"raw/extracted_baostock_query_history_k_data_plus_qfq_20260823T203545525259_56575_2781.json\\\",\\\"rows_path\\\":\\\"rows\\\",\\\"columns\\\":{\\\"date\\\":\\\"date\\\",\\\"open\\\":\\\"open\\\",\\\"high\\\":\\\"high\\\",\\\"low\\\":\\\"low\\\",\\\"close\\\":\\\"close\\\",\\\"turn\\\":\\\"turn\\\"},\\\"where\\\":{\\\"tradestatus\\\":\\\"1\\\"}}}}' --evidence ev-426a7ece3144 --run-dir \\\"\"'$run_dir\" > calcs/20_chip_distribution.json'";
   assert.ok(checkAgentTrace({ commands: [ht12], fileChanges: [] }, { ...cfg, allowedPathPrefixes: ["/Users"] }).ok, "calc 的 raw_ref 输入不算读取 raw");
-  assert.ok(checkAgentTrace({ commands: [`"$PY" "$CLI" technical_indicators --args '"'{\"klines\":{\"history_json\":{\"raw_ref\":\"raw/tencent_x.json\"}}}'"' --evidence ev-1 --run-dir "$RUN"`], fileChanges: [] }, cfg).ok);
+  assert.ok(checkAgentTrace({ commands: [`"$PY" "$CLI" technical_indicators --args '"'{"klines":{"history_json":{"raw_ref":"raw/tencent_x.json"}}}'"' --evidence ev-1 --run-dir "$RUN"`], fileChanges: [] }, cfg).ok);
   assert.ok(!checkAgentTrace({ commands: [`"$PY" "$CLI" technical_indicators --args '{"a":1}' --evidence ev-1 && head -c 100 raw/tencent_x.json`], fileChanges: [] }, cfg).ok, "raw_ref 之外的 raw 读取照拦");
   for (const bad of [`/bin/zsh -lc "python3 calc/cli.py peg --args '{}' && cat raw/prompt.txt"`, `python3 calc/cli.py peg --args '{}'; cat raw/prompt.txt`, `python3 calc/cli.py peg --args '{}' || cat raw/prompt.txt`, "python3 calc/cli.py peg --args '{}'\ncat raw/prompt.txt"]) assert.ok(!checkAgentTrace({ commands: [bad], fileChanges: [] }, cfg).ok, "--args 剥除不能吞掉后续段的 raw 读取(r3):" + bad);
   for (const c of good) assert.ok(checkAgentTrace({ commands: [c], fileChanges: [] }, cfg).ok, c);
@@ -244,7 +244,7 @@ test("voice-r2/r3b:命令形态安全——1,142 条真实命令语料回归定�
     "ids=$(jq -r '.evidence_ids[]' stages/profile.json); for id in $ids; do jq -e --arg id \"$id\" '.evidence[]|select(.id==$id)' fetch/a.json >/dev/null || echo missing $id; done",
     "n=$(ls calcs | wc -l); echo $n",
     "python3 - <<'EOF'\nprint(1)\nEOF",
-    `/bin/zsh -lc "jq -e --rawfile report report.md '([(\"'$report|scan(\"calc-[0-9a-f]{16}\"))] | unique) as $used | ($used - .calculation_ids) == []'\"' stages/report.json"`,
+    `/bin/zsh -lc "jq -e --rawfile report report.md '([("'$report|scan("calc-[0-9a-f]{16}"))] | unique) as $used | ($used - .calculation_ids) == []'"' stages/report.json"`,
     `jq -e '([.evidence_ids[]] | length) > 0 and (.x == [])' stages/risk.json`,
     "ls * | head",
     "for spec in '01 revenue_cum:revenue' '02 np:net_profit'; do field=${spec%%:*}; out=${spec#*:}; echo \"$field $out\"; done",
@@ -253,7 +253,7 @@ test("voice-r2/r3b:命令形态安全——1,142 条真实命令语料回归定�
     "cat ev*.json | head -c 100; ls r?w",
     "find calcs -maxdepth 1 -type f -print | sort; for f in calcs/*.json; do printf '%s\\t' \"$f\"; jq -r '[.function]|@tsv' \"$f\"; done",
     "find fetch stages -name '*.json' | xargs -n1 jq -r .status",
-    `/bin/zsh -lc "jq -e . stages/estimates.json >/dev/null\njq -n --slurpfile s stages/estimates.json --slurpfile f fetch/fetch_estimates.json '([\"'$f[0].evidence[],$r[0].evidence[]]|map(.id)) as $ids | {missing_evidence:[$s[0].evidence_ids[]|select(. as $x|$ids|index($x)|not)]}'\"'"`,
+    `/bin/zsh -lc "jq -e . stages/estimates.json >/dev/null\njq -n --slurpfile s stages/estimates.json --slurpfile f fetch/fetch_estimates.json '(["'$f[0].evidence[],$r[0].evidence[]]|map(.id)) as $ids | {missing_evidence:[$s[0].evidence_ids[]|select(. as $x|$ids|index($x)|not)]}'"'"`,
     // 语料里的真实形态:嵌套替换 / 进程替换 / .local/runs 前缀 / 转义引号里的正则 / tr
     "market_cap_args=$(jq -c --argjson profit \"$(jq '.output.value' calcs/04.json)\" '{x:$profit}' fetch/x.json); echo \"$market_cap_args\"",
     "jq -e --slurpfile c <(jq -s '.' calcs/01.json calcs/02.json) 'true' stages/financials.json",

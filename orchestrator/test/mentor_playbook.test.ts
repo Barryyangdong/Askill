@@ -1,7 +1,6 @@
 import {archiveReplay} from "./helpers/mentor_edition.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import test from "node:test";
 import { buildMentorPlaybook, compileMentorPlaybookDraft, registerPlaybookCandidates, type PlaybookCandidate } from "../src/finance/mentor_playbook.ts";
 import type { MentorPack } from "../src/finance/mentors.ts";
 

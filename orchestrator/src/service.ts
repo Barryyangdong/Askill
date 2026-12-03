@@ -11,7 +11,7 @@ import {retrievalFocus} from "./retrieval_focus.ts";
  * 路径全部经 safePath()(词法前缀 + realpath + 逐级禁符号链接,只在用户数据区 .local 内);取数仍由子进程 fetch_endpoint.py 执行(最小环境 + 该端点 auth_env);
  * 研究运行 detached 拉起 run.ts(最小环境:基础 + VRA_* + 本次 AI 来源的登录上下文或 key,见 researchRuntimeEnv);返回值只含相对路径,错误信息脱敏;不返回任何密钥。
  */
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { readResearchControl, readResearchDeletion, removeResearchControl, reserveResearch, updateResearchControl, requestResearchCancellation, researchDecision, ResearchControlError, type ResearchControl } from "./research_control.ts";
 import fs from "node:fs";
@@ -22,13 +22,13 @@ import { assistantTurn } from "./assistant_turn.ts";
 import { lightChatTurn } from "./light_chat.ts";
 import { chatLengthProblem } from "./page_context.ts";
 import { NUMBER_GATE_RULE, gateNumbers } from "./number_gate.ts";
-import type { AssistantTool, ToolCite, ToolReceipt } from "./assistant_bridge.ts";
+import type { AssistantTool, ToolCite } from "./assistant_bridge.ts";
 
 import { FETCH_ENV_KEYS, RUN_ID_RE, stages as packStages, fetchEnv } from "./config.ts";
 import { researchFailure } from "./research_failure.ts";
-import { runAlerts, InsufficientRunsError, type AlertDiff } from "./alerts.ts";
+import { runAlerts, InsufficientRunsError } from "./alerts.ts";
 import { NOFOLLOW_FLAG, nowIso, readJson, readJsonIfExists, tailLines } from "./fsutil.ts";
-import { ChatError, REPLY_TRUNCATED, applyGate, chatSend as chatSendCore, llmProbe as llmProbeCore, parseHeadlineTranslationReply, prepareHeadlineTranslation, translateHeadlines as translateHeadlinesCore, type ChatTurnResult, type HeadlineTranslationResult, type LlmProbeResult } from "./chat.ts";
+import { ChatError, REPLY_TRUNCATED, applyGate, chatSend as chatSendCore, llmProbe as llmProbeCore, parseHeadlineTranslationReply, prepareHeadlineTranslation, translateHeadlines as translateHeadlinesCore, type HeadlineTranslationResult, type LlmProbeResult } from "./chat.ts";
 import { DirectTransportError, chatCompletion } from "./engines/direct_transport.ts";
 import { REQUEST_LLM_META_VAR, RUNTIME_KEY_VAR, assertExecutionMode, defaultLlm, requestLlmMeta, resolveDirectProvider, resolveRuntimeProvider, resolveSelectedRuntime, runtimeBrainLabel, runtimeSourceFingerprint, RuntimeProviderError, templateMatrix, type LlmOverride, type DefaultSourceOptions } from "./runtime_provider.ts";
 import { promptRef, renderPrompt } from "./prompt_catalog.ts";
@@ -47,7 +47,7 @@ import { GuidedToolError, guidedToolTurn as guidedToolTurnCore, type GuidedToolR
 import { LocalAgentError, localSubscriptionEnv, probeClaude, probeCodeBuddy, probeCodex, saveCodeBuddyLocation, type LocalAgentStatus } from "./local_agent_runtime.ts";
 import { redact } from "./service_redact.ts";
 import { CredentialError, authEnvValue, savedCredential } from "./saved_credentials.ts";
-import { runMetrics, type RunMetrics } from "./run_compare.ts";
+import { runMetrics } from "./run_compare.ts";
 import { AuditError, appendAudit, checkHead, formatHead, ledgerSeal, registerAudit, verifyAudit, type AuditInput, type AuditReport, type AuditSnapshot, type HeadCheck } from "./audit_chain.ts";
 import { PRODUCT_NAME } from "./brand.ts";
 import type { AlertsResult, RunCompareResult, RunListItem, RunReport, RunStatus, StartResult } from "./contract/research.ts";
@@ -905,7 +905,6 @@ export function runCompanyName(ctx: ServiceContext, runId: string): string | nul
       const name = typeof value === "string" ? value.trim() : "";
       if (name && name.length <= 80 && !/[\u0000-\u001f\u007f]/.test(name)) return name;
     } catch {
-      continue;
     }
   }
   return null;
@@ -1235,6 +1234,7 @@ export async function pageQuery(
   const days = new Set(times.map((t) => t.slice(0, 10)));
   return {
     query: name, title: def.title, intent: def.intent, context, blocks,
+    // biome-ignore lint/complexity/useMathMinMax: 比的是 ISO 时间字符串，Math.min 会得到 NaN
     oldest_fetched_at: times.length ? times.reduce((a, b) => (a < b ? a : b)) : null,
     mixed_ages: days.size > 1,
   };
@@ -1344,7 +1344,7 @@ export function productInfo(ctx: ServiceContext): Record<string, unknown> {
 }
 
 /** 设置页的真实本机运行时状态。只返回可公开的版本与布尔状态，不返回路径、账号或组织。 */
-export async function localAgents(ctx: ServiceContext, env: NodeJS.ProcessEnv = process.env, provider?: string): Promise<LocalAgentStatus[]> {
+export async function localAgents(_ctx: ServiceContext, env: NodeJS.ProcessEnv = process.env, provider?: string): Promise<LocalAgentStatus[]> {
   if (provider !== undefined && !['cli-codex', 'cli-claude', 'cli-codebuddy'].includes(provider)) {
     throw new ServiceError('bad_provider', '不支持的本机 AI 来源');
   }
@@ -1533,7 +1533,7 @@ export async function debateRunStream(ctx: ServiceContext, req: Parameters<typeo
           signal.throwIfAborted();
           state=supplementDebate(state.id,docs.envelopes,[`质询关键词补查：${focus.join("、")}；仅追加实际提取片段，未命中不代表全文不存在。`,...docs.gaps]);
           emit({type:"dossier",title:"质询关键词补查",ok:docs.envelopes.length>0,loaded:1,total:1});
-        }catch(error){
+        }catch{
           signal.throwIfAborted();state=supplementDebate(state.id,[],["质询关键词补查未完成，后续判断仍受原资料缺口限制。"]);
           emit({type:"dossier",title:"质询关键词补查",ok:false,loaded:1,total:1});
         }

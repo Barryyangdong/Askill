@@ -30,9 +30,9 @@ export function shortlineGroup(panel: typeof panels[number], day: string, env: E
   } else if (panel.endpoint === "cn_shortline_board_ladder") {
     const ladder = ladderOf(env);
     const tiers = facts.filter(e => e.field === "ladder_tier_count" && /^\d+板$/.test(e.record_key ?? "") && typeof e.value === "number")
-      .sort((a,b) => parseInt(b.record_key!) - parseInt(a.record_key!));
+      .sort((a,b) => parseInt(b.record_key!, 10) - parseInt(a.record_key!, 10));
     for (const tier of tiers) {
-      const names = ladder.stocks.filter(s => s.boards === parseInt(tier.record_key!)).slice(0,4).map(s => s.name);
+      const names = ladder.stocks.filter(s => s.boards === parseInt(tier.record_key!, 10)).slice(0,4).map(s => s.name);
       group.rows.push({label:tier.record_key!, value:[tier.value + " 只", ...names].join("　")});
     }
   } else {

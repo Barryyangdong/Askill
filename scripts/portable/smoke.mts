@@ -184,6 +184,7 @@ export async function smoke(pkgDir: string): Promise<void> {
       try {
         const until = Date.now() + 20_000;
         while (!hasExited() && Date.now() < until) await sleep(250);
+        // biome-ignore lint/correctness/noUnsafeFinally: 抛出后由紧跟的 catch 记录，不会离开 finally
         if (!hasExited()) throw new Error("启动器退出未确认");
       } catch (e) { record("等待启动器", e); }
     }
@@ -203,6 +204,7 @@ export async function smoke(pkgDir: string): Promise<void> {
           if (!open.length) break;
           await sleep(500);
         } while (Date.now() < until);
+        // biome-ignore lint/correctness/noUnsafeFinally: 抛出后由紧跟的 catch 记录，不会离开 finally
         if (open.length) throw new Error(`端口 ${open.join("、")} 仍被占用（归属未知）`);
       } catch (e) { record("端口核验", e); }
       if (!uiPort) record("端口核验", "未确定实际页面端口，无法确认其释放");

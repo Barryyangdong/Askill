@@ -123,7 +123,7 @@ export const VISIBLE_BARS: Record<string, number> = { day: 120, week: 104, month
 /** 均线颜色：避开红绿（那是涨跌的颜色），亮暗两种底色上都看得清。 */
 const MA_COLORS = ["#8b8f98", "#d4a017", "#a855f7", "#3b82f6"];
 
-const escape = (x: string) => x.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const escapeHtml = (x: string) => x.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 export function klineOption(v: KlineView, p: ChartPalette): Obj {
   const s = v.series;
@@ -157,11 +157,11 @@ export function klineOption(v: KlineView, p: ChartPalette): Obj {
     const row = (k: string, val: string, color?: string) =>
       `<div style="display:flex;justify-content:space-between;gap:16px"><span style="opacity:.7">${k}</span><span style="font-variant-numeric:tabular-nums${color ? `;color:${color}` : ""}">${val}</span></div>`;
     return [
-      `<div style="font-weight:600;margin-bottom:4px">${escape(s.dates[i]!)}</div>`,
+      `<div style="font-weight:600;margin-bottom:4px">${escapeHtml(s.dates[i]!)}</div>`,
       row("开盘", fmtPrice(s.open[i] ?? null)), row("最高", fmtPrice(s.high[i] ?? null)),
       row("最低", fmtPrice(s.low[i] ?? null)), row("收盘", fmtPrice(s.close[i] ?? null), tone),
       row("涨跌幅", fmtChange(s.change[i] ?? null), tone),
-      ...(hasVolume ? [row("成交量", `${fmtVolume(s.volume[i] ?? null)} ${escape(v.volumeUnit ?? "")}`)] : []),
+      ...(hasVolume ? [row("成交量", `${fmtVolume(s.volume[i] ?? null)} ${escapeHtml(v.volumeUnit ?? "")}`)] : []),
       ...maKeys.map((k) => row(`MA${k}`, fmtPrice(s.ma[k]![i] ?? null))),
     ].join("");
   };

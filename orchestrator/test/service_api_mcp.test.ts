@@ -1045,7 +1045,7 @@ test("🔴 /ledger 的 records 与 issues 必须来自同一次读盘(分两次�
   const bad = ledgerSnapshot(ctx);
   assert.equal(bad.records.thesis?.length, 1, "坏记录仍然返回(不删不改)");
   assert.equal(bad.issues.thesis?.length, 1, "同一份响应里必须同时报出问题");
-  assert.equal(bad.issues.thesis?.[0]!.id, rec.id, "issue 指的就是响应里那条");
+  assert.equal(bad.issues.thesis![0]!.id, rec.id, "issue 指的就是响应里那条");
 });
 
 test("🔴 垂类自管的台账种类(managedWrites)不许经通用接口写或删,读照常;别的种类不受影响", async () => {
@@ -1161,7 +1161,7 @@ test("#27 运行列表和运行页的 CSP 允许同源跳转、仍不许脚本 �
 
 test("🔴 同一份查询并发进来只真取一次(single-flight)—— 否则一屏五个卡片打五次上游", async () => {
   const ctx = realRepoCtx();
-  let spawned = 0;
+  const spawned = 0;
   // 端点用 tx_quotes_batch:参数一致 ⇒ 快照键一致
   const req = { endpoint: "tx_quotes_batch", args: { codes: ["300308"] }, consistency: { mode: "fresh" as const } };
   const orig = process.env.PATH;
@@ -1382,7 +1382,7 @@ test("全局 direct 模式让普通对话与标题翻译走同一份已验证 AP
     assert.ok(calls.every((x) => x.auth === "Bearer test-direct-key"));
     assert.equal(calls[0]?.body.tools, undefined, "直连对话不能偷偷启动 Agent 工具循环");
     assert.ok(calls[1]?.body.response_format, "已验证的结构化直连翻译必须把 schema 发给 provider");
-    const userOf = (i: number) => String((calls[i]?.body.messages as { content?: string }[])[1]?.content ?? "");
+    const userOf = (i: number) => String((calls[i]!.body.messages as { content?: string }[])[1]?.content ?? "");
     assert.equal(userOf(1), JSON.stringify({ items: [{ id: "h1", title: "AI company releases a new model" }] }), "服务端已强制 schema,提示词里不再重复");
 
     // 产品自带模板没有实测记录:不硬传 schema,但必须把 schema 写进提示词,否则模型不知道要返回 items[].zh

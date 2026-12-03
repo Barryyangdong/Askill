@@ -127,7 +127,7 @@ function ObservationPlan(){
     {source&&<div className="mb-3 rounded border border-border p-3 text-xs">来自 {source.name} · v{source.version} · 样本日 {source.sample_date}<p className="mt-2 text-muted-foreground">{source.reason}</p><p className="mt-2">计划默认人工复核；需要自动提醒时，请另设行情条件。</p></div>}
     {(!pattern||runId)&&<form className="mb-4 grid gap-3 rounded border border-border p-4 sm:grid-cols-2" onSubmit={async e=>{
       e.preventDefault();
-      if(writing.current||busy||hide||loading||!recordsReady||!!loadError||sourceLoading||(runId&&!source))return;
+      if(writing.current||busy||hide||loading||!recordsReady||loadError||sourceLoading||(runId&&!source))return;
       setSaved("");setSavedId("");setError("");
       const code=normalizeMarketSymbol(symbol);
       if(!code){setError("股票代码无效，请核对后再保存。");symbolInput.current?.focus();return;}

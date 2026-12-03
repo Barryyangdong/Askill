@@ -66,7 +66,7 @@ function repoWithRuns(): string {
 test("batch:--provider / --model 覆盖后台默认,批次开始前解析一次、每个子进程拿同一份来源描述;没配来源当场报错;v1 参数报错", () => {
   const repo = repoWithRuns();
   const envs: NodeJS.ProcessEnv[] = [];
-  const runner = (argv: string[], env: NodeJS.ProcessEnv) => { envs.push(env); return { status: 0 }; };
+  const runner = (_argv: string[], env: NodeJS.ProcessEnv) => { envs.push(env); return { status: 0 }; };
   try {
     runBatch({ symbols: ["300308", "002463"], batchId: "bt-provider", repoRoot: repo, python: "python3", provider: "cli-codex", runner });
     assert.equal(envs.length, 2);

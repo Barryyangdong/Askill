@@ -586,7 +586,7 @@ function npmExeEntry(bin: string): string | null {
 }
 
 export function executableInvocation(
-  bin: string, args: string[], env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform,
+  bin: string, args: string[], _env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform,
 ): { file: string; args: string[] } {
   if (platform !== "win32") return { file: bin, args };
   const ext = path.win32.extname(bin).toLowerCase();

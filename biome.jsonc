@@ -1,0 +1,76 @@
+// Biome 只做 lint、不做格式化：许多测试按源码文字断言，整库重排版会白白改动每个文件。
+// 开着的是能抓到真问题的规则（未用变量与导入、不安全的 finally / 可选链、空字符类等），保持零条；
+// 关掉的是风格类或与本仓库写法冲突的规则，理由写在旁边。新增规则先清零再打开。
+{
+	"$schema": "./orchestrator/node_modules/@biomejs/biome/configuration_schema.json",
+	"vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+	"files": {
+		"includes": [
+			"orchestrator/src/**/*.ts",
+			"orchestrator/test/**/*.ts",
+			"orchestrator/scripts/**",
+			"desktop/src/**/*.ts",
+			"desktop/src/**/*.tsx",
+			"desktop/test/**/*.ts",
+			"skills/askill/scripts/**/*.mjs",
+			"scripts/**/*.mjs",
+			"scripts/**/*.mts",
+			"evals/**/*.ts"
+		]
+	},
+	"formatter": { "enabled": false },
+	"assist": { "enabled": false },
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"preset": "recommended",
+			"style": {
+				"noNonNullAssertion": "off", // 已由类型收窄保证的地方大量使用
+				"useTemplate": "off",
+				"useImportType": "off", // 交给 TypeScript 的 verbatimModuleSyntax 处理
+				"useShorthandFunctionType": "off",
+				"useExponentiationOperator": "off"
+			},
+			"suspicious": {
+				"noExplicitAny": "off",
+				"noArrayIndexKey": "off", // 只读列表按位置渲染
+				"useIterableCallbackReturn": "off",
+				"noControlCharactersInRegex": "off", // 清洗外部文本时有意匹配控制字符
+				"noAssignInExpressions": "off",
+				"noTemplateCurlyInString": "off", // 提示词模板与 shell 占位符
+				"noPrototypeBuiltins": "off",
+				"noConfusingVoidType": "off",
+				"noImplicitAnyLet": "off"
+			},
+			"complexity": {
+				"useLiteralKeys": "off",
+				"noImportantStyles": "off",
+				"useOptionalChain": "off",
+				"noCommaOperator": "off",
+				"noAdjacentSpacesInRegex": "off",
+				"noUselessStringRaw": "off",
+				"noUselessFragments": "off",
+				"noUselessEscapeInRegex": "off"
+			},
+			"correctness": {
+				"useExhaustiveDependencies": "off", // 依赖数组按意图手写，自动补全会改变刷新时机
+				"noComponentHookFactories": "off",
+				"noVoidTypeReturn": "off"
+			},
+			"performance": { "useDomNodeTextContent": "off" },
+			"a11y": {
+				// 可访问性另有浏览器测试按角色与名称核对；这几条与现有分页、表格行键盘导航的写法冲突
+				"useButtonType": "off",
+				"useSemanticElements": "off",
+				"useAriaPropsSupportedByRole": "off",
+				"noStaticElementInteractions": "off",
+				"useKeyWithClickEvents": "off",
+				"noNoninteractiveTabindex": "off",
+				"noAutofocus": "off",
+				"noLabelWithoutControl": "off",
+				"useFocusableInteractive": "off",
+				"noNoninteractiveElementToInteractiveRole": "off"
+			}
+		}
+	}
+}

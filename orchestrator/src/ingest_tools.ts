@@ -87,6 +87,7 @@ function writeReceipts(root: string, receipts: Receipts): void {
   try {
     fs.writeFileSync(tmp, JSON.stringify(receipts), { flag: "wx", mode: 0o600 });
     fs.renameSync(tmp, path.join(root, RECEIPTS));
+  // biome-ignore lint/correctness/noUnsafeFinally: 清理临时文件时只吞「本来就不在」，其他错误要报出来
   } finally { try { fs.unlinkSync(tmp); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; } }
 }
 

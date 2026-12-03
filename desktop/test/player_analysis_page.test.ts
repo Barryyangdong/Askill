@@ -9,7 +9,7 @@ test("比赛主操作登录后开始采集，同时保留独立的默认浏览�
   await withRenderer(async r=>{
     const {PlayerSync}=await r.load("/src/verticals/finance/components/PlayerSync.tsx");
     const html=r.html(PlayerSync,{onChanged:()=>{}});
-    assert.match(html,/<form\b[^]*?登录并采集<\/button>[^]*?<button type="button"[^>]*>用默认浏览器查看<\/button>[^]*?<\/form>/);
+    assert.match(html,/<form\b[\s\S]*?登录并采集<\/button>[\s\S]*?<button type="button"[^>]*>用默认浏览器查看<\/button>[\s\S]*?<\/form>/);
   });
 });
 

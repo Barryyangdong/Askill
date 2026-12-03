@@ -11,7 +11,8 @@
     "prerun": "node ../scripts/check-node.mjs",
     "run": "node src/run.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "pretest": "node ../scripts/check-node.mjs",
+    "lint": "biome lint --error-on-warnings ..",
+    "pretest": "node ../scripts/check-node.mjs && biome lint --error-on-warnings ..",
     "test": "node --test --experimental-test-coverage \"test/*.test.ts\""
   },
   "dependencies": {
@@ -24,6 +25,7 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.9",
     "@types/node": "^22.13.0",
     "typescript": "^5.7.0"
   }

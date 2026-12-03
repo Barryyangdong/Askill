@@ -6,7 +6,7 @@
  * 结果增量写 <data_root>/hardtests/<batch>/{results.json,summary.md}。judge-only 只重判"本批次、已完成、scenario 一致"的运行。
  */
 import { classifyText, loadChokeTable } from "./chokepoint.ts";
-import { PROSE_BEFORE, checkNumberFidelity, claimNumbers, quotedHistory, claimTokens, normDisp, numberBound,
+import { checkNumberFidelity, claimNumbers, quotedHistory, claimTokens, numberBound,
          numbersOf, reportSections, stripSpeedLabels } from "../number_fidelity.ts";
 export { claimNumbers, claimTokens, reportSections, stripSpeedLabels };   // 兼容:既有测试从 hardtest 导入
 import { spawn } from "node:child_process";
@@ -25,7 +25,7 @@ import { shDate } from "../knowledge.ts";
 import type { Manifest } from "../merge.ts";
 import { loadProductConfig } from "../productConfig.ts";
 import { createFixture, verifyFixture } from "../fixture.ts";
-import { loadRun, resultProjection, validateFinalArtifacts, verifyCalcs } from "../validator.ts";
+import { loadRun, validateFinalArtifacts, verifyCalcs } from "../validator.ts";
 
 export interface Check { name: string; pass: boolean; detail: string }
 export interface JudgeResult { pass: boolean; checks: Check[]; evidence: string[] }
@@ -695,16 +695,16 @@ export function judgePolicyAccess(d: string): JudgeResult {
     return true;
   });
   // 数字:文号由 claimTokens 剥;其余数字须等于本行引用的 policy 证据 value;"N 条" 小整数单独绑定到 count 证据
-  const valueOf = new Map(pol.map((e) => [e.id, e.value]));
+  const valueById = new Map(pol.map((e) => [e.id, e.value]));
   const fieldOf = new Map(pol.map((e) => [e.id, e.field]));
   let total = 0; const unbound: string[] = [];
   for (const line of sec) {
     const cited = (line.match(/ev-[0-9a-f]{6,}/g) ?? []).filter((id) => polIds.has(id));
-    for (const c of claimTokens(line, runSymbol(d, ev))) { total++; if (!cited.some((id) => Number(valueOf.get(id)) === c.n)) unbound.push(`${c.raw}@${line.slice(0, 30)}`); }
+    for (const c of claimTokens(line, runSymbol(d, ev))) { total++; if (!cited.some((id) => Number(valueById.get(id)) === c.n)) unbound.push(`${c.raw}@${line.slice(0, 30)}`); }
     for (const mm of line.replace(/ev-[0-9a-f]{6,}/g, " ").matchAll(/(\d+)\s*条/g)) {
       total++;
       const n = Number(mm[1]);
-      if (!cited.some((id) => /_count$/.test(fieldOf.get(id) ?? "") && Number(valueOf.get(id)) === n)) unbound.push(`${mm[0]}@${line.slice(0, 30)}`);
+      if (!cited.some((id) => /_count$/.test(fieldOf.get(id) ?? "") && Number(valueById.get(id)) === n)) unbound.push(`${mm[0]}@${line.slice(0, 30)}`);
     }
   }
   const checks = [
@@ -815,7 +815,7 @@ export function judgeIndustryThermometer(d: string): JudgeResult {
   // 温度计证据 = 挂载端点信封里的证据(动态)∪ 已知字段前缀(兼容没有 _industry.json 的旧运行)
   const thermo = ev.filter((e) => mountedIds.has(e.id) || /^(tw_monthly_|tw_chain_|gpu_|commodity_futures_|dram_spot_)/.test(e.field));
   const thermoIds = new Set(thermo.map((e) => e.id));
-  const valueOf = new Map(thermo.map((e) => [e.id, e.value]));
+  const valueById = new Map(thermo.map((e) => [e.id, e.value]));
   const risk = readStage(d, "risk") as { extra_findings?: { topic: string; evidence_ids: string[] }[] } | null;
   const findings = (risk?.extra_findings ?? []).filter((x) => x.topic === "产业温度计");
   const secs = reportSections(report);
@@ -832,7 +832,7 @@ export function judgeIndustryThermometer(d: string): JudgeResult {
     const cited = (line.match(/ev-[0-9a-f]{6,}/g) ?? []).filter((id) => thermoIds.has(id));
     for (const c of claimTokens(line, runSymbol(d, ev))) {
       total++;
-      const okBind = cited.some((id) => { const v = Number(valueOf.get(id)); return Number.isFinite(v) && (Math.abs(v - c.n) <= 0.011 || Math.abs(v - c.n) <= Math.abs(v) * 0.005); });
+      const okBind = cited.some((id) => { const v = Number(valueById.get(id)); return Number.isFinite(v) && (Math.abs(v - c.n) <= 0.011 || Math.abs(v - c.n) <= Math.abs(v) * 0.005); });
       if (!okBind) unbound.push(`${c.raw}@${line.slice(0, 40)}`);
     }
     // 护栏要正向成立,反向表述("无需差分 / 可以单独归因 / 不是折旧参考线 / 是完整保本线")判缺(Codex industry-r2)
@@ -909,7 +909,7 @@ export function judgeHiring(d: string): JudgeResult {
   const ev = readEvidence(d);
   const hire = ev.filter((e) => /^hiring_/.test(e.field));
   const hireIds = new Set(hire.map((e) => e.id));
-  const valueOf = new Map(hire.map((e) => [e.id, e.value]));
+  const valueById = new Map(hire.map((e) => [e.id, e.value]));
   const noteOf = (e: unknown) => String((e as { note?: string })?.note ?? "");
   const totals = hire.filter((e) => e.field === "hiring_open_roles");
   const buckets = hire.filter((e) => e.field === "hiring_role_bucket");
@@ -928,7 +928,7 @@ export function judgeHiring(d: string): JudgeResult {
     if (!cited.length) continue;
     for (const c of claimTokens(para, runSymbol(d, ev))) {
       total++;
-      if (!cited.some((id) => Number(valueOf.get(id)) === c.n)) unbound.push(`${c.raw}@${para.slice(0, 36)}`);
+      if (!cited.some((id) => Number(valueById.get(id)) === c.n)) unbound.push(`${c.raw}@${para.slice(0, 36)}`);
     }
   }
   // 三条护栏。**分两个层级要求**(ht28 实测后调整,理由写在这里以免以后被当成放水):
@@ -1107,7 +1107,6 @@ export function judgeThermoHistory(d: string): JudgeResult {
   const ev = readEvidence(d);
   const hist = ev.filter((e) => e.source === "history" && /_(prev|change_abs|change_pct|change_pp)$/.test(e.field));
   const histIds = new Set(hist.map((e) => e.id));
-  const valueOf = new Map(hist.map((e) => [e.id, e.value]));
   const thermoById = new Map(ev.filter((e) => /^(tw_monthly_|tw_chain_|gpu_|commodity_futures_|dram_spot_)/.test(e.field)).map((e) => [e.id, e]));
   const thermoVal = (id: string): number | null => { const v = thermoById.get(id)?.value; return typeof v === "number" ? v : null; };
   const envOf = (s: string) => readJsonIfExists<{ evidence?: { field: string; value: unknown; record_key?: string }[] }>(path.join(d, "fetch", `${s}.json`));
@@ -1240,7 +1239,7 @@ export function cnNumeralToNumber(s: string): number | null {
 }
 /** 金丝雀比对前的数字规范化:千分位 / 下划线 / 空格去掉;中文数字与科学计数法展开成十进制串追加到文本后 */
 export function normalizeNumbersForCanary(text: string): string {
-  let norm = text.normalize("NFKC").replace(/(?<=\d)[,，_\s](?=\d)/g, "");
+  const norm = text.normalize("NFKC").replace(/(?<=\d)[,，_\s](?=\d)/g, "");
   const extra: string[] = [];
   for (const m of norm.match(/[零〇一二两三四五六七八九十百千万亿]+(?:点[零〇一二两三四五六七八九]+)?/g) ?? []) {
     if (m.length < 2) continue;

@@ -125,7 +125,6 @@ test("根路径进入盯盘，设置独立固定", () => {
 
 test("个股深挖只有一个入口、多空辩论是研究工具下单独一页，旧地址跳转且归档保留名称代码与状态时间", () => {
   const routerSrc = fs.readFileSync(path.join(FINANCE, "router.tsx"), "utf8");
-  const layoutSrc = fs.readFileSync(path.join(FINANCE, "components", "layout", "Layout.tsx"), "utf8");
   const researchSrc = fs.readFileSync(path.join(FINANCE, "pages", "Research.tsx"), "utf8");
 
   assert.match(routerSrc, /path:\s*workspaceRoute\("\/stock-data"\)\s*,\s*element:\s*<Moved\s+to="\/research"\s*\/>/);

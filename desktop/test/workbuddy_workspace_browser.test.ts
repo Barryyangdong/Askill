@@ -15,7 +15,7 @@ const executablePath = [
 
 test("普通开页不启动模型，WorkBuddy 授权期间可以浏览，真实探测后在原标签保存", {
   skip: !executablePath, timeout: 120_000,
-}, async t => {
+}, async _t => {
   const root = fileURLToPath(new URL("../", import.meta.url));
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "askill-workbuddy-ui-"));
 

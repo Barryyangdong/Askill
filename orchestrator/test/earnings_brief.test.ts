@@ -331,7 +331,7 @@ const US_YAHOO = { quoteSummary: { result: [{
   ] },
   earningsHistory: { history: [{ currency: "USD" }] },
 }] } };
-const usDay = (d: string, dst: boolean) => et(`${d}T09:30:00`, !dst ? false : true);
+const usDay = (d: string, dst: boolean) => et(`${d}T09:30:00`, !!dst);
 const US_KLINE = { chart: { result: [{
   timestamp: [usDay("2025-10-30", true), usDay("2025-10-31", true), usDay("2026-01-29", false), usDay("2026-01-30", false), usDay("2026-04-29", true), usDay("2026-04-30", true), usDay("2026-07-30", true), usDay("2026-07-31", true)],
   indicators: { quote: [{ close: [1, 1, 1, 1, 1, 1, 1, 1] }], adjclose: [{ adjclose: [200, 210, 220, 209, 100, 103, 50, 60] }] },

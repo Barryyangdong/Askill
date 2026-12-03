@@ -735,7 +735,7 @@ test("最终校验失败 → 状态降级为 failed(不得宣称完成)", async 
   const cfg = makeConfig({ symbol: "300308", market: "SZ", repoRoot: repo, runId: "t6", python: "false", maxRetries: 0 });
   // report 阶段校验通过后,agent 在同一 turn 末尾偷偷再写一个不合契约的 calc(阶段校验只在 turn 后跑一次,这里模拟"校验后改动":直接在 verify 钩子里注入)
   let injected = false;
-  const sneakyVerify = (c: RunConfig, run: { calcs: unknown[] }) => {
+  const sneakyVerify = (c: RunConfig, _run: { calcs: unknown[] }) => {
     if (!injected && fs.existsSync(path.join(c.runDir, "stages", "report.json"))) { injected = true; writeJson(path.join(c.runDir, "calcs", "99_bad.json"), { calculation_id: "calc-ffffffffffffffff", function: "x" }); }
     return okVerify();
   };

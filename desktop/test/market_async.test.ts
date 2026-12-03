@@ -66,7 +66,7 @@ test('实际 K 线组件：回看切美股周线再回 A 股可操作且请求�
  let tree=render('600519'); assert.equal(calls[0].policy,'prefer'); calls[0].resolve({}); await tick(); tree=render('600519');
  nodes(tree).find(n=>n.type==='button'&&n.props['aria-label']==='刷新 K 线').props.onClick();
  tree=render('600519'); assert.equal(calls.at(-1).policy,'fresh'); calls.at(-1).resolve({}); await tick(); tree=render('600519');
- let replay=nodes(tree).find(n=>n.type==='button'&&n.props.children==='逐日回看'); assert.ok(replay); replay.props.onClick();
+ const replay=nodes(tree).find(n=>n.type==='button'&&n.props.children==='逐日回看'); assert.ok(replay); replay.props.onClick();
  tree=render('600519'); assert.ok(nodes(tree).some(n=>n.type==='button'&&n.props.children==='退出回看'));
  tree=render('AAPL'); assert.equal(calls.at(-1).body.period,'day');
  const toggle=nodes(tree).find(n=>n.props?.label==='周期'); toggle.props.onChange('week');

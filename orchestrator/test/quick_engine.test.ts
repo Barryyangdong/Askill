@@ -325,6 +325,6 @@ test("契约内十六个长段落可全部交付，不受额外展示上限误�
   });
   const events = await eventsOf(engine, await quickRoute());
   assert.equal(events.at(-1)?.type, "completed");
-  assert.equal((events[1].payload?.citations as unknown[]).length, 16);
+  assert.equal((events[1].payload!.citations as unknown[]).length, 16);
   assert.ok(String(events[1].payload?.answer).length > 30_000);
 });

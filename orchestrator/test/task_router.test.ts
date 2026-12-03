@@ -244,9 +244,9 @@ test("材料解析器不能改引用、伪造 ready 版本或泄露额外字段"
   const base = task();
   const badResolvers = [
     async () => ({ kind: "report" as const, id: "other", status: "ready" as const, revision: "rev-1" }),
-    async (value: ResearchTask, ref: TaskInputRef) => ({ ...ref, status: "ready" as const }),
-    async (value: ResearchTask, ref: TaskInputRef) => ({ ...ref, status: "missing" as const, revision: "rev-secret" }),
-    async (value: ResearchTask, ref: TaskInputRef) => ({ ...ref, status: "ready" as const, revision: "rev-1", path: "/secret" }),
+    async (_value: ResearchTask, ref: TaskInputRef) => ({ ...ref, status: "ready" as const }),
+    async (_value: ResearchTask, ref: TaskInputRef) => ({ ...ref, status: "missing" as const, revision: "rev-secret" }),
+    async (_value: ResearchTask, ref: TaskInputRef) => ({ ...ref, status: "ready" as const, revision: "rev-1", path: "/secret" }),
   ];
   for (const resolve of badResolvers) {
     const instance = new TaskRouter({ materials: { resolve }, operations: { async validate() {} } });

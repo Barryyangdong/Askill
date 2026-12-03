@@ -48,7 +48,7 @@ test('migrated history row and mode sample links carry exact row target and sour
 test('JourneyLink context uses actual business date while explicit destination remains authoritative',async()=>{
  await withRenderer(async r=>{
   const {MemoryRouter}=await r.load('react-router-dom');const {JourneyLink}=await r.load('/src/verticals/finance/components/JourneyLink.tsx');
-  const html=r.html(()=>createElement(MemoryRouter,{initialEntries:['/daily-review?date=2026-11-13&symbol=600001']},createElement(JourneyLink,{to:'/research?symbol=600002',context:{date:'2026-11-16'},children:'继续研究'})),{});
+  const html=r.html(()=>createElement(MemoryRouter,{initialEntries:['/daily-review?date=2026-11-13&symbol=600001']},createElement(JourneyLink,{to:'/research?symbol=600002',context:{date:'2026-11-16'}},'继续研究')),{});
   const target=url(links(html)[0]!);assert.equal(target.searchParams.get('date'),'2026-11-16');assert.equal(target.searchParams.get('symbol'),'600002');
   assert.equal(url(target.searchParams.get('returnTo')!).searchParams.get('date'),'2026-11-16');assert.doesNotMatch(html,/context=/);
   const explicit=url(journeyHref('/shortline?date=2026-11-12','/shortline/history','?date=2026-11-13',{date:'2026-11-16'}));assert.equal(explicit.searchParams.get('date'),'2026-11-12');
@@ -59,7 +59,7 @@ test('JourneyLink context uses actual business date while explicit destination r
 test('precise research and note targets remain independent of source IDs and preserve implemented anchors',async()=>{
  await withRenderer(async r=>{
   const {MemoryRouter}=await r.load('react-router-dom');const {JourneyLink}=await r.load('/src/verticals/finance/components/JourneyLink.tsx');
-  const render=(to:string)=>r.html(()=>createElement(MemoryRouter,{initialEntries:['/research?run=sourceRun&symbol=600001#observation-sourceThesis']},createElement(JourneyLink,{to,children:'保存后查看'})),{});
+  const render=(to:string)=>r.html(()=>createElement(MemoryRouter,{initialEntries:['/research?run=sourceRun&symbol=600001#observation-sourceThesis']},createElement(JourneyLink,{to},'保存后查看')),{});
   const note=url(links(render('/notes?id=noteB&private=secret'))[0]!);
   assert.equal(note.searchParams.get('id'),'noteB');assert.equal(note.searchParams.get('run'),null);assert.equal(note.searchParams.get('private'),null);
   const origin=url(note.searchParams.get('returnTo')!);assert.equal(origin.searchParams.get('run'),'sourceRun');assert.equal(origin.hash,'#observation-sourceThesis');
