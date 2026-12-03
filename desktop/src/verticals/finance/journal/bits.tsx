@@ -49,7 +49,7 @@ export function GroupTable({ title, hint, groups, hide, empty }: { title: string
                 <th className="px-2 py-1.5 text-right font-normal">平均每笔</th>
                 <th className="px-2 py-1.5 text-right font-normal">胜率</th>
                 <th className="px-2 py-1.5 text-right font-normal">最好 / 最差</th>
-                <th className="px-2 py-1.5 text-right font-normal">净盈亏(元)</th>
+                <th className="px-2 py-1.5 text-right font-normal">净盈亏（元）</th>
               </tr>
             </thead>
             <tbody>
@@ -77,7 +77,7 @@ export function GroupTable({ title, hint, groups, hide, empty }: { title: string
           </table>
         </div>
       )}
-      <p className="mt-2 text-micro text-3">笔数写成「有盈亏的 / 全部」;胜率不算持平;净盈亏只加有成交明细的、已卖出的部分。</p>
+      <p className="mt-2 text-micro text-3">笔数写成「有盈亏的 / 全部」；胜率不算持平；净盈亏只加有成交明细的、已卖出的部分。</p>
     </Panel>
   );
 }
@@ -104,7 +104,7 @@ export function Slot<T>({ st, label, slow, children }: { st: Load<T>; label: str
     );
   }
   if (st.state === "failed") {
-    return <div className="panel p-4"><p role="status" className="alert-error text-caption">{label}这次没取到:{st.why || "原因不明"}。可点右上角刷新重试。</p></div>;
+    return <div className="panel p-4"><p role="status" className="alert-error text-caption">{label}这次没取到：{st.why || "原因不明"}。可点右上角刷新重试。</p></div>;
   }
   return <>{children(st.data)}</>;
 }
