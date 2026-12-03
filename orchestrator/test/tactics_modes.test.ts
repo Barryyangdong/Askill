@@ -1,0 +1,540 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import "../src/finance/register.ts";
+import { tacticsAction, tacticsView, tacticsDeps, tacticsIdle, tacticsPanelIdle, type PyReply, type TacticsView } from "../src/finance/tactics.ts";
+import {
+  BOOK_STEP_DAYS, MAX_RUNS_PER_MODE, advanceBook, checkModeSettings, resolveMode, tacticModeBooksJob, tacticModesIdle, weekdaysBetween,
+  type BookSummary, type ModeRunRecord, type ModeRunSummary, type ModeView,
+} from "../src/finance/tactic_modes.ts";
+import { ServiceError, ledgerKinds, listTools, runTool, type ServiceContext } from "../src/service.ts";
+import { currentPlugin } from "../src/plugin.ts";
+import { FINANCE_SCHEDULE } from "../src/finance/schedule.ts";
+
+const REPO = fileURLToPath(new URL("../../", import.meta.url));
+const signal = new AbortController().signal;
+const SETTINGS = { range: { months: 6 }, commission_bps: 2.5, slippage_pct: 0.1, oos_ratio: 0.3, capital: 200000 };
+const AST = { name: "首板试验", scope: "stock", stock: { mode: "all", items: [{ ind: "zt", op: "is", value: true }] } };
+/** 2026-11-25 当成休市日：Python 会落回前一个交易日 */
+const HOLIDAYS = new Set(["2026-11-25"]);
+
+type Handler = (req: Record<string, unknown>) => PyReply | Promise<PyReply>;
+const STATS = { n: 373, win_rate: 43.7, profit_loss_ratio: 0.85, avg_return: -1.08, max_gain: 38.52, max_loss: -27.2, low_sample: false, holding: 5 };
+const report = (n = 373) => ({
+  header: { ran_at: "2026-12-03T21:33:23+08:00", data_as_of: "2026-12-03", range: { requested_start: "2026-06-03", requested_end: "2026-12-03", start: "2026-06-03", end: "2026-12-03" }, trading_days: 125 },
+  stats: { ...STATS, n }, rules_text: ["【战法 1】首板"],
+  capital: { initial: 200000, final: 115209.58, total_return_pct: -42.4, max_drawdown: { pct: 49.37, peak_date: "2026-06-22", trough_date: "2026-11-27", recovered_date: null } },
+  curve: [{ date: "2026-06-03", equity: 200000 }], samples: [{ code: "600000" }, { code: "600001" }],
+  strategies: [{ index: 0, id: "t", version: 1, label: "首板试验（v1）" }, { index: 1, id: "preset:second_board", version: null, label: "二板确认" }],
+  statement: "历史统计不代表未来收益，不构成投资建议",
+});
+const prevDay = (day: string): string => {
+  const d = new Date(`${day}T00:00:00Z`);
+  do d.setUTCDate(d.getUTCDate() - 1); while (d.getUTCDay() === 0 || d.getUTCDay() === 6 || HOLIDAYS.has(d.toISOString().slice(0, 10)));
+  return d.toISOString().slice(0, 10);
+};
+const tradingDay = (day: string): string => {
+  const dow = new Date(`${day}T00:00:00Z`).getUTCDay();
+  return dow === 0 || dow === 6 || HOLIDAYS.has(day) ? prevDay(day) : day;
+};
+
+/** Python 的替身。模式的校验照样补默认值；账本按「模式名 + 资金」当指纹，带来的 state 对不上就拒绝 */
+function fakePython(over: Record<string, Handler> = {}, panelLast = "2026-12-03"): Record<string, unknown>[] {
+  const calls: Record<string, unknown>[] = [];
+  const base: Record<string, Handler> = {
+    indicators: () => ({ ok: true, result: { indicators: [{ id: "zt" }], not_in_phase1: [], note: "" } }),
+    presets: () => ({ ok: true, result: { note: "示例", presets: [{ id: "second_board", note: "示例", description: "二板", tactic: { ...AST, name: "二板确认" }, valid: true, rules_text: ["【选股范围】独立个股"] }] } }),
+    panel_status: () => ({ ok: true, result: { empty: false, first: "2026-04-03", last: panelLast, days: 164, ready: true, updating: null } }),
+    validate: (req) => ({ ok: true, result: { valid: true, errors: [], rules: [], rules_text: ["【选股范围】独立个股"], tactic: { ...(req.tactic as object), default_hold: 10 } } }),
+    run: () => ({ ok: true, result: { header: {}, default_hold: 5, stats: { n: 1 }, rules_text: [] } }),
+    mode_validate: (req) => {
+      const mode = req.mode as { strategies: Record<string, unknown>[] };
+      return {
+        ok: true, result: {
+          valid: true, errors: [], rules: [{ section: "名额", text: "最多同时持有 5 只" }], rules_text: ["【名额】最多同时持有 5 只"], statement: "历史统计不代表未来收益，不构成投资建议",
+          mode: { max_holdings: 5, default_tier: 10, ...mode, strategies: mode.strategies.map((s) => ({ enabled: true, pick_cap: "auto", lot: "equal", gate: { mode: "always", items: [] }, reserve: 0, ...s, ...(s.preset ? { id: `preset:${s.preset as string}`, version: null, tactic: { name: "二板确认" } } : {}) })) },
+        },
+      };
+    },
+    mode_run: () => ({ ok: true, result: report() }),
+    mode_book: (req) => {
+      const fp = `${(req.mode as { name: string }).name}|${req.capital}|${req.start}`;
+      const state = req.state as { fp: string; as_of: string; steps: number } | null;
+      if (state && state.fp !== fp) return { ok: false, refused: { reason: "账本状态和现在的模式或设置对不上", remedy: "不带 state 重算" } };
+      const asOf = tradingDay(req.as_of as string);
+      const steps = (state?.steps ?? 0) + 1;
+      return {
+        ok: true, result: {
+          statement: "历史统计不代表未来收益，不构成投资建议", state: { fp, as_of: asOf, steps },
+          sim: { as_of: asOf, start: req.start, days: steps, equity: 200000 + steps * 100, day_pnl: 100, total_pnl: steps * 100, total_pnl_pct: steps * 0.05, position_pct: 40, holdings: [{ code: "600000" }], plan: { open: true, candidates: [{ code: "688000" }] } },
+        },
+      };
+    },
+  };
+  tacticsDeps.python = async (_ctx, req) => { calls.push(req); return (over[String(req.action)] ?? base[String(req.action)]!)(req); };
+  return calls;
+}
+
+async function withRoot(fn: (ctx: ServiceContext, root: string) => Promise<void>): Promise<void> {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "askill-modes-"));
+  const original = tacticsDeps.python;
+  try { await fn({ dataRoot: root, repoRoot: REPO, python: "python3", node: process.execPath }, root); }
+  finally {
+    await tacticsIdle(); await tacticsPanelIdle(); await tacticModesIdle();
+    tacticsDeps.python = original;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+type View = Omit<TacticsView, "modes"> & { modes: ModeView[] };
+const act = (ctx: ServiceContext, body: Record<string, unknown>) => tacticsAction(ctx, body, signal);
+const view = async (ctx: ServiceContext) => (await tacticsView(ctx)) as unknown as View;
+const code = (c: string) => (e: unknown) => e instanceof ServiceError && e.code === c;
+const newTactic = async (ctx: ServiceContext, name = "首板试验") => (await act(ctx, { action: "save", base_version: 0, tactic: { ...AST, name } })) as { id: string; version: number };
+const spec = (tacticId: string, over: Record<string, unknown> = {}) => ({
+  name: "首板 + 二板", max_holdings: 5,
+  strategies: [{ ref: { kind: "tactic", id: tacticId, version: 1 }, lot: 2 }, { ref: { kind: "preset", id: "second_board" }, reserve: 2 }],
+  ...over,
+});
+const newMode = async (ctx: ServiceContext, tacticId: string, over: Record<string, unknown> = {}) =>
+  (await act(ctx, { action: "mode_save", base_version: 0, mode: spec(tacticId, over) })) as { ok: true; id: string; version: number; view: View };
+const runOnce = async (ctx: ServiceContext, id: string) => {
+  const started = (await act(ctx, { action: "mode_run", id, settings: SETTINGS })) as { run_id: string; status: string };
+  await tacticsIdle();
+  return (await act(ctx, { action: "mode_run_get", run_id: started.run_id })) as ModeRunRecord;
+};
+const bookOf = async (ctx: ServiceContext, id: string) => (await view(ctx)).modes.find((m) => m.id === id)!.book!;
+
+test("保存模式：引用我的战法时换成那个版本的完整规则再交给 Python；存下来的是引用", async () => withRoot(async (ctx, root) => {
+  const calls = fakePython();
+  const t = await newTactic(ctx);
+  const saved = await newMode(ctx, t.id);
+  assert.deepEqual([saved.ok, saved.version], [true, 1]);
+  const sent = calls.find((c) => c.action === "mode_validate")!.mode as { strategies: Record<string, unknown>[]; name: string };
+  assert.deepEqual([sent.strategies[0]!.id, sent.strategies[0]!.version, sent.strategies[0]!.lot], [t.id, 1, 2]);
+  assert.deepEqual(sent.strategies[0]!.tactic, { ...AST, default_hold: 10 }, "交过去的是战法库里存的那一版完整规则");
+  assert.equal("ref" in sent.strategies[0]!, false);
+  assert.deepEqual(sent.strategies[1], { preset: "second_board", reserve: 2 }, "预设只带 id，Python 自己取");
+
+  const mode = saved.view.modes[0]!;
+  assert.deepEqual([mode.name, mode.version, mode.run_count, mode.last_run, mode.book, mode.running], ["首板 + 二板", 1, 0, null, null, false]);
+  const stored = mode.versions[0]!.spec;
+  assert.deepEqual(stored.strategies.map((s) => s.ref), [{ kind: "tactic", id: t.id, version: 1 }, { kind: "preset", id: "second_board" }]);
+  assert.equal("tactic" in stored.strategies[0]!, false, "模式里不再存一份完整规则");
+  assert.deepEqual([stored.strategies[0]!.lot, stored.strategies[0]!.pick_cap, stored.strategies[1]!.reserve, stored.default_tier], [2, "auto", 2, 10], "存的是 Python 补完默认值后的模式");
+  assert.deepEqual(mode.versions[0]!.rules_text, ["【名额】最多同时持有 5 只"]);
+  assert.deepEqual(mode.refs.map((r) => [r.kind, r.name, r.version, r.state]), [["tactic", "首板试验", 1, "ok"], ["preset", "二板确认", null, "ok"]]);
+  assert.deepEqual(mode.problems, []);
+  if (process.platform !== "win32") assert.equal(fs.statSync(path.join(root, "tactics", "modes.json")).mode & 0o777, 0o600);
+}));
+
+test("校验错误逐条透传、校验进程没跑成、引用不存在：都不落盘", async () => withRoot(async (ctx, root) => {
+  const errors = [
+    { path: "strategies[1].tactic.stock.items[0].value", message: "「连板数」要填数字" },
+    { path: "risk[0].value", message: "不开新仓的天数在 1 到 20 之间" },
+  ];
+  const calls = fakePython({ mode_validate: () => ({ ok: true, result: { valid: false, errors, rules: [], rules_text: [] } }) });
+  const t = await newTactic(ctx);
+  assert.deepEqual(await act(ctx, { action: "mode_save", base_version: 0, mode: spec(t.id) }), { ok: false, errors });
+
+  fakePython({ mode_validate: () => ({ ok: false, error: "进程退出码 1：ModuleNotFoundError" }) });
+  await assert.rejects(act(ctx, { action: "mode_save", base_version: 0, mode: spec(t.id) }), (e: unknown) => code("tactics_unavailable")(e) && /没有保存.*ModuleNotFoundError/.test((e as Error).message));
+
+  // 引用了不存在的战法、不存在的版本、没选战法：不问 Python，直接指到那一条
+  calls.length = 0;
+  const calls2 = fakePython();
+  const gone = "00000000-0000-4000-8000-000000000000";
+  const bad = (await act(ctx, { action: "mode_save", base_version: 0, mode: { name: "坏的", strategies: [{ ref: { kind: "tactic", id: gone, version: 1 } }, { ref: { kind: "tactic", id: t.id, version: 9 } }, { lot: 2 }] } })) as { ok: false; errors: { path: string; message: string }[] };
+  assert.deepEqual(bad.errors.map((e) => e.path), ["strategies[0]", "strategies[1]", "strategies[2]"]);
+  assert.match(bad.errors[0]!.message, /已经删掉了/);
+  assert.match(bad.errors[1]!.message, /没有 v9 这个版本/);
+  assert.match(bad.errors[2]!.message, /还没选战法/);
+  assert.equal(calls2.some((c) => c.action === "mode_validate"), false);
+  assert.equal(fs.existsSync(path.join(root, "tactics", "modes.json")), false);
+  assert.equal((await view(ctx)).modes.length, 0);
+  await assert.rejects(act(ctx, { action: "mode_save", base_version: 0, mode: "不是对象" }), /请提供模式/);
+}));
+
+test("保存即新版本：版本只追加，过期的 base_version 被拒", async () => withRoot(async (ctx) => {
+  fakePython();
+  const t = await newTactic(ctx);
+  const first = await newMode(ctx, t.id);
+  const second = (await act(ctx, { action: "mode_save", id: first.id, base_version: 1, mode: spec(t.id, { name: "首板 + 二板 改" }) })) as typeof first;
+  assert.equal(second.version, 2);
+  assert.deepEqual(second.view.modes[0]!.versions.map((v) => [v.version, v.name]), [[1, "首板 + 二板"], [2, "首板 + 二板 改"]]);
+  // 另一个页面还拿着第 1 版在改：不能盖掉第 2 版
+  await assert.rejects(act(ctx, { action: "mode_save", id: first.id, base_version: 1, mode: spec(t.id) }), code("tactic_conflict"));
+  await assert.rejects(act(ctx, { action: "mode_save", id: "00000000-0000-4000-8000-000000000000", base_version: 0, mode: spec(t.id) }), /不在了/);
+  assert.equal((await view(ctx)).modes[0]!.versions.length, 2);
+  await assert.rejects(act(ctx, { action: "mode_nope" }), /不支持的模式操作/);
+}));
+
+test("引用的战法改了版本、在战法库里停用、被删：视图写明；停用的不参与，删了的跑不了", async () => withRoot(async (ctx) => {
+  const calls = fakePython();
+  const t = await newTactic(ctx);
+  const m = await newMode(ctx, t.id);
+
+  await act(ctx, { action: "save", id: t.id, base_version: 1, tactic: { ...AST, name: "首板试验" } });
+  let mode = (await view(ctx)).modes[0]!;
+  assert.deepEqual([mode.refs[0]!.state, mode.refs[0]!.version, mode.refs[0]!.latest_version], ["stale", 1, 2]);
+  assert.match(mode.problems[0]!, /「首板试验」已经改到 v2，模式用的还是 v1/);
+  // 模式钉在 v1：回测交过去的还是 v1 的规则
+  await runOnce(ctx, m.id);
+  assert.equal((calls.find((c) => c.action === "mode_run")!.mode as { strategies: { version: number }[] }).strategies[0]!.version, 1);
+
+  await act(ctx, { action: "toggle", id: t.id, enabled: false });
+  mode = (await view(ctx)).modes[0]!;
+  assert.equal(mode.refs[0]!.state, "disabled");
+  assert.match(mode.problems[0]!, /在战法库里停用了：回测和记账里这一条不参与/);
+  calls.length = 0;
+  const off = await runOnce(ctx, m.id);
+  const sent = calls.find((c) => c.action === "mode_run")!.mode as { strategies: { enabled?: boolean }[] };
+  assert.deepEqual([sent.strategies[0]!.enabled, sent.strategies[1]!.enabled], [false, true], "停用的战法按停用交给 Python");
+  assert.deepEqual(off.notes, ["「首板试验」在战法库里停用了，这次不参与"]);
+
+  await act(ctx, { action: "delete", id: t.id });
+  mode = (await view(ctx)).modes[0]!;
+  assert.deepEqual([mode.refs[0]!.state, mode.refs[0]!.name], ["deleted", "已删除的战法"]);
+  assert.match(mode.problems[0]!, /第 1 条引用的战法已经删掉了：回测和记账都跑不了/);
+  calls.length = 0;
+  await assert.rejects(act(ctx, { action: "mode_run", id: m.id, settings: SETTINGS }), (e: unknown) => code("mode_broken")(e) && /已经删掉了/.test((e as Error).message));
+  assert.equal(calls.some((c) => c.action === "mode_run"), false);
+  assert.equal((await view(ctx)).modes[0]!.run_count, 2, "跑不了的不留记录");
+
+  const store = { schema: 1 as const, tactics: [], runs: {} };
+  assert.deepEqual(resolveMode({ name: "x", strategies: "不是数组" }, store, true).errors, [], "形状不对的交给 Python 去报");
+}));
+
+test("模式回测：先返回在跑，跑完落盘摘要和完整报告；概览可以不带样本明细", async () => withRoot(async (ctx, root) => {
+  let finish!: (r: PyReply) => void;
+  const calls = fakePython({ mode_run: () => new Promise<PyReply>((resolve) => { finish = resolve; }) });
+  const t = await newTactic(ctx);
+  const m = await newMode(ctx, t.id);
+  const started = (await act(ctx, { action: "mode_run", id: m.id, settings: SETTINGS })) as { run_id: string; status: string };
+  assert.equal(started.status, "running");
+  assert.match(started.run_id, /^\d{8}-\d{6}-[0-9a-f]{6}$/);
+  let mode = (await view(ctx)).modes[0]!;
+  assert.deepEqual([mode.running, mode.last_run!.status], [true, "running"]);
+  await assert.rejects(act(ctx, { action: "mode_run", id: m.id, settings: SETTINGS }), (e: unknown) => code("tactic_busy")(e) && /正在回测/.test((e as Error).message));
+  await assert.rejects(act(ctx, { action: "mode_delete", id: m.id }), code("tactic_busy"));
+
+  finish({ ok: true, result: report(17) });
+  await tacticsIdle();
+  const request = calls.find((c) => c.action === "mode_run")!;
+  assert.deepEqual([request.range, request.capital, request.commission_bps, request.slippage_pct, request.oos_ratio], [{ months: 6 }, 200000, 2.5, 0.1, 0.3]);
+
+  const record = (await act(ctx, { action: "mode_run_get", run_id: started.run_id })) as ModeRunRecord;
+  assert.deepEqual([record.status, record.mode_id, record.mode_version, record.name, (record.stats as { n: number }).n], ["done", m.id, 1, "首板 + 二板", 17]);
+  assert.deepEqual(record.capital, { initial: 200000, final: 115209.58, total_return_pct: -42.4, max_drawdown_pct: 49.37 });
+  assert.deepEqual([record.range, record.trading_days, record.data_as_of], [{ start: "2026-06-03", end: "2026-12-03" }, 125, "2026-12-03"]);
+  assert.equal((record.report as { samples: unknown[] }).samples.length, 2);
+  assert.deepEqual([record.previous, record.samples_omitted], [null, false]);
+  assert.deepEqual(record.links, [{ index: 0, kind: "tactic", id: "t", run_id: null }, { index: 1, kind: "preset", id: "second_board", run_id: null }]);
+  const brief = (await act(ctx, { action: "mode_run_get", run_id: started.run_id, samples: false })) as ModeRunRecord;
+  assert.deepEqual([(brief.report as { samples: unknown[] }).samples, brief.samples_omitted, (brief.report as { curve: unknown[] }).curve.length], [[], true, 1]);
+
+  mode = (await view(ctx)).modes[0]!;
+  assert.deepEqual([mode.running, mode.run_count, mode.last_run!.status], [false, 1, "done"]);
+  assert.equal("report" in mode.last_run!, false, "视图里只带摘要");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, "tactics", "mode-runs", m.id, `${started.run_id}.json`), "utf8")).status, "done");
+  await assert.rejects(act(ctx, { action: "mode_run_get", run_id: "20260101-000000-abcdef" }), code("not_found"));
+}));
+
+test("模式回测被拒绝、出错、输出不对：各记各的状态，都不写成完成", async () => withRoot(async (ctx) => {
+  let reply: () => PyReply | Promise<PyReply> = () => ({ ok: false, refused: { reason: "本机还没有战法面板数据", remedy: "先在战法页把面板补上" } });
+  fakePython({ mode_run: () => reply() });
+  const m = await newMode(ctx, (await newTactic(ctx)).id);
+  const refused = await runOnce(ctx, m.id);
+  assert.deepEqual([refused.status, refused.refused, refused.report, refused.stats], ["refused", { reason: "本机还没有战法面板数据", remedy: "先在战法页把面板补上" }, null, null]);
+  reply = () => ({ ok: false, error: "模式回测内部执行失败（KeyError）" });
+  assert.deepEqual(await runOnce(ctx, m.id).then((r) => [r.status, r.error]), ["failed", "模式回测内部执行失败（KeyError）"]);
+  reply = () => { throw new Error("spawn python3 ENOENT"); };
+  assert.match((await runOnce(ctx, m.id)).error!, /ENOENT/);
+  reply = () => ({ ok: true, result: { header: {}, stats: { n: 3 } } });
+  assert.deepEqual(await runOnce(ctx, m.id).then((r) => [r.status, r.error]), ["failed", "回测输出里没有统计结果"]);
+  const listed = ((await act(ctx, { action: "mode_runs", id: m.id })) as { runs: ModeRunSummary[] }).runs;
+  assert.deepEqual(listed.map((r) => r.status), ["failed", "failed", "failed", "refused"], "新的在前");
+}));
+
+test("每个模式只留最近 20 次；对比上一次指向更早的那次完成；删模式连回测和账本一起删", async () => withRoot(async (ctx, root) => {
+  let n = 0;
+  fakePython({ mode_run: () => ({ ok: true, result: report(++n) }) });
+  const m = await newMode(ctx, (await newTactic(ctx)).id);
+  const ids: string[] = [];
+  for (let i = 0; i < MAX_RUNS_PER_MODE + 2; i++) ids.push((await runOnce(ctx, m.id)).run_id);
+  const dir = path.join(root, "tactics", "mode-runs", m.id);
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith(".json"));
+  assert.equal(files.length, MAX_RUNS_PER_MODE);
+  assert.equal(files.includes(`${ids[0]}.json`), false, "最旧的文件删掉");
+  assert.equal((await view(ctx)).modes[0]!.run_count, MAX_RUNS_PER_MODE);
+  await assert.rejects(act(ctx, { action: "mode_run_get", run_id: ids[0] }), code("not_found"));
+  const last = (await act(ctx, { action: "mode_run_get", run_id: ids.at(-1) })) as ModeRunRecord;
+  assert.equal(last.previous!.run_id, ids.at(-2));
+  assert.equal(((await act(ctx, { action: "mode_run_get", run_id: ids[2] })) as ModeRunRecord).previous, null);
+
+  await act(ctx, { action: "mode_toggle", id: m.id, enabled: true, start: "2026-12-01", capital: 200000 });
+  await tacticModesIdle();
+  assert.equal(fs.existsSync(path.join(root, "tactics", "books", `${m.id}.json`)), true);
+  const removed = (await act(ctx, { action: "mode_delete", id: m.id })) as { view: View };
+  assert.deepEqual(removed.view.modes, []);
+  assert.equal(fs.existsSync(dir), false);
+  assert.equal(fs.existsSync(path.join(root, "tactics", "books", `${m.id}.json`)), false);
+}));
+
+test("并发：模式回测和战法回测合在一起最多两个", async () => withRoot(async (ctx) => {
+  const pending: ((r: PyReply) => void)[] = [];
+  const hang = () => new Promise<PyReply>((resolve) => { pending.push(resolve); });
+  fakePython({ run: hang, mode_run: hang });
+  const t = await newTactic(ctx);
+  const [a, b] = [await newMode(ctx, t.id), await newMode(ctx, t.id)];
+  await act(ctx, { action: "run", tactic_id: t.id, settings: { range: { months: 3 } } });
+  await act(ctx, { action: "mode_run", id: a.id, settings: SETTINGS });
+  await assert.rejects(act(ctx, { action: "mode_run", id: b.id, settings: SETTINGS }), (e: unknown) => code("tactic_busy")(e) && /已经有 2 个回测在跑/.test((e as Error).message));
+  assert.equal((await view(ctx)).modes.find((x) => x.id === b.id)!.last_run, null, "被拒的不留记录");
+  while (pending.length < 2) await new Promise((r) => setTimeout(r, 5));
+  pending[0]!({ ok: true, result: { header: {}, default_hold: 5, stats: { n: 1 }, rules_text: [] } });
+  pending[1]!({ ok: true, result: report() });
+  await tacticsIdle();
+}));
+
+test("回测设置：区间、费率同战法，多一个初始资金，没有除权选项", () => {
+  assert.deepEqual(checkModeSettings({ range: { months: 12 } }), { range: { months: 12 }, commission_bps: 2.5, slippage_pct: 0.1, oos_ratio: 0.3, capital: 200000 });
+  assert.equal(checkModeSettings({ range: { months: 3 }, capital: 1_000_000 }).capital, 1_000_000);
+  for (const bad of [{ range: { months: 3 }, capital: 9999 }, { range: { months: 3 }, capital: "20万" }, { range: { months: 3 }, capital: 2e9 }, { range: { months: 3 }, ex_right: "drop" }, { range: { months: 5 } }]) {
+    assert.throws(() => checkModeSettings(bad), ServiceError, JSON.stringify(bad));
+  }
+});
+
+test("启用记账：从开始记账日一天一天记到面板最后一天，state 原样传回；可按日期回看", async () => withRoot(async (ctx, root) => {
+  const calls = fakePython();
+  const m = await newMode(ctx, (await newTactic(ctx)).id);
+  for (const bad of [{ start: "2026-12-1" }, { start: "2999-01-01" }, { start: "2026-11-23", capital: 5000 }, { start: "2026-11-23", commission_bps: 31 }]) {
+    await assert.rejects(act(ctx, { action: "mode_toggle", id: m.id, enabled: true, ...bad }), ServiceError, JSON.stringify(bad));
+  }
+  assert.equal((await view(ctx)).modes[0]!.book, null);
+
+  const on = (await act(ctx, { action: "mode_toggle", id: m.id, enabled: true, start: "2026-11-23", capital: 300000 })) as { view: View };
+  assert.deepEqual([on.view.modes[0]!.book!.enabled, on.view.modes[0]!.book!.start, on.view.modes[0]!.book!.capital, on.view.modes[0]!.book!.as_of], [true, "2026-11-23", 300000, null]);
+  await tacticModesIdle();
+  const steps = calls.filter((c) => c.action === "mode_book");
+  // 11-23 到 12-03 的工作日 9 个，其中 11-25 休市
+  assert.deepEqual(steps.map((c) => c.as_of), ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"]);
+  assert.equal(steps[0]!.state, null, "第一步不带 state，从开始记账日算起");
+  assert.deepEqual(steps[1]!.state, { fp: "首板 + 二板|300000|2026-11-23", as_of: "2026-11-23", steps: 1 }, "之后每一步把上一步的 state 原样传回");
+  assert.deepEqual(steps[3]!.state, steps[2]!.state, "休市那一步没有新的一天，state 不前进");
+  assert.deepEqual([steps[0]!.start, steps[0]!.capital, steps[0]!.commission_bps, steps[0]!.slippage_pct, steps[0]!.include_state], ["2026-11-23", 300000, 2.5, 0.1, true]);
+  assert.equal(typeof (steps[0]!.mode as { strategies: { tactic: unknown }[] }).strategies[0]!.tactic, "object", "交过去的是完整规则");
+
+  const book = await bookOf(ctx, m.id);
+  assert.deepEqual([book.as_of, book.days, book.equity, book.total_pnl, book.holdings, book.error, book.pending, book.reset, book.updating, book.mode_version], ["2026-12-03", 8, 200800, 800, 1, null, null, null, false, 1]);
+  const got = (await act(ctx, { action: "mode_book_get", id: m.id })) as { dates: string[]; date: string; sim: { as_of: string; plan: { candidates: unknown[] } }; book: BookSummary };
+  assert.deepEqual(got.dates, ["2026-11-23", "2026-11-24", "2026-11-26", "2026-11-27", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"]);
+  assert.deepEqual([got.date, got.sim.as_of, got.sim.plan.candidates.length], ["2026-12-03", "2026-12-03", 1]);
+  const back = (await act(ctx, { action: "mode_book_get", id: m.id, date: "2026-11-26" })) as { date: string; sim: { as_of: string; days: number } };
+  assert.deepEqual([back.date, back.sim.as_of, back.sim.days], ["2026-11-26", "2026-11-26", 3]);
+  await assert.rejects(act(ctx, { action: "mode_book_get", id: m.id, date: "2026-11-25" }), code("not_found"));
+
+  // 已经记到最后一天：再更新一次不再问 Python
+  calls.length = 0;
+  await act(ctx, { action: "mode_book_refresh", id: m.id });
+  await tacticModesIdle();
+  assert.equal(calls.some((c) => c.action === "mode_book"), false);
+
+  // 账本存在 tactics/books 下，和台账分开
+  assert.equal(fs.existsSync(path.join(root, "tactics", "books", `${m.id}.json`)), true);
+  assert.equal(fs.existsSync(path.join(root, "ledger")), false);
+
+  // 停用：留着数据，不再记；没启用时不能手动重算
+  await act(ctx, { action: "mode_toggle", id: m.id, enabled: false });
+  assert.deepEqual([(await bookOf(ctx, m.id)).enabled, (await bookOf(ctx, m.id)).as_of], [false, "2026-12-03"]);
+  await assert.rejects(act(ctx, { action: "mode_book_refresh", id: m.id }), /没有启用记账/);
+  assert.deepEqual(await advanceBook(ctx, m.id), { status: "off", note: "没有启用记账" });
+}));
+
+test("规则、资金、开始记账日变了：账本不带 state 从头重算，并写明", async () => withRoot(async (ctx) => {
+  const calls = fakePython({}, "2026-12-02");
+  const t = await newTactic(ctx);
+  const m = await newMode(ctx, t.id);
+  await act(ctx, { action: "mode_toggle", id: m.id, enabled: true, start: "2026-11-30", capital: 200000 });
+  await tacticModesIdle();
+  assert.deepEqual([(await bookOf(ctx, m.id)).as_of, (await bookOf(ctx, m.id)).days], ["2026-12-02", 3]);
+
+  // 面板多了一天：带着 state 接着记，只多一步
+  calls.length = 0;
+  const calls2 = fakePython({}, "2026-12-03");
+  assert.deepEqual(await advanceBook(ctx, m.id), { status: "ok", note: "「首板 + 二板」账本记到 2026-12-03", as_of: "2026-12-03" });
+  const cont = calls2.filter((c) => c.action === "mode_book");
+  assert.deepEqual(cont.map((c) => [c.as_of, (c.state as { as_of: string }).as_of]), [["2026-12-03", "2026-12-02"]]);
+  assert.equal((await bookOf(ctx, m.id)).reset, null);
+
+  // 改规则（存成 v2）：后台自动从头重算
+  calls2.length = 0;
+  await act(ctx, { action: "mode_save", id: m.id, base_version: 1, mode: spec(t.id, { name: "首板 + 二板 v2" }) });
+  await tacticModesIdle();
+  const redo = calls2.filter((c) => c.action === "mode_book");
+  assert.deepEqual(redo.map((c) => c.as_of), ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"]);
+  assert.equal(redo[0]!.state, null, "规则变了：不带旧 state");
+  let book = await bookOf(ctx, m.id);
+  assert.equal(book.reset!.reason, "规则变了，账本已从开始记账日重算（模式从 v1 改到 v2）");
+  assert.deepEqual([book.mode_version, book.as_of, book.days], [2, "2026-12-03", 4]);
+
+  // 改初始资金（重新启用时填了别的数）：同样重算
+  calls2.length = 0;
+  await act(ctx, { action: "mode_toggle", id: m.id, enabled: true, start: "2026-11-30", capital: 500000 });
+  await tacticModesIdle();
+  assert.equal(calls2.filter((c) => c.action === "mode_book")[0]!.state, null);
+  book = await bookOf(ctx, m.id);
+  assert.equal(book.reset!.reason, "规则变了，账本已从开始记账日重算（初始资金、费率或开始记账日变了）");
+  assert.equal(book.capital, 500000);
+
+  // 引用的战法在库里停用：解析出来的模式变了，也重算；并记下这次谁没参与
+  calls2.length = 0;
+  await act(ctx, { action: "toggle", id: t.id, enabled: false });
+  await advanceBook(ctx, m.id);
+  book = await bookOf(ctx, m.id);
+  assert.equal(book.reset!.reason, "规则变了，账本已从开始记账日重算（引用的战法启停变了）");
+  assert.deepEqual(book.notes, ["「首板试验」在战法库里停用了，这次不参与"]);
+
+  // 手动重算
+  calls2.length = 0;
+  await act(ctx, { action: "mode_book_refresh", id: m.id, full: true });
+  await tacticModesIdle();
+  assert.equal(calls2.filter((c) => c.action === "mode_book").length, 4);
+  assert.equal((await bookOf(ctx, m.id)).reset!.reason, "手动重算，账本已从开始记账日重算");
+
+  // 引用的战法被删：不记，写明原因；原来的账本留着
+  calls2.length = 0;
+  await act(ctx, { action: "delete", id: t.id });
+  const broken = await advanceBook(ctx, m.id);
+  assert.equal(broken.status, "error");
+  book = await bookOf(ctx, m.id);
+  assert.match(book.error!, /账本没记：引用的战法已经删掉了/);
+  assert.equal(book.as_of, "2026-12-03");
+  assert.equal(calls2.some((c) => c.action === "mode_book"), false);
+}));
+
+test("Python 说带来的 state 对不上：不带 state 从头再来一次；别的拒绝照实记下", async () => withRoot(async (ctx) => {
+  fakePython({}, "2026-12-02");
+  const m = await newMode(ctx, (await newTactic(ctx)).id);
+  await act(ctx, { action: "mode_toggle", id: m.id, enabled: true, start: "2026-12-01", capital: 200000 });
+  await tacticModesIdle();
+  let first = true;
+  const calls = fakePython({
+    mode_book: (req) => {
+      if (req.state && first) { first = false; return { ok: false, refused: { reason: "账本状态和现在的模式或设置对不上", remedy: "不带 state 重算" } }; }
+      return { ok: true, result: { state: { as_of: req.as_of }, sim: { as_of: req.as_of, days: 1, equity: 1 } } };
+    },
+  }, "2026-12-03");
+  assert.equal((await advanceBook(ctx, m.id)).status, "ok");
+  assert.deepEqual(calls.filter((c) => c.action === "mode_book").map((c) => [c.as_of, c.state === null]), [["2026-12-03", false], ["2026-12-01", true], ["2026-12-02", false], ["2026-12-03", false]]);
+  assert.match((await bookOf(ctx, m.id)).reset!.reason, /对不上，已从开始记账日重算/);
+
+  fakePython({ mode_book: () => ({ ok: false, refused: { reason: "面板正在重算派生数据，这一刻读到的内容不完整", remedy: "过一会儿再试" } }) }, "2026-12-04");
+  const out = await advanceBook(ctx, m.id);
+  assert.equal(out.status, "error");
+  assert.match((await bookOf(ctx, m.id)).error!, /账本没记完：面板正在重算派生数据.*过一会儿再试/);
+  assert.equal((await bookOf(ctx, m.id)).as_of, "2026-12-03", "没记成的那天不动已有的账本");
+
+  fakePython({ panel_status: () => ({ ok: true, result: { empty: true, first: null, last: null, ready: false } }) });
+  assert.match((await advanceBook(ctx, m.id)).note, /还没有算好的面板数据/);
+}));
+
+test("隔了很久没记：一次最多逐日补 40 个工作日，更早的直接算到那天", async () => withRoot(async (ctx) => {
+  const calls = fakePython();
+  const m = await newMode(ctx, (await newTactic(ctx)).id);
+  await act(ctx, { action: "mode_toggle", id: m.id, enabled: true, start: "2026-06-01", capital: 200000 });
+  await tacticModesIdle();
+  const steps = calls.filter((c) => c.action === "mode_book");
+  assert.equal(steps.length, BOOK_STEP_DAYS);
+  assert.deepEqual([steps[0]!.state, steps[0]!.start, steps.at(-1)!.as_of], [null, "2026-06-01", "2026-12-03"]);
+  assert.equal(steps[0]!.as_of, weekdaysBetween(null, "2026-06-01", "2026-12-03").at(-BOOK_STEP_DAYS));
+  assert.deepEqual(weekdaysBetween("2026-12-03", "2026-06-01", "2026-12-03"), []);
+  assert.deepEqual(weekdaysBetween("2026-12-03", "2026-06-01", "2026-12-08"), ["2026-12-04", "2026-12-07", "2026-12-08"]);
+  assert.deepEqual(weekdaysBetween(null, "2026-12-05", "2026-12-07"), ["2026-12-07"]);
+}));
+
+test("收盘后的定时任务：排在面板更新之后；面板没到当天不记并写原因，到了才记；没有启用记账的不做事", async () => withRoot(async (ctx) => {
+  const job = FINANCE_SCHEDULE.jobs.find((j) => j.id === "tactics_mode_books")!;
+  assert.deepEqual([job.at, job.defaultEnabled], ["17:00", true]);
+  assert.ok(job.at > FINANCE_SCHEDULE.jobs.find((j) => j.id === "tactics_panel_update")!.at, "排在战法面板更新之后");
+  assert.match(job.description, /虚拟账户.*不构成投资建议/);
+  const j = { ctx, signal };
+
+  let calls = fakePython({}, "2026-12-02");
+  const m = await newMode(ctx, (await newTactic(ctx)).id);
+  calls.length = 0;
+  assert.deepEqual(await tacticModeBooksJob({ ...j, day: "2026-12-03" }), { messages: [], note: "没有启用记账的模式" });
+  assert.equal(calls.some((c) => c.action === "panel_status"), false, "没有启用记账的模式时不起 Python");
+
+  await act(ctx, { action: "mode_toggle", id: m.id, enabled: true, start: "2026-12-01", capital: 200000 });
+  await tacticModesIdle();
+  calls = fakePython({}, "2026-12-02");
+  await assert.rejects(tacticModeBooksJob({ ...j, day: "2026-12-03" }), /面板还没到今天（2026-12-03），只到 2026-12-02，今天的账本和次日计划还没记/);
+  assert.equal(calls.some((c) => c.action === "mode_book"), false, "面板没到当天就不记");
+  let book = await bookOf(ctx, m.id);
+  assert.match(book.pending!, /面板还没到今天（2026-12-03）/);
+  assert.equal(book.as_of, "2026-12-02");
+
+  // 别的进程正在补面板：原因里带上那句进度
+  fakePython({ panel_status: () => ({ ok: true, result: { last: "2026-12-02", ready: true, updating: { active: true, text: "另一个任务正在补到最近交易日" } } }) });
+  await assert.rejects(tacticModeBooksJob({ ...j, day: "2026-12-03" }), /只到 2026-12-02：另一个任务正在补到最近交易日/);
+
+  calls = fakePython({}, "2026-12-03");
+  const done = await tacticModeBooksJob({ ...j, day: "2026-12-03" });
+  assert.deepEqual(done, { messages: [], note: "「首板 + 二板」账本记到 2026-12-03" });
+  assert.deepEqual(calls.filter((c) => c.action === "mode_book").map((c) => c.as_of), ["2026-12-03"]);
+  book = await bookOf(ctx, m.id);
+  assert.deepEqual([book.as_of, book.pending, book.error], ["2026-12-03", null, null]);
+
+  // 手动「立即运行」不卡当天：周末点也能把账本补到面板最后一天
+  assert.match((await tacticModeBooksJob({ ...j, day: "2026-12-05", manual: true })).note!, /账本记到 2026-12-03/);
+
+  fakePython({ mode_book: () => ({ ok: false, error: "超过 120 秒没跑完，已停止" }) }, "2026-12-04");
+  await assert.rejects(tacticModeBooksJob({ ...j, day: "2026-12-04" }), /账本没记完：超过 120 秒/);
+  fakePython({ panel_status: () => ({ ok: false, error: "Python 没起来" }) });
+  await assert.rejects(tacticModeBooksJob(j), /面板状态没读到/);
+}));
+
+test("模式、账本、次日计划不进 Agent 的工具目录，也不进台账", async () => {
+  const tools = currentPlugin().tools ?? {};
+  assert.equal(Object.values(tools).some((t) => t.module.startsWith("backtest.tactics")), false);
+  assert.equal(listTools().some((t) => /tactic|mode_book|mode_run|战法|账本|次日计划/.test(`${t.name}${t.label}`)), false);
+  for (const action of ["mode_book", "mode_run", "mode_validate"]) {
+    await assert.rejects(runTool({ dataRoot: os.tmpdir(), repoRoot: REPO, python: "python3", node: process.execPath }, "tactics", { action }), code("not_found"));
+  }
+  // 模拟账本不是真实成交：没有对应的台账种类，模块也不碰台账、不进助手
+  assert.equal(Object.keys(ledgerKinds({} as ServiceContext)).some((k) => /tactic|sim|book|mode_plan/.test(k)), false);
+  const source = fs.readFileSync(path.join(REPO, "orchestrator", "src", "finance", "tactic_modes.ts"), "utf8");
+  assert.doesNotMatch(source, /\bledger[A-Z]\w*\(|from "\.\.\/ledger\.ts"|runTool\(|assistantTools|llm|notifyInbox|messages: \[[^\]]/i);
+  // 定时任务不推送：账本和候选不经通知渠道外发
+  assert.doesNotMatch(source.slice(source.indexOf("export async function tacticModeBooksJob")), /title:|lines:/);
+});
+
+const PY = path.join(REPO, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+test("真 Python 冒烟：两条预设组成的模式能校验保存；空面板上回测被拒绝、账本写明没记", { skip: fs.existsSync(PY) ? false : "没有 .venv" }, async () => withRoot(async (base) => {
+  const ctx = { ...base, python: PY };
+  const saved = (await act(ctx, {
+    action: "mode_save", base_version: 0,
+    mode: { name: "首板 + 二板", strategies: [{ ref: { kind: "preset", id: "first_board" }, lot: 2 }, { ref: { kind: "preset", id: "second_board" } }], default_tier: 6, max_holdings: 5,
+      risk: [{ when: "close", conditions: [{ ind: "acct_day_pnl_pct", op: "<=", value: -3 }], action: "no_new", value: 2 }] },
+  })) as { ok: true; id: string; view: View };
+  assert.equal(saved.ok, true);
+  const mode = saved.view.modes[0]!;
+  assert.ok(mode.versions[0]!.rules_text.some((l) => l.startsWith("【风控 1】")));
+  assert.deepEqual(mode.refs.map((r) => r.name), ["首板", "二板确认"]);
+  assert.deepEqual([mode.versions[0]!.spec.max_per_stock, mode.versions[0]!.spec.take_order], [2, "by_order"], "Python 补的默认值存下来了");
+  const bad = (await act(ctx, { action: "mode_save", id: saved.id, base_version: 1, mode: { ...mode.versions[0]!.spec, max_holdings: 0 } })) as { ok: boolean; errors: { path: string }[] };
+  assert.equal(bad.ok, false);
+  assert.equal(bad.errors[0]!.path, "max_holdings");
+  const run = await runOnce(ctx, saved.id);
+  assert.equal(run.status, "refused");
+  assert.ok(run.refused!.reason);
+  await act(ctx, { action: "mode_toggle", id: saved.id, enabled: true, start: "2026-11-02" });
+  await tacticModesIdle();
+  const book = await bookOf(ctx, saved.id);
+  assert.match(book.error!, /还没有算好的面板数据/);
+  assert.equal(book.as_of, null);
+}));

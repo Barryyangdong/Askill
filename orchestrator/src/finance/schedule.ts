@@ -342,5 +342,10 @@ export const FINANCE_SCHEDULE: ScheduleDef = {
       // 动态导入:和上面几条同一个写法,不让定时清单的加载顺序牵扯到战法模块
       run: async (j) => (await import("./tactics.ts")).tacticsPanelJob(j),
     },
+    {
+      id: "tactics_mode_books", label: "模式账本更新", at: "17:00", defaultEnabled: true,
+      description: "A 股收盘后、战法面板更新之后,给所有启用记账的模式把模拟账本记到当天,并按规则算出次日计划(程序按用户自己的规则算,是虚拟账户,不是真实成交,不构成投资建议)。面板还没到当天就不记、写明原因,隔 10 分钟再试;没有启用记账的模式时什么都不做。不推送消息。",
+      run: async (j) => (await import("./tactic_modes.ts")).tacticModeBooksJob(j),
+    },
   ],
 };
