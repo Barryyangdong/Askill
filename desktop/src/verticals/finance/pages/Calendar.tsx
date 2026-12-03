@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { privateDisplay } from "@/lib/privacy";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { CalendarTargets } from "./CalendarTargets";
+import { StockLink } from "@/components/StockLink";
 import { Link } from "react-router-dom";
 import { AlertTriangle, RefreshCw, SearchX } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -46,7 +47,7 @@ function EventRow({ e, hide }: { e: CalendarEvent; hide: boolean }) {
     <span className={cn("w-16 shrink-0 rounded-xs px-1.5 py-0.5 text-center text-micro leading-4", BADGE[meta.group])}>{meta.label}</span>
     <div className="min-w-0 flex-1">
       <p className="text-body text-1">
-        {e.symbol && <span className="mr-1.5 font-medium">{e.name || e.symbol}<span className="ml-1 font-mono text-caption text-3">{e.name ? e.symbol : ""}</span></span>}
+        {e.symbol && <span className="mr-1.5 font-medium"><StockLink code={e.symbol} name={e.name || e.symbol} /><span className="ml-1 font-mono text-caption text-3">{e.name ? e.symbol : ""}</span></span>}
         {/* 宏观的 name 是国家;标题本身以国家开头时(「美国10年期国债拍卖」)不再重复 */}
         {!e.symbol && e.kind === "macro" && e.name && !e.title.startsWith(e.name) && <span className="mr-1.5 text-caption text-3">{e.name}</span>}
         <span>{objectLink(e)?<Link className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={objectLink(e)!}>{privateDisplay(hide, e.title)} · 查看原记录</Link>:privateDisplay(hide, e.title)}</span>
