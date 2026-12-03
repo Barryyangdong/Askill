@@ -274,6 +274,75 @@ export function shownReview(r: ReviewResult, pick: string | null): { running: Re
   return { running, saved: versions[i] ?? null, index: i };
 }
 
+/**
+ * 日报和周报共用的「写一版 / 停止」那一块:按钮、写到第几段、没接 AI、出错、上一次没存下来。
+ * start / stop 由各自页面给(调的后端动作不同)。
+ */
+export function useRunActions(start: () => Promise<unknown>, stop: () => Promise<unknown>, onStarted: () => void, onChanged: () => void) {
+  const [needConfig, setNeedConfig] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const run = async (fn: () => Promise<unknown>, after: () => void) => {
+    setBusy(true); setErr(null);
+    try { await fn(); after(); onChanged(); }
+    catch (e) { setErr(cleanReason(e instanceof Error ? e.message : String(e))); }
+    finally { setBusy(false); }
+  };
+  return {
+    needConfig, busy, err,
+    start: () => { if (!hasLlm()) { setNeedConfig(true); return; } setNeedConfig(false); void run(start, onStarted); },
+    stop: () => { void run(stop, () => {}); },
+  };
+}
+
+export function RunControls({ running, startLabel, startIcon, a, date, noun, lastUnsaved }: {
+  running: ReviewRun | null; startLabel: string; startIcon: ReactNode; date: string; noun: string; lastUnsaved: string | null;
+  a: ReturnType<typeof useRunActions>;
+}) {
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        {running ? (
+          <>
+            <span role="status" className="num inline-flex items-center gap-1.5 text-body text-1">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              正在写 {running.stages.filter((s) => s.status !== "pending" && s.status !== "running").length}/{running.stages.length} 段
+            </span>
+            <Button size="sm" variant="secondary" onClick={a.stop} disabled={a.busy} icon={<Square />}>停止</Button>
+          </>
+        ) : (
+          <Button variant="primary" onClick={a.start} disabled={a.busy} icon={a.busy ? <Loader2 className="animate-spin" /> : startIcon}>{startLabel}</Button>
+        )}
+      </div>
+      {a.needConfig && (
+        <div className="mt-3 text-body text-2 alert-warn">
+          还没有接入 AI。<Link context={{date}} to="/settings" className="text-1 underline underline-offset-2">先接入 AI</Link>,之后再来写{noun}。
+        </div>
+      )}
+      {a.err && <p role="alert" className="mt-3 text-caption text-error err-icon">{a.err}</p>}
+      {!running && lastUnsaved && <p role="status" className="mt-2 text-caption text-warn">{lastUnsaved}</p>}
+    </>
+  );
+}
+
+/** 写过几版时的版本条:最新在前,点哪版看哪版(旧版只读,不覆盖) */
+export function VersionBar<T extends { id: string; finished_at?: string; created_at?: string }>({ versions, shownId, onPick, label, lead, text }: {
+  versions: T[]; shownId: string; onPick: (id: string) => void; label: string; lead: string; text: (x: T) => string;
+}) {
+  if (versions.length < 2) return null;
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap items-center gap-1 text-caption">
+      <span className="text-3">{lead}</span>
+      {versions.map((x, i) => (
+        <button key={x.id} type="button" aria-pressed={x.id === shownId} onClick={() => onPick(x.id)}
+          className={cn("num h-6 rounded border px-2 transition-colors", x.id === shownId ? "border-accent/60 bg-accent/10 text-1" : "border-line-strong text-2 hover:bg-layer hover:text-1")}>
+          {text(x)}{i === 0 ? "(最新)" : ""}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function ReviewView({ r, onChanged, pick: pickProp, onPick, plan }: { r: ReviewResult; onChanged: () => void; pick?: string | null; onPick?: (id: string | null) => void; plan?: PlanLink }) {
   const runs = safeArray<ReviewRun>(r.runs);
   const versions = safeArray<SavedReview>(r.versions);
@@ -283,68 +352,21 @@ export function ReviewView({ r, onChanged, pick: pickProp, onPick, plan }: { r: 
   const pick = pickProp !== undefined ? pickProp : ownPick;
   const setPick = onPick ?? setOwnPick;
   const { running, saved: shown } = shownReview(r, pick);
-  const [needConfig, setNeedConfig] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-
-  const start = async () => {
-    if (!hasLlm()) { setNeedConfig(true); return; }
-    setNeedConfig(false); setBusy(true); setErr(null);
-    try { await backend.shortlineReviewStart(r.date); setPick(null); onChanged(); }
-    catch (e) { setErr(cleanReason(e instanceof Error ? e.message : String(e))); }
-    finally { setBusy(false); }
-  };
-  const stop = async () => {
-    if (!running) return;
-    setBusy(true); setErr(null);
-    try { await backend.shortlineReviewCancel(running.id); onChanged(); }
-    catch (e) { setErr(cleanReason(e instanceof Error ? e.message : String(e))); }
-    finally { setBusy(false); }
-  };
+  const a = useRunActions(() => backend.shortlineReviewStart(r.date), () => running ? backend.shortlineReviewCancel(running.id) : Promise.resolve(), () => setPick(null), onChanged);
 
   return (
     <div className="space-y-3">
       <Section icon={SquareTerminal} title="AI 复盘"
         hint="情绪、资金、题材、龙虎榜、龙头五段各看自己那几块数据、各用一个新对话写,最后汇总并给明日验证提建议。写完程序逐个核对数字和证据编号。每次写完存一版,不覆盖旧版;写一次要几分钟,可以切去别的页面。">
-        <div className="flex flex-wrap items-center gap-2">
-          {running ? (
-            <>
-              <span role="status" className="num inline-flex items-center gap-1.5 text-body text-1">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                正在写 {running.stages.filter((s) => s.status !== "pending" && s.status !== "running").length}/{running.stages.length} 段
-              </span>
-              <Button size="sm" variant="secondary" onClick={stop} disabled={busy} icon={<Square />}>停止</Button>
-            </>
-          ) : (
-            <Button variant="primary" onClick={start} disabled={busy}
-              icon={busy ? <Loader2 className="animate-spin" /> : <SquareTerminal />}>
-              {versions.length ? "再写一版" : `让 AI 复盘 ${r.date}`}
-            </Button>
-          )}
-        </div>
-        {needConfig && (
-          <div className="mt-3 text-body text-2 alert-warn">
-            还没有接入 AI。<Link context={{date:r.date}} to="/settings" className="text-1 underline underline-offset-2">先接入 AI</Link>,之后一键出复盘。
-          </div>
-        )}
-        {err && <p role="alert" className="mt-3 text-caption text-error err-icon">{err}</p>}
-        {!running && lastUnsaved && <p role="status" className="mt-2 text-caption text-warn">{lastUnsaved}</p>}
+        <RunControls running={running} a={a} date={r.date} noun="复盘" lastUnsaved={lastUnsaved} startIcon={<SquareTerminal />}
+          startLabel={versions.length ? "再写一版" : `让 AI 复盘 ${r.date}`} />
       </Section>
 
       {running ? <ReviewBody v={fromRun(running)} r={r} plan={plan} />
         : shown ? (
           <>
-            {versions.length > 1 && (
-              <div role="group" aria-label="复盘版本" className="flex flex-wrap items-center gap-1 text-caption">
-                <span className="text-3">这一天写过 {versions.length} 版:</span>
-                {versions.map((x, i) => (
-                  <button key={x.id} type="button" aria-pressed={x.id === shown.id} onClick={() => setPick(x.id)}
-                    className={cn("num h-6 rounded border px-2 transition-colors", x.id === shown.id ? "border-accent/60 bg-accent/10 text-1" : "border-line-strong text-2 hover:bg-layer hover:text-1")}>
-                    {clock(x.finished_at || x.created_at)}{i === 0 ? "(最新)" : ""}
-                  </button>
-                ))}
-              </div>
-            )}
+            <VersionBar versions={versions} shownId={shown.id} onPick={setPick} label="复盘版本" lead={`这一天写过 ${versions.length} 版:`}
+              text={(x) => clock(x.finished_at || x.created_at)} />
             <ReviewBody v={fromSaved(shown)} r={r} plan={plan} />
           </>
         )

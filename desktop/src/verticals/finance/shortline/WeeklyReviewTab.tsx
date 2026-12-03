@@ -5,19 +5,16 @@
  */
 import { useEffect, useState } from "react";
 import { JourneyLink as Link } from "@/components/JourneyLink";
-import { BookOpenCheck, Loader2, NotebookPen, Square } from "lucide-react";
+import { BookOpenCheck, NotebookPen } from "lucide-react";
 import { backend } from "@/lib/backend";
-import { hasLlm } from "@/lib/llm";
 import { moneySigned, tone, type JournalRow, type JournalView } from "@/lib/journal";
 import { hideIf } from "@/lib/privacy";
-import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/Button";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { cleanReason } from "./api";
 import { Section } from "./FactsPanels";
 import { safeArray } from "./format";
-import { POLL_MS, StageCard, clock, unsavedNote } from "./ReviewTab";
+import { POLL_MS, RunControls, StageCard, VersionBar, clock, unsavedNote, useRunActions } from "./ReviewTab";
 import { useShortlineView } from "./useView";
 import type { ReviewRun, ReviewStage, SavedWeekly, WeeklyReviewResult } from "./viewTypes";
 import { GapsAndSource, ViewSlot } from "./ViewBits";
@@ -145,52 +142,14 @@ export function WeeklyReviewView({ r, onChanged, myWeek, pick: pickProp, onPick 
   const pick = pickProp !== undefined ? pickProp : ownPick;
   const setPick = onPick ?? setOwnPick;
   const { running, saved: shown } = shownWeekly(r, pick);
-  const [needConfig, setNeedConfig] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-
-  const start = async () => {
-    if (!hasLlm()) { setNeedConfig(true); return; }
-    setNeedConfig(false); setBusy(true); setErr(null);
-    try { await backend.shortlineWeeklyReviewStart(r.date); setPick(null); onChanged(); }
-    catch (e) { setErr(cleanReason(e instanceof Error ? e.message : String(e))); }
-    finally { setBusy(false); }
-  };
-  const stop = async () => {
-    if (!running) return;
-    setBusy(true); setErr(null);
-    try { await backend.shortlineWeeklyReviewCancel(running.id); onChanged(); }
-    catch (e) { setErr(cleanReason(e instanceof Error ? e.message : String(e))); }
-    finally { setBusy(false); }
-  };
+  const a = useRunActions(() => backend.shortlineWeeklyReviewStart(r.date), () => running ? backend.shortlineWeeklyReviewCancel(running.id) : Promise.resolve(), () => setPick(null), onChanged);
 
   return (
     <div className="space-y-3">
       <Section icon={NotebookPen} title="AI 周报"
         hint={`写 ${r.week_start} 起这一周(到 ${r.date} 为止):情绪走势、题材轮动、明日验证回看三段各看自己那几块数据、各用一个新对话写,最后汇总并写下周看什么。写完程序逐个核对数字和证据编号。同一周写的几版都存着;写一次要几分钟,可以切去别的页面。`}>
-        <div className="flex flex-wrap items-center gap-2">
-          {running ? (
-            <>
-              <span role="status" className="num inline-flex items-center gap-1.5 text-body text-1">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                正在写 {running.stages.filter((s) => s.status !== "pending" && s.status !== "running").length}/{running.stages.length} 段
-              </span>
-              <Button size="sm" variant="secondary" onClick={stop} disabled={busy} icon={<Square />}>停止</Button>
-            </>
-          ) : (
-            <Button variant="primary" onClick={start} disabled={busy}
-              icon={busy ? <Loader2 className="animate-spin" /> : <NotebookPen />}>
-              {versions.length ? "再写一版" : `让 AI 写 ${md(r.week_start)} 这一周的周报`}
-            </Button>
-          )}
-        </div>
-        {needConfig && (
-          <div className="mt-3 text-body text-2 alert-warn">
-            还没有接入 AI。<Link context={{date:r.date}} to="/settings" className="text-1 underline underline-offset-2">先接入 AI</Link>,之后一键出周报。
-          </div>
-        )}
-        {err && <p role="alert" className="mt-3 text-caption text-error err-icon">{err}</p>}
-        {!running && lastUnsaved && <p role="status" className="mt-2 text-caption text-warn">{lastUnsaved}</p>}
+        <RunControls running={running} a={a} date={r.date} noun="周报" lastUnsaved={lastUnsaved} startIcon={<NotebookPen />}
+          startLabel={versions.length ? "再写一版" : `让 AI 写 ${md(r.week_start)} 这一周的周报`} />
       </Section>
 
       {myWeek}
@@ -198,17 +157,8 @@ export function WeeklyReviewView({ r, onChanged, myWeek, pick: pickProp, onPick 
       {running ? <WeeklyBody v={fromRun(running, [])} />
         : shown ? (
           <>
-            {versions.length > 1 && (
-              <div role="group" aria-label="周报版本" className="flex flex-wrap items-center gap-1 text-caption">
-                <span className="text-3">这一周写过 {versions.length} 版:</span>
-                {versions.map((x, i) => (
-                  <button key={x.id} type="button" aria-pressed={x.id === shown.id} onClick={() => setPick(x.id)}
-                    className={cn("num h-6 rounded border px-2 transition-colors", x.id === shown.id ? "border-accent/60 bg-accent/10 text-1" : "border-line-strong text-2 hover:bg-layer hover:text-1")}>
-                    截至 {md(x.date)} · {clock(x.finished_at || x.created_at)}{i === 0 ? "(最新)" : ""}
-                  </button>
-                ))}
-              </div>
-            )}
+            <VersionBar versions={versions} shownId={shown.id} onPick={setPick} label="周报版本" lead={`这一周写过 ${versions.length} 版:`}
+              text={(x) => `截至 ${md(x.date)} · ${clock(x.finished_at || x.created_at)}`} />
             <WeeklyBody v={fromSaved(shown)} />
           </>
         )
