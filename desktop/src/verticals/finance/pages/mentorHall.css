@@ -360,6 +360,7 @@
 .mh-deeds { display:grid; gap:.75rem; min-width:0; }
 .mh-deeds-tally dd small { margin-inline-start:.15rem; color:hsl(var(--text-3)); font-size:var(--fs-caption); font-weight:400; }
 .mh-deeds-tally .mh-metric-delta { font-size:var(--fs-micro); font-weight:400; color:hsl(var(--text-3)); }
+.mh-deeds-source { margin:0; padding-top:.25rem; color:hsl(var(--text-3)); font-size:var(--fs-caption); line-height:1.6; }
 .mh-level-bar { display:flex; gap:2px; height:6px; margin:.55rem 0 .35rem; }
 .mh-level-bar i { min-width:2px; border-radius:1px; }
 .mh-level-bar i[data-level=A] { background:hsl(var(--text-1)); }
