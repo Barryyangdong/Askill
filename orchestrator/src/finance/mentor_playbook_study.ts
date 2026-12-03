@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { renderPrompt } from "../prompt_catalog.ts";
 import { readJsonIfExists, sha256Text, writeJson } from "../fsutil.ts";
 import { withLock } from "../ledger.ts";
 import { lightChatTurn } from "../light_chat.ts";
@@ -147,14 +148,10 @@ export async function distillMentorPlaybook(ctx:ServiceContext,pack:MentorPack,i
 
 /** 打法手册蒸馏的任务说明 + 字段格式;example = 结构示例 JSON */
 export function playbookDistillMessage(example:string):string {
-  const message="将不同日期、独立决策提炼成人物打法候选。选依据最扎实的一至三条，每条简明写清取舍、观察时间、例外和未知处。events只填写两个到六个资料中已列出的事件编号，同一操作的复述只能算一次。结合反例写limits。区分判断方法、执行习惯、反省守则，不能把失误学成习惯，不能替未解释的矛盾补一个动机。证据不足返回空rules。正文只回顾他观察到的市场现象、等待或参与的理由；仓位词、买卖口号、具体股票与行情数字都留在服务端的原文卡片。不要复述证券操作建议。";
-  const format=" 请原样使用下列英文字段名。每个中文说明替换成2至100字的字符串。purpose可选theme、risk、plan、behavior。dimensions按该人物资料支持的观察顺序选一至四项：index指数与成交、breadth涨跌广度、emotion盈亏反馈、themes题材、flows资金、leaders个股与连板、intraday日内先后、events公告异动。events是本轮编号字符串数组。只输出一个对象，结构示例："+example;
-  return message+format;
+  return renderPrompt("finance.mentor.playbook-distill",{example});
 }
 
 /** 蒸馏上一稿没通过时的修正要求(调用方在前面加一个空格) */
 export function playbookCorrection(kind:"unsafe"|"structure",issue=""):string {
-  return kind==="unsafe"
-    ?"上一稿含无法核对或不适合展示的表述。请重新用中性的过去时写事实和分歧，删除行情数字、股票名和交易术语口号。"
-    :"上一稿的结构未通过核对（"+issue+"）。按规定字段重写，events 仅填写本轮事件编号。";
+  return kind==="unsafe"?renderPrompt("finance.mentor.playbook-fix-unsafe"):renderPrompt("finance.mentor.playbook-fix-structure",{issue});
 }
