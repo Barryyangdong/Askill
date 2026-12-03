@@ -15,10 +15,10 @@
 
 ## 打包命令
 
-维护者用 Python 3.11 或更高版本在项目根目录打包。工作台更新时用 `scripts/package-workbuddy-delivery.py` 生成新的完整包。Skill 2.2.0 配套工作台 2.2.0，按 WorkBuddy 的要求在每种语言中最多提供三个示例。
+维护者用 Python 3.11 或更高版本在项目根目录打包。工作台更新时用 `scripts/package-workbuddy-delivery.py` 生成新的完整包。Skill 2.3.0 配套工作台 2.3.0，按 WorkBuddy 的要求在每种语言中最多提供三个示例。
 
 ```bash
 python scripts/build-git-workspace-manifest.py --output ../delivery/git-workspace.json
-python scripts/package-workbuddy-delivery.py --output ../delivery/Askill-2.2.0.zip
-python scripts/package-workbuddy-upload.py --bundle ../delivery/Askill-2.2.0.zip --checkout-manifest ../delivery/git-workspace.json --output ../delivery/Askill-Skill-2.2.0.zip
+python scripts/package-workbuddy-delivery.py --output ../delivery/Askill-2.3.0.zip
+python scripts/package-workbuddy-upload.py --bundle ../delivery/Askill-2.3.0.zip --checkout-manifest ../delivery/git-workspace.json --output ../delivery/Askill-Skill-2.3.0.zip
 ```

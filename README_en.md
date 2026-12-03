@@ -14,7 +14,7 @@ Askill is a local workspace for short-term review and tracking in China's A-shar
 
 <p align="center">
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
-  <a href="CHANGELOG.md"><img alt="Source version v2.2.0" src="https://img.shields.io/badge/source-v2.2.0-F35D2B"></a>
+  <a href="CHANGELOG.md"><img alt="Source version v2.3.0" src="https://img.shields.io/badge/source-v2.3.0-F35D2B"></a>
   <img alt="China A-shares, short-term" src="https://img.shields.io/badge/market-China%20A--shares-c92a2a">
   <img alt="193 data endpoints" src="https://img.shields.io/badge/data-193%20endpoints-2f9e44">
   <img alt="AI: Claude Code, Codex, WorkBuddy, or a model API" src="https://img.shields.io/badge/AI-Claude%20Code%20%7C%20Codex%20%7C%20WorkBuddy%20%7C%20API-black">
@@ -53,8 +53,8 @@ Pick one of three ways. All of them run on your own computer, and the page is at
 
 ### With the WorkBuddy skill
 
-1. Download the [WorkBuddy skill upload package](https://raw.githubusercontent.com/Barryyangdong/Askill/main/assets/askill/Askill-WorkBuddy-Skill.zip). In WorkBuddy, choose **Skills → Add skill → Upload skill** and select the downloaded ZIP. The local delivery file is named `Askill-Skill-2.2.0.zip`; the upload limit is 3 MB.
-2. This skill can verify and reuse an installed 2.2.0 workbench, or verify this repository's matching source. After starting the workbench it first updates to the latest release on GitHub, and keeps using the current version if the update fails. The traders' trades, holdings, and post excerpts from around each trade day are public in the repository, with links to the original posts; full post archives, original images, and OCR stay local. To consult those originals, place the matching full bundle `Askill-2.2.0.zip` in a local folder WorkBuddy can read.
+1. Download the [WorkBuddy skill upload package](https://raw.githubusercontent.com/Barryyangdong/Askill/main/assets/askill/Askill-WorkBuddy-Skill.zip). In WorkBuddy, choose **Skills → Add skill → Upload skill** and select the downloaded ZIP. The local delivery file is named `Askill-Skill-2.3.0.zip`; the upload limit is 3 MB.
+2. This skill can verify and reuse an installed 2.3.0 workbench, or verify this repository's matching source. After starting the workbench it first updates to the latest release on GitHub, and keeps using the current version if the update fails. The traders' trades, holdings, and post excerpts from around each trade day are public in the repository, with links to the original posts; full post archives, original images, and OCR stay local. To consult those originals, place the matching full bundle `Askill-2.3.0.zip` in a local folder WorkBuddy can read.
 3. In a workspace, send: "启动短线王，接入 WorkBuddy，并在工作台验证一次对话。" (Start Askill, connect WorkBuddy, and verify one chat in the workbench.) If you have the full bundle, include its local path in the message. If sign-in is needed, authorize it yourself on the official page and keep the workbench tab open; the verification result returns to that tab.
 
 To check it from your phone while away, send "给我短线王的手机访问链接" (give me Askill's phone access link) and open the full link it returns in your phone's browser. The computer has to stay on and online. When you are done, send "关闭手机穿透" (turn off phone access). See the [phone access guide](skills/askill/references/mobile-access.md) (Chinese) and the [skill instructions](skills/askill/SKILL.md); for maintainer packaging, see [docs/release/workbuddy_en.md](docs/release/workbuddy_en.md).
@@ -92,7 +92,7 @@ There is no native Mac client; `desktop/` is the browser front end. To open it f
 
 ## What it does
 
-- **Market review**: a rule-based verdict, a metric strip with percentiles over the last 20 trading days, then six chapters covering sentiment, limit-up relay, themes and flows, and risk and checks. Press F for the immersive board, built for a second monitor after the close.
+- **Market review**: a rule-based verdict, a metric strip with percentiles over the last 20 trading days, then six chapters covering sentiment, limit-up relay, themes and flows, and risk and checks. Press Shift+F for the immersive board, built for a second monitor after the close.
 - **Theme rotation**: how many limit-up stocks each theme had on each of the last 5 or 10 trading days, separating the main line, runners-up, newcomers, returners, and fading themes; open a theme for its readings, price comparison, members, and news.
 - **Watch and audit**: holdings and watchlist, yesterday's ladder, intraday spikes, auction strength, and sentiment at 6 fixed times. Conditions written after the close lock at 09:15 on the next trading day and are checked at that close, building a record over the last 60 trading days.
 - **AI reviews you can check**: sentiment, flows, themes, exchange trading disclosures, and leading stocks. The program sorts every number into three tiers, and evidence IDs open the original row. No stock picks, no price forecasts, no timing signals.
