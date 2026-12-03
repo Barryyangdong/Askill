@@ -117,7 +117,7 @@ export function TodayImmersive() {
   const shell = useSceneShell({ count: TODAY_SCENE_COUNT, route: TODAY_ROUTE, group: "今日看板", root: rootRef });
   const { state, dispatch, mode, right } = shell;
   const poll = useWatchPoll();
-  const intraday = useIntraday(replay, 0);
+  const intraday = useIntraday(replay);
   const r = intraday.st.state === "done" ? intraday.st.r : null;
   const v = poll.data;
   const stage: TodayStage = replay ? "closed" : view.stage ?? (v ? stageOf(v.phase, v.trading_day) : "live");

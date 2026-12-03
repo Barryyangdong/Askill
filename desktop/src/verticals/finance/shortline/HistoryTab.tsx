@@ -205,9 +205,9 @@ export function HistoryView({ r }: { r: HistoryResult }) {
   );
 }
 
-export function HistoryTab({ day, refreshNonce, onBusy }: ViewTabProps) {
+export function HistoryTab({ day }: ViewTabProps) {
   const [days, setDays] = useState(30);
-  const [st] = useShortlineView<HistoryResult>("shortline_history", day, days, refreshNonce, onBusy);
+  const [st] = useShortlineView<HistoryResult>("shortline_history", day, days);
   const r = st.state === "done" ? st.data : null;
   useAiPage(r ? {
     key: `shortline:history:${day}:${days}`,

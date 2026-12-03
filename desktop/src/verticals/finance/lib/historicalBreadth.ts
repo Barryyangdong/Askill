@@ -1,20 +1,18 @@
-import { backend } from "./backend.ts";
+import { backend, withSignal } from "./backend.ts";
 import { dataDay, parseBreadth, type Breadth } from "./marketReview.ts";
-import { createReviewCache } from "../shortline/reviewCache.ts";
+import { cachedQuery } from "./query/cached.ts";
+import { queryKeys } from "./query/keys.ts";
 
-const cache = createReviewCache<Breadth>(32, {
-  namespace: "historical-breadth", limit: 20, archive: true, project: value => value,
-  valid: value => Boolean(value?.date && Array.isArray(value.buckets) && Array.isArray(value.exchanges)),
-});
-
-export function peekHistoricalBreadth(day: string) {
-  const snapshot = cache.peek(day);
-  return snapshot?.date === day ? snapshot : undefined;
-}
-
-export function readHistoricalBreadth(day: string, refresh = false) {
-  return cache.read(day, refresh, async () => {
-    const { envelope } = await backend.fetch("cn_market_breadth_history", { args: { date: day }, ...(refresh && { refresh }) });
+/** 历史日的收盘涨跌分布：完整的分桶算定稿，本机归档 7 天；不完整的 1 分钟后重取 */
+export const historicalBreadthQuery = cachedQuery<Breadth, string>({
+  key: day => queryKeys.market.breadthHistory(day),
+  id: day => day,
+  persist: {
+    namespace: "historical-breadth", limit: 20, archive: true, project: value => value,
+    valid: value => Boolean(value?.date && Array.isArray(value.buckets) && Array.isArray(value.exchanges)),
+  },
+  fetch: async (day, { signal, refresh }) => {
+    const { envelope } = await withSignal(signal, () => backend.fetch("cn_market_breadth_history", { args: { date: day }, ...(refresh && { refresh }) }));
     if (!["ok", "partial"].includes(envelope.status) || !envelope.evidence.length) {
       throw new Error(`${day} 暂未取得收盘涨跌分布。`);
     }
@@ -24,5 +22,15 @@ export function readHistoricalBreadth(day: string, refresh = false) {
     const breadth = parseBreadth(envelope);
     if (!breadth || breadth.up === null || breadth.down === null) throw new Error("当日涨跌家数暂未取得。");
     return breadth;
-  }, value => value.buckets.length === (value.fromDailyBars ? 21 : 23) ? 7 * 86_400_000 : 60_000);
+  },
+  ttl: value => value.buckets.length === (value.fromDailyBars ? 21 : 23) ? 7 * 86_400_000 : 60_000,
+});
+
+export function peekHistoricalBreadth(day: string) {
+  const snapshot = historicalBreadthQuery.peek(day);
+  return snapshot?.date === day ? snapshot : undefined;
+}
+
+export function readHistoricalBreadth(day: string, refresh = false) {
+  return historicalBreadthQuery.read(day, refresh);
 }

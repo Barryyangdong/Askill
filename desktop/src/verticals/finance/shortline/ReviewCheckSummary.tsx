@@ -38,17 +38,15 @@ export function ReviewCheckRows({ check, retry }: { check: Check; retry: () => v
   </>;
 }
 
-function CheckData({ day, refreshNonce }: { day: string; refreshNonce: number }) {
-  const [retries, setRetries] = useState(0);
-  const [state] = useShortlineView<VerifyResult>("shortline_verify", day, undefined, refreshNonce + retries);
-  const retry = () => setRetries(n => n + 1);
+function CheckData({ day }: { day: string }) {
+  const [state, , retry] = useShortlineView<VerifyResult>("shortline_verify", day, undefined);
   if (state.state === "loading") return <p role="status">正在读取昨日条件…</p>;
   if (state.state === "failed") return <CheckNotice message={`核验数据暂不可用：${state.why}`} retry={retry} />;
   if (state.data.date !== day) return <CheckNotice message="当前数据与复盘日期不一致。" retry={retry} />;
   return <ReviewCheckRows check={state.data.check} retry={retry} />;
 }
 
-export function ReviewCheckSummary({ day, refreshNonce, onOpen }: { day: string; refreshNonce: number; onOpen: () => void }) {
+export function ReviewCheckSummary({ day, onOpen }: { day: string; onOpen: () => void }) {
   const section = useRef<HTMLElement>(null);
   const [nearby, setNearby] = useState(false);
 
@@ -68,7 +66,7 @@ export function ReviewCheckSummary({ day, refreshNonce, onOpen }: { day: string;
       <button type="button" onClick={onOpen} className="text-xs text-2 underline-offset-2 hover:text-1 hover:underline">写下次日验证条件</button>
     </header>
     <div className="mt-3 space-y-2">
-      {nearby ? <CheckData key={day} day={day} refreshNonce={refreshNonce} />
+      {nearby ? <CheckData key={day} day={day} />
         : <button type="button" onClick={() => setNearby(true)} className="text-xs text-muted-foreground hover:underline">读取核验结果</button>}
     </div>
   </section>;

@@ -7,7 +7,8 @@ import { Bell, BellOff, CheckCheck, Clock, Inbox as InboxIcon, Play, Plus, Send,
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 import { backend, ApiError } from "@/lib/backend";
-import { NOTIFY_CHANGED, WEBHOOK_KINDS, formatInboxTime, jobStatusLabel, type NotifyJob, type NotifyOverview, type WebhookKind } from "@/lib/notify";
+import { publishNotify } from "@/hooks/useNotifyUnread";
+import { WEBHOOK_KINDS, formatInboxTime, jobStatusLabel, type NotifyJob, type NotifyOverview, type WebhookKind } from "@/lib/notify";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { cn } from "@/lib/utils";
 import { Switch } from "../components/ui/Switch";
@@ -150,7 +151,7 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
       if(!mounted.current||ticket!==epoch.current)return true;
       setData(result);
       setActError(""); setLoadError("");
-      window.dispatchEvent(new Event(NOTIFY_CHANGED));
+      publishNotify(result);
       return true;
     } catch (e) {
       if(!mounted.current||ticket!==epoch.current)return false;

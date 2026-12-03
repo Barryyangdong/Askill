@@ -19,7 +19,7 @@ test('已收盘与历史盘面共用目录顺序，天梯和次日验证各有�
     const ids = ['market', 'emotion', 'relay', 'themes', 'risk', 'background'];
     for (const recentDay of [fixture.date, '2026-10-16']) {
       const html = r.html(() => createElement(MemoryRouter, {}, createElement(AiPageProvider, {}, createElement(ReviewBoard, {
-        date: fixture.date, day: fixture.date, recentDay, panels, refreshNonce: 0, onThemes() {}, onVerify() {},
+        date: fixture.date, day: fixture.date, recentDay, panels, onThemes() {}, onVerify() {},
       }))), {});
       // 目录 = 吸顶条里的章节导航（页头指标带里「最高连板」那格另有一个跳天梯的链接，不算目录）
       assert.deepEqual(Array.from(html.matchAll(/<a[^>]+href="#review-([^"]+)"[^>]+data-nav="[^"]+"[^>]*>/g), m => m[1]), ids);
@@ -60,7 +60,11 @@ test('复盘页头只保留日期，页内统计和报告切换仍保留来源�
  let destination:any; let tab='history';
  const h=harness('../src/verticals/finance/pages/Shortline.tsx',{
   'react-router-dom':{useLocation:()=>({state:null}),useNavigate:()=>(to:any)=>{destination=to;},useParams:()=>({tab}),useSearchParams:()=>[params,(update:any)=>{params=update(params);}]},
-  '@/shortline/api':{LOADING:{state:'loading'},badDayReason:()=>null,loadEmotion:async()=>({head:{day:'2026-11-16',context:{review_date:'2026-11-16',review_reason:'盘中查看上一交易日'}},defaultDay:'2026-11-16',emotion:{state:'done',result:null}})},
+  '@/shortline/useReviewDay':{
+   useReviewDay:()=>({head:{day:'2026-11-16',context:{review_date:'2026-11-16',review_reason:'盘中查看上一交易日'}},defaultDay:'2026-11-16',day:'2026-11-16',
+    panels:{emotion:{state:'done',result:null}},headBusy:false,bad:null,noDay:null,blocked:null}),
+   useMarketRefresh:()=>({busy:false,refresh:async()=>{}}),
+  },
   '@/lib/nav':{navTitle}, '@/lib/reviewNavigation':{reviewNavigation},
  ...pageTradingDay(params),
  });

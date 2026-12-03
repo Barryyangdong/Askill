@@ -1,81 +1,77 @@
 /**
  * 交易日志页取数:主视图一份(进页面取一次,写完用写动作带回来的新视图换掉),
  * 三个要取行情的慢视图(最大浮盈浮亏 / 判断与执行归因 / 环境分组)由用到的分页各自取。
- * 🔴 这些数据只给界面,不登记 AI 页面上下文。
+ * 🔴 这些数据只给界面,不登记 AI 页面上下文;查询键在 `own` 下,不做本机快照。
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, backend } from "@/lib/backend";
 import type { JournalView } from "@/lib/journal";
+import { queryKeys } from "@/lib/query/keys";
 import { serialQueue } from "@/lib/serialQueue";
 
 export type Load<T> = { state: "loading" } | { state: "done"; data: T } | { state: "failed"; why: string };
 export const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export type JournalAction = Parameters<typeof backend.journalAct>[0];
+type ExtraId = "journal_excursion" | "journal_attribution" | "journal_env";
+
+const journalKey = queryKeys.own.any("journal");
+const extraKey = (id?: ExtraId) => id ? queryKeys.own.any("journal-extra", id) : queryKeys.own.any("journal-extra");
 
 export function useJournal() {
-  const [st, setSt] = useState<Load<JournalView>>({ state: "loading" });
-  // 视图换过一次就加一:慢视图跟着重取(记了一笔、改了费率,浮盈浮亏和归因都会变)
-  const [revision, setRevision] = useState(0);
-  // 已经有内容时重读失败:内容留着,另外说一句这次没读到
-  const [staleWhy, setStaleWhy] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const ctl = useRef<AbortController | null>(null);
+  const client = useQueryClient();
+  const read = useQuery({
+    queryKey: journalKey,
+    queryFn: ({ signal }) => backend.journal(signal),
+    staleTime: Infinity,
+  });
   // 写动作排队:先点的先写、先回来,后回来的视图一定更新(见 serialQueue)
   const queue = useRef(serialQueue());
 
-  const reload = useCallback(() => {
-    ctl.current?.abort();
-    const c = new AbortController();
-    ctl.current = c;
-    setBusy(true);
-    backend.journal(c.signal)
-      .then((data) => { if (!c.signal.aborted) { setSt({ state: "done", data }); setStaleWhy(null); setRevision((n) => n + 1); } })
-      .catch((e: unknown) => {
-        if (c.signal.aborted) return;
-        setStaleWhy(errText(e));
-        setSt((prev) => (prev.state === "done" ? prev : { state: "failed", why: errText(e) }));
-      })
-      .finally(() => { if (!c.signal.aborted) setBusy(false); });
-  }, []);
+  // 视图换过一次就加一:慢视图跟着重取(记了一笔、改了费率,浮盈浮亏和归因都会变)
+  const revision = read.dataUpdatedAt ? read.dataUpdatedAt : 0;
+  const st: Load<JournalView> = read.data !== undefined ? { state: "done", data: read.data }
+    : read.isError ? { state: "failed", why: errText(read.error) } : { state: "loading" };
+  // 已经有内容时重读失败:内容留着,另外说一句这次没读到
+  const staleWhy = read.isError && read.data !== undefined ? errText(read.error) : null;
 
-  useEffect(() => { reload(); return () => ctl.current?.abort(); }, [reload]);
+  const reload = useCallback(() => {
+    void client.refetchQueries({ queryKey: journalKey, exact: true }).then(() => client.invalidateQueries({ queryKey: extraKey() }));
+  }, [client]);
 
   /**
-   * 写一次。失败照原样抛给调用方显示;「成交记上了、标注没写」也要重读,页面才看得到那几笔。
+   * 写一次。不做乐观更新:等后端写完,用它带回来的新视图换掉。
+   * 失败照原样抛给调用方显示;「成交记上了、标注没写」也要重读,页面才看得到那几笔。
    * 写完会掐掉还在路上的重读:它读的可能是这次写之前的台账。
    */
-  const act = useCallback((body: JournalAction) => queue.current(async () => {
-    try {
-      const r = await backend.journalAct(body);
-      ctl.current?.abort();
-      setBusy(false);
-      setSt({ state: "done", data: r.view });
-      setStaleWhy(null);
-      setRevision((n) => n + 1);
-      return r.result;
-    } catch (e) {
+  const mutation = useMutation({
+    mutationFn: (body: JournalAction) => queue.current(() => backend.journalAct(body)),
+    onSuccess: async (r) => {
+      await client.cancelQueries({ queryKey: journalKey, exact: true });
+      client.setQueryData(journalKey, r.view);
+      void client.invalidateQueries({ queryKey: extraKey() });
+    },
+    onError: (e, body) => {
       if (body.action === "record" || (e instanceof ApiError && e.code === "partial")) reload();
-      throw e;
-    }
-  }), [reload]);
+    },
+  });
+  const { mutateAsync } = mutation;
+  const act = useCallback(async (body: JournalAction) => (await mutateAsync(body)).result, [mutateAsync]);
 
-  return { st, staleWhy, busy, revision, reload, act };
+  return { st, staleWhy, busy: read.isFetching, revision, reload, act };
 }
 
-/** 慢视图:revision 变了或点了刷新就重取;取的时候旧结果先留着(不闪成「加载中」) */
-export function useJournalExtra<T>(id: "journal_excursion" | "journal_attribution" | "journal_env", revision: number, enabled: boolean) {
-  const [st, setSt] = useState<Load<T>>({ state: "loading" });
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (!enabled || revision === 0) return;
-    const c = new AbortController();
-    setBusy(true);
-    backend.journalExtra<T>(id, c.signal)
-      .then((data) => { if (!c.signal.aborted) setSt({ state: "done", data }); })
-      .catch((e: unknown) => { if (!c.signal.aborted) setSt({ state: "failed", why: errText(e) }); })
-      .finally(() => { if (!c.signal.aborted) setBusy(false); });
-    return () => { c.abort(); setBusy(false); };
-  }, [id, revision, enabled]);
-  return { st, busy };
+/** 慢视图:主视图换过或点了刷新就重取;取的时候旧结果先留着(不闪成「加载中」) */
+export function useJournalExtra<T>(id: ExtraId, revision: number, enabled: boolean) {
+  const read = useQuery({
+    queryKey: extraKey(id),
+    queryFn: ({ signal }) => backend.journalExtra<T>(id, signal),
+    enabled: enabled && revision > 0,
+    staleTime: Infinity,
+  });
+  // 最近一次没取到就报没取到(和以前一样)
+  const st: Load<T> = read.isError && read.errorUpdatedAt >= read.dataUpdatedAt ? { state: "failed", why: errText(read.error) }
+    : read.data !== undefined ? { state: "done", data: read.data as T } : { state: "loading" };
+  return { st, busy: read.isFetching };
 }

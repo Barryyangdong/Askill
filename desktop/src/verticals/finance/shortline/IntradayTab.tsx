@@ -3,7 +3,9 @@
  * 移植自 Vibe AStock v2.0.0 的「竞价与分时」页。快照由后台在时点窗口里自动存(程序开着就行),
  * 过了时点补不回来;非交易时段不冒充当场快照。和 VA 的不同:路径柱按红涨绿跌上色(VA 那里写反了)。
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryKeys } from "@/lib/query/keys";
 import { replaySnapshots } from "@/lib/intradayReplay";
 import { DataStamp } from "@/components/ui/DataStamp";
 import { Camera, ClipboardCheck, Gavel, Route } from "lucide-react";
@@ -265,43 +267,38 @@ export function intradaySummary(r: IntradayResult): string {
 
 export type IntradayState = { state: "loading" } | { state: "done"; r: IntradayResult } | { state: "failed"; why: string };
 
-/** 竞价与盘中路径的取数：按日取，今天的页面开着每分钟重读一次（时点到了后台自动存） */
-export function useIntraday(date: string | null, refreshNonce: number, onBusy?: (b: boolean) => void) {
-  const [st, setSt] = useState<IntradayState>({ state: "loading" });
-  const [reloads, setReloads] = useState(0);
-  const [capturing, setCapturing] = useState(false);
-  const [captureMsg, setCaptureMsg] = useState<string | null>(null);
-  useEffect(() => {
-    const ctl = new AbortController();
-    onBusy?.(true);
-    backend.shortlineIntraday<IntradayResult>(date, ctl.signal)
-      .then((r) => { if (!ctl.signal.aborted) setSt({ state: "done", r }); })
-      .catch((e: unknown) => { if (!ctl.signal.aborted) setSt({ state: "failed", why: cleanReason(e instanceof Error ? e.message : String(e)) }); })
-      .finally(() => { if (!ctl.signal.aborted) onBusy?.(false); });
-    return () => { ctl.abort(); onBusy?.(false); };
-    // onBusy 是父组件的 setState,不会变
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [date, refreshNonce, reloads]);
-  const today = st.state === "done" && st.r.today;
-  useEffect(() => {
-    if (!today) return;
-    const t = window.setInterval(() => { if (!document.hidden) setReloads((x) => x + 1); }, 60_000);
-    return () => window.clearInterval(t);
-  }, [today]);
-  const capture = async () => {
-    setCapturing(true);
-    setCaptureMsg(null);
-    try {
-      const c = await backend.shortlineIntradayCapture<CaptureResult>();
-      setCaptureMsg(c.already ? `${c.slot} 这张已经存过了。` : c.ok ? `${c.slot} 存好了。` : `${c.slot} 没存成:${c.reason ?? "原因不明"}`);
-      setReloads((x) => x + 1);
-    } catch (e) {
-      setCaptureMsg(cleanReason(e instanceof Error ? e.message : String(e)));
-    } finally {
-      setCapturing(false);
-    }
+/** 竞价与盘中路径：按日取；今天的页面开着每分钟重读一次（时点到了后台自动存），页面切走时停 */
+export function intradayOptions(date: string | null) {
+  return {
+    queryKey: queryKeys.market.watch("intraday", date ?? "today"),
+    queryFn: ({ signal }: { signal: AbortSignal }) => backend.shortlineIntraday<IntradayResult>(date, signal),
+    staleTime: 0,
+    retry: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (query: { state: { data?: IntradayResult } }) => query.state.data?.today ? 60_000 : false as const,
   };
-  return { st, reload: () => setReloads(x => x + 1), capture, capturing, captureMsg };
+}
+
+export function useIntraday(date: string | null) {
+  const client = useQueryClient();
+  const options = intradayOptions(date);
+  const read = useQuery(options);
+  // 最近一次没取到就报没取到（和以前一样不拿旧的顶着）；取到就是这一份
+  const st: IntradayState = read.isError && read.errorUpdatedAt >= read.dataUpdatedAt
+    ? { state: "failed", why: cleanReason(read.error.message) }
+    : read.data ? { state: "done", r: read.data } : { state: "loading" };
+  const reload = () => { void client.invalidateQueries({ queryKey: options.queryKey, exact: true }); };
+  // 手动存一张：写操作，不重试、不乐观更新；存完重读这一天
+  const capturing_ = useMutation({
+    mutationFn: () => backend.shortlineIntradayCapture<CaptureResult>(),
+    onSettled: (_data, error) => { if (!error) reload(); },
+  });
+  const c = capturing_.data;
+  const captureMsg = capturing_.isError
+    ? cleanReason(capturing_.error instanceof Error ? capturing_.error.message : String(capturing_.error))
+    : c ? (c.already ? `${c.slot} 这张已经存过了。` : c.ok ? `${c.slot} 存好了。` : `${c.slot} 没存成:${c.reason ?? "原因不明"}`) : null;
+  const capture = async () => { capturing_.reset(); await capturing_.mutateAsync().catch(() => undefined); };
+  return { st, reload, capture, capturing: capturing_.isPending, captureMsg };
 }
 
 /** 已存时点里最新的一张（有全市场家数的优先） */
@@ -312,8 +309,8 @@ export function latestSnapshot(r: IntradayResult | null): Snapshot | null {
 
 export { Auction, PathTable, Checks, SlotStrip };
 
-export function IntradayTab({ date, refreshNonce, onBusy }: { date: string | null; refreshNonce: number; onBusy?: (b: boolean) => void }) {
-  const { st, capture, capturing, captureMsg } = useIntraday(date, refreshNonce, onBusy);
+export function IntradayTab({ date }: { date: string | null }) {
+  const { st, capture, capturing, captureMsg } = useIntraday(date);
   const [cutoff, setCutoff] = useState("");
   const full = st.state === "done" ? st.r : null;
   const r = full && cutoff ? replaySnapshots(full, cutoff) : full;

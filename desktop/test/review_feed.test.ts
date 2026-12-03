@@ -14,8 +14,8 @@ import { CLIP_GAP, CLIP_MAIN, CLIP_TIP, clipOutliers, clipSegments } from "../sr
 import { fallbackNotice, isModeRejected, resolveTense, supportsLive } from "../src/verticals/finance/review/tense.ts";
 import { activeChapter, scrollProgress, stepChapter } from "../src/verticals/finance/review/feed/nav.ts";
 import { collectReadings } from "../src/verticals/finance/review/feed/readings.ts";
-import { backend } from "../src/verticals/finance/lib/backend.ts";
-import { loadMarketOverview, partsOf, type OverviewParts } from "../src/verticals/finance/lib/dailyMarketOverview.ts";
+import { overviewOf, partsOf, type GroupResult, type OverviewParts } from "../src/verticals/finance/lib/dailyMarketOverview.ts";
+import type { PageResult } from "../src/verticals/finance/lib/backend.ts";
 
 /** 一个普涨放量日：涨停 146（前一日 28）、最高 5 板、1进2 32%（前一日 21%）、炸板率 14%（前一日 31%） */
 const hot: FeedReadings = {
@@ -233,39 +233,33 @@ test("读数归一：同一项读数谁先到用谁（整屏 → 今日情绪 �
   assert.equal(readingChange("limitDown", later).text, "−55");
 });
 
-test("首屏三组查询各自上报进度：先回来的先标完成，超时的标超时并让这一轮结束，晚到的结果照常补上", async t => {
+test("首屏三组查询各自上报进度：先回来的先标完成，超时的标超时并让这一轮结束，晚到的结果照常补上", () => {
   const day = "2026-12-01";
-  const pending = new Map<string, ReturnType<typeof Promise.withResolvers<unknown>>>();
-  t.mock.method(backend, "page", (query: string) => {
-    const request = Promise.withResolvers<unknown>();
-    pending.set(query, request);
-    return request.promise;
-  });
   const page = (query: string, ids: string[]) => ({
     query, title: query, intent: "", context: { review_date: day, session_phase: "post_close", live: false },
     blocks: ids.map(id => ({ id, title: id, note: null, status: "ok", envelope: {}, fetched_at: day + "T16:00:00Z" })),
     oldest_fetched_at: null, mixed_ages: false,
-  });
-  const seen: { blocks: string[]; error: string | null; parts: OverviewParts }[] = [];
-  const task = loadMarketOverview("close", false, day, (result, error, parts) => {
-    seen.push({ blocks: result?.blocks.map(block => block.id) ?? [], error, parts });
-  }, 40);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(pending.size, 3, "三组同时发");
-  pending.get("review_limits")!.resolve(page("review_limits", ["sentiment", "zt_pool"]));
-  await new Promise(resolve => setImmediate(resolve));
+  }) as unknown as PageResult;
+  // 三组的顺序：涨停、涨跌面、走势（useMarketOverview 用 useQueries 并发取，每次结果变化重算一遍）
+  const seen: { blocks: string[]; error: string | null; parts: OverviewParts; done: boolean }[] = [];
+  const view = (results: GroupResult[]) => {
+    const o = overviewOf(results, day, 40_000);
+    seen.push({ blocks: o.page?.blocks.map(block => block.id) ?? [], error: o.error, parts: o.parts, done: o.done });
+  };
+  const limits = { data: page("review_limits", ["sentiment", "zt_pool"]) };
+  view([limits, {}, {}]);
   assert.deepEqual(seen.at(-1)!.parts, { limits: { state: "done" }, breadth: { state: "loading" }, trend: { state: "loading" } });
-  pending.get("review_trend")!.reject(new Error("取数进程超时(180 秒)已终止"));
-  await task;
+  assert.equal(seen.at(-1)!.done, false);
+  view([limits, { timedOut: true }, { error: new Error("取数进程超时(180 秒)已终止") }]);
   const afterTimeout = seen.at(-1)!;
+  assert.equal(afterTimeout.done, true, "超时的组让这一轮结束");
   assert.equal(afterTimeout.parts.breadth.state, "timeout", "涨跌面超过上限没回：标超时，这一轮结束");
   assert.match(afterTimeout.parts.breadth.error!, /还没返回/);
   assert.deepEqual(afterTimeout.parts.trend, { state: "error", error: "取数进程超时(180 秒)已终止" });
   assert.deepEqual(afterTimeout.blocks, ["sentiment", "zt_pool"]);
   assert.match(afterTimeout.error!, /涨跌面：超过/);
   // 晚到的那一组照常补上，超时的说法撤掉
-  pending.get("review_breadth")!.resolve(page("review_breadth", ["breadth"]));
-  await new Promise(resolve => setImmediate(resolve));
+  view([limits, { data: page("review_breadth", ["breadth"]) }, { error: new Error("取数进程超时(180 秒)已终止") }]);
   const late = seen.at(-1)!;
   assert.deepEqual(late.parts.breadth, { state: "done" });
   assert.deepEqual(late.blocks.sort(), ["breadth", "sentiment", "zt_pool"]);

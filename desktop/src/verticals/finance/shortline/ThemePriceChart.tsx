@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
-import { backend, type Envelope } from "@/lib/backend";
+import { useMemo } from "react";
+import { useQueries } from "@tanstack/react-query";
+import { backend, withSignal, type Envelope } from "@/lib/backend";
 import { EChart } from "@/components/ui/EChart";
 import { usePalette } from "@/components/ui/chartPalette";
-import { createReviewCache } from "./reviewCache";
+import { cachedQuery } from "@/lib/query/cached";
+import { queryKeys } from "@/lib/query/keys";
 import { cn } from "@/lib/utils";
 import { signed } from "./format";
 
@@ -11,7 +13,6 @@ type Candle = { date: string; close: number; open: number; high: number; low: nu
 type Price = { close: number | null; change: number | null; return10: number | null; return20: number | null };
 const reference = "sh000001";
 const sampleLimit = 30;
-const prices = createReviewCache<Candle[]>(240);
 const positive = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
 
 function ticker(raw: string) {
@@ -48,46 +49,35 @@ async function withFetchSlot<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-function readBars(day: string, symbol: string) {
-  return prices.read(day + ":" + symbol, false, () => withFetchSlot(async () => {
+/** 某股截至某日的 60 天日线（不复权）；取不到或核验不过记空数组 */
+const barsQuery = cachedQuery<Candle[], { day: string; symbol: string }>({
+  key: ({ day, symbol }) => queryKeys.market.theme("bars", day, symbol),
+  id: ({ day, symbol }) => day + ":" + symbol,
+  fetch: ({ day, symbol }, { signal }) => withFetchSlot(async () => {
     const start = new Date(Date.parse(day + "T00:00:00Z") - 60 * 86400000).toISOString().slice(0, 10);
     const args = { period: "day", start, end: day, adjust: "" };
-    let result = await backend.fetch("tx_kline", { symbol, args });
+    let result = await withSignal(signal, () => backend.fetch("tx_kline", { symbol, args }));
     if (result.cached && result.envelope.status !== "failed" && !Array.isArray(result.envelope.extra?.close_series))
-      result = await backend.fetch("tx_kline", { symbol, args, refresh: true });
+      result = await withSignal(signal, () => backend.fetch("tx_kline", { symbol, args, refresh: true }));
     return parseThemeBars(result.envelope, symbol, start, day);
-  }), rows => rows.length ? 3600000 : 60000);
-}
+  }),
+  ttl: rows => rows.length ? 3600000 : 60000,
+});
 
 function useBars(day: string, members: readonly Member[], selected?: string, showBenchmark = false, limit = sampleLimit) {
   const all = [...new Set(members.map(m => ticker(m.code)).filter((s): s is string => s !== null))];
   const codes = selected ? [ticker(selected)].filter((s): s is string => s !== null) : all.slice(0, limit);
-  const symbols = showBenchmark || codes.length ? [reference, ...codes].join(",") : "";
-  const key = day + ":" + symbols;
-  const [result, setResult] = useState<{ key: string; rows: Record<string, Candle[]>; loading: boolean } | null>(null);
-  useEffect(() => {
-    if (!symbols || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
-    let active = true;
-    const rows: Record<string, Candle[]> = {};
-    const queue = symbols.split(",");
-    async function worker() {
-      while (active && queue.length) {
-        const symbol = queue.shift()!;
-        try { rows[symbol] = await readBars(day, symbol); }
-        catch { rows[symbol] = []; }
-        if (active) setResult({ key, rows: { ...rows }, loading: Object.keys(rows).length < symbols.split(",").length });
-      }
-    }
-    for (let i = 0; i < 3; i++) void worker();
-    return () => { active = false; };
-  }, [key, day, symbols]);
-  if (result?.key === key) return { rows: result.rows, codes, loading: result.loading };
-  const cached: Record<string, Candle[]> = {};
-  for (const symbol of symbols ? symbols.split(",") : []) {
-    const bars = prices.peek(day + ":" + symbol);
-    if (bars) cached[symbol] = bars;
-  }
-  return { rows: cached, codes, loading: !!symbols && Object.keys(cached).length < codes.length + 1 };
+  const valid = /^\d{4}-\d{2}-\d{2}$/.test(day);
+  const symbols = valid && (showBenchmark || codes.length) ? [reference, ...codes] : [];
+  const reads = useQueries({ queries: symbols.map(symbol => barsQuery.options({ day, symbol })) });
+  const rows: Record<string, Candle[]> = {};
+  // 取不到的记空数组：图上按「暂无可核验的日线」处理
+  symbols.forEach((symbol, i) => {
+    const read = reads[i]!;
+    if (read.data) rows[symbol] = read.data;
+    else if (read.isError) rows[symbol] = [];
+  });
+  return { rows, codes, loading: Object.keys(rows).length < symbols.length };
 }
 
 const percent = (value: number, base: number) => (value / base - 1) * 100;

@@ -1,0 +1,268 @@
+/**
+ * 复盘类公开读数的查询定义：内存缓存、去重、取消都交给 TanStack Query，这里只补三样它没有的：
+ *
+ * 1. **按数据定新鲜期**：`ttl(value)` 看回来的内容决定多久内不重取（盘中 30/60 秒、收盘 5/30 分钟、归档 7 天）；
+ *    返回 0 = 这份内容不算数（错日、缺块），下次进来照常重取。
+ * 2. **按交易时段隔开**：非归档的读数把「北京时间的交易阶段」放进 queryKey——
+ *    09:15 / 09:30 / 11:30 / 13:00 / 15:00 一过就是新 key，不拿上一阶段的数顶着。
+ * 3. **本机快照**：可选地把投影后的公开读数存进 sessionStorage（同标签页刷新后直接用），
+ *    确认过的收盘归档存进 localStorage（跨标签复用）。键名沿用旧版 `askill:market:v2:<namespace>:`，旧快照照常读。
+ *
+ * 只放公开行情读数；个人成交、持仓、金额一律不进这里（也不进本机快照）。
+ */
+import { hashKey, type QueryClient, type QueryFilters, type QueryKey, type UseQueryOptions } from "@tanstack/react-query";
+
+/** 交给 useQuery / fetchQuery 的选项（queryKey 一定有） */
+export type CachedQueryOptions<T> = UseQueryOptions<T, Error, T, QueryKey> & { queryKey: QueryKey };
+import { queryClient as defaultClient } from "./client.ts";
+
+const hour = 3_600_000;
+const dayMs = 24 * hour;
+const sessionStarts = [555, 570, 690, 780, 900];
+
+/** 北京时间的「日 × 交易阶段」编号：同一天里每过一个阶段边界加一 */
+export function marketPeriod(now: number) {
+  const local = now + 8 * hour;
+  const minutes = Math.floor((local % dayMs) / 60_000);
+  return Math.floor(local / dayMs) * 10 + sessionStarts.filter(start => minutes >= start).length;
+}
+
+/** 已收盘的历史日 30 分钟，当天或没收稳的 1 分钟 */
+export function reviewTtl(date: string | null | undefined, settled = true) {
+  const today = new Date(Date.now() + 8 * hour).toISOString().slice(0, 10);
+  return settled && date && date < today ? 30 * 60_000 : 60_000;
+}
+
+// ---------------------------------------------------------------- 强制重取
+
+/**
+ * 「刷新」= 让后端也不用它的缓存（请求带 refresh=1）。哪些查询这一轮要强制，记在这里，
+ * 查询函数开头用 `takeRefresh(queryKey)` 取走。取代以前一路往下传的 refreshNonce。
+ */
+const forced = new Set<string>();
+
+export function takeRefresh(queryKey: QueryKey): boolean {
+  return forced.delete(hashKey(queryKey));
+}
+
+function settleForced(hash: string, promise: Promise<unknown>) {
+  // 查询函数没跑（复用了正在进行的那次请求）时，标记在这次结束后清掉，不留给以后
+  void promise.then(() => forced.delete(hash), () => forced.delete(hash));
+}
+
+/**
+ * 强制重取一个查询（带 refresh=1），返回新结果。已有内容时正在进行的那次请求作废重发；
+ * 还没有任何内容（首取进行中）时并进那次请求——它本来就是刚从后端取的。
+ */
+export function forceFetch<T>(client: QueryClient, options: { queryKey: QueryKey }): Promise<T> {
+  const defaulted = client.defaultQueryOptions(options as Parameters<QueryClient["defaultQueryOptions"]>[0]);
+  if (defaulted.retry === undefined) defaulted.retry = false;
+  const query = client.getQueryCache().build(client, defaulted);
+  forced.add(query.queryHash);
+  const promise = query.fetch(defaulted, { cancelRefetch: true }) as Promise<T>;
+  settleForced(query.queryHash, promise);
+  return promise;
+}
+
+/**
+ * 页面右上角「刷新」：只重取当前页面上**正在显示**的、匹配的查询，且都带 refresh=1。
+ * 正在进行的请求作废重发；不在屏上的缓存标成过期，下次打开时重取。
+ */
+export function refreshQueries(client: QueryClient, filters: QueryFilters = {}): Promise<void> {
+  const active = client.getQueryCache().findAll({ ...filters, type: "active" });
+  const promises = active.map(query => {
+    forced.add(query.queryHash);
+    const promise = query.fetch(undefined, { cancelRefetch: true });
+    settleForced(query.queryHash, promise);
+    return promise.catch(() => undefined);
+  });
+  void client.invalidateQueries({ ...filters, type: "inactive", refetchType: "none" });
+  return Promise.all(promises).then(() => undefined);
+}
+
+// ---------------------------------------------------------------- 本机快照
+
+export interface SnapshotOptions<T> {
+  namespace: string;
+  /** 同一命名空间最多留几份 */
+  limit: number;
+  /** true：确认过的收盘归档，存 localStorage、不分交易阶段；false：sessionStorage、按交易阶段隔开 */
+  archive?: boolean;
+  /** 存之前只留公开读模型（去掉原始信封、诊断、路径、请求参数） */
+  project: (value: T) => T;
+  /** 读回来时校验形状，不合格的丢掉 */
+  valid: (value: T) => boolean;
+}
+
+export interface SnapshotStore<T> {
+  peek(id: string): { value: T; expires: number } | undefined;
+  save(id: string, value: T, expires: number): void;
+  forget(id: string): void;
+}
+
+/** 本机快照：只在浏览器里有存储时生效；存储不可用、写满、残缺都不影响正常取数 */
+export function snapshotStore<T>(options: SnapshotOptions<T>): SnapshotStore<T> {
+  const prefix = `askill:market:v2:${options.namespace}:`;
+  const scoped = (id: string, now: number) => options.archive ? id : marketPeriod(now) + ":" + id;
+  const storage = () => options.archive ? window.localStorage : window.sessionStorage;
+  return {
+    peek(id) {
+      if (typeof window === "undefined") return;
+      try {
+        const store = storage();
+        const now = Date.now();
+        const key = prefix + scoped(id, now);
+        const raw = store.getItem(key);
+        if (!raw) return;
+        const { expires, value } = JSON.parse(raw);
+        if (!Number.isFinite(expires) || expires <= now || !options.valid(value)) {
+          store.removeItem(key);
+          return;
+        }
+        return { value, expires };
+      } catch { return; } // 存储被禁用、写满或上次写到一半
+    },
+    save(id, value, expires) {
+      if (typeof window === "undefined") return;
+      try {
+        const store = storage();
+        const key = prefix + scoped(id, Date.now());
+        store.removeItem(key);
+        const raw = JSON.stringify({ expires, value: options.project(value) });
+        if (raw.length > 240_000) return; // 大的明细只留在内存
+        const keys = Object.keys(store).filter(k => k.startsWith(prefix) && k !== key);
+        let total = raw.length + (options.archive ? keys.reduce((size, k) => size + (store.getItem(k)?.length ?? 0), 0) : 0);
+        while (keys.length && (keys.length >= options.limit || total > 640_000)) {
+          const oldest = keys.shift()!;
+          if (options.archive) total -= store.getItem(oldest)?.length ?? 0;
+          store.removeItem(oldest);
+        }
+        store.setItem(key, raw);
+      } catch { /* 快照存不进去不影响这次取到的结果 */ }
+    },
+    forget(id) {
+      if (typeof window === "undefined") return;
+      try { storage().removeItem(prefix + scoped(id, Date.now())); } catch { /* 只有内存 */ }
+    },
+  };
+}
+
+// ---------------------------------------------------------------- 查询定义
+
+export interface CachedQuery<T, P> {
+  /** 交给 useQuery 的选项（含 queryKey / queryFn / 按内容定的 staleTime / 本机快照作初值） */
+  options(params: P): CachedQueryOptions<T>;
+  /** 非组件代码取数：新鲜就用缓存；refresh = 强制重取并让后端也不用缓存 */
+  read(params: P, refresh?: boolean): Promise<T>;
+  /** 同步看一眼：只有还新鲜的内容才给 */
+  peek(params: P): T | undefined;
+  key(params: P): QueryKey;
+}
+
+export interface CachedQueryDefinition<T, P> {
+  /** queryKey 的前缀部分（不含交易阶段） */
+  key: (params: P) => QueryKey;
+  /** 本机快照里的条目名（沿用旧版字符串，旧快照照常读） */
+  id: (params: P) => string;
+  fetch: (params: P, ctx: { signal: AbortSignal; refresh: boolean }) => Promise<T>;
+  /** 这份内容多久内算新鲜；0 = 不算数 */
+  ttl: (value: T, params: P) => number;
+  /** 本机快照；不给就只在内存里 */
+  persist?: SnapshotOptions<T>;
+  /** 本机快照没有时，再看一处（如确认过的收盘归档）；给出内容和到期时刻 */
+  fallback?: (params: P) => { value: T; expires: number } | undefined;
+  /** 跨交易阶段仍有效（历史日的收盘读数）；默认按交易阶段隔开 */
+  acrossPeriods?: boolean;
+  client?: QueryClient;
+}
+
+/**
+ * 定义一类复盘读数。取代旧的 shortline/reviewCache.ts：
+ * 新鲜期、交易阶段隔离和本机快照语义不变，去重、取消、过期管理交给 TanStack Query。
+ */
+export function cachedQuery<T, P>(def: CachedQueryDefinition<T, P>): CachedQuery<T, P> {
+  const client = def.client ?? defaultClient;
+  const store = def.persist ? snapshotStore(def.persist) : undefined;
+  const periodBound = !(def.acrossPeriods ?? def.persist?.archive ?? false);
+  /** 每份内容的到期时刻（按 queryHash）：staleTime 和 peek 都看它 */
+  const expiries = new Map<string, number>();
+
+  const key = (params: P): QueryKey => periodBound ? [...def.key(params), { period: marketPeriod(Date.now()) }] : def.key(params);
+
+  const restore = (params: P) => {
+    const hit = store?.peek(def.id(params)) ?? def.fallback?.(params);
+    if (hit) expiries.set(hashKey(key(params)), hit.expires);
+    return hit;
+  };
+
+  const options = (params: P) => {
+    const queryKey = key(params);
+    const hash = hashKey(queryKey);
+    let restored: ReturnType<typeof restore> | null = null;
+    const snapshot = () => (restored ??= restore(params) ?? undefined);
+    const built: CachedQueryOptions<T> = {
+      queryKey,
+      queryFn: async ({ signal }) => {
+        const refresh = takeRefresh(queryKey);
+        const id = def.id(params);
+        // 去网络取之前先作废本机快照：取失败时下次不会再读到旧的
+        store?.forget(id);
+        expiries.delete(hash);
+        const value = await def.fetch(params, { signal, refresh });
+        const ttl = def.ttl(value, params);
+        if (ttl > 0) {
+          const expires = Date.now() + ttl;
+          expiries.set(hash, expires);
+          store?.save(id, value, expires);
+        }
+        return value;
+      },
+      staleTime: query => {
+        const expires = expiries.get(query.queryHash);
+        return expires ? Math.max(0, expires - query.state.dataUpdatedAt) : 0;
+      },
+      ...(store || def.fallback ? {
+        initialData: () => snapshot()?.value,
+        // 快照的「取到时刻」按剩余有效期倒推：到期时刻和存进去时一样
+        initialDataUpdatedAt: () => { const hit = snapshot(); return hit ? Math.min(Date.now(), hit.expires - 1) : undefined; },
+      } : {}),
+    };
+    return built;
+  };
+
+  const fresh = (queryKey: QueryKey) => {
+    const hash = hashKey(queryKey);
+    const expires = expiries.get(hash);
+    const query = client.getQueryCache().get(hash);
+    if (!query || query.state.data === undefined || query.state.isInvalidated) return undefined;
+    // 取数开始时到期时刻已清掉：正在强制重取的内容不再给
+    return expires && expires > Date.now() ? query.state.data as T : undefined;
+  };
+
+  return {
+    key,
+    options,
+    peek(params) {
+      const queryKey = key(params);
+      const hit = fresh(queryKey);
+      if (hit !== undefined) return hit;
+      const snapshot = restore(params);
+      if (!snapshot) return;
+      client.setQueryData(queryKey, snapshot.value, { updatedAt: Math.min(Date.now(), snapshot.expires - 1) });
+      return snapshot.value;
+    },
+    read(params, refresh = false) {
+      const opts = options(params);
+      if (refresh) return forceFetch<T>(client, opts);
+      if (fresh(opts.queryKey) === undefined) restoreInto(opts.queryKey, params);
+      return client.fetchQuery(opts) as Promise<T>;
+    },
+  };
+
+  function restoreInto(queryKey: QueryKey, params: P) {
+    const query = client.getQueryCache().get(hashKey(queryKey));
+    if (query?.state.data !== undefined) return;
+    const snapshot = restore(params);
+    if (snapshot) client.setQueryData(queryKey, snapshot.value, { updatedAt: Math.min(Date.now(), snapshot.expires - 1) });
+  }
+}

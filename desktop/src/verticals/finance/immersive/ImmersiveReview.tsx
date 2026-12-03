@@ -7,7 +7,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { readRhythm } from "@/components/ReviewSentimentRhythm";
+import { rhythmQuery } from "@/components/ReviewSentimentRhythm";
+import { useQuery } from "@tanstack/react-query";
 import { DataState } from "@/components/ui/DataState";
 import { useMarketReview, type ReviewData } from "../pages/DailyReview";
 import { exchangeHeadline } from "@/lib/marketReview";
@@ -27,17 +28,10 @@ import { SceneSlide, useSceneShell, type SceneShell } from "./shell";
 import { SCENE_DEFS, allTakeaways, type TileContext } from "./scenes";
 import { useImmersiveDay, type ImmersiveDay } from "./useImmersiveData";
 
-/** 情绪节奏当天的读数（和情绪节奏面板同一份缓存），顶栏「情绪 98」用 */
-function useRhythmScore(day: string | null, refreshNonce: number): number | null {
-  const [state, setState] = useState<{ day: string; score: number | null } | null>(null);
-  useEffect(() => {
-    if (!day) return;
-    let active = true;
-    void readRhythm(day, false).then(r => { if (active) setState({ day, score: r.series.find(p => p.date === day)?.score ?? null }); })
-      .catch(() => { if (active) setState({ day, score: null }); });
-    return () => { active = false; };
-  }, [day, refreshNonce]);
-  return state?.day === day ? state.score : null;
+/** 情绪节奏当天的读数（和情绪节奏面板同一份查询），顶栏「情绪 98」用 */
+function useRhythmScore(day: string | null): number | null {
+  const read = useQuery({ ...rhythmQuery.options(day ?? ""), enabled: Boolean(day) });
+  return read.data ? read.data.series.find(p => p.date === day)?.score ?? null : null;
 }
 
 const panelStatus = (...list: PanelToday["panels"][keyof PanelToday["panels"]][]): SceneStatus =>
@@ -65,7 +59,7 @@ function Board({ shell }: { shell: Shell }) {
   const { state, dispatch, mode, day } = shell;
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const { data } = useMarketReview({ day: day.date, recentDay: day.recentDay, refreshNonce: day.refreshNonce, mode: day.mode, section: "overview" });
+  const { data } = useMarketReview({ day: day.date, recentDay: day.recentDay, mode: day.mode, section: "overview" });
   const leave = useCallback((path: string) => {
     void leaveFullscreen();
     clearEntry();
@@ -75,10 +69,10 @@ function Board({ shell }: { shell: Shell }) {
     navigate(q ? `${path}?${q}` : path);
   }, [navigate, params]);
   const today: PanelToday = useMemo(() => ({
-    day: day.day, panels: day.panels, refreshNonce: day.refreshNonce,
+    day: day.day, panels: day.panels,
     onThemes: () => leave("/shortline/themes"), onVerify: () => leave("/shortline/verify"),
-  }), [day.day, day.panels, day.refreshNonce, leave]);
-  const rhythmScore = useRhythmScore(data.day, day.refreshNonce);
+  }), [day.day, day.panels, leave]);
+  const rhythmScore = useRhythmScore(data.day);
   const takeaways = useMemo(() => allTakeaways({ data, today, rhythmScore }), [data, today, rhythmScore]);
   const ctx: TileContext = useMemo(() => ({ data, today, takeaways, rhythmScore }), [data, today, takeaways, rhythmScore]);
   const tone = useMarketTone(data);

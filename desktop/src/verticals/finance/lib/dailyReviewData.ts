@@ -1,9 +1,11 @@
 import { api, type GlobalIndex } from "./api.ts";
-import { backend, type Evidence, type PageBlock, type PageResult } from "./backend.ts";
+import { backend, withSignal, type Evidence, type PageBlock, type PageResult } from "./backend.ts";
 import { beijingDay } from "./homeTasks.ts";
 import { allowsPublishedHistory } from "./marketReview.ts";
 import type { ReviewTiersResult } from "./reviewTiers.ts";
-import { createReviewCache } from "../shortline/reviewCache.ts";
+import { cachedQuery, snapshotStore } from "./query/cached.ts";
+import { queryClient } from "./query/client.ts";
+import { queryKeys } from "./query/keys.ts";
 
 export type ReviewMode = "live" | "close";
 
@@ -43,68 +45,63 @@ function publicMarketSnapshot(page: PageResult): PageResult {
   return { query, title, intent, context, blocks, oldest_fetched_at, mixed_ages };
 }
 
-const market = createReviewCache<PageResult>(32, {
-  namespace: "daily-close-history", limit: 8, project: publicMarketSnapshot,
-  valid: page => !!page?.context?.review_date && Array.isArray(page.blocks) && page.blocks.every(b => Array.isArray(b.envelope?.evidence)),
-});
-const indices = createReviewCache<GlobalIndex[]>(4, {
-  namespace: "indices", limit: 1, project: rows => rows, valid: Array.isArray,
-});
-const tiers = createReviewCache<ReviewTiersResult>(32, {
-  namespace: "tiers", limit: 4, project: result => result, valid: result => !!result?.date && Array.isArray(result.groups),
-});
-
 const archiveTtl = 7 * 24 * 60 * 60_000;
 function confirmedMarketClose(page: PageResult, day: string, query: ReviewQuery) {
   return !!day && query !== "market_snapshot" && query === page?.query && day === page.context?.review_date
     && !page.context.live && !!page.context.session_phase && page.context.session_phase !== "unknown"
     && page.blocks.length > 0 && page.blocks.every(b => b.status === "ok" && b.business_date === day);
 }
-const closedMarket = createReviewCache<PageResult>(64, {
+// 确认过的收盘归档：本机快照（localStorage），跨标签复用；不是取数缓存，只有 peek / save / forget
+const closedMarket = snapshotStore<PageResult>({
   namespace: "closed-market", limit: 30, archive: true, project: publicMarketSnapshot,
   valid: page => confirmedMarketClose(page, page.context.review_date ?? "", page.query as ReviewQuery),
 });
-const closedTiers = createReviewCache<ReviewTiersResult>(32, {
+const closedTiers = snapshotStore<ReviewTiersResult>({
   namespace: "closed-tiers", limit: 10, archive: true, project: value => value,
   valid: result => !!result?.date && result.total !== null && Array.isArray(result.groups) && result.gaps.length === 0,
 });
-
-export type ReviewQuery = "market_snapshot" | "review" | "review_summary" | "review_limits" | "review_breadth" | "review_trend" | "review_indicators" | "review_funds";
-
-export function peekArchivedMarket(day: string, query: ReviewQuery) {
-  const page = day ? closedMarket.peek(`${day}:${query}`) : undefined;
-  return page && confirmedMarketClose(page, day, query) ? page : undefined;
+function archivedPage(day: string, query: ReviewQuery) {
+  const hit = day ? closedMarket.peek(`${day}:${query}`) : undefined;
+  return hit && confirmedMarketClose(hit.value, day, query) ? hit : undefined;
+}
+function archivedTiers(day: string) {
+  const hit = closedTiers.peek(day);
+  return hit?.value.date === day ? hit : undefined;
 }
 
-export function peekDailyMarket(view: ReviewMode, query: ReviewQuery = "review", day = "") {
-  return market.peek(`${query}:${view}:${day}`) ?? (view === "close" ? peekArchivedMarket(day, query) : undefined);
-}
+type MarketParams = { view: ReviewMode; query: ReviewQuery; day: string };
 
-export const peekDailyIndices = () => indices.peek("global");
-export function peekDailyTiers(day: string) {
-  const value = tiers.peek(day) ?? closedTiers.peek(day);
-  return value?.date === day ? value : undefined;
-}
-
-export function readDailyMarket(view: ReviewMode, refresh: boolean, query: ReviewQuery = "review", day = "") {
-  if (view === "close") {
-    const knownDay = day || market.peek(`${query}:${view}:`)?.context.review_date;
-    if (refresh && knownDay) closedMarket.forget(`${knownDay}:${query}`);
-    if (!refresh) {
-      const cached = peekDailyMarket(view, query, day);
-      if (cached) return Promise.resolve(cached);
+/** 盘面 / 市场快照的整屏或分组查询：新鲜期按内容（盘中 30/60 秒、收盘 5/30 分钟） */
+export const dailyMarketQuery = cachedQuery<PageResult, MarketParams>({
+  key: ({ view, query, day }) => queryKeys.market.page(query, view, day),
+  id: ({ view, query, day }) => `${query}:${view}:${day}`,
+  persist: {
+    namespace: "daily-close-history", limit: 8, project: publicMarketSnapshot,
+    valid: page => !!page?.context?.review_date && Array.isArray(page.blocks) && page.blocks.every(b => Array.isArray(b.envelope?.evidence)),
+  },
+  // 收盘口径：确认过的收盘归档直接用（跨标签），强制重取时先作废它
+  fallback: ({ view, query, day }) => view === "close" ? archivedPage(day, query) : undefined,
+  fetch: (params, { signal, refresh }) => {
+    const { view, query, day } = params;
+    if (view === "close") {
+      const knownDay = day || queryClient.getQueryData<PageResult>(dailyMarketQuery.key(params))?.context.review_date;
+      if (refresh && knownDay) closedMarket.forget(`${knownDay}:${query}`);
+      const archived = refresh ? undefined : archivedPage(day, query);
+      if (archived) return Promise.resolve(archived.value);
     }
-  }
-  return market.read(`${query}:${view}:${day}`, refresh, () => backend.page(query, {
-    ...(refresh ? { refresh: true } : {}),
-    ...(view === "live" ? { mode: "live" as const } : {}),
-  }), page => {
+    return withSignal(signal, () => backend.page(query, {
+      ...(refresh ? { refresh: true } : {}),
+      ...(view === "live" ? { mode: "live" as const } : {}),
+    }));
+  },
+  ttl: (page, { view, query, day }) => {
     if (!page.context?.review_date || page.context.session_phase === "unknown") return 0;
     if (day && day !== page.context.review_date) return 0;
     if (view === "close" && query !== "market_snapshot") {
       const key = `${page.context.review_date}:${query}`;
-      if (confirmedMarketClose(page, page.context.review_date, query)) closedMarket.save(key, page, archiveTtl);
-      else closedMarket.forget(key);
+      if (confirmedMarketClose(page, page.context.review_date, query)) {
+        if (!closedMarket.peek(key)) closedMarket.save(key, page, Date.now() + archiveTtl);
+      } else closedMarket.forget(key);
       if (page.blocks.some(b => b.business_date && b.business_date !== page.context.review_date &&
         !(b.status === "partial" && allowsPublishedHistory(b.id) && b.business_date < page.context.review_date!))) return 0;
       if (page.query === query && !page.context.live && page.blocks.length &&
@@ -114,23 +111,32 @@ export function readDailyMarket(view: ReviewMode, refresh: boolean, query: Revie
     const incomplete = page.blocks.some(b => b.status !== "ok");
     if (page.context.live || page.context.live_available) return incomplete ? 30_000 : 60_000;
     return incomplete ? 5 * 60_000 : 30 * 60_000;
-  });
-}
+  },
+});
 
-export function readDailyIndices(refresh: boolean) {
-  // A 股收盘后海外仍可能交易，使用独立的短有效期。
-  return indices.read("global", refresh, () => api.globalIndices(refresh), rows =>
-    !rows.some(r => r.price != null || r.change_pct != null) ? 0 :
-      rows.every(r => r.price !== null && r.change_pct !== null) ? 30_000 : 15_000);
-}
+/** 海外指数：A 股收盘后海外仍可能交易，使用独立的短有效期 */
+export const dailyIndicesQuery = cachedQuery<GlobalIndex[], void>({
+  key: () => queryKeys.market.indices(),
+  id: () => "global",
+  persist: { namespace: "indices", limit: 1, project: rows => rows, valid: Array.isArray },
+  fetch: (_, { signal, refresh }) => withSignal(signal, () => api.globalIndices(refresh)),
+  ttl: rows => !rows.some(r => r.price != null || r.change_pct != null) ? 0 :
+    rows.every(r => r.price !== null && r.change_pct !== null) ? 30_000 : 15_000,
+});
 
-export function readDailyTiers(day: string, refresh: boolean) {
-  if (refresh) closedTiers.forget(day);
-  else {
-    const cached = peekDailyTiers(day);
-    if (cached) return Promise.resolve(cached);
-  }
-  return tiers.read(day, refresh, () => backend.reviewTiers({ date: day, refresh }), value => {
+/** 涨停分档（按业务日） */
+export const dailyTiersQuery = cachedQuery<ReviewTiersResult, string>({
+  key: day => queryKeys.market.tiers(day),
+  id: day => day,
+  persist: { namespace: "tiers", limit: 4, project: result => result, valid: result => !!result?.date && Array.isArray(result.groups) },
+  fallback: archivedTiers,
+  fetch: (day, { signal, refresh }) => {
+    if (refresh) closedTiers.forget(day);
+    const archived = refresh ? undefined : archivedTiers(day);
+    if (archived) return Promise.resolve(archived.value);
+    return withSignal(signal, () => backend.reviewTiers({ date: day, refresh }));
+  },
+  ttl: (value, day) => {
     if (value.date !== day || value.total === null) return 0;
     if (value.total > 0 && !value.groups.some(group => group.stocks.length > 0)) return 0;
     if (value.gaps.length) {
@@ -142,8 +148,36 @@ export function readDailyTiers(day: string, refresh: boolean) {
     const generated = Date.parse(value.generated_at);
     if (Number.isFinite(generated) && day < beijingDay(new Date(generated)) && value.total > 0
       && value.prev_dates?.length === 2 && value.prev_dates.every(d => d && d < day)) {
-      closedTiers.save(day, value, archiveTtl);
+      if (!closedTiers.peek(day)) closedTiers.save(day, value, Date.now() + archiveTtl);
     }
     return day === beijingDay() ? 30_000 : 30 * 60_000;
-  });
+  },
+});
+
+export type ReviewQuery = "market_snapshot" | "review" | "review_summary" | "review_limits" | "review_breadth" | "review_trend" | "review_indicators" | "review_funds";
+
+export function peekArchivedMarket(day: string, query: ReviewQuery) {
+  return archivedPage(day, query)?.value;
+}
+
+export function peekDailyMarket(view: ReviewMode, query: ReviewQuery = "review", day = "") {
+  return dailyMarketQuery.peek({ view, query, day });
+}
+
+export const peekDailyIndices = () => dailyIndicesQuery.peek();
+export function peekDailyTiers(day: string) {
+  const value = dailyTiersQuery.peek(day);
+  return value?.date === day ? value : undefined;
+}
+
+export function readDailyMarket(view: ReviewMode, refresh: boolean, query: ReviewQuery = "review", day = "") {
+  return dailyMarketQuery.read({ view, query, day }, refresh);
+}
+
+export function readDailyIndices(refresh: boolean) {
+  return dailyIndicesQuery.read(undefined, refresh);
+}
+
+export function readDailyTiers(day: string, refresh: boolean) {
+  return dailyTiersQuery.read(day, refresh);
 }

@@ -8,7 +8,8 @@ import { useShortlineView } from "./useView";
 import type { LineageItem, WeeklyDay, WeeklyResult } from "./viewTypes";
 import { GapsAndSource, ViewSlot } from "./ViewBits";
 
-export interface ViewTabProps { day: string; refreshNonce: number; onBusy: (busy: boolean) => void }
+/** 情绪复盘各分页的公共入参：只认哪一天（刷新、忙碌状态由查询层统一管） */
+export interface ViewTabProps { day: string }
 
 const HEAT_CALIBER =
   "「近5天」= 最近 5 个**交易日**,周末与休市不算。\n" +
@@ -167,8 +168,8 @@ export function WeeklyView({ r }: { r: WeeklyResult }) {
   );
 }
 
-export function WeeklyTab({ day, refreshNonce, onBusy }: ViewTabProps) {
-  const [st] = useShortlineView<WeeklyResult>("shortline_weekly", day, undefined, refreshNonce, onBusy);
+export function WeeklyTab({ day }: ViewTabProps) {
+  const [st] = useShortlineView<WeeklyResult>("shortline_weekly", day, undefined);
   const r = st.state === "done" ? st.data : null;
   useAiPage(r ? {
     key: `shortline:weekly:${day}`,

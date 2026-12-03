@@ -207,8 +207,8 @@ export function StructureView({ r, onChanged }: { r: StructureResult; onChanged:
   );
 }
 
-export function StructureTab({ day, refreshNonce, onBusy }: ViewTabProps) {
-  const [st, reload] = useShortlineView<StructureResult>("shortline_structure", day, undefined, refreshNonce, onBusy);
+export function StructureTab({ day }: ViewTabProps) {
+  const [st, reload] = useShortlineView<StructureResult>("shortline_structure", day, undefined);
   const r = st.state === "done" ? st.data : null;
   useAiPage(r ? {
     key: `shortline:structure:${day}`,

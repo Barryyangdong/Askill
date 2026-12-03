@@ -50,7 +50,7 @@ test("各章节独立组织反馈、天梯首板、周期与风险，同一份�
 test("昨日条件摘要能区分缺数、未设置、暂定和迟到的结果", async () => {
   await withRenderer(async r => {
     const { ReviewCheckSummary, ReviewCheckRows } = await r.load("/src/verticals/finance/shortline/ReviewCheckSummary.tsx");
-    const initial = r.html(ReviewCheckSummary, {day: FX.date, refreshNonce: 0, onOpen: () => undefined});
+    const initial = r.html(ReviewCheckSummary, {day: FX.date, onOpen: () => undefined});
     assert.match(initial, /<h3[^>]*>昨日条件验证/);
     assert.match(initial, /写下次日验证条件/);
     assert.doesNotMatch(initial, /正在读取/);

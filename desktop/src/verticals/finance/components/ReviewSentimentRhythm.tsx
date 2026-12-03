@@ -1,55 +1,52 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { DataState } from "@/components/ui/DataState";
 import { Activity } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { EChart } from "@/components/ui/EChart";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { usePalette } from "@/components/ui/chartPalette";
-import { backend } from "@/lib/backend";
-import { createReviewCache } from "../shortline/reviewCache";
+import { backend, withSignal } from "@/lib/backend";
+import { cachedQuery } from "@/lib/query/cached";
+import { queryKeys } from "@/lib/query/keys";
 import { ReviewBadge } from "./ReviewBadge";
 
 type DayPoint = { date: string; up: number | null; total: number | null; score: number | null };
 type Rhythm = { date: string; series: DayPoint[] };
 
 const emptyReason = "所选日期暂无可核验的收盘情绪节奏。";
-const cache = createReviewCache<Rhythm>(16, {
-  namespace: "review-sentiment-rhythm", limit: 8, project: value => value,
-  valid: value => !!value?.date && Array.isArray(value.series) && value.series.some(p => p.up !== null || p.score !== null),
+/** 近 15 日情绪节奏：15 天都齐 30 分钟，否则 90 秒 */
+export const rhythmQuery = cachedQuery<Rhythm, string>({
+  key: day => queryKeys.market.panel("sentiment-rhythm", day),
+  id: day => day,
+  persist: {
+    namespace: "review-sentiment-rhythm", limit: 8, project: value => value,
+    valid: value => !!value?.date && Array.isArray(value.series) && value.series.some(p => p.up !== null || p.score !== null),
+  },
+  fetch: async (day, { signal, refresh }) => {
+    const result = await withSignal(signal, () => backend.shortlineView<Rhythm>("review_sentiment_rhythm", { date: day, refresh }));
+    if (result.date !== day || !Array.isArray(result.series)) throw new Error(emptyReason);
+    return { date: day, series: result.series.filter(point => point.date <= day) };
+  },
+  ttl: result => result.series.length === 15 && result.series.every(point => point.up !== null && point.score !== null)
+    ? 30 * 60_000 : 90_000,
 });
 
 export function readRhythm(day: string, refresh: boolean) {
-  return cache.read(day, refresh, async () => {
-    const result = await backend.shortlineView<Rhythm>("review_sentiment_rhythm", { date: day, refresh });
-    if (result.date !== day || !Array.isArray(result.series)) throw new Error(emptyReason);
-    return { date: day, series: result.series.filter(point => point.date <= day) };
-  }, result => result.series.length === 15 && result.series.every(point => point.up !== null && point.score !== null)
-    ? 30 * 60_000 : 90_000);
+  return rhythmQuery.read(day, refresh);
 }
+
+const hasRhythm = (result: Rhythm) => result.series.some(point => point.up !== null || point.score !== null);
 
 export const phaseOf = (score: number) => score < 40 ? "退潮" : score < 60 ? "震荡" : "升温";
 const bands = ["rgba(36,169,113,.10)", "rgba(36,169,113,.10)", "rgba(205,148,43,.10)", "rgba(220,77,86,.09)", "rgba(220,77,86,.09)"];
 
-export function ReviewSentimentRhythm({ day, revision, height = 258 }: { day: string; revision: number; height?: number }) {
-  const [data, setData] = useState(() => cache.peek(day));
-  const [loading, setLoading] = useState(!data);
-  const [error, setError] = useState("");
-  const lastRevision = useRef(revision);
+export function ReviewSentimentRhythm({ day, height = 258 }: { day: string; height?: number }) {
+  const query = useQuery(rhythmQuery.options(day));
+  const data = query.data && hasRhythm(query.data) ? query.data : undefined;
+  const loading = query.isFetching;
+  const error = query.isError || (query.data && !data) ? emptyReason : "";
   const palette = usePalette();
-  useEffect(() => {
-    let active = true;
-    const refresh = lastRevision.current !== revision;
-    lastRevision.current = revision;
-    setLoading(true);
-    setError("");
-    void readRhythm(day, refresh).then(result => {
-      if (!active) return;
-      if (result.series.some(point => point.up !== null || point.score !== null)) setData(result);
-      else setError(emptyReason);
-    }).catch(() => { if (active) setError(emptyReason); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [day, revision]);
 
   const selected = data?.date === day ? data : undefined;
   const latest = selected?.series.find(point => point.date === day);

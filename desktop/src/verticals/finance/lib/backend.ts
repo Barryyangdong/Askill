@@ -224,7 +224,21 @@ function requestRuntime(llm?: unknown): { llm: unknown; executionMode: Execution
   return { llm: r.config.source, executionMode: "agent" };
 }
 
+/**
+ * 查询层（TanStack Query）给每次取数一个 AbortSignal。206 个端点方法不必逐个加 signal 参数：
+ * 在 `withSignal(signal, () => backend.xxx(...))` 里同步发出的请求都会带上它（换日子、离开页面时撤掉旧请求）。
+ * 端点方法自己显式传的 signal 优先。
+ */
+let ambientSignal: AbortSignal | undefined;
+export function withSignal<T>(signal: AbortSignal | undefined, run: () => T): T {
+  const previous = ambientSignal;
+  ambientSignal = signal;
+  try { return run(); } finally { ambientSignal = previous; }
+}
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const signal = init?.signal ?? ambientSignal;
+  init = signal ? { ...init, signal } : init;
   const agentPath = isAgentPath(path);
   let res: Response;
   try {

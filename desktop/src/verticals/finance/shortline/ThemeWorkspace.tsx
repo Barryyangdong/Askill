@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { Tabs } from "@/components/ui/Tabs";
-import { backend } from "@/lib/backend";
-import { createReviewCache } from "./reviewCache";
+import { backend, withSignal } from "@/lib/backend";
+import { cachedQuery } from "@/lib/query/cached";
+import { queryKeys } from "@/lib/query/keys";
 import { normalizeMarketSymbol } from "@/lib/marketSymbol";
-import { peekDailyTiers, readDailyTiers } from "@/lib/dailyReviewData";
+import { dailyTiersQuery, peekDailyTiers } from "@/lib/dailyReviewData";
 import type { ReviewTiersResult } from "@/lib/reviewTiers";
 import { ThemeManagement, useThemeCatalog, type ManagedTheme, type ThemeSource } from "./ThemeManagement";
 import { ThemeReviewTab } from "./ThemeReview";
@@ -18,17 +20,21 @@ const topics = "同花顺涨停题材";
 const industries = "东财涨停行业";
 const sourceKey = (parent: string, name: string) => `source:${parent}|${name}`;
 const standard = "标准行业分类";
-const industryCache = createReviewCache<ThemeSource[]>(4);
-function loadIndustries(day: string, refresh: boolean) {
-  return industryCache.read(day, refresh, async () => {
-    const {envelope} = await backend.fetch("cn_review_industry_members", {args: {day}, refresh});
+/** 标准行业分类：按日取，一天内不变（24 小时） */
+const industriesQuery = cachedQuery<ThemeSource[], string>({
+  key: day => queryKeys.market.theme("industries", day),
+  id: day => day,
+  fetch: async (day, { signal, refresh }) => {
+    const {envelope} = await withSignal(signal, () => backend.fetch("cn_review_industry_members", {args: {day}, refresh}));
     const groups = envelope.extra?.groups;
     if (envelope.status !== "ok" || envelope.extra?.date !== day || !Array.isArray(groups)) {
       throw new Error("未取得该日标准行业分类。");
     }
     return groups.map((t: ThemeSource) => ({...t, parent: standard}));
-  }, () => 24 * 3_600_000);
-}
+  },
+  ttl: () => 24 * 3_600_000,
+  acrossPeriods: true,
+});
 
 export function reviewSources(result: ReviewTiersResult | undefined, day: string): ThemeSource[] {
   if (result?.date !== day) return [];
@@ -52,7 +58,7 @@ export function reviewSources(result: ReviewTiersResult | undefined, day: string
 }
 
 export function ThemeWorkspace(props: ViewTabProps) {
-  const {day, refreshNonce} = props;
+  const {day} = props;
   const catalog = useThemeCatalog();
   const activeReview = useRef<{name: string; id?: string; date: string} | null>(null);
   const remember = useCallback((name: string, id: string | undefined, date: string) => {
@@ -66,35 +72,14 @@ export function ThemeWorkspace(props: ViewTabProps) {
   const requestedDay = params.get("sampleDate");
   const sampleDay = requestedDay && /^\d{4}-\d{2}-\d{2}$/.test(requestedDay) && requestedDay <= day ? requestedDay : day;
   const needsSources = mode === "manage" || selectedId?.startsWith("source:");
-  const [loaded, setLoaded] = useState<ReviewTiersResult>();
-  const [sourceError, setSourceError] = useState("");
-  const [industryData, setIndustryData] = useState<{day: string; groups: ThemeSource[]}>();
-  const [industryError, setIndustryError] = useState("");
   const needsIndustry = mode === "manage" || selectedId?.startsWith(sourceKey(standard, ""));
-  const industryRefresh = useRef(refreshNonce);
-  useEffect(() => {
-    if (!needsIndustry) return;
-    let active = true;
-    const refresh = industryRefresh.current !== refreshNonce;
-    industryRefresh.current = refreshNonce;
-    setIndustryError("");
-    void loadIndustries(sampleDay, refresh).then(groups => { if (active) setIndustryData({day:sampleDay, groups}); })
-      .catch(() => { if (active) setIndustryError("标准行业分类暂未取得，可点页头刷新重试。"); });
-    return () => { active = false; };
-  }, [sampleDay, refreshNonce, needsIndustry]);
-  const lastRefresh = useRef(refreshNonce);
-  useEffect(() => {
-    if (!needsSources) return;
-    let active = true;
-    const force = refreshNonce !== lastRefresh.current;
-    lastRefresh.current = refreshNonce;
-    setSourceError("");
-    void readDailyTiers(sampleDay, force).then(res => { if (active) setLoaded(res); })
-      .catch(err => { if (active) setSourceError(err instanceof Error ? err.message : "来源题材读取失败"); });
-    return () => { active = false; };
-  }, [sampleDay, refreshNonce, needsSources]);
-  const dated = loaded?.date === sampleDay ? loaded : peekDailyTiers(sampleDay) ?? undefined;
-  const sources = useMemo(() => [...reviewSources(dated, sampleDay), ...(industryData?.day === sampleDay ? industryData.groups : [])], [dated, sampleDay, industryData]);
+  const industryRead = useQuery({ ...industriesQuery.options(sampleDay), enabled: Boolean(needsIndustry) });
+  const industryError = needsIndustry && industryRead.isError ? "标准行业分类暂未取得，可点页头刷新重试。" : "";
+  const tiersRead = useQuery({ ...dailyTiersQuery.options(sampleDay), enabled: Boolean(needsSources) });
+  const sourceError = needsSources && tiersRead.isError ? tiersRead.error.message || "来源题材读取失败" : "";
+  const dated = tiersRead.data?.date === sampleDay ? tiersRead.data : peekDailyTiers(sampleDay) ?? undefined;
+  const industryGroups = industryRead.data;
+  const sources = useMemo(() => [...reviewSources(dated, sampleDay), ...(industryGroups ?? [])], [dated, sampleDay, industryGroups]);
   const selectedSource = selectedId ? sources.find(t => sourceKey(t.parent ?? "", t.name) === selectedId) : undefined;
   const managed = useMemo(() => [
     ...catalog.themes.map(t => {
