@@ -7,7 +7,7 @@ import { InfoTip } from "./InfoTip";
 
 /** 从这一屏的数据里取结论行要的几项（情绪历史优先，当日整屏补位） */
 export function useConclusionInput(data: ReviewData): { input: ConclusionInput; loading: boolean } {
-  const history = useReviewHistory(data.day, data.refreshNonce);
+  const history = useReviewHistory(data.day);
   const h = history.value;
   const read = (key: string) => historyReading(h, data.day, key);
   const head = exchangeHeadline(data.breadth) ?? data.breadth;

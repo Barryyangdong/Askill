@@ -60,7 +60,11 @@ test('复盘页头只保留日期，页内统计和报告切换仍保留来源�
  let destination:any; let tab='history';
  const h=harness('../src/verticals/finance/pages/Shortline.tsx',{
   'react-router-dom':{useLocation:()=>({state:null}),useNavigate:()=>(to:any)=>{destination=to;},useParams:()=>({tab}),useSearchParams:()=>[params,(update:any)=>{params=update(params);}]},
-  '@/shortline/api':{LOADING:{state:'loading'},badDayReason:()=>null,loadEmotion:async()=>({head:{day:'2026-11-16',context:{review_date:'2026-11-16',review_reason:'盘中查看上一交易日'}},defaultDay:'2026-11-16',emotion:{state:'done',result:null}})},
+  '@/shortline/useReviewDay':{
+   useReviewDay:()=>({head:{day:'2026-11-16',context:{review_date:'2026-11-16',review_reason:'盘中查看上一交易日'}},defaultDay:'2026-11-16',day:'2026-11-16',
+    panels:{emotion:{state:'done',result:null}},headBusy:false,bad:null,noDay:null,blocked:null}),
+   useMarketRefresh:()=>({busy:false,refresh:async()=>{}}),
+  },
   '@/lib/nav':{navTitle}, '@/lib/reviewNavigation':{reviewNavigation},
  ...pageTradingDay(params),
  });

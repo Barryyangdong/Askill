@@ -1,14 +1,16 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { DataState } from "@/components/ui/DataState";
 import { ArrowDownUp, ChartNoAxesCombined, ListFilter } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { EChart } from "@/components/ui/EChart";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { usePalette } from "@/components/ui/chartPalette";
-import { backend } from "@/lib/backend";
+import { backend, withSignal } from "@/lib/backend";
 import { shortTime } from "@/lib/chatSources";
 import { cn } from "@/lib/utils";
-import { createReviewCache } from "../shortline/reviewCache";
+import { cachedQuery } from "@/lib/query/cached";
+import { queryKeys } from "@/lib/query/keys";
 import { ReviewBadge } from "./ReviewBadge";
 import { signClass } from "@/components/ui/numFormat";
 
@@ -27,48 +29,43 @@ type Metric = "turnover" | "net";
 type TrendPoint = { date: string } & Record<Scope, Record<Metric, number | null> | null>;
 type Trend = { date: string; series: TrendPoint[]; estimates: Estimate[]; gaps: string[]; source: string };
 
-const detailCache = createReviewCache<Dragon>(16);
-const trendCache = createReviewCache<Trend>(16);
 const closeTtl = 30 * 60_000;
 const partialTtl = 90_000;
-type PageProps = { day: string; revision: number };
+type PageProps = { day: string };
 const scopes: { id: Scope; label: string }[] = [
   { id: "total", label: "总榜" }, { id: "hot", label: "游资" }, { id: "institution", label: "机构" },
 ];
 
-function readDragon(day: string, refresh: boolean) {
-  return detailCache.read(day, refresh, async () => {
-    const data = await backend.shortlineView<Dragon>("review_dragon", { date: day, refresh });
+/** 收盘龙虎榜：齐全 30 分钟，有缺口 90 秒 */
+const dragonQuery = cachedQuery<Dragon, string>({
+  key: day => queryKeys.market.panel("dragon", day),
+  id: day => day,
+  fetch: async (day, { signal, refresh }) => {
+    const data = await withSignal(signal, () => backend.shortlineView<Dragon>("review_dragon", { date: day, refresh }));
     if (data.date !== day) throw new Error("龙虎榜披露日期与所选复盘日不一致。");
     return data;
-  }, data => data.rows.length && !data.gaps.length ? closeTtl : partialTtl);
-}
+  },
+  ttl: data => data.rows.length && !data.gaps.length ? closeTtl : partialTtl,
+});
 
-function readTrend(day: string, refresh: boolean) {
-  return trendCache.read(day, refresh, async () => {
-    const data = await backend.shortlineView<Trend>("review_dragon_trend", { date: day, refresh });
+const trendQuery = cachedQuery<Trend, string>({
+  key: day => queryKeys.market.panel("dragon-trend", day),
+  id: day => day,
+  fetch: async (day, { signal, refresh }) => {
+    const data = await withSignal(signal, () => backend.shortlineView<Trend>("review_dragon_trend", { date: day, refresh }));
     if (data.date !== day) throw new Error("龙虎榜趋势日期与所选复盘日不一致。");
     return { ...data, series: data.series.filter(point => point.date <= day).sort((a, b) => a.date.localeCompare(b.date)) };
-  }, data => data.series.length && !data.gaps.length ? closeTtl : partialTtl);
-}
+  },
+  ttl: data => data.series.length && !data.gaps.length ? closeTtl : partialTtl,
+});
 
-function useDragonData<T>(day: string, revision: number, read: (day: string, refresh: boolean) => Promise<T>, initial?: T) {
-  const [data, setData] = useState(initial);
-  const [loading, setLoading] = useState(!initial);
-  const [error, setError] = useState("");
-  const previous = useRef(revision);
-  useEffect(() => {
-    let current = true;
-    const refresh = previous.current !== revision;
-    previous.current = revision;
-    setLoading(true);
-    setError("");
-    void read(day, refresh).then(value => { if (current) setData(value); })
-      .catch(error => { if (current) setError(error instanceof Error ? error.message : "暂未取得数据。"); })
-      .finally(() => { if (current) setLoading(false); });
-    return () => { current = false; };
-  }, [day, revision, read]);
-  return { data, loading, error };
+function useDragonData<T>(options: ReturnType<typeof dragonQuery.options> | ReturnType<typeof trendQuery.options>) {
+  const query = useQuery(options as Parameters<typeof useQuery>[0]);
+  return {
+    data: query.data as T | undefined,
+    loading: query.isFetching,
+    error: query.isError ? (query.error instanceof Error ? query.error.message : "暂未取得数据。") : "",
+  };
 }
 
 const number = (v: number | null | undefined) => typeof v === "number" && Number.isFinite(v) ? v : null;
@@ -125,8 +122,8 @@ const measure = (row: DragonRow, tab: Tab, sort: Sort) => {
 
 type TrendState = ReturnType<typeof useDragonData<Trend>>;
 
-function DragonList({ day, revision, trend }: PageProps & { trend: TrendState }) {
-  const { data, error, loading } = useDragonData(day, revision, readDragon, detailCache.peek(day));
+function DragonList({ day, trend }: PageProps & { trend: TrendState }) {
+  const { data, error, loading } = useDragonData<Dragon>(dragonQuery.options(day));
   const [tab, setTab] = useState<Tab>("joint");
   const [beijing, setBeijing] = useState(false);
   const [sort, setSort] = useState<{ field: Sort; ascending: boolean }>({ field: "net", ascending: false });
@@ -311,7 +308,7 @@ function DragonTrend({ day, trend, summary }: { day: string; trend: TrendState; 
 
 /** only：只画趋势或席位明细（看板格里各占一格）；不给 = 两块都画 */
 export function ReviewDragon({ summary, only, ...props }: PageProps & { summary?: ReactNode; only?: "trend" | "seats" }) {
-  const trend = useDragonData(props.day, props.revision, readTrend, trendCache.peek(props.day));
+  const trend = useDragonData<Trend>(trendQuery.options(props.day));
   if (only === "trend") return <DragonTrend day={props.day} trend={trend} summary={summary} />;
   if (only === "seats") return <DragonList {...props} trend={trend} />;
   return <div className="mt-4 grid gap-3">

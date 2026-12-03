@@ -1,6 +1,8 @@
 import { callBackend, selectedAiRuntime } from './backend';
 import { readAiRuntime } from './llmStore';
-import { createReviewCache, reviewTtl } from '../shortline/reviewCache';
+import { cachedQuery, reviewTtl } from './query/cached';
+import { queryKeys } from './query/keys';
+import { queryClient } from './query/client';
 import type { ViewWatch } from './mentorViewpoint';
 
 export const choices = { open: '考虑新开仓', no_open: '暂缓新开仓', unknown: '资料不足' } as const;
@@ -62,9 +64,7 @@ export interface MaterialRevision {
 }
 export interface MentorMaterials { version: number; materials: MaterialRevision[] }
 
-const insightCache = createReviewCache<MentorInsight>();
 type SynthesisResult = MentorAnswer & {archivedSynthesis?: MentorAnswer};
-const synthesisCache = createReviewCache<SynthesisResult>();
 const revisions = new Map<string, number>();
 export function mentorRuntimeKey() {
   const {status, config} = readAiRuntime();
@@ -72,12 +72,27 @@ export function mentorRuntimeKey() {
   const {provider, model, baseURL} = config.source;
   return JSON.stringify([provider, model, baseURL]);
 }
-const insightKey = (id: string, date: string) => JSON.stringify([id, revisions.get(id) ?? 0, date, mentorRuntimeKey()]);
-const synthesisKey = (id: string, date: string, basis: string) => JSON.stringify([id, date, basis, mentorRuntimeKey()]);
 function optionalRuntime() {
   const runtime = readAiRuntime();
   return runtime.status === 'ok' && runtime.config ? selectedAiRuntime(runtime.config.source) : {};
 }
+type InsightParams = { id: string; date: string; revision: number; runtime: string };
+/** 游资盘面研判：资料版本、所选 AI 变了就是另一份；研判就绪按复盘日定新鲜期，没就绪 30 秒 */
+export const mentorInsightQuery = cachedQuery<MentorInsight, InsightParams>({
+  key: p => queryKeys.kb.any('mentor-insight', p.id, p.revision, p.date, p.runtime),
+  id: p => JSON.stringify([p.id, p.revision, p.date, p.runtime]),
+  fetch: (p, { signal, refresh }) => post<MentorInsight>(p.id, '/insight', {date: p.date || undefined, refresh: refresh || undefined, ...optionalRuntime()}, signal),
+  ttl: (value, p) => value.status === 'ready' ? reviewTtl(p.date) : 30_000,
+});
+export const insightParams = (id: string, date: string): InsightParams => ({ id, date, revision: revisions.get(id) ?? 0, runtime: mentorRuntimeKey() });
+type SynthesisParams = { id: string; date: string; basis: string; runtime: string };
+const synthesisQuery = cachedQuery<SynthesisResult, SynthesisParams>({
+  key: p => queryKeys.kb.any('mentor-synthesis', p.id, p.date, p.basis, p.runtime),
+  id: p => JSON.stringify([p.id, p.date, p.basis, p.runtime]),
+  fetch: (p, { signal }) => post<SynthesisResult>(p.id, '/synthesis', {date: p.date, basis: p.basis, ...selectedAiRuntime()}, signal),
+  ttl: (value, p) => value.mode === 'ai' ? reviewTtl(p.date) : 0,
+});
+const synthesisParams = (id: string, date: string, basis: string): SynthesisParams => ({ id, date, basis, runtime: mentorRuntimeKey() });
 export const mentorApi = {
   async importPack(pack: unknown) {
     const mentor = await callBackend<Mentor>('/mentors/import-pack', {method: 'POST', body: JSON.stringify(pack)});
@@ -89,27 +104,23 @@ export const mentorApi = {
   list: () => callBackend<{ mentors: Mentor[] }>('/mentors'),
   create: (name: string) => callBackend<Mentor>('/mentors', {method: 'POST', body: JSON.stringify({ name })}),
   insight(id: string, date: string, refresh = false) {
-    const runtime = optionalRuntime();
-    return insightCache.read(insightKey(id, date), refresh,
-      () => post<MentorInsight>(id, '/insight', {date: date || undefined, refresh: refresh || undefined, ...runtime}),
-      value => value.status === 'ready' ? reviewTtl(date) : 30_000);
+    return mentorInsightQuery.read(insightParams(id, date), refresh);
   },
-  cachedInsight: (id: string, date: string) => insightCache.peek(insightKey(id, date)),
+  cachedInsight: (id: string, date: string) => mentorInsightQuery.peek(insightParams(id, date)),
   reviewObservations: (id: string,date:string,asOf:string,signal:AbortSignal) =>
     post<ViewWatch[]>(id, '/review-observations', {date,asOf}, signal),
   ask: (id: string, date: string, basis: string, question: string, history: string[], signal?: AbortSignal) =>
     post<MentorAnswer>(id, '/ask', {date, basis, question, history: history.slice(-3), ...optionalRuntime()}, signal),
-  cachedSynthesis: (id: string, date: string, basis: string) => synthesisCache.peek(synthesisKey(id, date, basis)),
+  cachedSynthesis: (id: string, date: string, basis: string) => synthesisQuery.peek(synthesisParams(id, date, basis)),
   synthesize(id: string, date: string, basis: string) {
-    const runtime = selectedAiRuntime();
-    return synthesisCache.read(synthesisKey(id, date, basis), false,
-      () => post<SynthesisResult>(id, '/synthesis', {date, basis, ...runtime}),
-      value => value.mode === 'ai' ? reviewTtl(date) : 0);
+    // 没选 AI 时当场报错（和以前一样在发请求前抛）
+    selectedAiRuntime();
+    return synthesisQuery.read(synthesisParams(id, date, basis));
   },
   async condition(id: string, date: string, basis: string, metric: string) {
     const result = await post<{date: string; metric: string}>(id, '/condition', {date, basis, metric});
-    insightCache.forget(insightKey(id, date));
-    insightCache.forget(insightKey(id, ''));
+    // 判据存了以后研判要重取：这位游资所有日子的研判都作废
+    void queryClient.invalidateQueries({ queryKey: queryKeys.kb.any('mentor-insight', id) });
     return result;
   },
   materials: (id: string) => callBackend<MentorMaterials>(path(id) + '/materials'),

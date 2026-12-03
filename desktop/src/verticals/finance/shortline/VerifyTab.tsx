@@ -244,7 +244,7 @@ export function VerifyView({ r, onSaved, planRef }: { r: VerifyResult; onSaved: 
   );
 }
 
-export function VerifyTab({ day, refreshNonce, onBusy, focusPlan = false }: ViewTabProps & { focusPlan?: boolean }) {
+export function VerifyTab({ day, focusPlan = false }: ViewTabProps & { focusPlan?: boolean }) {
   const focused = useRef(false);
   const focusEditor = useCallback((el: HTMLDivElement | null) => {
     if (!el || !focusPlan || focused.current) return;
@@ -252,7 +252,7 @@ export function VerifyTab({ day, refreshNonce, onBusy, focusPlan = false }: View
     el.scrollIntoView({ block: "start" });
     (el.querySelector<HTMLElement>("select, button:not(:disabled)") ?? el).focus({ preventScroll: true });
   }, [focusPlan]);
-  const [st, reload] = useShortlineView<VerifyResult>("shortline_verify", day, undefined, refreshNonce, onBusy);
+  const [st, reload] = useShortlineView<VerifyResult>("shortline_verify", day, undefined);
   const r = st.state === "done" ? st.data : null;
   useAiPage(r ? {
     key: `shortline:verify:${day}`,

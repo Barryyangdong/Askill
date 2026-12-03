@@ -226,22 +226,19 @@ interface ThemeReviewProps extends ViewTabProps {
   managedThemes?: ThemeCatalogEntry[];
 }
 
-export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selectedThemeId, selectedDate, onSelectTheme, onManageTheme, onActiveTheme, managedThemes = [], longWindow=false, onWindowChange }: ThemeReviewProps) {
-  // 矩阵没取到时的「重试」：只重取轮动这一块
-  const [retry, setRetry] = useState(0);
+export function ThemeReviewTab({ day, selectedTheme, selectedThemeId, selectedDate, onSelectTheme, onManageTheme, onActiveTheme, managedThemes = [], longWindow=false, onWindowChange }: ThemeReviewProps) {
   const [choice, setChoice] = useState<{reviewDay:string; cell:ThemeCell; id?:string}>();
-  const desk_ = useThemeDesk({ day, refreshNonce, longWindow, retry, selectedTheme, selectedThemeId, selectedDate, managedThemes,
+  const desk_ = useThemeDesk({ day, longWindow, selectedTheme, selectedThemeId, selectedDate, managedThemes,
     local: choice?.reviewDay === day ? { cell: choice.cell, id: choice.id } : undefined });
   const { matrix, extendedNow, rot, rows, dates, tree, names, identity, managed, name, date, busy, cell, detailProps, detail, trend, status, notes, setNotes, scores, ladder } = desk_;
   const { all, reasons, members } = detail;
   useEffect(()=>{ if (name) onActiveTheme?.(name,identity,date); },[name,identity,date,onActiveTheme]);
-  useEffect(() => { onBusy(busy); return () => onBusy(false); }, [busy, onBusy]);
   // 手机上逐层进入：先题材列表，点了再进详情
   type Pane = "topics" | "detail";
   const [pane,setPane] = useState<Pane>(selectedTheme ? "detail" : "topics");
   const [memberScope,setMemberScope] = useState<"day" | "history">("day");
   const showHistory = memberScope === "history" && !identity;
-  const history = useThemeHistoryMembers(name, [...dates.filter(d => d < date),date], showHistory, refreshNonce);
+  const history = useThemeHistoryMembers(name, [...dates.filter(d => d < date),date], showHistory);
   const [directory,setDirectory] = useState(Boolean(selectedThemeId));
   const [search,setSearch] = useState("");
   const rail = useRef<HTMLElement>(null);
@@ -336,7 +333,7 @@ export function ThemeReviewTab({ day, refreshNonce, onBusy, selectedTheme, selec
         </div>
         <div hidden={directory} className="theme-matrix-slot">
           {longWindow && !extendedNow?.panel && <p role="status" className="px-3 pt-2 text-caption text-3">{extendedNow ? "十日数据暂未取得，当前显示近 5 日。" : "正在补齐近 10 个交易日…"}</p>}
-          <ThemeRotationSection rail p={matrix} onSelect={select} selected={identity ? {date} : cell} onRetry={() => setRetry(n => n + 1)}
+          <ThemeRotationSection rail p={matrix} onSelect={select} selected={identity ? {date} : cell} onRetry={desk_.retryRotation}
             expectation={(tag,d,id)=>findExpectation(notes,tag,d,id)?.content} managedOutlook={managed}
             scores={scores} />
         </div>

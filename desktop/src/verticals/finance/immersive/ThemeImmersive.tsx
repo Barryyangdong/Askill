@@ -123,14 +123,13 @@ function managedList(catalog: ReturnType<typeof useThemeCatalog>): ThemeCatalogE
 }
 
 /** settledText：题材读数都按复盘日（盘中时是上一个交易日）的收盘归因算，顶栏写「11-27 收盘」，不写「盘中」 */
-function Board({ shell, day, refreshNonce, td, settledText }: { shell: SceneShell; day: string; refreshNonce: number; td: ReturnType<typeof useImmersiveDay>["td"]; settledText: string }) {
+function Board({ shell, day, td, settledText }: { shell: SceneShell; day: string; td: ReturnType<typeof useImmersiveDay>["td"]; settledText: string }) {
   const { state, dispatch, mode } = shell;
   const [params, setParams] = useSearchParams();
   const catalog = useThemeCatalog();
   const managedThemes = useMemo(() => managedList(catalog), [catalog]);
-  const [retry, setRetry] = useState(0);
   const desk = useThemeDesk({
-    day, refreshNonce, retry, longWindow: params.get("themeWindow") === "10", managedThemes,
+    day, longWindow: params.get("themeWindow") === "10", managedThemes,
     selectedTheme: params.get("theme") || undefined, selectedThemeId: params.get("themeId") || undefined, selectedDate: params.get("sampleDate") || undefined,
   });
   // 换题材时地址里的场景以看板当前的为准：刚切完场景、地址还没写回就按 J，不能把场景带回旧的
@@ -157,7 +156,7 @@ function Board({ shell, day, refreshNonce, td, settledText }: { shell: SceneShel
     status: desk.date === day && desk.trend && "status" in desk.trend ? desk.trend.status : null,
     members: desk.detail.members, reasons: desk.detail.members.filter(s => desk.detail.reasons.get(s.code)).length, expectation,
   })])) as Record<ThemeChapterId, ThemeReadout>, [desk.detail, desk.trend, desk.index, desk.date, day, expectation]);
-  const ctx: ThemeTileContext = { desk, day, landscape, strength, readouts, managed: managedThemes, select, retry: () => setRetry(n => n + 1) };
+  const ctx: ThemeTileContext = { desk, day, landscape, strength, readouts, managed: managedThemes, select, retry: desk.retryRotation };
 
   // J / K（或 ⇧↓ / ⇧↑）：按题材强度的顺序切题材；没有强度就按矩阵 / 目录的顺序
   const order = strength.length ? strength.map(r => r.tag) : desk.names;
@@ -234,7 +233,7 @@ export function ThemeImmersive() {
   return (
     <div ref={rootRef} className="imm-root" style={{ right }} data-layout={mode}>
       {ready
-        ? <Board shell={shell} day={day.day!} refreshNonce={day.refreshNonce} td={day.td} settledText={`${day.day!.slice(5)} 收盘`} />
+        ? <Board shell={shell} day={day.day!}  td={day.td} settledText={`${day.day!.slice(5)} 收盘`} />
         : <>
           <ImmersiveTopBar td={day.td} status={null} scene={state.scene} items={[]} cruising={false} cruiseKey="" fullscreen={fullscreen} pages={1} page={0}
             scenes={THEME_SCENES} label="题材看板"

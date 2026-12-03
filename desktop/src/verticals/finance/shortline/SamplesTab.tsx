@@ -214,9 +214,9 @@ export function samplesSummary(r: SamplesResult): string {
   return out.join("\n");
 }
 
-export function SamplesTab({ day, refreshNonce, onBusy }: ViewTabProps) {
+export function SamplesTab({ day }: ViewTabProps) {
   const [days, setDays] = useState(30);
-  const [st] = useShortlineView<SamplesResult>("shortline_samples", day, days, refreshNonce, onBusy);
+  const [st] = useShortlineView<SamplesResult>("shortline_samples", day, days);
   const r = st.state === "done" ? st.data : null;
   useAiPage(r ? {
     key: `shortline:samples:${day}:${days}`,

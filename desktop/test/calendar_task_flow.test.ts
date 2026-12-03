@@ -9,13 +9,17 @@ import ts from 'typescript';
 import {reminderTarget} from '../src/verticals/finance/lib/reminderTarget.ts';
 import {reviewNavigation} from '../src/verticals/finance/lib/reviewNavigation.ts';
 import {withRenderer,textOf} from './helpers/render.ts';
-import * as reviewCache from '../src/verticals/finance/shortline/reviewCache.ts';
 function deferred(){ let resolve:any, reject:any; const promise=new Promise((a,b)=>{resolve=a;reject=b;}); return {promise,resolve,reject}; }
 function harness(path:string, dependencies:Record<string,any>) {
   dependencies = {
     '@/hooks/usePrivacyMode': {usePrivacyMode: () => ({on: false})},
     '@/lib/privacy': privacy,
     '../lib/privacy': privacy,
+    // 情绪页的表头和今日几块走 TanStack Query（useReviewDay）；这里按「还在确定复盘日」模拟
+    '@/shortline/useReviewDay': {
+      useReviewDay: () => ({head: null, defaultDay: null, day: null, panels: {emotion: {state: 'loading'}}, headBusy: true, bad: null, noDay: null, blocked: null}),
+      useMarketRefresh: () => ({busy: false, refresh: async () => {}}),
+    },
     ...dependencies,
   };
   let interval:any; let slots:any[]=[], i=0, effects:any[]=[], pending:any[]=[];
@@ -124,16 +128,21 @@ test('切换复盘主入口保留业务日、股票和来源，清除题材页�
  const {to} = reviewNavigation('/shortline/weekly','?date=2026-11-20&symbol=600001&theme=%E8%8A%AF%E7%89%87&sampleDate=2026-11-19&themeView=manage&themeId=1');
  assert.deepEqual(to, {pathname:'/shortline/weekly', search:'?date=2026-11-20&symbol=600001'});
 });
-test('旧摘要目的地实际请求固定业务日，默认日变更不影响；历史缺失可读错误',async()=>{
+test('旧摘要目的地实际请求固定业务日，默认日变更不影响；历史缺失可读错误',async()=>withRenderer(async r=>{
  const calls:any[]=[];let missing=false;
- const h=harness('../src/verticals/finance/shortline/api.ts',{'./reviewCache':reviewCache,'@/lib/backend':{backend:{page:async(query:string,opts:any)=>{calls.push([query,opts]);return {context:{review_date:'2026-11-20'},blocks:[{id:'emotion',status:missing?'failed':'ok',error:missing?'历史数据缺失':undefined,envelope:{extra:{result:{date:'2026-11-16'}}}}]};}}}});
- const target=reminderTarget({title:'收盘摘要 2026-11-16',lines:[],link:'/daily-review'});const date=new URL(target.link!,'http://local').searchParams.get('date')!;
- const result=await h.exports.loadEmotion({date});assert.equal(result.head.day,date);assert.equal(calls[0][1].blockArgs.emotion.date,date);assert.equal(result.defaultDay,'2026-11-20');
- await h.exports.loadBlocks('shortline_facts',['facts','themes'],date,false);assert.equal(calls[1][1].blockArgs.facts.date,date);
- await h.exports.loadEmotion({date});assert.equal(calls.length,2,'返回同一日期直接复用成功数据');
- missing=true;const unavailable=await h.exports.loadEmotion({date,refresh:true});assert.equal(unavailable.head.day,date);assert.equal(unavailable.emotion.result,null);assert.match(unavailable.emotion.why,/历史数据缺失/);
- await h.exports.loadEmotion({date});assert.equal(calls.length,4,'缺失的数据可再次请求');
-});
+ const {backend}=await r.load('/src/verticals/finance/lib/backend.ts');
+ const api=await r.load('/src/verticals/finance/shortline/api.ts');
+ const original=backend.page;
+ backend.page=async(query:string,opts:any)=>{calls.push([query,opts]);return {context:{review_date:'2026-11-20'},blocks:[{id:'emotion',status:missing?'failed':'ok',error:missing?'历史数据缺失':undefined,envelope:{extra:{result:{date:'2026-11-16'}}}}]};};
+ try{
+  const target=reminderTarget({title:'收盘摘要 2026-11-16',lines:[],link:'/daily-review'});const date=new URL(target.link!,'http://local').searchParams.get('date')!;
+  const result=await api.loadEmotion({date});assert.equal(result.head.day,date);assert.equal(calls[0][1].blockArgs.emotion.date,date);assert.equal(result.defaultDay,'2026-11-20');
+  await api.loadBlocks('shortline_facts',['facts','themes'],date,false);assert.equal(calls[1][1].blockArgs.facts.date,date);
+  await api.loadEmotion({date});assert.equal(calls.length,2,'返回同一日期直接复用成功数据');
+  missing=true;const unavailable=await api.loadEmotion({date,refresh:true});assert.equal(unavailable.head.day,date);assert.equal(unavailable.emotion.result,null);assert.match(unavailable.emotion.why,/历史数据缺失/);
+  await api.loadEmotion({date});assert.equal(calls.length,4,'缺失的数据可再次请求');
+ }finally{backend.page=original;}
+}));
 test('目标集合按 ID 核对，同股已裁决、改期及删除均不误选',async()=>{
  const params=new URLSearchParams({criteria:JSON.stringify([{id:'A',due:'2026-11-16'},{id:'B',due:'2026-11-17'},{id:'deleted',due:'2026-11-17'}])});
  const read=deferred();const calls:any[]=[];

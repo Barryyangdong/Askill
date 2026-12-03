@@ -11,7 +11,7 @@ import { chatStream } from "../src/verticals/finance/lib/llm.ts";
 import { backend } from "../src/verticals/finance/lib/backend.ts";
 import { TIER_PROMPT_RULES, tiersSummary } from "../src/verticals/finance/lib/reviewTiers.ts";
 import { parseReview, reviewLines } from "../src/verticals/finance/lib/marketReview.ts";
-import { loadMarketOverview, peekMarketOverview } from "../src/verticals/finance/lib/dailyMarketOverview.ts";
+import { overviewOf, peekMarketOverview, type GroupResult } from "../src/verticals/finance/lib/dailyMarketOverview.ts";
 import { readHistoricalBreadth, peekHistoricalBreadth } from "../src/verticals/finance/lib/historicalBreadth.ts";
 import { historicalFlow, historicalTurnover } from "../src/verticals/finance/lib/historicalFunds.ts";
 
@@ -27,37 +27,27 @@ test("全球指数失败进入可见状态与 AI 摘要，不静默消失", asyn
   const compile = (name: string) => ts.transpileModule(`(${expressions.get(name)!.getText(source)})`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  let globalErr: string | null = null;
-  let globalDone = false;
-  let pageMeta: unknown = { business_date: "2026-09-03" };
   let requests = 0;
   const pageOpts: unknown[] = [];
-  let releasePage!: (v: { blocks: never[] }) => void;
-  const pagePromise = new Promise<{ blocks: never[] }>(resolve => { releasePage = resolve; });
+  let releasePage!: (v: { blocks: never[]; context: Record<string, never> }) => void;
+  const pagePromise = new Promise<{ blocks: never[]; context: Record<string, never> }>(resolve => { releasePage = resolve; });
   t.mock.method(api, "globalIndices", async () => { throw new Error("全球指数未接入"); });
   t.mock.method(backend, "page", (_q: string, opts: unknown) => { requests++; pageOpts.push(opts); return pagePromise; });
-  const fetchingRef = { current: false };
-  const noop = () => {};
-  const load = vm.runInNewContext(compile("loadPage"), {
-    Error, String, Promise,
-    fetchingRef, forceTiers: {current:false}, loadSeq: {current:0}, reviewLoading: false, mode: "live", overview: false, standalone: true, archived: undefined, fullQuery: "market_snapshot", selectedDay: undefined,
-    readDailyIndices, readDailyMarket, peekDailyMarket: () => undefined,
-    setGlobalIdx: noop,
-    setGlobalDone: (v: boolean) => { globalDone = v; }, setGlobalErr: (v: string | null) => { globalErr = v; },
-    setPageErr: noop, setPageMeta: (v: unknown) => { pageMeta = v; }, setOvDone: noop, setParts: noop, partsOf: () => ({}),
-  }) as (refresh?: boolean, view?: string) => Promise<void>;
-  const first = load();
-  assert.equal(pageMeta, null, "刷新开始必须撤下旧业务日，不能等新请求返回才清理");
-  await load();
-  assert.equal(requests, 1, "前一轮尚未结束时重复刷新不能叠加请求");
-  releasePage({ blocks: [] });
-  await first;
-  assert.equal(fetchingRef.current, false, "各请求结束后可以重新刷新");
+  // 同一查询进行中时再读一次，并进那次请求（TanStack Query 去重），不叠加
+  const first = readDailyMarket("live", false, "market_snapshot");
+  const again = readDailyMarket("live", false, "market_snapshot");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests, 1, "前一轮尚未结束时重复读取不能叠加请求");
+  releasePage({ blocks: [], context: {} });
+  await Promise.all([first, again]);
   assert.equal(JSON.stringify(pageOpts[0]), JSON.stringify({ mode: "live" }), "默认看今天:盘中打开就是此刻的市场");
-  await load(true, "close");
+  await readDailyMarket("close", true, "market_snapshot");
   assert.equal(JSON.stringify(pageOpts[1]), JSON.stringify({ refresh: true }), "切到上一个交易日 = 不带 mode;刷新带 refresh");
-  assert.equal(globalDone, true);
+  // 海外指数失败：错误原样上屏、进 AI 摘要，不静默消失
+  const globalErr = await readDailyIndices(false).then(() => null, (e: Error) => e.message);
+  const globalDone = true;
   assert.match(globalErr!, /全球指数未接入/);
+  assert.match(text, /const globalErr = global\.isError \?/);
   const summaryCtx = {
     overview: false, standalone: true, pageMeta: null, globalIdx: [], globalErr, globalDone, dataReady: true, ovDone: true, pageErr: null,
     ctx: undefined, R: parseReview(null), reviewLines, bizDay: null, tiers: null, tiersErr: "", tiersSummary,
@@ -111,7 +101,7 @@ test("复盘按钮通过真实 chatStream 发出一次页面数据，并保留�
   try {
     const run = vm.runInNewContext(compiled, {
       dataSummary: summary, hasLlm: () => true, chatStream, TIER_PROMPT_RULES,
-      dataReady: true, fetchingRef: { current: false }, reviewLoading: false,
+      dataReady: true, reviewLoading: false, mode: "close",
       setReviewErr: (error: unknown) => errors.push(error), setNeedConfig: () => {},
       setReviewLoading: (value: boolean) => loading.push(value), setReview: () => {},
       bizDay: "2026-10-09", setReviewDay: (d: unknown) => days.push(d),
@@ -140,29 +130,32 @@ test("加载中或刷新当帧不能发起复盘；全部结束后可分析带�
   const compile = (key: string) => ts.transpileModule(`(${expressions.get(key)!.getText(source)})`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  for (const [dataReady, fetching, reviewing] of [[false, true, false], [true, true, false], [true, false, true], [true, false, false]]) {
+  // 刷新当帧：盘面查询在取（pageFetching）时 dataReady 为假，按钮和 runReview 都拦住
+  for (const [dataReady, reviewing] of [[false, false], [true, true], [true, false]]) {
     let sent = 0;
     const noop = () => {};
     const run = vm.runInNewContext(compile("runReview"), {
-      dataReady, fetchingRef: { current: fetching }, reviewLoading: reviewing,
+      dataReady, reviewLoading: reviewing, mode: "close",
       hasLlm: () => true, dataSummary: "【缺口】资金未取得", chatStream: async () => { sent++; }, TIER_PROMPT_RULES,
       setReviewErr: noop, setNeedConfig: noop, setReviewLoading: noop, setReview: noop, bizDay: "2026-10-09", setReviewDay: noop,
     }) as () => Promise<void>;
     await run();
-    assert.equal(sent, dataReady && !fetching && !reviewing ? 1 : 0);
+    assert.equal(sent, dataReady && !reviewing ? 1 : 0);
   }
-  const flags = { globalDone: true, ovDone: true, tiersReady: true };
+  const flags = { globalDone: true, ovDone: true, tiersReady: true, pageFetching: false };
   for (const key of Object.keys(flags)) {
-    assert.equal(vm.runInNewContext(compile("dataReady"), { ...flags, [key]: false }), false, key);
+    assert.equal(vm.runInNewContext(compile("dataReady"), { ...flags, [key]: !flags[key as keyof typeof flags] }), false, key);
   }
   assert.equal(vm.runInNewContext(compile("dataReady"), flags), true);
-  // 分档:有业务日时等那一天的取完;业务日没拿到时跟着页面那块走
-  const tr = (ctx: Record<string, unknown>) => vm.runInNewContext(compile("tiersReady"), ctx);
-  assert.equal(tr({ bizDay: "2026-10-08", tiersFor: "2026-10-08", ovDone: true }), true);
-  assert.equal(tr({ bizDay: "2026-10-08", tiersFor: "2026-09-30", ovDone: true }), false, "上一轮别的日子的分档不算");
-  assert.equal(tr({ bizDay: "2026-10-08", tiersFor: null, ovDone: true }), false);
-  assert.equal(tr({ bizDay: null, tiersFor: null, ovDone: true }), true);
-  assert.equal(tr({ bizDay: null, tiersFor: null, ovDone: false }), false);
+  // 分档:有业务日时等那一天的取完（分档按业务日做 key，别的日子的结果进不来）;业务日没拿到时跟着页面那块走
+  const tr = (ctx: Record<string, unknown>) => vm.runInNewContext(compile("tiersReady"), { tiersWanted: true, ovDone: true, ...ctx });
+  const read = (over: Record<string, boolean>) => ({ tiersRead: { isFetching: false, isSuccess: false, isError: false, ...over } });
+  assert.equal(tr({ bizDay: "2026-10-08", ...read({ isSuccess: true }) }), true);
+  assert.equal(tr({ bizDay: "2026-10-08", ...read({ isError: true }) }), true, "取不到也算结束：提示词写缺口");
+  assert.equal(tr({ bizDay: "2026-10-08", ...read({ isSuccess: true, isFetching: true }) }), false, "强刷进行中不拿旧分档");
+  assert.equal(tr({ bizDay: "2026-10-08", ...read({}) }), false);
+  assert.equal(tr({ bizDay: null, ...read({}) }), true);
+  assert.equal(tr({ bizDay: null, ...read({}), ovDone: false }), false);
   assert.match(text, /disabled=\{reviewLoading \|\| !dataReady\}/);
 });
 
@@ -344,25 +337,22 @@ test("盘面三个查询同时开始，涨停先显示，成交额未回和涨�
     blocks: ids.map(id => ({id, title: id, note: null, status: "ok", envelope: {}, fetched_at: date + "T16:00:00Z"})),
     oldest_fetched_at: null, mixed_ages: false,
   });
-  const first = Promise.withResolvers<void>();
-  let visible: string[] = [], warning: string | null = null;
-  const task = loadMarketOverview("close", false, day, (result, error) => {
-    visible = result?.blocks.map(block => block.id) ?? [];
-    warning = error;
-    first.resolve();
-  });
+  // useMarketOverview 用 useQueries 同时发三组（同一份 dailyMarketQuery），每组结果回来就重算一屏
+  const settle = (p: Promise<unknown>) => p.then(data => ({ data }) as GroupResult, error => ({ error }) as GroupResult);
+  const tasks = (["review_limits", "review_breadth", "review_trend"] as const).map(query => settle(readDailyMarket("close", false, query, day)));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(pending.size, 3);
   pending.get("review_limits")!.resolve(page("review_limits", ["sentiment", "zt_pool"]));
-  await first.promise;
-  assert.deepEqual(visible, ["sentiment", "zt_pool"]);
-  assert.deepEqual(peekMarketOverview("close", day)?.blocks.map(block => block.id), visible);
+  const limits = await tasks[0]!;
+  let view = overviewOf([limits, {}, {}], day);
+  assert.deepEqual(view.page?.blocks.map(block => block.id), ["sentiment", "zt_pool"]);
+  assert.deepEqual(peekMarketOverview("close", day)?.blocks.map(block => block.id), ["sentiment", "zt_pool"], "回访立即显示已缓存块");
   pending.get("review_breadth")!.reject(new Error("测试上游超时"));
   pending.get("review_trend")!.resolve(page("review_trend", ["trend"], "2026-10-26"));
-  await task;
-  assert.deepEqual(visible, ["sentiment", "zt_pool"]);
-  assert.match(warning!, /测试上游超时/);
-  assert.match(warning!, /时段不一致/);
+  view = overviewOf(await Promise.all(tasks), day);
+  assert.deepEqual(view.page?.blocks.map(block => block.id), ["sentiment", "zt_pool"]);
+  assert.match(view.error!, /测试上游超时/);
+  assert.match(view.error!, /时段不一致/);
 });
 
 test("市场摘要、资金和报告按模式与所选日期独立复用，跨日回复不会进入日期缓存", async t => {

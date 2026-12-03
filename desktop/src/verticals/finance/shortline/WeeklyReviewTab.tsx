@@ -230,20 +230,15 @@ export function weeklySummary(r: WeeklyReviewResult, pick: string | null = null)
     ...stageLines(safeArray<ReviewStage>(v.sections))].join("\n");
 }
 
-export function WeeklyReviewTab({ day, refreshNonce, onBusy }: ViewTabProps) {
-  const [st, reload] = useShortlineView<WeeklyReviewResult>("shortline_weekly_review", day, undefined, refreshNonce, onBusy);
+export function WeeklyReviewTab({ day }: ViewTabProps) {
+  const [st, reload] = useShortlineView<WeeklyReviewResult>("shortline_weekly_review", day, undefined, {
+    refetchInterval: (d) => d && safeArray<ReviewRun>(d.runs).some((x) => !x.done) ? POLL_MS : false,
+  });
   const r = st.state === "done" ? st.data : null;
   const [pick, setPick] = useState<string | null>(null);
   useEffect(() => { setPick(null); }, [day]);
-  const running = !!r && safeArray<ReviewRun>(r.runs).some((x) => !x.done);
   const journal = useJournalOnce();
   const { on: hide } = usePrivacyMode();
-  useEffect(() => {
-    if (!running) return;
-    const t = setTimeout(reload, POLL_MS);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [running, st]);
   useAiPage(r ? {
     key: `shortline:weekly-review:${r.week_start}`,
     title: `AI 周报 ${r.week_start} 起`,

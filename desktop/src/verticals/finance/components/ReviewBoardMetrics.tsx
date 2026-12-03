@@ -1,13 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { DataState } from "@/components/ui/DataState";
 import { Gauge } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { EChart } from "@/components/ui/EChart";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { usePalette } from "@/components/ui/chartPalette";
-import { backend } from "@/lib/backend";
+import { backend, withSignal } from "@/lib/backend";
 import { cn } from "@/lib/utils";
-import { createReviewCache } from "../shortline/reviewCache";
+import { cachedQuery, type CachedQuery } from "@/lib/query/cached";
+import { queryClient } from "@/lib/query/client";
+import { queryKeys } from "@/lib/query/keys";
 import { ReviewBadge } from "./ReviewBadge";
 import { signClass } from "@/components/ui/numFormat";
 import { promotionText, trendAxes, trendLabelShown } from "@/lib/boardMetricsView";
@@ -23,61 +26,47 @@ type Metrics = {
 };
 type SeriesRow = { date: string; values: Record<`${Board}:${Stage}`, Metrics> | null; complete?: boolean };
 type Series = { date: string; series: SeriesRow[]; gap?: string | null };
-const dayCache = createReviewCache<Series>(20, {
-  namespace: "board-metrics-day", limit: 8, project: value => value,
-  valid: value => !!value?.date && Array.isArray(value.series) && value.series.some(row => row.date === value.date && row.values),
-});
-const trendCache = createReviewCache<Series>(20, {
-  namespace: "board-metrics-trend-v2", limit: 6, project: value => value,
-  valid: value => !!value?.date && Array.isArray(value.series) && value.series.some(row => row.values),
-});
+/** 打板指标：当日一份、近 15 日一份；齐全 30 分钟，否则 90 秒。重取时上一份里有值、这次没值的日子沿用上一份 */
+function metricsQuery(days: 1 | 15, namespace: string, limit: number, valid: (value: Series) => boolean): CachedQuery<Series, string> {
+  const query: CachedQuery<Series, string> = cachedQuery<Series, string>({
+    key: day => queryKeys.market.panel("board-metrics", days, day),
+    id: day => day,
+    persist: { namespace, limit, project: value => value, valid },
+    fetch: async (day, { signal, refresh }) => {
+      const previous = queryClient.getQueryData<Series>(query.key(day));
+      const previousByDate = new Map(previous?.series.map(row => [row.date, row]));
+      const result = await withSignal(signal, () => backend.shortlineView<Series>("review_board_metrics", { date: day, days, refresh }));
+      if (result.date !== day) throw new Error("打板指标日期与所选复盘日不一致。");
+      return { ...result, series: result.series.filter(point => point.date <= day)
+        .map(point => point.values ? point : previousByDate.get(point.date) ?? point) };
+    },
+    ttl: r => r.series.length === days && r.series.every(row => row.complete) ? 30 * 60_000 : 90_000,
+  });
+  return query;
+}
+const dayQuery = metricsQuery(1, "board-metrics-day", 8,
+  value => !!value?.date && Array.isArray(value.series) && value.series.some(row => row.date === value.date && row.values));
+const trendQuery = metricsQuery(15, "board-metrics-trend-v2", 6,
+  value => !!value?.date && Array.isArray(value.series) && value.series.some(row => row.values));
 const periods = ["首板", "二板", "三板", "四板", "五板", "六板及以上"];
 const stages = [["all", "全部"], ["first", "首板"], ["chain", "连板"]] as const;
 const markets = [["main", "仅主板"], ["all", "全市场"]] as const;
 const percent = (n: number | null | undefined, signed = false) =>
   n == null ? "—" : `${signed && n > 0 ? "+" : ""}${n.toFixed(2)}%`;
 
-function read(day: string, days: 1 | 15, refresh: boolean) {
-  const cache = days === 1 ? dayCache : trendCache;
-  const previous = cache.peek(day);
-  const previousByDate = new Map(previous?.series.map(row => [row.date, row]));
-  return cache.read(day, refresh, async () => {
-    const result = await backend.shortlineView<Series>("review_board_metrics", { date: day, days, refresh });
-    if (result.date !== day) throw new Error("打板指标日期与所选复盘日不一致。");
-    return { ...result, series: result.series.filter(point => point.date <= day)
-      .map(point => point.values ? point : previousByDate.get(point.date) ?? point) };
-  }, r => r.series.length === days && r.series.every(row => row.complete) ? 30 * 60_000 : 90_000);
-}
-
-export function ReviewBoardMetrics({ day, revision }: { day: string; revision: number }) {
+export function ReviewBoardMetrics({ day }: { day: string }) {
   const [stage, setStage] = useState<Stage>("all");
   const [board, setBoard] = useState<Board>("main");
-  const [selected, setSelected] = useState(() => dayCache.peek(day)?.series.find(row => row.date === day));
-  const [history, setHistory] = useState(() => trendCache.peek(day));
-  const series = history?.date === day ? history.series : undefined;
-  const [loading, setLoading] = useState({ metrics: !selected, trend: !series });
-  const [error, setError] = useState("");
-  const previous = useRef(revision);
+  const dayRead = useQuery(dayQuery.options(day));
+  // 近 15 日取数失败时，同一复盘日已有的图表仍可查看（查询层保留上一次的内容）
+  const trendRead = useQuery(trendQuery.options(day));
+  const row = dayRead.data?.series.find(row => row.date === day);
+  const selected = row?.values ? row : undefined;
+  const series = trendRead.data?.date === day ? trendRead.data.series : undefined;
+  const loading = { metrics: dayRead.isFetching, trend: trendRead.isFetching };
+  const error = dayRead.isError ? "当前复盘日打板指标暂未取到。"
+    : dayRead.data && !selected ? dayRead.data.gap ?? "当前复盘日打板指标暂未取到。" : "";
   const palette = usePalette();
-  useEffect(() => {
-    let active = true;
-    const refresh = previous.current !== revision;
-    previous.current = revision;
-    setLoading({ metrics: true, trend: true });
-    setError("");
-    void read(day, 1, refresh).then(result => {
-      if (!active) return;
-      const row = result.series.find(row => row.date === day);
-      if (row?.values) setSelected(row);
-      else setError(result.gap ?? "当前复盘日打板指标暂未取到。");
-    }).catch(() => { if (active) setError("当前复盘日打板指标暂未取到。"); })
-      .finally(() => { if (active) setLoading(state => ({ ...state, metrics: false })); });
-    void read(day, 15, refresh).then(result => {
-      if (active) setHistory(previous => result.series.some(row => row.values) || previous?.date !== day ? result : previous);
-    }).catch(() => { /* 同一复盘日已有图表时，取数失败仍可查看。 */ })
-      .finally(() => { if (active) setLoading(state => ({ ...state, trend: false })); });
-    return () => { active = false; };
-  }, [day, revision]);
 
   const scope = `${board}:${stage}` as const;
   const current = selected?.date === day ? selected.values?.[scope] : null;

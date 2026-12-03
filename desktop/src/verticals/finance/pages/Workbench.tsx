@@ -8,7 +8,9 @@ import { backend } from "../lib/backend";
 import { SymbolSearch } from "../components/SymbolSearch";
 import { KlineCard } from "../components/KlineCard";
 import { ThesisPanel } from "../components/ui/ThesisPanel";
-import { announcementsOnDay } from "../shortline/ThemeNews";
+import { announcementsQuery } from "../shortline/ThemeNews";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { refreshQueries } from "@/lib/query/cached";
 import { addWatch as addWatchSymbol } from "../lib/watchlist";
 import { readWorkspaceContext } from "../lib/workspaceContext";
 import { workspaceReturn } from "../lib/workspaceJourney";
@@ -43,23 +45,19 @@ function parse(value:unknown):Layout {
 }
 function Events({symbol,group,firstSymbol,groupSymbol,asOf,historical}:{symbol:string;group:number;firstSymbol:string;groupSymbol:string;asOf?:string;historical?:boolean}) {
   type EventRow = {date:string;title:string;url:string};
-  const [result, setResult] = useState<EventRow[] | "error" | null>(null);
-  const [retry, setRetry] = useState(0);
   const supported = /^\d{6}$/.test(symbol);
-  useEffect(() => {
-    if (!supported || !asOf) return;
-    let active = true;
-    setResult(null);
-    const request = announcementsOnDay(asOf,symbol,retry>0).then(rows => rows.map(r => ({...r,url:r.link})));
-    void request.then(rows => { if(active) setResult(rows); }).catch(() => { if(active) setResult("error"); });
-    return () => { active = false; };
-  },[asOf,symbol,supported,retry]);
+  const client = useQueryClient();
+  const options = announcementsQuery.options({day:asOf ?? "",code:symbol});
+  const read = useQuery({...options, enabled: supported && Boolean(asOf)});
+  const result: EventRow[] | "error" | null = read.isError ? "error" : read.data ? read.data.map(r => ({...r,url:r.link})) : null;
+  // 「立即重试」：后端也不用缓存
+  const retry = () => { void refreshQueries(client,{queryKey:options.queryKey,exact:true}); };
   return <div className="space-y-2 p-3 text-xs">
     {!supported ? <p>该市场暂无逐股公告来源。</p> : <>
       {!historical && <Link className="block text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={intelEntry(symbol,group,firstSymbol,groupSymbol)}>查看该股公告与新闻 →</Link>}
       {asOf && <p className="text-muted-foreground">{asOf} 披露 · 巨潮资讯按日查询，未保留当时快照</p>}
       {!asOf ? <p role="status">图表交易日尚未取得，可选择回看日查询当日公告。</p>
-        : result === null ? <p role="status">正在读取公告…</p> : result === "error" ? <p role="alert" className="text-warn">公告暂未取得。 <button type="button" onClick={() => setRetry(n => n+1)}>立即重试</button></p>
+        : result === null ? <p role="status">正在读取公告…</p> : result === "error" ? <p role="alert" className="text-warn">公告暂未取得。 <button type="button" onClick={retry}>立即重试</button></p>
         : result.length === 0 ? <p>来源未返回该日公告。</p>
         : result.slice(0,20).map((r,i) => <a key={`${r.url}:${i}`} href={/^https:\/\//.test(r.url)?r.url:undefined} target="_blank" rel="noopener noreferrer" className="block border-b border-line pb-2 hover:text-1"><time className="mb-1 block text-muted-foreground">{r.date}</time>{r.title}</a>)}
     </>}

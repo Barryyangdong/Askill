@@ -1,5 +1,7 @@
+import { useEffect, useState } from "react";
+import { hashKey, useQueries, useQueryClient } from "@tanstack/react-query";
 import type { PageResult } from "./backend.ts";
-import { peekArchivedMarket, peekDailyMarket, readDailyMarket, type ReviewMode } from "./dailyReviewData.ts";
+import { dailyMarketQuery, peekArchivedMarket, peekDailyMarket, type ReviewMode } from "./dailyReviewData.ts";
 
 const groups = [
   { query: "review_limits", title: "涨跌停与连板" },
@@ -55,48 +57,64 @@ export const partsOf = (state: PartState["state"]): OverviewParts => ({ limits: 
 /** 一组查询等多久算超时（毫秒）。后端单个端点上限是 180 秒，这里先让界面给出说法和重试，不让骨架一直挂着 */
 export const PART_TIMEOUT_MS = 45_000;
 
+/** 一组查询这一刻的样子（来自 useQueries 的结果） */
+export interface GroupResult { data?: PageResult; error?: unknown; timedOut?: boolean }
+
 /**
- * 三组同时发，谁先回来谁先上屏（publish 每回来一组调一次）。
- * 某一组超过 timeoutMs 还没回：把它标成 timeout 并让整轮结束（页面不再显示「加载中」），
- * 请求本身不撤 —— 之后回来了仍会 publish 一次，把那一组补上。
+ * 三组的结果 → 合成的一屏 + 警告 + 各组进度。谁先回来谁先上屏；失败的组不拿旧内容顶着。
+ * 超过上限还没回的组标成 timeout（请求本身不撤，回来了照常补上）。
  */
-export async function loadMarketOverview(mode: ReviewMode, refresh: boolean, day: string | undefined,
-  publish: (page: PageResult | null, error: string | null, parts: OverviewParts) => void, timeoutMs = PART_TIMEOUT_MS) {
-  const pages = refresh ? [] : cachedGroups(mode, day);
-  const errors = new Map<string, string>();
+export function overviewOf(results: GroupResult[], day: string | undefined, timeoutMs = PART_TIMEOUT_MS) {
+  const errors: string[] = [];
   const parts = partsOf("loading");
-  const emit = () => {
-    const { page, mismatch } = combine(pages.filter((value): value is PageResult => Boolean(value)), day);
-    const warnings = [...errors.values()];
-    if (mismatch) warnings.push("部分指标的交易日或时段不一致，已省略。");
-    publish(page, warnings.join("；") || null, { ...parts });
-  };
-  await Promise.all(groups.map(({ query, title }, index) => {
+  const pages: PageResult[] = [];
+  groups.forEach(({ query, title }, index) => {
+    const result = results[index] ?? {};
     const part = PART_OF[query];
-    const request = (async () => {
-      try {
-        pages[index] = await readDailyMarket(mode, refresh, query, day);
-        errors.delete(query);
-        parts[part] = { state: "done" };
-      } catch (e) {
-        pages[index] = undefined;
-        const why = e instanceof Error ? e.message : String(e);
-        errors.set(query, `${title}：${why}`);
-        parts[part] = { state: "error", error: why };
-      }
-      emit();
-    })();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<void>(resolve => {
-      timer = setTimeout(() => {
-        if (parts[part].state !== "loading") return resolve();
-        const why = `超过 ${Math.round(timeoutMs / 1000)} 秒还没返回`;
-        parts[part] = { state: "timeout", error: why };
-        errors.set(query, `${title}：${why}`);
-        emit();
-        resolve();
-      }, timeoutMs);
-    });
-    return Promise.race([request, timeout]).finally(() => clearTimeout(timer));
-  }));
+    if (result.error !== undefined && result.error !== null) {
+      const why = result.error instanceof Error ? result.error.message : String(result.error);
+      errors.push(`${title}：${why}`);
+      parts[part] = { state: "error", error: why };
+    } else if (result.data) {
+      pages.push(result.data);
+      parts[part] = { state: "done" };
+    } else if (result.timedOut) {
+      const why = `超过 ${Math.round(timeoutMs / 1000)} 秒还没返回`;
+      errors.push(`${title}：${why}`);
+      parts[part] = { state: "timeout", error: why };
+    }
+  });
+  const { page, mismatch } = combine(pages, day);
+  if (mismatch) errors.push("部分指标的交易日或时段不一致，已省略。");
+  return { page, error: errors.join("；") || null, parts, done: Object.values(parts).every(p => p.state !== "loading") };
+}
+
+/**
+ * 盘面首屏：三组同时发（同 key 的请求全站共用一次），按组上屏。
+ * 某一组超过 timeoutMs 还没回：标成 timeout，页面不再显示「加载中」，请求不撤。
+ */
+export function useMarketOverview(mode: ReviewMode, day: string | undefined, enabled: boolean, timeoutMs = PART_TIMEOUT_MS) {
+  const client = useQueryClient();
+  const options = groups.map(({ query }) => dailyMarketQuery.options({ view: mode, query, day: day ?? "" }));
+  const results = useQueries({ queries: options.map(o => ({ ...o, enabled })) });
+  // 还没有内容、正在取的那几组：同一时刻开始计时
+  const waiting = results.map((r, i) => enabled && r.data === undefined && r.fetchStatus === "fetching" ? hashKey(options[i]!.queryKey) : "").join("|");
+  const [timedOut, setTimedOut] = useState<string>("");
+  useEffect(() => {
+    if (!waiting.replace(/\|/g, "")) return;
+    const timer = setTimeout(() => setTimedOut(waiting), timeoutMs);
+    return () => clearTimeout(timer);
+  }, [waiting, timeoutMs]);
+  const late = timedOut && timedOut === waiting ? new Set(waiting.split("|").filter(Boolean)) : new Set<string>();
+  const overview = overviewOf(results.map((r, i) => ({
+    data: r.isError ? undefined : r.data, error: r.isError ? r.error : undefined, timedOut: late.has(hashKey(options[i]!.queryKey)),
+  })), day, timeoutMs);
+  return {
+    ...overview,
+    fetching: results.some(r => r.isFetching),
+    /** 单格 / 单面板的「重试」：只重取没回来的那几组（已回来的走缓存） */
+    retryMissing: () => {
+      results.forEach((r, i) => { if (r.isError || r.data === undefined) void client.refetchQueries({ queryKey: options[i]!.queryKey, exact: true }); });
+    },
+  };
 }

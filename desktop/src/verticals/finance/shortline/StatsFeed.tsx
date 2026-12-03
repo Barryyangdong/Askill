@@ -48,18 +48,16 @@ function ChapterPanels({ desk, panels }: { desk: StatsDesk; panels: StatsPanelMe
   return <>{rows.map((row, i) => row.length === 2 ? <div key={i} className="flow-cols">{row.map(panel)}</div> : <Fragment key={i}>{panel(row[0]!)}</Fragment>)}</>;
 }
 
-export function StatsFeed({ day, chapter, onChapter, refreshNonce, onBusy, actions }: {
+export function StatsFeed({ day, chapter, onChapter, actions }: {
   day: string;
   /** 地址里的那一章（打开时滚过去） */
   chapter: StatsChapterId;
   onChapter?: (id: StatsChapterId) => void;
-  refreshNonce: number;
-  onBusy?: (busy: boolean) => void;
   /** 吸顶条右侧的操作（沉浸式入口） */
   actions?: ReactNode;
 }) {
   const enabled = useNearChapters(chapter);
-  const desk = useStatsDesk({ day, refreshNonce, onBusy, enabled });
+  const desk = useStatsDesk({ day, enabled });
   useStatsAiPage(desk);
   const readouts = useMemo(() => statsReadouts(desk.data), [desk.data]);
   const conclusion = useMemo(() => statsConclusion(desk.data), [desk.data]);

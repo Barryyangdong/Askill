@@ -13,8 +13,8 @@ const done = <T,>(p: Panel<T>): T | null => (p.state === "done" ? p.result : nul
 export function useFeedReadings(data: ReviewData, panels: TodayPanels): {
   readings: FeedReadings; pending: Record<FeedSectionId, boolean>; band: BandFallback;
 } {
-  const history = useReviewHistory(data.day, data.refreshNonce);
-  const limits = useLimitSeries(data.day, data.refreshNonce);
+  const history = useReviewHistory(data.day);
+  const limits = useLimitSeries(data.day);
   const readings = useMemo(() => collectReadings({
     day: data.day, R: data.R, breadth: data.breadth, history: history.value, limits: limits.value,
     emotion: done(panels.emotion), facts: done(panels.facts), themes: done(panels.themes),

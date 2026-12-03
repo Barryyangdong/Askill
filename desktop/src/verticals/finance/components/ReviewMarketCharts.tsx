@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Info } from "lucide-react";
 import { Panel } from "@/components/ui/Panel";
 import { DataState } from "@/components/ui/DataState";
@@ -6,10 +7,11 @@ import { Num } from "@/components/ui/Num";
 import { Delta } from "@/components/ui/Delta";
 import { EChart } from "@/components/ui/EChart";
 import { usePalette } from "@/components/ui/chartPalette";
-import { backend, num, rows } from "@/lib/backend";
+import { backend, num, rows, withSignal } from "@/lib/backend";
 import { parseChartSettings } from "@/lib/chartAnnotations";
 import { useLocalPreference } from "../hooks/useLocalPreference";
-import { createReviewCache } from "../shortline/reviewCache";
+import { cachedQuery, snapshotStore } from "@/lib/query/cached";
+import { queryKeys } from "@/lib/query/keys";
 import { clipOutliers, clipSegments } from "../review/outlier";
 
 const trendDays = 15;
@@ -28,29 +30,39 @@ type LimitPoint = { date: string; up: number | null; down: number | null; broken
 type MinutePoint = { price: number | null; amount: number | null };
 type MinuteView = { day: string; points: MinutePoint[]; baseline: number | null; complete: boolean };
 
-const limitCache = createReviewCache<LimitPoint[]>(16, {
-  namespace: "limit-trend", archive: true, limit: 12, project: x => x, valid: x => Array.isArray(x) && x.length > 0,
+/** 近 15 日涨跌停：15 天都齐的本机归档 7 天，否则 90 秒 */
+export const limitsQuery = cachedQuery<LimitPoint[], string>({
+  key: day => queryKeys.market.panel("limit-trend", day),
+  id: day => day,
+  persist: { namespace: "limit-trend", archive: true, limit: 12, project: x => x, valid: x => Array.isArray(x) && x.length > 0 },
+  fetch: async (day, { signal, refresh }) => {
+    const result = await withSignal(signal, () => backend.shortlineView<{ date: string; series: LimitPoint[] }>("shortline_limit_trend", { date: day, refresh }));
+    if (result.date !== day) throw new Error("涨跌停趋势返回的日期与所选复盘日不一致。");
+    return result.series.filter(s => s.date <= day);
+  },
+  ttl: points => points.length === trendDays && points.every(p => p.up !== null && p.down !== null) ? archiveTtl : 90_000,
 });
-const minuteArchive = createReviewCache<MinuteView>(32, {
+
+export function readLimits(day: string, refresh: boolean) {
+  return limitsQuery.read(day, refresh);
+}
+
+// 完整的一天分时存进本机归档（腾讯只给最近五个交易日，之前存过的继续可看）
+const minuteArchive = snapshotStore<MinuteView>({
   namespace: "sh-index-minutes", archive: true, limit: 24, project: x => x,
   valid: x => !!x?.complete && Array.isArray(x.points) && x.points.length === sessionTimes.length,
 });
-const minuteCache = createReviewCache<MinuteView>(8);
 
-export function readLimits(day: string, refresh: boolean) {
-  return limitCache.read(day, refresh, async () => {
-    const result = await backend.shortlineView<{ date: string; series: LimitPoint[] }>("shortline_limit_trend", { date: day, refresh });
-    if (result.date !== day) throw new Error("涨跌停趋势返回的日期与所选复盘日不一致。");
-    return result.series.filter(s => s.date <= day);
-  }, points => points.length === trendDays && points.every(p => p.up !== null && p.down !== null) ? archiveTtl : 90_000);
-}
-
-function readMinutes(day: string, refresh: boolean) {
-  const archived = minuteArchive.peek(day);
-  if (archived && !refresh) return Promise.resolve(archived);
-  return minuteCache.read(day, refresh, async () => {
+/** 上证分时：完整的一天 7 天；不完整 1 分钟；取不到时有归档用归档 */
+const minutesQuery = cachedQuery<MinuteView, string>({
+  key: day => queryKeys.market.panel("index-minutes", day),
+  id: day => day,
+  fallback: day => minuteArchive.peek(day),
+  fetch: async (day, { signal, refresh }) => {
+    const archived = minuteArchive.peek(day)?.value;
+    if (archived && !refresh) return archived;
     try {
-      const { envelope } = await backend.fetch("cn_review_index_minutes", { args: { date: day }, refresh });
+      const { envelope } = await withSignal(signal, () => backend.fetch("cn_review_index_minutes", { args: { date: day }, refresh }));
       if (!["ok", "partial"].includes(envelope.status) || envelope.extra?.date !== day ||
           !envelope.evidence.length || envelope.evidence.some(item => item.period !== day)) throw new Error(emptyText);
       const lookup = new Map(rows(envelope).map(row => [row.key, row.fields]));
@@ -61,36 +73,28 @@ function readMinutes(day: string, refresh: boolean) {
       if (!points.some(p => p.price !== null)) throw new Error(emptyText);
       const complete = envelope.extra.complete === true && points.every(p => p.price !== null && p.amount !== null);
       const view = { day, points, baseline: num(lookup.get("baseline")?.index_minute_prev_close), complete };
-      if (complete) minuteArchive.save(day, view, archiveTtl);
+      if (complete) minuteArchive.save(day, view, Date.now() + archiveTtl);
       return complete || !archived ? view : archived;
     } catch (e) {
       if (archived) return archived;
       throw e;
     }
-  }, view => view.complete ? archiveTtl : 60_000);
-}
+  },
+  ttl: view => view.complete ? archiveTtl : 60_000,
+});
 
-function useReviewChart<T>(day: string, revision: number, read: (day: string, refresh: boolean) => Promise<T>, initial?: T) {
-  const [data, setData] = useState(initial);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(!initial);
-  const previous = useRef(revision);
-  useEffect(() => {
-    let active = true;
-    const refresh = previous.current !== revision;
-    previous.current = revision;
-    setLoading(true);
-    setError("");
-    void read(day, refresh).then(value => { if (active) setData(value); })
-      .catch(e => { if (active) setError(e instanceof Error ? e.message : "数据暂时未取到。"); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [day, revision, read]);
-  return { data, error, loading };
+/** 一张图的取数：查询层的三态 → 图要的 data / error / loading */
+function useReviewChart<T>(options: ReturnType<typeof limitsQuery.options> | ReturnType<typeof minutesQuery.options>) {
+  const query = useQuery(options as Parameters<typeof useQuery>[0]);
+  return {
+    data: query.data as T | undefined,
+    error: query.isError ? (query.error instanceof Error ? query.error.message : "数据暂时未取到。") : "",
+    loading: query.isFetching,
+  };
 }
 
 /** height：图的高度（信息流里用矮一些的） */
-type ChartProps = { day: string; revision: number; height?: number };
+type ChartProps = { day: string; height?: number };
 
 export function ReviewMarketCharts(props: ChartProps) {
   return <div className="mb-4 grid grid-cols-1 gap-2 lg:grid-cols-2">
@@ -119,8 +123,8 @@ const rateOf = (p: LimitPoint) => {
   return null;
 };
 
-export function ReviewLimitTrend({ day, revision, height = chartHeight }: ChartProps) {
-  const { data, error, loading } = useReviewChart(day, revision, readLimits, limitCache.peek(day));
+export function ReviewLimitTrend({ day, height = chartHeight }: ChartProps) {
+  const { data, error, loading } = useReviewChart<LimitPoint[]>(limitsQuery.options(day));
   const palette = usePalette();
   const available = data?.filter(p => p.up !== null || p.down !== null).length ?? 0;
   const last = data?.find(p => p.date === day);
@@ -216,8 +220,8 @@ const pctLabel = (value: number) => {
 };
 const AVERAGE_COLOR = "#F5A524";
 
-export function ReviewIndexIntraday({ day, revision, height = chartHeight }: ChartProps) {
-  const { data, loading, error } = useReviewChart(day, revision, readMinutes, minuteArchive.peek(day) ?? minuteCache.peek(day));
+export function ReviewIndexIntraday({ day, height = chartHeight }: ChartProps) {
+  const { data, loading, error } = useReviewChart<MinuteView>(minutesQuery.options(day));
   const p = usePalette();
   const settings = useLocalPreference("chart-settings", () => parseChartSettings(null), parseChartSettings);
   const context = `sh000001:review-intraday:${day}`;

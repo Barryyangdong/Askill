@@ -356,20 +356,14 @@ export function reviewSummary(r: ReviewResult, pick: string | null = null): stri
     ...stageLines(safeArray<ReviewStage>(v.sections))].join("\n");
 }
 
-export function ReviewTab({ day, refreshNonce, onBusy }: ViewTabProps) {
-  const [st, reload] = useShortlineView<ReviewResult>("shortline_review", day, undefined, refreshNonce, onBusy);
+export function ReviewTab({ day }: ViewTabProps) {
+  // 写的时候隔几秒查一次进度(不带 refresh,只读内存里的状态和台账);标签页藏起来时暂停
+  const [st, reload] = useShortlineView<ReviewResult>("shortline_review", day, undefined, {
+    refetchInterval: (d) => d && safeArray<ReviewRun>(d.runs).some((x) => !x.done) ? POLL_MS : false,
+  });
   const r = st.state === "done" ? st.data : null;
   const [pick, setPick] = useState<string | null>(null);
   useEffect(() => { setPick(null); }, [day]);
-  const running = !!r && safeArray<ReviewRun>(r.runs).some((x) => !x.done);
-  // 写的时候隔几秒查一次进度(不带 refresh,只读内存里的状态和台账)
-  useEffect(() => {
-    if (!running) return;
-    const t = setTimeout(reload, POLL_MS);
-    return () => clearTimeout(t);
-    // reload 每次渲染是新函数,但只是给计数器加一;按 st 变化重排下一次
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [running, st]);
   useAiPage(r ? {
     key: `shortline:review:${day}`,
     title: `AI 复盘 ${day}`,

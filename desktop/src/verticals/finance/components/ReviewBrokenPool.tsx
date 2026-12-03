@@ -1,14 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { DataState } from "@/components/ui/DataState";
 import { CircleAlert } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { SortTh } from "@/components/ui/SortTh";
-import { backend } from "@/lib/backend";
+import { backend, withSignal } from "@/lib/backend";
 import { nextSort, sortRows, type SortState, type SortValue } from "@/lib/tableSort";
 import { cn } from "@/lib/utils";
-import { createReviewCache } from "../shortline/reviewCache";
+import { cachedQuery } from "@/lib/query/cached";
+import { queryKeys } from "@/lib/query/keys";
 import { ReviewBadge } from "./ReviewBadge";
 import { signClass } from "@/components/ui/numFormat";
 
@@ -21,9 +23,22 @@ type PoolRow = {
 };
 type Pool = { date: string; rows: PoolRow[]; gaps: string[] };
 
-const cache = createReviewCache<Pool>(16, {
-  namespace: "review-broken-pool", limit: 8, archive: true, project: value => value,
-  valid: value => !!value?.date && Array.isArray(value.rows) && Array.isArray(value.gaps),
+/** 收盘炸板池：有缺口 5 分钟，齐全的本机归档 1 天 */
+const brokenPoolQuery = cachedQuery<Pool, string>({
+  key: day => queryKeys.market.panel("broken-pool", day),
+  id: day => day,
+  persist: {
+    namespace: "review-broken-pool", limit: 8, archive: true, project: value => value,
+    valid: value => !!value?.date && Array.isArray(value.rows) && Array.isArray(value.gaps),
+  },
+  fetch: async (day, { signal, refresh }) => {
+    const { envelope } = await withSignal(signal, () => backend.fetch("cn_review_broken_pool", { args: { day }, refresh }));
+    const result = envelope.extra as Pool | undefined;
+    if (result?.date !== day || !Array.isArray(result.rows) || !Array.isArray(result.gaps))
+      throw new Error("暂无该复盘日的收盘炸板池。");
+    return result;
+  },
+  ttl: result => result.gaps.length ? 5 * 60_000 : 24 * 3_600_000,
 });
 const stages: { key: Stage; label: string }[] = [
   { key: "all", label: "全部" }, { key: "first", label: "首板" }, { key: "chain", label: "连板" },
@@ -40,34 +55,16 @@ const columns = [
 ] as const;
 const selectClass = "max-w-44 rounded-md border border-border/70 bg-background px-2 py-1 text-xs text-muted-foreground";
 
-export function ReviewBrokenPool({ day, revision }: { day: string; revision: number }) {
-  const [data, setData] = useState(() => cache.peek(day));
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(!data);
+export function ReviewBrokenPool({ day }: { day: string }) {
+  const query = useQuery(brokenPoolQuery.options(day));
+  const data = query.data;
+  const error = query.isError ? "暂未取得该复盘日的收盘炸板池。" : "";
+  const loading = query.isFetching;
   const [stage, setStage] = useState<Stage>("all");
   const [limit, setLimit] = useState("20");
   const [board, setBoard] = useState("");
   const [topic, setTopic] = useState("");
   const [sort, setSort] = useState<SortState | null>({ key: "pct", dir: "desc" });
-  const prior = useRef(revision);
-  useEffect(() => {
-    let active = true;
-    const refresh = prior.current !== revision;
-    prior.current = revision;
-    setLoading(true);
-    setError("");
-    void cache.read(day, refresh, async () => {
-      const { envelope } = await backend.fetch("cn_review_broken_pool", { args: { day }, refresh });
-      const result = envelope.extra as Pool | undefined;
-      if (result?.date !== day || !Array.isArray(result.rows) || !Array.isArray(result.gaps))
-        throw new Error("暂无该复盘日的收盘炸板池。");
-      return result;
-    }, result => result.gaps.length ? 5 * 60_000 : 24 * 3_600_000)
-      .then(result => { if (active) setData(result); })
-      .catch(() => { if (active) setError("暂未取得该复盘日的收盘炸板池。"); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [day, revision]);
 
   const pool = data?.date === day ? data : undefined;
   const rows = pool?.rows ?? [];
