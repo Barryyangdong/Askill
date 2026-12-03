@@ -10,7 +10,7 @@
  *     以及已记的流水里有哪几笔会因为这批新流水变成算不了(如表格里补了一笔更早的卖出,之后那笔已记的卖出就超了);
  *   - `import`:把勾选的行一次写进台账,**要么全写、要么全不写**,写之前先备份到 `ledger/持仓导入备份-日期/`。
  *
- * 🔴 每次真要写之前,先把 position.json / trade.json 原样复制到 `ledger/持仓迁移备份-日期/`,附恢复说明。
+ * 🔴 每次真要写之前,先把持有记录与交易流水从数据库按旧版文件格式(position.json / trade.json)导出到 `ledger/持仓迁移备份-日期/`,附恢复说明。
  * 🔴 先写流水、回读确认在了,再删旧记录;删之前旧记录被别处改过(Agent / MCP 同时在写)就撤回刚写的流水、留到下次。
  *    中途断掉留下「流水已写、旧记录还在」的,下次迁移只删旧记录(数量、成本对得上才删,对不上算冲突)。
  * 🔴 同一代码已经有用户自己录的流水:不自动转(可能是同一笔持仓记了两遍,也可能是另一个账户),留给用户选。
@@ -19,7 +19,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { localClock } from "../notify.ts";
-import type { LedgerIssue, LedgerRecord } from "../ledger.ts";
+import { exportLedgerKind, type LedgerIssue, type LedgerRecord } from "../ledger.ts";
 import { ServiceError, ledgerCheck, ledgerInsertMany, ledgerList, ledgerRemove, ledgerSnapshot, ledgerUpsert, runTool, safePath, type ServiceContext } from "../service.ts";
 import { SCHEDULE_TZ } from "./schedule.ts";
 import { COST_METHODS, replayOrder, replayTrades, tradeOf, tradeProblem, type CostMethod, type ReplayResult, type Trade } from "./holdings.ts";
@@ -183,22 +183,23 @@ export function backupDir(ctx: ServiceContext, now: Date, prefix: string): strin
 function backup(ctx: ServiceContext, now: Date, why: string, prefix = BACKUP_PREFIX): string {
   const dir = backupDir(ctx, now, prefix);
   fs.mkdirSync(dir, { recursive: true });
-  const copied: string[] = [];
-  for (const f of ["position.json", "trade.json"]) {
-    const src = safePath(ctx, "ledger", f);
-    if (fs.existsSync(src)) { fs.copyFileSync(src, path.join(dir, f), fs.constants.COPYFILE_EXCL); copied.push(f); }
+  // 台账在数据库里:按旧版文件格式导出改动前的内容(没有记录也导出空文件,恢复时就回到「没有」)
+  const counts: Record<string, number> = {};
+  for (const k of ["position", "trade"]) {
+    safePath(ctx, "ledger", `${k}.json`);
+    counts[k] = exportLedgerKind(ctx.dataRoot, k, path.join(dir, `${k}.json`));
   }
   const at = localClock(now, SCHEDULE_TZ);
   const lines = [
     `# ${prefix}`, "",
     `时间:${at.day} ${at.hm}(${SCHEDULE_TZ})`,
     `原因:${why}`, "",
-    "这个文件夹里是改动前的原样文件:",
-    ...copied.map((f) => `- ${f}${f === "position.json" ? ":旧持有记录(一只一条:数量 + 均价)" : ":改动前的交易流水"}`),
-    ...(copied.includes("trade.json") ? [] : ["- (改动前还没有交易流水,所以没有 trade.json)"]),
+    "这个文件夹里是改动前的台账内容(从数据库导出,文件格式与旧版相同):",
+    `- position.json:旧持有记录(一只一条:数量 + 均价),${counts.position} 条`,
+    counts.trade ? `- trade.json:改动前的交易流水,${counts.trade} 条` : "- trade.json:改动前还没有交易流水(空文件)",
     "",
-    `恢复:先退出 ${PRODUCT_NAME},把这里的文件复制回上一级 ledger 文件夹、覆盖同名文件;`
-      + (copied.includes("trade.json") ? "" : "改动前没有 trade.json 的,把 ledger 里的 trade.json 删掉;") + "再打开就回到改动前。",
+    `恢复:先退出 ${PRODUCT_NAME},把这里的两个文件复制回上一级 ledger 文件夹(文件名不变),再打开 ——`
+      + "软件会用它们整份替换持有记录和交易流水,替换前的内容另存到 ledger/数据库迁移备份-<日期>/,就回到改动前。",
     "",
   ];
   fs.writeFileSync(path.join(dir, "README.md"), lines.join("\n"), { flag: "wx" });

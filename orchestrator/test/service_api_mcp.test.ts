@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readLedgerDoc, writeLedgerDoc } from "./helpers/ledger_store.ts";
+import { LedgerError, listRecords } from "../src/ledger.ts";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -1001,17 +1003,19 @@ test("台账全量读取也要过 safePath —— 防线只在次要入口生效
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), "vra-outside-"));
   const ctx = { repoRoot: root, dataRoot: root, python: PY, node: process.execPath } as ServiceContext;
 
-  // 先正常写一条,确保目录与文件存在
+  // 先正常写一条(台账在数据库里);旧版文件的位置上被塞了指向区外的链接
   ledgerUpsert(ctx, { kind: "position", record: { symbol: "300308", shares: 1, cost: 1 } });
   const f = path.join(root, "ledger", "position.json");
   fs.writeFileSync(path.join(outside, "evil.json"), JSON.stringify({ schema_version: 1, kind: "position", records: [] }));
-  fs.rmSync(f);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
   fs.symlinkSync(path.join(outside, "evil.json"), f); // 数据区里被塞了指向区外的链接
 
   // 单查会被挡 —— 这条原本就过
   assert.throws(() => ledgerList(ctx, "position"), (e: unknown) => e instanceof ServiceError && e.code === "path_symlink");
   // 🔴 全查是界面的**主入口**,原实现直接调 listAll,绕过了这道防线
   assert.throws(() => ledgerList(ctx), (e: unknown) => e instanceof ServiceError && e.code === "path_symlink");
+  // 台账层自己也不跟着链接去导入区外的文件(不靠调用方先查)
+  assert.throws(() => listRecords(root, "position"), (e: unknown) => e instanceof LedgerError && e.code === "unsafe_path");
 });
 
 /** 真仓库根(读得到注册表)+ 临时数据根(快照不污染本机) */
@@ -1035,10 +1039,9 @@ test("🔴 /ledger 的 records 与 issues 必须来自同一次读盘(分两次�
   assert.deepEqual({ ...snap.issues }, {});
 
   // 手改成不合契约的一条:同一次快照里,它既在 records 里、也在 issues 里 —— 两半对得上
-  const file = path.join(ctx.dataRoot, "ledger", "thesis.json");
-  const d = JSON.parse(fs.readFileSync(file, "utf8")) as { records: Record<string, unknown>[] };
+  const d = readLedgerDoc(ctx.dataRoot, "thesis");
   d.records[0]!.title = 123; // title 应是字符串
-  fs.writeFileSync(file, JSON.stringify(d));
+  writeLedgerDoc(ctx.dataRoot, "thesis", d);
   const bad = ledgerSnapshot(ctx);
   assert.equal(bad.records.thesis?.length, 1, "坏记录仍然返回(不删不改)");
   assert.equal(bad.issues.thesis?.length, 1, "同一份响应里必须同时报出问题");

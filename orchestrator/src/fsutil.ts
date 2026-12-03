@@ -230,6 +230,35 @@ export function readJson<T = unknown>(p: string): T {
   return JSON.parse(fs.readFileSync(p, "utf8")) as T;
 }
 
+/**
+ * 文本文件的最后 n 个非空行,从文件尾部往前按块读(一次 64 KB,最多读 `maxBytes`)。
+ * 给只追加的日志用:运行半小时后日志能到几 MB,页面一两秒轮询一次,不该每次整份读进内存。
+ * 读到 maxBytes 还凑不够 n 行就返回已有的(最前面那行可能是半截,丢掉)。
+ */
+export function tailLines(p: string, n: number, maxBytes = 1 << 20): string[] {
+  const fd = fs.openSync(p, "r");
+  try {
+    const size = fs.fstatSync(fd).size;
+    let pos = size;
+    let buf = Buffer.alloc(0);
+    for (;;) {
+      const take = Math.min(65536, pos);
+      pos -= take;
+      const chunk = Buffer.alloc(take);
+      fs.readSync(fd, chunk, 0, take, pos);
+      buf = Buffer.concat([chunk, buf]);
+      let lines = 0;
+      for (const b of buf) if (b === 10) lines++;
+      if (pos === 0 || lines > n || size - pos >= maxBytes) break;
+    }
+    const all = buf.toString("utf8").split("\n");
+    if (pos > 0) all.shift(); // 第一段可能是半行
+    return all.filter((l) => l.trim()).slice(-n);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export function readJsonIfExists<T = unknown>(p: string): T | null {
   if (!fs.existsSync(p)) return null;
   try {

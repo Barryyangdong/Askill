@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { failLedgerWrites, readLedgerDoc, writeLedgerDoc } from "./helpers/ledger_store.ts";
+import { stateDb } from "../src/state_db.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -332,14 +334,11 @@ test("取消未到达请求会持久化墓碑并拒绝迟到成交", withRoot(as
 
 test("标注落盘失败后同一请求不再写成交", withRoot(async (ctx) => {
   const body = { action: "record", request_id: "bc29600e-5cb7-4bd9-ae76-1f700cbd94e1", symbol: "600519", fills: [{ type: "buy", date: "2026-10-09", shares: 100, price: 10 }], note: "复核" };
-  const rename = fs.renameSync;
-  fs.renameSync = ((from, to) => {
-    if (String(to).endsWith("journal_tag.json")) throw new Error("模拟标注落盘失败");
-    return rename(from, to);
-  }) as typeof fs.renameSync;
+  stateDb(ctx.dataRoot);
+  const undo = failLedgerWrites(ctx.dataRoot, "journal_tag");   // 标注写盘失败
   try {
     await assert.rejects(act(ctx, body), (e: unknown) => e instanceof ServiceError && e.code === "partial");
-  } finally { fs.renameSync = rename; }
+  } finally { undo(); }
   assert.equal(ledgerList(ctx, "trade").trade!.length, 1);
   await assert.rejects(act(ctx, body), (e: unknown) => e instanceof ServiceError && e.code === "partial");
   assert.equal(ledgerList(ctx, "trade").trade!.length, 1);
@@ -490,10 +489,9 @@ test("设置:费率只存改过的项、可以一起改回默认;规矩可以只
   assert.equal(v.settings.equity_base, null);
 
   // 手改文件留下不合规的费率:不出数、明说,编辑框拿得到原样设置;存一套完整的就修好
-  const file = path.join(ctx.dataRoot, "ledger", "journal_settings.json");
-  const doc = JSON.parse(fs.readFileSync(file, "utf8"));
-  doc.records[0].commission_rate = "0.0003";
-  fs.writeFileSync(file, JSON.stringify(doc));
+  const doc = readLedgerDoc(ctx.dataRoot, "journal_settings");
+  doc.records[0]!.commission_rate = "0.0003";
+  writeLedgerDoc(ctx.dataRoot, "journal_settings", doc);
   const broken = await view(ctx);
   assert.equal(broken.available, false);
   assert.equal(broken.settings.raw?.commission_rate, "0.0003");

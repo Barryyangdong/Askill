@@ -5,9 +5,12 @@ import path from "node:path";
 import { test } from "node:test";
 
 import "../src/finance/register.ts"; // 测试文件也是入口:插件要先注册
-import { ENVELOPE_KEYS, LedgerError, checkRecord, insertRecords, kinds, listAll, listAllIssues, listRecords, listRecordsChecked, removeRecord, replaceRecords, upsertRecord } from "../src/ledger.ts";
+import { ENVELOPE_KEYS, LedgerError, withLock, checkRecord, insertRecords, kinds, listAll, listAllIssues, listRecords, listRecordsChecked, removeRecord, replaceRecords, upsertRecord } from "../src/ledger.ts";
 import { assertKnownFormats } from "../src/formats.ts";
 import { PLUGIN_SCHEMA } from "../src/plugin.ts";
+import { DatabaseSync } from "node:sqlite";
+import { spawn, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 function tmpRoot(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "vra-ledger-"));
@@ -34,6 +37,24 @@ function buildMinimal(kind: string): Record<string, unknown> {
 }
 
 const anyKind = (): string => Object.keys(kinds())[0]!;
+
+/** 直接打开状态数据库(模拟库外改动 / 看库里原样) */
+const dbOf = (root: string) => new DatabaseSync(path.join(root, "state", "app.db"));
+const rawRows = (root: string, kind: string): string => {
+  const db = dbOf(root);
+  try {
+    return JSON.stringify([db.prepare("SELECT id, pos, body FROM ledger_records WHERE kind = ? ORDER BY pos").all(kind),
+      db.prepare("SELECT key, digest, ids FROM ledger_receipts WHERE kind = ? ORDER BY key").all(kind)]);
+  } finally { db.close(); }
+};
+/** 绕过软件直接改库里的一条(用户 / 别的工具改了数据库) */
+function tamper(root: string, kind: string, id: string, edit: (r: Record<string, unknown>) => Record<string, unknown>): void {
+  const db = dbOf(root);
+  try {
+    const row = db.prepare("SELECT body FROM ledger_records WHERE kind = ? AND id = ?").get(kind, id) as { body: string };
+    db.prepare("UPDATE ledger_records SET body = ? WHERE kind = ? AND id = ?").run(JSON.stringify(edit(JSON.parse(row.body) as Record<string, unknown>)), kind, id);
+  } finally { db.close(); }
+}
 
 test("清仓名称备注可选、真实保存重读，旧记录兼容，长备注不截断而明确拒绝", () => {
   const root = tmpRoot();
@@ -67,8 +88,7 @@ test("🔴 整批新增要么全写、要么全不写:有一条不对、带 id�
   const k = anyKind();
   const one = buildMinimal(k);
   upsertRecord(root, k, one);
-  const file = path.join(root, "ledger", `${k}.json`);
-  const before = fs.readFileSync(file);
+  const before = rawRows(root, k);
   const cases: [unknown[], RegExp][] = [
     [[one, { ...one, 多余字段: 1 }, one], /第 2 条/],
     [[one, { ...one, id: "x" }], /第 2 条带了 id/],
@@ -77,35 +97,34 @@ test("🔴 整批新增要么全写、要么全不写:有一条不对、带 id�
   ];
   for (const [rows, msg] of cases) {
     assert.throws(() => insertRecords(root, k, rows as Record<string, unknown>[]), (e: unknown) => e instanceof LedgerError && e.code === "bad_record" && msg.test(e.message));
-    assert.ok(fs.readFileSync(file).equals(before), `${msg}:文件一字未动`);
+    assert.equal(rawRows(root, k), before, `${msg}:库里一字未动`);
   }
   assert.throws(() => insertRecords(root, "不存在的种类", [one]), LedgerError);
 });
 
-test("🔴 整批写入后回读复核:落盘后被别人改掉、哪怕只少了这批里的一条,也要报写丢了", () => {
+test("🔴 两个进程同时往同一种台账整批写:一条不丢(数据库写锁是内核级互斥)", () => {
   const root = tmpRoot();
   const k = anyKind();
   const one = buildMinimal(k);
   upsertRecord(root, k, one);
-  const file = path.join(root, "ledger", `${k}.json`);
-  // 同单条写入的回读测试:钩 rename(atomicWrite 的最后一步),落盘后立刻把这批的最后一条删掉
-  const orig = fs.renameSync;
-  let armed = true;
-  (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((from: string, to: string) => {
-    orig(from, to);
-    if (armed && String(to) === file) {
-      armed = false;
-      const d = JSON.parse(fs.readFileSync(file, "utf8")) as { records: unknown[] };
-      d.records.pop();
-      fs.writeFileSync(file, JSON.stringify(d));
-    }
-  }) as typeof fs.renameSync;
-  try {
-    assert.throws(() => insertRecords(root, k, [one, one, one]), (e: unknown) => e instanceof LedgerError && e.code === "write_lost");
-  } finally {
-    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = orig;
-  }
-  assert.equal(insertRecords(root, k, [one]).length, 1, "钩子撤掉后照常");
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const script = path.join(root, "writer.ts");
+  fs.writeFileSync(script, [
+    `import ${JSON.stringify(path.join(here, "..", "src", "finance", "register.ts"))};`,
+    `import { insertRecords, upsertRecord } from ${JSON.stringify(path.join(here, "..", "src", "ledger.ts"))};`,
+    `const one = ${JSON.stringify(one)};`,
+    `for (let i = 0; i < 40; i++) { if (i % 2) insertRecords(process.argv[2], ${JSON.stringify(k)}, [one, one]); else upsertRecord(process.argv[2], ${JSON.stringify(k)}, one); }`,
+  ].join("\n"));
+  // 三个进程并发:旧的文件锁在这里会因「读到锁失效 → 删除」的窗口偶发丢写
+  const run = `const { spawn } = require("node:child_process");
+    const ps = [0, 1, 2].map(() => spawn(process.execPath, [${JSON.stringify(script)}, ${JSON.stringify(root)}], { stdio: "inherit" }));
+    let left = ps.length, bad = 0;
+    for (const p of ps) p.on("exit", (c) => { if (c) bad++; if (!--left) process.exit(bad); });`;
+  const r = spawnSync(process.execPath, ["-e", run], { encoding: "utf8", timeout: 60_000 });
+  assert.equal(r.status, 0, r.stderr);
+  // 每个进程 20 次单条 + 20 次两条 = 60 条
+  assert.equal(listRecords(root, k).length, 1 + 3 * 60);
+  assert.equal(new Set(listRecords(root, k).map((x) => x.id)).size, 1 + 3 * 60);
 });
 
 test("🔴 整组替换:组内改 / 删 / 加一次写完,正文没变的原样留下,组外不动;有一条不对或 id 不在组里就一条不写", () => {
@@ -114,8 +133,7 @@ test("🔴 整组替换:组内改 / 删 / 加一次写完,正文没变的原样�
   const rec = buildMinimal(kind);
   const [a, b, other] = insertRecords(root, kind, [rec, rec, rec]);
   const inGroup = (r: { id: string }) => r.id === a!.id || r.id === b!.id;
-  const file = path.join(root, "ledger", fs.readdirSync(path.join(root, "ledger")).find((f) => f.endsWith(".json"))!);
-  const raw = () => fs.readFileSync(file, "utf8");
+  const raw = () => rawRows(root, kind);
 
   // 正文没变(连信封一起交回、字段先后打乱也算没变):原样,不写盘
   const shuffled = Object.fromEntries(Object.entries(a!).reverse());
@@ -258,33 +276,47 @@ test("文件损坏时报错并保留原文件 —— 不许'尽力解析'后丢�
   assert.ok(fs.existsSync(f), "原文件必须还在");
 });
 
-test("锁:持有者进程已死的残留锁要能回收(判据是 pid 活不活,不是 mtime)", () => {
+test("锁:持有者进程被强杀后立即可用(内核释放写锁,不靠 PID 判断、不留残留锁)", () => {
   const root = tmpRoot();
-  const f = path.join(root, "ledger", "position.json");
-  fs.mkdirSync(path.dirname(f), { recursive: true });
-  // 一个几乎不可能存在的 pid;万一真存在,它也不属于当前用户 → alive() 判 EPERM=活着,
-  // 那样本用例会超时失败而不是假绿 —— 失败方向是对的。
-  // 锁内容格式 = `pid:token`(token 用来确认"回收的还是我刚看到的那把锁")
-  fs.writeFileSync(`${f}.lock`, "999999:deadbeef");
+  const target = path.join(root, "inbox.json");
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  // 子进程拿到锁后被 SIGKILL:旧实现要靠「pid 死了 → 删锁」回收,这里由内核在进程消失时释放
+  const holder = `import { withLock } from ${JSON.stringify(path.join(here, "..", "src", "ledger.ts"))};
+    withLock(${JSON.stringify(target)}, () => { process.kill(process.pid, "SIGKILL"); });`;
+  const script = path.join(root, "holder.ts");
+  fs.writeFileSync(script, holder);
+  const r = spawnSync(process.execPath, [script], { encoding: "utf8" });
+  assert.equal(r.signal, "SIGKILL");
   const t0 = Date.now();
-  const r = upsertRecord(root, "position", { symbol: "300308", shares: 1, cost: 1 });
-  assert.ok(r.id);
-  assert.ok(Date.now() - t0 < 4000, "死进程的锁应立刻回收,不该等满超时");
-  assert.ok(!fs.existsSync(`${f}.lock`), "用完要把锁删掉");
+  assert.equal(withLock(target, () => 42), 42);
+  assert.ok(Date.now() - t0 < 1000, "被杀进程的锁应立刻可用,不该等超时");
+  // 旧版本留下的锁文件不挡新版本
+  fs.writeFileSync(`${target}.lock`, `${process.pid}:aliveaaa`);
+  assert.equal(withLock(target, () => 7), 7);
 });
 
 test("锁:活着的持有者不许被抢,超时要报 locked 而不是覆盖写", () => {
   const root = tmpRoot();
-  const f = path.join(root, "ledger", "position.json");
-  fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(`${f}.lock`, `${process.pid}:aliveaaa`); // 当前进程 = 一定活着
-  const t0 = Date.now();
-  assert.throws(
-    () => upsertRecord(root, "position", { symbol: "300308", shares: 1, cost: 1 }),
-    (e: unknown) => e instanceof LedgerError && e.code === "locked",
-  );
-  assert.ok(Date.now() - t0 >= 4500, "应该真的等满超时再放弃");
-  fs.rmSync(`${f}.lock`, { force: true });
+  const target = path.join(root, "inbox.json");
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const script = path.join(root, "holder.ts");
+  const ready = path.join(root, "ready");
+  fs.writeFileSync(script, `import fs from "node:fs";
+    import { withLock } from ${JSON.stringify(path.join(here, "..", "src", "ledger.ts"))};
+    withLock(${JSON.stringify(target)}, () => { fs.writeFileSync(${JSON.stringify(ready)}, "1"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 8000); });`);
+  const child = spawn(process.execPath, [script], { stdio: "ignore" });
+  try {
+    const until = Date.now() + 10_000;
+    while (!fs.existsSync(ready) && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    assert.ok(fs.existsSync(ready), "子进程应拿到锁");
+    const t0 = Date.now();
+    let ran = false;
+    assert.throws(() => withLock(target, () => { ran = true; }), (e: unknown) => e instanceof LedgerError && e.code === "locked");
+    assert.ok(Date.now() - t0 >= 4500, "应该真的等满超时再放弃");
+    assert.equal(ran, false);
+  } finally {
+    child.kill("SIGKILL");
+  }
 });
 
 test("listAll 覆盖全部声明的种类(少一种 = 界面上整块静默消失)", () => {
@@ -335,28 +367,21 @@ test("id 用 UUID 且新增前查重(撞 id 会让更新与删除给出不同答
   for (const id of ids) assert.match(id, /^position-[0-9a-f-]{36}$/, `id 应是 种类-UUID:${id}`);
 });
 
-test("🔴 磁盘记录也要按契约复核 —— 台账文件用户能手改,写入路径的校验绕得过去", () => {
+test("🔴 库里的记录也要按契约复核 —— 数据库能被库外工具改,写入路径的校验绕得过去", () => {
   const root = tmpRoot();
   const ok = upsertRecord(root, "position", { symbol: "300308", shares: 100, cost: 8.46 });
-  // 手工把文件改成一条**违反契约**的记录(类型错 + 多一个字段),模拟用户直接编辑 JSON
-  const file = path.join(root, "ledger", "position.json");
-  const data = JSON.parse(fs.readFileSync(file, "utf8")) as { records: Record<string, unknown>[] };
-  data.records.push({
-    id: "position-handmade", kind: "position",
-    created_at: "2026-08-26T00:00:00.000Z", updated_at: "2026-08-26T00:00:00.000Z",
-    symbol: "not-a-symbol", shares: "很多", cost: -100, unexpected: true,
-  });
-  fs.writeFileSync(file, JSON.stringify(data));
+  const bad = upsertRecord(root, "position", { symbol: "300309", shares: 1, cost: 1 });
+  // 绕过软件把一条改成**违反契约**的记录(类型错 + 多一个字段)
+  tamper(root, "position", bad.id, (r) => ({ ...r, symbol: "not-a-symbol", shares: "很多", cost: -100, unexpected: true }));
 
   const r = listRecordsChecked(root, "position");
   // 不删不改:两条都还在(丢掉用户手写的数据比报告问题更糟)
   assert.equal(r.records.length, 2);
   assert.equal(r.issues.length, 1, "只有那条坏的被报出来");
-  assert.equal(r.issues[0]!.id, "position-handmade");
+  assert.equal(r.issues[0]!.id, bad.id);
   assert.ok(/symbol|shares|cost|unexpected/.test(r.issues[0]!.why), `问题描述要点到字段:${r.issues[0]!.why}`);
-  // 合法那条不该被牵连
   assert.ok(r.records.some((x) => x.id === ok.id));
-  assert.deepEqual(listAllIssues(root).position?.map((i) => i.id), ["position-handmade"]);
+  assert.deepEqual(listAllIssues(root).position?.map((i) => i.id), [bad.id]);
 });
 
 test("🔴 日期必须是真实存在的日历日 —— 只查外形会让 2026-02-31 进到期清单", () => {
@@ -374,33 +399,17 @@ test("🔴 日期必须是真实存在的日历日 —— 只查外形会让 202
   assert.equal(upsertRecord(root, "action", { title: "留空", due: "" }).due, "");
 });
 
-test("写入后回读复核:文件被别人换掉时报错,不返回一个假的成功", () => {
+test("写入中途出错整段回滚:库里一行不写,不返回假的成功", () => {
   const root = tmpRoot();
-  upsertRecord(root, "thesis", { title: "第一条" });
-  const file = path.join(root, "ledger", "thesis.json");
-  // 模拟"另一个进程在我们落盘之后立刻把文件覆盖掉"(锁竞态最坏的后果 = 静默丢一条)。
-  // ⚠️ 钩 renameSync 而不是 writeFileSync:atomicWrite 是 "写临时文件 → rename",
-  //    在临时文件那步覆盖会被随后的 rename 盖回去,测不出东西来(第一版就是这么写的,假绿)。
-  const orig = fs.renameSync;
-  let armed = true;
-  (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((from: string, to: string) => {
-    orig(from, to);
-    if (armed && String(to) === file) {
-      armed = false;
-      fs.writeFileSync(file, JSON.stringify({ schema_version: 1, kind: "thesis", records: [] }));
-    }
-  }) as typeof fs.renameSync;
-  try {
-    assert.throws(
-      () => upsertRecord(root, "thesis", { title: "会被覆盖掉的一条" }),
-      (e: unknown) => e instanceof LedgerError && e.code === "write_lost",
-      "写丢了必须报出来",
-    );
-  } finally {
-    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = orig;
-  }
-  // 钩子撤掉后一切照常(证明上面确实是被钩子干掉的,不是模块被弄坏了)
-  assert.ok(upsertRecord(root, "thesis", { title: "第三条" }).id);
+  const first = upsertRecord(root, "thesis", { title: "第一条" });
+  const before = rawRows(root, "thesis");
+  // 整组替换的回调在事务里执行:回调抛错 = 整段回滚
+  assert.throws(() => replaceRecords(root, "thesis", () => true, () => { throw new Error("中途出错"); }), /中途出错/);
+  assert.equal(rawRows(root, "thesis"), before);
+  // 库里信封被改坏 ⇒ 读写都报损坏,不带着坏数据继续写
+  tamper(root, "thesis", first.id, (r) => ({ ...r, kind: "note" }));
+  assert.throws(() => upsertRecord(root, "thesis", { title: "第二条" }), (e: unknown) => e instanceof LedgerError && e.code === "corrupt");
+  assert.throws(() => listRecords(root, "thesis"), (e: unknown) => e instanceof LedgerError && e.code === "corrupt");
 });
 
 test("🔴 注册期拒绝 Core 不认识的 format —— 未知 format 会被 ajv 静默忽略,等于那条字段没校验", () => {
@@ -421,6 +430,7 @@ test("🔴 台账文件损坏 ≠ 文件不存在 —— 当成不存在会让�
   const root = tmpRoot();
   upsertRecord(root, "thesis", { title: "本来就有的一条" });
   const file = path.join(root, "ledger", "thesis.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, "{ 这不是 JSON");
 
   // 读:必须报"损坏",不能报成"空台账"(那是伪装成"你本来就没记过东西")
@@ -431,34 +441,6 @@ test("🔴 台账文件损坏 ≠ 文件不存在 —— 当成不存在会让�
     (e: unknown) => e instanceof LedgerError && e.code === "corrupt",
   );
   assert.equal(fs.readFileSync(file, "utf8"), "{ 这不是 JSON", "原文件必须原样留着,等人工处理");
-});
-
-test("回读复核比的是**整条内容**,不只是 id 与时间戳(并发覆盖会保留同一个 id)", () => {
-  const root = tmpRoot();
-  const first = upsertRecord(root, "thesis", { title: "甲写的" });
-  const file = path.join(root, "ledger", "thesis.json");
-  // 模拟:我们写完之后,别人用**同一个 id、同一个 updated_at**把字段换成了自己的版本
-  const orig = fs.renameSync;
-  let armed = true;
-  (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((from: string, to: string) => {
-    orig(from, to);
-    if (armed && String(to) === file) {
-      armed = false;
-      const d = JSON.parse(fs.readFileSync(file, "utf8")) as { records: Record<string, unknown>[] };
-      const hit = d.records.find((r) => r.id === first.id)!;
-      hit.title = "乙覆盖的";                    // id 与 updated_at 都不动,只换内容
-      fs.writeFileSync(file, JSON.stringify(d));
-    }
-  }) as typeof fs.renameSync;
-  try {
-    assert.throws(
-      () => upsertRecord(root, "thesis", { id: first.id, title: "甲的第二版" }),
-      (e: unknown) => e instanceof LedgerError && e.code === "write_lost",
-      "内容被换掉了就不能报成功",
-    );
-  } finally {
-    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = orig;
-  }
 });
 
 test("🔴 持仓成本允许为负 —— 分红 / 送转吃够了之后是真实存在的状态", () => {

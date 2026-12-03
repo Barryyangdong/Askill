@@ -9,18 +9,25 @@
  * 台账是**用户自己写下的东西**(计划、判据、记录)。两者永不混在一起:
  * 台账不进证据账本,也不参与数字绑定。
  *
- * 落盘:`<dataRoot>/ledger/<kind>.json`。写入走 `atomicWrite`(临时文件 → fsync → 替换),
- * 并在读-改-写全程持排他锁 —— 这是用户手写的数据,丢一条就是真丢。
+ * 落盘:`<dataRoot>/state/app.db`(`state_db.ts`,SQLite + WAL)。读-改-写整段在一个 `BEGIN IMMEDIATE`
+ * 写事务里 —— 内核级互斥,API 与后台两个进程同时写也不会互相覆盖;中途出错整段回滚,一行不写。
+ * 这是用户手写的数据,丢一条就是真丢。
+ * 旧版本的 `ledger/<kind>.json` 在第一次读写这种台账时自动迁入(见 `importLegacy`),原文件挪进备份文件夹、不删。
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 
 import AjvModule from "ajv";
 
+import { readConfiguredDataRoot, resolveDataRoot } from "./data_root.ts";
 import { applyCoreFormats } from "./formats.ts";
-import { atomicWrite, nowIso } from "./fsutil.ts";
+import { nowIso } from "./fsutil.ts";
 import { LEDGER_ENVELOPE_KEYS, currentPlugin, hasPlugin, type LedgerKindDef } from "./plugin.ts";
+import { OwnershipLockTimeout, withOwnershipLock } from "./process_ownership.ts";
+import { STATE_DB, STATE_DIR, StateDbError, stateDb, stateDbPath, writeTx } from "./state_db.ts";
 
 export type { LedgerKindDef };
 
@@ -78,7 +85,7 @@ export function labels(): { fields: Readonly<Record<string, string>>; enums: Rea
 }
 
 /**
- * 种类名 → 文件路径。
+ * 种类名 → 旧版文件路径(迁入检查与种类白名单)。
  * 🔴 **kind 必须是已声明的种类**,不是"看着像个安全的字符串就行" ——
  *    它会被拼进文件路径,白名单是这里唯一可靠的防线(`..` / 绝对路径 / 大小写变体一概挡在外面)。
  */
@@ -138,211 +145,328 @@ function explain(fn: { errors?: { instancePath?: string; message?: string }[] | 
 
 /* ---------------- 排他锁 ---------------- */
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    // EPERM = 进程在,只是不属于当前用户 ⇒ 仍算活着,不能抢
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-/** 同步等待。sync 路径没有 sleep,用 Atomics.wait 而不是空转烧 CPU */
-function pause(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
 const LOCK_WAIT_MS = 5_000;
-/** 锁文件里没有可用 pid 时(创建后、写 pid 前崩溃)的兜底回收年龄 */
-const ORPHAN_LOCK_MS = 60_000;
-
-interface Holder {
-  pid: number;
-  token: string;
-}
-
-function readHolder(lock: string): Holder | null {
-  try {
-    const [pidStr, token] = fs.readFileSync(lock, "utf8").trim().split(":");
-    const pid = Number(pidStr);
-    return Number.isInteger(pid) && pid > 0 && token ? { pid, token } : null;
-  } catch {
-    return null;
-  }
-}
-
-function sameFile(a: string, b: string): boolean {
-  try {
-    const x = fs.statSync(a);
-    const y = fs.statSync(b);
-    return x.ino === y.ino && x.dev === y.dev;
-  } catch {
-    return false;
-  }
-}
 
 /**
- * 读-改-写全程持锁。
+ * 跨进程排他执行(同步)。给仍以文件存放的状态(收件箱、索引、登记簿等)做读-改-写用;台账本身走数据库事务。
  *
- * 互斥靠 **`linkSync` 的原子性**(把自己那个唯一文件硬链成锁名):即便多个进程同时判定旧锁失效
- * 并把它删掉,后续的 link 也只有一个能成功 —— 这是 `O_CREAT|O_EXCL` 之外同等强度的原语。
- *
- * 🔴 **回收判据是持有者进程还活不活,不是锁文件多久没动** ——
- *    按 mtime 回收会把一个正在慢慢干活的持有者的锁抢走。
- * ⚠️ 例外:锁里读不出持有者(建好之后、写内容之前崩了),没有 pid 可查,才退回按年龄回收并出声。
- *
- * 🔴🔴 **这不是跨进程互斥保证,别当它是**(Codex 复审 r3-P1,如实记下):
- *    "读到锁失效 → 删除它"是两步,中间永远有窗口 —— A 判定旧锁失效的那一瞬,
- *    B 可能已经删掉旧锁并 link 了新锁,于是 A 删掉的是 B 正在持有的锁。
- *    连续两次确认 + 随机退避 + 释放前比 inode 只**降低概率**,数学上消不掉。
- *    零依赖前提下没有正确解:要真互斥得用 `flock`(内核级、进程死自动释放),Node 无内置。
- *
- *    ⇒ **真正的互斥来自产品形态**:一个垂类一个本地服务进程,API 占用固定端口,
- *      第二个实例根本起不来;同进程内这些调用全是同步的,天然串行。
- *      这层文件锁的定位是**崩溃残留的自愈**(硬杀 / 断电后不用人工删文件),不是并发控制。
- *    ⚠️ 哪天要做多进程 / 多租户,**必须换成内核锁**,不要在这里继续加确认次数。
+ * 🔴 现在是**内核级互斥**:锁是 `<target>.lockdb` 上的 SQLite 写锁(`process_ownership.withOwnershipLock`)。
+ *    持有者进程退出或被强杀时内核立即释放,没有「判定旧锁失效 → 删除」这一步,也就没有旧实现自认的竞态窗口
+ *    (以前用硬链接锁文件 + 判 PID 死活回收,只能降低概率)。本地服务拆成 API 与后台两个常驻进程后,这一点是必需的。
+ * ⚠️ 同一进程里持锁时再锁同一个目标会等到超时后报 `locked`(与旧实现相同)。
+ * ⚠️ 旧版本留下的 `<target>.lock` 文件不再使用,也不会挡住新版本。
  */
 export function withLock<T>(target: string, fn: () => T): T {
-  const lock = `${target}.lock`;
-  const token = crypto.randomBytes(8).toString("hex");
-  const mine = `${lock}.${process.pid}.${token}`;
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(mine, `${process.pid}:${token}`, { mode: 0o600 });
-
   try {
-    const deadline = Date.now() + LOCK_WAIT_MS;
-    let staleSeen: string | null = null;
-    for (;;) {
-      try {
-        fs.linkSync(mine, lock); // 原子:并发时只有一个能成功
-        break;
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      }
-      const holder = readHolder(lock);
-      if (holder && !alive(holder.pid)) {
-        // 连续两次看到同一个死持有者才回收 —— 一次就动手时,两个进程更容易撞在一起
-        if (staleSeen === holder.token) {
-          if (readHolder(lock)?.token === holder.token) fs.rmSync(lock, { force: true });
-          staleSeen = null;
-        } else {
-          staleSeen = holder.token;
-        }
-        pause(10 + Math.floor(Math.random() * 20));
-        continue;
-      }
-      staleSeen = null;
-      if (!holder) {
-        let ageMs = 0;
-        try {
-          ageMs = Date.now() - fs.statSync(lock).mtimeMs;
-        } catch {
-          continue; // 锁刚好被释放了
-        }
-        if (ageMs > ORPHAN_LOCK_MS) {
-          console.error(`[ledger] 锁 ${path.basename(lock)} 读不出持有者且已存在 ${Math.round(ageMs / 1000)} 秒,判为残留并回收`);
-          fs.rmSync(lock, { force: true });
-          continue;
-        }
-      }
-      if (Date.now() > deadline) {
-        throw new LedgerError(
-          "locked",
-          `台账被占用超过 ${LOCK_WAIT_MS / 1000} 秒(持有者进程 ${holder?.pid ?? "未知"})。`
-            + `若确认没有别的实例在写,可删除锁文件后重试:${lock}`,
-        );
-      }
-      pause(20 + Math.floor(Math.random() * 30));
-    }
-
-    try {
-      return fn();
-    } finally {
-      // 🔴 只删**自己的**锁:比 inode,不比路径。
-      //    无条件 rm 会在自己的锁被误回收后,顺手删掉接替者正在持有的锁。
-      if (sameFile(lock, mine)) fs.rmSync(lock, { force: true });
-      else console.error(`[ledger] 释放时发现锁 ${path.basename(lock)} 已不属于本次持有 —— 可能被误回收过,本次写入可能与他人交错`);
-    }
-  } finally {
-    fs.rmSync(mine, { force: true });
+    return withOwnershipLock(`${target}.lockdb`, fn, LOCK_WAIT_MS);
+  } catch (e) {
+    if (e instanceof OwnershipLockTimeout) throw new LedgerError("locked", `${path.basename(target)} 被另一个进程占用超过 ${LOCK_WAIT_MS / 1000} 秒,请稍后重试`);
+    throw e;
   }
 }
 
-/* ---------------- 读写 ---------------- */
+/* ---------------- 读写:数据库 ---------------- */
 
-function loadFile(file: string, kind: string): LedgerFile {
-  // 🔴 **"文件不存在"和"文件在但读不动"必须分开**。
-  //    原来这里用 `readJsonIfExists`,它把 JSON 解析失败也吞成 `null` ⇒ 损坏的台账被当成"还没写过":
-  //    读接口 200 返回空列表(伪装成"你本来就没记过东西"),而**下一次新增会把只含新记录的文件原子写上去,
-  //    原文件永久没了** —— 回读复核还会确认新记录在,一路报成功。
-  //    这与本函数下面那句"已保留原文件,请人工处理"直接矛盾:那条路它根本走不到。
-  if (!fs.existsSync(file)) return { schema_version: 1, kind, records: [] };
-  let raw: LedgerFile;
-  try {
-    raw = JSON.parse(fs.readFileSync(file, "utf8")) as LedgerFile;
-  } catch (e) {
-    throw new LedgerError(
-      "corrupt",
-      `台账文件不是合法 JSON:${path.basename(file)}(${e instanceof Error ? e.message : String(e)});已保留原文件,请人工处理`,
-    );
-  }
-  // 🔴 文件在用户数据区,当**不可信输入**处理:形状不对就报错,不要"尽力解析"后
-  //    悄悄丢掉一半记录 —— 那是拿用户手写的数据做赌注。
-  const bad = (why: string): never => {
-    throw new LedgerError("corrupt", `台账文件损坏:${path.basename(file)}(${why});已保留原文件,请人工处理`);
-  };
-  if (!raw || typeof raw !== "object" || !Array.isArray(raw.records)) bad("records 不是数组");
-  // 🔴 只查"records 是不是数组"不够:元素若是 null / 字符串,后面 `r.id` 会抛 TypeError(变成 500);
+/**
+ * 落盘:`<dataRoot>/state/app.db` 的 `ledger_records`(一条记录一行,`body` 是整条记录的 JSON 原文,
+ * 键的先后与写入时一致 —— 防篡改登记按内容指纹核对,不能因为换了存储就全部「对不上」)。
+ * `pos` 只用来保持原文件里的先后:老记录位置不变,新增的接在末尾。
+ */
+interface Row { pos: number; body: string }
+interface KindState { data: LedgerFile; rows: Map<string, Row>; receipts: Map<string, string> }
+
+const EXPORT_MARK = "exported_from";
+
+function corrupt(where: string, why: string): never {
+  throw new LedgerError("corrupt", `台账数据损坏:${where}(${why});已保留原数据,请人工处理`);
+}
+
+/** 信封与 id 唯一性。文件和数据库共用同一把尺子 */
+function checkShape(records: unknown[], kind: string, where: string): LedgerRecord[] {
+  // 🔴 元素若是 null / 字符串,后面 `r.id` 会抛 TypeError(变成 500);
   //    id 重复时**更新只改第一条、删除却删掉全部**,两个操作对同一份数据给出不同答案。
   //    用户数据区是不可信输入 —— 形状不对就当场拒,不要带着坏数据继续跑。
   const seen = new Set<string>();
-  for (const [i, r] of raw.records.entries()) {
-    if (!r || typeof r !== "object" || Array.isArray(r)) bad(`第 ${i + 1} 条不是对象`);
+  for (const [i, r] of records.entries()) {
+    if (!r || typeof r !== "object" || Array.isArray(r)) corrupt(where, `第 ${i + 1} 条不是对象`);
     const rec = r as Record<string, unknown>;
     for (const k of ENVELOPE_KEYS) {
-      if (typeof rec[k] !== "string" || !rec[k]) bad(`第 ${i + 1} 条缺少或非法的 ${k}`);
+      if (typeof rec[k] !== "string" || !rec[k]) corrupt(where, `第 ${i + 1} 条缺少或非法的 ${k}`);
     }
-    if (rec.kind !== kind) bad(`第 ${i + 1} 条的 kind 是 ${JSON.stringify(rec.kind)},与文件不符`);
-    if (seen.has(rec.id as string)) bad(`id 重复:${String(rec.id)}`);
+    if (rec.kind !== kind) corrupt(where, `第 ${i + 1} 条的 kind 是 ${JSON.stringify(rec.kind)},与种类不符`);
+    if (seen.has(rec.id as string)) corrupt(where, `id 重复:${String(rec.id)}`);
     seen.add(rec.id as string);
   }
-  if (raw.receipts !== undefined && (!raw.receipts || typeof raw.receipts !== "object" || Array.isArray(raw.receipts) || Object.entries(raw.receipts).some(([k, v]) => !/^[a-f0-9-]{36}$/.test(k) || !v || typeof v !== "object" || !/^[a-f0-9]{64}$/.test(v.digest) || !Array.isArray(v.ids) || v.ids.some((id) => typeof id !== "string")))) bad("幂等登记损坏");
-  return { schema_version: Number(raw.schema_version) || 1, kind, records: raw.records, ...(raw.receipts ? { receipts: raw.receipts } : {}) };
+  return records as LedgerRecord[];
 }
 
-function saveFile(file: string, data: LedgerFile): void {
-  atomicWrite(file, `${JSON.stringify(data, null, 2)}\n`);
+const RECEIPT_KEY = /^[a-f0-9-]{36}$/;
+function badReceipt(k: string, v: unknown): boolean {
+  const r = v as { digest?: unknown; ids?: unknown } | null;
+  return !RECEIPT_KEY.test(k) || !r || typeof r !== "object" || typeof r.digest !== "string" || !/^[a-f0-9]{64}$/.test(r.digest)
+    || !Array.isArray(r.ids) || r.ids.some((id) => typeof id !== "string");
 }
+
+function readKind(db: DatabaseSync, kind: string): KindState {
+  const rows = new Map<string, Row>();
+  const records: unknown[] = [];
+  const all = db.prepare("SELECT id, pos, body FROM ledger_records WHERE kind = ? ORDER BY pos").all(kind) as { id: string; pos: number; body: string }[];
+  for (const [i, r] of all.entries()) {
+    let rec: unknown;
+    try { rec = JSON.parse(r.body); } catch { corrupt(`数据库 ${kind}`, `第 ${i + 1} 条不是合法 JSON`); }
+    if ((rec as { id?: unknown } | null)?.id !== r.id) corrupt(`数据库 ${kind}`, `第 ${i + 1} 条的 id 与索引不符`);
+    records.push(rec);
+    rows.set(r.id, { pos: Number(r.pos), body: r.body });
+  }
+  const receipts = new Map<string, string>();
+  const out: Record<string, { digest: string; ids: string[] }> = {};
+  for (const r of db.prepare("SELECT key, digest, ids FROM ledger_receipts WHERE kind = ?").all(kind) as { key: string; digest: string; ids: string }[]) {
+    let ids: unknown;
+    try { ids = JSON.parse(r.ids); } catch { ids = null; }
+    const v = { digest: r.digest, ids };
+    if (badReceipt(r.key, v)) corrupt(`数据库 ${kind}`, "幂等登记损坏");
+    out[r.key] = v as { digest: string; ids: string[] };
+    receipts.set(r.key, JSON.stringify(v));
+  }
+  const data: LedgerFile = { schema_version: 1, kind, records: checkShape(records, kind, `数据库 ${kind}`) };
+  if (receipts.size) data.receipts = out;
+  return { data, rows, receipts };
+}
+
+/** 只写变了的行:老记录保留原位置,新增的接在末尾,不在新内容里的删掉 */
+function writeKind(db: DatabaseSync, kind: string, before: KindState, data: LedgerFile): void {
+  checkShape(data.records, kind, `写入 ${kind}`);
+  let maxPos = -1;
+  for (const r of before.rows.values()) maxPos = Math.max(maxPos, r.pos);
+  const ins = db.prepare("INSERT INTO ledger_records(kind, id, pos, body) VALUES (?, ?, ?, ?)");
+  const upd = db.prepare("UPDATE ledger_records SET body = ? WHERE kind = ? AND id = ?");
+  const del = db.prepare("DELETE FROM ledger_records WHERE kind = ? AND id = ?");
+  const keep = new Set<string>();
+  for (const rec of data.records) {
+    keep.add(rec.id);
+    const body = JSON.stringify(rec);
+    const prev = before.rows.get(rec.id);
+    if (!prev) ins.run(kind, rec.id, ++maxPos, body);
+    else if (prev.body !== body) upd.run(body, kind, rec.id);
+  }
+  for (const id of before.rows.keys()) if (!keep.has(id)) del.run(kind, id);
+
+  const next = data.receipts ?? {};
+  const rIns = db.prepare("INSERT INTO ledger_receipts(kind, key, digest, ids) VALUES (?, ?, ?, ?) ON CONFLICT(kind, key) DO UPDATE SET digest = excluded.digest, ids = excluded.ids");
+  const rDel = db.prepare("DELETE FROM ledger_receipts WHERE kind = ? AND key = ?");
+  for (const [key, v] of Object.entries(next)) {
+    if (badReceipt(key, v)) throw new LedgerError("bad_record", "幂等登记格式不对");
+    if (before.receipts.get(key) !== JSON.stringify({ digest: v.digest, ids: v.ids })) rIns.run(kind, key, v.digest, JSON.stringify(v.ids));
+  }
+  for (const key of before.receipts.keys()) if (!(key in next)) rDel.run(kind, key);
+}
+
+function dbError(e: unknown): never {
+  if (e instanceof StateDbError) throw new LedgerError(e.code === "locked" ? "locked" : "storage", e.message);
+  throw e;
+}
+
+/** 读-改-写一种台账:整段在一个写事务里(跨进程互斥),`fn` 抛错就整段回滚、一行不写 */
+function withKind<T>(dataRoot: string, kind: string, fn: (data: LedgerFile) => T): T {
+  importLegacy(dataRoot, kind);
+  try {
+    const db = stateDb(dataRoot);
+    return writeTx(db, () => {
+      const before = readKind(db, kind);
+      const data: LedgerFile = { ...before.data, records: [...before.data.records], ...(before.data.receipts ? { receipts: { ...before.data.receipts } } : {}) };
+      const out = fn(data);
+      writeKind(db, kind, before, data);
+      return out;
+    });
+  } catch (e) { dbError(e); }
+}
+
+/** 只读一种台账。数据库还没建过(从没写过台账)时直接当空的,不为一次读取去建库 */
+function readState(dataRoot: string, kind: string): LedgerFile {
+  importLegacy(dataRoot, kind);
+  if (!fs.existsSync(stateDbPath(dataRoot))) return { schema_version: 1, kind, records: [] };
+  try { return readKind(stateDb(dataRoot), kind).data; } catch (e) { dbError(e); }
+}
+
+/* ---------------- 从 JSON 文件迁入 ---------------- */
 
 /**
- * 写完立刻回读复核。
+ * 旧版本把每种台账存成 `ledger/<kind>.json`。这里负责把它迁进数据库 —— 每次读写这种台账前都看一眼文件在不在:
  *
- * 🔴 这**不是**在修上面那个锁的竞态(那个数学上消不掉,见 `withLock` 注释),
- *    修的是它最坏的后果:**用户新增/修改了一条,接口返回 200,记录却不在文件里**。
- *    静默丢用户手写的数据,是这个模块能犯的最严重的错;宁可如实报"这次没写进去"。
+ * - **第一次**(数据库里这种台账还没有导入过):整份导入,原文件**挪进** `ledger/数据库迁移备份-<日期>/`(只读),不删。
+ * - **之后又出现**(用户按备份说明把文件复制回来、或降级到旧版本后又升级回来):
+ *   先把数据库里这种台账的现状导出一份放进同一个备份文件夹,再导入:
+ *   - 文件是本版本导出的(带 `exported_from`)、或数据库里这种台账为空、或两边有相同的 id ⇒ **整份替换**(与旧版「复制回去覆盖」同义);
+ *   - 两边 id 毫无交集(多半是降级到旧版本时从空白开始记的)⇒ **追加**,不丢数据库里已有的记录。
+ *   内容与数据库现状完全相同时只挪文件,不重复备份。
  *
- * ⚠️ 诚实的边界:复核之后到下一次写之间仍可能被别人覆盖 —— 窗口被压到很小,但不是零。
+ * 崩溃安全:导入(记录 + 一条 `ledger_imports` 流水,标「未挪走」)在一个事务里提交,提交后才挪文件,挪完标「已挪走」。
+ * 提交后、挪文件前崩溃:下次看到同一份文件(sha256 相同)且流水是「未挪走」⇒ 只补挪文件,不重复导入。
+ * 文件损坏:报 `corrupt`、一行不导、原文件原样留着(与旧版读到坏文件时相同)。
  */
-function sameRecord(a: LedgerRecord | undefined, b: LedgerRecord): boolean {
-  // 逐字段比,不比引用。台账记录是纯 JSON(无 undefined / 循环),序列化比较够用且不会漏字段
-  return a !== undefined && JSON.stringify(a) === JSON.stringify(b);
+const MIGRATE_DIR = "数据库迁移备份";
+
+function localStamp(): { day: string; hms: string } {
+  const iso = nowIso();
+  return { day: iso.slice(0, 10), hms: iso.slice(11, 19).replace(/:/g, "") };
 }
 
-function saveVerified(file: string, kind: string, data: LedgerFile, expect: (rs: LedgerRecord[]) => boolean): void {
-  saveFile(file, data);
-  let ok = false;
+function freeName(dir: string, base: string, hms: string): string {
+  const names = [`${base}.json`, `${base}-${hms}.json`];
+  for (let i = 2; i < 1000; i++) names.push(`${base}-${hms}-${i}.json`);
+  for (const n of names) if (!fs.existsSync(path.join(dir, n))) return path.join(dir, n);
+  throw new LedgerError("storage", `备份文件名用尽:${dir}`);
+}
+
+function parseLegacy(text: string, kind: string, label: string): LedgerFile & { exported?: boolean } {
+  // 🔴 「文件不存在」和「文件在但读不动」必须分开:读不动就报错、不导入、原文件留着 ——
+  //    当成空台账导入,原来的记录就从界面上消失了。
+  let raw: Record<string, unknown>;
   try {
-    ok = expect(loadFile(file, kind).records);
-  } catch {
-    ok = false; // 回读都读不出来 = 更糟,同样按没写成处理
+    raw = JSON.parse(text) as Record<string, unknown>;
+  } catch (e) {
+    throw new LedgerError("corrupt", `台账文件不是合法 JSON:${label}(${e instanceof Error ? e.message : String(e)});已保留原文件,请人工处理`);
   }
-  if (!ok) {
-    throw new LedgerError(
-      "write_lost",
-      `写入后回读没找到这次的改动(${path.basename(file)})。多半是另一个进程同时在写同一份台账;请确认没有第二个实例在跑,然后重试。`,
-    );
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || !Array.isArray(raw.records)) corrupt(label, "records 不是数组");
+  const records = checkShape(raw.records as unknown[], kind, label);
+  const receipts = raw.receipts;
+  if (receipts !== undefined && (!receipts || typeof receipts !== "object" || Array.isArray(receipts) || Object.entries(receipts).some(([k, v]) => badReceipt(k, v)))) corrupt(label, "幂等登记损坏");
+  return {
+    schema_version: Number(raw.schema_version) || 1, kind, records,
+    ...(receipts ? { receipts: receipts as Record<string, { digest: string; ids: string[] }> } : {}),
+    ...(raw[EXPORT_MARK] !== undefined ? { exported: true } : {}),
+  };
+}
+
+function sameContent(a: LedgerFile, b: LedgerFile): boolean {
+  return JSON.stringify(a.records) === JSON.stringify(b.records) && JSON.stringify(a.receipts ?? {}) === JSON.stringify(b.receipts ?? {});
+}
+
+function fileText(data: LedgerFile, kind: string): string {
+  return `${JSON.stringify({ schema_version: 1, kind, records: data.records, ...(data.receipts && Object.keys(data.receipts).length ? { receipts: data.receipts } : {}), [EXPORT_MARK]: `${STATE_DIR}/${STATE_DB}`, exported_at: nowIso() }, null, 2)}\n`;
+}
+
+function importLegacy(dataRoot: string, kind: string): void {
+  const file = fileOf(dataRoot, kind);
+  let st: fs.Stats;
+  try { st = fs.lstatSync(file); } catch { return; }
+  // 数据区里被放了指向别处的链接:不跟着去导入区外的文件
+  if (!st.isFile()) throw new LedgerError("unsafe_path", `旧版台账文件不是普通文件(可能是链接),拒绝导入:ledger/${kind}.json`);
+  const dir = path.join(path.dirname(file), `${MIGRATE_DIR}-${localStamp().day}`);
+  const rel = (p: string) => path.relative(path.resolve(dataRoot), p).split(path.sep).join("/");
+  let pending: { seq: number; to: string; note: string | null } | null = null;
+  try {
+    const db = stateDb(dataRoot);
+    writeTx(db, () => {
+      let buf: Buffer;
+      try { buf = fs.readFileSync(file); } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") return; // 另一个进程刚挪走
+        throw e;
+      }
+      const sha = crypto.createHash("sha256").update(buf).digest("hex");
+      const last = db.prepare("SELECT seq, source_sha256, moved_to, done FROM ledger_imports WHERE kind = ? ORDER BY seq DESC LIMIT 1").get(kind) as
+        { seq: number; source_sha256: string; moved_to: string; done: number } | undefined;
+      if (last && !last.done && last.source_sha256 === sha) {
+        // 上次已提交、文件还没来得及挪走:只补挪,不重复导入
+        pending = { seq: Number(last.seq), to: path.resolve(dataRoot, last.moved_to), note: null };
+        return;
+      }
+      const incoming = parseLegacy(buf.toString("utf8"), kind, path.basename(file));
+      const before = readKind(db, kind);
+      const cur = before.data;
+      const { hms } = localStamp();
+      const first = !last;
+      let mode: "migrate" | "replace" | "append" | "same";
+      if (first && !cur.records.length) mode = "migrate";
+      else if (sameContent(cur, incoming)) mode = "same";
+      else if (incoming.exported || !cur.records.length || incoming.records.some((r) => before.rows.has(r.id))) mode = "replace";
+      else mode = "append";
+
+      let snapshot: string | null = null;
+      if ((mode === "replace" || mode === "append") && (cur.records.length || before.receipts.size)) {
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+        snapshot = freeName(dir, `${kind}-导入前的数据库内容`, hms);
+        fs.writeFileSync(snapshot, fileText(cur, kind), { flag: "wx", mode: 0o600 });
+      }
+      const next: LedgerFile = mode === "append"
+        ? { ...cur, records: [...cur.records, ...incoming.records], receipts: { ...(incoming.receipts ?? {}), ...(cur.receipts ?? {}) } }
+        : mode === "same" ? cur : { schema_version: 1, kind, records: incoming.records, ...(incoming.receipts ? { receipts: incoming.receipts } : {}) };
+      if (mode !== "same") writeKind(db, kind, before, next);
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const to = freeName(dir, mode === "migrate" ? kind : `${kind}-已导入`, hms);
+      const info = db.prepare("INSERT INTO ledger_imports(kind, at, mode, source_sha256, records, moved_to) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(kind, nowIso(), mode, sha, incoming.records.length, rel(to));
+      const what = {
+        migrate: `已把 ledger/${kind}.json(${incoming.records.length} 条)迁入 ${STATE_DIR}/${STATE_DB}`,
+        same: `ledger/${kind}.json 与数据库内容相同,只挪走文件`,
+        replace: `按 ledger/${kind}.json 整份替换了数据库里的这种台账(${cur.records.length} → ${incoming.records.length} 条)`,
+        append: `ledger/${kind}.json 的 ${incoming.records.length} 条与数据库里的记录没有相同 id,已追加(原有 ${cur.records.length} 条保留)`,
+      }[mode];
+      pending = { seq: Number(info.lastInsertRowid), to, note: `${what};原文件移到 ${rel(to)}${snapshot ? `;导入前的数据库内容另存为 ${rel(snapshot)}` : ""}` };
+    });
+  } catch (e) { dbError(e); }
+  if (!pending) return;
+  const p = pending as { seq: number; to: string; note: string | null };
+  fs.mkdirSync(path.dirname(p.to), { recursive: true, mode: 0o700 });
+  try {
+    fs.renameSync(file, p.to);
+    try { fs.chmodSync(p.to, 0o400); } catch { /* 只读是额外保护 */ }
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; // 另一个进程已挪走
   }
+  try { stateDb(dataRoot).prepare("UPDATE ledger_imports SET done = 1 WHERE seq = ?").run(p.seq); } catch { /* 下次看到文件已不在,不影响 */ }
+  if (!p.note) return;
+  console.log(`[台账] ${p.note}`);
+  try {
+    const readme = path.join(path.dirname(p.to), "README.md");
+    const head = fs.existsSync(readme) ? "" : [
+      `# ${MIGRATE_DIR}`, "",
+      `台账从这一版起存在数据库 ${STATE_DIR}/${STATE_DB} 里(两个本机进程同时读写也不会互相覆盖)。`,
+      "原来的 ledger/<种类>.json 没有删,挪到了这个文件夹(只读)。", "",
+      "恢复:先退出软件,把这里的某个文件复制回上一级 ledger 文件夹、改名为 <种类>.json,再打开软件 ——",
+      "它会被自动导入(整份替换这种台账;导入前数据库里的内容会先另存一份到这里)。", "",
+      "退回旧版本:旧版本读不到数据库。先在新版本里运行 `node orchestrator/src/ledger.ts export`,",
+      "把导出的 <种类>.json 复制进 ledger 文件夹,再启动旧版本。", "",
+      "## 记录", "",
+    ].join("\n");
+    fs.appendFileSync(readme, `${head}- ${nowIso()}:${p.note}\n`, { mode: 0o600 });
+  } catch { /* 说明文件写不进去不影响数据 */ }
+}
+
+/* ---------------- 导出(备份 / 退回旧版本) ---------------- */
+
+/**
+ * 把一种台账按旧版文件格式写到 `dest`(带 `exported_from` 标记;旧版本读它时忽略这个键)。
+ * 没有记录也写一份空的 —— 恢复时复制回去就是「这种台账清空」,与备份那一刻一致。返回条数。
+ */
+export function exportLedgerKind(dataRoot: string, kind: string, dest: string): number {
+  const data = readState(dataRoot, kind);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(dest, fileText(data, kind), { flag: "wx", mode: 0o600 });
+  return data.records.length;
+}
+
+/** 导出全部种类(声明过的 + 数据库里有的)到 `destDir/<kind>.json` */
+export function exportLedger(dataRoot: string, destDir: string): { kind: string; records: number }[] {
+  const names = new Set(Object.keys(kinds()));
+  if (fs.existsSync(stateDbPath(dataRoot))) try {
+    for (const r of stateDb(dataRoot).prepare("SELECT DISTINCT kind FROM ledger_records").all() as { kind: string }[]) names.add(r.kind);
+  } catch (e) { dbError(e); }
+  const out: { kind: string; records: number }[] = [];
+  for (const kind of [...names].sort()) {
+    if (!/^[a-z][a-z0-9_]{0,31}$/.test(kind)) continue;
+    if (Object.prototype.hasOwnProperty.call(kinds(), kind)) {
+      out.push({ kind, records: exportLedgerKind(dataRoot, kind, path.join(destDir, `${kind}.json`)) });
+      continue;
+    }
+    // 插件已不再声明的种类(换过垂类 / 种类改名):照原样导出,不丢
+    const db = stateDb(dataRoot);
+    const data = readKind(db, kind).data;
+    fs.mkdirSync(destDir, { recursive: true });
+    fs.writeFileSync(path.join(destDir, `${kind}.json`), fileText(data, kind), { flag: "wx", mode: 0o600 });
+    out.push({ kind, records: data.records.length });
+  }
+  return out;
 }
 
 /**
@@ -372,8 +496,8 @@ export interface LedgerIssue {
  *    而且他连进界面把字段补上的机会都没有。比原来的 bug 更糟。
  */
 export function listRecordsChecked(dataRoot: string, kind: string): { records: LedgerRecord[]; issues: LedgerIssue[] } {
-  const file = fileOf(dataRoot, kind);
-  const records = loadFile(file, kind).records;
+  fileOf(dataRoot, kind);
+  const records = readState(dataRoot, kind).records;
   const fn = validatorFor(kind);
   const issues: LedgerIssue[] = [];
   for (const r of records) {
@@ -400,15 +524,14 @@ function nextUpdate(prev: LedgerRecord, at = Date.now()): string {
  * 不合并是刻意的:合并会让"我把某个字段清空了"和"我这次没提这个字段"变得无法区分。
  */
 export function upsertRecord(dataRoot: string, kind: string, input: Record<string, unknown>): LedgerRecord {
-  const file = fileOf(dataRoot, kind);
+  fileOf(dataRoot, kind);
   const rest: Record<string, unknown> = { ...input };
   const id = rest.id;
   for (const k of ENVELOPE_KEYS) delete rest[k];
   const fn = validatorFor(kind);
   if (!fn(rest)) throw new LedgerError("bad_record", explain(fn));
 
-  return withLock(file, () => {
-    const data = loadFile(file, kind);
+  return withKind(dataRoot, kind, (data) => {
     const now = nowIso();
     if (id !== undefined) {
       if (typeof id !== "string" || !id) throw new LedgerError("bad_id", "id 必须是非空字符串");
@@ -425,7 +548,6 @@ export function upsertRecord(dataRoot: string, kind: string, input: Record<strin
       data.records[i] = next;
       // 🔴 比**整条内容**,不只比 id 与时间戳:并发覆盖可以保留同一个 id、
       //    同一毫秒里 `updated_at` 还会一模一样 ⇒ 只比标识的话,字段已经是别人的版本也照样报成功。
-      saveVerified(file, kind, data, (rs) => sameRecord(rs.find((r) => r.id === id), next));
       return next;
     }
     let fresh = newId(kind);
@@ -434,7 +556,6 @@ export function upsertRecord(dataRoot: string, kind: string, input: Record<strin
     if (data.records.some((r) => r.id === fresh)) throw new LedgerError("id_collision", "生成 id 连续撞车,请重试");
     const next: LedgerRecord = { ...rest, id: fresh, kind, created_at: now, updated_at: now };
     data.records.push(next);
-    saveVerified(file, kind, data, (rs) => sameRecord(rs.find((r) => r.id === fresh), next));
     return next;
   });
 }
@@ -455,26 +576,23 @@ export function checkRecord(kind: string, input: Record<string, unknown>): strin
  *    全写成同一个时刻的话,先后就只剩随机 id 决定了。
  */
 export function receiptOf(dataRoot: string, kind: string, key: string): { digest: string; ids: string[] } | undefined {
-  return loadFile(fileOf(dataRoot, kind), kind).receipts?.[key];
+  fileOf(dataRoot, kind);
+  return readState(dataRoot, kind).receipts?.[key];
 }
 
 /** 在与批量插入相同的锁和文件中登记取消，迟到请求不能再写入。 */
 export function cancelReceipt(dataRoot: string, kind: string, key: string): "recorded" | "cancelled" {
-  const file = fileOf(dataRoot, kind);
-  return withLock(file, () => {
-    const data = loadFile(file, kind);
+  fileOf(dataRoot, kind);
+  return withKind(dataRoot, kind, (data) => {
     const prior = data.receipts?.[key];
     if (prior) return prior.ids.length ? "recorded" : "cancelled";
     data.receipts = { ...data.receipts, [key]: { digest: "0".repeat(64), ids: [] } };
-    saveVerified(file, kind, data, () => true);
-    const saved = loadFile(file, kind).receipts?.[key];
-    if (!saved || saved.digest !== "0".repeat(64) || saved.ids.length) throw new LedgerError("write_lost", "取消登记回读失败，请重试核对");
     return "cancelled";
   });
 }
 
 export function insertRecords(dataRoot: string, kind: string, inputs: readonly Record<string, unknown>[], receipt?: { key: string; digest: string }): LedgerRecord[] {
-  const file = fileOf(dataRoot, kind);
+  fileOf(dataRoot, kind);
   const fn = validatorFor(kind);
   const rests = inputs.map((input, i) => {
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new LedgerError("bad_record", `第 ${i + 1} 条不是对象`);
@@ -485,14 +603,15 @@ export function insertRecords(dataRoot: string, kind: string, inputs: readonly R
     return rest;
   });
   if (!rests.length) return [];
-  return withLock(file, () => {
-    const data = loadFile(file, kind);
+  return withKind(dataRoot, kind, (data) => {
     if (receipt && data.receipts?.[receipt.key]) {
       if (!data.receipts[receipt.key]!.ids.length) throw new LedgerError("request_cancelled", "该请求已取消，不能再写入成交");
       if (data.receipts[receipt.key]!.digest !== receipt.digest) throw new LedgerError("request_conflict", "请求标识已用于不同内容，请核对后开始新记录");
       throw new LedgerError("partial", "该请求已处理，请核对流水和标注");
     }
-    const base = Date.now();
+    // 录入先后按 created_at 比:同一毫秒里紧接着单条新增再整批新增时,整批要排在后面
+    const latest = data.records.reduce((m, r) => Math.max(m, Date.parse(r.created_at) || 0), 0);
+    const base = Math.max(Date.now(), latest + 1);
     const taken = new Set(data.records.map((r) => r.id));
     const added = rests.map((rest, i) => {
       let fresh = newId(kind);
@@ -505,8 +624,6 @@ export function insertRecords(dataRoot: string, kind: string, inputs: readonly R
     });
     data.records.push(...added);
     if (receipt) data.receipts = { ...data.receipts, [receipt.key]: { digest: receipt.digest, ids: added.map((r) => r.id) } };
-    saveVerified(file, kind, data, (rs) => added.every((a) => sameRecord(rs.find((r) => r.id === a.id), a)));
-    if (receipt && loadFile(file, kind).receipts?.[receipt.key]?.digest !== receipt.digest) throw new LedgerError("write_lost", "幂等登记回读失败，请核对流水");
     return added;
   });
 }
@@ -535,10 +652,9 @@ export function replaceRecords(
   match: (r: LedgerRecord) => boolean,
   inputs: GroupInputs,
 ): { records: LedgerRecord[]; saved: LedgerRecord[]; removed: string[] } {
-  const file = fileOf(dataRoot, kind);
+  fileOf(dataRoot, kind);
   const fn = validatorFor(kind);
-  return withLock(file, () => {
-    const data = loadFile(file, kind);
+  return withKind(dataRoot, kind, (data) => {
     const group = new Map(data.records.filter(match).map((r) => [r.id, r]));
     const requested = typeof inputs === "function" ? inputs([...group.values()]) : inputs;
     const items = requested.map((input, i) => {
@@ -579,7 +695,6 @@ export function replaceRecords(
     // 组外的、留下的原位不动,新增的接在末尾
     data.records = data.records.flatMap((r) => (!group.has(r.id) ? [r] : byId.has(r.id) ? [byId.get(r.id)!] : []));
     data.records.push(...next.filter((r) => !group.has(r.id)));
-    saveVerified(file, kind, data, (rs) => next.every((a) => sameRecord(rs.find((r) => r.id === a.id), a)) && !removed.some((id) => rs.some((r) => r.id === id)));
     return { records: next, saved, removed };
   });
 }
@@ -587,13 +702,11 @@ export function replaceRecords(
 /** 删除一条。返回是否真的删掉了 —— 调用方要能区分"删了"和"本来就没有" */
 export function removeRecord(dataRoot: string, kind: string, id: string): boolean {
   if (typeof id !== "string" || !id) throw new LedgerError("bad_id", "id 必须是非空字符串");
-  const file = fileOf(dataRoot, kind);
-  return withLock(file, () => {
-    const data = loadFile(file, kind);
+  fileOf(dataRoot, kind);
+  return withKind(dataRoot, kind, (data) => {
     const before = data.records.length;
     data.records = data.records.filter((r) => r.id !== id);
     if (data.records.length === before) return false;
-    saveVerified(file, kind, data, (rs) => !rs.some((r) => r.id === id));
     return true;
   });
 }
@@ -615,4 +728,29 @@ export function listAllIssues(dataRoot: string): Record<string, LedgerIssue[]> {
     if (issues.length) out[k] = issues;
   }
   return out;
+}
+
+/* ---------------- 命令行:导出(退回旧版本前用) ---------------- */
+
+function isEntry(argv1: string | undefined): boolean {
+  return !!argv1 && path.resolve(argv1) === fileURLToPath(import.meta.url);
+}
+
+if (isEntry(process.argv[1])) {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+  if (process.argv[2] === "export") {
+    const dataRoot = resolveDataRoot(repoRoot, readConfiguredDataRoot(repoRoot));
+    const { day, hms } = localStamp();
+    const dest = path.resolve(process.argv[3] ?? path.join(dataRoot, "ledger", `数据库导出-${day}-${hms}`));
+    const out = exportLedger(dataRoot, dest);
+    console.log([
+      `已把台账按旧版文件格式导出到:${dest}`,
+      ...out.map((o) => `- ${o.kind}.json:${o.records} 条`),
+      "退回旧版本:先退出软件,把这些文件复制进数据目录的 ledger 文件夹,再启动旧版本。",
+      "之后再升级回来时,新版本会把它们当作恢复导入(导入前数据库里的内容先另存一份)。",
+    ].join("\n"));
+  } else {
+    console.error("用法: node orchestrator/src/ledger.ts export [目标文件夹]   把台账按旧版 <种类>.json 格式导出");
+    process.exit(2);
+  }
 }
