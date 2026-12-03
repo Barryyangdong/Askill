@@ -1,5 +1,6 @@
 import {beginProgress} from "./guided_progress.ts";
 import { recordSource } from "./source_health.ts";
+import { cachedRunRow, forgetRun } from "./run_index.ts";
 import { PyWorkerError, PyWorkerPool, type PyWorkerReply, type PyWorkerStats } from "./pyworker.ts";
 import { pruneRawRing, rawRingPolicy } from "./raw_retention.ts";
 import { documentDossier } from "./debate_documents.ts";
@@ -26,7 +27,7 @@ import type { AssistantTool, ToolCite, ToolReceipt } from "./assistant_bridge.ts
 import { FETCH_ENV_KEYS, RUN_ID_RE, stages as packStages, fetchEnv } from "./config.ts";
 import { researchFailure } from "./research_failure.ts";
 import { runAlerts, InsufficientRunsError, type AlertDiff } from "./alerts.ts";
-import { NOFOLLOW_FLAG, nowIso, readJson, readJsonIfExists } from "./fsutil.ts";
+import { NOFOLLOW_FLAG, nowIso, readJson, readJsonIfExists, tailLines } from "./fsutil.ts";
 import { ChatError, REPLY_TRUNCATED, applyGate, chatSend as chatSendCore, llmProbe as llmProbeCore, parseHeadlineTranslationReply, prepareHeadlineTranslation, translateHeadlines as translateHeadlinesCore, type ChatTurnResult, type HeadlineTranslationResult, type LlmProbeResult } from "./chat.ts";
 import { DirectTransportError, chatCompletion } from "./engines/direct_transport.ts";
 import { REQUEST_LLM_META_VAR, RUNTIME_KEY_VAR, assertExecutionMode, defaultLlm, requestLlmMeta, resolveDirectProvider, resolveRuntimeProvider, resolveSelectedRuntime, runtimeBrainLabel, runtimeSourceFingerprint, RuntimeProviderError, templateMatrix, type LlmOverride, type DefaultSourceOptions } from "./runtime_provider.ts";
@@ -713,7 +714,7 @@ export function researchStatus(ctx: ServiceContext, runId: string, lastEvents = 
   let events: Record<string, unknown>[] = [];
   if (fs.existsSync(evPath)) {
     const n = Math.min(Math.max(Number(lastEvents) || 8, 1), 50);
-    const lines = fs.readFileSync(evPath, "utf8").trim().split("\n").filter(Boolean);
+    const lines = tailLines(evPath, n); // 只读文件尾部:日志可达数 MB,页面轮询频繁
     events = lines.slice(-n).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return { raw: l.slice(0, 200) }; } });
   }
   const stages = ((m?.stages as { stage: string; status: string; attempts: number }[] | undefined) ?? []).map((s) => ({ stage: s.stage, status: s.status, attempts: s.attempts }));
@@ -911,7 +912,7 @@ export function listRuns(ctx: ServiceContext, limit = 50, before?: string): { ru
   const n = Math.min(Math.max(Number(limit) || 50, 1), 500);
   return fs.readdirSync(root, { withFileTypes: true })
     .filter(entry => entry.isDirectory() && RUN_ID_RE.test(entry.name) && (!before || entry.name < before))
-    .map(entry => entry.name).sort().reverse().slice(0, n).map((d) => {
+    .map(entry => entry.name).sort().reverse().slice(0, n).map((d) => cachedRunRow(ctx.dataRoot, d, [path.join(root, d, "manifest.json"), ...(currentPlugin().runNameSources ?? []).map((src) => path.join(root, d, "fetch", src.file))], () => {
     let m: Record<string, unknown> | null = null;
     try { const mp = safePath(ctx, "runs", d, "manifest.json"); if (fs.existsSync(mp) && fs.lstatSync(mp).isFile()) m = readJsonIfExists<Record<string, unknown>>(mp); } catch { m = null; }  // manifest 是链接 → 当作不可读
     // 阶段明细读不出来时给 null,**不给 0** —— 0 会被读成"一个阶段都没跑",而真相是"不知道"
@@ -924,7 +925,8 @@ export function listRuns(ctx: ServiceContext, limit = 50, before?: string): { ru
       controlStatus = control ? (control.finished_at ? control.state : decision === "cancel" ? "cancelling" : decision === "finalize" ? "finalizing" : "running") : null;
       controlFinished = control?.finished_at ?? null;
     } catch { controlStatus = "unknown"; }
-    return {
+    // 只缓存清单已写明结束的运行:那之后列表这一行只由清单和取数文件决定,不再看控制记录
+    return { cacheable: !!m?.finished_at, row: {
       run_id: d,
       status: m?.finished_at ? manifestCompletion(m).status : controlStatus ?? manifestCompletion(m).status,
       symbol: (m?.symbol as string) ?? null,
@@ -937,8 +939,8 @@ export function listRuns(ctx: ServiceContext, limit = 50, before?: string): { ru
       stages_done: st ? st.filter((s) => s?.status === "complete").length : null,
       stages_total: st ? st.length : null,
       test_scenario: m?.test_scenario === true,
-    };
-  });
+    } };
+  }));
 }
 
 /**
@@ -1010,6 +1012,7 @@ export function deleteRun(ctx: ServiceContext, runId: string): { run_id: string;
     throw new ServiceError("delete_failed", `删除没能完成(${code}),这次归档可能只删掉了一部分,请检查该运行目录的权限或是否被其他程序占用`);
   }
   auditQuietly(ctx, [{ subject: "run", ref: id, action: "remove", content: null }]);
+  forgetRun(ctx.dataRoot, id);
   return { run_id: id, deleted: true };
 }
 

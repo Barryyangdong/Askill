@@ -99,15 +99,20 @@ function open(dataRoot: string, sync: "FULL" | "NORMAL"): Handle {
   try { fs.closeSync(fs.openSync(file, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o600)); }
   catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
   if (fs.lstatSync(file).isSymbolicLink()) throw new StateDbError("unsafe_path", `状态数据库是符号链接,拒绝使用:${file}`);
-  const db = new DatabaseSync(file);
-  try {
-    db.exec(`PRAGMA busy_timeout=10000; PRAGMA journal_mode=WAL; PRAGMA synchronous=${sync}; PRAGMA foreign_keys=ON`);
-    migrate(db, file);
-  } catch (e) {
-    db.close();
-    throw e;
+  // 两个进程同时第一次打开时,切 WAL / 建表可能直接报 BUSY(不走 busy_timeout):短暂退避后重试
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const db = new DatabaseSync(file);
+    try {
+      db.exec(`PRAGMA busy_timeout=10000; PRAGMA journal_mode=WAL; PRAGMA synchronous=${sync}; PRAGMA foreign_keys=ON`);
+      migrate(db, file);
+      return { db, file, ino: inodeOf(file) ?? -1, depth: 0 };
+    } catch (e) {
+      db.close();
+      if (!isBusy(e) || Date.now() > deadline) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 + Math.floor(Math.random() * 40));
+    }
   }
-  return { db, file, ino: inodeOf(file) ?? -1, depth: 0 };
 }
 
 function migrate(db: DatabaseSync, file: string): void {
