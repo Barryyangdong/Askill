@@ -93,7 +93,9 @@ test("导航与路由双向对得上 —— 有导航没路由=点了白屏,有�
   const shortlineSrc = fs.readFileSync(path.join(FINANCE, "pages", "Shortline.tsx"), "utf8");
   assert.ok((shortlineSrc.match(/<ImmersiveEntry\b/g) ?? []).length >= 2, "盘面页和题材页都要挂全屏看板入口");
   assert.match(shortlineSrc, /<ImmersiveEntry route=\{THEME_ROUTE\}/, "题材看板的入口要指向题材路由");
-  const orphan = staticRoutes.filter((p) => p !== "/" && !navTos.includes(p) && !["/tasks", "/inbox", ...boards].includes(p) && !redirects.includes(p));
+  // 并进别的页的地址（个股页的研究/多空栏目、资料库里的研究记录等）挂在所属导航项的 activePaths 上，点导航项就能到
+  const merged = NAV_SECTIONS.flatMap((s) => sectionPages(s).flatMap((p) => p.activePaths ?? []));
+  const orphan = staticRoutes.filter((p) => p !== "/" && !navTos.includes(p) && !merged.includes(p) && !["/tasks", "/inbox", ...boards].includes(p) && !redirects.includes(p));
   assert.deepEqual(orphan, [], "有路由不在导航里(永远点不到)");
   // 旧地址要跳到导航里还在的页面,不能跳到另一个旧地址或白屏
   const targets = [...routerSrc.matchAll(/element:\s*<(?:Navigate replace|Moved) to="([^"]+)"/g)].map((m) => m[1]!);
@@ -123,23 +125,21 @@ test("根路径进入盯盘，设置独立固定", () => {
 test("个股深挖只有一个入口、多空辩论是研究工具下单独一页，旧地址跳转且归档保留名称代码与状态时间", () => {
   const routerSrc = fs.readFileSync(path.join(FINANCE, "router.tsx"), "utf8");
   const layoutSrc = fs.readFileSync(path.join(FINANCE, "components", "layout", "Layout.tsx"), "utf8");
-  const researchSrc = fs.readFileSync(path.join(FINANCE, "pages", "Research.tsx"), "utf8");
+  const researchSrc = fs.readFileSync(path.join(FINANCE, "components", "StockResearch.tsx"), "utf8");
 
-  assert.match(routerSrc, /path:\s*workspaceRoute\("\/stock-data"\)\s*,\s*element:\s*<Moved\s+to="\/research"\s*\/>/);
-  // 10-09 Simon：多空辩论从个股页的分页搬回研究工具下单独一页；个股页旧的 ?tab=debate 由个股页自己跳过去
+  // 2026-12 全站优化：个股行情、个股研究、多空辩论合成一个个股页；/research、/debate 地址保留，是个股页的栏目
+  assert.match(routerSrc, /path:\s*workspaceRoute\("\/stock-data"\)\s*,\s*element:\s*<Moved\s+to="\/workbench"\s*\/>/);
   assert.match(routerSrc, /path:\s*workspaceRoute\("\/debate"\)\s*,\s*lazy:/);
-  assert.doesNotMatch(routerSrc, /<Moved\s+to="\/research"\s+tab="debate"/);
+  assert.match(routerSrc, /path:\s*workspaceRoute\("\/research"\)\s*,\s*lazy:/);
   const pages = NAV_SECTIONS.flatMap(s => sectionPages(s));
-  assert.equal(pages.filter(p => p.to === "/research").length, 1);
-  assert.equal(pages.filter(p => p.to === "/debate").length, 1);
-  assert.match(researchSrc, /title="个股深挖"/);
+  const stock = pages.filter(p => p.to === "/workbench");
+  assert.equal(stock.length, 1, "个股只有一个导航入口");
+  assert.deepEqual([...(stock[0]!.activePaths ?? [])].sort(), ["/debate", "/research", "/s"]);
   // v2.1 起港美股接通六阶段研究:输入按三市场规范形识别,认不出的拒绝;港股去掉 .HK 后缀,港美股把市场一起传
   assert.match(researchSrc, /const market = marketOfSymbol\(code\);\s*if \(!market\) \{ setErr\(/, "认不出市场的代码不能启动研究");
   assert.match(researchSrc, /const runSymbol = market === "HK" \? code\.slice\(0, 5\) : code;/);
   assert.match(researchSrc, /startResearch\(\{[\s\S]{0,400}symbol:\s*runSymbol,\s*\.\.\.\(market === "CN" \? \{\} : \{ market \}\),[\s\S]{0,400}endpoints:\s*scope,/, "代码和市场必须传到真实研究入口");
-  const archiveAt = researchSrc.indexOf("研究归档</h3>");
-  assert.ok(archiveAt >= 0, "找不到研究归档的标题");
-  const archive = researchSrc.slice(archiveAt);
+  const archive = researchSrc;
   // 2026-09-06 Simon 确认补充状态和时间；不改变原导航与研究入口。
   assert.match(archive, /<ResearchRunItem key=\{r\.run_id\} run=\{r\}/);
   const item = fs.readFileSync(path.join(FINANCE, "components", "ResearchRunItem.tsx"), "utf8");
@@ -210,12 +210,8 @@ test("产品能力与密钥文案不许超过代码实际做到的范围", () =>
   const readme = fs.readFileSync(path.join(REPO, "README.md"), "utf8");
   const english = fs.readFileSync(path.join(REPO, "README_en.md"), "utf8");
 
-  const quickReview = dailySrc.match(/\) : !needConfig[\s\S]*?<p[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? "";
-  assert.match(quickReview, /已经取到的客观数据、缺口与读法护栏交给所选模型整理/);
-  assert.match(quickReview, /不会启动完整研究工具链/);
-  assert.match(quickReview, /to="\/research"/);
-  assert.ok(!/调用[^，。；<]{0,20}工具|校验(?:证据|数据)|证据校验/.test(quickReview),
-    `快速复盘段不许承诺实际没有执行的工具或校验:${quickReview}`);
+  // 浏览器直连模型的「市场解读」已删（2026-12）：AI 复盘只走后端日报，逐个核对数字、存版本
+  assert.doesNotMatch(dailySrc, /MarketInterpretation|已经取到的客观数据、缺口与读法护栏交给所选模型整理/);
 
   const runtimeBlock = settingsSrc.slice(settingsSrc.indexOf("const runtimeState"), settingsSrc.indexOf("return (", settingsSrc.indexOf("const runtimeState")));
   // 「✓ 」是去掉绿色以后的状态符号(不只靠颜色表达状态),不是额外的能力承诺
