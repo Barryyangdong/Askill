@@ -50,10 +50,10 @@ test("从真实路由恢复台账、用键盘收起助手、打开原日历记�
   assert.equal(reads, 1);
   await page.goto(origin + "/notes");
   await page.getByRole("button", { name: "重试台账" }).waitFor();
-  assert.equal(await page.getByRole("heading", { name: "研究记录" }).count(), 0);
+  assert.equal(await page.getByRole("heading", { name: "研究记录", exact: true }).count(), 0);
   available = true;
   await page.getByRole("button", { name: "重试台账" }).click();
-  await page.getByRole("heading", { name: "研究记录" }).waitFor();
+  await page.getByRole("heading", { name: "研究记录", exact: true }).waitFor();
   await page.goto(origin + "/settings");
   const viewport = page.viewportSize()!;
   await page.setViewportSize({ width: 320, height: 844 });
@@ -74,9 +74,9 @@ test("从真实路由恢复台账、用键盘收起助手、打开原日历记�
   await dialog.waitFor({ state: "hidden" });
   assert.equal(await trigger.evaluate((el: HTMLElement) => el === document.activeElement), true);
   await page.setViewportSize(viewport);
-  await page.getByRole("link", { name: "数据与更新", exact: true }).click();
+  await page.getByRole("tab", { name: "数据与更新", exact: true }).click();
   await page.getByText("美股官方数据（选填）", { exact: true }).waitFor();
-  await page.getByRole("link", { name: "通知", exact: true }).click();
+  await page.getByRole("tab", { name: "通知", exact: true }).click();
   await page.getByRole("heading", { name: "通知设置" }).waitFor();
   await page.getByRole("link", { name: "查看收件箱" }).click();
   await page.getByRole("heading", { name: "提醒", exact: true }).waitFor();

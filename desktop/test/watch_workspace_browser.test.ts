@@ -153,7 +153,7 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
     assert.ok(positions.chart! < positions.events! && positions.events! < positions.plan!);
     assert.ok(await page.locator("main").evaluate(el=>el.scrollWidth<=el.clientWidth));
     await page.goto(base+"journal?date="+review+"&returnTo="+encodeURIComponent("/shortline/weekreview?date="+review));
-    await page.getByRole("group",{name:"交易日志的栏目"}).getByRole("button",{name:"按计划了吗"}).click();
+    await page.getByRole("tablist",{name:"交易日志的栏目"}).getByRole("tab",{name:"按计划了吗"}).click();
     assert.equal(new URL(page.url()).searchParams.get("returnTo"),"/shortline/weekreview?date="+review);
     await page.goto(base+"companion");
     for(const id of ["A","B"]){
