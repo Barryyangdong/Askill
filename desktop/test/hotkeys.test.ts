@@ -203,3 +203,49 @@ test("所有自己处理按键的地方都先看输入法是否在组字", () =>
   }).map((f) => path.relative(SRC, f));
   assert.deepEqual(missing, []);
 });
+
+test("盘面的 F / J / K 不再吞拼音：先压住，接着敲字母就整串进键盘精灵，没接着敲才执行", () => {
+  const fired: string[] = [];
+  const elf: string[] = [];
+  let held: { key: string; fire: () => void } | null = null;
+  const entries = ["f", "j", "k", "i"].map((s) => entry(s, () => { fired.push(s); }));
+  const env = () => ({
+    entries, pending: null, now: 0, isMac: false,
+    sequenceFallback: (keys: string) => { elf.push(keys); },
+    unhandled: (x: { key: string }) => { elf.push(x.key); return true; },
+    held: () => held, release: () => { held = null; }, hold: (h: { key: string; fire: () => void }) => { held = h; },
+  });
+  const run = (e: ReturnType<typeof ev>) => dispatchKeyDown(e, env());
+  // fzzq：F 压住，z 接上 → 「fz」进精灵，F 不执行
+  const f = ev("f");
+  run(f);
+  assert.equal(f.defaultPrevented, true, "压住的键不往下传");
+  assert.deepEqual(fired, []);
+  run(ev("z"));
+  assert.deepEqual([fired, elf], [[], ["fz"]]);
+  assert.equal(held, null);
+  // 单按 J：超时后执行（这里手动触发超时）
+  run(ev("j"));
+  const timeout = held as { fire: () => void } | null;
+  held = null; timeout!.fire();
+  assert.deepEqual(fired, ["j"]);
+  // J 再 J（连按两下换两章）：第二下先把第一下执行掉，自己再压住
+  fired.length = 0;
+  run(ev("j")); run(ev("j"));
+  assert.deepEqual(fired, ["j"]);
+  assert.equal((held as { key: string } | null)?.key, "j");
+  // 按别的键（Esc、[）：压着的先执行
+  run(ev("Escape"));
+  assert.deepEqual(fired, ["j", "j"]);
+  // 按住连发不压，i 不会打头拼音也不压
+  fired.length = 0;
+  run(ev("k", { repeat: true })); run(ev("i"));
+  assert.deepEqual(fired, ["k", "i"]);
+  assert.equal(held, null);
+  // 压住的键超时后：handler 说不归它管（焦点不在它的区域），照样交给键盘精灵
+  elf.length = 0;
+  const notMine = [entry("k", () => false)];
+  dispatchKeyDown(ev("k"), { ...env(), entries: notMine });
+  const h = held as { fire: () => void } | null; held = null; h!.fire();
+  assert.deepEqual(elf, ["k"]);
+});
