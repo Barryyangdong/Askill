@@ -4,12 +4,15 @@ import { SymbolSearch } from "@/components/SymbolSearch";
 import { ThemePriceChart, useThemePrices } from "./ThemePriceChart";
 import { parseThemeStocks, useThemeCatalog, type ManagedTheme, type ThemeCommand, type ThemeSource, type ThemeStock } from "./themeCatalog";
 import { signClass } from "@/components/ui/numFormat";
+import { fieldClass } from "@/components/ui/Field";
 
 export { useThemeCatalog };
 export type { ManagedTheme, ThemeSource, ThemeStock };
 type Catalog = ReturnType<typeof useThemeCatalog>;
 /** 输入框 32px / 4px 圆角 / 选中底色；按钮 28px，主按钮强调色实底（每块只一个） */
-const input = "min-h-8 rounded border border-line-strong bg-selected px-2.5 py-1.5 text-body text-1 placeholder:text-3";
+/** 单行输入和下拉 32px；多行文本框单独一种（见共享层 Field） */
+const input = fieldClass("md");
+const area = fieldClass("area");
 const button = "inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded border border-line-strong px-2.5 text-caption font-medium text-1 transition-colors hover:bg-layer disabled:pointer-events-none disabled:opacity-50";
 const primary = "inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded bg-accent px-2.5 text-caption font-medium text-white transition-colors hover:bg-accent/90 disabled:pointer-events-none disabled:opacity-50";
 const segment = (on: boolean) => `h-6 rounded-[3px] px-2.5 text-caption transition-colors ${on ? "bg-selected font-medium text-1" : "text-2 hover:text-1"}`;
@@ -142,7 +145,7 @@ export function ThemeManagement({ day, catalog, sources, onReview, onSelect, onS
           <select className={input} value={parentId} onChange={e=>setParentId(e.target.value)}><option value="">无（一级题材）</option>
             {parentOptions.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
         <label className="grid gap-1.5 text-caption text-2">题材名称
-          {form==="create"?<textarea required autoFocus className={input} rows={4} placeholder="可批量创建，每行一个名称" value={name} onChange={e=>setName(e.target.value)}/>
+          {form==="create"?<textarea required autoFocus className={area} rows={4} placeholder="可批量创建，每行一个名称" value={name} onChange={e=>setName(e.target.value)}/>
             :<input required autoFocus maxLength={80} className={input} value={name} onChange={e=>setName(e.target.value)}/>}</label>
         <div className="flex gap-2"><button disabled={busy} className={primary}>保存</button><button type="button" disabled={busy} className={button} onClick={clearForm}>取消</button></div>
       </form> : !current ? <div className="space-y-2 py-3"><h2 className={heading}>{mine?"我的题材":"来源题材"}</h2>
@@ -176,7 +179,7 @@ export function ThemeManagement({ day, catalog, sources, onReview, onSelect, onS
               onPick={s=>add([{code:s.symbol,name:s.name}])} onEnter={()=>addText(symbol)} placeholder="搜索股票名称、代码或拼音"/></div>
             <button type="button" className={button} disabled={busy || !symbol.trim()} onClick={()=>addText(symbol)}>添加</button>
             <button type="button" className={button} onClick={()=>setBatch(batch===null?"":null)}>批量添加</button></div>
-          {batch!==null && <div className="space-y-2"><textarea className={input+" w-full"} rows={3} aria-label="批量股票代码" placeholder="每行一个六位代码，可在代码后加空格和股票名" value={batch} onChange={e=>setBatch(e.target.value)}/>
+          {batch!==null && <div className="space-y-2"><textarea className={area+" w-full"} rows={3} aria-label="批量股票代码" placeholder="每行一个六位代码，可在代码后加空格和股票名" value={batch} onChange={e=>setBatch(e.target.value)}/>
             <button type="button" className={primary} disabled={busy || !batch.trim()} onClick={()=>addText(batch)}>确认添加</button></div>}
         </div>}
         <div className="min-w-0 scroll-mt-4" ref={chartRef}>

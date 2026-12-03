@@ -297,6 +297,17 @@ export function runtimeSourceFingerprint(
   return createHash("sha256").update(JSON.stringify(source)).digest("hex");
 }
 
+/**
+ * 落盘的 AI 产物里记「这次是哪个大脑写的」:本机订阅 Agent 记 `cli-<agent>`(实际模型由已登录的 CLI 决定,产品拿不到),
+ * 模型 API 记 `<模板 id>/<模型>`。不含端点地址和 key。
+ */
+export function runtimeBrainLabel(
+  repoRoot: string, dataRoot: string, llm?: LlmOverride, baseEnv: NodeJS.ProcessEnv = process.env,
+): string {
+  const selected = resolveSelectedRuntime(repoRoot, dataRoot, llm, baseEnv);
+  return (selected.runtime === "local-agent" ? `cli-${selected.agent}` : `${selected.api.name}/${selected.api.model}`).slice(0, 160);
+}
+
 /** 只要模型 API(页面直连对话);本机订阅 Agent 不走这条 */
 export function resolveDirectProvider(
   repoRoot: string, dataRoot: string, llm: LlmOverride, baseEnv: NodeJS.ProcessEnv = process.env,

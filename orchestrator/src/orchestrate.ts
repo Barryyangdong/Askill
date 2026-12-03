@@ -22,6 +22,7 @@ import { maskUncited } from "./number_fidelity.ts";
 import { TURN_CONTEXT_REL, writeTurnContext } from "./turn_context.ts";
 import { directCapabilities, localAgentCapabilities, type EngineCapabilities, type EngineRuntime } from "./engine.ts";
 import { currentPlugin } from "./plugin.ts";
+import { promptRefsWithPrefix } from "./prompt_catalog.ts";
 import { rawHashes, writeConflicts, writeManifest, writeMergedArtifacts, type Manifest, type StageRecord } from "./merge.ts";
 import { appendAudit, runSeal } from "./audit_chain.ts";
 import type { AgentRunner, TurnOutcome } from "./agent_runner.ts";
@@ -248,6 +249,15 @@ async function runResearchInner(cfg: RunConfig, deps: Deps, onlyStages?: Stage[]
         : null,
     engine: { kind: runtimeKind, binary: sdk.binary, ...(capabilities ? { capabilities } : {}) },
     constitution: { path: cfg.constitutionPath, sha256: sha256File(cfg.constitutionPath) },
+    // 提示词目录里这次研究会用到的那几份(promptRef = id@version#sha8,只记引用不记正文):
+    // 垂类的阶段施工单 + 报告扩展章节清单 + 执行器自己的提示(本机 Agent 的系统提示 / 模型 API 工具循环的固定说明)。
+    // 和宪法 sha 一起,回头能分清结果差别来自哪一层
+    prompt_refs: [
+      ...(runtimeKind === "local_agent" ? promptRefsWithPrefix("core.research.") : []),
+      ...(runtimeKind === "direct" ? promptRefsWithPrefix("core.direct.") : []),
+      ...promptRefsWithPrefix("core.report."),
+      ...promptRefsWithPrefix(`${currentPlugin().id}.research.`),
+    ],
     stop_guard: { blocks: 0, terminations: 0 },
     calc_version: calcVersion, repo_version: repoVersion, config_hash: configHash, raw_hashes: {}, execution_scope: [...stagesToRun], partial_run: partial,
     thread_id: null, fetch_ledger: {}, evidence_count: 0, calculation_count: 0, evidence_conflicts: [], gate: { ok: true, hits: [] }, exit_code: 2,

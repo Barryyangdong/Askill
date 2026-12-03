@@ -15,6 +15,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { CONSTITUTION_REL } from "./config.ts";
+import { validatePromptCatalog } from "./prompt_catalog.ts";
+import { checkDebatePrompts } from "./debate.ts";
 import { NOFOLLOW_FLAG, nowIso, privateFilePermissions, readJsonIfExists, sha256File, writeJson } from "./fsutil.ts";
 import { assertDataRootInside, detectPython, gitignoreCovers, resolveDataRoot } from "./init.ts";
 import { loadSavedAgentPaths, probeClaude, probeCodeBuddy, probeCodex, type LocalAgentStatus } from "./local_agent_runtime.ts";
@@ -265,6 +267,15 @@ export async function runDoctor(opts: {
   add(fs.existsSync(constitution)
     ? { id: "constitution", title: "方法论宪法", status: "ok", detail: `${CONSTITUTION_REL} sha256 ${sha256File(constitution).slice(0, 12)}…` }
     : { id: "constitution", title: "方法论宪法", status: "fail", detail: `产品根缺少 ${CONSTITUTION_REL}(研究阶段的方法论约束)`, fix: "恢复仓库文件" });
+
+  // 4b. 提示词目录(prompts/):每份的 frontmatter 与变量都要对得上
+  try {
+    const { count } = validatePromptCatalog();
+    const debateStages = checkDebatePrompts();
+    add({ id: "prompts", title: "提示词目录", status: "ok", detail: `prompts/ 共 ${count} 份,frontmatter 与变量校验通过${debateStages ? `;辩论 ${debateStages} 个角色渲染通过` : ""}` });
+  } catch (e) {
+    add({ id: "prompts", title: "提示词目录", status: "fail", detail: e instanceof Error ? e.message : String(e), fix: "从仓库恢复 prompts/ 目录(重新下载安装包或源码)" });
+  }
 
   // 5. 研究技能(产品按阶段读取并放进提示词)
   const skillsDir = path.join(repoRoot, ".agents", "skills");

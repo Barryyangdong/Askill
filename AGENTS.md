@@ -50,7 +50,8 @@ scripts/start     # Windows:scripts\start.cmd
 ```
 
 - `scripts/setup` 创建 `.venv`、安装依赖、生成产品私有层 `.local/` 并跑体检;`scripts/doctor` 可单独再跑(`--json` 给机器读)。
-- `scripts/start` 同时拉起本机 API 与页面,健康检查通过后打开 `http://127.0.0.1:5940`。
+- `scripts/start` 同时拉起本机 API、后台进程(定时任务与持续监测,不监听端口)与页面,健康检查通过后打开 `http://127.0.0.1:5940`。
+  API 与后台进程各自崩溃各自自动重启、互不牵连;Windows 的 `scripts\start.cmd` 仍是单进程(API 进程里跑后台)。
   默认端口(页面 5940、API 8770)被占用或被系统保留时自动换空闲端口并在终端说明,以终端打印的地址为准;
   换了页面端口时,浏览器里存的模型 API 设置和对话记录按地址分开,要在新地址重新设置(终端会提醒;默认端口空出来后重启就回到原来的);
   要固定端口用 `--port` / `--api-port`(Windows `-Port` / `-ApiPort`)或环境变量 `VRA_UI_PORT` / `VRA_API_PORT`,指定的端口不能用时直接报错。
@@ -88,12 +89,12 @@ scripts/start --remote --no-open --public-url https://<平台给页面端口(默
 - 启动器在前台常驻,Ctrl+C 关闭。要放后台跑,必须让它脱离当前终端会话:Linux 用
   `setsid scripts/start --remote --no-open … > va.log 2>&1 < /dev/null &`;macOS 没有 `setsid`,可用
   `tmux new -d -s va 'scripts/start --remote --no-open …'`(要先装 tmux,`tmux capture-pane -p -t va` 看打印的链接),
-  或用平台自带的服务管理。**不要用 `nohup`**:启动器自己处理挂断信号(收到就连同页面和 API 一起退出),
+  或用平台自带的服务管理。**不要用 `nohup`**:启动器自己处理挂断信号(收到就连同页面、API 和后台进程一起退出),
   `nohup` 拦不住,终端会话一结束服务就停。**日志里有访问口令**,别外传。
 - **只用 https 公网地址。** 使用者会在页面里填自己的模型 API key,明文 http 会让 key 在网上裸奔;`--public-url` 是公网 http 时启动器会警告。
 - 页面只能挂在根地址(`https://xxx/`),不支持挂在子路径(如 `https://xxx/proxy/5940/`)下。
 - 访问口令存在 `.local/access.token`(权限 600),重启沿用同一条链接。换新链接、让旧链接失效:先停掉正在运行的服务
-  (前台按 Ctrl+C;后台运行时给启动器进程发 SIGTERM,如 `pkill -TERM -f orchestrator/src/startup.ts`,它会一起关掉页面和 API),
+  (前台按 Ctrl+C;后台运行时给启动器进程发 SIGTERM,如 `pkill -TERM -f orchestrator/src/startup.ts`,它会一起关掉页面、API 和后台进程),
   再运行 `scripts/start --remote --rotate-access`;新服务起来后,旧链接和旧 cookie 立即失效。
   平台要自己管口令时,设环境变量 `VRA_ACCESS_TOKEN`(至少 32 位,只含字母、数字、`-`、`_`)。
 - 拿到链接的人能用这台云端电脑上的全部功能。链接只交给使用者本人;不要写进仓库、公开频道或分享截图。

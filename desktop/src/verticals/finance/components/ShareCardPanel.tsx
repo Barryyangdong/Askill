@@ -6,7 +6,7 @@ import { CARD_SIZE, STATEMENT, drawShareCard, shareSummary, type CardLayout, typ
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 
 const BTN = "inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2.5 text-caption text-1 hover:bg-layer disabled:opacity-50";
-const LAYOUTS: { key: CardLayout; label: string }[] = [{ key: "portrait", label: "竖版(手机)" }, { key: "landscape", label: "横版" }];
+const LAYOUTS: { key: CardLayout; label: string }[] = [{ key: "portrait", label: "竖版（手机）" }, { key: "landscape", label: "横版" }];
 
 /**
  * 报告卡里的「分享卡」:取这次研究的事实、数量、缺口,画成 PNG 下载,或复制成文字。
@@ -45,7 +45,7 @@ export function ShareCardPanel({ runId }: { runId: string }) {
     const el = canvas.current;
     if (!el || !data) return;
     el.toBlob((blob) => {
-      if (!blob) { setNote("图片没生成出来,可以换横版 / 竖版再试"); return; }
+      if (!blob) { setNote("图片没生成出来，可以换横版 / 竖版再试"); return; }
       saveBlob(blob, `研究分享卡-${data.symbol}-${layout === "portrait" ? "竖版" : "横版"}.png`);
     }, "image/png");
   };
@@ -57,7 +57,7 @@ export function ShareCardPanel({ runId }: { runId: string }) {
       setNote("文字版已复制");
     } catch {
       // 局域网 http 打开时浏览器不给写剪贴板:下面的文字版可以手动选中复制
-      setNote("浏览器没让写剪贴板,可以在下面「文字版」里手动选中复制");
+      setNote("浏览器没让写剪贴板，可以在下面「文字版」里手动选中复制");
     }
   };
 
@@ -69,13 +69,13 @@ export function ShareCardPanel({ runId }: { runId: string }) {
         <button type="button" onClick={() => void copy()} disabled={!data} className={BTN}><Copy className="h-3.5 w-3.5" /> 复制文字</button>
       </div>
     </div>
-    <p className="mb-2 text-xs leading-5 text-muted-foreground">卡片只放这次研究取到的原始数据、数量和缺口,不放报告里的判断。{STATEMENT}</p>
-    {error && <p role="alert" className="text-xs alert-error">分享卡没生成:{error}</p>}
+    <p className="mb-2 text-xs leading-5 text-muted-foreground">卡片只放这次研究取到的原始数据、数量和缺口，不放报告里的判断。{STATEMENT}</p>
+    {error && <p role="alert" className="text-xs alert-error">分享卡没生成：{error}</p>}
     {!data && !error && <p role="status" className="py-3 text-sm text-muted-foreground">正在整理这次研究的数据…</p>}
     {note && <p role="status" className="mb-2 text-xs text-1">{note}</p>}
     {data && <>
       <div className="flex justify-center overflow-hidden rounded-md border border-border/40 bg-muted/20 p-2">
-        <canvas ref={canvas} aria-label={`研究分享卡预览(${layout === "portrait" ? "竖版" : "横版"})`}
+        <canvas ref={canvas} aria-label={`研究分享卡预览（${layout === "portrait" ? "竖版" : "横版"}）`}
           className={layout === "portrait" ? "h-auto w-full max-w-[360px]" : "h-auto w-full max-w-[720px]"} />
       </div>
       <details className="mt-2 text-xs">

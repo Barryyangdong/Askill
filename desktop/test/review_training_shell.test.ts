@@ -70,9 +70,11 @@ test('复盘页头只保留日期，页内统计和报告切换仍保留来源�
  // 2026-11：日期框由顶栏交易日条接管，页头只留刷新
  const inputs=nodes(tree).filter(n=>n.type==='input'&&n.props.type==='date');assert.equal(inputs.length,0);
  assert.ok(!nodes(tree).some(n=>n.props?.label==='复盘工作区'));
- const stats=nodes(tree).find(n=>n.props?.label==='统计视图')!;
- assert.deepEqual(Array.from(stats.props.options,(t:any)=>t.key),['weekly','history','samples','structure']);
- stats.props.onChange('samples');assert.equal(destination.pathname,'/shortline/samples');assert.match(destination.search,/symbol=600001/);
+ // 历史与统计是一条信息流（StatsFeed）：地址里的分页 = 打开时滚到的那一章，点目录换章写回地址（替换当前记录），来源上下文照带
+ assert.ok(!nodes(tree).some(n=>n.props?.label==='统计视图'));
+ const stats=nodes(tree).find(n=>n.props?.chapter==='history'&&typeof n.props?.onChapter==='function')!;
+ assert.ok(stats);
+ stats.props.onChapter('samples');assert.equal(destination.pathname,'/shortline/samples');assert.match(destination.search,/symbol=600001/);
  tab='weekreview';
  const ai=nodes(h.render(Workspace)).find(n=>n.props?.label==='报告类型')!;
  assert.equal(ai.props.value,'weekreview');

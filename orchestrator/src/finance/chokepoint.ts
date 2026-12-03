@@ -5,6 +5,7 @@
  * 移植自 Vibe-Trading-Simon 资讯中心事件雷达的 CHOKE_KW 筛子(2026-08-23)。
  */
 import fs from "node:fs";
+import { renderPrompt } from "../prompt_catalog.ts";
 import path from "node:path";
 import { readJsonIfExists, writeJson } from "../fsutil.ts";
 
@@ -141,11 +142,15 @@ export function readChokeFile(runDir: string): ChokeFile | null {
 /** 提示词块:命中清单(每条 日期 · 类别 · 标题 [ev-id])+ 各类别的裁决提示;无命中也要告诉 agent"扫过了,零命中" */
 export function chokePromptBlock(runDir: string): string {
   const f = readChokeFile(runDir);
-  if (!f) return "";
-  if (!f.hits.length) return `\n【卡口事件(确定性分类)】已扫描 ${f.scanned} 条公告 / 新闻标题(${f.scripts.join(" / ")}),**零命中**——报告不写「## 卡口事件」章节,也不要把别的证据写成卡口事件。`;
+  return f ? chokePromptText(f) : "";
+}
+
+/** 卡口事件块的文字(纯函数) */
+export function chokePromptText(f: ChokeFile): string {
+  if (!f.hits.length) return "\n" + renderPrompt("finance.research.choke-none", { scanned: String(f.scanned), scripts: f.scripts.join(" / ") });
   const { shown, omitted } = selectForPrompt(f.hits);
   const lines = shown.map((h) => `   - ${h.date} · ${h.categories.join("/")} · ${h.title} [${h.id}]${h.duplicates.length ? `(同题重复:${h.duplicates.join(" ")})` : ""}`);
   const hints = Object.entries(f.by_category).map(([c, n]) => `   - ${c}(${n} 条):${f.hints[c]}`);
-  const trunc = omitted ? `(清单共 ${f.hits.length} 条,这里展示 ${shown.length} 条、省略 ${omitted} 条——每个类别已保底展示最新一条;全量在 fetch/_chokepoints.json)` : "";
-  return `\n【卡口事件(确定性分类,已扫描 ${f.scanned} 条标题)${trunc}】只能引用下面清单里的 id,不得把清单外的证据写成卡口事件,也不得改写标题里的数字:\n${lines.join("\n")}\n   各类别的裁决提示:\n${hints.join("\n")}\n   写法:risk 阶段 extra_findings(topic "卡口事件",按类别各一条,summary 只写"日期 · 类别 · 标题原文 [ev-id] → 对裁决点的含义",**标题里的数字照抄不换算**);报告「## 卡口事件」每条一行同格式,末尾一句该事件对应哪个裁决点 / 扳机(带 id)。送样 ≠ 订单、"被建议列入" ≠ "已列入",判定从严。`;
+  const truncated = omitted ? renderPrompt("finance.research.choke-truncated", { total: String(f.hits.length), shown: String(shown.length), omitted: String(omitted) }) : "";
+  return "\n" + renderPrompt("finance.research.choke-block", { scanned: String(f.scanned), truncated, lines: lines.join("\n"), hints: hints.join("\n") });
 }

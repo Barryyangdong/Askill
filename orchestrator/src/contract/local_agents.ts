@@ -59,6 +59,10 @@ export const CodeBuddyConnectJob = z.object({
   id: z.string(),
   state: z.enum(["running", "done", "failed", "cancelled"]),
   message: z.string(),
+  /**
+   * 失败 / 取消的原因码。服务自己给的有 connect_timeout(超过 15 分钟没结束)、auth_cancelled、
+   * skill_missing、spawn_failed、setup_failed;其余由接入程序报出(小写字母、数字、下划线)。
+   */
   code: z.string().optional(),
   detail: z.string().optional(),
   /** 正在等用户在官方授权页扫码确认时为 "authorize" */

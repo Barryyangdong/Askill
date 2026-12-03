@@ -15,29 +15,37 @@ import { Switch } from "@/components/ui/Switch";
 import { ChangeTag } from "./FeedPanel";
 import { activeChapter, feedHasFocus, scrollProgress, stepChapter } from "./nav";
 
-export interface NavChapter { id: FeedSectionId; title: string; short: string; state: "loading" | "ready" | "changed" | "missing" }
+export interface NavChapter<T extends string = FeedSectionId> { id: T; title: string; short: string; state: "loading" | "ready" | "changed" | "missing" }
 
 const STATE_LABEL = { loading: "还在取", ready: "已就绪", changed: "较昨日有显著变化", missing: "读数没取到" } as const;
 
-export function FeedBar({ chapters, conclusion, core, onlyChanges, onToggleChanges, extra }: {
-  chapters: NavChapter[]; conclusion: ReactNode; core: CoreReading[];
-  onlyChanges: boolean; onToggleChanges: () => void;
+/**
+ * 盘面、今日、历史与统计共用。T = 章节 id（章节的 DOM id 是 `review-<id>`，退出沉浸式时按它对位）。
+ * onToggleChanges 不给就不画「只看变化」；target 变了（地址里指定了章节）就跳过去；onPick = 用户点了哪一章。
+ */
+export function FeedBar<T extends string = FeedSectionId>({ chapters, conclusion, core, onlyChanges = false, onToggleChanges, extra, label = "盘面目录", group = "盘面", target, onPick }: {
+  chapters: NavChapter<T>[]; conclusion: ReactNode; core: CoreReading[];
+  onlyChanges?: boolean; onToggleChanges?: () => void;
   /** 右侧附加的操作（如沉浸式入口） */
   extra?: ReactNode;
+  /** 目录的无障碍名、快捷键速查里的分组 */
+  label?: string; group?: string;
+  target?: T | null;
+  onPick?: (id: T) => void;
 }) {
   const bar = useRef<HTMLDivElement>(null);
-  const [active, setActive] = useState<FeedSectionId>(chapters[0]?.id ?? "market");
+  const [active, setActive] = useState<T>(chapters[0]?.id as T);
   const [stuck, setStuck] = useState(false);
   const order = chapters.map(c => c.id);
   const orderKey = order.join(",");
   /** 程序跳转后，面板陆续挂载会把目标章节往下挤：短时间内对齐几次；用户自己一动就停 */
-  const lock = useRef<{ id: FeedSectionId; timers: number[] } | null>(null);
+  const lock = useRef<{ id: T; timers: number[] } | null>(null);
 
   useEffect(() => {
     const el = bar.current;
     const main = el?.closest("main");
     if (!el || !main) return;
-    const ids = orderKey.split(",") as FeedSectionId[];
+    const ids = orderKey.split(",") as T[];
     let frame = 0;
     const read = () => {
       frame = 0;
@@ -82,7 +90,7 @@ export function FeedBar({ chapters, conclusion, core, onlyChanges, onToggleChang
     if (delta < 0 || delta + item.offsetWidth > nav.clientWidth) nav.scrollLeft += delta - (nav.clientWidth - item.offsetWidth) / 2;
   }, [active]);
 
-  const jump = useCallback((id: FeedSectionId | null, focus = true) => {
+  const jump = useCallback((id: T | null, focus = true) => {
     if (!id) return false;
     const target = document.getElementById(`review-${id}`);
     if (!target) return false;
@@ -93,6 +101,10 @@ export function FeedBar({ chapters, conclusion, core, onlyChanges, onToggleChang
     lock.current = { id, timers: [140, 420, 900].map(ms => window.setTimeout(() => { if (lock.current?.id === id) align(); }, ms)) };
     return true;
   }, []);
+  // 地址里指定了章节（历史与统计的 /shortline/samples 之类）：跳过去；内容陆续挂载时 jump 自己会再对齐几次
+  useEffect(() => {
+    if (target) jump(target, false);
+  }, [target, jump]);
   const toTop = () => {
     lock.current?.timers.forEach(t => window.clearTimeout(t)); lock.current = null;
     bar.current?.closest("main")?.scrollTo({ top: 0 });
@@ -102,8 +114,8 @@ export function FeedBar({ chapters, conclusion, core, onlyChanges, onToggleChang
   const free = (e: KeyboardEvent) => !(e.target instanceof HTMLElement && e.target.closest("[role='dialog'], [data-row-nav], table"));
   // J / K 是拼音首字母：只在焦点落在信息流里时换章，别处交给键盘精灵（返回 false 往下传）
   const inFeed = (e: KeyboardEvent) => free(e) && feedHasFocus(e.target, bar.current);
-  useHotkey("shift+down", e => free(e) && (jump(stepChapter(order, active, 1)), true), { description: "下一章（焦点在信息流里时也可按 J）", group: "盘面" });
-  useHotkey("shift+up", e => free(e) && (jump(stepChapter(order, active, -1)), true), { description: "上一章（焦点在信息流里时也可按 K）", group: "盘面" });
+  useHotkey("shift+down", e => free(e) && (jump(stepChapter(order, active, 1)), true), { description: "下一章（焦点在信息流里时也可按 J）", group });
+  useHotkey("shift+up", e => free(e) && (jump(stepChapter(order, active, -1)), true), { description: "上一章（焦点在信息流里时也可按 K）", group });
   useHotkey("j", e => inFeed(e) && (jump(stepChapter(order, active, 1)), true));
   useHotkey("k", e => inFeed(e) && (jump(stepChapter(order, active, -1)), true));
 
@@ -122,7 +134,7 @@ export function FeedBar({ chapters, conclusion, core, onlyChanges, onToggleChang
         <button type="button" className="feed-bar-top" onClick={toTop} title="回到顶部" aria-label="回到顶部"><ArrowUp size={14} strokeWidth={1.75} aria-hidden="true" /></button>
       </div>
       <div className="feed-bar-row">
-        <nav aria-label="盘面目录" className="feed-nav"
+        <nav aria-label={label} className="feed-nav"
           onKeyDown={event => {
             const dir = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
             if (!dir || isImeComposing(event) || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -130,6 +142,7 @@ export function FeedBar({ chapters, conclusion, core, onlyChanges, onToggleChang
             if (!next) return;
             event.preventDefault();
             jump(next, false);
+            onPick?.(next);
             bar.current?.querySelector<HTMLElement>(`[data-nav="${next}"]`)?.focus();
           }}>
           {chapters.map(c => <a key={c.id} href={`#review-${c.id}`} data-nav={c.id} aria-current={active === c.id ? "location" : undefined}
@@ -137,6 +150,7 @@ export function FeedBar({ chapters, conclusion, core, onlyChanges, onToggleChang
               if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
               event.preventDefault();
               jump(c.id);
+              onPick?.(c.id);
             }}>
             <span className="feed-nav-title">{c.title}</span>
             <span className="status-dot feed-nav-dot" data-state={c.state} role="img" aria-label={STATE_LABEL[c.state]} title={STATE_LABEL[c.state]} />
@@ -144,7 +158,7 @@ export function FeedBar({ chapters, conclusion, core, onlyChanges, onToggleChang
           </a>)}
         </nav>
         <div className="feed-bar-tools">
-          <Switch on={onlyChanges} onChange={onToggleChanges} title="只显示与前一交易日相比有显著变化的读数和面板">只看变化</Switch>
+          {onToggleChanges && <Switch on={onlyChanges} onChange={onToggleChanges} title="只显示与前一交易日相比有显著变化的读数和面板">只看变化</Switch>}
           {extra}
         </div>
       </div>

@@ -30,10 +30,10 @@ function DataRow({ d }: { d: AlertDiff }) {
     <span className="text-caption text-3">{d.base && d.next && d.base.period !== d.next.period ? `${d.base.period} → ${d.next.period}` : d.period}</span>
     {/* 两侧各挂自己的证据 id:一条变化要能追回两边分别出自哪条证据 */}
     <span className="ml-auto font-mono text-xs">
-      <span title={d.base?.id ? `证据 ${d.base.id} · ${d.base.source}${d.base.as_of ? ` · ${d.base.as_of}` : ""}` : "这一侧没有(新增项)"}
+      <span title={d.base?.id ? `证据 ${d.base.id} · ${d.base.source}${d.base.as_of ? ` · ${d.base.as_of}` : ""}` : "这一侧没有（新增项）"}
         className={d.base?.id ? "cursor-help underline decoration-dotted underline-offset-2" : undefined}>{d.base ? showValue(d.base.value, d.unit) : "—"}</span>
       <span className="mx-1 text-muted-foreground">→</span>
-      <span title={d.next?.id ? `证据 ${d.next.id} · ${d.next.source}${d.next.as_of ? ` · ${d.next.as_of}` : ""}` : "这一侧没有(这次消失)"}
+      <span title={d.next?.id ? `证据 ${d.next.id} · ${d.next.source}${d.next.as_of ? ` · ${d.next.as_of}` : ""}` : "这一侧没有（这次消失）"}
         className={d.next?.id ? "cursor-help underline decoration-dotted underline-offset-2" : undefined}>{d.next ? showValue(d.next.value, d.unit) : "—"}</span>
     </span>
   </div>;
@@ -107,9 +107,9 @@ export function ReportCompare({ current, runs, report }: { current: RunListItem;
   if (!peers.length) {
     return <Panel className="mb-4">
       <div className="mb-1 flex items-center gap-2"><GitCompare className="h-4 w-4 text-3" /><h3 className="text-body font-semibold text-1">和另一次研究比较</h3></div>
-      <p className="text-body text-3">{allErr ? `以前的研究列表没取到(${allErr}),没法确定有没有可以比较的那一次。`
+      <p className="text-body text-3">{allErr ? `以前的研究列表没取到（${allErr}），没法确定有没有可以比较的那一次。`
         : !all ? "正在找这家公司以前的研究…"
-        : all.length >= ALL_MAX ? `最近 ${ALL_MAX} 次研究里,这家公司只有这一次 —— 再跑一次才能比较「变了什么」。`
+        : all.length >= ALL_MAX ? `最近 ${ALL_MAX} 次研究里，这家公司只有这一次 —— 再跑一次才能比较「变了什么」。`
         : "这家公司还只有这一次研究 —— 再跑一次才能比较「变了什么」。"}</p>
     </Panel>;
   }
@@ -126,7 +126,7 @@ export function ReportCompare({ current, runs, report }: { current: RunListItem;
       </label>
     </div>
     <p className="mb-3 text-micro leading-5 text-muted-foreground">
-      旧 {when(older)}({older.run_id})→ 新 {when(newer)}({newer.run_id})。只并列两次写了什么,不解读涨跌;证据和计算编号每次都会重新生成,比较时已经忽略。
+      旧 {when(older)}（{older.run_id}）→ 新 {when(newer)}（{newer.run_id}）。只并列两次写了什么，不解读涨跌；证据和计算编号每次都会重新生成，比较时已经忽略。
     </p>
     {!result ? <p className="text-body text-3">正在比较…</p> : <div className="space-y-4">
       <section>
@@ -143,10 +143,10 @@ export function ReportCompare({ current, runs, report }: { current: RunListItem;
               : <div>{nums.slice(0, 40).map((d, i) => <DataRow key={`${d.key}-${i}`} d={d} />)}
                 {nums.length > 40 && <p className="pt-1 text-caption text-3">还有 {nums.length - 40} 条没列出</p>}</div>}
             {notices.length > 0 && <details className="mt-2 text-sm">
-              <summary className="cursor-pointer text-muted-foreground hover:text-1">公告:新增 {count(notices, (d) => d.kind === "added")} 条、消失 {count(notices, (d) => d.kind === "removed")} 条(两次取到的公告范围不同也会出现在这里)</summary>
+              <summary className="cursor-pointer text-muted-foreground hover:text-1">公告：新增 {count(notices, (d) => d.kind === "added")} 条、消失 {count(notices, (d) => d.kind === "removed")} 条（两次取到的公告范围不同也会出现在这里）</summary>
               <ul className="mt-1.5 space-y-1 border-l border-line pl-3 text-xs">
                 {notices.slice(0, OPS_MAX).map((d, i) => <li key={`${d.key}-${i}`} className={d.kind === "removed" ? "text-muted-foreground" : undefined}>
-                  <span className="mr-2 font-mono text-muted-foreground">{(d.next ?? d.base)?.period}</span>{d.kind === "removed" ? "(这次没有)" : ""}{String((d.next ?? d.base)?.value ?? "")}
+                  <span className="mr-2 font-mono text-muted-foreground">{(d.next ?? d.base)?.period}</span>{d.kind === "removed" ? "（这次没有）" : ""}{String((d.next ?? d.base)?.value ?? "")}
                 </li>)}
                 {notices.length > OPS_MAX && <li className="text-muted-foreground">还有 {notices.length - OPS_MAX} 条没列出</li>}
               </ul>
@@ -160,7 +160,7 @@ export function ReportCompare({ current, runs, report }: { current: RunListItem;
         </h4>
         {result.reportNote && <p className="text-caption text-3">{result.reportNote}</p>}
         {result.sections && <>
-          <p className="mb-1 text-micro text-3">报告由模型撰写,措辞每次会有出入;点开一节看具体哪几行不一样(− 旧版,+ 新版)。</p>
+          <p className="mb-1 text-micro text-3">报告由模型撰写，措辞每次会有出入；点开一节看具体哪几行不一样（− 旧版，+ 新版）。</p>
           <ul className="divide-y divide-line">{result.sections.map((s, i) => <SectionRow key={`${s.title}-${i}`} s={s} />)}</ul>
         </>}
       </section>

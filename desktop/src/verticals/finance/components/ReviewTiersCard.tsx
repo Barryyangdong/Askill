@@ -38,7 +38,7 @@ export function ReviewTiersCard({ data, loading, error, bizDay, onRefresh }: {
       </button>
     </div>
 
-    {!bizDay && <p className="py-3 text-sm text-muted-foreground">{loading ? "等业务日…" : "业务日没拿到,分档没算(见页面上方的缺口)。"}</p>}
+    {!bizDay && <p className="py-3 text-sm text-muted-foreground">{loading ? "等业务日…" : "业务日没拿到，分档没算（见页面上方的缺口）。"}</p>}
     {error && <DataState error={error} errorTitle="涨停分档没取到" onRetry={onRefresh} className="mb-2" />}
     {loading && !data && bizDay && <DataState loading rows={3} source={`${bizDay} 和前两个交易日的涨停池`} />}
 
@@ -128,7 +128,7 @@ export function ReviewTiersCard({ data, loading, error, bizDay, onRefresh }: {
         <h4 className="mb-1 text-xs font-semibold">没取到的</h4>
         <ul className="space-y-1 text-xs text-muted-foreground">{data.gaps.map((g) => <li key={g}>{g}</li>)}</ul>
       </div>}
-      <p className="mt-3 text-micro text-2">来源:{data.source}。行业用东财涨停池自带的行业名(东财截成最长 4 个字,原样显示);题材标签是同花顺的市场叙事,不是核验过的因果。</p>
+      <p className="mt-3 text-micro text-2">来源：{data.source}。行业用东财涨停池自带的行业名（东财截成最长 4 个字，原样显示）；题材标签是同花顺的市场叙事，不是核验过的因果。</p>
     </>}
   </GlassCard>;
 }
