@@ -159,9 +159,15 @@ test("题材视图（盘中）：题材榜、等级与升降、资金流、题�
     assert.deepEqual(w.market.weights.map((x) => x.name), ["甲行业", "乙行业"]);
 
     const g = v.gate!.data!;
-    assert.deepEqual([g.breadth.priced, g.breadth.limit_up, g.prev_limit_up, g.strongest!.name, g.mainline.map((m) => m.name)], [1109, 3, { date: PREV, count: 3, priced: 3, avg_pct: 5.33, down_share: 33.33, pullback_pct: -1.33 }, "热题材", ["热题材"]]);
-    assert.deepEqual(g.read.items.filter((i) => i.score === null).map((i) => i.id), ["index_pct"]);
-    assert.ok(g.read.score !== null && g.read.verdict !== null && g.read.coverage === 0.9);
+    assert.deepEqual([g.breadth.priced, g.breadth.limit_up, g.prev_limit_up, g.strongest!.name, g.mainline.map((m) => m.name)], [1109, 3, { date: PREV, count: 3, priced: 3, avg_pct: 5.33, median_pct: 10, promote_rate: 66.67, down_share: 33.33, pullback_pct: -1.33 }, "热题材", ["热题材"]]);
+    assert.deepEqual(g.read.items.map((i) => [i.id, i.raw, i.score]), [["zt_count", 3, 0], ["zb_rate", 0, 100], ["promote_rate", 66.67, 100], ["zt_premium", 10, 100], ["up_ratio", 49.86, 54.3], ["dt_count", 0, 100]],
+      "读数名和口径同回测面板的大盘层指标：涨停 3 只、没有炸板、昨日 3 只涨停股今天 2 只还在涨停价（晋级率）、涨跌幅中位数 +10%（溢价）");
+    assert.deepEqual([g.read.score, g.read.band_label, g.read.coverage], [73.1, "活跃", 1]);
+    assert.deepEqual([g.read.day.criteria.map((c) => [c.id, c.met]), g.read.day.verdict, g.read.verdict], [[["sh_index_pct", null], ["up_ratio", false], ["zt_premium", true], ["zb_rate", true], ["promote_rate", true]], null, null],
+      "上证没取到：已满足 3 条，这一条满足了就是多头日，所以不判定");
+    assert.deepEqual(g.read.open.items.map((i) => [i.id, i.raw]), [["emotion_index", 73.1], ["promote_rate", 66.67], ["zt_premium", 10], ["main_zt_count", 3], ["sh_ma20_dist", null]], "主线题材 = 涨停最多的二级题材（3 只）；回测面板里没有前 19 天的上证收盘，20 日均线算不出");
+    assert.deepEqual([g.read.rules.map((x) => [x.id, x.value, x.hit]), g.read.blocked], [[["main_dt_count", 0, false], ["leader_dt_count", 0, false], ["prev_top_dt", 0, false]], false]);
+    assert.ok(g.notes.some((n) => /20 日均线算不出/.test(n)) && g.notes.some((n) => /同一套/.test(n)));
     assert.match(g.notes[0]!, /不是操作建议/);
     assert.deepEqual([...new Set(calls)].sort(), ["tx_board_rank", "tx_board_series", "tx_quotes_batch"], "页面请求不等取数：只在后台取这三样");
     assert.deepEqual(v.auction!.reason, `${DAY} 09:25–09:30 程序没在运行，没有定格的竞价榜`);
@@ -215,7 +221,7 @@ test("落盘只由负责的进程做：10:30 / 14:30 开仓判定定格（不回
     assert.deepEqual(fr.board, { breadth: null, themes: null, ranks: null, vane: null });
     assert.deepEqual(fr.board_ladder!.levels.map((lv) => [lv.boards, lv.stocks.map((s) => [s.code, s.pct, s.limit, s.first_seal])]), [[3, [["000001", 10, "up", "094000"]]], [1, [["000002", 10, "up", "093100"], ["000003", 10, "up", "100500"]]]]);
     assert.deepEqual(fr.pool, { personal: true, watch: [{ code: "000003", name: "名03", price: 11, pct: 10, limit: "up" }], holdings: [{ code: "600001", name: "名01", price: 9.7, pct: -3, limit: null }] });
-    assert.deepEqual([fr.gate_read!.items.length, fr.gate_read!.rules.length], [7, 4]);
+    assert.deepEqual([fr.gate_read!.items.length, fr.gate_read!.open.items.length, fr.gate_read!.day.criteria.length, fr.gate_read!.rules.length], [6, 5, 5, 3]);
     assert.deepEqual([(fr.vane_today as { strongest: unknown[] }).strongest.length, (fr.dragon_today as { today: { themes: unknown[] } }).today.themes.length], [1, 1]);
     assert.doesNotMatch(JSON.stringify(frames), /shares|cost|market_value|pnl/, "帧里没有股数、成本、市值、盈亏");
     const got = await watchReplay(ctx, { date: DAY, time: "10:40" }) as { time: string; exact: boolean; alerts: unknown[]; events: { kind: string }[]; auction: unknown };

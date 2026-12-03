@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { MarketQuote } from "../src/finance/shortline/market_scan.ts";
-import { bandOf, gateRaw, gateRead, healthRead, type GateInputs } from "../src/finance/shortline/open_gate.ts";
+import { bandOf, gateRead, healthRead, scaleScore, type GateReadings } from "../src/finance/shortline/open_gate.ts";
 import {
   aggregateThemes, divergenceOf, divergentThemes, gradeOf, limitRate, limitStateOf, mainlineOf, marketBreadth, quoteMap, rolesOf, strongestThemes,
   themeDayCount, themeHistory, themeMembers, todays, vwapOf, withGrades, type DayRow, type LadderInfo, type PanelDay,
@@ -156,41 +156,51 @@ test("最强题材按涨停家数名次 + 涨跌幅名次；分歧题材只在�
   assert.deepEqual(divergentThemes(["a", "b", "c", "缺"], stats, CFG.vane).map((x) => [x.theme.code, x.divergence]), [["a", 0.5], ["c", 0.4]]);
 });
 
-const INPUTS: GateInputs = { up_ratio: 50, limit_up: 60, limit_down: 20, above_vwap_ratio: 50, below_open_ratio: 50, prev_limit_up_avg_pct: 0.5, strongest_limit_up: 6, strongest_limit_down: 0, index_pct: 0 };
+const READINGS: GateReadings = { zt_count: 60, zb_rate: 32.5, promote_rate: 30, zt_premium: 0.5, up_ratio: 47.5, dt_count: 16, sh_index_pct: 0.1,
+  main_zt_count: 6.5, main_dt_count: 0, leader_dt_count: 0, prev_top_dt: false, sh_ma20_dist: 0 };
 
-test("开仓读数：七项线性打分按权重加权成 0–100，五档；多 / 空 / 震荡按分数，命中任一条绝对规则直接是不满足", () => {
-  assert.deepEqual(gateRaw(INPUTS), { up_ratio: 50, limit_balance: 75, above_vwap: 50, not_below_open: 50, prev_limit_up_avg: 0.5, mainline: 6, index_pct: 0 });
-  const r = gateRead(INPUTS, CFG.gate);
-  assert.deepEqual(r.items.map((i) => [i.id, i.score]), [["up_ratio", 50], ["limit_balance", 69.2], ["above_vwap", 50], ["not_below_open", 50], ["prev_limit_up_avg", 50], ["mainline", 50], ["index_pct", 50]]);
-  assert.equal(r.score, 52.9, "(20×50 + 15×69.2 + 15×50 + 10×50 + 15×50 + 15×50 + 10×50) ÷ 100");
-  assert.deepEqual([r.band, r.band_label, r.verdict, r.coverage, r.reason], [3, "中性", "neutral", 1, null]);
+test("开仓读数：情绪指数六项线性打分（lo 大于 hi 是越小越好）按权重加权成 0–100，五档；多空日按满足几条判据；开仓打分与风险档；命中任一条绝对规则是 blocked", () => {
+  assert.deepEqual([scaleScore(60, 20, 100), scaleScore(32.5, 50, 15), scaleScore(0, 30, 2), scaleScore(99, 30, 2), scaleScore(null, 0, 1), scaleScore(5, 3, 3)], [50, 50, 100, 0, null, null]);
+  const r = gateRead(READINGS, CFG.gate);
+  assert.deepEqual(r.items.map((i) => [i.id, i.score]), [["zt_count", 50], ["zb_rate", 50], ["promote_rate", 50], ["zt_premium", 50], ["up_ratio", 50], ["dt_count", 50]]);
+  assert.deepEqual([r.score, r.band, r.band_label, r.coverage, r.reason], [50, 3, "中性", 1, null]);
+  assert.deepEqual([r.day.verdict, r.day.met, r.day.unknown, r.day.total, r.day.criteria.map((c) => [c.id, c.met])], ["long", 4, 0, 5, [["sh_index_pct", true], ["up_ratio", false], ["zt_premium", true], ["zb_rate", true], ["promote_rate", true]]]);
+  assert.deepEqual([r.verdict, r.verdict_label, r.blocked, r.blocked_text], ["long", "多头日", false, null]);
+  assert.deepEqual(r.open.items.map((i) => [i.id, i.raw, i.score]), [["emotion_index", 50, 50], ["promote_rate", 30, 50], ["zt_premium", 0.5, 50], ["main_zt_count", 6.5, 50], ["sh_ma20_dist", 0, 50]]);
+  assert.deepEqual([r.open.score, r.open.risk, r.open.risk_label], [50, "mid", "中"]);
   assert.deepEqual([bandOf(0, CFG.gate).label, bandOf(20, CFG.gate).label, bandOf(59.9, CFG.gate).label, bandOf(60, CFG.gate).label, bandOf(100, CFG.gate).label], ["冰点", "低迷", "中性", "活跃", "高潮"]);
 
-  const hot = gateRead({ ...INPUTS, up_ratio: 90, above_vwap_ratio: 90, below_open_ratio: 5, prev_limit_up_avg_pct: 5, strongest_limit_up: 15, index_pct: 2 }, CFG.gate);
-  assert.deepEqual([hot.verdict, hot.verdict_label, hot.band_label], ["long", "多（按规则）", "高潮"]);
-  const cold = gateRead({ ...INPUTS, up_ratio: 25, limit_up: 10, limit_down: 25, above_vwap_ratio: 20, below_open_ratio: 80, prev_limit_up_avg_pct: -2, strongest_limit_up: 1, index_pct: -1.2 }, CFG.gate);
-  assert.deepEqual([cold.verdict, cold.score !== null && cold.score <= 40], ["short", true]);
-  for (const [over, id] of [[{ strongest_limit_down: 2 }, "strongest_limit_down"], [{ limit_down: 30 }, "market_limit_down"], [{ prev_limit_up_avg_pct: -3 }, "prev_limit_up_avg"], [{ up_ratio: 19.9 }, "up_ratio"]] as const) {
-    const b = gateRead({ ...INPUTS, up_ratio: 90, ...over }, CFG.gate);
-    assert.equal(b.verdict, "blocked", id);
+  const hot = gateRead({ ...READINGS, zt_count: 120, zb_rate: 10, promote_rate: 60, zt_premium: 5, up_ratio: 90, dt_count: 1, main_zt_count: 12, sh_ma20_dist: 3 }, CFG.gate);
+  assert.deepEqual([hot.score, hot.band_label, hot.verdict, hot.open.score, hot.open.risk], [100, "高潮", "long", 100, "low"]);
+  const cold = gateRead({ ...READINGS, zt_count: 15, zb_rate: 60, promote_rate: 5, zt_premium: -4, up_ratio: 15, dt_count: 40, sh_index_pct: -1.2, main_zt_count: 1, sh_ma20_dist: -4 }, CFG.gate);
+  assert.deepEqual([cold.score, cold.band_label, cold.verdict, cold.verdict_label, cold.open.risk], [0, "冰点", "short", "空头日", "high"]);
+  const mid = gateRead({ ...READINGS, zb_rate: 40, promote_rate: 20 }, CFG.gate);
+  assert.deepEqual([mid.day.met, mid.verdict, mid.verdict_label], [2, "neutral", "中性日"]);
+  for (const [over, id, text] of [[{ main_dt_count: 2 }, "main_dt_count", "主线题材跌停家数 ≥ 2"], [{ leader_dt_count: 3 }, "leader_dt_count", "龙头跌停只数 ≥ 2"], [{ prev_top_dt: true }, "prev_top_dt", "昨日最高板今日跌停：是"]] as const) {
+    const b = gateRead({ ...READINGS, ...over }, CFG.gate);
+    assert.deepEqual([b.verdict, b.verdict_label, b.blocked, b.open.risk, b.blocked_text], ["blocked", "绝对规则触发", true, "high", `绝对规则触发：${text}`], id);
     assert.deepEqual(b.rules.filter((x) => x.hit).map((x) => x.id), [id]);
-    assert.ok(b.score !== null, "分数照出，判定是不满足");
+    assert.deepEqual([b.score, b.day.verdict], [50, "long"], "分数和多空日照出，只是判定换成 blocked");
   }
-  for (const label of [...r.items.map((i) => i.label), ...r.rules.map((x) => x.label), r.verdict_label, hot.verdict_label, cold.verdict_label])
+  assert.deepEqual(r.rules.map((x) => [x.id, x.value, x.threshold, x.hit]), [["main_dt_count", 0, 2, false], ["leader_dt_count", 0, 2, false], ["prev_top_dt", 0, 1, false]], "布尔读数记成 1 / 0");
+  assert.match(r.statement, /不构成投资建议/);
+  for (const label of [...r.items, ...r.open.items].map((i) => i.label).concat(r.rules.map((x) => x.label), r.day.criteria.map((x) => x.label), [r.verdict_label, cold.verdict_label, mid.verdict_label, "绝对规则触发"]))
     assert.doesNotMatch(label, /建议|可以买|应该|买入|卖出|加仓|减仓|开仓吧|机会/, `不带劝诱措辞：${label}`);
 });
 
-test("开仓读数：取不到的项不参与打分、不当 0；能算的权重不到一半就不出分数也不判定", () => {
-  const part = gateRead({ ...INPUTS, index_pct: null, prev_limit_up_avg_pct: null }, CFG.gate);
-  assert.deepEqual(part.items.filter((i) => i.score === null).map((i) => [i.id, i.note]), [["prev_limit_up_avg", "没取到，不参与打分"], ["index_pct", "没取到，不参与打分"]]);
-  assert.equal(part.coverage, 0.75);
-  assert.equal(part.score, 53.8, "只在取到的 75 份权重里平均");
-  assert.equal(part.rules.find((x) => x.id === "prev_limit_up_avg")!.hit, null, "取不到的规则是「不知道」，不是没命中");
-  const thin = gateRead({ up_ratio: 50, limit_up: null, limit_down: null, above_vwap_ratio: null, below_open_ratio: null, prev_limit_up_avg_pct: null, strongest_limit_up: null, strongest_limit_down: null, index_pct: 0 }, CFG.gate);
-  assert.deepEqual([thin.score, thin.band, thin.verdict, thin.verdict_label], [null, null, null, "读数不够，不判定"]);
-  assert.match(thin.reason!, /只占 30%/);
-  const zero = gateRead({ ...INPUTS, limit_up: 0, limit_down: 0 }, CFG.gate);
-  assert.equal(zero.items.find((i) => i.id === "limit_balance")!.score, null, "涨停跌停都是 0 时比值算不出");
+test("开仓读数：取不到的项不参与打分、不当 0；能算的权重不到一半就不出分数；缺的判据足以改变结论时不判定", () => {
+  const part = gateRead({ ...READINGS, zt_premium: null, dt_count: undefined }, CFG.gate);
+  assert.deepEqual(part.items.filter((i) => i.score === null).map((i) => [i.id, i.note]), [["zt_premium", "没取到，不参与打分"], ["dt_count", "没取到，不参与打分"]]);
+  assert.deepEqual([part.coverage, part.score], [0.65, 50], "只在取到的 65 份权重里平均");
+  assert.deepEqual([part.day.met, part.day.unknown, part.day.verdict, part.verdict, part.verdict_label], [3, 1, null, null, "读数不够，不判定"], "已满足 3 条，缺的那条满足了就是多头日：不判定");
+  const unknownRule = gateRead({ ...READINGS, prev_top_dt: null, main_dt_count: null }, CFG.gate);
+  assert.deepEqual(unknownRule.rules.map((x) => x.hit), [null, false, null], "取不到的规则是「不知道」，不是没命中");
+  assert.equal(unknownRule.blocked, false);
+  const thin = gateRead({ zt_count: 60, sh_index_pct: 0 }, CFG.gate);
+  assert.deepEqual([thin.score, thin.band, thin.open.score, thin.open.risk, thin.verdict], [null, null, null, null, null]);
+  assert.match(thin.reason!, /只占 20%/);
+  const empty = gateRead({}, CFG.gate);
+  assert.deepEqual([empty.score, empty.coverage, empty.day.unknown, empty.blocked, empty.verdict_label], [null, 0, 5, false, "读数不够，不判定"]);
 });
 
 test("持仓健康分：起步分加减各项，封在 0–100；标签只陈述事实；没有报价不出分", () => {
@@ -208,9 +218,10 @@ test("持仓健康分：起步分加减各项，封在 0–100；标签只陈述
 });
 
 test("规则配置：只认默认值里有的键和对得上的类型，写错的原样忽略", () => {
-  const c = mergeConfig(CFG, { gate: { long_min: 70, short_max: "30", bands: [10, 20, 30], extra: 1, items: { up_ratio: { weight: 40 } } }, universe: { concept_name_deny: ["甲", "乙"], concept_max_members: Number.NaN },
+  const c = mergeConfig(CFG, { gate: { long_min: 5, short_max: "0", bands: [10, 20, 30], extra: 1, items: { up_ratio: { weight: 40 } }, rules: [{ ind: "main_dt_count", value: 3 }, { ind: "dt_count", op: ">=", value: "多" }] }, universe: { concept_name_deny: ["甲", "乙"], concept_max_members: Number.NaN },
     grades: { rules: [{ grade: 3, label: "热", min_limit_up: 2 }] }, 不认识: true });
-  assert.deepEqual([c.gate.long_min, c.gate.short_max, c.gate.bands, c.gate.items.up_ratio], [70, 40, [20, 40, 60, 80], { weight: 40, lo: 20, hi: 80 }]);
+  assert.deepEqual([c.gate.long_min, c.gate.short_max, c.gate.bands, c.gate.items.up_ratio], [5, 1, [20, 40, 60, 80], { weight: 40, lo: 20, hi: 75 }]);
+  assert.deepEqual(c.gate.rules, [{ ind: "main_dt_count", op: ">=", value: 3 }, { ind: "dt_count", op: ">=", value: 2 }], "绝对规则可以改、可以增减；写错的字段按第一条默认值补");
   assert.deepEqual([c.universe.concept_name_deny, c.universe.concept_max_members], [["甲", "乙"], 500]);
   assert.deepEqual(c.grades.rules, [{ grade: 3, label: "热", min_limit_up: 2, min_highest: 3, min_persist: 3 }], "数组里的对象按第一条默认值补齐");
   assert.ok(!("不认识" in c) && !("extra" in c.gate));

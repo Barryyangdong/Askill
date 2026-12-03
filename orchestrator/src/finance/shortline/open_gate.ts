@@ -1,23 +1,20 @@
 /**
- * 盯盘 · 开仓管理读数与持仓健康分的纯计算（盯盘实时版；回测那边 backtest/tactics 另有自己的 open_gate，公式写在 worklog 里对齐）。
+ * 盯盘 · 开仓管理读数与持仓健康分的纯计算。
  *
- * **情绪指数（0–100）**：七项各自把原始值线性映射到 0–100（lo 记 0、hi 记 100，超出截断），按权重加权平均；
- * 取不到的项不参与、其余项的权重按比例放大；能算的项权重合计不到一半时不出分数。
+ * **开仓管理读数和回测战法是同一套口径**：公式、锚点、权重、五档、多空判据、绝对规则、风险档都照 backtest/tactics/gate.py 的
+ * `evaluate`（契约在 backtest/tactics/CONTRACT.md 第 9 节）逐条移过来，读数名也用同一套（zt_count、zb_rate、promote_rate……）。
+ * 两边各有一条测试读同一份夹具 backtest/tests/fixtures/open_gate_parity.json，守住算出来的数一样。改这里要同时改那边。
  *
- * | 项 | 原始值 | 默认 lo → hi | 权重 |
- * |---|---|---|---|
- * | up_ratio | 全市场上涨家数占比 % | 20 → 80 | 20 |
- * | limit_balance | 涨停 ÷（涨停 + 跌停）% | 30 → 95 | 15 |
- * | above_vwap | 现价在分时均价上方的家数占比 % | 25 → 75 | 15 |
- * | not_below_open | 现价不低于开盘价的家数占比 % | 25 → 75 | 10 |
- * | prev_limit_up_avg | 昨日涨停股今日平均涨跌幅 % | -3 → 4 | 15 |
- * | mainline | 今日最强题材的涨停家数 | 0 → 12 | 15 |
- * | index_pct | 上证指数涨跌幅 % | -1.5 → 1.5 | 10 |
- *
- * **五档**：<20 冰点、20–40 低迷、40–60 中性、60–80 活跃、≥80 高潮。
- * **多空日判定**（10:30 和 14:30 各定格一次）：命中任一条绝对规则 → 「不满足」；否则分数 ≥ long_min → 「多」，≤ short_max → 「空」，其余「震荡」。
- * **绝对规则**：今日最强题材跌停 ≥ 2 只；全市场跌停 ≥ 30 只；昨日涨停股今日平均涨跌幅 ≤ -3%；全市场上涨占比 < 20%。
- * 这些是「按这套规则的判定」，写的是读数落在哪一档，不是操作建议；阈值都能在 watch-config.json 里改。
+ * - **情绪指数（0–100）**：六项各自线性折成 0–100（lo 记 0 分、hi 记 100 分，lo 大于 hi 表示越小越好，两头截断）后按权重平均：
+ *   涨停家数 20→100（权重 20）、炸板率 50→15（15）、连板晋级率 10→50（15）、昨日涨停溢价 −3→4（20）、上涨占比 20→75（15）、跌停家数 30→2（15）。
+ *   取不到的项不参与；有数的分项权重不到一半就不出分。
+ * - **五档**：分界 20 / 40 / 60 / 80：冰点、低迷、中性、活跃、高潮。
+ * - **多空日**：五条判据（上证涨跌幅 ≥ 0、上涨占比 ≥ 50、昨日涨停溢价 ≥ 0、炸板率 ≤ 35、连板晋级率 ≥ 25）。
+ *   满足 ≥ long_min（4）条是多头日；满足的加上不知道的 ≤ short_max（1）条是空头日；缺的判据足以改变结论时不判定；其余中性日。
+ * - **开仓打分（0–100）**：情绪指数 0→100（权重 40）、连板晋级率 10→50（15）、昨日涨停溢价 −3→4（15）、主线题材涨停家数 3→10（15）、上证距 20 日均线 −3→3（15）。
+ * - **绝对规则**（任一触发即 blocked）：主线题材跌停 ≥ 2、龙头跌停 ≥ 2、昨日最高板今日跌停。
+ * - **风险档**：绝对规则触发 = 高；否则打分 ≥ 65 低、≤ 35 高、其间中。
+ * 这些是「把已经发生的读数按固定公式折成分数和档位」，不是操作建议，也不预测以后；阈值都能在 watch-config.json 里改。
  *
  * **持仓健康分（0–100）**：50 起步；+ 当日涨跌幅 × 3（±20 封顶）；现价在分时均价上方 +8、下方 -8；低于开盘价 -5；涨停 +10、跌停 -20；
  * +（所属题材等级 - 3）× 4；所属题材每只跌停 -5（最多 -15）；+ 所属题材加权涨跌幅 × 2（±10 封顶）；最后截到 0–100。
@@ -25,40 +22,92 @@
 import { roundTo } from "./history.ts";
 import type { WatchConfig } from "./watch_config.ts";
 
-export interface GateInputs {
-  up_ratio: number | null; limit_up: number | null; limit_down: number | null;
-  above_vwap_ratio: number | null; below_open_ratio: number | null;
-  prev_limit_up_avg_pct: number | null;
-  /** 今日最强题材的涨停家数 / 跌停家数 */
-  strongest_limit_up: number | null; strongest_limit_down: number | null;
-  index_pct: number | null;
-}
+/** 大盘层读数：读数名 → 数值（prev_top_dt 是布尔）；null = 没取到。名字和 backtest/tactics 面板里的大盘层指标同名 */
+export type GateReadings = Record<string, number | boolean | null | undefined>;
 export interface GateItem { id: string; label: string; raw: number | null; unit: string; lo: number; hi: number; weight: number; score: number | null; note: string | null }
+/** value：数值读数原样；布尔读数是 1 / 0。threshold：阈值（布尔规则是 1 / 0） */
 export interface GateRule { id: string; label: string; value: number | null; threshold: number; hit: boolean | null }
-export type GateVerdict = "long" | "short" | "neutral" | "blocked";
+export interface GateCriterion { id: string; label: string; raw: number | null; met: boolean | null }
+export type GateDay = "long" | "short" | "neutral";
+export type GateVerdict = GateDay | "blocked";
+export type GateRisk = "low" | "mid" | "high";
 export interface GateRead {
+  /** 情绪指数（0–100）和它落在五档里的哪一档 */
   score: number | null; band: number | null; band_label: string | null;
+  /** 绝对规则触发时是 blocked，否则同 day.verdict */
   verdict: GateVerdict | null; verdict_label: string;
-  items: GateItem[]; rules: GateRule[];
-  /** 能算的项的权重合计 ÷ 全部权重 */
+  /** 情绪指数的打分明细 */
+  items: GateItem[];
+  rules: GateRule[];
+  /** 情绪指数里能算的项的权重合计 ÷ 全部权重 */
   coverage: number;
   reason: string | null;
+  /** 多空日判定：满足几条、几条不知道 */
+  day: { verdict: GateDay | null; label: string | null; met: number; unknown: number; total: number; long_min: number; short_max: number; criteria: GateCriterion[] };
+  /** 开仓打分和风险档 */
+  open: { score: number | null; items: GateItem[]; coverage: number; risk: GateRisk | null; risk_label: string | null };
+  blocked: boolean; blocked_text: string | null;
+  statement: string;
 }
 
-const ITEM_LABELS: Record<string, [string, string]> = {
-  up_ratio: ["全市场上涨家数占比", "%"], limit_balance: ["涨停 ÷（涨停 + 跌停）", "%"], above_vwap: ["现价在分时均价上方的家数占比", "%"],
-  not_below_open: ["现价不低于开盘价的家数占比", "%"], prev_limit_up_avg: ["昨日涨停股今日平均涨跌幅", "%"], mainline: ["今日最强题材涨停家数", "只"], index_pct: ["上证指数涨跌幅", "%"],
+export const GATE_STATEMENT = "这是按固定公式把当日读数折算成的分数和档位，只描述已经发生的盘面，不构成投资建议，也不预测以后";
+/** [名称, 单位]，名称和 backtest/tactics/gate.py 的 LABELS 一致 */
+const READING_LABELS: Record<string, [string, string]> = {
+  zt_count: ["涨停家数", "只"], zb_rate: ["炸板率", "%"], promote_rate: ["连板晋级率", "%"], zt_premium: ["昨日涨停溢价", "%"],
+  up_ratio: ["上涨占比", "%"], dt_count: ["跌停家数", "只"], sh_index_pct: ["上证指数涨跌幅", "%"], emotion_index: ["情绪指数", "分"],
+  main_zt_count: ["主线题材涨停家数", "只"], main_dt_count: ["主线题材跌停家数", "只"], sh_ma20_dist: ["上证收盘距 20 日均线", "%"],
+  leader_dt_count: ["龙头跌停只数", "只"], prev_top_dt: ["昨日最高板今日跌停", ""], zb_premium: ["昨日炸板溢价", "%"],
+  max_lb: ["最高连板", "板"], amount_chg_pct: ["成交额较前一日变化", "%"], bull_bear_strength: ["多空强度", ""], above_vwap_ratio: ["均价之上占比", "%"],
 };
-export const VERDICT_LABELS: Record<GateVerdict, string> = { long: "多（按规则）", short: "空（按规则）", neutral: "震荡（按规则）", blocked: "不满足（命中绝对规则）" };
+export const DAY_LABELS: Record<GateDay, string> = { long: "多头日", short: "空头日", neutral: "中性日" };
+export const RISK_LABELS: Record<GateRisk, string> = { low: "低", mid: "中", high: "高" };
+export const BLOCKED_LABEL = "绝对规则触发";
+/** 有数的分项权重不到这个比例就不出分 */
+export const MIN_WEIGHT_SHARE = 0.5;
 
-export function gateRaw(i: GateInputs): Record<string, number | null> {
-  const lims = i.limit_up !== null && i.limit_down !== null ? i.limit_up + i.limit_down : null;
-  return {
-    up_ratio: i.up_ratio, limit_balance: lims !== null && lims > 0 ? roundTo((i.limit_up! / lims) * 100, 2) : null, above_vwap: i.above_vwap_ratio,
-    not_below_open: i.below_open_ratio === null ? null : roundTo(100 - i.below_open_ratio, 2), prev_limit_up_avg: i.prev_limit_up_avg_pct,
-    mainline: i.strongest_limit_up, index_pct: i.index_pct,
-  };
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 1e12;
+/** 四舍六入五成双到一位小数（和 Python 的 round 一致：只有恰好落在 .x5 上才看奇偶） */
+export function round1(x: number): number {
+  // toFixed 按这个浮点数的精确值取最近的一位小数，只有恰好在正中间时往大的取；那种情况改成取偶数
+  const frac = Math.abs(x).toFixed(60).split(".")[1]!;
+  if (/^\d50*$/.test(frac)) { const lo = Math.floor(x * 10 + 1e-9); return (lo % 2 === 0 ? lo : lo + 1) / 10; }
+  return roundTo(x, 1);
 }
+/** 读数线性折成 0–100 分：lo 是 0 分、hi 是 100 分（lo 大于 hi 表示越小越好），两头截断 */
+export function scaleScore(value: unknown, lo: number, hi: number): number | null {
+  if (!isNum(value) || lo === hi) return null;
+  return Math.max(0, Math.min(100, ((value - lo) / (hi - lo)) * 100));
+}
+
+function weighted(items: Record<string, { weight: number; lo: number; hi: number }>, readings: GateReadings): { score: number | null; items: GateItem[]; coverage: number } {
+  let total = 0, have = 0, acc = 0;
+  const out: GateItem[] = Object.entries(items).map(([id, d]) => {
+    const [label, unit] = READING_LABELS[id] ?? [id, ""];
+    const v = readings[id];
+    const raw = isNum(v) ? v : null;
+    const score = d.weight > 0 ? scaleScore(raw, d.lo, d.hi) : null;
+    if (d.weight > 0) total += d.weight;
+    if (score !== null) { have += d.weight; acc += score * d.weight; }
+    return { id, label, raw, unit, lo: d.lo, hi: d.hi, weight: d.weight, score: score === null ? null : round1(score),
+      note: score !== null ? null : raw === null ? "没取到，不参与打分" : "配置的 lo / hi / 权重不对，不参与打分" };
+  });
+  const coverage = total > 0 ? roundTo(have / total, 4) : 0;
+  return { score: total <= 0 || have / total < MIN_WEIGHT_SHARE ? null : round1(acc / have), items: out, coverage };
+}
+
+const OPS = [">=", "<=", ">", "<", "is"];
+function testRule(raw: unknown, op: string, value: number): boolean | null {
+  if (op === "is") return typeof raw === "boolean" ? raw === (value !== 0) : null;
+  if (!isNum(raw)) return null;
+  return op === ">=" ? raw >= value : op === "<=" ? raw <= value : op === ">" ? raw > value : op === "<" ? raw < value : null;
+}
+const num = (v: number) => String(Number(v.toPrecision(6)));
+function ruleText(r: { ind: string; op: string; value: number }): string {
+  const label = READING_LABELS[r.ind]?.[0] ?? r.ind;
+  if (r.op === "is") return `${label}：${r.value !== 0 ? "是" : "否"}`;
+  return `${label} ${r.op === ">=" ? "≥" : r.op === "<=" ? "≤" : r.op} ${num(r.value)}`;
+}
+const rawOf = (v: unknown): number | null => (isNum(v) ? v : typeof v === "boolean" ? (v ? 1 : 0) : null);
 
 export function bandOf(score: number, cfg: WatchConfig["gate"]): { band: number; label: string } {
   let band = 1;
@@ -66,33 +115,33 @@ export function bandOf(score: number, cfg: WatchConfig["gate"]): { band: number;
   return { band, label: cfg.band_labels[band - 1] ?? `${band} 档` };
 }
 
-export function gateRead(i: GateInputs, cfg: WatchConfig["gate"]): GateRead {
-  const raw = gateRaw(i);
-  let wAll = 0, wOk = 0, sum = 0;
-  const items: GateItem[] = Object.entries(cfg.items).map(([id, d]) => {
-    const [label, unit] = ITEM_LABELS[id] ?? [id, ""];
-    const v = raw[id] ?? null;
-    wAll += d.weight;
-    if (v === null || !(d.hi > d.lo)) return { id, label, raw: v, unit, lo: d.lo, hi: d.hi, weight: d.weight, score: null, note: v === null ? "没取到，不参与打分" : "配置的 lo / hi 不对，不参与打分" };
-    const score = roundTo(Math.min(100, Math.max(0, ((v - d.lo) / (d.hi - d.lo)) * 100)), 1);
-    wOk += d.weight; sum += d.weight * score;
-    return { id, label, raw: v, unit, lo: d.lo, hi: d.hi, weight: d.weight, score, note: null };
+export function gateRead(readings: GateReadings, cfg: WatchConfig["gate"]): GateRead {
+  const emotion = weighted(cfg.items, readings);
+  const band = emotion.score === null ? null : bandOf(emotion.score, cfg);
+
+  let met = 0, unknown = 0;
+  const criteria: GateCriterion[] = cfg.criteria.filter((r) => OPS.includes(r.op)).map((r) => {
+    const hit = testRule(readings[r.ind], r.op, r.value);
+    if (hit === true) met++; else if (hit === null) unknown++;
+    return { id: r.ind, label: ruleText(r), raw: rawOf(readings[r.ind]), met: hit };
   });
-  const coverage = wAll > 0 ? roundTo(wOk / wAll, 4) : 0;
-  const score = coverage >= 0.5 ? roundTo(sum / wOk, 1) : null;
-  const rule = (id: string, label: string, value: number | null, threshold: number, hit: (v: number) => boolean): GateRule => ({ id, label, value, threshold, hit: value === null ? null : hit(value) });
-  const rules = [
-    rule("strongest_limit_down", `今日最强题材跌停 ≥ ${cfg.abs_strongest_limit_down} 只`, i.strongest_limit_down, cfg.abs_strongest_limit_down, (v) => v >= cfg.abs_strongest_limit_down),
-    rule("market_limit_down", `全市场跌停 ≥ ${cfg.abs_market_limit_down} 只`, i.limit_down, cfg.abs_market_limit_down, (v) => v >= cfg.abs_market_limit_down),
-    rule("prev_limit_up_avg", `昨日涨停股今日平均涨跌幅 ≤ ${cfg.abs_prev_limit_up_avg_pct}%`, i.prev_limit_up_avg_pct, cfg.abs_prev_limit_up_avg_pct, (v) => v <= cfg.abs_prev_limit_up_avg_pct),
-    rule("up_ratio", `全市场上涨家数占比 < ${cfg.abs_up_ratio_below}%`, i.up_ratio, cfg.abs_up_ratio_below, (v) => v < cfg.abs_up_ratio_below),
-  ];
+  // 缺的判据足以改变结论时不判定
+  const day: GateDay | null = met >= cfg.long_min ? "long" : met + unknown <= cfg.short_max ? "short" : unknown && met + unknown >= cfg.long_min ? null : "neutral";
+
+  const open = weighted(cfg.score_items, { ...readings, emotion_index: emotion.score });
+  const rules: GateRule[] = cfg.rules.filter((r) => OPS.includes(r.op)).map((r) => ({ id: r.ind, label: ruleText(r), value: rawOf(readings[r.ind]), threshold: r.value, hit: testRule(readings[r.ind], r.op, r.value) }));
   const blocked = rules.some((r) => r.hit === true);
-  const verdict: GateVerdict | null = blocked ? "blocked" : score === null ? null : score >= cfg.long_min ? "long" : score <= cfg.short_max ? "short" : "neutral";
-  const band = score === null ? null : bandOf(score, cfg);
+  const risk: GateRisk | null = blocked ? "high" : open.score === null ? null : open.score >= cfg.risk_low_min ? "low" : open.score <= cfg.risk_high_max ? "high" : "mid";
+  const verdict: GateVerdict | null = blocked ? "blocked" : day;
   return {
-    score, band: band?.band ?? null, band_label: band?.label ?? null, verdict, verdict_label: verdict ? VERDICT_LABELS[verdict] : "读数不够，不判定",
-    items, rules, coverage, reason: score === null ? `能算的打分项权重只占 ${(coverage * 100).toFixed(0)}%，不到一半，不出分数` : null,
+    score: emotion.score, band: band?.band ?? null, band_label: band?.label ?? null,
+    verdict, verdict_label: blocked ? BLOCKED_LABEL : day ? DAY_LABELS[day] : "读数不够，不判定",
+    items: emotion.items, rules, coverage: emotion.coverage,
+    reason: emotion.score === null ? `能算的打分项权重只占 ${(emotion.coverage * 100).toFixed(0)}%，不到一半，不出分数` : null,
+    day: { verdict: day, label: day ? DAY_LABELS[day] : null, met, unknown, total: criteria.length, long_min: cfg.long_min, short_max: cfg.short_max, criteria },
+    open: { score: open.score, items: open.items, coverage: open.coverage, risk, risk_label: risk ? RISK_LABELS[risk] : null },
+    blocked, blocked_text: blocked ? `${BLOCKED_LABEL}：${rules.filter((r) => r.hit).map((r) => r.label).join("；")}` : null,
+    statement: GATE_STATEMENT,
   };
 }
 

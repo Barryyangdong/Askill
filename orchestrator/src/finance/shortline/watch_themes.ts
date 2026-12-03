@@ -30,7 +30,7 @@ import { failedNote, rowsOf } from "../schedule.ts";
 import { roundTo } from "./history.ts";
 import { marketQuotes, marketScanMeta, type MarketQuote } from "./market_scan.ts";
 import { monitorLoopElsewhere, writePrivateJson } from "./monitor_state.ts";
-import { gateRead, type GateInputs, type GateRead } from "./open_gate.ts";
+import { gateRead, type GateReadings, type GateRead } from "./open_gate.ts";
 import {
   aggregateThemes, divergentThemes, limitStateOf, symbolOf, mainlineOf, marketBreadth, quoteMap, rolesOf, strongestThemes, themeDayCount, themeHistory, themeMembers, todays, withGrades,
   type DayRow, type LadderInfo, type MarketBreadth, type PanelDay, type QuoteMap, type ThemeDay, type ThemeMembers, type ThemeStat,
@@ -119,8 +119,8 @@ export interface GateData {
   breadth: MarketBreadth;
   strongest: { code: string; name: string; pct: number | null; pullback_pct: number | null; limit_up: number; limit_down: number } | null;
   divergent: { code: string; name: string; pct: number | null; pullback_pct: number | null; limit_up: number; limit_down: number; divergence: number } | null;
-  /** 昨日涨停股今天：平均涨跌幅（溢价）、下跌占比、相对日内高点的平均回落 */
-  prev_limit_up: { date: string; count: number; priced: number; avg_pct: number | null; down_share: number | null; pullback_pct: number | null } | null;
+  /** 昨日涨停股今天：平均涨跌幅、涨跌幅中位数（= 开仓读数里的昨日涨停溢价，不含 ST）、此刻仍在涨停价的占比（= 连板晋级率，不含 ST）、下跌占比、相对日内高点的平均回落 */
+  prev_limit_up: { date: string; count: number; priced: number; avg_pct: number | null; median_pct: number | null; promote_rate: number | null; down_share: number | null; pullback_pct: number | null } | null;
   mainline: { code: string; name: string; grade: number; limit_up: number; pct: number | null }[];
   notes: string[];
 }
@@ -411,28 +411,95 @@ function compute(st: State, u: Universe, quoteDay: string, scan: { quotes: Marke
 
 const byHeat = (a: ThemeStat, b: ThemeStat) => b.limit_up - a.limit_up || (b.pct ?? -99) - (a.pct ?? -99) || a.code.localeCompare(b.code);
 
-function gateInputs(c: Calc, hist: Hist, idx: Map<string, WQuote> | null, ymd: string): { inputs: GateInputs; prev: GateData["prev_limit_up"] } {
+const isSt = (name: string) => /ST/i.test(name);
+const medianOf = (xs: number[]): number | null => {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  return s.length % 2 ? s[(s.length - 1) / 2]! : (s[s.length / 2 - 1]! + s[s.length / 2]!) / 2;
+};
+/** 今天之前最近 n 个交易日的上证指数收盘（升序）；只有回测面板里有，凑不齐 n 个返回 null */
+const shCloseCache = new Map<string, number | null>();
+function shCloses(dataRoot: string, before: string, n: number): number[] | null {
+  const dates = historyDates(dataRoot).filter((d) => d < before).slice(-n);
+  if (dates.length < n) return null;
+  const out: number[] = [];
+  for (const d of dates) {
+    const key = `${dataRoot}|${d}`;
+    if (!shCloseCache.has(key)) {
+      let close: number | null = null;
+      try {
+        const j = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(panelDir(dataRoot), d.slice(0, 4), `${d}.json.gz`))).toString("utf8")) as { index?: Record<string, { c?: unknown }> };
+        const c = j.index?.sh000001?.c;
+        close = typeof c === "number" && c > 0 ? c : null;
+      } catch { /* 这一天没有回测面板 */ }
+      shCloseCache.set(key, close);
+    }
+    const c = shCloseCache.get(key) ?? null;
+    if (c === null) return null;
+    out.push(c);
+  }
+  return out;
+}
+
+/**
+ * 开仓读数要的大盘层读数：名字和口径照 backtest/tactics 面板的大盘层指标（panel.py 的 market_readings、readings.py），
+ * 只是把「收盘」换成「此刻」：涨停 / 跌停 = 此刻在涨停价 / 跌停价上，炸板 = 今天摸过涨停价、此刻不在涨停价上。
+ * 涨停、炸板、晋级、溢价不含 ST；跌停含 ST。取不到的读数是 null，不参与打分。
+ */
+function gateReadings(c: Calc, hist: Hist, idx: Map<string, WQuote> | null, ymd: string, closes: number[] | null): { readings: GateReadings; prev: GateData["prev_limit_up"] } {
+  const ok = c.breadth.priced > 0;
+  let zt = 0, zb = 0;
+  for (const q of c.qmap.values()) {
+    if (isSt(q.name)) continue;
+    const lim = limitStateOf(q);
+    if (lim === "up") zt++;
+    else if (q.high !== null && q.price !== null && q.high > q.price && limitStateOf({ ...q, price: q.high }) === "up") zb++;
+  }
   let prev: GateData["prev_limit_up"] = null;
+  let leaderDt: number | null = null, prevTopDt: boolean | null = null;
   if (hist.prevDay) {
-    let count = 0, priced = 0, sum = 0, down = 0, back = 0, backN = 0;
+    let count = 0, priced = 0, sum = 0, down = 0, back = 0, backN = 0, promoted = 0, top = 0;
+    const pcts: number[] = [];
+    for (const r of hist.prevDay.rows.values()) if (r.zt && r.boards > top) top = r.boards;
+    const leaders = new Set<string>();
+    for (const t of hist.pool?.themes ?? []) for (const l of t.leaders) if (l.roles.includes("龙一")) { const sym = symOf(c.u, l.code); if (sym) leaders.add(sym); }
+    prevTopDt = false;
     for (const [sym, r] of hist.prevDay.rows) {
       if (!r.zt) continue;
       count++;
+      if (top > 0 && r.boards === top) leaders.add(sym);
       const q = c.qmap.get(sym);
       if (!q) continue;
       priced++; sum += q.pct!;
       if (q.pct! < 0) down++;
       if (q.high !== null && q.high > 0) { back += (q.price! / q.high - 1) * 100; backN++; }
+      const lim = limitStateOf(q);
+      if (top > 0 && r.boards === top && lim === "down") prevTopDt = true;
+      if (isSt(q.name)) continue;
+      pcts.push(q.pct!);
+      if (lim === "up") promoted++;
     }
-    prev = { date: hist.prevDay.date, count, priced, avg_pct: priced ? roundTo(sum / priced, 2) : null, down_share: priced ? roundTo((down / priced) * 100, 2) : null, pullback_pct: backN ? roundTo(back / backN, 2) : null };
+    leaderDt = 0;
+    for (const sym of leaders) { const q = c.qmap.get(sym); if (q && limitStateOf(q) === "down") leaderDt++; }
+    const med = medianOf(pcts);
+    prev = { date: hist.prevDay.date, count, priced, avg_pct: priced ? roundTo(sum / priced, 2) : null, median_pct: med === null ? null : roundTo(med, 2),
+      promote_rate: pcts.length ? roundTo((promoted / pcts.length) * 100, 2) : null,
+      down_share: priced ? roundTo((down / priced) * 100, 2) : null, pullback_pct: backN ? roundTo(back / backN, 2) : null };
+    if (!ok) { leaderDt = null; prevTopDt = null; }
   }
+  // 主线题材：涨停家数到 3 只的二级题材里，涨停最多的（并列看最高连板、加权涨跌幅、名字）——同回测面板的龙头池第一名
+  const main = c.stats.filter((s) => s.level === 2 && s.limit_up >= 3)
+    .sort((a, b) => b.limit_up - a.limit_up || b.highest - a.highest || (b.pct ?? -99) - (a.pct ?? -99) || a.name.localeCompare(b.name))[0] ?? null;
   const sh = idx?.get("000001");
-  const top = c.strongest[0]?.theme ?? null;
-  return { prev, inputs: {
-    up_ratio: c.breadth.up_ratio, limit_up: c.breadth.priced ? c.breadth.limit_up : null, limit_down: c.breadth.priced ? c.breadth.limit_down : null,
-    above_vwap_ratio: c.breadth.above_vwap_ratio, below_open_ratio: c.breadth.below_open_ratio, prev_limit_up_avg_pct: prev?.avg_pct ?? null,
-    strongest_limit_up: top ? top.limit_up : c.breadth.priced ? 0 : null, strongest_limit_down: top ? top.limit_down : null,
-    index_pct: sh && sh.quote_time.startsWith(ymd) ? sh.pct : null,
+  const shOk = sh && sh.quote_time.startsWith(ymd) ? sh : null;
+  let ma20: number | null = null;
+  if (closes && closes.length === 19 && shOk && shOk.price !== null && shOk.price > 0) ma20 = roundTo((shOk.price / ((closes.reduce((a, b) => a + b, 0) + shOk.price) / 20) - 1) * 100, 3);
+  return { prev, readings: {
+    zt_count: ok ? zt : null, dt_count: ok ? c.breadth.limit_down : null, zb_rate: ok && zt + zb > 0 ? roundTo((zb / (zt + zb)) * 100, 2) : null,
+    up_ratio: c.breadth.up_ratio, sh_index_pct: shOk ? shOk.pct : null,
+    zt_premium: prev?.median_pct ?? null, promote_rate: prev?.promote_rate ?? null,
+    main_zt_count: ok ? main?.limit_up ?? 0 : null, main_dt_count: ok ? main?.limit_down ?? 0 : null,
+    leader_dt_count: leaderDt, prev_top_dt: prevTopDt, sh_ma20_dist: ma20,
   } };
 }
 
@@ -645,9 +712,9 @@ function vaneData(c: Calc, st: State, hist: Hist, idx: Map<string, WQuote> | nul
   };
 }
 
-function gateData(c: Calc, hist: Hist, idx: Map<string, WQuote> | null, frozen: GateFrozen, env: { hm: string; open: boolean; phase: Phase }, cfg: WatchConfig): GateData {
-  const { inputs, prev } = gateInputs(c, hist, idx, c.day.replaceAll("-", ""));
-  const read = gateRead(inputs, cfg.gate);
+function gateData(c: Calc, hist: Hist, idx: Map<string, WQuote> | null, closes: number[] | null, frozen: GateFrozen, env: { hm: string; open: boolean; phase: Phase }, cfg: WatchConfig): GateData {
+  const { readings, prev } = gateReadings(c, hist, idx, c.day.replaceAll("-", ""), closes);
+  const read = gateRead(readings, cfg.gate);
   const top = c.strongest[0]?.theme ?? null, div = c.divergent[0] ?? null;
   const why = (slotName: "morning" | "closing", target: string) => {
     if (frozen[slotName]) return null;
@@ -660,7 +727,8 @@ function gateData(c: Calc, hist: Hist, idx: Map<string, WQuote> | null, frozen: 
     strongest: top ? { code: top.code, name: top.name, pct: top.pct, pullback_pct: top.pullback_pct, limit_up: top.limit_up, limit_down: top.limit_down } : null,
     divergent: div ? { code: div.theme.code, name: div.theme.name, pct: div.theme.pct, pullback_pct: div.theme.pullback_pct, limit_up: div.theme.limit_up, limit_down: div.theme.limit_down, divergence: div.divergence } : null,
     prev_limit_up: prev, mainline: c.mainline.slice(0, 8).map((s) => ({ code: s.code, name: s.name, grade: s.grade, limit_up: s.limit_up, pct: s.pct })),
-    notes: ["这是按固定规则算出的读数和判定，规则与阈值见口径说明，可在配置里改；不是操作建议", ...(c.breadth.vwap_known < c.breadth.priced * 0.8 ? [`只有 ${c.breadth.vwap_known}/${c.breadth.priced} 只算得出分时均价`] : [])],
+    notes: ["这是按固定规则算出的读数和判定，规则与阈值见口径说明，可在配置里改；不是操作建议", "公式、锚点和权重与交易模式回测的开仓判定是同一套；这里的涨停、跌停、炸板按此刻的价格算，收盘后才和回测面板的读数对得上",
+      ...(closes ? [] : ["回测面板里凑不齐前 19 个交易日的上证收盘，20 日均线算不出，这一项不参与开仓打分"]), ...(c.breadth.vwap_known < c.breadth.priced * 0.8 ? [`只有 ${c.breadth.vwap_known}/${c.breadth.priced} 只算得出分时均价`] : [])],
   };
 }
 
@@ -866,7 +934,8 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
   const flow = quoteDay ? flowData(st, flowSrc, calc, u, cfg, quoteDay) : null;
   if (calc && hist && quoteDay) {
     let frozen = readGateFrozen(ctx.dataRoot, quoteDay);
-    const read = gateRead(gateInputs(calc, hist, idx, ymd).inputs, cfg.gate);
+    const closes = shCloses(ctx.dataRoot, quoteDay, 19);
+    const read = gateRead(gateReadings(calc, hist, idx, ymd, closes).readings, cfg.gate);
     if (driveFetch && owner && continuous) {
       try { frozen = freezeGate(ctx.dataRoot, quoteDay, bv.clock, clock().toISOString(), read, cfg.gate); } catch { /* 下一轮再存 */ }
       if (st.events.day !== quoteDay) st.events = { day: quoteDay, st: newEventState() };
@@ -877,7 +946,7 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
       const tencentFlow = flowSrc === "tencent" ? flow?.data ?? null : flowData(st, "tencent", calc, u, cfg, quoteDay).data;
       try { appendFrame(ctx.dataRoot, quoteDay, buildFrame(calc, st, hist, bv, idx, tencentFlow, read, hm, clock().toISOString(), cfg, { ladder: ladders.today, pool: (deps.pool ?? defaultPool)(ctx) }), cfg.replay.keep_days); } catch { /* 这一帧没落下 */ }
     }
-    if (want.has("gate")) gate = gateData(calc, hist, idx, frozen, { hm, open, phase }, cfg);
+    if (want.has("gate")) gate = gateData(calc, hist, idx, closes, frozen, { hm, open, phase }, cfg);
   }
 
   const calcBlock = <T>(data: T | null): BoardBlock<T> => ({ data, reason: data === null ? idle ?? "正在算" : null, as_of: data !== null && calc ? calc.scannedAt : null, stale: false });

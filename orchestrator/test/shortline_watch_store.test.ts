@@ -230,12 +230,16 @@ test("规则配置视图：存的是叠到默认值上的完整配置；等级�
   try {
     const v0 = await watchConfigView(ctx);
     assert.deepEqual([v0.customized, v0.file, v0.config], [false, "shortline/watch-config.json", CFG]);
-    const v1 = await watchConfigAct(ctx, { action: "save", config: { gate: { long_min: 65, morning_at: "10:00" }, grades: { rules: [...CFG.grades.rules].reverse() }, 乱写: 1 } });
-    assert.deepEqual([v1.customized, v1.config.gate.long_min, v1.config.gate.morning_at, v1.config.gate.short_max], [true, 65, "10:00", 40]);
+    const v1 = await watchConfigAct(ctx, { action: "save", config: { gate: { long_min: 5, morning_at: "10:00" }, grades: { rules: [...CFG.grades.rules].reverse() }, 乱写: 1 } });
+    assert.deepEqual([v1.customized, v1.config.gate.long_min, v1.config.gate.morning_at, v1.config.gate.short_max], [true, 5, "10:00", 1]);
     assert.deepEqual(v1.config.grades.rules.map((r) => r.grade), [5, 4, 3, 2]);
     assert.deepEqual(v1.defaults, CFG);
     assert.ok(!("乱写" in JSON.parse(fs.readFileSync(configFile(ctx.dataRoot), "utf8"))));
-    assert.equal(watchConfig(ctx).gate.long_min, 65);
+    assert.equal(watchConfig(ctx).gate.long_min, 5);
+    // 旧版把多空门槛写成分数（60 / 40）：对不上判据条数，退回默认的 4 / 1
+    fs.writeFileSync(configFile(ctx.dataRoot), JSON.stringify({ gate: { long_min: 60, short_max: 40 } }));
+    fs.utimesSync(configFile(ctx.dataRoot), new Date(), new Date(Date.now() + 2500));
+    assert.deepEqual([watchConfig(ctx).gate.long_min, watchConfig(ctx).gate.short_max], [4, 1]);
     await assert.rejects(watchConfigAct(ctx, { action: "save", config: [] }), bad(/config 要是一个对象/));
     await assert.rejects(watchConfigAct(ctx, { action: "别的" }), bad(/save 或 reset/));
     fs.writeFileSync(configFile(ctx.dataRoot), "{坏的");

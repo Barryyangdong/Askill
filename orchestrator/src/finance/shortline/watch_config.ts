@@ -44,14 +44,20 @@ export interface WatchConfig {
     new_theme_top: number; new_theme_min_limit_up: number; new_theme_after: string;
   };
   gate: {
-    /** 打分明细：每项把原始值线性映射到 0–100（lo 记 0 分、hi 记 100 分，超出截断），再按权重加权平均 */
+    /** 情绪指数的打分项（读数名 → 权重和锚点）：lo 记 0 分、hi 记 100 分（lo 大于 hi 表示越小越好），超出截断，再按权重加权平均。和 backtest/tactics/gate.py 的 DEFAULT.emotion.items 同值 */
     items: Record<string, { weight: number; lo: number; hi: number }>;
     /** 五档的下界（从低到高第 2–5 档） */
     bands: number[];
     band_labels: string[];
+    /** 多空日判据；满足 ≥ long_min 条是多头日，满足的加不知道的 ≤ short_max 条是空头日（是条数，不是分数） */
+    criteria: { ind: string; op: string; value: number }[];
     long_min: number; short_max: number;
-    /** 绝对规则：命中任意一条，判定直接是「不满足」 */
-    abs_strongest_limit_down: number; abs_market_limit_down: number; abs_prev_limit_up_avg_pct: number; abs_up_ratio_below: number;
+    /** 开仓打分的打分项；emotion_index 是上面算出的情绪指数 */
+    score_items: Record<string, { weight: number; lo: number; hi: number }>;
+    /** 绝对规则：命中任意一条就是 blocked。op 是 >= <= > < is；is 用于布尔读数，value 写 1（是）或 0（否） */
+    rules: { ind: string; op: string; value: number }[];
+    /** 风险档：开仓打分 ≥ risk_low_min 低，≤ risk_high_max 高，其间中 */
+    risk_low_min: number; risk_high_max: number;
     morning_at: string; closing_at: string;
   };
   health: { base: number; pct_weight: number; pct_cap: number; above_vwap: number; below_vwap: number; below_open: number; limit_up: number; limit_down: number;
@@ -90,17 +96,35 @@ export const DEFAULT_WATCH_CONFIG: WatchConfig = {
   vane: { strongest_top: 5, divergent_top: 3, divergent_min: 0.3, weight_themes: 8, new_theme_top: 5, new_theme_min_limit_up: 3, new_theme_after: "09:35" },
   gate: {
     items: {
-      up_ratio: { weight: 20, lo: 20, hi: 80 },
-      limit_balance: { weight: 15, lo: 30, hi: 95 },
-      above_vwap: { weight: 15, lo: 25, hi: 75 },
-      not_below_open: { weight: 10, lo: 25, hi: 75 },
-      prev_limit_up_avg: { weight: 15, lo: -3, hi: 4 },
-      mainline: { weight: 15, lo: 0, hi: 12 },
-      index_pct: { weight: 10, lo: -1.5, hi: 1.5 },
+      zt_count: { weight: 20, lo: 20, hi: 100 },
+      zb_rate: { weight: 15, lo: 50, hi: 15 },
+      promote_rate: { weight: 15, lo: 10, hi: 50 },
+      zt_premium: { weight: 20, lo: -3, hi: 4 },
+      up_ratio: { weight: 15, lo: 20, hi: 75 },
+      dt_count: { weight: 15, lo: 30, hi: 2 },
     },
     bands: [20, 40, 60, 80], band_labels: ["冰点", "低迷", "中性", "活跃", "高潮"],
-    long_min: 60, short_max: 40,
-    abs_strongest_limit_down: 2, abs_market_limit_down: 30, abs_prev_limit_up_avg_pct: -3, abs_up_ratio_below: 20,
+    criteria: [
+      { ind: "sh_index_pct", op: ">=", value: 0 },
+      { ind: "up_ratio", op: ">=", value: 50 },
+      { ind: "zt_premium", op: ">=", value: 0 },
+      { ind: "zb_rate", op: "<=", value: 35 },
+      { ind: "promote_rate", op: ">=", value: 25 },
+    ],
+    long_min: 4, short_max: 1,
+    score_items: {
+      emotion_index: { weight: 40, lo: 0, hi: 100 },
+      promote_rate: { weight: 15, lo: 10, hi: 50 },
+      zt_premium: { weight: 15, lo: -3, hi: 4 },
+      main_zt_count: { weight: 15, lo: 3, hi: 10 },
+      sh_ma20_dist: { weight: 15, lo: -3, hi: 3 },
+    },
+    rules: [
+      { ind: "main_dt_count", op: ">=", value: 2 },
+      { ind: "leader_dt_count", op: ">=", value: 2 },
+      { ind: "prev_top_dt", op: "is", value: 1 },
+    ],
+    risk_low_min: 65, risk_high_max: 35,
     morning_at: "10:30", closing_at: "14:30",
   },
   health: { base: 50, pct_weight: 3, pct_cap: 20, above_vwap: 8, below_vwap: -8, below_open: -5, limit_up: 10, limit_down: -20,
@@ -150,6 +174,12 @@ export function watchConfig(ctx: Pick<ServiceContext, "dataRoot">): WatchConfig 
     config = mergeConfig(DEFAULT_WATCH_CONFIG, JSON.parse(fs.readFileSync(file, "utf8")));
     // 等级规则要从高到低；打乱了就按档位重排
     config = { ...config, grades: { ...config.grades, rules: [...config.grades.rules].sort((a, b) => b.grade - a.grade) } };
+    // 多空日的门槛是「满足几条判据」：对不上判据条数的（比如旧版按分数写的 60 / 40）退回默认
+    const g = config.gate, n = g.criteria.length;
+    if (!(Number.isInteger(g.long_min) && Number.isInteger(g.short_max) && g.short_max >= 0 && g.short_max < g.long_min && g.long_min <= n)) {
+      const d = DEFAULT_WATCH_CONFIG.gate;
+      config = { ...config, gate: { ...g, criteria: d.criteria, long_min: d.long_min, short_max: d.short_max } };
+    }
   } catch { /* 文件坏了：用默认值 */ }
   cache.set(file, { stamp, config });
   return config;

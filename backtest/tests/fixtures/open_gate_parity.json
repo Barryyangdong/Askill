@@ -1,0 +1,1939 @@
+{
+ "note": "开仓管理读数的两套实现共用的夹具：backtest/tactics/gate.py 的 evaluate（默认配置）与 orchestrator/src/finance/shortline/open_gate.ts 的 gateRead（默认配置）对同一组读数必须算出同样的结果。两边各有一条测试读这份文件（backtest/tests/test_open_gate_parity.py、orchestrator/test/shortline_open_gate_parity.test.ts）。改公式或默认值时两边一起改，再更新 expect。",
+ "tiers": [
+  "ice",
+  "cold",
+  "neutral",
+  "warm",
+  "hot"
+ ],
+ "default": {
+  "emotion": {
+   "items": [
+    {
+     "ind": "zt_count",
+     "lo": 20,
+     "hi": 100,
+     "weight": 20
+    },
+    {
+     "ind": "zb_rate",
+     "lo": 50,
+     "hi": 15,
+     "weight": 15
+    },
+    {
+     "ind": "promote_rate",
+     "lo": 10,
+     "hi": 50,
+     "weight": 15
+    },
+    {
+     "ind": "zt_premium",
+     "lo": -3,
+     "hi": 4,
+     "weight": 20
+    },
+    {
+     "ind": "up_ratio",
+     "lo": 20,
+     "hi": 75,
+     "weight": 15
+    },
+    {
+     "ind": "dt_count",
+     "lo": 30,
+     "hi": 2,
+     "weight": 15
+    }
+   ],
+   "tiers": [
+    20,
+    40,
+    60,
+    80
+   ]
+  },
+  "long_short": {
+   "criteria": [
+    {
+     "ind": "sh_index_pct",
+     "op": ">=",
+     "value": 0
+    },
+    {
+     "ind": "up_ratio",
+     "op": ">=",
+     "value": 50
+    },
+    {
+     "ind": "zt_premium",
+     "op": ">=",
+     "value": 0
+    },
+    {
+     "ind": "zb_rate",
+     "op": "<=",
+     "value": 35
+    },
+    {
+     "ind": "promote_rate",
+     "op": ">=",
+     "value": 25
+    }
+   ],
+   "long_min": 4,
+   "short_max": 1
+  },
+  "score": {
+   "items": [
+    {
+     "ind": "emotion_index",
+     "lo": 0,
+     "hi": 100,
+     "weight": 40
+    },
+    {
+     "ind": "promote_rate",
+     "lo": 10,
+     "hi": 50,
+     "weight": 15
+    },
+    {
+     "ind": "zt_premium",
+     "lo": -3,
+     "hi": 4,
+     "weight": 15
+    },
+    {
+     "ind": "main_zt_count",
+     "lo": 3,
+     "hi": 10,
+     "weight": 15
+    },
+    {
+     "ind": "sh_ma20_dist",
+     "lo": -3,
+     "hi": 3,
+     "weight": 15
+    }
+   ]
+  },
+  "rules": [
+   {
+    "ind": "main_dt_count",
+    "op": ">=",
+    "value": 2
+   },
+   {
+    "ind": "leader_dt_count",
+    "op": ">=",
+    "value": 2
+   },
+   {
+    "ind": "prev_top_dt",
+    "op": "is",
+    "value": true
+   }
+  ],
+  "risk": {
+   "low_min": 65,
+   "high_max": 35
+  },
+  "enforce": false
+ },
+ "statement": "这是按固定公式把当日读数折算成的分数和档位，只描述已经发生的盘面，不构成投资建议，也不预测以后",
+ "cases": [
+  {
+   "name": "多头日：各项都强",
+   "readings": {
+    "zt_count": 88,
+    "zb_rate": 24.5,
+    "promote_rate": 38.2,
+    "zt_premium": 1.85,
+    "up_ratio": 63.81,
+    "dt_count": 6,
+    "sh_index_pct": 0.42,
+    "main_zt_count": 9,
+    "main_dt_count": 0,
+    "leader_dt_count": 0,
+    "prev_top_dt": false,
+    "sh_ma20_dist": 1.2
+   },
+   "expect": {
+    "emotion_index": 77.2,
+    "tier": "warm",
+    "tier_label": "活跃",
+    "emotion_items": [
+     [
+      "zt_count",
+      85.0
+     ],
+     [
+      "zb_rate",
+      72.9
+     ],
+     [
+      "promote_rate",
+      70.5
+     ],
+     [
+      "zt_premium",
+      69.3
+     ],
+     [
+      "up_ratio",
+      79.7
+     ],
+     [
+      "dt_count",
+      85.7
+     ]
+    ],
+    "day": "long",
+    "day_label": "多头日",
+    "met": 5,
+    "unknown": 0,
+    "criteria": [
+     [
+      "sh_index_pct",
+      true
+     ],
+     [
+      "up_ratio",
+      true
+     ],
+     [
+      "zt_premium",
+      true
+     ],
+     [
+      "zb_rate",
+      true
+     ],
+     [
+      "promote_rate",
+      true
+     ]
+    ],
+    "open_score": 75.2,
+    "score_items": [
+     [
+      "emotion_index",
+      77.2
+     ],
+     [
+      "promote_rate",
+      70.5
+     ],
+     [
+      "zt_premium",
+      69.3
+     ],
+     [
+      "main_zt_count",
+      85.7
+     ],
+     [
+      "sh_ma20_dist",
+      70.0
+     ]
+    ],
+    "rules": [
+     [
+      "main_dt_count",
+      false
+     ],
+     [
+      "leader_dt_count",
+      false
+     ],
+     [
+      "prev_top_dt",
+      false
+     ]
+    ],
+    "blocked": false,
+    "risk": "low",
+    "risk_label": "低"
+   }
+  },
+  {
+   "name": "中性日：三条判据满足",
+   "readings": {
+    "zt_count": 47,
+    "zb_rate": 41.3,
+    "promote_rate": 21.7,
+    "zt_premium": 0.36,
+    "up_ratio": 52.4,
+    "dt_count": 12,
+    "sh_index_pct": -0.21,
+    "main_zt_count": 5,
+    "main_dt_count": 0,
+    "leader_dt_count": 0,
+    "prev_top_dt": false,
+    "sh_ma20_dist": -0.8
+   },
+   "expect": {
+    "emotion_index": 42.9,
+    "tier": "neutral",
+    "tier_label": "中性",
+    "emotion_items": [
+     [
+      "zt_count",
+      33.8
+     ],
+     [
+      "zb_rate",
+      24.9
+     ],
+     [
+      "promote_rate",
+      29.2
+     ],
+     [
+      "zt_premium",
+      48.0
+     ],
+     [
+      "up_ratio",
+      58.9
+     ],
+     [
+      "dt_count",
+      64.3
+     ]
+    ],
+    "day": "neutral",
+    "day_label": "中性日",
+    "met": 2,
+    "unknown": 0,
+    "criteria": [
+     [
+      "sh_index_pct",
+      false
+     ],
+     [
+      "up_ratio",
+      true
+     ],
+     [
+      "zt_premium",
+      true
+     ],
+     [
+      "zb_rate",
+      false
+     ],
+     [
+      "promote_rate",
+      false
+     ]
+    ],
+    "open_score": 38.5,
+    "score_items": [
+     [
+      "emotion_index",
+      42.9
+     ],
+     [
+      "promote_rate",
+      29.2
+     ],
+     [
+      "zt_premium",
+      48.0
+     ],
+     [
+      "main_zt_count",
+      28.6
+     ],
+     [
+      "sh_ma20_dist",
+      36.7
+     ]
+    ],
+    "rules": [
+     [
+      "main_dt_count",
+      false
+     ],
+     [
+      "leader_dt_count",
+      false
+     ],
+     [
+      "prev_top_dt",
+      false
+     ]
+    ],
+    "blocked": false,
+    "risk": "mid",
+    "risk_label": "中"
+   }
+  },
+  {
+   "name": "空头日：各项都弱",
+   "readings": {
+    "zt_count": 18,
+    "zb_rate": 55,
+    "promote_rate": 8,
+    "zt_premium": -3.4,
+    "up_ratio": 17.5,
+    "dt_count": 41,
+    "sh_index_pct": -1.6,
+    "main_zt_count": 2,
+    "main_dt_count": 0,
+    "leader_dt_count": 0,
+    "prev_top_dt": false,
+    "sh_ma20_dist": -3.6
+   },
+   "expect": {
+    "emotion_index": 0.0,
+    "tier": "ice",
+    "tier_label": "冰点",
+    "emotion_items": [
+     [
+      "zt_count",
+      0.0
+     ],
+     [
+      "zb_rate",
+      0.0
+     ],
+     [
+      "promote_rate",
+      0.0
+     ],
+     [
+      "zt_premium",
+      0.0
+     ],
+     [
+      "up_ratio",
+      0.0
+     ],
+     [
+      "dt_count",
+      0.0
+     ]
+    ],
+    "day": "short",
+    "day_label": "空头日",
+    "met": 0,
+    "unknown": 0,
+    "criteria": [
+     [
+      "sh_index_pct",
+      false
+     ],
+     [
+      "up_ratio",
+      false
+     ],
+     [
+      "zt_premium",
+      false
+     ],
+     [
+      "zb_rate",
+      false
+     ],
+     [
+      "promote_rate",
+      false
+     ]
+    ],
+    "open_score": 0.0,
+    "score_items": [
+     [
+      "emotion_index",
+      0.0
+     ],
+     [
+      "promote_rate",
+      0.0
+     ],
+     [
+      "zt_premium",
+      0.0
+     ],
+     [
+      "main_zt_count",
+      0.0
+     ],
+     [
+      "sh_ma20_dist",
+      0.0
+     ]
+    ],
+    "rules": [
+     [
+      "main_dt_count",
+      false
+     ],
+     [
+      "leader_dt_count",
+      false
+     ],
+     [
+      "prev_top_dt",
+      false
+     ]
+    ],
+    "blocked": false,
+    "risk": "high",
+    "risk_label": "高"
+   }
+  },
+  {
+   "name": "高潮：读数超出锚点两头截断",
+   "readings": {
+    "zt_count": 160,
+    "zb_rate": 9,
+    "promote_rate": 66,
+    "zt_premium": 5.5,
+    "up_ratio": 88,
+    "dt_count": 0,
+    "sh_index_pct": 2.1,
+    "main_zt_count": 15,
+    "main_dt_count": 0,
+    "leader_dt_count": 0,
+    "prev_top_dt": false,
+    "sh_ma20_dist": 4
+   },
+   "expect": {
+    "emotion_index": 100.0,
+    "tier": "hot",
+    "tier_label": "高潮",
+    "emotion_items": [
+     [
+      "zt_count",
+      100.0
+     ],
+     [
+      "zb_rate",
+      100.0
+     ],
+     [
+      "promote_rate",
+      100.0
+     ],
+     [
+      "zt_premium",
+      100.0
+     ],
+     [
+      "up_ratio",
+      100.0
+     ],
+     [
+      "dt_count",
+      100.0
+     ]
+    ],
+    "day": "long",
+    "day_label": "多头日",
+    "met": 5,
+    "unknown": 0,
+    "criteria": [
+     [
+      "sh_index_pct",
+      true
+     ],
+     [
+      "up_ratio",
+      true
+     ],
+     [
+      "zt_premium",
+      true
+     ],
+     [
+      "zb_rate",
+      true
+     ],
+     [
+      "promote_rate",
+      true
+     ]
+    ],
+    "open_score": 100.0,
+    "score_items": [
+     [
+      "emotion_index",
+      100.0
+     ],
+     [
+      "promote_rate",
+      100.0
+     ],
+     [
+      "zt_premium",
+      100.0
+     ],
+     [
+      "main_zt_count",
+      100.0
+     ],
+     [
+      "sh_ma20_dist",
+      100.0
+     ]
+    ],
+    "rules": [
+     [
+      "main_dt_count",
+      false
+     ],
+     [
+      "leader_dt_count",
+      false
+     ],
+     [
+      "prev_top_dt",
+      false
+     ]
+    ],
+    "blocked": false,
+    "risk": "low",
+    "risk_label": "低"
+   }
+  },
+  {
+   "name": "空日：一项读数都没有",
+   "readings": {},
+   "expect": {
+    "emotion_index": null,
+    "tier": null,
+    "tier_label": null,
+    "emotion_items": [
+     [
+      "zt_count",
+      null
+     ],
+     [
+      "zb_rate",
+      null
+     ],
+     [
+      "promote_rate",
+      null
+     ],
+     [
+      "zt_premium",
+      null
+     ],
+     [
+      "up_ratio",
+      null
+     ],
+     [
+      "dt_count",
+      null
+     ]
+    ],
+    "day": null,
+    "day_label": null,
+    "met": 0,
+    "unknown": 5,
+    "criteria": [
+     [
+      "sh_index_pct",
+      null
+     ],
+     [
+      "up_ratio",
+      null
+     ],
+     [
+      "zt_premium",
+      null
+     ],
+     [
+      "zb_rate",
+      null
+     ],
+     [
+      "promote_rate",
+      null
+     ]
+    ],
+    "open_score": null,
+    "score_items": [
+     [
+      "emotion_index",
+      null
+     ],
+     [
+      "promote_rate",
+      null
+     ],
+     [
+      "zt_premium",
+      null
+     ],
+     [
+      "main_zt_count",
+      null
+     ],
+     [
+      "sh_ma20_dist",
+      null
+     ]
+    ],
+    "rules": [
+     [
+      "main_dt_count",
+      null
+     ],
+     [
+      "leader_dt_count",
+      null
+     ],
+     [
+      "prev_top_dt",
+      null
+     ]
+    ],
+    "blocked": false,
+    "risk": null,
+    "risk_label": null
+   }
+  },
+  {
+   "name": "覆盖率不足：只有涨停家数，不出分",
+   "readings": {
+    "zt_count": 60
+   },
+   "expect": {
+    "emotion_index": null,
+    "tier": null,
+    "tier_label": null,
+    "emotion_items": [
+     [
+      "zt_count",
+      50.0
+     ],
+     [
+      "zb_rate",
+      null
+     ],
+     [
+      "promote_rate",
+      null
+     ],
+     [
+      "zt_premium",
+      null
+     ],
+     [
+      "up_ratio",
+      null
+     ],
+     [
+      "dt_count",
+      null
+     ]
+    ],
+    "day": null,
+    "day_label": null,
+    "met": 0,
+    "unknown": 5,
+    "criteria": [
+     [
+      "sh_index_pct",
+      null
+     ],
+     [
+      "up_ratio",
+      null
+     ],
+     [
+      "zt_premium",
+      null
+     ],
+     [
+      "zb_rate",
+      null
+     ],
+     [
+      "promote_rate",
+      null
+     ]
+    ],
+    "open_score": null,
+    "score_items": [
+     [
+      "emotion_index",
+      null
+     ],
+     [
+      "promote_rate",
+      null
+     ],
+     [
+      "zt_premium",
+      null
+     ],
+     [
+      "main_zt_count",
+      null
+     ],
+     [
+      "sh_ma20_dist",
+      null
+     ]
+    ],
+    "rules": [
+     [
+      "main_dt_count",
+      null
+     ],
+     [
+      "leader_dt_count",
+      null
+     ],
+     [
+      "prev_top_dt",
+      null
+     ]
+    ],
+    "blocked": false,
+    "risk": null,
+    "risk_label": null
+   }
+  },
+  {
+   "name": "恰好一半权重有数：出分",
+   "readings": {
+    "zt_count": 60,
+    "zb_rate": 30,
+    "promote_rate": 30
+   },
+   "expect": {
+    "emotion_index": 52.1,
+    "tier": "neutral",
+    "tier_label": "中性",
+    "emotion_items": [
+     [
+      "zt_count",
+      50.0
+     ],
+     [
+      "zb_rate",
+      57.1
+     ],
+     [
+      "promote_rate",
+      50.0
+     ],
+     [
+      "zt_premium",
+      null
+     ],
+     [
+      "up_ratio",
+      null
+     ],
+     [
+      "dt_count",
+      null
+     ]
+    ],
+    "day": null,
+    "day_label": null,
+    "met": 2,
+    "unknown": 3,
+    "criteria": [
+     [
+      "sh_index_pct",
+      null
+     ],
+     [
+      "up_ratio",
+      null
+     ],
+     [
+      "zt_premium",
+      null
+     ],
+     [
+      "zb_rate",
+      true
+     ],
+     [
+      "promote_rate",
+      true
+     ]
+    ],
+    "open_score": 51.5,
+    "score_items": [
+     [
+      "emotion_index",
+      52.1
+     ],
+     [
+      "promote_rate",
+      50.0
+     ],
+     [
+      "zt_premium",
+      null
+     ],
+     [
+      "main_zt_count",
+      null
+     ],
+     [
+      "sh_ma20_dist",
+      null
+     ]
+    ],
+    "rules": [
+     [
+      "main_dt_count",
+      null
+     ],
+     [
+      "leader_dt_count",
+      null
+     ],
+     [
+      "prev_top_dt",
+      null
+     ]
+    ],
+    "blocked": false,
+    "risk": "mid",
+    "risk_label": "中"
+   }
+  },
+  {
+   "name": "缺的判据足以改变结论：不判定",
+   "readings": {
+    "zt_count": 88,
+    "zb_rate": 24.5,
+    "promote_rate": null,
+    "zt_premium": -0.5,
+    "up_ratio": 63.81,
+    "dt_count": 6,
+    "sh_index_pct": null,
+    "main_zt_count": 9,
+    "main_dt_count": 0,
+    "leader_dt_count": 0,
+    "prev_top_dt": false,
+    "sh_ma20_dist": 1.2
+   },
+   "expect": {
+    "emotion_index": 70.4,
+    "tier": "warm",
+    "tier_label": "活跃",
+    "emotion_items": [
+     [
+      "zt_count",
+      85.0
+     ],
+     [
+      "zb_rate",
+      72.9
+     ],
+     [
+      "promote_rate",
+      null
+     ],
+     [
+      "zt_premium",
+      35.7
+     ],
+     [
+      "up_ratio",
+      79.7
+     ],
+     [
+      "dt_count",
+      85.7
+     ]
+    ],
+    "day": null,
+    "day_label": null,
+    "met": 2,
+    "unknown": 2,
+    "criteria": [
+     [
+      "sh_index_pct",
+      null
+     ],
+     [
+      "up_ratio",
+      true
+     ],
+     [
+      "zt_premium",
+      false
+     ],
+     [
+      "zb_rate",
+      true
+     ],
+     [
+      "promote_rate",
+      null
+     ]
+    ],
+    "open_score": 66.9,
+    "score_items": [
+     [
+      "emotion_index",
+      70.4
+     ],
+     [
+      "promote_rate",
+      null
+     ],
+     [
+      "zt_premium",
+      35.7
+     ],
+     [
+      "main_zt_count",
+      85.7
+     ],
+     [
+      "sh_ma20_dist",
+      70.0
+     ]
+    ],
+    "rules": [
+     [
+      "main_dt_count",
+      false
+     ],
+     [
+      "leader_dt_count",
+      false
+     ],
+     [
+      "prev_top_dt",
+      false
+     ]
+    ],
+    "blocked": false,
+    "risk": "low",
+    "risk_label": "低"
+   }
+  },
+  {
+   "name": "缺一条判据但已够多头日",
+   "readings": {
+    "zt_count": 88,
+    "zb_rate": 24.5,
+    "promote_rate": 38.2,
+    "zt_premium": 1.85,
+    "up_ratio": 63.81,
+    "dt_count": 6,
+    "sh_index_pct": null,
+    "main_zt_count": 9,
+    "main_dt_count": 0,
+    "leader_dt_count": 0,
+    "prev_top_dt": false,
+    "sh_ma20_dist": 1.2
+   },
+   "expect": {
+    "emotion_index": 77.2,
+    "tier": "warm",
+    "tier_label": "活跃",
+    "emotion_items": [
+     [
+      "zt_count",
+      85.0
+     ],
+     [
+      "zb_rate",
+      72.9
+     ],
+     [
+      "promote_rate",
+      70.5
+     ],
+     [
+      "zt_premium",
+      69.3
+     ],
+     [
+      "up_ratio",
+      79.7
+     ],
+     [
+      "dt_count",
+      85.7
+     ]
+    ],
+    "day": "long",
+    "day_label": "多头日",
+    "met": 4,
+    "unknown": 1,
+    "criteria": [
+     [
+      "sh_index_pct",
+      null
+     ],
+     [
+      "up_ratio",
+      true
+     ],
+     [
+      "zt_premium",
+      true
+     ],
+     [
+      "zb_rate",
+      true
+     ],
+     [
+      "promote_rate",
+      true
+     ]
+    ],
+    "open_score": 75.2,
+    "score_items": [
+     [
+      "emotion_index",
+      77.2
+     ],
+     [
+      "promote_rate",
+      70.5
+     ],
+     [
+      "zt_premium",
+      69.3
+     ],
+     [
+      "main_zt_count",
+      85.7
+     ],
+     [
+      "sh_ma20_dist",
+      70.0
+     ]
+    ],
+    "rules": [
+     [
+      "main_dt_count",
+      false
+     ],
+     [
+      "leader_dt_count",
+      false
+     ],
+     [
+      "prev_top_dt",
+      false
+     ]
+    ],
+    "blocked": false,
+    "risk": "low",
+    "risk_label": "低"
+   }
+  },
+  {
+   "name": "开仓打分缺上证均线距离",
+   "readings": {
+    "zt_count": 88,
+    "zb_rate": 24.5,
+    "promote_rate": 38.2,
+    "zt_premium": 1.85,
+    "up_ratio": 63.81,
+    "dt_count": 6,
+    "sh_index_pct": 0.42,
+    "main_zt_count": 9,
+    "main_dt_count": 0,
+    "leader_dt_count": 0,
+    "prev_top_dt": false,
+    "sh_ma20_dist": null
+   },
+   "expect": {
+    "emotion_index": 77.2,
+    "tier": "warm",
+    "tier_label": "活跃",
+    "emotion_items": [
+     [
+      "zt_count",
+      85.0
+     ],
+     [
+      "zb_rate",
+      72.9
+     ],
+     [
+      "promote_rate",
+      70.5
+     ],
+     [
+      "zt_premium",
+      69.3
+     ],
+     [
+      "up_ratio",
+      79.7
+     ],
+     [
+      "dt_count",
+      85.7
+     ]
+    ],
+    "day": "long",
+    "day_label": "多头日",
+    "met": 5,
+    "unknown": 0,
+    "criteria": [
+     [
+      "sh_index_pct",
+      true
+     ],
+     [
+      "up_ratio",
+      true
+     ],
+     [
+      "zt_premium",
+      true
+     ],
+     [
+      "zb_rate",
+      true
+     ],
+     [
+      "promote_rate",
+      true
+     ]
+    ],
+    "open_score": 76.1,
+    "score_items": [
+     [
+      "emotion_index",
+      77.2
+     ],
+     [
+      "promote_rate",
+      70.5
+     ],
+     [
+      "zt_premium",
+      69.3
+     ],
+     [
+      "main_zt_count",
+      85.7
+     ],
+     [
+      "sh_ma20_dist",
+      null
+     ]
+    ],
+    "rules": [
+     [
+      "main_dt_count",
+      false
+     ],
+     [
+      "leader_dt_count",
+      false
+     ],
+     [
+      "prev_top_dt",
+      false
+     ]
+    ],
+    "blocked": false,
+    "risk": "low",
+    "risk_label": "低"
+   }
+  },
+  {
+   "name": "绝对规则：主线题材跌停 2 只",
+   "readings": {
+    "zt_count": 88,
+    "zb_rate": 24.5,
+    "promote_rate": 38.2,
+    "zt_premium": 1.85,
+    "up_ratio": 63.81,
+    "dt_count": 6,
+    "sh_index_pct": 0.42,
+    "main_zt_count": 9,
+    "main_dt_count": 2,
+    "leader_dt_count": 0,
+    "prev_top_dt": false,
+    "sh_ma20_dist": 1.2
+   },
+   "expect": {
+    "emotion_index": 77.2,
+    "tier": "warm",
+    "tier_label": "活跃",
+    "emotion_items": [
+     [
+      "zt_count",
+      85.0
+     ],
+     [
+      "zb_rate",
+      72.9
+     ],
+     [
+      "promote_rate",
+      70.5
+     ],
+     [
+      "zt_premium",
+      69.3
+     ],
+     [
+      "up_ratio",
+      79.7
+     ],
+     [
+      "dt_count",
+      85.7
+     ]
+    ],
+    "day": "long",
+    "day_label": "多头日",
+    "met": 5,
+    "unknown": 0,
+    "criteria": [
+     [
+      "sh_index_pct",
+      true
+     ],
+     [
+      "up_ratio",
+      true
+     ],
+     [
+      "zt_premium",
+      true
+     ],
+     [
+      "zb_rate",
+      true
+     ],
+     [
+      "promote_rate",
+      true
+     ]
+    ],
+    "open_score": 75.2,
+    "score_items": [
+     [
+      "emotion_index",
+      77.2
+     ],
+     [
+      "promote_rate",
+      70.5
+     ],
+     [
+      "zt_premium",
+      69.3
+     ],
+     [
+      "main_zt_count",
+      85.7
+     ],
+     [
+      "sh_ma20_dist",
+      70.0
+     ]
+    ],
+    "rules": [
+     [
+      "main_dt_count",
+      true
+     ],
+     [
+      "leader_dt_count",
+      false
+     ],
+     [
+      "prev_top_dt",
+      false
+     ]
+    ],
+    "blocked": true,
+    "risk": "high",
+    "risk_label": "高"
+   }
+  },
+  {
+   "name": "绝对规则：龙头跌停 2 只",
+   "readings": {
+    "zt_count": 88,
+    "zb_rate": 24.5,
+    "promote_rate": 38.2,
+    "zt_premium": 1.85,
+    "up_ratio": 63.81,
+    "dt_count": 6,
+    "sh_index_pct": 0.42,
+    "main_zt_count": 9,
+    "main_dt_count": 0,
+    "leader_dt_count": 2,
+    "prev_top_dt": false,
+    "sh_ma20_dist": 1.2
+   },
+   "expect": {
+    "emotion_index": 77.2,
+    "tier": "warm",
+    "tier_label": "活跃",
+    "emotion_items": [
+     [
+      "zt_count",
+      85.0
+     ],
+     [
+      "zb_rate",
+      72.9
+     ],
+     [
+      "promote_rate",
+      70.5
+     ],
+     [
+      "zt_premium",
+      69.3
+     ],
+     [
+      "up_ratio",
+      79.7
+     ],
+     [
+      "dt_count",
+      85.7
+     ]
+    ],
+    "day": "long",
+    "day_label": "多头日",
+    "met": 5,
+    "unknown": 0,
+    "criteria": [
+     [
+      "sh_index_pct",
+      true
+     ],
+     [
+      "up_ratio",
+      true
+     ],
+     [
+      "zt_premium",
+      true
+     ],
+     [
+      "zb_rate",
+      true
+     ],
+     [
+      "promote_rate",
+      true
+     ]
+    ],
+    "open_score": 75.2,
+    "score_items": [
+     [
+      "emotion_index",
+      77.2
+     ],
+     [
+      "promote_rate",
+      70.5
+     ],
+     [
+      "zt_premium",
+      69.3
+     ],
+     [
+      "main_zt_count",
+      85.7
+     ],
+     [
+      "sh_ma20_dist",
+      70.0
+     ]
+    ],
+    "rules": [
+     [
+      "main_dt_count",
+      false
+     ],
+     [
+      "leader_dt_count",
+      true
+     ],
+     [
+      "prev_top_dt",
+      false
+     ]
+    ],
+    "blocked": true,
+    "risk": "high",
+    "risk_label": "高"
+   }
+  },
+  {
+   "name": "绝对规则：昨日最高板今日跌停",
+   "readings": {
+    "zt_count": 88,
+    "zb_rate": 24.5,
+    "promote_rate": 38.2,
+    "zt_premium": 1.85,
+    "up_ratio": 63.81,
+    "dt_count": 6,
+    "sh_index_pct": 0.42,
+    "main_zt_count": 9,
+    "main_dt_count": 0,
+    "leader_dt_count": 0,
+    "prev_top_dt": true,
+    "sh_ma20_dist": 1.2
+   },
+   "expect": {
+    "emotion_index": 77.2,
+    "tier": "warm",
+    "tier_label": "活跃",
+    "emotion_items": [
+     [
+      "zt_count",
+      85.0
+     ],
+     [
+      "zb_rate",
+      72.9
+     ],
+     [
+      "promote_rate",
+      70.5
+     ],
+     [
+      "zt_premium",
+      69.3
+     ],
+     [
+      "up_ratio",
+      79.7
+     ],
+     [
+      "dt_count",
+      85.7
+     ]
+    ],
+    "day": "long",
+    "day_label": "多头日",
+    "met": 5,
+    "unknown": 0,
+    "criteria": [
+     [
+      "sh_index_pct",
+      true
+     ],
+     [
+      "up_ratio",
+      true
+     ],
+     [
+      "zt_premium",
+      true
+     ],
+     [
+      "zb_rate",
+      true
+     ],
+     [
+      "promote_rate",
+      true
+     ]
+    ],
+    "open_score": 75.2,
+    "score_items": [
+     [
+      "emotion_index",
+      77.2
+     ],
+     [
+      "promote_rate",
+      70.5
+     ],
+     [
+      "zt_premium",
+      69.3
+     ],
+     [
+      "main_zt_count",
+      85.7
+     ],
+     [
+      "sh_ma20_dist",
+      70.0
+     ]
+    ],
+    "rules": [
+     [
+      "main_dt_count",
+      false
+     ],
+     [
+      "leader_dt_count",
+      false
+     ],
+     [
+      "prev_top_dt",
+      true
+     ]
+    ],
+    "blocked": true,
+    "risk": "high",
+    "risk_label": "高"
+   }
+  },
+  {
+   "name": "绝对规则读数都没取到：不算命中",
+   "readings": {
+    "zt_count": 88,
+    "zb_rate": 24.5,
+    "promote_rate": 38.2,
+    "zt_premium": 1.85,
+    "up_ratio": 63.81,
+    "dt_count": 6,
+    "sh_index_pct": 0.42,
+    "main_zt_count": 9,
+    "main_dt_count": null,
+    "leader_dt_count": null,
+    "prev_top_dt": null,
+    "sh_ma20_dist": 1.2
+   },
+   "expect": {
+    "emotion_index": 77.2,
+    "tier": "warm",
+    "tier_label": "活跃",
+    "emotion_items": [
+     [
+      "zt_count",
+      85.0
+     ],
+     [
+      "zb_rate",
+      72.9
+     ],
+     [
+      "promote_rate",
+      70.5
+     ],
+     [
+      "zt_premium",
+      69.3
+     ],
+     [
+      "up_ratio",
+      79.7
+     ],
+     [
+      "dt_count",
+      85.7
+     ]
+    ],
+    "day": "long",
+    "day_label": "多头日",
+    "met": 5,
+    "unknown": 0,
+    "criteria": [
+     [
+      "sh_index_pct",
+      true
+     ],
+     [
+      "up_ratio",
+      true
+     ],
+     [
+      "zt_premium",
+      true
+     ],
+     [
+      "zb_rate",
+      true
+     ],
+     [
+      "promote_rate",
+      true
+     ]
+    ],
+    "open_score": 75.2,
+    "score_items": [
+     [
+      "emotion_index",
+      77.2
+     ],
+     [
+      "promote_rate",
+      70.5
+     ],
+     [
+      "zt_premium",
+      69.3
+     ],
+     [
+      "main_zt_count",
+      85.7
+     ],
+     [
+      "sh_ma20_dist",
+      70.0
+     ]
+    ],
+    "rules": [
+     [
+      "main_dt_count",
+      null
+     ],
+     [
+      "leader_dt_count",
+      null
+     ],
+     [
+      "prev_top_dt",
+      null
+     ]
+    ],
+    "blocked": false,
+    "risk": "low",
+    "risk_label": "低"
+   }
+  },
+  {
+   "name": "差一点不触发：主线跌停 1 只、龙头跌停 1 只",
+   "readings": {
+    "zt_count": 88,
+    "zb_rate": 24.5,
+    "promote_rate": 38.2,
+    "zt_premium": 1.85,
+    "up_ratio": 63.81,
+    "dt_count": 6,
+    "sh_index_pct": 0.42,
+    "main_zt_count": 9,
+    "main_dt_count": 1,
+    "leader_dt_count": 1,
+    "prev_top_dt": false,
+    "sh_ma20_dist": 1.2
+   },
+   "expect": {
+    "emotion_index": 77.2,
+    "tier": "warm",
+    "tier_label": "活跃",
+    "emotion_items": [
+     [
+      "zt_count",
+      85.0
+     ],
+     [
+      "zb_rate",
+      72.9
+     ],
+     [
+      "promote_rate",
+      70.5
+     ],
+     [
+      "zt_premium",
+      69.3
+     ],
+     [
+      "up_ratio",
+      79.7
+     ],
+     [
+      "dt_count",
+      85.7
+     ]
+    ],
+    "day": "long",
+    "day_label": "多头日",
+    "met": 5,
+    "unknown": 0,
+    "criteria": [
+     [
+      "sh_index_pct",
+      true
+     ],
+     [
+      "up_ratio",
+      true
+     ],
+     [
+      "zt_premium",
+      true
+     ],
+     [
+      "zb_rate",
+      true
+     ],
+     [
+      "promote_rate",
+      true
+     ]
+    ],
+    "open_score": 75.2,
+    "score_items": [
+     [
+      "emotion_index",
+      77.2
+     ],
+     [
+      "promote_rate",
+      70.5
+     ],
+     [
+      "zt_premium",
+      69.3
+     ],
+     [
+      "main_zt_count",
+      85.7
+     ],
+     [
+      "sh_ma20_dist",
+      70.0
+     ]
+    ],
+    "rules": [
+     [
+      "main_dt_count",
+      false
+     ],
+     [
+      "leader_dt_count",
+      false
+     ],
+     [
+      "prev_top_dt",
+      false
+     ]
+    ],
+    "blocked": false,
+    "risk": "low",
+    "risk_label": "低"
+   }
+  },
+  {
+   "name": "分界上：上涨占比恰好 50、炸板率恰好 35、晋级率恰好 25",
+   "readings": {
+    "zt_count": 88,
+    "zb_rate": 35,
+    "promote_rate": 25,
+    "zt_premium": 0,
+    "up_ratio": 50,
+    "dt_count": 6,
+    "sh_index_pct": 0,
+    "main_zt_count": 9,
+    "main_dt_count": 0,
+    "leader_dt_count": 0,
+    "prev_top_dt": false,
+    "sh_ma20_dist": 1.2
+   },
+   "expect": {
+    "emotion_index": 58.7,
+    "tier": "neutral",
+    "tier_label": "中性",
+    "emotion_items": [
+     [
+      "zt_count",
+      85.0
+     ],
+     [
+      "zb_rate",
+      42.9
+     ],
+     [
+      "promote_rate",
+      37.5
+     ],
+     [
+      "zt_premium",
+      42.9
+     ],
+     [
+      "up_ratio",
+      54.5
+     ],
+     [
+      "dt_count",
+      85.7
+     ]
+    ],
+    "day": "long",
+    "day_label": "多头日",
+    "met": 5,
+    "unknown": 0,
+    "criteria": [
+     [
+      "sh_index_pct",
+      true
+     ],
+     [
+      "up_ratio",
+      true
+     ],
+     [
+      "zt_premium",
+      true
+     ],
+     [
+      "zb_rate",
+      true
+     ],
+     [
+      "promote_rate",
+      true
+     ]
+    ],
+    "open_score": 58.9,
+    "score_items": [
+     [
+      "emotion_index",
+      58.7
+     ],
+     [
+      "promote_rate",
+      37.5
+     ],
+     [
+      "zt_premium",
+      42.9
+     ],
+     [
+      "main_zt_count",
+      85.7
+     ],
+     [
+      "sh_ma20_dist",
+      70.0
+     ]
+    ],
+    "rules": [
+     [
+      "main_dt_count",
+      false
+     ],
+     [
+      "leader_dt_count",
+      false
+     ],
+     [
+      "prev_top_dt",
+      false
+     ]
+    ],
+    "blocked": false,
+    "risk": "mid",
+    "risk_label": "中"
+   }
+  }
+ ]
+}
