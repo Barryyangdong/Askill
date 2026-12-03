@@ -32,6 +32,7 @@ export const router = createBrowserRouter([
       { path: workspaceRoute("/modes"), lazy: async () => ({ Component: (await import("@/tactics/ModesRoute")).ModesRoute }) },
       // 回测报告：一次回测一页，runId 是服务端给的。登记成工作台地址，从报告点进个股页再「返回」才回得到报告
       { path: workspaceRoute("/modes/report/:runId"), lazy: async () => ({ Component: (await import("@/tactics/ReportPage")).TacticReportPage }) },
+      { path: workspaceRoute("/modes/mode-report/:runId"), lazy: async () => ({ Component: (await import("@/tactics/ModeReportPage")).ModeReportPage }) },
       { path: workspaceRoute("/workbench"), lazy: async () => ({ Component: (await import("@/pages/Workbench")).Workbench }) },
       { path: workspaceRoute("/observations"), lazy: async () => ({ Component: (await import("@/pages/Observations")).Observations }) },
       { path: workspaceRoute("/watch"), lazy: async () => ({ Component: (await import("@/pages/Watch")).Watch }) },

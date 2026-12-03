@@ -20,11 +20,11 @@ test('actual router retains all routes, aliases, lazy loading and exact safe ret
  assert.equal(typeof children.find((r:any)=>r.path==='/player-analysis')?.lazy,'function');
  // /watch/market 改成跳转（市场快照并进盘面），懒加载页面少一个；沉浸式复盘 /shortline/immersive、题材看板 /shortline/themes/immersive、
  // 今日看板 /watch/immersive、历史与统计看板 /shortline/stats/immersive 各多一个
- // 战法回测报告 /modes/report/:runId 多一个（从 /modes 的子路由提成工作台地址）
- assert.equal(children.filter((r:any)=>typeof r.lazy==='function').length,34);
+ // 战法回测报告 /modes/report/:runId 多一个（从 /modes 的子路由提成工作台地址）；模式报告 /modes/mode-report/:runId 再多一个
+ assert.equal(children.filter((r:any)=>typeof r.lazy==='function').length,35);
  assert.ok(routes[0].errorElement);assert.ok(routes[0].hydrateFallbackElement);
  const cases=[...WORKSPACE_PATHS.map(p=>p.replace(':tab','history').replace(':key','semiconductor').replace(':symbol','600519').replace(':runId','20261203-190211-a1b2c3')),'/shortline/review'];
- assert.equal(cases.length,43);
+ assert.equal(cases.length,44);
  for(const path of cases){assert.ok(matchRoutes(routes,path),path);assert.ok(isWorkspacePath(path),path);assert.ok(workspaceReturn(path),path);}
  for(const path of ['/workbench/unknown','/watch/unknown','/calendar/unknown','/shortline/history/deeper','/unknown']){assert.equal(matchRoutes(routes,path),null);assert.equal(workspaceReturn(path),null);}
  for(const [path,to,tab] of [['/','/watch',undefined],['/daily-review','/shortline',undefined],['/stock-data','/workbench',undefined],['/watchlist','/my-stocks','watch'],['/portfolio','/my-stocks','hold'],['/watch/market','/shortline',undefined],['/s','/workbench',undefined]]){
@@ -40,5 +40,6 @@ test('actual router retains all routes, aliases, lazy loading and exact safe ret
  assert.equal(workspaceReturn('/s/600519'),'/s/600519','统一个股页别名');
  // 从回测报告点进个股页再返回，要回得到报告
  assert.equal(workspaceReturn('/modes/report/20261203-190211-a1b2c3'),'/modes/report/20261203-190211-a1b2c3');
+ assert.equal(workspaceReturn('/modes/mode-report/20261203-190211-a1b2c3'),'/modes/mode-report/20261203-190211-a1b2c3');
  assert.equal(workspaceReturn('/modes/report/a/b'),null);
 });
