@@ -1,6 +1,6 @@
 <p align="center"><a href="README.md">简体中文</a> | <b>English</b></p>
 
-<p align="center"><img src="assets/askill/avatar.png" width="96" height="96" alt="Askill logo: the three strokes of the character 王 with a rising candlestick as its vertical stroke"></p>
+<p align="center"><img src="assets/askill/avatar.png" width="96" height="96" alt="Askill logo: the letter K with a candlestick as its stem"></p>
 
 # Askill · 短线王
 

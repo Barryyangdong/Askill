@@ -1,6 +1,6 @@
 <p align="center"><b>简体中文</b> | <a href="README_en.md">English</a></p>
 
-<p align="center"><img src="assets/askill/avatar.png" width="96" height="96" alt="短线王标志：「王」字三横，竖画是一根阳线 K 线"></p>
+<p align="center"><img src="assets/askill/avatar.png" width="96" height="96" alt="短线王标志：字母 K，竖画是一根 K 线"></p>
 
 # 短线王（Askill）
 
