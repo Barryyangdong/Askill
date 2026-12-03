@@ -812,6 +812,7 @@ export const PLUGIN_SCHEMA = {
             properties: {
               id: { type: "string", pattern: "^[a-z][a-z0-9_]{0,31}$" },
               label: NONBLANK, sees: strArray({ uniqueItems: true }), prompt: NONBLANK,
+              promptRefs: strArray({ uniqueItems: true }),
             },
           },
         },

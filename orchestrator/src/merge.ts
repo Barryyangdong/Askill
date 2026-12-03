@@ -216,6 +216,8 @@ export interface Manifest {
    */
   engine: { kind: "local_agent" | "direct" | "none"; binary: string | null; capabilities?: EngineCapabilities };
   constitution: { path: string; sha256: string };
+  /** 这次用到的提示词版本(`id@version#sha8`,见 prompts/README.md);旧运行没有这一项 */
+  prompt_refs?: string[];
   /** 收工检查(stop_guard.ts)整次运行的累计:拦下几次、终止了几个 turn */
   stop_guard: { blocks: number; terminations: number };
 }

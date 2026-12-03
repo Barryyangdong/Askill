@@ -5,6 +5,7 @@
  * 产品随即做收工检查(stop_guard.ts):没通过就带着问题清单再起一个续跑会话,上限见 LOCAL_AGENT_STOP_LIMITS。
  * 所有续跑共用这一轮的时间预算,不会因为续跑把单轮时长放大成几倍。
  */
+import { renderPrompt } from "../prompt_catalog.ts";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -72,20 +73,12 @@ function changedFiles(before: Map<string, string>, after: Map<string, string>): 
   return [...after.entries()].filter(([file, hash]) => before.get(file) !== hash).map(([file]) => file).sort();
 }
 
-const SYSTEM_PROMPT = `
-你正在 ${PRODUCT_NAME} 的受控六阶段执行器中工作。
-宿主 Shell、任意文件读写、浏览器、网络和子 Agent 都不可用。
-只使用显式提供的 VRA MCP 工具：list_run_files、read_run_file、calculate、write_stage、write_report。
-用户消息里若有 shell 命令示例，它们只表达要完成的操作；必须翻译成上述受控工具，不得尝试执行命令。
-产物检查禁止的表达也不能出现在摘要、免责声明或自我说明中；只写中性事实、缺口与修正结果，不复述或列举被禁止的表达。
-严格完成当前阶段产物，最后按给定 JSON Schema 汇报。`.trim();
+/** 研究阶段执行器的系统提示(prompts/core/research/local-agent-system.md) */
+export const localAgentSystemPrompt = (): string => renderPrompt("core.research.local-agent-system", { product_name: PRODUCT_NAME });
 
 /** 续跑会话的提示词:原阶段任务 + 收工检查的问题清单 */
-function continuationPrompt(prompt: string, message: string): string {
-  return `${prompt}\n\n---\n\n` +
-    "**这是同一阶段的续跑会话。** 上一次会话结束时，产品的收工检查没有通过：\n\n" +
-    `${message}\n\n` +
-    "上一次会话已经写好的产物仍在运行目录里：先用 list_run_files / read_run_file 看清现状，只补缺的、改错的，不要从头重来。";
+export function continuationPrompt(prompt: string, message: string): string {
+  return renderPrompt("core.research.continuation", { prompt, message });
 }
 
 export class LocalAgentStageAgent implements AgentRunner {
@@ -127,7 +120,7 @@ export class LocalAgentStageAgent implements AgentRunner {
       sessions += 1;
       try {
         finalResponse = await this.#complete(this.#options.agent, {
-          systemPrompt: SYSTEM_PROMPT,
+          systemPrompt: localAgentSystemPrompt(),
           userPrompt,
           // 不把 --json-schema 与工具放在同一轮：真实 WorkBuddy 会因此直接回汇报、零工具调用。
           // turn 汇报不是真理源；stages/report 产物由受控工具 schema + 编排器 validator 双重强制。

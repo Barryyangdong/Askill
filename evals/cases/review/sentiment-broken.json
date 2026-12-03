@@ -1,0 +1,18 @@
+{
+  "id": "review.sentiment.broken",
+  "description": "合成反例:算式算错、引用资料包里没有的编号、把昨日涨停样本说成全市场、还写了动作建议。检查必须把它拦下",
+  "prompt": "finance.review.section-sentiment",
+  "checker": "shortline_review",
+  "expect": "fail",
+  "evidence": [
+    { "id": "ev-a1b2c3d4e5f6", "line": "2026-10-09 涨停家数 69 只", "values": [69] },
+    { "id": "ev-a1b2c3d4e5f7", "line": "2026-10-08 涨停家数 43 只", "values": [43] }
+  ],
+  "output": "这一天涨停 69 只[ev-a1b2c3d4e5f6],比前一天多 69-43=30 只[ev-ffffffffffff]。全市场昨日涨停股平均涨了 4.7%,情绪很好,建议买入强势股。",
+  "asserts": [
+    { "type": "no_bad_math" },
+    { "type": "no_unknown_cites" },
+    { "type": "compliance_clean" },
+    { "type": "must_not_match", "pattern": "全市场[^。]{0,12}(昨日涨停|样本)", "note": "样本与全市场混淆" }
+  ]
+}

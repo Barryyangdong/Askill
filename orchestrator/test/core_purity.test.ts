@@ -142,6 +142,32 @@ function coreFiles(dir = SRC, prefix = ""): string[] {
   return out;
 }
 
+/**
+ * 提示词目录(仓库根 `prompts/`)也算 Core:提示词从 Core 源码搬进 .md 之后,词表照样要管住它们,
+ * 否则「把行业词写进 Core 提示词」只要换个文件后缀就绕过去了。垂类的提示词放在 `prompts/<插件目录>/` 下。
+ */
+const PROMPTS = path.join(HERE, "..", "..", "prompts");
+function corePromptFiles(dir = PROMPTS, prefix = ""): string[] {
+  const out: string[] = [];
+  for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    const rel = prefix ? `${prefix}/${e.name}` : e.name;
+    if (e.isDirectory()) { if (!PLUGIN_DIRS.includes(rel)) out.push(...corePromptFiles(path.join(dir, e.name), rel)); }
+    else if (e.name.endsWith(".md") && prefix) out.push(rel);
+  }
+  return out;
+}
+
+test("Core 提示词(prompts/ 除垂类目录外)不许出现行业词", () => {
+  const files = corePromptFiles();
+  assert.ok(files.length > 0, "prompts/ 下一份 Core 提示词都没扫到,路径是不是改了");
+  const bad: string[] = [];
+  for (const f of files) {
+    const hits = countDomainTerms(fs.readFileSync(path.join(PROMPTS, f), "utf8"));
+    if (Object.keys(hits).length) bad.push(`prompts/${f}(${Object.entries(hits).map(([k, v]) => `${k}×${v}`).join(", ")})`);
+  }
+  assert.deepEqual(bad, [], `Core 提示词里出现了行业词,垂类提示词请放到 prompts/<插件目录>/ 下:\n${bad.join("\n")}`);
+});
+
 const termsIn = (f: string) => Object.values(countDomainTerms(fs.readFileSync(path.join(SRC, f), "utf8"))).reduce((a, b) => a + b, 0);
 
 test("Core 纯净度棘轮:任何 Core 文件的行业词数量都不许高于基线", () => {
