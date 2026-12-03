@@ -26,7 +26,7 @@ import { readConfiguredDataRoot, resolveDataRoot } from "./data_root.ts";
 import { applyCoreFormats } from "./formats.ts";
 import { nowIso } from "./fsutil.ts";
 import { LEDGER_ENVELOPE_KEYS, currentPlugin, hasPlugin, type LedgerKindDef } from "./plugin.ts";
-import { withExclusive } from "./process_ownership.ts";
+import { OwnershipLockTimeout, withOwnershipLock } from "./process_ownership.ts";
 import { STATE_DB, STATE_DIR, StateDbError, stateDb, stateDbPath, writeTx } from "./state_db.ts";
 
 export type { LedgerKindDef };
@@ -150,18 +150,19 @@ const LOCK_WAIT_MS = 5_000;
 /**
  * 跨进程排他执行(同步)。给仍以文件存放的状态(收件箱、索引、登记簿等)做读-改-写用;台账本身走数据库事务。
  *
- * 🔴 现在是**内核级互斥**:锁是 `<target>.lockdb` 上的 SQLite 写锁(见 `process_ownership.withExclusive`)。
+ * 🔴 现在是**内核级互斥**:锁是 `<target>.lockdb` 上的 SQLite 写锁(`process_ownership.withOwnershipLock`)。
  *    持有者进程退出或被强杀时内核立即释放,没有「判定旧锁失效 → 删除」这一步,也就没有旧实现自认的竞态窗口
  *    (以前用硬链接锁文件 + 判 PID 死活回收,只能降低概率)。本地服务拆成 API 与后台两个常驻进程后,这一点是必需的。
  * ⚠️ 同一进程里持锁时再锁同一个目标会等到超时后报 `locked`(与旧实现相同)。
  * ⚠️ 旧版本留下的 `<target>.lock` 文件不再使用,也不会挡住新版本。
  */
 export function withLock<T>(target: string, fn: () => T): T {
-  const r = withExclusive(target, LOCK_WAIT_MS, fn);
-  if (r.busy) {
-    throw new LedgerError("locked", `${path.basename(target)} 被另一个进程占用超过 ${LOCK_WAIT_MS / 1000} 秒,请稍后重试`);
+  try {
+    return withOwnershipLock(`${target}.lockdb`, fn, LOCK_WAIT_MS);
+  } catch (e) {
+    if (e instanceof OwnershipLockTimeout) throw new LedgerError("locked", `${path.basename(target)} 被另一个进程占用超过 ${LOCK_WAIT_MS / 1000} 秒,请稍后重试`);
+    throw e;
   }
-  return r.value;
 }
 
 /* ---------------- 读写:数据库 ---------------- */
