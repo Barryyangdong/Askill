@@ -20,6 +20,8 @@ export interface EpisodeFill { trade_id: string; type: "opening" | "buy" | "sell
 export interface Episode {
   id: string; symbol: string; name: string; trade_ids: string[]; fills: EpisodeFill[];
   from_opening: boolean; has_split: boolean; dividends: number;
+  /** 最后一次送转的日子(老后端没有) */
+  last_split?: string | null;
   first_buy: string; last_sell: string | null; closed: boolean;
   open_shares: number; avg_cost: number; amount: number;
   gross_pnl: number | null; fees: number | null; fees_are_estimated: boolean | null;
@@ -33,6 +35,8 @@ export interface JournalRow {
   episode: Episode | null; tag_id: string | null;
   playbook: string | null; as_planned: boolean | null;
   planned_stop: number | null; planned_target: number | null; plan_late: boolean;
+  /** 止损 / 目标是送转之前写的(老后端没有) */
+  plan_before_split?: boolean;
   note: string; pnl_pct: number | null; realized_pnl: number | null; hold_days: number | null;
 }
 export interface Problem { id: string; symbol: string; why: string }
@@ -79,6 +83,8 @@ export type Violations = Off | {
 export interface AtRiskPosition {
   key: string; symbol: string; name: string; date: string; playbook: string | null; shares: number; avg_cost: number; capital: number;
   planned_stop: number | null; planned_target: number | null; plan_late: boolean; at_risk: number | null; at_risk_pct: number | null; bounded: boolean;
+  /** 止损是送转之前写的:价位对不上送转后的成本,在险按不知道算(老后端没有) */
+  stop_before_split?: boolean;
 }
 export type AtRisk = Off | {
   available: true; positions: AtRiskPosition[]; position_count: number; total_capital: number; total_at_risk: number;

@@ -19,10 +19,11 @@ type Ready = Extract<JournalView, { available: true }>;
 const FILL_LABEL: Record<EpisodeFill["type"], string> = { opening: "期初", buy: "买", sell: "卖" };
 
 /** 成交价位小图:横轴是成交先后,买点涨色、卖点跌色,虚线是买入均价。只画形状,不标数 */
-export function FillsChart({ fills, avg }: { fills: readonly EpisodeFill[]; avg: number }) {
+/** avg = null:中间有送转,前后价位不在一个尺度上,不画均价线 */
+export function FillsChart({ fills, avg }: { fills: readonly EpisodeFill[]; avg: number | null }) {
   if (fills.length < 2) return null;
   const W = 520, H = 96, PAD = 10;
-  const prices = [...fills.map((f) => f.price), avg];
+  const prices = [...fills.map((f) => f.price), ...(avg === null ? [] : [avg])];
   const lo = Math.min(...prices), hi = Math.max(...prices);
   const span = hi - lo || hi * 0.01 || 1;
   const x = (i: number) => PAD + (i * (W - PAD * 2)) / (fills.length - 1);
@@ -30,7 +31,7 @@ export function FillsChart({ fills, avg }: { fills: readonly EpisodeFill[]; avg:
   const path = fills.map((f, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(f.price).toFixed(1)}`).join(" ");
   return (
     <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="这一轮成交价位的先后" className="h-24 w-full">
-      <line x1={PAD} x2={W - PAD} y1={y(avg)} y2={y(avg)} stroke="hsl(var(--text-3))" strokeDasharray="3 3" strokeWidth={1} />
+      {avg !== null && <line x1={PAD} x2={W - PAD} y1={y(avg)} y2={y(avg)} stroke="hsl(var(--text-3))" strokeDasharray="3 3" strokeWidth={1} />}
       <path d={path} fill="none" stroke="hsl(var(--line-strong))" strokeWidth={1} />
       {fills.map((f, i) => (
         <circle key={f.trade_id} cx={x(i)} cy={y(f.price)} r={3.5}
@@ -79,7 +80,7 @@ export function TradeDetail({ r, v, env, hide, act, onDone }: { r: JournalRow; v
       {ep && (
         <section>
           <h3 className="mb-1.5 text-micro text-3">成交({ep.fills.length} 笔)</h3>
-          {hide ? <p className="text-3">隐私模式下不画价位图:点的高低就是你的成交价。</p> : <FillsChart fills={ep.fills} avg={ep.avg_cost} />}
+          {hide ? <p className="text-3">隐私模式下不画价位图:点的高低就是你的成交价。</p> : <FillsChart fills={ep.fills} avg={ep.has_split ? null : ep.avg_cost} />}
           <table className="num mt-1 w-full text-caption">
             <thead>
               <tr className="border-b border-line text-micro text-3">
@@ -119,7 +120,8 @@ export function TradeDetail({ r, v, env, hide, act, onDone }: { r: JournalRow; v
         {(r.planned_stop !== null || r.planned_target !== null) && (
           <p><span className="text-3">计划 </span>止损 {r.planned_stop === null ? "没写" : hideIf(hide, String(r.planned_stop))}
             {r.planned_target !== null && ` · 目标 ${hideIf(hide, String(r.planned_target))}`}
-            {r.plan_late && <span className="ml-1 text-warning">事后补</span>}</p>
+            {r.plan_late && <span className="ml-1 text-warning">事后补</span>}
+            {r.plan_before_split && <span className="ml-1 text-warning">送转前写的,价位要按送转后的重写</span>}</p>
         )}
         {r.note && <p className="whitespace-pre-wrap"><span className="text-3">备注 </span><span className="text-2">{note}</span></p>}
       </section>

@@ -56,6 +56,7 @@ export function AtRiskPanel({ a, settings, hide, act }: { a: AtRisk; settings: J
                 <td className={cn("px-2 py-1.5 text-right", !p.bounded && "text-warning")}>
                   {p.planned_stop === null ? "没写" : hideIf(hide, priceText(p.planned_stop))}
                   {p.plan_late && <span className="ml-1 text-micro text-warning">事后补</span>}
+                  {p.stop_before_split && <span className="ml-1 text-micro text-warning" title="送转之后股数变了、成本变低,这个止损价是送转前的价位;按送转后的价位重写一次才算得出在险">送转前写的</span>}
                 </td>
                 <td className={cn("px-2 py-1.5 text-right font-semibold", p.bounded ? "text-2" : "text-warning")}>
                   {p.at_risk === null ? "不知道" : minus(p.at_risk, hide)}

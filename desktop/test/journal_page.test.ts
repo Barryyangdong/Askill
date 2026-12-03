@@ -365,6 +365,15 @@ test("单笔详情:成交逐笔、价位小图、算上分红;隐私模式遮价
   assert.match(o.text, /补成交/);
 });
 
+test("在险资金:送转前写的止损标出来,在险写不知道", async () => {
+  assert.ok(VIEW.at_risk.available);
+  if (!VIEW.at_risk.available) return;
+  const at_risk = { ...VIEW.at_risk, positions: VIEW.at_risk.positions.map((p, i) => (i === 0 ? { ...p, stop_before_split: true, at_risk: null, at_risk_pct: null, bounded: false } : p)) };
+  const { text } = await render("RecordsTab.tsx", "RecordsTab", { v: { ...VIEW, at_risk }, env: done(ENV), hide: false, act: noop });
+  assert.match(text, /送转前写的/);
+  assert.match(text, /不知道/);
+});
+
 test("没有交易:起步页三步加一个主操作,不是一句「暂无数据」", async () => {
   const { text } = await render("RecordsTab.tsx", "RecordsTab", { v: { ...VIEW, rows: [] }, env: done(ENV), hide: false, act: noop });
   assert.match(text, /还没有交易记录/);
