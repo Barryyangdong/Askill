@@ -2,7 +2,8 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { workspaceReturn } from "@/lib/workspaceJourney";
 import { BookOpenCheck, Layers, RefreshCw, SearchCheck, ShieldAlert } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { PageTabs, type PageTab } from "@/components/ui/PageTabs";
+import { Tabs } from "@/components/ui/Tabs";
+import type { LucideIcon } from "lucide-react";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { cn } from "@/lib/utils";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
@@ -18,7 +19,7 @@ import { PlanReview } from "@/journal/PlanReview";
 import { Notice } from "@/components/ui/Notice";
 
 type Tab = "records" | "risk" | "review" | "modes" | "plans";
-const TABS: PageTab<Tab>[] = [
+const TABS: { key: Tab; label: string; icon: LucideIcon }[] = [
   { key: "records", label: "交易记录", icon: BookOpenCheck },
   { key: "risk", label: "风险与纪律", icon: ShieldAlert },
   { key: "review", label: "复查", icon: SearchCheck },
@@ -71,7 +72,8 @@ export function Journal() {
       {staleWhy && st.state === "done" && (
         <p role="status" className="mb-3 text-xs alert-warn">这次没读到最新数据（{staleWhy}），下面是上一次读到的。</p>
       )}
-      <PageTabs label="交易日志的分页" value={tab} onChange={pick} options={TABS} />
+      <Tabs variant="nav" label="交易日志的分页" className="mb-4" value={tab} onChange={pick}
+        options={TABS.map(({ key, label, icon: Icon }) => ({ key, label: <><Icon className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />{label}</> }))} />
 
       {tab === "plans" ? <PlanReview hide={hide}/> : st.state === "loading" ? <p role="status" className="glass p-6 text-sm text-muted-foreground">交易日志加载中…</p>
         : st.state === "failed" ? <p role="status" className="glass p-6 text-sm text-muted-foreground">交易日志没读到：{st.why}。可点右上角刷新重试。</p>

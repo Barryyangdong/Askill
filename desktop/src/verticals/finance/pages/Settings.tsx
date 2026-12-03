@@ -1,9 +1,10 @@
 import { Check, Cpu, Database, ExternalLink, KeyRound, LoaderCircle, RefreshCw, ShieldCheck, SquareTerminal, Terminal, Trash2, Wrench, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Inbox } from "./Inbox";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { WorkBuddySetup } from "@/components/WorkBuddySetup";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { Tabs } from "@/components/ui/Tabs";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Disclaimer } from "@/components/ui/Disclaimer";
@@ -138,16 +139,19 @@ function ActionRow(
   );
 }
 
+type SettingsSection = "ai" | "notifications" | "data" | "about";
+const SETTINGS_SECTIONS: { key: SettingsSection; label: string }[] = [
+  { key: "ai", label: "AI 接入" }, { key: "notifications", label: "通知" }, { key: "data", label: "数据与维护" }, { key: "about", label: "关于" },
+];
+
 export function Settings() {
   const [params] = useSearchParams();
+  const navigate = useNavigate();
   const section = params.has("setup") ? "ai" : params.get("section") || "ai";
   return <>
-    <nav aria-label="设置分类" className="workspace-tabs mb-4">
-      {([["ai", "AI 接入"], ["notifications", "通知"], ["data", "数据与维护"], ["about", "关于"]] as const).map(([id, label]) =>
-        <Link key={id} to={id === "ai" ? "/settings" : "/settings?section=" + id}
-          aria-current={id === section ? "page" : undefined}
-          className={id === section ? "flex h-6 items-center whitespace-nowrap rounded-[3px] bg-selected px-2.5 text-xs font-medium text-1" : "flex h-6 items-center whitespace-nowrap px-2.5 text-xs text-2 hover:text-1"}>{label}</Link>)}
-    </nav>
+    {/* 分区跟着地址走（?section=），换分区就是换地址：前进后退、书签都对得上 */}
+    <Tabs variant="nav" label="设置分类" className="mb-4" value={section as SettingsSection} options={SETTINGS_SECTIONS}
+      onChange={(id) => navigate(id === "ai" ? "/settings" : "/settings?section=" + id)} />
     {section === "notifications" ? <Inbox settings /> : section === "data" ? <DataSettings /> : section === "about" ? <AboutSettings /> : <AiSettings />}
   </>;
 }
