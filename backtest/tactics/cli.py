@@ -43,12 +43,12 @@ def indicators() -> dict:
     starts = effective_starts(status)
     items = []
     for spec in catalog().values():
-        local = starts.get("daily" if spec["group"] == "sim" else spec["group"])   # sim = 模拟账户算的，有行情就有
-        effective = max(local, spec["data_start"]) if local else None
+        local = starts.get(spec["group"])            # sim = 模拟账户算的，有行情就有；live = 没有历史来源
+        effective = max(local, spec["data_start"]) if local and spec["data_start"] else None
         items.append({**spec, "effective_start": effective, "available": effective is not None})
     missing = json.loads((_HERE / "not_in_phase1.json").read_text(encoding="utf-8"))
     return {"indicators": items, "panel": {"first": status["first"], "last": status["last"], "days": status["days"]},
-            "not_in_phase1": missing["items"],
+            "not_in_phase1": missing["items"], "side": status.get("columns") or {},
             "note": "effective_start 是本机实际从哪天起有这个指标；回测区间早于它的那些交易日，用到它的条件按缺数据处理并列在报告的 rejected_conditions 里"}
 
 

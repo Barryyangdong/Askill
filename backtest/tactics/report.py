@@ -140,7 +140,7 @@ def build(engine: Engine, t: dict, oos_ratio: float) -> dict:
     event_days = engine.event_days
     total_days = len(event_days)
     funnel = dict(engine.funnel)
-    for key in ("no_buy_data", "halted", "limit_open", "ex_right", "holding", "counted"):
+    for key in ("no_buy_data", "halted", "limit_open", "no_minute", "no_trigger", "ex_right", "holding", "counted"):
         funnel[key] = 0
     samples_out: list[dict] = []
     tier_trades: dict[int, list[dict]] = {h: [] for h in engine.holds}
@@ -148,7 +148,8 @@ def build(engine: Engine, t: dict, oos_ratio: float) -> dict:
     tier_ex = {h: 0 for h in engine.holds}
     for s in engine.samples:
         view: dict[str, Any] = {"event_date": s.event_date, "code": s.code, "name": s.name, "buy_date": s.buy_date,
-                                "buy_price": _r(s.buy_px, 3)}
+                                "buy_price": _r(s.buy_px, 3), "buy_time": s.buy_time, "buy_group": s.buy_group,
+                                "theme": s.theme}
         if s.status != "filled":
             funnel[s.status] += 1
             view.update({"status": s.status, "status_label": FUNNEL_LABEL[s.status], "sell_date": None,
@@ -215,6 +216,9 @@ def build(engine: Engine, t: dict, oos_ratio: float) -> dict:
         "samples": samples_out,
         "event_days": total_days,
         "rejected_conditions": rejected_conditions(engine.conditions(), event_days),
+        "minute": {"used": engine.needs_minute, "missing_hold_days": engine.minute_missing_days,
+                   "note": "missing_hold_days = 要用分钟线判「跌破分时均价」、而那天这只持仓没有分钟线的持仓·日数（那天这个卖点不判）；"
+                           "没有分钟线的买入日记在样本去向的「缺分钟数据」"} if engine.needs_minute else None,
     }
 
 
@@ -287,7 +291,18 @@ def resolve_range(rng: Any, days: list[str], today: date,
 
 def effective_starts(status: dict) -> dict[str, Optional[str]]:
     cols = status.get("columns") or {}
-    return {group: (cols.get(group) or {}).get("start") for group in ("daily", "prev", "lb", "pool")}
+    out: dict[str, Optional[str]] = {group: (cols.get(group) or {}).get("start") for group in GROUPS}
+    seal = [d for d in (out.get("pool"), out.get("minute")) if d]
+    out["seal"] = min(seal) if seal else None                 # 首封时间、开板次数：涨停池快照或逐笔推算，有一个就有
+    out["cap"] = out.get("cap") or out.get("pool")            # 换手率、流通市值：有股本用股本，否则只有涨停池快照日
+    theme = [d for d in (out.get("theme"), out.get("pool")) if d]
+    out["theme_any"] = min(theme) if theme else None          # 题材涨停家数等：成分快照或涨停原因快照，有一个就有
+    out["sim"] = out.get("daily")
+    out["live"] = None
+    return out
+
+
+GROUPS = ("daily", "prev", "lb", "pool", "cap", "lhb", "minute", "theme", "roll", "algo")
 
 
 def rejected_conditions(engine_conditions: list, event_days: list[str]) -> list[dict]:
@@ -367,8 +382,10 @@ def prepare(rng: Any, root: Optional[Path], today: date) -> Prepared:
                     days[first_idx - 1] if first_idx > 0 else None, notes, effective_starts(status))
 
 
-def stream_days(load_from: str, load_to: str, days: list[str], root: Optional[Path]) -> Iterator[dict]:
-    """按日期顺序读 days 里 [load_from, load_to] 的面板，边读边自检派生链；读到不连贯的就抛 PanelChanging。"""
+def stream_days(load_from: str, load_to: str, days: list[str], root: Optional[Path], *, minute: bool = False,
+                minute_from: Optional[str] = None) -> Iterator[dict]:
+    """按日期顺序读 days 里 [load_from, load_to] 的面板，边读边自检派生链；读到不连贯的就抛 PanelChanging。
+    每天挂上题材成分；minute=True 时从 minute_from 起再挂上分钟线（盘中买点、跌破分时均价、盘中风控要用）。"""
     prev: Optional[dict] = None
     for d in days:
         if not load_from <= d <= load_to:
@@ -380,7 +397,7 @@ def stream_days(load_from: str, load_to: str, days: list[str], root: Optional[Pa
         if panel.chain_broken(prev, day):
             raise PanelChanging(d)
         prev = day
-        yield day
+        yield panel.attach(day, root, minute=minute and (minute_from is None or d >= minute_from))
 
 
 def with_stable_panel(fn: Callable[[], T], *, tries: int = 3, wait: float = 1.0) -> T:
@@ -442,7 +459,8 @@ def run_backtest(req: dict, *, root: Optional[Path] = None, today: Optional[date
     def once() -> tuple[Prepared, dict]:
         prep = prepare(req.get("range"), root, today)
         engine = Engine(t, cfg, prep.starts)
-        for day in stream_days(prep.load_from, prep.days[-1], prep.days, root):
+        for day in stream_days(prep.load_from, prep.days[-1], prep.days, root, minute=engine.needs_minute,
+                               minute_from=prep.start):
             engine.feed(day, prep.mode_of(day["date"]))
         engine.finish()
         return prep, build(engine, t, oos_ratio)

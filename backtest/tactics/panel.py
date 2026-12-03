@@ -30,8 +30,14 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import IO, Any, Callable, Iterator, Optional
 
+from backtest.tactics import readings
 from backtest.tactics.limits import (EPS, NameHistory, board_of, day_flags, is_stock, limit_band, limit_prices,
                                      name_is_st)
+from backtest.tactics.sources import capital as capital_src
+from backtest.tactics.sources import lhb as lhb_src
+from backtest.tactics.sources import minute as minute_src
+from backtest.tactics.sources import store as side_store
+from backtest.tactics.sources import themes as themes_src
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = 1
@@ -41,6 +47,12 @@ COLS = RAW_COLS + ["board", "halt", "st", "nolimit", "up", "dn", "zt", "touch", 
                    "streak", "seen", "lb", "xr", "ld", "ld_approx",
                    "first_seal", "seal_fund", "broken_times", "turnover", "float_cap", "tags"]
 POOL_COLS = ["first_seal", "seal_fund", "broken_times", "turnover", "float_cap", "tags"]
+# 旁路数据并进来的列：流通 / 总股本（万股）、是否上龙虎榜、席位类型、游资名、逐笔推的首封时间与开板次数、竞价量（手）、
+# 近 250 个面板日的涨停天数 / 触板天数 / 实际天数
+SIDE_COLS = ["fs", "ts", "lhb", "seat", "hot", "mfs", "mot", "auc", "zt250", "touch250", "n250"]
+COLS = COLS + SIDE_COLS
+DERIVE_VERSION = 3                    # 派生口径的版本：变了就整条链重算
+HISTORY_DAYS = 260                    # 重算前要重放多少个面板日来恢复滚动状态
 INDEX_KEY = "sh000001"
 GAP_SHARE = 0.2                       # 前收对不上昨收的股票超过这个比例，判为中间缺了交易日
 TAIL_DAYS = 4                         # 距今这么多个自然日内的 404 不记成「非交易日」，下次还会再试
@@ -417,11 +429,23 @@ def _listing_day(code: str, name: str, day: str, listed: Optional[str], prev: Op
 
 
 def derive_day(raw: dict, prev: Optional[dict], names: Optional[NameHistory] = None,
-               pool: Optional[dict[str, dict]] = None) -> dict:
+               pool: Optional[dict[str, dict]] = None, side: Optional[dict] = None,
+               hist: Optional[readings.History] = None) -> dict:
     """由原始行（raw_day 的输出或已派生过的文件）和前一个面板日算出当日完整面板。
 
     prev 为 None = 链的起点：除权因子未知、连板数只能从这一天起数。只读 prev，不读任何更晚的数据。
+    side：这一天的旁路数据 {"capital": Capital, "lhb": {代码: …} 或 None, "minute": facts_of() 或 None, "member": 题材成分或 None}。
+    hist：前面的面板日攒下的滚动状态（readings.History）；不给就当这是第一天。
     """
+    side = side or {}
+    hist = hist if hist is not None else readings.History()
+    cap: Any = side.get("capital")
+    lhb_day: Optional[dict] = side.get("lhb")
+    minute_day: Optional[dict] = side.get("minute")
+    m_facts: dict = (minute_day or {}).get("facts") or {}
+    m_codes = set((minute_day or {}).get("codes") or [])
+    m_auc: dict = (minute_day or {}).get("auc") or {}
+    xdiv: dict[str, list] = {}
     names = names or NameHistory.load()
     day = raw["date"]
     idx = {c: i for i, c in enumerate(raw["cols"])}
@@ -468,18 +492,66 @@ def derive_day(raw: dict, prev: Optional[dict], names: Optional[NameHistory] = N
         else:
             xr = 1.0
         extra = (pool or {}).get(code) or {}
+        fs, ts = cap.shares(code, day) if cap else (None, None)
+        if cap and xr is not None and abs(xr - 1.0) > 1e-9:
+            div = cap.dividend(code, day)
+            if div:
+                xdiv[code] = div
+        on_lhb = None if lhb_day is None else lhb_day.get(code)
+        fact = m_facts.get(code) or {}
+        has_min = code in m_codes
+        zt250, touch250, n250 = hist.roll(code, flags["zt"], flags["touch"])
+        auc = m_auc.get(code)
         rows.append([code, name, mkt, pc, o, h, low, c, vol, amt, board_of(code), halt, st, band is None, up, dn,
                      flags["zt"], flags["touch"], flags["zb"], flags["yz"], flags["dt"], flags["touch_dt"],
-                     streak, seen, lb, xr, ld, ld_approx] + [extra.get(k) for k in POOL_COLS])
+                     streak, seen, lb, xr, ld, ld_approx] + [extra.get(k) for k in POOL_COLS] +
+                    [fs, ts, None if lhb_day is None else on_lhb is not None,
+                     None if lhb_day is None else (on_lhb or {}).get("seats") or [],
+                     None if lhb_day is None else (on_lhb or {}).get("hot") or [],
+                     fact.get("first_seal") if has_min else None,
+                     (fact.get("open_times", 0) if flags["touch"] else 0) if has_min else None,
+                     auc[1] if auc else None, zt250, touch250, n250])
 
     out = {"schema": SCHEMA, "date": day, "source": raw.get("source", "tdx_daily_package"), "derived": True,
            "prev_date": None if chain_start or prev is None else prev["date"], "chain_index": chain_index,
            "gap_before": gap_before, "index": raw.get("index") or {},
            "pool": {"available": bool(pool), "source": f"{POOL_SNAPSHOT} 定稿快照" if pool else None,
                     "reason": None if pool else POOL_MISSING},
-           "cols": COLS, "rows": rows}
+           "side": {"capital": bool(cap), "lhb": lhb_day is not None, "minute": len(m_codes) if minute_day is not None else None},
+           "xdiv": xdiv, "cols": COLS, "rows": rows}
     out["market"] = market_readings(out, None if chain_start else prev)
+    readings.extend(out, None if chain_start else prev, hist, side.get("member"))
     return out
+
+
+def load_side(day: str, root: Optional[Path] = None) -> dict:
+    """这一天的旁路数据（只读本机文件）。"""
+    cap = capital_src.Capital.load(root)
+    return {"capital": cap if cap else None, "lhb": lhb_src.load(day, root), "minute": minute_src.facts_of(day, root),
+            "member": themes_src.membership(day, root)}
+
+
+def side_sig(day: str, root: Optional[Path] = None) -> list:
+    """旁路数据的指纹（不读文件内容）：变了这一天就要重算。"""
+    def stamp(path: Path) -> int:
+        try:
+            return int(path.stat().st_mtime)
+        except OSError:
+            return 0
+    member = themes_src.membership(day, root)
+    return [capital_src.path(root).exists(), stamp(side_store.day_file("lhb", day, root)),
+            stamp(side_store.day_file("minute", day, root)), member["ref"] if member else None]
+
+
+def attach(day: dict, root: Optional[Path] = None, *, minute: bool = False) -> dict:
+    """回测读面板时把题材成分（按题材表记的快照日）和（需要时）分钟线挂到 day 上。不改磁盘文件。"""
+    table = day.get("themes")
+    if table and "membership" not in day:
+        day["membership"] = themes_src.membership(str(table["ref"]), root)
+    if minute and "minute" not in day:
+        data = minute_src.load(day["date"], root)
+        day["minute"] = None if data is None else data.get("codes") or {}
+    return day
 
 
 def market_readings(day: dict, prev: Optional[dict]) -> dict:
@@ -666,20 +738,31 @@ def _rederive(*, root: Optional[Path], meta: Optional[dict], since: Optional[str
     start: Optional[int] = None
     for i, day in enumerate(days):
         known = info.get(day)
-        if known is None or (since is not None and day >= since) or bool(known.get("pool")) != (day in pools):
+        if (known is None or (since is not None and day >= since) or bool(known.get("pool")) != (day in pools)
+                or known.get("v") != DERIVE_VERSION or known.get("side") != side_sig(day, root)):
             start = i
             break
     if start is not None:
         names = NameHistory.load()
         tmp = panel_dir(root) / DERIVE_TMP
         shutil.rmtree(tmp, ignore_errors=True)
-        prev: Optional[dict] = read_day(days[start - 1], root) if start > 0 else None
+        prev: Optional[dict] = None
+        hist = readings.History()
+        for day in days[max(0, start - HISTORY_DAYS):start]:
+            prev = read_day(day, root)
+            hist.push(prev)
         fresh: dict[str, dict] = {}
         for day in days[start:]:
-            data = derive_day(read_day(day, root), prev, names, pools.get(day))
+            sig = side_sig(day, root)
+            data = derive_day(read_day(day, root), prev, names, pools.get(day), load_side(day, root), hist)
             write_day(data, root, base=tmp)
+            hist.push(data)
             fresh[day] = {"gap": bool(data["gap_before"]), "pool": bool(data["pool"]["available"]),
-                          "lb_null": data["market"].get("max_lb") is None, "prev": data["prev_date"] is not None}
+                          "lb_null": data["market"].get("max_lb") is None, "prev": data["prev_date"] is not None,
+                          "v": DERIVE_VERSION, "side": sig, "cap": bool(data["side"]["capital"]),
+                          "lhb": bool(data["side"]["lhb"]), "minute": data["side"]["minute"] is not None,
+                          "theme": data.get("themes") is not None,
+                          "theme_exact": bool(data.get("themes")) and not data["themes"]["approx"]}
             prev = data
             progress.info["current"] = day
             if len(fresh) % 20 == 0:
@@ -704,6 +787,22 @@ def refresh_meta(meta: dict, root: Optional[Path] = None) -> dict:
     lb_from = later[0] if later else None
     prev_days = [d for d in days if info.get(d, {}).get("prev")]
     prev_from = prev_days[0] if prev_days else None
+
+    def first_with(key: str) -> Optional[str]:
+        hit = [d for d in days if info.get(d, {}).get(key)]
+        return hit[0] if hit else None
+
+    def tail_from(key: str) -> Optional[str]:
+        """从哪天起到面板最后一天连续都有（中间有洞的话取洞之后）。"""
+        start: Optional[str] = None
+        for d in days:
+            start = (start or d) if info.get(d, {}).get(key) else None
+        return start
+
+    last_gap = gaps[-1] if gaps else None
+    chain = [d for d in days if last_gap is None or d >= last_gap]
+    theme_from = first_with("theme")
+    theme_days = [d for d in days if theme_from and d >= theme_from]
     meta.update({
         "schema": SCHEMA, "source": "通达信盘后包（不复权日线）", "first": days[0] if days else None,
         "last": days[-1] if days else None, "days": len(days), "gaps": gaps, "pool_days": pool_days,
@@ -716,6 +815,20 @@ def refresh_meta(meta: dict, root: Optional[Path] = None) -> dict:
             "lb": {"start": lb_from, "source": "自算", "note": "连板数从面板起点起数；起点之前延续过来的连板数不全，记为缺数据"},
             "pool": {"start": pool_days[0] if pool_days else None, "source": f"本机 {POOL_SNAPSHOT} 定稿快照（东财涨停池 + 同花顺涨停原因）",
                      "days": len(pool_days), "note": POOL_MISSING + "；只有当日涨停股有值"},
+            "cap": {"start": first_with("cap"), "source": "通达信除权除息与股本变迁（历史流通 / 总股本）",
+                    "note": "换手率、流通市值、总市值、量比里的换手口径；北交所没有股本记录"},
+            "lhb": {"start": tail_from("lhb"), "source": "东财数据中心龙虎榜", "days": sum(1 for d in days if info.get(d, {}).get("lhb")),
+                    "note": "按日回补；没回补到的日子是缺数据"},
+            "minute": {"start": tail_from("minute"), "source": "通达信历史逐笔合成 1 分钟线",
+                       "days": sum(1 for d in days if info.get(d, {}).get("minute")),
+                       "note": "只覆盖分钟池（当日或前两个交易日触及过涨停的沪深股票）；从最近的交易日往回补"},
+            "theme": {"start": theme_days[1] if len(theme_days) > 1 else None, "source": "腾讯板块成分（概念 + 申万二级行业）",
+                      "exact_from": first_with("theme_exact"),
+                      "note": "exact_from 之前用的是后来的成分快照回看，是近似；入池天数、升降这类要用到前一日的读数从第二天起有"},
+            "roll": {"start": chain[119] if len(chain) >= 120 else None, "source": "自算",
+                     "note": "近 1 年（250 个面板日）的涨停次数与封板成功率：面板不足 250 日时按已有天数算，至少 120 日"},
+            "algo": {"start": chain[19] if len(chain) >= 20 else None, "source": "自算",
+                     "note": "情绪周期、节奏、趋势状态、开仓打分这类要回看 10–20 个面板日的算法读数"},
         },
     })
     write_meta(meta, root)

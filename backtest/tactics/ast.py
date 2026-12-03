@@ -13,13 +13,15 @@ from typing import Any, Optional
 
 HERE = Path(__file__).resolve().parent
 MAX_ITEMS = 10
-MAX_EXITS = 6
+MAX_EXITS = 8
+MAX_BUY_GROUPS = 5
 MAX_HOLD_TIERS = 6
 MAX_HOLD_DAYS = 60
 MAX_TOP = 50
 MAX_DEFER = 5
 OFFSETS = (0, -1, -2)
-EXIT_TYPES = ("board_break", "stop_loss", "take_profit", "trailing", "limit_broken")
+EXIT_TYPES = ("board_break", "stop_loss", "take_profit", "trailing", "limit_broken", "below_vwap", "theme_fade", "custom")
+CUSTOM_EXIT_LAYERS = ("holding", "stock", "market")
 OP_TEXT = {">=": "≥", "<=": "≤", ">": ">", "<": "<", "between": "介于", "is": "为", "in": "属于", "not_in": "不属于"}
 LAYER_OF_BLOCK = {"pool_exclude": "stock", "timing": "market", "theme": "theme", "stock": "stock"}
 DEFAULTS: dict[str, Any] = {
@@ -29,6 +31,7 @@ DEFAULTS: dict[str, Any] = {
     "theme": {"mode": "all", "items": []},
     "stock": {"mode": "all", "items": []},
     "rank": {"by": "amount", "dir": "desc", "top": 5, "skip_prev_selected": True},
+    "buy_groups": [],
     "fill": {"at": "open", "skip_limit_open": True, "defer_days": 0},
     "exits": [],
     "hold_days": [1, 3, 5, 10],
@@ -64,6 +67,15 @@ def normalize(tactic: dict) -> dict:
         out[block] = [_norm_condition(c) for c in out[block]]
     for block in ("timing", "theme", "stock"):
         out[block]["items"] = [_norm_condition(c) for c in out[block]["items"]]
+    out["buy_groups"] = [{**g, "items": [_norm_condition(c) for c in g.get("items", [])]} for g in out["buy_groups"]]
+    if out["buy_groups"]:
+        out["fill"]["at"] = "intraday"
+    exits = []
+    for item in out["exits"]:
+        if isinstance(item, dict) and item.get("type") == "custom":
+            item = {**item, "items": [_norm_condition(c) for c in item.get("items", [])]}
+        exits.append(item)
+    out["exits"] = exits
     if "default_hold" not in tactic and out["hold_days"]:
         out["default_hold"] = max(out["hold_days"])
     return out
@@ -124,7 +136,9 @@ def validate(tactic: Any) -> list[dict]:
         err("stock", "至少要有一条择股或择题材条件，否则等于选中全市场")
 
     _check_rank(tactic.get("rank", DEFAULTS["rank"]), err)
-    _check_fill(tactic.get("fill", DEFAULTS["fill"]), err)
+    groups = tactic.get("buy_groups", [])
+    _check_buy_groups(groups, err)
+    _check_fill(tactic.get("fill", DEFAULTS["fill"]), err, bool(groups) and isinstance(groups, list))
     _check_exits(tactic.get("exits", []), err)
 
     hold = tactic.get("hold_days", DEFAULTS["hold_days"])
@@ -159,9 +173,40 @@ def _check_items(items: list, path: str, layer: str, err) -> None:
         check_condition(cond, f"{path}[{i}]", layer, err)
 
 
-LAYER_TEXT = {"market": "大盘层，只能放在择时里（模式里还可以放进仓位档位、启用条件和风控）", "theme": "题材层，只能放在择题材里",
-              "stock": "个股层，只能放在股票池或择股里", "account": "账户层，只能放在模式的风控规则里",
-              "holding": "持仓层，只作为模拟账本里每只持仓的读数，还不能写进条件"}
+LAYER_TEXT = {"market": "大盘层，可以放在择时和自定义卖出条件里（模式里还可以放进仓位档位、启用条件和风控）",
+              "theme": "题材层，只能放在择题材里",
+              "stock": "个股层（盘后），可以放在股票池、择股和自定义卖出条件里",
+              "intraday": "个股层（盘中），只能放在盘中买点组里",
+              "account": "账户层，只能放在模式的风控规则里",
+              "holding": "持仓层，可以放在战法的自定义卖出条件和模式的风控规则里"}
+
+
+def _check_buy_groups(groups: Any, err) -> None:
+    """盘中买点组：组与组之间任一满足即买，组内同一分钟全部满足。"""
+    if not isinstance(groups, list):
+        err("buy_groups", "盘中买点组必须是数组")
+        return
+    if len(groups) > MAX_BUY_GROUPS:
+        err("buy_groups", f"盘中买点组最多 {MAX_BUY_GROUPS} 组，现在有 {len(groups)} 组")
+    for i, group in enumerate(groups):
+        path = f"buy_groups[{i}]"
+        if not isinstance(group, dict):
+            err(path, "买点组必须是 {name, items} 对象")
+            continue
+        for key in group:
+            if key not in ("name", "items"):
+                err(f"{path}.{key}", f"不认识的字段「{key}」")
+        name = group.get("name", "")
+        if not isinstance(name, str) or len(name) > 20:
+            err(f"{path}.name", "买点组名称最多 20 个字")
+        items = group.get("items")
+        if not isinstance(items, list) or not items:
+            err(f"{path}.items", "每个买点组至少要有一条盘中条件")
+            continue
+        if len(items) > MAX_ITEMS:
+            err(f"{path}.items", f"每个买点组最多 {MAX_ITEMS} 条条件，现在有 {len(items)} 条")
+        for j, cond in enumerate(items):
+            check_condition(cond, f"{path}.items[{j}]", "intraday", err)
 
 
 def check_condition(cond: Any, path: str, layer: Any, err) -> None:
@@ -175,7 +220,7 @@ def check_condition(cond: Any, path: str, layer: Any, err) -> None:
             err(f"{path}.{key}", f"不认识的字段「{key}」")
     spec = catalog().get(str(cond.get("ind")))
     if spec is None:
-        err(f"{path}.ind", f"没有「{cond.get('ind')}」这个指标（第一期没有的指标见 CONTRACT.md）")
+        err(f"{path}.ind", f"没有「{cond.get('ind')}」这个指标（做不了的指标见 not_in_phase1.json）")
         return
     label = spec["label"]
     if spec["layer"] not in allowed_layers:
@@ -249,15 +294,18 @@ def _check_rank(rank: Any, err) -> None:
         err("rank.skip_prev_selected", "是否去掉前一日已入选的必须是 true 或 false")
 
 
-def _check_fill(fill: Any, err) -> None:
+def _check_fill(fill: Any, err, intraday: bool = False) -> None:
     if not isinstance(fill, dict):
         err("fill", "回测成交必须是 {at, skip_limit_open, defer_days} 对象")
         return
     for key in fill:
         if key not in ("at", "skip_limit_open", "defer_days"):
             err(f"fill.{key}", f"不认识的字段「{key}」")
-    if fill.get("at", "open") not in ("open", "close"):
-        err("fill.at", "买入时点只能是 open（T+1 开盘）或 close（T+1 收盘）")
+    at = fill.get("at", "open")
+    if at == "intraday" and not intraday:
+        err("fill.at", "买入时点 intraday（盘中买点）要先填盘中买点组 buy_groups")
+    elif at not in ("open", "close", "intraday"):
+        err("fill.at", "买入时点只能是 open（T+1 开盘）、close（T+1 收盘）或 intraday（T+1 盘中买点，要填 buy_groups）")
     if not isinstance(fill.get("skip_limit_open", True), bool):
         err("fill.skip_limit_open", "「开盘即涨停视为买不进」必须是 true 或 false")
     defer = fill.get("defer_days", 0)
@@ -276,7 +324,7 @@ def _check_exits(exits: Any, err) -> None:
         path = f"exits[{i}]"
         if not isinstance(item, dict) or item.get("type") not in EXIT_TYPES:
             kind = item.get("type") if isinstance(item, dict) else item
-            err(path, f"不认识的卖点类型 {kind!r}，可用：{'、'.join(EXIT_TYPES)}（跌破分时均价、题材退潮第一期不支持）")
+            err(path, f"不认识的卖点类型 {kind!r}，可用：{'、'.join(EXIT_TYPES)}")
             continue
         kind = item["type"]
         if kind in seen:
@@ -286,13 +334,55 @@ def _check_exits(exits: Any, err) -> None:
             pct = item.get("pct")
             if not isinstance(pct, (int, float)) or not _is_num(pct) or not 0 < pct <= 50:
                 err(f"{path}.pct", f"「{_exit_label(kind)}」的百分比必须大于 0、不超过 50")
-        if kind == "board_break" and item.get("when", "same_day") not in ("same_day", "observe"):
-            err(f"{path}.when", "断板卖出只能是 same_day（当天收盘卖）或 observe（观察到次日开盘卖）")
+        allowed = {"board_break": ("when", "days"), "below_vwap": ("pct", "after"), "theme_fade": ("drop", "when"),
+                   "custom": ("mode", "items", "when")}.get(kind, ("pct",) if kind != "limit_broken" else ())
+        for key in item:
+            if key != "type" and key not in allowed:
+                err(f"{path}.{key}", f"「{_exit_label(kind)}」没有「{key}」这个字段")
+        if kind == "board_break":
+            when = item.get("when", "same_day")
+            if when not in ("same_day", "observe", "watch"):
+                err(f"{path}.when", "断板卖出只能是 same_day（当天收盘卖）、observe（次日开盘卖）或 watch（断板后观察几天，没有重新涨停再卖）")
+            days = item.get("days", 1)
+            if "days" in item and when != "watch":
+                err(f"{path}.days", "观察天数只在 when = watch 时有用")
+            elif not _is_int(days) or not 1 <= days <= 5:
+                err(f"{path}.days", "断板后观察天数必须是 1 到 5 的整数（交易日）")
+        if kind == "below_vwap":
+            pct = item.get("pct", 0)
+            if not _is_num(pct) or not 0 <= pct <= 5:
+                err(f"{path}.pct", "「跌破分时均价」的幅度必须在 0 到 5 之间（低于均价百分之几才算跌破）")
+            after = item.get("after", 935)
+            if not _is_int(after) or not 930 <= after <= 1455 or after % 100 > 59 or 1130 < after < 1300:
+                err(f"{path}.after", "「跌破分时均价」从几点起判必须是 0930 到 1455 之间的交易时刻（四位数字 HHMM）")
+        if kind == "theme_fade":
+            drop = item.get("drop", 2)
+            if not _is_int(drop) or not 1 <= drop <= 5:
+                err(f"{path}.drop", "「题材退潮」的天梯降级数必须是 1 到 5 的整数")
+            if item.get("when", "observe") not in ("same_day", "observe"):
+                err(f"{path}.when", "题材退潮只能是 same_day（当天收盘卖）或 observe（次日开盘卖）")
+        if kind == "custom":
+            if item.get("mode", "all") not in ("all", "any"):
+                err(f"{path}.mode", "只能是 all（全部满足）或 any（任一满足）")
+            if item.get("when", "same_day") not in ("same_day", "observe"):
+                err(f"{path}.when", "自定义条件卖出只能是 same_day（当天收盘卖）或 observe（次日开盘卖）")
+            items = item.get("items")
+            if not isinstance(items, list) or not items:
+                err(f"{path}.items", "自定义卖出条件至少填一条")
+            else:
+                if len(items) > MAX_ITEMS:
+                    err(f"{path}.items", f"自定义卖出条件最多 {MAX_ITEMS} 条，现在有 {len(items)} 条")
+                for j, cond in enumerate(items):
+                    check_condition(cond, f"{path}.items[{j}]", CUSTOM_EXIT_LAYERS, err)
 
 
 def _exit_label(kind: str) -> str:
     return {"board_break": "断板卖出", "stop_loss": "止损", "take_profit": "止盈", "trailing": "移动止损",
-            "limit_broken": "炸板卖出"}[kind]
+            "limit_broken": "炸板卖出", "below_vwap": "跌破分时均价", "theme_fade": "题材退潮", "custom": "自定义条件卖出"}[kind]
+
+
+def _hhmm(value: int) -> str:
+    return f"{value // 100:02d}:{value % 100:02d}"
 
 
 # ── 规则文字 ──
@@ -343,7 +433,7 @@ def render(tactic: dict) -> list[dict]:
     def add(section: str, text: str) -> None:
         lines.append({"section": section, "text": text})
 
-    scope = "看题材（题材 = 当日涨停原因里的题材词）" if t["scope"] == "theme" else "独立个股"
+    scope = "看题材（题材 = 板块成分快照里的概念和行业；没有快照的日子退回涨停原因里的题材词）" if t["scope"] == "theme" else "独立个股"
     add("选股范围", scope)
     if t["pool_exclude"]:
         add("股票池", "满足任一条即剔除：" + "；".join(condition_text(c) for c in t["pool_exclude"]))
@@ -359,16 +449,39 @@ def render(tactic: dict) -> list[dict]:
     head = "先去掉前一交易日已入选的，再" if rank["skip_prev_selected"] else ""
     add("每天取前几只", f"{head}按「{by}」{'从大到小' if rank['dir'] == 'desc' else '从小到大'}取前 {rank['top']} 只（同值按代码顺序）")
     fill = t["fill"]
-    when = "T+1 开盘价买入" if fill["at"] == "open" else "T+1 收盘价买入"
-    limit = ("开盘即涨停视为买不进" if fill["at"] == "open" else "收盘封在涨停价视为买不进") if fill["skip_limit_open"] \
-        else "涨停也按能买进算"
-    defer = f"买不进或停牌最多顺延 {fill['defer_days']} 个交易日" if fill["defer_days"] else "买不进或停牌不顺延，这一笔不计入"
+    for i, group in enumerate(t["buy_groups"]):
+        name = f"「{group['name']}」" if group.get("name") else ""
+        add("盘中买点", f"第 {i + 1} 组{name}（同一分钟全部满足）" + "；".join(condition_text(c) for c in group["items"]))
+    if t["buy_groups"]:
+        when = "T+1 盘中逐分钟判买点组（任一组满足即触发），按触发后下一分钟的开盘价买入，14:57 起不再买"
+        limit = "下一分钟开在涨停价视为买不进，继续等下一次触发" if fill["skip_limit_open"] else "涨停也按能买进算"
+        defer = (f"没触发、买不进或停牌最多顺延 {fill['defer_days']} 个交易日" if fill["defer_days"]
+                 else "没触发、买不进或停牌不顺延，这一笔不计入") + "；买入日没有分钟数据的记为「缺分钟数据」，不计入"
+    else:
+        when = "T+1 开盘价买入" if fill["at"] == "open" else "T+1 收盘价买入"
+        limit = ("开盘即涨停视为买不进" if fill["at"] == "open" else "收盘封在涨停价视为买不进") if fill["skip_limit_open"] \
+            else "涨停也按能买进算"
+        defer = f"买不进或停牌最多顺延 {fill['defer_days']} 个交易日" if fill["defer_days"] else "买不进或停牌不顺延，这一笔不计入"
     add("回测成交", f"T 日收盘后选股，{when}；{limit}；{defer}")
     exits = []
     for item in t["exits"]:
         kind = item["type"]
         if kind == "board_break":
-            exits.append("断板卖出（收盘没涨停，" + ("当天收盘卖）" if item.get("when", "same_day") == "same_day" else "观察到次日开盘卖）"))
+            mode = item.get("when", "same_day")
+            tail = "当天收盘卖）" if mode == "same_day" else "观察到次日开盘卖）" if mode == "observe" else \
+                f"之后 {item.get('days', 1)} 个交易日内没有重新涨停，在最后一天收盘卖）"
+            exits.append("断板卖出（收盘没涨停，" + tail)
+        elif kind == "below_vwap":
+            pct = item.get("pct", 0)
+            depth = f"低于分时均价 {_fmt(pct)}%" if pct else "低于分时均价"
+            exits.append(f"跌破分时均价（{_hhmm(item.get('after', 935))} 起某一分钟收盘价{depth}，按下一分钟开盘价卖；那天没有分钟数据就不判）")
+        elif kind == "theme_fade":
+            tail = "次日开盘卖" if item.get("when", "observe") == "observe" else "当天收盘卖"
+            exits.append(f"题材退潮（入选时的主题材退出龙头池，或天梯等级一天降 {item.get('drop', 2)} 级以上，{tail}）")
+        elif kind == "custom":
+            mode = "全部满足" if item.get("mode", "all") == "all" else "任一满足"
+            tail = "次日开盘卖" if item.get("when", "same_day") == "observe" else "当天收盘卖"
+            exits.append(f"自定义条件（{mode}）" + "；".join(condition_text(c) for c in item["items"]) + f"（收盘后判，{tail}）")
         elif kind == "stop_loss":
             exits.append(f"止损 {_fmt(item['pct'])}%（相对买入价）")
         elif kind == "take_profit":

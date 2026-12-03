@@ -169,7 +169,7 @@ def test_funnel_items_sum_to_selected():
     f = funnel(report)
     assert report["funnel"]["sum_matches"] and sum(f.values()) == report["funnel"]["selected"]
     assert f == {"missing": 0, "consecutive": 2, "rank_cut": 2, "no_buy_data": 1, "halted": 1, "limit_open": 1,
-                 "ex_right": 0, "holding": 1, "counted": 2}
+                 "no_minute": 0, "no_trigger": 0, "ex_right": 0, "holding": 1, "counted": 2}
     assert sample(report, "600008")["holding"] and sample(report, "600008")["float_return_pct"] is not None
     assert report["stats"]["n"] == 2 and report["tiers"][0]["holding"] == 1 and report["tiers"][1]["holding"] == 1
     statuses = {s["code"]: s["status"] for s in report["samples"]}

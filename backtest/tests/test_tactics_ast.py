@@ -60,7 +60,7 @@ def test_condition_errors():
     assert "要填参数 N（2 到 60）" in one({"ind": "ret_n", "op": ">=", "value": 1})[0]["message"]
     assert "参数 N 必须是 2 到 60 的整数" in one({"ind": "ret_n", "op": ">=", "value": 1, "param": 99})[0]["message"]
     assert "「涨跌幅」没有参数 N" in one({"ind": "pct", "op": ">=", "value": 1, "param": 5})[0]["message"]
-    assert "是大盘层，只能放在择时里" in one({"ind": "zt_count", "op": ">=", "value": 30})[0]["message"]
+    assert "是大盘层，可以放在择时和自定义卖出条件里" in one({"ind": "zt_count", "op": ">=", "value": 30})[0]["message"]
     wrong = validate(tactic(timing={"mode": "all", "items": [{"ind": "pct", "op": ">=", "value": 1}]}))
     assert wrong[0]["path"] == "timing.items[0].ind" and "个股层" in wrong[0]["message"]
     assert "股票池" not in "".join(messages(tactic(pool_exclude=[{"ind": "st", "op": "is", "value": True}])))
@@ -106,7 +106,7 @@ def test_render_rule_text():
         hold_days=[1, 3, 5, 10], default_hold=5, expire_at="open", defer_on_limit_down=True)
     assert validate(t) == []
     assert render_text(t) == [
-        "【选股范围】看题材（题材 = 当日涨停原因里的题材词）",
+        "【选股范围】看题材（题材 = 板块成分快照里的概念和行业；没有快照的日子退回涨停原因里的题材词）",
         "【股票池】满足任一条即剔除：是否 ST：是；上市交易日数 < 60 日；板块 属于 北交所、科创板",
         "【择时】（任一满足）涨停家数 ≥ 30 家；T−1 日 炸板率 ≤ 35.5%",
         "【择题材】（全部满足）题材涨停家数 ≥ 5 家",
@@ -134,11 +134,11 @@ def test_catalog_shape_and_required_indicators():
     for spec in cat.values():
         assert set(spec) >= {"id", "label", "layer", "type", "unit", "ops", "offsets", "param", "data_start", "approx",
                              "source", "note", "group"}
-        assert spec["layer"] in ("market", "theme", "stock", "account", "holding")
+        assert spec["layer"] in ("market", "theme", "stock", "intraday", "account", "holding")
         assert spec["type"] in ("number", "bool", "enum", "text")
-        assert spec["group"] in ("daily", "prev", "lb", "pool", "sim") and spec["label"] and spec["note"]
+        assert spec["group"] in ("daily", "prev", "lb", "pool", "sim", "cap", "lhb", "minute", "seal", "theme", "theme_any", "roll", "algo", "live") and spec["label"] and spec["note"]
         assert (spec["group"] == "sim") == (spec["layer"] in ("account", "holding"))
-    assert cat["list_days"]["approx"] and cat["st"]["approx"] and cat["first_seal"]["group"] == "pool"
+    assert cat["list_days"]["approx"] and cat["st"]["approx"] and cat["first_seal"]["group"] == "seal"
 
 
 def test_presets_are_valid_and_marked_as_examples():

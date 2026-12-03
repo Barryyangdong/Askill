@@ -1,6 +1,6 @@
 {
- "schema": 1,
- "note": "data_start 是这个指标在源头上最早能有数的日子；本机实际从哪天起有数，看 CLI indicators 动作返回的 effective_start（取决于本机面板回补到哪天、存了哪些天的涨停池快照）。 账户层（account）和持仓层（holding）的指标来自模式的模拟账户，只在模式里用：账户层可写进风控规则，持仓层第二期只作为账本里每只持仓的读数。",
+ "schema": 2,
+ "note": "data_start 是这个指标在源头上最早能有数的日子（含近似口径）；本机实际从哪天起有数，看 CLI indicators 动作返回的 effective_start。approx = 近似口径（原因写在 note）；algo = 我们自己定的确定性算法（公式在 CONTRACT.md）；layer：market 大盘 / theme 题材 / stock 个股盘后 / intraday 个股盘中（只能放进盘中买点组）/ holding 持仓（战法的自定义卖出条件）/ account 账户（模式的风控）。",
  "indicators": [
   {
    "id": "zt_count",
@@ -22,7 +22,8 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "收盘价不低于涨停价；不含 ST 和不设涨跌幅的新股；含北交所",
-   "rankable": false
+   "rankable": false,
+   "algo": false
   },
   {
    "id": "dt_count",
@@ -44,7 +45,8 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "收盘价不高于跌停价；含 ST",
-   "rankable": false
+   "rankable": false,
+   "algo": false
   },
   {
    "id": "max_lb",
@@ -66,7 +68,8 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "当日涨停股里最大的连板数；面板起点附近数不全时为缺数据",
-   "rankable": false
+   "rankable": false,
+   "algo": false
   },
   {
    "id": "zb_rate",
@@ -88,7 +91,8 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "炸板 ÷（涨停 + 炸板）；炸板 = 最高价触及涨停价而收盘没封住",
-   "rankable": false
+   "rankable": false,
+   "algo": false
   },
   {
    "id": "up_ratio",
@@ -110,58 +114,38 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "收盘高于前收的股票 ÷ 当日有成交的股票",
-   "rankable": false
+   "rankable": false,
+   "algo": false
   },
   {
-   "id": "first_board_count",
-   "label": "首板家数",
-   "layer": "market",
-   "type": "number",
-   "unit": "家",
-   "ops": [
-    ">=",
-    "<=",
-    ">",
-    "<",
-    "between"
-   ],
-   "offsets": true,
-   "param": null,
-   "group": "lb",
-   "data_start": "2022-01-04",
-   "approx": false,
-   "source": "通达信盘后包（不复权日线）自算",
-   "note": "连板数 = 1 的涨停股",
-   "rankable": false
-  },
-  {
-   "id": "multi_board_count",
-   "label": "连板家数",
-   "layer": "market",
-   "type": "number",
-   "unit": "家",
-   "ops": [
-    ">=",
-    "<=",
-    ">",
-    "<",
-    "between"
-   ],
-   "offsets": true,
-   "param": null,
-   "group": "lb",
-   "data_start": "2022-01-04",
-   "approx": false,
-   "source": "通达信盘后包（不复权日线）自算",
-   "note": "连板数 ≥ 2 的涨停股",
-   "rankable": false
-  },
-  {
-   "id": "zt_premium",
-   "label": "昨日涨停溢价",
+   "id": "sh_index_pct",
+   "label": "上证指数涨跌幅",
    "layer": "market",
    "type": "number",
    "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "daily",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "source": "通达信盘后包（不复权日线）自算",
+   "note": "盘后包里的上证指数（沪市 000001）",
+   "rankable": false,
+   "algo": false
+  },
+  {
+   "id": "emotion_index",
+   "label": "情绪指数",
+   "layer": "market",
+   "type": "number",
+   "unit": "分",
    "ops": [
     ">=",
     "<=",
@@ -172,54 +156,11 @@
    "offsets": true,
    "param": null,
    "group": "prev",
-   "data_start": "2022-01-05",
-   "approx": false,
-   "source": "通达信盘后包（不复权日线）自算",
-   "note": "前一交易日涨停股今天涨跌幅的中位数（沿用 scripts/build_market_history.py 的口径）",
-   "rankable": false
-  },
-  {
-   "id": "promote_rate",
-   "label": "连板晋级率",
-   "layer": "market",
-   "type": "number",
-   "unit": "%",
-   "ops": [
-    ">=",
-    "<=",
-    ">",
-    "<",
-    "between"
-   ],
-   "offsets": true,
-   "param": null,
-   "group": "prev",
-   "data_start": "2022-01-05",
-   "approx": false,
-   "source": "通达信盘后包（不复权日线）自算",
-   "note": "前一交易日涨停股今天再涨停的比例",
-   "rankable": false
-  },
-  {
-   "id": "promote_1to2",
-   "label": "1 进 2 晋级率",
-   "layer": "market",
-   "type": "number",
-   "unit": "%",
-   "ops": [
-    ">=",
-    "<=",
-    ">",
-    "<",
-    "between"
-   ],
-   "offsets": true,
-   "param": null,
-   "group": "lb",
    "data_start": "2022-01-04",
    "approx": false,
-   "source": "通达信盘后包（不复权日线）自算",
-   "note": "前一交易日首板今天再涨停的比例",
+   "algo": true,
+   "source": "自算（确定性算法，公式见 CONTRACT.md 第 10 节）",
+   "note": "0–100：涨停家数、炸板率、连板晋级率、昨日涨停溢价、上涨占比、跌停家数六项各自线性折成 0–100 分后按权重平均（默认锚点与权重见 CONTRACT 第 9 节）；有数的分项权重不到一半时不出分",
    "rankable": false
   },
   {
@@ -242,7 +183,8 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "沪深两市 A 股股票成交额合计，不含北交所、基金、债券",
-   "rankable": false
+   "rankable": false,
+   "algo": false
   },
   {
    "id": "amount_chg_pct",
@@ -264,11 +206,685 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "今天 ÷ 前一交易日 − 1",
+   "rankable": false,
+   "algo": false
+  },
+  {
+   "id": "first_board_count",
+   "label": "首板家数",
+   "layer": "market",
+   "type": "number",
+   "unit": "家",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "lb",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "source": "通达信盘后包（不复权日线）自算",
+   "note": "连板数 = 1 的涨停股",
+   "rankable": false,
+   "algo": false
+  },
+  {
+   "id": "multi_board_count",
+   "label": "连板家数",
+   "layer": "market",
+   "type": "number",
+   "unit": "家",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "lb",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "source": "通达信盘后包（不复权日线）自算",
+   "note": "连板数 ≥ 2 的涨停股",
+   "rankable": false,
+   "algo": false
+  },
+  {
+   "id": "zt_premium",
+   "label": "昨日涨停溢价",
+   "layer": "market",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "prev",
+   "data_start": "2022-01-05",
+   "approx": false,
+   "source": "通达信盘后包（不复权日线）自算",
+   "note": "前一交易日涨停股今天涨跌幅的中位数（沿用 scripts/build_market_history.py 的口径）",
+   "rankable": false,
+   "algo": false
+  },
+  {
+   "id": "zb_premium",
+   "label": "昨日炸板溢价",
+   "layer": "market",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "prev",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "通达信盘后包自算（要用到前一交易日）",
+   "note": "前一交易日炸板（触及涨停没封住，不含 ST）的股票今日涨跌幅的中位数",
    "rankable": false
   },
   {
-   "id": "sh_index_pct",
-   "label": "上证指数涨跌幅",
+   "id": "promote_rate",
+   "label": "连板晋级率",
+   "layer": "market",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "prev",
+   "data_start": "2022-01-05",
+   "approx": false,
+   "source": "通达信盘后包（不复权日线）自算",
+   "note": "前一交易日涨停股今天再涨停的比例",
+   "rankable": false,
+   "algo": false
+  },
+  {
+   "id": "promote_1to2",
+   "label": "1 进 2 晋级率",
+   "layer": "market",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "lb",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "source": "通达信盘后包（不复权日线）自算",
+   "note": "前一交易日首板今天再涨停的比例",
+   "rankable": false,
+   "algo": false
+  },
+  {
+   "id": "sh_streak",
+   "label": "上证连阳连阴",
+   "layer": "market",
+   "type": "number",
+   "unit": "日",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "prev",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "通达信盘后包自算（要用到前一交易日）",
+   "note": "正数 = 连续几根阳线（收盘高于开盘），负数 = 连续几根阴线，收盘等于开盘归 0",
+   "rankable": false
+  },
+  {
+   "id": "market_cycle",
+   "label": "大盘周期",
+   "layer": "market",
+   "type": "enum",
+   "unit": "",
+   "ops": [
+    "is",
+    "in",
+    "not_in"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "algo",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": true,
+   "source": "自算（确定性算法，公式见 CONTRACT.md 第 10 节）",
+   "note": "沿用 cn_shortline_cycle 的口径：涨停家数、最高连板、(1 − 炸板率) 在近 10 个面板日窗口内各自归一化后取平均得分；今天是窗口最低 = 冰点，最高 = 高潮，较前一日转弱 = 退潮，其余按在窗口高低点之间的位置分修复（下半）/ 上升（上半）。是相对读数",
+   "rankable": false,
+   "values": [
+    {
+     "value": "ice",
+     "label": "冰点"
+    },
+    {
+     "value": "recover",
+     "label": "修复"
+    },
+    {
+     "value": "rise",
+     "label": "上升"
+    },
+    {
+     "value": "climax",
+     "label": "高潮"
+    },
+    {
+     "value": "ebb",
+     "label": "退潮"
+    }
+   ]
+  },
+  {
+   "id": "market_subcycle",
+   "label": "大盘小周期",
+   "layer": "market",
+   "type": "enum",
+   "unit": "",
+   "ops": [
+    "is",
+    "in",
+    "not_in"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "algo",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": true,
+   "source": "自算（确定性算法，公式见 CONTRACT.md 第 10 节）",
+   "note": "同「大盘周期」，窗口换成近 5 个面板日",
+   "rankable": false,
+   "values": [
+    {
+     "value": "ice",
+     "label": "冰点"
+    },
+    {
+     "value": "recover",
+     "label": "修复"
+    },
+    {
+     "value": "rise",
+     "label": "上升"
+    },
+    {
+     "value": "climax",
+     "label": "高潮"
+    },
+    {
+     "value": "ebb",
+     "label": "退潮"
+    }
+   ]
+  },
+  {
+   "id": "market_mood",
+   "label": "大盘情绪",
+   "layer": "market",
+   "type": "enum",
+   "unit": "",
+   "ops": [
+    "is",
+    "in",
+    "not_in"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "prev",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": true,
+   "source": "自算（确定性算法，公式见 CONTRACT.md 第 10 节）",
+   "note": "情绪指数的五档：< 20 冰点、20–40 低迷、40–60 中性、60–80 活跃、≥ 80 高潮",
+   "rankable": false,
+   "values": [
+    {
+     "value": "ice",
+     "label": "冰点"
+    },
+    {
+     "value": "cold",
+     "label": "低迷"
+    },
+    {
+     "value": "neutral",
+     "label": "中性"
+    },
+    {
+     "value": "warm",
+     "label": "活跃"
+    },
+    {
+     "value": "hot",
+     "label": "高潮"
+    }
+   ]
+  },
+  {
+   "id": "market_rhythm",
+   "label": "大盘节奏",
+   "layer": "market",
+   "type": "enum",
+   "unit": "",
+   "ops": [
+    "is",
+    "in",
+    "not_in"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "algo",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": true,
+   "source": "自算（确定性算法，公式见 CONTRACT.md 第 10 节）",
+   "note": "周期得分最近两天的走向（阈值 0.03）",
+   "rankable": false,
+   "values": [
+    {
+     "value": "up2",
+     "label": "连续两日走强"
+    },
+    {
+     "value": "up",
+     "label": "今日走强"
+    },
+    {
+     "value": "flat",
+     "label": "基本走平"
+    },
+    {
+     "value": "down",
+     "label": "今日转弱"
+    },
+    {
+     "value": "down2",
+     "label": "连续两日转弱"
+    }
+   ]
+  },
+  {
+   "id": "day_type",
+   "label": "当日行情",
+   "layer": "market",
+   "type": "enum",
+   "unit": "",
+   "ops": [
+    "is",
+    "in",
+    "not_in"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "daily",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": true,
+   "source": "自算（确定性算法，公式见 CONTRACT.md 第 10 节）",
+   "note": "上涨占比 ≥ 70% 普涨；≤ 30% 普跌；上证涨而上涨占比 < 45% 是指数涨个股跌；上证跌而上涨占比 > 55% 是个股涨指数跌；其余分化",
+   "rankable": false,
+   "values": [
+    {
+     "value": "broad_up",
+     "label": "普涨"
+    },
+    {
+     "value": "broad_down",
+     "label": "普跌"
+    },
+    {
+     "value": "index_only",
+     "label": "指数涨个股跌"
+    },
+    {
+     "value": "stocks_only",
+     "label": "个股涨指数跌"
+    },
+    {
+     "value": "mixed",
+     "label": "分化"
+    }
+   ]
+  },
+  {
+   "id": "theme_direction",
+   "label": "题材方向",
+   "layer": "market",
+   "type": "enum",
+   "unit": "",
+   "ops": [
+    "is",
+    "in",
+    "not_in"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "龙头池第一名（主线）涨停不足 5 家 = 没有主线；与前一交易日的主线相同 = 主线延续；否则 = 主线切换。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false,
+   "values": [
+    {
+     "value": "focused",
+     "label": "主线延续"
+    },
+    {
+     "value": "rotating",
+     "label": "主线切换"
+    },
+    {
+     "value": "scattered",
+     "label": "没有主线"
+    }
+   ]
+  },
+  {
+   "id": "open_risk",
+   "label": "开仓风险",
+   "layer": "market",
+   "type": "enum",
+   "unit": "",
+   "ops": [
+    "is",
+    "in",
+    "not_in"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "algo",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": true,
+   "source": "自算（确定性算法，公式见 CONTRACT.md 第 10 节）",
+   "note": "绝对规则任一触发（主线跌停 ≥ 2 只、龙头跌停 ≥ 2 只、昨日最高板今日跌停）= 高；否则按开仓打分：≥ 65 低、≤ 35 高、其间中。是对已发生盘面的分类，不是开仓建议",
+   "rankable": false,
+   "values": [
+    {
+     "value": "low",
+     "label": "低"
+    },
+    {
+     "value": "mid",
+     "label": "中"
+    },
+    {
+     "value": "high",
+     "label": "高"
+    }
+   ]
+  },
+  {
+   "id": "trend_outlook",
+   "label": "趋势推演（指数均线状态）",
+   "layer": "market",
+   "type": "enum",
+   "unit": "",
+   "ops": [
+    "is",
+    "in",
+    "not_in"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "algo",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": true,
+   "source": "自算（确定性算法，公式见 CONTRACT.md 第 10 节）",
+   "note": "上证收盘 > 5 日均线 > 20 日均线 = 向上；收盘 < 5 日 < 20 日 = 向下；其余震荡。只描述当前均线排列，不预测以后",
+   "rankable": false,
+   "values": [
+    {
+     "value": "up",
+     "label": "向上"
+    },
+    {
+     "value": "range",
+     "label": "震荡"
+    },
+    {
+     "value": "down",
+     "label": "向下"
+    }
+   ]
+  },
+  {
+   "id": "long_short_day",
+   "label": "多空日",
+   "layer": "market",
+   "type": "enum",
+   "unit": "",
+   "ops": [
+    "is",
+    "in",
+    "not_in"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "prev",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": true,
+   "source": "自算（确定性算法，公式见 CONTRACT.md 第 10 节）",
+   "note": "收盘口径：上证涨跌幅 ≥ 0、上涨占比 ≥ 50%、昨日涨停溢价 ≥ 0、炸板率 ≤ 35%、连板晋级率 ≥ 25% 五条判据，满足 ≥ 4 条 = 多头日，≤ 1 条 = 空头日，其余中性",
+   "rankable": false,
+   "values": [
+    {
+     "value": "long",
+     "label": "多头日"
+    },
+    {
+     "value": "neutral",
+     "label": "中性日"
+    },
+    {
+     "value": "short",
+     "label": "空头日"
+    }
+   ]
+  },
+  {
+   "id": "open_score",
+   "label": "开仓打分",
+   "layer": "market",
+   "type": "number",
+   "unit": "分",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "algo",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": true,
+   "source": "自算（确定性算法，公式见 CONTRACT.md 第 10 节）",
+   "note": "0–100：情绪指数 40%、连板晋级率 15%、昨日涨停溢价 15%、主线题材涨停家数 15%、上证距 20 日均线 15%，各自线性折分后加权（CONTRACT 第 9 节）",
+   "rankable": false
+  },
+  {
+   "id": "leader_dt_count",
+   "label": "龙头跌停只数",
+   "layer": "market",
+   "type": "number",
+   "unit": "只",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "前一交易日的龙头（龙头池各题材的龙一 + 全市场最高板）今日收盘跌停的只数。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "prev_top_dt",
+   "label": "昨日最高板是否跌停",
+   "layer": "market",
+   "type": "bool",
+   "unit": "",
+   "ops": [
+    "is"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "prev",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "通达信盘后包自算（要用到前一交易日）",
+   "note": "前一交易日连板数最高的股票（并列的都算）今日是否有收盘跌停的",
+   "rankable": false
+  },
+  {
+   "id": "sh_index_pts",
+   "label": "上证指数涨跌点数",
+   "layer": "market",
+   "type": "number",
+   "unit": "点",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "daily",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "通达信盘后包（不复权日线）自算",
+   "note": "上证指数收盘 − 前收",
+   "rankable": false
+  },
+  {
+   "id": "up_count",
+   "label": "上涨家数",
+   "layer": "market",
+   "type": "number",
+   "unit": "家",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "daily",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "通达信盘后包（不复权日线）自算",
+   "note": "收盘高于前收的股票数（不含停牌和不设涨跌幅的新股）",
+   "rankable": false
+  },
+  {
+   "id": "down_count",
+   "label": "下跌家数",
+   "layer": "market",
+   "type": "number",
+   "unit": "家",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "daily",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "通达信盘后包（不复权日线）自算",
+   "note": "收盘低于前收的股票数（同上）",
+   "rankable": false
+  },
+  {
+   "id": "bull_bear_strength",
+   "label": "多空强度（全市场）",
+   "layer": "market",
+   "type": "number",
+   "unit": "",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "daily",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": true,
+   "source": "通达信盘后包（不复权日线）自算",
+   "note": "(上涨家数 − 下跌家数) ÷ (上涨家数 + 下跌家数) × 100，范围 −100 到 100",
+   "rankable": false
+  },
+  {
+   "id": "above_vwap_ratio",
+   "label": "均价之上占比",
    "layer": "market",
    "type": "number",
    "unit": "%",
@@ -284,9 +900,827 @@
    "group": "daily",
    "data_start": "2022-01-04",
    "approx": false,
+   "algo": false,
    "source": "通达信盘后包（不复权日线）自算",
-   "note": "盘后包里的上证指数（沪市 000001）",
+   "note": "收盘价高于当日均价（成交额 ÷ 成交量）的股票占比",
    "rankable": false
+  },
+  {
+   "id": "avg_pullback",
+   "label": "全市场平均冲高回落",
+   "layer": "market",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "daily",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "通达信盘后包（不复权日线）自算",
+   "note": "(最高价 − 收盘价) ÷ 前收 的全市场平均",
+   "rankable": false
+  },
+  {
+   "id": "main_pullback",
+   "label": "主线冲高回落",
+   "layer": "market",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "主线（龙头池第一名题材）成分股 (最高 − 收盘) ÷ 前收 的平均。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "main_surge",
+   "label": "主线上冲幅度",
+   "layer": "market",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "主线成分股当日最高涨幅的平均。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "main_vwap_dev",
+   "label": "主线均价偏离",
+   "layer": "market",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "主线成分股 收盘 ÷ 当日均价 − 1 的平均。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "main_premium",
+   "label": "主线溢价",
+   "layer": "market",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "前一交易日主线题材里涨停的股票今日涨跌幅的平均。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "leader_abn_room",
+   "label": "池内龙一距严重异动最小剩余",
+   "layer": "market",
+   "type": "number",
+   "unit": "百分点",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "龙头池各题材龙一里，离「10 个交易日收盘价涨幅偏离值累计 +100%」「30 个交易日 +200%」还差多少个百分点，取最小的。按下一个交易日的窗口算；偏离基准统一用上证指数（交易所按对应板块指数），同向异常波动次数那一条没有算，是近似。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "top_leader_fading",
+   "label": "高位龙一退潮",
+   "layer": "market",
+   "type": "bool",
+   "unit": "",
+   "ops": [
+    "is"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "prev",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": true,
+   "source": "通达信盘后包自算（要用到前一交易日）",
+   "note": "前一交易日的最高板（≥ 3 板）今日断板且收跌",
+   "rankable": false
+  },
+  {
+   "id": "theme_pct",
+   "label": "题材涨跌幅",
+   "layer": "theme",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "成分股当日涨跌幅的等权平均（不是流通市值加权）。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_ret_n",
+   "label": "题材近 N 日累计涨幅",
+   "layer": "theme",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": {
+    "name": "N",
+    "label": "N（交易日）",
+    "min": 2,
+    "max": 60,
+    "default": 5
+   },
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "题材日涨跌幅连乘 N 个交易日。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_zt_count",
+   "label": "题材涨停家数",
+   "layer": "theme",
+   "type": "number",
+   "unit": "家",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme_any",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "source": "题材成分快照（没有时退回涨停原因里的题材词）× 盘后包行情自算",
+   "note": "题材成分股里当日收盘涨停的家数（不含 ST）。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false,
+   "algo": false
+  },
+  {
+   "id": "theme_dt_count",
+   "label": "题材跌停家数",
+   "layer": "theme",
+   "type": "number",
+   "unit": "家",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "题材成分股里当日收盘跌停的家数。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_size",
+   "label": "题材成分股数",
+   "layer": "theme",
+   "type": "number",
+   "unit": "只",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "当日有行情的成分股数。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_zt_ratio",
+   "label": "题材涨停占比",
+   "layer": "theme",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "涨停家数 ÷ 成分股数。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_up_ratio",
+   "label": "题材上涨家数占比",
+   "layer": "theme",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "收盘高于前收的成分股占比。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_max_lb",
+   "label": "题材最高连板（龙头高度）",
+   "layer": "theme",
+   "type": "number",
+   "unit": "板",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme_any",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "source": "题材成分快照（没有时退回涨停原因里的题材词）× 盘后包行情自算",
+   "note": "题材涨停股里最高的连板数。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false,
+   "algo": false
+  },
+  {
+   "id": "theme_in_pool",
+   "label": "题材在龙头池",
+   "layer": "theme",
+   "type": "bool",
+   "unit": "",
+   "ops": [
+    "is"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "龙头池 = 当日涨停 ≥ 3 家的题材按（涨停家数、最高连板、涨幅）排前 5；涨停股八成以上已在更强的入池题材里的不再入池。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_pool_day",
+   "label": "入池第几天",
+   "layer": "theme",
+   "type": "number",
+   "unit": "天",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "连续在龙头池的第几个交易日，不在池内是 0。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_pool_new",
+   "label": "是否新入池",
+   "layer": "theme",
+   "type": "bool",
+   "unit": "",
+   "ops": [
+    "is"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "今天在龙头池而前一交易日不在。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_pool_intraday",
+   "label": "盘中入池",
+   "layer": "theme",
+   "type": "bool",
+   "unit": "",
+   "ops": [
+    "is"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "今天新入池，且 11:30 前封板的涨停股已经 ≥ 3 家（首封时间来自涨停池快照或逐笔推算，缺首封时间时是缺数据）。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_strength",
+   "label": "题材强弱",
+   "layer": "theme",
+   "type": "enum",
+   "unit": "",
+   "ops": [
+    "is",
+    "in",
+    "not_in"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "按天梯等级：4–5 级强、2–3 级中、0–1 级弱。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false,
+   "values": [
+    {
+     "value": "strong",
+     "label": "强"
+    },
+    {
+     "value": "mid",
+     "label": "中"
+    },
+    {
+     "value": "weak",
+     "label": "弱"
+    }
+   ]
+  },
+  {
+   "id": "theme_level",
+   "label": "题材天梯等级",
+   "layer": "theme",
+   "type": "number",
+   "unit": "级",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "0–5 级：涨停 ≥ 10 且最高 ≥ 4 板 = 5；涨停 ≥ 7 或（≥ 5 且 ≥ 3 板）= 4；涨停 ≥ 5 或（≥ 3 且 ≥ 2 板）= 3；涨停 ≥ 3 = 2；有涨停 = 1；没有 = 0。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_level_chg",
+   "label": "天梯当日升降",
+   "layer": "theme",
+   "type": "number",
+   "unit": "级",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "今天的天梯等级 − 前一交易日的。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_vane",
+   "label": "风向标归属",
+   "layer": "theme",
+   "type": "enum",
+   "unit": "",
+   "ops": [
+    "is",
+    "in",
+    "not_in"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "题材是不是前一交易日 / 今日龙头池的前 3 名。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false,
+   "values": [
+    {
+     "value": "prev_top",
+     "label": "昨日风向标"
+    },
+    {
+     "value": "today_top",
+     "label": "今日风向标"
+    },
+    {
+     "value": "both",
+     "label": "昨日和今日都是"
+    },
+    {
+     "value": "none",
+     "label": "都不是"
+    }
+   ]
+  },
+  {
+   "id": "theme_vs_market",
+   "label": "顺逆指数",
+   "layer": "theme",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "题材涨跌幅 − 全市场个股平均涨跌幅（正 = 强于大盘，大盘跌时为正即逆势）。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_outlook",
+   "label": "题材明日预期（题材阶段）",
+   "layer": "theme",
+   "type": "enum",
+   "unit": "",
+   "ops": [
+    "is",
+    "in",
+    "not_in"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "沿用题材轮动的口径给今天的阶段，不预测明天：新出现（今天入池、此前 5 日不在）、回流（今天入池、昨天不在、此前 5 日在过）、主线（连续在池 ≥ 3 日且排前 2）、次线（其余在池的）、退下（昨天在池今天不在）。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false,
+   "values": [
+    {
+     "value": "new",
+     "label": "新出现"
+    },
+    {
+     "value": "main",
+     "label": "主线"
+    },
+    {
+     "value": "secondary",
+     "label": "次线"
+    },
+    {
+     "value": "return",
+     "label": "回流"
+    },
+    {
+     "value": "fading",
+     "label": "退下"
+    },
+    {
+     "value": "none",
+     "label": "不在池内"
+    }
+   ]
+  },
+  {
+   "id": "theme_kind",
+   "label": "题材分类",
+   "layer": "theme",
+   "type": "enum",
+   "unit": "",
+   "ops": [
+    "is",
+    "in",
+    "not_in"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "腾讯板块的类别",
+   "rankable": false,
+   "values": [
+    {
+     "value": "concept",
+     "label": "概念"
+    },
+    {
+     "value": "industry",
+     "label": "行业（申万二级）"
+    }
+   ]
+  },
+  {
+   "id": "theme_hot_days_n",
+   "label": "近 N 日达标天数",
+   "layer": "theme",
+   "type": "number",
+   "unit": "天",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": {
+    "name": "N",
+    "label": "N（交易日）",
+    "min": 2,
+    "max": 60,
+    "default": 5
+   },
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "近 N 个交易日里在龙头池的天数。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_second_lb",
+   "label": "题材次高连板",
+   "layer": "theme",
+   "type": "number",
+   "unit": "板",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "题材涨停股里低于最高板的最高连板数，没有是 0。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_zt_chg_since_pool",
+   "label": "涨停家数较入池日变化",
+   "layer": "theme",
+   "type": "number",
+   "unit": "家",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "今天的涨停家数 − 这一轮入池那天的；不在池内是缺数据。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_lb_ge_n",
+   "label": "题材内 ≥N 板累计家数",
+   "layer": "theme",
+   "type": "number",
+   "unit": "家",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": {
+    "name": "N",
+    "label": "N（板）",
+    "min": 1,
+    "max": 10,
+    "default": 2
+   },
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "题材涨停股里连板数 ≥ N 的家数（当日）。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_top_tie",
+   "label": "最高板并列只数",
+   "layer": "theme",
+   "type": "number",
+   "unit": "只",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "题材里连板数等于最高板的股票数。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_leader_fading",
+   "label": "题材高位龙一退潮",
+   "layer": "theme",
+   "type": "bool",
+   "unit": "",
+   "ops": [
+    "is"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "腾讯板块成分（概念 + 申万二级行业）× 盘后包行情自算",
+   "note": "题材前一交易日的龙一（≥ 2 板）今日断板且收跌。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_rank",
+   "label": "题材内连板数排名",
+   "layer": "theme",
+   "type": "number",
+   "unit": "名",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme_any",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "source": "题材成分快照（没有时退回涨停原因里的题材词）× 盘后包行情自算",
+   "note": "这只股票在该题材涨停股里按连板数排第几（1 = 龙一；同板数先封板的在前）。放在择题材里，逐个题材判。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false,
+   "algo": false
   },
   {
    "id": "zt",
@@ -304,7 +1738,8 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "收盘价不低于涨停价（前收 ×(1+比例) 四舍五入到分）",
-   "rankable": false
+   "rankable": false,
+   "algo": false
   },
   {
    "id": "zb",
@@ -322,7 +1757,8 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "最高价触及涨停价、收盘没封住",
-   "rankable": false
+   "rankable": false,
+   "algo": false
   },
   {
    "id": "yz",
@@ -340,7 +1776,8 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "最低价不低于涨停价（全天封死）",
-   "rankable": false
+   "rankable": false,
+   "algo": false
   },
   {
    "id": "dt",
@@ -358,7 +1795,8 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "收盘价不高于跌停价",
-   "rankable": false
+   "rankable": false,
+   "algo": false
   },
   {
    "id": "touch_dt",
@@ -376,7 +1814,8 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "最低价不高于跌停价",
-   "rankable": false
+   "rankable": false,
+   "algo": false
   },
   {
    "id": "lb",
@@ -398,7 +1837,8 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "连续收盘涨停的天数，当日没涨停为 0；停牌不打断；从面板起点之前延续过来的连板为缺数据",
-   "rankable": true
+   "rankable": true,
+   "algo": false
   },
   {
    "id": "zt_count_n",
@@ -426,7 +1866,77 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "含当日的最近 N 个交易日里收盘涨停的天数",
-   "rankable": true
+   "rankable": true,
+   "algo": false
+  },
+  {
+   "id": "first_seal",
+   "label": "首封时间",
+   "layer": "stock",
+   "type": "number",
+   "unit": "HHMM",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "seal",
+   "data_start": "2024-12-02",
+   "approx": true,
+   "source": "涨停池定稿快照；没有快照的日子用逐笔成交价推算",
+   "note": "四位数字 HHMM（09:31 写 931）。有涨停池定稿快照的日子用快照；其余日子用历史逐笔里第一笔成交价达到涨停价的那一分钟推算（看不到委托队列，是近似）。只有分钟池里的股票有",
+   "rankable": true,
+   "algo": false
+  },
+  {
+   "id": "seal_fund",
+   "label": "封单金额",
+   "layer": "stock",
+   "type": "number",
+   "unit": "亿元",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "pool",
+   "data_start": "2026-11-23",
+   "approx": false,
+   "source": "本机涨停池定稿快照（东财涨停池 + 同花顺涨停原因）",
+   "note": "封单金额（亿元）。只有本机存了涨停池定稿快照的日子、当日涨停的股票有；历史封单没有可回补的来源（试过的来源见 not_in_phase1.json）",
+   "rankable": true,
+   "algo": false
+  },
+  {
+   "id": "broken_times",
+   "label": "开板次数",
+   "layer": "stock",
+   "type": "number",
+   "unit": "次",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "seal",
+   "data_start": "2024-12-02",
+   "approx": true,
+   "source": "涨停池定稿快照；没有快照的日子用逐笔成交价推算",
+   "note": "有涨停池定稿快照的日子用快照；其余日子按逐笔成交价从涨停价回落的次数推算，是近似",
+   "rankable": true,
+   "algo": false
   },
   {
    "id": "pct",
@@ -448,7 +1958,8 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "收盘价 ÷ 前收 − 1（前收是交易所参考价，除权日已调整）",
-   "rankable": true
+   "rankable": true,
+   "algo": false
   },
   {
    "id": "open_pct",
@@ -470,7 +1981,8 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "开盘价 ÷ 前收 − 1",
-   "rankable": true
+   "rankable": true,
+   "algo": false
   },
   {
    "id": "amp",
@@ -492,7 +2004,8 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "（最高 − 最低）÷ 前收",
-   "rankable": true
+   "rankable": true,
+   "algo": false
   },
   {
    "id": "close_pos",
@@ -514,7 +2027,8 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "（收盘 − 最低）÷（最高 − 最低）；一字（最高 = 最低）为缺数据",
-   "rankable": true
+   "rankable": true,
+   "algo": false
   },
   {
    "id": "ret_n",
@@ -542,7 +2056,8 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "今日收盘 ÷ N 个交易日前收盘 − 1，按除权因子复权",
-   "rankable": true
+   "rankable": true,
+   "algo": false
   },
   {
    "id": "new_high_n",
@@ -566,7 +2081,8 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "今日收盘价是含当日的最近 N 个交易日里最高的收盘价（复权）",
-   "rankable": false
+   "rankable": false,
+   "algo": false
   },
   {
    "id": "ma_dist_n",
@@ -594,7 +2110,8 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "今日收盘 ÷ 含当日的 N 日收盘均价 − 1（复权）",
-   "rankable": true
+   "rankable": true,
+   "algo": false
   },
   {
    "id": "close_vs_prev_open",
@@ -616,6 +2133,53 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "今日收盘 ÷ 前一交易日开盘 − 1（复权）",
+   "rankable": true,
+   "algo": false
+  },
+  {
+   "id": "turnover",
+   "label": "换手率",
+   "layer": "stock",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "cap",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "source": "通达信除权除息与股本变迁（历史流通 / 总股本）× 盘后包行情",
+   "note": "成交量 ÷ 当日流通 A 股股本。北交所没有股本记录，只在涨停池快照日有",
+   "rankable": true,
+   "algo": false
+  },
+  {
+   "id": "vol_ratio",
+   "label": "量比",
+   "layer": "stock",
+   "type": "number",
+   "unit": "",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "prev",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "通达信盘后包自算（要用到前一交易日）",
+   "note": "当日成交量 ÷ 前 5 个交易日的平均成交量（跨除权按因子换算）；前 5 日有停牌或不足 5 日是缺数据",
    "rankable": true
   },
   {
@@ -638,6 +2202,53 @@
    "approx": false,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "当日成交额",
+   "rankable": true,
+   "algo": false
+  },
+  {
+   "id": "float_cap",
+   "label": "流通市值",
+   "layer": "stock",
+   "type": "number",
+   "unit": "亿元",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "cap",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "source": "通达信除权除息与股本变迁（历史流通 / 总股本）× 盘后包行情",
+   "note": "收盘价 × 当日流通 A 股股本（亿元）",
+   "rankable": true,
+   "algo": false
+  },
+  {
+   "id": "total_cap",
+   "label": "总市值",
+   "layer": "stock",
+   "type": "number",
+   "unit": "亿元",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "cap",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "通达信除权除息与股本变迁（历史流通 / 总股本）× 盘后包行情",
+   "note": "收盘价 × 当日总股本。A+H 股的总股本含 H 股，按 A 股价格算，是近似",
    "rankable": true
   },
   {
@@ -676,7 +2287,8 @@
      "label": "北交所"
     }
    ],
-   "rankable": false
+   "rankable": false,
+   "algo": false
   },
   {
    "id": "list_days",
@@ -698,7 +2310,8 @@
    "approx": true,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "上市首日 = 1。面板起点之后上市的按面板逐日数；之前上市的按自然日 × 244/365 估算（上市日取自 knowledge/market/stock-name-history.json）",
-   "rankable": true
+   "rankable": true,
+   "algo": false
   },
   {
    "id": "st",
@@ -716,14 +2329,176 @@
    "approx": true,
    "source": "通达信盘后包（不复权日线）自算",
    "note": "当日盘后包里的简称带 ST（含 *ST、SST）。按简称字面判，是近似",
+   "rankable": false,
+   "algo": false
+  },
+  {
+   "id": "lhb",
+   "label": "上龙虎榜",
+   "layer": "stock",
+   "type": "bool",
+   "unit": "",
+   "ops": [
+    "is"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "lhb",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "东财数据中心龙虎榜（按日回补）",
+   "note": "当日是否在交易所龙虎榜披露里",
    "rankable": false
   },
   {
-   "id": "first_seal",
-   "label": "首封时间",
+   "id": "lhb_seat_type",
+   "label": "龙虎榜席位类型",
+   "layer": "stock",
+   "type": "enum",
+   "unit": "",
+   "ops": [
+    "is",
+    "in",
+    "not_in"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "lhb",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "东财数据中心龙虎榜（按日回补）",
+   "note": "当日买卖席位里出现过的类型；没上榜的股票不属于任何一种",
+   "rankable": false,
+   "values": [
+    {
+     "value": "inst",
+     "label": "机构专用"
+    },
+    {
+     "value": "north",
+     "label": "沪深股通专用"
+    },
+    {
+     "value": "hot",
+     "label": "游资席位（名录内）"
+    },
+    {
+     "value": "branch",
+     "label": "其他营业部"
+    }
+   ]
+  },
+  {
+   "id": "lhb_hot_money",
+   "label": "游资名",
+   "layer": "stock",
+   "type": "text",
+   "unit": "",
+   "ops": [
+    "is",
+    "in",
+    "not_in"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "lhb",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "东财数据中心龙虎榜（按日回补）",
+   "note": "龙虎榜席位的营业部全称对上仓库现有游资名录的标签（公开示例名录，不是交易所披露的身份）；值填标签，如「赵老哥」",
+   "rankable": false
+  },
+  {
+   "id": "status_tag",
+   "label": "地位标签",
+   "layer": "stock",
+   "type": "enum",
+   "unit": "",
+   "ops": [
+    "is",
+    "in",
+    "not_in"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme_any",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "题材成分快照（没有时退回涨停原因里的题材词）× 盘后包行情自算",
+   "note": "全市场最高板（≥ 2 板）= 市场龙头；主题材在龙头池且自己是龙一 / 龙二 = 题材龙头 / 题材龙二；主题材在池且涨幅排题材前 3 = 领涨；其余无。主题材 = 所属题材里当日涨停家数最多的。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false,
+   "values": [
+    {
+     "value": "mkt_leader",
+     "label": "市场龙头"
+    },
+    {
+     "value": "theme_leader",
+     "label": "题材龙头"
+    },
+    {
+     "value": "theme_second",
+     "label": "题材龙二"
+    },
+    {
+     "value": "front",
+     "label": "领涨"
+    },
+    {
+     "value": "none",
+     "label": "无"
+    }
+   ]
+  },
+  {
+   "id": "theme_role",
+   "label": "题材龙一 / 龙二 / 补涨",
+   "layer": "stock",
+   "type": "enum",
+   "unit": "",
+   "ops": [
+    "is",
+    "in",
+    "not_in"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme_any",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "题材成分快照（没有时退回涨停原因里的题材词）× 盘后包行情自算",
+   "note": "在主题材的涨停股里按连板数排：第 1 = 龙一，第 2 = 龙二，其余涨停的 = 补涨，没涨停 = 无。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false,
+   "values": [
+    {
+     "value": "l1",
+     "label": "龙一"
+    },
+    {
+     "value": "l2",
+     "label": "龙二"
+    },
+    {
+     "value": "follow",
+     "label": "补涨"
+    },
+    {
+     "value": "none",
+     "label": "无"
+    }
+   ]
+  },
+  {
+   "id": "theme_pct_rank",
+   "label": "题材内涨幅排名",
    "layer": "stock",
    "type": "number",
-   "unit": "HHMM",
+   "unit": "名",
    "ops": [
     ">=",
     "<=",
@@ -733,19 +2508,20 @@
    ],
    "offsets": true,
    "param": null,
-   "group": "pool",
-   "data_start": "2026-11-23",
-   "approx": false,
-   "source": "本机涨停池定稿快照（东财涨停池 + 同花顺涨停原因）",
-   "note": "首次封板时间，写成四位数字，如 09:31 写 931、13:05 写 1305。只有当日涨停、且本机存了那天涨停池快照的股票有值，其余为缺数据",
+   "group": "theme_any",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "题材成分快照（没有时退回涨停原因里的题材词）× 盘后包行情自算",
+   "note": "在主题材成分股里按当日涨幅排第几。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
    "rankable": true
   },
   {
-   "id": "seal_fund",
-   "label": "封单金额",
+   "id": "theme_lb_rank",
+   "label": "题材内连板数排名",
    "layer": "stock",
    "type": "number",
-   "unit": "亿元",
+   "unit": "名",
    "ops": [
     ">=",
     "<=",
@@ -755,16 +2531,63 @@
    ],
    "offsets": true,
    "param": null,
-   "group": "pool",
-   "data_start": "2026-11-23",
-   "approx": false,
-   "source": "本机涨停池定稿快照（东财涨停池 + 同花顺涨停原因）",
-   "note": "收盘时的封单金额。只有当日涨停、且本机存了那天涨停池快照的股票有值，其余为缺数据",
+   "group": "theme_any",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "题材成分快照（没有时退回涨停原因里的题材词）× 盘后包行情自算",
+   "note": "在主题材涨停股里按连板数排第几（没涨停是缺数据）。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
    "rankable": true
   },
   {
-   "id": "broken_times",
-   "label": "开板次数",
+   "id": "theme_seal_rank",
+   "label": "题材内封板先后",
+   "layer": "stock",
+   "type": "number",
+   "unit": "名",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme_any",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "题材成分快照（没有时退回涨停原因里的题材词）× 盘后包行情自算",
+   "note": "在主题材涨停股里按首封时间排第几（首封时间是近似，见该指标）。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": true
+  },
+  {
+   "id": "mkt_pct_rank",
+   "label": "全市场涨幅排名",
+   "layer": "stock",
+   "type": "number",
+   "unit": "名",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "daily",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "通达信盘后包（不复权日线）自算",
+   "note": "当日涨跌幅在全部有行情的股票里排第几（1 = 最高）",
+   "rankable": true
+  },
+  {
+   "id": "zt_count_1y",
+   "label": "近 1 年涨停次数",
    "layer": "stock",
    "type": "number",
    "unit": "次",
@@ -777,16 +2600,17 @@
    ],
    "offsets": true,
    "param": null,
-   "group": "pool",
-   "data_start": "2026-11-23",
-   "approx": false,
-   "source": "本机涨停池定稿快照（东财涨停池 + 同花顺涨停原因）",
-   "note": "只有当日涨停、且本机存了那天涨停池快照的股票有值，其余为缺数据",
+   "group": "roll",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "通达信盘后包自算（近 250 个面板日滚动）",
+   "note": "近 250 个面板日里收盘涨停的天数；这只股票在面板里不足 250 日时按已有天数算，不足 120 日是缺数据",
    "rankable": true
   },
   {
-   "id": "turnover",
-   "label": "换手率",
+   "id": "seal_rate_1y",
+   "label": "近 1 年封板成功率",
    "layer": "stock",
    "type": "number",
    "unit": "%",
@@ -799,19 +2623,39 @@
    ],
    "offsets": true,
    "param": null,
-   "group": "pool",
-   "data_start": "2026-11-23",
-   "approx": false,
-   "source": "本机涨停池定稿快照（东财涨停池 + 同花顺涨停原因）",
-   "note": "只有当日涨停、且本机存了那天涨停池快照的股票有值，其余为缺数据",
+   "group": "roll",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "通达信盘后包自算（近 250 个面板日滚动）",
+   "note": "近 250 个面板日里 收盘涨停天数 ÷ 触及涨停天数；一次都没触板记 0；天数口径同上",
    "rankable": true
   },
   {
-   "id": "float_cap",
-   "label": "流通市值",
+   "id": "challenger_after_3",
+   "label": "3 板后有无挑战者",
+   "layer": "stock",
+   "type": "bool",
+   "unit": "",
+   "ops": [
+    "is"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "theme_any",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": true,
+   "source": "题材成分快照（没有时退回涨停原因里的题材词）× 盘后包行情自算",
+   "note": "这只股票 ≥ 3 板时，主题材里有没有连板数 ≥ 它 − 1 的其他涨停股；不足 3 板是缺数据。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": false
+  },
+  {
+   "id": "theme_ztn_rank",
+   "label": "题材内近 N 日涨停次数排名",
    "layer": "stock",
    "type": "number",
-   "unit": "亿元",
+   "unit": "名",
    "ops": [
     ">=",
     "<=",
@@ -820,13 +2664,74 @@
     "between"
    ],
    "offsets": true,
-   "param": null,
-   "group": "pool",
-   "data_start": "2026-11-23",
-   "approx": false,
-   "source": "本机涨停池定稿快照（东财涨停池 + 同花顺涨停原因）",
-   "note": "只有当日涨停、且本机存了那天涨停池快照的股票有值，其余为缺数据",
+   "param": {
+    "name": "N",
+    "label": "N（交易日）",
+    "min": 2,
+    "max": 60,
+    "default": 5
+   },
+   "group": "theme_any",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "题材成分快照（没有时退回涨停原因里的题材词）× 盘后包行情自算",
+   "note": "近 N 日涨停次数在主题材成分股里排第几。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
    "rankable": true
+  },
+  {
+   "id": "theme_ztn_tie",
+   "label": "题材内近 N 日涨停次数并列只数",
+   "layer": "stock",
+   "type": "number",
+   "unit": "只",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": {
+    "name": "N",
+    "label": "N（交易日）",
+    "min": 2,
+    "max": 60,
+    "default": 5
+   },
+   "group": "theme_any",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "题材成分快照（没有时退回涨停原因里的题材词）× 盘后包行情自算",
+   "note": "主题材成分股里近 N 日涨停次数和它相同的只数（含自己）。题材 = 腾讯概念板块（成分 5 至 300 只）+ 申万二级行业；第一份成分快照之前的日子用那份快照回看，是近似（带前视）。",
+   "rankable": true
+  },
+  {
+   "id": "mkt_ztn_top",
+   "label": "是否全市场近 N 日涨停最高",
+   "layer": "stock",
+   "type": "bool",
+   "unit": "",
+   "ops": [
+    "is"
+   ],
+   "offsets": true,
+   "param": {
+    "name": "N",
+    "label": "N（交易日）",
+    "min": 2,
+    "max": 60,
+    "default": 5
+   },
+   "group": "daily",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "通达信盘后包（不复权日线）自算",
+   "note": "近 N 日涨停次数是不是全市场最多的（并列都算，至少 1 次）",
+   "rankable": false
   },
   {
    "id": "reason_tag",
@@ -846,14 +2751,15 @@
    "approx": false,
    "source": "本机涨停池定稿快照（东财涨停池 + 同花顺涨停原因）",
    "note": "同花顺涨停原因按「+」拆开的题材词；「属于」= 任一题材词在给定列表里。源站编辑归因，非公司确认。只有当日涨停、且本机存了那天涨停池快照的股票有值，其余为缺数据",
-   "rankable": false
+   "rankable": false,
+   "algo": false
   },
   {
-   "id": "theme_zt_count",
-   "label": "题材涨停家数",
-   "layer": "theme",
+   "id": "auction_pct",
+   "label": "竞价涨幅",
+   "layer": "intraday",
    "type": "number",
-   "unit": "家",
+   "unit": "%",
    "ops": [
     ">=",
     "<=",
@@ -861,21 +2767,22 @@
     "<",
     "between"
    ],
-   "offsets": true,
+   "offsets": false,
    "param": null,
-   "group": "pool",
-   "data_start": "2026-11-23",
+   "group": "minute",
+   "data_start": "2024-12-02",
    "approx": false,
-   "source": "本机涨停池定稿快照（东财涨停池 + 同花顺涨停原因）",
-   "note": "题材 = 当日涨停原因里的题材词；一只股票可以属于多个题材，任一题材满足本层条件即通过。只统计当日涨停股",
+   "algo": false,
+   "source": "通达信历史逐笔合成 1 分钟线（只覆盖分钟池）",
+   "note": "只有分钟池里的股票有（当日或前两个交易日触及过涨停的沪深股票）；09:25 集合竞价撮合价 ÷ 前收 − 1",
    "rankable": false
   },
   {
-   "id": "theme_max_lb",
-   "label": "题材最高连板",
-   "layer": "theme",
+   "id": "auction_vol_ratio",
+   "label": "竞价量占比",
+   "layer": "intraday",
    "type": "number",
-   "unit": "板",
+   "unit": "%",
    "ops": [
     ">=",
     "<=",
@@ -883,19 +2790,248 @@
     "<",
     "between"
    ],
-   "offsets": true,
+   "offsets": false,
    "param": null,
-   "group": "pool",
-   "data_start": "2026-11-23",
+   "group": "minute",
+   "data_start": "2024-12-02",
    "approx": false,
-   "source": "本机涨停池定稿快照（东财涨停池 + 同花顺涨停原因）",
-   "note": "题材 = 当日涨停原因里的题材词；一只股票可以属于多个题材，任一题材满足本层条件即通过。只统计当日涨停股",
+   "algo": false,
+   "source": "通达信历史逐笔合成 1 分钟线（只覆盖分钟池）",
+   "note": "只有分钟池里的股票有（当日或前两个交易日触及过涨停的沪深股票）；集合竞价成交量 ÷ 前一交易日全天成交量；买入日除权或前一日停牌是缺数据",
    "rankable": false
   },
   {
-   "id": "theme_rank",
-   "label": "题材内连板数排名",
-   "layer": "theme",
+   "id": "rt_pct",
+   "label": "实时涨幅",
+   "layer": "intraday",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "minute",
+   "data_start": "2024-12-02",
+   "approx": false,
+   "algo": false,
+   "source": "通达信历史逐笔合成 1 分钟线（只覆盖分钟池）",
+   "note": "只有分钟池里的股票有（当日或前两个交易日触及过涨停的沪深股票）；该分钟收盘价 ÷ 前收 − 1",
+   "rankable": false
+  },
+  {
+   "id": "window_pct",
+   "label": "时段内涨幅（近 N 分钟）",
+   "layer": "intraday",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": {
+    "name": "N",
+    "label": "N（分钟）",
+    "min": 1,
+    "max": 120,
+    "default": 10
+   },
+   "group": "minute",
+   "data_start": "2024-12-02",
+   "approx": false,
+   "algo": false,
+   "source": "通达信历史逐笔合成 1 分钟线（只覆盖分钟池）",
+   "note": "只有分钟池里的股票有（当日或前两个交易日触及过涨停的沪深股票）；该分钟收盘价 ÷ N 分钟前的收盘价 − 1（不足 N 分钟从开盘算）",
+   "rankable": false
+  },
+  {
+   "id": "day_high_pct",
+   "label": "当日最高涨幅",
+   "layer": "intraday",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "minute",
+   "data_start": "2024-12-02",
+   "approx": false,
+   "algo": false,
+   "source": "通达信历史逐笔合成 1 分钟线（只覆盖分钟池）",
+   "note": "只有分钟池里的股票有（当日或前两个交易日触及过涨停的沪深股票）；到这一分钟为止的最高价 ÷ 前收 − 1",
+   "rankable": false
+  },
+  {
+   "id": "day_low_pct",
+   "label": "当日最低涨幅",
+   "layer": "intraday",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "minute",
+   "data_start": "2024-12-02",
+   "approx": false,
+   "algo": false,
+   "source": "通达信历史逐笔合成 1 分钟线（只覆盖分钟池）",
+   "note": "只有分钟池里的股票有（当日或前两个交易日触及过涨停的沪深股票）；到这一分钟为止的最低价 ÷ 前收 − 1",
+   "rankable": false
+  },
+  {
+   "id": "off_high",
+   "label": "自高点回落",
+   "layer": "intraday",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "minute",
+   "data_start": "2024-12-02",
+   "approx": false,
+   "algo": false,
+   "source": "通达信历史逐笔合成 1 分钟线（只覆盖分钟池）",
+   "note": "只有分钟池里的股票有（当日或前两个交易日触及过涨停的沪深股票）；(到这一分钟为止的最高价 − 该分钟收盘价) ÷ 前收",
+   "rankable": false
+  },
+  {
+   "id": "vs_vwap",
+   "label": "相对分时均价",
+   "layer": "intraday",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "minute",
+   "data_start": "2024-12-02",
+   "approx": false,
+   "algo": false,
+   "source": "通达信历史逐笔合成 1 分钟线（只覆盖分钟池）",
+   "note": "只有分钟池里的股票有（当日或前两个交易日触及过涨停的沪深股票）；该分钟收盘价 ÷ 当日到此刻的成交均价 − 1（含竞价）",
+   "rankable": false
+  },
+  {
+   "id": "speed",
+   "label": "涨速",
+   "layer": "intraday",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "minute",
+   "data_start": "2024-12-02",
+   "approx": false,
+   "algo": false,
+   "source": "通达信历史逐笔合成 1 分钟线（只覆盖分钟池）",
+   "note": "只有分钟池里的股票有（当日或前两个交易日触及过涨停的沪深股票）；近 5 分钟涨幅",
+   "rankable": false
+  },
+  {
+   "id": "i_sealed",
+   "label": "封板",
+   "layer": "intraday",
+   "type": "bool",
+   "unit": "",
+   "ops": [
+    "is"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "minute",
+   "data_start": "2024-12-02",
+   "approx": true,
+   "algo": false,
+   "source": "通达信历史逐笔合成 1 分钟线（只覆盖分钟池）",
+   "note": "只有分钟池里的股票有（当日或前两个交易日触及过涨停的沪深股票）；该分钟收盘价在涨停价（看不到委托队列，是近似）",
+   "rankable": false
+  },
+  {
+   "id": "i_zb",
+   "label": "盘中炸板",
+   "layer": "intraday",
+   "type": "bool",
+   "unit": "",
+   "ops": [
+    "is"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "minute",
+   "data_start": "2024-12-02",
+   "approx": true,
+   "algo": false,
+   "source": "通达信历史逐笔合成 1 分钟线（只覆盖分钟池）",
+   "note": "只有分钟池里的股票有（当日或前两个交易日触及过涨停的沪深股票）；到这一分钟为止触及过涨停、而该分钟收盘价不在涨停价",
+   "rankable": false
+  },
+  {
+   "id": "i_open_times",
+   "label": "盘中开板次数",
+   "layer": "intraday",
+   "type": "number",
+   "unit": "次",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "minute",
+   "data_start": "2024-12-02",
+   "approx": true,
+   "algo": false,
+   "source": "通达信历史逐笔合成 1 分钟线（只覆盖分钟池）",
+   "note": "只有分钟池里的股票有（当日或前两个交易日触及过涨停的沪深股票）；到这一分钟为止，上一分钟收在涨停价而这一分钟最低价离开涨停价的次数",
+   "rankable": false
+  },
+  {
+   "id": "i_theme_rank",
+   "label": "题材内实时涨幅排名",
+   "layer": "intraday",
    "type": "number",
    "unit": "名",
    "ops": [
@@ -905,21 +3041,22 @@
     "<",
     "between"
    ],
-   "offsets": true,
+   "offsets": false,
    "param": null,
-   "group": "pool",
-   "data_start": "2026-11-23",
-   "approx": false,
-   "source": "本机涨停池定稿快照（东财涨停池 + 同花顺涨停原因）",
-   "note": "该股在题材内按连板数从高到低的名次（1 = 龙一、2 = 龙二）；连板数相同按首封时间早的在前，再按代码。题材 = 当日涨停原因里的题材词；一只股票可以属于多个题材，任一题材满足本层条件即通过。只统计当日涨停股",
+   "group": "minute",
+   "data_start": "2024-12-02",
+   "approx": true,
+   "algo": false,
+   "source": "通达信历史逐笔合成 1 分钟线（只覆盖分钟池）",
+   "note": "只有分钟池里的股票有（当日或前两个交易日触及过涨停的沪深股票）；此刻涨幅在主题材成分股里排第几——只在有分钟线的成分股里排，是近似",
    "rankable": false
   },
   {
-   "id": "acct_holdings",
-   "label": "当前持有几只",
-   "layer": "account",
+   "id": "i_mkt_rank",
+   "label": "全市场实时涨幅排名",
+   "layer": "intraday",
    "type": "number",
-   "unit": "只",
+   "unit": "名",
    "ops": [
     ">=",
     "<=",
@@ -929,19 +3066,20 @@
    ],
    "offsets": false,
    "param": null,
-   "group": "sim",
-   "data_start": "2022-01-04",
-   "approx": false,
-   "source": "模式的模拟账户逐日记账算出（不是真实账户）",
-   "note": "模拟账户当日收盘后持有的股票只数",
+   "group": "minute",
+   "data_start": "2024-12-02",
+   "approx": true,
+   "algo": false,
+   "source": "通达信历史逐笔合成 1 分钟线（只覆盖分钟池）",
+   "note": "只有分钟池里的股票有（当日或前两个交易日触及过涨停的沪深股票）；此刻涨幅在当天分钟池里排第几——不是全市场，是近似",
    "rankable": false
   },
   {
-   "id": "acct_position_pct",
-   "label": "已用仓位",
-   "layer": "account",
+   "id": "i_vol_ratio",
+   "label": "盘中量比",
+   "layer": "intraday",
    "type": "number",
-   "unit": "%",
+   "unit": "",
    "ops": [
     ">=",
     "<=",
@@ -951,39 +3089,18 @@
    ],
    "offsets": false,
    "param": null,
-   "group": "sim",
-   "data_start": "2022-01-04",
+   "group": "minute",
+   "data_start": "2024-12-02",
    "approx": false,
-   "source": "模式的模拟账户逐日记账算出（不是真实账户）",
-   "note": "模拟账户当日收盘后的持仓市值 ÷ 总资产 × 100",
+   "algo": false,
+   "source": "通达信历史逐笔合成 1 分钟线（只覆盖分钟池）",
+   "note": "只有分钟池里的股票有（当日或前两个交易日触及过涨停的沪深股票）；(到此刻的累计成交量 ÷ 已开盘分钟数) ÷ (前 5 日平均成交量 ÷ 240)",
    "rankable": false
   },
   {
-   "id": "acct_day_pnl_pct",
-   "label": "账户当日盈亏",
-   "layer": "account",
-   "type": "number",
-   "unit": "%",
-   "ops": [
-    ">=",
-    "<=",
-    ">",
-    "<",
-    "between"
-   ],
-   "offsets": false,
-   "param": null,
-   "group": "sim",
-   "data_start": "2022-01-04",
-   "approx": false,
-   "source": "模式的模拟账户逐日记账算出（不是真实账户）",
-   "note": "模拟账户当日收盘总资产 ÷ 前一交易日收盘总资产 − 1；记账第一天是 0",
-   "rankable": false
-  },
-  {
-   "id": "acct_drawdown_pct",
-   "label": "账户自峰值回撤",
-   "layer": "account",
+   "id": "i_turnover",
+   "label": "盘中换手率",
+   "layer": "intraday",
    "type": "number",
    "unit": "%",
    "ops": [
@@ -995,11 +3112,81 @@
    ],
    "offsets": false,
    "param": null,
-   "group": "sim",
-   "data_start": "2022-01-04",
+   "group": "minute",
+   "data_start": "2024-12-02",
    "approx": false,
-   "source": "模式的模拟账户逐日记账算出（不是真实账户）",
-   "note": "（开始记账以来的最高收盘总资产 − 当日收盘总资产）÷ 最高收盘总资产 × 100；正数表示回撤了多少，创新高当天是 0",
+   "algo": false,
+   "source": "通达信历史逐笔合成 1 分钟线（只覆盖分钟池）",
+   "note": "只有分钟池里的股票有（当日或前两个交易日触及过涨停的沪深股票）；到此刻的累计成交量 ÷ 流通 A 股股本",
+   "rankable": false
+  },
+  {
+   "id": "i_seal_fund",
+   "label": "盘中封单金额",
+   "layer": "intraday",
+   "type": "number",
+   "unit": "亿元",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "live",
+   "data_start": null,
+   "approx": false,
+   "algo": false,
+   "source": "没有可回补的历史来源",
+   "note": "只有分钟池里的股票有（当日或前两个交易日触及过涨停的沪深股票）；历史上每一分钟的封单没有可回补的来源（要逐分钟的委托队列快照），回测里恒为缺数据",
+   "rankable": false
+  },
+  {
+   "id": "auction_amt",
+   "label": "竞价成交额（对应「竞价委买额」）",
+   "layer": "intraday",
+   "type": "number",
+   "unit": "亿元",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "minute",
+   "data_start": "2024-12-02",
+   "approx": true,
+   "algo": false,
+   "source": "通达信历史逐笔合成 1 分钟线（只覆盖分钟池）",
+   "note": "只有分钟池里的股票有（当日或前两个交易日触及过涨停的沪深股票）；集合竞价撮合价 × 成交量。竞价阶段的委买额历史上取不到，用撮合成交额代替，是近似",
+   "rankable": false
+  },
+  {
+   "id": "i_time",
+   "label": "当前时间",
+   "layer": "intraday",
+   "type": "number",
+   "unit": "HHMM",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "minute",
+   "data_start": "2024-12-02",
+   "approx": false,
+   "algo": false,
+   "source": "通达信历史逐笔合成 1 分钟线（只覆盖分钟池）",
+   "note": "只有分钟池里的股票有（当日或前两个交易日触及过涨停的沪深股票）；这一分钟的时刻，四位数字（09:25 写 925，14:30 写 1430）",
    "rankable": false
   },
   {
@@ -1022,6 +3209,53 @@
    "approx": false,
    "source": "模式的模拟账户逐日记账算出（不是真实账户）",
    "note": "这只持仓按当日收盘价算的浮动盈亏 ÷ 买入成本（含买入费用，不含卖出费用）；跨除权按除权因子复权",
+   "rankable": false,
+   "algo": false
+  },
+  {
+   "id": "hold_peak_pct",
+   "label": "持有期最高浮盈",
+   "layer": "holding",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "sim",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "模式的模拟账户逐日记账",
+   "note": "买入后到当日为止的最高价 ÷ 买入价 − 1（跨除权已换算）",
+   "rankable": false
+  },
+  {
+   "id": "hold_drawdown_pct",
+   "label": "自峰值回撤",
+   "layer": "holding",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "sim",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "模式的模拟账户逐日记账",
+   "note": "(买入后最高价 − 当日收盘价) ÷ 买入后最高价，正数",
    "rankable": false
   },
   {
@@ -1044,7 +3278,192 @@
    "approx": false,
    "source": "模式的模拟账户逐日记账算出（不是真实账户）",
    "note": "买入日是第 0 天，之后每个市场交易日加 1（停牌的日子也算）",
+   "rankable": false,
+   "algo": false
+  },
+  {
+   "id": "hold_no_high_days",
+   "label": "未创新高天数",
+   "layer": "holding",
+   "type": "number",
+   "unit": "日",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "sim",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "模式的模拟账户逐日记账",
+   "note": "距离上一次刷新买入后最高价过了几个交易日（当天刷新是 0）",
    "rankable": false
+  },
+  {
+   "id": "acct_candidates",
+   "label": "候选日的候选数",
+   "layer": "account",
+   "type": "number",
+   "unit": "只",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "sim",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "模式的模拟账户逐日记账",
+   "note": "当日收盘后选出、等下一个交易日买的候选只数（含顺延下来的）",
+   "rankable": false
+  },
+  {
+   "id": "acct_bought_today",
+   "label": "今天买成的只数",
+   "layer": "account",
+   "type": "number",
+   "unit": "只",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "sim",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "模式的模拟账户逐日记账",
+   "note": "当日实际买进的只数",
+   "rankable": false
+  },
+  {
+   "id": "acct_bought_tenths",
+   "label": "今天买成的成数",
+   "layer": "account",
+   "type": "number",
+   "unit": "成",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "sim",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "模式的模拟账户逐日记账",
+   "note": "当日买入金额合计 ÷ 前一交易日收盘总资产 × 10",
+   "rankable": false
+  },
+  {
+   "id": "acct_position_pct",
+   "label": "已用的额度（仓位）",
+   "layer": "account",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "sim",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "source": "模式的模拟账户逐日记账算出（不是真实账户）",
+   "note": "模拟账户当日收盘后的持仓市值 ÷ 总资产 × 100",
+   "rankable": false,
+   "algo": false
+  },
+  {
+   "id": "acct_holdings",
+   "label": "当前持有几只",
+   "layer": "account",
+   "type": "number",
+   "unit": "只",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "sim",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "source": "模式的模拟账户逐日记账算出（不是真实账户）",
+   "note": "模拟账户当日收盘后持有的股票只数",
+   "rankable": false,
+   "algo": false
+  },
+  {
+   "id": "acct_day_pnl_pct",
+   "label": "账户当日盈亏",
+   "layer": "account",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "sim",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "source": "模式的模拟账户逐日记账算出（不是真实账户）",
+   "note": "模拟账户当日收盘总资产 ÷ 前一交易日收盘总资产 − 1；记账第一天是 0",
+   "rankable": false,
+   "algo": false
+  },
+  {
+   "id": "acct_drawdown_pct",
+   "label": "账户自峰值回撤",
+   "layer": "account",
+   "type": "number",
+   "unit": "%",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "sim",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "source": "模式的模拟账户逐日记账算出（不是真实账户）",
+   "note": "（开始记账以来的最高收盘总资产 − 当日收盘总资产）÷ 最高收盘总资产 × 100；正数表示回撤了多少，创新高当天是 0",
+   "rankable": false,
+   "algo": false
   }
  ]
 }
