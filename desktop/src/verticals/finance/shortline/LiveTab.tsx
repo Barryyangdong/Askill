@@ -230,9 +230,25 @@ const POOLS = ["ladder", "watchlist", "holdings", "bigcap"] as const;
 type Pool = typeof POOLS[number];
 
 /** 状态行：交易阶段、北京时间、行情日期、最后报价、数据状态入口（今日页各阶段共用） */
-export function TodayStatusBar({ v, paused = false, error = null, onRetry, latest = null, quoteDay, reviewDay = null }: {
+/** 收盘后看本交易日复盘；休市日看上一交易日复盘；盘中不给链接 */
+export const reviewDayOf = (v: WatchView): string | null =>
+  v.trading_day === true && v.phase === "closed" ? v.date
+    : v.trading_day === false || v.phase === "weekend" ? v.quote_day : null;
+
+/** 各行情池里最新一笔报价的时间（今日页的状态行不跟某一个池走，取全部池） */
+function latestQuoteOf(v: WatchView): Date | null {
+  const rows = [...(v.ladder?.rows ?? []), ...v.watchlist, ...v.holdings, ...(v.bigcap?.top ?? []), ...(v.bigcap?.bottom ?? []), ...(v.turnover?.rows ?? [])];
+  const latest = quoteCoverage(rows, Date.now()).latest;
+  return latest == null ? null : new Date(latest);
+}
+
+/** 没传 latest / reviewDay 时按整份读数自己算（今日页信息流把状态行提到页首，不经行情池） */
+export function TodayStatusBar({ v, paused = false, error = null, onRetry, latest: latestProp, quoteDay: quoteDayProp, reviewDay: reviewDayProp }: {
   v: WatchView; paused?: boolean; error?: string | null; onRetry?: () => void; latest?: Date | null; quoteDay?: string; reviewDay?: string | null;
 }) {
+  const latest = latestProp === undefined ? latestQuoteOf(v) : latestProp;
+  const quoteDay = quoteDayProp ?? latest?.toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" });
+  const reviewDay = reviewDayProp === undefined ? reviewDayOf(v) : reviewDayProp;
   const detecting = v.detecting && !paused;
   return (
     <div aria-label="交易阶段与报价时间" className="today-status">
@@ -295,8 +311,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
   const coverage = quoteCoverage(poolRows, coverageNow);
   const latest = coverage.latest == null ? null : new Date(coverage.latest);
   const quoteDay = latest?.toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" });
-  const reviewDay = v.trading_day === true && v.phase === "closed" ? v.date
-    : v.trading_day === false || v.phase === "weekend" ? v.quote_day : null;
+  const reviewDay = reviewDayOf(v);
   return (
     <StockSelection.Provider value={{ code: selected?.code ?? null, pick: row => { previewOpener.current = document.activeElement as HTMLElement; setCompareOpen(false); setObservationOpen(false); setSelected({ code: row.code, name: row.name }); } }}><div className="today-desk">
       {!hideStatus && <TodayStatusBar v={v} paused={paused} error={error} onRetry={onRetry} latest={latest} quoteDay={quoteDay} reviewDay={reviewDay} />}

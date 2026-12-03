@@ -74,9 +74,9 @@ test("从真实路由恢复台账、用键盘收起助手、打开原日历记�
   await dialog.waitFor({ state: "hidden" });
   assert.equal(await trigger.evaluate((el: HTMLElement) => el === document.activeElement), true);
   await page.setViewportSize(viewport);
-  await page.getByRole("link", { name: "数据与维护", exact: true }).click();
+  await page.getByRole("tablist", { name: "设置分类" }).getByRole("tab", { name: "数据与维护", exact: true }).click();
   await page.getByText("美股官方数据（选填）", { exact: true }).waitFor();
-  await page.getByRole("link", { name: "通知", exact: true }).click();
+  await page.getByRole("tablist", { name: "设置分类" }).getByRole("tab", { name: "通知", exact: true }).click();
   await page.getByRole("heading", { name: "通知设置" }).waitFor();
   await page.getByRole("link", { name: "查看收件箱" }).click();
   await page.getByRole("heading", { name: "提醒", exact: true }).waitFor();

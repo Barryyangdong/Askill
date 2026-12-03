@@ -45,6 +45,7 @@ test("前一件失败不堵后面:失败照样抛给它自己的调用方,下一
 
 test("交易日志页的写动作走这条队列(不是各表单自己直接发)", () => {
   const hook = readFileSync(new URL("../src/verticals/finance/journal/useJournal.ts", import.meta.url), "utf8");
-  assert.match(hook, /const act = useCallback\(\(body: JournalAction\) => queue\.current\(async \(\) => \{\s*try \{\s*const r = await backend\.journalAct\(body\)/);
+  // 2026-12 改用 useMutation:写请求仍经同一条队列发出
+  assert.match(hook, /mutationFn: \(body: JournalAction\) => queue\.current\(\(\) => backend\.journalAct\(body\)\)/);
   assert.equal(hook.match(/backend\.journalAct\(/g)?.length, 1, "写动作只能有这一个出口");
 });
