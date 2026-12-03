@@ -58,7 +58,7 @@ export function summaryText(s: Summary): string {
 }
 
 function Baseline({ x }: { x: Pick<ItemResult, "baseline" | "baseline_samples" | "baseline_reason" | "baseline_note"> }) {
-  if (x.baseline == null) return x.baseline_reason ? <p className="text-micro text-3">基准发生率算不出:{x.baseline_reason}</p> : null;
+  if (x.baseline == null) return x.baseline_reason ? <p className="text-micro text-3">基准发生率算不出：{x.baseline_reason}</p> : null;
   return (
     <p className="text-micro text-muted-foreground">
       这个方向历史上出现过 {rate(x.baseline)}({x.baseline_samples} 对可比日){x.baseline_note && <span className="text-warn"> · {x.baseline_note}</span>}
@@ -67,27 +67,27 @@ function Baseline({ x }: { x: Pick<ItemResult, "baseline" | "baseline_samples" |
 }
 
 export function CheckView({ c }: { c: Check }) {
-  if (!c.available) return <Section icon={ClipboardCheck} title="上一晚写的条件,对上了吗" available={false} reason={c.reason}>{null}</Section>;
+  if (!c.available) return <Section icon={ClipboardCheck} title="上一晚写的条件，对上了吗" available={false} reason={c.reason}>{null}</Section>;
   const results = safeArray<ItemResult>(c.results);
   return (
     <Section icon={ClipboardCheck} title={`${c.set_date} 晚写的条件 → ${c.date} 对账`}
-      hint="读数按这两天收盘的值比;变动没超过噪声阈值算「持平」。">
-      {c.provisional && <p role="status" className="mb-2 text-caption text-warn">{c.date} 还没收盘(或东财还没定稿):结果是暂定的,不计入累计战绩。</p>}
+      hint="读数按这两天收盘的值比；变动没超过噪声阈值算「持平」。">
+      {c.provisional && <p role="status" className="mb-2 text-caption text-warn">{c.date} 还没收盘（或东财还没定稿）：结果是暂定的，不计入累计战绩。</p>}
       {results.length === 0 ? <p className="text-body text-3">{c.set_date} 那晚没写条件。</p> : (
         <div className="divide-y divide-line">
           {results.map((x) => (
             <div key={x.id} className="py-2 first:pt-0">
               <div className="flex flex-wrap items-center gap-1.5 text-body font-semibold text-1">
                 {x.label}
-                <span className={cn("rounded-xs px-1.5 py-0.5 text-micro font-medium", DIR_TONE[x.direction])}>写的:{x.direction_label}</span>
-                <span className="text-caption font-normal text-2">实际:{x.actual_label ?? "读数没取到"}</span>
+                <span className={cn("rounded-xs px-1.5 py-0.5 text-micro font-medium", DIR_TONE[x.direction])}>写的：{x.direction_label}</span>
+                <span className="text-caption font-normal text-2">实际：{x.actual_label ?? "读数没取到"}</span>
                 <Verdict v={x.verified} />
-                {x.late && <span className="rounded-xs border border-warn/60 px-1.5 py-0.5 text-micro font-medium text-warn" title="下一场开盘竞价(09:15)以后才写或改的">事后,不计入</span>}
+                {x.late && <span className="rounded-xs border border-warn/60 px-1.5 py-0.5 text-micro font-medium text-warn" title="下一场开盘竞价（09:15）以后才写或改的">事后，不计入</span>}
               </div>
               <p className="num mt-0.5 text-micro text-2">
                 {c.set_date} {reading(x.prev_value, x.kind, x.unit)} → {c.date} {reading(x.cur_value, x.kind, x.unit)} · {moveRule(x.eps, x.kind, x.unit)}
               </p>
-              {x.reason && <p className="text-micro text-3">理由:{x.reason}</p>}
+              {x.reason && <p className="text-micro text-3">理由：{x.reason}</p>}
               <Baseline x={x} />
             </div>
           ))}
@@ -133,7 +133,7 @@ export function PlanEditor({ r, onSaved }: { r: VerifyResult; onSaved: () => voi
 
   return (
     <Section icon={PenLine} title={`${r.date} 晚写给下一个交易日的条件`}
-      hint={`自己写下的,明天才会想回来看对没对。一个读数一条,最多 ${MAX_ITEMS} 条;下一个交易日 09:15 开盘竞价以后就不能再写或改 —— 看过盘再写的判断不算数。`}>
+      hint={`自己写下的，明天才会想回来看对没对。一个读数一条，最多 ${MAX_ITEMS} 条；下一个交易日 09:15 开盘竞价以后就不能再写或改 —— 看过盘再写的判断不算数。`}>
       <div className="space-y-2">
         {items.length === 0 && <p className="text-body text-3">这晚还没写条件。</p>}
         {items.map((it, i) => {
@@ -150,7 +150,7 @@ export function PlanEditor({ r, onSaved }: { r: VerifyResult; onSaved: () => voi
                   className={FIELD}>
                   {directions.map((d) => <option key={d.key} value={d.key}>明天{d.label}</option>)}
                 </select>
-                <input aria-label={`第 ${i + 1} 条的理由`} value={it.reason} maxLength={REASON_MAX} placeholder="为什么(可选)"
+                <input aria-label={`第 ${i + 1} 条的理由`} value={it.reason} maxLength={REASON_MAX} placeholder="为什么（可选）"
                   onChange={(e) => put(i, { reason: e.target.value })}
                   className={cn(FIELD, "min-w-[12rem] flex-1")} />
                 <button type="button" aria-label={`删掉第 ${i + 1} 条`} onClick={() => setItems(items.filter((_, j) => j !== i))}
@@ -186,7 +186,7 @@ export function PlanEditor({ r, onSaved }: { r: VerifyResult; onSaved: () => voi
 export function TrackView({ t }: { t: VerifyResult["track"] }) {
   const days = safeArray<TrackDay>(t.days);
   return (
-    <Section icon={History} title="累计战绩" hint={`${t.from} ~ ${t.to} 之间写过并已对账的条件。事后写的、对账那天还没收盘的,不计入。`}>
+    <Section icon={History} title="累计战绩" hint={`${t.from} ~ ${t.to} 之间写过并已对账的条件。事后写的、对账那天还没收盘的，不计入。`}>
       {t.summary.total === 0 && !t.excluded_late && !t.excluded_provisional
         ? <p className="text-body text-3">这段时间还没有对过账的条件。</p>
         : (
@@ -194,13 +194,13 @@ export function TrackView({ t }: { t: VerifyResult["track"] }) {
             <p className="text-body text-1">{summaryText(t.summary) || "没有计入的条件"}</p>
             {(t.excluded_late > 0 || t.excluded_provisional > 0) && (
               <p className="mt-1 text-micro text-3">
-                没计入:{t.excluded_late > 0 && `事后写的 ${t.excluded_late} 条`}{t.excluded_late > 0 && t.excluded_provisional > 0 && "、"}{t.excluded_provisional > 0 && `对账日还没收盘的 ${t.excluded_provisional} 条`}
+                没计入：{t.excluded_late > 0 && `事后写的 ${t.excluded_late} 条`}{t.excluded_late > 0 && t.excluded_provisional > 0 && "、"}{t.excluded_provisional > 0 && `对账日还没收盘的 ${t.excluded_provisional} 条`}
               </p>
             )}
             {days.length > 0 && (
               <ul className="num mt-2 space-y-0.5 text-caption text-2">
                 {[...days].reverse().map((d) => (
-                  <li key={d.set_date}>{d.set_date} → {d.date}:{d.total} 条,判得了 {d.decided},成立 <b className="font-medium text-1">{d.hit}</b>{d.excluded ? `,不计入 ${d.excluded}` : ""}</li>
+                  <li key={d.set_date}>{d.set_date} → {d.date}:{d.total} 条，判得了 {d.decided}，成立 <b className="font-medium text-1">{d.hit}</b>{d.excluded ? `，不计入 ${d.excluded}` : ""}</li>
                 ))}
               </ul>
             )}

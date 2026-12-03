@@ -50,11 +50,11 @@ test("实时动态:盯盘中的状态、异动流带来源;持仓只列现价涨
     assert.match(html, /aria-label="持仓排序"/);
     assert.match(html, /aria-label="筛选持仓"/);
     assert.match(t, /宁德时代 300750 250\.50 非今日/);
-    assert.match(t, /昨日梯队\(2026-10-09 涨停 3 只,最高 9 板\)/);
+    assert.match(t, /昨日梯队（2026-10-09 涨停 3 只，最高 9 板）/);
     assert.match(t, /取到今天行情 2\/3 只 · 上涨 1 · 下跌 1 · 封住 1/);
     assert.match(t, /昨日 名称 行业 现价 今日/, "这一列是东财行业,不是题材");
     assert.match(t, /9板 新华传媒 600825 出版 8\.80 \+10\.00% 封住/);
-    assert.match(t, /大票涨幅前十\(500 亿以上 378 只\)/);
+    assert.match(t, /大票涨幅前十（500 亿以上 378 只）/);
     assert.match(t, /名称 现价 今日 成交额 报价时间 贵州茅台 600519 1400\.00 -2\.20%/);
     assert.match(t, /# 名称 现价 今日 成交额 报价时间 1 工业富联 601138 60\.00 \+2\.10% 3\.2 亿/);
     assert.match(t, /行情这一轮分 9 批取,1 批没取到/);
@@ -62,9 +62,9 @@ test("实时动态:盯盘中的状态、异动流带来源;持仓只列现价涨
     assert.match(html, /text-up">\+1\.20%</);
     assert.match(html, /text-down">-3\.50%</);
     // 取不到时的提示
-    assert.match(textOf(r.html(RoutedLiveView, { ...props, error: "超时" })), /这次没取到:超时。先显示上一次的内容,稍后自动重试/);
+    assert.match(textOf(r.html(RoutedLiveView, { ...props, error: "超时" })), /这次没取到：超时。先显示上一次的内容，稍后自动重试/);
     const paused = textOf(r.html(RoutedLiveView, { ...props, paused: true }));
-    assert.match(paused, /页面在后台,已暂停刷新\(北京时间 \S+ 的读数\);切回来就接着取/, "切到后台要说已暂停");
+    assert.match(paused, /页面在后台，已暂停刷新（北京时间 \S+ 的读数）；切回来就接着取/, "切到后台要说已暂停");
     assert.doesNotMatch(paused, /盯盘中|每 3 秒刷新/, "暂停时不说在盯");
   });
 });
@@ -92,7 +92,7 @@ test("异动筛选:幅度只筛急拉急跌,封板开板一直在;「只看持�
     assert.match(liveSummary(weekend), /今天还没取到这 3 只的行情,下面是 2026-10-09 的读数/);
     const base = { v: LIVE, threshold: 5, scope: "mine", ladderMin: 2, onThreshold: noop, onScope: noop, onLadderMin: noop, error: null };
     const t = textOf(r.html(RoutedLiveView, base));
-    assert.match(t, /按当前筛选没有异动\(今天共记下 3 条\)/);
+    assert.match(t, /按当前筛选没有异动（今天共记下 3 条）/);
     assert.match(t, /2板 新和成/);
     assert.doesNotMatch(t, /首板 万科A/, "2板以上不列首板");
   });
@@ -106,9 +106,9 @@ test("实时动态:收盘后 / 休市不判断异动,写清原因和刷新间隔
     const props = { threshold: 1.5, scope: "all", ladderMin: 1, onThreshold: noop, onScope: noop, onLadderMin: noop, error: null };
     const closed = textOf(r.html(RoutedLiveView, { ...props, v: { ...LIVE, phase: "closed", phase_label: "已收盘", detecting: false, poll_ms: 60000, alerts: [] } }));
     assert.match(closed, /已收盘 北京时间 10:01:32 · 每 60 秒刷新/);
-    assert.match(closed, /已收盘,不判断异动;连续竞价时段\(9:30–11:30、13:00–14:57\)页面开着就会盯/);
+    assert.match(closed, /已收盘，不判断异动；连续竞价时段（9:30–11:30、13:00–14:57）页面开着就会盯/);
     const holiday = textOf(r.html(RoutedLiveView, { ...props, v: { ...LIVE, phase_label: "今天休市", trading_day: false, detecting: false, poll_ms: 60000, alerts: [], ladder: null, bigcap: null, turnover: null } }));
-    assert.match(holiday, /今天休市,不判断异动。/);
+    assert.match(holiday, /今天休市，不判断异动。/);
     assert.match(holiday, /昨日梯队这次没取到/);
     assert.match(holiday, /大票名单这次没取到/);
   });
@@ -166,15 +166,15 @@ test("竞价与盘中路径:时点状态、09:25 竞价强弱、路径表(09:25 
     const { IntradayView } = await r.load(`${DIR}/IntradayTab.tsx`);
     const html = r.html(IntradayView, { r: INTRA, onCapture: noop, capturing: false, captureMsg: null });
     const t = textOf(html);
-    assert.match(t, /2026-10-12\(今天\)/);
+    assert.match(t, /2026-10-12（今天）/);
     assert.match(t, /现在存一张/);
     assert.match(t, /09:25 已存 09:25:20 存 · 42\/43 只 09:35 没存成 行情只取到 0 只 10:00 已存/);
     assert.match(t, /11:30 没存到 这个时点没存到快照/);
     assert.match(t, /14:00 待存 14:00–14:08 自动存/);
-    assert.match(t, /昨日涨停股 · 今日竞价强弱\(09:25:20 存\) 样本是 2026-10-09 收盘封住的 43 只,取到竞价行情 42 只。口径:当日开盘价 ÷ 昨收。/);
-    assert.match(t, /\+1\.20% 中位数\(多数人的体感\) \+1\.50% 均值 60% 高开占比\(25\/42\) 3 低开超 5%/);
+    assert.match(t, /昨日涨停股 · 今日竞价强弱（09:25:20 存） 样本是 2026-10-09 收盘封住的 43 只，取到竞价行情 42 只。口径：当日开盘价 ÷ 昨收。/);
+    assert.match(t, /\+1\.20% 中位数（多数人的体感） \+1\.50% 均值 60% 高开占比（25\/42） 3 低开超 5%/);
     assert.match(t, /3板及以上 \(5 只\) \+5\.10% 高开 80%/);
-    assert.match(t, /最高标\(9 板\)· 客观读数 新华传媒 600825 · 出版 \+10\.00%/);
+    assert.match(t, /最高标（9 板）· 客观读数 新华传媒 600825 · 出版 \+10\.00%/);
     assert.match(t, /09:25 09:25:20 \+1\.20% \+1\.50% 高开 60% 3 42\/43 — — — — — —/, "竞价那行没有全市场家数");
     assert.match(t, /10:00 10:00:20 -0\.80% -0\.50% 红盘 60% 3 30\/43 52 13 4 10板 80% 25%/);
     assert.match(html, /text-warn">30\/43</, "样本不到八成标黄");
@@ -182,7 +182,7 @@ test("竞价与盘中路径:时点状态、09:25 竞价强弱、路径表(09:25 
     assert.match(html, /-0\.80%<\/div><div class="[^"]*bg-down\/60/, "负的路径柱绿");
     assert.match(t, /涨停家数 预期走高 昨天 69家 · 主线还在 10:00 52家 走低 暂不成立/);
     assert.match(t, /赚钱效应 预期走高 昨天 \+1\.95% 09:25 \+1\.20% 判不了/);
-    assert.match(t, /题材集中度 .*这项只在收盘后才有读数,盘中不判断/);
+    assert.match(t, /题材集中度 .*这项只在收盘后才有读数，盘中不判断/);
     assert.match(t, /10:00 的快照文件被改过,已跳过/);
     // 回看以前的日子:没有手动存的按钮;没有竞价快照时说原因
     const old = textOf(r.html(IntradayView, { r: { ...INTRA, today: false, auction: null, auction_reason: "09:25 竞价快照没有:当时程序没开着。过了时点补不回来" }, onCapture: null, capturing: false, captureMsg: null }));
@@ -192,7 +192,7 @@ test("竞价与盘中路径:时点状态、09:25 竞价强弱、路径表(09:25 
     assert.match(empty, /这一天还没有存到时点快照/);
     assert.match(empty, /2026-10-09 晚上没写验证条件/);
     const pastEmpty = textOf(r.html(IntradayView, { r: { ...INTRA, today: false, slots: INTRA.slots.map((s) => ({ ...s, snapshot: null, state: "missing" as const })), auction: null, checks: { set_date: null, items: [] } }, onCapture: null, capturing: false, captureMsg: null }));
-    assert.match(pastEmpty, /这一天没存到时点快照\(当时程序没开着,或取数失败\)/);
+    assert.match(pastEmpty, /这一天没存到时点快照（当时程序没开着，或取数失败）/);
     assert.match(pastEmpty, /这一天没存到时点快照,没有盘中读数可对/);
     assert.doesNotMatch(pastEmpty, /存下第一张|程序开着就行/, "过去的日子补不回来,不说「存下第一张」");
     // 今天还没存到快照(开盘前):不说「没找到上一个交易日」
@@ -203,11 +203,11 @@ test("竞价与盘中路径:时点状态、09:25 竞价强弱、路径表(09:25 
     const closedSlots = INTRA.slots.map((s) => ({ ...s, snapshot: null, state: "skipped" as const, reason: "周末休市" }));
     const shut = { ...INTRA, date: "2026-10-10", trading_day: false, slots: closedSlots, auction: null, auction_reason: "周末休市,没有竞价", checks: { set_date: null, items: [] } };
     const ct = textOf(r.html(IntradayView, { r: shut, onCapture: noop, capturing: false, captureMsg: null }));
-    assert.match(ct, /2026-10-10\(今天\) · 休市,不存快照/);
+    assert.match(ct, /2026-10-10（今天） · 休市，不存快照/);
     assert.doesNotMatch(ct, /现在存一张|没找到上一个交易日|没存到/);
     assert.match(ct, /09:25 休市/);
     assert.match(ct, /周末休市,没有竞价/);
-    assert.match(ct, /这一天休市,没有盘中路径/);
+    assert.match(ct, /这一天休市，没有盘中路径/);
     assert.match(ct, /2026-10-10 休市,没有盘中读数/);
   });
 });
