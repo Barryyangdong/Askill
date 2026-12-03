@@ -155,6 +155,9 @@ export function validatePromptCatalog(dir?: string): { count: number; refs: stri
 /** 测试用:丢掉缓存,下次重新读盘 */
 export function resetPromptCatalogCache(): void { cached = null; }
 
+/** 目录是否已经读进来了(测试用:确认各模块 import 时不读目录) */
+export function promptCatalogLoaded(): boolean { return cached !== null; }
+
 function entryOf(id: string, catalog: Map<string, PromptEntry>): PromptEntry {
   const e = catalog.get(id);
   if (!e) throw new PromptCatalogError("prompt_not_found", `提示词目录里没有 ${id}`);

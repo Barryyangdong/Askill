@@ -8,6 +8,7 @@
  * **读得懂但一律不用** —— 用户数据根里留着的旧覆盖模板不会因此加载失败。
  */
 import fs from "node:fs";
+import { renderPrompt } from "./prompt_catalog.ts";
 import path from "node:path";
 
 import AjvModule from "ajv";
@@ -175,15 +176,7 @@ export function withOutputSchema(
 ): { prompt: string; outputSchema?: unknown } {
   if (schema === undefined || schema === null) return { prompt };
   if (mode === "server_schema") return { prompt, outputSchema: schema };
-  return {
-    prompt:
-      `${prompt}\n\n---\n\n` +
-      "**最终回复必须是一个 JSON 对象,且只有这个 JSON —— 不要代码围栏、不要任何解释文字。**\n" +
-      "它必须符合下面这份 JSON Schema(你所在的通道不支持由服务端强制 schema,所以这里靠你自己遵守):\n" +
-      "```json\n" +
-      `${JSON.stringify(schema, null, 2)}\n` +
-      "```",
-  };
+  return { prompt: `${prompt}\n\n---\n\n` + renderPrompt("core.chat.output-schema-note", { schema: JSON.stringify(schema, null, 2) }) };
 }
 
 export function validateProfile(p: unknown, label: string): ProviderProfileFile {

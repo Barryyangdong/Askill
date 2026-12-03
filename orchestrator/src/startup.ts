@@ -243,7 +243,7 @@ export function stopSupervised(supervisors: readonly ChildSupervisor[], kill: (c
   }
 }
 
-function stopChild(child: ChildProcess): void {
+export function stopChild(child: ChildProcess): void {
   if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return;
   try {
     if (process.platform !== "win32") process.kill(-child.pid, "SIGTERM");

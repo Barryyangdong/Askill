@@ -51,7 +51,7 @@ scripts/start     # Windows:scripts\start.cmd
 
 - `scripts/setup` 创建 `.venv`、安装依赖、生成产品私有层 `.local/` 并跑体检;`scripts/doctor` 可单独再跑(`--json` 给机器读)。
 - `scripts/start` 同时拉起本机 API、后台进程(定时任务与持续监测,不监听端口)与页面,健康检查通过后打开 `http://127.0.0.1:5940`。
-  API 与后台进程各自崩溃各自自动重启、互不牵连;Windows 的 `scripts\start.cmd` 仍是单进程(API 进程里跑后台)。
+  API 与后台进程各自崩溃各自自动重启、互不牵连;Windows 的 `scripts\start.cmd` 经 `orchestrator/src/backend_supervisor.ts` 用同一套守护,一键更新后自动换新的 API 与后台进程(页面依赖变了仍需手动重开;真 Windows 尚未实测)。
   默认端口(页面 5940、API 8770)被占用或被系统保留时自动换空闲端口并在终端说明,以终端打印的地址为准;
   换了页面端口时,浏览器里存的模型 API 设置和对话记录按地址分开,要在新地址重新设置(终端会提醒;默认端口空出来后重启就回到原来的);
   要固定端口用 `--port` / `--api-port`(Windows `-Port` / `-ApiPort`)或环境变量 `VRA_UI_PORT` / `VRA_API_PORT`,指定的端口不能用时直接报错。

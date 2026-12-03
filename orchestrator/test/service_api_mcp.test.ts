@@ -268,34 +268,59 @@ test("测试 PID 信号不得把空文件或零当作进程号", () => {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test("断开 /debate 取数请求会结束子进程，不继续取下一源或创建空辩论", async () => {
-  const ctx = fakeCtx();
-  const pidFile = path.join(ctx.repoRoot, "fetch.pid");
-  const script = path.join(ctx.repoRoot, ".agents", "skills", "data-access", "scripts", "fetch_endpoint.py");
-  // Publish atomically: existsSync may otherwise observe an empty file before write finishes.
-  fs.writeFileSync(script, `import os,time\np=${JSON.stringify(pidFile)}\nwith open(p+'.tmp','w') as f:\n f.write(str(os.getpid()))\nos.replace(p+'.tmp',p)\ntime.sleep(30)\n`);
-  const server = createApiServer(ctx, { token: TOKEN });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const request = http.request({ host: "127.0.0.1", port: (server.address() as { port: number }).port,
-    path: "/debate", method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" } });
-  request.on("error", () => { /* 断开请求是本测试的输入 */ });
-  let pid: number | undefined;
-  try {
-    request.end(JSON.stringify({ symbol: "300308", session: "http-dossier-cancel", llm: SYNTH_LLM }));
-    await waitUntil(() => fs.existsSync(pidFile));
-    pid = readTestPid(pidFile);
-    request.destroy();
-    await waitUntil(() => { try { process.kill(pid!, 0); return false; } catch { return true; } });
-    assert.equal(getDebate("http-dossier-cancel"), null);
-    assert.equal(fs.readdirSync(path.join(ctx.dataRoot, "mcp")).length, 1, "取消后不能再开下一源取数");
-  } finally {
-    request.destroy();
-    if (pid) { try { process.kill(pid, "SIGKILL"); } catch { /* 已退出 */ } }
-    server.closeAllConnections();
-    await new Promise<void>(resolve => server.close(() => resolve()));
-    await removeTestTemp(ctx.repoRoot);
-  }
-});
+// 取数默认走常驻进程池(pyworker.ts,`--serve` 协议:先握手,收到请求才开始取数);池关掉或起不来时退回一次一进程。
+// 两条路径的保证相同:正在处理这次请求的那个 Python 进程,在 HTTP 请求断开后被结束。
+// (这条测试早于进程池:当初的假脚本不会握手,池里的进程一直卡在启动阶段、请求只在排队,
+//  断开时没有"正在处理它的进程"可杀,于是等满 20 秒启动超时才退出 —— 测的已经不是取消链路了。)
+for (const mode of ["pool", "process"] as const) {
+  test(`断开 /debate 取数请求会结束子进程，不继续取下一源或创建空辩论(${mode === "pool" ? "常驻进程池" : "一次一进程"})`, async () => {
+    const ctx = fakeCtx();
+    const pidFile = path.join(ctx.repoRoot, "fetch.pid");
+    const modeFile = path.join(ctx.repoRoot, "fetch.mode");
+    const script = path.join(ctx.repoRoot, ".agents", "skills", "data-access", "scripts", "fetch_endpoint.py");
+    // 处理请求的进程在开始"取数"时发布自己的 pid(原子替换,existsSync 不会读到半个文件),然后一直卡住
+    fs.writeFileSync(script, `import os,sys,time,json
+p=${JSON.stringify(pidFile)}
+def busy(mode):
+    open(${JSON.stringify(modeFile)},'w').write(mode)
+    with open(p+'.tmp','w') as f:
+        f.write(str(os.getpid()))
+    os.replace(p+'.tmp',p)
+    time.sleep(30)
+if '--serve' in sys.argv:
+    print(json.dumps({"ready": True, "protocol": 1, "pid": os.getpid()}), flush=True)
+    if sys.stdin.readline():
+        busy('serve')
+else:
+    busy('argv')
+`);
+    const before = process.env.VRA_PYWORKER;
+    if (mode === "process") process.env.VRA_PYWORKER = "off";
+    const server = createApiServer(ctx, { token: TOKEN });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const request = http.request({ host: "127.0.0.1", port: (server.address() as { port: number }).port,
+      path: "/debate", method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" } });
+    request.on("error", () => { /* 断开请求是本测试的输入 */ });
+    let pid: number | undefined;
+    try {
+      request.end(JSON.stringify({ symbol: "300308", session: "http-dossier-cancel", llm: SYNTH_LLM }));
+      await waitUntil(() => fs.existsSync(pidFile));
+      pid = readTestPid(pidFile);
+      assert.equal(fs.readFileSync(modeFile, "utf8"), mode === "pool" ? "serve" : "argv", "取数没走预期的那条路径");
+      request.destroy();
+      await waitUntil(() => { try { process.kill(pid!, 0); return false; } catch { return true; } });
+      assert.equal(getDebate("http-dossier-cancel"), null);
+      assert.equal(fs.readdirSync(path.join(ctx.dataRoot, "mcp")).length, 1, "取消后不能再开下一源取数");
+    } finally {
+      if (before === undefined) delete process.env.VRA_PYWORKER; else process.env.VRA_PYWORKER = before;
+      request.destroy();
+      if (pid) { try { process.kill(pid, "SIGKILL"); } catch { /* 已退出 */ } }
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      await removeTestTemp(ctx.repoRoot);
+    }
+  });
+}
 
 test("断开 /debate/advance：后台默认与界面 API 来源都把取消传到模型请求，整场可观察为中止", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "vra-debate-http-"));

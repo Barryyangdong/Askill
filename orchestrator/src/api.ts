@@ -26,10 +26,11 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { WorkBuddyHandoffs } from "./workbuddy_handoff.ts";
 import { CodeBuddyConnects } from "./codebuddy_connect.ts";
-import { RESTART_EXIT_CODE, UpdateRunner } from "./update_apply.ts";
+import { RESTART_EXIT_CODE, UpdateRunner, launcherRestart } from "./update_apply.ts";
 import { UI_PORT } from "./brand.ts";
 import { BackgroundJobs } from "./background_jobs.ts";
 import { validatePromptCatalog } from "./prompt_catalog.ts";
+import { checkDebatePrompts } from "./debate.ts";
 import { debateBackground } from "./service.ts";
 
 import { IMPORT_MAX_TOTAL_BYTES, ServiceError, closeFetchPools, auditCheckHead, auditRegister, auditVerify, chatSend, compareRuns, llmProbe, translateHeadlines, evidenceAlerts, guidedToolTurn, listTools, runToolRequest, fetchEndpoint, ingestFiles, debateAdvance, debateStart, ledgerKinds, ledgerLabels, ledgerList, localAgents, productInfo, ledgerRemove, ledgerSnapshot, ledgerUpsert, assertGenericLedgerWrite, pageQuery, getEvidence, credentialStatus, setCodeBuddyLocation, setCredential, getReport, knowledgeRecall, listEndpoints, listRuns, readRunFile, redact, reportDelete, reportDownload, reportPreview, reportUpload, reportsList, researchStatus, safePath, serviceContext, deleteRun, startResearch, thermoSeries, type ServiceContext } from "./service.ts";
@@ -221,7 +222,7 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
   // 页面发起的 WorkBuddy 接入：经页面代理回到本服务，所以用启动器告诉我们的页面端口
   // 一键更新:成功后等页面拿到结论再退出,由启动器用新代码整套重启
   const updates = new UpdateRunner(() => ({ repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, busy: () => jobs.busy(),
-    canRestart: process.env.VRA_LAUNCHER_RESTART === "1" }), (job) => {
+    ...launcherRestart() }), (job) => {
     console.log(`[update] ${job.state} ${job.from} -> ${job.to || "?"}${job.code ? " " + job.code : ""}`);
     if (job.state === "done" && job.restart === "auto") setTimeout(() => process.exit(RESTART_EXIT_CODE), 3000).unref?.();
   });
@@ -702,7 +703,7 @@ async function main(): Promise<void> {
   if (!loopback && !process.env.VRA_API_TOKEN) { console.error("[api] 非回环地址绑定必须显式设置 VRA_API_TOKEN"); process.exit(2); }
   const ctx = serviceContext();
   // 提示词目录启动时整体校验一次:缺文件、frontmatter 或变量对不上就不起服务,别等到用户点了 AI 才报错
-  try { validatePromptCatalog(); }
+  try { validatePromptCatalog(); checkDebatePrompts(); }
   catch (e) { console.error(`[api] ${e instanceof Error ? e.message : String(e)}`); process.exit(2); }
   loadSavedAgentPaths(ctx.dataRoot);
   // 双进程形态(启动器设 VRA_BACKGROUND_PROCESS=separate):定时任务与后台服务都在 worker.ts 进程里,

@@ -16,6 +16,7 @@ import path from "node:path";
 
 import { CONSTITUTION_REL } from "./config.ts";
 import { validatePromptCatalog } from "./prompt_catalog.ts";
+import { checkDebatePrompts } from "./debate.ts";
 import { NOFOLLOW_FLAG, nowIso, privateFilePermissions, readJsonIfExists, sha256File, writeJson } from "./fsutil.ts";
 import { assertDataRootInside, detectPython, gitignoreCovers, resolveDataRoot } from "./init.ts";
 import { loadSavedAgentPaths, probeClaude, probeCodeBuddy, probeCodex, type LocalAgentStatus } from "./local_agent_runtime.ts";
@@ -270,7 +271,8 @@ export async function runDoctor(opts: {
   // 4b. 提示词目录(prompts/):每份的 frontmatter 与变量都要对得上
   try {
     const { count } = validatePromptCatalog();
-    add({ id: "prompts", title: "提示词目录", status: "ok", detail: `prompts/ 共 ${count} 份,frontmatter 与变量校验通过` });
+    const debateStages = checkDebatePrompts();
+    add({ id: "prompts", title: "提示词目录", status: "ok", detail: `prompts/ 共 ${count} 份,frontmatter 与变量校验通过${debateStages ? `;辩论 ${debateStages} 个角色渲染通过` : ""}` });
   } catch (e) {
     add({ id: "prompts", title: "提示词目录", status: "fail", detail: e instanceof Error ? e.message : String(e), fix: "从仓库恢复 prompts/ 目录(重新下载安装包或源码)" });
   }
