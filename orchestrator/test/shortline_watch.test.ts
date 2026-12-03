@@ -223,6 +223,7 @@ test("盘中轮询:持仓 / 梯队每次现取,大票 30 秒一次;3 分钟内�
     c.set("10:00:01");
     const again = await poll(ctx, w, c);
     assert.equal(again, v1);
+    assert.deepEqual((v1 as unknown as { events: unknown[] }).events, [], "轮询结果带当日事件，没有事件是空数组");
     assert.equal(quotesAsked(w).length, first);
 
     // 同时来两个请求:只取一份

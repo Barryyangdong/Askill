@@ -25,6 +25,7 @@ import { SCHEDULE_TZ, failedNote, pool, rowsOf } from "../schedule.ts";
 import { roundTo, validDate } from "./history.ts";
 import { clockOf, fetchTodayCalendar } from "./intraday.ts";
 import { liveWatchFile, monitorLoopElsewhere, writePrivateJson } from "./monitor_state.ts";
+import { watchEvents, type WatchEvent } from "./watch_events.ts";
 
 export const POLL_MS = 3_000;
 export const BIGCAP_EVERY_MS = 30_000;
@@ -527,7 +528,23 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
 /**
  * 盯盘页每隔几秒调一次:`{ action: "poll" }`。同时开着几个窗口时,2.5 秒内的请求共用上一次结果,在途的请求不重复发。
  */
-export async function shortlineWatchAct(ctx: ServiceContext, body: Record<string, unknown>, _signal: AbortSignal, deps: PollDeps = {}): Promise<WatchView> {
+/**
+ * 盯盘轮询：个股异动（alerts）之外，另带盯盘其余规则的事件流 events（风向标涨跌停、大盘监控、题材等级升降、新题材、持仓状态变化，见 watch_events.ts）。
+ * events 每次现读（公共的在当天的事件文件里，持仓的在本机内存里），不进后台进程写给页面的那份共享结果。
+ */
+export async function shortlineWatchAct(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, deps: PollDeps = {}): Promise<WatchView & { events: WatchEvent[] }> {
+  const view = await watchPoll(ctx, body, signal, deps);
+  const events = watchEvents(ctx.dataRoot, view.date);
+  // 几个窗口共用同一次轮询结果时，事件没变就还给同一个对象
+  const stamp = `${events.length}|${events[0]?.id ?? ""}`;
+  const hit = withEvents.get(view);
+  if (hit && hit.stamp === stamp) return hit.out;
+  const out = { ...view, events };
+  withEvents.set(view, { stamp, out });
+  return out;
+}
+const withEvents = new WeakMap<WatchView, { stamp: string; out: WatchView & { events: WatchEvent[] } }>();
+async function watchPoll(ctx: ServiceContext, body: Record<string, unknown>, _signal: AbortSignal, deps: PollDeps = {}): Promise<WatchView> {
   if (body.action !== "poll") throw new ServiceError("bad_request", "action 只能是 poll");
   const clock = deps.clock ?? (() => new Date());
   const now = clock();
@@ -568,7 +585,7 @@ export async function shortlineWatchAct(ctx: ServiceContext, body: Record<string
     .then(async (v) => {
       // A ledger edit while I/O was pending must not return the old private list.
       if (currentPersonal(ctx).identity !== personal.identity || clockOf(clock()).day !== day)
-        return shortlineWatchAct(ctx, { action: "poll" }, _signal, deps);
+        return watchPoll(ctx, { action: "poll" }, _signal, deps);
       const filtered = { ...v, personal_unavailable: personal.failed, alerts: currentAlerts(v.alerts, personal) };
       st.last = filtered; st.lastAt = clock().getTime();
       if (deps.publish) {
