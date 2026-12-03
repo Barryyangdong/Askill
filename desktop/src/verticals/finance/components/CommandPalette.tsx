@@ -68,13 +68,13 @@ function useStockSearch(query: string, enabled: boolean) {
 }
 
 /** 游资人物：打开面板时取一次 */
-let mentorCache: { id: string; name: string }[] | null = null;
+let mentorCache: { id: string; name: string; persona?: boolean }[] | null = null;
 function useMentors(enabled: boolean) {
   const [list, setList] = useState(mentorCache ?? []);
   useEffect(() => {
     if (!enabled || mentorCache) return;
     let alive = true;
-    mentorApi.list().then((r) => { mentorCache = r.mentors.map((m) => ({ id: m.id, name: m.name })); if (alive) setList(mentorCache); }).catch(() => { /* 人物取不到：这一组不显示 */ });
+    mentorApi.list().then((r) => { mentorCache = r.mentors.map((m) => ({ id: m.id, name: m.name, persona: m.persona })); if (alive) setList(mentorCache); }).catch(() => { /* 人物取不到：这一组不显示 */ });
     return () => { alive = false; };
   }, [enabled]);
   return list;
@@ -160,7 +160,7 @@ function PaletteDialog({ initial, onClose, onHelp, navigate }: { initial: string
     if (q) {
       for (const t of themes) out.push({ kind: "theme", id: `t:${t.name}`, to: `/shortline/themes?theme=${encodeURIComponent(t.name)}`, group: GROUPS.theme, label: t.name, sub: `${t.stocks.length} 只`, recentAt: at("theme", `/shortline/themes?theme=${encodeURIComponent(t.name)}`) });
       for (const s of sectorsData.sectors) out.push({ kind: "theme", id: `s:${s.key}`, to: `/sectors/${s.key}`, group: GROUPS.theme, label: s.label, sub: "产业", keywords: [s.key], recentAt: at("theme", `/sectors/${s.key}`) });
-      for (const m of mentors) out.push({ kind: "person", id: m.id, to: `/distillation?view=desk&mentor=${encodeURIComponent(m.id)}`, group: GROUPS.person, label: m.name, sub: "游资", recentAt: at("person", m.id) });
+      for (const m of mentors) out.push({ kind: "person", id: m.id, to: `/distillation?mentor=${encodeURIComponent(m.id)}`, group: GROUPS.person, label: m.name, sub: m.persona ? "游资 · 今天怎么看" : "游资 · 原帖", recentAt: at("person", m.id) });
       const day = parseDayQuery(q, beijingToday());
       if (day) out.push({ kind: "day", id: `day:${day}`, day, group: GROUPS.command, label: `看 ${dayLabel(day)}`, sub: day, prematched: true });
     }
@@ -296,6 +296,6 @@ function recentItem(r: RecentItem): Item {
   const base = { id: r.id, group: GROUPS.recent, label: r.label, sub: r.sub, recentAt: r.at };
   if (r.kind === "stock") return { ...base, kind: "stock", symbol: r.id, sub: r.id };
   if (r.kind === "page") return { ...base, kind: "page", to: r.id };
-  if (r.kind === "person") return { ...base, kind: "person", to: `/distillation?view=desk&mentor=${encodeURIComponent(r.id)}` };
+  if (r.kind === "person") return { ...base, kind: "person", to: `/distillation?mentor=${encodeURIComponent(r.id)}` };
   return { ...base, kind: "theme", to: r.id.startsWith("/") ? r.id : `/shortline/themes?theme=${encodeURIComponent(r.id)}` };
 }

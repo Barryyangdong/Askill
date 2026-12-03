@@ -1,18 +1,16 @@
 <p align="center"><a href="README.md">简体中文</a> | <b>English</b></p>
 
-<p align="center"><img src="assets/askill/avatar.png" width="96" height="96" alt="Askill project logo"></p>
+<p align="center"><img src="assets/askill/avatar.png" width="96" height="96" alt="Askill logo: the three strokes of the character 王 with a rising candlestick as its vertical stroke"></p>
 
 # Askill · 短线王
 
-Askill is a local research workspace for China's A-share market. Follow an industry or theme during the session, review its limit-up stocks and market breadth after the close, then record what you want to check the next trading day. The interface is in Chinese.
+**Turn every day's market review into homework you can check the next day.**
 
-**Player Analysis** compares competition standings and disclosed trades across trading days. **Trader Distillation** lets you study a trader's methods against dated examples and counterexamples. You can connect WorkBuddy, Claude Code, Codex, or a compatible model API for research and interpretation.
+Askill is a local workspace for short-term traders in China's A-share market. During the session it tracks auction strength, price spikes, and how sentiment moves through the day. After the close it lays out the board ladder, promotion rates, theme rotation, and money flows on one screen. Write your read as a condition, and it is checked automatically at the next close. Every number is computed by the program from public data; AI only interprets it, and each figure it writes has to survive a check.
 
-The GitHub checkout includes distilled methods for 15 traders. In **游资蒸馏 → 盘面研判**, collect market data to compare what each method would focus on and review the close. You can connect your AI provider for a sourced interpretation. The public catalog links to the original publications. Full source archives stay on the user's machine. [Trader methods and sources](docs/mentor-method-sources.md)
+![Askill immersive review board: today's verdict, board ladder, theme strength, promotion funnel, and how yesterday's limit-up stocks did, on one screen](assets/askill/market-immersive.webp)
 
 [Run from source](#quick-start) · [Screenshots](#screenshots) · [Import the WorkBuddy skill](#workbuddy-skill)
-
-The data layer exposes 193 data endpoints.
 
 <p align="center">
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
@@ -22,32 +20,51 @@ The data layer exposes 193 data endpoints.
   <img alt="AI: Claude Code, Codex, WorkBuddy, or a model API" src="https://img.shields.io/badge/AI-Claude%20Code%20%7C%20Codex%20%7C%20WorkBuddy%20%7C%20API-black">
 </p>
 
-## Screenshots
+## Why Askill
 
-These screenshots show the workspace after the market closed on November 23, 2026.
-
-### After the close
-
-![Market review with breadth, turnover and leading limit-up stocks](assets/askill/market-review.webp)
-
-### Theme review
-
-Follow themes across trading days and compare their price history with the explanations recorded for limit-up stocks.
-
-![Theme review workspace](assets/askill/themes.webp)
-
-### Closing overview on a phone
-
-<img src="assets/askill/market-mobile.webp" alt="Closing market overview on a phone" width="360">
-
-## Features
-
-- **193 data endpoints** (35 layers), 14 of them built for short-term work: sentiment readings, six fact tables, the board ladder, the theme tree, theme rotation, first-board names, limit-up structure, intraday sentiment, yesterday's ladder, and more; the rest cover quotes, candles, tick trades, financial statements, consensus, filings, reports, fund flows, the dragon-tiger list, lock-up expiries, convertible bonds, futures and commodities, Hong Kong and US stocks, news, macro data, and more.
-- **Six-stage company research (A-shares, Hong Kong, US)**: company profile → financials → earnings expectations → valuation → risk → report. Raw data keeps its source; derived figures keep their calculations.
-- **Bring your own AI**: a Claude Code, Codex, or WorkBuddy subscription, or any Chat Completions–compatible model API such as DeepSeek, Qwen, Kimi, or MiMo.
-- **Runs on Windows, macOS, and Linux**; it can also run on a macOS / Linux cloud computer and be opened remotely through a link with an access token.
+- **Read the whole day on one screen.** The market review opens with a rule-based verdict (broad rally or split market, limit-up count, highest board, first-to-second-board rate), then a metric strip that places each reading against the last 20 trading days. Below it, six chapters run from market overview to sentiment, limit-up relay, themes and flows, risk, and background, each opening with a one-line reading. Press F for the immersive board: seven full-screen scenes built for a second monitor after the close.
+- **Themes with a history.** The rotation matrix lays out how many limit-up stocks each theme had on each of the last 5 or 10 trading days, separating the main line, runners-up, newcomers, returners, and fading themes. Open a theme to see its readings, price comparison, members, limit-up reasons, news, and your own expectations, chapter by chapter.
+- **Reads you can audit.** After the close, write a condition such as "the first-to-second-board rate rises tomorrow". It locks at 09:15 on the next trading day and is checked at that close, building a record over the last 60 trading days, so you can tell repeated calls from single impressions.
+- **AI figures, checked one by one.** The AI review covers sentiment, flows, themes, exchange trading disclosures, and leading stocks. The program sorts each number into three tiers: matches the data pack, shows a formula that recomputes, or gives no source. Evidence IDs open the original row. No stock picks, no price forecasts, no timing signals.
+- **Swap the brain, keep the data local.** Use the WorkBuddy, Claude Code, or Codex you are already signed in to, or any compatible model API. Every brain gets the same controlled tools, checks, and compliance rules. Trades, holdings, cost, and P&L stay on your machine and **are never sent to AI**.
+- **Keyboard-first, like a trading terminal.** ⌘K jumps to a stock by code, name, or pinyin initials; `[` `]` switch trading days; J / K move through lists; `.` hides amounts; ⌘J opens an AI side panel that does not cover the page. Dark "Ink" and light "Paper" themes, and it works on a phone.
 
 The product UI is in Chinese.
+
+## Screenshots
+
+The workspace after the close on November 30, 2026, using that day's public market data, with no AI connected.
+
+### Market review: one verdict, one metric strip, six chapters
+
+![Askill market review: verdict, metric strip with percentiles, SSE intraday chart, limit-up and limit-down counts, major indices](assets/askill/market-review.webp)
+
+### Themes: rotation matrix beside theme detail
+
+![Askill theme page: 5-day rotation matrix, readings, price comparison, and members for one theme](assets/askill/themes.webp)
+
+### Theme board: switch themes without leaving the big screen
+
+![Askill immersive theme board: theme landscape, rotation matrix, price comparison, theme strength, and members](assets/askill/theme-immersive.webp)
+
+### Light "Paper" theme and phone
+
+<p>
+  <img src="assets/askill/market-paper.webp" alt="Askill market review in the light theme" width="560">
+  <img src="assets/askill/market-mobile.webp" alt="Askill market review on a phone" width="220">
+</p>
+
+## What else it does
+
+- **Watch**: holdings and watchlist, yesterday's limit-up ladder, large caps and turnover leaders, intraday spikes and board seals/breaks; auction strength and sentiment snapshots at six fixed times.
+- **Trader methods**: the repository ships distilled methods for 15 traders, with conditions, reasons to change one's mind, and replayable public cases; compare what each would watch on the same market day. [Methods and public sources](docs/mentor-method-sources.md)
+- **Player Analysis**: compare competition standings and disclosed holdings by trading day, see what the leading and trailing groups hold, and who added or exited.
+- **Company research**: six-stage research for A-shares, Hong Kong, and US stocks (profile → financials → expectations → valuation → risk → report), with sourced raw data and derived figures that keep their formulas; plus bull/bear debate, event studies, and backtests described in plain language.
+- **Trade journal**: each trade is matched to the sentiment tier and board position on its entry day; win rates by setup and by whether you followed the plan; rule checks. Local only.
+- **Scheduled reminders**: pre-market brief, closing summary, watchlist changes, and due criteria, pushed to system notifications or Feishu, WeCom, or DingTalk groups.
+- **Data layer**: 193 data endpoints in 35 layers, 14 of them for short-term work. Runs on Windows, macOS, and Linux, or on a cloud computer opened through a link with an access token.
+
+## Features
 
 The sidebar has **6 primary sections**; settings, tasks and reminders are global controls.
 
@@ -60,6 +77,21 @@ The sidebar has **6 primary sections**; settings, tasks and reminders are global
 <tr><td nowrap>People</td><td>Hot-money traders, competition players</td></tr>
 <tr><td nowrap>My</td><td>Watchlist and holdings, trade journal, observation plans, calendar, companion</td></tr>
 </table>
+
+### Two ways to review: feed and immersive board
+
+The market and theme pages each offer two views, built from the same panel list and arranged differently:
+
+- **Feed** (default): scroll top to bottom. The chapter bar stays pinned and highlights where you are; Shift+↓ / ↑ jumps chapters, and "changes only" keeps just the readings that moved noticeably from the day before. At 1440 px wide a full day reads in about four screens.
+- **Immersive board** (press F or click 沉浸式): horizontal scenes, each a full screen of tiles. Seven scenes for the market (overview, market, sentiment, relay, themes, risk, background) and four for themes (overview, rotation, detail, news and expectations). Number keys jump between scenes, cruise mode rotates them on a timer, and true full screen is one click away. Zoom any tile into its full panel; Esc steps back one layer at a time. Date and theme changes go into the URL, and exiting returns you to where you were.
+
+### Keyboard and interface
+
+- **⌘K search**: type a code, name, or pinyin initials (for example "gzmt") to open a stock; outside an input, just start typing digits or letters. Stocks open in a side drawer without leaving the page.
+- **Shortcuts**: `[` `]` switch trading days, `I` toggles intraday / close, J / K move through tables and Enter opens the stock, ⌘J opens the AI panel, `.` toggles privacy mode, `?` lists every shortcut, Esc closes.
+- **AI side panel**: on the right, resizable, never covering the page; it reads the context the current page registers, and evidence IDs in answers are clickable. Trade journal pages register no context.
+- **Two themes**: dark "Ink" and light "Paper", remembered between visits. Numbers are tabular and aligned, red for up and green for down; only floating layers cast shadows, with no gradients or decoration.
+- **Phone**: five sections in a bottom bar; tables and navigation scroll sideways instead of wrapping.
 
 ### Watch
 

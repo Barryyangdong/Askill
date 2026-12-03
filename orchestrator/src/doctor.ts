@@ -74,6 +74,8 @@ const AGENT_FIX: Record<LocalAgentStatus["provider"], string> = {
   "cli-codex": "安装 Codex CLI(npm install -g @openai/codex)后在终端运行 codex login",
   "cli-codebuddy": "安装 WorkBuddy(或 CodeBuddy CLI)并在其中登录",
 };
+/** 桌面版登录了、内置命令行对外没有授权：再去桌面版登录一次没有用，指到走得通的路上。 */
+const DESKTOP_ONLY_FIX = "安装官方独立 CodeBuddy 命令行并在终端登录，再到「接入 AI」的 WorkBuddy 卡片填它的位置；或改用模型 API";
 
 /** 子进程最小环境:基础 + 代理 + 证书(不透传任何密钥类变量) */
 export function minimalEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
@@ -229,7 +231,7 @@ export async function runDoctor(opts: {
     if (!a) add({ id: "ai_default", title: "后台默认 AI 来源", status: "fail", detail: probeError ? `${profile}:登录状态检测失败(${probeError})` : `${profile} 不是支持的本机订阅 Agent(只支持 cli-claude / cli-codex / cli-codebuddy)`, fix: "改成支持的来源,或换成 providers/ 里的模型 API 模板" });
     else {
       defaultUsable = a.available;
-      add({ id: "ai_default", title: "后台默认 AI 来源", status: a.available ? "ok" : "fail", detail: `${profile}(${a.name}${a.version ? ` ${a.version}` : ""}):${a.detail}`, fix: a.available ? undefined : AGENT_FIX[a.provider] });
+      add({ id: "ai_default", title: "后台默认 AI 来源", status: a.available ? "ok" : "fail", detail: `${profile}(${a.name}${a.version ? ` ${a.version}` : ""}):${a.detail}`, fix: a.available ? undefined : a.login_scope === "desktop_only" ? DESKTOP_ONLY_FIX : AGENT_FIX[a.provider] });
     }
   } else {
     try {

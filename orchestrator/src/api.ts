@@ -25,6 +25,8 @@ import path from "node:path";
 
 import crypto from "node:crypto";
 import { WorkBuddyHandoffs } from "./workbuddy_handoff.ts";
+import { CodeBuddyConnects } from "./codebuddy_connect.ts";
+import { UI_PORT } from "./brand.ts";
 import { BackgroundJobs } from "./background_jobs.ts";
 import { debateBackground } from "./service.ts";
 
@@ -210,6 +212,9 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
   const cookieLogin = opts.cookieLogin !== false;  // 非本机绑定(明文 HTTP)时由 main 关闭:cookie 会被网络观察者截获
   const jobs = new BackgroundJobs(ctx.dataRoot);
   const workBuddyHandoffs = new WorkBuddyHandoffs();
+  // 页面发起的 WorkBuddy 接入：经页面代理回到本服务，所以用启动器告诉我们的页面端口
+  const codeBuddyConnects = new CodeBuddyConnects({ repoRoot: ctx.repoRoot,
+    uiOrigin: () => `http://127.0.0.1:${/^\d{1,5}$/.test(process.env.VRA_UI_PORT ?? "") ? process.env.VRA_UI_PORT : UI_PORT}` });
   // 整个请求处理包在 withRequestOrigin 里:拿不到 req 的服务层也能知道这次是不是远程(局域网)来的
   const server = http.createServer((req, res) => withRequestOrigin(req, () => handle(req, res)));
   const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<unknown> => {
@@ -276,6 +281,16 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
         if (action === "claim") return send(res, 200, workBuddyHandoffs.claim(id));
         if (action === "fail") { workBuddyHandoffs.finish(id, "failed"); return send(res, 200, { ok: true }); }
         throw new ServiceError("bad_request", "未知接入操作");
+      }
+      // 页面上的「一键授权接入」：start 起一次接入（没授权时官方命令行自己打开官方授权页），status 看进度，cancel 取消
+      if (req.method === "POST" && url.pathname === "/local-agents/codebuddy/connect") {
+        if (remoteSetupRequest(req)) return send(res, 403, { error: "remote_forbidden" });
+        const b = await readBody(req);
+        if (b.action === "start") return send(res, 200, codeBuddyConnects.start({ site: b.site, allowInstall: b.allow_install }));
+        const job = b.action === "status" ? codeBuddyConnects.status(b.id) : b.action === "cancel" ? codeBuddyConnects.cancel(b.id) : null;
+        if (job === null) throw new ServiceError("bad_request", "未知接入操作");
+        if (!job) throw new ServiceError("connect_expired", "这次接入已经结束，请重新开始");
+        return send(res, 200, job);
       }
       if (req.method === "POST" && url.pathname === "/local-agents/codebuddy/match") {
         if (remoteSetupRequest(req)) {

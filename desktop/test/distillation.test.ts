@@ -176,7 +176,7 @@ test("研判独立页加载时展示标题并保留读取状态",async()=>{
  await withRenderer(async r=>{
   const {Distillation}=await r.load('/src/verticals/finance/pages/Distillation.tsx');
   const { MemoryRouter } = await r.load('react-router-dom');
-  const html=r.html(() => createElement(MemoryRouter, {}, createElement(Distillation)),{});assert.match(html,/<h1[^>]*>游资研判<\/h1>/);
+  const html=r.html(() => createElement(MemoryRouter, {}, createElement(Distillation)),{});assert.match(html,/<h1[^>]*>游资<\/h1>/);
   assert.match(textOf(html),/正在读取资料/);assert.doesNotMatch(textOf(html),/蒸馏游资/);
  });
 });
@@ -184,15 +184,19 @@ test("研判独立页加载时展示标题并保留读取状态",async()=>{
 test('研判保留收盘事实和可核对的来源，旧的本地推演不会顶替 AI 观点', async () => {
   await withRenderer(async r => {
     const {InsightReport, DailyChecks} = await r.load('/src/verticals/finance/components/MentorInsight.tsx');
+    const {MemoryRouter} = await r.load('react-router-dom');
+    // 报告里有站内链接，要在 Router 里渲染
+    const report = (props: object) => r.html(() => createElement(MemoryRouter, {}, createElement(InsightReport, props)), {});
     const data = {mentorName:'人物甲', version:'1.2', date:'2017-05-12', asOf:'2017-05-12T15:00:00+08:00', status:'partial',
       headline:'昨日强势股的反馈减弱', summary:'本日资料覆盖不全', observations:[{title:'观察延续性',text:'昨日强势股承压',evidenceIds:['p1']}],
       reasoning:{title:'先看同题材有多少股票跟上',text:'题材中的其他股票需要同步走强',evidenceIds:['p1']},
       counterpoints:[{title:'相同条件下也有例外',text:'历史行为存在分歧',evidenceIds:['c1']}],gaps:['当日缺少题材成分'],
       evidence:[{id:'p1',kind:'market',title:'昨日涨停股收益',date:'2017-05-12'},{id:'c1',kind:'case',title:'历史成交记录', date:'2017-05-08'}]};
-    const view = textOf(r.html(InsightReport,{data}));
+    const view = textOf(report({data}));
     for (const fragment of ['收盘事实','昨日强势股的反馈减弱','部分数据待补','当日盘面','昨日涨停股收益','人物材料与历史成交','历史成交记录','当日缺少题材成分']) assert.ok(view.includes(fragment), fragment);
-    assert.doesNotMatch(view, /人物甲的观察方法|先看同题材有多少股票跟上|观察延续性|相同条件下也有例外/);
-    const {MemoryRouter} = await r.load('react-router-dom');
+    // 没有 AI 观点时，可以显示标明「按人物方法复盘」的本地推演；旧的观察、反例段落不出现
+    assert.match(view, /按人物方法复盘.*先看同题材有多少股票跟上/);
+    assert.doesNotMatch(view, /人物甲的观察方法|观察延续性|相同条件下也有例外/);
     const checks = (changes: object) => r.html(() => createElement(MemoryRouter, {}, createElement(DailyChecks, {
       data:{...data,mentorId:'sample',conditions:[],savedMetrics:[], ...changes}
     })), {});
@@ -205,12 +209,13 @@ test('研判保留收盘事实和可核对的来源，旧的本地推演不会�
     assert.match(textOf(reference),/本日核对.*量价观察.*待核对/);
     assert.match(reference,/mentor=sample&amp;date=2017-05-12&amp;view=study/);
     assert.doesNotMatch(reference,/保存我的计划|开始第一堂练习/);
-    const saved = textOf(r.html(InsightReport, {data:{...data,synthesis:{mode:'ai',text:'先看前排股票能否带动同题材走强。',evidenceIds:['p1']}}}));
+    const saved = textOf(report({data:{...data,synthesis:{mode:'ai',text:'先看前排股票能否带动同题材走强。',evidenceIds:['p1']}}}));
     assert.ok(saved.indexOf('先看前排股票能否带动同题材走强。') > 0);
     assert.ok(saved.indexOf('先看前排股票能否带动同题材走强。') < saved.indexOf('收盘事实'));
+    assert.ok(!saved.includes('先看同题材有多少股票跟上') && !saved.includes('按人物方法复盘'), '有 AI 观点时本地推演不顶替它');
     const secondary = {id:'s1',kind:'behavior',origin:'secondary',title:'公开方法整理',text:'先看前排表现。',date:'2016-04-01',source:'整理帖'};
-    const voice = r.html(InsightReport, {data:{...data,synthesis:{mode:'ai',text:'先看前排。\n没有跟上的，我先放一边。',evidence:[secondary],evidenceIds:['s1']}}});
-    assert.match(textOf(voice), /AI 依据他人整理的方法推演/);
+    const voice = report({data:{...data,synthesis:{mode:'ai',text:'先看前排。\n没有跟上的，我先放一边。',evidence:[secondary],evidenceIds:['s1']}}});
+    assert.match(textOf(voice), /AI 收盘推演 · 二手整理/, "依据他人整理的方法时要标明二手");
     assert.match(voice, /<p>先看前排。<\/p><p>没有跟上的，我先放一边。<\/p>/);
     assert.match(voice, /<details class="mentor-voice-sources"><summary>核对这段判断的依据/);
   });

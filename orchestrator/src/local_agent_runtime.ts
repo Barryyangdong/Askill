@@ -39,6 +39,11 @@ export interface LocalAgentStatus {
   status: "ready" | "not_installed" | "not_authenticated" | "probe_failed";
   detail: string;
   cli_kind?: "bundled" | "standalone";
+  /**
+   * `desktop_only`：桌面版里登录了，但它内置的命令行只报得出账号标识，对外调用没有授权。
+   * 这时 status 仍是 `not_authenticated`（旧调用方照常处理），多出的这一项让页面和体检说清原因。
+   */
+  login_scope?: "desktop_only";
   /** 正在用设置页里手动指定的位置(只有 WorkBuddy / CodeBuddy 有这一项) */
   custom_path?: boolean;
   /** 设置页存着一个手动指定的位置 —— 不管现在还找不找得到;页面据此给出「恢复自动检测」(环境变量锁定时为 false) */
@@ -714,6 +719,24 @@ interface CodeBuddyAccount {
 
 type CodeBuddyLogin = { kind: "legacy"; account: CodeBuddyAccount } | { kind: "native" };
 
+/** 给使用者看的原因与出路；授权只能由本人在官方界面完成，这里只指路。 */
+export const CODEBUDDY_DESKTOP_ONLY_DETAIL =
+  "WorkBuddy 桌面版已登录，但内置命令行对外没有授权；请用官方独立 CodeBuddy 命令行完成登录，或改用模型 API";
+
+/**
+ * 只有账号标识（native）不等于拿得到授权：桌面版内置的命令行由桌面应用代管登录，
+ * 从外部启动时 initialize 照样报出 uid / type / userId，真实对话却被拒绝。
+ * 独立命令行自己保存登录，同样的响应仍按已登录处理；响应里带凭据的（legacy）不受影响。
+ */
+export function codeBuddyLoginIsDesktopOnly(login: { kind: string } | null, bundled: boolean): boolean {
+  return bundled && login?.kind === "native";
+}
+
+/** 仅供测试核对判定；返回值只有种类，不带账号或凭据。 */
+export function codeBuddyLoginKind(account: unknown): "legacy" | "native" | null {
+  return parseCodeBuddyLogin(account)?.kind ?? null;
+}
+
 function parseCodeBuddyLogin(value: unknown): CodeBuddyLogin | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const account = value as { userId?: unknown; token?: unknown; uid?: unknown; type?: unknown };
@@ -758,6 +781,8 @@ interface CodeBuddyRuntime {
   supportsPartial?: boolean;
   supportsEffort: boolean;
   login: CodeBuddyLogin | null;
+  /** 内置命令行只报出账号标识：login 记为 null，不当作已登录。 */
+  desktopOnly: boolean;
   legacyEphemeralHome: boolean;
   /** `--help` 列出了 `--port`：执行时传 `--port 0`，不去抢 ~/.codebuddy 记下的固定端口（#28）。 */
   ephemeralPort: boolean;
@@ -928,13 +953,15 @@ async function inspectCodeBuddy(bin: string, env: NodeJS.ProcessEnv): Promise<{ 
     throw new LocalAgentError("agent_cli_too_old", "CodeBuddy 版本过旧，缺少受限对话所需的安全参数");
   }
   const legacyEphemeralHome = !help.includes("--no-session-persistence");
-  const login = await codeBuddyLogin(bin, runEnv, legacyEphemeralHome);
+  const reported = await codeBuddyLogin(bin, runEnv, legacyEphemeralHome);
+  const desktopOnly = codeBuddyLoginIsDesktopOnly(reported, isWorkBuddyBundledCli(bin));
+  const login = desktopOnly ? null : reported;
   if (legacyEphemeralHome && login?.kind === "native") {
     throw new LocalAgentError("agent_cli_too_old", "CodeBuddy 已登录，但此版本无法安全隔离会话；请升级 WorkBuddy / CodeBuddy 后重试");
   }
   // 只认独立的参数名（前后是空白、逗号、等号或尖括号），不把 `--port-xxx` 一类别的参数当成它。
   const ephemeralPort = /(?:^|[\s,[])--port(?=[\s=,<\]]|$)/m.test(help);
-  return { version, runtime: { login, legacyEphemeralHome, ephemeralPort, supportsSettings: /(?:^|\s)--settings(?:\s|$)/m.test(help), supportsPartial: help.includes("--include-partial-messages"), supportsEffort: /(?:^|\s)--effort(?:\s|$)/m.test(help) } };
+  return { version, runtime: { login, desktopOnly, legacyEphemeralHome, ephemeralPort, supportsSettings: /(?:^|\s)--settings(?:\s|$)/m.test(help), supportsPartial: help.includes("--include-partial-messages"), supportsEffort: /(?:^|\s)--effort(?:\s|$)/m.test(help) } };
 }
 
 /**
@@ -978,6 +1005,8 @@ async function resolveCodeBuddyRuntime(
   }
   const key = (file: string) => process.platform === "win32" ? path.resolve(file).toLowerCase() : path.resolve(file);
   const seen = new Set([key(bin)]);
+  // 回退找到的桌面版只有账号标识时不选它，但把原因带回去，页面才说得清为什么仍是未登录。
+  let desktopOnly = inspected.runtime.desktopOnly;
   checkCancelled();
   for await (const candidate of await candidates(env, opts)) {
     checkCancelled();
@@ -988,13 +1017,14 @@ async function resolveCodeBuddyRuntime(
       const fallback = await inspectCodeBuddy(usable, env);
       checkCancelled();
       if (fallback.runtime.login !== null) return { bin: usable, inspected: fallback };
+      desktopOnly ||= fallback.runtime.desktopOnly;
     } catch {
       checkCancelled();
       // 候选启动失败、检测超时或版本过旧，继续找下一个；没有可用账号时保留原程序的结果。
     }
   }
   checkCancelled();
-  return { bin, inspected };
+  return { bin, inspected: desktopOnly === inspected.runtime.desktopOnly ? inspected : { ...inspected, runtime: { ...inspected.runtime, desktopOnly } } };
 }
 
 /** The API omits machine paths. Local Skill handoffs need the actual selected executable. */
@@ -1028,13 +1058,15 @@ export async function probeCodeBuddyForSetup(
     ({ custom_path, saved_path } = codeBuddyPathFlags(bin, env));
     version = inspected.version;
     const authenticated = inspected.runtime.login !== null;
+    const desktopOnly = !authenticated && inspected.runtime.desktopOnly;
     return {
       provider: "cli-codebuddy", name: "WorkBuddy / CodeBuddy", installed: true, authenticated, custom_path, saved_path,
       cli_path: bin, cli_kind: isWorkBuddyBundledCli(bin) ? "bundled" : "standalone",
       available: authenticated, version, status: authenticated ? "ready" : "not_authenticated",
       detail: authenticated
         ? "已检测到 CodeBuddy CLI 账号；真实对话测试通过后才完成接入"
-        : "已安装；请先运行 codebuddy 并完成登录",
+        : desktopOnly ? CODEBUDDY_DESKTOP_ONLY_DETAIL : "已安装；请先运行 codebuddy 并完成登录",
+      ...(desktopOnly ? { login_scope: "desktop_only" as const } : {}),
     };
   } catch (error) {
     return {
@@ -1547,7 +1579,8 @@ export async function runLocalAgent(
     }
     if (!codeBuddyRuntime.login) {
       releaseSlot();
-      throw new LocalAgentError("agent_not_authenticated", "CodeBuddy 登录已失效，请先运行 codebuddy 并完成登录");
+      throw new LocalAgentError("agent_not_authenticated", codeBuddyRuntime.desktopOnly
+        ? CODEBUDDY_DESKTOP_ONLY_DETAIL : "CodeBuddy 登录已失效，请先运行 codebuddy 并完成登录");
     }
   }
   if (agent === "claude") {

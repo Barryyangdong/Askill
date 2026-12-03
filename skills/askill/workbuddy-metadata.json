@@ -1,8 +1,8 @@
 {
   "display_name": "短线王 · A 股短线复盘工作台",
   "display_name_en": "Askill · A-Share Market Review",
-  "description_zh": "4 个盯盘看板、5 个复盘看板，直接接入你已登录的 WorkBuddy，无需另填模型 API Key。盘中看竞价强弱和个股异动，收盘让 AI 从情绪、资金、题材、龙虎榜和龙头五个角度写复盘，点开依据核对数字。用「选手分析」比较同场领先组与落后组的持仓偏好，按交易日追踪一只股票谁新进、谁留守、谁退出。还可以拿游资历史案例做盲练，让 AI 梳理个股多空证据，用历史回测和次日验证检验判断。自己的成交和盈亏留在本机交易日志。",
-  "description_en": "Four market-monitoring dashboards and five review dashboards connect to your signed-in WorkBuddy account without a separate model API key. Track auction strength and price moves, then ask AI to review sentiment, flows, themes, exchange trading disclosures, and leading stocks, with figures you can check. Player Analysis compares contest leaders and trailers and shows who added, kept, or exited a holding across comparable disclosures. Practice on historical trader cases, debate a stock with AI, and test ideas through backtests and next-day reviews. Your trade journal stays local.",
+  "description_zh": "把每天的复盘做成第二天能对账的功课。一屏读完连板天梯、晋级率、题材轮动和资金去向，按 F 切到大屏沉浸式看板；盘中看竞价强弱、异动和 6 个时点的情绪路径。直接接入你已登录的 WorkBuddy，不用另填模型 API Key：AI 从情绪、资金、题材、龙虎榜和龙头五个角度写复盘，每个数字由程序逐个核对。判断写成条件，次日 09:15 锁定、收盘自动对账。还有游资案例对照、选手持仓分析、个股多空辩论和回测；自己的成交和盈亏只留在本机。",
+  "description_en": "Turn each day's market review into homework you can check the next day. Read the board ladder, promotion rates, theme rotation, and money flows on one screen, or press F for a full-screen immersive board; during the session, track auction strength, price spikes, and sentiment at six fixed times. Connects to your signed-in WorkBuddy account with no separate model API key: AI reviews sentiment, flows, themes, exchange trading disclosures, and leading stocks, and the program checks every figure it writes. Write a read as a condition; it locks at 09:15 and is checked at the next close. Also includes trader case studies, contest holdings analysis, stock debates, and backtests. Your trades and P&L stay local.",
   "version": "1.0.17",
   "author": "Barryyangdong",
   "examples_zh": [

@@ -79,17 +79,8 @@ export function Layout() {
     });
   }, [pathname, search]);
   const sidebarDestination = (to: string) => {
-    if (to === "/distillation") {
-      const next = new URLSearchParams({view: "desk"});
-      if (pathname === to) {
-        const current = new URLSearchParams(search);
-        for (const key of ["mentor", "date"]) {
-          const value = current.get(key);
-          if (value) next.set(key, value);
-        }
-      }
-      return {to: to + "?" + next};
-    }
+    // 游资：从侧栏进去不带任何参数，由页面自己定看谁（上次选的 → 当天已看盘的第一位）和默认栏目「今天怎么看」
+    if (to === "/distillation") return { to };
     if (/^\/shortline(?:\/|$)/.test(pathname) && /^\/shortline(?:\/|$)/.test(to)) {
       if (pathname === to) return { to: pathname + search + hash, state, replace: true };
       return reviewNavigation(to, search, state);

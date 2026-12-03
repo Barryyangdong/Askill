@@ -123,6 +123,6 @@ function DistillMaterials({id,disabled}:{id:string;disabled:boolean}) {
     <button className="mentor-button" type="button" disabled={working || disabled} onClick={()=>void distill()}>
       {working?'正在提炼…':'提炼打法'}</button>
     {error && <p role="alert" className="mentor-error">{error}</p>}
-    {notice && <p role="status">{notice} <Link to={'/distillation?'+new URLSearchParams({mentor:id,view:'study',tab:'方法研习'})}>查看打法手册</Link></p>}
+    {notice && <p role="status">{notice} <Link to={'/distillation?'+new URLSearchParams({mentor:id,tab:'playbook'})}>看他的打法</Link></p>}
   </section>;
 }

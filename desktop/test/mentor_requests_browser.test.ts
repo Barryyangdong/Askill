@@ -33,6 +33,9 @@ after(async()=>{
   }
   if (assets) fs.rmSync(assets,{recursive:true,force:true,maxRetries:5,retryDelay:200});
 });
+// 2026-12 游资板块重构：「观点跟踪」「收盘复盘」两个视图不再挂在页面上（组件保留），这三条走页面的回归先停用；
+// 新结构的页面行为见 mentor_hall.test.ts、mentor_journal.test.ts。两个视图若重新接回页面，把 RETIRED 改回 !chrome。
+const RETIRED = "观点跟踪 / 收盘复盘已从游资板块下线";
 async function mentorBrowser(t: TestContext, viewport?: {width:number;height:number}) {
   const {chromium} = createRequire(new URL("../../orchestrator/package.json",import.meta.url))("playwright-core");
   const browser = await chromium.launch({executablePath:chrome,headless:true,chromiumSandbox:true});
@@ -50,7 +53,7 @@ async function mentorBrowser(t: TestContext, viewport?: {width:number;height:num
   return {page,origin};
 }
 
-test("已接入模型的长篇当下观点滚到底后，侧栏仍在视口内", {skip: !chrome, timeout: 120_000}, async t => {
+test("已接入模型的长篇当下观点滚到底后，侧栏仍在视口内", {skip: RETIRED, timeout: 120_000}, async t => {
   const {page,origin}=await mentorBrowser(t,{width:1200,height:600});
   await page.addInitScript(() => {
     localStorage.setItem("vr-llm", JSON.stringify({schemaVersion:2, source:{provider:"cli-codebuddy", model:"codebuddy", baseURL:"", apiKey:""}}));
@@ -124,7 +127,7 @@ test("已接入模型的长篇当下观点滚到底后，侧栏仍在视口内",
   });
 });
 
-test("收盘复盘初次生成、核验失败和重试成功时均保留可读的判断及对应依据", {skip: !chrome, timeout:120_000}, async t=>{
+test("收盘复盘初次生成、核验失败和重试成功时均保留可读的判断及对应依据", {skip: RETIRED, timeout:120_000}, async t=>{
   const {page,origin}=await mentorBrowser(t);
   await page.addInitScript(()=>localStorage.setItem('vr-llm',JSON.stringify({schemaVersion:2,source:{provider:'cli-codebuddy',model:'codebuddy',baseURL:'',apiKey:''}})));
   const date='2026-11-27',id='sample';
@@ -165,7 +168,7 @@ test("收盘复盘初次生成、核验失败和重试成功时均保留可读�
   } finally {first.resolve();}
 });
 
-test("人物切换隔离迟到的回复，依据变更后保留草稿，刷新失败后能恢复", {skip: !chrome, timeout: 120_000}, async t => {
+test("人物切换隔离迟到的回复，依据变更后保留草稿，刷新失败后能恢复", {skip: RETIRED, timeout: 120_000}, async t => {
   const {page,origin}=await mentorBrowser(t);
   const late = Promise.withResolvers<void>();
   const oldReplyDelivered = Promise.withResolvers<void>();
