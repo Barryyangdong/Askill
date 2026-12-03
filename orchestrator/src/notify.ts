@@ -22,8 +22,7 @@ import path from "node:path";
 
 import { UI_PORT } from "./brand.ts";
 import { NOFOLLOW_FLAG, restrictPrivateFileAsync, writeJson } from "./fsutil.ts";
-import { withLock } from "./ledger.ts";
-import { ownershipHeld, tryAcquireOwnershipIn } from "./process_ownership.ts";
+import { ownershipHeld, tryAcquireOwnershipIn, withOwnershipLock } from "./process_ownership.ts";
 import { ServiceError, type ServiceContext } from "./service.ts";
 
 // ---------------------------------------------------------------- 契约
@@ -295,10 +294,10 @@ function serial<T>(fn: () => T | Promise<T>): Promise<T> {
 
 /**
  * 跨进程的读改写:双进程形态下定时任务(写 state / 收件箱)和本机 API(标已读、清空)在两个进程里,
- * 进程内排队管不到对方 —— 同步的读改写整段再持一把文件锁(ledger.ts 的 withLock:硬链接原子占锁、持有者死了才回收)。
+ * 进程内排队管不到对方 —— 同步的读改写整段再持一把内核锁(process_ownership.ts:持有者进程退出即释放)。
  */
 function serialLocked<T>(dataRoot: string, fn: () => T): Promise<T> {
-  return serial(() => withLock(notifyPath(dataRoot, "io"), fn));
+  return serial(() => withOwnershipLock(notifyPath(dataRoot, "io.owner"), fn));
 }
 
 function mutateState(dataRoot: string, fn: (s: State) => void): Promise<State> {
