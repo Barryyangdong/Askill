@@ -29,7 +29,7 @@ import type { CostMethod, HoldingsView, ImportPreviewRow, MigrationResult, Trade
 import type { JournalView } from "./journal.ts";
 import type { VaImportInfo, VaImportPreview, VaImportResult } from "./vaImport.ts";
 import type { ReportSource, ToolReceipt } from "./chatSources.ts";
-import type { UpdateActionName, UpdateInfo } from "./update.ts";
+import type { UpdateActionName, UpdateApplyJob, UpdateInfo } from "./update.ts";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -307,6 +307,8 @@ export const backend = {
   product: () => call<ProductInfo>("/product"),
   /** 新版提示:到点了后端才去 GitHub 查(每天一次,没查成隔一小时再试);关掉后不联网 */
   update: () => call<UpdateInfo>("/update"),
+  /** 一键更新:apply 起一次,apply_status 看进度(只在这台电脑上能用) */
+  updateApply: (action: "apply" | "apply_status") => call<UpdateApplyJob>("/update", { method: "POST", body: JSON.stringify({ action }) }),
   updateAct: (action: UpdateActionName, version?: string) => call<UpdateInfo>("/update", {
     method: "POST", body: JSON.stringify(version === undefined ? { action } : { action, version }),
   }),

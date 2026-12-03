@@ -37,6 +37,7 @@ def build(output: Path) -> dict:
         "references/deployment.md",
         "references/mobile-access.md",
         "scripts/connect-workbuddy.mjs",
+        "scripts/update-workspace.mjs",
         "scripts/auth-workbuddy.mjs",
         "scripts/finish-workbuddy.mjs",
         "scripts/configure-workbuddy.mjs",

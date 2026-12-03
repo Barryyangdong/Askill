@@ -6,6 +6,7 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -13,7 +14,7 @@ import { ensureAccessToken, isPlainRemoteHttp, normalizePublicUrl, type AccessTo
 import { readConfiguredDataRoot, resolveDataRoot } from "./data_root.ts";
 import { ACCESS_COOKIE, PRODUCT_NAME } from "./brand.ts";
 import { chooseStartupPorts, DEFAULT_API_PORT, DEFAULT_UI_PORT, portRequestFrom, productAlreadyRunning, takePortArgs, type PortChoice } from "./startup_ports.ts";
-import { ChildSupervisor } from "./supervisor.ts";
+import { ChildSupervisor, RESTART_EXIT_CODE } from "./supervisor.ts";
 
 export interface StartupArgs {
   openBrowser: boolean;
@@ -101,7 +102,8 @@ export function startupChildEnvs(env: NodeJS.ProcessEnv, access: Pick<AccessToke
   ports: Pick<PortChoice, "ui" | "api"> = { ui: DEFAULT_UI_PORT, api: DEFAULT_API_PORT }):
   { apiEnv: NodeJS.ProcessEnv; uiEnv: NodeJS.ProcessEnv } {
   // 两个进程都知道实际端口：页面服务器按它监听、把 /api 转给对的 API；API 拼推送里的本机链接要用页面端口
-  env = { ...env, VRA_UI_PORT: String(ports.ui), VRA_API_PORT: String(ports.api) };
+  // VRA_LAUNCHER_RESTART:告诉 API 这个启动器会接住「更新完请重启」
+  env = { ...env, VRA_UI_PORT: String(ports.ui), VRA_API_PORT: String(ports.api), VRA_LAUNCHER_RESTART: "1" };
   if (!access) {
     const local: NodeJS.ProcessEnv = { ...env };
     delete local.VRA_REMOTE;
@@ -223,7 +225,8 @@ function openBrowser(url: string): void {
 type StopSignal = "SIGINT" | "SIGTERM" | "SIGHUP";
 
 export interface ShutdownOutcome {
-  kind: "signal" | "child_exit";
+  /** restart = 本机 API 更新完代码,请求用新代码整套重启 */
+  kind: "signal" | "child_exit" | "restart";
   message?: string;
   signal?: StopSignal;
 }
@@ -265,7 +268,8 @@ export function createShutdownMonitor(
         : `${label}已停止（${code === null ? `信号 ${signal ?? "未知"}` : `退出码 ${code}`}），另一进程将同步关闭。`,
     });
   };
-  const apiExit = (code: number | null, signal: NodeJS.Signals | null, detail?: string | null) => exited("本机 API", code, signal, detail);
+  const apiExit = (code: number | null, signal: NodeJS.Signals | null, detail?: string | null) =>
+    code === RESTART_EXIT_CODE ? finish({ kind: "restart" }) : exited("本机 API", code, signal, detail);
   const uiExit = (code: number | null, signal: NodeJS.Signals | null) => exited("浏览器界面", code, signal);
   for (const [signal, handler] of signalHandlers) signalSource.once(signal, handler);
   api.once("exit", apiExit);
@@ -285,7 +289,7 @@ export async function runStartup(
   args: StartupArgs,
   repoRoot = repoRootFromStartup(),
   env: NodeJS.ProcessEnv = process.env,
-): Promise<void> {
+): Promise<void | { restart: StartupArgs }> {
   if (args.help) {
     console.log(USAGE);
     return;
@@ -347,6 +351,7 @@ export async function runStartup(
     ]);
     if (startupOutcome.kind === "signal") return;
     if (startupOutcome.kind === "child_exit") throw new Error(startupOutcome.message);
+    if (startupOutcome.kind === "restart") return restartArgs(args, ports);
 
     const url = access ? `${uiBase}/?access=${access.token}` : uiBase;
     if (access) console.log(remoteLinkLines(access, args.publicUrl, args.rotateAccess, ports.ui).join("\n"));
@@ -354,12 +359,59 @@ export async function runStartup(
     if (args.openBrowser) openBrowser(url);
     const stopOutcome = await shutdown.wait;
     if (stopOutcome.kind === "child_exit") throw new Error(stopOutcome.message);
+    if (stopOutcome.kind === "restart") {
+      console.log(`\n[start] 已更新到新版本，正在重启…`);
+      return restartArgs(args, ports);
+    }
   } finally {
     shutdown.dispose();
     stopChild(ui);
     const apiChild = api.stop();
     if (apiChild) stopChild(apiChild);
   }
+}
+
+/**
+ * 更新后重启用的参数:端口固定成这次实际用的(页面标签页的地址不变),不再开浏览器,不再换访问口令。
+ */
+export function restartArgs(args: StartupArgs, ports: Pick<PortChoice, "ui" | "api">): { restart: StartupArgs } {
+  return { restart: { ...args, openBrowser: false, rotateAccess: false, help: false, port: ports.ui, apiPort: ports.api } };
+}
+
+export function startupArgv(args: StartupArgs): string[] {
+  const out = ["--port", String(args.port), "--api-port", String(args.apiPort)];
+  if (!args.openBrowser) out.push("--no-open");
+  if (args.remote) out.push("--remote");
+  if (args.publicUrl) out.push("--public-url", args.publicUrl);
+  if (args.prebuilt) out.push("--prebuilt");
+  return out;
+}
+
+/** 等端口空出来(旧的页面和 API 退干净),最多等 timeoutMs */
+export async function waitPortsFree(ports: number[], timeoutMs = 20_000): Promise<boolean> {
+  const free = (port: number) => new Promise<boolean>((resolve) => {
+    const server = net.createServer();
+    server.once("error", () => resolve(false));
+    server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
+  });
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if ((await Promise.all(ports.map(free))).every(Boolean)) return true;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return false;
+}
+
+/** 用新代码重新跑启动器:支持 execve 就原地替换(终端、进程号都不变),否则起一个子进程并跟着它退出 */
+async function relaunch(args: StartupArgs): Promise<never> {
+  await waitPortsFree([args.port!, args.apiPort!]);
+  const entry = fileURLToPath(import.meta.url);
+  const argv = [process.execPath, entry, ...startupArgv(args)];
+  const execve = (process as unknown as { execve?: (file: string, args: string[], env: NodeJS.ProcessEnv) => never }).execve;
+  if (typeof execve === "function") execve(process.execPath, argv, process.env);
+  const child = spawn(process.execPath, argv.slice(1), { stdio: "inherit" });
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => child.kill(signal));
+  return new Promise<never>(() => child.once("exit", (code) => process.exit(code ?? 1)));
 }
 
 /** 链接本身就是凭据：只打在终端里给部署者看，不写日志文件 */
@@ -401,7 +453,7 @@ if (isEntryPath(process.argv[1])) {
     console.error(`[start] ${error instanceof Error ? error.message : String(error)}`);
     process.exit(2);
   }
-  runStartup(args).catch((error) => {
+  runStartup(args).then((result) => result ? relaunch(result.restart) : undefined).catch((error) => {
     console.error(`[start] ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);
   });

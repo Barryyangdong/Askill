@@ -103,3 +103,33 @@ test("新版提示:一边改了开关就广播,另一边收到同一份状态;�
 test("新版提示初次加载前不误报有更新",async()=>{
  await withRenderer(async r=>{const {UpdateBanner}=await r.load("/src/verticals/finance/components/layout/UpdateBanner.tsx");assert.equal(r.html(UpdateBanner,{}),"");});
 });
+
+test("一键更新：等到结论；自动重启时等服务带着新版本号回来；失败和要手动重启的如实返回", async () => {
+  const { runUpdate } = await import("../src/verticals/finance/lib/update.ts");
+  const steps: string[] = [];
+  const seq = [{ state: "running", step: "正在从 GitHub 下载 2.1.0…" }, { state: "done", from: "2.0.0", to: "2.1.0", restart: "auto" }] as const;
+  let i = 0, health = 0;
+  const ok = await runUpdate({
+    apply: async () => ({ state: "running", step: "正在检查能否更新…" }),
+    status: async () => ({ ...seq[Math.min(i++, 1)] }),
+    health: async () => { health++; if (health === 1) throw new Error("重启中"); return { version: health === 2 ? "2.0.0" : "2.1.0" }; },
+  }, s => steps.push(s), { intervalMs: 1 });
+  assert.equal(ok.result, "reloaded");
+  assert.equal(health, 3, "连不上和旧版本号都继续等");
+  assert.ok(steps.includes("正在从 GitHub 下载 2.1.0…") && steps.includes("已更新，正在重启服务…"));
+
+  const failed = await runUpdate({ apply: async () => ({ state: "failed", code: "local_changes", detail: "本机改过 2 个项目文件" }),
+    status: async () => { throw new Error("不该再问"); }, health: async () => { throw new Error("不该再问"); } }, () => {}, { intervalMs: 1 });
+  assert.deepEqual([failed.result, failed.job.detail], ["failed", "本机改过 2 个项目文件"]);
+
+  const manual = await runUpdate({ apply: async () => ({ state: "done", to: "2.1.0", restart: "manual" }),
+    status: async () => ({ state: "idle" }), health: async () => ({ version: "x" }) }, () => {}, { intervalMs: 1 });
+  assert.equal(manual.result, "manual");
+
+  const slow = await runUpdate({ apply: async () => ({ state: "done", to: "2.1.0", restart: "auto" }),
+    status: async () => ({ state: "idle" }), health: async () => ({ version: "2.0.0" }) }, () => {}, { intervalMs: 1, restartTimeoutMs: 10 });
+  assert.equal(slow.result, "timeout");
+  const banner = src("components/layout/UpdateBanner.tsx");
+  assert.ok(banner.includes("立即更新") && banner.includes('info.install === "source"'), "只有源码安装给一键更新");
+  assert.match(upgradeSteps("source"), /立即更新/);
+});

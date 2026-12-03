@@ -41,6 +41,9 @@ export function restartDelayMs(failures: number, base = DEFAULT_BASE_DELAY_MS, m
   return Math.min(max, base * 2 ** Math.min(n - 1, 30));
 }
 
+/** 本机 API 更新完代码后用这个退出码请启动器整套重启(和 update_apply.ts 同值) */
+export const RESTART_EXIT_CODE = 75;
+
 export class ChildSupervisor extends EventEmitter {
   readonly label: string;
   private readonly opts: Required<Omit<SupervisorOptions, "label" | "spawn">> & Pick<SupervisorOptions, "spawn">;
@@ -110,8 +113,9 @@ export class ChildSupervisor extends EventEmitter {
         this.onFailure(`无法启动:${launchError.message}`);
         return;
       }
-      if (code === 0) {
-        this.finish(0, null, null);
+      // 0 = 正常收工;RESTART_EXIT_CODE = 更新完成、请整套用新代码重启:都不在这里原地拉起
+      if (code === 0 || code === RESTART_EXIT_CODE) {
+        this.finish(code, null, null);
         return;
       }
       // 跑够久了才挂:当作一次新的偶发故障,从头计数

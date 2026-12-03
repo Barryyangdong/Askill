@@ -233,6 +233,11 @@ export class BackgroundJobs {
     });
     return job.id;
   }
+  /** 还在跑的任务数(更新前要求为 0,免得换代码时打断用户的任务) */
+  busy(): number {
+    return [...this.jobs.values()].filter(j => j.status === "running" || j.status === "cancelling").length;
+  }
+
   cancel(id: string) {
     const job = this.jobs.get(id); const control = this.controls.get(id);
     if (!job || !control || (job.status !== "running" && job.status !== "cancelling")) return false;
