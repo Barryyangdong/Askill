@@ -10,7 +10,8 @@ import { VisibleStandings, type VisibleDay } from "./PlayerVisibleStandings";
 interface Connection {id:string;name:string|null;userId:string|null;lastDate:string|null;message:string;paused:number;lastRun?:string}
 interface Status {busy:boolean;message:string;contests:Connection[];visibleDays?:VisibleDay[];time:string;windows:boolean;attempt?:string;connectionError?:string|null}
 const contestUrl=(id:string)=>"https://www.tgb.cn/spmatch/matchAll?tid="+encodeURIComponent(id);
-export function PlayerSync({onChanged,membership=null,compact=false}:{onChanged:()=>void;membership?:PlayerMembership|null;compact?:boolean}){
+/** compact：旧版页面里折叠成「数据管理」；flat：放在数据抽屉里，直接展开、不加标题和外框 */
+export function PlayerSync({onChanged,membership=null,compact=false,flat=false}:{onChanged:()=>void;membership?:PlayerMembership|null;compact?:boolean;flat?:boolean}){
   const [state,setState]=useState<Status|null>(null);
   const [url,setUrl]=useState("");
   const [time,setTime]=useState("18:30");
@@ -76,7 +77,7 @@ export function PlayerSync({onChanged,membership=null,compact=false}:{onChanged:
       if(!disabled)void act({action:"connect",url});
     }}>
       <input className={playerControl+" min-w-52 flex-1"} aria-label="比赛详情链接" placeholder="粘贴淘股吧比赛链接" value={url} onChange={e=>setUrl(e.target.value)}/>
-      <button className={playerControl} disabled={disabled||!url.trim()}>登录并采集</button>
+      <button className="pa-btn" data-primary="" disabled={disabled||!url.trim()}>登录并采集</button>
       <button type="button" className={playerControl} disabled={sending||!url.trim()} onClick={()=>void openContest(url)}>用默认浏览器查看</button>
     </form>
     {notice&&<p className="text-xs text-muted-foreground" role="status">{notice}</p>}
@@ -107,12 +108,17 @@ export function PlayerSync({onChanged,membership=null,compact=false}:{onChanged:
       <p className="text-xs text-muted-foreground">{state.time?"已启用，每周一至五 "+state.time+"（本机时间）。":"定时未启用。"}电脑开机且 Windows 用户已登录时，可关闭工作台，由系统同步已连接比赛。</p>
     </div>}
   </div>;
-  const standings=state?.visibleDays?.map((day,i)=><VisibleStandings key={day.matchId+day.day} day={day} initiallyOpen={!compact&&i===0}/>);
+  const standings=state?.visibleDays?.map((day,i)=><VisibleStandings key={day.matchId+day.day} day={day} initiallyOpen={!compact&&!flat&&i===0}/>);
+  const footer=<>
+    {state?.message&&<p className="text-xs text-muted-foreground" role="status">{state.message}</p>}
+    {error&&<p role="alert" className="text-xs text-error">{error} <button type="button" onClick={()=>setError("")} aria-label="关闭提示">关闭</button></p>}
+  </>;
+  if(flat)return <div className="space-y-3">{recent&&<p className="text-caption text-3">最近：{recent.name??recent.id}{recent.lastDate?" · 入库到 "+recent.lastDate:""}{recent.message?" · "+recent.message:""}</p>}
+    {settings}{standings?.length?<div><h3 className="pt-2 text-body font-semibold">官网可见榜单</h3>{standings}</div>:null}{footer}</div>;
   return <GlassCard className="space-y-3">
     {compact||standings?.length?<details data-sync-settings><summary className="cursor-pointer text-sm font-semibold">数据管理{recent?" · "+(recent.name??recent.id)+(recent.lastDate?" · 最近入库 "+recent.lastDate:"")+(recent.message?" · "+recent.message:""):""}</summary>
       <div className="mt-3 space-y-3">{settings}{compact&&standings}</div></details>:<><h2 className="font-semibold">淘股吧比赛</h2>{settings}</>}
     {!compact&&standings}
-    {state?.message&&<p className="text-xs text-muted-foreground" role="status">{state.message}</p>}
-    {error&&<p role="alert" className="text-xs text-error">{error} <button type="button" onClick={()=>setError("")} aria-label="关闭提示">关闭</button></p>}
+    {footer}
   </GlassCard>;
 }

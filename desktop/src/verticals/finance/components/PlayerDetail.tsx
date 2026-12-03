@@ -1,11 +1,20 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
-import { GlassCard } from "./ui/GlassCard";
+import { ArrowLeft, Star, X } from "lucide-react";
+import { Panel } from "./ui/Panel";
+import { EChart } from "./ui/EChart";
+import { chartTokens } from "./ui/echartsTheme";
+import { useThemeVersion } from "./ui/chartPalette";
+import { signClass } from "./ui/numFormat";
+import { SegmentedToggle } from "./ui/SegmentedToggle";
 import { KlineCard } from "./KlineCard";
 import { ObservationDraftButton } from "./ui/ObservationDraftButton";
-import { DataTable, MemberDialog, stockTitle } from "./PlayerAnalysisTable";
+import { MemberDialog, StockName, stockTitle } from "./PlayerAnalysisTable";
 import { backend } from "../lib/backend";
-import { holdingsLabels, playerControl, playerTabs, ratio, reportLabels, type AnalysisResult, type Contest, type Holdings, type Player, type PlayerRow, type Stock } from "../lib/playerAnalysis";
+import {
+  groupKeys, groupLabels, holdRate, holdingsLabels, migrationLabels, pp, ratio, reportLabels, signedInt,
+  type AnalysisResult, type Contest, type GroupKey, type Holdings, type Player, type PlayerRow, type Stock,
+} from "../lib/playerAnalysis";
 
 function useHistory<T>(query:string, field:"playerId"|"symbol",value:string){
   const [result,setResult]=useState<{key:string;rows?:T[];error?:string}|null>(null);
@@ -19,39 +28,137 @@ function useHistory<T>(query:string, field:"playerId"|"symbol",value:string){
   return {rows:result?.key===key?result.rows:undefined,error:result?.key===key?result.error:undefined,retry:()=>setRetry(v=>v+1)};
 }
 function HistoryState({error,retry}:{error?:string;retry:()=>void}) {
-  return error?<p role="alert" className="text-xs text-error">{error} <button onClick={retry}>重试</button></p>:<p role="status" className="text-xs text-muted-foreground">正在读取历史记录…</p>;
+  return error?<p role="alert" className="text-caption text-error">{error} <button type="button" className="pa-link underline" onClick={retry}>重试</button></p>:<p role="status" className="text-caption text-3">正在读取历史记录…</p>;
 }
-export function PlayerDetail({player:p,query,followed,busy,follow,openSymbol,availableSymbols,children}:{player:Player;query:string;followed:boolean;busy:boolean;follow:()=>void;openSymbol:(s:string)=>void;availableSymbols:Set<string>;children?:ReactNode}){
-  const history=useHistory<PlayerRow&{date:string}>(query,"playerId",p.id);
-  return <><GlassCard><div className="mb-3 flex items-center justify-between"><h2 className="text-title font-semibold">{p.name}</h2>
-    <button className={playerControl} disabled={busy} aria-pressed={followed} onClick={follow}>{followed?"取消关注":"关注选手"}</button></div>
-    <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">{[["总榜名次",p.rank??"—"],["累计收益",ratio(p.totalReturn)],["当日收益",ratio(p.dayReturn)],["收盘仓位",ratio(p.exposure)],["连续领先",p.streak===null?"—":(p.streakIsLowerBound?"至少 ":"")+p.streak+" 日"],["近20日前10%",p.topDays+" / "+p.rankDays+" 个可判定日"],["近20日实报",p.reportDays+" 日"],["观察期最大回撤",ratio(p.drawdown)]].map(([label,value])=><div key={label}><div className="text-xs text-muted-foreground">{label}</div><strong>{value}</strong></div>)}</div>
-    <div className="mt-3 border-t border-line pt-3 text-xs">当日持仓 · {holdingsLabels[p.holdingsState]} <span className="text-muted-foreground">({reportLabels[p.state]})</span>
-      <div className="mt-2 flex flex-wrap gap-2">{p.symbols.map(s=>availableSymbols.has(s)?<button className={playerControl} key={s} onClick={()=>openSymbol(s)}>{stockTitle(s)} →</button>:<span key={s}>{stockTitle(s)}</span>)}</div></div>{children}</GlassCard>
-    <GlassCard><h3 className="mb-2 font-semibold">选手时间轴</h3>{!history.rows?<HistoryState {...history}/>:<DataTable labels={["交易日","报单状态","名次","日收益","累计收益","仓位","持股与可读状态"]}>{history.rows.slice().reverse().map(r=><tr key={r.date}><td>{r.date}</td><td>{reportLabels[r.state]}</td><td>{r.rank??"—"}</td><td>{ratio(r.dayReturn)}</td><td>{ratio(r.totalReturn)}</td><td>{ratio(r.exposure)}</td><td>{holdingsLabels[r.holdingsState]} {r.symbols.map(stockTitle).join("、")}</td></tr>)}</DataTable>}</GlassCard></>;
+function DetailHead({title,sub,close,backLabel,actions}:{title:ReactNode;sub:ReactNode;close?:()=>void;backLabel?:string;actions?:ReactNode}){
+  return <div className="pa-detail-head">
+    {close&&<button type="button" className="pa-detail-close pa-back" style={{marginLeft:0}} onClick={close} aria-label={"返回"+(backLabel??"列表")}><ArrowLeft size={15}/></button>}
+    <div className="min-w-0"><h2 className="truncate">{title}</h2><p>{sub}</p></div>
+    <div className="ml-auto flex items-center gap-1">{actions}{close&&<button type="button" className="pa-detail-close pa-x" onClick={close} aria-label="关闭详情"><X size={15}/></button>}</div>
+  </div>;
 }
-export function StockDetail({stock:s,result,contest,query,names,openPlayer}:{stock:Stock;result:AnalysisResult;contest:Contest;query:string;names:Map<string,Player>;openPlayer:(id:string)=>void}){
+
+type HistoryRow=PlayerRow&{date:string};
+function PlayerTrend({rows}:{rows:HistoryRow[]}){
+  useThemeVersion();
+  const points=rows.filter(r=>r.totalReturn!=null||r.rank!=null);
+  if(points.length<2)return <p className="text-caption text-3">至少两个交易日的记录才画走势。</p>;
+  const t=chartTokens();
+  return <figure aria-label="累计收益与名次走势">
+    <figcaption className="mb-1 flex flex-wrap gap-x-3 text-caption text-2">
+      <span className="inline-flex items-center gap-1"><i aria-hidden="true" className="status-dot" style={{background:t.text1}}/>累计收益</span>
+      <span className="inline-flex items-center gap-1"><i aria-hidden="true" className="status-dot" style={{background:t.warn}}/>名次（越高越好）</span>
+    </figcaption>
+    <EChart height={180} option={{
+      animation:false,grid:{top:10,bottom:22,left:8,right:44},legend:{show:false},
+      tooltip:{trigger:"axis",renderMode:"richText"},
+      xAxis:{type:"category",data:points.map(r=>r.date),axisLabel:{formatter:(d:string)=>d.slice(5)}},
+      yAxis:[{type:"value",position:"right",scale:true,splitNumber:3,axisLabel:{formatter:"{value}%"}},
+        {type:"value",inverse:true,scale:true,show:false}],
+      series:[
+        {name:"累计收益",type:"line",showSymbol:false,lineStyle:{width:1.5},color:t.text1,connectNulls:false,
+          data:points.map(r=>r.totalReturn==null?null:Number((r.totalReturn*100).toFixed(2)))},
+        {name:"名次",type:"line",yAxisIndex:1,showSymbol:false,lineStyle:{width:1,type:"dashed"},color:t.warn,connectNulls:false,
+          data:points.map(r=>r.rank)},
+      ],
+    }}/>
+  </figure>;
+}
+
+export function PlayerDetail({player:p,query,followed,busy,follow,openSymbol,availableSymbols,close,backLabel,children}:{player:Player;query:string;followed:boolean;busy:boolean;follow:()=>void;openSymbol:(s:string)=>void;availableSymbols:Set<string>;close?:()=>void;backLabel?:string;children?:ReactNode}){
+  const history=useHistory<HistoryRow>(query,"playerId",p.id);
+  const [showAll,setShowAll]=useState(false);
+  const facts:[string,ReactNode][]=[
+    ["连续领先",p.streak===null?"—":(p.streakIsLowerBound?"至少 ":"")+p.streak+" 日"],
+    ["近20日前10%",p.topDays+" / "+p.rankDays+" 个可判定日"],
+    ["近20日实报",p.reportDays+" 日"],
+    ["观察期最大回撤",ratio(p.drawdown)],
+  ];
+  const timeline=history.rows?.slice().reverse()??[];
+  return <>
+    <Panel>
+      <DetailHead title={p.name} close={close} backLabel={backLabel}
+        sub={<>ID {p.id} · {reportLabels[p.state]}{p.migration?" · "+migrationLabels[p.migration]:""}</>}
+        actions={<button type="button" className="pa-btn" disabled={busy} aria-pressed={followed} onClick={follow}>
+          <span className="pa-star" data-on={followed?"":undefined}><Star fill={followed?"currentColor":"none"}/></span>{followed?"取消关注":"关注选手"}</button>}/>
+      <dl className="pa-stat4 mt-3" aria-label="选手当日">
+        {([["总榜名次",<span key="r" className="num">{p.rank??"—"}</span>],["累计收益",<span key="t" className={"num "+signClass(p.totalReturn)}>{ratio(p.totalReturn)}</span>],
+          ["当日收益",<span key="d" className={"num "+signClass(p.dayReturn)}>{ratio(p.dayReturn)}</span>],["收盘仓位",<span key="e" className="num">{ratio(p.exposure)}</span>]] as [string,ReactNode][]).map(([label,value])=>
+          <div key={label} className="grid gap-0.5 border-l border-line px-2 py-2.5 first:border-l-0"><dt className="text-micro text-3">{label}</dt><dd className="text-metric font-semibold leading-7 text-1">{value}</dd></div>)}
+      </dl>
+      <dl className="pa-kv mt-3">{facts.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+      <div className="mt-3 border-t border-line pt-3">
+        <p className="mb-2 text-caption text-2">当日持仓 · {holdingsLabels[p.holdingsState]}{p.symbols.length?" · "+p.symbols.length+" 只":""}</p>
+        {p.symbols.length?<div className="pa-symbols">{p.symbols.map(s=>availableSymbols.has(s)?<button type="button" className="pa-chip hover:bg-layer" key={s} onClick={()=>openSymbol(s)}><StockName symbol={s}/></button>:<span className="pa-chip" key={s}><StockName symbol={s}/></span>)}</div>:
+          <p className="text-caption text-3">{p.holdingsState==="empty"?"官网披露空仓。":"没有可读的持仓明细。"}</p>}
+      </div>
+      {children}
+    </Panel>
+    <Panel title="选手时间轴" meta={history.rows?history.rows.length+" 个交易日":undefined}>
+      {!history.rows?<HistoryState {...history}/>:<>
+        <PlayerTrend rows={history.rows}/>
+        <div className="mt-2 overflow-x-auto"><table className="pa-table"><thead><tr><th>交易日</th><th>报单</th><th className="r">名次</th><th className="r">日收益</th><th className="r">累计</th><th className="r">仓位</th><th>持股</th></tr></thead><tbody>
+          {(showAll?timeline:timeline.slice(0,10)).map(r=><tr key={r.date}><td className="num">{r.date.slice(5)}</td><td className="muted">{reportLabels[r.state]}</td><td className="r num">{r.rank??"—"}</td>
+            <td className={"r num "+signClass(r.dayReturn)}>{ratio(r.dayReturn)}</td><td className="r num">{ratio(r.totalReturn)}</td><td className="r num">{ratio(r.exposure)}</td>
+            <td className="max-w-[14rem] truncate" title={r.symbols.map(stockTitle).join("、")}><span className="muted">{holdingsLabels[r.holdingsState]}</span> {r.symbols.map(stockTitle).join("、")}</td></tr>)}
+        </tbody></table></div>
+        {timeline.length>10&&<button type="button" className="pa-link mt-2" onClick={()=>setShowAll(v=>!v)}>{showAll?"只看最近 10 日":"展开全部 "+timeline.length+" 日"}</button>}
+      </>}
+    </Panel>
+  </>;
+}
+
+type StockDay={date:string;all:Holdings;top:Holdings;bottom:Holdings};
+function HoldersTrend({rows,group}:{rows:StockDay[];group:GroupKey}){
+  useThemeVersion();
+  if(rows.length<2)return null;
+  const t=chartTokens();
+  return <EChart height={120} option={{
+    animation:false,grid:{top:8,bottom:20,left:8,right:36},legend:{show:false},tooltip:{trigger:"axis",renderMode:"richText"},
+    xAxis:{type:"category",data:rows.map(r=>r.date),axisLabel:{formatter:(d:string)=>d.slice(5)}},
+    yAxis:{type:"value",position:"right",minInterval:1,splitNumber:2},
+    series:[{name:"持有人数",type:"bar",barMaxWidth:18,color:t.text3,data:rows.map((r,i)=>({value:r[group].holders.length,itemStyle:i===rows.length-1?{color:t.text1}:undefined}))}],
+  }}/>;
+}
+
+export function StockDetail({stock:s,result,contest,query,names,openPlayer,close,backLabel}:{stock:Stock;result:AnalysisResult;contest:Contest;query:string;names:Map<string,Player>;openPlayer:(id:string)=>void;close?:()=>void;backLabel?:string}){
   const [params]=useSearchParams();
   const initialGroup=params.get("holdingGroup");
-  const [group,setGroup]=useState<"all"|"top"|"bottom">(initialGroup==="top"||initialGroup==="bottom"?initialGroup:"all");
+  const [group,setGroup]=useState<GroupKey>(initialGroup==="top"||initialGroup==="bottom"?initialGroup:"all");
   const [showChart,setShowChart]=useState(false);
   const [members,setMembers]=useState<{label:string;ids:string[]}|null>(null);
-  const history=useHistory<{date:string;all:Holdings;top:Holdings;bottom:Holdings}>(query,"symbol",s.symbol);
+  const history=useHistory<StockDay>(query,"symbol",s.symbol);
   const link=new URLSearchParams(query);link.delete("expectedUserId");link.set("symbol",s.symbol);link.set("tab","stocks");link.set("holdingGroup",group);
-  const groups={all:"全组",top:"领先组",bottom:"落后组"};
   const totals=s[group];
   const changes=["holders","added","kept","exited"] as const;
   const labels={holders:"当日持有",added:"新增持有",kept:"继续持有",exited:"退出持有"};
   const sourceNote=contest.matchName+" · "+contest.divisionName+" · "+result.date+" · v"+result.revision+"\n/player-analysis?"+link;
-  return <><GlassCard><h2 className="text-title font-semibold">{stockTitle(s.symbol)}</h2>
-    <p className="my-2 text-xs text-muted-foreground">{result.date} · 领先组与全组持有率相差 {s.preference?.toFixed(1)??"—"} 个百分点</p>
-    <div className="flex gap-2">{(["all","top","bottom"] as const).map(g=><button className={playerTabs} aria-pressed={group===g} key={g} onClick={()=>setGroup(g)}>{groups[g]}</button>)}</div>
-    <div className="my-3 grid grid-cols-2 gap-2 sm:grid-cols-4">{changes.map(k=><button className="rounded bg-layer p-2 text-left transition-colors hover:bg-selected" key={k} disabled={!(k==="holders"?totals.denominator:totals.comparable)} onClick={()=>setMembers({label:groups[group]+" · "+labels[k],ids:totals[k]})}><span className="block text-xs text-muted-foreground">{labels[k]}</span><b>{(k==="holders"?totals.denominator:totals.comparable)?totals[k].length:"—"}</b></button>)}</div>
-    <p className="text-xs text-muted-foreground">当日有效 {totals.denominator} 人，连续两日可比 {totals.comparable} 人。</p>
-    <ObservationDraftButton key={query+s.symbol+group} initialSymbol={s.symbol} initialNote={sourceNote} question={stockTitle(s.symbol)+" 持仓观察"} reply={result.date+"，"+groups[group]+"共有 "+totals.denominator+" 人持仓可读，其中 "+totals.holders.length+" 人持有该股。"} /></GlassCard>
-    <GlassCard><h3 className="mb-2 font-semibold">近五日持仓变化 · {groups[group]}</h3>{!history.rows?<HistoryState {...history}/>:<DataTable labels={["交易日","持有人 / 有效人数","新增","继续","退出","净增","可比人数"]}>{history.rows.map(d=><tr key={d.date}><td>{d.date}</td><td>{d[group].holders.length} / {d[group].denominator}</td>{(["added","kept","exited"] as const).map(k=><td key={k}>{d[group].comparable?d[group][k].length:"—"}</td>)}<td>{d[group].net??"—"}</td><td>{d[group].comparable}</td></tr>)}</DataTable>}</GlassCard>
-    <button className={playerControl} onClick={()=>setShowChart(!showChart)}>{showChart?"收起 K 线":"查看截至 "+result.date+" 的 K 线"}</button>
-    {showChart&&<KlineCard key={s.symbol+result.date} symbol={s.symbol} asOf={result.date} compact/>}
-    {members&&<MemberDialog {...members} names={names} close={()=>setMembers(null)} select={id=>{setMembers(null);openPlayer(id);}}/>}</>;
+  return <>
+    <Panel>
+      <DetailHead title={<StockName symbol={s.symbol}/>} close={close} backLabel={backLabel}
+        sub={<>{result.date} · 领先组比全组持有率{s.preference==null?"差值未知":(s.preference>=0?"高 ":"低 ")+Math.abs(s.preference).toFixed(1)+" 个百分点"}</>}/>
+      <div className="mt-3 grid grid-cols-3 gap-3">{groupKeys.map(g=><div key={g}><p className="text-micro text-3">{groupLabels[g]}持有率</p>
+        <p className="num text-title font-semibold text-1">{ratio(holdRate(s[g]))}</p><p className="num text-micro text-3">{s[g].holders.length} / {s[g].denominator} 人</p></div>)}</div>
+      <div className="mt-3 flex items-center justify-between gap-2"><SegmentedToggle label="分组" value={group} onChange={setGroup} options={groupKeys.map(g=>({key:g,label:groupLabels[g]}))}/>
+        <span className="num text-caption text-3">偏好差 {pp(s.preference)} pp · 净增 {signedInt(totals.net)}</span></div>
+      <div className="pa-stat4 mt-3">{changes.map(k=>{const usable=k==="holders"?totals.denominator:totals.comparable;
+        return <button type="button" key={k} disabled={!usable} onClick={()=>setMembers({label:groupLabels[group]+" · "+labels[k],ids:totals[k]})}><span>{labels[k]}</span><b>{usable?totals[k].length:"—"}</b></button>;})}</div>
+      <p className="mt-2 text-caption text-3">当日有效 {totals.denominator} 人，连续两日可比 {totals.comparable} 人。点数字看是谁。</p>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button type="button" className="pa-btn" onClick={()=>setShowChart(!showChart)}>{showChart?"收起 K 线":"查看截至 "+result.date+" 的 K 线"}</button>
+        <ObservationDraftButton key={query+s.symbol+group} initialSymbol={s.symbol} initialNote={sourceNote} question={stockTitle(s.symbol)+" 持仓观察"} reply={result.date+"，"+groupLabels[group]+"共有 "+totals.denominator+" 人持仓可读，其中 "+totals.holders.length+" 人持有该股。"} />
+      </div>
+      {showChart&&<div className="mt-3"><KlineCard key={s.symbol+result.date} symbol={s.symbol} asOf={result.date} compact/></div>}
+    </Panel>
+    <Panel title="近五日持仓变化" meta={groupLabels[group]}>
+      {!history.rows?<HistoryState {...history}/>:<>
+        <HoldersTrend rows={history.rows} group={group}/>
+        <div className="overflow-x-auto"><table className="pa-table"><thead><tr><th>交易日</th><th className="r">持有 / 有效</th><th className="r">新增</th><th className="r">继续</th><th className="r">退出</th><th className="r">净增</th><th className="r">可比人数</th></tr></thead><tbody>
+          {history.rows.map(d=><tr key={d.date}><td className="num">{d.date.slice(5)}</td><td className="r num">{d[group].holders.length} / {d[group].denominator}</td>
+            {(["added","kept","exited"] as const).map(k=><td key={k} className="r num">{d[group].comparable?d[group][k].length:"—"}</td>)}
+            <td className="r num">{signedInt(d[group].net)}</td><td className="r num muted">{d[group].comparable}</td></tr>)}
+        </tbody></table></div></>}
+    </Panel>
+    {members&&<MemberDialog {...members} names={names} close={()=>setMembers(null)} select={id=>{setMembers(null);openPlayer(id);}}/>}
+  </>;
 }
-

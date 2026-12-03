@@ -1,10 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { GlassCard } from "./ui/GlassCard";
+import { Search, Star, X } from "lucide-react";
+import "./playerAnalysis.css";
+import { Panel } from "./ui/Panel";
+import { MetricStrip } from "./ui/MetricStrip";
+import { Num } from "./ui/Num";
+import { Tabs } from "./ui/Tabs";
+import { SegmentedToggle } from "./ui/SegmentedToggle";
+import { SortTh } from "./ui/SortTh";
 import { signClass } from "./ui/numFormat";
 import { backend } from "../lib/backend";
-import { holdingsLabels, playerControl, playerTabs, ratio, reportLabels, type AnalysisResult, type Contest, type Group, type Player, type Stock } from "../lib/playerAnalysis";
-import { DataTable, MemberDialog, stockTitle } from "./PlayerAnalysisTable";
+import { nextSort, sortRows, type SortDir, type SortState } from "../lib/tableSort";
+import {
+  groupKeys, groupLabels, holdRate, holdingsLabels, migrationLabels, pp, ratio, reportLabels, signedInt,
+  type AnalysisResult, type Contest, type Group, type GroupKey, type Metric, type Player, type Stock,
+} from "../lib/playerAnalysis";
+import { MemberDialog, StockName, stockTitle } from "./PlayerAnalysisTable";
 import { PlayerDetail, StockDetail } from "./PlayerDetail";
 import { PlayerScreenshot } from "./PlayerScreenshot";
 import { PlayerComparison } from "./PlayerComparison";
@@ -13,21 +24,31 @@ import { exposureLabels, returnLabels } from "../lib/playerVisibleStandings";
 import { FollowedPlayerChanges } from "./FollowedPlayerChanges";
 import { playerDigest } from "../../../../../orchestrator/src/finance/player_digest";
 import { loadWatch } from "../lib/watchlist";
+import { isImeComposing } from "../../../core/lib/hotkeys";
 
-type GroupKey="all"|"top"|"bottom";
-const groupKeys:GroupKey[]=["all","top","bottom"];
-const groupLabels={all:"全组",top:"领先组",bottom:"落后组"};
-const metricLabels={profit:"盈利人数占比",dayReturn:"当日收益中位数",exposure:"收盘仓位中位数",rising:"仓位上升人数占比"};
-const metrics=["profit","dayReturn","exposure","rising"] as const;
-const migration:Record<string,string>={new:"新晋",stayed:"留榜",out:"跌出"};
+type View = "overview" | "stocks" | "players";
+const metricRows = [
+  {key:"profit", label:"盈利人数占比", hint:"当日收益大于 0 的人数 ÷ 当日收益可读人数（零收益计入分母）"},
+  {key:"dayReturn", label:"当日收益中位数", hint:"组内当日收益可读选手的中位数"},
+  {key:"exposure", label:"收盘仓位中位数", hint:"组内收盘仓位可读选手的中位数"},
+  {key:"rising", label:"仓位上升人数占比", hint:"连续两日仓位都可读的选手中，今天仓位比昨天高的比例；行情波动也会造成变化"},
+] as const;
+const playerScopes = {all:"全部", top:"领先组", bottom:"落后组", new:"新晋", out:"跌出", eligible:"持续领先", following:"我关注的"} as const;
+type PlayerScope = keyof typeof playerScopes;
+const stockScopes = {all:"全部", top:"领先组持有", watch:"我的自选"} as const;
+type StockScope = keyof typeof stockScopes;
+const PAGE = 50;
+
 export function PlayerResults({result,contest,query,onReload}:{result:AnalysisResult;contest:Contest;query:string;onReload:()=>void}){
   const a=result.analysis, c=a.coverage;
   const [params,setParams]=useSearchParams();
-  const tab=params.get("tab")||"overview";
+  const tab=(["overview","stocks","players"].includes(params.get("tab")??"")?params.get("tab"):"overview") as View;
   const [group,setGroup]=useState<GroupKey>("all");
-  const [sort,setSort]=useState("preference");
   const [filter,setFilter]=useState("");
-  const [playerFilter,setPlayerFilter]=useState("all");
+  const [stockScope,setStockScope]=useState<StockScope>("all");
+  const [stockSort,setStockSort]=useState<SortState|null>({key:"preference",dir:"desc"});
+  const [playerScope,setPlayerScope]=useState<PlayerScope>("all");
+  const [playerSort,setPlayerSort]=useState<SortState|null>(null);
   const [minTopDays,setMinTopDays]=useState(1);
   const [reportedOnly,setReportedOnly]=useState(false);
   const [compareIds,setCompareIds]=useState<string[]>([]);
@@ -44,24 +65,25 @@ export function PlayerResults({result,contest,query,onReload}:{result:AnalysisRe
   const aside=useRef<HTMLElement>(null);
   const listPosition=useRef<{element:Element;top:number}|null>(null);
   const detailId=params.get("player")||params.get("symbol")||"";
+  // 和 CSS 的 @container (max-width: 71.99rem) 同一口径：页面容器窄于 72rem 时详情盖住列表
+  const narrow=()=>typeof document!=="undefined"&&(document.querySelector(".pa-page")?.clientWidth??Infinity)<72*16;
   function rememberList(){
-    if(detailId||!window.matchMedia("(max-width: 1279px)").matches)return;
+    if(detailId||!narrow())return;
     const element=document.getElementById("workspace-main")??document.scrollingElement;
     if(element)listPosition.current={element,top:element.scrollTop};
   }
   useEffect(()=>{
-    if(!window.matchMedia("(max-width: 1279px)").matches)return;
+    if(!narrow())return;
     const frame=requestAnimationFrame(()=>{
       if(detailId)aside.current?.scrollIntoView({block:"start"});
-      else if(listPosition.current){
-        listPosition.current.element.scrollTop=listPosition.current.top;
-        listPosition.current=null;
-      }
+      else if(listPosition.current){listPosition.current.element.scrollTop=listPosition.current.top;listPosition.current=null;}
     });
     return ()=>cancelAnimationFrame(frame);
   },[detailId]);
   function selectPlayer(id:string){rememberList();nav({player:id,symbol:null});}
   function selectStock(symbol:string){rememberList();nav({symbol,player:null});}
+  function closeDetail(){nav({symbol:null,player:null});}
+  function switchTab(id:View){nav({tab:id==="overview"?null:id,symbol:null,player:null});setPage(0);setFilter("");setMembers(null);}
   const selectedPlayer=a.players.find(p=>p.id===params.get("player"));
   const selectedStock=a.stocks.find(s=>s.symbol===params.get("symbol"));
   const reference=new URLSearchParams(query);
@@ -69,61 +91,232 @@ export function PlayerResults({result,contest,query,onReload}:{result:AnalysisRe
   const byId=useMemo(()=>new Map(a.players.map(p=>[p.id,p])),[a.players]);
   const watch=useMemo(()=>new Set(loadWatch()),[result]);
   const digest=useMemo(()=>followState?.base===result.followed?playerDigest(a.stocks,watch,followed):a.digest,[a,followed,watch,result.followed,followState]);
-  const stocks=useMemo(()=>a.stocks.filter(s=>(sort!=="watch"||watch.has(s.symbol))&&stockTitle(s.symbol).toLowerCase().includes(filter.toLowerCase())).sort((x,y)=>{
-    function score(s:Stock){return sort==="common"||sort==="watch"?s.all.holders.length:sort==="change"?s.all.net:s.preference;}
-    return (score(y)??-Infinity)-(score(x)??-Infinity)||y.top.holders.length-x.top.holders.length||x.symbol.localeCompare(y.symbol);
-  }),[a.stocks,sort,watch,filter]);
-  const players=useMemo(()=>a.players.filter(p=>(p.name+" "+p.id).toLowerCase().includes(filter.toLowerCase())&&
-    (playerFilter==="following"?followed.has(p.id):playerFilter==="eligible"?p.rankDays>0&&p.topDays>=minTopDays&&(!reportedOnly||p.reportDays===20):playerFilter==="top"||playerFilter==="bottom"?a.groups[playerFilter].ids.includes(p.id):playerFilter==="all"||p.migration===playerFilter)).sort((x,y)=>
-    (playerFilter==="eligible"?y.topDays-x.topDays||(x.drawdown??Infinity)-(y.drawdown??Infinity):0)||(x.rank??Infinity)-(y.rank??Infinity)||x.id.localeCompare(y.id)),[a,filter,playerFilter,followed,minTopDays,reportedOnly]);
+  const term=filter.trim().toLowerCase();
+
+  const stocks=useMemo(()=>{
+    const rows=a.stocks.filter(s=>(stockScope!=="watch"||watch.has(s.symbol))&&(stockScope!=="top"||s.top.holders.length>0)&&
+      (!term||stockTitle(s.symbol).toLowerCase().includes(term)));
+    const base=[...rows].sort((x,y)=>(y.preference??-Infinity)-(x.preference??-Infinity)||y.top.holders.length-x.top.holders.length||x.symbol.localeCompare(y.symbol));
+    return sortRows(base,stockSort,(s,k)=>k==="symbol"?s.symbol:k==="all"||k==="top"||k==="bottom"?holdRate(s[k]):k==="holders"?s.all.holders.length:k==="net"?s.all.net:s.preference);
+  },[a.stocks,stockScope,watch,term,stockSort]);
+
+  const players=useMemo(()=>{
+    const rows=a.players.filter(p=>(!term||(p.name+" "+p.id).toLowerCase().includes(term))&&(
+      playerScope==="all"||(playerScope==="following"?followed.has(p.id):playerScope==="eligible"?p.rankDays>0&&p.topDays>=minTopDays&&(!reportedOnly||p.reportDays===20):
+      playerScope==="top"||playerScope==="bottom"?a.groups[playerScope].ids.includes(p.id):p.migration===playerScope)));
+    const base=[...rows].sort((x,y)=>(playerScope==="eligible"?y.topDays-x.topDays||(x.drawdown??Infinity)-(y.drawdown??Infinity):0)||(x.rank??Infinity)-(y.rank??Infinity)||x.id.localeCompare(y.id));
+    return sortRows(base,playerSort,(p,k)=>k==="name"?p.name:(p as unknown as Record<string,number|null>)[k]);
+  },[a,term,playerScope,followed,minTopDays,reportedOnly,playerSort]);
+
   async function follow(p:Player){if(busy)return;setBusy(true);setError("");
     try{await backend.playerAnalysisAction({action:"setFollow",expectedUserId:reference.get("expectedUserId"),matchId:contest.matchId,divisionId:contest.divisionId,playerId:p.id,followed:!followed.has(p.id)});setFollowState({base:result.followed,ids:followed.has(p.id)?follows.filter(id=>id!==p.id):[...follows,p.id]});}
     catch(e){setError(String(e instanceof Error?e.message:e));}finally{setBusy(false);}
   }
   function openMembers(label:string,ids:string[]){setMembers({label,ids});}
-  function bins(kind:"exposureBins"|"returnBins",data:Group){
-    const buckets=data[kind], labels=kind==="exposureBins"?exposureLabels:returnLabels;
-    return <PlayerDistribution title={kind==="exposureBins"?"收盘仓位分布":"当日盈亏分布"} population={data.ids.length}
-      rows={buckets.map((b,i)=>({label:labels[i]??b.label,count:b.ids.length}))}
-      onSelect={i=>openMembers(labels[i]??buckets[i]!.label,buckets[i]!.ids)}/>;
-  }
+
+  // 列表里 J / K 上下换行，Enter 已经由行点击处理
+  const list:readonly {key:string}[]=tab==="stocks"?stocks.map(s=>({key:s.symbol})):tab==="players"?players.map(p=>({key:p.id})):[];
+  const listRef=useRef(list);listRef.current=list;
+  useEffect(()=>{
+    if(tab==="overview")return;
+    function onKey(e:KeyboardEvent){
+      const target=e.target as HTMLElement|null;
+      if(e.metaKey||e.ctrlKey||e.altKey||isImeComposing(e)||target?.closest("input,textarea,select,[contenteditable=true],dialog"))return;
+      if(e.key!=="j"&&e.key!=="k")return;
+      const rows=listRef.current;if(!rows.length)return;
+      const i=rows.findIndex(r=>r.key===detailId);
+      const next=rows[Math.max(0,Math.min(rows.length-1,i<0?0:i+(e.key==="j"?1:-1)))]!;
+      e.preventDefault();e.stopPropagation();
+      if(tab==="stocks")nav({symbol:next.key,player:null});else nav({player:next.key,symbol:null});
+      const index=rows.indexOf(next);setPage(Math.floor(index/PAGE));
+    }
+    window.addEventListener("keydown",onKey,true);
+    return ()=>window.removeEventListener("keydown",onKey,true);
+  });
+
   const paged=tab==="stocks"?stocks:players;
-  const pages=Math.max(1,Math.ceil(paged.length/40));const currentPage=Math.min(page,pages-1);
-  const pageButtons=<div className="mt-3 flex items-center justify-end gap-3 text-xs"><span>{paged.length} 条 · 第 {currentPage+1}/{pages} 页</span>
-    <button className={playerControl} disabled={!currentPage} onClick={()=>setPage(currentPage-1)}>上一页</button><button className={playerControl} disabled={currentPage+1>=pages} onClick={()=>setPage(currentPage+1)}>下一页</button></div>;
-  const detail=(selectedStock||selectedPlayer)?<aside ref={aside} aria-label="分析详情" className="min-w-0 space-y-3 xl:sticky xl:top-2 xl:max-h-[85vh] xl:overflow-auto"><button className={playerControl} onClick={()=>nav({symbol:null,player:null})}>← 返回{tab==="overview"?"赛事总览":tab==="stocks"?"股票列表":"选手列表"}</button>
-    {error&&<p className="text-error" role="alert">{error}</p>}
-    {selectedPlayer?<PlayerDetail player={selectedPlayer} query={reference.toString()} followed={followed.has(selectedPlayer.id)} busy={busy} follow={()=>void follow(selectedPlayer)} availableSymbols={new Set(a.stocks.map(s=>s.symbol))} openSymbol={selectStock}>
+  const pages=Math.max(1,Math.ceil(paged.length/PAGE));const currentPage=Math.min(page,pages-1);
+  const slice=<T,>(rows:T[])=>rows.slice(currentPage*PAGE,currentPage*PAGE+PAGE);
+  const pager=<div className="pa-pager"><span className="num">{paged.length} 条{pages>1?` · ${currentPage+1}/${pages}`:""}</span>
+    {pages>1&&<><button type="button" className="pa-btn" disabled={!currentPage} onClick={()=>setPage(currentPage-1)}>上一页</button><button type="button" className="pa-btn" disabled={currentPage+1>=pages} onClick={()=>setPage(currentPage+1)}>下一页</button></>}</div>;
+
+  const detail=(selectedStock||selectedPlayer)?<aside ref={aside} aria-label="分析详情" className="pa-detail">
+    {error&&<p className="text-caption text-error" role="alert">{error}</p>}
+    {selectedPlayer?<PlayerDetail player={selectedPlayer} query={reference.toString()} followed={followed.has(selectedPlayer.id)} busy={busy} follow={()=>void follow(selectedPlayer)} availableSymbols={new Set(a.stocks.map(s=>s.symbol))} openSymbol={selectStock} close={closeDetail} backLabel={tab==="overview"?"赛事总览":"选手榜"}>
       <PlayerScreenshot key={selectedPlayer.id+reference.toString()} player={selectedPlayer} query={reference.toString()} seq={result.officialMatchSeq} onSaved={revision=>{nav({revision:String(revision),asOf:null});onReload();}}/></PlayerDetail>:
-      selectedStock&&<StockDetail stock={selectedStock} result={result} contest={contest} query={reference.toString()} openPlayer={selectPlayer} names={byId}/>}</aside>:null;
-  return <div className={detail?"grid gap-3 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]":"block"}><section className={(detail?"hidden xl:block ":"")+"min-w-0 space-y-3"}>
-    <p className="text-xs text-muted-foreground">{contest.matchName} · {contest.divisionName} · 本地快照 v{result.revision} · {new Date(result.importedAt).toLocaleString("zh-CN")}</p>
-    <div role="group" aria-label="分析视图" className="inline-flex flex-wrap gap-0.5 rounded bg-layer p-0.5">{[["overview","赛事总览"],["stocks","股票持仓"],["players","选手榜单"]].map(([id,label])=><button key={id} className={playerTabs} aria-pressed={tab===id} onClick={()=>{nav({tab:id??null,symbol:null,player:null});setPage(0);setFilter("");setMembers(null);}}>{label}</button>)}</div>
-    {a.groupReason&&<p className="text-xs text-warn">{a.groupReason} {a.rankBasis==="previous"&&<button className="underline" onClick={()=>nav({rankBasis:"today"})}>查看当日榜单</button>}</p>}
-    {tab==="overview"?<>
-      {Boolean(c.published)&&<p className="text-xs text-muted-foreground">官网榜单披露了 {c.published} 名选手的当日数据。可见数值参与收益与仓位统计，主动报单人数单独核算。</p>}
-      <div className="panel metric-strip grid-cols-2 lg:grid-cols-4">{[["当日主动报单",c.reported+" / "+(c.expected??"未知")],["完整持仓可读",c.complete+" 人"],["请假／停牌沿用",c.carried+" 人"],["未报／状态未知",c.missing+" / "+c.unknown]].map(([label,v])=><div key={label} className="metric-strip-cell"><p className="text-micro text-3">{label}</p><strong className="num mt-0.5 block text-metric font-semibold">{v}</strong></div>)}</div>
-      <GlassCard><h2 className="font-semibold">分组对照</h2><p className="my-2 text-xs text-muted-foreground">排名日 {a.rankDate??"未取得"} · 按人数点开查看计算样本</p>
-        <DataTable labels={["指标","全组","前 "+a.size+" 名","后 "+a.size+" 名"]}><tr><td>实报 / 组内人数</td>{groupKeys.map(g=><td key={g}><button className="num text-1 underline-offset-2 hover:underline" aria-label={groupLabels[g]+"主动报单名单"} onClick={()=>openMembers(groupLabels[g]+" · 主动报单",a.groups[g].reportedIds??a.groups[g].ids.filter(id=>byId.get(id)?.state==="reported"))}>{a.groups[g].reported}</button> / <button className="num text-1 underline-offset-2 hover:underline" aria-label={groupLabels[g]+"组内名单"} onClick={()=>openMembers(groupLabels[g]+" · 组内成员",a.groups[g].ids)}>{a.groups[g].ids.length}</button></td>)}</tr>
-        {metrics.map(m=><tr key={m}><td>{metricLabels[m]}</td>{groupKeys.map(g=>{const v=a.groups[g][m];return <td key={g}><button className="num text-left text-1 underline-offset-2 hover:underline" onClick={()=>openMembers(groupLabels[g]+" · "+metricLabels[m],v.ids)}>{ratio(v.value)} <small className="text-muted-foreground">({v.numerator===null?"":v.numerator+"/"}{v.denominator}人)</small></button></td>;})}</tr>)}</DataTable></GlassCard>
-      <div role="group" aria-label="分组" className="inline-flex gap-0.5 rounded bg-layer p-0.5">{groupKeys.map(g=><button className={playerTabs} key={g} aria-pressed={g===group} onClick={()=>setGroup(g)}>{groupLabels[g]}</button>)}</div>
-      <div className="player-distributions"><div className="distribution-pair">{bins("exposureBins",a.groups[group])}{bins("returnBins",a.groups[group])}</div></div>
-      <FollowedPlayerChanges analysis={a} followed={followed} revision={result.revision} select={selectPlayer}/>
-      <GlassCard><div className="mb-2 flex justify-between"><h2 className="font-semibold">自选股收盘速览</h2><button className="text-xs text-2 underline-offset-2 hover:text-1 hover:underline" onClick={()=>{setSort("watch");setFilter("");setPage(0);nav({tab:"stocks"});}}>全部匹配 →</button></div>
-        <p className="mb-2 text-xs text-muted-foreground">按当前自选股匹配 {a.date} 的赛事数据</p>
-        {digest.length?digest.map(d=><button key={d.symbol} className="block w-full border-t border-line py-2 text-left text-body text-1 transition-colors hover:bg-layer" onClick={()=>selectStock(d.symbol)}>{stockTitle(d.symbol)} · {d.text} →</button>):
-          <p className="text-sm">{!watch.size?"当前自选股为空。":!c.complete?"持仓明细不足，暂无法匹配。":!a.stocks.some(s=>watch.has(s.symbol))?"当前自选股与赛事持仓没有交集。":"已有匹配，今天暂无符合摘要条件的变化。"}</p>}</GlassCard>
-    </>:<GlassCard><div className="mb-3 flex flex-wrap items-center gap-2">
-      <input className={playerControl} aria-label="搜索列表" placeholder={tab==="stocks"?"搜索股票代码":"搜索选手名称或 ID"} value={filter} onChange={e=>{setFilter(e.target.value);setPage(0);}}/>
-      {tab==="stocks"?<select className={playerControl} aria-label="股票排序" value={sort} onChange={e=>{setSort(e.target.value);setPage(0);}}><option value="preference">领先组偏好</option><option value="common">共同持仓人数</option><option value="change">持有人数净增</option><option value="watch">我的自选股</option></select>:
-      <select className={playerControl} aria-label="选手范围" value={playerFilter} onChange={e=>{setPlayerFilter(e.target.value);setPage(0);}}>{Object.entries({all:"全部选手",top:"领先组",bottom:"落后组",new:"新晋",stayed:"留榜",out:"跌出",eligible:"近 20 日领先表现",following:"我关注的选手"}).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>}</div>
-      {tab==="players"&&playerFilter==="eligible"&&<div className="mb-3 flex flex-wrap gap-3 text-xs">
-        <label>最少进前 10% 天数 <select className={playerControl} value={minTopDays} onChange={e=>{setMinTopDays(Number(e.target.value));setPage(0);}}>{Array.from({length:21},(_,i)=><option key={i} value={i}>{i} 日</option>)}</select></label>
-        <label><input type="checkbox" checked={reportedOnly} onChange={e=>{setReportedOnly(e.target.checked);setPage(0);}}/> 仅看连续 20 日主动报单</label></div>}
-      {tab==="players"&&<PlayerComparison ids={compareIds} names={byId} query={reference.toString()} remove={id=>setCompareIds(ids=>ids.filter(v=>v!==id))}/>}
-      {tab==="stocks"?<DataTable labels={["股票","全组持有率","领先组持有率","落后组持有率","偏好差（百分点）","全组新增 / 退出","净增"]}>{stocks.slice(currentPage*40,currentPage*40+40).map(s=><tr key={s.symbol}><td><button className="text-1 underline-offset-2 hover:underline" onClick={()=>selectStock(s.symbol)}>{stockTitle(s.symbol)}</button></td>{groupKeys.map(g=><td key={g}>{ratio(s[g].denominator?s[g].holders.length/s[g].denominator:null)} <small>({s[g].holders.length}/{s[g].denominator})</small></td>)}<td>{s.preference?.toFixed(1)??"—"}</td><td>{s.all.comparable?s.all.added.length+" / "+s.all.exited.length:"—"}</td><td>{s.all.net??"—"}</td></tr>)}</DataTable>:
-        <DataTable compactPlayers labels={["选手 / 对比","名次","报单","当日收益","累计收益","仓位","迁移","近20日前10%","主动报单","最大回撤"]}>{players.slice(currentPage*40,currentPage*40+40).map(p=><tr key={p.id}><td><button className="text-1 underline-offset-2 hover:underline" onClick={()=>selectPlayer(p.id)}>{followed.has(p.id)?"★ ":""}{p.name}</button> <input type="checkbox" aria-label={"同期对比 "+p.name} checked={compareIds.includes(p.id)} disabled={!compareIds.includes(p.id)&&compareIds.length>=3} onChange={e=>setCompareIds(e.target.checked?[...compareIds,p.id]:compareIds.filter(id=>id!==p.id))}/></td><td>{p.rank??"—"}</td><td>{reportLabels[p.state]}</td><td className={signClass(p.dayReturn??0)}>{ratio(p.dayReturn)}</td><td className={signClass(p.totalReturn??0)}>{ratio(p.totalReturn)}</td><td title={holdingsLabels[p.holdingsState]}>{ratio(p.exposure)}</td><td>{migration[p.migration??""]??"—"}</td><td>{p.topDays} / {p.rankDays} 日</td><td>{p.reportDays} / {p.windowDays} 日</td><td>{ratio(p.drawdown)}</td></tr>)}</DataTable>}
-      {!paged.length&&<p role="status" className="py-4 text-sm text-muted-foreground">{tab==="players"&&playerFilter==="eligible"?"没有符合当前进榜天数和报单条件的选手。":"当前条件下暂无记录。"}</p>}{pageButtons}</GlassCard>}
+      selectedStock&&<StockDetail stock={selectedStock} result={result} contest={contest} query={reference.toString()} openPlayer={selectPlayer} names={byId} close={closeDetail} backLabel={tab==="overview"?"赛事总览":"股票表"}/>}</aside>:null;
+
+  const search=<label className="relative inline-flex items-center"><Search size={13} className="pointer-events-none absolute left-2 z-[1] text-3" aria-hidden="true"/>
+    <input className="pa-input w-48 pl-7" aria-label="搜索列表" placeholder={tab==="stocks"?"代码或名称":"选手名称或 ID"} value={filter} onChange={e=>{setFilter(e.target.value);setPage(0);}}/></label>;
+
+  return <div className="pa-split" data-detail={detail?"":undefined}><section className="min-w-0">
+    <div className="pa-bar">
+      <Tabs variant="segment" label="分析视图" value={tab} onChange={switchTab} options={[
+        {key:"overview",label:"赛事总览"},{key:"stocks",label:"股票持仓",badge:a.stocks.length||undefined},{key:"players",label:"选手榜单",badge:a.players.length||undefined}]}/>
+      {a.groupReason&&<span className="pa-note" data-tone="warn">{a.groupReason}{a.rankBasis==="previous"&&<> <button type="button" className="pa-link underline" onClick={()=>nav({rankBasis:"today"})}>按当日榜分组</button></>}</span>}
+    </div>
+
+    {tab==="overview"?<div className="grid gap-2">
+      <MetricStrip aria-label="当日概况" items={[
+        {key:"report",label:"当日主动报单",value:<><Num value={c.reported} digits={0}/><span className="text-title text-3"> / {c.expected??"未知"}</span></>,
+          delta:c.published?`官网披露 ${c.published} 人`:`请假／停牌沿用 ${c.carried} 人`,hint:"主动报单人数 / 应报人数"},
+        {key:"complete",label:"完整持仓可读",value:<><Num value={c.complete} digits={0}/><span className="text-title text-3"> 人</span></>,delta:`未报 ${c.missing} · 状态未知 ${c.unknown}`},
+        {key:"profit",label:"全组盈利占比",value:ratio(a.groups.all.profit.value),delta:<Spread top={a.groups.top.profit} bottom={a.groups.bottom.profit}/>,hint:metricRows[0].hint},
+        {key:"day",label:"当日收益中位数",value:<span className={signClass(a.groups.all.dayReturn.value)}>{ratio(a.groups.all.dayReturn.value)}</span>,delta:<Spread top={a.groups.top.dayReturn} bottom={a.groups.bottom.dayReturn}/>},
+        {key:"exposure",label:"收盘仓位中位数",value:ratio(a.groups.all.exposure.value),delta:<Spread top={a.groups.top.exposure} bottom={a.groups.bottom.exposure}/>},
+      ]}/>
+      <div className="pa-grid" data-cols="wide">
+        <Panel title="分组对照" meta={`排名日 ${a.rankDate??"未取得"} · 点数字看样本`}>
+          <GroupCompare a={a} size={a.size} open={openMembers} byId={byId}/>
+        </Panel>
+        <Panel title="领先组在拿什么" meta="按持有率差排序" actions={<button type="button" className="pa-link" onClick={()=>{setStockScope("all");setStockSort({key:"preference",dir:"desc"});switchTab("stocks");}}>全部 {a.stocks.length} 只 →</button>}>
+          <LeaderPicks stocks={a.stocks} open={selectStock} complete={c.complete}/>
+        </Panel>
+      </div>
+      <Panel title="仓位与盈亏分布" meta={`${groupLabels[group]} ${a.groups[group].ids.length} 人 · 点人数看名单`} actions={<SegmentedToggle label="分组" value={group} onChange={setGroup} options={groupKeys.map(g=>({key:g,label:groupLabels[g]}))}/>}>
+        <div className="player-distributions"><div className="distribution-pair">
+          <Bins kind="exposureBins" data={a.groups[group]} open={openMembers}/>
+          <Bins kind="returnBins" data={a.groups[group]} open={openMembers}/>
+        </div></div>
+      </Panel>
+      <div className="pa-grid" data-cols="2">
+        <FollowedPlayerChanges analysis={a} followed={followed} revision={result.revision} select={selectPlayer} browse={()=>{setPlayerScope("top");switchTab("players");}}/>
+        <Panel title="自选股收盘速览" meta={`按当前自选匹配 ${a.date}`} actions={<button type="button" className="pa-link" onClick={()=>{setStockScope("watch");switchTab("stocks");}}>全部匹配 →</button>}>
+          {digest.length?<div className="pa-facts">{digest.map(d=><button type="button" key={d.symbol} className="pa-fact" onClick={()=>selectStock(d.symbol)}>
+            <span className="pa-fact-title"><StockName symbol={d.symbol}/></span><p>{d.text}</p></button>)}</div>:
+            <p className="text-body text-3">{!watch.size?"自选股是空的。":!c.complete?"持仓明细不足，暂时匹配不了。":!a.stocks.some(s=>watch.has(s.symbol))?"自选股和选手持仓没有交集。":"有交集，今天没有值得提的变化。"}</p>}
+        </Panel>
+      </div>
+    </div>:<Panel dense>
+      <div className="flex flex-wrap items-center gap-2 border-b border-line p-2">
+        {search}
+        {tab==="stocks"?<Tabs variant="chip" size="sm" label="股票范围" value={stockScope} onChange={v=>{setStockScope(v);setPage(0);}} options={Object.entries(stockScopes).map(([key,label])=>({key:key as StockScope,label}))}/>:
+          <Tabs variant="chip" size="sm" label="选手范围" value={playerScope} onChange={v=>{setPlayerScope(v);setPage(0);}} options={Object.entries(playerScopes).map(([key,label])=>({key:key as PlayerScope,label,badge:key==="following"&&followed.size?followed.size:undefined}))}/>}
+        {tab==="players"&&playerScope==="eligible"&&<div className="flex flex-wrap items-center gap-3 text-caption text-2">
+          <label className="inline-flex items-center gap-1.5">近 20 日进前 10% 至少<select className="pa-input" value={minTopDays} onChange={e=>{setMinTopDays(Number(e.target.value));setPage(0);}}>{Array.from({length:21},(_,i)=><option key={i} value={i}>{i} 日</option>)}</select></label>
+          <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={reportedOnly} onChange={e=>{setReportedOnly(e.target.checked);setPage(0);}}/>仅看连续 20 日主动报单</label></div>}
+      </div>
+      {tab==="players"&&compareIds.length>0&&<div className="pa-tray"><span>同期对比</span>{compareIds.map(id=><button type="button" key={id} className="pa-chip" onClick={()=>setCompareIds(ids=>ids.filter(v=>v!==id))} aria-label={"移出对比 "+(byId.get(id)?.name??id)}>{byId.get(id)?.name??id}<X/></button>)}
+        <button type="button" className="pa-link ml-auto" onClick={()=>setCompareIds([])}>清空</button></div>}
+      {tab==="players"&&compareIds.length>0&&<div className="border-b border-line px-3"><PlayerComparison ids={compareIds} names={byId} query={reference.toString()} remove={id=>setCompareIds(ids=>ids.filter(v=>v!==id))}/></div>}
+      <div className="overflow-x-auto">
+        {tab==="stocks"?<StockTable rows={slice(stocks)} sort={stockSort} onSort={(k,d)=>{setStockSort(s=>nextSort(s,k,d));setPage(0);}} selected={selectedStock?.symbol} open={selectStock} watch={watch}/>:
+          <PlayerTable rows={slice(players)} sort={playerSort} onSort={(k,d)=>{setPlayerSort(s=>nextSort(s,k,d));setPage(0);}} selected={selectedPlayer?.id} open={selectPlayer} followed={followed}
+            compare={compareIds} toggleCompare={id=>setCompareIds(ids=>ids.includes(id)?ids.filter(v=>v!==id):ids.length>=3?ids:[...ids,id])}/>}
+      </div>
+      {!paged.length&&<p role="status" className="p-4 text-body text-3">{tab==="players"&&playerScope==="eligible"?"没有符合进榜天数和报单条件的选手。":tab==="players"&&playerScope==="following"?"还没有关注选手。打开选手详情点「关注」。":tab==="stocks"&&stockScope==="watch"?"自选股和选手持仓没有交集。":"没有符合条件的记录。"}</p>}
+      {pager}
+      <p className="px-3 pb-2 text-micro text-3">J / K 上下切换，选中行在右侧展开详情。</p>
+    </Panel>}
+    <p className="mt-3 text-micro text-3">{contest.matchName} · {contest.divisionName} · 本地快照 v{result.revision} · {new Date(result.importedAt).toLocaleString("zh-CN")} 入库 · 统计只描述参赛样本，不构成买卖建议。</p>
     {members&&<MemberDialog label={members.label} ids={members.ids} names={byId} close={()=>setMembers(null)} select={id=>{setMembers(null);selectPlayer(id);}}/>}
   </section>{detail}</div>;
 }
+
+/** 指标带里的「领先 / 落后」小字 */
+function Spread({top,bottom}:{top:Metric;bottom:Metric}){
+  return <span className="num">领先 {ratio(top.value)} · 落后 {ratio(bottom.value)}</span>;
+}
+
+function GroupCompare({a,size,open,byId}:{a:AnalysisResult["analysis"];size:number;open:(label:string,ids:string[])=>void;byId:Map<string,Player>}){
+  const heads={all:"全组",top:"前 "+size+" 名",bottom:"后 "+size+" 名"};
+  return <table className="pa-compare"><thead><tr><th>指标</th>{groupKeys.map(g=><th key={g}>{heads[g]}</th>)}</tr></thead><tbody>
+    <tr><th scope="row">实报 / 组内人数</th>{groupKeys.map(g=>{const grp=a.groups[g];const reported=grp.reportedIds??grp.ids.filter(id=>byId.get(id)?.state==="reported");
+      return <td key={g}><div className="pa-cell"><span className="pa-cell-v text-1">
+        <button type="button" className="hover:underline" aria-label={groupLabels[g]+"主动报单名单"} onClick={()=>open(groupLabels[g]+" · 主动报单",reported)}>{grp.reported}</button>
+        <span className="text-3"> / </span>
+        <button type="button" className="hover:underline" aria-label={groupLabels[g]+"组内名单"} onClick={()=>open(groupLabels[g]+" · 组内成员",grp.ids)}>{grp.ids.length}</button></span>
+        <Track value={grp.ids.length?grp.reported/grp.ids.length:null} lead={g==="top"}/></div></td>;})}</tr>
+    {metricRows.map(m=>{const signed=m.key==="dayReturn";const values=groupKeys.map(g=>a.groups[g][m.key].value);
+      const scale=signed?Math.max(0.0001,...values.map(v=>Math.abs(v??0))):1;
+      return <tr key={m.key}><th scope="row" title={m.hint}>{m.label}</th>{groupKeys.map(g=>{const v=a.groups[g][m.key];
+        return <td key={g}><button type="button" className="pa-cell" onClick={()=>open(groupLabels[g]+" · "+m.label,v.ids)}>
+          <span className={"pa-cell-v "+(signed?signClass(v.value):"text-1")}>{ratio(v.value)}</span>
+          <Track value={v.value==null?null:signed?v.value/scale:v.value} lead={g==="top"} center={signed}/>
+          <span className="pa-cell-n num">{v.numerator===null?"":v.numerator+" / "}{v.denominator} 人</span></button></td>;})}</tr>;})}
+  </tbody></table>;
+}
+
+function Track({value,lead,center}:{value:number|null;lead?:boolean;center?:boolean}){
+  const v=value==null?0:Math.max(-1,Math.min(1,value));
+  const width=center?Math.abs(v)*50:Math.max(0,v)*100;
+  return <span className="pa-track" aria-hidden="true" data-tone={lead?"lead":undefined} data-center={center?"":undefined} data-neg={center&&v<0?"":undefined}><i style={{width:width+"%"}}/></span>;
+}
+
+function LeaderPicks({stocks,open,complete}:{stocks:Stock[];open:(s:string)=>void;complete:number}){
+  const picks=useMemo(()=>stocks.filter(s=>s.top.holders.length>0&&s.preference!=null).sort((x,y)=>(y.preference??0)-(x.preference??0)||y.top.holders.length-x.top.holders.length).slice(0,8),[stocks]);
+  if(!picks.length)return <p className="text-body text-3">{complete?"领先组今天没有可读的共同持仓。":"持仓明细不足，暂时算不出领先组偏好。"}</p>;
+  const max=Math.max(...picks.map(s=>Math.max(holdRate(s.top)??0,holdRate(s.all)??0)),0.0001);
+  return <div><div className="pa-pick-head"><span>股票</span><span>领先组 ▬ / 全组 ▭ 持有率</span><span>偏好差</span><span>净增</span></div>
+    <div className="pa-picks">{picks.map(s=>{const top=holdRate(s.top),all=holdRate(s.all);
+      return <button type="button" key={s.symbol} className="pa-pick" onClick={()=>open(s.symbol)} aria-label={stockTitle(s.symbol)+" 领先组 "+s.top.holders.length+" 人持有"}>
+        <span className="pa-pick-name"><StockName symbol={s.symbol}/></span>
+        <span className="pa-pick-bars"><span className="pa-cap num">{s.top.holders.length}/{s.top.denominator} · {ratio(top)}　全组 {ratio(all)}</span>
+          <Track value={(top??0)/max} lead/><Track value={(all??0)/max}/></span>
+        <span className="pa-pick-num text-1">{pp(s.preference)}<small className="text-3"> pp</small></span>
+        <span className="pa-pick-num text-2">{signedInt(s.all.net)}</span></button>;})}</div></div>;
+}
+
+function Bins({kind,data,open}:{kind:"exposureBins"|"returnBins";data:Group;open:(label:string,ids:string[])=>void}){
+  const buckets=data[kind], labels=kind==="exposureBins"?exposureLabels:returnLabels;
+  return <PlayerDistribution title={kind==="exposureBins"?"收盘仓位分布":"当日盈亏分布"} population={data.ids.length}
+    rows={buckets.map((b,i)=>({label:labels[i]??b.label,count:b.ids.length}))}
+    onSelect={i=>open(labels[i]??buckets[i]!.label,buckets[i]!.ids)}/>;
+}
+
+function Head({label,k,sort,onSort,right,first,title}:{label:string;k:string;sort:SortState|null;onSort:(k:string,d?:SortDir)=>void;right?:boolean;first?:SortDir;title?:string}){
+  return <SortTh label={label} k={k} sort={sort} onSort={onSort} right={right} firstDir={first} className={right?"r":undefined} title={title}/>;
+}
+
+function StockTable({rows,sort,onSort,selected,open,watch}:{rows:Stock[];sort:SortState|null;onSort:(k:string,d?:SortDir)=>void;selected?:string;open:(s:string)=>void;watch:Set<string>}){
+  // 条形按本页三列里的最高持有率缩放，持有率普遍只有一两成时也看得出高低
+  const max=Math.max(0.0001,...rows.flatMap(s=>groupKeys.map(g=>holdRate(s[g])??0)));
+  return <table className="pa-table"><thead><tr>
+    <Head label="股票" k="symbol" sort={sort} onSort={onSort} first="asc"/>
+    <Head label="全组持有率" k="all" sort={sort} onSort={onSort} right/>
+    <Head label="领先组持有率" k="top" sort={sort} onSort={onSort} right/>
+    <Head label="落后组持有率" k="bottom" sort={sort} onSort={onSort} right/>
+    <Head label="偏好差（百分点）" k="preference" sort={sort} onSort={onSort} right title="按领先组与全组持有率之差排序"/>
+    <th className="r" data-wide="">全组新增 / 退出</th>
+    <Head label="净增" k="net" sort={sort} onSort={onSort} right/>
+  </tr></thead><tbody>{rows.map(s=><tr key={s.symbol} data-row="" aria-selected={selected===s.symbol} onClick={()=>open(s.symbol)}>
+    <td><button type="button" className="text-left text-1" onClick={e=>{e.stopPropagation();open(s.symbol);}}><StockName symbol={s.symbol}/></button>{watch.has(s.symbol)&&<span className="pa-tag ml-2">自选</span>}</td>
+    {groupKeys.map(g=><td key={g} className="r"><Rate h={s[g]} lead={g==="top"} max={max}/></td>)}
+    <td className="r num text-1">{pp(s.preference)}</td>
+    <td className="r num muted" data-wide="">{s.all.comparable?s.all.added.length+" / "+s.all.exited.length:"—"}</td>
+    <td className="r num">{signedInt(s.all.net)}</td></tr>)}</tbody></table>;
+}
+function Rate({h,lead,max}:{h:Stock["all"];lead?:boolean;max:number}){
+  const r=holdRate(h);
+  return <span className="pa-rate" title={h.holders.length+" / "+h.denominator+" 人"}><Track value={r==null?null:r/max} lead={lead}/><span className="num">{ratio(r)}</span><span className="sr-only">（{h.holders.length}/{h.denominator}）</span></span>;
+}
+
+function PlayerTable({rows,sort,onSort,selected,open,followed,compare,toggleCompare}:{rows:Player[];sort:SortState|null;onSort:(k:string,d?:SortDir)=>void;selected?:string;open:(id:string)=>void;followed:Set<string>;compare:string[];toggleCompare:(id:string)=>void}){
+  return <table className="pa-table"><thead><tr>
+    <Head label="名次" k="rank" sort={sort} onSort={onSort} right first="asc"/>
+    <Head label="选手" k="name" sort={sort} onSort={onSort} first="asc"/>
+    <th>报单</th>
+    <Head label="当日收益" k="dayReturn" sort={sort} onSort={onSort} right/>
+    <Head label="累计收益" k="totalReturn" sort={sort} onSort={onSort} right/>
+    <Head label="仓位" k="exposure" sort={sort} onSort={onSort} right/>
+    <th data-wide="">迁移</th>
+    <Head label="近20日前10%" k="topDays" sort={sort} onSort={onSort} right/>
+    <th className="r" data-wide="">主动报单</th>
+    <Head label="最大回撤" k="drawdown" sort={sort} onSort={onSort} right first="asc"/>
+    <th className="r">对比</th>
+  </tr></thead><tbody>{rows.map(p=><tr key={p.id} data-row="" aria-selected={selected===p.id} onClick={()=>open(p.id)}>
+    <td className="r num muted">{p.rank??"—"}</td>
+    <td><button type="button" className="inline-flex items-center gap-1.5 text-left text-1" onClick={e=>{e.stopPropagation();open(p.id);}}>
+      {followed.has(p.id)&&<span className="pa-star" data-on="" aria-label="已关注"><Star fill="currentColor"/></span>}{p.name}</button></td>
+    <td className="muted">{reportLabels[p.state]}</td>
+    <td className={"r num "+signClass(p.dayReturn)}>{ratio(p.dayReturn)}</td>
+    <td className={"r num "+signClass(p.totalReturn)}>{ratio(p.totalReturn)}</td>
+    <td className="r num" title={holdingsLabels[p.holdingsState]}>{ratio(p.exposure)}</td>
+    <td data-wide="">{p.migration?<span className="pa-tag" data-tone={p.migration==="new"?"up":undefined}>{migrationLabels[p.migration]}</span>:<span className="muted">—</span>}</td>
+    <td className="r num">{p.topDays}<span className="muted"> / {p.rankDays} 日</span></td>
+    <td className="r num muted" data-wide="">{p.reportDays} / {p.windowDays} 日</td>
+    <td className="r num">{ratio(p.drawdown)}</td>
+    <td className="r" onClick={e=>e.stopPropagation()}><input type="checkbox" aria-label={"同期对比 "+p.name} checked={compare.includes(p.id)} disabled={!compare.includes(p.id)&&compare.length>=3} onChange={()=>toggleCompare(p.id)}/></td>
+  </tr>)}</tbody></table>;
+}
+

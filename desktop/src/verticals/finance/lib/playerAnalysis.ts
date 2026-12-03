@@ -40,3 +40,26 @@ export function ratio(value: number | null | undefined) {
 export const playerControl = "h-7 rounded border border-line-strong bg-transparent px-2.5 text-caption text-1 transition-colors hover:bg-layer disabled:opacity-50";
 export const playerTabs = "h-6 rounded-[3px] px-2.5 text-caption text-2 transition-colors hover:text-1 aria-pressed:bg-selected aria-pressed:font-medium aria-pressed:text-1";
 
+
+export type GroupKey = "all" | "top" | "bottom";
+export const groupKeys: GroupKey[] = ["all", "top", "bottom"];
+export const groupLabels: Record<GroupKey, string> = {all:"全组", top:"领先组", bottom:"落后组"};
+export const migrationLabels: Record<string, string> = {new:"新晋", stayed:"留榜", out:"跌出"};
+/** 持有率：分母为 0 时没有可读样本，返回 null 而不是 0 */
+export function holdRate(h: Holdings): number | null {
+  return h.denominator ? h.holders.length / h.denominator : null;
+}
+/** 带正负号的整数，缺失显示「—」 */
+export function signedInt(value: number | null | undefined) {
+  return value == null ? "—" : value > 0 ? "+" + value : String(value);
+}
+/** 偏好差（百分点） */
+export function pp(value: number | null | undefined) {
+  return value == null ? "—" : (value > 0 ? "+" : "") + value.toFixed(1);
+}
+/** 「2026-11-20」→「11-20 周五」 */
+export function dayLabel(date: string) {
+  const d = new Date(date + "T00:00:00Z");
+  if (!Number.isFinite(d.getTime())) return date;
+  return date.slice(5) + " 周" + "日一二三四五六"[d.getUTCDay()];
+}

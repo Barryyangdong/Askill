@@ -59,11 +59,18 @@ test("有数据的首屏、股票表及选手榜展示同一版本", async () =>
     const {PlayerResults}=await r.load("/src/verticals/finance/components/PlayerResults.tsx");
     const {MemoryRouter}=await r.load("react-router-dom");
     const page=(tab:string)=>textOf(r.html(()=>createElement(MemoryRouter,{initialEntries:["/player-analysis?tab="+tab]},createElement(PlayerResults,props)),{}));
-    assert.match(page("overview"),/测试比赛.*v2.*当日主动报单.*2 \/ 2.*盈利人数占比.*50%.*收盘仓位分布.*自选股收盘速览/);
+    const overview=page("overview");
+    assert.match(overview,/当日主动报单.*2 \/ 2.*全组盈利占比.*50%.*领先 100% · 落后 0%/);
+    assert.match(overview,/分组对照.*盈利人数占比.*50%.*1 \/ 2 人/);
+    assert.match(overview,/领先组在拿什么.*600000.*\+50\.0 pp/);
+    assert.match(overview,/收盘仓位分布.*关注选手盘后变化.*还没有关注选手.*自选股收盘速览/);
+    assert.match(overview,/测试比赛 · 总榜 · 本地快照 v2/);
     assert.match(page("stocks"),/偏好差.*600000.*50%.*100%/);
     assert.match(page("players"),/参赛甲.*10%.*20%.*50%.*参赛乙/);
+    assert.match(page("players"),/全部.*领先组.*落后组.*新晋.*跌出.*持续领先.*我关注的/);
+    assert.match(page("stocks"),/全组持有率.*领先组持有率.*落后组持有率.*净增/);
     assert.match(page("players&player=p1"),/连续领先.*近20日实报.*当日持仓.*报单原图.*报单与原图不一致.*选手时间轴/);
-    assert.match(page("stocks&symbol=600000"),/近五日持仓变化.*查看截至 2026-11-20 的 K 线/);
+    assert.match(page("stocks&symbol=600000"),/偏好差 \+50\.0 pp.*当日持有.*查看截至 2026-11-20 的 K 线.*近五日持仓变化/);
   });
 });
 
