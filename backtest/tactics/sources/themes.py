@@ -101,6 +101,10 @@ def snapshot_days(root: Optional[Path] = None) -> list[str]:
     return sorted(p.name[:10] for p in base.glob("[0-9]*.json.gz")) if base.is_dir() else []
 
 
+# 不是题材的统计类板块（按昨天的涨停、业绩预告、股东身份、分红破净这类属性圈的），不进题材表
+NOT_A_THEME = re.compile(r"^昨日|^ST概念$|预增$|预减$|业绩反转$|重仓$|持股$|^举牌|^AB股$|^AH股$|高送转|高股息|破净|^茅指数$|次新股|回购增持")
+
+
 @lru_cache(maxsize=4)
 def _universe(path: str, mtime: float) -> dict:
     data = store.read_json(Path(path)) or {}
@@ -108,7 +112,7 @@ def _universe(path: str, mtime: float) -> dict:
     by_code: dict[str, list[str]] = {}
     for name, item in (data.get("themes") or {}).items():
         members = item.get("members") or []
-        if item.get("kind") == "concept" and not MIN_SIZE <= len(members) <= MAX_SIZE:
+        if item.get("kind") == "concept" and (not MIN_SIZE <= len(members) <= MAX_SIZE or NOT_A_THEME.search(name)):
             continue
         if not members:
             continue

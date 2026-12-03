@@ -51,7 +51,7 @@ POOL_COLS = ["first_seal", "seal_fund", "broken_times", "turnover", "float_cap",
 # 近 250 个面板日的涨停天数 / 触板天数 / 实际天数
 SIDE_COLS = ["fs", "ts", "lhb", "seat", "hot", "mfs", "mot", "auc", "zt250", "touch250", "n250"]
 COLS = COLS + SIDE_COLS
-DERIVE_VERSION = 3                    # 派生口径的版本：变了就整条链重算
+DERIVE_VERSION = 4                    # 派生口径的版本：变了就整条链重算
 HISTORY_DAYS = 260                    # 重算前要重放多少个面板日来恢复滚动状态
 INDEX_KEY = "sh000001"
 GAP_SHARE = 0.2                       # 前收对不上昨收的股票超过这个比例，判为中间缺了交易日
