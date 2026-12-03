@@ -265,7 +265,7 @@ export function intradaySummary(r: IntradayResult): string {
 
 export type IntradayState = { state: "loading" } | { state: "done"; r: IntradayResult } | { state: "failed"; why: string };
 
-/** 竞价与盘中路径的取数：按日取，今天的页面开着每分钟重读一次（时点到了后台自动存） */
+/** 竞价与盘中路径的取数：按日取；今天还有待存时点时，页面开着每分钟重读一次（时点到了后台自动存） */
 export function useIntraday(date: string | null, refreshNonce: number, onBusy?: (b: boolean) => void) {
   const [st, setSt] = useState<IntradayState>({ state: "loading" });
   const [reloads, setReloads] = useState(0);
@@ -282,7 +282,8 @@ export function useIntraday(date: string | null, refreshNonce: number, onBusy?: 
     // onBusy 是父组件的 setState,不会变
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [date, refreshNonce, reloads]);
-  const today = st.state === "done" && st.r.today;
+  // 只在今天还有待存的时点时每分钟重读：15:00 那张存好（或休市）以后读数不会再变，不再空转
+  const today = st.state === "done" && st.r.today && st.r.slots.some((s) => s.state === "upcoming");
   useEffect(() => {
     if (!today) return;
     const t = window.setInterval(() => { if (!document.hidden) setReloads((x) => x + 1); }, 60_000);
