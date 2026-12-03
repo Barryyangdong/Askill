@@ -92,6 +92,7 @@ test("表格行导航：J/K、方向键、Home/End，到头不越界", () => {
 });
 
 import { sceneDigits } from "../src/verticals/finance/immersive/sceneState.ts";
+import { COMMANDS, GLOBAL_KEYS } from "../src/verticals/finance/lib/commandItems.ts";
 import { SCENE_COUNT } from "../src/verticals/finance/review/panelRegistry.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -132,7 +133,8 @@ test("输入法组字时任何快捷键都不触发", () => {
 test("全局快捷键不占拼音首字母：没有 G 序列，单字母只用拼音不会打头的 i / u / v；gjzq、gtja 整串进键盘精灵", () => {
   const src = fs.readFileSync(path.join(SRC, "verticals/finance/components/GlobalHotkeys.tsx"), "utf8");
   assert.ok(!/registerHotkey\(`g /.test(src) && !/useHotkey\(\s*"g /.test(src), "不再登记 G 加字母的跳转");
-  const specs = [...src.matchAll(/useHotkey\(\s*(\[[^\]]*\]|"[^"]*")/g)].flatMap((m) => [...m[1]!.matchAll(/"([^"]+)"/g)].map((x) => x[1]!));
+  // 键位只写在 commandItems 的 GLOBAL_KEYS 一处（GlobalHotkeys 登记、命令面板提示都从它取）
+  const specs = [...Object.values(GLOBAL_KEYS), "shift+/"].filter((s) => !s.startsWith("mod+"));
   assert.ok(specs.length >= 4);
   for (const s of specs) {
     assert.ok(!/\s/.test(s.trim()), `不用序列：${s}`);
@@ -248,4 +250,12 @@ test("盘面的 F / J / K 不再吞拼音：先压住，接着敲字母就整串
   dispatchKeyDown(ev("k"), { ...env(), entries: notMine });
   const h = held as { fire: () => void } | null; held = null; h!.fire();
   assert.deepEqual(elf, ["k"]);
+});
+
+test("命令面板旁边写的键位就是真登记的键位（同一份 GLOBAL_KEYS）", () => {
+  const hint = (c: string) => COMMANDS.find((x) => x.command === c)?.hint;
+  assert.deepEqual([hint("day-prev"), hint("day-next"), hint("mode-toggle"), hint("privacy"), hint("help"), hint("ai-toggle")],
+    [GLOBAL_KEYS.dayPrev, GLOBAL_KEYS.dayNext, GLOBAL_KEYS.mode, GLOBAL_KEYS.privacy, GLOBAL_KEYS.help, GLOBAL_KEYS.ai]);
+  const dock = fs.readFileSync(path.join(SRC, "core/ai/AiDock.tsx"), "utf8");
+  assert.ok(dock.includes(`useHotkey("${GLOBAL_KEYS.ai}"`), "AI 侧栏登记的键和命令面板写的一致");
 });

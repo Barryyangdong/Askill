@@ -58,6 +58,17 @@ test("页面候选来自导航：拼音首字母能搜到，不重复，含提�
   assert.equal(h!.items[0]!.id, "/distillation", "yz → 游资");
 });
 
+test("每个导航页面都写了拼音首字母；全屏看板和设置分区也能搜到", () => {
+  const pages = pageItems();
+  for (const p of pages) assert.ok((p.keywords ?? []).some((k) => /^[a-z]{2,}$/.test(k)), `${p.label} 没有拼音`);
+  const top = (q: string) => rankCommands(pages, q, GROUP_ORDER, 6, NOW)[0]!.items[0]!.id;
+  assert.equal(top("cjs"), "/shortline/immersive");
+  assert.equal(top("tckb"), "/shortline/themes/immersive");
+  assert.equal(top("sjyyc"), "/settings?section=remote");
+  assert.equal(top("ysybf"), "/settings?section=privacy");
+  assert.equal(top("jrai"), "/settings");
+});
+
 test("命令：切换交易日、盘中/收盘、AI、隐私、主题、速查都在；键位写在旁边", () => {
   const cmds = COMMANDS.map((c) => c.command);
   for (const c of ["day-prev", "day-next", "day-latest", "mode-toggle", "ai-toggle", "privacy", "theme", "help"]) assert.ok(cmds.includes(c as never), c);
