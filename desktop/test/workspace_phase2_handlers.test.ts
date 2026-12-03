@@ -35,7 +35,7 @@ function words(x:any):string{if(x==null)return '';if(Array.isArray(x))return x.m
 
 
 test('actual ModeStudio record handler persists run and restores that run without latest fallback',async()=>{
- let params=new URLSearchParams('date=2026-11-16');
+ let params=new URLSearchParams('date=2026-11-16&view=rules');
  const run=(id:string)=>({id,created_at:'2026-11-16T03:00:00Z',combination:{name:id,version:1},rules:[],results:[],samples:[],added:[],removed:[],previous_id:null});
  const data={rules:[],combinations:[],runs:[run('R1'),run('R2')]};
  const h=harness('../src/verticals/finance/pages/ModeStudio.tsx',{
@@ -57,6 +57,7 @@ test('actual candidate fetch handler → actual row JourneyLink prioritizes row 
   '@/lib/candidates':candidates,'@/lib/storage':{storageGet:()=>null,storageSet:()=>{}},
   '../hooks/useLocalPreference':{useLocalPreference:()=>({value:[],ready:true,save:()=>{}})},
   '@/lib/backend':{backend:{candidates:async()=>result},ApiError:Error},'@/lib/utils':{cn:()=>''},
+  'react-router-dom':{useSearchParams:()=>[new URLSearchParams(),()=>{}]},
  });
  let tree=h.render(h.exports.Candidates);
  const submit=nodes(tree).find(n=>n.type==='form'&&typeof n.props.onSubmit==='function');

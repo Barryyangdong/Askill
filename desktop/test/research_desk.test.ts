@@ -46,3 +46,37 @@ test("产业信号独立页撤掉：旧地址跳到 AI 算力的信号视图；�
     assert.equal(textOf(nav), "");
   });
 });
+
+test("模式研究：经典战法和我的规则两个视图；条件只在条件筛选里写，能存成模式规则", async () => {
+  await withRenderer(async (r) => {
+    const patterns = await page(r, "/modes", "/src/verticals/finance/pages/ModeStudio.tsx", "ModeStudio");
+    assert.match(patterns, /模式研究/);
+    assert.match(patterns, /经典战法/);
+    assert.match(patterns, /我的规则/);
+    assert.match(patterns, /正在读取模式/, "默认落到经典战法");
+    assert.doesNotMatch(patterns, /保存规则版本|一句话生成条件草稿/, "模式研究里不再有第二套条件表单");
+
+    const rules = await page(r, "/modes?view=rules", "/src/verticals/finance/pages/ModeStudio.tsx", "ModeStudio");
+    assert.match(rules, /正在读取自定义模式与版本/);
+
+    const screen = await page(r, "/candidates", "/src/verticals/finance/pages/Candidates.tsx", "Candidates");
+    assert.match(screen, /条件筛选/);
+    assert.match(screen, /填进条件/);
+    assert.match(screen, /存成模式规则/);
+    assert.match(screen, /开始核对/);
+  });
+});
+
+test("规则条件和筛选表单互转不丢字段，条件写成一行人话", async () => {
+  const c = await import("../src/verticals/finance/lib/candidates.ts");
+  const m = await import("../src/verticals/finance/lib/modeStudio.ts");
+  const query = { universe: "hs300", exclude_st: "1", amount_min: "1", volume_ratio_min: "1.5", change_pct_max: "-3" };
+  const form = c.modeQueryToForm(query);
+  assert.equal(form.universe, "hs300");
+  assert.equal(form.ranges.amount.min, "1");
+  assert.deepEqual(c.formToModeQuery(form), query);
+  assert.equal(c.formToModeQuery({ ...form, excludeSt: false }).exclude_st, "0");
+  assert.equal(m.describeModeQuery(query), "沪深300 · 非 ST · 涨跌幅（%） ≤ -3 · 量比 ≥ 1.5 · 成交额（亿元） ≥ 1");
+  const rules = [{ id: "a", version: 1 }, { id: "a", version: 2 }, { id: "b", version: 1 }] as any;
+  assert.deepEqual(m.latestRules(rules).map((x: any) => `${x.id}${x.version}`), ["a2", "b1"]);
+});
