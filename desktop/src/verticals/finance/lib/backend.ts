@@ -819,6 +819,10 @@ export interface CodeBuddyConnectJob {
   message: string;
   code?: string;
   detail?: string;
+  /** 正在等用户在官方授权页扫码确认时为 "authorize" */
+  stage?: "authorize";
+  /** 扫码还剩多少毫秒（服务按授权等待上限算好）；只在 stage 为 authorize 时给 */
+  authRemainingMs?: number;
 }
 
 export interface LocalAgentStatus {

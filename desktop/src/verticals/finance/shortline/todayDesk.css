@@ -34,6 +34,10 @@
 .today-grid-2 { grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr); }
 .today-grid-2:not(:has(.today-middle)) { grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); }
 .today-grid-1 { grid-template-columns: minmax(0, 1fr); }
+/* 看板格里：行情池、异动流跟着格子高度走，格子自己滚 */
+.imm-content .today-grid .watch-list, .imm-content .watch-feed-list { max-height: none; }
+.imm-content .today-desk, .imm-content .today-grid { gap: 0; }
+.imm-content .watch-list.panel, .imm-content .watch-feed { background: transparent; }
 @media (max-width: 1280px) {
   .today-grid-3 { grid-template-columns: minmax(0, 1.2fr) minmax(280px, 1fr); }
   .today-grid-3 > .watch-events { grid-column: 1 / -1; }

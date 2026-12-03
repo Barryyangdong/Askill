@@ -67,6 +67,6 @@ test("事件日历给 AI 的「没取到」:提到只在持仓里的股票的那
   };
   const out = aiVisibleGaps(r, false);
   assert.ok(!out.join(";").includes("000001") && !out.join(";").includes("平安银行"));
-  assert.deepEqual(out, ["宁德时代 300750 分红:没取到", "宏观日历:没取到", "另有 1 条来源没取到(涉及持仓,不列出)"]);
+  assert.deepEqual(out, ["宁德时代 300750 分红:没取到", "宏观日历:没取到", "另有 1 条来源没取到（涉及持仓，不列出）"]);
   assert.deepEqual(aiVisibleGaps(r, true), r.gaps);
 });

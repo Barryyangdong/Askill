@@ -90,3 +90,36 @@ test("帖子摘录去掉引用和图片占位，过长截断", () => {
   assert.equal(postExcerpt("a［图片］b [quote]x[/quote] c"), "ab c");
   assert.equal(postExcerpt("一".repeat(200), 10), "一".repeat(10) + "…");
 });
+
+test("本机没有原料时读随仓库公开的精简表：成交、持仓和发言摘录照常，原图如实说只在资料包里", t => {
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mentor-trades-public-"));
+  t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
+  const ctx = { repoRoot, dataRoot, node: process.execPath, python: "python" };
+  const view = mentorDeeds(ctx, "tuixue");
+  assert.ok(view.available, "仓库里有 tuixue 的公开表");
+  assert.equal(view.rawImages, false);
+  assert.ok(view.totals.trades > 0 && view.totals.snapshotDays > 0);
+  const month = mentorDeedsMonth(ctx, "tuixue", view.focus!);
+  assert.ok(month.available && month.days.length > 0);
+  const day = month.days.find(d => d.posts.length);
+  if (day) assert.ok(day.posts.every(p => p.url?.startsWith("https://") && p.text.length <= 161));
+  assert.ok(month.days.every(d => d.trades.every(tr => tr.image === null)), "公开表不带图片编号");
+  assert.throws(() => mentorDeedImage(ctx, "tuixue", SHA), /只在资料包里/);
+
+  const local = setup(t);
+  assert.equal((mentorDeeds(local, "tuixue") as { rawImages?: boolean }).rawImages, true, "本机有原料就用本机的");
+});
+
+test("公开表里没有成交时间的几笔各算各的，不被当成重复并掉", t => {
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mentor-trades-public-"));
+  t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
+  const fakeRepo = fs.mkdtempSync(path.join(os.tmpdir(), "mentor-trades-repo-"));
+  t.after(() => fs.rmSync(fakeRepo, { recursive: true, force: true }));
+  const dir = path.join(fakeRepo, "knowledge", "mentors", "deeds", "tgb-1");
+  fs.mkdirSync(dir, { recursive: true });
+  const row = { date: "2018-01-02", code: "600000", name_that_day: "浦发银行", side: "buy", price: 12, qty: 100, source: "deal-image", verify: "B" };
+  fs.writeFileSync(path.join(dir, "trades.jsonl"), jsonl([row, row]));
+  const view = mentorDeeds({ repoRoot: fakeRepo, dataRoot, node: process.execPath, python: "python" }, "tgb-1");
+  assert.ok(view.available);
+  assert.equal(view.totals.trades, 2);
+});

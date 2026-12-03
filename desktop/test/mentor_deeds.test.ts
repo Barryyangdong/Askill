@@ -49,6 +49,9 @@ test("顶部总数和可信等级；月份条按有记录的月份前后翻", as
     assert.match(text, /成交12笔交割单9·推算3/);
     assert.match(text, /有交割单的交易日4天/);
     assert.match(text, /A5·B3·C4/);
+    assert.doesNotMatch(text, /公开版本/, "本机有原料时不提公开版本");
+    const shared = squash(textOf(summary({ deeds: { ...deeds, rawImages: false } })));
+    assert.match(shared, /这里是公开版本：成交、持仓和当天发言的摘录，每条发言附原帖链接。交割单和持仓截图的原图只在资料包里。/);
     const lib = await r.load("/src/verticals/finance/lib/mentorHall.ts");
     const months = ["2017-01", "2017-03", "2018-02"].map(month => ({ month, deal: 1, inferred: 0, doubtful: 0, snapshots: 0, posts: 0 }));
     assert.equal(lib.stepMonth(months, "2017-03", -1), "2017-01");

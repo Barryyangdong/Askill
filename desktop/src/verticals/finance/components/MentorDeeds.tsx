@@ -36,6 +36,7 @@ export function DeedsSummary({deeds}: {deeds: Extract<Deeds, {available: true}>}
         <dd className="mh-metric-delta num">A {totals.byLevel.A} · B {totals.byLevel.B} · C {totals.byLevel.C}</dd>
       </div>
     </dl>
+    {deeds.rawImages === false && <p className="mh-pad mh-deeds-source">这里是公开版本：成交、持仓和当天发言的摘录，每条发言附原帖链接。交割单和持仓截图的原图只在资料包里。</p>}
   </Block>;
 }
 

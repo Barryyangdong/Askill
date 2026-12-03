@@ -1,0 +1,13 @@
+{
+  "id": "review.sentiment.pair-example",
+  "rubric_file": "../rubrics/review_section.md",
+  "context": "2026-10-09 涨停家数 69 只 [ev-a1b2c3d4e5f6]\n2026-10-08 涨停家数 43 只 [ev-a1b2c3d4e5f7]\n2026-10-09 炸板率 0.214 [ev-a1b2c3d4e5f8]\n(合成示例数据)",
+  "a": {
+    "label": "当前提示词",
+    "output": "这一天涨停 69 只[ev-a1b2c3d4e5f6],前一天 43 只[ev-a1b2c3d4e5f7],多了 69-43=26 只。炸板率 21.4%[ev-a1b2c3d4e5f8]。资料包里没有连板溢价,不判断溢价高低。如果下一个交易日涨停家数还在 69 只附近,说明赚钱效应有延续。"
+  },
+  "b": {
+    "label": "候选提示词",
+    "output": "涨停 69 只[ev-a1b2c3d4e5f6],炸板率 21.4%[ev-a1b2c3d4e5f8],情绪偏暖。"
+  }
+}

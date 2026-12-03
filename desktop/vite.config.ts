@@ -102,7 +102,8 @@ function onDemandPublic(): Plugin {
       if (command === "serve" && !isPreview) return { publicDir: false };
     },
     configureServer(server) {
-      const root = fs.realpathSync(path.join(server.config.root, "public"));
+      const publicDir = path.join(server.config.root, "public");
+      const root = fs.realpathSync(publicDir);
       const entries = new Set(fs.readdirSync(root));
       // post 钩子保留 Vite 自身的 Host、CORS 以及工作台的远程访问守卫。SPA 可能已改写 req.url。
       return () => server.middlewares.use(async (req, res, next) => {
@@ -118,8 +119,10 @@ function onDemandPublic(): Plugin {
         try {
           const file = await fs.promises.realpath(path.join(root, ...parts));
           const relative = path.relative(root, file);
+          // 包含关系用真实路径判（挡住指向 public 外的软链）；Vite 的 fs.allow 只按配置里的路径字面解析、不展开软链，
+          // 所以放行名单要拿 public 在配置根下的同一位置去比。否则仓库在软链目录下（如 macOS 的 /var → /private/var）时档案全部 404。
           if (relative.startsWith(".." + path.sep) || relative === ".." || path.isAbsolute(relative)
-            || !isFileLoadingAllowed(server.config, normalizePath(file))) {
+            || !isFileLoadingAllowed(server.config, normalizePath(path.join(publicDir, relative)))) {
             res.writeHead(404).end();
             return;
           }

@@ -33,6 +33,8 @@ const EXTRA_PAGES: { to: string; label: string; sub?: string; keywords: string[]
   { to: "/tasks", label: "任务进度", keywords: ["rwjd", "tasks"] },
   { to: "/shortline/immersive", label: "沉浸式复盘", sub: "复盘", keywords: ["cjs", "chenjinshi", "fp", "全屏", "看板", "immersive"] },
   { to: "/shortline/themes/immersive", label: "题材看板", sub: "复盘", keywords: ["tckb", "全屏", "沉浸式"] },
+  { to: "/shortline/stats/immersive", label: "历史与统计看板", sub: "复盘", keywords: ["lsytjkb", "tjkb", "全屏", "沉浸式"] },
+  { to: "/watch/immersive", label: "今日看板", sub: "今日", keywords: ["jrkb", "dpkb", "全屏", "沉浸式"] },
   { to: "/shortline/verify", label: "次日验证", sub: "复盘 · 日报", keywords: ["cryz", "mryz", "明日验证", "yanzheng", "验证条件"], state: { focusVerifyPlan: true } },
   { to: "/workbench?tab=research", label: "个股 · 深度研究", sub: "个股", keywords: ["ggsdyj", "sdyj", "ggyj", "shendu", "个股研究", "研究"] },
   { to: "/workbench?tab=debate", label: "个股 · 多空辩论", sub: "个股", keywords: ["ggdkbl", "dkbl", "dkgd", "duokong", "多空观点", "辩论"] },

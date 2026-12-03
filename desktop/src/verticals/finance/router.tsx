@@ -34,6 +34,8 @@ export const router = createBrowserRouter([
       { path: workspaceRoute("/watch"), lazy: async () => ({ Component: (await import("@/pages/Watch")).Watch }) },
       // 竞价与盘中（盯盘回看）：和盯盘同一个组件，地址写死(不用 :tab)，侧栏高亮盯盘
       { path: workspaceRoute("/watch/intraday"), lazy: async () => ({ Component: (await import("@/pages/Watch")).Watch }) },
+      // 今日看板：盯盘页的全屏看板（盯盘页吸顶条「沉浸式 F」进入）
+      { path: workspaceRoute("/watch/immersive"), lazy: async () => ({ Component: (await import("@/immersive/TodayImmersive")).TodayImmersive }) },
       // 市场快照和盘面是同一个组件：旧地址跳到盘面的盘中时态（由顶栏交易日条接管日期和时态）
       { path: workspaceRoute("/watch/market"), element: <Moved to="/shortline" /> },   // 不带 mode：带了会被当成用户选的时态，把全站钉在盘中
       { path: workspaceRoute("/shortline"), lazy: async () => ({ Component: (await import("@/pages/Shortline")).Shortline }) },
@@ -41,6 +43,8 @@ export const router = createBrowserRouter([
       { path: workspaceRoute("/shortline/immersive"), lazy: async () => ({ Component: (await import("@/immersive/ImmersiveReview")).ImmersiveReview }) },
       // 题材看板：题材页的全屏看板（题材页头部「沉浸式 F」进入）
       { path: workspaceRoute("/shortline/themes/immersive"), lazy: async () => ({ Component: (await import("@/immersive/ThemeImmersive")).ThemeImmersive }) },
+      // 历史与统计看板：历史与统计信息流的全屏看板（吸顶条「沉浸式 Shift+F」进入）
+      { path: workspaceRoute("/shortline/stats/immersive"), lazy: async () => ({ Component: (await import("@/immersive/StatsImmersive")).StatsImmersive }) },
       // 旧地址 /shortline/market-report（市场解读已删）、/shortline/verify（次日验证并进日报）由盘面页自己落到日报
       { path: workspaceRoute("/shortline/:tab"), lazy: async () => ({ Component: (await import("@/pages/Shortline")).Shortline }) },
       { path: workspaceRoute("/journal"), lazy: async () => ({ Component: (await import("@/pages/Journal")).Journal }) },

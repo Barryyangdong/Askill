@@ -10,7 +10,7 @@ export const pctOf = (v: number | null | undefined) => (typeof v === "number" ? 
 export const minus = (v: number | null | undefined, hide: boolean) => (typeof v === "number" && v > 0 ? `−${hideIf(hide, money(v))}` : hideIf(hide, money(v)));
 
 export function AtRiskPanel({ a, settings, hide, act }: { a: AtRisk; settings: JournalSettings; hide: boolean; act: Act }) {
-  const hint = "按你自己写下的计划止损算:(成本 − 止损价)× 股数。这是按计划价成交的估算;跳空、跌停卖不出时,实际亏损可能更大。";
+  const hint = "按你自己写下的计划止损算：（成本 − 止损价）× 股数。这是按计划价成交的估算；跳空、跌停卖不出时，实际亏损可能更大。";
   if (!a.available) {
     return (
       <Panel title="按计划止损估算的在险资金" hint={hint}>
@@ -22,18 +22,18 @@ export function AtRiskPanel({ a, settings, hide, act }: { a: AtRisk; settings: J
   return (
     <Panel title="按计划止损估算的在险资金" hint={hint}>
       <div className="metric-strip -mx-4 -mt-4 border-b border-line">
-        <Tile k="有止损的合计在险(元)" v={minus(a.total_at_risk, hide)} cls={a.total_at_risk > 0 ? "text-success" : undefined} sub={pctOf(a.at_risk_of_equity_pct)} />
-        <Tile k="在场" v={`${a.position_count} 笔`} sub={`你的上限 ${a.rules.max_positions} 只${a.rules.is_default ? "(初值)" : ""}`} />
-        <Tile k="占用本金(元)" v={hideIf(hide, money(a.total_capital))} sub={pctOf(a.capital_of_equity_pct)} />
+        <Tile k="有止损的合计在险（元）" v={minus(a.total_at_risk, hide)} cls={a.total_at_risk > 0 ? "text-success" : undefined} sub={pctOf(a.at_risk_of_equity_pct)} />
+        <Tile k="在场" v={`${a.position_count} 笔`} sub={`你的上限 ${a.rules.max_positions} 只${a.rules.is_default ? "（初值）" : ""}`} />
+        <Tile k="占用本金（元）" v={hideIf(hide, money(a.total_capital))} sub={pctOf(a.capital_of_equity_pct)} />
         <Tile k="没写止损" v={`${a.unbounded_count} 笔`} cls={a.unbounded_count > 0 ? "text-warning" : undefined} />
       </div>
       {a.unbounded_note && <p className="mt-3 rounded-lg bg-warning/10 px-3 py-2 text-micro leading-relaxed text-warning">{maskJournalText(a.unbounded_note, hide)}</p>}
       {a.over_position_limit && (
-        <p className="mt-2 text-xs text-warning">在场 {a.over_position_limit.actual} 只,超过你自己写的上限 {a.over_position_limit.limit} 只。</p>
+        <p className="mt-2 text-xs text-warning">在场 {a.over_position_limit.actual} 只，超过你自己写的上限 {a.over_position_limit.limit} 只。</p>
       )}
       {!!a.over_per_trade_limit?.length && (
         <p className="mt-1 text-xs text-warning">
-          单笔在险超过你的上限({a.rules.max_loss_per_trade_pct}%):{a.over_per_trade_limit.map((o) => `${o.name || o.code} ${o.pct_of_equity}%`).join("、")}
+          单笔在险超过你的上限（{a.rules.max_loss_per_trade_pct}%）：{a.over_per_trade_limit.map((o) => `${o.name || o.code} ${o.pct_of_equity}%`).join("、")}
         </p>
       )}
       <div className="mt-3"><EquityBaseEditor value={a.equity_base} hide={hide} hint={a.equity_base_hint} act={act} /></div>
@@ -41,7 +41,7 @@ export function AtRiskPanel({ a, settings, hide, act }: { a: AtRisk; settings: J
         <table className="w-full min-w-[560px] text-xs tabular-nums">
           <thead>
             <tr className="border-b border-border text-micro text-muted-foreground">
-              {["买入日", "标的", "股数", "成本", "计划止损", "在险(元)"].map((h, i) => (
+              {["买入日", "标的", "股数", "成本", "计划止损", "在险（元）"].map((h, i) => (
                 <th key={h} className={cn("px-2 py-1.5 font-normal", i < 2 ? "text-left" : "text-right")}>{h}</th>
               ))}
             </tr>
@@ -56,7 +56,7 @@ export function AtRiskPanel({ a, settings, hide, act }: { a: AtRisk; settings: J
                 <td className={cn("px-2 py-1.5 text-right", !p.bounded && "text-warning")}>
                   {p.planned_stop === null ? "没写" : hideIf(hide, priceText(p.planned_stop))}
                   {p.plan_late && <span className="ml-1 text-micro text-warning">事后补</span>}
-                  {p.stop_before_split && <span className="ml-1 text-micro text-warning" title="送转之后股数变了、成本变低,这个止损价是送转前的价位;按送转后的价位重写一次才算得出在险">送转前写的</span>}
+                  {p.stop_before_split && <span className="ml-1 text-micro text-warning" title="送转之后股数变了、成本变低，这个止损价是送转前的价位；按送转后的价位重写一次才算得出在险">送转前写的</span>}
                 </td>
                 <td className={cn("px-2 py-1.5 text-right font-semibold", p.bounded ? "text-2" : "text-warning")}>
                   {p.at_risk === null ? "不知道" : minus(p.at_risk, hide)}

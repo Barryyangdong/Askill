@@ -1,5 +1,8 @@
 // 界面行为测试的公共件：用 vite 的 SSR 把 .tsx 组件真正渲染成 HTML，再断言用户看得到什么。
 // 只渲染首屏：useEffect 不会跑。要测「拿到数据以后」的样子，就把数据当 props 传给展示组件。
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createElement, type ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -17,7 +20,10 @@ export interface Renderer {
 }
 
 export async function withRenderer<T>(fn: (r: Renderer) => Promise<T>): Promise<T> {
-  const server = await createServer({ root: ROOT, logLevel: "error", appType: "custom", optimizeDeps: { noDiscovery: true, include: [] }, server: { middlewareMode: true, hmr: false }, ...SSR });
+  // 每次用自己的临时缓存目录：不写 node_modules/.vite（工作树里 node_modules 常是主检出的软链，
+  // 共用那份缓存会把正在运行的页面服务的预构建依赖弄乱）
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "askill-render-"));
+  const server = await createServer({ root: ROOT, cacheDir, logLevel: "error", appType: "custom", optimizeDeps: { noDiscovery: true, include: [] }, server: { middlewareMode: true, hmr: false }, ...SSR });
   try {
     return await fn({
       load: (path) => server.ssrLoadModule(path),
@@ -25,6 +31,7 @@ export async function withRenderer<T>(fn: (r: Renderer) => Promise<T>): Promise<
     });
   } finally {
     await server.close();
+    fs.rmSync(cacheDir, { recursive: true, force: true });
   }
 }
 

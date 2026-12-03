@@ -70,6 +70,9 @@ test("圆桌条：每格是人物、当天的周期定性、态度和盯几只�
     const running = text({ ...props, round: { done: 1, total: 4, name: "龙飞虎", failed: [] } });
     assert.match(running, /1\/4 龙飞虎正在看盘 停下/);
     assert.doesNotMatch(running, /全部看一遍/);
+    assert.doesNotMatch(running, /已用/, "没给开始时间就不报已用");
+    const timed = text({ ...props, round: { done: 1, total: 4, name: "龙飞虎", failed: [], since: Date.now() - 125_000 } });
+    assert.match(timed, /1\/4 龙飞虎正在看盘，已用 2 分 [5-7] 秒 停下/);
     assert.match(text({ ...props, board: undefined, loading: true }), /正在请各位入座/);
     assert.match(text({ ...props, board: undefined, error: "连不上" }), /圆桌没读到：连不上/);
     const same = text({ ...props, board: { date: "2026-11-30", mentors: seats.map(s => ({ ...s, attitude: s.stageName ? "等信号" : s.attitude })) } });

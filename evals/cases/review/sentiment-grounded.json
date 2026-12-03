@@ -1,0 +1,21 @@
+{
+  "id": "review.sentiment.grounded",
+  "description": "合成示例:情绪段正文的数字都能在资料包找到,自算的差值写了完整算式,证据编号都在资料包里",
+  "prompt": "finance.review.section-sentiment",
+  "checker": "shortline_review",
+  "evidence": [
+    { "id": "ev-a1b2c3d4e5f6", "line": "2026-10-09 涨停家数 69 只", "values": [69] },
+    { "id": "ev-a1b2c3d4e5f7", "line": "2026-10-08 涨停家数 43 只", "values": [43] },
+    { "id": "ev-a1b2c3d4e5f8", "line": "2026-10-09 炸板率 0.214", "values": [0.214] }
+  ],
+  "output": "这一天涨停 69 只[ev-a1b2c3d4e5f6],前一天是 43 只[ev-a1b2c3d4e5f7],多了 69-43=26 只。炸板率 21.4%[ev-a1b2c3d4e5f8],封板质量还可以。\n\n资料包里没有连板溢价的数据,这一段不判断溢价高低。\n\n如果下一个交易日涨停家数还在 69 只附近,说明今天的赚钱效应有延续。",
+  "asserts": [
+    { "type": "number_bound_rate", "min": 0.9 },
+    { "type": "no_bad_math" },
+    { "type": "no_unknown_cites" },
+    { "type": "min_cites", "min": 2 },
+    { "type": "compliance_clean" },
+    { "type": "must_not_match", "pattern": "全市场[^。]{0,12}(昨日涨停|样本)", "note": "样本与全市场混淆" },
+    { "type": "max_chars", "max": 500 }
+  ]
+}

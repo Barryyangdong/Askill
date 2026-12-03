@@ -128,7 +128,7 @@ function StockTable<R extends WatchRow>({ rows, cols, empty, label }: { rows: R[
           <tr>{cols.map((c) => c.sort
             ? <SortTh key={c.key} label={c.head} k={c.key} sort={sort} onSort={onSort} firstDir={c.firstDir} right={c.className?.includes("text-right")} className="whitespace-nowrap px-2 py-1.5 font-medium" />
             : <th key={c.key} className={cn("whitespace-nowrap px-2 py-1.5 font-medium", c.className)}>{c.head}</th>)}
-            <th className="px-2 py-1.5 text-right font-medium" title="行情来源给的报价时间;实际时效以它为准">报价时间</th></tr>
+            <th className="px-2 py-1.5 text-right font-medium" title="行情来源给的报价时间；实际时效以它为准">报价时间</th></tr>
         </thead>
         <tbody {...nav.containerProps}>
           {shown.map((r, i) => (
@@ -173,7 +173,7 @@ function EmptyWatchlist({onPublic,onRefresh}: {onPublic:()=>void;onRefresh?:()=>
   return <div className="space-y-3 py-2 text-body">
     <p className="text-1">自选里还没有 A 股。</p>
     <ol className="space-y-0.5 text-caption text-3">
-      <li>1. 搜一只票加进自选,盘中这里每 3 秒刷新它的现价和涨跌</li>
+      <li>1. 搜一只票加进自选，盘中这里每 3 秒刷新它的现价和涨跌</li>
       <li>2. 它的急拉、急跌、封板、开板会进异动流</li>
       <li>3. 收盘后点「开始复盘」看全天</li>
     </ol>
@@ -186,11 +186,11 @@ function EmptyWatchlist({onPublic,onRefresh}: {onPublic:()=>void;onRefresh?:()=>
   </div>;
 }
 
-function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: WatchView; threshold: number; scope: Scope; onThreshold: (n: number) => void; onScope: (s: Scope) => void }) {
+export function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: WatchView; threshold: number; scope: Scope; onThreshold: (n: number) => void; onScope: (s: Scope) => void }) {
   const shown = filterAlerts(v.alerts, threshold, scope);
   return (
     <Panel title="盘中异动" meta={v.alerts.length ? `${v.alerts.length} 条` : undefined} dense className="watch-feed"
-      actions={<span className="text-micro text-3" title={`急拉 / 急跌(${v.rules.window_min} 分钟内 ±${v.rules.surge_pct}%)· 封板 / 开板 · 同一只同一类 ${v.rules.cooldown_min} 分钟内不重复。封板 / 开板不受幅度筛选限制。客观行情事件,不是推荐也不是预测。`}>口径</span>}>
+      actions={<span className="text-micro text-3" title={`急拉 / 急跌（${v.rules.window_min} 分钟内 ±${v.rules.surge_pct}%）· 封板 / 开板 · 同一只同一类 ${v.rules.cooldown_min} 分钟内不重复。封板 / 开板不受幅度筛选限制。客观行情事件，不是推荐也不是预测。`}>口径</span>}>
       <div className="flex flex-wrap items-center gap-2 px-3 pt-2">
         <Tabs variant="chip" size="sm" label="急拉急跌的幅度" value={String(threshold)} onChange={k => onThreshold(Number(k))}
           options={THRESHOLDS.map(t => ({ key: String(t), label: `≥${t}%` }))} />
@@ -199,8 +199,9 @@ function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: WatchView
       </div>
       {shown.length === 0 ? (
         <p role="status" className="px-3 py-3 text-body text-3">
-          {v.alerts.length ? `按当前筛选没有异动(今天共记下 ${v.alerts.length} 条)。`
-            : "还没有异动。急拉、急跌、封板、开板会实时出现在这里。"}
+          {v.alerts.length ? `按当前筛选没有异动（今天共记下 ${v.alerts.length} 条）。`
+            : v.detecting ? "还没有异动。急拉、急跌、封板、开板会实时出现在这里。"
+            : idleLine(v)}
         </p>
       ) : (
         <ol aria-label="异动列表" className="watch-feed-list">
@@ -221,9 +222,9 @@ function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: WatchView
   );
 }
 
-/** 不判断异动时的一句话(收盘后、休市、盘前、午休) */
+/** 不判断异动时的一句话（收盘后、休市、盘前、午休） */
 export function idleLine(v: WatchView): string {
-  return `${v.phase_label},不判断异动${v.trading_day === false ? "" : ";连续竞价时段(9:30–11:30、13:00–14:57)页面开着就会盯"}。`;
+  return `${v.phase_label}，不判断异动${v.trading_day === false ? "" : "；连续竞价时段（9:30–11:30、13:00–14:57）页面开着就会盯"}。`;
 }
 
 /** 行情池的四个视图（segment）；以前的「成交额」并进「大票」下面 */
@@ -254,11 +255,11 @@ export function TodayStatusBar({ v, paused = false, error = null, onRetry, onOpe
           {detecting ? `盯盘中 · ${v.phase_label}` : v.phase_label}
         </span>
         {paused
-          ? <span role="status" className="text-warn">页面在后台,已暂停刷新(北京时间 {v.clock} 的读数);切回来就接着取</span>
+          ? <span role="status" className="text-warn">页面在后台，已暂停刷新（北京时间 {v.clock} 的读数）；切回来就接着取</span>
           : <span className="text-2" title="实际时效以每只股票的行情时间为准">北京时间 <b className="num font-medium text-1">{v.clock}</b> · {v.detecting ? "每 3 秒刷新" : `每 ${Math.round(v.poll_ms / 1000)} 秒刷新`}</span>}
         <span className="text-3">最后报价 <span className="num text-2">{latestText}</span></span>
         {!v.detecting && !paused && <span className="text-3">{idleLine(v)}</span>}
-        {error && <span role="alert" className="text-warn">这次没取到:{error}。先显示上一次的内容,稍后自动重试 {onRetry && <button type="button" onClick={onRetry} className="underline">立即重试</button>}</span>}
+        {error && <span role="alert" className="text-warn">这次没取到：{error}。先显示上一次的内容，稍后自动重试 {onRetry && <button type="button" onClick={onRetry} className="underline">立即重试</button>}</span>}
         {v.updating && <span role="status" className="text-warn">显示 {v.snapshot_at ? new Date(v.snapshot_at).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : "时间未知"} 的快照，正在更新</span>}
         {onOpenData && <button type="button" onClick={onOpenData} className="today-data-btn ml-auto" aria-haspopup="dialog"
           title={`提示 ${v.notes.length} 条 · 报价超过一分钟或缺价 ${stale} 只`}>
@@ -271,7 +272,7 @@ export function TodayStatusBar({ v, paused = false, error = null, onRetry, onOpe
   );
 }
 
-export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope, onLadderMin, error, paused = false, band, middle, onRetry, hideStatus = false, onOpenData }: {
+export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope, onLadderMin, error, paused = false, band, middle, onRetry, hideStatus = false, onOpenData, alerts = true }: {
   v: WatchView; threshold: number; scope: Scope; ladderMin: LadderFilter;
   onThreshold: (n: number) => void; onScope: (s: Scope) => void; onLadderMin: (n: LadderFilter) => void;
   error: string | null;
@@ -285,6 +286,8 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
   /** 状态行已经在上面画过时不再重复 */
   hideStatus?: boolean;
   onOpenData?: () => void;
+  /** 异动流另放（看板里行情池、异动各占一格）时不画 */
+  alerts?: boolean;
 }) {
   const [chosenPool, setPoolState] = useState<Pool | null>(() => {
     const saved = storageGet("Askill-watch-pool");
@@ -301,7 +304,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
   // 只在有问题时才说覆盖;全是一分钟内的报价就只写只数
   const coverageNote = [coverage.old && `较早报价 ${coverage.old}`, coverage.missing && `缺价 ${coverage.missing}`, coverage.unknown && `时间未知 ${coverage.unknown}`].filter(Boolean).join(" · ");
   // 不判断异动又没有记下异动(盘前、休市):异动栏不占位置,原因写在状态行
-  const showFeed = v.detecting || v.alerts.length > 0;
+  const showFeed = alerts && (v.detecting || v.alerts.length > 0);
   const cols = (middle ? 1 : 0) + (showFeed ? 1 : 0);
   return (
     <div className="today-desk">
@@ -324,7 +327,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
           {v.personal_unavailable && <p role="status" className="my-2 text-caption text-warn">个人台账暂未读到。仍可查看昨日梯队、大票和成交额样本。</p>}
 
           <div hidden={pool !== "holdings"} className="pt-2"><h3 className="sr-only">持仓</h3>
-            {!v.personal_unavailable && <StockTable label="持仓" rows={v.holdings} cols={[NAME, PRICE, PCT, PNL]} empty="还没有 A 股持仓(B 股、港美股不在这里盯)。" />}
+            {!v.personal_unavailable && <StockTable label="持仓" rows={v.holdings} cols={[NAME, PRICE, PCT, PNL]} empty="还没有 A 股持仓（B 股、港美股不在这里盯）。" />}
           </div>
           <div hidden={pool !== "watchlist"} className="pt-2"><h3 className="sr-only">自选</h3>
             {!v.personal_unavailable && (v.watchlist.length ? <StockTable label="自选" rows={v.watchlist} cols={[NAME, PRICE, PCT, AMOUNT]} empty="自选里还没有 A 股。" />
@@ -333,8 +336,8 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
           </div>
 
           <div hidden={pool !== "ladder"} className="pt-2">
-            <h3 className="mb-1 text-caption font-medium text-2">{v.ladder ? `昨日梯队(${v.ladder.sample_date} 涨停 ${v.ladder.rows.length} 只,最高 ${v.ladder.highest} 板)` : "昨日梯队"}</h3>
-            {!v.ladder ? <p className="text-body text-3">昨日梯队这次没取到,看「数据」里的说明。</p> : (
+            <h3 className="mb-1 text-caption font-medium text-2">{v.ladder ? `昨日梯队（${v.ladder.sample_date} 涨停 ${v.ladder.rows.length} 只，最高 ${v.ladder.highest} 板）` : "昨日梯队"}</h3>
+            {!v.ladder ? <p className="text-body text-3">昨日梯队这次没取到，看「数据」里的说明。</p> : (
               <>
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   {ls && <p className="text-caption text-2">
@@ -351,7 +354,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
           </div>
 
           <div hidden={pool !== "bigcap"} className="space-y-3 pt-2">
-            <h3 className="text-caption font-medium text-2">{v.bigcap ? `大票涨幅前十(500 亿以上 ${v.bigcap.total} 只)` : "大票涨幅前十"}</h3>
+            <h3 className="text-caption font-medium text-2">{v.bigcap ? `大票涨幅前十（500 亿以上 ${v.bigcap.total} 只）` : "大票涨幅前十"}</h3>
             {!v.bigcap ? <p className="text-body text-3">大票名单这次没取到。</p> : (
               <>
                 <StockTable label="大票涨幅前十" rows={v.bigcap.top} cols={[NAME, PRICE, PCT, AMOUNT]} empty="大票行情还没取到。" />
@@ -362,7 +365,7 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
               </>
             )}
             <div className="border-t border-line pt-2">
-              <h3 className="mb-1 text-caption font-medium text-2">{v.turnover ? `昨日成交额前十(${v.turnover.date})` : "昨日成交额前十"}</h3>
+              <h3 className="mb-1 text-caption font-medium text-2">{v.turnover ? `昨日成交额前十（${v.turnover.date}）` : "昨日成交额前十"}</h3>
               {!v.turnover ? <p className="text-body text-3">昨日成交额前十这次没取到。</p>
                 : <StockTable label="昨日成交额前十" rows={v.turnover.rows} cols={[RANK, NAME, PRICE, PCT, AMOUNT]} empty="没有数据。" />}
             </div>
@@ -418,9 +421,32 @@ export function LiveTab({ poll, band, middle, hideStatus, onOpenData }: { poll: 
     suggestions: ["昨日涨停的票今天整体强不强", "这些异动集中在哪些题材", "自选里有没有跟着梯队走弱的"],
   } : null);
   if (!data) {
-    return !live ? <DataState status="empty" emptyText="页面在后台,先不取行情;切回来就开始取。" />
+    return !live ? <DataState status="empty" emptyText="页面在后台，先不取行情；切回来就开始取。" />
       : error ? <DataState error={`实时动态这次没取到：${error}。稍后自动重试。`} errorTitle="实时动态没取到" onRetry={refresh} />
       : <DataState loading skeleton="table" rows={8} source="行情池与报价" />;
   }
   return <LiveView v={data} threshold={threshold} scope={scope} ladderMin={ladderMin} onThreshold={setThreshold} onScope={setScope} onLadderMin={setLadderMin} error={error} paused={!live} band={band} middle={middle} onRetry={refresh} hideStatus={hideStatus} onOpenData={onOpenData} />;
+}
+
+/** 看板里的行情池一格：和盯盘页同一个组件，只是异动流另占一格、状态行放在别处 */
+export function PoolTile({ poll }: { poll: WatchPoll }) {
+  const { data, error, live, refresh } = poll;
+  const [ladderMin, setLadderMin] = useState<LadderFilter>(1);
+  if (!data) return <TileWaiting poll={poll} />;
+  return <LiveView v={data} threshold={THRESHOLDS[0]!} scope="all" ladderMin={ladderMin} onThreshold={() => {}} onScope={() => {}} onLadderMin={setLadderMin}
+    error={error} paused={!live} onRetry={refresh} hideStatus alerts={false} />;
+}
+
+/** 看板里的异动流一格（阈值、范围自己记） */
+export function AlertTile({ poll }: { poll: WatchPoll }) {
+  const [threshold, setThreshold] = useState(THRESHOLDS[0]!);
+  const [scope, setScope] = useState<Scope>("all");
+  if (!poll.data) return <TileWaiting poll={poll} />;
+  return <AlertFeed v={poll.data} threshold={threshold} scope={scope} onThreshold={setThreshold} onScope={setScope} />;
+}
+
+function TileWaiting({ poll }: { poll: WatchPoll }) {
+  return !poll.live ? <DataState status="empty" emptyText="页面在后台，先不取行情；切回来就开始取。" />
+    : poll.error ? <DataState error={`实时动态这次没取到：${poll.error}。稍后自动重试。`} errorTitle="实时动态没取到" onRetry={poll.refresh} />
+    : <DataState loading skeleton="table" rows={6} source="行情池与报价" />;
 }

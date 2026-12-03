@@ -56,30 +56,46 @@ export interface RawPruneReport {
 
 const RAW_REF_RE = /raw\/[A-Za-z0-9_.-]+/g;
 
+/**
+ * 快照文件 → 它引用的原始文件。按文件修改时间缓存:环形清理几分钟跑一次,
+ * 快照多数没变,不必每次把几十 MB 的快照全读一遍(修改时间、大小、inode 任一变了就重读)。
+ */
+const refCache = new Map<string, { mtimeMs: number; size: number; ino: number; refs: string[] }>();
+
 /** 所有快照引用到的原始文件(绝对路径) */
 async function referencedRawFiles(dataRoot: string): Promise<Set<string>> {
   const out = new Set<string>();
   const dir = path.join(dataRoot, "snapshots");
   let names: string[];
   try { names = await fs.promises.readdir(dir); } catch { return out; }
+  const seen = new Set<string>();
   for (const name of names) {
     if (!name.endsWith(".json")) continue;
     const file = path.join(dir, name);
-    let text: string;
+    seen.add(file);
+    let st: fs.Stats;
     try {
-      const st = await fs.promises.lstat(file);
+      st = await fs.promises.lstat(file);
       if (!st.isFile()) continue;
-      text = await fs.promises.readFile(file, "utf8");
     } catch { continue; }
+    const hit = refCache.get(file);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size && hit.ino === st.ino) { for (const r of hit.refs) out.add(r); continue; }
+    let text: string;
+    try { text = await fs.promises.readFile(file, "utf8"); } catch { continue; }
     let outDir: string | null = null;
     try {
       const snap = JSON.parse(text) as { payload?: { out_dir?: unknown } };
       if (typeof snap.payload?.out_dir === "string") outDir = snap.payload.out_dir;
     } catch { continue; }
-    if (!outDir) continue;
-    const base = path.resolve(dataRoot, outDir);
-    for (const ref of text.match(RAW_REF_RE) ?? []) out.add(path.resolve(base, ref));
+    const refs: string[] = [];
+    if (outDir) {
+      const base = path.resolve(dataRoot, outDir);
+      for (const ref of text.match(RAW_REF_RE) ?? []) refs.push(path.resolve(base, ref));
+    }
+    refCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, ino: st.ino, refs });
+    for (const r of refs) out.add(r);
   }
+  for (const file of refCache.keys()) if (file.startsWith(dir + path.sep) && !seen.has(file)) refCache.delete(file);
   return out;
 }
 
@@ -138,6 +154,60 @@ export async function pruneRawResponses(dataRoot: string, policy: RawRetentionPo
     }
   } else {
     report.keptBytes += candidates.reduce((a, f) => a + f.size, 0);
+  }
+  return report;
+}
+
+export interface RawRingPolicy {
+  /** 每个会话保留的未引用原始文件数;0 = 关闭 */
+  keep: number;
+  /** 新写多少个原始文件后触发一次 */
+  every: number;
+}
+
+export const DEFAULT_RAW_RING = 1000;
+
+/** 环形保留:`VRA_RAW_RING`(默认 1000,0 关闭);`VRA_RAW_RETENTION=off` 时也关闭 */
+export function rawRingPolicy(env: NodeJS.ProcessEnv = process.env): RawRingPolicy {
+  if ((env.VRA_RAW_RETENTION ?? "").toLowerCase() === "off") return { keep: 0, every: 0 };
+  const keep = Math.floor(nonNegative(env.VRA_RAW_RING, DEFAULT_RAW_RING));
+  return { keep, every: Math.max(1, Math.ceil(keep / 5)) };
+}
+
+/**
+ * 环形保留(页面 / 后台轮询的会话):`mcp/<session>/raw/` 里**未被快照引用**的文件只留最新的 keep 个。
+ * 按天 / 总量的清理(pruneRawResponses)仍照常运行;环形保留让高频轮询的会话不必等到每天那一次。
+ * 被快照引用的文件一律保留(页面读缓存时还要解析它);只处理普通文件,不跟随符号链接。
+ */
+export async function pruneRawRing(dataRoot: string, session: string, keep: number): Promise<RawPruneReport> {
+  const report: RawPruneReport = { scanned: 0, removed: 0, removedBytes: 0, keptBytes: 0, protected: 0, errors: 0 };
+  if (keep <= 0 || !/^[A-Za-z0-9_.-]{1,80}$/.test(session) || session === "." || session === "..") return report;
+  const dir = path.join(dataRoot, "mcp", session, "raw");
+  let entries: fs.Dirent[];
+  try {
+    if (!(await fs.promises.lstat(dir)).isDirectory()) return report;
+    entries = await fs.promises.readdir(dir, { withFileTypes: true });
+  } catch { return report; }
+  const files: { file: string; size: number; mtimeMs: number }[] = [];
+  for (const e of entries) {
+    if (!e.isFile()) continue;
+    const file = path.join(dir, e.name);
+    try {
+      const st = await fs.promises.lstat(file);
+      if (st.isFile()) files.push({ file, size: st.size, mtimeMs: st.mtimeMs });
+    } catch { /* 并发删除 */ }
+  }
+  report.scanned = files.length;
+  if (files.length <= keep) { report.keptBytes = files.reduce((a, f) => a + f.size, 0); return report; }
+  const protectedFiles = await referencedRawFiles(dataRoot);
+  const free = files.filter(f => {
+    if (!protectedFiles.has(f.file)) return true;
+    report.protected++; report.keptBytes += f.size; return false;
+  }).sort((a, b) => b.mtimeMs - a.mtimeMs || (a.file < b.file ? 1 : -1));
+  for (const [i, f] of free.entries()) {
+    if (i < keep) { report.keptBytes += f.size; continue; }
+    try { await fs.promises.unlink(f.file); report.removed++; report.removedBytes += f.size; }
+    catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") { report.errors++; report.keptBytes += f.size; } }
   }
   return report;
 }

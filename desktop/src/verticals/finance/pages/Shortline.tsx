@@ -12,14 +12,16 @@ import { ThemeWorkspace } from "@/shortline/ThemeWorkspace";
 import { ReviewBoard } from "@/shortline/ReviewBoard";
 import type { TodayPanels } from "@/shortline/TodayTab";
 import { ReviewTab } from "@/shortline/ReviewTab";
-import { StatsPage, type StatsFocus } from "@/shortline/StatsPage";
 import { WeeklyReviewTab } from "@/shortline/WeeklyReviewTab";
+import { StatsFeed } from "@/shortline/StatsFeed";
+import type { StatsChapterId } from "@/shortline/statsBoard";
 import type { EmotionResult } from "@/shortline/types";
 import { navTitle } from "@/lib/nav";
 import { reviewNavigation } from "@/lib/reviewNavigation";
 import { usePageTradingDay } from "@/lib/tradingDay";
 import { ImmersiveEntry } from "@/immersive/entry";
 import { THEME_ROUTE } from "@/immersive/themeRoute";
+import { STATS_ROUTE } from "@/immersive/statsRoute";
 
 type Section = "today" | "themes" | "review" | "weekly" | "verify";
 type Tab = Section | "weekreview" | "market-report" | "history" | "samples" | "structure";
@@ -27,7 +29,7 @@ type Tab = Section | "weekreview" | "market-report" | "history" | "samples" | "s
 const REPORTS: PageTab<Tab>[] = [
   { key: "review", label: "日报" }, { key: "weekreview", label: "周报" },
 ];
-/** 历史与统计:四个旧分页合成一页(StatsPage),旧地址各自落到页内那一段 */
+/** 历史与统计：四个旧分页合成一条信息流（StatsFeed），旧地址各自滚到那一章 */
 const STATISTICS: Tab[] = ["weekly", "history", "samples", "structure"];
 /** 已删掉的分页：旧链接换到现在承接它的分页（市场解读 → 日报） */
 const MOVED: Record<string, Tab> = { "market-report": "review" };
@@ -38,8 +40,8 @@ const isTab = (v: string | undefined): v is Tab => v === "today" || v === "theme
 function BadDay({ why, onReset }: { why: string; onReset: (() => void) | null }) {
   return (
     <div className="panel p-6 text-body">
-      <p role="status" className="font-medium text-1">{why},这一天没有可复盘的盘面。</p>
-      <p className="mt-1 text-2">换一个交易日再看{onReset && <>,或 <button type="button" onClick={onReset} className="text-1 underline underline-offset-2">回到默认的复盘日</button></>}。</p>
+      <p role="status" className="font-medium text-1">{why}，这一天没有可复盘的盘面。</p>
+      <p className="mt-1 text-2">换一个交易日再看{onReset && <>，或 <button type="button" onClick={onReset} className="text-1 underline underline-offset-2">回到默认的复盘日</button></>}。</p>
     </div>
   );
 }
@@ -163,6 +165,12 @@ function ReviewWorkspace() {
       { theme, focusVerifyPlan, day });
     navigate(to, { replace, state });
   };
+  // 历史与统计是一条信息流：点目录换章只改地址里的章节（替换当前记录，后退不在章节之间来回跳）
+  const pickChapter = (t: StatsChapterId) => {
+    if (t === tab) return;
+    const { to, state } = reviewNavigation(`/shortline/${t}`, params.toString(), location.state, { day });
+    navigate(to, { replace: true, state });
+  };
 
   const ctx = head?.context;
   const viewProps = day && !headBusy ? { day, refreshNonce, onBusy: setTabBusy } : null;
@@ -193,7 +201,7 @@ function ReviewWorkspace() {
 
       {head?.contextError && !noDay && (
         <p className="mb-3 text-caption alert-error">
-          没拿到交易日历:{head.contextError}。{date ? "按你选的日期去取。" : "在顶栏交易日条上选一个日期再看。"}
+          没拿到交易日历：{head.contextError}。{date ? "按你选的日期去取。" : "在顶栏交易日条上选一个日期再看。"}
         </p>
       )}
       {reports && (
@@ -203,7 +211,7 @@ function ReviewWorkspace() {
       )}
 
       {bad ? <BadDay why={bad} onReset={date ? resetDay : null} />
-        : noDay ? <p role="status" className="panel p-6 text-body text-2">没拿到复盘日({noDay}),先不取数。在顶栏交易日条上选一个日期再看,或点右上角刷新重试。</p>
+        : noDay ? <p role="status" className="panel p-6 text-body text-2">没拿到复盘日（{noDay}），先不取数。在顶栏交易日条上选一个日期再看，或点右上角刷新重试。</p>
         : tab === "today" && marketReady ? <ReviewBoard day={day} date={date} recentDay={live ? null : defaultDay ?? td.latest} mode={live ? "live" : "close"} panels={panels}
             refreshNonce={refreshNonce} onThemes={tag => pickTab("themes", false, tag)} onVerify={() => pickTab("verify", true)}
             actions={<ImmersiveEntry />} />
@@ -211,7 +219,9 @@ function ReviewWorkspace() {
         : tab === "themes" ? <ThemeWorkspace key={day} {...viewProps} />
         : tab === "review" ? <ReviewTab key={day} {...viewProps} />
         : tab === "weekreview" ? <WeeklyReviewTab key={day} {...viewProps} />
-        : statistics ? <StatsPage key={day} {...viewProps} focus={tab as StatsFocus} />
+        : statistics ? <StatsFeed key={day} {...viewProps} chapter={tab as StatsChapterId} onChapter={pickChapter}
+            actions={<ImmersiveEntry route={STATS_ROUTE} group="历史与统计" description="历史与统计看板（全屏）"
+              title="全屏看板：总览 / 近 5 天 / 情绪历史 / 涨停样本 / 结构变化 5 个场景，←/→ 切换，空格自动巡航" />} />
         : tab === "verify" ? <ReviewTab key={day} {...viewProps} jumpToPlan focusPlan={Boolean(location.state?.focusVerifyPlan)} />
         : null}
 

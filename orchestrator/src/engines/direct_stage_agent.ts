@@ -20,6 +20,7 @@
  * 阶段产物不全 / 校验不过就把问题清单作为下一条用户消息喂回去,让它接着修。
  */
 import path from "node:path";
+import { renderPrompt } from "../prompt_catalog.ts";
 
 import { nowIso } from "../fsutil.ts";
 import { withOutputSchema } from "../providers.ts";
@@ -217,7 +218,7 @@ export class DirectStageAgent implements AgentRunner {
         } catch {
           // ① 不静默换成 {}:告诉它参数没解析成功,保留 call id 让它重来
           this.log(stage, "direct.tool_bad_arguments", { attempt, round, tool: name });
-          messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ error: "invalid_arguments", message: "arguments 不是合法 JSON，请重新给出这次调用的参数。" }) });
+          messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ error: "invalid_arguments", message: directToolNotice("args_invalid") }) });
           continue;
         }
         try {
@@ -249,9 +250,7 @@ export class DirectStageAgent implements AgentRunner {
       if (!settled) this.log(stage, "direct.tool_rounds_exhausted", { attempt, rounds: maxRounds });
       messages.push({
         role: "user",
-        content: settled
-          ? "现在请**不要再调用工具**，只用规定的 JSON 格式汇报本轮结果。"
-          : "工具调用轮数已达上限。请**不要再调用工具**，用现在已有的材料，按规定的 JSON 格式汇报本轮结果。",
+        content: directToolNotice(settled ? "final_json" : "rounds_exhausted"),
       });
       try {
         const reply = await withTransportRetry(() => chatCompletion({
@@ -304,3 +303,8 @@ export function writtenPathsOf(runDir: string, name: string, args: unknown, valu
 
 /** registry 里有几个写类工具,writtenPathsOf 就得认几个 —— 新增写类工具而忘了在这里认领,变更会静默漏记 */
 export const WRITE_TOOL_NAMES: readonly string[] = RUN_TOOLS.filter((t) => t.name === "calculate" || t.name.startsWith("write_")).map((t) => t.name);
+
+/** 研究阶段工具循环里喂回模型的固定说明 */
+export function directToolNotice(kind: "args_invalid" | "final_json" | "rounds_exhausted"): string {
+  return renderPrompt(kind === "args_invalid" ? "core.direct.tool-args-invalid" : kind === "final_json" ? "core.direct.final-json" : "core.direct.tool-rounds-exhausted");
+}

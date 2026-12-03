@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   RUNTIME_KEY_VAR, RuntimeProviderError, defaultLlm, isCliProvider, parseRequestLlmMeta, remotePageBaseUrlError, requestLlmMeta,
-  resolveRuntimeProvider, resolveSelectedRuntime, runtimeSourceFingerprint, templateIds, templateMatrix,
+  resolveRuntimeProvider, resolveSelectedRuntime, runtimeBrainLabel, runtimeSourceFingerprint, templateIds, templateMatrix,
 } from "../src/runtime_provider.ts";
 
 import "../src/finance/register.ts";
@@ -273,6 +273,9 @@ test("服务层 → 研究子进程的来源交接:描述里不带 key,子进程
   assert.notEqual(fp(llm), fp({ ...llm, model: "m3" }));
   assert.notEqual(fp({ provider: "cli-claude" }), fp({ provider: "cli-codex" }));
   assert.equal(fp({ provider: "cli-claude" }), fp({ provider: "cli-claude" }));
+  // 落盘产物里的大脑标识:模板 / 模型 或 cli-<agent>,不含 key 和端点
+  assert.equal(runtimeBrainLabel(REPO, DATA, llm, BASE_ENV), "fixture-api/m2");
+  assert.equal(runtimeBrainLabel(REPO, DATA, { provider: "cli-codex" }, BASE_ENV), "cli-codex");
 });
 
 test("模板清单来自磁盘;产品自带模板都过得了 v2 契约(带占位符的只差用户填地址)", () => {

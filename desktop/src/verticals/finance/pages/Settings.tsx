@@ -1,9 +1,10 @@
 import { Check, Cpu, Database, ExternalLink, KeyRound, LoaderCircle, RefreshCw, ShieldCheck, SquareTerminal, Terminal, Trash2, Wrench, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Inbox } from "./Inbox";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { WorkBuddySetup } from "@/components/WorkBuddySetup";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { Tabs } from "@/components/ui/Tabs";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Disclaimer } from "@/components/ui/Disclaimer";
@@ -25,6 +26,7 @@ import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { aiSourceName } from "@/lib/aiConnection";
 import { API_PORT, PRODUCT_NAME, PRODUCT_TAGLINE, REPO_URL } from "@/lib/brand";
 import { isImeComposing } from "../../../core/lib/hotkeys";
+import { fieldClass } from "../components/ui/Field";
 
 /**
  * 「接入 AI」—— Agent 运行时是产品的一部分；用户只在这里选择模型、填自己的 key。
@@ -50,7 +52,7 @@ function Row({ k, v, mono }: { k: string; v: React.ReactNode; mono?: boolean }) 
   );
 }
 
-const INPUT = "h-8 w-full rounded border border-line-strong bg-3 px-2.5 text-body text-1 outline-none placeholder:text-3 focus:border-accent";
+const INPUT = fieldClass("md", { block: true });
 
 function runtimeLabel(provider?: string): string {
   if (provider === "cli-codex") return "Codex Agent";
@@ -143,6 +145,7 @@ function ActionRow(
 
 export function Settings() {
   const [params] = useSearchParams();
+  const navigate = useNavigate();
   const section = settingsTabOf(params);
   const runtime = useAiRuntime();
   const privacy = usePrivacyMode();
@@ -162,12 +165,9 @@ export function Settings() {
     { label: "访问方式", value: local ? "本机" : `远程 · ${host}`, tone: local ? "off" : "ok", to: "/settings?section=remote" },
   ];
   return <>
-    <nav aria-label="设置分类" className="workspace-tabs mb-3">
-      {SETTINGS_TABS.map(([id, label]) =>
-        <Link key={id} to={id === "ai" ? "/settings" : "/settings?section=" + id}
-          aria-current={id === section ? "page" : undefined}
-          className={id === section ? "flex h-6 items-center whitespace-nowrap rounded-[3px] bg-selected px-2.5 text-xs font-medium text-1" : "flex h-6 items-center whitespace-nowrap px-2.5 text-xs text-2 hover:text-1"}>{label}</Link>)}
-    </nav>
+    {/* 分区跟着地址走（?section=），换分区就是换地址：前进后退、书签都对得上 */}
+    <Tabs variant="nav" label="设置分类" className="mb-3" value={section} options={SETTINGS_TABS.map(([key, label]) => ({ key, label }))}
+      onChange={(id) => navigate(id === "ai" ? "/settings" : "/settings?section=" + id)} />
     {section !== "about" && section !== "notifications" && <SettingsStatus lights={lights} />}
     {section === "notifications" ? <Inbox settings />
       : section === "data" ? <DataSettings />
@@ -379,9 +379,9 @@ function AiSettings({ info, err }: { info: ProductInfo | null; err: string }) {
 
       {err && (
         <GlassCard className="mb-4">
-          <p className="text-sm text-destructive err-icon">读不到后端配置:{err}</p>
+          <p className="text-sm text-destructive err-icon">读不到后端配置：{err}</p>
           <p className="mt-1 text-xs text-muted-foreground">
-            先把编排器 API 起起来:<span className="font-mono">node orchestrator/src/api.ts --port {API_PORT}</span>
+            先把编排器 API 起起来：<span className="font-mono">node orchestrator/src/api.ts --port {API_PORT}</span>
           </p>
         </GlassCard>
       )}
@@ -672,23 +672,23 @@ function AiSettings({ info, err }: { info: ProductInfo | null; err: string }) {
           <GlassCard>
             <div className="mb-2 flex items-center gap-2">
               <KeyRound className="h-4 w-4 text-3" />
-              <h3 className="font-semibold">要改后台默认?</h3>
+              <h3 className="font-semibold">要改后台默认？</h3>
             </div>
             <ol className="list-decimal space-y-1.5 pl-5 text-sm leading-relaxed text-muted-foreground">
               <li>
-                改数据根(见下方)里 <span className="font-mono text-xs">config.json</span> 的{" "}
-                <span className="font-mono text-xs">provider.profile</span>,或设环境变量{" "}
-                <span className="font-mono text-xs">VRA_PROVIDER</span>:模型 API 填模板名(见{" "}
+                改数据根（见下方）里 <span className="font-mono text-xs">config.json</span> 的{" "}
+                <span className="font-mono text-xs">provider.profile</span>，或设环境变量{" "}
+                <span className="font-mono text-xs">VRA_PROVIDER</span>：模型 API 填模板名（见{" "}
                 <span className="font-mono text-xs">providers/</span> 目录),本机订阅填{" "}
                 <span className="font-mono text-xs">cli-claude</span> / <span className="font-mono text-xs">cli-codex</span> /{" "}
                 <span className="font-mono text-xs">cli-codebuddy</span>
               </li>
-              <li>用模型 API 时,在启动服务的那个终端里 <span className="font-mono text-xs">export</span> 该模板要求的密钥变量</li>
-              <li>重启服务;回到这一页看「凭据就绪」</li>
+              <li>用模型 API 时，在启动服务的那个终端里 <span className="font-mono text-xs">export</span> 该模板要求的密钥变量</li>
+              <li>重启服务；回到这一页看「凭据就绪」</li>
             </ol>
             <p className="mt-2 flex items-start gap-1.5 text-xs text-2">
               <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-2" />
-              密钥不要写进配置文件 —— 配置文件会被读进产品,也可能被一起拷走。
+              密钥不要写进配置文件 —— 配置文件会被读进产品，也可能被一起拷走。
             </p>
           </GlassCard>
 

@@ -24,6 +24,7 @@ import type { CalendarFacts } from "../session.ts";
 import { SCHEDULE_TZ, failedNote, pool, rowsOf } from "../schedule.ts";
 import { roundTo, validDate } from "./history.ts";
 import { clockOf, fetchTodayCalendar } from "./intraday.ts";
+import { liveWatchFile, monitorLoopElsewhere, writePrivateJson } from "./monitor_state.ts";
 
 export const POLL_MS = 3_000;
 export const BIGCAP_EVERY_MS = 30_000;
@@ -407,7 +408,25 @@ async function fetchQuotes(ctx: ServiceContext, codes: string[], fresh: boolean,
   return { quotes: wquotesOf(envs.filter(Boolean)), failedBatches: envs.filter((e) => !e).length, batches: batches.length };
 }
 
-export interface PollDeps { fetch?: Fetch; clock?: () => Date }
+export interface PollDeps {
+  fetch?: Fetch; clock?: () => Date;
+  /** 监测循环调用:每轮结果写进 watch-live.json,给另一个进程里的页面请求直接用(见 monitor_state.ts) */
+  publish?: boolean;
+  /** 不在本进程判异动:异动由别的进程判、写进当天归档,这里每轮从归档读 */
+  skipDetect?: boolean;
+}
+
+interface PublishedWatch { at: number; day: string; identity: string; view: WatchView }
+
+/** 监测循环在另一个进程里时,它最近一轮的结果;过期、换日或台账变了(持仓 / 自选名单不同)就不用 */
+function publishedView(dataRoot: string, day: string, identity: string, nowMs: number): WatchView | null {
+  let raw: PublishedWatch;
+  try { raw = JSON.parse(fs.readFileSync(liveWatchFile(dataRoot), "utf8")) as PublishedWatch; } catch { return null; }
+  if (!raw || typeof raw !== "object" || raw.day !== day || raw.identity !== identity || !raw.view || typeof raw.at !== "number") return null;
+  const age = nowMs - raw.at;
+  const pollMs = typeof raw.view.poll_ms === "number" ? raw.view.poll_ms : POLL_MS;
+  return age >= 0 && age <= pollMs * 2 + 5_000 ? raw.view : null;
+}
 
 async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, deps: PollDeps): Promise<WatchView> {
   const fetch: Fetch = deps.fetch ?? fetchEndpoint;
@@ -447,7 +466,9 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
     if (bigDue) { st.bigAt = nowMs; st.bigRefreshed = now.toISOString(); }
     if (r.failedBatches) notes.push(`行情这一轮分 ${r.batches} 批取,${r.failedBatches} 批没取到,稍后自动重试`);
 
-    if (live) {
+    if (live && deps.skipDetect) {
+      st.alerts = loadAlerts(ctx.dataRoot, day).slice(0, ALERTS_KEEP);
+    } else if (live) {
       const fresh: Alert[] = [];
       for (const c of want) {
         const q = r.quotes.get(c);
@@ -528,6 +549,13 @@ export async function shortlineWatchAct(ctx: ServiceContext, body: Record<string
     states.set(ctx.dataRoot, st);
   }
   st.ledgerIdentity = personal.identity;
+  // 双进程形态:监测循环在后台进程里每轮取数、判异动并写下结果 —— 页面请求直接用它,不重复取数、不重复判异动
+  const elsewhere = !deps.publish && monitorLoopElsewhere(ctx.dataRoot);
+  if (elsewhere) {
+    const shared = publishedView(ctx.dataRoot, day, personal.identity, now.getTime());
+    if (shared) return { ...shared, personal_unavailable: personal.failed, alerts: currentAlerts(shared.alerts, personal) };
+    deps = { ...deps, skipDetect: true };
+  }
   const age = now.getTime() - st.lastAt;
   const useful = st.last && (st.last.ladder || st.last.turnover || st.last.bigcap || st.last.holdings.length || st.last.watchlist.length);
   const snapshot = body.snapshot === true && useful && st.last && age >= 0 && age < LISTS_EVERY_MS
@@ -542,7 +570,12 @@ export async function shortlineWatchAct(ctx: ServiceContext, body: Record<string
       if (currentPersonal(ctx).identity !== personal.identity || clockOf(clock()).day !== day)
         return shortlineWatchAct(ctx, { action: "poll" }, _signal, deps);
       const filtered = { ...v, personal_unavailable: personal.failed, alerts: currentAlerts(v.alerts, personal) };
-      st.last = filtered; st.lastAt = clock().getTime(); return filtered;
+      st.last = filtered; st.lastAt = clock().getTime();
+      if (deps.publish) {
+        try { writePrivateJson(liveWatchFile(ctx.dataRoot), { at: st.lastAt, day, identity: personal.identity, view: filtered } satisfies PublishedWatch); }
+        catch { /* 写不下只影响另一个进程的页面:它会自己取数 */ }
+      }
+      return filtered;
     })
     .finally(() => { st.inflight = null; });
   st.inflight = p;

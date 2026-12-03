@@ -33,23 +33,23 @@ export function FirstBoardPanel({ fb, embedded, stockNotes }: { fb: FirstBoardRe
         {!embedded && <Flame className="h-4 w-4 text-3" />}
         <h3 className="text-sm font-semibold">首板明细</h3>
         <Caliber text={
-          "「炸板」为数据源记录的当日开板次数;0 表示未记录开板,不证明买盘强弱或持续性。\n" +
-          "没收盘时名单是取数时点仍涨停的股票,还会变;收盘后才是最终涨停名单。\n" +
+          "「炸板」为数据源记录的当日开板次数；0 表示未记录开板，不证明买盘强弱或持续性。\n" +
+          "没收盘时名单是取数时点仍涨停的股票，还会变；收盘后才是最终涨停名单。\n" +
           "名单按首次封板时间从早到晚排。\n" +
-          "「反包」= 东财连板数是 1,但近几天涨停过(断板后又涨停)。\n" +
-          "「行业」经常只有四个字 —— 是上游把名字截到四字,不是这里显示不全;怕猜错所以不替它补全称。"
+          "「反包」= 东财连板数是 1,但近几天涨停过（断板后又涨停）。\n" +
+          "「行业」经常只有四个字 —— 是上游把名字截到四字，不是这里显示不全；怕猜错所以不替它补全称。"
         } />
         <span className="text-xs text-muted-foreground">
-          涨停 {fb.total_limit_up ?? "—"} 家 · 首板 {fb.first_count ?? "—"} 家{(fb.rebound_count ?? 0) > 0 && `(其中反包 ${fb.rebound_count})`} · 客观公开榜单,非推荐 / 非预测
+          涨停 {fb.total_limit_up ?? "—"} 家 · 首板 {fb.first_count ?? "—"} 家{(fb.rebound_count ?? 0) > 0 && `（其中反包 ${fb.rebound_count}）`} · 客观公开榜单，非推荐 / 非预测
         </span>
       </div>
       {fb.reason_note && (
         <p className="mb-2 flex items-start gap-1.5 text-micro text-muted-foreground">
-          <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" /> 涨停原因:{fb.reason_note}
+          <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" /> 涨停原因：{fb.reason_note}
         </p>
       )}
       {!fb.available ? (
-        <p className="py-4 text-center text-sm text-muted-foreground">首板名单没取到:{fb.reason || "原因不明"}</p>
+        <p className="py-4 text-center text-sm text-muted-foreground">首板名单没取到：{fb.reason || "原因不明"}</p>
       ) : stocks.length === 0 ? (
         <p className="py-4 text-center text-sm text-muted-foreground">这一天没有首板涨停股</p>
       ) : (
@@ -79,7 +79,7 @@ export function FirstBoardPanel({ fb, embedded, stockNotes }: { fb: FirstBoardRe
                   <td className="whitespace-nowrap px-2 py-1.5 text-micro text-muted-foreground">{s.sector}</td>
                   <td className="whitespace-nowrap px-2 py-1.5 text-right">
                     {draft && (
-                      <button type="button" onClick={() => draft(firstBoardPrompt(fb.date, s))} aria-label={`问 AI:${s.name}为什么涨停`} title="把这只票的问题放进右侧 AI 输入框,看过再发"
+                      <button type="button" onClick={() => draft(firstBoardPrompt(fb.date, s))} aria-label={`问 AI:${s.name}为什么涨停`} title="把这只票的问题放进右侧 AI 输入框，看过再发"
                         className="inline-flex items-center gap-1 rounded border border-line-strong px-2 py-0.5 text-micro text-1 hover:bg-layer">
                         <SquareTerminal className="h-3 w-3" /> 问 AI
                       </button>

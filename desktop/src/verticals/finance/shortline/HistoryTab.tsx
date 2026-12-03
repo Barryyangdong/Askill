@@ -1,6 +1,6 @@
 import { JourneyLink } from "@/components/JourneyLink";
 /**
- * 历史与统计 · 情绪历史的几块(页面在 StatsPage.tsx):六项读数近 N 个交易日的走势,复盘日在历史里排第几,和前一天比哪几项真变了。
+ * 历史与统计 · 情绪历史的几块(页面在 StatsFeed.tsx，面板登记在 statsPanels.tsx):六项读数近 N 个交易日的走势,复盘日在历史里排第几,和前一天比哪几项真变了。
  * 「历史统计位置」「今日 vs 昨日」移植自 Vibe AStock v2.0.0 的 StatsView / DiffView,口径说明原样保留;
  * 转热 = 红、转冷 = 绿(和涨跌同一套)。
  */
@@ -31,9 +31,9 @@ export function StatsView({ c }: { c: HistoryContext }) {
     <Section
       icon={Gauge}
       title="历史统计位置"
-      hint={"「涨停 40 家」是多还是少?光看绝对值判断不了 —— 要看它在历史上排第几。"
-        + "每行第二个百分数是历史分位(77% = 比 77% 的日子高),不是胜率;两头(≥85% 或 ≤15%)才额外标偏热 / 偏冷。"
-        + "炸板率、跌超5%家数是越高越冷,偏热 / 偏冷已经按这个方向判过。"}
+      hint={"「涨停 40 家」是多还是少？光看绝对值判断不了 —— 要看它在历史上排第几。"
+        + "每行第二个百分数是历史分位（77% = 比 77% 的日子高），不是胜率；两头（≥85% 或 ≤15%）才额外标偏热 / 偏冷。"
+        + "炸板率、跌超5%家数是越高越冷，偏热 / 偏冷已经按这个方向判过。"}
       available={c.available}
       reason={c.available ? undefined : c.reason}
     >
@@ -56,7 +56,7 @@ export function StatsView({ c }: { c: HistoryContext }) {
                     {it.hist_median != null && <span className="text-micro text-3">历史中位 {reading(it.hist_median, it.kind, it.unit)}</span>}
                   </>
                 ) : (
-                  <span className="text-micro text-3">样本不足 {c.min_samples} 天,暂不给分位</span>
+                  <span className="text-micro text-3">样本不足 {c.min_samples} 天，暂不给分位</span>
                 )}
               </div>
             ))}
@@ -64,7 +64,7 @@ export function StatsView({ c }: { c: HistoryContext }) {
           <p className="mt-2 border-t border-line pt-2 text-micro text-3">
             对比复盘日之前的 <b className="num font-medium text-1">{c.sample_days}</b> 个交易日
             {ranked ? ` · 可计算分位的 ${ranked} 项中，${c.extreme_count} 项偏热或偏冷` : " · 样本不足，暂时无法判断历史位置"}
-            {c.sample_days < 30 && " · 样本还短,现在的分位仅供粗判"}
+            {c.sample_days < 30 && " · 样本还短，现在的分位仅供粗判"}
           </p>
         </>
       )}

@@ -21,16 +21,16 @@ type Ready = Extract<JournalView, { available: true }>;
 function Overview({ v, hide }: { v: Ready; hide: boolean }) {
   const o = v.stats.overall;
   return (
-    <Panel title="自我体检" hint="只统计你自己记的交易:胜率不算持平;平均、最好、最差按盈亏百分比算,和仓位无关;净盈亏只加有成交明细、已经卖出的部分,已扣费用。">
+    <Panel title="自我体检" hint="只统计你自己记的交易：胜率不算持平；平均、最好、最差按盈亏百分比算，和仓位无关；净盈亏只加有成交明细、已经卖出的部分，已扣费用。">
       <div className="metric-strip -mx-4 -mt-4 mb-0 border-b border-line">
         <Tile k="平均每笔" v={pctSigned(o.avg)} cls={tone(o.avg)} />
         <Tile k="胜率" v={ratePct(o.win_rate)} />
         <Tile k="最好一笔" v={pctSigned(o.best)} cls={tone(o.best)} />
         <Tile k="最差一笔" v={pctSigned(o.worst)} cls={tone(o.worst)} />
-        <Tile k="净盈亏(元)" v={hideIf(hide, moneySigned(o.net_pnl))} cls={tone(o.net_pnl)} sub={`${o.money_scored} 笔有成交明细`} />
+        <Tile k="净盈亏（元）" v={hideIf(hide, moneySigned(o.net_pnl))} cls={tone(o.net_pnl)} sub={`${o.money_scored} 笔有成交明细`} />
       </div>
       <p className="mt-3 text-caption text-3">
-        共 {o.count} 笔({o.scored} 笔有盈亏)。这是对你自己历史行为的统计,不预测市场,也不给下一笔建议。
+        共 {o.count} 笔（{o.scored} 笔有盈亏）。这是对你自己历史行为的统计，不预测市场，也不给下一笔建议。
       </p>
     </Panel>
   );
@@ -39,17 +39,17 @@ function Overview({ v, hide }: { v: Ready; hide: boolean }) {
 /** 情绪环境、板位两组(要取当天的盘面,慢,单独加载) */
 function EnvGroups({ env, hide }: { env: Load<EnvView>; hide: boolean }) {
   return (
-    <Slot st={env} label="按入场日环境分组" slow="第一次要逐日取情绪和涨停池,可能要十几秒;取过的会缓存">
+    <Slot st={env} label="按入场日环境分组" slow="第一次要逐日取情绪和涨停池，可能要十几秒；取过的会缓存">
       {(e) => !e.available ? (
         <Panel title="按情绪环境 / 当时板位" hint={e.reason}><Notes items={e.gaps ?? []} kind="warn" /></Panel>
       ) : (
         <>
           <GroupTable title="按情绪环境" hide={hide} groups={e.by_regime}
-            hint="同一套打法在情绪强和情绪弱的日子完全是两回事:这是最该看的一组。按入场那天的情绪分数,在你自己交易过的日子里三等分。" />
+            hint="同一套打法在情绪强和情绪弱的日子完全是两回事：这是最该看的一组。按入场那天的情绪分数，在你自己交易过的日子里三等分。" />
           <GroupTable title="按当时板位" hide={hide} groups={e.by_board}
-            hint="你买的那天它是首板、连板、炸板,还是根本没碰涨停。" />
+            hint="你买的那天它是首板、连板、炸板，还是根本没碰涨停。" />
           <div className="lg:col-span-2">
-            <Notes items={[e.note, e.unsettled_trades ? `${e.unsettled_trades} 笔入场日当天还没收盘,收盘后才分组` : null]} />
+            <Notes items={[e.note, e.unsettled_trades ? `${e.unsettled_trades} 笔入场日当天还没收盘，收盘后才分组` : null]} />
             <Notes items={e.gaps} kind="warn" />
           </div>
         </>
@@ -62,25 +62,25 @@ function EquityPanel({ eq, hide }: { eq: Equity; hide: boolean }) {
   const palette = usePalette();
   const option = useMemo(() => (eq.available ? equityChart(eq.points, palette, hide) : null), [eq, palette, hide]);
   if (!eq.available) {
-    return <Panel title="权益曲线的形状" hint="累计赚多少没什么信息量;要看回撤多深、多久没创新高、盈利是不是靠少数几笔。"><p className="text-xs text-muted-foreground">{eq.reason}。</p></Panel>;
+    return <Panel title="权益曲线的形状" hint="累计赚多少没什么信息量；要看回撤多深、多久没创新高、盈利是不是靠少数几笔。"><p className="text-xs text-muted-foreground">{eq.reason}。</p></Panel>;
   }
   const onlyBest = eq.net_without_best1 < 0 && eq.net_pnl > 0;
   return (
-    <Panel title="权益曲线的形状" hint={<>累计赚多少没什么信息量;要看回撤多深、多久没创新高、盈利是不是靠少数几笔。{eq.date_note && <> {eq.date_note}</>}</>}>
+    <Panel title="权益曲线的形状" hint={<>累计赚多少没什么信息量；要看回撤多深、多久没创新高、盈利是不是靠少数几笔。{eq.date_note && <> {eq.date_note}</>}</>}>
       <div className="metric-strip -mx-4 -mt-4 border-b border-line">
-        <Tile k={`净盈亏(${eq.trades} 笔,元)`} v={hideIf(hide, moneySigned(eq.net_pnl))} cls={tone(eq.net_pnl)} />
-        <Tile k="距高点回撤(元)" v={minus(eq.current_drawdown, hide)} cls={eq.current_drawdown > 0 ? "text-success" : undefined} sub={`史上最大 ${minus(eq.max_drawdown, hide)}`} />
+        <Tile k={`净盈亏（${eq.trades} 笔，元）`} v={hideIf(hide, moneySigned(eq.net_pnl))} cls={tone(eq.net_pnl)} />
+        <Tile k="距高点回撤（元）" v={minus(eq.current_drawdown, hide)} cls={eq.current_drawdown > 0 ? "text-success" : undefined} sub={`史上最大 ${minus(eq.max_drawdown, hide)}`} />
         <Tile k="没创新高" v={`${eq.trades_since_peak} 笔`} sub={eq.longest_underwater ? `最长 ${eq.longest_underwater} 笔没创新高` : undefined} />
         <Tile k="Profit Factor" v={eq.profit_factor === null ? "—" : String(eq.profit_factor)} sub={`胜率 ${ratePct(eq.win_rate)} · 盈亏比 ${eq.payoff_ratio ?? "—"}`} />
       </div>
       {hide
-        ? <p className="mt-3 text-xs text-muted-foreground">隐私模式下不画曲线:曲线的高低就是每笔盈亏的大小。</p>
+        ? <p className="mt-3 text-xs text-muted-foreground">隐私模式下不画曲线：曲线的高低就是每笔盈亏的大小。</p>
         : option && <div className="mt-3"><EChart option={option} height={240} /></div>}
       <p className="mt-3 border-t border-border pt-2.5 text-xs tabular-nums">
-        <span className="text-muted-foreground">去掉最好 1 笔:</span>
+        <span className="text-muted-foreground">去掉最好 1 笔：</span>
         <b className={tone(eq.net_without_best1)}>{hideIf(hide, moneySigned(eq.net_without_best1))}</b>
         <span className="mx-2 text-muted-foreground">·</span>
-        <span className="text-muted-foreground">去掉最好 3 笔:</span>
+        <span className="text-muted-foreground">去掉最好 3 笔：</span>
         <b className={tone(eq.net_without_best3)}>{hideIf(hide, moneySigned(eq.net_without_best3))}</b>
         {onlyBest && <Notice as="span" className="ml-2 inline-flex text-micro text-2">去掉最好那一笔就是亏的</Notice>}
         <span className="ml-2 text-micro text-2">最长连亏 {eq.worst_losing_streak} 笔 · 最差一笔 {hideIf(hide, moneySigned(eq.worst_trade))}</span>
@@ -96,7 +96,7 @@ function RollingPanel({ r, hide }: { r: Rolling; hide: boolean }) {
   const cols = WINDOWS.map((k) => r.windows[k]);
   const ROWS: { label: string; get: (w?: WindowStats) => string; toneBy?: (w?: WindowStats) => number | null | undefined; title?: string }[] = [
     { label: "笔数", get: (w) => (w ? String(w.trades) : "—") },
-    { label: "净盈亏(元)", get: (w) => hideIf(hide, moneySigned(w?.net_pnl)), toneBy: (w) => w?.net_pnl },
+    { label: "净盈亏（元）", get: (w) => hideIf(hide, moneySigned(w?.net_pnl)), toneBy: (w) => w?.net_pnl },
     { label: "胜率", get: (w) => ratePct(w?.win_rate) },
     { label: "盈亏比", get: (w) => (typeof w?.payoff_ratio === "number" ? String(w.payoff_ratio) : "—") },
     { label: "Profit Factor", get: (w) => (typeof w?.profit_factor === "number" ? String(w.profit_factor) : "—") },
@@ -129,12 +129,12 @@ function RollingPanel({ r, hide }: { r: Rolling; hide: boolean }) {
           </tbody>
         </table>
       </div>
-      {cols.some((w) => w && !w.enough) && <p className="mt-2 text-micro text-warning">* 交易笔数还不够这个窗口,数字只是「目前全部」,别当成这个尺度上验证过。</p>}
+      {cols.some((w) => w && !w.enough) && <p className="mt-2 text-micro text-warning">* 交易笔数还不够这个窗口，数字只是「目前全部」，别当成这个尺度上验证过。</p>}
       {typeof drift === "number" && (
         <p className="mt-2 text-xs text-muted-foreground">
           近 10 笔胜率比终身{drift >= 0 ? "高" : "低"} <b className={tone(drift)}>{Math.round(Math.abs(drift) * 100)} 个百分点</b>
           {typeof r.profit_factor_drift === "number" && `,Profit Factor 差 ${r.profit_factor_drift > 0 ? "+" : ""}${r.profit_factor_drift}`}
-          <span className="ml-1 text-micro opacity-70">(你自己的历史统计,不是对下一笔的预测)</span>
+          <span className="ml-1 text-micro opacity-70">（你自己的历史统计，不是对下一笔的预测）</span>
         </p>
       )}
     </Panel>
@@ -148,8 +148,8 @@ function InboxPanel({ inbox, hide }: { inbox: Inbox; hide: boolean }) {
     <Panel title={<>{title}<span className="num ml-2 text-caption font-normal text-3">{inbox.count} / {inbox.scanned} 笔</span></>}
       hint={inbox.note}>
       <Notes kind="warn" items={[
-        !inbox.baseline.history_enough && `交易还不到 ${inbox.baseline.min_history} 笔,「和自己的习惯比」那几类暂时不查:几笔的中位数不是习惯。`,
-        inbox.rules_is_default && "规矩还是初值,「超过自己的规矩」那几类按初值查的。",
+        !inbox.baseline.history_enough && `交易还不到 ${inbox.baseline.min_history} 笔，「和自己的习惯比」那几类暂时不查：几笔的中位数不是习惯。`,
+        inbox.rules_is_default && "规矩还是初值，「超过自己的规矩」那几类按初值查的。",
         inbox.excursion_hint,
       ]} />
       {!inbox.items.length ? <p className="mt-2 text-xs text-muted-foreground">最近的单子里没有特别不寻常的。</p> : (
@@ -166,7 +166,7 @@ function InboxPanel({ inbox, hide }: { inbox: Inbox; hide: boolean }) {
               <ul className="mt-1 space-y-0.5">
                 {it.flags.map((f) => <li key={f.key} className="text-caption text-2">· {maskJournalText(f.text, hide)}</li>)}
               </ul>
-              {it.note && <p className="mt-1 text-micro text-2">备注:{hide ? "••••" : it.note}</p>}
+              {it.note && <p className="mt-1 text-micro text-2">备注：{hide ? "••••" : it.note}</p>}
             </div>
           ))}
         </div>
@@ -178,11 +178,11 @@ function InboxPanel({ inbox, hide }: { inbox: Inbox; hide: boolean }) {
 function ExcursionPanel({ st }: { st: Load<ExcursionView> }) {
   const [open, setOpen] = useState(false);
   const title = "是不是总在最高点前就跑了";
-  const hint = "结果只说了终点。最大浮盈 = 这笔最多曾赚到多少,最大浮亏 = 最多曾亏到多少,都按持有期的日线高低价算,是区间的边界,不代表盘中真能按那个价成交。";
+  const hint = "结果只说了终点。最大浮盈 = 这笔最多曾赚到多少，最大浮亏 = 最多曾亏到多少，都按持有期的日线高低价算，是区间的边界，不代表盘中真能按那个价成交。";
   return (
-    <Slot st={st} label="最大浮盈浮亏" slow="第一次要逐笔取日线,可能要一会儿;取过的会缓存">
+    <Slot st={st} label="最大浮盈浮亏" slow="第一次要逐笔取日线，可能要一会儿；取过的会缓存">
       {(x) => {
-        const foot = <Notes items={[x.not_counted_note && `没算进来:${x.not_counted_note}。`, x.intraday_note]} />;
+        const foot = <Notes items={[x.not_counted_note && `没算进来：${x.not_counted_note}。`, x.intraday_note]} />;
         if (!x.available) return <Panel title={title} hint={hint}><p className="mb-2 text-xs text-muted-foreground">{x.reason}。</p>{foot}</Panel>;
         return (
           <Panel title={title} hint={hint}>
@@ -195,9 +195,9 @@ function ExcursionPanel({ st }: { st: Load<ExcursionView> }) {
             {x.capture_note && <p className="mt-3 border-t border-border pt-2.5 text-micro leading-relaxed text-warning">{x.capture_note}</p>}
             <p className="mt-3 border-t border-border pt-2.5 text-micro leading-relaxed text-warning">{x.bias_note}</p>
             <p className="mt-1 text-micro leading-relaxed text-muted-foreground">{x.caveat}</p>
-            {!x.enough_samples && <p role="status" className="mt-1 text-micro font-semibold text-warning">只有 {x.trades} 笔,样本太少,别下结论。</p>}
+            {!x.enough_samples && <p role="status" className="mt-1 text-micro font-semibold text-warning">只有 {x.trades} 笔，样本太少，别下结论。</p>}
             <div className="mt-1">{foot}</div>
-            <button type="button" onClick={() => setOpen((o) => !o)} className={cn(BTN_GHOST, "mt-2")}>{open ? "收起逐笔" : `看逐笔(${x.items.length} 笔)`}</button>
+            <button type="button" onClick={() => setOpen((o) => !o)} className={cn(BTN_GHOST, "mt-2")}>{open ? "收起逐笔" : `看逐笔（${x.items.length} 笔）`}</button>
             {open && (
               <div className="mt-2 max-h-80 overflow-auto">
                 <table className="w-full min-w-[640px] text-xs tabular-nums">
@@ -217,7 +217,7 @@ function ExcursionPanel({ st }: { st: Load<ExcursionView> }) {
                         {/* 最大浮盈可能是负数:那段最高价从没超过成本,不能写成「+-」也不能涂成涨色 */}
                         <td className={cn("px-2 py-1.5 text-right", r.mfe_pct > 0 ? "text-danger" : "text-muted-foreground")}>
                           {pctSigned(r.mfe_pct)}
-                          {r.mfe_certain !== null && <span className="ml-0.5 text-micro text-3" title="确定赚到过(只算中间完整交易日)">≥{r.mfe_certain}</span>}
+                          {r.mfe_certain !== null && <span className="ml-0.5 text-micro text-3" title="确定赚到过（只算中间完整交易日）">≥{r.mfe_certain}</span>}
                         </td>
                         <td className={cn("px-2 py-1.5 text-right", tone(r.mae_pct))} title={r.certain_note ?? undefined}>{pctSigned(r.mae_pct)}</td>
                         <td className="px-2 py-1.5 text-right text-warning">{pctSigned(r.give_back_pct)}</td>
@@ -254,9 +254,9 @@ function LossHeadline({ v, env }: { v: Ready; env: Load<EnvView> }) {
     { dim: "持有", groups: v.stats.by_hold },
   ]);
   return (
-    <Panel title="亏得最多的几种情况" hint={`按平均每笔盈亏 % 排,不按金额排;每组至少 ${LEADER_MIN} 笔有盈亏才参与,「未标注」这类不是一种做法的组不算。只是你自己历史的统计,不是对下一笔的预测。${e ? "" : "情绪和板位两组要等盘面取回来才参与。"}`}>
+    <Panel title="亏得最多的几种情况" hint={`按平均每笔盈亏 % 排，不按金额排；每组至少 ${LEADER_MIN} 笔有盈亏才参与，「未标注」这类不是一种做法的组不算。只是你自己历史的统计，不是对下一笔的预测。${e ? "" : "情绪和板位两组要等盘面取回来才参与。"}`}>
       {!leaders.length ? (
-        <p className="text-caption text-2">还没有哪一组平均是亏的(或者样本还不够 {LEADER_MIN} 笔)。记得越多,这里越能说明问题。</p>
+        <p className="text-caption text-2">还没有哪一组平均是亏的（或者样本还不够 {LEADER_MIN} 笔）。记得越多，这里越能说明问题。</p>
       ) : (
         <ol className="space-y-1.5">
           {leaders.map(({ dim, group: g }, i) => (
@@ -283,7 +283,7 @@ export function LossTab({ v, env, excursion, hide }: { v: Ready; env: Load<EnvVi
       <div className="grid gap-4 lg:grid-cols-2">
         <EnvGroups env={env} hide={hide} />
         <GroupTable title="按打法" hide={hide} groups={v.stats.by_playbook} hint="打板、低吸、接力……哪种更适合你。没填打法的单独一组。" />
-        <GroupTable title="按持有周期" hide={hide} groups={v.stats.by_hold} hint="按自然日分组;同日买卖不等于核实过能做 T。" />
+        <GroupTable title="按持有周期" hide={hide} groups={v.stats.by_hold} hint="按自然日分组；同日买卖不等于核实过能做 T。" />
         <RollingPanel r={v.risk.rolling} hide={hide} />
       </div>
       <InboxPanel inbox={v.inbox} hide={hide} />

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  calendarFromEnvelope, dayLabel, dayStatus, defaultMode, monthGrid, sessionPhaseNow, snapToTradingDay, stepTradingDay, type CalendarFacts,
+  calendarFromEnvelope, calendarNote, dayLabel, dayStatus, mergeCalendarHistory, HISTORY_MAX_DAYS, defaultMode, monthGrid, sessionPhaseNow, snapToTradingDay, stepTradingDay, type CalendarFacts,
 } from "../src/verticals/finance/lib/tradingCalendar.ts";
 import { parseDayQuery } from "../src/verticals/finance/lib/commandItems.ts";
 
@@ -58,7 +58,12 @@ test("默认时态：交易时段里看最新那天是盘中，其余收盘；�
 
 test("从取数信封读日历；读不出返回 null", () => {
   const facts = calendarFromEnvelope({ extra: { trading_dates: ["2026-11-27", "bad", "2026-11-25"], last_trading_day: "2026-11-27", session_phase: "post_close" } });
-  assert.deepEqual(facts, { tradingDates: ["2026-11-25", "2026-11-27"], latest: "2026-11-27", phase: "post_close" });
+  assert.deepEqual(facts, { tradingDates: ["2026-11-25", "2026-11-27"], latest: "2026-11-27", phase: "post_close", verifiedFrom: null });
+  // 写了窗口：窗口起点起每一天都核对过（起点是周末、休市日也算）
+  const windowed = calendarFromEnvelope({ extra: { window: ["2026-10-28", "2026-11-27"], trading_dates: ["2026-11-25", "2026-11-27"], last_trading_day: "2026-11-27" } });
+  assert.equal(windowed?.verifiedFrom, "2026-10-28");
+  assert.equal(dayStatus("2026-10-30", windowed!), "closed", "窗口里没列出的工作日是休市，不再是估计");
+  assert.equal(calendarFromEnvelope({ extra: { window: ["bad"], trading_dates: ["2026-11-27"] } })?.verifiedFrom, null);
   assert.equal(calendarFromEnvelope({ extra: {} }), null);
   assert.equal(calendarFromEnvelope(null), null);
 });
@@ -153,4 +158,41 @@ test("今日页按全局交易日决定看实时台还是回看时点快照", as
   assert.deepEqual(watchView({ date: "2026-11-20", mode: "close", pinned: true, calendar }, at("10:30")), { date: "2026-11-20" });
   const weekend: CalendarFacts = { tradingDates: dates, latest: "2026-11-27", phase: "non_trading_day" };
   assert.deepEqual(watchView({ date: "2026-11-27", mode: "close", pinned: false, calendar: weekend }, new Date("2026-11-29T10:00:00+08:00")), { date: null, stage: "closed" }, "休市日跟着最新：看实时台的收盘后视图");
+});
+
+test("每天的 30 天窗口在本机接成一段已核对历史：相接就延长，断开不补，重叠以新取到的为准", () => {
+  const win = (from: string, latest: string, tradingDates: string[]): CalendarFacts => ({ tradingDates, latest, phase: null, verifiedFrom: from });
+  // 第一次：只有这次的窗口
+  const first = mergeCalendarHistory(win("2026-10-01", "2026-10-30", ["2026-10-09", "2026-10-30"]), null);
+  assert.deepEqual(first.history, { from: "2026-10-01", to: "2026-10-30", dates: ["2026-10-09", "2026-10-30"] });
+  // 隔一个月再取（窗口 11-01 起，和上次相接）：接成 10-01 起的一段
+  const second = mergeCalendarHistory(win("2026-10-31", "2026-11-30", ["2026-11-02", "2026-11-30"]), first.history);
+  assert.equal(second.facts.verifiedFrom, "2026-10-01");
+  assert.deepEqual(second.facts.tradingDates, ["2026-10-09", "2026-10-30", "2026-11-02", "2026-11-30"]);
+  assert.equal(dayStatus("2026-10-08", second.facts), "closed", "接上的老窗口里没列出的工作日 = 休市");
+  assert.equal(dayStatus("2026-09-30", second.facts), "assumed", "核对范围之前照旧按工作日估计");
+  // 重叠：以新取到的为准（老历史里 11-27 是交易日，新窗口说休市）
+  const stale = { from: "2026-11-01", to: "2026-11-27", dates: ["2026-11-26", "2026-11-27"] };
+  const fresh = mergeCalendarHistory(win("2026-11-10", "2026-12-03", ["2026-11-26", "2026-12-03"]), stale);
+  assert.deepEqual([fresh.facts.verifiedFrom, fresh.facts.tradingDates], ["2026-11-01", ["2026-11-26", "2026-12-03"]]);
+  // 断开（中间有一个多月没打开）：断口没核对过，只留这次的窗口
+  const gap = mergeCalendarHistory(win("2027-01-05", "2027-02-04", ["2027-02-04"]), first.history);
+  assert.deepEqual([gap.facts.verifiedFrom, gap.history?.from], ["2027-01-05", "2027-01-05"]);
+  // 返回没写窗口起点：不合并、不改历史
+  const legacy = mergeCalendarHistory({ tradingDates: ["2026-12-03"], latest: "2026-12-03", phase: null }, first.history);
+  assert.equal(legacy.history, first.history);
+  assert.equal(legacy.facts.verifiedFrom, undefined);
+  // 最多留三年
+  const old = { from: "2020-01-01", to: "2026-11-30", dates: ["2020-01-02", "2026-11-30"] };
+  const capped = mergeCalendarHistory(win("2026-11-03", "2026-12-03", ["2026-12-03"]), old);
+  assert.ok(capped.facts.verifiedFrom! > "2023-11-01" && !capped.facts.tradingDates.includes("2020-01-02"));
+  assert.ok(HISTORY_MAX_DAYS >= 365 * 3);
+});
+
+test("交易日条如实说核对范围：没取到全部估计；取到了写明从哪天起核对过", () => {
+  assert.match(calendarNote(false, cal).title, /全部按工作日估计/);
+  const note = calendarNote(true, { ...cal, verifiedFrom: "2026-10-28" });
+  assert.match(note.title, /2026-10-28 起已核对，之前按工作日估计/);
+  assert.match(note.footer, /2026-10-28 之前未核对/);
+  assert.match(calendarNote(true, cal).footer, /2026-11-02 之前未核对/, "老返回没写窗口：按第一个交易日算");
 });

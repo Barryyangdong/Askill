@@ -123,7 +123,7 @@ test("C7 判据表单挂在个股页「走势」栏目的「我的观察」里",
   const r = src("components/StockPage.tsx");
   const chart = r.slice(r.indexOf('<div hidden={tab !== "chart"}'), r.indexOf('<div hidden={tab !== "fundamentals"}'));
   assert.ok(chart.includes("<ThesisPanel key={symbol} symbol={symbol} name={stockName || undefined} />"), "按股票区分实例");
-  assert.match(src("components/ui/VerdictPanel.tsx"), /个股<\/Link> 页选一只股票,「走势」栏目右侧的「我的观察」/);
+  assert.match(src("components/ui/VerdictPanel.tsx"), /个股<\/Link> 页选一只股票[,，]「走势」栏目右侧的「我的观察」/);
 });
 
 const evd = (field: string, value: number | string | null, record_key: string): Evidence => ({

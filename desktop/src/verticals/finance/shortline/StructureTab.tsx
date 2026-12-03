@@ -1,5 +1,5 @@
 /**
- * 历史与统计 · 结构变化(页面在 StatsPage.tsx):所有历史统计都隐含「过去和现在是同一个游戏」,这个假设经常不成立。
+ * 历史与统计 · 结构变化(页面在 StatsFeed.tsx，面板登记在 statsPanels.tsx):所有历史统计都隐含「过去和现在是同一个游戏」,这个假设经常不成立。
  * 三类分开看:市场结构真的移位了 / 数据源改了字段 / 制度改了(人工登记)。把前两类读成第三类,就会基于一个假信号调整打法。
  * 移植自 Vibe AStock v2.0.0 的「结构漂移检测」和制度日历;登记 / 删除制度事件走台账。
  */
@@ -8,13 +8,14 @@ import { Database, Landmark, Shuffle, Trash2 } from "lucide-react";
 import { backend } from "@/lib/backend";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
-
-const FIELD = "h-7 rounded border border-line-strong bg-selected px-2 text-caption text-1";
 import { cleanReason } from "./api";
 import { Section } from "./FactsPanels";
 import { plain, rate, safeArray } from "./format";
 import type { MetricShift, PoolDrift, RegimeEvent, StructureResult, WindowInfo } from "./viewTypes";
 import { GapsAndSource } from "./ViewBits";
+import { fieldClass } from "../components/ui/Field";
+
+const FIELD = fieldClass("sm");
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const shiftVal = (m: MetricShift, v: number) => (m.kind === "share" ? rate(v) : `${Number.isInteger(v) ? v : v.toFixed(1)} 家`);
@@ -22,21 +23,21 @@ const shiftVal = (m: MetricShift, v: number) => (m.kind === "share" ? rate(v) : 
 const shiftDelta = (m: MetricShift) => (m.kind === "share" ? `${m.delta > 0 ? "+" : m.delta < 0 ? "-" : ""}${Math.round(Math.abs(m.delta) * 100)} 个百分点` : m.rel_change != null ? `${m.rel_change > 0 ? "+" : ""}${Math.round(m.rel_change * 100)}%` : "");
 const win = (w: WindowInfo, name: string) => `${name} ${w.days} 个交易日(取到 ${w.used} 天${w.from ? `,${w.from} ~ ${w.to}` : ""})`;
 
-function ShiftView({ r }: { r: StructureResult }) {
+export function ShiftView({ r }: { r: StructureResult }) {
   const st = r.structure;
   const th = r.thresholds;
   return (
     <Section icon={Shuffle} title="市场结构有没有移位"
       hint={`${win(r.recent_window, "最近")} 对比 ${win(r.prior_window, "之前")}。`}
-      caliber={`两个窗口各取逐日读数的中位数来比(一两天涨停潮或大面就能把均值拉飞)。\n占比类读数变动超过 ${Math.round(th.share_abs * 100)} 个百分点、家数类变动超过 ${Math.round(th.count_rel * 100)}% 才算「明显移位」;每个窗口至少要 ${th.min_days} 天才比。\n移位只说明结构变了,不说明为什么 —— 先看下面的字段清单和制度事件。`}
+      caliber={`两个窗口各取逐日读数的中位数来比（一两天涨停潮或大面就能把均值拉飞）。\n占比类读数变动超过 ${Math.round(th.share_abs * 100)} 个百分点、家数类变动超过 ${Math.round(th.count_rel * 100)}% 才算「明显移位」；每个窗口至少要 ${th.min_days} 天才比。\n移位只说明结构变了，不说明为什么 —— 先看下面的字段清单和制度事件。`}
       available={st.available} reason={st.reason ?? undefined}>
       <div className="overflow-x-auto">
         <table className="num w-full min-w-[420px] text-caption">
           <thead>
             <tr className="border-b border-line text-micro text-3">
               <th className="py-1.5 pr-3 text-left font-medium">读数</th>
-              <th className="px-2 py-1.5 text-right font-medium">最近(日中位)</th>
-              <th className="px-2 py-1.5 text-right font-medium">之前(日中位)</th>
+              <th className="px-2 py-1.5 text-right font-medium">最近（日中位）</th>
+              <th className="px-2 py-1.5 text-right font-medium">之前（日中位）</th>
               <th className="px-2 py-1.5 text-left font-medium">判断</th>
             </tr>
           </thead>
@@ -55,16 +56,16 @@ function ShiftView({ r }: { r: StructureResult }) {
           </tbody>
         </table>
       </div>
-      {safeArray<string>(st.skipped).length > 0 && <p className="mt-1 text-micro text-3">没比的:{st.skipped.join("、")}</p>}
+      {safeArray<string>(st.skipped).length > 0 && <p className="mt-1 text-micro text-3">没比的：{st.skipped.join("、")}</p>}
     </Section>
   );
 }
 
-function DriftView({ r }: { r: StructureResult }) {
+export function DriftView({ r }: { r: StructureResult }) {
   const pools = safeArray<PoolDrift>(r.field_drift);
   return (
     <Section icon={Database} title="数据源字段有没有变"
-      hint="数据源改字段会在派生曲线上造出一个假断点,跟市场无关。这里按天比对东财几张池返回的字段清单。">
+      hint="数据源改字段会在派生曲线上造出一个假断点，跟市场无关。这里按天比对东财几张池返回的字段清单。">
       {pools.length === 0 ? <p className="text-body text-3">还没有可比对的字段记录。</p> : (
         <div className="space-y-2">
           {pools.map((p) => (
@@ -80,8 +81,8 @@ function DriftView({ r }: { r: StructureResult }) {
               {p.changed && (
                 <ul className="ml-3 mt-0.5 space-y-0.5 text-micro text-3">
                   {safeArray<PoolDrift["versions"][number]>(p.versions).map((v) => <li key={v.since}>{v.since} ~ {v.until}:{v.count ?? "—"} 个字段</li>)}
-                  {!!p.added?.length && <li className="text-warn">新增:{p.added.join("、")}</li>}
-                  {!!p.removed?.length && <li className="text-warn">去掉:{p.removed.join("、")}</li>}
+                  {!!p.added?.length && <li className="text-warn">新增：{p.added.join("、")}</li>}
+                  {!!p.removed?.length && <li className="text-warn">去掉：{p.removed.join("、")}</li>}
                 </ul>
               )}
               {p.note && <p className="text-micro text-2">{p.note}</p>}
@@ -93,7 +94,7 @@ function DriftView({ r }: { r: StructureResult }) {
   );
 }
 
-function RegimeView({ r, onChanged }: { r: StructureResult; onChanged: () => void }) {
+export function RegimeView({ r, onChanged }: { r: StructureResult; onChanged: () => void }) {
   const events = safeArray<RegimeEvent>(r.regime_events);
   const [date, setDate] = useState("");
   const [title, setTitle] = useState("");
@@ -127,7 +128,7 @@ function RegimeView({ r, onChanged }: { r: StructureResult; onChanged: () => voi
 
   return (
     <Section icon={Landmark} title="制度事件" hint={plain(r.regime_note)}>
-      {events.length === 0 ? <p className="text-body text-3">还没登记。涨跌幅改制、号段启用、连板口径变化这类规则变化,在这里记一笔。</p> : (
+      {events.length === 0 ? <p className="text-body text-3">还没登记。涨跌幅改制、号段启用、连板口径变化这类规则变化，在这里记一笔。</p> : (
         <ul className="space-y-1.5">
           {events.map((e) => (
             <li key={e.id} className="flex items-start gap-2 text-caption">
@@ -143,7 +144,7 @@ function RegimeView({ r, onChanged }: { r: StructureResult; onChanged: () => voi
                   <button type="button" onClick={() => setConfirming(null)} className="rounded px-1.5 py-0.5 text-2 hover:text-1">取消</button>
                 </span>
               ) : (
-                <button type="button" aria-label={`删除制度事件:${e.title}`} onClick={() => setConfirming(e.id)} disabled={busy}
+                <button type="button" aria-label={`删除制度事件：${e.title}`} onClick={() => setConfirming(e.id)} disabled={busy}
                   className="shrink-0 rounded p-1 text-3 hover:text-1"><Trash2 className="h-3.5 w-3.5" /></button>
               )}
             </li>
@@ -153,14 +154,14 @@ function RegimeView({ r, onChanged }: { r: StructureResult; onChanged: () => voi
       <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-line pt-3">
         <input type="date" aria-label="制度事件的日期" value={date} onChange={(e) => setDate(e.target.value)}
           className={cn(FIELD, "font-mono [color-scheme:dark]")} />
-        <input aria-label="制度事件的标题" value={title} maxLength={120} placeholder="改了什么(如:创业板涨跌幅改为 20%)" onChange={(e) => setTitle(e.target.value)}
+        <input aria-label="制度事件的标题" value={title} maxLength={120} placeholder="改了什么（如：创业板涨跌幅改为 20%）" onChange={(e) => setTitle(e.target.value)}
           className={cn(FIELD, "min-w-[14rem] flex-1")} />
-        <input aria-label="制度事件的备注" value={note} maxLength={500} placeholder="备注(可选)" onChange={(e) => setNote(e.target.value)}
+        <input aria-label="制度事件的备注" value={note} maxLength={500} placeholder="备注（可选）" onChange={(e) => setNote(e.target.value)}
           className={cn(FIELD, "min-w-[10rem] flex-1")} />
         <Button size="sm" variant="primary" onClick={add} disabled={!canAdd}>登记</Button>
         {msg && <span role="status" className={cn("text-caption", msg.ok ? "text-2" : "err-icon text-error")}>{msg.text}</span>}
       </div>
-      <p className="mt-1 text-micro text-3">日期可以是周末(规则常在周末公布),也可以是还没到的施行日。</p>
+      <p className="mt-1 text-micro text-3">日期可以是周末（规则常在周末公布），也可以是还没到的施行日。</p>
     </Section>
   );
 }
@@ -178,14 +179,21 @@ export function structureSummary(r: StructureResult): string {
   return out.join("\n");
 }
 
+/** 结构结论条：后端的一句总结和「移位不等于制度变化」的提醒 */
+export function StructureVerdict({ r }: { r: StructureResult }) {
+  return (
+    <div className={cn("text-caption leading-relaxed",
+      safeArray(r.structure.shifted).length || safeArray(r.field_changed).length ? "alert-warn text-2" : "panel px-4 py-3 text-2")}>
+      <p><b className="text-body font-semibold text-1">{plain(r.summary)}</b></p>
+      <p className="mt-0.5">{plain(r.note)}</p>
+    </div>
+  );
+}
+
 export function StructureView({ r, onChanged }: { r: StructureResult; onChanged: () => void }) {
   return (
     <div className="space-y-4">
-      <div className={cn("text-caption leading-relaxed",
-        safeArray(r.structure.shifted).length || safeArray(r.field_changed).length ? "alert-warn text-2" : "panel px-4 py-3 text-2")}>
-        <p><b className="text-body font-semibold text-1">{plain(r.summary)}</b></p>
-        <p className="mt-0.5">{plain(r.note)}</p>
-      </div>
+      <StructureVerdict r={r} />
       <div className="grid gap-4 xl:grid-cols-2">
         <ShiftView r={r} />
         <DriftView r={r} />

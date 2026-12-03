@@ -65,15 +65,15 @@ function Auction({ snap, reason, basisLabel }: { snap: Snapshot | null; reason: 
   const c = snap.cohort;
   const tiers = Object.entries(c.by_tier ?? {});
   return (
-    <Section icon={Gavel} title={`昨日涨停股 · 今日竞价强弱(${snap.clock} 存)`}
-      hint={`样本是 ${snap.prev_date} 收盘封住的 ${c.expected} 只,取到竞价行情 ${c.sample} 只。口径:${basisLabel}。`}>
+    <Section icon={Gavel} title={`昨日涨停股 · 今日竞价强弱（${snap.clock} 存）`}
+      hint={`样本是 ${snap.prev_date} 收盘封住的 ${c.expected} 只，取到竞价行情 ${c.sample} 只。口径：${basisLabel}。`}>
       <div className="grid grid-cols-2 gap-y-3 sm:grid-cols-4 sm:divide-x sm:divide-line">
-        <Big value={signed(c.median)} label="中位数(多数人的体感)" className={pctColor(c.median)} />
+        <Big value={signed(c.median)} label="中位数（多数人的体感）" className={pctColor(c.median)} />
         <Big value={signed(c.avg)} label="均值" className={pctColor(c.avg)} />
-        <Big value={rate(c.up_rate)} label={`高开占比(${c.up_count}/${c.sample})`} />
+        <Big value={rate(c.up_rate)} label={`高开占比（${c.up_count}/${c.sample}）`} />
         <Big value={`${c.deep_loss_5}`} label="低开超 5%" className="text-down" />
       </div>
-      {c.coverage_rate < 0.8 && <p className="mt-2 text-micro text-warn">当时只取到 {rate(c.coverage_rate)} 的样本,读数不代表全体。</p>}
+      {c.coverage_rate < 0.8 && <p className="mt-2 text-micro text-warn">当时只取到 {rate(c.coverage_rate)} 的样本，读数不代表全体。</p>}
       {tiers.length > 0 && (
         <div className="mt-4 border-t border-line pt-3">
           <div className="mb-2 text-micro font-medium text-3">分昨日板位 —— 首板和高位板的竞价含义完全不同</div>
@@ -90,7 +90,7 @@ function Auction({ snap, reason, basisLabel }: { snap: Snapshot | null; reason: 
       )}
       {safeArray(c.top_boards).length > 0 && (
         <div className="mt-4 border-t border-line pt-3">
-          <div className="mb-2 text-micro font-medium text-3">最高标({c.top_board_level} 板)· 客观读数</div>
+          <div className="mb-2 text-micro font-medium text-3">最高标（{c.top_board_level} 板）· 客观读数</div>
           <div className="flex flex-wrap gap-2">
             {c.top_boards.map((t) => (
               <span key={t.code} className="rounded bg-layer px-2.5 py-1 text-caption">
@@ -101,7 +101,7 @@ function Auction({ snap, reason, basisLabel }: { snap: Snapshot | null; reason: 
           </div>
         </div>
       )}
-      {snap.live_reason && <p className="mt-3 text-micro text-3">全市场涨停 / 炸板家数:{snap.live_reason}。</p>}
+      {snap.live_reason && <p className="mt-3 text-micro text-3">全市场涨停 / 炸板家数：{snap.live_reason}。</p>}
     </Section>
   );
 }
@@ -113,8 +113,8 @@ function PathTable({ slots, closed, today }: { slots: SlotRow[]; closed: boolean
   const maxAbs = Math.max(1, ...saved.map((s) => Math.abs(s.snapshot!.cohort.median)));
   return (
     <Section icon={Route} title="今日情绪路径"
-      hint="同样是收盘 -2%,「早上 +3% 一路杀下来」和「早上 -5% 修复上来」是完全不同的两天,只看收盘值读不出这个差别。上排是昨日涨停股的中位涨幅(承接强弱),下面是当时全市场的涨停 / 炸板家数(扩散或退潮)。">
-      {saved.length === 0 ? <p role="status" className="text-body text-3">{closed ? "这一天休市,没有盘中路径。" : today ? "这一天还没有存到时点快照。后台在 09:25 / 09:35 / 10:00 / 11:30 / 14:00 / 15:00 自动存,程序开着就行。" : "这一天没存到时点快照(当时程序没开着,或取数失败)。"}</p> : (
+      hint="同样是收盘 -2%,「早上 +3% 一路杀下来」和「早上 -5% 修复上来」是完全不同的两天，只看收盘值读不出这个差别。上排是昨日涨停股的中位涨幅（承接强弱），下面是当时全市场的涨停 / 炸板家数（扩散或退潮）。">
+      {saved.length === 0 ? <p role="status" className="text-body text-3">{closed ? "这一天休市，没有盘中路径。" : today ? "这一天还没有存到时点快照。后台在 09:25 / 09:35 / 10:00 / 11:30 / 14:00 / 15:00 自动存，程序开着就行。" : "这一天没存到时点快照（当时程序没开着，或取数失败）。"}</p> : (
         <>
           <div className="flex items-end gap-3" aria-hidden>
             {slots.map((s) => {
@@ -159,8 +159,8 @@ function PathTable({ slots, closed, today }: { slots: SlotRow[]; closed: boolean
             </table>
           </div>
           <p className="mt-2 text-micro leading-relaxed text-3">
-            「红盘 / 高开」:09:25 那张按开盘价算是高开占比,之后各时点按当时最新价算是红盘占比。样本标黄 = 当时行情只回来不到八成,那个点不代表全体。
-            09:25 是集合竞价,还没有当天的涨停 / 炸板池,所以那一行全市场家数是「—」。
+            「红盘 / 高开」：09:25 那张按开盘价算是高开占比，之后各时点按当时最新价算是红盘占比。样本标黄 = 当时行情只回来不到八成，那个点不代表全体。
+            09:25 是集合竞价，还没有当天的涨停 / 炸板池，所以那一行全市场家数是「—」。
           </p>
         </>
       )}
@@ -184,7 +184,7 @@ function Checks({ checks, date, closed, today }: { checks: IntradayResult["check
     : "这一天没存到时点快照,没有盘中读数可对。";
   return (
     <Section icon={ClipboardCheck} title="昨晚的验证条件 · 盘中读数"
-      hint={`${checks.set_date ?? "上一个交易日"} 晚上在「明日验证」里写的条件,拿 ${date} 各时点的读数先对一对。盘中读数只是临时对照,成不成立以收盘为准;只在收盘后才有的读数如实标出来,不硬凑。`}>
+      hint={`${checks.set_date ?? "上一个交易日"} 晚上在「明日验证」里写的条件，拿 ${date} 各时点的读数先对一对。盘中读数只是临时对照，成不成立以收盘为准；只在收盘后才有的读数如实标出来，不硬凑。`}>
       {items.length === 0 ? <p className="text-body text-3">{empty}</p> : (
         <div className="divide-y divide-line">
           {items.map((it) => (
@@ -195,7 +195,7 @@ function Checks({ checks, date, closed, today }: { checks: IntradayResult["check
                 <span className="num text-3">昨天 {reading(it.base_value, it.kind, it.unit)}</span>
                 {it.reason && <span className="text-micro text-2">· {it.reason}</span>}
               </div>
-              {it.close_only ? <p className="mt-1 text-micro text-3">这项只在收盘后才有读数,盘中不判断。</p> : (
+              {it.close_only ? <p className="mt-1 text-micro text-3">这项只在收盘后才有读数，盘中不判断。</p> : (
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   {it.points.map((p) => {
                     const v = verdictOf(p.verified);
@@ -224,11 +224,11 @@ export function IntradayView({ r, onCapture, capturing, captureMsg }: { r: Intra
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-caption text-3">
-          {r.date}{r.today ? "(今天)" : ""} · {closed ? "休市,不存快照" : r.today ? "后台在每个时点的窗口里自动存一张(程序开着就行),过了时点补不回来" : "当天存下的时点快照,没存的补不回来"}
+          {r.date}{r.today ? "（今天）" : ""} · {closed ? "休市，不存快照" : r.today ? "后台在每个时点的窗口里自动存一张（程序开着就行），过了时点补不回来" : "当天存下的时点快照，没存的补不回来"}
         </p>
         {onCapture && !closed && (
           <Button size="sm" variant="secondary" onClick={onCapture} disabled={capturing}
-            title="在时点窗口里立刻存一张(窗口外会告诉你哪几个时间能存)"
+            title="在时点窗口里立刻存一张（窗口外会告诉你哪几个时间能存）"
             icon={<Camera className={cn(capturing && "animate-pulse")} />}>
             现在存一张
           </Button>

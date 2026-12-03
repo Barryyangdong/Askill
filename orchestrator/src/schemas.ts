@@ -191,6 +191,8 @@ export const manifestSchema = () => ({
       properties: { name: { type: "string" }, wire_api: { type: "string", enum: ["chat", "cli_subscription"] }, base_url: { type: ["string", "null"] }, env_key: { type: "string" }, auth: { type: "string", enum: ["api_key", "subscription_login"] },
         profile: { type: ["string", "null"] }, matrix_status: { enum: ["verified", "untested", null] } } },
     constitution: { type: "object", additionalProperties: false, required: ["path", "sha256"], properties: { path: { type: "string" }, sha256: { type: "string", pattern: "^[0-9a-f]{64}$" } } },
+    // 不进 required:这一项之前的运行没有它,照样要能读
+    prompt_refs: { type: "array", maxItems: 200, items: { type: "string", pattern: "^[a-z0-9.-]+@[0-9]+#[0-9a-f]{8}$" } },
     stop_guard: { type: "object", additionalProperties: false, required: ["blocks", "terminations"],
       properties: { blocks: { type: "integer", minimum: 0 }, terminations: { type: "integer", minimum: 0 } } },
     engine: { type: "object", additionalProperties: false, required: ["kind", "binary"],

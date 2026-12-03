@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { renderPrompt } from "../prompt_catalog.ts";
 import { readJsonIfExists, sha256Text, writeJson } from "../fsutil.ts";
 import { withLock } from "../ledger.ts";
 import { lightChatTurn } from "../light_chat.ts";
@@ -80,18 +81,16 @@ export async function distillMentorPlaybook(ctx:ServiceContext,pack:MentorPack,i
     });
     const ruleShape=answer.shape.rules.element.required().extend({events:z.array(z.enum([...episodes.keys()])).min(2).max(6)});
     const menu=z.toJSONSchema(z.object({rules:z.array(ruleShape).max(3)}));
-    const message="将不同日期、独立决策提炼成人物打法候选。选依据最扎实的一至三条，每条简明写清取舍、观察时间、例外和未知处。events只填写两个到六个资料中已列出的事件编号，同一操作的复述只能算一次。结合反例写limits。区分判断方法、执行习惯、反省守则，不能把失误学成习惯，不能替未解释的矛盾补一个动机。证据不足返回空rules。正文只回顾他观察到的市场现象、等待或参与的理由；仓位词、买卖口号、具体股票与行情数字都留在服务端的原文卡片。不要复述证券操作建议。";
     const example=JSON.stringify({rules:[{title:"<中文短标题>",logic:"<他先看什么，再看什么，限一两句话>",limits:"<成立的条件、反例或未知之处>",
       purpose:groups[0].purpose,windowLabel:"<核对这条判断应覆盖的时段>",basisKind:"判断方法",question:"<用这条方法优先核对的盘面问题>",
       dimensions:["themes","leaders"],events:groups[0].episodes.slice(0,2).map(e=>e.id)}]});
-    const format=" 请原样使用下列英文字段名。每个中文说明替换成2至100字的字符串。purpose可选theme、risk、plan、behavior。dimensions按该人物资料支持的观察顺序选一至四项：index指数与成交、breadth涨跌广度、emotion盈亏反馈、themes题材、flows资金、leaders个股与连板、intraday日内先后、events公告异动。events是本轮编号字符串数组。只输出一个对象，结构示例："+example;
     let parsed:z.infer<typeof answer>|undefined;
     let correction="";
     for (let attempt=0;attempt<2;attempt++) {
       const response=await run({...ctx,numberGate:false,timeoutMs:240_000,contextText:JSON.stringify({mentor:pack.name,groups}),outputSchema:menu},
-        {llm,session:"mentor-playbook-distill",message:message+format+correction});
+        {llm,session:"mentor-playbook-distill",message:playbookDistillMessage(example)+correction});
       if (response.redacted || response.numbers_masked) {
-        correction=" 上一稿含无法核对或不适合展示的表述。请重新用中性的过去时写事实和分歧，删除行情数字、股票名和交易术语口号。";
+        correction=" "+playbookCorrection("unsafe");
         continue;
       }
       try {
@@ -105,7 +104,7 @@ export async function distillMentorPlaybook(ctx:ServiceContext,pack:MentorPack,i
         break;
       } catch(error) {
         const issue=error instanceof z.ZodError?error.issues.slice(0,3).map(i=>i.path.join(".")+" "+i.code).join("、"):"JSON 格式";
-        correction=" 上一稿的结构未通过核对（"+issue+"）。按规定字段重写，events 仅填写本轮事件编号。";
+        correction=" "+playbookCorrection("structure",issue);
       }
     }
     if (!parsed) throw new ServiceError("bad_request","本次没有写入手册。"+correction.trim());
@@ -145,4 +144,14 @@ export async function distillMentorPlaybook(ctx:ServiceContext,pack:MentorPack,i
   })();
   active.set(key,job);
   try {return await job;} finally {active.delete(key);}
+}
+
+/** 打法手册蒸馏的任务说明 + 字段格式;example = 结构示例 JSON */
+export function playbookDistillMessage(example:string):string {
+  return renderPrompt("finance.mentor.playbook-distill",{example});
+}
+
+/** 蒸馏上一稿没通过时的修正要求(调用方在前面加一个空格) */
+export function playbookCorrection(kind:"unsafe"|"structure",issue=""):string {
+  return kind==="unsafe"?renderPrompt("finance.mentor.playbook-fix-unsafe"):renderPrompt("finance.mentor.playbook-fix-structure",{issue});
 }

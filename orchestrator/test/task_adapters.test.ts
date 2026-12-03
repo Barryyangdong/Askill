@@ -6,13 +6,15 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import "../src/finance/register.ts";
+import { detectPython } from "../src/init.ts";
 import { addReport } from "../src/report_library.ts";
 import { ProductTaskOperations, ReportTaskMaterials, splitQuickPassages } from "../src/task_adapters.ts";
 import { TaskRouteError, TaskRouter, makeResearchTask, type ResearchTask } from "../src/task_router.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+// 仓库自己的 .venv 在 REPO/.venv(曾误写成 REPO/../.venv,只在恰好有上级 venv 的机器上能跑);跨平台由 detectPython 处理
 const PYTHON = process.env.VRA_PYTHON?.trim()
-  || (process.platform === "win32" ? "python" : path.join(REPO, "..", ".venv", "bin", "python"));
+  || detectPython(REPO) || detectPython(path.join(REPO, "..")) || (process.platform === "win32" ? "python" : "python3");
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "vra-task-adapter-"));
 const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
 

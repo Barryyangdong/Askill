@@ -1,23 +1,30 @@
 /**
  * 交易日历的纯函数部分：步进、判断、月历格子、显示写法。不碰网络、不碰 React，单测直接跑。
  *
- * 数据来源是 `fetch_trade_calendar`（baostock，近 30 天窗口内的全部交易日）。窗口之内以它为准；
- * 窗口之前只能按「周一到周五」估计 —— 节假日认不出来，界面上要把这一点说出来（verified=false）。
+ * 数据来源是 `fetch_trade_calendar`（每次返回近 30 天窗口内的全部交易日）。核对过的范围以它为准；
+ * 每天取到的窗口在本机接成一段连续的「已核对历史」（mergeCalendarHistory），用得越久核对得越长，
+ * 不为此多发任何请求、不加大窗口。核对范围之前只能按「周一到周五」估计 —— 节假日认不出来，
+ * 界面上要把这一点说出来（verifiedFrom 之前的工作日标「未核对」）。
  * 🔴 不硬编码节假日表：写错一天，比「没核对」更糟。
  */
 
 export const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export interface CalendarFacts {
-  /** 窗口内全部交易日（升序） */
+  /** 核对过的范围内全部交易日（升序） */
   tradingDates: string[];
+  /**
+   * 核对过的范围从哪天起（含）：这天到 latest 之间每一天是不是交易日都确定。
+   * 老的返回里没写窗口时为 null，退回按第一个交易日算。
+   */
+  verifiedFrom?: string | null;
   /** 最近一个交易日（今天是交易日就是今天） */
   latest: string | null;
   /** 此刻的交易时段：pre_open / trading / post_close / non_trading_day；不知道时 null */
   phase: string | null;
 }
 
-export const EMPTY_CALENDAR: CalendarFacts = { tradingDates: [], latest: null, phase: null };
+export const EMPTY_CALENDAR: CalendarFacts = { tradingDates: [], latest: null, phase: null, verifiedFrom: null };
 
 const WEEK = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 
@@ -47,21 +54,26 @@ export function beijingToday(now = new Date()): string {
 }
 
 export type DayStatus =
-  /** 窗口内、交易日 */
+  /** 核对范围内、交易日 */
   | "trading"
-  /** 窗口内、休市 */
+  /** 核对范围内、休市 */
   | "closed"
-  /** 窗口外的工作日：估计是交易日，没核对 */
+  /** 核对范围之前的工作日：估计是交易日，没核对 */
   | "assumed"
   /** 周末 */
   | "weekend"
   /** 晚于最近交易日（还没到） */
   | "future";
 
+/** 核对范围的起点：窗口起点，老返回里没有就用第一个交易日 */
+export function verifiedStart(cal: CalendarFacts): string | null {
+  return cal.verifiedFrom ?? cal.tradingDates[0] ?? null;
+}
+
 /** 一天在日历上算什么 */
 export function dayStatus(day: string, cal: CalendarFacts): DayStatus {
   if (cal.latest && day > cal.latest) return "future";
-  const first = cal.tradingDates[0];
+  const first = verifiedStart(cal);
   if (first && day >= first) return cal.tradingDates.includes(day) ? "trading" : "closed";
   return isWeekend(day) ? "weekend" : "assumed";
 }
@@ -153,7 +165,47 @@ export function calendarFromEnvelope(envelope: unknown): CalendarFacts | null {
     : [];
   const latest = typeof extra.last_trading_day === "string" && ISO_DAY.test(extra.last_trading_day) ? extra.last_trading_day : dates.at(-1) ?? null;
   if (!latest) return null;
-  return { tradingDates: dates, latest, phase: typeof extra.session_phase === "string" ? extra.session_phase : null };
+  // 窗口起点（extra.window[0]）：起点到 latest 之间每一天都核对过；读不出就不写，按第一个交易日算
+  const start = Array.isArray(extra.window) ? extra.window[0] : null;
+  const verifiedFrom = typeof start === "string" && ISO_DAY.test(start) && start <= latest && (!dates[0] || start <= dates[0]) ? start : null;
+  return { tradingDates: dates, latest, phase: typeof extra.session_phase === "string" ? extra.session_phase : null, verifiedFrom };
+}
+
+/** 本机留着的已核对历史：一段连续范围 [from, to] 和其中的交易日 */
+export interface CalendarHistory { from: string; to: string; dates: string[] }
+
+/** 已核对历史最多留多久（天）：日历一年只变一次，三年足够翻看 */
+export const HISTORY_MAX_DAYS = 3 * 366;
+
+/**
+ * 把这次取到的窗口接到本机的已核对历史上（纯函数）。
+ * - 两段相接或重叠：接成一段，重叠的部分以这次取到的为准；
+ * - 中间断了（隔了一个多月没打开）：断口那几天没核对过，不能拿工作日去补，只留这次的窗口；
+ * - 这次的返回没写窗口起点：没法确定覆盖范围，不合并。
+ * 返回合并后的日历和要存回本机的历史。
+ */
+export function mergeCalendarHistory(facts: CalendarFacts, history: CalendarHistory | null): { facts: CalendarFacts; history: CalendarHistory | null } {
+  const from = facts.verifiedFrom;
+  if (!from || !facts.latest) return { facts, history };
+  const valid = history && ISO_DAY.test(history.from) && ISO_DAY.test(history.to) && Array.isArray(history.dates) && history.from <= history.to;
+  const joins = valid && history.from < from && history.to >= addDays(from, -1);
+  const floor = addDays(facts.latest, -HISTORY_MAX_DAYS);
+  const older = joins ? history.dates.filter((d) => ISO_DAY.test(d) && d >= history.from && d < from) : [];
+  let start = joins ? history.from : from;
+  if (start < floor) start = floor;
+  const dates = [...new Set([...older, ...facts.tradingDates])].filter((d) => d >= start).sort();
+  const merged: CalendarFacts = { ...facts, tradingDates: dates, verifiedFrom: start };
+  return { facts: merged, history: { from: start, to: facts.latest, dates } };
+}
+
+/**
+ * 交易日条上怎么说核对范围：日历没取到 → 全部按工作日估计；取到了 → 从哪天起核对过，之前按工作日估计。
+ * 核对范围之外只有估计，不能写成「已核对」。
+ */
+export function calendarNote(verified: boolean, cal: CalendarFacts): { title: string; footer: string } {
+  const from = verified ? verifiedStart(cal) : null;
+  if (!from) return { title: "交易日历还没取到：全部按工作日估计", footer: "日历未核对：按工作日估计" };
+  return { title: `选择交易日（${from} 起已核对，之前按工作日估计）`, footer: `灰色为休市日 · ${from} 之前未核对` };
 }
 
 /** 北京时间 HH:MM */

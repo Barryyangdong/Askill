@@ -50,7 +50,7 @@ type Metric = "count" | "rank" | "height";
  * 只有当日（窗口最后一天）只数最多的格子描一圈。
  */
 function Cell({ v, rank, max, height, metric, heatmap, cell, selected, onSelect, top }: MatrixSelection & { v: number | null; rank: number | null; height:number|null; metric:Metric; heatmap:boolean; max: number; cell: ThemeCell; top?: boolean }) {
-  if (v == null) return <td className="heat-cell heat-gap" title="这天没取到或说不准,按缺数处理(不是 0)">—</td>;
+  if (v == null) return <td className="heat-cell heat-gap" title="这天没取到或说不准，按缺数处理（不是 0）">—</td>;
   if (v === 0) return <td className="heat-cell heat-gap">·</td>;
   const level = heatmap ? heatLevel(v, max) : 0;
   const active = selected?.date === cell.date && selected?.tag === cell.tag;
@@ -166,7 +166,7 @@ export function ThemeRotationView({ r, rail, scores, expectation, managedOutlook
     if(rect.top < top) element.scrollTop += rect.top-top;
     else if(rect.bottom > view.bottom) element.scrollTop += rect.bottom-view.bottom;
   }, [rail, latest, dayCount, selection.selected?.tag, selection.selected?.date]);
-  if (!rot.available) return <p className="text-sm text-muted-foreground">题材轮动没算出来:{rot.reason || "原因不明"}</p>;
+  if (!rot.available) return <p className="text-sm text-muted-foreground">题材轮动没算出来：{rot.reason || "原因不明"}</p>;
   const dates = safeArray<string>(rot.dates), days = safeArray<RotationDay>(rot.days);
   const themes = safeArray<RotationTheme>(rot.themes).filter(t=>`${t.tag} ${safeArray<string>(t.members).join(' ')}`.includes(filter.trim())).sort((a,b)=>order==='continuity'?b.active_days-a.active_days||b.today-a.today:order==='top3'?b.top3_days-a.top3_days||b.today-a.today:b.today-a.today);
   const active = themes.filter((t) => t.today), faded = themes.filter((t) => !t.today);
@@ -185,12 +185,12 @@ export function ThemeRotationView({ r, rail, scores, expectation, managedOutlook
       <div className="flex flex-wrap items-center gap-2"><input aria-label="筛选题材或代表股" value={filter} onChange={e=>setFilter(e.target.value)} placeholder="筛选题材或代表股" className={cn("h-7 rounded border border-line-strong bg-selected px-2 text-caption text-1 placeholder:text-3", rail && "min-w-24 flex-1")}/><select aria-label="题材排序" value={order} onChange={e=>setOrder(e.target.value)} className="h-7 rounded border border-line-strong bg-selected px-1.5 text-caption text-1"><option value="today">当日涨停数</option><option value="continuity">窗口活跃天数</option><option value="top3">进入前三天数</option></select>{!rail && <span className="text-xs text-muted-foreground">{themes.length} 个已加载题材 · 缺失留空</span>}</div>
       {!rail && missing.length > 0 && (
         <p role="status" className="text-xs text-warn">
-          {missing.join("、")} 没取到:那几列画「—」,按缺数处理(不是 0),跨过它们的「连续」「回流」会注明说不准。
+          {missing.join("、")} 没取到：那几列画「—」，按缺数处理（不是 0），跨过它们的「连续」「回流」会注明说不准。
         </p>
       )}
       {!rail && partial.length > 0 && (
         <p role="status" className="text-xs text-warn">
-          {partial.join("、")} 有沪深涨停股没有涨停原因:那几天没出现的题材画「—」(可能有),出现的只数是下限。
+          {partial.join("、")} 有沪深涨停股没有涨停原因：那几天没出现的题材画「—」（可能有），出现的只数是下限。
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
@@ -240,7 +240,7 @@ export function ThemeRotationView({ r, rail, scores, expectation, managedOutlook
             {active.flatMap(t => [<Row key={t.tag} t={t} max={max} dates={dates} metric={metric} heatmap={heatmap} rail={rail} stats={stats} leaders={leaders} {...selection} />,
               showOutlook && expectation && <OutlookRow key={"outlook:"+t.tag} tag={t.tag} dates={dates} expectation={expectation} stats={stats}/>])}
             {faded.length > 0 && (
-              <tr><td colSpan={cols} className="pt-3 pb-1 text-micro text-muted-foreground">昨天还有 2 只以上、今天一只都没有的:</td></tr>
+              <tr><td colSpan={cols} className="pt-3 pb-1 text-micro text-muted-foreground">昨天还有 2 只以上、今天一只都没有的：</td></tr>
             )}
             {faded.flatMap(t => [<Row key={t.tag} t={t} max={max} dates={dates} metric={metric} heatmap={heatmap} rail={rail} stats={stats} {...selection} />,
               showOutlook && expectation && <OutlookRow key={"outlook:"+t.tag} tag={t.tag} dates={dates} expectation={expectation} stats={stats}/>])}
@@ -248,7 +248,7 @@ export function ThemeRotationView({ r, rail, scores, expectation, managedOutlook
         </table>
       </div>
       <p className="text-micro text-muted-foreground">
-        {rail ? `显示 ${themes.length} 个题材 · 窗口内共 ${rot.tag_count ?? "—"} 个标签` : <>这几天一共 {rot.tag_count ?? "—"} 个题材标签,表里只列今天前 {active.length} 个{faded.length > 0 && `和退下去的 ${faded.length} 个`}。客观公开榜单,非推荐 / 非预测。</>}
+        {rail ? `显示 ${themes.length} 个题材 · 窗口内共 ${rot.tag_count ?? "—"} 个标签` : <>这几天一共 {rot.tag_count ?? "—"} 个题材标签，表里只列今天前 {active.length} 个{faded.length > 0 && `和退下去的 ${faded.length} 个`}。客观公开榜单，非推荐 / 非预测。</>}
       </p>
     </div>
   );

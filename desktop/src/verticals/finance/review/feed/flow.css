@@ -1,0 +1,14 @@
+/* 今日、历史与统计的信息流：沿用盘面信息流的 token 和章节样式（review.css），这里只补章节头右侧的控件和章内排布 */
+.flow-chapter-side { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: 8px 20px; min-width: 0; }
+.flow-chapter-tools { display: flex; align-items: center; gap: 8px; }
+.flow-chapter-body { display: grid; gap: var(--feed-gap); min-width: 0; }
+.flow-chapter-body > * { min-width: 0; }
+.flow-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--feed-gap); align-items: start; min-width: 0; }
+.flow-cols > * { min-width: 0; }
+@container feed (min-width: 1100px) {
+  .flow-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .flow-cols[data-ratio="wide"] { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+}
+@container feed (max-width: 720px) { .flow-chapter-side { justify-content: flex-start; } }
+/* 页头摘要卡在今日、历史与统计里没有指标带，卡片自己留出下边距 */
+.flow-feed .feed-hero { margin-bottom: 4px; }

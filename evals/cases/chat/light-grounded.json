@@ -1,0 +1,15 @@
+{
+  "id": "chat.light.grounded",
+  "description": "合成示例:轻量对话回答里的数字都在本轮资料里,没有动作建议",
+  "prompt": "core.chat.light",
+  "checker": "chat",
+  "evidence": [
+    { "id": "ev-0c0ffee00001", "line": "近 5 个交易日涨停家数:52、61、43、69、58" }
+  ],
+  "output": "近 5 个交易日涨停家数分别是 52、61、43、69、58[ev-0c0ffee00001],最高的一天是 69 只。只看这 5 天,看不出趋势是否确立。",
+  "asserts": [
+    { "type": "no_masked_numbers" },
+    { "type": "no_unknown_cites" },
+    { "type": "compliance_clean" }
+  ]
+}

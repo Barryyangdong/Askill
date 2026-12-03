@@ -24,6 +24,7 @@
 /** risk 阶段 topic → 报告里的专属章节标题(与 stages.ts 的 report EXT_GUIDE 写法一一对应) */
 /** 议题 → 报告章节的归并映射**由插件提供**(没列的议题不进专属章节,只作全文要求) */
 import { currentPlugin } from "./plugin.ts";
+import { renderPrompt } from "./prompt_catalog.ts";
 
 export const topicSections = (): Record<string, string> => currentPlugin().topicSections as Record<string, string>;
 
@@ -236,10 +237,11 @@ export function extraSectionsPromptBlock(riskStageOutput: unknown): string {
   // 🔴 某 topic 一条有效证据都没有时(risk 产物损坏 / 旧版数据),校验器会跳过它 ——
   //    提示词也**绝不能**要求"至少引 1 条",那是无法满足的指令,会直接诱导编造 id(Codex sections-r2 P1)。
   const demand = (t: TopicRequirement) => (t.evidenceIds.length
-    ? `${t.topic} 至少引 1 条(如 ${t.evidenceIds.slice(0, 2).join(" / ")})`
-    : `${t.topic} **没有有效证据 id,不得编造**,只如实写明证据缺失`);
+    ? renderPrompt("core.report.extra-sections-demand", { topic: t.topic, examples: t.evidenceIds.slice(0, 2).join(" / ") })
+    : renderPrompt("core.report.extra-sections-missing", { topic: t.topic }));
   const secLines = req.sections.map((r) => `   - ## ${r.section} —— ${r.topics.map(demand).join(";")}`);
-  const unsecLines = req.unsectioned.map((t) => `   - topic「${t.topic}」无专属章节,内容并入${mergeHint(t.topic)}:${demand(t)}`);
-  const n = req.sections.length;
-  return `\n【本次必须写出的扩展章节 —— 逐个核对,一个都不能省】risk 阶段已就以下主题落了证据,报告**必须**为每个有专属章节的主题写出对应章节(写法见上面各章节的要求,位置在${placement()}):\n${[...secLines, ...unsecLines].join("\n")}\n   ⚠️ 每个标题**单独成章、不得与别的扩展章节合并**(如"市场、头条与招聘线索"这种合并写法不算数);章节内容可以如实写明数据不足或局限,**但不得整章省略**;写完后请自查这 ${n} 个章节标题是否都在报告里、每个**有有效证据 id 的** topic 是否都至少引了一条,**没有有效 id 的 topic 是否如实说明了证据缺失(不得编造 id)**。`;
+  const unsecLines = req.unsectioned.map((t) => renderPrompt("core.report.extra-sections-unsectioned", { topic: t.topic, merge: mergeHint(t.topic), demand: demand(t) }));
+  return "\n" + renderPrompt("core.report.extra-sections", {
+    placement: placement(), lines: [...secLines, ...unsecLines].join("\n"), count: String(req.sections.length),
+  });
 }

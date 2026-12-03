@@ -41,7 +41,7 @@ export function DayPanel({ v, day, days, onDay, hide, onOpen }: {
   return (
     <Panel
       title={<>{day} {weekday(day)} 做了什么</>}
-      hint="这一天有买卖的每一笔(补记按记的日子)。落袋 = 这一天卖出的净额,已扣费用;分两天卖的按卖出那天分开算。顶栏换交易日,这里跟着跳到不晚于那天的最近一个有交易的日子。"
+      hint="这一天有买卖的每一笔（补记按记的日子）。落袋 = 这一天卖出的净额，已扣费用；分两天卖的按卖出那天分开算。顶栏换交易日，这里跟着跳到不晚于那天的最近一个有交易的日子。"
       actions={(
         <div className="flex items-center gap-1">
           <button type="button" disabled={!older} onClick={() => older && onDay(older)} aria-label="上一个有交易的日子" title={older ? `上一个有交易的日子 ${older}` : "更早没有交易了"} className={cn(BTN_GHOST, "px-1.5")}><ChevronLeft className="h-3.5 w-3.5" /></button>
@@ -50,7 +50,7 @@ export function DayPanel({ v, day, days, onDay, hide, onOpen }: {
       )}>
       <div className="metric-strip -mx-4 -mt-4 border-b border-line">
         <Tile k="买 / 卖" v={`${recap.buys} / ${recap.sells} 笔`} />
-        <Tile k="当天落袋(元)" v={recap.realized === null ? "—" : hideIf(hide, moneySigned(recap.realized))} cls={tone(recap.realized)}
+        <Tile k="当天落袋（元）" v={recap.realized === null ? "—" : hideIf(hide, moneySigned(recap.realized))} cls={tone(recap.realized)}
           sub={recap.closedWin + recap.closedLoss ? `卖完 ${recap.closedWin} 赚 ${recap.closedLoss} 亏` : recap.sells ? undefined : "这天没卖"} />
         <Tile k="违反自己的规矩" v={`${recap.violations.length} 条`} cls={recap.violations.length ? "text-warn" : undefined} />
         <Tile k="值得回头看" v={`${recap.flags.length} 笔`} cls={recap.flags.length ? "text-warn" : undefined} />
@@ -93,17 +93,17 @@ export function DayPanel({ v, day, days, onDay, hide, onOpen }: {
 function Problems({ v, act }: { v: Ready; act: Act }) {
   const [msg, setMsg] = useState("");
   const drop = async (id: string, what: string) => {
-    if (!window.confirm(`删掉这条${what}?删了不能恢复。`)) return;
+    if (!window.confirm(`删掉这条${what}？删了不能恢复。`)) return;
     setMsg("");
     try { await act({ action: "delete_tag", id }); } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
   };
   const tags = [...v.orphans.map((p) => ({ ...p, what: "对不上交易的标注" })), ...v.conflicts.map((p) => ({ ...p, what: "重复的标注" }))];
   if (!v.issues.length && !tags.length && !v.skipped_non_a.length && !v.orphan_dividends && !v.invalid_cards) return null;
   return (
-    <Panel title="有几条记录算不了" hint="这些没进统计。成交流水的问题去「我的股票」的交易流水里改;多出来的标注可以直接删。">
+    <Panel title="有几条记录算不了" hint="这些没进统计。成交流水的问题去「我的股票」的交易流水里改；多出来的标注可以直接删。">
       <div className="space-y-1.5 text-xs">
         {v.issues.map((p) => (
-          <Notice key={p.id} className="text-2">{p.date} {p.symbol} 的一笔流水:{p.why}</Notice>
+          <Notice key={p.id} className="text-2">{p.date} {p.symbol} 的一笔流水：{p.why}</Notice>
         ))}
         {tags.map((p) => (
           <p key={p.id} className="flex flex-wrap items-center gap-2 text-2">
@@ -111,9 +111,9 @@ function Problems({ v, act }: { v: Ready; act: Act }) {
             <button type="button" onClick={() => drop(p.id, p.what)} className={BTN_GHOST}>删掉</button>
           </p>
         ))}
-        {v.skipped_non_a.length > 0 && <p className="text-muted-foreground">不是 A 股股票(港美股、ETF、基金、债券等)、没算进来的代码:{v.skipped_non_a.join("、")}</p>}
-        {v.orphan_dividends > 0 && <p className="text-muted-foreground">{v.orphan_dividends} 笔分红找不到对应的持有期,没算进盈亏。</p>}
-        {v.invalid_cards > 0 && <Notice className="text-2">{v.invalid_cards} 张模式卡不合台账规则,没参与统计(可能在台账里被改过)。</Notice>}
+        {v.skipped_non_a.length > 0 && <p className="text-muted-foreground">不是 A 股股票（港美股、ETF、基金、债券等）、没算进来的代码：{v.skipped_non_a.join("、")}</p>}
+        {v.orphan_dividends > 0 && <p className="text-muted-foreground">{v.orphan_dividends} 笔分红找不到对应的持有期，没算进盈亏。</p>}
+        {v.invalid_cards > 0 && <Notice className="text-2">{v.invalid_cards} 张模式卡不合台账规则，没参与统计（可能在台账里被改过）。</Notice>}
         {msg && <Notice tone="error" role="status" className="text-1">{msg}</Notice>}
       </div>
       <Link to="/my-stocks?tab=hold" className="mt-2 inline-block text-xs text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">去「我的股票」看交易流水</Link>
@@ -140,7 +140,7 @@ export function TradeTable({ v, env, hide, onOpen, selected }: { v: Ready; env: 
   const nav = useRowNav({ count: rows.length, onOpen: (i) => onOpen(rows[i]!.key, keys) });
   const counts = useMemo(() => Object.fromEntries(TRADE_FILTERS.map((f) => [f.key, filterTrades(v.rows, f.key).length])), [v.rows]);
   return (
-    <Panel title={`逐笔(${v.rows.length} 笔)`} hint="点表头排序,再点反过来,第三下恢复入场日新的在前。整行点开看成交、价位和标注;焦点在表里时 J / K 上下、Enter 打开。成交要改要删去「我的股票」的交易流水。"
+    <Panel title={`逐笔（${v.rows.length} 笔）`} hint="点表头排序，再点反过来，第三下恢复入场日新的在前。整行点开看成交、价位和标注；焦点在表里时 J / K 上下、Enter 打开。成交要改要删去「我的股票」的交易流水。"
       actions={<Chips label="筛选逐笔" value={filter} onChange={(f) => { setFilter(f); setShown(PAGE); }} options={TRADE_FILTERS.map((f) => ({ ...f, count: counts[f.key] }))} />}>
       {!all.length ? <p className="text-caption text-3">这个筛选下没有交易。</p> : (
         <div className="overflow-x-auto">
@@ -192,7 +192,7 @@ export function TradeTable({ v, env, hide, onOpen, selected }: { v: Ready; env: 
       )}
       {all.length > shown && (
         <button type="button" onClick={() => setShown((n) => n + PAGE)} className={cn(BTN_GHOST, "mt-3")}>
-          再显示 {Math.min(PAGE, all.length - shown)} 笔(还有 {all.length - shown} 笔)
+          再显示 {Math.min(PAGE, all.length - shown)} 笔（还有 {all.length - shown} 笔）
         </button>
       )}
     </Panel>
@@ -202,14 +202,14 @@ export function TradeTable({ v, env, hide, onOpen, selected }: { v: Ready; env: 
 /** 没有任何交易时的起步页:三步 + 一个主操作 */
 export function StartPage({ onImport, onRecord }: { onImport: () => void; onRecord: () => void }) {
   const steps: [string, string][] = [
-    ["1 · 把成交记进来", "导入券商导出的成交单(CSV / Excel 另存的表格),或者手动记一笔。成交只存在本机。"],
+    ["1 · 把成交记进来", "导入券商导出的成交单（CSV / Excel 另存的表格），或者手动记一笔。成交只存在本机。"],
     ["2 · 给每笔标上打法和止损", "打板、低吸、接力……按没按计划、下单时的止损。入场那天的情绪和板位会自动对上。"],
-    ["3 · 回来看哪里亏的", "记满十来笔,就能看出情绪弱的日子是不是更差、计划外的单子是不是亏得更多。"],
+    ["3 · 回来看哪里亏的", "记满十来笔，就能看出情绪弱的日子是不是更差、计划外的单子是不是亏得更多。"],
   ];
   return (
     <section className="panel p-4 sm:p-5">
       <h2 className="text-title font-semibold text-1">还没有交易记录</h2>
-      <p className="mt-1 text-caption text-3">交易日志按你自己的成交算盈亏、对上当天盘面,只统计你自己的历史行为,不给买卖建议。</p>
+      <p className="mt-1 text-caption text-3">交易日志按你自己的成交算盈亏、对上当天盘面，只统计你自己的历史行为，不给买卖建议。</p>
       <div className="jr-steps mt-4">
         {steps.map(([h, t]) => <div key={h} className="jr-step"><b>{h}</b><p className="mt-1 text-caption text-2">{t}</p></div>)}
       </div>

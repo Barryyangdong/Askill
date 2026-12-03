@@ -24,7 +24,6 @@ import { ThemeSwitch } from "@/components/ui/ThemeSwitch";
 import { WorkspaceJourney } from "../WorkspaceJourney";
 import { WorkspaceNavigation } from "../WorkspaceNavigation";
 import { UpdateBanner } from "./UpdateBanner";
-import "./layout.css";
 import { useTheme } from "@/hooks/useTheme";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { storageGet, storageSet } from "@/lib/storage";
@@ -298,7 +297,8 @@ export function Layout() {
         e.preventDefault(); setMobileOpen(false);
         requestAnimationFrame(() => mainRef.current?.focus());
       }}>跳到内容</a>
-      <div className="flex h-dvh overflow-hidden" data-mobile-tabbar={mobile || undefined}>
+      {/* has-mobile-tabbar：告诉 AI 半屏抽屉底部导航有多高，抽屉停在它上面，不盖住底部 Tab */}
+      <div className={cn("flex h-dvh overflow-hidden", mobile && "has-mobile-tabbar")}>
         {mobile && mobileOpen && <button className="fixed inset-0 z-40 bg-black/60" tabIndex={-1}
           aria-label="关闭导航遮罩" onClick={closeMobileNav} />}
         <aside ref={sidebarRef} aria-label="产品侧栏" className={cn(

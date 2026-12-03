@@ -169,7 +169,7 @@ test("最近做了什么:进门是最近一个有交易的日子;逐笔里的情
 test("哪里亏的:体检读数、分组表、权益曲线都在,亏损是绿色", async () => {
   const { html, text } = await render("LossTab.tsx", "LossTab", { v: VIEW, env: done(ENV), excursion: { state: "loading" }, hide: false });
   assert.match(text, /自我体检/);
-  assert.match(text, /共 5 笔\(3 笔有盈亏\)/);
+  assert.match(text, /共 5 笔（3 笔有盈亏）/);
   assert.match(html, /class="[^"]*text-success[^"]*">-2,055\.71</);
   assert.match(html, /class="[^"]*text-danger[^"]*">\+9\.84%</);
   for (const t of ["按情绪环境", "按当时板位", "按打法", "按持有周期", "权益曲线的形状", "最近还在状态上吗", "值得回头看一眼的"]) assert.match(text, new RegExp(t));
@@ -184,7 +184,7 @@ test("记一笔、费率收进抽屉:费率还是初值要标出来;新记一笔
   const fee = await render("forms.tsx", "FeeSettings", { settings: VIEW.settings, act: noop });
   assert.match(fee.text, /还在用初值/);
   const rec = await render("forms.tsx", "RecordForm", { today: VIEW.today, playbooks: VIEW.playbooks, hide: false, act: noop, openShares: () => undefined });
-  assert.match(rec.html, /<option value="" selected="">打法\(不填\)<\/option>/);
+  assert.match(rec.html, /<option value="" selected="">打法（不填）<\/option>/);
 });
 
 test("交易记录:隐私模式下金额、股数、止损价遮掉,百分比照常", async () => {
@@ -201,7 +201,7 @@ test("哪里亏的:环境视图还在取写「加载中」,没取到写原因;�
   assert.match(loading.text, /按入场日环境分组加载中…/);
   assert.match(loading.text, /按打法/);
   const failed = await render("LossTab.tsx", "LossTab", { v: VIEW, env: { state: "failed", why: "东财接口 502" }, excursion: { state: "loading" }, hide: false });
-  assert.match(failed.text, /按入场日环境分组这次没取到:东财接口 502/);
+  assert.match(failed.text, /按入场日环境分组这次没取到：东财接口 502/);
   assert.doesNotMatch(failed.text, /情绪强/);
 });
 
@@ -271,7 +271,7 @@ test("收件箱备注在隐私模式下遮住金额和股数", async () => {
   const inbox = { ...VIEW.inbox, items: VIEW.inbox.items.map((item, i) => i === 0 ? { ...item, note: "买入100股，占用12000元" } : item) };
   const { text } = await render("LossTab.tsx", "LossTab", { v: { ...VIEW, inbox }, env: done(ENV), excursion: { state: "loading" }, hide: true });
   assert.doesNotMatch(text, /100股|12000元/);
-  assert.match(text, /备注:••••/);
+  assert.match(text, /备注：••••/);
 });
 
 test("模式卡:版本表、样本不足不比较", async () => {
@@ -349,7 +349,7 @@ test("单笔详情:成交逐笔、价位小图、算上分红;隐私模式遮价
   const base = VIEW.rows.find((r) => r.symbol === "002002")!;
   const r = { ...base, episode: { ...base.episode!, dividends: 500 } };
   const shown = await render("TradeDetail.tsx", "TradeDetail", { r, v: VIEW, env: done(ENV), hide: false, act: noop });
-  assert.match(shown.text, /成交\(2 笔\)/);
+  assert.match(shown.text, /成交（2 笔）/);
   assert.match(shown.html, /<svg[^>]*aria-label="这一轮成交价位的先后"/);
   assert.match(shown.text, /18\.5/);
   assert.match(shown.text, /算上分红是 -2,540 元/);

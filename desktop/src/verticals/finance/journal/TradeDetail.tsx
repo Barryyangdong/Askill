@@ -52,7 +52,7 @@ export function TradeDetail({ r, v, env, hide, act, onDone }: { r: JournalRow; v
   const withDiv = withDividends(ep);
   const drop = async () => {
     if (!r.tag_id) return;
-    const ask = r.kind === "manual" ? "删掉这条补记?删了不能恢复。" : "清掉这笔交易的标注(打法、按计划、备注、止损)?成交流水不受影响。";
+    const ask = r.kind === "manual" ? "删掉这条补记？删了不能恢复。" : "清掉这笔交易的标注（打法、按计划、备注、止损）？成交流水不受影响。";
     if (!window.confirm(ask)) return;
     setMsg("");
     try { await act({ action: "delete_tag", id: r.tag_id }); if (r.kind === "manual") onDone?.(); } catch (err) { setMsg(err instanceof Error ? err.message : String(err)); }
@@ -69,18 +69,18 @@ export function TradeDetail({ r, v, env, hide, act, onDone }: { r: JournalRow; v
 
       {ep && (
         <div className="metric-strip -mx-4 border-y border-line">
-          <Tile k={ep.closed ? "净盈亏(元)" : "已卖部分(元)"} v={hideIf(hide, moneySigned(ep.realized_pnl))} cls={tone(ep.realized_pnl)}
-            sub={ep.gross_pnl !== null && ep.fees !== null ? <>毛 {hideIf(hide, moneySigned(ep.gross_pnl))} − 费 {hideIf(hide, money(ep.fees))}{ep.fees_are_estimated ? "(估)" : ""}</> : undefined} />
-          <Tile k="最多占用(元)" v={hideIf(hide, money(ep.amount))} sub="不含费用" />
+          <Tile k={ep.closed ? "净盈亏（元）" : "已卖部分（元）"} v={hideIf(hide, moneySigned(ep.realized_pnl))} cls={tone(ep.realized_pnl)}
+            sub={ep.gross_pnl !== null && ep.fees !== null ? <>毛 {hideIf(hide, moneySigned(ep.gross_pnl))} − 费 {hideIf(hide, money(ep.fees))}{ep.fees_are_estimated ? "（估）" : ""}</> : undefined} />
+          <Tile k="最多占用（元）" v={hideIf(hide, money(ep.amount))} sub="不含费用" />
           <Tile k="持有" v={ep.hold_days === null ? "—" : `${ep.hold_days} 天`} sub={ep.closed ? `${ep.first_buy} → ${ep.last_sell}` : `${ep.first_buy} 起`} />
-          {!ep.closed && <Tile k="还剩(股)" v={hideIf(hide, sharesText(ep.open_shares))} />}
+          {!ep.closed && <Tile k="还剩（股）" v={hideIf(hide, sharesText(ep.open_shares))} />}
         </div>
       )}
 
       {ep && (
         <section>
-          <h3 className="mb-1.5 text-micro text-3">成交({ep.fills.length} 笔)</h3>
-          {hide ? <p className="text-3">隐私模式下不画价位图:点的高低就是你的成交价。</p> : <FillsChart fills={ep.fills} avg={ep.has_split ? null : ep.avg_cost} />}
+          <h3 className="mb-1.5 text-micro text-3">成交（{ep.fills.length} 笔）</h3>
+          {hide ? <p className="text-3">隐私模式下不画价位图：点的高低就是你的成交价。</p> : <FillsChart fills={ep.fills} avg={ep.has_split ? null : ep.avg_cost} />}
           <table className="num mt-1 w-full text-caption">
             <thead>
               <tr className="border-b border-line text-micro text-3">
@@ -101,11 +101,11 @@ export function TradeDetail({ r, v, env, hide, act, onDone }: { r: JournalRow; v
           </table>
           <div className="mt-2 space-y-1 text-micro text-2">
             {ep.dividends > 0 && (
-              <p>这一轮到账现金分红 {hideIf(hide, money(ep.dividends))} 元,没算进上面的盈亏(和「我的股票」同口径)。除权让卖价变低,
+              <p>这一轮到账现金分红 {hideIf(hide, money(ep.dividends))} 元，没算进上面的盈亏（和「我的股票」同口径）。除权让卖价变低，
                 {withDiv !== null ? <>算上分红是 <b className={tone(withDiv)}>{hideIf(hide, moneySigned(withDiv))}</b> 元。</> : "卖完后算上分红再看。"}</p>
             )}
-            {ep.has_split && <p>中间有送转:股数按比例变,总成本不变。</p>}
-            {ep.from_opening && <p>从期初持仓开始记:第一天不是真实买入日,持有天数偏短。</p>}
+            {ep.has_split && <p>中间有送转：股数按比例变，总成本不变。</p>}
+            {ep.from_opening && <p>从期初持仓开始记：第一天不是真实买入日，持有天数偏短。</p>}
             {ep.settlement_warning && <p className="text-warning">{ep.settlement_warning}。</p>}
           </div>
         </section>
@@ -121,7 +121,7 @@ export function TradeDetail({ r, v, env, hide, act, onDone }: { r: JournalRow; v
           <p><span className="text-3">计划 </span>止损 {r.planned_stop === null ? "没写" : hideIf(hide, String(r.planned_stop))}
             {r.planned_target !== null && ` · 目标 ${hideIf(hide, String(r.planned_target))}`}
             {r.plan_late && <span className="ml-1 text-warning">事后补</span>}
-            {r.plan_before_split && <span className="ml-1 text-warning">送转前写的,价位要按送转后的重写</span>}</p>
+            {r.plan_before_split && <span className="ml-1 text-warning">送转前写的，价位要按送转后的重写</span>}</p>
         )}
         {r.note && <p className="whitespace-pre-wrap"><span className="text-3">备注 </span><span className="text-2">{note}</span></p>}
       </section>

@@ -17,7 +17,7 @@ import { InfoTip } from '../review/blocks/InfoTip';
 import { Num } from './ui/Num';
 import { StockLink } from './StockLink';
 import { mentorTimeStamp } from './MentorResearchTime';
-import { AttitudeTag, Block, Labeled, Prose, SimulatedTag, type ProseContext } from './mentorParts';
+import { AttitudeTag, Block, ElapsedSince, Labeled, Prose, SimulatedTag, type ProseContext } from './mentorParts';
 import { useLiveQuotes } from '../hooks/useLiveQuotes';
 
 const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
@@ -220,6 +220,18 @@ function Reading({entry, persona, versions, codes, quotes}: {
   </>;
 }
 
+/**
+ * 生成中的等待说明：已经等了多久、通常要多久、离开这页会怎样。
+ * 不画进度条：模型写到哪一步无从得知，只报真实的已用时间。
+ */
+export function JournalWait({since, brain, now}: {since: number; brain?: string; now?: number}) {
+  return <p className="mh-wait" role="status">
+    已用 <ElapsedSince since={since} now={now}/>。
+    {brain === 'WorkBuddy' ? 'WorkBuddy 写一篇通常要 2–4 分钟' : '写一篇通常要几分钟'}，数字没核对上会重写一稿，时间会更长。
+    离开这页也会接着写完，回来就能看到。
+  </p>;
+}
+
 export interface JournalViewProps {
   mentorName: string;
   list: JournalList;
@@ -229,6 +241,10 @@ export interface JournalViewProps {
   latestDate?: string;
   aiReady: boolean;
   busy?: boolean;
+  /** 这次生成从什么时候开始（毫秒时间戳）；给了才显示已用时间 */
+  busySince?: number;
+  /** 当前接入的 AI 名字，如 WorkBuddy；用来说通常要多久 */
+  brain?: string;
   error?: string;
   /** 盯的票：股票名 → 代码。查到的才能点开个股抽屉 */
   codes?: Record<string, string>;
@@ -242,7 +258,7 @@ const NO_CODES: Record<string, string> = {};
 const NO_QUOTES: Record<string, WatchQuote> = {};
 
 /** 「今天怎么看」的展示部分：只按 props 渲染，取数和生成在 MentorJournalDesk 里。没有人格档案时不渲染。 */
-export function MentorJournalView({mentorName, list, date, latestDate, aiReady, busy, error, codes = NO_CODES, quotes = NO_QUOTES, onGenerate, onDate}: JournalViewProps) {
+export function MentorJournalView({mentorName, list, date, latestDate, aiReady, busy, busySince, brain, error, codes = NO_CODES, quotes = NO_QUOTES, onGenerate, onDate}: JournalViewProps) {
   if (!list.available) return null;
   const {persona, days} = list;
   const shownDate = date || latestDate || days[0]?.date || '';
@@ -275,6 +291,7 @@ export function MentorJournalView({mentorName, list, date, latestDate, aiReady, 
 
     {busy && <section className="mh-block mh-pad mh-pending" aria-label="正在生成">
       <p>{mentorName}正在看{date ? <> <span className="num">{date}</span> </> : '最近一个交易日'}的盘：读当日盘面，逐张过模式卡，写完再核对数字。</p>
+      {busySince !== undefined && <JournalWait since={busySince} brain={brain}/>}
       <DataState loading skeleton="text" rows={4} source="AI"/>
     </section>}
     {!busy && error && <section className="mh-block mh-pad"><DataState error={error} errorTitle="这次没看成" onRetry={aiReady ? onGenerate : undefined}/></section>}
@@ -303,10 +320,13 @@ export function MentorJournalDesk({mentor, date, latestDate, onDate, revision = 
   const [loadError, setLoadError] = useState('');
   const [retry, setRetry] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [busySince, setBusySince] = useState<number>();
   const [error, setError] = useState('');
   const writing = useRef<AbortController | null>(null);
   useSyncExternalStore(subscribeRuntime, mentorRuntimeKey, () => 'none');
-  const aiReady = readAiRuntime().status === 'ok';
+  const runtime = readAiRuntime();
+  const aiReady = runtime.status === 'ok';
+  const brain = runtime.config?.source.provider === 'cli-codebuddy' ? 'WorkBuddy' : undefined;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -323,7 +343,7 @@ export function MentorJournalDesk({mentor, date, latestDate, onDate, revision = 
     if (writing.current) return;
     const controller = new AbortController();
     writing.current = controller;
-    setBusy(true); setError('');
+    setBusy(true); setBusySince(Date.now()); setError('');
     try {
       const {entry, versions} = await writeJournal(mentor.id, date || undefined, controller.signal);
       if (controller.signal.aborted) return;
@@ -363,7 +383,7 @@ export function MentorJournalDesk({mentor, date, latestDate, onDate, revision = 
   }, [live.quotes, shown?.date]);
 
   if (list && !list.available) return null;
-  return list ? <MentorJournalView mentorName={mentor.name} list={list} date={date} latestDate={latestDate} aiReady={aiReady} busy={busy} error={error}
+  return list ? <MentorJournalView mentorName={mentor.name} list={list} date={date} latestDate={latestDate} aiReady={aiReady} busy={busy} busySince={busySince} brain={brain} error={error}
     codes={codes} quotes={quotes} onGenerate={() => void generate()} onDate={onDate}/>
     : <DataState loading={!loadError} error={loadError} errorTitle="手记没读到" onRetry={() => setRetry(n => n + 1)} skeleton="text" rows={4} className="mh-block mh-pad"/>;
 }

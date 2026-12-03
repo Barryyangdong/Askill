@@ -98,6 +98,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { dispatchKeyDown, isImeComposing } from "../src/core/lib/hotkeys.ts";
+import { feedHasFocus } from "../src/verticals/finance/review/feed/nav.ts";
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "src");
 const ev = (key: string, extra: Record<string, unknown> = {}) => {
@@ -149,32 +150,44 @@ test("全局快捷键不占拼音首字母：没有 G 序列，单字母只用�
   assert.deepEqual(typed, ["g", "j"], "第一个字母就打开精灵，后面的字母进精灵的输入框");
 });
 
-test("盘面两种模式的键位：信息流不占数字键（敲代码进键盘精灵），沉浸式 0–6 切场景；F 在输入框里不触发", () => {
+test("盘面两种模式的键位：信息流不占数字键和裸字母（拼音进键盘精灵），沉浸式 0–6 切场景；Shift+F 在输入框里不触发", () => {
   const specsOf = (file: string) => {
     const src = fs.readFileSync(path.join(SRC, file), "utf8");
     return [...src.matchAll(/useHotkey\(\s*(\[[^\]]*\]|"[^"]*")/g)].flatMap((m) => [...m[1]!.matchAll(/"([^"]+)"/g)].map((x) => x[1]!));
   };
-  // 信息流页面登记的键：吸顶条（章节跳转）+ 沉浸式入口。没有数字键，章节跳转是 J/K 和 Shift+↓/↑
+  // 信息流页面登记的键：吸顶条（章节跳转）+ 沉浸式入口。没有数字键；J / K 只在焦点落在信息流里时生效
   const feed = [...specsOf("verticals/finance/review/feed/FeedBar.tsx"), ...specsOf("verticals/finance/immersive/entry.tsx")];
   assert.deepEqual(feed.filter((s) => /^[0-9]$/.test(s)), [], "信息流不登记数字键");
-  assert.deepEqual([...feed].sort(), ["f", "j", "k", "shift+down", "shift+up"]);
+  assert.deepEqual([...feed].sort(), ["j", "k", "shift+down", "shift+f", "shift+up"]);
+  const feedRoot = { tagName: "DIV" };
+  const inside = { tagName: "SECTION" };
+  const bar = { closest: () => ({ contains: (n: unknown) => n === feedRoot || n === inside }) };
   const fired: string[] = [];
-  const entries = feed.map((s) => entry(s, () => { fired.push(s); }));
+  // 和 FeedBar 一样：J / K 焦点不在信息流里时返回 false，往下交给键盘精灵
+  const entries = feed.map((s) => entry(s, (e: { target?: unknown }) => {
+    if ((s === "j" || s === "k") && !feedHasFocus(e.target, bar)) return false;
+    fired.push(s);
+  }));
   const elf: string[] = [];
   const run = (e: ReturnType<typeof ev>) => dispatchKeyDown(e, { entries, pending: null, now: 0, isMac: false, unhandled: (x: { key: string }) => { elf.push(x.key); return true; } });
   for (const k of ["6", "0", "0", "5", "1", "9"]) run(ev(k));
   assert.deepEqual([fired, elf.join("")], [[], "600519"], "直接敲 600519：每一位都交给键盘精灵");
   assert.ok(["0", "3", "6"].every((k) => isElfKey({ key: k, target: body })));
-  // J / K、Shift+↓ / Shift+↑ 换章；裸的 ↓ ↑ 留给页面滚动
-  run(ev("j")); run(ev("k")); run(ev("ArrowDown", { shiftKey: true })); run(ev("ArrowUp", { shiftKey: true })); run(ev("ArrowDown"));
-  assert.deepEqual(fired, ["j", "k", "shift+down", "shift+up"]);
-  // F 进沉浸式：输入框 / 文本域 / 可编辑区里不触发，按着修饰键（⌘F / Ctrl+F 页内查找）也不触发
+  // 焦点不在信息流里：拼音 jdf、kdxf、fl 每个字母都交给键盘精灵
+  elf.length = 0;
+  for (const k of [..."jdf", ..."kdxf", ..."fl"]) run(ev(k));
+  assert.deepEqual([fired, elf.join("")], [[], "jdfkdxffl"], "F / J / K 开头的拼音照常唤起键盘精灵");
+  // Shift+↓ / Shift+↑ 随时换章；J / K 只在信息流里换章；裸的 ↓ ↑ 留给页面滚动
+  run(ev("ArrowDown", { shiftKey: true })); run(ev("ArrowUp", { shiftKey: true })); run(ev("ArrowDown"));
+  run(ev("j", { target: inside })); run(ev("k", { target: feedRoot }));
+  assert.deepEqual(fired, ["shift+down", "shift+up", "j", "k"]);
+  // Shift+F 进沉浸式：输入框 / 文本域 / 可编辑区里不触发，按着修饰键、输入法组字时也不触发；裸 F 不进
   fired.length = 0;
-  for (const target of [input, { tagName: "TEXTAREA" }, { tagName: "DIV", isContentEditable: true }, { tagName: "DIV", getAttribute: () => "textbox" }]) run(ev("f", { target }));
-  run(ev("f", { ctrlKey: true })); run(ev("f", { metaKey: true })); run(ev("f", { isComposing: true }));
-  assert.deepEqual(fired, [], "在打字的地方、带修饰键、输入法组字时 F 都不进沉浸式");
-  run(ev("f"));
-  assert.deepEqual(fired, ["f"]);
+  for (const target of [input, { tagName: "TEXTAREA" }, { tagName: "DIV", isContentEditable: true }, { tagName: "DIV", getAttribute: () => "textbox" }]) run(ev("F", { target, shiftKey: true }));
+  run(ev("F", { shiftKey: true, ctrlKey: true })); run(ev("F", { shiftKey: true, metaKey: true })); run(ev("F", { shiftKey: true, isComposing: true })); run(ev("f"));
+  assert.deepEqual(fired, [], "在打字的地方、带修饰键、输入法组字时 Shift+F 都不进沉浸式；裸 F 归键盘精灵");
+  run(ev("F", { shiftKey: true }));
+  assert.deepEqual(fired, ["shift+f"]);
   assert.doesNotMatch(fs.readFileSync(path.join(SRC, "verticals/finance/immersive/entry.tsx"), "utf8"), /allowInInput/);
   // 沉浸式里数字 0–6 切场景（7–9 不占），题材看板 0–3；速查浮层的脚注跟着改口
   // 看板外壳（immersive/shell.tsx）按场景数登记数字键：useHotkey(sceneDigits(count), …)
@@ -204,52 +217,6 @@ test("所有自己处理按键的地方都先看输入法是否在组字", () =>
     return /onKeyDown=|["']keydown["']/.test(s) && !s.includes("isImeComposing");
   }).map((f) => path.relative(SRC, f));
   assert.deepEqual(missing, []);
-});
-
-test("盘面的 F / J / K 不再吞拼音：先压住，接着敲字母就整串进键盘精灵，没接着敲才执行", () => {
-  const fired: string[] = [];
-  const elf: string[] = [];
-  let held: { key: string; fire: () => void } | null = null;
-  const entries = ["f", "j", "k", "i"].map((s) => entry(s, () => { fired.push(s); }));
-  const env = () => ({
-    entries, pending: null, now: 0, isMac: false,
-    sequenceFallback: (keys: string) => { elf.push(keys); },
-    unhandled: (x: { key: string }) => { elf.push(x.key); return true; },
-    held: () => held, release: () => { held = null; }, hold: (h: { key: string; fire: () => void }) => { held = h; },
-  });
-  const run = (e: ReturnType<typeof ev>) => dispatchKeyDown(e, env());
-  // fzzq：F 压住，z 接上 → 「fz」进精灵，F 不执行
-  const f = ev("f");
-  run(f);
-  assert.equal(f.defaultPrevented, true, "压住的键不往下传");
-  assert.deepEqual(fired, []);
-  run(ev("z"));
-  assert.deepEqual([fired, elf], [[], ["fz"]]);
-  assert.equal(held, null);
-  // 单按 J：超时后执行（这里手动触发超时）
-  run(ev("j"));
-  const timeout = held as { fire: () => void } | null;
-  held = null; timeout!.fire();
-  assert.deepEqual(fired, ["j"]);
-  // J 再 J（连按两下换两章）：第二下先把第一下执行掉，自己再压住
-  fired.length = 0;
-  run(ev("j")); run(ev("j"));
-  assert.deepEqual(fired, ["j"]);
-  assert.equal((held as { key: string } | null)?.key, "j");
-  // 按别的键（Esc、[）：压着的先执行
-  run(ev("Escape"));
-  assert.deepEqual(fired, ["j", "j"]);
-  // 按住连发不压，i 不会打头拼音也不压
-  fired.length = 0;
-  run(ev("k", { repeat: true })); run(ev("i"));
-  assert.deepEqual(fired, ["k", "i"]);
-  assert.equal(held, null);
-  // 压住的键超时后：handler 说不归它管（焦点不在它的区域），照样交给键盘精灵
-  elf.length = 0;
-  const notMine = [entry("k", () => false)];
-  dispatchKeyDown(ev("k"), { ...env(), entries: notMine });
-  const h = held as { fire: () => void } | null; held = null; h!.fire();
-  assert.deepEqual(elf, ["k"]);
 });
 
 test("命令面板旁边写的键位就是真登记的键位（同一份 GLOBAL_KEYS）", () => {

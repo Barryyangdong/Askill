@@ -2,6 +2,7 @@
 // 数据包只放盘面事实、连板天梯个股明细、题材多日轮动、之前的情绪读数和他自己之前的手记；
 // 自己的成交、持仓和交易日志不进这里。
 import fs from "node:fs";
+import { renderPrompt } from "../prompt_catalog.ts";
 import path from "node:path";
 import { z } from "zod";
 import { readJson, sha256Text, writeJson } from "../fsutil.ts";
@@ -9,9 +10,9 @@ import { withLock } from "../ledger.ts";
 import { ChatError } from "../chat.ts";
 import { lightChatTurn } from "../light_chat.ts";
 import { localClock } from "../notify.ts";
-import { checkLlmShape, fetchEndpoint, safePath, ServiceError, type ServiceContext } from "../service.ts";
+import { brainLabelOf, checkLlmShape, fetchEndpoint, safePath, ServiceError, type ServiceContext } from "../service.ts";
 import { readMentorPersona, type MentorPersona } from "./mentor_persona.ts";
-import { buildPersonaReadingPrompt, checkPersonaReading, personaReadingSchema, type PersonaReading, type PersonaReadingInput } from "./mentor_persona_reading.ts";
+import { PERSONA_PROMPT_REFS, buildPersonaReadingPrompt, checkPersonaReading, personaReadingSchema, type PersonaReading, type PersonaReadingInput } from "./mentor_persona_reading.ts";
 import { readMentorViewFrames, type ViewFrame } from "./mentor_view_frames.ts";
 import { dailySeries, READINGS, validDate } from "./shortline/history.ts";
 import { isWeekend } from "./shortline/intraday.ts";
@@ -19,6 +20,8 @@ import { isWeekend } from "./shortline/intraday.ts";
 export interface JournalEntry {
   id: string; mentorId: string; date: string; slot: string; asOf: string; frameId: string; generatedAt: string;
   reading: PersonaReading; unverified: string[]; gaps: string[]; edition: string;
+  /** 溯源(旧版手记没有):这一版用到的提示词版本与写稿的大脑标识(不含地址和 key) */
+  promptRefs?: string[]; model?: string;
 }
 export interface JournalDeps {
   run?: typeof lightChatTurn;
@@ -227,13 +230,14 @@ async function generate(ctx: ServiceContext, mentorId: string, persona: MentorPe
   const { input, gaps } = await gather(ctx, mentorId, persona, frame, deps, now);
   const { context, message } = buildPersonaReadingPrompt(input);
   const outputSchema = z.toJSONSchema(personaReadingSchema);
+  const brain = brainLabelOf(ctx, llm);
   let error = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     let reply: string;
     try {
       // 手记提示词近两万字，本机订阅 Agent 写一稿常要两三分钟；默认两分钟会在快写完时被截断
       const response = await run({ ...ctx, contextText: context, numberGate: false, outputSchema, timeoutMs: 300_000 },
-        { llm, session: "mentor-journal", message: attempt ? message + "\n上一稿没通过校验：" + error + "。改掉这一处，其余照旧，重新提交完整的 JSON。" : message });
+        { llm, session: "mentor-journal", message: attempt ? journalRetryMessage(message, error) : message });
       reply = response.reply;
     } catch (e) {
       if (e instanceof ServiceError) throw e;
@@ -249,6 +253,7 @@ async function generate(ctx: ServiceContext, mentorId: string, persona: MentorPe
         id: sha256Text(JSON.stringify([mentorId, frame.id, generatedAt, checked.reading.journal])).slice(0, 32),
         mentorId, date: frame.date, slot: frame.slot, asOf: frame.asOf, frameId: frame.id, generatedAt,
         reading: checked.reading, unverified: checked.unverified, gaps, edition: persona.edition,
+        promptRefs: PERSONA_PROMPT_REFS(), ...(brain ? { model: brain } : {}),
       };
       const file = dayFile(ctx, mentorId, frame.date);
       const versions = withLock(file, () => {
@@ -299,4 +304,9 @@ export async function writeMentorJournal(ctx: ServiceContext, mentorId: string, 
     pending.set(key, task);
   }
   return task;
+}
+
+/** 手记上一稿没通过校验时的重写要求 */
+export function journalRetryMessage(message: string, error: string): string {
+  return message + "\n" + renderPrompt("finance.persona.retry", { error });
 }

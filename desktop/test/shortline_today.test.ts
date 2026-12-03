@@ -39,11 +39,11 @@ test("各章节独立组织反馈、天梯首板、周期与风险，同一份�
     assert.doesNotMatch(emotion, /<h3[^>]*>(连板天梯|涨停池周期位置|首板明细)/);
     const relay = section("relay");
     assert.match(relay, /id="review-ladder"/);
-    assert.equal((relay.match(/<h3[^>]*>首板明细/g) ?? []).length, 1);
-    assert.doesNotMatch(relay, /<h3[^>]*>(晋级率|梯队结构|封板质量)/);
-    assert.match(section("cycle"), /<h3[^>]*>涨停池周期位置/);
-    assert.match(section("timing"), /<h3[^>]*>首封时段与行业分布/);
-    assert.match(section("risk"), /<h3[^>]*>关键盘面事件/);
+    assert.equal((relay.match(/<h3[^>]*>(?:<[^>]+>)*首板明细/g) ?? []).length, 1);
+    assert.doesNotMatch(relay, /<h3[^>]*>(?:<[^>]+>)*(晋级率|梯队结构|封板质量)/);
+    assert.match(section("cycle"), /<h3[^>]*>(?:<[^>]+>)*涨停池周期位置/);
+    assert.match(section("timing"), /<h3[^>]*>(?:<[^>]+>)*首封时段与行业分布/);
+    assert.match(section("risk"), /<h3[^>]*>(?:<[^>]+>)*关键盘面事件/);
   });
 });
 
@@ -82,7 +82,7 @@ async function renderToday(panels: Record<string, unknown>, day: string | null =
 test("今日情绪：四项读数、反馈矩阵、梯队断层、题材、首板都画出来，数字和真实数据一致", async () => {
   const t = await renderToday(ALL);
   assert.match(t, /复盘日 2026-10-09 ，对比前一交易日 2026-10-08/);
-  assert.match(t, /涨停 \d+ 家\(前一交易日 \d+ 家\)/);
+  assert.match(t, /涨停 \d+ 家（前一交易日 \d+ 家）/);
   // 赚钱效应：中位 +1.95%、翻红率 63%（0.628）、样本 43 只
   assert.match(t, /昨日涨停股表现/);
   assert.match(t, /\+1\.95%/);
@@ -92,7 +92,7 @@ test("今日情绪：四项读数、反馈矩阵、梯队断层、题材、首�
   assert.doesNotMatch(t, /9板 缺/);
   // 反馈矩阵：首板排第一，晋级率 24%
   assert.match(t, /昨日身份 晋级涨停 收红 小跌 跌超5% 跌停 晋级率 首板 \(33\) 8 12 11 1 1 24% 2板 \(3\)/, "反馈矩阵首板排第一");
-  assert.match(t, /个股明细\(10 只,按当天表现从差到好\) 彩蝶实业/, "明细从最差的排起");
+  assert.match(t, /个股明细（10 只，按当天表现从差到好） 彩蝶实业/, "明细从最差的排起");
   // 封板质量两半互补、炸板率口径
   assert.match(t, /43 \+ 26 = 当天涨停 69 家/);
   // 题材事件树与首板名单
@@ -166,14 +166,14 @@ test("连板天梯:反包标「N天M板」;前一天池子没取到时不写晋�
   noPrev.ladder.prev_note = "前一交易日 2026-10-08 的涨停池没取到：没接上的票和晋级数没法算";
   for (const l of noPrev.ladder.levels) Object.assign(l, { base: null, promoted: null, rate: null, fell: [] });
   const t2 = await renderToday({ ...ALL, ladder: done(noPrev) });
-  assert.match(t2, /前一交易日 2026-10-08 的涨停池没取到：没接上的票和晋级数没法算:只列今天各层的名单/);
+  assert.match(t2, /前一交易日 2026-10-08 的涨停池没取到：没接上的票和晋级数没法算：只列今天各层的名单/);
   assert.match(t2, /昨天的池子没取到,晋级算不了/);
   const ladderPart = t2.slice(t2.indexOf("连板天梯"), t2.indexOf("封板质量", t2.indexOf("连板天梯")));
   assert.doesNotMatch(ladderPart, /\d进\d+ \d/, "天梯里不写 x/y(上面晋级率卡片照常)");
   assert.match(t2, /新华传媒/, "名单照常列");
 
   const off = await renderToday({ ...ALL, ladder: done({ date: "2026-10-09", prev_date: "2026-10-08", ladder: { available: false, reason: "2026-10-09 涨停池或炸板 / 跌停池没取到(或当天涨停池为空)" } }) });
-  assert.match(off, /连板天梯没取到:2026-10-09 涨停池或炸板/);
+  assert.match(off, /连板天梯没取到：2026-10-09 涨停池或炸板/);
   assert.match(off, /昨日涨停股表现/, "其他块照常显示");
   await withRenderer(async (r) => {
     const { ladderSummary } = await r.load("/src/verticals/finance/shortline/BoardLadderPanel.tsx");
@@ -256,7 +256,7 @@ test("亏钱效应口径:跌停制度写出两次改制的日期,和取数层算
     assert.doesNotMatch(LIMIT_RULES_TEXT, /创业科创 20%|ST 主板 5%/, "旧的不分日期说法不留");
   });
   const panels = readFileSync(new URL("../src/verticals/finance/shortline/FactsPanels.tsx", import.meta.url), "utf8");
-  assert.match(panels, /caliber=\{"样本 = 昨日涨停池全部个股,收盘对收盘。\\n" \+[\s\S]{0,200}LIMIT_RULES_TEXT \+ "\\n" \+/, "亏钱效应的口径说明用的就是这段");
+  assert.match(panels, /caliber=\{"样本 = 昨日涨停池全部个股，收盘对收盘。\\n" \+[\s\S]{0,200}LIMIT_RULES_TEXT \+ "\\n" \+/, "亏钱效应的口径说明用的就是这段");
 });
 
 test("窄屏摘要显示同日关键值、负数和缺失占位，并保留完整统计", async () => {

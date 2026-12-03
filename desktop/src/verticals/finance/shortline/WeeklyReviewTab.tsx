@@ -61,27 +61,27 @@ export function MyWeekCard({ view, from, to, hide }: { view: JournalView | null;
   const head = (
     <p className="mb-2 flex flex-wrap items-baseline gap-x-2 text-body font-semibold text-1">
       <span className="inline-flex items-center gap-1.5"><BookOpenCheck className="h-4 w-4 text-3" /> 本周我的交易</span>
-      <span className="text-micro font-normal text-3">{md(from)} 到 {md(to)} · 只在本机算、只在这里显示,不发给 AI</span>
+      <span className="text-micro font-normal text-3">{md(from)} 到 {md(to)} · 只在本机算、只在这里显示，不发给 AI</span>
     </p>
   );
   if (!view) return <div className="panel p-4">{head}<p className="text-caption text-3">交易日志读取中…</p></div>;
-  if (!view.available) return <div className="panel p-4">{head}<p className="text-caption text-3">交易日志暂时算不了:{view.reason}</p></div>;
+  if (!view.available) return <div className="panel p-4">{head}<p className="text-caption text-3">交易日志暂时算不了：{view.reason}</p></div>;
   const w = weekTrades(safeArray<JournalRow>(view.rows), from, to);
   const done = w.closed + w.manual;
   return (
     <div className="panel p-4">
       {head}
-      {!done && !w.opened ? <p className="text-caption text-3">这一周没有卖光的交易,也没有新开的。</p> : (
+      {!done && !w.opened ? <p className="text-caption text-3">这一周没有卖光的交易，也没有新开的。</p> : (
         <ul className="num space-y-1 text-caption">
           {done > 0 && (
             <li>
-              卖光 <b>{w.closed}</b> 笔{w.manual ? <>、补记 <b>{w.manual}</b> 笔</> : null}:赚 <b className="text-up">{w.win}</b> · 亏 <b className="text-down">{w.loss}</b>
+              卖光 <b>{w.closed}</b> 笔{w.manual ? <>、补记 <b>{w.manual}</b> 笔</> : null}：赚 <b className="text-up">{w.win}</b> · 亏 <b className="text-down">{w.loss}</b>
               {w.even ? <> · 持平 {w.even}</> : null}
               {w.net !== null && <> · 卖光那几笔合计 <b className={tone(w.net)}>{hideIf(hide, moneySigned(w.net))}</b></>}
             </li>
           )}
           {done > 0 && <li className="text-2">按计划 {w.planned} · 没按计划 {w.unplanned}{w.untagged ? ` · 没标 ${w.untagged}` : ""}</li>}
-          {w.opened > 0 && <li className="text-2">这一周新开 {w.opened} 笔(含还没卖完的)</li>}
+          {w.opened > 0 && <li className="text-2">这一周新开 {w.opened} 笔（含还没卖完的）</li>}
         </ul>
       )}
       <Link context={{date:to}} to="/journal" className="mt-2 inline-block text-caption text-2 underline-offset-2 hover:text-1 hover:underline">去交易日志看明细 →</Link>
@@ -112,13 +112,13 @@ export function WeeklyBody({ v }: { v: Shown }) {
         {[v.ai && `${v.ai} 写`, v.when, v.days.length ? `算进来的交易日 ${v.days.map(md).join("、")}` : ""].filter(Boolean).join(" · ")}
       </p>
       {v.settled === false && (
-        <p role="status" className="warn-icon text-caption text-warn">写的时候 {v.date} 还没收盘,那天的数字后来可能变了;收盘后可以再写一版。</p>
+        <p role="status" className="warn-icon text-caption text-warn">写的时候 {v.date} 还没收盘，那天的数字后来可能变了；收盘后可以再写一版。</p>
       )}
       <div className="grid gap-3 md:grid-cols-2">
         {summary && <StageCard s={summary} wide />}
         {parts.map((s) => <StageCard key={s.id} s={s} />)}
       </div>
-      <GapsAndSource gaps={safeArray<string>(v.gaps)} source="AI 按这一周每天的情绪读数、题材、最高标和明日验证对账写(和其余分页同源);数字和证据编号由程序核对。不含个人交易" />
+      <GapsAndSource gaps={safeArray<string>(v.gaps)} source="AI 按这一周每天的情绪读数、题材、最高标和明日验证对账写（和其余分页同源）；数字和证据编号由程序核对。不含个人交易" />
     </div>
   );
 }
@@ -147,7 +147,7 @@ export function WeeklyReviewView({ r, onChanged, myWeek, pick: pickProp, onPick 
   return (
     <div className="space-y-3">
       <Section icon={NotebookPen} title="AI 周报"
-        hint={`写 ${r.week_start} 起这一周(到 ${r.date} 为止):情绪走势、题材轮动、明日验证回看三段各看自己那几块数据、各用一个新对话写,最后汇总并写下周看什么。写完程序逐个核对数字和证据编号。同一周写的几版都存着;写一次要几分钟,可以切去别的页面。`}>
+        hint={`写 ${r.week_start} 起这一周（到 ${r.date} 为止）：情绪走势、题材轮动、明日验证回看三段各看自己那几块数据、各用一个新对话写，最后汇总并写下周看什么。写完程序逐个核对数字和证据编号。同一周写的几版都存着；写一次要几分钟，可以切去别的页面。`}>
         <RunControls running={running} a={a} date={r.date} noun="周报" lastUnsaved={lastUnsaved} startIcon={<NotebookPen />}
           startLabel={versions.length ? "再写一版" : `让 AI 写 ${md(r.week_start)} 这一周的周报`} />
       </Section>
@@ -157,7 +157,7 @@ export function WeeklyReviewView({ r, onChanged, myWeek, pick: pickProp, onPick 
       {running ? <WeeklyBody v={fromRun(running, [])} />
         : shown ? (
           <>
-            <VersionBar versions={versions} shownId={shown.id} onPick={setPick} label="周报版本" lead={`这一周写过 ${versions.length} 版:`}
+            <VersionBar versions={versions} shownId={shown.id} onPick={setPick} label="周报版本" lead={`这一周写过 ${versions.length} 版：`}
               text={(x) => `截至 ${md(x.date)} · ${clock(x.finished_at || x.created_at)}`} />
             <WeeklyBody v={fromSaved(shown)} />
           </>

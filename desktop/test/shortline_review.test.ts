@@ -51,7 +51,7 @@ test("写好的复盘:汇总在前带建议,正文的证据编号换成角标、
     const html = r.html(ReviewView, { r: { ...base, versions: [SAVED, OLDER] }, onChanged: noop });
     const t = textOf(html);
     assert.match(t, /再写一版/);
-    assert.match(t, /这一天写过 2 版: 10-10 18:46\(最新\) 10-10 17:00/);
+    assert.match(t, /这一天写过 2 版： 10-10 18:46（最新） 10-10 17:00/);
     assert.match(t, /Claude订阅 写 · 10-10 18:46 写完/);
     assert.doesNotMatch(t, /还没收盘/, "默认看最新那版(已收盘)");
     const pickedOld = textOf(r.html(ReviewView, { r: { ...base, versions: [SAVED, OLDER] }, onChanged: noop, pick: "v1", onPick: noop }));
@@ -67,16 +67,16 @@ test("写好的复盘:汇总在前带建议,正文的证据编号换成角标、
     assert.doesNotMatch(t.slice(0, t.indexOf("查看依据")), /ev-aaaaaaaaaaaa/, "正文里不露出编号原文(只在查看依据里)");
     assert.match(html, /title="limit_up_count = 69只 \(2026-10-09\) \[ev-aaaaaaaaaaaa\]"/, "角标悬停看原行");
     assert.match(html, /title="资料包里没有 ev-deadbeef0000" class="cursor-help font-semibold text-error">\[\?\]/);
-    assert.match(t, /有 1 处算式重算对不上\(算式是它自己写的\): 「4\+1=6」→ 重算应为 5\.00/);
+    assert.match(t, /有 1 处算式重算对不上（算式是它自己写的）： 「4\+1=6」→ 重算应为 5\.00/);
     assert.match(t, /引了 1 个资料包里没有的证据编号/);
-    assert.match(t, /数字 3 个: 2 个对得上资料包 · 1 个写了算式且重算通过 · 1 个没有交代出处 \(不等于错,但这一档没经过核对\)/);
-    assert.match(t, /查看依据\(2 条\) \[1\] limit_up_count = 69只 \(2026-10-09\) \[ev-aaaaaaaaaaaa\] \[2\] broken_rate/);
+    assert.match(t, /数字 3 个： 2 个对得上资料包 · 1 个写了算式且重算通过 · 1 个没有交代出处\s?（不等于错，但这一档没经过核对）/);
+    assert.match(t, /查看依据（2 条） \[1\] limit_up_count = 69只 \(2026-10-09\) \[ev-aaaaaaaaaaaa\] \[2\] broken_rate/);
     // 没写成 / 跳过:状态 + 原因(去掉错误码前缀),不显示核对
     assert.match(t, /题材 题材事件树、首板名单 没写成 模型没有交回可用的中文正文,已重试一次/, "错误码前缀不给人看");
     assert.match(t, /龙虎榜 上榜只数 跳过 资料都没取到,这一段不写/);
     assert.match(t, /龙头 最高标 最高 9 板。/);
     assert.doesNotMatch(t.slice(t.indexOf("龙头 最高标")), /数字 0 个/, "没有数字不写核对行");
-    assert.match(t, /首板名单\(按首封时间\):共 57 条记录.*来源:AI 按这一天/);
+    assert.match(t, /首板名单\(按首封时间\):共 57 条记录.*来源：AI 按这一天/);
   });
 });
 
@@ -97,7 +97,7 @@ test("这晚的条件锁了:AI 建议照样显示,不给「加进明日验证」
     assert.match(open, /加进明日验证/);
     const locked = textOf(r.html(ReviewBody, { v, r: base, plan: { locked: true, onAdopted: noop } }));
     assert.match(locked, /AI 建议明天看这几个读数 涨停家数 上升/);
-    assert.match(locked, /下一个交易日已开盘竞价,这晚的条件锁了,建议只作参考。/);
+    assert.match(locked, /下一个交易日已开盘竞价，这晚的条件锁了，建议只作参考。/);
     assert.doesNotMatch(locked, /加进明日验证/);
   });
 });
@@ -138,7 +138,7 @@ test("没写过 / 正在写 / 刚才那次没存下来;旧版是没收盘时写�
     assert.match(shown, /Claude订阅 写 · 10-10 18:46 写完/, "没存下的那次不挡住已存的版本");
 
     const old = textOf(r.html(ReviewBody, { v: { ...OLDER, stages: OLDER.sections, when: "x" }, r: base }));
-    assert.match(old, /写的时候 2026-10-09 还没收盘,里面的数字后来可能变了/);
+    assert.match(old, /写的时候 2026-10-09 还没收盘，里面的数字后来可能变了/);
     assert.match(old, /数字和证据编号由程序核对/);
     // 旧版导入的:不能说「由程序核对」,改说原文照搬;导入时写进 gaps 的提示照常显示
     const imp = { ...OLDER, imported: true, ai: "旧版导入(deepseek)", gaps: ["从旧版导入:原文照搬,数字和证据编号没有按新版规则重新核对"],
@@ -146,7 +146,7 @@ test("没写过 / 正在写 / 刚才那次没存下来;旧版是没收盘时写�
     const impText = textOf(r.html(ReviewBody, { v: { ...imp, stages: imp.sections, when: "x" }, r: base }));
     assert.match(impText, /旧版导入\(deepseek\) 写/);
     assert.match(impText, /从旧版导入:原文照搬,数字和证据编号没有按新版规则重新核对/);
-    assert.match(impText, /来源:旧版 Vibe AStock 当时写的复盘,原文照搬;证据编号对照的是旧版当时的资料包,数字没有重算/);
+    assert.match(impText, /来源：旧版 Vibe AStock 当时写的复盘，原文照搬；证据编号对照的是旧版当时的资料包，数字没有重算/);
     assert.doesNotMatch(impText, /由程序核对/);
     // 条件已经直接导进「明日验证」:只剩说明、没有可点的建议,标题不再说「AI 建议」
     assert.match(impText, /明日验证 旧版这一晚的明日验证条件已经导进「明日验证」/);

@@ -26,7 +26,7 @@ test("每类事件都有归组;台账三类归「我的台账」;不用红绿(�
   const kinds = ["disclosure", "lockup", "dividend", "earnings", "macro", "criterion", "review", "action"] as const;
   for (const k of kinds) assert.ok(KIND_META[k], k);
   assert.deepEqual(kinds.filter((k) => KIND_META[k].group === "ledger"), ["criterion", "review", "action"]);
-  for (const k of kinds) assert.doesNotMatch(KIND_META[k].tone, /red-|green-|emerald-|rose-/, k);
+  assert.ok(kinds.every((k) => !("tone" in KIND_META[k])), "事件类别不带颜色：日历上的事件不用红绿，也不再留没人用的色值");
 });
 
 test("前端调用:GET /view/calendar,参数只带天数和是否重新取", async () => {
