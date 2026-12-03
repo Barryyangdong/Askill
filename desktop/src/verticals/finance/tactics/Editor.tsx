@@ -3,6 +3,7 @@
  * 填得对不对由服务端（Python 的 validate）判，错误逐条显示在对应的条件旁边。
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Floating } from "./Floating";
 import { ChevronDown, Plus, Trash2, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -56,28 +57,30 @@ export function IndicatorPicker({ indicators, layer, value, onPick, only, label,
   const [q, setQ] = useState("");
   const anchor = useRef<HTMLSpanElement>(null);
   const current = indicators.find((i) => i.id === value);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => { if (!anchor.current?.contains(e.target as Node)) setOpen(false); };
-    document.addEventListener("mousedown", away);
-    return () => document.removeEventListener("mousedown", away);
-  }, [open]);
+  const done = () => { setOpen(false); setQ(""); anchor.current?.querySelector("button")?.focus(); };
   return (
     <span className="tc-pop-anchor" ref={anchor}>
       <button type="button" aria-haspopup="listbox" aria-expanded={open} aria-label={label} onClick={() => setOpen(!open)}
+        onKeyDown={(e) => { if (e.key === "ArrowDown" && !open) { e.preventDefault(); setOpen(true); } }}
         className="inline-flex h-7 max-w-[13rem] items-center gap-1 rounded border border-line-strong bg-selected px-2 text-caption text-1 hover:bg-layer">
         <span className="truncate">{current?.label ?? (value || "选指标")}</span><ChevronDown className="h-3 w-3 shrink-0 text-3" strokeWidth={1.75} />
       </button>
-      {open && (
-        <div className="tc-pop" role="listbox" aria-label={label}
-          onKeyDown={(e) => { if (e.key === "Escape" && !isImeComposing(e)) { e.stopPropagation(); setOpen(false); } }}>
-          <div className="sticky top-0 border-b border-line bg-layer p-1.5">
-            <Input size="sm" block autoFocus placeholder="搜指标" aria-label="搜指标" value={q} onChange={(e) => setQ(e.target.value)} />
-          </div>
-          <IndicatorList indicators={indicators} layer={layer} q={q} value={value} only={only} onPick={(i) => { onPick(i); setOpen(false); setQ(""); }} />
-        </div>
-      )}
+      <IndicatorFloat open={open} anchor={anchor} label={label} q={q} onQ={setQ} onClose={() => setOpen(false)}>
+        <IndicatorList indicators={indicators} layer={layer} q={q} value={value} only={only} onPick={(i) => { onPick(i); done(); }} />
+      </IndicatorFloat>
     </span>
+  );
+}
+
+/** 指标列表的浮层：上面是搜索框（打开就落焦点，↓ 进列表），下面是分组的指标。画在 body 下，不被抽屉的滚动区裁掉 */
+function IndicatorFloat({ open, anchor, label, q, onQ, onClose, children }: { open: boolean; anchor: React.RefObject<HTMLSpanElement | null>; label: string; q: string; onQ: (v: string) => void; onClose: () => void; children: ReactNode }) {
+  return (
+    <Floating open={open} anchor={anchor} onClose={onClose} label={label} role="listbox" width="22rem" maxHeight={320}>
+      <div className="sticky top-0 z-10 border-b border-line bg-layer p-1.5">
+        <Input size="sm" block autoFocus placeholder="搜指标（↓ 进列表，回车选中）" aria-label="搜指标" value={q} onChange={(e) => onQ(e.target.value)} />
+      </div>
+      {children}
+    </Floating>
   );
 }
 
@@ -182,23 +185,12 @@ export function AddCondition({ indicators, layer, disabled, onAdd }: { indicator
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const anchor = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => { if (!anchor.current?.contains(e.target as Node)) setOpen(false); };
-    document.addEventListener("mousedown", away);
-    return () => document.removeEventListener("mousedown", away);
-  }, [open]);
   return (
     <span className="tc-pop-anchor" ref={anchor}>
       <Button size="sm" variant="ghost" icon={<Plus />} disabled={disabled} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen(!open)}>加条件</Button>
-      {open && (
-        <div className="tc-pop" role="listbox" aria-label="选指标" onKeyDown={(e) => { if (e.key === "Escape" && !isImeComposing(e)) { e.stopPropagation(); setOpen(false); } }}>
-          <div className="sticky top-0 border-b border-line bg-layer p-1.5">
-            <Input size="sm" block autoFocus placeholder="搜指标" aria-label="搜指标" value={q} onChange={(e) => setQ(e.target.value)} />
-          </div>
-          <IndicatorList indicators={indicators} layer={layer} q={q} onPick={(i) => { onAdd(i); setOpen(false); setQ(""); }} />
-        </div>
-      )}
+      <IndicatorFloat open={open} anchor={anchor} label="选指标" q={q} onQ={setQ} onClose={() => setOpen(false)}>
+        <IndicatorList indicators={indicators} layer={layer} q={q} onPick={(i) => { onAdd(i); setOpen(false); setQ(""); anchor.current?.querySelector("button")?.focus(); }} />
+      </IndicatorFloat>
     </span>
   );
 }

@@ -22,6 +22,10 @@
 .tc-pop { position: absolute; z-index: 70; top: calc(100% + 4px); left: 0; width: min(22rem, 86vw); max-height: 20rem; overflow: auto;
   background: hsl(var(--bg-2)); border: 1px solid hsl(var(--line-strong)); border-radius: var(--radius-float, 8px); box-shadow: var(--shadow-float); }
 .tc-pop[data-align="right"] { left: auto; right: 0; }
+/* 浮层（Floating.tsx）：画在 body 下面，固定定位跟着按钮走，不被抽屉和面板的滚动区裁掉；比抽屉（61）高一层 */
+.tc-float { position: fixed; z-index: 70; overflow: auto; overscroll-behavior: contain;
+  background: hsl(var(--bg-2)); border: 1px solid hsl(var(--line-strong)); border-radius: var(--radius-float, 8px); box-shadow: var(--shadow-float); }
+.tc-pop-item:focus-visible { outline: none; background: hsl(var(--bg-3)); box-shadow: inset 2px 0 0 hsl(var(--accent)); }
 .tc-pop-item { display: flex; align-items: baseline; gap: .5rem; width: 100%; padding: .375rem .625rem; text-align: left; font-size: var(--fs-caption); color: hsl(var(--text-1)); }
 .tc-pop-item:hover, .tc-pop-item[aria-selected="true"] { background: hsl(var(--bg-3)); }
 .tc-pop-item:disabled { color: hsl(var(--text-4)); }
