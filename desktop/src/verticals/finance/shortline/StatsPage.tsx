@@ -131,6 +131,8 @@ export function StatsPage({ day, refreshNonce, onBusy, focus = "weekly" }: ViewT
     suggestions: ["复盘日的情绪在这段时间里算热还是冷,哪几项在两头", "前几天的最高板现在表现如何", "哪种打法相对「全体涨停」基准真的多赚,样本够不够"],
   } : null);
 
+  /** 走势和逐日读数跟着情绪历史:还在取 / 没取到(写原因)分开说 */
+  const waiting = hst.state === "failed" ? `情绪历史没取到(${hst.why || "原因不明"}),这一段画不了。` : "等情绪历史取回来。";
   const jump = (id: SectionId) => document.getElementById(id)?.scrollIntoView?.({ block: "start", behavior: "smooth" });
 
   return (
@@ -154,7 +156,7 @@ export function StatsPage({ day, refreshNonce, onBusy, focus = "weekly" }: ViewT
       </Block>
 
       <Block id="stats-trend" title="走势" note={`六项读数近 ${days} 个交易日,缺数据处断线`}>
-        {h ? <HistoryTrends r={h} /> : <p className="text-caption text-3">等情绪历史取回来。</p>}
+        {h ? <HistoryTrends r={h} /> : <p role="status" className="text-caption text-3">{waiting}</p>}
       </Block>
 
       <Block id="stats-leaders" title="龙头后来" note="固定近 5 个交易日">
@@ -177,7 +179,7 @@ export function StatsPage({ day, refreshNonce, onBusy, focus = "weekly" }: ViewT
         {h ? <>
           <SeriesTable r={h} />
           <GapsAndSource gaps={safeArray<string>(h.gaps)} source={h.source} />
-        </> : <p className="text-caption text-3">等情绪历史取回来。</p>}
+        </> : <p role="status" className="text-caption text-3">{waiting}</p>}
       </Block>
     </div>
   );
