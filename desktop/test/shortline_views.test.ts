@@ -171,6 +171,14 @@ test("明日验证：对账写成立 / 不成立 / 判不了，事后写的标�
     // 今晚的条件:今天的值、阈值、基准
     assert.match(t, /情绪的天花板，压缩=周期见顶 · 今天 9板 · 差 1板就算升降 这个方向历史上出现过 23%\(13 对可比日\) · 少见方向,判对一次含量高/);
 
+    // 下一场已开盘竞价:这晚的条件只读,没有编辑框和保存
+    const lockedHtml = r.html(VerifyView, { r: { ...filled, plan: { ...filled.plan, locked: true, next: "2026-10-12" } }, onSaved: noop });
+    const locked = textOf(lockedHtml);
+    assert.match(locked, /2026-10-12 已开盘竞价,这晚的条件锁了,不能再写或改。 最高连板高度 明天下降 今天 9板 理由:9 板已经很高/);
+    assert.doesNotMatch(locked, /加一条|保存/);
+    assert.doesNotMatch(lockedHtml, /<select/);
+    assert.match(verifySummary({ ...filled, plan: { ...filled.plan, locked: true, next: "2026-10-12" } }), /2026-10-12 已开盘竞价,2026-10-09 晚的条件锁了/);
+
     const prov = textOf(r.html(VerifyView, { r: { ...filled, check: { ...filled.check, provisional: true } }, onSaved: noop }));
     assert.match(prov, /2026-10-09 还没收盘\(或东财还没定稿\):结果是暂定的,不计入累计战绩/);
 

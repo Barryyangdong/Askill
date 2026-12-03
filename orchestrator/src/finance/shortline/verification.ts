@@ -126,8 +126,11 @@ export interface VerifyResult {
   directions: { key: Direction; label: string }[];
   /** 前一晚写的条件,用这一天的读数对账 */
   check: Check;
-  /** 这一晚写给下一场的条件 */
-  plan: { date: string; items: PlanItem[] };
+  /**
+   * 这一晚写给下一场的条件。locked = 下一场已经开盘竞价(09:15 起),这晚的条件不能再写或改;
+   * 下一场是哪天说不准(日 K 和日历都没取到)时 locked 为 false,保存时后端照样按写下时间判「事后」。
+   */
+  plan: { date: string; items: PlanItem[]; locked: boolean; next: string | null };
   /** 近 N 个交易日每晚的条件对账汇总(事后写的、暂定的不计入) */
   track: { from: string; to: string; summary: Summary; days: TrackDay[]; excluded_late: number; excluded_provisional: number };
   generated_at: string;
@@ -339,6 +342,10 @@ export async function shortlineVerify(ctx: ServiceContext, query: Record<string,
     days.push({ set_date: set.date, date: next.date, total: results.length, decided: s.decided, hit: s.hit, excluded: results.length - keep.length });
   }
 
+  const today = localClock(now, SCHEDULE_TZ).day;
+  const session = date < today ? await nextSession(ctx, date, today, signal) : null;
+  const lock = { locked: !!session?.next && isLate({ updated_at: now.toISOString() }, session.next), next: session?.next ?? null };
+
   const last = series.length - 1;
   const planBaseline = baselineAt(last);
   const plan = (byDate.get(date) ?? []).flatMap((it): PlanItem[] => {
@@ -353,12 +360,32 @@ export async function shortlineVerify(ctx: ServiceContext, query: Record<string,
     metrics: VERIFY_METRICS.map(({ reading: _r, facts_field: _f, ...m }) => m),
     directions: DIRECTIONS.map((key) => ({ key, label: DIRECTION_LABELS[key] })),
     check,
-    plan: { date, items: plan },
+    plan: { date, items: plan, ...lock },
     track: { from: series[0]!.date, to: date, summary: summarize(counted), days, excluded_late: excludedLate, excluded_provisional: excludedProvisional },
     generated_at: now.toISOString(),
     gaps,
     source: VERIFY_SOURCE,
   };
+}
+
+/**
+ * date 之后的下一场:日 K 里 date 之后的第一根;日 K 里还没有(今天这根要开盘后才有,读的又是 5 分钟缓存)而今天开市,就是今天。
+ * 写条件和页面上的「已锁定」用同一个判断。取不到就是 undefined(说不准)。
+ */
+async function nextSession(ctx: ServiceContext, date: string, today: string, signal: AbortSignal): Promise<{ bars: string[]; next: string | undefined; todayOpen: boolean | null }> {
+  let bars: string[] = [];
+  try {
+    const k = await fetchEndpoint(ctx, { endpoint: "tx_kline", symbol: "sh000002", args: { count: 100 }, consistency: { mode: "prefer_cache", max_age_ms: KLINE_MAX_AGE_MS }, signal });
+    bars = klineBars(ctx, k.envelope, k.out_dir).map((b) => b.date);
+  } catch (e) {
+    if (signal.aborted) throw e;
+  }
+  let next = bars.find((d) => d > date);
+  // 今天的日 K 开盘后才有:今天要不要算问日历(工作日也可能休市,比如国庆)
+  const askToday = isWeekday(today) && (date === today || (!next && date < today));
+  const todayOpen = askToday ? await todayIsTradingDay(ctx, today, signal) : null;
+  if (!next && date < today && todayOpen === true) next = today;
+  return { bars, next, todayOpen };
 }
 
 /**
@@ -398,20 +425,9 @@ export async function shortlineVerifyAct(ctx: ServiceContext, body: Record<strin
   }
 
   // 下一场已经开盘竞价:不收
-  let bars: string[] = [];
-  try {
-    const k = await fetchEndpoint(ctx, { endpoint: "tx_kline", symbol: "sh000002", args: { count: 100 }, consistency: { mode: "prefer_cache", max_age_ms: KLINE_MAX_AGE_MS }, signal });
-    bars = klineBars(ctx, k.envelope, k.out_dir).map((b) => b.date);
-  } catch (e) {
-    if (signal.aborted) throw e;
-  }
-  let next = bars.find((d) => d > date);
-  // 今天的日 K 开盘后才有:今天要不要算问日历(工作日也可能休市,比如国庆)
-  const askToday = isWeekday(today) && (date === today || (!next && date < today));
-  const todayOpen = askToday ? await todayIsTradingDay(ctx, today, signal) : null;
+  const { bars, next, todayOpen } = await nextSession(ctx, date, today, signal);
   if (date === today && todayOpen === false) throw new ServiceError("bad_request", `${date} 休市;条件写在复盘的那个交易日上`);
   if (bars.length && !bars.includes(date) && !(date === today && isWeekday(date))) throw new ServiceError("bad_request", `${date} 不是交易日;条件写在复盘的那个交易日上`);
-  if (!next && date < today && todayOpen === true) next = today;
   const late = (d: string) => isLate({ updated_at: now.toISOString() }, d);
   if (next && late(next)) throw new ServiceError("bad_request", `${next} 已经开盘,${date} 那晚的条件不能再写或改了(看过盘再写的判断不算数)`);
   // 下一场开没开始说不准:日 K 没取到,或日 K 里还没有下一场、日历也没取到

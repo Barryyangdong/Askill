@@ -4,6 +4,7 @@
  *   - 数字分三档(对得上资料包 / 写了算式且重算通过 / 没有交代出处),算式算错的单独标红 —— 和多空辩论同一套;
  *   - 「查看依据」:正文里引到的每条证据原样列出;引了资料包里没有的编号,也标出来。
  * 后台一段段写,切走页面不会打断;写完自动存一版,不覆盖旧版。
+ * 明日验证嵌在日报下面(2026-12 起次日验证分页也落到这一页):AI 汇总给的建议一键加进去,加完下面立刻重读。
  */
 import { parseEvidenceLine, useRegisterEvidence } from "../../../core/ai/evidence";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
@@ -20,7 +21,8 @@ import { safeArray } from "./format";
 import { useShortlineView } from "./useView";
 import type { Direction, PlanItem, ReviewAudit, ReviewCondition, ReviewResult, ReviewRun, ReviewStage, SavedReview, VerifyResult } from "./viewTypes";
 import { GapsAndSource, ViewSlot } from "./ViewBits";
-import { MAX_ITEMS } from "./VerifyTab";
+import { MAX_ITEMS, VERIFY_SUGGESTIONS, VerifyView, usePlanJump, verifySummary } from "./VerifyTab";
+import { useBusyAll } from "./busy";
 import type { ViewTabProps } from "./WeeklyTab";
 import { Notice } from "@/components/ui/Notice";
 
@@ -163,9 +165,11 @@ export function mergeConditions(have: Pick<PlanItem, "metric" | "direction" | "r
 }
 
 /** 汇总给的明日验证建议:点一下加进这晚的「明日验证」(已经写过的读数不改,满 8 条就不加) */
-export function Conditions({ date, conds, note, metrics, directions }: {
+export function Conditions({ date, conds, note, metrics, directions, locked = false, onAdopted }: {
   date: string; conds: ReviewCondition[]; note: string;
   metrics: ReviewResult["metrics"]; directions: ReviewResult["directions"];
+  /** 下一场已开盘竞价,这晚的条件锁了:建议照样给人看,不给「加进明日验证」 */
+  locked?: boolean; onAdopted?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -179,6 +183,7 @@ export function Conditions({ date, conds, note, metrics, directions }: {
       const m = mergeConditions(safeArray<PlanItem>(v.plan?.items), conds);
       if (m.items) await backend.shortlineVerifySave(date, m.items);
       setMsg({ ok: true, text: m.text });
+      if (m.items) onAdopted?.();
     } catch (e) {
       setMsg({ ok: false, text: `没加上:${cleanReason(e instanceof Error ? e.message : String(e))}` });
     } finally { setBusy(false); }
@@ -198,12 +203,13 @@ export function Conditions({ date, conds, note, metrics, directions }: {
         </ul>
       )}
       {note && <p className="mt-1.5 text-micro text-3">{note}</p>}
-      {conds.length > 0 && (
+      {conds.length > 0 && locked && <p className="mt-2 text-micro text-3">下一个交易日已开盘竞价,这晚的条件锁了,建议只作参考。</p>}
+      {conds.length > 0 && !locked && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <Button size="sm" variant="secondary" onClick={adopt} disabled={busy}>
             {busy ? "加入中…" : "加进明日验证"}
           </Button>
-          <span className="text-micro text-3">加进去的条件下一个交易日收盘后自动对账;要改去「明日验证」分页。</span>
+          <span className="text-micro text-3">加进去的条件下一个交易日收盘后自动对账;在下面「明日验证」里改。</span>
           {msg && <span role="status" className={cn("text-caption", msg.ok ? "text-2" : "err-icon text-error")}>{msg.text}</span>}
         </div>
       )}
@@ -217,7 +223,10 @@ const SOURCE = "AI 按这一天的情绪、资金、题材、龙虎榜、梯队�
 /** 旧版导入的那几版:新版没有重算,不能说「由程序核对」 */
 const IMPORTED_SOURCE = "旧版 Vibe AStock 当时写的复盘,原文照搬;证据编号对照的是旧版当时的资料包,数字没有重算";
 
-export function ReviewBody({ v, r }: { v: Shown; r: ReviewResult }) {
+/** 日报页把明日验证的锁定状态和「加进去以后重读」接进来 */
+export interface PlanLink { locked: boolean; onAdopted: () => void }
+
+export function ReviewBody({ v, r, plan }: { v: Shown; r: ReviewResult; plan?: PlanLink }) {
   const summary = v.stages.find((s) => s.id === "summary");
   const parts = v.stages.filter((s) => s.id !== "summary");
   return (
@@ -230,7 +239,8 @@ export function ReviewBody({ v, r }: { v: Shown; r: ReviewResult }) {
         {summary && (
           <StageCard s={summary} wide>
             {summary.status === "done" && (
-              <Conditions date={v.date} conds={safeArray<ReviewCondition>(v.conditions)} note={v.conditions_note} metrics={safeArray(r.metrics)} directions={safeArray(r.directions)} />
+              <Conditions date={v.date} conds={safeArray<ReviewCondition>(v.conditions)} note={v.conditions_note} metrics={safeArray(r.metrics)} directions={safeArray(r.directions)}
+                locked={plan?.locked} onAdopted={plan?.onAdopted} />
             )}
           </StageCard>
         )}
@@ -264,7 +274,7 @@ export function shownReview(r: ReviewResult, pick: string | null): { running: Re
   return { running, saved: versions[i] ?? null, index: i };
 }
 
-export function ReviewView({ r, onChanged, pick: pickProp, onPick }: { r: ReviewResult; onChanged: () => void; pick?: string | null; onPick?: (id: string | null) => void }) {
+export function ReviewView({ r, onChanged, pick: pickProp, onPick, plan }: { r: ReviewResult; onChanged: () => void; pick?: string | null; onPick?: (id: string | null) => void; plan?: PlanLink }) {
   const runs = safeArray<ReviewRun>(r.runs);
   const versions = safeArray<SavedReview>(r.versions);
   const lastUnsaved = runs.filter((x) => x.done).map(unsavedNote).find((x) => x !== null) ?? null;
@@ -321,7 +331,7 @@ export function ReviewView({ r, onChanged, pick: pickProp, onPick }: { r: Review
         {!running && lastUnsaved && <p role="status" className="mt-2 text-caption text-warn">{lastUnsaved}</p>}
       </Section>
 
-      {running ? <ReviewBody v={fromRun(running)} r={r} />
+      {running ? <ReviewBody v={fromRun(running)} r={r} plan={plan} />
         : shown ? (
           <>
             {versions.length > 1 && (
@@ -335,10 +345,10 @@ export function ReviewView({ r, onChanged, pick: pickProp, onPick }: { r: Review
                 ))}
               </div>
             )}
-            <ReviewBody v={fromSaved(shown)} r={r} />
+            <ReviewBody v={fromSaved(shown)} r={r} plan={plan} />
           </>
         )
-        : <p className="panel p-6 text-body text-3">{r.date} 还没写过 AI 复盘。</p>}
+        : <ReviewStart date={r.date} />}
     </div>
   );
 }
@@ -356,11 +366,35 @@ export function reviewSummary(r: ReviewResult, pick: string | null = null): stri
     ...stageLines(safeArray<ReviewStage>(v.sections))].join("\n");
 }
 
-export function ReviewTab({ day, refreshNonce, onBusy }: ViewTabProps) {
-  const [st, reload] = useShortlineView<ReviewResult>("shortline_review", day, undefined, refreshNonce, onBusy);
+/** 这一天还没写过:说清楚写出来是什么、要多久,主操作就是上面那个按钮 */
+function ReviewStart({ date }: { date: string }) {
+  return (
+    <div className="panel p-4 text-body">
+      <p className="font-medium text-1">{date} 还没写过 AI 复盘。</p>
+      <ol className="mt-2 list-decimal space-y-1 pl-5 text-caption text-2">
+        <li>点上面「让 AI 复盘」:情绪、资金、题材、龙虎榜、龙头五段各看自己那几块数据,最后汇总。</li>
+        <li>写完程序逐个核对数字和证据编号,对不上的标出来;每次写完存一版,不覆盖旧版。</li>
+        <li>汇总给的明日验证建议可以一键加进下面的「明日验证」,下一个交易日收盘后自动对账。</li>
+      </ol>
+    </div>
+  );
+}
+
+const BUSY_KEYS = ["review", "verify"] as const;
+
+/**
+ * 日报:AI 五段复盘 + 明日验证(昨晚条件的对账、今晚写给下一场的条件、累计战绩)。
+ * 次日验证分页(/shortline/verify)也是这一页,进来直接滚到明日验证;盘面「写下次日验证条件」再把焦点放进第一个输入。
+ */
+export function ReviewTab({ day, refreshNonce, onBusy, jumpToPlan = false, focusPlan = false }: ViewTabProps & { jumpToPlan?: boolean; focusPlan?: boolean }) {
+  const busy = useBusyAll(BUSY_KEYS, onBusy);
+  const [st, reload] = useShortlineView<ReviewResult>("shortline_review", day, undefined, refreshNonce, busy.review);
+  const [vst, reloadVerify] = useShortlineView<VerifyResult>("shortline_verify", day, undefined, refreshNonce, busy.verify);
   const r = st.state === "done" ? st.data : null;
+  const v = vst.state === "done" ? vst.data : null;
   const [pick, setPick] = useState<string | null>(null);
   useEffect(() => { setPick(null); }, [day]);
+  const planRef = usePlanJump(jumpToPlan || focusPlan, focusPlan);
   const running = !!r && safeArray<ReviewRun>(r.runs).some((x) => !x.done);
   // 写的时候隔几秒查一次进度(不带 refresh,只读内存里的状态和台账)
   useEffect(() => {
@@ -370,11 +404,20 @@ export function ReviewTab({ day, refreshNonce, onBusy }: ViewTabProps) {
     // reload 每次渲染是新函数,但只是给计数器加一;按 st 变化重排下一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running, st]);
-  useAiPage(r ? {
+  useAiPage(r || v ? {
     key: `shortline:review:${day}`,
-    title: `AI 复盘 ${day}`,
-    context: reviewSummary(r, pick),
-    suggestions: ["这份复盘里哪几句证据最弱", "五段之间有没有互相矛盾的地方", "汇总给的明日验证建议合不合理"],
+    title: `AI 日报 ${day}`,
+    context: [r ? reviewSummary(r, pick) : "", v ? verifySummary(v) : ""].filter(Boolean).join("\n\n"),
+    suggestions: ["这份复盘里哪几句证据最弱", "五段之间有没有互相矛盾的地方", VERIFY_SUGGESTIONS[0]!],
   } : null);
-  return <ViewSlot st={st} label="AI 复盘">{(d) => <ReviewView r={d} onChanged={reload} pick={pick} onPick={setPick} />}</ViewSlot>;
+  const plan: PlanLink = { locked: Boolean(v?.plan?.locked), onAdopted: reloadVerify };
+  return (
+    <div className="space-y-6">
+      <ViewSlot st={st} label="AI 复盘">{(d) => <ReviewView r={d} onChanged={reload} pick={pick} onPick={setPick} plan={plan} />}</ViewSlot>
+      <section aria-labelledby="review-verify-title" className="space-y-3">
+        <h2 id="review-verify-title" className="text-body font-semibold text-1">明日验证</h2>
+        <ViewSlot st={vst} label="明日验证">{(d) => <VerifyView r={d} onSaved={reloadVerify} planRef={planRef} />}</ViewSlot>
+      </section>
+    </div>
+  );
 }

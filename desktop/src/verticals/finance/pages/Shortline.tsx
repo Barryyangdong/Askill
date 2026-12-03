@@ -15,7 +15,6 @@ import { WeeklyTab } from "@/shortline/WeeklyTab";
 import { HistoryTab } from "@/shortline/HistoryTab";
 import { ReviewTab } from "@/shortline/ReviewTab";
 import { WeeklyReviewTab } from "@/shortline/WeeklyReviewTab";
-import { VerifyTab } from "@/shortline/VerifyTab";
 import { SamplesTab } from "@/shortline/SamplesTab";
 import { StructureTab } from "@/shortline/StructureTab";
 import type { EmotionResult } from "@/shortline/types";
@@ -29,13 +28,13 @@ type Section = "today" | "themes" | "review" | "weekly" | "verify";
 type Tab = Section | "weekreview" | "market-report" | "history" | "samples" | "structure";
 
 const REPORTS: PageTab<Tab>[] = [
-  { key: "review", label: "短线日报" }, { key: "weekreview", label: "周报" },
+  { key: "review", label: "日报" }, { key: "weekreview", label: "周报" },
 ];
 const STATISTICS: PageTab<Tab>[] = [
   { key: "weekly", label: "近 5 天" }, { key: "history", label: "情绪历史" },
   { key: "samples", label: "涨停样本" }, { key: "structure", label: "结构变化" },
 ];
-/** 已删掉的分页：旧链接换到现在承接它的分页（市场解读 → 短线日报） */
+/** 已删掉的分页：旧链接换到现在承接它的分页（市场解读 → 日报） */
 const MOVED: Record<string, Tab> = { "market-report": "review" };
 const isTab = (v: string | undefined): v is Tab => v === "today" || v === "themes" || v === "verify"
   || REPORTS.some(option => option.key === v) || STATISTICS.some(option => option.key === v);
@@ -220,7 +219,7 @@ function ReviewWorkspace() {
         : tab === "weekreview" ? <WeeklyReviewTab key={day} {...viewProps} />
         : tab === "weekly" ? <WeeklyTab key={day} {...viewProps} />
         : tab === "history" ? <HistoryTab key={day} {...viewProps} />
-        : tab === "verify" ? <VerifyTab key={day} {...viewProps} focusPlan={Boolean(location.state?.focusVerifyPlan)} />
+        : tab === "verify" ? <ReviewTab key={day} {...viewProps} jumpToPlan focusPlan={Boolean(location.state?.focusVerifyPlan)} />
         : tab === "samples" ? <SamplesTab key={day} {...viewProps} />
         : <StructureTab key={day} {...viewProps} />}
 
