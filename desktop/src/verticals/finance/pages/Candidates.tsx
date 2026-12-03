@@ -150,7 +150,7 @@ export function Candidates() {
 
   useAiPage({
     key: "candidates",
-    title: "候选池",
+    title: "条件筛选",
     context: candidatesAiContext(data),
     suggestions: ["哪一条条件排除的最多", "缺数据的几只分别缺什么"],
   });

@@ -371,7 +371,7 @@ export function MyReports() {
 
   useAiPage({
     key: "my-reports",
-    title: "我的研报",
+    title: "研报资料",
     context: reports.length
       ? `我的研报（本地归档，共 ${reports.length} 份）：\n` +
         reports.slice(0, 60).map((r) => `- ${r.name}｜标的 ${r.symbols.join("/") || "未识别"}｜已提取 ${r.chars} 字`).join("\n")
