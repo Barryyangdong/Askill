@@ -6,7 +6,7 @@ import { createElement } from "react";
 import { textOf, withRenderer } from "./helpers/render.ts";
 import { MASK } from "../src/verticals/finance/lib/privacy.ts";
 import {
-  boardText, dayRecap, equityChart, fillsPayload, journalDays, pickJournalDay, withDividends, maskJournalText, parseNum, rowState, ruleValueText, violationText,
+  boardText, dayRecap, equityChart, lossLeaders, fillsPayload, journalDays, pickJournalDay, withDividends, maskJournalText, parseNum, rowState, ruleValueText, violationText,
   type EnvRow, type JournalRow, type JournalView, type Violation,
 } from "../src/verticals/finance/lib/journal.ts";
 
@@ -372,6 +372,19 @@ test("在险资金:送转前写的止损标出来,在险写不知道", async () 
   const { text } = await render("RecordsTab.tsx", "RecordsTab", { v: { ...VIEW, at_risk }, env: done(ENV), hide: false, act: noop });
   assert.match(text, /送转前写的/);
   assert.match(text, /不知道/);
+});
+
+test("哪里亏的:首屏按平均每笔 % 排出亏得最多的几组,样本不够、未标注的不算", async () => {
+  const g = (key: string, scored: number, avg: number | null) => ({ key, count: scored, scored, money_scored: scored, net_pnl: null, win_rate: 0.2, avg, best: null, worst: null });
+  const leaders = lossLeaders([
+    { dim: "情绪", groups: [g("情绪弱", 6, -2.5), g("情绪强", 6, 3)] },
+    { dim: "打法", groups: [g("接力", 4, -4), g("未标注", 9, -9), g("低吸", 2, -8)] },
+    { dim: "持有", groups: [g("隔日", 5, -1)] },
+  ]);
+  assert.deepEqual(leaders.map((l) => `${l.dim}${l.group.key}`), ["打法接力", "情绪情绪弱", "持有隔日"]);
+  const { text } = await render("LossTab.tsx", "LossTab", { v: VIEW, env: done(ENV), excursion: { state: "loading" }, hide: false });
+  assert.match(text, /亏得最多的几种情况/);
+  assert.match(text, /还没有哪一组平均是亏的/, "样例里每组都不到 3 笔");
 });
 
 test("没有交易:起步页三步加一个主操作,不是一句「暂无数据」", async () => {

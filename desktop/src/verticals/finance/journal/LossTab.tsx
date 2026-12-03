@@ -8,10 +8,10 @@ import { hideIf } from "@/lib/privacy";
 import { EChart } from "@/components/ui/EChart";
 import { usePalette } from "@/components/ui/chartPalette";
 import {
-  equityChart, maskJournalText, moneySigned, pctSigned, ratePct, tone,
+  LEADER_MIN, equityChart, lossLeaders, maskJournalText, moneySigned, pctSigned, ratePct, tone,
   type EnvView, type Equity, type ExcursionView, type Inbox, type JournalView, type Rolling, type WindowStats,
 } from "@/lib/journal";
-import { BTN_GHOST, GroupTable, Notes, Panel, Slot, Tile } from "./bits";
+import { BTN_GHOST, GroupTable, Notes, Panel, SMALL_SAMPLE, Slot, Tile } from "./bits";
 import { minus } from "./AtRiskPanel";
 import type { Load } from "./useJournal";
 import { Notice } from "@/components/ui/Notice";
@@ -244,9 +244,40 @@ function ExcursionPanel({ st }: { st: Load<ExcursionView> }) {
   );
 }
 
+/** 首屏一句话:平均每笔亏得最多的是哪几种情况(按情绪 / 板位 / 打法 / 是否按计划 / 持有周期) */
+function LossHeadline({ v, env }: { v: Ready; env: Load<EnvView> }) {
+  const e = env.state === "done" && env.data.available ? env.data : null;
+  const leaders = lossLeaders([
+    ...(e ? [{ dim: "情绪", groups: e.by_regime }, { dim: "板位", groups: e.by_board }] : []),
+    { dim: "打法", groups: v.stats.by_playbook },
+    { dim: "计划", groups: v.stats.by_planned },
+    { dim: "持有", groups: v.stats.by_hold },
+  ]);
+  return (
+    <Panel title="亏得最多的几种情况" hint={`按平均每笔盈亏 % 排,不按金额排;每组至少 ${LEADER_MIN} 笔有盈亏才参与,「未标注」这类不是一种做法的组不算。只是你自己历史的统计,不是对下一笔的预测。${e ? "" : "情绪和板位两组要等盘面取回来才参与。"}`}>
+      {!leaders.length ? (
+        <p className="text-caption text-2">还没有哪一组平均是亏的(或者样本还不够 {LEADER_MIN} 笔)。记得越多,这里越能说明问题。</p>
+      ) : (
+        <ol className="space-y-1.5">
+          {leaders.map(({ dim, group: g }, i) => (
+            <li key={`${dim}-${g.key}`} className="flex flex-wrap items-baseline gap-x-2 text-body">
+              <span className="num w-4 text-3">{i + 1}</span>
+              <span className="text-3">{dim}</span>
+              <b className="font-medium text-1">{g.key}</b>
+              <span className="text-2">平均每笔 <b className={cn("num font-semibold", tone(g.avg))}>{pctSigned(g.avg)}</b></span>
+              <span className="num text-caption text-3">胜率 {ratePct(g.win_rate)} · {g.scored} 笔{g.scored < SMALL_SAMPLE ? " · 样本少" : ""}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </Panel>
+  );
+}
+
 export function LossTab({ v, env, excursion, hide }: { v: Ready; env: Load<EnvView>; excursion: Load<ExcursionView>; hide: boolean }) {
   return (
     <div className="space-y-4">
+      <LossHeadline v={v} env={env} />
       <Overview v={v} hide={hide} />
       <EquityPanel eq={v.risk.equity} hide={hide} />
       <div className="grid gap-4 lg:grid-cols-2">

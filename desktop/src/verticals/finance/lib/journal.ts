@@ -389,3 +389,22 @@ export function withDividends(ep: Episode | null): number | null {
   if (!ep || !(ep.dividends > 0) || ep.realized_pnl === null) return null;
   return Math.round((ep.realized_pnl + ep.dividends) * 100) / 100;
 }
+
+/* ---------------- 哪里亏的:一句话的答案 ---------------- */
+
+export interface LossLeader { dim: string; group: Group }
+/** 至少这么多笔有盈亏才拿来排「亏在哪」:一两笔的平均数说明不了什么 */
+export const LEADER_MIN = 3;
+/**
+ * 各个分组里平均每笔亏得最多的几组(只看平均为负、有盈亏的笔数够的)。
+ * 按百分比排、不按金额排:隐私模式下金额遮着,排出来的先后也不该透露金额大小;两种口径结论可能相反,详情看下面各表。
+ * 「未标注」「还没卖」「没取到」这类不是一种做法的组不参与。
+ */
+export function lossLeaders(dims: readonly { dim: string; groups: readonly Group[] }[], n = 3): LossLeader[] {
+  const skip = new Set(["未标注", "还没卖", "未填明细", "没取到", "环境未覆盖"]);
+  return dims.flatMap(({ dim, groups }) => groups
+    .filter((g) => !skip.has(g.key) && g.scored >= LEADER_MIN && typeof g.avg === "number" && g.avg < 0)
+    .map((group) => ({ dim, group })))
+    .sort((a, b) => a.group.avg! - b.group.avg! || b.group.scored - a.group.scored)
+    .slice(0, n);
+}
