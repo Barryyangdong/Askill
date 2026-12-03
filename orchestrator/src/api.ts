@@ -4,7 +4,7 @@ import {startGuidedJob} from "./guided_background.ts";
 import {currentPlugin} from "./plugin.ts";
 import { preference, savePreference, preferenceBackup, restorePreferences, PREFERENCE_BACKUP_MAX_BYTES } from "./local_preferences.ts";
 import { sourceHealth } from "./source_health.ts";
-import { registerBackgroundService, startBackgroundServices } from "./background_services.ts";
+import { backgroundInSeparateProcess, registerBackgroundService, startBackgroundServices } from "./background_services.ts";
 import { installProcessGuards } from "./process_guards.ts";
 import { envForRequest, isRemoteRequest, withRequestOrigin } from "./request_origin.ts";
 import { startRawRetention } from "./raw_retention.ts";
@@ -209,7 +209,11 @@ async function withRequestAbort<T>(
 /** 本机专用操作的唯一口径(远程模式 / 局域网与远程客户端 / 非回环连接都算远程),见 request_origin.ts */
 const remoteSetupRequest = (req: http.IncomingMessage) => isRemoteRequest(req);
 
-export function createApiServer(ctx: ServiceContext, opts: { token: string; cookieLogin?: boolean }): http.Server {
+/**
+ * `backgroundServices: false`:不在本进程启动已注册的后台服务(双进程形态下它们在 worker 进程里跑,
+ * 见 background_services.ts)。默认 true,与单进程形态一致。
+ */
+export function createApiServer(ctx: ServiceContext, opts: { token: string; cookieLogin?: boolean; backgroundServices?: boolean }): http.Server {
   if (!opts.token || opts.token.length < 16) throw new Error("API token 必须 ≥ 16 字符(默认随机生成并写入 .local/api.token)");
   const cookieLogin = opts.cookieLogin !== false;  // 非本机绑定(明文 HTTP)时由 main 关闭:cookie 会被网络观察者截获
   const jobs = new BackgroundJobs(ctx.dataRoot);
@@ -631,7 +635,7 @@ export function createApiServer(ctx: ServiceContext, opts: { token: string; cook
     }
   };
   let stopServices: (()=>void) | undefined;
-  server.once("listening",()=>{stopServices=startBackgroundServices(ctx);});
+  if (opts.backgroundServices !== false) server.once("listening",()=>{stopServices=startBackgroundServices(ctx);});
   server.once("close",()=>{
     try {stopServices?.();}
     catch (error) {
@@ -701,13 +705,20 @@ async function main(): Promise<void> {
   try { validatePromptCatalog(); }
   catch (e) { console.error(`[api] ${e instanceof Error ? e.message : String(e)}`); process.exit(2); }
   loadSavedAgentPaths(ctx.dataRoot);
-  // 原始响应保留策略(默认 7 天 + 总量 2 GB,见 raw_retention.ts):启动后与每天清理一次。
-  // 只在真正的后台进程里注册;测试里的 createApiServer 不会清理测试数据目录。
-  registerBackgroundService("raw-retention", (c) => startRawRetention(c.dataRoot));
-  // 常驻取数进程池(service.ts runPagedFetch)按需拉起;服务停止时关掉。本进程意外退出时池自己会同步杀掉子进程。
-  registerBackgroundService("pyworker", () => () => { void closeFetchPools(); });
+  // 双进程形态(启动器设 VRA_BACKGROUND_PROCESS=separate):定时任务与后台服务都在 worker.ts 进程里,
+  // 本进程只处理 HTTP —— 这里一个定时器也不起,HTTP 崩溃重启不打断后台采集,反之亦然。
+  const separate = backgroundInSeparateProcess();
+  if (!separate) {
+    // 原始响应保留策略(默认 7 天 + 总量 2 GB,见 raw_retention.ts):启动后与每天清理一次。
+    // 只在真正的后台进程里注册;测试里的 createApiServer 不会清理测试数据目录。
+    registerBackgroundService("raw-retention", (c) => startRawRetention(c.dataRoot));
+    // 常驻取数进程池(service.ts runPagedFetch)按需拉起;服务停止时关掉。本进程意外退出时池自己会同步杀掉子进程。
+    registerBackgroundService("pyworker", () => () => { void closeFetchPools(); });
+  }
   const tk = resolveToken(ctx);
-  const srv = createApiServer(ctx, { token: tk.token, cookieLogin: loopback });
+  const srv = createApiServer(ctx, { token: tk.token, cookieLogin: loopback, backgroundServices: !separate });
+  // 页面请求同样会用到常驻取数进程池:服务关闭时关掉(双进程形态下没有后台服务替它收尾)
+  if (separate) srv.once("close", () => { void closeFetchPools(); });
   // 进程级兜底:漏网的 Promise 拒绝只记日志;未捕获异常 → 停止接请求、停后台服务 → 非 0 退出,由启动器的守护器重启
   installProcessGuards({
     shutdown: (done) => {
@@ -716,7 +727,7 @@ async function main(): Promise<void> {
     },
   });
   // 定时提醒只在真正的后台进程里按点跑(测试里 createApiServer 不会启动它);VRA_SCHEDULER=off 可关
-  if (process.env.VRA_SCHEDULER !== "off") startScheduler(ctx);
+  if (!separate && process.env.VRA_SCHEDULER !== "off") startScheduler(ctx);
   // 🔴 打印**实际绑上的端口**,不是请求的那个 —— `--port 0` 时请求的是 0,
   //    调用方（桌面外壳）就是靠这一行知道该连哪儿的
   srv.listen(port, host, () => {

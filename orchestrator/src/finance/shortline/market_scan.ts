@@ -6,6 +6,7 @@ import {pool,rowsOf} from '../schedule.ts';
 import {clockOf,fetchTodayCalendar} from './intraday.ts';
 import {recordMarketCycle,marketHealth} from './market_health.ts';
 import {phaseOf,detect,newDetectState,type Alert} from './watch.ts';
+import {monitorLoopElsewhere,writePrivateJson} from './monitor_state.ts';
 
 type Stock={symbol:string;name:string};
 export type MarketQuote=Stock&{price:number|null;pct:number|null;open:number|null;last_close:number|null;high:number|null;low:number|null;amount:number|null;limit_up:number|null;quote_time:string;source?:string};
@@ -17,7 +18,18 @@ const detectors=new Map<string,{day:string;state:ReturnType<typeof newDetectStat
 const marketAlerts=new Map<string,Alert[]>();
 export const MARKET_CADENCE_MS=30000;
 const file=(ctx:ServiceContext)=>path.join(ctx.dataRoot,'market-scan.json');
-function state(ctx:ServiceContext){let s=states.get(ctx.dataRoot);if(!s){try{s=JSON.parse(fs.readFileSync(file(ctx),'utf8')) as Scan;}catch{s={day:'',inventory_at:null,expected:null,stocks:[],quotes:[],started_at:null,completed_at:null,duration_ms:null,running:false,error:null,failed_batches:0,repaired:0,cycle:0};}s.running=false;states.set(ctx.dataRoot,s);}return s;}
+const loadedAt=new Map<string,number>();
+const fileStamp=(ctx:ServiceContext)=>{try{return fs.statSync(file(ctx)).mtimeMs;}catch{return 0;}};
+/**
+ * 本进程没在采集时,磁盘上的结果比内存新就重新读:双进程形态下采集在后台进程里跑、写 market-scan.json,
+ * 本机 API 进程(页面、形态实验)读的是那份文件(见 monitor_state.ts)。
+ */
+function state(ctx:ServiceContext){let s=states.get(ctx.dataRoot);const stamp=fileStamp(ctx);if(s&&!active.has(ctx.dataRoot)&&stamp>(loadedAt.get(ctx.dataRoot)??0))s=undefined;if(!s){try{s=JSON.parse(fs.readFileSync(file(ctx),'utf8')) as Scan;}catch{s={day:'',inventory_at:null,expected:null,stocks:[],quotes:[],started_at:null,completed_at:null,duration_ms:null,running:false,error:null,failed_batches:0,repaired:0,cycle:0};}s.running=false;states.set(ctx.dataRoot,s);loadedAt.set(ctx.dataRoot,stamp);}return s;}
+/** 这个进程判过异动就用内存里的;否则(异动由另一个进程判)读当天归档的最近 100 条 */
+function alertsOf(ctx:ServiceContext):Alert[]{
+ if(detectors.has(ctx.dataRoot))return marketAlerts.get(ctx.dataRoot)??[];
+ try{const lines=fs.readFileSync(path.join(ctx.dataRoot,'shortline','market-alerts',clockOf(new Date()).day+'.jsonl'),'utf8').trim().split('\n').filter(Boolean);return lines.slice(-100).map(l=>JSON.parse(l) as Alert).reverse();}catch{return [];}
+}
 const result=(env:unknown)=> (env as {extra?:{result?:Record<string,unknown>}})?.extra?.result;
 const number=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)?v:null;
 export function quoteAge(time:string,now:number):number|null{
@@ -31,7 +43,7 @@ export function coverage(stocks:Stock[],quotes:MarketQuote[],expected:number|nul
  const markets={sh:stocks.filter(s=>s.symbol.startsWith('sh')).length,sz:stocks.filter(s=>s.symbol.startsWith('sz')).length,bj:stocks.filter(s=>s.symbol.startsWith('bj')).length};
  return {expected,listed:stocks.length,markets,inventory_complete:expected!==null&&expected===stocks.length,fresh,stale,unknown,missing,unlisted:expected===null?null:Math.max(0,expected-stocks.length),fresh_ratio:expected?fresh/expected:null};
 }
-function view(ctx:ServiceContext,query:Record<string,string>={}){const s=state(ctx);const term=(query.q??'').trim();const now=Date.now();const rows=s.quotes.filter(q=>!term||q.symbol.includes(term)||q.name.includes(term)).sort((a,b)=>(b.amount??-1)-(a.amount??-1));return {...s,health:marketHealth(ctx.dataRoot,clockOf(new Date()).day),stocks:undefined,quotes:undefined,alerts:marketAlerts.get(ctx.dataRoot)??[],coverage:coverage(s.stocks,s.quotes,s.expected,now),rows:rows.slice(0,200).map(q=>({...q,age_ms:quoteAge(q.quote_time,now)})),matched:rows.length,phase:phaseOf(new Date()),cadence_ms:MARKET_CADENCE_MS,source:'新浪沪深京名单 · 腾讯时间戳报价（失败时新浪备源）',scope_note:'源端名单核验；每轮分批轮询，不是同一时刻的推送快照。停牌或无新成交也计入旧报价，不冒充实时覆盖。'};}
+function view(ctx:ServiceContext,query:Record<string,string>={}){const s=state(ctx);const term=(query.q??'').trim();const now=Date.now();const rows=s.quotes.filter(q=>!term||q.symbol.includes(term)||q.name.includes(term)).sort((a,b)=>(b.amount??-1)-(a.amount??-1));return {...s,health:marketHealth(ctx.dataRoot,clockOf(new Date()).day),stocks:undefined,quotes:undefined,alerts:alertsOf(ctx),coverage:coverage(s.stocks,s.quotes,s.expected,now),rows:rows.slice(0,200).map(q=>({...q,age_ms:quoteAge(q.quote_time,now)})),matched:rows.length,phase:phaseOf(new Date()),cadence_ms:MARKET_CADENCE_MS,source:'新浪沪深京名单 · 腾讯时间戳报价（失败时新浪备源）',scope_note:'源端名单核验；每轮分批轮询，不是同一时刻的推送快照。停牌或无新成交也计入旧报价，不冒充实时覆盖。'};}
 export function marketQuotes(ctx:ServiceContext){return state(ctx).quotes;}
 async function scan(ctx:ServiceContext,signal:AbortSignal){
  signal=AbortSignal.any([signal,AbortSignal.timeout(180000)]);
@@ -66,7 +78,8 @@ async function scan(ctx:ServiceContext,signal:AbortSignal){
   if(missing.length){const retry:Stock[][]=[];for(let i=0;i<missing.length;i+=50)retry.push(missing.slice(i,i+50));await pool(retry,2,b=>fetchBatch(b,'cn_market_quotes_backup'));s.repaired=missing.filter(x=>(quotes.get(x.symbol)?.price??0)>0).length;}
   if(signal.aborted)throw Error('采集已中止');
   s.quotes=[...quotes.values()];s.completed_at=new Date().toISOString();s.duration_ms=Date.now()-start;s.cycle++;
-  if(['morning','afternoon'].includes(phaseOf(new Date()))){
+  // 监测循环在另一个进程里时,异动只由它判、只追加一次(这里是页面手动刷新,不重复判)
+  if(['morning','afternoon'].includes(phaseOf(new Date()))&&!monitorLoopElsewhere(ctx.dataRoot)){
    const segment=day+'-'+phaseOf(new Date());let detector=detectors.get(ctx.dataRoot);
    if(!detector||detector.day!==segment){
     detector={day:segment,state:newDetectState(),times:new Map()};detectors.set(ctx.dataRoot,detector);
@@ -79,7 +92,7 @@ async function scan(ctx:ServiceContext,signal:AbortSignal){
   }
   if(s.stocks.length!==s.expected||s.quotes.filter(q=>(q.price??0)>0).length!==s.stocks.length)s.error='覆盖不完整；缺失项保留缺口，下轮补采。';
  }catch(e){s.error=e instanceof Error?e.message:'采集失败';}
- finally{const end=Date.now();s.running=false;try{const c=coverage(s.stocks,s.quotes,s.expected,end);recordMarketCycle(ctx.dataRoot,day,{started_at:new Date(start).toISOString(),finished_at:new Date(end).toISOString(),duration_ms:end-start,error:s.error,expected:s.expected,fresh:c.fresh,stale:c.stale,missing:c.missing,unknown:c.unknown,inventory_complete:c.inventory_complete,repaired:s.repaired,trading_day:tradingDay});}catch{s.error=[s.error,'采集记录写入失败'].filter(Boolean).join('；');}fs.mkdirSync(ctx.dataRoot,{recursive:true});fs.writeFileSync(file(ctx)+'.tmp',JSON.stringify(s),{mode:0o600});fs.renameSync(file(ctx)+'.tmp',file(ctx));}
+ finally{const end=Date.now();s.running=false;try{const c=coverage(s.stocks,s.quotes,s.expected,end);recordMarketCycle(ctx.dataRoot,day,{started_at:new Date(start).toISOString(),finished_at:new Date(end).toISOString(),duration_ms:end-start,error:s.error,expected:s.expected,fresh:c.fresh,stale:c.stale,missing:c.missing,unknown:c.unknown,inventory_complete:c.inventory_complete,repaired:s.repaired,trading_day:tradingDay});}catch{s.error=[s.error,'采集记录写入失败'].filter(Boolean).join('；');}writePrivateJson(file(ctx),s);loadedAt.set(ctx.dataRoot,fileStamp(ctx));}
 }
 export function tickMarket(ctx:ServiceContext,signal:AbortSignal,force=false):Promise<void>{
  const existing=active.get(ctx.dataRoot);if(existing)return existing;
