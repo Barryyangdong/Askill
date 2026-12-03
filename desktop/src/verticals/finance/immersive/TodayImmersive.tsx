@@ -4,7 +4,7 @@
  * └ 场景：0 总览 / 1 盘前与竞价 / 2 盘中读数 / 3 行情与异动；不分阶段、不做取舍，一屏不滚整屏
  * 面板清单和格子来自 shortline/todayBoard.ts（和信息流同一份）；取数和盯盘页同一套（盯盘轮询 + 当天的时点快照），
  * 外壳（全屏、巡航、快捷键、Esc 分层、退出回原位）和盘面、题材、历史与统计看板共用（immersive/shell.tsx）。
- * 回看历史日（钉了以前的日子）：时点快照按那天取；行情池、异动、梯队只在看今天时实时刷新，格子里写明。
+ * 回看历史日（钉了以前的日子）：时点快照按那天取；行情池、异动、梯队和盘中四个面板（涨跌分布、题材涨停、综合排名、昨日风向标）只在看今天时实时刷新，格子里写明。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DataState } from "@/components/ui/DataState";
@@ -21,6 +21,7 @@ import { LiveLadder } from "../shortline/LiveLadderPanel";
 import { BreadthPanel } from "../shortline/BreadthPanel";
 import { ThemeLimitsPanel } from "../shortline/ThemeLimitsPanel";
 import { RanksPanel } from "../shortline/RanksPanel";
+import { VanePanel } from "../shortline/VanePanel";
 import { useWatchBoard } from "../shortline/useWatchBoard";
 import { NO_BOARD, type WatchBoard } from "../shortline/watchBoardBits";
 import { AuctionTop, ClosedProgress, LadderNames, LiveBand, PathChart, PlanList, YesterdaySummary } from "../shortline/TodayDesk";
@@ -81,6 +82,7 @@ const VIEWS: Record<string, (ctx: TodayTileContext) => ReactNode> = {
   alerts: ctx => ctx.replay ? <ReplayNote day={ctx.replay} what="异动流" /> : <AlertTile poll={ctx.poll} />,
   themes: ctx => ctx.replay ? <ReplayNote day={ctx.replay} what="题材涨停" /> : <ThemeLimitsPanel board={ctx.board ?? NO_BOARD} />,
   ranks: ctx => ctx.replay ? <ReplayNote day={ctx.replay} what="综合排名" /> : <RanksPanel board={ctx.board ?? NO_BOARD} />,
+  vane: ctx => ctx.replay ? <ReplayNote day={ctx.replay} what="昨日风向标的此刻涨幅" /> : <VanePanel board={ctx.board ?? NO_BOARD} />,
 };
 
 /** 指标带只有快照（回看历史日、轮询还没回来）：全市场家数和昨日涨停股读数 */

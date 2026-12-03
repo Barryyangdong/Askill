@@ -13,6 +13,8 @@ export const BREADTH_CALIBER = "涨跌分布：东方财富全市场涨跌家数
   + "推算全天 = 此刻成交额 ÷ 这个比例，假定今天的成交节奏和昨天一样，开盘头几分钟和尾盘偏差大；比例不到 5% 或昨日分时没取到时不推算，写明原因。"
   + "收盘后不推算，直接拿全天比昨日全天。客观读数，不是买卖建议。";
 
+const toneClass = (tone: "up" | "down" | undefined, none: string) => (tone === "up" ? "text-up" : tone === "down" ? "text-down" : none);
+
 export function BreadthPanel({ board }: { board: WatchBoard }) {
   const block = board.view?.breadth ?? null;
   const data = block?.data ?? null;
@@ -30,7 +32,7 @@ export function BreadthPanel({ board }: { board: WatchBoard }) {
               {breadthBars(dist).map(b => <li key={b.key} data-side={b.side} data-limit={b.limit ? "true" : undefined} title={`${b.label} ${b.count} 家`}>
                 <span className="watch-breadth-count num">{b.count}</span>
                 <span className="watch-breadth-track" aria-hidden="true"><i style={{ height: `${b.height * 100}%` }} /></span>
-                <span className="watch-breadth-label">{b.label}</span>
+                <span className="watch-breadth-label"><span data-full="true">{b.label}</span><span data-short="true" aria-hidden="true">{b.short}</span></span>
               </li>)}
             </ol>
             {shares && <div className="watch-breadth-share">
@@ -48,8 +50,8 @@ export function BreadthPanel({ board }: { board: WatchBoard }) {
         <div className="metric-strip watch-breadth-volume" role="group" aria-label="两市成交额">
           {volumeCells(data.volume).map(c => <div key={c.key} className="metric-strip-cell">
             <p className="truncate text-micro text-2">{c.label}</p>
-            <p className="num mt-1 truncate text-metric font-semibold leading-tight text-1">{c.value}</p>
-            <p className={`num mt-0.5 truncate text-caption ${c.tone === "up" ? "text-up" : c.tone === "down" ? "text-down" : "text-3"}`} title={c.sub}>{c.sub}</p>
+            <p className={`num mt-1 truncate text-metric font-semibold leading-tight ${c.key === "change" ? toneClass(c.tone, "text-1") : "text-1"}`}>{c.value}</p>
+            <p className={`num mt-0.5 truncate text-caption ${c.key === "change" ? "text-3" : toneClass(c.tone, "text-3")}`} title={c.sub}>{c.sub}</p>
           </div>)}
         </div>
       </div></div>

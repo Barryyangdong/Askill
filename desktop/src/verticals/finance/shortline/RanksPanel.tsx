@@ -33,7 +33,7 @@ export function RanksPanel({ board, initialBoard = "all" }: { board: WatchBoard;
   const partial = data.expected != null && data.sample < data.expected;
   return (
     <Panel title="综合排名" dense className="watch-ranks-panel"
-      actions={<><SegmentedToggle value={which} options={BOARD_OPTIONS} onChange={setWhich} label="板块" />{tip}</>}
+      actions={<span className="watch-board-actions"><SegmentedToggle value={which} options={BOARD_OPTIONS} onChange={setWhich} label="板块" />{tip}</span>}
       meta={<span className="num">{data.date} · {RANK_BOARD_TEXT[which]} {data.counts[which]} 只 · {clockText(data.scanned_at)} 扫描
         {partial && <span className="text-warn"> · 只扫到 {data.sample}/{data.expected}</span>}</span>}>
       <div className="watch-ranks" role="group" aria-label={`综合排名 · ${RANK_BOARD_TEXT[which]}`}>

@@ -44,11 +44,12 @@ export function boardFoot(view: Pick<WatchBoardView, "session" | "phase" | "trad
 
 // ---------------------------------------------------------------- 涨跌分布与量能
 
-export interface BreadthBar extends BreadthBin { /** 柱高占图高的比例（0–1）；有家数的至少露 2% */ height: number }
+export interface BreadthBar extends BreadthBin { /** 柱高占图高的比例（0–1）；有家数的至少露 2% */ height: number; /** 面板窄时用的短标签（涨跌靠颜色分，不带正负号和百分号） */ short: string }
+const BIN_SHORT: Record<string, string> = { limit_up: "涨停", up7: ">7", up5: "5~7", up2: "2~5", up0: "0~2", flat: "平", down0: "0~2", down2: "2~5", down5: "5~7", down7: ">7", limit_down: "跌停" };
 
 export function breadthBars(dist: Distribution): BreadthBar[] {
   const max = Math.max(1, ...dist.bins.map(b => b.count));
-  return dist.bins.map(b => ({ ...b, height: b.count > 0 ? Math.max(0.02, b.count / max) : 0 }));
+  return dist.bins.map(b => ({ ...b, short: BIN_SHORT[b.key] ?? b.label, height: b.count > 0 ? Math.max(0.02, b.count / max) : 0 }));
 }
 
 /** 上涨 / 平 / 下跌三段的宽度（%，合计 100；有家数的至少 1%） */
@@ -125,9 +126,9 @@ export function rankValue(kind: RankKind, row: RankRow): { text: string; tone?: 
 
 // ---------------------------------------------------------------- 昨日风向标
 
-/** 角色写成事实：「昨日最高板 5板」「昨日首封最早 09:25」 */
+/** 角色写成事实，列头已经写了「昨日」，这里不再重复：「最高板 5板」「首封最早 09:25」 */
 export function vaneRoleText(s: Pick<VaneStock, "roles" | "label" | "first_seal">): string {
-  return s.roles.map(r => (r === "昨日最高板" ? `${r} ${s.label}` : r === "昨日首封最早" ? `${r} ${sealText(s.first_seal)}` : r)).join(" · ");
+  return s.roles.map(r => (r === "昨日最高板" ? `最高板 ${s.label}` : r === "昨日首封最早" ? `首封最早 ${sealText(s.first_seal)}` : r.replace(/^昨日/, ""))).join(" · ");
 }
 
 // ---------------------------------------------------------------- 章节读数

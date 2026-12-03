@@ -72,7 +72,7 @@ export const TODAY_PANELS: TodayPanelMeta[] = [
   // 实时连板天梯图：信息流里排在竞价、盘中两个阶段「行情与异动」一章的最前面（登记在行情池之前）
   { id: "liveLadder", title: "实时连板天梯", scene: 2, grid: g(1, 3, 6, 2), priority: 1, feed: { auction: "market", live: "market" }, live: true, flush: true },
   // 涨跌分布与量能：信息流里并在「盘中读数」一章（收盘后在「收盘定稿」），排在指标带下面
-  { id: "breadth", title: "涨跌分布与量能", scene: 2, grid: g(7, 3, 3, 1), priority: 1, feed: { live: "band", closed: "close" }, live: true },
+  { id: "breadth", title: "涨跌分布与量能", scene: 2, grid: g(7, 3, 3, 1), priority: 1, feed: { live: "band", closed: "close" }, live: true, flush: true },
   { id: "path", title: "情绪路径", scene: 2, grid: g(10, 3, 3, 1), priority: 1, feed: { live: "path", closed: "path" } },
   { id: "checks", title: "明日验证 · 盘中读数", scene: 2, grid: g(7, 4, 3, 1), priority: 2, feed: { live: "path", closed: "path" } },
   { id: "slots", title: "各时点读数", scene: 2, grid: g(10, 4, 3, 1), priority: 3, feed: {}, flush: true },
@@ -81,8 +81,9 @@ export const TODAY_PANELS: TodayPanelMeta[] = [
   { id: "pool", title: "行情池", scene: 3, grid: g(1, 2, 5, 1), priority: 1, feed: ALL("market"), live: true, flush: true },
   { id: "alerts", title: "盘中异动", scene: 3, grid: g(6, 2, 3, 1), priority: 1, feed: ALL("market"), live: true, flush: true },
   // 盘中面板（读 shortline_watch_board 那一条轮询）：信息流里在盘中、收盘后两个阶段的「题材与排名」一章
-  { id: "themes", title: "题材涨停", scene: 3, grid: g(1, 3, 12, 1), priority: 1, feed: { live: "themes", closed: "themes" }, live: true, flush: true },
+  { id: "themes", title: "题材涨停", scene: 3, grid: g(1, 3, 8, 1), priority: 1, feed: { live: "themes", closed: "themes" }, live: true, flush: true },
   { id: "ranks", title: "综合排名", scene: 3, grid: g(9, 2, 4, 1), priority: 2, feed: { live: "themes", closed: "themes" }, live: true, flush: true },
+  { id: "vane", title: "昨日风向标", scene: 3, grid: g(9, 3, 4, 1), priority: 2, feed: { live: "themes", closed: "themes" }, live: true, flush: true },
 ];
 
 export const todayPanelMeta = (id: string): TodayPanelMeta | undefined => TODAY_PANELS.find(p => p.id === id);

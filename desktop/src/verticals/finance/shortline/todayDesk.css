@@ -137,13 +137,16 @@
 /* 盯盘 · 盘中面板（涨跌分布与量能、题材涨停、综合排名、昨日风向标）共用：脚注 */
 .watch-board-foot { padding: 6px 12px 8px; font-size: var(--fs-caption); color: hsl(var(--text-3)); border-top: 1px solid hsl(var(--line)); }
 .watch-board-foot[data-stale="true"] { color: hsl(var(--warn)); }
-.imm-content .watch-board-foot { padding-left: 0; padding-right: 0; }
+/* 标题行右侧的切换条：不换行、不被元信息挤扁（元信息自己截断） */
+.watch-board-actions { display: inline-flex; flex: none; align-items: center; gap: 4px; white-space: nowrap; }
+.panel-board-head:has(.watch-board-actions) { flex-wrap: wrap; }
+.panel-board-head:has(.watch-board-actions) > span { max-width: 100%; }
 
 /* 涨跌分布与量能：左 11 档柱图 + 比例条，右量能四格；按面板自己的宽度折成上下两段 */
 .watch-breadth-wrap { container: watch-breadth / inline-size; min-width: 0; }
 .watch-breadth { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
 .watch-breadth-dist { min-width: 0; padding: 10px 12px 12px; }
-.watch-breadth-bars { display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 4px; }
+.watch-breadth-bars { display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 2px; }
 .watch-breadth-bars > li { display: grid; grid-template-rows: auto 88px auto; min-width: 0; text-align: center; }
 .watch-breadth-count { font-size: var(--fs-caption); line-height: 16px; color: hsl(var(--text-2)); }
 .watch-breadth-track { position: relative; border-bottom: 1px solid hsl(var(--line-strong)); }
@@ -154,7 +157,8 @@
 .watch-breadth-bars > li[data-side="down"][data-limit="true"] .watch-breadth-track > i { background: hsl(var(--down-strong)); }
 .watch-breadth-bars > li[data-side="up"] .watch-breadth-count { color: hsl(var(--up)); }
 .watch-breadth-bars > li[data-side="down"] .watch-breadth-count { color: hsl(var(--down)); }
-.watch-breadth-label { margin-top: 4px; font-size: var(--fs-micro); line-height: 14px; color: hsl(var(--text-3)); white-space: nowrap; overflow: hidden; text-overflow: clip; font-variant-numeric: tabular-nums; }
+.watch-breadth-label { margin-top: 4px; font-size: var(--fs-micro); line-height: 14px; color: hsl(var(--text-3)); white-space: nowrap; overflow: hidden; text-overflow: clip; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.watch-breadth-label > [data-short] { display: none; }
 .watch-breadth-share { margin-top: 12px; }
 .watch-breadth-share-bar { display: flex; height: 4px; margin-bottom: 6px; gap: 1px; overflow: hidden; border-radius: 1px; }
 .watch-breadth-share-bar > i[data-side="up"] { background: hsl(var(--up)); }
@@ -165,10 +169,14 @@
   .watch-breadth { grid-template-columns: minmax(0, 1fr); }
   .watch-breadth-volume { border-left: 0; border-top: 1px solid hsl(var(--line)); }
 }
-@container watch-breadth (max-width: 440px) {
-  .watch-breadth-bars { gap: 1px; }
-  .watch-breadth-label { font-size: 10px; letter-spacing: -0.02em; }
-  .watch-breadth-dist { padding-left: 4px; padding-right: 4px; }
+/* 窄（看板的小格子）：档位用短标签（涨跌靠颜色分），家数字号收小，柱子矮一点 */
+@container watch-breadth (max-width: 520px) {
+  .watch-breadth-bars { gap: 0; }
+  .watch-breadth-bars > li { grid-template-rows: auto 64px auto; }
+  .watch-breadth-count { font-size: 10px; letter-spacing: -0.03em; }
+  .watch-breadth-label > [data-full] { display: none; }
+  .watch-breadth-label > [data-short] { display: inline; }
+  .watch-breadth-dist { padding-left: 6px; padding-right: 6px; }
 }
 
 /* 题材涨停：一个题材一栏，栏数 3 / 5 / 8（--cols）；面板不够宽时每栏不小于 212px，多出来的栏折到下一行，不横向滚动 */
@@ -193,3 +201,25 @@
 .watch-rank-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; color: hsl(var(--text-1)); }
 .watch-rank-value { text-align: right; white-space: nowrap; }
 .watch-rank-sub { text-align: right; font-size: var(--fs-caption); white-space: nowrap; }
+
+/* 昨日风向标：按题材分组的表，题材行汇总此刻平均涨幅 */
+.watch-vane-wrap { container: watch-vane / inline-size; min-width: 0; overflow: hidden; }
+.watch-vane { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: var(--fs-body); }
+.watch-vane th, .watch-vane td { height: 28px; padding: 0 12px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.watch-vane .r { text-align: right; }
+.watch-vane thead th { height: 26px; font-size: var(--fs-micro); font-weight: 400; color: hsl(var(--text-3)); border-bottom: 1px solid hsl(var(--line)); }
+.watch-vane thead th:nth-child(1) { width: 20%; }
+.watch-vane thead th:nth-child(2) { width: 35%; }
+.watch-vane thead th:nth-child(n+3) { width: 15%; }
+.watch-vane-theme > th, .watch-vane-theme > td { border-top: 1px solid hsl(var(--line)); font-size: var(--fs-caption); font-weight: 600; }
+.watch-vane tbody tr:first-child > * { border-top: 0; }
+.watch-vane tbody tr:not(.watch-vane-theme):hover { background: hsl(var(--bg-2)); }
+.watch-vane-name { color: hsl(var(--text-1)); }
+.watch-vane-role { font-size: var(--fs-caption); color: hsl(var(--text-2)); }
+/* 窄（看板的小格子）：收紧单元格内边距，数字列留够宽度，角色列自己截断（悬停看全） */
+@container watch-vane (max-width: 480px) {
+  .watch-vane th, .watch-vane td { padding: 0 6px; }
+  .watch-vane thead th:nth-child(1) { width: 21%; }
+  .watch-vane thead th:nth-child(2) { width: 25%; }
+  .watch-vane thead th:nth-child(n+3) { width: 18%; }
+}

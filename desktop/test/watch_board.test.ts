@@ -3,9 +3,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createElement, type ReactNode } from "react";
 import { withRenderer, textOf } from "./helpers/render.ts";
-import { boardFoot, boardReadout, breadthBars, breadthShares, clockText, parseThemeCols, rankValue, sealText, themeView, volumeCells, yiText } from "../src/verticals/finance/shortline/watchBoard.ts";
+import { boardFoot, boardReadout, breadthBars, breadthShares, clockText, parseThemeCols, rankValue, sealText, themeView, vaneRoleText, volumeCells, yiText } from "../src/verticals/finance/shortline/watchBoard.ts";
 import { TODAY_FEED, TODAY_PANELS, todayBoardIssues, todayPanelsOf } from "../src/verticals/finance/shortline/todayBoard.ts";
-import type { BoardBlock, BreadthData, Distribution, RankBoard, RankLists, RankRow, RanksData, ThemeColumn, ThemeLimitsData, ThemeStock, VolumeRead, WatchBoardView } from "../src/verticals/finance/shortline/watchTypes.ts";
+import type { BoardBlock, BreadthData, Distribution, RankBoard, RankLists, RankRow, RanksData, ThemeColumn, ThemeLimitsData, ThemeStock, VaneData, VolumeRead, WatchBoardView } from "../src/verticals/finance/shortline/watchTypes.ts";
 
 const DAY = "2026-12-03", PREV = "2026-12-02";
 const block = <T,>(data: T | null, extra: Partial<BoardBlock<T>> = {}): BoardBlock<T> => ({ data, reason: null, as_of: "2026-12-03T02:32:05.000Z", stale: false, ...extra });
@@ -50,6 +50,7 @@ test("涨跌分布：柱高按最多的一档归一，有家数的至少露一�
   assert.equal(bars.length, 11);
   assert.equal(bars[4]!.height, 1, "家数最多的一档顶到头");
   assert.equal(bars[10]!.height, 0.02, "7 家也要看得见");
+  assert.deepEqual(bars.map(b => b.short), ["涨停", ">7", "5~7", "2~5", "0~2", "平", "0~2", "2~5", "5~7", ">7", "跌停"], "窄面板用的短标签");
   assert.equal(breadthBars({ ...DIST, bins: DIST.bins.map(b => ({ ...b, count: b.key === "flat" ? 0 : b.count })) })[5]!.height, 0, "0 家不画");
   const s = breadthShares(DIST)!;
   assert.ok(Math.abs(s.up + s.flat + s.down - 100) < 0.11);
@@ -267,4 +268,68 @@ test("注册表：综合排名和题材涨停同在「题材与排名」一章�
   assert.deepEqual(todayBoardIssues(), []);
   assert.deepEqual(todayPanelsOf("live", "themes").map(p => p.id).slice(0, 2), ["themes", "ranks"]);
   assert.equal(TODAY_PANELS.find(p => p.id === "ranks")!.scene, 3);
+});
+
+// ---------------------------------------------------------------- 昨日风向标
+
+const VANE: VaneData = {
+  sample_date: PREV, quote_date: DAY, notes: [],
+  themes: [
+    { tag: "机器人", limit_up: 11, avg_pct: 3.42, priced: 10, stocks: [
+      { code: "600111", name: "龙一股份", roles: ["昨日最高板", "昨日首封最早"], boards: 4, label: "4连板", first_seal: "092500", prev_pct: 10.02, d3_pct: 26.4, pct: 6.18 },
+      { code: "002222", name: "早封科技", roles: ["昨日首封最早"], boards: 1, label: "首板", first_seal: "093112", prev_pct: 9.98, d3_pct: null, pct: -2.35 },
+    ] },
+    { tag: "算力", limit_up: 8, avg_pct: null, priced: 0, stocks: [
+      { code: "300333", name: "缺价算力", roles: ["昨日最高板"], boards: 3, label: "5天3板", first_seal: null, prev_pct: null, d3_pct: null, pct: null },
+    ] },
+  ],
+};
+
+test("风向标的角色写成昨日的事实：最高板带板数标记，首封最早带时间", () => {
+  assert.equal(vaneRoleText(VANE.themes[0]!.stocks[0]!), "最高板 4连板 · 首封最早 09:25");
+  assert.equal(vaneRoleText(VANE.themes[0]!.stocks[1]!), "首封最早 09:31");
+});
+
+test("昨日风向标面板：每个题材一行汇总此刻平均，下面是昨日最高板、首封最早的票的昨日涨幅、近 3 日、此刻；缺的写「—」", async () => {
+  await panels(async ({ text, load }) => {
+    const { VanePanel } = await load("/src/verticals/finance/shortline/VanePanel.tsx");
+    const out = text(createElement(VanePanel, { board: { view: boardView({ vane: block(VANE) }), error: null } }));
+    assert.match(out, /2026-12-02 涨停最多的 2 个题材 · 2026-12-03 的表现/);
+    assert.match(out, /个股\s*昨日角色\s*昨日涨幅\s*近 3 日\s*此刻/);
+    assert.match(out, /机器人\s*昨日涨停 11 只 · 取到 10 只\s*此刻平均\s*\+3\.42%/);
+    assert.match(out, /龙一股份\s*最高板 4连板 · 首封最早 09:25\s*\+10\.02%\s*\+26\.40%\s*\+6\.18%/);
+    assert.match(out, /早封科技\s*首封最早 09:31\s*\+9\.98%\s*—\s*-2\.35%/, "近 3 日没算出来写「—」");
+    assert.match(out, /算力\s*昨日涨停 8 只 · 取到 0 只\s*此刻平均\s*—/, "一只都没取到：平均写「—」，不写 0");
+    assert.match(out, /缺价算力\s*最高板 5天3板\s*—\s*—\s*—/);
+    assert.match(out, /不是地位评级/, "口径在 ⓘ 里");
+    assert.match(out, /约每 15 秒刷新/);
+    assert.doesNotMatch(out, /龙头|龙二|领涨|关注|买入|卖出|推荐/, "只写事实，不写评价和买卖措辞");
+
+    const idleText = text(createElement(VanePanel, { board: { view: boardView({ vane: idle("还不知道上一个交易日是哪天（等题材涨停那一块取到）") }), error: null } }));
+    assert.match(idleText, /还不知道上一个交易日是哪天/);
+    const stale = text(createElement(VanePanel, { board: { view: boardView({ vane: block(VANE, { stale: true, reason: "腾讯报价超时" }) }), error: null } }));
+    assert.match(stale, /最近一次没取到（腾讯报价超时），下面是 10:32:05 取到的/);
+  });
+});
+
+test("注册表：四个面板都登记了；盘中信息流的章节和各章面板；看板每个场景格子不重叠", async () => {
+  assert.deepEqual(todayBoardIssues(), []);
+  assert.deepEqual(TODAY_FEED.live, ["band", "market", "themes", "path"]);
+  assert.deepEqual(TODAY_FEED.closed, ["close", "themes", "path", "market"]);
+  assert.deepEqual(todayPanelsOf("live", "themes").map(p => p.id), ["themes", "ranks", "vane"]);
+  assert.deepEqual(todayPanelsOf("closed", "themes").map(p => p.id), ["themes", "ranks", "vane"]);
+  for (const id of ["breadth", "themes", "ranks", "vane"]) assert.equal(TODAY_PANELS.find(p => p.id === id)!.live, true, `${id} 只在看今天时刷新`);
+  await panels(async ({ text, load }) => {
+    const { TODAY_SCENE_DEFS } = await load("/src/verticals/finance/immersive/TodayImmersive.tsx");
+    const tiles = TODAY_SCENE_DEFS.flatMap((s: { tiles: { key: string; render: (c: unknown) => ReactNode }[] }) => s.tiles) as { key: string; render: (c: unknown) => ReactNode }[];
+    const poll = { data: null, live: true, error: null, refresh() {} };
+    const ctx = { poll, r: null, intradayError: null, intradayLoading: false, replay: null, stage: "live", board: { view: boardView({ themes: block(THEMES), ranks: block(ranks(true)), vane: block(VANE) }), error: null } };
+    const seen = Object.fromEntries(["breadth", "themes", "ranks", "vane"].map(id => [id, text(tiles.find(t => t.key === id)!.render(ctx))]));
+    assert.match(seen.breadth!, /此刻成交额/);
+    assert.match(seen.themes!, /机器人/);
+    assert.match(seen.ranks!, /涨幅榜/);
+    assert.match(seen.vane!, /龙一股份/);
+    // 回看历史日：四个面板都明说只在看今天时刷新，不拿今天的读数冒充
+    for (const id of ["breadth", "themes", "ranks", "vane"]) assert.match(text(tiles.find(t => t.key === id)!.render({ ...ctx, replay: "2026-11-28" })), /回看 2026-11-28：.+只在看今天时实时刷新/);
+  });
 });

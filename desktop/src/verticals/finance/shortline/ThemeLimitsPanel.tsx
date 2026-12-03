@@ -33,7 +33,7 @@ export function ThemeLimitsPanel({ board, initialCols }: { board: WatchBoard; in
   const data = block?.data ?? null;
   const tip = <BoardTip label="题材涨停的口径">{THEME_CALIBER}</BoardTip>;
   const pick = (key: string) => { const n = parseThemeCols(key); setCols(n); try { globalThis.localStorage?.setItem(COLS_KEY, String(n)); } catch { /* 存不了就只在这次打开期间生效 */ } };
-  const actions = <><SegmentedToggle value={String(cols)} options={COL_OPTIONS} onChange={pick} label="题材栏数" />{tip}</>;
+  const actions = <span className="watch-board-actions"><SegmentedToggle value={String(cols)} options={COL_OPTIONS} onChange={pick} label="题材栏数" />{tip}</span>;
   if (!data) return <Panel title="题材涨停" actions={tip} dense><BoardPending board={board} block={block} what="题材涨停" /></Panel>;
   const view = themeView(data.themes, cols, THEME_ROWS, all ? data.themes.map(t => t.tag) : expanded);
   return (
