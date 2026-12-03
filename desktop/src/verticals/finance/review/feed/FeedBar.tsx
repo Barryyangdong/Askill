@@ -11,6 +11,7 @@ import { ArrowUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { isImeComposing, useHotkey } from "../../../../core/lib/hotkeys";
 import type { CoreReading, FeedSectionId } from "../readingRules";
+import { Switch } from "@/components/ui/Switch";
 import { ChangeTag } from "./FeedPanel";
 import { activeChapter, feedHasFocus, scrollProgress, stepChapter } from "./nav";
 
@@ -143,10 +144,7 @@ export function FeedBar({ chapters, conclusion, core, onlyChanges, onToggleChang
           </a>)}
         </nav>
         <div className="feed-bar-tools">
-          <button type="button" role="switch" aria-checked={onlyChanges} className="feed-switch" onClick={onToggleChanges}
-            title="只显示与前一交易日相比有显著变化的读数和面板">
-            <span className="feed-switch-track" aria-hidden="true"><span className="feed-switch-thumb" /></span>只看变化
-          </button>
+          <Switch on={onlyChanges} onChange={onToggleChanges} title="只显示与前一交易日相比有显著变化的读数和面板">只看变化</Switch>
           {extra}
         </div>
       </div>

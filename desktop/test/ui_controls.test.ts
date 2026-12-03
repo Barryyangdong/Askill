@@ -29,3 +29,17 @@ test("表单控件：标签对上控件，说明 / 出错写在下面；外观�
     for (const size of ["sm", "md", "area"]) assert.doesNotMatch(fieldClass(size), /shadow|gradient|rounded-(full|lg|xl)/, "没有阴影、渐变和大圆角");
   });
 });
+
+test("开关：role=switch 报开关状态；有字时字就是名字，没字时用 label；全站一份样式", async () => {
+  await withRenderer(async (r) => {
+    const { Switch } = await r.load("/src/verticals/finance/components/ui/Switch.tsx");
+    const labelled = r.html(Switch, { on: true, onChange: () => {}, title: "只显示有显著变化的", children: "只看变化" });
+    assert.equal(textOf(labelled), "只看变化");
+    assert.match(labelled, /role="switch"[^>]*aria-checked="true"/);
+    assert.doesNotMatch(labelled, /aria-label=/, "看得见的字就是名字，不再叠一个 aria-label");
+    const bare = r.html(Switch, { on: false, onChange: () => {}, label: "系统通知", disabled: true });
+    assert.match(bare, /aria-checked="false"[^>]*aria-label="系统通知"|aria-label="系统通知"[^>]*aria-checked="false"/);
+    assert.match(bare, /disabled=""/);
+    assert.match(bare, /class="switch switch-bare"/);
+  });
+});
