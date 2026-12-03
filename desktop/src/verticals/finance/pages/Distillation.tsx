@@ -409,7 +409,7 @@ export function Distillation() {
     let done = 0;
     for (const s of seats) {
       if (controller.signal.aborted) break;
-      setRound({done, total: seats.length, name: s.name, failed});
+      setRound({done, total: seats.length, name: s.name, failed, since: Date.now()});
       try { await writeJournal(s.id, date || undefined, controller.signal); written(); }
       catch (e) { if (!controller.signal.aborted) failed.push(`${s.name}（${errorText(e)}）`); }
       if (!controller.signal.aborted) done++;
