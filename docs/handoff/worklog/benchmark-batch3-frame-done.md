@@ -90,7 +90,7 @@ export function FlowPanel({ data }: { data: FlowData | null }) {
 - 面板取数：`const d = useWatchData("面板 id")`。`d.mode === "replay"` 时 `d.poll` / `d.r` / `d.board` 是回放帧里的，不是实时的；`d.frame` 是后端分钟帧里这一分钟的读数（见下）。面板不用自己判断支不支持：注册表的 `needs` 里有回放源没带的那一路时，`WatchPanelView` 原地画「这块不支持回放」+ 原因；任何回放源都不支持的写 `noReplay: "原因"`。
 - 四路数据（`WatchChannel`）：`poll` 盯盘轮询、`intraday` 时点快照、`board` 盘中面板轮询、`frame` 后端分钟帧。
 - **现在的回放源是当天存下的 6 张时点快照**（`replaySource.ts` 的 `REPLAY_SOURCE_KIND = "snapshots"`），只有 `intraday` 一路：指标带、情绪路径、验证读数、竞价强弱、各时点读数能回放；行情池、异动、连板天梯、涨跌分布、题材涨停、排名、风向标、状态行原地写不支持。
-- 接后端分钟帧：后端的 `orchestrator/src/finance/shortline/watch_replay.ts`（视图 `shortline_watch_replay`）写这份文档时还没有登记进服务（`service.ts` 里搜不到），所以前端没有打开。登记以后把 `REPLAY_SOURCE_KIND` 改成 `"minutes"`：
+- 接后端分钟帧：后端的 `orchestrator/src/finance/shortline/watch_replay.ts`（视图 `shortline_watch_replay`）写这份文档时后端这一批还没提交（视图刚登记进 `register.ts`），前端没有连着它跑过，所以默认没有打开。要用时把 `REPLAY_SOURCE_KIND` 改成 `"minutes"`：
   - `GET ?date=` 返回的 `times` 画成时间轴刻度；`GET ?date=&time=HH:MM` 一次取一分钟的帧（`parseFrameTimes`、`parseMinuteFrame`、`minuteSource`，都在 `replay.ts`，有单测）。那天没有帧时退回时点快照。
   - 帧是面板读数的精简版（`indices`、`breadth`、`themes`、`theme_limits`、`ranks`、`flow`、`gate`、`vane`、`dragon`），形状和实时轮询不一样，所以单算一路 `frame`：新面板在注册表写 `needs: ["frame"]`，回放时从 `d.frame` 读自己的那一块（类型 `MinuteFrame`，键照后端 `ReplayFrame`）。
   - 现有的涨跌分布、题材涨停、排名这几个面板读的是 `board` 那一路的完整形状，帧里的精简读数对不上（题材涨停没有个股、排名没有现价），**没有做转换**；要让它们回放，需要在面板里加一条「回放时从 `d.frame` 画精简版」的分支，再把 `needs` 改成 `["frame"]`。
@@ -117,7 +117,12 @@ export function FlowPanel({ data }: { data: FlowData | null }) {
 | 封盘配置、临时封盘、记录 | 本机浏览器 `localStorage["Askill-watch-lockdown"]` | `WATCH_STORE_KIND.lockdown` 改成 `"server"` |
 | 回放帧 | 时点快照 | `replaySource.ts` 的 `REPLAY_SOURCE_KIND` 改成 `"minutes"`（见第 4 节） |
 
-前两样切到服务端后：读 `GET /view/shortline_watch_templates`、`GET /view/shortline_watch_lockdown`（返回 `{ doc }`，没存过返回 `{ doc: null }`），写 `PUT` 同一地址、请求体 `{ doc }`；本机留一份缓存先画出来，服务端的回来后盖上，服务端没存过就把本机的传上去。**这两个接口后端现在没有**，路径和形状是前端先定的（`storage.ts` 的 `SERVER_PATHS`），后端做的时候如果换了路径或方法，只改 `serverDocStore`。封盘记录在本机可以被清浏览器数据绕过，要当真的纪律工具用，应该切到服务端。
+**切之前要先对接口。** `storage.ts` 的 `serverDocStore` 是前端先按「整份文档读写」定的（`GET` 返回 `{ doc }`，`PUT` 请求体 `{ doc }`，路径在 `SERVER_PATHS`）。后端同一批后来落的是另一种形状（`orchestrator/src/finance/shortline/watch_store.ts`，写这份文档时还没提交）：
+
+- 模版：视图 `shortline_watch_layouts`，按动作改（`save` / `delete` / `set_default` / `reset`，带 `version` 防并发覆盖），有一套不能改的内置默认模版，面板的联动编号用 `null` 表示不联动，没有「同编号选中了什么」这一项。
+- 封盘：视图 `shortline_watch_lock`，时段是多段 `windows`，临时封盘按分钟数（`{action:"lock", minutes}`），强制解锁（`{action:"unlock", confirm, reason}`）只解到当前这一段结束，判定在服务端做。
+
+两边对不上的地方（要有人拍板再接）：前端封盘是「一个起止时间 + 午休开关、解锁后当天不再封、判定在前端」；前端模版把联动选中存在模版里、默认模版可以改。接的时候在 `storage.ts` 里给这两样各写一个 `DocStore`（`load` 把后端返回转成前端文档，`save` 拆成后端的动作），调用方 `stores.ts` 不用动。**这一步没有做**，现在两样都只存本机；封盘记录在本机可以被清浏览器数据绕过，要当真的纪律工具用，应该接服务端。
 
 ## 8. 语音事件类型注册表
 
@@ -146,7 +151,7 @@ export function FlowPanel({ data }: { data: FlowData | null }) {
 
 - 现有面板里没有「跟着联动选中换内容」的（见第 3 节）。
 - 回放只有时点快照一路；后端分钟帧的通路没连真实后端跑过；老面板没有从分钟帧画的分支（见第 4 节）。
-- 模版、封盘的服务端接口后端没有（见第 7 节）。
+- 模版、封盘没有接后端的 `shortline_watch_layouts` / `shortline_watch_lock`，两边形状不一样（见第 7 节）。
 - 封盘只遮盯盘（见第 6 节）。
 - 触屏上的拖动、缩放没有在真机上试过（用的是指针事件，理论上通用）。
 - 默认模版里连板天梯那一格在样本少的日子下半截是空的（格子高度按涨跌幅 ±10% 的坐标留的）。
