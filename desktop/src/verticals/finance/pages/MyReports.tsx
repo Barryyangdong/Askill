@@ -3,8 +3,8 @@ import { researchResultHref } from "../lib/taskResults";
 import { JourneyLink } from "../components/JourneyLink";
 import { Link } from "react-router-dom";
 import { ReportText } from "../components/ReportText";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Upload, FileText, Trash2, Download, Loader2, FolderOpen, Bot, Search, Play, Route } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { Upload, FileText, Trash2, Download, Loader2, Bot, Play, Route } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { ReportAnswer } from "../components/ReportAnswer";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -223,9 +223,12 @@ export function MyReports() {
     }
   };
 
+  const [filter, setFilter] = useState("");
   const grouped = useMemo(() => {
     const g: Record<string, MyReport[]> = {};
+    const needle = filter.trim().toLowerCase();
     for (const r of reports) {
+      if (needle && !`${r.name} ${r.symbols.join(" ")}`.toLowerCase().includes(needle)) continue;
       const group = r.symbols.length ? r.symbols.slice(0, 3).join(" / ") : "未识别标的";
       (g[group] ||= []).push(r);
     }
@@ -233,7 +236,7 @@ export function MyReports() {
     return Object.entries(g).sort((a, b) =>
       a[0] === "未识别标的" ? 1 : b[0] === "未识别标的" ? -1 : b[1].length - a[1].length,
     );
-  }, [reports]);
+  }, [reports, filter]);
 
   const toggleReport = (id: string) => {
     setSelected((ids) => ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id]);
@@ -368,7 +371,7 @@ export function MyReports() {
 
   useAiPage({
     key: "my-reports",
-    title: "我的研报",
+    title: "研报资料",
     context: reports.length
       ? `我的研报（本地归档，共 ${reports.length} 份）：\n` +
         reports.slice(0, 60).map((r) => `- ${r.name}｜标的 ${r.symbols.join("/") || "未识别"}｜已提取 ${r.chars} 字`).join("\n")
@@ -376,49 +379,70 @@ export function MyReports() {
     suggestions: ["我归档的研报覆盖了哪些标的", "从我的研报里找核心观点", "帮我给这些资料排个阅读顺序"],
   });
 
+  const taskOpen = selected.length > 0 || taskBusy || !!deepRunId || !!routeDecision || !!taskAnswer || !!taskError || !!taskNotice || !!linkedRun;
+  const pick = () => inputRef.current?.click();
+  const onDrop = (e: DragEvent) => {
+    e.preventDefault();
+    setDrag(false);
+    if (!taskBusy && !deleting && e.dataTransfer.files.length) upload(e.dataTransfer.files);
+  };
+
   return (
-    <div>
+    <div onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDrag(true); } }}
+      onDragLeave={(e) => { if (e.currentTarget === e.target) setDrag(false); }} onDrop={onDrop}>
       <PageHeader
-        title="我的研报"
-        description="上传后自动提取正文进本地资料库，对话检索时标注研报 id 与页码。原文件只存本机。"
+        title="研报资料"
+        description="上传后在本机提取正文进资料库；AI 回答引用时标注资料与页码。原文件只存本机。"
+        actions={<>
+          <span className="inline-flex items-center text-caption text-3">隐私说明<InfoTip label="隐私说明">
+            原文件不会上传。材料任务只读取勾选文件；系统会根据目标自动选择处理方式。
+            模型只会收到本轮需要的已提取正文或命中片段，正式报告保存在本机。
+            未识别出代码的文件仍可在对话中检索。识别出的 A 股、港股、美股代码会用于归档分组、对话检索和同一标的个股研究的自动召回。
+          </InfoTip></span>
+          <Button size="sm" variant="primary" onClick={pick} disabled={busy || deleting || taskBusy}
+            icon={busy ? <Loader2 className="animate-spin" /> : <Upload strokeWidth={1.75} />}>
+            {busy ? "上传中…" : "上传研报"}
+          </Button>
+        </>}
       />
+      <input ref={inputRef} type="file" multiple accept=".pdf,.docx,.txt,.md,.markdown,.csv" className="hidden"
+        onChange={(e) => { if (e.target.files?.length) upload(e.target.files); e.target.value = ""; }} />
 
-      <p className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-3">
-        <span className="inline-flex items-center gap-1.5"><Search className="h-3.5 w-3.5" strokeWidth={1.75} />正文已建立本地检索索引</span>
-        <span className="inline-flex items-center gap-1.5"><Bot className="h-3.5 w-3.5" strokeWidth={1.75} />AI 回答标注研报 id 与页码</span>
-        <span className="inline-flex items-center">隐私说明<InfoTip label="隐私说明">
-          原文件不会上传。材料任务只读取勾选文件；系统会根据目标自动选择处理方式。
-          模型只会收到本轮需要的已提取正文或命中片段，正式报告保存在本机。
-          未识别出代码的文件仍可在对话中检索。识别出的 A 股、港股、美股代码会用于归档分组、对话检索和同一标的个股研究的自动召回。
-        </InfoTip></span>
-      </p>
+      {drag && <div className="mb-3 rounded border border-dashed border-accent bg-accent/10 py-6 text-center text-body text-1">松手上传 · PDF / DOCX / TXT / MD / CSV，单个 ≤ 25MB</div>}
 
-      <section className="ai-surface mb-4 p-3">
-        <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="flex items-center gap-2 text-body font-semibold text-1"><Bot className="h-4 w-4 text-2" strokeWidth={1.75} /> 材料任务</h2>
-            <p className="mt-1 text-caption leading-5 text-3">勾选下方资料，直接描述目标。系统会自动选择合适的处理方式，并说明原因。</p>
-          </div>
+      {!!uploads.length && <Panel className="mb-3" title="上传" meta={<span className="num">{uploads.filter((row) => row.state === "已入库").length} / {uploads.length} 已入库</span>}>
+        <ul className="space-y-0.5 text-caption text-2" aria-live="polite">{uploads.map(row => <li key={row.id} className="break-all">{row.name} · <span className={row.state === "失败" ? "text-error" : row.state === "已入库" ? "text-1" : ""}>{row.state}</span>{row.error && ` · ${row.error}`}</li>)}</ul>
+        {uploads.some(row => row.state === "失败") && <button type="button" disabled={busy || deleting || taskBusy} onClick={() => void upload([], true)} className="mt-2 text-caption text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">仅重试失败文件</button>}
+      </Panel>}
+
+      {/* 材料任务：勾选资料以后才展开；有进行中 / 已完成的任务也展开 */}
+      <section className={cn("ai-surface mb-3", taskOpen ? "p-3" : "px-3 py-2")}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="flex items-center gap-2 text-body font-semibold text-1"><Bot className="h-4 w-4 text-2" strokeWidth={1.75} /> 材料任务
+            <span className="num font-normal text-caption text-3">{selected.length ? `已选 ${selected.length} 份` : "勾选下面的资料，描述目标，系统自动选择处理方式"}</span></h2>
           <Button size="sm" variant="ghost" disabled={!reports.length || taskBusy || busy || deleting}
             onClick={() => setSelected(selected.length === reports.length ? [] : reports.map((report) => report.id))}>
             {selected.length === reports.length && reports.length ? "取消全选" : "选择全部"}
           </Button>
         </div>
 
+        {taskOpen && <>
         <textarea value={objective} onChange={(e) => setObjective(e.target.value)} disabled={taskBusy || busy || deleting} rows={3}
           maxLength={8000} placeholder="例如：找出这些研报中关于收入变化、原因和风险提示的原文段落"
-          className="w-full resize-y rounded border border-line-strong bg-selected px-3 py-2 text-body outline-none placeholder:text-3 focus:border-accent disabled:opacity-50" />
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-caption text-3"><span className="num">已选 {selected.length} 份</span> · 由系统自动判断</p>
+          className="mt-3 w-full resize-y rounded border border-line-strong bg-selected px-3 py-2 text-body outline-none placeholder:text-3 focus:border-accent disabled:opacity-50" />
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-caption text-3"><span className="num">已选 {selected.length} 份</span> · 由系统自动判断 · <Link className="underline decoration-line-strong underline-offset-2 hover:text-1" to="/tasks">在任务中心查找深研记录</Link></p>
+          <span className="flex flex-wrap items-center gap-2">
+          {taskBusy && deepRunId && <button type="button" onClick={() => void cancelDeep()} disabled={cancelPending}
+            className="h-8 rounded border border-line-strong px-3 text-body text-1 hover:bg-layer disabled:opacity-50">
+            {cancelPending ? "正在取消…" : "取消研究"}
+          </button>}
           <button type="button" onClick={() => void submitTask()} disabled={!selected.length || !objective.trim() || taskBusy || busy || deleting || !!deepRunId}
             className="inline-flex h-8 items-center gap-1.5 rounded bg-accent px-3 text-body font-medium text-white hover:bg-accent/90 disabled:opacity-35">
             {taskBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" strokeWidth={1.75} />}
             {taskBusy ? "正在判断并处理…" : "开始任务"}
           </button>
-          {taskBusy && deepRunId && <button type="button" onClick={() => void cancelDeep()} disabled={cancelPending}
-            className="h-8 rounded border border-line-strong px-3 text-body text-1 hover:bg-layer disabled:opacity-50">
-            {cancelPending ? "正在取消…" : "取消研究"}
-          </button>}
+          </span>
         </div>
 
         {routeDecision && <div className="mt-3 rounded bg-layer p-3">
@@ -430,7 +454,6 @@ export function MyReports() {
         {taskNotice && <div className="mt-3 text-body alert-warn">{taskNotice}</div>}
         {resultRun && <div className="mt-3 break-all text-body text-2"><JourneyLink className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={researchResultHref(resultRun)} context={{symbol: ""}}>打开本次研究进度与结果</JourneyLink><span className="ml-2 text-caption text-3">运行 ID <span className="font-mono">{resultRun}</span></span>{deepRunId === resultRun && !taskBusy && <button type="button" className="ml-3 text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" onClick={() => void retryDeep()}>重试查询原研究</button>}</div>}
         {linkedRun && !resultRun && <p role="alert" className="mt-3 text-body text-warn">研究运行编号无效。</p>}
-        <Link className="mt-3 inline-block text-caption text-2 underline decoration-line-strong underline-offset-2 hover:text-1" to="/tasks">在任务中心查找深研记录</Link>
         {taskError && <div className="mt-3 text-body alert-error">{taskError}</div>}
         {taskAnswer && <div className="research-paper mt-4 rounded">
           <p className="mb-3 text-body font-semibold text-1">任务结果</p>
@@ -438,57 +461,8 @@ export function MyReports() {
             <ReportAnswer content={taskAnswer} />
           </div>
         </div>}
+        </>}
       </section>
-
-      {/* 上传区 */}
-      <Panel className="mb-4">
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDrag(true);
-          }}
-          onDragLeave={() => setDrag(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDrag(false);
-            if (!taskBusy && !deleting && e.dataTransfer.files.length) upload(e.dataTransfer.files);
-          }}
-          className={cn(
-            "rounded border border-dashed text-center transition-colors",
-            drag ? "border-accent bg-accent/10" : "border-line-strong hover:bg-layer",
-          )}
-        >
-          <button type="button" onClick={() => inputRef.current?.click()} disabled={busy || deleting || taskBusy}
-            className="flex w-full flex-col items-center justify-center gap-1.5 rounded-[inherit] py-8 disabled:cursor-not-allowed disabled:opacity-50">
-            {busy ? (
-              <Loader2 className="h-5 w-5 animate-spin text-2" />
-            ) : (
-              <Upload className="h-5 w-5 text-2" strokeWidth={1.75} />
-            )}
-            <span className="text-body font-medium text-1">
-              {busy ? "上传中…" : taskBusy ? "材料任务进行中，暂不能更换资料" : "把研报拖到这里，或点击选择文件"}
-            </span>
-            <span className="text-caption text-3">
-              支持 PDF / DOCX / TXT / MD / CSV，单个 ≤ 25MB，可一次多选
-            </span>
-          </button>
-          <input
-            ref={inputRef}
-            type="file"
-            multiple
-            accept=".pdf,.docx,.txt,.md,.markdown,.csv"
-            className="hidden"
-            onChange={(e) => {
-              if (e.target.files?.length) upload(e.target.files);
-              e.target.value = "";
-            }}
-          />
-        </div>
-        {!!uploads.length && <div className="mt-3 text-body text-2" aria-live="polite">
-          <ul>{uploads.map(row => <li key={row.id} className="break-all">{row.name} · {row.state}{row.error && ` · ${row.error}`}</li>)}</ul>
-          {uploads.some(row => row.state === "失败") && <button type="button" disabled={busy || deleting || taskBusy} onClick={() => void upload([], true)} className="mt-2 text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">仅重试失败文件</button>}
-        </div>}
-      </Panel>
 
       {citationError && <div role="alert" className="mb-4 text-body alert-error">{citationError} <button type="button" className="underline" onClick={() => void load()}>重新读取列表</button></div>}
       {downloadError && <div role="alert" className="mb-4 text-body alert-error">{downloadError.message} <button type="button" className="ml-2 underline" onClick={() => void download(downloadError.report)}>重试下载</button></div>}
@@ -520,14 +494,23 @@ export function MyReports() {
 
       {/* 列表（按正文里识别到的标的代码分组） */}
       {!loaded&&!err ? <p role="status" className="py-8 text-center text-body text-3">正在读取本地资料库…</p> : reports.length === 0 ? (
-        <Panel>
-          <div className="flex flex-col items-center gap-2 py-10 text-center text-body text-3">
-            <FolderOpen className="h-5 w-5 text-3" strokeWidth={1.75} />
-          {err ? "资料列表未取得，请重试；这不代表资料库为空。" : "还没有归档的研报。把研报拖进上面的框，正文提取成功后就会进入本地资料库。"}
-          </div>
+        err ? <Panel><p className="py-8 text-center text-body text-3">资料列表未取得，请重试；这不代表资料库为空。</p></Panel> :
+        <Panel title="还没有归档的研报">
+          <ol className="grid gap-3 sm:grid-cols-3">{[
+            ["上传研报", "PDF / DOCX / TXT / MD / CSV，单个 ≤ 25MB，可一次多选，也可以直接拖进页面。"],
+            ["本机提取正文", "自动识别里面的股票代码分组，建立本地检索索引；原文件不离开本机。"],
+            ["让 AI 带引用回答", "对话、个股研究会检索这里的正文，引用标注资料与页码；也可以勾选几份做材料任务。"],
+          ].map(([t, d], i) => <li key={t}><span className="num text-caption text-3">{String(i + 1).padStart(2, "0")}</span><strong className="mt-1 block text-body font-medium text-1">{t}</strong><span className="mt-1 block text-caption leading-5 text-2">{d}</span></li>)}</ol>
+          <Button className="mt-4" size="sm" variant="primary" onClick={pick} disabled={busy} icon={<Upload strokeWidth={1.75} />}>上传第一份研报</Button>
         </Panel>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <input aria-label="筛选资料" placeholder="按文件名或代码筛选" value={filter} onChange={(e) => setFilter(e.target.value)}
+              className="h-8 w-64 max-w-full rounded border border-line-strong bg-selected px-2.5 text-body text-1 outline-none placeholder:text-3 focus:border-accent" />
+            <span className="num text-caption text-3">共 {reports.length} 份 · 按识别到的代码分组 · 可以把文件直接拖进页面</span>
+          </div>
+          {!grouped.length && <p className="py-6 text-center text-body text-3">没有匹配的资料。<button type="button" className="ml-1 underline" onClick={() => setFilter("")}>清除筛选</button></p>}
           {grouped.map(([group, items]) => (
             <Panel key={group} title={group} meta={<span className="num">{items.length} 份</span>} bodyClassName="px-3 py-0">
               <div className="divide-y divide-line">
