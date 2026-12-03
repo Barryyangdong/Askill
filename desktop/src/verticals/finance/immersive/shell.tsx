@@ -32,7 +32,7 @@ export function useBoardMode(root: RefObject<HTMLElement | null>): LayoutMode {
 }
 
 export function useFullscreenFlag(): boolean {
-  const [on, setOn] = useState(() => Boolean(document.fullscreenElement));
+  const [on, setOn] = useState(() => typeof document !== "undefined" && Boolean(document.fullscreenElement));
   useEffect(() => {
     const read = () => setOn(Boolean(document.fullscreenElement));
     document.addEventListener("fullscreenchange", read);
