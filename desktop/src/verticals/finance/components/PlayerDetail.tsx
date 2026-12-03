@@ -12,7 +12,7 @@ import { ObservationDraftButton } from "./ui/ObservationDraftButton";
 import { MemberDialog, StockName, stockTitle } from "./PlayerAnalysisTable";
 import { backend } from "../lib/backend";
 import {
-  groupKeys, groupLabels, holdRate, holdingsLabels, migrationLabels, pp, ratio, reportLabels, signedInt,
+  disclosedDaysOf, groupKeys, groupLabels, holdRate, holdingsLabels, migrationLabels, pp, ratio, reportLabels, signedInt,
   type AnalysisResult, type Contest, type GroupKey, type Holdings, type Player, type PlayerRow, type Stock,
 } from "../lib/playerAnalysis";
 
@@ -71,7 +71,7 @@ export function PlayerDetail({player:p,query,followed,busy,follow,openSymbol,ava
   const facts:[string,ReactNode][]=[
     ["连续领先",p.streak===null?"—":(p.streakIsLowerBound?"至少 ":"")+p.streak+" 日"],
     ["近20日前10%",p.topDays+" / "+p.rankDays+" 个可判定日"],
-    ["近20日实报",p.reportDays+" 日"],
+    ["近20日有报单",disclosedDaysOf(p)+" / "+p.windowDays+" 日"],
     ["观察期最大回撤",ratio(p.drawdown)],
   ];
   const timeline=history.rows?.slice().reverse()??[];

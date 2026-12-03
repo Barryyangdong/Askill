@@ -12,7 +12,7 @@ import { signClass } from "./ui/numFormat";
 import { backend } from "../lib/backend";
 import { nextSort, sortRows, type SortDir, type SortState } from "../lib/tableSort";
 import {
-  groupKeys, groupLabels, holdRate, holdingsLabels, migrationLabels, pp, ratio, reportLabels, signedInt,
+  disclosedCount, disclosedDaysOf, disclosedIdsOf, groupKeys, groupLabels, holdRate, holdingsLabels, migrationLabels, pp, ratio, reportLabels, signedInt,
   type AnalysisResult, type Contest, type Group, type GroupKey, type Metric, type Player, type Stock,
 } from "../lib/playerAnalysis";
 import { MemberDialog, StockName, stockTitle } from "./PlayerAnalysisTable";
@@ -102,10 +102,10 @@ export function PlayerResults({result,contest,query,onReload}:{result:AnalysisRe
 
   const players=useMemo(()=>{
     const rows=a.players.filter(p=>(!term||(p.name+" "+p.id).toLowerCase().includes(term))&&(
-      playerScope==="all"||(playerScope==="following"?followed.has(p.id):playerScope==="eligible"?p.rankDays>0&&p.topDays>=minTopDays&&(!reportedOnly||p.reportDays===20):
+      playerScope==="all"||(playerScope==="following"?followed.has(p.id):playerScope==="eligible"?p.rankDays>0&&p.topDays>=minTopDays&&(!reportedOnly||disclosedDaysOf(p)===20):
       playerScope==="top"||playerScope==="bottom"?a.groups[playerScope].ids.includes(p.id):p.migration===playerScope)));
     const base=[...rows].sort((x,y)=>(playerScope==="eligible"?y.topDays-x.topDays||(x.drawdown??Infinity)-(y.drawdown??Infinity):0)||(x.rank??Infinity)-(y.rank??Infinity)||x.id.localeCompare(y.id));
-    return sortRows(base,playerSort,(p,k)=>k==="name"?p.name:(p as unknown as Record<string,number|null>)[k]);
+    return sortRows(base,playerSort,(p,k)=>k==="name"?p.name:k==="disclosedDays"?disclosedDaysOf(p):(p as unknown as Record<string,number|null>)[k]);
   },[a,term,playerScope,followed,minTopDays,reportedOnly,playerSort]);
 
   async function follow(p:Player){if(busy)return;setBusy(true);setError("");
@@ -158,8 +158,9 @@ export function PlayerResults({result,contest,query,onReload}:{result:AnalysisRe
 
     {tab==="overview"?<div className="grid gap-2">
       <MetricStrip aria-label="当日概况" items={[
-        {key:"report",label:"当日主动报单",value:<><Num value={c.reported} digits={0}/><span className="text-title text-3"> / {c.expected??"未知"}</span></>,
-          delta:c.published?`官网披露 ${c.published} 人`:`请假／停牌沿用 ${c.carried} 人`,hint:"主动报单人数 / 应报人数"},
+        {key:"report",label:"当日有效报单",value:<><Num value={disclosedCount(c)} digits={0}/><span className="text-title text-3"> / {c.expected??c.roster}</span></>,
+          delta:[c.reported&&c.published?`主动 ${c.reported} · 榜单披露 ${c.published}`:"",c.carried?`沿用 ${c.carried}`:""].filter(Boolean).join(" · ")||`未报 ${c.missing} 人`,
+          hint:"当天有收益、仓位或持仓可用的人数（主动报单 + 官网榜单披露）/ 参赛人数；请假、停牌沿用旧报单的不算"},
         {key:"complete",label:"完整持仓可读",value:<><Num value={c.complete} digits={0}/><span className="text-title text-3"> 人</span></>,delta:`未报 ${c.missing} · 状态未知 ${c.unknown}`},
         {key:"profit",label:"全组盈利占比",value:ratio(a.groups.all.profit.value),delta:<Spread top={a.groups.top.profit} bottom={a.groups.bottom.profit}/>,hint:metricRows[0].hint},
         {key:"day",label:"当日收益中位数",value:<span className={signClass(a.groups.all.dayReturn.value)}>{ratio(a.groups.all.dayReturn.value)}</span>,delta:<Spread top={a.groups.top.dayReturn} bottom={a.groups.bottom.dayReturn}/>},
@@ -194,7 +195,7 @@ export function PlayerResults({result,contest,query,onReload}:{result:AnalysisRe
           <Tabs variant="chip" size="sm" label="选手范围" value={playerScope} onChange={v=>{setPlayerScope(v);setPage(0);}} options={Object.entries(playerScopes).map(([key,label])=>({key:key as PlayerScope,label,badge:key==="following"&&followed.size?followed.size:undefined}))}/>}
         {tab==="players"&&playerScope==="eligible"&&<div className="flex flex-wrap items-center gap-3 text-caption text-2">
           <label className="inline-flex items-center gap-1.5">近 20 日进前 10% 至少<select className="pa-input" value={minTopDays} onChange={e=>{setMinTopDays(Number(e.target.value));setPage(0);}}>{Array.from({length:21},(_,i)=><option key={i} value={i}>{i} 日</option>)}</select></label>
-          <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={reportedOnly} onChange={e=>{setReportedOnly(e.target.checked);setPage(0);}}/>仅看连续 20 日主动报单</label></div>}
+          <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={reportedOnly} onChange={e=>{setReportedOnly(e.target.checked);setPage(0);}}/>仅看近 20 日天天有报单</label></div>}
       </div>
       {tab==="players"&&compareIds.length>0&&<div className="pa-tray"><span>同期对比</span>{compareIds.map(id=><button type="button" key={id} className="pa-chip" onClick={()=>setCompareIds(ids=>ids.filter(v=>v!==id))} aria-label={"移出对比 "+(byId.get(id)?.name??id)}>{byId.get(id)?.name??id}<X/></button>)}
         <button type="button" className="pa-link ml-auto" onClick={()=>setCompareIds([])}>清空</button></div>}
@@ -221,12 +222,12 @@ function Spread({top,bottom}:{top:Metric;bottom:Metric}){
 function GroupCompare({a,size,open,byId}:{a:AnalysisResult["analysis"];size:number;open:(label:string,ids:string[])=>void;byId:Map<string,Player>}){
   const heads={all:"全组",top:"前 "+size+" 名",bottom:"后 "+size+" 名"};
   return <table className="pa-compare"><thead><tr><th>指标</th>{groupKeys.map(g=><th key={g}>{heads[g]}</th>)}</tr></thead><tbody>
-    <tr><th scope="row">实报 / 组内人数</th>{groupKeys.map(g=>{const grp=a.groups[g];const reported=grp.reportedIds??grp.ids.filter(id=>byId.get(id)?.state==="reported");
+    <tr><th scope="row" title="当天有收益、仓位或持仓可用的人数">有效报单 / 组内人数</th>{groupKeys.map(g=>{const grp=a.groups[g];const reported=disclosedIdsOf(grp,id=>byId.get(id)?.state);
       return <td key={g}><div className="pa-cell"><span className="pa-cell-v text-1">
-        <button type="button" className="hover:underline" aria-label={groupLabels[g]+"主动报单名单"} onClick={()=>open(groupLabels[g]+" · 主动报单",reported)}>{grp.reported}</button>
+        <button type="button" className="hover:underline" aria-label={groupLabels[g]+"有效报单名单"} onClick={()=>open(groupLabels[g]+" · 有效报单",reported)}>{reported.length}</button>
         <span className="text-3"> / </span>
         <button type="button" className="hover:underline" aria-label={groupLabels[g]+"组内名单"} onClick={()=>open(groupLabels[g]+" · 组内成员",grp.ids)}>{grp.ids.length}</button></span>
-        <Track value={grp.ids.length?grp.reported/grp.ids.length:null} lead={g==="top"}/></div></td>;})}</tr>
+        <Track value={grp.ids.length?reported.length/grp.ids.length:null} lead={g==="top"}/></div></td>;})}</tr>
     {metricRows.map(m=>{const signed=m.key==="dayReturn";const values=groupKeys.map(g=>a.groups[g][m.key].value);
       const scale=signed?Math.max(0.0001,...values.map(v=>Math.abs(v??0))):1;
       return <tr key={m.key}><th scope="row" title={m.hint}>{m.label}</th>{groupKeys.map(g=>{const v=a.groups[g][m.key];
@@ -301,7 +302,7 @@ function PlayerTable({rows,sort,onSort,selected,open,followed,compare,toggleComp
     <Head label="仓位" k="exposure" sort={sort} onSort={onSort} right/>
     <th data-wide="">迁移</th>
     <Head label="近20日前10%" k="topDays" sort={sort} onSort={onSort} right/>
-    <th className="r" data-wide="">主动报单</th>
+    <Head label="有报单" k="disclosedDays" sort={sort} onSort={onSort} right/>
     <Head label="最大回撤" k="drawdown" sort={sort} onSort={onSort} right first="asc"/>
     <th className="r">对比</th>
   </tr></thead><tbody>{rows.map(p=><tr key={p.id} data-row="" aria-selected={selected===p.id} onClick={()=>open(p.id)}>
@@ -314,7 +315,7 @@ function PlayerTable({rows,sort,onSort,selected,open,followed,compare,toggleComp
     <td className="r num" title={holdingsLabels[p.holdingsState]}>{ratio(p.exposure)}</td>
     <td data-wide="">{p.migration?<span className="pa-tag" data-tone={p.migration==="new"?"up":undefined}>{migrationLabels[p.migration]}</span>:<span className="muted">—</span>}</td>
     <td className="r num">{p.topDays}<span className="muted"> / {p.rankDays} 日</span></td>
-    <td className="r num muted" data-wide="">{p.reportDays} / {p.windowDays} 日</td>
+    <td className="r num muted">{disclosedDaysOf(p)} / {p.windowDays} 日</td>
     <td className="r num">{ratio(p.drawdown)}</td>
     <td className="r" onClick={e=>e.stopPropagation()}><input type="checkbox" aria-label={"同期对比 "+p.name} checked={compare.includes(p.id)} disabled={!compare.includes(p.id)&&compare.length>=3} onChange={()=>toggleCompare(p.id)}/></td>
   </tr>)}</tbody></table>;

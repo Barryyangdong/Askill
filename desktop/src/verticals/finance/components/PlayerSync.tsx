@@ -8,10 +8,12 @@ import { GlassCard } from "./ui/GlassCard";
 import { VisibleStandings, type VisibleDay } from "./PlayerVisibleStandings";
 
 interface Connection {id:string;name:string|null;userId:string|null;lastDate:string|null;message:string;paused:number;lastRun?:string}
+export interface SyncStatus {busy:boolean;message:string;contests:{id:string;name:string|null;userId:string|null;lastDate:string|null;message:string;paused:number}[]}
 interface Status {busy:boolean;message:string;contests:Connection[];visibleDays?:VisibleDay[];time:string;windows:boolean;attempt?:string;connectionError?:string|null}
 const contestUrl=(id:string)=>"https://www.tgb.cn/spmatch/matchAll?tid="+encodeURIComponent(id);
 /** compact：旧版页面里折叠成「数据管理」；flat：放在数据抽屉里，直接展开、不加标题和外框 */
-export function PlayerSync({onChanged,membership=null,compact=false,flat=false}:{onChanged:()=>void;membership?:PlayerMembership|null;compact?:boolean;flat?:boolean}){
+export function PlayerSync({onChanged,membership=null,compact=false,flat=false,onStatus,poke=0}:{onChanged:()=>void;membership?:PlayerMembership|null;compact?:boolean;flat?:boolean;
+  /** 把同步状态交给页面顶栏显示 */onStatus?:(s:SyncStatus)=>void;/** 页面在别处发起同步后加一，立刻重读状态 */poke?:number}){
   const [state,setState]=useState<Status|null>(null);
   const [url,setUrl]=useState("");
   const [time,setTime]=useState("18:30");
@@ -22,6 +24,8 @@ export function PlayerSync({onChanged,membership=null,compact=false,flat=false}:
   const savedTime=useRef("");
   const change=useRef(onChanged);
   change.current=onChanged;
+  const report=useRef(onStatus);
+  report.current=onStatus;
   const epoch=useRef(0);
   const attempt=useRef<string|undefined>(undefined);
   function apply(value:Status){
@@ -33,6 +37,7 @@ export function PlayerSync({onChanged,membership=null,compact=false,flat=false}:
     if(prior.current && prior.current!==signature && !value.busy) change.current();
     if(!value.busy)prior.current=signature;
     setState(value);
+    report.current?.({busy:value.busy,message:value.message,contests:value.contests});
   }
   useEffect(()=>{
     const ctl=new AbortController();
@@ -49,6 +54,13 @@ export function PlayerSync({onChanged,membership=null,compact=false,flat=false}:
     }
     void poll();return ()=>{ctl.abort();clearTimeout(timer);};
   },[]);
+  useEffect(()=>{
+    if(!poke)return;
+    const ctl=new AbortController();
+    backend.playerSync<Status>(undefined,ctl.signal,attempt.current).then(v=>{if(!ctl.signal.aborted)apply(v);}).catch(()=>{});
+    return ()=>ctl.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[poke]);
   async function act(body:Record<string,unknown>){
     epoch.current++;setSending(true);setError("");setNotice("");
     try{apply(await backend.playerSync<Status>(body));}

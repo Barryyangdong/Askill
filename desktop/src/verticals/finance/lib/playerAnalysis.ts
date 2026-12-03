@@ -4,7 +4,7 @@ export interface Contest {
 export interface Metric { value: number | null; numerator: number | null; denominator: number; ids: string[] }
 export interface Bin { label: string; ids: string[] }
 export interface Group {
-  ids: string[]; reportedIds: string[]; reported: number; profit: Metric; dayReturn: Metric; exposure: Metric; rising: Metric;
+  ids: string[]; reportedIds: string[]; reported: number; disclosedIds?: string[]; disclosed?: number; profit: Metric; dayReturn: Metric; exposure: Metric; rising: Metric;
   exposureBins: Bin[]; returnBins: Bin[];
 }
 export interface Holdings {
@@ -18,11 +18,11 @@ export interface PlayerRow {
 }
 export interface Player extends PlayerRow {
   followed: boolean; migration: string | null; streak: number | null; streakIsLowerBound:boolean; topDays: number; rankDays: number;
-  holdingsComparable: boolean; windowDays: number; reportDays: number; drawdown: number | null; eligible: boolean;
+  holdingsComparable: boolean; windowDays: number; reportDays: number; disclosedDays?: number; drawdown: number | null; eligible: boolean;
 }
 export interface Analysis {
   date: string; previousDate: string | null; rankDate: string | null; rankBasis: string; size: number; groupReason: string | null;
-  coverage: { expected: number | null; reported: number; published?:number; carried: number; missing: number; unknown: number; complete: number; roster: number };
+  coverage: { expected: number | null; reported: number; disclosed?: number; published?:number; carried: number; missing: number; unknown: number; complete: number; roster: number };
   groups: Record<'all'|'top'|'bottom',Group>; stocks: Stock[]; players: Player[]; digest: {symbol:string;text:string}[];
 }
 export interface AnalysisResult {
@@ -62,4 +62,15 @@ export function dayLabel(date: string) {
   const d = new Date(date + "T00:00:00Z");
   if (!Number.isFinite(d.getTime())) return date;
   return date.slice(5) + " 周" + "日一二三四五六"[d.getUTCDay()];
+}
+
+/** 有效报单：主动报单 + 官网榜单披露。同步采集的数据只有后者；旧版后端没有这个字段时按两项相加 */
+export function disclosedCount(c: Analysis["coverage"]) {
+  return c.disclosed ?? c.reported + (c.published ?? 0);
+}
+export function disclosedIdsOf(g: Group, byState: (id: string) => string | undefined) {
+  return g.disclosedIds ?? g.ids.filter(id => ["reported","published"].includes(byState(id) ?? ""));
+}
+export function disclosedDaysOf(p: Player) {
+  return p.disclosedDays ?? p.reportDays;
 }
