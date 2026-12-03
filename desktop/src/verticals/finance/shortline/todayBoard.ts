@@ -68,9 +68,11 @@ export const TODAY_PANELS: TodayPanelMeta[] = [
   // 2 盘中读数
   { id: "close", title: "收盘定稿", scene: 2, grid: g(1, 1, 12, 1), priority: 1, feed: { closed: "close" }, bare: true },
   { id: "band", title: "盘中指标带", scene: 2, grid: g(1, 2, 12, 1), priority: 1, feed: { live: "band", closed: "close" }, bare: true },
-  { id: "path", title: "情绪路径", scene: 2, grid: g(1, 3, 7, 1), priority: 1, feed: { live: "path", closed: "path" } },
-  { id: "checks", title: "明日验证 · 盘中读数", scene: 2, grid: g(8, 3, 5, 2), priority: 2, feed: { live: "path", closed: "path" } },
-  { id: "slots", title: "各时点读数", scene: 2, grid: g(1, 4, 7, 1), priority: 3, feed: {}, flush: true },
+  // 实时连板天梯图：信息流里排在竞价、盘中两个阶段「行情与异动」一章的最前面（登记在行情池之前）
+  { id: "liveLadder", title: "实时连板天梯", scene: 2, grid: g(1, 3, 6, 2), priority: 1, feed: { auction: "market", live: "market" }, live: true, flush: true },
+  { id: "path", title: "情绪路径", scene: 2, grid: g(7, 3, 6, 1), priority: 1, feed: { live: "path", closed: "path" } },
+  { id: "checks", title: "明日验证 · 盘中读数", scene: 2, grid: g(7, 4, 3, 1), priority: 2, feed: { live: "path", closed: "path" } },
+  { id: "slots", title: "各时点读数", scene: 2, grid: g(10, 4, 3, 1), priority: 3, feed: {}, flush: true },
   // 3 行情与异动
   { id: "status", title: "交易阶段与报价", scene: 3, grid: g(1, 1, 12, 1), priority: 1, feed: ALL("hero"), live: true, bare: true },
   { id: "pool", title: "行情池", scene: 3, grid: g(1, 2, 8, 1), priority: 1, feed: ALL("market"), live: true, flush: true },

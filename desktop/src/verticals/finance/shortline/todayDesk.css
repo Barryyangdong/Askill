@@ -84,3 +84,46 @@
   .watch-feed-list > li > :last-child { grid-column: 3; }
   .today-ladder-row { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* 实时连板天梯图：赛道（列）× 表头 / 封板栏 / 涨跌幅刻度 / 跌停栏（行）。标签只用 1px 描边和文字色分涨跌，不铺底色 */
+.live-ladder-wrap { min-width: 0; }
+.live-ladder { display: grid; grid-template-rows: auto auto minmax(320px, 1fr) auto; overflow-x: auto; overscroll-behavior-x: contain; }
+.live-ladder-head { min-width: 0; padding: 8px 8px 6px; border-left: 1px solid hsl(var(--line)); border-bottom: 1px solid hsl(var(--line)); }
+.live-ladder-corner { border-bottom: 1px solid hsl(var(--line)); }
+.live-ladder-side { display: flex; align-items: flex-start; justify-content: flex-end; padding: 8px 6px 0 0; font-size: var(--fs-micro); color: hsl(var(--text-3)); white-space: nowrap; }
+.live-ladder-cell { min-width: 0; padding: 6px 8px; border-left: 1px solid hsl(var(--line)); }
+.live-ladder-cell[data-zone="sealed"] { border-bottom: 1px solid hsl(var(--line)); }
+.live-ladder-cell[data-zone="down"] { border-top: 1px solid hsl(var(--line)); min-height: 12px; }
+.live-ladder-zone { display: flex; flex-wrap: wrap; gap: 4px; }
+.live-ladder-axis, .live-ladder-plot { position: relative; min-width: 0; }
+.live-ladder-plot { border-left: 1px solid hsl(var(--line)); }
+.live-ladder-plot-in { position: absolute; inset: 14px 0; }
+.live-ladder-axis span { position: absolute; right: 6px; transform: translateY(-50%); font-size: var(--fs-micro); line-height: 1; color: hsl(var(--text-3)); white-space: nowrap; }
+.live-ladder-grid { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid hsl(var(--line) / .55); }
+.live-ladder-grid[data-zero] { border-top-color: hsl(var(--line-strong)); }
+.live-ladder-chip {
+  display: inline-flex; align-items: center; gap: 3px; min-width: 0; height: 18px; padding: 0 3px;
+  border: 1px solid hsl(var(--line-strong)); border-radius: var(--radius-badge); background: hsl(var(--bg-1));
+  font-size: var(--fs-caption); line-height: 16px; white-space: nowrap;
+}
+.live-ladder-plot .live-ladder-chip { position: absolute; margin-left: 4px; transform: translateY(-50%); transition: top var(--dur, 120ms) var(--ease, cubic-bezier(.2,0,0,1)); }
+.live-ladder-chip:hover { background: hsl(var(--bg-2)); z-index: 1; }
+.live-ladder-chip[data-tone="up"] { border-color: hsl(var(--up) / .6); }
+.live-ladder-chip[data-tone="down"] { border-color: hsl(var(--down) / .6); }
+.live-ladder-chip[data-zone][data-tone="up"] .live-ladder-name { color: hsl(var(--up)); }
+.live-ladder-chip[data-zone][data-tone="down"] .live-ladder-name { color: hsl(var(--down)); }
+.live-ladder-chip > span:first-child { flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.live-ladder-name { font-weight: 500; }
+.live-ladder-tag { flex: none; font-size: var(--fs-micro); line-height: 1; color: hsl(var(--text-3)); }
+.live-ladder-pct { flex: none; margin-left: auto; font-size: var(--fs-micro); color: hsl(var(--text-2)); }
+.live-ladder-chip[data-tone="up"] .live-ladder-pct { color: hsl(var(--up)); }
+.live-ladder-chip[data-tone="down"] .live-ladder-pct { color: hsl(var(--down)); }
+.live-ladder-more { position: absolute; right: 2px; transform: translateY(-50%); height: 16px; padding: 0 2px; border-radius: var(--radius-badge); font-size: var(--fs-micro); line-height: 16px; color: hsl(var(--text-3)); white-space: nowrap; }
+.live-ladder-more:hover, .live-ladder-more-btn:hover { color: hsl(var(--text-1)); background: hsl(var(--bg-2)); }
+.live-ladder-more-btn { height: 18px; padding: 0 4px; border-radius: var(--radius-badge); font-size: var(--fs-micro); line-height: 18px; color: hsl(var(--text-2)); white-space: nowrap; }
+.live-ladder-detail { padding: 8px 12px 10px; border-top: 1px solid hsl(var(--line)); }
+.live-ladder-tip .info-tip-card { left: auto; right: 0; transform: none; }
+@media (prefers-reduced-motion: reduce) { .live-ladder-plot .live-ladder-chip { transition: none; } }
+/* 看板格里：图跟着格子高度走 */
+.imm-content .live-ladder-wrap { height: 100%; display: flex; flex-direction: column; }
+.imm-content .live-ladder { flex: 1; grid-template-rows: auto auto minmax(160px, 1fr) auto; }

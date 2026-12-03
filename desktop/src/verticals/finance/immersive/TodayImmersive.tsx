@@ -17,6 +17,7 @@ import "../shortline/todayDesk.css";
 import "./immersive.css";
 import { Auction, Checks, PathTable, useIntraday } from "../shortline/IntradayTab";
 import { AlertTile, PoolTile, TodayStatusBar, liveSummary } from "../shortline/LiveTab";
+import { LiveLadder } from "../shortline/LiveLadderPanel";
 import { AuctionTop, ClosedProgress, LadderNames, LiveBand, PathChart, PlanList, YesterdaySummary } from "../shortline/TodayDesk";
 import { useWatchPoll, type WatchPoll } from "../shortline/useWatchPoll";
 import { STAGE_TEXT, TODAY_OVERVIEW, TODAY_PANELS, TODAY_SCENES, TODAY_SCENE_COUNT, todayPanelMeta, type TodayStage } from "../shortline/todayBoard";
@@ -60,6 +61,7 @@ const VIEWS: Record<string, (ctx: TodayTileContext) => ReactNode> = {
   ladderNames: ctx => ctx.replay ? <ReplayNote day={ctx.replay} what="昨日梯队的此刻涨幅" /> : <LadderNames v={ctx.poll.data} sortByPct={ctx.stage === "auction"} />,
   close: ctx => ctx.replay ? <Panel className="today-close" dense><p className="board-note">回看 {ctx.replay}：收盘定稿进度只对今天有意义。</p></Panel> : <ClosedProgress v={ctx.poll.data} r={ctx.r} />,
   band: ctx => ctx.replay || !ctx.poll.data ? <SnapshotBand ctx={ctx} /> : <LiveBand v={ctx.poll.data} r={ctx.r} />,
+  liveLadder: ctx => ctx.replay ? <ReplayNote day={ctx.replay} what="连板天梯的此刻涨幅" /> : <LiveLadder v={ctx.poll.data} />,
   path: ctx => ctx.intradayError ? <DataState error={ctx.intradayError} errorTitle="盘中读数没取到" /> : <PathChart r={ctx.r} />,
   checks: ctx => ctx.r ? <Checks checks={ctx.r.checks} date={ctx.r.date} closed={ctx.r.trading_day === false} today={ctx.r.today} /> : <Waiting ctx={ctx} title="验证条件" />,
   slots: ctx => ctx.r ? <PathTable slots={ctx.r.slots} closed={ctx.r.trading_day === false} today={ctx.r.today} /> : <Waiting ctx={ctx} title="时点快照" />,

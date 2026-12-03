@@ -1,8 +1,8 @@
 /**
  * 今日页（/watch）的信息流，按交易阶段排章（面板清单和每阶段的章节在 todayBoard.ts，和全屏看板同一份）：
  * - 盘前：昨日复盘 → 今日待验证（验证条件 · 昨日梯队）→ 行情与异动
- * - 竞价：竞价（昨日涨停股竞价强弱 · 竞价最强）→ 行情与异动（按竞价涨幅再列一遍的昨日梯队和竞价最强、行情池重复，不排）
- * - 盘中：盘中读数（指标带）→ 行情与异动（行情池 · 异动流）→ 情绪路径与验证
+ * - 竞价：竞价（昨日涨停股竞价强弱 · 竞价最强）→ 行情与异动（实时连板天梯 · 行情池；按竞价涨幅再列一遍的昨日梯队和竞价最强、行情池重复，不排）
+ * - 盘中：盘中读数（指标带）→ 行情与异动（实时连板天梯 · 行情池 · 异动流）→ 情绪路径与验证
  * - 收盘后：收盘定稿（进度 + 「开始复盘」+ 指标带）→ 情绪路径与验证 → 行情与异动
  * 交易阶段来自盯盘轮询（v.phase），也可以由外部传入（接全局交易日条时用）。
  * 状态行只在页头「此刻」下面画一次；缺口、报价覆盖、时点快照、口径收进「数据」抽屉（onOpenData，见 WatchDataDrawer.tsx）。
@@ -23,6 +23,7 @@ import { historyReading, useReviewHistory } from "../review/useReviewExtras";
 import { weekdayOf } from "./ReviewBoard";
 import { Auction, Checks, latestSnapshot, type IntradayState } from "./IntradayTab";
 import { ladderStats, LiveTab, TodayStatusBar } from "./LiveTab";
+import { LiveLadder } from "./LiveLadderPanel";
 import { reading } from "./format";
 import type { WatchPoll } from "./useWatchPoll";
 import type { IntradayResult, LadderWatchRow, WatchView } from "./watchTypes";
@@ -259,6 +260,7 @@ export function TodayDesk({ poll, intraday, stage: forced, actions, onOpenData }
     band: v ? <LiveBand v={v} r={r} /> : null,
     path: intradayFailed ?? <PathChart r={r} onDetail={onOpenData} />,
     checks: r ? <Checks checks={r.checks} date={r.date} closed={r.trading_day === false} today={r.today} /> : null,
+    liveLadder: <LiveLadder v={v} />,
     pool: <LiveTab poll={poll} hideStatus onOpenData={onOpenData} />,
   };
   const chapters = TODAY_FEED[stage];
