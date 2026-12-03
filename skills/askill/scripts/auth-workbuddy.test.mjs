@@ -44,8 +44,10 @@ function fixture(t, settings = {}) {
 for (const [site, method] of [['cn','internal'],['international','external']]) {
   test('official browser authorization uses ' + site + ' after an explicit same-process auth error', async t => {
     const { options, requests } = fixture(t, {ready:true});
-    const progress = [];
-    assert.deepEqual(await authorizeWorkBuddy({...options, site, realAuthRejected:true, onProgress: msg => progress.push(msg)}), {authorized:true});
+    const progress = [], waits = [];
+    assert.deepEqual(await authorizeWorkBuddy({...options, site, realAuthRejected:true, onProgress: msg => progress.push(msg), onWaiting: w => waits.push(w)}), {authorized:true});
+    assert.equal(waits.length, 1, '发出授权请求时告诉页面要等多久');
+    assert.ok(waits[0].timeoutMs > 3000 && waits[0].timeoutMs <= 4000, '倒计时按授权等待上限算');
     assert.deepEqual(requests(), ['initialize:', 'session/load:', 'authenticate:'+method]);
     assert.equal(progress.length, 1);
     assert.doesNotMatch(JSON.stringify(progress), /MUST_STAY_PRIVATE/);

@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { CodeBuddyConnects, parseResult, progressLine } from "../src/codebuddy_connect.ts";
+import { authWaitMs, CodeBuddyConnects, parseResult, progressLine } from "../src/codebuddy_connect.ts";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -14,9 +14,9 @@ function fakeChild() {
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function service(timeoutMs?: number) {
+function service(timeoutMs?: number, now?: () => number) {
   const runs: { args: string[]; child: ReturnType<typeof fakeChild> }[] = [];
-  const connects = new CodeBuddyConnects({ repoRoot, uiOrigin: () => "http://127.0.0.1:5940", timeoutMs,
+  const connects = new CodeBuddyConnects({ repoRoot, uiOrigin: () => "http://127.0.0.1:5940", timeoutMs, now,
     spawn: ((_file: string, args: string[]) => { const child = fakeChild(); runs.push({ args, child }); return child; }) as never });
   return { connects, runs };
 }
@@ -72,7 +72,7 @@ test("超时会停掉；进度和结果的解析只认约定格式", async () =>
   const { connects, runs } = service(5);
   const { id } = connects.start({});
   await new Promise(resolve => setTimeout(resolve, 20));
-  assert.equal(connects.status(id)!.code, "auth_timeout");
+  assert.equal(connects.status(id)!.code, "connect_timeout", "整体超时和扫码超时分开说");
   assert.equal(runs[0]!.child.killed, "SIGTERM");
   assert.equal(progressLine("{\"ok\":false}"), "");
   assert.equal(progressLine("plain english"), "");
@@ -80,4 +80,39 @@ test("超时会停掉；进度和结果的解析只认约定格式", async () =>
   assert.equal(progressLine("正在实测连接…"), "正在实测连接…");
   assert.equal(parseResult("noise\n{\"ok\":true,\"verified\":false}")!.ok, false, "没真实验证不算成功");
   assert.equal(parseResult("not json"), undefined);
+});
+
+test("等扫码时给出阶段和剩余时间；扫码之后的进度、结论都把它收掉", async () => {
+  let clock = 1_000_000;
+  const { connects, runs } = service(undefined, () => clock);
+  const { id } = connects.start({});
+  const { child } = runs[0]!;
+  assert.equal(connects.status(id)!.stage, undefined, "还没到授权这一步");
+  child.stderr.write("请在官方浏览器页面完成账号授权，完成后将自动验证连接。\n" + JSON.stringify({ event: "auth_waiting", timeout_ms: 300_000 }) + "\n");
+  await tick();
+  let job = connects.status(id)!;
+  assert.deepEqual([job.stage, job.authRemainingMs, job.message], ["authorize", 300_000, "请在官方浏览器页面完成账号授权，完成后将自动验证连接。"],
+    "事件行本身不当进度转述");
+  clock += 28_000;
+  assert.equal(connects.status(id)!.authRemainingMs, 272_000);
+  clock += 400_000;
+  assert.equal(connects.status(id)!.authRemainingMs, 0, "过了时限不报负数");
+  child.stderr.write("正在用一条简短探针实测连接…\n");
+  await tick();
+  job = connects.status(id)!;
+  assert.deepEqual([job.stage, job.authRemainingMs], [undefined, undefined]);
+
+  child.stderr.write(JSON.stringify({ event: "auth_waiting", timeout_ms: 300_000 }) + "\n");
+  await tick();
+  assert.equal(connects.status(id)!.stage, "authorize");
+  child.stdout.write(JSON.stringify({ ok: false, code: "auth_timeout", detail: "等待官方授权超时，请重新开始授权。" }) + "\n");
+  await tick();
+  child.emit("close", 2);
+  job = connects.status(id)!;
+  assert.deepEqual([job.state, job.code, job.stage], ["failed", "auth_timeout", undefined]);
+
+  assert.equal(authWaitMs(JSON.stringify({ event: "auth_waiting", timeout_ms: 299_999.6 })), 300_000);
+  for (const bad of ["{\"event\":\"other\",\"timeout_ms\":1}", "{\"event\":\"auth_waiting\",\"timeout_ms\":-1}",
+    "{\"event\":\"auth_waiting\",\"timeout_ms\":\"300000\"}", "{\"event\":\"auth_waiting\",\"timeout_ms\":99999999}", "{bad", "等待"])
+    assert.equal(authWaitMs(bad), undefined, bad);
 });

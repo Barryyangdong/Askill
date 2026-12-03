@@ -86,7 +86,7 @@ export async function connectWorkBuddy(options, deps) {
       stage = 'authorization';
       try {
         await deps.authorize({ repo: options.repo, cliPath: candidate.path, site: options.site ?? 'cn',
-          realAuthRejected: true, onProgress: deps.onProgress });
+          realAuthRejected: true, onProgress: deps.onProgress, onWaiting: deps.onAuthWaiting });
       } catch (error) {
         if (error?.code === 'auth_unsupported') return 'auth_unsupported';
         if (error?.code !== 'auth_session_exists') throw error;
@@ -101,7 +101,7 @@ export async function connectWorkBuddy(options, deps) {
       if (options.installCli === 'no')
         throw problem('install_consent_required', '需要先安装腾讯官方独立 CodeBuddy 命令行（npm 包 ' + PACKAGE + '）。');
       deps.onProgress?.('正在安装腾讯官方独立 CodeBuddy 命令行…');
-      const installed = await deps.install(instance.dataRoot);
+      const installed = await deps.install(instance.dataRoot, { onProgress: deps.onProgress });
       const selected = deps.resolve(installed.cli_path);
       if (candidate && key(selected) === key(candidate.path) && installed.reused)
         throw problem(status, '已安装的官方独立 CLI 也未提供所需能力，请更新该 CLI。');
@@ -128,7 +128,7 @@ export async function connectWorkBuddy(options, deps) {
   }
 }
 
-async function installStandalone(dataRoot) {
+async function installStandalone(dataRoot, { onProgress } = {}) {
   const base = process.platform === 'win32' ? (process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local')) :
     (process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'));
   if (!path.isAbsolute(base)) throw new Error('用户工具目录必须是绝对路径。');
@@ -152,7 +152,7 @@ async function installStandalone(dataRoot) {
   if (!npm) {
     try { return installedEntry(prefix); } catch { throw problem('npm_not_found', '请安装包含 npm 的官方 Node.js 发行版后重试。'); }
   }
-  return installCLI(prefix, npm);
+  return installCLI(prefix, npm, undefined, { onProgress });
 }
 
 async function main() {
@@ -194,6 +194,8 @@ async function main() {
     },
     install: installStandalone, authorize: authorizeWorkBuddy, finish: finishWorkBuddy,
     onProgress: message => console.error(message),
+    // 给本机服务的结构化事件（不含网址和账号）：页面据此显示扫码倒计时
+    onAuthWaiting: ({ timeoutMs }) => console.error(JSON.stringify({ event: 'auth_waiting', timeout_ms: timeoutMs })),
   });
   console.log(JSON.stringify(result));
   if (!result?.ok) process.exitCode = 2;
