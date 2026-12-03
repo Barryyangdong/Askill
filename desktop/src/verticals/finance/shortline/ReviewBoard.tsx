@@ -178,7 +178,8 @@ export function ReviewBoard({ day, date, recentDay, mode, refreshNonce, panels, 
   const heroLoading = !readings.breadthLabel && readings.limitUp == null && (pending.market || pending.emotion);
   const conclusion = conclusionOf(readings);
 
-  return <div className="review-feed" data-only-changes={onlyChanges || undefined}>
+  // tabIndex=-1：点一下正文焦点就落进信息流，J / K 才换章；没点过时字母都交给键盘精灵
+  return <div className="review-feed" tabIndex={-1} data-only-changes={onlyChanges || undefined}>
     {data.fellBack && <LivePulse day={shown} onClose={() => td.setMode("close")} />}
     <FeedHero readings={readings} loading={heroLoading} meta={meta}>
       <MetricBand data={data} extra={band} onlyChanges={onlyChanges} />

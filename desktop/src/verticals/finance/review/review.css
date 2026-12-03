@@ -84,6 +84,7 @@ main:has(> .review-feed), main:has(.review-feed) {
   background-size: 24px 24px;
 }
 .review-feed { min-width: 0; container: feed / inline-size; --feed-gap: 8px; --feed-head: 36px; --feed-side: 328px; }
+.review-feed:focus { outline: none; }
 .feed-sep { margin: 0 8px; color: hsl(var(--text-4)); }
 .feed-inline-link { font-size: var(--fs-caption); color: hsl(var(--text-2)); text-underline-offset: 2px; }
 .feed-inline-link:hover { color: hsl(var(--text-1)); text-decoration: underline; }
