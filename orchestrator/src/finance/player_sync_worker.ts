@@ -105,6 +105,14 @@ async function visibleLoginFailure(tab:Page) {
   }
   return "";
 }
+/** 重新打开比赛页后，官网可能停在别的分栏：等选手表头出现，没有就点一次「选手列表」 */
+async function showPlayerList(page:Page) {
+  const header=page.locator(".sin-match-user-th:visible").first();
+  if(await header.isVisible().catch(()=>false))return;
+  const list=page.getByText("选手列表",{exact:true}).filter({visible:true});
+  if(await list.count().catch(()=>0)===1)await list.click({timeout:3000}).catch(()=>{});
+  await header.waitFor({timeout:18000}).catch(()=>{throw new Error("重新打开比赛后未看到选手榜单。");});
+}
 export async function identify(browser:BrowserContext,id:string,interactive:boolean,onProgress?:(message:string)=>void,allowVisible=false) {
   const page=browser.pages().find(tab=>tab.url()==="about:blank")??await browser.newPage();
   await page.goto(matchUrl(id),{waitUntil:"domcontentloaded",timeout:45000});
@@ -152,14 +160,19 @@ export async function identify(browser:BrowserContext,id:string,interactive:bool
   throw new LoginNeeded(timeoutMessage+(lastIssue?"此前"+lastIssue:""));
 }
 // Use the contest's own published date labels. A weekend or an unpublished date cannot create a snapshot.
-export function contestDates(text:string,update:string,labels:string[],lastDate:string,historyRange?:HistoryRange) {
+/** 官网榜单上能确认的全部交易日（升序）。前后相邻的两个就是官方口径的上一交易日，节假日也不会算错。 */
+export function officialDates(text:string,update:string,labels:string[]) {
   const range=text.match(/比赛时间\s*[：:]\s*(\d{4}-\d\d-\d\d)[\s\S]{0,30}?至\s*(\d{4}-\d\d-\d\d)/);
   if(!range || range[1].slice(0,4)!==range[2].slice(0,4)) throw new Error("无法确认比赛所在年份。");
   const today=new Date(Date.now()+8*3600_000).toISOString().slice(0,10);
   const current=update.match(/(\d\d-\d\d)更新/)?.[1];
-  const dates=[...new Set([...labels,...(current?[current]:[])].filter(md=>/^\d\d-\d\d$/.test(md)).map(md=>range[1].slice(0,5)+md))]
+  return [...new Set([...labels,...(current?[current]:[])].filter(md=>/^\d\d-\d\d$/.test(md)).map(md=>range[1].slice(0,5)+md))]
     .filter(d=>{const day=new Date(d+"T00:00:00Z");return d>=range[1] && d<=range[2] && d<=today && Number.isFinite(+day) &&
       day.toISOString().startsWith(d) && ![0,6].includes(day.getUTCDay());}).sort();
+}
+/** firstCount：本地还没有这场的快照时读最近几天。参赛账号首次连接读 2 天，打开就能看前一日分组和持仓进出。 */
+export function contestDates(text:string,update:string,labels:string[],lastDate:string,historyRange?:HistoryRange,firstCount=1) {
+  const dates=officialDates(text,update,labels);
   if(!dates.length) throw new Error("官网尚无可确认的交易日榜单。");
   const latest=dates[dates.length-1];
   if(lastDate && latest<lastDate) throw new Error("官网可见榜单早于本地最新快照，请稍后重试。");
@@ -168,21 +181,27 @@ export function contestDates(text:string,update:string,labels:string[],lastDate:
     return dates.slice(-2,-1);
   }
   if(historyRange) return dates.slice(-Number(historyRange));
-  return lastDate?dates.filter(d=>d>=lastDate):dates.slice(-1);
+  return lastDate?dates.filter(d=>d>=lastDate):dates.slice(-Math.max(1,firstCount));
 }
 export async function readDays(ctx:ServiceContext,page:Page,id:string,userId:string,match:{name:string;spmatchSeq?:string;visibleOnly?:boolean},progress:(m:string)=>void,historyRange?:HistoryRange) {
   await page.locator(".sin-match-new-upd:visible").first().waitFor({timeout:18000}).catch(()=>{throw new Error("已看到榜单，未找到官网的更新日期。");});
   const text=await page.locator("body").innerText();
   const labels=await page.getByText(/^\d\d-\d\d$/).filter({visible:true}).allTextContents();
   const prior=syncStatus(ctx).contests.find(c=>c.id===id);
-  const selectedDates=contestDates(text,await page.locator(".sin-match-new-upd:visible").first().innerText(),labels,match.visibleOnly?"":String(prior?.lastDate??""),historyRange);
+  const updateText=await page.locator(".sin-match-new-upd:visible").first().innerText();
+  const lastDate=match.visibleOnly?"":String(prior?.lastDate??"");
+  const selectedDates=contestDates(text,updateText,labels,lastDate,historyRange,!match.visibleOnly&&!lastDate?2:1);
+  const calendar=officialDates(text,updateText,labels);
   const savedDates=historyRange ? readPlayerAnalysis(ctx,{expectedUserId:userId}).matches?.find(
     m=>m.matchId===id && m.divisionId==="all")?.dates : undefined;
   const dates=selectedDates.filter(date=>!savedDates?.includes(date));
   const source=contestPageScript(readerSource,"readContestDay");
   for(const date of dates){
     if(!onContest(page,id)) throw new LoginNeeded("比赛页面已离开，请重新连接官网。");
-    if(dates.indexOf(date)>0) await page.goto(matchUrl(id),{waitUntil:"domcontentloaded"});
+    if(dates.indexOf(date)>0){
+      await page.goto(matchUrl(id),{waitUntil:"domcontentloaded"});
+      await showPlayerList(page);
+    }
     const updated=page.locator(".sin-match-new-upd:visible").first();
     if(!(await updated.innerText()).includes(date.slice(5)+"更新")){
       const chip=page.getByText(date.slice(5),{exact:true}).filter({visible:true});
@@ -196,6 +215,9 @@ export async function readDays(ctx:ServiceContext,page:Page,id:string,userId:str
     if(!data || data.matchId!==id || data.date!==date || data.divisionId!=="all" ||
         data.sourceUserId!==userId || data.sourceMatchSeq!==match.spmatchSeq || !onContest(page,id))
       throw new Error("返回榜单与本次账号、比赛或日期不符，已停止入库。");
+    // 官网日期条上的前一个日期就是上一交易日；它不在日期条上时留空，统计按相邻工作日兜底
+    const before=calendar[calendar.indexOf(date)-1];
+    if(before && data.previousTradeDate===undefined) data.previousTradeDate=before;
     if(match.visibleOnly){
       saveVisibleDay(ctx,id,date,data);
       continue;

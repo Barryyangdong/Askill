@@ -8,9 +8,12 @@ import { GlassCard } from "./ui/GlassCard";
 import { VisibleStandings, type VisibleDay } from "./PlayerVisibleStandings";
 
 interface Connection {id:string;name:string|null;userId:string|null;lastDate:string|null;message:string;paused:number;lastRun?:string}
-interface Status {busy:boolean;message:string;contests:Connection[];visibleDays?:VisibleDay[];time:string;windows:boolean;attempt?:string;connectionError?:string|null}
+export interface SyncStatus {busy:boolean;message:string;contests:{id:string;name:string|null;userId:string|null;lastDate:string|null;message:string;paused:number}[]}
+interface Status {busy:boolean;message:string;contests:Connection[];visibleDays?:VisibleDay[];time:string;scheduler:boolean;attempt?:string;connectionError?:string|null}
 const contestUrl=(id:string)=>"https://www.tgb.cn/spmatch/matchAll?tid="+encodeURIComponent(id);
-export function PlayerSync({onChanged,membership=null,compact=false}:{onChanged:()=>void;membership?:PlayerMembership|null;compact?:boolean}){
+/** compact：旧版页面里折叠成「数据管理」；flat：放在数据抽屉里，直接展开、不加标题和外框 */
+export function PlayerSync({onChanged,membership=null,compact=false,flat=false,onStatus,poke=0}:{onChanged:()=>void;membership?:PlayerMembership|null;compact?:boolean;flat?:boolean;
+  /** 把同步状态交给页面顶栏显示 */onStatus?:(s:SyncStatus)=>void;/** 页面在别处发起同步后加一，立刻重读状态 */poke?:number}){
   const [state,setState]=useState<Status|null>(null);
   const [url,setUrl]=useState("");
   const [time,setTime]=useState("18:30");
@@ -21,6 +24,8 @@ export function PlayerSync({onChanged,membership=null,compact=false}:{onChanged:
   const savedTime=useRef("");
   const change=useRef(onChanged);
   change.current=onChanged;
+  const report=useRef(onStatus);
+  report.current=onStatus;
   const epoch=useRef(0);
   const attempt=useRef<string|undefined>(undefined);
   function apply(value:Status){
@@ -32,6 +37,7 @@ export function PlayerSync({onChanged,membership=null,compact=false}:{onChanged:
     if(prior.current && prior.current!==signature && !value.busy) change.current();
     if(!value.busy)prior.current=signature;
     setState(value);
+    report.current?.({busy:value.busy,message:value.message,contests:value.contests});
   }
   useEffect(()=>{
     const ctl=new AbortController();
@@ -48,6 +54,13 @@ export function PlayerSync({onChanged,membership=null,compact=false}:{onChanged:
     }
     void poll();return ()=>{ctl.abort();clearTimeout(timer);};
   },[]);
+  useEffect(()=>{
+    if(!poke)return;
+    const ctl=new AbortController();
+    backend.playerSync<Status>(undefined,ctl.signal,attempt.current).then(v=>{if(!ctl.signal.aborted)apply(v);}).catch(()=>{});
+    return ()=>ctl.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[poke]);
   async function act(body:Record<string,unknown>){
     epoch.current++;setSending(true);setError("");setNotice("");
     try{apply(await backend.playerSync<Status>(body));}
@@ -76,7 +89,7 @@ export function PlayerSync({onChanged,membership=null,compact=false}:{onChanged:
       if(!disabled)void act({action:"connect",url});
     }}>
       <input className={playerControl+" min-w-52 flex-1"} aria-label="比赛详情链接" placeholder="粘贴淘股吧比赛链接" value={url} onChange={e=>setUrl(e.target.value)}/>
-      <button className={playerControl} disabled={disabled||!url.trim()}>登录并采集</button>
+      <button className="pa-btn" data-primary="" disabled={disabled||!url.trim()}>登录并采集</button>
       <button type="button" className={playerControl} disabled={sending||!url.trim()} onClick={()=>void openContest(url)}>用默认浏览器查看</button>
     </form>
     {notice&&<p className="text-xs text-muted-foreground" role="status">{notice}</p>}
@@ -100,19 +113,24 @@ export function PlayerSync({onChanged,membership=null,compact=false}:{onChanged:
         <span className="text-muted-foreground">按官网当前可选日期逐日读取，已有快照自动跳过。</span>
       </form>}
     </div>)}
-    {state?.windows&&(state.time||state.contests.some(c=>c.userId&&!c.paused))&&<div className="space-y-2 border-t border-line pt-3">
+    {state?.scheduler&&(state.time||state.contests.some(c=>c.userId&&!c.paused))&&<div className="space-y-2 border-t border-line pt-3">
       <div className="flex flex-wrap items-center gap-2 text-sm"><label>盘后自动同步 <input className={playerControl} type="time" value={time} onChange={e=>setTime(e.target.value)}/></label>
       <button className={playerControl} disabled={disabled||!time} onClick={()=>void act({action:"schedule",time})}>{state.time?"更新时间":"启用定时"}</button>
       {state.time&&<button className={playerControl} disabled={disabled} onClick={()=>void act({action:"schedule",time:""})}>关闭定时</button>}</div>
-      <p className="text-xs text-muted-foreground">{state.time?"已启用，每周一至五 "+state.time+"（本机时间）。":"定时未启用。"}电脑开机且 Windows 用户已登录时，可关闭工作台，由系统同步已连接比赛。</p>
+      <p className="text-xs text-muted-foreground">{state.time?"已启用，每周一至五 "+state.time+"（本机时间）。":"定时未启用。"}电脑开机并已登录时，工作台关着也会按时同步已连接的比赛；到点时电脑在睡眠，唤醒后补一次。</p>
     </div>}
   </div>;
-  const standings=state?.visibleDays?.map((day,i)=><VisibleStandings key={day.matchId+day.day} day={day} initiallyOpen={!compact&&i===0}/>);
+  const standings=state?.visibleDays?.map((day,i)=><VisibleStandings key={day.matchId+day.day} day={day} initiallyOpen={!compact&&!flat&&i===0}/>);
+  const footer=<>
+    {state?.message&&<p className="text-xs text-muted-foreground" role="status">{state.message}</p>}
+    {error&&<p role="alert" className="text-xs text-error">{error} <button type="button" onClick={()=>setError("")} aria-label="关闭提示">关闭</button></p>}
+  </>;
+  if(flat)return <div className="space-y-3">{recent&&<p className="text-caption text-3">最近：{recent.name??recent.id}{recent.lastDate?" · 入库到 "+recent.lastDate:""}{recent.message?" · "+recent.message:""}</p>}
+    {settings}{standings?.length?<div><h3 className="pt-2 text-body font-semibold">官网可见榜单</h3>{standings}</div>:null}{footer}</div>;
   return <GlassCard className="space-y-3">
     {compact||standings?.length?<details data-sync-settings><summary className="cursor-pointer text-sm font-semibold">数据管理{recent?" · "+(recent.name??recent.id)+(recent.lastDate?" · 最近入库 "+recent.lastDate:"")+(recent.message?" · "+recent.message:""):""}</summary>
       <div className="mt-3 space-y-3">{settings}{compact&&standings}</div></details>:<><h2 className="font-semibold">淘股吧比赛</h2>{settings}</>}
     {!compact&&standings}
-    {state?.message&&<p className="text-xs text-muted-foreground" role="status">{state.message}</p>}
-    {error&&<p role="alert" className="text-xs text-error">{error} <button type="button" onClick={()=>setError("")} aria-label="关闭提示">关闭</button></p>}
+    {footer}
   </GlassCard>;
 }

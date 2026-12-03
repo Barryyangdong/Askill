@@ -5,8 +5,9 @@ import { backend } from "@/lib/backend";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { maskPrivateText } from "@/lib/privacy";
 import { writtenText, type VaGroup, type VaImportInfo, type VaImportPreview, type VaImportResult } from "@/lib/vaImport";
+import { fieldClass } from "./ui/Field";
 
-const INPUT = "h-8 w-full rounded border border-line-strong bg-3 px-2.5 text-body text-1 outline-none placeholder:text-3 focus:border-accent";
+const INPUT = fieldClass("md", { block: true });
 const BUTTON = "inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 hover:bg-muted disabled:opacity-50";
 /** 列表太长时先显示几条,其余折起来 */
 const SHOW = 6;

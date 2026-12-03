@@ -15,6 +15,7 @@ import { workspaceReturn } from "../lib/workspaceJourney";
 import { useLocalPreference } from "../hooks/useLocalPreference";
 import { normalizeMarketSymbol } from "../lib/marketSymbol";
 import { useLiveQuotes } from "../hooks/useLiveQuotes";
+import { fieldClass } from "../components/ui/Field";
 
 type PanelId="list"|"chart"|"compare"|"events"|"plan";
 interface Panel {id:PanelId;span:number;locked?:string;hidden?:boolean;group?:number;height?:number}
@@ -184,7 +185,7 @@ export function Workbench() {
       <summary className="w-fit cursor-pointer py-2 text-muted-foreground">编辑布局</summary>
       <fieldset disabled={!ready} className="my-2 space-y-3 rounded bg-layer/50 p-3">
         <div className="flex flex-wrap items-center gap-3">
-          <label>当前联动组 <select aria-label="当前联动组" className="h-7 rounded border border-line-strong bg-selected px-1" value={activeGroup} onChange={e=>{const g=Number(e.target.value);select(groups[String(g)] || primary || selectedSymbol,g);}}>{[1,2,3].map(n=><option key={n} value={n}>组 {n}</option>)}</select></label>
+          <label>当前联动组 <select aria-label="当前联动组" className={fieldClass("sm")} value={activeGroup} onChange={e=>{const g=Number(e.target.value);select(groups[String(g)] || primary || selectedSymbol,g);}}>{[1,2,3].map(n=><option key={n} value={n}>组 {n}</option>)}</select></label>
           <button type="button" onClick={()=>void save({...layout,panels:[{id:"list",span:3},{id:"chart",span:9},{id:"events",span:6},{id:"plan",span:6},{id:"compare",span:6,hidden:true}]})}>盘中观察布局</button>
           <button type="button" onClick={()=>void save({...layout,panels:[{id:"chart",span:6},{id:"compare",span:6},{id:"list",span:3},{id:"events",span:3},{id:"plan",span:6}]})}>研究对照布局</button>
           <button type="button" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" onClick={()=>{setExpanded(null);void save({...layout,panels:defaults().panels});}}>恢复默认布局</button>
@@ -194,9 +195,9 @@ export function Workbench() {
           const code=groups[String(group)]||primary;
           return <div key={p.id} className="flex flex-wrap items-center gap-3 border-t border-line pt-2">
             <label><input type="checkbox" checked={!p.hidden} onChange={()=>{setExpanded(null);change(p.id,{hidden:!p.hidden});}} /> {names[p.id]}</label>
-            <select aria-label={`${names[p.id]}联动组`} className="h-7 rounded border border-line-strong bg-selected px-1" value={group} onChange={e=>change(p.id,{group:Number(e.target.value)})}>{[1,2,3].map(n=><option key={n} value={n}>组 {n}</option>)}</select>
-            <select aria-label={`${names[p.id]}宽度`} className="h-7 rounded border border-line-strong bg-selected px-1" value={p.span} onChange={e=>change(p.id,{span:Number(e.target.value)})}>{[3,4,6,8,9,12].map(n=><option key={n} value={n}>{n}/12 宽</option>)}</select>
-            <select aria-label={`${names[p.id]}高度`} className="h-7 rounded border border-line-strong bg-selected px-1" value={p.height??0} onChange={e=>change(p.id,{height:Number(e.target.value)||undefined})}>{[...new Set([0,300,460,640,900,p.height??0])].sort((a,b)=>a-b).map(n=><option key={n} value={n}>{n ? `最高 ${n}px` : "自动高度"}</option>)}</select>
+            <select aria-label={`${names[p.id]}联动组`} className={fieldClass("sm")} value={group} onChange={e=>change(p.id,{group:Number(e.target.value)})}>{[1,2,3].map(n=><option key={n} value={n}>组 {n}</option>)}</select>
+            <select aria-label={`${names[p.id]}宽度`} className={fieldClass("sm")} value={p.span} onChange={e=>change(p.id,{span:Number(e.target.value)})}>{[3,4,6,8,9,12].map(n=><option key={n} value={n}>{n}/12 宽</option>)}</select>
+            <select aria-label={`${names[p.id]}高度`} className={fieldClass("sm")} value={p.height??0} onChange={e=>change(p.id,{height:Number(e.target.value)||undefined})}>{[...new Set([0,300,460,640,900,p.height??0])].sort((a,b)=>a-b).map(n=><option key={n} value={n}>{n ? `最高 ${n}px` : "自动高度"}</option>)}</select>
             {p.id !== "list" && <button type="button" disabled={!code&&!p.locked} aria-pressed={!!p.locked} onClick={()=>change(p.id,{locked:p.locked ? undefined : code})}>{p.locked ? `解锁 ${p.locked}` : "锁定当前股票"}</button>}
             <button type="button" aria-label={`上移${names[p.id]}`} disabled={!i} onClick={()=>move(p.id,i-1)}>上移</button>
             <button type="button" aria-label={`下移${names[p.id]}`} disabled={i===layout.panels.length-1} onClick={()=>move(p.id,i+1)}>下移</button>

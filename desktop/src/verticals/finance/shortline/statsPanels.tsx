@@ -17,7 +17,7 @@ import type { HistoryResult, SamplesResult, SealBucket, StructureResult, WeeklyR
 
 const LABEL: Record<StatsChapterId, string> = { weekly: "近 5 天热度", history: "情绪历史", samples: "涨停样本", structure: "结构变化" };
 const SLOW: Partial<Record<StatsChapterId, string>> = {
-  history: "第一次取要逐日拉东财数据,可能要几十秒", samples: "第一次取要逐日拉东财数据,可能要几十秒",
+  history: "第一次取要逐日拉东财数据，可能要几十秒", samples: "第一次取要逐日拉东财数据，可能要几十秒",
 };
 
 export function chapterState(desk: StatsDesk, chapter: StatsChapterId): ViewState<unknown> {
@@ -39,7 +39,7 @@ export const STATS_VIEWS: Record<string, (desk: StatsDesk) => ReactNode> = {
   caveat: desk => <SampleCaveat text={desk.data.samples?.sample_caveat} />,
   seal: desk => slot<SamplesResult>(desk, "samples", r => r.available
     ? <div className="space-y-2"><SamplesWindow r={r} /><SealCurve curve={safeArray<SealBucket>(r.seal_curve)} /></div>
-    : <div className="panel p-4 text-body text-2">这个窗口统计不了:{r.reason || "原因不明"}</div>),
+    : <div className="panel p-4 text-body text-2">这个窗口统计不了：{r.reason || "原因不明"}</div>),
   strategies: desk => slot<SamplesResult>(desk, "samples", r => r.available
     ? <div className="space-y-2"><StrategyGrid r={r} /><SamplesExcluded r={r} /></div>
     : <SamplesExcluded r={r} />),

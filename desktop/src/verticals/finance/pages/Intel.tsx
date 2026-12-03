@@ -189,12 +189,12 @@ function InvestmentNewsPanel() {
         <div className="flex items-center gap-2">
           {hasData && (
             <Button size="sm" variant="secondary" onClick={genAll} disabled={bulk.running || refreshing}
-              icon={bulk.running ? <Loader2 className="animate-spin" /> : <SquareTerminal strokeWidth={1.75} />}>
+              loading={bulk.running} icon={<SquareTerminal strokeWidth={1.75} />}>
               {bulk.running ? <span className="num">提炼中 {bulk.done}/{bulk.total}</span> : "提炼全部要点"}
             </Button>
           )}
           <Button size="sm" variant="ghost" onClick={refresh} disabled={refreshing || bulk.running}
-            icon={refreshing ? <Loader2 className="animate-spin" /> : <RefreshCw strokeWidth={1.75} />}>
+            loading={refreshing} icon={<RefreshCw strokeWidth={1.75} />}>
             {refreshing ? "抓取中…" : "刷新"}
           </Button>
         </div>
@@ -409,7 +409,7 @@ function WatchlistFeed({ kind, focused }: { kind: "filings" | "news"; focused?:s
           {staleNote && <span className="text-micro text-warn">{staleNote}</span>}
         </span>
         <Button size="sm" variant="ghost" onClick={refresh} disabled={loading || refreshing}
-          icon={refreshing ? <Loader2 className="animate-spin" /> : <RefreshCw strokeWidth={1.75} />}>
+          loading={refreshing} icon={<RefreshCw strokeWidth={1.75} />}>
           {refreshing ? "拉取中…" : "刷新"}
         </Button>
       </div>

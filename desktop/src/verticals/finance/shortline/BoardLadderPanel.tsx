@@ -165,17 +165,17 @@ export function BoardLadderPanel({ r, firstBoard, emotion }: { r: BoardLadderRes
         {!promotion?.available && promotion?.reason && <span className="text-muted-foreground">{promotion.reason}</span>}
       </div>}
       {!lad.available ? (
-        <p className="py-4 text-center text-sm text-muted-foreground">连板天梯没取到:{lad.reason || "原因不明"}</p>
+        <p className="py-4 text-center text-sm text-muted-foreground">连板天梯没取到：{lad.reason || "原因不明"}</p>
       ) : (
         <>
           {!prevOk && (
             <p role="status" className="mb-1 flex items-start gap-1.5 text-micro text-warn">
-              <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" /> {lad.prev_note || "前一交易日的涨停池没取到"}:只列今天各层的名单,晋级和没接上的算不了。
+              <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" /> {lad.prev_note || "前一交易日的涨停池没取到"}：只列今天各层的名单，晋级和没接上的算不了。
             </p>
           )}
           {lad.reason_note && (
             <p className="mb-1 flex items-start gap-1.5 text-micro text-muted-foreground">
-              <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" /> 涨停原因:{lad.reason_note}
+              <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" /> 涨停原因：{lad.reason_note}
               {safeArray<string>(lad.reason_missing).length > 0 && `;${safeArray<string>(lad.reason_missing).length} 只沪深涨停股没有原因`}
             </p>
           )}

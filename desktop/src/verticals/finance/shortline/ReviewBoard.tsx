@@ -7,8 +7,9 @@
  *
  * 面板从哪来：面板注册表（review/panelRegistry.ts）。每章有哪几块、放哪一列、默认折不折读 FEED_UNITS，
  * 优先级取自块里的注册表面板，章节读数读注册表的 sectionReadout()——和沉浸式看板是同一张表。
- * 这里只管「这一块在信息流里怎么画」（FEED_VIEWS：拆开的今日情绪、换了高度的图）；没单独写画法的块沿用
- * review/sections.tsx 的合成版式，再没有就按注册表逐个画面板组件，所以新登记的面板不会漏画。
+ * 这里只管「这一块在信息流里怎么画」（views：拆开的今日情绪、换了高度的图）；没单独写画法的块沿用
+ * review/sections.tsx 的合成版式（composedRender，键同样是 FEED_UNITS 的 id），再没有就按注册表逐个画面板组件，
+ * 所以新登记的面板不会漏画。分组只有 FEED_UNITS 一份，两边不再各自维护。
  * 接线：日期（date / recentDay）和时段（mode）都从 props 进来，换日期不需要整树重挂。
  */
 import { useEffect, type ReactNode } from "react";
@@ -20,7 +21,8 @@ import { ReviewSentimentRhythm } from "@/components/ReviewSentimentRhythm";
 import { useTradingDay } from "@/lib/tradingDay";
 import { useMarketReview, type DetailKey, type ReviewData } from "../pages/DailyReview";
 import type { ReviewMode } from "@/lib/dailyReviewData";
-import { REVIEW_SECTIONS, type ReviewSectionId } from "../review/sections";
+import { composedRender } from "../review/sections";
+import type { ReviewSectionId } from "../review/panelRegistry";
 import { coreReadings, panelChanges, readingChange, type FeedSectionId } from "../review/readingRules";
 import { REVIEW_SECTION_META, feedUnitsOf, sectionReadout, type FeedPanelMeta } from "../review/panelRegistry";
 import { reviewPanel, type PanelToday } from "../review/panels";
@@ -142,9 +144,9 @@ export function ReviewBoard({ day, date, recentDay, mode, refreshNonce, panels, 
   const today: PanelToday = { day, panels, refreshNonce, onThemes, onVerify };
   const nodeOf = (unit: FeedPanelMeta): ReactNode => {
     if (unit.id in views) return views[unit.id];
-    // 沿用 6 段版面里同名块的合成版式（并排的图、带摘要的龙虎榜）
-    const block = REVIEW_SECTIONS.find(s => s.id === unit.section)?.blocks.find(b => `${unit.section}.${b.key}` === unit.id);
-    const node = block ? block.render(data, {}) : unit.panels.length
+    // 沿用 6 段版面里同一块的合成版式（并排的图、带摘要的龙虎榜）
+    const composed = composedRender(unit.id);
+    const node = composed ? composed(data, {}) : unit.panels.length
       ? <PanelVariantContext.Provider value="feed">{unit.panels.map(id => { const View = reviewPanel(id)!.component; return <View key={id} data={data} today={today} variant="feed" />; })}</PanelVariantContext.Provider>
       : null;
     if (node == null || node === false) return null;
@@ -178,7 +180,8 @@ export function ReviewBoard({ day, date, recentDay, mode, refreshNonce, panels, 
   const heroLoading = !readings.breadthLabel && readings.limitUp == null && (pending.market || pending.emotion);
   const conclusion = conclusionOf(readings);
 
-  return <div className="review-feed" data-only-changes={onlyChanges || undefined}>
+  // tabIndex=-1：点一下正文焦点就落进信息流，J / K 才换章；没点过时字母都交给键盘精灵
+  return <div className="review-feed" tabIndex={-1} data-only-changes={onlyChanges || undefined}>
     {data.fellBack && <LivePulse day={shown} onClose={() => td.setMode("close")} />}
     <FeedHero readings={readings} loading={heroLoading} meta={meta}>
       <MetricBand data={data} extra={band} onlyChanges={onlyChanges} />

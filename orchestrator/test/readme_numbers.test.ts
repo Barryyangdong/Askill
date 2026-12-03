@@ -44,7 +44,7 @@ test("README 端点数 / 层数 / 停用数跟数据注册表一致", () => {
   const enabled = total - disabled.length;
   const layers = new Set(reg.endpoints.map((e) => e.layer)).size;
 
-  allEqual(ZH, /(\d+) 个数据端点/g, 4, enabled, "中文 README「N 个数据端点」");
+  allEqual(ZH, /(\d+) 个数据端点/g, 3, enabled, "中文 README「N 个数据端点」");
   allEqual(ZH, /（(\d+) 层）/g, 1, layers, "中文 README「（N 层）」");
   allEqual(ZH, /共 \*\*(\d+) 个端点、\d+ 层\*\*/g, 1, total, "中文 README 注册表总数");
   allEqual(ZH, /共 \*\*\d+ 个端点、(\d+) 层\*\*/g, 1, layers, "中文 README 注册表层数");
@@ -56,8 +56,9 @@ test("README 端点数 / 层数 / 停用数跟数据注册表一致", () => {
     assert.doesNotMatch(ZH, /可用 \d+ 个|默认停用/, "注册表已没有停用端点,中文 README 还写着停用说明");
   }
 
-  allEqual(EN, /(\d+) data endpoints/g, 4, enabled, "English README 'N data endpoints'");
-  allEqual(EN, /\((\d+) layers\)/g, 1, layers, "English README '(N layers)'");
+  allEqual(EN, /(\d+) data endpoints/g, 3, enabled, "English README 'N data endpoints'");
+  // 开头亮点改写成「N data endpoints in M layers」(be07c4a),同时认旧的「(M layers)」写法
+  allEqual(EN, /data endpoints (?:\(|in )(\d+) layers/g, 1, layers, "English README 'N data endpoints in M layers'");
   allEqual(EN, /\*\*(\d+) endpoints across \d+ layers\*\*/g, 1, total, "English README registry total");
   allEqual(EN, /\*\*\d+ endpoints across (\d+) layers\*\*/g, 1, layers, "English README registry layers");
   if (disabled.length) {

@@ -21,6 +21,7 @@ import { VaImportCard } from "@/components/VaImportCard";
 import { PreferenceBackup } from "@/components/PreferenceBackup";
 import { API_PORT, PRODUCT_NAME, PRODUCT_TAGLINE, REPO_URL } from "@/lib/brand";
 import { isImeComposing } from "../../../core/lib/hotkeys";
+import { fieldClass } from "../components/ui/Field";
 
 /**
  * 「接入 AI」—— Agent 运行时是产品的一部分；用户只在这里选择模型、填自己的 key。
@@ -46,7 +47,7 @@ function Row({ k, v, mono }: { k: string; v: React.ReactNode; mono?: boolean }) 
   );
 }
 
-const INPUT = "h-8 w-full rounded border border-line-strong bg-3 px-2.5 text-body text-1 outline-none placeholder:text-3 focus:border-accent";
+const INPUT = fieldClass("md", { block: true });
 
 function runtimeLabel(provider?: string): string {
   if (provider === "cli-codex") return "Codex Agent";

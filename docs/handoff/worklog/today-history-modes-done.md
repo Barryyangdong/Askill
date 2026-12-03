@@ -95,9 +95,10 @@
 - 为放进看板格子，`LiveTab` 加了 `PoolTile`、`AlertTile`；`LiveView` 加了 `alerts` 开关。
 
 ## 4. 入口、快捷键、地址
-- 两页的入口和盘面、题材相同：`ImmersiveEntry` 按钮加 F 键。
+- 两页的入口和盘面、题材相同：`ImmersiveEntry` 按钮加 Shift+F（合并 `round-2026-12` 后由 F 改为 Shift+F，裸 F 留给键盘精灵）。
 - 看板里的快捷键：数字键切场景，← → 翻场景，Esc 分层退出，巡航和真全屏照旧。
-- 信息流里用 Shift+↑↓ 或 J / K 跳章。
+- 信息流里 Shift+↑↓ 随时跳章；J / K 只在焦点落在信息流（`.review-feed`）里时跳章，别处交给键盘精灵。
+- 「只看变化」开关改用公共的 `Switch` 组件；新增和挪动过的界面文字用全角标点。
 - 场景号写进地址 `?scene=`。
 
 ## 5. 验证

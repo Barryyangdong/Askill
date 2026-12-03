@@ -31,7 +31,7 @@ import { UI_PORT } from "./brand.ts";
 import { BackgroundJobs } from "./background_jobs.ts";
 import { debateBackground } from "./service.ts";
 
-import { IMPORT_MAX_TOTAL_BYTES, ServiceError, auditCheckHead, auditRegister, auditVerify, chatSend, compareRuns, llmProbe, translateHeadlines, evidenceAlerts, guidedToolTurn, listTools, runToolRequest, fetchEndpoint, ingestFiles, debateAdvance, debateStart, ledgerKinds, ledgerLabels, ledgerList, localAgents, productInfo, ledgerRemove, ledgerSnapshot, ledgerUpsert, assertGenericLedgerWrite, pageQuery, getEvidence, credentialStatus, setCodeBuddyLocation, setCredential, getReport, knowledgeRecall, listEndpoints, listRuns, readRunFile, redact, reportDelete, reportDownload, reportPreview, reportUpload, reportsList, researchStatus, safePath, serviceContext, deleteRun, startResearch, thermoSeries, type ServiceContext } from "./service.ts";
+import { IMPORT_MAX_TOTAL_BYTES, ServiceError, closeFetchPools, auditCheckHead, auditRegister, auditVerify, chatSend, compareRuns, llmProbe, translateHeadlines, evidenceAlerts, guidedToolTurn, listTools, runToolRequest, fetchEndpoint, ingestFiles, debateAdvance, debateStart, ledgerKinds, ledgerLabels, ledgerList, localAgents, productInfo, ledgerRemove, ledgerSnapshot, ledgerUpsert, assertGenericLedgerWrite, pageQuery, getEvidence, credentialStatus, setCodeBuddyLocation, setCredential, getReport, knowledgeRecall, listEndpoints, listRuns, readRunFile, redact, reportDelete, reportDownload, reportPreview, reportUpload, reportsList, researchStatus, safePath, serviceContext, deleteRun, startResearch, thermoSeries, type ServiceContext } from "./service.ts";
 import { REPORT_MAX_BYTES } from "./report_library.ts";
 import { savedCredential } from "./saved_credentials.ts";
 import { NOFOLLOW_FLAG, restrictPrivateFile } from "./fsutil.ts";
@@ -700,6 +700,8 @@ async function main(): Promise<void> {
   // 原始响应保留策略(默认 7 天 + 总量 2 GB,见 raw_retention.ts):启动后与每天清理一次。
   // 只在真正的后台进程里注册;测试里的 createApiServer 不会清理测试数据目录。
   registerBackgroundService("raw-retention", (c) => startRawRetention(c.dataRoot));
+  // 常驻取数进程池(service.ts runPagedFetch)按需拉起;服务停止时关掉。本进程意外退出时池自己会同步杀掉子进程。
+  registerBackgroundService("pyworker", () => () => { void closeFetchPools(); });
   const tk = resolveToken(ctx);
   const srv = createApiServer(ctx, { token: tk.token, cookieLogin: loopback });
   // 进程级兜底:漏网的 Promise 拒绝只记日志;未捕获异常 → 停止接请求、停后台服务 → 非 0 退出,由启动器的守护器重启

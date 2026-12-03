@@ -8,7 +8,7 @@
 
 ### WorkBuddy 技能包的交付基线
 
-- GitHub 公开工作台源码、Skill、人物方法归纳和来源链接。论坛原帖、原图、OCR、逐字问答、交割记录及配套完整 ZIP 仅本机交付。用 `scripts/export_public_mentor_profiles.py` 生成公开版人物资料，在独立的公开检出中暂存并审查发布文件。运行 `scripts/build-git-workspace-manifest.py --output <仓库外的清单路径>` 从公开 Git 索引生成小包的核验清单。
+- GitHub 公开工作台源码、Skill、人物方法归纳和来源链接，以及「实际怎么做」用到的精简成交、持仓表和成交日前后的发言摘录（每天至多 3 条、每条附原帖链接，用 `scripts/export_public_mentor_deeds.py` 导出到 `knowledge/mentors/deeds/`）。其余论坛原帖全文、原图与裁剪图、OCR、逐字问答及配套完整 ZIP 仅本机交付。用 `scripts/export_public_mentor_profiles.py` 生成公开版人物资料，在独立的公开检出中暂存并审查发布文件。运行 `scripts/build-git-workspace-manifest.py --output <仓库外的清单路径>` 从公开 Git 索引生成小包的核验清单。
 
 - 后续版本沿用 Askill 1.0.6 修复包的安装、启动、WorkBuddy 授权接入和手机穿透能力，继续在 `skills/askill/` 维护。原始对照件为工作区的 `delivery/Askill-1.0.6.zip`，SHA-256 为 `a7395e42af022df6f30c6527a95f2751103787e7f09d5c0010553fa3f4391707`。新版本另存。
 - 用 `scripts/package-workbuddy-delivery.py` 将当次验收过的工作台主体与 Skill 放进同一份完整 ZIP，根目录保留 `SKILL.md`，排除本机私有数据和过往发布 ZIP。部署入口应能定位、校验并使用随包版本。

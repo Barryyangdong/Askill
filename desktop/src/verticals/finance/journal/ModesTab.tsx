@@ -42,7 +42,7 @@ function Editor({ draft, playbooks, act, onDone }: { draft: Draft; playbooks: re
   return (
     <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
       <div className="flex flex-wrap gap-2">
-        <input aria-label="模式名" placeholder="模式名,如「首板早封」" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} className={cn(INPUT, "min-w-[12rem] flex-1")} />
+        <input aria-label="模式名" placeholder="模式名，如「首板早封」" value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} className={cn(INPUT, "min-w-[12rem] flex-1")} />
         <select aria-label="打法" value={d.playbook} onChange={(e) => setD({ ...d, playbook: e.target.value })} className={INPUT}>
           {playbooks.map((p) => <option key={p} value={p}>{p}</option>)}
         </select>
@@ -54,10 +54,10 @@ function Editor({ draft, playbooks, act, onDone }: { draft: Draft; playbooks: re
         </label>
       ))}
       {d.card_id && (
-        <input aria-label="这次改了什么" placeholder="这次改了什么(会记进新版本)" value={d.changes} onChange={(e) => setD({ ...d, changes: e.target.value })} className={cn(INPUT, "w-full text-xs")} />
+        <input aria-label="这次改了什么" placeholder="这次改了什么（会记进新版本）" value={d.changes} onChange={(e) => setD({ ...d, changes: e.target.value })} className={cn(INPUT, "w-full text-xs")} />
       )}
       <p className="text-micro text-muted-foreground">
-        {d.card_id ? "打法或上面五段有改动就开一个新版本,从明天起生效;今天和以前的交易仍按原版本统计。只改名字不开新版本。" : "第一版从今天起生效,不回溯到更早的交易。"}
+        {d.card_id ? "打法或上面五段有改动就开一个新版本，从明天起生效；今天和以前的交易仍按原版本统计。只改名字不开新版本。" : "第一版从今天起生效，不回溯到更早的交易。"}
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" onClick={save} disabled={busy} className={BTN}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}保存</button>
@@ -105,18 +105,18 @@ function CardView({ c, minPer, onEdit, onDelete }: { c: ModeCardPerf; minPer: nu
           </tbody>
         </table>
       </div>
-      {c.by_version.some((v) => !v.enough) && <p className="mt-1 text-micro text-warning">* 不到 {minPer} 笔(或历史没载全),这个版本的读数单看没意义,也不拿来比较。</p>}
-      {c.compare_blocked && <p className="mt-1 text-micro text-warning">版本样本不够或历史不完整,<b>暂不比较</b>:3 笔对 12 笔的「变差了」没有意义。</p>}
+      {c.by_version.some((v) => !v.enough) && <p className="mt-1 text-micro text-warning">* 不到 {minPer} 笔（或历史没载全），这个版本的读数单看没意义，也不拿来比较。</p>}
+      {c.compare_blocked && <p className="mt-1 text-micro text-warning">版本样本不够或历史不完整，<b>暂不比较</b>：3 笔对 12 笔的「变差了」没有意义。</p>}
       {cmp && (
         <p className="mt-1 text-xs">
-          v{cmp.from_version} → v{cmp.to_version}:胜率 <b className={tone(cmp.win_rate_delta)}>{rateDelta(cmp.win_rate_delta)}</b>,
+          v{cmp.from_version} → v{cmp.to_version}：胜率 <b className={tone(cmp.win_rate_delta)}>{rateDelta(cmp.win_rate_delta)}</b>，
           中位收益 <b className={tone(cmp.median_delta)}>{pctSigned(cmp.median_delta)}</b>
-          <span className="ml-1 text-micro text-muted-foreground">(你自己的历史统计,不是对下一笔的预测)</span>
+          <span className="ml-1 text-micro text-muted-foreground">（你自己的历史统计，不是对下一笔的预测）</span>
         </p>
       )}
       {c.before_card && c.before_card.trades > 0 && (
         <p className="mt-1 text-micro text-muted-foreground">
-          另有 {c.before_card.trades} 笔发生在建卡之前(胜率 {ratePct(c.before_card.win_rate)}、中位 {pctSigned(c.before_card.median_pct)}),<b>不进任何版本</b>:否则等于拿现在的规则评价更早的操作。
+          另有 {c.before_card.trades} 笔发生在建卡之前（胜率 {ratePct(c.before_card.win_rate)}、中位 {pctSigned(c.before_card.median_pct)}），<b>不进任何版本</b>：否则等于拿现在的规则评价更早的操作。
         </p>
       )}
     </div>
@@ -127,7 +127,7 @@ export function ModesTab({ modes, playbooks, act }: { modes: Modes; playbooks: r
   const [editing, setEditing] = useState<Draft | null>(null);
   const [msg, setMsg] = useState("");
   const remove = async (c: ModeCardPerf) => {
-    if (!window.confirm(`删除模式卡「${c.name}」?\n\n它的 ${c.version_count} 个版本会一起删掉,按版本分段的统计不能恢复(交易记录本身不受影响)。`)) return;
+    if (!window.confirm(`删除模式卡「${c.name}」？\n\n它的 ${c.version_count} 个版本会一起删掉，按版本分段的统计不能恢复（交易记录本身不受影响）。`)) return;
     setMsg("");
     try {
       await act({ action: "mode_delete", card_id: c.id });
@@ -138,14 +138,14 @@ export function ModesTab({ modes, playbooks, act }: { modes: Modes; playbooks: r
   };
   return (
     <Panel title="我这套打法"
-      hint="打法改过之后,改动前后的统计不能混在一起算:混了那个平均数谁都用不上。写下来并带版本,业绩就能按版本分段,回答「上次那个改动到底是好是坏」;也给「按计划」一个具体的参照。胜率不算持平,和「自我体检」同一口径。"
+      hint="打法改过之后，改动前后的统计不能混在一起算：混了那个平均数谁都用不上。写下来并带版本，业绩就能按版本分段，回答「上次那个改动到底是好是坏」；也给「按计划」一个具体的参照。胜率不算持平，和「自我体检」同一口径。"
       actions={!editing && <button type="button" onClick={() => setEditing(blank(playbooks[0] ?? ""))} className={BTN}>+ 新建模式卡</button>}>
       {editing && <div className="mb-3"><Editor key={editing.card_id ?? "new"} draft={editing} playbooks={playbooks} act={act} onDone={() => setEditing(null)} /></div>}
       {msg && <p role="status" className="mb-2 text-xs text-destructive err-icon">{msg}</p>}
       {!modes.available ? <p className="text-xs text-muted-foreground">{modes.reason}。</p> : (
         <div className="space-y-3">
           <p className="text-micro leading-relaxed text-muted-foreground">{modes.note}</p>
-          {modes.truncated && <p role="status" className="text-micro text-warning">只载入了最近一部分交易,历史样本不完整,暂停版本比较。</p>}
+          {modes.truncated && <p role="status" className="text-micro text-warning">只载入了最近一部分交易，历史样本不完整，暂停版本比较。</p>}
           {modes.cards.map((c) => (
             <CardView key={c.id} c={c} minPer={modes.min_per_version} onEdit={() => setEditing(draftOf(c))} onDelete={() => remove(c)} />
           ))}

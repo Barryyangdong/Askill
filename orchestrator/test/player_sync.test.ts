@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { chromium } from "playwright-core";
 import { contestLink, heartbeat, reserveJob, releaseJob, syncStatus, syncAction, syncKey, recordContest, recordSyncFailure } from "../src/finance/player_sync.ts";
-import { contestDates, identify, runWorker } from "../src/finance/player_sync_worker.ts";
+import { contestDates, identify, officialDates, runWorker } from "../src/finance/player_sync_worker.ts";
 import { checkContestReport, readPlayerAnalysis } from "../src/finance/player_analysis.ts";
 import "../src/finance/register.ts";
 
@@ -59,6 +59,9 @@ test("只接受官方赛事，按官网已显示的日期补采，互斥任务�
   assert.deepEqual(contestDates(range,"01-07更新",["01-03","01-04","01-06"],"2025-01-07","previous"),["2025-01-06"]);
   assert.deepEqual(contestDates(range,"01-07更新",["01-03","01-04","01-06"],"2025-01-07","20"),["2025-01-03","2025-01-06","2025-01-07"]);
   assert.throws(()=>contestDates(range,"01-07更新",[],"2025-01-07","previous"),/无法补采/);
+  // 参赛账号首次连接读最近两天；官网日期条给出上一交易日，01-04 是周六不算
+  assert.deepEqual(contestDates(range,"01-07更新",["01-03","01-04","01-06"],"",undefined,2),["2025-01-06","2025-01-07"]);
+  assert.deepEqual(officialDates(range,"01-07更新",["01-03","01-04","01-06"]),["2025-01-03","2025-01-06","2025-01-07"]);
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"askill-sync-lock-"));
   const ctx={repoRoot:dir,dataRoot:dir,python:"",node:process.execPath};
   try {

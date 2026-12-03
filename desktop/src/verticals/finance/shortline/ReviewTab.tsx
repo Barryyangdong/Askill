@@ -79,7 +79,7 @@ export function AuditLine({ a, unknown }: { a?: ReviewAudit; unknown: string[] }
     <div className="mt-3 space-y-1.5 border-t border-line pt-2 text-micro">
       {bad.length > 0 && (
         <div className="rounded bg-error/[0.07] p-2">
-          <Notice tone="error" className="font-semibold text-1">有 {bad.length} 处算式重算对不上(算式是它自己写的):</Notice>
+          <Notice tone="error" className="font-semibold text-1">有 {bad.length} 处算式重算对不上（算式是它自己写的）：</Notice>
           <ul className="mt-1 space-y-0.5 font-mono text-2">
             {bad.slice(0, 4).map((b, i) => (
               <li key={i}>「{b.raw}」→ 重算应为 <b className="text-error">{b.recomputed.toFixed(2)}{b.percent ? "%" : ""}</b></li>
@@ -88,14 +88,14 @@ export function AuditLine({ a, unknown }: { a?: ReviewAudit; unknown: string[] }
         </div>
       )}
       {unknown.length > 0 && (
-        <Notice tone="error" className="font-semibold text-1">引了 {unknown.length} 个资料包里没有的证据编号(正文里标成问号),那几处说法没有出处。</Notice>
+        <Notice tone="error" className="font-semibold text-1">引了 {unknown.length} 个资料包里没有的证据编号（正文里标成问号），那几处说法没有出处。</Notice>
       )}
       {a && a.total > 0 && (
         <p className="text-3">
-          数字 {a.total} 个:<b className="text-2">{a.bound}</b> 个对得上资料包 ·{" "}
+          数字 {a.total} 个：<b className="text-2">{a.bound}</b> 个对得上资料包 ·{" "}
           <b className="text-2">{a.derived}</b> 个写了算式且重算通过 ·{" "}
           <b className={a.loose ? "text-warn" : "text-2"}>{a.loose}</b> 个没有交代出处
-          {a.loose > 0 && <span className="text-3">(不等于错,但这一档没经过核对)</span>}
+          {a.loose > 0 && <span className="text-3">（不等于错，但这一档没经过核对）</span>}
         </p>
       )}
     </div>
@@ -106,7 +106,7 @@ function Evidence({ cited }: { cited: { id: string; line: string }[] }) {
   if (!cited.length) return null;
   return (
     <details open className="mt-2 text-micro">
-      <summary className="inline-flex cursor-pointer items-center gap-1 text-2 hover:text-1"><FileSearch className="h-3.5 w-3.5" /> 查看依据({cited.length} 条)</summary>
+      <summary className="inline-flex cursor-pointer items-center gap-1 text-2 hover:text-1"><FileSearch className="h-3.5 w-3.5" /> 查看依据（{cited.length} 条）</summary>
       <ol className="mt-1.5 space-y-1 font-mono leading-relaxed text-3">
         {cited.map((c, i) => <li key={c.id} className="break-all"><span className="text-1">[{i + 1}]</span> {c.line}</li>)}
       </ol>
@@ -203,7 +203,7 @@ export function Conditions({ date, conds, note, metrics, directions }: {
           <Button size="sm" variant="secondary" onClick={adopt} disabled={busy}>
             {busy ? "加入中…" : "加进明日验证"}
           </Button>
-          <span className="text-micro text-3">加进去的条件下一个交易日收盘后自动对账;要改去「明日验证」分页。</span>
+          <span className="text-micro text-3">加进去的条件下一个交易日收盘后自动对账；要改去「明日验证」分页。</span>
           {msg && <span role="status" className={cn("text-caption", msg.ok ? "text-2" : "err-icon text-error")}>{msg.text}</span>}
         </div>
       )}
@@ -215,7 +215,7 @@ type Shown = Pick<SavedReview, "date" | "settled" | "ai" | "gaps" | "conditions"
 
 const SOURCE = "AI 按这一天的情绪、资金、题材、龙虎榜、梯队数据写(和其余分页同源);数字和证据编号由程序核对";
 /** 旧版导入的那几版:新版没有重算,不能说「由程序核对」 */
-const IMPORTED_SOURCE = "旧版 Vibe AStock 当时写的复盘,原文照搬;证据编号对照的是旧版当时的资料包,数字没有重算";
+const IMPORTED_SOURCE = "旧版 Vibe AStock 当时写的复盘，原文照搬；证据编号对照的是旧版当时的资料包，数字没有重算";
 
 export function ReviewBody({ v, r }: { v: Shown; r: ReviewResult }) {
   const summary = v.stages.find((s) => s.id === "summary");
@@ -224,7 +224,7 @@ export function ReviewBody({ v, r }: { v: Shown; r: ReviewResult }) {
     <div className="space-y-3">
       <p className="text-micro text-3">{[v.ai && `${v.ai} 写`, v.when].filter(Boolean).join(" · ")}</p>
       {v.settled === false && (
-        <p role="status" className="warn-icon text-caption text-warn">写的时候 {v.date} 还没收盘,里面的数字后来可能变了;收盘后可以再写一版。</p>
+        <p role="status" className="warn-icon text-caption text-warn">写的时候 {v.date} 还没收盘，里面的数字后来可能变了；收盘后可以再写一版。</p>
       )}
       <div className="grid gap-3 md:grid-cols-2">
         {summary && (
@@ -295,7 +295,7 @@ export function ReviewView({ r, onChanged, pick: pickProp, onPick }: { r: Review
   return (
     <div className="space-y-3">
       <Section icon={SquareTerminal} title="AI 复盘"
-        hint="情绪、资金、题材、龙虎榜、龙头五段各看自己那几块数据、各用一个新对话写,最后汇总并给明日验证提建议。写完程序逐个核对数字和证据编号。每次写完存一版,不覆盖旧版;写一次要几分钟,可以切去别的页面。">
+        hint="情绪、资金、题材、龙虎榜、龙头五段各看自己那几块数据、各用一个新对话写，最后汇总并给明日验证提建议。写完程序逐个核对数字和证据编号。每次写完存一版，不覆盖旧版；写一次要几分钟，可以切去别的页面。">
         <div className="flex flex-wrap items-center gap-2">
           {running ? (
             <>
@@ -307,14 +307,14 @@ export function ReviewView({ r, onChanged, pick: pickProp, onPick }: { r: Review
             </>
           ) : (
             <Button variant="primary" onClick={start} disabled={busy}
-              icon={busy ? <Loader2 className="animate-spin" /> : <SquareTerminal />}>
+              loading={busy} icon={<SquareTerminal />}>
               {versions.length ? "再写一版" : `让 AI 复盘 ${r.date}`}
             </Button>
           )}
         </div>
         {needConfig && (
           <div className="mt-3 text-body text-2 alert-warn">
-            还没有接入 AI。<Link context={{date:r.date}} to="/settings" className="text-1 underline underline-offset-2">先接入 AI</Link>,之后一键出复盘。
+            还没有接入 AI。<Link context={{date:r.date}} to="/settings" className="text-1 underline underline-offset-2">先接入 AI</Link>，之后一键出复盘。
           </div>
         )}
         {err && <p role="alert" className="mt-3 text-caption text-error err-icon">{err}</p>}
@@ -326,11 +326,11 @@ export function ReviewView({ r, onChanged, pick: pickProp, onPick }: { r: Review
           <>
             {versions.length > 1 && (
               <div role="group" aria-label="复盘版本" className="flex flex-wrap items-center gap-1 text-caption">
-                <span className="text-3">这一天写过 {versions.length} 版:</span>
+                <span className="text-3">这一天写过 {versions.length} 版：</span>
                 {versions.map((x, i) => (
                   <button key={x.id} type="button" aria-pressed={x.id === shown.id} onClick={() => setPick(x.id)}
                     className={cn("num h-6 rounded border px-2 transition-colors", x.id === shown.id ? "border-accent/60 bg-accent/10 text-1" : "border-line-strong text-2 hover:bg-layer hover:text-1")}>
-                    {clock(x.finished_at || x.created_at)}{i === 0 ? "(最新)" : ""}
+                    {clock(x.finished_at || x.created_at)}{i === 0 ? "（最新）" : ""}
                   </button>
                 ))}
               </div>

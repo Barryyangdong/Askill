@@ -257,7 +257,7 @@ function GpuRentPanel() {
           {staleNote && <span className="text-micro text-warn">{staleNote}</span>}
         </span>
         <Button size="sm" variant="secondary" onClick={refresh} disabled={refreshing}
-          icon={refreshing ? <Loader2 className="animate-spin" /> : <RefreshCw strokeWidth={1.75} />}>
+          loading={refreshing} icon={<RefreshCw strokeWidth={1.75} />}>
           {refreshing ? "抓取中，远期合约逐档拉取约 1 分钟" : "刷新"}
         </Button>
       </div>

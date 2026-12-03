@@ -19,16 +19,16 @@ const PAGE = 100;
 function Overview({ v, hide }: { v: Ready; hide: boolean }) {
   const o = v.stats.overall;
   return (
-    <Panel title="自我体检" hint="只统计你自己记的交易:胜率不算持平;平均、最好、最差按盈亏百分比算,和仓位无关;净盈亏只加有成交明细、已经卖出的部分,已扣费用。">
+    <Panel title="自我体检" hint="只统计你自己记的交易：胜率不算持平；平均、最好、最差按盈亏百分比算，和仓位无关；净盈亏只加有成交明细、已经卖出的部分，已扣费用。">
       <div className="metric-strip -mx-4 -mt-4 mb-0 border-b border-line">
         <Tile k="平均每笔" v={pctSigned(o.avg)} cls={tone(o.avg)} />
         <Tile k="胜率" v={ratePct(o.win_rate)} />
         <Tile k="最好一笔" v={pctSigned(o.best)} cls={tone(o.best)} />
         <Tile k="最差一笔" v={pctSigned(o.worst)} cls={tone(o.worst)} />
-        <Tile k="净盈亏(元)" v={hideIf(hide, moneySigned(o.net_pnl))} cls={tone(o.net_pnl)} sub={`${o.money_scored} 笔有成交明细`} />
+        <Tile k="净盈亏（元）" v={hideIf(hide, moneySigned(o.net_pnl))} cls={tone(o.net_pnl)} sub={`${o.money_scored} 笔有成交明细`} />
       </div>
       <p className="mt-3 text-caption text-3">
-        共 {o.count} 笔({o.scored} 笔有盈亏)。这是对你自己历史行为的统计,不预测市场,也不给下一笔建议。
+        共 {o.count} 笔（{o.scored} 笔有盈亏）。这是对你自己历史行为的统计，不预测市场，也不给下一笔建议。
       </p>
     </Panel>
   );
@@ -37,17 +37,17 @@ function Overview({ v, hide }: { v: Ready; hide: boolean }) {
 /** 情绪环境、板位两组(要取当天的盘面,慢,单独加载) */
 function EnvGroups({ env, hide }: { env: Load<EnvView>; hide: boolean }) {
   return (
-    <Slot st={env} label="按入场日环境分组" slow="第一次要逐日取情绪和涨停池,可能要十几秒;取过的会缓存">
+    <Slot st={env} label="按入场日环境分组" slow="第一次要逐日取情绪和涨停池，可能要十几秒；取过的会缓存">
       {(e) => !e.available ? (
         <Panel title="按情绪环境 / 当时板位" hint={e.reason}><Notes items={e.gaps ?? []} kind="warn" /></Panel>
       ) : (
         <>
           <GroupTable title="按情绪环境" hide={hide} groups={e.by_regime}
-            hint="同一套打法在情绪强和情绪弱的日子完全是两回事:这是最该看的一组。按入场那天的情绪分数,在你自己交易过的日子里三等分。" />
+            hint="同一套打法在情绪强和情绪弱的日子完全是两回事：这是最该看的一组。按入场那天的情绪分数，在你自己交易过的日子里三等分。" />
           <GroupTable title="按当时板位" hide={hide} groups={e.by_board}
-            hint="你买的那天它是首板、连板、炸板,还是根本没碰涨停。" />
+            hint="你买的那天它是首板、连板、炸板，还是根本没碰涨停。" />
           <div className="lg:col-span-2">
-            <Notes items={[e.note, e.unsettled_trades ? `${e.unsettled_trades} 笔入场日当天还没收盘,收盘后才分组` : null]} />
+            <Notes items={[e.note, e.unsettled_trades ? `${e.unsettled_trades} 笔入场日当天还没收盘，收盘后才分组` : null]} />
             <Notes items={e.gaps} kind="warn" />
           </div>
         </>
@@ -59,17 +59,17 @@ function EnvGroups({ env, hide }: { env: Load<EnvView>; hide: boolean }) {
 function Problems({ v, act }: { v: Ready; act: Act }) {
   const [msg, setMsg] = useState("");
   const drop = async (id: string, what: string) => {
-    if (!window.confirm(`删掉这条${what}?删了不能恢复。`)) return;
+    if (!window.confirm(`删掉这条${what}？删了不能恢复。`)) return;
     setMsg("");
     try { await act({ action: "delete_tag", id }); } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
   };
   const tags = [...v.orphans.map((p) => ({ ...p, what: "对不上交易的标注" })), ...v.conflicts.map((p) => ({ ...p, what: "重复的标注" }))];
   if (!v.issues.length && !tags.length && !v.skipped_non_a.length && !v.orphan_dividends && !v.invalid_cards) return null;
   return (
-    <Panel title="有几条记录算不了" hint="这些没进上面的统计。成交流水的问题去「我的股票」的交易流水里改;多出来的标注可以直接删。">
+    <Panel title="有几条记录算不了" hint="这些没进上面的统计。成交流水的问题去「我的股票」的交易流水里改；多出来的标注可以直接删。">
       <div className="space-y-1.5 text-xs">
         {v.issues.map((p) => (
-          <Notice key={p.id} className="text-2">{p.date} {p.symbol} 的一笔流水:{p.why}</Notice>
+          <Notice key={p.id} className="text-2">{p.date} {p.symbol} 的一笔流水：{p.why}</Notice>
         ))}
         {tags.map((p) => (
           <p key={p.id} className="flex flex-wrap items-center gap-2 text-2">
@@ -77,9 +77,9 @@ function Problems({ v, act }: { v: Ready; act: Act }) {
             <button type="button" onClick={() => drop(p.id, p.what)} className={BTN_GHOST}>删掉</button>
           </p>
         ))}
-        {v.skipped_non_a.length > 0 && <p className="text-muted-foreground">不是 A 股股票(港美股、ETF、基金、债券等)、没算进来的代码:{v.skipped_non_a.join("、")}</p>}
-        {v.orphan_dividends > 0 && <p className="text-muted-foreground">{v.orphan_dividends} 笔分红找不到对应的持有期,没算进盈亏。</p>}
-        {v.invalid_cards > 0 && <Notice className="text-2">{v.invalid_cards} 张模式卡不合台账规则,没参与统计(可能在台账里被改过)。</Notice>}
+        {v.skipped_non_a.length > 0 && <p className="text-muted-foreground">不是 A 股股票（港美股、ETF、基金、债券等）、没算进来的代码：{v.skipped_non_a.join("、")}</p>}
+        {v.orphan_dividends > 0 && <p className="text-muted-foreground">{v.orphan_dividends} 笔分红找不到对应的持有期，没算进盈亏。</p>}
+        {v.invalid_cards > 0 && <Notice className="text-2">{v.invalid_cards} 张模式卡不合台账规则，没参与统计（可能在台账里被改过）。</Notice>}
         {msg && <Notice tone="error" role="status" className="text-1">{msg}</Notice>}
       </div>
       <Link to="/my-stocks?tab=hold" className="mt-2 inline-block text-xs text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">去「我的股票」看交易流水</Link>
@@ -94,7 +94,7 @@ function EnvCell({ e, env }: { e: EnvRow | undefined; env: Load<EnvView> }) {
   // 读数取到了、只是你交易过的日子还太少,不三等分:别写成「环境未覆盖」又跟着一个赚钱效应
   const fewDays = e.regime === "环境未覆盖" && e.score !== null;
   return (
-    <span className="text-muted-foreground" title={fewDays ? "取到情绪读数的交易日还太少,暂不分强中弱" : undefined}>
+    <span className="text-muted-foreground" title={fewDays ? "取到情绪读数的交易日还太少，暂不分强中弱" : undefined}>
       {fewDays ? "天数少 · 不分强中弱" : e.regime}
       {e.money_effect !== null && <> · 赚钱效应 <span className={tone(e.money_effect)}>{pctSigned(e.money_effect)}</span></>}
     </span>
@@ -136,7 +136,7 @@ function TradeTable({ v, env, hide, act }: { v: Ready; env: Load<EnvView>; hide:
   const toggle = (key: string, what: "tag" | "manual" | "fill") => setEditing((cur) => (cur?.key === key && cur.what === what ? null : { key, what }));
   const drop = async (r: JournalRow) => {
     if (!r.tag_id) return;
-    const ask = r.kind === "manual" ? "删掉这条补记?删了不能恢复。" : "清掉这笔交易的标注(打法、按计划、备注、止损)?成交流水不受影响。";
+    const ask = r.kind === "manual" ? "删掉这条补记？删了不能恢复。" : "清掉这笔交易的标注（打法、按计划、备注、止损）？成交流水不受影响。";
     if (!window.confirm(ask)) return;
     setMsg("");
     try { await act({ action: "delete_tag", id: r.tag_id }); } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
@@ -144,13 +144,13 @@ function TradeTable({ v, env, hide, act }: { v: Ready; env: Load<EnvView>; hide:
   if (!v.rows.length) {
     return (
       <div className="glass py-12 text-center text-sm text-muted-foreground">
-        还没有记录。记第一笔试试:入场那天的情绪和板位会自动对上。
+        还没有记录。记第一笔试试：入场那天的情绪和板位会自动对上。
         <p className="mt-2 text-xs">用过旧版 Vibe AStock?到<Link to="/settings" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">「接入 AI」</Link>页最下面的「从旧版导入」把以前的记录搬过来。</p>
       </div>
     );
   }
   return (
-    <Panel title={`逐笔(${v.rows.length} 笔)`} hint="入场日新的在前。成交要改要删去「我的股票」的交易流水;这里改的是打法、备注、止损这些标注。"
+    <Panel title={`逐笔（${v.rows.length} 笔）`} hint="入场日新的在前。成交要改要删去「我的股票」的交易流水；这里改的是打法、备注、止损这些标注。"
       actions={<Link to="/my-stocks?tab=hold" className="text-xs text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">去改成交流水</Link>}>
       {msg && <p role="status" className="mb-2 text-xs text-destructive err-icon">{msg}</p>}
       <div className="overflow-x-auto">
@@ -224,7 +224,7 @@ function TradeTable({ v, env, hide, act }: { v: Ready; env: Load<EnvView>; hide:
       </div>
       {v.rows.length > shown && (
         <button type="button" onClick={() => setShown((n) => n + PAGE)} className={cn(BTN_GHOST, "mt-3")}>
-          再显示 {Math.min(PAGE, v.rows.length - shown)} 笔(还有 {v.rows.length - shown} 笔)
+          再显示 {Math.min(PAGE, v.rows.length - shown)} 笔（还有 {v.rows.length - shown} 笔）
         </button>
       )}
     </Panel>
@@ -247,8 +247,8 @@ export function RecordsTab({ v, env, hide, act }: { v: Ready; env: Load<EnvView>
       <div className="grid gap-4 lg:grid-cols-2">
         <EnvGroups env={env} hide={hide} />
         <GroupTable title="按打法" hide={hide} groups={v.stats.by_playbook} hint="打板、低吸、接力……哪种更适合你。没填打法的单独一组。" />
-        <GroupTable title="按是否按计划" hide={hide} groups={v.stats.by_planned} hint="「计划外」的单子是不是亏得更多:最容易发现纪律问题的一组。" />
-        <GroupTable title="按持有周期" hide={hide} groups={v.stats.by_hold} hint="按自然日分组;同日买卖不等于核实过能做 T。" />
+        <GroupTable title="按是否按计划" hide={hide} groups={v.stats.by_planned} hint="「计划外」的单子是不是亏得更多：最容易发现纪律问题的一组。" />
+        <GroupTable title="按持有周期" hide={hide} groups={v.stats.by_hold} hint="按自然日分组；同日买卖不等于核实过能做 T。" />
       </div>
       <TradeTable v={v} env={env} hide={hide} act={act} />
       <section className="glass p-4 sm:p-5"><FeeSettings settings={v.settings} act={act} /></section>

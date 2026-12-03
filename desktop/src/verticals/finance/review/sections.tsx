@@ -3,7 +3,11 @@
  * 每段是若干块，每块只吃 ReviewData（日期、时段、各块数据和完成状态），自己决定画什么；
  * 当日、归档、历史三种来源的差异在 ReviewData 里，不在 JSX 里分三遍写。
  * 复盘页把「今日情绪」那几块（周期、天梯、封板质量、题材树、首封时段、关键事件）作为插槽塞进对应段落。
- * 每段有哪些面板、按什么顺序，来自面板注册表（review/panelRegistry.ts + review/panels.tsx），沉浸式看板读的是同一张表。
+ * 每段有哪些块、每块是哪几个面板、按什么顺序，只有一份：面板注册表的信息流版面 FEED_UNITS（review/panelRegistry.ts）。
+ * 盘面信息流（shortline/ReviewBoard.tsx）和这里的 6 段都按它排；这里只决定某一块「怎么画」：
+ *   · FEED_RENDER：几块要用原来的合成版式（并排的图、复盘页塞进来的插槽）；
+ *   · COVERED：插槽一次画了相邻几块（今日情绪那几块），被盖住的块在这里不再单画；
+ *   · 局部视图（part，如三所家数）由主体面板一起画；其余按注册表逐个画面板组件。
  */
 import { Fragment, type ReactNode } from "react";
 import { Activity, ChartNoAxesCombined, Landmark, Layers3, ShieldCheck, Telescope, type LucideIcon } from "lucide-react";
@@ -21,7 +25,7 @@ import { IndexQuotes } from "./blocks/IndexQuotes";
 import { BackgroundCharts } from "./blocks/Background";
 import { DragonSummary, LianbanTable } from "./blocks/Lianban";
 import { blockWhy } from "./blocks/common";
-import { REVIEW_SECTION_META, feedBlocksOf, type ReviewSectionId } from "./panelRegistry";
+import { FEED_UNITS, REVIEW_SECTION_META, feedUnitsOf, type ReviewSectionId } from "./panelRegistry";
 import { PanelVariantContext } from "./panelVariant";
 import { reviewPanel } from "./panels";
 
@@ -75,7 +79,7 @@ const SECTION_ICONS: Record<ReviewSectionId, LucideIcon> = {
 };
 
 /**
- * 信息流里几个面板合成一块时怎么画（键 = 段.块）：合成的块沿用原来的版式（并排的图、复盘页塞进来的插槽）。
+ * 合成版式（键 = FEED_UNITS 的 id）：沿用原来的版式（并排的图、复盘页塞进来的插槽）。
  * 没写在这里的块按注册表逐个画面板组件（variant="feed"）—— 新登记的面板不用再来这里加一行。
  */
 const FEED_RENDER: Record<string, FeedRender> = {
@@ -84,7 +88,7 @@ const FEED_RENDER: Record<string, FeedRender> = {
   "emotion.rhythm": (d, s) => <div className="mb-2 grid min-w-0 grid-cols-1 items-start gap-2 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
     {dated(d, day => <ReviewSentimentRhythm key={day} day={day} revision={d.refreshNonce} />)}{s.emotionAside}
   </div>,
-  "emotion.today-emotion": (_d, s) => s.emotion,
+  "emotion.money": (_d, s) => s.emotion,
   "relay.ladder": (_d, s) => s.ladder,
   "relay.metrics": d => dated(d, day => <ReviewBoardMetrics key={day} day={day} revision={d.refreshNonce} />),
   "relay.lianban": d => <LianbanTable short={d.R.short} page={d.page} />,
@@ -97,7 +101,7 @@ const FEED_RENDER: Record<string, FeedRender> = {
   "themes.dragon": d => dated(d, day => <ReviewDragon key={day} day={day} revision={d.refreshNonce}
     summary={d.R.dragon ? <DragonSummary dragon={d.R.dragon} page={d.page} done={d.fundsDone} /> : undefined} />),
   "risk.alerts": d => dated(d, day => <ReviewAbnormalAlerts key={day} day={day} revision={d.refreshNonce} />),
-  "risk.today-risk": (_d, s) => s.risk,
+  "risk.events": (_d, s) => s.risk,
   "background.charts": d => d.variant === "historical"
     ? <p className="text-body text-3">{d.day} 尚无市场背景收盘归档。</p>
     : <>
@@ -106,12 +110,48 @@ const FEED_RENDER: Record<string, FeedRender> = {
     </>,
 };
 
-/** 不是面板的块（提示条、链接）：排在某个面板块后面 */
-const AUX_BLOCKS: { section: ReviewSectionId; after: string; key: string; render: FeedRender }[] = [
-  { section: "market", after: "band", key: "notices", render: d => <DataNotices d={d} /> },
-  { section: "market", after: "breadth", key: "live", render: d => d.liveAvailable && !d.standalone
-    ? <Link to="/watch" className="text-caption text-2 underline-offset-2 hover:text-1 hover:underline">看今日盘中</Link> : null },
-];
+/** 不是面板的块（FEED_UNITS 里标了 aux 的：提示条、链接） */
+const AUX_RENDER: Record<string, FeedRender> = {
+  "market.notices": d => <DataNotices d={d} />,
+  "market.live": d => d.liveAvailable && !d.standalone
+    ? <Link to="/watch" className="text-caption text-2 underline-offset-2 hover:text-1 hover:underline">看今日盘中</Link> : null,
+};
+
+/**
+ * 插槽一次画了相邻几块时，被盖住的块（键）→ 画它的那一块（值）。
+ * 复盘页的今日情绪插槽是整段一起画的；信息流把它们拆开逐块画（ReviewBoard 的 views），不读这张表。
+ */
+export const COVERED: Record<string, string> = {
+  "emotion.cycle": "emotion.rhythm",
+  "emotion.premium": "emotion.money",
+  "emotion.matrix": "emotion.money",
+  "emotion.loss": "emotion.money",
+  "relay.firstboard": "relay.ladder",
+  "relay.system": "relay.seal",
+  "risk.check": "risk.events",
+};
+
+const nothing: FeedRender = () => null;
+
+/** 这一块有没有单独的合成版式（信息流没单独写画法时沿用）；没有 = 按注册表逐个画面板 */
+export function composedRender(unitId: string): FeedRender | undefined {
+  return FEED_RENDER[unitId] ?? AUX_RENDER[unitId];
+}
+
+/** 版面自检：合成版式、插槽覆盖的键都是 FEED_UNITS 里的块，覆盖关系指向同一章里排在前面的块 */
+export function sectionIssues(): string[] {
+  const ids = FEED_UNITS.map(u => u.id);
+  const issues: string[] = [];
+  for (const key of [...Object.keys(FEED_RENDER), ...Object.keys(AUX_RENDER), ...Object.keys(COVERED)]) {
+    if (!ids.includes(key)) issues.push(`${key} 不是信息流版面（FEED_UNITS）里的块`);
+  }
+  for (const [key, by] of Object.entries(COVERED)) {
+    if (!(by in FEED_RENDER)) issues.push(`${key} 由 ${by} 画，但 ${by} 没有合成版式`);
+    if (key.split(".")[0] !== by.split(".")[0] || ids.indexOf(by) > ids.indexOf(key)) issues.push(`${key} 要由同一章里排在前面的块来画`);
+  }
+  for (const u of FEED_UNITS) if (u.aux && !(u.id in AUX_RENDER)) issues.push(`${u.id} 是提示块，但这里没写画法`);
+  return issues;
+}
 
 function feedPanels(ids: string[]): FeedRender {
   return d => <PanelVariantContext.Provider value="feed">
@@ -119,13 +159,14 @@ function feedPanels(ids: string[]): FeedRender {
   </PanelVariantContext.Provider>;
 }
 
-/** 6 段版面：从面板注册表派生（review/panelRegistry.ts 的 section / feedBlock），不在这里另列一遍面板 */
+/** 6 段版面：从信息流版面 FEED_UNITS 派生（局部视图跳过：主体面板已经画了），不在这里另列一遍分组 */
 export const REVIEW_SECTIONS: SectionDef[] = REVIEW_SECTION_META.map(({ id, title }) => ({
   id, title, icon: SECTION_ICONS[id],
-  blocks: feedBlocksOf(id).flatMap(block => [
-    { key: block.key, panels: block.panels, render: FEED_RENDER[`${id}.${block.key}`] ?? feedPanels(block.panels) },
-    ...AUX_BLOCKS.filter(aux => aux.section === id && aux.after === block.key).map(aux => ({ key: aux.key, panels: [], render: aux.render })),
-  ]),
+  blocks: feedUnitsOf(id).filter(unit => !unit.part).map(unit => ({
+    key: unit.id.slice(id.length + 1),
+    panels: unit.panels,
+    render: unit.id in COVERED ? nothing : composedRender(unit.id) ?? feedPanels(unit.panels),
+  })),
 }));
 
 function defaultRenderer(section: SectionDef, content: ReactNode) {

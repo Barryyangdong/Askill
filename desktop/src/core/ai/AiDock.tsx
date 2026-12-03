@@ -2,7 +2,8 @@
  * AI 侧栏 —— **每一页都有**，打开就聊这一页。非模态：不遮罩、不抢走页面，边看数据边问。
  *
  * - 宽屏（≥1280）：右侧并排，默认 400，左边缘可拖拽（320–560），主内容跟着变窄；
- * - 窄屏：底部半屏抽屉，同样不加遮罩；
+ * - 窄屏：底部半屏抽屉，同样不加遮罩；底边让给外壳的底部导航：外壳在祖先上设 `--ai-dock-bottom`（底部导航的高度），
+ *   抽屉就停在它上面、不盖住它（不设 = 贴屏幕底）；
  * - ⌘J / Ctrl+J 开关（全局快捷键表登记）；开关和宽度记在本机（dockState.ts）。
  *
  * 页面只负责**登记自己的上下文**（见 pageContext.tsx）；按钮在外壳顶栏（`AiDockTrigger`）。
@@ -213,7 +214,7 @@ export function AiDock({ send, configured, copy, renderReplyActions, renderReply
       style={side ? { width } : undefined}
       className={cn(
         "ai-surface ai-dock-panel flex shrink-0 flex-col overflow-hidden",
-        side ? "relative h-full border-l border-line" : "fixed inset-x-0 bottom-0 z-40 h-[55dvh] border-t border-line shadow-float",
+        side ? "relative h-full border-l border-line" : "ai-dock-sheet fixed inset-x-0 z-40 border-t border-line shadow-float",
       )}>
       {side && (
         <div role="separator" aria-orientation="vertical" aria-label="拖动调整 AI 侧栏宽度" tabIndex={0}

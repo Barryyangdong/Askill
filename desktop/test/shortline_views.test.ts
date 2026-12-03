@@ -25,7 +25,7 @@ test("近 5 天 · 题材轮动:题材 × 日期的只数和名次,状态写连�
     assert.match(r.html(ThemeRotationSection, { p: done(rot) }), /title="09-29 固态电池：涨停 7 只 · 当日第 1 名/);
     assert.match(t, /AI漫剧 · 1 2 · 4 隔 1 天回流/);
     assert.match(t, /微短剧 · · · · 3 窗口内首次出现/);
-    assert.match(t, /这几天一共 502 个题材标签,表里只列今天前 12 个。客观公开榜单,非推荐 \/ 非预测/);
+    assert.match(t, /这几天一共 502 个题材标签，表里只列今天前 12 个。客观公开榜单，非推荐 \/ 非预测/);
     assert.doesNotMatch(t, /今天退下去了|昨天还有 2 只以上/, "那天没有退下去的题材,不出这一段");
 
     // 10-08 没取到:那一列「—」、表头写没取到、上面明说按缺数处理;后端会把跨过它的状态改成「说不准」
@@ -38,9 +38,9 @@ test("近 5 天 · 题材轮动:题材 × 日期的只数和名次,状态写连�
     gap.rotation.themes.push({ ...gap.rotation.themes[0], tag: "锂矿", series: [0, 0, 3, null, 0], ranks: [null, null, 2, null, null], today: 0, status: "今天没有涨停", members: [] });
     const t2 = textOf(r.html(ThemeRotationSection, { p: done(gap) }));
     assert.match(t2, /10-08 没取到/);
-    assert.match(t2, /2026-10-08 没取到:那几列画「—」,按缺数处理\(不是 0\)/);
+    assert.match(t2, /2026-10-08 没取到：那几列画「—」，按缺数处理（不是 0）/);
     assert.match(t2, /固态电池 · 7 4 — 4/);
-    assert.match(t2, /昨天还有 2 只以上、今天一只都没有的: 锂矿 · · 3 — · 今天退下去了/);
+    assert.match(t2, /昨天还有 2 只以上、今天一只都没有的： 锂矿 · · 3 — · 今天退下去了/);
     const s = rotationSummary(done(gap));
     assert.match(s, /固态电池:0\/7\/4\/缺\/4/);
     assert.match(s, /「缺」= 那天没取到或说不准,不是 0/);
@@ -52,14 +52,14 @@ test("近 5 天 · 题材轮动:题材 × 日期的只数和名次,状态写连�
     part.rotation.partial_days = ["2026-10-09"];
     const t3 = textOf(r.html(ThemeRotationSection, { p: done(part) }));
     assert.match(t3, /10-09 69 缺原因 2/);
-    assert.match(t3, /2026-10-09 有沪深涨停股没有涨停原因:那几天没出现的题材画「—」\(可能有\),出现的只数是下限/);
+    assert.match(t3, /2026-10-09 有沪深涨停股没有涨停原因：那几天没出现的题材画「—」（可能有），出现的只数是下限/);
     assert.doesNotMatch(t, /缺原因|有沪深涨停股没有涨停原因/, "都有原因时不出这两处");
     assert.match(rotationSummary(done(part)), /有沪深涨停股缺原因的日子\(那天没出现的题材写「缺」,出现的只数是下限\):2026-10-09/);
 
     // 还在取 / 没取到 / 整块没算出来
     assert.match(textOf(r.html(ThemeRotationSection, { p: { state: "loading" } })), /加载中/);
     assert.match(textOf(r.html(ThemeRotationSection, { p: done(null, "同花顺超时") })), /题材轮动没取到 数据源响应超时 (重试 )?不代表没有。 详情 同花顺超时/);
-    assert.match(textOf(r.html(ThemeRotationSection, { p: done({ ...rot, rotation: { available: false, reason: "2026-10-09 涨停原因没取到" } }) })), /题材轮动没算出来:2026-10-09 涨停原因没取到/);
+    assert.match(textOf(r.html(ThemeRotationSection, { p: done({ ...rot, rotation: { available: false, reason: "2026-10-09 涨停原因没取到" } }) })), /题材轮动没算出来：2026-10-09 涨停原因没取到/);
     assert.equal(rotationSummary({ state: "loading" }), "题材轮动:还在取,先别据此下结论");
 
     const w = textOf(r.html(WeeklyView, { r: FX.weekly }));
@@ -126,8 +126,8 @@ test("情绪历史：分位与偏热、和前一天比只列真变化、连续�
     assert.equal(deltaText(26, "count", "家"), "+26家");
 
     const off = textOf(showHistory({ r: { ...FX.history, context: { available: false, reason: "样本只有 3 天" }, diff: { available: false, reason: "前一交易日没取到" } } }));
-    assert.match(off, /这一项没算出来:样本只有 3 天/);
-    assert.match(off, /这一项没算出来:前一交易日没取到/);
+    assert.match(off, /这一项没算出来：样本只有 3 天/);
+    assert.match(off, /这一项没算出来：前一交易日没取到/);
 
     const s = historySummary(FX.history);
     assert.match(s, /最高连板 9板 分位 100%\(偏热\)/);
@@ -163,16 +163,16 @@ test("明日验证：对账写成立 / 不成立 / 判不了，事后写的标�
 
     const filled = { ...FX.verify, check: { ...FX.verify.check, results: RESULTS, summary: SUMMARY }, plan: { date: "2026-10-09", items: PLAN } };
     const t = textOf(r.html(VerifyView, { r: filled, onSaved: noop }));
-    assert.match(t, /涨停家数 写的:上升 实际:上升 成立 2026-10-08 43家 → 2026-10-09 69家 · 变动超过 5家 才算升降 理由:情绪回暖 这个方向历史上出现过 39%\(13 对可比日\)/);
-    assert.match(t, /炸板率 写的:上升 实际:下降 不成立 事后,不计入 2026-10-08 43% → 2026-10-09 17% · 变动超过 5 个百分点 才算升降/);
-    assert.match(t, /头部题材集中度 写的:持平 实际:读数没取到 判不了 2026-10-08 — → 2026-10-09 20%/);
-    assert.match(t, /基准发生率算不出:头部题材集中度 没有历史序列/);
+    assert.match(t, /涨停家数 写的：上升 实际：上升 成立 2026-10-08 43家 → 2026-10-09 69家 · 变动超过 5家 才算升降 理由：情绪回暖 这个方向历史上出现过 39%\(13 对可比日\)/);
+    assert.match(t, /炸板率 写的：上升 实际：下降 不成立 事后，不计入 2026-10-08 43% → 2026-10-09 17% · 变动超过 5 个百分点 才算升降/);
+    assert.match(t, /头部题材集中度 写的：持平 实际：读数没取到 判不了 2026-10-08 — → 2026-10-09 20%/);
+    assert.match(t, /基准发生率算不出：头部题材集中度 没有历史序列/);
     assert.match(t, /3 条里判得了 2 条,成立 1 条\(命中率 50%\);1 条读数没取到、判不了;有历史基准的 2 条:照历史常态随口猜能对 34%,实际多对 16 个百分点/);
     // 今晚的条件:今天的值、阈值、基准
     assert.match(t, /情绪的天花板，压缩=周期见顶 · 今天 9板 · 差 1板就算升降 这个方向历史上出现过 23%\(13 对可比日\) · 少见方向,判对一次含量高/);
 
     const prov = textOf(r.html(VerifyView, { r: { ...filled, check: { ...filled.check, provisional: true } }, onSaved: noop }));
-    assert.match(prov, /2026-10-09 还没收盘\(或东财还没定稿\):结果是暂定的,不计入累计战绩/);
+    assert.match(prov, /2026-10-09 还没收盘（或东财还没定稿）：结果是暂定的，不计入累计战绩/);
 
     assert.equal(moveRule(0.5, "count", "板"), "差 1板就算升降");
     assert.equal(moveRule(0.05, "rate", ""), "变动超过 5 个百分点 才算升降");
@@ -192,8 +192,8 @@ test("涨停样本：封板时间曲线、各打法对基准、样本偏小；�
     const { SamplesView, samplesSummary } = await r.load(`${DIR}/SamplesTab.tsx`);
     const html = r.html(SamplesView, { r: FX.samples });
     const t = textOf(html);
-    assert.match(t, /2026-09-14 ~ 2026-10-09 · 请求 30 个交易日,实际可用 14 天/);
-    assert.match(t, /≤197\.7 算弱,≥337\.8 算强/);
+    assert.match(t, /2026-09-14 ~ 2026-10-09 · 请求 30 个交易日，实际可用 14 天/);
+    assert.match(t, /≤197\.7 算弱，≥337\.8 算强/);
     assert.match(t, /开盘秒板 \+2\.24% 胜 59% · 再涨停 32% 59 只次/);
     assert.match(t, /14:00后 0\.00% 胜 44%/);
     assert.match(t, /全体涨停 基准/);
@@ -201,13 +201,13 @@ test("涨停样本：封板时间曲线、各打法对基准、样本偏小；�
     assert.match(t, /首板·尾盘封 比基准 -2\.34% 样本偏小/, "56 只次 < 60");
     assert.doesNotMatch(t, /首板打板 比基准 -0\.40% 样本偏小/);
     assert.match(t, /情绪强 \+0\.34% 胜 44% 283 只次/);
-    assert.match(t, /没取到、已剔除的 16 个交易日:2026-08-21、2026-08-24/);
+    assert.match(t, /没取到、已剔除的 16 个交易日：2026-08-21、2026-08-24/);
     // VA 把最好 / 最差的颜色写反过:涨红跌绿
     assert.match(html, /最好 <b class="text-up">\+24\.12%<\/b>/);
     assert.match(html, /最差 <b class="text-down">-12\.70%<\/b>/);
 
     const off = textOf(r.html(SamplesView, { r: { ...FX.samples, available: false, reason: "取到样本的交易日不足(3/30,至少 5 天)", strategies: [], seal_curve: [] } }));
-    assert.match(off, /这个窗口统计不了:取到样本的交易日不足/);
+    assert.match(off, /这个窗口统计不了：取到样本的交易日不足/);
 
     const s = samplesSummary(FX.samples);
     assert.match(s, /^涨停样本统计\(市场现象,不是策略回测\)/);
@@ -221,7 +221,7 @@ test("结构变化：比不了写原因；移位按日中位比、占比写个�
     const { StructureView, structureSummary } = await r.load(`${DIR}/StructureTab.tsx`);
     const t = textOf(r.html(StructureView, { r: FX.structure, onChanged: noop }));
     assert.match(t, /结构比较暂不可用\(最近 10 个交易日取到 10 天、之前 20 个交易日取到 4 天,每个窗口至少要 5 天\)/);
-    assert.match(t, /这一项没算出来:最近 10 个交易日取到 10 天、之前 20 个交易日取到 4 天/);
+    assert.match(t, /这一项没算出来：最近 10 个交易日取到 10 天、之前 20 个交易日取到 4 天/);
     assert.match(t, /涨停池 稳定 14 天/);
     assert.match(t, /昨日涨停池 稳定 14 天/);
     assert.match(t, /还没登记。/);
@@ -242,7 +242,7 @@ test("结构变化：比不了写原因；移位按日中位比、占比写个�
     assert.match(t2, /涨停家数 55 家 40 家 明显移位 \(\+38%\)/);
     assert.match(t2, /20% 制度占比 32% 20% 明显移位 \(\+12 个百分点\)/);
     assert.match(t2, /北交所占比 3% 4% 稳定 \(-1 个百分点\)/);
-    assert.match(t2, /涨停池 字段变过 14 天 2026-09-14 ~ 2026-09-30:18 个字段 2026-10-08 ~ 2026-10-09:19 个字段 新增:zttj\.new/);
+    assert.match(t2, /涨停池 字段变过 14 天 2026-09-14 ~ 2026-09-30:18 个字段 2026-10-08 ~ 2026-10-09:19 个字段 新增：zttj\.new/);
     assert.match(t2, /2026-10-12 某规则调整 还没施行 提前公布/);
 
     const s = structureSummary(shifted);
@@ -258,7 +258,7 @@ test("分页取数状态：加载中写慢的原因，没取到写原因并说�
     const loading = textOf(r.html(ViewSlot, { st: { state: "loading" }, label: "情绪历史", slow: "第一次取要逐日拉东财数据", children: () => "内容" }));
     assert.equal(loading, "情绪历史加载中… 第一次取要逐日拉东财数据");
     const failed = textOf(r.html(ViewSlot, { st: { state: "failed", why: "超时" }, label: "涨停样本", children: () => "内容" }));
-    assert.equal(failed, "涨停样本这次没取到:超时。不代表没有,可点右上角刷新重试。");
+    assert.equal(failed, "涨停样本这次没取到：超时。不代表没有，可点右上角刷新重试。");
     const done = textOf(r.html(ViewSlot, { st: { state: "done", data: 1 }, label: "x", children: (d: number) => `数据 ${d}` }));
     assert.equal(done, "数据 1");
   });
@@ -275,7 +275,7 @@ test("🔴 AI 复盘写作中某一次静默刷新没取到:进度留着、标�
     assert.deepEqual(failedView(writing, "超时", false), { state: "failed", why: "超时" }, "换日期 / 点刷新那种非静默重取,失败照旧换成没取到");
     assert.deepEqual(failedView({ state: "loading" }, "超时", true), { state: "failed", why: "超时" }, "还没有内容可留时照旧报没取到");
     const text = textOf(r.html(ViewSlot, { st: after, label: "AI 复盘", children: () => "写到一半的复盘" }));
-    assert.equal(text, "AI 复盘最近一次刷新没取到:本机 API 连不上。下面是上一次取到的内容。 写到一半的复盘");
+    assert.equal(text, "AI 复盘最近一次刷新没取到：本机 API 连不上。下面是上一次取到的内容。 写到一半的复盘");
     const back = textOf(r.html(ViewSlot, { st: { state: "done", data: 1 }, label: "AI 复盘", children: () => "新内容" }));
     assert.equal(back, "新内容", "下一次取到就不再提");
   });

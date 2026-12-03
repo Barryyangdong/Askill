@@ -45,7 +45,7 @@ test("默认浏览器的本场书签送回真实工作台，确认后发布可�
           data=writePlayerAnalysis(ctx,body);
           if(body.action==="commitImport")commits++;
         }else if(!u.searchParams.has("mode")) data=readPlayerAnalysis(ctx,Object.fromEntries(u.searchParams));
-      }else if(u.pathname==="/api/view/player_sync")data={contests:[],busy:false,time:"",windows:true};
+      }else if(u.pathname==="/api/view/player_sync")data={contests:[],busy:false,time:"",scheduler:true};
       await route.fulfill({json:data});
     });
     const anchor='<a href="/spmatch/gains/readInfo?lookeUserID=11&amp;spmatchSeq=88">甲</a>';

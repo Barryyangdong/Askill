@@ -144,7 +144,7 @@ test("待核对请求在确认前或确认期间变化时不能继续取消", as
 test("交易记录:体检读数、分组表、逐笔里的情绪和板位都画出来,红涨绿跌", async () => {
   const { html, text } = await render("RecordsTab.tsx", "RecordsTab", { v: VIEW, env: done(ENV), hide: false, act: noop });
   assert.match(text, /自我体检/);
-  assert.match(text, /共 5 笔\(3 笔有盈亏\)/);
+  assert.match(text, /共 5 笔（3 笔有盈亏）/);
   // 净盈亏是亏的:绿色;最好一笔是赚的:红色
   assert.match(html, /class="[^"]*text-success[^"]*">-2,055\.71</);
   assert.match(html, /class="[^"]*text-danger[^"]*">\+9\.84%</);
@@ -169,7 +169,7 @@ test("交易记录:体检读数、分组表、逐笔里的情绪和板位都画�
   assert.match(html, /href="\/my-stocks\?tab=hold"/);
   // 费率还是初值要标出来;新记一笔的打法默认不填
   assert.match(text, /还在用初值/);
-  assert.match(html, /<option value="" selected="">打法\(不填\)<\/option>/);
+  assert.match(html, /<option value="" selected="">打法（不填）<\/option>/);
 });
 
 test("交易记录:隐私模式下金额、股数、止损价遮掉,百分比照常", async () => {
@@ -186,7 +186,7 @@ test("交易记录:环境视图还在取写「加载中」,没取到写原因;�
   assert.match(loading.text, /按入场日环境分组加载中…/);
   assert.match(loading.text, /按打法/);
   const failed = await render("RecordsTab.tsx", "RecordsTab", { v: VIEW, env: { state: "failed", why: "东财接口 502" }, hide: false, act: noop });
-  assert.match(failed.text, /按入场日环境分组这次没取到:东财接口 502/);
+  assert.match(failed.text, /按入场日环境分组这次没取到：东财接口 502/);
   assert.doesNotMatch(failed.text, /情绪强/);
 });
 
@@ -256,7 +256,7 @@ test("复查收件箱备注在隐私模式下遮住金额和股数", async () =>
   const inbox = { ...VIEW.inbox, items: VIEW.inbox.items.map((item, i) => i === 0 ? { ...item, note: "买入100股，占用12000元" } : item) };
   const { text } = await render("ReviewTab.tsx", "ReviewTab", { inbox, hide: true, excursion: { state: "loading" }, attribution: { state: "loading" } });
   assert.doesNotMatch(text, /100股|12000元/);
-  assert.match(text, /备注:••••/);
+  assert.match(text, /备注：••••/);
 });
 
 test("模式卡:版本表、样本不足不比较", async () => {

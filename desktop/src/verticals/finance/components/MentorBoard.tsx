@@ -3,9 +3,13 @@ import { Link } from 'react-router-dom';
 import { Square } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { Board, BoardSeat } from '@/lib/mentorHall';
-import { AttitudeTag } from './mentorParts';
+import { AttitudeTag, ElapsedSince } from './mentorParts';
 
-export interface RoundProgress { done: number; total: number; name: string; failed: string[] }
+export interface RoundProgress {
+  done: number; total: number; name: string; failed: string[];
+  /** 正在写的这位从什么时候开始（毫秒时间戳）；给了才显示已用时间 */
+  since?: number;
+}
 
 function Seat({seat, current, onSelect}: {seat: BoardSeat; current: boolean; onSelect: (id: string) => void}) {
   const watching = seat.watch?.length ?? 0;
@@ -43,8 +47,8 @@ export function MentorBoardView({board, loading, error, currentId, aiReady, roun
       {others}
       {round
         ? <span className="mh-round" role="status">
-          <span><span className="num">{round.done}/{round.total}</span> {round.name ? `${round.name}正在看盘` : '收尾'}</span>
-          <button type="button" className="mentor-button" onClick={onStop}><Square size={11} aria-hidden="true"/>停下</button>
+          <span><span className="num">{round.done}/{round.total}</span> {round.name ? <>{round.name}正在看盘{round.since !== undefined && <>，已用 <ElapsedSince since={round.since}/></>}</> : '收尾'}</span>
+          <button type="button" className="mentor-button" onClick={onStop} title="不再开始下一位；正在写的这位会写完"><Square size={11} aria-hidden="true"/>停下</button>
         </span>
         : <span className="mh-round">
           {!aiReady && <span className="mh-setup"><Link className="link" to="/settings">接入 AI</Link> 后可用</span>}

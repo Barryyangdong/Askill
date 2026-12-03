@@ -9,11 +9,25 @@ import { startGateway } from './remote-gateway.mjs';
 
 const sourceRoot = fileURLToPath(new URL('../../../', import.meta.url));
 
+// 网关运行时加载 desktop/remote-access.ts；临时仓库按它真实的相对导入链复制，
+// 手写清单会在 remote-access 多导入一个模块（如 access_sessions.ts）后悄悄失效。
+function importClosure(entry) {
+  const seen = new Set();
+  const visit = rel => {
+    if (seen.has(rel)) return;
+    seen.add(rel);
+    const text = fs.readFileSync(path.join(sourceRoot, rel), 'utf8');
+    for (const m of text.matchAll(/^\s*(?:import|export)\b[^'"]*?from\s*['"](\.{1,2}\/[^'"]+)['"]/gm))
+      visit(path.posix.normalize(path.posix.join(path.posix.dirname(rel), m[1])));
+  };
+  visit(entry);
+  return [...seen];
+}
+
 async function fixture(t) {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'askill-gateway-'));
   t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
-  for (const file of ['desktop/remote-access.ts', 'desktop/package.json', 'orchestrator/src/brand.ts',
-    'orchestrator/src/access_token.ts', 'orchestrator/src/data_root.ts', 'orchestrator/package.json']) {
+  for (const file of ['desktop/package.json', 'orchestrator/package.json', ...importClosure('desktop/remote-access.ts')]) {
     const dest = path.join(repo, file);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(path.join(sourceRoot, file), dest);

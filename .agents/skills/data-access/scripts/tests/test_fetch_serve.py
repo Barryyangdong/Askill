@@ -1,0 +1,252 @@
+"""fetch_endpoint.py --serve(常驻模式)与跨进程节流状态。全部离线:假源包 + 临时注册表。"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPTS = os.path.dirname(HERE)
+sys.path.insert(0, SCRIPTS)
+
+import shared_throttle  # noqa: E402
+
+
+def _fake_pkg(tmp_path):
+    pkg = tmp_path / "vra_serve_pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("")
+    (pkg / "src.py").write_text(
+        "import os, sys\n"
+        "from sources._http import record_raw\n"
+        "def fetch(code, n=1, tag=None, mode='ok'):\n"
+        "    print('noise on stdout')\n"
+        "    print('noise on stderr', file=sys.stderr)\n"
+        "    if mode == 'exit':\n"
+        "        sys.exit(9)\n"
+        "    if mode == 'boom':\n"
+        "        raise RuntimeError('boom')\n"
+        "    record_raw(b'{\"x\":1}', 'json', 'fake://x')\n"
+        "    return {'code': code, 'n': n, 'tag': os.environ.get('VRA_FAKE_AUTH', 'unset') if tag == 'env' else tag, 'pid': os.getpid()}\n")
+    (pkg / "map.py").write_text(
+        "from sources.mappers import ev, out\n"
+        "def m(result, ctx):\n"
+        "    return out([ev(ctx, 'fake_n', result['n'], '个', '2026-01-01', currency='n/a', note=str(result['tag']) + '|' + str(result['pid']))])\n")
+    reg = {"version": "t", "endpoints": [
+        {"id": "fake_ep", "title": "t", "layer": "t", "market": ["CN"], "source": "fake", "compliance": "t", "module": "vra_serve_pkg.src",
+         "function": "fetch", "symbol_kind": "cn6", "stages": {}, "enabled": True, "mapper": "m", "mapper_module": "vra_serve_pkg.map",
+         "args": {"n": 7, "tag": None}},
+        {"id": "fake_auth", "title": "t", "layer": "t", "market": ["CN"], "source": "fake", "compliance": "t", "module": "vra_serve_pkg.src",
+         "function": "fetch", "symbol_kind": "cn6", "stages": {}, "enabled": True, "mapper": "m", "mapper_module": "vra_serve_pkg.map",
+         "auth_env": "VRA_FAKE_AUTH", "args": {"tag": "env"}},
+    ]}
+    rp = tmp_path / "registry.json"
+    rp.write_text(json.dumps(reg))
+    out_dir = tmp_path / "run"
+    (out_dir / "fetch").mkdir(parents=True)
+    (out_dir / "raw").mkdir()
+    env = dict(os.environ, PYTHONPATH=str(tmp_path) + os.pathsep + SCRIPTS)
+    env.pop("VRA_FAKE_AUTH", None)
+    return rp, out_dir, env
+
+
+class Worker:
+    def __init__(self, rp, env):
+        self.p = subprocess.Popen([sys.executable, os.path.join(SCRIPTS, "fetch_endpoint.py"), "--serve", "--registry", str(rp)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", env=env)
+        self.ready = json.loads(self.p.stdout.readline())
+
+    def call(self, req) -> dict:
+        self.p.stdin.write((req if isinstance(req, str) else json.dumps(req)) + "\n")
+        self.p.stdin.flush()
+        return json.loads(self.p.stdout.readline())
+
+    def close(self) -> int:
+        self.p.stdin.close()
+        code = self.p.wait(timeout=10)
+        self.p.stdout.close()
+        self.p.stderr.close()
+        return code
+
+
+def test_serve_handshake_and_many_requests_in_one_process(tmp_path):
+    rp, out_dir, env = _fake_pkg(tmp_path)
+    w = Worker(rp, env)
+    try:
+        assert w.ready["ready"] is True and w.ready["protocol"] == 1 and w.ready["pid"] == w.p.pid
+        pids = set()
+        for i in range(5):
+            r = w.call({"id": i, "endpoint": "fake_ep", "symbol": "sz300308", "args": {"n": i}, "out_dir": str(out_dir)})
+            assert r["id"] == i and r["exit_code"] == 0, r
+            env_ = r["envelope"]
+            assert env_["status"] == "ok" and env_["symbol"] == "300308" and env_["market"] == "SZ"
+            assert env_["evidence"][0]["value"] == i
+            # 源函数的 print 不混进协议行,而是随应答带回
+            assert "noise on stdout" in r["stderr"] and "noise on stderr" in r["stderr"]
+            assert os.path.exists(out_dir / env_["extra"]["raw_files"][0])
+            pids.add(env_["evidence"][0]["note"].split("|")[1])
+        assert pids == {str(w.p.pid)}   # 都在同一个常驻进程里处理
+        assert json.loads((out_dir / "fetch" / "fake_ep.json").read_text())["evidence"][0]["value"] == 4
+    finally:
+        assert w.close() == 0   # stdin 关闭即正常退出
+
+
+def test_serve_matches_argv_mode(tmp_path):
+    rp, out_dir, env = _fake_pkg(tmp_path)
+    argv = subprocess.run([sys.executable, os.path.join(SCRIPTS, "fetch_endpoint.py"), "--endpoint", "fake_ep", "--symbol", "300308",
+                           "--registry", str(rp), "--out-dir", str(out_dir), "--args", '{"n": 3, "tag": "t"}'], capture_output=True, text=True, env=env)
+    # argv 模式下源函数的 print 会混在 stdout 的信封前面(常驻模式恰好把它隔开了),这里读落盘的信封
+    a = json.loads((out_dir / "fetch" / "fake_ep.json").read_text())
+    w = Worker(rp, env)
+    try:
+        r = w.call({"id": "x", "endpoint": "fake_ep", "symbol": "300308", "args": {"n": 3, "tag": "t"}, "out_dir": str(out_dir)})
+    finally:
+        w.close()
+    b = r["envelope"]
+    assert r["exit_code"] == argv.returncode == 0
+    strip = lambda d: {k: v for k, v in d.items() if k not in ("fetched_at", "evidence", "extra")}  # noqa: E731
+    assert strip(a) == strip(b)
+    assert [e["value"] for e in a["evidence"]] == [e["value"] for e in b["evidence"]]
+    assert sorted(a["extra"]) == sorted(b["extra"])
+
+
+def test_serve_survives_errors_exit_and_bad_lines(tmp_path):
+    rp, out_dir, env = _fake_pkg(tmp_path)
+    w = Worker(rp, env)
+    try:
+        bad = w.call("not json")
+        assert bad["exit_code"] == 1 and bad["envelope"] is None and bad["error"]
+        missing = w.call({"id": 1})
+        assert missing["id"] == 1 and missing["exit_code"] == 1 and "endpoint" in missing["error"]
+        # 源函数里的 sys.exit 不能让常驻进程退出
+        ex = w.call({"id": 2, "endpoint": "fake_ep", "symbol": "300308", "args": {"mode": "exit"}, "out_dir": str(out_dir)})
+        assert ex["id"] == 2 and ex["exit_code"] == 1 and "SystemExit" in ex["error"]
+        # 源函数抛异常 = 失败信封(与 argv 模式一致,退出码 3)
+        boom = w.call({"id": 3, "endpoint": "fake_ep", "symbol": "300308", "args": {"mode": "boom"}, "out_dir": str(out_dir)})
+        assert boom["exit_code"] == 3 and boom["envelope"]["status"] == "failed"
+        unknown = w.call({"id": 4, "endpoint": "no_such", "out_dir": str(out_dir)})
+        assert unknown["exit_code"] == 3 and "注册表无端点" in unknown["envelope"]["errors"][0]["error"]
+        ok = w.call({"id": 5, "endpoint": "fake_ep", "symbol": "300308", "out_dir": str(out_dir)})
+        assert ok["exit_code"] == 0
+    finally:
+        assert w.close() == 0
+
+
+def test_serve_request_env_is_scoped_to_one_request(tmp_path):
+    rp, out_dir, env = _fake_pkg(tmp_path)
+    w = Worker(rp, env)
+    try:
+        r = w.call({"id": 1, "endpoint": "fake_auth", "symbol": "300308", "out_dir": str(out_dir), "env": {"VRA_FAKE_AUTH": "secret-value"}})
+        assert r["exit_code"] == 0 and r["envelope"]["evidence"][0]["note"].startswith("secret-value|")
+        # 下一次没带 → 变量已恢复(未设置),端点守卫照常拦下
+        r2 = w.call({"id": 2, "endpoint": "fake_auth", "symbol": "300308", "out_dir": str(out_dir)})
+        assert r2["exit_code"] == 3 and "VRA_FAKE_AUTH" in r2["envelope"]["errors"][0]["error"]
+    finally:
+        w.close()
+    # 常驻进程启动时就有的变量:请求里给 null = 本次看不到,下一次恢复
+    w = Worker(rp, dict(env, VRA_FAKE_AUTH="from-spawn"))
+    try:
+        r = w.call({"id": 1, "endpoint": "fake_auth", "symbol": "300308", "out_dir": str(out_dir), "env": {"VRA_FAKE_AUTH": None}})
+        assert r["exit_code"] == 3
+        r2 = w.call({"id": 2, "endpoint": "fake_auth", "symbol": "300308", "out_dir": str(out_dir)})
+        assert r2["exit_code"] == 0 and r2["envelope"]["evidence"][0]["note"].startswith("from-spawn|")
+    finally:
+        w.close()
+
+
+def test_serve_picks_up_registry_changes(tmp_path):
+    rp, out_dir, env = _fake_pkg(tmp_path)
+    w = Worker(rp, env)
+    try:
+        assert w.call({"id": 1, "endpoint": "fake_ep", "symbol": "300308", "out_dir": str(out_dir)})["envelope"]["evidence"][0]["value"] == 7
+        reg = json.loads(rp.read_text())
+        reg["endpoints"][0]["args"]["n"] = 11
+        rp.write_text(json.dumps(reg))
+        os.utime(rp, (time.time() + 5, time.time() + 5))
+        assert w.call({"id": 2, "endpoint": "fake_ep", "symbol": "300308", "out_dir": str(out_dir)})["envelope"]["evidence"][0]["value"] == 11
+    finally:
+        w.close()
+
+
+# ---------------- 跨进程节流状态 ----------------
+_CHILD = """
+import sys, time
+sys.path.insert(0, {scripts!r})
+import shared_throttle
+for _ in range(3):
+    shared_throttle.interval_wait("probe", {gap})
+    print(time.time(), flush=True)
+"""
+
+
+def test_interval_wait_holds_across_processes(tmp_path):
+    gap = 0.15
+    code = _CHILD.format(scripts=SCRIPTS, gap=gap)
+    procs = [subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True) for _ in range(2)]
+    stamps = sorted(float(x) for p in procs for x in p.communicate(timeout=30)[0].split())
+    assert len(stamps) == 6
+    gaps = [b - a for a, b in zip(stamps, stamps[1:])]
+    assert min(gaps) >= gap * 0.9, gaps   # 两个进程的 6 次放行之间都隔开了
+
+
+def test_shared_deadlines_visible_to_other_process(tmp_path):
+    d = shared_throttle.SharedDeadlines("cooldown-probe")
+    d["https://a.example.invalid"] = time.time() + 60
+    d["https://old.example.invalid"] = time.time() - 1
+    d["https://b.example.invalid"] = time.time() + 60   # 写入时顺手清掉过期条目
+    code = ("import sys; sys.path.insert(0, %r); import shared_throttle, time;"
+            "d = shared_throttle.SharedDeadlines('cooldown-probe');"
+            "print(d.get('https://a.example.invalid', 0) > time.time(), 'https://old.example.invalid' in d)") % SCRIPTS
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30).stdout.split()
+    assert out == ["True", "False"]
+    del d["https://a.example.invalid"]
+    assert d.get("https://a.example.invalid", 0) == 0 and len(d) == 1
+
+
+def test_shared_state_falls_back_to_memory_when_dir_unusable(tmp_path, monkeypatch):
+    monkeypatch.setenv("VRA_THROTTLE_DIR", str(tmp_path / "missing" / "dir"))
+    d = shared_throttle.SharedDeadlines("x")
+    d["h"] = 123.0
+    assert d.get("h") == 123.0
+    box = [0.0]
+    shared_throttle.interval_wait("x", 0.0, box)
+    assert box[0] > 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="符号链接需要权限")
+def test_shared_state_does_not_follow_symlink(tmp_path, monkeypatch):
+    monkeypatch.setenv("VRA_THROTTLE_DIR", str(tmp_path))
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep me")
+    os.symlink(victim, shared_throttle._path("evil"))
+    shared_throttle.interval_wait("evil", 0.0)   # 打不开 → 退回进程内,不截断链接指向的文件
+    assert victim.read_text() == "keep me"
+
+
+def test_install_swaps_upstream_process_state(monkeypatch):
+    import types
+    mod = types.ModuleType("vra_fake_upstream")
+    mod._down = {"h": 1.0}
+    mod._last = [2.0]
+    monkeypatch.setitem(sys.modules, "vra_fake_upstream", mod)
+    spec = {"vra_fake_upstream": {
+        "_down": lambda cur: shared_throttle.SharedDeadlines("fake-down", cur),
+        "_last": lambda cur: shared_throttle.SharedStamp("fake-last", cur[0]),
+    }}
+    assert sorted(shared_throttle.install(spec)) == ["vra_fake_upstream._down", "vra_fake_upstream._last"]
+    assert shared_throttle.install(spec) == []   # 幂等
+    mod._last[0] = 42.0
+    assert shared_throttle.SharedStamp("fake-last")[0] == 42.0
+    mod._down["h2"] = time.time() + 30
+    assert "h2" in shared_throttle.SharedDeadlines("fake-down")
+
+
+def test_real_upstream_state_names_still_exist():
+    """上游生成文件改名时这里会先失败,提醒同步 shared_throttle._SHARED_ATTRS。"""
+    from sources import astock_ported
+    for attr in shared_throttle._SHARED_ATTRS["sources.astock_ported"]:
+        assert hasattr(astock_ported, attr), attr

@@ -188,8 +188,8 @@ export function closeSteps(v: WatchView | null, r: IntradayResult | null): Step[
   return [
     { label: "15:00 收盘快照", state: close?.state === "saved" ? "done" : close?.state === "upcoming" ? "waiting" : "pending",
       note: close?.state === "saved" ? `${close.snapshot?.clock ?? ""} 存好` : close?.reason ?? "等收盘后自动存" },
-    { label: "涨停池与情绪四项", state: after("15:30") ? "done" : "pending", note: after("15:30") ? "收盘池已出,可以复盘" : "15:30 前后定稿" },
-    { label: "龙虎榜、两融", state: after("18:00") ? "done" : "waiting", note: after("18:00") ? "已发布" : "通常 18:00 后齐,复盘里会标「还没出」" },
+    { label: "涨停池与情绪四项", state: after("15:30") ? "done" : "pending", note: after("15:30") ? "收盘池已出，可以复盘" : "15:30 前后定稿" },
+    { label: "龙虎榜、两融", state: after("18:00") ? "done" : "waiting", note: after("18:00") ? "已发布" : "通常 18:00 后齐，复盘里会标「还没出」" },
   ];
 }
 
@@ -264,7 +264,7 @@ export function TodayDesk({ poll, intraday, stage: forced, actions }: { poll: Wa
   const status = v && <TodayStatusBar v={v} paused={!poll.live} error={poll.error} onRetry={poll.refresh} />;
   return (
     <div className="review-feed flow-feed today-page" data-stage={stage}>
-      <p className="sr-only">交易阶段:{STAGE_TEXT[stage]}</p>
+      <p className="sr-only">交易阶段：{STAGE_TEXT[stage]}</p>
       <FlowHero kicker="此刻" rule={TODAY_HERO_RULE} line={conclusion?.parts.join(" · ") ?? ""} loading={intraday.state === "loading" || !v} mood={conclusion?.mood}
         meta={v ? <><span className="num">{v.date}</span><span className="ml-1">{weekdayOf(v.date)}</span><span className="feed-sep" aria-hidden="true">·</span>{v.phase_label}</> : null}>
         {status}
