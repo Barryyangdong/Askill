@@ -9,10 +9,12 @@ import { callBackend } from "./backend";
 
 // ------------------------------------------------------------------ 指标目录
 
-/** 战法能用的三层 */
-export type IndicatorLayer = "market" | "theme" | "stock";
-/** 目录里还有两层只给模式用：account（风控规则的条件）、holding（只是账本里每只持仓的读数，不能写进条件） */
+/** 战法四层条件各自对应的指标层；intraday（个股盘中）只能放进盘中买点组 */
+export type IndicatorLayer = "market" | "theme" | "stock" | "intraday";
+/** 目录一共六层：holding（持仓）只能放进战法的自定义卖出条件和模式里「卖出满足条件的持仓」的风控；account（账户）只能放进模式的风控规则 */
 export type CatalogLayer = IndicatorLayer | "account" | "holding";
+/** 数据分组，决定本机从哪天起有数（契约第 1 节） */
+export type IndicatorGroup = "daily" | "prev" | "lb" | "pool" | "cap" | "lhb" | "minute" | "seal" | "theme" | "theme_any" | "roll" | "algo" | "sim" | "live";
 export type IndicatorType = "number" | "bool" | "enum" | "text";
 export type TacticOp = ">=" | "<=" | ">" | "<" | "between" | "is" | "in" | "not_in";
 
@@ -25,10 +27,13 @@ export interface Indicator {
   ops: TacticOp[];
   offsets: boolean;
   param: { name: string; label: string; min: number; max: number; default: number } | null;
-  /** 数据分组：sim = 模式的模拟账户逐日记账算出来的 */
-  group: "daily" | "prev" | "lb" | "pool" | "sim";
-  data_start: string;
+  /** 数据分组：sim = 模式的模拟账户逐日记账算出来的；live = 没有历史来源，回测里恒为缺数据 */
+  group: IndicatorGroup;
+  data_start: string | null;
+  /** 近似口径，原因在 note 里 */
   approx: boolean;
+  /** 自定算法：我们自己定的确定性公式，不是行情源直接给的数。老目录里没有这个字段 */
+  algo?: boolean;
   source: string;
   note: string;
   rankable: boolean;
@@ -53,12 +58,24 @@ export interface Condition {
 export interface ConditionGroup { mode: "all" | "any"; items: Condition[] }
 
 export type ExitRule =
-  | { type: "board_break"; when: "same_day" | "observe" }
+  /** watch = 断板后观察：之后 days 个交易日内重新涨停就取消，否则在第 days 天收盘卖 */
+  | { type: "board_break"; when: "same_day" | "observe" | "watch"; days?: number }
   | { type: "stop_loss"; pct: number }
   | { type: "take_profit"; pct: number }
   | { type: "trailing"; pct: number }
-  | { type: "limit_broken" };
+  | { type: "limit_broken" }
+  /** 跌破分时均价：after（HHMM）起某一分钟收盘价低于分时均价 pct%，按下一分钟开盘价卖 */
+  | { type: "below_vwap"; pct: number; after: number }
+  /** 题材退潮：入选时的主题材退出龙头池，或天梯等级一天降 drop 级以上 */
+  | { type: "theme_fade"; drop: number; when: "same_day" | "observe" }
+  /** 自定义卖出条件：持仓层、个股盘后层、大盘层指标，每天收盘后判 */
+  | { type: "custom"; mode: "all" | "any"; items: Condition[]; when: "same_day" | "observe" };
 export type ExitType = ExitRule["type"];
+
+/** 盘中买点组：组内要同一分钟全部满足；只能用盘中层指标 */
+export interface BuyGroup { name?: string; items: Condition[] }
+/** 一键套用的买点组模板（示例参数，非推荐） */
+export interface BuyGroupTemplate { id: string; name: string; note: string; description: string; group: BuyGroup; valid: boolean; text: string }
 
 export interface TacticAst {
   name: string;
@@ -68,7 +85,10 @@ export interface TacticAst {
   theme: ConditionGroup;
   stock: ConditionGroup;
   rank: { by: string; param?: number; dir: "desc" | "asc"; top: number; skip_prev_selected: boolean };
-  fill: { at: "open" | "close"; skip_limit_open: boolean; defer_days: number };
+  /** 盘中买点组，最多 5 组，任一组满足即买。老版本的战法里没有这个字段 */
+  buy_groups?: BuyGroup[];
+  /** intraday = T+1 盘中按买点组买（触发后下一分钟的开盘价）；填了买点组时一律是它 */
+  fill: { at: "open" | "close" | "intraday"; skip_limit_open: boolean; defer_days: number };
   exits: ExitRule[];
   hold_days: number[];
   default_hold: number;
@@ -113,7 +133,7 @@ export interface TacticStats {
   profit_loss_ratio_reason?: string | null;
 }
 
-export type SampleStatus = "counted" | "holding" | "ex_right" | "halted" | "limit_open" | "no_buy_data";
+export type SampleStatus = "counted" | "holding" | "ex_right" | "halted" | "limit_open" | "no_buy_data" | "no_minute" | "no_trigger";
 
 export interface TacticSampleTier {
   /** 这一档自己的状态：done 已了结 / holding 还在持有 / ex_right 持有期跨除权且无法复权，剔除（exit_reason 写的是剔除原因） */
@@ -143,6 +163,16 @@ export interface TacticSample {
   holding: boolean;
   float_return_pct: number | null;
   tiers?: Record<string, TacticSampleTier>;
+  /** 盘中买点成交的时刻（HHMM，932 = 09:32）；开盘、收盘买的没有 */
+  buy_time?: number | null;
+  /** 触发的是第几个买点组（从 0 数） */
+  buy_group?: number | null;
+  /** 入选当天的主题材 */
+  theme?: string | null;
+  /** 服务端给这一页补上的显示文字：「09:32」「第 2 组「均价线上放量走强」」、题材 */
+  buy_time_text?: string | null;
+  buy_group_text?: string | null;
+  theme_text?: string | null;
 }
 
 export interface FunnelItem { id: string; label: string; count: number }
@@ -187,6 +217,8 @@ export interface TacticReport {
   split: { ratio: number; split_date: string | null; in_sample: SplitSide; out_of_sample: SplitSide; note: string } | null;
   funnel: TacticFunnel;
   samples: TacticSample[];
+  /** 这次回测用没用分钟线、有多少持仓·日缺分钟线；没用到分钟线是 null，老报告没有这个字段 */
+  minute?: { used: boolean; missing_hold_days: number; note: string } | null;
   event_days: number;
   rejected_conditions: {
     where: string; indicator: string; condition: string; data_start: string | null;
@@ -213,8 +245,36 @@ export interface ModeStrategy {
   reserve: number;
 }
 export interface ModeTier { weight: number; conditions: Condition[] }
-export type RiskAction = "no_new" | "clear_all" | "reduce_to";
-export interface ModeRisk { when: "close"; conditions: Condition[]; action: RiskAction; value?: number }
+/** sell_matched = 只卖满足持仓条件的那几只（只用于收盘后判的规则） */
+export type RiskAction = "no_new" | "clear_all" | "reduce_to" | "sell_matched";
+/** when = intraday：每天在 at（HHMM，0931–1455）那一刻按当时的价格估算账户读数，当场执行 */
+export interface ModeRisk { when: "close" | "intraday"; at?: number; conditions: Condition[]; action: RiskAction; value?: number | null }
+
+/** 开仓判定里的一个分项：lo 是 0 分的读数、hi 是 100 分的读数（lo > hi 表示越小越好） */
+export interface GateItem { ind: string; lo: number; hi: number; weight: number }
+export interface GateCriterion { ind: string; op: TacticOp; value: ConditionValue }
+/** 开仓判定配置（契约第 9 节）：只写要改的部分，其余用默认值 */
+export interface OpenGateConfig {
+  emotion?: { items?: GateItem[]; tiers?: number[] };
+  long_short?: { criteria?: GateCriterion[]; long_min?: number; short_max?: number };
+  score?: { items?: GateItem[] };
+  rules?: GateCriterion[];
+  risk?: { low_min: number; high_max: number };
+  /** 高风险时下一个交易日不开新仓（只在模式回测和账本里生效） */
+  enforce?: boolean;
+}
+export interface GateScoreItem { ind: string; label: string; raw: number | boolean | string | null; zero_at: number; full_at: number; weight: number; score: number | null; missing: boolean }
+/** 某一天收盘后的开仓读数：把已经发生的读数按固定公式折成分数和档位，不是买卖建议 */
+export interface OpenGateReading {
+  date?: string | null; session: string; session_label?: string;
+  emotion: { index: number | null; tier: string | null; tier_label: string | null; tiers: number[]; tier_labels: string[]; items: GateScoreItem[] };
+  long_short: { verdict: string | null; label: string | null; met: number; unknown: number; total: number; long_min: number; short_max: number; criteria: { ind: string; text: string; raw: number | boolean | string | null; met: boolean | null }[] };
+  score: { value: number | null; items: GateScoreItem[] };
+  rules: { ind: string; text: string; raw: number | boolean | string | null; hit: boolean | null }[];
+  blocked: boolean; blocked_text: string | null;
+  risk: "low" | "mid" | "high" | null; risk_label: string | null;
+  statement: string;
+}
 /** 模式：「成」= 总资产的十分之一 */
 export interface ModeSpec {
   name: string;
@@ -227,6 +287,8 @@ export interface ModeSpec {
   pick_cap: number;
   take_order: "by_order" | "round_robin";
   risk: ModeRisk[];
+  /** 开仓判定；null 或没有 = 不配 */
+  open_gate?: OpenGateConfig | null;
 }
 
 export interface ModeVersion { version: number; created_at: string; name: string; spec: ModeSpec; rules_text: string[]; rules: RuleLine[] }
@@ -254,7 +316,11 @@ export interface ModeRunSummary {
   run_id: string; mode_id: string; mode_version: number; name: string; status: RunStatus; started_at: string; finished_at: string | null;
   settings: ModeRunSettings;
   stats: ModeStats | null;
-  capital: { initial: number | null; final: number | null; total_return_pct: number | null; max_drawdown_pct: number | null } | null;
+  capital: {
+    initial: number | null; final: number | null; total_return_pct: number | null; max_drawdown_pct: number | null;
+    /** 现金分红合计、区间之后接着记到哪天、记到那天的总盈亏；老记录没有 */
+    dividends?: number | null; tracked_through?: string | null; tracked_pnl?: number | null; tracked_days?: number | null;
+  } | null;
   range: { start: string; end: string } | null; trading_days: number | null; data_as_of: string | null;
   refused: { reason: string; remedy: string } | null; error: string | null;
   /** 这次回测时库里的情况（某条战法停用了没参与……） */
@@ -268,7 +334,13 @@ export interface ModeDrawdown {
 export interface ModeCurvePoint {
   date: string; equity: number; cash: number; market_value: number; position_pct: number; holdings: number; day_pnl: number;
   day_return_pct: number; drawdown_pct: number; cap: number; no_new: boolean; buys: number; sells: number;
+  /** 当天记进现金的分红（元） */
+  dividends?: number;
 }
+/** 一笔现金分红或送转：记在除权日 */
+export interface DividendEntry { date?: string; code: string; name?: string; cash: number; bonus_shares?: number; per10_cash?: number; per10_shares?: number; shares_after?: number }
+/** 区间最后一天之后接着记的那一段：已经选出的候选和没卖掉的持仓记到卖出或面板最后一天 */
+export interface ModeTracked { through: string | null; days: number; final: number | null; pnl: number | null; total_return_pct: number | null; still_holding: number; curve?: { date: string; equity: number }[]; note?: string }
 export interface ModeStrategyRow {
   index: number; name: string; label: string; id: string | null; version: number | null;
   n: number; win_rate: number | null; profit_loss_ratio: number | null; avg_return: number | null; stats: TacticStats;
@@ -286,18 +358,33 @@ export interface ModeSample {
   sell_date: string | null; sell_price: number | null; exit_reason: string | null; return_pct: number | null; excess_pct: number | null;
   pnl: number | null; holding: boolean; hold_days: number | null;
   float_pnl?: number | null; float_return_pct?: number | null; float_as_of?: string | null;
+  /** 盘中买点成交的时刻（HHMM）、触发的第几个买点组（从 0 数）、买卖佣金、实际卖出股数、持有期现金分红 */
+  buy_time?: number | null; buy_group?: number | null; buy_commission?: number | null; sell_commission?: number | null; shares_sold?: number | null; dividends?: number | null;
+  /** 服务端给这一页补上的显示文字 */
+  buy_time_text?: string | null; buy_group_text?: string | null; theme_text?: string | null;
 }
 export interface ModeSplitSide extends SplitSide { equity_return_pct: number | null }
 
+/** 报告里补完默认值的模式：战法已换成完整规则（Python 给的原样，只取页面要用的几项） */
+export interface ResolvedMode {
+  strategies?: { tactic?: Partial<TacticAst> | null; [k: string]: unknown }[];
+  risk?: ModeRisk[];
+  open_gate?: OpenGateConfig | null;
+  [k: string]: unknown;
+}
 export interface ModeReport {
   header: TacticReport["header"];
-  mode: Record<string, unknown>;
+  mode: ResolvedMode;
   rules_text: string[];
   rules: RuleLine[];
   stats: ModeStats;
   capital: {
     initial: number; final: number; total_return_pct: number; pnl: number; realized_pnl: number; float_pnl: number; pnl_matches: boolean;
     max_drawdown: ModeDrawdown; flat_days: number; flat_days_pct: number; note: string;
+    /** 现金分红合计（已经在现金里）和逐笔明细；老报告没有 */
+    dividends?: number; dividend_log?: DividendEntry[];
+    /** 已了结盈亏、浮动盈亏和样本是记到 tracked.through 的；期末资金、累计收益、回撤、资金曲线只算区间内 */
+    tracked?: ModeTracked | null;
   };
   position_impact: {
     slot_full: number; crowded: number; no_quota: number; no_open: number; theme_full: number; already_held: number;
@@ -311,7 +398,7 @@ export interface ModeReport {
   split: { ratio: number; split_date: string | null; in_sample: ModeSplitSide; out_of_sample: ModeSplitSide; note: string } | null;
   funnel: { selected: number; items: FunnelItem[]; sum: number; sum_matches: boolean; passed_before_rank: number; note: string };
   samples: ModeSample[];
-  risk_log: { date: string; rule: number; action: RiskAction; sell: string[] }[];
+  risk_log: { date: string; rule: number; action: RiskAction; sell: string[]; when?: "close" | "intraday"; at?: number | null }[];
   event_days: number;
   condition_missing_days: { tier: number; gate: number; risk: number; note: string };
   statement: string;
@@ -336,7 +423,7 @@ export interface ModeRunRecord extends ModeRunSummary {
 /** 上一次模式报告里用来对比的块（不带样本和资金曲线） */
 export interface ModePreviousReport {
   stats: ModeStats | null;
-  capital: Partial<Omit<ModeReport["capital"], "note" | "pnl_matches">> | null;
+  capital: Partial<Omit<ModeReport["capital"], "note" | "pnl_matches" | "dividend_log" | "tracked">> & { tracked?: Omit<ModeTracked, "curve" | "note"> | null } | null;
   position_impact: Partial<ModeReport["position_impact"]> | null;
   monthly_equity: ModeReport["monthly_equity"];
   monthly: TacticReport["monthly"];
@@ -389,9 +476,12 @@ export interface SimHolding {
   code: string; name: string; strategy: number; strategy_name: string; strategy_id: string | null; strategy_version: number | null;
   event_date: string; buy_date: string; buy_price: number; shares: number; cost: number; last_price: number | null; last_price_date: string | null;
   market_value: number | null; float_pnl: number | null; hold_float_pct: number | null; hold_days: number | null; weight_pct: number | null; themes: string[] | null;
+  /** 持仓层的另外三个读数、盘中买入的时刻、持有期收到的现金分红 */
+  hold_peak_pct?: number | null; hold_drawdown_pct?: number | null; hold_no_high_days?: number | null; buy_time?: number | null; dividends?: number | null;
 }
-export interface SimBuy { code: string; name: string; strategy: number; strategy_name: string; event_date: string; price: number; shares: number; amount: number; position_pct: number | null; at: string }
-export interface SimSell { code: string; name: string; strategy: number; strategy_name: string; buy_date: string; price: number; shares: number; amount: number; reason: string; return_pct: number | null; pnl: number | null; at: string }
+/** at：「开盘」「收盘」或「盘中 09:32」 */
+export interface SimBuy { code: string; name: string; strategy: number; strategy_name: string; event_date: string; price: number; shares: number; amount: number; position_pct: number | null; at: string; commission?: number | null; buy_time?: number | null }
+export interface SimSell { code: string; name: string; strategy: number; strategy_name: string; buy_date: string; price: number; shares: number; amount: number; reason: string; return_pct: number | null; pnl: number | null; at: string; commission?: number | null }
 export interface SimSkip { code: string; name: string; strategy: number; strategy_name: string; event_date: string; status: string; reason: string }
 export interface PlanCandidate {
   order: number; code: string; name: string; strategy: number; strategy_name: string; strategy_id: string | null; strategy_version: number | null;
@@ -414,6 +504,8 @@ export interface SimPlan {
   candidates: PlanCandidate[];
   holdings: PlanHolding[];
   note: string;
+  /** 按 based_on 那天收盘的读数判的开仓风险；enforced = 模式配了「高风险不开新仓」 */
+  open_gate?: { risk: "low" | "mid" | "high" | null; score: number | null; blocked: boolean; enforced: boolean } | null;
 }
 /** 某一天收盘后的账本和下一个交易日的计划（`mode_book` 的 sim） */
 export interface ModeSim {
@@ -423,6 +515,20 @@ export interface ModeSim {
   holdings: SimHolding[]; buys_today: SimBuy[]; sells_today: SimSell[]; skipped_today: SimSkip[];
   plan: SimPlan;
   rules_text: string[]; notes: string[]; note: string;
+  /** as_of 那天收盘的开仓读数；当天记进现金的分红和累计分红。老账本没有 */
+  open_gate?: OpenGateReading | null;
+  dividends_today?: DividendEntry[]; dividends_total?: number;
+}
+/** 逐日流水的一行：资金曲线的一个点，买入、卖出、没买成、分红、风控折成笔数 */
+export interface BookStepRow {
+  date: string; equity: number; cash: number; market_value?: number; position_pct: number; holdings: number; day_pnl: number; day_return_pct?: number; drawdown_pct?: number;
+  cap: number; no_new: boolean; buys: number; sells: number; dividends: number; next_cap?: number; next_no_new?: boolean;
+  skipped: number; dividend_count: number; risk: number;
+}
+/** 某一天的完整流水 */
+export interface BookStep extends Omit<BookStepRow, "skipped" | "dividend_count" | "risk"> {
+  buys_list: SimBuy[]; sells_list: SimSell[]; skipped_list: SimSkip[]; dividends_list: DividendEntry[];
+  risk_triggered: { rule: number; action: RiskAction; text?: string; sell?: string[]; when?: string; at?: number | null }[];
 }
 export interface ModeBookDay {
   book: ModeBookSummary | null;
@@ -430,6 +536,14 @@ export interface ModeBookDay {
   dates: string[];
   date: string | null;
   sim: ModeSim | null;
+  /** 逐日流水（从早到晚，每天一行）；老服务端没有 */
+  steps?: BookStepRow[];
+  /** 选中那天的完整流水 */
+  step?: BookStep | null;
+  /** 账本起点到最近一天之间真实有行情的交易日 */
+  calendar?: string[];
+  /** 留着完整账本、能回看的日子 */
+  full_dates?: string[];
 }
 
 export interface ModeView {
@@ -519,6 +633,8 @@ export interface MyTactic {
 
 export interface PresetTactic {
   id: string;
+  /** 样本极少，仅探索 */
+  explore?: boolean;
   note: string;
   description: string;
   tactic: TacticAst;
@@ -568,9 +684,28 @@ export interface PanelStatus {
   update_last_at: string | null;
 }
 
+/** 收盘后旁路数据（题材成分、龙虎榜、分钟线、股本）回补的一趟：pre 在面板更新前，post 在面板补到当天之后 */
+export interface SideRun {
+  phase: "pre" | "post"; day: string; started_at: string; finished_at: string | null;
+  /** null = 还在跑 */
+  ok: boolean | null;
+  problems: string[]; notes: string[]; rederived_since: string | null;
+}
+export interface SideView { running: boolean; pre: SideRun | null; post: SideRun | null }
+/** 各组数据本机从哪天起有（`indicators` 动作的 side） */
+export type IndicatorSide = Partial<Record<IndicatorGroup, { start: string | null; source?: string; note?: string; days?: number; exact_from?: string | null }>>;
+
 export interface TacticsView {
   indicators: Indicator[];
-  not_in_phase1: { name?: string; reason?: string; [k: string]: unknown }[];
+  not_in_phase1: { label?: string; name?: string; indicator?: string | null; reason?: string; tried?: string[]; [k: string]: unknown }[];
+  /** 各组数据本机起点；老服务端没有 */
+  indicators_side?: IndicatorSide | null;
+  /** 盘中买点组的模板，第一条是「竞价弱转强」；老服务端没有 */
+  buy_group_templates?: BuyGroupTemplate[];
+  /** 最近两趟旁路数据回补；老服务端没有 */
+  side?: SideView;
+  /** 开仓判定的默认配置（Python 给的原样），模式编辑器拿它当起点；没读到是 null */
+  open_gate_default?: OpenGateConfig | null;
   presets: PresetTactic[];
   presets_note: string;
   tactics: MyTactic[];
@@ -639,6 +774,8 @@ export const tacticsApi = {
   modeBookGet: (id: string, date?: string, signal?: AbortSignal) => post<ModeBookDay>({ action: "mode_book_get", id, ...(date ? { date } : {}) }, signal),
   /** 把账本记到最近交易日；full = 从开始记账日重算 */
   modeBookRefresh: (id: string, full = false) => post<{ ok: true; view: TacticsView }>({ action: "mode_book_refresh", id, full }),
+  /** 某一天收盘后的开仓读数（不给日期 = 面板最后一天）；config 是模式的开仓判定配置，不给用默认 */
+  openGate: (req: { date?: string; config?: OpenGateConfig | null } = {}, signal?: AbortSignal) => post<{ ok: true; gate: OpenGateReading } | { ok: false; refused: { reason: string; remedy: string } }>({ action: "open_gate", ...(req.date ? { date: req.date } : {}), ...(req.config ? { config: req.config } : {}) }, signal),
 };
 
 // ------------------------------------------------------------------ 展示用的小函数

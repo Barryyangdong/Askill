@@ -11,7 +11,7 @@ import { Floating } from "./Floating";
 import { When } from "./When";
 import {
   LOW_SAMPLE_N, RANGE_MONTHS, fmtNum, fmtPct, localZone, rangeLabel, toneOf,
-  type MyTactic, type PanelStatus, type PresetTactic, type RuleLine, type RunSettings, type RunSummary, type TacticsView,
+  type IndicatorSide, type MyTactic, type PanelStatus, type PresetTactic, type RuleLine, type RunSettings, type RunSummary, type SideRun, type SideView, type TacticsView,
 } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Field";
@@ -19,6 +19,7 @@ import { Notice } from "@/components/ui/Notice";
 import { Panel } from "@/components/ui/Panel";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { Switch } from "@/components/ui/Switch";
+import { PRESET_EXAMPLE_TAG, PRESET_EXPLORE_TAG } from "./Library";
 import { monthsNote, rangeNote, settingsBrief, settingsProblem } from "./settingsModel";
 import "./tactics.css";
 
@@ -61,10 +62,51 @@ export function detailCells(run: RunSummary | null): DetailCell[] {
  * 本机面板的情况：已算好（回测能用）到哪天、已下载到哪天、正在补哪一段。详情页和模式页都写。
  * 有进程在写面板时（页面点的、定时任务、命令行直接跑的回补）不让再点更新，把它登记的那句进度原样写出来。
  */
-export function PanelCoverage({ panel, errors, onUpdate, busy, refused }: {
+/** 盘中、龙虎榜、题材、股本这几组数据本机各从哪天起有（`indicators` 动作的 side） */
+export const SIDE_GROUPS: { key: keyof IndicatorSide; label: string; uses: string }[] = [
+  { key: "minute", label: "分钟线", uses: "盘中买点组、跌破分时均价、盘中风控" },
+  { key: "lhb", label: "龙虎榜", uses: "龙虎榜净买入、席位" },
+  { key: "theme", label: "题材成分", uses: "题材层指标、题材退潮、同题材上限" },
+  { key: "cap", label: "股本", uses: "换手率、流通市值、分红送转" },
+];
+
+/** 一趟旁路数据回补的一句话：在跑、补好了（补了什么、还差什么）、没补成（哪一类、为什么） */
+export function sideRunText(run: SideRun): { text: string; tone: "busy" | "ok" | "warn" } {
+  const which = run.phase === "pre" ? "面板更新前那一趟" : "面板补到当天后那一趟";
+  if (run.ok === null) return { text: `${which}正在补`, tone: "busy" };
+  if (run.ok) return { text: `${which}补好了${run.notes.length ? `：${run.notes.join("；")}` : ""}`, tone: "ok" };
+  return { text: `${which}没补全：${run.problems.join("；") || "原因不明"}。下一次定时任务会接着补`, tone: "warn" };
+}
+
+/** 分钟线、龙虎榜、题材成分、股本各覆盖到哪，和最近两趟回补的情况 */
+export function SideCoverage({ side, runs }: { side?: IndicatorSide | null; runs?: SideView | null }) {
+  const rows = SIDE_GROUPS.map((g) => ({ ...g, info: side?.[g.key] ?? null }));
+  const list = [runs?.pre, runs?.post].filter((r): r is SideRun => !!r);
+  if (!side && !list.length) return null;
+  return (
+    <div className="space-y-1 text-caption text-3">
+      {side && (
+        <dl className="grid gap-x-4 gap-y-0.5 sm:grid-cols-2" aria-label="盘中、龙虎榜、题材、股本数据的覆盖范围">
+          {rows.map((r) => (
+            <div key={r.key} className="flex items-baseline gap-x-1.5">
+              <dt className="w-14 shrink-0 text-2">{r.label}</dt>
+              <dd className="min-w-0">{r.info?.start ? <>从 <span className="num text-1">{r.info.start}</span> 起{r.info.days !== undefined && <>，<span className="num">{r.info.days}</span> 天</>}</> : <span className="text-warn">本机没有</span>}<span className="ml-1.5 text-micro">用在：{r.uses}</span></dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {side?.minute?.start && <p className="text-micro leading-5">分钟线只覆盖分钟池（当日或前两个交易日触及过涨停的沪深股票）；池外的股票挂了盘中买点组，记进样本去向的「缺分钟数据」。题材成分只有现在的口径，第一份快照之前的日子是用它回看的近似。</p>}
+      {list.map((r) => { const t = sideRunText(r); return <p key={r.phase} role={t.tone === "busy" ? "status" : undefined} className={t.tone === "warn" ? "text-warn" : undefined}><span className="num mr-1.5 text-2">{r.day}</span>{t.text}{r.finished_at && <When iso={r.finished_at} zone className="num ml-1.5 text-micro" />}</p>; })}
+    </div>
+  );
+}
+
+export function PanelCoverage({ panel, errors, onUpdate, busy, refused, side, sideRuns }: {
   panel: PanelStatus | null; errors?: string[]; onUpdate?: () => void; busy?: boolean;
   /** 刚点「补到最近交易日」被拒绝了（别的进程正在写面板）：原样显示 */
   refused?: { reason: string; remedy: string } | null;
+  /** 分钟线、龙虎榜、题材成分、股本各从哪天起有；最近两趟回补 */
+  side?: IndicatorSide | null; sideRuns?: SideView | null;
 }) {
   if (!panel) return <Notice className="text-caption text-2">{errors?.find((e) => e.startsWith("面板状态")) ?? "面板状态没读到，原因不明"}。不知道本机数据覆盖到哪，回测可能跑不了。</Notice>;
   const failed = Object.entries(panel.failed ?? {});
@@ -106,8 +148,9 @@ export function PanelCoverage({ panel, errors, onUpdate, busy, refused }: {
       {said && <Notice>{said.reason}{said.remedy && <span className="text-3">（{said.remedy}）</span>}</Notice>}
       {ready && <p className="text-3">
         {col.lb?.start && <>连板数从 <span className="num">{col.lb.start}</span> 起可用；</>}
-        {col.pool?.start ? <>涨停池快照（首封时间、封单、题材等）从 <span className="num">{col.pool.start}</span> 起，共 <span className="num">{col.pool.days ?? panel.pool_days.length}</span> 天。</> : "本机还没有涨停池快照，用到首封时间、封单、题材的条件都按缺数据处理。"}
+        {col.pool?.start ? <>涨停池快照（封单金额、涨停原因）从 <span className="num">{col.pool.start}</span> 起，共 <span className="num">{col.pool.days ?? panel.pool_days.length}</span> 天。</> : "本机还没有涨停池快照，用到封单金额、涨停原因的条件都按缺数据处理。"}
       </p>}
+      {ready && <SideCoverage side={side} runs={sideRuns} />}
       {panel.gaps?.length > 0 && <Notice>中间缺了交易日：{panel.gaps.slice(0, 5).join("、")}{panel.gaps.length > 5 ? ` 等 ${panel.gaps.length} 天` : ""}，这些天起连板数重新起算。</Notice>}
       {failed.length > 0 && <Notice>有 {failed.length} 天没下载成功（{failed.slice(0, 3).map(([d]) => d).join("、")}），再补一次会从那天接着来。</Notice>}
       {panel.update_error && <Notice>上次补面板没成功：{panel.update_error}</Notice>}
@@ -246,7 +289,10 @@ export function TacticDetail(p: TacticDetailProps) {
                 {[...mine.versions].reverse().map((v) => <option key={v.version} value={v.version}>v{v.version}{v.version === mine.version ? "（最新）" : ""}</option>)}
               </select>
             ) : <span className="num text-caption text-3">v{mine.version}</span>
-          ) : <span className="text-caption text-3">预设 · 示例参数</span>}
+          ) : <>
+            <span className="text-caption text-3">预设 · {PRESET_EXAMPLE_TAG}</span>
+            {preset!.explore && <span className="rounded-sm border border-warn/50 px-1 text-micro text-warn">{PRESET_EXPLORE_TAG}</span>}
+          </>}
           {mine && <Switch on={mine.enabled} disabled={p.busy} onChange={p.onToggle}><span className="text-caption text-2">{mine.enabled ? "启用" : "停用"}</span></Switch>}
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <Button size="sm" variant="ghost" aria-expanded={!!p.history} onClick={p.onHistory}>历史回测（<span className="num">{count}</span> 次）</Button>
@@ -287,7 +333,7 @@ export function TacticDetail(p: TacticDetailProps) {
           <span className="num text-caption text-2">{settingsBrief(settings)}</span>
           {problem ? <Notice tone="error" as="span" className="text-caption text-2">{problem}</Notice> : rangeNote(settings.range, cov) && <span className="text-caption text-warn">{rangeNote(settings.range, cov)}</span>}
         </div>
-        <div className="mt-2"><PanelCoverage panel={view.panel} errors={view.errors} onUpdate={p.onPanelUpdate} busy={p.busy} refused={p.panelRefused} /></div>
+        <div className="mt-2"><PanelCoverage panel={view.panel} errors={view.errors} onUpdate={p.onPanelUpdate} busy={p.busy} refused={p.panelRefused} side={view.indicators_side} sideRuns={view.side} /></div>
       </section>
 
       {p.history && (

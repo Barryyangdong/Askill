@@ -198,7 +198,7 @@ export function TacticsTab() {
           </div>
         )}
       </div>
-      {editing && <TacticEditor key={`${editing.id}@${editing.version}`} title={editing.title} version={editing.version} initial={editing.initial} indicators={view.indicators} onSave={save} onClose={() => setEditing(null)} />}
+      {editing && <TacticEditor key={`${editing.id}@${editing.version}`} title={editing.title} version={editing.version} initial={editing.initial} indicators={view.indicators} templates={view.buy_group_templates} onSave={save} onClose={() => setEditing(null)} />}
     </div>
   );
 }

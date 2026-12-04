@@ -5,7 +5,7 @@ import { createElement } from "react";
 import { withRenderer, textOf } from "./helpers/render.ts";
 import {
   LAYER_MAX, astToForm, catalogOf, changeIndicator, conditionErrors, conditionToForm, emptyTactic, fieldErrors, formToAst, formToCondition,
-  holdChoices, indicatorGroups, isDirty, looseErrors, newCondition, splitWords, startHint, valueKind, withLayerItems,
+  hhmmText, hhmmValue, holdChoices, holdToAdd, indicatorGroups, isDirty, looseErrors, newCondition, newExit, splitWords, startHint, templateToGroup, valueKind, withLayerItems,
 } from "../src/verticals/finance/tactics/editorModel.ts";
 import { monthsNote, monthsStart, parseSettings, rangeNote, settingsBrief, settingsProblem } from "../src/verticals/finance/tactics/settingsModel.ts";
 import type { Indicator, TacticAst } from "../src/verticals/finance/lib/tactics.ts";
@@ -36,6 +36,7 @@ const TACTIC: TacticAst = {
   theme: { mode: "all", items: [] },
   stock: { mode: "all", items: [{ ind: "lb", op: "between", value: [2, 2] }, { ind: "zt", op: "is", value: false }, { ind: "ret_n", op: "<=", value: 40, param: 10 }] },
   rank: { by: "amount", dir: "desc", top: 5, skip_prev_selected: true },
+  buy_groups: [],
   fill: { at: "open", skip_limit_open: true, defer_days: 0 },
   exits: [{ type: "board_break", when: "observe" }, { type: "stop_loss", pct: 7 }, { type: "limit_broken" }],
   hold_days: [1, 3, 5, 10], default_hold: 5, expire_at: "close", defer_on_limit_down: true,
@@ -106,27 +107,70 @@ test("校验错误落到对应位置：单条条件、整层、其余字段；�
   assert.deepEqual(looseErrors(errors).map((e) => e.path), ["mystery.field"]);
 });
 
-test("指标选择器：只列这一层的，快照类单独一组并写本机从哪天起，本机没有的写明，能搜", () => {
+test("指标选择器：六层分组，这个位置能用的层在前、可选；其余各层照样列出来但锁住并写明能放在哪；能搜", () => {
   const stock = indicatorGroups(INDICATORS, "stock");
-  assert.deepEqual(stock.map((g) => g.title), ["个股 · 日线", "个股 · 涨停池快照"]);
+  assert.deepEqual(stock.map((g) => g.title), ["个股 · 盘后"]);
   assert.ok(!stock.flatMap((g) => g.items).some((i) => i.layer !== "stock"));
   assert.deepEqual(indicatorGroups(INDICATORS, "market").map((g) => [g.title, g.items.map((i) => i.id)]), [["大盘", ["zt_count"]]]);
   assert.deepEqual(indicatorGroups(INDICATORS, "stock", "涨幅").flatMap((g) => g.items.map((i) => i.id)), ["ret_n"]);
   assert.deepEqual(indicatorGroups(INDICATORS, "stock", "", (i) => i.rankable).flatMap((g) => g.items.map((i) => i.id)), ["lb", "ret_n", "amount"]);
-  // 目录里给模式用的账户层、持仓层：战法的三层里都不出现；模式的风控规则指名要才列
-  const withSim = [...INDICATORS,
-    ind({ id: "acct_drawdown_pct", label: "账户自峰值回撤", layer: "account", group: "sim", offsets: false, unit: "%" }),
-    ind({ id: "hold_days", label: "持有天数", layer: "holding", group: "sim", offsets: false }),
+  const all = [...INDICATORS,
+    ind({ id: "acct_drawdown_pct", label: "账户自峰值回撤", layer: "account", group: "sim", unit: "%" }),
+    ind({ id: "hold_days", label: "持有天数", layer: "holding", group: "sim" }),
+    ind({ id: "auction_pct", label: "竞价涨幅", layer: "intraday", type: "number", group: "minute", unit: "%", effective_start: "2024-12-02" }),
   ];
+  // 带上其余各层：六层都在，这个位置能用的在前，其余锁住、写明那一层能放在哪
+  const groups = indicatorGroups(all, "stock", "", undefined, true);
+  assert.deepEqual(groups.map((g) => [g.title, g.locked]), [["个股 · 盘后", false], ["大盘", true], ["题材", true], ["个股 · 盘中", true], ["持仓", true], ["账户", true]]);
+  assert.equal(groups.find((g) => g.layer === "intraday")!.where, "只能放进盘中买点组");
+  assert.equal(groups.find((g) => g.layer === "intraday")!.session, "盘中");
+  // 盘中买点组只认盘中层；自定义卖出条件是持仓、个股盘后、大盘三层；模式风控收盘后判可用大盘、账户、持仓三层
+  assert.deepEqual(indicatorGroups(all, "intraday", "", undefined, true).filter((g) => !g.locked).map((g) => g.layer), ["intraday"]);
+  assert.deepEqual(indicatorGroups(all, ["holding", "stock", "market"]).map((g) => g.layer), ["holding", "stock", "market"]);
   for (const layer of ["market", "theme", "stock"] as const) {
-    assert.equal(indicatorGroups(withSim, layer).flatMap((g) => g.items).some((i) => i.layer === "account" || i.layer === "holding"), false, layer);
+    assert.equal(indicatorGroups(all, layer).flatMap((g) => g.items).some((i) => i.layer === "account" || i.layer === "holding" || i.layer === "intraday"), false, layer);
   }
-  assert.deepEqual(indicatorGroups(withSim, ["market", "account"]).map((g) => [g.title, g.items.map((i) => i.id)]), [["大盘", ["zt_count"]], ["账户（模式的模拟账户）", ["acct_drawdown_pct"]]]);
-  assert.equal(startHint(withSim.at(-2)!), "记账起就有");
+  assert.equal(startHint(all.find((i) => i.id === "hold_days")!), "记账起就有");
   assert.equal(startHint(CATALOG.get("first_seal")!), "本机从 2026-11-23 起");
   assert.equal(startHint(CATALOG.get("lb")!), "2026-04-03 起");
   assert.equal(startHint(CATALOG.get("reason_tag")!), "本机没有");
+  assert.equal(startHint(ind({ id: "i_seal_fund", label: "盘中封单金额", layer: "intraday", type: "number", group: "live", data_start: null, effective_start: null, available: false })), "没有历史数据");
   assert.deepEqual(holdChoices([1, 7]), [1, 2, 3, 5, 7, 10, 20]);
+  assert.equal(holdToAdd("30", [1, 3]), 30);
+  assert.equal(holdToAdd("61", [1, 3]), "填 1 到 60 的整数");
+  assert.equal(holdToAdd("3", [1, 3]), "已经有 3 日这一档");
+  assert.equal(holdToAdd("4", [1, 2, 3, 5, 10, 20]), "最多 6 档");
+});
+
+test("盘中买点组、新卖点和时刻：表单和 AST 互转不走样；填了买点组就按盘中成交", () => {
+  const cat = catalogOf([...INDICATORS,
+    ind({ id: "auction_pct", label: "竞价涨幅", layer: "intraday", type: "number", group: "minute", unit: "%" }),
+    ind({ id: "hold_float_pct", label: "持仓浮盈亏", layer: "holding", type: "number", group: "sim", unit: "%" }),
+  ]);
+  const t: TacticAst = {
+    ...TACTIC,
+    buy_groups: [{ name: "竞价弱转强", items: [{ ind: "auction_pct", op: "between", value: [1, 7] }] }, { items: [{ ind: "auction_pct", op: ">=", value: 2 }] }],
+    fill: { at: "intraday", skip_limit_open: true, defer_days: 1 },
+    exits: [
+      { type: "board_break", when: "watch", days: 3 }, { type: "below_vwap", pct: 1, after: 1000 },
+      { type: "theme_fade", drop: 2, when: "observe" }, { type: "custom", mode: "any", items: [{ ind: "hold_float_pct", op: "<=", value: -5 }], when: "same_day" },
+    ],
+    hold_days: [1, 30], default_hold: 30,
+  };
+  assert.deepEqual(formToAst(astToForm(t), cat), t);
+  assert.equal(hhmmText(932), "09:32");
+  assert.equal(hhmmValue("10:05"), 1005);
+  assert.equal(hhmmValue("abc"), "abc", "填的不是时刻原样交给校验");
+  // 有买点组时成交一律是盘中；删光买点组后表单里还留着「盘中」，照样交上去让校验写明
+  const f = astToForm(t);
+  assert.equal(formToAst({ ...f, fill: { ...f.fill, at: "open" } }, cat).fill.at, "intraday");
+  assert.equal(formToAst({ ...f, buy_groups: [] }, cat).fill.at, "intraday");
+  assert.equal(newExit("below_vwap").after, "09:35");
+  assert.equal(newExit("theme_fade").when, "observe");
+  // 模板一键带入成一组：名字和条件照模板
+  const g = templateToGroup({ id: "auction_weak_to_strong", name: "竞价弱转强", note: "示例参数，非推荐", description: "", valid: true, text: "", group: { name: "竞价弱转强", items: [{ ind: "auction_pct", op: "between", value: [1, 7] }] } });
+  assert.equal(g.name, "竞价弱转强");
+  assert.deepEqual(g.items.map((c) => formToCondition(c, cat)), [{ ind: "auction_pct", op: "between", value: [1, 7] }]);
 });
 
 test("回测设置：区间够不够照实说，早于数据起点的写明实际从哪天起，没有数据的区间不让跑", () => {
@@ -169,9 +213,11 @@ test("编辑器渲染：各层带 n/10、全部满足 / 任一满足、取前几
     assert.match(text, /近 N 日涨幅.*「近 N 日涨幅」要填参数 N（2 到 60）/);
     assert.match(text, /每天取前几只.*排序依据.*成交额.*从大到小.*先去掉前一交易日已入选的/);
     assert.match(text, /回测成交.*T\+1 开盘.*T\+1 收盘.*开盘涨停视为买不进.*买不进顺延/);
-    assert.match(text, /卖点 3\/6.*断板卖出.*当天收盘卖.*次日开盘卖.*止损.*「止损」的百分比必须大于 0、不超过 50.*炸板卖出/);
-    assert.match(text, /加卖点 止盈 移动止损/, "已有的卖点类型不再出现在可加的里面");
-    assert.match(text, /「跌破分时均价」「题材退潮」这一期不支持/);
+    assert.match(text, /卖点 3\/8.*断板卖出.*当天收盘卖.*次日开盘卖.*断板后观察.*止损.*「止损」的百分比必须大于 0、不超过 50.*炸板卖出/);
+    assert.match(text, /加卖点 止盈 移动止损 跌破分时均价 题材退潮 自定义条件/, "已有的卖点类型不再出现在可加的里面，新类型都能加");
+    assert.doesNotMatch(text, /这一期不支持/);
+    assert.match(text, /盘中买点组 0\/5.*没有买点组：按下面「回测成交」里选的开盘或收盘买/);
+    assert.match(text, /回测成交.*T\+1 开盘.*T\+1 收盘.*盘中触发后下一分钟成交/);
     assert.match(text, /最长持有 4\/6.*1 日.*20 日.*默认看.*到期.*开盘卖.*收盘卖.*跌停卖不出顺延/);
     // 介于的两个框、T−1 的偏移、参数 N 都在
     assert.match(html, /aria-label="连板数 的下限"[^>]*value="2"|value="2"[^>]*aria-label="连板数 的下限"/);
@@ -191,9 +237,40 @@ test("编辑器渲染：各层带 n/10、全部满足 / 任一满足、取前几
 
     // 指标列表：每项的数据起点；快照类写本机从某日起
     const list = textOf(r.html(() => createElement("div", null, createElement(IndicatorList, { indicators: INDICATORS, layer: "stock", q: "", onPick: () => undefined })), {}));
-    assert.match(list, /个股 · 日线.*连板数 板 2026-04-03 起.*是否 ST 近似/);
-    assert.match(list, /个股 · 涨停池快照.*首封时间 本机从 2026-11-23 起.*涨停原因题材 本机没有/);
-    assert.doesNotMatch(list, /涨停家数/, "个股层的列表里没有大盘指标");
+    assert.match(list, /个股 · 盘后.*连板数 板.*盘后 2026-04-03 起.*是否 ST 近似.*首封时间 盘后 本机从 2026-11-23 起.*涨停原因题材 盘后 本机没有/);
+    // 别的层也列出来，但写明这里不能选、那一层能放在哪
+    assert.match(list, /大盘 1 项 盘后读数 这里不能选：择时、自定义卖出条件；模式的仓位档位、启用条件、风控规则 涨停家数/);
+    assert.match(list, /题材 1 项 盘后读数 这里不能选：择题材/);
+    // 盘中买点组：模板一键带入、组内条件、上限；新卖点各自的设置；自定义卖出条件
+    const intra = [...INDICATORS,
+      ind({ id: "auction_pct", label: "竞价涨幅", layer: "intraday", type: "number", group: "minute", unit: "%", effective_start: "2024-12-02" }),
+      ind({ id: "rt_vwap_dist", label: "距分时均价", layer: "intraday", type: "number", group: "minute", unit: "%", approx: true, algo: true, note: "按逐笔合成的分钟线算" }),
+      ind({ id: "hold_float_pct", label: "持仓浮盈亏", layer: "holding", type: "number", group: "sim", unit: "%" }),
+    ];
+    const templates = [
+      { id: "auction_weak_to_strong", name: "竞价弱转强", note: "示例参数，非推荐", description: "集合竞价高开", valid: true, text: "竞价涨幅 介于 1% 到 7%", group: { name: "竞价弱转强", items: [{ ind: "auction_pct", op: "between" as const, value: [1, 7] as [number, number] }] } },
+      { id: "above_vwap_breakout", name: "均价线上放量走强", note: "示例参数，非推荐", description: "", valid: true, text: "距分时均价 ≥ 1%", group: { items: [{ ind: "rt_vwap_dist", op: ">=" as const, value: 1 }] } },
+    ];
+    const withGroups = astToForm({
+      ...TACTIC, buy_groups: [{ name: "竞价弱转强", items: [{ ind: "auction_pct", op: "between", value: [1, 7] }] }], fill: { at: "intraday", skip_limit_open: true, defer_days: 0 },
+      exits: [{ type: "board_break", when: "watch", days: 2 }, { type: "below_vwap", pct: 0, after: 935 }, { type: "theme_fade", drop: 2, when: "observe" }, { type: "custom", mode: "all", items: [{ ind: "hold_float_pct", op: "<=", value: -5 }], when: "same_day" }],
+    });
+    const gtext = textOf(r.html(TacticEditorForm, { form: withGroups, indicators: intra, templates, errors: [{ path: "buy_groups[0].items[0].value", message: "下限不能大于上限" }], onForm: () => undefined }));
+    assert.match(gtext, /盘中买点组 1\/5 .*任一组满足即买，组内要同一分钟全部满足/);
+    assert.match(gtext, /第 1 组 · 同一分钟全部满足 1\/10 竞价涨幅.*下限不能大于上限/);
+    assert.match(gtext, /加一组 套用模板 竞价弱转强 均价线上放量走强/, "第一个模板是竞价弱转强");
+    assert.match(gtext, /模板是什么（\s?2 个，示例参数，非推荐）/);
+    assert.match(gtext, /填了盘中买点组，就按盘中买点成交/);
+    assert.match(gtext, /下一分钟开在涨停价视为买不进/);
+    assert.match(gtext, /断板卖出 当天收盘卖 次日开盘卖 断板后观察 个交易日 当日收盘没涨停；断板后观察：这几个交易日内重新涨停就不卖/);
+    assert.match(gtext, /跌破分时均价 低于均价 %（0 = 一跌破就算） 从 起判/);
+    assert.match(gtext, /题材退潮 天梯等级一天降 级以上，或退出龙头池 当天收盘卖 次日开盘卖/);
+    assert.match(gtext, /自定义条件 全部满足 任一满足 当天收盘卖 次日开盘卖 1\/10.*持仓浮盈亏/);
+    const glist = textOf(r.html(() => createElement("div", null, createElement(IndicatorList, { indicators: intra, layer: "intraday", q: "", onPick: () => undefined })), {}));
+    assert.match(glist, /个股 · 盘中 2 项 盘中读数 竞价涨幅 % 盘中 2024-12-02 起 距分时均价 % 近似 自定算法 按逐笔合成的分钟线算 盘中/);
+    assert.match(glist, /个股 · 盘后 .* 这里不能选：股票池、择股、自定义卖出条件/);
+    assert.match(glist, /持仓 1 项 盘后读数 这里不能选：战法的自定义卖出条件/);
+
     const none = textOf(r.html(() => createElement("div", null, createElement(IndicatorList, { indicators: INDICATORS, layer: "stock", q: "不存在的", onPick: () => undefined })), {}));
     assert.match(none, /没有叫这个的指标/);
   });
