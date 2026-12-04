@@ -29,6 +29,10 @@ export interface ThemeDef {
   cross: boolean;
   /** 成分股，带市场前缀（sh600000） */
   members: string[];
+  /** 这个题材从哪来：没有 = 腾讯板块；eastmoney = 东财独有的概念，按名单规则补进来的（代码是东财 BK 代码），见 theme_em_supplement.ts */
+  origin?: "eastmoney";
+  /** 按东财同名概念补进来的成分股（腾讯成分明显缺漏时） */
+  em_added?: string[];
 }
 /** [名称, 流通市值(亿元), 总市值(亿元), 取数时的现价] */
 export type UniverseStock = [string, number | null, number | null, number | null];
@@ -45,7 +49,9 @@ export interface Universe {
   excluded: { code: string; name: string; why: string }[];
   /** 成分股没取到的板块 */
   failed: { code: string; name: string; why: string }[];
-  counts: { level1: number; level2: number; industry2: number; concept: number; stocks: number };
+  counts: { level1: number; level2: number; industry2: number; concept: number; stocks: number; em_concept?: number };
+  /** 各源的说明：eastmoney = 东财补充的映射、补的成分和题材、冲突（见 theme_em_supplement.ts 的 applyEmMap） */
+  sources?: { eastmoney?: Record<string, unknown> & { updated_at: string | null; note: string } };
 }
 
 export const UNIVERSE_SOURCE = "腾讯板块（申万一级 / 二级行业、概念板块）";
