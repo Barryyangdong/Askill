@@ -107,7 +107,7 @@ def test_catalog_covers_every_layer_and_engine_knows_every_indicator():
     for spec in cat.values():
         layers[spec["layer"]] = layers.get(spec["layer"], 0) + 1
         assert isinstance(spec["algo"], bool) and isinstance(spec["approx"], bool) and spec["source"] and spec["note"]
-    assert layers == {"market": 40, "theme": 26, "stock": 42, "intraday": 19, "holding": 5, "account": 7}
+    assert layers == {"market": 40, "theme": 26, "stock": 47, "intraday": 19, "holding": 5, "account": 7}
     assert cat["i_seal_fund"]["group"] == "live" and cat["i_seal_fund"]["data_start"] is None
     # 每个大盘层指标在派生后的面板里都有这个键（值可以是缺数据）；每个盘中指标 Minute 都认识
     days = build(3, {**FILL, "600001": {1: "zt"}}, member=members(题材甲=["600001", "600900"]))
@@ -127,7 +127,7 @@ def test_catalog_covers_every_layer_and_engine_knows_every_indicator():
 def test_indicators_action_reports_effective_start_per_group(tmp_path, monkeypatch):
     monkeypatch.setenv("VRA_DATA_ROOT", str(tmp_path))
     out = cli.handle({"action": "indicators"})["result"]
-    assert len(out["indicators"]) == 139 and all("effective_start" in i for i in out["indicators"])
+    assert len(out["indicators"]) == 144 and all("effective_start" in i for i in out["indicators"])
     assert all(item["reason"] and item["tried"] for item in out["not_in_phase1"])
     assert cli.handle({"action": "side_status"})["result"]["lhb"]["days"] == 0
 

@@ -1841,6 +1841,25 @@
    "algo": false
   },
   {
+   "id": "mkt_top_lb",
+   "label": "是否全市场最高板",
+   "layer": "stock",
+   "type": "bool",
+   "unit": "",
+   "ops": [
+    "is"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "lb",
+   "data_start": "2022-01-04",
+   "approx": false,
+   "algo": false,
+   "source": "通达信盘后包（不复权日线）自算",
+   "note": "当日收盘涨停，连板数不少于 2 且等于全市场最高连板数（全市场最高连板不含 ST 和不设涨跌幅的新股；同高的都算）。当日没涨停为否；连板数数不全是缺数据",
+   "rankable": false
+  },
+  {
    "id": "zt_count_n",
    "label": "近 N 日涨停次数",
    "layer": "stock",
@@ -2252,6 +2271,52 @@
    "rankable": true
   },
   {
+   "id": "pe_ttm",
+   "label": "市盈率(TTM)",
+   "layer": "stock",
+   "type": "number",
+   "unit": "倍",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "val",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "腾讯行情快照（条件筛选用的同一个源）",
+   "note": "收盘价 ÷ 最近四个季度每股收益；亏损为负数，源站写成空或 0 的为缺数据。取过腾讯行情快照的日子是原值；其余日子按每股收益不变，用股价和总股本从最近一份快照回推（股本缺记录的北交所只按股价），财报更新带来的变化看不到，用到比当天晚的快照时有前视。用到它的战法回测或看今日入选时，本机快照早于面板最后一天会先取一轮",
+   "rankable": true
+  },
+  {
+   "id": "pb",
+   "label": "市净率",
+   "layer": "stock",
+   "type": "number",
+   "unit": "倍",
+   "ops": [
+    ">=",
+    "<=",
+    ">",
+    "<",
+    "between"
+   ],
+   "offsets": true,
+   "param": null,
+   "group": "val",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "腾讯行情快照（条件筛选用的同一个源）",
+   "note": "收盘价 ÷ 每股净资产；源站写成空或 0 的为缺数据。取过腾讯行情快照的日子是原值；其余日子按每股净资产不变，用股价和总股本从最近一份快照回推（股本缺记录的北交所只按股价），财报更新带来的变化看不到，用到比当天晚的快照时有前视。用到它的战法回测或看今日入选时，本机快照早于面板最后一天会先取一轮",
+   "rankable": true
+  },
+  {
    "id": "board",
    "label": "板块",
    "layer": "stock",
@@ -2289,6 +2354,80 @@
    ],
    "rankable": false,
    "algo": false
+  },
+  {
+   "id": "in_watchlist",
+   "label": "在我的自选里",
+   "layer": "stock",
+   "type": "bool",
+   "unit": "",
+   "ops": [
+    "is"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "watch",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "本机台账「我的自选」（现在的名单）",
+   "note": "按现在的自选名单判，只认 A 股 6 位代码；回测里更早的日子也用这份名单，存在前视。放在股票池里写「在我的自选里：否」= 只在自选里选。持仓不提供这一项（持仓不进任何规则）",
+   "rankable": false
+  },
+  {
+   "id": "index_member",
+   "label": "指数成分",
+   "layer": "stock",
+   "type": "enum",
+   "unit": "",
+   "ops": [
+    "is",
+    "in",
+    "not_in"
+   ],
+   "offsets": false,
+   "param": null,
+   "group": "index",
+   "data_start": "2022-01-04",
+   "approx": true,
+   "algo": false,
+   "source": "中证 / 国证官网最近公布的成分文件（每天最多取一次）",
+   "note": "这只股票是哪些指数的成分股。按官网最近公布的名单判；回测里更早的日子也用这份名单，历史上调进调出的看不到，存在前视。放在股票池里写「指数成分 不属于 沪深300」= 只在沪深300成分股里选；成分文件没取到是缺数据",
+   "values": [
+    {
+     "value": "hs300",
+     "label": "沪深300"
+    },
+    {
+     "value": "a500",
+     "label": "中证A500"
+    },
+    {
+     "value": "zz500",
+     "label": "中证500"
+    },
+    {
+     "value": "zz1000",
+     "label": "中证1000"
+    },
+    {
+     "value": "zz2000",
+     "label": "中证2000"
+    },
+    {
+     "value": "sz50",
+     "label": "上证50"
+    },
+    {
+     "value": "kc50",
+     "label": "科创50"
+    },
+    {
+     "value": "cyb",
+     "label": "创业板指"
+    }
+   ],
+   "rankable": false
   },
   {
    "id": "list_days",

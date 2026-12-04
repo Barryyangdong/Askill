@@ -19,7 +19,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
-from backtest.tactics import ast, intraday, report
+from backtest.tactics import ast, extras, intraday, report
 from backtest.tactics import gate as gating
 from backtest.tactics.ast import catalog, check_condition, condition_text
 from backtest.tactics.engine import EXIT_REASON, WARMUP_DAYS, Compiled, Config, DayCtx, Engine, Leg, Sample, compare
@@ -1576,7 +1576,7 @@ def mode_book(req: dict, *, root: Optional[Path] = None, today: Optional[date] =
     out, notes, status, days = report.with_stable_panel(once)
     sim = out["sim"]
     sim["requested_start"] = start
-    sim["notes"] = notes
+    sim["notes"] = notes + extras.active().notes(history=True)
     sim["computed_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
     sim["panel"] = {"first": days[0], "last": days[-1], "days": len(days), "pending": status.get("pending"),
                     "updating": status.get("updating")}

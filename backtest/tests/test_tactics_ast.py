@@ -136,7 +136,8 @@ def test_catalog_shape_and_required_indicators():
                              "source", "note", "group"}
         assert spec["layer"] in ("market", "theme", "stock", "intraday", "account", "holding")
         assert spec["type"] in ("number", "bool", "enum", "text")
-        assert spec["group"] in ("daily", "prev", "lb", "pool", "sim", "cap", "lhb", "minute", "seal", "theme", "theme_any", "roll", "algo", "live") and spec["label"] and spec["note"]
+        assert spec["group"] in ("daily", "prev", "lb", "pool", "sim", "cap", "lhb", "minute", "seal", "theme", "theme_any", "roll", "algo", "live",
+                                 "val", "watch", "index") and spec["label"] and spec["note"]
         assert (spec["group"] == "sim") == (spec["layer"] in ("account", "holding"))
     assert cat["list_days"]["approx"] and cat["st"]["approx"] and cat["first_seal"]["group"] == "seal"
 
@@ -145,7 +146,7 @@ def test_presets_are_valid_and_marked_as_examples():
     out = cli.handle({"action": "presets"})
     assert out["ok"]
     presets = out["result"]["presets"]
-    assert [p["id"] for p in presets] == ["first_board", "second_board", "third_board_plus", "streak_first_down",
+    assert [p["id"] for p in presets] == ["first_board", "second_board", "third_board_plus", "space_leader", "streak_first_down",
                                           "break_then_rebound", "broken_board_next_day", "weak_to_strong",
                                           "low_first_board", "ice_point_first_board", "first_board_pullback",
                                           "zt_pullback_low_buy", "floor_to_ceiling"]

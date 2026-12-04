@@ -1,5 +1,5 @@
 /**
- * 战法（研究 → 模式研究 → 战法）的类型与取数。
+ * 战法（模式 → 战法库 / 我的模式）的类型与取数。
  *
  * 形状以 `backtest/tactics/CONTRACT.md` 为准：指标目录、战法 AST、回测报告都由 Python 给出，
  * 这里只描述形状，不再算一遍。规则文字也用 Python 渲染好的，不在界面上另拼一套。
@@ -14,7 +14,7 @@ export type IndicatorLayer = "market" | "theme" | "stock" | "intraday";
 /** 目录一共六层：holding（持仓）只能放进战法的自定义卖出条件和模式里「卖出满足条件的持仓」的风控；account（账户）只能放进模式的风控规则 */
 export type CatalogLayer = IndicatorLayer | "account" | "holding";
 /** 数据分组，决定本机从哪天起有数（契约第 1 节） */
-export type IndicatorGroup = "daily" | "prev" | "lb" | "pool" | "cap" | "lhb" | "minute" | "seal" | "theme" | "theme_any" | "roll" | "algo" | "sim" | "live";
+export type IndicatorGroup = "daily" | "prev" | "lb" | "pool" | "cap" | "lhb" | "minute" | "seal" | "theme" | "theme_any" | "roll" | "algo" | "sim" | "live" | "val" | "watch" | "index";
 export type IndicatorType = "number" | "bool" | "enum" | "text";
 export type TacticOp = ">=" | "<=" | ">" | "<" | "between" | "is" | "in" | "not_in";
 
@@ -709,6 +709,8 @@ export interface TacticsView {
   presets: PresetTactic[];
   presets_note: string;
   tactics: MyTactic[];
+  /** 旧「观察」规则 id → 迁过来的战法 id；老服务端没有 */
+  migrated_rules?: Record<string, string>;
   /** Python 没跑起来时是 null，原因在 errors */
   panel: PanelStatus | null;
   /** 正在跑的回测 */
@@ -726,6 +728,42 @@ export interface CancelResult { ok: true; cancelled: boolean; stopped: boolean; 
 export type SaveResult =
   | { ok: true; id: string; version: number; view: TacticsView }
   | { ok: false; errors: TacticError[] };
+
+/** 战法页的固定提示：所有出自战法的统计和入选都带这句 */
+export const TACTIC_FOOTNOTE = "历史统计不代表未来收益，不构成投资建议";
+
+/** 今日入选（契约第 14 节）：按战法的盘后选股层在最近一个已收盘交易日选一次，程序计算，不经过模型 */
+export interface TodayBasisLine { section: string; kind: "exclude" | "require"; condition: string; value: string; ok: boolean | null }
+export interface TodayPick {
+  order: number; code: string; name: string; theme: string | null;
+  rank_value: number | null; rank_shown: string; rank_text: string;
+  basis: TodayBasisLine[];
+}
+export interface TodayMissing { code: string; name: string; conditions: { section: string; condition: string; reason: string }[] }
+export interface TodayResult {
+  date: string;
+  panel: { first: string; last: string };
+  tactic_name: string;
+  rules_text: string[];
+  timing: { result: boolean | null; mode: "all" | "any"; items: { condition: string; value: string; ok: boolean | null; reason: string | null }[] };
+  rank: { text: string; top: number; skip_prev_selected: boolean };
+  buy_at: string;
+  picks: TodayPick[];
+  counts: { stocks: number; passed: number; missing: number; consecutive: number; rank_cut: number; picked: number };
+  consecutive: { code: string; name: string }[];
+  rank_cut: { code: string; name: string; rank_shown: string }[];
+  /** 最多列 100 只；总数看 counts.missing */
+  missing: TodayMissing[];
+  missing_by_condition: { condition: string; count: number }[];
+  notes: string[];
+  computed_at: string;
+  statement: string;
+  note: string;
+}
+export type TodayReply =
+  | { ok: true; owner: RunOwner; today: TodayResult }
+  | { ok: false; owner: RunOwner; refused: { reason: string; remedy: string } };
+export type TodayTarget = { tactic_id: string; version?: number } | { preset: string };
 
 const post = <T>(body: Record<string, unknown>, signal?: AbortSignal) =>
   callBackend<T>("/view/tactics", { method: "POST", body: JSON.stringify(body), signal });
@@ -752,6 +790,8 @@ export const tacticsApi = {
   runSamples: (runId: string, q: SampleQuery = {}, signal?: AbortSignal) => post<SamplePage<TacticSample>>({ action: "run_samples", run_id: runId, ...q }, signal),
   runCsv: (runId: string, q: Pick<SampleQuery, "filter" | "sort"> = {}) => post<CsvFile>({ action: "run_csv", run_id: runId, ...q }),
   runs: (target: { tactic_id: string } | { preset: string }, signal?: AbortSignal) => post<{ runs: RunSummary[] }>({ action: "runs", ...target }, signal),
+  /** 今日入选：不给日期 = 面板最后一天（最近一个已收盘交易日）；可能要取估值、指数成分，最长约 3 分钟 */
+  today: (target: TodayTarget, signal?: AbortSignal, date?: string) => post<TodayReply>({ action: "today", ...target, ...(date ? { date } : {}) }, signal),
   /** 别的进程正在写面板时不起新的，refused 里是那句进度说明 */
   panelUpdate: () => post<{ ok: true; refused?: { reason: string; remedy: string } | null; view: TacticsView }>({ action: "panel_update" }),
 
