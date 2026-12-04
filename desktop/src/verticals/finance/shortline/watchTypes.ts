@@ -231,13 +231,20 @@ export interface AuctionData {
 }
 
 // ---- 视图 shortline_watch_themes（GET；POST {action:"poll", parts?, flow_source?, themes_limit?}；POST {action:"detail", kind:"theme"|"stock", code}）（后端 watch_themes.ts）
-export interface UniverseInfo { date: string | null; built_at: string | null; counts: { level1: number; level2: number; industry2: number; concept: number; stocks: number } | null; building: boolean; stale: boolean; reason: string | null; rule: string | null; source: string | null }
+export interface UniverseInfo { date: string | null; built_at: string | null; counts: { level1: number; level2: number; industry2: number; concept: number; stocks: number; em_concept?: number } | null; building: boolean; stale: boolean; reason: string | null; rule: string | null; source: string | null;
+  /** 东财补充（见文件末尾 EmSupplementInfo）；没补过是 null，旧后端没有这一项 */
+  em?: EmSupplementInfo | null }
 export interface ThemesData { date: string; scanned_at: string; sample: number; total: { level1: number; level2: number }; level1: ThemeStat[]; level2: ThemeStat[]; truncated: boolean; notes: string[];
   /** 回放帧拼出来的：只有涨幅、涨停跌停家数、上涨占比、等级、成交额，没有股数等其余列 */
   lite?: boolean }
-export type FlowSource = "tencent" | "eastmoney" | "sina";
-export interface FlowRow { code: string; name: string; level: 1 | 2 | null; pct: number | null; net_yuan: number | null; in_yuan: number | null; out_yuan: number | null; amount_yuan: number | null }
-export interface FlowSeries { date: string; codes: string[]; points: Record<string, { time: string; net_yuan: number }[]>; note: string }
+/** auto = 按候补顺序（腾讯 → 东财）；其余 = 只用这一个。返回里的 source 是实际用的那个，不会是 auto */
+export type FlowSource = "auto" | "tencent" | "eastmoney" | "sina";
+export interface FlowRow { code: string; name: string; level: 1 | 2 | null; pct: number | null; net_yuan: number | null; in_yuan: number | null; out_yuan: number | null; amount_yuan: number | null;
+  /** 本机汇总时：有主力净额的成分股只数 / 成分股只数 */
+  covered?: number | null; members?: number | null }
+export interface FlowSeries { date: string; codes: string[]; points: Record<string, { time: string; net_yuan: number }[]>; note: string;
+  /** 整条线是哪个源的（同一天不拼接两个源）、从几点起有点 */
+  source?: FlowSource; source_label?: string; from?: string | null }
 export interface FlowData {
   source: FlowSource; source_label: string;
   /** 这个源的「净额」是什么口径 */
@@ -248,6 +255,8 @@ export interface FlowData {
   sources: { id: FlowSource; label: string; basis: string }[];
   /** 回放帧拼出来的：只有净流入、净流出各前几名的净额 */
   lite?: boolean;
+  /** 以下是取数候补（见文件末尾）：页面要的是哪个、东财走的哪条路、候补顺序里每个源的情况、今天几点换过源、本机汇总的覆盖 */
+  requested?: FlowSource; route?: string | null; tried?: TriedSource[]; switches?: FlowSwitch[]; coverage?: string | null;
 }
 export interface LadderRow {
   code: string; name: string; kind: string; parent_name: string | null;
@@ -314,6 +323,10 @@ export interface WatchThemesView {
   gate: BoardBlock<GateData> | null;
   auction: BoardBlock<AuctionData> | null;
   source: string;
+  /** 每块数据此刻用的源（见文件末尾 DataSourceRow）；旧后端没有 */
+  data_sources?: DataSourceRow[];
+  /** 各源各接口最近一次的成败、冷却 */
+  sources_status?: SourceStatusRow[];
 }
 export interface MinutePointPct { time: string; pct: number | null; price?: number | null; avg?: number | null }
 export interface DetailSeries { date: string; source: string; points: MinutePointPct[] }
@@ -322,8 +335,12 @@ export interface ThemeDetail {
   members: ThemeMembers | null; members_reason: string | null;
   minute: DetailSeries | null; minute_reason: string | null;
   kline: { bars: { date: string; open: number; close: number; high: number; low: number; volume: number | null }[]; source: string } | null; kline_reason: string | null;
-  fund: { date: string; points: { time: string; main_net_yuan: number | null; super_net_yuan: number | null; big_net_yuan: number | null }[]; basis: string } | null; fund_reason: string | null;
+  fund: { date: string; points: { time: string; main_net_yuan: number | null; super_net_yuan: number | null; big_net_yuan: number | null }[]; basis: string; source?: string } | null; fund_reason: string | null;
   history: ThemeDay[];
+  /** 分时、日 K、分钟资金流各自按候补顺序试了哪些源 */
+  tried?: DetailTried;
+  /** 按名称对上的东财板块 */
+  em_board?: { code: string; name: string } | null;
 }
 export interface StockDetail {
   kind: "stock"; code: string; name: string;
@@ -332,6 +349,7 @@ export interface StockDetail {
   minute: DetailSeries | null; minute_reason: string | null;
   kline: ThemeDetail["kline"]; kline_reason: string | null;
   fund: ThemeDetail["fund"]; fund_reason: string | null;
+  tried?: DetailTried;
 }
 export type SealRow = [code: string, seal_fund_yuan: number | null, boards: number, first_seal: string | null, last_seal: string | null, broken_times: number];
 
@@ -458,6 +476,8 @@ export interface WatchConfig {
     concept_min_members: number;
     /** 名字里含这些词的概念板块不当题材（属性、风格、指数成分、持股类） */
     concept_name_deny: string[];
+    /** 东财独有的概念按名称补进题材名单时，名字里含这些词的不补（旧后端没有这一项） */
+    em_extra_name_deny?: string[];
     /** 二级题材和它归到的一级行业重合不到这个比例时，标「跨行业」 */
     cross_parent_below: number;
   };
@@ -525,3 +545,26 @@ export interface StocksView { quote_day: string | null; as_of: string | null; ro
 // ---- 视图 shortline_watch_picks：自选题材（后端 watch_store.ts）
 export interface ThemePick { code: string; name: string }
 export interface PicksView { themes: ThemePick[]; version: number; updated_at: string | null; limits: { themes: number } }
+
+// ---- 取数候补（后端 source_fallback.ts、theme_em_supplement.ts；shortline_watch_themes 的 data_sources / sources_status / flow.tried / detail.tried）
+export type SourceId = "tencent" | "em_push2" | "em_relay" | "sina" | "local";
+/** 候补顺序里的一个源这一次的情况：used 用了它；failed 试了没取到；cooling 上次失败还在冷却、这次没试；skipped 没轮到或不适用 */
+export interface TriedSource { source: SourceId; label: string; state: "used" | "failed" | "cooling" | "skipped"; reason: string | null }
+export interface DetailTried { minute: TriedSource[]; kline: TriedSource[]; fund: TriedSource[] }
+export interface FlowSwitch { at: string; from: Exclude<FlowSource, "auto">; to: Exclude<FlowSource, "auto"> }
+export interface DataSourceRow { block: string; source: string; basis: string | null; note: string | null }
+export interface SourceStatusRow {
+  source: SourceId; source_label: string; iface: string; iface_label: string; ok: boolean; at: string; reason: string | null;
+  /** 冷却到什么时候；没在冷却是 null */
+  cool_until: string | null;
+  /** 失败后实际改用的源 */
+  fallback_to: string | null;
+  /** 给人看的一行 */
+  text: string;
+}
+export interface EmSupplementInfo {
+  date: string | null; updated_at: string | null; route: string | null;
+  /** 按名称对上东财板块的题材数、补进来的东财独有概念数、按东财补了成分的概念数、名字相同但成分对不上的冲突数 */
+  mapped: number; extra: number; patched: number; conflicts: number;
+  error: string | null; tried_at: string | null; running: boolean; note: string | null;
+}

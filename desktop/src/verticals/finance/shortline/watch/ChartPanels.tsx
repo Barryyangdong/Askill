@@ -8,7 +8,7 @@ import { EChart } from "@/components/ui/EChart";
 import { Num } from "@/components/ui/Num";
 import { Panel } from "@/components/ui/Panel";
 import { usePalette } from "@/components/ui/chartPalette";
-import type { MinutePointPct, StockDetail, ThemeDetail, ThemeStat } from "../watchTypes";
+import type { MinutePointPct, StockDetail, ThemeDetail, ThemeStat, TriedSource } from "../watchTypes";
 import { BoardTip, findTheme, NOT_IN_UNIVERSE } from "./panelBits";
 import { cutSeries } from "./frameViews";
 import { useWatchDetail, type WatchThemes } from "./themesData";
@@ -105,17 +105,25 @@ export function MinutePanel({ themes }: { themes: WatchThemes }) {
   }, [minute, wrongDay, clock, lastClose, p]);
   const reason = problem ?? (detail.error ? `没取到：${detail.error}` : detail.data && !minute ? detail.data.minute_reason ?? "没有分时" : wrongDay ? `源站只给最近一个交易日（${minute!.date}）的分时，回放的 ${replayDate} 没有逐分钟线` : null);
   return (
-    <Panel title="分时图" dense actions={<span className="watch-board-actions"><CodeInput onCode={setOwn} /><BoardTip label="分时图的口径">个股取腾讯分钟行情（价格、均价线，虚线是昨收）；题材取本机每分钟按成分股流通市值加权聚合的涨跌幅，攒不够 30 个点时用腾讯板块指数（腾讯自己编的指数，不是成分股加权），来源写在图下。回放时只画到回放的那一分钟。</BoardTip></span>}>
+    <Panel title="分时图" dense actions={<span className="watch-board-actions"><CodeInput onCode={setOwn} /><BoardTip label="分时图的口径">个股取腾讯分钟行情（价格、均价线，虚线是昨收），腾讯取不到换东财；题材取本机每分钟按成分股流通市值加权聚合的涨跌幅，攒不够 30 个点时依次用腾讯、东财的板块指数（它们自己编的指数，不是成分股加权）。实际用的源和没用上的源为什么没用写在图下。回放时只画到回放的那一分钟。</BoardTip></span>}>
       <div className="wp-col">
         {target && <Head target={target} detail={detail.data} extra={minute && !wrongDay ? `${minute.date}${clock ? ` · 到 ${clock}` : ""}` : null}
           pct={replayDate ? (wrongDay || !minute ? null : [...cutSeries(minute.points, clock)].reverse().find(x => x.pct != null)?.pct ?? null) : undefined} />}
         {reason ? <p className="wp-empty" role="status">{reason}。</p>
           : !target || detail.loading || !detail.data ? <p className="wp-empty" role="status">{target ? `在取${target.name}的分时…` : "题材名单还没取到。"}</p>
           : option ? <EChart option={option} height={200} /> : <p className="wp-empty" role="status">{clock ? `${clock} 之前还没有分时点。` : "没有分时点。"}</p>}
-        {minute && !reason && <p className="watch-board-foot">来源：{minute.source}</p>}
+        {minute && !reason && <p className="watch-board-foot">来源：{minute.source}{fallbackNote(detail.data?.tried?.minute) ? `；${fallbackNote(detail.data?.tried?.minute)}` : ""}</p>}
       </div>
     </Panel>
   );
+}
+
+/** 候补里没用上的源为什么没用（不可用 / 冷却中），一行字；都正常时 null */
+export function fallbackNote(tried: readonly TriedSource[] | undefined): string | null {
+  const bad = (tried ?? []).filter(t => t.state === "failed" || t.state === "cooling");
+  if (!bad.length) return null;
+  const used = (tried ?? []).find(t => t.state === "used");
+  return `${bad.map(t => `${t.label}${t.state === "cooling" ? "冷却中" : "不可用"}${t.reason ? `（${t.reason}）` : ""}`).join("，")}${used ? `，已用${used.label}` : ""}`;
 }
 
 // ---------------------------------------------------------------- 日 K
@@ -153,14 +161,14 @@ export function KlinePanel({ themes }: { themes: WatchThemes }) {
   }, [kline, replayDate, p]);
   const reason = problem ?? (detail.error ? `没取到：${detail.error}` : detail.data && !kline ? detail.data.kline_reason ?? "没有日 K" : null);
   return (
-    <Panel title="日 K 图" dense actions={<span className="watch-board-actions"><CodeInput onCode={setOwn} /><BoardTip label="日 K 图的口径">个股取腾讯前复权日线；题材取腾讯板块指数日线（腾讯自己编的指数，不是成分股加权）。近 {KLINE_BARS} 根，涨红跌绿。回放时只画到回放的那一天。</BoardTip></span>}>
+    <Panel title="日 K 图" dense actions={<span className="watch-board-actions"><CodeInput onCode={setOwn} /><BoardTip label="日 K 图的口径">个股取腾讯前复权日线，腾讯取不到换东财；题材先用本机按回测面板逐日回算的成分股昨收流通市值加权指数（从 1000 点起连乘，高低点是近似），算不出来时依次用腾讯、东财的板块指数日线。实际用的源写在图下。近 {KLINE_BARS} 根，涨红跌绿。回放时只画到回放的那一天。</BoardTip></span>}>
       <div className="wp-col">
         {target && <Head target={target} detail={detail.data} extra={kline ? `近 ${Math.min(KLINE_BARS, kline.bars.length)} 根${replayDate ? ` · 到 ${replayDate}` : ""}` : null}
           pct={replayDate ? barPct(kline?.bars ?? [], replayDate) : undefined} />}
         {reason ? <p className="wp-empty" role="status">{reason}。</p>
           : !target || detail.loading || !detail.data ? <p className="wp-empty" role="status">{target ? `在取${target.name}的日 K…` : "题材名单还没取到。"}</p>
           : option ? <EChart option={option} height={200} /> : <p className="wp-empty" role="status">回放日之前没有日线。</p>}
-        {kline && !reason && <p className="watch-board-foot">来源：{kline.source}</p>}
+        {kline && !reason && <p className="watch-board-foot">来源：{kline.source}{fallbackNote(detail.data?.tried?.kline) ? `；${fallbackNote(detail.data?.tried?.kline)}` : ""}</p>}
       </div>
     </Panel>
   );

@@ -20,6 +20,7 @@ import { ReplayBar } from "@/shortline/watch/ReplayBar";
 import { CaptureButton, CollapseButton, DataStatus, FormSwitch, FullscreenButton, ReplayButton, useCollapsedNav } from "@/shortline/watch/Toolbar";
 import { TemplateBar, WatchBoardView } from "@/shortline/watch/WatchBoardView";
 import { WatchDataProvider, useWatchSource } from "@/shortline/watch/WatchData";
+import { useWatchThemes } from "@/shortline/watch/themesData";
 import { FORM_STORAGE_KEY, WATCH_FORMS, resolveForm, watchStatus, type WatchForm } from "@/shortline/watch/status";
 import { useBoardStore, useReplayStore, useShownTemplate } from "@/shortline/watch/stores";
 import { usePageTradingDay, watchView } from "@/lib/tradingDay";
@@ -42,6 +43,7 @@ import "../shortline/watch/watchBoard.css";
  * props 仍可覆盖（测试、嵌入）：date（null = 今天）、stage（盘前 / 竞价 / 盘中 / 收盘后）、form。
  */
 /** 信息流里会出现的面板（任一阶段排进了某一章的） */
+const SOURCE_PARTS = ["flow"] as const;
 const FEED_PANEL_IDS = TODAY_PANELS.filter(p => Object.keys(p.feed).length > 0).map(p => p.id);
 
 export function Watch({ date: dateProp, stage: stageProp, form: formProp }: { date?: string | null; stage?: TodayStage; form?: WatchForm } = {}) {
@@ -61,6 +63,8 @@ export function Watch({ date: dateProp, stage: stageProp, form: formProp }: { da
   const [drawer, setDrawer] = useState(false);
   const openData = useCallback(() => setDrawer(true), []);
   const closeData = useCallback(() => setDrawer(false), []);
+  // 「数据」抽屉开着时问一份题材资金流读数，拿每块数据此刻用的源和各源成败（和资金流面板同一份缓存）
+  const srcThemes = useWatchThemes(drawer && !date, SOURCE_PARTS);
   const template = useShownTemplate();
   // 屏上有哪些面板：看板按当前模版，信息流按注册表里排进信息流的那些（决定问题材读数的哪几块、问不问持仓读数）
   const templatePanels = useMemo(() => template.items.map(it => it.panel).join(","), [template.items]);
@@ -131,6 +135,7 @@ export function Watch({ date: dateProp, stage: stageProp, form: formProp }: { da
         </WatchDataProvider>
       )}
       {!locked && <WatchDataDrawer open={drawer} onClose={closeData} v={livePoll.data} intraday={liveIntraday.st}
+        sources={date ? undefined : srcThemes.view ? { rows: srcThemes.view.data_sources, status: srcThemes.view.sources_status } : null}
         capture={date ? undefined : { capture: () => void liveIntraday.capture(), capturing: liveIntraday.capturing, captureMsg: liveIntraday.captureMsg }} />}
       <Disclaimer />
     </div>

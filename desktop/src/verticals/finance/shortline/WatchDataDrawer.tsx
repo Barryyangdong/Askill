@@ -1,5 +1,5 @@
 /**
- * 盯盘的「数据」抽屉：这一轮取数的缺口、语音播报的设置、各行情池的报价覆盖、今天的时点快照（能手动补存一张）、口径和来源。
+ * 盯盘的「数据」抽屉：这一轮取数的缺口、各块数据此刻用的源和各源的成败、语音播报的设置、各行情池的报价覆盖、今天的时点快照（能手动补存一张）、口径和来源。
  * 原来这些散在状态行的弹层、行情池标题后面的一长串覆盖数字、和单独的「竞价与盘中」页里；
  * 后台监测和全市场行情覆盖在顶栏的数据状态灯里，这里不再重复。
  * 抽屉关着也不影响轮询；Esc 关闭。
@@ -12,7 +12,7 @@ import { isImeComposing } from "../../../core/lib/hotkeys";
 import { PathTable, SlotStrip, type IntradayState } from "./IntradayTab";
 import { quoteCoverage } from "./quoteCoverage";
 import { VoiceSettingsBlock } from "./VoiceSettings";
-import type { WatchRow, WatchView } from "./watchTypes";
+import type { DataSourceRow, SourceStatusRow, WatchRow, WatchView } from "./watchTypes";
 
 export interface CaptureControl { capture: () => void; capturing: boolean; captureMsg: string | null }
 
@@ -32,8 +32,33 @@ export function coverageRows(v: WatchView, now: number) {
   return pools.filter(([, rows]) => rows.length).map(([label, rows]) => ({ label, ...quoteCoverage(rows, now) }));
 }
 
-export function WatchDataDrawer({ open, onClose, v, intraday, capture }: {
+export interface SourcesInfo { rows?: DataSourceRow[]; status?: SourceStatusRow[] }
+
+/** 每块数据此刻用的源，和各源各接口最近一次的成败（失败的在前） */
+export function SourcesBlock({ s }: { s: SourcesInfo | null | undefined }) {
+  if (!s) return <DataState loading rows={2} />;
+  const rows = s.rows ?? [], status = [...(s.status ?? [])].sort((a, b) => Number(a.ok) - Number(b.ok));
+  if (!rows.length && !status.length) return <p className="text-body text-2">后端还没有给出数据来源（旧版本后端没有这一项）。</p>;
+  return <div className="space-y-3">
+    {rows.length > 0 && <table className="data-table w-full text-left text-caption">
+      <thead className="text-micro text-3"><tr>{["数据", "此刻用的源", "口径与说明"].map(h => <th key={h} className="px-2 py-1 font-medium first:pl-0">{h}</th>)}</tr></thead>
+      <tbody>{rows.map(r => <tr key={r.block} className="border-t border-line align-top">
+        <td className="py-1 pr-2 whitespace-nowrap text-1">{r.block}</td>
+        <td className="px-2 py-1 text-1">{r.source}</td>
+        <td className="px-2 py-1 text-3">{[r.basis, r.note].filter(Boolean).join("；") || "—"}</td>
+      </tr>)}</tbody>
+    </table>}
+    {status.length > 0 && <div>
+      <p className="text-caption text-3">各源最近一次（失败的源冷却 5 分钟内不再试，直接用下一个）：</p>
+      <ul className="mt-1 space-y-1">{status.map(x => <li key={`${x.source}-${x.iface}`} className={cn("text-caption", x.ok ? "text-2" : "text-warn")}>{x.text}</li>)}</ul>
+    </div>}
+  </div>;
+}
+
+export function WatchDataDrawer({ open, onClose, v, intraday, capture, sources }: {
   open: boolean; onClose: () => void; v: WatchView | null; intraday: IntradayState; capture?: CaptureControl;
+  /** 题材读数视图里的数据来源；不给就不画这一块（回看过去的日子） */
+  sources?: SourcesInfo | null;
 }) {
   useEffect(() => {
     if (!open) return;
@@ -58,6 +83,10 @@ export function WatchDataDrawer({ open, onClose, v, intraday, capture }: {
             : v.notes.length ? <ul className="space-y-1">{v.notes.map(n => <li key={n} className="text-body text-warn">{n}</li>)}</ul>
             : <p className="text-body text-2">这一轮取数没有缺口。</p>}
         </Block>
+
+        {sources !== undefined && <Block title="数据来源" meta="哪个源能取到用哪个，用的哪个写在这里">
+          <SourcesBlock s={sources} />
+        </Block>}
 
         <Block title="语音播报" meta="新到的异动念出来；设置记在本机">
           <VoiceSettingsBlock windowMin={v?.rules.window_min} />

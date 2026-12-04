@@ -24,7 +24,8 @@ export const ALL_PARTS: ThemesPart[] = ["themes", "flow", "ladder", "dragon", "v
 // ---------------------------------------------------------------- 资金流数据源（记在本机浏览器，所有资金流面板共用）
 
 const FLOW_SOURCE_KEY = "Askill-watch-flow-source";
-export const parseFlowSource = (raw: string | null | undefined): FlowSource => (raw === "eastmoney" || raw === "sina" ? raw : "tencent");
+/** 默认按候补顺序（腾讯 → 东财）自动取；手动选过某个源的沿用 */
+export const parseFlowSource = (raw: string | null | undefined): FlowSource => (raw === "tencent" || raw === "eastmoney" || raw === "sina" ? raw : "auto");
 export const useFlowSource = create<{ source: FlowSource; set: (s: FlowSource) => void }>(set => ({
   source: parseFlowSource(storageGet(FLOW_SOURCE_KEY)),
   set: source => { storageSet(FLOW_SOURCE_KEY, source); set({ source }); },

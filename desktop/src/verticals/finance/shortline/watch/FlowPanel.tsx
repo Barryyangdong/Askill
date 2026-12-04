@@ -1,6 +1,7 @@
 /**
  * 题材资金流向（实时）：左边净流入最多的题材、右边净流出最多的题材，中间是对比条或逐分钟净流入折线；
- * 净额榜 / 成交榜可切，数据源可切（腾讯 / 东财 / 新浪），每个源的「净额」口径写在面板上。
+ * 净额榜 / 成交榜可切；数据源默认「自动」（腾讯 → 东财按候补顺序，哪个能取到用哪个），也可手动只用腾讯 / 东财 / 新浪；
+ * 实际用的源、每个源的「净额」口径、候补里各源的情况和今天几点换过源都写在面板上。
  * 读数来自视图 shortline_watch_themes 的 flow 块。点题材名发出联动；联动选中的题材在折线里加粗。不是推荐。
  */
 import { useMemo, useState } from "react";
@@ -21,7 +22,18 @@ type Rank = "net" | "amount";
 type Mid = "bars" | "line";
 const RANKS: { key: Rank; label: string }[] = [{ key: "net", label: "净额榜" }, { key: "amount", label: "成交榜" }];
 const MIDS: { key: Mid; label: string }[] = [{ key: "bars", label: "对比" }, { key: "line", label: "折线" }];
-const SOURCE_TEXT: Record<FlowSource, string> = { tencent: "腾讯", eastmoney: "东财", sina: "新浪" };
+const SOURCE_TEXT: Record<FlowSource, string> = { auto: "自动（按候补顺序）", tencent: "腾讯", eastmoney: "东财", sina: "新浪" };
+const SOURCE_ORDER: FlowSource[] = ["auto", "tencent", "eastmoney", "sina"];
+
+/** 候补顺序里各源这一轮的情况，一行字；只有一个源且用上了时不写 */
+export function triedText(data: Pick<FlowData, "tried" | "switches">): string | null {
+  const tried = data.tried ?? [];
+  const parts = tried.filter(t => t.state !== "used" || tried.length > 1).map(t =>
+    t.state === "used" ? `${t.label} 已用` : t.state === "cooling" ? `${t.label} 冷却中${t.reason ? `（${t.reason}）` : ""}` : t.state === "failed" ? `${t.label} 不可用${t.reason ? `（${t.reason}）` : ""}` : `${t.label} 未用`);
+  const sw = (data.switches ?? []).map(x => `${x.at} ${SOURCE_TEXT[x.from]}→${SOURCE_TEXT[x.to]}`);
+  const out = [parts.join("，"), sw.length ? `今天换过源：${sw.join("；")}` : ""].filter(Boolean).join("。");
+  return out || null;
+}
 
 /** 两列的行：净额榜 = 净流入前 N / 净流出前 N；成交榜 = 成交额前列里净流入的 / 净流出的，按成交额排 */
 export function flowColumns(data: FlowData, rank: Rank, n = FLOW_ROWS): { left: FlowRow[]; right: FlowRow[] } {
@@ -107,12 +119,12 @@ export function FlowPanel({ themes }: { themes: WatchThemes }) {
   const data = block?.data ?? null;
   const basis = data?.basis ?? data?.sources.find(s => s.id === source)?.basis ?? "";
   const tip = <BoardTip label="题材资金流向的口径">
-    {`数据源可切：${(data?.sources ?? []).map(s => `${s.label}——${s.basis}`).join("；") || "腾讯（默认）、东财、新浪"}。只列进了题材名单的二级题材（东财、新浪是它们自己的板块分类，对不上题材名单）。盘中约 30 秒刷新一次，逐分钟序列 60 秒一次。资金流是源站按成交方向推算的，不是真实的买卖双方，已经发生的数，不是推荐。`}
+    {`数据源默认自动：先腾讯，腾讯取不到（或在失败冷却的 5 分钟里）换东财（push2 → 东财数据页转发），哪个能取到用哪个；也可手动只用一个。${(data?.sources ?? []).filter(s => s.id !== "auto").map(s => `${s.label}——${s.basis}`).join("；")}。东财是本机按题材名单把成分股的主力净额加起来，和腾讯自己的板块净额口径不同；同一天的逐分钟折线只用一个源，不拼接。新浪是它自己的行业分类，对不上题材名单。盘中约 30 秒刷新一次，逐分钟序列 60 秒一次。资金流是源站按成交方向推算的，不是真实的买卖双方，已经发生的数，不是推荐。`}
   </BoardTip>;
   const sourcePick = (
     <select className="wp-select" aria-label="资金流数据源" value={source} onChange={e => setSource(e.target.value as FlowSource)} disabled={d.mode === "replay"}
-      title={d.mode === "replay" ? "回放帧只存了腾讯的读数" : "换数据源（记在本机浏览器）"}>
-      {(data?.sources.length ? data.sources : (["tencent", "eastmoney", "sina"] as FlowSource[]).map(id => ({ id, label: SOURCE_TEXT[id], basis: "" }))).map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+      title={d.mode === "replay" ? "回放帧只存了当时实际用的源的读数" : "换数据源（记在本机浏览器）"}>
+      {SOURCE_ORDER.map(id => <option key={id} value={id}>{data?.sources.find(s => s.id === id)?.label ?? SOURCE_TEXT[id]}</option>)}
     </select>
   );
   const tools = (
@@ -125,9 +137,11 @@ export function FlowPanel({ themes }: { themes: WatchThemes }) {
   );
   if (!data) return <Panel title="题材资金流向" dense actions={tip}><div className="wp-col">{tools}<ThemesPending themes={themes} block={block} what="题材资金流向" /></div></Panel>;
   const { left, right } = flowColumns(data, rank);
+  const tried = triedText(data);
+  const via = data.route && data.route !== data.source_label ? `（${data.route}）` : "";
   const amountMissing = rank === "amount" && !data.amount.length;
   return (
-    <Panel title="题材资金流向" dense actions={tip} meta={<span className="num">{data.source_label}{data.date ? ` · ${data.date}` : ""} · {data.total} 个题材<LiteMark on={data.lite} /></span>}>
+    <Panel title="题材资金流向" dense actions={tip} meta={<span className="num" title={tried ?? undefined}>{source === "auto" && d.mode !== "replay" ? "自动 · " : ""}{data.source_label}{via}{data.date ? ` · ${data.date}` : ""} · {data.total} 个题材<LiteMark on={data.lite} /></span>}>
       <div className="wp-col">
         {tools}
         <div className="wp-scroll wp-flow-wrap">
@@ -139,6 +153,7 @@ export function FlowPanel({ themes }: { themes: WatchThemes }) {
             </div>
           )}
         </div>
+        {(tried || data.coverage) && <p className="wp-note" role="status">{[tried, data.coverage].filter(Boolean).join("。")}</p>}
         <ThemesFoot themes={themes} block={block} every={FLOW_EVERY_SEC} />
       </div>
     </Panel>
