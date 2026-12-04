@@ -29,7 +29,7 @@ from backtest.tactics.sources import backfill as side_backfill  # noqa: E402
 from backtest.tactics.ast import catalog, condition_text, normalize, render, render_text, validate  # noqa: E402
 from backtest.tactics.report import Refused, effective_starts, run_backtest  # noqa: E402
 
-ACTIONS = ("indicators", "presets", "validate", "run", "panel_status", "panel_update", "panel_build",
+ACTIONS = ("indicators", "presets", "validate", "render", "run", "panel_status", "panel_update", "panel_build",
            "mode_validate", "mode_run", "mode_book", "open_gate", "side_status")
 SESSIONS = {"early": "早盘（10:30 定格的读数）", "late": "尾盘（14:30 定格的读数）", "close": "收盘"}
 
@@ -110,6 +110,23 @@ def presets() -> dict:
             "open_gate_default": gate.merged(None)}
 
 
+RENDER_MAX = 500
+
+
+def render_many(tactics: Any) -> dict:
+    """按现在的写法重新渲染一批已存战法的规则文字（规则文字的写法改了以后，服务端拿它刷新已存版本和旧报告）。
+    每条各自校验；没通过的给 valid: false 和空规则，不挡其余几条。"""
+    if not isinstance(tactics, list) or len(tactics) > RENDER_MAX:
+        raise Refused(f"tactics 要是一个列表，最多 {RENDER_MAX} 条", "分批再传")
+    items = []
+    for t in tactics:
+        if validate(t):
+            items.append({"valid": False, "rules": [], "rules_text": []})
+        else:
+            items.append({"valid": True, "rules": render(t), "rules_text": render_text(t)})
+    return {"items": items}
+
+
 def handle(req: Any) -> dict:
     if not isinstance(req, dict):
         return {"ok": False, "error": "请求必须是一个 JSON 对象"}
@@ -128,6 +145,8 @@ def handle(req: Any) -> dict:
             tactic = req["tactic"]
             return {"ok": True, "result": {"valid": True, "errors": [], "rules": render(tactic),
                                            "rules_text": render_text(tactic), "tactic": normalize(tactic)}}
+        if action == "render":
+            return {"ok": True, "result": render_many(req.get("tactics"))}
         if action == "run":
             return {"ok": True, "result": run_backtest(req)}
         if action == "mode_validate":

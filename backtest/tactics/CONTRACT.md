@@ -29,6 +29,7 @@
 | `indicators` | 无 | `{indicators[], panel, not_in_phase1[{label, indicator, reason, tried[]}], side, note}` |
 | `presets` | 无 | `{note, presets[{id, note, description, tactic, valid, rules_text[], explore?}], buy_group_templates[{id, name, note, description, group, valid, text}]}` |
 | `validate` | `tactic` | `{valid, errors[{path, message}], rules[{section, text}], rules_text[], tactic(补完默认值)}` |
+| `render` | `tactics[]`（最多 500 条） | `{items[{valid, rules[], rules_text[]}]}`：按现在的写法重新渲染已存战法的规则文字，每条各自校验，没通过的给空规则 |
 | `run` | `tactic`、`range`、可选设置 | 回测报告，见第 3 节 |
 | `panel_status` | 无 | 面板覆盖范围与缺口，见第 4 节 |
 | `panel_update` | 无 | `{fetched[], stopped, status}`：补到最近交易日（联网，慢） |
@@ -863,7 +864,7 @@ Python 侧的纯函数（服务端也可以直接看这两个的签名）：`por
 |---|---|
 | 情绪指数 0–100 | 六项各自线性折成 0–100 分（两头截断）后按权重平均：涨停家数 20→0 分、100→100 分，权重 20；炸板率 50→0、15→100，权重 15；连板晋级率 10→0、50→100，权重 15；昨日涨停溢价 −3→0、4→100，权重 20；上涨占比 20→0、75→100，权重 15；跌停家数 30→0、2→100，权重 15。有数的分项权重不到一半时不出分 |
 | 五档 | 分界 20 / 40 / 60 / 80：`ice` 冰点、`cold` 低迷、`neutral` 中性、`warm` 活跃、`hot` 高潮 |
-| 多空日 | 五条判据：上证涨跌幅 ≥ 0、上涨占比 ≥ 50、昨日涨停溢价 ≥ 0、炸板率 ≤ 35、连板晋级率 ≥ 25。满足 ≥ 4 条 `long` 多头日；≤ 1 条 `short` 空头日；其余 `neutral`。缺的判据足以改变结论时是 `null` |
+| 多空日 | 五条判据：上证涨跌幅 ≥ 0%、上涨占比 ≥ 50%、昨日涨停溢价 ≥ 0%、炸板率 ≤ 35%、连板晋级率 ≥ 25%。满足 ≥ 4 条 `long` 多头日；≤ 1 条 `short` 空头日；其余 `neutral`。缺的判据足以改变结论时是 `null` |
 | 开仓打分 0–100 | 情绪指数（0→0、100→100）权重 40；连板晋级率（10→50）15；昨日涨停溢价（−3→4）15；主线题材涨停家数 `main_zt_count`（3→10）15；上证距 20 日均线 `sh_ma20_dist`（−3→3）15 |
 | 绝对规则 | 任一触发即 `blocked`：主线题材跌停 `main_dt_count` ≥ 2、龙头跌停 `leader_dt_count` ≥ 2、昨日最高板今日跌停 `prev_top_dt` |
 | 开仓风险 | 绝对规则触发 = `high`；否则打分 ≥ `risk.low_min`（65）= `low`，≤ `risk.high_max`（35）= `high`，其间 `mid` |
@@ -878,16 +879,18 @@ score: {items: […]}, rules: [{ind, op, value}], risk: {low_min, high_max}, enf
 {
   "date": "2026-12-03", "session": "close", "session_label": "收盘", "source": "panel",
   "emotion": {"index": 59.8, "tier": "neutral", "tier_label": "中性", "tiers": [20, 40, 60, 80], "tier_labels": ["冰点", "低迷", "中性", "活跃", "高潮"],
-              "items": [{"ind": "zt_count", "label": "涨停家数", "raw": 88, "zero_at": 20, "full_at": 100, "weight": 20, "score": 85.0, "missing": false}]},
+              "items": [{"ind": "zt_count", "label": "涨停家数", "unit": "家", "raw": 88, "zero_at": 20, "full_at": 100, "weight": 20, "score": 85.0, "missing": false}]},
   "long_short": {"verdict": "neutral", "label": "中性日", "met": 3, "unknown": 0, "total": 5, "long_min": 4, "short_max": 1,
-                 "criteria": [{"ind": "sh_index_pct", "text": "上证指数涨跌幅 ≥ 0", "raw": -0.21, "met": false}]},
+                 "criteria": [{"ind": "sh_index_pct", "text": "上证指数涨跌幅 ≥ 0%", "unit": "%", "raw": -0.21, "met": false}]},
   "score": {"value": 52.3, "items": [{"…": "同 emotion.items"}]},
-  "rules": [{"ind": "prev_top_dt", "text": "昨日最高板今日跌停", "raw": false, "hit": false}],
+  "rules": [{"ind": "prev_top_dt", "text": "昨日最高板今日跌停", "unit": "", "raw": false, "hit": false}],
   "blocked": false, "blocked_text": null, "risk": "mid", "risk_label": "中",
   "readings": {"…": "用到的原始读数"}, "config": {"…": "合并默认值后的配置"},
   "statement": "这是按固定公式把当日读数折算成的分数和档位，只描述已经发生的盘面，不构成投资建议，也不预测以后"
 }
 ```
+
+逐项、判据和绝对规则都带 `unit`（读数单位：家、只、%、分、板，没有单位是空字符串），和指标目录里同名指标一致；目录里没有的主线题材涨停 / 跌停家数（家）、上证收盘距 20 日均线（%）只在这里给。页面按它把读数写成「22 家」「1.58%」；判据和规则的 `text` 里的阈值也带单位（「炸板率 ≤ 35%」「主线题材跌停家数 ≥ 2 家」）。
 
 面板里存的大盘层指标 `emotion_index`、`market_mood`、`long_short_day`、`open_score`、`open_risk` 用的是默认配置，可以直接写进择时、仓位档位、启用条件和风控。
 
@@ -973,6 +976,7 @@ python -m backtest.tactics.sources.backfill capital|lhb|themes|calendar|minute [
 **新增的动作**
 
 - `open_gate`（第 9 节）、`side_status`（第 12 节）。服务端的动作白名单要加上。
+- `render`：规则文字的写法改了以后（如时刻类指标从 `925` 改写成 `09:25`），服务端用它一次刷新已存版本和旧报告的规则文字，不改规则本身。
 
 **`indicators`**
 
@@ -987,7 +991,7 @@ python -m backtest.tactics.sources.backfill capital|lhb|themes|calendar|minute [
 - 新字段 `buy_groups`（最多 5 组）。有它时 `normalize` 把 `fill.at` 归成 `"intraday"`；`fill.at` 的合法值多了 `"intraday"`。
 - `exits` 上限 6 → 8；新类型 `below_vwap {pct, after}`、`theme_fade {drop, when}`、`custom {mode, items, when}`；`board_break.when` 多了 `"watch"`，配 `days`。
 - 自定义卖出条件（`custom.items`）可用持仓层、个股盘后层、大盘层指标。
-- 规则文字多了【盘中买点】段；【选股范围】看题材那一行的文字变了。错误文字里各层「能放在哪」的说法变了。
+- 规则文字多了【盘中买点】段；【选股范围】看题材那一行的文字变了。时刻类指标（单位 `HHMM`：`i_time`、`first_seal`）的值在规则文字里写成 `09:25`，存储仍是 HHMM 整数。错误文字里各层「能放在哪」的说法变了。
 
 **战法回测报告**
 

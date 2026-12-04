@@ -401,21 +401,26 @@ def condition_text(cond: dict) -> str:
     if spec.get("param") is not None and cond.get("param") is not None:
         label = label.replace("N", str(cond["param"]), 1)
     unit = spec.get("unit") or ""
-    if unit == "HHMM":
+    # 时刻类指标（契约里是 HHMM 整数）在规则文字里写成 09:25
+    clock = unit == "HHMM"
+    if clock:
         unit = ""
+
+    def fmt(v: Any) -> str:
+        return _hhmm(int(v)) if clock and _is_num(v) else _fmt(v)
     op, value = cond["op"], cond["value"]
     values = {v["value"]: v["label"] for v in spec.get("values", [])}
     unit = f" {unit}" if unit and unit != "%" else unit
     if op == "between" and value[0] == value[1]:
-        body = f"{label} = {_fmt(value[0])}{unit}"
+        body = f"{label} = {fmt(value[0])}{unit}"
     elif op == "between":
-        body = f"{label} 介于 {_fmt(value[0])}{unit} 到 {_fmt(value[1])}{unit}"
+        body = f"{label} 介于 {fmt(value[0])}{unit} 到 {fmt(value[1])}{unit}"
     elif op in ("in", "not_in"):
         body = f"{label} {OP_TEXT[op]} {'、'.join(values.get(v, v) for v in value)}"
     elif op == "is":
         body = f"{label}：{_fmt(value)}" if isinstance(value, bool) else f"{label} 为 {values.get(value, value)}"
     else:
-        body = f"{label} {OP_TEXT[op]} {_fmt(value)}{unit}"
+        body = f"{label} {OP_TEXT[op]} {fmt(value)}{unit}"
     offset = cond.get("offset", 0)
     return body if offset == 0 else f"T−{-offset} 日 {body}"
 

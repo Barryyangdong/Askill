@@ -20,6 +20,13 @@ LABELS = {
     "max_lb": "最高连板", "amount_chg_pct": "成交额较前一日变化", "bull_bear_strength": "多空强度",
     "above_vwap_ratio": "均价之上占比",
 }
+# 读数单位，和指标目录同名指标一致；目录里没有的几项（主线题材涨跌停家数、上证距 20 日均线）只在这里。页面按它格式化原始读数
+UNITS = {
+    "zt_count": "家", "zb_rate": "%", "promote_rate": "%", "zt_premium": "%", "up_ratio": "%", "dt_count": "家",
+    "sh_index_pct": "%", "emotion_index": "分", "main_zt_count": "家", "main_dt_count": "家", "sh_ma20_dist": "%",
+    "leader_dt_count": "只", "prev_top_dt": "", "zb_premium": "%", "max_lb": "板", "amount_chg_pct": "%",
+    "bull_bear_strength": "", "above_vwap_ratio": "%",
+}
 OPS = (">=", "<=", ">", "<", "is")
 DEFAULT: dict[str, Any] = {
     "emotion": {
@@ -146,6 +153,10 @@ def _label(ind: str) -> str:
     return LABELS.get(ind, ind)
 
 
+def _unit(ind: str) -> str:
+    return UNITS.get(ind, "")
+
+
 def scale(value: Any, lo: float, hi: float) -> Optional[float]:
     """读数线性折成 0–100 分：lo 是 0 分、hi 是 100 分（lo 大于 hi 表示越小越好），两头截断。"""
     if not _num(value):
@@ -163,7 +174,7 @@ def weighted(items: list[dict], readings: dict) -> tuple[Optional[float], list[d
         if score is not None:
             have += float(item["weight"])
             acc += score * float(item["weight"])
-        detail.append({"ind": item["ind"], "label": _label(item["ind"]), "raw": raw if _num(raw) else None,
+        detail.append({"ind": item["ind"], "label": _label(item["ind"]), "unit": _unit(item["ind"]), "raw": raw if _num(raw) else None,
                        "zero_at": item["lo"], "full_at": item["hi"], "weight": item["weight"],
                        "score": None if score is None else round(score, 1), "missing": score is None})
     if total <= 0 or have / total < MIN_WEIGHT_SHARE:
@@ -184,7 +195,9 @@ def _rule_text(rule: dict) -> str:
         return str(rule["text"])
     if rule["op"] == "is":
         return f"{_label(rule['ind'])}：{'是' if rule['value'] else '否'}"
-    return f"{_label(rule['ind'])} {({'>=': '≥', '<=': '≤'}).get(rule['op'], rule['op'])} {rule['value']:g}"
+    unit = _unit(rule["ind"])
+    value = f"{rule['value']:g}{unit if unit in ('%', '') else ' ' + unit}"
+    return f"{_label(rule['ind'])} {({'>=': '≥', '<=': '≤'}).get(rule['op'], rule['op'])} {value}"
 
 
 def mood_of(index: Optional[float], tiers: list[float]) -> Optional[str]:
@@ -205,7 +218,7 @@ def evaluate(readings: dict, config: Optional[dict] = None, session: str = "clos
         hit = _test(raw, rule["op"], rule["value"])
         met += hit is True
         unknown += hit is None
-        criteria.append({"ind": rule["ind"], "text": _rule_text(rule), "raw": raw if _num(raw) or isinstance(raw, bool) else None,
+        criteria.append({"ind": rule["ind"], "text": _rule_text(rule), "unit": _unit(rule["ind"]), "raw": raw if _num(raw) or isinstance(raw, bool) else None,
                          "met": hit})
     n = len(criteria)
     verdict: Optional[str]
@@ -225,7 +238,7 @@ def evaluate(readings: dict, config: Optional[dict] = None, session: str = "clos
         raw = readings.get(rule["ind"])
         hit = _test(raw, rule["op"], rule["value"])
         blocked = blocked or hit is True
-        rules.append({"ind": rule["ind"], "text": _rule_text(rule), "raw": raw if _num(raw) or isinstance(raw, bool) else None,
+        rules.append({"ind": rule["ind"], "text": _rule_text(rule), "unit": _unit(rule["ind"]), "raw": raw if _num(raw) or isinstance(raw, bool) else None,
                       "hit": hit})
     risk: Optional[str]
     if blocked:

@@ -708,3 +708,16 @@ def test_mode_risk_sell_matched_by_holding_conditions_and_open_gate_enforce():
     shown = run(days, mode({"tactic": hold_tactic([], 5), "lot": 2}, open_gate={**gate_cfg, "enforce": False}))
     assert {s["status"] for s in shown["samples"]} == {"counted"}
     assert validate_mode(mode(open_gate={"risk": {"low_min": 1}}))[0]["path"] == "open_gate.risk"
+
+
+def test_gate_readings_carry_units_for_display():
+    """逐项、判据、绝对规则都带读数单位，页面据此写成 22 家、1.58%；目录里没有的主线题材家数、上证距 20 日均线也有。"""
+    out = gate.evaluate({"zt_count": 60, "main_zt_count": 22, "sh_ma20_dist": 1.58, "main_dt_count": 1, "sh_index_pct": -0.21})
+    units = {i["ind"]: i["unit"] for i in out["emotion"]["items"] + out["score"]["items"]}
+    assert units["zt_count"] == "家" and units["main_zt_count"] == "家" and units["sh_ma20_dist"] == "%" and units["emotion_index"] == "分"
+    assert {c["ind"]: c["unit"] for c in out["long_short"]["criteria"]}["sh_index_pct"] == "%"
+    assert {r["ind"]: r["unit"] for r in out["rules"]} == {"main_dt_count": "家", "leader_dt_count": "只", "prev_top_dt": ""}
+    assert set(gate.UNITS) == set(gate.LABELS)
+    # 判据、规则文字里的阈值也带单位
+    assert [c["text"] for c in out["long_short"]["criteria"]][:2] == ["上证指数涨跌幅 ≥ 0%", "上涨占比 ≥ 50%"]
+    assert [r["text"] for r in out["rules"]] == ["主线题材跌停家数 ≥ 2 家", "龙头跌停只数 ≥ 2 只", "昨日最高板今日跌停：是"]

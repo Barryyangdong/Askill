@@ -184,7 +184,7 @@ def test_missing_data_is_neither_pass_nor_fail():
     report = run(days, t)
     f = funnel(report)
     assert (report["funnel"]["selected"], f["missing"], f["counted"]) == (1, 1, 0)
-    assert report["funnel"]["missing_by_condition"] == [{"condition": "首封时间 ≤ 1000", "count": 1}]
+    assert report["funnel"]["missing_by_condition"] == [{"condition": "首封时间 ≤ 10:00", "count": 1}]
     assert report["funnel"]["missing_examples"][0]["code"] == "600001"
     assert report["samples"] == []
     # 同一条规则，有快照的日子就能判

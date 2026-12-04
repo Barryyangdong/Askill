@@ -110,7 +110,7 @@ def test_render_rule_text():
         "【股票池】满足任一条即剔除：是否 ST：是；上市交易日数 < 60 日；板块 属于 北交所、科创板",
         "【择时】（任一满足）涨停家数 ≥ 30 家；T−1 日 炸板率 ≤ 35.5%",
         "【择题材】（全部满足）题材涨停家数 ≥ 5 家",
-        "【择股】（全部满足）连板数 = 2 板；近 10 日涨幅 介于 5% 到 30%；首封时间 ≤ 1000；涨停原因题材 不属于 ST板块；"
+        "【择股】（全部满足）连板数 = 2 板；近 10 日涨幅 介于 5% 到 30%；首封时间 ≤ 10:00；涨停原因题材 不属于 ST板块；"
         "T−2 日 一字涨停：否",
         "【每天取前几只】先去掉前一交易日已入选的，再按「近 5 日涨幅」从小到大取前 3 只（同值按代码顺序）",
         "【回测成交】T 日收盘后选股，T+1 开盘价买入；开盘即涨停视为买不进；买不进或停牌最多顺延 2 个交易日",
@@ -198,3 +198,21 @@ def test_cli_process_reads_stdin_writes_one_json(tmp_path):
     proc = subprocess.run([sys.executable, "-m", "backtest.tactics.cli"], input="{oops", capture_output=True, text=True,
                           cwd=ROOT, env=env, encoding="utf-8", timeout=120)
     assert json.loads(proc.stdout) == {"ok": False, "error": "stdin 不是合法 JSON"}
+
+
+def test_time_indicators_render_as_clock_time():
+    # 时刻类指标存的是契约的 HHMM 整数，规则文字写成 09:25 这种时刻
+    from backtest.tactics.ast import condition_text
+    assert condition_text({"ind": "i_time", "op": "<=", "value": 925}) == "当前时间 ≤ 09:25"
+    assert condition_text({"ind": "first_seal", "op": "between", "value": [930, 1000]}) == "首封时间 介于 09:30 到 10:00"
+    assert condition_text({"ind": "first_seal", "op": "<", "value": 1030, "offset": -1}) == "T−1 日 首封时间 < 10:30"
+    templates = cli.handle({"action": "presets"})["result"]["buy_group_templates"]
+    assert "当前时间 ≤ 09:25" in templates[0]["text"]
+
+
+def test_render_many_rerenders_saved_tactics():
+    ok = tactic(stock={"mode": "all", "items": [{"ind": "first_seal", "op": "<=", "value": 1000}]})
+    out = cli.handle({"action": "render", "tactics": [ok, {"scope": "bad"}]})["result"]["items"]
+    assert out[0]["valid"] and any("首封时间 ≤ 10:00" in line for line in out[0]["rules_text"])
+    assert out[1] == {"valid": False, "rules": [], "rules_text": []}
+    assert "列表" in cli.handle({"action": "render", "tactics": "x"})["refused"]["reason"]
