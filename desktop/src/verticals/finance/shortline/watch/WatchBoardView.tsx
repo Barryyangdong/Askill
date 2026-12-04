@@ -19,7 +19,15 @@ import { WatchPanelLinkContext, useWatchData, type WatchPanelLink } from "./Watc
 import { LINK_GROUPS, LINK_NONE, linkCss, linkedOf } from "./link";
 import { PANEL_ICONS, WatchPanelView } from "./panelViews";
 import { useBoardStore, useShownTemplate } from "./stores";
-import { TEMPLATE_MAX, TEMPLATE_NAME_MAX, canAddPanel, panelCounts, type BoardPanelItem, type BoardTemplate } from "./templates";
+import { TEMPLATE_MAX, TEMPLATE_NAME_MAX, canAddPanel, panelCounts, userTemplates, type BoardPanelItem, type BoardTemplate } from "./templates";
+
+/** 格子里的图表跟着格子高：图上面的工具行、标题行、下面的来源行要留出的高度（像素） */
+const CHART_FIT: Record<string, { reserve: number; min: number }> = {
+  path: { reserve: 32, min: 120 },
+  minute: { reserve: 112, min: 100 },
+  kline: { reserve: 112, min: 100 },
+  flow: { reserve: 124, min: 120 },
+};
 
 /** 一个面板在看板里的外框 */
 export function BoardPanel({ item, meta, editing, link, onLink, onRemove, onClear, children }: {
@@ -27,7 +35,7 @@ export function BoardPanel({ item, meta, editing, link, onLink, onRemove, onClea
   onLink: (group: number) => void; onRemove: () => void; onClear?: () => void; children: ReactNode;
 }) {
   const body = useRef<HTMLDivElement>(null);
-  const chartHeight = useChartHeight(body, meta.id === "path" ? { reserve: 32, min: 120 } : undefined, meta.flush ? 0 : 20);
+  const chartHeight = useChartHeight(body, CHART_FIT[meta.id], meta.flush ? 0 : 20);
   const Icon = PANEL_ICONS[meta.icon];
   const linkable = panelLinks(meta);
   const scope = `[data-watch-panel="${item.i}"]`;
@@ -125,7 +133,31 @@ export function PanelLibrary({ items, onAdd, onClose }: { items: BoardPanelItem[
   );
 }
 
-/** 模版条：平时是「模版下拉 · 编辑模版 · 新建模版」；编辑态换成工具条 */
+/**
+ * 模版条下面的一行说明：别处改过（冲突）时提示并给「重载服务端版本」「用我的覆盖」；服务端没连上、迁移、内置模版复制成了哪套、存不上的原因。
+ * 没有要说的就不画。
+ */
+export function TemplateNotes({ sync, notice, saveError, conflict, onReload, onOverwrite, onDismiss }: {
+  sync: "pending" | "server" | "offline"; notice: string | null; saveError: string | null; conflict: { name: string; message: string } | null;
+  onReload: () => void; onOverwrite: () => void; onDismiss: () => void;
+}) {
+  if (!conflict && !notice && !saveError) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-3 py-1.5 text-caption" data-capture-skip>
+      {conflict && <span role="alert" className="flex flex-wrap items-center gap-2 text-warn">
+        <span>「{conflict.name}」没存上：{conflict.message}。页面上是你刚改的这份，还没存到服务端。</span>
+        <Button size="sm" onClick={onReload} title="丢掉我这次的改动，换成服务端现在的那份">重载服务端版本</Button>
+        <Button size="sm" variant="ghost" onClick={onOverwrite} title="拿服务端现在的版本号，把我这份整份盖上去">用我的覆盖</Button>
+      </span>}
+      {saveError && <span role="alert" className="text-warn">{saveError}</span>}
+      {notice && <span role="status" className={sync === "offline" ? "text-warn" : "text-2"}>{notice}</span>}
+      {sync === "offline" && !conflict && <Button size="sm" variant="ghost" onClick={onReload}>重试</Button>}
+      {!conflict && sync !== "offline" && <button type="button" className="text-3 underline-offset-2 hover:text-1 hover:underline" onClick={onDismiss}>知道了</button>}
+    </div>
+  );
+}
+
+/** 模版条：平时是「模版下拉 · 编辑模版 · 新建模版」；编辑态换成工具条。模版存在服务端，内置默认模版只读（点编辑会先复制一套） */
 export function TemplateBar({ aside }: { aside?: ReactNode }) {
   const s = useBoardStore();
   const shown = useShownTemplate();
@@ -133,25 +165,34 @@ export function TemplateBar({ aside }: { aside?: ReactNode }) {
   const [library, setLibrary] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   useEffect(() => { if (!editing) { setLibrary(false); setConfirmDelete(false); } }, [editing]);
+  const hydrate = s.hydrate;
+  useEffect(() => { void hydrate(); }, [hydrate]);
   const isDefault = s.doc.defaultId === shown.id;
-  const full = s.doc.templates.length >= TEMPLATE_MAX;
+  const full = userTemplates(s.doc).length >= TEMPLATE_MAX;
+  const offline = s.sync === "offline";
+  const notes = <TemplateNotes sync={s.sync} notice={s.notice} saveError={s.saveError} conflict={s.conflict}
+    onReload={() => void s.reloadServer()} onOverwrite={() => void s.overwriteMine()} onDismiss={s.dismissNotice} />;
   if (!editing) {
     return (
-      <div className="watch-template-bar" role="toolbar" aria-label="看板模版">
-        <label className="watch-template-pick">
-          <span className="sr-only">当前模版</span>
-          <select aria-label="当前模版" value={shown.id} onChange={e => s.setActive(e.target.value)}>
-            {s.doc.templates.map(t => <option key={t.id} value={t.id}>{t.name}{t.id === s.doc.defaultId && s.doc.templates.length > 1 ? "（默认）" : ""}</option>)}
-          </select>
-        </label>
-        <Button size="sm" onClick={s.startEdit}>编辑模版</Button>
-        <Button size="sm" variant="ghost" onClick={s.newTemplate} disabled={full} title={full ? `最多 ${TEMPLATE_MAX} 套` : "照当前这套抄一份，接着改"} icon={<Plus aria-hidden="true" />}>新建模版</Button>
-        {s.saveError && <span role="alert" className="text-caption text-warn">{s.saveError}</span>}
-        {aside && <div className="watch-template-aside">{aside}</div>}
-      </div>
+      <>
+        <div className="watch-template-bar" role="toolbar" aria-label="看板模版">
+          <label className="watch-template-pick">
+            <span className="sr-only">当前模版</span>
+            <select aria-label="当前模版" value={shown.id} onChange={e => s.setActive(e.target.value)}>
+              {s.doc.templates.map(t => <option key={t.id} value={t.id}>{t.name}{t.builtin && s.doc.templates.length > 1 ? "（内置）" : ""}{t.id === s.doc.defaultId && s.doc.templates.length > 1 ? "（默认）" : ""}</option>)}
+            </select>
+          </label>
+          <Button size="sm" onClick={() => void s.startEdit()} disabled={offline || Boolean(s.conflict)}
+            title={shown.builtin ? "内置默认模版只读：会先复制成一套你自己的模版，再进编辑" : undefined}>编辑模版</Button>
+          <Button size="sm" variant="ghost" onClick={() => void s.newTemplate()} disabled={full || offline || Boolean(s.conflict)} title={full ? `最多 ${TEMPLATE_MAX} 套` : "照当前这套抄一份，接着改"} icon={<Plus aria-hidden="true" />}>新建模版</Button>
+          {aside && <div className="watch-template-aside">{aside}</div>}
+        </div>
+        {notes}
+      </>
     );
   }
   return (
+    <>
     <div className="watch-template-bar" data-editing="true" role="toolbar" aria-label="编辑模版" data-capture-skip>
       <span className="text-caption text-2">编辑模版</span>
       <input aria-label="模版名称" className="watch-template-name" value={shown.name} maxLength={TEMPLATE_NAME_MAX} onChange={e => s.rename(e.target.value)} />
@@ -161,17 +202,19 @@ export function TemplateBar({ aside }: { aside?: ReactNode }) {
       </span>
       <Button size="sm" variant="ghost" onClick={s.resetDraft} icon={<RotateCcw aria-hidden="true" />} title="版面回到默认模版的排法（点「完成」才保存）">重置</Button>
       <Button size="sm" variant="ghost" onClick={s.clearDraft} disabled={!shown.items.length} title="删掉这套模版里的全部面板（点「完成」才保存）">清空</Button>
-      <Button size="sm" variant="ghost" onClick={s.makeDefault} disabled={isDefault} icon={<Star aria-hidden="true" />} title="打开盯盘时先显示这一套">{isDefault ? "已是默认" : "设为默认"}</Button>
+      <Button size="sm" variant="ghost" onClick={() => void s.makeDefault()} disabled={isDefault} icon={<Star aria-hidden="true" />} title="打开盯盘时先显示这一套">{isDefault ? "已是默认" : "设为默认"}</Button>
       {confirmDelete
-        ? <span className="inline-flex items-center gap-1"><Button size="sm" variant="danger" onClick={s.removeTemplate}>确认删除「{shown.name || "这套模版"}」</Button><Button size="sm" variant="ghost" onClick={() => setConfirmDelete(false)}>不删</Button></span>
-        : <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(true)} disabled={s.doc.templates.length <= 1} icon={<Trash2 aria-hidden="true" />}
-            title={s.doc.templates.length <= 1 ? "只剩一套，不能删" : "删掉这套模版"}>删除模版</Button>}
+        ? <span className="inline-flex items-center gap-1"><Button size="sm" variant="danger" onClick={() => void s.removeTemplate()}>确认删除「{shown.name || "这套模版"}」</Button><Button size="sm" variant="ghost" onClick={() => setConfirmDelete(false)}>不删</Button></span>
+        : <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(true)} disabled={Boolean(shown.builtin)} icon={<Trash2 aria-hidden="true" />}
+            title={shown.builtin ? "内置默认模版不能删" : "删掉这套模版（默认是它的话，默认回到内置默认模版）"}>删除模版</Button>}
       <span className="ml-auto inline-flex items-center gap-2">
         <span className="hidden text-caption text-3 xl:inline">拖面板头移动 · 拖右下角改大小 · 方向键 / Shift+方向键</span>
         <Button size="sm" variant="ghost" onClick={s.cancelEdit}>取消</Button>
-        <Button size="sm" variant="primary" onClick={s.finishEdit} icon={<Check aria-hidden="true" />}>完成</Button>
+        <Button size="sm" variant="primary" onClick={() => void s.finishEdit()} icon={<Check aria-hidden="true" />}>完成</Button>
       </span>
     </div>
+    {notes}
+    </>
   );
 }
 

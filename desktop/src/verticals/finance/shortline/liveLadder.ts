@@ -113,6 +113,13 @@ export const LADDER_TOP = 10;
 export const LADDER_BOTTOM = -10;
 /** 刻度：+10% 到 -10%，2% 一格 */
 export const LADDER_TICKS = [10, 8, 6, 4, 2, 0, -2, -4, -6, -8, -10];
+/** 纵轴矮时少写几个刻度字（格线照画）：相邻两个刻度字至少隔 13px；放不下 2% 一个就写 +10 / +4 / 0 / -4 / -10，再放不下只写 +10 / 0 / -10 */
+export function ladderTickLabels(plotPx: number): number[] {
+  const perPct = Math.max(0, plotPx - 28) / (LADDER_TOP - LADDER_BOTTOM);
+  if (perPct * 2 >= 13) return LADDER_TICKS;
+  if (perPct * 4 >= 13) return [10, 4, 0, -4, -10];
+  return [10, 0, -10];
+}
 /** 涨跌幅 → 图上的纵向位置（0 顶、1 底），超出的夹在两头 */
 export const ladderY = (pct: number) => (LADDER_TOP - Math.max(LADDER_BOTTOM, Math.min(LADDER_TOP, pct))) / (LADDER_TOP - LADDER_BOTTOM);
 
@@ -208,16 +215,23 @@ export const LADDER_COL_MAX_PX = 220;
 /** 一条赛道最窄压到多少 */
 export const LADDER_LANE_MIN_PX = 80;
 export const ladderColPx = (merged: boolean) => (merged ? 144 : 116);
+/**
+ * 压窄后一列最少留多宽：标签里不写涨幅（高度已经是涨幅，悬停有全文）时，四个字的名称加板块角标（并成一条的赛道再加「N板」）刚好放得下。
+ * 「另有 N 只」的留白另算，不从这里面扣。
+ */
+export const ladderColMinPx = (merged: boolean) => (merged ? 104 : LADDER_LANE_MIN_PX);
 /** 按图的实际高度（去掉上下留白后的 px）算防重叠间隔：一个标签的高度折合几个百分点 */
 export const ladderGapPct = (plotPx: number) => LADDER_CHIP_PX / (Math.max(40, plotPx) / (LADDER_TOP - LADDER_BOTTOM));
 
-export interface LaneSize { cols: number; width: number; gutter: number }
+export interface LaneSize { cols: number; width: number; gutter: number;
+  /** 这条赛道被压窄了，一列放不下完整的标签：标签里不写涨幅，名称照样写全 */
+  compact: boolean }
 /**
  * 按容器宽度给各赛道分列数和宽度：每条先给 1 列，再把余下的宽度一列一列加给「每列只数最多」的赛道（不超过它按只数想要的列数），
  * 最后把零头按列数摊给各赛道（每列有上限）。总宽不超过容器；每条 1 列都放不下时按比例压窄，压到每条 LADDER_LANE_MIN_PX 为止（再窄才横向滚动）。
  */
 export function ladderLaneSizes(lanes: { count: number; merged: boolean; gutter: boolean }[], width: number): LaneSize[] {
-  const sizes = lanes.map(l => ({ cols: 1, width: 0, gutter: l.gutter ? LADDER_GUTTER_PX : 0 }));
+  const sizes: LaneSize[] = lanes.map(l => ({ cols: 1, width: 0, gutter: l.gutter ? LADDER_GUTTER_PX : 0, compact: false }));
   const colPx = lanes.map(l => ladderColPx(l.merged));
   const need = () => sizes.reduce((n, s, i) => n + s.cols * colPx[i]! + s.gutter, 0);
   const room = Math.max(0, Math.floor(width) - LADDER_AXIS_PX);
@@ -234,7 +248,11 @@ export function ladderLaneSizes(lanes: { count: number; merged: boolean; gutter:
   // 每条 1 列也放不下（窄屏、每条都要留白）：按比例压窄，名称放不下的省略；压到 LADDER_LANE_MIN_PX 为止，再窄才横向滚动
   if (need() > room) {
     const ratio = room / need();
-    sizes.forEach((s, i) => { s.width = Math.max(LADDER_LANE_MIN_PX, Math.floor((s.cols * colPx[i]! + s.gutter) * ratio)); });
+    // 「另有 N 只」的留白不参与压缩（标签的宽度是赛道宽度减掉它，压了它名称就被截断）
+    sizes.forEach((s, i) => {
+      s.width = Math.max(s.cols * ladderColMinPx(lanes[i]!.merged) + s.gutter, Math.floor((s.cols * colPx[i]! + s.gutter) * ratio));
+      s.compact = (s.width - s.gutter) / s.cols < colPx[i]!;
+    });
     return sizes;
   }
   const totalCols = sizes.reduce((n, s) => n + s.cols, 0);
@@ -252,6 +270,15 @@ export interface LiveLadderFit { layout: LiveLadderLayout; sizes: LaneSize[]; to
  * width = 容器宽度（px），plotHeight = 图区高度（px，含上下留白）。
  */
 export function fitLiveLadder(rows: LadderWatchRow[], options: Omit<LiveLadderOptions, "gapPct" | "cols" | "colsOf"> & { width: number; plotHeight: number }): LiveLadderFit {
+  // 面板很窄、压到每条的最小宽度还是超宽时，少分几条赛道（最高几档多并一些），到 LADDER_LANES_MIN 条为止；再窄才横向滚动
+  const wanted = Math.max(1, options.maxLanes ?? 6);
+  for (let lanes = wanted; ; lanes--) {
+    const fit = fitLanes(rows, { ...options, maxLanes: lanes });
+    if (fit.total <= options.width || lanes <= Math.min(wanted, LADDER_LANES_MIN)) return fit;
+  }
+}
+export const LADDER_LANES_MIN = 2;
+function fitLanes(rows: LadderWatchRow[], options: Omit<LiveLadderOptions, "gapPct" | "cols" | "colsOf"> & { width: number; plotHeight: number }): LiveLadderFit {
   const { width, plotHeight, ...rest } = options;
   const gapPct = ladderGapPct(plotHeight - 2 * LADDER_PLOT_PAD_PX);
   const groups = ladderGroups(rows, rest.maxLanes);

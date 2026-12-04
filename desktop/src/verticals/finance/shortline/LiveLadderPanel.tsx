@@ -11,7 +11,7 @@ import { DataState } from "@/components/ui/DataState";
 import { Panel } from "@/components/ui/Panel";
 import { cn } from "@/lib/utils";
 import { InfoTip } from "../review/blocks/InfoTip";
-import { LADDER_AXIS_PX, LADDER_TICKS, fitLiveLadder, ladderY, liveLadderLayout, type LadderItem, type LadderLane, type LiveLadderLayout } from "./liveLadder";
+import { LADDER_AXIS_PX, LADDER_TICKS, fitLiveLadder, ladderTickLabels, ladderY, liveLadderLayout, type LadderItem, type LadderLane, type LiveLadderLayout } from "./liveLadder";
 import type { WatchView } from "./watchTypes";
 
 /** 还没量到容器时（首屏、服务端渲染）先按这个宽度和图高排 */
@@ -111,6 +111,8 @@ export function LiveLadderChart({ v, initialExpanded = [], box: initialBox = DEF
   const { layout, sizes } = fit;
   const { lanes } = layout;
   const gutterPx = (lane: LadderLane) => sizes[lanes.indexOf(lane)]?.gutter ?? 0;
+  // 面板窄、赛道被压窄时：标签里不写涨幅（高度就是涨幅，悬停有全文），把宽度让给名称，四个字的名称写得全
+  const compact = (lane: LadderLane) => sizes[lanes.indexOf(lane)]?.compact === true;
   const sealedLabel = layout.sealedBy === "field" ? "已封板" : "涨停价";
   const columns = `${LADDER_AXIS_PX}px ${sizes.map(s => `${s.width}px`).join(" ")}`;
   const anySealed = layout.sealed > 0, anyDown = layout.down > 0;
@@ -130,25 +132,25 @@ export function LiveLadderChart({ v, initialExpanded = [], box: initialBox = DEF
 
         {anySealed && <>
           <div className="live-ladder-side" style={{ gridColumn: 1, gridRow: 2 }}>{layout.sealedBy === "field" ? "封板" : "涨停"}</div>
-          {lanes.map((l, i) => <div key={l.key} className="live-ladder-cell" data-zone="sealed" style={{ gridColumn: i + 2, gridRow: 2 }}>
+          {lanes.map((l, i) => <div key={l.key} className="live-ladder-cell" data-compact={compact(l) ? "true" : undefined} data-zone="sealed" style={{ gridColumn: i + 2, gridRow: 2 }}>
             <Zone lane={l} items={l.sealed} tone="up" label={sealedLabel} onMore={() => setDetail(l.key)} />
           </div>)}
         </>}
 
         <div className="live-ladder-axis" ref={axisRef} style={{ gridColumn: 1, gridRow: 3 }} aria-hidden="true">
           <div className="live-ladder-plot-in">
-            {LADDER_TICKS.map(t => <span key={t} className="num" style={{ top: `${ladderY(t) * 100}%` }}>{t > 0 ? `+${t}` : t}%</span>)}
+            {ladderTickLabels(box.plot).map(t => <span key={t} className="num" style={{ top: `${ladderY(t) * 100}%` }}>{t > 0 ? `+${t}` : t}%</span>)}
           </div>
         </div>
         {lanes.map((l, i) => <div key={l.key} className="live-ladder-plot" style={{ gridColumn: i + 2, gridRow: 3 }}>
           <div className="live-ladder-plot-in">
             {LADDER_TICKS.map(t => <i key={t} className="live-ladder-grid" data-zero={t === 0 ? "true" : undefined} style={{ top: `${ladderY(t) * 100}%` }} aria-hidden="true" />)}
-            {l.chips.map(c => <span key={c.code} className="live-ladder-chip" data-tone={toneOf(c.pct)}
+            {l.chips.map(c => <span key={c.code} className="live-ladder-chip" data-tone={toneOf(c.pct)} data-compact={compact(l) ? "true" : undefined}
               title={`${c.name} ${c.code} ${signedPct(c.pct)}${c.clamped ? "（超出刻度，贴在边上）" : ""}`}
               style={{ top: `${c.y * 100}%`, left: `calc((100% - ${gutterPx(l)}px) * ${c.col} / ${l.cols})`, width: `calc((100% - ${gutterPx(l)}px) / ${l.cols} - 4px)` }}>
               <StockLink code={c.code} name={c.name} meta={{ boards: c.boards }} className="live-ladder-name" />
               <Tag item={c} showBoards={l.merged} />
-              <span className="live-ladder-pct num">{shortPct(c.pct)}</span>
+              {!compact(l) && <span className="live-ladder-pct num">{shortPct(c.pct)}</span>}
             </span>)}
             {l.more.map(m => <button key={m.y} type="button" className="live-ladder-more" style={{ top: `${m.y * 100}%` }} onClick={() => setDetail(l.key)}
               title={`同一高度放不下：${m.items.map(it => `${it.name} ${signedPct(it.pct)}`).join("、")}`}>另有<span className="num">{m.items.length}</span>只</button>)}
@@ -158,7 +160,7 @@ export function LiveLadderChart({ v, initialExpanded = [], box: initialBox = DEF
         <div className="live-ladder-side" style={{ gridColumn: 1, gridRow: 4 }}>{anyDown ? "跌停" : ""}</div>
         {lanes.map((l, i) => {
           const open = expanded.includes(l.key);
-          return <div key={l.key} className="live-ladder-cell" data-zone="down" style={{ gridColumn: i + 2, gridRow: 4 }}>
+          return <div key={l.key} className="live-ladder-cell" data-compact={compact(l) ? "true" : undefined} data-zone="down" style={{ gridColumn: i + 2, gridRow: 4 }}>
             {(l.greens.length > 0 || open) && <button type="button" className="live-ladder-more-btn" aria-expanded={open} onClick={() => toggleGreen(l.key)}>
               {open ? "收起翻绿" : <>另有 <span className="num">{l.greens.length}</span> 只翻绿</>}
             </button>}

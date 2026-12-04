@@ -14,15 +14,14 @@ import { TodayDesk, type TodayStage } from "@/shortline/TodayDesk";
 import { WatchDataDrawer } from "@/shortline/WatchDataDrawer";
 import { VoiceToggle } from "@/shortline/VoiceSettings";
 import { useVoiceAlerts } from "@/shortline/useVoiceAlerts";
-import { TODAY_SCENES } from "@/shortline/todayBoard";
-import { LockButton, LockScreen, useLockNow } from "@/shortline/watch/LockViews";
+import { TODAY_PANELS, TODAY_SCENES } from "@/shortline/todayBoard";
+import { LockButton, LockScreen, useLockGuard } from "@/shortline/watch/LockViews";
 import { ReplayBar } from "@/shortline/watch/ReplayBar";
 import { CaptureButton, CollapseButton, DataStatus, FormSwitch, FullscreenButton, ReplayButton, useCollapsedNav } from "@/shortline/watch/Toolbar";
 import { TemplateBar, WatchBoardView } from "@/shortline/watch/WatchBoardView";
 import { WatchDataProvider, useWatchSource } from "@/shortline/watch/WatchData";
-import { pageLocked } from "@/shortline/watch/lockdown";
 import { FORM_STORAGE_KEY, WATCH_FORMS, resolveForm, watchStatus, type WatchForm } from "@/shortline/watch/status";
-import { useBoardStore, useLockStore, useReplayStore, useShownTemplate } from "@/shortline/watch/stores";
+import { useBoardStore, useReplayStore, useShownTemplate } from "@/shortline/watch/stores";
 import { usePageTradingDay, watchView } from "@/lib/tradingDay";
 import { ImmersiveEntry } from "@/immersive/entry";
 import { TODAY_ROUTE } from "@/immersive/statsRoute";
@@ -42,6 +41,9 @@ import "../shortline/watch/watchBoard.css";
  * 交易日条选了以前的日子 = 回放那一天（原来单独的「盯盘回看」页并到回放里）。
  * props 仍可覆盖（测试、嵌入）：date（null = 今天）、stage（盘前 / 竞价 / 盘中 / 收盘后）、form。
  */
+/** 信息流里会出现的面板（任一阶段排进了某一章的） */
+const FEED_PANEL_IDS = TODAY_PANELS.filter(p => Object.keys(p.feed).length > 0).map(p => p.id);
+
 export function Watch({ date: dateProp, stage: stageProp, form: formProp }: { date?: string | null; stage?: TodayStage; form?: WatchForm } = {}) {
   const td = usePageTradingDay();
   const view = watchView(td);
@@ -59,11 +61,15 @@ export function Watch({ date: dateProp, stage: stageProp, form: formProp }: { da
   const [drawer, setDrawer] = useState(false);
   const openData = useCallback(() => setDrawer(true), []);
   const closeData = useCallback(() => setDrawer(false), []);
-  const { data, livePoll, liveIntraday } = useWatchSource({ date, forcedStage: stage, boardPoll: form === "board" ? "always" : "session", onOpenData: openData });
+  const template = useShownTemplate();
+  // 屏上有哪些面板：看板按当前模版，信息流按注册表里排进信息流的那些（决定问题材读数的哪几块、问不问持仓读数）
+  const templatePanels = useMemo(() => template.items.map(it => it.panel).join(","), [template.items]);
+  const panels = useMemo(() => (form === "board" ? templatePanels.split(",").filter(Boolean) : FEED_PANEL_IDS), [form, templatePanels]);
+  const { data, livePoll, liveIntraday } = useWatchSource({ date, forcedStage: stage, boardPoll: form === "board" ? "always" : "session", onOpenData: openData, panels });
   const replay = data.replay;
   const replayDispatch = useReplayStore(s => s.dispatch);
-  const lockNow = useLockNow(livePoll.data);
-  const locked = useLockStore(s => pageLocked(s.doc, lockNow, form));
+  // 封不封由服务端判定（15 秒一问，到时段边界再问）
+  const locked = useLockGuard(form);
   // 语音盯盘只对今天的实时轮询有意义；封盘时不播（规则在「数据」抽屉的「语音播报」）
   useVoiceAlerts(livePoll, !date && !locked);
 
@@ -83,7 +89,6 @@ export function Watch({ date: dateProp, stage: stageProp, form: formProp }: { da
 
   const [collapsed, setCollapsed] = useCollapsedNav();
   const captureRef = useRef<HTMLDivElement>(null);
-  const template = useShownTemplate();
   const editing = useBoardStore(s => Boolean(s.draft));
   const status = watchStatus(livePoll.data, { replay: replay ? { date: replay.date, clock: replay.clock } : null, error: livePoll.error, paused: !livePoll.live });
   const formLabel = WATCH_FORMS.find(f => f.key === form)!.label;
@@ -103,7 +108,7 @@ export function Watch({ date: dateProp, stage: stageProp, form: formProp }: { da
           {/* 日期、「同日复盘」「回到今天」由顶栏交易日条接管（[ ] 翻日）；「游资观点台」进 ⌘K */}
           <FormSwitch value={form} onChange={setForm} />
           {!date && <ReplayButton on={Boolean(replay)} disabled={editing} onClick={() => replayDispatch({ type: replay ? "exit" : "enter" })} />}
-          <LockButton now={lockNow} />
+          <LockButton />
           {!date && <VoiceToggle />}
           {!collapsed && tools}
           {form === "board" && entry}
@@ -114,7 +119,7 @@ export function Watch({ date: dateProp, stage: stageProp, form: formProp }: { da
       />
       {/* 折叠导航后页头藏起来，只留这一条：状态 + 展开 */}
       {collapsed && <div className="watch-slim" data-capture-skip>{form !== "board" && <DataStatus status={status} />}{tools}</div>}
-      {locked ? <LockScreen now={lockNow} page={form} /> : (
+      {locked ? <LockScreen page={form} /> : (
         <WatchDataProvider value={data}>
           {replay && <ReplayBar replay={replay} />}
           {form === "board" && <TemplateBar aside={<DataStatus status={status} />} />}

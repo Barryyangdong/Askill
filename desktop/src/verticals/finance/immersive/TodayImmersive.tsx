@@ -19,12 +19,10 @@ import { liveSummary } from "../shortline/LiveTab";
 import { useVoiceAlerts } from "../shortline/useVoiceAlerts";
 import { STAGE_TEXT, TODAY_OVERVIEW, TODAY_PANELS, TODAY_SCENES, TODAY_SCENE_COUNT, todayPanelMeta, type TodayStage } from "../shortline/todayBoard";
 import { TODAY_HERO_RULE, todayChapterReadout, todayConclusion, todayCore } from "../shortline/todayReadings";
-import { LockScreen, useLockNow } from "../shortline/watch/LockViews";
+import { LockScreen, useLockGuard } from "../shortline/watch/LockViews";
 import { ReplayBar } from "../shortline/watch/ReplayBar";
 import { WatchDataProvider, useWatchSource, type WatchData } from "../shortline/watch/WatchData";
-import { pageLocked } from "../shortline/watch/lockdown";
 import { renderWatchPanel } from "../shortline/watch/panelViews";
-import { useLockStore } from "../shortline/watch/stores";
 import { BoardHero, BoardMetrics } from "./boardBits";
 import { FocusFrame } from "./PanelFocus";
 import { SceneGrid, scenePages } from "./SceneGrid";
@@ -75,16 +73,18 @@ export const TODAY_SCENE_DEFS: GridScene<TodayTileContext>[] = TODAY_SCENES.map(
   tiles: s.id === 0 ? OVERVIEW_TILES : TODAY_PANELS.filter(p => p.scene === s.id).map(p => tile(p.id)),
 }));
 
+/** 全屏看板把全部面板都排进了场景里：题材读数各块都要 */
+const ALL_PANEL_IDS = TODAY_PANELS.map(p => p.id);
+
 export function TodayImmersive() {
   const td = usePageTradingDay();
   const view = watchView(td);
   const rootRef = useRef<HTMLDivElement>(null);
   const shell = useSceneShell({ count: TODAY_SCENE_COUNT, route: TODAY_ROUTE, group: "今日看板", root: rootRef });
   const { state, dispatch, mode, right } = shell;
-  const { data: ctx, livePoll } = useWatchSource({ date: view.date, forcedStage: view.stage });
+  const { data: ctx, livePoll } = useWatchSource({ date: view.date, forcedStage: view.stage, panels: ALL_PANEL_IDS });
   const replay = ctx.replay;
-  const lockNow = useLockNow(livePoll.data);
-  const locked = useLockStore(s => pageLocked(s.doc, lockNow, "immersive"));
+  const locked = useLockGuard("immersive");
   // 语音盯盘跟着盯盘页头的开关走（看板里不另设开关）；回看历史日、封盘时不播
   useVoiceAlerts(livePoll, !view.date && !locked);
   const r = ctx.r;
@@ -110,14 +110,22 @@ export function TodayImmersive() {
   const worst = (...s: SceneStatus[]): SceneStatus => (s.includes("loading") ? "loading" : s.includes("error") ? "error" : "ready");
   const core = todayCore(v, r);
   const themes = ctx.board.view?.themes.data;
+  const themesStatus: SceneStatus = replay ? "ready" : ctx.themes.view ? "ready" : ctx.themes.error ? "error" : "loading";
+  const top2 = ctx.themes.view?.themes?.data?.level2[0] ?? null;
+  const dragonTop = ctx.themes.view?.dragon?.data?.today.themes[0] ?? null;
+  const gateRead = ctx.themes.view?.gate?.data?.read ?? null;
   const items: SceneNavItem[] = useMemo(() => [
     { status: worst(intradayStatus, pollStatus), reading: core[0]!.text === "—" ? null : `涨停 ${core[0]!.text}` },
     { status: worst(intradayStatus, pollStatus), reading: todayChapterReadout("auction", v, r).short || todayChapterReadout("plan", v, r).short || null },
     { status: intradayStatus, reading: todayChapterReadout("path", v, r).short || null },
     { status: pollStatus, reading: v ? todayChapterReadout("market", v, r).short || null : null },
     { status: boardStatus, reading: themes?.themes[0] ? `${themes.themes[0].tag} ${themes.themes[0].limit_up}` : null },
+    { status: themesStatus, reading: top2 ? `${top2.name} ${top2.limit_up}` : null },
+    { status: themesStatus, reading: null },
+    { status: themesStatus, reading: dragonTop ? dragonTop.name : null },
+    { status: themesStatus, reading: gateRead?.score != null ? `${Math.round(gateRead.score)} 分` : null },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [intradayStatus, pollStatus, boardStatus, v, r, themes]);
+  ], [intradayStatus, pollStatus, boardStatus, themesStatus, v, r, themes, top2, dragonTop, gateRead]);
   const statusText = replay ? `回放 ${(replay.date ?? "").slice(5)} ${replay.clock}` : v ? `${STAGE_TEXT[stage]} · ${v.clock.slice(0, 5)}` : "正在取行情";
   const conclusion = todayConclusion(stage, v, r);
   const tone = conclusion.mood === "hot" ? "strong" : conclusion.mood === "cold" ? "weak" : "neutral";
@@ -133,7 +141,7 @@ export function TodayImmersive() {
       {replay && !locked && <ReplayBar replay={replay} compact />}
       <WatchDataProvider value={ctx}>
         <main className="imm-stage" data-tone={tone} aria-label={`${TODAY_SCENES[state.scene]!.title}场景`}>
-          {locked ? <LockScreen now={lockNow} page="immersive" />
+          {locked ? <LockScreen page="immersive" />
             : mountedScenes(state.scene, shell.keep, TODAY_SCENE_COUNT).map(id => (
               <SceneSlide key={id} offset={sceneOffset(id, state.scene, TODAY_SCENE_COUNT)} enterFrom={shell.dir} covered={Boolean(focused)}>
                 <SceneGrid scene={TODAY_SCENE_DEFS[id]!} mode={mode} page={id === state.scene ? state.page : 0} ctx={ctx} onExpand={expand} />

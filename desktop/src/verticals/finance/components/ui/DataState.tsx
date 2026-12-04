@@ -37,7 +37,13 @@ export interface DataStateProps {
 function errorText(e: unknown): string {
   if (e == null || e === false) return "";
   if (typeof e === "string") return e;
-  if (e instanceof Error) return e.message;
+  if (e instanceof Error) return typeof e.message === "string" ? e.message : errorText(e.message);
+  // 不是文字的错误（接口回的对象）：有 message / reason 就用它，否则只说没取到，不把 [object Object] 写到页面上
+  if (typeof e === "object") {
+    const o = e as { message?: unknown; reason?: unknown; error?: unknown };
+    const inner = [o.message, o.reason, o.error].find(x => typeof x === "string" && x.trim()) as string | undefined;
+    return inner ?? "原因不明";
+  }
   return String(e);
 }
 

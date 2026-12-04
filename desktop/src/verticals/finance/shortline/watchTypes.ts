@@ -22,6 +22,8 @@ export interface WatchView {
   turnover: { date: string; rows: (WatchRow & { rank: number })[] } | null;
   bigcap: { total: number; date: string; refreshed_at: string | null; top: WatchRow[]; bottom: WatchRow[] } | null;
   alerts: WatchAlert[];
+  /** 当日盯盘事件（风向标涨跌停、大盘、题材等级升降、新题材、持仓状态变化），新的在前；类型在文件后面 */
+  events?: WatchEvent[];
   notes: string[];
   rules: { surge_pct: number; window_min: number; cooldown_min: number };
   source: string;
@@ -101,6 +103,8 @@ export interface ThemeLimitsData {
   date: string; prev_date: string | null; settled: boolean;
   total_limit_up: number; reason_covered: number; reason_note: string;
   themes: ThemeColumn[]; priced: number;
+  /** 回放的精简帧拼出来的：只有各题材的涨停家数和最高板，没有个股 */
+  lite?: boolean;
 }
 export type RankBoard = "all" | "main" | "chinext" | "star" | "bse";
 export interface RankRow { code: string; name: string; price: number; pct: number; amount_yuan: number | null; speed_pct: number | null }
@@ -179,15 +183,29 @@ export interface ThemeMembers { ranked: MemberRow[]; others: MemberRow[]; priced
 
 // ---- 开仓读数与持仓健康分（后端 open_gate.ts）
 export interface GateItem { id: string; label: string; raw: number | null; unit: string; lo: number; hi: number; weight: number; score: number | null; note: string | null }
-export interface GateRule { id: string; label: string; value: number | null; threshold: number; hit: boolean | null }
-export type GateVerdict = "long" | "short" | "neutral" | "blocked";
+/** value：数值读数原样；布尔读数是 1 / 0。threshold：阈值（布尔规则是 1 / 0） */
+/** op：比较符（is 是布尔规则，value / threshold 是 1 / 0）；unit：读数单位，和回测战法开仓判定的单位一致 */
+export interface GateRule { id: string; label: string; op?: string; unit?: string; value: number | null; threshold: number; hit: boolean | null }
+export interface GateCriterion { id: string; label: string; op?: string; unit?: string; raw: number | null; met: boolean | null }
+export type GateDay = "long" | "short" | "neutral";
+export type GateVerdict = GateDay | "blocked";
+export type GateRisk = "low" | "mid" | "high";
 export interface GateRead {
+  /** 情绪指数（0–100）和它落在五档里的哪一档 */
   score: number | null; band: number | null; band_label: string | null;
+  /** 绝对规则触发时是 blocked，否则同 day.verdict */
   verdict: GateVerdict | null; verdict_label: string;
+  /** 情绪指数的打分明细 */
   items: GateItem[]; rules: GateRule[];
-  /** 能算的项的权重合计 ÷ 全部权重 */
+  /** 情绪指数里能算的项的权重合计 ÷ 全部权重 */
   coverage: number;
   reason: string | null;
+  /** 多空日判定：满足几条、几条不知道。以前落盘的定格和旧回放帧里没有 day / open / blocked / statement */
+  day?: { verdict: GateDay | null; label: string | null; met: number; unknown: number; total: number; long_min: number; short_max: number; criteria: GateCriterion[] };
+  /** 开仓打分和风险档 */
+  open?: { score: number | null; items: GateItem[]; coverage: number; risk: GateRisk | null; risk_label: string | null };
+  blocked?: boolean; blocked_text?: string | null;
+  statement?: string;
 }
 export interface HealthRead { score: number | null; parts: { id: string; label: string; delta: number }[]; tags: string[] }
 
@@ -214,7 +232,9 @@ export interface AuctionData {
 
 // ---- 视图 shortline_watch_themes（GET；POST {action:"poll", parts?, flow_source?, themes_limit?}；POST {action:"detail", kind:"theme"|"stock", code}）（后端 watch_themes.ts）
 export interface UniverseInfo { date: string | null; built_at: string | null; counts: { level1: number; level2: number; industry2: number; concept: number; stocks: number } | null; building: boolean; stale: boolean; reason: string | null; rule: string | null; source: string | null }
-export interface ThemesData { date: string; scanned_at: string; sample: number; total: { level1: number; level2: number }; level1: ThemeStat[]; level2: ThemeStat[]; truncated: boolean; notes: string[] }
+export interface ThemesData { date: string; scanned_at: string; sample: number; total: { level1: number; level2: number }; level1: ThemeStat[]; level2: ThemeStat[]; truncated: boolean; notes: string[];
+  /** 回放帧拼出来的：只有涨幅、涨停跌停家数、上涨占比、等级、成交额，没有股数等其余列 */
+  lite?: boolean }
 export type FlowSource = "tencent" | "eastmoney" | "sina";
 export interface FlowRow { code: string; name: string; level: 1 | 2 | null; pct: number | null; net_yuan: number | null; in_yuan: number | null; out_yuan: number | null; amount_yuan: number | null }
 export interface FlowSeries { date: string; codes: string[]; points: Record<string, { time: string; net_yuan: number }[]>; note: string }
@@ -226,6 +246,8 @@ export interface FlowData {
   net_in: FlowRow[]; net_out: FlowRow[]; amount: FlowRow[]; total: number;
   series: FlowSeries | null; series_reason: string | null;
   sources: { id: FlowSource; label: string; basis: string }[];
+  /** 回放帧拼出来的：只有净流入、净流出各前几名的净额 */
+  lite?: boolean;
 }
 export interface LadderRow {
   code: string; name: string; kind: string; parent_name: string | null;
@@ -250,6 +272,8 @@ export interface DragonData {
   prev_reason: string | null;
   today: { date: string; themes: DragonTheme[] };
   notes: string[];
+  /** 回放的精简帧拼出来的：只有各主线题材的龙头，没有涨停梯队和上一交易日龙头池 */
+  lite?: boolean;
 }
 export interface VaneThemeRow { code: string; name: string; pct: number | null; limit_up: number; limit_down: number; up: number; down: number; priced: number; grade: number; pullback_pct: number | null; leaders: Leader[] }
 export interface TodayVaneData {
@@ -258,6 +282,8 @@ export interface TodayVaneData {
   divergent_base_date: string | null; divergent_reason: string | null;
   market: { indices: { symbol: string; name: string; price: number | null; pct: number | null }[]; indices_reason: string | null;
     weights: { code: string; name: string; pct: number | null; float_cap_yi: number; limit_up: number; limit_down: number; up_ratio: number | null }[] };
+  /** 回放的精简帧拼出来的：题材行只有涨幅、涨停跌停家数和等级 */
+  lite?: boolean;
 }
 export interface FrozenGate { slot: "morning" | "closing"; target: string; clock: string; at: string; late: boolean; read: GateRead }
 export interface GateData {
@@ -268,9 +294,11 @@ export interface GateData {
   strongest: { code: string; name: string; pct: number | null; pullback_pct: number | null; limit_up: number; limit_down: number } | null;
   divergent: { code: string; name: string; pct: number | null; pullback_pct: number | null; limit_up: number; limit_down: number; divergence: number } | null;
   /** 昨日涨停股今天：平均涨跌幅（溢价）、下跌占比、相对日内高点的平均回落 */
-  prev_limit_up: { date: string; count: number; priced: number; avg_pct: number | null; down_share: number | null; pullback_pct: number | null } | null;
+  prev_limit_up: { date: string; count: number; priced: number; avg_pct: number | null; median_pct?: number | null; promote_rate?: number | null; down_share: number | null; pullback_pct: number | null } | null;
   mainline: { code: string; name: string; grade: number; limit_up: number; pct: number | null }[];
   notes: string[];
+  /** 回放帧拼出来的：只有读数本身（和回放到的 10:30 / 14:30 两帧），没有判据里的广度、题材明细 */
+  lite?: boolean;
 }
 export type ThemesPart = "themes" | "flow" | "ladder" | "dragon" | "vane" | "gate" | "auction";
 export interface WatchThemesView {
@@ -370,6 +398,8 @@ export interface ReplayFrame {
   board?: { breadth: BreadthData | null; themes: ThemeLimitsData | null; ranks: RanksData | null; vane: VaneData | null };
   /** 实时连板天梯：今天的涨停梯队和每只此刻的价格、涨幅、在不在涨停价 */
   board_ladder?: { date: string; settled: boolean; total: number; levels: { boards: number; stocks: ReplayLadderStock[] }[] } | null;
+  /** 昨日梯队（上一交易日的涨停股）此刻的报价：实时连板天梯、昨日梯队、竞价最强回放时用 */
+  cohort?: { sample_date: string; rows: { code: string; name: string; boards: number; label: string; sector: string; price: number | null; pct: number | null; at_limit: boolean | null }[] } | null;
   /** 行情池：自选和持有的票此刻的公开报价（不带股数、成本）。只在本机，不进 AI */
   pool?: { personal: true; watch: ReplayPoolRow[]; holdings: ReplayPoolRow[] } | null;
   /** 开仓读数全文（打分明细、绝对规则） */
@@ -409,6 +439,8 @@ export interface LockState {
   unlocked_until: string | null;
   /** 今天是不是交易日；basis 写明是交易日历说的还是按星期几估的 */
   trading_day: boolean; trading_day_basis: "calendar" | "weekday";
+  /** 日历没取到、trading_day 是按星期几估的时候写明（节假日可能被当成交易日）；其余是 null */
+  trading_day_note?: string | null;
 }
 export interface LockView { config: LockConfig; state: LockState; temp: { from: string; until: string; reason: string | null } | null; records: LockRecord[]; unlock_phrase: string; unlock_reason_min: number; now: string }
 /** 页面的整份版面文档：服务端只看 items 的基本形状，别的原样存 */
@@ -450,14 +482,16 @@ export interface WatchConfig {
     new_theme_top: number; new_theme_min_limit_up: number; new_theme_after: string;
   };
   gate: {
-    /** 打分明细：每项把原始值线性映射到 0–100（lo 记 0 分、hi 记 100 分，超出截断），再按权重加权平均 */
+    /** 情绪指数的打分项（读数名 → 权重和锚点）：lo 记 0 分、hi 记 100 分（lo 大于 hi 表示越小越好） */
     items: Record<string, { weight: number; lo: number; hi: number }>;
-    /** 五档的下界（从低到高第 2–5 档） */
-    bands: number[];
-    band_labels: string[];
+    bands: number[]; band_labels: string[];
+    /** 多空日判据；满足 ≥ long_min 条是多头日，满足的加不知道的 ≤ short_max 条是空头日（是条数，不是分数） */
+    criteria: { ind: string; op: string; value: number }[];
     long_min: number; short_max: number;
-    /** 绝对规则：命中任意一条，判定直接是「不满足」 */
-    abs_strongest_limit_down: number; abs_market_limit_down: number; abs_prev_limit_up_avg_pct: number; abs_up_ratio_below: number;
+    score_items: Record<string, { weight: number; lo: number; hi: number }>;
+    /** 绝对规则：命中任意一条就是 blocked */
+    rules: { ind: string; op: string; value: number }[];
+    risk_low_min: number; risk_high_max: number;
     morning_at: string; closing_at: string;
   };
   health: { base: number; pct_weight: number; pct_cap: number; above_vwap: number; below_vwap: number; below_open: number; limit_up: number; limit_down: number;
@@ -475,3 +509,19 @@ export interface WatchConfigView { config: WatchConfig; defaults: WatchConfig; c
 
 // ---- 回放回填（shortline_watch_replay 的 POST {action:"backfill"}）（后端 replay_backfill.ts）
 export interface BackfillResult { date: string; written: number; kept: number; themes: number; limit_ups: number; notes: string[] }
+
+// ---- shortline_watch_themes 的 POST {action:"stocks", codes}：一批个股的报价、市值和所属题材（后端 watch_themes.ts 的 watchStocks）
+export interface StockRead {
+  code: string; name: string; price: number | null; pct: number | null; amount_yuan: number | null;
+  float_cap_yuan: number | null;
+  /** 总市值（元）：名单快照里的总市值按现价折算，是估算 */
+  total_cap_yuan: number | null;
+  limit: LimitState;
+  theme: { code: string; name: string; level: number; grade: number; grade_label: string; pct: number | null; limit_up: number; limit_down: number } | null;
+  other_themes: string[];
+}
+export interface StocksView { quote_day: string | null; as_of: string | null; rows: StockRead[]; reason: string | null; notes: string[] }
+
+// ---- 视图 shortline_watch_picks：自选题材（后端 watch_store.ts）
+export interface ThemePick { code: string; name: string }
+export interface PicksView { themes: ThemePick[]; version: number; updated_at: string | null; limits: { themes: number } }

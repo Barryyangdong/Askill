@@ -12,7 +12,8 @@ import { CHAPTER_READOUTS, CHAPTER_RULES, panelChanges, type ChangeKey, type Cha
 
 export type ReviewSectionId = FeedSectionId;
 /** 沉浸式场景：0 总览（摘要视图，可以重复），1–6 覆盖全部面板 */
-export type SceneId = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+/** 场景编号：复盘用 0–6，盯盘的全屏看板用到 0–8 */
+export type SceneId = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 export type PanelSceneId = Exclude<SceneId, 0>;
 /** 1 核心 / 2 重要 / 3 明细 */
 export type PanelPriority = 1 | 2 | 3;

@@ -50,6 +50,13 @@
 .watch-feed-list { max-height: calc(100dvh - 300px); overflow: auto; overscroll-behavior: contain; padding: 4px 0; }
 .watch-feed-list > li { display: grid; grid-template-columns: 56px 36px minmax(0, 1fr) auto; align-items: start; gap: 8px; padding: 6px 12px; border-bottom: 1px solid hsl(var(--line)); }
 .watch-feed-list > li:last-child { border-bottom: 0; }
+/* 窄格子（看板里的小格、1280 的全屏看板）：名单来源挪到第二行末尾，不和名称、代码叠在一起 */
+.watch-feed-list { container: watch-feed / inline-size; }
+.watch-feed-list > li > .min-w-0 { overflow: hidden; }
+@container watch-feed (max-width: 460px) {
+  .watch-feed-list > li { grid-template-columns: 52px 34px minmax(0, 1fr); gap: 6px; padding: 6px 10px; }
+  .watch-feed-list > li > :last-child { grid-column: 3; }
+}
 .watch-feed-list > li:hover { background: hsl(var(--bg-2)); }
 .watch-feed-kind { padding-top: 1px; }
 
@@ -118,6 +125,12 @@
 /* 板块角标：名称后的上标小字，紧贴名称，不挤占名称的宽度 */
 .live-ladder-tag { flex: none; position: relative; top: -4px; margin-left: -2px; font-size: var(--fs-micro); line-height: 1; vertical-align: baseline; color: hsl(var(--text-3)); }
 .live-ladder-chip .live-ladder-name { overflow: hidden; text-overflow: ellipsis; }
+/* 压窄的赛道：标签里不写涨幅，名称不收缩（四个字的名称写全；更长的才省略） */
+.live-ladder-cell[data-compact] { padding: 6px 3px; }
+.live-ladder-cell[data-compact] .live-ladder-chip { gap: 2px; padding: 0 2px; }
+.live-ladder-cell[data-compact] .live-ladder-chip > span:first-child { flex: 0 1 auto; min-width: min(4em, 100%); }
+.live-ladder-chip[data-compact] { gap: 2px; padding: 0 2px; }
+.live-ladder-chip[data-compact] > span:first-child { flex: 0 1 auto; min-width: min(4em, 100%); }
 .live-ladder-pct { flex: none; margin-left: auto; font-size: var(--fs-micro); color: hsl(var(--text-2)); }
 .live-ladder-chip[data-tone="up"] .live-ladder-pct { color: hsl(var(--up)); }
 .live-ladder-chip[data-tone="down"] .live-ladder-pct { color: hsl(var(--down)); }

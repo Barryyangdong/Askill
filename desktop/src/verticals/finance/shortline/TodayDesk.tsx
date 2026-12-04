@@ -33,7 +33,7 @@ import type { IntradayResult, LadderWatchRow, WatchView } from "./watchTypes";
 import { FeedBar, type NavChapter } from "../review/feed/FeedBar";
 import { FlowChapter, FlowHero } from "../review/feed/Flow";
 import { STAGE_TEXT, TODAY_FEED, todayChapter, todayPanelsOf, type TodayChapterId, type TodayStage } from "./todayBoard";
-import { TODAY_HERO_RULE, TODAY_RULES, stageOf, todayChapterReadout, todayConclusion, todayCore } from "./todayReadings";
+import { TODAY_HERO_RULE, TODAY_RULES, stageOf, themesChapterReadout, todayChapterReadout, todayConclusion, todayCore } from "./todayReadings";
 
 export type { TodayStage };
 export { stageOf };
@@ -262,9 +262,10 @@ export function TodayDesk({ poll: pollProp, intraday: intradayProp, data: given,
   const conclusion = useMemo(() => stage ? todayConclusion(stage, v, r) : null, [stage, v, r]);
   if (!stage) return poll.error ? <DataState error={poll.error} errorTitle="今天的行情没取到" onRetry={poll.refresh} /> : <DataState loading skeleton="table" rows={8} source="行情池与报价" />;
   const chapters = TODAY_FEED[stage];
-  const readouts = Object.fromEntries(chapters.map(c => [c, c === "themes" ? boardReadout(board.view) : todayChapterReadout(c, v, r)])) as Record<TodayChapterId, ReturnType<typeof todayChapterReadout>>;
-  const pendingOf = (c: TodayChapterId) => replay ? intraday.state === "loading" && c !== "market" && c !== "themes"
-    : c === "market" ? !v : c === "themes" ? !board.view && !board.error : intraday.state === "loading";
+  const readouts = Object.fromEntries(chapters.map(c => [c, c === "themes" ? boardReadout(board.view)
+    : c === "gate" || c === "desk" ? themesChapterReadout(c, data.themes.view) : todayChapterReadout(c, v, r)])) as Record<TodayChapterId, ReturnType<typeof todayChapterReadout>>;
+  const pendingOf = (c: TodayChapterId) => replay ? intraday.state === "loading" && c !== "market" && c !== "themes" && c !== "gate" && c !== "desk"
+    : c === "market" ? !v : c === "themes" ? !board.view && !board.error : c === "gate" || c === "desk" ? !data.themes.view && !data.themes.error : intraday.state === "loading";
   const nav: NavChapter<TodayChapterId>[] = chapters.map(c => ({ id: c, title: todayChapter(c).title, short: readouts[c].short,
     state: readouts[c].sentence ? "ready" : pendingOf(c) ? "loading" : "missing" }));
   const status = v && !replay && <TodayStatusBar v={v} paused={!poll.live} error={poll.error} onRetry={poll.refresh} onOpenData={onOpenData ?? data.onOpenData} />;
