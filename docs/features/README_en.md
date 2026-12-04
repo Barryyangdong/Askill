@@ -24,7 +24,7 @@ The product UI is in Chinese.
 - **Trading modes**: under Modes → Tactic library, write buy and sell rules as tactics, picking layered conditions from 144 indicators, with optional intraday buy groups; the program backtests win rate, profit/loss ratio, where each sample went, and every trade, and can list the stocks that fit the tactic on the latest trading day (today's picks). Combine tactics with position sizing, slot limits, risk controls, and an opening gate into a mode, backtest its equity curve, and once booking is on, get a simulated book after each close and the next day's list of what the rules would do (Modes → My modes). Questions the rule editor can't express (moving averages, indicators, a single stock) go to Modes → AI backtest. The rules are yours; numbers are computed by the program, never by a model, and nothing is a stock pick. [Trading modes](research_en.md#trading-modes)
 - **Trade journal**: each trade is matched to the sentiment tier and board position on its entry day; win rates by setup and by whether you followed the plan; rule checks. Local only.
 - **Scheduled reminders**: pre-market brief, closing summary, watchlist changes, and due criteria, pushed to system notifications or Feishu, WeCom, or DingTalk groups.
-- **Data layer**: 203 data endpoints in 35 layers, 14 of them for short-term work. Runs on Windows, macOS, and Linux, or on a cloud computer opened through a link with an access token.
+- **Data layer**: 204 data endpoints in 35 layers, 14 of them for short-term work. Runs on Windows, macOS, and Linux, or on a cloud computer opened through a link with an access token.
 
 ## Primary sections
 

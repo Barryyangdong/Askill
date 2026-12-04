@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import sys
 from datetime import datetime
 
@@ -20,6 +21,11 @@ def cls_telegraph(page_size: int = 50) -> list[dict]:
     rows = []
     for item in (d.get("data") or {}).get("roll_data") or []:
         ts = item.get("ctime")
+        # level A/B 是财联社自己标的要闻档;subjects 是它给的主题,stock_list 是它点名的个股(含实时涨跌)
+        stocks = [str(s.get("StockID") or "")[-6:] for s in item.get("stock_list") or [] if re.fullmatch(r"(sh|sz|bj)\d{6}", str(s.get("StockID") or ""))]
         rows.append({"title": item.get("title", "") or item.get("brief", ""), "content": item.get("content", "") or item.get("brief", ""),
-                     "time": datetime.fromtimestamp(ts, TZ_SH).strftime("%Y-%m-%d %H:%M:%S") if ts else ""})
+                     "time": datetime.fromtimestamp(ts, TZ_SH).strftime("%Y-%m-%d %H:%M:%S") if ts else "",
+                     "id": item.get("id"), "level": item.get("level") or "", "bold": bool(item.get("bold")),
+                     "subjects": [str(x.get("subject_name")) for x in item.get("subjects") or [] if x.get("subject_name")],
+                     "stocks": stocks, "url": f"https://www.cls.cn/detail/{item['id']}" if item.get("id") else ""})
     return rows

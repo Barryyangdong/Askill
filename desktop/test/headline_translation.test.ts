@@ -70,7 +70,7 @@ test("浏览器禁用存储：读 window.localStorage 属性本身就抛错时�
   } finally {
     if (old) Object.defineProperty(globalThis, "window", old); else Reflect.deleteProperty(globalThis, "window");
   }
-  const page = readFileSync(new URL("../src/verticals/finance/pages/Intel.tsx", import.meta.url), "utf8");
+  const page = readFileSync(new URL("../src/verticals/finance/components/OverseasNewsPanel.tsx", import.meta.url), "utf8");
   assert.ok(!page.includes("window.localStorage"), "资讯页不直接碰 window.localStorage");
   assert.equal((page.match(/storageObject\(\)/g) ?? []).length, 2, "读、写缓存都走兜底");
 });

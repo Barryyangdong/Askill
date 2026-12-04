@@ -1,0 +1,153 @@
+/**
+ * 快讯打标:给每条快讯配上题材和点名个股。全是确定性匹配,不经过模型。
+ *
+ * 题材词表 = 当天涨停原因里的题材(同花顺强势股标签) + 题材名单(腾讯 / 东财板块,已滤掉属性类概念)。
+ * 匹配规则(写在条目上,用户看得到命中的是哪个词):
+ *   - 源站给的主题(财联社 subjects)和题材词表**同名**才收,via=源站
+ *   - 标题或正文里出现题材全称,via=正文;排除表里的泛词不收
+ *   - 个股:源站点名的代码(财联社 / 东财)via=源站;标题或正文出现股票**全称**(至少 3 个字)via=正文
+ *   - 公司名和来源名撞上的(东方财富)只认源站点名,不按正文匹配
+ * 不做的:不按成分股反推题材(一只票属于几十个概念,反推会把一条消息贴满标签)。
+ */
+
+import type { FlashItem, StockTag, ThemeTag } from "../contract/news.ts";
+export type { FlashItem, StockTag, ThemeTag };
+export interface TagDict {
+  /** 题材名(去重);越长越先匹配,命中长词后不再收被它包含的短词(「固态电池」不再另收「电池」) */
+  themes: string[];
+  /** 股票全称 → 六位代码 */
+  names: Map<string, string>;
+  /** 六位代码 → 全称 */
+  codes: Map<string, string>;
+}
+
+/** 泛词:出现在快讯里几乎不说明题材 */
+export const THEME_STOP = new Set([
+  "融资融券", "转融券标的", "沪股通", "深股通", "标普道琼斯", "富时罗素", "MSCI中国", "QFII重仓", "基金重仓", "社保重仓", "证金持股",
+  "预盈预增", "预亏预减", "业绩预增", "破净股", "低价股", "高送转", "次新股", "ST股", "国企改革", "央企改革", "专精特新", "创业板综",
+  "昨日涨停", "昨日连板", "昨日触板", "大盘", "中盘", "小盘", "A股", "港股", "美股", "其他", "公告", "互动平台", "回购", "增持", "减持",
+]);
+/** 和来源、常用词同名的公司:只认源站点名 */
+const NAME_STOP = new Set(["东方财富", "同花顺", "华尔街见闻", "财联社", "中国中免"]);
+
+const SHORT_THEME_MIN = 2;
+const NAME_MIN = 3;
+
+export function normName(s: string): string {
+  return s.replace(/\s+/g, "").replace(/^(\*?ST|N|C|XD|XR|DR)(?=[一-龥])/, "");
+}
+
+export function buildDict(input: { themes: Iterable<string>; stocks: Iterable<[code: string, name: string]> }): TagDict {
+  const themes = [...new Set([...input.themes].map((t) => t.trim()).filter((t) => t.length >= SHORT_THEME_MIN && !THEME_STOP.has(t)))]
+    .sort((a, b) => b.length - a.length || a.localeCompare(b, "zh-CN"));
+  const names = new Map<string, string>();
+  const codes = new Map<string, string>();
+  for (const [raw, nm] of input.stocks) {
+    const code = String(raw).slice(-6);
+    if (!/^\d{6}$/.test(code) || !nm) continue;
+    const name = normName(nm);
+    codes.set(code, name);
+    if (name.length >= NAME_MIN && !NAME_STOP.has(name) && !names.has(name)) names.set(name, code);
+  }
+  return { themes, names, codes };
+}
+
+/** 在文本里找词:长词优先,被已命中长词覆盖的位置不再算短词 */
+function findTerms(text: string, terms: Iterable<string>): string[] {
+  const taken: [number, number][] = [];
+  const hit: string[] = [];
+  for (const t of terms) {
+    let from = 0;
+    while (true) {
+      const i = text.indexOf(t, from);
+      if (i < 0) break;
+      const j = i + t.length;
+      if (!taken.some(([a, b]) => i < b && j > a)) {
+        taken.push([i, j]);
+        if (!hit.includes(t)) hit.push(t);
+      }
+      from = i + 1;
+    }
+  }
+  return hit;
+}
+
+export function tagItem(it: FlashItem, dict: TagDict): { themes: ThemeTag[]; stocks: StockTag[] } {
+  const text = `${it.title}\n${it.content}`;
+  const themeSet = new Set(dict.themes);
+  const themes: ThemeTag[] = [];
+  for (const s of it.src_themes) if (themeSet.has(s) && !themes.some((t) => t.name === s)) themes.push({ name: s, via: "源站" });
+  for (const t of findTerms(text, dict.themes)) if (!themes.some((x) => x.name === t)) themes.push({ name: t, via: "正文" });
+
+  const stocks: StockTag[] = [];
+  for (const c of it.src_stocks) {
+    const code = c.slice(-6);
+    if (/^\d{6}$/.test(code) && !stocks.some((s) => s.code === code)) stocks.push({ code, name: dict.codes.get(code) ?? code, via: "源站" });
+  }
+  // 股票名按长度从长到短找,避免「中国中铁」里再命中「中国铁」之类
+  const byLen = [...dict.names.keys()].sort((a, b) => b.length - a.length);
+  for (const n of findTerms(text, byLen)) {
+    const code = dict.names.get(n)!;
+    if (!stocks.some((s) => s.code === code)) stocks.push({ code, name: n, via: "正文" });
+  }
+  return { themes: themes.slice(0, 6), stocks: stocks.slice(0, 8) };
+}
+
+// ---------------------------------------------------------------- 存档合并(跨轮去重)
+
+const PREFIX = /^(财联社|格隆汇|智通财经|华尔街见闻)?\d{1,2}月\d{1,2}日(电|讯)?[,，:：]?/;
+function bigrams(s: string): Set<string> {
+  const t = s.replace(PREFIX, "").replace(/[\s\p{P}\p{S}]+/gu, "");
+  const out = new Set<string>();
+  for (let i = 0; i < t.length - 1; i++) out.add(t.slice(i, i + 2));
+  return out;
+}
+export function similarity(a: string, b: string): number {
+  const x = bigrams(a), y = bigrams(b);
+  if (!x.size || !y.size) return 0;
+  let inter = 0;
+  for (const g of x) if (y.has(g)) inter++;
+  return inter / (x.size + y.size - inter);
+}
+export const DEDUP_MINUTES = 30;
+export const DEDUP_SIMILARITY = 0.5;
+const tsOf = (t: string) => Date.parse(`${t.slice(0, 10)}T${t.slice(11, 19)}+08:00`);
+
+/**
+ * 把新取到的一批并进存档:同 id 的更新;不同来源、30 分钟内、相似度 ≥ 0.5 的算同一事件,并进早的那条。
+ * 和取数层 news_flash.merge 同一条规则 —— 这里管的是「上一轮已经存了、这一轮另一源才发」的情形。
+ */
+export function mergeInto(archive: FlashItem[], incoming: FlashItem[]): FlashItem[] {
+  const byId = new Map(archive.map((x) => [x.id, { ...x, also: [...x.also] }]));
+  const list = [...byId.values()];
+  for (const it of [...incoming].sort((a, b) => a.time.localeCompare(b.time))) {
+    const same = byId.get(it.id);
+    if (same) { Object.assign(same, { ...it, also: [...new Set([...same.also, ...it.also])] }); continue; }
+    const t = tsOf(it.time);
+    const text = it.title + it.content.slice(0, 80);
+    const twin = list.find((k) => k.source !== it.source && !k.also.includes(it.source) && Math.abs(tsOf(k.time) - t) <= DEDUP_MINUTES * 60_000
+      && similarity(text, k.title + k.content.slice(0, 80)) >= DEDUP_SIMILARITY);
+    if (twin) {
+      twin.also = [...new Set([...twin.also, it.source, ...it.also])];
+      twin.important ||= it.important;
+      twin.src_themes = [...new Set([...twin.src_themes, ...it.src_themes])];
+      twin.src_stocks = [...new Set([...twin.src_stocks, ...it.src_stocks])];
+      if (it.time < twin.time) twin.time = it.time;
+      continue;
+    }
+    const fresh = { ...it, also: [...it.also] };
+    byId.set(it.id, fresh);
+    list.push(fresh);
+  }
+  return list.sort((a, b) => b.time.localeCompare(a.time));
+}
+
+/** 消息发出到封板隔了几分钟;封板在消息之前或不在同一天返回 null */
+export function minutesToSeal(newsTime: string, sealHms: string | null | undefined): number | null {
+  if (!sealHms || !/^\d{2}:?\d{2}:?\d{2}$/.test(sealHms)) return null;
+  const s = sealHms.replace(/:/g, "");
+  const seal = Date.parse(`${newsTime.slice(0, 10)}T${s.slice(0, 2)}:${s.slice(2, 4)}:${s.slice(4, 6)}+08:00`);
+  const t = tsOf(newsTime);
+  if (!Number.isFinite(seal) || !Number.isFinite(t) || seal < t) return null;
+  return Math.round((seal - t) / 60_000);
+}

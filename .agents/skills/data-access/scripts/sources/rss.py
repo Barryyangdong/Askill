@@ -14,7 +14,7 @@ from email.utils import parsedate_to_datetime
 from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from common import UA  # noqa: E402
+from common import TZ_SH, UA  # noqa: E402
 from sources._http import http_get  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -54,7 +54,9 @@ def _parse_date(s: str) -> Optional[datetime]:
 
 
 def parse_feed(content: bytes, limit: int = 20) -> list[dict]:
-    """RSS 2.0 / Atom → [{title, link, published(ISO UTC), summary}]"""
+    """RSS 2.0 / Atom → [{title, link, published(北京时间 YYYY-MM-DD HH:MM), summary}]
+
+    🔴 换算成北京时间再截到分钟:原来存 UTC 再只取日期,北京时间 0–8 点的条目会落到前一天。"""
     root = ET.fromstring(content)
     items = []
     for it in root.iter():
@@ -68,7 +70,7 @@ def parse_feed(content: bytes, limit: int = 20) -> list[dict]:
         pub = _parse_date(_text(it, "pubDate", "atom:published", "atom:updated", "dc:date"))
         summary = unescape(re.sub(r"<[^>]+>", "", _text(it, "description", "atom:summary", "atom:content")))[:300]
         if title:
-            items.append({"title": title.strip(), "link": link, "published": pub.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M") if pub else "", "summary": summary})
+            items.append({"title": title.strip(), "link": link, "published": pub.astimezone(TZ_SH).strftime("%Y-%m-%d %H:%M") if pub else "", "summary": summary})
         if len(items) >= limit:
             break
     return items
@@ -110,7 +112,7 @@ def rss_news(industry: Optional[str] = None, sources: Optional[list] = None, per
             failures.append({"source": r["source"], "error": r.get("error")})
             continue
         for it in r["items"]:
-            if it["published"] and datetime.strptime(it["published"], "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc) < cutoff:
+            if it["published"] and datetime.strptime(it["published"], "%Y-%m-%d %H:%M").replace(tzinfo=TZ_SH) < cutoff:
                 continue
             hit = [k for k in red if k in (it["title"] + it.get("summary", ""))]
             items.append({"source": r["source"], "industry": r["industry"], **it, "redline": hit})

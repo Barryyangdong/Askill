@@ -10,7 +10,7 @@ export const GROUP_ORDER: string[] = [GROUPS.recent, GROUPS.stock, GROUPS.theme,
 
 /** 页面名的拼音首字母（没有拼音库：手写一份，页面就这么多）。改了导航里的名字要跟着改，测试守着每页都有。 */
 const PINYIN: Record<string, string> = {
-  盯盘: "dp dingpan", 市场资讯: "sczx zixun", 随身看板: "ssbk", 今日: "jr jinri", 盯盘回看: "dphk jjypz jingjia 竞价与盘中",
+  盯盘: "dp dingpan", 市场资讯: "sczx zixun kx kuaixun 快讯 xxt 消息台 dianbao 电报", 随身看板: "ssbk", 今日: "jr jinri", 盯盘回看: "dphk jjypz jingjia 竞价与盘中",
   盘面: "pm panmian", 题材: "tc ticai", "AI 解读": "aijd jiedu rb zb 日报 周报", 历史与统计: "lsytj tj tongji",
   个股: "gg gegu hq gghq 行情", 产业链: "cyl chanye tcycy",
   我的模式: "wdms ms msyj moshi 模式研究 账本 记账 模拟盘", 战法库: "zfk zhanfa zf tjsx tiaojian 条件筛选 xuangu 选股 jdzf 经典战法", "AI 回测": "aihc huice hc lsyz lssy 历史验证",
@@ -40,6 +40,9 @@ const EXTRA_PAGES: { to: string; label: string; sub?: string; keywords: string[]
   { to: "/workbench?tab=research", label: "个股 · 深度研究", sub: "个股", keywords: ["ggsdyj", "sdyj", "ggyj", "shendu", "个股研究", "研究"] },
   { to: "/workbench?tab=debate", label: "个股 · 多空辩论", sub: "个股", keywords: ["ggdkbl", "dkbl", "dkgd", "duokong", "多空观点", "辩论"] },
   { to: "/sectors/ai-computing?view=signal", label: "产业信号", sub: "产业链", keywords: ["cyxh", "xinhao", "gpu", "算力", "租金"] },
+  { to: "/sectors/ai-computing?view=overseas", label: "海外产业线索", sub: "产业链", keywords: ["hwcyxs", "haiwai", "赛道资讯", "sdzx", "rss", "海外"] },
+  { to: "/intel/filings", label: "我的票 · 公告与新闻", sub: "市场资讯", keywords: ["wdp", "gonggao", "公告", "xinwen", "新闻"] },
+  { to: "/intel/outside", label: "政策与外围", sub: "市场资讯", keywords: ["zcywr", "xwlb", "新闻联播", "waiwei", "外盘", "事件概率", "sjgl"] },
   { to: "/modes/tactics?new=1", label: "新建战法", sub: "战法库", keywords: ["xjzf", "xinjian", "xzzf", "新增战法", "写战法"] },
   { to: "/notes", label: "研究记录", sub: "资料库", keywords: ["yjjl", "biji", "笔记"] },
   { to: "/my-stocks?tab=all", label: "我的股票 · 总览", sub: "我的", keywords: ["wdgpzl", "zl", "zonglan", "总览"] },

@@ -480,7 +480,15 @@ def eastmoney_global_news(page_size: int = 50) -> list[dict]:
     import uuid
     params = {"client": "web", "biz": "web_724", "fastColumn": "102", "sortEnd": "", "pageSize": str(page_size), "req_trace": str(uuid.uuid4())}
     d = em_json("https://np-weblist.eastmoney.com/comm/web/getFastNewsList", params=params, headers={"User-Agent": UA, "Referer": "https://kuaixun.eastmoney.com/"}, timeout=10)
-    return [{"title": it.get("title", ""), "summary": (it.get("summary", "") or "")[:200], "time": it.get("showTime", "")} for it in (d.get("data") or {}).get("fastNewsList") or []]
+    rows = []
+    for it in (d.get("data") or {}).get("fastNewsList") or []:
+        # stockList 形如 "1.603169"(沪) / "0.300750"(深) / "90.BK1161"(板块) / "105.NVDA"(美股):只收 A 股六位代码
+        stocks = [x.split(".", 1)[1] for x in it.get("stockList") or [] if isinstance(x, str) and x.split(".", 1)[0] in ("0", "1") and len(x.split(".", 1)[-1]) == 6]
+        code = str(it.get("code") or "")
+        rows.append({"title": it.get("title", ""), "summary": (it.get("summary", "") or "")[:200], "time": it.get("showTime", ""),
+                     "id": code, "important": it.get("titleColor") == 3, "stocks": stocks,
+                     "url": f"https://finance.eastmoney.com/a/{code}.html" if code else ""})
+    return rows
 
 
 # ---------- 6.3 个股基本面 ----------

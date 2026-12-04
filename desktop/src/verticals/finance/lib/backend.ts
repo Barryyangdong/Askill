@@ -37,6 +37,7 @@ import type { ReportPreview, ReportRemoved, ReportSummary, ReportUploadRequest }
 import type { ChatConfirmResearchRequest, ChatProgress, ChatRequest, ChatResponse } from "../../../../../orchestrator/src/contract/chat.ts";
 import type { PageQueryRequest, PageResult as PageResultContract } from "../../../../../orchestrator/src/contract/page.ts";
 import type { CodeBuddyConnectJob, CodeBuddyConnectRequest, CodeBuddyPathRequest, LocalAgentStatus, WorkBuddyHandoffState } from "../../../../../orchestrator/src/contract/local_agents.ts";
+import type { DigestStartRequest, DigestVersion, DigestWindow, NewsDesk, NewsReview } from "../../../../../orchestrator/src/finance/contract/news.ts";
 import type { ShortlineAiCancelRequest, ShortlineAiStartRequest, ShortlineViewQuery, ShortlineIntradayCaptureRequest, ShortlineViewId, ShortlineVerifySaveRequest, ShortlineWatchPollRequest } from "../../../../../orchestrator/src/finance/contract/shortline.ts";
 export type { CodeBuddyConnectJob, LocalAgentStatus, ShortlineViewId };
 export type { AlertDiff, RunListItem } from "../../../../../orchestrator/src/contract/research.ts";
@@ -67,6 +68,8 @@ const SAFE_AGENT_MESSAGE_CODES = new Set([
   "bad_translation_items", "bad_translation_output", "report_citation_invalid",
   // 探针「有响应但没回填令牌」是可行动的产品文案(换个守结构化输出的模型),不能吞成「连接失败」(Codex r1 P2)
   "probe_bad_output", "bad_probe_request",
+  // 消息解读:没存档 / 两稿都没过核对,是产品文案,照原话给用户
+  "no_news", "digest_rejected", "agent_required", "ai_source_changed",
   "chat_engine_unsupported", "chat_engine_missing", "chat_capacity", "chat_busy", "chat_cancelled", "timeout",
   "agent_quota", "agent_not_installed", "agent_busy", "agent_timeout", "agent_output_too_large",
   "agent_bad_output", "agent_failed", "agent_empty_output", "agent_cancelled", "agent_start_failed",
@@ -114,7 +117,9 @@ const isAgentPath = (path: string): boolean =>
   path === "/chat" || path.startsWith("/chat/") || path.startsWith("/tasks") || path === "/research" || path.startsWith("/debate") ||
   path === "/import" || path === "/llm-probe" || path === "/translate-headlines" || path.startsWith("/guided-tool/") ||
   // 情绪复盘 · AI 复盘 / AI 周报的开工 / 停止(只认 POST 那个不带查询串的地址;按日期查进度的 GET 是普通视图)
-  path === "/view/shortline_review" || path === "/view/shortline_weekly_review";
+  path === "/view/shortline_review" || path === "/view/shortline_weekly_review" ||
+  // 消息台 · 消息解读(POST 生成;GET 带查询串看版本是普通视图)
+  path === "/view/news_digest";
 
 export type TaskMode = "auto" | "quick" | "deep";
 export type TaskRouteTarget = "deterministic" | "quick" | "deep";
@@ -503,6 +508,21 @@ export const backend = {
     call<{ result: unknown; view: JournalView }>("/view/journal", { method: "POST", body: JSON.stringify(body) }),
   journalExtra: <T>(id: "journal_excursion" | "journal_attribution" | "journal_env", signal?: AbortSignal) => call<T>(`/view/${id}`, { signal }),
 
+  /** 消息台:快讯流(带题材 / 个股标签与盘面反应);今天会顺带取一轮,refresh=true 强制重取 */
+  newsDesk: (opts: { day?: string; refresh?: boolean } = {}, signal?: AbortSignal) =>
+    call<NewsDesk>(`/view/news_desk?${new URLSearchParams({ ...(opts.day ? { day: opts.day } : {}), ...(opts.refresh ? { refresh: "1" } : {}) })}`, { signal }),
+  /** 收盘消息复盘:当天每个涨停题材对应的快讯 */
+  newsReview: (date: string, signal?: AbortSignal) => call<NewsReview>(`/view/news_review?date=${encodeURIComponent(date)}`, { signal }),
+  /** 消息解读已存版本(新的在前) */
+  newsDigests: (day: string, signal?: AbortSignal) => call<{ day: string; versions: DigestVersion[] }>(`/view/news_digest?day=${encodeURIComponent(day)}`, { signal }),
+  /** 生成一版消息解读:先确认选中的本地订阅能用,再带上 AI 配置 */
+  newsDigestStart: async (day: string, window: DigestWindow, signal?: AbortSignal) => {
+    const runtime = requestRuntime();
+    await ensureSelectedLocalAgentReady(runtime.llm, signal);
+    signal?.throwIfAborted();
+    return call<DigestVersion>("/view/news_digest", { method: "POST", signal,
+      body: JSON.stringify({ action: "start", day, window, llm: runtime.llm, executionMode: runtime.executionMode } satisfies DigestStartRequest) });
+  },
   reviewTiers: (opts: { date: string; refresh?: boolean }) =>
     call<ReviewTiersResult>(`/view/review_tiers?date=${encodeURIComponent(opts.date)}${opts.refresh ? "&refresh=1" : ""}`),
   /** 财报前瞻与复盘:A 股 6 位代码 / 港股 / 美股代码;refresh=true 全部重取 */

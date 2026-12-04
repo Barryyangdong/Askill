@@ -26,6 +26,13 @@ const newsQuery = cachedQuery<Article[], string>({
   key: day => queryKeys.market.theme("news", day),
   id: day => day,
   fetch: async (day, { signal }) => {
+    // 先读消息台存档（三源合流、和市场资讯同一份）；那天没存档（工作台没开着）再翻华尔街见闻
+    try {
+      const desk = await backend.newsDesk({ day }, signal);
+      const rows = desk.items.filter(i => i.time.startsWith(day) && i.time <= day + " 15:00:00" && /^https:\/\//.test(i.url))
+        .map(i => ({ date: i.time, title: i.title, link: i.url, source: i.also.length ? `${i.source}（另有 ${i.also.join("、")}）` : i.source }));
+      if (rows.length) return rows;
+    } catch (e) { if (signal?.aborted) throw e; }
     let cursor = Math.floor(Date.parse(day + "T15:00:01+08:00") / 1000);
     const rows: Article[] = [];
     for (let page = 0; page < 3; page++) {
@@ -95,7 +102,7 @@ function NewsList({ day, name, members }: { day: string; name: string; members: 
   const sorted = [...unique.values()].sort((a, b) => b.date.localeCompare(a.date));
   return <section className="glass min-w-0 space-y-2 p-4">
     <h3 className="text-sm font-semibold">题材消息与成分股公告</h3>
-    <p className="text-xs text-muted-foreground">{day} · 当日收盘前最多 90 条 A 股快讯，按题材、股票名称或代码匹配。每股最多 30 条同日公告，含盘后披露。</p>
+    <p className="text-xs text-muted-foreground">{day} · 当日收盘前的 A 股快讯（和市场资讯同一份存档；那天没存档时取华尔街见闻最多 90 条），按题材、股票名称或代码匹配。每股最多 30 条同日公告，含盘后披露。</p>
     {sorted.length > 0 && <ul className="divide-y divide-border/60">{sorted.map(row =>
       <li key={row.link} className="space-y-1 py-2"><a href={row.link} target="_blank" rel="noreferrer" className="text-sm hover:text-1 hover:underline">{row.title}</a>
         <p className="text-xs text-muted-foreground">{row.source} · {row.date}{row.code && " · " + (stocks.get(row.code) || row.code)}</p>

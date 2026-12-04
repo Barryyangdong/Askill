@@ -23,12 +23,3 @@ test('资料与研究记录首屏显示读取状态而不是错误空态',async(
   assert.match(notes,/正在同步研究记录/);assert.doesNotMatch(notes,/还没有记录。在/);
  });
 });
-test('事件概率在失败和空结果时保留刷新并区分覆盖',async()=>{
- await withRenderer(async r=>{
-  const {EventsStatus}=await r.load('/src/verticals/finance/components/EventsStatus.tsx');
-  const props={loading:false,refreshing:false,refresh:()=>{},staleNote:null};
-  const failed=textOf(r.html(EventsStatus,{...props,data:null,err:'离线'}));assert.match(failed,/离线/);assert.match(failed,/刷新/);
-  const partial=textOf(r.html(EventsStatus,{...props,data:{items:[],partial:true,updated:'t'},err:null,staleNote:'刷新失败，保留存档'}));assert.match(partial,/不完整/);assert.match(partial,/存档/);assert.match(partial,/刷新/);
-  const empty=textOf(r.html(EventsStatus,{...props,data:{items:[],partial:false,updated:'t'},err:null}));assert.match(empty,/没有符合条件/);
- });
-});

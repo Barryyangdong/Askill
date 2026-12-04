@@ -1,4 +1,3 @@
-import { digestIdentity } from '../src/verticals/finance/lib/digestIdentity.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -56,13 +55,6 @@ test('引用地址变化关闭旧预览，并在资料重读后打开新引用',
  run();assert.equal(c.panel,'A');c.linkedReport=null;run();assert.equal(c.panel,null);c.linkedReport='A';run();c.linkedReport='B';run();assert.equal(c.panel,null);assert.match(c.citationError,/无法打开/);c.reports=[{id:'A'},{id:'B'}];run();assert.equal(c.panel,'B');
 });
 
-test('赛道要点晚到内容保留在原资讯批次并记录真实来源',async()=>{
- const pending:any[]=[];const state:any={};const c:any={digestIdentity,data:{generated_at:'A'},digestRuns:{current:new Map()},hasLlm:()=>true,translationCache:{current:new Map()},displayedHeadlineTranslation:()=>null,ApiError:class extends Error{},chatStream:async(_m:any,_ctx:any,callbacks:any)=>new Promise<void>(resolve=>pending.push({callbacks,resolve})),setDigests:(fn:any)=>Object.assign(state,fn(state))};
- const gen=vm.runInNewContext(handler('Intel','genDigest'),c);const ia={key:'ai',name:'AI',items:[{time:'t',source:'s',title:'旧',url:'https://old.example/a'}]};const ib={key:'ai',name:'AI',items:[{time:'t',source:'s',title:'新',url:'https://new.example/b'}]};const a=gen(ia);
- c.data={generated_at:'A'};const b=gen(ib);
- pending[1].callbacks.onDelta('新要点');pending[1].resolve();await b;pending[0].callbacks.onDelta('旧要点');pending[0].resolve();await a;
- assert.equal(state[digestIdentity(ib)].text,'新要点');assert.equal(state[digestIdentity(ia)].text,'旧要点');assert.match(state[digestIdentity(ia)].sources,/https:\/\/old.example\/a/);
-});
 
 test('弹窗下载失败反馈留在当前预览，重试成功清除反馈',async()=>{
  const c:any={previewSequence:{current:1},downloadSequence:{current:0},setDownloadError:()=>{},panel:{kind:'preview',report:{id:'r',name:'报告'}},ApiError:class extends Error{},setPanel:(fn:any)=>{c.panel=fn(c.panel);},setErr:()=>{},downloadReport:async()=>{throw Error('offline');}};
@@ -74,12 +66,9 @@ test('旧引用正文请求迟到不会覆盖新预览',async()=>{
 });
 test('公告切换新闻保留看的那只股票',()=>{
  const source=ts.createSourceFile('Intel',fs.readFileSync(new URL('../src/verticals/finance/pages/Intel.tsx',import.meta.url),'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let expr='';
- const visit=(n:ts.Node)=>{if(ts.isJsxAttribute(n)&&n.name.getText(source)==='onClick'&&n.initializer&&n.initializer.getText(source).includes('navigate(`/intel/${key}'))expr=(n.initializer as ts.JsxExpression).expression!.getText(source);ts.forEachChild(n,visit);};visit(source);assert.ok(expr);
- let target='';const c={navigate:(url:string)=>{target=url;},key:'news',focused:'600001',params:new URLSearchParams('symbol=600001&group=2&firstSymbol=600000')};vm.runInNewContext(ts.transpileModule(`(${expr})`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c)();
- const q=new URLSearchParams(target.split('?')[1]);assert.equal(target.split('?')[0],'/intel/news');assert.equal(q.get('symbol'),'600001');
-});
-test('同一顶层时间、不同赛道来源的要点不会共用',async()=>{
- const {digestIdentity}=await import('../src/verticals/finance/lib/digestIdentity.ts');const a={key:'gpu',items:[{time:'t',source:'s',title:'标题',url:'https://a.example'}]};const b={...a,items:[{...a.items[0],url:'https://b.example'}]};assert.notEqual(digestIdentity(a),digestIdentity(b));assert.equal(digestIdentity(a),digestIdentity({...a}));
+ const visit=(n:ts.Node)=>{if(ts.isVariableDeclaration(n)&&n.name.getText(source)==='go'&&n.initializer)expr=n.initializer.getText(source);ts.forEachChild(n,visit);};visit(source);assert.ok(expr);
+ let target:any='';const params=new URLSearchParams('symbol=600001&group=2&firstSymbol=600000');const c={navigate:(to:any)=>{target=to;},focused:'600001',params};vm.runInNewContext(ts.transpileModule(`(${expr})('news')`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);
+ assert.equal(target.pathname,'/intel/news');const q=new URLSearchParams(target.search.slice(1));assert.equal(q.get('symbol'),'600001');assert.equal(q.get('group'),'2');
 });
 test('正文回包不会抹掉下载错误，关闭重开后旧下载不污染',async()=>{
  const pending:any[]=[];const c:any={previewSequence:{current:0},downloadSequence:{current:0},setDownloadError:()=>{},panelOrigin:{current:null},panel:null,err:'',backend:{reportPreview:()=>new Promise(resolve=>pending.push(resolve))},friendlyAgentError:String,Number,ApiError:class extends Error{},setErr:(e:string)=>{c.err=e;}};

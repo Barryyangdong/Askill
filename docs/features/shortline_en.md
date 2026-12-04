@@ -54,6 +54,19 @@ Watch has two pages. They refresh on their own while open, stop and say "paused"
 - **Intraday readings for next-day checks**: last night's conditions are checked against intraday readings first, marked "provisional"; the close is what counts.
 - Snapshots are saved by a scheduled job at each time (up to 6 retries for the same time if it fails), and you can also save one by hand inside a snapshot window; a missed time cannot be filled in later, and is shown as "not saved". On weekends and holidays every time is marked "closed". You can pick a date to look back at snapshots saved before.
 
+## Market news
+
+Market news is an A-share news desk with three tabs, ordered by the rhythm of the day:
+
+- **Flash**: Cailian Press telegraphs, Eastmoney 7×24, and the Wallstreetcn A-share channel merged into one stream; when several sources publish the same story within 30 minutes it becomes one item marked with the other sources. A background loop pulls every minute during the session and every 10 minutes otherwise and archives locally, so past days can be reviewed (only what was fetched while the workbench was running). The program tags each item with themes and stocks: themes are matched against the day's limit-up reasons and the theme library, and each tag says whether it came from the source or from the text; named stocks carry their current move, whether they hit limit-up, and how many minutes after the news they sealed. Filter by important (flagged by the source or published by several), my stocks (watchlist and holdings, compared only in your browser), or today's strong themes, or click a limit-up theme.
+- **News digest** (top of the Flash tab): only on request, your connected model reads the flashes of a window (pre-market / session / since the close) and writes key points. Every point must cite the flash numbers it rests on, every number must appear in the cited flashes, and buy/sell language is not allowed; a draft that fails the check is sent back once and rejected if it fails again. Each run is saved as a new version.
+- **My stocks**: recent filings (CNINFO) and news for your watchlist and holdings, with filings sorted into earnings, major events, risk warnings, stake changes, and trading halts. Holdings are used only on this page in your browser and never go to the AI.
+- **Policy and overseas**: the Xinwen Lianbo transcript (fetched in the background after 20:05), the Wallstreetcn headlines channel, and prediction-market pricing for rates, macro data, and index/commodity contracts (settled and political contracts are left out).
+
+The Themes chapter of the review page has a **closing news review** tile: flashes from 15:00 on the previous trading day to 15:00 today are matched to each of today's limit-up themes by theme tag and member stocks, showing how much earlier than the theme's first seal the earliest matching item came; themes with no match say so, and recaps and morning briefings don't count. All matching is done by the program; earlier does not mean caused.
+
+The former sector feed (106 overseas tech RSS sources) moved to "Overseas industry leads" under each Industry research sector; the old address redirects there.
+
 ## Sentiment review
 
 Review opens on the market overview and includes themes, AI interpretation, history and statistics, and next-day checks. The review date defaults to the most recent trading day that has closed; future dates and non-trading days are refused outright instead of producing "0 limit-ups".
