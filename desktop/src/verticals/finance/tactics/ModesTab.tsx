@@ -170,10 +170,10 @@ export function ModesTab() {
           onEdit={() => { const latest = mode.versions.at(-1)!; setEditing({ id: mode.id, version: mode.version, initial: latest.spec, title: `编辑 · ${mode.name}`, booking: !!mode.book?.enabled }); }}
           onDelete={() => void act(() => tacticsApi.modeRemove(mode.id)).then((r) => { if (r) patch({ m: null }); })}
           onBook={(req) => void act(() => tacticsApi.modeToggle(mode.id, req))} />
-        <ModeGatePanel mode={mode} refreshKey={view.panel?.last ?? ""} />
+        <ModeGatePanel mode={mode} refreshKey={view.panel?.last ?? ""} indicators={view.indicators} />
         <ModeBook book={book} day={shownDay?.day ?? null} error={shownDay?.error} busy={busy}
           source={`出自模式「${mode.name}」第 ${book?.mode_version ?? mode.version} 版；程序按规则算，没有经过模型。`}
-          gateEnforce={bookGateEnforce(mode, book?.mode_version ?? null)}
+          gateEnforce={bookGateEnforce(mode, book?.mode_version ?? null)} indicators={view.indicators}
           onDate={(d) => setDate({ id: mode.id, date: d })}
           onRefresh={(full) => void act(() => tacticsApi.modeBookRefresh(mode.id, full))} />
         <ModeRules mode={mode} busy={busy} onEdit={() => { const latest = mode.versions.at(-1)!; setEditing({ id: mode.id, version: mode.version, initial: latest.spec, title: `编辑 · ${mode.name}`, booking: !!mode.book?.enabled }); }} />

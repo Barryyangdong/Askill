@@ -175,11 +175,6 @@ export function gateLines(g: OpenGateReading): GateLine[] {
 }
 
 /** 读数的原值写成文字：是否类写「是 / 否」，缺的写「缺数据」 */
-export function rawText(v: number | boolean | string | null | undefined): string {
-  if (v === null || v === undefined) return "缺数据";
-  if (typeof v === "boolean") return v ? "是" : "否";
-  return typeof v === "number" ? String(Math.round(v * 100) / 100) : v;
-}
 
 /**
  * 次日计划里那句：按这天收盘的读数判的开仓风险，和它拦没拦开仓。
@@ -409,7 +404,9 @@ export const holdDayText = (days: number): string => (days <= 0 ? "当天买入"
 
 /** 「出自哪条战法哪个版本」 */
 export function sourceText(x: { strategy_name: string; strategy_id: string | null; strategy_version: number | null }): string {
-  return `${x.strategy_name} ${x.strategy_version !== null ? `v${x.strategy_version}` : x.strategy_id?.startsWith("preset:") ? "预设" : ""}`.trim();
+  // Python 给我的战法起的名字已经带「（v3）」，不再补一遍版本号
+  const named = /（v\d+）$/.test(x.strategy_name);
+  return `${x.strategy_name} ${x.strategy_version !== null ? (named ? "" : `v${x.strategy_version}`) : x.strategy_id?.startsWith("preset:") ? "预设" : ""}`.trim();
 }
 
 /** 开始记账日的默认值：面板最后一天往前一个月（不早于面板第一天） */

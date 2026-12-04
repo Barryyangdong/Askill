@@ -5,15 +5,19 @@
 import { useEffect, useState } from "react";
 
 import { cn } from "@/lib/utils";
-import { tacticsApi, type ModeView, type OpenGateReading } from "@/lib/tactics";
+import { tacticsApi, type Indicator, type ModeView, type OpenGateReading } from "@/lib/tactics";
 import { Notice } from "@/components/ui/Notice";
 import { Panel } from "@/components/ui/Panel";
 import { SimTag } from "./ModeBook";
-import { GATE_STATEMENT, MODE_FOOTNOTE, gateLines, planGateText, rawText } from "./modeModel";
+import { GATE_STATEMENT, MODE_FOOTNOTE, gateLines, planGateText } from "./modeModel";
+import { indValueText } from "./editorModel";
 
 /** 四格读数，下面可展开逐项分数和判据 */
-export function GateCells({ gate, compact = false }: { gate: OpenGateReading; compact?: boolean }) {
+export function GateCells({ gate, compact = false, indicators = [] }: { gate: OpenGateReading; compact?: boolean; indicators?: readonly Indicator[] }) {
   const lines = gateLines(gate);
+  // 目录里有的按目录单位；目录里没有的（主线题材家数、上证距 20 日均线）用读数自带的单位
+  const raw = (ind: string, v: number | boolean | string | null | undefined, unit?: string) =>
+    indValueText(v, indicators.find((i) => i.id === ind) ?? (unit === undefined ? null : { unit, type: "number" }));
   return (
     <>
       <dl className={cn("metric-strip grid-cols-2", compact ? "sm:grid-cols-4" : "lg:grid-cols-4")} aria-label="开仓判定读数">
@@ -36,8 +40,8 @@ export function GateCells({ gate, compact = false }: { gate: OpenGateReading; co
                 <tbody>{items.map((it) => (
                   <tr key={it.ind} className="border-b border-line last:border-0">
                     <td className="py-1 text-2">{it.label}</td>
-                    <td className={cn("px-2 py-1 text-right", it.missing ? "text-3" : "text-1")}>{rawText(it.raw)}</td>
-                    <td className="px-2 py-1 text-right text-3">{it.zero_at} → {it.full_at}</td>
+                    <td className={cn("px-2 py-1 text-right", it.missing ? "text-3" : "text-1")}>{raw(it.ind, it.raw, it.unit)}</td>
+                    <td className="px-2 py-1 text-right text-3">{raw(it.ind, it.zero_at, it.unit)} → {raw(it.ind, it.full_at, it.unit)}</td>
                     <td className="px-2 py-1 text-right text-2">{it.weight}</td>
                     <td className={cn("py-1 text-right", it.score === null ? "text-3" : "text-1")}>{it.score === null ? "缺数据" : it.score.toFixed(1)}</td>
                   </tr>
@@ -48,13 +52,13 @@ export function GateCells({ gate, compact = false }: { gate: OpenGateReading; co
           <div>
             <p className="text-micro text-3">多空日判据（满足 {gate.long_short.long_min} 条以上记多头日，{gate.long_short.short_max} 条以下记空头日）</p>
             <ul className="num mt-1 space-y-0.5">{gate.long_short.criteria.map((c) => (
-              <li key={c.text} className="flex justify-between gap-3"><span className="text-2">{c.text}</span><span className={c.met === null ? "text-3" : "text-1"}>{rawText(c.raw)} · {c.met === null ? "缺数据" : c.met ? "满足" : "不满足"}</span></li>
+              <li key={c.text} className="flex justify-between gap-3"><span className="text-2">{c.text}</span><span className={c.met === null ? "text-3" : "text-1"}>{raw(c.ind, c.raw, c.unit)} · {c.met === null ? "缺数据" : c.met ? "满足" : "不满足"}</span></li>
             ))}</ul>
           </div>
           <div>
             <p className="text-micro text-3">绝对规则（任一条触发就记高风险）</p>
             {!gate.rules.length ? <p className="mt-1 text-3">没有绝对规则。</p> : <ul className="num mt-1 space-y-0.5">{gate.rules.map((r) => (
-              <li key={r.text} className="flex justify-between gap-3"><span className="text-2">{r.text}</span><span className={r.hit ? "text-1" : "text-3"}>{rawText(r.raw)} · {r.hit === null ? "缺数据" : r.hit ? "触发" : "没触发"}</span></li>
+              <li key={r.text} className="flex justify-between gap-3"><span className="text-2">{r.text}</span><span className={r.hit ? "text-1" : "text-3"}>{raw(r.ind, r.raw, r.unit)} · {r.hit === null ? "缺数据" : r.hit ? "触发" : "没触发"}</span></li>
             ))}</ul>}
           </div>
         </div>
@@ -84,7 +88,7 @@ export function gateConfigText(mode: Pick<ModeView, "versions">): string {
 /**
  * 模式概览里的开仓判定读数：按这个模式最新版本的开仓判定配置（没配就是默认公式），算面板最后一天收盘后的读数。
  */
-export function ModeGatePanel({ mode, refreshKey }: { mode: ModeView; refreshKey?: string }) {
+export function ModeGatePanel({ mode, refreshKey, indicators = [] }: { mode: ModeView; refreshKey?: string; indicators?: readonly Indicator[] }) {
   const [state, setState] = useState<{ key: string; gate: OpenGateReading | null; error?: string } | null>(null);
   const latest = mode.versions.at(-1);
   const config = latest?.spec.open_gate ?? null;
@@ -105,7 +109,7 @@ export function ModeGatePanel({ mode, refreshKey }: { mode: ModeView; refreshKey
       {!shown ? <p role="status" className="p-3 text-caption text-3">正在算…</p>
         : !gate ? <Notice className="m-3 text-caption text-2">开仓读数没算出来：{shown.error ?? "原因不明"}</Notice>
           : <>
-            <GateCells gate={gate} />
+            <GateCells gate={gate} indicators={indicators} />
             <GateFoot gate={gate} source={`出自模式「${mode.name}」第 ${mode.version} 版的开仓判定配置${config ? "" : "（没配，用的是默认公式）"}；程序按固定公式算，没有经过模型。`} />
           </>}
     </Panel>
@@ -113,7 +117,8 @@ export function ModeGatePanel({ mode, refreshKey }: { mode: ModeView; refreshKey
 }
 
 /** 次日计划里的那一块：按 based_on 那天收盘的读数判的开仓风险，和模式有没有配「高风险不开新仓」 */
-export function PlanGate({ gate, plan, source, configured = null, basedOn = null }: {
+export function PlanGate({ gate, plan, source, configured = null, basedOn = null, indicators = [] }: {
+  indicators?: readonly Indicator[];
   gate: OpenGateReading | null | undefined;
   /** 计划按哪天收盘的数据（账本里的读数不带日期时用它） */
   basedOn?: string | null; plan: { risk: "low" | "mid" | "high" | null; score: number | null; blocked: boolean; enforced: boolean } | null | undefined; source: string;
@@ -125,7 +130,7 @@ export function PlanGate({ gate, plan, source, configured = null, basedOn = null
     <div className="border-t border-line">
       <p className="px-3 pt-2 text-caption text-2">开仓判定 <span className="text-3">{gate?.date ?? basedOn ? <><span className="num">{gate?.date ?? basedOn}</span> 收盘后的读数</> : "按今天收盘后的读数"}</span></p>
       {plan && <p className="px-3 pt-1 text-caption text-1">{planGateText(plan, configured)}</p>}
-      {gate && <div className="mt-2"><GateCells gate={gate} compact /></div>}
+      {gate && <div className="mt-2"><GateCells gate={gate} compact indicators={indicators} /></div>}
       {gate && <p className="px-3 pb-2 text-micro leading-5 text-3">{gate.statement || GATE_STATEMENT}。{source}</p>}
     </div>
   );

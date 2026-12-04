@@ -81,7 +81,7 @@ const report = (over: Obj = {}): Obj => ({
   samples: SAMPLES,
   event_days: 60,
   rejected_conditions: [{
-    where: "择股", indicator: "first_seal", condition: "首封时间 ≤ 1000", data_start: "2026-11-23", affected_days: 52, total_days: 60,
+    where: "择股", indicator: "first_seal", condition: "首封时间 ≤ 10:00", data_start: "2026-11-23", affected_days: 52, total_days: 60,
     reason: "这个指标本机从 2026-11-23 起才有", handling: "这些交易日里该条件不参与判定，按缺数据处理",
   }],
   disclosures: ["这是历史上符合这套规则的样本的统计，不是买卖建议，也不预测以后。", "平均收益的 90% 区间是正态近似，样本之间并不独立，区间偏窄。"],
@@ -158,7 +158,7 @@ test("报告各节都在：头部、规则、统计、档位、分布、按月�
     assert.match(text, /2026-09-01贵州茅台600519：连板数=1板/);
     assert.doesNotMatch(text, /各项相加对不上选中数/);
     // 缺数据的条件
-    assert.match(text, /择股首封时间≤1000数据起点：2026-11-23\|受影响52\/60个交易日/);
+    assert.match(text, /择股首封时间≤10:00数据起点：2026-11-23\|受影响52\/60个交易日/);
     assert.match(text, /这些交易日里该条件不参与判定，按缺数据处理/);
     // 明细：去向筛选带计数；持有中的显示浮动收益；没买进的不写 0
     assert.match(text, /全部4计入统计2还在持有，没有了结1开盘涨停买不进1/);

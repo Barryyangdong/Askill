@@ -263,14 +263,14 @@ export interface OpenGateConfig {
   /** 高风险时下一个交易日不开新仓（只在模式回测和账本里生效） */
   enforce?: boolean;
 }
-export interface GateScoreItem { ind: string; label: string; raw: number | boolean | string | null; zero_at: number; full_at: number; weight: number; score: number | null; missing: boolean }
+export interface GateScoreItem { ind: string; label: string; unit?: string; raw: number | boolean | string | null; zero_at: number; full_at: number; weight: number; score: number | null; missing: boolean }
 /** 某一天收盘后的开仓读数：把已经发生的读数按固定公式折成分数和档位，不是买卖建议 */
 export interface OpenGateReading {
   date?: string | null; session: string; session_label?: string;
   emotion: { index: number | null; tier: string | null; tier_label: string | null; tiers: number[]; tier_labels: string[]; items: GateScoreItem[] };
-  long_short: { verdict: string | null; label: string | null; met: number; unknown: number; total: number; long_min: number; short_max: number; criteria: { ind: string; text: string; raw: number | boolean | string | null; met: boolean | null }[] };
+  long_short: { verdict: string | null; label: string | null; met: number; unknown: number; total: number; long_min: number; short_max: number; criteria: { ind: string; text: string; unit?: string; raw: number | boolean | string | null; met: boolean | null }[] };
   score: { value: number | null; items: GateScoreItem[] };
-  rules: { ind: string; text: string; raw: number | boolean | string | null; hit: boolean | null }[];
+  rules: { ind: string; text: string; unit?: string; raw: number | boolean | string | null; hit: boolean | null }[];
   blocked: boolean; blocked_text: string | null;
   risk: "low" | "mid" | "high" | null; risk_label: string | null;
   statement: string;

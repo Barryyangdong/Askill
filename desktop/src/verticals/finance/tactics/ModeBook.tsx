@@ -5,7 +5,7 @@
 import { RefreshCw } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { EXCHANGE_TIME_NOTE, fmtMoney, fmtPct, toneOf, type BookStep, type BookStepRow, type ModeBookDay, type ModeBookSummary, type ModeSim, type SimPlan } from "@/lib/tactics";
+import { EXCHANGE_TIME_NOTE, fmtMoney, fmtPct, toneOf, type BookStep, type BookStepRow, type ModeBookDay, type Indicator, type ModeBookSummary, type ModeSim, type SimPlan } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
@@ -14,6 +14,7 @@ import { StockLink } from "@/components/StockLink";
 import { When } from "./When";
 import { PlanGate } from "./ModeGate";
 import { dividendText } from "./modeReportModel";
+import { indValueText } from "./editorModel";
 import { MODE_FOOTNOTE, SIM_NOTE, SIM_TAG, holdDayText, latestSellText, sellConditionText, sourceText, stepRiskText } from "./modeModel";
 
 const TH = "px-2 py-1.5 text-right font-normal";
@@ -47,9 +48,11 @@ export interface ModeBookProps {
   source?: string;
   /** 记这本账的那个模式版本有没有配「高风险不开新仓」；不知道就是 null */
   gateEnforce?: boolean | null;
+  /** 指标目录：排序依据、开仓读数按指标的单位格式化 */
+  indicators?: readonly Indicator[];
 }
 
-export function ModeBook({ book, day, error, busy, onDate, onRefresh, source = "", gateEnforce = null }: ModeBookProps) {
+export function ModeBook({ book, day, error, busy, onDate, onRefresh, source = "", gateEnforce = null, indicators = [] }: ModeBookProps) {
   if (!book) {
     return (
       <Panel title={<span className="inline-flex items-center gap-2">当日账本<SimTag /></span>} meta={SIM_NOTE}>
@@ -119,7 +122,7 @@ export function ModeBook({ book, day, error, busy, onDate, onRefresh, source = "
         </div>
       )}
       {day && (day.steps?.length ?? 0) > 0 && <BookSteps rows={day.steps!} step={day.step ?? null} selected={day.date} full={day.full_dates ?? dates} onDate={onDate} />}
-      {sim && <ModePlan sim={sim} latest={day?.date === latest} source={source} gateEnforce={gateEnforce} />}
+      {sim && <ModePlan sim={sim} latest={day?.date === latest} source={source} gateEnforce={gateEnforce} indicators={indicators} />}
     </div>
   );
 }
@@ -204,7 +207,7 @@ function Sells({ sim }: { sim: ModeSim }) {
 }
 
 /** 次日计划：明天按规则开不开仓、候选、持仓的卖出条件。每块写明出自哪条战法哪个版本 */
-export function ModePlan({ sim, latest = true, source = "", gateEnforce = null }: { sim: ModeSim; latest?: boolean; source?: string; gateEnforce?: boolean | null }) {
+export function ModePlan({ sim, latest = true, source = "", gateEnforce = null, indicators = [] }: { sim: ModeSim; latest?: boolean; source?: string; gateEnforce?: boolean | null; indicators?: readonly Indicator[] }) {
   const plan: SimPlan = sim.plan;
   return (
     <Panel title={<span className="inline-flex items-center gap-2">次日计划<SimTag /></span>} meta={<>按 <span className="num">{plan.based_on}</span> 收盘后的数据，列的是{plan.for}按规则会怎么做{latest ? "" : "（回看的是当时的计划）"}</>} dense>
@@ -223,7 +226,7 @@ export function ModePlan({ sim, latest = true, source = "", gateEnforce = null }
           {plan.risk_triggered.map((r, i) => <Notice key={i}>风控 {r.rule + 1} 触发：{r.text}</Notice>)}
         </div>
       )}
-      <PlanGate gate={sim.open_gate} plan={plan.open_gate} source={source} configured={gateEnforce} basedOn={plan.based_on} />
+      <PlanGate gate={sim.open_gate} plan={plan.open_gate} source={source} configured={gateEnforce} basedOn={plan.based_on} indicators={indicators} />
 
       <div className="border-t border-line">
         <p className="px-3 pt-2 text-caption text-2">候选票 <span className="text-3">按这个顺序在{plan.for}尝试买入；金额按今天收盘的总资产估</span></p>
@@ -237,7 +240,7 @@ export function ModePlan({ sim, latest = true, source = "", gateEnforce = null }
                 <td className="px-3 py-1.5 text-left text-3">{c.order}</td>
                 <td className="px-2 py-1.5 text-left"><StockLink code={c.code} name={c.name} showCode meta={{ date: c.event_date }} />{c.deferred && <span className="ml-1.5 text-micro text-warn">顺延</span>}{c.note && <span className="block text-micro text-3">{c.note}</span>}</td>
                 <td className="whitespace-nowrap px-2 py-1.5 text-left text-2">{sourceText(c)}</td>
-                <td className="px-2 py-1.5 text-left text-2">{c.rank_text}{c.rank_value !== null && <span className="ml-1 text-3">（{c.rank_value}）</span>}</td>
+                <td className="px-2 py-1.5 text-left text-2">{c.rank_text}{c.rank_value !== null && <span className="num ml-1 text-3">（{indValueText(c.rank_value, indicators.find((i) => i.id === c.rank_by))}）</span>}</td>
                 <td className={cn(TD, "whitespace-nowrap text-2")}>{c.buy_at}</td>
                 <td className={cn(TD, "whitespace-nowrap pr-3 text-1")}><span className="mr-1 text-micro text-3">估</span>{fmtMoney(c.planned_amount)}</td>
               </tr>

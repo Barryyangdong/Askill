@@ -42,7 +42,7 @@ const GATE_READING = {
   date: "2026-12-03", session: "close", session_label: "收盘",
   emotion: { index: 59.8, tier: "neutral", tier_label: "中性", tiers: [20, 40, 60, 80], tier_labels: ["冰点", "低迷", "中性", "活跃", "高潮"],
     items: [{ ind: "zt_count", label: "涨停家数", raw: 88, zero_at: 20, full_at: 100, weight: 20, score: 85, missing: false }, { ind: "zb_rate", label: "炸板率", raw: null, zero_at: 50, full_at: 15, weight: 15, score: null, missing: true }] },
-  long_short: { verdict: "neutral", label: "中性日", met: 3, unknown: 0, total: 5, long_min: 4, short_max: 1, criteria: [{ ind: "sh_index_pct", text: "上证指数涨跌幅 ≥ 0", raw: -0.21, met: false }] },
+  long_short: { verdict: "neutral", label: "中性日", met: 3, unknown: 0, total: 5, long_min: 4, short_max: 1, criteria: [{ ind: "sh_index_pct", text: "上证指数涨跌幅 ≥ 0%", raw: -0.21, met: false }] },
   score: { value: 52.3, items: [{ ind: "emotion_index", label: "情绪指数", raw: 59.8, zero_at: 0, full_at: 100, weight: 40, score: 59.8, missing: false }] },
   rules: [{ ind: "prev_top_dt", text: "昨日最高板今日跌停", raw: false, hit: false }],
   blocked: false, blocked_text: null, risk: "mid" as const, risk_label: "中",
@@ -255,6 +255,12 @@ test("次日计划：开不开仓及原因、仓位上限、空余名额；候�
     assert.match(t, /仓位上限 3 成 约 50,196 元 · 现在 1\.75 成/);
     assert.match(t, /空余名额 4 只 最多持有 5 只/);
     assert.match(t, /1 通富微电 002156 我的首板 v2 按「成交额」从大到小排在该战法当天第 1 名 （30\.62） 开盘 估 33,464/);
+    // 排序依据的原始值按指标目录的单位格式化；Python 给的名字已经带版本号时不再补一遍
+    const amount = IND({ id: "amount", label: "成交额", layer: "stock", unit: "亿元" });
+    const named = { ...SIM, plan: { ...SIM.plan, candidates: SIM.plan.candidates.map((c) => ({ ...c, strategy_name: "我的首板（v2）", rank_value: 106.8451 })) } };
+    const t2 = textOf(await router(r, createElement(ModePlan, { sim: named, indicators: [...INDICATORS, amount] })));
+    assert.match(t2, /1 通富微电 002156 我的首板（v2） 按「成交额」从大到小排在该战法当天第 1 名 （106\.85 亿） 开盘/);
+    assert.doesNotMatch(t2, /（v2） v2/);
     assert.match(t, /冰山冷热 000530 2026-12-02 买 · 持有第 1 天 我的首板 v2 止损：最低价跌到 5\.32 元（买入价下方 7%） 估 移动止损：.*断板卖出：收盘没涨停，当天收盘卖/);
     assert.match(t, /约 2026-12-09 还剩 4 个交易日/);
     assert.doesNotMatch(t, /估 止损/, "止损价由买入价定死，不标估");
@@ -425,8 +431,22 @@ test("开仓判定读数和次日计划里的那一块：四格文字和数字�
     assert.match(t, /风险档 中风险 按开仓打分和绝对规则分的档/);
     assert.match(t, /涨停家数 88 20 → 100 20 85\.0/);
     assert.match(t, /炸板率 缺数据 50 → 15 15 缺数据/, "缺的写缺数据，不写成 0");
-    assert.match(t, /上证指数涨跌幅 ≥ 0 -0\.21 · 不满足/);
+    assert.match(t, /上证指数涨跌幅 ≥ 0% -0\.21 · 不满足/);
     assert.match(t, /昨日最高板今日跌停 否 · 没触发/);
+    // 给了指标目录：分项读数和 0 分 / 100 分的读数按单位写
+    const units = [IND({ id: "zt_count", label: "涨停家数", layer: "market", unit: "家" }), IND({ id: "zb_rate", label: "炸板率", layer: "market", unit: "%" }), IND({ id: "sh_index_pct", label: "上证指数涨跌幅", layer: "market", unit: "%" })];
+    const tu = textOf(r.html(() => createElement("div", null, createElement(GateCells, { gate: GATE_READING, indicators: units })), {}));
+    assert.match(tu, /涨停家数 88 家 20 家 → 100 家 20 85\.0/);
+    assert.match(tu, /炸板率 缺数据 50% → 15% 15 缺数据/);
+    assert.match(tu, /上证指数涨跌幅 ≥ 0% -0\.21% · 不满足/);
+    // 目录里没有的读数（主线题材家数、上证距 20 日均线、主线题材跌停）用读数自带的单位
+    const own = { ...GATE_READING,
+      score: { value: 52.3, items: [{ ind: "main_zt_count", label: "主线题材涨停家数", unit: "家", raw: 22, zero_at: 3, full_at: 10, weight: 15, score: 100, missing: false }, { ind: "sh_ma20_dist", label: "上证收盘距 20 日均线", unit: "%", raw: 1.58, zero_at: -3, full_at: 3, weight: 15, score: 76.3, missing: false }] },
+      rules: [{ ind: "main_dt_count", text: "主线题材跌停家数 ≥ 2 家", unit: "家", raw: 1, hit: false }] };
+    const to = textOf(r.html(() => createElement("div", null, createElement(GateCells, { gate: own, indicators: units })), {}));
+    assert.match(to, /主线题材涨停家数 22 家 3 家 → 10 家/);
+    assert.match(to, /上证收盘距 20 日均线 1\.58% -3% → 3%/);
+    assert.match(to, /主线题材跌停家数 ≥ 2 家 1 家 · 没触发/);
     assert.match(t, /只描述已经发生的盘面，不构成投资建议，也不预测以后。 出自模式「首板 \+ 二板」第 1 版的开仓判定配置 历史统计不代表未来收益，不构成投资建议。/);
     assert.doesNotMatch(t, /目标价|建议买入|推荐/);
 
@@ -502,6 +522,8 @@ test("模式页的纯函数：表单和规则互转不走样；错误归位；�
     assert.equal(m.latestSellText({ latest_sell_date: "2026-12-09", latest_sell_date_estimated: true, latest_sell_text: "" }), "约 2026-12-09");
     assert.equal(m.latestSellText({ latest_sell_date: "2026-12-09", latest_sell_date_estimated: false, latest_sell_text: "" }), "2026-12-09");
     assert.equal(m.sourceText({ strategy_name: "首板", strategy_id: "preset:first_board", strategy_version: null }), "首板 预设");
+    assert.equal(m.sourceText({ strategy_name: "竞价弱转强试跑（v1）", strategy_id: "t9", strategy_version: 1 }), "竞价弱转强试跑（v1）");
+    assert.equal(m.sourceText({ strategy_name: "我的首板", strategy_id: "t1", strategy_version: 2 }), "我的首板 v2");
     assert.equal(m.holdDayText(0), "当天买入");
     assert.equal(m.holdDayText(3), "持有第 3 天");
     assert.equal(m.hasDrawdownRule(SPEC), true);
