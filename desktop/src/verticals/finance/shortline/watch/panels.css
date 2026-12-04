@@ -12,6 +12,8 @@
 .wp-table tbody tr:hover { background: hsl(var(--bg-2)); }
 .wp-table tbody tr[data-picked="true"] { background: hsl(var(--accent) / .10); }
 .wp-table td.name, .wp-table th.name { width: auto; }
+/* 名称格里放的是可点的题材 / 个股（按钮、链接）：省略号由它自己出，格子里不再多出一个孤立的点 */
+.wp-table td.name > :only-child { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .wp-table .no { width: 28px; color: hsl(var(--text-3)); font-size: var(--fs-caption); }
 .wp-group > td { height: 24px; font-size: var(--fs-micro); color: hsl(var(--text-3)); background: hsl(var(--bg-2) / .6); }
 .wp-sub { font-size: var(--fs-micro); color: hsl(var(--text-3)); }
