@@ -314,8 +314,8 @@ test("昨日风向标面板：每个题材一行汇总此刻平均，下面是�
 
 test("注册表：四个面板都登记了；盘中信息流的章节和各章面板；看板每个场景格子不重叠", async () => {
   assert.deepEqual(todayBoardIssues(), []);
-  assert.deepEqual(TODAY_FEED.live, ["band", "market", "themes", "path"]);
-  assert.deepEqual(TODAY_FEED.closed, ["close", "themes", "path", "market"]);
+  assert.deepEqual(TODAY_FEED.live, ["band", "gate", "market", "themes", "desk", "path"]);
+  assert.deepEqual(TODAY_FEED.closed, ["close", "gate", "themes", "desk", "path", "market"]);
   assert.deepEqual(todayPanelsOf("live", "themes").map(p => p.id), ["themes", "ranks", "vane"]);
   assert.deepEqual(todayPanelsOf("closed", "themes").map(p => p.id), ["themes", "ranks", "vane"]);
   for (const id of ["breadth", "themes", "ranks", "vane"]) assert.equal(TODAY_PANELS.find(p => p.id === id)!.live, true, `${id} 只在看今天时刷新`);
@@ -323,7 +323,7 @@ test("注册表：四个面板都登记了；盘中信息流的章节和各章�
     const { TODAY_SCENE_DEFS } = await load("/src/verticals/finance/immersive/TodayImmersive.tsx");
     const tiles = TODAY_SCENE_DEFS.flatMap((s: { tiles: { key: string; render: (c: unknown) => ReactNode }[] }) => s.tiles) as { key: string; render: (c: unknown) => ReactNode }[];
     const poll = { data: null, live: true, error: null, refresh() {} };
-    const ctx = { mode: "live", poll, r: null, intraday: { state: "loading" }, frame: null, replay: null, stage: "live", board: { view: boardView({ themes: block(THEMES), ranks: block(ranks(true)), vane: block(VANE) }), error: null } };
+    const ctx = { mode: "live", poll, r: null, intraday: { state: "loading" }, frame: null, replay: null, stage: "live", themes: { view: null, error: null }, positions: { view: null, error: null }, board: { view: boardView({ themes: block(THEMES), ranks: block(ranks(true)), vane: block(VANE) }), error: null } };
     const seen = Object.fromEntries(["breadth", "themes", "ranks", "vane"].map(id => [id, text(tiles.find(t => t.key === id)!.render(ctx))]));
     assert.match(seen.breadth!, /此刻成交额/);
     assert.match(seen.themes!, /机器人/);

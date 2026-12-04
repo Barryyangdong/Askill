@@ -10,7 +10,8 @@
  * 后端的分钟帧就绪后只换数据源：见 replaySource.ts 的 REPLAY_SOURCE_KIND 和 parseServerFrames。
  */
 import type { TodayPanelMeta, TodayStage, WatchChannel } from "../todayBoard.ts";
-import type { IntradayResult, WatchBoardView, WatchView } from "../watchTypes.ts";
+import type { IntradayResult, ReplayFrame as ServerFrame, ReplayFrameView, WatchBoardView, WatchThemesView, WatchView } from "../watchTypes.ts";
+import { REBUILT_TAG, frameViews } from "./frameViews.ts";
 
 export const REPLAY_OPEN = 9 * 60 + 25;
 export const REPLAY_LUNCH_START = 11 * 60 + 30;
@@ -94,17 +95,23 @@ export interface ReplayFrame {
   poll?: WatchView | null;
   intraday?: IntradayResult | null;
   board?: WatchBoardView | null;
-  /** 后端分钟帧的原样内容（面板读数的精简版）；形状见 replaySource.ts 的 MinuteFrame */
+  /** 题材那一组读数（题材榜、资金流、天梯、龙头、风向标、开仓读数、竞价榜），由分钟帧拼出来 */
+  themes?: WatchThemesView | null;
+  /** 后端分钟帧的原样内容 */
   digest?: MinuteFrame | null;
+  /** 这一分钟的视图原样（帧 + 那一刻之前的异动、事件 + 当天定格的竞价榜） */
+  view?: ReplayFrameView | null;
 }
-/** 后端分钟帧：键是面板读数的名字（indices、breadth、themes、ranks、flow、gate、vane、dragon…），值的形状照后端 watch_replay.ts */
-export type MinuteFrame = { t: string; rebuilt?: boolean; approx?: string[] } & Record<string, unknown>;
+/** 后端分钟帧（形状照后端 watch_replay.ts 的 ReplayFrame） */
+export type MinuteFrame = ServerFrame;
 export interface ReplaySource {
   /** snapshots = 时点快照；minutes = 后端的分钟帧 */
   kind: "snapshots" | "minutes";
   date: string;
   /** 界面上写的来源，如「6 个时点快照」 */
   label: string;
+  /** 这一天的帧是收盘后回填的精简帧（回放条和面板头上标「回填，精简」） */
+  rebuilt?: boolean;
   /** 这个回放源带了哪几路数据 */
   channels: WatchChannel[];
   /** 有数据的时刻（升序，当天第几分钟），时间轴上画刻度 */
@@ -175,22 +182,30 @@ export function panelReplay(meta: Pick<TodayPanelMeta, "needs" | "noReplay">, ch
   if (!missing.length) return { ok: true, reason: "" };
   return { ok: false, reason: `回放的记录里没有${missing.map(c => CHANNEL_TEXT[c]).join("和")}` };
 }
-export const CHANNEL_TEXT: Record<WatchChannel, string> = { poll: "个股报价与异动", intraday: "时点快照", board: "涨跌分布、题材和排名", frame: "面板读数的分钟帧" };
+export const CHANNEL_TEXT: Record<WatchChannel, string> = { poll: "个股报价与异动", intraday: "时点快照", board: "涨跌分布、题材和排名", frame: "面板读数的分钟帧", themes: "题材、资金流和风向标读数" };
 
 /**
  * 后端分钟帧的回放源：times 是那天有帧的时刻（时间轴刻度）；帧一次只取当前这一分钟的（loaded），不把一整天拉下来。
- * loaded 比回放时刻晚（刚拖回去、新的一帧还没到）时不拿它冒充。
+ * loaded 比回放时刻晚（刚拖回去、新的一帧还没到）时不拿它冒充。帧在 frameViews.ts 里拼回盯盘轮询、盘中面板、题材读数三路。
+ * rebuilt = 这一天有几帧是收盘后回填的；liveThemes、frozen 见 frameViews。
  */
-export function minuteSource(date: string, times: readonly string[], intraday: IntradayResult | null, loaded: MinuteFrame | null): ReplaySource {
+export function minuteSource(date: string, times: readonly string[], intraday: IntradayResult | null, loaded: ReplayFrameView | null,
+  opts: { rebuilt?: number; liveThemes?: WatchThemesView | null; frozen?: { morning: MinuteFrame | null; closing: MinuteFrame | null } } = {}): ReplaySource {
   const marks = times.map(minuteOf).filter((m): m is number => m != null).sort((a, b) => a - b);
-  const loadedAt = loaded ? minuteOf(loaded.t) : null;
-  const channels: WatchChannel[] = intraday ? ["intraday", "frame"] : ["frame"];
+  const loadedAt = loaded ? minuteOf(loaded.frame.t) : null;
+  const channels: WatchChannel[] = [...(intraday ? ["intraday" as const] : []), "poll", "board", "themes", "frame"];
+  const views = loaded ? frameViews(loaded, opts.liveThemes ?? null, opts.frozen) : null;
+  const rebuilt = Boolean(opts.rebuilt && opts.rebuilt >= marks.length);
   return {
-    kind: "minutes", date, channels, marks, label: `${marks.length} 帧分钟读数`,
-    frameAt: minute => ({
-      minute, intraday: intraday ? cutIntraday(intraday, minute) : null,
-      digest: loaded && loadedAt != null && loadedAt <= minute ? loaded : null,
-    }),
+    kind: "minutes", date, channels, marks, rebuilt,
+    label: `${marks.length} 帧分钟读数${rebuilt ? ` · ${REBUILT_TAG}` : opts.rebuilt ? ` · 其中 ${opts.rebuilt} 帧是回填的` : ""}`,
+    frameAt: minute => {
+      const ok = loaded && views && loadedAt != null && loadedAt <= minute;
+      return {
+        minute, intraday: intraday ? cutIntraday(intraday, minute) : null,
+        digest: ok ? loaded.frame : null, view: ok ? loaded : null, poll: ok ? views.poll : null, board: ok ? views.board : null, themes: ok ? views.themes : null,
+      };
+    },
   };
 }
 
@@ -199,10 +214,16 @@ export function parseFrameTimes(raw: unknown): string[] {
   const list = raw && typeof raw === "object" ? (raw as { times?: unknown }).times : null;
   return Array.isArray(list) ? list.filter((t): t is string => typeof t === "string" && minuteOf(t) != null) : [];
 }
-/** 「某一分钟的帧」的返回 → MinuteFrame；没有帧或认不出 → null */
+/** 「某一分钟的帧」的返回：帧认得出才要；异动、事件不是数组就当没有 */
+export function parseFrameView(raw: unknown): ReplayFrameView | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Partial<ReplayFrameView>;
+  const f = o.frame;
+  if (!f || typeof f !== "object" || Array.isArray(f) || typeof f.t !== "string" || minuteOf(f.t) == null || typeof o.date !== "string") return null;
+  return { date: o.date, time: typeof o.time === "string" ? o.time : f.t, exact: o.exact === true, frame: f, panels: Array.isArray(o.panels) ? o.panels : [],
+    alerts: Array.isArray(o.alerts) ? o.alerts : [], events: Array.isArray(o.events) ? o.events : [], auction: o.auction && typeof o.auction === "object" ? o.auction : null };
+}
+/** 「某一分钟的帧」的返回 → 帧本身；没有帧或认不出 → null */
 export function parseMinuteFrame(raw: unknown): MinuteFrame | null {
-  const f = raw && typeof raw === "object" ? (raw as { frame?: unknown }).frame : null;
-  if (!f || typeof f !== "object" || Array.isArray(f)) return null;
-  const t = (f as { t?: unknown }).t;
-  return typeof t === "string" && minuteOf(t) != null ? f as MinuteFrame : null;
+  return parseFrameView(raw && typeof raw === "object" && !("date" in (raw as object)) ? { ...(raw as object), date: "1970-01-01" } : raw)?.frame ?? null;
 }

@@ -4,13 +4,11 @@ import { createElement, type ReactNode } from "react";
 import { withRenderer, textOf } from "./helpers/render.ts";
 import { TODAY_PANELS } from "../src/verticals/finance/shortline/todayBoard.ts";
 import { defaultItems, defaultTemplate } from "../src/verticals/finance/shortline/watch/templates.ts";
-import { defaultLockDoc, lockStatus, startTempLock, updateLockConfig } from "../src/verticals/finance/shortline/watch/lockdown.ts";
 import { selectStock, selectTheme } from "../src/verticals/finance/shortline/watch/link.ts";
 import { snapshotSource } from "../src/verticals/finance/shortline/watch/replay.ts";
 
 const DIR = "/src/verticals/finance/shortline/watch";
 const noop = () => {};
-const NOW = { day: "2026-12-03", minute: 10 * 60 + 5, tradingDay: true };
 
 async function app(run: (x: { wrap: (node: ReactNode) => string; text: (node: ReactNode) => string; load: (path: string) => Promise<any> }) => Promise<void>) {
   await withRenderer(async r => {
@@ -152,29 +150,6 @@ test("回放不支持的面板：原地写「这块不支持回放」和原因�
   });
 });
 
-test("封盘遮罩：只留说明和强制解锁入口，不画任何行情；浮层里是配置、临时封盘和封盘记录", async () => {
-  await app(async ({ wrap, load }) => {
-    const { LockScreenView, LockPanelView } = await load(`${DIR}/LockViews.tsx`);
-    const on = updateLockConfig(defaultLockDoc(), { enabled: true }, { ...NOW, minute: 8 * 60 }).doc;
-    const screen = textOf(wrap(createElement(LockScreenView, { status: lockStatus(on, NOW), doc: on, page: "board", error: null, onUnlock: noop })));
-    assert.equal(screen, "封盘中 封盘中：交易日 09:00–15:00 生效，到 15:00 解除。 「盯盘 · 看板」已遮住，盘中读数、行情池和异动都不显示。到 15:00 自动解除。这是你自己定的纪律，配置：交易日 09:00–15:00，午休照封，遮：看板、信息流、全屏看板。 强制解锁");
-    const temp = startTempLock(defaultLockDoc(), 11 * 60, NOW).doc;
-    assert.match(textOf(wrap(createElement(LockScreenView, { status: lockStatus(temp, NOW), doc: temp, page: "feed", error: null, onUnlock: noop }))), /临时封盘中，到 11:00 解除。 「盯盘 · 信息流」已遮住.+这次是临时封盘。/);
-
-    const panel = wrap(createElement(LockPanelView, { doc: on, now: NOW, error: null, onConfig: noop, onTemp: noop, onClose: noop }));
-    const text = textOf(panel);
-    assert.match(text, /配置 封盘生效期间不能改，先强制解锁 按时段封盘 从 到 午休照封 遮住 看板 信息流 全屏看板/);
-    assert.match(text, /封盘只遮盯盘的这三种形态/);
-    assert.match(text, /临时封盘 30 分钟 1 小时 到 15:00/);
-    assert.match(text, /封盘记录 1 条 2026-12-03 08:00 配置 封盘配置改为：交易日 09:00–15:00，午休照封，遮：看板、信息流、全屏看板/);
-    assert.match(panel, /aria-label="封盘开始时间"[^>]*disabled=""|disabled=""[^>]*aria-label="封盘开始时间"/);
-    const idle = textOf(wrap(createElement(LockPanelView, { doc: defaultLockDoc(), now: NOW, error: "结束时间要晚于开始时间。", onConfig: noop, onTemp: noop, onClose: noop })));
-    assert.match(idle, /封盘 没开封盘。/);
-    assert.match(idle, /结束时间要晚于开始时间。/);
-    assert.match(idle, /还没有记录。/);
-  });
-});
-
 test("页头工具：形态切换、数据状态条、回放、折叠导航、全屏、分享截图都有可读的名字", async () => {
   await app(async ({ wrap, load }) => {
     const T = await load(`${DIR}/Toolbar.tsx`);
@@ -191,7 +166,7 @@ test("页头工具：形态切换、数据状态条、回放、折叠导航、�
   });
 });
 
-test("盯盘页：默认是信息流；指定看板形态时画模版条和看板；全屏看板的入口写 5 个场景", async () => {
+test("盯盘页：默认是信息流；指定看板形态时画模版条和看板；全屏看板的入口写 9 个场景", async () => {
   await app(async ({ wrap, load }) => {
     const { Watch } = await load("/src/verticals/finance/pages/Watch.tsx");
     const feed = textOf(wrap(createElement(Watch, { date: null, stage: "live", form: "feed" })));
@@ -201,6 +176,6 @@ test("盯盘页：默认是信息流；指定看板形态时画模版条和看�
     const board = textOf(html);
     assert.match(board, /默认模版 编辑模版 新建模版 正在取行情/);
     assert.match(html, /data-panel="liveLadder"/);
-    assert.match(html, /5 个场景/);
+    assert.match(html, /9 个场景/);
   });
 });

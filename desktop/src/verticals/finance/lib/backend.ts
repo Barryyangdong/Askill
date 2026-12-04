@@ -275,13 +275,24 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(`返回不是 JSON:${text.slice(0, 120)}`, res.status, "bad_response");
   }
   if (!res.ok) {
-    const b = body as { error?: string; message?: string } | null;
-    const code = b?.error ?? String(res.status);
-    const raw = b?.message ?? b?.error ?? `HTTP ${res.status}`;
+    const { code, message: raw } = errorBodyOf(body, res.status);
     const message = agentPath ? friendlyAgentError(new ApiError(raw, res.status, code)) : raw;
     throw new ApiError(message, res.status, code === "turn_failed" && AGENT_AUTH_ERROR.test(raw) ? "agent_not_ready" : code);
   }
   return body as T;
+}
+
+/**
+ * 出错回包 → 错误码和一句原因。本机服务回的是 { error: "错误码", message: "原因" }；
+ * 代理或别的服务可能回 { error: { code, message } } 这种嵌套的，或别的形状——都要落成文字，不能把对象直接当原因（页面上会显示成 [object Object]）。
+ */
+export function errorBodyOf(body: unknown, status: number): { code: string; message: string } {
+  const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : typeof v === "number" ? String(v) : null);
+  const b = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : null;
+  const nested = b?.error && typeof b.error === "object" && !Array.isArray(b.error) ? b.error as Record<string, unknown> : null;
+  const code = text(b?.error) ?? text(nested?.code) ?? text(b?.code) ?? String(status);
+  const message = text(b?.message) ?? text(nested?.message) ?? text(b?.error) ?? text(nested?.code) ?? `HTTP ${status}`;
+  return { code, message };
 }
 
 async function ensureSelectedLocalAgentReady(llm: unknown, signal?: AbortSignal): Promise<void> {

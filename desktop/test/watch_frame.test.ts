@@ -13,15 +13,14 @@ import {
   saveTemplate, setDefaultTemplate, setPanelLink, setTemplateLinks, templateOf,
 } from "../src/verticals/finance/shortline/watch/templates.ts";
 import {
-  REPLAY_LENGTH, clockOf, cutIntraday, frameIndexAt, frameSource, initialReplay, minuteOf, minuteSource, minuteToPos, panelReplay, parseFrameTimes, parseMinuteFrame, posToMinute, replayReducer,
+  REPLAY_LENGTH, clockOf, cutIntraday, frameIndexAt, frameSource, initialReplay, minuteOf, minuteSource, minuteToPos, panelReplay, parseFrameTimes, parseFrameView, parseMinuteFrame, posToMinute, replayReducer,
   replayStage, snapshotSource,
 } from "../src/verticals/finance/shortline/watch/replay.ts";
 import {
-  UNLOCK_PHRASE, beijingNow, configText, defaultLockDoc, forceUnlock, lockStatus, pageLocked, parseLockDoc, startTempLock, updateLockConfig,
-  type LockNow,
+  beijingStamp, configText, defaultLockConfig, legacyLockConfig, nextWindow, pageLocked, parseLockView, sameConfig, staleState, windowsIssue,
 } from "../src/verticals/finance/shortline/watch/lockdown.ts";
 import { CAPTURE_MASK, captureFileName, captureScale, maskSensitive, stampText } from "../src/verticals/finance/shortline/watch/capture.ts";
-import { LOCAL_KEYS, WATCH_STORE_KIND, localDocStore, serverDocStore, watchDocStore } from "../src/verticals/finance/shortline/watch/storage.ts";
+import { LOCAL_KEYS, SERVER_PATHS, WATCH_STORE_KIND, isConflict, layoutsRemote, localDocStore, lockRemote, readFlag, writeFlag } from "../src/verticals/finance/shortline/watch/storage.ts";
 import { resolveForm, watchStatus } from "../src/verticals/finance/shortline/watch/status.ts";
 import { createVoiceState, defaultVoiceSettings, ingestAlerts, voiceEventType, watchEvents, VOICE_EVENT_TYPES } from "../src/verticals/finance/shortline/voiceAlerts.ts";
 
@@ -291,11 +290,14 @@ test("回放 · 后端分钟帧的适配：时刻列表画刻度，帧一次取�
   assert.deepEqual(parseFrameTimes({ date: "2026-12-02", times: ["09:25", "09:26", "坏的", 3, "10:00"] }), ["09:25", "09:26", "10:00"]);
   assert.deepEqual(parseFrameTimes(null), []);
   assert.equal(parseMinuteFrame({ frame: { themes: [] } }), null, "没有时刻的帧不认");
-  const frame = parseMinuteFrame({ date: "2026-12-02", time: "10:00", exact: true, frame: { t: "10:00", themes: [{ name: "机器人" }], gate: null } })!;
+  const raw = { date: "2026-12-02", time: "10:00", exact: true, frame: { t: "10:00", at: "2026-12-02T02:00:00.000Z", indices: null, breadth: null, themes: [], theme_limits: null, ranks: null, flow: null, gate: null, vane: null, dragon: null } };
+  const frame = parseMinuteFrame(raw)!;
   assert.equal(frame.t, "10:00");
-  const src = minuteSource("2026-12-02", ["09:25", "10:00", "10:01"], INTRADAY, frame);
-  assert.deepEqual([src.kind, src.label, src.channels, src.marks.map(clockOf)], ["minutes", "3 帧分钟读数", ["intraday", "frame"], ["09:25", "10:00", "10:01"]]);
+  const view = parseFrameView(raw)!;
+  const src = minuteSource("2026-12-02", ["09:25", "10:00", "10:01"], INTRADAY, view);
+  assert.deepEqual([src.kind, src.label, src.channels, src.marks.map(clockOf)], ["minutes", "3 帧分钟读数", ["intraday", "poll", "board", "themes", "frame"], ["09:25", "10:00", "10:01"]]);
   assert.equal(src.frameAt(601)!.digest, frame);
+  assert.equal(src.frameAt(601)!.themes?.source, "回放帧", "帧拼回题材读数那一路");
   assert.equal(src.frameAt(590)!.digest, null);
   assert.deepEqual(panelReplay({ needs: ["frame"] }, src.channels), { ok: true, reason: "" });
   assert.equal(panelReplay({ needs: ["frame"] }, ["intraday"]).reason, "回放的记录里没有面板读数的分钟帧");
@@ -303,65 +305,53 @@ test("回放 · 后端分钟帧的适配：时刻列表画刻度，帧一次取�
 
 // ---------------------------------------------------------------- 封盘
 
-const now = (minute: number, tradingDay = true, day = "2026-12-03"): LockNow => ({ day, minute, tradingDay });
-const hm = (h: number, m = 0) => h * 60 + m;
-
-test("封盘：默认不开；开了以后交易日 09:00–15:00 生效，休市日不封，午休可以不封", () => {
-  const off = defaultLockDoc();
-  assert.deepEqual([lockStatus(off, now(hm(10))).locked, lockStatus(off, now(hm(10))).text], [false, "没开封盘。"]);
-  const on = updateLockConfig(off, { enabled: true }, now(hm(8))).doc;
-  assert.equal(on.log[0]!.text, "封盘配置改为：交易日 09:00–15:00，午休照封，遮：看板、信息流、全屏看板");
-  assert.deepEqual([hm(8, 59), hm(9), hm(12), hm(14, 59), hm(15)].map(m => lockStatus(on, now(m)).locked), [false, true, true, true, false]);
-  assert.equal(lockStatus(on, now(hm(8, 59))).text, "今天 09:00 开始封盘。");
-  assert.equal(lockStatus(on, now(hm(10))).text, "封盘中：交易日 09:00–15:00 生效，到 15:00 解除。");
-  assert.equal(lockStatus(on, now(hm(15, 1))).text, "今天的封盘时段已过。");
-  assert.deepEqual([lockStatus(on, now(hm(10), false)).locked, lockStatus(on, now(hm(10), false)).text], [false, "今天休市，不封。"]);
-  const noLunch = updateLockConfig(on, { lunch: false }, now(hm(8))).doc;
-  assert.deepEqual([hm(11, 29), hm(11, 30), hm(12, 59), hm(13)].map(m => lockStatus(noLunch, now(m)).locked), [true, false, false, true]);
-  assert.equal(lockStatus(noLunch, now(hm(10))).until, hm(11, 30));
-  assert.equal(lockStatus(noLunch, now(hm(12))).text, "午休不封，13:00 接着封。");
+const lockView = (state: Record<string, unknown> = {}, config: Record<string, unknown> = {}) => ({
+  config: { ...defaultLockConfig(), ...config },
+  state: { locked: false, source: null, until: null, until_hm: null, reason: "没有开启封盘", pages: { board: false, feed: false, immersive: false }, unlocked_until: null,
+    trading_day: true, trading_day_basis: "calendar", trading_day_note: null, ...state },
+  temp: null, records: [], unlock_phrase: "我确认解锁", unlock_reason_min: 4, now: "2026-12-03T02:05:00.000Z",
 });
 
-test("封盘：遮哪些页面可配；生效期间不能改配置；时间填反了不收", () => {
-  const on = updateLockConfig(defaultLockDoc(), { enabled: true, pages: { immersive: false } }, now(hm(8))).doc;
-  assert.deepEqual((["board", "feed", "immersive"] as const).map(p => pageLocked(on, now(hm(10)), p)), [true, true, false]);
-  assert.equal(configText(on.config), "交易日 09:00–15:00，午休照封，遮：看板、信息流");
-  const blocked = updateLockConfig(on, { enabled: false }, now(hm(10)));
-  assert.deepEqual([blocked.error, blocked.doc], ["封盘生效期间不能改配置，先强制解锁。", on]);
-  assert.equal(updateLockConfig(on, { start: hm(15), end: hm(9) }, now(hm(8))).error, "结束时间要晚于开始时间。");
-  const same = updateLockConfig(on, { enabled: true }, now(hm(8)));
-  assert.equal(same.doc, on, "没变化不记记录");
+test("封盘：遮不遮只看服务端给的 state；还没有读数时不遮", () => {
+  assert.equal(pageLocked(null, "board"), false);
+  const view = parseLockView(lockView({ locked: true, source: "schedule", until: "2026-12-03T03:30:00.000Z", until_hm: "11:30", reason: "封盘中，到 11:30", pages: { board: true, feed: true, immersive: false } }))!;
+  assert.deepEqual((["board", "feed", "immersive"] as const).map(p => pageLocked(view.state, p)), [true, true, false]);
+  assert.equal(pageLocked(parseLockView(lockView())!.state, "board"), false);
+  assert.equal(parseLockView(null), null);
+  assert.equal(parseLockView({ config: {}, state: {} }), null, "认不出的读数不当成「没封」，当成没取到");
 });
 
-test("封盘：临时封盘不看配置和休市；强制解锁要原样输入确认文字并写原因，解锁后当天不再封，记进封盘记录", () => {
-  const temp = startTempLock(defaultLockDoc(), hm(20), now(hm(19), false));
-  assert.equal(temp.error, null);
-  assert.deepEqual([lockStatus(temp.doc, now(hm(19, 30), false)).by, lockStatus(temp.doc, now(hm(19, 30), false)).text], ["temp", "临时封盘中，到 20:00 解除。"]);
-  assert.equal(lockStatus(temp.doc, now(hm(20), false)).locked, false);
-  assert.equal(lockStatus(temp.doc, now(hm(19, 30), false, "2026-12-04")).locked, false, "只当天有效");
-  assert.equal(startTempLock(defaultLockDoc(), hm(9), now(hm(10))).error, "解除时间要晚于现在。");
-
-  const on = updateLockConfig(defaultLockDoc(), { enabled: true }, now(hm(8))).doc;
-  const at = now(hm(10, 5));
-  assert.equal(forceUnlock(on, "我确认解锁 ", "要核对一笔成交回报", at).error, null, "首尾空白不算错");
-  assert.equal(forceUnlock(on, "确认解锁", "要核对一笔成交回报", at).error, "请原样输入「我确认解锁」。");
-  assert.equal(forceUnlock(on, UNLOCK_PHRASE, " 看 看 ", at).error, "写一下解锁原因（至少 4 个字）。");
-  assert.equal(forceUnlock(on, UNLOCK_PHRASE, "要核对一笔成交回报", now(hm(8))).error, "现在没有封盘。");
-  const un = forceUnlock(on, UNLOCK_PHRASE, "要核对一笔成交回报", at).doc;
-  assert.deepEqual(un.log[0], { at: "2026-12-03 10:05", kind: "unlock", text: "强制解锁，原因：要核对一笔成交回报" });
-  assert.deepEqual([lockStatus(un, now(hm(14))).locked, lockStatus(un, now(hm(14))).text], [false, "今天已强制解锁，明天恢复。"]);
-  assert.equal(lockStatus(un, now(hm(10), true, "2026-12-04")).locked, true, "第二天恢复");
-  // 解锁后当天再点临时封盘：重新封
-  assert.equal(lockStatus(startTempLock(un, hm(11), now(hm(10, 30))).doc, now(hm(10, 40))).by, "temp");
+test("封盘：配置的一句话写法；时段的校验和服务端一致（最多 6 段、开始早于结束）；新加一段接在最后一段后面", () => {
+  const c = defaultLockConfig();
+  assert.equal(configText(c), "关闭");
+  assert.equal(configText({ ...c, enabled: true, pages: { ...c.pages, immersive: false } }), "交易日 09:00–11:30、13:00–15:00，午休照封，遮：看板、信息流");
+  assert.equal(configText({ ...c, enabled: true, trading_days_only: false, lunch_locked: false, windows: [{ start: "09:30", end: "10:30" }] }), "每天 09:30–10:30，午休不封，遮：看板、信息流、全屏看板");
+  assert.equal(windowsIssue(c.windows), null);
+  assert.equal(windowsIssue([{ start: "15:00", end: "09:00" }]), "第 1 段的结束时间要晚于开始时间。");
+  assert.equal(windowsIssue([{ start: "09:00", end: "" }]), "第 1 段的时间没填全。");
+  assert.equal(windowsIssue(Array.from({ length: 7 }, () => ({ start: "09:00", end: "10:00" }))), "时段最多 6 段。");
+  assert.deepEqual(nextWindow(c.windows), { start: "15:00", end: "16:00" });
+  assert.deepEqual(nextWindow([]), { start: "09:00", end: "11:30" });
+  assert.equal(nextWindow(Array.from({ length: 6 }, () => ({ start: "09:00", end: "10:00" }))), null);
+  assert.equal(sameConfig(c, { ...c, windows: [...c.windows].reverse() }), true, "时段顺序不算改动");
 });
 
-test("封盘：存的文档读回来坏字段回默认；此刻按北京时间算", () => {
-  assert.deepEqual(parseLockDoc(null), defaultLockDoc());
-  assert.deepEqual(parseLockDoc({ version: 1, config: { enabled: "yes", start: -5, end: 99999, pages: { board: false, x: true } }, temp: { day: 3 }, log: "坏" }).config.pages, { board: false, feed: true, immersive: true });
-  const kept = parseLockDoc(JSON.parse(JSON.stringify(updateLockConfig(defaultLockDoc(), { enabled: true, start: hm(9, 15), lunch: false }, now(hm(8))).doc)));
-  assert.deepEqual([kept.config.enabled, kept.config.start, kept.config.lunch, kept.log.length], [true, hm(9, 15), false, 1]);
-  assert.deepEqual(beijingNow(new Date("2026-12-03T01:30:00Z")), { day: "2026-12-03", minute: hm(9, 30) });
-  assert.deepEqual(beijingNow(new Date("2026-12-03T16:05:00Z")), { day: "2026-12-04", minute: 5 });
+test("封盘：服务端取不到时拿上一次的读数顶着——那时封着且没到点照封，到点了或那时没封就不遮", () => {
+  const locked = parseLockView(lockView({ locked: true, source: "schedule", until: "2026-12-03T03:30:00.000Z", until_hm: "11:30", reason: "封盘中，到 11:30", pages: { board: true, feed: true, immersive: true } }))!;
+  assert.equal(staleState(locked, new Date("2026-12-03T03:00:00Z")).locked, true);
+  const over = staleState(locked, new Date("2026-12-03T03:30:00Z"));
+  assert.deepEqual([over.locked, over.pages.board, over.reason], [false, false, "上一次取到的那一段封盘已经到点"]);
+  assert.equal(staleState(parseLockView(lockView())!, new Date("2026-12-03T03:00:00Z")).locked, false);
+  assert.equal(beijingStamp("2026-12-03T02:05:00.000Z"), "12-03 10:05");
+  assert.equal(beijingStamp("2026-12-03T16:05:00.000Z"), "12-04 00:05");
+});
+
+test("封盘：切服务端之前存在本机的配置换成新形状；没开、没改过的不用迁", () => {
+  assert.equal(legacyLockConfig(null), null);
+  assert.equal(legacyLockConfig({ version: 1, config: { enabled: false, start: 540, end: 900, lunch: true, pages: { board: true, feed: true, immersive: true } } }), null);
+  assert.deepEqual(legacyLockConfig({ version: 1, config: { enabled: true, start: 555, end: 900, lunch: false, pages: { board: true, feed: true, immersive: false } } }),
+    { enabled: true, windows: [{ start: "09:15", end: "15:00" }], lunch_locked: false, trading_days_only: true, pages: { board: true, feed: true, immersive: false } });
+  assert.deepEqual(legacyLockConfig({ config: { enabled: true, start: 900, end: 540 } })!.windows, [{ start: "09:00", end: "15:00" }], "填反的回默认时段");
 });
 
 // ---------------------------------------------------------------- 截图、存储、状态条
@@ -382,28 +372,36 @@ test("分享截图：持仓金额股数那几处一律换成 ••••（不�
   assert.ok(captureScale(1920, 12000, 2) < 1.1 && captureScale(1920, 12000, 2) * captureScale(1920, 12000, 2) * 1920 * 12000 <= 24_000_001);
 });
 
-test("存储适配层：现在两样都存本机；切到服务端后读写走接口、本机留缓存", async () => {
-  assert.deepEqual(WATCH_STORE_KIND, { templates: "local", lockdown: "local" });
+test("存储适配层：模版、封盘都走服务端的视图；本机只留缓存和「迁过了」的标记", async () => {
+  assert.deepEqual(WATCH_STORE_KIND, { templates: "server", lockdown: "server" });
+  assert.deepEqual(SERVER_PATHS, { templates: "/view/shortline_watch_layouts", lockdown: "/view/shortline_watch_lock" });
   const mem = new Map<string, string>();
   const kv = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); } };
-  const local = watchDocStore("templates", async () => { throw new Error("不该调接口"); }, kv);
-  assert.equal(local.kind, "local");
+  const local = localDocStore(LOCAL_KEYS.templates, kv);
   assert.equal(local.peek(), null);
-  await local.save({ a: 1 });
-  assert.deepEqual([local.peek(), await local.load(), JSON.parse(mem.get(LOCAL_KEYS.templates)!)], [{ a: 1 }, { a: 1 }, { a: 1 }]);
+  local.save({ a: 1 });
+  assert.deepEqual([local.peek(), JSON.parse(mem.get(LOCAL_KEYS.templates)!)], [{ a: 1 }, { a: 1 }]);
   mem.set("坏", "{不是 json");
   assert.equal(localDocStore("坏", kv).peek(), null);
   assert.equal(localDocStore("x", null).peek(), null, "没有 localStorage 时不抛错");
-  await localDocStore("x", null).save({});
+  localDocStore("x", null).save({});
+  assert.equal(readFlag(kv, LOCAL_KEYS.templatesMigrated), false);
+  writeFlag(kv, LOCAL_KEYS.templatesMigrated);
+  assert.equal(readFlag(kv, LOCAL_KEYS.templatesMigrated), true);
 
-  const calls: { path: string; init?: { method?: string; body?: string } }[] = [];
-  const server = serverDocStore("/view/x", "cache", async (path, init) => { calls.push({ path, init }); return init ? {} : { doc: { b: 2 } }; }, kv);
-  assert.equal(server.kind, "server");
-  assert.deepEqual(await server.load(), { b: 2 });
-  assert.deepEqual(server.peek(), { b: 2 }, "取回来的在本机留一份");
-  await server.save({ b: 3 });
-  assert.deepEqual(calls.map(c => [c.path, c.init?.method ?? "GET", c.init?.body ?? null]), [["/view/x", "GET", null], ["/view/x", "PUT", "{\"doc\":{\"b\":3}}"]]);
-  assert.deepEqual(server.peek(), { b: 3 });
+  const calls: [string, string, unknown][] = [];
+  const call = async (path: string, init?: { method?: string; body?: string }) => { calls.push([path, init?.method ?? "GET", init?.body ? JSON.parse(init.body) : null]); return {}; };
+  await layoutsRemote(call).list();
+  await layoutsRemote(call).act({ action: "save", id: "a", name: "盘中", doc: { items: [] }, version: 3 });
+  await lockRemote(call).read();
+  await lockRemote(call).act({ action: "unlock", confirm: "我确认解锁", reason: "核对成交回报" });
+  assert.deepEqual(calls, [
+    ["/view/shortline_watch_layouts", "GET", null],
+    ["/view/shortline_watch_layouts", "POST", { action: "save", id: "a", name: "盘中", doc: { items: [] }, version: 3 }],
+    ["/view/shortline_watch_lock", "GET", null],
+    ["/view/shortline_watch_lock", "POST", { action: "unlock", confirm: "我确认解锁", reason: "核对成交回报" }],
+  ]);
+  assert.deepEqual([isConflict(Object.assign(new Error("x"), { code: "conflict" })), isConflict(new Error("x")), isConflict(null)], [true, false, false]);
 });
 
 test("形态与数据状态条：地址优先、其次上次用的；状态条写清此刻是实时、定格、回放还是没取到", () => {

@@ -1,16 +1,23 @@
 /**
  * 看板模版（纯函数）：一套模版 = 一组面板格子（哪个面板、在哪、多大、联动编号几）+ 各联动编号当前选中的东西。
  * 可以存多套、切换、改名、设为默认；读回来的文档过一遍 parseTemplateDoc（版本迁移、丢掉不认识的面板、收进网格、去重）。
- * 存在哪由 storage.ts 的适配层决定；带状态的那一层在 boardStore.ts。
+ * 模版存在服务端（视图 shortline_watch_layouts，整份读写、带版本号的乐观锁）：一套模版 ⇄ 服务端的一条 Layout 的互换也在这里；
+ * 带状态的那一层在 stores.ts。服务端自带一套内置默认模版（id = builtin，只读）：它的版面以页面这份 DEFAULT_PLACES 为准。
  */
 import { BOARD_COLS, TODAY_PANELS, panelLinks, todayPanelMeta, type TodayPanelMeta } from "../todayBoard.ts";
 import { addItem, compact, removeItem, type GridItem } from "./grid.ts";
 import { LINK_NONE, parseLinkState, validGroup, type LinkState } from "./link.ts";
+import type { Layout, LayoutsView } from "../watchTypes.ts";
 
 export const TEMPLATE_VERSION = 1;
-export const TEMPLATE_NAME_MAX = 16;
-export const TEMPLATE_MAX = 12;
+/** 和服务端的限制一致（watch_store.ts 的 LAYOUT_NAME_MAX / LAYOUTS_MAX / LAYOUT_ITEMS_MAX）；内置默认模版不占名额 */
+export const TEMPLATE_NAME_MAX = 30;
+export const TEMPLATE_MAX = 20;
+export const TEMPLATE_ITEMS_MAX = 80;
+/** 本机旧文档里默认那套的 id（切服务端之前的版本） */
 export const DEFAULT_TEMPLATE_ID = "default";
+/** 服务端内置默认模版的 id：只读，要改先复制一套 */
+export const BUILTIN_TEMPLATE_ID = "builtin";
 export const DEFAULT_TEMPLATE_NAME = "默认模版";
 
 export interface BoardPanelItem extends GridItem {
@@ -26,6 +33,10 @@ export interface BoardTemplate {
   /** 各联动编号当前选中的个股和题材 */
   links: LinkState;
   updatedAt: string;
+  /** 服务端的版本号（存的时候带上，对不上说明别处改过）；只存在本机的没有 */
+  version?: number;
+  /** 内置默认模版：只读 */
+  builtin?: boolean;
 }
 export interface TemplateDoc {
   version: number;
@@ -37,28 +48,47 @@ export interface TemplateDoc {
 type Place = [panel: string, x: number, y: number, w: number, h: number];
 /**
  * 默认模版：覆盖注册表里的全部面板。从上到下按盘中看盘的顺序排：
- * 状态与指标带 → 连板天梯 + 分布量能 + 情绪路径 → 题材涨停 → 行情池 + 综合排名 → 风向标 + 异动 + 验证 → 收盘与竞价、盘前的几块。
+ * 状态与指标带 → 连板天梯 + 大盘情绪 + 情绪路径 → 题材涨停 → 全部题材 + 成分股 + 分时 / 日 K → 资金流 + 题材天梯 → 龙头 + 今日风向标
+ * → 行情池 + 综合排名 → 昨日风向标 + 异动 → 开仓 + 持仓 + 大盘风向标 + 自选股 → 题材全览 + 自选题材 → 验证与计划对照 → 收盘、竞价、盘前的几块。
  * 24 列；1440 和 1920 两档都按这一份等比放宽。
+ * 🔴 服务端内置默认模版（orchestrator/src/finance/shortline/watch_store.ts 的 BUILTIN_PLACES）是同一份排法，改这里要一起改（有测试守着）。
  */
-const DEFAULT_PLACES: Place[] = [
+export const DEFAULT_PLACES: Place[] = [
   ["status", 0, 0, 24, 2],
   ["band", 0, 2, 24, 3],
-  ["liveLadder", 0, 5, 14, 22],
-  ["breadth", 14, 5, 10, 14],
-  ["path", 14, 19, 10, 8],
-  ["themes", 0, 27, 24, 12],
-  ["pool", 0, 39, 12, 14],
-  ["ranks", 12, 39, 12, 14],
-  ["vane", 0, 53, 11, 13],
-  ["alerts", 11, 53, 6, 13],
-  ["checks", 17, 53, 7, 13],
-  ["close", 0, 66, 24, 4],
-  ["auction", 0, 70, 11, 13],
-  ["auctionTop", 11, 70, 6, 13],
-  ["plan", 17, 70, 7, 13],
-  ["yesterday", 0, 83, 11, 5],
-  ["ladderNames", 0, 88, 11, 8],
-  ["slots", 11, 83, 13, 13],
+  ["liveLadder", 0, 5, 14, 21],
+  ["breadth", 14, 5, 10, 13],
+  ["path", 14, 18, 10, 8],
+  ["themes", 0, 26, 24, 12],
+  ["allThemes", 0, 38, 8, 16],
+  ["members", 8, 38, 8, 16],
+  ["minute", 16, 38, 8, 8],
+  ["kline", 16, 46, 8, 8],
+  ["flow", 0, 54, 14, 13],
+  ["themeLadder", 14, 54, 10, 13],
+  ["dragon", 0, 67, 14, 14],
+  ["vaneToday", 14, 67, 10, 14],
+  ["pool", 0, 81, 12, 14],
+  ["ranks", 12, 81, 12, 14],
+  ["vane", 0, 95, 13, 13],
+  ["alerts", 13, 95, 11, 13],
+  ["gate", 0, 108, 10, 20],
+  ["positions", 10, 108, 14, 10],
+  ["vaneMarket", 10, 118, 7, 10],
+  ["watchStocks", 17, 118, 7, 10],
+  ["themeOverview", 0, 128, 18, 12],
+  ["watchThemes", 18, 128, 6, 12],
+  ["checks", 0, 140, 12, 12],
+  ["planLive", 12, 140, 12, 12],
+  ["close", 0, 152, 24, 4],
+  ["auction", 0, 156, 10, 13],
+  ["auctionTop", 10, 156, 6, 13],
+  ["auctionRank", 16, 156, 8, 13],
+  ["plan", 0, 169, 8, 15],
+  ["voice", 8, 169, 6, 15],
+  ["yesterday", 14, 169, 10, 7],
+  ["ladderNames", 14, 176, 10, 8],
+  ["slots", 0, 184, 24, 11],
 ];
 
 const itemOf = (meta: TodayPanelMeta, i: string, x: number, y: number, w: number, h: number, link?: number): BoardPanelItem => ({
@@ -89,7 +119,8 @@ export function parseItems(raw: unknown): BoardPanelItem[] {
   if (!Array.isArray(raw)) return [];
   const out: BoardPanelItem[] = [];
   const ids = new Set<string>();
-  for (const entry of raw) {
+  for (const entry of raw.slice(0, TEMPLATE_ITEMS_MAX * 2)) {
+    if (out.length >= TEMPLATE_ITEMS_MAX) break;
     if (!entry || typeof entry !== "object") continue;
     const e = entry as Record<string, unknown>;
     const meta = typeof e.panel === "string" ? todayPanelMeta(e.panel) : undefined;
@@ -120,7 +151,7 @@ export function parseTemplateDoc(raw: unknown, at = nowIso()): TemplateDoc {
   const o = raw as Record<string, unknown>;
   if (typeof o.version !== "number" || o.version < 1 || o.version > TEMPLATE_VERSION || !Array.isArray(o.templates)) return defaultDoc(at);
   const templates: BoardTemplate[] = [];
-  for (const entry of o.templates.slice(0, TEMPLATE_MAX * 2)) {
+  for (const entry of o.templates.slice(0, TEMPLATE_MAX * 2 + 2)) {
     if (!entry || typeof entry !== "object") continue;
     const t = entry as Record<string, unknown>;
     let id = typeof t.id === "string" && t.id.trim() ? t.id.trim() : `t${templates.length + 1}`;
@@ -128,8 +159,10 @@ export function parseTemplateDoc(raw: unknown, at = nowIso()): TemplateDoc {
     templates.push({
       id, name: cleanName(t.name, `模版 ${templates.length + 1}`), items: parseItems(t.items), links: parseLinkState(t.links),
       updatedAt: typeof t.updatedAt === "string" ? t.updatedAt : at,
+      ...(typeof t.version === "number" && Number.isInteger(t.version) ? { version: t.version } : {}),
+      ...(t.builtin === true ? { builtin: true } : {}),
     });
-    if (templates.length >= TEMPLATE_MAX) break;
+    if (templates.filter(x => !x.builtin).length >= TEMPLATE_MAX) break;
   }
   if (!templates.length) return defaultDoc(at);
   const defaultId = typeof o.defaultId === "string" && templates.some(t => t.id === o.defaultId) ? o.defaultId : templates[0]!.id;
@@ -143,7 +176,7 @@ const replace = (doc: TemplateDoc, next: BoardTemplate): TemplateDoc => ({ ...do
 
 /** 新建一套：照 from 那一套的版面抄一份（不给就是默认版面）。满了返回 null */
 export function createTemplate(doc: TemplateDoc, name?: string, from?: BoardTemplate, at = nowIso()): { doc: TemplateDoc; id: string } | null {
-  if (doc.templates.length >= TEMPLATE_MAX) return null;
+  if (userTemplates(doc).length >= TEMPLATE_MAX) return null;
   let n = doc.templates.length + 1;
   while (doc.templates.some(t => t.id === `t${n}`)) n++;
   const id = `t${n}`;
@@ -157,9 +190,9 @@ export function saveTemplate(doc: TemplateDoc, template: BoardTemplate, at = now
   return replace(doc, { ...template, name: cleanName(template.name, templateOf(doc, template.id).name), items: parseItems(template.items), updatedAt: at });
 }
 
-/** 删掉一套。最后一套不能删；删的是默认那套时，默认换成剩下的第一套 */
+/** 删掉一套。最后一套、内置默认模版不能删；删的是默认那套时，默认换成剩下的第一套 */
 export function deleteTemplate(doc: TemplateDoc, id: string): TemplateDoc {
-  if (doc.templates.length <= 1 || !doc.templates.some(t => t.id === id)) return doc;
+  if (doc.templates.length <= 1 || !doc.templates.some(t => t.id === id && !t.builtin)) return doc;
   const templates = doc.templates.filter(t => t.id !== id);
   return { ...doc, templates, defaultId: doc.defaultId === id ? templates[0]!.id : doc.defaultId };
 }
@@ -169,6 +202,63 @@ export const setTemplateLinks = (doc: TemplateDoc, id: string, links: LinkState)
   const t = doc.templates.find(x => x.id === id);
   return t ? replace(doc, { ...t, links }) : doc;
 };
+
+// ---------------------------------------------------------------- 和服务端的 Layout 互换
+
+export const userTemplates = (doc: TemplateDoc): BoardTemplate[] => doc.templates.filter(t => !t.builtin);
+
+/** 一套模版交给服务端存的那份版面文档（服务端只看 items 的基本形状，其余原样存） */
+export const layoutDocOf = (t: Pick<BoardTemplate, "items" | "links">): { items: BoardPanelItem[]; links: LinkState } => ({ items: t.items.map(it => ({ ...it })), links: t.links });
+
+/** 服务端的一条 Layout → 页面的一套模版。内置默认模版的版面以页面这份为准（两边一致有测试守着） */
+export function templateOfLayout(l: Layout, at = nowIso()): BoardTemplate {
+  const fallback = l.builtin ? DEFAULT_TEMPLATE_NAME : "未命名模版";
+  return {
+    id: l.id, name: cleanName(l.name, fallback), items: l.builtin ? defaultItems() : parseItems(l.doc?.items), links: l.builtin ? {} : parseLinkState(l.doc?.links),
+    updatedAt: l.updated_at ?? at, version: l.version, ...(l.builtin ? { builtin: true } : {}),
+  };
+}
+
+/** 服务端的模版清单 → 页面的模版文档。keepLinks：这些模版的联动选中先用本机的（内置模版的选中只在本机；刚点过、还没存上去的也是） */
+export function docOfLayouts(view: LayoutsView, keepLinks: Readonly<Record<string, LinkState>> = {}, at = nowIso()): TemplateDoc {
+  const list = Array.isArray(view?.layouts) ? view.layouts.filter(l => l && typeof l.id === "string" && typeof l.version === "number") : [];
+  const templates = list.map(l => { const t = templateOfLayout(l, at); return keepLinks[t.id] ? { ...t, links: keepLinks[t.id]! } : t; });
+  if (!templates.some(t => t.builtin)) templates.unshift({ ...defaultTemplate(at), id: BUILTIN_TEMPLATE_ID, version: 1, builtin: true, links: keepLinks[BUILTIN_TEMPLATE_ID] ?? {} });
+  return { version: TEMPLATE_VERSION, defaultId: templates.some(t => t.id === view.default_id) ? view.default_id : BUILTIN_TEMPLATE_ID, templates };
+}
+
+/** 起一个不和现有模版重名的名字 */
+export function uniqueName(doc: TemplateDoc, wanted: string): string {
+  const base = cleanName(wanted, "模版");
+  let label = base;
+  for (let k = 2; doc.templates.some(t => t.name === label); k++) label = `${base.slice(0, TEMPLATE_NAME_MAX - 3)} ${k}`;
+  return label;
+}
+
+/**
+ * 本机旧文档里哪些模版要迁到服务端：默认那套没动过（版面还是默认排法、名字没改）就不迁；其余都迁。
+ * 返回要新建的模版（名字已避开服务端现有的）和「原来的默认模版对应迁过去的第几个」（-1 = 默认还是内置的）。
+ */
+export function migrationPlan(local: TemplateDoc, server: TemplateDoc): { create: { name: string; items: BoardPanelItem[]; links: LinkState }[]; defaultIndex: number } {
+  const base = JSON.stringify(defaultItems());
+  const create: { name: string; items: BoardPanelItem[]; links: LinkState }[] = [];
+  let defaultIndex = -1;
+  let names: TemplateDoc = server;
+  for (const t of local.templates) {
+    if (t.builtin || t.version != null) continue;
+    const untouched = t.id === DEFAULT_TEMPLATE_ID && t.name === DEFAULT_TEMPLATE_NAME && JSON.stringify(t.items) === base;
+    if (untouched || !t.items.length && t.id === DEFAULT_TEMPLATE_ID) continue;
+    // 上一次迁到一半断了：服务端已经有一套一模一样的就不再传
+    const body = JSON.stringify(t.items);
+    if (server.templates.some(x => !x.builtin && JSON.stringify(x.items) === body && (x.name === t.name || x.name === "我的默认模版"))) continue;
+    if (userTemplates(names).length >= TEMPLATE_MAX) break;
+    const name = uniqueName(names, t.name === DEFAULT_TEMPLATE_NAME ? "我的默认模版" : t.name);
+    if (local.defaultId === t.id) defaultIndex = create.length;
+    create.push({ name, items: t.items, links: t.links });
+    names = { ...names, templates: [...names.templates, { ...t, id: `m${create.length}`, name }] };
+  }
+  return { create, defaultIndex };
+}
 
 // ---------------------------------------------------------------- 编辑一套模版里的格子
 
@@ -182,7 +272,7 @@ export function panelCounts(items: readonly BoardPanelItem[]): Record<string, nu
 /** 这个面板还能不能再加：「只放一个」的已经有了就不能 */
 export function canAddPanel(items: readonly BoardPanelItem[], panel: string): boolean {
   const meta = todayPanelMeta(panel);
-  return Boolean(meta) && !(meta!.single && items.some(it => it.panel === panel));
+  return Boolean(meta) && items.length < TEMPLATE_ITEMS_MAX && !(meta!.single && items.some(it => it.panel === panel));
 }
 
 export function addPanel(items: readonly BoardPanelItem[], panel: string): BoardPanelItem[] {
