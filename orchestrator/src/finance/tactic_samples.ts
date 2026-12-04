@@ -31,6 +31,8 @@ export interface SampleSpec {
   counts(rows: readonly Row[], report: Row): StatusCount[];
   csvHead(report: Row): string[];
   csvRow(row: Row, report: Row): (string | number | null | undefined)[];
+  /** 给页面的那一页补上显示文字（买入时刻、触发的买点组、题材）；原字段不动 */
+  decorate(row: Row, report: Row): Row;
 }
 
 export const PAGE_SIZE = 50;
@@ -95,7 +97,7 @@ export function pageSamples(report: Row, spec: SampleSpec, q: SampleQuery): Samp
   const slice = rows.slice(start, start + q.size);
   return {
     total_all: all.length, counts: spec.counts(all, report), total: rows.length, page, pages, size: q.size,
-    from: slice.length ? start + 1 : 0, to: start + slice.length, rows: slice,
+    from: slice.length ? start + 1 : 0, to: start + slice.length, rows: slice.map((r) => spec.decorate(r, report)),
   };
 }
 
@@ -186,6 +188,7 @@ export const tacticSampleSpec: SampleSpec = {
     return [...known, ...rest].map((key) => ({ key, ...by.get(key)! }));
   },
   // 前面几列是默认档；后面每个持有档一列，是那一档自己的结果
+  decorate: (s, report) => ({ ...s, theme_text: themeOf(s), buy_time_text: hhmm(s.buy_time), buy_group_text: buyGroupLabel(s.buy_group, report.tactic) }),
   csvHead: (report) => ["事件日", "代码", "名称", "题材", "去向", "买入日", "买入时间", "触发的买点组", "买入价", "卖出日", "卖出价", "卖出原因", "收益%", "超额%", "浮动收益%", ...holdsOf(report).map((h) => `${h} 日档收益%`)],
   csvRow: (s, report) => [
     str(s.event_date), str(s.code), str(s.name), themeOf(s), str(s.status_label), str(s.buy_date), hhmm(s.buy_time), buyGroupLabel(s.buy_group, report.tactic), num(s.buy_price), str(s.sell_date), num(s.sell_price), str(s.exit_reason),
@@ -235,6 +238,11 @@ export const modeSampleSpec: SampleSpec = {
     }
     const rank = (id: string) => (id === "counted" ? -2 : id === "holding" ? -1 : Math.max(0, funnel.findIndex((o) => o.id === id)));
     return [...counts.entries()].sort((a, b) => rank(a[0]) - rank(b[0])).map(([key, v]) => ({ key, label: shortStatus(v.label), count: v.count }));
+  },
+  decorate: (s, report) => {
+    const strategies = isObj(report.mode) && Array.isArray(report.mode.strategies) ? (report.mode.strategies as unknown[]) : [];
+    const mine = strategies[num(s.strategy) ?? -1];
+    return { ...s, theme_text: themeOf(s), buy_time_text: hhmm(s.buy_time), buy_group_text: buyGroupLabel(s.buy_group, isObj(mine) ? mine.tactic : null) };
   },
   csvHead: () => ["事件日", "代码", "名称", "题材", "战法", "战法版本", "去向", "战法内排名", "买入日", "买入时间", "触发的买点组", "买入价", "股数", "买入金额", "买入佣金", "仓位%", "卖出日", "卖出价", "卖出股数", "卖出佣金", "卖出原因", "持有天数", "持有期现金分红", "收益%", "超额%", "盈亏", "浮动收益%", "浮动盈亏"],
   csvRow: (s, report) => {

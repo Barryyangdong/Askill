@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from backtest.tests.test_tactics_support import ROOT, tactic
-from backtest.tactics import cli
+from backtest.tactics import cli, gate
 from backtest.tactics.ast import catalog, normalize, render, render_text, validate
 
 
@@ -154,6 +154,11 @@ def test_presets_are_valid_and_marked_as_examples():
     assert presets[-1]["explore"] and "样本" in presets[-1]["note"]
     templates = out["result"]["buy_group_templates"]
     assert templates[0]["id"] == "auction_weak_to_strong" and all(t["valid"] and t["text"] and "非推荐" in t["note"] for t in templates)
+    # 开仓判定的默认配置随预设一起给：模式编辑器拿它当起点；它自己能通过校验，改了它不影响引擎里的默认值
+    default = out["result"]["open_gate_default"]
+    assert default == gate.DEFAULT and gate.validate_config(default) == []
+    default["risk"]["low_min"] = 1
+    assert gate.DEFAULT["risk"]["low_min"] == 65
 
 
 def test_cli_handle_contract(tmp_path, monkeypatch):

@@ -105,7 +105,9 @@ def presets() -> dict:
         errors = validate(probe)
         templates.append({**item, "valid": not errors,
                           "text": "；".join(condition_text(c) for c in item["group"]["items"]) if not errors else ""})
-    return {"note": data["note"], "presets": out, "buy_group_templates": templates}
+    # 开仓判定的默认配置：模式编辑器打开「开仓判定」时拿它当起点，权重、阈值不在页面上另抄一份
+    return {"note": data["note"], "presets": out, "buy_group_templates": templates,
+            "open_gate_default": gate.merged(None)}
 
 
 def handle(req: Any) -> dict:

@@ -75,6 +75,8 @@ export interface TacticsView {
   /** 各组旁路数据（股本、龙虎榜、分钟线、题材成分……）本机从哪天起有：`indicators` 动作的 `side` 原样 */
   indicators_side: Record<string, unknown> | null;
   buy_group_templates: BuyGroupTemplate[];
+  /** 开仓判定的默认配置（Python 给的原样）：模式编辑器打开「开仓判定」时的起点；没读到是 null */
+  open_gate_default: Record<string, unknown> | null;
   /** 收盘后旁路数据回补的情况（最近两趟：面板更新前、面板更新后） */
   side: SideView;
   presets: (Preset & { last_run: RunSummary | null; run_count: number })[];
@@ -307,7 +309,7 @@ function settled<T extends RunSummary>(ctx: ServiceContext, run: T): T {
 
 // ---------------------------------------------------------------- 视图
 
-export async function loadPresets(ctx: ServiceContext, signal?: AbortSignal): Promise<{ presets: Preset[]; note: string; templates: BuyGroupTemplate[] } | { error: string }> {
+export async function loadPresets(ctx: ServiceContext, signal?: AbortSignal): Promise<{ presets: Preset[]; note: string; templates: BuyGroupTemplate[]; gateDefault: Record<string, unknown> | null } | { error: string }> {
   const r = await py(ctx, { action: "presets" }, { timeoutMs: QUICK_TIMEOUT_MS, signal });
   if (!r.ok) return { error: why(r) };
   const list = Array.isArray(r.result.presets) ? (r.result.presets as Preset[]) : [];
@@ -315,6 +317,7 @@ export async function loadPresets(ctx: ServiceContext, signal?: AbortSignal): Pr
   return {
     presets: list.filter((p) => p && typeof p.id === "string" && PRESET_ID_RE.test(p.id)), note: typeof r.result.note === "string" ? r.result.note : "",
     templates: templates.filter((t) => t && typeof t.id === "string" && PRESET_ID_RE.test(t.id) && t.group && typeof t.group === "object"),
+    gateDefault: r.result.open_gate_default && typeof r.result.open_gate_default === "object" && !Array.isArray(r.result.open_gate_default) ? (r.result.open_gate_default as Record<string, unknown>) : null,
   };
 }
 
@@ -399,6 +402,7 @@ export async function tacticsView(ctx: ServiceContext, _query: Record<string, st
     not_in_phase1: ind.ok && Array.isArray(ind.result.not_in_phase1) ? ind.result.not_in_phase1 : [],
     indicators_side: ind.ok && ind.result.side && typeof ind.result.side === "object" && !Array.isArray(ind.result.side) ? (ind.result.side as Record<string, unknown>) : null,
     buy_group_templates: "error" in pre ? [] : pre.templates,
+    open_gate_default: "error" in pre ? null : pre.gateDefault,
     side: sideView(ctx),
     presets: "error" in pre ? [] : pre.presets.map((p) => { const runs = runsOf(`preset-${p.id}`); return { ...p, last_run: runs.at(-1) ?? null, run_count: runs.length }; }),
     presets_note: "error" in pre ? "" : pre.note,

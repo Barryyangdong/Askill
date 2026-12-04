@@ -1014,6 +1014,7 @@ python -m backtest.tactics.sources.backfill capital|lhb|themes|calendar|minute [
 
 - `presets` 从 9 条到 12 条（`first_board_pullback` 首板回调、`zt_pullback_low_buy` 涨停回调低吸、`floor_to_ceiling` 地天板——带 `explore: true`，样本极少）；
   返回多 `buy_group_templates`（竞价弱转强、均价线上放量走强、炸板后回封前），每条带 `note`「示例参数，非推荐」。
+- `presets` 的返回还带 `open_gate_default`：开仓判定的默认配置（第 9 节的 `gate.DEFAULT` 原样）。模式编辑器打开「开仓判定」时拿它当起点，权重和阈值不在页面上另抄一份。
 
 **服务端要留意**
 

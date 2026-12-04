@@ -737,6 +737,10 @@ test("盘中买点的样本：筛选项里有「买点没触发」「缺分钟�
   const rep = { tactic, tiers: [], samples: rows };
   assert.deepEqual(pageSamples(rep, tacticSampleSpec, parseQuery({}, tacticSampleSpec)).counts.map((c) => [c.key, c.count]), [["counted", 2], ["no_trigger", 1], ["no_minute", 1]]);
   assert.deepEqual(pageSamples(rep, tacticSampleSpec, parseQuery({ filter: "no_minute" }, tacticSampleSpec)).rows.map((r) => r.code), ["600002"]);
+  // 给页面的那一页补上显示文字：买入时刻、触发的买点组（带组名）、题材；没有的是 null
+  const shown = pageSamples(rep, tacticSampleSpec, parseQuery({}, tacticSampleSpec)).rows;
+  assert.deepEqual(shown.filter((r) => r.code === "600516").map((r) => [r.buy_time_text, r.buy_group_text, r.theme_text, r.buy_time]), [["09:32", "第 1 组「竞价弱转强」", "碳基半导体", 932]]);
+  assert.deepEqual(shown.filter((r) => r.code === "600002").map((r) => [r.buy_time_text, r.buy_group_text]), [[null, null]]);
   assert.deepEqual(pageSamples(rep, tacticSampleSpec, parseQuery({ sort: { key: "buy_time", dir: "desc" } }, tacticSampleSpec)).rows.map((r) => r.code), ["600003", "600516", "600001", "600002"], "没有买入时间的排最后");
   const lines = samplesCsv(rep, tacticSampleSpec, { filter: "all", sort: null }).csv.split("\r\n");
   assert.equal(lines[1], "2026-06-05,600516,方大炭素,碳基半导体,计入统计,2026-06-08,09:32,第 1 组「竞价弱转强」,6.066,2026-06-09,5.774,跌破分时均价,-4.91,-6.19,");
@@ -745,6 +749,7 @@ test("盘中买点的样本：筛选项里有「买点没触发」「缺分钟�
   const mode = { mode: { strategies: [{ tactic }, { tactic: {} }] }, samples: [{ event_date: "2026-06-15", code: "002428", name: "云南锗业", strategy: 0, strategy_name: "弱转强（v1）", strategy_id: "t", strategy_version: 1, status: "counted", status_label: "计入统计", themes: ["有色金属概念", "锗"], buy_date: "2026-06-16", buy_time: 933, buy_group: 1, buy_price: 104.835, shares: 400, amount: 41944.79, buy_commission: 10.48, position_pct: 19.48, sell_date: "2026-06-17", sell_price: 97.452, shares_sold: 400, sell_commission: 9.75, exit_reason: "跌破分时均价", hold_days: 1, dividends: 133, return_pct: -7.14, excess_pct: -7.53, pnl: -2993.44, holding: false }] };
   assert.equal(samplesCsv(mode, modeSampleSpec, { filter: "all", sort: null }).csv.split("\r\n")[1],
     "2026-06-15,002428,云南锗业,有色金属概念、锗,弱转强（v1）,v1,计入统计,,2026-06-16,09:33,第 2 组,104.835,400,41944.79,10.48,19.48,2026-06-17,97.452,400,9.75,跌破分时均价,1,133,-7.14,-7.53,-2993.44,,");
+  assert.deepEqual(pageSamples(mode, modeSampleSpec, parseQuery({}, modeSampleSpec)).rows.map((r) => [r.buy_time_text, r.buy_group_text, r.theme_text]), [["09:33", "第 2 组", "有色金属概念、锗"]]);
   const digest = digestOf({ capital: { initial: 1, final: 2, dividends: 184, tracked: { through: "2026-12-03", days: 3, pnl: 735.07, curve: [1, 2] } } }, "mode")!;
   assert.deepEqual(digest.capital, { initial: 1, final: 2, dividends: 184, tracked: { through: "2026-12-03", days: 3, pnl: 735.07 } }, "区间后跟踪只带对账用的数，不带曲线");
 });
@@ -763,11 +768,12 @@ test("视图带上盘中买点组模板、12 条预设的探索标记、各组�
   const template = { id: "auction_weak_to_strong", name: "竞价弱转强", note: "示例参数，非推荐", description: "集合竞价高开", group: { name: "竞价弱转强", items: [{ ind: "auction_pct", op: "between", value: [1, 7] }] }, valid: true, text: "竞价涨幅 介于 1% 到 7%" };
   const calls = fakePython({
     indicators: () => ({ ok: true, result: { indicators: [{ id: "rt_pct", layer: "intraday", algo: false, effective_start: "2024-12-02" }], not_in_phase1: [{ label: "盘中封单金额", indicator: "i_seal_fund", reason: "没有历史挂单", tried: ["逐笔"] }], side: { minute: "2024-12-02", lhb: "2024-12-02" }, note: "" } }),
-    presets: () => ({ ok: true, result: { note: "示例参数，非推荐", presets: [{ id: "floor_to_ceiling", note: "示例", description: "地天板", tactic: { ...AST, name: "地天板" }, valid: true, rules_text: [], explore: true }], buy_group_templates: [template, { id: "Bad Id", group: {} }, { id: "no_group" }] } }),
+    presets: () => ({ ok: true, result: { note: "示例参数，非推荐", presets: [{ id: "floor_to_ceiling", note: "示例", description: "地天板", tactic: { ...AST, name: "地天板" }, valid: true, rules_text: [], explore: true }], buy_group_templates: [template, { id: "Bad Id", group: {} }, { id: "no_group" }], open_gate_default: { risk: { low_min: 65, high_max: 35 }, enforce: false } } }),
   });
   const view = await tacticsView(ctx);
   assert.deepEqual(view.buy_group_templates, [template], "认不出的模板不给页面");
   assert.equal(view.presets[0]!.explore, true);
+  assert.deepEqual(view.open_gate_default, { risk: { low_min: 65, high_max: 35 }, enforce: false }, "开仓判定的默认配置由 Python 给，页面不另抄");
   assert.deepEqual(view.indicators_side, { minute: "2024-12-02", lhb: "2024-12-02" });
   assert.deepEqual(view.not_in_phase1, [{ label: "盘中封单金额", indicator: "i_seal_fund", reason: "没有历史挂单", tried: ["逐笔"] }]);
   assert.deepEqual(view.side, { running: false, pre: null, post: null });
