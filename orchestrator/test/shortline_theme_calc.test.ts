@@ -4,8 +4,8 @@ import { test } from "node:test";
 import type { MarketQuote } from "../src/finance/shortline/market_scan.ts";
 import { bandOf, gateRead, healthRead, scaleScore, type GateReadings } from "../src/finance/shortline/open_gate.ts";
 import {
-  aggregateThemes, divergenceOf, divergentThemes, gradeOf, limitRate, limitStateOf, mainlineOf, marketBreadth, quoteMap, rolesOf, strongestThemes,
-  themeDayCount, themeHistory, themeMembers, todays, vwapOf, withGrades, type DayRow, type LadderInfo, type PanelDay,
+  aggregateThemes, divergenceOf, divergentThemes, gradeOf, limitRate, limitStateOf, mainThemeOf, mainlineOf, marketBreadth, quoteMap, rolesOf, strongestThemes,
+  themeDayCount, themeHistory, themeMembers, todays, vwapOf, withGrades, type DayRow, type LadderInfo, type PanelDay, type ThemeStat,
 } from "../src/finance/shortline/theme_calc.ts";
 import { assembleUniverse, assignParent, conceptExcluded, type RankBoardRow, type Universe } from "../src/finance/shortline/theme_universe.ts";
 import { DEFAULT_WATCH_CONFIG as CFG, mergeConfig } from "../src/finance/shortline/watch_config.ts";
@@ -176,7 +176,7 @@ test("开仓读数：情绪指数六项线性打分（lo 大于 hi 是越小越�
   assert.deepEqual([cold.score, cold.band_label, cold.verdict, cold.verdict_label, cold.open.risk], [0, "冰点", "short", "空头日", "high"]);
   const mid = gateRead({ ...READINGS, zb_rate: 40, promote_rate: 20 }, CFG.gate);
   assert.deepEqual([mid.day.met, mid.verdict, mid.verdict_label], [2, "neutral", "中性日"]);
-  for (const [over, id, text] of [[{ main_dt_count: 2 }, "main_dt_count", "主线题材跌停家数 ≥ 2"], [{ leader_dt_count: 3 }, "leader_dt_count", "龙头跌停只数 ≥ 2"], [{ prev_top_dt: true }, "prev_top_dt", "昨日最高板今日跌停：是"]] as const) {
+  for (const [over, id, text] of [[{ main_dt_count: 2 }, "main_dt_count", "主线题材跌停家数 ≥ 2 家"], [{ leader_dt_count: 3 }, "leader_dt_count", "龙头跌停只数 ≥ 2 只"], [{ prev_top_dt: true }, "prev_top_dt", "昨日最高板今日跌停：是"]] as const) {
     const b = gateRead({ ...READINGS, ...over }, CFG.gate);
     assert.deepEqual([b.verdict, b.verdict_label, b.blocked, b.open.risk, b.blocked_text], ["blocked", "绝对规则触发", true, "high", `绝对规则触发：${text}`], id);
     assert.deepEqual(b.rules.filter((x) => x.hit).map((x) => x.id), [id]);
@@ -227,4 +227,15 @@ test("规则配置：只认默认值里有的键和对得上的类型，写错�
   assert.ok(!("不认识" in c) && !("extra" in c.gate));
   assert.deepEqual(mergeConfig(CFG, null), CFG);
   assert.deepEqual(mergeConfig(CFG, []), CFG);
+});
+
+test("一只票的所属题材：二级题材里等级最高的，并列看涨停家数、再看加权涨幅；没有二级用一级；名单里没有的代码跳过", () => {
+  const st = (code: string, level: 1 | 2, grade: number, limit_up: number, pct: number | null) => ({ code, level, grade, limit_up, pct }) as unknown as ThemeStat;
+  const by = new Map([st("L1", 1, 5, 9, 3), st("A", 2, 3, 2, 1), st("B", 2, 3, 4, 0), st("C", 2, 3, 4, 2), st("D", 2, 4, 0, null)].map((s) => [s.code, s]));
+  const pick = (codes: string[]) => { const r = mainThemeOf(codes, by); return [r.main?.code ?? null, r.others.map((s) => s.code)]; };
+  assert.deepEqual(pick(["L1", "A", "B", "C", "D", "没有"]), ["D", ["C", "B", "A", "L1"]], "一级等级再高也排在二级后面");
+  assert.deepEqual(pick(["A", "B", "C"]), ["C", ["B", "A"]]);
+  assert.deepEqual(pick(["L1"]), ["L1", []]);
+  assert.deepEqual(pick([]), [null, []]);
+  assert.deepEqual(pick(["没有"]), [null, []]);
 });

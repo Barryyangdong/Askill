@@ -13,7 +13,7 @@ import { DEFAULT_WATCH_CONFIG as CFG, configFile, watchConfig, watchConfigAct, w
 import { appendEvents, detectEvents, eventsFile, loadEvents, newEventState, pushPersonalEvents, resetWatchEvents, watchEvents, type EventSnap, type WatchEvent } from "../src/finance/shortline/watch_events.ts";
 import { REPLAY_PANELS, appendFrame, frameAt, framesOf, replayDays, replayFile, resetReplay, watchReplay, type ReplayFrame } from "../src/finance/shortline/watch_replay.ts";
 import {
-  BUILTIN_ID, BUILTIN_LAYOUT, LAYOUTS_MAX, LOCK_RECORDS_KEEP, UNLOCK_PHRASE, CALENDAR_UNKNOWN_NOTE, lockStateOf, normalizeDoc, resetLockCalendar, scheduleAt, segmentEnd, watchLayout, watchLayouts, watchLayoutsAct, watchLock, watchLockAct,
+  BUILTIN_ID, BUILTIN_LAYOUT, LAYOUTS_MAX, LOCK_RECORDS_KEEP, UNLOCK_PHRASE, CALENDAR_UNKNOWN_NOTE, PICKS_MAX, lockStateOf, normalizeDoc, resetLockCalendar, scheduleAt, segmentEnd, watchLayout, watchLayouts, watchLayoutsAct, watchLock, watchLockAct, watchPicks, watchPicksAct,
 } from "../src/finance/shortline/watch_store.ts";
 import { listViews, runView, runViewAction } from "../src/views.ts";
 
@@ -476,5 +476,37 @@ test("竞价榜落盘：定格的那份更全才覆盖；收盘后补算的不�
     assert.deepEqual([rb.rebuilt, rb.stage, rb.sample, rb.rows.map((r) => [r.rank, r.code, r.pct, r.amount_yuan, r.match_volume_lot])], [true, "fixed", 2, [[1, "600001", -49.39, 450_000, 900], [2, "000001", 3.24, 102_000, 100]]]);
     assert.match(rb.basis, /补算/);
     assert.match(rb.notes[0]!, /候选 3 只.*取到竞价成交的 2 只.*北交所不在内/);
+  } finally { clean(ctx); }
+});
+
+// ---------------------------------------------------------------- 自选题材
+
+test("自选题材：首读是空的；整份保存带版本，版本对不上拒绝（conflict）；最多 40 个；代码、名字不合规整份拒绝；落盘 600，重读还在", async () => {
+  const ctx = tmpCtx();
+  const isBad = (e: unknown) => e instanceof ServiceError && e.code === "bad_request";
+  try {
+    assert.ok(listViews().some((v) => v.id === "shortline_watch_picks"));
+    assert.deepEqual(await watchPicks(ctx), { themes: [], version: 0, updated_at: null, limits: { themes: PICKS_MAX } });
+    const v1 = await watchPicksAct(ctx, { action: "save", version: 0, themes: [{ code: "pt02GN0001", name: " 热题材 " }, { code: "pt01801001", name: "甲行业", extra: 1 }, { code: "pt02GN0001", name: "重复的" }] }, signal, sh("10:00"));
+    assert.deepEqual([v1.themes, v1.version, v1.updated_at], [[{ code: "pt02GN0001", name: "热题材" }, { code: "pt01801001", name: "甲行业" }], 1, sh("10:00").toISOString()], "名字去空白、重复代码只留第一个、多余字段不存");
+    await assert.rejects(() => watchPicksAct(ctx, { action: "save", version: 0, themes: [] }), (e) => e instanceof ServiceError && e.code === "conflict" && /第 1 版/.test(e.message));
+    await assert.rejects(() => watchPicksAct(ctx, { action: "save", themes: [] }), (e) => e instanceof ServiceError && e.code === "conflict", "不带版本也算对不上");
+    assert.deepEqual((await watchPicks(ctx)).themes.length, 2, "被拒绝的那次没写进去");
+    const pick = (i: number) => ({ code: `pt02GN${String(i).padStart(4, "0")}`, name: `题材${i}` });
+    const full = await watchPicksAct(ctx, { action: "save", version: 1, themes: Array.from({ length: PICKS_MAX }, (_, i) => pick(i)) });
+    assert.deepEqual([full.themes.length, full.version], [40, 2]);
+    await assert.rejects(() => watchPicksAct(ctx, { action: "save", version: 2, themes: Array.from({ length: PICKS_MAX + 1 }, (_, i) => pick(i)) }), isBad);
+    for (const themes of [[{ code: "", name: "空代码" }], [{ code: "有 空格", name: "x" }], [{ code: "../etc", name: "x" }], [{ code: "ok", name: "   " }], [{ code: "ok", name: "长".repeat(31) }], [{ code: 1, name: "x" }], [null], "不是数组", undefined]) {
+      await assert.rejects(() => watchPicksAct(ctx, { action: "save", version: 2, themes }), isBad, JSON.stringify(themes));
+    }
+    await assert.rejects(() => watchPicksAct(ctx, { action: "delete" }), isBad);
+    const file = path.join(ctx.dataRoot, "shortline", "watch-picks.json");
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    const again = await runView(ctx, "shortline_watch_picks", {}, signal) as Awaited<ReturnType<typeof watchPicks>>;
+    assert.deepEqual([again.themes.length, again.version], [40, 2], "从文件读回（没有内存状态）");
+    const cleared = await runViewAction(ctx, "shortline_watch_picks", { action: "save", version: 2, themes: [] }, signal) as typeof again;
+    assert.deepEqual([cleared.themes, cleared.version], [[], 3]);
+    fs.writeFileSync(file, "{坏的");
+    assert.deepEqual([(await watchPicks(ctx)).themes, (await watchPicks(ctx)).version], [[], 0], "文件坏了当作没有");
   } finally { clean(ctx); }
 });

@@ -321,3 +321,14 @@ export function divergentThemes<T extends { code: string; up: number; down: numb
     return theme && d !== null && d >= cfg.divergent_min ? [{ theme, divergence: d }] : [];
   }).sort((a, b) => b.divergence - a.divergence || a.theme.code.localeCompare(b.theme.code)).slice(0, cfg.divergent_top);
 }
+
+// ---------------------------------------------------------------- 一只票的所属题材
+
+/** 一只票所在的题材里挑一个当「所属题材」：二级题材里等级最高的（并列取涨停家数多的、再取加权涨幅高的）；没有二级题材时用一级 */
+export function mainThemeOf(codes: readonly string[], by: ReadonlyMap<string, ThemeStat>): { main: ThemeStat | null; others: ThemeStat[] } {
+  const xs = codes.flatMap((c) => { const s = by.get(c); return s ? [s] : []; });
+  const order = (a: ThemeStat, b: ThemeStat) => b.grade - a.grade || b.limit_up - a.limit_up || (b.pct ?? -99) - (a.pct ?? -99) || a.code.localeCompare(b.code);
+  const l2 = xs.filter((s) => s.level === 2).sort(order), l1 = xs.filter((s) => s.level === 1).sort(order);
+  const main = l2[0] ?? l1[0] ?? null;
+  return { main, others: [...l2, ...l1].filter((s) => s !== main) };
+}

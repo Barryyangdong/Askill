@@ -14,7 +14,7 @@
 import { ledgerSnapshot, ServiceError, type ServiceContext } from "../../service.ts";
 import { roundTo } from "./history.ts";
 import { healthRead, type HealthRead } from "./open_gate.ts";
-import { limitStateOf, symbolOf, vwapOf, type ThemeStat } from "./theme_calc.ts";
+import { limitStateOf, mainThemeOf, symbolOf, vwapOf } from "./theme_calc.ts";
 import { watchConfig } from "./watch_config.ts";
 import { pushPersonalEvents, type WatchEvent } from "./watch_events.ts";
 import { shortlineWatchThemes, themesSnapshot, type ThemesDeps } from "./watch_themes.ts";
@@ -43,14 +43,6 @@ const prevTags = new Map<string, Map<string, Set<string>>>();
 /** 测试用 */
 export function resetWatchPositions(): void { prevTags.clear(); }
 
-function pickTheme(codes: readonly string[], by: ReadonlyMap<string, ThemeStat>): { main: ThemeStat | null; others: ThemeStat[] } {
-  const xs = codes.flatMap((c) => { const s = by.get(c); return s ? [s] : []; });
-  const order = (a: ThemeStat, b: ThemeStat) => b.grade - a.grade || b.limit_up - a.limit_up || (b.pct ?? -99) - (a.pct ?? -99) || a.code.localeCompare(b.code);
-  const l2 = xs.filter((s) => s.level === 2).sort(order), l1 = xs.filter((s) => s.level === 1).sort(order);
-  const main = l2[0] ?? l1[0] ?? null;
-  return { main, others: [...l2, ...l1].filter((s) => s !== main) };
-}
-
 export function positionsRead(ctx: ServiceContext, now: Date = new Date()): PositionsView {
   const base = { local_only: true as const, privacy: POSITIONS_PRIVACY };
   const none = (reason: string, quoteDay: string | null = null): PositionsView => ({ ...base, quote_day: quoteDay, as_of: null, rows: [], summary: null, reason, notes: [] });
@@ -63,7 +55,7 @@ export function positionsRead(ctx: ServiceContext, now: Date = new Date()): Posi
   const rows: PositionRow[] = mine.holdings.map((h) => {
     const sym = symbolOf(h.code) ?? "";
     const q = snap.qmap.get(sym) ?? null, cost = mine.costs.get(h.code);
-    const { main, others } = pickTheme(snap.ofStock.get(sym) ?? [], snap.byCode);
+    const { main, others } = mainThemeOf(snap.ofStock.get(sym) ?? [], snap.byCode);
     const theme: PositionTheme | null = main ? { code: main.code, name: main.name, level: main.level, grade: main.grade, grade_label: main.grade_label, pct: main.pct, limit_up: main.limit_up, limit_down: main.limit_down } : null;
     const shares = cost && cost.shares > 0 ? cost.shares : null;
     return {

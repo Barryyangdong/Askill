@@ -32,8 +32,8 @@ import { marketQuotes, marketScanMeta, type MarketQuote } from "./market_scan.ts
 import { monitorLoopElsewhere, writePrivateJson } from "./monitor_state.ts";
 import { gateRead, type GateReadings, type GateRead } from "./open_gate.ts";
 import {
-  aggregateThemes, divergentThemes, limitStateOf, symbolOf, mainlineOf, marketBreadth, quoteMap, rolesOf, strongestThemes, themeDayCount, themeHistory, themeMembers, todays, withGrades,
-  type DayRow, type LadderInfo, type MarketBreadth, type PanelDay, type QuoteMap, type ThemeDay, type ThemeMembers, type ThemeStat,
+  aggregateThemes, divergentThemes, limitStateOf, mainThemeOf, symbolOf, mainlineOf, marketBreadth, quoteMap, rolesOf, strongestThemes, themeDayCount, themeHistory, themeMembers, todays, withGrades,
+  type DayRow, type LadderInfo, type LimitState, type MarketBreadth, type PanelDay, type QuoteMap, type ThemeDay, type ThemeMembers, type ThemeStat,
 } from "./theme_calc.ts";
 import { kickUniverse, latestUniverse, resultOf, universeBuilding, universeError, type RankResult, type ThemeDef, type Universe } from "./theme_universe.ts";
 import { auctionCandidates, auctionFixed, auctionMatching, auctionRebuilt, readAuction, saveAuction, BASIS_FIXED, BASIS_MATCHING, type AuctionData } from "./watch_auction.ts";
@@ -755,7 +755,15 @@ function trimRanks(r: RanksData | null): RanksData | null {
   const boards = Object.fromEntries(Object.entries(r.boards).map(([b, l]) => { const n = b === "all" ? 20 : 10; return [b, { gainers: cut(l.gainers, n)!, losers: cut(l.losers, n)!, amount: cut(l.amount, n)!, speed: cut(l.speed, n) }]; })) as RanksData["boards"];
   return { ...r, boards };
 }
-export interface FrameExtras { ladder: LadderDay | null; pool: { watch: { code: string; name: string }[]; holdings: { code: string; name: string }[] } | null }
+export interface FrameExtras { ladder: LadderDay | null; pool: { watch: { code: string; name: string }[]; holdings: { code: string; name: string }[] } | null;
+  /** 上一交易日的连板天梯（昨日梯队）：帧里记下这些票此刻的报价，回放时实时连板天梯、昨日梯队、竞价最强才能原样重画 */
+  prevLadder?: LadderDay | null }
+/** 昨日梯队取哪一天的：今天这一场的涨停池写的上一交易日；涨停池还没取到（或还是别的日子的）时用历史面板里早于今天的最后一天 */
+export function prevLadderDay(today: Pick<LadderDay, "date" | "prev_date"> | null, quoteDay: string, histPrev: string | null): string | null {
+  const fromToday = today && today.date === quoteDay ? today.prev_date : null;
+  const d = fromToday ?? histPrev;
+  return d && d < quoteDay ? d : null;
+}
 export function buildFrame(c: Calc, st: State, hist: Hist, bv: WatchBoardView, idx: Map<string, WQuote> | null, flow: FlowData | null, gate: GateRead, hm: string, at: string, cfg: WatchConfig, extras: FrameExtras = { ladder: null, pool: null }): ReplayFrame {
   const quoteOf = (code: string) => c.qmap.get(symOf(c.u, code)) ?? c.qmap.get(symbolOf(code) ?? "") ?? null;
   const live = (code: string) => { const q = quoteOf(code); return { price: q?.price ?? null, pct: q && q.pct !== null ? roundTo(q.pct, 2) : null, limit: q ? limitStateOf(q) : null }; };
@@ -783,6 +791,10 @@ export function buildFrame(c: Calc, st: State, hist: Hist, bv: WatchBoardView, i
     board: { breadth: bv.breadth.data, themes: bv.themes.data, ranks: trimRanks(bv.ranks.data), vane: bv.vane.data },
     board_ladder: lad ? { date: lad.date, settled: lad.settled, total: lad.total, levels: lad.levels.map((lv) => ({ boards: lv.boards, stocks: lv.stocks.map((s) => ({
       code: s.code, name: s.name, boards: s.boards, label: s.label, first_seal: s.first_seal, broken_times: s.broken_times ?? null, tags: s.tags, ...live(s.code) })) })) } : null,
+    cohort: extras.prevLadder && extras.prevLadder.date < c.day ? { sample_date: extras.prevLadder.date, rows: extras.prevLadder.levels.flatMap((lv) => lv.stocks.map((s) => {
+      const q = live(s.code);
+      return { code: s.code, name: s.name, boards: s.boards, label: s.label, sector: s.tags[0] ?? "", price: q.price, pct: q.pct, at_limit: q.price === null ? null : q.limit === "up" };
+    })) } : null,
     pool: extras.pool ? { personal: true, watch: extras.pool.watch.map((x) => ({ code: x.code, name: x.name, ...live(x.code) })), holdings: extras.pool.holdings.map((x) => ({ code: x.code, name: x.name, ...live(x.code) })) } : null,
     gate_read: gate,
     vane_today: vaneData(c, st, hist, idx, null, cfg) as unknown as ReplayBlock,
@@ -915,6 +927,9 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
     calc = compute(st, u, quoteDay, { quotes: scan.quotes, completed_at: scan.completed_at }, ladders.today, hist, cfg);
     const fresh = calc.stamp !== before;
     if (hist.prevDay && driveFetch && !deps.ladders) wantSettledLadder(ctx, hist.prevDay.date, fetch);
+    // 昨日梯队（回放帧的 cohort）要的是日历上的上一个交易日：今天的涨停池带着它；和历史面板的最后一天不是同一天时（面板没补齐）单独取
+    const cohortDay = prevLadderDay(ladders.today, quoteDay, hist.prevDay?.date ?? null);
+    if (cohortDay && cohortDay !== hist.prevDay?.date && driveFetch && !deps.ladders) wantSettledLadder(ctx, cohortDay, fetch);
     if (fresh || st.entered.day !== calc.day) trackEntered(st, calc, hm, cfg.vane, continuous);
     if (fresh && driveFetch && owner) {
       const scanHm = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(scan.completed_at));
@@ -944,7 +959,7 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
     if (driveFetch && owner && session && hm >= REPLAY_START && st.frameAt !== `${quoteDay} ${hm}`) {
       st.frameAt = `${quoteDay} ${hm}`;
       const tencentFlow = flowSrc === "tencent" ? flow?.data ?? null : flowData(st, "tencent", calc, u, cfg, quoteDay).data;
-      try { appendFrame(ctx.dataRoot, quoteDay, buildFrame(calc, st, hist, bv, idx, tencentFlow, read, hm, clock().toISOString(), cfg, { ladder: ladders.today, pool: (deps.pool ?? defaultPool)(ctx) }), cfg.replay.keep_days); } catch { /* 这一帧没落下 */ }
+      try { appendFrame(ctx.dataRoot, quoteDay, buildFrame(calc, st, hist, bv, idx, tencentFlow, read, hm, clock().toISOString(), cfg, { ladder: ladders.today, pool: (deps.pool ?? defaultPool)(ctx), prevLadder: ((d) => (d ? ladders.get(d) : null))(prevLadderDay(ladders.today, quoteDay, hist.prevDay?.date ?? null)) }), cfg.replay.keep_days); } catch { /* 这一帧没落下 */ }
     }
     if (want.has("gate")) gate = gateData(calc, hist, idx, closes, frozen, { hm, open, phase }, cfg);
   }
@@ -1049,9 +1064,55 @@ export async function watchDetail(ctx: ServiceContext, body: Record<string, unkn
 }
 
 const isPart = (v: unknown): v is ThemesPart => typeof v === "string" && (THEMES_PARTS as readonly string[]).includes(v);
-export async function shortlineWatchThemesAct(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, deps: ThemesDeps = {}): Promise<WatchThemesView | ThemeDetail | StockDetail> {
+// ---------------------------------------------------------------- 一批个股的读数（自选股面板用）
+
+export const STOCKS_MAX = 200;
+export interface StockRead {
+  code: string; name: string; price: number | null; pct: number | null; amount_yuan: number | null;
+  /** 流通市值（元）：报价里的流通市值，没有时用名单快照里的 */
+  float_cap_yuan: number | null;
+  /** 总市值（元）：名单快照里的总市值按现价折算，是估算 */
+  total_cap_yuan: number | null;
+  limit: LimitState;
+  /** 所属题材：所在二级题材里等级最高的那个；没有二级题材时用一级 */
+  theme: { code: string; name: string; level: number; grade: number; grade_label: string; pct: number | null; limit_up: number; limit_down: number } | null;
+  other_themes: string[];
+}
+export interface StocksView { quote_day: string | null; as_of: string | null; rows: StockRead[]; reason: string | null; notes: string[] }
+
+/**
+ * `POST {action:"stocks", codes:[…]}`：一批个股此刻的报价、市值和所属题材，都从最近一轮全市场扫描和题材名单里读，不另外取数。
+ * 页面传自选股的代码；这里不读台账，也不带股数、成本。
+ */
+export function watchStocks(ctx: ServiceContext, body: Record<string, unknown>): StocksView {
+  if (!Array.isArray(body.codes) || body.codes.length > STOCKS_MAX || body.codes.some((c) => typeof c !== "string" || !/^\d{6}$/.test(c))) throw new ServiceError("bad_request", `codes 要是最多 ${STOCKS_MAX} 个六位代码`);
+  const codes = [...new Set(body.codes as string[])];
+  const snap = themesSnapshot(ctx);
+  if (!snap) return { quote_day: null, as_of: null, rows: [], reason: "还没有今天的题材读数（全市场扫描和题材名单都要先有）", notes: [] };
+  const rows: StockRead[] = codes.map((code) => {
+    const sym = symbolOf(code) ?? "";
+    const q = snap.qmap.get(sym) ?? null, s = snap.u.stocks[sym] ?? null;
+    const { main, others } = mainThemeOf(snap.ofStock.get(sym) ?? [], snap.byCode);
+    const floatYi = q?.float_cap ?? s?.[1] ?? null;
+    const totalYi = s && s[2] !== null ? (q?.price && s[3] && s[3] > 0 ? s[2] * (q.price / s[3]) : s[2]) : null;
+    return {
+      code, name: q?.name || s?.[0] || code, price: q?.price ?? null, pct: q && q.pct !== null ? roundTo(q.pct, 2) : null,
+      amount_yuan: q && q.amount !== null ? Math.round(q.amount * 1e4) : null,
+      float_cap_yuan: floatYi === null ? null : Math.round(floatYi * 1e8), total_cap_yuan: totalYi === null ? null : Math.round(totalYi * 1e8),
+      limit: q ? limitStateOf(q) : null,
+      theme: main ? { code: main.code, name: main.name, level: main.level, grade: main.grade, grade_label: main.grade_label, pct: main.pct, limit_up: main.limit_up, limit_down: main.limit_down } : null,
+      other_themes: others.slice(0, 6).map((x) => x.name),
+    };
+  });
+  const missing = rows.filter((r) => r.price === null).length;
+  return { quote_day: snap.day, as_of: snap.scanned_at, rows, reason: null,
+    notes: ["总市值是名单快照里的总市值按现价折算的估算", ...(missing ? [`${missing} 只没有今日报价（停牌、北交所未扫到或代码不在全市场扫描里）`] : [])] };
+}
+
+export async function shortlineWatchThemesAct(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, deps: ThemesDeps = {}): Promise<WatchThemesView | ThemeDetail | StockDetail | StocksView> {
   if (body.action === "detail") return watchDetail(ctx, body, signal, deps);
-  if (body.action !== "poll") throw new ServiceError("bad_request", "action 只能是 poll 或 detail");
+  if (body.action === "stocks") return watchStocks(ctx, body);
+  if (body.action !== "poll") throw new ServiceError("bad_request", "action 只能是 poll、detail 或 stocks");
   const parts = Array.isArray(body.parts) ? body.parts.filter(isPart) : undefined;
   const src = body.flow_source;
   if (src !== undefined && src !== "tencent" && src !== "eastmoney" && src !== "sina") throw new ServiceError("bad_request", "flow_source 只能是 tencent、eastmoney 或 sina");

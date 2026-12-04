@@ -284,6 +284,21 @@ export function sourcesOf(l: Pick<Lists, "holdings" | "watch" | "ladder" | "turn
   return m;
 }
 
+/**
+ * 名单标签一律用中文（`持仓`、`自选`、`昨日 N 板`…）。文件里若混进了名单的英文键（旧版本、外部工具写的），读回来时换成中文：
+ * 页面直接显示这些标签，给 AI 的上下文也按「持仓」这个标签去掉持仓——英文键漏过去就等于把持仓交出去了。
+ */
+const SOURCE_LABELS: Record<string, string> = { holdings: "持仓", holding: "持仓", positions: "持仓", watchlist: "自选", watch: "自选", ladder: "昨日梯队", turnover: "昨日成交额前十", bigcap: "大票", bigcaps: "大票" };
+export function sourceLabels(sources: readonly unknown[]): string[] {
+  const out: string[] = [];
+  for (const s of sources) {
+    if (typeof s !== "string" || !s.trim()) continue;
+    const label = SOURCE_LABELS[s.trim().toLowerCase()] ?? s.trim();
+    if (!out.includes(label)) out.push(label);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- 存取异动
 
 export const alertsFile = (dataRoot: string, day: string) => path.join(dataRoot, ALERTS_DIR_REL, `${day}.jsonl`);
@@ -298,7 +313,7 @@ export function loadAlerts(dataRoot: string, day: string): Alert[] {
     if (!line.trim()) continue;
     try {
       const a = JSON.parse(line) as Alert;
-      if (typeof a.ts === "string" && A_SHARE.test(a.code) && KINDS.includes(a.kind) && typeof a.msg === "string" && Array.isArray(a.sources)) out.push(a);
+      if (typeof a.ts === "string" && A_SHARE.test(a.code) && KINDS.includes(a.kind) && typeof a.msg === "string" && Array.isArray(a.sources)) out.push({ ...a, sources: sourceLabels(a.sources) });
     } catch { /* 坏行跳过 */ }
   }
   return out.reverse().slice(0, ALERTS_KEEP);

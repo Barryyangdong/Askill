@@ -150,6 +150,7 @@
 | 行情池 | `pool.watch` / `pool.holdings` | 每只：代码、名称、现价、涨幅、是否在涨跌停价。**含「持有哪几只」，不带股数成本；只在本机，不进 AI** |
 | 异动 | 视图返回的 `alerts`（不在帧里） | 当天异动记录里这一分钟之前的，新的在前，最多 200 条，形状同实时的 `WatchAlert` |
 | 连板天梯 | `board_ladder.levels[].stocks[]` | 连板数、标签、首封时间、炸板次数、题材标签、现价、涨幅、是否在涨跌停价 |
+| 昨日梯队（第四批新增） | `cohort.rows[]`（`cohort.sample_date` = 上一交易日） | 上一交易日涨停股的连板数、标签、题材标签、此刻的现价、涨幅、是否在涨停价（没报价时三项都是 `null`）；上一交易日的天梯没取到时 `cohort` 是 `null`。实时连板天梯、昨日梯队、竞价最强三个面板回放用它。取哪一天见 `watch_themes.ts` 的 `prevLadderDay`：今天这一场涨停池写的上一交易日优先，涨停池还没到时用历史面板早于今天的最后一天 |
 | 涨跌分布与量能 | `board.breadth` | 和实时 `shortline_watch_board` 的 `breadth.data` 同形状（分布 11 档 + 量能推算） |
 | 题材涨停 | `board.themes` | 同实时 `themes.data`（每栏带个股） |
 | 综合排名 | `board.ranks` | 同实时 `ranks.data`；全市场每个榜留前 20，其余分组留前 10 |
@@ -228,6 +229,28 @@
 - 内置默认模版 `id = "builtin"`，不能改、不能删。它的 `doc.items` 和前端 `templates.ts` 的 `DEFAULT_PLACES` 是同一份排法（18 个面板，`link: 0`）。**这是抄过来的两份**，前端改了默认排法要同步改 `watch_store.ts` 的 `BUILTIN_PLACES`，否则「从内置默认复制」出来的和页面看到的默认不一样。
 - 用户模版最多 20 套，名字 1–30 个字。存在 `.local/shortline/watch-layouts.json`。
 - 和前端本机版的差别：前端的默认模版可以改、`TemplateDoc` 是「所有模版一份文档」；服务端是一套一条、内置默认不可改。前端的每个 `BoardTemplate` 的 `{ items, links }` 放进 `doc`，`id / name / updatedAt` 对到外层。
+
+## 14.1 自选题材（`shortline_watch_picks`，第四批新增）
+
+盯盘「自选题材」「题材全览」两个面板共用的一份题材清单，存在 `.local/shortline/watch-picks.json`（权限 600）。
+
+| 调用 | 做什么 |
+|---|---|
+| `GET` | `{ themes: [{ code, name }], version, updated_at, limits: { themes: 40 } }`；没存过是空清单、`version: 0` |
+| `POST {action:"save", themes, version}` | 整份写，顺序就是显示顺序。`version` 和服务端不一致（含没带）报 `conflict`；成功后 `version + 1` |
+
+- 最多 40 个；`code` 是 1–24 位字母、数字、`.`、`_`、`-`，`name` 去空白后 1–30 个字；有一项不合规整份拒绝（`bad_request`）；重复的代码只留第一个。
+- 只存题材代码和当时的名字，不带任何读数；读数由页面拿 `shortline_watch_themes` 的题材榜对上。
+
+## 14.2 一批个股的读数（`shortline_watch_themes` 的 `POST {action:"stocks", codes}`，第四批新增）
+
+自选股面板用。`codes` 是最多 200 个六位代码（有一个不是六位数字、或超过 200 个，整批 `bad_request`；重复的只算一次）。返回 `{ quote_day, as_of, rows, reason, notes }`，
+每行 `{ code, name, price, pct, amount_yuan, float_cap_yuan, total_cap_yuan, limit, theme, other_themes }`：
+
+- 都取自最近一轮全市场扫描和题材名单，不另外取数；还没算过题材读数时 `rows` 是空的、`reason` 写原因。
+- 没有今日报价的票（停牌、没扫到）`price / pct / amount_yuan / limit` 是 `null`，不是 0；`notes` 里写有几只。
+- `total_cap_yuan` 是名单快照里的总市值按现价折算的估算；`theme` 的挑法和持仓管理同一个函数（`theme_calc.ts` 的 `mainThemeOf`：二级题材里等级最高的，并列看涨停家数、再看加权涨幅；没有二级用一级）。
+- 只收代码，不读台账，不带股数、成本。
 
 ## 15. 规则与阈值（`shortline_watch_config`）
 

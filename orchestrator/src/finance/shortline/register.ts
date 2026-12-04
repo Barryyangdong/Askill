@@ -19,7 +19,7 @@ import { replayBackfill } from "./replay_backfill.ts";
 import { shortlineWatchPositions, shortlineWatchPositionsAct } from "./watch_positions.ts";
 import { watchReplay } from "./watch_replay.ts";
 import { monitorLoopElsewhere } from "./monitor_state.ts";
-import { watchLayout, watchLayouts, watchLayoutsAct, watchLock, watchLockAct } from "./watch_store.ts";
+import { watchLayout, watchLayouts, watchLayoutsAct, watchLock, watchLockAct, watchPicks, watchPicksAct } from "./watch_store.ts";
 import { shortlineWatchThemes, shortlineWatchThemesAct } from "./watch_themes.ts";
 import { shortlineWeekly } from "./weekly.ts";
 import { shortlineWeeklyReview, shortlineWeeklyReviewAct } from "./weekly_review.ts";
@@ -50,4 +50,5 @@ registerView({ id: "shortline_watch_positions", label: "盯盘 · 持仓管理�
 registerView({ id: "shortline_watch_replay", label: "盯盘 · 回放帧", run: (ctx, query) => watchReplay(ctx, query), act: (ctx, body, signal) => replayBackfill(ctx, body, signal) });
 registerView({ id: "shortline_watch_lock", label: "盯盘 · 封盘", run: (ctx, query, signal) => watchLock(ctx, query, signal), act: (ctx, body, signal) => watchLockAct(ctx, body, signal) });
 registerView({ id: "shortline_watch_layouts", label: "盯盘 · 模版", maxActionBytes: 512 * 1024, run: (ctx, query) => (query.id === undefined ? watchLayouts(ctx) : watchLayout(ctx, query.id)), act: (ctx, body) => watchLayoutsAct(ctx, body) });
+registerView({ id: "shortline_watch_picks", label: "盯盘 · 自选题材", run: (ctx) => watchPicks(ctx), act: (ctx, body) => watchPicksAct(ctx, body) });
 registerView({ id: "shortline_watch_config", label: "盯盘 · 规则与阈值", run: (ctx) => watchConfigView(ctx), act: (ctx, body) => watchConfigAct(ctx, body) });

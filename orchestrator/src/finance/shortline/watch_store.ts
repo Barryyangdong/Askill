@@ -24,6 +24,10 @@
  * - `GET` 列出全部（含各自的 doc）；`GET ?id=` 取一套。
  * - 动作：`save`（整份写。id 已存在 = 改，必须带和服务端一致的 `version`，不一致说明别处改过，拒绝，错误码 conflict；id 不存在或不给 = 新建）、
  *   `delete`、`set_default`、`copy_builtin`（把内置默认复制成一套用户模版）、`reset`（删掉全部用户模版，默认回到内置）。
+ *
+ * ## 自选题材（视图 `shortline_watch_picks`，文件 `<数据根>/shortline/watch-picks.json`）
+ * - 盯盘「自选题材」「题材全览」两个面板共用的一份题材清单：`themes` 是 `{ code, name }`（题材代码和当时的名字），最多 40 个，顺序就是显示顺序。
+ * - `GET` 读；`POST {action:"save", themes, version}` 整份写，`version` 和服务端不一致说明别处改过，拒绝（错误码 conflict）。
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -247,10 +251,13 @@ export interface LayoutsView { schema: 2; cols: number; default_id: string; layo
 export interface LayoutOneView { layout: Layout; is_default: boolean }
 
 /** 内置默认排法：和页面自带的默认版面是同一份（面板名、24 列网格里的 x / y / w / h）；link 0 = 不联动 */
-const BUILTIN_PLACES: [string, number, number, number, number][] = [
-  ["status", 0, 0, 24, 2], ["band", 0, 2, 24, 3], ["liveLadder", 0, 5, 14, 22], ["breadth", 14, 5, 10, 14], ["path", 14, 19, 10, 8], ["themes", 0, 27, 24, 12],
-  ["pool", 0, 39, 12, 14], ["ranks", 12, 39, 12, 14], ["vane", 0, 53, 11, 13], ["alerts", 11, 53, 6, 13], ["checks", 17, 53, 7, 13], ["close", 0, 66, 24, 4],
-  ["auction", 0, 70, 11, 13], ["auctionTop", 11, 70, 6, 13], ["plan", 17, 70, 7, 13], ["yesterday", 0, 83, 11, 5], ["ladderNames", 0, 88, 11, 8], ["slots", 11, 83, 13, 13],
+export const BUILTIN_PLACES: [string, number, number, number, number][] = [
+  ["status", 0, 0, 24, 2], ["band", 0, 2, 24, 3], ["liveLadder", 0, 5, 14, 21], ["breadth", 14, 5, 10, 13], ["path", 14, 18, 10, 8], ["themes", 0, 26, 24, 12],
+  ["allThemes", 0, 38, 8, 16], ["members", 8, 38, 8, 16], ["minute", 16, 38, 8, 8], ["kline", 16, 46, 8, 8], ["flow", 0, 54, 14, 13], ["themeLadder", 14, 54, 10, 13],
+  ["dragon", 0, 67, 14, 14], ["vaneToday", 14, 67, 10, 14], ["pool", 0, 81, 12, 14], ["ranks", 12, 81, 12, 14], ["vane", 0, 95, 13, 13], ["alerts", 13, 95, 11, 13],
+  ["gate", 0, 108, 10, 20], ["positions", 10, 108, 14, 10], ["vaneMarket", 10, 118, 7, 10], ["watchStocks", 17, 118, 7, 10], ["themeOverview", 0, 128, 18, 12], ["watchThemes", 18, 128, 6, 12],
+  ["checks", 0, 140, 12, 12], ["planLive", 12, 140, 12, 12], ["close", 0, 152, 24, 4], ["auction", 0, 156, 10, 13], ["auctionTop", 10, 156, 6, 13], ["auctionRank", 16, 156, 8, 13],
+  ["plan", 0, 169, 8, 15], ["voice", 8, 169, 6, 15], ["yesterday", 14, 169, 10, 7], ["ladderNames", 14, 176, 10, 8], ["slots", 0, 184, 24, 11],
 ];
 export const BUILTIN_LAYOUT: Layout = { id: BUILTIN_ID, name: "默认模版", version: 1, updated_at: null, builtin: true,
   doc: { items: BUILTIN_PLACES.map(([panel, x, y, w, h]) => ({ i: panel, panel, x, y, w, h, link: 0 })), links: {} } };
@@ -329,4 +336,41 @@ export async function watchLayoutsAct(ctx: ServiceContext, body: Record<string, 
   } else throw bad("action 只能是 save、copy_builtin、delete、set_default 或 reset");
   writePrivateJson(layoutsFile(ctx.dataRoot), f);
   return layoutsView(f);
+}
+
+// ---------------------------------------------------------------- 自选题材
+
+export const PICKS_MAX = 40;
+export interface ThemePick { code: string; name: string }
+export interface PicksView { themes: ThemePick[]; version: number; updated_at: string | null; limits: { themes: number } }
+interface PicksFile { themes: ThemePick[]; version: number; updated_at: string | null }
+const picksFile = (dataRoot: string) => path.join(dataRoot, "shortline", "watch-picks.json");
+function normalizePicks(raw: unknown): ThemePick[] | null {
+  if (!Array.isArray(raw) || raw.length > PICKS_MAX) return null;
+  const out: ThemePick[] = [];
+  for (const r of raw) {
+    const x = r as Partial<ThemePick> | null;
+    if (!x || typeof x.code !== "string" || !/^[A-Za-z0-9._-]{1,24}$/.test(x.code) || typeof x.name !== "string") return null;
+    const name = x.name.trim();
+    if (!name || name.length > 30) return null;
+    if (!out.some((p) => p.code === x.code)) out.push({ code: x.code, name });
+  }
+  return out;
+}
+function loadPicks(dataRoot: string): PicksFile {
+  const j = readJson<Partial<PicksFile>>(picksFile(dataRoot));
+  const themes = normalizePicks(j?.themes) ?? [];
+  return { themes, version: typeof j?.version === "number" && j.version >= 0 ? j.version : 0, updated_at: typeof j?.updated_at === "string" ? j.updated_at : null };
+}
+const picksView = (f: PicksFile): PicksView => ({ ...f, limits: { themes: PICKS_MAX } });
+export async function watchPicks(ctx: ServiceContext): Promise<PicksView> { return picksView(loadPicks(ctx.dataRoot)); }
+export async function watchPicksAct(ctx: ServiceContext, body: Record<string, unknown>, _signal?: AbortSignal, now: Date = new Date()): Promise<PicksView> {
+  if (body.action !== "save") throw bad("action 只能是 save");
+  const themes = normalizePicks(body.themes);
+  if (!themes) throw bad(`themes 要是最多 ${PICKS_MAX} 个 { code, name }`);
+  const f = loadPicks(ctx.dataRoot);
+  if (body.version !== f.version) throw new ServiceError("conflict", `自选题材在别处改过了（现在是第 ${f.version} 版），重新读取后再改`);
+  const next: PicksFile = { themes, version: f.version + 1, updated_at: now.toISOString() };
+  writePrivateJson(picksFile(ctx.dataRoot), next);
+  return picksView(next);
 }

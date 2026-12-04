@@ -18,7 +18,7 @@ import { eventsFile, resetWatchEvents, watchEvents } from "../src/finance/shortl
 import { POSITIONS_PRIVACY, positionsRead, resetWatchPositions, shortlineWatchPositionsAct } from "../src/finance/shortline/watch_positions.ts";
 import { framesOf, replayFile, resetReplay, watchReplay, type ReplayFrame } from "../src/finance/shortline/watch_replay.ts";
 import {
-  appendSealMinute, freezeGate, historyDays, sealMinutesFile, resetWatchThemes, settleWatchThemes, shortlineWatchThemes, shortlineWatchThemesAct, watchDetail, type StockDetail, type ThemeDetail, type ThemesDeps, type WatchThemesView,
+  appendSealMinute, freezeGate, historyDays, prevLadderDay, watchStocks, sealMinutesFile, resetWatchThemes, settleWatchThemes, shortlineWatchThemes, shortlineWatchThemesAct, watchDetail, type StockDetail, type ThemeDetail, type ThemesDeps, type WatchThemesView,
 } from "../src/finance/shortline/watch_themes.ts";
 import type { Phase } from "../src/finance/shortline/watch.ts";
 
@@ -79,10 +79,10 @@ function fakeFetch(calls: string[] = [], over: Record<string, (args: Record<stri
     return { envelope: { status: "failed", errors: [{ error: "测试里没有这个端点" }] } };
   }) as unknown as NonNullable<ThemesDeps["fetch"]>;
 }
-interface Opt { hms?: string; phase?: Phase; owner?: boolean; themed?: MarketQuote[]; completed?: string; universe?: Universe | null; ladder?: LadderDay | null; history?: PanelDay[]; calls?: string[]; board?: Partial<WatchBoardView>; pool?: ThemesDeps["pool"] }
+interface Opt { hms?: string; phase?: Phase; owner?: boolean; themed?: MarketQuote[]; completed?: string; universe?: Universe | null; ladder?: LadderDay | null; history?: PanelDay[]; calls?: string[]; board?: Partial<WatchBoardView>; pool?: ThemesDeps["pool"]; prevLadder?: LadderDay | null }
 const deps = (o: Opt = {}): ThemesDeps => ({
   fetch: fakeFetch(o.calls), clock: () => at(o.hms ?? "10:31"), scan: scanOf(o.themed ?? THEMED, o.completed), board: boardView(o.hms ?? "10:31", o.phase ?? "morning", o.board),
-  ladders: () => ({ today: o.ladder === undefined ? LADDER : o.ladder, get: () => null }), history: () => o.history ?? HISTORY, owner: () => o.owner ?? true,
+  ladders: () => ({ today: o.ladder === undefined ? LADDER : o.ladder, get: (date) => (o.prevLadder && o.prevLadder.date === date ? o.prevLadder : null) }), history: () => o.history ?? HISTORY, owner: () => o.owner ?? true,
   universe: () => (o.universe === undefined ? universe() : o.universe), pool: o.pool ?? (() => null),
 });
 async function settled(ctx: ServiceContext, d: ThemesDeps, opts: Parameters<typeof shortlineWatchThemes>[2] = {}): Promise<WatchThemesView> {
@@ -293,7 +293,7 @@ test("取数失败：第一次就没取到只写原因；取到过再失败留�
     assert.equal(alt.flow!.data, null);
     assert.match(alt.flow!.reason!, /测试里没有这个端点|没取到/, "备用源没取到：写原因，不退回腾讯冒充");
     await assert.rejects(shortlineWatchThemesAct(ctx, { action: "poll", flow_source: "别的" }, signal, deps()), (e: unknown) => e instanceof ServiceError && /flow_source 只能是/.test(e.message));
-    await assert.rejects(shortlineWatchThemesAct(ctx, { action: "别的" }, signal, deps()), (e: unknown) => e instanceof ServiceError && /poll 或 detail/.test(e.message));
+    await assert.rejects(shortlineWatchThemesAct(ctx, { action: "别的" }, signal, deps()), (e: unknown) => e instanceof ServiceError && /poll、detail 或 stocks/.test(e.message));
   } finally { clean(ctx); }
 });
 
@@ -449,5 +449,63 @@ test("回放回填：用板块分时、分钟资金流和涨停池首封时间�
     const saved = framesOf(ctx.dataRoot, DAY);
     assert.deepEqual([saved.length, saved.find((x) => x.t === keep.t)!.gate!.score, saved.filter((x) => x.rebuilt).length], [243, 61, 242], "盘中实录的那一帧留着");
     await assert.rejects(replayBackfill(ctx, { action: "backfill" }, signal, { fetch: fakeFetch([], { tx_board_series: () => ({ envelope: { status: "failed" } }) }) }), (e: unknown) => e instanceof ServiceError && /指数分时没取到/.test(e.message));
+  } finally { clean(ctx); }
+});
+
+// ---------------------------------------------------------------- 昨日梯队进回放帧、一批个股的读数
+
+const PREV_LADDER: LadderDay = { date: PREV, prev_date: "2026-10-08", settled: true, total: 3, covered: 3, note: "", reasonOk: true,
+  levels: [{ boards: 2, stocks: [lstock("000001", 2, "093500")] }, { boards: 1, stocks: [lstock("000002", 1, "093600"), { ...lstock("300999", 1, "094000"), tags: [] }] }] };
+
+test("回放帧的昨日梯队：有上一交易日的天梯时记下每只此刻的报价；没取到时是 null；回放读回来原样", async () => {
+  const ctx = tmpCtx();
+  try {
+    await settled(ctx, deps({ prevLadder: PREV_LADDER }));
+    const fr = framesOf(ctx.dataRoot, DAY).at(-1)!;
+    assert.deepEqual(fr.cohort, { sample_date: PREV, rows: [
+      { code: "000001", name: "名01", boards: 2, label: "2连板", sector: "热题材", price: 11, pct: 10, at_limit: true },
+      { code: "000002", name: "名02", boards: 1, label: "首板", sector: "热题材", price: 11, pct: 10, at_limit: true },
+      { code: "300999", name: "名99", boards: 1, label: "首板", sector: "", price: null, pct: null, at_limit: null },
+    ] }, "没有报价的票价格、涨幅、封没封都是 null，不写成 0 或 false");
+    const got = await watchReplay(ctx, { date: DAY, time: fr.t }) as { frame: ReplayFrame };
+    assert.deepEqual(got.frame.cohort, fr.cohort);
+  } finally { clean(ctx); }
+  const ctx2 = tmpCtx();
+  try {
+    await settled(ctx2, deps());
+    assert.equal(framesOf(ctx2.dataRoot, DAY).at(-1)!.cohort, null, "上一交易日的天梯没取到：null，不拿今天的梯队顶");
+  } finally { clean(ctx2); }
+});
+
+test("昨日梯队取哪一天：今天这一场的涨停池写的上一交易日优先；涨停池还没到或是别的日子的，用历史面板早于今天的最后一天", () => {
+  assert.equal(prevLadderDay({ date: DAY, prev_date: PREV }, DAY, "2026-10-08"), PREV);
+  assert.equal(prevLadderDay(null, DAY, PREV), PREV, "09:25 涨停池还没取到");
+  assert.equal(prevLadderDay({ date: PREV, prev_date: "2026-10-08" }, DAY, PREV), PREV, "手上还是昨天那一场的涨停池：不用它的上一日");
+  assert.equal(prevLadderDay({ date: DAY, prev_date: null }, DAY, null), null);
+  assert.equal(prevLadderDay(null, DAY, DAY), null, "不早于今天的不算昨日");
+});
+
+test("一批个股的读数：报价、市值、所属题材都取自最近一轮扫描；没报价的是 null 不是 0；不合规的代码整批拒绝；没算过题材读数时说原因", async () => {
+  const ctx = tmpCtx();
+  const bad = (e: unknown) => e instanceof ServiceError && e.code === "bad_request";
+  try {
+    assert.deepEqual(watchStocks(ctx, { codes: ["000001"] }), { quote_day: null, as_of: null, rows: [], reason: "还没有今天的题材读数（全市场扫描和题材名单都要先有）", notes: [] });
+    await settled(ctx, deps());
+    const v = watchStocks(ctx, { codes: ["000001", "600001", "300999", "000001"] });
+    assert.deepEqual([v.quote_day, v.reason, v.rows.map((r) => r.code)], [DAY, null, ["000001", "600001", "300999"]], "重复的代码只算一次");
+    const [a, b, c] = v.rows as [typeof v.rows[0], typeof v.rows[0], typeof v.rows[0]];
+    assert.deepEqual([a.name, a.price, a.pct, a.amount_yuan, a.float_cap_yuan, a.total_cap_yuan, a.limit], ["名01", 11, 10, 10_000_000, 1_000_000_000, 2_200_000_000, "up"], "总市值按现价从名单快照折算");
+    assert.deepEqual([a.theme!.name, a.theme!.level, a.theme!.grade, a.theme!.limit_up, a.other_themes], ["热题材", 2, 3, 3, ["甲行业"]]);
+    assert.deepEqual([b.theme!.name, b.other_themes], ["热题材", ["冷题材", "乙行业"]], "同在两个二级题材：取等级高的那个");
+    assert.deepEqual([c.name, c.price, c.pct, c.amount_yuan, c.float_cap_yuan, c.total_cap_yuan, c.limit, c.theme, c.other_themes], ["300999", null, null, null, null, null, null, null, []]);
+    assert.match(v.notes.join("；"), /1 只没有今日报价/);
+    assert.doesNotMatch(JSON.stringify(v), /shares|cost|pnl|market_value/);
+    assert.deepEqual(watchStocks(ctx, { codes: [] }).rows, []);
+    assert.equal(watchStocks(ctx, { codes: Array.from({ length: 200 }, (_, i) => String(100000 + i)) }).rows.length, 200);
+    assert.throws(() => watchStocks(ctx, { codes: Array.from({ length: 201 }, (_, i) => String(100000 + i)) }), bad);
+    for (const codes of [["00001"], ["sz000001"], [1], "000001", undefined]) assert.throws(() => watchStocks(ctx, { codes }), bad, JSON.stringify(codes));
+    const viaAct = await shortlineWatchThemesAct(ctx, { action: "stocks", codes: ["000002"] }, signal, deps()) as ReturnType<typeof watchStocks>;
+    assert.deepEqual(viaAct.rows.map((r) => [r.code, r.price]), [["000002", 11]]);
+    await assert.rejects(() => shortlineWatchThemesAct(ctx, { action: "nope" }, signal, deps()), (e) => e instanceof ServiceError && /poll、detail 或 stocks/.test(e.message));
   } finally { clean(ctx); }
 });

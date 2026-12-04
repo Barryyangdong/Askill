@@ -31,6 +31,7 @@ export interface ReplayThemeRow { code: string; name: string; level: 1 | 2; pct:
 export interface ReplayStockRow { code: string; name: string; pct: number | null; note?: string }
 export interface ReplayPoolRow { code: string; name: string; price: number | null; pct: number | null; limit: "up" | "down" | null }
 export interface ReplayLadderStock { code: string; name: string; boards: number; label: string; first_seal: string | null; broken_times: number | null; tags: string[]; price: number | null; pct: number | null; limit: "up" | "down" | null }
+export interface ReplayCohortRow { code: string; name: string; boards: number; label: string; sector: string; price: number | null; pct: number | null; at_limit: boolean | null }
 /** 今日风向标 / 大盘风向标、龙头模式的完整读数：形状同 shortline_watch_themes 的 vane.data / dragon.data（这里不重复声明，避免两个文件互相引用） */
 export type ReplayBlock = Record<string, unknown>;
 export interface ReplayFrame {
@@ -55,6 +56,8 @@ export interface ReplayFrame {
   board?: { breadth: BreadthData | null; themes: ThemeLimitsData | null; ranks: RanksData | null; vane: VaneData | null };
   /** 实时连板天梯：今天的涨停梯队和每只此刻的价格、涨幅、在不在涨停价 */
   board_ladder?: { date: string; settled: boolean; total: number; levels: { boards: number; stocks: ReplayLadderStock[] }[] } | null;
+  /** 昨日梯队（上一交易日的涨停股）此刻的报价：实时连板天梯、昨日梯队、竞价最强回放时用。上一交易日的天梯没取到时是 null */
+  cohort?: { sample_date: string; rows: ReplayCohortRow[] } | null;
   /** 行情池：自选和持有的票此刻的公开报价（不带股数、成本）。只在本机，不进 AI */
   pool?: { personal: true; watch: ReplayPoolRow[]; holdings: ReplayPoolRow[] } | null;
   /** 开仓读数全文（打分明细、绝对规则） */
