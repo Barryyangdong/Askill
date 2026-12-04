@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { GATE_STATEMENT, gateRead, round1, type GateReadings } from "../src/finance/shortline/open_gate.ts";
+import { GATE_STATEMENT, READING_LABELS, gateRead, round1, ruleText, type GateReadings } from "../src/finance/shortline/open_gate.ts";
 import { DEFAULT_WATCH_CONFIG } from "../src/finance/shortline/watch_config.ts";
 
 interface Expect {
@@ -26,6 +26,20 @@ interface Doc {
 const FIXTURE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../backtest/tests/fixtures/open_gate_parity.json");
 const DOC = JSON.parse(fs.readFileSync(FIXTURE, "utf8")) as Doc;
 const CFG = DEFAULT_WATCH_CONFIG.gate;
+const GATE_PY = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../backtest/tactics/gate.py"), "utf8");
+/** 从 gate.py 源码里读出 `NAME = { "k": "v", ... }` 这样的字典字面量（只含字符串键值） */
+function pyDict(name: string): Record<string, string> {
+  const m = GATE_PY.match(new RegExp(`^${name} = \\{([\\s\\S]*?)^\\}`, "m"));
+  assert.ok(m, `gate.py 里没找到 ${name}`);
+  return Object.fromEntries([...m[1]!.matchAll(/"([a-z0-9_]+)":\s*"([^"]*)"/g)].map((x) => [x[1]!, x[2]!]));
+}
+/** 照 gate.py 的 _rule_text 拼规则文字（% 和空单位紧跟数字，其余隔空格；is 规则写「：是 / 否」） */
+function pyRuleText(r: Rule, labels: Record<string, string>, units: Record<string, string>): string {
+  const label = labels[r.ind] ?? r.ind;
+  if (r.op === "is") return `${label}：${r.value ? "是" : "否"}`;
+  const unit = units[r.ind] ?? "";
+  return `${label} ${({ ">=": "≥", "<=": "≤" } as Record<string, string>)[r.op] ?? r.op} ${r.value}${unit === "%" || unit === "" ? unit : ` ${unit}`}`;
+}
 
 test("开仓读数的默认配置和回测那边逐项相同：打分项、锚点、权重、五档、多空判据、绝对规则、风险档", () => {
   const items = (rec: Record<string, { weight: number; lo: number; hi: number }>) => Object.entries(rec).map(([ind, d]) => ({ ind, lo: d.lo, hi: d.hi, weight: d.weight }));
@@ -39,6 +53,23 @@ test("开仓读数的默认配置和回测那边逐项相同：打分项、锚�
   assert.deepEqual([CFG.risk_low_min, CFG.risk_high_max], [DOC.default.risk.low_min, DOC.default.risk.high_max]);
   assert.equal(GATE_STATEMENT, DOC.statement);
   assert.equal(DOC.tiers.length, CFG.band_labels.length);
+});
+
+test("读数名称、单位和规则文字和回测那边逐字相同：每个读数、多空判据、绝对规则都带单位", () => {
+  const labels = pyDict("LABELS"), units = pyDict("UNITS");
+  assert.deepEqual(Object.keys(units).sort(), Object.keys(labels).sort(), "gate.py 的 LABELS 和 UNITS 要一一对应");
+  assert.deepEqual(Object.fromEntries(Object.entries(READING_LABELS).map(([k, [l]]) => [k, l])), labels, "读数名称");
+  assert.deepEqual(Object.fromEntries(Object.entries(READING_LABELS).map(([k, [, u]]) => [k, u])), units, "读数单位");
+  const bool = (r: Rule) => ({ ind: r.ind, op: r.op, value: typeof r.value === "boolean" ? (r.value ? 1 : 0) : r.value });
+  for (const r of [...DOC.default.long_short.criteria, ...DOC.default.rules]) assert.equal(ruleText(bool(r)), pyRuleText(r, labels, units), `${r.ind} 的规则文字`);
+  // 盯盘读数里每条判据、规则、打分项都带单位，规则文字就是上面那份
+  const read = gateRead({ zt_count: 40, zb_rate: 30, promote_rate: 20, zt_premium: 1, up_ratio: 55, dt_count: 3, sh_index_pct: 0.4, main_zt_count: 5, main_dt_count: 2, leader_dt_count: 0, prev_top_dt: false, sh_ma20_dist: 1 }, CFG);
+  assert.deepEqual(read.day.criteria.map((c) => [c.id, c.unit, c.label]), DOC.default.long_short.criteria.map((r) => [r.ind, units[r.ind], pyRuleText(r, labels, units)]));
+  assert.deepEqual(read.rules.map((c) => [c.id, c.unit, c.label]), DOC.default.rules.map((r) => [r.ind, units[r.ind], pyRuleText(r, labels, units)]));
+  assert.deepEqual([...read.items, ...read.open.items].map((i) => i.unit), [...DOC.default.emotion.items, ...DOC.default.score.items].map((i) => units[i.ind]));
+  assert.deepEqual(read.rules.map((r) => r.label), ["主线题材跌停家数 ≥ 2 家", "龙头跌停只数 ≥ 2 只", "昨日最高板今日跌停：是"]);
+  assert.ok(read.day.criteria.some((c) => c.label === "炸板率 ≤ 35%"));
+  assert.equal(read.blocked_text, "绝对规则触发：主线题材跌停家数 ≥ 2 家");
 });
 
 test("同一组读数，盯盘和回测算出同样的情绪指数、五档、多空日、开仓打分、风险档和绝对规则", () => {

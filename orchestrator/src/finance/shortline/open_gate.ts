@@ -9,10 +9,10 @@
  *   涨停家数 20→100（权重 20）、炸板率 50→15（15）、连板晋级率 10→50（15）、昨日涨停溢价 −3→4（20）、上涨占比 20→75（15）、跌停家数 30→2（15）。
  *   取不到的项不参与；有数的分项权重不到一半就不出分。
  * - **五档**：分界 20 / 40 / 60 / 80：冰点、低迷、中性、活跃、高潮。
- * - **多空日**：五条判据（上证涨跌幅 ≥ 0、上涨占比 ≥ 50、昨日涨停溢价 ≥ 0、炸板率 ≤ 35、连板晋级率 ≥ 25）。
+ * - **多空日**：五条判据（上证指数涨跌幅 ≥ 0%、上涨占比 ≥ 50%、昨日涨停溢价 ≥ 0%、炸板率 ≤ 35%、连板晋级率 ≥ 25%）。
  *   满足 ≥ long_min（4）条是多头日；满足的加上不知道的 ≤ short_max（1）条是空头日；缺的判据足以改变结论时不判定；其余中性日。
  * - **开仓打分（0–100）**：情绪指数 0→100（权重 40）、连板晋级率 10→50（15）、昨日涨停溢价 −3→4（15）、主线题材涨停家数 3→10（15）、上证距 20 日均线 −3→3（15）。
- * - **绝对规则**（任一触发即 blocked）：主线题材跌停 ≥ 2、龙头跌停 ≥ 2、昨日最高板今日跌停。
+ * - **绝对规则**（任一触发即 blocked）：主线题材跌停家数 ≥ 2 家、龙头跌停只数 ≥ 2 只、昨日最高板今日跌停：是。
  * - **风险档**：绝对规则触发 = 高；否则打分 ≥ 65 低、≤ 35 高、其间中。
  * 这些是「把已经发生的读数按固定公式折成分数和档位」，不是操作建议，也不预测以后；阈值都能在 watch-config.json 里改。
  *
@@ -26,8 +26,9 @@ import type { WatchConfig } from "./watch_config.ts";
 export type GateReadings = Record<string, number | boolean | null | undefined>;
 export interface GateItem { id: string; label: string; raw: number | null; unit: string; lo: number; hi: number; weight: number; score: number | null; note: string | null }
 /** value：数值读数原样；布尔读数是 1 / 0。threshold：阈值（布尔规则是 1 / 0） */
-export interface GateRule { id: string; label: string; value: number | null; threshold: number; hit: boolean | null }
-export interface GateCriterion { id: string; label: string; raw: number | null; met: boolean | null }
+/** op：比较符（is 是布尔规则，value / threshold 是 1 / 0）；unit：读数单位，和 backtest/tactics/gate.py 的 UNITS 一致 */
+export interface GateRule { id: string; label: string; op: string; unit: string; value: number | null; threshold: number; hit: boolean | null }
+export interface GateCriterion { id: string; label: string; op: string; unit: string; raw: number | null; met: boolean | null }
 export type GateDay = "long" | "short" | "neutral";
 export type GateVerdict = GateDay | "blocked";
 export type GateRisk = "low" | "mid" | "high";
@@ -51,11 +52,11 @@ export interface GateRead {
 }
 
 export const GATE_STATEMENT = "这是按固定公式把当日读数折算成的分数和档位，只描述已经发生的盘面，不构成投资建议，也不预测以后";
-/** [名称, 单位]，名称和 backtest/tactics/gate.py 的 LABELS 一致 */
-const READING_LABELS: Record<string, [string, string]> = {
-  zt_count: ["涨停家数", "只"], zb_rate: ["炸板率", "%"], promote_rate: ["连板晋级率", "%"], zt_premium: ["昨日涨停溢价", "%"],
-  up_ratio: ["上涨占比", "%"], dt_count: ["跌停家数", "只"], sh_index_pct: ["上证指数涨跌幅", "%"], emotion_index: ["情绪指数", "分"],
-  main_zt_count: ["主线题材涨停家数", "只"], main_dt_count: ["主线题材跌停家数", "只"], sh_ma20_dist: ["上证收盘距 20 日均线", "%"],
+/** [名称, 单位]，名称和单位逐项同 backtest/tactics/gate.py 的 LABELS、UNITS（一致性测试读那份源码比对） */
+export const READING_LABELS: Record<string, [string, string]> = {
+  zt_count: ["涨停家数", "家"], zb_rate: ["炸板率", "%"], promote_rate: ["连板晋级率", "%"], zt_premium: ["昨日涨停溢价", "%"],
+  up_ratio: ["上涨占比", "%"], dt_count: ["跌停家数", "家"], sh_index_pct: ["上证指数涨跌幅", "%"], emotion_index: ["情绪指数", "分"],
+  main_zt_count: ["主线题材涨停家数", "家"], main_dt_count: ["主线题材跌停家数", "家"], sh_ma20_dist: ["上证收盘距 20 日均线", "%"],
   leader_dt_count: ["龙头跌停只数", "只"], prev_top_dt: ["昨日最高板今日跌停", ""], zb_premium: ["昨日炸板溢价", "%"],
   max_lb: ["最高连板", "板"], amount_chg_pct: ["成交额较前一日变化", "%"], bull_bear_strength: ["多空强度", ""], above_vwap_ratio: ["均价之上占比", "%"],
 };
@@ -102,10 +103,14 @@ function testRule(raw: unknown, op: string, value: number): boolean | null {
   return op === ">=" ? raw >= value : op === "<=" ? raw <= value : op === ">" ? raw > value : op === "<" ? raw < value : null;
 }
 const num = (v: number) => String(Number(v.toPrecision(6)));
-function ruleText(r: { ind: string; op: string; value: number }): string {
+const unitOf = (ind: string) => READING_LABELS[ind]?.[1] ?? "";
+/** 数值带单位：% 和空单位紧跟数字，其余隔一个空格（「35%」「2 家」），和 gate.py 的 _rule_text 一致 */
+export const withUnit = (v: number, unit: string) => `${num(v)}${unit === "%" || unit === "" ? unit : ` ${unit}`}`;
+/** 规则文字，和 gate.py 的 _rule_text 逐字一致：「炸板率 ≤ 35%」「主线题材跌停家数 ≥ 2 家」「昨日最高板今日跌停：是」 */
+export function ruleText(r: { ind: string; op: string; value: number }): string {
   const label = READING_LABELS[r.ind]?.[0] ?? r.ind;
   if (r.op === "is") return `${label}：${r.value !== 0 ? "是" : "否"}`;
-  return `${label} ${r.op === ">=" ? "≥" : r.op === "<=" ? "≤" : r.op} ${num(r.value)}`;
+  return `${label} ${r.op === ">=" ? "≥" : r.op === "<=" ? "≤" : r.op} ${withUnit(r.value, unitOf(r.ind))}`;
 }
 const rawOf = (v: unknown): number | null => (isNum(v) ? v : typeof v === "boolean" ? (v ? 1 : 0) : null);
 
@@ -123,13 +128,13 @@ export function gateRead(readings: GateReadings, cfg: WatchConfig["gate"]): Gate
   const criteria: GateCriterion[] = cfg.criteria.filter((r) => OPS.includes(r.op)).map((r) => {
     const hit = testRule(readings[r.ind], r.op, r.value);
     if (hit === true) met++; else if (hit === null) unknown++;
-    return { id: r.ind, label: ruleText(r), raw: rawOf(readings[r.ind]), met: hit };
+    return { id: r.ind, label: ruleText(r), op: r.op, unit: unitOf(r.ind), raw: rawOf(readings[r.ind]), met: hit };
   });
   // 缺的判据足以改变结论时不判定
   const day: GateDay | null = met >= cfg.long_min ? "long" : met + unknown <= cfg.short_max ? "short" : unknown && met + unknown >= cfg.long_min ? null : "neutral";
 
   const open = weighted(cfg.score_items, { ...readings, emotion_index: emotion.score });
-  const rules: GateRule[] = cfg.rules.filter((r) => OPS.includes(r.op)).map((r) => ({ id: r.ind, label: ruleText(r), value: rawOf(readings[r.ind]), threshold: r.value, hit: testRule(readings[r.ind], r.op, r.value) }));
+  const rules: GateRule[] = cfg.rules.filter((r) => OPS.includes(r.op)).map((r) => ({ id: r.ind, label: ruleText(r), op: r.op, unit: unitOf(r.ind), value: rawOf(readings[r.ind]), threshold: r.value, hit: testRule(readings[r.ind], r.op, r.value) }));
   const blocked = rules.some((r) => r.hit === true);
   const risk: GateRisk | null = blocked ? "high" : open.score === null ? null : open.score >= cfg.risk_low_min ? "low" : open.score <= cfg.risk_high_max ? "high" : "mid";
   const verdict: GateVerdict | null = blocked ? "blocked" : day;
