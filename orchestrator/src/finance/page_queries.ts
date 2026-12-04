@@ -180,20 +180,12 @@ export const FINANCE_PAGE_QUERIES: Record<string, PageQueryDef> = {
 
   radar: {
     title: "市场资讯",
-    intent: "一手信源与市场声音 —— 只当线索,不当事实",
+    intent: "A 股消息台:快讯(三源合流)、新闻联播、外围事件概率 —— 只当线索,不当事实",
     blocks: [
-      // 🔴 头条放最前:它是**需求侧一手线索**,而不是又一条新闻瀑布
-      { id: "headlines", title: "海外头条", note: "Techmeme river 时间流,48 小时窗口;按产业标签标注相关性", endpoint: "techmeme_headlines" },
-      // 🔴 这就是"以前筛好的那份":106 个 tier-1 策展源 × 12 行业,不是随便拉的 RSS
-      { id: "curated", title: "策展信源", note: "106 个 tier-1 源 × 12 行业的近 3 天条目(不是泛 RSS);红线关键词已标注",
-        endpoint: "rss_news", args: { industry: "ai", per_source: 10 },
-        // 行业可由用户切换。**只开这一个键** —— per_source / recent_days 之类改了会悄悄换掉这一块的口径
-        userArgs: ["industry"] },
-      { id: "telegraph", title: "全市场快讯", note: "财联社电报;悬停标题看正文摘要", endpoint: "cls_telegraph" },
-      // 🔴 市场声音**不在这一屏里**:它按主体检索,没有主体就取不到(实测这一块永远是
-      //    "端点 exa_market_voice 需要 symbol",一个空壳挂在页面上)。
-      //    它在页面下半段"个股线索"里按需取 —— 那里用户已经输了代码。
-      //    ⇒ 一块数据属不属于"打开就该有的一屏",判据是**它需不需要用户先给输入**。
+      // 🔴 和页面同一套栏目:页面是「快讯 / 我的票 / 政策与外围」。我的票含持仓,不进这里(持仓不进 AI)
+      { id: "flash", title: "快讯", note: "财联社电报 + 东财 7×24 + 华尔街见闻 A 股频道合流去重,北京时间到秒;题材标签与盘面反应见视图 news_desk", endpoint: "cn_news_flash" },
+      { id: "cctv", title: "新闻联播", note: "文字稿原文;只陈述原文,不做政策解读", endpoint: "cctv_news", collapsed: true },
+      { id: "events", title: "事件概率", note: "预测市场对宏观事件的定价,不是事实也不是预测;页面只显示货币政策、宏观经济、股指大宗三类、未到结算日的合约", endpoint: "macro_probability", collapsed: true },
     ],
   },
 

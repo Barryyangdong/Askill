@@ -8,6 +8,8 @@ Industry research lists 20 industry sectors (humanoid robots, AI compute, HBM, o
 
 Copy any step into the AI you usually use, or click **Send to Agent** to drop it into the input box of the chat in the upper-right corner, where you read it before sending; nothing is sent automatically. Click **Save to records** under an answer to build up research notes for that sector.
 
+Each sector also has an "Overseas industry leads" page: 106 overseas and tech-media RSS sources grouped into 12 industries, showing the last few days of public news, opened on the industry that matches the sector (you can switch). Click Translate titles to have your connected model translate headlines into Chinese. These are leads for industry research, not intraday news.
+
 The sector content isn't pre-filled: the prompts give only the research method, and your AI produces the content from what it finds at the time. Every number must carry a source and year, and anything it can't find is marked 「未查到」 ("not found"). The prompts stay on the industry: companies are described only by their place in the supply chain, with nothing on valuation, buying, or selling.
 
 ## Candidate pool

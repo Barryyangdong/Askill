@@ -1132,6 +1132,28 @@
       ],
       "compliance": "cn-public",
       "symbol_kind": "none",
+      "stages": {},
+      "enabled": true,
+      "mapper_module": "mappers_cn",
+      "id": "cn_news_flash",
+      "title": "A 股快讯合流(财联社电报 + 东财 7×24 + 华尔街见闻 A 股频道,北京时间到秒,同一事件去重)",
+      "layer": "5 新闻",
+      "source": "cls+eastmoney+wallstreetcn",
+      "module": "news_flash",
+      "function": "news_flash",
+      "mapper": "news_flash_map",
+      "endpoint_label": "cls roll + np-weblist + wscn lives",
+      "args": {
+        "page_size": 50
+      },
+      "notes": "单源失败只标 partial;extra.items 带源站自己的主题(财联社 subjects)、点名个股(财联社 stock_list / 东财 stockList 的 A 股代码)和要闻档(财联社 level A/B、东财红标、见闻 score≥2)。题材标签与盘面反应由编排器 finance/news 计算,不在这里。"
+    },
+    {
+      "market": [
+        "CN"
+      ],
+      "compliance": "cn-public",
+      "symbol_kind": "none",
       "symbol_param": "code",
       "stages": {},
       "enabled": true,

@@ -30,6 +30,7 @@ import { LadderBoard } from "./blocks/LadderBoard";
 import { DragonSummary, LianbanTable } from "./blocks/Lianban";
 import { MetricBand } from "./blocks/MetricBand";
 import { PANEL_META, type PanelMeta } from "./panelRegistry";
+import { NewsReviewPanel } from "../news/NewsReviewPanel";
 import type { PanelVariant } from "./panelVariant";
 
 /** 复盘页带来的「今日情绪」那几块（周期、反馈、天梯、题材树、首板）和两个跳转 */
@@ -173,6 +174,7 @@ const VIEWS: Record<string, Pick<ReviewPanel, "component" | "takeaway">> = {
       return top ? `${top.tag} ${top.limit_up}` : null;
     },
   },
+  newsPairing: { component: p => dated(p, day => <NewsReviewPanel key={day} day={day} />) },
   tiers: { component: ({ data }) => <>{data.tiersCard}</> },
   timing: { component: p => withToday(p, t => <Slot p={t.panels.facts} title="首封时段与行业分布">{f => <Themes ts={f.themes} />}</Slot>) },
   flow: { component: ({ data }) => pick(data.fundsCards, { only: "flow" }) },

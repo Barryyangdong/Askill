@@ -1,0 +1,54 @@
+"""快讯合流:标题提取、跨源去重、单源失败。"""
+from __future__ import annotations
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from sources import mappers_cn, news_flash  # noqa: E402
+from test_registry_sources import _ctx  # noqa: E402
+
+
+def _it(src, time, title, content="", **kw):
+    return {"id": f"{src}:{time}", "source": src, "time": time, "title": title, "content": content, "url": "", "important": False,
+            "src_themes": [], "src_stocks": [], **kw}
+
+
+def test_headline_strips_dateline_and_uses_brackets():
+    assert news_flash._headline("", "【量子科技概念股掀涨停潮】财联社12月4日电，……") == "量子科技概念股掀涨停潮"
+    assert news_flash._headline("财联社12月4日电，费城半导体指数跌6%。", "") == "费城半导体指数跌6%。"
+    assert news_flash._headline("", "财联社12月4日电，闪迪转涨。后续内容") == "闪迪转涨。"
+
+
+def test_merge_same_event_across_sources_keeps_earliest_and_unions_tags():
+    a = _it("财联社", "2026-12-04 14:05:00", "某公司签订算力服务合同 金额占上年营收35%", src_themes=["算力租赁"], src_stocks=["600000"])
+    b = _it("东方财富", "2026-12-04 14:06:30", "某公司签订算力服务合同，金额占上年营收35%", important=True, src_stocks=["600001"])
+    c = _it("华尔街见闻", "2026-12-04 14:07:00", "美股期指走高")
+    out = news_flash.merge([b, c, a])
+    assert [x["source"] for x in out] == ["华尔街见闻", "财联社"]
+    m = out[1]
+    assert m["also"] == ["东方财富"] and m["important"] is True and m["src_stocks"] == ["600000", "600001"] and m["time"] == "2026-12-04 14:05:00"
+
+
+def test_merge_does_not_join_far_apart_or_same_source():
+    a = _it("财联社", "2026-12-04 09:00:00", "央行开展逆回购操作")
+    b = _it("东方财富", "2026-12-04 10:00:00", "央行开展逆回购操作")
+    c = _it("财联社", "2026-12-04 09:01:00", "央行开展逆回购操作")
+    assert len(news_flash.merge([a, b, c])) == 3
+
+
+def test_one_source_failing_is_partial(monkeypatch):
+    def boom():
+        raise RuntimeError("签名失效")
+    monkeypatch.setattr(news_flash, "_fetchers", lambda n: [("财联社", boom), ("东方财富", lambda: [_it("东方财富", "2026-12-04 09:30:00", "开盘")]), ("华尔街见闻", lambda: [])])
+    r = news_flash.news_flash()
+    assert r["sources_ok"] == ["东方财富", "华尔街见闻"] and r["failures"][0]["source"] == "财联社"
+    m = mappers_cn.news_flash_map(r, _ctx(symbol="MARKET", market="CN", source="cls+eastmoney+wallstreetcn", ep={"id": "cn_news_flash"}, args={}))
+    assert m["status"] == "partial" and "财联社" in m["degraded"] and m["extra"]["items"][0]["title"] == "开盘"
+    assert "time=2026-12-04 09:30:00" in m["evidence"][0]["note"]
+
+
+def test_all_failed_is_failed():
+    m = mappers_cn.news_flash_map({"items": [], "failures": [{"source": "财联社", "error": "x"}], "sources_ok": []},
+                                  _ctx(symbol="MARKET", market="CN", source="x", ep={"id": "cn_news_flash"}, args={}))
+    assert m["status"] == "failed"

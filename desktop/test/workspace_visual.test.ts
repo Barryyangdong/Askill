@@ -32,7 +32,7 @@ test("七项主导航与设置归属正确，保留真实 AI 入口", () => {
   assert.match(layout, /<path d="M1\.5 3\.25h7L5 7\.5z" fill="currentColor" \/>/);
   assert.match(layout, /open && "rotate-180"/);
   assert.doesNotMatch(layout, /ChevronDown|ChevronRight|-rotate-90/);
-  assert.match(read("verticals/finance/pages/Intel.tsx"), /navigate\(`\/intel\/\$\{key\}\$\{focused/);
+  assert.match(read("verticals/finance/pages/Intel.tsx"), /navigate\(\{ pathname: `\/intel\/\$\{key\}`, search: focused/);
   assert.match(read("verticals/finance/pages/SectorDetail.tsx"), /to=\{`\/sectors\/\$\{s\.key\}`\}/);
   // 一级文字进第一个页面，箭头只展开 / 收起；展开状态按栏目记住，没点过就跟着当前页走
   assert.match(layout, /const isOpen = \(s: NavSection\) => openGroups\[s\.label\] \?\? here\?\.section === s;/);

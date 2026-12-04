@@ -7,6 +7,7 @@ import { Panel } from "@/components/ui/Panel";
 import { Tabs } from "@/components/ui/Tabs";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { GpuRentPanel } from "@/components/GpuRentPanel";
+import { OverseasNewsPanel, SECTOR_OVERSEAS_INDUSTRY } from "@/components/OverseasNewsPanel";
 import sectorsData from "@/data/sectors.json";
 import { sectorSteps, sectorTabs, type SectorStep } from "@/lib/sectorPrompts";
 import { storageGet, storageSet } from "@/lib/storage";
@@ -94,7 +95,9 @@ export function SectorDesk({ sectorKey }: { sectorKey: string }) {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const signals = sector ? SECTOR_SIGNALS[sector.key] ?? [] : [];
-  const view = signals.length && params.get("view") === "signal" ? "signal" : "steps";
+  const rawView = params.get("view");
+  // 海外产业线索（原「市场资讯 · 赛道资讯」）每个板块都有；产业信号只挂在登记过的板块
+  const view: "steps" | "signal" | "overseas" = rawView === "overseas" ? "overseas" : signals.length && rawView === "signal" ? "signal" : "steps";
   const [lastStep, setLastStep] = useState<number | null>(null);
   useEffect(() => {
     if (!sector) return;
@@ -172,18 +175,20 @@ export function SectorDesk({ sectorKey }: { sectorKey: string }) {
                 {sector.nodes.map((n) => <span key={n} className="rounded-xs bg-layer px-2 py-0.5 text-caption text-1">{n}</span>)}
               </div>
             )}
-            {signals.length > 0 && (
-              <Tabs variant="segment" size="sm" label="板块视图" className="mt-3" value={view}
-                options={[{ key: "steps", label: "研究步骤" }, ...signals.map((s) => ({ key: "signal" as const, label: `产业信号 · ${s.label}` }))]}
-                onChange={(key) => setParams((previous) => {
-                  const next = new URLSearchParams(previous);
-                  if (key === "signal") next.set("view", "signal"); else next.delete("view");
-                  return next;
-                }, { replace: true })} />
-            )}
+            <Tabs variant="segment" size="sm" label="板块视图" className="mt-3" value={view}
+              options={[{ key: "steps" as const, label: "研究步骤" }, ...signals.map((s) => ({ key: "signal" as const, label: `产业信号 · ${s.label}` })), { key: "overseas" as const, label: "海外产业线索" }]}
+              onChange={(key) => setParams((previous) => {
+                const next = new URLSearchParams(previous);
+                if (key === "steps") next.delete("view"); else next.set("view", key);
+                return next;
+              }, { replace: true })} />
           </Panel>
 
-          {view === "signal" ? (
+          {view === "overseas" ? (
+            <Panel title="海外产业线索" meta="106 个境外 / 科技媒体 RSS 源 × 12 个行业，近几天的公开资讯；做产业研究的线索，不是盘中消息">
+              <OverseasNewsPanel key={sector.key} industry={SECTOR_OVERSEAS_INDUSTRY[sector.key]} />
+            </Panel>
+          ) : view === "signal" ? (
             <Panel title={signals[0]!.label} meta={signals[0]!.desc}>
               <GpuRentPanel />
               <p className="mt-4 border-t border-line pt-3 text-caption text-3">

@@ -111,12 +111,13 @@ export const PANEL_META: PanelMeta[] = [
   { id: "brokenPool", title: "炸板池", section: "relay", scene: 3, grid: g(4, 5, 3, 2), priority: 3 },
   // 4 题材与资金
   { id: "themeTree", title: "当日题材", section: "themes", scene: 4, grid: g(1, 1, 5, 3), priority: 1 },
-  { id: "tiers", title: "涨停行业分布", section: "themes", scene: 4, grid: g(6, 1, 4, 3), priority: 3 },
-  { id: "timing", title: "首封时段与行业分布", section: "themes", scene: 4, grid: g(10, 1, 3, 3), priority: 3 },
+  { id: "newsPairing", title: "收盘消息复盘", section: "themes", scene: 4, grid: g(6, 1, 4, 3), priority: 2 },
+  { id: "tiers", title: "涨停行业分布", section: "themes", scene: 4, grid: g(10, 1, 3, 2), priority: 3 },
+  { id: "timing", title: "首封时段与行业分布", section: "themes", scene: 4, grid: g(10, 3, 3, 2), priority: 3 },
   { id: "flow", title: "行业资金流向", section: "themes", scene: 4, grid: g(1, 4, 3, 3), priority: 2 },
   { id: "turnover", title: "个股成交额前 20", section: "themes", scene: 4, grid: g(4, 4, 3, 3), priority: 3 },
   { id: "dragonTrend", title: "龙虎榜成交趋势", section: "themes", scene: 4, grid: g(7, 4, 3, 3), priority: 2, chart: { reserve: 210, min: 150 } },
-  { id: "dragonSeats", title: "龙虎榜席位明细", section: "themes", scene: 4, grid: g(10, 4, 3, 3), priority: 3 },
+  { id: "dragonSeats", title: "龙虎榜席位明细", section: "themes", scene: 4, grid: g(10, 5, 3, 2), priority: 3 },
   // 5 风险与验证
   { id: "abnormalNear", title: "严重异动预警", section: "risk", scene: 5, grid: g(6, 1, 4, 3), priority: 1 },
   { id: "abnormalDisclosures", title: "严重异动公告", section: "risk", scene: 5, grid: g(6, 4, 4, 3), priority: 2 },
@@ -242,6 +243,8 @@ export const FEED_UNITS: FeedUnit[] = [
     summary: r => [r.brokenCount == null ? "" : `炸板 ${r.brokenCount} 只`, r.brokenRate == null ? "" : `炸板率 ${Math.round(r.brokenRate * 100)}%`].filter(Boolean).join(" · ") },
   /* 题材与资金 */
   { id: "themes.tree", panels: ["themeTree"], place: "main", chrome: "own", keep: true, lazy: true, clamp: 208 },
+  { id: "themes.news", panels: ["newsPairing"], place: "main", chrome: "own", lazy: true, clamp: 260,
+    info: "前一交易日 15:00 到当天 15:00 的快讯（财联社、东财、华尔街见闻合流），按题材标签和题材成分股名字配到当天的涨停题材；「早 N 分钟」= 最早一条对应消息到题材首只封板的间隔。程序配对，先后不代表因果。" },
   { id: "themes.tiers", panels: ["tiers"], place: "full", chrome: "own", lazy: true,
     summary: r => r.limitUp == null ? "按行业分档" : `涨停 ${r.limitUp} 只按行业分档`, info: "行业用东财涨停池自带的行业名；「连续集中」= 今天同一行业 ≥ 3 只涨停且前两个交易日每天也 ≥ 2 只。" },
   { id: "themes.timing", panels: ["timing"], place: "full", chrome: "own", lazy: true,

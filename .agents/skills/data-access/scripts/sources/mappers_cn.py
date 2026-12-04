@@ -369,9 +369,16 @@ def rss_news_map(result: dict, ctx: dict) -> dict:
     evs = [ev(ctx, "rss_sources_ok", result.get("sources_ok", 0), "个", day, currency="n/a", note=f"尝试 {result.get('sources_tried')} 个源,行业={result.get('industry')},近 {result.get('recent_days')} 天"),
            ev(ctx, "rss_item_count", len(items), "条", day, currency="n/a")]
     for it in items[:int(ctx["args"].get("limit", 80))]:
-        d = str(it.get("published") or "")[:10] or day
-        note = f"source={it.get('source')};industry={it.get('industry')};link={it.get('link')}" + (f";redline={','.join(it['redline'])}" if it.get("redline") else "")
-        evs.append(ev(ctx, "news_title", str(it.get("title"))[:300], "text", d, currency="n/a", as_of=d, record_key=str(it.get("link") or it.get("title"))[-80:], note=note))
+        pub = str(it.get("published") or "")
+        d = pub[:10] or day
+        key = str(it.get("link") or it.get("title"))[-80:]
+        # 🔴 time 带到分钟(北京时间):只给日期的话,同一天内分不出先后,也看不出哪条是刚出的
+        note = f"source={it.get('source')};industry={it.get('industry')};time={pub[:16]};link={it.get('link')}" + (f";redline={','.join(it['redline'])}" if it.get("redline") else "")
+        evs.append(ev(ctx, "news_title", str(it.get("title"))[:300], "text", d, currency="n/a", as_of=d, record_key=key, note=note))
+        # 摘要单列一条证据(同 record_key):原来取数层截了摘要却没输出,界面读 news_summary 永远是空
+        summary = " ".join(str(it.get("summary") or "").split())
+        if summary:
+            evs.append(ev(ctx, "news_summary", summary[:300], "text", d, currency="n/a", as_of=d, record_key=key))
     failures = result.get("failures") or []
     tried = result.get("sources_tried") or 0
     if tried and len(failures) >= tried:
@@ -382,7 +389,9 @@ def rss_news_map(result: dict, ctx: dict) -> dict:
     # industries / industry 透传给界面:能切哪几个行业、当前是哪个,**只有取数层知道**。
     # 界面自己抄一份行业表的话,配置改了它不知道,选项与真实源会静默对不上。
     return out(evs, extra={"failures": failures, "redline_hits": sum(1 for i in items if i.get("redline")),
-                           "industries": result.get("industries") or [], "industry": result.get("industry")},
+                           "industries": result.get("industries") or [], "industry": result.get("industry"),
+                           # 口径随信封下发,界面不再写死「近 3 天」
+                           "recent_days": result.get("recent_days")},
                status=st, degraded=degraded)
 
 
@@ -506,3 +515,20 @@ def sina_board_flow_map(result: dict, ctx: dict) -> dict:
     evs = rows_fields(ctx, rows, specs, period_of=lambda r: day, key_of=lambda r: f"{bt}|{r.get('code') or r.get('name')}",
                       note_of=lambda r: f"{r.get('name')} 排名 {r.get('rank')};领涨 {r.get('leader') or '—'} {'' if r.get('leader_pct') is None else str(r['leader_pct']) + '%'};新浪口径(流入 − 流出),不是东财主力净额")
     return out(evs, extra={"board_type": bt, "total": len(rows)})
+
+
+def news_flash_map(result: dict, ctx: dict) -> dict:
+    """快讯合流:每条一证据(value=标题,record_key=条目 id,note 带时间 / 来源 / 要闻);完整条目在 extra.items 给编排器打标。"""
+    items = (result or {}).get("items") or []
+    failures = (result or {}).get("failures") or []
+    ok = (result or {}).get("sources_ok") or []
+    if not items:
+        return empty(f"三个快讯源都没取到({'; '.join(str(f.get('source')) + ':' + str(f.get('error'))[:60] for f in failures) or '窗口内无条目'})")
+    evs = []
+    for it in items[:int(ctx["args"].get("limit", 200))]:
+        d = str(it.get("time") or "")[:10] or today_str()
+        note = f"time={it.get('time')};source={it.get('source')}" + (f";also={','.join(it['also'])}" if it.get("also") else "") + (";important=1" if it.get("important") else "") + (f";url={it.get('url')}" if it.get("url") else "")
+        evs.append(ev(ctx, "news_flash", str(it.get("title"))[:300], "text", d, currency="n/a", as_of=d, record_key=str(it.get("id"))[-80:], note=note))
+    st = "partial" if failures else "ok"
+    return out(evs, extra={"items": items, "sources_ok": ok, "failures": failures}, status=st,
+               degraded=(f"{'、'.join(str(f.get('source')) for f in failures)} 这次没取到" if failures else None))

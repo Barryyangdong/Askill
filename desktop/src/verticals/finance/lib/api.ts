@@ -126,10 +126,6 @@ export interface Industry {
   /** 这个赛道有几个来源这次没取到（其余来源取到了）。下面的条目不含它们 */
   failedSources?: number;
 }
-export interface RadarData {
-  generated_at: string | null; recent_days: number; industries: Industry[];
-  stats: { industries: number; total_sources: number; failed_sources?: number; failed_industries?: number };
-}
 
 // 产业信号 · GPU 租金
 export interface GpuSpot {
@@ -337,66 +333,44 @@ const RADAR_ACCENTS = ["#f97316", "#38bdf8", "#a78bfa", "#34d399", "#f472b6", "#
  *    写死的那份迟早跟真实源对不上,而对不上的表现是"选了没反应",看不出是配置漂移。
  * ⚠️ 默认读快照(打开页面不重跑上游);点刷新才真去抓。
  */
-async function radarOf(refresh = false): Promise<RadarData> {
-  const first = (await backend.fetch("rss_news", { args: { industry: "ai", per_source: 6 }, refresh })).envelope;
-  const list = ((first.extra?.industries as { key: string; name: string }[] | undefined) ?? [
-    { key: "ai", name: "AI / 大模型" },
-  ]);
+/** 单个行业的海外产业线索（产业链板块下只看一个行业，不必把 12 个行业都抓一遍） */
+export interface RadarIndustry {
+  industry: Industry;
+  /** 能切的全部行业（取数层给的名单） */
+  list: { key: string; name: string }[];
+  generated_at: string | null;
+  recent_days: number;
+  sources_ok: number;
+}
+async function radarIndustryOf(key: string, refresh = false): Promise<RadarIndustry> {
+  const e = (await backend.fetch("rss_news", { args: { industry: key, per_source: 6 }, refresh })).envelope;
+  const list = (e.extra?.industries as { key: string; name: string }[] | undefined) ?? [];
+  const i = Math.max(0, list.findIndex((x) => x.key === key));
+  const name = list[i]?.name ?? key;
+  return { industry: radarIndustry(e, key, name, i), list: list.length ? list : [{ key, name }], generated_at: e.fetched_at ?? null, recent_days: 3, sources_ok: num(scalar(e, "rss_sources_ok")) ?? 0 };
+}
 
-  const build = (e: Envelope, key: string, name: string, i: number): Industry => {
-    const items: RadarItem[] = rows(e).map((r) => {
-      const kv = noteKV(r.note);
-      const t = r.fields.news_title;
-      return {
-        title: str(t),
-        url: kv.link ?? kv.url ?? r.key,
-        time: t?.period ?? t?.as_of ?? "",
-        source: kv.source ?? "",
-        ...(str(r.fields.news_summary) ? { summary: str(r.fields.news_summary) } : {}),
-      };
-    });
-    // 🔴 来源超时 / 报错时取数层**照样返回信封**(HTTP 200),故障在 extra.failures 里;只认请求异常的话,
-    //    全部来源都挂了也显示成「暂无更新」(审计第二轮 C8)
-    const failures = Array.isArray(e.extra?.failures) ? (e.extra!.failures as { error?: unknown }[]) : [];
-    const ok = num(scalar(e, "rss_sources_ok"));
-    const why = failures[0]?.error;
-    const status = !failures.length ? {}
-      : !items.length && !ok ? { error: `${failures.length} 个来源都没取到（${typeof why === "string" && why ? why.slice(0, 120) : "没给原因"}）` }
-      : { failedSources: failures.length };
-    return { key, name, accent: RADAR_ACCENTS[i % RADAR_ACCENTS.length]!, total: items.length, items, ...status };
-  };
-
-  const rest = await Promise.all(
-    list.slice(1).map((ind) =>
-      backend
-        .fetch("rss_news", { args: { industry: ind.key, per_source: 6 }, refresh })
-        .then((r) => r.envelope)
-        // 🔴 单个行业挂掉不废整页,但**它的条数会是 0** —— 页面上要看得出是"这个源没抓到"(带上原因,见 Industry.error)
-        .catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) })),
-    ),
-  );
-
-  const industries: Industry[] = [
-    build(first, list[0]!.key, list[0]!.name, 0),
-    ...rest.map((e, i) => {
-      const ind = list[i + 1]!;
-      return "error" in e
-        ? { key: ind.key, name: ind.name, accent: RADAR_ACCENTS[(i + 1) % RADAR_ACCENTS.length]!, total: 0, items: [], error: e.error }
-        : build(e, ind.key, ind.name, i + 1);
-    }),
-  ];
-
-  // 🔴 "源数"是源数,不是条数 —— 各行业的 rss_sources_ok 相加。
-  //    (拿条数填这一格,界面会写出"462 个公开源"这种一眼假的数。)
-  const envs = [first, ...rest.filter((e): e is Envelope => !("error" in e))];
-  const sources = envs.reduce((a, e) => a + (num(scalar(e, "rss_sources_ok")) ?? 0), 0);
-  const failed = envs.reduce((a, e) => a + ((e.extra?.failures as unknown[] | undefined)?.length ?? 0), 0);
-  return {
-    generated_at: first.fetched_at,
-    recent_days: 3,
-    industries,
-    stats: { industries: industries.length, total_sources: sources, failed_sources: failed, failed_industries: rest.length - (envs.length - 1) },
-  };
+function radarIndustry(e: Envelope, key: string, name: string, i: number): Industry {
+  const items: RadarItem[] = rows(e).map((r) => {
+    const kv = noteKV(r.note);
+    const t = r.fields.news_title;
+    return {
+      title: str(t),
+      url: kv.link ?? kv.url ?? r.key,
+      time: t?.period ?? t?.as_of ?? "",
+      source: kv.source ?? "",
+      ...(str(r.fields.news_summary) ? { summary: str(r.fields.news_summary) } : {}),
+    };
+  });
+  // 🔴 来源超时 / 报错时取数层**照样返回信封**(HTTP 200),故障在 extra.failures 里;只认请求异常的话,
+  //    全部来源都挂了也显示成「暂无更新」(审计第二轮 C8)
+  const failures = Array.isArray(e.extra?.failures) ? (e.extra!.failures as { error?: unknown }[]) : [];
+  const ok = num(scalar(e, "rss_sources_ok"));
+  const why = failures[0]?.error;
+  const status = !failures.length ? {}
+    : !items.length && !ok ? { error: `${failures.length} 个来源都没取到（${typeof why === "string" && why ? why.slice(0, 120) : "没给原因"}）` }
+    : { failedSources: failures.length };
+  return { key, name, accent: RADAR_ACCENTS[i % RADAR_ACCENTS.length]!, total: items.length, items, ...status };
 }
 
 /**
@@ -772,8 +746,7 @@ export const api = {
     if (!result.some((r) => r.price !== null)) throw new Error("全球指数未取得可用数据，请稍后刷新；不代表市场没有变化。");
     return result;
   },
-  radar: () => radarOf(false),
-  radarRefresh: () => radarOf(true),
+  radarIndustry: (key: string, refresh = false) => radarIndustryOf(key, refresh),
   gpuRent: () => gpuRentOf(false),
   gpuRentRefresh: () => gpuRentOf(true),
   portfolio: (method: CostMethod = "average") => portfolioOf(method),
