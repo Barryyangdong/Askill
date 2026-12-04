@@ -57,6 +57,7 @@ export function ReportView({ record, defaultCompare = false, samplesFirst }: Rep
       </div>
       <Split split={report.split} prev={pr ? pr.split : undefined} />
       <Funnel funnel={report.funnel} meta={`默认档（最长持有 ${report.default_hold} 日）`} prev={pr ? pr.funnel : undefined} />
+      <MinuteNote funnel={report.funnel} minute={report.minute} intraday={report.tactic?.fill?.at === "intraday"} />
       <Rejected report={report} />
       <TacticSamples record={record} first={samplesFirst} />
       <Foot record={record} report={report} />
@@ -412,6 +413,32 @@ export function Funnel({ funnel: f, meta, id = "tactic-funnel", prev }: { funnel
           )}
         </details>
       )}
+    </Panel>
+  );
+}
+
+// ------------------------------------------------------------------ 分钟数据
+
+/** 分钟线覆盖范围的固定说明（契约第 5、11 节） */
+export const MINUTE_POOL_NOTE = "分钟线由通达信历史逐笔合成，只覆盖分钟池：当日或前两个交易日触及过涨停的沪深股票；北交所没有。池外的股票、或分钟线还没回补到的日子，盘中指标都是缺数据。";
+
+/**
+ * 这次回测用到分钟线时（盘中买点组、跌破分时均价、盘中风控）的覆盖说明：
+ * 买入日缺分钟线的几笔（不顺延、不计入）、买点没触发的几笔、跌破分时均价有几天因为缺分钟线没判。没用到分钟线就不显示。
+ */
+export function MinuteNote({ funnel, minute, intraday, id }: { funnel: { items: FunnelItem[] }; minute?: TacticReport["minute"]; intraday: boolean; id?: string }) {
+  const count = (k: string) => funnel.items.find((i) => i.id === k)?.count ?? 0;
+  const noMinute = count("no_minute"), noTrigger = count("no_trigger");
+  const used = !!minute?.used || intraday || noMinute > 0 || noTrigger > 0;
+  if (!used) return null;
+  return (
+    <Panel title="分钟数据覆盖" meta="这次回测用到了 1 分钟线" id={id}>
+      <dl className="num grid grid-cols-1 gap-x-4 gap-y-1 text-caption sm:grid-cols-3">
+        <div><dt className="inline text-3">买入日缺分钟数据：</dt><dd className="inline text-1">{noMinute} 笔</dd><span className="ml-1 text-micro text-3">不顺延、不计入统计</span></div>
+        <div><dt className="inline text-3">盘中买点没触发：</dt><dd className="inline text-1">{noTrigger} 笔</dd></div>
+        {minute && <div><dt className="inline text-3">跌破分时均价没判的持仓·日：</dt><dd className="inline text-1">{minute.missing_hold_days}</dd><span className="ml-1 text-micro text-3">那天这只持仓没有分钟线，这个卖点不判</span></div>}
+      </dl>
+      <p className="mt-2 text-caption leading-5 text-3">{MINUTE_POOL_NOTE}买点在某一分钟满足，按下一分钟的开盘价成交；14:57 起不成交。</p>
     </Panel>
   );
 }

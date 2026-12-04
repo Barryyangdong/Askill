@@ -43,7 +43,7 @@ const report = (over: Obj = {}): Obj => ({
     costs: { commission_bps: 2.5, slippage_pct: 0.1, ex_right: "adjust", note: "佣金按成交金额单边计" },
     notes: [],
   },
-  tactic: {},
+  tactic: { fill: { at: "open", skip_limit_open: true, defer_days: 0 } },
   rules_text: ["【选股范围】独立个股"],
   rules: [{ section: "选股范围", text: "独立个股" }, { section: "择股", text: "（全部满足）收盘涨停：是；连板数 = 1 板" }, { section: "回测成交", text: "T 日收盘后选股，T+1 开盘价买入" }],
   default_hold: 5,
@@ -162,9 +162,12 @@ test("报告各节都在：头部、规则、统计、档位、分布、按月�
     assert.match(text, /这些交易日里该条件不参与判定，按缺数据处理/);
     // 明细：去向筛选带计数；持有中的显示浮动收益；没买进的不写 0
     assert.match(text, /全部4计入统计2还在持有，没有了结1开盘涨停买不进1/);
-    assert.match(text, /2026-09-01浦发银行600000计入统计2026-09-0211\.212026-09-0310\.89断板卖出-2\.98%-3\.35%/);
-    assert.match(text, /2026-11-30宁德时代300750还在持有，没有了结2026-09-0211\.21还在持有—\+3\.21%浮动—/);
-    assert.match(text, /中京电子002579开盘涨停买不进没买进———/);
+    assert.match(text, /事件日股票题材去向买入买入时间卖出卖出原因收益超额/, "开盘买的战法没有「触发的买点组」一列");
+    assert.match(text, /2026-09-01浦发银行600000—计入统计2026-09-0211\.21开盘2026-09-0310\.89断板卖出-2\.98%-3\.35%/);
+    assert.match(text, /2026-11-30宁德时代300750—还在持有，没有了结2026-09-0211\.21开盘还在持有—\+3\.21%浮动—/);
+    assert.match(text, /中京电子002579—开盘涨停买不进没买进—————/);
+    assert.doesNotMatch(text, /分钟数据覆盖/, "没用到分钟线就不显示分钟数据覆盖");
+    assert.match(text, /2026-09-02平安银行000001—计入统计2026-09-0211\.21开盘/);
     assert.match(text, /第1–4条，共4条/);
     assert.match(text, /导出CSV/);
     // 键盘怎么用写在表下面；表体能拿到焦点
@@ -178,6 +181,36 @@ test("报告各节都在：头部、规则、统计、档位、分布、按月�
     assert.match(text, /T日收盘后选股，T\+1开盘价买入/);
     assert.match(text, /这是历史上符合这套规则的样本的统计，不是买卖建议，也不预测以后。/);
     assert.match(text, /平均收益的90%区间是正态近似，样本之间并不独立，区间偏窄。/);
+  });
+});
+
+test("盘中买点的战法：样本去向有缺分钟数据和买点没触发；明细多买入时间、触发的买点组、题材；有分钟数据覆盖说明", async () => {
+  await withRenderer(async (r) => {
+    const view = await mountView(r);
+    const items = [
+      { id: "missing", label: "条件缺数据，无法判定", count: 0 }, { id: "rank_cut", label: "排序后不在每天前几只里", count: 50 },
+      { id: "no_minute", label: "缺分钟数据（买入日这只股票不在分钟池，或分钟线还没回补到那天）", count: 7 },
+      { id: "no_trigger", label: "盘中买点没有触发", count: 12 }, { id: "counted", label: "计入统计", count: 31 },
+    ];
+    const rep = report({
+      tactic: { fill: { at: "intraday", skip_limit_open: true, defer_days: 0 }, buy_groups: [{ name: "竞价弱转强", items: [] }] },
+      funnel: { ...report().funnel, selected: 100, items, sum: 100, sum_matches: true },
+      minute: { used: true, missing_hold_days: 3, note: "missing_hold_days = 要用分钟线判「跌破分时均价」、而那天这只持仓没有分钟线的持仓·日数" },
+    });
+    const rows = [
+      { ...SAMPLES[0], buy_time: 932, buy_group: 0, theme: "碳基半导体", buy_time_text: "09:32", buy_group_text: "第 1 组「竞价弱转强」", theme_text: "碳基半导体" },
+      { ...SAMPLES[3], status: "no_minute", status_label: "缺分钟数据（买入日这只股票不在分钟池，或分钟线还没回补到那天）", theme_text: null },
+    ];
+    const text = view({ record: record({}, rep), samplesFirst: { ...samplePage(rows), counts: [{ key: "counted", label: "计入统计", count: 1 }, { key: "no_minute", label: "缺分钟数据", count: 1 }] } });
+    assert.match(text, /−缺分钟数据（买入日这只股票不在分钟池，或分钟线还没回补到那天）77\.0%/);
+    assert.match(text, /−盘中买点没有触发1212\.0%/);
+    assert.match(text, /分钟数据覆盖这次回测用到了1分钟线买入日缺分钟数据：7笔不顺延、不计入统计盘中买点没触发：12笔跌破分时均价没判的持仓·日：3那天这只持仓没有分钟线，这个卖点不判/);
+    assert.doesNotMatch(text, /missing_hold_days/);
+    assert.match(text, /只覆盖分钟池：当日或前两个交易日触及过涨停的沪深股票/);
+    assert.match(text, /事件日股票题材去向买入买入时间触发的买点组卖出/);
+    assert.match(text, /浦发银行600000碳基半导体计入统计2026-09-0211\.2109:32第1组「竞价弱转强」2026-09-03/);
+    assert.match(text, /中京电子002579—缺分钟数据（买入日这只股票不在分钟池，或分钟线还没回补到那天）没买进——/);
+    assert.match(text, /全部2计入统计1缺分钟数据1/);
   });
 });
 
