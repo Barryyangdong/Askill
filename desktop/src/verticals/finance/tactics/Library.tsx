@@ -12,6 +12,9 @@ import { TrashList } from "./Trash";
 import "./tactics.css";
 
 export type LibraryTab = "preset" | "mine";
+/** 预设都是示例参数；样本极少的另标「仅探索」 */
+export const PRESET_EXAMPLE_TAG = "示例参数，非推荐";
+export const PRESET_EXPLORE_TAG = "样本极少，仅探索";
 export type Selection = { kind: "preset"; id: string } | { kind: "mine"; id: string } | null;
 
 function Brief({ run }: { run: RunSummary | null }) {
@@ -76,7 +79,11 @@ export function TacticLibrary({ view, tab, selected, busy, onTab, onSelect, onNe
             {presets.map((p: PresetTactic) => (
               <li key={p.id} {...row(selected?.kind === "preset" && selected.id === p.id)}>
                 <button type="button" className={pick} aria-current={selected?.kind === "preset" && selected.id === p.id ? "true" : undefined} onClick={() => onSelect({ kind: "preset", id: p.id })}>
-                  <span className="block truncate text-body font-medium text-1">{p.tactic.name}</span>
+                  <span className="flex min-w-0 items-baseline gap-1.5">
+                    <span className="truncate text-body font-medium text-1">{p.tactic.name}</span>
+                    {p.explore && <span className="shrink-0 rounded-sm border border-warn/50 px-1 text-micro text-warn" title="这类形态在历史上出现得很少，回测样本极少，统计只能当探索看">{PRESET_EXPLORE_TAG}</span>}
+                  </span>
+                  <span className="block text-micro text-3">{PRESET_EXAMPLE_TAG}</span>
                   <Brief run={p.last_run} />
                 </button>
               </li>

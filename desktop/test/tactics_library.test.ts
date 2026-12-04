@@ -75,9 +75,15 @@ test("战法库：我的 N / 预设 N；每行名称加胜率与盈亏比；未�
     assert.match(html, /role="switch"[^>]*aria-checked="false"|aria-checked="false"[^>]*role="switch"/);
 
     const presets = textOf(r.html(TacticLibrary, { ...props, tab: "preset", selected: { kind: "preset", id: "first_board" } }));
-    assert.match(presets, /首板 未回测/);
-    assert.match(presets, /二板确认 胜率 48\.3% · 盈亏比 1\.31/);
-    assert.match(presets, /示例参数，非推荐/);
+    assert.match(presets, /首板 示例参数，非推荐 未回测/);
+    assert.match(presets, /二板确认 示例参数，非推荐 胜率 48\.3% · 盈亏比 1\.31/);
+    assert.doesNotMatch(presets, /样本极少/, "不是探索类的预设不标");
+    // 探索类预设（样本极少）另标「样本极少，仅探索」；12 条预设全部列出
+    const twelve = Array.from({ length: 12 }, (_, i) => preset({ id: `p${i}`, tactic: { ...AST, name: i === 11 ? "地天板" : `预设 ${i + 1}` }, explore: i === 11 }));
+    const all = textOf(r.html(TacticLibrary, { ...props, view: view({ presets: twelve }), tab: "preset", selected: null }));
+    assert.match(all, /预设 12/);
+    assert.equal(all.match(/示例参数，非推荐/g)?.length, 12 + 1, "每条都标示例参数（另有底部一句说明）");
+    assert.match(all, /地天板 样本极少，仅探索 示例参数，非推荐/);
 
     const empty = textOf(r.html(TacticLibrary, { ...props, view: view({ tactics: [] }), tab: "mine", selected: null }));
     assert.match(empty, /还没有自己的战法/);
