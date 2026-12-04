@@ -346,7 +346,8 @@ test("回放视图：不带参数列有帧的日子和每个面板支不支持�
     assert.deepEqual(none.times, []);
     assert.match(none.reason!, /没有留下回放帧/);
     const hit = await watchReplay(ctx, { date: "2026-10-12", time: "09:45" }) as { time: string; exact: boolean; frame: ReplayFrame };
-    assert.deepEqual([hit.time, hit.exact, hit.frame.approx], ["09:31", false, ["近似"]]);
+    // 回填帧取出来时用分钟池补读数；这个数据根里没有分钟池，原样返回并写明补不上
+    assert.deepEqual([hit.time, hit.exact, hit.frame.approx], ["09:31", false, ["近似", "分钟池里没有 2026-10-12 的分钟线，昨日梯队、题材涨停、昨日风向标、龙头逐只的报价补不上"]]);
     await assert.rejects(watchReplay(ctx, { date: "2026-10-09", time: "09:45" }), (e: unknown) => e instanceof ServiceError && e.code === "not_found");
     await assert.rejects(watchReplay(ctx, { date: "20261012" }), bad(/YYYY-MM-DD/));
     await assert.rejects(watchReplay(ctx, { date: "2026-10-12", time: "945" }), bad(/HH:MM/));

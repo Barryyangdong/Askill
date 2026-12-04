@@ -9,6 +9,7 @@
  *   （board = 盘中面板四块的 data、board_ladder、pool、gate_read、vane_today、dragon_today）。回填的帧只有精简读数。
  * - 取某一分钟的帧时，视图另外带上那一刻之前的个股异动 alerts、盯盘事件 events（都来自当天的记录文件）和当天定格的竞价榜 auction。
  * - `rebuilt: true` 的帧是收盘后用分钟线、涨停池首封时间等回填的（见 replay_backfill.ts），帧里的 approx 写明哪些是近似。
+ *   取这种帧时再用交易模式那条线的分钟池补上昨日梯队、题材涨停、昨日风向标逐只的报价（见 replay_minute_pool.ts，不改已落盘的帧）。
  *
  * 视图 `shortline_watch_replay`：
  * - `GET`（不带参数）→ 有帧的日子和每个面板支不支持回放；
@@ -26,6 +27,8 @@ import { readAuction, type AuctionData } from "./watch_auction.ts";
 import type { BreadthData, RanksData, ThemeLimitsData, VaneData } from "./watch_board.ts";
 import { loadEvents, type WatchEvent } from "./watch_events.ts";
 import { loadAlerts, type Alert } from "./watch.ts";
+import { enrichRebuilt } from "./replay_minute_pool.ts";
+import type { BoardFetch } from "./watch_board.ts";
 
 export interface ReplayThemeRow { code: string; name: string; level: 1 | 2; pct: number | null; limit_up: number | null; limit_down: number | null; up_ratio: number | null; grade: number | null; amount_yuan: number | null }
 export interface ReplayStockRow { code: string; name: string; pct: number | null; note?: string }
@@ -174,7 +177,7 @@ export interface ReplayFrameView {
   auction: AuctionData | null;
 }
 
-export async function watchReplay(ctx: ServiceContext, query: Record<string, string>): Promise<ReplayIndexView | ReplayDayView | ReplayFrameView> {
+export async function watchReplay(ctx: ServiceContext, query: Record<string, string>, deps: { fetch?: BoardFetch } = {}): Promise<ReplayIndexView | ReplayDayView | ReplayFrameView> {
   const { date, time } = query;
   if (date === undefined) {
     return {
@@ -192,8 +195,10 @@ export async function watchReplay(ctx: ServiceContext, query: Record<string, str
   const hit = frameAt(ctx.dataRoot, date, time);
   if (!hit) throw new ServiceError("not_found", `${date} 没有回放帧`);
   const upto = `${hit.frame.t}:59`;
+  // 回填帧：昨日梯队、题材涨停、昨日风向标逐只的报价用分钟池补上（见 replay_minute_pool.ts）
+  const frame = await enrichRebuilt(ctx, hit.frame, date, deps.fetch);
   return {
-    date, time: hit.frame.t, exact: hit.exact, frame: hit.frame, panels: REPLAY_PANELS,
+    date, time: hit.frame.t, exact: hit.exact, frame, panels: REPLAY_PANELS,
     alerts: loadAlerts(ctx.dataRoot, date).filter((a) => a.ts <= upto).slice(0, 200),
     events: loadEvents(ctx.dataRoot, date).filter((e) => e.ts <= upto).sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 200),
     auction: hit.frame.t >= "09:25" ? readAuction(ctx.dataRoot, date) : null,

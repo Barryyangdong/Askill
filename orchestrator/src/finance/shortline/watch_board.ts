@@ -766,4 +766,8 @@ export function boardLadders(ctx: ServiceContext): { today: LadderDay | null; ge
 export function wantSettledLadder(ctx: ServiceContext, date: string, fetch: Fetch = fetchEndpoint): void {
   void settledLadder(ctx, stateOf(ctx), date, fetch, new AbortController().signal).catch(() => {});
 }
+/** 某个交易日的连板天梯（已定稿的缓存住；取过、正在取都不重复）。取不到时给原因 */
+export function settledLadderFor(ctx: ServiceContext, date: string, fetch: Fetch = fetchEndpoint): Promise<LadderDay | string> {
+  return settledLadder(ctx, stateOf(ctx), date, fetch, new AbortController().signal);
+}
 export type BoardFetch = Fetch;
