@@ -4835,6 +4835,177 @@
       "cache_max_age_sec": 300,
       "endpoint_label": "stock.gtimg.cn data/index.php detail 第一页第一笔",
       "notes": "只有当日,不认日期;第一笔不在 09:25 的票(停牌、没有竞价成交)记缺。盘中全市场的竞价榜由全市场扫描在 09:25 定格,这个端点是收盘后按候选名单补算用的。"
+    },
+    {
+      "id": "em_board_list",
+      "title": "东财板块榜(概念 / 行业一二三级的涨跌幅、主力净额)",
+      "layer": "1 行情",
+      "market": [
+        "CN"
+      ],
+      "source": "eastmoney",
+      "compliance": "cn-public",
+      "module": "em_boards",
+      "symbol_kind": "none",
+      "mapper_module": "em_boards",
+      "enabled": true,
+      "stages": {},
+      "function": "board_list",
+      "mapper": "board_list_map",
+      "args": {
+        "board_type": "concept",
+        "routes": null,
+        "with_counts": false
+      },
+      "arg_array_limits": {
+        "routes": 2
+      },
+      "cache_max_age_sec": 30,
+      "endpoint_label": "push2 clist(m:90+t:3 / m:90+s:2|4|8);data.eastmoney.com dataapi/bkzj/getbkzj 转发",
+      "notes": "东财自己的板块分类(BK 开头),盯盘只按名称映射到题材名单当对照、补成分。主力净额元(= 超大单 + 大单,东财阈值)。转发那一路一次只给一个字段:没有成交额;with_counts=true 时另取上涨 / 下跌 / 平盘家数估成分股数(停牌不计)。routes = push2 / relay 的子集,按给的顺序试(不给 = 先 push2 后 relay);每一路的失败原因写在 result.route_errors,盯盘据此记健康、进冷却。"
+    },
+    {
+      "id": "em_board_members",
+      "title": "东财板块成分股(代码、东财市场号、名称、主力净额;push2 另带价格与市值)",
+      "layer": "1 行情",
+      "market": [
+        "CN"
+      ],
+      "source": "eastmoney",
+      "compliance": "cn-public",
+      "module": "em_boards",
+      "symbol_kind": "none",
+      "mapper_module": "em_boards",
+      "enabled": true,
+      "stages": {},
+      "function": "board_members",
+      "mapper": "board_members_map",
+      "args": {
+        "codes": [
+          "BK1130"
+        ],
+        "routes": null
+      },
+      "arg_array_limits": {
+        "codes": 40,
+        "routes": 2
+      },
+      "cache_max_age_sec": 300,
+      "endpoint_label": "push2 clist(b:BKxxxx);data.eastmoney.com dataapi/bkzj/getbkzj 转发(超 600 只按沪 / 深北拆)",
+      "notes": "codes 为 1..40 个 BK 开头的东财板块代码。只给东财市场号 mkt(1 沪 / 0 深或北),不按代码猜市场。routes = push2 / relay 的子集,按给的顺序试(不给 = 先 push2 后 relay);每一路的失败原因写在 result.route_errors,盯盘据此记健康、进冷却。"
+    },
+    {
+      "id": "em_stock_flow",
+      "title": "东财沪深京 A 股逐只今日主力净额",
+      "layer": "1 行情",
+      "market": [
+        "CN"
+      ],
+      "source": "eastmoney",
+      "compliance": "cn-public",
+      "module": "em_boards",
+      "symbol_kind": "none",
+      "mapper_module": "em_boards",
+      "enabled": true,
+      "stages": {},
+      "function": "stock_flow",
+      "mapper": "stock_flow_map",
+      "args": {
+        "routes": null
+      },
+      "arg_array_limits": {
+        "routes": 2
+      },
+      "cache_max_age_sec": 60,
+      "endpoint_label": "push2 clist(沪深京 A 股);data.eastmoney.com dataapi/bkzj/getbkzj 转发(按东财一级行业拼组,约 15 次请求)",
+      "notes": "元;主力 = 超大单 + 大单,按东财的大小单阈值(和腾讯逐笔单笔 ≥ 20 万元或 ≥ 6 万股的口径不同,不能拼接)。盯盘用它 × 题材成分名单自己汇总题材资金流。routes = push2 / relay 的子集,按给的顺序试(不给 = 先 push2 后 relay);每一路的失败原因写在 result.route_errors,盯盘据此记健康、进冷却。"
+    },
+    {
+      "id": "em_board_series",
+      "title": "东财板块指数或个股的当日分时、日线、当日逐分钟主力净流入(push2)",
+      "layer": "1 行情",
+      "market": [
+        "CN"
+      ],
+      "source": "eastmoney",
+      "compliance": "cn-public",
+      "module": "em_boards",
+      "symbol_kind": "none",
+      "mapper_module": "em_boards",
+      "enabled": true,
+      "stages": {},
+      "function": "board_series",
+      "mapper": "board_series_map",
+      "args": {
+        "codes": [
+          "BK1130"
+        ],
+        "parts": null,
+        "count": 120
+      },
+      "arg_array_limits": {
+        "codes": 12,
+        "parts": 3
+      },
+      "cache_max_age_sec": 30,
+      "endpoint_label": "push2his trends2/get、kline/get;push2 fflow/kline/get",
+      "notes": "返回形状与 tx_board_series 相同。只有 push2 这一路(转发接口没有序列);开发机访问不到 push2,只用夹具验证过解析。"
+    },
+    {
+      "id": "em_quotes_batch",
+      "title": "东财批量报价(全市场扫描腾讯失败时的候补)",
+      "layer": "1 行情",
+      "market": [
+        "CN"
+      ],
+      "source": "eastmoney",
+      "compliance": "cn-public",
+      "module": "em_boards",
+      "symbol_kind": "none",
+      "mapper_module": "em_boards",
+      "enabled": true,
+      "stages": {},
+      "function": "quotes_batch",
+      "mapper": "quotes_batch_map",
+      "args": {
+        "codes": [
+          "sh600519"
+        ]
+      },
+      "arg_array_limits": {
+        "codes": 100
+      },
+      "cache_max_age_sec": 5,
+      "endpoint_label": "push2 ulist.np/get",
+      "notes": "最多 100 只;字段名与 cn_market_quotes 相同,成交额换成万元、流通市值换成亿元与腾讯对齐。只有 push2 这一路;开发机访问不到,只用夹具验证过解析。"
+    },
+    {
+      "id": "em_auction_open",
+      "title": "东财集合竞价成交(逐笔第一笔;tx_auction_open 的候补)",
+      "layer": "1 行情",
+      "market": [
+        "CN"
+      ],
+      "source": "eastmoney",
+      "compliance": "cn-public",
+      "module": "em_boards",
+      "symbol_kind": "none",
+      "mapper_module": "em_boards",
+      "enabled": true,
+      "stages": {},
+      "function": "auction_open",
+      "mapper": "auction_open_map",
+      "args": {
+        "codes": [
+          "sz000001"
+        ]
+      },
+      "arg_array_limits": {
+        "codes": 60
+      },
+      "cache_max_age_sec": 300,
+      "endpoint_label": "push2 details/get(pos=-0)",
+      "notes": "返回形状与 tx_auction_open 相同;逐笔只给价和量,额 = 价 × 量 × 100。参数照 akshare stock_intraday_em。只有 push2 这一路;开发机访问不到,只用夹具验证过解析。"
     }
   ]
 }

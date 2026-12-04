@@ -1,4 +1,4 @@
-# 数据源端点目录(registry v1.0.0,共 197 个)
+# 数据源端点目录(registry v1.0.0,共 203 个)
 
 由 `datasources/gen_catalog.py` 从 `registry.json` 生成,勿手改。调用方式:`.venv/bin/python .agents/skills/data-access/scripts/fetch_endpoint.py --endpoint <id> --symbol <代码> [--args '<JSON>'] --out-dir <运行目录>`;legacy 端点为 Phase 0 的独立脚本。合规级:cn-public = 国内公开网页接口;S = 官方政府数据;B = 非官方 / 个人研究;C = 仅个人研究(CBOE 条款);rss-public = 公开 RSS。
 symbol_kind:cn6 = A 股 6 位码;us = 美股 ticker;hk = 港股 5 位;global = 美股 / 港股自动判别;raw = 原样透传(指数 / 关键词 / 期权标的);none = 不需要标的。
@@ -22,7 +22,7 @@ symbol_kind:cn6 = A 股 6 位码;us = 美股 ticker;hk = 港股 5 位;global = �
 | `st_stock_list` | ST / *ST 股票名单(沪深京) | CN | eastmoney | cn-public | none | - | 东财名单不可用时上游自动改用 baostock(只覆盖沪深,结果标 partial 并写明原因)。上游 a-stock-data §6 |
 | `em_main_business` | 主营构成(按行业 / 产品 / 地区;收入 / 占比 / 毛利率) | CN | eastmoney | cn-public | cn6 | profile:optional | 收入占比 / 毛利率是源给的小数(0.86 = 86%) |
 
-## 1 行情(19)
+## 1 行情(25)
 
 | id | 标题 | 市场 | 源 | 合规 | symbol_kind | 阶段 | 鉴权 / 备注 |
 |---|---|---|---|---|---|---|---|
@@ -45,6 +45,12 @@ symbol_kind:cn6 = A 股 6 位码;us = 美股 ticker;hk = 港股 5 位;global = �
 | `tx_board_members` | 腾讯板块成分股(一批板块逐个翻完:代码、名称、现价、涨跌幅、流通 / 总市值、成交额) | CN | tencent | cn-public | none | - | 一次最多 40 个板块;某个板块取不到只记在它自己名下并标 partial。成分股是源站此刻的名单,不认日期。 |
 | `tx_board_series` | 腾讯板块序列(板块指数或个股的当日分时、日线、当日逐分钟主力净流入) | CN | tencent | cn-public | none | - | parts = minute / fund / kline 的子集(不给 = 全取)。codes 可以是板块代码(pt 开头)或带市场前缀的个股代码(个股分时另带累计成交额)。板块点位是腾讯编的板块指数;分钟主力净流入是当日累计值(元)。 |
 | `tx_auction_open` | 集合竞价成交(一批个股当日 09:25 撮合的那一笔:价、量、额) | CN | tencent | cn-public | none | - | 只有当日,不认日期;第一笔不在 09:25 的票(停牌、没有竞价成交)记缺。盘中全市场的竞价榜由全市场扫描在 09:25 定格,这个端点是收盘后按候选名单补算用的。 |
+| `em_board_list` | 东财板块榜(概念 / 行业一二三级的涨跌幅、主力净额) | CN | eastmoney | cn-public | none | - | 东财自己的板块分类(BK 开头),盯盘只按名称映射到题材名单当对照、补成分。主力净额元(= 超大单 + 大单,东财阈值)。转发那一路一次只给一个字段:没有成交额;with_counts=true 时另取上涨 / 下跌 / 平盘家数估成分股数(停牌不计)。routes = push2 / relay 的子集,按给的顺序试(不给 = 先 push2 后 relay);每一路的失败原因写在 result.route_errors,盯盘据此记健康、进冷却。 |
+| `em_board_members` | 东财板块成分股(代码、东财市场号、名称、主力净额;push2 另带价格与市值) | CN | eastmoney | cn-public | none | - | codes 为 1..40 个 BK 开头的东财板块代码。只给东财市场号 mkt(1 沪 / 0 深或北),不按代码猜市场。routes = push2 / relay 的子集,按给的顺序试(不给 = 先 push2 后 relay);每一路的失败原因写在 result.route_errors,盯盘据此记健康、进冷却。 |
+| `em_stock_flow` | 东财沪深京 A 股逐只今日主力净额 | CN | eastmoney | cn-public | none | - | 元;主力 = 超大单 + 大单,按东财的大小单阈值(和腾讯逐笔单笔 ≥ 20 万元或 ≥ 6 万股的口径不同,不能拼接)。盯盘用它 × 题材成分名单自己汇总题材资金流。routes = push2 / relay 的子集,按给的顺序试(不给 = 先 push2 后 relay);每一路的失败原因写在 result.route_errors,盯盘据此记健康、进冷却。 |
+| `em_board_series` | 东财板块指数或个股的当日分时、日线、当日逐分钟主力净流入(push2) | CN | eastmoney | cn-public | none | - | 返回形状与 tx_board_series 相同。只有 push2 这一路(转发接口没有序列);开发机访问不到 push2,只用夹具验证过解析。 |
+| `em_quotes_batch` | 东财批量报价(全市场扫描腾讯失败时的候补) | CN | eastmoney | cn-public | none | - | 最多 100 只;字段名与 cn_market_quotes 相同,成交额换成万元、流通市值换成亿元与腾讯对齐。只有 push2 这一路;开发机访问不到,只用夹具验证过解析。 |
+| `em_auction_open` | 东财集合竞价成交(逐笔第一笔;tx_auction_open 的候补) | CN | eastmoney | cn-public | none | - | 返回形状与 tx_auction_open 相同;逐笔只给价和量,额 = 价 × 量 × 100。参数照 akshare stock_intraday_em。只有 push2 这一路;开发机访问不到,只用夹具验证过解析。 |
 
 ## 2 研报(5)
 
