@@ -1,9 +1,9 @@
 {
   "display_name": "短线王 · A 股短线复盘工作台",
   "display_name_en": "Askill · A-Share Market Review",
-  "description_zh": "把每天的复盘做成第二天能对账的功课。一屏读完连板天梯、晋级率、题材轮动和资金去向，按 Shift+F 切到大屏沉浸式看板；盘中看竞价强弱、异动和 6 个时点的情绪路径。直接接入你已登录的 WorkBuddy，不用另填模型 API Key：AI 从情绪、资金、题材、龙虎榜和龙头五个角度写复盘，每个数字由程序逐个核对。判断写成条件，次日 09:15 锁定、收盘自动对账。还有游资案例对照、选手持仓分析、个股多空辩论和回测；自己的成交和盈亏只留在本机。",
-  "description_en": "Turn each day's market review into homework you can check the next day. Read the board ladder, promotion rates, theme rotation, and money flows on one screen, or press Shift+F for a full-screen immersive board; during the session, track auction strength, price spikes, and sentiment at six fixed times. Connects to your signed-in WorkBuddy account with no separate model API key: AI reviews sentiment, flows, themes, exchange trading disclosures, and leading stocks, and the program checks every figure it writes. Write a read as a condition; it locks at 09:15 and is checked at the next close. Also includes trader case studies, contest holdings analysis, stock debates, and backtests. Your trades and P&L stay local.",
-  "version": "2.3.0",
+  "description_zh": "把每天的复盘做成第二天能对账的功课。一屏读完连板天梯、晋级率、题材轮动和资金去向，按 Shift+F 切到大屏沉浸式看板；盯盘是一块可拖动的看板，21 个面板联动，错过盘中能从 09:25 回放；新增「模式」，把自己的打法写成规则，由程序回测并逐条写清样本去向。直接接入你已登录的 WorkBuddy，不用另填模型 API Key：AI 从情绪、资金、题材、龙虎榜和龙头五个角度写复盘，每个数字由程序逐个核对。判断写成条件，次日 09:15 锁定、收盘自动对账。还有游资案例对照、选手持仓分析、个股多空辩论和回测；自己的成交和盈亏只留在本机。",
+  "description_en": "Turn each day's market review into homework you can check the next day. Read the board ladder, promotion rates, theme rotation, and money flows on one screen, or press Shift+F for a full-screen immersive board; the watch page is a draggable board of 21 linked panels, with replay from 09:25 if you missed the session. New Modes section: write your own tactic as rules, and the program backtests it and lists where every sample went. Connects to your signed-in WorkBuddy account with no separate model API key: AI reviews sentiment, flows, themes, exchange trading disclosures, and leading stocks, and the program checks every figure it writes. Write a read as a condition; it locks at 09:15 and is checked at the next close. Also includes trader case studies, contest holdings analysis, stock debates, and backtests. Your trades and P&L stay local.",
+  "version": "2.4.0",
   "author": "Barryyangdong",
   "examples_zh": [
     "启动短线王，打开游资观点台，对照两位游资在同一盘面下关注的方向。",
