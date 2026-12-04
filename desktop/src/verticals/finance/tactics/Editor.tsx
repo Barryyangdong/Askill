@@ -16,7 +16,7 @@ import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import {
   BUY_GROUP_ITEMS_MAX, BUY_GROUP_MAX, CUSTOM_EXIT_LAYERS, CUSTOM_EXIT_MAX, EXIT_MAX, EXIT_TYPES, HOLD_MAX, HOLD_RANGE, LAYERS, LAYER_MAX, OP_LABEL,
   astToForm, catalogOf, changeIndicator, conditionErrors, fieldErrors, formToAst, holdChoices, holdToAdd, indicatorCaveat, indicatorGroups, isDirty, itemErrors,
-  layerItems, looseErrors, newBuyGroup, newCondition, newExit, ownErrors, sessionOf, startHint, templateToGroup, valueKind, withLayerItems,
+  isTimeIndicator, layerItems, looseErrors, newBuyGroup, timeFieldInput, timeFieldValue, unitText, TIME_MAX, TIME_MIN, newCondition, newExit, ownErrors, sessionOf, startHint, templateToGroup, valueKind, withLayerItems,
   type BuyGroupForm, type Catalog, type CondForm, type ExitForm, type LayerKey, type PickLayers, type TacticForm,
 } from "./editorModel";
 import "./tactics.css";
@@ -61,7 +61,7 @@ export function IndicatorList({ indicators, layer, q, value, onPick, only, other
             <button key={i.id} type="button" role="option" aria-selected={i.id === value} disabled={g.locked} className="tc-pop-item" title={i.note} onClick={() => onPick(i)}>
               <span className="min-w-0 flex-1">
                 <span className="flex min-w-0 items-baseline gap-1.5">
-                  <span className={cn("truncate", off && !g.locked && "text-3")}>{i.label}{i.unit && <span className="ml-1 text-3">{i.unit}</span>}</span>
+                  <span className={cn("truncate", off && !g.locked && "text-3")}>{i.label}{i.unit && <span className="ml-1 text-3">{unitText(i)}</span>}</span>
                   {i.approx && <Tag title="近似口径，原因见说明">近似</Tag>}
                   {i.algo && <Tag title="我们自己定的确定性公式，不是行情源直接给的数">自定算法</Tag>}
                 </span>
@@ -112,6 +112,11 @@ function IndicatorFloat({ open, anchor, label, q, onQ, onClose, children }: { op
   );
 }
 
+/** 时刻类指标的值：显示和输入都是 09:25，限在交易时段；条件表单里仍存契约的 HHMM（925） */
+function TimeField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  return <Input size="sm" type="time" className="num w-24" min={TIME_MIN} max={TIME_MAX} aria-label={label} value={timeFieldValue(value)} onChange={(e) => onChange(timeFieldInput(e.target.value))} />;
+}
+
 /** 一条条件：指标 / 参数 / 比较符 / 值 / 取哪一天 / 删除。战法的四层和模式的仓位档位、启用条件、风控规则都用它 */
 export function ConditionRow({ c, indicators, catalog, layer, errors, only, ops, plain, onChange, onRemove }: {
   c: CondForm; indicators: readonly Indicator[]; catalog: Catalog; layer: PickLayers; errors: string[];
@@ -128,6 +133,7 @@ export function ConditionRow({ c, indicators, catalog, layer, errors, only, ops,
   const kind = valueKind(ind, c.op);
   const name = ind?.label ?? c.ind;
   const num = "num w-20";
+  const time = isTimeIndicator(ind);
   return (
     <div className="tc-cond-wrap">
       <div className="tc-cond">
@@ -143,12 +149,16 @@ export function ConditionRow({ c, indicators, catalog, layer, errors, only, ops,
             {(ind?.ops ?? [c.op]).filter((op) => !ops || ops.includes(op) || op === c.op).map((op) => <option key={op} value={op}>{OP_LABEL[op]}</option>)}
           </Select>
         )}
-        {kind === "number" && <span className="inline-flex items-center gap-1"><Input size="sm" className={num} inputMode="decimal" aria-label={`${name} 的值`} value={c.a} onChange={(e) => onChange({ ...c, a: e.target.value })} />{ind?.unit && <span className="text-caption text-3">{ind.unit}</span>}</span>}
+        {kind === "number" && (time
+          ? <TimeField label={`${name} 的值（${TIME_MIN} 到 ${TIME_MAX}）`} value={c.a} onChange={(a) => onChange({ ...c, a })} />
+          : <span className="inline-flex items-center gap-1"><Input size="sm" className={num} inputMode="decimal" aria-label={`${name} 的值`} value={c.a} onChange={(e) => onChange({ ...c, a: e.target.value })} />{ind?.unit && <span className="text-caption text-3">{unitText(ind)}</span>}</span>)}
         {kind === "range" && <span className="inline-flex items-center gap-1">
-          <Input size="sm" className={num} inputMode="decimal" aria-label={`${name} 的下限`} value={c.a} onChange={(e) => onChange({ ...c, a: e.target.value })} />
+          {time ? <TimeField label={`${name} 的下限（${TIME_MIN} 到 ${TIME_MAX}）`} value={c.a} onChange={(a) => onChange({ ...c, a })} />
+            : <Input size="sm" className={num} inputMode="decimal" aria-label={`${name} 的下限`} value={c.a} onChange={(e) => onChange({ ...c, a: e.target.value })} />}
           <span className="text-caption text-3">到</span>
-          <Input size="sm" className={num} inputMode="decimal" aria-label={`${name} 的上限`} value={c.b} onChange={(e) => onChange({ ...c, b: e.target.value })} />
-          {ind?.unit && <span className="text-caption text-3">{ind.unit}</span>}
+          {time ? <TimeField label={`${name} 的上限（${TIME_MIN} 到 ${TIME_MAX}）`} value={c.b} onChange={(b) => onChange({ ...c, b })} />
+            : <Input size="sm" className={num} inputMode="decimal" aria-label={`${name} 的上限`} value={c.b} onChange={(e) => onChange({ ...c, b: e.target.value })} />}
+          {ind?.unit && !time && <span className="text-caption text-3">{unitText(ind)}</span>}
         </span>}
         {kind === "bool" && <SegmentedToggle label={`${name}：是或否`} value={c.flag ? "y" : "n"} options={[{ key: "y", label: "是" }, { key: "n", label: "否" }]} onChange={(v) => onChange({ ...c, flag: v === "y" })} />}
         {kind === "enum_one" && (
@@ -433,7 +443,7 @@ export function TacticEditorForm({ form, indicators, errors, templates = [], onF
                 {def?.hasPct && <span className="inline-flex items-center gap-1"><Input size="sm" className="num w-16" inputMode="decimal" aria-label={`${def.label} 的百分比`} value={e.pct} onChange={(ev) => setExit(i, { ...e, pct: ev.target.value })} /><span className="text-caption text-3">%</span></span>}
                 {e.type === "below_vwap" && <>
                   <span className="inline-flex items-center gap-1"><span className="text-caption text-3">低于均价</span><Input size="sm" className="num w-14" inputMode="decimal" aria-label="低于分时均价百分之几才算跌破（0 到 5）" value={e.pct} onChange={(ev) => setExit(i, { ...e, pct: ev.target.value })} /><span className="text-caption text-3">%（0 = 一跌破就算）</span></span>
-                  <span className="inline-flex items-center gap-1"><span className="text-caption text-3">从</span><Input size="sm" type="time" className="num" aria-label="从几点起判（北京时间）" min="09:31" max="14:56" value={e.after} onChange={(ev) => setExit(i, { ...e, after: ev.target.value })} /><span className="text-caption text-3">起判</span></span>
+                  <span className="inline-flex items-center gap-1"><span className="text-caption text-3">从</span><Input size="sm" type="time" className="num" aria-label="从几点起判（北京时间，09:30 到 14:55）" min="09:30" max="14:55" value={e.after} onChange={(ev) => setExit(i, { ...e, after: ev.target.value })} /><span className="text-caption text-3">起判</span></span>
                 </>}
                 {e.type === "theme_fade" && <>
                   <span className="inline-flex items-center gap-1"><span className="text-caption text-3">天梯等级一天降</span><Input size="sm" className="num w-12" inputMode="numeric" aria-label="题材天梯等级一天降几级以上（1 到 5）" value={e.drop} onChange={(ev) => setExit(i, { ...e, drop: ev.target.value })} /><span className="text-caption text-3">级以上，或退出龙头池</span></span>

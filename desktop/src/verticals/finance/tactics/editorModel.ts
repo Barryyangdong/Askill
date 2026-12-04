@@ -172,6 +172,51 @@ export function hhmmValue(s: string): number | string {
   return numOr(t);
 }
 
+/** 时刻类指标（当前时间、首封时间……）：目录里单位是 HHMM，页面上一律按 09:25 这种时刻显示和输入 */
+export const isTimeIndicator = (ind: Pick<Indicator, "unit"> | null | undefined): boolean => ind?.unit === "HHMM";
+/** 时刻类指标能填的范围：交易时段，从开盘集合竞价到收盘 */
+export const TIME_MIN = "09:15";
+export const TIME_MAX = "15:00";
+/** 条件表单里存的值（"925"，或已经是 "09:25"）→ 时间输入框的值；空着就是空 */
+export function timeFieldValue(a: string): string {
+  const t = a.trim();
+  if (!t) return "";
+  if (/^\d{1,4}$/.test(t)) return hhmmText(Number(t));
+  return t;
+}
+/** 时间输入框的值 "09:25" → 条件表单里存的值 "925"（保存时按契约交 HHMM 整数）；清空就是空 */
+export function timeFieldInput(v: string): string {
+  return v ? String(hhmmValue(v)) : "";
+}
+
+/** 指标单位在页面上的写法：HHMM 写成「时刻」，亿元写成「亿」 */
+export function unitText(ind: Pick<Indicator, "unit"> | null | undefined): string {
+  const u = ind?.unit ?? "";
+  return u === "HHMM" ? "时刻" : u === "亿元" ? "亿" : u;
+}
+
+const trimNum = (v: number, digits: number): string => {
+  const s = v.toFixed(digits);
+  return s.includes(".") ? s.replace(/\.?0+$/, "") : s;
+};
+
+/**
+ * 指标的原始读数 → 页面上的文字。计划里的排序依据、开仓判定的分项读数……凡是显示指标原始值的地方都走它：
+ * 时刻写 09:25，百分比带 %，亿元写「10.68 亿」，家、只、次这类带单位；缺数据写「缺数据」，不显示成 0。
+ */
+export function indValueText(v: number | boolean | string | null | undefined, ind?: Pick<Indicator, "unit" | "type" | "values"> | null): string {
+  if (v === null || v === undefined || (typeof v === "number" && !Number.isFinite(v))) return "缺数据";
+  if (typeof v === "boolean") return v ? "是" : "否";
+  if (typeof v === "string") return ind?.values?.find((x) => x.value === v)?.label ?? v;
+  const u = ind?.unit ?? "";
+  if (u === "HHMM") return hhmmText(v) || String(v);
+  if (u === "%") return `${trimNum(v, 2)}%`;
+  if (u === "亿元") return `${v.toFixed(2)} 亿`;
+  const whole = ["家", "只", "次", "板", "日", "天", "名", "级"].includes(u);
+  const n = whole && Number.isInteger(v) ? String(v) : trimNum(v, 2);
+  return u ? `${n} ${u}` : n;
+}
+
 // ------------------------------------------------------------------ 卖点
 
 /** 加一个卖点时的起点（数值和 Python 的默认值一致） */

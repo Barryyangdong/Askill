@@ -14,7 +14,7 @@ import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { MoveButtons } from "@/components/ui/SortTh";
 import { Switch } from "@/components/ui/Switch";
 import { AddCondition, CondList, ConditionRow, Errors, IndicatorPicker, Row } from "./Editor";
-import { catalogOf, newCondition, type Catalog, type CondForm, type PickLayers } from "./editorModel";
+import { catalogOf, newCondition, unitText, type Catalog, type CondForm, type PickLayers } from "./editorModel";
 import {
   GATE_MAX_ITEMS, GATE_OPS, GATE_STATEMENT, MODE_MAX_CONDITIONS, MODE_MAX_RISK, MODE_MAX_STRATEGIES, MODE_MAX_TIERS, RISK_TRAP_NOTE, THEME_LIMIT_NOTE,
   blockErrors, condErrorsAt, errorsAt, formToSpec, gateErrors, gateItemOnly, gateRuleOnly, looseModeErrors, modeDirty, moved, newGateItem, newRisk, newStrategy, newTier, refChoices, refKey, riskActions, riskLayers, riskOnly, specToForm,
@@ -65,7 +65,7 @@ function GateItems({ title, items, base, indicators, catalog, errors, onChange }
               <label className="inline-flex items-center gap-1 text-caption text-3">记 100 分
                 <Input size="sm" className="num w-16" inputMode="decimal" aria-label={`${name}：记 100 分的读数`} value={x.hi} onChange={(e) => set(x.key, { hi: e.target.value })} />
               </label>
-              {ind?.unit && <span className="text-caption text-3">{ind.unit}</span>}
+              {ind?.unit && <span className="text-caption text-3">{unitText(ind)}</span>}
               <label className="inline-flex items-center gap-1 text-caption text-3">权重
                 <Input size="sm" className="num w-14" inputMode="decimal" aria-label={`${name}：权重`} value={x.weight} onChange={(e) => set(x.key, { weight: e.target.value })} />
               </label>

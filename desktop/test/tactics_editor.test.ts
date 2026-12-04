@@ -5,7 +5,7 @@ import { createElement } from "react";
 import { withRenderer, textOf } from "./helpers/render.ts";
 import {
   LAYER_MAX, astToForm, catalogOf, changeIndicator, conditionErrors, conditionToForm, emptyTactic, fieldErrors, formToAst, formToCondition,
-  hhmmText, hhmmValue, holdChoices, holdToAdd, indicatorGroups, isDirty, looseErrors, newCondition, newExit, splitWords, startHint, templateToGroup, valueKind, withLayerItems,
+  hhmmText, hhmmValue, holdChoices, indValueText, isTimeIndicator, timeFieldInput, timeFieldValue, unitText, holdToAdd, indicatorGroups, isDirty, looseErrors, newCondition, newExit, splitWords, startHint, templateToGroup, valueKind, withLayerItems,
 } from "../src/verticals/finance/tactics/editorModel.ts";
 import { monthsNote, monthsStart, parseSettings, rangeNote, settingsBrief, settingsProblem } from "../src/verticals/finance/tactics/settingsModel.ts";
 import type { Indicator, TacticAst } from "../src/verticals/finance/lib/tactics.ts";
@@ -280,4 +280,59 @@ test("新增战法的起点能通过自己的表单往返，择股留空等用�
   const t = emptyTactic();
   assert.equal(t.stock.items.length, 0);
   assert.deepEqual(formToAst(astToForm(t), CATALOG), t);
+});
+
+
+test("时刻类指标：显示和输入都是 09:25，限在交易时段；存的仍是契约的 HHMM；指标读数统一格式化", async () => {
+  // 纯函数
+  assert.equal(isTimeIndicator({ unit: "HHMM" }), true);
+  assert.equal(isTimeIndicator({ unit: "%" }), false);
+  assert.equal(timeFieldValue("925"), "09:25");
+  assert.equal(timeFieldValue("1430"), "14:30");
+  assert.equal(timeFieldValue(""), "");
+  assert.equal(timeFieldInput("09:25"), "925");
+  assert.equal(timeFieldInput(""), "");
+  assert.equal(unitText({ unit: "HHMM" }), "时刻");
+  assert.equal(unitText({ unit: "亿元" }), "亿");
+  assert.equal(indValueText(106.8451, { unit: "亿元", type: "number" }), "106.85 亿");
+  assert.equal(indValueText(10.68, { unit: "亿元", type: "number" }), "10.68 亿");
+  assert.equal(indValueText(-0.2149, { unit: "%", type: "number" }), "-0.21%");
+  assert.equal(indValueText(35, { unit: "%", type: "number" }), "35%");
+  assert.equal(indValueText(88, { unit: "家", type: "number" }), "88 家");
+  assert.equal(indValueText(3, { unit: "次", type: "number" }), "3 次");
+  assert.equal(indValueText(931, { unit: "HHMM", type: "number" }), "09:31");
+  assert.equal(indValueText(1.2345, { unit: "", type: "number" }), "1.23");
+  assert.equal(indValueText(true), "是");
+  assert.equal(indValueText(null, { unit: "%", type: "number" }), "缺数据");
+  assert.equal(indValueText("hot", { unit: "", type: "enum", values: [{ value: "hot", label: "高潮" }] }), "高潮");
+
+  await withRenderer(async (r) => {
+    const { TacticEditorForm, IndicatorList } = await r.load("/src/verticals/finance/tactics/Editor.tsx");
+    const intra = [...INDICATORS,
+      ind({ id: "i_time", label: "当前时间", layer: "intraday", type: "number", group: "minute", unit: "HHMM", ops: [">=", "<=", ">", "<", "between"] }),
+      ind({ id: "first_seal_x", label: "首封时刻", layer: "stock", type: "number", group: "seal", unit: "HHMM", ops: [">=", "<=", ">", "<", "between"] }),
+    ];
+    const ast = { ...TACTIC, buy_groups: [{ name: "竞价弱转强", items: [{ ind: "i_time", op: "<=" as const, value: 925 }] }], fill: { at: "intraday" as const, skip_limit_open: true, defer_days: 0 },
+      stock: { mode: "all" as const, items: [...TACTIC.stock!.items, { ind: "first_seal_x", op: "between" as const, value: [930, 1000] as [number, number] }] } };
+    const form = astToForm(ast);
+    const html = r.html(TacticEditorForm, { form, indicators: intra, errors: [], onForm: () => undefined });
+    // 时间输入框：值是 09:25，限 09:15 到 15:00；介于的上下限各一个
+    assert.match(html, /<input[^>]*type="time"[^>]*aria-label="当前时间 的值（09:15 到 15:00）"[^>]*>/);
+    for (const [label, value] of [["当前时间 的值", "09:25"], ["首封时刻 的下限", "09:30"], ["首封时刻 的上限", "10:00"]]) {
+      const tag = new RegExp(`<input[^>]*aria-label="${label}（09:15 到 15:00）"[^>]*>`).exec(html)?.[0] ?? "";
+      assert.match(tag, /type="time"/, label);
+      assert.match(tag, new RegExp(`value="${value}"`), label);
+      assert.match(tag, /min="09:15"/, label);
+      assert.match(tag, /max="15:00"/, label);
+    }
+    assert.doesNotMatch(textOf(html), /HHMM/, "页面上不出现 HHMM");
+    // 存回去仍是契约的 HHMM 整数
+    const back = formToAst(form, catalogOf(intra));
+    assert.deepEqual(back.buy_groups?.[0]?.items[0], { ind: "i_time", op: "<=", value: 925 });
+    assert.deepEqual(back.stock?.items.at(-1), { ind: "first_seal_x", op: "between", value: [930, 1000] });
+    // 目录里时刻类指标的单位写成「时刻」
+    const list = textOf(r.html(() => createElement("div", null, createElement(IndicatorList, { indicators: intra, layer: "intraday", q: "当前", onPick: () => undefined })), {}));
+    assert.match(list, /当前时间 时刻/);
+    assert.doesNotMatch(list, /HHMM/);
+  });
 });
