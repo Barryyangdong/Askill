@@ -50,7 +50,9 @@ export interface ReplayFrame {
   /** 题材涨停（按涨停原因归组的前几栏） */
   theme_limits: { tag: string; limit_up: number; highest: number }[] | null;
   ranks: { gainers: ReplayStockRow[]; losers: ReplayStockRow[]; amount: ReplayStockRow[] } | null;
-  flow: { net_in: { code: string; name: string; net_yuan: number }[]; net_out: { code: string; name: string; net_yuan: number }[] } | null;
+  flow: { net_in: { code: string; name: string; net_yuan: number }[]; net_out: { code: string; name: string; net_yuan: number }[];
+    /** 这一帧的资金流是哪个源的（腾讯 / 东财 / 新浪）；旧帧没有 */
+    source?: string } | null;
   gate: { score: number | null; band_label: string | null; verdict_label: string } | null;
   vane: { strongest: ReplayThemeRow[]; divergent: ReplayThemeRow[] } | null;
   dragon: { code: string; name: string; limit_up: number; leaders: { code: string; name: string; roles: string[]; boards: number; pct: number | null }[] }[] | null;

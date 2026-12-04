@@ -10,8 +10,8 @@
  * | 题材名单 | 腾讯板块（theme_universe.ts），每个交易日收盘后取一次并落盘 | 每天一次 |
  * | 全部题材、天梯、龙头、风向标、开仓读数 | 名单 × 全市场扫描的报价（腾讯，30 秒一轮）聚合；连板数与首封时间用题材涨停那一块的涨停池 | 跟着扫描 |
  * | 逐日历史（近 10 个交易日） | 回测面板 `tactics/panel/` 和本机收盘记录 `shortline/theme-days/`，按今天的名单回算 | 每天一次 |
- * | 题材资金流向 | 腾讯板块榜 tx_board_rank（可切东财 em_board_fund_flow、新浪 sina_board_flow） | 30 秒 |
- * | 资金流折线 | tx_board_series（净流入、净流出前几个题材的逐分钟主力净流入） | 60 秒 |
+ * | 题材资金流向 | 自动按候补顺序：腾讯板块榜 tx_board_rank → 东财逐只主力净额 em_stock_flow × 题材成分名单自己汇总（push2 → 数据页转发）；可手动只用其中一个，新浪 sina_board_flow 只当对照 | 腾讯 30 秒，东财 90 秒 |
+ * | 资金流折线 | 腾讯时 tx_board_series（整天由腾讯给）；东财时本机每取一次记一个点（从切过去那一刻起攒）；同一天不拼接两个源 | 60 秒 |
  * | 指数 | tx_quotes_batch | 15 秒 |
  * | 竞价榜 | 全市场扫描（见 watch_auction.ts） | 跟着扫描，09:25 定格 |
  *
@@ -35,7 +35,10 @@ import {
   aggregateThemes, divergentThemes, limitStateOf, mainThemeOf, symbolOf, mainlineOf, marketBreadth, quoteMap, rolesOf, strongestThemes, themeDayCount, themeHistory, themeMembers, todays, withGrades,
   type DayRow, type LadderInfo, type LimitState, type MarketBreadth, type PanelDay, type QuoteMap, type ThemeDay, type ThemeMembers, type ThemeStat,
 } from "./theme_calc.ts";
-import { kickUniverse, latestUniverse, resultOf, universeBuilding, universeError, type RankResult, type ThemeDef, type Universe } from "./theme_universe.ts";
+import { cooling, describeRecord, noteFallback, recordSource, runChain, sourceRecords, SOURCE_LABEL, IFACE_LABEL, type SourceId, type SourceRecord, type Tried } from "./source_fallback.ts";
+import { applyEmMap, emCall, emMapFile, emMapRunning, emSummary, emSymbol, kickEmMap, readEmMap, type EmMap, type EmSummary } from "./theme_em_supplement.ts";
+import { ownThemeKline } from "./theme_kline.ts";
+import { kickUniverse, latestUniverse, resultOf, universeBuilding, universeError, universeFile, type RankResult, type ThemeDef, type Universe } from "./theme_universe.ts";
 import { auctionCandidates, auctionFixed, auctionMatching, auctionRebuilt, readAuction, saveAuction, BASIS_FIXED, BASIS_MATCHING, type AuctionData } from "./watch_auction.ts";
 import {
   IDLE_EVERY_MS, LUNCH_EVERY_MS, block, boardLadders, drive, shortlineWatchBoard, slot, wantSettledLadder,
@@ -50,31 +53,57 @@ export const RANK_EVERY_MS = 30_000;
 export const INDEX_EVERY_MS = 15_000;
 export const SERIES_EVERY_MS = 60_000;
 export const ALT_FLOW_EVERY_MS = 60_000;
+/** 东财逐只主力净额：数据页转发一轮约 15 次请求（东财请求跨进程串行、间隔 1 秒），所以比腾讯慢一些 */
+export const EM_FLOW_EVERY_MS = 90_000;
 export const THEMES_POLL_MS = 15_000;
 export const THEMES_LIMIT = 300;
 export const INDICES: readonly { symbol: string; code: string; name: string }[] = [
   { symbol: "sh000001", code: "000001", name: "上证指数" }, { symbol: "sz399001", code: "399001", name: "深证成指" }, { symbol: "sz399006", code: "399006", name: "创业板指" },
   { symbol: "sh000688", code: "000688", name: "科创50" }, { symbol: "sh000300", code: "000300", name: "沪深300" }, { symbol: "bj899050", code: "899050", name: "北证50" },
 ];
-export const THEMES_SOURCE = "腾讯板块（名单、板块榜、板块序列）、全市场扫描（腾讯报价）、东财涨停池、回测面板与本机收盘记录；资金流可切东财 / 新浪";
+export const THEMES_SOURCE = "腾讯板块（名单、板块榜、板块序列）+ 东财板块按名称补充名单、全市场扫描（腾讯报价，东财 / 新浪候补）、东财涨停池、回测面板与本机收盘记录；资金流按 腾讯 → 东财 自动候补，新浪只当对照";
 
 // ---------------------------------------------------------------- 形状
 
-export interface UniverseInfo { date: string | null; built_at: string | null; counts: Universe["counts"] | null; building: boolean; stale: boolean; reason: string | null; rule: string | null; source: string | null }
+export interface UniverseInfo { date: string | null; built_at: string | null; counts: Universe["counts"] | null; building: boolean; stale: boolean; reason: string | null; rule: string | null; source: string | null;
+  /** 东财补充（映射、补的成分和题材）；没补过是 null */
+  em: (EmSummary & { running: boolean; note: string | null }) | null }
 export interface ThemesData { date: string; scanned_at: string; sample: number; total: { level1: number; level2: number }; level1: ThemeStat[]; level2: ThemeStat[]; truncated: boolean; notes: string[] }
 
-export type FlowSource = "tencent" | "eastmoney" | "sina";
-export interface FlowRow { code: string; name: string; level: 1 | 2 | null; pct: number | null; net_yuan: number | null; in_yuan: number | null; out_yuan: number | null; amount_yuan: number | null }
-export interface FlowSeries { date: string; codes: string[]; points: Record<string, { time: string; net_yuan: number }[]>; note: string }
+/** auto = 按候补顺序（腾讯 → 东财）；其余 = 只用这一个 */
+export type FlowSource = "auto" | "tencent" | "eastmoney" | "sina";
+export type FlowUsed = Exclude<FlowSource, "auto">;
+export interface FlowRow { code: string; name: string; level: 1 | 2 | null; pct: number | null; net_yuan: number | null; in_yuan: number | null; out_yuan: number | null; amount_yuan: number | null;
+  /** 本机汇总时：有主力净额的成分股只数 / 成分股只数（源站自带的板块值没有这两项） */
+  covered?: number | null; members?: number | null }
+export interface FlowSeries { date: string; codes: string[]; points: Record<string, { time: string; net_yuan: number }[]>; note: string;
+  /** 整条线是哪个源的（同一天不拼接两个源） */
+  source?: FlowUsed; source_label?: string;
+  /** 从几点起有点（东财那条是本机从切过去那一刻起攒的） */
+  from?: string | null }
 export interface FlowData {
-  source: FlowSource; source_label: string;
+  /** 这一份实际用的源（auto 时是候补里取到的那个） */
+  source: FlowUsed; source_label: string;
   /** 这个源的「净额」是什么口径 */
   basis: string;
   date: string | null;
   net_in: FlowRow[]; net_out: FlowRow[]; amount: FlowRow[]; total: number;
   series: FlowSeries | null; series_reason: string | null;
   sources: { id: FlowSource; label: string; basis: string }[];
+  /** 页面要的是哪个（auto / 指定某个） */
+  requested?: FlowSource;
+  /** 东财时走的哪条路（东财 push2 / 东财数据页转发） */
+  route?: string | null;
+  /** 候补顺序里每个源这一轮的情况 */
+  tried?: Tried[];
+  /** 今天换过几次源、几点换的（auto 时） */
+  switches?: { at: string; from: FlowUsed; to: FlowUsed }[];
+  /** 本机汇总时的覆盖说明 */
+  coverage?: string | null;
 }
+/** 盯盘「数据与口径」里每块数据此刻用的源 */
+export interface DataSourceRow { block: string; source: string; basis: string | null; note: string | null }
+export interface SourceStatusRow { source: SourceId; source_label: string; iface: string; iface_label: string; ok: boolean; at: string; reason: string | null; cool_until: string | null; fallback_to: string | null; text: string }
 
 export interface LadderRow {
   code: string; name: string; kind: string; parent_name: string | null;
@@ -140,6 +169,10 @@ export interface WatchThemesView {
   gate: BoardBlock<GateData> | null;
   auction: BoardBlock<AuctionData> | null;
   source: string;
+  /** 每块数据此刻用的哪个源、什么口径 */
+  data_sources?: DataSourceRow[];
+  /** 各源各接口最近一次的成败、冷却 */
+  sources_status?: SourceStatusRow[];
 }
 
 export interface MinutePointPct { time: string; pct: number | null; price?: number | null; avg?: number | null }
@@ -149,8 +182,12 @@ export interface ThemeDetail {
   members: ThemeMembers | null; members_reason: string | null;
   minute: DetailSeries | null; minute_reason: string | null;
   kline: { bars: { date: string; open: number; close: number; high: number; low: number; volume: number | null }[]; source: string } | null; kline_reason: string | null;
-  fund: { date: string; points: { time: string; main_net_yuan: number | null; super_net_yuan: number | null; big_net_yuan: number | null }[]; basis: string } | null; fund_reason: string | null;
+  fund: { date: string; points: { time: string; main_net_yuan: number | null; super_net_yuan: number | null; big_net_yuan: number | null }[]; basis: string; source?: string } | null; fund_reason: string | null;
   history: ThemeDay[];
+  /** 分时、日 K、分钟资金流各自按候补顺序试了哪些源 */
+  tried?: { minute: Tried[]; kline: Tried[]; fund: Tried[] };
+  /** 对应的东财板块（按名称映射），没有是 null */
+  em_board?: { code: string; name: string } | null;
 }
 export interface StockDetail {
   kind: "stock"; code: string; name: string;
@@ -159,6 +196,7 @@ export interface StockDetail {
   minute: DetailSeries | null; minute_reason: string | null;
   kline: ThemeDetail["kline"]; kline_reason: string | null;
   fund: ThemeDetail["fund"]; fund_reason: string | null;
+  tried?: { minute: Tried[]; kline: Tried[]; fund: Tried[] };
 }
 
 // ---------------------------------------------------------------- 逐日历史：回测面板 + 本机收盘记录
@@ -233,6 +271,10 @@ export interface ThemesDeps extends BoardDeps {
 }
 
 interface AltFlow { date: string | null; rows: FlowRow[] }
+/** 东财逐只主力净额（这一轮）：带前缀的代码 → 元 */
+interface EmFlowRaw { date: string; at: string; hm: string; route: SourceId; net: Map<string, number>; expected: number | null; got: number }
+/** 东财那条折线：本机每取到一次东财净额，按题材汇总记一个点 */
+interface EmSeries { day: string; times: string[]; by: Map<string, (number | null)[]>; savedAt: number }
 interface SeriesRaw { date: string; by: Map<string, { time: string; net_yuan: number }[]> }
 interface PrevPool { date: string; strongest: string[]; themes: { def: ThemeDef; limit_up: number; highest: number; grade: number; leaders: { code: string; name: string; roles: string[]; facts: string[]; boards: number; first_seal: string | null; prev_pct: number | null }[] }[] }
 interface Hist { key: string; days: PanelDay[]; byTheme: Map<string, ThemeDay[]>; recent: Map<string, number>; prevDay: PanelDay | null; pool: PrevPool | null }
@@ -243,8 +285,9 @@ interface Calc {
 }
 interface Minutes { day: string; times: string[]; series: Map<string, (number | null)[]>; dirtyAt: number; savedAt: number }
 interface State {
-  rank: Slot<RankResult>; em: Slot<AltFlow>; sina: Slot<AltFlow>; idx: Slot<Map<string, WQuote>>; series: Slot<SeriesRaw>;
-  altAsked: Record<"eastmoney" | "sina", number>;
+  rank: Slot<RankResult>; emFlow: Slot<EmFlowRaw>; sina: Slot<AltFlow>; idx: Slot<Map<string, WQuote>>; series: Slot<SeriesRaw>;
+  emSeries: EmSeries | null; flowUsed: { day: string; last: FlowUsed | null; switches: { at: string; from: FlowUsed; to: FlowUsed }[] };
+  emMap: { stamp: number; m: EmMap } | null; merged: { key: string; u: Universe } | null;
   hist: Hist | null; calc: Calc | null; minutes: Minutes | null;
   events: { day: string; st: EventState };
   entered: { day: string; at: Map<string, string>; seen: Set<string>; primed: boolean };
@@ -256,7 +299,8 @@ const states = new Map<string, State>();
 const stateOf = (ctx: ServiceContext): State => {
   let st = states.get(ctx.dataRoot);
   if (!st) {
-    st = { rank: slot(), em: slot(), sina: slot(), idx: slot(), series: slot(), altAsked: { eastmoney: 0, sina: 0 }, hist: null, calc: null, minutes: null,
+    st = { rank: slot(), emFlow: slot(), sina: slot(), idx: slot(), series: slot(), emSeries: null, flowUsed: { day: "", last: null, switches: [] }, emMap: null, merged: null,
+      hist: null, calc: null, minutes: null,
       events: { day: "", st: newEventState() }, entered: { day: "", at: new Map(), seen: new Set(), primed: false }, frameAt: "", recordDay: "", sealAt: "", defsBy: null,
       auctionInflight: null, auctionTriedAt: 0 };
     states.set(ctx.dataRoot, st);
@@ -269,7 +313,7 @@ export async function settleWatchThemes(ctx: ServiceContext): Promise<void> {
   const st = states.get(ctx.dataRoot);
   if (!st) return;
   for (let i = 0; i < 6; i++) {
-    const pending = [st.rank.inflight, st.em.inflight, st.sina.inflight, st.idx.inflight, st.series.inflight, st.auctionInflight].filter(Boolean);
+    const pending = [st.rank.inflight, st.emFlow.inflight, st.sina.inflight, st.idx.inflight, st.series.inflight, st.auctionInflight].filter(Boolean);
     if (!pending.length) return;
     await Promise.all(pending);
   }
@@ -289,36 +333,68 @@ const defsOf = (st: State, u: Universe) => {
 
 // ---------------------------------------------------------------- 取数
 
-async function loadRank(ctx: ServiceContext, quoteDay: string, fetch: Fetch, signal: AbortSignal): Promise<{ data: RankResult } | { none: string }> {
-  const r = await fetch(ctx, { endpoint: "tx_board_rank", args: { board_type: "all" }, consistency: { mode: "fresh" }, signal });
-  const res = resultOf<RankResult>(r.envelope);
-  if (failed(r.envelope) || !res?.boards?.length) throw new Error(failedNote(r.envelope) || "腾讯板块榜没取到");
+async function loadRank(ctx: ServiceContext, quoteDay: string, fetch: Fetch, signal: AbortSignal, nowMs: () => number = Date.now): Promise<{ data: RankResult } | { none: string }> {
+  let res: RankResult | null = null;
+  try {
+    const r = await fetch(ctx, { endpoint: "tx_board_rank", args: { board_type: "all" }, consistency: { mode: "fresh" }, signal });
+    res = resultOf<RankResult>(r.envelope);
+    if (failed(r.envelope) || !res?.boards?.length) throw new Error(failedNote(r.envelope) || "腾讯板块榜没取到");
+    recordSource(ctx.dataRoot, "tencent", "board_rank", true, null, nowMs());
+  } catch (e) {
+    if (!signal.aborted) recordSource(ctx.dataRoot, "tencent", "board_rank", false, e instanceof Error ? e.message : String(e), nowMs());
+    throw e;
+  }
   const d = /^\d{14}$/.test(res.source_time ?? "") ? `${res.source_time.slice(0, 4)}-${res.source_time.slice(4, 6)}-${res.source_time.slice(6, 8)}` : "";
   if (!d) return { none: "板块行情时间没取到，不知道这份资金流是哪天的，先不用" };
   if (d !== quoteDay) return { none: `源站给的是 ${d} 的板块资金流，不是 ${quoteDay} 的，先不用` };
   return { data: res };
 }
 
-async function loadAltFlow(ctx: ServiceContext, source: "eastmoney" | "sina", fetch: Fetch, signal: AbortSignal): Promise<{ data: AltFlow } | { none: string }> {
+/** 新浪板块资金流（新浪自己的分类，对不上题材名单，只当对照） */
+async function loadAltFlow(ctx: ServiceContext, fetch: Fetch, signal: AbortSignal): Promise<{ data: AltFlow } | { none: string }> {
   const rows: FlowRow[] = [];
-  // 这两个源不给数据日期（取数层记的是取数那天）：date 留空，不拿取数日冒充
+  // 这个源不给数据日期（取数层记的是取数那天）：date 留空，不拿取数日冒充
   const date: string | null = null;
   const errors: string[] = [];
   for (const board_type of ["concept", "industry"]) {
-    const r = await fetch(ctx, source === "eastmoney"
-      ? { endpoint: "em_board_fund_flow", args: { board_type, period: "today", top_n: 500 }, consistency: { mode: "fresh" }, signal }
-      : { endpoint: "sina_board_flow", args: { board_type }, consistency: { mode: "fresh" }, signal });
+    const r = await fetch(ctx, { endpoint: "sina_board_flow", args: { board_type }, consistency: { mode: "fresh" }, signal });
     if (failed(r.envelope)) { errors.push(failedNote(r.envelope) || `${board_type} 没取到`); continue; }
     for (const row of rowsOf(r.envelope)) {
       const f = (id: string) => num(row.f[id]?.value);
-      const net = source === "eastmoney" ? f("board_main_net_today") : f("board_net_sina");
+      const net = f("board_net_sina");
       if (net === null) continue;
-      rows.push({ code: row.key, name: row.note.split(" 排名")[0] || row.key, level: null, pct: source === "eastmoney" ? f("board_change_pct_today") : f("board_change_pct_sina"),
-        net_yuan: net, in_yuan: source === "sina" ? f("board_inflow_sina") : null, out_yuan: source === "sina" ? f("board_outflow_sina") : null, amount_yuan: null });
+      rows.push({ code: row.key, name: row.note.split(" 排名")[0] || row.key, level: null, pct: f("board_change_pct_sina"),
+        net_yuan: net, in_yuan: f("board_inflow_sina"), out_yuan: f("board_outflow_sina"), amount_yuan: null });
     }
   }
-  if (!rows.length) throw new Error(errors[0] ?? "板块资金流是空的");
+  if (!rows.length) { recordSource(ctx.dataRoot, "sina", "board_rank", false, errors[0] ?? "板块资金流是空的"); throw new Error(errors[0] ?? "板块资金流是空的"); }
+  recordSource(ctx.dataRoot, "sina", "board_rank", true);
   return { data: { date, rows } };
+}
+
+interface EmFlowResult { rows: { code: string; mkt: number | null; name: string; main_net_yuan: number | null }[]; source_time: string; expected: number | null }
+const bjHm = (d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
+/**
+ * 东财逐只主力净额（push2 → 数据页转发，冷却中的那条跳过）。代码按东财市场号 + 题材名单里有没有这只换成带前缀的（不按代码首位猜）；
+ * 数据日期不是 quoteDay 的不用。
+ */
+export async function loadEmFlow(ctx: ServiceContext, quoteDay: string, u: Universe | null, fetch: Fetch, signal: AbortSignal, now: () => Date = () => new Date()): Promise<{ data: EmFlowRaw } | { none: string }> {
+  const res = await runChain<EmFlowResult>(ctx.dataRoot, "stock_flow", [{ sources: ["em_push2", "em_relay"], run: (allowed) => emCall<EmFlowResult>(ctx, fetch, "em_stock_flow", {}, allowed, signal) }], () => now().getTime());
+  if (!res.data) throw new Error(res.reason ?? "东财逐只主力净额没取到");
+  const st = res.data.source_time ?? "";
+  const d = /^\d{14}$/.test(st) ? `${st.slice(0, 4)}-${st.slice(4, 6)}-${st.slice(6, 8)}` : "";
+  if (!d) return { none: "东财行情时间没取到，不知道这份净额是哪天的，先不用" };
+  if (d !== quoteDay) return { none: `东财给的是 ${d} 的主力净额，不是 ${quoteDay} 的，先不用` };
+  const has = (sym: string) => !!u && sym in u.stocks;
+  const net = new Map<string, number>();
+  for (const r of res.data.rows) {
+    if (r.main_net_yuan === null) continue;
+    const sym = emSymbol(r.code, r.mkt, has);
+    if (sym) net.set(sym, r.main_net_yuan);
+  }
+  if (!net.size) return { none: "东财的净额一只都对不上题材名单里的票" };
+  const at = now();
+  return { data: { date: d, at: at.toISOString(), hm: bjHm(at), route: res.used!, net, expected: res.data.expected, got: res.data.rows.length } };
 }
 
 async function loadIndices(ctx: ServiceContext, fresh: boolean, fetch: Fetch, signal: AbortSignal): Promise<{ data: Map<string, WQuote> } | { none: string }> {
@@ -333,10 +409,11 @@ interface SeriesResult { boards: { code: string; errors: Record<string, string>;
   fund?: { date: string; points: { time: string; main_net_yuan: number | null; super_net_yuan: number | null; big_net_yuan: number | null }[] };
   kline?: { bars: { date: string; open: number; close: number; high: number; low: number; volume: number | null }[] } }[] }
 
-async function loadSeries(ctx: ServiceContext, codes: string[], fetch: Fetch, signal: AbortSignal): Promise<{ data: SeriesRaw } | { none: string }> {
+async function loadSeries(ctx: ServiceContext, codes: string[], fetch: Fetch, signal: AbortSignal, nowMs: () => number = Date.now): Promise<{ data: SeriesRaw } | { none: string }> {
   const r = await fetch(ctx, { endpoint: "tx_board_series", args: { codes, parts: ["fund"] }, consistency: { mode: "fresh" }, signal });
   const res = resultOf<SeriesResult>(r.envelope);
-  if (failed(r.envelope) || !res) throw new Error(failedNote(r.envelope) || "板块分钟资金流没取到");
+  if (failed(r.envelope) || !res) { recordSource(ctx.dataRoot, "tencent", "fund", false, failedNote(r.envelope) || "板块分钟资金流没取到", nowMs()); throw new Error(failedNote(r.envelope) || "板块分钟资金流没取到"); }
+  recordSource(ctx.dataRoot, "tencent", "fund", true, null, nowMs());
   const by = new Map<string, { time: string; net_yuan: number }[]>();
   let date = "";
   for (const b of res.boards) if (b.fund) { date = b.fund.date; by.set(b.code, b.fund.points.flatMap((p) => (p.main_net_yuan === null ? [] : [{ time: p.time, net_yuan: p.main_net_yuan }]))); }
@@ -346,10 +423,12 @@ async function loadSeries(ctx: ServiceContext, codes: string[], fetch: Fetch, si
 // ---------------------------------------------------------------- 计算
 
 const TENCENT_BASIS = "腾讯口径：主力 = 超大单 + 大单（逐笔里单笔 ≥ 20 万元或 ≥ 6 万股），净额 = 主力流入 − 主力流出";
+const EM_BASIS = "东财口径：主力 = 超大单 + 大单，按东财自己的大小单阈值（和腾讯逐笔「单笔 ≥ 20 万元或 ≥ 6 万股」不是一个算法，同一只票两家的主力净额不一样）；题材净额 = 题材名单里每只成分股的东财主力净额相加（本机汇总）";
 const FLOW_SOURCES: FlowData["sources"] = [
-  { id: "tencent", label: "腾讯板块", basis: TENCENT_BASIS },
-  { id: "eastmoney", label: "东财板块", basis: "东财口径：主力净额 = 超大单净额 + 大单净额；板块是东财自己的分类，和题材名单对不上号；源站不给数据日期" },
-  { id: "sina", label: "新浪板块", basis: "新浪口径：净额 = 流入 − 流出（不分大小单）；板块是新浪自己的分类，和题材名单对不上号；源站不给数据日期" },
+  { id: "auto", label: "自动（腾讯 → 东财）", basis: "按候补顺序取：腾讯板块榜取得到用腾讯，取不到（或在冷却）用东财逐只主力净额按题材名单汇总；两家口径不同，用的哪家写在上面" },
+  { id: "tencent", label: "腾讯板块", basis: `${TENCENT_BASIS}；题材代码就是腾讯板块代码、成分就是腾讯的成分，腾讯板块主力净额即这份成分的合计（腾讯不给全市场逐只主力净额的批量接口）；按东财补进名单的成分和题材不在腾讯的数里` },
+  { id: "eastmoney", label: "东财（按题材汇总）", basis: EM_BASIS },
+  { id: "sina", label: "新浪板块（对照）", basis: "新浪口径：净额 = 流入 − 流出（不分大小单）；板块是新浪自己的分类，和题材名单对不上号；源站不给数据日期；只当对照，不进自动候补" },
 ];
 
 const ladderInfo = (day: LadderDay | null): Map<string, LadderInfo> | null =>
@@ -592,25 +671,121 @@ function themesBlockData(c: Calc, limit: number): ThemesData {
   };
 }
 
-function flowData(st: State, source: FlowSource, c: Calc | null, u: Universe | null, cfg: WatchConfig, quoteDay: string): { data: FlowData | null; slot: Slot<unknown> } {
+const flowMeta = (id: FlowSource) => FLOW_SOURCES.find((x) => x.id === id)!;
+const slotOk = <T>(s: Slot<T>, key: string) => s.key === key && s.data !== null && s.reason === null;
+const slotAny = <T>(s: Slot<T>, key: string) => s.key === key && s.data !== null;
+
+/** 东财净额 × 题材名单：每个题材有净额的成分股相加 */
+function emRows(raw: EmFlowRaw, u: Universe, c: Calc | null): FlowRow[] {
+  return u.themes.map((t) => {
+    let sum = 0, n = 0;
+    for (const m of t.members) { const v = raw.net.get(m); if (v !== undefined) { sum += v; n++; } }
+    const stat = c?.byCode.get(t.code);
+    return { code: t.code, name: t.name, level: t.level, pct: stat?.pct ?? null, net_yuan: n ? Math.round(sum) : null, in_yuan: null, out_yuan: null,
+      amount_yuan: stat?.amount_yuan ?? null, covered: n, members: t.members.length };
+  });
+}
+
+/** 东财那条折线：每拿到一份新的东财净额，按题材汇总记一个点（当天累计，元）。只记连续竞价时段 */
+function recordEmSeries(ctx: ServiceContext, st: State, raw: EmFlowRaw, u: Universe, owner: boolean, nowMs: number): void {
+  if (st.emSeries?.day !== raw.date) st.emSeries = readEmSeries(ctx.dataRoot, raw.date) ?? { day: raw.date, times: [], by: new Map(), savedAt: 0 };
+  const m = st.emSeries;
+  if (m.times.includes(raw.hm) || (m.times.length && raw.hm < m.times[m.times.length - 1]!)) return;
+  m.times.push(raw.hm);
+  const i = m.times.length - 1;
+  for (const r of emRows(raw, u, null)) {
+    if (r.level !== 2) continue;
+    let arr = m.by.get(r.code);
+    if (!arr) { arr = []; m.by.set(r.code, arr); }
+    while (arr.length < i) arr.push(null);
+    arr[i] = r.net_yuan;
+  }
+  if (owner) {
+    try { writePrivateJson(emSeriesFile(ctx.dataRoot, raw.date), { date: raw.date, source: "eastmoney", times: m.times, series: Object.fromEntries(m.by) }); m.savedAt = nowMs; } catch { /* 下一次再写 */ }
+  }
+}
+const emSeriesFile = (dataRoot: string, day: string) => path.join(dataRoot, "shortline", "theme-flow-minutes", `${day}-eastmoney.json`);
+function readEmSeries(dataRoot: string, day: string): EmSeries | null {
+  try {
+    const j = JSON.parse(fs.readFileSync(emSeriesFile(dataRoot, day), "utf8")) as { date?: string; times?: string[]; series?: Record<string, (number | null)[]> };
+    if (j.date !== day || !Array.isArray(j.times) || !j.series) return null;
+    return { day, times: j.times, by: new Map(Object.entries(j.series)), savedAt: 0 };
+  } catch { return null; }
+}
+
+/** 候补顺序里每个源此刻的情况（给页面看「用的谁、别的为什么没用」） */
+function triedOf(dataRoot: string, chain: { source: SourceId; iface: "board_rank" | "stock_flow" }[], used: SourceId | null, nowMs: number): Tried[] {
+  return chain.map(({ source, iface }) => {
+    if (source === used) return { source, label: SOURCE_LABEL[source], state: "used" as const, reason: null };
+    const c = cooling(dataRoot, source, iface, nowMs);
+    if (c) return { source, label: SOURCE_LABEL[source], state: "cooling" as const, reason: c.reason };
+    const rec = sourceRecords(dataRoot).find((r) => r.source === source && r.iface === iface);
+    if (rec && !rec.ok) return { source, label: SOURCE_LABEL[source], state: "failed" as const, reason: rec.reason };
+    return { source, label: SOURCE_LABEL[source], state: "skipped" as const, reason: used ? "排在前面的源取到了，没用到" : rec ? null : "还没试过" };
+  });
+}
+
+function flowData(ctx: ServiceContext, st: State, requested: FlowSource, c: Calc | null, u: Universe | null, cfg: WatchConfig, quoteDay: string, nowMs: number): { data: FlowData | null; slot: Slot<unknown> } {
   const top = cfg.flow.top;
-  const meta = FLOW_SOURCES.find((s) => s.id === source)!;
-  const pack = (rows: FlowRow[], date: string | null, series: FlowSeries | null, seriesReason: string | null): FlowData => {
+  const pack = (source: FlowUsed, rows: FlowRow[], date: string | null, series: FlowSeries | null, seriesReason: string | null, extra: Partial<FlowData>): FlowData => {
     const withNet = rows.filter((r) => r.net_yuan !== null);
+    const meta = flowMeta(source);
     return {
       source, source_label: meta.label, basis: meta.basis, date, total: rows.length,
       net_in: withNet.filter((r) => r.net_yuan! > 0).sort((a, b) => b.net_yuan! - a.net_yuan!).slice(0, top),
       net_out: withNet.filter((r) => r.net_yuan! < 0).sort((a, b) => a.net_yuan! - b.net_yuan!).slice(0, top),
       amount: rows.filter((r) => r.amount_yuan !== null).sort((a, b) => b.amount_yuan! - a.amount_yuan!).slice(0, top),
-      series, series_reason: seriesReason, sources: FLOW_SOURCES,
+      series, series_reason: seriesReason, sources: FLOW_SOURCES, requested, route: null, tried: [], switches: [], coverage: null, ...extra,
     };
   };
-  if (source !== "tencent") {
-    const s = source === "eastmoney" ? st.em : st.sina;
-    return { slot: s, data: s.key === quoteDay && s.data ? pack(s.data.rows, s.data.date, null, "只有腾讯这个源有逐分钟的板块资金流") : null };
+  if (requested === "sina") {
+    return { slot: st.sina, data: st.sina.key === quoteDay && st.sina.data ? pack("sina", st.sina.data.rows, st.sina.data.date, null, "新浪没有逐分钟的板块资金流", {}) : null };
   }
-  const raw = st.rank.key === quoteDay ? st.rank.data : null;
-  if (!raw) return { slot: st.rank, data: null };
+  // 用哪个：auto 时腾讯这一轮取到了就用腾讯，否则东财这一轮取到了用东财，都没有就用手上还留着的（腾讯优先），标 stale
+  const txFresh = slotOk(st.rank, quoteDay), emFresh = slotOk(st.emFlow, quoteDay) && !!u;
+  let use: FlowUsed | null;
+  if (requested === "tencent") use = slotAny(st.rank, quoteDay) ? "tencent" : null;
+  else if (requested === "eastmoney") use = slotAny(st.emFlow, quoteDay) && u ? "eastmoney" : null;
+  else use = txFresh ? "tencent" : emFresh ? "eastmoney" : slotAny(st.rank, quoteDay) ? "tencent" : slotAny(st.emFlow, quoteDay) && u ? "eastmoney" : null;
+  const chain = requested === "tencent" ? [{ source: "tencent" as const, iface: "board_rank" as const }]
+    : requested === "eastmoney" ? [{ source: "em_push2" as const, iface: "stock_flow" as const }, { source: "em_relay" as const, iface: "stock_flow" as const }]
+    : [{ source: "tencent" as const, iface: "board_rank" as const }, { source: "em_push2" as const, iface: "stock_flow" as const }, { source: "em_relay" as const, iface: "stock_flow" as const }];
+  const usedSource: SourceId | null = use === "tencent" ? "tencent" : use === "eastmoney" ? st.emFlow.data?.route ?? null : null;
+  const tried = triedOf(ctx.dataRoot, chain, usedSource, nowMs);
+  // 今天换过源：记下几点换的（只在 auto 时有意义）
+  if (st.flowUsed.day !== quoteDay) st.flowUsed = { day: quoteDay, last: null, switches: [] };
+  if (use && requested === "auto" && st.flowUsed.last && st.flowUsed.last !== use) st.flowUsed.switches.push({ at: bjHm(new Date(nowMs)), from: st.flowUsed.last, to: use });
+  if (use && requested === "auto") st.flowUsed.last = use;
+  const switches = requested === "auto" ? st.flowUsed.switches.slice(-10) : [];
+  if (!use) {
+    if (requested !== "auto") return { slot: (requested === "eastmoney" ? st.emFlow : st.rank) as Slot<unknown>, data: null };
+    // 自动：两家都没取到时把两家的原因都写上（腾讯在前）；腾讯还在取、没失败过时就等腾讯
+    if (!st.rank.reason && st.rank.inflight) return { slot: st.rank as Slot<unknown>, data: null };
+    const reasons = [st.rank.reason ? `腾讯：${st.rank.reason}` : null, st.emFlow.reason ? `东财：${st.emFlow.reason}` : !u ? "东财：题材名单还没有，没法按题材汇总" : st.emFlow.inflight ? "东财：正在取" : null].filter(Boolean);
+    return { slot: { ...st.emFlow, reason: reasons.length ? reasons.join("；") : st.emFlow.reason } as Slot<unknown>, data: null };
+  }
+  if (use === "eastmoney") {
+    const raw = st.emFlow.data!;
+    // 腾讯板块榜在失败时，记下这一块由东财顶上
+    if (requested === "auto") { try { noteFallback(ctx.dataRoot, "tencent", "board_rank", raw.route, nowMs); } catch { /* 只是记录 */ } }
+    const rows = emRows(raw, u!, c).filter((r) => r.level === 2);
+    const covered = rows.reduce((a, r) => a + (r.covered ?? 0), 0), members = rows.reduce((a, r) => a + (r.members ?? 0), 0);
+    const ser = st.emSeries?.day === quoteDay ? st.emSeries : null;
+    const names = new Set(rows.map((r) => r.code));
+    let series: FlowSeries | null = null;
+    if (ser && ser.times.length) {
+      const desc = rows.filter((r) => r.net_yuan !== null).sort((a, b) => b.net_yuan! - a.net_yuan!);
+      const codes = [...new Set([...desc.slice(0, cfg.flow.series_top), ...desc.slice(-cfg.flow.series_top)].map((r) => r.code))].filter((k) => names.has(k)).sort();
+      const points = Object.fromEntries(codes.map((k) => [k, ser.times.flatMap((time, i) => { const v = ser.by.get(k)?.[i]; return v === null || v === undefined ? [] : [{ time, net_yuan: v }]; })]));
+      series = { date: quoteDay, codes, points, source: "eastmoney", source_label: "东财（本机汇总）", from: ser.times[0] ?? null,
+        note: `东财没有题材的逐分钟资金流：本机每取到一次东财逐只净额（约 ${Math.round(EM_FLOW_EVERY_MS / 1000)} 秒一次）按题材汇总记一个点，从 ${ser.times[0]} 起；整条线都是东财口径，不和腾讯的拼接` };
+    }
+    return { slot: st.emFlow as Slot<unknown>, data: pack("eastmoney", rows, raw.date, series, series ? null : "东财的折线从第一次取到东财净额起由本机攒点，还没有点", {
+      route: SOURCE_LABEL[raw.route], tried, switches,
+      coverage: `${SOURCE_LABEL[raw.route]} ${raw.hm} 取到 ${raw.got} 只的主力净额，对上题材名单 ${raw.net.size} 只；题材成分里有净额的 ${covered}/${members} 只次`,
+    }) };
+  }
+  const raw = st.rank.data!;
   const defs = u ? new Map(u.themes.map((t) => [t.code, t])) : null;
   const rows = raw.boards.flatMap((b): FlowRow[] => {
     const def = defs?.get(b.code);
@@ -621,8 +796,11 @@ function flowData(st: State, source: FlowSource, c: Calc | null, u: Universe | n
   const ser = st.series.data;
   const names = new Map(rows.map((r) => [r.code, r.name]));
   const series: FlowSeries | null = ser && ser.date === quoteDay ? { date: ser.date, codes: [...ser.by.keys()].filter((k) => names.has(k)), points: Object.fromEntries(ser.by),
-    note: "逐分钟主力净流入（当日累计，元）；只取净流入、净流出各前几个题材" } : null;
-  return { slot: st.rank, data: pack(rows, quoteDay, series, series ? null : st.series.reason ?? "分钟资金流正在取") };
+    note: "逐分钟主力净流入（当日累计，元）；只取净流入、净流出各前几个题材；整条线由腾讯给（整天重算），不和东财的拼接", source: "tencent", source_label: "腾讯", from: null } : null;
+  const emOnly = u ? u.themes.filter((t) => t.origin === "eastmoney").length : 0;
+  return { slot: st.rank as Slot<unknown>, data: pack("tencent", rows, quoteDay, series, series ? null : st.series.reason ?? "分钟资金流正在取", {
+    tried, switches, coverage: emOnly ? `按东财补进名单的 ${emOnly} 个题材腾讯没有板块资金流，不在这一份里` : null,
+  }) };
 }
 /** 资金流折线要取哪几个题材：净流入、净流出各前 series_top 个 */
 function seriesCodes(st: State, u: Universe | null, quoteDay: string, n: number): string[] {
@@ -784,7 +962,7 @@ export function buildFrame(c: Calc, st: State, hist: Hist, bv: WatchBoardView, i
     themes: [...picked.values()].map(replayTheme),
     theme_limits: bv.themes.data ? bv.themes.data.themes.map((t) => ({ tag: t.tag, limit_up: t.limit_up, highest: t.highest })) : null,
     ranks: ranks ? { gainers: ranks.gainers.slice(0, 10).map(stock), losers: ranks.losers.slice(0, 10).map(stock), amount: ranks.amount.slice(0, 10).map(stock) } : null,
-    flow: flow ? { net_in: flow.net_in.slice(0, 10).map((r) => ({ code: r.code, name: r.name, net_yuan: r.net_yuan! })), net_out: flow.net_out.slice(0, 10).map((r) => ({ code: r.code, name: r.name, net_yuan: r.net_yuan! })) } : null,
+    flow: flow ? { net_in: flow.net_in.slice(0, 10).map((r) => ({ code: r.code, name: r.name, net_yuan: r.net_yuan! })), net_out: flow.net_out.slice(0, 10).map((r) => ({ code: r.code, name: r.name, net_yuan: r.net_yuan! })), source: flow.source } : null,
     gate: { score: gate.score, band_label: gate.band_label, verdict_label: gate.verdict_label },
     vane: { strongest: c.strongest.map((x) => replayTheme(x.theme)), divergent: c.divergent.map((x) => replayTheme(x.theme)) },
     dragon: c.mainline.slice(0, 6).map((s) => ({ code: s.code, name: s.name, limit_up: s.limit_up, leaders: leadersOf(c, st, s.code, hist.recent, cfg).map((l) => ({ code: l.code, name: l.name, roles: l.roles, boards: l.boards, pct: l.pct })) })),
@@ -840,17 +1018,70 @@ export async function rebuildAuction(ctx: ServiceContext, day: string, quotes: r
   const cands = auctionCandidates(quotes, day, limitUps, cfg.auction.backfill_candidates);
   const opens: { symbol: string; price: number; volume_lot: number; amount_yuan: number }[] = [];
   const signal = new AbortController().signal;
+  const used = new Map<SourceId, number>();
+  // 每一批按 腾讯逐笔 → 东财逐笔 的顺序取，冷却中的跳过
   for (let i = 0; i < cands.length; i += 60) {
-    try {
-      const r = await fetch(ctx, { endpoint: "tx_auction_open", args: { codes: cands.slice(i, i + 60) }, signal });
-      const res = resultOf<{ rows: typeof opens }>(r.envelope);
-      if (!failed(r.envelope) && res) opens.push(...res.rows);
-    } catch { /* 这一批没取到：少算几只 */ }
+    const codes = cands.slice(i, i + 60);
+    const res = await runChain<{ rows: typeof opens }>(ctx.dataRoot, "auction", [
+      { sources: ["tencent"], run: async () => { const r = await fetch(ctx, { endpoint: "tx_auction_open", args: { codes }, signal }); const x = resultOf<{ rows: typeof opens }>(r.envelope);
+        if (failed(r.envelope) || !x) throw new Error(failedNote(r.envelope) || "腾讯逐笔没取到"); return { data: x, used: "tencent" as const }; } },
+      { sources: ["em_push2"], run: async () => { const r = await fetch(ctx, { endpoint: "em_auction_open", args: { codes }, signal }); const x = resultOf<{ rows: typeof opens }>(r.envelope);
+        if (failed(r.envelope) || !x) throw new Error(failedNote(r.envelope) || "东财逐笔没取到"); return { data: x, used: "em_push2" as const }; } },
+    ]).catch(() => null);
+    if (res?.data && res.used) { opens.push(...res.data.rows); used.set(res.used, (used.get(res.used) ?? 0) + res.data.rows.length); }
   }
   if (opens.length < 20) return null;
   const data = auctionRebuilt(day, opens, new Map(quotes.map((q) => [q.symbol, q])), cfg.auction.top, cands.length, new Date().toISOString());
+  if (used.size) {
+    data.basis = `${data.basis}；逐笔来自${[...used].map(([s, n]) => `${SOURCE_LABEL[s]} ${n} 只`).join("、")}`;
+    if (used.has("em_push2")) data.notes.push("东财逐笔只给价和量，竞价成交额 = 价 × 量 × 100");
+  }
   saveAuction(ctx.dataRoot, data);
   return data;
+}
+
+// ---------------------------------------------------------------- 名单的东财补充、各块用的源
+
+function emMapOf(ctx: ServiceContext, st: State): EmMap {
+  let stamp = 0;
+  try { stamp = fs.statSync(emMapFile(ctx.dataRoot)).mtimeMs; } catch { stamp = 0; }
+  if (st.emMap?.stamp !== stamp) st.emMap = { stamp, m: readEmMap(ctx.dataRoot) };
+  return st.emMap.m;
+}
+/** 腾讯名单合上东财补充（幂等）。负责落盘的进程把合好的写回名单文件（回放回填、交易模式读名单文件时也是同一份） */
+function withEm(ctx: ServiceContext, st: State, u: Universe, m: EmMap, cfg: WatchConfig, owner: boolean): Universe {
+  const key = `${u.built_at}|${u.date}|${m.updated_at ?? ""}|${m.tried_at ?? ""}`;
+  if (st.merged?.key === key) return st.merged.u;
+  const done = u.sources?.eastmoney && u.sources.eastmoney.updated_at === m.updated_at && (u.sources.eastmoney as { tried_at?: string | null }).tried_at === m.tried_at;
+  const merged = done ? u : applyEmMap(u, m, cfg.universe);
+  if (!done && owner) { try { writePrivateJson(universeFile(ctx.dataRoot, u.date), merged); } catch { /* 下一轮再写 */ } }
+  st.merged = { key, u: merged };
+  return merged;
+}
+
+function dataSources(quotes: readonly MarketQuote[], quoteDay: string | null, u: Universe | null, m: EmMap, flow: FlowData | null, requested: FlowSource, auction: AuctionData | null): DataSourceRow[] {
+  const rows: DataSourceRow[] = [];
+  const ymd = quoteDay?.replaceAll("-", "") ?? "";
+  const by = new Map<string, number>();
+  for (const q of quotes) if (q.price !== null && q.quote_time.startsWith(ymd)) by.set(q.source ?? "腾讯", (by.get(q.source ?? "腾讯") ?? 0) + 1);
+  rows.push({ block: "全市场报价", source: by.size ? [...by].map(([k, n]) => `${k} ${n} 只`).join("、") : "还没有今天的报价",
+    basis: "按 腾讯 → 东财 push2 → 新浪 的顺序：腾讯每轮全扫，缺价的只补一轮", note: null });
+  const em = u?.sources?.eastmoney as (Record<string, unknown> & { note?: string }) | undefined;
+  rows.push({ block: "题材名单", source: u ? `腾讯板块${u.counts.em_concept ? ` + 东财独有概念 ${u.counts.em_concept} 个` : ""}${Object.keys(m.patched).length ? `；${Object.keys(m.patched).length} 个概念按东财补了成分` : ""}` : "还没有名单",
+    basis: "题材分类只有这一套：申万一级 / 二级 + 过滤后的概念；题材代码不随取数源变", note: em?.note ?? null });
+  if (flow) rows.push({ block: "题材资金流", source: `${flow.source_label}${flow.route ? `（${flow.route}）` : ""}${requested === "auto" ? "，自动候补" : "，手动指定"}`, basis: flow.basis,
+    note: [flow.coverage, flow.switches?.length ? `今天换过源：${flow.switches.map((x) => `${x.at} ${flowMeta(x.from).label}→${flowMeta(x.to).label}`).join("；")}` : null].filter(Boolean).join("；") || null });
+  if (flow?.series) rows.push({ block: "资金流折线", source: flow.series.source_label ?? flow.source_label, basis: flow.series.note, note: flow.series.from ? `从 ${flow.series.from} 起` : null });
+  rows.push({ block: "题材分时", source: "本机每分钟按成分股流通市值加权（攒够 30 个点后）→ 腾讯板块指数 → 东财板块指数", basis: "点开题材时按这个顺序取，实际用的写在分时图下面", note: null });
+  rows.push({ block: "题材日 K", source: "本机按回测面板逐日回算（成分股昨收流通市值加权）→ 腾讯板块指数 → 东财板块指数", basis: "点开题材时按这个顺序取", note: null });
+  rows.push({ block: "个股分时、日 K、分钟资金流", source: "腾讯 → 东财 push2", basis: "两家主力净额的大小单阈值不同，换源时写明", note: null });
+  rows.push({ block: "竞价榜", source: auction ? (auction.rebuilt ? auction.basis : "全市场扫描 09:25 定格") : "—", basis: "盘中由全市场扫描定格；收盘后补算按 腾讯逐笔 → 东财逐笔", note: null });
+  return rows;
+}
+
+function sourcesStatus(dataRoot: string, nowMs: number): SourceStatusRow[] {
+  return sourceRecords(dataRoot).map((r: SourceRecord) => ({ source: r.source, source_label: SOURCE_LABEL[r.source], iface: r.iface, iface_label: IFACE_LABEL[r.iface], ok: r.ok, at: r.at, reason: r.reason,
+    cool_until: r.cool_until && Date.parse(r.cool_until) > nowMs ? r.cool_until : null, fallback_to: r.fallback_to ? SOURCE_LABEL[r.fallback_to] : null, text: describeRecord(r, nowMs) }));
 }
 
 // ---------------------------------------------------------------- 视图
@@ -889,26 +1120,40 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
   const owner = (deps.owner ?? defaultOwner)(ctx);
   const ymd = quoteDay?.replaceAll("-", "") ?? "";
 
-  // ---- 题材名单
-  const u = quoteDay ? (deps.universe ?? ((c, d) => latestUniverse(c.dataRoot, d)))(ctx, quoteDay) : null;
+  // ---- 题材名单（腾讯 + 东财按名称补充；补充的映射表一直沿用，东财当天取不到也照上一次的合并）
+  const u0 = quoteDay ? (deps.universe ?? ((c, d) => latestUniverse(c.dataRoot, d)))(ctx, quoteDay) : null;
+  const emMap = emMapOf(ctx, st);
+  const u = u0 && !deps.universe ? withEm(ctx, st, u0, emMap, cfg, owner) : u0;
   const uStale = !!u && !!quoteDay && u.date < quoteDay && closed;
   if (driveFetch && quoteDay && !deps.universe && (!u || uStale)) kickUniverse(ctx, fetch, nowMs);
+  // 东财补充：从没补过时随时补；补过的，收盘后名单换了新的一天再补
+  if (driveFetch && owner && u0 && !deps.universe && !universeBuilding(ctx) && (!emMap.updated_at || (closed && (emMap.date ?? "") < u0.date))) kickEmMap(ctx, u0, () => {}, { fetch }, nowMs);
   const building = universeBuilding(ctx);
   const uReason = u ? (uStale ? `名单还是 ${u.date} 的${building ? "，正在取今天收盘后的" : ""}` : null)
     : building ? "题材名单正在取（约 800 个板块的成分股，一两分钟）" : universeError(ctx) ? `题材名单没取到：${universeError(ctx)}` : "还没有题材名单";
-  const universe: UniverseInfo = { date: u?.date ?? null, built_at: u?.built_at ?? null, counts: u?.counts ?? null, building, stale: uStale, reason: uReason, rule: u?.rule ?? null, source: u?.source ?? null };
+  const emNote = (u?.sources?.eastmoney?.note as string | undefined) ?? null;
+  const universe: UniverseInfo = { date: u?.date ?? null, built_at: u?.built_at ?? null, counts: u?.counts ?? null, building, stale: uStale, reason: uReason, rule: u?.rule ?? null, source: u?.source ?? null,
+    em: emMap.updated_at || emMap.error || emMapRunning(ctx) ? { ...emSummary(emMap), running: emMapRunning(ctx), note: emNote } : null };
 
   // ---- 各块的后台取数
   const preOpen = open && phase === "pre_open";
   if (driveFetch && quoteDay && !preOpen) {
     drive(st.idx, quoteDay, every(INDEX_EVERY_MS), t, () => loadIndices(ctx, session, fetch, bg));
     if (want.has("flow")) {
-      const src = opts.flow_source ?? "tencent";
-      drive(st.rank, quoteDay, every(RANK_EVERY_MS), t, () => loadRank(ctx, quoteDay, fetch, bg));
-      if (src !== "tencent") drive(src === "eastmoney" ? st.em : st.sina, quoteDay, every(ALT_FLOW_EVERY_MS), t, () => loadAltFlow(ctx, src, fetch, bg));
+      const src = opts.flow_source ?? "auto";
+      // 腾讯：auto 时在冷却、且东财这会儿取得到，就先不打（冷却到点再试一次）；东财也取不到时照常打腾讯，不两头空等；手动选了腾讯照常打
+      const emOk = slotOk(st.emFlow, quoteDay);
+      if (src === "tencent" || (src === "auto" && (!emOk || !cooling(ctx.dataRoot, "tencent", "board_rank", nowMs)))) drive(st.rank, quoteDay, every(RANK_EVERY_MS), t, () => loadRank(ctx, quoteDay, fetch, bg, () => clock().getTime()));
+      // 东财：手动选了东财，或 auto 时腾讯这一轮没取到（失败、冷却、日期不对）才取
+      const txDown = !slotOk(st.rank, quoteDay) && !st.rank.inflight && (st.rank.at > 0 || !!cooling(ctx.dataRoot, "tencent", "board_rank", nowMs));
+      if (src === "eastmoney" || (src === "auto" && txDown)) drive(st.emFlow, quoteDay, every(EM_FLOW_EVERY_MS), t, () => loadEmFlow(ctx, quoteDay, u, fetch, bg, clock));
+      if (src === "sina") drive(st.sina, quoteDay, every(ALT_FLOW_EVERY_MS), t, () => loadAltFlow(ctx, fetch, bg));
       const codes = seriesCodes(st, u, quoteDay, cfg.flow.series_top);
-      if (codes.length) drive(st.series, `${quoteDay}|${codes.join(",")}`, every(SERIES_EVERY_MS), t, () => loadSeries(ctx, codes, fetch, bg));
+      if (codes.length && (src === "tencent" || (src === "auto" && !txDown))) drive(st.series, `${quoteDay}|${codes.join(",")}`, every(SERIES_EVERY_MS), t, () => loadSeries(ctx, codes, fetch, bg, () => clock().getTime()));
     }
+    // 东财净额每到一份新的，记进东财那条折线（只在盘中）
+    const ef = st.emFlow.key === quoteDay ? st.emFlow.data : null;
+    if (ef && u && (continuous || phase === "closing_auction") && st.emSeries?.times.at(-1) !== ef.hm) recordEmSeries(ctx, st, ef, u, owner, nowMs);
   }
 
   // ---- 聚合
@@ -945,8 +1190,8 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
 
   // ---- 开仓读数、事件、回放帧（只有负责落盘的进程做）
   let gate: GateData | null = null;
-  const flowSrc = opts.flow_source ?? "tencent";
-  const flow = quoteDay ? flowData(st, flowSrc, calc, u, cfg, quoteDay) : null;
+  const flowSrc = opts.flow_source ?? "auto";
+  const flow = quoteDay ? flowData(ctx, st, flowSrc, calc, u, cfg, quoteDay, nowMs) : null;
   if (calc && hist && quoteDay) {
     let frozen = readGateFrozen(ctx.dataRoot, quoteDay);
     const closes = shCloses(ctx.dataRoot, quoteDay, 19);
@@ -958,8 +1203,9 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
     }
     if (driveFetch && owner && session && hm >= REPLAY_START && st.frameAt !== `${quoteDay} ${hm}`) {
       st.frameAt = `${quoteDay} ${hm}`;
-      const tencentFlow = flowSrc === "tencent" ? flow?.data ?? null : flowData(st, "tencent", calc, u, cfg, quoteDay).data;
-      try { appendFrame(ctx.dataRoot, quoteDay, buildFrame(calc, st, hist, bv, idx, tencentFlow, read, hm, clock().toISOString(), cfg, { ladder: ladders.today, pool: (deps.pool ?? defaultPool)(ctx), prevLadder: ((d) => (d ? ladders.get(d) : null))(prevLadderDay(ladders.today, quoteDay, hist.prevDay?.date ?? null)) }), cfg.replay.keep_days); } catch { /* 这一帧没落下 */ }
+      // 帧里的资金流用候补顺序取到的那一份（页面手动选新浪时也按自动的记），写明是哪个源
+      const frameFlow = flowSrc === "auto" ? flow?.data ?? null : flowData(ctx, st, "auto", calc, u, cfg, quoteDay, nowMs).data;
+      try { appendFrame(ctx.dataRoot, quoteDay, buildFrame(calc, st, hist, bv, idx, frameFlow, read, hm, clock().toISOString(), cfg, { ladder: ladders.today, pool: (deps.pool ?? defaultPool)(ctx), prevLadder: ((d) => (d ? ladders.get(d) : null))(prevLadderDay(ladders.today, quoteDay, hist.prevDay?.date ?? null)) }), cfg.replay.keep_days); } catch { /* 这一帧没落下 */ }
     }
     if (want.has("gate")) gate = gateData(calc, hist, idx, closes, frozen, { hm, open, phase }, cfg);
   }
@@ -974,7 +1220,8 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
       : preOpen ? { data: null, reason: "09:15 集合竞价开始后才有今天的板块资金流", as_of: null, stale: false } : block(flow!.slot, flow!.data, null);
   }
   const first = (s: Slot<unknown>, has: boolean) => !has && s.inflight !== null;
-  const updating = building && !u || (want.has("flow") && first(st.rank, !!flow?.data)) || !!st.auctionInflight;
+  const updating = building && !u || (want.has("flow") && (first(st.rank, !!flow?.data) || first(st.emFlow, !!flow?.data))) || !!st.auctionInflight;
+  const auctionBlk = want.has("auction") ? auctionBlock(ctx, st, { quoteDay, open, hm, phase, owner, drive: driveFetch }, scan, ladders.today, cfg, fetch) : null;
   return {
     date: bv.date, clock: bv.clock, phase, trading_day: bv.trading_day, quote_day: quoteDay, session,
     poll_ms: updating || bv.updating ? 2_000 : session ? THEMES_POLL_MS : open && phase === "lunch" ? 60_000 : 120_000, updating: updating || bv.updating,
@@ -985,79 +1232,152 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
     dragon: want.has("dragon") ? mark(calcBlock(calc && hist ? dragonData(calc, st, hist, cfg) : null)) : null,
     vane: want.has("vane") ? mark(calcBlock(calc && hist ? vaneData(calc, st, hist, idx, st.idx.reason, cfg) : null)) : null,
     gate: want.has("gate") ? mark(calcBlock(gate)) : null,
-    auction: want.has("auction") ? auctionBlock(ctx, st, { quoteDay, open, hm, phase, owner, drive: driveFetch }, scan, ladders.today, cfg, fetch) : null,
+    auction: auctionBlk,
     source: THEMES_SOURCE,
+    data_sources: dataSources(scan.quotes, quoteDay, u, emMap, flow?.data ?? null, flowSrc, auctionBlk?.data ?? null),
+    sources_status: sourcesStatus(ctx.dataRoot, nowMs),
   };
 }
 
 // ---------------------------------------------------------------- 点开一个题材 / 一只票
 
 const TENCENT_INDEX_NOTE = "腾讯板块指数（腾讯编的指数，不是成分股流通市值加权）";
-async function seriesOf(ctx: ServiceContext, code: string, fetch: Fetch, signal: AbortSignal): Promise<SeriesResult["boards"][number] | string> {
-  try {
-    const r = await fetch(ctx, { endpoint: "tx_board_series", args: { codes: [code], count: 120 }, signal });
-    const res = resultOf<SeriesResult>(r.envelope);
-    return failed(r.envelope) || !res?.boards[0] ? failedNote(r.envelope) || "序列没取到" : res.boards[0];
-  } catch (e) {
-    if (signal.aborted) throw e;
-    return e instanceof Error ? e.message.slice(0, 100) : "序列没取到";
+const EM_INDEX_NOTE = "东财板块指数（东财编的指数，按名称对上的东财板块，成分和算法都和题材名单不同）";
+type Part = "minute" | "kline" | "fund";
+type SeriesBoard = SeriesResult["boards"][number];
+const PART_IFACE: Record<Part, "minute" | "kline" | "fund"> = { minute: "minute", kline: "kline", fund: "fund" };
+
+/**
+ * 分时 / 日线 / 分钟资金流按 腾讯 → 东财 push2 的顺序取：腾讯一次把要的几样取了，缺哪样再问东财要哪样；
+ * 冷却中的源跳过；每样各自记成败，返回每样用的谁、试过谁。
+ */
+async function detailSeries(ctx: ServiceContext, codes: { tx: string | null; em: string | null; emWhy?: string }, parts: Part[], fetch: Fetch, signal: AbortSignal, nowMs: number):
+  Promise<{ got: Partial<Record<Part, { board: SeriesBoard; source: SourceId }>>; tried: Record<Part, Tried[]>; why: Partial<Record<Part, string>> }> {
+  const got: Partial<Record<Part, { board: SeriesBoard; source: SourceId }>> = {};
+  const tried: Record<Part, Tried[]> = { minute: [], kline: [], fund: [] };
+  const why: Partial<Record<Part, string>> = {};
+  const steps: { source: SourceId; code: string | null; endpoint: string; skip: string }[] = [
+    { source: "tencent", code: codes.tx, endpoint: "tx_board_series", skip: "腾讯没有这个板块（东财独有的题材）" },
+    { source: "em_push2", code: codes.em, endpoint: "em_board_series", skip: codes.emWhy ?? "没有对应的东财板块" },
+  ];
+  const failedBy: Partial<Record<Part, SourceId[]>> = {};
+  for (const step of steps) {
+    const left = parts.filter((p) => !got[p]);
+    if (!left.length) break;
+    if (!step.code) { for (const p of left) tried[p].push({ source: step.source, label: SOURCE_LABEL[step.source], state: "skipped", reason: step.skip }); continue; }
+    const ask: Part[] = [];
+    for (const p of left) {
+      const c = cooling(ctx.dataRoot, step.source, PART_IFACE[p], nowMs);
+      if (c) { tried[p].push({ source: step.source, label: SOURCE_LABEL[step.source], state: "cooling", reason: c.reason }); why[p] = `${SOURCE_LABEL[step.source]}在冷却：${c.reason ?? ""}`; }
+      else ask.push(p);
+    }
+    if (!ask.length) continue;
+    let board: SeriesBoard | null = null, err = "";
+    try {
+      const r = await fetch(ctx, { endpoint: step.endpoint, args: { codes: [step.code], parts: ask, count: 120 }, signal });
+      const res = resultOf<SeriesResult>(r.envelope);
+      board = failed(r.envelope) || !res?.boards[0] ? null : res.boards[0];
+      if (!board) err = failedNote(r.envelope) || "序列没取到";
+    } catch (e) {
+      if (signal.aborted) throw e;
+      err = e instanceof Error ? e.message.slice(0, 120) : "序列没取到";
+    }
+    for (const p of ask) {
+      if (board?.[p]) {
+        got[p] = { board, source: step.source };
+        recordSource(ctx.dataRoot, step.source, PART_IFACE[p], true, null, nowMs);
+        tried[p].push({ source: step.source, label: SOURCE_LABEL[step.source], state: "used", reason: null });
+        for (const f of failedBy[p] ?? []) noteFallbackSafe(ctx.dataRoot, f, PART_IFACE[p], step.source, nowMs);
+      } else {
+        const r = board?.errors[p] ?? err ?? "没取到";
+        recordSource(ctx.dataRoot, step.source, PART_IFACE[p], false, r, nowMs);
+        tried[p].push({ source: step.source, label: SOURCE_LABEL[step.source], state: "failed", reason: r });
+        (failedBy[p] ??= []).push(step.source);
+        why[p] = `${SOURCE_LABEL[step.source]}：${r}`;
+      }
+    }
   }
+  return { got, tried, why };
 }
+const noteFallbackSafe = (dataRoot: string, failedSrc: SourceId, iface: "minute" | "kline" | "fund", used: SourceId, nowMs: number) => { try { noteFallback(dataRoot, failedSrc, iface, used, nowMs); } catch { /* 只是记录 */ } };
 const pctOf = (price: number, prev: number | null) => (prev && prev > 0 ? roundTo((price / prev - 1) * 100, 2) : null);
+const local = (state: Tried["state"], reason: string | null): Tried => ({ source: "local", label: SOURCE_LABEL.local, state, reason });
+const noteOf = (src: SourceId, tx: string, em: string) => (src === "tencent" ? tx : em);
 
 export async function watchDetail(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, deps: ThemesDeps = {}): Promise<ThemeDetail | StockDetail> {
   const fetch: Fetch = deps.fetch ?? fetchEndpoint;
+  const clock = deps.clock ?? (() => new Date());
   const cfg = watchConfig(ctx);
   const st = stateOf(ctx);
   const code = typeof body.code === "string" ? body.code : "";
   const c = st.calc;
+  const nowMs = clock().getTime();
   if (body.kind === "theme") {
-    if (!/^pt[0-9A-Za-z]{6,10}$/.test(code)) throw new ServiceError("bad_request", "code 要是题材代码（pt 开头）");
-    const u = c?.u ?? latestUniverse(ctx.dataRoot);
+    if (!/^(?:pt[0-9A-Za-z]{6,10}|BK\d{4})$/.test(code)) throw new ServiceError("bad_request", "code 要是题材代码（pt 开头，或东财补进来的 BK 开头）");
+    const u = c?.u ?? (deps.universe ? deps.universe(ctx, "9999-12-31") : latestUniverse(ctx.dataRoot));
     const def = u?.themes.find((t) => t.code === code);
     if (!u || !def) throw new ServiceError("not_found", `题材名单里没有 ${code}`);
-    const ser = await seriesOf(ctx, code, fetch, signal);
-    const s = typeof ser === "string" ? null : ser;
-    const err = (p: string) => (typeof ser === "string" ? ser : ser.errors[p] ?? "没取到");
-    // 分时：本机每分钟聚合的优先（要攒够 30 个点），否则用腾讯板块指数
+    const emMap = emMapOf(ctx, st);
+    const emBoard = def.origin === "eastmoney" ? { code: def.code, name: def.name } : emMap.map[code] ? { code: emMap.map[code]!.em_code, name: emMap.map[code]!.em_name } : null;
+    // 分时：本机每分钟聚合的优先（要攒够 30 个点）
     const m = c && (st.minutes?.day === c.day ? st.minutes : readMinutes(ctx.dataRoot, c.day));
     const own = m?.series.get(code);
-    let minute: DetailSeries | null = null;
-    if (m && own && own.filter((v) => v !== null).length >= 30) minute = { date: m.day, source: "成分股流通市值加权（本机每分钟聚合）", points: m.times.map((time, i) => ({ time, pct: own[i] ?? null })) };
-    else if (s?.minute) minute = { date: s.minute.date, source: TENCENT_INDEX_NOTE, points: s.minute.points.map((p) => ({ time: p.time, price: p.price, pct: pctOf(p.price, s.minute!.prev_close) })) };
+    const ownMinute: DetailSeries | null = m && own && own.filter((v) => v !== null).length >= 30 ? { date: m.day, source: "成分股流通市值加权（本机每分钟聚合）", points: m.times.map((time, i) => ({ time, pct: own[i] ?? null })) } : null;
+    // 日 K：本机按回测面板逐日回算的优先（至少 20 根）
+    const quoteDay = c?.day ?? null;
+    const ownK = quoteDay ? ownThemeKline(ctx.dataRoot, def.members, quoteDay, 120, c ? { date: c.day, quotes: c.qmap } : null) : null;
+    const ownKOk = !!ownK && ownK.bars.length >= 20;
+    const want: Part[] = ["fund", ...(ownMinute ? [] : ["minute" as const]), ...(ownKOk ? [] : ["kline" as const])];
+    const ser = await detailSeries(ctx, { tx: def.origin === "eastmoney" ? null : code, em: emBoard?.code ?? null, emWhy: "东财板块里没有同名的（按名称映射没对上）" }, want, fetch, signal, nowMs);
+    let minute: DetailSeries | null = ownMinute;
+    const sm = ser.got.minute;
+    if (!minute && sm?.board.minute) minute = { date: sm.board.minute.date, source: noteOf(sm.source, TENCENT_INDEX_NOTE, EM_INDEX_NOTE), points: sm.board.minute.points.map((p) => ({ time: p.time, price: p.price, pct: pctOf(p.price, sm.board.minute!.prev_close) })) };
+    const sk = ser.got.kline;
+    const kline = ownKOk ? { bars: ownK!.bars, source: `${ownK!.source}${ownK!.today_live ? "；今天这一根按此刻报价" : ""}` }
+      : sk?.board.kline ? { bars: sk.board.kline.bars, source: noteOf(sk.source, TENCENT_INDEX_NOTE, EM_INDEX_NOTE) } : null;
+    const sf = ser.got.fund;
+    const fund = sf?.board.fund ? { date: sf.board.fund.date, points: sf.board.fund.points, basis: sf.source === "tencent" ? TENCENT_BASIS : `${EM_BASIS.split("；")[0]}；这是东财板块「${emBoard?.name ?? ""}」自己的逐分钟数，成分和题材名单不完全一样`, source: SOURCE_LABEL[sf.source] } : null;
     const parent = def.parent ? u.themes.find((t) => t.code === def.parent)?.name ?? null : null;
+    const ownMinuteWhy = m && own ? `本机聚合只有 ${own.filter((v) => v !== null).length} 个点（要 30 个）` : "本机还没有今天的分钟聚合";
     return {
       kind: "theme", code, name: def.name, stat: c?.byCode.get(code) ?? null,
       def: { kind: def.kind, level: def.level, parent: def.parent, parent_name: parent, parent_overlap: def.parent_overlap, cross: def.cross, members: def.members.length },
       members: c ? themeMembers(def, c.u, c.qmap, c.ladder, st.hist?.recent ?? null, cfg.roles.recent_days) : null, members_reason: c ? null : "还没有今天的全市场报价，成分股的实时读数出不来",
-      minute, minute_reason: minute ? null : err("minute"),
-      kline: s?.kline ? { bars: s.kline.bars, source: TENCENT_INDEX_NOTE } : null, kline_reason: s?.kline ? null : err("kline"),
-      fund: s?.fund ? { date: s.fund.date, points: s.fund.points, basis: TENCENT_BASIS } : null, fund_reason: s?.fund ? null : err("fund"),
+      minute, minute_reason: minute ? null : ser.why.minute ?? "没取到",
+      kline, kline_reason: kline ? null : ser.why.kline ?? "没取到",
+      fund, fund_reason: fund ? null : ser.why.fund ?? "没取到",
       history: st.hist?.byTheme.get(code) ?? [],
+      tried: {
+        minute: [ownMinute ? local("used", null) : local("skipped", ownMinuteWhy), ...ser.tried.minute],
+        kline: [ownKOk ? local("used", null) : local("skipped", ownK ? `回测面板里只算出 ${ownK.bars.length} 根（要 20 根）` : "没有回测面板，本机算不出"), ...ser.tried.kline],
+        fund: ser.tried.fund,
+      },
+      em_board: emBoard,
     };
   }
   if (body.kind === "stock") {
     if (!/^\d{6}$/.test(code)) throw new ServiceError("bad_request", "code 要是 6 位股票代码");
     const sym = symbolOf(code);
     if (!sym) throw new ServiceError("bad_request", `${code} 不是沪深北的股票代码`);
-    const ser = await seriesOf(ctx, sym, fetch, signal);
-    const s = typeof ser === "string" ? null : ser;
-    const err = (p: string) => (typeof ser === "string" ? ser : ser.errors[p] ?? "没取到");
+    const ser = await detailSeries(ctx, { tx: sym, em: sym }, ["minute", "kline", "fund"], fetch, signal, nowMs);
     const q = c?.qmap.get(sym) ?? null;
     const themes = c ? (defsOf(st, c.u).ofStock.get(sym) ?? []).flatMap((tc) => { const d = defsOf(st, c.u).by.get(tc), x = c.byCode.get(tc);
       return d ? [{ code: tc, name: d.name, level: d.level as number, grade: x?.grade ?? null, grade_label: x?.grade_label ?? null, pct: x?.pct ?? null, limit_up: x?.limit_up ?? null, limit_down: x?.limit_down ?? null }] : []; })
       .sort((a, b) => (b.grade ?? 0) - (a.grade ?? 0) || (b.limit_up ?? 0) - (a.limit_up ?? 0)) : [];
+    const sm = ser.got.minute;
     // 北交所的成交量单位和沪深不一样，均价线只在算出来落在价格附近时给
-    const minute: DetailSeries | null = s?.minute ? { date: s.minute.date, source: "腾讯分时", points: s.minute.points.map((p) => {
+    const minute: DetailSeries | null = sm?.board.minute ? { date: sm.board.minute.date, source: sm.source === "tencent" ? "腾讯分时" : "东财分时", points: sm.board.minute.points.map((p) => {
       const avg = p.amount_cum && p.volume_cum && p.volume_cum > 0 ? p.amount_cum / (p.volume_cum * 100) : null;
-      return { time: p.time, price: p.price, pct: pctOf(p.price, s.minute!.prev_close), avg: avg !== null && Math.abs(avg / p.price - 1) < 0.25 ? roundTo(avg, 3) : null };
+      return { time: p.time, price: p.price, pct: pctOf(p.price, sm.board.minute!.prev_close), avg: avg !== null && Math.abs(avg / p.price - 1) < 0.25 ? roundTo(avg, 3) : null };
     }) } : null;
+    const sk = ser.got.kline, sf = ser.got.fund;
     return {
       kind: "stock", code, name: q?.name ?? (c?.u.stocks[sym]?.[0] ?? code),
       quote: q ? { price: q.price, pct: q.pct === null ? null : roundTo(q.pct, 2), open: q.open, high: q.high, low: q.low, last_close: q.last_close, amount_yuan: q.amount === null ? null : Math.round(q.amount * 1e4), limit: limitStateOf(q), quote_time: q.quote_time } : null,
-      themes, minute, minute_reason: minute ? null : err("minute"),
-      kline: s?.kline ? { bars: s.kline.bars, source: "腾讯日线（前复权）" } : null, kline_reason: s?.kline ? null : err("kline"),
-      fund: s?.fund ? { date: s.fund.date, points: s.fund.points, basis: TENCENT_BASIS } : null, fund_reason: s?.fund ? null : err("fund"),
+      themes, minute, minute_reason: minute ? null : ser.why.minute ?? "没取到",
+      kline: sk?.board.kline ? { bars: sk.board.kline.bars, source: sk.source === "tencent" ? "腾讯日线（前复权）" : "东财日线（前复权）" } : null, kline_reason: sk?.board.kline ? null : ser.why.kline ?? "没取到",
+      fund: sf?.board.fund ? { date: sf.board.fund.date, points: sf.board.fund.points, basis: sf.source === "tencent" ? TENCENT_BASIS : EM_BASIS.split("；")[0]!, source: SOURCE_LABEL[sf.source] } : null, fund_reason: sf?.board.fund ? null : ser.why.fund ?? "没取到",
+      tried: ser.tried,
     };
   }
   throw new ServiceError("bad_request", "kind 只能是 theme 或 stock");
@@ -1115,7 +1435,7 @@ export async function shortlineWatchThemesAct(ctx: ServiceContext, body: Record<
   if (body.action !== "poll") throw new ServiceError("bad_request", "action 只能是 poll、detail 或 stocks");
   const parts = Array.isArray(body.parts) ? body.parts.filter(isPart) : undefined;
   const src = body.flow_source;
-  if (src !== undefined && src !== "tencent" && src !== "eastmoney" && src !== "sina") throw new ServiceError("bad_request", "flow_source 只能是 tencent、eastmoney 或 sina");
+  if (src !== undefined && src !== "auto" && src !== "tencent" && src !== "eastmoney" && src !== "sina") throw new ServiceError("bad_request", "flow_source 只能是 auto、tencent、eastmoney 或 sina");
   const limit = typeof body.themes_limit === "number" && Number.isInteger(body.themes_limit) && body.themes_limit >= 0 && body.themes_limit <= 2000 ? body.themes_limit : undefined;
   return shortlineWatchThemes(ctx, true, { parts, flow_source: src, themes_limit: limit }, signal, deps);
 }

@@ -109,7 +109,8 @@ test("题材视图：没有名单、没有扫描、开盘前——每一块都�
     assert.deepEqual([early.themes!.reason, early.flow!.reason, early.auction!.reason], ["09:15 集合竞价开始后才有今天的题材读数", "09:15 集合竞价开始后才有今天的板块资金流", "09:15 集合竞价开始后才有竞价榜"]);
     const noDay = await shortlineWatchThemes(ctx, false, {}, signal, deps({ board: { quote_day: null, trading_day: null } }));
     assert.equal(noDay.themes!.reason, "交易日历没取到，不知道该看哪一天");
-    assert.deepEqual(fs.readdirSync(path.join(ctx.dataRoot, "shortline")), ["seal-minutes"], "题材读数一样都没落盘（涨停池的封单金额照记，它不依赖名单和扫描）");
+    // 各源的成败（source-status.json）是取数健康记录，哪个进程取的哪个记，不算题材读数
+    assert.deepEqual(fs.readdirSync(path.join(ctx.dataRoot, "shortline")).filter((f) => f !== "source-status.json"), ["seal-minutes"], "题材读数一样都没落盘（涨停池的封单金额照记，它不依赖名单和扫描）");
   } finally { clean(ctx); }
 });
 
@@ -138,7 +139,8 @@ test("题材视图（盘中）：题材榜、等级与升降、资金流、题�
     assert.deepEqual(f.net_in.map((r) => [r.name, r.net_yuan, r.amount_yuan, r.pct]), [["热题材", 3_000_000, 50_000_000, 5]], "万元换成元；涨跌幅用本机加权的；没进名单的板块（融资融券）不进榜");
     assert.deepEqual(f.net_out.map((r) => [r.name, r.net_yuan]), [["冷题材", -1_500_000]]);
     assert.deepEqual([f.series!.codes, f.series!.points[HOT]!.at(-1), f.series_reason], [[HOT, COLD], { time: "10:30", net_yuan: 900 }, null]);
-    assert.deepEqual(f.sources.map((s) => s.id), ["tencent", "eastmoney", "sina"]);
+    assert.deepEqual(f.sources.map((s) => s.id), ["auto", "tencent", "eastmoney", "sina"]);
+    assert.deepEqual([f.requested, f.tried!.map((t) => [t.source, t.state])], ["auto", [["tencent", "used"], ["em_push2", "skipped"], ["em_relay", "skipped"]]], "默认自动；腾讯取到了，东财没用到");
 
     const l = v.ladder!.data!;
     assert.deepEqual([l.dates, l.today, l.settled], [["2026-10-08", PREV], DAY, false]);
@@ -215,7 +217,7 @@ test("落盘只由负责的进程做：10:30 / 14:30 开仓判定定格（不回
     assert.deepEqual(frames.map((x) => x.t), ["10:29", "10:31", "10:45", "14:40"], "一分钟一帧");
     const fr = frames[1]!;
     assert.deepEqual([fr.themes!.map((x) => [x.name, x.limit_up, x.grade]), fr.gate!.score, fr.breadth!.limit_up, fr.rebuilt], [[["甲行业", 3, 3], ["乙行业", 0, 1], ["热题材", 3, 3], ["冷题材", 0, 1]], m.read.score, 3, undefined]);
-    assert.deepEqual(fr.flow, { net_in: [{ code: HOT, name: "热题材", net_yuan: 3_000_000 }], net_out: [{ code: COLD, name: "冷题材", net_yuan: -1_500_000 }] });
+    assert.deepEqual(fr.flow, { net_in: [{ code: HOT, name: "热题材", net_yuan: 3_000_000 }], net_out: [{ code: COLD, name: "冷题材", net_yuan: -1_500_000 }], source: "tencent" }, "帧里写明是哪个源的资金流");
     assert.deepEqual(fr.dragon![0]!.leaders.map((x) => [x.code, x.roles.join()]), [["000001", "龙一"], ["000002", "龙二"]]);
     // 让面板原样重画的完整读数
     assert.deepEqual(fr.board, { breadth: null, themes: null, ranks: null, vane: null });
@@ -287,7 +289,8 @@ test("取数失败：第一次就没取到只写原因；取到过再失败留�
     assert.match(v3.flow!.reason!, /HTTP 502/);
     resetWatchThemes(); mode = "old";
     const v4 = await settled(ctx, d);
-    assert.deepEqual([v4.flow!.data, v4.flow!.reason], [null, `源站给的是 ${PREV} 的板块资金流，不是 ${DAY} 的，先不用`]);
+    assert.equal(v4.flow!.data, null);
+    assert.match(v4.flow!.reason!, new RegExp(`^腾讯：源站给的是 ${PREV} 的板块资金流，不是 ${DAY} 的，先不用；东财：`), "自动时两家的原因都写，腾讯在前");
     resetWatchThemes();
     const alt = await settled(ctx, deps(), { parts: ["flow"], flow_source: "eastmoney" });
     assert.equal(alt.flow!.data, null);
