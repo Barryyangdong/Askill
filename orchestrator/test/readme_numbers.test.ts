@@ -89,7 +89,7 @@ test("README 端点数 / 层数 / 停用数跟数据注册表一致", () => {
 test("README 栏目数和栏目名跟左侧导航一致", () => {
   const workspaces = NAV_SECTIONS.filter(s => !s.pinned);
   const sections = workspaces.map((s) => s.label);
-  assert.deepEqual(sections, ["今日", "复盘", "个股", "研究", "人物", "我的"]);
+  assert.deepEqual(sections, ["今日", "复盘", "模式", "个股", "研究", "人物", "我的"]);
   assert.equal(NAV_SECTIONS.at(-1)?.pinned, true);
   const tableRows = (md: string, header: string) => {
     const start = md.indexOf(header);
@@ -102,7 +102,7 @@ test("README 栏目数和栏目名跟左侧导航一致", () => {
   const zhRows = tableRows(ZH, "<th nowrap>一级栏目</th><th nowrap>相关功能</th>");
   const enRows = tableRows(EN, "<th nowrap>Section</th><th nowrap>Related features</th>");
   assert.deepEqual(zhRows.map(([label]) => label), sections, "中文栏目表顺序及唯一性");
-  assert.deepEqual(enRows.map(([label]) => label), ["Today", "Review", "Stocks", "Research", "People", "My"], "英文栏目表顺序及唯一性");
+  assert.deepEqual(enRows.map(([label]) => label), ["Today", "Review", "Modes", "Stocks", "Research", "People", "My"], "英文栏目表顺序及唯一性");
   allEqual(ZH, /\*\*(\d+) 个一级栏目\*\*/g, 1, sections.length, "中文栏目数");
   allEqual(EN, /\*\*(\d+) primary sections\*\*/g, 1, sections.length, "英文栏目数");
   for (const [i, section] of workspaces.entries()) {

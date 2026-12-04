@@ -6,7 +6,6 @@ import { registerView } from "../../views.ts";
 import { shortlineWatchAct,phaseOf } from "./watch.ts";
 import {clockOf,fetchTodayCalendar} from './intraday.ts';
 import { evaluateObservations } from "../observation_rules.ts";
-import {tickModes} from "../mode_studio.ts";
 import {tickMarket,cancelMarket} from "./market_scan.ts";
 import { shortlineWatchThemes } from "./watch_themes.ts";
 import { loopIsLocal, loopOwnerFile, loopRunningAnywhere, markLocalLoop, readControl, readStatusFile, statusFile, writeControl, writePrivateJson } from "./monitor_state.ts";
@@ -104,7 +103,6 @@ function runLoop(ctx:ServiceContext,release:()=>void):()=>void {
         const view=await shortlineWatchAct(ctx,{action:"poll"},controller.signal,{publish:true});
         if(!disposed&&current.enabled&&view.trading_day===true&&["morning","afternoon"].includes(view.phase)) {
           await evaluateObservations(ctx,controller.signal);
-          void tickModes(ctx,controller.signal).catch(()=>{current.error="模式观察状态未保存，请检查磁盘与权限。";});
         }
         const finished=new Date().toISOString();
         if(current.last_at&&Date.parse(current.last_at)>=Date.parse(current.started_at)&&Date.now()-Date.parse(current.last_at)>Math.max(120000,current.interval_ms*3)) {

@@ -13,10 +13,9 @@ import { ledgerUpsert, ServiceError, type ServiceContext } from "../src/service.
 import { listViews } from "../src/views.ts";
 import { failedNote } from "../src/finance/schedule.ts";
 import {
-  candidatePool, checkRow, indexMembers, isStName, METRICS, parseRanges, QUOTE_CHUNK, quoteRows, rangeLabel, showMetric, UNIVERSES, verdictOf,
+  candidatePool, checkRow, indexMembers, isStName, parseRanges, QUOTE_CHUNK, quoteRows, rangeLabel, showMetric, verdictOf,
   type CandidateResult, type QuoteRow,
 } from "../src/finance/candidates.ts";
-import { METRICS as UI_METRICS, UNIVERSES as UI_UNIVERSES } from "../../desktop/src/verticals/finance/lib/candidates.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PY = process.env.VRA_PYTHON ?? detectPython(REPO) ?? detectPython(path.join(REPO, "..")) ?? "python3";
@@ -227,10 +226,9 @@ function members120(): { members: [string, string][]; quotes: Record<string, Rec
 const run = (ctx: ServiceContext, query: Record<string, string>) => candidatePool(ctx, query, new AbortController().signal, new Date("2026-10-08T08:00:00Z"));
 const quoteCalls = (ctx: ReturnType<typeof fakeCtx>) => ctx.calls().filter((c) => c.ep === "tx_quotes_batch");
 
-test("候选池视图已注册;界面上的范围和指标与后端同序同名同单位", () => {
+// 条件筛选页（前端）2026-12-04 删了，并进战法库；候选池视图留给 AI / MCP 用
+test("候选池视图已注册", () => {
   assert.ok(listViews().some((v) => v.id === "candidates" && v.label === "候选池"));
-  assert.deepEqual(UI_UNIVERSES.map((u) => [u.id, u.label]), UNIVERSES.map((u) => [u.id, u.label]));
-  assert.deepEqual(UI_METRICS.map((m) => [m.id, m.label, m.unit]), Object.entries(METRICS).map(([id, m]) => [id, m.label, m.unit]));
 });
 
 test("候选池:指数成分全表 → 每 50 只一批取行情 → 按代码排、不排名,逐条给状态和来源", async () => {

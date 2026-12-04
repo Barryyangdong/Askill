@@ -255,7 +255,7 @@ test("隐私模式:在险资金和权益曲线遮掉金额,曲线不画", async 
   assert.ok(JSON.stringify(equityChart(pts, {} as never, false)).includes("984.29"));
 });
 
-/* ---------------- 复查 / 模式卡 ---------------- */
+/* ---------------- 复查 / 打法 ---------------- */
 
 test("哪里亏的:收件箱的标记、慢视图的加载", async () => {
   const { text } = await render("LossTab.tsx", "LossTab", { v: VIEW, env: done(ENV), excursion: { state: "loading" }, hide: false });
@@ -274,13 +274,14 @@ test("收件箱备注在隐私模式下遮住金额和股数", async () => {
   assert.match(text, /备注：••••/);
 });
 
-test("模式卡:版本表、样本不足不比较", async () => {
+test("打法(mode_card):版本表、样本不足不比较", async () => {
   const { text } = await render("ModesTab.tsx", "ModesTab", { modes: VIEW.modes, playbooks: VIEW.playbooks, act: noop });
   assert.match(text, /我这套打法/);
   assert.match(text, /首板早封 打板 1 个版本 · 对上 1 笔/);
   assert.match(text, /v1 2026-08-25 打板 1\*/);
   assert.match(text, /不到 \d+ 笔/);
-  assert.match(text, /\+ 新建模式卡/);
+  assert.match(text, /\+ 新建打法/);
+  assert.doesNotMatch(text, /模式卡/, "页面上叫打法");
 });
 
 /* ---------------- 进门、某一天、单笔详情 ---------------- */

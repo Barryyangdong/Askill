@@ -27,12 +27,14 @@ export interface NavSection {
 
 const page=(to:string,label:string,icon:NavIcon):NavPage=>({to,label,icon});
 /**
- * 一级栏目按交易日节奏排（2026-11 体验重构）：今日 → 复盘 → 个股 → 研究 → 人物 → 我的，设置固定在底部。
+ * 一级栏目按交易日节奏排（2026-11 体验重构）：今日 → 复盘 → 模式 → 个股 → 研究 → 人物 → 我的，设置固定在底部。
  * 2026-12 导航统一（各线合页之后）：
  * - 今日：竞价与盘中是盯盘的回看（同一个组件）；随身看板首屏是盘面，从「我的」挪来。
  * - 复盘：市场解读删掉、次日验证并进日报，都高亮「AI 解读」；近 5 天 / 情绪历史 / 涨停样本 / 结构变化合成「历史与统计」一页。
  * - 个股：行情、深度研究、多空辩论是同一个个股页的栏目，侧栏只列一项。
- * - 研究：产业信号并进产业链；条件筛选归模式研究；研报资料和研究记录合成「资料库」（页内子导航切换）。
+ * - 模式（2026-12-04 升为一级，放在复盘后面：盘后复盘完接着看模式明天怎么做）：我的模式、战法库、AI 回测（原「历史验证」）。
+ *   旧的条件筛选 /candidates 由路由跳战法库新建，这里仍高亮战法库。
+ * - 研究：只剩「让 AI 读材料」的两项——产业链（产业信号并进来）、资料库（研报资料和研究记录合成一页）。
  * - activePaths：不在侧栏单列、但打开时高亮这一项的地址（旧地址、同页的另一个入口）。
  * - related：不在侧栏列出、但属于这个栏目的页面（侧栏照样高亮所属栏目；⌘K 里能搜到）。
  */
@@ -48,13 +50,16 @@ export const NAV_SECTIONS: NavSection[] = [
     { ...page('/shortline/review','AI 解读','FileText'), activePaths: ['/shortline/verify', '/shortline/weekreview'] },
     { ...page('/shortline/history','历史与统计','History'), activePaths: ['/shortline/weekly', '/shortline/samples', '/shortline/structure'] },
   ] },
+  { label: '模式', icon: 'Swords', pages: [
+    { ...page('/modes','我的模式','Swords'), activePaths: ['/modes/mode-report'] },
+    { ...page('/modes/tactics','战法库','Library'), activePaths: ['/modes/report', '/candidates'] },
+    page('/backtest','AI 回测','Activity'),
+  ] },
   { label: '个股', icon: 'CandlestickChart', pages: [
     { ...page('/workbench','个股','CandlestickChart'), activePaths: ['/s', '/research', '/debate'] },
   ] },
   { label: '研究', icon: 'FlaskConical', pages: [
     { ...page('/sectors','产业链','LayoutGrid'), activePaths: ['/signals'] },
-    { ...page('/modes','模式研究','FlaskConical'), activePaths: ['/candidates'] },
-    page('/backtest','历史验证','Activity'),
     { ...page('/my-reports','资料库','FileText'), activePaths: ['/notes'] },
   ] },
   { label: '人物', icon: 'UsersRound', pages: [
@@ -67,12 +72,12 @@ export const NAV_SECTIONS: NavSection[] = [
   { label: '设置', icon: 'Settings', pages: [page('/settings','设置','Settings')], pinned: true },
 ];
 
-/** 手机底部 5 个 Tab：其余页面从侧栏抽屉（二级导航）或搜索进 */
+/** 手机底部 5 个 Tab：其余页面（研究、人物）从侧栏抽屉（二级导航）或搜索进 */
 export const MOBILE_TABS: { label: string; to: string; icon: NavIcon; section: string }[] = [
   { label: '今日', to: '/watch', icon: 'Zap', section: '今日' },
   { label: '复盘', to: '/shortline', icon: 'Flame', section: '复盘' },
+  { label: '模式', to: '/modes', icon: 'Swords', section: '模式' },
   { label: '个股', to: '/workbench', icon: 'CandlestickChart', section: '个股' },
-  { label: '人物', to: '/distillation', icon: 'UsersRound', section: '人物' },
   { label: '我的', to: '/my-stocks', icon: 'Star', section: '我的' },
 ];
 

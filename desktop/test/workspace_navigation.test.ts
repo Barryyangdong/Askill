@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createElement} from 'react';
 import {withRenderer,textOf} from './helpers/render.ts';
-test('stock actions preserve the selected stock and mode actions preserve the experiment',async()=>{
+test('stock actions preserve the selected stock; mode pages have no sub-navigation',async()=>{
  await withRenderer(async r=>{
   const {WorkspaceNavigation}=await r.load('/src/verticals/finance/components/WorkspaceNavigation.tsx');
   const {MemoryRouter}=await r.load('react-router-dom');
@@ -11,23 +11,8 @@ test('stock actions preserve the selected stock and mode actions preserve the ex
   assert.equal(textOf(render('/research?symbol=600825')),'');
   const stock=render('/intel/filings?symbol=600825');
   assert.match(textOf(stock),/行情/);assert.match(stock,/\/debate\?symbol=600825/);
-  const mode=render('/backtest?mode=example&version=2');
-  assert.match(mode,/\/observations\?mode=example&amp;version=2/);
-  assert.match(textOf(mode),/模式研究/);assert.doesNotMatch(textOf(mode),/产业信号/);
- });
-});
-
-test('模式跟踪不继承无关盯盘股票，但保留明确的候选来源',async()=>{
- await withRenderer(async r=>{
-  const {WorkspaceNavigation}=await r.load('/src/verticals/finance/components/WorkspaceNavigation.tsx');
-  const {WorkspaceContextScope}=await r.load('/src/verticals/finance/components/WorkspaceLink.tsx');
-  const {MemoryRouter}=await r.load('react-router-dom');
-  const render=(route:string)=>r.html(()=>createElement(MemoryRouter,{initialEntries:[route]},createElement(WorkspaceContextScope.Provider,{value:{symbol:'600000'}},createElement(WorkspaceNavigation))),{});
-  const all=render('/modes?pattern=leader');
-  assert.match(all,/href="\/observations\?pattern=leader&amp;source=/);
-  assert.doesNotMatch(all,/symbol=600000/);
-  const explicit=render('/observations?pattern=leader&run=sample1&symbol=002187');
-  assert.match(explicit,/href="\/observations\?symbol=002187&amp;run=sample1&amp;pattern=leader"/);
+  // 模式那排子导航（模式研究 / 条件筛选 / 历史验证 / 观察计划）2026-12-04 删了：侧栏「模式」一级已经列全
+  for(const route of ['/modes','/modes/tactics','/backtest?mode=example&version=2','/observations?symbol=600825'])assert.equal(textOf(render(route)),'',route);
  });
 });
 

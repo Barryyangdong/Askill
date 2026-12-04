@@ -109,7 +109,7 @@ test("模式卡业绩:按入场日落在哪个版本分段,归属看当时那版
     assert.equal(t.cards[0]!.by_version.reduce((s, v) => s + v.trades, 0), 1000);
     assert.match(t.note, /只看最近 1000 笔/);
   }
-  assert.deepEqual(modesPerformance([], rows), { available: false, reason: "还没有模式卡 —— 先把「我这套打法」写下来,统计才有分段依据" });
+  assert.deepEqual(modesPerformance([], rows), { available: false, reason: "还没有打法 —— 先把「我这套打法」写下来,统计才有分段依据" });
 
   // 版本归属与「改没改」
   assert.equal(versionAt(c1.versions, "2026-08-31"), null);
@@ -163,7 +163,7 @@ test("模式卡写入:建卡当天是第一版;内容改了开新版本、次日
   await assert.rejects(save({ name: "a", playbook: "追涨" }), bad(/打法只能是/));
   await assert.rejects(save({ name: "a", playbook: "打板", setup: "x".repeat(801) }), bad(/什么情况下做」最多 800 字\(现在 801 字\)/));
   await assert.rejects(save({ name: "a", playbook: "打板", exit: 3 }), bad(/怎么出」要是文字/));
-  await assert.rejects(save({ name: "a", playbook: "打板", card_id: "nope" }), bad(/没找到这张模式卡/));
+  await assert.rejects(save({ name: "a", playbook: "打板", card_id: "nope" }), bad(/没找到这条打法/));
   assert.equal((ledgerList(ctx, "mode_card").mode_card ?? []).length, 1, "拒收的一条都没写");
 
   // 视图:卡片带业绩分段(没有交易也能看)
@@ -184,8 +184,8 @@ test("模式卡写入:建卡当天是第一版;内容改了开新版本、次日
   assert.deepEqual([mig.new_version, mig.card.migrated_from, (mig.card.versions as ModeVersion[]).map((v) => [v.version, v.since])], [true, "va:abc", [[1, "2026-09-01"], [2, "2026-10-10"]]]);
 
   await journalAct(ctx, { action: "mode_delete", card_id: id }, sig, NOW);
-  await assert.rejects(journalAct(ctx, { action: "mode_delete", card_id: id }, sig, NOW), bad(/没找到这张模式卡/));
-  await assert.rejects(journalAct(ctx, { action: "mode_delete" }, sig, NOW), bad(/要给出模式卡的 id/));
+  await assert.rejects(journalAct(ctx, { action: "mode_delete", card_id: id }, sig, NOW), bad(/没找到这条打法/));
+  await assert.rejects(journalAct(ctx, { action: "mode_delete" }, sig, NOW), bad(/要给出打法的 id/));
 }));
 
 /* ---------------- 最大浮盈浮亏(纯计算) ---------------- */

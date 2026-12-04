@@ -1,4 +1,4 @@
-// 「他的打法」：人格档案的可读版。周期观 → 模式卡 → 原则与禁区 → 交割单里的实际做法 → 打法演变 → 说话方式 → 档案缺口。
+// 「他的打法」：人格档案的可读版。周期观 → 常用打法 → 原则与禁区 → 交割单里的实际做法 → 打法演变 → 说话方式 → 档案缺口。
 import { useEffect, useId, useState } from 'react';
 import { TriangleAlert } from 'lucide-react';
 import { hallApi, type Persona, type PersonaMode, type PersonaSources, type PersonaStage, type PersonaView } from '@/lib/mentorHall';
@@ -9,7 +9,7 @@ import { Block, Labeled, Prose, Refs, SimulatedTag, Tag } from './mentorParts';
 
 type Links = NonNullable<PersonaSources>['links'] | null;
 
-/** 周期观：一条阶段轨，点一段看这个阶段的信号、做法、仓位，以及这个阶段用得上的模式卡 */
+/** 周期观：一条阶段轨，点一段看这个阶段的信号、做法、仓位，以及这个阶段用得上的常用打法 */
 function Cycle({persona, links, stageId, onStage, onMode}: {persona: Persona; links: Links; stageId: string; onStage: (id: string) => void; onMode: (id: string) => void}) {
   const id = useId();
   const stages = persona.cycle.stages;
@@ -33,7 +33,7 @@ function Cycle({persona, links, stageId, onStage, onMode}: {persona: Persona; li
         <Labeled label="仓位" tone="accent"><Prose text={stage.position}/></Labeled>
         <div className="mh-kv"><span className="mh-tag" data-tone="plain">用得上</span><p className="mh-chip-line">
           {fits.length ? fits.map(m => <button key={m.id} type="button" className="mh-chip-button" onClick={() => onMode(m.id)} title={m.title}>{shortModeTitle(m.title)}</button>)
-            : <span className="mh-empty">这个阶段没有适用的模式卡</span>}
+            : <span className="mh-empty">这个阶段没有适用的常用打法</span>}
         </p></div>
         <Refs refs={stage.refs} links={links}/>
       </div>
@@ -78,12 +78,12 @@ function ModeCard({mode, persona, links, onStage}: {mode: PersonaMode; persona: 
   </div>;
 }
 
-/** 模式卡：一排卡名，点一张看全文。和「今天怎么看」里的模式适配是同一组卡、同一个顺序 */
+/** 常用打法（档案里叫 modes，旧称模式卡）：一排名字，点一条看全文。和「今天怎么看」里的模式适配是同一组、同一个顺序 */
 function Modes({persona, links, modeId, onMode, onStage}: {persona: Persona; links: Links; modeId: string; onMode: (id: string) => void; onStage: (id: string) => void}) {
   const id = useId();
   const mode = persona.modes.find(m => m.id === modeId) ?? persona.modes[0]!;
-  return <Block title="模式卡" count={persona.modes.length + ' 张'} tip={<InfoTip label="模式卡说明">每张卡是他反复用的一种做法：什么背景下用、选什么、怎么进怎么出、什么时候不算数。「今天怎么看」逐张拿去和当天盘面对。</InfoTip>}>
-    <div className="mh-mode-tabs" role="tablist" aria-label="模式卡">
+  return <Block title="常用打法" count={persona.modes.length + ' 条'} tip={<InfoTip label="常用打法说明">每条是他反复用的一种做法：什么背景下用、选什么、怎么进怎么出、什么时候不算数。「今天怎么看」逐条拿去和当天盘面对。</InfoTip>}>
+    <div className="mh-mode-tabs" role="tablist" aria-label="常用打法">
       {persona.modes.map((m, i) => <button key={m.id} type="button" role="tab" id={id + m.id} aria-selected={m.id === mode.id} aria-controls={id + 'panel'}
         tabIndex={m.id === mode.id ? 0 : -1} title={m.title} onClick={() => onMode(m.id)}>
         <span className="num" aria-hidden="true">{i + 1}</span>
@@ -122,7 +122,7 @@ export function MentorMethodView({view}: {view: Extract<PersonaView, {available:
       <p className="mh-sub mh-portrait-text"><Prose text={persona.portrait}/></p>
       <ul className="mh-chips" aria-label="档案里有什么">
         <li><span className="num">{persona.cycle.stages.length}</span> 个周期阶段</li>
-        <li><span className="num">{persona.modes.length}</span> 张模式卡</li>
+        <li><span className="num">{persona.modes.length}</span> 条常用打法</li>
         <li><span className="num">{persona.principles.length}</span> 条原则 · <span className="num">{persona.taboos.length}</span> 条禁区</li>
         {conflicts > 0 && <li data-tone="warn"><TriangleAlert size={12} strokeWidth={1.75} aria-hidden="true"/><span className="num">{conflicts}</span> 处说的和做的不一样</li>}
         <li>{sources ? <>出处可点开原帖</> : <>出处 <span className="num">{view.refCount}</span> 条（本机没有原帖索引，不能点开）</>}</li>

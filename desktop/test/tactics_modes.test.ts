@@ -136,7 +136,7 @@ const noop = () => undefined;
 
 async function router(r: any, el: any) {
   const { MemoryRouter } = await r.load("react-router-dom");
-  return r.html(() => createElement(MemoryRouter, { initialEntries: ["/modes?view=modes"] }, el), {});
+  return r.html(() => createElement(MemoryRouter, { initialEntries: ["/modes"] }, el), {});
 }
 
 test("模式切换条：名称、最近一次回测的胜率和盈亏比、是否在记账、新建模式；没回测过写「未回测」", async () => {
@@ -151,23 +151,35 @@ test("模式切换条：名称、最近一次回测的胜率和盈亏比、是�
   });
 });
 
-test("模式概览：九格、版本区间和回测时间、操作；模式改过或战法有新版本逐条写明", async () => {
+test("模式头：名字、版本、记账开关、编辑、删除；战法有新版本写明。没启用记账给「启用记账」", async () => {
+  await withRenderer(async (r) => {
+    const { ModeHead } = await r.load("/src/verticals/finance/tactics/ModeOverview.tsx");
+    const props = { panel: PANEL, onEdit: noop, onDelete: noop, onBook: noop };
+    const t = textOf(await router(r, createElement(ModeHead, { ...props, mode: mode() })));
+    for (const op of ["记账中", "编辑", "删除模式"]) assert.ok(t.includes(op), op);
+    assert.match(t, /「我的首板」已经有 v3，这个模式还用 v2/);
+    assert.doesNotMatch(t, /回测设置|九格|胜率/, "回测的东西在下面的「回测」块");
+    const fresh = textOf(await router(r, createElement(ModeHead, { ...props, mode: mode({ book: null, problems: [] }) })));
+    assert.match(fresh, /启用记账/);
+  });
+});
+
+test("回测概览：九格、版本区间和回测时间、回测操作；模式改过写明", async () => {
   await withRenderer(async (r) => {
     const { ModeOverview } = await r.load("/src/verticals/finance/tactics/ModeOverview.tsx");
-    const props = { panel: PANEL, settings: run().settings, record: null, onSettings: noop, onRun: noop, onEdit: noop, onDelete: noop, onHistory: noop, onBook: noop };
+    const props = { panel: PANEL, settings: run().settings, record: null, onSettings: noop, onRun: noop, onHistory: noop };
     const t = textOf(await router(r, createElement(ModeOverview, { ...props, mode: mode() })));
     for (const label of ["胜率", "盈亏比", "笔数", "累计收益", "最大回撤", "初始资金", "期末资金", "最大单笔盈利", "最大单笔亏损"]) assert.match(t, new RegExp(label), label);
     assert.match(t, /胜率 43\.7% 盈亏比 0\.85 笔数 373 累计收益 -42\.40% 最大回撤 -49\.37% 初始资金 200,000 期末资金 115,210 最大单笔盈利 \+38\.52% 最大单笔亏损 -27\.20%/);
     assert.match(t, /回测 · v1 · 2026-06-03 至 2026-12-03 · 125 个交易日/);
-    for (const op of ["记账中", "历史回测（ 2 次）", "查看报告", "回测设置", "编辑", "回测"]) assert.ok(t.includes(op), op);
-    assert.match(t, /「我的首板」已经有 v3，这个模式还用 v2/);
+    for (const op of ["历史回测（ 2 次）", "查看报告", "回测设置", "回测"]) assert.ok(t.includes(op), op);
+    assert.doesNotMatch(t, /记账中|删除模式/, "记账开关和删除在模式头");
     assert.match(t, /初始资金 200,000/);
     assert.match(t, /历史统计不代表未来收益，不构成投资建议/);
 
-    // 没回测过：九格都写「未回测」，不写成 0；没启用记账给「启用记账」
+    // 没回测过：九格都写「未回测」，不写成 0
     const fresh = textOf(await router(r, createElement(ModeOverview, { ...props, mode: mode({ last_run: null, run_count: 0, book: null, problems: [] }) })));
     assert.equal(fresh.match(/未回测/g)?.length, 11, "九格 + 两条战法各一处");
-    assert.match(fresh, /启用记账/);
     assert.match(fresh, /还没回测过/);
     assert.doesNotMatch(fresh, /胜率 0|笔数 0/);
 
@@ -553,9 +565,27 @@ test("模式页不把账本、候选、持仓计划登记给 AI，也不写台�
   const dir = new URL("../src/verticals/finance/tactics/", import.meta.url);
   const names = fs.readdirSync(dir).filter((n) => /^(Mode|mode)/.test(n));
   assert.ok(names.includes("ModesTab.tsx") && names.includes("ModeBook.tsx") && names.includes("modeModel.ts"));
-  for (const name of [...names.map((n) => new URL(n, dir)), new URL("../src/verticals/finance/pages/ModeStudio.tsx", import.meta.url), new URL("../src/verticals/finance/lib/tactics.ts", import.meta.url)]) {
+  for (const name of [...names.map((n) => new URL(n, dir)), new URL("../src/verticals/finance/lib/tactics.ts", import.meta.url)]) {
     const source = fs.readFileSync(name, "utf8");
     assert.doesNotMatch(source, /core\/ai\/pageContext|\buseAiPage\s*\(|\buseAiDraft\s*\(|AiPageProvider/, `${name.pathname} 不能登记页面上下文`);
     assert.doesNotMatch(source, /ledgerUpsert|backend\.ledger|\/ledger\b/, `${name.pathname} 不能写台账`);
   }
+});
+
+test("我的模式：没有模式时三步起步，第一步链到战法库；账本把最近一天的次日计划让给「今天」，回看更早的日子照样列当时的计划", async () => {
+  await withRenderer(async (r) => {
+    const { ModesStart } = await r.load("/src/verticals/finance/tactics/ModesTab.tsx");
+    const html = await router(r, createElement(ModesStart, { onNew: noop }));
+    const t = textOf(html);
+    assert.match(t, /还没有模式。三步起步： 01 挑一条战法 .* 02 组成模式 .* 03 开始记账/);
+    assert.match(html, /href="\/modes\/tactics"[^>]*>去战法库/);
+    assert.match(t, /新建模式/);
+
+    const { ModeBook } = await r.load("/src/verticals/finance/tactics/ModeBook.tsx");
+    const latest = textOf(await router(r, createElement(ModeBook, { book: book(), day: DAY, onDate: noop, onRefresh: noop, plan: false })));
+    assert.match(latest, /当日账本/);
+    assert.doesNotMatch(latest, /次日计划/, "最近一天的计划在「今天」那块");
+    const older = textOf(await router(r, createElement(ModeBook, { book: book(), day: { ...DAY, date: "2026-12-02" }, onDate: noop, onRefresh: noop, plan: false })));
+    assert.match(older, /次日计划.*回看的是当时的计划/);
+  });
 });

@@ -356,13 +356,13 @@ test("报告页的几种状态：回测中（能取消）、已取消、被拒�
     assert.doesNotMatch(cancelled, /胜率|回测出错/);
     const refused = html({ state: "ready", record: record({ status: "refused", stats: null, refused: { reason: "面板 2026-08-07 还没有算派生列", remedy: "先把面板补完再回测" } }, null) });
     assert.match(squash(textOf(refused)), /这次没跑成，没有生成统计。面板2026-08-07还没有算派生列怎么办：先把面板补完再回测/);
-    assert.match(refused, /href="\/modes\?view=tactics&amp;tactic=t1"/);
+    assert.match(refused, /href="\/modes\/tactics\?tactic=t1"/);
     assert.match(view({ state: "ready", record: record({ status: "failed", stats: null, error: "战法回测内部执行失败（KeyError）" }, null) }), /回测出错，没有生成统计。战法回测内部执行失败（KeyError）/);
     const missing = html({ state: "missing", why: "没有这次回测" });
-    assert.match(squash(textOf(missing)), /这份回测没找到：没有这次回测.*回模式研究/);
-    assert.match(missing, /href="\/modes\?view=tactics"/);
+    assert.match(squash(textOf(missing)), /这份回测没找到：没有这次回测.*回战法库/);
+    assert.match(missing, /href="\/modes\/tactics"/);
     const preset = html({ state: "ready", record: record({ owner: { kind: "preset", id: "first_board", version: null } }) });
-    assert.match(preset, /href="\/modes\?view=tactics&amp;preset=first_board"/);
+    assert.match(preset, /href="\/modes\/tactics\?preset=first_board"/);
   });
 });
 
@@ -449,7 +449,7 @@ test("样本明细：翻页状态、筛选计数、读取中和读不到；收�
 
     assert.deepEqual(ui.shownReturn(SAMPLES[0]), { value: -2.98, floating: false });
     assert.deepEqual(ui.shownReturn(SAMPLES[2]), { value: 3.21, floating: true });
-    assert.equal(m.backHref(record()), "/modes?view=tactics&tactic=t1");
+    assert.equal(m.backHref(record()), "/modes/tactics?tactic=t1");
     // 筛选、排序、分页和 CSV 不在页面上再算一遍
     for (const gone of ["selectSamples", "samplesCsv", "pageOf", "csvField", "statusCounts"]) assert.equal(m[gone], undefined, `${gone} 应该只在服务端`);
   });

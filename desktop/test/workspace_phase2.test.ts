@@ -22,7 +22,7 @@ test('actual public navigation retains selected job/run; return UI suppresses le
   const {WorkspaceNavigation}=await r.load('/src/verticals/finance/components/WorkspaceNavigation.tsx');
   const {WorkspaceJourney}=await r.load('/src/verticals/finance/components/WorkspaceJourney.tsx');
   const render=(route:string,C:any)=>r.html(()=>createElement(MemoryRouter,{initialEntries:[route]},createElement(C)),{});
-  for(const route of ['/modes?run=R1','/backtest?job=taskA&mode=m1&version=2','/observations?id=O1&thesis=T1&symbol=600001']){
+  for(const route of ['/my-reports?report=R1','/notes?id=N1']){
    const html=render(route,WorkspaceNavigation);const current=links(html).find(h=>url(h).pathname===url(route).pathname)!;
    assert.ok(sameWorkspaceLocation(current,route));assert.equal(url(current).searchParams.has('returnTo'),false);
   }
@@ -30,7 +30,7 @@ test('actual public navigation retains selected job/run; return UI suppresses le
   assert.doesNotMatch(textOf(self),/返回盯盘/);
  });
 });
-test('migrated history row and mode sample links carry exact row target and source identity',async()=>{
+test('migrated history row links carry exact row target and source identity',async()=>{
  await withRenderer(async r=>{
   const {MemoryRouter}=await r.load('react-router-dom');
   const {HistoryView}=await r.load('/src/verticals/finance/shortline/HistoryTab.tsx');
@@ -38,11 +38,6 @@ test('migrated history row and mode sample links carry exact row target and sour
   const html=r.html(()=>createElement(MemoryRouter,{initialEntries:['/shortline/history?date=2026-10-09&symbol=600001']},createElement(HistoryView,{r:fx.history})),{});
   const dates=links(html).filter(h=>url(h).pathname==='/shortline');assert.ok(dates.length>0);
   for(const href of dates){const next=url(href);assert.equal(next.searchParams.get('symbol'),'600001');assert.equal(next.searchParams.get('returnTo'),'/shortline/history?symbol=600001&date=2026-10-09');assert.ok(next.searchParams.get('date'));}
-  const {ModeRunReport}=await r.load('/src/verticals/finance/pages/ModeStudio.tsx');
-  const run={id:'R1',created_at:'2026-11-16T03:00:00Z',combination:{name:'合成',version:2},rules:[],results:[],samples:[{symbol:'600002',name:'合成股票',rule:'rule',status:'missing',checks:[]}],added:[],removed:[],previous_id:null};
-  const report=r.html(()=>createElement(MemoryRouter,{initialEntries:['/modes?run=R1&symbol=600001&date=2026-11-16']},createElement(ModeRunReport,{run})),{});
-  const stock=url(links(report).find(h=>url(h).pathname==='/workbench')!);
-  assert.equal(stock.searchParams.get('symbol'),'600002');assert.equal(stock.searchParams.get('date'),'2026-11-16');assert.equal(url(stock.searchParams.get('returnTo')!).searchParams.get('run'),'R1');
  });
 });
 test('JourneyLink context uses actual business date while explicit destination remains authoritative',async()=>{

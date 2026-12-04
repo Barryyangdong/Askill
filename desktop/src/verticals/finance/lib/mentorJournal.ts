@@ -51,13 +51,13 @@ export function writeJournal(id: string, date: string | undefined, signal?: Abor
 
 // ── 以下只管怎么摆，不改手记内容 ──
 
-/** 模式卡标题往往带括号或冒号后的补充；徽章和模式带只放前半截，全名留给悬停和展开区 */
+/** 常用打法的标题往往带括号或冒号后的补充；徽章和模式带只放前半截，全名留给悬停和展开区 */
 export function shortModeTitle(title: string): string {
   const cut = title.split(/[（(：:]/)[0]!.trim();
   return cut.length >= 2 ? cut : title;
 }
 
-/** 默认展开哪张卡：按档案顺序第一张「差一步」或「条件齐」的；都不适用就第一张 */
+/** 默认展开哪条打法：按档案顺序第一条「差一步」或「条件齐」的；都不适用就第一条 */
 export function defaultMode<T extends {fit: ModeFit}>(modes: T[]): T | undefined {
   return modes.find(m => m.fit !== '不适用') ?? modes[0];
 }

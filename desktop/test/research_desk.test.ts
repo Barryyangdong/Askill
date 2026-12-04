@@ -47,45 +47,26 @@ test("产业信号独立页撤掉：旧地址跳到 AI 算力的信号视图；�
   });
 });
 
-test("模式研究：战法、模式和观察三个视图；观察里经典战法和我的规则都在，条件只在条件筛选里写，能存成模式规则", async () => {
+test("模式一级：我的模式和战法库是两页，页头一句话说明；没有三段切换，也没有观察、经典战法和条件筛选", async () => {
   await withRenderer(async (r) => {
-    const home = await page(r, "/modes", "/src/verticals/finance/pages/ModeStudio.tsx", "ModeStudio");
-    assert.match(home, /模式研究/);
-    assert.match(home, /战法 模式 观察/, "分段是「战法 / 模式 / 观察」");
-    assert.match(home, /正在读取战法/, "默认落到战法");
-    assert.doesNotMatch(home, /正在读取自定义模式与版本|正在读取模式…/, "默认不在观察");
+    const mine = await page(r, "/modes", "/src/verticals/finance/tactics/ModesRoute.tsx", "ModesRoute");
+    assert.match(mine, /我的模式/);
+    assert.match(mine, /模式 = 几条战法 \+ 仓位和风控，按规则自动记账的虚拟账户/);
+    assert.match(mine, /正在读取模式…/);
+    assert.doesNotMatch(mine, /战法 模式 观察|我的规则|观察快照|经典战法|盘中自动留存/);
 
-    // 观察：原来的「我的规则」和三条「经典战法」都还在；旧地址 view=patterns / view=rules 落到这里
-    for (const path of ["/modes?view=watch", "/modes?view=patterns", "/modes?view=rules"]) {
-      const watch = await page(r, path, "/src/verticals/finance/pages/ModeStudio.tsx", "ModeStudio");
-      assert.match(watch, /我的规则/, path);
-      assert.match(watch, /正在读取自定义模式与版本/, path);
-      assert.match(watch, /经典战法/, path);
-      assert.match(watch, /正在读取模式…/, `${path}：经典战法的面板在加载`);
-      assert.doesNotMatch(watch, /正在读取战法/, path);
-      assert.doesNotMatch(watch, /保存规则版本|一句话生成条件草稿/, "模式研究里不再有第二套条件表单");
-    }
+    const lib = await page(r, "/modes/tactics", "/src/verticals/finance/tactics/ModesRoute.tsx", "TacticsRoute");
+    assert.match(lib, /战法库/);
+    assert.match(lib, /战法是一条买卖规则/);
+    assert.match(lib, /正在读取战法…/);
+    assert.match(lib, /规则写不出来？ ?去 AI 回测问/);
+    assert.doesNotMatch(lib, /战法 模式 观察|经典战法|条件筛选/);
 
-    const screen = await page(r, "/candidates", "/src/verticals/finance/pages/Candidates.tsx", "Candidates");
-    assert.match(screen, /条件筛选/);
-    assert.match(screen, /填进条件/);
-    assert.match(screen, /存成模式规则/);
-    assert.match(screen, /开始核对/);
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { TacticsRoute } = await r.load("/src/verticals/finance/tactics/ModesRoute.tsx");
+    const html = r.html(() => createElement(MemoryRouter, { initialEntries: ["/modes/tactics"] }, createElement(TacticsRoute)), {});
+    assert.match(html, /href="\/backtest"/, "页脚链到 AI 回测");
   });
-});
-
-test("规则条件和筛选表单互转不丢字段，条件写成一行人话", async () => {
-  const c = await import("../src/verticals/finance/lib/candidates.ts");
-  const m = await import("../src/verticals/finance/lib/modeStudio.ts");
-  const query = { universe: "hs300", exclude_st: "1", amount_min: "1", volume_ratio_min: "1.5", change_pct_max: "-3" };
-  const form = c.modeQueryToForm(query);
-  assert.equal(form.universe, "hs300");
-  assert.equal(form.ranges.amount.min, "1");
-  assert.deepEqual(c.formToModeQuery(form), query);
-  assert.equal(c.formToModeQuery({ ...form, excludeSt: false }).exclude_st, "0");
-  assert.equal(m.describeModeQuery(query), "沪深300 · 非 ST · 涨跌幅（%） ≤ -3 · 量比 ≥ 1.5 · 成交额（亿元） ≥ 1");
-  const rules = [{ id: "a", version: 1 }, { id: "a", version: 2 }, { id: "b", version: 1 }] as any;
-  assert.deepEqual(m.latestRules(rules).map((x: any) => `${x.id}${x.version}`), ["a2", "b1"]);
 });
 
 test("资料库：研报资料和研究记录挂同一排子导航；研报页首屏是列表读取状态，上传收进顶栏按钮", async () => {
@@ -96,8 +77,10 @@ test("资料库：研报资料和研究记录挂同一排子导航；研报页�
       const nav = textOf(r.html(() => createElement(MemoryRouter, { initialEntries: [path] }, createElement(WorkspaceNavigation)), {}));
       assert.match(nav, /研报资料.*研究记录/);
     }
-    const modes = textOf(r.html(() => createElement(MemoryRouter, { initialEntries: ["/modes"] }, createElement(WorkspaceNavigation)), {}));
-    assert.match(modes, /模式研究.*条件筛选.*历史验证/);
+    for (const path of ["/modes", "/modes/tactics", "/backtest", "/observations"]) {
+      const none = textOf(r.html(() => createElement(MemoryRouter, { initialEntries: [path] }, createElement(WorkspaceNavigation)), {}));
+      assert.equal(none, "", `${path}：模式那排子导航删了，侧栏「模式」一级已经列全`);
+    }
 
     const reports = await page(r, "/my-reports", "/src/verticals/finance/pages/MyReports.tsx", "MyReports");
     assert.match(reports, /研报资料/);

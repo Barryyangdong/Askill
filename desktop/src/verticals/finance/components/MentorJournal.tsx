@@ -49,7 +49,7 @@ function Hero({entry, persona, versions, ctx}: {entry: JournalEntry; persona: Jo
     {coreRest && <p className="mh-sub"><Prose text={coreRest} ctx={ctx}/></p>}
     <ul className="mh-chips" aria-label="要点">
       <li><span className="num">{r.watch.length}</span> 只在盯</li>
-      <li>{ready > 0 && <><span className="num">{ready}</span> 张卡条件齐{near > 0 && ' · '}</>}{near > 0 && <><span className="num">{near}</span> 张卡差一步</>}{!ready && !near && '没有用得上的模式卡'}</li>
+      <li>{ready > 0 && <><span className="num">{ready}</span> 条打法条件齐{near > 0 && ' · '}</>}{near > 0 && <><span className="num">{near}</span> 条打法差一步</>}{!ready && !near && '没有用得上的常用打法'}</li>
       {entry.unverified.length
         ? <li data-tone="warn" role="note"><TriangleAlert size={12} strokeWidth={1.75} aria-hidden="true"/><span className="num">{entry.unverified.length}</span> 个数字没核对上</li>
         : <li><Check size={12} strokeWidth={1.75} aria-hidden="true"/>数字已逐个核对</li>}
@@ -117,12 +117,12 @@ function Conditions({label, mark, items, empty, ctx}: {label: string; mark: 'hav
   </div>;
 }
 
-/** 模式适配：每张卡一块，按档案顺序；块里是状态和「已满足 n / 共 m」的分段进度，点一块在下面对照 */
+/** 模式适配：每条常用打法一块，按档案顺序；块里是状态和「已满足 n / 共 m」的分段进度，点一块在下面对照 */
 function ModeBand({modes, modeTitle, ctx}: {modes: JournalReading['modes']; modeTitle: (id: string) => string; ctx: ProseContext}) {
   const [picked, setPicked] = useState(() => defaultMode(modes)?.modeId ?? '');
   const id = useId();
   const current = modes.find(m => m.modeId === picked) ?? modes[0];
-  if (!current) return <p className="mh-empty mh-pad">这篇没过模式卡。</p>;
+  if (!current) return <p className="mh-empty mh-pad">这篇没过常用打法。</p>;
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (isImeComposing(e)) return;
     const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
@@ -133,7 +133,7 @@ function ModeBand({modes, modeTitle, ctx}: {modes: JournalReading['modes']; mode
     e.currentTarget.querySelector<HTMLElement>(`[data-mode="${next.modeId}"]`)?.focus();
   }
   return <>
-    <div className="mh-fits" role="tablist" aria-label="模式卡" onKeyDown={onKeyDown}>
+    <div className="mh-fits" role="tablist" aria-label="常用打法" onKeyDown={onKeyDown}>
       {modes.map(m => {
         const Icon = FIT_ICON[m.fit];
         const on = m === current;
@@ -166,7 +166,7 @@ function Reading({entry, persona, versions, codes, quotes}: {
 }) {
   const r = entry.reading;
   const ctx: ProseContext = {flagged: new Set(entry.unverified), codes, stocks: r.watch.map(w => w.stock), date: entry.date};
-  const modeTitle = (id: string) => persona.modes.find(m => m.id === id)?.title ?? '档案里没有这张卡';
+  const modeTitle = (id: string) => persona.modes.find(m => m.id === id)?.title ?? '档案里没有这条打法';
   // 模式块按档案里的顺序排，每天位置不变；档案外的卡排最后
   const rank = (id: string) => { const i = persona.modes.findIndex(m => m.id === id); return i < 0 ? persona.modes.length : i; };
   const modes = [...r.modes].sort((a, b) => rank(a.modeId) - rank(b.modeId));
@@ -204,7 +204,7 @@ function Reading({entry, persona, versions, codes, quotes}: {
     </Block>
 
     <Block title="模式适配" count={`${modes.filter(m => m.fit !== '不适用').length}/${modes.length}`}
-      tip={<InfoTip label="模式适配说明">把他的每张模式卡拿到今天的盘面上过一遍：条件齐、差一步，还是不适用。</InfoTip>}>
+      tip={<InfoTip label="模式适配说明">把他的每条常用打法拿到今天的盘面上过一遍：条件齐、差一步，还是不适用。</InfoTip>}>
       <ModeBand key={entry.id} modes={modes} modeTitle={modeTitle} ctx={ctx}/>
     </Block>
 
@@ -290,7 +290,7 @@ export function MentorJournalView({mentorName, list, date, latestDate, aiReady, 
     </header>
 
     {busy && <section className="mh-block mh-pad mh-pending" aria-label="正在生成">
-      <p>{mentorName}正在看{date ? <> <span className="num">{date}</span> </> : '最近一个交易日'}的盘：读当日盘面，逐张过模式卡，写完再核对数字。</p>
+      <p>{mentorName}正在看{date ? <> <span className="num">{date}</span> </> : '最近一个交易日'}的盘：读当日盘面，逐条过常用打法，写完再核对数字。</p>
       {busySince !== undefined && <JournalWait since={busySince} brain={brain}/>}
       <DataState loading skeleton="text" rows={4} source="AI"/>
     </section>}

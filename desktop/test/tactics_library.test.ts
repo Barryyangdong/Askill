@@ -181,6 +181,8 @@ test("选中哪条：地址里指名的优先；没指名时先我的、没有�
     assert.deepEqual(resolveSelection(v, new URLSearchParams("preset=second_board")), { tab: "preset", selected: { kind: "preset", id: "second_board" } });
     assert.deepEqual(resolveSelection(v, new URLSearchParams("tactic=t3&preset=second_board")), { tab: "mine", selected: { kind: "mine", id: "t3" } });
     assert.deepEqual(resolveSelection(v, new URLSearchParams("tactic=deleted")), { tab: "mine", selected: { kind: "mine", id: "t1" } }, "指名的那条删了：回到第一条");
+    assert.deepEqual(resolveSelection({ ...v, migrated_rules: { r9: "t3" } }, new URLSearchParams("rule=r9")), { tab: "mine", selected: { kind: "mine", id: "t3" } }, "旧条件筛选「修订规则」：落到迁过来的战法");
+    assert.deepEqual(resolveSelection(v, new URLSearchParams("rule=r9")), { tab: "mine", selected: { kind: "mine", id: "t1" } }, "没迁过的规则：回到第一条");
     assert.deepEqual(resolveSelection(view({ tactics: [] }), new URLSearchParams("")), { tab: "preset", selected: { kind: "preset", id: "first_board" } });
     assert.deepEqual(resolveSelection(view({ tactics: [] }), new URLSearchParams("lib=mine")), { tab: "mine", selected: null });
     assert.equal(targetOf(v, { kind: "mine", id: "t2" }).tactic.name, "冰点试错");
@@ -242,31 +244,24 @@ test("战法库拖动排序：往下拖落在目标后面，往上拖落在目�
   });
 });
 
-test("模式研究：分段是「战法 / 模式 / 观察」，默认落在战法；带 m 的落到模式；旧地址落到观察，经典战法和我的规则都还在", async () => {
+test("模式一级的两页：/modes 是我的模式，/modes/tactics 是战法库；/modes 带旧参数时先跳到新地址（不渲染旧页面）", async () => {
   await withRenderer(async (r) => {
     const { MemoryRouter } = await r.load("react-router-dom");
-    const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
-    const { ModeStudio } = await r.load("/src/verticals/finance/pages/ModeStudio.tsx");
-    const page = (path: string) => textOf(r.html(() => createElement(MemoryRouter, { initialEntries: [path] }, createElement(AiPageProvider, null, createElement(ModeStudio))), {}));
-    const home = page("/modes");
-    assert.match(home, /模式研究/);
-    assert.match(home, /战法 模式 观察/);
-    assert.match(home, /正在读取战法/, "默认落在战法");
-    assert.doesNotMatch(home, /正在读取自定义模式与版本/);
-    for (const old of ["/modes?view=rules", "/modes?view=patterns", "/modes?pattern=leader", "/modes?run=abc", "/modes?view=watch"]) {
-      const watch = page(old);
-      assert.match(watch, /我的规则/, old);
-      assert.match(watch, /经典战法/, old);
-      assert.match(watch, /正在读取自定义模式与版本/, old);
-      assert.doesNotMatch(watch, /正在读取战法/, old);
+    const { ModesRoute, TacticsRoute } = await r.load("/src/verticals/finance/tactics/ModesRoute.tsx");
+    const page = (path: string, C: unknown) => textOf(r.html(() => createElement(MemoryRouter, { initialEntries: [path] }, createElement(C as never)), {}));
+    for (const path of ["/modes", "/modes?m=6f1c2a34-0000-4000-8000-000000000001"]) {
+      const mine = page(path, ModesRoute);
+      assert.match(mine, /我的模式/, path);
+      assert.match(mine, /正在读取模式…/, path);
+      assert.doesNotMatch(mine, /正在读取战法|战法 模式 观察|我的规则|经典战法/, path);
     }
-    assert.match(page("/modes?tactic=t1"), /正在读取战法/);
-    for (const path of ["/modes?view=modes", "/modes?m=6f1c2a34-0000-4000-8000-000000000001"]) {
-      const modes = page(path);
-      assert.match(modes, /正在读取模式…/, path);
-      assert.doesNotMatch(modes, /正在读取战法|正在读取自定义模式与版本/, path);
+    for (const old of ["/modes?view=rules", "/modes?view=patterns", "/modes?pattern=leader", "/modes?run=abc", "/modes?view=watch", "/modes?view=tactics&tactic=t1", "/modes?mode=abc"]) {
+      assert.equal(page(old, ModesRoute), "", `${old}：先跳走，不渲染`);
     }
-    assert.match(page("/modes?mode=abc"), /正在读取自定义模式与版本/, "旧地址里的 mode 是观察组合，仍落到观察");
+    const lib = page("/modes/tactics?tactic=t1", TacticsRoute);
+    assert.match(lib, /战法库/);
+    assert.match(lib, /正在读取战法/);
+    assert.doesNotMatch(lib, /正在读取模式…/);
   });
 });
 

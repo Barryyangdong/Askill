@@ -6,7 +6,6 @@ import { withRenderer } from "./helpers/render.ts";
 import { PERSONAL_TRADES_TO_AI } from "../src/verticals/finance/lib/brand.ts";
 import { PERSONAL_DATA_WITHHELD } from "../src/verticals/finance/lib/privacy.ts";
 import { aiVisibleEvents, aiVisibleGaps, type CalendarEvent, type CalendarResult } from "../src/verticals/finance/lib/calendar.ts";
-import type { CandidateResult } from "../src/verticals/finance/lib/candidates.ts";
 
 test("本仓库不把持仓发给 AI", () => {
   assert.equal(PERSONAL_TRADES_TO_AI, false);
@@ -19,28 +18,6 @@ test("持仓页登记给 AI 的只有一段说明,没有任何持仓数据", asy
   const got = portfolioAiContext(full);
   assert.equal(got, PERSONAL_DATA_WITHHELD);
   for (const s of ["000001", "平安银行", "1000", "12.34", "2000"]) assert.equal(got.includes(s), false, s);
-});
-
-const cand = (id: string): CandidateResult => ({
-  universe: { id, label: id === "position" ? "我的持仓" : "我的自选", size: 2, as_of: null, source: "台账" },
-  quotes: { source: "腾讯行情", fetched_at: "2026-10-11 10:00", cached: false },
-  conditions: [{ id: "pb", label: "市净率 ≤ 1.5", source: "腾讯" }],
-  rows: [
-    { symbol: "600036", name: "招商银行", verdict: "met", checks: [{ id: "pb", state: "met", value: 0.9, shown: "0.90" }] },
-    { symbol: "000001", name: "平安银行", verdict: "missing", checks: [{ id: "pb", state: "missing", value: null, shown: "—" }] },
-  ],
-  counts: { met: 1, missing: 1, unmet: 0 }, generated_at: "", gaps: ["腾讯行情没有返回 1 只:000001(代码可能已变更)"],
-});
-
-test("候选池范围是「我的持仓」时,给 AI 的上下文不列代码、不列缺口;自选照常列", async () => {
-  const { candidatesAiContext } = await withRenderer((r) => r.load("/src/verticals/finance/pages/Candidates.tsx"));
-  const held: string = candidatesAiContext(cand("position"));
-  for (const s of ["600036", "招商银行", "000001", "平安银行"]) assert.equal(held.includes(s), false, s);
-  assert.match(held, /不发给 AI/);
-  assert.match(held, /全部满足 1 只/);
-  const watch: string = candidatesAiContext(cand("watch"));
-  assert.match(watch, /600036 招商银行/);
-  assert.match(watch, /没取到:腾讯行情没有返回 1 只:000001/);
 });
 
 const ev = (kind: CalendarEvent["kind"], symbol: string | null, title: string): CalendarEvent =>

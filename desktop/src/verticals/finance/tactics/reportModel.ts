@@ -136,7 +136,7 @@ export function ownerLabel(record: Pick<RunRecord, "owner">): string {
 
 export function backHref(record: Pick<RunRecord, "owner">): string {
   const id = encodeURIComponent(record.owner.id);
-  return record.owner.kind === "tactic" ? `/modes?view=tactics&tactic=${id}` : `/modes?view=tactics&preset=${id}`;
+  return record.owner.kind === "tactic" ? `/modes/tactics?tactic=${id}` : `/modes/tactics?preset=${id}`;
 }
 
 /** 请求的区间被面板覆盖范围夹过 */

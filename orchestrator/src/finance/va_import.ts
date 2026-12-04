@@ -439,11 +439,11 @@ function planModes(ctx: ServiceContext, dir: string, snap: ReturnType<typeof led
   const out: Record<string, unknown>[] = [];
   for (const c of r.value.cards as unknown[]) {
     g.found++;
-    if (!isObj(c)) { g.skipped.push({ what: "一张卡", why: "格式不对" }); continue; }
+    if (!isObj(c)) { g.skipped.push({ what: "一条打法", why: "格式不对" }); continue; }
     const name = str(c.name, MODE_NAME_MAX);
     const id = str(c.id);
     const key = `va:mode:${id}`;
-    if (!/^[0-9A-Za-z_-]{1,40}$/.test(id)) { g.skipped.push({ what: name || "一张卡", why: "没有卡片编号,没法防重复导入" }); continue; }
+    if (!/^[0-9A-Za-z_-]{1,40}$/.test(id)) { g.skipped.push({ what: name || "一条打法", why: "没有卡片编号,没法防重复导入" }); continue; }
     if (done.has(key)) { g.already++; continue; }
     const cardPb = str(c.playbook);
     const versions = (Array.isArray(c.versions) ? c.versions : []).filter(isObj).map((v) => ({
@@ -456,7 +456,7 @@ function planModes(ctx: ServiceContext, dir: string, snap: ReturnType<typeof led
     }));
     if (versions.length > MODE_VERSIONS_MAX) { g.skipped.push({ what: name, why: `版本超过 ${MODE_VERSIONS_MAX} 个` }); continue; }
     const rec = { name, playbook: cardPb, versions, migrated_from: key };
-    if (!checked(ctx, MODE_KIND, rec, name || "一张卡", g)) continue;
+    if (!checked(ctx, MODE_KIND, rec, name || "一条打法", g)) continue;
     out.push(rec);
     g.add++;
   }
@@ -838,7 +838,7 @@ export function planImport(ctx: ServiceContext, dir: string, now = new Date()): 
 
 function planImportIn(ctx: ServiceContext, dir: string, now: Date): ImportPlan {
   const snap = ledgerSnapshot(ctx);
-  const gj = group("journal", "交易记录"), gs = group("settings", "交易日志设置"), gm = group("modes", "模式卡");
+  const gj = group("journal", "交易记录"), gs = group("settings", "交易日志设置"), gm = group("modes", "打法（旧版叫模式卡）");
   const gr = group("reviews", "AI 复盘"), gv = group("verification", "明日验证条件"), gi = group("intraday", "盘中快照"), gd = group("deepdive", "个股深挖");
   const journal = planJournal(ctx, dir, snap, gj);
   const settings = planSettings(ctx, dir, snap, gs);
@@ -879,7 +879,7 @@ export interface ImportResult extends ImportPreview {
 }
 
 const KIND_LABELS: Record<string, string> = {
-  trade: "交易流水", journal_tag: "交易标注", journal_settings: "交易日志设置", [MODE_KIND]: "模式卡",
+  trade: "交易流水", journal_tag: "交易标注", journal_settings: "交易日志设置", [MODE_KIND]: "打法（旧版叫模式卡）",
   shortline_review: "AI 复盘", verification: "明日验证条件", note: "研究记录",
 };
 
@@ -897,7 +897,7 @@ function backup(ctx: ServiceContext, now: Date, kinds: readonly string[], snapsh
   const lines = [
     `# ${VA_IMPORT_BACKUP_PREFIX}`, "",
     `时间:${at.day} ${at.hm}(${SCHEDULE_TZ})`,
-    "原因:从旧版导入数据(交易日志、模式卡、AI 复盘、明日验证、个股深挖等)", "",
+    "原因:从旧版导入数据(交易日志、打法、AI 复盘、明日验证、个股深挖等)", "",
     "这个文件夹里是导入前的台账内容(从数据库导出,文件格式与旧版相同):",
     ...copied.map((k) => `- ${k}.json:${KIND_LABELS[k] ?? k}`),
     ...(absent.length ? [`- 导入前还没有记录(空文件):${absent.map((k) => `${k}.json(${KIND_LABELS[k] ?? k})`).join("、")}`] : []),

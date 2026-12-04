@@ -115,7 +115,7 @@ export function strategyHref(link: { kind: "tactic" | "preset"; id: string; run_
   if (!link) return null;
   if (link.run_id) return { to: `/modes/report/${encodeURIComponent(link.run_id)}`, report: true };
   const id = encodeURIComponent(link.id);
-  return { to: link.kind === "tactic" ? `/modes?view=tactics&tactic=${id}` : `/modes?view=tactics&preset=${id}`, report: false };
+  return { to: link.kind === "tactic" ? `/modes/tactics?tactic=${id}` : `/modes/tactics?preset=${id}`, report: false };
 }
 
 /** 一笔分红送转写成一句：「每 10 股派 3 元，记进现金 1,200 元；送转 400 股」 */

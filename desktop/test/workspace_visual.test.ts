@@ -6,14 +6,15 @@ import { PRODUCT_NAME, REPO_URL } from "../src/verticals/finance/lib/brand.ts";
 import { NAV_SECTIONS } from "../src/verticals/finance/lib/nav.ts";
 
 const read = (p: string) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
-test("六项主导航与设置归属正确，保留真实 AI 入口", () => {
+test("七项主导航与设置归属正确，保留真实 AI 入口", () => {
   const layout = read("verticals/finance/components/layout/Layout.tsx");
   // 2026-10 Simon：左侧栏目太多要合并成两级（方案与 Codex gpt-6-astra 讨论定稿）；
   // 10-09 Simon 重排：先看自己的股票（首页）→ 复盘 → 产业资讯 → 产业研究 → 研究工具（候选池放最后）
   // 10-10 Vibe AStock 偏短线：复盘一组，情绪复盘排第一；首页和复盘之间加盯盘一组
   // 10-10 复盘后面接交易日志（一个页面，页内分页），复完盘对照自己的单子
   // 2026-11 体验重构：按交易日节奏 今日 → 复盘 → 个股 → 研究 → 人物 → 我的；选手分析与游资蒸馏并入「人物」
-  assert.deepEqual(NAV_SECTIONS.map((s) => s.label), ["今日", "复盘", "个股", "研究", "人物", "我的", "设置"]);
+  // 2026-12-04「模式」升为一级，放在复盘后面：盘后复盘完接着看模式明天怎么做
+  assert.deepEqual(NAV_SECTIONS.map((s) => s.label), ["今日", "复盘", "模式", "个股", "研究", "人物", "我的", "设置"]);
   assert.deepEqual(NAV_SECTIONS.find(s => s.label === "人物")!.pages.map(p => p.to), ["/distillation", "/player-analysis"]);
   assert.deepEqual(NAV_SECTIONS.filter((s) => s.pinned).map((s) => s.label), ["设置"]);
   assert.match(layout, /\{MAIN_SECTIONS\.map\(renderSection\)\}[\s\S]*?\{PINNED_SECTIONS\.map\(renderSection\)\}/, "接入 AI 在导航下面单独一块，不随导航滚动");

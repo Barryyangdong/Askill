@@ -6,7 +6,7 @@ import { MonitorStatus } from "../components/MonitorStatus";
 import { normalizeMarketSymbol } from "../lib/marketSymbol";
 import { usePrivacyMode } from "../hooks/usePrivacyMode";
 import { maskPrivateText } from "../lib/privacy";
-import {createPatternSourceLoader, patternPlan} from "../lib/patternPlan";
+import {PATTERN_PRESETS} from "../lib/modeRoutes";
 import {recordSource, recordSourceHref} from "../lib/recordSource";
 import {workspaceReturn} from "../lib/workspaceJourney";
 import {JourneyLink} from "../components/JourneyLink";
@@ -78,36 +78,22 @@ function StatementEditor({ record, disabled, onSaved, onConflict }: {
 
 export function Observations(){
   const [params]=useSearchParams();
-  return <ObservationPlan key={['id','symbol','run','pattern','thesis'].map(key=>params.get(key)??'').join(':')} />;
+  return <ObservationPlan key={['id','symbol','thesis'].map(key=>params.get(key)??'').join(':')} />;
 }
 function ObservationPlan(){
   const [params]=useSearchParams();const [symbol,setSymbol]=useState(params.get("symbol")??"");const [statement,setStatement]=useState("");
   const [metric,setMetric]=useState("price");const [operator,setOperator]=useState("gte");const [threshold,setThreshold]=useState("");const [due,setDue]=useState("");const [automatic,setAutomatic]=useState(false);const [thesisId,setThesisId]=useState(params.get("thesis")??"");
   const [records,setRecords]=useState<LedgerRecord[]>([]);const [theses,setTheses]=useState<LedgerRecord[]>([]);const [checks,setChecks]=useState<Record<string,{status:string;reason?:string;checked_at:string}>>({});
   const [error,setError]=useState("");const [busy,setBusy]=useState(false);const {on:hide}=usePrivacyMode();
-  const [source,setSource]=useState<NonNullable<ReturnType<typeof patternPlan>>['source']|null>(null);
-  const [recordsReady,setRecordsReady]=useState(false);const [loadError,setLoadError]=useState("");const [sourceLoading,setSourceLoading]=useState(false);const [saved,setSaved]=useState("");const [savedId,setSavedId]=useState("");const [loading,setLoading]=useState(true);
+  const [recordsReady,setRecordsReady]=useState(false);const [loadError,setLoadError]=useState("");const [saved,setSaved]=useState("");const [savedId,setSavedId]=useState("");const [loading,setLoading]=useState(true);
   const [sourceSupported,setSourceSupported]=useState(false);
-  // 带着股票 / 候选 / 论点来的是来新建的：表单直接打开；否则先看列表，点「新建观察计划」再打开
-  const [formOpen,setFormOpen]=useState(()=>['symbol','run','thesis','pattern'].some(k=>!!params.get(k)));
+  // 带着股票 / 论点来的是来新建的：表单直接打开；否则先看列表，点「新建观察计划」再打开
+  const [formOpen,setFormOpen]=useState(()=>['symbol','thesis'].some(k=>!!params.get(k)));
   const [scope,setScopeState]=useState<StatusScope>(()=>{const v=storageGet(SCOPE_KEY);return STATUS_SCOPES.some(s=>s.key===v)?v as StatusScope:"pending";});
   const setScope=(v:StatusScope)=>{setScopeState(v);storageSet(SCOPE_KEY,v);};
   const today=beijingDay();
   const returnTo=workspaceReturn(params.get("returnTo"));
-  const [sourceError,setSourceError]=useState("");const statementEdited=useRef(false);
-  const runId=params.get('run')??'';const requestedSymbol=params.get('symbol')??'';const pattern=params.get('pattern')??'';
-  const sourceLoader=useRef<ReturnType<typeof createPatternSourceLoader>|null>(null);
-  useEffect(()=>{
-    if(!runId)return;
-    const loader=createPatternSourceLoader(()=>backend.patternLab(),state=>{
-      setSourceLoading(state.status==='loading');
-      if(state.status==='loading'){setSourceError('');return;}
-      if(state.status==='ready'){setSource(state.draft.source);if(!statementEdited.current)setStatement(state.draft.statement);setSourceError('');return;}
-      setSource(null);setSourceError(state.status==='missing'?'原始候选记录不存在或不匹配，请回到模式重新选择。':'候选来源读取失败，请重试。');
-    });
-    sourceLoader.current=loader;void loader.load(runId,requestedSymbol,pattern);
-    return()=>{loader.dispose();sourceLoader.current=null;};
-  },[runId,requestedSymbol,pattern]);
+  const requestedSymbol=params.get('symbol')??'';
   const requestedId=params.get("id");
   const savedQuery = new URLSearchParams({ id: savedId });
   if (returnTo) savedQuery.set("returnTo", returnTo);
@@ -129,9 +115,8 @@ function ObservationPlan(){
       element?.focus();
     }
   }, [recordsReady, requestedId]);
-  // 地址指定了范围（某只股票 / 某个模式 / 某一条）时按它，状态筛选只管没指定时的全部列表
-  const inRange = (r: LedgerRecord) => (!pattern || (r.pattern_source as {pattern?: string} | undefined)?.pattern === pattern)
-    && (!requestedSymbol || r.symbol === normalizeMarketSymbol(requestedSymbol));
+  // 地址指定了范围（某只股票 / 某一条）时按它，状态筛选只管没指定时的全部列表
+  const inRange = (r: LedgerRecord) => !requestedSymbol || r.symbol === normalizeMarketSymbol(requestedSymbol);
   const ranged = records.filter(r => !requestedId && inRange(r));
   const counts = Object.fromEntries(STATUS_SCOPES.map(s => [s.key, s.key === "all" ? ranged.length : ranged.filter(r => statusOf(r) === s.key).length])) as Record<StatusScope, number>;
   const visible = sortPlans(records.filter(r => {
@@ -166,31 +151,26 @@ function ObservationPlan(){
         <button type="button" className="ms-btn" disabled={loading||busy} onClick={()=>void load()}><RefreshCw/>刷新核验结果</button>
       </>}/><MonitorStatus/>
     {returnTo&&<p className="mb-3 text-xs"><Link className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={returnTo}>← 返回来源</Link>{!sourceSupported&&recordsReady&&<span className="ml-2 text-muted-foreground">当前服务不支持保存来源。</span>}</p>}
-    {pattern&&<p className="mb-3 text-xs"><Link className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={`/modes?pattern=${encodeURIComponent(pattern)}`}>← 返回当前模式选候选</Link><Link className="ml-4 text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to="/observations">查看全部计划</Link></p>}
     {requestedId&&recordsReady&&!loadError&&!visible.length&&<p role="status">原计划已删除或无法定位；未选择同股其他计划。</p>}
-    {sourceLoading&&<p role="status">正在读取原始候选…</p>}
-    {sourceError&&<p role="alert" className="mb-3 text-sm text-warning">{sourceError} <button type="button" className="underline" onClick={()=>void sourceLoader.current?.load(runId,requestedSymbol,pattern)}>重新读取候选来源</button></p>}
-    {source&&<div className="mb-3 rounded border border-border p-3 text-xs">来自 {source.name} · v{source.version} · 样本日 {source.sample_date}<p className="mt-2 text-muted-foreground">{source.reason}</p><p className="mt-2">计划默认人工复核；需要自动提醒时，请另设行情条件。</p></div>}
-    {(!pattern||runId)&&<form id="observation-form" hidden={!formOpen} className="panel mb-4 grid gap-3 p-4 sm:grid-cols-2" onSubmit={async e=>{
+    <form id="observation-form" hidden={!formOpen} className="panel mb-4 grid gap-3 p-4 sm:grid-cols-2" onSubmit={async e=>{
       e.preventDefault();
-      if(writing.current||busy||hide||loading||!recordsReady||loadError||sourceLoading||(runId&&!source))return;
+      if(writing.current||busy||hide||loading||!recordsReady||loadError)return;
       setSaved("");setSavedId("");setError("");
       const code=normalizeMarketSymbol(symbol);
       if(!code){setError("股票代码无效，请核对后再保存。");symbolInput.current?.focus();return;}
       if(!statement.trim()){setError("请填写观察内容。");statementInput.current?.focus();return;}
       if(automatic&&(!/^\d{6}$/.test(code)||!threshold.trim()||!Number.isFinite(Number(threshold)))){setError("自动核验需要 A 股代码与有效数值。");(!/^\d{6}$/.test(code)?symbolInput:thresholdInput).current?.focus();return;}
       if(thesisId&&!theses.some(t=>t.id===thesisId&&t.symbol===code)){setError("关联论点与股票不匹配，请重新选择。");thesisInput.current?.focus();return;}
-      if(source&&records.some(r=>r.symbol===code&&r.status==='pending'&&(r.pattern_source as {run_id?:string}|undefined)?.run_id===source.run_id)){setError('这只股票在本次样本中已有观察计划，可在下方继续查看。');return;}
-      writing.current=true;setBusy(true);setError("");try{const origin=recordSource(returnTo);const record=await backend.ledgerSave("criterion",{symbol:code,thesis_id:thesisId,type:"decision_point",statement:statement.trim(),due,status:"pending",...(sourceSupported&&origin?{workspace_source:origin}:{}),...(source?{pattern_source:source}:{}),...(automatic?{rule:{metric,operator,value:Number(threshold)}}:{})});setRecords(previous=>[record,...previous.filter(r=>r.id!==record.id)]);setSavedId(record.id);setStatement("");setSaved(returnTo&&(!sourceSupported||!origin)?'观察计划已保存；来源未保存':'观察计划已保存');}catch(e){setError(e instanceof Error?e.message:"保存失败");}finally{writing.current=false;setBusy(false);}
+      writing.current=true;setBusy(true);setError("");try{const origin=recordSource(returnTo);const record=await backend.ledgerSave("criterion",{symbol:code,thesis_id:thesisId,type:"decision_point",statement:statement.trim(),due,status:"pending",...(sourceSupported&&origin?{workspace_source:origin}:{}),...(automatic?{rule:{metric,operator,value:Number(threshold)}}:{})});setRecords(previous=>[record,...previous.filter(r=>r.id!==record.id)]);setSavedId(record.id);setStatement("");setSaved(returnTo&&(!sourceSupported||!origin)?'观察计划已保存；来源未保存':'观察计划已保存');}catch(e){setError(e instanceof Error?e.message:"保存失败");}finally{writing.current=false;setBusy(false);}
     }}>
-      <label className="grid gap-1 text-xs">股票代码<input ref={symbolInput} required readOnly={!!runId} className={control} value={symbol} onChange={e=>{setSymbol(e.target.value);setThesisId("");}}/></label>
+      <label className="grid gap-1 text-xs">股票代码<input ref={symbolInput} required className={control} value={symbol} onChange={e=>{setSymbol(e.target.value);setThesisId("");}}/></label>
       <label className="grid gap-1 text-xs">关联观察论点<select ref={thesisInput} className={control} value={thesisId} onChange={e=>setThesisId(e.target.value)}><option value="">独立观察条件</option>{theses.filter(t=>t.symbol===normalizeMarketSymbol(symbol)).map(t=><option key={t.id} value={t.id}>{hide?maskPrivateText(String(t.title)):String(t.title)}</option>)}</select></label>
-      <label className="grid gap-1 text-xs sm:col-span-2">观察什么<textarea ref={statementInput} required maxLength={1000} className={control} value={hide?"••••":statement} readOnly={hide} onChange={e=>{statementEdited.current=true;setStatement(e.target.value);}}/></label>
+      <label className="grid gap-1 text-xs sm:col-span-2">观察什么<textarea ref={statementInput} required maxLength={1000} className={control} value={hide?"••••":statement} readOnly={hide} onChange={e=>setStatement(e.target.value)}/></label>
       <label className="grid gap-1 text-xs">复核日期<input type="date" className={control} value={due} onChange={e=>setDue(e.target.value)}/></label>
       <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={automatic} onChange={e=>setAutomatic(e.target.checked)}/>自动核验行情条件</label>
       {automatic&&<div className="flex flex-wrap gap-2 sm:col-span-2"><select aria-label="条件指标" className={control} value={metric} onChange={e=>setMetric(e.target.value)}><option value="price">现价（元）</option><option value="pct">涨跌幅（%）</option><option value="amount_yuan">成交额（元）</option></select><select aria-label="比较条件" className={control} value={operator} onChange={e=>setOperator(e.target.value)}><option value="gte">大于或等于</option><option value="lte">小于或等于</option></select><input ref={thresholdInput} aria-label="条件阈值" type={hide?"password":"text"} inputMode="decimal" required className={control} value={threshold} onChange={e=>setThreshold(e.target.value)}/><span className="self-center text-xs text-muted-foreground">连续竞价期间核验；缺数据保持无法判断</span></div>}
-      <div className="sm:col-span-2"><button disabled={busy||hide||loading||!recordsReady||!!loadError||sourceLoading||!!(runId&&!source)} className="inline-flex h-8 items-center rounded bg-accent px-3 text-body font-medium text-white hover:bg-accent/90 disabled:opacity-40">{busy?"保存中…":"确认建立观察条件"}</button>{hide&&<span className="ml-3 text-caption text-3">隐私模式下不能新建，关掉隐私模式（按 .）再写。</span>}</div>
-    </form>}
+      <div className="sm:col-span-2"><button disabled={busy||hide||loading||!recordsReady||!!loadError} className="inline-flex h-8 items-center rounded bg-accent px-3 text-body font-medium text-white hover:bg-accent/90 disabled:opacity-40">{busy?"保存中…":"确认建立观察条件"}</button>{hide&&<span className="ml-3 text-caption text-3">隐私模式下不能新建，关掉隐私模式（按 .）再写。</span>}</div>
+    </form>
     {saved&&<p role="status" className="mb-3 text-xs text-1">{saved} <Link className="ml-2 underline" to={`/observations?${savedQuery}`}>查看刚保存的计划 →</Link></p>}
     {loadError&&<p role="alert" className="mb-3 text-sm text-warning">{loadError} <button type="button" className="underline" disabled={loading||busy} onClick={()=>void load()}>重新读取</button></p>}
     {error&&<p role="alert" className="mb-3 text-sm text-warning">{error}</p>}
@@ -202,7 +182,7 @@ function ObservationPlan(){
     {loading&&<p role="status" className="my-6 text-sm text-muted-foreground">正在读取观察计划…</p>}
     {!loading&&recordsReady&&!loadError&&!visible.length&&!requestedId&&<p className="my-6 text-sm text-muted-foreground">这个状态下没有观察计划。{scope!=="all"&&<button type="button" className="ml-1 text-1 underline decoration-line-strong underline-offset-2" onClick={()=>setScope("all")}>看全部</button>}</p>}
     {visible.length>0&&<div className="panel divide-y divide-line">{visible.map(r=>{const overdue=statusOf(r)==="pending"&&/^\d{4}-\d{2}-\d{2}$/.test(String(r.due??""))&&String(r.due)<today;return <article key={r.id} id={`observation-${r.id}`} tabIndex={-1} className="px-3 py-3 text-xs outline-none focus-visible:bg-layer"><div className="flex flex-wrap justify-between gap-2"><JourneyLink className="font-mono text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={`/research?symbol=${encodeURIComponent(String(r.symbol??""))}`}>{String(r.symbol??"未指定股票")}</JourneyLink><span className={overdue?"text-warn":"text-3"}>{labels[String(r.status)]??"待复核"}{r.due?` · ${r.due}`:""}{overdue?" · 已过复核日":""}</span></div>{recordSourceHref(r.workspace_source)&&<Link className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={recordSourceHref(r.workspace_source)!}>返回记录来源</Link>}<p className="my-2 text-sm">{hide?maskPrivateText(String(r.statement)):String(r.statement)}</p>
-      {!!r.pattern_source&&<p className="my-2 text-muted-foreground">来源：{String((r.pattern_source as Record<string,unknown>).name)} · v{String((r.pattern_source as Record<string,unknown>).version)} · 样本日 {String((r.pattern_source as Record<string,unknown>).sample_date)} <Link className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={`/modes?pattern=${encodeURIComponent(String((r.pattern_source as Record<string,unknown>).pattern))}`}>返回模式</Link></p>}
+      {!!r.pattern_source&&<p className="my-2 text-muted-foreground">来源：{String((r.pattern_source as Record<string,unknown>).name)} · v{String((r.pattern_source as Record<string,unknown>).version)} · 样本日 {String((r.pattern_source as Record<string,unknown>).sample_date)} {PATTERN_PRESETS[String((r.pattern_source as Record<string,unknown>).pattern)]&&<Link className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={`/modes/tactics?preset=${encodeURIComponent(PATTERN_PRESETS[String((r.pattern_source as Record<string,unknown>).pattern)]!)}`}>在战法库看这条</Link>}</p>}
       {checks[r.id]&&<p className="text-muted-foreground">最近核验：{({waiting:"未命中",triggered:"条件命中",unknown:"无法判断",expired:"观察期结束"} as Record<string,string>)[checks[r.id]!.status]}{checks[r.id]!.reason?` · ${checks[r.id]!.reason}`:""} · {new Date(checks[r.id]!.checked_at).toLocaleString("zh-CN")}</p>}
       {!!r.verdict_note&&<details className="mt-2"><summary>判定依据</summary><p className="mt-2 break-words">{hide?maskPrivateText(String(r.verdict_note)):String(r.verdict_note)}</p></details>}
       {!hide && <StatementEditor record={r} disabled={busy || loading || !!loadError} onSaved={replaceRow} onConflict={load}/>}

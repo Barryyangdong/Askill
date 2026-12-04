@@ -113,7 +113,7 @@ function Problems({ v, act }: { v: Ready; act: Act }) {
         ))}
         {v.skipped_non_a.length > 0 && <p className="text-muted-foreground">不是 A 股股票（港美股、ETF、基金、债券等）、没算进来的代码：{v.skipped_non_a.join("、")}</p>}
         {v.orphan_dividends > 0 && <p className="text-muted-foreground">{v.orphan_dividends} 笔分红找不到对应的持有期，没算进盈亏。</p>}
-        {v.invalid_cards > 0 && <Notice className="text-2">{v.invalid_cards} 张模式卡不合台账规则，没参与统计（可能在台账里被改过）。</Notice>}
+        {v.invalid_cards > 0 && <Notice className="text-2">{v.invalid_cards} 条打法不合台账规则，没参与统计（可能在台账里被改过）。</Notice>}
         {msg && <Notice tone="error" role="status" className="text-1">{msg}</Notice>}
       </div>
       <Link to="/my-stocks?tab=hold" className="mt-2 inline-block text-xs text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">去「我的股票」看交易流水</Link>

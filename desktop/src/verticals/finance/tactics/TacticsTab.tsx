@@ -1,5 +1,5 @@
 /**
- * 「模式研究 → 战法」：左边战法库，右边详情，编辑器是右侧抽屉。
+ * 「模式 → 战法库」：左边战法库，右边详情，编辑器是右侧抽屉。
  * 这里只管取数和动作；回测在服务端后台跑，开始后隔一会儿问一次，跑完刷新。
  * 战法和回测样本不登记给 AI（这个目录不引用页面上下文登记）。
  */
@@ -26,7 +26,8 @@ export function panelPollMs(up: PanelUpdating): number {
 
 /** 地址栏和数据一起决定现在看哪条：地址里指名的优先，其次我的第一条，再次预设第一条 */
 export function resolveSelection(view: TacticsView, params: URLSearchParams): { tab: LibraryTab; selected: Selection } {
-  const tactic = params.get("tactic"), preset = params.get("preset"), lib = params.get("lib");
+  const rule = params.get("rule");
+  const tactic = params.get("tactic") ?? (rule ? view.migrated_rules?.[rule] ?? null : null), preset = params.get("preset"), lib = params.get("lib");
   if (tactic && view.tactics.some((t) => t.id === tactic)) return { tab: "mine", selected: { kind: "mine", id: tactic } };
   if (preset && view.presets.some((p) => p.id === preset)) return { tab: "preset", selected: { kind: "preset", id: preset } };
   const tab: LibraryTab = lib === "preset" || lib === "mine" ? lib : view.tactics.length ? "mine" : "preset";
@@ -79,6 +80,14 @@ export function TacticsTab() {
     }, POLL_MS);
     return () => clearTimeout(timer);
   }, [polling, load]);
+
+  // 地址带 new=1（旧「条件筛选」的地址跳过来、⌘K「新建战法」）：读到战法库后打开新建编辑器，再把 new 从地址里去掉，刷新不会再开一次
+  const wantsNew = params.get("new") === "1";
+  useEffect(() => {
+    if (!view || !wantsNew) return;
+    setEditing((e) => e ?? { id: null, version: 0, initial: emptyTactic(), title: "新增战法" });
+    setParams((previous) => { const next = new URLSearchParams(previous); next.delete("new"); return next; }, { replace: true });
+  }, [view, wantsNew, setParams]);
 
   // 面板在补：隔一会儿看一次补完没有。补到最近交易日几十秒就完；回补历史要很久，问得稀一点
   useEffect(() => {
@@ -193,7 +202,7 @@ export function TacticsTab() {
             <p className="mt-1 text-caption text-3">战法是一条可回测的买卖规则：分层写选股条件，定卖点和持有天数，程序按规则算历史样本的统计。</p>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <Button variant="primary" size="sm" onClick={() => setEditing({ id: null, version: 0, initial: emptyTactic(), title: "新增战法" })}>新增战法</Button>
-              <Link className="text-caption text-2 underline underline-offset-2 hover:text-1" to="/modes?view=tactics&lib=preset">看预设</Link>
+              <Link className="text-caption text-2 underline underline-offset-2 hover:text-1" to="/modes/tactics?lib=preset">看预设</Link>
             </div>
           </div>
         )}

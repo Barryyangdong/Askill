@@ -88,6 +88,21 @@ test("合页以后的直达项：个股栏目、交易日志栏目、记一笔�
   for (const gone of ["个股行情", "个股研究", "多空观点", "竞价与盘中", "自选与持仓", "题材与产业", "研报资料", "候选筛选"]) assert.ok(!labels.includes(gone), gone);
 });
 
+test("模式升为一级：我的模式、战法库、AI 回测能搜到；旧名的拼音跟到接替它的页面", () => {
+  const pages = pageItems();
+  const top = (q: string) => rankCommands(pages, q, GROUP_ORDER, 6, NOW)[0]!.items[0]! as (typeof pages)[number];
+  assert.equal(top("wdms").to, "/modes");
+  assert.equal(top("msyj").to, "/modes", "模式研究 → 我的模式");
+  assert.equal(top("zfk").to, "/modes/tactics");
+  assert.equal(top("tjsx").to, "/modes/tactics", "条件筛选 → 战法库");
+  assert.equal(top("aihc").to, "/backtest");
+  for (const q of ["lssy", "lsyz", "huice"]) assert.equal(top(q).to, "/backtest", `${q}：历史验证 → AI 回测`);
+  assert.equal(top("xjzf").to, "/modes/tactics?new=1", "新建战法直接打开编辑器");
+  const labels = pages.map((p) => p.label);
+  for (const gone of ["模式研究", "条件筛选", "历史验证"]) assert.ok(!labels.includes(gone), gone);
+  assert.ok(!pages.some((p) => p.to.startsWith("/candidates")), "条件筛选页删了，不再列");
+});
+
 test("命令：切换交易日、盘中/收盘、AI、隐私、主题、速查都在；键位写在旁边", () => {
   const cmds = COMMANDS.map((c) => c.command);
   for (const c of ["day-prev", "day-next", "day-latest", "mode-toggle", "ai-toggle", "privacy", "theme", "help"]) assert.ok(cmds.includes(c as never), c);

@@ -1,78 +1,20 @@
-import { NAV_SECTIONS } from "../src/verticals/finance/lib/nav.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { backend } from "../src/verticals/finance/lib/backend.ts";
-import {
-  STATE_META, VERDICT_TABS, candidateQuery, defaultForm, formError, parseStoredForm, rowsOfTab, type CandidateForm, type CandidateRow,
-} from "../src/verticals/finance/lib/candidates.ts";
+import { candidatesUrl } from "../src/verticals/finance/lib/modeRoutes.ts";
+import { NAV_SECTIONS, navPageOf } from "../src/verticals/finance/lib/nav.ts";
 
 const read = (p: string) => readFileSync(new URL(`../src/verticals/finance/${p}`, import.meta.url), "utf8");
-const form = (patch: Partial<CandidateForm> = {}, ranges: Partial<CandidateForm["ranges"]> = {}): CandidateForm => {
-  const f = defaultForm();
-  return { ...f, excludeSt: false, ...patch, ranges: { ...f.ranges, ...ranges } };
-};
 
-test("查询串:空的不带,两头可只填一头,前后空格去掉", () => {
-  assert.equal(candidateQuery(form({ universe: "hs300" }, { pe_ttm: { min: " 0 ", max: "15" }, pb: { min: "", max: "1.5" } })),
-    "universe=hs300&pe_ttm_min=0&pe_ttm_max=15&pb_max=1.5");
-  assert.equal(candidateQuery(form({ excludeSt: true, excludeHalted: true }), true), "universe=watch&exclude_st=1&exclude_halted=1&refresh=1");
-});
-
-test("提交前核对:至少一个条件、数字合法、下限不大于上限", () => {
-  assert.equal(formError(form()), "至少设一个条件");
-  assert.equal(formError(form({ excludeSt: true })), "");
-  assert.equal(formError(form({}, { amount: { min: "1", max: "" } })), "");
-  assert.equal(formError(form({}, { pb: { min: "2", max: "2" } })), "");
-  assert.equal(formError(form({}, { pb: { min: "abc", max: "" } })), "市净率下限不是合法数字");
-  assert.equal(formError(form({}, { pb: { min: "", max: "1e10" } })), "市净率上限不是合法数字");
-  assert.equal(formError(form({}, { pe_ttm: { min: "20", max: "10" } })), "市盈率(TTM)的下限大于上限");
-  assert.equal(formError(form({}, { pe_ttm: { min: "-5", max: "" } })), "");
-});
-
-test("本机记住的条件:坏数据退回默认,不认识的范围不用", () => {
-  assert.deepEqual(parseStoredForm(null), defaultForm());
-  assert.deepEqual(parseStoredForm("{bad"), defaultForm());
-  assert.deepEqual(parseStoredForm(JSON.stringify({ universe: "nope", ranges: { pb: { min: 1, max: "2" } }, excludeSt: "yes" })),
-    { ...defaultForm(), ranges: { ...defaultForm().ranges, pb: { min: "", max: "2" } } });
-  const saved = form({ universe: "zz500", excludeHalted: true }, { turnover: { min: "1", max: "" } });
-  assert.deepEqual(parseStoredForm(JSON.stringify(saved)), saved);
-});
-
-test("分组:先满足、再缺数据、最后不满足;状态不用红绿", () => {
-  assert.deepEqual(VERDICT_TABS.map((t) => t.key), ["met", "missing", "unmet"]);
-  const r = (symbol: string, verdict: CandidateRow["verdict"]): CandidateRow => ({ symbol, name: "", verdict, checks: [] });
-  assert.deepEqual(rowsOfTab([r("1", "met"), r("2", "unmet"), r("3", "met")], "met").map((x) => x.symbol), ["1", "3"]);
-  for (const m of Object.values(STATE_META)) assert.doesNotMatch(m.tone, /red-|green-|emerald-|rose-|destructive|success/);
-});
-
-test("前端调用:GET /view/candidates,查询串原样带上", async () => {
-  const prev = globalThis.fetch;
-  const urls: string[] = [];
-  globalThis.fetch = (async (input, init) => {
-    assert.equal(init?.method ?? "GET", "GET");
-    urls.push(String(input));
-    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
-  }) as typeof fetch;
-  try {
-    await backend.candidates("universe=hs300&pb_max=1");
-  } finally { globalThis.fetch = prev; }
-  assert.deepEqual(urls, ["/api/view/candidates?universe=hs300&pb_max=1"]);
-});
-
-test("页面:不排名、不给建议、缺数据单独列出、条件只存在本机偏好里;模式导航有入口", () => {
-  const src = read("pages/Candidates.tsx");
-  assert.match(src, /只排除、不排名，不打分、不给买卖建议/);
-  assert.match(src, /按代码排列，不排名/);
-  assert.match(src, /不是选股结论/);
-  assert.match(src, /没取到的不算「不满足」/);
-  assert.match(src, /storageSet\(FORM_KEY/);
-  assert.doesNotMatch(src, /localStorage|\.sort\(/);
-  assert.doesNotMatch(src, /目标价|评级|买入|卖出|推荐|得分|排行/);
-  assert.match(src, /to=\{`\/research\?symbol=\$\{encodeURIComponent\(r\.symbol\)\}`\}/);
-  assert.deepEqual(NAV_SECTIONS.filter(s => !s.pinned).map(s => s.label), ["今日", "复盘", "个股", "研究", "人物", "我的"]);
-  assert.ok(NAV_SECTIONS.find(s => s.label === "研究")?.pages.find(p => p.to === "/modes")?.activePaths?.includes("/candidates"), "条件筛选归模式研究");
-  assert.match(src, /watch: \{ to: "\/my-stocks\?tab=watch", label: "自选股" \}, position: \{ to: "\/my-stocks\?tab=hold", label: "我的持仓" \}/);
+// 条件筛选页 2026-12-04 删了：它能做的（自选 / 指数成分里按读数筛今天）战法的选股层都能做。后端候选池视图留给 AI / MCP。
+test("条件筛选的旧地址（含 ?rule=）去战法库新建一条战法；侧栏高亮战法库", () => {
+  assert.equal(candidatesUrl(""), "/modes/tactics?new=1");
+  assert.equal(candidatesUrl("?rule=r1&universe=hs300&pb_max=1"), "/modes/tactics?rule=r1", "修订旧规则落到迁过来的战法；条件筛选自己的参数不带");
+  assert.equal(candidatesUrl("?date=2026-11-20", "#x"), "/modes/tactics?date=2026-11-20&new=1#x", "全站日期照带");
+  assert.equal(navPageOf("/candidates")?.page.to, "/modes/tactics");
+  assert.ok(!NAV_SECTIONS.flatMap((s) => s.pages).some((p) => p.to === "/candidates"), "侧栏不再列条件筛选");
+  const router = read("router.tsx");
+  assert.doesNotMatch(router, /pages\/Candidates/, "页面删了");
 });
 
 test("个股页读 ?symbol=:选股只换正在看的那只、显示走势,不自动开始研究", () => {

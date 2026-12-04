@@ -334,7 +334,7 @@ export function NoPersonaNote({mentor}: {mentor: Mentor}) {
   return <section className="mh-block mh-blank mh-nopersona" aria-label="还没有档案">
     <p className="mh-blank-title">{mentor.name}还没有蒸馏出档案<Tag tone="ghost">只有原帖</Tag></p>
     <p className="mh-empty">这位的公开原帖太少（现有 <span className="num">{mentor.quoteCount}</span> 条发言、<span className="num">{mentor.caseCount}</span> 个可核对的案例），
-      还凑不出他的周期观和模式卡，所以没有「今天怎么看」「他的打法」「说过的对不对」「跟他练」这几栏。能看的是下面的原帖；素材补够以后会出现在圆桌上。</p>
+      还凑不出他的周期观和常用打法，所以没有「今天怎么看」「他的打法」「说过的对不对」「跟他练」这几栏。能看的是下面的原帖；素材补够以后会出现在圆桌上。</p>
   </section>;
 }
 

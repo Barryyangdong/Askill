@@ -104,14 +104,14 @@ const persona = {
   voice: { traits: ["盘中发言极短", "爱用「为什么……？」自问自答"] },
   gaps: ["原料实际只到 2018-04-04"],
 };
-test("他的打法：周期观、模式卡、原则与禁区、交割单里的实际做法、打法演变、说话方式、档案缺口都有；说的和做的不一样用警告标出", async () => {
+test("他的打法：周期观、常用打法、原则与禁区、交割单里的实际做法、打法演变、说话方式、档案缺口都有；说的和做的不一样用警告标出", async () => {
   await withRenderer(async r => {
     const { html, text } = await mount(r, "/src/verticals/finance/components/MentorMethod.tsx", "MentorMethodView");
     const view = text({ view: { available: true, persona, refCount: 12, sources: null } });
     assert.match(view, /退学炒股 模拟视角 .*依据 597 条公开发言 · 2015-08-11 至 2018-04-04/);
-    assert.match(view, /2 个周期阶段 2 张模式卡 3 条原则 · 2 条禁区 1 处说的和做的不一样 出处 12 条（本机没有原帖索引，不能点开）/);
+    assert.match(view, /2 个周期阶段 2 条常用打法 3 条原则 · 2 条禁区 1 处说的和做的不一样 出处 12 条（本机没有原帖索引，不能点开）/);
     assert.match(view, /他怎么看周期 2 个阶段 .*1 恐慌杀跌 2 强者恒强 看到这些，就是这个阶段 千股跌停 做法 找独木。 仓位 空仓或只留一个账户试 用得上 打板 出处 2 条/);
-    assert.match(view, /模式卡 2 张 .*1 打板 2 例 · 1 错 2 次新开板接力 0 例 打板（封死为先） 适用阶段 强者恒强 恐慌杀跌 背景 有明确的强势方向。 选股 .* 买点 涨停价排板。 卖点 隔日，弱就卖。 仓位 回撤线内全仓。 失效 当天封不死就是失败。/);
+    assert.match(view, /常用打法 2 条 .*1 打板 2 例 · 1 错 2 次新开板接力 0 例 打板（封死为先） 适用阶段 强者恒强 恐慌杀跌 背景 有明确的强势方向。 选股 .* 买点 涨停价排板。 卖点 隔日，弱就卖。 仓位 回撤线内全仓。 失效 当天封不死就是失败。/);
     assert.match(view, /犯过的错 1 没看清是否二封就下单 真实案例 2 2015-10-21 三丰智能 换进三丰智能。 结果 收盘没封死。 出处 1 条 2015-12-10 东兴证券/, "案例按时间排");
     assert.match(view, /原则 3 .*01 打板第一看能不能封死。 出处 2 条 02 要的是确定性而不是形式。/);
     assert.match(view, /禁区 2 .*01 不买庄股。/);
@@ -134,7 +134,7 @@ test("他的打法：本机有原帖索引时出处是新标签页打开原帖�
     const markup = html({ view: { available: true, persona, refCount: 12, sources } });
     assert.match(markup, /<a class="mh-ref num" href="https:\/\/m\.tgb\.cn\/a\/x#1" target="_blank" rel="noreferrer" title="打开原帖（2015-12-10 15:20）">2015-12-10<\/a>/);
     assert.match(markup, /<a class="mh-ref num" href="https:\/\/m\.tgb\.cn\/a\/y"[^>]*>#42<\/a>/);
-    assert.match(textOf(markup), /出处 2015-12-10 #42 共 3 条/, "模式卡 3 条出处里对上 2 条");
+    assert.match(textOf(markup), /出处 2015-12-10 #42 共 3 条/, "常用打法 3 条出处里对上 2 条");
     assert.match(textOf(markup), /出处可点开原帖/);
   });
 });

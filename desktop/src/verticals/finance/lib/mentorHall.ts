@@ -6,7 +6,7 @@ import type { JournalReading, ModeFit } from './mentorJournal';
 // ── 栏目 ──
 export const HALL_TABS = [
   {key: 'today', label: '今天怎么看', hint: '他按自己的打法，对所选交易日盘面的判断'},
-  {key: 'playbook', label: '他的打法', hint: '周期观、模式卡、原则与禁区、打法怎么变过来的'},
+  {key: 'playbook', label: '他的打法', hint: '周期观、常用打法、原则与禁区、打法怎么变过来的'},
   {key: 'deeds', label: '实际怎么做', hint: '交割单和持仓截图整理出的逐笔成交、收盘持仓，和他当天的发言并排'},
   {key: 'ledger', label: '说过的对不对', hint: '他每天写的三种剧本，和下一个交易日实际发生的事并排'},
   {key: 'drill', label: '跟他练', hint: '先写下自己的判断，再揭开他的看法对照'},

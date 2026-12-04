@@ -3,11 +3,17 @@ import { createBrowserRouter, Navigate, useLocation, useParams } from "react-rou
 import { RouteErrorPage } from "../../core/components/RouteErrorPage";
 import { Layout } from "@/components/layout/Layout";
 import { movedUrl } from "@/lib/nav";
+import { candidatesUrl } from "@/lib/modeRoutes";
 
 /** 搬了家的旧地址（收藏的书签、旧提醒里的链接）：带着原来的查询参数跳到新页面 */
 function Moved({ to, tab, set }: { to: string; tab?: string; set?: Record<string, string> }) {
   const { search, hash, state } = useLocation();
   return <Navigate replace state={state} to={movedUrl(to, search, hash, tab, set)} />;
+}
+
+function CandidatesMoved() {
+  const { search, hash } = useLocation();
+  return <Navigate replace to={candidatesUrl(search, hash)} />;
 }
 
 /** 个股页 /s/:symbol：就是 /workbench 带上代码（/workbench、/research、/debate 是同一个个股页的不同栏目） */
@@ -28,13 +34,14 @@ export const router = createBrowserRouter([
       { path: workspaceRoute("/companion"), lazy: async () => ({ Component: (await import("@/pages/Companion")).Companion }) },
       { path: workspaceRoute("/distillation"), lazy: async () => ({ Component: (await import("@/pages/Distillation")).Distillation }) },
       { path: workspaceRoute("/player-analysis"), lazy: async () => ({ Component: (await import("@/pages/PlayerAnalysis")).PlayerAnalysis }) },
-      // 模式研究（战法 / 模式 / 观察）
+      // 模式（一级）：我的模式 /modes、战法库 /modes/tactics。/modes 带旧参数（view= / pattern= / run= …）时由页面落到新地址（lib/modeRoutes.ts）
       { path: workspaceRoute("/modes"), lazy: async () => ({ Component: (await import("@/tactics/ModesRoute")).ModesRoute }) },
+      { path: workspaceRoute("/modes/tactics"), lazy: async () => ({ Component: (await import("@/tactics/ModesRoute")).TacticsRoute }) },
       // 回测报告：一次回测一页，runId 是服务端给的。登记成工作台地址，从报告点进个股页再「返回」才回得到报告
-      // 报告地址去掉 runId 没有页面可看：回到模式研究对应的那一栏
-      { path: workspaceRoute("/modes/report"), element: <Moved to="/modes" set={{ view: "tactics" }} /> },
+      // 报告地址去掉 runId 没有页面可看：战法报告回战法库，模式报告回我的模式
+      { path: workspaceRoute("/modes/report"), element: <Moved to="/modes/tactics" /> },
       { path: workspaceRoute("/modes/report/:runId"), lazy: async () => ({ Component: (await import("@/tactics/ReportPage")).TacticReportPage }) },
-      { path: workspaceRoute("/modes/mode-report"), element: <Moved to="/modes" set={{ view: "modes" }} /> },
+      { path: workspaceRoute("/modes/mode-report"), element: <Moved to="/modes" /> },
       { path: workspaceRoute("/modes/mode-report/:runId"), lazy: async () => ({ Component: (await import("@/tactics/ModeReportPage")).ModeReportPage }) },
       { path: workspaceRoute("/workbench"), lazy: async () => ({ Component: (await import("@/pages/Workbench")).Workbench }) },
       { path: workspaceRoute("/observations"), lazy: async () => ({ Component: (await import("@/pages/Observations")).Observations }) },
@@ -64,7 +71,8 @@ export const router = createBrowserRouter([
       { path: workspaceRoute("/signals/:tab"), lazy: async () => ({ Component: (await import("@/pages/Signals")).Signals }) },
       { path: workspaceRoute("/sectors"), lazy: async () => ({ Component: (await import("@/pages/Sectors")).Sectors }) },
       { path: workspaceRoute("/sectors/:key"), lazy: async () => ({ Component: (await import("@/pages/SectorDetail")).SectorDetail }) },
-      { path: workspaceRoute("/candidates"), lazy: async () => ({ Component: (await import("@/pages/Candidates")).Candidates }) },
+      // 条件筛选已删（战法的选股层都能做）：旧地址（含 ?rule=）去战法库新建一条战法
+      { path: workspaceRoute("/candidates"), element: <CandidatesMoved /> },
       { path: workspaceRoute("/my-stocks"), lazy: async () => ({ Component: (await import("@/pages/MyStocks")).MyStocks }) },
       { path: workspaceRoute("/calendar"), lazy: async () => ({ Component: (await import("@/pages/Calendar")).Calendar }) },
       { path: workspaceRoute("/backtest"), lazy: async () => ({ Component: (await import("@/pages/Backtest")).Backtest }) },
