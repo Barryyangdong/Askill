@@ -7,13 +7,15 @@ import {PageHeader} from '../components/ui/PageHeader';
 import {Panel} from '../components/ui/Panel';
 import {Tabs} from '../components/ui/Tabs';
 import {PatternLab} from '../components/PatternLab';
+import {TacticsTab} from '../tactics/TacticsTab';
+import {ModesTab} from '../tactics/ModesTab';
 import {storageGet,storageSet} from '../lib/storage';
 
 const control='h-8 rounded border border-line-strong bg-selected px-3 text-caption text-1';
 const btn='inline-flex h-7 items-center rounded border border-line-strong px-2.5 text-caption text-1 hover:bg-layer disabled:opacity-50';
 const link='text-caption text-2 underline-offset-2 hover:text-1 hover:underline disabled:opacity-50';
 const VIEW_KEY='research-modes-view';
-type View='patterns'|'rules';
+type View='tactics'|'modes'|'watch';
 
 export function ModeRunReport({run}:{run:ModeRun}){
  return <section className="panel p-4"><div className="flex flex-wrap justify-between gap-2"><h3 className="text-body font-semibold text-1">{run.combination.name} · v{run.combination.version}</h3><time className="num text-caption text-3">{new Date(run.created_at).toLocaleString('zh-CN')}</time></div>
@@ -26,15 +28,16 @@ export function ModeRunReport({run}:{run:ModeRun}){
 }
 
 /**
- * 模式研究：经典战法（按可核对规则筛当天样本、核对近几日样本）和我的规则（组合、观察快照、盘中自动留存）。
- * 写条件只在「条件筛选」一个地方：那里核对完点「存成模式规则」，这里只组合和留存，不再有第二套条件表单。
- * 历史收益交给「历史验证」的回测 Agent。进门落到上次看的视图。
+ * 模式研究：战法（分层写买卖规则，程序按规则回测，见 ../tactics/）、模式（几条战法配上仓位、名额和风控，回测、模拟账本和次日计划，同一个目录）和观察（我的规则的组合、观察快照、盘中自动留存，加三条经典战法的当天样本）。
+ * 观察里写条件只在「条件筛选」一个地方：那里核对完点「存成模式规则」，这里只组合和留存，不再有第二套条件表单。
+ * 进门落到战法；带 m 的链接落到模式；旧地址的 view=patterns / view=rules、带 run / mode / pattern 的链接都落到观察。
  */
 export function ModeStudio(){
  const [data,setData]=useState<ModeStore>({rules:[],combinations:[],runs:[]});const [ready,setReady]=useState(false);const [busy,setBusy]=useState(false);const [error,setError]=useState('');
  const [comboName,setComboName]=useState('');const [refs,setRefs]=useState<string[]>([]);const [limit,setLimit]=useState('10');const [comboEditing,setComboEditing]=useState<ModeCombination|null>(null);const [params,setParams]=useSearchParams();const selected=params.get('run')??'';
  const asked=params.get('view');
- const view:View=asked==='rules'||asked==='patterns'?asked:params.get('run')||params.get('mode')?'rules':params.get('pattern')?'patterns':storageGet(VIEW_KEY)==='rules'?'rules':'patterns';
+ const stored=storageGet(VIEW_KEY);
+ const view:View=asked==='tactics'?'tactics':asked==='modes'?'modes':asked==='watch'||asked==='rules'||asked==='patterns'?'watch':params.get('tactic')||params.get('preset')?'tactics':params.get('m')?'modes':params.get('run')||params.get('mode')||params.get('pattern')?'watch':stored==='watch'||stored==='modes'?stored:'tactics';
  const setView=(next:View)=>{storageSet(VIEW_KEY,next);setParams(previous=>{const out=new URLSearchParams(previous);out.set('view',next);return out;},{replace:true});};
  const setSelected=(id:string)=>setParams(previous=>{const next=new URLSearchParams(previous);next.set('run',id);return next;},{replace:true});
  const reload=()=>backend.modeStudio().then(value=>{setData(value);setReady(true);setError('');}).catch(()=>setError('模式数据没读到，请重试。'));
@@ -42,13 +45,14 @@ export function ModeStudio(){
  const act=async(body:Record<string,unknown>)=>{setBusy(true);setError('');try{setData(await backend.modeAction(body));return true;}catch(e){setError(e instanceof Error?e.message:'操作未完成');return false;}finally{setBusy(false);}};
  const latest=latestRules(data.rules);
  const run=selected?data.runs.find(r=>r.id===selected):data.runs.at(-1);
- useEffect(()=>{if(ready&&view==='rules'&&!selected&&run)setSelected(run.id);},[ready,view,selected,run?.id]);
+ useEffect(()=>{if(ready&&view==='watch'&&!selected&&run)setSelected(run.id);},[ready,view,selected,run?.id]);
  const tracking=(c:ModeCombination)=>data.tracking?.[`${c.id}@${c.version}`];
- return <div><PageHeader title="模式研究" description="经典战法按可核对的规则筛当天样本；自己的规则在「条件筛选」里写好存进来，组合后留存观察快照。历史收益交给「历史验证」。"/>
+ return <div><PageHeader title="模式研究" description="战法是一条可回测的买卖规则，程序按规则算历史样本的统计；模式把几条战法配上仓位、名额和风控，按规则回测、记模拟账本、列出次日计划；观察是把条件筛选存下的规则组合起来，留存当天的观察快照。"/>
  <Tabs variant="segment" label="模式视图" className="mb-3" value={view} onChange={setView}
-  options={[{key:'patterns',label:'经典战法'},{key:'rules',label:'我的规则',badge:ready?latest.length:undefined}]}/>
+  options={[{key:'tactics',label:'战法'},{key:'modes',label:'模式'},{key:'watch',label:'观察',badge:ready&&latest.length?latest.length:undefined}]}/>
+ {view==='tactics'?<TacticsTab/>:view==='modes'?<ModesTab/>:<>
  {error&&<p role="alert" className="mb-3 text-body text-error">{error} <button type="button" className="underline" onClick={()=>void reload()}>重新读取</button></p>}
- {view==='patterns'?<PatternLab/>:<>
+ <h2 className="mb-2 text-body font-semibold text-1">我的规则 <span className="font-normal text-3">条件筛选里存下的规则，组合后留存观察快照</span></h2>
  {!ready&&!error&&<p role="status" className="mb-3 text-caption text-3">正在读取自定义模式与版本…</p>}
  {ready&&!data.rules.length&&<Panel title="从一条自己的规则开始" className="mb-3">
   <ol className="grid gap-3 text-body sm:grid-cols-3">{[
@@ -79,6 +83,7 @@ export function ModeStudio(){
  {ready&&data.runs.length>0&&<><h2 className="mb-2 text-body font-semibold text-1">观察快照 <span className="num font-normal text-3">近 {Math.min(20,data.runs.length)} 份</span></h2>
  <div className="mb-3 flex flex-wrap gap-1">{data.runs.slice(-20).reverse().map(r=><button type="button" aria-pressed={r.id===run?.id} className={`h-7 rounded border px-2 text-caption ${r.id===run?.id?'border-accent/60 bg-accent/10 text-1':'border-line-strong text-2 hover:bg-layer hover:text-1'}`} key={r.id} onClick={()=>setSelected(r.id)}>{r.combination.name} v{r.combination.version} · {new Date(r.created_at).toLocaleString('zh-CN')}</button>)}</div></>}
  {run?<ModeRunReport run={run}/>:selected&&ready?<p role="status" className="text-body text-2">原观察快照不存在，未选择其他记录。<button type="button" className="ml-2 underline" onClick={()=>setParams(previous=>{const next=new URLSearchParams(previous);next.delete('run');return next;},{replace:true})}>查看最新记录</button></p>:null}
+ <div className="mt-5 border-t border-line pt-4"><h2 className="mb-2 text-body font-semibold text-1">经典战法 <span className="font-normal text-3">三条写死的规则，筛当天样本；要改参数、要回测，去「战法」</span></h2><PatternLab/></div>
  </>}
  </div>;
 }

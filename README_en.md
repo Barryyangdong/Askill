@@ -16,7 +16,7 @@ Askill is a local workspace for short-term review and tracking in China's A-shar
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
   <a href="CHANGELOG.md"><img alt="Source version v2.3.0" src="https://img.shields.io/badge/source-v2.3.0-F35D2B"></a>
   <img alt="China A-shares, short-term" src="https://img.shields.io/badge/market-China%20A--shares-c92a2a">
-  <img alt="193 data endpoints" src="https://img.shields.io/badge/data-193%20endpoints-2f9e44">
+  <img alt="203 data endpoints" src="https://img.shields.io/badge/data-203%20endpoints-2f9e44">
   <img alt="AI: Claude Code, Codex, WorkBuddy, or a model API" src="https://img.shields.io/badge/AI-Claude%20Code%20%7C%20Codex%20%7C%20WorkBuddy%20%7C%20API-black">
 </p>
 
@@ -97,7 +97,8 @@ There is no native Mac client; `desktop/` is the browser front end. To open it f
 - **Watch and audit**: holdings and watchlist, yesterday's ladder, intraday spikes, auction strength, and sentiment at 6 fixed times. Conditions written after the close lock at 09:15 on the next trading day and are checked at that close, building a record over the last 60 trading days.
 - **AI reviews you can check**: sentiment, flows, themes, exchange trading disclosures, and leading stocks. The program sorts every number into three tiers, and evidence IDs open the original row. No stock picks, no price forecasts, no timing signals.
 - **Trade journal**: each trade is matched to the sentiment tier and board position on its entry day; win rates by setup and by whether you followed the plan; rule checks. Local only.
-- **Research and data**: six-stage company research for A-shares, Hong Kong, and US stocks, bull/bear debate, event studies, and backtests described in plain language; 193 data endpoints in 35 layers, 14 of them for short-term work; scheduled reminders pushed to system notifications or Feishu, WeCom, or DingTalk groups.
+- **Trading modes**: write your buy and sell rules in layers as a tactic, picking conditions from a 139-item indicator catalog in six layers (market, theme, stock after the close, stock intraday, holding, account). Optional intraday buy groups fill on 1-minute bars during the session; exits include board break, stop-loss and take-profit, falling below the intraday VWAP, theme fade, and custom conditions. The program backtests the rules and reports win rate, profit/loss ratio, where each sample went, and every trade. Combine several tactics with position tiers, slot limits, risk controls (checked after the close or at a set intraday time), and an opening gate into a mode, backtest its equity curve and maximum drawdown, and, once booking is on, get a simulated book entry after each close plus the list of what the rules would do on the next trading day. 12 preset tactics ship with example parameters. The rules are yours; every number is computed by the program and never passes through a model. Daily bars start at 2022-01-04 at the earliest; intraday indicators cover only Shanghai and Shenzhen stocks that touched limit-up that day or in the two days before, and sealed-order amounts exist only for days this machine kept a limit-up pool snapshot of.
+- **Research and data**: six-stage company research for A-shares, Hong Kong, and US stocks, bull/bear debate, event studies, and backtests described in plain language; 203 data endpoints in 35 layers, 14 of them for short-term work; scheduled reminders pushed to system notifications or Feishu, WeCom, or DingTalk groups.
 
 Full descriptions are in the [feature overview](docs/features/README_en.md): [Watch, review, and reminders](docs/features/shortline_en.md), [Trade journal](docs/features/journal_en.md), [Research tools](docs/features/research_en.md), [Data and markets](docs/features/data_en.md). The repository ships distilled methods and public cases for 15 traders; see [methods and public sources](docs/mentor-method-sources.md) (Chinese).
 
@@ -133,7 +134,8 @@ Intraday snapshots need the service to be running at each scheduled time. Missin
 
 ## Disclaimer
 
-This tool organizes data, supports research, and reviews history. It produces research data, analytical frameworks, conditions to verify, and decision points; it does not provide investment decisions, buy or sell advice, or position instructions.
+This tool organizes data, supports research, and reviews history. It produces research data, analytical frameworks, conditions to verify, and decision points; it does not provide investment decisions, buy or sell advice, or position instructions. AI interpretation does not pick stocks, set price targets, or give timing.
+In "Trading modes", tactics, position sizes, slot limits, and risk controls are rules you configure yourself; backtest statistics, the simulated book, and the next-day plan are all computed by the program from those rules. The simulated book is a virtual account, not real holdings; the next-day plan is a list of what the rules would do, not investment advice.
 Sentiment tiers and cycles are analytical frameworks, not objective facts; limit-up samples are statistics on market behavior, not strategy backtests. Public data, program calculations, personal records, and AI interpretation can all be wrong;
 a citation does not make an inference correct, and past results do not indicate future performance. Investing carries risk. Verify everything yourself, take responsibility for your decisions, and follow each data source's terms of use.
 

@@ -43,9 +43,10 @@ const beatOf = (hash: string) => {
 
 export const watchPollKey = queryKeys.market.watch("poll");
 
-export function watchPollOptions() {
+export function watchPollOptions(enabled = true) {
   return {
     queryKey: watchPollKey,
+    enabled,
     queryFn: async ({ signal, queryKey }: { signal: AbortSignal; queryKey: readonly unknown[] }) => {
       const beat = beatOf(JSON.stringify(queryKey));
       const started = Date.now();
@@ -80,11 +81,12 @@ function subscribeVisibility(fn: () => void) {
 }
 const visibleNow = () => !document.hidden;
 
-export function useWatchPoll(): WatchPoll {
+/** enabled = false（回看历史日）时不轮询 */
+export function useWatchPoll(enabled = true): WatchPoll {
   const client = useQueryClient();
   // 每次打开盯盘，第一拍带 snapshot（后端顺手存一张时点快照）
   useState(() => { beatOf(JSON.stringify(watchPollKey)).first = true; });
-  const read = useQuery(watchPollOptions());
+  const read = useQuery(watchPollOptions(enabled));
   const live = useSyncExternalStore(subscribeVisibility, visibleNow, () => true);
   // 一拍还在取时再催什么都不做，由这一拍回来后照常排下一拍
   const refresh = useCallback(() => {

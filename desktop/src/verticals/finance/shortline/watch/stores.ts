@@ -1,0 +1,422 @@
+/**
+ * 盯盘看板带状态的那一层（zustand）：模版与编辑态、联动选中、回放时钟、封盘。
+ * 规则都在同目录的纯函数里（templates.ts / link.ts / replay.ts / lockdown.ts），这里只管存、取和落盘。
+ * 模版、封盘都以服务端为准（storage.ts 的 LayoutsRemote / LockRemote），本机只留缓存；
+ * createBoardStore / createLockStore 收注入的服务端接口和存储，测试时换成假的。
+ */
+import { create } from "zustand";
+import { callBackend } from "@/lib/backend";
+import { BOARD_COLS } from "../todayBoard";
+import type { LayoutsView, LockConfig, LockState, LockView } from "../watchTypes";
+import { moveItem, nudgeItem, resizeItem } from "./grid";
+import { selectStock, selectTheme, clearGroup, parseLinkState, type LinkedStock, type LinkState } from "./link";
+import { beijingClock, defaultLockConfig, legacyLockConfig, parseLockView, sameConfig, sortWindows, staleState, windowsIssue } from "./lockdown";
+import { initialReplay, replayReducer, type ReplayAction, type ReplayState } from "./replay";
+import {
+  LOCAL_KEYS, browserStorage, errorText, isConflict, layoutsRemote, localDocStore, lockRemote, readFlag, readJson, writeFlag, writeJson,
+  type KeyValue, type LayoutsRemote, type LockRemote,
+} from "./storage";
+import {
+  BUILTIN_TEMPLATE_ID, TEMPLATE_MAX, TEMPLATE_NAME_MAX, addPanel, cleanName, defaultItems, docOfLayouts, layoutDocOf, migrationPlan, parseItems, parseTemplateDoc, removePanel,
+  saveTemplate, setPanelLink, setTemplateLinks, templateOf, uniqueName, userTemplates, type BoardPanelItem, type BoardTemplate, type TemplateDoc,
+} from "./templates";
+
+const call = (path: string, init?: { method?: string; body?: string }) => callBackend<unknown>(path, init);
+
+// ---------------------------------------------------------------- 模版、编辑态、联动
+
+export type BoardSync = "pending" | "server" | "offline";
+export interface TemplateConflict {
+  /** 哪一套对不上 */
+  id: string; name: string;
+  /** 服务端的原话 */
+  message: string;
+}
+export interface BoardStore {
+  doc: TemplateDoc;
+  /** 正在看哪一套（刷新页面后回到默认那套） */
+  activeId: string;
+  /** 编辑态：改的是 draft，点「完成」才存到服务端 */
+  draft: BoardTemplate | null;
+  /** pending = 还没从服务端取到（先显示本机缓存）；server = 和服务端同步；offline = 服务端取不到，显示的是本机缓存，不能改 */
+  sync: BoardSync;
+  /** 说明（迁移了几套、内置模版复制成了哪套、服务端没取到） */
+  notice: string | null;
+  /** 存不上时的说明 */
+  saveError: string | null;
+  /** 存的时候服务端说这套在别处改过了：页面留着我这份，等用户选「重载服务端版本」或「用我的覆盖」 */
+  conflict: TemplateConflict | null;
+  hydrate: () => Promise<void>;
+  /** 重新读服务端的全部模版（丢掉本机还没存上去的改动） */
+  reloadServer: () => Promise<void>;
+  /** 冲突时：拿服务端现在的版本号，把我这份整份盖上去 */
+  overwriteMine: () => Promise<void>;
+  dismissNotice: () => void;
+  setActive: (id: string) => void;
+  /** 进编辑态。当前是内置默认模版时先复制成一套用户模版再改 */
+  startEdit: () => Promise<void>;
+  cancelEdit: () => void;
+  finishEdit: () => Promise<void>;
+  newTemplate: () => Promise<void>;
+  removeTemplate: () => Promise<void>;
+  makeDefault: () => Promise<void>;
+  rename: (name: string) => void;
+  resetDraft: () => void;
+  clearDraft: () => void;
+  add: (panel: string) => void;
+  remove: (i: string) => void;
+  setItems: (items: BoardPanelItem[]) => void;
+  move: (i: string, x: number, y: number) => void;
+  resize: (i: string, w: number, h: number) => void;
+  nudge: (i: string, key: "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown", resizing: boolean) => void;
+  /** 联动编号：编辑态改 draft；平时直接改当前模版并保存（内置模版先复制） */
+  setLink: (i: string, link: number) => Promise<void>;
+  /** 联动选中：改得勤，攒一会儿再存；内置模版的选中只记在本机 */
+  pickStock: (group: number, stock: LinkedStock | null) => void;
+  pickTheme: (group: number, theme: string | null) => void;
+  clearLink: (group: number) => void;
+  /** 把攒着的联动选中现在就存上去（测试、离开页面前用） */
+  flushLinks: () => Promise<void>;
+}
+
+const OFFLINE_EDIT = "服务端还没连上，模版暂时不能改（显示的是本机存的那份）。";
+const EMPTY_LAYOUTS: LayoutsView = { schema: 2, cols: BOARD_COLS, default_id: BUILTIN_TEMPLATE_ID, layouts: [], limits: { layouts: TEMPLATE_MAX, items: 80, doc_bytes: 256 * 1024, name: TEMPLATE_NAME_MAX } };
+
+export function createBoardStore({ remote, storage, debounceMs = 800 }: { remote: LayoutsRemote; storage: KeyValue | null; debounceMs?: number }) {
+  const cache = localDocStore(LOCAL_KEYS.templates, storage);
+  let builtinLinks: LinkState = parseLinkState(readJson(storage, LOCAL_KEYS.builtinLinks));
+  const cached = cache.peek();
+  // 本机缓存：切服务端之前存的旧文档也照样先画出来（迁移在第一次连上服务端时做）
+  const initialDoc = cached == null ? docOfLayouts(EMPTY_LAYOUTS, { [BUILTIN_TEMPLATE_ID]: builtinLinks }) : parseTemplateDoc(cached);
+  let asked = false;
+  /** 用户自己切过模版：服务端的清单回来后不再跳回默认那套 */
+  let touched = false;
+  /** 联动选中改过、还没存上去的模版 */
+  const dirty = new Set<string>();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  /** 冲突时我这份 */
+  let mine: BoardTemplate | null = null;
+  // 对服务端的读写排成一队：后一个动作用前一个返回的版本号
+  let chain: Promise<unknown> = Promise.resolve();
+  const run = <T,>(job: () => Promise<T>): Promise<T> => { const p = chain.then(job, job); chain = p.catch(() => {}); return p; };
+
+  return create<BoardStore>((set, get) => {
+    const current = () => templateOf(get().doc, get().activeId);
+    const apply = (view: LayoutsView, activeId?: string) => {
+      const keep: Record<string, LinkState> = { [BUILTIN_TEMPLATE_ID]: builtinLinks };
+      for (const id of dirty) { const t = get().doc.templates.find(x => x.id === id); if (t) keep[id] = t.links; }
+      const doc = docOfLayouts(view, keep);
+      cache.save(doc);
+      const want = activeId ?? (touched || get().draft ? get().activeId : doc.defaultId);
+      set({ doc, sync: "server", activeId: doc.templates.some(t => t.id === want) ? want : doc.defaultId });
+      return doc;
+    };
+    const fail = (what: string, e: unknown) => set({ saveError: `${what}：${errorText(e)}` });
+    const online = () => {
+      if (get().sync === "server") return true;
+      set({ saveError: OFFLINE_EDIT });
+      void get().hydrate();
+      return false;
+    };
+    /** 服务端新建出来的那一套（清单里多出来的 id） */
+    const added = (before: TemplateDoc, view: LayoutsView): string | null => view.layouts.find(l => !l.builtin && !before.templates.some(t => t.id === l.id))?.id ?? null;
+
+    const migrate = async (view: LayoutsView): Promise<LayoutsView> => {
+      if (readFlag(storage, LOCAL_KEYS.templatesMigrated)) return view;
+      const raw = cache.peek();
+      let out = view, moved = 0;
+      if (raw != null) {
+        const plan = migrationPlan(parseTemplateDoc(raw), docOfLayouts(view));
+        let defaultId: string | null = null;
+        for (const [k, t] of plan.create.entries()) {
+          const before = docOfLayouts(out);
+          out = await remote.act({ action: "save", name: t.name, doc: layoutDocOf(t) });
+          moved++;
+          if (k === plan.defaultIndex) defaultId = added(before, out);
+        }
+        if (defaultId) out = await remote.act({ action: "set_default", id: defaultId });
+      }
+      writeFlag(storage, LOCAL_KEYS.templatesMigrated);
+      if (moved) set({ notice: `本机原来存的 ${moved} 套模版已经迁到服务端，以后换浏览器也在。` });
+      return out;
+    };
+    const load = () => run(async () => {
+      try {
+        apply(await migrate(await remote.list()));
+        if (get().sync === "server" && get().notice?.startsWith("模版没从服务端取到")) set({ notice: null });
+      } catch (e) {
+        asked = false;
+        set({ sync: "offline", notice: `模版没从服务端取到（${errorText(e)}），先显示本机存的那份；连上之前不能改模版。` });
+      }
+    });
+
+    /** 当前这套能不能改；内置默认模版先复制成一套用户模版（版面、联动选中照页面上这份），原来默认是内置的就把默认换成它 */
+    const editable = async (): Promise<BoardTemplate | null> => {
+      if (!online()) return null;
+      const cur = current();
+      if (!cur.builtin) return cur;
+      return run(async () => {
+        try {
+          const before = get().doc;
+          const name = uniqueName(before, `${cur.name} 副本`);
+          let view = await remote.act({ action: "copy_builtin", name });
+          const id = added(before, view);
+          if (!id) throw new Error("服务端没有返回复制出来的那一套");
+          // 服务端那份内置版面不带联动编号和选中：照页面上这份补齐
+          view = await remote.act({ action: "save", id, name, doc: layoutDocOf(cur), version: view.layouts.find(l => l.id === id)!.version });
+          const wasDefault = before.defaultId === BUILTIN_TEMPLATE_ID;
+          if (wasDefault) view = await remote.act({ action: "set_default", id });
+          touched = true;
+          const doc = apply(view, id);
+          set({ saveError: null, notice: `内置默认模版只读，已复制成「${name}」并切过去${wasDefault ? "，打开盯盘时先显示它" : ""}。` });
+          return templateOf(doc, id);
+        } catch (e) { fail("内置默认模版没复制成", e); return null; }
+      });
+    };
+
+    /** 整份存一套；别处改过 → 记下冲突，页面上留着我这份 */
+    const push = (t: BoardTemplate, what: string) => run(async () => {
+      try {
+        apply(await remote.act({ action: "save", id: t.id, name: t.name, doc: layoutDocOf(t), version: get().doc.templates.find(x => x.id === t.id)?.version ?? t.version }));
+        set({ saveError: null, conflict: null });
+        mine = null;
+        return true;
+      } catch (e) {
+        if (isConflict(e)) { mine = t; set({ conflict: { id: t.id, name: t.name, message: errorText(e) } }); } else fail(what, e);
+        return false;
+      }
+    });
+
+    const flush = async () => {
+      if (timer) { clearTimeout(timer); timer = null; }
+      for (const id of [...dirty]) {
+        await run(async () => {
+          const t = get().doc.templates.find(x => x.id === id);
+          dirty.delete(id);
+          if (!t || t.builtin || t.version == null) return;
+          const body = (version: number, from: Pick<BoardTemplate, "name" | "items">) => ({ action: "save" as const, id, name: from.name, doc: layoutDocOf({ items: from.items, links: t.links }), version });
+          try { apply(await remote.act(body(t.version, t))); } catch (e) {
+            if (!isConflict(e)) { fail("联动选中没存上", e); return; }
+            // 只是换了选中：别处改的版面留着，把我的选中并上去再存一次
+            try {
+              const fresh = docOfLayouts(await remote.list(), { [id]: t.links });
+              const theirs = fresh.templates.find(x => x.id === id);
+              apply(theirs && theirs.version != null ? await remote.act(body(theirs.version, theirs)) : await remote.list());
+            } catch (again) { fail("联动选中没存上", again); }
+          }
+        });
+      }
+    };
+    const editItems = (fn: (items: BoardPanelItem[]) => BoardPanelItem[]) => { const d = get().draft; if (d) set({ draft: { ...d, items: fn(d.items) } }); };
+    const editLinks = (fn: (links: LinkState) => LinkState) => {
+      const { draft } = get();
+      if (draft) { set({ draft: { ...draft, links: fn(draft.links) } }); return; }
+      const t = current();
+      const links = fn(t.links);
+      if (links === t.links) return;
+      set({ doc: setTemplateLinks(get().doc, t.id, links) });
+      if (t.builtin) { builtinLinks = links; writeJson(storage, LOCAL_KEYS.builtinLinks, links); return; }
+      if (get().sync !== "server") return;
+      dirty.add(t.id);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { timer = null; void flush(); }, debounceMs);
+    };
+
+    return {
+      doc: initialDoc, activeId: initialDoc.defaultId, draft: null, sync: "pending", notice: null, saveError: null, conflict: null,
+      hydrate: async () => { if (asked) return; asked = true; await load(); },
+      reloadServer: async () => {
+        dirty.clear(); mine = null;
+        set({ conflict: null, saveError: null, draft: null });
+        asked = true;
+        await load();
+      },
+      overwriteMine: () => run(async () => {
+        const t = mine;
+        if (!t) { set({ conflict: null }); return; }
+        try {
+          const theirs = (await remote.list()).layouts.find(l => l.id === t.id && !l.builtin);
+          const doc = layoutDocOf(t);
+          apply(theirs ? await remote.act({ action: "save", id: t.id, name: t.name, doc, version: theirs.version })
+            : await remote.act({ action: "save", name: uniqueName(get().doc, t.name), doc }));
+          mine = null;
+          set({ conflict: null, saveError: null });
+        } catch (e) { fail("模版没存上", e); }
+      }),
+      dismissNotice: () => set({ notice: null, saveError: null }),
+      setActive: id => { if (!get().draft && get().doc.templates.some(t => t.id === id)) { touched = true; set({ activeId: id }); } },
+      startEdit: async () => {
+        const t = await editable();
+        if (t) set({ draft: { ...t, items: t.items.map(it => ({ ...it })), links: { ...t.links } } });
+      },
+      cancelEdit: () => set({ draft: null }),
+      finishEdit: async () => {
+        const d = get().draft;
+        if (!d || !online()) return;
+        dirty.delete(d.id);
+        const doc = saveTemplate(get().doc, d);
+        const t = templateOf(doc, d.id);
+        set({ draft: null, doc });
+        await push(t, "模版没存上");
+      },
+      newTemplate: async () => {
+        if (!online()) return;
+        if (userTemplates(get().doc).length >= TEMPLATE_MAX) { set({ saveError: `模版最多 ${TEMPLATE_MAX} 套，先删一套。` }); return; }
+        await run(async () => {
+          try {
+            const before = get().doc, from = current();
+            let n = userTemplates(before).length + 1;
+            while (before.templates.some(t => t.name === `模版 ${n}`)) n++;
+            const view = await remote.act({ action: "save", name: `模版 ${n}`, doc: layoutDocOf(from) });
+            const id = added(before, view);
+            touched = true;
+            const doc = apply(view, id ?? undefined);
+            const t = id ? templateOf(doc, id) : null;
+            set({ saveError: null, draft: t ? { ...t, items: t.items.map(it => ({ ...it })), links: { ...t.links } } : null });
+          } catch (e) { fail("新模版没建成", e); }
+        });
+      },
+      removeTemplate: async () => {
+        if (!online()) return;
+        const t = current();
+        if (t.builtin) { set({ saveError: "内置默认模版不能删。" }); return; }
+        dirty.delete(t.id);
+        await run(async () => {
+          try {
+            const view = await remote.act({ action: "delete", id: t.id });
+            set({ draft: null, conflict: get().conflict?.id === t.id ? null : get().conflict });
+            apply(view, view.default_id);
+            set({ saveError: null });
+          } catch (e) { fail("模版没删掉", e); }
+        });
+      },
+      makeDefault: async () => {
+        if (!online()) return;
+        const id = get().activeId;
+        await run(async () => { try { apply(await remote.act({ action: "set_default", id })); set({ saveError: null }); } catch (e) { fail("没设成默认", e); } });
+      },
+      rename: name => { const d = get().draft; if (d) set({ draft: { ...d, name: name.slice(0, TEMPLATE_NAME_MAX) } }); },
+      resetDraft: () => editItems(() => defaultItems()),
+      clearDraft: () => editItems(() => []),
+      add: panel => editItems(items => addPanel(items, panel)),
+      remove: i => editItems(items => removePanel(items, i)),
+      setItems: items => editItems(() => items),
+      move: (i, x, y) => editItems(items => moveItem(items, i, x, y, BOARD_COLS)),
+      resize: (i, w, h) => editItems(items => resizeItem(items, i, w, h, BOARD_COLS)),
+      nudge: (i, key, resizing) => editItems(items => nudgeItem(items, i, key, resizing, BOARD_COLS)),
+      setLink: async (i, link) => {
+        if (get().draft) { editItems(items => setPanelLink(items, i, link)); return; }
+        const t = await editable();
+        if (!t) return;
+        const next = { ...templateOf(get().doc, t.id), items: parseItems(setPanelLink(t.items, i, link)) };
+        dirty.delete(t.id);
+        set({ doc: saveTemplate(get().doc, next) });
+        await push(next, "联动编号没存上");
+      },
+      pickStock: (group, stock) => editLinks(links => selectStock(links, group, stock)),
+      pickTheme: (group, theme) => editLinks(links => selectTheme(links, group, theme)),
+      clearLink: group => editLinks(links => clearGroup(links, group)),
+      flushLinks: flush,
+    };
+  });
+}
+
+export const useBoardStore = createBoardStore({ remote: layoutsRemote(call), storage: browserStorage() });
+
+/** 正在显示的那一套（编辑态是草稿） */
+export const useShownTemplate = (): BoardTemplate => useBoardStore(s => s.draft ?? templateOf(s.doc, s.activeId));
+export const draftName = (t: BoardTemplate, fallback: string) => cleanName(t.name, fallback);
+
+// ---------------------------------------------------------------- 回放
+
+interface ReplayStore extends ReplayState { dispatch: (a: ReplayAction) => void }
+export const useReplayStore = create<ReplayStore>((set, get) => ({
+  ...initialReplay(),
+  dispatch: a => { const { dispatch: _d, ...state } = get(); set(replayReducer(state, a)); },
+}));
+
+// ---------------------------------------------------------------- 封盘
+
+export type LockTempArg = { minutes: number } | { until: "close" };
+export interface LockStore {
+  /** 服务端最近一次给的整份读数（配置、记录、确认文字）；一次都没取到过、本机也没有缓存 → null */
+  view: LockView | null;
+  /** 此刻按它判定封不封。server = 服务端刚给的；cache = 服务端取不到，拿上一次的读数顶着；pending = 还没问到 */
+  state: LockState | null;
+  source: "pending" | "server" | "cache";
+  /** 服务端取不到时的说明 */
+  notice: string | null;
+  /** 动作被拒绝时服务端的原话 */
+  error: string | null;
+  busy: boolean;
+  hydrate: () => Promise<void>;
+  refresh: () => Promise<void>;
+  configure: (config: LockConfig) => Promise<boolean>;
+  tempLock: (arg: LockTempArg, reason?: string) => Promise<boolean>;
+  unlock: (confirm: string, reason: string) => Promise<boolean>;
+  clearError: () => void;
+}
+
+export function createLockStore({ remote, storage, now = () => new Date() }: { remote: LockRemote; storage: KeyValue | null; now?: () => Date }) {
+  const cached = parseLockView(readJson(storage, LOCAL_KEYS.lockCache));
+  let asked = false;
+  return create<LockStore>((set, get) => {
+    const take = (raw: unknown): LockView => {
+      const view = parseLockView(raw);
+      if (!view) throw new Error("服务端返回的封盘读数认不出来");
+      writeJson(storage, LOCAL_KEYS.lockCache, view);
+      set({ view, state: view.state, source: "server", notice: null });
+      return view;
+    };
+    const act = async (body: Parameters<LockRemote["act"]>[0]): Promise<boolean> => {
+      set({ busy: true, error: null });
+      try { take(await remote.act(body)); return true; } catch (e) { set({ error: errorText(e) }); return false; } finally { set({ busy: false }); }
+    };
+    const refresh = async () => {
+      try { take(await remote.read()); } catch (e) {
+        const view = get().view;
+        set(view
+          ? { state: staleState(view, now()), source: "cache", notice: `封盘状态没从服务端取到（${errorText(e)}），先按 ${beijingClock(view.now)} 取到的那一份判定。` }
+          : { state: null, source: "cache", notice: `封盘状态没从服务端取到（${errorText(e)}），这次判定不了封不封，先不遮。` });
+      }
+    };
+    return {
+      view: cached, state: cached ? staleState(cached, now()) : null, source: "pending", notice: null, error: null, busy: false,
+      hydrate: async () => {
+        if (asked) return;
+        asked = true;
+        await refresh();
+        const view = get().view;
+        if (get().source !== "server" || !view) { asked = false; return; }
+        if (readFlag(storage, LOCAL_KEYS.lockdownMigrated)) return;
+        // 切服务端之前存在本机的配置：服务端还是出厂的样子（没开、没改过、没有记录）才迁
+        const legacy = legacyLockConfig(readJson(storage, LOCAL_KEYS.lockdown));
+        if (legacy && !view.state.locked && !view.records.length && sameConfig(view.config, defaultLockConfig())) {
+          try { take(await remote.act({ action: "config", config: legacy })); } catch (e) { set({ notice: `本机原来的封盘配置没迁上去：${errorText(e)}` }); return; }
+        }
+        writeFlag(storage, LOCAL_KEYS.lockdownMigrated);
+      },
+      refresh,
+      configure: async config => {
+        const issue = windowsIssue(config.windows);
+        if (issue) { set({ error: issue }); return false; }
+        return act({ action: "config", config: { ...config, windows: sortWindows(config.windows) } });
+      },
+      tempLock: (arg, reason) => {
+        const why = reason?.replace(/\s+/g, " ").trim();
+        return act({ action: "lock", ...arg, ...(why ? { reason: why } : {}) });
+      },
+      unlock: async (confirm, reason) => {
+        const view = get().view;
+        const phrase = view?.unlock_phrase ?? "我确认解锁", min = view?.unlock_reason_min ?? 4;
+        if (confirm.trim() !== phrase) { set({ error: `请原样输入「${phrase}」。` }); return false; }
+        const why = reason.replace(/\s+/g, " ").trim();
+        if ([...why].length < min) { set({ error: `写一下解锁原因（至少 ${min} 个字）。` }); return false; }
+        return act({ action: "unlock", confirm: phrase, reason: why });
+      },
+      clearError: () => set({ error: null }),
+    };
+  });
+}
+
+export const useLockStore = createLockStore({ remote: lockRemote(call), storage: browserStorage() });

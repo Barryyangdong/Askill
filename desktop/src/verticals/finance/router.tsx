@@ -28,7 +28,14 @@ export const router = createBrowserRouter([
       { path: workspaceRoute("/companion"), lazy: async () => ({ Component: (await import("@/pages/Companion")).Companion }) },
       { path: workspaceRoute("/distillation"), lazy: async () => ({ Component: (await import("@/pages/Distillation")).Distillation }) },
       { path: workspaceRoute("/player-analysis"), lazy: async () => ({ Component: (await import("@/pages/PlayerAnalysis")).PlayerAnalysis }) },
-      { path: workspaceRoute("/modes"), lazy: async () => ({ Component: (await import("@/pages/ModeStudio")).ModeStudio }) },
+      // 模式研究（战法 / 模式 / 观察）
+      { path: workspaceRoute("/modes"), lazy: async () => ({ Component: (await import("@/tactics/ModesRoute")).ModesRoute }) },
+      // 回测报告：一次回测一页，runId 是服务端给的。登记成工作台地址，从报告点进个股页再「返回」才回得到报告
+      // 报告地址去掉 runId 没有页面可看：回到模式研究对应的那一栏
+      { path: workspaceRoute("/modes/report"), element: <Moved to="/modes" set={{ view: "tactics" }} /> },
+      { path: workspaceRoute("/modes/report/:runId"), lazy: async () => ({ Component: (await import("@/tactics/ReportPage")).TacticReportPage }) },
+      { path: workspaceRoute("/modes/mode-report"), element: <Moved to="/modes" set={{ view: "modes" }} /> },
+      { path: workspaceRoute("/modes/mode-report/:runId"), lazy: async () => ({ Component: (await import("@/tactics/ModeReportPage")).ModeReportPage }) },
       { path: workspaceRoute("/workbench"), lazy: async () => ({ Component: (await import("@/pages/Workbench")).Workbench }) },
       { path: workspaceRoute("/observations"), lazy: async () => ({ Component: (await import("@/pages/Observations")).Observations }) },
       { path: workspaceRoute("/watch"), lazy: async () => ({ Component: (await import("@/pages/Watch")).Watch }) },

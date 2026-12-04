@@ -122,3 +122,14 @@ bundle 契约：source（来源标识）、price_basis=raw、calendar_complete=t
 规则：前日名单、次日开盘试成交；至少下一交易日才卖出；涨跌停排队不模拟成交；最多参与开盘竞价成交量的1%，支持部分成交；扣双边佣金和过户费、卖方印花税与滑点假设。买单不使用同次竞价尚未确认的卖出资金；按先前净值和已知涨停上限预算下单；没卖掉继续持有，期末只估值不强平。输出逐笔模拟成交、逐次拒单、现金、费用与未平仓，不输出年化绩效。所有费率均为实验假设，实际券商和历史费率需适配器按实验区间核实。
 
 这仍是保守撮合，不是订单队列重建。严格排队验证还需授权逐笔委托/成交及历史规则数据。规则参考：[上交所交易规则（2026年修订）](https://www.sse.com.cn/lawandrules/sselawsrules2025/trade/universal/c/c_20260424_10816492.shtml)、[深交所价格优先、时间优先说明](https://investor.szse.cn/knowledge/stock/deal/t20191204_572385.html)。不能把免费日线的全天成交量当成开盘流动性。
+
+## 战法（规则回测，`backtest/tactics/`）
+
+用户配置的战法（分层条件 + 卖点 + 最长持有）由程序在全市场日线面板上确定性回测，不经模型。入口
+`python -m backtest.tactics.cli`（stdin / stdout 各一份 JSON），动作有 `indicators`、`presets`、`validate`、`run`、
+`panel_status`、`panel_update`、`panel_build`。指标目录、战法 AST、回测请求与报告的结构、面板与除权口径、
+第一期没有的指标，都写在 [`tactics/CONTRACT.md`](tactics/CONTRACT.md)。
+
+面板落在 `<数据根>/tactics/panel/`，先回补再回测：
+`python -m backtest.tactics.panel build --start 2026-09-01 --end 2026-12-02`（每个交易日约 10 秒，限速，断点续传）。
+涨跌停、税费口径复用 `engines/china_a.py`；输出的是历史样本统计，不出当天候选和买卖计划。

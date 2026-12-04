@@ -326,6 +326,11 @@ export const FINANCE_SCHEDULE: ScheduleDef = {
       run: closeDigest,
     },
     {
+      id: "tactics_side_backfill", label: "战法旁路数据回补", at: "16:05", defaultEnabled: true,
+      description: "A 股收盘后、战法面板更新之前跑:落今天的题材成分快照、刷新交易日历,补上前一天晚到的龙虎榜和分钟线;股本只重取新股和最近除权除息的股票,每 7 天一轮全量(约半小时)。当天的龙虎榜、分钟线要等面板有了当天才取得到,由「战法面板更新」补完面板后接着取。一趟没跑完就在后台接着补、隔 10 分钟再看;有一类没补成写明是哪一类和原因,重试时从断点接着来。面板还是空的时什么都不做。不推送消息。",
+      run: async (j) => (await import("./tactics.ts")).tacticsSideJob(j),
+    },
+    {
       id: "watch_changes", label: "自选变化", at: "16:15", defaultEnabled: true,
       description: "自选里每只的当日涨跌(港美股标出行情日)、A 股自选上次以来的新公告标题,以及离交易所异常波动标准较近的(按规则推算,以交易所公告为准)。只列事实。",
       run: watchChanges,
@@ -335,6 +340,17 @@ export const FINANCE_SCHEDULE: ScheduleDef = {
       description: "台账里的裁决点 / 证伪条件到了日子,列出写下以来的公司公告标题(A 股),提醒回来标记兑现与否。周末到期的下一个交易日提醒。",
       // 箭头包一层:verdicts.ts 反过来引用本文件,直接写函数名在加载顺序颠倒时会读到未初始化的绑定
       run: (j) => verdictDue(j),
+    },
+    {
+      id: "tactics_panel_update", label: "战法面板更新", at: "16:45", defaultEnabled: true,
+      description: "A 股收盘后把战法回测用的日线面板补到当天(通达信盘后包,一个交易日约 10 秒),并合并当天的涨停池定稿快照;补到当天后接着取当天的龙虎榜、分钟线和除权股票的股本,再让面板把当天重算。排在短线收盘取数和旁路数据回补之后;当天的包还没发布、下载失败、或旁路数据还在补时写明原因,隔 10 分钟再试。面板还是空的不会自动回补历史。不推送消息。",
+      // 动态导入:和上面几条同一个写法,不让定时清单的加载顺序牵扯到战法模块
+      run: async (j) => (await import("./tactics.ts")).tacticsPanelJob(j),
+    },
+    {
+      id: "tactics_mode_books", label: "模式账本更新", at: "17:00", defaultEnabled: true,
+      description: "A 股收盘后、战法面板更新之后,给所有启用记账的模式把模拟账本记到当天,并按规则算出次日计划(程序按用户自己的规则算,是虚拟账户,不是真实成交,不构成投资建议)。面板还没到当天、或当天的分钟线和龙虎榜还在取,就不记、写明原因,隔 10 分钟再试;没有启用记账的模式时什么都不做。不推送消息。",
+      run: async (j) => (await import("./tactic_modes.ts")).tacticModeBooksJob(j),
     },
   ],
 };

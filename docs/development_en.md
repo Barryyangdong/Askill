@@ -10,7 +10,7 @@ Home · watch · sentiment review · trade journal · daily review · industry n
         │
         ▼
 Research layer
-193 data endpoints · short-term readings and scoring · six-stage research workflow · calc · validator · report archive
+203 data endpoints · short-term readings and scoring · six-stage research workflow · calc · validator · report archive
         │
         ▼
 Local Agent Runtime and Model Provider

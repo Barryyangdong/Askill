@@ -31,8 +31,10 @@ import { finite, signed, yi } from "./format";
 import type { WatchPoll } from "./useWatchPoll";
 import { quoteCoverage, quoteEpoch } from "./quoteCoverage";
 import type { AlertKind, LadderWatchRow, WatchAlert, WatchRow, WatchView } from "./watchTypes";
+import { ALERT_THRESHOLDS } from "./voiceAlerts";
 
-export const THRESHOLDS = [1.5, 3, 5];
+/** 急拉急跌的幅度档位（和语音播报同一份） */
+export const THRESHOLDS = ALERT_THRESHOLDS;
 export type Scope = "all" | "mine";
 export type LadderFilter = 1 | 2 | 3;
 
@@ -41,7 +43,7 @@ export function filterAlerts(alerts: WatchAlert[], threshold: number, scope: Sco
   return alerts.filter((a) => {
     const c = finite(a.change_pct);
     if (c !== null && Math.abs(c) < threshold - 1e-9) return false;
-    return scope === "all" || a.sources.includes("持仓") || a.sources.includes("自选");
+    return scope === "all" || a.sources.some(x => x === "持仓" || x === "自选" || x === "holdings" || x === "watchlist");
   });
 }
 
@@ -213,7 +215,7 @@ export function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: Wa
                 <StockLink code={a.code} name={a.name} showCode className="stock-name" />
                 <span className="block truncate text-caption text-2" title={a.msg}>{a.msg}</span>
               </span>
-              <span className="text-micro text-3">{a.sources.join(" · ")}</span>
+              <span className="text-micro text-3">{alertSourceText(a.sources)}</span>
             </li>
           ))}
         </ol>
@@ -221,6 +223,11 @@ export function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: Wa
     </Panel>
   );
 }
+
+/** 异动的名单来源：后端有时给名单的英文键（旧的落盘记录），这里换成中文；认不出的原样显示 */
+const ALERT_SOURCE_TEXT: Record<string, string> = { holdings: "持仓", watchlist: "自选", watch: "自选", ladder: "昨日梯队", turnover: "昨日成交额前十", bigcap: "大票" };
+export const alertSourceText = (sources: readonly string[] | null | undefined): string =>
+  [...new Set((sources ?? []).map(x => ALERT_SOURCE_TEXT[x] ?? x).filter(Boolean))].join(" · ");
 
 /** 不判断异动时的一句话（收盘后、休市、盘前、午休） */
 export function idleLine(v: WatchView): string {

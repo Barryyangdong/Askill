@@ -9,7 +9,7 @@ import "../src/finance/register_tasks.ts";
 import { ServiceError, ledgerSnapshot, ledgerUpsert, ledgerRemove, type ServiceContext } from "../src/service.ts";
 import {
   COOLDOWN_MS, alertsFile, detect, pnlPct, inSessionQuote, loadAlerts, myStocks, newDetectState, phaseOf, pollMsOf, resetWatchState,
-  shortlineWatchAct, shortlineWatchAlerts, sourcesOf, wquotesOf, type WQuote,
+  shortlineWatchAct, shortlineWatchAlerts, sourceLabels, sourcesOf, wquotesOf, type WQuote,
 } from "../src/finance/shortline/watch.ts";
 import { listViews } from "../src/views.ts";
 
@@ -223,6 +223,7 @@ test("盘中轮询:持仓 / 梯队每次现取,大票 30 秒一次;3 分钟内�
     c.set("10:00:01");
     const again = await poll(ctx, w, c);
     assert.equal(again, v1);
+    assert.deepEqual((v1 as unknown as { events: unknown[] }).events, [], "轮询结果带当日事件，没有事件是空数组");
     assert.equal(quotesAsked(w).length, first);
 
     // 同时来两个请求:只取一份
@@ -514,5 +515,20 @@ test("删除私人来源后历史异动不回流，公开来源仍保留", async
     ledgerRemove(ctx, { kind: "watch", id: watch.id });
     const after = await shortlineWatchAct(ctx, { action: "poll", snapshot: true }, signal, { fetch: w.fetch, clock: c.clock });
     assert.deepEqual(after.alerts[0]?.sources, ["昨日4板"]);
+  } finally { clean(ctx); }
+});
+
+test("异动的名单标签一律中文：文件里混进的英文键读回来换成中文，中文的不动，认不出的原样，重复的并掉", () => {
+  assert.deepEqual(sourceLabels(["holdings", "watchlist", "ladder", "turnover", "bigcap"]), ["持仓", "自选", "昨日梯队", "昨日成交额前十", "大票"]);
+  assert.deepEqual(sourceLabels(["持仓", "昨日3板", "自选"]), ["持仓", "昨日3板", "自选"]);
+  assert.deepEqual(sourceLabels(["Watchlist", " watch ", "自选", "别的名单", "", 3, null]), ["自选", "别的名单"]);
+  const ctx = tmpCtx();
+  try {
+    fs.mkdirSync(path.dirname(alertsFile(ctx.dataRoot, DAY)), { recursive: true });
+    fs.writeFileSync(alertsFile(ctx.dataRoot, DAY), [
+      { ts: "10:00:00", code: "000001", name: "甲", kind: "急拉", change_pct: 3, price: 10, pct: 5, msg: "甲 3 分钟涨 3%", sources: ["holdings", "ladder"] },
+      { ts: "10:01:00", code: "000002", name: "乙", kind: "封板", change_pct: null, price: 11, pct: 10, msg: "乙 封板", sources: ["自选"] },
+    ].map((a) => JSON.stringify(a)).join("\n") + "\n");
+    assert.deepEqual(loadAlerts(ctx.dataRoot, DAY).map((a) => a.sources), [["自选"], ["持仓", "昨日梯队"]], "英文键 holdings 读回来是「持仓」：按标签去掉持仓的地方才拦得住");
   } finally { clean(ctx); }
 });

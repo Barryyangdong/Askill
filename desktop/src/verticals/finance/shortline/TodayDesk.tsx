@@ -1,14 +1,14 @@
 /**
  * 今日页（/watch）的信息流，按交易阶段排章（面板清单和每阶段的章节在 todayBoard.ts，和全屏看板同一份）：
  * - 盘前：昨日复盘 → 今日待验证（验证条件 · 昨日梯队）→ 行情与异动
- * - 竞价：竞价（昨日涨停股竞价强弱 · 竞价最强）→ 行情与异动（按竞价涨幅再列一遍的昨日梯队和竞价最强、行情池重复，不排）
- * - 盘中：盘中读数（指标带）→ 行情与异动（行情池 · 异动流）→ 情绪路径与验证
- * - 收盘后：收盘定稿（进度 + 「开始复盘」+ 指标带）→ 情绪路径与验证 → 行情与异动
+ * - 竞价：竞价（昨日涨停股竞价强弱 · 竞价最强）→ 行情与异动（实时连板天梯 · 行情池；按竞价涨幅再列一遍的昨日梯队和竞价最强、行情池重复，不排）
+ * - 盘中：盘中读数（指标带 · 涨跌分布与量能）→ 行情与异动（实时连板天梯 · 行情池 · 异动流）→ 题材与排名（题材涨停 · 综合排名 · 昨日风向标）→ 情绪路径与验证
+ * - 收盘后：收盘定稿（进度 + 「开始复盘」+ 指标带 · 涨跌分布与量能）→ 题材与排名 → 情绪路径与验证 → 行情与异动
  * 交易阶段来自盯盘轮询（v.phase），也可以由外部传入（接全局交易日条时用）。
  * 状态行只在页头「此刻」下面画一次；缺口、报价覆盖、时点快照、口径收进「数据」抽屉（onOpenData，见 WatchDataDrawer.tsx）。
  * 股票名一律点开全站个股抽屉（StockLink）。
  */
-import { Fragment, useMemo, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { ArrowRight, Check, Circle, Loader2 } from "lucide-react";
 import { JourneyLink } from "@/components/JourneyLink";
 import { DataState } from "@/components/ui/DataState";
@@ -21,24 +21,28 @@ import { usePalette } from "@/components/ui/chartPalette";
 import { cn } from "@/lib/utils";
 import { historyReading, useReviewHistory } from "../review/useReviewExtras";
 import { weekdayOf } from "./ReviewBoard";
-import { Auction, Checks, latestSnapshot, type IntradayState } from "./IntradayTab";
-import { ladderStats, LiveTab, TodayStatusBar } from "./LiveTab";
+import { latestSnapshot, type IntradayState } from "./IntradayTab";
+import { ladderStats, TodayStatusBar } from "./LiveTab";
+import { EMPTY_WATCH, WatchDataProvider, liveWatchData, type WatchData } from "./watch/WatchData";
+import { WatchPanelView } from "./watch/panelViews";
+import { boardReadout } from "./watchBoard";
+import { useWatchBoard } from "./useWatchBoard";
 import { reading } from "./format";
 import type { WatchPoll } from "./useWatchPoll";
 import type { IntradayResult, LadderWatchRow, WatchView } from "./watchTypes";
 import { FeedBar, type NavChapter } from "../review/feed/FeedBar";
 import { FlowChapter, FlowHero } from "../review/feed/Flow";
 import { STAGE_TEXT, TODAY_FEED, todayChapter, todayPanelsOf, type TodayChapterId, type TodayStage } from "./todayBoard";
-import { TODAY_HERO_RULE, TODAY_RULES, stageOf, todayChapterReadout, todayConclusion, todayCore } from "./todayReadings";
+import { TODAY_HERO_RULE, TODAY_RULES, stageOf, themesChapterReadout, todayChapterReadout, todayConclusion, todayCore } from "./todayReadings";
 
 export type { TodayStage };
 export { stageOf };
 
 /** 盘中指标带：最新一张时点快照的全市场读数 + 昨日涨停股此刻的强弱（3 秒一刷，数值变化闪一下） */
-export function LiveBand({ v, r }: { v: WatchView; r: IntradayResult | null }) {
+export function LiveBand({ v, r }: { v: WatchView | null; r: IntradayResult | null }) {
   const snap = latestSnapshot(r);
   const live = snap?.live;
-  const ls = v.ladder ? ladderStats(v.ladder.rows) : null;
+  const ls = v?.ladder ? ladderStats(v.ladder.rows) : null;
   const cells: { label: string; value: ReactNode; sub?: ReactNode }[] = [
     { label: "涨停", value: <Num value={live?.limit_up} digits={0} colorBy="up" flash />, sub: snap && live ? `${snap.slot} 快照` : "待 09:35 快照" },
     { label: "炸板", value: <Num value={live?.broken} digits={0} flash />, sub: live?.broken_rate != null ? <>炸板率 <Num value={live.broken_rate * 100} digits={0} unit="%" /></> : undefined },
@@ -47,7 +51,7 @@ export function LiveBand({ v, r }: { v: WatchView; r: IntradayResult | null }) {
     { label: "1进2", value: <Num value={live?.promotion_1to2 == null ? null : live.promotion_1to2 * 100} digits={0} unit="%" flash />, sub: "盘中暂算" },
     { label: "昨涨停 · 中位", value: <Num value={snap?.cohort.median} unit="%" signed colorBy="sign" flash />, sub: snap ? `红盘 ${Math.round(snap.cohort.up_rate * 100)}%` : undefined },
     { label: "昨涨停 · 此刻", value: ls && ls.sample ? <><Num value={ls.up} digits={0} colorBy="up" flash /><span className="mx-0.5 text-3">/</span><Num value={ls.down} digits={0} colorBy="down" flash /></> : "—",
-      sub: ls ? `封住 ${ls.sealed ?? "—"} · 取到 ${ls.sample}/${ls.total}` : undefined },
+      sub: ls ? `封住 ${ls.sealed ?? "—"} · 取到 ${ls.sample}/${ls.total}` : v ? undefined : "没有逐只报价" },
   ];
   return (
     <div className="panel metric-strip today-band" role="group" aria-label="盘中指标带">
@@ -226,61 +230,62 @@ export function ClosedProgress({ v, r }: { v: WatchView | null; r: IntradayResul
   );
 }
 
-/** 一章里的内容：按注册表（todayBoard.ts）这一阶段排进这一章的面板逐个画；相邻两块并排 */
-function chapterBody(stage: TodayStage, id: TodayChapterId, parts: Record<string, ReactNode>): ReactNode {
+/** 一章里的内容：按注册表（todayBoard.ts）这一阶段排进这一章的面板逐个画（画法在 watch/panelViews.tsx，三种形态同一份）；相邻两块并排 */
+function chapterBody(stage: TodayStage, id: TodayChapterId, replaying: boolean): ReactNode {
   const panels = todayPanelsOf(stage, id);
-  // 行情池和异动流在信息流里是同一块（LiveTab：左行情池、右异动流）
-  const ids = panels.map(p => p.id).filter(x => x !== "alerts");
-  const nodes = ids.map(x => <Fragment key={x}>{parts[x]}</Fragment>);
-  const pairs = (id === "plan" || id === "auction" || id === "path") && nodes.length === 2;
-  return pairs ? <div className="flow-cols" data-ratio={id === "auction" ? "wide" : undefined}>{nodes}</div> : <>{nodes}</>;
+  // 行情池和异动流在信息流里是同一块（LiveTab：左行情池、右异动流）；回放时「各时点读数」接在情绪路径一章后面
+  const ids = [...panels.map(p => p.id).filter(x => x !== "alerts"), ...(replaying && id === "path" ? ["slots"] : [])];
+  const nodes = ids.map(x => <WatchPanelView key={x} id={x} variant="feed" />);
+  const pairs = (id === "plan" || id === "auction" || id === "path") && panels.length === 2;
+  return pairs ? <><div className="flow-cols" data-ratio={id === "auction" ? "wide" : undefined}>{nodes.slice(0, 2)}</div>{nodes.slice(2)}</> : <>{nodes}</>;
 }
 
 /**
  * 今日页的主体（信息流）：页头「此刻」一句话 + 状态行，吸顶条按阶段列几章（滚动联动、每章一句短读数），
  * 下面按阶段排章：盘前 昨日复盘 → 今日待验证 → 行情与异动；竞价 竞价 → 昨日梯队 → 行情与异动；
  * 盘中 盘中读数 → 行情与异动 → 情绪路径与验证；收盘后 收盘定稿 → 情绪路径与验证 → 行情与异动。
- * stage 不给就按轮询回来的交易阶段；actions = 吸顶条右侧的「沉浸式 Shift+F」；onOpenData 打开「数据与口径」抽屉。
+ * 数据：页面给 data（watch/WatchData.tsx 的统一数据源，实时或回放帧）；不给（测试、嵌入）就用 poll / intraday 两个属性拼一份实时的。
+ * stage 不给就按数据源里的阶段；actions = 吸顶条右侧的「沉浸式 Shift+F」；onOpenData 打开「数据与口径」抽屉。
  */
-export function TodayDesk({ poll, intraday, stage: forced, actions, onOpenData }: { poll: WatchPoll; intraday: IntradayState; stage?: TodayStage; actions?: ReactNode; onOpenData?: () => void }) {
+export function TodayDesk({ poll: pollProp, intraday: intradayProp, data: given, stage: forced, actions, onOpenData }: {
+  poll?: WatchPoll; intraday?: IntradayState; data?: WatchData; stage?: TodayStage; actions?: ReactNode; onOpenData?: () => void;
+}) {
+  const liveStage = forced ?? (pollProp?.data ? stageOf(pollProp.data.phase, pollProp.data.trading_day) : null);
+  // 盘中四个面板共用的一条轮询（盘前、竞价的信息流里没有这些面板，不问）；页面给了 data 时由页面取
+  const ownBoard = useWatchBoard(!given && (liveStage === "live" || liveStage === "closed"));
+  const data = useMemo<WatchData>(() => given ?? liveWatchData(pollProp ?? EMPTY_WATCH.poll, intradayProp ?? EMPTY_WATCH.intraday, ownBoard, liveStage, onOpenData),
+    [given, pollProp, intradayProp, ownBoard, liveStage, onOpenData]);
+  const { poll, intraday, r, board } = data;
   const v = poll.data;
-  const r = intraday.state === "done" ? intraday.r : null;
-  const stage = forced ?? (v ? stageOf(v.phase, v.trading_day) : null);
+  const replay = data.replay;
+  const stage = given ? forced ?? data.stage : liveStage;
   const conclusion = useMemo(() => stage ? todayConclusion(stage, v, r) : null, [stage, v, r]);
   if (!stage) return poll.error ? <DataState error={poll.error} errorTitle="今天的行情没取到" onRetry={poll.refresh} /> : <DataState loading skeleton="table" rows={8} source="行情池与报价" />;
-  const intradayFailed = intraday.state === "failed" ? <DataState error={intraday.why} errorTitle="盘中读数没取到" className="panel px-3" /> : null;
-  const parts: Record<string, ReactNode> = {
-    yesterday: <YesterdaySummary day={v?.ladder?.sample_date ?? r?.checks.set_date ?? null} />,
-    plan: <PlanList r={r} />,
-    ladderNames: <LadderNames v={v} />,
-    auction: r ? <Auction snap={r.auction} reason={r.auction_reason} basisLabel={r.basis_labels.open} /> : intradayFailed ?? <Panel title="昨日涨停股 · 竞价强弱"><DataState loading rows={4} /></Panel>,
-    auctionTop: <AuctionTop v={v} />,
-    close: <ClosedProgress v={v} r={r} />,
-    band: v ? <LiveBand v={v} r={r} /> : null,
-    path: intradayFailed ?? <PathChart r={r} onDetail={onOpenData} />,
-    checks: r ? <Checks checks={r.checks} date={r.date} closed={r.trading_day === false} today={r.today} /> : null,
-    pool: <LiveTab poll={poll} hideStatus onOpenData={onOpenData} />,
-  };
   const chapters = TODAY_FEED[stage];
-  const readouts = Object.fromEntries(chapters.map(c => [c, todayChapterReadout(c, v, r)])) as Record<TodayChapterId, ReturnType<typeof todayChapterReadout>>;
-  const pendingOf = (c: TodayChapterId) => c === "market" ? !v : intraday.state === "loading";
+  const readouts = Object.fromEntries(chapters.map(c => [c, c === "themes" ? boardReadout(board.view)
+    : c === "gate" || c === "desk" ? themesChapterReadout(c, data.themes.view) : todayChapterReadout(c, v, r)])) as Record<TodayChapterId, ReturnType<typeof todayChapterReadout>>;
+  const pendingOf = (c: TodayChapterId) => replay ? intraday.state === "loading" && c !== "market" && c !== "themes" && c !== "gate" && c !== "desk"
+    : c === "market" ? !v : c === "themes" ? !board.view && !board.error : c === "gate" || c === "desk" ? !data.themes.view && !data.themes.error : intraday.state === "loading";
   const nav: NavChapter<TodayChapterId>[] = chapters.map(c => ({ id: c, title: todayChapter(c).title, short: readouts[c].short,
     state: readouts[c].sentence ? "ready" : pendingOf(c) ? "loading" : "missing" }));
-  const status = v && <TodayStatusBar v={v} paused={!poll.live} error={poll.error} onRetry={poll.refresh} onOpenData={onOpenData} />;
+  const status = v && !replay && <TodayStatusBar v={v} paused={!poll.live} error={poll.error} onRetry={poll.refresh} onOpenData={onOpenData ?? data.onOpenData} />;
   return (
-    <div className="review-feed flow-feed today-page" data-stage={stage}>
+    <WatchDataProvider value={data}>
+    <div className="review-feed flow-feed today-page" data-stage={stage} data-replay={replay ? "true" : undefined}>
       <p className="sr-only">交易阶段：{STAGE_TEXT[stage]}</p>
-      <FlowHero kicker="此刻" rule={TODAY_HERO_RULE} line={conclusion?.parts.join(" · ") ?? ""} loading={intraday.state === "loading" || !v} mood={conclusion?.mood}
-        meta={v ? <><span className="num">{v.date}</span><span className="ml-1">{weekdayOf(v.date)}</span><span className="feed-sep" aria-hidden="true">·</span>{v.phase_label}</> : null}>
+      <FlowHero kicker={replay ? "回放" : "此刻"} rule={TODAY_HERO_RULE} line={conclusion?.parts.join(" · ") ?? ""} loading={intraday.state === "loading" || (!v && !replay)} mood={conclusion?.mood}
+        meta={replay ? <><span className="num">{replay.date ?? ""}</span>{replay.date && <span className="ml-1">{weekdayOf(replay.date)}</span>}<span className="feed-sep" aria-hidden="true">·</span>回放到 <span className="num">{replay.clock}</span></>
+          : v ? <><span className="num">{v.date}</span><span className="ml-1">{weekdayOf(v.date)}</span><span className="feed-sep" aria-hidden="true">·</span>{v.phase_label}</> : null}>
         {status}
       </FlowHero>
       <FeedBar<TodayChapterId> chapters={nav} core={todayCore(v, r)} extra={actions} label="今日目录" group="盯盘"
         conclusion={conclusion?.parts.length ? <span className="num truncate">{conclusion.parts.slice(0, 3).join(" · ")}</span> : <span className="text-3">盯盘</span>} />
       {chapters.map((c, i) => (
         <FlowChapter key={c} id={c} index={i} title={todayChapter(c).title} readout={readouts[c]} rule={TODAY_RULES[c]} pending={pendingOf(c)}>
-          {chapterBody(stage, c, parts)}
+          {chapterBody(stage, c, Boolean(replay))}
         </FlowChapter>
       ))}
     </div>
+    </WatchDataProvider>
   );
 }

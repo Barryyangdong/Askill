@@ -47,17 +47,24 @@ test("产业信号独立页撤掉：旧地址跳到 AI 算力的信号视图；�
   });
 });
 
-test("模式研究：经典战法和我的规则两个视图；条件只在条件筛选里写，能存成模式规则", async () => {
+test("模式研究：战法、模式和观察三个视图；观察里经典战法和我的规则都在，条件只在条件筛选里写，能存成模式规则", async () => {
   await withRenderer(async (r) => {
-    const patterns = await page(r, "/modes", "/src/verticals/finance/pages/ModeStudio.tsx", "ModeStudio");
-    assert.match(patterns, /模式研究/);
-    assert.match(patterns, /经典战法/);
-    assert.match(patterns, /我的规则/);
-    assert.match(patterns, /正在读取模式/, "默认落到经典战法");
-    assert.doesNotMatch(patterns, /保存规则版本|一句话生成条件草稿/, "模式研究里不再有第二套条件表单");
+    const home = await page(r, "/modes", "/src/verticals/finance/pages/ModeStudio.tsx", "ModeStudio");
+    assert.match(home, /模式研究/);
+    assert.match(home, /战法 模式 观察/, "分段是「战法 / 模式 / 观察」");
+    assert.match(home, /正在读取战法/, "默认落到战法");
+    assert.doesNotMatch(home, /正在读取自定义模式与版本|正在读取模式…/, "默认不在观察");
 
-    const rules = await page(r, "/modes?view=rules", "/src/verticals/finance/pages/ModeStudio.tsx", "ModeStudio");
-    assert.match(rules, /正在读取自定义模式与版本/);
+    // 观察：原来的「我的规则」和三条「经典战法」都还在；旧地址 view=patterns / view=rules 落到这里
+    for (const path of ["/modes?view=watch", "/modes?view=patterns", "/modes?view=rules"]) {
+      const watch = await page(r, path, "/src/verticals/finance/pages/ModeStudio.tsx", "ModeStudio");
+      assert.match(watch, /我的规则/, path);
+      assert.match(watch, /正在读取自定义模式与版本/, path);
+      assert.match(watch, /经典战法/, path);
+      assert.match(watch, /正在读取模式…/, `${path}：经典战法的面板在加载`);
+      assert.doesNotMatch(watch, /正在读取战法/, path);
+      assert.doesNotMatch(watch, /保存规则版本|一句话生成条件草稿/, "模式研究里不再有第二套条件表单");
+    }
 
     const screen = await page(r, "/candidates", "/src/verticals/finance/pages/Candidates.tsx", "Candidates");
     assert.match(screen, /条件筛选/);

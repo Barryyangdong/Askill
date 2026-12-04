@@ -2,14 +2,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fetchEndpoint,type ServiceContext} from '../../service.ts';
 import {registerView} from '../../views.ts';
-import {pool,rowsOf} from '../schedule.ts';
+import {failedNote,pool,rowsOf} from '../schedule.ts';
 import {clockOf,fetchTodayCalendar} from './intraday.ts';
 import {recordMarketCycle,marketHealth} from './market_health.ts';
 import {phaseOf,detect,newDetectState,type Alert} from './watch.ts';
 import {monitorLoopElsewhere,writePrivateJson} from './monitor_state.ts';
+import {cooling,noteFallback,recordSource,type SourceId} from './source_fallback.ts';
 
 type Stock={symbol:string;name:string};
-export type MarketQuote=Stock&{price:number|null;pct:number|null;open:number|null;last_close:number|null;high:number|null;low:number|null;amount:number|null;limit_up:number|null;quote_time:string;source?:string};
+export type MarketQuote=Stock&{price:number|null;pct:number|null;open:number|null;last_close:number|null;high:number|null;low:number|null;amount:number|null;limit_up:number|null;quote_time:string;source?:string;
+ /** 跌停价、流通市值(亿元)、成交量(手;科创板源站给的是股)。备源没有这些,旧扫描文件里也没有 */
+ limit_down?:number|null;float_cap?:number|null;volume?:number|null;
+ /** 只在行情时间落在 09:15–09:29 时有:集合竞价的虚拟匹配量、没匹配上的买量 / 卖量(手) */
+ auction?:{match:number|null;unmatched_buy:number|null;unmatched_sell:number|null}};
 interface Scan {day:string;inventory_at:string|null;expected:number|null;stocks:Stock[];quotes:MarketQuote[];started_at:string|null;completed_at:string|null;duration_ms:number|null;running:boolean;error:string|null;failed_batches:number;repaired:number;cycle:number}
 const states=new Map<string,Scan>();
 const active=new Map<string,Promise<void>>();
@@ -45,6 +50,8 @@ export function coverage(stocks:Stock[],quotes:MarketQuote[],expected:number|nul
 }
 function view(ctx:ServiceContext,query:Record<string,string>={}){const s=state(ctx);const term=(query.q??'').trim();const now=Date.now();const rows=s.quotes.filter(q=>!term||q.symbol.includes(term)||q.name.includes(term)).sort((a,b)=>(b.amount??-1)-(a.amount??-1));return {...s,health:marketHealth(ctx.dataRoot,clockOf(new Date()).day),stocks:undefined,quotes:undefined,alerts:alertsOf(ctx),coverage:coverage(s.stocks,s.quotes,s.expected,now),rows:rows.slice(0,200).map(q=>({...q,age_ms:quoteAge(q.quote_time,now)})),matched:rows.length,phase:phaseOf(new Date()),cadence_ms:MARKET_CADENCE_MS,source:'新浪沪深京名单 · 腾讯时间戳报价（失败时新浪备源）',scope_note:'源端名单核验；每轮分批轮询，不是同一时刻的推送快照。停牌或无新成交也计入旧报价，不冒充实时覆盖。'};}
 export function marketQuotes(ctx:ServiceContext){return state(ctx).quotes;}
+/** 这一轮扫描是哪天的、什么时候扫完的（盯盘的综合排名用来判断新旧、攒涨速） */
+export function marketScanMeta(ctx:ServiceContext){const s=state(ctx);return {day:s.day,completed_at:s.completed_at,running:s.running||active.has(ctx.dataRoot),error:s.error,expected:s.expected};}
 async function scan(ctx:ServiceContext,signal:AbortSignal){
  signal=AbortSignal.any([signal,AbortSignal.timeout(180000)]);
  const s=state(ctx),start=Date.now(),day=clockOf(new Date()).day;s.running=true;s.started_at=new Date().toISOString();s.error=null;
@@ -60,22 +67,41 @@ async function scan(ctx:ServiceContext,signal:AbortSignal){
    s.stocks=[...new Map(stocks.filter(x=>/^(sh|sz|bj)\d{6}$/.test(x.symbol)).map(x=>[x.symbol,x])).values()];s.expected=total;s.inventory_at=new Date().toISOString();s.day=day;
   }
   const quotes=new Map<string,MarketQuote>();s.failed_batches=0;s.repaired=0;
-  const fetchBatch=async(batch:Stock[],endpoint='cn_market_quotes')=>{
+  const SOURCE_OF:Record<string,string>={cn_market_quotes:'腾讯',em_quotes_batch:'东财',cn_market_quotes_backup:'新浪备源'};
+  const fetchBatch=async(batch:Stock[],endpoint='cn_market_quotes'):Promise<string|null>=>{
    try{
     const r=await fetchEndpoint(ctx,{endpoint,args:{codes:batch.map(x=>x.symbol)},consistency:{mode:'fresh'},signal});
+    if((r.envelope as {status?:unknown}|null)?.status==='failed'){const why=failedNote(r.envelope)||'没取到';if(endpoint==='cn_market_quotes')s.failed_batches++;return why;}
     for(const row of rowsOf(r.envelope)){
      const stock=batch.find(s=>s.symbol===row.key);if(!stock)continue;
      const val=(f:string)=>row.f[f]?.value;
      const price=number(val('price')),prev=number(val('last_close'));
-     quotes.set(stock.symbol,{...stock,price,pct:number(val('change_pct'))??(price!==null&&prev!==null&&prev>0?(price/prev-1)*100:null),open:number(val('open')),last_close:prev,high:number(val('high')),low:number(val('low')),amount:number(val('turnover_amount')),limit_up:number(val('limit_up_price')),quote_time:typeof val('quote_time')==='string'?String(val('quote_time')):'',source:endpoint==='cn_market_quotes'?'腾讯':'新浪备源'});
+     quotes.set(stock.symbol,{...stock,price,pct:number(val('change_pct'))??(price!==null&&prev!==null&&prev>0?(price/prev-1)*100:null),open:number(val('open')),last_close:prev,high:number(val('high')),low:number(val('low')),amount:number(val('turnover_amount')),limit_up:number(val('limit_up_price')),limit_down:number(val('limit_down_price')),float_cap:number(val('float_market_cap')),volume:number(val('turnover_volume')),...(row.f.auction_match_volume?{auction:{match:number(val('auction_match_volume')),unmatched_buy:number(val('auction_unmatched_buy')),unmatched_sell:number(val('auction_unmatched_sell'))}}:{}),quote_time:typeof val('quote_time')==='string'?String(val('quote_time')):'',source:SOURCE_OF[endpoint]??endpoint});
     }
-   }catch{if(signal.aborted)throw Error('采集已中止');s.failed_batches++;}
+    return null;
+   }catch(e){if(signal.aborted)throw Error('采集已中止');if(endpoint==='cn_market_quotes')s.failed_batches++;return e instanceof Error?e.message.slice(0,120):'没取到';}
   };
   const batches:Stock[][]=[];for(let i=0;i<s.stocks.length;i+=200)batches.push(s.stocks.slice(i,i+200));
-  await pool(batches,3,b=>fetchBatch(b));
-  const missing=s.stocks.filter(x=>{const q=quotes.get(x.symbol);return !q||q.price===null||q.price<=0;});
-  // One bounded repair pass; never amplify a complete source outage.
-  if(missing.length){const retry:Stock[][]=[];for(let i=0;i<missing.length;i+=50)retry.push(missing.slice(i,i+50));await pool(retry,2,b=>fetchBatch(b,'cn_market_quotes_backup'));s.repaired=missing.filter(x=>(quotes.get(x.symbol)?.price??0)>0).length;}
+  const mainErrors=(await pool(batches,3,b=>fetchBatch(b))).filter((x):x is string=>typeof x==='string');
+  // 腾讯是主源，每轮都扫；只记成败（过半批次没取到算这一轮不可用）
+  const txOk=batches.length>0&&mainErrors.length*2<batches.length;
+  recordSource(ctx.dataRoot,'tencent','quotes',txOk,txOk?null:`${mainErrors.length}/${batches.length} 批没取到：${mainErrors[0]??''}`);
+  const missingNow=()=>s.stocks.filter(x=>{const q=quotes.get(x.symbol);return !q||q.price===null||q.price<=0;});
+  const missing=missingNow();
+  // 补一轮，候补顺序 东财 push2 → 新浪；冷却中的源跳过。只补一轮，不放大整源故障
+  if(missing.length){
+   const repair=async(source:SourceId,endpoint:string,size:number,conc:number)=>{
+    const list=missingNow();if(!list.length||cooling(ctx.dataRoot,source,'quotes'))return;
+    const parts:Stock[][]=[];for(let i=0;i<list.length;i+=size)parts.push(list.slice(i,i+size));
+    const errs=(await pool(parts,conc,b=>fetchBatch(b,endpoint))).filter((x):x is string=>typeof x==='string');
+    const ok=errs.length<parts.length;
+    recordSource(ctx.dataRoot,source,'quotes',ok,ok?null:errs[0]??'没取到');
+    if(ok&&!txOk)noteFallback(ctx.dataRoot,'tencent','quotes',source);
+   };
+   await repair('em_push2','em_quotes_batch',100,2);
+   await repair('sina','cn_market_quotes_backup',50,2);
+   s.repaired=missing.filter(x=>(quotes.get(x.symbol)?.price??0)>0).length;
+  }
   if(signal.aborted)throw Error('采集已中止');
   s.quotes=[...quotes.values()];s.completed_at=new Date().toISOString();s.duration_ms=Date.now()-start;s.cycle++;
   // 监测循环在另一个进程里时,异动只由它判、只追加一次(这里是页面手动刷新,不重复判)

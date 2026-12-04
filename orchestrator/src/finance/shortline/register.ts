@@ -13,6 +13,14 @@ import { shortlineSamples } from "./samples.ts";
 import { shortlineStructure } from "./structure.ts";
 import { shortlineVerify, shortlineVerifyAct } from "./verification.ts";
 import { shortlineWatchAct, shortlineWatchAlerts } from "./watch.ts";
+import { shortlineWatchBoard, shortlineWatchBoardAct } from "./watch_board.ts";
+import { watchConfigAct, watchConfigView } from "./watch_config.ts";
+import { replayBackfill } from "./replay_backfill.ts";
+import { shortlineWatchPositions, shortlineWatchPositionsAct } from "./watch_positions.ts";
+import { watchReplay } from "./watch_replay.ts";
+import { monitorLoopElsewhere } from "./monitor_state.ts";
+import { watchLayout, watchLayouts, watchLayoutsAct, watchLock, watchLockAct, watchPicks, watchPicksAct } from "./watch_store.ts";
+import { shortlineWatchThemes, shortlineWatchThemesAct } from "./watch_themes.ts";
 import { shortlineWeekly } from "./weekly.ts";
 import { shortlineWeeklyReview, shortlineWeeklyReviewAct } from "./weekly_review.ts";
 
@@ -29,4 +37,18 @@ registerView({ id: "shortline_review", label: "AI 复盘", run: shortlineReview,
 registerView({ id: "shortline_weekly", label: "近 5 天热度与龙头谱系", run: shortlineWeekly });
 registerView({ id: "shortline_weekly_review", label: "AI 周报", run: shortlineWeeklyReview, act: shortlineWeeklyReviewAct });
 registerView({ id: "shortline_intraday", label: "竞价与盘中路径", run: shortlineIntraday, act: (ctx, body, signal) => shortlineIntradayAct(ctx, body, signal) });
-registerView({ id: "shortline_watch", label: "盯盘 · 实时动态", run: shortlineWatchAlerts, act: (ctx, body, signal) => shortlineWatchAct(ctx, body, signal) });
+// 盯盘轮询顺带推一轮题材读数（不等它）：开仓定格、事件流、回放帧都靠这一轮，题材面板没开着也要有。持续监测在别的进程里跑时由那边推
+registerView({ id: "shortline_watch", label: "盯盘 · 实时动态", run: shortlineWatchAlerts, act: async (ctx, body, signal) => {
+  const view = await shortlineWatchAct(ctx, body, signal);
+  if (!monitorLoopElsewhere(ctx.dataRoot)) void shortlineWatchThemes(ctx, true, { parts: ["flow"] }, new AbortController().signal).catch(() => {});
+  return view;
+} });
+registerView({ id: "shortline_watch_board", label: "盯盘 · 盘中面板", run: (ctx, _query, signal) => shortlineWatchBoard(ctx, false, signal), act: (ctx, body, signal) => shortlineWatchBoardAct(ctx, body, signal) });
+registerView({ id: "shortline_watch_themes", label: "盯盘 · 题材面板", run: (ctx, _query, signal) => shortlineWatchThemes(ctx, false, {}, signal), act: (ctx, body, signal) => shortlineWatchThemesAct(ctx, body, signal) });
+// 🔴 持仓管理只给页面本人看：不登记成任何 AI 工具，不进 MCP、不进聊天上下文（见 watch_positions.ts 文件头）
+registerView({ id: "shortline_watch_positions", label: "盯盘 · 持仓管理（仅本机）", run: (ctx) => shortlineWatchPositions(ctx), act: (ctx, body, signal) => shortlineWatchPositionsAct(ctx, body, signal) });
+registerView({ id: "shortline_watch_replay", label: "盯盘 · 回放帧", run: (ctx, query) => watchReplay(ctx, query), act: (ctx, body, signal) => replayBackfill(ctx, body, signal) });
+registerView({ id: "shortline_watch_lock", label: "盯盘 · 封盘", run: (ctx, query, signal) => watchLock(ctx, query, signal), act: (ctx, body, signal) => watchLockAct(ctx, body, signal) });
+registerView({ id: "shortline_watch_layouts", label: "盯盘 · 模版", maxActionBytes: 512 * 1024, run: (ctx, query) => (query.id === undefined ? watchLayouts(ctx) : watchLayout(ctx, query.id)), act: (ctx, body) => watchLayoutsAct(ctx, body) });
+registerView({ id: "shortline_watch_picks", label: "盯盘 · 自选题材", run: (ctx) => watchPicks(ctx), act: (ctx, body) => watchPicksAct(ctx, body) });
+registerView({ id: "shortline_watch_config", label: "盯盘 · 规则与阈值", run: (ctx) => watchConfigView(ctx), act: (ctx, body) => watchConfigAct(ctx, body) });

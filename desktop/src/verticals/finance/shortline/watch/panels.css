@@ -1,0 +1,133 @@
+/* 盯盘第四批面板：题材、成分股、资金流、天梯、龙头、风向标、竞价榜、开仓、持仓、自选、图表、计划对照。
+   扁平、无阴影无渐变；数字 tabular-nums；涨红跌绿只给文字，不铺底色。 */
+
+/* 紧凑表格：表头吸顶，行高 26px，名称列可省略，数字右对齐 */
+.wp-scroll { min-height: 0; overflow: auto; }
+.wp-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--fs-body); font-variant-numeric: tabular-nums; }
+.wp-table th, .wp-table td { height: 26px; padding: 0 6px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wp-table thead th { position: sticky; top: 0; z-index: 1; height: 26px; font-size: var(--fs-micro); font-weight: 400; color: hsl(var(--text-3)); background: hsl(var(--panel, var(--bg-1))); border-bottom: 1px solid hsl(var(--line)); }
+.wp-table thead th button { font: inherit; color: inherit; }
+.wp-table .r { text-align: right; }
+.wp-table .c { text-align: center; }
+.wp-table tbody tr:hover { background: hsl(var(--bg-2)); }
+.wp-table tbody tr[data-picked="true"] { background: hsl(var(--accent) / .10); }
+.wp-table td.name, .wp-table th.name { width: auto; }
+/* 名称格里放的是可点的题材 / 个股（按钮、链接）：省略号由它自己出，格子里不再多出一个孤立的点 */
+.wp-table td.name > :only-child { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.wp-table .no { width: 28px; color: hsl(var(--text-3)); font-size: var(--fs-caption); }
+.wp-group > td { height: 24px; font-size: var(--fs-micro); color: hsl(var(--text-3)); background: hsl(var(--bg-2) / .6); }
+.wp-sub { font-size: var(--fs-micro); color: hsl(var(--text-3)); }
+.wp-role { display: inline-block; margin-left: 4px; padding: 0 3px; border-radius: 2px; font-size: var(--fs-micro); line-height: 15px; color: hsl(var(--text-2)); background: hsl(var(--bg-2)); vertical-align: 1px; }
+.wp-role[data-role="龙一"] { color: hsl(var(--text-1)); }
+.wp-fact { font-size: var(--fs-micro); color: hsl(var(--text-3)); }
+
+/* 面板顶上的工具行（切换、口径），和联动跟随条 */
+.wp-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid hsl(var(--line)); }
+.wp-tools > .ml-auto { margin-left: auto; }
+.wp-select { height: 24px; max-width: 100%; padding: 0 6px; font-size: var(--fs-caption); color: hsl(var(--text-1)); background: hsl(var(--bg-2)); border: 1px solid hsl(var(--line-strong, var(--line))); border-radius: 3px; }
+.wp-follow { display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 2px 8px; font-size: var(--fs-caption); color: hsl(var(--text-2)); border-bottom: 1px solid hsl(var(--line)); }
+.wp-follow-tag { flex: none; padding: 0 4px; border: 1px solid hsl(var(--accent) / .6); border-radius: 2px; font-size: var(--fs-micro); color: hsl(var(--accent)); }
+.wp-follow-x { flex: none; margin-left: auto; display: inline-flex; width: 20px; height: 20px; align-items: center; justify-content: center; border-radius: 3px; color: hsl(var(--text-3)); }
+.wp-follow-x:hover { color: hsl(var(--text-1)); background: hsl(var(--bg-2)); }
+.wp-lite { flex: none; padding: 0 4px; border: 1px solid hsl(var(--warn) / .6); border-radius: 2px; font-size: var(--fs-micro); color: hsl(var(--warn)); }
+.wp-note { padding: 6px 8px; font-size: var(--fs-caption); color: hsl(var(--text-3)); }
+.wp-empty { padding: 12px; font-size: var(--fs-body); color: hsl(var(--text-3)); }
+
+/* 面板主体是一列：工具行 + 能滚的内容 + 脚注 */
+.wp-col { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.wp-col > .wp-scroll { flex: 1 1 auto; }
+
+/* 题材资金流向：左净流入、中间对比、右净流出 */
+.wp-flow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr); min-height: 0; }
+.wp-flow > section { min-width: 0; }
+.wp-flow > section + section { box-shadow: -1px 0 0 hsl(var(--line)); }
+.wp-flow-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; padding: 6px 8px 2px; font-size: var(--fs-caption); color: hsl(var(--text-2)); }
+.wp-flow-bars { padding: 4px 8px; }
+.wp-flow-bar { display: grid; grid-template-columns: 1fr 1fr; align-items: center; height: 22px; gap: 2px; }
+.wp-flow-bar > i { display: block; height: 10px; }
+.wp-flow-bar > i:first-child { justify-self: end; background: hsl(var(--up) / .75); }
+.wp-flow-bar > i:last-child { justify-self: start; background: hsl(var(--down) / .75); }
+@container watch-flow (max-width: 520px) { .wp-flow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .wp-flow > .wp-flow-mid { display: none; } }
+.wp-flow-wrap { container: watch-flow / inline-size; min-width: 0; }
+
+/* 实时题材天梯：左历史格子，右当日 */
+.wp-ladder td.g { width: 26px; padding: 0; text-align: center; font-size: var(--fs-micro); }
+.wp-ladder th.g { width: 26px; padding: 0; text-align: center; }
+.wp-ladder td.today { width: 64px; box-shadow: -1px 0 0 hsl(var(--line)); }
+.wp-ladder th.today { width: 64px; box-shadow: -1px 0 0 hsl(var(--line)); }
+.wp-grade { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; border-radius: 2px; font-size: var(--fs-micro); color: hsl(var(--text-2)); }
+.wp-grade[data-g="5"] { color: hsl(var(--text-1)); background: hsl(var(--text-1) / .26); }
+.wp-grade[data-g="4"] { color: hsl(var(--text-1)); background: hsl(var(--text-1) / .14); }
+.wp-grade[data-g="3"] { color: hsl(var(--text-2)); background: hsl(var(--text-1) / .06); }
+.wp-grade[data-g="2"] { color: hsl(var(--text-3)); }
+.wp-grade[data-g="1"] { color: hsl(var(--text-4, var(--text-3))); }
+
+/* 题材全览：几个题材并排 */
+.wp-overview { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); min-height: 0; overflow: auto; }
+.wp-overview > section { min-width: 0; padding-bottom: 4px; box-shadow: -1px 0 0 hsl(var(--line)), 0 -1px 0 hsl(var(--line)); }
+.wp-overview header { padding: 6px 8px 4px; }
+.wp-overview ol > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; height: 24px; padding: 0 8px; font-size: var(--fs-body); }
+.wp-overview ol > li:hover { background: hsl(var(--bg-2)); }
+
+/* 龙头模式：左右两栏 */
+.wp-two { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); min-height: 0; }
+.wp-two > section { min-width: 0; min-height: 0; overflow: auto; }
+.wp-two > section + section { box-shadow: -1px 0 0 hsl(var(--line)); }
+.wp-two-head { position: sticky; top: 0; z-index: 1; padding: 6px 8px 4px; font-size: var(--fs-caption); color: hsl(var(--text-2)); background: hsl(var(--panel, var(--bg-1))); border-bottom: 1px solid hsl(var(--line)); }
+.wp-block { padding: 6px 8px; border-bottom: 1px solid hsl(var(--line)); }
+.wp-block > p:first-child { display: flex; align-items: baseline; gap: 6px; }
+.wp-tiers { margin-top: 2px; font-size: var(--fs-caption); color: hsl(var(--text-2)); }
+.wp-tiers > li { display: flex; gap: 6px; align-items: baseline; min-height: 20px; }
+.wp-tiers > li > b { flex: none; width: 34px; font-weight: 400; color: hsl(var(--text-3)); }
+.wp-chips { display: flex; flex-wrap: wrap; gap: 2px 10px; min-width: 0; }
+@container watch-two (max-width: 560px) { .wp-two { grid-template-columns: minmax(0, 1fr); } }
+.wp-two-wrap { container: watch-two / inline-size; min-width: 0; height: 100%; overflow: auto; }
+
+/* 开仓管理：分数和五档、两次定格、判据、打分明细、绝对规则——只写数字和文字，不画表盘 */
+.wp-gate { display: grid; gap: 0; }
+.wp-gate-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 8px 10px; border-bottom: 1px solid hsl(var(--line)); }
+.wp-gate-score { font-size: 28px; font-weight: 600; line-height: 1; color: hsl(var(--text-1)); }
+.wp-bands { display: flex; gap: 2px; margin-top: 4px; }
+.wp-bands > span { min-width: 44px; padding: 1px 4px; font-size: var(--fs-micro); text-align: center; color: hsl(var(--text-3)); border-bottom: 2px solid hsl(var(--line)); }
+.wp-bands > span[data-on="true"] { color: hsl(var(--text-1)); border-bottom-color: hsl(var(--accent)); }
+.wp-gate-sec { padding: 6px 10px; border-bottom: 1px solid hsl(var(--line)); }
+.wp-gate-sec > h4 { margin-bottom: 2px; font-size: var(--fs-caption); font-weight: 600; color: hsl(var(--text-2)); }
+.wp-kv { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 10px; align-items: center; font-size: var(--fs-caption); }
+.wp-kv > span { min-height: 20px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wp-kv > span:nth-child(3n+1) { white-space: normal; line-height: 18px; padding: 1px 0; }
+.wp-kv > span:nth-child(3n+2), .wp-kv > span:nth-child(3n) { text-align: right; font-variant-numeric: tabular-nums; }
+.wp-mark { font-size: var(--fs-micro); color: hsl(var(--text-3)); }
+.wp-mark[data-v="yes"] { color: hsl(var(--text-1)); }
+.wp-mark[data-v="hit"] { color: hsl(var(--warn)); }
+.wp-frozen { display: grid; grid-template-columns: 1fr 1fr; }
+.wp-frozen > div { padding: 6px 10px; font-size: var(--fs-caption); }
+.wp-frozen > div + div { box-shadow: -1px 0 0 hsl(var(--line)); }
+.wp-statement { padding: 6px 10px; font-size: var(--fs-micro); color: hsl(var(--text-3)); }
+
+/* 盘中计划对照：条件 × 时点 */
+/* 条件名一栏留够 120px，六个时点各 66px；格子窄时整表横向滚动，不把条件名挤没 */
+.wp-plan { min-width: 520px; }
+.wp-plan th.name, .wp-plan td.name { width: 124px; }
+.wp-plan th.slot, .wp-plan td.slot { width: 66px; padding: 0 2px; text-align: center; }
+.wp-plan td.slot[data-now="true"], .wp-plan th.slot[data-now="true"] { box-shadow: inset 0 -2px 0 hsl(var(--accent)); }
+.wp-plan .v { display: block; font-size: var(--fs-caption); }
+.wp-plan .t { display: block; font-size: var(--fs-micro); color: hsl(var(--text-3)); }
+.wp-plan .t[data-v="same"] { color: hsl(var(--text-1)); }
+
+/* 分时、日 K 头上的标题行 */
+.wp-chart-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 4px 8px; font-size: var(--fs-caption); color: hsl(var(--text-3)); }
+.wp-chart-head b { font-size: var(--fs-body); font-weight: 600; color: hsl(var(--text-1)); }
+
+/* 题材成分股：窄格子里收起现价、成交额两列，名称和角色、涨停板位写全；有地位的那几只第二行写事实标签 */
+.wp-members { container: wp-members / inline-size; width: 100%; }
+.wp-narrow { container: wp-narrow / inline-size; width: 100%; }
+/* 持仓：窄格子里收起所属题材、占比两列（悬停名称看题材），名称和状态写全 */
+.wp-pos { container: wp-pos / inline-size; width: 100%; }
+@container wp-pos (max-width: 480px) { .wp-pos .opt { width: 0 !important; padding: 0 !important; border: 0; font-size: 0; overflow: hidden; } }
+@container wp-narrow (max-width: 400px) { .wp-narrow .opt { width: 0 !important; padding: 0 !important; border: 0; font-size: 0; overflow: hidden; } }
+/* 换行的格子（状态标签、条件名）：最多两行 */
+.wp-table td.wrap { white-space: normal; line-height: 16px; padding-top: 3px; padding-bottom: 3px; display: table-cell; }
+.wp-table td.wrap > .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+@container wp-members (max-width: 470px) { .wp-members .opt { width: 0 !important; padding: 0 !important; border: 0; font-size: 0; overflow: hidden; } }
+.wp-member-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 18px; }
+.wp-table td.wp-member { padding-top: 3px; padding-bottom: 3px; }

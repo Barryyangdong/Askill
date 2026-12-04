@@ -39,3 +39,28 @@ test('core choices and safe source return render without backend',async()=>{
   }
  });
 });
+test('模式研究的返回：去掉 runId 的报告地址回到对应那一栏；栏和选中的战法 / 模式经「返回」不丢',()=>{
+ // 去掉 runId：战法报告回「战法」栏，模式报告回「模式」栏（和 router.tsx 的跳转同值）
+ assert.equal(workspaceReturn('/modes/report'),'/modes?view=tactics');
+ assert.equal(workspaceReturn('/modes/mode-report'),'/modes?view=modes');
+ assert.equal(workspaceReturn('/modes/report/'),'/modes?view=tactics');
+ assert.equal(workspaceReturn('/modes/mode-report?view=tactics'),'/modes?view=modes','别名自己定栏，地址里夹带的 view 不算');
+ // 带 runId 的报告地址原样留着
+ assert.equal(workspaceReturn('/modes/report/20261203-190211-a1b2c3'),'/modes/report/20261203-190211-a1b2c3');
+ // 栏、选中的战法 / 预设 / 模式都留得住；不认识的栏和夹带的参数去掉
+ const tactic='3f0c8a52-7d1e-4b6a-9c0d-2e5f7a8b9c10';
+ const back=new URL(workspaceReturn(`/modes?view=tactics&tactic=${tactic}&lib=mine&token=secret`)!,'https://test.invalid');
+ assert.equal(back.pathname,'/modes');assert.equal(back.searchParams.get('view'),'tactics');assert.equal(back.searchParams.get('tactic'),tactic);
+ assert.equal(back.searchParams.get('lib'),'mine');assert.equal(back.searchParams.has('token'),false);
+ assert.equal(workspaceReturn('/modes?view=tactics&preset=first_board_relay'),'/modes?view=tactics&preset=first_board_relay');
+ assert.equal(workspaceReturn(`/modes?view=modes&m=${tactic}`),`/modes?view=modes&m=${tactic}`);
+ assert.equal(workspaceReturn('/modes?view=hack&lib=other&m=a%20b'),'/modes');
+ assert.equal(workspaceReturn('/modes?view=rules&run=r1'),'/modes?run=r1&view=rules','观察的旧地址照旧');
+ // 从战法报告点进个股页：返回地址是这份报告；从战法栏点进个股页：返回到战法栏里选中的那条
+ const fromReport=new URL(journeyHref('/workbench?symbol=600000','/modes/report/20261203-190211-a1b2c3',''),'https://test.invalid');
+ assert.equal(fromReport.searchParams.get('returnTo'),'/modes/report/20261203-190211-a1b2c3');
+ const fromTab=new URL(journeyHref('/workbench?symbol=600000','/modes',`?view=modes&m=${tactic}`),'https://test.invalid');
+ assert.equal(fromTab.searchParams.get('returnTo'),`/modes?view=modes&m=${tactic}`);
+ // 报告页自己带着 returnTo（从模式栏点「报告」进来）：返回回到模式栏选中的那个模式
+ assert.equal(workspaceReturn(new URLSearchParams(`returnTo=${encodeURIComponent(`/modes?view=modes&m=${tactic}`)}`).get('returnTo')),`/modes?view=modes&m=${tactic}`);
+});

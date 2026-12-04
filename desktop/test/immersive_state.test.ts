@@ -101,7 +101,10 @@ test("退出回原页面：来路是盘面且日期 / 时态没变才后退，�
 test("排布档位与小屏分页：不到 1280×720 每个场景分两屏，核心面板在第一屏，一格不丢", () => {
   assert.equal(layoutMode(1920, 1080), "grid");
   assert.equal(layoutMode(1440, 900), "grid");
-  assert.equal(layoutMode(1280, 720), "grid");
+  // 够宽但矮（不到 900 高）：另一档，通栏多的场景分两屏，其余照栅格（见下一条）
+  assert.equal(layoutMode(1280, 720), "short");
+  assert.equal(layoutMode(1280, 800), "short");
+  assert.equal(layoutMode(1920, 899), "short");
   assert.equal(layoutMode(1279, 900), "paged");
   assert.equal(layoutMode(1440, 700), "paged");
   const tiles = [3, 1, 2, 1, 3, 2, 2].map((priority, i) => ({ key: `t${i}`, priority }));
@@ -134,4 +137,28 @@ test("总览摘要格的版式：晋级漏斗行高固定、靠上排；首封�
   assert.match(rule(".imm-slots"), /max-height: 132px/, "柱子高度封顶，不随面板拉高");
   const overview = fs.readFileSync(new URL("../src/verticals/finance/immersive/overview.tsx", import.meta.url), "utf8");
   assert.match(overview, /className="imm-funnel"/);
+});
+
+test("矮屏（1280×720 这类）：两条通栏加两行等分的场景分两屏，格子不被压到一百多像素；别的场景照栅格排", async () => {
+  const { sceneMode } = await import("../src/verticals/finance/immersive/sceneState.ts");
+  const fr = "minmax(0, 1fr)";
+  const pagesOf = (rows: string, mode: "grid" | "short" | "paged") => (sceneMode({ rows }, mode) === "grid" ? 1 : pageTiles([1, 1, 1, 1, 1, 2].map((priority, i) => ({ key: `t${i}`, priority }))).length);
+  const cramped = `auto auto ${fr} ${fr}`;
+  assert.equal(sceneMode({ rows: cramped }, "short"), "paged");
+  assert.equal(sceneMode({ rows: cramped }, "grid"), "grid", "屏够高时不分");
+  assert.equal(sceneMode({ rows: cramped }, "paged"), "paged");
+  for (const rows of [`${fr} ${fr}`, `auto ${fr}`, `auto ${fr} ${fr}`, `auto auto ${fr}`]) {
+    assert.equal(sceneMode({ rows }, "short"), "grid", rows);
+    assert.equal(pagesOf(rows, "short"), 1);
+    assert.equal(pagesOf(rows, "paged"), 2);
+  }
+  assert.equal(pagesOf(cramped, "short"), 2);
+  assert.equal(pagesOf(cramped, "grid"), 1);
+});
+
+test("今日看板的 9 个场景在矮屏上：只有「盘中读数」（两条通栏）分两屏", async () => {
+  const { sceneMode } = await import("../src/verticals/finance/immersive/sceneState.ts");
+  const { TODAY_SCENES } = await import("../src/verticals/finance/shortline/todayBoard.ts");
+  assert.deepEqual(TODAY_SCENES.filter(s => sceneMode(s, "short") === "paged").map(s => s.title), ["盘中读数"]);
+  assert.ok(TODAY_SCENES.every(s => sceneMode(s, "grid") === "grid"));
 });

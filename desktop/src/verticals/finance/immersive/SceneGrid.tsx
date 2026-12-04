@@ -1,10 +1,12 @@
 /**
  * 一个场景的看板：大屏按场景配置的栅格排（12 列 × 若干行，总览按设计稿的三列），整屏不滚动；
  * 小屏（不到 1280×720）每个场景分两屏，每屏两列等高，条状的格子（指标带）独占一行。
+ * 够宽但矮的屏（1280×720 这类，档位 short）：通栏多、下面的格子会被压到一百多像素高的场景也分两屏，其余照栅格排。
  */
 import { useMemo, type CSSProperties } from "react";
 import { PanelFrame } from "./PanelFrame";
-import { pageTiles, type LayoutMode } from "./sceneState";
+import { pageTiles, sceneMode, type LayoutMode } from "./sceneState";
+export { sceneMode };
 import type { GridScene, TileDef } from "./scenes";
 
 /** 小屏一屏里的摆法：条状格子各占一整行（按内容高），其余两两一行（等高） */
@@ -22,13 +24,14 @@ export function pagedLayout(tiles: Pick<TileDef<unknown>, "key" | "bare">[]): { 
 }
 
 export function scenePages<C>(scene: GridScene<C>, mode: LayoutMode): TileDef<C>[][] {
-  return mode === "grid" ? [scene.tiles] : pageTiles(scene.tiles);
+  return sceneMode(scene, mode) === "grid" ? [scene.tiles] : pageTiles(scene.tiles);
 }
 
-export function SceneGrid<C>({ scene, mode, page, ctx, onExpand }: {
+export function SceneGrid<C>({ scene, mode: screenMode, page, ctx, onExpand }: {
   scene: GridScene<C>; mode: LayoutMode; page: number; ctx: C;
   onExpand: (panelId: string, origin: DOMRect) => void;
 }) {
+  const mode = sceneMode(scene, screenMode);
   const pages = useMemo(() => scenePages(scene, mode), [scene, mode]);
   const tiles = pages[Math.min(page, pages.length - 1)] ?? [];
   const paged = useMemo(() => (mode === "paged" ? pagedLayout(tiles) : null), [mode, tiles]);

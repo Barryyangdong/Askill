@@ -1,0 +1,362 @@
+// 盯盘看板的模版、封盘切到服务端以后带状态的那一层：用假的服务端接口和假的本机存储，把读、写、冲突、迁移、断网各走一遍；
+// 再把封盘遮罩、封盘浮层、模版条的说明行渲染出来看用户看得到的内容。
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createElement, type ReactNode } from "react";
+import { withRenderer, textOf } from "./helpers/render.ts";
+import { defaultItems } from "../src/verticals/finance/shortline/watch/templates.ts";
+import { LOCAL_KEYS } from "../src/verticals/finance/shortline/watch/storage.ts";
+import { defaultLockConfig } from "../src/verticals/finance/shortline/watch/lockdown.ts";
+
+const DIR = "/src/verticals/finance/shortline/watch";
+const noop = () => {};
+
+function memory(seed: Record<string, unknown> = {}) {
+  const mem = new Map<string, string>(Object.entries(seed).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)]));
+  return { mem, kv: { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); } } };
+}
+const conflict = (message: string) => Object.assign(new Error(message), { code: "conflict" });
+
+/** 假的模版服务端：规则照 orchestrator/src/finance/shortline/watch_store.ts 的 watchLayoutsAct */
+function fakeLayouts() {
+  type L = { id: string; name: string; version: number; updated_at: string | null; builtin: boolean; doc: { items: any[]; links?: any } };
+  const builtin: L = { id: "builtin", name: "默认模版", version: 1, updated_at: null, builtin: true, doc: { items: [{ i: "status", panel: "status", x: 0, y: 0, w: 24, h: 2, link: 0 }], links: {} } };
+  const s = { layouts: [] as L[], default_id: "builtin", calls: [] as any[], down: false, seq: 0 };
+  const view = () => structuredClone({ schema: 2, cols: 24, default_id: s.default_id, layouts: [builtin, ...s.layouts], limits: { layouts: 20, items: 80, doc_bytes: 262144, name: 30 } });
+  const remote = {
+    list: async () => { if (s.down) throw new Error("连不上本机服务"); return view(); },
+    act: async (body: any) => {
+      if (s.down) throw new Error("连不上本机服务");
+      s.calls.push(structuredClone(body));
+      if (body.action === "save") {
+        const have = s.layouts.find(l => l.id === body.id);
+        if (have) {
+          if (body.version !== have.version) throw conflict(`这套模版在别处改过了（现在是第 ${have.version} 版，你手上是第 ${body.version} 版），重新读取后再存`);
+          Object.assign(have, { name: body.name, doc: structuredClone(body.doc), version: have.version + 1 });
+        } else s.layouts.push({ id: body.id ?? `srv${++s.seq}`, name: body.name, version: 1, updated_at: "2026-12-03T02:00:00.000Z", builtin: false, doc: structuredClone(body.doc) });
+      } else if (body.action === "copy_builtin") s.layouts.push({ ...structuredClone(builtin), id: `srv${++s.seq}`, name: body.name ?? "默认模版 副本", builtin: false });
+      else if (body.action === "delete") { s.layouts = s.layouts.filter(l => l.id !== body.id); if (s.default_id === body.id) s.default_id = "builtin"; }
+      else if (body.action === "set_default") s.default_id = body.id;
+      return view();
+    },
+  };
+  return { s, remote };
+}
+
+async function stores<T>(run: (m: Record<string, any>, r: { wrap: (node: ReactNode) => string; load: (path: string) => Promise<any> }) => Promise<T>) {
+  return withRenderer(async r => {
+    const m = await r.load(`${DIR}/stores.ts`);
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const wrap = (node: ReactNode) => r.html(() => createElement(MemoryRouter, {}, node), {});
+    return run(m, { wrap, load: p => r.load(p) });
+  });
+}
+
+test("模版 · 服务端：先用本机缓存画，服务端回来后以它为准；内置默认模版只读，编辑前先复制成自己的一套", async () => {
+  await stores(async m => {
+    const { s, remote } = fakeLayouts();
+    const { kv, mem } = memory();
+    const store = m.createBoardStore({ remote, storage: kv, debounceMs: 0 });
+    let st = store.getState();
+    assert.deepEqual([st.sync, st.doc.templates.map((t: any) => [t.id, t.name, t.builtin]), st.activeId], ["pending", [["builtin", "默认模版", true]], "builtin"]);
+    await st.hydrate();
+    st = store.getState();
+    assert.equal(st.sync, "server");
+    assert.deepEqual(st.doc.templates[0].items, defaultItems(), "内置模版的版面以页面这份为准");
+    assert.ok(JSON.parse(mem.get(LOCAL_KEYS.templates)!).templates.length === 1, "服务端的清单在本机留一份缓存");
+
+    await st.startEdit();
+    st = store.getState();
+    assert.deepEqual(s.calls.map(c => c.action), ["copy_builtin", "save", "set_default"]);
+    assert.equal(s.calls[1].doc.items.length, defaultItems().length, "复制出来的那套补上页面这份的版面和联动编号");
+    assert.deepEqual([st.activeId, st.draft?.id, st.draft?.name, st.doc.defaultId], ["srv1", "srv1", "默认模版 副本", "srv1"]);
+    assert.match(st.notice, /内置默认模版只读，已复制成「默认模版 副本」并切过去，打开盯盘时先显示它。/);
+
+    st.rename("盘中");
+    st.remove("vane");
+    await store.getState().finishEdit();
+    st = store.getState();
+    assert.deepEqual([st.draft, st.conflict, st.saveError], [null, null, null]);
+    const saved = s.layouts[0]!;
+    assert.deepEqual([saved.name, saved.version, saved.doc.items.some((it: any) => it.panel === "vane")], ["盘中", 3, false]);
+    assert.equal(st.doc.templates.find((t: any) => t.id === "srv1").version, 3, "存完记下服务端的新版本号");
+
+    await st.newTemplate();
+    st = store.getState();
+    assert.deepEqual([s.layouts.length, st.activeId, st.draft?.name], [2, "srv2", "模版 2"]);
+    st.cancelEdit();
+    await store.getState().removeTemplate();
+    assert.deepEqual([s.layouts.map(l => l.id), store.getState().activeId], [["srv1"], "srv1"]);
+    await store.getState().makeDefault();
+    assert.equal(s.default_id, "srv1");
+  });
+});
+
+test("模版 · 冲突：别处改过时提示、页面留着我这份；可以重载服务端版本，也可以用我的覆盖", async () => {
+  await stores(async m => {
+    const { s, remote } = fakeLayouts();
+    await remote.act({ action: "save", id: "a", name: "盘中", doc: { items: defaultItems(), links: {} } });
+    s.calls.length = 0;
+    const store = m.createBoardStore({ remote, storage: memory().kv, debounceMs: 0 });
+    await store.getState().hydrate();
+    store.getState().setActive("a");
+    await store.getState().startEdit();
+    store.getState().remove("ranks");
+    // 另一个页面先存了一版
+    await remote.act({ action: "save", id: "a", name: "别处改的", doc: { items: defaultItems().slice(0, 3), links: {} }, version: 1 });
+    await store.getState().finishEdit();
+    let st = store.getState();
+    assert.deepEqual([st.conflict?.id, st.conflict?.name], ["a", "盘中"]);
+    assert.match(st.conflict.message, /这套模版在别处改过了（现在是第 2 版，你手上是第 1 版）/);
+    assert.equal(st.doc.templates.find((t: any) => t.id === "a").items.some((it: any) => it.panel === "ranks"), false, "页面上留着我改的这份");
+    assert.equal(s.layouts[0]!.name, "别处改的", "服务端没被盖掉");
+
+    await st.reloadServer();
+    st = store.getState();
+    assert.deepEqual([st.conflict, st.doc.templates.find((t: any) => t.id === "a").name, st.doc.templates.find((t: any) => t.id === "a").items.length], [null, "别处改的", 3]);
+
+    // 再冲突一次，这回用我的覆盖
+    await st.startEdit();
+    store.getState().rename("我的版本");
+    await remote.act({ action: "save", id: "a", name: "又被改了", doc: { items: [], links: {} }, version: 2 });
+    await store.getState().finishEdit();
+    assert.ok(store.getState().conflict);
+    await store.getState().overwriteMine();
+    st = store.getState();
+    assert.deepEqual([st.conflict, s.layouts[0]!.name, s.layouts[0]!.version, s.layouts[0]!.doc.items.length], [null, "我的版本", 4, 3]);
+  });
+});
+
+test("模版 · 联动：选中攒一会儿再存；别处改了版面时把我的选中并上去，不提示冲突；内置模版的选中只记在本机", async () => {
+  await stores(async m => {
+    const { s, remote } = fakeLayouts();
+    await remote.act({ action: "save", id: "a", name: "盘中", doc: { items: defaultItems(), links: {} } });
+    s.calls.length = 0;
+    const { kv, mem } = memory();
+    const store = m.createBoardStore({ remote, storage: kv, debounceMs: 60_000 });
+    await store.getState().hydrate();
+    store.getState().pickTheme(1, "机器人");
+    assert.equal(store.getState().doc.templates[0].links["1"].theme, "机器人");
+    assert.deepEqual(JSON.parse(mem.get(LOCAL_KEYS.builtinLinks)!)["1"].theme, "机器人");
+    await store.getState().flushLinks();
+    assert.equal(s.calls.length, 0, "内置模版不往服务端写");
+
+    store.getState().setActive("a");
+    store.getState().pickStock(2, { code: "600001", name: "甲" });
+    store.getState().pickTheme(2, "算力");
+    assert.equal(s.calls.length, 0, "还在攒，没发请求");
+    await store.getState().flushLinks();
+    assert.deepEqual([s.calls.length, s.layouts[0]!.version, s.layouts[0]!.doc.links["2"].theme, s.layouts[0]!.doc.links["2"].stock.code], [1, 2, "算力", "600001"]);
+
+    await remote.act({ action: "save", id: "a", name: "别处改的", doc: { items: defaultItems().slice(0, 4), links: {} }, version: 2 });
+    store.getState().pickTheme(3, "低空经济");
+    await store.getState().flushLinks();
+    const st = store.getState();
+    assert.deepEqual([st.conflict, st.saveError], [null, null]);
+    assert.deepEqual([s.layouts[0]!.name, s.layouts[0]!.doc.items.length, s.layouts[0]!.doc.links["3"].theme, s.layouts[0]!.version], ["别处改的", 4, "低空经济", 4]);
+    assert.equal(st.doc.templates.find((t: any) => t.id === "a").items.length, 4, "别处改的版面也拿回来了");
+  });
+});
+
+test("模版 · 迁移与断网：本机旧模版第一次连上时迁到服务端、只迁一次；服务端取不到时照本机缓存显示、不能改，连上后恢复", async () => {
+  await stores(async m => {
+    const mine = defaultItems().filter(it => it.panel !== "slots");
+    const legacy = { version: 1, defaultId: "t2", templates: [
+      { id: "default", name: "默认模版", items: defaultItems(), links: {}, updatedAt: "x" },
+      { id: "t2", name: "竞价", items: mine, links: { 1: { stock: null, theme: "机器人", last: "theme" } }, updatedAt: "x" },
+    ] };
+    const { s, remote } = fakeLayouts();
+    const { kv, mem } = memory({ [LOCAL_KEYS.templates]: legacy });
+    s.down = true;
+    const store = m.createBoardStore({ remote, storage: kv, debounceMs: 0 });
+    assert.deepEqual(store.getState().doc.templates.map((t: any) => t.name), ["默认模版", "竞价"], "先照本机那份画");
+    await store.getState().hydrate();
+    let st = store.getState();
+    assert.equal(st.sync, "offline");
+    assert.match(st.notice, /模版没从服务端取到（连不上本机服务），先显示本机存的那份；连上之前不能改模版。/);
+    await st.startEdit();
+    assert.deepEqual([store.getState().draft, store.getState().saveError], [null, "服务端还没连上，模版暂时不能改（显示的是本机存的那份）。"]);
+    assert.equal(mem.has(LOCAL_KEYS.templatesMigrated), false);
+
+    s.down = false;
+    await store.getState().reloadServer();
+    st = store.getState();
+    assert.equal(st.sync, "server");
+    assert.deepEqual(s.calls.map(c => [c.action, c.name ?? c.id]), [["save", "竞价"], ["set_default", "srv1"]], "没动过的默认那套不迁");
+    assert.deepEqual([s.layouts[0]!.doc.items.length, s.layouts[0]!.doc.links["1"].theme], [mine.length, "机器人"]);
+    assert.deepEqual([st.doc.templates.map((t: any) => t.name), st.doc.defaultId, st.activeId], [["默认模版", "竞价"], "srv1", "srv1"]);
+    assert.match(st.notice, /本机原来存的 1 套模版已经迁到服务端/);
+    assert.equal(mem.get(LOCAL_KEYS.templatesMigrated), "1");
+
+    s.calls.length = 0;
+    const again = m.createBoardStore({ remote, storage: kv, debounceMs: 0 });
+    await again.getState().hydrate();
+    assert.equal(s.calls.length, 0, "迁过了不再迁");
+    assert.deepEqual(again.getState().doc.templates.map((t: any) => t.id), ["builtin", "srv1"]);
+  });
+});
+
+// ---------------------------------------------------------------- 封盘
+
+const lockView = (state: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({
+  config: defaultLockConfig(),
+  state: { locked: false, source: null, until: null, until_hm: null, reason: "没有开启封盘", pages: { board: false, feed: false, immersive: false }, unlocked_until: null,
+    trading_day: true, trading_day_basis: "calendar", trading_day_note: null, ...state },
+  temp: null, records: [] as any[], unlock_phrase: "我确认解锁", unlock_reason_min: 4, now: "2026-12-03T02:05:00.000Z", ...extra,
+});
+const LOCKED = { locked: true, source: "schedule", until: "2026-12-03T03:30:00.000Z", until_hm: "11:30", reason: "封盘中，到 11:30", pages: { board: true, feed: true, immersive: false } };
+
+function fakeLock(start = lockView()) {
+  const s = { view: start as any, calls: [] as any[], down: false, reject: null as string | null };
+  const remote = {
+    read: async () => { if (s.down) throw new Error("连不上本机服务"); return structuredClone(s.view); },
+    act: async (body: any) => {
+      if (s.down) throw new Error("连不上本机服务");
+      s.calls.push(structuredClone(body));
+      if (s.reject) throw new Error(s.reject);
+      if (body.action === "config") s.view = { ...s.view, config: body.config, records: [{ at: "2026-12-03T00:00:00.000Z", kind: "config", detail: "开启封盘；时段 09:00–11:30", reason: null }, ...s.view.records] };
+      if (body.action === "lock") s.view = { ...s.view, state: { ...s.view.state, locked: true, source: "temp", until: "2026-12-03T02:35:00.000Z", until_hm: "10:35", reason: "临时封盘中，到 10:35", pages: { board: true, feed: true, immersive: true } } };
+      if (body.action === "unlock") s.view = { ...s.view, state: { ...s.view.state, locked: false, source: null, until: null, until_hm: null, reason: "已强制解锁到这一段结束（11:30）", pages: { board: false, feed: false, immersive: false }, unlocked_until: "2026-12-03T03:30:00.000Z" } };
+      return structuredClone(s.view);
+    },
+  };
+  return { s, remote };
+}
+
+test("封盘 · 服务端：封不封听服务端的 state；改配置、临时封盘、强制解锁都发给服务端，被拒绝时原样写出来", async () => {
+  await stores(async m => {
+    const { s, remote } = fakeLock();
+    const { kv, mem } = memory();
+    const store = m.createLockStore({ remote, storage: kv, now: () => new Date("2026-12-03T02:05:00Z") });
+    assert.deepEqual([store.getState().state, store.getState().source], [null, "pending"]);
+    await store.getState().hydrate();
+    assert.deepEqual([store.getState().source, store.getState().state.locked], ["server", false]);
+    assert.ok(mem.has(LOCAL_KEYS.lockCache), "取到的读数在本机留一份");
+
+    const c = defaultLockConfig();
+    assert.equal(await store.getState().configure({ ...c, enabled: true, windows: [{ start: "13:00", end: "15:00" }, { start: "11:00", end: "09:00" }] }), false);
+    assert.deepEqual([store.getState().error, s.calls.length], ["第 2 段的结束时间要晚于开始时间。", 0]);
+    assert.equal(await store.getState().configure({ ...c, enabled: true, windows: [{ start: "13:00", end: "15:00" }, { start: "09:30", end: "11:30" }], lunch_locked: false }), true);
+    assert.deepEqual(s.calls[0], { action: "config", config: { ...c, enabled: true, windows: [{ start: "09:30", end: "11:30" }, { start: "13:00", end: "15:00" }], lunch_locked: false } });
+    assert.equal(store.getState().view.records.length, 1);
+
+    assert.equal(await store.getState().tempLock({ minutes: 30 }, "  手痒  "), true);
+    assert.deepEqual(s.calls[1], { action: "lock", minutes: 30, reason: "手痒" });
+    assert.deepEqual([store.getState().state.locked, store.getState().state.source], [true, "temp"]);
+    assert.equal(await store.getState().tempLock({ until: "close" }), true);
+    assert.deepEqual(s.calls[2], { action: "lock", until: "close" });
+
+    assert.equal(await store.getState().unlock("确认解锁", "要核对一笔成交回报"), false);
+    assert.equal(store.getState().error, "请原样输入「我确认解锁」。");
+    assert.equal(await store.getState().unlock("我确认解锁", " 看 "), false);
+    assert.equal(store.getState().error, "写一下解锁原因（至少 4 个字）。");
+    assert.equal(s.calls.length, 3, "没填对不发请求");
+    assert.equal(await store.getState().unlock(" 我确认解锁 ", "要核对一笔成交回报"), true);
+    assert.deepEqual(s.calls[3], { action: "unlock", confirm: "我确认解锁", reason: "要核对一笔成交回报" });
+    assert.deepEqual([store.getState().state.locked, store.getState().state.reason], [false, "已强制解锁到这一段结束（11:30）"]);
+
+    s.reject = "封盘中不能改封盘配置；要改先强制解锁";
+    assert.equal(await store.getState().configure(c), false);
+    assert.equal(store.getState().error, "封盘中不能改封盘配置；要改先强制解锁");
+  });
+});
+
+test("封盘 · 断网与迁移：服务端取不到时按上一次的读数判定并写明；本机旧配置在服务端还是出厂样子时迁上去，只迁一次", async () => {
+  await stores(async m => {
+    // 断网：上一次取到时封着、还没到点 → 照封；到点以后 → 不遮
+    const cached = lockView(LOCKED);
+    const { s, remote } = fakeLock(cached);
+    s.down = true;
+    let clock = "2026-12-03T03:00:00Z";
+    const store = m.createLockStore({ remote, storage: memory({ [LOCAL_KEYS.lockCache]: cached }).kv, now: () => new Date(clock) });
+    assert.equal(store.getState().state.locked, true, "一打开先按本机那份遮，不等服务端");
+    await store.getState().hydrate();
+    assert.deepEqual([store.getState().source, store.getState().state.locked], ["cache", true]);
+    assert.equal(store.getState().notice, "封盘状态没从服务端取到（连不上本机服务），先按 10:05 取到的那一份判定。");
+    clock = "2026-12-03T03:31:00Z";
+    await store.getState().refresh();
+    assert.equal(store.getState().state.locked, false);
+    const blank = m.createLockStore({ remote, storage: memory().kv });
+    await blank.getState().refresh();
+    assert.deepEqual([blank.getState().state, blank.getState().notice], [null, "封盘状态没从服务端取到（连不上本机服务），这次判定不了封不封，先不遮。"]);
+
+    // 迁移
+    const legacy = { version: 1, config: { enabled: true, start: 555, end: 900, lunch: false, pages: { board: true, feed: true, immersive: false } } };
+    const fresh = fakeLock();
+    const { kv, mem } = memory({ [LOCAL_KEYS.lockdown]: legacy });
+    const moved = m.createLockStore({ remote: fresh.remote, storage: kv });
+    await moved.getState().hydrate();
+    assert.deepEqual(fresh.s.calls, [{ action: "config", config: { enabled: true, windows: [{ start: "09:15", end: "15:00" }], lunch_locked: false, trading_days_only: true, pages: { board: true, feed: true, immersive: false } } }]);
+    assert.equal(mem.get(LOCAL_KEYS.lockdownMigrated), "1");
+    fresh.s.calls.length = 0;
+    await m.createLockStore({ remote: fresh.remote, storage: kv }).getState().hydrate();
+    assert.equal(fresh.s.calls.length, 0, "迁过了不再迁");
+    // 服务端已经配过（有记录）：不拿本机旧配置去盖
+    const used = fakeLock(lockView({}, { records: [{ at: "2026-12-01T00:00:00.000Z", kind: "config", detail: "关闭封盘", reason: null }] }));
+    await m.createLockStore({ remote: used.remote, storage: memory({ [LOCAL_KEYS.lockdown]: legacy }).kv }).getState().hydrate();
+    assert.equal(used.s.calls.length, 0);
+  });
+});
+
+test("封盘遮罩：只留说明和强制解锁入口，写明只解到当前这一段结束；日历没取到时把服务端的说明原样写出来", async () => {
+  await stores(async (_m, { wrap, load }) => {
+    const { LockScreenView } = await load(`${DIR}/LockViews.tsx`);
+    const view = lockView(LOCKED, { config: { ...defaultLockConfig(), enabled: true, pages: { board: true, feed: true, immersive: false } } });
+    const screen = textOf(wrap(createElement(LockScreenView, { state: view.state, view, page: "board", error: null, onUnlock: noop })));
+    assert.equal(screen, "封盘中 封盘中，到 11:30。 「盯盘 · 看板」已遮住，盘中读数、行情池和异动都不显示。到 11:30 自动解除。这是你自己定的纪律，配置：交易日 09:00–11:30、13:00–15:00，午休照封，遮：看板、信息流。 强制解锁");
+    const note = "交易日历没取到，先按周一到周五算；今天如果是节假日休市，会被当成交易日";
+    const guessed = lockView({ ...LOCKED, trading_day_basis: "weekday", trading_day_note: note });
+    const text = textOf(wrap(createElement(LockScreenView, { state: guessed.state, view: guessed, page: "feed", error: null, notice: "封盘状态没从服务端取到（连不上本机服务），先按 10:05 取到的那一份判定。", onUnlock: noop })));
+    assert.match(text, new RegExp(`${note}。`));
+    assert.match(text, /封盘状态没从服务端取到（连不上本机服务），先按 10:05 取到的那一份判定。/);
+    const temp = lockView({ ...LOCKED, source: "temp", reason: "临时封盘中，到 10:35（手痒）", until_hm: "10:35" });
+    assert.match(textOf(wrap(createElement(LockScreenView, { state: temp.state, view: temp, page: "immersive", error: null, onUnlock: noop }))), /临时封盘中，到 10:35（手痒）。 「盯盘 · 全屏看板」已遮住.+这次是临时封盘。/);
+  });
+});
+
+test("封盘浮层：多段时段可增删改、午休、只在交易日、遮哪些形态；临时封盘可封几分钟或封到收盘；封盘记录按北京时间列出来", async () => {
+  await stores(async (_m, { wrap, load }) => {
+    const { LockPanelView } = await load(`${DIR}/LockViews.tsx`);
+    const records = [
+      { at: "2026-12-03T02:10:00.000Z", kind: "force_unlock", detail: "强制解锁：这一段（到 11:30）不再封，之后的时段照封", reason: "要核对一笔成交回报" },
+      { at: "2026-12-03T01:00:00.000Z", kind: "temp_lock", detail: "临时封盘 30 分钟（到 09:30）", reason: null },
+      { at: "2026-12-02T12:00:00.000Z", kind: "config", detail: "开启封盘；时段 09:00–11:30、13:00–15:00；午休照封；遮 看板、信息流、全屏看板", reason: null },
+    ];
+    const on = lockView(LOCKED, { config: { ...defaultLockConfig(), enabled: true }, records });
+    const html = wrap(createElement(LockPanelView, { view: on, state: on.state, error: null, onConfig: noop, onTemp: noop, onClose: noop }));
+    const text = textOf(html);
+    assert.match(text, /封盘 封盘中，到 11:30。/);
+    assert.match(text, /配置 封盘中不能改，先强制解锁 按时段封盘 午休照封 只在交易日 第 1 段 到 第 2 段 到 添加一段 遮住 看板 信息流 全屏看板/);
+    assert.match(text, /封盘只遮盯盘的这三种形态.+今天是交易日。/);
+    assert.match(text, /临时封盘 30 分钟 1 小时 2 小时 封到收盘 分钟 开始 为什么封（可不写）/);
+    assert.match(text, /封盘记录 3 条 12-03 10:10 强制解锁 强制解锁：这一段（到 11:30）不再封，之后的时段照封；原因：要核对一笔成交回报 12-03 09:00 临时封盘 临时封盘 30 分钟（到 09:30） 12-02 20:00 配置 开启封盘/);
+    for (const name of ["第 1 段开始时间", "第 2 段结束时间", "删掉第 2 段", "临时封盘分钟数", "临时封盘原因"]) assert.match(html, new RegExp(`aria-label="${name}"`), name);
+    assert.match(html, /aria-label="第 1 段开始时间"[^>]*disabled=""|disabled=""[^>]*aria-label="第 1 段开始时间"/, "封盘中时段不能改");
+    assert.match(html, /value="09:00"/);
+
+    const idle = lockView({ trading_day: false, reason: "今天休市，不封盘" });
+    const off = textOf(wrap(createElement(LockPanelView, { view: idle, state: idle.state, error: "封盘中不能改封盘配置；要改先强制解锁", onConfig: noop, onTemp: noop, onClose: noop })));
+    assert.match(off, /封盘 今天休市，不封盘。/);
+    assert.match(off, /封盘中不能改封盘配置；要改先强制解锁/);
+    assert.match(off, /今天休市。/);
+    assert.match(off, /还没有记录。/);
+    assert.doesNotMatch(off, /先强制解锁 按时段封盘/);
+    const none = textOf(wrap(createElement(LockPanelView, { view: null, state: null, notice: "封盘状态没从服务端取到（连不上本机服务），这次判定不了封不封，先不遮。", error: null, onConfig: noop, onTemp: noop, onClose: noop })));
+    assert.match(none, /正在取封盘状态/);
+    assert.match(none, /这次判定不了封不封，先不遮。/);
+    assert.match(none, /封盘配置还没从服务端取到，取到之前不能改。/);
+  });
+});
+
+test("模版条的说明行：冲突时写明并给「重载服务端版本」「用我的覆盖」；断网给「重试」；没有要说的不画", async () => {
+  await stores(async (_m, { wrap, load }) => {
+    const { TemplateNotes } = await load(`${DIR}/WatchBoardView.tsx`);
+    const base = { sync: "server", notice: null, saveError: null, conflict: null, onReload: noop, onOverwrite: noop, onDismiss: noop };
+    assert.equal(wrap(createElement(TemplateNotes, base)), "");
+    const hit = textOf(wrap(createElement(TemplateNotes, { ...base, conflict: { name: "盘中", message: "这套模版在别处改过了（现在是第 2 版，你手上是第 1 版），重新读取后再存" } })));
+    assert.equal(hit, "「盘中」没存上：这套模版在别处改过了（现在是第 2 版，你手上是第 1 版），重新读取后再存。页面上是你刚改的这份，还没存到服务端。 重载服务端版本 用我的覆盖");
+    const off = textOf(wrap(createElement(TemplateNotes, { ...base, sync: "offline", notice: "模版没从服务端取到（连不上本机服务），先显示本机存的那份；连上之前不能改模版。" })));
+    assert.equal(off, "模版没从服务端取到（连不上本机服务），先显示本机存的那份；连上之前不能改模版。 重试");
+    assert.equal(textOf(wrap(createElement(TemplateNotes, { ...base, notice: "本机原来存的 2 套模版已经迁到服务端，以后换浏览器也在。" }))), "本机原来存的 2 套模版已经迁到服务端，以后换浏览器也在。 知道了");
+  });
+});

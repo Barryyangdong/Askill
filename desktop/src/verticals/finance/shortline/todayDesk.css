@@ -50,6 +50,13 @@
 .watch-feed-list { max-height: calc(100dvh - 300px); overflow: auto; overscroll-behavior: contain; padding: 4px 0; }
 .watch-feed-list > li { display: grid; grid-template-columns: 56px 36px minmax(0, 1fr) auto; align-items: start; gap: 8px; padding: 6px 12px; border-bottom: 1px solid hsl(var(--line)); }
 .watch-feed-list > li:last-child { border-bottom: 0; }
+/* 窄格子（看板里的小格、1280 的全屏看板）：名单来源挪到第二行末尾，不和名称、代码叠在一起 */
+.watch-feed-list { container: watch-feed / inline-size; }
+.watch-feed-list > li > .min-w-0 { overflow: hidden; }
+@container watch-feed (max-width: 460px) {
+  .watch-feed-list > li { grid-template-columns: 52px 34px minmax(0, 1fr); gap: 6px; padding: 6px 10px; }
+  .watch-feed-list > li > :last-child { grid-column: 3; }
+}
 .watch-feed-list > li:hover { background: hsl(var(--bg-2)); }
 .watch-feed-kind { padding-top: 1px; }
 
@@ -83,4 +90,149 @@
   .watch-feed-list > li { grid-template-columns: 48px 32px minmax(0, 1fr); }
   .watch-feed-list > li > :last-child { grid-column: 3; }
   .today-ladder-row { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* 实时连板天梯图：赛道（列）× 表头 / 封板栏 / 涨跌幅刻度 / 跌停栏（行）。标签只用 1px 描边和文字色分涨跌，不铺底色 */
+.live-ladder-wrap { min-width: 0; width: 100%; overflow: hidden; }
+.live-ladder { display: grid; grid-template-rows: auto auto minmax(320px, 1fr) auto; overflow-x: auto; overscroll-behavior-x: contain; }
+.live-ladder-head { min-width: 0; padding: 8px 8px 6px; border-left: 1px solid hsl(var(--line)); border-bottom: 1px solid hsl(var(--line)); }
+.live-ladder-corner { border-bottom: 1px solid hsl(var(--line)); }
+.live-ladder-side { display: flex; align-items: flex-start; justify-content: flex-end; padding: 8px 6px 0 0; font-size: var(--fs-micro); color: hsl(var(--text-3)); white-space: nowrap; }
+.live-ladder-cell { min-width: 0; padding: 6px 8px; border-left: 1px solid hsl(var(--line)); }
+.live-ladder-cell[data-zone="sealed"] { border-bottom: 1px solid hsl(var(--line)); }
+.live-ladder-cell[data-zone="down"] { border-top: 1px solid hsl(var(--line)); min-height: 12px; }
+.live-ladder-zone { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.live-ladder-zone > li { max-width: 100%; }
+.live-ladder-axis, .live-ladder-plot { position: relative; min-width: 0; }
+.live-ladder-plot { border-left: 1px solid hsl(var(--line)); }
+.live-ladder-plot-in { position: absolute; inset: 14px 0; }
+.live-ladder-axis span { position: absolute; right: 6px; transform: translateY(-50%); font-size: var(--fs-micro); line-height: 1; color: hsl(var(--text-3)); white-space: nowrap; }
+.live-ladder-grid { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid hsl(var(--line) / .55); }
+.live-ladder-grid[data-zero] { border-top-color: hsl(var(--line-strong)); }
+.live-ladder-chip {
+  display: inline-flex; align-items: center; gap: 3px; min-width: 0; height: 18px; padding: 0 3px;
+  border: 1px solid hsl(var(--line-strong)); border-radius: var(--radius-badge); background: hsl(var(--bg-1));
+  font-size: var(--fs-caption); line-height: 16px; white-space: nowrap;
+}
+.live-ladder-plot .live-ladder-chip { position: absolute; margin-left: 4px; transform: translateY(-50%); transition: top var(--dur, 120ms) var(--ease, cubic-bezier(.2,0,0,1)); }
+.live-ladder-chip:hover { background: hsl(var(--bg-2)); z-index: 1; }
+.live-ladder-chip[data-tone="up"] { border-color: hsl(var(--up) / .6); }
+.live-ladder-chip[data-tone="down"] { border-color: hsl(var(--down) / .6); }
+.live-ladder-chip[data-zone][data-tone="up"] .live-ladder-name { color: hsl(var(--up)); }
+.live-ladder-chip[data-zone][data-tone="down"] .live-ladder-name { color: hsl(var(--down)); }
+.live-ladder-chip > span:first-child { flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.live-ladder-name { font-weight: 500; }
+/* 板块角标：名称后的上标小字，紧贴名称，不挤占名称的宽度 */
+.live-ladder-tag { flex: none; position: relative; top: -4px; margin-left: -2px; font-size: var(--fs-micro); line-height: 1; vertical-align: baseline; color: hsl(var(--text-3)); }
+.live-ladder-chip .live-ladder-name { overflow: hidden; text-overflow: ellipsis; }
+/* 压窄的赛道：标签里不写涨幅，名称不收缩（四个字的名称写全；更长的才省略） */
+.live-ladder-cell[data-compact] { padding: 6px 3px; }
+.live-ladder-cell[data-compact] .live-ladder-chip { gap: 2px; padding: 0 2px; }
+.live-ladder-cell[data-compact] .live-ladder-chip > span:first-child { flex: 0 1 auto; min-width: min(4em, 100%); }
+.live-ladder-chip[data-compact] { gap: 2px; padding: 0 2px; }
+.live-ladder-chip[data-compact] > span:first-child { flex: 0 1 auto; min-width: min(4em, 100%); }
+.live-ladder-pct { flex: none; margin-left: auto; font-size: var(--fs-micro); color: hsl(var(--text-2)); }
+.live-ladder-chip[data-tone="up"] .live-ladder-pct { color: hsl(var(--up)); }
+.live-ladder-chip[data-tone="down"] .live-ladder-pct { color: hsl(var(--down)); }
+.live-ladder-more { position: absolute; right: 2px; transform: translateY(-50%); height: 16px; padding: 0 2px; border-radius: var(--radius-badge); font-size: var(--fs-micro); line-height: 16px; color: hsl(var(--text-3)); white-space: nowrap; }
+.live-ladder-more:hover, .live-ladder-more-btn:hover { color: hsl(var(--text-1)); background: hsl(var(--bg-2)); }
+.live-ladder-more-btn { height: 18px; padding: 0 4px; border-radius: var(--radius-badge); font-size: var(--fs-micro); line-height: 18px; color: hsl(var(--text-2)); white-space: nowrap; }
+.live-ladder-detail { padding: 8px 12px 10px; border-top: 1px solid hsl(var(--line)); }
+.live-ladder-tip .info-tip-card { left: auto; right: 0; transform: none; }
+@media (prefers-reduced-motion: reduce) { .live-ladder-plot .live-ladder-chip { transition: none; } }
+/* 看板格里：图跟着格子高度走 */
+.imm-content .live-ladder-wrap { height: 100%; display: flex; flex-direction: column; }
+.imm-content .live-ladder { flex: 1; min-height: 0; grid-template-rows: auto auto minmax(120px, 1fr) auto; }
+.imm-content .live-ladder-panel, .imm-content .live-ladder-panel > div, .imm-content .panel-board:has(> div > .live-ladder-wrap), .imm-content .panel-board:has(> div > .live-ladder-wrap) > div:last-child { height: 100%; min-height: 0; }
+.imm-content .panel-board:has(> div > .live-ladder-wrap) { display: flex; flex-direction: column; }
+.imm-content .panel-board:has(> div > .live-ladder-wrap) > div:last-child { flex: 1; height: auto; }
+
+/* 盯盘 · 盘中面板（涨跌分布与量能、题材涨停、综合排名、昨日风向标）共用：脚注 */
+.watch-board-foot { padding: 6px 12px 8px; font-size: var(--fs-caption); color: hsl(var(--text-3)); border-top: 1px solid hsl(var(--line)); }
+.watch-board-foot[data-stale="true"] { color: hsl(var(--warn)); }
+/* 标题行右侧的切换条：不换行、不被元信息挤扁（元信息自己截断） */
+.watch-board-actions { display: inline-flex; flex: none; align-items: center; gap: 4px; white-space: nowrap; }
+.panel-board-head:has(.watch-board-actions) { flex-wrap: wrap; }
+.panel-board-head:has(.watch-board-actions) > span { max-width: 100%; }
+
+/* 涨跌分布与量能：左 11 档柱图 + 比例条，右量能四格；按面板自己的宽度折成上下两段 */
+.watch-breadth-wrap { container: watch-breadth / inline-size; min-width: 0; }
+.watch-breadth { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+.watch-breadth-dist { min-width: 0; padding: 10px 12px 12px; }
+.watch-breadth-bars { display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 2px; }
+.watch-breadth-bars > li { display: grid; grid-template-rows: auto 88px auto; min-width: 0; text-align: center; }
+.watch-breadth-count { font-size: var(--fs-caption); line-height: 16px; color: hsl(var(--text-2)); }
+.watch-breadth-track { position: relative; border-bottom: 1px solid hsl(var(--line-strong)); }
+.watch-breadth-track > i { position: absolute; left: 18%; right: 18%; bottom: 0; background: hsl(var(--flat) / .55); border-radius: 1px 1px 0 0; }
+.watch-breadth-bars > li[data-side="up"] .watch-breadth-track > i { background: hsl(var(--up) / .6); }
+.watch-breadth-bars > li[data-side="down"] .watch-breadth-track > i { background: hsl(var(--down) / .6); }
+.watch-breadth-bars > li[data-side="up"][data-limit="true"] .watch-breadth-track > i { background: hsl(var(--up-strong)); }
+.watch-breadth-bars > li[data-side="down"][data-limit="true"] .watch-breadth-track > i { background: hsl(var(--down-strong)); }
+.watch-breadth-bars > li[data-side="up"] .watch-breadth-count { color: hsl(var(--up)); }
+.watch-breadth-bars > li[data-side="down"] .watch-breadth-count { color: hsl(var(--down)); }
+.watch-breadth-label { margin-top: 4px; font-size: var(--fs-micro); line-height: 14px; color: hsl(var(--text-3)); white-space: nowrap; overflow: hidden; text-overflow: clip; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.watch-breadth-label > [data-short] { display: none; }
+.watch-breadth-share { margin-top: 12px; }
+.watch-breadth-share-bar { display: flex; height: 4px; margin-bottom: 6px; gap: 1px; overflow: hidden; border-radius: 1px; }
+.watch-breadth-share-bar > i[data-side="up"] { background: hsl(var(--up)); }
+.watch-breadth-share-bar > i[data-side="flat"] { background: hsl(var(--flat)); }
+.watch-breadth-share-bar > i[data-side="down"] { background: hsl(var(--down)); }
+.watch-breadth-volume { grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: stretch; border-left: 1px solid hsl(var(--line)); }
+@container watch-breadth (max-width: 760px) {
+  .watch-breadth { grid-template-columns: minmax(0, 1fr); }
+  .watch-breadth-volume { border-left: 0; border-top: 1px solid hsl(var(--line)); }
+}
+/* 窄（看板的小格子）：档位用短标签（涨跌靠颜色分），家数字号收小，柱子矮一点 */
+@container watch-breadth (max-width: 520px) {
+  .watch-breadth-bars { gap: 0; }
+  .watch-breadth-bars > li { grid-template-rows: auto 64px auto; }
+  .watch-breadth-count { font-size: 10px; letter-spacing: -0.03em; }
+  .watch-breadth-label > [data-full] { display: none; }
+  .watch-breadth-label > [data-short] { display: inline; }
+  .watch-breadth-dist { padding-left: 6px; padding-right: 6px; }
+}
+
+/* 题材涨停：一个题材一栏，栏数 3 / 5 / 8（--cols）；面板不够宽时每栏不小于 212px，多出来的栏折到下一行，不横向滚动 */
+.watch-themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(212px, calc(100% / var(--cols, 5) - 1px)), 1fr)); overflow: hidden; }
+.watch-theme-col { min-width: 0; padding-bottom: 6px; box-shadow: -1px 0 0 hsl(var(--line)), 0 -1px 0 hsl(var(--line)); }
+.watch-theme-col > header { padding: 8px 10px 6px; }
+.watch-theme-col > ul > li { display: grid; grid-template-columns: minmax(0, 1fr) auto 50px 38px; align-items: center; gap: 6px; height: 26px; padding: 0 10px; font-size: var(--fs-body); }
+.watch-theme-col > ul > li:hover { background: hsl(var(--bg-2)); }
+.watch-theme-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; color: hsl(var(--text-1)); }
+.watch-theme-tag { grid-column: 2; padding: 0 4px; font-size: var(--fs-micro); line-height: 16px; color: hsl(var(--text-2)); border: 1px solid hsl(var(--line-strong)); border-radius: var(--radius-badge); white-space: nowrap; }
+.watch-theme-pct { grid-column: 3; text-align: right; font-size: var(--fs-caption); }
+.watch-theme-time { grid-column: 4; text-align: right; font-size: var(--fs-caption); color: hsl(var(--text-3)); }
+.watch-theme-col > .live-ladder-more-btn { margin: 4px 10px 0; }
+
+/* 综合排名：四张榜并排，面板窄了自动折成两列 / 一列 */
+.watch-ranks { display: grid; grid-template-columns: repeat(auto-fit, minmax(216px, 1fr)); overflow: hidden; }
+.watch-rank-list { min-width: 0; padding-bottom: 6px; box-shadow: -1px 0 0 hsl(var(--line)), 0 -1px 0 hsl(var(--line)); }
+.watch-rank-list > header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 8px 12px 4px; white-space: nowrap; }
+.watch-rank-list > ol > li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto 54px; align-items: center; gap: 6px; height: 26px; padding: 0 12px; font-size: var(--fs-body); }
+.watch-rank-list > ol > li:hover { background: hsl(var(--bg-2)); }
+.watch-rank-no { font-size: var(--fs-caption); color: hsl(var(--text-3)); }
+.watch-rank-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; color: hsl(var(--text-1)); }
+.watch-rank-value { text-align: right; white-space: nowrap; }
+.watch-rank-sub { text-align: right; font-size: var(--fs-caption); white-space: nowrap; }
+
+/* 昨日风向标：按题材分组的表，题材行汇总此刻平均涨幅 */
+.watch-vane-wrap { container: watch-vane / inline-size; min-width: 0; overflow: hidden; }
+.watch-vane { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: var(--fs-body); }
+.watch-vane th, .watch-vane td { height: 28px; padding: 0 12px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.watch-vane .r { text-align: right; }
+.watch-vane thead th { height: 26px; font-size: var(--fs-micro); font-weight: 400; color: hsl(var(--text-3)); border-bottom: 1px solid hsl(var(--line)); }
+.watch-vane thead th:nth-child(1) { width: 20%; }
+.watch-vane thead th:nth-child(2) { width: 35%; }
+.watch-vane thead th:nth-child(n+3) { width: 15%; }
+.watch-vane-theme > th, .watch-vane-theme > td { border-top: 1px solid hsl(var(--line)); font-size: var(--fs-caption); font-weight: 600; }
+.watch-vane tbody tr:first-child > * { border-top: 0; }
+.watch-vane tbody tr:not(.watch-vane-theme):hover { background: hsl(var(--bg-2)); }
+.watch-vane-name { color: hsl(var(--text-1)); }
+.watch-vane-role { font-size: var(--fs-caption); color: hsl(var(--text-2)); }
+/* 窄（看板的小格子）：收紧单元格内边距，数字列留够宽度，角色列自己截断（悬停看全） */
+@container watch-vane (max-width: 480px) {
+  .watch-vane th, .watch-vane td { padding: 0 6px; }
+  .watch-vane thead th:nth-child(1) { width: 21%; }
+  .watch-vane thead th:nth-child(2) { width: 25%; }
+  .watch-vane thead th:nth-child(n+3) { width: 18%; }
 }
