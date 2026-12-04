@@ -1,6 +1,6 @@
 import {workspaceReturn} from "./workspaceJourney.ts";
 
-const pages = new Set(["/research","/backtest","/debate","/tasks","/observations","/workbench","/intel","/watch","/watch/intraday","/shortline","/daily-review","/modes","/candidates","/calendar","/notes","/my-stocks"]);
+const pages = new Set(["/research","/backtest","/debate","/tasks","/observations","/workbench","/intel","/watch","/watch/intraday","/shortline","/daily-review","/modes","/modes/tactics","/candidates","/calendar","/notes","/my-stocks"]);
 const allowedPage=(page:string)=>pages.has(page)||/^\/(?:shortline|intel)\/[A-Za-z0-9_-]+$/.test(page) && page.length<=120;
 const keys = ["symbol","date","job","run","id","mode","pattern","thesis","message","object","kind","due","reminderDay","reminder","version","tab"] as const;
 export type RecordSource = {page:string;anchor?:string} & Partial<Record<(typeof keys)[number],string>>;

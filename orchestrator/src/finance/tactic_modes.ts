@@ -1,5 +1,5 @@
 /**
- * 模式（研究 → 模式研究 → 模式）：几条战法加仓位、名额、风控，合成一个虚拟账户。
+ * 模式（模式 → 我的模式）：几条战法加仓位、名额、风控，合成一个虚拟账户。
  *
  * 怎么校验、怎么回测、账本和次日计划怎么算，都在 Python 侧（`backtest/tactics/portfolio.py`，契约见
  * `backtest/tactics/CONTRACT.md` 第 7、8 节）。这里只做：存模式和版本、把对「我的战法」的引用换成完整规则再交给 Python、
@@ -26,6 +26,7 @@ import {
   readStore, requestCancel, sideRunning, strOrNull, tacticsLimits, tacticsModeHooks, tacticsView, watchCancel, why, writeJson,
   type Preset, type PyReply, type RuleLine, type RunSettings, type RunStatus, type Store, type TacticError, type TrashItem,
 } from "./tactics.ts";
+import { tacticContext } from "./tactic_watchlist.ts";
 import { CSV_NAME_RE, digestOf, modeSampleSpec, pageSamples, parseQuery as parseSampleQuery, samplesCsv } from "./tactic_samples.ts";
 
 // ---------------------------------------------------------------- 形状（与 desktop/.../lib/tactics.ts 同一份）
@@ -522,7 +523,7 @@ async function startRun(ctx: ServiceContext, body: Json): Promise<{ run_id: stri
       const { range, ...rest } = settings;
       // 模式回测逐日记账，战法里只要有一条读分钟线（盘中买点组、跌破分时均价）或配了盘中风控就慢得多；
       // 预设由 Python 自己展开、这里看不到规则，所以模式一律按读分钟线的时限给
-      const reply = await py(ctx, { action: "mode_run", mode: resolved.mode, range, ...rest }, { timeoutMs: Math.max(tacticsLimits.runTimeoutMs, tacticsLimits.minuteRunTimeoutMs), signal: cancel.signal });
+      const reply = await py(ctx, { action: "mode_run", mode: resolved.mode, range, ...rest, ...tacticContext(ctx, resolved.mode) }, { timeoutMs: Math.max(tacticsLimits.runTimeoutMs, tacticsLimits.minuteRunTimeoutMs), signal: cancel.signal });
       // 点了取消：不管 Python 停在哪一步，这次都记成「已取消」，不留统计和报告
       finished = cancel.signal.aborted ? { ...base, status: "cancelled", finished_at: new Date().toISOString() } : finishRun(base, reply, new Date().toISOString());
     } catch (e) {
@@ -755,6 +756,7 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
         const r = await py(ctx, {
           action: "mode_book", mode: resolved.mode, start: conf.start, as_of: day, capital: conf.capital,
           commission_bps: conf.commission_bps, slippage_pct: conf.slippage_pct, state: cur.state ?? null, include_state: true,
+          ...tacticContext(ctx, resolved.mode),
         }, { timeoutMs: BOOK_STEP_TIMEOUT_MS, signal: opts.signal });
         if (!r.ok) {
           // Python 说带来的 state 和现在的模式对不上（比如回补了更早的历史、记账程序升级了）：不带 state 从头再来一次

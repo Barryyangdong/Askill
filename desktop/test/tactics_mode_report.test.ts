@@ -130,7 +130,7 @@ test("模式报告：头部、模式配置、资金、单笔统计、仓位影�
     assert.match(t, /二板确认 v3 没单独回测过 1044 480 169 167/);
     assert.match(t, /二板确认：择时没过 3 天，被判重去掉 4 只/);
     assert.match(html, /href="\/modes\/report\/20261203-190211-a1b2c3"/);
-    assert.match(html, /href="\/modes\?view=tactics&amp;tactic=t2"/);
+    assert.match(html, /href="\/modes\/tactics\?tactic=t2"/);
     // 样本内外：多一行资金收益
     assert.match(t, /资金收益 -35\.18% -11\.13%/);
     // 样本去向
@@ -250,7 +250,7 @@ test("模式报告页的几种状态：读取中、没找到、回测中（能�
     assert.match(await show({ state: "loading" }), /正在读取/);
     const missing = await show({ state: "missing", why: "回测记录不存在（每个模式只留最近 20 次）" });
     assert.match(missing, /这份模式回测没找到：回测记录不存在（每个模式只留最近 20 次）/);
-    assert.match(missing, /回模式/);
+    assert.match(missing, /回我的模式/);
     const running = record({ status: "running", report: null, stats: null, capital: null, finished_at: null });
     assert.match(await show({ state: "ready", record: running }), /回测中/);
     assert.doesNotMatch(await show({ state: "ready", record: running }), /取消/, "没给取消动作时不画按钮");
@@ -269,7 +269,7 @@ test("模式报告页的几种状态：读取中、没找到、回测中（能�
     const failed = await show({ state: "ready", record: record({ status: "failed", report: null, stats: null, capital: null, error: "模式跑不了：引用的战法已经删掉了" }) });
     assert.match(failed, /回测出错，没有生成统计。 模式跑不了：引用的战法已经删掉了/);
     const back = await render(r, createElement(ModeReportBody, { load: { state: "ready", record: record() } }));
-    assert.match(back, /href="\/modes\?view=modes&amp;m=m1"/, "回到这个模式");
+    assert.match(back, /href="\/modes\?m=m1"/, "回到这个模式");
 
     const bad = { ...REPORT, capital: { ...REPORT.capital, pnl_matches: false } };
     assert.match(textOf(await render(r, createElement(ModeReportView, { record: record({ report: bad }) }))), /对不上总盈亏。这份报告的资金数不可信/);
@@ -301,7 +301,7 @@ test("模式报告的纯函数：资金格和仓位影响的差值、战法报�
     assert.ok(m.impactCells(REPORT.position_impact, null).every((c: any) => c.delta.dir === "none"));
     assert.equal(m.impactCells(REPORT.position_impact, PREV_REPORT.position_impact).find((c: any) => c.key === "no_quota").delta.text, "持平");
     assert.deepEqual(m.strategyHref({ kind: "preset", id: "first_board", run_id: "x1" }), { to: "/modes/report/x1", report: true });
-    assert.deepEqual(m.strategyHref({ kind: "preset", id: "first_board", run_id: null }), { to: "/modes?view=tactics&preset=first_board", report: false });
+    assert.deepEqual(m.strategyHref({ kind: "preset", id: "first_board", run_id: null }), { to: "/modes/tactics?preset=first_board", report: false });
     assert.equal(m.strategyHref(undefined), null);
     assert.match(m.drawdownText({ pct: 12.5, amount: 1, peak_date: "2026-06-01", trough_date: "2026-06-10", recovered_date: "2026-07-01", peak_equity: 210000, trough_equity: 183750, note: null }), /2026-07-01 回到回撤前的高点/);
     assert.equal(m.drawdownText({ pct: 0, amount: 0, peak_date: null, trough_date: null, recovered_date: null, peak_equity: null, trough_equity: null, note: null }), "区间里总资产没有回撤过。");

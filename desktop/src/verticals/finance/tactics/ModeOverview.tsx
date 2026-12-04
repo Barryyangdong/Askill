@@ -1,5 +1,5 @@
 /**
- * 模式页上半：模式切换条、模式概览（操作、九格、资金曲线、已启用战法）和历史回测。纯展示，取数和动作在 ModesTab。
+ * 我的模式的几块：模式切换条、模式头（名字、记账开关、编辑、删除）、回测概览（九格、资金曲线、已启用战法、历史回测）。纯展示，取数和动作在 ModesTab。
  * 统计只来自最近一次回测；没回测过、在跑、没跑成各写各的，不写成 0。
  */
 import { useRef, useState, type ReactNode } from "react";
@@ -114,6 +114,49 @@ function RunLine({ run, current }: { run: ModeRunSummary; current: number }) {
   );
 }
 
+export interface ModeHeadProps {
+  mode: ModeView;
+  panel: PanelStatus | null;
+  busy?: boolean;
+  notice?: ReactNode;
+  onEdit: () => void;
+  /** 删除 = 移进回收区 */
+  onDelete: () => void;
+  /** 回收区留几天 */
+  trashDays?: number;
+  onBook: (req: { enabled: false } | { enabled: true; start: string; capital: number }) => void;
+}
+
+/** 模式头：名字和版本、记账开关（没启用时「启用记账」）、编辑、删除。放在切换条下面，下面几块都是这个模式的 */
+export function ModeHead(p: ModeHeadProps) {
+  const { mode } = p;
+  const broken = mode.refs.some((r) => r.state === "deleted" || r.state === "missing_version");
+  const book: ModeBookSummary | null = mode.book;
+  const [asking, setAsking] = useState(false);
+  return (
+    <section className="panel min-w-0 p-4" aria-label="模式">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <h2 className="min-w-0 truncate text-title font-semibold text-1">{mode.name}</h2>
+        <span className="num text-caption text-3">v{mode.version}</span>
+        {book?.enabled
+          ? <Switch on disabled={p.busy} title="停用后不再往下记，已经记的账本留着" onChange={() => p.onBook({ enabled: false })}><span className="text-caption text-2">记账中</span></Switch>
+          : <Pop label="启用记账" width="22rem" button={({ open, toggle }) => <Button size="sm" variant="secondary" icon={<BookOpen />} aria-haspopup="dialog" aria-expanded={open} disabled={p.busy || broken} title={broken ? "模式里有战法已经删了，先改好" : undefined} onClick={toggle}>启用记账</Button>}>
+              {(close) => <BookEnable panel={p.panel} busy={p.busy} close={close} onEnable={(start, capital) => p.onBook({ enabled: true, start, capital })} />}
+            </Pop>}
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <Button size="sm" icon={<Pencil />} disabled={p.busy} onClick={p.onEdit}>编辑</Button>
+          {asking ? <span className="inline-flex flex-wrap items-center gap-1.5 text-caption text-1" role="alert">把这个模式移进回收区？{p.trashDays ?? 30} 天内可恢复，回测记录和账本跟着走，到期一起清理{book?.enabled ? "；记账先停，恢复后接着记" : ""}。
+            <Button size="sm" variant="danger" icon={<Trash2 />} disabled={p.busy} onClick={() => { setAsking(false); p.onDelete(); }}>删除</Button>
+            <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>不删</Button></span>
+            : <Button size="sm" variant="ghost" disabled={p.busy} onClick={() => setAsking(true)}>删除模式</Button>}
+        </div>
+      </div>
+      {p.notice && <div className="mt-2 text-caption text-2">{p.notice}</div>}
+      {mode.problems.length > 0 && <div className="mt-2 space-y-1 text-caption text-2">{mode.problems.map((x) => <Notice key={x}>{x}</Notice>)}</div>}
+    </section>
+  );
+}
+
 export interface ModeOverviewProps {
   mode: ModeView;
   panel: PanelStatus | null;
@@ -122,7 +165,6 @@ export interface ModeOverviewProps {
   record: ModeRunRecord | null;
   recordError?: string;
   busy?: boolean;
-  notice?: ReactNode;
   history?: ModeRunSummary[] | null;
   historyError?: string;
   onSettings: (s: ModeRunSettings) => void;
@@ -130,15 +172,10 @@ export interface ModeOverviewProps {
   /** 取消正在跑的这次回测 */
   onCancel?: () => void;
   cancelling?: boolean;
-  onEdit: () => void;
-  /** 删除 = 移进回收区 */
-  onDelete: () => void;
-  /** 回收区留几天 */
-  trashDays?: number;
   onHistory: () => void;
-  onBook: (req: { enabled: false } | { enabled: true; start: string; capital: number }) => void;
 }
 
+/** 回测概览：回测操作（历史回测、报告、设置、回测 / 取消）、九格、资金曲线、各战法拆分 */
 export function ModeOverview(p: ModeOverviewProps) {
   const { mode, settings } = p;
   const last = mode.last_run;
@@ -149,20 +186,12 @@ export function ModeOverview(p: ModeOverviewProps) {
   const cells = modeCells(last, running);
   const reportTo = last && last.status !== "running" ? `/modes/mode-report/${encodeURIComponent(last.run_id)}` : null;
   const stale = last?.status === "done" && last.mode_version !== mode.version;
-  const book: ModeBookSummary | null = mode.book;
   const report = p.record && p.record.run_id === last?.run_id ? p.record.report : null;
-  const [asking, setAsking] = useState(false);
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <section className="panel min-w-0 p-4" aria-label="模式概览">
+      <section className="panel min-w-0 p-4" aria-label="回测概览">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <h3 className="min-w-0 truncate text-title font-semibold text-1">{mode.name}</h3>
-          <span className="num text-caption text-3">v{mode.version}</span>
-          {book?.enabled
-            ? <Switch on disabled={p.busy} title="停用后不再往下记，已经记的账本留着" onChange={() => p.onBook({ enabled: false })}><span className="text-caption text-2">记账中</span></Switch>
-            : <Pop label="启用记账" width="22rem" button={({ open, toggle }) => <Button size="sm" variant="secondary" icon={<BookOpen />} aria-haspopup="dialog" aria-expanded={open} disabled={p.busy || broken} title={broken ? "模式里有战法已经删了，先改好" : undefined} onClick={toggle}>启用记账</Button>}>
-                {(close) => <BookEnable panel={p.panel} busy={p.busy} close={close} onEnable={(start, capital) => p.onBook({ enabled: true, start, capital })} />}
-              </Pop>}
+          <h3 className="text-body font-semibold text-1">最近一次回测</h3>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <Button size="sm" variant="ghost" aria-expanded={!!p.history} onClick={p.onHistory}>历史回测（<span className="num">{mode.run_count}</span> 次）</Button>
             {reportTo ? <Link to={reportTo} className="inline-flex h-7 items-center rounded px-2 text-caption font-medium text-2 hover:bg-layer hover:text-1">查看报告</Link>
@@ -176,13 +205,10 @@ export function ModeOverview(p: ModeOverviewProps) {
                 </label>
               </>}
             </Pop>
-            <Button size="sm" icon={<Pencil />} disabled={p.busy} onClick={p.onEdit}>编辑</Button>
             <Button size="sm" variant="primary" icon={<Play />} loading={running} disabled={!!problem || p.busy || broken} title={broken ? "模式里有战法已经删了，先改好" : problem ?? undefined} onClick={p.onRun}>{running ? "回测中" : "回测"}</Button>
             {running && p.onCancel && <Button size="sm" variant="ghost" icon={<X />} loading={p.cancelling} disabled={p.cancelling} title="停掉这次回测；不留半截的统计" onClick={p.onCancel}>取消</Button>}
           </div>
         </div>
-        {p.notice && <div className="mt-2 text-caption text-2">{p.notice}</div>}
-        {mode.problems.length > 0 && <div className="mt-2 space-y-1 text-caption text-2">{mode.problems.map((x) => <Notice key={x}>{x}</Notice>)}</div>}
 
         <dl className="metric-strip mt-3 grid-cols-3 rounded bg-layer xl:grid-cols-9" aria-label="最近一次回测">
           {cells.map((c) => (
@@ -209,12 +235,6 @@ export function ModeOverview(p: ModeOverviewProps) {
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-2.5">
           <span className="num text-caption text-2">{settingsBrief(settings)} · 初始资金 {fmtMoney(settings.capital)}</span>
           {problem ? <Notice tone="error" as="span" className="text-caption text-2">{problem}</Notice> : rangeNote(settings.range, cov) && <span className="text-caption text-warn">{rangeNote(settings.range, cov)}</span>}
-          <span className="ml-auto">
-            {asking ? <span className="inline-flex flex-wrap items-center gap-1.5 text-caption text-1" role="alert">把这个模式移进回收区？{p.trashDays ?? 30} 天内可恢复，回测记录和账本跟着走，到期一起清理{book?.enabled ? "；记账先停，恢复后接着记" : ""}。
-              <Button size="sm" variant="danger" icon={<Trash2 />} disabled={p.busy} onClick={() => { setAsking(false); p.onDelete(); }}>删除</Button>
-              <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>不删</Button></span>
-              : <button type="button" className="text-caption text-3 underline-offset-2 hover:text-1 hover:underline" disabled={p.busy} onClick={() => setAsking(true)}>删除模式</button>}
-          </span>
         </div>
       </section>
 
@@ -263,7 +283,7 @@ export function StrategyTable({ mode, record }: { mode: ModeView; record: ModeRu
             {mode.refs.map((r) => {
               const st = refStateText(r);
               const row = sameVersion ? rows?.find((x) => x.index === r.index) : undefined;
-              const to = r.kind === "preset" ? `/modes?view=tactics&preset=${encodeURIComponent(r.id)}` : `/modes?view=tactics&tactic=${encodeURIComponent(r.id)}`;
+              const to = r.kind === "preset" ? `/modes/tactics?preset=${encodeURIComponent(r.id)}` : `/modes/tactics?tactic=${encodeURIComponent(r.id)}`;
               return (
                 <tr key={r.index} className={cn("border-b border-line last:border-0", !r.enabled && "text-3")}>
                   <td className="px-3 py-1.5">

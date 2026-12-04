@@ -21,21 +21,22 @@ The product UI is in Chinese.
 - **Trader methods**: the repository ships distilled methods for 15 traders, with conditions, reasons to change one's mind, and replayable public cases; compare what each would watch on the same market day. [Methods and public sources](../mentor-method-sources.md)
 - **Player Analysis**: compare competition standings and disclosed holdings by trading day, see what the leading and trailing groups hold, and who added or exited.
 - **Company research**: six-stage research for A-shares, Hong Kong, and US stocks (profile → financials → expectations → valuation → risk → report), with sourced raw data and derived figures that keep their formulas; plus bull/bear debate, event studies, and backtests described in plain language.
-- **Trading modes**: under Research → Mode research, write buy and sell rules as tactics, picking layered conditions from 139 indicators, with optional intraday buy groups; the program backtests win rate, profit/loss ratio, where each sample went, and every trade. Combine tactics with position sizing, slot limits, risk controls, and an opening gate into a mode, backtest its equity curve, and once booking is on, get a simulated book after each close and the next day's list of what the rules would do. The rules are yours; numbers are computed by the program, never by a model, and nothing is a stock pick. [Trading modes](research_en.md#trading-modes)
+- **Trading modes**: under Modes → Tactic library, write buy and sell rules as tactics, picking layered conditions from 144 indicators, with optional intraday buy groups; the program backtests win rate, profit/loss ratio, where each sample went, and every trade, and can list the stocks that fit the tactic on the latest trading day (today's picks). Combine tactics with position sizing, slot limits, risk controls, and an opening gate into a mode, backtest its equity curve, and once booking is on, get a simulated book after each close and the next day's list of what the rules would do (Modes → My modes). Questions the rule editor can't express (moving averages, indicators, a single stock) go to Modes → AI backtest. The rules are yours; numbers are computed by the program, never by a model, and nothing is a stock pick. [Trading modes](research_en.md#trading-modes)
 - **Trade journal**: each trade is matched to the sentiment tier and board position on its entry day; win rates by setup and by whether you followed the plan; rule checks. Local only.
 - **Scheduled reminders**: pre-market brief, closing summary, watchlist changes, and due criteria, pushed to system notifications or Feishu, WeCom, or DingTalk groups.
 - **Data layer**: 203 data endpoints in 35 layers, 14 of them for short-term work. Runs on Windows, macOS, and Linux, or on a cloud computer opened through a link with an access token.
 
 ## Primary sections
 
-The sidebar has **6 primary sections**; settings, tasks and reminders are global controls.
+The sidebar has **7 primary sections**; settings, tasks and reminders are global controls.
 
 <table>
 <tr><th nowrap>Section</th><th nowrap>Related features</th></tr>
 <tr><td nowrap>Today</td><td>Watch, market news, companion; related: watch replay</td></tr>
 <tr><td nowrap>Review</td><td>Market overview, themes, AI interpretation (with next-day checks), history and statistics</td></tr>
+<tr><td nowrap>Modes</td><td>My modes (simulated book, next-day plan, entry check), tactic library (rule editor, backtest reports, today's picks), AI backtest</td></tr>
 <tr><td nowrap>Stocks</td><td>Stock page (quotes, research, bull/bear debate)</td></tr>
-<tr><td nowrap>Research</td><td>Industry chains (with industry signals), patterns (with condition screening), historical validation, library (reports and research notes)</td></tr>
+<tr><td nowrap>Research</td><td>Industry chains (with industry signals), library (reports and research notes)</td></tr>
 <tr><td nowrap>People</td><td>Hot-money traders, competition players</td></tr>
 <tr><td nowrap>My</td><td>My stocks, trade journal, observation plans, calendar</td></tr>
 </table>

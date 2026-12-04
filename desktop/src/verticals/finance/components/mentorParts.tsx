@@ -40,9 +40,9 @@ export function SimulatedTag() {
 }
 
 const ATTITUDE: Record<Attitude, {tone: Tone; Icon: typeof Check; tip: string}> = {
-  '可出手': {tone: 'solid', Icon: Check, tip: '有模式卡的条件齐了'},
-  '等信号': {tone: 'warn', Icon: CircleDashed, tip: '有模式卡只差一步，等条件出现'},
-  '不做': {tone: 'plain', Icon: Minus, tip: '所有模式卡都不适用'},
+  '可出手': {tone: 'solid', Icon: Check, tip: '有常用打法的条件齐了'},
+  '等信号': {tone: 'warn', Icon: CircleDashed, tip: '有常用打法只差一步，等条件出现'},
+  '不做': {tone: 'plain', Icon: Minus, tip: '所有常用打法都不适用'},
   '未看盘': {tone: 'ghost', Icon: EyeOff, tip: '这个交易日还没有他的手记'},
 };
 /** 态度标签：由程序从模式适配推出。文字 + 图形，不只靠颜色 */

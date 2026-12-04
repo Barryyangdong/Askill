@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Iterable, Optional
 
-from backtest.tactics import intraday
+from backtest.tactics import extras, intraday
 from backtest.tactics.ast import catalog, condition_text
 from backtest.tactics.limits import EPS, fee_rates_on
 from backtest.tactics.panel import INDEX_KEY, KNOWN
@@ -386,6 +386,13 @@ class Engine:
         if row is None:
             return None
         ind = c.ind
+        if ind in extras.IDS:                          # 自选、指数成分、市盈率 / 市净率：不在面板文件里（extras.py）
+            return extras.active().value(ind, code or "", ctx.date, row, c.value)
+        if ind == "mkt_top_lb":
+            if not row["zt"]:
+                return False
+            top = ctx.market.get("max_lb")
+            return None if row["lb"] is None or top is None else (row["lb"] >= 2 and row["lb"] == top)
         if ind in ("zt", "zb", "yz", "dt", "touch_dt", "st"):
             return bool(row[ind])
         if ind == "lb":
@@ -569,17 +576,12 @@ class Engine:
 
     # ── 选股 ──
 
-    def _select(self, ctx: DayCtx, record: bool) -> None:
+    def screen(self, ctx: DayCtx) -> tuple[Optional[bool], list[str], list[str]]:
+        """盘后选股层（股票池、择时、择题材、择股）对这一天的判定：(择时结果, 满足的代码, 因缺数据无法判定的代码)。
+        择时不满足时后两项为空；停牌的股票不参与。不排序、不去连续入选。"""
         timing = combine((self._eval(c, None) for c in self.timing), self.t["timing"]["mode"])
-        if record:
-            self.event_days.append(ctx.date)
         if timing is False:
-            self.prev_passed = set()
-            if record:
-                self.timing_blocked_days += 1
-            return
-        if timing is None and record:
-            self.timing_missing_days += 1
+            return False, [], []
         passed: list[str] = []
         missing: list[str] = []
         stock_mode = self.t["stock"]["mode"]
@@ -599,6 +601,29 @@ class Engine:
                 missing.append(code)
             else:
                 passed.append(code)
+        return timing, passed, missing
+
+    def ranked(self, codes: Iterable[str]) -> list[tuple[str, Any]]:
+        """按排序依据排好：[(代码, 排序读数)]。读数缺的排在最后，同值按代码。"""
+        sign = -1 if self.t["rank"]["dir"] == "desc" else 1
+        keyed = []
+        for code in codes:
+            v = self.value(self.rank, code)
+            keyed.append((v is None, sign * v if v is not None else 0, code, v))
+        keyed.sort(key=lambda k: k[:3])
+        return [(k[2], k[3]) for k in keyed]
+
+    def _select(self, ctx: DayCtx, record: bool) -> None:
+        timing, passed, missing = self.screen(ctx)
+        if record:
+            self.event_days.append(ctx.date)
+        if timing is False:
+            self.prev_passed = set()
+            if record:
+                self.timing_blocked_days += 1
+            return
+        if timing is None and record:
+            self.timing_missing_days += 1
         prev_passed, self.prev_passed = self.prev_passed, set(passed)
         if not record:
             return
@@ -612,14 +637,9 @@ class Engine:
         if rank["skip_prev_selected"]:
             fresh = [c for c in passed if c not in prev_passed]
             self.funnel["consecutive"] += len(passed) - len(fresh)
-        sign = -1 if rank["dir"] == "desc" else 1
-        keyed = []
-        for code in fresh:
-            v = self.value(self.rank, code)
-            keyed.append((v is None, sign * v if v is not None else 0, code))
-        keyed.sort()
+        keyed = self.ranked(fresh)
         self.funnel["rank_cut"] += max(0, len(keyed) - rank["top"])
-        for _none, _v, code in keyed[:rank["top"]]:
+        for code, _v in keyed[:rank["top"]]:
             sample = Sample(ctx.date, code, ctx.rows[code]["name"], "pending", attempts_left=self.t["fill"]["defer_days"],
                             theme=self.primary(ctx, code))
             self.samples.append(sample)

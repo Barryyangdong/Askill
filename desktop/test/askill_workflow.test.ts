@@ -1,22 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
-import { defaultForm } from "../src/verticals/finance/lib/candidates.ts";
-import { parsePresets, persistPresets } from "../src/verticals/finance/lib/candidatePresets.ts";
 import { withRenderer, textOf } from "./helpers/render.ts";
-
-test("筛选方案损坏可恢复，重复名去重，显式保存失败不报成功", () => {
-  assert.deepEqual(parsePresets("bad json"), []);
-  const form = defaultForm();
-  const presets = parsePresets(JSON.stringify([{ name: "日常", form }, { name: "日常", form }, null]));
-  assert.equal(presets.length, 1);
-  assert.deepEqual(presets[0]?.form, form);
-  assert.throws(() => persistPresets(undefined, presets), /未保存/);
-  assert.throws(() => persistPresets({ setItem() { throw new Error("quota"); } }, presets), /未保存/);
-  let saved = "";
-  persistPresets({ setItem(_key, value) { saved = value; } }, presets);
-  assert.deepEqual(parsePresets(saved), presets);
-});
 
 test("历史趋势缺口断线，零值有效，未收盘标识和无数据状态可见", async () => {
   await withRenderer(async r => {
@@ -42,18 +27,14 @@ test("历史趋势缺口断线，零值有效，未收盘标识和无数据状�
   });
 });
 
-test("工作场景首屏与筛选方案操作可访问", async () => {
+test("工作场景首屏：盘前、盘中、盘后三组去处；盘中直达我的模式", async () => {
   await withRenderer(async r => {
     const { MemoryRouter } = await r.load("react-router-dom");
     const { WorkspaceFocus } = await r.load("/src/verticals/finance/components/WorkspaceFocus.tsx");
     const html = r.html(() => createElement(MemoryRouter, null, createElement(WorkspaceFocus)), {});
     assert.match(textOf(html), /盘前.*盘中.*盘后/);
     assert.match(html, /href="\/watch"/);
-    const { Candidates } = await r.load("/src/verticals/finance/pages/Candidates.tsx");
-    const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
-    const candidate = r.html(() => createElement(MemoryRouter, null, createElement(AiPageProvider, null, createElement(Candidates))), {});
-    assert.match(candidate, /aria-label="方案名称"/);
-    assert.match(textOf(candidate), /保存为新方案/);
-    assert.match(textOf(candidate), /方案保存在本机服务，可跨浏览器使用/);
+    assert.match(html, /href="\/modes"/);
+    assert.doesNotMatch(html, /\/candidates/, "条件筛选页删了");
   });
 });

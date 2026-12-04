@@ -49,7 +49,7 @@ test("首屏先是结论区：阶段色块、态度、模拟视角、核心一�
     assert.match(flat, /龙头在、强者恒强阶段1\/2可出手模拟视角/, "阶段色块后面跟着态度和模拟视角");
     assert.match(view, /按公开发帖和交割单蒸馏的人格档案生成，不是本人发言，不构成买卖建议/);
     assert.match(flat, /2026-11-30·收盘·第2版/);
-    assert.match(flat, /全筑股份5板，眼下最高。1只在盯1张卡条件齐·1张卡差一步数字已逐个核对/);
+    assert.match(flat, /全筑股份5板，眼下最高。1只在盯1条打法条件齐·1条打法差一步数字已逐个核对/);
     assert.match(view, /1 龙头在、强者恒强 2 单边下跌、赚钱效应差 凭什么这么定 涨停 226 家，高标没倒。/);
     assert.ok(flat.indexOf("数字已逐个核对") < flat.indexOf("对昨天的账上周五等的高标封死，兑现了。"), "结论区在正文前面");
     assert.doesNotMatch(view, /leader-rally|limit-up-board/, "阶段和模式显示名称，不显示 id");
@@ -63,7 +63,7 @@ test("首屏先是结论区：阶段色块、态度、模拟视角、核心一�
     const waiting = { ...entry, reading: { ...reading, modes: reading.modes.filter(m => m.fit !== "条件齐") } };
     assert.match(squash(text({ list: list(waiting) })), /阶段1\/2等信号/);
     const none = { ...entry, reading: { ...reading, modes: [reading.modes[0]] } };
-    assert.match(squash(text({ list: list(none) })), /阶段1\/2不做.*没有用得上的模式卡/);
+    assert.match(squash(text({ list: list(none) })), /阶段1\/2不做.*没有用得上的常用打法/);
   });
 });
 
@@ -199,7 +199,7 @@ test("没接入 AI 时给出去接入的入口且不能点生成；生成出错�
     assert.match(text({ list: list(), error: "手记两次都没通过校验，没有保存。" }), /这次没看成 手记两次都没通过校验，没有保存。 重试/);
     assert.match(text({ list: list(), aiReady: false, date: "2026-11-26" }), /2026-11-26 退学炒股还没看盘。.* 先去 接入 AI ，接好后回来让他看盘。/);
     const busy = text({ list: list(), busy: true });
-    assert.match(busy, /退学炒股正在看 2026-11-30 的盘：读当日盘面，逐张过模式卡，写完再核对数字。/);
+    assert.match(busy, /退学炒股正在看 2026-11-30 的盘：读当日盘面，逐条过常用打法，写完再核对数字。/);
     assert.match(busy, /盯的票/);
   });
 });

@@ -92,7 +92,7 @@ export function VaImportResultView({ r, hide = false }: { r: VaImportResult; hid
 }
 
 /**
- * 设置页「从旧版导入」:用过 Python 版 Vibe AStock 的,把它存在本机的交易日志、模式卡、AI 复盘、明日验证、
+ * 设置页「从旧版导入」:用过 Python 版 Vibe AStock 的,把它存在本机的交易日志、打法（旧版叫模式卡）、AI 复盘、明日验证、
  * 盘中快照、个股深挖搬进来。先预览不写;确认后先备份再写;旧版的文件只读不改。
  * 个人交易数据只在本机接口里走,这张卡片不登记 AI 页面上下文。
  */
@@ -121,7 +121,7 @@ export function VaImportCard() {
     <GlassCard>
       <h3 className="mb-1 font-semibold">从旧版导入</h3>
       <p className="mb-3 text-xs text-muted-foreground">
-        用过旧版 Vibe AStock（Python 版）的，可以把它存在这台电脑上的交易记录、模式卡、AI 复盘、明日验证条件、盘中快照和个股深挖搬进来。
+        用过旧版 Vibe AStock（Python 版）的，可以把它存在这台电脑上的交易记录、打法（旧版叫模式卡）、AI 复盘、明日验证条件、盘中快照和个股深挖搬进来。
         先预览，不会写；确认后才导入，导入前自动备份。旧版的文件只读、不改。可以重复导，以前导过的会跳过。
       </p>
       <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (dir.trim()) void look(); }}>

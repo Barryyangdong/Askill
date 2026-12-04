@@ -409,7 +409,7 @@ const textOf = (body: Record<string, unknown>, key: string, label: string, max: 
  */
 function actModeSave(ctx: ServiceContext, body: Record<string, unknown>, now: Date): { card: LedgerRecord; created: boolean; new_version: boolean } {
   const name = textOf(body, "name", "名字", MODE_NAME_MAX);
-  if (!name) bad("模式卡要有名字");
+  if (!name) bad("打法要有名字");
   const playbook = typeof body.playbook === "string" ? body.playbook.trim() : "";
   if (!isPlaybook(playbook)) bad(`打法只能是 ${PLAYBOOKS.join(" / ")}`);
   const text = Object.fromEntries(MODE_TEXT_FIELDS.map((k) => [k, textOf(body, k, MODE_TEXT_LABELS[k], MODE_TEXT_MAX)])) as Record<ModeTextField, string>;
@@ -418,7 +418,7 @@ function actModeSave(ctx: ServiceContext, body: Record<string, unknown>, now: Da
   const id = typeof body.card_id === "string" && body.card_id ? body.card_id : null;
   const write = (rec: Record<string, unknown>) => {
     const why = ledgerCheck(ctx, MODE_KIND, rec);
-    if (why) bad(`模式卡写不进去:${why}`);
+    if (why) bad(`打法写不进去:${why}`);
     return ledgerUpsert(ctx, { kind: MODE_KIND, record: rec });
   };
   if (!id) {
@@ -428,8 +428,8 @@ function actModeSave(ctx: ServiceContext, body: Record<string, unknown>, now: Da
   }
   const snap = ledgerSnapshot(ctx);
   const prev = (snap.records[MODE_KIND] ?? []).find((r) => r.id === id);
-  if (!prev) bad("没找到这张模式卡,可能已经删了;请刷新后重试");
-  if ((snap.issues[MODE_KIND] ?? []).some((i) => i.id === id)) bad("这张模式卡不合台账规则(可能在台账页被改过),先在台账页修好再改");
+  if (!prev) bad("没找到这条打法,可能已经删了;请刷新后重试");
+  if ((snap.issues[MODE_KIND] ?? []).some((i) => i.id === id)) bad("这条打法不合台账规则(可能在台账页被改过),先在台账页修好再改");
   const card = cardOf(prev!);
   // 老版本没存打法的,读出来时已用卡片层的打法回填,再比较 —— 否则「没改」会被当成「改了」,每存一次开一个新版本
   const last = card.versions.at(-1) ?? null;
@@ -437,7 +437,7 @@ function actModeSave(ctx: ServiceContext, body: Record<string, unknown>, now: Da
   let versions: ModeVersion[];
   if (changed) {
     versions = [...card.versions, { version: (last?.version ?? 0) + 1, since: addDay(day), changes: changes || "(没写改了什么)", playbook, ...text, saved_at: stamp }];
-    if (versions.length > MODE_VERSIONS_MAX) bad(`一张卡最多 ${MODE_VERSIONS_MAX} 个版本;换了一套打法就新建一张卡`);
+    if (versions.length > MODE_VERSIONS_MAX) bad(`一条打法最多 ${MODE_VERSIONS_MAX} 个版本;换了一套打法就新建一条`);
   } else {
     versions = [...card.versions.slice(0, -1), { ...last!, saved_at: stamp }];
   }
@@ -448,9 +448,9 @@ function actModeSave(ctx: ServiceContext, body: Record<string, unknown>, now: Da
 
 function actModeDelete(ctx: ServiceContext, body: Record<string, unknown>): { removed: boolean } {
   const id = typeof body.card_id === "string" ? body.card_id : "";
-  if (!id) bad("要给出模式卡的 id");
+  if (!id) bad("要给出打法的 id");
   const r = ledgerRemove(ctx, { kind: MODE_KIND, id });
-  if (!r.removed) bad("没找到这张模式卡,可能已经删了");
+  if (!r.removed) bad("没找到这条打法,可能已经删了");
   return r;
 }
 

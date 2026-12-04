@@ -5,9 +5,7 @@ import {runInNewContext} from 'node:vm';
 import ts from 'typescript';
 import {createElement} from 'react';
 import {withRenderer} from './helpers/render.ts';
-import * as modes from '../src/verticals/finance/lib/modeStudio.ts';
-import * as candidates from '../src/verticals/finance/lib/candidates.ts';
-import {journeyHref, workspaceReturn} from '../src/verticals/finance/lib/workspaceJourney.ts';
+import {workspaceReturn} from '../src/verticals/finance/lib/workspaceJourney.ts';
 import {recordSourceHref} from '../src/verticals/finance/lib/recordSource.ts';
 function harness(path:string, dependencies:Record<string,any>) {
   let interval:any; let slots:any[]=[], i=0, effects:any[]=[], pending:any[]=[];
@@ -31,43 +29,6 @@ const tick=async()=>{for(let i=0;i<5;i++)await Promise.resolve();};
 function nodes(x:any):any[]{if(!x)return [];if(Array.isArray(x))return x.flatMap(nodes);if(typeof x!=='object')return [];return [x,...nodes(x.props?.children),...nodes(x.props?.actions)];}
 function words(x:any):string{if(x==null)return '';if(Array.isArray(x))return x.map(words).join(' ');if(typeof x==='object')return words(x.props?.children);return String(x);}
 
-
-test('actual ModeStudio record handler persists run and restores that run without latest fallback',async()=>{
- let params=new URLSearchParams('date=2026-11-16&view=rules');
- const run=(id:string)=>({id,created_at:'2026-11-16T03:00:00Z',combination:{name:id,version:1},rules:[],results:[],samples:[],added:[],removed:[],previous_id:null});
- const data={rules:[],combinations:[],runs:[run('R1'),run('R2')]};
- const h=harness('../src/verticals/finance/pages/ModeStudio.tsx',{
-  'react-router-dom':{useSearchParams:()=>[params,(update:any)=>{params=update(params);}]},
-  '../lib/backend':{backend:{modeStudio:async()=>data}},'../lib/modeStudio':modes,
- });
- h.render(h.exports.ModeStudio);await tick();h.render(h.exports.ModeStudio);let tree=h.render(h.exports.ModeStudio);
- assert.equal(params.get('run'),'R2');
- nodes(tree).find(n=>n.type==='button'&&/^R1\s+v\s*1/.test(words(n)))!.props.onClick();tree=h.render(h.exports.ModeStudio);
- assert.equal(params.get('run'),'R1');assert.equal(nodes(tree).find(n=>n.props?.run)?.props.run.id,'R1');
- const onward=new URL(journeyHref('/workbench?symbol=600002','/modes',`?${params}`),'https://test.invalid');
- params=new URL(onward.searchParams.get('returnTo')!,'https://test.invalid').searchParams;
- h.dispose();h.remount();h.render(h.exports.ModeStudio);await tick();tree=h.render(h.exports.ModeStudio);assert.equal(nodes(tree).find(n=>n.props?.run)?.props.run.id,'R1');
- params.set('run','deletedRun');tree=h.render(h.exports.ModeStudio);assert.match(words(tree),/原观察快照不存在/);assert.equal(nodes(tree).find(n=>n.props?.run),undefined);h.dispose();
-});
-test('actual candidate fetch handler → actual row JourneyLink prioritizes row stock and preserves source mode',async()=>{
- const result={universe:{id:'watch',label:'合成范围',size:1,source:'synthetic',as_of:null},quotes:{source:'synthetic',fetched_at:null,cached:false},conditions:[],rows:[{symbol:'600002',name:'合成',verdict:'met',checks:[]}],counts:{met:1,missing:0,unmet:0},generated_at:'',gaps:[]};
- const h=harness('../src/verticals/finance/pages/Candidates.tsx',{
-  '@/lib/candidates':candidates,'@/lib/storage':{storageGet:()=>null,storageSet:()=>{}},
-  '../hooks/useLocalPreference':{useLocalPreference:()=>({value:[],ready:true,save:()=>{}})},
-  '@/lib/backend':{backend:{candidates:async()=>result},ApiError:Error},'@/lib/utils':{cn:()=>''},
-  'react-router-dom':{useSearchParams:()=>[new URLSearchParams(),()=>{}]},
- });
- let tree=h.render(h.exports.Candidates);
- const submit=nodes(tree).find(n=>n.type==='form'&&typeof n.props.onSubmit==='function');
- assert.ok(submit);submit.props.onSubmit({preventDefault(){}});await tick();tree=h.render(h.exports.Candidates);
- const rowLink=nodes(tree).find(n=>n.props?.to==='/research?symbol=600002');assert.ok(rowLink);
- await withRenderer(async r=>{
-  const {MemoryRouter}=await r.load('react-router-dom');const {JourneyLink}=await r.load('/src/verticals/finance/components/JourneyLink.tsx');
-  const html=r.html(()=>createElement(MemoryRouter,{initialEntries:['/candidates?symbol=600001&pattern=P1&mode=M1&version=2&date=2026-11-16']},createElement(JourneyLink,rowLink.props)),{});
-  const target=new URL(html.match(/href="([^"]+)"/)![1]!.replaceAll('&amp;','&'),'https://test.invalid');assert.equal(target.searchParams.get('symbol'),'600002');
-  const source=new URL(target.searchParams.get('returnTo')!,'https://test.invalid');assert.equal(source.searchParams.get('mode'),'M1');assert.equal(source.searchParams.get('pattern'),'P1');assert.equal(source.searchParams.get('version'),'2');
- });h.dispose();
-});
 
 test('Notes 失效记录清除筛选后恢复全部，同时保留来源且不自动打开另一条',async()=>{
  let params=new URLSearchParams('id=deletedA&date=2026-11-16&returnTo=%2Ftasks%3Fjob%3Djob-1&source=%2Ftasks');

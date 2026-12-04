@@ -245,6 +245,66 @@
    }
   },
   {
+   "id": "space_leader",
+   "note": "示例参数，非推荐：数值是为了演示这类形态怎么写成规则而随手定的，没有经过挑选，也不代表有效。",
+   "description": "当日全市场连板数最高、且不少于 2 板的涨停股（同高的都选），排除 ST。",
+   "tactic": {
+    "name": "空间龙头",
+    "scope": "stock",
+    "pool_exclude": [
+     {
+      "ind": "st",
+      "op": "is",
+      "value": true
+     }
+    ],
+    "timing": {
+     "mode": "all",
+     "items": []
+    },
+    "stock": {
+     "mode": "all",
+     "items": [
+      {
+       "ind": "mkt_top_lb",
+       "op": "is",
+       "value": true
+      }
+     ]
+    },
+    "rank": {
+     "by": "amount",
+     "dir": "desc",
+     "top": 10,
+     "skip_prev_selected": false
+    },
+    "fill": {
+     "at": "open",
+     "skip_limit_open": true,
+     "defer_days": 0
+    },
+    "exits": [
+     {
+      "type": "board_break",
+      "when": "same_day"
+     },
+     {
+      "type": "stop_loss",
+      "pct": 7
+     }
+    ],
+    "hold_days": [
+     1,
+     3,
+     5,
+     10
+    ],
+    "default_hold": 1,
+    "expire_at": "close",
+    "defer_on_limit_down": true
+   }
+  },
+  {
    "id": "streak_first_down",
    "note": "示例参数，非推荐：数值是为了演示这类形态怎么写成规则而随手定的，没有经过挑选，也不代表有效。",
    "description": "前一日还在连板（不少于 2 板），当日没涨停且收跌。",

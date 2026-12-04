@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Optional, TypeVar
 
-from backtest.tactics import panel
+from backtest.tactics import extras, panel
 from backtest.tactics.ast import normalize, render, render_text, validate
 from backtest.tactics.engine import (EXIT_REASON, FUNNEL_LABEL, FUNNEL_ORDER, NEVER, WARMUP_DAYS, Config, Engine,
                                      Leg, Sample)
@@ -299,6 +299,9 @@ def effective_starts(status: dict) -> dict[str, Optional[str]]:
     out["theme_any"] = min(theme) if theme else None          # 题材涨停家数等：成分快照或涨停原因快照，有一个就有
     out["sim"] = out.get("daily")
     out["live"] = None
+    # 自选、指数成分、市盈率 / 市净率不在面板文件里（extras.py）：有行情的日子就能判，取不到的按只记缺数据，原因写进报告说明
+    for group in ("val", "watch", "index"):
+        out[group] = out.get("daily")
     return out
 
 
@@ -433,7 +436,7 @@ def header_of(prep: Prepared, costs: dict) -> dict:
         "pool_snapshot_days": {"count": len(pool_days), "first": pool_days[0] if pool_days else None,
                                "note": panel.POOL_MISSING + "；这些日子的首封时间、封单、开板次数、换手率、流通市值、题材为缺数据"},
         "costs": costs,
-        "notes": prep.notes,
+        "notes": prep.notes + extras.active().notes(history=True),
     }
 
 

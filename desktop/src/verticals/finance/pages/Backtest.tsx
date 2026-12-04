@@ -54,26 +54,10 @@ function BacktestWorkspace() {
   const sendVersion=useRef(0);
   const previousJob=useRef(jobId);
   const bottomRef = useRef<HTMLDivElement | null>(null);
-  useEffect(()=>{
-    const id=params.get('pattern');if(!id||jobId)return;let gone=false;
-    void backend.patternLab().then(data=>{const p=data.patterns.find(p=>p.id===id);if(p&&!gone)setDraft(current=>current||`请设计并核查「${p.name} v1」的历史实验。规则：${p.rule} 时点：${p.timing}。先查正式工具目录及历史样本覆盖；不要用今天名单回填过去，也不要把样本涨跌统计当成交收益。明确次日执行、涨跌停无法成交、T+1、费用与样本量；缺历史数据时明确拒绝收益计算并说明缺口。`);}).catch(()=>{if(!gone)setArchiveError('战法定义未加载');});return()=>{gone=true;};
-  },[params]);
-  useEffect(()=>{
-    const mode=params.get("mode"),version=Number(params.get("version"));if(!mode||!Number.isInteger(version)||jobId)return;
-    let gone=false;
-    void backend.modeStudio().then(data=>{
-      const combo=data.combinations.find(c=>c.id===mode&&c.version===version);
-      if(!combo)throw Error("所选模式版本不存在");
-      const rules=combo.rules.map(ref=>data.rules.find(r=>r.id===ref.id&&r.version===ref.version));
-      if(!gone)setDraft(current=>current||`请先评估以下冻结模式能否使用正式回测工具验证，不要用当前成分或观察快照替代历史数据。缺少区间、成交假设或历史指标时先补问；工具不支持时明确说明。\n模式：${combo.name} v${combo.version}；观察名额 ${combo.limit}（不是交易仓位）。\n规则顺序与条件：${JSON.stringify(rules)}\n先核查历史数据和规则支持，再讨论实验设计。`);
-    }).catch(()=>{if(!gone)setArchiveError("模式版本没读到，请回模式研究核对。");});
-    return()=>{gone=true;};
-  },[params]);
-
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }, [messages, running]);
   useEffect(() => () => { sendVersion.current++; }, []);
   useAiPage({
-    key: "backtest-agent", title: "历史验证",
+    key: "backtest-agent", title: "AI 回测",
     context: lastReport || "回测 Agent：先通过对话厘清假设与规则，再调用真实回测工具，完成后自动生成并归档报告。",
     suggestions: ["这份回测最关键的限制是什么", "结果相对基准说明什么", "这个假设还缺哪种验证"],
   });
@@ -158,7 +142,7 @@ function BacktestWorkspace() {
 
   return (
     <div className="space-y-5">
-      <PageHeader title="历史验证" description="把想验证的规则告诉回测 Agent：它先补问缺的条件，再调用正式回测工具，报告写明问题、假设、逻辑和结果，自动存进研究记录。"
+      <PageHeader title="AI 回测" description="战法库的规则编辑器写不出来的问题，比如均线、指标、单只股票、自定义区间，用对话让 AI 调回测工具：它先补问缺的条件，再调用正式回测工具，报告写明问题、假设、逻辑和结果，自动存进研究记录。"
         actions={messages.length > 0 && <Button size="sm" variant="secondary" disabled={running} onClick={reset} icon={<Plus strokeWidth={1.75} />}>
           新建会话
         </Button>} />

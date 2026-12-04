@@ -7,7 +7,11 @@
  * - 视图 `tactics`：读取 = 指标目录 + 预设 + 我的战法（含各版本、规则文字、最近一次回测摘要）+ 面板状态
  *   + 模式（`tactic_modes.ts` 接进来的那一段）。
  * - 动作：save / delete / restore / purge / reorder / toggle / clone_preset / run / run_cancel / run_get / run_samples / run_csv /
- *   runs / panel_update / open_gate / side_status；`mode_*` 交给 `tactic_modes.ts`。
+ *   runs / today（今日入选：按战法的盘后选股层在最近一个已收盘交易日选一次）/ panel_update / open_gate / side_status；
+ *   `mode_*` 交给 `tactic_modes.ts`。
+ * - 规则里用到「在我的自选里」时，回测、今日入选、模式回测和账本把现在的自选名单（只含 A 股 6 位代码）随请求交给 Python
+ *   （`tactic_watchlist.ts`），不落进回测记录。持仓不交（持仓不进任何规则）。
+ * - 旧「模式研究 → 观察」里存的规则，第一次读战法时一次性转成「我的战法」（`tactic_migrate.ts`）。
  * - 收盘后的数据链（契约第 12 节）：先补旁路数据（题材成分、前一天晚到的龙虎榜……）→ 面板补到当天 → 再补当天的龙虎榜、分钟线和
  *   除权股票的股本（面板里有了当天才取得到）。前一步是定时任务「战法旁路数据回补」，后两步在「战法面板更新」里连着做。
  * - 存储：`<数据根>/tactics/tactics.json`（战法与版本只追加，另存各战法的回测摘要；删掉的战法连回测摘要进 `trash`，
@@ -28,6 +32,7 @@ import { redact } from "../service_redact.ts";
 import { fetchEnv } from "../config.ts";
 import { ownershipHeld, tryAcquireOwnershipIn, withOwnershipLock } from "../process_ownership.ts";
 import { registerView } from "../views.ts";
+import { tacticContext } from "./tactic_watchlist.ts";
 import { CSV_NAME_RE, digestOf, pageSamples, parseQuery as parseSampleQuery, samplesCsv, tacticSampleSpec, type SampleQuery } from "./tactic_samples.ts";
 import type { JobContext, JobResult } from "../notify.ts";
 
@@ -88,6 +93,8 @@ export interface TacticsView {
   presets: (Preset & { last_run: RunSummary | null; run_count: number })[];
   presets_note: string;
   tactics: { id: string; enabled: boolean; from_preset: string | null; version: number; name: string; versions: Version[]; last_run: RunSummary | null; run_count: number }[];
+  /** 旧「观察」规则 id → 迁过来的战法 id（迁移记录原样）：旧地址 `/candidates?rule=` 照它落到对应战法 */
+  migrated_rules: Record<string, string>;
   panel: PanelView | null;
   running: { run_id: string; owner: RunOwner; started_at: string }[];
   /** 模式（多战法 + 仓位、名额、风控的虚拟账户）：`tactic_modes.ts` 填；那个模块没加载时是空数组 */
@@ -298,7 +305,7 @@ export function writeJson(file: string, value: unknown): void {
 }
 
 /** 读 → 改 → 写都在同一把跨进程锁里：读到的是锁内最新内容，两个进程不互相覆盖 */
-function mutate<T>(ctx: ServiceContext, fn: (s: Store) => T): T {
+export function mutate<T>(ctx: ServiceContext, fn: (s: Store) => T): T {
   return withOwnershipLock(storeLock(ctx), () => { const s = readStore(ctx); const out = fn(s); writeJson(storeFile(ctx), s); return out; });
 }
 
@@ -426,9 +433,26 @@ export async function refreshVersionRules(ctx: ServiceContext, signal?: AbortSig
   });
 }
 
+/** 迁移记录里转成功的规则：旧规则 id → 战法 id；没迁过、记录读不出都是空 */
+function migratedRules(ctx: ServiceContext): Record<string, string> {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(ctx.dataRoot, "tactics", "mode-studio-migration.json"), "utf8")) as { converted?: unknown };
+    const out: Record<string, string> = {};
+    for (const c of Array.isArray(raw.converted) ? raw.converted : []) {
+      const { rule_id, tactic_id } = (c ?? {}) as { rule_id?: unknown; tactic_id?: unknown };
+      if (typeof rule_id === "string" && rule_id && typeof tactic_id === "string" && tactic_id) out[rule_id] = tactic_id;
+    }
+    return out;
+  } catch { return {}; }
+}
+
 export async function tacticsView(ctx: ServiceContext, _query: Record<string, string> = {}, signal?: AbortSignal): Promise<TacticsView> {
   const quick = { timeoutMs: QUICK_TIMEOUT_MS, signal };
   try { sweepTacticTrash(ctx); tacticsModeHooks.sweep?.(ctx); } catch { /* 清理没做成不挡读取：下次再清 */ }
+  // 旧「观察」规则一次性转成我的战法：原文件不在（迁过了，或从没用过）就什么都不做；动态 import 免得两个文件互相引用
+  if (fs.existsSync(path.join(ctx.dataRoot, "mode-studio.json"))) {
+    try { await (await import("./tactic_migrate.ts")).migrateModeStudio(ctx, signal); } catch { /* 迁移没做成不挡读取：原文件还在，下次再迁 */ }
+  }
   try { await refreshVersionRules(ctx, signal); } catch { /* 规则文字没刷新不挡读取：下次再刷 */ }
   const [ind, pre, status] = await Promise.all([
     py(ctx, { action: "indicators" }, quick), loadPresets(ctx, signal), py(ctx, { action: "panel_status" }, quick),
@@ -453,6 +477,7 @@ export async function tacticsView(ctx: ServiceContext, _query: Record<string, st
       const latest = t.versions.at(-1)!;
       return { id: t.id, enabled: t.enabled, from_preset: t.from_preset, version: latest.version, name: latest.name, versions: t.versions, last_run: runs.at(-1) ?? null, run_count: runs.length };
     }),
+    migrated_rules: migratedRules(ctx),
     panel: status.ok ? panelView(ctx, status.result) : null,
     running: Object.values(store.runs).flat().map((r) => settled(ctx, r)).filter((r) => r.status === "running")
       .map((r) => ({ run_id: r.run_id, owner: r.owner, started_at: r.started_at })),
@@ -464,10 +489,10 @@ export async function tacticsView(ctx: ServiceContext, _query: Record<string, st
 
 // ---------------------------------------------------------------- 战法的增删改
 
-interface Validated { tactic: Ast; rules_text: string[]; rules: RuleLine[]; name: string; rules_rev: number }
+export interface Validated { tactic: Ast; rules_text: string[]; rules: RuleLine[]; name: string; rules_rev: number }
 
 /** 规则由 Python 校验；通过时拿回补完默认值的 AST 和渲染好的规则文字，界面不再另拼一套 */
-async function validate(ctx: ServiceContext, tactic: unknown, signal?: AbortSignal): Promise<{ ok: true; value: Validated } | { ok: false; errors: TacticError[] }> {
+export async function validate(ctx: ServiceContext, tactic: unknown, signal?: AbortSignal): Promise<{ ok: true; value: Validated } | { ok: false; errors: TacticError[] }> {
   if (!tactic || typeof tactic !== "object" || Array.isArray(tactic)) fail("请提供战法规则");
   const r = await py(ctx, { action: "validate", tactic }, { timeoutMs: QUICK_TIMEOUT_MS, signal });
   if (!r.ok) fail(`规则校验没跑成，没有保存：${why(r)}`, "tactics_unavailable");
@@ -727,26 +752,27 @@ function finishRun(base: StoredRun, reply: PyReply, finishedAt: string): StoredR
   };
 }
 
-async function startRun(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal): Promise<{ run_id: string; status: RunStatus }> {
-  const settings = checkSettings(body.settings);
-  let owner: RunOwner;
-  let tactic: Ast;
-  let rulesText: string[];
+/** 请求里点的是哪条：`{preset}` 或 `{tactic_id, version?}`（不给版本 = 最新） */
+async function resolveTarget(ctx: ServiceContext, body: Record<string, unknown>, signal?: AbortSignal): Promise<{ owner: RunOwner; tactic: Ast; rulesText: string[] }> {
   if (body.preset !== undefined) {
     const want = presetId(body.preset);
     const loaded = await loadPresets(ctx, signal);
     if ("error" in loaded) fail(`预设战法没读到：${loaded.error}`, "tactics_unavailable");
     const preset = loaded.presets.find((p) => p.id === want);
     if (!preset) fail("预设战法不存在");
-    owner = { kind: "preset", id: preset.id, version: null }; tactic = preset.tactic; rulesText = preset.rules_text ?? [];
-  } else {
-    const id = tacticId(body.tactic_id);
-    const stored = readStore(ctx).tactics.find((t) => t.id === id);
-    if (!stored) fail("这条战法已经不在了");
-    const version = body.version === undefined ? stored.versions.at(-1)! : stored.versions.find((v) => v.version === body.version);
-    if (!version) fail("这个版本不存在");
-    owner = { kind: "tactic", id, version: version.version }; tactic = version.tactic; rulesText = version.rules_text;
+    return { owner: { kind: "preset", id: preset.id, version: null }, tactic: preset.tactic, rulesText: preset.rules_text ?? [] };
   }
+  const id = tacticId(body.tactic_id);
+  const stored = readStore(ctx).tactics.find((t) => t.id === id);
+  if (!stored) fail("这条战法已经不在了");
+  const version = body.version === undefined ? stored.versions.at(-1)! : stored.versions.find((v) => v.version === body.version);
+  if (!version) fail("这个版本不存在");
+  return { owner: { kind: "tactic", id, version: version.version }, tactic: version.tactic, rulesText: version.rules_text };
+}
+
+async function startRun(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal): Promise<{ run_id: string; status: RunStatus }> {
+  const settings = checkSettings(body.settings);
+  const { owner, tactic, rulesText } = await resolveTarget(ctx, body, signal);
   const key = ownerKey(owner);
   const lock = tryAcquireOwnershipIn(ownerLock(ctx, key));
   if (!lock) fail("这条战法正在回测，等它跑完再来", "tactic_busy");
@@ -769,7 +795,7 @@ async function startRun(ctx: ServiceContext, body: Record<string, unknown>, sign
     let finished: StoredRun;
     try {
       const { range, ...costs } = settings;
-      const reply = await py(ctx, { action: "run", tactic, range, ...costs }, { timeoutMs: runTimeoutFor(tactic), signal: cancel.signal });
+      const reply = await py(ctx, { action: "run", tactic, range, ...costs, ...tacticContext(ctx, tactic) }, { timeoutMs: runTimeoutFor(tactic), signal: cancel.signal });
       // 点了取消：不管 Python 停在哪一步，这次都记成「已取消」，不留统计和报告
       finished = cancel.signal.aborted ? { ...base, status: "cancelled", finished_at: new Date().toISOString() } : finishRun(base, reply, new Date().toISOString());
     } catch (e) {
@@ -1175,6 +1201,28 @@ async function sideStatusAction(ctx: ServiceContext, signal: AbortSignal) {
   return { ok: true as const, status: r.result, side: sideView(ctx) };
 }
 
+// ---------------------------------------------------------------- 今日入选
+
+/** 读几十个面板日 + 规则里用到市盈率、市净率时先取一轮全市场腾讯行情（约十几秒），留足余量 */
+export const TODAY_TIMEOUT_MS = 180_000;
+
+/**
+ * 今日入选：按这条战法的盘后选股层（股票池、择时、择题材、择股、每天取前几只）在最近一个已收盘交易日（面板最后一天）选一次，
+ * 给出入选股票和逐条依据、缺数据的股票和原因（契约第 14 节）。程序计算，不经过模型；不落盘、不占回测名额。
+ * 「不成立」（面板是空的、日期不对）原样给页面看；真出错报错。
+ */
+async function todayAction(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal) {
+  const { owner, tactic } = await resolveTarget(ctx, body, signal);
+  const request: Record<string, unknown> = { action: "today", tactic, ...tacticContext(ctx, tactic) };
+  if (body.date !== undefined && body.date !== null) {
+    if (typeof body.date !== "string" || !DAY_RE.test(body.date) || Number.isNaN(Date.parse(body.date))) fail("日期要写成 YYYY-MM-DD");
+    request.date = body.date;
+  }
+  const r = await py(ctx, request, { timeoutMs: TODAY_TIMEOUT_MS, signal });
+  if (!r.ok) return "refused" in r ? { ok: false as const, owner, refused: r.refused } : fail(`今日入选没算成：${r.error}`, "tactics_unavailable");
+  return { ok: true as const, owner, today: r.result };
+}
+
 // ---------------------------------------------------------------- 动作入口
 
 export async function tacticsAction(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
@@ -1193,6 +1241,7 @@ export async function tacticsAction(ctx: ServiceContext, body: Record<string, un
     case "run_samples": return runSamples(ctx, body);
     case "run_csv": return runCsv(ctx, body);
     case "runs": return runsOfTarget(ctx, body);
+    case "today": return todayAction(ctx, body, signal);
     case "panel_update": return panelUpdateAction(ctx, signal);
     case "open_gate": return openGateAction(ctx, body, signal);
     case "side_status": return sideStatusAction(ctx, signal);

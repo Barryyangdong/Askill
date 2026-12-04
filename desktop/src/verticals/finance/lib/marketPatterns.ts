@@ -1,8 +1,5 @@
+/** 全市场报价扫描（盯盘的覆盖率、健康度）的界面类型。经典战法（pattern lab）2026-12-04 删掉后只剩这些。 */
 export interface MarketScanView {running:boolean;error:string|null;completed_at:string|null;duration_ms:number|null;cycle:number;repaired:number;source:string;scope_note:string;matched:number;coverage:{markets?:{sh:number;sz:number;bj:number};expected:number|null;listed:number;inventory_complete:boolean;fresh:number;stale:number;unknown:number;missing:number;fresh_ratio:number|null};rows:{symbol:string;name:string;price:number|null;pct:number|null;quote_time:string;age_ms:number|null}[]}
-export interface PatternStore {patterns:{id:string;name:string;rule:string;timing:string;history:string}[];runs:{id:string;pattern:string;version:number;at:string;sample_date:string;quote_date:string;pool_count:number;rows:{code:string;name:string;boards:number;status:'met'|'unmet'|'missing';reason:string;price:number|null;pct:number|null;quote_time:string|null}[]}[]}
-
-export interface PatternHistory {version:number;id:string;at?:string;pattern:string;complete:boolean;sample:number;known:number;mean:number|null;note:string;days:{date:string;sample_date:string|null;expected:number|null;error:string|null;rows:{code:string;name:string;ret:number|null}[]}[]}
-export interface PatternStore {history?:PatternHistory[]}
 
 export interface MarketScanView {cadence_ms:number;alerts?:{ts:string;code:string;name:string;kind:string;msg:string}[]}
 
@@ -16,9 +13,3 @@ export interface MarketHealthData {
  rows:{started_at:string;finished_at:string;duration_ms:number;error:string|null;expected:number|null;fresh:number;stale:number;missing:number;unknown:number;repaired:number}[];
 }
 
-export interface PatternStore {execution?:{status:string;engine:string;items:{name:string;state:string;detail:string}[];note:string}}
-
-/** 历史核对仅属于冻结的模式和规则版本。 */
-export function patternHistoryFor(history: PatternHistory[] | undefined, pattern: string, version: number): PatternHistory[] {
-  return (history ?? []).filter(item => item.pattern === pattern && item.version === version);
-}

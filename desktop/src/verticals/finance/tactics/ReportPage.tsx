@@ -35,7 +35,7 @@ export function TacticReportBody({ load, onRetry, cancel }: { load: ReportLoad; 
         <p className="text-body text-2">这份回测没找到：{load.why}</p>
         <p className="mt-1 text-caption text-3">每条战法只留最近 20 次回测，更早的会被清掉；战法删了会先进回收区，30 天内恢复它，回测也跟着回来。</p>
         <p className="mt-3 flex flex-wrap items-center gap-3">
-          <Link className={backClass} to="/modes?view=tactics"><ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />回模式研究</Link>
+          <Link className={backClass} to="/modes/tactics"><ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />回战法库</Link>
           {onRetry && <button type="button" className={backClass} onClick={onRetry}>再读一次</button>}
         </p>
       </Panel>
@@ -43,7 +43,7 @@ export function TacticReportBody({ load, onRetry, cancel }: { load: ReportLoad; 
   }
   const r = load.record;
   const title = <>{r.name} <span className="num font-normal text-3">{ownerLabel(r)}</span></>;
-  const back = <Link className={backClass} to={backHref(r)}><ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />回模式研究</Link>;
+  const back = <Link className={backClass} to={backHref(r)}><ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />回战法库</Link>;
   if (r.status === "running") {
     return (
       <div className="mx-auto max-w-screen-xl">

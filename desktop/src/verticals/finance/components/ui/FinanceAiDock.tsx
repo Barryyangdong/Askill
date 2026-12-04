@@ -126,7 +126,7 @@ export function pageSuggestions(pathname: string): string[] {
   if (pathname.startsWith("/shortline")) return ["今天情绪处在哪个阶段？列出依据", "连板梯队哪一档断层最明显", "明天最该验证的三个条件"];
   if (pathname.startsWith("/watch")) return ["昨日涨停股今天的晋级和炸板情况", "自选里异动最大的三只，原因是什么", "盘中有哪些需要注意的风险信号"];
   if (pathname.startsWith("/workbench") || pathname.startsWith("/research") || pathname.startsWith("/debate") || pathname.startsWith("/s/")) return ["这只股近 20 日的量价结构", "最近的公告和资讯要点", "和所属题材的龙头比强弱"];
-  if (pathname.startsWith("/distillation") || pathname.startsWith("/player-analysis")) return ["他的打法核心是什么，哪几张模式卡最常用", "他说过的和交割单里做的，哪里不一样", "他的方法在什么行情下失效"];
+  if (pathname.startsWith("/distillation") || pathname.startsWith("/player-analysis")) return ["他的打法核心是什么，哪几条常用打法用得最多", "他说过的和交割单里做的，哪里不一样", "他的方法在什么行情下失效"];
   // 成交、持仓、金额不交给 AI（PERSONAL_TRADES_TO_AI = false）：这两页的快捷问题不能暗示 AI 看得到它们。
   // 「我的股票」只给自选和观察计划；交易日志什么都不给，只问通用的复盘方法。
   if (pathname.startsWith("/my-stocks")) return ["自选里最近有公告或公司事件的是哪几只", "我的观察计划里哪几条快到复核日了", "自选里哪几只属于同一个题材"];

@@ -17,7 +17,6 @@ import type { ImportResult } from "./importPositions.ts";
 import type { NotifyOverview } from "./notify.ts";
 import type { CalendarResult } from "./calendar.ts";
 import { reportApiDown, reportApiOk } from "./connectivity.ts";
-import type { CandidateResult } from "./candidates.ts";
 import type { AbnormalResult } from "./abnormal.ts";
 import type { ReviewTiersResult } from "./reviewTiers.ts";
 import type { EarningsBriefResult } from "./earningsBrief.ts";
@@ -450,7 +449,6 @@ export const backend = {
     return call<CalendarResult>(`/view/calendar${qs ? `?${qs}` : ""}`);
   },
   /** 候选池:查询串由 candidateQuery 拼好(范围、各指标区间、排除项、是否重新取) */
-  candidates: (query: string) => call<CandidateResult>(`/view/candidates?${query}`),
   /** 判据回看:到期没判的(带写下以来的公告)、校准表、最近判过的 */
   calendarReminder: (id: string) => call<{status:'ok'|'missing'|'unlinked';targets:{id:string;due:string}[];message:{title:string;lines:string[]}|null}>(`/view/calendar_reminder?message=${encodeURIComponent(id)}`),
   calendarObjects: (kind: string, ids: string[]) => call<{records:LedgerRecord[]}>(`/view/calendar_objects?kind=${encodeURIComponent(kind)}&ids=${encodeURIComponent(ids.join(','))}`),
@@ -496,7 +494,7 @@ export const backend = {
     call<T>("/view/shortline_intraday", { method: "POST", body: JSON.stringify({ action: "capture" } satisfies ShortlineIntradayCaptureRequest) }),
 
   /**
-   * 交易日志(个人交易数据,不进 AI):主视图一次给全(流水切成的交易、分组、风险与纪律、复查清单、模式卡、设置),
+   * 交易日志(个人交易数据,不进 AI):主视图一次给全(流水切成的交易、分组、风险与纪律、复查清单、打法、设置),
    * 写动作回来时带上新的主视图。最大浮盈浮亏、判断与执行归因、按入场日环境分组要取行情,各自单独一个视图。
    * 类型在 `journal.ts`;后端见 orchestrator/src/finance/journal/。
    */
@@ -661,13 +659,8 @@ export const backend = {
   observationChecks: () => call<Record<string,{status:string;reason?:string;checked_at:string}>>("/view/observation_checks"),
   planReview:()=>call<{criteria:LedgerRecord[];reviews:LedgerRecord[];trades:LedgerRecord[];counts:Record<string,number>}>("/view/plan_review"),
   savePlanReview:(body:Record<string,unknown>)=>call<LedgerRecord>("/view/plan_review",{method:'POST',body:JSON.stringify(body)}),
-  modeStudio: () => call<import("./modeStudio.ts").ModeStore>("/view/mode_studio"),
-  patternLab: () => call<import('./marketPatterns.ts').PatternStore>('/view/pattern_lab'),
-  patternHistory: (pattern:string) => call<import('./marketPatterns.ts').PatternStore>('/view/pattern_lab',{method:'POST',body:JSON.stringify({action:'history',pattern})}),
-  patternObserve: (pattern:string) => call<import('./marketPatterns.ts').PatternStore>('/view/pattern_lab',{method:'POST',body:JSON.stringify({action:'observe',pattern})}),
   marketScan: (q='') => call<import('./marketPatterns.ts').MarketScanView>(`/view/market_scan?q=${encodeURIComponent(q)}`),
   marketScanRefresh: () => call<import('./marketPatterns.ts').MarketScanView>('/view/market_scan',{method:'POST',body:JSON.stringify({action:'refresh'})}),
-  modeAction: (body:Record<string,unknown>) => call<import("./modeStudio.ts").ModeStore>("/view/mode_studio",{method:"POST",body:JSON.stringify(body)}),
   monitor: () => call<MonitorStatus>("/view/monitor"),
   setMonitor: (enabled:boolean) => call<MonitorStatus>("/view/monitor",{method:"POST",body:JSON.stringify({enabled})}),
   backgroundJobs: (signal?: AbortSignal) => call<BackgroundJob[]>("/background-jobs", { signal }),

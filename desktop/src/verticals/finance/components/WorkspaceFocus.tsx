@@ -11,7 +11,7 @@ const MODES = [
   ] },
   { key: "watch", label: "盘中", links: [
     { to: "/watch", title: "行情与异动", detail: "进入上次查看的行情池" },
-    { to: "/candidates", title: "条件筛选", detail: "载入方案核对最新读数" },
+    { to: "/modes", title: "我的模式", detail: "开仓判定、明日候选和持仓卖出条件" },
     { to: "/inbox", title: "提醒收件箱", detail: "查看真实提醒记录" },
   ] },
   { key: "review", label: "盘后", links: [

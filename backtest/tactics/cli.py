@@ -6,7 +6,7 @@
     {"ok": false, "refused": {reason, remedy}}     这个请求不成立（不是出错，是结论）
     {"ok": false, "error": "..."}                  真出错了
 
-动作：indicators / presets / validate / run / panel_status / panel_update / panel_build，
+动作：indicators / presets / validate / run / today（今日入选）/ panel_status / panel_update / panel_build，
 模式的 mode_validate / mode_run / mode_book（账本与次日计划），
 open_gate（开仓管理读数：情绪指数、多空日、开仓打分、绝对规则），side_status（旁路数据回补到哪了）。
 """
@@ -16,7 +16,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 _HERE = Path(__file__).resolve().parent
 # 直接跑本文件时 sys.path[0] 是本目录，里面的 ast.py 会顶掉标准库的 ast
@@ -24,12 +24,13 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parent.parent))
 
 from backtest.stdio_utf8 import force_utf8_stdio  # noqa: E402
-from backtest.tactics import gate, panel, portfolio  # noqa: E402
+from backtest.tactics import extras, gate, panel, portfolio  # noqa: E402
 from backtest.tactics.sources import backfill as side_backfill  # noqa: E402
 from backtest.tactics.ast import catalog, condition_text, normalize, render, render_text, validate  # noqa: E402
 from backtest.tactics.report import Refused, effective_starts, run_backtest  # noqa: E402
+from backtest.tactics.today import today_picks  # noqa: E402
 
-ACTIONS = ("indicators", "presets", "validate", "render", "run", "panel_status", "panel_update", "panel_build",
+ACTIONS = ("indicators", "presets", "validate", "render", "run", "today", "panel_status", "panel_update", "panel_build",
            "mode_validate", "mode_run", "mode_book", "open_gate", "side_status")
 SESSIONS = {"early": "早盘（10:30 定格的读数）", "late": "尾盘（14:30 定格的读数）", "close": "收盘"}
 
@@ -127,6 +128,9 @@ def render_many(tactics: Any) -> dict:
     return {"items": items}
 
 
+EXTRA_ACTIONS: dict[str, Callable[[dict], dict]] = {"run": run_backtest, "today": today_picks, "mode_run": portfolio.run_mode, "mode_book": portfolio.mode_book}
+
+
 def handle(req: Any) -> dict:
     if not isinstance(req, dict):
         return {"ok": False, "error": "请求必须是一个 JSON 对象"}
@@ -147,8 +151,10 @@ def handle(req: Any) -> dict:
                                            "rules_text": render_text(tactic), "tactic": normalize(tactic)}}
         if action == "render":
             return {"ok": True, "result": render_many(req.get("tactics"))}
-        if action == "run":
-            return {"ok": True, "result": run_backtest(req)}
+        if action in EXTRA_ACTIONS:
+            # 自选、指数成分、市盈率 / 市净率不在面板里：按规则里用到的装好（extras.py），算完就卸
+            with extras.use(extras.load(req)):
+                return {"ok": True, "result": EXTRA_ACTIONS[action](req)}
         if action == "mode_validate":
             errors = portfolio.validate_mode(req.get("mode"))
             if errors:
@@ -157,10 +163,6 @@ def handle(req: Any) -> dict:
             return {"ok": True, "result": {"valid": True, "errors": [], "rules": portfolio.render_mode(mode),
                                            "rules_text": portfolio.render_mode_text(mode), "mode": mode,
                                            "statement": portfolio.STATEMENT}}
-        if action == "mode_run":
-            return {"ok": True, "result": portfolio.run_mode(req)}
-        if action == "mode_book":
-            return {"ok": True, "result": portfolio.mode_book(req)}
         if action == "open_gate":
             return {"ok": True, "result": open_gate(req)}
         if action == "side_status":

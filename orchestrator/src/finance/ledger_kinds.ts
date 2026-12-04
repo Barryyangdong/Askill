@@ -37,7 +37,7 @@ const TEXT = (max = 500) => ({ type: "string", maxLength: max });
 const NONEMPTY = (max = 500) => ({ type: "string", minLength: 1, maxLength: max, pattern: "\\S" });
 const COUNT = { type: "integer", minimum: 0 };
 const WORKSPACE_SOURCE = { type: "object", additionalProperties: false, required: ["page"], properties: {
-  page: { anyOf: [{enum: ["/research", "/backtest", "/debate", "/tasks", "/observations", "/workbench", "/intel", "/watch", "/watch/intraday", "/shortline", "/daily-review", "/modes", "/candidates", "/calendar", "/notes", "/my-stocks"]}, {type:"string",pattern:"^/(?:shortline|intel)/[A-Za-z0-9_-]+$",maxLength:120}] },
+  page: { anyOf: [{enum: ["/research", "/backtest", "/debate", "/tasks", "/observations", "/workbench", "/intel", "/watch", "/watch/intraday", "/shortline", "/daily-review", "/modes", "/modes/tactics", "/candidates", "/calendar", "/notes", "/my-stocks"]}, {type:"string",pattern:"^/(?:shortline|intel)/[A-Za-z0-9_-]+$",maxLength:120}] },
   symbol: REQUIRED_SYMBOL, date: DATE, job: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$" },
   run: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$" },
   id: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$" },

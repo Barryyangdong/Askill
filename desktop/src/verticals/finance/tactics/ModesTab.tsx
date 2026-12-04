@@ -1,10 +1,11 @@
 /**
- * 「模式研究 → 模式」：把几条战法配上仓位、名额和风控规则，程序按规则回测、逐日记模拟账本、列出下一个交易日按规则会怎么做。
- * 从上到下：模式切换条、模式概览、当日账本、次日计划、仓位与候选；编辑器是右侧抽屉。
+ * 「模式 → 我的模式」：把几条战法配上仓位、名额和风控规则，程序按规则回测、逐日记模拟账本、列出下一个交易日按规则会怎么做。
+ * 从上到下按「先看今天该做什么，再看凭什么」排：模式切换条和模式头 → 今天（开仓判定、明日候选、持仓的卖出条件）→ 账本 → 回测概览 → 规则；
+ * 编辑器是右侧抽屉。还没有模式时是三步起步：挑一条战法 → 组成模式 → 开始记账。
  * 这里只管取数和动作。账本、候选和持仓计划是模拟数据，不进台账，也不登记给 AI（这个目录不引用页面上下文登记）。
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { storageGet, storageSet } from "@/lib/storage";
 import {
@@ -13,11 +14,12 @@ import {
 } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
+import { Panel } from "@/components/ui/Panel";
 import { PanelCoverage } from "./Detail";
-import { ModeBook } from "./ModeBook";
+import { ModeBook, ModePlan, SimTag } from "./ModeBook";
 import { ModeEditor } from "./ModeEditor";
 import { ModeGatePanel } from "./ModeGate";
-import { ModeOverview, ModeSwitcher } from "./ModeOverview";
+import { ModeHead, ModeOverview, ModeSwitcher } from "./ModeOverview";
 import { ModeRules } from "./ModeRules";
 import { TrashList } from "./Trash";
 import { MODE_FOOTNOTE, bookGateEnforce, emptyMode } from "./modeModel";
@@ -53,6 +55,7 @@ export function ModesTab() {
   const [history, setHistory] = useState<{ id: string; runs: ModeRunSummary[]; error?: string } | null>(null);
   const [record, setRecord] = useState<{ runId: string; record: ModeRunRecord | null; error?: string } | null>(null);
   const [day, setDay] = useState<{ key: string; day: ModeBookDay | null; error?: string } | null>(null);
+  const [latestDay, setLatestDay] = useState<{ key: string; day: ModeBookDay | null; error?: string } | null>(null);
   const [date, setDate] = useState<{ id: string; date: string } | null>(null);
   const [panelRefused, setPanelRefused] = useState<{ reason: string; remedy: string } | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -89,18 +92,28 @@ export function ModesTab() {
     return () => ctl.abort();
   }, [lastRunId]);
 
-  // 账本：记到哪天变了、换了日期，就重新取那一天
+  // 账本：记到哪天变了就重新取最近一天（「今天」那块的次日计划和账本默认都看它）；换了日期另取那一天
   const book = mode?.book ?? null;
   const wantDate = mode && date?.id === mode.id ? date.date : "";
-  const dayKey = mode && book ? `${mode.id}|${book.as_of ?? ""}|${book.updated_at ?? ""}|${wantDate}` : "";
+  const bookKey = mode && book ? `${mode.id}|${book.as_of ?? ""}|${book.updated_at ?? ""}` : "";
+  const dayKey = bookKey && wantDate ? `${bookKey}|${wantDate}` : "";
+  useEffect(() => {
+    if (!bookKey || !mode) return;
+    const ctl = new AbortController();
+    tacticsApi.modeBookGet(mode.id, undefined, ctl.signal)
+      .then((d) => { if (!ctl.signal.aborted) setLatestDay({ key: bookKey, day: d }); })
+      .catch((e) => { if (!ctl.signal.aborted) setLatestDay({ key: bookKey, day: null, error: e instanceof Error ? e.message : "没读到" }); });
+    return () => ctl.abort();
+    // 只跟 bookKey：它已经带上了模式和记到哪天
+  }, [bookKey]);
   useEffect(() => {
     if (!dayKey || !mode) return;
     const ctl = new AbortController();
-    tacticsApi.modeBookGet(mode.id, wantDate || undefined, ctl.signal)
+    tacticsApi.modeBookGet(mode.id, wantDate, ctl.signal)
       .then((d) => { if (!ctl.signal.aborted) setDay({ key: dayKey, day: d }); })
       .catch((e) => { if (!ctl.signal.aborted) setDay({ key: dayKey, day: null, error: e instanceof Error ? e.message : "没读到" }); });
     return () => ctl.abort();
-    // 只跟 dayKey：它已经带上了模式、记到哪天和要看的日期
+    // 只跟 dayKey：它已经带上了模式、记到哪天和要看的日子
   }, [dayKey]);
 
   const setSettings = (s: ModeRunSettings) => { setSettingsState(s); storageSet(SETTINGS_KEY, JSON.stringify(s)); };
@@ -154,7 +167,12 @@ export function ModesTab() {
     return [];
   };
 
-  const shownDay = day && day.key === dayKey ? day : null;
+  const latestShown = latestDay && latestDay.key === bookKey ? latestDay : null;
+  const shownDay = wantDate ? (day && day.key === dayKey ? day : null) : latestShown;
+  const latestSim = latestShown?.day?.sim ?? null;
+  const editMode = () => { if (!mode) return; const latest = mode.versions.at(-1)!; setEditing({ id: mode.id, version: mode.version, initial: latest.spec, title: `编辑 · ${mode.name}`, booking: !!mode.book?.enabled }); };
+  const source = mode ? `出自模式「${mode.name}」第 ${book?.mode_version ?? mode.version} 版；程序按规则算，没有经过模型。` : "";
+  const gateEnforce = mode ? bookGateEnforce(mode, book?.mode_version ?? null) : null;
   return (
     <div className="flex min-w-0 flex-col gap-2">
       {error && <p role="alert" className="text-caption text-2"><Notice tone="error" as="span">{error}</Notice></p>}
@@ -162,31 +180,45 @@ export function ModesTab() {
       {view.modes === undefined && <Notice className="text-caption text-2">本机服务还是旧版本，没有模式功能；重启一次服务再来。</Notice>}
       {mode ? <>
         <ModeSwitcher modes={modes} selected={mode.id} max={MAX_MODES} onNew={startNew} onSelect={(id) => { setHistory(null); patch({ m: id }); }} />
-        <ModeOverview mode={mode} panel={view.panel} settings={settings} busy={busy}
-          record={record && record.runId === lastRunId ? record.record : null} recordError={record && record.runId === lastRunId ? record.error : undefined}
-          notice={notice?.id === mode.id ? notice.node : undefined}
-          history={history?.id === mode.id ? history.runs : null} historyError={history?.id === mode.id ? history.error : undefined}
-          onSettings={setSettings} onRun={() => void startRun()} onCancel={() => void cancelRun()} cancelling={cancelling} trashDays={view.trash?.days} onHistory={() => void toggleHistory()}
-          onEdit={() => { const latest = mode.versions.at(-1)!; setEditing({ id: mode.id, version: mode.version, initial: latest.spec, title: `编辑 · ${mode.name}`, booking: !!mode.book?.enabled }); }}
+        <ModeHead mode={mode} panel={view.panel} busy={busy} notice={notice?.id === mode.id ? notice.node : undefined} trashDays={view.trash?.days}
+          onEdit={editMode}
           onDelete={() => void act(() => tacticsApi.modeRemove(mode.id)).then((r) => { if (r) patch({ m: null }); })}
           onBook={(req) => void act(() => tacticsApi.modeToggle(mode.id, req))} />
-        <ModeGatePanel mode={mode} refreshKey={view.panel?.last ?? ""} indicators={view.indicators} />
-        <ModeBook book={book} day={shownDay?.day ?? null} error={shownDay?.error} busy={busy}
-          source={`出自模式「${mode.name}」第 ${book?.mode_version ?? mode.version} 版；程序按规则算，没有经过模型。`}
-          gateEnforce={bookGateEnforce(mode, book?.mode_version ?? null)} indicators={view.indicators}
-          onDate={(d) => setDate({ id: mode.id, date: d })}
-          onRefresh={(full) => void act(() => tacticsApi.modeBookRefresh(mode.id, full))} />
-        <ModeRules mode={mode} busy={busy} onEdit={() => { const latest = mode.versions.at(-1)!; setEditing({ id: mode.id, version: mode.version, initial: latest.spec, title: `编辑 · ${mode.name}`, booking: !!mode.book?.enabled }); }} />
-        <div className="panel min-w-0 p-3"><PanelCoverage panel={view.panel} errors={view.errors} busy={busy} refused={panelRefused} side={view.indicators_side} sideRuns={view.side}
-          onUpdate={() => void act(() => tacticsApi.panelUpdate()).then((r) => setPanelRefused(r?.refused ?? null))} /></div>
-      </> : (
-        <div className="panel p-6">
-          <p className="text-body text-2">还没有模式。</p>
-          <p className="mt-1 max-w-3xl text-caption leading-5 text-3">模式 = 几条战法 + 仓位档位 + 名额 + 风控规则。程序按这套规则用一个虚拟账户回测，算出资金曲线和最大回撤；启用记账后每天收盘接着记一笔模拟账，并列出下一个交易日按规则会怎么做。{view.tactics.length === 0 && "战法库里还没有自己的战法，可以先用预设战法组一个。"}</p>
-          <div className="mt-3"><Button variant="primary" size="sm" onClick={startNew}>新建模式</Button></div>
-          <p className="mt-3 text-micro text-3">{MODE_FOOTNOTE}。</p>
-        </div>
-      )}
+
+        <Section title="今天" note="开仓判定、明日候选和持仓的卖出条件，按最近一个交易日收盘后的数据">
+          <ModeGatePanel mode={mode} refreshKey={view.panel?.last ?? ""} indicators={view.indicators} />
+          {!book ? (
+            <Panel title={<span className="inline-flex items-center gap-2">明日候选与持仓<SimTag /></span>}>
+              <p className="text-caption text-3">启用记账后，这里每天收盘后列出下一个交易日按规则会买哪些候选、持仓什么条件卖、最晚哪天卖。</p>
+            </Panel>
+          ) : latestSim ? <ModePlan sim={latestSim} latest source={source} gateEnforce={gateEnforce} indicators={view.indicators} />
+            : (
+              <Panel title={<span className="inline-flex items-center gap-2">明日候选与持仓<SimTag /></span>}>
+                <p role="status" className="text-caption text-3">{latestShown?.error ? `账本没读到：${latestShown.error}` : book.updating ? "正在记账，记完这里列出明日候选和持仓的卖出条件。" : !latestShown ? "正在读取…" : "账本还没记出第一天。"}</p>
+              </Panel>
+            )}
+        </Section>
+
+        <Section title="账本">
+          <ModeBook book={book} day={shownDay?.day ?? null} error={shownDay?.error} busy={busy} plan={false}
+            source={source} gateEnforce={gateEnforce} indicators={view.indicators}
+            onDate={(d) => setDate({ id: mode.id, date: d === (latestShown?.day?.dates.at(-1) ?? "") ? "" : d })}
+            onRefresh={(full) => void act(() => tacticsApi.modeBookRefresh(mode.id, full))} />
+        </Section>
+
+        <Section title="回测">
+          <ModeOverview mode={mode} panel={view.panel} settings={settings} busy={busy}
+            record={record && record.runId === lastRunId ? record.record : null} recordError={record && record.runId === lastRunId ? record.error : undefined}
+            history={history?.id === mode.id ? history.runs : null} historyError={history?.id === mode.id ? history.error : undefined}
+            onSettings={setSettings} onRun={() => void startRun()} onCancel={() => void cancelRun()} cancelling={cancelling} onHistory={() => void toggleHistory()} />
+        </Section>
+
+        <Section title="规则">
+          <ModeRules mode={mode} busy={busy} onEdit={editMode} />
+          <div className="panel min-w-0 p-3"><PanelCoverage panel={view.panel} errors={view.errors} busy={busy} refused={panelRefused} side={view.indicators_side} sideRuns={view.side}
+            onUpdate={() => void act(() => tacticsApi.panelUpdate()).then((r) => setPanelRefused(r?.refused ?? null))} /></div>
+        </Section>
+      </> : <ModesStart onNew={startNew} />}
       {view.trash && view.trash.modes.length > 0 && (
         <section className="panel min-w-0" aria-label="模式回收区">
           <TrashList kind="模式" items={view.trash.modes} days={view.trash.days} busy={busy}
@@ -196,6 +228,41 @@ export function ModesTab() {
       )}
       {editing && <ModeEditor key={`${editing.id}@${editing.version}`} title={editing.title} version={editing.version} initial={editing.initial} booking={editing.booking}
         indicators={view.indicators} tactics={view.tactics} presets={view.presets} gateDefault={view.open_gate_default ?? null} onSave={save} onClose={() => setEditing(null)} />}
+    </div>
+  );
+}
+
+/** 我的模式里的一块：一行小标题，下面是这块的面板 */
+function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
+  return (
+    <section className="mt-2 flex min-w-0 flex-col gap-2" aria-label={title}>
+      <h2 className="flex flex-wrap items-baseline gap-x-2 px-1 text-body font-semibold text-1">{title}{note && <span className="text-caption font-normal text-3">{note}</span>}</h2>
+      {children}
+    </section>
+  );
+}
+
+/** 还没有模式：三步起步。第一步直接去战法库 */
+export function ModesStart({ onNew }: { onNew: () => void }) {
+  const steps: { title: string; text: string; action: ReactNode }[] = [
+    { title: "挑一条战法", text: "在战法库里看预设或自己写一条，回测看看历史样本的胜率和盈亏比。", action: <Link className="text-caption text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to="/modes/tactics">去战法库</Link> },
+    { title: "组成模式", text: "选几条战法，配上仓位档位、最多持有几只、风控规则，回测一遍看资金曲线和最大回撤。", action: <Button variant="primary" size="sm" onClick={onNew}>新建模式</Button> },
+    { title: "开始记账", text: "在模式名字旁边点「启用记账」，程序每天收盘后按规则记一笔模拟账，并列出下一个交易日的候选和卖出条件。", action: null },
+  ];
+  return (
+    <div className="panel p-6">
+      <p className="text-body text-2">还没有模式。三步起步：</p>
+      <ol className="mt-3 grid gap-4 sm:grid-cols-3">
+        {steps.map((s, i) => (
+          <li key={s.title} className="min-w-0">
+            <span className="num text-caption text-3">{String(i + 1).padStart(2, "0")}</span>
+            <strong className="mt-1 block text-body font-medium text-1">{s.title}</strong>
+            <span className="mt-1 block text-caption leading-5 text-2">{s.text}</span>
+            {s.action && <div className="mt-2">{s.action}</div>}
+          </li>
+        ))}
+      </ol>
+      <p className="mt-4 text-micro text-3">{MODE_FOOTNOTE}。</p>
     </div>
   );
 }

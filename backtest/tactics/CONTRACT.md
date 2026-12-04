@@ -39,6 +39,7 @@
 | `mode_book` | `mode`、`start`、可选 `as_of` / `state` / 设置 | `{sim, steps[], statement, state}`：模拟账本与次日计划，见第 8 节 |
 | `open_gate` | 可选 `date` / `readings` / `config` / `session` | 开仓管理读数：情绪指数、多空日、开仓打分、绝对规则，见第 9 节 |
 | `side_status` | 无 | 旁路数据回补到哪了，见第 12 节 |
+| `today` | `tactic`、可选 `date` / `context` | 今日入选：按战法的盘后选股层在最近一个已收盘交易日选一次，见第 14 节 |
 
 `panel_update` / `panel_build` 的返回：
 
@@ -48,6 +49,8 @@
 - `status`：补完后的 `panel_status`（第 4 节）。
 - 另一个进程正在写面板时不排队，直接 `refused`：`reason` 形如「另一个任务正在回补历史 2024-12-02 至 2026-04-02（2026-12-03 20:37 开始，
   正在下载行情，到 2025-03-04），等它结束再更新」，`remedy` 是「面板一次只能有一个任务在写；等它结束后再点一次」。
+
+`run`、`today`、`mode_run`、`mode_book` 还可以带 `context: {watchlist: ["600519", …]}`：现在的自选名单（只含 6 位代码，最多 5000 只），规则里用到「在我的自选里」时由服务端从台账读出来带上（只读代码，不带金额、数量、持仓）；没带就按缺数据处理。
 
 可以用 `python -m backtest.tactics.cli`，也可以直接 `python backtest/tactics/cli.py`。
 
@@ -120,9 +123,9 @@
 持仓层（2，`layer: "holding"`）：`hold_float_pct` 持仓浮盈亏（%）、`hold_days` 持有天数（买入日 = 0）。
 它们的值来自模式的模拟账户（不是真实账户），口径见每一项的 `note`。
 
-### 对标补齐后：139 项
+### 对标补齐后：139 项（加估值、自选、指数成分后 144 项）
 
-大盘 40、题材 26、个股盘后 42、个股盘中 19、持仓 5、账户 7。逐项的口径、来源、是否近似、是否自定算法都在 `indicators.json` 的
+大盘 40、题材 26、个股盘后 42（现 47）、个股盘中 19、持仓 5、账户 7。逐项的口径、来源、是否近似、是否自定算法都在 `indicators.json` 的
 `note / source / approx / algo` 里，这里不重抄；自定算法的公式在第 9、10 节，盘中指标的口径在第 11 节。
 原来在涨停池快照里才有的 `turnover`、`float_cap` 现在用历史股本算（`group: cap`），全市场任意日都有；
 `first_seal`、`broken_times` 在快照日以外用逐笔成交价推算（`group: seal`，近似，只覆盖分钟池）。
@@ -141,6 +144,26 @@
 - 连板数从面板起点起数。面板第一天就在涨停的股票不知道是第几板，在它断板之前 `lb` 是缺数据；
   那几天的 `max_lb`、`first_board_count`、`multi_board_count` 也是缺数据。
 - 带 N 的指标按股票自己的连续面板日算，不足 N 天是缺数据。
+
+### 估值、自选、指数成分、全市场最高板（5 项，个股盘后层）
+
+| id | 名称 | 类型 | group | 口径 |
+|---|---|---|---|---|
+| `pe_ttm` | 市盈率(TTM) | 数值（倍），可排序 | `val` | 腾讯行情快照；亏损为负，空或 0 为缺数据 |
+| `pb` | 市净率 | 数值（倍），可排序 | `val` | 同上 |
+| `in_watchlist` | 在我的自选里 | 布尔 | `watch` | 请求里 `context.watchlist`（现在的名单） |
+| `index_member` | 指数成分 | 枚举（`is / in / not_in`） | `index` | `hs300 a500 zz500 zz1000 zz2000 sz50 kc50 cyb`，中证 / 国证官网最近公布的成分文件 |
+| `mkt_top_lb` | 是否全市场最高板 | 布尔 | `lb` | 收盘涨停、连板数 ≥ 2 且等于全市场最高连板数；没涨停为否，连板数数不全是缺数据 |
+
+- 前四项不在面板日文件里，代码在 `backtest/tactics/extras.py`：CLI 跑 `run / today / mode_run / mode_book` 前按规则里用到的指标装一次，没用到的不取。
+- **都是近似（`approx: true`）**。自选和指数成分只有「现在」这一份，回测里更早的日子也按它判，存在前视；
+  估值只有取过快照的日子是原值，其余日子按每股收益、每股净资产不变，用 `基准值 × (当日收盘 × 当日总股本) ÷ (快照价 × 快照日总股本)` 回推
+  （缺股本记录的北交所只按股价比），财报更新看不到。这些说明写进报告 `header.notes`、模拟账本 `sim.notes` 和今日入选的 `notes`。
+- 估值快照：规则用到 `pe_ttm` / `pb` 且本机最近一份早于面板最后一天时，先按面板最后一天的全市场代码取一轮腾讯行情（约 15 秒），
+  存 `side/valuation/<年>/<日期>.json.gz`（`items: {code: [pe, pb, price, total_shares]}`）；返回少于一半就不落盘，沿用旧快照并在说明里写明。
+- 指数成分：每个指数每天最多取一次，存 `side/index/<id>.json`；取不到用上次存下的那份（说明里写「今天没取成，用的是某日存下的那份」），从没取到过是缺数据。
+- 股票池里写「在我的自选里：否」= 只在自选里选，写「指数成分 不属于 沪深300」= 只在沪深300成分里选（股票池是剔除条件）。
+- 不提供「属于我的持仓」：持仓不进任何规则。
 
 ## 2. 战法 AST
 
@@ -946,6 +969,8 @@ score: {items: […]}, rules: [{ind, op, value}], risk: {low_min, high_max}, enf
 | 分钟线 | 通达信历史逐笔合成 1 分钟线（含 09:25 竞价那一笔） | `minute/<年>/<日期>.json.gz` | 分钟池 = 当日或前两个交易日触及过涨停的沪深股票；与日线成交量差 3% 以上的记进 `bad`、不用 |
 | 题材成分 | 腾讯板块（概念 + 申万二级） | `themes/<日期>.json.gz` | 只有当前口径，按日落盘 |
 | 交易日历 | 深交所官方 | `calendar.json` | 最晚卖出日用 |
+| 市盈率、市净率 | 腾讯行情（`sources/valuation.py`） | `valuation/<年>/<日期>.json.gz` | 规则用到时按需取，不在 `daily` 里；见第 1 节 |
+| 指数成分 | 中证 / 国证官网（`sources/indexes.py`） | `index/<id>.json` | 规则用到时按需取，每天最多一次 |
 
 ```
 python -m backtest.tactics.sources.backfill status
@@ -1025,3 +1050,46 @@ python -m backtest.tactics.sources.backfill capital|lhb|themes|calendar|minute [
 - 用到分钟线的回测（有 `buy_groups`、`below_vwap` 或盘中风控）每个交易日多读一个分钟文件，比纯日线慢，超时要放宽。
 - 每天收盘后除了 `panel_update`，还要跑 `python -m backtest.tactics.sources.backfill daily`（没有对应的 CLI 动作，是单独的入口）：`panel_update` 之前一趟、之后一趟（`--light`），
   顺序和原因见第 12 节。只跑前一趟的话，面板最后一天永远没有龙虎榜和分钟线，挂了盘中买点组的模式在账本里会一直记「缺分钟数据」。
+
+## 14. 今日入选（`today`）
+
+按一条战法的盘后选股层（股票池、择时、择题材、择股、排序取前几只），在面板里最近一个已算好派生数据的交易日（= 最近一个已收盘交易日）选一次。
+和回测同一个引擎、同一套取值，只是不成交、不判卖点；不经过模型，结果是规则的确定性结果，不是买卖建议。代码在 `backtest/tactics/today.py`。
+
+请求：`{action: "today", tactic, date?: "YYYY-MM-DD", context?: {watchlist}}`。不带 `date` 看面板最后一天。
+
+拒绝（`refused`）：规则没通过校验；日期格式不对；未来日期；面板里没有这一天（非交易日、超出面板范围）。
+
+`result`：
+
+```
+{
+  date, panel: {first, last}, tactic_name, rules_text[],
+  timing: {result: true|false|null, mode, items[{condition, value, ok, reason}]},   // 择时是全市场的；null = 缺数据，这一天不判入选
+  rank: {text, top, skip_prev_selected},
+  buy_at,                                    // 「下一个交易日开盘」之类
+  picks[{order, code, name, theme, rank_value, rank_shown, rank_text,
+         basis[{section, kind: "exclude"|"require", condition, value, ok}]}],   // 逐条依据；exclude 的 ok = 没触发
+  counts: {stocks, passed, missing, consecutive, rank_cut, picked},
+  consecutive[{code, name}],                 // 规则要去连续入选时，前一交易日也满足的（最多列 30）
+  rank_cut[{code, name, rank_shown}],        // 符合条件但排在前 top 名之后的（最多列 30）
+  missing[{code, name, conditions[{section, condition, reason}]}],   // 缺数据、无法判定的，写明哪一条缺、为什么（最多列 100，总数看 counts.missing）
+  missing_by_condition[{condition, count}],
+  notes[],                                   // 估值口径、指数成分日期、自选没拿到、面板正在更新、有盘中买点组等
+  computed_at, statement, note
+}
+```
+
+- 缺数据的股票不当成不满足，也不当成 0，单独列出。
+- 预热：从目标日往前取 `WARMUP_DAYS` 个交易日喂引擎，前一交易日按同样规则选一次，用来判「前一交易日已入选」。
+- 有盘中买点组（`buy_groups`）的战法，这里只列盘后选出的股票，`notes` 里写明盘中要到下一个交易日逐分钟判。
+
+服务端（`orchestrator/src/finance/tactics.ts`）：`POST /view/tactics {action: "today", preset} | {action: "today", tactic_id, version?}`，可带 `date`；
+返回 `{ok: true, owner, today: result}` 或 `{ok: false, owner, refused}`；Python 出错时报 `tactics_unavailable`「今日入选没算成：…」。超时 3 分钟（可能要先取估值和指数成分）。
+战法和入选结果不登记给 AI，不进台账；规则里用到「在我的自选里」时，服务端只读自选台账里的 6 位代码随请求带上（`tactic_watchlist.ts`）。
+
+**预设**：加 `space_leader` 空间龙头（股票池剔除 ST；择股「是否全市场最高板：是」；按成交额从大到小取前 10；次日开盘买；断板当天卖、止损 7%；默认看 1 日）。示例参数，非推荐。
+
+**一次性迁移**：原「模式研究」的 `<数据根>/mode-studio.json` 里的规则，战法页第一次读视图时搬进「我的战法」（`orchestrator/src/finance/tactic_migrate.ts`）：
+只搬股票池和择股（持仓范围跳过并记下）；卖出用编辑器新建战法的默认（次日开盘买、无卖出条件、看 1/3/5/10 日、默认 5 日）；
+战法 id 由原规则 id 定出来，重复跑不会重复建；搬完把源文件改名为 `mode-studio.migrated-<日期>.json`，记录写在 `tactics/mode-studio-migration.json`。

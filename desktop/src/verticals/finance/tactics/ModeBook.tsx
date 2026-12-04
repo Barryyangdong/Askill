@@ -50,14 +50,16 @@ export interface ModeBookProps {
   gateEnforce?: boolean | null;
   /** 指标目录：排序依据、开仓读数按指标的单位格式化 */
   indicators?: readonly Indicator[];
+  /** 账本下面接着列次日计划。我的模式把最近一天的计划提到「今天」那块，这里传 false；回看更早的日子时照样列出当时的计划 */
+  plan?: boolean;
 }
 
-export function ModeBook({ book, day, error, busy, onDate, onRefresh, source = "", gateEnforce = null, indicators = [] }: ModeBookProps) {
+export function ModeBook({ book, day, error, busy, onDate, onRefresh, source = "", gateEnforce = null, indicators = [], plan = true }: ModeBookProps) {
   if (!book) {
     return (
       <Panel title={<span className="inline-flex items-center gap-2">当日账本<SimTag /></span>} meta={SIM_NOTE}>
         <p className="text-body text-2">这个模式还没启用记账。</p>
-        <p className="mt-1 text-caption text-3">在上面点「启用记账」，给一个开始记账日和初始资金，程序从那天起按规则逐日记，之后每天收盘后接着记，并列出下一个交易日按规则会怎么做。</p>
+        <p className="mt-1 text-caption text-3">在模式名字旁边点「启用记账」，给一个开始记账日和初始资金，程序从那天起按规则逐日记，之后每天收盘后接着记，并列出下一个交易日按规则会怎么做。</p>
       </Panel>
     );
   }
@@ -122,7 +124,7 @@ export function ModeBook({ book, day, error, busy, onDate, onRefresh, source = "
         </div>
       )}
       {day && (day.steps?.length ?? 0) > 0 && <BookSteps rows={day.steps!} step={day.step ?? null} selected={day.date} full={day.full_dates ?? dates} onDate={onDate} />}
-      {sim && <ModePlan sim={sim} latest={day?.date === latest} source={source} gateEnforce={gateEnforce} indicators={indicators} />}
+      {sim && (plan || day?.date !== latest) && <ModePlan sim={sim} latest={day?.date === latest} source={source} gateEnforce={gateEnforce} indicators={indicators} />}
     </div>
   );
 }

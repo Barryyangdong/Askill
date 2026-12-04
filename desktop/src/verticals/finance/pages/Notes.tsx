@@ -126,7 +126,7 @@ export function Notes() {
       {!loading&&!listError&&notes.length === 0 ? (
         <Panel title={<span className="inline-flex items-center gap-1.5"><NotebookPen className="h-3.5 w-3.5 text-3" strokeWidth={1.75} />还没有研究记录</span>}>
           <ol className="grid gap-3 sm:grid-cols-3">{[
-            ['做一次分析','复盘的 AI 解读、历史验证的回测、右侧 AI 对话都行。'],
+            ['做一次分析','复盘的 AI 解读、AI 回测、右侧 AI 对话都行。'],
             ['点「存进记录」','回答下面的按钮，存的是原文和来源页面、日期。'],
             ['回这里复查','按类型筛、全文搜，点开能回到来源；也可以让 AI 反思审计这段推理。'],
           ].map(([t,d],i)=><li key={t}><span className="num text-caption text-3">{String(i+1).padStart(2,'0')}</span><strong className="mt-1 block text-body font-medium text-1">{t}</strong><span className="mt-1 block text-caption leading-5 text-2">{d}</span></li>)}</ol>

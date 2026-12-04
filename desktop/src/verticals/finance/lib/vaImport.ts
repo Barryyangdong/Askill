@@ -23,7 +23,7 @@ export interface VaImportResult extends VaImportPreview {
 }
 
 export const KIND_LABELS: Record<string, string> = {
-  trade: "交易流水", journal_tag: "交易标注", journal_settings: "交易日志设置", mode_card: "模式卡",
+  trade: "交易流水", journal_tag: "交易标注", journal_settings: "交易日志设置", mode_card: "打法（旧版叫模式卡）",
   shortline_review: "AI 复盘", verification: "明日验证条件", note: "研究记录", intraday: "盘中快照",
 };
 

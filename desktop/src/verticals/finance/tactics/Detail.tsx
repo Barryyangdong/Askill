@@ -1,5 +1,6 @@
 /**
- * 战法详情（右侧）：头部操作、六格统计、规则文字版、回测设置、本机数据覆盖范围、历史回测。纯展示。
+ * 战法详情（右侧）：头部操作、六格统计、规则文字版、回测设置、本机数据覆盖范围、历史回测、今日入选。
+ * 除「今日入选」自己点了才取数外，都是纯展示。
  * 规则文字直接用 Python 渲染好的；统计只来自最近一次回测，没回测过、没跑成、样本不足各写各的，不写成 0。
  */
 import { useRef, useState, type ReactNode } from "react";
@@ -10,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { Floating } from "./Floating";
 import { When } from "./When";
 import {
-  LOW_SAMPLE_N, RANGE_MONTHS, fmtNum, fmtPct, localZone, rangeLabel, toneOf,
+  LOW_SAMPLE_N, RANGE_MONTHS, TACTIC_FOOTNOTE, fmtNum, fmtPct, localZone, rangeLabel, toneOf,
   type IndicatorSide, type MyTactic, type PanelStatus, type PresetTactic, type RuleLine, type RunSettings, type RunSummary, type SideRun, type SideView, type TacticsView,
 } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
@@ -20,10 +21,11 @@ import { Panel } from "@/components/ui/Panel";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { Switch } from "@/components/ui/Switch";
 import { PRESET_EXAMPLE_TAG, PRESET_EXPLORE_TAG } from "./Library";
+import { TodayPicks } from "./TodayPicks";
 import { monthsNote, rangeNote, settingsBrief, settingsProblem } from "./settingsModel";
 import "./tactics.css";
 
-export const TACTIC_FOOTNOTE = "历史统计不代表未来收益，不构成投资建议";
+export { TACTIC_FOOTNOTE };
 
 export type DetailTarget = { kind: "preset"; preset: PresetTactic } | { kind: "mine"; tactic: MyTactic };
 
@@ -335,6 +337,8 @@ export function TacticDetail(p: TacticDetailProps) {
         </div>
         <div className="mt-2"><PanelCoverage panel={view.panel} errors={view.errors} onUpdate={p.onPanelUpdate} busy={p.busy} refused={p.panelRefused} side={view.indicators_side} sideRuns={view.side} /></div>
       </section>
+
+      <TodayPicks target={mine ? { tactic_id: mine.id, version: shown!.version } : { preset: preset!.id }} />
 
       {p.history && (
         <Panel title="历史回测" meta={<span className="num">{p.history.length} 次 · 每条战法留最近 20 次</span>}>

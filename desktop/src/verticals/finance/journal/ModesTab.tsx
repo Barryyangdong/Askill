@@ -1,5 +1,5 @@
 /**
- * 交易日志 · 模式卡:把自己的打法写下来、带版本,业绩按版本分段。
+ * 交易日志 · 我的打法（内部叫 mode_card，旧版叫模式卡）:把自己的打法写下来、带版本,业绩按版本分段。
  * 🔴 不预填任何规则内容:那就成了我们在教用户怎么交易。
  */
 import { useState } from "react";
@@ -27,7 +27,7 @@ function Editor({ draft, playbooks, act, onDone }: { draft: Draft; playbooks: re
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const save = async () => {
-    if (!d.name.trim()) { setMsg("模式卡要有名字"); return; }
+    if (!d.name.trim()) { setMsg("打法要有名字"); return; }
     setBusy(true);
     setMsg("");
     try {
@@ -78,7 +78,7 @@ function CardView({ c, minPer, onEdit, onDelete }: { c: ModeCardPerf; minPer: nu
         <span className="text-muted-foreground">{c.version_count} 个版本 · 对上 {c.matched_trades} 笔</span>
         <span className="ml-auto flex items-center gap-1.5">
           <button type="button" onClick={onEdit} className={BTN_GHOST}>编辑</button>
-          <button type="button" onClick={onDelete} aria-label={`删除模式卡「${c.name}」`} title="删除这张模式卡" className="p-1 text-3 hover:text-destructive"><Trash2 className="h-3.5 w-3.5" /></button>
+          <button type="button" onClick={onDelete} aria-label={`删除打法「${c.name}」`} title="删除这条打法" className="p-1 text-3 hover:text-destructive"><Trash2 className="h-3.5 w-3.5" /></button>
         </span>
       </div>
       <div className="mt-2 overflow-x-auto">
@@ -116,7 +116,7 @@ function CardView({ c, minPer, onEdit, onDelete }: { c: ModeCardPerf; minPer: nu
       )}
       {c.before_card && c.before_card.trades > 0 && (
         <p className="mt-1 text-micro text-muted-foreground">
-          另有 {c.before_card.trades} 笔发生在建卡之前（胜率 {ratePct(c.before_card.win_rate)}、中位 {pctSigned(c.before_card.median_pct)}），<b>不进任何版本</b>：否则等于拿现在的规则评价更早的操作。
+          另有 {c.before_card.trades} 笔发生在写下这条打法之前（胜率 {ratePct(c.before_card.win_rate)}、中位 {pctSigned(c.before_card.median_pct)}），<b>不进任何版本</b>：否则等于拿现在的规则评价更早的操作。
         </p>
       )}
     </div>
@@ -127,7 +127,7 @@ export function ModesTab({ modes, playbooks, act }: { modes: Modes; playbooks: r
   const [editing, setEditing] = useState<Draft | null>(null);
   const [msg, setMsg] = useState("");
   const remove = async (c: ModeCardPerf) => {
-    if (!window.confirm(`删除模式卡「${c.name}」？\n\n它的 ${c.version_count} 个版本会一起删掉，按版本分段的统计不能恢复（交易记录本身不受影响）。`)) return;
+    if (!window.confirm(`删除打法「${c.name}」？\n\n它的 ${c.version_count} 个版本会一起删掉，按版本分段的统计不能恢复（交易记录本身不受影响）。`)) return;
     setMsg("");
     try {
       await act({ action: "mode_delete", card_id: c.id });
@@ -139,7 +139,7 @@ export function ModesTab({ modes, playbooks, act }: { modes: Modes; playbooks: r
   return (
     <Panel title="我这套打法"
       hint="打法改过之后，改动前后的统计不能混在一起算：混了那个平均数谁都用不上。写下来并带版本，业绩就能按版本分段，回答「上次那个改动到底是好是坏」；也给「按计划」一个具体的参照。胜率不算持平，和「自我体检」同一口径。"
-      actions={!editing && <button type="button" onClick={() => setEditing(blank(playbooks[0] ?? ""))} className={BTN}>+ 新建模式卡</button>}>
+      actions={!editing && <button type="button" onClick={() => setEditing(blank(playbooks[0] ?? ""))} className={BTN}>+ 新建打法</button>}>
       {editing && <div className="mb-3"><Editor key={editing.card_id ?? "new"} draft={editing} playbooks={playbooks} act={act} onDone={() => setEditing(null)} /></div>}
       {msg && <p role="status" className="mb-2 text-xs text-destructive err-icon">{msg}</p>}
       {!modes.available ? <p className="text-xs text-muted-foreground">{modes.reason}。</p> : (
