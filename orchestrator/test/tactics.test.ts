@@ -910,3 +910,34 @@ test("面板补到当天后接着取当天的龙虎榜、分钟线（不做股�
   assert.deepEqual(calls, [["daily", "--light"]]);
   assert.equal((await tacticsView(ctx)).side.post!.day, "2026-12-07");
 }));
+
+test("规则文字的写法改了：已存版本在打开战法页时、旧报告在打开时按新写法重渲染一次，规则本身不动", async () => withRoot(async (ctx, root) => {
+  const rendered = (t: Record<string, unknown>) => ({ valid: t.scope !== "bad", rules: [{ section: "择股", text: "首封时间 ≤ 10:00" }], rules_text: ["【择股】首封时间 ≤ 10:00"] });
+  const calls = fakePython({ render: (req) => ({ ok: true, result: { items: (req.tactics as Record<string, unknown>[]).map(rendered) } }) });
+  const t = await create(ctx);
+  const record = await runOnce(ctx, { tactic_id: t.id });
+  assert.equal(calls.filter((c) => c.action === "render").length, 0, "新存的版本、新跑的报告已经是新写法");
+  // 模拟升级前存下的数据：版本和报告都没有 rules_rev，文字是旧写法
+  const storeFile = path.join(root, "tactics", "tactics.json");
+  const store = JSON.parse(fs.readFileSync(storeFile, "utf8"));
+  const v = store.tactics[0].versions[0];
+  delete v.rules_rev; v.rules = [{ section: "择股", text: "首封时间 ≤ 1000" }]; v.rules_text = ["【择股】首封时间 ≤ 1000"];
+  fs.writeFileSync(storeFile, JSON.stringify(store));
+  const runFile = path.join(root, "tactics", "runs", t.id, `${record.run_id}.json`);
+  const run = JSON.parse(fs.readFileSync(runFile, "utf8"));
+  delete run.rules_rev; run.report.rules = [{ section: "择股", text: "首封时间 ≤ 1000" }];
+  fs.writeFileSync(runFile, JSON.stringify(run));
+
+  const view = await tacticsView(ctx);
+  assert.deepEqual(view.tactics[0]!.versions[0]!.rules, [{ section: "择股", text: "首封时间 ≤ 10:00" }]);
+  assert.deepEqual(view.tactics[0]!.versions[0]!.rules_text, ["【择股】首封时间 ≤ 10:00"]);
+  assert.deepEqual(view.tactics[0]!.versions[0]!.tactic, v.tactic, "规则本身不动");
+  await tacticsView(ctx);
+  assert.equal(calls.filter((c) => c.action === "render").length, 1, "存回去了，下次不再重渲染");
+
+  const again = (await act(ctx, { action: "run_get", run_id: record.run_id })) as RunRecord;
+  assert.deepEqual((again.report as { rules: unknown }).rules, [{ section: "择股", text: "首封时间 ≤ 10:00" }]);
+  assert.equal(JSON.parse(fs.readFileSync(runFile, "utf8")).rules_rev, 2);
+  await act(ctx, { action: "run_get", run_id: record.run_id });
+  assert.equal(calls.filter((c) => c.action === "render").length, 2, "报告也只重渲染一次");
+}));

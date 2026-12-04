@@ -48,7 +48,7 @@ export interface RunSummary {
   refused: { reason: string; remedy: string } | null; error: string | null;
 }
 /** 落盘的完整记录；`run_get` 返回时再补上 previous */
-interface StoredRun extends RunSummary { tactic: Ast; rules_text: string[]; report: Record<string, unknown> | null }
+interface StoredRun extends RunSummary { tactic: Ast; rules_text: string[]; report: Record<string, unknown> | null; rules_rev?: number }
 export interface RunRecord extends StoredRun {
   previous: RunSummary | null;
   /** 上一次那份报告里用来逐表对比的几块（档位、按月、样本内外、样本去向）；上一次的报告文件读不到时是 null */
@@ -58,7 +58,13 @@ export interface RunRecord extends StoredRun {
   /** 样本明细一共多少条 */
   samples_total: number;
 }
-export interface Version { version: number; created_at: string; name: string; tactic: Ast; rules_text: string[]; rules: RuleLine[] }
+/**
+ * 规则文字的写法版本。写法改了（这一版：时刻类指标写成 09:25，不再是 925）就加一：
+ * 已存的版本在下次打开战法页时、旧报告在下次打开时，按新写法重渲染一次（规则本身不动）
+ */
+export const RULES_REV = 2;
+
+export interface Version { version: number; created_at: string; name: string; tactic: Ast; rules_text: string[]; rules: RuleLine[]; rules_rev?: number }
 export interface StoredTactic { id: string; enabled: boolean; from_preset: string | null; versions: Version[] }
 /** 回收区里的一条战法：战法本身、它的回测摘要、什么时候删的。报告文件留在原处，清理时一起删 */
 export interface TrashedTactic { tactic: StoredTactic; runs: RunSummary[]; deleted_at: string }
@@ -385,9 +391,45 @@ function tacticTrashItems(store: Store): TrashItem[] {
   }).sort((a, b) => b.deleted_at.localeCompare(a.deleted_at));
 }
 
+type Rendered = { valid: boolean; rules: RuleLine[]; rules_text: string[] };
+const renderedOf = (x: unknown): Rendered | null => {
+  if (!x || typeof x !== "object") return null;
+  const o = x as Record<string, unknown>;
+  return {
+    valid: o.valid === true,
+    rules: Array.isArray(o.rules) ? (o.rules as RuleLine[]).map((l) => ({ section: String(l?.section ?? ""), text: String(l?.text ?? "") })) : [],
+    rules_text: Array.isArray(o.rules_text) ? (o.rules_text as unknown[]).map(String) : [],
+  };
+};
+
+/** 已存版本里规则文字是旧写法的（rules_rev 不是当前值）：一次交给 Python 按新写法重渲染并存回去；没渲染成就下次再来 */
+export async function refreshVersionRules(ctx: ServiceContext, signal?: AbortSignal): Promise<number> {
+  const store = readStore(ctx);
+  const stale = [...store.tactics, ...store.trash.map((t) => t.tactic)]
+    .flatMap((t) => t.versions.filter((v) => v.rules_rev !== RULES_REV).map((v) => ({ id: t.id, version: v.version, tactic: v.tactic })))
+    .slice(0, 500);
+  if (!stale.length) return 0;
+  const r = await py(ctx, { action: "render", tactics: stale.map((x) => x.tactic) }, { timeoutMs: QUICK_TIMEOUT_MS, signal });
+  if (!r.ok || !Array.isArray(r.result.items)) return 0;
+  const items = (r.result.items as unknown[]).map(renderedOf);
+  return mutate(ctx, (s) => {
+    let n = 0;
+    stale.forEach((x, i) => {
+      const got = items[i];
+      const v = [...s.tactics, ...s.trash.map((t) => t.tactic)].find((t) => t.id === x.id)?.versions.find((y) => y.version === x.version);
+      if (!got || !v || v.rules_rev === RULES_REV) return;
+      // 没通过现在的校验（规则比引擎旧）：留着原来的文字，只记上已经看过，不反复重试
+      if (got.valid) { v.rules = got.rules; v.rules_text = got.rules_text; n += 1; }
+      v.rules_rev = RULES_REV;
+    });
+    return n;
+  });
+}
+
 export async function tacticsView(ctx: ServiceContext, _query: Record<string, string> = {}, signal?: AbortSignal): Promise<TacticsView> {
   const quick = { timeoutMs: QUICK_TIMEOUT_MS, signal };
   try { sweepTacticTrash(ctx); tacticsModeHooks.sweep?.(ctx); } catch { /* 清理没做成不挡读取：下次再清 */ }
+  try { await refreshVersionRules(ctx, signal); } catch { /* 规则文字没刷新不挡读取：下次再刷 */ }
   const [ind, pre, status] = await Promise.all([
     py(ctx, { action: "indicators" }, quick), loadPresets(ctx, signal), py(ctx, { action: "panel_status" }, quick),
   ]);
@@ -422,7 +464,7 @@ export async function tacticsView(ctx: ServiceContext, _query: Record<string, st
 
 // ---------------------------------------------------------------- 战法的增删改
 
-interface Validated { tactic: Ast; rules_text: string[]; rules: RuleLine[]; name: string }
+interface Validated { tactic: Ast; rules_text: string[]; rules: RuleLine[]; name: string; rules_rev: number }
 
 /** 规则由 Python 校验；通过时拿回补完默认值的 AST 和渲染好的规则文字，界面不再另拼一套 */
 async function validate(ctx: ServiceContext, tactic: unknown, signal?: AbortSignal): Promise<{ ok: true; value: Validated } | { ok: false; errors: TacticError[] }> {
@@ -437,7 +479,7 @@ async function validate(ctx: ServiceContext, tactic: unknown, signal?: AbortSign
   return {
     ok: true,
     value: {
-      tactic: ast as Ast, name,
+      tactic: ast as Ast, name, rules_rev: RULES_REV,
       rules_text: Array.isArray(r.result.rules_text) ? (r.result.rules_text as unknown[]).map(String) : [],
       rules: Array.isArray(r.result.rules) ? (r.result.rules as RuleLine[]).map((x) => ({ section: String(x?.section ?? ""), text: String(x?.text ?? "") })) : [],
     },
@@ -715,7 +757,7 @@ async function startRun(ctx: ServiceContext, body: Record<string, unknown>, sign
   const base: StoredRun = {
     run_id: runId, owner, name: typeof tactic.name === "string" ? tactic.name : "", status: "running",
     started_at: new Date().toISOString(), finished_at: null, settings, stats: null, default_hold: null, range: null,
-    trading_days: null, data_as_of: null, refused: null, error: null, tactic, rules_text: rulesText, report: null,
+    trading_days: null, data_as_of: null, refused: null, error: null, tactic, rules_text: rulesText, report: null, rules_rev: RULES_REV,
   };
   try {
     writeJson(runFile(ctx, key, runId), base);
@@ -780,8 +822,24 @@ function wantedRun(ctx: ServiceContext, body: Record<string, unknown>): { key: s
  * `samples: false` 时不带样本明细（报告里最大的一块，分页另取 `run_samples`）；
  * `previous_report` 是上一次那份报告里逐表对比要用的几块，不带样本。
  */
-function runGet(ctx: ServiceContext, body: Record<string, unknown>): RunRecord {
-  const found = wantedRun(ctx, body);
+/** 旧报告里「本次用的规则」是旧写法的：按这份报告当时的规则重渲染一次文字，存回报告文件（数字和规则本身不动） */
+async function refreshRunRules(ctx: ServiceContext, key: string, run: StoredRun, signal?: AbortSignal): Promise<StoredRun> {
+  if (run.rules_rev === RULES_REV || run.status !== "done" || !run.report || !run.tactic) return run;
+  const r = await py(ctx, { action: "render", tactics: [run.tactic] }, { timeoutMs: QUICK_TIMEOUT_MS, signal });
+  if (!r.ok || !Array.isArray(r.result.items)) return run;
+  const got = renderedOf(r.result.items[0]);
+  const next: StoredRun = got?.valid
+    ? { ...run, rules_text: got.rules_text, rules_rev: RULES_REV, report: { ...run.report, rules: got.rules, rules_text: got.rules_text } }
+    : { ...run, rules_rev: RULES_REV };
+  writeJson(runFile(ctx, key, run.run_id), next);
+  return next;
+}
+
+async function runGet(ctx: ServiceContext, body: Record<string, unknown>, signal?: AbortSignal): Promise<RunRecord> {
+  const wanted = wantedRun(ctx, body);
+  let fresh = wanted.run;
+  try { fresh = await refreshRunRules(ctx, wanted.key, wanted.run, signal); } catch { /* 文字没刷新不挡打开报告 */ }
+  const found = { ...wanted, run: fresh };
   const list = (found.store.runs[found.key] ?? []).map((r) => settled(ctx, r));
   const at = list.findIndex((r) => r.run_id === body.run_id);
   // 对比上一次：同一条战法更早的、最近一条跑完的。没跑完的、被拒绝的、取消的不拿来比
@@ -1131,7 +1189,7 @@ export async function tacticsAction(ctx: ServiceContext, body: Record<string, un
     case "toggle": toggle(ctx, body); return withView();
     case "run": return startRun(ctx, body, signal);
     case "run_cancel": return runCancel(ctx, body, signal);
-    case "run_get": return runGet(ctx, body);
+    case "run_get": return runGet(ctx, body, signal);
     case "run_samples": return runSamples(ctx, body);
     case "run_csv": return runCsv(ctx, body);
     case "runs": return runsOfTarget(ctx, body);
