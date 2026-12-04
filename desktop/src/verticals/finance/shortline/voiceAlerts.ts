@@ -50,6 +50,8 @@ export interface VoiceEvent {
   msg?: string;
   /** 在哪些名单里（持仓 / 自选 …） */
   sources?: string[];
+  /** 后端标的：只和自己的持仓有关，只在本机播，不进给 AI 的上下文 */
+  personal?: boolean;
 }
 export interface VoiceLine { speech: string; text: string }
 export type VoiceGroup = "个股异动" | "风向标" | "大盘" | "题材" | "持仓";
@@ -140,7 +142,9 @@ const TRADE_WORDS = /买|卖|加仓|减仓|清仓|建仓|止损|止盈|建议|�
 function msgLine(e: VoiceEvent, personal = false): VoiceLine | null {
   const text = (e.msg ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
   if (!text || TRADE_WORDS.test(text) || (personal && FORBIDDEN_STATE.test(text))) return null;
-  return { speech: text.replace(/\+/g, "").replace(/%/g, "个点"), text };
+  // 念法：箭头念「到」，书名号和括号不念
+  const speech = text.replace(/\+/g, "").replace(/%/g, "个点").replace(/\s*→\s*/g, "到").replace(/[「」]/g, "").replace(/（([^）]*)）/g, "，$1").replace(/：/g, "，");
+  return { speech, text };
 }
 /** 冷却按什么算同一件事：后端给了去重键（id = 键|时:分）就用键 */
 const idKey = (e: VoiceEvent): string | null => (e.id ? e.id.replace(/\|\d{2}:\d{2}$/, "") : null);
@@ -258,6 +262,7 @@ export function watchEvents(view: unknown): VoiceEvent[] {
       type, ts, id: str(e.id), msg: str(e.msg) ?? str(e.title), code: str(e.code), name: str(e.name), tag: str(e.tag) ?? str(e.theme), state: str(e.state) ?? str(e.status), direction,
       change_pct: finiteNum(e.change_pct), from: finiteNum(e.from ?? e.level_from), to: finiteNum(e.to ?? e.level_to), count: finiteNum(e.count),
       sources: Array.isArray(e.sources) ? e.sources.filter((x): x is string => typeof x === "string") : undefined,
+      ...(e.personal === true ? { personal: true } : {}),
     });
   }
   return out;
@@ -275,6 +280,8 @@ export interface VoiceItem {
   /** 事件类型 key（四类个股异动就是「急拉」这些字） */
   kind: string;
   speech: string; text: string; status: VoiceStatus;
+  /** 持仓那一类：只在本机，不进给 AI 的上下文 */
+  personal?: boolean;
 }
 
 export interface VoiceState {
@@ -294,7 +301,7 @@ export function secondsOfDay(hms: string | null | undefined): number | null {
   return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3] ?? 0) : null;
 }
 
-const MINE = (e: VoiceEvent) => Boolean(e.sources?.includes("持仓") || e.sources?.includes("自选"));
+const MINE = (e: VoiceEvent) => Boolean(e.sources?.some(x => x === "持仓" || x === "自选" || x === "holdings" || x === "watchlist"));
 
 /** 这条事件按当前设置要不要播（不含去重和冷却）。注册表里没有的类型不播 */
 export function eventMatches(e: VoiceEvent, s: VoiceSettings): boolean {
@@ -345,9 +352,39 @@ export function ingestAlerts(state: VoiceState, view: { date: string; clock: str
     state.last.set(key, at);
     const stale = now !== null && now - at > STALE_SECONDS;
     out.push({ id, ts: e.ts, code: e.code ?? "", name: e.name || e.tag || e.code || type.name, kind: e.type, ...line,
-      status: stale ? "stale" : settings.muted ? "muted" : "spoken" });
+      status: stale ? "stale" : settings.muted ? "muted" : "spoken", ...(type.personal || e.personal ? { personal: true } : {}) });
   }
   return out;
+}
+
+/**
+ * 要不要在后台轮询持仓管理读数：后端只有在那个视图被问到时才产生「持仓状态变化」事件，
+ * 所以语音开着、持仓那一类也开着时页面要一直问它（哪怕屏上没有持仓面板）。
+ */
+export const wantsPositionEvents = (s: VoiceSettings): boolean => s.on && s.rules.holding_state?.on === true;
+
+/** 事件类型的显示名（文字记录里的类别一栏）；注册表里没有的原样 */
+export const voiceKindName = (kind: string): string => voiceEventType(kind)?.name ?? kind;
+
+/**
+ * 回放时的文字记录：回放不出声，只把那一刻之前、按当前规则会播的事件和异动列成文字（新的在前）。
+ * 不做冷却和「打开之后才播」的判断——这是照规则回看，不是当时真的播过。
+ */
+export function replayVoiceRows(view: { date: string; alerts: WatchAlert[]; rules: { window_min: number }; events?: unknown } | null, settings: VoiceSettings, max = LOG_MAX): VoiceItem[] {
+  if (!view) return [];
+  const rows: VoiceItem[] = [];
+  const seen = new Set<string>();
+  for (const e of [...view.alerts.map(alertEvent), ...watchEvents(view)]) {
+    const type = voiceEventType(e.type);
+    if (!type || !eventMatches(e, { ...settings, on: true })) continue;
+    const line = type.line(e, { windowMin: view.rules.window_min });
+    if (!line) continue;
+    const id = eventId(view.date, e, type.subject(e));
+    if (seen.has(id)) continue;
+    seen.add(id);
+    rows.push({ id, ts: e.ts, code: e.code ?? "", name: e.name || e.tag || e.code || type.name, kind: e.type, ...line, status: "muted", ...(type.personal || e.personal ? { personal: true } : {}) });
+  }
+  return rows.sort((a, b) => (secondsOfDay(b.ts) ?? 0) - (secondsOfDay(a.ts) ?? 0)).slice(0, max);
 }
 
 /** 排队：最多留 max 条，积压时丢最旧的 */
