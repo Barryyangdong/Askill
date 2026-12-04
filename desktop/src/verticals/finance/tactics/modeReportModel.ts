@@ -2,7 +2,7 @@
  * 模式报告的纯函数：资金格、仓位影响、对比上一次。数字全部来自报告，这里只排版。
  * 样本明细的筛选、排序、分页和 CSV 在服务端（orchestrator/src/finance/tactic_samples.ts）。
  */
-import { fmtMoney, fmtPct, rangeLabel, toneOf, type ModePreviousReport, type ModeReport, type ModeRunRecord, type ModeRunSummary } from "../lib/tactics";
+import { fmtMoney, fmtPct, rangeLabel, toneOf, type DividendEntry, type ModePreviousReport, type ModeReport, type ModeRunRecord, type ModeRunSummary } from "../lib/tactics";
 import { deltaOf, type Delta } from "./compare";
 
 export interface ReportCell {
@@ -19,6 +19,8 @@ const absOrNull = (v: number | null | undefined) => (v === null || v === undefin
  */
 export function capitalCells(report: Pick<ModeReport, "capital" | "stats">, prev?: ModeRunSummary["capital"] | null, prevFull?: ModePreviousReport["capital"] | null): ReportCell[] {
   const c = report.capital, d = c.max_drawdown;
+  // 已了结、浮动和样本是记到区间后跟踪那天的（契约第 13 节）：格子下面写明记到哪天
+  const through = c.tracked?.through && c.tracked.days > 0 ? `记到 ${c.tracked.through}` : null;
   const cmp = (now: number | null | undefined, was: number | null | undefined, unit: "money" | "pp" | "int", text: (v: number) => string): Pick<ReportCell, "prevText" | "delta"> =>
     (prev ? { prevText: was === null || was === undefined ? "没有数" : text(was), delta: deltaOf(now, was, unit, was === null || was === undefined ? undefined : text(was)) } : {});
   return [
@@ -27,10 +29,45 @@ export function capitalCells(report: Pick<ModeReport, "capital" | "stats">, prev
     { key: "total_return", label: "累计收益", text: fmtPct(c.total_return_pct, 2, true), tone: toneOf(c.total_return_pct), sub: `盈亏 ${fmtMoney(c.pnl, 0, true)}`, hint: c.note, ...cmp(c.total_return_pct, prev?.total_return_pct, "pp", (v) => fmtPct(v, 2, true)) },
     // 回撤按幅度比：↑ 是回撤变深
     { key: "max_drawdown", label: "最大回撤", text: d.pct ? `-${fmtPct(Math.abs(d.pct))}` : fmtPct(d.pct ?? 0), tone: d.pct ? "text-down" : undefined, sub: d.amount ? `${fmtMoney(d.amount)} 元` : undefined, ...cmp(absOrNull(d.pct ?? 0), absOrNull(prev?.max_drawdown_pct), "pp", (v) => (v ? `-${fmtPct(v)}` : fmtPct(0))) },
-    { key: "realized", label: "已了结盈亏", text: fmtMoney(c.realized_pnl, 0, true), tone: toneOf(c.realized_pnl), ...cmp(c.realized_pnl, prevFull?.realized_pnl, "money", (v) => fmtMoney(v, 0, true)) },
-    { key: "float", label: "持仓浮动盈亏", text: fmtMoney(c.float_pnl, 0, true), tone: toneOf(c.float_pnl), sub: `还在持有 ${report.stats.holding ?? 0} 笔`, ...cmp(c.float_pnl, prevFull?.float_pnl, "money", (v) => fmtMoney(v, 0, true)) },
+    { key: "realized", label: "已了结盈亏", text: fmtMoney(c.realized_pnl, 0, true), tone: toneOf(c.realized_pnl), ...(through ? { sub: through } : {}), ...cmp(c.realized_pnl, prevFull?.realized_pnl, "money", (v) => fmtMoney(v, 0, true)) },
+    { key: "float", label: "持仓浮动盈亏", text: fmtMoney(c.float_pnl, 0, true), tone: toneOf(c.float_pnl), sub: `还在持有 ${report.stats.holding ?? 0} 笔${through ? `，${through}` : ""}`, ...cmp(c.float_pnl, prevFull?.float_pnl, "money", (v) => fmtMoney(v, 0, true)) },
+    { key: "dividends", label: "现金分红", text: c.dividends === undefined ? "没有数" : fmtMoney(c.dividends), sub: c.dividends === undefined ? "这份报告是旧口径，没有单独记分红" : `${c.dividend_log?.length ?? 0} 笔，已记进现金，不扣红利税`, ...cmp(c.dividends, prevFull?.dividends, "money", (v) => fmtMoney(v)) },
     { key: "flat", label: "空仓日", text: `${c.flat_days} 天`, sub: `占 ${fmtPct(c.flat_days_pct, 1)}`, ...cmp(c.flat_days, prevFull?.flat_days, "int", (v) => `${v} 天`) },
   ];
+}
+
+/**
+ * 区间后跟踪的说明（契约第 7 节第 10 条、第 13 节）：区间最后一天之后不再选股，已经选出的候选和没卖掉的持仓接着记到全部了结或面板最后一天。
+ * 已了结盈亏、浮动盈亏和样本记到那天；期末资金、累计收益、资金曲线、最大回撤只算区间内。和「已了结 + 浮动」对账用 tracked.pnl，不用期末 − 初始。
+ */
+export function trackedText(c: ModeReport["capital"], end: string): { title: string; lines: string[]; matches: boolean | null } | null {
+  const t = c.tracked;
+  if (!t || !t.through) return null;
+  const sum = Math.round((c.realized_pnl + c.float_pnl) * 100) / 100;
+  const matches = t.pnl === null ? null : Math.abs(sum - t.pnl) < 0.05;
+  // 对得上但差几分钱：写明是逐笔四舍五入，不让两个数看着打架
+  const cents = t.pnl === null ? 0 : Math.round(Math.abs(sum - t.pnl) * 100) / 100;
+  const roundNote = matches && cents > 0 ? `，相差 ${cents.toFixed(2)} 元来自逐笔金额的四舍五入` : "";
+  // 区间就结束在面板最后一天：没有往后的交易日可跟踪，两种口径是同一个数
+  if (t.days <= 0) {
+    return {
+      title: "对账口径",
+      lines: [
+        `区间结束在 ${end}，面板上没有更晚的交易日，不往后跟踪${t.still_holding ? `；还有 ${t.still_holding} 只没卖，浮动盈亏按 ${end} 的收盘价算` : ""}。`,
+        `已了结 ${fmtMoney(c.realized_pnl, 2, true)} 加浮动 ${fmtMoney(c.float_pnl, 2, true)} 等于 ${fmtMoney(sum, 2, true)}，就是期末资金减初始资金${t.pnl === null ? "" : `（${fmtMoney(t.pnl, 2, true)}）`}${roundNote}。`,
+      ],
+      matches,
+    };
+  }
+  return {
+    title: "区间后跟踪",
+    lines: [
+      `区间到 ${end} 为止；之后不再选股，已经选出的候选和没卖掉的持仓接着记到 ${t.through}（${t.days} 个交易日）${t.still_holding ? `，到那天还有 ${t.still_holding} 只没卖` : "，到那天全部了结"}。`,
+      `记到 ${t.through} 的总盈亏 ${t.pnl === null ? "没有数" : fmtMoney(t.pnl, 2, true)}${t.total_return_pct === null ? "" : `（${fmtPct(t.total_return_pct, 2, true)}）`}；已了结 ${fmtMoney(c.realized_pnl, 2, true)} 加浮动 ${fmtMoney(c.float_pnl, 2, true)} 等于 ${fmtMoney(sum, 2, true)}${roundNote}，对账用这个数，不用期末资金减初始资金。`,
+      `期末资金 ${fmtMoney(c.final)}、累计收益、资金曲线和最大回撤只算到 ${end}。`,
+    ],
+    matches,
+  };
 }
 
 /** 最大回撤的起止和修复日，一句话 */
@@ -79,4 +116,13 @@ export function strategyHref(link: { kind: "tactic" | "preset"; id: string; run_
   if (link.run_id) return { to: `/modes/report/${encodeURIComponent(link.run_id)}`, report: true };
   const id = encodeURIComponent(link.id);
   return { to: link.kind === "tactic" ? `/modes?view=tactics&tactic=${id}` : `/modes?view=tactics&preset=${id}`, report: false };
+}
+
+/** 一笔分红送转写成一句：「每 10 股派 3 元，记进现金 1,200 元；送转 400 股」 */
+export function dividendText(d: DividendEntry): string {
+  const parts: string[] = [];
+  if (d.per10_cash) parts.push(`每 10 股派 ${d.per10_cash} 元`);
+  if (d.cash) parts.push(`记进现金 ${fmtMoney(d.cash, 2)} 元`);
+  if (d.bonus_shares) parts.push(`${d.per10_shares ? `每 10 股送转 ${d.per10_shares} 股，` : ""}加 ${d.bonus_shares} 股`);
+  return parts.join("；") || "没有派现和送转";
 }

@@ -14,15 +14,16 @@ import { Switch } from "@/components/ui/Switch";
 import { DeltaTd, DeltaText, DeltaTh } from "./Delta";
 import { EquityCurve } from "./ModeCharts";
 import { SimTag } from "./ModeBook";
-import { Distribution, Fact, Funnel, Monthly, PanelBusyNote, REPORT_TD as TD, REPORT_TH as TH, Split, StatCellTd, StatsGrid, TABLES_MISSING } from "./ReportView";
+import { Distribution, Fact, Funnel, MinuteNote, Monthly, PanelBusyNote, REPORT_TD as TD, REPORT_TH as TH, Split, StatCellTd, StatsGrid, TABLES_MISSING } from "./ReportView";
 import { ModeSamples } from "./Samples";
 import { TimeNote, When } from "./When";
 import { deltaOf, prevRow, statDelta, statDeltas } from "./compare";
 import { MODE_FOOTNOTE, SIM_NOTE } from "./modeModel";
-import { capitalCells, drawdownText, impactCells, modeCompareNote, strategyHref, type ReportCell } from "./modeReportModel";
+import { hhmmText } from "./editorModel";
+import { capitalCells, dividendText, drawdownText, impactCells, modeCompareNote, strategyHref, trackedText, type ReportCell } from "./modeReportModel";
 import { rangeClamped } from "./reportModel";
 
-const ACTION: Record<string, string> = { no_new: "不开新仓", clear_all: "清仓", reduce_to: "减仓" };
+const ACTION: Record<string, string> = { no_new: "不开新仓", clear_all: "清仓", reduce_to: "减仓", sell_matched: "卖出满足条件的持仓" };
 
 /** `samplesFirst`：已经拿到的样本明细第一页（测试直接给；页面上不给，明细自己向服务端一页一页要） */
 export function ModeReportView({ record, defaultCompare = false, samplesFirst }: { record: ModeRunRecord; defaultCompare?: boolean; samplesFirst?: SamplePage<ModeSample> | null }) {
@@ -53,6 +54,7 @@ export function ModeReportView({ record, defaultCompare = false, samplesFirst }:
         <Split split={report.split} prev={pr ? pr.split : undefined} extra={[{ label: "资金收益", value: equityReturn, cell: (side) => { const v = equityReturn(side); return <span className={cn("num", toneOf(v))}>{v === null ? "没有数" : fmtPct(v, 2, true)}</span>; } }]} />
       </div>
       <Funnel funnel={report.funnel} meta="各战法相加" id="mode-funnel" prev={pr ? pr.funnel : undefined} />
+      <MinuteNote funnel={report.funnel} intraday={(report.mode?.strategies ?? []).some((st) => st.tactic?.fill?.at === "intraday") || (report.mode?.risk ?? []).some((r) => r.when === "intraday")} />
       <ModeSamples record={record} first={samplesFirst} />
       <Foot report={report} />
     </div>
@@ -132,11 +134,13 @@ function Config({ record, report }: { record: ModeRunRecord; report: ModeReport 
 
 function Capital({ report, prev, prevFull }: { report: ModeReport; prev: ModeRunRecord["capital"] | null; prevFull: ModePreviousReport["capital"] | null }) {
   const cells = capitalCells(report, prev, prevFull);
+  const tracked = trackedText(report.capital, report.header.range.end);
+  const divs = report.capital.dividend_log ?? [];
   return (
     <section className="panel min-w-0" aria-label="资金">
       <header className="flex h-8 items-center gap-2 border-b border-line px-3"><h3 className="text-body font-semibold text-1">资金</h3><span className="min-w-0 truncate text-caption text-3">总资产 = 现金 + 持仓按当日收盘价的市值</span></header>
       {!report.capital.pnl_matches && <Notice tone="error" role="alert" className="px-3 pt-2 text-caption text-1">已了结盈亏加持仓浮动盈亏对不上总盈亏。这份报告的资金数不可信，请重新回测。</Notice>}
-      <dl className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7">
+      <dl className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8">
         {cells.map((c) => (
           <div key={c.key} className="metric-strip-cell">
             <dt className="text-micro text-2" title={c.hint}>{c.label}</dt>
@@ -146,6 +150,23 @@ function Capital({ report, prev, prevFull }: { report: ModeReport; prev: ModeRun
           </div>
         ))}
       </dl>
+      {(tracked || divs.length > 0) && (
+        <div className="space-y-1 border-t border-line px-3 py-2 text-caption leading-5 text-2">
+          {tracked && <>
+            <p className="text-micro text-3">{tracked.title}</p>
+            {tracked.lines.map((l) => <p key={l} className="num">{l}</p>)}
+            {tracked.matches === false && <Notice tone="error" role="alert" className="text-caption text-1">已了结加浮动和区间后跟踪的总盈亏对不上，这份报告的资金数不可信，请重新回测。</Notice>}
+          </>}
+          {divs.length > 0 && (
+            <details>
+              <summary className="cursor-pointer text-2 hover:text-1">现金分红和送转明细（<span className="num">{divs.length}</span> 笔）</summary>
+              <ul className="num mt-1 grid gap-x-4 gap-y-0.5 sm:grid-cols-2 lg:grid-cols-3">
+                {divs.map((d, i) => <li key={i}><span className="text-1">{d.date ?? ""}</span> {d.name ?? ""}<span className="ml-1 font-mono text-micro text-3">{d.code}</span>：{dividendText(d)}</li>)}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
     </section>
   );
 }
@@ -172,7 +193,7 @@ function Impact({ report, prev }: { report: ModeReport; prev?: ModePreviousRepor
         {report.risk_log.length > 0 && (
           <details>
             <summary className="cursor-pointer text-2 hover:text-1">风控触发的 <span className="num">{report.risk_log.length}</span> 天</summary>
-            <ul className="num mt-1 grid gap-x-4 gap-y-0.5 sm:grid-cols-2 lg:grid-cols-3">{report.risk_log.map((r, i) => <li key={i}><span className="text-1">{r.date}</span> 风控 {r.rule + 1} · {ACTION[r.action] ?? r.action}{r.sell.length > 0 && `，卖出 ${r.sell.length} 只`}</li>)}</ul>
+            <ul className="num mt-1 grid gap-x-4 gap-y-0.5 sm:grid-cols-2 lg:grid-cols-3">{report.risk_log.map((r, i) => <li key={i}><span className="text-1">{r.date}</span> 风控 {r.rule + 1}{r.when === "intraday" && r.at ? `（盘中 ${hhmmText(r.at)}）` : ""} · {ACTION[r.action] ?? r.action}{r.sell.length > 0 && `，卖出 ${r.sell.length} 只`}</li>)}</ul>
           </details>
         )}
         <p className="text-3">这几项也都列在下面的样本去向里；被挡掉的信号没有成交，不进单笔统计。</p>

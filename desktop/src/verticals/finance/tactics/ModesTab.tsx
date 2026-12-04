@@ -16,10 +16,11 @@ import { Notice } from "@/components/ui/Notice";
 import { PanelCoverage } from "./Detail";
 import { ModeBook } from "./ModeBook";
 import { ModeEditor } from "./ModeEditor";
+import { ModeGatePanel } from "./ModeGate";
 import { ModeOverview, ModeSwitcher } from "./ModeOverview";
 import { ModeRules } from "./ModeRules";
 import { TrashList } from "./Trash";
-import { MODE_FOOTNOTE, emptyMode } from "./modeModel";
+import { MODE_FOOTNOTE, bookGateEnforce, emptyMode } from "./modeModel";
 import { parseSettings } from "./settingsModel";
 
 const SETTINGS_KEY = "tactics-mode-run-settings";
@@ -169,11 +170,14 @@ export function ModesTab() {
           onEdit={() => { const latest = mode.versions.at(-1)!; setEditing({ id: mode.id, version: mode.version, initial: latest.spec, title: `编辑 · ${mode.name}`, booking: !!mode.book?.enabled }); }}
           onDelete={() => void act(() => tacticsApi.modeRemove(mode.id)).then((r) => { if (r) patch({ m: null }); })}
           onBook={(req) => void act(() => tacticsApi.modeToggle(mode.id, req))} />
+        <ModeGatePanel mode={mode} refreshKey={view.panel?.last ?? ""} />
         <ModeBook book={book} day={shownDay?.day ?? null} error={shownDay?.error} busy={busy}
+          source={`出自模式「${mode.name}」第 ${book?.mode_version ?? mode.version} 版；程序按规则算，没有经过模型。`}
+          gateEnforce={bookGateEnforce(mode, book?.mode_version ?? null)}
           onDate={(d) => setDate({ id: mode.id, date: d })}
           onRefresh={(full) => void act(() => tacticsApi.modeBookRefresh(mode.id, full))} />
         <ModeRules mode={mode} busy={busy} onEdit={() => { const latest = mode.versions.at(-1)!; setEditing({ id: mode.id, version: mode.version, initial: latest.spec, title: `编辑 · ${mode.name}`, booking: !!mode.book?.enabled }); }} />
-        <div className="panel min-w-0 p-3"><PanelCoverage panel={view.panel} errors={view.errors} busy={busy} refused={panelRefused}
+        <div className="panel min-w-0 p-3"><PanelCoverage panel={view.panel} errors={view.errors} busy={busy} refused={panelRefused} side={view.indicators_side} sideRuns={view.side}
           onUpdate={() => void act(() => tacticsApi.panelUpdate()).then((r) => setPanelRefused(r?.refused ?? null))} /></div>
       </> : (
         <div className="panel p-6">
@@ -191,7 +195,7 @@ export function ModesTab() {
         </section>
       )}
       {editing && <ModeEditor key={`${editing.id}@${editing.version}`} title={editing.title} version={editing.version} initial={editing.initial} booking={editing.booking}
-        indicators={view.indicators} tactics={view.tactics} presets={view.presets} onSave={save} onClose={() => setEditing(null)} />}
+        indicators={view.indicators} tactics={view.tactics} presets={view.presets} gateDefault={view.open_gate_default ?? null} onSave={save} onClose={() => setEditing(null)} />}
     </div>
   );
 }

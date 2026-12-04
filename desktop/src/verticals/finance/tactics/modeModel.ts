@@ -4,15 +4,19 @@
  */
 import {
   LOW_SAMPLE_N, fmtMoney, fmtNum, fmtPct, toneOf,
-  type ModeBookSummary, type ModeRefInfo, type ModeRisk, type ModeRunSummary, type ModeSpec, type ModeStrategy, type ModeView,
-  type MyTactic, type PlanHolding, type PresetTactic, type RiskAction, type StrategyRef, type TacticError,
+  type CatalogLayer, type Condition, type GateCriterion, type GateItem, type Indicator, type ModeBookSummary, type ModeRefInfo, type ModeRisk, type ModeRunSummary, type ModeSpec, type ModeStrategy, type ModeView,
+  type MyTactic, type OpenGateConfig, type OpenGateReading, type PlanHolding, type PresetTactic, type RiskAction, type StrategyRef, type TacticError, type TacticOp,
 } from "../lib/tactics";
-import { conditionToForm, formToCondition, type Catalog, type CondForm } from "./editorModel";
+import { INTRADAY_ACCOUNT, conditionToForm, formToCondition, hhmmText, hhmmValue, type Catalog, type CondForm } from "./editorModel";
 
-export const MODE_MAX_STRATEGIES = 8;
+export const MODE_MAX_STRATEGIES = 10;
 export const MODE_MAX_TIERS = 6;
 export const MODE_MAX_RISK = 6;
-export const MODE_MAX_CONDITIONS = 6;
+export const MODE_MAX_CONDITIONS = 10;
+/** 开仓判定里情绪指数、开仓打分各自最多几个分项，多空日判据和绝对规则各自最多几条 */
+export const GATE_MAX_ITEMS = 12;
+/** 开仓读数下面那句固定的话（Python 返回里也带着同一句，页面原样显示它；这里是读不到时的同一句） */
+export const GATE_STATEMENT = "这是按固定公式把当日读数折算成的分数和档位，只描述已经发生的盘面，不构成投资建议，也不预测以后";
 
 export const SIM_TAG = "模拟盘";
 export const SIM_NOTE = "程序按这套规则记的虚拟账户，不是你的真实持仓";
@@ -33,7 +37,27 @@ export interface StrategyForm {
   reserve: string;
 }
 export interface TierForm { key: string; weight: string; conditions: CondForm[] }
-export interface RiskForm { key: string; conditions: CondForm[]; action: RiskAction; value: string }
+/** when = intraday：每天在 at（HH:MM）那一刻按当时的价格估算账户读数，当场执行 */
+export interface RiskForm { key: string; when: "close" | "intraday"; at: string; conditions: CondForm[]; action: RiskAction; value: string }
+/** 情绪指数、开仓打分的一个分项：lo 读数记 0 分，hi 读数记 100 分（lo 比 hi 大 = 越小越好） */
+export interface GateItemForm { key: string; ind: string; lo: string; hi: string; weight: string }
+export interface GateForm {
+  /** 配不配开仓判定 */
+  on: boolean;
+  /** 高风险时下一个交易日不开新仓 */
+  enforce: boolean;
+  low_min: string; high_max: string;
+  emotion: GateItemForm[];
+  /** 五档的四个分界 */
+  tiers: string[];
+  criteria: CondForm[]; long_min: string; short_max: string;
+  score: GateItemForm[];
+  rules: CondForm[];
+  /** 默认配置没读到时：原来存的配置原样带着，保存时不动它 */
+  raw: OpenGateConfig | null;
+  /** 有没有默认配置可用（没有就只读） */
+  editable: boolean;
+}
 export interface ModeForm {
   name: string;
   strategies: StrategyForm[];
@@ -45,6 +69,7 @@ export interface ModeForm {
   pick_cap: string;
   take_order: "by_order" | "round_robin";
   risk: RiskForm[];
+  gate: GateForm;
 }
 
 let seq = 0;
@@ -55,14 +80,135 @@ export function newStrategy(ref: StrategyRef | null): StrategyForm {
   return { key: nextKey("s"), ref, enabled: true, pickAuto: true, pickCap: "", lotEqual: true, lot: "2", gateMode: "always", gate: [], reserve: "0" };
 }
 export const newTier = (): TierForm => ({ key: nextKey("t"), weight: "5", conditions: [] });
-export const newRisk = (): RiskForm => ({ key: nextKey("r"), conditions: [], action: "no_new", value: "1" });
+export const newRisk = (): RiskForm => ({ key: nextKey("r"), when: "close", at: "10:30", conditions: [], action: "no_new", value: "1" });
+
+/** 风控规则的条件能用哪几层：收盘后判的是大盘、账户、持仓三层；盘中判的只有四个账户读数 */
+export function riskLayers(when: "close" | "intraday"): readonly CatalogLayer[] {
+  return when === "intraday" ? ["account"] : ["market", "account", "holding"];
+}
+export const riskOnly = (when: "close" | "intraday"): ((i: Indicator) => boolean) | undefined => (when === "intraday" ? (i) => INTRADAY_ACCOUNT.includes(i.id) : undefined);
+/** 这个判定时点能选的动作：按持仓条件卖只在收盘后判 */
+export const RISK_ACTIONS: { key: RiskAction; label: string; hint: string; intraday: boolean }[] = [
+  { key: "no_new", label: "不开新仓", hint: "", intraday: true },
+  { key: "reduce_to", label: "减仓到", hint: "整只卖，从浮亏最多的卖起，卖到够为止", intraday: true },
+  { key: "clear_all", label: "清仓", hint: "全部卖出，当天不开新仓", intraday: true },
+  { key: "sell_matched", label: "卖出满足条件的持仓", hint: "至少要一条持仓层条件；逐只持仓判，满足的那几只下一个交易日开盘卖", intraday: false },
+];
+export const riskActions = (when: "close" | "intraday") => RISK_ACTIONS.filter((a) => when === "close" || a.intraday);
+
+// ------------------------------------------------------------------ 开仓判定
+
+/** 开仓判定的判据、绝对规则能用的比较符（没有「介于」，也不取前几天） */
+export const GATE_OPS: readonly TacticOp[] = [">=", "<=", ">", "<", "is"];
+/** 分项只能是大盘层的数值指标；判据和绝对规则还可以是是否类 */
+export const gateItemOnly = (i: Indicator): boolean => i.layer === "market" && i.type === "number" && !i.param;
+export const gateRuleOnly = (i: Indicator): boolean => i.layer === "market" && (i.type === "number" || i.type === "bool") && !i.param;
+
+const itemToForm = (g: GateItem): GateItemForm => ({ key: nextKey("g"), ind: g.ind, lo: str(g.lo), hi: str(g.hi), weight: str(g.weight) });
+export const newGateItem = (ind: string): GateItemForm => ({ key: nextKey("g"), ind, lo: "", hi: "", weight: "10" });
+const critToForm = (c: GateCriterion): CondForm => conditionToForm(c as Condition);
+
+/** 模式里存的开仓判定配置（可能只写了一部分）+ 默认配置 → 表单；默认配置没读到就只读 */
+export function gateToForm(config: OpenGateConfig | null | undefined, def: OpenGateConfig | null | undefined): GateForm {
+  const d = def ?? null;
+  const c = config ?? null;
+  const pick = <T,>(mine: T | undefined, base: T | undefined, empty: T): T => mine ?? base ?? empty;
+  const risk = pick(c?.risk, d?.risk, { low_min: 65, high_max: 35 });
+  return {
+    on: !!c, enforce: c?.enforce ?? false,
+    low_min: str(risk.low_min), high_max: str(risk.high_max),
+    emotion: pick(c?.emotion?.items, d?.emotion?.items, []).map(itemToForm),
+    tiers: pick(c?.emotion?.tiers, d?.emotion?.tiers, [20, 40, 60, 80]).map((t) => str(t)),
+    criteria: pick(c?.long_short?.criteria, d?.long_short?.criteria, []).map(critToForm),
+    long_min: str(pick(c?.long_short?.long_min, d?.long_short?.long_min, 4)), short_max: str(pick(c?.long_short?.short_max, d?.long_short?.short_max, 1)),
+    score: pick(c?.score?.items, d?.score?.items, []).map(itemToForm),
+    rules: pick(c?.rules, d?.rules, []).map(critToForm),
+    raw: c, editable: !!d,
+  };
+}
+
+/**
+ * 表单 → 模式里的开仓判定配置。没启用是 null。只把和默认配置不一样的那几块写进去（风险档和「高风险不开新仓」总是写）：
+ * 没动过的块留给引擎的默认值，以后默认值调整了它跟着走，规则文字也不会把没改过的写成「自己配的」。
+ */
+export function gateToConfig(g: GateForm, catalog: Catalog, def: OpenGateConfig | null | undefined): OpenGateConfig | null {
+  if (!g.editable) return g.raw;
+  if (!g.on) return null;
+  const items = (list: GateItemForm[]): GateItem[] => list.map((x) => ({ ind: x.ind, lo: num(x.lo), hi: num(x.hi), weight: num(x.weight) }));
+  const crits = (list: CondForm[]): GateCriterion[] => list.map((c) => { const { ind, op, value } = formToCondition(c, catalog); return { ind, op, value }; });
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const emotion = { items: items(g.emotion), tiers: g.tiers.map(num) };
+  const longShort = { criteria: crits(g.criteria), long_min: num(g.long_min), short_max: num(g.short_max) };
+  const score = { items: items(g.score) };
+  const rules = crits(g.rules);
+  return {
+    ...(same(emotion, def?.emotion) ? {} : { emotion }),
+    ...(same(longShort, def?.long_short) ? {} : { long_short: longShort }),
+    ...(same(score, def?.score) ? {} : { score }),
+    ...(same(rules, def?.rules) ? {} : { rules }),
+    risk: { low_min: num(g.low_min), high_max: num(g.high_max) },
+    enforce: g.enforce,
+  };
+}
+
+/** 开仓判定这一块里，挂在 prefix 上（或它下面）的错误 */
+export function gateErrors(errors: readonly TacticError[], prefix: string): string[] {
+  return errors.filter((e) => e.path === prefix || e.path.startsWith(`${prefix}.`) || e.path.startsWith(`${prefix}[`)).map((e) => e.message);
+}
+
+// ------------------------------------------------------------------ 开仓读数（账本和次日计划里的那一块）
+
+export interface GateLine { label: string; value: string; sub: string; missing: boolean }
+const score1 = (v: number | null | undefined) => (v === null || v === undefined || !Number.isFinite(v) ? null : v.toFixed(1));
+
+/** 情绪指数、多空日、开仓打分、风险档四格：都是文字和数字；算不出来写原因，不写成 0 */
+export function gateLines(g: OpenGateReading): GateLine[] {
+  const e = g.emotion, ls = g.long_short, sc = g.score;
+  const lack = (items: { missing: boolean }[]) => `有数的分项不到一半（${items.filter((x) => !x.missing).length}/${items.length} 项有数），不出分`;
+  const index = score1(e.index), value = score1(sc.value);
+  return [
+    { label: "情绪指数", value: index === null ? "没算出来" : `${index} 分`, sub: index === null ? lack(e.items) : `${e.tier_label ?? "—"}（五档：${e.tier_labels.join(" / ")}，分界 ${e.tiers.join(" / ")}）`, missing: index === null },
+    { label: "多空日", value: ls.label ?? "判不出", sub: ls.label ? `${ls.total} 条判据满足 ${ls.met} 条${ls.unknown ? `，${ls.unknown} 条缺数据` : ""}（满足 ${ls.long_min} 条以上记多头日，${ls.short_max} 条以下记空头日）` : `${ls.unknown} 条判据缺数据，足以改变结论`, missing: !ls.label },
+    { label: "开仓打分", value: value === null ? "没算出来" : `${value} 分`, sub: value === null ? lack(sc.items) : "0 到 100，越高表示当天的盘面读数越强", missing: value === null },
+    { label: "风险档", value: g.risk_label ? `${g.risk_label}风险` : "判不出", sub: g.blocked ? `绝对规则触发：${g.blocked_text ?? ""}` : g.risk_label ? "按开仓打分和绝对规则分的档" : "开仓打分没算出来", missing: !g.risk_label },
+  ];
+}
+
+/** 读数的原值写成文字：是否类写「是 / 否」，缺的写「缺数据」 */
+export function rawText(v: number | boolean | string | null | undefined): string {
+  if (v === null || v === undefined) return "缺数据";
+  if (typeof v === "boolean") return v ? "是" : "否";
+  return typeof v === "number" ? String(Math.round(v * 100) / 100) : v;
+}
+
+/**
+ * 次日计划里那句：按这天收盘的读数判的开仓风险，和它拦没拦开仓。
+ * `enforced` 是 Python 说的「这一次因为开仓判定拦了下一个交易日」；模式有没有配「高风险不开新仓」另由 `configured` 给（不知道就是 null）
+ */
+export function planGateText(pg: { risk: "low" | "mid" | "high" | null; score: number | null; blocked: boolean; enforced: boolean }, configured: boolean | null = null): string {
+  const risk = pg.risk === "low" ? "低风险" : pg.risk === "mid" ? "中风险" : pg.risk === "high" ? "高风险" : "判不出";
+  const why = pg.blocked ? "绝对规则触发" : pg.score === null ? "开仓打分没算出来" : `开仓打分 ${pg.score.toFixed(1)}`;
+  const effect = pg.enforced ? "模式配了「高风险不开新仓」，下一个交易日不开新仓"
+    : configured === true ? "模式配了「高风险不开新仓」，这一档不拦"
+      : configured === false ? "模式没有配「高风险不开新仓」，这个读数只是列出来，不影响开仓"
+        : "这个读数没有拦开仓";
+  return `开仓风险：${risk}（${why}）；${effect}`;
+}
+
+/** 记这本账的那个模式版本（没记过就是最新版本）有没有配「高风险不开新仓」；模式里找不到版本就是 null */
+export function bookGateEnforce(mode: Pick<ModeView, "versions">, version: number | null): boolean | null {
+  const v = (version === null ? undefined : mode.versions.find((x) => x.version === version)) ?? mode.versions.at(-1);
+  if (!v) return null;
+  return !!v.spec.open_gate?.enforce;
+}
 
 /** 新建模式的起点：一条战法都没有，仓位 5 成、最多 5 只、单票 2 成 */
 export function emptyMode(): ModeSpec {
-  return { name: "", strategies: [], tiers: [], default_tier: 5, max_holdings: 5, max_per_stock: 2, max_per_theme: null, pick_cap: 10, take_order: "by_order", risk: [] };
+  return { name: "", strategies: [], tiers: [], default_tier: 5, max_holdings: 5, max_per_stock: 2, max_per_theme: null, pick_cap: 10, take_order: "by_order", risk: [], open_gate: null };
 }
 
-export function specToForm(spec: ModeSpec): ModeForm {
+/** `gateDefault`：开仓判定的默认配置（服务端视图里带着）；没有就只读地带着原配置 */
+export function specToForm(spec: ModeSpec, gateDefault?: OpenGateConfig | null): ModeForm {
   return {
     name: spec.name ?? "",
     strategies: (spec.strategies ?? []).map((s): StrategyForm => ({
@@ -78,7 +224,11 @@ export function specToForm(spec: ModeSpec): ModeForm {
     themeLimited: spec.max_per_theme !== null && spec.max_per_theme !== undefined, max_per_theme: str(spec.max_per_theme ?? 2),
     pick_cap: str(spec.pick_cap),
     take_order: spec.take_order === "round_robin" ? "round_robin" : "by_order",
-    risk: (spec.risk ?? []).map((r) => ({ key: nextKey("r"), conditions: (r.conditions ?? []).map(conditionToForm), action: r.action, value: str(r.value ?? (r.action === "no_new" ? 1 : null)) })),
+    risk: (spec.risk ?? []).map((r) => ({
+      key: nextKey("r"), when: r.when === "intraday" ? "intraday" as const : "close" as const, at: hhmmText(r.at ?? 1030) || "10:30",
+      conditions: (r.conditions ?? []).map(conditionToForm), action: r.action, value: str(r.value ?? (r.action === "no_new" ? 1 : null)),
+    })),
+    gate: gateToForm(spec.open_gate, gateDefault),
   };
 }
 
@@ -88,7 +238,7 @@ const num = (s: string): number => {
   return t !== "" && Number.isFinite(Number(t)) ? Number(t) : (t as unknown as number);
 };
 
-export function formToSpec(f: ModeForm, catalog: Catalog): ModeSpec {
+export function formToSpec(f: ModeForm, catalog: Catalog, gateDefault?: OpenGateConfig | null): ModeSpec {
   return {
     name: f.name.trim(),
     strategies: f.strategies.map((s): ModeStrategy => ({
@@ -107,14 +257,16 @@ export function formToSpec(f: ModeForm, catalog: Catalog): ModeSpec {
     pick_cap: num(f.pick_cap),
     take_order: f.take_order,
     risk: f.risk.map((r): ModeRisk => ({
-      when: "close", conditions: r.conditions.map((c) => formToCondition(c, catalog)), action: r.action,
-      ...(r.action === "clear_all" || r.value.trim() === "" ? {} : { value: num(r.value) }),
+      when: r.when, ...(r.when === "intraday" ? { at: hhmmValue(r.at) as number } : {}),
+      conditions: r.conditions.map((c) => formToCondition(c, catalog)), action: r.action,
+      ...(r.action === "clear_all" || r.action === "sell_matched" || r.value.trim() === "" ? {} : { value: num(r.value) }),
     })),
+    open_gate: gateToConfig(f.gate, catalog, gateDefault),
   };
 }
 
-export function modeDirty(initial: ModeForm, current: ModeForm, catalog: Catalog): boolean {
-  return JSON.stringify(formToSpec(initial, catalog)) !== JSON.stringify(formToSpec(current, catalog));
+export function modeDirty(initial: ModeForm, current: ModeForm, catalog: Catalog, gateDefault?: OpenGateConfig | null): boolean {
+  return JSON.stringify(formToSpec(initial, catalog, gateDefault)) !== JSON.stringify(formToSpec(current, catalog, gateDefault));
 }
 
 /** 数组里把第 i 项挪一位；到头了原样返回 */
@@ -148,7 +300,7 @@ export function blockErrors(errors: readonly TacticError[], base: string, shown:
   }
   return out;
 }
-const PLACED = /^(name|default_tier|max_holdings|max_per_stock|max_per_theme|pick_cap|take_order|strategies|tiers|risk)(\[|\.|$)/;
+const PLACED = /^(name|default_tier|max_holdings|max_per_stock|max_per_theme|pick_cap|take_order|strategies|tiers|risk|open_gate)(\[|\.|$)/;
 /** 页面上没有对应位置的错误：放在最上面，带上原始位置 */
 export function looseModeErrors(errors: readonly TacticError[]): TacticError[] {
   return errors.filter((e) => !PLACED.test(e.path));
@@ -279,4 +431,12 @@ export function bookStartProblem(start: string, capital: number, panel: { first:
   if (start > panel.last) return `本机数据只到 ${panel.last}，开始记账日不能更晚`;
   if (!(capital >= 10000 && capital <= 1e9)) return "初始资金在 1 万到 10 亿之间";
   return null;
+}
+
+const RISK_ACTION_TEXT: Record<string, string> = { no_new: "不开新仓", clear_all: "清仓", reduce_to: "减仓", sell_matched: "卖出满足条件的持仓" };
+/** 逐日流水里一条风控触发写成一句：有服务端给的文字就用它，没有就按动作拼 */
+export function stepRiskText(r: { rule: number; action: RiskAction; text?: string; sell?: string[]; when?: string; at?: number | null }): string {
+  if (r.text) return `风控 ${r.rule + 1}：${r.text}`;
+  const when = r.when === "intraday" && r.at ? `盘中 ${hhmmText(r.at)} ` : "";
+  return `风控 ${r.rule + 1} ${when}触发：${RISK_ACTION_TEXT[r.action] ?? r.action}${r.sell?.length ? `，卖出 ${r.sell.length} 只` : ""}`;
 }

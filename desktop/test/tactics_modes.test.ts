@@ -27,6 +27,26 @@ const SPEC: ModeSpec = {
   tiers: [{ weight: 8, conditions: [{ ind: "zt_count", op: ">=", value: 60 }] }, { weight: 3, conditions: [{ ind: "zt_count", op: "<", value: 30 }] }],
   default_tier: 6, max_holdings: 5, max_per_stock: 2, max_per_theme: 2, pick_cap: 6, take_order: "round_robin",
   risk: [{ when: "close", conditions: [{ ind: "acct_drawdown_pct", op: ">=", value: 10 }], action: "no_new", value: 2 }],
+  open_gate: null,
+};
+/** 开仓判定的默认配置（Python 的 gate.DEFAULT 的形状） */
+const GATE_DEFAULT = {
+  emotion: { items: [{ ind: "zt_count", lo: 20, hi: 100, weight: 20 }, { ind: "zb_rate", lo: 50, hi: 15, weight: 15 }], tiers: [20, 40, 60, 80] },
+  long_short: { criteria: [{ ind: "sh_index_pct", op: ">=" as const, value: 0 }, { ind: "zb_rate", op: "<=" as const, value: 35 }], long_min: 4, short_max: 1 },
+  score: { items: [{ ind: "emotion_index", lo: 0, hi: 100, weight: 40 }] },
+  rules: [{ ind: "prev_top_dt", op: "is" as const, value: true }],
+  risk: { low_min: 65, high_max: 35 }, enforce: false,
+};
+/** 某一天收盘后的开仓读数 */
+const GATE_READING = {
+  date: "2026-12-03", session: "close", session_label: "收盘",
+  emotion: { index: 59.8, tier: "neutral", tier_label: "中性", tiers: [20, 40, 60, 80], tier_labels: ["冰点", "低迷", "中性", "活跃", "高潮"],
+    items: [{ ind: "zt_count", label: "涨停家数", raw: 88, zero_at: 20, full_at: 100, weight: 20, score: 85, missing: false }, { ind: "zb_rate", label: "炸板率", raw: null, zero_at: 50, full_at: 15, weight: 15, score: null, missing: true }] },
+  long_short: { verdict: "neutral", label: "中性日", met: 3, unknown: 0, total: 5, long_min: 4, short_max: 1, criteria: [{ ind: "sh_index_pct", text: "上证指数涨跌幅 ≥ 0", raw: -0.21, met: false }] },
+  score: { value: 52.3, items: [{ ind: "emotion_index", label: "情绪指数", raw: 59.8, zero_at: 0, full_at: 100, weight: 40, score: 59.8, missing: false }] },
+  rules: [{ ind: "prev_top_dt", text: "昨日最高板今日跌停", raw: false, hit: false }],
+  blocked: false, blocked_text: null, risk: "mid" as const, risk_label: "中",
+  statement: "这是按固定公式把当日读数折算成的分数和档位，只描述已经发生的盘面，不构成投资建议，也不预测以后",
 };
 const RULES = [
   { section: "战法 1", text: "我的首板：每天最多 5 只候选（按战法自己的「每天取前几只」）；每只 2 成；一直启用；不预留" },
@@ -100,7 +120,13 @@ const IND = (over: Partial<Indicator>): Indicator => ({
   id: "zt_count", label: "涨停家数", layer: "market", group: "daily", unit: "家", type: "number", ops: [">=", "<", "between"], offsets: true, rankable: false,
   available: true, effective_start: "2026-04-03", approx: false, note: "", ...over,
 } as Indicator);
-const INDICATORS = [IND({}), IND({ id: "acct_drawdown_pct", label: "账户自峰值回撤", layer: "account", group: "sim", unit: "%", offsets: false }), IND({ id: "zt", label: "收盘涨停", layer: "stock", type: "bool", ops: ["is"] })];
+const INDICATORS = [IND({}), IND({ id: "acct_drawdown_pct", label: "账户自峰值回撤", layer: "account", group: "sim", unit: "%", offsets: false }), IND({ id: "zt", label: "收盘涨停", layer: "stock", type: "bool", ops: ["is"] }),
+  IND({ id: "zb_rate", label: "炸板率", unit: "%" }), IND({ id: "sh_index_pct", label: "上证指数涨跌幅", unit: "%" }), IND({ id: "emotion_index", label: "情绪指数", unit: "分", algo: true }),
+  IND({ id: "prev_top_dt", label: "昨日最高板今日跌停", type: "bool", ops: ["is"], unit: "" }),
+  IND({ id: "acct_day_pnl_pct", label: "账户当日盈亏", layer: "account", group: "sim", unit: "%", offsets: false }),
+  IND({ id: "acct_candidates", label: "当天候选只数", layer: "account", group: "sim", unit: "只", offsets: false }),
+  IND({ id: "hold_drawdown_pct", label: "持仓自峰值回撤", layer: "holding", group: "sim", unit: "%", offsets: false }),
+];
 const MINE: MyTactic[] = [{
   id: "t1", enabled: true, from_preset: null, version: 3, name: "我的首板", last_run: null, run_count: 0,
   versions: [2, 3].map((version) => ({ version, created_at: "2026-12-02T01:00:00.000Z", name: "我的首板", tactic: AST, rules_text: [], rules: [] })),
@@ -253,7 +279,19 @@ test("仓位与候选：只读列出档位、名额、候选、战法分配、�
     assert.match(t, /顺序 战法 每天最多候选 每只 启用条件 预留/);
     assert.match(t, /1 我的首板 v2 战法已有 v3，模式还用 v2 按战法自己的「每天取前几只」 2 成 一直启用 不预留/);
     assert.match(t, /2 二板确认 预设 示例参数 3 只 按最多持有只数等分 全部满足才启用：涨停家数 ≥ 30 家 2 成/);
-    assert.match(t, /风控 1 全部满足时：账户自峰值回撤 ≥ 10% → 接下来 2 个交易日不开新仓/);
+    assert.match(t, /风控 1 每天收盘后判，全部满足时：账户自峰值回撤 ≥ 10% → 接下来 2 个交易日不开新仓/);
+    assert.match(t, /开仓判定 .* 没有配。账本和次日计划里的开仓读数按默认公式算，只列出来，不影响开仓/);
+    // 盘中风控、按持仓条件卖、开仓判定：用 Python 渲染好的文字
+    const rich = mode();
+    rich.versions = [{ ...rich.versions[0]!, spec: { ...SPEC, open_gate: { enforce: true, risk: { low_min: 70, high_max: 30 } },
+      risk: [{ when: "intraday", at: 1030, conditions: [{ ind: "acct_day_pnl_pct", op: "<=", value: -2 }], action: "clear_all" }, { when: "close", conditions: [{ ind: "hold_drawdown_pct", op: ">=", value: 8 }], action: "sell_matched" }] },
+      rules: [...RULES.filter((x) => !x.section.startsWith("风控")),
+        { section: "风控 1", text: "每天 10:30 按当时的价格估算账户读数，全部满足时：账户当日盈亏 ≤ -2% → 按下一分钟的开盘价把能卖的持仓全部卖出（当天买的要到次日），当天不再买" },
+        { section: "风控 2", text: "每天收盘后判，全部满足时：持仓自峰值回撤 ≥ 8% → 下一个交易日开盘卖出满足条件的那几只" },
+        { section: "开仓判定", text: "每天收盘后算开仓打分和绝对规则；打分 ≥ 70 记低风险、≤ 30 或绝对规则触发记高风险；高风险时下一个交易日不开新仓" }] }];
+    const rt = textOf(await router(r, createElement(ModeRules, { mode: rich })));
+    assert.match(rt, /风控 1 每天 10:30 按当时的价格估算账户读数.*风控 2 每天收盘后判.*下一个交易日开盘卖出满足条件的那几只/);
+    assert.match(rt, /开仓判定 .*打分 ≥ 70 记低风险、≤ 30 或绝对规则触发记高风险；高风险时下一个交易日不开新仓/);
     assert.match(t, /空仓以后总资产不再变化，回撤不会自己变小.*不会自己恢复/);
     assert.match(t, /同题材上限只在本机有涨停原因快照的日子生效/);
 
@@ -281,7 +319,8 @@ test("模式编辑抽屉的表单：战法分配、仓位档位、名额、候�
     ];
     const html = await router(r, createElement(ModeEditorForm, { form: specToForm(SPEC), indicators: INDICATORS, tactics: MINE, presets: PRESETS, errors, onForm: noop }));
     const t = textOf(html);
-    for (const section of ["基本信息", "战法分配 2/8", "仓位档位 2/6", "名额", "候选", "风控规则 1/6"]) assert.ok(t.includes(section), section);
+    for (const section of ["基本信息", "战法分配 2/10", "仓位档位 2/6", "名额", "候选", "风控规则 1/6", "开仓判定"]) assert.ok(t.includes(section), section);
+    assert.match(t, /开仓判定的默认配置这次没读到，这一块先不能改；这个模式没有配/, "默认配置没读到时不在页面上另抄一份");
     assert.match(t, /有 6 处没通过校验/);
     assert.match(t, /weird：不认识的字段「weird」/, "没有对应位置的放在最上面");
     assert.match(t, /我的首板 v3.*我的首板 v2（旧版本）.*二板确认（预设）/, "能选最新版本，也保留模式里钉住的旧版本");
@@ -293,10 +332,134 @@ test("模式编辑抽屉的表单：战法分配、仓位档位、名额、候�
     assert.match(t, /默认仓位必须是 0 到 10 成/);
     assert.match(t, /预留合计 2 成/);
     assert.match(t, /第 1 档 · 全部满足时仓位上限/);
-    assert.match(t, /风控 1 · 全部满足时/);
+    assert.match(t, /风控 1 收盘后判 盘中判 全部满足时 不开新仓 减仓到 清仓 卖出满足条件的持仓/);
+    assert.match(t, /可以用大盘层和账户层条件；持仓层条件只配「卖出满足条件的持仓」/);
     assert.match(t, /空仓以后总资产不再变化.*不会自己恢复/);
     assert.match(t, /同题材上限只在本机有涨停原因快照的日子生效/);
     assert.match(t, /各战法轮流/);
+  });
+});
+
+test("模式编辑抽屉：开仓判定（权重阈值、是否强制）、盘中风控（判定时点）、按持仓条件卖、账户和持仓层的新指标", async () => {
+  await withRenderer(async (r) => {
+    const { ModeEditorForm } = await r.load("/src/verticals/finance/tactics/ModeEditor.tsx");
+    const { specToForm } = await r.load("/src/verticals/finance/tactics/modeModel.ts");
+    const spec: ModeSpec = { ...SPEC,
+      risk: [
+        { when: "intraday", at: 1030, conditions: [{ ind: "acct_day_pnl_pct", op: "<=", value: -2 }], action: "clear_all" },
+        { when: "close", conditions: [{ ind: "hold_drawdown_pct", op: ">=", value: 8 }], action: "sell_matched" },
+        { when: "close", conditions: [{ ind: "acct_candidates", op: ">=", value: 8 }], action: "no_new", value: 1 },
+      ],
+      open_gate: { enforce: true, risk: { low_min: 70, high_max: 30 } },
+    };
+    const errors = [{ path: "risk[0].at", message: "判定时点要在 09:31 到 14:55 之间" }, { path: "open_gate.risk", message: "low_min 要大于 high_max" }];
+    const html = await router(r, createElement(ModeEditorForm, { form: specToForm(spec, GATE_DEFAULT), indicators: INDICATORS, tactics: MINE, presets: PRESETS, errors, onForm: noop }));
+    const t = textOf(html);
+    assert.match(t, /风控 1 收盘后判 盘中判 判定时点 全部满足时 不开新仓 减仓到 清仓 盘中只能用四个账户读数/);
+    assert.doesNotMatch(t.slice(t.indexOf("风控 1"), t.indexOf("风控 2")), /卖出满足条件的持仓/, "盘中判的规则没有按持仓条件卖");
+    assert.match(t, /判定时点要在 09:31 到 14:55 之间/);
+    assert.match(html, /type="time"[^>]*value="10:30"|value="10:30"[^>]*type="time"/);
+    assert.match(t, /风控 2 收盘后判 盘中判 全部满足时 .*逐只持仓判：大盘层、账户层条件对所有持仓相同，持仓层条件各算各的.*持仓自峰值回撤/);
+    assert.match(t, /风控 3 .*当天候选只数/, "账户层的新指标能用在风控里");
+    assert.match(t, /开仓判定 每天收盘后把当天的大盘读数按固定公式折成情绪指数、多空日、开仓打分和风险档/);
+    assert.match(t, /这个模式 自己配公式 .*高风险时 只列读数 下一个交易日不开新仓 只拦新开仓/);
+    assert.match(html, /aria-label="低风险：开仓打分不低于"[^>]*value="70"|value="70"[^>]*aria-label="低风险：开仓打分不低于"/);
+    assert.match(t, /low_min 要大于 high_max/);
+    assert.match(t, /情绪指数（0 到 100） 涨停家数 记 0 分 记 100 分 家 权重 .*炸板率.*权重合计 35/);
+    assert.match(t, /五档分界 冰点 低迷 中性 活跃 高潮/);
+    assert.match(t, /多空日 上证指数涨跌幅 .*炸板率.*满足 条以上记多头日， 条以下记空头日/);
+    assert.match(t, /开仓打分（0 到 100） 情绪指数/);
+    assert.match(t, /绝对规则（任一条满足就记高风险） 昨日最高板今日跌停/);
+    assert.match(t, /只描述已经发生的盘面，不构成投资建议/);
+  });
+});
+
+test("开仓判定：没改过的块留给默认公式，改过的才写进模式；不配就是 null", async () => {
+  await withRenderer(async (r) => {
+    const m = await r.load("/src/verticals/finance/tactics/modeModel.ts");
+    const { catalogOf } = await r.load("/src/verticals/finance/tactics/editorModel.ts");
+    const catalog = catalogOf(INDICATORS);
+    const g = m.gateToForm({ enforce: true, risk: { low_min: 70, high_max: 30 } }, GATE_DEFAULT);
+    assert.equal(g.on, true);
+    assert.equal(g.emotion.length, 2, "分项取默认配置");
+    assert.deepEqual(m.gateToConfig(g, catalog, GATE_DEFAULT), { risk: { low_min: 70, high_max: 30 }, enforce: true });
+    const changed = { ...g, emotion: g.emotion.map((x: any, i: number) => (i === 0 ? { ...x, weight: "30" } : x)) };
+    assert.deepEqual(m.gateToConfig(changed, catalog, GATE_DEFAULT).emotion.items[0], { ind: "zt_count", lo: 20, hi: 100, weight: 30 });
+    assert.equal(m.gateToConfig({ ...g, on: false }, catalog, GATE_DEFAULT), null);
+    // 默认配置没读到：原来存的原样带着
+    const raw = { enforce: true, risk: { low_min: 70, high_max: 30 } };
+    assert.deepEqual(m.gateToConfig(m.gateToForm(raw, null), catalog, null), raw);
+    // 读数写成文字和数字，算不出的写原因
+    const lines = m.gateLines(GATE_READING);
+    assert.deepEqual(lines.map((l: any) => [l.label, l.value]), [["情绪指数", "59.8 分"], ["多空日", "中性日"], ["开仓打分", "52.3 分"], ["风险档", "中风险"]]);
+    const none = m.gateLines({ ...GATE_READING, emotion: { ...GATE_READING.emotion, index: null }, risk: null, risk_label: null });
+    assert.match(none[0].value, /没算出来/);
+    assert.match(none[0].sub, /有数的分项不到一半（1\/2 项有数），不出分/);
+    assert.equal(m.planGateText({ risk: "high", score: 22.5, blocked: false, enforced: true }), "开仓风险：高风险（开仓打分 22.5）；模式配了「高风险不开新仓」，下一个交易日不开新仓");
+    // enforced 是「这一次拦了」，不是「配了」：配了但这一档不拦、没配、不知道配没配，三句各不相同
+    assert.match(m.planGateText({ risk: "mid", score: 50, blocked: false, enforced: false }, true), /模式配了「高风险不开新仓」，这一档不拦/);
+    assert.match(m.planGateText({ risk: "mid", score: 50, blocked: false, enforced: false }, false), /模式没有配「高风险不开新仓」，这个读数只是列出来，不影响开仓/);
+    assert.match(m.planGateText({ risk: "mid", score: 50, blocked: false, enforced: false }), /；这个读数没有拦开仓$/);
+    const versions = (enforce: boolean | null) => [{ version: 1, spec: { ...SPEC, open_gate: null } }, { version: 2, spec: { ...SPEC, open_gate: enforce === null ? null : { ...GATE_DEFAULT, enforce } } }];
+    assert.equal(m.bookGateEnforce({ versions: versions(true) }, 2), true);
+    assert.equal(m.bookGateEnforce({ versions: versions(true) }, 1), false);
+    assert.equal(m.bookGateEnforce({ versions: versions(false) }, null), false);
+    assert.equal(m.bookGateEnforce({ versions: [] }, 1), null);
+    // 盘中风控只能用四个账户读数，按持仓条件卖只在收盘后
+    assert.deepEqual(m.riskLayers("intraday"), ["account"]);
+    assert.deepEqual(m.riskLayers("close"), ["market", "account", "holding"]);
+    assert.deepEqual(m.riskActions("intraday").map((a: any) => a.key), ["no_new", "reduce_to", "clear_all"]);
+    assert.equal(m.riskOnly("intraday")!({ id: "acct_candidates" }), false);
+    const spec: ModeSpec = { ...SPEC, risk: [{ when: "intraday", at: 1030, conditions: [{ ind: "acct_day_pnl_pct", op: "<=", value: -2 }], action: "clear_all" }, { when: "close", conditions: [{ ind: "hold_drawdown_pct", op: ">=", value: 8 }], action: "sell_matched" }], open_gate: { enforce: true, risk: { low_min: 70, high_max: 30 } } };
+    assert.deepEqual(m.formToSpec(m.specToForm(spec, GATE_DEFAULT), catalog, GATE_DEFAULT), spec, "盘中风控、按持仓条件卖、开仓判定读进表单再写出来不走样");
+  });
+});
+
+test("开仓判定读数和次日计划里的那一块：四格文字和数字，逐项怎么算的，写明出自哪个模式哪个版本，带声明", async () => {
+  await withRenderer(async (r) => {
+    const { GateCells, GateFoot } = await r.load("/src/verticals/finance/tactics/ModeGate.tsx");
+    const t = textOf(r.html(() => createElement("div", null, createElement(GateCells, { gate: GATE_READING }), createElement(GateFoot, { gate: GATE_READING, source: "出自模式「首板 + 二板」第 1 版的开仓判定配置" })), {}));
+    assert.match(t, /情绪指数 59\.8 分 中性（五档：冰点 \/ 低迷 \/ 中性 \/ 活跃 \/ 高潮，分界 20 \/ 40 \/ 60 \/ 80）/);
+    assert.match(t, /多空日 中性日 5 条判据满足 3 条/);
+    assert.match(t, /开仓打分 52\.3 分/);
+    assert.match(t, /风险档 中风险 按开仓打分和绝对规则分的档/);
+    assert.match(t, /涨停家数 88 20 → 100 20 85\.0/);
+    assert.match(t, /炸板率 缺数据 50 → 15 15 缺数据/, "缺的写缺数据，不写成 0");
+    assert.match(t, /上证指数涨跌幅 ≥ 0 -0\.21 · 不满足/);
+    assert.match(t, /昨日最高板今日跌停 否 · 没触发/);
+    assert.match(t, /只描述已经发生的盘面，不构成投资建议，也不预测以后。 出自模式「首板 \+ 二板」第 1 版的开仓判定配置 历史统计不代表未来收益，不构成投资建议。/);
+    assert.doesNotMatch(t, /目标价|建议买入|推荐/);
+
+    const { ModePlan } = await r.load("/src/verticals/finance/tactics/ModeBook.tsx");
+    const plan = textOf(await router(r, createElement(ModePlan, { sim: { ...SIM, open_gate: GATE_READING, plan: { ...SIM.plan, open_gate: { risk: "mid", score: 52.3, blocked: false, enforced: false } } }, source: "出自模式「首板 + 二板」第 1 版", gateEnforce: true })));
+    assert.match(plan, /开仓判定 2026-12-03 收盘后的读数 开仓风险：中风险（开仓打分 52\.3）；模式配了「高风险不开新仓」，这一档不拦/);
+    assert.match(plan, /情绪指数 59\.8 分.*风险档 中风险/);
+    assert.match(plan, /出自模式「首板 \+ 二板」第 1 版/);
+    // 账本里存的读数不带日期：按计划的 based_on 写
+    const noDate = textOf(await router(r, createElement(ModePlan, { sim: { ...SIM, open_gate: { ...GATE_READING, date: undefined }, plan: { ...SIM.plan, open_gate: { risk: "mid", score: 52.3, blocked: false, enforced: false } } }, source: "" })));
+    assert.match(noDate, new RegExp(`开仓判定 ${SIM.plan.based_on} 收盘后的读数 开仓风险：中风险（开仓打分 52\\.3）；这个读数没有拦开仓`));
+    assert.match(plan, /历史统计不代表未来收益，不构成投资建议/);
+  });
+});
+
+test("账本的分红和逐日流水：当日分红、累计分红；逐日一行，点一行看那天；选中那天的买卖、分红、风控", async () => {
+  await withRenderer(async (r) => {
+    const { ModeBook } = await r.load("/src/verticals/finance/tactics/ModeBook.tsx");
+    const div = { date: "2026-12-03", code: "000530", name: "冰山冷热", cash: 300, bonus_shares: 0, per10_cash: 0.6, per10_shares: 0, shares_after: 5000 };
+    const sim = { ...SIM, dividends_today: [div], dividends_total: 512.5 };
+    const steps = [
+      { date: "2026-12-02", equity: 169152.81, cash: 140000, position_pct: 16.9, holdings: 1, day_pnl: -500, day_return_pct: -0.3, cap: 3, no_new: false, buys: 1, sells: 0, dividends: 0, next_cap: 3, next_no_new: false, skipped: 2, dividend_count: 0, risk: 0 },
+      { date: "2026-12-03", equity: 167320.7, cash: 138020.7, position_pct: 17.5, holdings: 1, day_pnl: -1832.11, day_return_pct: -1.08, cap: 3, no_new: false, buys: 0, sells: 1, dividends: 300, next_cap: 0, next_no_new: true, skipped: 1, dividend_count: 1, risk: 1 },
+    ];
+    const step = { ...steps[1], buys_list: [], sells_list: SIM.sells_today, skipped_list: SIM.skipped_today, dividends_list: [div], risk_triggered: [{ rule: 0, action: "no_new", text: "账户自峰值回撤 ≥ 10% → 接下来 2 个交易日不开新仓" }] };
+    const day = { ...DAY, sim, steps, step, full_dates: ["2026-12-02", "2026-12-03"] };
+    const t = textOf(await router(r, createElement(ModeBook, { book: book(), day, onDate: noop, onRefresh: noop, source: "出自模式「首板 + 二板」第 1 版" })));
+    assert.match(t, /当日分红 300\.00 累计 512\.50 · 已记进现金/);
+    assert.match(t, /除权 冰山冷热 000530 ?：每 10 股派 0\.6 元；记进现金 300\.00 元/);
+    assert.match(t, /逐日流水 模拟盘 2 个交易日 · 点一行看那一天的账本/);
+    assert.match(t, /交易日 总资产 当日盈亏 仓位 持有 买入 卖出 没买成 分红 风控 次日上限/);
+    assert.match(t, /2026-12-03 167,321 -1,832 -1\.08% 17\.5% 1 0 1 1 300\.00 1 0 成 不开新仓 2026-12-02 169,153/, "新的一天在上");
+    assert.match(t, /2026-12-03 这一天 卖出 文投控股 600715 2\.74 × 6200 -3,962 断板卖出.*分红 冰山冷热.*风控 风控 1：账户自峰值回撤 ≥ 10%.*没买成 1 只：九阳股份/);
   });
 });
 

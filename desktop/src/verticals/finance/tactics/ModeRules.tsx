@@ -84,10 +84,15 @@ export function ModeRules({ mode, onEdit, busy }: { mode: ModeView; onEdit?: () 
       </div>
 
       <div className="border-t border-line px-3 py-2">
-        <p className="text-caption text-2">风控规则 <span className="text-3">每天收盘后判，下一个交易日执行</span></p>
-        {riskLines.length ? <ul className="mt-1 space-y-0.5 text-body leading-6 text-1">{riskLines.map((r) => <li key={r.section}><span className="mr-2 text-caption text-3">{r.section}</span>{r.text.replace(/^每天收盘后判，/, "")}</li>)}</ul>
+        <p className="text-caption text-2">风控规则 <span className="text-3">收盘后判的下一个交易日执行；盘中判的在那一刻按当时的价格估算账户读数，当场执行</span></p>
+        {riskLines.length ? <ul className="mt-1 space-y-0.5 text-body leading-6 text-1">{riskLines.map((r) => <li key={r.section}><span className="mr-2 text-caption text-3">{r.section}</span>{r.text}</li>)}</ul>
           : <p className="mt-1 text-caption text-3">没有风控规则。</p>}
         {hasDrawdownRule(spec) && <Notice className="mt-2 text-caption text-2">{RISK_TRAP_NOTE}</Notice>}
+      </div>
+
+      <div className="border-t border-line px-3 py-2">
+        <p className="text-caption text-2">开仓判定 <span className="text-3">把每天收盘后的大盘读数按固定公式折成情绪指数、多空日、开仓打分和风险档</span></p>
+        <p className="mt-1 text-body leading-6 text-1">{line("开仓判定") ?? (spec.open_gate ? "配了开仓判定（规则文字没读到）" : "没有配。账本和次日计划里的开仓读数按默认公式算，只列出来，不影响开仓。")}</p>
       </div>
       <div className="space-y-0.5 border-t border-line px-3 py-2 text-caption leading-5 text-3">
         {line("名额") && <p>{line("名额")}</p>}

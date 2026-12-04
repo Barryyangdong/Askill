@@ -29,7 +29,7 @@ const REPORT: ModeReport = {
     panel: { first: "2026-04-03", last: "2026-12-03", days: 164 }, missing_dates: [], pool_snapshot_days: { count: 8, first: "2026-11-23", note: "更早的日子取不回来。" },
     costs: { commission_bps: 2.5, slippage_pct: 0.1, ex_right: "adjust", note: "佣金按成交金额单边计。", capital: 200000 }, notes: ["回测起点之前只有 39 个面板日可以预热"],
   },
-  mode: {}, rules_text: [],
+  mode: { strategies: [{ tactic: { fill: { at: "open" } } }, { tactic: { fill: { at: "close" } } }] }, rules_text: [],
   rules: [{ section: "战法 1", text: "首板：每只 2 成；一直启用" }, { section: "仓位档位", text: "涨停家数 ≥ 60 家 → 8 成；都不满足 → 6 成" }, { section: "风控 1", text: "账户当日盈亏 ≤ -3% → 接下来 2 个交易日不开新仓" }],
   stats: { ...stats(), holding: 5 },
   capital: {
@@ -112,7 +112,7 @@ test("模式报告：头部、模式配置、资金、单笔统计、仓位影�
     assert.match(t, /模式配置 v2 · 只读，3 行/);
     assert.match(t, /仓位档位 涨停家数 ≥ 60 家 → 8 成；都不满足 → 6 成/);
     // 资金
-    assert.match(t, /初始资金 200,000 期末资金 115,210 累计收益 -42\.40% 盈亏 -84,790 最大回撤 -49\.37% 110,665 元 已了结盈亏 -85,216 持仓浮动盈亏 \+425 还在持有 5 笔 空仓日 27 天 占 21\.6%/);
+    assert.match(t, /初始资金 200,000 期末资金 115,210 累计收益 -42\.40% 盈亏 -84,790 最大回撤 -49\.37% 110,665 元 已了结盈亏 -85,216 持仓浮动盈亏 \+425 还在持有 5 笔 现金分红 没有数 这份报告是旧口径，没有单独记分红 空仓日 27 天 占 21\.6%/);
     assert.match(t, /单笔统计/);
     // 仓位影响
     assert.match(t, /仓位影响/);
@@ -140,9 +140,11 @@ test("模式报告：头部、模式配置、资金、单笔统计、仓位影�
     assert.match(t, /样本明细 进了各战法每天前几只的 5 条/);
     assert.match(t, /导出 CSV/);
     assert.match(t, /全部 5 计入统计 2 还在持有 1 空仓未买 1 额度不足未买 1/);
-    assert.match(t, /通富微电 002156 首板 计入统计 2026-06-04 70\.08 17\.5% 2026-06-05 70\.73 断板卖出 \+0\.82% \+289/);
-    assert.match(t, /冰山冷热 000530 首板 还在持有，没有了结 2026-06-04 70\.08 17\.5% 还在持有 — \+2\.41% 浮动 \+690/);
-    assert.match(t, /九阳股份 002242 首板 空仓未买（仓位档位为 0，或风控禁止开新仓） 没买进 — — — — —/);
+    assert.match(t, /事件日 股票 题材 战法 去向 买入 买入时间 仓位 卖出 卖出原因 收益 盈亏/);
+    assert.match(t, /通富微电 002156 — 首板 计入统计 2026-06-04 70\.08 开盘 17\.5% 2026-06-05 70\.73 断板卖出 \+0\.82% \+289/);
+    assert.match(t, /冰山冷热 000530 — 首板 还在持有，没有了结 2026-06-04 70\.08 开盘 17\.5% 还在持有 — \+2\.41% 浮动 \+690/);
+    assert.match(t, /九阳股份 002242 — 首板 空仓未买（仓位档位为 0，或风控禁止开新仓） 没买进 — — — — — —/);
+    assert.doesNotMatch(t, /分钟数据覆盖/);
     assert.match(html, /title="点一行看这只股票"/);
     assert.match(html, /<tbody[^>]*tabindex="0"[^>]*data-row-nav=""/);
     assert.match(t, /点一下表格后： J K 上下移动， Enter 打开这只股票/);
@@ -156,6 +158,42 @@ test("模式报告：头部、模式配置、资金、单笔统计、仓位影�
     assert.match(t, /历史统计不代表未来收益，不构成投资建议。 这是这套规则在历史上的确定性结果：虚拟账户，不是真实成交，不给目标价，也不是买卖信号。/);
     assert.match(t, /初始资金 200,000 · 佣金万 2\.5（单边）· 滑点 0\.1%/);
     assert.doesNotMatch(t, /建议买入|建议卖出|推荐买/);
+  });
+});
+
+test("模式报告的分红和区间后跟踪：现金分红一格和明细；已了结、浮动记到哪天；对账用区间后跟踪的总盈亏并写明口径；盘中买点的明细", async () => {
+  await withRenderer(async (r) => {
+    const { ModeReportView } = await r.load("/src/verticals/finance/tactics/ModeReportView.tsx");
+    const rep = {
+      ...REPORT,
+      mode: { strategies: [{ tactic: { fill: { at: "intraday" }, buy_groups: [{ name: "竞价弱转强", items: [] }] } }], risk: [{ when: "intraday", at: 1030, conditions: [], action: "clear_all" }] },
+      capital: { ...REPORT.capital, dividends: 184, dividend_log: [{ date: "2026-07-10", code: "600519", name: "贵州茅台", cash: 184, bonus_shares: 0, per10_cash: 230, per10_shares: 0, shares_after: 8 }],
+        tracked: { through: "2026-12-08", days: 3, final: 116000, pnl: REPORT.capital.realized_pnl + REPORT.capital.float_pnl, total_return_pct: -42, still_holding: 1, curve: [], note: "" } },
+      funnel: { ...REPORT.funnel, items: [...REPORT.funnel.items, { id: "no_minute", label: "缺分钟数据（买入日这只股票不在分钟池，或分钟线还没回补到那天）", count: 4 }, { id: "no_trigger", label: "盘中买点没有触发", count: 9 }] },
+      risk_log: [{ date: "2026-07-03", rule: 0, action: "clear_all", sell: ["600519"], when: "intraday", at: 1030 }, { date: "2026-07-04", rule: 1, action: "sell_matched", sell: ["000001"] }],
+    } as unknown as ModeReport;
+    const rows = [{ ...SAMPLES[0]!, strategy: 0, buy_time: 933, buy_group: 0, buy_time_text: "09:33", buy_group_text: "第 1 组「竞价弱转强」", theme_text: "有色金属概念、锗" }];
+    const t = textOf(await render(r, createElement(ModeReportView, { record: record({ report: rep }), samplesFirst: samplePage(rows) })));
+    assert.match(t, /已了结盈亏 -85,216 记到 2026-12-08 持仓浮动盈亏 \+425 还在持有 5 笔，记到 2026-12-08 现金分红 184 1 笔，已记进现金，不扣红利税/);
+    assert.match(t, /区间后跟踪 区间到 2026-12-03 为止；之后不再选股，已经选出的候选和没卖掉的持仓接着记到 2026-12-08（3 个交易日），到那天还有 1 只没卖。/);
+    assert.match(t, /记到 2026-12-08 的总盈亏 -84,790\.\d\d（-42\.00%）；已了结 -85,215\.\d\d 加浮动 \+425\.\d\d 等于 -84,790\.\d\d，对账用这个数，不用期末资金减初始资金。/);
+    assert.match(t, /期末资金 115,210、累计收益、资金曲线和最大回撤只算到 2026-12-03。/);
+    assert.doesNotMatch(t, /对不上/);
+    assert.match(t, /现金分红和送转明细（ 1 笔） 2026-07-10 贵州茅台 600519 ：每 10 股派 230 元；记进现金 184\.00 元/);
+    assert.match(t, /2026-07-03 风控 1（盘中 10:30） · 清仓，卖出 1 只 2026-07-04 风控 2 · 卖出满足条件的持仓，卖出 1 只/);
+    assert.match(t, /分钟数据覆盖 这次回测用到了 1 分钟线 买入日缺分钟数据： 4 笔 不顺延、不计入统计 盘中买点没触发： 9 笔/);
+    assert.match(t, /事件日 股票 题材 战法 去向 买入 买入时间 触发的买点组 仓位/);
+    assert.match(t, /有色金属概念、锗 首板 计入统计 2026-06-04 70\.08 09:33 第 1 组「竞价弱转强」 17\.5%/);
+    // 对不上就写明不可信
+    // 区间就结束在面板最后一天：不往后跟踪，写成对账口径
+    const { trackedText } = await r.load("/src/verticals/finance/tactics/modeReportModel.ts");
+    const flat = trackedText({ ...rep.capital, tracked: { ...rep.capital.tracked!, days: 0, through: rep.header.range.end } }, rep.header.range.end)!;
+    assert.equal(flat.title, "对账口径");
+    const cents = trackedText({ ...rep.capital, tracked: { ...rep.capital.tracked!, days: 0, pnl: rep.capital.realized_pnl + rep.capital.float_pnl - 0.04 } }, rep.header.range.end)!;
+    assert.match(cents.lines.join(""), /相差 0\.04 元来自逐笔金额的四舍五入/);
+    assert.match(flat.lines.join(""), /面板上没有更晚的交易日，不往后跟踪；还有 1 只没卖.*就是期末资金减初始资金/);
+    const bad = { ...rep, capital: { ...rep.capital, tracked: { ...rep.capital.tracked!, pnl: 1 } } } as ModeReport;
+    assert.match(textOf(await render(r, createElement(ModeReportView, { record: record({ report: bad }), samplesFirst: samplePage(rows) }))), /已了结加浮动和区间后跟踪的总盈亏对不上/);
   });
 });
 
@@ -179,7 +217,7 @@ test("模式报告的对比上一次：资金和统计格写上次的值和差�
     const fullHtml = await render(r, createElement(ModeReportView, { record: record({ previous_report: PREV_REPORT as any }), defaultCompare: true }));
     const f = textOf(fullHtml);
     assert.doesNotMatch(f, /上一次的报告文件读不到/);
-    assert.match(f, /已了结盈亏 -85,216 上次 -71,000 ↓14,216 持仓浮动盈亏 \+425 还在持有 5 笔 上次 \+1,000 ↓575 空仓日 27 天 占 21\.6% 上次 20 天 ↑7/);
+    assert.match(f, /已了结盈亏 -85,216 上次 -71,000 ↓14,216 持仓浮动盈亏 \+425 还在持有 5 笔 上次 \+1,000 ↓575 现金分红 没有数 这份报告是旧口径，没有单独记分红 上次 没有数 没法比 空仓日 27 天 占 21\.6% 上次 20 天 ↑7/);
     assert.match(f, /空仓未买 180 仓位档位为 0，或风控禁止开新仓 上次 200 ↓20/);
     assert.match(f, /同刻被挤掉 70 同一时刻候选多于空余名额 上次 60 ↑10/);
     assert.match(f, /风控触发 16 次 上次 10 ↑6 空仓日占比 21\.6% 上次 16\.0% ↑5\.60/);
