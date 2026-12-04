@@ -54,7 +54,7 @@ test("资金流面板：自动时写明实际用了东财哪条路、腾讯为�
   await withRenderer(async (r) => {
     const t = await flowPanel(r, view({}));
     assert.match(t, /自动 · 东财（按题材汇总）（东财数据页转发） · 2026-12-04 · 2 个题材/);
-    assert.match(t, /腾讯 不可用（HTTP 502），东财 push2 冷却中（HTTP 502），东财数据页转发 已用/);
+    assert.match(t, /腾讯不可用：HTTP 502；东财 push2冷却中：HTTP 502；东财数据页转发已用/);
     assert.match(t, /今天换过源：10:42 腾讯→东财/);
     assert.match(t, /取到 5663 只的主力净额/);
     assert.match(t, /自动（腾讯 → 东财）/, "下拉里有自动");
@@ -71,7 +71,7 @@ test("triedText：只有一个源且用上了时不写；fallbackNote：都正�
     assert.equal(triedText({ tried: [{ source: "tencent", label: "腾讯", state: "used", reason: null }], switches: [] }), null);
     assert.equal(fallbackNote([{ source: "tencent", label: "腾讯", state: "used", reason: null }, { source: "em_push2", label: "东财 push2", state: "skipped", reason: null }]), null);
     assert.equal(fallbackNote([{ source: "local", label: "本机", state: "failed", reason: "成分股攒的分钟点不到 30 个" }, { source: "tencent", label: "腾讯", state: "used", reason: null }]),
-      "本机不可用（成分股攒的分钟点不到 30 个），已用腾讯");
+      "本机不可用：成分股攒的分钟点不到 30 个；已用腾讯");
     assert.equal(fallbackNote(undefined), null);
   });
 });

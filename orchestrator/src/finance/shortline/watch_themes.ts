@@ -35,7 +35,7 @@ import {
   aggregateThemes, divergentThemes, limitStateOf, mainThemeOf, symbolOf, mainlineOf, marketBreadth, quoteMap, rolesOf, strongestThemes, themeDayCount, themeHistory, themeMembers, todays, withGrades,
   type DayRow, type LadderInfo, type LimitState, type MarketBreadth, type PanelDay, type QuoteMap, type ThemeDay, type ThemeMembers, type ThemeStat,
 } from "./theme_calc.ts";
-import { cooling, describeRecord, noteFallback, recordSource, runChain, sourceRecords, SOURCE_LABEL, IFACE_LABEL, type SourceId, type SourceRecord, type Tried } from "./source_fallback.ts";
+import { cooling, describeRecord, humanReason, noteFallback, recordSource, runChain, sourceRecords, SOURCE_LABEL, IFACE_LABEL, type SourceId, type SourceRecord, type Tried } from "./source_fallback.ts";
 import { applyEmMap, emCall, emMapFile, emMapRunning, emSummary, emSymbol, kickEmMap, readEmMap, type EmMap, type EmSummary } from "./theme_em_supplement.ts";
 import { ownThemeKline } from "./theme_kline.ts";
 import { kickUniverse, latestUniverse, resultOf, universeBuilding, universeError, universeFile, type RankResult, type ThemeDef, type Universe } from "./theme_universe.ts";
@@ -341,8 +341,9 @@ async function loadRank(ctx: ServiceContext, quoteDay: string, fetch: Fetch, sig
     if (failed(r.envelope) || !res?.boards?.length) throw new Error(failedNote(r.envelope) || "腾讯板块榜没取到");
     recordSource(ctx.dataRoot, "tencent", "board_rank", true, null, nowMs());
   } catch (e) {
-    if (!signal.aborted) recordSource(ctx.dataRoot, "tencent", "board_rank", false, e instanceof Error ? e.message : String(e), nowMs());
-    throw e;
+    const raw = e instanceof Error ? e.message : String(e);
+    if (!signal.aborted) recordSource(ctx.dataRoot, "tencent", "board_rank", false, raw, nowMs());
+    throw signal.aborted ? e : new Error(humanReason(raw) ?? "腾讯板块榜没取到");
   }
   const d = /^\d{14}$/.test(res.source_time ?? "") ? `${res.source_time.slice(0, 4)}-${res.source_time.slice(4, 6)}-${res.source_time.slice(6, 8)}` : "";
   if (!d) return { none: "板块行情时间没取到，不知道这份资金流是哪天的，先不用" };
@@ -367,7 +368,7 @@ async function loadAltFlow(ctx: ServiceContext, fetch: Fetch, signal: AbortSigna
         net_yuan: net, in_yuan: f("board_inflow_sina"), out_yuan: f("board_outflow_sina"), amount_yuan: null });
     }
   }
-  if (!rows.length) { recordSource(ctx.dataRoot, "sina", "board_rank", false, errors[0] ?? "板块资金流是空的"); throw new Error(errors[0] ?? "板块资金流是空的"); }
+  if (!rows.length) { const raw = errors[0] ?? "板块资金流是空的"; recordSource(ctx.dataRoot, "sina", "board_rank", false, raw); throw new Error(humanReason(raw) ?? raw); }
   recordSource(ctx.dataRoot, "sina", "board_rank", true);
   return { data: { date, rows } };
 }
@@ -412,7 +413,7 @@ interface SeriesResult { boards: { code: string; errors: Record<string, string>;
 async function loadSeries(ctx: ServiceContext, codes: string[], fetch: Fetch, signal: AbortSignal, nowMs: () => number = Date.now): Promise<{ data: SeriesRaw } | { none: string }> {
   const r = await fetch(ctx, { endpoint: "tx_board_series", args: { codes, parts: ["fund"] }, consistency: { mode: "fresh" }, signal });
   const res = resultOf<SeriesResult>(r.envelope);
-  if (failed(r.envelope) || !res) { recordSource(ctx.dataRoot, "tencent", "fund", false, failedNote(r.envelope) || "板块分钟资金流没取到", nowMs()); throw new Error(failedNote(r.envelope) || "板块分钟资金流没取到"); }
+  if (failed(r.envelope) || !res) { const raw = failedNote(r.envelope) || "板块分钟资金流没取到"; recordSource(ctx.dataRoot, "tencent", "fund", false, raw, nowMs()); throw new Error(humanReason(raw) ?? raw); }
   recordSource(ctx.dataRoot, "tencent", "fund", true, null, nowMs());
   const by = new Map<string, { time: string; net_yuan: number }[]>();
   let date = "";
@@ -718,9 +719,9 @@ function triedOf(dataRoot: string, chain: { source: SourceId; iface: "board_rank
   return chain.map(({ source, iface }) => {
     if (source === used) return { source, label: SOURCE_LABEL[source], state: "used" as const, reason: null };
     const c = cooling(dataRoot, source, iface, nowMs);
-    if (c) return { source, label: SOURCE_LABEL[source], state: "cooling" as const, reason: c.reason };
+    if (c) return { source, label: SOURCE_LABEL[source], state: "cooling" as const, reason: humanReason(c.reason) };
     const rec = sourceRecords(dataRoot).find((r) => r.source === source && r.iface === iface);
-    if (rec && !rec.ok) return { source, label: SOURCE_LABEL[source], state: "failed" as const, reason: rec.reason };
+    if (rec && !rec.ok) return { source, label: SOURCE_LABEL[source], state: "failed" as const, reason: humanReason(rec.reason) };
     return { source, label: SOURCE_LABEL[source], state: "skipped" as const, reason: used ? "排在前面的源取到了，没用到" : rec ? null : "还没试过" };
   });
 }
@@ -761,7 +762,7 @@ function flowData(ctx: ServiceContext, st: State, requested: FlowSource, c: Calc
     if (requested !== "auto") return { slot: (requested === "eastmoney" ? st.emFlow : st.rank) as Slot<unknown>, data: null };
     // 自动：两家都没取到时把两家的原因都写上（腾讯在前）；腾讯还在取、没失败过时就等腾讯
     if (!st.rank.reason && st.rank.inflight) return { slot: st.rank as Slot<unknown>, data: null };
-    const reasons = [st.rank.reason ? `腾讯：${st.rank.reason}` : null, st.emFlow.reason ? `东财：${st.emFlow.reason}` : !u ? "东财：题材名单还没有，没法按题材汇总" : st.emFlow.inflight ? "东财：正在取" : null].filter(Boolean);
+    const reasons = [st.rank.reason ? `腾讯：${humanReason(st.rank.reason)}` : null, st.emFlow.reason ? `东财：${humanReason(st.emFlow.reason)}` : !u ? "东财：题材名单还没有，没法按题材汇总" : st.emFlow.inflight ? "东财：正在取" : null].filter(Boolean);
     return { slot: { ...st.emFlow, reason: reasons.length ? reasons.join("；") : st.emFlow.reason } as Slot<unknown>, data: null };
   }
   if (use === "eastmoney") {
@@ -1080,7 +1081,7 @@ function dataSources(quotes: readonly MarketQuote[], quoteDay: string | null, u:
 }
 
 function sourcesStatus(dataRoot: string, nowMs: number): SourceStatusRow[] {
-  return sourceRecords(dataRoot).map((r: SourceRecord) => ({ source: r.source, source_label: SOURCE_LABEL[r.source], iface: r.iface, iface_label: IFACE_LABEL[r.iface], ok: r.ok, at: r.at, reason: r.reason,
+  return sourceRecords(dataRoot).map((r: SourceRecord) => ({ source: r.source, source_label: SOURCE_LABEL[r.source], iface: r.iface, iface_label: IFACE_LABEL[r.iface], ok: r.ok, at: r.at, reason: humanReason(r.reason),
     cool_until: r.cool_until && Date.parse(r.cool_until) > nowMs ? r.cool_until : null, fallback_to: r.fallback_to ? SOURCE_LABEL[r.fallback_to] : null, text: describeRecord(r, nowMs) }));
 }
 
@@ -1268,7 +1269,7 @@ async function detailSeries(ctx: ServiceContext, codes: { tx: string | null; em:
     const ask: Part[] = [];
     for (const p of left) {
       const c = cooling(ctx.dataRoot, step.source, PART_IFACE[p], nowMs);
-      if (c) { tried[p].push({ source: step.source, label: SOURCE_LABEL[step.source], state: "cooling", reason: c.reason }); why[p] = `${SOURCE_LABEL[step.source]}在冷却：${c.reason ?? ""}`; }
+      if (c) { const cr = humanReason(c.reason); tried[p].push({ source: step.source, label: SOURCE_LABEL[step.source], state: "cooling", reason: cr }); why[p] = `${SOURCE_LABEL[step.source]}在冷却：${cr ?? ""}`; }
       else ask.push(p);
     }
     if (!ask.length) continue;
@@ -1280,7 +1281,7 @@ async function detailSeries(ctx: ServiceContext, codes: { tx: string | null; em:
       if (!board) err = failedNote(r.envelope) || "序列没取到";
     } catch (e) {
       if (signal.aborted) throw e;
-      err = e instanceof Error ? e.message.slice(0, 120) : "序列没取到";
+      err = e instanceof Error ? e.message.slice(0, 600) : "序列没取到";
     }
     for (const p of ask) {
       if (board?.[p]) {
@@ -1289,8 +1290,9 @@ async function detailSeries(ctx: ServiceContext, codes: { tx: string | null; em:
         tried[p].push({ source: step.source, label: SOURCE_LABEL[step.source], state: "used", reason: null });
         for (const f of failedBy[p] ?? []) noteFallbackSafe(ctx.dataRoot, f, PART_IFACE[p], step.source, nowMs);
       } else {
-        const r = board?.errors[p] ?? err ?? "没取到";
-        recordSource(ctx.dataRoot, step.source, PART_IFACE[p], false, r, nowMs);
+        const raw = board?.errors[p] || err || "没取到";
+        recordSource(ctx.dataRoot, step.source, PART_IFACE[p], false, raw, nowMs);
+        const r = humanReason(raw) ?? "没取到";
         tried[p].push({ source: step.source, label: SOURCE_LABEL[step.source], state: "failed", reason: r });
         (failedBy[p] ??= []).push(step.source);
         why[p] = `${SOURCE_LABEL[step.source]}：${r}`;

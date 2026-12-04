@@ -123,7 +123,7 @@ export function fallbackNote(tried: readonly TriedSource[] | undefined): string 
   const bad = (tried ?? []).filter(t => t.state === "failed" || t.state === "cooling");
   if (!bad.length) return null;
   const used = (tried ?? []).find(t => t.state === "used");
-  return `${bad.map(t => `${t.label}${t.state === "cooling" ? "冷却中" : "不可用"}${t.reason ? `（${t.reason}）` : ""}`).join("，")}${used ? `，已用${used.label}` : ""}`;
+  return `${bad.map(t => `${t.label}${t.state === "cooling" ? "冷却中" : "不可用"}${t.reason ? `：${t.reason}` : ""}`).join("；")}${used ? `；已用${used.label}` : ""}`;
 }
 
 // ---------------------------------------------------------------- 日 K

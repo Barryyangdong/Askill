@@ -23,6 +23,109 @@ export const IFACE_LABEL: Record<Iface, string> = {
 };
 export const COOLDOWN_MS = 5 * 60_000;
 
+// ---------------------------------------------------------------- 原因：给人看的中文
+
+const HOST_LABEL: [RegExp, string][] = [
+  [/push2his\.eastmoney\.com/, "东财历史行情接口"],
+  [/(?:\d+\.)?push2(?:delay)?\.eastmoney\.com/, "东财实时接口"],
+  [/data\.eastmoney\.com/, "东财数据页"],
+  [/datacenter(?:-web)?\.eastmoney\.com/, "东财数据中心"],
+  [/eastmoney\.com/, "东财"],
+  [/gtimg\.cn|qq\.com/, "腾讯行情接口"],
+  [/sina\.(?:com\.cn|cn)|sinajs\.cn/, "新浪行情接口"],
+];
+/** 一段原始错误归成一类问题：what 是给人看的说法，detail 进括号，blocked = 像是被拦（403 / 502 / 连接被断开） */
+function problemOf(t: string): { what: string; detail: string | null; blocked: boolean } | null {
+  const proc = /取数进程超时\((\d+)\s*秒\)/.exec(t);
+  if (proc) return { what: `取数超过 ${proc[1]} 秒被停止`, detail: null, blocked: false };
+  const http = /HTTP\s*(\d{3})\b/i.exec(t);
+  if (http) {
+    const code = http[1]!;
+    if (["403", "451", "502"].includes(code)) return { what: "拒绝访问", detail: `HTTP ${code}`, blocked: true };
+    if (code === "429") return { what: "限流", detail: "HTTP 429", blocked: false };
+    return { what: "返回错误", detail: `HTTP ${code}`, blocked: false };
+  }
+  if (/RemoteDisconnected|Connection aborted|ConnectionReset|reset by peer|ECONNRESET/i.test(t)) return { what: "连不上", detail: "连接被对方断开", blocked: true };
+  if (/ECONNREFUSED|Connection refused/i.test(t)) return { what: "连不上", detail: "拒绝连接", blocked: true };
+  if (/Name or service not known|getaddrinfo|ENOTFOUND|NameResolution/i.test(t)) return { what: "连不上", detail: "域名解析失败", blocked: false };
+  if (/timed out|Timeout|ETIMEDOUT/i.test(t)) return { what: "响应超时", detail: null, blocked: false };
+  if (/SSLError|CERTIFICATE|certificate verify/i.test(t)) return { what: "连不上", detail: "加密连接出错", blocked: false };
+  return null;
+}
+const hostLabel = (t: string): string | null => {
+  const m = /(?:host=['"]?)?((?:[a-z0-9-]+\.)+(?:com\.cn|com|cn))/i.exec(t);
+  return m ? HOST_LABEL.find(([re]) => re.test(m[1]!.toLowerCase()))?.[1] ?? null : null;
+};
+const RAW_HINT = /Error\b|Exception|Traceback|Timeout|timed out|\bHTTP\s*\d{3}|errno|ECONN|ETIMEDOUT|RemoteDisconnected|Connection aborted|取数进程超时/i;
+/** 还带着原始错误吗：中文括号里的「（HTTP 502）」这类是已经转过的说明，不算 */
+const isRaw = (t: string) => RAW_HINT.test(t.replace(/（[^）]*）/g, ""));
+const PREFIX = /^\s*(腾讯|东财 push2|东财数据页转发|新浪|本机聚合|东财)\s*[：:]\s*/;
+
+/** 一段（同一个来源）的原始错误：按主机分段，各段归类，同一主机标签的合成一句 */
+function humanBody(body: string): string {
+  const segs = body.split(/;(?=\s*(?:[a-z0-9-]+\.)+(?:com|cn))/i);
+  const groups = new Map<string, { label: string | null; whats: string[]; details: string[]; n: number; blocked: boolean; sameAll: boolean }>();
+  for (const seg of segs) {
+    const p = problemOf(seg);
+    if (!p) continue;
+    const label = hostLabel(seg);
+    const k = label ?? "";
+    const g = groups.get(k) ?? { label, whats: [], details: [], n: 0, blocked: false, sameAll: true };
+    if (g.n && (g.whats[0] !== p.what || (g.details[0] ?? null) !== p.detail)) g.sameAll = false;
+    if (!g.whats.includes(p.what)) g.whats.push(p.what);
+    if (p.detail && !g.details.includes(p.detail)) g.details.push(p.detail);
+    g.n++; g.blocked ||= p.blocked;
+    groups.set(k, g);
+  }
+  if (!groups.size) {
+    const rest = body.replace(/\b[A-Za-z_.]*(?:Error|Exception|Timeout)\s*:\s*/g, "").replace(/\(\s*['"(].*$/, "")
+      .replace(/\b(?:[a-z0-9-]+\.)+[a-z]{1,6}\b/gi, "").replace(/^\s*(?:eastmoney|tencent|sina|ths|baidu)\s+/i, "")
+      .replace(/[\s:：;；,，]+$/, "").replace(/\s+/g, " ").trim();
+    // 剩下的没有中文说明（多半是源站改了格式、程序读不出）：不把英文异常摆上页面
+    if (!/[\u4e00-\u9fff]/.test(rest)) return "源站返回的数据读不出（多半是源站改了格式，原始报错在日志里）";
+    return rest.slice(0, 120);
+  }
+  return [...groups.values()].map((g) => {
+    const extra = [...g.details, ...(g.n > 1 && g.sameAll ? [`${g.n} 台主机都一样`] : [])];
+    const hint = g.blocked && g.label?.startsWith("东财") ? "，多半是本机网络出口不在大陆" : "";
+    return `${g.label ?? ""}${g.whats.join(" / ")}${extra.length ? `（${extra.join("，")}）` : ""}${hint}`;
+  }).join("；");
+}
+
+/**
+ * 源站失败的原始原因（Python 异常、HTTP 码、超时）→ 给人看的一句中文。所有源状态的原因都过这一道（记录、候补列表、体检、页面）。
+ * 已经是中文说明的原样返回；「东财 push2：…；东财数据页转发：…」这种候补拼起来的逐段转。原始文本由 recordSource 写进日志（source-errors.log），不上页面。
+ */
+export function humanReason(raw: string | null | undefined): string | null {
+  if (raw === null || raw === undefined) return null;
+  const text = String(raw).replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  if (!isRaw(text)) return text.slice(0, 240);
+  const chunks = text.split(/[；;](?=\s*(?:腾讯|东财 push2|东财数据页转发|新浪|本机聚合|东财)\s*[：:])/);
+  return chunks.map((c) => {
+    const pm = PREFIX.exec(c);
+    let body = pm ? c.slice(pm[0].length) : c;
+    const cool = /[；;]?\s*冷却到 (\d{1,2}:\d{2})\s*$/.exec(body);
+    if (cool) body = body.slice(0, cool.index);
+    // 「这次没取到：」这类中文引子留着
+    const lead = /^([^A-Za-z]{1,12}?[：:])\s*(?=.*(?:Error|HTTP|取数进程|timed out|Timeout))/.exec(body);
+    if (lead) body = body.slice(lead[0].length);
+    const out = lead || PREFIX.test(body) ? humanReason(body) ?? "" : isRaw(body) ? humanBody(body) : body.trim();
+    return `${pm ? `${pm[1]}：` : ""}${lead ? lead[1] : ""}${out}${cool ? `；冷却到 ${cool[1]}` : ""}`;
+  }).join("；").slice(0, 240);
+}
+
+/** 原始原因写进日志（不上页面）：每行一条，超过 512KB 时只留后一半 */
+export const errorLogFile = (dataRoot: string) => path.join(dataRoot, "shortline", "source-errors.log");
+function logRaw(dataRoot: string, source: SourceId, iface: Iface, raw: string, nowMs: number): void {
+  try {
+    const f = errorLogFile(dataRoot);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    try { const st = fs.statSync(f); if (st.size > 512 * 1024) { const keep = fs.readFileSync(f, "utf8").slice(-256 * 1024); fs.writeFileSync(f, keep.slice(keep.indexOf("\n") + 1), { mode: 0o600 }); } } catch { /* 还没有日志 */ }
+    fs.appendFileSync(f, `${new Date(nowMs).toISOString()}\t${source}\t${iface}\t${raw.replace(/\s+/g, " ").slice(0, 2000)}\n`, { mode: 0o600 });
+  } catch { /* 日志写不进去不影响取数 */ }
+}
+
 export interface SourceRecord {
   source: SourceId; iface: Iface;
   ok: boolean;
@@ -82,9 +185,10 @@ export function recordSource(dataRoot: string, source: SourceId, iface: Iface, o
   const s = storeOf(dataRoot);
   const prev = merged(s).get(keyOf(source, iface));
   const at = new Date(nowMs).toISOString();
+  if (!ok && reason && humanReason(reason) !== reason) logRaw(dataRoot, source, iface, reason, nowMs);
   const rec: SourceRecord = ok
     ? { source, iface, ok: true, at, reason: null, fails: 0, last_ok_at: at, cool_until: null, fallback_to: null }
-    : { source, iface, ok: false, at, reason: (reason ?? "原因不明").slice(0, 200), fails: (prev && !prev.ok ? prev.fails : 0) + 1, last_ok_at: prev?.last_ok_at ?? null,
+    : { source, iface, ok: false, at, reason: humanReason(reason) ?? "原因不明", fails: (prev && !prev.ok ? prev.fails : 0) + 1, last_ok_at: prev?.last_ok_at ?? null,
       cool_until: new Date(nowMs + COOLDOWN_MS).toISOString(), fallback_to: null };
   s.mem.set(keyOf(source, iface), rec);
   s.dirty = true;
@@ -117,12 +221,12 @@ const hm = (iso: string | null) => {
   return new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
 };
 
-/** 给人看的一行：「东财 push2 · 逐只主力净额：不可用（HTTP 502），12:03 起冷却到 12:08；已改用东财数据页转发」 */
+/** 给人看的一行：「东财 push2 · 逐只主力净额：不可用，东财实时接口拒绝访问（HTTP 502），多半是本机网络出口不在大陆；12:03 起冷却到 12:08；已改用东财数据页转发」 */
 export function describeRecord(r: SourceRecord, nowMs = Date.now()): string {
   const head = `${SOURCE_LABEL[r.source]} · ${IFACE_LABEL[r.iface]}`;
   if (r.ok) return `${head}：可用（${hm(r.at)} 取到）`;
-  const cool = r.cool_until && Date.parse(r.cool_until) > nowMs ? `，${hm(r.at)} 起冷却到 ${hm(r.cool_until)}` : `，${hm(r.at)} 那次没取到`;
-  return `${head}：不可用（${r.reason ?? "原因不明"}）${cool}${r.fallback_to ? `；已改用${SOURCE_LABEL[r.fallback_to]}` : ""}`;
+  const cool = r.cool_until && Date.parse(r.cool_until) > nowMs ? `；${hm(r.at)} 起冷却到 ${hm(r.cool_until)}` : `；${hm(r.at)} 那次没取到`;
+  return `${head}：不可用，${humanReason(r.reason) ?? "原因不明"}${cool}${r.fallback_to ? `；已改用${SOURCE_LABEL[r.fallback_to]}` : ""}`;
 }
 
 // ---------------------------------------------------------------- 按顺序试
@@ -144,7 +248,7 @@ export class SourceStepError extends Error {
   readonly errors: Partial<Record<SourceId, string>>;
   constructor(message: string, errors: Partial<Record<SourceId, string>>) { super(message); this.errors = errors; }
 }
-const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 160) || "原因不明";
+const why = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 600) || "原因不明";
 
 /**
  * 按顺序试几步：冷却中的源跳过（写明还冷却到几点），一步成功就停；成功的源记成功，失败的记失败并进冷却，
@@ -158,7 +262,7 @@ export async function runChain<T>(dataRoot: string, iface: Iface, steps: Step<T>
     const allowed: SourceId[] = [];
     for (const s of step.sources) {
       const c = cooling(dataRoot, s, iface, nowMs());
-      if (c) tried.push({ source: s, label: SOURCE_LABEL[s], state: "cooling", reason: `${c.reason ?? "上次没取到"}；冷却到 ${hm(c.cool_until)}` });
+      if (c) tried.push({ source: s, label: SOURCE_LABEL[s], state: "cooling", reason: `${humanReason(c.reason) ?? "上次没取到"}；冷却到 ${hm(c.cool_until)}` });
       else allowed.push(s);
     }
     if (!allowed.length) continue;
@@ -167,8 +271,9 @@ export async function runChain<T>(dataRoot: string, iface: Iface, steps: Step<T>
     catch (e) {
       const errs = e instanceof SourceStepError ? e.errors : {};
       for (const s of allowed) {
-        const r = errs[s] ?? why(e);
-        recordSource(dataRoot, s, iface, false, r, nowMs());
+        const r0 = errs[s] ?? why(e);
+        recordSource(dataRoot, s, iface, false, r0, nowMs());
+        const r = humanReason(r0) ?? "原因不明";
         tried.push({ source: s, label: SOURCE_LABEL[s], state: "failed", reason: r });
         failedSources.push(s);
       }
@@ -177,7 +282,7 @@ export async function runChain<T>(dataRoot: string, iface: Iface, steps: Step<T>
     for (const [s, r] of Object.entries(res.errors ?? {}) as [SourceId, string][]) {
       if (!allowed.includes(s)) continue;
       recordSource(dataRoot, s, iface, false, r, nowMs());
-      tried.push({ source: s, label: SOURCE_LABEL[s], state: "failed", reason: r });
+      tried.push({ source: s, label: SOURCE_LABEL[s], state: "failed", reason: humanReason(r) });
       failedSources.push(s);
     }
     if ("none" in res) {

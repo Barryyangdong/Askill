@@ -22,7 +22,7 @@ import path from "node:path";
 import { fetchEndpoint, type ServiceContext } from "../../service.ts";
 import { failedNote } from "../schedule.ts";
 import { writePrivateJson } from "./monitor_state.ts";
-import { runChain, SourceStepError, type SourceId } from "./source_fallback.ts";
+import { humanReason, runChain, SourceStepError, type SourceId } from "./source_fallback.ts";
 import { assignParent, conceptExcluded, resultOf, type ThemeDef, type Universe, type UniverseFetch } from "./theme_universe.ts";
 import { watchConfig, type WatchConfig } from "./watch_config.ts";
 
@@ -67,7 +67,7 @@ export function readEmMap(dataRoot: string): EmMap {
   } catch { return EMPTY(); }
 }
 export const emSummary = (m: EmMap): EmSummary => ({ date: m.date, updated_at: m.updated_at, route: m.route, mapped: Object.keys(m.map).length, extra: Object.keys(m.extra).length,
-  patched: Object.keys(m.patched).length, conflicts: m.conflicts.length, error: m.error, tried_at: m.tried_at });
+  patched: Object.keys(m.patched).length, conflicts: m.conflicts.length, error: humanReason(m.error), tried_at: m.tried_at });
 
 /** 名字归一：全角括号换半角，去掉末尾的罗马数字、「概念股 / 概念 / 板块」，转小写 */
 export function normName(n: string): string {
@@ -131,7 +131,7 @@ export function applyEmMap(base: Universe, m: EmMap, cfg: WatchConfig["universe"
     ...u, themes, excluded, counts: countsOf(themes, u.stocks),
     sources: { ...(u.sources ?? {}), eastmoney: { ...emSummary(m), rule: EM_MAP_RULE, conflicts: m.conflicts, retired: [...m.retired, ...retired.map((r) => ({ ...r, why: "腾讯有了同名概念，用腾讯的", at: u.date }))],
       patched: Object.entries(m.patched).map(([code, p]) => ({ code, em_code: p.em_code, em_name: p.em_name, added: p.added.length, as_of: p.as_of })),
-      note: m.date ? `东财成分是 ${m.date} 取的${m.error ? `；最近一次没取到（${m.error}），沿用这一份` : ""}` : m.error ? `东财还没取到过（${m.error}），名单只有腾讯这一份` : "东财还没补过，名单只有腾讯这一份" } },
+      note: m.date ? `东财成分是 ${m.date} 取的${m.error ? `；最近一次没取到：${humanReason(m.error)}；沿用这一份` : ""}` : m.error ? `东财还没取到过：${humanReason(m.error)}；名单只有腾讯这一份` : "东财还没补过，名单只有腾讯这一份" } },
   };
 }
 

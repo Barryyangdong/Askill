@@ -29,9 +29,9 @@ const SOURCE_ORDER: FlowSource[] = ["auto", "tencent", "eastmoney", "sina"];
 export function triedText(data: Pick<FlowData, "tried" | "switches">): string | null {
   const tried = data.tried ?? [];
   const parts = tried.filter(t => t.state !== "used" || tried.length > 1).map(t =>
-    t.state === "used" ? `${t.label} 已用` : t.state === "cooling" ? `${t.label} 冷却中${t.reason ? `（${t.reason}）` : ""}` : t.state === "failed" ? `${t.label} 不可用${t.reason ? `（${t.reason}）` : ""}` : `${t.label} 未用`);
+    t.state === "used" ? `${t.label}已用` : t.state === "cooling" ? `${t.label}冷却中${t.reason ? `：${t.reason}` : ""}` : t.state === "failed" ? `${t.label}不可用${t.reason ? `：${t.reason}` : ""}` : `${t.label}未用`);
   const sw = (data.switches ?? []).map(x => `${x.at} ${SOURCE_TEXT[x.from]}→${SOURCE_TEXT[x.to]}`);
-  const out = [parts.join("，"), sw.length ? `今天换过源：${sw.join("；")}` : ""].filter(Boolean).join("。");
+  const out = [parts.join("；"), sw.length ? `今天换过源：${sw.join("；")}` : ""].filter(Boolean).join("。");
   return out || null;
 }
 

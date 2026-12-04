@@ -11,7 +11,7 @@ import "../src/finance/register.ts";
 import type { ServiceContext } from "../src/service.ts";
 import type { MarketQuote } from "../src/finance/shortline/market_scan.ts";
 import {
-  COOLDOWN_MS, cooling, describeRecord, flushSourceStatus, recordSource, resetSourceStatus, runChain, sourceRecords, statusFile, SourceStepError,
+  COOLDOWN_MS, cooling, describeRecord, errorLogFile, flushSourceStatus, humanReason, recordSource, resetSourceStatus, runChain, sourceRecords, statusFile, SourceStepError,
 } from "../src/finance/shortline/source_fallback.ts";
 import { applyEmMap, emMapFile, emSymbol, normName, readEmMap, refreshEmMap, resetEmMap, stripEm } from "../src/finance/shortline/theme_em_supplement.ts";
 import { ownThemeKline, resetThemeKline, weightedDay } from "../src/finance/shortline/theme_kline.ts";
@@ -40,7 +40,7 @@ test("各源成败：失败进 5 分钟冷却，成功清掉；落盘给别的�
     assert.equal(cooling(ctx.dataRoot, "em_push2", "stock_flow", t0 + COOLDOWN_MS + 1), null, "过了 5 分钟可以再试");
     assert.equal(cooling(ctx.dataRoot, "em_push2", "quotes", t0), null, "按接口分开记");
     const r = sourceRecords(ctx.dataRoot)[0]!;
-    assert.equal(describeRecord(r, t0), "东财 push2 · 逐只主力净额：不可用（HTTP 502），12:03 起冷却到 12:08");
+    assert.equal(describeRecord(r, t0), "东财 push2 · 逐只主力净额：不可用，拒绝访问（HTTP 502）；12:03 起冷却到 12:08");
     // 另一个进程（清掉内存）照样读得到
     flushSourceStatus(ctx.dataRoot, t0);
     assert.ok(fs.existsSync(statusFile(ctx.dataRoot)));
@@ -49,6 +49,41 @@ test("各源成败：失败进 5 分钟冷却，成功清掉；落盘给别的�
     recordSource(ctx.dataRoot, "em_push2", "stock_flow", true, null, t0 + 2000);
     assert.equal(cooling(ctx.dataRoot, "em_push2", "stock_flow", t0 + 3000), null, "成功清掉冷却");
     assert.match(describeRecord(sourceRecords(ctx.dataRoot)[0]!, t0 + 3000), /东财 push2 · 逐只主力净额：可用（12:03 取到）/);
+  } finally { clean(ctx); }
+});
+
+test("源状态原因一律转成给人看的中文：Python 异常、HTTP 码、超时都不原样上页面；原始文本只进日志", () => {
+  const cases: [string, string][] = [
+    ["RuntimeError: push2delay.eastmoney.com HTTP 502;push2.eastmoney.com HTTP 502", "东财实时接口拒绝访问（HTTP 502，2 台主机都一样），多半是本机网络出口不在大陆"],
+    ["RuntimeError: push2delay.eastmoney.com HTTP 502;push2.eastmoney.com ConnectionError: ('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))",
+      "东财实时接口拒绝访问 / 连不上（HTTP 502，连接被对方断开），多半是本机网络出口不在大陆"],
+    ["eastmoney ValueError: 东财序列一样都没取到:RuntimeError: push2his.eastmoney.com ConnectionError: ('Connection aborted.', RemoteDisconnected('Remote end closed", "东财历史行情接口连不上（连接被对方断开），多半是本机网络出口不在大陆"],
+    ["取数进程超时(180 秒)已终止", "取数超过 180 秒被停止"],
+    ["东财 push2：取数进程超时(180 秒)已终止；冷却到 13:21；东财数据页转发：RuntimeError: data.eastmoney.com HTTP 403", "东财 push2：取数超过 180 秒被停止；冷却到 13:21；东财数据页转发：东财数据页拒绝访问（HTTP 403），多半是本机网络出口不在大陆"],
+    ["ReadTimeout: HTTPSConnectionPool(host='qt.gtimg.cn', port=443): Read timed out. (read timeout=10)", "腾讯行情接口响应超时"],
+    ["KeyError: 'data'", "源站返回的数据读不出（多半是源站改了格式，原始报错在日志里）"],
+    ["腾讯板块榜没取到", "腾讯板块榜没取到"],
+    // 旧版本截短后存下的：主机名被截断、没有 HTTP 码，只留中文那半句
+    ["eastmoney ValueError: 东财序列一样都没取到:RuntimeError: push2delay.eastmoney.co", "东财序列一样都没取到"],
+    ["东财 push2：拒绝访问（HTTP 502）；东财数据页转发：连不上", "东财 push2：拒绝访问（HTTP 502）；东财数据页转发：连不上"],
+  ];
+  for (const [raw, want] of cases) {
+    assert.equal(humanReason(raw), want, raw);
+    assert.equal(humanReason(want), want, "已经转过的再转一次不变");
+    assert.doesNotMatch(humanReason(raw)!, /Error|Exception|Remote|eastmoney\.com|gtimg/, "页面上不出英文异常和主机名");
+  }
+  assert.equal(humanReason(null), null);
+  const ctx = tmpCtx();
+  try {
+    const raw = "RuntimeError: push2delay.eastmoney.com HTTP 502;push2.eastmoney.com HTTP 502";
+    const rec = recordSource(ctx.dataRoot, "em_push2", "quotes", false, raw, at("13:28").getTime());
+    assert.equal(rec.reason, "东财实时接口拒绝访问（HTTP 502，2 台主机都一样），多半是本机网络出口不在大陆");
+    assert.equal(describeRecord(rec, at("13:29").getTime()), "东财 push2 · 全市场报价：不可用，东财实时接口拒绝访问（HTTP 502，2 台主机都一样），多半是本机网络出口不在大陆；13:28 起冷却到 13:33");
+    flushSourceStatus(ctx.dataRoot, at("13:28").getTime());
+    assert.doesNotMatch(fs.readFileSync(statusFile(ctx.dataRoot), "utf8"), /RuntimeError/, "状态文件里也是中文");
+    assert.match(fs.readFileSync(errorLogFile(ctx.dataRoot), "utf8"), /em_push2\tquotes\tRuntimeError: push2delay\.eastmoney\.com HTTP 502/, "原始异常留在日志");
+    // 旧版本写进状态文件的原始原因：读出来照样转
+    assert.match(describeRecord({ ...rec, reason: raw }, at("13:29").getTime()), /不可用，东财实时接口拒绝访问/);
   } finally { clean(ctx); }
 });
 
@@ -67,7 +102,7 @@ test("按顺序试：冷却中的跳过，一步失败换下一步，成功的�
     ];
     const r1 = await runChain(ctx.dataRoot, "minute", steps(false, true), () => now);
     assert.deepEqual([r1.data, r1.used, r1.tried.map((t) => `${t.source}:${t.state}`)], ["em", "em_relay", ["tencent:failed", "em_push2:failed", "em_relay:used"]]);
-    assert.match(describeRecord(sourceRecords(ctx.dataRoot).find((x) => x.source === "tencent")!, now), /腾讯 · 分时：不可用（HTTP 502）.*已改用东财数据页转发/);
+    assert.match(describeRecord(sourceRecords(ctx.dataRoot).find((x) => x.source === "tencent")!, now), /腾讯 · 分时：不可用，拒绝访问（HTTP 502）；10:00 起冷却到 10:05；已改用东财数据页转发/);
     // 两分钟后：腾讯和 push2 都在冷却，直接走转发
     now += 120_000; calls.length = 0;
     const r2 = await runChain(ctx.dataRoot, "minute", steps(true, true), () => now);
@@ -79,7 +114,7 @@ test("按顺序试：冷却中的跳过，一步失败换下一步，成功的�
     resetSourceStatus(); fs.rmSync(statusFile(ctx.dataRoot), { force: true });
     const r4 = await runChain(ctx.dataRoot, "minute", steps(false, false), () => now);
     assert.equal(r4.data, null);
-    assert.equal(r4.reason, "腾讯：HTTP 502；东财 push2：HTTP 502；东财数据页转发：连不上");
+    assert.equal(r4.reason, "腾讯：拒绝访问（HTTP 502）；东财 push2：拒绝访问（HTTP 502）；东财数据页转发：连不上");
   } finally { clean(ctx); }
 });
 
@@ -249,15 +284,15 @@ test("资金流自动换源：腾讯取不到换东财（本机按题材汇总�
     assert.deepEqual([f1.source, f1.requested, f1.route], ["eastmoney", "auto", "东财数据页转发"]);
     assert.deepEqual(f1.net_in.map((r) => [r.name, r.net_yuan, r.covered, r.members]), [["热题材", 2.3e8, 5, 5]], "热题材 = 2 + 1 + 0.5 − 0.2 − 1 亿");
     assert.deepEqual(f1.net_out.map((r) => [r.name, r.net_yuan, r.covered, r.members]), [["冷题材", -4.1e8, 3, 5]], "冷题材 = −1 − 3 − 0.1 亿；sh600004 东财没给、sz000005 净额是空：不当 0，记在覆盖里");
-    assert.deepEqual(f1.tried!.map((t) => [t.source, t.state, t.reason]), [["tencent", "cooling", "HTTP 502"], ["em_push2", "cooling", "HTTP 502"], ["em_relay", "used", null]]);
+    assert.deepEqual(f1.tried!.map((t) => [t.source, t.state, t.reason]), [["tencent", "cooling", "拒绝访问（HTTP 502）"], ["em_push2", "cooling", "拒绝访问（HTTP 502）"], ["em_relay", "used", null]]);
     assert.match(f1.coverage!, /东财数据页转发 10:31 取到 8 只的主力净额/);
     assert.match(f1.basis, /东财/);
     const ds = v1.data_sources!.find((r) => r.block === "题材资金流")!;
     assert.match(ds.source, /东财（按题材汇总）（东财数据页转发），自动候补/);
     const tx = v1.sources_status!.find((r) => r.source === "tencent" && r.iface === "board_rank")!;
-    assert.match(tx.text, /腾讯 · 板块资金流榜：不可用（HTTP 502），10:31 起冷却到 10:36；已改用东财数据页转发/);
+    assert.match(tx.text, /腾讯 · 板块资金流榜：不可用，拒绝访问（HTTP 502）；10:31 起冷却到 10:36；已改用东财数据页转发/);
     const push2 = v1.sources_status!.find((r) => r.source === "em_push2" && r.iface === "stock_flow")!;
-    assert.match(push2.text, /东财 push2 · 逐只主力净额：不可用（HTTP 502）.*已改用东财数据页转发/);
+    assert.match(push2.text, /东财 push2 · 逐只主力净额：不可用，拒绝访问（HTTP 502）.*已改用东财数据页转发/);
     assert.equal(calls.filter((c) => c === "tx_board_rank").length, 1, "腾讯在冷却、东财取得到：冷却期里不再打腾讯");
 
     // 冷却过后腾讯好了：换回腾讯
@@ -281,12 +316,12 @@ test("资金流：东财取不到、腾讯正常时照常用腾讯；手动指�
     assert.equal(calls.filter((c) => c === "em_stock_flow").length, 0, "腾讯取得到：自动时不去打东财");
     const man = await poll(ctx, d, { parts: ["flow"], flow_source: "eastmoney" });
     assert.equal(man.flow!.data, null);
-    assert.match(man.flow!.reason!, /东财 push2：HTTP 502；东财数据页转发：连不上/);
+    assert.match(man.flow!.reason!, /东财 push2：拒绝访问（HTTP 502）；东财数据页转发：连不上/);
     resetWatchThemes(); resetSourceStatus();
     state.tx = "down";
     const both = await poll(ctx, d);
     assert.equal(both.flow!.data, null);
-    assert.match(both.flow!.reason!, /^腾讯：.*HTTP 502；东财：.*东财 push2：HTTP 502.*东财数据页转发：连不上/);
+    assert.match(both.flow!.reason!, /^腾讯：.*拒绝访问（HTTP 502）；东财：.*东财 push2：拒绝访问（HTTP 502）.*东财数据页转发：连不上/);
   } finally { clean(ctx); }
 });
 
@@ -323,6 +358,6 @@ test("点开题材：本机算不出时分时、日 K 按 腾讯 → 东财板�
     calls.length = 0;
     const s = await watchDetail(ctx, { kind: "stock", code: "600001" }, signal, d) as StockDetail;
     assert.deepEqual([s.minute!.source, s.kline!.source, calls.map((c) => [c.endpoint, c.codes])], ["东财分时", "东财日线（前复权）", [["em_board_series", ["sh600001"]]]]);
-    assert.deepEqual(s.tried!.kline.map((x) => [x.source, x.state, x.reason]), [["tencent", "cooling", "HTTP 502"], ["em_push2", "used", null]]);
+    assert.deepEqual(s.tried!.kline.map((x) => [x.source, x.state, x.reason]), [["tencent", "cooling", "拒绝访问（HTTP 502）"], ["em_push2", "used", null]]);
   } finally { clean(ctx); }
 });
