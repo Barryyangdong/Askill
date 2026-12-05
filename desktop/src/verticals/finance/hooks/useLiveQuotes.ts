@@ -102,9 +102,10 @@ export function useLiveQuotes(codes: string[], enabled: boolean): LiveQuotesStat
   }, [fetchOnce]);
 
   // 首次进入 / 自选变化：立即拉一次（与开关无关，页面总要有数据）
+  // 按代码内容判断变化：调用方每次渲染新建同样内容的数组不该触发重取（否则会和 setState 互相驱动成死循环）
   useEffect(() => {
     void fetchOnce();
-  }, [codes, fetchOnce]);
+  }, [list, fetchOnce]);
 
   // 轮询循环
   useEffect(() => {
