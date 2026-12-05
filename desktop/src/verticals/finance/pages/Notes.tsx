@@ -19,6 +19,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { workspaceReturn } from "../lib/workspaceJourney";
 import { recordSourceHref } from "../lib/recordSource";
 import { JourneyLink } from "../components/JourneyLink";
+import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 // 类型标签一律中性灰：类型不是好坏，不用彩色区分（规范只允许行情色表示涨跌）
 const KIND_TAG = "bg-layer text-2";
@@ -83,7 +84,7 @@ export function Notes() {
     } finally {setSaving(false);}
   }
 
-  const fmt = (ts: number) => new Date(ts).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const fmt = (ts: number) => beijingText(ts, "md-time");
 
   useAiPage({
     key: "notes",

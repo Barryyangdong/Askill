@@ -26,6 +26,7 @@ import { abnormalContext, type AbnormalResult } from "@/lib/abnormal";
 import { cn } from "@/lib/utils";
 import { signClass } from "@/components/ui/numFormat";
 import { isImeComposing } from "../../../core/lib/hotkeys";
+import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 // A 股红涨绿跌（与整个看板一致）。
 const color = (v: number | null | undefined) =>
@@ -326,7 +327,7 @@ export function Watchlist({ tabs }: { tabs?: ReactNode } = {}) {
                 {polling && <span className="text-1/80">自动取数 · 间隔 3 秒</span>}
                 {updatedAt && (
                   <span className="font-mono" title="所显示价格中最早的源取数时刻；不是成交时间，上游可能延迟">
-                    最早快照取数 {new Date(updatedAt).toLocaleString("zh-CN", { hour12: false })}
+                    最早快照取数 {beijingText(updatedAt)}
                   </span>
                 )}
               </>

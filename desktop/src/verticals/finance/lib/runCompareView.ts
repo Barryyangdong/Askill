@@ -9,6 +9,7 @@ import { AI_MODELS } from "./ai-models.ts";
 import type { RunListItem } from "./backend.ts";
 
 import type { RunCompareResult, RunMetrics } from "../../../../../orchestrator/src/contract/research.ts";
+import { beijingText } from "../../../core/lib/beijingTime.ts";
 export type { RunCompareResult, RunMetrics };
 
 export const NA = "—";
@@ -150,7 +151,7 @@ export function weeklyGroups(runs: RunListItem[], now: number): { run_id: string
   }).sort((a, b) => b.at - a.at).map((g) => ({ run_id: g.run_id, label: g.label, count: g.count }));
 }
 
-const ymd = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const ymd = (t: number) => beijingText(t, "date");
 
 /**
  * 本周各家 Agent 研究对比（只存本机的研究记录）。每只只留近 7 天开始的那几次，

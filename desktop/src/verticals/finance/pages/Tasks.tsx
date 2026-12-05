@@ -8,6 +8,7 @@ import { DebateReport } from "../components/DebateReport";
 import { JourneyLink } from "../components/JourneyLink";
 import { MonitorStatus } from "../components/MonitorStatus";
 import { hydrateNotes, loadNotes } from "../lib/notes";
+import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 export function Tasks() {
   const [params,setParams]=useSearchParams();
@@ -80,7 +81,7 @@ export function Tasks() {
     <MonitorStatus />
     <details className="mb-4 rounded border border-border p-3"><summary className="cursor-pointer text-sm">数据源状态 · {healthError || !health ? "最近失败数未知" : `${health.filter(r=>r.consecutive_failures>0).length} 项最近失败`}</summary>
       {healthError && <p role="status" className="text-xs text-warning">数据源统计暂未更新，任务状态独立更新。</p>}
-      <div className="mt-3 overflow-auto"><table className="w-full text-left text-xs"><thead><tr><th>来源端点</th><th>成功 / 失败</th><th>缓存命中</th><th>直连成功率</th><th>近100次耗时 P50 / P95</th><th>最近耗时</th><th>最近访问</th></tr></thead><tbody>{health?.map(r=><tr key={r.endpoint} className="border-t border-border"><td className="py-2">{r.endpoint}</td><td className={r.consecutive_failures?"text-warning":""}>{r.success} / {r.failed}</td><td>{r.cached}</td><td>{r.success_rate==null?"—":`${(r.success_rate*100).toFixed(1)}%`}</td><td>{r.p50_ms==null?"—":`${r.p50_ms} / ${r.p95_ms} ms`}<span className="ml-2 text-muted-foreground">n={r.latency_samples??0}</span></td><td>{r.last_ms} ms</td><td>{new Date(r.last_at).toLocaleString("zh-CN")}</td></tr>)}</tbody></table></div>
+      <div className="mt-3 overflow-auto"><table className="w-full text-left text-xs"><thead><tr><th>来源端点</th><th>成功 / 失败</th><th>缓存命中</th><th>直连成功率</th><th>近100次耗时 P50 / P95</th><th>最近耗时</th><th>最近访问</th></tr></thead><tbody>{health?.map(r=><tr key={r.endpoint} className="border-t border-border"><td className="py-2">{r.endpoint}</td><td className={r.consecutive_failures?"text-warning":""}>{r.success} / {r.failed}</td><td>{r.cached}</td><td>{r.success_rate==null?"—":`${(r.success_rate*100).toFixed(1)}%`}</td><td>{r.p50_ms==null?"—":`${r.p50_ms} / ${r.p95_ms} ms`}<span className="ml-2 text-muted-foreground">n={r.latency_samples??0}</span></td><td>{r.last_ms} ms</td><td>{beijingText(r.last_at)}</td></tr>)}</tbody></table></div>
       <p className="mt-2 text-xs text-muted-foreground">本机观测；缓存命中单列，成功次数不代表行情实时性。</p>
     </details>
     {error && <p role="alert" className="mb-3 text-sm text-warning">{error}</p>}
@@ -94,7 +95,7 @@ export function Tasks() {
         {!listLoading && !error && !runsError && runs && !rows.length && <p className="p-4 text-sm text-muted-foreground">还没有后台任务。发起深研、多空辩论或回测后可在此跟踪。</p>}
         {visibleJobs.map(row => {
           const body = <><span className="flex justify-between gap-2 text-sm"><strong>{row.title}</strong><span>{row.label}</span></span>
-            <span className="mt-1 block break-all text-xs text-muted-foreground">{row.date && new Date(row.date).toLocaleString("zh-CN")}{row.href && ` · ${row.id}`}</span></>;
+            <span className="mt-1 block break-all text-xs text-muted-foreground">{row.date && beijingText(row.date)}{row.href && ` · ${row.id}`}</span></>;
           const cls = "block w-full rounded border p-3 text-left transition-colors hover:bg-layer ";
           return row.href
             ? <JourneyLink key={'run:'+row.id} className={cls+'border-transparent bg-layer/40'} context={{symbol: ""}} to={row.href}>{body}</JourneyLink>

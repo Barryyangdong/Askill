@@ -19,11 +19,12 @@ import {
 } from "@/lib/backend";
 import { cn } from "@/lib/utils";
 import { newAnalysisSession } from "@/lib/analysisSession";
+import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 const fmtSize = (b: number) =>
   b < 1024 ? `${b}B` : b < 1048576 ? `${(b / 1024).toFixed(0)}KB` : `${(b / 1048576).toFixed(1)}MB`;
 const fmtDate = (ts: number) =>
-  new Date(ts).toLocaleDateString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
+  beijingText(ts, "date");
 const TARGET_LABELS: Record<TaskRouteDecision["target"], string> = {
   deterministic: "确定性处理", quick: "轻量材料处理", deep: "完整 Agent 研究",
 };

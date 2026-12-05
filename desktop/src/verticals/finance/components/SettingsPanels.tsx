@@ -89,7 +89,7 @@ export function RemoteSettings({ local, host }: { local: boolean; host: string }
       <p className="text-body text-2">{local
         ? <>这一页是从本机地址（{host}）打开的。手机、别的电脑打不开这个地址，要用下面两种办法之一拿到 HTTPS 链接。</>
         : <>这一页是从远程地址（{host}）打开的。远程访问时不能改 WorkBuddy 的安装位置、不能一键授权 WorkBuddy，模型地址只收 https 公网域名；这些要回电脑上改。</>}</p>
-      <p className="mt-2 text-caption text-3">窄屏常用入口在 <Link to="/companion" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">随身看板</Link>：观察条件、提醒和研究进度。</p>
+      <p className="mt-2 text-caption text-3">手机上打开后，底部「今日」是 <Link to="/companion" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">今日速览</Link>：按盘前、竞价、盘中、收盘后、休市换内容。localhost 只指向当前设备；电脑上的服务关了，手机就收不到更新。这里不自动开放端口，也不绕过访问口令。</p>
     </Section>
     <Section title="用 WorkBuddy 开手机访问">
       <ol className="list-decimal space-y-1 pl-5 text-body text-2">

@@ -1,5 +1,6 @@
 import type { RunListItem, ResearchStatus } from "../lib/backend";
 import { Loader2, Trash2 } from "lucide-react";
+import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 export const STATUS: Record<string, string> = {
   complete: "完成", failed: "失败", incomplete: "资料不完整", unvalidated: "未通过校验", stale: "资料过期",
@@ -25,7 +26,7 @@ export function ResearchRunItem({ run, onOpen, onDelete, deleting }: {
         <span className="font-mono text-caption text-3">{run.symbol ?? "—"}</span>
         <span className="rounded-xs bg-layer px-1.5 py-0.5 text-micro text-2">{STATUS[run.status ?? ""] ?? "状态未知"}</span>
         <span className="num w-full text-caption text-3 sm:ml-auto sm:w-auto">
-          {validDate ? <>开始 <time dateTime={run.started_at!} title={run.started_at!}>{date.toLocaleString("zh-CN", { hour12: false })}</time></> : "时间未记录"}
+          {validDate ? <>开始 <time dateTime={run.started_at!} title={run.started_at!}>{beijingText(date)}</time></> : "时间未记录"}
         </span>
       </button>
       {onDelete && (

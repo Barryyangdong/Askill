@@ -7,6 +7,7 @@ import { deleteNote, type Note } from "@/lib/notes";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { maskPrivateText } from "@/lib/privacy";
 import { JourneyLink } from "../JourneyLink";
+import { beijingText } from "../../../../core/lib/beijingTime.ts";
 
 export function ReportHistory({ kind, notes, onChange, renderContent }: { kind: string; notes: Note[]; onChange: (notes: Note[]) => void; renderContent?: (content: string) => ReactNode }) {
   const [query, setQuery] = useState("");
@@ -20,9 +21,7 @@ export function ReportHistory({ kind, notes, onChange, renderContent }: { kind: 
     const q = query.trim().toLowerCase();
     return notes.filter((n) => n.kind === kind && (!q || `${n.title}\n${n.content}`.toLowerCase().includes(q)));
   }, [kind, notes, query]);
-  const stamp = (ts: number) => new Date(ts).toLocaleString("zh-CN", {
-    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
-  });
+  const stamp = (ts: number) => beijingText(ts, "datetime");
 
   return (
     <section className="space-y-3 pt-2">

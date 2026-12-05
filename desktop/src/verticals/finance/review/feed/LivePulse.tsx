@@ -9,6 +9,7 @@ import { Num } from "@/components/ui/Num";
 import { backend, type PageResult } from "@/lib/backend";
 import { exchangeHeadline, parseReview } from "@/lib/marketReview";
 import { fallbackNotice } from "../tense";
+import { beijingText } from "../../../../core/lib/beijingTime.ts";
 
 type Pulse = { state: "loading" } | { state: "done"; page: PageResult } | { state: "failed"; why: string };
 
@@ -34,7 +35,7 @@ export function LivePulse({ day, onClose }: { day: string | null; onClose: () =>
   const R = page && liveNow ? parseReview(page) : null;
   const head = R ? exchangeHeadline(R.breadth) ?? R.breadth : null;
   const S = R?.short;
-  const stamp = page?.oldest_fetched_at ? new Date(page.oldest_fetched_at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Shanghai" }) : null;
+  const stamp = page?.oldest_fetched_at ? beijingText(page.oldest_fetched_at, "time") : null;
   const notice = fallbackNotice(day, liveNow);
   return (
     <div className="feed-pulse" role="status" aria-label="盘中读数">

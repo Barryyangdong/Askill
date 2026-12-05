@@ -7,6 +7,7 @@
  *    落到个股估值、「适合下手」一类的说法换成产业层面的判断。其余板块用同一套通用栏目。
  * ⚠️ 提示词里不列「不许说的词」：模型会照着复述，复述的那一行反倒命中产出红线被整行删掉（见 chat.ts）。
  */
+import { beijingToday } from "../../../core/lib/beijingTime.ts";
 
 export interface SectorBrief {
   key: string;
@@ -278,7 +279,7 @@ export function sectorTabs(sector: SectorBrief): string[] {
  * 分步提示词：第 1 步读研报、按栏目整理；之后每个栏目一步，产出一页笔记。
  * `year` 默认取今年：提示词里「读哪年的研报」不能写死，明年打开还写今年就读旧了。
  */
-export function sectorSteps(sector: SectorBrief, year = new Date().getFullYear()): SectorStep[] {
+export function sectorSteps(sector: SectorBrief, year = Number(beijingToday().slice(0, 4))): SectorStep[] {
   const { focus, tabs } = trackOf(sector);
   const total = tabs.length + 1;
   const tabList = tabs.map((t, i) => `${NUMS[i]} ${t.name}`).join("　");

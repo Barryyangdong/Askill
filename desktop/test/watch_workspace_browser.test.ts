@@ -70,7 +70,9 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
         const prices=[12,98654], dates=[sample,review];
         json={ok:true,result:{symbol:body.input.symbol,market:"a_share",period:"day",adjust:body.input.adjust,
           source:"合成行情",fetched_at:"2026-10-10T05:00:00Z",ui_only:{series:{dates,open:prices,high:prices,low:prices,close:prices,change:[0,0],volume:[1,2],ma:{}}}}};
-      } else if (uri==="/view/calendar_objects") json={records:records.criterion.filter(r=>r.id===url.searchParams.get("ids"))};
+      } else if (uri==="/view/calendar") json={window:{from:sample,to:review,days:10},symbols:[],gaps:[],events:[],
+        overdue:records.criterion.map(r=>({date:r.due,kind:"criterion",symbol:r.symbol,name:"合成股票",title:"裁决点到期",detail:[r.statement],source:"我的台账",fetched_at:null,ref:r.id}))};
+      else if (uri==="/view/calendar_objects") json={records:records.criterion.filter(r=>r.id===url.searchParams.get("ids"))};
       else {status=503;json={error:"unavailable",message:"测试接口暂不可用"};}
       await route.fulfill({status,json});
     });

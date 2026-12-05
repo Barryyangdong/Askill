@@ -3,10 +3,11 @@ import { LoaderCircle } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { backend } from "@/lib/backend";
 import { announceUpdate, onUpdateChanged, updateStatusText, upgradeSteps, type UpdateActionName, type UpdateInfo } from "@/lib/update";
+import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 const when = (iso: string) => {
   const t = new Date(iso);
-  return Number.isNaN(t.getTime()) ? iso : t.toLocaleString("zh-CN", { hour12: false });
+  return Number.isNaN(t.getTime()) ? iso : beijingText(t);
 };
 
 /** 设置页「新版提示」:开关、现在检查、上次检查的结果(含失败原因) */

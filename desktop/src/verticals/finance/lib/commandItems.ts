@@ -10,7 +10,7 @@ export const GROUP_ORDER: string[] = [GROUPS.recent, GROUPS.stock, GROUPS.theme,
 
 /** 页面名的拼音首字母（没有拼音库：手写一份，页面就这么多）。改了导航里的名字要跟着改，测试守着每页都有。 */
 const PINYIN: Record<string, string> = {
-  盯盘: "dp dingpan", 市场资讯: "sczx zixun kx kuaixun 快讯 xxt 消息台 dianbao 电报", 随身看板: "ssbk", 今日: "jr jinri", 盯盘回看: "dphk jjypz jingjia 竞价与盘中",
+  盯盘: "dp dingpan", 市场资讯: "sczx zixun kx kuaixun 快讯 xxt 消息台 dianbao 电报", 今日速览: "jrsl sulan ssbk 随身看板 shouji 手机", 今日: "jr jinri", 盯盘回看: "dphk jjypz jingjia 竞价与盘中",
   盘面: "pm panmian", 题材: "tc ticai", "AI 解读": "aijd jiedu rb zb 日报 周报", 历史与统计: "lsytj tj tongji",
   个股: "gg gegu hq gghq 行情", 产业链: "cyl chanye tcycy",
   我的模式: "wdms ms msyj moshi 模式研究 账本 记账 模拟盘", 战法库: "zfk zhanfa zf tjsx tiaojian 条件筛选 xuangu 选股 jdzf 经典战法", "AI 回测": "aihc huice hc lsyz lssy 历史验证",

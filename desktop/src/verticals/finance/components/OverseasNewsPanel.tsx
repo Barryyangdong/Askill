@@ -8,6 +8,7 @@ import { displayedHeadlineTranslation, hasChinese, headlineNeedsTranslation, loa
 import { storageObject } from "@/lib/storage";
 import { hasLlm, translateHeadlineBatch } from "@/lib/llm";
 import { cn } from "@/lib/utils";
+import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 /**
  * 产业链板块 → 海外产业线索的行业（rss_sources.json 的 industries key）。
@@ -66,7 +67,7 @@ export function OverseasNewsPanel({ industry: initial }: { industry?: string }) 
     <div>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-3">
-          {hasData && <span className="num">{data!.sources_ok} 个源取到 · 近 {data!.recent_days} 天{data!.generated_at ? ` · 更新于 ${new Date(data!.generated_at).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Shanghai" })}` : ""}</span>}
+          {hasData && <span className="num">{data!.sources_ok} 个源取到 · 近 {data!.recent_days} 天{data!.generated_at ? ` · 更新于 ${beijingText(data!.generated_at, "md-time")}` : ""}</span>}
           {refreshing && hasData && <span className="inline-flex items-center gap-1 rounded-xs bg-layer px-1.5 py-0.5 text-micro text-2"><Loader2 className="h-3 w-3 animate-spin" /> 刷新中（下面是上次的存档）</span>}
           {loading && <span className="text-micro">正在取这个行业的海外源，第一次要十几秒…</span>}
           {staleNote && <span className="text-micro text-warn">{staleNote}</span>}

@@ -7,6 +7,7 @@ import { hasLlm } from "@/lib/llm";
 import { Button } from "@/components/ui/Button";
 import { Tabs } from "@/components/ui/Tabs";
 import { SaveNoteButton } from "@/components/ui/SaveNoteButton";
+import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 const WINDOWS: { key: DigestWindow; label: string }[] = [
   { key: "pre", label: "盘前" },
@@ -80,7 +81,7 @@ export function DigestPanel({ day }: { day: string }) {
           {versions.length > 1 && (
             <select aria-label="历史版本" value={pick} onChange={(e) => setPick(Number(e.target.value))}
               className="h-7 rounded border border-line-strong bg-selected px-1.5 text-caption text-2">
-              {versions.map((x, i) => <option key={x.id} value={i}>{new Date(x.at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Shanghai" })} · {WINDOWS.find((w) => w.key === x.window)?.label}</option>)}
+              {versions.map((x, i) => <option key={x.id} value={i}>{beijingText(x.at, "time")} · {WINDOWS.find((w) => w.key === x.window)?.label}</option>)}
             </select>
           )}
           <Button size="sm" variant="secondary" onClick={start} loading={running} disabled={running} icon={<SquareTerminal strokeWidth={1.75} />}>
