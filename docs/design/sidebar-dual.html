@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>短线王 · 双栏侧栏（改版效果）</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;
+  --mono:"SF Mono",ui-monospace,Menlo,monospace;
+  --up:#F23645;--down:#12B76A;--accent:#4C8DFF;--warn:#F5A524;
+  --t1:#ECEEF1;--t2:#A0A7B2;--t3:#666E7A;--t4:#3E444E;
+  --ease:cubic-bezier(.2,0,0,1);
+  --rail:60px;--panel:172px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#040507;color:var(--t1);font-family:var(--font);-webkit-font-smoothing:antialiased;font-size:13px;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:left}
+.num{font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
+.up{color:var(--up)}.down{color:var(--down)}.mut{color:var(--t3)}
+
+/* 环境光：极淡，只在左上角给侧栏一点“发光的玻璃”感 */
+body::before{content:"";position:fixed;inset:0;pointer-events:none;
+  background:radial-gradient(520px 380px at 0% 0%,rgba(76,141,255,.10),transparent 70%),radial-gradient(420px 300px at 0% 100%,rgba(242,54,69,.05),transparent 70%)}
+.app{position:relative;display:flex;height:100%}
+
+/* ---------------- 图标：自绘双色图标，24 栅格 1.5 线宽；平时线稿 + 淡填充，选中换成实心渐变 ---------------- */
+svg.ico{width:20px;height:20px;flex:none;overflow:visible}
+svg.ico .o{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+svg.ico .f{fill:currentColor;opacity:.16;transition:opacity .2s var(--ease)}
+.on svg.ico .f,[aria-current] svg.ico .f{opacity:1;fill:url(#g-on)}
+.on svg.ico .o,[aria-current] svg.ico .o{stroke:#fff}
+svg.sm{width:16px;height:16px}
+
+/* ---------------- 图标栏 60px ---------------- */
+.rail{position:relative;z-index:3;width:var(--rail);flex:none;display:flex;flex-direction:column;align-items:center;padding:12px 0 10px}
+.logo{width:36px;height:36px;border-radius:11px;display:grid;place-items:center;margin-bottom:14px;
+  background:linear-gradient(160deg,#1E2229,#0C0E12);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 0 0 1px rgba(255,255,255,.06),0 6px 16px rgba(0,0,0,.55)}
+.rb{position:relative;width:52px;height:52px;margin-bottom:2px;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--t3);transition:color .15s var(--ease)}
+.rb .tile{width:38px;height:30px;border-radius:9px;display:grid;place-items:center;transition:background .2s var(--ease),box-shadow .2s var(--ease)}
+.rb .lb{font-size:11px;line-height:13px;letter-spacing:.02em;transition:color .15s}
+.rb:hover{color:var(--t1)}
+.rb:hover .tile{background:rgba(255,255,255,.05)}
+.rb.on{color:#fff}
+.rb.on .lb{font-weight:500}
+.rb.on .tile{background:linear-gradient(180deg,rgba(255,255,255,.13),rgba(255,255,255,.05));box-shadow:inset 0 1px 0 rgba(255,255,255,.14),inset 0 0 0 1px rgba(255,255,255,.07),0 4px 14px rgba(0,0,0,.4)}
+.rb.on::before{content:"";position:absolute;left:-4px;top:14px;height:16px;width:3px;border-radius:0 3px 3px 0;background:var(--accent);box-shadow:0 0 10px rgba(76,141,255,.9)}
+.rb .badge{position:absolute;top:5px;right:8px;min-width:15px;height:15px;padding:0 4px;border-radius:8px;background:var(--up);color:#fff;font-size:10px;font-weight:600;display:grid;place-items:center;box-shadow:0 0 0 2px #040507}
+.rail .sp{flex:1}
+.rib{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;color:var(--t3);position:relative;transition:all .15s}
+.rib:hover{background:rgba(255,255,255,.06);color:var(--t1)}
+.rib .pip{position:absolute;top:8px;right:8px;width:7px;height:7px;border-radius:50%;background:var(--up);box-shadow:0 0 0 2px #040507}
+.ai-av{margin-top:6px;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font-size:10px;font-weight:600;letter-spacing:.04em;color:var(--t2);
+  background:linear-gradient(160deg,#1C2027,#0E1014);box-shadow:inset 0 0 0 1px rgba(255,255,255,.09);position:relative}
+.ai-av::after{content:"";position:absolute;right:0;bottom:0;width:8px;height:8px;border-radius:50%;background:#646C78;box-shadow:0 0 0 2px #040507}
+
+@media (max-height:760px){.rb{height:46px}.rb .tile{height:26px}.logo{margin-bottom:8px}.rib{height:32px}}
+/* ---------------- 上下文面板 172px ---------------- */
+.panel{position:relative;z-index:2;width:var(--panel);flex:none;margin:8px 0;border-radius:14px 0 0 14px;overflow:hidden;
+  background:linear-gradient(180deg,rgba(22,24,30,.82),rgba(13,14,18,.82));backdrop-filter:blur(20px) saturate(140%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.07),inset 1px 0 0 rgba(255,255,255,.05),inset 0 -1px 0 rgba(255,255,255,.04);
+  transition:width .28s var(--ease),margin .28s var(--ease)}
+.panel-in{width:var(--panel);height:100%;display:flex;flex-direction:column}
+.app.collapsed .panel{width:0}
+/* 收起后悬停图标：面板浮出来看一眼 */
+.app.collapsed.peek .panel{position:absolute;left:var(--rail);top:0;bottom:0;width:var(--panel);border-radius:14px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08),inset 0 0 0 1px rgba(255,255,255,.07),0 24px 60px rgba(0,0,0,.7)}
+.ph{display:flex;align-items:center;justify-content:space-between;padding:14px 10px 4px 14px}
+.ph h2{font-size:15px;font-weight:600;letter-spacing:.01em}
+.ph button{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;color:var(--t3)}
+.ph button:hover{background:rgba(255,255,255,.06);color:var(--t1)}
+.sub{padding:0 14px 10px;font-size:11px;color:var(--t3);display:flex;align-items:center;gap:6px}
+.dot{width:6px;height:6px;border-radius:50%;flex:none;display:inline-block}
+
+.pages{padding:0 6px;display:flex;flex-direction:column;gap:1px}
+.pg{position:relative;display:flex;align-items:center;gap:9px;height:30px;padding:0 8px;border-radius:8px;color:var(--t2);transition:background .12s,color .12s}
+.pg svg.ico{width:16px;height:16px;color:var(--t3)}
+.pg:hover{background:rgba(255,255,255,.045);color:var(--t1)}
+.pg[aria-current]{background:rgba(255,255,255,.085);color:#fff;font-weight:500;box-shadow:inset 0 0 0 1px rgba(255,255,255,.05)}
+.pg[aria-current] svg.ico{color:#fff}
+.pg .r{margin-left:auto;font-size:11px;color:var(--t3)}
+.pg .live{width:6px;height:6px;border-radius:50%;background:var(--down);box-shadow:0 0 0 3px rgba(18,183,106,.16)}
+
+/* 面板下半部：这个栏目的“随手看”区，把纵向空间用起来 */
+.dock{flex:1;min-height:0;overflow:auto;padding:6px 6px 8px;scrollbar-width:none}
+.dock::-webkit-scrollbar{display:none}
+.blk{margin-top:12px}
+.bh{display:flex;align-items:center;justify-content:space-between;padding:0 8px 6px;font-size:11px;color:var(--t3);letter-spacing:.04em}
+.bh a{color:var(--t3);text-decoration:none;font-size:11px}
+.bh a:hover{color:var(--t1)}
+.card{margin:0 2px;padding:10px;border-radius:10px;background:rgba(255,255,255,.035);box-shadow:inset 0 0 0 1px rgba(255,255,255,.055)}
+.row{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border-radius:7px;font-size:12px;color:var(--t2);cursor:pointer;transition:background .12s,color .12s}
+.row:hover{background:rgba(255,255,255,.045);color:var(--t1)}
+.row .n{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .v{font-size:12px}
+.row .t{font-size:11px;color:var(--t3);width:34px;flex:none;white-space:nowrap}
+.bar{height:4px;border-radius:2px;background:rgba(255,255,255,.06);overflow:hidden;margin-top:4px}
+.bar i{display:block;height:100%;border-radius:2px}
+.kv{display:grid;grid-template-columns:repeat(3,1fr);gap:2px;margin-top:8px}
+.kv span{font-size:10px;color:var(--t3)}
+.kv b{display:block;font-size:14px;font-weight:600;margin-top:1px}
+.big{font-size:20px;font-weight:600;letter-spacing:-.01em;display:flex;align-items:baseline;gap:6px}
+.big small{font-size:11px;font-weight:400;color:var(--t3)}
+.chip{display:inline-flex;align-items:center;height:18px;padding:0 6px;border-radius:5px;font-size:10px;background:rgba(255,255,255,.06);color:var(--t2)}
+.ladder{display:flex;flex-direction:column;gap:6px;margin-top:2px}
+.ladder div{display:flex;gap:8px;align-items:flex-start;font-size:11px}
+.ladder b{flex:none;width:28px;height:18px;border-radius:5px;display:grid;place-items:center;font-size:10px;font-weight:600;background:rgba(242,54,69,.14);color:#FF7A85}
+.ladder span{color:var(--t2);line-height:18px}
+.spark{display:block;width:26px;height:14px;flex:none}
+.foot{padding:8px 14px 12px;border-top:1px solid rgba(255,255,255,.05);display:flex;align-items:center;gap:6px;font-size:11px;color:var(--t3)}
+kbd{font-family:var(--font);font-size:10px;padding:1px 5px;border-radius:4px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);color:var(--t3)}
+.fade{animation:fade .24s var(--ease)}
+@keyframes fade{from{opacity:0;transform:translateX(-6px)}to{opacity:1;transform:none}}
+
+/* ---------------- 正文 ---------------- */
+.frame{position:relative;z-index:1;flex:1;min-width:0;margin:8px 8px 8px 0;border-radius:0 14px 14px 0;background:#08090C;
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);display:flex;flex-direction:column;overflow:hidden;transition:border-radius .28s}
+.app.collapsed .frame{border-radius:14px}
+.topbar{height:48px;display:flex;align-items:center;gap:10px;padding:0 20px;border-bottom:1px solid rgba(255,255,255,.055);flex:none}
+.crumb{display:flex;align-items:center;gap:8px;color:var(--t3)}
+.crumb b{color:var(--t1);font-weight:500}
+.topbar .sp{flex:1}
+.pill{height:26px;padding:0 10px;border-radius:7px;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--t2);background:rgba(255,255,255,.04);box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}
+.page{padding:26px 30px;overflow:auto;flex:1}
+.page h1{font-size:20px;font-weight:600}
+.page .st{color:var(--t3);margin-top:4px;font-size:12px}
+.concl{margin-top:18px;padding:16px 18px;border-radius:12px;background:rgba(255,255,255,.025);box-shadow:inset 0 0 0 1px rgba(255,255,255,.05);display:flex;gap:28px;align-items:baseline;font-size:20px;font-weight:600}
+.concl small{font-size:12px;font-weight:400;color:var(--t3);margin-right:6px}
+.metrics{margin-top:10px;display:grid;grid-template-columns:repeat(4,1fr);border-radius:12px;background:rgba(255,255,255,.02);box-shadow:inset 0 0 0 1px rgba(255,255,255,.05);overflow:hidden}
+.metrics div{padding:14px 16px;border-right:1px solid rgba(255,255,255,.05)}
+.metrics div:last-child{border:0}
+.metrics label{display:block;font-size:11px;color:var(--t3)}
+.metrics strong{display:block;font-size:22px;font-weight:600;margin-top:4px}
+.metrics em{font-style:normal;font-size:12px}
+.chart{margin-top:10px;height:240px;border-radius:12px;background:rgba(255,255,255,.02);box-shadow:inset 0 0 0 1px rgba(255,255,255,.05);position:relative;overflow:hidden}
+.chart svg{position:absolute;inset:0;width:100%;height:100%}
+.chart .tt{position:absolute;left:16px;top:12px;font-weight:600}
+.chart .tt span{color:var(--t3);font-weight:400;font-size:12px;margin-left:8px}
+
+/* ---------------- 演示控制条 ---------------- */
+.demo{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:50;display:flex;gap:2px;padding:3px;border-radius:10px;
+  background:rgba(28,30,36,.92);box-shadow:inset 0 0 0 1px rgba(255,255,255,.08),0 10px 30px rgba(0,0,0,.5);backdrop-filter:blur(12px)}
+.demo button{height:28px;padding:0 12px;border-radius:7px;color:var(--t2);font-size:12px}
+.demo button:hover{color:#fff}
+.demo button[aria-pressed=true]{background:rgba(255,255,255,.1);color:#fff}
+.ruler{position:fixed;top:0;bottom:0;z-index:40;pointer-events:none;display:none}
+.ruler.show{display:block}
+.ruler i{position:absolute;top:0;bottom:0;border-left:1px dashed}
+.ruler span{position:absolute;top:60px;transform:translateX(6px);font-size:11px;padding:2px 6px;border-radius:5px;white-space:nowrap}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+  <linearGradient id="g-on" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9CC0FF"/><stop offset="1" stop-color="#4C8DFF"/></linearGradient>
+</defs></svg>
+
+<div class="app" id="app"></div>
+<div class="ruler" id="ruler">
+  <i style="left:216px;border-color:rgba(245,165,36,.7)"></i><span style="left:216px;background:rgba(245,165,36,.15);color:#F5C46B">旧版单栏 216</span>
+  <i style="left:232px;border-color:rgba(76,141,255,.8)"></i><span style="left:232px;top:86px;background:rgba(76,141,255,.15);color:#9CC0FF">新版双栏 60 + 172 = 232</span>
+  <i style="left:60px;border-color:rgba(18,183,106,.7)"></i><span style="left:60px;top:112px;background:rgba(18,183,106,.15);color:#6FDCA8">收起后 60</span>
+</div>
+<div class="demo">
+  <button data-act="collapse" aria-pressed="false">收起面板（悬停图标可浮出）</button>
+  <button data-act="ruler" aria-pressed="false">对比旧版宽度</button>
+</div>
+
+<script>
+/* ---------- 自绘双色图标：o = 线稿，f = 填充面 ---------- */
+const ICON = {
+  today:'<circle class="f" cx="12" cy="12" r="9"/><circle class="o" cx="12" cy="12" r="9"/><path class="o" d="M6.5 12.5h2.2l1.6-3.6 2.6 6.8 1.7-3.2h2.9"/>',
+  review:'<path class="f" d="M10 8.5h4v7h-4z"/><path class="o" d="M4.2 10.2A8 8 0 1 1 5 16"/><path class="o" d="M4 5.5v4.7h4.7"/><path class="o" d="M12 6.5v2M12 15.5v2"/><rect class="o" x="10" y="8.5" width="4" height="7" rx="1"/>',
+  mode:'<path class="f" d="M12 3.5 20.5 8 12 12.5 3.5 8z"/><path class="o" d="M12 3.5 20.5 8 12 12.5 3.5 8z"/><path class="o" d="m3.5 12 8.5 4.5 8.5-4.5"/><path class="o" d="m3.5 16 8.5 4.5 8.5-4.5"/>',
+  stock:'<rect class="f" x="5" y="8" width="4.5" height="8" rx="1"/><rect class="f" x="14.5" y="5" width="4.5" height="9" rx="1"/><path class="o" d="M7.25 4.5V8M7.25 16v3.5M16.75 2.5V5M16.75 14v4"/><rect class="o" x="5" y="8" width="4.5" height="8" rx="1"/><rect class="o" x="14.5" y="5" width="4.5" height="9" rx="1"/>',
+  research:'<circle class="f" cx="12" cy="5.5" r="2.5"/><circle class="f" cx="5.5" cy="18" r="2.5"/><circle class="f" cx="18.5" cy="18" r="2.5"/><circle class="o" cx="12" cy="5.5" r="2.5"/><circle class="o" cx="5.5" cy="18" r="2.5"/><circle class="o" cx="18.5" cy="18" r="2.5"/><path class="o" d="M10.8 7.7 6.7 15.8M13.2 7.7l4.1 8.1M8 18h8"/>',
+  people:'<circle class="f" cx="10" cy="8" r="4"/><circle class="o" cx="10" cy="8" r="4"/><path class="o" d="M3 20a7 7 0 0 1 14 0"/><path class="o" d="M16.5 4.3a4 4 0 0 1 0 7.4M21 20a7 7 0 0 0-3.5-6.1"/>',
+  mine:'<path class="f" d="m12 3.2 2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.5l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z"/><path class="o" d="m12 3.2 2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.5l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z"/>',
+  settings:'<circle class="f" cx="8" cy="7" r="2.6"/><circle class="f" cx="16" cy="17" r="2.6"/><path class="o" d="M10.6 7H20M4 7h1.4M4 17h9.4M18.6 17H20"/><circle class="o" cx="8" cy="7" r="2.6"/><circle class="o" cx="16" cy="17" r="2.6"/>',
+  search:'<circle class="o" cx="11" cy="11" r="7"/><path class="o" d="m20 20-3.9-3.9"/>',
+  bell:'<path class="f" d="M6 9a6 6 0 0 1 12 0c0 6 2.5 8 2.5 8h-17S6 15 6 9z"/><path class="o" d="M6 9a6 6 0 0 1 12 0c0 6 2.5 8 2.5 8h-17S6 15 6 9z"/><path class="o" d="M10.3 20.5a2 2 0 0 0 3.4 0"/>',
+  panel:'<rect class="o" x="3.5" y="4" width="17" height="16" rx="3"/><path class="o" d="M9.5 4v16"/>',
+  // 二级页面（16px，同一套笔法）
+  pulse:'<path class="o" d="M3 12h3.5l2.2-5.5 4.6 11 2.2-5.5H21"/>',
+  news:'<rect class="f" x="4" y="4" width="16" height="16" rx="3"/><rect class="o" x="4" y="4" width="16" height="16" rx="3"/><path class="o" d="M8 9h8M8 12.5h8M8 16h5"/>',
+  board:'<rect class="f" x="4" y="4" width="7" height="7" rx="2"/><rect class="o" x="4" y="4" width="7" height="7" rx="2"/><rect class="o" x="13" y="4" width="7" height="7" rx="2"/><rect class="o" x="4" y="13" width="7" height="7" rx="2"/><rect class="o" x="13" y="13" width="7" height="7" rx="2"/>',
+  theme:'<circle class="f" cx="12" cy="12" r="3"/><circle class="o" cx="12" cy="12" r="3"/><path class="o" d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/>',
+  doc:'<path class="f" d="M6 3.5h8l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1-1.5z"/><path class="o" d="M14 3.5H6.5A1.5 1.5 0 0 0 5 5v14a1.5 1.5 0 0 0 1.5 1.5h10A1.5 1.5 0 0 0 18 19V7.5z"/><path class="o" d="M14 3.5v4h4M8.5 12.5h6M8.5 16h4"/>',
+  chart:'<path class="o" d="M4 4v16h16"/><path class="o" d="m7.5 14.5 3.5-4 3 2.5 5-6"/>',
+  book:'<path class="f" d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v15H5.5A1.5 1.5 0 0 1 4 17.5z"/><path class="o" d="M12 6v14M12 6a2 2 0 0 0-2-2H5.5A1.5 1.5 0 0 0 4 5.5v12A1.5 1.5 0 0 0 5.5 19H10a2 2 0 0 1 2 1 2 2 0 0 1 2-1h4.5a1.5 1.5 0 0 0 1.5-1.5v-12A1.5 1.5 0 0 0 18.5 4H14a2 2 0 0 0-2 2"/>',
+  flask:'<path class="f" d="M7 15h10l2 4.2a1 1 0 0 1-.9 1.3H5.9a1 1 0 0 1-.9-1.3z"/><path class="o" d="M10 3.5v6L4.6 19.2a1 1 0 0 0 .9 1.3h13a1 1 0 0 0 .9-1.3L14 9.5v-6M8.5 3.5h7M7 15h10"/>',
+  journal:'<rect class="f" x="5" y="3.5" width="14" height="17" rx="2"/><rect class="o" x="5" y="3.5" width="14" height="17" rx="2"/><path class="o" d="M9 3.5v17M12 8h4M12 11.5h4"/>',
+  check:'<rect class="o" x="4" y="4" width="16" height="16" rx="4"/><path class="o" d="m8.5 12 2.5 2.5 4.5-5"/>',
+  cal:'<rect class="f" x="4" y="5" width="16" height="4.5" rx="1"/><rect class="o" x="4" y="5" width="16" height="15" rx="3"/><path class="o" d="M8 3v4M16 3v4M4 10h16"/>',
+  chev:'<path class="o" d="m9 6 6 6-6 6"/>',
+};
+const ico = (k, cls='') => `<svg class="ico ${cls}" viewBox="0 0 24 24">${ICON[k]}</svg>`;
+const LOGO = s => `<svg viewBox="67 56 400 400" width="${s}" height="${s}"><rect x="132" y="72" width="12" height="368" fill="#ECEEF1"/><rect x="108" y="124" width="60" height="264" fill="#ECEEF1"/><polygon points="323,124 405,124 273,256 405,388 323,388 191,256" fill="#F23645"/></svg>`;
+const spark = (seed, up, w=26, h=14) => { let v=.5,d=''; for(let x=0;x<=20;x++){ v+=Math.sin(x*.8+seed)*.08+(up?.012:-.012); v=Math.max(.08,Math.min(.92,v)); d+=(x?'L':'M')+(x/20*w).toFixed(1)+' '+(h-v*h).toFixed(1);} return `<svg class="spark" viewBox="0 0 ${w} ${h}"><path d="${d}" fill="none" stroke="${up?'#F23645':'#12B76A'}" stroke-width="1.2"/></svg>`; };
+const pct = v => `<span class="v num ${v>0?'up':v<0?'down':'mut'}">${v>0?'+':''}${v.toFixed(2)}%</span>`;
+
+/* ---------- 每个栏目：二级页面 + 下半部的「随手看」 ---------- */
+const S = [
+ {id:'今日', icon:'today', status:'<span class="dot" style="background:#646C78"></span>休市 · 下个交易日 12-07 周一', pages:[
+   {l:'盯盘', i:'pulse', live:true},{l:'市场资讯', i:'news', n:12}],
+  dock:()=>`
+   <div class="blk"><div class="card"><div style="font-size:11px;color:var(--t3)">下一个时点</div>
+     <div class="big num" style="margin-top:4px">09:15<small>开盘集合竞价</small></div>
+     <div style="font-size:11px;color:var(--t3);margin-top:2px">12-07 周一 · 还有 2 天</div></div></div>
+   <div class="blk"><div class="bh">上个交易日异动<a href="#">全部</a></div>
+     ${[['09:25','华胜天成','竞价涨停'],['09:31','新华传媒','封涨停'],['10:02','东方财富','放量拉升'],['13:14','中科曙光','炸板回落'],['14:41','润和软件','尾盘封板']].map(r=>`<div class="row"><span class="t num">${r[0]}</span><span class="n">${r[1]}</span><span class="chip">${r[2]}</span></div>`).join('')}</div>
+   <div class="blk"><div class="bh">我的票有消息<a href="#">3</a></div>
+     ${[['新华传媒','公告：股价异常波动'],['中科曙光','互动易回复算力订单']].map(r=>`<div class="row" style="height:auto;padding:6px 8px;display:block"><div style="color:var(--t1)">${r[0]}</div><div style="font-size:11px;color:var(--t3);margin-top:1px">${r[1]}</div></div>`).join('')}</div>`},
+ {id:'复盘', icon:'review', status:'<span class="dot" style="background:#4C8DFF"></span>12-04 周五 · 收盘定稿', pages:[
+   {l:'盘面', i:'board'},{l:'题材', i:'theme'},{l:'AI 解读', i:'doc'},{l:'历史与统计', i:'chart'}],
+  dock:()=>`
+   <div class="blk"><div class="card num"><div style="display:flex;justify-content:space-between;font-size:11px;color:var(--t3)"><span>情绪</span><span>近 20 日分位 8%</span></div>
+     <div class="big" style="margin-top:4px">冰点<small>连续 2 天</small></div>
+     <div class="bar"><i style="width:12%;background:linear-gradient(90deg,#12B76A,#4C8DFF)"></i></div>
+     <div class="kv"><span>涨停<b class="up">37</b></span><span>跌停<b class="down">57</b></span><span>炸板<b>42%</b></span></div></div></div>
+   <div class="blk"><div class="bh">连板天梯<a href="#">展开</a></div><div class="card ladder">
+     <div><b>3 板</b><span>新华传媒</span></div><div><b>2 板</b><span>华胜天成 · 润和软件 · 中文在线</span></div><div><b>首板</b><span>32 家</span></div></div></div>
+   <div class="blk"><div class="bh">主线题材<a href="#">全部</a></div>
+     ${[['算力租赁',7,100],['数据要素',5,72],['传媒出版',4,58],['机器人',3,42]].map(r=>`<div class="row" style="height:34px;display:block;padding:5px 8px"><div style="display:flex;justify-content:space-between"><span>${r[0]}</span><span class="num up">${r[1]} 家</span></div><div class="bar"><i style="width:${r[2]}%;background:rgba(242,54,69,.55)"></i></div></div>`).join('')}</div>`},
+ {id:'模式', icon:'mode', status:'<span class="dot" style="background:#646C78"></span>今日开仓判定：不开仓', pages:[
+   {l:'我的模式', i:'mode'},{l:'战法库', i:'book'},{l:'AI 回测', i:'flask'}],
+  dock:()=>`
+   <div class="blk"><div class="bh">我的模式<a href="#">新建</a></div>
+     ${[['首板打板','v3',4,'#12B76A'],['龙头低吸','v2',2,'#12B76A'],['连板接力','v1',0,'#646C78']].map(r=>`<div class="row" style="height:42px;display:block;padding:6px 8px"><div style="display:flex;align-items:center;gap:6px"><span class="dot" style="background:${r[3]}"></span><span style="color:var(--t1)">${r[0]}</span><span class="chip" style="margin-left:auto">${r[1]}</span></div><div style="font-size:11px;color:var(--t3);margin:2px 0 0 12px">次日候选 <span class="num" style="color:var(--t2)">${r[2]}</span> 只</div></div>`).join('')}</div>
+   <div class="blk"><div class="card"><div style="font-size:11px;color:var(--t3)">明日候选（程序按规则算出）</div>
+     ${[['华胜天成','首板打板'],['润和软件','首板打板'],['中科曙光','龙头低吸']].map(r=>`<div style="display:flex;justify-content:space-between;margin-top:7px;font-size:12px"><span>${r[0]}</span><span style="color:var(--t3);font-size:11px">${r[1]}</span></div>`).join('')}
+     <div style="font-size:10px;color:var(--t4);margin-top:8px;line-height:1.5">历史统计不代表未来收益，不构成投资建议</div></div></div>
+   <div class="blk"><div class="bh">最近回测<a href="#">全部</a></div>
+     ${[['首板打板 v3','胜率 46%'],['龙头低吸 v2','胜率 52%']].map(r=>`<div class="row"><span class="n">${r[0]}</span><span class="v num mut">${r[1]}</span></div>`).join('')}</div>`},
+ {id:'个股', icon:'stock', status:'<span class="dot" style="background:#646C78"></span>行情 · 收盘价', pages:[{l:'个股', i:'stock'}],
+  dock:()=>`
+   <div class="blk"><button class="row" style="margin:0 2px;height:32px;background:rgba(255,255,255,.04);box-shadow:inset 0 0 0 1px rgba(255,255,255,.07);color:var(--t3)">${ico('search','sm')}<span class="n">代码 / 名称 / 拼音</span><kbd>⌘K</kbd></button></div>
+   <div class="blk"><div class="bh">最近看过<a href="#">清空</a></div>
+     ${[['新华传媒',9.99,-10,1],['华胜天成',18.42,10,2],['中科曙光',61.30,-3.21,3],['东方财富',27.85,-1.86,4],['润和软件',43.10,9.98,5],['中文在线',22.67,6.12,6]].map(r=>`<div class="row"><span class="n">${r[0]}</span>${spark(r[3],r[2]>0)}${pct(r[2])}</div>`).join('')}</div>`},
+ {id:'研究', icon:'research', status:'<span class="dot" style="background:#646C78"></span>资料 128 份 · 板块 20 个', pages:[
+   {l:'产业链', i:'research'},{l:'资料库', i:'book'}],
+  dock:()=>`
+   <div class="blk"><div class="bh">关注的产业链<a href="#">管理</a></div>
+     ${[['算力',2.31],['人形机器人',-1.42],['低空经济',0.86],['固态电池',-2.05],['创新药',1.17]].map((r,i)=>`<div class="row"><span class="n">${r[0]}</span>${spark(i+2,r[1]>0)}${pct(r[1])}</div>`).join('')}</div>
+   <div class="blk"><div class="bh">最近资料<a href="#">全部</a></div>
+     ${[['液冷服务器深度报告','PDF · 42 页'],['人形机器人关节拆解','PDF · 18 页'],['周末政策梳理','笔记']].map(r=>`<div class="row" style="height:auto;padding:6px 8px;display:block"><div style="color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r[0]}</div><div style="font-size:11px;color:var(--t3)">${r[1]}</div></div>`).join('')}</div>`},
+ {id:'人物', icon:'people', status:'<span class="dot" style="background:#646C78"></span>12-04 龙虎榜已出', pages:[
+   {l:'游资', i:'people'},{l:'选手', i:'journal'}],
+  dock:()=>`
+   <div class="blk"><div class="bh">今天上榜的游资<a href="#">全部</a></div>
+     ${[['作手新一',3,'up'],['章盟主',2,'up'],['炒股养家',2,'down'],['方新侠',1,'up'],['小鳄鱼',1,'down']].map(r=>`<div class="row"><span class="n">${r[0]}</span><span class="chip">${r[1]} 只</span><span class="dot" style="background:${r[2]==='up'?'#F23645':'#12B76A'}"></span></div>`).join('')}</div>
+   <div class="blk"><div class="card"><div style="font-size:11px;color:var(--t3)">今天怎么看</div><div style="font-size:12px;line-height:1.6;margin-top:4px;color:var(--t2)">作手新一 3 只均为首板，集中在算力；章盟主净卖出传媒。</div></div></div>`},
+ {id:'我的', icon:'mine', badge:3, status:'<span class="dot" style="background:#646C78"></span>只存本机，不发给 AI', pages:[
+   {l:'我的股票', i:'mine', n:18},{l:'交易日志', i:'journal'},{l:'观察计划', i:'check', n:3},{l:'事件日历', i:'cal'}],
+  dock:()=>`
+   <div class="blk"><div class="bh">自选<a href="#">18</a></div>
+     ${[['新华传媒',9.99,-10],['华胜天成',18.42,10],['中科曙光',61.30,-3.21],['润和软件',43.10,9.98],['东方财富',27.85,-1.86],['贵州茅台',1528.0,-0.42]].map(r=>`<div class="row"><span class="n">${r[0]}</span>${pct(r[2])}</div>`).join('')}</div>
+   <div class="blk"><div class="card"><div style="display:flex;justify-content:space-between;font-size:11px;color:var(--t3)"><span>明日验证待写</span><span class="num">3</span></div><div style="font-size:11px;color:var(--t3);margin-top:6px;line-height:1.5">12-07 09:15 起锁定，之后写的标「事后」</div></div></div>
+   <div class="blk"><div class="bh">近期事件<a href="#">日历</a></div>
+     ${[['12-08','中科曙光 · 股东大会'],['12-10','华胜天成 · 解禁']].map(r=>`<div class="row"><span class="t num">${r[0]}</span><span class="n">${r[1]}</span></div>`).join('')}</div>`},
+];
+
+const st = { sec:'复盘', page:'盘面', view:'复盘', collapsed:false, peek:null };
+
+function content(){
+  return `<div class="topbar"><div class="crumb">${st.sec}<span>/</span><b>${st.page}</b></div><div class="sp"></div>
+    <div class="pill num">‹ 12-04 周五 ›</div><div class="pill"><span class="dot" style="background:#646C78"></span>休市 09:42</div>
+    <div class="pill" style="color:var(--t1);font-weight:600">AI <span style="color:var(--t3);font-weight:400">⌘J</span></div></div>
+  <div class="page fade"><h1>${st.page}</h1><p class="st">今天不是交易日，显示最近一个交易日</p>
+    <div class="concl num"><span><small>情绪</small>冰点</span><span><small>涨停</small>37<span class="down">↓</span></span><span><small>最高</small>3 板</span><span><small>炸板率</small>42%<span class="up">↑</span></span></div>
+    <div class="metrics num"><div><label>上涨 / 下跌</label><strong><span class="up">460</span><span class="mut">/</span><span class="down">5,096</span></strong><em class="mut">上涨 8.3%</em></div>
+      <div><label>成交额</label><strong>2.04 万亿</strong><em class="up">+24.3%</em></div><div><label>涨停</label><strong class="up">37</strong><em class="down">-51</em></div><div><label>跌停</label><strong class="down">57</strong><em class="up">+42</em></div></div>
+    <div class="chart"><div class="tt">上证指数分时<span class="num">3,618.69 <span class="down">-1.24%</span></span></div>${(()=>{let v=.55,d='';for(let x=0;x<=80;x++){v+=Math.sin(x*.31+1.7)*.025+Math.cos(x*.11)*.015-.004;d+=(x?'L':'M')+(x/80*800).toFixed(1)+' '+(240-v*240).toFixed(1);}return `<svg viewBox="0 0 800 240" preserveAspectRatio="none"><path d="${d} L800 240 L0 240Z" fill="rgba(255,255,255,.03)"/><path d="${d}" fill="none" stroke="#ECEEF1" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg>`})()}</div>
+  </div>`;
+}
+
+function render(){
+  const shown = st.collapsed ? (st.peek ?? st.view) : st.view;
+  const g = S.find(x=>x.id===shown);
+  const app = document.getElementById('app');
+  app.className = 'app' + (st.collapsed?' collapsed':'') + (st.collapsed&&st.peek?' peek':'');
+  app.innerHTML = `
+  <nav class="rail" id="rail">
+    <div class="logo">${LOGO(20)}</div>
+    ${S.map(x=>`<button class="rb ${x.id===st.sec?'on':''}" data-sec="${x.id}" title="${x.id}"><span class="tile">${ico(x.icon)}</span><span class="lb">${x.id}</span>${x.badge?`<span class="badge num">${x.badge}</span>`:''}</button>`).join('')}
+    <span class="sp"></span>
+    <button class="rib" title="搜索 ⌘K">${ico('search','sm')}</button>
+    <button class="rib" title="提醒">${ico('bell','sm')}<span class="pip"></span></button>
+    <button class="rib" title="设置">${ico('settings','sm')}</button>
+    <div class="ai-av" title="AI 未接入">AI</div>
+  </nav>
+  <aside class="panel" id="panel"><div class="panel-in ${st.peek||!st.collapsed?'fade':''}">
+    <div class="ph"><h2>${g.id}</h2><button data-act="collapse" title="${st.collapsed?'固定面板':'收起面板'}">${ico('panel','sm')}</button></div>
+    <div class="sub">${g.status}</div>
+    <div class="pages">${g.pages.map(p=>`<button class="pg" data-page="${p.l}" ${st.page===p.l&&st.sec===g.id?'aria-current="page"':''}>${ico(p.i)}<span>${p.l}</span><span class="r num">${p.live?'<span class="live"></span>':p.n??''}</span></button>`).join('')}</div>
+    <div class="dock">${g.dock()}</div>
+    <div class="foot">${ico('search','sm')}<span style="flex:1">搜索</span><kbd>⌘K</kbd></div>
+  </div></aside>
+  <main class="frame">${content()}</main>`;
+
+  app.querySelectorAll('.rb').forEach(b=>{
+    b.onclick=()=>{ const id=b.dataset.sec; const sec=S.find(x=>x.id===id);
+      if (st.view===id && !st.collapsed && sec.pages.length>1) { st.view=id; }
+      st.view=id; st.sec=id; st.page=sec.pages[0].l; st.peek=null; render(); };
+    b.onmouseenter=()=>{ if(st.collapsed && st.peek!==b.dataset.sec){ st.peek=b.dataset.sec; render(); } };
+  });
+  app.querySelectorAll('.pg').forEach(b=>b.onclick=()=>{ st.sec=g.id; st.view=g.id; st.page=b.dataset.page; st.peek=null; render(); });
+  app.querySelectorAll('[data-act=collapse]').forEach(b=>b.onclick=toggleCollapse);
+  const leave = e => { if(st.collapsed && st.peek && !e.relatedTarget?.closest?.('#rail,#panel')){ st.peek=null; render(); } };
+  document.getElementById('rail').onmouseleave=leave; document.getElementById('panel').onmouseleave=leave;
+}
+function toggleCollapse(){ st.collapsed=!st.collapsed; st.peek=null; document.querySelector('[data-act=collapse]').setAttribute('aria-pressed',st.collapsed); render(); }
+document.querySelector('.demo [data-act=collapse]').onclick=toggleCollapse;
+document.querySelector('.demo [data-act=ruler]').onclick=e=>{const on=document.getElementById('ruler').classList.toggle('show');e.currentTarget.setAttribute('aria-pressed',on);};
+render();
+</script>
+</body>
+</html>

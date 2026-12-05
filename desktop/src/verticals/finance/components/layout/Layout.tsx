@@ -2,7 +2,7 @@ import { LedgerBoundary } from "./LedgerBoundary";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigation, useNavigationType } from "react-router-dom";
 import {
-  Activity, Bell, BookOpenCheck, Flame, Gavel, Zap, CalendarDays, CandlestickChart, Eye, EyeOff, Network, PanelLeftClose, PanelLeftOpen, FileText, FlaskConical, Home, LayoutGrid, Library, ListFilter, Menu, X, NotebookPen, Radar, Settings, Star, Swords, Thermometer, Wallet,
+  Activity, Bell, BookOpenCheck, Flame, Gavel, Zap, CalendarDays, CandlestickChart, Eye, EyeOff, Network, FileText, FlaskConical, Home, LayoutGrid, Library, ListFilter, Menu, NotebookPen, Radar, Settings, Star, Swords, Thermometer, Wallet,
   Atom, BatteryCharging, BatteryFull, Bot, BrainCircuit, Cable, Car, CircuitBoard, ClipboardCheck, Cpu, Database, Dna, Glasses, History, MemoryStick, Microchip, Pickaxe, Pill, Plane, Rocket, Shield, UtilityPole,
   UsersRound, Search, type LucideIcon,
 } from "lucide-react";
@@ -30,10 +30,13 @@ import { storageGet, storageSet } from "@/lib/storage";
 import { useAiRuntime } from "@/hooks/useAiRuntime";
 import { aiConnectionLabel } from "@/lib/aiConnection";
 import { useNotifyUnread } from "@/hooks/useNotifyUnread";
-import { MOBILE_TABS, NAV_SECTIONS, isGroup, navPageOf, sectionHome as navSectionHome, withSectors, type NavIcon, type NavSection } from "@/lib/nav";
+import { MOBILE_TABS, NAV_SECTIONS, navPageOf, sectionHome as navSectionHome, withSectors, type NavIcon, type NavSection } from "@/lib/nav";
 import sectorsData from "@/data/sectors.json";
-import { BRAND_MARK, PRODUCT_NAME } from "@/lib/brand";
+import { PRODUCT_NAME } from "@/lib/brand";
 import { BrandMark } from "../ui/BrandMark";
+import { NavGlyph, NavGlyphDefs, PAGE_GLYPH, SECTION_GLYPH } from "./NavGlyph";
+const PanelStatus = lazy(() => import("./SidebarDock").then(m => ({ default: m.PanelStatus })));
+const PanelDock = lazy(() => import("./SidebarDock").then(m => ({ default: m.PanelDock })));
 
 import { readWorkspaceContext, rememberWorkspace, workspaceHref } from "@/lib/workspaceContext";
 import { WorkspaceScroll } from "@/lib/workspaceScroll";
@@ -47,17 +50,6 @@ const ICONS: Record<NavIcon, LucideIcon> = {
   UtilityPole, Shield, Atom, Rocket, Dna, Pickaxe, BrainCircuit, Glasses, BatteryCharging, Database,
 };
 
-/** 分组标题旁的细线折角：收起时朝下（点开往下展开），展开后朝上（点它收回）。Simon 10-09：不要往右的箭头。 */
-const Caret = ({ open }: { open: boolean }) => (
-  <svg viewBox="0 0 12 12" aria-hidden="true" className={cn("sb-caret", open && "rotate-180")}>
-    <path d="M3.5 4.75 6 7.25l2.5-2.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
-
-// 一级栏目的展开状态，按栏目名各存一个键。
-// 🔴 键名带版本号（v3 = 2026-10 合并成两级之后）：旧版三个组（市场资讯 / 产业信号 / 板块中心）的记忆不再适用。
-//    没存过 = 跟着当前页走：当前页在这组里就展开，否则收起 —— 一打开先看到一层干净的总览。
-const groupKey = (label: string) => `vr-nav3-${label}`;
 // 产业研究的二级接上各板块（名单和图标就是产业研究页读的那份）
 const SECTIONS = withSectors(NAV_SECTIONS, sectorsData.sectors);
 const MAIN_SECTIONS = SECTIONS.filter((s) => !s.pinned);
@@ -91,7 +83,7 @@ export function Layout() {
   const aiRuntime = useAiRuntime();
   useTheme(); // 确保主题 hook 在此挂载，把 data-theme / class 写到 <html>
   const privacy = usePrivacyMode();
-  const navRef = useRef<HTMLElement | null>(null);
+  const navRef = useRef<HTMLDivElement | null>(null);
   const sidebarRef = useRef<HTMLElement | null>(null);
   const menuRef = useRef<HTMLButtonElement | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
@@ -118,30 +110,19 @@ export function Layout() {
     requestAnimationFrame(() => menuRef.current?.focus());
   };
   const [collapsed, setCollapsed] = useState(() => storageGet("vr-sidebar") === "collapsed");
-  /** 用户点过的展开 / 收起（没点过的组跟着当前页走） */
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean | undefined>>(() =>
-    Object.fromEntries(SECTIONS.filter(isGroup).map((s) => {
-      const v = storageGet(groupKey(s.label));
-      return [s.label, v === "open" ? true : v === "closed" ? false : undefined];
-    })));
   const here = navPageOf(pathname, SECTIONS);
-  const isOpen = (s: NavSection) => openGroups[s.label] ?? here?.section === s;
-  const toggleGroup = (s: NavSection) => {
-    const next = !isOpen(s);
-    setOpenGroups((prev) => ({ ...prev, [s.label]: next }));
-    storageSet(groupKey(s.label), next ? "open" : "closed");
-  };
-  /** 侧栏收成图标时，点一级图标在旁边弹出它的二级栏目 */
-  const [flyout, setFlyout] = useState<{ label: string; top: number } | null>(null);
-  const flyoutRef = useRef<HTMLDivElement | null>(null);
-  const flyoutOpener = useRef<HTMLButtonElement | null>(null);
+  // 面板跟着当前页所在的栏目；不属于任何栏目的页（提醒、任务进度）沿用上一个栏目
+  const [lastSection, setLastSection] = useState<NavSection>(() => here?.section ?? MAIN_SECTIONS[0]!);
+  useEffect(() => { if (here) setLastSection(here.section); }, [here?.section]);
+  const current = here?.section ?? lastSection;
+  /** 收起面板后，悬停或聚焦图标时浮出来看一眼的栏目 */
+  const [peek, setPeek] = useState<NavSection | null>(null);
 
   useEffect(() => {
     storageSet("vr-sidebar", collapsed ? "collapsed" : "expanded");
   }, [collapsed]);
 
-  // 品牌区、「接入 AI」和底部链接固定，导航本身会滚动。窗口偏矮、二级栏目又展开时，
-  // 当前页可能刚好落在可视区外 —— 路由变化后把当前项拉回视野。
+  // 面板里的页面列表和随手看会滚动。窗口偏矮时当前页可能落在可视区外 —— 路由变化后把当前项拉回视野。
   useEffect(() => {
     const nav = navRef.current;
     const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
@@ -165,23 +146,17 @@ export function Layout() {
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
   }, []);
-  useEffect(() => { setMobileOpen(false); setFlyout(null); }, [pathname]);
-  // 弹出的二级栏目：打开时焦点进第一项；Escape 关掉并把焦点还给图标；点别处关掉
+  useEffect(() => { setMobileOpen(false); setPeek(null); }, [pathname]);
+  // 浮出的面板：Escape 关掉
   useEffect(() => {
-    if (!flyout) return;
-    flyoutRef.current?.querySelector<HTMLElement>("a")?.focus();
+    if (!peek) return;
     const key = (e: KeyboardEvent) => {
       if (isImeComposing(e)) return;
-      if (e.key === "Escape") { e.preventDefault(); setFlyout(null); flyoutOpener.current?.focus(); }
-    };
-    const down = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (!flyoutRef.current?.contains(t) && !flyoutOpener.current?.contains(t)) setFlyout(null);
+      if (e.key === "Escape") { e.preventDefault(); setPeek(null); }
     };
     document.addEventListener("keydown", key);
-    document.addEventListener("mousedown", down);
-    return () => { document.removeEventListener("keydown", key); document.removeEventListener("mousedown", down); };
-  }, [flyout]);
+    return () => document.removeEventListener("keydown", key);
+  }, [peek]);
   useEffect(() => {
     if (!mobileOpen || !mobile) return;
     sidebarRef.current?.querySelector<HTMLElement>("a,button")?.focus();
@@ -189,7 +164,7 @@ export function Layout() {
       if (isImeComposing(event)) return;
       if (event.key === "Escape") { event.preventDefault(); closeMobileNav(); }
       if (event.key !== "Tab") return;
-      const items = [...(sidebarRef.current?.querySelectorAll<HTMLElement>("a,button:not(:disabled)") ?? [])].filter(el => !el.closest("[inert]"));
+      const items = [...(sidebarRef.current?.querySelectorAll<HTMLElement>("a,button:not(:disabled)") ?? [])];
       const first = items[0], last = items.at(-1);
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
@@ -198,71 +173,44 @@ export function Layout() {
     return () => document.removeEventListener("keydown", keyboard);
   }, [mobile, mobileOpen]);
   const compact = collapsed && !mobile;
-  useEffect(() => { if (!compact) setFlyout(null); }, [compact]);
+  useEffect(() => { if (!compact) setPeek(null); }, [compact]);
+  /** 面板这会儿显示哪个栏目：展开时是当前栏目；收起时只有浮出来的那个 */
+  const shown = compact ? peek : current;
   const unread = useNotifyUnread();
   const openPalette = useShell((x) => x.openPalette);
   // AI 侧栏并排打开时顶栏变窄：状态灯只留灯和字，不显示时间
   const dockSide = useAiDockState((x) => x.open) && !mobile && typeof window !== "undefined" && window.innerWidth >= 1280;
 
 
-  /** 选中一个目的页：关掉弹出的二级；手机上关抽屉并把焦点交给正文。展开 / 收起组不走这里，抽屉不关。 */
+  /** 选中一个目的页：收起浮出的面板；手机上关抽屉并把焦点交给正文 */
   const picked = () => {
-    setFlyout(null);
+    setPeek(null);
     if (mobile) { setMobileOpen(false); requestAnimationFrame(() => mainRef.current?.focus()); }
   };
-  const pageLinks = (s: NavSection) => s.pages.map(({ to, icon, label }) => {
-    const PIcon = ICONS[icon];
-    return <Link key={to} {...sidebarDestination(to)} aria-label={label} aria-current={here?.page.to === to ? "page" : undefined}
-      onClick={picked} className="workspace-nav-link sb-item">
-      <PIcon className="sb-icon" strokeWidth={1.75} /><span className="truncate">{label}</span>
-    </Link>;
-  });
 
-  const renderSection = (s: NavSection) => {
-    const Icon = ICONS[s.icon];
-    const inSection = here?.section === s;
-    if (!isGroup(s)) {
-      const { to } = s.pages[0]!;
-      return <Link key={s.label} {...sidebarDestination(to)} aria-label={s.label} aria-current={inSection ? "page" : undefined} title={compact ? s.label : undefined}
-        onClick={e => {
-          if (e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-          if (to === "/distillation" && pathname === to) mainRef.current?.scrollTo({top: 0});
-          picked();
-        }}
-        className={cn("workspace-nav-link sb-item", !s.pinned && !compact && "sb-solo")}>
-        <Icon className="sb-icon" strokeWidth={1.75} />{!compact && <span className="truncate">{s.label}</span>}
-      </Link>;
-    }
-    if (compact) {
-      return <button key={s.label} type="button" aria-label={`${s.label}（打开二级栏目）`} title={s.label}
-        aria-haspopup="true" aria-expanded={flyout?.label === s.label}
-        data-section-active={inSection ? "closed" : undefined}
-        onClick={(e) => {
-          if (flyout?.label === s.label) { setFlyout(null); return; }
-          flyoutOpener.current = e.currentTarget;
-          setFlyout({ label: s.label, top: e.currentTarget.getBoundingClientRect().top });
-        }}
-        className="workspace-nav-link sb-item">
-        <Icon className="sb-icon" strokeWidth={1.75} />
-      </button>;
-    }
-    const open = isOpen(s);
-    return <div key={s.label} className="sb-group" data-open={open || undefined}>
-      {/* 分组标题只展开 / 收起，不跳页；组里第一项就是原来一级文字进的页面。收起的组里有当前页时，标题带一个强调色小点 */}
-      <button type="button" aria-label={`${open ? "收起" : "展开"}${s.label}的二级栏目`} aria-expanded={open} onClick={() => toggleGroup(s)}
-        data-section-active={inSection && !open ? "closed" : undefined} className="sb-group-head">
-        <span>{s.label}</span>{inSection && !open && <span className="sb-here" aria-hidden="true" />}<Caret open={open} />
-      </button>
-      <div className="sb-group-body" inert={!open}><div className="sb-group-inner">
-        {s.overview && <Link {...sidebarDestination(navSectionHome(s))} aria-label={s.label} onClick={picked}
-          aria-current={here?.page.to === s.overview.to ? "page" : undefined} className="workspace-nav-link sb-item">
-          <Icon className="sb-icon" strokeWidth={1.75} /><span className="truncate">{s.overview.label}</span>
-        </Link>}
-        {pageLinks(s)}
-      </div></div>
-    </div>;
+  /** 图标栏的一项：图标 + 栏目名，点它进这个栏目的首页；收起面板时悬停 / 聚焦就浮出这个栏目的面板 */
+  const railItem = (s: NavSection) => {
+    const on = current === s;
+    return <Link key={s.label} {...sidebarDestination(navSectionHome(s))} aria-label={s.label} title={s.label}
+      aria-current={on ? "true" : undefined} data-on={on || undefined}
+      onMouseEnter={() => { if (compact) setPeek(s); }} onFocus={() => { if (compact) setPeek(s); }}
+      onClick={e => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+        if (navSectionHome(s) === "/distillation" && pathname === "/distillation") mainRef.current?.scrollTo({ top: 0 });
+        picked();
+      }}
+      className="sb-rb">
+      <span className="sb-tile"><NavGlyph name={SECTION_GLYPH[s.label] ?? "board"} /></span><span className="sb-lb">{s.label}</span>
+    </Link>;
   };
-  const flyoutSection = flyout ? SECTIONS.find((s) => s.label === flyout.label) ?? null : null;
+
+  const pageLinks = (s: NavSection) => s.pages.map(({ to, label }) => (
+    <Link key={to} {...sidebarDestination(to)} aria-label={label} aria-current={here?.page.to === to ? "page" : undefined}
+      onClick={picked} className="workspace-nav-link sb-pg">
+      <NavGlyph name={PAGE_GLYPH[to] ?? SECTION_GLYPH[s.label] ?? "board"} size={16} /><span className="truncate">{label}</span>
+    </Link>
+  ));
+
   /** 密度、隐私、主题：桌面在顶栏，手机收进侧栏抽屉底部（顶栏只留标题、交易日和搜索） */
   const displayToggles = <>
     <button type="button" aria-label={density === "compact" ? "切换为舒适表格" : "切换为紧凑表格"} title={density === "compact" ? "当前：紧凑行情表" : "当前：舒适行情表"}
@@ -290,53 +238,48 @@ export function Layout() {
         requestAnimationFrame(() => mainRef.current?.focus());
       }}>跳到内容</a>
       {/* has-mobile-tabbar：告诉 AI 半屏抽屉底部导航有多高，抽屉停在它上面，不盖住底部 Tab */}
-      <div className={cn("workspace-shell flex h-dvh overflow-hidden", mobile && "has-mobile-tabbar")}>
+      <div data-panel={(!!shown && !compact) || undefined} className={cn("workspace-shell flex h-dvh overflow-hidden", mobile && "has-mobile-tabbar")}>
         {mobile && mobileOpen && <button className="fixed inset-0 z-40 bg-black/60" tabIndex={-1}
           aria-label="关闭导航遮罩" onClick={closeMobileNav} />}
-        <aside ref={sidebarRef} aria-label="产品侧栏" data-compact={compact || undefined} className={cn(
-          "workspace-sidebar z-50 flex shrink-0 flex-col",
-          mobile ? (mobileOpen ? "fixed inset-y-0 left-0 w-[232px]" : "hidden") : compact ? "w-14" : "w-[216px]",
-        )}>
-          <div className="sb-head">
-            {compact
-              ? <button onClick={() => setCollapsed(false)} aria-label="展开侧栏" title="展开侧栏" className="sb-rail-toggle">
-                  <BrandMark size={20} className="sb-rail-mark" /><PanelLeftOpen className="sb-rail-open" strokeWidth={1.75} />
-                </button>
-              : <Link to="/" aria-label={`${PRODUCT_NAME} 首页`} className="sb-brand">
-                  <BrandMark size={20} />
-                  <span className="workspace-brand">{BRAND_MARK[0]}{BRAND_MARK[1]}</span>
-                </Link>}
-            {!mobile && !compact && <button onClick={() => setCollapsed(true)} aria-label="收起侧栏" title="收起侧栏" className="sb-icon-btn sb-collapse">
-              <PanelLeftClose className="h-4 w-4" strokeWidth={1.75} />
+        <aside ref={sidebarRef} aria-label="产品侧栏" data-collapsed={compact || undefined} data-peek={(compact && !!peek) || undefined}
+          onMouseLeave={() => { if (compact) setPeek(null); }}
+          className={cn("workspace-sidebar z-50 flex shrink-0", mobile && (mobileOpen ? "fixed inset-y-0 left-0" : "hidden"))}>
+          <NavGlyphDefs />
+          <nav aria-label="工作台导航" className="sb-rail">
+            <Link to="/" aria-label={`${PRODUCT_NAME} 首页`} title={PRODUCT_NAME} className="sb-logo" onClick={picked}><BrandMark size={20} /></Link>
+            {MAIN_SECTIONS.map(railItem)}
+            <span className="sb-sp" />
+            {compact && <button type="button" onClick={() => setCollapsed(false)} aria-label="展开侧栏" title="展开侧栏" className="sb-rib">
+              <NavGlyph name="panel" size={18} />
             </button>}
-            {mobile && <button aria-label="关闭导航" className="sb-icon-btn" onClick={closeMobileNav}><X className="h-4 w-4" strokeWidth={1.75} /></button>}
-          </div>
-          <nav ref={navRef} aria-label="工作台导航" className="sb-nav min-h-0 flex-1 overflow-auto">
-            {MAIN_SECTIONS.map(renderSection)}
+            {PINNED_SECTIONS.map(railItem)}
+            <Link to="/settings" data-ai-identity data-testid="ai-runtime-badge" onClick={picked}
+              aria-label={`AI 接入：${aiConnectionLabel(aiRuntime)}`} title={`${aiConnectionLabel(aiRuntime)} · 查看或更改已保存的 AI 接入`}
+              data-status={aiRuntime.status === "ok" ? "ok" : "off"} className="sb-ai">AI</Link>
           </nav>
-          {/* 设置和 AI 接入状态固定在导航下方，不随导航滚动 */}
-          <div className="sb-foot">
-            {PINNED_SECTIONS.map(renderSection)}
-            <Link to="/settings" data-ai-identity data-testid="ai-runtime-badge" aria-label={`AI 接入：${aiConnectionLabel(aiRuntime)}`} title={`${aiConnectionLabel(aiRuntime)} · 查看或更改已保存的 AI 接入`} className="sb-ai">
-              <span className="status-dot" style={{ background: `hsl(var(${aiRuntime.status === "ok" ? "--live" : "--offline"}))` }} aria-hidden="true" />
-              {!compact && <span className="truncate">{aiConnectionLabel(aiRuntime)}</span>}
-            </Link>
-          </div>
-          {mobile && <div aria-label="显示设置" role="group" className="flex items-center gap-1 border-t border-line px-2 py-1.5">{displayToggles}
-            {/* 手机顶栏只留标题、交易日和搜索；AI 入口在这里（以及搜索里的「打开 AI」） */}
-            <span onClick={() => setMobileOpen(false)}><Suspense fallback={null}><FinanceAiTrigger /></Suspense></span>
-            <span className="ml-auto"><DataStatusLight compact /></span></div>}
-          {flyoutSection && compact && (
-            <div ref={flyoutRef} role="group" aria-label={`${flyoutSection.label}的二级栏目`}
-              style={{ top: Math.max(8, Math.min(flyout!.top, window.innerHeight - 36 * flyoutSection.pages.length - 56)) }}
-              className="floating sb-flyout fixed left-[60px] z-50 max-h-[calc(100dvh-16px)] w-48 overflow-y-auto">
-              {flyoutSection.overview
-                ? <Link to={flyoutSection.overview.to} onClick={picked} aria-current={here?.page.to === flyoutSection.overview.to ? "page" : undefined}
-                    className="sb-flyout-title hover:text-1">{flyoutSection.label}</Link>
-                : <p className="sb-flyout-title">{flyoutSection.label}</p>}
-              {pageLinks(flyoutSection)}
+          {shown && <div key={shown.label} role="group" aria-label={`${shown.label}栏目`} className="sb-panel">
+            <div className="sb-ph">
+              <h2>{shown.label}</h2>
+              {!mobile && <button type="button" onClick={() => { setCollapsed(!compact); setPeek(null); }}
+                aria-label={compact ? "固定侧栏面板" : "收起侧栏"} title={compact ? "固定面板" : "收起面板"} className="sb-icon-btn">
+                <NavGlyph name="panel" size={16} />
+              </button>}
+              {mobile && <button type="button" aria-label="关闭导航" className="sb-icon-btn" onClick={closeMobileNav}><NavGlyph name="close" size={16} /></button>}
             </div>
-          )}
+            <Suspense fallback={<p className="sb-sub">&nbsp;</p>}><PanelStatus section={shown.label} /></Suspense>
+            <div ref={navRef} className="sb-scroll">
+              <div aria-label={`${shown.label}的页面`} role="group" className="sb-pages">{pageLinks(shown)}</div>
+              <Suspense fallback={null}><PanelDock section={shown.label} onPick={picked} /></Suspense>
+            </div>
+            {mobile
+              ? <div aria-label="显示设置" role="group" className="sb-pf flex items-center gap-1">{displayToggles}
+                  {/* 手机顶栏只留标题、交易日和搜索；AI 入口在这里（以及搜索里的「打开 AI」） */}
+                  <span onClick={() => setMobileOpen(false)}><Suspense fallback={null}><FinanceAiTrigger /></Suspense></span>
+                  <span className="ml-auto whitespace-nowrap"><DataStatusLight compact /></span></div>
+              : <button type="button" onClick={() => openPalette("")} className="sb-pf sb-search" aria-keyshortcuts="Meta+K Control+K">
+                  <NavGlyph name="search" size={14} /><span>搜索</span><kbd>{formatCombo("mod+k")}</kbd>
+                </button>}
+          </div>}
         </aside>
         <div inert={mobile && mobileOpen} className="workspace-frame flex min-w-0 flex-1 flex-col overflow-hidden">
           <header className="workspace-topbar flex h-11 shrink-0 items-center justify-between gap-3 px-3 md:px-4">

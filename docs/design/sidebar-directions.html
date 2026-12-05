@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>短线王 · 侧栏设计方向</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  --mono: "SF Mono", ui-monospace, Menlo, monospace;
+  --up:#F23645; --down:#12B76A; --accent:#4C8DFF; --warn:#F5A524;
+  --ease: cubic-bezier(.2,.0,0,1);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#000;color:#E8EAED;font-family:var(--font);-webkit-font-smoothing:antialiased;font-size:13px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.num{font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
+
+/* ---------- 方向切换条 ---------- */
+.switcher{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:100;display:flex;gap:2px;padding:3px;border-radius:10px;
+  background:rgba(28,30,36,.92);border:1px solid rgba(255,255,255,.08);box-shadow:0 10px 30px rgba(0,0,0,.5);backdrop-filter:blur(12px)}
+.switcher button{height:28px;padding:0 14px;border-radius:7px;color:#9BA3AE;font-size:12px;transition:all .15s var(--ease)}
+.switcher button:hover{color:#E8EAED}
+.switcher button[aria-pressed=true]{background:rgba(255,255,255,.1);color:#fff}
+.switcher .note{padding:0 10px 0 12px;color:#646C78;font-size:12px;display:flex;align-items:center;border-left:1px solid rgba(255,255,255,.08);margin-left:4px}
+.stage{display:none;height:100%}
+.stage.on{display:flex}
+
+/* ---------- 共用：正文示意 ---------- */
+.content{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+.topbar{height:48px;display:flex;align-items:center;gap:12px;padding:0 20px;border-bottom:1px solid rgba(255,255,255,.06);flex:none}
+.crumb{display:flex;align-items:center;gap:8px;color:#646C78;font-size:13px}
+.crumb b{color:#E8EAED;font-weight:500}
+.topbar .sp{flex:1}
+.pill{height:26px;padding:0 10px;border-radius:6px;display:flex;align-items:center;gap:6px;font-size:12px;color:#9BA3AE;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.06)}
+.dot{width:6px;height:6px;border-radius:50%;flex:none}
+.page{padding:28px 32px;overflow:auto;flex:1}
+.page h1{font-size:20px;font-weight:600;letter-spacing:-.01em}
+.page .sub{color:#646C78;margin-top:4px;font-size:12px}
+.conclusion{margin-top:20px;padding:16px 18px;border-radius:10px;background:rgba(255,255,255,.025);border:1px solid rgba(255,255,255,.05);display:flex;gap:28px;align-items:baseline;font-size:20px;font-weight:600}
+.conclusion small{font-size:12px;font-weight:400;color:#646C78;margin-right:6px}
+.metrics{margin-top:12px;display:grid;grid-template-columns:repeat(4,1fr);border-radius:10px;background:rgba(255,255,255,.02);border:1px solid rgba(255,255,255,.05);overflow:hidden}
+.metrics div{padding:14px 16px;border-right:1px solid rgba(255,255,255,.05)}
+.metrics div:last-child{border:0}
+.metrics label{display:block;font-size:11px;color:#646C78}
+.metrics strong{display:block;font-size:22px;font-weight:600;margin-top:4px;letter-spacing:-.01em}
+.metrics em{font-style:normal;font-size:12px}
+.chart{margin-top:12px;height:260px;border-radius:10px;background:rgba(255,255,255,.02);border:1px solid rgba(255,255,255,.05);position:relative;overflow:hidden}
+.chart svg{position:absolute;inset:0;width:100%;height:100%}
+.chart .t{position:absolute;left:16px;top:12px;font-size:13px;font-weight:600}
+.chart .t span{color:#646C78;font-weight:400;font-size:12px;margin-left:8px}
+
+/* ====================================================================
+   A · 精工 —— Linear / Vercel 式：一切靠排版、对齐和极细的质感
+   ==================================================================== */
+#A{background:#050506}
+#A .sb{width:244px;flex:none;display:flex;flex-direction:column;padding:10px 10px 10px 12px}
+#A .ws{display:flex;align-items:center;gap:10px;height:40px;padding:0 8px 0 6px;border-radius:8px;transition:background .15s}
+#A .ws:hover{background:rgba(255,255,255,.04)}
+#A .logo{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;background:#16181D;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08),inset 0 1px 0 rgba(255,255,255,.06)}
+#A .ws .name{font-weight:600;font-size:13px;letter-spacing:.01em}
+#A .ws .meta{font-size:11px;color:#646C78;margin-top:1px}
+#A .ws .chev{margin-left:auto;color:#646C78}
+#A .ws .panel-btn{width:28px;height:28px;border-radius:6px;display:grid;place-items:center;color:#646C78;margin-left:2px}
+#A .ws .panel-btn:hover{background:rgba(255,255,255,.06);color:#E8EAED}
+#A .search{margin:10px 0 6px;height:32px;display:flex;align-items:center;gap:8px;padding:0 8px 0 10px;border-radius:8px;color:#646C78;
+  background:rgba(255,255,255,.035);box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);transition:box-shadow .15s,background .15s}
+#A .search:hover{background:rgba(255,255,255,.05);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)}
+#A .search span{flex:1;text-align:left}
+#A kbd{font-family:var(--font);font-size:11px;color:#646C78;padding:1px 5px;border-radius:4px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+#A .nav{flex:1;overflow:auto;margin:0 -4px;padding:0 4px;scrollbar-width:none}
+#A .item{position:relative;display:flex;align-items:center;gap:10px;width:100%;height:30px;padding:0 8px;border-radius:7px;color:#9BA3AE;transition:background .12s,color .12s}
+#A .item svg.i{color:#646C78;width:15px;height:15px;transition:color .12s}
+#A .item:hover{background:rgba(255,255,255,.04);color:#E8EAED}
+#A .item:hover svg.i{color:#9BA3AE}
+#A .item[aria-current]{background:rgba(255,255,255,.07);color:#F4F5F7;font-weight:500;box-shadow:inset 0 0 0 1px rgba(255,255,255,.05),0 1px 2px rgba(0,0,0,.4)}
+#A .item[aria-current] svg.i{color:#F4F5F7}
+#A .item .r{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:11px;color:#646C78}
+#A .item .hint{opacity:0;transition:opacity .12s;font-family:var(--mono);font-size:10px;letter-spacing:.04em}
+#A .item:hover .hint{opacity:1}
+#A .item:hover .count{display:none}
+#A .live{display:flex;align-items:center;gap:5px;color:#12B76A;font-size:11px}
+#A .live .dot{background:#12B76A;box-shadow:0 0 0 3px rgba(18,183,106,.15)}
+#A .group{margin-top:16px}
+#A .gh{display:flex;align-items:center;gap:6px;width:100%;height:24px;padding:0 8px;font-size:11px;font-weight:500;color:#5A616C;letter-spacing:.06em;border-radius:6px}
+#A .gh:hover{color:#9BA3AE}
+#A .gh svg.i{width:12px;height:12px;margin-left:auto;opacity:0;transform:rotate(180deg);transition:transform .2s var(--ease),opacity .12s}
+#A .gh:hover svg.i{opacity:1}
+#A .group.closed .gh svg.i{transform:none;opacity:1}
+#A .gb{display:grid;grid-template-rows:1fr;transition:grid-template-rows .22s var(--ease),opacity .22s}
+#A .group.closed .gb{grid-template-rows:0fr;opacity:0}
+#A .gb>div{overflow:hidden;min-height:0;display:flex;flex-direction:column;gap:1px;padding-top:2px}
+#A .foot{padding-top:10px;border-top:1px solid rgba(255,255,255,.05);margin-top:8px}
+#A .brain{display:flex;align-items:center;gap:10px;padding:10px;border-radius:9px;background:rgba(255,255,255,.03);box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}
+#A .brain .ic{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;background:rgba(255,255,255,.05);font-size:11px;font-weight:600;color:#9BA3AE;letter-spacing:.02em}
+#A .brain b{display:block;font-weight:500;font-size:12px}
+#A .brain small{display:flex;align-items:center;gap:5px;font-size:11px;color:#646C78;margin-top:1px}
+#A .brain .go{margin-left:auto;height:24px;padding:0 9px;border-radius:6px;font-size:11px;color:#E8EAED;background:rgba(255,255,255,.08)}
+#A .brain .go:hover{background:rgba(255,255,255,.13)}
+#A .foot-row{display:flex;align-items:center;gap:2px;margin-top:8px}
+#A .ib{width:30px;height:30px;border-radius:7px;display:grid;place-items:center;color:#646C78}
+#A .ib:hover{background:rgba(255,255,255,.05);color:#E8EAED}
+#A .foot-row .ver{margin-left:auto;font-size:11px;color:#434A55;font-family:var(--mono)}
+#A .frame{flex:1;margin:8px 8px 8px 0;border-radius:12px;background:#0A0B0D;box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);display:flex;min-width:0;overflow:hidden}
+
+/* ====================================================================
+   B · 悬浮 —— Raycast / Arc 式：浮起来的玻璃面板，有光、有层次、有一点炫
+   ==================================================================== */
+#B{position:relative;background:#06070A;overflow:hidden}
+#B::before{content:"";position:absolute;inset:-20%;pointer-events:none;
+  background:radial-gradient(40% 35% at 8% 0%,rgba(76,141,255,.16),transparent 70%),radial-gradient(30% 30% at 100% 100%,rgba(242,54,69,.06),transparent 70%)}
+#B .sb{position:relative;z-index:1;width:236px;flex:none;margin:10px;border-radius:16px;display:flex;flex-direction:column;padding:12px 10px;
+  background:linear-gradient(180deg,rgba(26,29,36,.78),rgba(16,18,23,.78));backdrop-filter:blur(24px) saturate(140%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08),inset 0 0 0 1px rgba(255,255,255,.06),0 20px 50px rgba(0,0,0,.55)}
+#B .brand{display:flex;align-items:center;gap:10px;padding:4px 6px 12px}
+#B .logo{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:linear-gradient(160deg,#20242C,#0E1014);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 0 0 1px rgba(255,255,255,.06),0 4px 12px rgba(0,0,0,.5)}
+#B .brand b{font-size:14px;font-weight:600;letter-spacing:.02em}
+#B .brand small{display:block;font-size:10px;color:#646C78;letter-spacing:.12em;font-family:var(--mono);margin-top:1px}
+#B .seg{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:0 2px 12px}
+#B .seg button{height:44px;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:10px;color:#9BA3AE;
+  background:rgba(255,255,255,.04);box-shadow:inset 0 0 0 1px rgba(255,255,255,.05);transition:all .15s var(--ease)}
+#B .seg button:hover{background:rgba(255,255,255,.07);color:#fff}
+#B .seg button[aria-pressed=true]{background:rgba(76,141,255,.16);color:#CFE0FF;box-shadow:inset 0 0 0 1px rgba(76,141,255,.35),0 0 16px rgba(76,141,255,.15)}
+#B .nav{flex:1;overflow:auto;scrollbar-width:none;padding:0 2px}
+#B .gh{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;font-size:11px;color:#646C78;letter-spacing:.08em;margin-top:8px}
+#B .gh::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,rgba(255,255,255,.07),transparent)}
+#B .item{position:relative;display:flex;align-items:center;gap:10px;width:100%;height:32px;padding:0 10px;border-radius:9px;color:#A3ABB6;transition:all .15s var(--ease)}
+#B .item svg.i{color:#6B7380}
+#B .item:hover{background:rgba(255,255,255,.05);color:#fff}
+#B .item[aria-current]{color:#fff;font-weight:500;background:linear-gradient(90deg,rgba(76,141,255,.22),rgba(76,141,255,.04) 80%);box-shadow:inset 0 0 0 1px rgba(76,141,255,.22)}
+#B .item[aria-current] svg.i{color:#8DB5FF}
+#B .item[aria-current]::before{content:"";position:absolute;left:-2px;top:8px;bottom:8px;width:3px;border-radius:3px;background:#4C8DFF;box-shadow:0 0 10px #4C8DFF,0 0 2px #4C8DFF}
+#B .item .r{margin-left:auto;font-size:11px;color:#646C78}
+#B .ticker{margin-top:10px;padding:12px;border-radius:12px;background:rgba(0,0,0,.25);box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}
+#B .ticker .row{display:flex;align-items:center;justify-content:space-between;font-size:11px;color:#646C78}
+#B .ticker .v{display:flex;align-items:baseline;gap:8px;margin-top:6px}
+#B .ticker .v b{font-size:17px;font-weight:600;letter-spacing:-.01em}
+#B .ticker svg{display:block;width:100%;height:34px;margin-top:6px}
+#B .who{display:flex;align-items:center;gap:8px;margin-top:10px;padding:0 4px;font-size:11px;color:#646C78}
+#B .who .sp{flex:1}
+#B .content{position:relative;z-index:1}
+#B .topbar{border-color:rgba(255,255,255,.05)}
+
+/* ====================================================================
+   C · 双栏终端 —— 飞书 / Figma / Bloomberg 式：图标栏 + 上下文面板
+   ==================================================================== */
+#C{background:#050608}
+#C .rail{width:64px;flex:none;display:flex;flex-direction:column;align-items:center;padding:12px 0;gap:4px}
+#C .logo{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:#14161B;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);margin-bottom:12px}
+#C .rb{position:relative;width:52px;height:50px;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:#7A828E;font-size:10px;transition:all .15s var(--ease)}
+#C .rb svg.i{width:18px;height:18px;stroke-width:1.5}
+#C .rb:hover{color:#E8EAED;background:rgba(255,255,255,.04)}
+#C .rb[aria-pressed=true]{color:#fff}
+#C .rb[aria-pressed=true] .ico{background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+#C .rb .ico{width:36px;height:28px;border-radius:8px;display:grid;place-items:center;transition:background .15s}
+#C .rb[aria-pressed=true]::before{content:"";position:absolute;left:-6px;top:11px;height:20px;width:3px;border-radius:0 3px 3px 0;background:#E8EAED}
+#C .rb .badge{position:absolute;top:6px;right:9px;min-width:14px;height:14px;padding:0 3px;border-radius:7px;background:#F23645;color:#fff;font-size:9px;font-weight:600;display:grid;place-items:center;box-shadow:0 0 0 2px #050608}
+#C .rail .sp{flex:1}
+#C .panel{width:228px;flex:none;margin:8px 0;border-radius:12px 0 0 12px;background:#0B0C0F;box-shadow:inset 1px 0 0 rgba(255,255,255,.06),inset 0 1px 0 rgba(255,255,255,.06),inset 0 -1px 0 rgba(255,255,255,.06);display:flex;flex-direction:column;overflow:hidden;transition:width .25s var(--ease)}
+#C .ph{padding:18px 16px 12px}
+#C .ph h2{font-size:17px;font-weight:600;letter-spacing:-.01em;display:flex;align-items:center;justify-content:space-between}
+#C .ph h2 button{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;color:#646C78}
+#C .ph h2 button:hover{background:rgba(255,255,255,.06);color:#E8EAED}
+#C .ph p{font-size:11px;color:#646C78;margin-top:4px;display:flex;align-items:center;gap:6px}
+#C .ctx{margin:0 12px 8px;padding:12px;border-radius:10px;background:rgba(255,255,255,.03);box-shadow:inset 0 0 0 1px rgba(255,255,255,.05)}
+#C .ctx .k{font-size:11px;color:#646C78}
+#C .ctx .big{font-size:18px;font-weight:600;margin-top:4px;display:flex;align-items:baseline;gap:10px}
+#C .ctx .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:10px;font-size:11px;color:#646C78}
+#C .ctx .grid b{display:block;font-size:13px;color:#E8EAED;font-weight:600;margin-top:2px}
+#C .list{flex:1;overflow:auto;padding:4px 8px;display:flex;flex-direction:column;gap:2px}
+#C .item{display:flex;align-items:center;gap:12px;width:100%;padding:8px 10px;border-radius:9px;text-align:left;transition:background .12s}
+#C .item .ico{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:rgba(255,255,255,.04);color:#7A828E;flex:none;transition:all .12s}
+#C .item b{display:block;font-weight:500;font-size:13px;color:#C9CED6}
+#C .item small{display:block;font-size:11px;color:#5A616C;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#C .item>div{min-width:0}
+#C .item:hover{background:rgba(255,255,255,.035)}
+#C .item:hover b{color:#fff}
+#C .item[aria-current]{background:rgba(255,255,255,.06)}
+#C .item[aria-current] b{color:#fff}
+#C .item[aria-current] .ico{background:#E8EAED;color:#0B0C0F}
+#C .pf{padding:12px 16px;border-top:1px solid rgba(255,255,255,.05);display:flex;align-items:center;gap:8px;font-size:11px;color:#646C78}
+#C .frame{flex:1;margin:8px 8px 8px 0;border-radius:0 12px 12px 0;background:#08090B;box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);display:flex;min-width:0;overflow:hidden}
+#C.collapsed .panel{width:0}
+#C.collapsed .frame{border-radius:12px}
+#C .fade{animation:fade .22s var(--ease)}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+</style>
+</head>
+<body>
+<div class="switcher" role="group" aria-label="设计方向">
+  <button data-go="A" aria-pressed="true">A · 精工</button>
+  <button data-go="B" aria-pressed="false">B · 悬浮</button>
+  <button data-go="C" aria-pressed="false">C · 双栏终端</button>
+  <span class="note">都能点：切页面、折叠分组、收起侧栏</span>
+</div>
+
+<section class="stage on" id="A"></section>
+<section class="stage" id="B"></section>
+<section class="stage" id="C"></section>
+
+<script>
+const P = {
+  zap:'<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+  activity:'<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
+  radar:'<path d="M19.07 4.93A10 10 0 0 0 6.99 3.34"/><path d="M4 6h.01"/><path d="M2.29 9.62A10 10 0 1 0 21.31 8.35"/><path d="M16.24 7.76A6 6 0 1 0 8.23 16.67"/><path d="M12 18h.01"/><path d="M17.99 11.66A6 6 0 0 1 15.77 16.67"/><circle cx="12" cy="12" r="2"/><path d="m13.41 10.59 5.66-5.66"/>',
+  flame:'<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>',
+  grid:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',
+  file:'<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/>',
+  history:'<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+  swords:'<polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5"/><line x1="13" x2="19" y1="19" y2="13"/><line x1="16" x2="20" y1="16" y2="20"/><line x1="19" x2="21" y1="21" y2="19"/><polyline points="14.5 6.5 18 3 21 3 21 6 17.5 9.5"/><line x1="5" x2="9" y1="14" y2="18"/><line x1="7" x2="4" y1="17" y2="20"/><line x1="3" x2="5" y1="19" y2="21"/>',
+  library:'<path d="m16 6 4 14"/><path d="M12 6v14"/><path d="M8 8v12"/><path d="M4 4v16"/>',
+  flask:'<path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/>',
+  candle:'<path d="M9 5v4"/><rect width="4" height="6" x="7" y="9" rx="1"/><path d="M9 15v2"/><path d="M17 3v2"/><rect width="4" height="8" x="15" y="5" rx="1"/><path d="M17 13v3"/><path d="M3 3v18h18"/>',
+  network:'<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>',
+  database:'<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/>',
+  bookcheck:'<path d="M12 21V7"/><path d="m16 12 2 2 4-4"/><path d="M22 6V4a1 1 0 0 0-1-1h-5a4 4 0 0 0-4 4 4 4 0 0 0-4-4H3a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h6a3 3 0 0 1 3 3 3 3 0 0 1 3-3h6a1 1 0 0 0 1-1v-1.3"/>',
+  users:'<path d="M18 21a8 8 0 0 0-16 0"/><circle cx="10" cy="8" r="5"/><path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3"/>',
+  star:'<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+  notebook:'<path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"/><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><path d="M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"/>',
+  clip:'<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/>',
+  cal:'<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/>',
+  settings:'<path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
+  search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  chev:'<path d="m6 9 6 6 6-6"/>',
+  updown:'<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>',
+  panel:'<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+  moon:'<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  eye:'<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+};
+const ic = (k, extra='') => `<svg class="i" viewBox="0 0 24 24" ${extra}>${P[k]}</svg>`;
+const LOGO = s => `<svg viewBox="67 56 400 400" width="${s}" height="${s}"><rect x="132" y="72" width="12" height="368" fill="#E8EAED"/><rect x="108" y="124" width="60" height="264" fill="#E8EAED"/><polygon points="323,124 405,124 273,256 405,388 323,388 191,256" fill="#F23645"/></svg>`;
+
+const NAV = [
+  {label:'今日', icon:'zap', short:'今日', pages:[
+    {l:'盯盘', i:'activity', d:'实时异动、竞价与盘中', live:true, k:'G W'},
+    {l:'市场资讯', i:'radar', d:'快讯、我的票、政策与外围', n:12, k:'G I'}]},
+  {label:'复盘', icon:'flame', short:'复盘', pages:[
+    {l:'盘面', i:'flame', d:'情绪、涨跌停与连板天梯', k:'G P'},
+    {l:'题材', i:'grid', d:'主线、轮动与题材树', k:'G T'},
+    {l:'AI 解读', i:'file', d:'程序逐个核对数字的复盘', k:'G R'},
+    {l:'历史与统计', i:'history', d:'情绪历史、涨停样本', k:'G H'}]},
+  {label:'模式', icon:'swords', short:'模式', pages:[
+    {l:'我的模式', i:'swords', d:'自己配的战法与次日候选'},
+    {l:'战法库', i:'library', d:'战法版本与历史统计'},
+    {l:'AI 回测', i:'flask', d:'用对话描述规则来回测'}]},
+  {label:'个股', icon:'candle', short:'个股', pages:[
+    {l:'个股', i:'candle', d:'行情、档案与多空辩论', k:'G S'}]},
+  {label:'研究', icon:'network', short:'研究', pages:[
+    {l:'产业链', i:'network', d:'产业链与海外线索'},
+    {l:'资料库', i:'database', d:'研报资料与研究记录'}]},
+  {label:'人物', icon:'users', short:'人物', pages:[
+    {l:'游资', i:'bookcheck', d:'席位画像与今天怎么看'},
+    {l:'选手', i:'users', d:'选手交割单复盘'}]},
+  {label:'我的', icon:'star', short:'我的', badge:3, pages:[
+    {l:'我的股票', i:'star', d:'自选、持仓与近期事件', n:18},
+    {l:'交易日志', i:'notebook', d:'成交、复盘与战绩'},
+    {l:'观察计划', i:'clip', d:'明日验证，9:15 后锁定', n:3},
+    {l:'事件日历', i:'cal', d:'财报、解禁与会议'}]},
+];
+
+// 正文示意（三套共用）
+const spark = (w,h,seed,color,fill) => {
+  let pts=[], v=0.55; for(let x=0;x<=60;x++){ v += Math.sin(x*0.37+seed)*0.03 + Math.cos(x*0.13+seed*2)*0.02 - 0.004; pts.push([x/60*w, h - v*h]); }
+  const d = pts.map((p,i)=>(i?'L':'M')+p[0].toFixed(1)+' '+p[1].toFixed(1)).join(' ');
+  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${fill?`<path d="${d} L${w} ${h} L0 ${h}Z" fill="${fill}"/>`:''}<path d="${d}" fill="none" stroke="${color}" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg>`;
+};
+function content(sec, page){
+  return `<div class="content fade">
+    <div class="topbar">
+      <div class="crumb">${sec}<span>/</span><b>${page}</b></div>
+      <div class="sp"></div>
+      <div class="pill num">‹ 12-04 周五 ›</div>
+      <div class="pill"><span class="dot" style="background:#646C78"></span>休市 09:42</div>
+      <div class="pill" style="color:#E8EAED;font-weight:600">AI <span style="color:#646C78;font-weight:400">⌘J</span></div>
+    </div>
+    <div class="page">
+      <h1>${page}</h1><p class="sub">今天不是交易日，显示最近一个交易日</p>
+      <div class="conclusion num"><span><small>情绪</small>冰点</span><span><small>涨停</small>37<span style="color:var(--down)">↓</span></span><span><small>最高</small>3 板</span><span><small>炸板率</small>42%<span style="color:var(--up)">↑</span></span></div>
+      <div class="metrics num">
+        <div><label>上涨 / 下跌</label><strong><span style="color:var(--up)">460</span><span style="color:#646C78">/</span><span style="color:var(--down)">5,096</span></strong><em style="color:#646C78">上涨 8.3%</em></div>
+        <div><label>成交额</label><strong>2.04 万亿</strong><em style="color:var(--up)">+24.3%</em></div>
+        <div><label>涨停</label><strong style="color:var(--up)">37</strong><em style="color:var(--down)">-51</em></div>
+        <div><label>跌停</label><strong style="color:var(--down)">57</strong><em style="color:var(--up)">+42</em></div>
+      </div>
+      <div class="chart"><div class="t">上证指数分时<span class="num">3,618.69 &nbsp;<span style="color:var(--down)">-1.24%</span></span></div>${spark(800,260,1.7,'#E8EAED','rgba(255,255,255,.03)')}</div>
+    </div></div>`;
+}
+
+const state = { A:{sec:'复盘',page:'盘面',closed:new Set(['研究','人物'])}, B:{sec:'复盘',page:'盘面',tab:'复盘'}, C:{sec:'复盘',page:'盘面',rail:'复盘',collapsed:false} };
+
+/* ---------- A ---------- */
+function renderA(){
+  const s=state.A, root=document.getElementById('A');
+  const item=(sec,p)=>`<button class="item" data-sec="${sec}" data-page="${p.l}" ${s.page===p.l&&s.sec===sec?'aria-current="page"':''}>${ic(p.i)}<span>${p.l}</span><span class="r">${p.live?'<span class="live"><span class="dot"></span>收盘</span>':''}${p.n?`<span class="count num">${p.n}</span>`:''}${p.k?`<span class="hint">${p.k}</span>`:''}</span></button>`;
+  const groups = NAV.map(g => g.pages.length===1
+    ? `<div class="group">${item(g.label,g.pages[0])}</div>`
+    : `<div class="group ${s.closed.has(g.label)?'closed':''}"><button class="gh" data-group="${g.label}">${g.label}${ic('chev')}</button><div class="gb"><div>${g.pages.map(p=>item(g.label,p)).join('')}</div></div></div>`).join('');
+  root.innerHTML = `<aside class="sb">
+      <div class="ws"><div class="logo">${LOGO(16)}</div><div><div class="name">短线王</div><div class="meta">A 股短线工作台</div></div><span class="chev">${ic('updown','style="width:14px;height:14px"')}</span><button class="panel-btn" title="收起侧栏">${ic('panel')}</button></div>
+      <button class="search">${ic('search','style="width:14px;height:14px"')}<span>搜索股票、页面、命令</span><kbd>⌘K</kbd></button>
+      <nav class="nav">${groups}</nav>
+      <div class="foot">
+        <div class="brain"><div class="ic">AI</div><div><b>研究大脑</b><small><span class="dot" style="background:#646C78"></span>未接入</small></div><button class="go">接入</button></div>
+        <div class="foot-row"><button class="ib" title="设置">${ic('settings')}</button><button class="ib" title="提醒">${ic('bell')}</button><button class="ib" title="隐私">${ic('eye')}</button><button class="ib" title="主题">${ic('moon')}</button><span class="ver">v2.4.0</span></div>
+      </div>
+    </aside><div class="frame">${content(s.sec,s.page)}</div>`;
+  root.querySelectorAll('.item').forEach(b=>b.onclick=()=>{s.sec=b.dataset.sec;s.page=b.dataset.page;renderA();});
+  root.querySelectorAll('.gh').forEach(b=>b.onclick=()=>{const g=b.dataset.group; s.closed.has(g)?s.closed.delete(g):s.closed.add(g); b.parentElement.classList.toggle('closed');});
+}
+
+/* ---------- B ---------- */
+function renderB(){
+  const s=state.B, root=document.getElementById('B');
+  const tabs=['今日','复盘','模式','我的'];
+  const visible = NAV.filter(g=>g.label===s.tab);
+  const rest = NAV.filter(g=>!tabs.includes(g.label));
+  const item=(sec,p)=>`<button class="item" data-sec="${sec}" data-page="${p.l}" ${s.page===p.l&&s.sec===sec?'aria-current="page"':''}>${ic(p.i)}<span>${p.l}</span><span class="r num">${p.n??''}</span></button>`;
+  root.innerHTML = `<aside class="sb">
+      <div class="brand"><div class="logo">${LOGO(18)}</div><div><b>短线王</b><small>ASKILL</small></div></div>
+      <div class="seg">${tabs.map(t=>{const g=NAV.find(x=>x.label===t);return `<button data-tab="${t}" aria-pressed="${s.tab===t}">${ic(g.icon,'style="width:15px;height:15px"')}${t}</button>`}).join('')}</div>
+      <nav class="nav">
+        <div class="gh">${s.tab}</div>${visible[0].pages.map(p=>item(s.tab,p)).join('')}
+        <div class="gh">更多</div>${rest.flatMap(g=>g.pages.map(p=>item(g.label,p))).join('')}
+      </nav>
+      <div class="ticker">
+        <div class="row"><span>上证指数</span><span class="num">休市 · 12-04</span></div>
+        <div class="v num"><b>3,618.69</b><span style="color:var(--down)">-1.24%</span></div>
+        ${spark(200,34,0.6,'#12B76A','rgba(18,183,106,.08)')}
+      </div>
+      <div class="who"><span class="dot" style="background:#646C78"></span>AI 未接入<span class="sp"></span>${ic('settings','style="width:14px;height:14px"')}</div>
+    </aside>${content(s.sec,s.page)}`;
+  root.querySelectorAll('.item').forEach(b=>b.onclick=()=>{s.sec=b.dataset.sec;s.page=b.dataset.page;renderB();});
+  root.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{s.tab=b.dataset.tab;const g=NAV.find(x=>x.label===s.tab);s.sec=g.label;s.page=g.pages[0].l;renderB();});
+}
+
+/* ---------- C ---------- */
+function renderC(){
+  const s=state.C, root=document.getElementById('C');
+  const g=NAV.find(x=>x.label===s.rail);
+  root.classList.toggle('collapsed',s.collapsed);
+  const ctx = {
+    '复盘':`<div class="ctx num"><div class="k">12-04 周五 · 收盘定稿</div><div class="big">冰点 <span style="font-size:12px;font-weight:400;color:#646C78">情绪 18 / 100</span></div><div class="grid"><span>涨停<b style="color:var(--up)">37</b></span><span>跌停<b style="color:var(--down)">57</b></span><span>炸板<b>42%</b></span></div></div>`,
+    '今日':`<div class="ctx num"><div class="k">休市 · 下个交易日 12-07 周一</div><div class="big">09:15 <span style="font-size:12px;font-weight:400;color:#646C78">开盘集合竞价</span></div><div class="grid"><span>快讯<b>12</b></span><span>我的票<b>3</b></span><span>提醒<b>2</b></span></div></div>`,
+    '我的':`<div class="ctx num"><div class="k">本机记录，不发给 AI</div><div class="big">18 <span style="font-size:12px;font-weight:400;color:#646C78">只关注中</span></div><div class="grid"><span>自选<b>15</b></span><span>持有<b>3</b></span><span>待验证<b>3</b></span></div></div>`,
+  }[g.label] ?? '';
+  root.innerHTML = `<nav class="rail">
+      <div class="logo">${LOGO(20)}</div>
+      ${NAV.map(x=>`<button class="rb" data-rail="${x.label}" aria-pressed="${s.rail===x.label}"><span class="ico">${ic(x.icon)}</span>${x.short}${x.badge?`<span class="badge num">${x.badge}</span>`:''}</button>`).join('')}
+      <span class="sp"></span>
+      <button class="rb" data-collapse aria-pressed="false" title="收起面板"><span class="ico">${ic('panel')}</span></button>
+      <button class="rb" aria-pressed="false"><span class="ico">${ic('settings')}</span>设置</button>
+    </nav>
+    <aside class="panel"><div class="fade" style="display:flex;flex-direction:column;height:100%;min-width:228px">
+      <div class="ph"><h2>${g.label}<button data-collapse title="收起面板">${ic('panel','style="width:15px;height:15px"')}</button></h2><p><span class="dot" style="background:#646C78"></span>行情休市 · 09:42 更新</p></div>
+      ${ctx}
+      <div class="list">${g.pages.map(p=>`<button class="item" data-page="${p.l}" ${s.page===p.l&&s.sec===g.label?'aria-current="page"':''}><span class="ico">${ic(p.i)}</span><div><b>${p.l}</b><small>${p.d}</small></div></button>`).join('')}</div>
+      <div class="pf"><span class="dot" style="background:#646C78"></span>AI 未接入<span style="flex:1"></span><kbd style="font-size:11px">⌘K</kbd> 搜索</div>
+    </div></aside>
+    <div class="frame">${content(s.sec,s.page)}</div>`;
+  root.querySelectorAll('[data-rail]').forEach(b=>b.onclick=()=>{ if(s.rail===b.dataset.rail&&!s.collapsed){s.collapsed=true;} else {s.rail=b.dataset.rail;s.collapsed=false;} renderC();});
+  root.querySelectorAll('.item').forEach(b=>b.onclick=()=>{s.sec=g.label;s.page=b.dataset.page;renderC();});
+  root.querySelectorAll('[data-collapse]').forEach(b=>b.onclick=()=>{s.collapsed=!s.collapsed;renderC();});
+}
+
+renderA(); renderB(); renderC();
+document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('[data-go]').forEach(x=>x.setAttribute('aria-pressed', x===b));
+  document.querySelectorAll('.stage').forEach(st=>st.classList.toggle('on', st.id===b.dataset.go));
+});
+const pick = new URLSearchParams(location.search).get('d'); if(pick) document.querySelector(`[data-go="${pick}"]`)?.click();
+</script>
+</body>
+</html>
