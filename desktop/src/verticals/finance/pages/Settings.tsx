@@ -1,4 +1,4 @@
-import { Check, Cpu, Database, ExternalLink, KeyRound, LoaderCircle, RefreshCw, ShieldCheck, SquareTerminal, Terminal, Trash2, Wrench, X } from "lucide-react";
+import { Check, Cpu, Database, ExternalLink, KeyRound, LoaderCircle, MessageCircle, RefreshCw, ShieldCheck, SquareTerminal, Terminal, Trash2, Wrench, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Inbox } from "./Inbox";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -27,6 +27,7 @@ import { aiSourceName } from "@/lib/aiConnection";
 import { API_PORT, PRODUCT_NAME, PRODUCT_TAGLINE, REPO_URL } from "@/lib/brand";
 import { isImeComposing } from "../../../core/lib/hotkeys";
 import { fieldClass } from "../components/ui/Field";
+import { ContactAuthorButton } from "../components/ui/ContactAuthor";
 
 /**
  * 「接入 AI」—— Agent 运行时是产品的一部分；用户只在这里选择模型、填自己的 key。
@@ -724,6 +725,13 @@ function AboutSettings() {
         <span className="text-xs text-3">{PRODUCT_TAGLINE}</span>
       </div>
       <ul className="divide-y divide-line">
+        <li>
+          <ContactAuthorButton className="flex h-10 w-full items-center gap-3 px-3 text-left text-sm hover:bg-layer">
+            <span className="text-1">联系作者</span>
+            <span className="text-xs text-3">微信扫码</span>
+            <MessageCircle className="ml-auto h-3.5 w-3.5 text-3" strokeWidth={1.75} aria-hidden="true" />
+          </ContactAuthorButton>
+        </li>
         {links.map(l => <li key={l.href}>
           <a href={l.href} target="_blank" rel="noopener noreferrer" aria-label={`${l.label}（新标签页打开）`}
             className="flex h-10 items-center gap-3 px-3 text-sm hover:bg-layer">

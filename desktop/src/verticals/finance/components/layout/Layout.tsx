@@ -4,7 +4,7 @@ import { Link, Outlet, useLocation, useNavigation, useNavigationType } from "rea
 import {
   Activity, Bell, BookOpenCheck, Flame, Gavel, Zap, CalendarDays, CandlestickChart, Eye, EyeOff, Network, FileText, FlaskConical, Home, LayoutGrid, Library, ListFilter, Menu, NotebookPen, Radar, Settings, Star, Swords, Thermometer, Wallet,
   Atom, BatteryCharging, BatteryFull, Bot, BrainCircuit, Cable, Car, CircuitBoard, ClipboardCheck, Cpu, Database, Dna, Glasses, History, MemoryStick, Microchip, Pickaxe, Pill, Plane, Rocket, Shield, UtilityPole,
-  UsersRound, Search, type LucideIcon,
+  UsersRound, Search, MessageCircle, type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AiPageProvider } from "../../../../core/ai/pageContext";
@@ -21,6 +21,7 @@ import { useShell } from "@/lib/shell";
 import { formatCombo, isImeComposing } from "../../../../core/lib/hotkeys";
 import { useAiDockState } from "../../../../core/ai/dockState";
 import { ThemeSwitch } from "@/components/ui/ThemeSwitch";
+import { ContactAuthorButton } from "@/components/ui/ContactAuthor";
 import { WorkspaceJourney } from "../WorkspaceJourney";
 import { WorkspaceNavigation } from "../WorkspaceNavigation";
 import { UpdateBanner } from "./UpdateBanner";
@@ -252,6 +253,11 @@ export function Layout() {
             {compact && <button type="button" onClick={() => setCollapsed(false)} aria-label="展开侧栏" title="展开侧栏" className="sb-rib">
               <NavGlyph name="panel" size={18} />
             </button>}
+            {/* 联系作者：放在设置上面，和「设置」「AI」一样是常驻的全局入口 */}
+            <ContactAuthorButton className="sb-rb">
+              <span className="sb-tile"><MessageCircle className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" /></span>
+              <span className="sb-lb">联系作者</span>
+            </ContactAuthorButton>
             {PINNED_SECTIONS.map(railItem)}
             <Link to="/settings" data-ai-identity data-testid="ai-runtime-badge" onClick={picked}
               aria-label={`AI 接入：${aiConnectionLabel(aiRuntime)}`} title={`${aiConnectionLabel(aiRuntime)} · 查看或更改已保存的 AI 接入`}
