@@ -5,7 +5,9 @@ import hashlib
 import json
 import os
 from pathlib import Path, PureWindowsPath
+import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -25,6 +27,10 @@ CHECKOUT_PACKAGING = {
 
 class WorkspaceMismatch(ValueError):
     pass
+
+
+class ProxyDown(WorkspaceMismatch):
+    """Git is set to use a proxy on this computer that is not running, so GitHub cannot be reached."""
 
 
 def verify_project(repo, manifest, checkout=False):
@@ -65,6 +71,36 @@ def git(repo, *args):
     return result.returncode, result.stdout
 
 
+def port_open(host, port):
+    try:
+        with socket.create_connection((host, port), timeout=1.5):
+            return True
+    except OSError:
+        return False
+
+
+def dead_git_proxy(repo, env=None, probe=port_open):
+    """The proxy Git uses for GitHub when it points at this computer and nothing listens there; else None.
+
+    Typical case: a proxy app was written into the global Git settings and later quit.
+    Only loopback addresses are judged, so a slow network is never mistaken for a stopped proxy.
+    """
+    env = os.environ if env is None else env
+    _, configured = git(repo, "config", "--get-urlmatch", "http.proxy", OFFICIAL_REPO)
+    configured = configured.strip()
+    from_env = next((k for k in ("https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY") if env.get(k, "").strip()), None)
+    proxy = configured or (env[from_env].strip() if from_env else "")
+    if not proxy:
+        return None
+    match = re.match(r"^(?:[a-z][a-z0-9+.-]*://)?(?:[^@/]*@)?(\[[^\]]+\]|[^:/]+):(\d+)", proxy, re.I)
+    if not match:
+        return None
+    host = match.group(1).strip("[]")
+    if not (host in ("localhost", "::1") or host.startswith("127.")) or probe(host, int(match.group(2))):
+        return None
+    return {"proxy": proxy, "source": "git setting http.proxy" if configured else f"environment variable {from_env}"}
+
+
 def verify_release_checkout(repo, pin, remote=OFFICIAL_REPO):
     """A clean Git checkout sitting exactly on an official release tag not older than this skill's pin.
 
@@ -82,6 +118,12 @@ def verify_release_checkout(repo, pin, remote=OFFICIAL_REPO):
         raise WorkspaceMismatch("Cannot read the checked-out commit")
     code, refs = git(repo, "ls-remote", "--tags", remote)
     if code:
+        dead = dead_git_proxy(repo)
+        if dead:
+            raise ProxyDown(
+                f"Cannot reach the official repository to confirm the release: Git uses the proxy {dead['proxy']} "
+                f"({dead['source']}) but nothing is running there. Start that proxy app, or remove the proxy "
+                "setting with the user's consent, then retry. The project was not changed.")
         raise WorkspaceMismatch("Cannot reach the official repository to confirm the release")
     minimum = parse_version(pin["version"])
     best = None
@@ -173,8 +215,12 @@ def resolve(repo, companion, destination):
                     verify_project(repo, public_manifest)
                 except WorkspaceMismatch as error:
                     # Updated in place to a newer official release (one-click update in the workbench).
+                    proxy_down = None
                     try:
                         release = verify_release_checkout(repo, pin)
+                    except ProxyDown as down:
+                        # The checkout may be a fine release; the stopped proxy is the reason it can't be confirmed.
+                        release, proxy_down = None, down
                     except (WorkspaceMismatch, OSError, subprocess.TimeoutExpired):
                         release = None
                     if release:
@@ -182,6 +228,8 @@ def resolve(repo, companion, destination):
                                 "version": release, "verified_files": "release-tag"}
                     # A full local checkout can contain the original version of the companion files.
                     if not (repo / "desktop/public/mentor-archives").is_dir():
+                        if proxy_down:
+                            raise proxy_down from error
                         raise
                     if not embedded.is_file():
                         raise WorkspaceMismatch(f"{error}; for a full local checkout provide {pin['archive']} with --archive") from error

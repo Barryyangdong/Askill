@@ -150,6 +150,46 @@ class ReleaseCheckoutTest(unittest.TestCase):
         env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
         return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, encoding="utf-8", env=env).stdout.strip()
 
+    def test_stopped_git_proxy_is_named(self):
+        ns = runpy.run_path(str(Path(__file__).with_name("resolve-workspace.py")))
+        dead, verify, proxy_down = ns["dead_git_proxy"], ns["verify_release_checkout"], ns["ProxyDown"]
+        with tempfile.TemporaryDirectory() as base:
+            repo = Path(base, "repo")
+            repo.mkdir()
+            self.git(repo, "init", "-q", "-b", "main")
+            (repo / "app.txt").write_text("v")
+            self.git(repo, "add", "-A")
+            self.git(repo, "commit", "-qm", "v")
+            isolated = {"GIT_CONFIG_GLOBAL": str(Path(base, "no-global")), "GIT_CONFIG_NOSYSTEM": "1"}
+            saved = {k: os.environ.get(k) for k in isolated}
+            os.environ.update(isolated)
+            try:
+                self.assertIsNone(dead(repo, env={}, probe=lambda h, p: False), "no proxy set")
+                self.git(repo, "config", "http.proxy", "127.0.0.1:7897")
+                self.assertEqual(dead(repo, env={}, probe=lambda h, p: False),
+                                 {"proxy": "127.0.0.1:7897", "source": "git setting http.proxy"})
+                self.assertIsNone(dead(repo, env={}, probe=lambda h, p: True), "proxy running")
+                self.git(repo, "config", "--unset", "http.proxy")
+                self.assertEqual(dead(repo, env={"ALL_PROXY": "socks5://[::1]:1080"}, probe=lambda h, p: False)["source"],
+                                 "environment variable ALL_PROXY")
+                self.assertIsNone(dead(repo, env={"HTTPS_PROXY": "http://10.0.0.2:7897"}, probe=lambda h, p: False),
+                                  "a proxy on another machine is not judged")
+                # A real stopped proxy: a loopback port nothing listens on, against an unreachable remote.
+                import socket
+                with socket.socket() as s:
+                    s.bind(("127.0.0.1", 0))
+                    port = s.getsockname()[1]
+                self.git(repo, "config", "http.proxy", f"127.0.0.1:{port}")
+                with self.assertRaises(proxy_down) as raised:
+                    verify(repo, {"version": "1.0.0"}, remote=str(Path(base, "missing.git")))
+                self.assertIn(f"127.0.0.1:{port}", str(raised.exception))
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
     def test_release_tag_checkout(self):
         ns = runpy.run_path(str(Path(__file__).with_name("resolve-workspace.py")))
         verify, mismatch = ns["verify_release_checkout"], ns["WorkspaceMismatch"]
