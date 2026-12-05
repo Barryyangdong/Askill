@@ -67,7 +67,7 @@ export const NAV_SECTIONS: NavSection[] = [
   ] },
   { label: '我的', icon: 'Star', pages: [
     page('/my-stocks','我的股票','Star'), page('/journal','交易日志','NotebookPen'),
-    page('/observations','观察计划','ClipboardCheck'), page('/calendar','事件日历','CalendarDays'),
+    page('/observations','观察条件','ClipboardCheck'), page('/calendar','事件日历','CalendarDays'),
   ] },
   { label: '设置', icon: 'Settings', pages: [page('/settings','设置','Settings')], pinned: true },
 ];

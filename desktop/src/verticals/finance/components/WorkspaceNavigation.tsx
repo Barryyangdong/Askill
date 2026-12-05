@@ -4,7 +4,7 @@ import {Link,useLocation} from 'react-router-dom';
 import {WorkspaceContextScope} from './WorkspaceLink';
 import {workspaceHref} from '../lib/workspaceContext';
 
-// 模式（我的模式、战法库、AI 回测）和观察计划不再有这一排子导航：侧栏「模式」一级已经列全，观察计划在「我的」（2026-12-04）
+// 模式（我的模式、战法库、AI 回测）和观察条件不再有这一排子导航：侧栏「模式」一级已经列全，观察条件在「我的」（2026-12-04）
 // 资料库：研报原文和自己存下的研究记录是同一类东西（可引用的材料），两页并成一组
 const library = new Set(['/my-reports','/notes']);
 const libraryLinks:[string,string][]=[['/my-reports','研报资料'],['/notes','研究记录']];

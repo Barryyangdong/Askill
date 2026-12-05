@@ -1,5 +1,5 @@
 /**
- * 「我的股票」总览：自选、持仓、观察计划、近期公司事件合成一张表，股票为行。
+ * 「我的股票」总览：自选、持仓、观察条件、近期公司事件合成一张表，股票为行。
  *
  * 纯函数，界面在 components/MyStocksBoard.tsx。四个来源各自可能没取到：
  * 没取到的那一列写原因，不当成「没有」，也不显示 0。
@@ -18,7 +18,7 @@ export interface OverviewInput {
   watch: readonly string[];
   /** null = 持仓没取到 */
   holdings: readonly OverviewHolding[] | null;
-  /** null = 观察计划没取到 */
+  /** null = 观察条件没取到 */
   plans: readonly OverviewPlan[] | null;
   /** null = 事件还没取到或没取到 */
   events: readonly CalendarEvent[] | null;
@@ -45,7 +45,7 @@ export interface OverviewRow {
   holdNote: string | null;
   /** 在观察中的计划条数 */
   plans: number;
-  /** 最近一条观察计划的复核日 */
+  /** 最近一条观察条件的复核日 */
   nextDue: string | null;
   /** 今天起最近的公司事件 */
   nextEvent: { date: string; label: string; title: string } | null;
@@ -67,7 +67,7 @@ export function buildOverview(input: OverviewInput): OverviewRow[] {
   const held = new Map<string, OverviewHolding>();
   for (const h of input.holdings ?? []) if (h.shares > 0) held.set(h.symbol, h);
   const pending = (input.plans ?? []).filter((p) => !p.status || p.status === "pending");
-  // 顺序：自选原顺序在前，然后是只在持仓里的，最后是只有观察计划的
+  // 顺序：自选原顺序在前，然后是只在持仓里的，最后是只有观察条件的
   const codes: string[] = [];
   const add = (c: string) => { if (c && !codes.includes(c)) codes.push(c); };
   input.watch.forEach(add);
@@ -107,7 +107,7 @@ export const SCOPES: { key: OverviewScope; label: string }[] = [
   { key: "all", label: "全部" },
   { key: "watch", label: "自选" },
   { key: "held", label: "持有" },
-  { key: "plan", label: "有观察计划" },
+  { key: "plan", label: "有观察条件" },
   { key: "event", label: "30 天内有事" },
 ];
 
@@ -121,22 +121,22 @@ export function inScope(r: OverviewRow, scope: OverviewScope): boolean {
 
 /**
  * 给 AI 的总览：只因持仓才出现的股票整行不给；给出去的行也不带「持有」和盈亏。
- * 自选、观察计划、公开的公司事件可以给。
+ * 自选、观察条件、公开的公司事件可以给。
  */
 export function overviewAiContext(rows: readonly OverviewRow[]): string {
   const shown = rows.filter((r) => r.inWatch || r.plans > 0);
-  if (!shown.length) return "我的股票：还没有自选和观察计划。持仓按本产品规则不发给 AI。";
+  if (!shown.length) return "我的股票：还没有自选和观察条件。持仓按本产品规则不发给 AI。";
   const pct = (v: number | null) => (v == null ? "涨跌没取到" : `${v > 0 ? "+" : ""}${v}%`);
-  return "我的股票（自选与观察计划，本地；持仓按规则不发给 AI）：\n" + shown.map((r) => [
+  return "我的股票（自选与观察条件，本地；持仓按规则不发给 AI）：\n" + shown.map((r) => [
     `${r.name}(${r.code})`,
     r.price === null ? (r.quoteNote ?? "行情还在取") : `现价${r.price} ${pct(r.changePct)}`,
     r.inWatch ? "自选" : "",
-    r.plans ? `观察计划${r.plans}条${r.nextDue ? `，最近复核${r.nextDue}` : ""}` : "",
+    r.plans ? `观察条件${r.plans}条${r.nextDue ? `，最近复核${r.nextDue}` : ""}` : "",
     r.nextEvent ? `近期${r.nextEvent.label} ${r.nextEvent.date}` : "",
   ].filter(Boolean).join(" ")).join("\n");
 }
 
-/** 观察计划台账记录 → 总览用的精简形 */
+/** 观察条件台账记录 → 总览用的精简形 */
 export function plansFromLedger(records: readonly Record<string, unknown>[]): OverviewPlan[] {
   return records.flatMap((r) => typeof r.symbol === "string" && r.symbol
     ? [{ id: String(r.id ?? ""), symbol: r.symbol, status: String(r.status ?? ""), due: String(r.due ?? ""), statement: String(r.statement ?? "") }]

@@ -36,5 +36,5 @@
 <tr><td nowrap>个股</td><td>个股</td></tr>
 <tr><td nowrap>研究</td><td>产业链、资料库</td></tr>
 <tr><td nowrap>人物</td><td>游资、选手</td></tr>
-<tr><td nowrap>我的</td><td>我的股票、交易日志、观察计划、事件日历</td></tr>
+<tr><td nowrap>我的</td><td>我的股票、交易日志、观察条件、事件日历</td></tr>
 </table>

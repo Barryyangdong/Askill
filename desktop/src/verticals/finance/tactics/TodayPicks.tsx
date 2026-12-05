@@ -86,7 +86,7 @@ export function TodayPicksView({ state }: { state: TodayState }) {
                 <Link className={cn(stockLink, "text-body font-medium")} to={`/workbench?symbol=${p.code}`}>{p.name} <span className="num">{p.code}</span></Link>
                 {p.theme && <span className="text-caption text-2">{p.theme}</span>}
                 <span className="num text-caption text-3">{p.rank_text} · {p.rank_shown}</span>
-                <Link className="ml-auto text-caption text-2 hover:text-1" to={`/observations?symbol=${p.code}`}>建立观察计划</Link>
+                <Link className="ml-auto text-caption text-2 hover:text-1" to={`/observations?symbol=${p.code}`}>建立观察条件</Link>
               </div>
               <div className="mt-1 pl-8"><Basis lines={p.basis} /></div>
             </li>

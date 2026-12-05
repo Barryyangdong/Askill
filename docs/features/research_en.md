@@ -24,7 +24,7 @@ Every stock and every condition shows met, not met, or missing data, with the ac
 
 - **How you get here**: usually by clicking a stock name on another page. That first opens the **stock drawer** on the right, which answers "what is this" (price, board count, limit-ups in the last 20 sessions, its theme's position, the latest Dragon-Tiger appearance) without leaving the page; J / K moves to the next one. "Full page" opens the stock page, which answers "how did it get here". Only looking a stock up yourself (⌘K, the phone's "Stocks" tab) starts on the stock page. The dossier, chart and filings follow the trading day picked in the top bar.
 - **Typical moments**: during the post-close review you spot a stock in the board, themes, ladder or Dragon-Tiger list and want its path; an intraday alert fires and you check the minute chart and theme strength; a flash names a stock; you write tomorrow's observation conditions; you look back at a trade from the journal.
-- **Relation to other features**: it is where other pages land. It keeps no copies and makes no calls of its own: every number is the source feature's data filtered by code, identical to the source page, and every block links back (theme → Themes, limit-up record and Dragon-Tiger → that day's review, messages → Market news, observations → Observation plans, my trades → Trade journal). It owns only the candlestick / minute charts, the short-line dossier that strings the daily readings together, and the two AI tools that take one stock as input (deep research and the bull/bear debate).
+- **Relation to other features**: it is where other pages land. It keeps no copies and makes no calls of its own: every number is the source feature's data filtered by code, identical to the source page, and every block links back (theme → Themes, limit-up record and Dragon-Tiger → that day's review, messages → Market news, observations → Observation conditions, my trades → Trade journal). It owns only the candlestick / minute charts, the short-line dossier that strings the daily readings together, and the two AI tools that take one stock as input (deep research and the bull/bear debate).
 
 The header shows the name, short-line tags (limit-ups in 20 sessions or the current streak, its theme's rank, the latest Dragon-Tiger day) and one program-written sentence, then three readings: price, turnover / turnover rate, distance to the limit-up / limit-down price. Six tabs follow, the first three program readings, the last three deep dives:
 
@@ -89,7 +89,7 @@ There are 13 built-in presets, all tagged "example parameters, not a recommendat
 
 Besides market readings, the stock layer has trailing P/E and P/B (current values carried back, tagged "approximate"), and the stock pool can be limited to "in my watchlist" or "constituent of an index" (CSI 300, CSI A500, CSI 500, CSI 1000, CSI 2000, SSE 50 and others). Both use today's lists, so looking back has look-ahead, and the page says so. Holdings can't be used as a condition.
 
-**Today's picks**: click "Run once" in a tactic's detail to run its selection part (pool, timing, theme, stock conditions, rank and take the top N) on the latest closed trading day. It lists the picked stocks with the reading for each condition; stocks dropped because they were picked the day before or ranked below the cut are listed separately, and stocks with missing data say which condition is missing and why instead of counting as not met. Each pick can start an observation plan in one click. It is the deterministic result of your rules, not a buy or sell recommendation.
+**Today's picks**: click "Run once" in a tactic's detail to run its selection part (pool, timing, theme, stock conditions, rank and take the top N) on the latest closed trading day. It lists the picked stocks with the reading for each condition; stocks dropped because they were picked the day before or ranked below the cut are listed separately, and stocks with missing data say which condition is missing and why instead of counting as not met. Each pick can start an observation condition in one click. It is the deterministic result of your rules, not a buy or sell recommendation.
 
 **Backtest report**: win rate, profit/loss ratio, average and median return, largest single gain and loss, longest losing streak, each computed per holding-period tier, plus a monthly table, an in-sample versus out-of-sample comparison, a funnel showing how many samples each step removed and why (tactics with intraday buy groups add "no minute data" and "buy trigger not hit"), and every trade (with theme, buy time, and, for intraday buys, the buy group that triggered). Reports that use minute bars add a "minute data coverage" section stating how many trades were dropped for missing minute data and on how many holding days intraday exits could not be checked. Conventions:
 
@@ -122,9 +122,22 @@ A mode backtest matches trades day by day from a starting capital (default CNY 2
 - The open-gate formulas are our own; they describe what has already happened and do not predict anything.
 - Neither historical backtests nor the simulated book indicate future results.
 
-## Watchlist and holdings, research records
+## "Mine": how the market relates to you
 
-Watchlist and holdings has two tabs: Watchlist holds the companies you follow and marks the ones you already hold; Holdings keeps a transaction ledger, with performance, transactions, checkup, and drawdown replay as tabs lower on the page. Click a stock name to open the stock drawer, then the stock page. Research records keeps research, backtest, and debate reports by date. A-share, US, and Hong Kong symbols all work.
+The other sections answer "what happened in the market"; Mine answers "what does it mean for me". It is the only part of the product that belongs to you, and everything in it stays on this machine. Each of its four pages answers one question:
+
+| Page | Answers | When |
+|---|---|---|
+| My stocks | What I follow and hold | Any time; one row per stock combining watchlist, holdings, observation conditions and upcoming events |
+| Observation conditions | What I am waiting for | Write tomorrow's conditions after the close; get a reminder when one is hit intraday; judge them when due |
+| Event calendar | What is coming up | Before the open or at the weekend: company events for my stocks, theme catalysts, major macro releases |
+| Trading journal | What I did and how it went | Log trades after the close; at the weekend see where the losses came from and whether you followed your plan |
+
+My stocks decides which stocks the calendar checks; observation-condition due dates appear on the calendar and are judged on the Observation conditions page; the journal's "Did I follow the plan" compares trades with the conditions you wrote. Conditions written from the stock page, watchlist cards, strategy picks or AI drafts are the same record and are judged in one place.
+
+## My stocks, research records
+
+My stocks has three views: Overview combines watchlist, holdings, observation conditions and company events within 30 days in one table; Watchlist holds the companies you follow and marks the ones you already hold; Holdings keeps a transaction ledger, with performance, transactions, checkup, and drawdown replay as tabs lower on the page. Click a stock name to open the stock drawer, then the stock page. Research records keeps research, backtest, and debate reports by date. A-share, US, and Hong Kong symbols all work.
 
 - Finding stocks: the stock page, Bull/bear debate, and Holdings (when recording a transaction) share one search box; "gzmt", "茅台", and "600519" all find Kweichow Moutai. Watchlist accepts a pasted list of symbols, Chinese names, or pinyin initials, and lists candidates when a term is ambiguous. If the search service is unreachable, it falls back to symbols only and says so.
 - Abnormal-volatility proximity: A-share watchlist stocks show how far they are from the exchanges' "abnormal volatility" and "severe abnormal volatility" thresholds: the cumulative deviation over 3, 10, and 30 trading days (the stock's change minus its benchmark index's change over the same period) against each threshold, plus how many same-direction abnormal-volatility events have already occurred within 10 trading days. Thresholds follow the 2026 revised trading rules of the Shanghai, Shenzhen, and Beijing exchanges; results are estimated from the public rules, and exchange announcements are authoritative. It only shows the distance to each threshold, with no view on direction and no forecast. Beijing Stock Exchange stocks (not supported by the quote source), funds, bonds, and US / HK stocks are skipped, and the page says so; the main-board turnover criterion isn't computed because daily bars carry no turnover rate, and the page says that too.
@@ -137,16 +150,32 @@ Watchlist and holdings has two tabs: Watchlist holds the companies you follow an
 
 Watchlist and portfolio drafts can also be transcribed by AI from screenshots or tables. **Review them and confirm before saving**; an upload never changes the ledger by itself. Selected content is sent to the current AI provider, so remove unrelated sensitive information first. Local temporary files are cleaned up after success, failure, or cancellation; keep the originals for checking. Local cleanup does not mean the model provider deletes content it has already received.
 
+## Observation conditions
+
+An observation condition is a note to your future self: what you are waiting to see, and when to come back. (It used to be called an observation plan; in the ledger it is a criterion.)
+
+- Write: stock, what to watch, review date (quick buttons for next trading day / one week / one month, counted in weekdays; adjust for holidays yourself), optionally linked to a thesis.
+- Let the program watch it (A-shares, optional): hits limit-up, hits limit-down, rises to, falls to, gain above, turnover above. While the intraday monitor is on, quotes are checked during the session; a hit marks the condition as met and sends a reminder. Stale or missing quotes are recorded as "cannot tell". A hit only confirms the reading; it does not mean your view was right.
+- Judge when due: on the review date the page lists the conditions waiting for your verdict, each with titles of company filings since you wrote it (A-shares; the source returns only the latest 30 filings each time, and the page says so when that does not cover the whole period). Mark met / not met for a verdict criterion, not triggered by the deadline / triggered for a falsifier, or stop tracking, with an optional one-line reason; a wrong mark can be reverted to pending. The daily 16:30 due reminder opens this page.
+- Review: judged conditions add up to a table that only counts how many were met. It does not count price moves or win rates.
+- In privacy mode you cannot create conditions, and the prices you wrote are masked as ••••.
+
 ## Event calendar
 
-The Event calendar lays out what is coming up for your watchlist and holdings over the next 7 / 30 / 90 days on one timeline, and every entry names its source:
+The Event calendar lays out what is coming up over the next 7 / 30 / 90 days on one timeline in five groups, and every entry names its source:
+
+- My stocks: company events for your watchlist and holdings, described below.
+- Theme catalysts: meetings, policies and releases from the macro calendar in which the program recognises a theme name from the theme dictionary (industry conferences, trade shows and so on), with that theme's limit-up count on the latest trading day; click through to the theme page. It only says the event exists, not that it will move prices.
+- Major macro: a fixed list of big releases (China CPI / PPI / PMI / total social financing / M2 / trade, LPR, key meetings; the Fed decision, non-farm payrolls, US CPI), matched by title only, not scored.
+- Other macro: the rest of the overseas releases and meetings, hidden by default.
+- My review dates: due dates of observation conditions, theses and to-dos; observation conditions link to their page for judging.
+
+Company event sources:
 
 - A-shares: scheduled periodic-report dates, lock-up expiries (actual shares unlocked), and ex-dividend dates (cash per 10 shares, bonus and conversion shares). Reports past their scheduled date and still unpublished are listed separately.
 - US stocks: earnings dates (Nasdaq); dates that are only estimates are marked as estimated.
 - HK stocks: there is no per-stock event source available yet, and the page says so. The same goes for A-share ETFs, other funds, and bonds, which these sources do not cover.
-- Verdict deadlines, thesis review dates, and to-do due dates from your ledger sit on the same timeline; anything past its date and not yet handled is shown at the top.
-- A macro calendar (Wallstreetcn, high-importance releases only) is hidden by default and can be turned on.
+- Theses, to-dos and periodic reports past their date and not yet handled are shown at the top; when observation conditions are due, a line at the top says how many and links to them.
+- The macro calendar comes from Wallstreetcn, high-importance releases only.
 
 Up to 30 A-share stocks are checked, holdings first. A source that could not be fetched is listed separately, not treated as having no events.
-
-Verdict criteria and falsifiers that are due and not yet judged sit at the top of the page, each with titles of company filings since you wrote it (A-shares; the source returns only the latest 30 filings each time, and the page says so when that does not cover the whole period). You mark them yourself after checking: met / not met for a verdict criterion, not triggered by the deadline / triggered for a falsifier, or stop tracking, with an optional one-line reason; a wrong mark can be reverted to pending. Judged criteria add up to a review table that only counts how many criteria were met. It does not count price moves or win rates.

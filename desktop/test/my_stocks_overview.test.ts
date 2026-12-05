@@ -18,7 +18,7 @@ const input = (patch: Partial<OverviewInput> = {}): OverviewInput => ({
   ...patch,
 });
 
-test("总览：自选、持有、观察计划合成一张表，股票为行，顺序是自选、只持有、只有计划", () => {
+test("总览：自选、持有、观察条件合成一张表，股票为行，顺序是自选、只持有、只有计划", () => {
   const rows = buildOverview(input());
   assert.deepEqual(rows.map((r) => r.code), ["600036", "300750", "000001", "002594"]);
   const byCode = Object.fromEntries(rows.map((r) => [r.code, r]));
@@ -56,12 +56,12 @@ test("总览给 AI：只因持仓才出现的股票整行不给，给出去的�
   const text = overviewAiContext(buildOverview(input()));
   assert.ok(!text.includes("000001") && !text.includes("平安银行"), "只在持仓里的不给");
   assert.ok(!/持有|盈亏|15%/.test(text.replace("持仓按规则不发给 AI", "")), "不带持有标记和盈亏");
-  assert.match(text, /宁德时代\(300750\) 现价200 -0.5% 自选 观察计划1条，最近复核2026-12-10 近期解禁 2026-12-05/);
-  assert.match(text, /002594/, "只有观察计划的可以给");
+  assert.match(text, /宁德时代\(300750\) 现价200 -0.5% 自选 观察条件1条，最近复核2026-12-10 近期解禁 2026-12-05/);
+  assert.match(text, /002594/, "只有观察条件的可以给");
   assert.match(text, /600036\) 没取到行情/);
 });
 
-test("台账观察计划转成总览用的形", () => {
+test("台账观察条件转成总览用的形", () => {
   assert.deepEqual(plansFromLedger([{ id: "a", symbol: "600519", status: "pending", due: "2026-12-01", statement: "s" }, { id: "b" }]),
     [{ id: "a", symbol: "600519", status: "pending", due: "2026-12-01", statement: "s" }]);
 });
@@ -72,10 +72,10 @@ test("总览表：用户看得到股票、标记、原因和范围计数；空�
     const rows = buildOverview(input());
     const sources = { holdings: null, plans: null, events: null, eventsLoading: false, quotes: null };
     const text = textOf(r.html(OverviewTable, { rows, sources, scope: "all", onScope: () => {}, onPlan: () => {} }));
-    for (const s of ["全部 4", "持有 1", "有观察计划 2", "30 天内有事 1", "宁德时代", "自选", "持有", "+15.00%", "没取到行情", "1 条 · 12-10 复核", "12-05 解禁"]) assert.ok(text.includes(s), s);
+    for (const s of ["全部 4", "持有 1", "有观察条件 2", "30 天内有事 1", "宁德时代", "自选", "持有", "+15.00%", "没取到行情", "1 条 · 12-10 复核", "12-05 解禁"]) assert.ok(text.includes(s), s);
     const failed = textOf(r.html(OverviewTable, { rows, sources: { ...sources, events: "超时" }, scope: "all", onScope: () => {}, onPlan: () => {} }));
     assert.match(failed, /近期事件没取到（超时），不代表没有事件/);
     const start = textOf(r.html(OverviewStart, { onAddWatch: () => {}, onAddHolding: () => {}, onAddPlan: () => {} }));
-    for (const s of ["加几只自选", "记下已有的持仓", "写一条观察计划", "持仓不发给 AI"]) assert.ok(start.includes(s), s);
+    for (const s of ["加几只自选", "记下已有的持仓", "写一条观察条件", "持仓不发给 AI"]) assert.ok(start.includes(s), s);
   });
 });

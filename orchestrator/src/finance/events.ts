@@ -11,6 +11,8 @@
  *   A 股基金 / 债券(1、5 开头的 6 位码):上面三个来源只覆盖股票,不查,写进 gaps
  *   名字:台账里没写名字的,用一次腾讯批量行情补上(取不到就只显示代码)
  *   宏观:macro_calendar(华尔街见闻全球宏观日历,只取最高重要度)
+ *   宏观条目的题材:标题和说明按快讯同一套词表做确定性匹配(题材名单 + 最近一个交易日题材树的题材名),
+ *     配上那天该题材的涨停家数(cn_shortline_themes);只说「提到了哪个题材、那天它有几家涨停」,不说会不会涨
  */
 import { localClock } from "../notify.ts";
 import type { LedgerRecord } from "../ledger.ts";
@@ -18,6 +20,10 @@ import { fetchEndpoint, ledgerSnapshot, type ServiceContext } from "../service.t
 import type { Consistency } from "../snapshot.ts";
 import { SCHEDULE_TZ, failedNote, pool, quoteCodeOf, symbolOfQuoteKey } from "./schedule.ts";
 import { heldFromLedger } from "./holdings.ts";
+import { buildDict, tagItem, type TagDict } from "./news/tag.ts";
+// history.ts → abnormal.ts 又引用本文件:这两个只在取题材树时动态载入,避免模块初始化时的循环引用
+import type { ThemeRow } from "./shortline/stock_dossier.ts";
+import { latestUniverse } from "./shortline/theme_universe.ts";
 
 export type EventKind = "disclosure" | "lockup" | "dividend" | "earnings" | "macro" | "criterion" | "review" | "action";
 
@@ -33,6 +39,13 @@ export interface CalendarEvent {
   estimated?: boolean;
   /** 台账记录 id(裁决点 / 论点 / 待办) */
   ref?: string;
+  /**
+   * 只有宏观条目(kind "macro")带,且一定带:标题和说明里提到的题材(最多 4 个,程序按词表匹配),
+   * limit_up = 该题材在 CalendarResult.catalyst_date 那天题材树里的涨停家数;树里没有这个题材或树没取到 = null
+   */
+  themes?: { name: string; limit_up: number | null }[];
+  /** 只有宏观条目带,且一定带:标题命中 MAJOR_MACRO 关键词(对 A 股短线影响面大的数据和会议) */
+  major?: boolean;
 }
 
 export interface CalendarResult {
@@ -43,6 +56,8 @@ export interface CalendarResult {
   /** 已经过了日子还没处理的:台账里没判的裁决点、没复核的论点、没做的待办;以及过了预约日还没披露的定期报告 */
   overdue: CalendarEvent[];
   gaps: string[];
+  /** 宏观条目题材涨停家数说的是哪个交易日;没查宏观、没有宏观条目或题材树没取到 = null */
+  catalyst_date: string | null;
 }
 
 interface Ev { field?: string; value?: unknown; period?: string; note?: string; record_key?: string; symbol?: string; fetched_at?: string }
@@ -191,6 +206,67 @@ export function earningsEvents(env: unknown, from: string, to: string, nameOf: N
  */
 const MACRO_NO_TIME = new Set(["00:00", "12:02"]);
 
+/**
+ * 重大宏观:按国家分开的标题关键词,命中就标 major。固定清单,不打分。
+ * 中国:月度经济数据、货币政策、定调会议、证监会;美国:议息、非农、CPI。别的国家的同名数据(如澳洲政策利率)不算。
+ * CPI / PPI 只认「同比 / 环比」这种数据条目,「推出 CPI 期货」一类的新闻不算。
+ */
+export const MAJOR_MACRO: Readonly<Record<string, readonly string[]>> = {
+  中国: ["CPI同比", "CPI环比", "PPI同比", "PPI环比", "PMI", "GDP", "社会融资", "社融", "M2", "新增人民币贷款", "进口", "出口", "LPR", "贷款市场报价利率", "降准", "降息",
+    "政治局会议", "中央经济工作会议", "国务院常务会议", "国常会", "两会", "全国人大", "全国政协", "证监会"],
+  美国: ["FOMC", "议息", "利率决议", "利率决策", "非农就业", "CPI同比", "CPI环比", "美联储主席"],
+};
+
+export const isMajorMacro = (country: string, title: string): boolean => (MAJOR_MACRO[country] ?? []).some((w) => title.includes(w));
+
+/** 每条宏观最多配几个题材 */
+export const MACRO_THEMES_MAX = 4;
+
+/**
+ * 宏观条目里出现了也不说明题材的词:去掉后缀后只剩泛词的(「专用设备」→「专用」)、国名一类,
+ * 以及 2026-12-05 拿两个月真实宏观日历核过、只会配到各国例行数据上的(「贸易帐」→贸易、「零售销售」→零售、「银行委员会」→银行、「期货结算所」→期货)。
+ */
+export const MACRO_THEME_STOP = new Set(["专用", "通用", "其他", "其他电源", "综合", "中国", "美国", "日本", "欧洲", "数据", "服务", "会议", "大会", "交易",
+  "贸易", "零售", "银行", "期货"]);
+/**
+ * 题材名单里多是板块全称(「液冷概念」「光伏设备」「航天装备Ⅱ」),宏观标题里写的是短词(「液冷」「光伏」「航天」)。
+ * 去掉这几种后缀当别名一起匹配;去完不足 2 个字或在排除表里的不收。
+ */
+const ALIAS_SUFFIX = /(?:概念股|概念|板块|产业链|设备|装备|Ⅱ|\(.*\)|（.*）)$/;
+export function themeAliases(name: string): string[] {
+  const out = [name.trim()];
+  let cur = name.trim();
+  for (let i = 0; i < 3; i++) {
+    const next = cur.replace(ALIAS_SUFFIX, "").trim();
+    if (next === cur) break;
+    cur = next;
+    if (cur.length >= 2 && !out.includes(cur)) out.push(cur);
+  }
+  return out.filter((t) => !MACRO_THEME_STOP.has(t));
+}
+
+/** 宏观条目的题材词表:题材名单(不含一级行业) + 题材树里的题材名,连同去后缀的别名;不认个股 */
+export function macroDict(universeThemes: Iterable<string>, tree: readonly ThemeRow[] | null): TagDict {
+  return buildDict({ themes: [...universeThemes, ...(tree ?? []).map((t) => t.tag)].flatMap(themeAliases), stocks: [] });
+}
+
+/** 题材树 → 题材名(含别名)到涨停家数;别名撞上取大的 */
+function heatOf(tree: readonly ThemeRow[] | null): Map<string, number> {
+  const heat = new Map<string, number>();
+  for (const t of tree ?? []) for (const a of themeAliases(t.tag)) heat.set(a, Math.max(heat.get(a) ?? 0, t.limit_up));
+  return heat;
+}
+
+/** 给宏观条目配题材和涨停家数(纯函数);非宏观条目原样返回 */
+export function tagMacroEvents(events: CalendarEvent[], dict: TagDict, tree: readonly ThemeRow[] | null): CalendarEvent[] {
+  const heat = heatOf(tree);
+  return events.map((ev) => {
+    if (ev.kind !== "macro") return ev;
+    const tags = tagItem({ id: "", source: "", also: [], time: "", title: ev.title, content: ev.detail.join("\n"), url: "", important: false, src_themes: [], src_stocks: [] }, dict);
+    return { ...ev, themes: tags.themes.slice(0, MACRO_THEMES_MAX).map((t) => ({ name: t.name, limit_up: heat.get(t.name) ?? null })) };
+  });
+}
+
 /** 宏观日历:只取最高重要度。时间是来源给的北京时间 */
 export function macroEvents(env: unknown, from: string, to: string): CalendarEvent[] {
   const out: CalendarEvent[] = [];
@@ -206,6 +282,7 @@ export function macroEvents(env: unknown, from: string, to: string): CalendarEve
         ...(kv.previous ? [`前值 ${kv.previous}${kv.unit ?? ""}`] : []),
       ],
       source: "华尔街见闻 · 全球宏观日历", fetched_at: e.fetched_at ?? null,
+      themes: [], major: isMajorMacro(kv.country ?? "", e.value.trim()),
     });
   }
   return out;
@@ -244,6 +321,33 @@ const KIND_ORDER: EventKind[] = ["criterion", "review", "action", "disclosure", 
 export const sortEvents = (a: CalendarEvent, b: CalendarEvent) =>
   a.date.localeCompare(b.date) || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || String(a.symbol ?? "").localeCompare(String(b.symbol ?? ""));
 
+/** 今天的题材树盘中会变,缓存最多用 5 分钟;往日的定了型 */
+const TREE_TODAY_MAX_AGE_MS = 5 * 60_000;
+
+/**
+ * 最近一个交易日的题材树:今天是交易日就先看今天(盘前树还没出来就回退上一个交易日),不是就看上一个交易日。
+ * 交易日按上证A股指数日 K 判断;日 K 没取到就只试今天。
+ */
+export async function latestThemeTree(ctx: ServiceContext, today: string, signal: AbortSignal): Promise<{ date: string | null; tree: ThemeRow[] | null; gap: string | null }> {
+  const [{ tradeWindow }, { themeTreeOf }] = await Promise.all([import("./shortline/history.ts"), import("./shortline/stock_dossier.ts")]);
+  const tw = await tradeWindow(ctx, today, 2, signal);
+  const prev = tw.window.length > 1 ? tw.window[0]! : null;
+  const days = tw.targetPresent ? [today, ...(prev ? [prev] : [])] : prev ? [prev] : [today];
+  let reason = "";
+  for (const day of days) {
+    try {
+      const r = await fetchEndpoint(ctx, { endpoint: "cn_shortline_themes", args: { date: day },
+        consistency: day >= today ? { mode: "prefer_cache", max_age_ms: TREE_TODAY_MAX_AGE_MS } : { mode: "prefer_cache" }, signal });
+      const t = themeTreeOf(r.envelope, day);
+      if (t.ok) return { date: day, tree: t.themes, gap: null };
+      reason = t.reason;
+    } catch (e) {
+      if (signal.aborted) throw e;
+      reason = e instanceof Error ? e.message.slice(0, 60) : "没取到";
+    }
+  }
+  return { date: null, tree: null, gap: `题材树:没取到(${reason || "没取到"}),宏观条目提到的题材不显示涨停家数` };
+}
 
 export async function eventCalendar(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()): Promise<CalendarResult> {
   const daysRaw = Number(query.days ?? DAYS_DEFAULT);
@@ -325,11 +429,19 @@ export async function eventCalendar(ctx: ServiceContext, query: Record<string, s
       events.push(...earningsEvents(env, from, to, nameOf));
     });
   }
+  let catalystDate: string | null = null;
   if (query.macro !== "0") {
     jobs.push(async () => {
       const env = await get("macro_calendar", undefined, { start: from, end: to, min_importance: 3 });
-      if (!env || env.status === "failed") gaps.push(`宏观日历:没取到${failedNote(env) ? `(${failedNote(env)})` : ""}`);
-      else events.push(...macroEvents(env, from, to));
+      if (!env || env.status === "failed") { gaps.push(`宏观日历:没取到${failedNote(env) ? `(${failedNote(env)})` : ""}`); return; }
+      const macro = macroEvents(env, from, to);
+      if (!macro.length) return;
+      const heat = await latestThemeTree(ctx, from, signal);
+      if (heat.gap) gaps.push(heat.gap);
+      catalystDate = heat.date;
+      const uni = latestUniverse(ctx.dataRoot);
+      const dict = macroDict((uni?.themes ?? []).filter((t) => t.kind !== "industry1").map((t) => t.name), heat.tree);
+      events.push(...tagMacroEvents(macro, dict, heat.tree));
     });
   }
   await pool(jobs, CONCURRENCY, (j) => j());
@@ -345,5 +457,5 @@ export async function eventCalendar(ctx: ServiceContext, query: Record<string, s
   events.sort(sortEvents);
   overdue.sort(sortEvents);
   gaps.sort();
-  return { window: { from, to, days }, generated_at: now.toISOString(), symbols: list, events, overdue, gaps };
+  return { window: { from, to, days }, generated_at: now.toISOString(), symbols: list, events, overdue, gaps, catalyst_date: catalystDate };
 }

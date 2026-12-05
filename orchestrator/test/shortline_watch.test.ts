@@ -152,8 +152,8 @@ test("和暴力枚举等价:窗口内任意一帧到现价涨跌 ≥ 1.5% 时报
 
 test("行情读取:只认 6 位个股;成交额万元换成元;行情时间必须是今天、上午过 09:30、下午过 13:00", () => {
   const m = wquotesOf([quoteEnv({ "600825": { price: 11, pct: 10, amount_wan: 12345, time: "20261012100003" } })]);
-  assert.deepEqual(m.get("600825"), { name: "股600825", price: 11, pct: 10, amount_yuan: 123_450_000, limit_up: 12.1, quote_time: "20261012100003" });
-  const q = (time: string): WQuote => ({ name: "", price: 1, pct: 0, amount_yuan: null, limit_up: null, quote_time: time });
+  assert.deepEqual(m.get("600825"), { name: "股600825", price: 11, pct: 10, amount_yuan: 123_450_000, limit_up: 12.1, limit_down: null, quote_time: "20261012100003" });
+  const q = (time: string): WQuote => ({ name: "", price: 1, pct: 0, amount_yuan: null, limit_up: null, limit_down: null, quote_time: time });
   assert.equal(inSessionQuote(q("20261012093001"), DAY, "morning"), true);
   assert.equal(inSessionQuote(q("20261012092503"), DAY, "morning"), false, "开盘竞价的报价不进比较");
   assert.equal(inSessionQuote(q("20261012113000"), DAY, "afternoon"), false, "午休前最后一笔不算下午");

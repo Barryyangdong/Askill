@@ -11,7 +11,7 @@ test('stock actions preserve the selected stock; mode pages have no sub-navigati
   assert.equal(textOf(render('/research?symbol=600825')),'');
   const stock=render('/intel/filings?symbol=600825');
   assert.match(textOf(stock),/行情/);assert.match(stock,/\/debate\?symbol=600825/);
-  // 模式那排子导航（模式研究 / 条件筛选 / 历史验证 / 观察计划）2026-12-04 删了：侧栏「模式」一级已经列全
+  // 模式那排子导航（模式研究 / 条件筛选 / 历史验证 / 观察条件）2026-12-04 删了：侧栏「模式」一级已经列全
   for(const route of ['/modes','/modes/tactics','/backtest?mode=example&version=2','/observations?symbol=600825'])assert.equal(textOf(render(route)),'',route);
  });
 });

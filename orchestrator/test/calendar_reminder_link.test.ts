@@ -17,7 +17,7 @@ test('201 条生产聚合提醒持久化完整集合，短链接可通过默认 
  const items=Array.from({length:201},(_,i)=>({id:`criterion-${randomUUID()}`,due:i%2?'2026-11-16':'2026-11-17',symbol:'600000',name:'合成对象',type:'decision_point',statement:`合成判据 ${i}`,since:'2026-11-01',facts:[],facts_total:0,facts_note:''} as unknown as VerdictItem));
  const m=verdictMessage('2026-11-17',items,0);
  const expected=items.map(({id,due})=>({id,due}));
- assert.ok(Buffer.byteLength(`/calendar?criteria=${encodeURIComponent(JSON.stringify(expected))}`)>16384);
+ assert.ok(Buffer.byteLength(`/observations?due=1&criteria=${encodeURIComponent(JSON.stringify(expected))}`)>16384);
  assert.ok(Buffer.byteLength(m.link!)<256);
  let pushes=0;
  const def:ScheduleDef={timeZone:'Asia/Shanghai',gateNote:'合成',gate:async()=>({status:'open'}),jobs:[{id:'synthetic',label:'合成',description:'隔离',at:'12:00',defaultEnabled:true,run:async()=>({messages:[m]})}]};
@@ -28,6 +28,7 @@ test('201 条生产聚合提醒持久化完整集合，短链接可通过默认 
   const saved=notifyOverview(ctx,{def}).inbox.items[0]!;storedLink=saved.link!;
   assert.ok(Buffer.byteLength(storedLink)<256);assert.equal(pushes,0);
   assert.equal(new URL(storedLink,'http://local').searchParams.get('message'),saved.id);
+  assert.equal(new URL(storedLink,'http://local').pathname,'/observations');assert.equal(new URL(storedLink,'http://local').searchParams.get('due'),'1');
   assert.equal(saved.context?.refs.length,201);
   const signal=new AbortController().signal;
   const get=()=>runView(ctx,'calendar_reminder',{message:saved.id},signal) as Promise<{status:string;targets:typeof expected}>;

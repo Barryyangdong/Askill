@@ -15,7 +15,7 @@ const PINYIN: Record<string, string> = {
   个股: "gg gegu hq gghq 行情", 产业链: "cyl chanye tcycy",
   我的模式: "wdms ms msyj moshi 模式研究 账本 记账 模拟盘", 战法库: "zfk zhanfa zf tjsx tiaojian 条件筛选 xuangu 选股 jdzf 经典战法", "AI 回测": "aihc huice hc lsyz lssy 历史验证",
   资料库: "zlk ziliao ybzl 研报", 游资: "yz youzi", 选手: "xs xuanshou",
-  我的股票: "wdgp zxycc zixuan chicang 自选 持仓", 交易日志: "jyrz", 观察计划: "gcjh", 事件日历: "sjrl",
+  我的股票: "wdgp zxycc zixuan chicang 自选 持仓", 交易日志: "jyrz", 观察条件: "gcjh", 事件日历: "sjrl",
   设置: "sz shezhi jrai 接入AI",
 };
 
@@ -47,6 +47,9 @@ const EXTRA_PAGES: { to: string; label: string; sub?: string; keywords: string[]
   { to: "/notes", label: "研究记录", sub: "资料库", keywords: ["yjjl", "biji", "笔记"] },
   { to: "/my-stocks?tab=all", label: "我的股票 · 总览", sub: "我的", keywords: ["wdgpzl", "zl", "zonglan", "总览"] },
   { to: "/my-stocks?tab=hold&entry=1", label: "记一笔", sub: "我的股票 · 持仓", keywords: ["jyb", "jiyibi", "记账", "买入", "卖出", "成交"] },
+  { to: "/observations?due=1", label: "到期的观察条件", sub: "观察条件", keywords: ["dqdgctj", "gctj", "panding", "判定", "判据", "观察计划", "到期"] },
+  { to: "/observations?new=1", label: "新建观察条件", sub: "观察条件", keywords: ["xjgctj", "tixing", "涨停提醒", "跌停提醒", "提醒我", "观察计划"] },
+  { to: "/calendar", label: "题材催化与事件", sub: "事件日历", keywords: ["tccuihua", "cuihua", "催化", "解禁", "jiejin", "会议", "宏观"] },
   { to: "/journal/review", label: "哪里亏的", sub: "交易日志", keywords: ["nlkd", "kuisun", "亏损", "复查"] },
   { to: "/journal/plans", label: "按计划了吗", sub: "交易日志", keywords: ["ajhlm", "jihua", "纪律", "计划"] },
   { to: "/settings?section=data", label: "数据与更新", sub: "设置", keywords: ["sjygx", "更新", "升级", "旧版导入", "监测", "gx"] },

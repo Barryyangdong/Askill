@@ -210,26 +210,26 @@ test('提醒返回焦点绑定原历史项且只消费一次；成功补读保�
  const destination=shortline.render(shortline.exports.Shortline);nodes(destination).find(n=>n.type==='button'&&words(n)==='返回提醒')!.props.onClick();assert.deepEqual(returns,[-1]);shortline.dispose();
  h.dispose();h.remount();render();reads[2].resolve(data);await tick();render();assert.deepEqual(focused,['message-m']);h.dispose();h.remount();key='other';navigation='PUSH';render();reads[3].resolve(data);await tick();render();assert.deepEqual(focused,['message-m']);h.dispose();
 });
-test('日历事件失败不遮挡判据；换范围失败不显示旧时间轴；旧响应不覆盖',async()=>{
+test('日历事件失败不遮挡到期提示；换范围失败不显示旧时间轴；旧响应不覆盖',async()=>{
  const events:any[]=[],verdicts:any[]=[];
  const h=harness('../src/verticals/finance/pages/Calendar.tsx',{'@/lib/backend':{ApiError:Error,backend:{calendar:()=>{const d=deferred();events.push(d);return d.promise;},verdicts:()=>{const d=deferred();verdicts.push(d);return d.promise;}}},'@/lib/calendar':calendar,'@/lib/storage':{storageGet:()=>null,storageSet(){}}});
- const render=()=>h.render(h.exports.Calendar);render();const verdict={generated_at:'now',today:'2026-11-17',due:[],judged:[],calibration:[],gaps:[]};verdicts[0].resolve(verdict);events[0].reject(Error('company offline'));await tick();let tree=render();assert.ok(nodes(tree).find(n=>n.props?.data===verdict));assert.match(words(tree),/company offline/);
+ const render=()=>h.render(h.exports.Calendar);render();const verdict={generated_at:'now',today:'2026-11-17',due:[{id:'c1'}],judged:[],calibration:[],gaps:[]};verdicts[0].resolve(verdict);events[0].reject(Error('company offline'));await tick();let tree=render();assert.match(words(tree),/1\s*条观察条件到期/);assert.ok(nodes(tree).find(n=>n.props?.to==='/observations?due=1'),'到期的观察条件去观察条件页判定');assert.match(words(tree),/company offline/);
  const toggle=nodes(tree).find(n=>n.props?.label==='看多少天');toggle.props.onChange('7');render();events[1].resolve({window:{days:7,from:'2026-11-17',to:'2026-11-24'},symbols:[],events:[],overdue:[],gaps:[]});await tick();tree=render();assert.match(words(tree),/2026-11-24/);
- nodes(tree).find(n=>n.props?.label==='看多少天').props.onChange('90');render();events[2].reject(Error('90 failed'));await tick();tree=render();assert.doesNotMatch(words(tree),/2026-11-24/);assert.ok(nodes(tree).find(n=>n.props?.data===verdict));
+ nodes(tree).find(n=>n.props?.label==='看多少天').props.onChange('90');render();events[2].reject(Error('90 failed'));await tick();tree=render();assert.doesNotMatch(words(tree),/2026-11-24/);assert.match(words(tree),/1\s*条观察条件到期/);
  nodes(tree).find(n=>n.props?.label==='看多少天').props.onChange('7');tree=render();nodes(tree).find(n=>n.props?.label==='看多少天').props.onChange('30');render();
  events[4].resolve({window:{days:30,from:'2026-11-17',to:'2026-12-17'},symbols:[],events:[],overdue:[],gaps:[]});await tick();events[3].resolve({window:{days:7,from:'2026-11-17',to:'2026-11-24'},symbols:[],events:[],overdue:[],gaps:[]});await tick();tree=render();assert.match(words(tree),/2026-12-17/);assert.doesNotMatch(words(tree),/2026-11-24/);h.dispose();
 });
-test('旧判据保存回调只刷新当前范围，倒序旧响应不废掉当前日历',async()=>{
+test('日历里不再判定：没有判定按钮，换范围只重取日历、不重取到期条件；倒序旧响应不废掉当前日历',async()=>{
  const calls:any[]=[],verdictReads:any[]=[];
  const h=harness('../src/verticals/finance/pages/Calendar.tsx',{'@/lib/backend':{ApiError:Error,backend:{calendar:(opts:any)=>{const d=deferred();calls.push({days:opts.days,...d});return d.promise;},verdicts:()=>{const d=deferred();verdictReads.push(d);return d.promise;}}},'@/lib/calendar':calendar,'@/lib/storage':{storageGet:()=>null,storageSet(){}}});
  const render=()=>h.render(h.exports.Calendar);let tree=render();
- const onSaved=nodes(tree).find(n=>typeof n.props?.onChanged==='function')!.props.onChanged;
- nodes(tree).find(n=>n.props?.label==='看多少天')!.props.onChange('7');render();onSaved();
- assert.deepEqual(calls.map(c=>c.days),[30,7,7]);assert.equal(verdictReads.length,2);
+ assert.equal(nodes(tree).filter(n=>typeof n.props?.onChanged==='function').length,0,'判定在观察条件页');
+ nodes(tree).find(n=>n.props?.label==='看多少天')!.props.onChange('7');render();
+ assert.deepEqual(calls.map(c=>c.days),[30,7]);assert.equal(verdictReads.length,1);
  const result=(days:number,to:string)=>({window:{days,from:'2026-11-17',to},symbols:[],events:[],overdue:[],gaps:[]});
- calls[2].resolve(result(7,'2026-11-24'));await tick();calls[0].resolve(result(30,'2026-12-17'));calls[1].reject(Error('旧7天读取失败'));await tick();tree=render();
- assert.match(words(tree),/2026-11-24/);assert.doesNotMatch(words(tree),/2026-12-17|旧7天读取失败|正在取数/);
- h.dispose();onSaved();assert.equal(calls.length,3);
+ calls[1].resolve(result(7,'2026-11-24'));await tick();calls[0].resolve(result(30,'2026-12-17'));await tick();tree=render();
+ assert.match(words(tree),/2026-11-24/);assert.doesNotMatch(words(tree),/2026-12-17|正在取数/);
+ h.dispose();
 });
 test('真实渲染：历史 A 成果；判据刷新失败保留快照且禁写',async()=>withRenderer(async r=>{
  const {HistoricalDebateResult}=await r.load('/src/verticals/finance/pages/HistoricalDebate.tsx');const {VerdictPanel}=await r.load('/src/verticals/finance/components/ui/VerdictPanel.tsx');const {MemoryRouter}=await r.load('react-router-dom');

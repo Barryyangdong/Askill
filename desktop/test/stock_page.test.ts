@@ -46,7 +46,7 @@ test("个股页：一页四个栏目，首屏是指标带，走势栏有图、�
   assert.match(text, /当日公告/);
   assert.match(text, /我的观察/);
   assert.match(text, /加入自选/);
-  assert.match(text, /建立观察计划/);
+  assert.match(text, /建立观察条件/);
   assert.doesNotMatch(text, /编辑布局|联动组|锁定当前股票/, "自定义面板网格已删");
   assert.doesNotMatch(text, /跑一次研究|开一场辩论/, "研究和辩论栏目第一次点开才挂载");
 });

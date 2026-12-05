@@ -6,16 +6,40 @@ import { wquotesOf, type WQuote } from "./shortline/watch.ts";
 import { registerView } from "../views.ts";
 import { tryAcquireOwnershipIn } from "../process_ownership.ts";
 
-export interface ObservationRule {metric:"price"|"pct"|"amount_yuan";operator:"gte"|"lte";value:number}
+/**
+ * metric:price 现价 / pct 涨跌幅 / amount_yuan 成交额(元);
+ * limit_up / limit_down 触及涨停价 / 跌停价:operator、value 照 schema 要填(页面填 gte / lte 和 0),判定时不看 value,
+ * 现价 ≥ 涨停价 − 0.005 / 现价 ≤ 跌停价 + 0.005 算触及(价格按分报,差半分以内就是同一价位)。
+ */
+export interface ObservationRule {metric:"price"|"pct"|"amount_yuan"|"limit_up"|"limit_down";operator:"gte"|"lte";value:number}
+export const RULE_METRICS=["price","pct","amount_yuan","limit_up","limit_down"] as const;
+/** 涨跌停价按分报,和现价差在半分以内算同一价位 */
+const LIMIT_EPS=0.005;
 export function evaluateRule(rule:ObservationRule,quote:WQuote|undefined,now:Date,createdAt:string) {
-  if(!["price","pct","amount_yuan"].includes(rule.metric)||!["gte","lte"].includes(rule.operator)||!Number.isFinite(rule.value)||!Number.isFinite(Date.parse(createdAt)))return {status:"unknown",reason:"条件定义或建立时间无效"};
+  if(!(RULE_METRICS as readonly string[]).includes(rule.metric)||!["gte","lte"].includes(rule.operator)||!Number.isFinite(rule.value)||!Number.isFinite(Date.parse(createdAt)))return {status:"unknown",reason:"条件定义或建立时间无效"};
   if(!quote||!/^\d{14}$/.test(quote.quote_time))return {status:"unknown",reason:"行情时间缺失"};
   const t=quote.quote_time;
   const at=Date.parse(`${t.slice(0,4)}-${t.slice(4,6)}-${t.slice(6,8)}T${t.slice(8,10)}:${t.slice(10,12)}:${t.slice(12,14)}+08:00`);
   if(!Number.isFinite(at)||now.getTime()-at>90000||at>now.getTime()+5000||at<Date.parse(createdAt))return {status:"unknown",reason:"行情过期或早于条件建立时间"};
+  if(rule.metric==="limit_up"||rule.metric==="limit_down"){
+    const price=quote.price,limit=quote[rule.metric];
+    if(price===null||!Number.isFinite(price))return {status:"unknown",reason:"现价缺失"};
+    if(limit===null||!Number.isFinite(limit)||limit<=0)return {status:"unknown",reason:rule.metric==="limit_up"?"涨停价缺失":"跌停价缺失"};
+    const hit=rule.metric==="limit_up"?price>=limit-LIMIT_EPS:price<=limit+LIMIT_EPS;
+    return {status:hit?"triggered":"waiting",reason:"",value:price,limit,quote_time:t};
+  }
   const value=quote[rule.metric];
   if(value===null||!Number.isFinite(value))return {status:"unknown",reason:"指标缺失"};
   return {status:(rule.operator==="gte"?value>=rule.value:value<=rule.value)?"triggered":"waiting",reason:"",value,quote_time:t};
+}
+const hms=(t:string)=>`${t.slice(8,10)}:${t.slice(10,12)}:${t.slice(12,14)}`;
+/** 命中后写进 verdict_note 的话:涨跌停写成「触及涨停价 12.34」,其余沿用读数原文 */
+export function hitNote(rule:ObservationRule,result:ReturnType<typeof evaluateRule>):string {
+  const r=result as {value?:number;limit?:number;quote_time?:string};
+  const head=(rule.metric==="limit_up"||rule.metric==="limit_down")&&r.limit!==undefined&&r.quote_time
+    ?`触及${rule.metric==="limit_up"?"涨停":"跌停"}价 ${r.limit}（现价 ${r.value}，行情时间 ${hms(r.quote_time)}）`
+    :JSON.stringify(result);
+  return `条件命中：${head}；来源：腾讯行情快照。只确认该读数，不判断投资观点成立。`;
 }
 interface PendingNotice {id:string;symbol:string;statement:string;reason:string}
 function readJsonFile<T>(file:string,fallback:T):T {
@@ -63,7 +87,7 @@ export async function evaluateObservations(ctx:ServiceContext,signal:AbortSignal
       // Re-read before writing so a user pause/edit cannot be overwritten by an in-flight fetch.
       const current=(ledgerList(ctx,"criterion").criterion??[]).find(r=>r.id===record.id);
       if(!current||current.updated_at!==record.updated_at||current.status!=="pending")continue;
-      const reason=`条件命中：${JSON.stringify(result)}；来源：腾讯行情快照。只确认该读数，不判断投资观点成立。`;
+      const reason=hitNote(record.rule as ObservationRule,result);
       // Persist delivery intent and evidence before changing the criterion. A restart can
       // retry the local notification only when the exact verdict actually committed.
       pending.push({id:record.id,symbol:String(record.symbol),statement:String(record.statement),reason});

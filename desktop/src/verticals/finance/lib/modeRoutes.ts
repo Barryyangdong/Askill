@@ -3,7 +3,7 @@
  *
  * 以前 /modes 一页里切「战法 / 模式 / 观察」三段，还挂着经典战法（?pattern=）和条件筛选（/candidates）。
  * 现在：/modes = 我的模式，/modes/tactics = 战法库；观察、经典战法、条件筛选都删了。
- * 收藏的书签、旧提醒和观察计划里的链接照样能打开，落到接替它的地方：
+ * 收藏的书签、旧提醒和观察条件里的链接照样能打开，落到接替它的地方：
  * - view=tactics、带 tactic / preset / lib：战法库，参数照带
  * - pattern=leader / first_board / weak_to_strong：战法库里对应的预设（空间龙头、首板、弱转强）
  * - view=watch / rules / patterns、带 run / mode（观察快照、规则组合）：我的模式

@@ -79,7 +79,8 @@ function DueRow({ it, today, onSaved, hide }: { hide: boolean; it: VerdictItem; 
   </li>;
 }
 
-/** 到期的判据 + 校准表。数据由页面取,标记后调 onChanged 让页面重取 */
+type PanelProps = { hide?: boolean; data: VerdictResult | null; error: string; onChanged: () => void; loading?: boolean; onRetry?: () => void };
+
 /** 快照时间按北京时间写成 MM-DD HH:mm；解析不了就原样显示 */
 function snapStamp(iso: string) {
   const d = new Date(iso);
@@ -87,39 +88,44 @@ function snapStamp(iso: string) {
   return beijingText(d, "md-time");
 }
 
-export function VerdictPanel({ data, error, onChanged, loading=false, onRetry, hide = false }: { hide?: boolean; data: VerdictResult | null; error: string; onChanged: () => void; loading?: boolean; onRetry?: () => void }) {
+/** 到期待你判定的条件：列出写下以来的公告，自己标兑现 / 没兑现 / 不再跟踪。数据由页面取,标记后调 onChanged 让页面重取 */
+export function VerdictDue({ data, error, onChanged, loading = false, onRetry, hide = false }: PanelProps) {
+  if (!data) return <GlassCard className="flex items-center gap-3 text-caption"><p role={error?"alert":"status"} className={error?"text-error":"text-3"}>{error?`到期的条件没取到：${error}`:"正在读取到期的条件…"}</p>{onRetry&&<button disabled={loading} onClick={onRetry} className="ml-auto h-7 rounded border border-line-strong px-2.5 text-1 hover:bg-layer disabled:opacity-50">重试</button>}</GlassCard>;
+  return <>
+    <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-3">
+      <p role="status" className="num" title={data.generated_at}>判据快照 {snapStamp(data.generated_at)}{loading?' · 正在核验，暂不可写':error?' · 未更新，暂不可写':''}</p>
+      {!data.due.length&&<p>没有到期待判的条件。</p>}
+      {onRetry&&<button disabled={loading} onClick={onRetry} className="ml-auto text-2 underline decoration-line-strong underline-offset-2 hover:text-1 disabled:opacity-50">重新读取</button>}
+    </div>
+    {error&&<p role="alert" className="alert-error mb-2">刷新失败：{error}</p>}
+    <fieldset disabled={!!error||loading} className="m-0 min-w-0 border-0 p-0">
+    {data.due.length > 0 && <GlassCard className="border-l-2 border-l-accent">
+      <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold"><ClipboardCheck className="h-4 w-4 text-3" />到期待你判定（{data.due.length}）</h2>
+      <p className="mb-3 text-micro leading-5 text-muted-foreground">到了你写的日子。下面列出写下以来的公司公告，对照后自己标记；只记兑现与否，不算涨跌。</p>
+      <ul className="space-y-3">{data.due.map((it) => <DueRow hide={hide} key={it.id} it={it} today={data.today} onSaved={onChanged} />)}</ul>
+      {data.gaps.length > 0 && <p className="mt-3 text-micro text-muted-foreground">{data.gaps.join(";")}</p>}
+    </GlassCard>}
+    </fieldset>
+  </>;
+}
+
+/** 回看：你写的条件兑现了多少（只数兑现与否，不算涨跌和胜率）+ 最近判过的，可以改回待判 */
+export function VerdictReview({ data, error, onChanged, loading = false, hide = false }: PanelProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [err, setErr] = useState("");
-
-  if (!data) return <GlassCard className="flex items-center gap-3 text-caption"><p role={error?"alert":"status"} className={error?"text-error":"text-3"}>{error?`判据回看没取到：${error}`:"正在读取判据…"}</p>{onRetry&&<button disabled={loading} onClick={onRetry} className="ml-auto h-7 rounded border border-line-strong px-2.5 text-1 hover:bg-layer disabled:opacity-50">重试判据</button>}</GlassCard>;
-
+  if (!data) return null;
   const reopen = async (id: string, record: VerdictResult["judged"][number]["record"]) => {
     setBusyId(id); setErr("");
     try { await backend.ledgerSave("criterion", reopenedRecord(record)); onChanged(); }
     catch (e) { setErr(`没改成:${errText(e)}`); } finally { setBusyId(null); }
   };
-
   const total = data.calibration.reduce((n, r) => n + r.met + r.broken + r.dropped + r.due_unjudged + r.upcoming + r.no_due, 0);
-  return <>
-    <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-3">
-      <p role="status" className="num" title={data.generated_at}>判据快照 {snapStamp(data.generated_at)}{loading?' · 正在核验，暂不可写':error?' · 未更新，暂不可写':''}</p>
-      {!data.due.length&&<p>没有到期待判的判据。</p>}
-      {onRetry&&<button disabled={loading} onClick={onRetry} className="ml-auto text-2 underline decoration-line-strong underline-offset-2 hover:text-1 disabled:opacity-50">重新读取判据</button>}
-    </div>
-    {error&&<p role="alert" className="alert-error mb-2">判据刷新失败：{error}</p>}
-    <fieldset disabled={!!error||loading} className="m-0 min-w-0 space-y-3 border-0 p-0">
-    {data.due.length > 0 && <GlassCard className="border-l-2 border-l-accent">
-      <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold"><ClipboardCheck className="h-4 w-4 text-3" />到期的判据（{data.due.length}）</h2>
-      <p className="mb-3 text-micro leading-5 text-muted-foreground">到了你写的日子。下面列出写下以来的公司公告，对照后自己标记；只记兑现与否，不算涨跌。</p>
-      <ul className="space-y-3">{data.due.map((it) => <DueRow hide={hide} key={it.id} it={it} today={data.today} onSaved={onChanged} />)}</ul>
-      {data.gaps.length > 0 && <p className="mt-3 text-micro text-muted-foreground">{data.gaps.join(";")}</p>}
-    </GlassCard>}
-
+  return <fieldset disabled={!!error||loading} className="m-0 min-w-0 border-0 p-0">
     <GlassCard>
-      <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold"><History className="h-4 w-4 text-muted-foreground" />判据回看</h2>
-      <p className="mb-3 text-micro leading-5 text-muted-foreground">只数你写的判据有没有兑现，不算涨跌、不算胜率。</p>
+      <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold"><History className="h-4 w-4 text-muted-foreground" />回看：写下的条件兑现了多少</h2>
+      <p className="mb-3 text-micro leading-5 text-muted-foreground">只数你写的条件有没有兑现，不算涨跌、不算胜率。</p>
       {total === 0
-        ? <p className="text-sm text-muted-foreground">还没有判据。在 <Link to="/workbench?tab=chart" className="text-1 underline underline-offset-2">个股</Link> 页选一只股票，「走势」栏目右侧的「我的观察」里写一条带到期日的裁决点，到期时这里和「提醒」会告诉你。</p>
+        ? <p className="text-sm text-muted-foreground">还没有条件。在 <Link to="/workbench?tab=chart" className="text-1 underline underline-offset-2">个股</Link> 页选一只股票，「走势」栏目右侧的「我的观察」里写一条带到期日的裁决点，或在本页新建一条，到期时这里和「提醒」会告诉你。</p>
         : <div className="grid gap-3 sm:grid-cols-2">{data.calibration.map((r) => {
           const cells: [string, number][] = [[r.met_label, r.met], [r.broken_label, r.broken], ["不再跟踪", r.dropped], ["到期没判", r.due_unjudged], ["还没到期", r.upcoming], ["没写到期日", r.no_due]];
           return <div key={r.type} className="border-t border-line py-3 first:border-t-0">
@@ -144,6 +150,10 @@ export function VerdictPanel({ data, error, onChanged, loading=false, onRetry, h
       </div>}
       {err && <p role="alert" className="mt-2 text-xs text-destructive err-icon">{err}</p>}
     </GlassCard>
-    </fieldset>
-  </>;
+  </fieldset>;
+}
+
+/** 到期待判 + 回看，上下摆在一起 */
+export function VerdictPanel(props: PanelProps) {
+  return <div className="space-y-3"><VerdictDue {...props} />{props.data && <VerdictReview {...props} />}</div>;
 }

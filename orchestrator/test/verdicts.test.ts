@@ -99,7 +99,7 @@ test("提醒消息:逐条写判据和期间公告,不写建议", () => {
   ], 2);
   assert.equal(m.title, "判据到期 2026-10-08");
   assert.equal(m.dedupeKey, "verdict_due:2026-10-08");
-  assert.equal(m.link,"/calendar");
+  assert.equal(m.link,"/observations?due=1");
   assert.deepEqual(m.context?.refs.map(x=>x.id),["c1","c2","c3"]);
   assert.deepEqual(m.lines, [
     "中际旭创 300308 裁决点 到期 2026-10-08:800G 出货过半",
@@ -109,7 +109,7 @@ test("提醒消息:逐条写判据和期间公告,不写建议", () => {
     `裁决点 到期 2026-10-08:${"a".repeat(60)}…`,
     "  这条判据没写代码,没有可对照的公告",
     "另有 2 条早先到期、还没判",
-    "到「事件日历」页对照后,标记兑现与否",
+    "到「观察条件」页对照后,标记兑现与否",
   ]);
   assert.doesNotMatch(m.lines.join("\n"), /建议|买|卖|看好|评分/);
 });

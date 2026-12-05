@@ -58,7 +58,7 @@ test('2026-12 目标导航：各栏目二级入口', () => {
  assert.deepEqual(pages('研究'), ['产业链 /sectors','资料库 /my-reports']);
  assert.equal(NAV_SECTIONS.find(s => s.label === '研究')!.related, undefined, '产业信号、条件筛选不再挂 related');
  assert.deepEqual(pages('人物'), ['游资 /distillation','选手 /player-analysis']);
- assert.deepEqual(pages('我的'), ['我的股票 /my-stocks','交易日志 /journal','观察计划 /observations','事件日历 /calendar']);
+ assert.deepEqual(pages('我的'), ['我的股票 /my-stocks','交易日志 /journal','观察条件 /observations','事件日历 /calendar']);
  assert.equal(NAV_SECTIONS.find(s => s.label === '今日')!.related!.find(p => p.to === '/watch/intraday')!.label, '盯盘回看');
 });
 

@@ -30,7 +30,7 @@ const COLS: { key: string; label: string; firstDir?: SortDir; right?: boolean; t
   { key: "name", label: "股票", firstDir: "asc", value: (r) => r.name },
   { key: "price", label: "现价", right: true, title: "按涨跌幅排序", value: (r) => r.changePct },
   { key: "hold", label: "持有盈亏", right: true, value: (r) => r.holdPct },
-  { key: "plan", label: "观察计划", firstDir: "asc", title: "按最近的复核日排序", value: (r) => r.nextDue ?? (r.plans ? "9999" : null) },
+  { key: "plan", label: "观察条件", firstDir: "asc", title: "按最近的复核日排序", value: (r) => r.nextDue ?? (r.plans ? "9999" : null) },
   { key: "event", label: "近期事件", firstDir: "asc", title: "按事件日期排序", value: (r) => r.nextEvent?.date ?? null },
 ];
 const KEYS = COLS.map((c) => c.key);
@@ -42,14 +42,14 @@ export interface SourceState { holdings: string | null; plans: string | null; ev
 export function OverviewStart({ onAddWatch, onAddHolding, onAddPlan }: { onAddWatch: () => void; onAddHolding: () => void; onAddPlan: () => void }) {
   return <section className="ms-start" aria-label="开始使用我的股票">
     <h2>把要盯的股票放到一张表里</h2>
-    <p>自选、持仓、观察计划和近期公司事件会合成这一张表，每只股票一行。数据只存在这台电脑上。</p>
+    <p>自选、持仓、观察条件和近期公司事件会合成这一张表，每只股票一行。数据只存在这台电脑上。</p>
     <div className="ms-steps">
       <div className="ms-step"><span>1</span><b>加几只自选</b><p>代码、名称、拼音首字母都行，一次粘一串。</p>
         <button type="button" className="ms-btn" data-primary="" onClick={onAddWatch}><Plus />加自选</button></div>
       <div className="ms-step"><span>2</span><b>记下已有的持仓</b><p>记一笔「期初持仓」，或从截图、表格导入。持仓不发给 AI。</p>
         <button type="button" className="ms-btn" onClick={onAddHolding}><Wallet />记持仓</button></div>
-      <div className="ms-step"><span>3</span><b>写一条观察计划</b><p>写下要等什么条件、哪天回来复核，到期会提醒。</p>
-        <button type="button" className="ms-btn" onClick={onAddPlan}><ListPlus />写观察计划</button></div>
+      <div className="ms-step"><span>3</span><b>写一条观察条件</b><p>写下要等什么条件、哪天回来复核，到期会提醒。</p>
+        <button type="button" className="ms-btn" onClick={onAddPlan}><ListPlus />写观察条件</button></div>
     </div>
   </section>;
 }
@@ -57,7 +57,7 @@ export function OverviewStart({ onAddWatch, onAddHolding, onAddPlan }: { onAddWa
 /** 总览表本体（展示件）：数据从 props 进来，排序、范围、J/K 自己管 */
 export function OverviewTable({ rows, sources, scope, onScope, onPlan }: {
   rows: OverviewRow[]; sources: SourceState; scope: OverviewScope; onScope: (s: OverviewScope) => void;
-  /** 点「观察计划」格：去看这只的计划 */
+  /** 点「观察条件」格：去看这只的计划 */
   onPlan: (code: string) => void;
 }) {
   const { sort, onSort } = useTableSort("vr-sort-my-stocks", KEYS);
@@ -70,7 +70,7 @@ export function OverviewTable({ rows, sources, scope, onScope, onPlan }: {
   const counts = Object.fromEntries(SCOPES.map((s) => [s.key, rows.filter((r) => inScope(r, s.key)).length])) as Record<OverviewScope, number>;
   const notes = [
     sources.holdings && `持仓没取到（${sources.holdings}），「持有」一列暂缺。`,
-    sources.plans && `观察计划没取到（${sources.plans}）。`,
+    sources.plans && `观察条件没取到（${sources.plans}）。`,
     sources.events && `近期事件没取到（${sources.events}），不代表没有事件。`,
     sources.quotes && `行情没取到（${sources.quotes}）。`,
   ].filter(Boolean) as string[];
@@ -125,7 +125,7 @@ export function OverviewTable({ rows, sources, scope, onScope, onPlan }: {
 
 const isScope = (v: string | null): v is OverviewScope => SCOPES.some((s) => s.key === v);
 
-/** 总览（容器）：取自选、持仓、观察计划、事件和行情，交给展示件 */
+/** 总览（容器）：取自选、持仓、观察条件、事件和行情，交给展示件 */
 export function MyStocksBoard({ tabs, onAddWatch, onAddHolding }: { tabs?: ReactNode; onAddWatch: () => void; onAddHolding: () => void }) {
   const navigate = useNavigate();
   const [watch, setWatch] = useState<string[]>(loadWatch);
@@ -175,7 +175,7 @@ export function MyStocksBoard({ tabs, onAddWatch, onAddHolding }: { tabs?: React
     key: "my-stocks",
     title: "我的股票",
     context: overviewAiContext(rows),
-    suggestions: ["自选里哪几只近期有公司事件", "我的观察计划里哪些快到复核日了", "这几只各自要盯的风险点"],
+    suggestions: ["自选里哪几只近期有公司事件", "我的观察条件里哪些快到复核日了", "这几只各自要盯的风险点"],
   });
 
   const ready = loaded.ledger && loaded.holdings;
