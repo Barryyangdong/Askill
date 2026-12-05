@@ -18,6 +18,13 @@ import { productVersion } from "./version.ts";
  * - 任何一步失败都退回原来的版本。
  */
 export const OFFICIAL_REPO = `https://github.com/${REPO_SLUG}.git`;
+/**
+ * 国内连不上 GitHub 时的下载镜像(地址前缀 + 官方地址)。只在官方地址下载失败后才用;
+ * 镜像下到的版本必须和 GitHub 官方接口报的提交编号完全一致才算数,对不上就丢掉,
+ * 官方接口也连不上就不用镜像 —— 镜像只管搬运,不当来源。
+ */
+export const DOWNLOAD_MIRRORS = ["https://ghfast.top/", "https://gh-proxy.com/"];
+export const RELEASE_COMMIT_API = (tag: string) => `https://api.github.com/repos/${REPO_SLUG}/commits/${encodeURIComponent(tag)}`;
 /** 启动器认这个退出码:本机 API 主动退出,请求整套服务用新代码重启 */
 export { RESTART_EXIT_CODE } from "./supervisor.ts";
 /** 依赖清单:这些文件变了才重装依赖 */
@@ -66,6 +73,10 @@ export interface ApplyDeps extends UpdateDeps {
   platform?: NodeJS.Platform;
   /** 测试用:改用本机的仓库;正式运行固定是官方地址 */
   repoUrl?: string;
+  /** 测试用:换掉镜像清单;空数组 = 不用镜像 */
+  mirrors?: string[];
+  /** 测试用:把镜像前缀替换为本机的仓库地址 */
+  mirrorUrl?: (prefix: string) => string;
   /** 测试用:本机这个端口有没有程序在听(查 git 代理是不是开着) */
   probe?: (host: string, port: number) => Promise<boolean>;
 }
@@ -177,14 +188,13 @@ export async function applyUpdate(d: ApplyDeps, onStep: (step: string) => void =
 
   onStep(`正在从 GitHub 下载 ${to}…`);
   const ref = `refs/tags/${tag}`;
-  const fetched = await git(d, ["fetch", "--no-tags", "--quiet", d.repoUrl ?? OFFICIAL_REPO, `+${ref}:${ref}`], 5 * 60_000);
-  if (fetched.code !== 0) {
-    const dead = await deadGitProxy(d).catch(() => null);
-    if (dead) {
-      return fail("git_proxy_down", `git 连 GitHub 要走代理 ${dead.proxy}（${dead.source}），但这个代理现在没有在运行，所以下载不了。`
+  const got = await downloadRelease(d, tag, onStep);
+  if (!got.ok) {
+    if (got.dead) {
+      return fail("git_proxy_down", `git 连 GitHub 要走代理 ${got.dead.proxy}（${got.dead.source}），但这个代理现在没有在运行；绕开它直连和国内镜像也都没下载成。`
         + "打开对应的代理软件后再更新；不再用这个代理的话，删掉这条代理设置再试。原版本没有改动。", "下载");
     }
-    return fail("fetch_failed", "从 GitHub 下载新版本失败，请检查网络后重试。原版本没有改动。", "下载");
+    return fail("fetch_failed", "从 GitHub 和国内镜像都没能下载新版本，请检查网络后重试。原版本没有改动。", "下载");
   }
   const target = (await git(d, ["rev-parse", `${ref}^{commit}`])).stdout.trim();
   if (!/^[0-9a-f]{40,64}$/.test(target)) return fail("fetch_failed", "下载到的版本标签看不懂，原版本没有改动。", "下载");
@@ -218,6 +228,51 @@ export async function applyUpdate(d: ApplyDeps, onStep: (step: string) => void =
   if (autoOk) return { state: "done", step: "正在重启…", ...base, restart: "auto" };
   return { state: "done", step: "已更新，请重启", ...base, restart: "manual",
     ...(d.canRestart && scope === "backend" && uiDepsChanged ? { detail: "页面用到的依赖有变化：请关掉启动窗口，再重新运行启动命令。" } : {}) };
+}
+
+/** GitHub 官方接口报的这个标签对应的提交编号;连不上或看不懂 = null */
+async function officialCommit(d: ApplyDeps, tag: string): Promise<string | null> {
+  try {
+    const res = await (d.fetchImpl ?? fetch)(RELEASE_COMMIT_API(tag), {
+      headers: { Accept: "application/vnd.github.sha", "User-Agent": "askill-update" }, signal: AbortSignal.timeout(20_000) });
+    const sha = res.ok ? (await res.text()).trim() : "";
+    return /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
+  } catch { return null; }
+}
+
+/**
+ * 把正式版本的标签取到本机:
+ * 1. 官方地址，按用户自己的 git 设置;
+ * 2. git 设的本机代理没在运行时，这一次绕开它直连官方(不改用户的设置);
+ * 3. 还不行就走国内镜像，取到后和 GitHub 官方接口报的提交编号核对，一致才留下。
+ */
+async function downloadRelease(d: ApplyDeps, tag: string, onStep: (step: string) => void):
+  Promise<{ ok: true; via: "official" | "direct" | "mirror" } | { ok: false; dead: { proxy: string; source: string } | null }> {
+  const ref = `refs/tags/${tag}`;
+  const spec = `+${ref}:${ref}`;
+  const official = d.repoUrl ?? OFFICIAL_REPO;
+  if ((await git(d, ["fetch", "--no-tags", "--quiet", official, spec], 5 * 60_000)).code === 0) return { ok: true, via: "official" };
+  const dead = await deadGitProxy(d).catch(() => null);
+  // 空的 http.proxy = 这一条命令不走代理
+  const bypass = dead ? ["-c", "http.proxy=", "-c", "https.proxy="] : [];
+  if (dead) {
+    onStep(`git 设的代理 ${dead.proxy} 没在运行，这次绕开它直连 GitHub…`);
+    if ((await git(d, [...bypass, "fetch", "--no-tags", "--quiet", official, spec], 3 * 60_000)).code === 0) return { ok: true, via: "direct" };
+  }
+  const mirrors = d.mirrors ?? DOWNLOAD_MIRRORS;
+  if (!mirrors.length) return { ok: false, dead };
+  const expected = await officialCommit(d, tag);
+  // 官方接口也连不上：没法核对镜像下的是不是正版，干脆不用
+  if (!expected) return { ok: false, dead };
+  for (const prefix of mirrors) {
+    onStep(`GitHub 连不上，改从国内镜像下载 ${tag}（下好后和 GitHub 官方核对）…`);
+    const url = d.mirrorUrl ? d.mirrorUrl(prefix) : `${prefix}${OFFICIAL_REPO}`;
+    if ((await git(d, [...bypass, "fetch", "--no-tags", "--quiet", url, spec], 3 * 60_000)).code !== 0) continue;
+    const got = (await git(d, ["rev-parse", `${ref}^{commit}`])).stdout.trim();
+    if (got === expected) return { ok: true, via: "mirror" };
+    await git(d, ["update-ref", "-d", ref]);
+  }
+  return { ok: false, dead };
 }
 
 async function rollback(d: ApplyDeps, head: string, branch: string | null) {

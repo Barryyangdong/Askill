@@ -65,6 +65,10 @@ def build(bundle: Path, output: Path, *, skill_version: str | None = None,
             checkout = checkout_manifest.read_bytes()
             resources["references/git-workspace.json"] = checkout
             pin["git_manifest_sha256"] = hashlib.sha256(checkout).hexdigest()
+            commit = json.loads(checkout).get("commit")
+            if commit:
+                # The skill can download exactly this commit when the user has no workspace yet.
+                pin["commit"] = commit
         # Replace only the directions that assume the source is inside the uploaded ZIP.
         before, start, rest = skill.partition("检查 Skill 同目录的 `Askill/` 工作台。")
         _, resume, after = rest.partition("使用启动器的实际页面地址")

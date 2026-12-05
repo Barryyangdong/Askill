@@ -4,10 +4,10 @@ For maintainers. Moved from `README_en.md`. The full delivery baseline (what goe
 
 ## Packaging commands
 
-Maintainers can use Python 3.11 or later at the project root. For a new workbench release, build its full bundle with `scripts/package-workbuddy-delivery.py`. Skill 2.4.0 ships with workbench 2.4.0 and provides up to three examples per language for the WorkBuddy importer.
+Maintainers can use Python 3.11 or later at the project root. For a new workbench release, build its full bundle with `scripts/package-workbuddy-delivery.py`. Skill 2.5.0 ships with workbench 2.5.0 and provides up to three examples per language for the WorkBuddy importer.
 
 ```bash
 python scripts/build-git-workspace-manifest.py --output ../delivery/git-workspace.json
-python scripts/package-workbuddy-delivery.py --output ../delivery/Askill-2.4.0.zip
-python scripts/package-workbuddy-upload.py --bundle ../delivery/Askill-2.4.0.zip --checkout-manifest ../delivery/git-workspace.json --output ../delivery/Askill-Skill-2.4.0.zip
+python scripts/package-workbuddy-delivery.py --output ../delivery/Askill-2.5.0.zip
+python scripts/package-workbuddy-upload.py --bundle ../delivery/Askill-2.5.0.zip --checkout-manifest ../delivery/git-workspace.json --output ../delivery/Askill-Skill-2.5.0.zip
 ```

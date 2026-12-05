@@ -150,6 +150,66 @@ class ReleaseCheckoutTest(unittest.TestCase):
         env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
         return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, encoding="utf-8", env=env).stdout.strip()
 
+    def test_older_release_is_reused_for_update_and_api_vouches_when_git_is_offline(self):
+        ns = runpy.run_path(str(Path(__file__).with_name("resolve-workspace.py")))
+        verify, mismatch = ns["verify_release_checkout"], ns["WorkspaceMismatch"]
+        with tempfile.TemporaryDirectory() as base:
+            official, repo = Path(base, "official"), Path(base, "repo")
+            (official / "orchestrator").mkdir(parents=True)
+            self.git(official, "init", "-q", "-b", "main")
+            for version in ("2.1.0", "2.3.0"):
+                (official / "orchestrator/package.json").write_text(json.dumps({"version": version}))
+                self.git(official, "add", "-A")
+                self.git(official, "commit", "-qm", version)
+                self.git(official, "tag", "v" + version)
+            self.git(base, "clone", "-q", str(official), str(repo))
+            pin = {"version": "2.5.0"}
+            self.assertEqual(verify(repo, pin, remote=str(official)), "2.3.0", "older release reused, update follows")
+            self.git(repo, "checkout", "-q", "v2.1.0")
+            with self.assertRaises(mismatch, msg="too old for one-click update"):
+                verify(repo, pin, remote=str(official))
+            self.git(repo, "checkout", "-q", "v2.3.0")
+            head = self.git(repo, "rev-parse", "HEAD")
+            offline = str(Path(base, "missing.git"))
+            self.assertEqual(verify(repo, pin, remote=offline, api=lambda tag: head if tag == "v2.3.0" else None), "2.3.0")
+            with self.assertRaises(mismatch, msg="API reports another commit"):
+                verify(repo, pin, remote=offline, api=lambda tag: "0" * 40)
+            with self.assertRaises(mismatch, msg="API unreachable"):
+                verify(repo, pin, remote=offline, api=lambda tag: None)
+
+    def test_clone_downloads_the_pinned_commit_and_rejects_tampered_mirrors(self):
+        ns = runpy.run_path(str(Path(__file__).with_name("resolve-workspace.py")))
+        clone, mismatch = ns["clone_workspace"], ns["WorkspaceMismatch"]
+        with tempfile.TemporaryDirectory() as base:
+            official = Path(base, "official")
+            official.mkdir()
+            self.git(official, "init", "-q", "-b", "main")
+            (official / "app.txt").write_text("pinned")
+            self.git(official, "add", "-A")
+            self.git(official, "commit", "-qm", "pinned")
+            commit = self.git(official, "rev-parse", "HEAD")
+            (official / "app.txt").write_text("later")
+            self.git(official, "commit", "-qam", "later")
+            # Allow fetching a commit that is not a branch tip from a local path, as GitHub does.
+            self.git(official, "config", "uploadpack.allowReachableSHA1InWant", "true")
+            manifest = json.dumps({"format": 1, "product": "Askill", "commit": commit,
+                                   "files": {"app.txt": hashlib.sha256(b"pinned").hexdigest()}}).encode()
+            pin = {"version": "2.5.0", "commit": commit}
+            offline = "file://" + str(Path(base, "missing.git"))
+            result = clone(Path(base, "a"), pin, remote=offline, mirrors=("https://m.example/",),
+                           mirror_url=lambda prefix: "file://" + str(official), manifest=manifest)
+            self.assertEqual((result["action"], result["source"]), ("cloned", "mirror:m.example"))
+            self.assertEqual((Path(base, "a") / "app.txt").read_text(), "pinned")
+            self.assertEqual(self.git(Path(base, "a"), "remote", "get-url", "origin"), offline, "updates use the official address")
+            with self.assertRaises(ValueError):
+                clone(Path(base, "a"), pin, remote=offline, mirrors=(), manifest=manifest)
+            tampered = dict(pin, commit=self.git(official, "rev-parse", "HEAD"))
+            with self.assertRaises(mismatch):
+                clone(Path(base, "b"), tampered, remote="file://" + str(official), mirrors=(), manifest=manifest)
+            self.assertFalse(Path(base, "b").exists(), "a copy that fails the file check is removed")
+            with self.assertRaises(mismatch):
+                clone(Path(base, "c"), {k: v for k, v in pin.items() if k != "commit"}, remote=offline, mirrors=(), manifest=manifest)
+
     def test_stopped_git_proxy_is_named(self):
         ns = runpy.run_path(str(Path(__file__).with_name("resolve-workspace.py")))
         dead, verify, proxy_down = ns["dead_git_proxy"], ns["verify_release_checkout"], ns["ProxyDown"]
