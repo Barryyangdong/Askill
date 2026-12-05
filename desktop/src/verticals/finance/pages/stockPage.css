@@ -35,6 +35,8 @@
 .sp-cell-link:hover { text-decoration:underline; text-decoration-color:hsl(var(--line-strong)); text-underline-offset:3px; }
 
 /* 走势栏：图在左占主位，公告、观察、自选在右；窄屏顺序是图 → 公告 → 观察 → 自选 */
+/* 栏目切换靠 hidden 属性：display:grid 会盖过浏览器默认的 [hidden]{display:none}，这里压回去 */
+.sp-page [hidden] { display:none !important; }
 .sp-grid { display:grid; grid-template-columns:minmax(0,1fr); gap:.5rem; align-items:start; }
 @media (min-width:1100px) { .sp-grid { grid-template-columns:minmax(0,2fr) minmax(280px,1fr); } }
 .sp-side { display:grid; gap:.5rem; min-width:0; align-content:start; }
@@ -56,3 +58,18 @@
 .sp-steps b { color:hsl(var(--text-3)); font-size:var(--fs-micro); font-weight:500; }
 .sp-steps strong { color:hsl(var(--text-1)); font-size:var(--fs-body); font-weight:600; }
 .sp-steps p { margin:0; color:hsl(var(--text-2)); font-size:var(--fs-caption); line-height:1.6; }
+
+/* 2026-12 档案页：页头一句话、快速切换（最近 + 自选）、手机页头一行 */
+.sp-search { width:14rem; }
+.sp-identity-line { display:grid; gap:.375rem; min-width:0; }
+.sp-identity-line p { margin:0; line-height:1.6; }
+.sp-recent-sep { margin-inline-start:.75rem; }
+@media (max-width:767px) {
+  .sp-head { flex-wrap:nowrap; }
+  .sp-identity { flex:1 1 auto; }
+  .sp-identity .sp-status { display:none; }
+  .sp-actions { flex:none; flex-wrap:nowrap; }
+  .sp-search { width:8.5rem; }
+  .sp-btn-text { display:none; }
+  .sp-btn { padding:0 .5rem; }
+}

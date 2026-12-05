@@ -12,6 +12,7 @@ import { StockResearch } from "./StockResearch";
 import { Debate } from "./StockDebate";
 import { ThesisPanel } from "./ui/ThesisPanel";
 import { Tabs } from "./ui/Tabs";
+import { SegmentedToggle } from "./ui/SegmentedToggle";
 import { MetricStrip, type Metric } from "./ui/MetricStrip";
 import { Disclaimer } from "./ui/Disclaimer";
 import { formatNum, signClass } from "./ui/numFormat";
@@ -30,17 +31,23 @@ import { hydrateNotes, loadNotes } from "../lib/notes";
 import { storageGet, storageSet } from "../lib/storage";
 import { earningsSummary, type EarningsBriefResult } from "../lib/earningsBrief";
 import { eventContextText } from "../lib/eventStudyView";
-import { STATUS as RUN_STATUS } from "./ResearchRunItem";
-import { TAB_KEYS, TAB_LABEL, landingSymbol, landingTab, latestRunOf, readLastStock, type StockRoute, type StockTab } from "../lib/stockPage";
+import { TAB_KEYS, TAB_LABEL, landingSymbol, landingTab, latestRunOf, limitGap, readLastStock, type StockRoute, type StockTab } from "../lib/stockPage";
+import { sessionPhaseNow } from "../lib/tradingCalendar";
+import { DossierChips, DossierSummary, DossierTab, useStockDossier } from "../stock/Dossier";
+import { StockNews } from "../stock/StockNews";
+import { MyTrades } from "../stock/MyTrades";
+import { MinutePanel } from "../stock/MinutePanel";
 import { beijingText, beijingToday } from "../../../core/lib/beijingTime.ts";
 
 /**
- * 个股页：一只股票一页。原来的「个股行情 / 个股研究 / 多空观点」三页合成这一页的四个栏目：
- * 走势（K 线、当日公告、我的观察、自选）· 财报和事件 · 深度研究 · 多空辩论。
+ * 个股页：一只票的档案页（定位、场景、和别的页面的关系见 lib/stockPage.ts 文件头）。六个栏目，前三个是程序读数、后三个是深挖：
+ * 走势（盘中默认分时、其余默认 K 线；右侧短线档案摘要、当日公告、我的观察、我的交易）· 短线档案 · 消息 · 财报和事件 · 深度研究 · 多空辩论。
  *
+ * - 首屏：名称 + 短线标签（近 20 日涨停、题材位置、龙虎榜）+ 一句话，再是三格读数（价、成交额、距涨跌停）。
+ *   深度研究、多空辩论的近况写在栏目名旁边，不占首屏读数。
+ * - 🔴 我的交易只在本机显示：不登记进页面上下文，AI 拿不到；隐私模式遮金额。
  * - 进门落到上次看的那只和上次的栏目（本机记住）；地址里带 ?symbol= / ?tab= 时以地址为准。
  *   /research、/debate 是同一页落在对应栏目，旧链接照常能用。
- * - 首屏是指标带：最新行情快照，加这只最近一次研究和辩论的状态，一眼知道有没有做过、做到哪。
  * - 交易日跟顶栏：[ ] 翻到哪天，走势图和公告就截到哪天（地址里的 ?date= 是站内链接带来的回看日，先听它的）。
  *   回看时不显示最新报价，免得把复盘日之后的数混进来。
  * - 研究和辩论第一次点开才挂载，之后切走只藏起来：跑到一半切栏目不会中断。
@@ -76,10 +83,6 @@ function Events({ symbol, asOf, historical }: { symbol: string; asOf?: string; h
       {!historical && <Link className="block text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={`/intel/filings?symbol=${symbol}`}>该股全部公告与新闻 →</Link>}
     </>}
   </div>;
-}
-
-export function WatchStatus({ watchState, symbols, quotes, onRetry }: { watchState: "loading" | "ready" | "error"; symbols: string[]; quotes: ReturnType<typeof useLiveQuotes>; onRetry: () => void }) {
-  return <>{watchState === "loading" && <p role="status" className="text-xs">正在读取自选…</p>}{watchState === "error" && <p role="alert" className="text-xs text-warn">自选读取失败。 <button onClick={onRetry}>重试</button></p>}{watchState === "ready" && !symbols.length && <Link className="text-caption text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to="/my-stocks">添加自选后显示在这里 →</Link>}{watchState === "ready" && symbols.length > 0 && <div className="mb-2 text-caption text-3"><p>{quotes.loading ? "正在读取报价…" : quotes.error ? `报价更新失败：${quotes.error}` : quotes.settled !== symbols.join(",") ? "等待报价…" : "报价快照"}</p><p>{quotes.updatedAt != null ? `最早取数时间：${beijingText(quotes.updatedAt)}` : "取数时间未知"}{!quotes.polling && " · 自动轮询已暂停"}</p><button type="button" disabled={quotes.loading} onClick={quotes.refresh} className="text-primary disabled:opacity-50">刷新报价</button></div>}</>;
 }
 
 export function StockPage({ route }: { route: StockRoute }) {
@@ -149,6 +152,10 @@ export function StockPage({ route }: { route: StockRoute }) {
   const asOf = urlDate ?? (td.pinned && !td.isLatest ? td.date : undefined);
   const futureDate = !!asOf && asOf > today;
   const backToLatest = () => { setQuery({ date: null }); td.goLatest(); };
+  const dossier = useStockDossier(symbol, asOf);
+  const inSession = !asOf && sessionPhaseNow(td.calendar) === "trading";
+  const [chartMode, setChartMode] = useState<"minute" | "kline" | null>(null);
+  const showMinute = market === "CN" && (chartMode ?? (inSession ? "minute" : "kline")) === "minute" && !asOf;
   const [chartDays, setChartDays] = useState<Record<string, string | undefined>>({});
   const onChartDay = useCallback((code: string, day: string | undefined) => {
     setChartDays(previous => previous[code] === day ? previous : { ...previous, [code]: day });
@@ -179,7 +186,7 @@ export function StockPage({ route }: { route: StockRoute }) {
 
   // ── 研究和辩论的近况（指标带用）：研究归档一次取 30 条；辩论读本机已同步的记录
   const [runs, setRuns] = useState<RunListItem[] | null>(null);
-  const [runsErr, setRunsErr] = useState(false);
+  const [, setRunsErr] = useState(false);
   const [researchBusy, setResearchBusy] = useState(false);
   const [debateBusy, setDebateBusy] = useState(false);
   useEffect(() => {
@@ -220,30 +227,30 @@ export function StockPage({ route }: { route: StockRoute }) {
   const inWatch = watch.includes(symbol);
   const recentStocks = recents.filter(r => r.kind === "stock" && r.id !== symbol).slice(0, 6);
 
+  const gap = limitGap(q);
   const band: Metric[] = [
     ...(asOf ? [{ key: "day", label: "回看日", value: <span className="num">{asOf}</span>, delta: <button type="button" className="sp-link" onClick={backToLatest}>回到最新</button> }]
       : [
         { key: "price", label: "最新价", value: <span className={`num ${signClass(q?.change_pct)}`}>{q?.price != null ? q.price : "—"}</span>,
           delta: <span className={`num ${signClass(q?.change_pct)}`}>{q?.change_pct != null ? formatNum(q.change_pct, { signed: true, unit: "%" }) : quotes.error ? "没取到" : quotes.settled === quoteCodes.join(",") ? "没有报价" : "取数中"}</span> },
         { key: "amount", label: "成交额", value: <span className="num">{formatNum(q?.amount_yuan, { scale: "auto", digits: 2 })}</span>, delta: <span>换手 <span className="num">{formatNum(q?.turnover_pct, { unit: "%" })}</span></span> },
-        { key: "pe", label: "市盈率（TTM）", value: <span className="num">{formatNum(q?.pe_ttm)}</span>, delta: <span>市值 <span className="num">{q?.mcap_yi != null ? `${formatNum(q.mcap_yi, { digits: 0 })}亿` : "—"}</span></span> },
+        { key: "limit", label: "距涨停", hint: "涨停价 ÷ 现价 − 1；距跌停 = 1 − 跌停价 ÷ 现价", value: <span className="num">{formatNum(gap.up, { unit: "%" })}</span>,
+          delta: <span>距跌停 <span className="num">{formatNum(gap.down, { unit: "%" })}</span></span> },
       ]),
-    { key: "research", label: "深度研究", hint: "这只最近一次六阶段研究",
-      value: <button type="button" className="sp-cell-link" onClick={() => pickTab("research")}>{researchBusy ? "进行中" : lastRun ? RUN_STATUS[lastRun.status ?? ""] ?? "状态未知" : runsErr ? "没取到" : runs ? "没做过" : "…"}</button>,
-      delta: lastRun ? <span className="num">{shortDay(lastRun.started_at)} 开始</span> : <span>{runsErr ? "归档列表没取到" : "点开栏目跑一次"}</span> },
-    { key: "debate", label: "多空辩论", hint: "这只最近一次已归档的辩论",
-      value: <button type="button" className="sp-cell-link" onClick={() => pickTab("debate")}>{debateBusy ? "进行中" : lastDebate ? "已归档" : market === "CN" ? "没做过" : "仅限 A 股"}</button>,
-      delta: lastDebate ? <span className="num">{shortDay(lastDebate.ts)} 归档</span> : <span>{market === "CN" ? "点开栏目开一场" : "港美股不支持"}</span> },
   ];
+  // 深度研究、多空辩论的近况写在栏目名旁边
+  const tabLabel = (key: StockTab) => key === "research" && lastRun && !researchBusy ? `${TAB_LABEL.research} · ${shortDay(lastRun.started_at)}`
+    : key === "debate" && lastDebate && !debateBusy ? `${TAB_LABEL.debate} · ${shortDay(lastDebate.ts)}` : TAB_LABEL[key];
+  const watchStocks = watch.filter(code => code !== symbol).slice(0, 12);
 
   return <div className="sp-page">
     <header className="sp-head">
       <div className="sp-identity">
         {symbol ? <>
-          <h1>{stockName || symbol}</h1>
-          {stockName && <span className="font-mono text-caption text-3">{symbol}</span>}
-          {market && <span className="sp-tag">{MARKET_CN[market]}</span>}
-          <span className="sp-status" title={asOf ? "回看：图表和公告截到这一天" : "行情快照，不是逐笔实时"}>
+          <h1>{stockName || dossier.data?.name || symbol}</h1>
+          {(stockName || dossier.data?.name) && <span className="font-mono text-caption text-3">{symbol}</span>}
+          {market && market !== "CN" && <span className="sp-tag">{MARKET_CN[market]}</span>}
+          <span className="sp-status" title={asOf ? "回看：图表、档案和公告截到这一天" : "行情快照，不是逐笔实时"}>
             <i data-state={asOf ? "history" : quotes.error ? "error" : quotes.polling ? "live" : "idle"} aria-hidden="true" />
             {asOf ? <>回看 <span className="num">{asOf}</span></>
               : quotes.updatedAt != null ? <>快照 <span className="num">{beijingText(quotes.updatedAt, "time")}</span>{!quotes.polling && " · 未轮询"}</>
@@ -253,18 +260,23 @@ export function StockPage({ route }: { route: StockRoute }) {
       </div>
       <div className="sp-actions">
         <SymbolSearch value={input} onChange={setInput} onPick={m => select(m.symbol, true)} onEnter={() => select(input)}
-          placeholder="切换股票 / 代码 / 拼音" ariaLabel="选择个股" title="A 股、港股（00700）和美股（AAPL）都可以" className="w-56" />
-        {symbol && <>
-          <button type="button" className="sp-btn" disabled={watchState !== "ready" || watchBusy || inWatch} onClick={() => void addWatch()}>
-            {inWatch ? <><Check size={14} strokeWidth={1.75} />已加入自选</> : watchBusy ? "保存中…" : <><Plus size={14} strokeWidth={1.75} />加入自选</>}
-          </button>
-          <Link className="sp-btn" state={observationState} to={`/observations?symbol=${symbol}`}>建立观察计划</Link>
-        </>}
+          placeholder="切换股票 / 代码 / 拼音" ariaLabel="选择个股" title="A 股、港股（00700）和美股（AAPL）都可以" className="sp-search" />
+        {symbol && <button type="button" className="sp-btn" disabled={watchState !== "ready" || watchBusy || inWatch} onClick={() => void addWatch()} aria-label={inWatch ? "已加入自选" : "加入自选"}>
+          {inWatch ? <><Check size={14} strokeWidth={1.75} /><span className="sp-btn-text">已加入自选</span></> : watchBusy ? "保存中…" : <><Plus size={14} strokeWidth={1.75} /><span className="sp-btn-text">加入自选</span></>}
+        </button>}
       </div>
     </header>
-    {recentStocks.length > 0 && <nav aria-label="最近看过" className="sp-recent">
-      <span className="text-3">最近</span>
-      {recentStocks.map(r => <button key={r.id} type="button" onClick={() => select(r.id)}>{r.label !== r.id ? r.label : r.id}{r.label !== r.id && <span className="font-mono text-3"> {r.id}</span>}</button>)}
+    {symbol && !invalidDate && !futureDate && market === "CN" && <section aria-label="短线身份" className="sp-identity-line">
+      <DossierChips d={dossier.data} />
+      {dossier.data ? <p className="text-body text-1">{dossier.data.sentence}</p>
+        : dossier.isError ? <p className="text-caption text-3">短线档案没取到。</p>
+        : <p role="status" className="text-caption text-3">正在串近 20 个交易日的涨停、题材和龙虎榜…</p>}
+    </section>}
+    {(recentStocks.length > 0 || watchStocks.length > 0) && <nav aria-label="快速切换" className="sp-recent">
+      {recentStocks.length > 0 && <span className="text-3">最近</span>}
+      {recentStocks.map(r => <button key={r.id} type="button" onClick={() => select(r.id)}>{r.label !== r.id ? r.label : r.id}</button>)}
+      {watchStocks.length > 0 && <span className="text-3 sp-recent-sep">自选</span>}
+      {watchStocks.map(code => <button key={`w-${code}`} type="button" onClick={() => select(code)}>{quotes.quotes[code]?.name || code}</button>)}
     </nav>}
     {watchMessage && <p role="status" className="text-caption text-2">{watchMessage}</p>}
     {watchState === "error" && <p role="alert" className="text-caption text-1 err-icon">自选没读到。 <button type="button" className="sp-link" onClick={() => setWatchRetry(n => n + 1)}>重试自选</button></p>}
@@ -272,44 +284,55 @@ export function StockPage({ route }: { route: StockRoute }) {
     {invalidDate || futureDate ? <p role="alert" className="text-body text-1 err-icon">回看日无效或晚于今天。 <button type="button" className="sp-link" onClick={backToLatest}>回到最新</button></p>
       : !symbol ? <StartPage watch={watchState === "ready" ? watch : []} loading={watchState === "loading"} quotes={quotes.quotes} onPick={code => select(code)} />
       : <>
-        <MetricStrip aria-label="这只的关键读数" items={band} />
+        <MetricStrip aria-label="这只的关键读数" items={band} className="sp-band" />
         <Tabs variant="nav" label="个股栏目" value={tab} onChange={pickTab} options={TAB_KEYS.map(key => ({
-          key, label: TAB_LABEL[key],
+          key, label: tabLabel(key),
           badge: (key === "research" && researchBusy) || (key === "debate" && debateBusy) ? <Loader2 className="ml-1 inline h-3 w-3 animate-spin" aria-label="进行中" /> : undefined,
         }))} />
 
         <div hidden={tab !== "chart"} className="sp-grid">
           <section data-panel="chart" aria-label="行情图表" className="sp-main min-w-0">
-            <KlineCard key={`${symbol}:${asOf ?? "latest"}`} symbol={symbol} asOf={asOf} onChartDay={asOf ? undefined : onChartDay} />
+            {market === "CN" && !asOf && <div className="mb-2"><SegmentedToggle label="图表" value={showMinute ? "minute" : "kline"} onChange={v => setChartMode(v)}
+              options={[{ key: "minute", label: "分时" }, { key: "kline", label: "K 线" }]} /></div>}
+            {showMinute ? <MinutePanel symbol={symbol} live={inSession} />
+              : <KlineCard key={`${symbol}:${asOf ?? "latest"}`} symbol={symbol} asOf={asOf} onChartDay={asOf ? undefined : onChartDay}
+                  limitUpDays={dossier.data?.days.filter(d => d.limit_up).map(d => ({ date: d.date, label: d.label }))} />}
           </section>
           <div className="sp-side">
+            {market === "CN" && <section data-panel="dossier" aria-label="短线档案" className="panel min-w-0">
+              <h2 className="sp-panel-head">短线档案<button type="button" className="sp-head-link" onClick={() => pickTab("dossier")}>完整档案 →</button></h2>
+              <DossierSummary symbol={symbol} date={asOf} />
+            </section>}
             <section data-panel="events" aria-label="当日公告" className="panel min-w-0">
               <h2 className="sp-panel-head">当日公告</h2>
               <Events key={`${symbol}:${asOf ?? chartDays[symbol] ?? ""}`} symbol={symbol} asOf={asOf ?? chartDays[symbol]} historical={!!asOf} />
             </section>
             <section data-panel="plan" aria-label="我的观察" className="panel min-w-0">
-              <h2 className="sp-panel-head">我的观察<Link className="sp-head-link" state={observationState} to={`/observations?symbol=${symbol}`}>条件与核验 →</Link></h2>
+              <h2 className="sp-panel-head">我的观察<Link className="sp-head-link" state={observationState} to={`/observations?symbol=${symbol}`}>建立观察计划<span aria-hidden="true"> →</span></Link></h2>
               <div className="p-3">
                 {asOf ? <p className="text-caption text-3">观察记录是当前台账，没有留存回看日那天的状态。</p>
                   : watchState === "ready" ? <ThesisPanel key={symbol} symbol={symbol} name={stockName || undefined} />
                   : <p role="status" className="text-caption text-3">{watchState === "error" ? "个人台账没读到，重试后再编辑观察条件。" : "正在读取个人台账…"}</p>}
               </div>
             </section>
-            <section data-panel="list" aria-label="自选" className="panel min-w-0">
-              <h2 className="sp-panel-head">自选</h2>
-              <div className="p-2">
-                {asOf ? <p className="text-caption text-3">回看时只列代码，不显示最新报价。</p> : <WatchStatus watchState={watchState} symbols={watch} quotes={quotes} onRetry={() => setWatchRetry(n => n + 1)} />}
-                {watch.map(code => <button type="button" key={code} aria-current={code === symbol ? "true" : undefined} onClick={() => select(code)} className="sp-watch-row">
-                  <span>{!asOf && quotes.quotes[code]?.name} <span className="font-mono text-3">{code}</span></span>
-                  {!asOf && <span className={`num ${signClass(quotes.quotes[code]?.change_pct)}`}>{quotes.quotes[code]?.change_pct != null ? formatNum(quotes.quotes[code]!.change_pct, { signed: true, unit: "%" }) : "—"}</span>}
-                </button>)}
-              </div>
-            </section>
+            {market === "CN" && <MyTrades symbol={symbol} />}
           </div>
+        </div>
+
+        <div hidden={tab !== "dossier"}>
+          {mounted.has("dossier") && <DossierTab symbol={symbol} date={asOf} />}
+        </div>
+
+        <div hidden={tab !== "news"}>
+          {mounted.has("news") && <StockNews symbol={symbol} asOf={asOf} />}
         </div>
 
         <div hidden={tab !== "fundamentals"} className="sp-stack">
           {mounted.has("fundamentals") && <>
+            {/* 估值和市值放在这里：短线首屏不看，财报前后再看 */}
+            <MetricStrip aria-label="估值" items={[
+              { key: "pe", label: "市盈率（TTM）", value: <span className="num">{asOf ? "—" : formatNum(q?.pe_ttm)}</span>, delta: <span>市值 <span className="num">{!asOf && q?.mcap_yi != null ? `${formatNum(q.mcap_yi, { digits: 0 })}亿` : "—"}</span></span> },
+            ]} />
             {/* 财报前瞻与复盘：下一份财报日、预期与预告，过去几次财报后的当天涨跌；数字全由 calc 算 */}
             <EarningsBriefCard symbol={symbol} onData={setEarn} />
             {/* 事件回看：A 股看业绩预告、增减持等，港股、美股看业绩公布 */}

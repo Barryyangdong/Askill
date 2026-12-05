@@ -38,6 +38,7 @@ import type { ChatConfirmResearchRequest, ChatProgress, ChatRequest, ChatRespons
 import type { PageQueryRequest, PageResult as PageResultContract } from "../../../../../orchestrator/src/contract/page.ts";
 import type { CodeBuddyConnectJob, CodeBuddyConnectRequest, CodeBuddyPathRequest, LocalAgentStatus, WorkBuddyHandoffState } from "../../../../../orchestrator/src/contract/local_agents.ts";
 import type { DigestStartRequest, DigestVersion, DigestWindow, NewsDesk, NewsReview } from "../../../../../orchestrator/src/finance/contract/news.ts";
+import type { StockDossier, StockMinute } from "../../../../../orchestrator/src/finance/contract/stock.ts";
 import type { ShortlineAiCancelRequest, ShortlineAiStartRequest, ShortlineViewQuery, ShortlineIntradayCaptureRequest, ShortlineViewId, ShortlineVerifySaveRequest, ShortlineWatchPollRequest } from "../../../../../orchestrator/src/finance/contract/shortline.ts";
 export type { CodeBuddyConnectJob, LocalAgentStatus, ShortlineViewId };
 export type { AlertDiff, RunListItem } from "../../../../../orchestrator/src/contract/research.ts";
@@ -513,6 +514,11 @@ export const backend = {
     call<NewsDesk>(`/view/news_desk?${new URLSearchParams({ ...(opts.day ? { day: opts.day } : {}), ...(opts.refresh ? { refresh: "1" } : {}) })}`, { signal }),
   /** 收盘消息复盘:当天每个涨停题材对应的快讯 */
   newsReview: (date: string, signal?: AbortSignal) => call<NewsReview>(`/view/news_review?date=${encodeURIComponent(date)}`, { signal }),
+  /** 个股短线档案：近 20 个交易日的涨停、题材位置、龙虎榜、异动（只有公开盘面，不含持仓） */
+  stockDossier: (symbol: string, date?: string, signal?: AbortSignal) =>
+    call<StockDossier>(`/view/stock_shortline?${new URLSearchParams({ symbol, ...(date ? { date } : {}) })}`, { signal }),
+  /** 个股当日分时：价、均价、累计主力净流入 */
+  stockMinute: (symbol: string, signal?: AbortSignal) => call<StockMinute>(`/view/stock_minute?symbol=${encodeURIComponent(symbol)}`, { signal }),
   /** 消息解读已存版本(新的在前) */
   newsDigests: (day: string, signal?: AbortSignal) => call<{ day: string; versions: DigestVersion[] }>(`/view/news_digest?day=${encodeURIComponent(day)}`, { signal }),
   /** 生成一版消息解读:先确认选中的本地订阅能用,再带上 AI 配置 */

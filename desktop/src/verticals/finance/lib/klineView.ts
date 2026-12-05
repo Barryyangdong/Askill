@@ -3,6 +3,7 @@
  *
  * 🔴 图里的每个数都直接取自工具：均线、涨跌幅、成交量单位换算都在工具里算好，这里不重算。
  * 🔴 红涨绿跌；只画 K 线、均线、成交量，不画买卖点或任何信号标记。
+ *    唯一的标注是调用方给的「已经发生的涨停日」（日线才画），是盘面事实，不是信号。
  */
 import type { ChartPalette } from "./backtestView.ts";
 
@@ -125,9 +126,31 @@ const MA_COLORS = ["#8b8f98", "#d4a017", "#a855f7", "#3b82f6"];
 
 const escapeHtml = (x: string) => x.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export function klineOption(v: KlineView, p: ChartPalette): Obj {
+/** 已经发生的涨停日：date = YYYY-MM-DD；label 是「3板」「5天3板」这类原文，没有就写「涨停」 */
+export interface LimitUpMark { date: string; label: string | null }
+export interface KlineOptionExtras { limitUpDays?: LimitUpMark[] }
+
+/**
+ * 涨停日 → 和 K 线一一对应的标记位。只在日线上画、只画序列里有的日子；
+ * 连续涨停的一段只在最后一根写字（几板），其余只画小三角，免得一排字挤在一起。
+ */
+export function limitUpMarks(v: KlineView, days: LimitUpMark[] | undefined): ({ value: number; label: string | null } | null)[] | null {
+  if (v.period !== "day" || !days?.length) return null;
+  const s = v.series;
+  const byDate = new Map(days.map((d) => [d.date.slice(0, 10), d.label]));
+  const hit = s.dates.map((d, i) => byDate.has(d.slice(0, 10)) && s.high[i] != null);
+  if (!hit.some(Boolean)) return null;
+  return s.dates.map((d, i) => {
+    if (!hit[i]) return null;
+    const label = byDate.get(d.slice(0, 10)) || "涨停";
+    return { value: s.high[i] as number, label: hit[i + 1] ? null : label };
+  });
+}
+
+export function klineOption(v: KlineView, p: ChartPalette, extras: KlineOptionExtras = {}): Obj {
   const s = v.series;
   const n = s.dates.length;
+  const marks = limitUpMarks(v, extras.limitUpDays);
   const visible = VISIBLE_BARS[v.period] ?? 120;
   const startValue = Math.max(0, n - visible);
   const axisLabel = { color: p.text, fontSize: 11 };
@@ -144,6 +167,18 @@ export function klineOption(v: KlineView, p: ChartPalette): Obj {
       lineStyle: { width: 1, color: MA_COLORS[i % MA_COLORS.length] }, itemStyle: { color: MA_COLORS[i % MA_COLORS.length] },
     })),
   ];
+  // 涨停日挂在一条不画线的空序列上（K 线序列自己的 markPoint 留给公告标记），EChart 已登记 markPoint
+  if (marks) series.push({
+    name: "涨停", type: "line", data: s.dates.map(() => "-"), showSymbol: false, silent: true, lineStyle: { opacity: 0 },
+    markPoint: {
+      silent: true, symbol: "triangle", symbolRotate: 180, symbolSize: 6, symbolOffset: [0, -8],
+      itemStyle: { color: p.rise }, tooltip: { show: false },
+      data: marks.flatMap((m, i) => (m ? [{
+        name: m.label ?? "", coord: [s.dates[i], m.value],
+        label: m.label ? { show: true, formatter: m.label, position: "top", distance: 4, color: p.rise, fontSize: 10 } : { show: false },
+      }] : [])),
+    },
+  });
   if (hasVolume) series.push({
     name: "成交量", type: "bar", xAxisIndex: 1, yAxisIndex: 1, barMaxWidth: 14,
     data: s.volume.map((x, i) => ({ value: x ?? "-", itemStyle: { color: barRises(s, i) ? p.rise : p.fall, opacity: 0.7 } })),
@@ -163,6 +198,7 @@ export function klineOption(v: KlineView, p: ChartPalette): Obj {
       row("涨跌幅", fmtChange(s.change[i] ?? null), tone),
       ...(hasVolume ? [row("成交量", `${fmtVolume(s.volume[i] ?? null)} ${escapeHtml(v.volumeUnit ?? "")}`)] : []),
       ...maKeys.map((k) => row(`MA${k}`, fmtPrice(s.ma[k]![i] ?? null))),
+      ...(marks?.[i] ? [row("涨停", escapeHtml(extras.limitUpDays!.find((d) => d.date.slice(0, 10) === s.dates[i]!.slice(0, 10))?.label || "涨停"), p.rise)] : []),
     ].join("");
   };
 

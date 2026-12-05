@@ -151,3 +151,27 @@ test("minute chart parser preserves intraday timestamps and rejects mixed daily 
  assert.equal(parseKline(raw).ok,true);
  raw.result.ui_only.series.dates[1]='2026-11-16';assert.equal(parseKline(raw).ok,false);
 });
+
+test("涨停日只在日线、只对序列里有的日子标出，连板只在最后一根写字", () => {
+  const r = parseKline(toolResult(10));
+  assert.ok(r.ok);
+  const d = r.view.series.dates;
+  const days = [{ date: d[3]!, label: "首板" }, { date: d[4]!, label: "2板" }, { date: d[7]!, label: null }, { date: "1999-01-01", label: "3板" }];
+  const o = klineOption(r.view, P, { limitUpDays: days }) as Obj;
+  const s = o.series.find((x: Obj) => x.name === "涨停");
+  assert.ok(s);
+  const pts = s.markPoint.data as Obj[];
+  assert.deepEqual(pts.map((p) => p.coord[0]), [d[3], d[4], d[7]], "序列外的日子不标");
+  assert.deepEqual(pts.map((p) => p.coord[1]), [r.view.series.high[3], r.view.series.high[4], r.view.series.high[7]]);
+  assert.deepEqual(pts.map((p) => (p.label.show ? p.label.formatter : null)), [null, "2板", "涨停"]);
+  assert.equal(s.markPoint.itemStyle.color, "RED");
+  assert.match(o.tooltip.formatter([{ dataIndex: 4 }]) as string, /2板/);
+  // 周线 / 分钟线、空列表都不加
+  for (const period of ["week", "m5"]) {
+    const w = klineOption({ ...r.view, period }, P, { limitUpDays: days }) as Obj;
+    assert.equal(w.series.some((x: Obj) => x.name === "涨停"), false, period);
+  }
+  const plain = klineOption(r.view, P, { limitUpDays: [] }) as Obj;
+  assert.deepEqual(plain.series.map((x: Obj) => x.name), (klineOption(r.view, P) as Obj).series.map((x: Obj) => x.name));
+  assert.equal(JSON.stringify(plain).includes("markPoint"), false);
+});
