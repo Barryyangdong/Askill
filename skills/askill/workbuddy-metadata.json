@@ -6,13 +6,13 @@
   "version": "2.5.0",
   "author": "Barryyangdong",
   "examples_zh": [
-    "启动短线王，打开游资观点台，对照两位游资在同一盘面下关注的方向。",
+    "启动短线王，打开今天的盘面复盘。",
     "我要在外面用手机看短线王，给我手机访问链接。",
-    "打开短线王的「选手分析」。用我有权查看的比赛快照比较领先组和落后组的持仓，再挑一只股票，看看哪些选手新持有、哪些已退出。"
+    "短线王连不上 AI 了，帮我检查并修好。"
   ],
   "examples_en": [
-    "Launch Askill.",
+    "Launch Askill and open today's market review.",
     "Open my Askill workbench on my phone using mobile data.",
-    "Open Player Analysis. Use contest snapshots I have permission to view to compare the leading and trailing groups, then show me who added or exited a holding in one stock."
+    "Askill can't reach the AI any more. Check it and fix it."
   ]
 }

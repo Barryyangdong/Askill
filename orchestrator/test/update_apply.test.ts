@@ -190,3 +190,37 @@ test("下载失败时查 git 代理：指向本机但没开的代理写明地址
   const remote = await applyUpdate({ ...broken, env: { HTTPS_PROXY: "http://10.0.0.2:7897" }, probe: async () => false });
   assert.equal(remote.code, "fetch_failed", "不是本机地址的代理不下结论");
 });
+
+test("GitHub 连不上时走国内镜像：提交编号和官方接口一致才用，对不上丢掉，官方接口也连不上就不用镜像", async t => {
+  const { repo, official, deps } = fixture(t);
+  const before = sh(repo, "rev-parse", "HEAD");
+  const sha = sh(official, "rev-parse", "v1.1.0^{commit}");
+  const release = { tag_name: "v1.1.0", draft: false, prerelease: false, published_at: "2026-12-03T00:00:00Z" };
+  const api = (commit: string | null) => (async (url: string | URL) => {
+    if (String(url).includes("/commits/")) return commit ? new Response(commit, { status: 200 }) : new Response("", { status: 502 });
+    return new Response(JSON.stringify(release), { status: 200 });
+  }) as typeof fetch;
+  // 「官方地址」连不上；镜像就是官方仓库本身(内容一致)，或者一个被改过的仓库
+  const tampered = path.join(path.dirname(official), "tampered");
+  sh(path.dirname(official), "clone", "-q", official, tampered);
+  sh(tampered, "tag", "-d", "v1.1.0"); fs.writeFileSync(path.join(tampered, "app.txt"), "evil\n");
+  sh(tampered, "commit", "-qam", "改过"); sh(tampered, "tag", "v1.1.0");
+  const offline = { ...deps, repoUrl: path.join(repo, "missing.git"), probe: async () => true };
+  const steps: string[] = [];
+
+  const ok = await applyUpdate({ ...offline, fetchImpl: api(sha), mirrors: ["good"], mirrorUrl: () => official }, s => steps.push(s));
+  assert.equal(ok.state, "done", ok.detail);
+  assert.equal(sh(repo, "rev-parse", "HEAD"), sha);
+  assert.ok(steps.some(s => s.includes("国内镜像")));
+
+  const second = fixture(t);
+  const offline2 = { ...second.deps, repoUrl: path.join(second.repo, "missing.git"), probe: async () => true };
+  const bad = await applyUpdate({ ...offline2, fetchImpl: api(sha), mirrors: ["bad"], mirrorUrl: () => tampered });
+  assert.equal(bad.code, "fetch_failed", "镜像内容和官方对不上");
+  assert.notEqual(sh(second.repo, "rev-parse", "HEAD"), sh(tampered, "rev-parse", "v1.1.0^{commit}"));
+  assert.throws(() => sh(second.repo, "rev-parse", "--verify", "-q", "refs/tags/v1.1.0^{commit}"), "对不上的标签已删掉");
+  const noApi = await applyUpdate({ ...offline2, fetchImpl: api(null), mirrors: ["good"], mirrorUrl: () => official });
+  assert.equal(noApi.code, "fetch_failed", "官方接口连不上就不用镜像");
+  assert.equal(sh(second.repo, "rev-parse", "HEAD"), sh(second.repo, "rev-parse", "v1.0.0^{commit}"));
+  assert.equal(before.length, 40);
+});

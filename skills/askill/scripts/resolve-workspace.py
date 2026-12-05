@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import urllib.request
 from zipfile import BadZipFile, ZipFile
 from zlib import error as ZlibError
 
@@ -56,6 +57,13 @@ def verify_project(repo, manifest, checkout=False):
 
 
 OFFICIAL_REPO = "https://github.com/Barryyangdong/Askill.git"
+COMMIT_API = "https://api.github.com/repos/Barryyangdong/Askill/commits/"
+# Download mirrors for mainland China, tried only after GitHub itself fails. A mirror only carries bytes:
+# a clone must land on the pinned commit and match every pinned file hash, an update must match the
+# commit GitHub's API reports for the tag. Anything else is discarded.
+MIRRORS = ("https://ghfast.top/", "https://gh-proxy.com/")
+# Oldest release the skill still reuses in place: it has one-click update, so the next step brings it current.
+UPDATABLE_FLOOR = "2.2.0"
 
 
 def parse_version(text):
@@ -65,10 +73,29 @@ def parse_version(text):
     return tuple(int(p) for p in parts)
 
 
-def git(repo, *args):
-    result = subprocess.run(["git", *args], cwd=repo, capture_output=True, encoding="utf-8",
-                            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, timeout=120)
+def git(repo, *args, timeout=120):
+    try:
+        result = subprocess.run(["git", *args], cwd=repo, capture_output=True, encoding="utf-8",
+                                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 124, ""
     return result.returncode, result.stdout
+
+
+# An empty http.proxy turns the proxy off for one command without touching the user's settings.
+NO_PROXY = ("-c", "http.proxy=", "-c", "https.proxy=")
+
+
+def official_commit(tag, opener=None):
+    """The commit GitHub's API reports for a release tag; None when it cannot be reached or read."""
+    request = urllib.request.Request(COMMIT_API + tag, headers={
+        "Accept": "application/vnd.github.sha", "User-Agent": "askill-skill"})
+    try:
+        with (opener or urllib.request.urlopen)(request, timeout=20) as response:
+            sha = response.read().decode("ascii", "replace").strip()
+    except (OSError, ValueError):
+        return None
+    return sha if re.fullmatch(r"[0-9a-f]{40,64}", sha) else None
 
 
 def port_open(host, port):
@@ -101,11 +128,13 @@ def dead_git_proxy(repo, env=None, probe=port_open):
     return {"proxy": proxy, "source": "git setting http.proxy" if configured else f"environment variable {from_env}"}
 
 
-def verify_release_checkout(repo, pin, remote=OFFICIAL_REPO):
-    """A clean Git checkout sitting exactly on an official release tag not older than this skill's pin.
+def verify_release_checkout(repo, pin, remote=OFFICIAL_REPO, api=official_commit):
+    """A clean Git checkout sitting exactly on an official release tag that can still update itself.
 
-    One-click updates move a checkout to the newest release; the skill accepts it without a new upload.
+    One-click updates move a checkout to the newest release; the skill accepts it without a new upload,
+    and an older release is reused in place so the update step can bring it current instead of a reinstall.
     The official repository is the trust anchor: the tag must point at the checked-out commit there.
+    When Git cannot reach GitHub, GitHub's API vouches for the tag of the version the checkout declares.
     """
     code, top = git(repo, "rev-parse", "--show-toplevel")
     if code or Path(top.strip()).resolve() != repo.resolve():
@@ -116,26 +145,89 @@ def verify_release_checkout(repo, pin, remote=OFFICIAL_REPO):
     code, head = git(repo, "rev-parse", "HEAD")
     if code:
         raise WorkspaceMismatch("Cannot read the checked-out commit")
+    head = head.strip()
+    minimum = min(filter(None, (parse_version(pin["version"]), parse_version(UPDATABLE_FLOOR))), default=None)
+    floor_text = ".".join(map(str, minimum)) if minimum else pin["version"]
     code, refs = git(repo, "ls-remote", "--tags", remote)
+    dead = None
     if code:
         dead = dead_git_proxy(repo)
+        if dead:
+            code, refs = git(repo, *NO_PROXY, "ls-remote", "--tags", remote)
+    if code:
+        # Git cannot reach GitHub: ask GitHub's API about the tag of the version this checkout declares.
+        try:
+            declared = json.loads((repo / "orchestrator/package.json").read_text(encoding="utf-8"))["version"]
+        except (OSError, ValueError, KeyError, TypeError):
+            declared = ""
+        version = parse_version(str(declared))
+        if version and minimum and version >= minimum and api("v" + declared) == head:
+            return declared
         if dead:
             raise ProxyDown(
                 f"Cannot reach the official repository to confirm the release: Git uses the proxy {dead['proxy']} "
                 f"({dead['source']}) but nothing is running there. Start that proxy app, or remove the proxy "
                 "setting with the user's consent, then retry. The project was not changed.")
         raise WorkspaceMismatch("Cannot reach the official repository to confirm the release")
-    minimum = parse_version(pin["version"])
     best = None
     for line in refs.splitlines():
         sha, _, ref = line.partition("\t")
         name = ref.removeprefix("refs/tags/").removesuffix("^{}")
         version = parse_version(name)
-        if sha == head.strip() and version and minimum and version >= minimum and (best is None or version > best):
+        if sha == head and version and minimum and version >= minimum and (best is None or version > best):
             best = version
     if best is None:
-        raise WorkspaceMismatch(f"The checkout is not an official release at or after {pin['version']}")
+        raise WorkspaceMismatch(f"The checkout is not an official release at or after {floor_text}")
     return ".".join(map(str, best))
+
+
+def clone_workspace(destination, pin, remote=OFFICIAL_REPO, mirrors=MIRRORS, mirror_url=None, manifest=None):
+    """Download the exact public workspace this skill was built against into a new directory.
+
+    Fetches only the pinned commit (small enough for slow links). Tries GitHub, then GitHub without a
+    proxy that is configured but not running, then the mirrors. Whatever the source, the result must sit
+    on the pinned commit and match every pinned file hash, or the directory is removed.
+    """
+    commit = pin.get("commit")
+    if not commit or not re.fullmatch(r"[0-9a-f]{40,64}", commit):
+        raise WorkspaceMismatch("This skill upload does not pin a commit; clone the repository and verify it with --repo")
+    if destination.exists() or destination.is_symlink():
+        raise ValueError(f"Choose a new installation directory: {destination}")
+    manifest = manifest if manifest is not None else git_manifest(pin)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".askill-", dir=destination.parent) as temp:
+        staged = Path(temp) / "Askill"
+        staged.mkdir()
+        code, _ = git(staged, "init", "-q")
+        if code:
+            raise OSError("git init failed")
+        dead = dead_git_proxy(staged)
+        bypass: tuple[str, ...] = NO_PROXY if dead else ()
+        sources: list[tuple[str, str, tuple[str, ...]]] = [("github", remote, ())]
+        if dead:
+            sources.append(("github-direct", remote, bypass))
+        sources += [("mirror:" + prefix.split("//", 1)[-1].strip("/"),
+                     mirror_url(prefix) if mirror_url else prefix + OFFICIAL_REPO, bypass) for prefix in mirrors]
+        used = None
+        for name, url, extra in sources:
+            code, _ = git(staged, *extra, "fetch", "--quiet", "--depth", "1", url, commit, timeout=600)
+            if code == 0:
+                git(staged, "checkout", "--quiet", "--detach", "FETCH_HEAD")
+                _, head = git(staged, "rev-parse", "HEAD")
+                if head.strip() == commit:
+                    used = name
+                    break
+        if not used:
+            if dead:
+                raise ProxyDown(f"Could not download the workspace: Git uses the proxy {dead['proxy']} ({dead['source']}) "
+                                "but nothing is running there, and GitHub without it and the mirrors also failed.")
+            raise WorkspaceMismatch("Could not download the workspace from GitHub or the mirrors")
+        # Later updates fetch from the official address, never from where this copy happened to come from.
+        git(staged, "remote", "add", "origin", remote)
+        verify_project(staged, manifest)
+        staged.replace(destination)
+    return {"verified": True, "action": "cloned", "repo": str(destination), "version": pin["version"],
+            "verified_files": "git-workspace", "source": used}
 
 
 def check_manifest(manifest, pin):
@@ -224,8 +316,12 @@ def resolve(repo, companion, destination):
                     except (WorkspaceMismatch, OSError, subprocess.TimeoutExpired):
                         release = None
                     if release:
-                        return {"verified": True, "action": "reused", "repo": str(repo),
-                                "version": release, "verified_files": "release-tag"}
+                        result = {"verified": True, "action": "reused", "repo": str(repo),
+                                  "version": release, "verified_files": "release-tag"}
+                        if parse_version(release) < parse_version(pin["version"]):
+                            # Reused so the update step can move it forward in place.
+                            result["outdated"] = True
+                        return result
                     # A full local checkout can contain the original version of the companion files.
                     if not (repo / "desktop/public/mentor-archives").is_dir():
                         if proxy_down:
@@ -280,9 +376,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, help="Existing workspace to verify and reuse")
     parser.add_argument("--archive", type=Path, help="Paired complete workspace ZIP")
-    parser.add_argument("--destination", type=Path, help="New installation path for the verified ZIP")
+    parser.add_argument("--destination", type=Path, help="New installation path for the verified ZIP or clone")
+    parser.add_argument("--clone", action="store_true",
+                        help="Download the pinned public workspace into --destination (GitHub, then mirrors)")
     args = parser.parse_args()
     try:
+        if args.clone:
+            if not args.destination or args.repo or args.archive:
+                raise ValueError("--clone needs only --destination")
+            pin = json.loads((SKILL / "references/workspace.json").read_bytes())
+            destination = args.destination.parent.resolve() / args.destination.name
+            print(json.dumps(clone_workspace(destination, pin)))
+            sys.exit(0)
         print(json.dumps(resolve(args.repo, args.archive, args.destination)))
     except (OSError, ValueError, KeyError, BadZipFile) as error:
         print(json.dumps({"verified": False, "error": str(error)}), file=sys.stderr)

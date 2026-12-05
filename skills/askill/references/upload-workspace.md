@@ -32,9 +32,16 @@
    python "<Skill目录>/scripts/resolve-workspace.py" --archive "<完整ZIP路径>" --destination "<新项目目录>"
    ```
 
-3. 本机没有可用安装或完整包时，把产品仓库 `https://github.com/Barryyangdong/Askill.git` 克隆到新的空目录，再执行第 1 步校验。只有 `verified: true` 才能作为本版启动。若克隆的版本和 Skill 不匹配，优先使用同一 Git 版本所附的上传包。
-4. 校验失败时保留既有目录和改动，新安装使用相邻的新目录。这台电脑有旧版（目录常叫 `vibe-astock`，或 5940 上跑着别的项目）时，按[完整包部署说明](full-package-deployment.md)的「从旧版换过来」：征得用户同意后正常退出旧实例、备份，把旧 `.local` 整份复制到新目录，不只靠本次启动的 `VRA_DATA_ROOT`（下次启动不会带上）。随后核对新服务的项目、数据根和原有自选、笔记及任务。
-5. 校验报 git 代理没在运行（`git uses the proxy … but nothing is running there`）时，把代理地址告诉用户，请他打开代理软件后重试；用户明确不再用这个代理时才删除对应设置。不要改用镜像绕过。
+3. 本机没有可用安装或完整包时，选一个尚不存在的目录，执行：
+
+   ```text
+   python "<Skill目录>/scripts/resolve-workspace.py" --clone --destination "<新项目目录>"
+   ```
+
+   它只下载这份 Skill 对应的那一个版本（体积小），先连 GitHub；git 设的本机代理没在运行时绕开它直连；还不行就走国内镜像。不论从哪里下，都要落在 Skill 记录的版本上、逐个文件和 Skill 附带的清单一致才保留，否则删掉下载的目录。返回 `verified: true` 后使用输出的 `repo`，`source` 说明实际从哪里下的。不要自己改用其他镜像或下载站。
+4. 第 1 步返回 `outdated: true` 表示已有的是较早的正式版本：照常复用，下面启动流程里的一键更新会把它升到最新。
+5. 校验失败时保留既有目录和改动，新安装使用相邻的新目录。这台电脑有旧版（目录常叫 `vibe-astock`，或 5940 上跑着别的项目）时，按[完整包部署说明](full-package-deployment.md)的「从旧版换过来」：征得用户同意后正常退出旧实例、备份，把旧 `.local` 整份复制到新目录，不只靠本次启动的 `VRA_DATA_ROOT`（下次启动不会带上）。随后核对新服务的项目、数据根和原有自选、笔记及任务。
+6. 校验或下载报 git 代理没在运行（`git uses the proxy … but nothing is running there`），说明绕开代理直连、国内镜像和 GitHub 官方接口都没走通：把代理地址告诉用户，请他打开代理软件后重试；用户明确不再用这个代理时才删除对应设置。
 
 ## 安装与体检
 

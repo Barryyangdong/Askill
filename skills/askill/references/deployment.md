@@ -7,7 +7,7 @@
 默认接入用户自己的 WorkBuddy（`cli-codebuddy`）。首次部署使用配套 Askill 源码，Windows 运行 `scripts\setup-windows.cmd`，macOS/Linux 运行 `scripts/setup`，检查安装器退出码。仅克隆或更新源码时需要 Git。复用已有项目时保留未提交改动和 `.local`，不执行 reset 或 clean。部署授权只涵盖用户本机的项目，不自动推送代码、创建 Release 或上传用户数据目录。
 
 - 完整导入包的根目录含 `SKILL.md`，配套工作台位于 `<Skill目录>/Askill/`。首次安装先执行 `node <Skill目录>/scripts/verify-source.mjs --repo <Skill目录>/Askill`，核对返回 `verified:true` 后将工作台复制到用户选定的空安装目录，再运行安装器。若该子目录存在但清单缺失或校验失败，提示重新取得完整包。旧版仅含 Skill 的包可使用用户指定的配套源码，或从下述仓库获取。
-- 先定位用户已有项目、健康服务和运行时；安装路径使用 `Askill`。用户指定或附带了配套源码包时优先校验并使用该包，在新的空目录解压；没有配套源码时再克隆 `https://github.com/Barryyangdong/Askill`。不覆盖同名非空目录；克隆或解压失败保留原目录并处理具体错误。
+- 先定位用户已有项目、健康服务和运行时；安装路径使用 `Askill`。用户指定或附带了配套源码包时优先校验并使用该包，在新的空目录解压；没有配套源码时再克隆 `https://github.com/Barryyangdong/Askill`；GitHub 连不上时用 Skill 的 `resolve-workspace.py --clone` 下载并核对（见上传包部署说明），不要自己换镜像。不覆盖同名非空目录；克隆或解压失败保留原目录并处理具体错误。
 - 已有项目与新版完整包同时存在时，先校验随包源码，再执行 `node <Skill目录>/scripts/verify-source.mjs --repo <已有项目绝对路径> --against <Skill目录>/Askill`。匹配时可复用。发现版本不同或用户有源码改动时，将随包工作台部署到相邻空目录，保留原项目、配置及数据，再按下面「从旧版换过来」把数据带到新目录。
 - 定位已有项目时同时找旧版：目录名常是 `vibe-astock`、`Vibe-AStock` 或旧的 `Askill`，或在 5940 端口上健康检查报出的项目路径不是本次要用的目录。这台电脑装过本 Skill 的旧版（同一个 Skill 条目，以前叫 Vibe AStock）时，多半有这样一份旧安装和它的数据。找到了就按「从旧版换过来」处理，不要让新旧两份同时跑、新的从零开始。
 - Node 需要 ≥22.18 且 `node -p process.features.typescript` 有值；Python ≥3.11。先复用 WorkBuddy 可执行工具及用户已有运行时，不替换系统默认版本。缺少依赖由 Agent 安装官方发行版：Node 来源 nodejs.org，Python 来源 python.org，Git 来源 git-scm.com；Windows 可通过已安装的 winget 核对对应官方包，macOS/Linux 可复用已有版本管理器。涉及系统授权或安装协议时，仅将必要的官方确认交给用户，确认后续跑。
@@ -38,7 +38,7 @@
    "<node>" "<Skill目录>/scripts/update-workspace.mjs" --repo "<项目绝对路径>" --ui-url "<当前项目本机页面地址>"
    ```
 
-   它只核对这台电脑上属于本项目的实例，由工作台服务按 GitHub 最新正式发布快进、依赖有变时重装、失败自动退回原版本，并由启动器用同一地址重启。返回 `updated: true` 且 `restart: "auto"` 时等待已完成，继续下一步；`restart: "manual"` 时按「中断与恢复」重启当前项目后继续。返回 `updated: false` 时照常继续，`reason` 为 `local_changes`、`diverged` 或 `jobs_running` 时向用户说明原因，不替用户丢弃改动。`reason` 为 `git_proxy_down` 时，把返回的 `detail` 原样告诉用户：git 设了一个指向本机的代理，但那个代理软件没在运行。请用户打开代理软件后再说一次「启动短线王」；用户明确说不再用这个代理时，才删除对应的 git 代理设置（`detail` 里写明设在哪里）。不要改用镜像下载新版本来绕过：更新后的版本要联网到官方仓库确认，代理不通时下次启动会校验失败。保持当前版本继续接入。
+   它只核对这台电脑上属于本项目的实例，由工作台服务按 GitHub 最新正式发布快进、依赖有变时重装、失败自动退回原版本，并由启动器用同一地址重启。返回 `updated: true` 且 `restart: "auto"` 时等待已完成，继续下一步；`restart: "manual"` 时按「中断与恢复」重启当前项目后继续。返回 `updated: false` 时照常继续，`reason` 为 `local_changes`、`diverged` 或 `jobs_running` 时向用户说明原因，不替用户丢弃改动。GitHub 连不上时，工作台会自己绕开没在运行的 git 代理直连、再走国内镜像，镜像下的版本和 GitHub 官方接口核对一致才用；不要另找镜像或手动下载新版本。`reason` 为 `git_proxy_down` 时这些都没走通：把返回的 `detail` 原样告诉用户，请用户打开代理软件后再说一次「启动短线王」；用户明确说不再用这个代理时，才删除对应的 git 代理设置（`detail` 里写明设在哪里）。`fetch_failed` 时说明网络不通。两种情况都保持当前版本继续接入。
 3. 用选定的 **Node 绝对路径**执行下列命令，把三个占位符替换为实际路径、地址。在 PowerShell 中用 `&` 调用带引号的可执行文件。
 
    ```text

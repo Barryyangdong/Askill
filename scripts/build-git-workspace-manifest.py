@@ -30,7 +30,13 @@ def build(repo: Path, output: Path) -> int:
                 files[name] = hashlib.file_digest(stream, "sha256").hexdigest()
         if not {"desktop/package.json", "orchestrator/package.json", "scripts/start"} <= files.keys():
             raise ValueError("Incomplete public workspace")
-        output.write_text(json.dumps({"format": 1, "product": "Askill", "files": files},
+        manifest = {"format": 1, "product": "Askill", "files": files}
+        # The skill clones exactly this commit, so the index must be the committed tree.
+        staged = subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=repo).returncode
+        if staged:
+            raise ValueError("Commit the staged changes first: the manifest pins the current commit")
+        manifest["commit"] = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+        output.write_text(json.dumps(manifest,
                                      ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         return len(files)
 
