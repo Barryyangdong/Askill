@@ -47,6 +47,6 @@ test("后台归档迁移后，页面不得重复写入同一辩论记录", () =>
 test("报告记录支持主题和正文搜索、展开与日期时间", () => {
   assert.match(history, /搜索主题或报告内容/);
   assert.match(history, /n\.title.*n\.content/);
-  assert.match(history, /toLocaleString\("zh-CN"/);
+  assert.match(history, /beijingText\(/, "报告时间按北京时间写");
   assert.match(history, /open &&/);
 });

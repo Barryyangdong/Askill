@@ -5,6 +5,7 @@ import { ThemePriceChart, useThemePrices } from "./ThemePriceChart";
 import { parseThemeStocks, useThemeCatalog, type ManagedTheme, type ThemeCommand, type ThemeSource, type ThemeStock } from "./themeCatalog";
 import { signClass } from "@/components/ui/numFormat";
 import { fieldClass } from "@/components/ui/Field";
+import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 export { useThemeCatalog };
 export type { ManagedTheme, ThemeSource, ThemeStock };
@@ -164,8 +165,8 @@ export function ThemeManagement({ day, catalog, sources, onReview, onSelect, onS
               })}>加入我的题材</button>}
           </div>
         </header>
-        {mine && selected?.updatedAt && <p className="num text-caption text-3">{selected.createdAt && <>创建于 {new Date(selected.createdAt).toLocaleDateString("zh-CN")} · </>}
-          更新于 {new Date(selected.updatedAt).toLocaleString("zh-CN")}</p>}
+        {mine && selected?.updatedAt && <p className="num text-caption text-3">{selected.createdAt && <>创建于 {beijingText(selected.createdAt, "date")} · </>}
+          更新于 {beijingText(selected.updatedAt)}</p>}
         {mine && confirmDelete && selected && <div className="alert-warn flex flex-wrap items-center gap-2 text-body text-1">
           删除「{selected.name}」及其 {selected.stocks.length} 条成员关系？
           <button type="button" disabled={busy} className={button.replace("border-line-strong text-1 hover:bg-layer", "border-error/50 text-error hover:bg-error/10")} onClick={()=>void save({type:"delete",id:selected.id},"已删除题材。",next=>{

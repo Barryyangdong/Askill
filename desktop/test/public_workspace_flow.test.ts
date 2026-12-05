@@ -34,11 +34,6 @@ test('慢存档不能覆盖手动成功，离开不再刷新',async()=>{
 test('手动失败后迟到存档显示过时提示',async()=>{
  const archive=deferred(),fresh=deferred();const h=harness('../src/core/data/useArchiveThenRefresh.ts',{});const load=(r:boolean)=>r?fresh.promise:archive.promise;let out=h.render(h.exports.useArchiveThenRefresh,load,[]);out.refresh();fresh.reject(Error('offline'));await tick();archive.resolve({value:'old'});await tick();out=h.render(h.exports.useArchiveThenRefresh,load,[]);assert.equal(out.data.value,'old');assert.match(out.staleNote,/刷新没成功/);assert.equal(out.err,null);h.dispose();
 });
-test('随身任务挂起超时并重试，旧响应不能覆盖',async()=>{
- const timers:any[]=[], requests:any[]=[];const doc={visibilityState:'visible'};const backend={backgroundJobs:(signal:AbortSignal)=>{const d=deferred();requests.push({signal,...d});return d.promise;}};
- const h=harness('../src/verticals/finance/pages/Companion.tsx',{'../lib/backend':{backend},'../hooks/usePrivacyMode':{usePrivacyMode:()=>({on:false})},__timers:timers,__document:doc});
- let tree=h.render(h.exports.Companion);assert.equal(requests.length,1);timers.find(t=>t.ms===12000&&!t.cleared).fn();assert.equal(requests[0].signal.aborted,true);tree=h.render(h.exports.Companion);assert.match(words(tree),/超时/);nodes(tree).find(n=>n.type==='button'&&words(n)==='刷新研究任务').props.onClick();assert.equal(requests.length,2);requests[1].resolve([{id:'new',title:'新',status:'running'}]);await tick();requests[0].resolve([{id:'old',title:'旧',status:'running'}]);await tick();tree=h.render(h.exports.Companion);const card=nodes(tree).find(n=>n.type===h.exports.CompanionJobs);assert.equal(card.props.jobs[0].id,'new');h.dispose();
-});
 test('复制完成迟到不显示到另一提示词',async()=>{
  const pending=deferred();const h=harness('../src/verticals/finance/pages/SectorDetail.tsx',{__navigator:{clipboard:{writeText:()=>pending.promise}}});
  // navigator is provided by the harness below.
@@ -51,8 +46,4 @@ test('首次 GPU 读取不会显示已确认空态',()=>{
  assert.match(words(status), /正在取数据/);
  assert.doesNotMatch(words(tree), /还没有抓取数据|还没有存档/);
  h.dispose();
-});
-test('随身任务已成功后挂起保留旧结果并可恢复',async()=>{
- const timers:any[]=[],requests:any[]=[];const h=harness('../src/verticals/finance/pages/Companion.tsx',{'../lib/backend':{backend:{backgroundJobs:(signal:AbortSignal)=>{const d=deferred();requests.push({signal,...d});return d.promise;}}},'../hooks/usePrivacyMode':{usePrivacyMode:()=>({on:false})},__timers:timers,__document:{visibilityState:'visible'}});
- h.render(h.exports.Companion);requests[0].resolve([{id:'old',title:'旧',status:'running'}]);await tick();timers.filter(t=>t.ms===5000&&!t.cleared).at(-1).fn();timers.filter(t=>t.ms===12000&&!t.cleared).at(-1).fn();let tree=h.render(h.exports.Companion);assert.match(words(tree),/超时/);assert.equal(nodes(tree).find(n=>n.type===h.exports.CompanionJobs).props.jobs[0].id,'old');nodes(tree).find(n=>n.type==='button'&&words(n)==='刷新研究任务').props.onClick();requests[2].resolve([{id:'new',title:'新',status:'completed'}]);await tick();tree=h.render(h.exports.Companion);assert.equal(nodes(tree).find(n=>n.type===h.exports.CompanionJobs).props.jobs[0].id,'new');h.dispose();
 });

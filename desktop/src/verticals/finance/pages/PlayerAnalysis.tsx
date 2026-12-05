@@ -17,6 +17,7 @@ import { storageGet, storageSet } from "../lib/storage";
 import { listPlayerTableDrafts } from "../lib/playerTableDrafts";
 import { usePrivacyMode } from "../hooks/usePrivacyMode";
 import { isImeComposing } from "../../../core/lib/hotkeys";
+import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 const lastScope="player-analysis-last-scope";
 type DrawerTab="sync"|"import"|"account";
@@ -233,9 +234,9 @@ function ParticipantWorkspace({membership,matches,openDrawer,epoch,alerts,sync,r
   const canResume=!params.size&&matches.some(m=>m.matchId===resume.get("matchId")&&m.divisionId===resume.get("divisionId")&&m.dates.includes(resume.get("date")??""));
   const drafts=listPlayerTableDrafts(membership, pick?.matchId??(matchId||undefined));
   const latest=index===0;
-  const status=result?<span className="pa-status" title={"本地快照 v"+result.revision+"，"+new Date(result.importedAt).toLocaleString("zh-CN")+" 入库"}>
+  const status=result?<span className="pa-status" title={"本地快照 v"+result.revision+"，"+beijingText(result.importedAt)+" 入库"}>
     <i className="pa-dot" data-tone={latest&&!params.get("revision")?"live":"warn"} aria-hidden="true"/>
-    <span className="num">v{result.revision} · {new Date(result.importedAt).toLocaleString("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"})} 入库</span>
+    <span className="num">v{result.revision} · {beijingText(result.importedAt,"md-time")} 入库</span>
     {!latest&&<span className="text-3">· 历史日</span>}
   </span>:null;
 

@@ -29,7 +29,8 @@ const page=(to:string,label:string,icon:NavIcon):NavPage=>({to,label,icon});
 /**
  * 一级栏目按交易日节奏排（2026-11 体验重构）：今日 → 复盘 → 模式 → 个股 → 研究 → 人物 → 我的，设置固定在底部。
  * 2026-12 导航统一（各线合页之后）：
- * - 今日：竞价与盘中是盯盘的回看（同一个组件）；随身看板首屏是盘面，从「我的」挪来。
+ * - 今日：竞价与盘中是盯盘的回看（同一个组件）；今日速览（原随身看板，/companion）是手机上看一眼的页面，
+ *   手机底部「今日」进它，桌面侧栏不列（盯盘已经是那一屏的完整版），⌘K 能搜到。
  * - 复盘：市场解读删掉、次日验证并进日报，都高亮「AI 解读」；近 5 天 / 情绪历史 / 涨停样本 / 结构变化合成「历史与统计」一页。
  * - 个股：行情、深度研究、多空辩论是同一个个股页的栏目，侧栏只列一项。
  * - 模式（2026-12-04 升为一级，放在复盘后面：盘后复盘完接着看模式明天怎么做）：我的模式、战法库、AI 回测（原「历史验证」）。
@@ -42,8 +43,7 @@ export const NAV_SECTIONS: NavSection[] = [
   { label: '今日', icon: 'Zap', pages: [
     { ...page('/watch','盯盘','Activity'), activePaths: ['/watch/intraday'] },
     page('/intel','市场资讯','Radar'),
-    page('/companion','随身看板','LayoutGrid'),
-  ], related: [page('/','今日','Activity'), page('/watch/intraday','盯盘回看','Gavel')] },
+  ], related: [page('/','今日','Activity'), page('/watch/intraday','盯盘回看','Gavel'), page('/companion','今日速览','LayoutGrid')] },
   { label: '复盘', icon: 'Flame', pages: [
     { ...page('/shortline','盘面','Flame'), activePaths: ['/daily-review'] },
     page('/shortline/themes','题材','LayoutGrid'),
@@ -74,7 +74,7 @@ export const NAV_SECTIONS: NavSection[] = [
 
 /** 手机底部 5 个 Tab：其余页面（研究、人物）从侧栏抽屉（二级导航）或搜索进 */
 export const MOBILE_TABS: { label: string; to: string; icon: NavIcon; section: string }[] = [
-  { label: '今日', to: '/watch', icon: 'Zap', section: '今日' },
+  { label: '今日', to: '/companion', icon: 'Zap', section: '今日' },
   { label: '复盘', to: '/shortline', icon: 'Flame', section: '复盘' },
   { label: '模式', to: '/modes', icon: 'Swords', section: '模式' },
   { label: '个股', to: '/workbench', icon: 'CandlestickChart', section: '个股' },

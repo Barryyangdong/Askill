@@ -9,6 +9,7 @@ import { Panel } from "@/components/ui/Panel";
 import { usePalette } from "@/components/ui/chartPalette";
 import { cn } from "@/lib/utils";
 import { BlockHead, Pending, Stat, fmt, pctColor, pctText, signedYi } from "./common";
+import { beijingText } from "../../../../core/lib/beijingTime.ts";
 
 /** 指数站上均线的个数「3/4」 */
 export function aboveCount(idx: Trend["indices"], key: "ma20" | "ma60" | "ma250"): string {
@@ -136,7 +137,7 @@ export function GlobalSnapshot({ standalone, indices, error, done }: { standalon
             <p className="truncate text-micro text-2">{g.name} <span className="text-3">{g.region}</span></p>
             <p className="mt-1"><Num value={g.price} className="text-metric font-semibold text-1" /></p>
             <p className="text-caption">{g.change_pct == null ? <span className="text-3">—</span> : <Num value={g.change_pct} unit="%" signed colorBy="sign" />}</p>
-            <p className="mt-0.5 num text-micro text-3">{g.fetched_at ? new Date(g.fetched_at).toLocaleTimeString("zh-CN", { hour12: false }) : "取数时间未知"}</p>
+            <p className="mt-0.5 num text-micro text-3">{g.fetched_at ? beijingText(g.fetched_at, "time-sec") : "取数时间未知"}</p>
             {g.note && <p role="status" className="mt-0.5 text-micro text-3">{g.note}</p>}
           </div>
         ))}

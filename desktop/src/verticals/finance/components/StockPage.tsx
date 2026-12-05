@@ -32,6 +32,7 @@ import { earningsSummary, type EarningsBriefResult } from "../lib/earningsBrief"
 import { eventContextText } from "../lib/eventStudyView";
 import { STATUS as RUN_STATUS } from "./ResearchRunItem";
 import { TAB_KEYS, TAB_LABEL, landingSymbol, landingTab, latestRunOf, readLastStock, type StockRoute, type StockTab } from "../lib/stockPage";
+import { beijingText, beijingToday } from "../../../core/lib/beijingTime.ts";
 
 /**
  * 个股页：一只股票一页。原来的「个股行情 / 个股研究 / 多空观点」三页合成这一页的四个栏目：
@@ -52,7 +53,7 @@ const NO_QUOTES: string[] = [];
 const shortDay = (ts: string | number | null | undefined) => {
   if (ts == null) return "";
   const d = new Date(ts);
-  return Number.isFinite(d.getTime()) ? d.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" }) : "";
+  return Number.isFinite(d.getTime()) ? beijingText(d, "md") : "";
 };
 
 function Events({ symbol, asOf, historical }: { symbol: string; asOf?: string; historical?: boolean }) {
@@ -78,7 +79,7 @@ function Events({ symbol, asOf, historical }: { symbol: string; asOf?: string; h
 }
 
 export function WatchStatus({ watchState, symbols, quotes, onRetry }: { watchState: "loading" | "ready" | "error"; symbols: string[]; quotes: ReturnType<typeof useLiveQuotes>; onRetry: () => void }) {
-  return <>{watchState === "loading" && <p role="status" className="text-xs">正在读取自选…</p>}{watchState === "error" && <p role="alert" className="text-xs text-warn">自选读取失败。 <button onClick={onRetry}>重试</button></p>}{watchState === "ready" && !symbols.length && <Link className="text-caption text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to="/my-stocks">添加自选后显示在这里 →</Link>}{watchState === "ready" && symbols.length > 0 && <div className="mb-2 text-caption text-3"><p>{quotes.loading ? "正在读取报价…" : quotes.error ? `报价更新失败：${quotes.error}` : quotes.settled !== symbols.join(",") ? "等待报价…" : "报价快照"}</p><p>{quotes.updatedAt != null ? `最早取数时间：${new Date(quotes.updatedAt).toLocaleString()}` : "取数时间未知"}{!quotes.polling && " · 自动轮询已暂停"}</p><button type="button" disabled={quotes.loading} onClick={quotes.refresh} className="text-primary disabled:opacity-50">刷新报价</button></div>}</>;
+  return <>{watchState === "loading" && <p role="status" className="text-xs">正在读取自选…</p>}{watchState === "error" && <p role="alert" className="text-xs text-warn">自选读取失败。 <button onClick={onRetry}>重试</button></p>}{watchState === "ready" && !symbols.length && <Link className="text-caption text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to="/my-stocks">添加自选后显示在这里 →</Link>}{watchState === "ready" && symbols.length > 0 && <div className="mb-2 text-caption text-3"><p>{quotes.loading ? "正在读取报价…" : quotes.error ? `报价更新失败：${quotes.error}` : quotes.settled !== symbols.join(",") ? "等待报价…" : "报价快照"}</p><p>{quotes.updatedAt != null ? `最早取数时间：${beijingText(quotes.updatedAt)}` : "取数时间未知"}{!quotes.polling && " · 自动轮询已暂停"}</p><button type="button" disabled={quotes.loading} onClick={quotes.refresh} className="text-primary disabled:opacity-50">刷新报价</button></div>}</>;
 }
 
 export function StockPage({ route }: { route: StockRoute }) {
@@ -144,7 +145,7 @@ export function StockPage({ route }: { route: StockRoute }) {
   }, [dayKey, params, setQuery]);
   const urlDate = readWorkspaceContext(JSON.stringify({ date: params.get("date") })).date;
   const invalidDate = params.has("date") && !urlDate;
-  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" });
+  const today = beijingToday();
   const asOf = urlDate ?? (td.pinned && !td.isLatest ? td.date : undefined);
   const futureDate = !!asOf && asOf > today;
   const backToLatest = () => { setQuery({ date: null }); td.goLatest(); };
@@ -245,7 +246,7 @@ export function StockPage({ route }: { route: StockRoute }) {
           <span className="sp-status" title={asOf ? "回看：图表和公告截到这一天" : "行情快照，不是逐笔实时"}>
             <i data-state={asOf ? "history" : quotes.error ? "error" : quotes.polling ? "live" : "idle"} aria-hidden="true" />
             {asOf ? <>回看 <span className="num">{asOf}</span></>
-              : quotes.updatedAt != null ? <>快照 <span className="num">{new Date(quotes.updatedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</span>{!quotes.polling && " · 未轮询"}</>
+              : quotes.updatedAt != null ? <>快照 <span className="num">{beijingText(quotes.updatedAt, "time")}</span>{!quotes.polling && " · 未轮询"}</>
               : quotes.error ? "报价没取到" : "取数中"}
           </span>
         </> : <h1>个股</h1>}

@@ -25,6 +25,7 @@ import { FollowedPlayerChanges } from "./FollowedPlayerChanges";
 import { playerDigest } from "../../../../../orchestrator/src/finance/player_digest";
 import { loadWatch } from "../lib/watchlist";
 import { isImeComposing } from "../../../core/lib/hotkeys";
+import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 type View = "overview" | "stocks" | "players";
 const metricRows = [
@@ -209,7 +210,7 @@ export function PlayerResults({result,contest,query,onReload}:{result:AnalysisRe
       {pager}
       <p className="px-3 pb-2 text-micro text-3">J / K 上下切换，选中行在右侧展开详情。</p>
     </Panel>}
-    <p className="mt-3 text-micro text-3">{contest.matchName} · {contest.divisionName} · 本地快照 v{result.revision} · {new Date(result.importedAt).toLocaleString("zh-CN")} 入库 · 统计只描述参赛样本，不构成买卖建议。</p>
+    <p className="mt-3 text-micro text-3">{contest.matchName} · {contest.divisionName} · 本地快照 v{result.revision} · {beijingText(result.importedAt)} 入库 · 统计只描述参赛样本，不构成买卖建议。</p>
     {members&&<MemberDialog label={members.label} ids={members.ids} names={byId} close={()=>setMembers(null)} select={id=>{setMembers(null);selectPlayer(id);}}/>}
   </section>{detail}</div>;
 }

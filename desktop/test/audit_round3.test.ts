@@ -66,6 +66,7 @@ test("C2 历史报告在隐私模式下遮自己的股数、金额", async () =>
     "../ReportAnswer":{ReportAnswer},"@/components/ui/GlassCard":{GlassCard:({children}:any)=>createElement("div",null,children)},
     "@/lib/notes":{},"@/hooks/usePrivacyMode":{usePrivacyMode:()=>({on:true})},"@/lib/privacy":{maskPrivateText},
     "../JourneyLink":{JourneyLink:({children}:any)=>createElement("span",null,children)},
+    "../../../../core/lib/beijingTime.ts":await import("../src/core/lib/beijingTime.ts"),
   });
   const props={kind:"回测",notes:[{id:"one",kind:"回测",title:"成本 12345",content:"持有 6789 股，成本 54321。**复核记录**",ts:0}],onChange:()=>{}};
   let tree=h.render("ReportHistory",props);

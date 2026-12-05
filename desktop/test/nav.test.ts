@@ -51,7 +51,7 @@ test('复盘四个入口在侧栏：次日验证并进日报、四个统计地�
 });
 test('2026-12 目标导航：各栏目二级入口', () => {
  const pages = (label: string) => NAV_SECTIONS.find(s => s.label === label)!.pages.map(p => `${p.label} ${p.to}`);
- assert.deepEqual(pages('今日'), ['盯盘 /watch','市场资讯 /intel','随身看板 /companion']);
+ assert.deepEqual(pages('今日'), ['盯盘 /watch','市场资讯 /intel']);
  assert.deepEqual(pages('个股'), ['个股 /workbench']);
  assert.equal(isGroup(NAV_SECTIONS.find(s => s.label === '个股')!), false, '只有一项：侧栏直接是一级链接');
  assert.deepEqual(pages('模式'), ['我的模式 /modes','战法库 /modes/tactics','AI 回测 /backtest']);

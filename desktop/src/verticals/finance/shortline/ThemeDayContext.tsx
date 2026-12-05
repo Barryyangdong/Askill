@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { addNote, type Note } from "@/lib/notes";
 import type { RotationTheme } from "./types";
+import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 const noteTitle = (name: string, day: string, id?: string) => `题材预期 · ${name} · ${day}${id ? " · " + id : ""}`;
 export function findExpectation(notes: Note[], name: string, day: string, id?: string) {
@@ -30,7 +31,7 @@ export function ThemeExpectations({ name, identity, dates, date, trend, notes, o
         const note = findExpectation(notes, name, d, identity);
         const next = dates[i + 1];
         return <tr key={d} className="border-t border-line"><td className="whitespace-nowrap py-2 pr-3 font-mono text-2">{d.slice(5)}</td>
-          <td className="break-words pr-2">{note ? <>{note.content}<small className="num block text-micro text-3">记录于 {new Date(note.ts).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}</small></> : "未记录"}</td>
+          <td className="break-words pr-2">{note ? <>{note.content}<small className="num block text-micro text-3">记录于 {beijingText(note.ts)}</small></> : "未记录"}</td>
           <td>{!next ? "待次日收盘" : trend?.series[i + 1] != null ? `${next.slice(5)} · ${trend.series[i + 1]} 只涨停` : "当日题材样本缺失"}</td></tr>;
       })}
     </tbody></table></div>

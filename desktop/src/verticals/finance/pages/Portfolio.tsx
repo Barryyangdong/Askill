@@ -34,6 +34,7 @@ import { openStock, useStockDrawer } from "@/lib/stockDrawer";
 import { useRowNav } from "../../../core/lib/useRowNav";
 import { isImeComposing } from "../../../core/lib/hotkeys";
 import "../components/myStocks.css";
+import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 const REFRESH_MS = 30 * 60 * 1000; // 每半小时自动刷新
 const TRADES_SHOWN = 30;
@@ -537,7 +538,7 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
                 </button>
               ))}
             </div>
-            {data?.updated && <span className="text-xs text-3">更新于 {new Date(data.updated).toLocaleString("zh-CN", { hour12: false })}</span>}
+            {data?.updated && <span className="text-xs text-3">更新于 {beijingText(data.updated)}</span>}
           </div>
         </div>
         {issues.length > 0 && (

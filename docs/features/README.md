@@ -30,7 +30,7 @@
 
 <table>
 <tr><th nowrap>一级栏目</th><th nowrap>相关功能</th></tr>
-<tr><td nowrap>今日</td><td>盯盘、市场资讯、随身看板；相关入口：盯盘回看</td></tr>
+<tr><td nowrap>今日</td><td>盯盘、市场资讯；相关入口：盯盘回看、今日速览</td></tr>
 <tr><td nowrap>复盘</td><td>盘面、题材、AI 解读、历史与统计</td></tr>
 <tr><td nowrap>模式</td><td>我的模式、战法库、AI 回测</td></tr>
 <tr><td nowrap>个股</td><td>个股</td></tr>

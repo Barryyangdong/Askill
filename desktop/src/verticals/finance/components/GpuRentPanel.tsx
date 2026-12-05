@@ -8,6 +8,7 @@ import { chartTokens } from "@/components/ui/echartsTheme";
 import { useThemeVersion } from "@/components/ui/chartPalette";
 import { InfoTip } from "../review/blocks/InfoTip";
 import { api, type GpuRentData, type GpuSpot, type ForwardMonth } from "@/lib/api";
+import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 /**
  * GPU 租金：产业信号的第一个小栏目，挂在「产业链 · AI 算力」下（原 /signals 页并入）。
@@ -96,7 +97,7 @@ function SpotCell({ g }: { g: GpuSpot }) {
         <span className="text-caption text-3">/卡·时（中位）</span>
       </dd>
       <dd className="mt-0.5 text-caption text-3">
-        {g.asof_ts != null && <span className="num">{new Date(g.asof_ts * 1000).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })} 观测</span>}
+        {g.asof_ts != null && <span className="num">{beijingText(g.asof_ts * 1000, "md-time")} 观测</span>}
         {g.available_gpus != null && g.total_gpus != null && g.total_gpus > 0 && (
           <span className="num">{g.asof_ts != null && " · "}可租 {g.available_gpus} / 共 {g.total_gpus} 张，{Math.round((1 - g.available_gpus / g.total_gpus) * 100)}% 在租</span>
         )}

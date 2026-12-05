@@ -9,6 +9,7 @@ import { FLASH_MODES, filterFlash, newerThan, type FlashMode } from "@/lib/newsD
 import { cn } from "@/lib/utils";
 import { FlashItemRow } from "./FlashItemRow";
 import { DigestPanel } from "./DigestPanel";
+import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 const POLL_MS = 60_000;
 const PAGE = 120;
@@ -123,7 +124,7 @@ export function NewsFlash({ day, isToday }: { day: string; isToday: boolean }) {
             <span className="num">
               {desk.items.length} 条
               {desk.coverage_from && ` · 存档从 ${desk.coverage_from.slice(desk.coverage_from.startsWith(day) ? 11 : 5, 16)} 起`}
-              {desk.updated_at && ` · 更新于 ${new Date(desk.updated_at).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Shanghai" })}`}
+              {desk.updated_at && ` · 更新于 ${beijingText(desk.updated_at, "time")}`}
               {desk.sources_ok.length > 0 && ` · ${desk.sources_ok.join("、")}`}
             </span>
           )}

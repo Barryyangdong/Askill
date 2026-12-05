@@ -27,6 +27,7 @@ import { REVIEW_ROUTE, mountedScenes, sceneOffset } from "./sceneState";
 import { SceneSlide, useSceneShell, type SceneShell } from "./shell";
 import { SCENE_DEFS, allTakeaways, type TileContext } from "./scenes";
 import { useImmersiveDay, type ImmersiveDay } from "./useImmersiveData";
+import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 /** 情绪节奏当天的读数（和情绪节奏面板同一份查询），顶栏「情绪 98」用 */
 function useRhythmScore(day: string | null): number | null {
@@ -100,7 +101,7 @@ function Board({ shell }: { shell: Shell }) {
   const live = data.page?.context.live;
   const settled = data.variant !== "live" || live === false;
   const fetched = day.panels.emotion.state === "done" ? day.panels.emotion.fetched_at : null;
-  const clock = fetched ? new Date(fetched).toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit", timeZone: "Asia/Shanghai" }) : "";
+  const clock = fetched ? beijingText(fetched, "time") : "";
   // 整屏没取到（也不是只能按日取的历史日）：不谎报「定稿」
   const missing = data.ovDone && !data.page && data.variant !== "historical";
   const status = day.headBusy && !data.day ? null

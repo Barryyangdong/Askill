@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { backend } from '../lib/backend';
+import { beijingText } from '../../../core/lib/beijingTime.ts';
 
 type Catalog = {fetchedAt:string; rows:{matchId:string; name:string; organizer:string|null; players:number|null; url:string}[]};
 
@@ -30,7 +31,7 @@ export function PlayerPublicCatalog() {
     </div>
     {error && <p role="alert" className="text-destructive err-icon">{error}</p>}
     {catalog && <div className="overflow-x-auto"><table className="w-full text-left tabular-nums">
-      <caption className="py-1 text-left text-muted-foreground">淘股吧首页公开赛事 · {new Date(catalog.fetchedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})} 读取</caption>
+      <caption className="py-1 text-left text-muted-foreground">淘股吧首页公开赛事 · {beijingText(catalog.fetchedAt)} 读取</caption>
       <thead className="text-muted-foreground"><tr>{['比赛','赛事标识','主办方','参赛人数'].map(label=><th className="p-2 font-medium" key={label}>{label}</th>)}</tr></thead>
       <tbody>{catalog.rows.map(row=><tr key={row.matchId} className="border-t border-line">
         <td className="p-2"><a className="text-2 underline-offset-2 hover:text-1 hover:underline" href={row.url} target="_blank" rel="noreferrer">{row.name} ↗</a></td>

@@ -7,6 +7,7 @@ import { backend, ApiError } from "@/lib/backend";
 import { TYPE_LABEL, judgedRecord, reopenedRecord, verdictLabel, type Verdict, type VerdictItem, type VerdictResult } from "@/lib/verdicts";
 import { shortTime } from "@/lib/chatSources";
 import { cn } from "@/lib/utils";
+import { beijingText } from "../../../../core/lib/beijingTime.ts";
 
 const errText = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : String(e));
 const BTN = "h-7 rounded border border-line-strong px-2.5 text-caption text-1 hover:bg-layer disabled:opacity-50";
@@ -79,12 +80,11 @@ function DueRow({ it, today, onSaved, hide }: { hide: boolean; it: VerdictItem; 
 }
 
 /** 到期的判据 + 校准表。数据由页面取,标记后调 onChanged 让页面重取 */
-/** 快照时间按本机时区写成 MM-DD HH:mm；解析不了就原样显示 */
+/** 快照时间按北京时间写成 MM-DD HH:mm；解析不了就原样显示 */
 function snapStamp(iso: string) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return beijingText(d, "md-time");
 }
 
 export function VerdictPanel({ data, error, onChanged, loading=false, onRetry, hide = false }: { hide?: boolean; data: VerdictResult | null; error: string; onChanged: () => void; loading?: boolean; onRetry?: () => void }) {

@@ -67,6 +67,18 @@ The Themes chapter of the review page has a **closing news review** tile: flashe
 
 The former sector feed (106 overseas tech RSS sources) moved to "Overseas industry leads" under each Industry research sector; the old address redirects there.
 
+## Today at a glance (phone)
+
+The phone's bottom "Today" tab opens **Today at a glance** (`/companion`, formerly the companion board): one look tells you what matters right now, and the content follows the trading session in Beijing time. The desktop sidebar does not list it (the Watch page is the full version of that screen); search "今日速览" in ⌘K to open it.
+
+- **Pre-market**: one line with the previous session's limit-up count and sentiment band and how many conditions to verify today; below it today's pre-market reminder (first lines shown; expanding it or clicking "mark as read" syncs with the inbox), last night's verification conditions, today's calendar (due and overdue observations, conditions and to-dos, plus company events for your watchlist and holdings), and flashes and filings on your stocks since the previous close.
+- **Call auction**: auction median, share opening higher, count opening more than 5% lower for yesterday's limit-up stocks, and the top board's auction move; your watchlist's auction moves; today's conditions.
+- **Session** (lunch break included): one line with limit-ups, limit-downs, highest board, sentiment score and the entry verdict; "About my stocks" merges intraday alerts, flashes naming your stocks and their filings into one stream, newest first; how many conditions hold right now (marked provisional, the close decides); watchlist moves.
+- **After the close**: the closing digest, how many of today's conditions were right, whether tomorrow's are written, the closing news review, and the next trading day's calendar.
+- **Market closed** (weekends, holidays): the previous session's final readings, this week (limit-ups, highest board and break rate for the last 5 sessions), the next trading day's calendar, and unread reminders.
+
+Every reading comes from Watch, verification, reminders and the news desk; this page only arranges them, uses no model, and recommends no stocks. Holdings are compared only in your browser: they are not registered in the page context, and in privacy mode items that appear only because of a holding are left out.
+
 ## Sentiment review
 
 Review opens on the market overview and includes themes, AI interpretation, history and statistics, and next-day checks. The review date defaults to the most recent trading day that has closed; future dates and non-trading days are refused outright instead of producing "0 limit-ups".

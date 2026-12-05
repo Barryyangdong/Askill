@@ -32,6 +32,7 @@ import type { WatchPoll } from "./useWatchPoll";
 import { quoteCoverage, quoteEpoch } from "./quoteCoverage";
 import type { AlertKind, LadderWatchRow, WatchAlert, WatchRow, WatchView } from "./watchTypes";
 import { ALERT_THRESHOLDS } from "./voiceAlerts";
+import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 /** 急拉急跌的幅度档位（和语音播报同一份） */
 export const THRESHOLDS = ALERT_THRESHOLDS;
@@ -101,7 +102,7 @@ type Col = { key: string; head: string; cell: (r: never) => ReactNode; className
 
 const quoteClock = (r: WatchRow) => {
   const t = quoteEpoch(r.quote_time);
-  return t === null ? "未知" : new Date(t).toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
+  return t === null ? "未知" : beijingText(t, "time-sec");
 };
 
 function StockTable<R extends WatchRow>({ rows, cols, empty, label }: { rows: R[]; cols: Col[]; empty: string; label: string }) {
@@ -252,7 +253,7 @@ export function TodayStatusBar({ v, paused = false, error = null, onRetry, onOpe
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 10_000); return () => clearInterval(t); }, []);
   const cov = quoteCoverage(allRows(v), now);
   const latest = cov.latest == null ? null : new Date(cov.latest);
-  const latestText = latest ? `${latest.toLocaleDateString("en-CA", { timeZone: "Asia/Shanghai" })} ${latest.toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })}` : "未取得";
+  const latestText = latest ? beijingText(latest) : "未取得";
   const stale = cov.old + cov.missing + cov.unknown;
   return (
     <div className="today-status-wrap">
@@ -267,7 +268,7 @@ export function TodayStatusBar({ v, paused = false, error = null, onRetry, onOpe
         <span className="text-3">最后报价 <span className="num text-2">{latestText}</span></span>
         {!v.detecting && !paused && <span className="text-3">{idleLine(v)}</span>}
         {error && <span role="alert" className="text-warn">这次没取到：{error}。先显示上一次的内容，稍后自动重试 {onRetry && <button type="button" onClick={onRetry} className="underline">立即重试</button>}</span>}
-        {v.updating && <span role="status" className="text-warn">显示 {v.snapshot_at ? new Date(v.snapshot_at).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) : "时间未知"} 的快照，正在更新</span>}
+        {v.updating && <span role="status" className="text-warn">显示 {v.snapshot_at ? beijingText(v.snapshot_at) : "时间未知"} 的快照，正在更新</span>}
         {onOpenData && <button type="button" onClick={onOpenData} className="today-data-btn ml-auto" aria-haspopup="dialog"
           title={`提示 ${v.notes.length} 条 · 报价超过一分钟或缺价 ${stale} 只`}>
           <span className={cn("status-dot", v.notes.length ? "bg-warn" : "bg-live")} aria-hidden="true" />

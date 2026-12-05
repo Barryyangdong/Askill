@@ -2,6 +2,7 @@
  * 定时提醒与收件箱的界面数据(后端见 orchestrator/src/notify.ts + finance/schedule.ts)。
  * 群机器人地址后端只回显打码后的样子;这里也不缓存用户填的原始地址。
  */
+import { beijingText, sameBeijingDay } from "../../../core/lib/beijingTime.ts";
 export interface NotifyJob {
   id: string;
   label: string;
@@ -63,10 +64,9 @@ export const WEBHOOK_KINDS: { kind: WebhookKind; label: string; signLabel: strin
     hint: "群设置 → 机器人 → 添加机器人 → 自定义,复制 Webhook 地址。建议安全设置选「加签」,把 SEC 开头的密钥一起填上。" },
 ];
 
-/** 本地时间显示(收件箱时间是 UTC ISO) */
+/** 按北京时间显示(收件箱时间是 UTC ISO) */
 export function formatInboxTime(iso: string, now = new Date()): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  const sameDay = d.toDateString() === now.toDateString();
-  return d.toLocaleString("zh-CN", sameDay ? { hour: "2-digit", minute: "2-digit" } : { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return beijingText(d, sameBeijingDay(d, now) ? "time" : "md-time");
 }

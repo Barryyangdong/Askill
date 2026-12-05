@@ -1,0 +1,217 @@
+/**
+ * 今日速览（/companion）的纯计算：现在是一天里的哪一段、首屏写什么、「和我的票有关」怎么合成一条流。
+ * 页面在 pages/Companion.tsx。这里只拼已经算好的读数（盯盘轮询、开仓读数、时点快照、快讯、公告、日历），不另算，不经过模型。
+ *
+ * 🔴 持仓只在本机比对：持仓代码进不了页面上下文和 AI；隐私模式下只因持仓才出现的条目不列。
+ */
+import type { CalendarEvent } from "./calendar.ts";
+import type { DeskItem } from "../../../../../orchestrator/src/finance/contract/news.ts";
+import type { GateData, IntradayResult, Snapshot, WatchAlert, WatchView } from "../shortline/watchTypes.ts";
+
+export type GlanceStage = "pre" | "auction" | "live" | "closed" | "rest";
+export const GLANCE_STAGE_TEXT: Record<GlanceStage, string> = { pre: "盘前", auction: "集合竞价", live: "盘中", closed: "收盘后", rest: "休市" };
+
+/** 交易阶段 → 速览的时段。周末、节假日单独一段（看上一个交易日和下一个交易日）；午休算盘中 */
+export function glanceStage(v: Pick<WatchView, "phase" | "trading_day"> | null | undefined): GlanceStage | null {
+  if (!v) return null;
+  if (v.trading_day === false || v.phase === "weekend") return "rest";
+  if (v.phase === "pre_open") return "pre";
+  if (v.phase === "auction") return "auction";
+  if (v.phase === "closed") return "closed";
+  return "live";
+}
+
+export interface HeroCell { label: string; text: string; tone?: "up" | "down" }
+export interface GlanceHero {
+  /** 一句话：这一段最该知道的事 */
+  sentence: string;
+  /** 读数说的是哪天（不是今天时写出来，比如休市看上一个交易日） */
+  dateNote: string | null;
+  cells: HeroCell[];
+}
+
+const fin = (x: number | null | undefined): x is number => typeof x === "number" && Number.isFinite(x);
+const signed = (x: number | null | undefined, digits = 2) => (fin(x) ? `${x > 0 ? "+" : ""}${x.toFixed(digits)}%` : "—");
+const pct = (x: number | null | undefined) => (fin(x) ? `${Math.round(x * 100)}%` : "—");
+const tone = (x: number | null | undefined): "up" | "down" | undefined => (fin(x) ? (x > 0 ? "up" : x < 0 ? "down" : undefined) : undefined);
+const count = (x: number | null | undefined) => (fin(x) ? String(x) : "—");
+
+/** 已存时点里最新一张（有全市场家数的优先） */
+export function latestSnapshot(r: IntradayResult | null | undefined): Snapshot | null {
+  const saved = (r?.slots ?? []).flatMap((s) => (s.snapshot ? [s.snapshot] : []));
+  return saved.filter((s) => s.live).at(-1) ?? saved.at(-1) ?? null;
+}
+
+/** 情绪指数 + 档位：「54 中性」；没算出来是「—」 */
+export const moodText = (g: GateData | null | undefined) =>
+  fin(g?.read.score) ? `${Math.round(g!.read.score!)}${g!.read.band_label ? ` ${g!.read.band_label}` : ""}` : "—";
+
+export interface HeroInput {
+  stage: GlanceStage;
+  v: WatchView | null;
+  r: IntradayResult | null;
+  gate: GateData | null;
+  /** 开仓读数说的是哪一天（休市、盘前是上一个交易日） */
+  gateDay: string | null;
+  /** 上一个交易日收盘定稿的涨停池读数（近 5 日统计里那一天）：盘前、休市优先用它，和「这一周」对得上 */
+  settled?: { date: string; limit_up: number | null; highest_board: number | null; broken_rate: number | null } | null;
+}
+
+/** 首屏：一句话 + 三四个读数。都是盯盘那几份读数里取的，取不到写「—」并在句子里说清楚 */
+export function glanceHero({ stage, v, r, gate, gateDay, settled }: HeroInput): GlanceHero {
+  const today = v?.date ?? null;
+  const b = gate?.breadth ?? null;
+  const prev = gate?.prev_limit_up ?? null;
+  const snap = latestSnapshot(r);
+  const live = snap?.live ?? null;
+  const highest = fin(live?.highest_board) ? `${live!.highest_board} 板` : "—";
+  const marketCells: HeroCell[] = [
+    { label: "涨停", text: count(b?.limit_up ?? live?.limit_up), tone: "up" },
+    { label: "跌停", text: count(b?.limit_down ?? live?.limit_down), tone: "down" },
+    { label: "情绪指数", text: moodText(gate) },
+    { label: "昨涨停今天", text: signed(prev?.avg_pct), tone: tone(prev?.avg_pct) },
+  ];
+  const otherDay = gateDay && today && gateDay !== today ? gateDay : null;
+
+  if (stage === "auction") {
+    const a = r?.auction?.cohort ?? null;
+    const top = a?.top_boards?.[0] ?? null;
+    return {
+      sentence: a && fin(a.median)
+        ? `竞价：昨日涨停股中位 ${signed(a.median)}，高开 ${pct(a.up_rate)}（取到 ${a.sample}/${a.expected} 只）`
+        : "竞价读数还没存到（09:25 那一刻存一张）",
+      dateNote: null,
+      cells: [
+        { label: "竞价中位", text: signed(a?.median), tone: tone(a?.median) },
+        { label: "高开占比", text: pct(a?.up_rate) },
+        { label: "低开超 5%", text: a ? `${a.deep_loss_5} 只` : "—" },
+        { label: top ? `最高标 ${top.name}` : "最高标", text: signed(top?.pct), tone: tone(top?.pct) },
+      ],
+    };
+  }
+
+  // 盘前、休市看上一个交易日：涨停家数、最高板、炸板率用收盘定稿的涨停池（和复盘、「这一周」同一个数）。
+  // 有定稿时不写跌停：开仓读数里的跌停是按报价数的，和收盘摘要里东财跌停池的家数对不上
+
+  const lastDay = otherDay ?? (stage === "rest" ? gateDay : null);
+  const fixed = settled && lastDay && settled.date === lastDay ? settled : null;
+  const lastCells: HeroCell[] = [
+    { label: "涨停", text: count(fixed ? fixed.limit_up : b?.limit_up), tone: "up" },
+    ...(fixed ? [] : [{ label: "跌停", text: count(b?.limit_down), tone: "down" as const }]),
+    ...(fixed ? [{ label: "最高板", text: fin(fixed.highest_board) ? `${fixed.highest_board} 板` : "—" }, { label: "炸板率", text: pct(fixed.broken_rate) }] : []),
+    marketCells[2]!,
+    marketCells[3]!,
+  ];
+  const lastUp = count(fixed ? fixed.limit_up : b?.limit_up);
+
+  if (stage === "pre") {
+    const n = r?.checks.items.length ?? null;
+    const parts = [`盘前 ${v?.clock?.slice(0, 5) ?? ""}`.trim()];
+    if (otherDay) parts.push(`上个交易日 ${otherDay}：涨停 ${lastUp}，情绪 ${moodText(gate)}`);
+    parts.push(n === null ? "验证条件还没读到" : n ? `今天要验证 ${n} 条` : "昨晚没写验证条件");
+    return { sentence: parts.join(" · "), dateNote: otherDay, cells: lastCells };
+  }
+
+  if (stage === "rest") {
+    return {
+      sentence: lastDay
+        ? `休市 · 上个交易日 ${lastDay}：涨停 ${lastUp}${fixed ? `，最高 ${fin(fixed.highest_board) ? `${fixed.highest_board} 板` : "—"}` : `，跌停 ${count(b?.limit_down)}`}，情绪 ${moodText(gate)}`
+        : "休市 · 上个交易日的读数还没取到",
+      dateNote: lastDay,
+      cells: lastCells,
+    };
+  }
+
+  // 盘中、收盘后
+  const verdict = gate?.read.verdict_label || null;
+  const head = stage === "closed" ? "收盘" : `盘中 ${v?.clock?.slice(0, 5) ?? ""}`.trim();
+  const facts = [`涨停 ${count(b?.limit_up ?? live?.limit_up)}`, `跌停 ${count(b?.limit_down ?? live?.limit_down)}`];
+  if (highest !== "—") facts.push(`最高 ${highest}`);
+  const tail = [`情绪 ${moodText(gate)}`, ...(verdict ? [`开仓判定「${verdict}」`] : [])];
+  return {
+    sentence: `${head} · ${facts.join("，")} · ${tail.join("，")}`,
+    dateNote: otherDay,
+    cells: [
+      ...marketCells.slice(0, 2),
+      { label: "炸板率", text: pct(live?.broken_rate) },
+      { label: "1进2", text: pct(live?.promotion_1to2) },
+      marketCells[2]!,
+      marketCells[3]!,
+    ],
+  };
+}
+
+// ---------------------------------------------------------------- 和我的票有关
+
+export interface MineFiling { code: string; name: string; date: string; title: string; url: string }
+export interface MineRow {
+  /** 「YYYY-MM-DD HH:MM」（公告只有日子，记成当天 00:00） */
+  at: string;
+  kind: "异动" | "快讯" | "公告";
+  code: string;
+  name: string;
+  text: string;
+  url: string | null;
+  /** 这只在持仓里（只在本机显示「持仓」两个字） */
+  held: boolean;
+}
+
+/**
+ * 把我的票的盘中异动、点名它们的快讯、它们的公告合成一条流，新的在前。
+ * - 自选、持仓都算「我的票」；隐私模式下只在持仓里、不在自选里的不列（和盯盘同一条规矩）
+ * - since：只要这一刻之后的（盘前看「上一个交易日收盘以后」）
+ */
+const KIND_ORDER: Record<MineRow["kind"], number> = { 异动: 0, 快讯: 1, 公告: 2 };
+
+export function mineStream(input: {
+  day: string; alerts: WatchAlert[]; news: DeskItem[]; filings: MineFiling[];
+  watch: ReadonlySet<string>; held: ReadonlySet<string>; hide: boolean; since?: string; limit?: number;
+}): MineRow[] {
+  const { day, watch, held, hide } = input;
+  const mine = (code: string) => watch.has(code) || (!hide && held.has(code));
+  const rows: MineRow[] = [];
+  for (const a of input.alerts) {
+    if (!mine(a.code)) continue;
+    rows.push({ at: `${day} ${a.ts.slice(0, 5)}`, kind: "异动", code: a.code, name: a.name, text: a.msg || `${a.kind}${fin(a.pct) ? ` ${signed(a.pct)}` : ""}`, url: null, held: held.has(a.code) });
+  }
+  for (const it of input.news) {
+    const hit = it.stocks.find((s) => mine(s.code));
+    if (!hit) continue;
+    rows.push({ at: it.time.slice(0, 16), kind: "快讯", code: hit.code, name: hit.name, text: it.title, url: it.url || null, held: held.has(hit.code) });
+  }
+  for (const f of input.filings) {
+    if (!mine(f.code)) continue;
+    rows.push({ at: `${f.date.slice(0, 10)} 00:00`, kind: "公告", code: f.code, name: f.name, text: f.title, url: f.url || null, held: held.has(f.code) });
+  }
+  const seen = new Set<string>();
+  return rows
+    .filter((r) => !input.since || r.at >= input.since.slice(0, 16) || (r.kind === "公告" && r.at.slice(0, 10) >= input.since.slice(0, 10)))
+    .filter((r) => { const k = `${r.kind}|${r.code}|${r.text}`; if (seen.has(k)) return false; seen.add(k); return true; })
+    .sort((a, b) => b.at.localeCompare(a.at) || KIND_ORDER[a.kind] - KIND_ORDER[b.kind])
+    .slice(0, input.limit ?? 20);
+}
+
+// ---------------------------------------------------------------- 日历：今天 / 下一个交易日
+
+/** 下一个工作日（拿不到交易日历时的估计；节假日以明日验证给的下一场为准） */
+export function nextWeekday(day: string): string {
+  let t = Date.parse(`${day}T00:00:00Z`);
+  do t += 86400_000; while ([0, 6].includes(new Date(t).getUTCDay()));
+  return new Date(t).toISOString().slice(0, 10);
+}
+
+const TASK_KINDS = new Set(["criterion", "review", "action"]);
+export const isTask = (e: CalendarEvent) => TASK_KINDS.has(e.kind);
+
+/**
+ * 某一天的日历：公司事件和到期的观察 / 条件 / 待办分开。隐私模式下只在持仓里的公司不列。
+ * overdue（过了日子还没处理的）并进待办。
+ */
+export function dayAgenda(events: CalendarEvent[], overdue: CalendarEvent[], day: string, heldOnly: ReadonlySet<string>, hide: boolean) {
+  const visible = (e: CalendarEvent) => !(hide && e.symbol && heldOnly.has(e.symbol));
+  const onDay = events.filter((e) => e.date === day && visible(e));
+  return {
+    company: onDay.filter((e) => !isTask(e)),
+    tasks: [...overdue.filter((e) => isTask(e) && visible(e)), ...onDay.filter(isTask)],
+  };
+}

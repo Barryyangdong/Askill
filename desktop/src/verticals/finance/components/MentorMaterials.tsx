@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowUpRight, BookOpen, FilePlus2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { mentorApi, type MaterialKind, type Mentor, type MentorMaterials as Materials } from '@/lib/distillation';
+import { beijingText } from '../../../core/lib/beijingTime.ts';
 
 const kindLabel: Record<MaterialKind, string> = {statement: '本人文章 / 发言', secondary: '二手整理', interview: '访谈 / 对话', trades: '公开交割单'};
 const message = (error: unknown) => error instanceof Error ? error.message : '读取失败，请重试。';
@@ -21,7 +22,7 @@ export function MaterialHistory({data}: {data: Materials}) {
   return <section className="mentor-card"><h3><BookOpen size={17}/>材料版本</h3>
     {data.materials.length ? [...data.materials].sort((a, b) => b.version - a.version).map(row => <details className="mentor-disclosure" key={row.id + ':' + row.version}>
       <summary><span>v{row.version} · {row.title}</span> <small>{kindLabel[row.kind]}</small></summary>
-      <div className="mentor-material-info"><small>公开时间 {new Date(row.publishedAt).toLocaleString('zh-CN', {timeZone: 'Asia/Shanghai', hour12: false})}（北京时间） · {row.previousVersion ? '修订自 v' + row.previousVersion : '首次收录'}</small>
+      <div className="mentor-material-info"><small>公开时间 {beijingText(row.publishedAt)}（北京时间） · {row.previousVersion ? '修订自 v' + row.previousVersion : '首次收录'}</small>
       {/^https?:\/\//i.test(row.sourceUrl) && <a href={row.sourceUrl} rel="noreferrer" target="_blank">查看资料出处 <ArrowUpRight size={13}/></a>}</div>
       {row.previousVersion ? <details className="mentor-disclosure"><summary>版本变化 · 新增 {row.added.length} 条，移除 {row.removed.length} 条</summary>
         <ul>{row.added.map(t => <li key={'+'+t}>新增 · {t}</li>)}{row.removed.map(t => <li key={'-'+t}>移除 · {t}</li>)}</ul></details>

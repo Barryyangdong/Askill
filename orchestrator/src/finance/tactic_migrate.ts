@@ -124,7 +124,8 @@ export function latestRules(raw: unknown): OldRule[] {
   return [...by.values()];
 }
 
-const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+/** 归档文件名里的日子按北京时间（和页面、定时任务一致，不跟本机时区） */
+const localDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 
 function archiveName(ctx: ServiceContext, day: string): string {
   for (let i = 1; ; i += 1) {

@@ -17,10 +17,10 @@ test("任务状态文案:运行中优先,没跑过与今天不运行分开", () 
 });
 
 test("收件箱时间:当天只显示时分,跨天带日期,坏时间不显示", () => {
-  const now = new Date(2026, 9, 8, 18, 0);
-  assert.doesNotMatch(formatInboxTime(new Date(2026, 9, 8, 15, 41).toISOString(), now), /10/);
-  assert.match(formatInboxTime(new Date(2026, 9, 8, 15, 41).toISOString(), now), /15:41/);
-  assert.match(formatInboxTime(new Date(2026, 9, 7, 15, 41).toISOString(), now), /10.*07.*15:41/);
+  // 按北京时间（UTC+8）
+  const now = new Date("2026-10-08T18:00:00+08:00");
+  assert.equal(formatInboxTime("2026-10-08T15:41:00+08:00", now), "15:41");
+  assert.equal(formatInboxTime("2026-10-07T15:41:00+08:00", now), "10-07 15:41");
   assert.equal(formatInboxTime("not-a-date", now), "");
 });
 

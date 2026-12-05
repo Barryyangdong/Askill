@@ -8,6 +8,7 @@
  *    只删内容会留下点开是空的条目。所以删除只走这里的 `removeThread`。
  */
 import { dropChat } from "./useAiChat";
+import { beijingText } from "../lib/beijingTime.ts";
 
 const LIST_KEY = "vr-ai-threads";
 /** 目录里最多留这么多条。**只裁目录不动内容会留下孤儿** ⇒ 裁掉的同时把内容也删了 */
@@ -134,5 +135,5 @@ export function whenLabel(ts: number, now = Date.now()): string {
   if (d <= 0) return "今天";
   if (d === 1) return "昨天";
   if (d < 7) return `${d} 天前`;
-  return new Date(ts).toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
+  return beijingText(ts, "md");
 }
