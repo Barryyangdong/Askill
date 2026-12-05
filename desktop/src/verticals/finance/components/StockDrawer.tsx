@@ -1,6 +1,8 @@
 /**
  * 个股抽屉：右侧滑出，宽 480，非模态（不加遮罩，列表照常能点、能 J/K）。手机上是底部弹出的卡片。
- * 内容：页头（名称、代码、现价、涨跌、板位、题材）→ 迷你走势（当日 5 分 / 日 K）→ 涨停原因 → 所属题材 → 完整页面。
+ * 内容：页头（名称、代码、现价、涨跌、板位、题材）→ 迷你走势（当日 5 分 / 日 K）→ 短线档案摘要（和个股页同一份）→ 所属题材 → 完整页面。
+ * 抽屉回答「这是谁」，个股页回答「它怎么走到今天」（见 lib/stockPage.ts 文件头）。板位、涨停原因自己取档案，不再靠打开它的列表传进来：
+ * 从 ⌘K、自选、直接链接打开也有；列表传进来的（那一天的板位、原因）只在档案还没回来时先顶着。
  * 状态在 lib/stockDrawer.ts；`StockLink`、命令面板、表格 Enter 都从那里打开。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -27,6 +29,7 @@ import { EChart } from "./ui/EChart";
 import { chartTokens } from "./ui/echartsTheme";
 import { useThemeVersion } from "./ui/chartPalette";
 import { formatCombo, isImeComposing } from "../../../core/lib/hotkeys";
+import { DossierChips, DossierSummary, hasDossier, useStockDossier } from "@/stock/Dossier";
 
 export const DRAWER_WIDTH = 480;
 
@@ -79,7 +82,11 @@ export function StockDrawer() {
 
 function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta; onClose: () => void }) {
   const navigate = useNavigate();
-  const { calendar } = useTradingDay();
+  const td = useTradingDay();
+  const { calendar } = td;
+  const dossierDay = td.pinned && !td.isLatest ? td.date : undefined;
+  const dossier = useStockDossier(symbol, dossierDay);
+  const boards = meta.boards ?? dossier.data?.streak ?? null;
   const [quote, setQuote] = useState<{ q: Quote | null; error: string | null; loading: boolean }>({ q: null, error: null, loading: true });
   const [watching, setWatching] = useState(() => loadWatch().includes(symbol));
   const [watchMsg, setWatchMsg] = useState<string | null>(null);
@@ -137,7 +144,7 @@ function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta
           <div className="ml-auto flex items-center gap-1 pb-1">
             {limitUp && <MarketBadge kind="limitUp" />}
             {limitDown && <MarketBadge kind="limitDown" />}
-            {meta.boards != null && meta.boards > 0 && <MarketBadge kind="board" n={meta.boards} title={meta.date ? `${meta.date} 的连板数` : undefined} />}
+            {boards != null && boards > 0 && <MarketBadge kind="board" n={boards} title={meta.boards != null ? (meta.date ? `${meta.date} 的连板数` : undefined) : `${dossier.data?.date ?? ""} 的连板数`} />}
           </div>
         </div>
         {!quote.loading && !q && <p className="mt-1 text-caption text-3">现价没取到{quote.error ? `：${quote.error}` : "，行情源这次没有返回这只"}</p>}
@@ -156,10 +163,12 @@ function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta
         </div>}
       </section>
       <MiniChart symbol={symbol} />
-      <section className="border-b border-line px-3 py-2">
-        <h3 className="mb-1 text-caption font-semibold text-2">涨停原因{meta.date ? <span className="ml-1 font-normal text-3">{meta.date.slice(5)}</span> : null}</h3>
-        <p className="break-words text-body text-1">{meta.reason || <span className="text-3">{meta.boards ? "这天的涨停原因原文没取到" : "来源页面没有带涨停原因"}</span>}</p>
-      </section>
+      {hasDossier(symbol) ? <section className="border-b border-line">
+        <h3 className="flex items-center gap-2 px-3 pt-2 text-caption font-semibold text-2">短线档案<span className="font-normal text-3">近 20 个交易日</span></h3>
+        <div className="px-3 pt-1.5"><DossierChips d={dossier.data} /></div>
+        {meta.reason && !dossier.data && <p className="px-3 pt-1.5 text-caption text-2">{meta.date ? `${meta.date.slice(5)} ` : ""}涨停原因：{meta.reason}</p>}
+        <DossierSummary symbol={symbol} date={dossierDay} />
+      </section> : null}
       <section className="px-3 py-2">
         <h3 className="mb-1 text-caption font-semibold text-2">所属题材</h3>
         {themes.length

@@ -9,9 +9,9 @@ const DAYS = 15;
 type Amounts = { buy: number | null; sell: number | null; net: number | null; turnover: number | null };
 type Seat = Amounts & { name: string; seat: string };
 type Group = Amounts & { seats: Seat[] };
-type DragonRow = { symbol: string; name: string; board: string; pct: number | null; span: number | null;
+export type DragonRow = { symbol: string; name: string; board: string; pct: number | null; span: number | null;
   total: Amounts; hot: Group; institution: Group };
-type Daily = { date: string; rows: DragonRow[]; gaps: string[]; fetched_at?: string };
+export type Daily = { date: string; rows: DragonRow[]; gaps: string[]; fetched_at?: string };
 type Estimate = { name: string; symbol: string; stock: string; board: string; net: number; last_date: string; days: number };
 
 function queryDate(query: Record<string, string>) {
@@ -22,7 +22,8 @@ function queryDate(query: Record<string, string>) {
   return date;
 }
 
-async function readDaily(ctx: ServiceContext, date: string, refresh: boolean, signal: AbortSignal): Promise<Daily> {
+/** 某天的龙虎榜披露;没核验到 = rows 空、gaps 写明(个股档案也读这一份) */
+export async function readDaily(ctx: ServiceContext, date: string, refresh: boolean, signal: AbortSignal): Promise<Daily> {
   try {
     const request = { endpoint: "cn_review_dragon", args: { day: date }, refresh, signal, timeout_ms: 45_000 };
     let result = await fetchEndpoint(ctx, request);

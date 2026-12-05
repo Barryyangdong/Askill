@@ -13,7 +13,7 @@ The data registry has **204 endpoints across 35 layers**, 14 of them built for s
 
 - The short-term features cover A-shares only: limit-up, failed-seal, streak, and ladder readings come from A-share sources such as Eastmoney's limit-up pools, Tonghuashun, and iWencai. The trade journal also covers A-share stocks only (fees, stamp duty, and T+1 follow the rules for A-share stocks); ETFs, convertible bonds, and Hong Kong and US trades are still recorded and valued under Watchlist and holdings, do not enter the journal, and are only counted on the page.
 - Eastmoney's limit-up, failed-seal, and limit-down pools only go back about a month; the short-term close fetch saves each trading day's final readings on your computer at 15:35, and once saved they stay available. Days missed while the app was not running cannot be recovered after about a month; a reading that could not be fetched says why instead of showing 0.
-- See "Company deep dive" in [Research tools](research_en.md) for how Hong Kong and US research differs.
+- See "Stock page" in [Research tools](research_en.md) for how Hong Kong and US research differs.
 - A registered endpoint is not a guarantee of third-party uptime; third-party public data may be delayed, incomplete, or wrong.
 
 See [datasources/CATALOG.md](../../datasources/CATALOG.md) for the endpoint catalog.

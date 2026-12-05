@@ -49,6 +49,8 @@ test('stock page handlers → stock navigation and observation link → return k
   './ResearchRunItem':{STATUS:{}},
   './JourneyLink':{JourneyLink:'JourneyLink'},
   '../lib/stockPage':stockPage,
+  '../stock/Dossier':{useStockDossier:()=>({data:undefined,isLoading:false}),DossierChips:'DossierChips',DossierSummary:'DossierSummary',DossierTab:'DossierTab'},
+  '../lib/tradingCalendar':{sessionPhaseNow:()=>'closed'},
  });
  const props={route:'workbench'};
  h.render(h.exports.StockPage,props);let tree=h.render(h.exports.StockPage,props);
@@ -70,7 +72,7 @@ test('stock page handlers → stock navigation and observation link → return k
    const nav=render(WorkspaceNavigation,{},`/intel/filings?${params}`);
    const observation=nodes(tree).find(n=>n.type==='JourneyLink'&&n.props.to===`/observations?symbol=${expected}`);
    assert.ok(observation,'当前个股页提供所选股票的观察入口');
-   const businessLink=render(JourneyLink,observation.props);
+   const businessLink=render(JourneyLink,{...observation.props,children:words(observation.props.children)});
    for(const [html,path] of [[nav,'/research'],[nav,'/workbench'],[nav,'/debate'],[nav,'/watch'],[businessLink,'/observations']]){
     const target=new URL(linkTo(html!,path!),'https://test.invalid');
     assert.equal(target.searchParams.get('symbol'),expected);

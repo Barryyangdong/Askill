@@ -1,0 +1,131 @@
+/**
+ * 个股短线档案(stock_shortline)和个股分时(stock_minute)的返回形状。前后端共用;纯类型,不许 import 别的模块。
+ *
+ * 个股页的定位:一只票的档案页。别的页面按「一天 / 一个题材 / 一个人」横着看市场,个股页竖着看一只票 ——
+ * 把涨停池、连板天梯、题材树、龙虎榜、异动存档里和这只有关的读数按日子串起来。它不另存副本、不另下判断,
+ * 每个数都和来源页面同一份。
+ *
+ * 🔴 只放公开盘面数据:持仓、成交、金额一律不进这两个视图(「我在这只上的交易」只在页面本机读交易日志)。
+ */
+
+/** 窗口里的一个交易日:这只当天在不在涨停池里,在的话几板、几点封、开了几次 */
+export interface DossierDay {
+  date: string;
+  /** 当天收盘(或盘中最新一轮)在不在涨停池 */
+  limit_up: boolean;
+  /** 东财连板数;不在池里 = null */
+  boards: number | null;
+  /** 「3板」「5天3板」这类标签 */
+  label: string | null;
+  /** HH:MM:SS */
+  first_seal: string | null;
+  last_seal: string | null;
+  /** 开板次数 */
+  broken_times: number | null;
+  /** 封单金额,元 */
+  seal_fund: number | null;
+  /** 涨停原因原文(同花顺涨停揭秘 / 问财,源站编辑归因) */
+  reason: string | null;
+  tags: string[];
+  /** 这天的涨停池没取到:写原因,别当成「没涨停」 */
+  missing: string | null;
+}
+
+/** 它最近一次涨停所属题材,在所看交易日的题材事件树里的位置 */
+export interface DossierTheme {
+  tag: string;
+  /** 所看交易日这个题材的涨停只数 */
+  limit_up: number;
+  /** 按涨停只数排第几(1 起);并列按树里顺序 */
+  rank: number;
+  /** 当天题材总数 */
+  of: number;
+  /** 题材最高板 */
+  highest: number;
+  /** 状态原文:扩散中 / 分化 / 退潮 …… */
+  state: string | null;
+  /** 这只当天在不在这个题材的涨停成员里 */
+  member: { boards: number; label: string } | null;
+  /** 这只是不是题材当天的最高板(并列也算) */
+  is_top: boolean;
+}
+
+export interface DossierSeat {
+  /** 认出来的游资名;认不出 = 空串 */
+  name: string;
+  /** 营业部全称 */
+  seat: string;
+  buy: number | null; sell: number | null; net: number | null;
+}
+/** 这只上龙虎榜的一天 */
+export interface DossierDragonDay {
+  date: string;
+  /** 上榜理由 / 榜单类别原文 */
+  board: string;
+  pct: number | null;
+  /** 1 = 单日榜;3 = 三日累计榜 */
+  span: number | null;
+  total_net: number | null;
+  hot_net: number | null;
+  institution_net: number | null;
+  /** 认得出的游资席位(按净额绝对值从大到小) */
+  hot: DossierSeat[];
+}
+
+/** 盯盘异动存档里这只的记录(全市场扫描、自选;只因持仓才记下的不收) */
+export interface DossierAlert {
+  date: string;
+  /** HH:MM:SS */
+  ts: string;
+  kind: string;
+  msg: string;
+  pct: number | null;
+}
+
+export interface StockDossier {
+  symbol: string;
+  /** 取到的名字;都没取到 = 空串 */
+  name: string;
+  /** 所看交易日(回看时是回看日;数据不晚于这天) */
+  date: string;
+  /** 窗口里的交易日,从早到晚,最后一个是 date */
+  window: string[];
+  /** 和 window 一一对应 */
+  days: DossierDay[];
+  limit_up_count: number;
+  /** 窗口里最后一次涨停;没有 = null */
+  last_limit_up: DossierDay | null;
+  /** date 当天是不是还在连板(当天涨停且连板数 ≥ 2) */
+  streak: number | null;
+  themes: DossierTheme[];
+  /** themes 是哪天题材树里的位置:一般是 date;当天树里已经没有它的题材时,是它最近一次涨停那天 */
+  theme_date: string;
+  dragon: DossierDragonDay[];
+  alerts: DossierAlert[];
+  /** 程序拼的一句话,只写已经发生的事 */
+  sentence: string;
+  /** 缺了哪些(某天涨停池没取到、龙虎榜没核验、题材树没取到……) */
+  gaps: string[];
+  generated_at: string;
+}
+
+/** 个股当日分时:价、均价、累计主力净流入 */
+export interface MinutePoint {
+  /** HH:MM */
+  time: string;
+  price: number | null;
+  /** 当日累计成交额 ÷ 累计成交量;源站没给累计成交额 = null */
+  avg: number | null;
+  /** 当日累计主力净流入,元;没取到 = null */
+  main_net: number | null;
+}
+export interface StockMinute {
+  symbol: string;
+  date: string | null;
+  prev_close: number | null;
+  points: MinutePoint[];
+  source: string;
+  /** 分时 / 资金哪样没取到 */
+  gaps: string[];
+  fetched_at: string | null;
+}

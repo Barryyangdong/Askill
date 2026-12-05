@@ -6,7 +6,7 @@ import { Panel } from "@/components/ui/Panel";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { usePalette } from "@/components/ui/chartPalette";
 import { ApiError, backend } from "@/lib/backend";
-import { fmtChange, fmtPrice, fmtVolume, klineOption, parseKline, type KlineResult } from "@/lib/klineView";
+import { fmtChange, fmtPrice, fmtVolume, klineOption, parseKline, type KlineResult, type LimitUpMark } from "@/lib/klineView";
 
 import { replayView } from "@/lib/klineReplay";
 import { ContextHelp } from "@/components/ui/ContextHelp";
@@ -34,7 +34,7 @@ const ADJUSTS: { key: Adjust; label: string }[] = [{ key: "qfq", label: "前复�
  * 个股走势：K 线 + 均线 + 成交量。数据来自 K 线工具（不需要接 AI）。
  * 🔴 只画行情，不画买卖点；红涨绿跌。
  */
-export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, compact = false, onChartDay }: { symbol: string; title?: string; action?: ReactNode; initialPeriod?: Period; asOf?: string; compact?: boolean; onChartDay?:(symbol:string, day:string | undefined)=>void }) {
+export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, compact = false, onChartDay, limitUpDays }: { symbol: string; title?: string; action?: ReactNode; initialPeriod?: Period; asOf?: string; compact?: boolean; onChartDay?:(symbol:string, day:string | undefined)=>void; /** 已经发生的涨停日，只在日线上标出 */ limitUpDays?: LimitUpMark[] }) {
   const palette = usePalette();
   const annotations=useLocalPreference('chart-settings',()=>parseChartSettings(null),parseChartSettings);
   const {on:hide}=usePrivacyMode();
@@ -113,7 +113,7 @@ export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, 
   const events=useMemo(()=>chartEvents(eventData?.code===eventCode?eventData.items:[],view?.series.dates??[],view?.series.close??[],eventsVisible),[eventData,eventCode,view,eventsVisible]);
   const option = useMemo(() => {
     if(!view)return null;
-    const base=klineOption(view,palette);
+    const base=klineOption(view,palette,{limitUpDays});
     const lines=visibleChartLines(annotations.value.lines,requestKey,hide,replayActive);
     let series=base.series as Record<string,unknown>[];
     if(annotations.value.template!=='ma'){
@@ -125,7 +125,7 @@ export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, 
     if(lines.length&&series?.[0])series[0]={...series[0],markLine:{silent:true,symbol:'none',lineStyle:{type:'dashed',color:palette.benchmark},label:{formatter:'{b}',position:'insideEndTop'},data:lines.map(l=>({name:`${l.label} · ${l.price}`,yAxis:l.price}))}};
     if(events.length&&series?.[0])series[0]={...series[0],markPoint:{symbol:'pin',symbolSize:30,itemStyle:{color:palette.text},label:{formatter:'公',fontSize: 11},tooltip:{show:false},data:events.map(e=>({name:`${e.date} · ${e.items.length} 条公告`,coord:[e.date,e.price]}))}};
     return base;
-  }, [view,palette,annotations.value,requestKey,hide,replayActive,events]);
+  }, [view,palette,annotations.value,requestKey,hide,replayActive,events,limitUpDays]);
   const aShare = view ? view.market === "a_share" : aShareCode;
   const s = view?.series;
   const last = s ? s.dates.length - 1 : -1;
