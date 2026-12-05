@@ -2,7 +2,7 @@
 export const NAV_ICONS = [
   "Home", "Swords", "Activity", "Flame", "Zap", "Gavel", "Radar", "Thermometer", "LayoutGrid", "CandlestickChart",
   "FlaskConical", "ListFilter", "Star", "Wallet", "CalendarDays", "Bell", "Library", "FileText", "NotebookPen", "Settings", "BookOpenCheck",
-  "History", "ClipboardCheck", "UsersRound",
+  "History", "ClipboardCheck", "UsersRound", "Network",
   // 各板块（sectors.json 的 icon 字段）
   "Bot", "Cpu", "MemoryStick", "Cable", "CircuitBoard", "Microchip", "BatteryFull", "Plane", "Car", "Pill",
   "UtilityPole", "Shield", "Atom", "Rocket", "Dna", "Pickaxe", "BrainCircuit", "Glasses", "BatteryCharging", "Database",
@@ -53,21 +53,21 @@ export const NAV_SECTIONS: NavSection[] = [
   { label: '模式', icon: 'Swords', pages: [
     { ...page('/modes','我的模式','Swords'), activePaths: ['/modes/mode-report'] },
     { ...page('/modes/tactics','战法库','Library'), activePaths: ['/modes/report', '/candidates'] },
-    page('/backtest','AI 回测','Activity'),
+    page('/backtest','AI 回测','FlaskConical'),
   ] },
   { label: '个股', icon: 'CandlestickChart', pages: [
     { ...page('/workbench','个股','CandlestickChart'), activePaths: ['/s', '/research', '/debate'] },
   ] },
-  { label: '研究', icon: 'FlaskConical', pages: [
-    { ...page('/sectors','产业链','LayoutGrid'), activePaths: ['/signals'] },
-    { ...page('/my-reports','资料库','FileText'), activePaths: ['/notes'] },
+  { label: '研究', icon: 'Network', pages: [
+    { ...page('/sectors','产业链','Network'), activePaths: ['/signals'] },
+    { ...page('/my-reports','资料库','Database'), activePaths: ['/notes'] },
   ] },
   { label: '人物', icon: 'UsersRound', pages: [
     page('/distillation','游资','BookOpenCheck'), page('/player-analysis','选手','UsersRound'),
   ] },
   { label: '我的', icon: 'Star', pages: [
-    page('/my-stocks','我的股票','Star'), page('/journal','交易日志','Wallet'),
-    page('/observations','观察计划','ListFilter'), page('/calendar','事件日历','CalendarDays'),
+    page('/my-stocks','我的股票','Star'), page('/journal','交易日志','NotebookPen'),
+    page('/observations','观察计划','ClipboardCheck'), page('/calendar','事件日历','CalendarDays'),
   ] },
   { label: '设置', icon: 'Settings', pages: [page('/settings','设置','Settings')], pinned: true },
 ];

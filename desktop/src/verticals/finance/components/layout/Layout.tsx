@@ -2,7 +2,7 @@ import { LedgerBoundary } from "./LedgerBoundary";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigation, useNavigationType } from "react-router-dom";
 import {
-  Activity, Bell, BookOpenCheck, Flame, Gavel, Zap, CalendarDays, CandlestickChart, ChevronsLeft, ChevronsRight, Eye, EyeOff, FileText, FlaskConical, Home, LayoutGrid, Library, ListFilter, Menu, X, NotebookPen, Radar, Settings, Star, Swords, Thermometer, Wallet,
+  Activity, Bell, BookOpenCheck, Flame, Gavel, Zap, CalendarDays, CandlestickChart, Eye, EyeOff, Network, PanelLeftClose, PanelLeftOpen, FileText, FlaskConical, Home, LayoutGrid, Library, ListFilter, Menu, X, NotebookPen, Radar, Settings, Star, Swords, Thermometer, Wallet,
   Atom, BatteryCharging, BatteryFull, Bot, BrainCircuit, Cable, Car, CircuitBoard, ClipboardCheck, Cpu, Database, Dna, Glasses, History, MemoryStick, Microchip, Pickaxe, Pill, Plane, Rocket, Shield, UtilityPole,
   UsersRound, Search, type LucideIcon,
 } from "lucide-react";
@@ -42,15 +42,15 @@ import { reviewNavigation } from "@/lib/reviewNavigation";
 
 const ICONS: Record<NavIcon, LucideIcon> = {
   Home, Swords, Activity, Flame, Zap, Gavel, Radar, Thermometer, LayoutGrid, CandlestickChart, FlaskConical, ListFilter, Star, Wallet, CalendarDays, Bell, Library, FileText, NotebookPen, Settings, BookOpenCheck,
-  History, ClipboardCheck, UsersRound,
+  History, ClipboardCheck, UsersRound, Network,
   Bot, Cpu, MemoryStick, Cable, CircuitBoard, Microchip, BatteryFull, Plane, Car, Pill,
   UtilityPole, Shield, Atom, Rocket, Dna, Pickaxe, BrainCircuit, Glasses, BatteryCharging, Database,
 };
 
-/** 一级栏目的展开按钮：实心三角，收起时朝下（点开往下展开），展开后朝上（点它收回）。Simon 10-09：不要往右的箭头。 */
+/** 分组标题旁的细线折角：收起时朝下（点开往下展开），展开后朝上（点它收回）。Simon 10-09：不要往右的箭头。 */
 const Caret = ({ open }: { open: boolean }) => (
-  <svg viewBox="0 0 10 10" aria-hidden="true" className={cn("h-2.5 w-2.5 transition-transform", open && "rotate-180")}>
-    <path d="M1.5 3.25h7L5 7.5z" fill="currentColor" />
+  <svg viewBox="0 0 12 12" aria-hidden="true" className={cn("sb-caret", open && "rotate-180")}>
+    <path d="M3.5 4.75 6 7.25l2.5-2.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
 
@@ -189,7 +189,7 @@ export function Layout() {
       if (isImeComposing(event)) return;
       if (event.key === "Escape") { event.preventDefault(); closeMobileNav(); }
       if (event.key !== "Tab") return;
-      const items = [...(sidebarRef.current?.querySelectorAll<HTMLElement>("a,button:not(:disabled)") ?? [])];
+      const items = [...(sidebarRef.current?.querySelectorAll<HTMLElement>("a,button:not(:disabled)") ?? [])].filter(el => !el.closest("[inert]"));
       const first = items[0], last = items.at(-1);
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
@@ -210,15 +210,11 @@ export function Layout() {
     setFlyout(null);
     if (mobile) { setMobileOpen(false); requestAnimationFrame(() => mainRef.current?.focus()); }
   };
-  const linkBase = "workspace-nav-link flex min-w-0 items-center text-sm transition-colors";
-  const idle = "text-2 hover:bg-layer hover:text-1";
-
   const pageLinks = (s: NavSection) => s.pages.map(({ to, icon, label }) => {
     const PIcon = ICONS[icon];
     return <Link key={to} {...sidebarDestination(to)} aria-label={label} aria-current={here?.page.to === to ? "page" : undefined}
-      onClick={picked}
-      className={cn("workspace-nav-link flex items-center gap-2 px-2 py-1 text-xs", here?.page.to === to ? "font-medium" : "text-2 hover:bg-layer hover:text-1")}>
-      <PIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} /><span>{label}</span>
+      onClick={picked} className="workspace-nav-link sb-item">
+      <PIcon className="sb-icon" strokeWidth={1.75} /><span className="truncate">{label}</span>
     </Link>;
   });
 
@@ -233,8 +229,8 @@ export function Layout() {
           if (to === "/distillation" && pathname === to) mainRef.current?.scrollTo({top: 0});
           picked();
         }}
-        className={cn(linkBase, compact ? "justify-center p-2" : "gap-2.5 px-2.5 py-1.5", inSection ? "font-medium" : idle)}>
-        <span className="relative shrink-0"><Icon className="h-4 w-4" /></span>{!compact && <span>{s.label}</span>}
+        className={cn("workspace-nav-link sb-item", !s.pinned && !compact && "sb-solo")}>
+        <Icon className="sb-icon" strokeWidth={1.75} />{!compact && <span className="truncate">{s.label}</span>}
       </Link>;
     }
     if (compact) {
@@ -246,29 +242,24 @@ export function Layout() {
           flyoutOpener.current = e.currentTarget;
           setFlyout({ label: s.label, top: e.currentTarget.getBoundingClientRect().top });
         }}
-        className={cn(linkBase, "w-full justify-center p-2", inSection ? "font-medium" : idle)}>
-        <span className="relative shrink-0"><Icon className="h-4 w-4" /></span>
+        className="workspace-nav-link sb-item">
+        <Icon className="sb-icon" strokeWidth={1.75} />
       </button>;
     }
     const open = isOpen(s);
-    return <div key={s.label}>
-      <div className="flex items-center">
-        {/* 一级文字进这组的总览页或第一个页面；旁边的三角只展开 / 收起，不跳页 */}
-        <Link {...sidebarDestination(navSectionHome(s))} aria-label={s.label} onClick={() => {
-          if (openGroups[s.label] === false && navSectionHome(s) === "/shortline") toggleGroup(s);
-          picked();
-        }}
-          aria-current={s.overview && here?.page.to === s.overview.to ? "page" : undefined}
-          data-section-active={inSection ? (open ? "open" : "closed") : undefined}
-          className={cn(linkBase, "flex-1 gap-2.5 px-2.5 py-1.5", inSection ? "font-medium" : idle)}>
-          <span className="relative shrink-0"><Icon className="h-4 w-4" /></span><span>{s.label}</span>
-        </Link>
-        <button type="button" aria-label={`${open ? "收起" : "展开"}${s.label}的二级栏目`} aria-expanded={open} onClick={() => toggleGroup(s)}
-          className="rounded p-1.5 text-3 hover:bg-layer hover:text-1">
-          <Caret open={open} />
-        </button>
-      </div>
-      {open && <div className="mb-1 ml-4 mt-0.5 space-y-0.5 border-l border-line pl-2">{pageLinks(s)}</div>}
+    return <div key={s.label} className="sb-group" data-open={open || undefined}>
+      {/* 分组标题只展开 / 收起，不跳页；组里第一项就是原来一级文字进的页面。收起的组里有当前页时，标题带一个强调色小点 */}
+      <button type="button" aria-label={`${open ? "收起" : "展开"}${s.label}的二级栏目`} aria-expanded={open} onClick={() => toggleGroup(s)}
+        data-section-active={inSection && !open ? "closed" : undefined} className="sb-group-head">
+        <span>{s.label}</span>{inSection && !open && <span className="sb-here" aria-hidden="true" />}<Caret open={open} />
+      </button>
+      <div className="sb-group-body" inert={!open}><div className="sb-group-inner">
+        {s.overview && <Link {...sidebarDestination(navSectionHome(s))} aria-label={s.label} onClick={picked}
+          aria-current={here?.page.to === s.overview.to ? "page" : undefined} className="workspace-nav-link sb-item">
+          <Icon className="sb-icon" strokeWidth={1.75} /><span className="truncate">{s.overview.label}</span>
+        </Link>}
+        {pageLinks(s)}
+      </div></div>
     </div>;
   };
   const flyoutSection = flyout ? SECTIONS.find((s) => s.label === flyout.label) ?? null : null;
@@ -299,56 +290,55 @@ export function Layout() {
         requestAnimationFrame(() => mainRef.current?.focus());
       }}>跳到内容</a>
       {/* has-mobile-tabbar：告诉 AI 半屏抽屉底部导航有多高，抽屉停在它上面，不盖住底部 Tab */}
-      <div className={cn("flex h-dvh overflow-hidden", mobile && "has-mobile-tabbar")}>
+      <div className={cn("workspace-shell flex h-dvh overflow-hidden", mobile && "has-mobile-tabbar")}>
         {mobile && mobileOpen && <button className="fixed inset-0 z-40 bg-black/60" tabIndex={-1}
           aria-label="关闭导航遮罩" onClick={closeMobileNav} />}
-        <aside ref={sidebarRef} aria-label="产品侧栏" className={cn(
+        <aside ref={sidebarRef} aria-label="产品侧栏" data-compact={compact || undefined} className={cn(
           "workspace-sidebar z-50 flex shrink-0 flex-col",
-          mobile ? (mobileOpen ? "fixed inset-y-0 left-0 w-[216px]" : "hidden") : compact ? "w-14" : "w-[216px]",
+          mobile ? (mobileOpen ? "fixed inset-y-0 left-0 w-[232px]" : "hidden") : compact ? "w-14" : "w-[216px]",
         )}>
-          <div className={cn("border-b border-border", compact ? "p-3" : "px-4 py-3")}>
-            <div className="flex items-center justify-between">
-              <Link to="/" aria-label={`${PRODUCT_NAME} 首页`} className="flex items-center gap-2.5">
-                <BrandMark size={26} />
-                {!compact && <span className="workspace-brand text-title font-semibold tracking-[0.06em] text-1">{BRAND_MARK[0]}{BRAND_MARK[1]}</span>}
-              </Link>
-              {mobile && <button aria-label="关闭导航" className="p-1" onClick={closeMobileNav}><X className="h-4 w-4" /></button>}
-            </div>
-            {!compact && <div data-ai-identity className="mt-1.5">
-              <Link to="/settings" data-testid="ai-runtime-badge" title="查看或更改已保存的 AI 接入" className="flex min-w-0 items-center gap-1.5 text-micro text-3 hover:text-1">
-                <span className="status-dot" style={{ background: `hsl(var(${aiRuntime.status === "ok" ? "--live" : "--offline"}))` }} aria-hidden="true" /><span className="truncate">{aiConnectionLabel(aiRuntime)}</span>
-              </Link>
-            </div>}
+          <div className="sb-head">
+            {compact
+              ? <button onClick={() => setCollapsed(false)} aria-label="展开侧栏" title="展开侧栏" className="sb-rail-toggle">
+                  <BrandMark size={20} className="sb-rail-mark" /><PanelLeftOpen className="sb-rail-open" strokeWidth={1.75} />
+                </button>
+              : <Link to="/" aria-label={`${PRODUCT_NAME} 首页`} className="sb-brand">
+                  <BrandMark size={20} />
+                  <span className="workspace-brand">{BRAND_MARK[0]}{BRAND_MARK[1]}</span>
+                </Link>}
+            {!mobile && !compact && <button onClick={() => setCollapsed(true)} aria-label="收起侧栏" title="收起侧栏" className="sb-icon-btn sb-collapse">
+              <PanelLeftClose className="h-4 w-4" strokeWidth={1.75} />
+            </button>}
+            {mobile && <button aria-label="关闭导航" className="sb-icon-btn" onClick={closeMobileNav}><X className="h-4 w-4" strokeWidth={1.75} /></button>}
           </div>
-          <nav ref={navRef} aria-label="工作台导航" className={cn("min-h-0 flex-1 space-y-0.5 overflow-auto py-2", compact ? "px-1.5" : "px-2")}>
+          <nav ref={navRef} aria-label="工作台导航" className="sb-nav min-h-0 flex-1 overflow-auto">
             {MAIN_SECTIONS.map(renderSection)}
           </nav>
-          {/* 设置固定在导航下方，不随导航滚动 */}
-          <div className={cn("border-t border-border py-1.5", compact ? "px-1.5" : "px-2")}>{PINNED_SECTIONS.map(renderSection)}</div>
+          {/* 设置和 AI 接入状态固定在导航下方，不随导航滚动 */}
+          <div className="sb-foot">
+            {PINNED_SECTIONS.map(renderSection)}
+            <Link to="/settings" data-ai-identity data-testid="ai-runtime-badge" aria-label={`AI 接入：${aiConnectionLabel(aiRuntime)}`} title={`${aiConnectionLabel(aiRuntime)} · 查看或更改已保存的 AI 接入`} className="sb-ai">
+              <span className="status-dot" style={{ background: `hsl(var(${aiRuntime.status === "ok" ? "--live" : "--offline"}))` }} aria-hidden="true" />
+              {!compact && <span className="truncate">{aiConnectionLabel(aiRuntime)}</span>}
+            </Link>
+          </div>
           {mobile && <div aria-label="显示设置" role="group" className="flex items-center gap-1 border-t border-line px-2 py-1.5">{displayToggles}
             {/* 手机顶栏只留标题、交易日和搜索；AI 入口在这里（以及搜索里的「打开 AI」） */}
             <span onClick={() => setMobileOpen(false)}><Suspense fallback={null}><FinanceAiTrigger /></Suspense></span>
             <span className="ml-auto"><DataStatusLight compact /></span></div>}
           {flyoutSection && compact && (
             <div ref={flyoutRef} role="group" aria-label={`${flyoutSection.label}的二级栏目`}
-              style={{ top: Math.max(8, Math.min(flyout!.top, window.innerHeight - 48 * flyoutSection.pages.length - 56)) }}
-              className="floating fixed left-[60px] z-50 max-h-[calc(100dvh-16px)] w-44 space-y-0.5 overflow-y-auto p-1.5">
+              style={{ top: Math.max(8, Math.min(flyout!.top, window.innerHeight - 36 * flyoutSection.pages.length - 56)) }}
+              className="floating sb-flyout fixed left-[60px] z-50 max-h-[calc(100dvh-16px)] w-48 overflow-y-auto">
               {flyoutSection.overview
                 ? <Link to={flyoutSection.overview.to} onClick={picked} aria-current={here?.page.to === flyoutSection.overview.to ? "page" : undefined}
-                    className="block rounded px-2 pb-1 text-micro font-medium text-3 hover:text-1">{flyoutSection.label}</Link>
-                : <p className="px-2 pb-1 text-micro font-medium text-3">{flyoutSection.label}</p>}
+                    className="sb-flyout-title hover:text-1">{flyoutSection.label}</Link>
+                : <p className="sb-flyout-title">{flyoutSection.label}</p>}
               {pageLinks(flyoutSection)}
             </div>
           )}
-          {/* 抖音、上游项目、GitHub 已移到 设置 → 关于；这里只留收起按钮 */}
-          {!mobile && <div className={cn("flex border-t border-line", compact ? "justify-center p-1.5" : "justify-end px-2 py-1.5")}>
-            <button onClick={() => setCollapsed(!collapsed)} aria-label={compact ? "展开侧栏" : "收起侧栏"} title={compact ? "展开侧栏" : "收起侧栏"}
-              className="grid h-7 w-7 place-items-center rounded text-3 hover:bg-layer hover:text-1">
-              {compact ? <ChevronsRight className="h-3.5 w-3.5" strokeWidth={1.75} /> : <ChevronsLeft className="h-3.5 w-3.5" strokeWidth={1.75} />}
-            </button>
-          </div>}
         </aside>
-        <div inert={mobile && mobileOpen} className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <div inert={mobile && mobileOpen} className="workspace-frame flex min-w-0 flex-1 flex-col overflow-hidden">
           <header className="workspace-topbar flex h-11 shrink-0 items-center justify-between gap-3 px-3 md:px-4">
             <div className="flex min-w-0 items-center gap-2 text-sm">
               <button ref={menuRef} aria-label="打开导航" onClick={() => setMobileOpen(true)} className="p-1 md:hidden"><Menu className="h-4 w-4" /></button>

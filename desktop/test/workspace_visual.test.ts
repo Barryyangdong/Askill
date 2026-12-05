@@ -28,10 +28,15 @@ test("七项主导航与设置归属正确，保留真实 AI 入口", () => {
   assert.match(layout, /<Link \{\.\.\.sidebarDestination\(navSectionHome\(s\)\)\}/, "点一级栏目进入总览或首个二级");
   assert.match(layout, /flyoutSection\.overview\s*\?\s*<Link to=\{flyoutSection\.overview\.to\}/, "收起侧栏时，弹出层的标题能点回总览");
   for (const icon of ["Bot", "Cpu", "MemoryStick", "CircuitBoard", "Rocket", "Database"]) assert.match(layout, new RegExp(`\\b${icon}\\b`), `板块图标 ${icon} 要接进图标表`);
-  // 一级栏目的展开按钮是实心三角：收起朝下、展开朝上，不再是往右的箭头
-  assert.match(layout, /<path d="M1\.5 3\.25h7L5 7\.5z" fill="currentColor" \/>/);
+  // 分组标题的折角：收起朝下、展开朝上，不用往右的箭头（Simon 10-09）
+  assert.match(layout, /<path d="M3\.5 4\.75 6 7\.25l2\.5-2\.5"/);
   assert.match(layout, /open && "rotate-180"/);
-  assert.doesNotMatch(layout, /ChevronDown|ChevronRight|-rotate-90/);
+  assert.doesNotMatch(layout, /ChevronRight|-rotate-90/);
+  // 2026-12 侧栏重做：收起的组不能被 Tab 到（内容留在 DOM 里做展开动画）；收起按钮在品牌行，收成图标栏时标志就是展开按钮
+  assert.match(layout, /className="sb-group-body" inert=\{!open\}/);
+  assert.match(layout, /\.filter\(el => !el\.closest\("\[inert\]"\)\)/, "手机抽屉的焦点循环跳过收起的组");
+  assert.match(layout, /<div className="sb-head">[\s\S]*?aria-label="展开侧栏"[\s\S]*?aria-label="收起侧栏"/);
+  assert.match(layout, /workspace-frame flex min-w-0 flex-1/, "正文区是内嵌在外框里的一块面板");
   assert.match(read("verticals/finance/pages/Intel.tsx"), /navigate\(\{ pathname: `\/intel\/\$\{key\}`, search: focused/);
   assert.match(read("verticals/finance/pages/SectorDetail.tsx"), /to=\{`\/sectors\/\$\{s\.key\}`\}/);
   // 一级文字进第一个页面，箭头只展开 / 收起；展开状态按栏目记住，没点过就跟着当前页走

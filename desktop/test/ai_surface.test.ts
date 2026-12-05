@@ -27,7 +27,8 @@ test("所有对话入口共用主题适配表面，普通数据卡不染色", ()
 
 test("侧栏只显示已接入的 AI，不再有 Agent 开关", () => {
   const layout = read("verticals/finance/components/layout/Layout.tsx");
-  assert.match(layout, /data-ai-identity className="mt-1\.5"/);
+  // 2026-12 侧栏重做：AI 接入状态从品牌名下面挪到侧栏底部，和「设置」放在一起
+  assert.match(layout, /<div className="sb-foot">[\s\S]*?data-ai-identity[\s\S]*?aiConnectionLabel\(aiRuntime\)/);
   assert.match(layout, /aiConnectionLabel\(aiRuntime\)/);
   assert.doesNotMatch(layout, /AgentToggle/);
   assert.equal(fs.existsSync(new URL("../src/verticals/finance/components/ui/AgentToggle.tsx", import.meta.url)), false);
