@@ -136,7 +136,7 @@ export function detect(st: DetectState, code: string, q: { name: string; price: 
 
 // ---------------------------------------------------------------- 行情
 
-export interface WQuote { name: string; price: number | null; pct: number | null; amount_yuan: number | null; limit_up: number | null; quote_time: string }
+export interface WQuote { name: string; price: number | null; pct: number | null; amount_yuan: number | null; limit_up: number | null; limit_down: number | null; quote_time: string }
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
@@ -151,7 +151,7 @@ export function wquotesOf(envs: readonly unknown[]): Map<string, WQuote> {
       out.set(m[1]!, {
         name: str(r.f.security_name?.value), price: num(r.f.price?.value), pct: num(r.f.change_pct?.value),
         amount_yuan: amt === null ? null : amt * 1e4,   // 端点给万元
-        limit_up: num(r.f.limit_up_price?.value), quote_time: str(r.f.quote_time?.value),
+        limit_up: num(r.f.limit_up_price?.value), limit_down: num(r.f.limit_down_price?.value), quote_time: str(r.f.quote_time?.value),
       });
     }
   }

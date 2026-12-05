@@ -281,10 +281,10 @@ export function verdictMessage(day: string, fresh: VerdictItem[], olderPending: 
     if (it.facts.length) lines.push(`  ${it.since} 以来公告 ${it.facts_total} 条,最近:${it.facts[0]!.date} ${it.facts[0]!.title.slice(0, 40)}`);
     if (it.facts_note) lines.push(`  ${it.facts_note}`);
   }
-  if (fresh.length > 10) lines.push(`另有 ${fresh.length - 10} 条,见事件日历页`);
+  if (fresh.length > 10) lines.push(`另有 ${fresh.length - 10} 条,见「观察条件」页`);
   if (olderPending) lines.push(`另有 ${olderPending} 条早先到期、还没判`);
-  lines.push("到「事件日历」页对照后,标记兑现与否");
-  return { title: `判据到期 ${day}`, lines, link: "/calendar", context: { type: "criteria", refs: fresh.map(it => ({id:it.id,date:it.due})) }, dedupeKey: `verdict_due:${day}` };
+  lines.push("到「观察条件」页对照后,标记兑现与否");
+  return { title: `判据到期 ${day}`, lines, link: "/observations?due=1", context: { type: "criteria", refs: fresh.map(it => ({id:it.id,date:it.due})) }, dedupeKey: `verdict_due:${day}` };
 }
 
 export async function verdictDue(j: JobContext): Promise<JobResult> {

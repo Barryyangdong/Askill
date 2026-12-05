@@ -154,7 +154,7 @@ export function poolEnrich(frame: ReplayFrame, date: string, pool: MinutePool | 
       for (const p of picks) for (const m of p.members) {
         if (quotes.has(m.code)) continue;
         const q = quote(m.code, m.name);
-        quotes.set(m.code, { name: m.name, price: q.price, pct: q.pct, amount_yuan: null, limit_up: null, quote_time: `${ymd}${hm.replace(":", "")}00` });
+        quotes.set(m.code, { name: m.name, price: q.price, pct: q.pct, amount_yuan: null, limit_up: null, limit_down: null, quote_time: `${ymd}${hm.replace(":", "")}00` });
         bars.set(m.code, history.flatMap((h) => { const c = h.close(m.code); return c === null ? [] : [{ date: h.date, close: c }]; }));
       }
       vane = { sample_date: prev.date, quote_date: date, themes: vaneThemes(picks, quotes, bars, prev.date, date),

@@ -15,6 +15,10 @@ export interface CalendarEvent {
   fetched_at: string | null;
   estimated?: boolean;
   ref?: string;
+  /** 宏观条目里程序按题材词表认出来的题材;limit_up = catalyst_date 那天这个题材的涨停只数(不在题材树里 = null) */
+  themes?: { name: string; limit_up: number | null }[];
+  /** 宏观条目是不是固定名单里的大事(国内数据、重要会议、美联储议息等);只按标题匹配,不打分 */
+  major?: boolean;
 }
 
 export interface CalendarResult {
@@ -24,9 +28,20 @@ export interface CalendarResult {
   events: CalendarEvent[];
   overdue: CalendarEvent[];
   gaps: string[];
+  /** 宏观条目题材热度看的是哪天的题材树;没取到 = null */
+  catalyst_date?: string | null;
 }
 
-export type EventGroup = "company" | "ledger" | "macro";
+/**
+ * 时间轴分五类:我的票(公司事件)、题材催化(宏观里能对上题材的会议 / 政策 / 数据)、宏观要事、其余宏观、我的复核日。
+ * 宏观条目按内容分到后三类之一,其余类别按 kind。
+ */
+export type EventGroup = "company" | "catalyst" | "macro" | "other" | "ledger";
+export function groupOf(e: CalendarEvent): EventGroup {
+  if (e.kind !== "macro") return KIND_META[e.kind].group;
+  if (e.themes?.length) return "catalyst";
+  return e.major ? "macro" : "other";
+}
 
 /**
  * 发给 AI 的事件:只因为在持仓里才进日历的股票(不在自选里),它的公司事件不给 ——
@@ -35,7 +50,7 @@ export type EventGroup = "company" | "ledger" | "macro";
 export function aiVisibleEvents(r: Pick<CalendarResult, "symbols">, events: readonly CalendarEvent[], sendHoldings: boolean): CalendarEvent[] {
   if (sendHoldings) return [...events];
   const heldOnly = new Set(r.symbols.filter((s) => !s.origin.includes("自选")).map((s) => s.symbol));
-  return events.filter((e) => !(e.symbol && heldOnly.has(e.symbol) && KIND_META[e.kind].group === "company"));
+  return events.filter((e) => !(e.symbol && heldOnly.has(e.symbol) && groupOf(e) === "company"));
 }
 
 /**
@@ -55,13 +70,20 @@ export const KIND_META: Record<EventKind, { label: string; group: EventGroup }> 
   earnings: { label: "财报日", group: "company" },
   dividend: { label: "除权除息", group: "company" },
   lockup: { label: "解禁", group: "company" },
-  criterion: { label: "我的判据", group: "ledger" },
-  review: { label: "我的论点", group: "ledger" },
+  criterion: { label: "观察条件", group: "ledger" },
+  review: { label: "论点复核", group: "ledger" },
   action: { label: "我的待办", group: "ledger" },
   macro: { label: "宏观", group: "macro" },
 };
 
-export const GROUP_LABEL: Record<EventGroup, string> = { company: "公司事件", ledger: "我的台账", macro: "宏观" };
+export const GROUP_LABEL: Record<EventGroup, string> = { company: "我的票", catalyst: "题材催化", macro: "宏观要事", other: "其余宏观", ledger: "我的复核日" };
+/** 每类的徽章字:宏观条目按分到哪类写 */
+export function badgeOf(e: CalendarEvent): string {
+  const g = groupOf(e);
+  if (g === "catalyst") return "催化";
+  if (g === "macro") return "要事";
+  return KIND_META[e.kind].label;
+}
 
 /** 按日期分组,保持后端排好的顺序 */
 export function groupByDate(events: CalendarEvent[]): { date: string; items: CalendarEvent[] }[] {

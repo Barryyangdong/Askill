@@ -308,7 +308,7 @@ export function StockPage({ route }: { route: StockRoute }) {
               <Events key={`${symbol}:${asOf ?? chartDays[symbol] ?? ""}`} symbol={symbol} asOf={asOf ?? chartDays[symbol]} historical={!!asOf} />
             </section>
             <section data-panel="plan" aria-label="我的观察" className="panel min-w-0">
-              <h2 className="sp-panel-head">我的观察<Link className="sp-head-link" state={observationState} to={`/observations?symbol=${symbol}`}>建立观察计划<span aria-hidden="true"> →</span></Link></h2>
+              <h2 className="sp-panel-head">我的观察<Link className="sp-head-link" state={observationState} to={`/observations?symbol=${symbol}`}>建立观察条件<span aria-hidden="true"> →</span></Link></h2>
               <div className="p-3">
                 {asOf ? <p className="text-caption text-3">观察记录是当前台账，没有留存回看日那天的状态。</p>
                   : watchState === "ready" ? <ThesisPanel key={symbol} symbol={symbol} name={stockName || undefined} />

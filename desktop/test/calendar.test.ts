@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { backend } from "../src/verticals/finance/lib/backend.ts";
-import { KIND_META, dayLabel, groupByDate, type CalendarEvent } from "../src/verticals/finance/lib/calendar.ts";
+import { KIND_META, badgeOf, dayLabel, groupByDate, groupOf, type CalendarEvent } from "../src/verticals/finance/lib/calendar.ts";
 
 const read = (p: string) => readFileSync(new URL(`../src/verticals/finance/${p}`, import.meta.url), "utf8");
 const ev = (date: string, kind: CalendarEvent["kind"], title = "t"): CalendarEvent => ({ date, kind, symbol: null, name: "", title, detail: [], source: "s", fetched_at: null });
@@ -54,4 +54,19 @@ test("页面:不给建议、取不到单独列出、选择只存在本机偏好�
   assert.doesNotMatch(src, /目标价|评级|买入|卖出/);
   assert.deepEqual(navPageOf("/calendar")?.page, {to:"/calendar",label:"事件日历",icon:"CalendarDays"});
   assert.match(src, /<Link to="\/my-stocks\?tab=watch"[^>]*>自选股<\/Link>/, "空状态带去自选与持仓的自选分页");
+});
+
+test("宏观条目分三类：能对上题材的是题材催化，名单里的大事是宏观要事，其余默认不显示", () => {
+  const m = (extra: Partial<CalendarEvent>) => ({ ...ev("2026-12-09", "macro", "x"), ...extra });
+  assert.equal(groupOf(m({ themes: [{ name: "光伏", limit_up: 3 }], major: true })), "catalyst");
+  assert.equal(groupOf(m({ major: true })), "macro");
+  assert.equal(groupOf(m({})), "other");
+  assert.equal(groupOf(ev("2026-12-09", "lockup")), "company");
+  assert.equal(groupOf(ev("2026-12-09", "criterion")), "ledger");
+  assert.equal(badgeOf(m({ themes: [{ name: "光伏", limit_up: null }] })), "催化");
+  assert.equal(badgeOf(m({ major: true })), "要事");
+  assert.equal(badgeOf(ev("2026-12-09", "criterion")), "观察条件");
+  const src = read("pages/Calendar.tsx");
+  assert.match(src, /const DEFAULT_GROUPS: EventGroup\[\] = \["company", "catalyst", "macro", "ledger"\]/, "其余宏观默认收起");
+  assert.match(src, /不代表会影响股价/);
 });

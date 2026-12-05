@@ -252,11 +252,12 @@ export const FINANCE_LEDGER_KINDS: Record<string, LedgerKindDef> = {
       due: DATE,
       status: { type: "string", enum: ["pending", "met", "broken", "dropped"] },
       note: TEXT(1000),
-      /** 判定那天与判定时写的理由(事件日历页「判据回看」写入;改回待判时清掉) */
+      /** 判定那天与判定时写的理由(「观察条件」页判定或条件自动命中时写入;改回待判时清掉) */
       judged_at: DATE,
       verdict_note: TEXT(1000),
       rule: { type: "object", additionalProperties: false, required: ["metric", "operator", "value"], properties: {
-        metric: { enum: ["price", "pct", "amount_yuan"] }, operator: { enum: ["gte", "lte"] }, value: { type: "number" },
+        /** limit_up / limit_down = 触及涨停价 / 跌停价;这两种 operator、value 照填,判定时不看 value(observation_rules.ts) */
+        metric: { enum: ["price", "pct", "amount_yuan", "limit_up", "limit_down"] }, operator: { enum: ["gte", "lte"] }, value: { type: "number" },
       } },
     },
     required: ["type", "statement"],

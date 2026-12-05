@@ -18,6 +18,7 @@ import { fmtPct, tacticsApi } from "@/lib/tactics";
 import { hallApi } from "@/lib/mentorHall";
 import { api } from "@/lib/api";
 import { backend } from "@/lib/backend";
+import { groupOf } from "@/lib/calendar";
 import { glanceStage, GLANCE_STAGE_TEXT, nextWeekday } from "@/lib/glance";
 import { useShell } from "@/lib/shell";
 import { maskPrivateText } from "@/lib/privacy";
@@ -294,7 +295,7 @@ function PeopleDock({ onPick }: { onPick: () => void }) {
 
 function MineDock({ onPick }: { onPick: () => void }) {
   const hide = usePrivacyMode().on;
-  // 台账取一次：自选（顺手刷新自选缓存）和观察计划都从这里来
+  // 台账取一次：自选（顺手刷新自选缓存）和观察条件都从这里来
   const ledger = useQuery({ queryKey: queryKeys.own.any("sidebar-ledger"), queryFn: async () => { const l = backend.ledger(); await hydrateWatch(l); return l; }, staleTime: MIN5 });
   const watchCodes = useMemo(() => ledger.data ? loadWatch() : undefined, [ledger.data]);
   const watch = { ...ledger, data: watchCodes };
@@ -306,7 +307,10 @@ function MineDock({ onPick }: { onPick: () => void }) {
   const cal = useQuery({ queryKey: queryKeys.own.any("calendar", 10), queryFn: () => backend.calendar({ days: 10 }), staleTime: MIN5 });
   // 只列自选带出来的公司事件；只因持仓才出现的不放进侧栏
   const watched = new Set((cal.data?.symbols ?? []).filter(s => s.origin.includes("自选")).map(s => s.symbol));
-  const events = (cal.data?.events ?? []).filter(e => e.symbol && watched.has(e.symbol) && !["criterion", "review", "action"].includes(e.kind)).slice(0, 4);
+  // 自选的公司事件在前，再补能对上题材的催化（宏观里认出题材的会议、政策），合起来最多 4 条
+  const own = (cal.data?.events ?? []).filter(e => e.symbol && watched.has(e.symbol) && groupOf(e) === "company");
+  const catalysts = (cal.data?.events ?? []).filter(e => groupOf(e) === "catalyst");
+  const events = [...own.slice(0, 4), ...catalysts].slice(0, 4);
   return <>
     <Block title="自选" more={<Link to="/my-stocks" onClick={onPick}>{watch.data ? `全部 ${watch.data.length}` : "全部"}</Link>}>
       {watch.isError ? <Empty>没取到：{errText(watch.error)}</Empty>
@@ -317,14 +321,14 @@ function MineDock({ onPick }: { onPick: () => void }) {
             </button>; })
           : <Empty>还没有自选</Empty>}
     </Block>
-    <Block title="观察计划" more={<Link to="/observations" onClick={onPick}>{ledger.data ? `观察中 ${pending.length}` : "全部"}</Link>}>
+    <Block title="观察条件" more={<Link to="/observations" onClick={onPick}>{ledger.data ? `观察中 ${pending.length}` : "全部"}</Link>}>
       {ledger.isError ? null
         : !ledger.data ? null
         : pending.length
           ? pending.slice(0, 3).map(r => { const due = String(r.due ?? ""); const late = /^\d{4}-\d{2}-\d{2}$/.test(due) && due < today;
-              return <Link key={r.id} to={`/observations#observation-${r.id}`} onClick={onPick} className="sbd-row sbd-two">
+              return <Link key={r.id} to={late ? "/observations?due=1" : `/observations?id=${encodeURIComponent(r.id)}`} onClick={onPick} className="sbd-row sbd-two">
                 <span className="sbd-clamp">{hide ? maskPrivateText(String(r.statement ?? "")) : String(r.statement ?? "")}</span>
-                <small className={cn("num", late && "text-warn")}>{String(r.symbol ?? "未指定股票")}{due ? ` · ${due.slice(5)} 复核` : ""}{late ? " · 已过期" : ""}</small>
+                <small className={cn("num", late && "text-warn")}>{String(r.symbol ?? "未指定股票")}{due ? ` · ${due.slice(5)} 复核` : ""}{late ? " · 到期，去判定" : ""}</small>
               </Link>; })
           : <Empty>没有在观察的条件</Empty>}
     </Block>
@@ -333,9 +337,9 @@ function MineDock({ onPick }: { onPick: () => void }) {
         : !cal.data ? null
         : events.length
           ? events.map((e, i) => <Link key={`${e.date}-${e.symbol}-${i}`} to="/calendar" onClick={onPick} className="sbd-row">
-              <span className="t num">{e.date.slice(5)}</span><span className="n">{e.name} · {e.title}</span>
+              <span className="t num">{e.date.slice(5)}</span><span className="n">{e.symbol ? `${e.name} · ${e.title}` : `${e.themes?.map(t => t.name).slice(0, 2).join("、")} · ${e.title}`}</span>
             </Link>)
-          : <Empty>未来 10 天自选没有公司事件</Empty>}
+          : <Empty>未来 10 天自选没有公司事件，也没有对得上题材的催化</Empty>}
     </Block>
   </>;
 }

@@ -10,6 +10,7 @@ import { ledgerUpsert, type ServiceContext } from "../src/service.ts";
 import { listViews, runView } from "../src/views.ts";
 import {
   CN_MAX, addDays, disclosureEvents, dividendEvents, earningsEvents, eventCalendar, isCnFundOrBond, ledgerEvents, lockupEvents, macroEvents, quoteNames, reportName,
+  MACRO_THEMES_MAX, isMajorMacro, latestThemeTree, macroDict, tagMacroEvents, themeAliases,
 } from "../src/finance/events.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -94,6 +95,59 @@ test("宏观日历:来源占位的 12:02 不当成时刻,预期和前值带单�
   ]);
 });
 
+test("宏观:重大条目按国家分开的固定关键词标出;别国同名数据和 CPI 期货新闻不算", () => {
+  const out = macroEvents(env(
+    { field: "macro_event", value: "11月CPI同比", period: "2026-10-14", note: "time=2026-10-14 09:30;country=中国;importance=3" },
+    { field: "macro_event", value: "FOMC利率决策(上限)", period: "2026-10-15", note: "country=美国;importance=3" },
+    { field: "macro_event", value: "政策利率", period: "2026-10-15", note: "country=澳大利亚;importance=3" },
+    { field: "macro_event", value: "2026光伏行业年度大会12月9日至10日在四川宜宾举行", period: "2026-10-16", note: "country=中国;importance=3" },
+  ), F, T);
+  assert.deepEqual(out.map((x) => [x.title, x.major, x.themes]), [
+    ["11月CPI同比", true, []], ["FOMC利率决策(上限)", true, []], ["政策利率", false, []], ["2026光伏行业年度大会12月9日至10日在四川宜宾举行", false, []],
+  ]);
+  assert.equal(isMajorMacro("中国", "中共中央政治局会议（预计12月上旬召开）"), true);
+  assert.equal(isMajorMacro("中国", "12月一年期贷款市场报价利率(LPR)"), true);
+  assert.equal(isMajorMacro("美国", "非农就业人口变动(万人)"), true);
+  assert.equal(isMajorMacro("美国", "三季度非农生产力终值"), false);
+  assert.equal(isMajorMacro("美国", "预测平台Kalshi将推出美国CPI、核心通胀率期货"), false);
+  assert.equal(isMajorMacro("日本", "11月CPI同比"), false);
+});
+
+test("宏观题材:板块全称去后缀当别名,泛词和国名不收,涨停家数取题材树里那天的", () => {
+  assert.deepEqual(themeAliases("液冷概念"), ["液冷概念", "液冷"]);
+  assert.deepEqual(themeAliases("航天装备Ⅱ"), ["航天装备Ⅱ", "航天装备", "航天"]);
+  assert.deepEqual(themeAliases("BIPV概念(光伏建筑一体化)"), ["BIPV概念(光伏建筑一体化)", "BIPV概念", "BIPV"]);
+  assert.deepEqual(themeAliases("专用设备"), ["专用设备"]);
+  assert.deepEqual(themeAliases("贸易Ⅱ"), ["贸易Ⅱ"]);
+  const tree = [
+    { tag: "液冷服务器", limit_up: 5, highest: 3, state: null, members: [] },
+    { tag: "光伏", limit_up: 2, highest: 1, state: null, members: [] },
+    { tag: "华为概念", limit_up: 3, highest: 2, state: null, members: [] },
+  ];
+  const dict = macroDict(["液冷概念", "光伏设备", "专用设备", "贸易Ⅱ", "一般零售", "数据要素", "固态电池", "电池", "英伟达概念", "苹果概念", "博通概念", "中国"], tree);
+  const mk = (title: string, detail: string[] = []) => ({ date: "2026-10-10", kind: "macro" as const, symbol: null, name: "中国", title, detail, source: "s", fetched_at: null, themes: [], major: false });
+  const out = tagMacroEvents([
+    mk("2026AIDC液冷发展大会12月9日在北京举行"),
+    mk("2026光伏行业年度大会", ["北京时间 09:30"]),
+    mk("固态电池国家标准启动会;华为发布会"),
+    mk("11月贸易帐(亿美元)"),
+    mk("专用通道开放;中国数据"),
+    mk("英伟达、苹果、博通、华为、光伏、液冷一起开会"),
+    { ...mk("不是宏观"), kind: "action" as const, themes: undefined, major: undefined },
+  ], dict, tree);
+  assert.deepEqual(out.map((e) => e.themes), [
+    [{ name: "液冷", limit_up: null }],
+    [{ name: "光伏", limit_up: 2 }],
+    [{ name: "固态电池", limit_up: null }, { name: "华为", limit_up: 3 }],
+    [], [],
+    out[5]!.themes,
+    undefined,
+  ]);
+  assert.equal(out[5]!.themes!.length, MACRO_THEMES_MAX, "每条最多 4 个题材");
+  // 题材树没取到:题材照样配,涨停家数都是 null
+  assert.deepEqual(tagMacroEvents([mk("光伏行业年度大会")], dict, null)[0]!.themes, [{ name: "光伏", limit_up: null }]);
+});
+
 test("台账:只算没处理的;过期的单独列出;证伪条件、复核、待办各有名字", () => {
   const recs = {
     criterion: [
@@ -155,6 +209,12 @@ test("整合:来源全取不到时每一项都进 gaps,台账照常出;港股如
       assert.ok(r.gaps.some((x) => x.startsWith(g)), `缺少 gap:${g}\n${r.gaps.join("\n")}`);
     }
     assert.ok(!r.gaps.some((g) => /510300 (预约披露|限售解禁|分红送转)/.test(g)), "基金不去查股票的表");
+    assert.equal(r.catalyst_date, null, "宏观没取到就不查题材树");
+    // 题材树取不到:不报错,写一条缺口,日期为 null
+    const heat = await latestThemeTree(ctx, "2026-10-08", new AbortController().signal);
+    assert.equal(heat.date, null);
+    assert.equal(heat.tree, null);
+    assert.match(heat.gap ?? "", /^题材树:没取到.*宏观条目提到的题材不显示涨停家数$/);
     // 不传 days 用 30;macro=0 不查宏观
     const r2 = await eventCalendar(ctx, { macro: "0" }, new AbortController().signal, now);
     assert.equal(r2.window.days, 30);

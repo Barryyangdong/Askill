@@ -133,13 +133,13 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
     await page.getByRole("link",{name:/当日披露样本/}).waitFor();
     assert.deepEqual([...new Set(announcements)],[sample]);
     assert.doesNotMatch(await page.locator("main").innerText(),/98654|之后发布样本/);
-    await page.getByRole("link",{name:"建立观察计划",exact:true}).click();
+    await page.getByRole("link",{name:"建立观察条件",exact:true}).click();
     await page.waitForURL("**/observations?**");
     await page.getByLabel("观察什么").fill("核对历史样本的观察条件").catch(async (error:Error) => {
       throw new Error(`${error.message}\n${navigation.slice(-2).join("\n")}\n${(await page.locator("body").innerText()).slice(-1400)}\n${[...errors,...consoleErrors.slice(-3)].join("\n")}`);
     });
     await page.getByRole("button",{name:"确认建立观察条件"}).click();
-    await page.getByRole("link",{name:/查看刚保存的计划/}).waitFor();
+    await page.getByRole("link",{name:/查看刚保存/}).waitFor();
     await page.getByRole("link",{name:/返回题材/}).click();
     await page.waitForURL("**/shortline/themes?**");
     const returned=new URL(page.url()).searchParams;

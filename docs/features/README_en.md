@@ -38,5 +38,5 @@ The sidebar has **7 primary sections**; settings, tasks and reminders are global
 <tr><td nowrap>Stocks</td><td>Stock page (quotes, research, bull/bear debate)</td></tr>
 <tr><td nowrap>Research</td><td>Industry chains (with industry signals), library (reports and research notes)</td></tr>
 <tr><td nowrap>People</td><td>Hot-money traders, competition players</td></tr>
-<tr><td nowrap>My</td><td>My stocks, trade journal, observation plans, calendar</td></tr>
+<tr><td nowrap>My</td><td>My stocks, trade journal, observation conditions, calendar</td></tr>
 </table>

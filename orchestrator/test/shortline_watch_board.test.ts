@@ -136,7 +136,7 @@ test("昨日风向标：每个题材挑昨日最高板（至少 2 板）和首�
   assert.deepEqual(allFirst[0]!.picks.map((x) => [x.stock.code, x.roles]), [["600011", [ROLE_EARLY]], ["600010", [ROLE_EARLY]]], "全是首板时不标最高板；没有首封时间的不算最早");
   for (const p of picks) for (const x of p.picks) for (const role of x.roles) assert.doesNotMatch(role, /龙/);
 
-  const q = (price: number, pct: number, time = "20261012100000"): WQuote => ({ name: "", price, pct, amount_yuan: null, limit_up: null, quote_time: time });
+  const q = (price: number, pct: number, time = "20261012100000"): WQuote => ({ name: "", price, pct, amount_yuan: null, limit_up: null, limit_down: null, quote_time: time });
   const quotes = new Map([["600003", q(13.2, 10)], ["000002", q(9, -4)], ["300001", q(5, 3, "20261009150000")]]);
   const bars = new Map([
     ["600003", [{ date: "2026-10-07", close: 10 }, { date: "2026-10-08", close: 11 }, { date: PREV, close: 12 }, { date: DAY, close: 13.2 }]],
