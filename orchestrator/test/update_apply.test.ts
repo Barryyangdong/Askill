@@ -160,3 +160,33 @@ test("启动器经环境变量声明能接住的重启范围", async () => {
   assert.deepEqual(launcherRestart({ VRA_LAUNCHER_RESTART: "backend" }), { canRestart: true, restartScope: "backend" });
   assert.deepEqual(launcherRestart({}), { canRestart: false, restartScope: "all" });
 });
+
+test("下载失败时查 git 代理：指向本机但没开的代理写明地址和设在哪里，代理开着或没设代理仍是普通的下载失败", async t => {
+  const { repo, deps } = fixture(t);
+  // 不读开发机自己的全局 git 设置
+  const saved = { g: process.env.GIT_CONFIG_GLOBAL, s: process.env.GIT_CONFIG_NOSYSTEM };
+  process.env.GIT_CONFIG_GLOBAL = path.join(repo, "no-global"); process.env.GIT_CONFIG_NOSYSTEM = "1";
+  t.after(() => {
+    if (saved.g === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = saved.g;
+    if (saved.s === undefined) delete process.env.GIT_CONFIG_NOSYSTEM; else process.env.GIT_CONFIG_NOSYSTEM = saved.s;
+  });
+  const before = sh(repo, "rev-parse", "HEAD");
+  // 官方地址换成不存在的仓库，让下载这一步失败
+  const broken = { ...deps, repoUrl: path.join(repo, "missing.git") };
+  sh(repo, "config", "http.proxy", "127.0.0.1:7897");
+  const down = await applyUpdate({ ...broken, probe: async () => false });
+  assert.deepEqual([down.state, down.code, down.step], ["failed", "git_proxy_down", "下载"]);
+  assert.match(down.detail ?? "", /127\.0\.0\.1:7897（git 设置 http\.proxy）/);
+  assert.match(down.detail ?? "", /原版本没有改动/);
+  assert.equal(sh(repo, "rev-parse", "HEAD"), before);
+
+  assert.equal((await applyUpdate({ ...broken, probe: async () => true })).code, "fetch_failed", "代理开着：不是代理的问题");
+  sh(repo, "config", "--unset", "http.proxy");
+  assert.equal((await applyUpdate({ ...broken, probe: async () => false })).code, "fetch_failed", "没设代理");
+
+  const viaEnv = await applyUpdate({ ...broken, env: { HTTPS_PROXY: "socks5://localhost:1080" }, probe: async () => false });
+  assert.equal(viaEnv.code, "git_proxy_down");
+  assert.match(viaEnv.detail ?? "", /环境变量 HTTPS_PROXY/);
+  const remote = await applyUpdate({ ...broken, env: { HTTPS_PROXY: "http://10.0.0.2:7897" }, probe: async () => false });
+  assert.equal(remote.code, "fetch_failed", "不是本机地址的代理不下结论");
+});

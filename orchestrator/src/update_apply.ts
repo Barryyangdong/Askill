@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { REPO_SLUG } from "./brand.ts";
 import { installKind, isNewer, parseVersion, updateStatus, type UpdateDeps } from "./update_check.ts";
@@ -65,6 +66,8 @@ export interface ApplyDeps extends UpdateDeps {
   platform?: NodeJS.Platform;
   /** 测试用:改用本机的仓库;正式运行固定是官方地址 */
   repoUrl?: string;
+  /** 测试用:本机这个端口有没有程序在听(查 git 代理是不是开着) */
+  probe?: (host: string, port: number) => Promise<boolean>;
 }
 
 class UpdateRefused extends Error {
@@ -97,6 +100,34 @@ export async function updatePreflight(d: ApplyDeps): Promise<{ ok: true; from: s
 
 async function git(d: ApplyDeps, args: string[], timeoutMs = 30_000): Promise<RunResult> {
   return (d.run ?? defaultRunner)("git", args, { cwd: d.repoRoot, timeoutMs });
+}
+
+const portOpen = (host: string, port: number) => new Promise<boolean>((resolve) => {
+  const socket = net.connect({ host, port });
+  const done = (open: boolean) => { socket.destroy(); resolve(open); };
+  socket.setTimeout(1500, () => done(false));
+  socket.once("connect", () => done(true));
+  socket.once("error", () => done(false));
+});
+
+/**
+ * git 连 GitHub 用的代理指向本机、但那个端口没有程序在听:返回代理地址和它设在哪里;否则 null。
+ * 常见情形:以前开过代理软件并写进了 git 全局设置,后来软件关了,git 还一直往那个端口送。
+ * 只认本机地址(127.x / localhost / ::1):连不上就是代理没开，不会误判成网络慢。
+ */
+export async function deadGitProxy(d: ApplyDeps): Promise<{ proxy: string; source: string } | null> {
+  const configured = (await git(d, ["config", "--get-urlmatch", "http.proxy", OFFICIAL_REPO])).stdout.trim();
+  const env = d.env ?? process.env;
+  // git 的规矩:http.proxy 设置优先，没有才看环境变量
+  const fromEnv = ["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"].find((k) => env[k]?.trim());
+  const proxy = configured || (fromEnv ? env[fromEnv]!.trim() : "");
+  if (!proxy) return null;
+  let url: URL;
+  try { url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(proxy) ? proxy : `http://${proxy}`); } catch { return null; }
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  if (!url.port || !(host === "localhost" || host === "::1" || /^127\./.test(host))) return null;
+  if (await (d.probe ?? portOpen)(host, Number(url.port))) return null;
+  return { proxy, source: configured ? "git 设置 http.proxy" : `环境变量 ${fromEnv}` };
 }
 
 async function preflight(d: ApplyDeps) {
@@ -147,7 +178,14 @@ export async function applyUpdate(d: ApplyDeps, onStep: (step: string) => void =
   onStep(`正在从 GitHub 下载 ${to}…`);
   const ref = `refs/tags/${tag}`;
   const fetched = await git(d, ["fetch", "--no-tags", "--quiet", d.repoUrl ?? OFFICIAL_REPO, `+${ref}:${ref}`], 5 * 60_000);
-  if (fetched.code !== 0) return fail("fetch_failed", "从 GitHub 下载新版本失败，请检查网络后重试。原版本没有改动。", "下载");
+  if (fetched.code !== 0) {
+    const dead = await deadGitProxy(d).catch(() => null);
+    if (dead) {
+      return fail("git_proxy_down", `git 连 GitHub 要走代理 ${dead.proxy}（${dead.source}），但这个代理现在没有在运行，所以下载不了。`
+        + "打开对应的代理软件后再更新；不再用这个代理的话，删掉这条代理设置再试。原版本没有改动。", "下载");
+    }
+    return fail("fetch_failed", "从 GitHub 下载新版本失败，请检查网络后重试。原版本没有改动。", "下载");
+  }
   const target = (await git(d, ["rev-parse", `${ref}^{commit}`])).stdout.trim();
   if (!/^[0-9a-f]{40,64}$/.test(target)) return fail("fetch_failed", "下载到的版本标签看不懂，原版本没有改动。", "下载");
   const ancestor = await git(d, ["merge-base", "--is-ancestor", head, target]);
