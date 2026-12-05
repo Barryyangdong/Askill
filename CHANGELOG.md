@@ -3,6 +3,12 @@
 格式遵循 Keep a Changelog，并采用语义化版本。v1.1.3 及更早的条目保留旧版原文。
 底座（Vibe Research）此前的变化见 [Vibe Research 的 CHANGELOG](https://github.com/simonlin1212/Vibe-Research/blob/main/CHANGELOG.md)。
 
+## [2.5.1] - 2026-12-05
+
+### 新增
+
+- **联系作者**：左侧图标栏底部「设置」上方加「联系作者」，点开是作者的微信二维码；「设置 → 关于」里也有同一个入口，手机上从这里进。
+
 ## [2.5.0] - 2026-12-05
 
 这一版重做了「我的」、个股页、市场资讯和侧栏，Skill 补上旧版迁移。
