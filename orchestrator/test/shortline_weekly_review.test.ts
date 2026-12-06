@@ -248,7 +248,8 @@ test("链路:本周两天 + 上周三天;各段只看自己的证据;题材只�
 
     const sm = msg("summary");
     assert.ok(sm.includes("## 情绪走势") && sm.includes(TEXTS.verify) && !sm.includes("【资料包"));
-    assert.match(sm, /500 字以内/);
+    assert.match(sm, /300 字以内/);
+    assert.match(sm, /定性:.*\n要点:[\s\S]*看点:/, "汇总按标签逐行写:定性、要点、看点");
     assert.ok(!/```json/.test(sm), "周报不要 json 建议");
 
     // 核对:算式 50+80=130 重算通过、9+3=13 标红;编出来的编号单列;汇总段对照三段的资料包

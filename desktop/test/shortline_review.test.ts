@@ -36,7 +36,7 @@ const SAVED = {
     stage("theme", { status: "failed", error: "bad_output_format:模型没有交回可用的中文正文,已重试一次" }),
     stage("dragon_tiger", { status: "skipped", error: "资料都没取到,这一段不写:龙虎榜(按净买额排):没取到(东财超时)", evidence_count: 0 }),
     stage("leader", { text: "最高 9 板。", audit: audit({ total: 0, bound: 0, derived: 0 }) }),
-    stage("summary", { text: `今天涨停 69 只[${A}]。`, audit: audit({ total: 1, bound: 1, derived: 0 }), cited: [{ id: A, line: "limit_up_count = 69只" }] }),
+    stage("summary", { text: `定性:情绪回暖、涨停扩散\n要点:今天涨停 69 只[${A}]。\n要点:两市成交额 2023260682391.95元[${C}]。\n存疑:无`, audit: audit({ total: 1, bound: 1, derived: 0 }), cited: [{ id: A, line: "limit_up_count = 69只" }, { id: C, line: "market_amount_total = 2023260682391.95元" }] }),
   ],
   gaps: ["首板名单(按首封时间):共 57 条记录,资料包只放了前 15 条,其余 42 条没放进来"],
   conditions: [{ metric: "limit_up_count", direction: "up", reason: "如果涨停继续增加,说明情绪延续" }, { metric: "broken_rate", direction: "down", reason: "" }],
@@ -45,7 +45,7 @@ const SAVED = {
 const OLDER = { ...SAVED, id: "v1", finished_at: "2026-10-10T09:00:00.000Z", created_at: "2026-10-10T09:00:00.000Z", settled: false };
 const base = { date: "2026-10-09", sections: SECTIONS, metrics: METRICS, directions: DIRS, versions: [] as unknown[], dates: [], runs: [] as unknown[] };
 
-test("写好的复盘:汇总在前带建议,正文的证据编号换成角标、编出来的标红;数字三档、算式算错标红;没写成的写原因;缺口在下", async () => {
+test("写好的复盘:汇总当头条(定性、要点、明天看的读数),分项折叠成一行结论;数字悬停看依据、编出来的标红;核对明细和缺口收起", async () => {
   await withRenderer(async (r) => {
     const { ReviewView } = await r.load(FILE);
     const html = r.html(ReviewView, { r: { ...base, versions: [SAVED, OLDER] }, onChanged: noop });
@@ -56,27 +56,36 @@ test("写好的复盘:汇总在前带建议,正文的证据编号换成角标、
     assert.doesNotMatch(t, /还没收盘/, "默认看最新那版(已收盘)");
     const pickedOld = textOf(r.html(ReviewView, { r: { ...base, versions: [SAVED, OLDER] }, onChanged: noop, pick: "v1", onPick: noop }));
     assert.match(pickedOld, /还没收盘/, "外层传进来的选择照用(外层用同一个选择生成 Agent 上下文)");
-    // 汇总排第一,建议的读数和方向用名字写
-    assert.ok(t.indexOf("汇总") < t.indexOf("情绪 赚钱效应"));
-    assert.match(t, /AI 建议明天看这几个读数 涨停家数 上升 如果涨停继续增加,说明情绪延续 炸板率 下降 另有 1 条建议不在读数清单里,没采用 加进明日验证/);
-    assert.match(html, /bg-up\/15 text-up">上升</, "上升红");
-    assert.match(html, /bg-down\/15 text-down">下降</, "下降绿");
-    // 角标:按查看依据的序号;[A, B] 两个都认;资料包里没有的标红问号
-    assert.match(t, /涨停 69 只 \[1\] ,比昨天多 69-43=26 只。/);
-    assert.match(t, /炸板率 16\.9% \[1\] \[2\] ;另见 \[\?\] 。/);
+    // 头条:定性大字、要点编号、「存疑:无」不显示;大额金额换成万亿
+    assert.match(t, /今日定性 数字已核对 情绪回暖、涨停扩散 1 今天涨停 69 只 。 2 两市成交额 2\.02万亿元 。/);
+    assert.doesNotMatch(t, /定性:|要点:|存疑/, "标签行不原样露出;存疑写「无」不显示");
+    assert.match(html, /<h3[^>]*>情绪回暖、涨停扩散<\/h3>/);
+    assert.ok(t.indexOf("今日定性") < t.indexOf("情绪 涨停"), "汇总排第一");
+    // 明天看的读数:名字、方向、理由;按钮在下
+    assert.match(t, /明天看这几个读数 涨停家数 上升 如果涨停继续增加,说明情绪延续 炸板率 下降 另有 1 条建议不在读数清单里,没采用 加进明日验证/);
+    assert.match(html, /bg-up\/15 text-up"><svg[^]*?<\/svg>上升</, "上升红");
+    assert.match(html, /bg-down\/15 text-down"><svg[^]*?<\/svg>下降</, "下降绿");
+    // 分项:一行一句结论(旧格式取第一句),右边核对小结;正文在展开里
+    assert.match(t, /分项 · 点开看依据 全部展开/);
+    assert.match(t, /情绪 涨停 69 只,比昨天多 69-43=26 只 1 处算式对不上/, "旧格式没有「结论:」行:取第一句");
+    assert.match(t, /资金 两市成交额 19005\.4 亿元 数字已核对/);
+    // 数字悬停看依据;[A, B] 两个都认;资料包里没有的标红问号;正文不露编号原文
+    assert.match(html, /title="\[1\] limit_up_count = 69只 \(2026-10-09\) \[ev-aaaaaaaaaaaa\]" class="[^"]*decoration-dotted[^"]*">69 只</);
+    assert.match(html, /title="\[1\] limit_up_count[^"]*\n\[2\] broken_rate[^"]*" class="[^"]*">16\.9%</);
+    assert.match(html, /title="资料包里没有 ev-deadbeef0000" class="ml-px cursor-help font-semibold text-error">\?</);
     assert.doesNotMatch(t.slice(0, t.indexOf("查看依据")), /ev-aaaaaaaaaaaa/, "正文里不露出编号原文(只在查看依据里)");
-    assert.match(html, /title="limit_up_count = 69只 \(2026-10-09\) \[ev-aaaaaaaaaaaa\]"/, "角标悬停看原行");
-    assert.match(html, /title="资料包里没有 ev-deadbeef0000" class="cursor-help font-semibold text-error">\[\?\]/);
+    assert.doesNotMatch(t, /\[1\] ,比昨天/, "不再打角标");
+    // 核对明细:默认收起,内容照旧
+    assert.doesNotMatch(html, /<details open/, "核对明细、分项、缺口默认都收起");
     assert.match(t, /有 1 处算式重算对不上（算式是它自己写的）： 「4\+1=6」→ 重算应为 5\.00/);
     assert.match(t, /引了 1 个资料包里没有的证据编号/);
     assert.match(t, /数字 3 个： 2 个对得上资料包 · 1 个写了算式且重算通过 · 1 个没有交代出处\s?（不等于错，但这一档没经过核对）/);
-    assert.match(t, /查看依据（2 条） \[1\] limit_up_count = 69只 \(2026-10-09\) \[ev-aaaaaaaaaaaa\] \[2\] broken_rate/);
-    // 没写成 / 跳过:状态 + 原因(去掉错误码前缀),不显示核对
-    assert.match(t, /题材 题材事件树、首板名单 没写成 模型没有交回可用的中文正文,已重试一次/, "错误码前缀不给人看");
-    assert.match(t, /龙虎榜 上榜只数 跳过 资料都没取到,这一段不写/);
-    assert.match(t, /龙头 最高标 最高 9 板。/);
-    assert.doesNotMatch(t.slice(t.indexOf("龙头 最高标")), /数字 0 个/, "没有数字不写核对行");
-    assert.match(t, /首板名单\(按首封时间\):共 57 条记录.*来源：AI 按这一天/);
+    assert.match(t, /核对明细 · 查看依据（2 条） 有 1 处算式[^]*\[1\] limit_up_count = 69只 \(2026-10-09\) \[ev-aaaaaaaaaaaa\] \[2\] broken_rate/);
+    // 没写成 / 跳过:状态 + 原因(去掉错误码前缀)
+    assert.match(t, /题材 没写成 模型没有交回可用的中文正文,已重试一次/, "错误码前缀不给人看");
+    assert.match(t, /龙虎榜 跳过 资料都没取到,这一段不写/);
+    assert.match(t, /龙头 最高 9 板/);
+    assert.match(t, /资料缺口 1 条 · 数据来源 首板名单\(按首封时间\):共 57 条记录.*来源：AI 按这一天/);
   });
 });
 
@@ -96,7 +105,7 @@ test("这晚的条件锁了:AI 建议照样显示,不给「加进明日验证」
     const open = textOf(r.html(ReviewBody, { v, r: base, plan: { locked: false, onAdopted: noop } }));
     assert.match(open, /加进明日验证/);
     const locked = textOf(r.html(ReviewBody, { v, r: base, plan: { locked: true, onAdopted: noop } }));
-    assert.match(locked, /AI 建议明天看这几个读数 涨停家数 上升/);
+    assert.match(locked, /明天看这几个读数 涨停家数 上升/);
     assert.match(locked, /下一个交易日已开盘竞价，这晚的条件锁了，建议只作参考。/);
     assert.doesNotMatch(locked, /加进明日验证/);
   });
@@ -121,9 +130,9 @@ test("没写过 / 正在写 / 刚才那次没存下来;旧版是没收盘时写�
     assert.match(t, /正在写 2\/6 段 停止/, "写完和跳过的都算");
     assert.doesNotMatch(t, /再写一版/);
     assert.match(t, /Codex订阅版 写 · 10-10 18:43 开始/);
-    assert.match(t, /资金 两市成交额、两融 在写…/);
-    assert.match(t, /题材 题材事件树、首板名单 排队中/);
-    assert.match(t, /汇总 最重要的几点 排队中/);
+    assert.match(t, /资金 在写…/);
+    assert.match(t, /题材 排队中 题材事件树、首板名单/);
+    assert.match(t, /今日定性 排队中 汇总在最后写/, "汇总还没写:头条位置说清楚写完是什么");
     assert.doesNotMatch(t, /这一天写过/, "正在写时不显示旧版");
 
     const cancelled = { ...run, done: true, outcome: "cancelled" };
@@ -150,7 +159,7 @@ test("没写过 / 正在写 / 刚才那次没存下来;旧版是没收盘时写�
     assert.doesNotMatch(impText, /由程序核对/);
     // 条件已经直接导进「明日验证」:只剩说明、没有可点的建议,标题不再说「AI 建议」
     assert.match(impText, /明日验证 旧版这一晚的明日验证条件已经导进「明日验证」/);
-    assert.doesNotMatch(impText, /AI 建议明天看这几个读数|加进明日验证/);
+    assert.doesNotMatch(impText, /明天看这几个读数|加进明日验证/);
     assert.equal(clock("2026-10-09T23:05:00.000Z"), "10-10 07:05", "按北京时间");
     assert.equal(clock("不是时间"), "不是时间");
     assert.equal(clock(null), "");
@@ -162,6 +171,8 @@ test("加进明日验证:人写过的读数不改,满 8 条不再加;一条都�
     const { mergeConditions, reviewSummary } = await r.load(FILE);
     const have = [{ metric: "broken_rate", direction: "up", reason: "我自己写的" }];
     const conds = [{ metric: "limit_up_count", direction: "up", reason: "AI" }, { metric: "broken_rate", direction: "down", reason: "AI" }];
+    assert.equal(mergeConditions([], [{ metric: "limit_up_count", direction: "up", reason: "如果高于 69 只[ev-aaaaaaaaaaaa],说明延续" }]).items[0].reason,
+      "如果高于 69 只,说明延续", "存进明日验证前去掉证据编号");
     const m = mergeConditions(have, conds);
     assert.deepEqual(m.items, [{ metric: "broken_rate", direction: "up", reason: "我自己写的" }, { metric: "limit_up_count", direction: "up", reason: "AI" }]);
     assert.equal(m.text, "加了 1 条到「明日验证」;1 条的读数这晚已经写过,没改");

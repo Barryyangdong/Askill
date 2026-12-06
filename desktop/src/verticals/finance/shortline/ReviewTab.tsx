@@ -4,23 +4,26 @@
  *   - 数字分三档(对得上资料包 / 写了算式且重算通过 / 没有交代出处),算式算错的单独标红 —— 和多空辩论同一套;
  *   - 「查看依据」:正文里引到的每条证据原样列出;引了资料包里没有的编号,也标出来。
  * 后台一段段写,切走页面不会打断;写完自动存一版,不覆盖旧版。
+ * 版面(2026-12-07 重做,原来六张等大卡片、每个数后面一个角标、依据默认全展开,一份复盘九屏长、没有重点):
+ *   汇总段当头条 —— 一句话定性、三条要点、存疑,下面接「明天看这几个读数」;五个分项各折叠成一行一句结论,
+ *   点开看正文;核对明细(数字三档、依据原行)和资料缺口都默认收起。正文里的数悬停看依据,有问题的数标红。
  * 明日验证嵌在日报下面(2026-12 起次日验证分页也落到这一页):AI 汇总给的建议一键加进去,加完下面立刻重读。
  */
 import { parseEvidenceLine, useRegisterEvidence } from "../../../core/ai/evidence";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { JourneyLink as Link } from "@/components/JourneyLink";
-import { ClipboardCheck, FileSearch, Loader2, SquareTerminal, Square } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, ChevronRight, FileSearch, Loader2, SquareTerminal, Square } from "lucide-react";
 import { backend } from "@/lib/backend";
 import { hasLlm } from "@/lib/llm";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { cleanReason } from "./api";
-import { Section } from "./FactsPanels";
 import { safeArray } from "./format";
 import { useShortlineView } from "./useView";
 import type { Direction, PlanItem, ReviewAudit, ReviewCondition, ReviewResult, ReviewRun, ReviewStage, SavedReview, VerifyResult } from "./viewTypes";
 import { GapsAndSource, ViewSlot } from "./ViewBits";
+import { digestStage, prettyAmounts, stripCites } from "./reviewDigest";
 import { MAX_ITEMS, VERIFY_SUGGESTIONS, VerifyView, usePlanJump, verifySummary } from "./VerifyTab";
 import type { ViewTabProps } from "./WeeklyTab";
 import { Notice } from "@/components/ui/Notice";
@@ -32,6 +35,7 @@ const STATUS_TEXT: Record<ReviewStage["status"], string> = {
   pending: "排队中", running: "在写…", done: "", failed: "没写成", skipped: "跳过", cancelled: "已停止",
 };
 const DIR_TONE: Record<Direction, string> = { up: "bg-up/15 text-up", down: "bg-down/15 text-down", flat: "bg-layer text-2" };
+const DIR_ICON: Record<Direction, typeof ArrowUp> = { up: ArrowUp, down: ArrowDown, flat: ArrowRight };
 
 /** 时间按北京时间写成「10-10 18:25」;认不出就原样 */
 export function clock(iso: string | null | undefined): string {
@@ -43,33 +47,58 @@ export function clock(iso: string | null | undefined): string {
   return `${p.month}-${p.day} ${p.hour}:${p.minute}`;
 }
 
+/** 证据编号:一个或几个连写(「[ev-a]」「[ev-a, ev-b]」) */
+const CITE = /(\[(?:\s*ev-[0-9a-f]{6,}\s*[,，、]?\s*)+\])/;
+/** 证据编号前面紧挨着的那个数(连单位):悬停它看依据 */
+const TAIL_NUM = /(-?\d[\d,]*(?:\.\d+)?\s*(?:%|个百分点|万亿元|亿元|万元|万亿|亿|万|元|连板|板|只|家|个|次|条|倍|名|天)?)\s*$/;
+
 /**
- * 正文里的证据编号换成小角标:引到资料包里的按「查看依据」的序号标,编出来的标红问号。
- * AI 可能写成 [ev-a] 也可能写成 [ev-a, ev-b],两种都认。
+ * 一段文字里的证据编号不再打成 [1][2] 角标铺满全文(2026-12-07:一段 50 个角标,读不下去):
+ * 编号前面的那个数加虚下划线,悬停看依据原行;前面不是数的,留一个小圆点可悬停。
+ * 引了资料包里没有的编号:那个数标红波浪线,后面跟红色问号 —— 这是要让人看见的问题。
+ * 大额金额换成万亿 / 亿显示(prettyAmounts),原值在依据行里。
  */
-export function CitedText({ text, cited }: { text: string; cited: { id: string; line: string }[] }) {
-  const order = new Map(cited.map((c, i) => [c.id, i + 1]));
-  const lineOf = new Map(cited.map((c) => [c.id, c.line]));
+function citedNodes(text: string, order: Map<string, number>, lineOf: Map<string, string>): ReactNode[] {
+  const parts = text.split(CITE);
+  const out: ReactNode[] = [];
+  for (let j = 0; j < parts.length; j += 2) {
+    const part = prettyAmounts(parts[j] ?? "");
+    const cite = parts[j + 1];
+    if (!cite) { out.push(<Fragment key={j}>{part}</Fragment>); continue; }
+    const ids = cite.match(/ev-[0-9a-f]{6,}/g) ?? [];
+    const unknown = ids.filter((id) => !order.has(id));
+    const title = [...ids.filter((id) => order.has(id)).map((id) => `[${order.get(id)}] ${lineOf.get(id)}`), ...unknown.map((id) => `资料包里没有 ${id}`)].join("\n");
+    const m = TAIL_NUM.exec(part);
+    out.push(<Fragment key={j}>{m ? part.slice(0, m.index) : part}</Fragment>);
+    if (m) {
+      out.push(<span key={`${j}n`} title={title} className={cn("cursor-help underline underline-offset-[3px]",
+        unknown.length ? "decoration-error decoration-wavy" : "decoration-line-strong decoration-dotted")}>{m[1]}</span>);
+    }
+    if (unknown.length) out.push(<sup key={`${j}u`} title={title} className="ml-px cursor-help font-semibold text-error">?</sup>);
+    else if (!m) out.push(<span key={`${j}d`} title={title} aria-label="依据" className="ml-0.5 inline-block h-1 w-1 cursor-help rounded-full bg-current align-middle opacity-40" />);
+  }
+  return out;
+}
+
+function citeMaps(cited: { id: string; line: string }[]) {
+  return { order: new Map(cited.map((c, i) => [c.id, i + 1])), lineOf: new Map(cited.map((c) => [c.id, c.line])) };
+}
+
+/** 正文(多段):每段一个 <p>,证据编号按 citedNodes 处理 */
+export function CitedText({ text, cited, className }: { text: string; cited: { id: string; line: string }[]; className?: string }) {
+  const { order, lineOf } = citeMaps(cited);
   const paras = text.split(/\n+/).map((p) => p.trim()).filter(Boolean);
   return (
-    <div className="space-y-2 text-sm leading-relaxed">
-      {paras.map((p, i) => (
-        <p key={i}>
-          {p.split(/(\[(?:\s*ev-[0-9a-f]{6,}\s*[,，、]?\s*)+\])/).map((part, j) => {
-            if (!/^\[\s*ev-/.test(part)) return <Fragment key={j}>{part}</Fragment>;
-            const ids = part.match(/ev-[0-9a-f]{6,}/g) ?? [];
-            return (
-              <sup key={j} className="ml-0.5 space-x-0.5 text-micro">
-                {ids.map((id) => order.has(id)
-                  ? <span key={id} title={lineOf.get(id)} className="cursor-help text-1">[{order.get(id)}]</span>
-                  : <span key={id} title={`资料包里没有 ${id}`} className="cursor-help font-semibold text-error">[?]</span>)}
-              </sup>
-            );
-          })}
-        </p>
-      ))}
+    <div className={cn("space-y-2 text-body leading-relaxed", className)}>
+      {paras.map((p, i) => <p key={i}>{citedNodes(p, order, lineOf)}</p>)}
     </div>
   );
+}
+
+/** 一句话(标题、要点、折叠行上的结论):不分段 */
+function CitedLine({ text, cited }: { text: string; cited: { id: string; line: string }[] }) {
+  const { order, lineOf } = citeMaps(cited);
+  return <>{citedNodes(text, order, lineOf)}</>;
 }
 
 /** 数字核对:三档分开说;算式算错是唯一能断言「错了」的一类,要显眼。「没有交代出处」不等于错 */
@@ -77,7 +106,7 @@ export function AuditLine({ a, unknown }: { a?: ReviewAudit; unknown: string[] }
   const bad = safeArray<ReviewAudit["bad_math"][number]>(a?.bad_math);
   if (!a && !unknown.length) return null;
   return (
-    <div className="mt-3 space-y-1.5 border-t border-line pt-2 text-micro">
+    <div className="space-y-1.5 text-micro">
       {bad.length > 0 && (
         <div className="rounded bg-error/[0.07] p-2">
           <Notice tone="error" className="font-semibold text-1">有 {bad.length} 处算式重算对不上（算式是它自己写的）：</Notice>
@@ -89,7 +118,7 @@ export function AuditLine({ a, unknown }: { a?: ReviewAudit; unknown: string[] }
         </div>
       )}
       {unknown.length > 0 && (
-        <Notice tone="error" className="font-semibold text-1">引了 {unknown.length} 个资料包里没有的证据编号（正文里标成问号），那几处说法没有出处。</Notice>
+        <Notice tone="error" className="font-semibold text-1">引了 {unknown.length} 个资料包里没有的证据编号（正文里标成红色问号），那几处说法没有出处。</Notice>
       )}
       {a && a.total > 0 && (
         <p className="text-3">
@@ -103,44 +132,183 @@ export function AuditLine({ a, unknown }: { a?: ReviewAudit; unknown: string[] }
   );
 }
 
-function Evidence({ cited }: { cited: { id: string; line: string }[] }) {
-  if (!cited.length) return null;
+/** 折叠行右边的核对小结:有问题才用颜色,没问题只是一行灰字 */
+export function CheckBadge({ s }: { s: ReviewStage }) {
+  const bad = safeArray(s.audit?.bad_math).length;
+  const unknown = safeArray<string>(s.unknown_cites).length;
+  const loose = s.audit?.loose ?? 0;
+  const total = s.audit?.total ?? 0;
+  const [tone, text] = bad ? ["text-error", `${bad} 处算式对不上`]
+    : unknown ? ["text-error", `${unknown} 处编号没出处`]
+    : loose ? ["text-warn", `${loose} 个数没出处`]
+    : total ? ["text-3", "数字已核对"] : ["", ""];
+  if (!text) return null;
+  return <span className={cn("num shrink-0 whitespace-nowrap text-micro", tone)}>{text}</span>;
+}
+
+/** 核对明细:数字三档 + 引到的依据原行。默认收起 —— 要核对的人自己点开 */
+function CheckDetails({ s }: { s: ReviewStage }) {
+  const cited = safeArray<{ id: string; line: string }>(s.cited);
+  const unknown = safeArray<string>(s.unknown_cites);
+  if (!cited.length && !s.audit?.total && !unknown.length && !safeArray(s.audit?.bad_math).length) return null;
   return (
-    <details open className="mt-2 text-micro">
-      <summary className="inline-flex cursor-pointer items-center gap-1 text-2 hover:text-1"><FileSearch className="h-3.5 w-3.5" /> 查看依据（{cited.length} 条）</summary>
-      <ol className="mt-1.5 space-y-1 font-mono leading-relaxed text-3">
-        {cited.map((c, i) => <li key={c.id} className="break-all"><span className="text-1">[{i + 1}]</span> {c.line}</li>)}
-      </ol>
+    <details className="mt-3 text-micro">
+      <summary className="inline-flex cursor-pointer items-center gap-1 text-3 hover:text-1"><FileSearch className="h-3.5 w-3.5" /> 核对明细 · 查看依据（{cited.length} 条）</summary>
+      <div className="mt-2 space-y-2 border-l border-line pl-3">
+        <AuditLine a={s.audit} unknown={unknown} />
+        {cited.length > 0 && (
+          <ol className="space-y-1 font-mono leading-relaxed text-3">
+            {cited.map((c, i) => <li key={c.id} className="break-all"><span className="text-1">[{i + 1}]</span> {c.line}</li>)}
+          </ol>
+        )}
+      </div>
     </details>
   );
 }
 
-export function StageCard({ s, wide, children }: { s: ReviewStage; wide?: boolean; children?: ReactNode }) {
-  const cited = safeArray<{ id: string; line: string }>(s.cited);
-  const unknown = safeArray<string>(s.unknown_cites);
-  // 骨架接线：把「查看依据」登记给 AI 侧栏，回答里同一个证据编号悬停能看到这一行
-  useRegisterEvidence(cited.map((c) => parseEvidenceLine(c.id, c.line)));
+function StatusChip({ s }: { s: ReviewStage }) {
+  if (s.status === "done") return null;
   return (
-    <div className={cn("glass p-4", wide && "md:col-span-2")}>
-      <div className="mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <h3 className="text-body font-semibold text-1">{s.label}</h3>
-        <span className="text-micro text-3">{s.desc}</span>
-        {s.status !== "done" && (
-          <span className={cn("rounded-xs px-1.5 py-0.5 text-micro font-medium",
-            s.status === "failed" ? "border border-error/50 text-error" : s.status === "running" ? "bg-selected text-1" : "bg-layer text-3")}>
-            {s.status === "running" && <Loader2 className="mr-0.5 inline h-3 w-3 animate-spin" />}{STATUS_TEXT[s.status]}
-          </span>
-        )}
+    <span className={cn("inline-flex shrink-0 items-center rounded-xs px-1.5 py-0.5 text-micro font-medium",
+      s.status === "failed" ? "border border-error/50 text-error" : s.status === "running" ? "bg-selected text-1" : "bg-layer text-3")}>
+      {s.status === "running" && <Loader2 className="mr-0.5 inline h-3 w-3 animate-spin" />}{STATUS_TEXT[s.status]}
+    </span>
+  );
+}
+
+/** 没写成 / 跳过的原因(去掉错误码前缀) */
+const stageReason = (s: ReviewStage) => s.error && s.status !== "pending" && s.status !== "running" ? cleanReason(s.error) : "";
+
+/**
+ * 汇总段 = 整份复盘的头条:定性一句话(大字)、要点 3 条、存疑一句,下面接明天看什么。
+ * 旧版没有这几行:定性从第一句取,原文放在下面。
+ */
+export function Verdict({ s, label, children }: { s: ReviewStage; label: string; children?: ReactNode }) {
+  const cited = safeArray<{ id: string; line: string }>(s.cited);
+  useRegisterEvidence(cited.map((c) => parseEvidenceLine(c.id, c.line)));
+  const d = s.status === "done" ? digestStage(s.text) : null;
+  return (
+    <section aria-label={label} className="panel p-5">
+      <div className="flex items-center gap-2 text-caption text-3">
+        <span className="font-medium">{label}</span>
+        <StatusChip s={s} />
+        <span className="flex-1" />
+        {d && <CheckBadge s={s} />}
       </div>
-      {s.status === "done"
-        ? <CitedText text={s.text} cited={cited} />
-        : s.error && s.status !== "pending" && s.status !== "running"
-          ? <p className="err-icon text-caption text-2">{cleanReason(s.error)}</p>
-          : null}
-      {s.status === "done" && <AuditLine a={s.audit} unknown={unknown} />}
-      {s.status === "done" && <Evidence cited={cited} />}
+      {d ? (
+        <>
+          <h3 className="mt-1.5 text-page font-semibold text-1"><CitedLine text={d.headline} cited={cited} /></h3>
+          {d.points.length > 0 && (
+            <ol className="mt-3 space-y-1.5">
+              {d.points.map((p, i) => (
+                <li key={i} className="flex gap-2.5 text-body leading-relaxed text-1">
+                  <span className="num w-3 shrink-0 pt-px text-caption text-3">{i + 1}</span>
+                  <span className="min-w-0"><CitedLine text={p} cited={cited} /></span>
+                </li>
+              ))}
+            </ol>
+          )}
+          {d.body && <CitedText text={d.body} cited={cited} className="mt-3 text-2" />}
+          {d.watch.length > 0 && (
+            <div className="mt-4">
+              <p className="mb-1.5 text-caption font-medium text-3">接下来看什么</p>
+              <ul className="space-y-1">
+                {d.watch.map((w, i) => <li key={i} className="flex gap-2.5 text-body text-1"><ArrowRight className="mt-1 h-3 w-3 shrink-0 text-3" aria-hidden="true" /><span className="min-w-0"><CitedLine text={w} cited={cited} /></span></li>)}
+              </ul>
+            </div>
+          )}
+          {d.doubt && (
+            <p className="mt-3 flex gap-2 text-caption leading-relaxed text-2">
+              <span className="shrink-0 font-medium text-warn">存疑</span>
+              <span className="min-w-0"><CitedLine text={d.doubt} cited={cited} /></span>
+            </p>
+          )}
+          <CheckDetails s={s} />
+        </>
+      ) : (
+        <p className={cn("mt-1.5 text-body", s.status === "failed" ? "err-icon text-2" : "text-3")}>
+          {stageReason(s) || (s.status === "running" ? "前面几段写完了，正在汇总成今天的定性。" : "汇总在最后写：前面几段写完后，这里是一句话定性、几条要点和明天要看的读数。")}
+        </p>
+      )}
       {children}
+    </section>
+  );
+}
+
+/** 分项的一行:左边名字,中间一句结论,右边核对小结;点开看正文和依据 */
+export function StageRow({ s, open = false }: { s: ReviewStage; open?: boolean }) {
+  const cited = safeArray<{ id: string; line: string }>(s.cited);
+  useRegisterEvidence(cited.map((c) => parseEvidenceLine(c.id, c.line)));
+  const d = s.status === "done" ? digestStage(s.text) : null;
+  const name = <span title={s.desc} className="w-14 shrink-0 text-body font-medium text-1">{s.label}</span>;
+  if (!d) {
+    const why = stageReason(s);
+    return (
+      <div className="flex items-center gap-3 px-4 py-3">
+        {name}
+        <StatusChip s={s} />
+        <span className={cn("min-w-0 flex-1 truncate text-caption", s.status === "failed" ? "err-icon text-2" : "text-3")}>{why || (s.status === "pending" ? s.desc : "")}</span>
+      </div>
+    );
+  }
+  return (
+    <details open={open} className="group">
+      <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 transition-colors hover:bg-layer [&::-webkit-details-marker]:hidden">
+        {name}
+        <span className="min-w-0 flex-1 truncate text-body text-1 group-open:whitespace-normal"><CitedLine text={d.headline} cited={cited} /></span>
+        <CheckBadge s={s} />
+        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-3 transition-transform group-open:rotate-90" aria-hidden="true" />
+      </summary>
+      <div className="px-4 pb-4 sm:pl-[5.25rem]">
+        {d.body ? <CitedText text={d.body} cited={cited} className="text-2" /> : null}
+        <CheckDetails s={s} />
+      </div>
+    </details>
+  );
+}
+
+/**
+ * 一份分段 AI 稿的版面(日报、周报共用):汇总在最上面当头条,分项折叠成一行一句结论,缺口收在最下面。
+ * 读的顺序就是用的顺序:先知道今天怎么样 → 明天看什么 → 想追问哪一项再点开。
+ */
+export function ReportLayout({ stages, verdictLabel, conditions, gaps, source }: {
+  stages: ReviewStage[]; verdictLabel: string; conditions?: ReactNode; gaps: string[]; source: string;
+}) {
+  const summary = stages.find((s) => s.id === "summary");
+  const parts = stages.filter((s) => s.id !== "summary");
+  const [allOpen, setAllOpen] = useState(false);
+  const openable = parts.some((s) => s.status === "done");
+  return (
+    <div className="space-y-4">
+      {summary && <Verdict s={summary} label={verdictLabel}>{conditions}</Verdict>}
+      {parts.length > 0 && (
+        <section aria-label="分项">
+          <div className="mb-1.5 flex items-center justify-between px-1">
+            <h3 className="text-caption font-medium text-3">分项 · 点开看依据</h3>
+            {openable && (
+              <button type="button" onClick={() => setAllOpen((x) => !x)} className="text-caption text-3 transition-colors hover:text-1">
+                {allOpen ? "全部收起" : "全部展开"}
+              </button>
+            )}
+          </div>
+          <div className="panel divide-y divide-line overflow-hidden p-0">
+            {parts.map((s) => <StageRow key={`${s.id}-${allOpen ? 1 : 0}`} s={s} open={allOpen} />)}
+          </div>
+        </section>
+      )}
+      <GapsFold gaps={gaps} source={source} />
     </div>
+  );
+}
+
+/** 资料缺口和来源:收起来,写明几条;要核对的人点开 */
+function GapsFold({ gaps, source }: { gaps: string[]; source: string }) {
+  if (!gaps.length) return <GapsAndSource gaps={[]} source={source} />;
+  return (
+    <details className="px-1 text-micro">
+      <summary className="cursor-pointer text-3 hover:text-1">资料缺口 {gaps.length} 条 · 数据来源</summary>
+      <div className="mt-2"><GapsAndSource gaps={gaps} source={source} /></div>
+    </details>
   );
 }
 
@@ -148,6 +316,7 @@ type Draft = { metric: string; direction: Direction; reason: string };
 /**
  * 把 AI 的建议并进这晚已写的条件:已写过的读数不改(人写的优先),满 MAX_ITEMS 条就不再加。
  * 返回要整晚保存的条件(null = 一条都没加,不用存)和一句给人看的结果。
+ * AI 理由里的证据编号去掉再存:明日验证是人看、人改的条件,编号只会是一串看不懂的字。
  */
 export function mergeConditions(have: Pick<PlanItem, "metric" | "direction" | "reason">[], conds: ReviewCondition[]): { items: Draft[] | null; text: string } {
   const used = new Set(have.map((x) => x.metric));
@@ -158,7 +327,7 @@ export function mergeConditions(have: Pick<PlanItem, "metric" | "direction" | "r
   if (conds.length - fresh.length) parts.push(`${conds.length - fresh.length} 条的读数这晚已经写过,没改`);
   if (fresh.length - take.length) parts.push(`${fresh.length - take.length} 条超出 ${MAX_ITEMS} 条上限没加`);
   return {
-    items: take.length ? [...have.map((x) => ({ metric: x.metric, direction: x.direction, reason: x.reason ?? "" })), ...take.map((c) => ({ metric: c.metric, direction: c.direction, reason: c.reason }))] : null,
+    items: take.length ? [...have.map((x) => ({ metric: x.metric, direction: x.direction, reason: x.reason ?? "" })), ...take.map((c) => ({ metric: c.metric, direction: c.direction, reason: prettyAmounts(stripCites(c.reason)) }))] : null,
     text: parts.join(";"),
   };
 }
@@ -188,27 +357,32 @@ export function Conditions({ date, conds, note, metrics, directions, locked = fa
     } finally { setBusy(false); }
   };
   return (
-    <div className="mt-3 rounded bg-layer p-3">
-      <p className="mb-2 flex items-center gap-1.5 text-caption font-semibold text-1"><ClipboardCheck className="h-3.5 w-3.5 text-3" /> {conds.length ? "AI 建议明天看这几个读数" : "明日验证"}</p>
+    <div className="mt-5 border-t border-line pt-4">
+      <p className="mb-2 text-caption font-medium text-3">{conds.length ? "明天看这几个读数" : "明日验证"}</p>
       {conds.length > 0 && (
-        <ul className="space-y-1.5">
-          {conds.map((c) => (
-            <li key={c.metric} className="flex flex-wrap items-center gap-1.5 text-caption">
-              <span className="font-medium text-1">{label(c.metric)}</span>
-              <span className={cn("rounded-xs px-1.5 py-0.5 text-micro font-medium", DIR_TONE[c.direction])}>{dirLabel(c.direction)}</span>
-              {c.reason && <span className="text-2">{c.reason}</span>}
-            </li>
-          ))}
+        <ul className="grid gap-2 sm:grid-cols-2">
+          {conds.map((c) => {
+            const Icon = DIR_ICON[c.direction];
+            return (
+              <li key={c.metric} className="rounded bg-layer px-3 py-2.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-body font-medium text-1">{label(c.metric)}</span>
+                  <span className={cn("inline-flex items-center gap-0.5 rounded-xs px-1.5 py-0.5 text-micro font-medium", DIR_TONE[c.direction])}><Icon className="h-3 w-3" aria-hidden="true" />{dirLabel(c.direction)}</span>
+                </div>
+                {c.reason && <p className="mt-1 text-caption leading-relaxed text-2">{prettyAmounts(stripCites(c.reason))}</p>}
+              </li>
+            );
+          })}
         </ul>
       )}
-      {note && <p className="mt-1.5 text-micro text-3">{note}</p>}
+      {note && <p className="mt-2 text-micro text-3">{note}</p>}
       {conds.length > 0 && locked && <p className="mt-2 text-micro text-3">下一个交易日已开盘竞价，这晚的条件锁了，建议只作参考。</p>}
       {conds.length > 0 && !locked && (
-        <div className="mt-2 flex flex-wrap items-center gap-2">
+        <div className="mt-3 flex flex-wrap items-center gap-2">
           <Button size="sm" variant="secondary" onClick={adopt} disabled={busy}>
             {busy ? "加入中…" : "加进明日验证"}
           </Button>
-          <span className="text-micro text-3">加进去的条件下一个交易日收盘后自动对账；在下面「明日验证」里改。</span>
+          <span className="text-micro text-3">下一个交易日收盘后自动对账，在下面「明日验证」里改。</span>
           {msg && <span role="status" className={cn("text-caption", msg.ok ? "text-2" : "err-icon text-error")}>{msg.text}</span>}
         </div>
       )}
@@ -227,25 +401,17 @@ export interface PlanLink { locked: boolean; onAdopted: () => void }
 
 export function ReviewBody({ v, r, plan }: { v: Shown; r: ReviewResult; plan?: PlanLink }) {
   const summary = v.stages.find((s) => s.id === "summary");
-  const parts = v.stages.filter((s) => s.id !== "summary");
   return (
     <div className="space-y-3">
       <p className="text-micro text-3">{[v.ai && `${v.ai} 写`, v.when].filter(Boolean).join(" · ")}</p>
       {v.settled === false && (
         <p role="status" className="warn-icon text-caption text-warn">写的时候 {v.date} 还没收盘，里面的数字后来可能变了；收盘后可以再写一版。</p>
       )}
-      <div className="grid gap-3 md:grid-cols-2">
-        {summary && (
-          <StageCard s={summary} wide>
-            {summary.status === "done" && (
-              <Conditions date={v.date} conds={safeArray<ReviewCondition>(v.conditions)} note={v.conditions_note} metrics={safeArray(r.metrics)} directions={safeArray(r.directions)}
-                locked={plan?.locked} onAdopted={plan?.onAdopted} />
-            )}
-          </StageCard>
-        )}
-        {parts.map((s) => <StageCard key={s.id} s={s} />)}
-      </div>
-      <GapsAndSource gaps={safeArray<string>(v.gaps)} source={v.imported ? IMPORTED_SOURCE : SOURCE} />
+      <ReportLayout stages={v.stages} verdictLabel="今日定性" gaps={safeArray<string>(v.gaps)} source={v.imported ? IMPORTED_SOURCE : SOURCE}
+        conditions={summary?.status === "done" ? (
+          <Conditions date={v.date} conds={safeArray<ReviewCondition>(v.conditions)} note={v.conditions_note} metrics={safeArray(r.metrics)} directions={safeArray(r.directions)}
+            locked={plan?.locked} onAdopted={plan?.onAdopted} />
+        ) : undefined} />
     </div>
   );
 }
@@ -294,12 +460,14 @@ export function useRunActions(start: () => Promise<unknown>, stop: () => Promise
   };
 }
 
-export function RunControls({ running, startLabel, startIcon, a, date, noun, lastUnsaved }: {
+export function RunControls({ running, startLabel, startIcon, a, date, noun, lastUnsaved, extra }: {
   running: ReviewRun | null; startLabel: string; startIcon: ReactNode; date: string; noun: string; lastUnsaved: string | null;
   a: ReturnType<typeof useRunActions>;
+  /** 和按钮同一行、靠右的东西(版本条) */
+  extra?: ReactNode;
 }) {
   return (
-    <>
+    <div>
       <div className="flex flex-wrap items-center gap-2">
         {running ? (
           <>
@@ -312,6 +480,7 @@ export function RunControls({ running, startLabel, startIcon, a, date, noun, las
         ) : (
           <Button variant="primary" onClick={a.start} disabled={a.busy} loading={a.busy} icon={startIcon}>{startLabel}</Button>
         )}
+        {extra && <div className="ml-auto min-w-0">{extra}</div>}
       </div>
       {a.needConfig && (
         <div className="mt-3 text-body text-2 alert-warn">
@@ -320,7 +489,7 @@ export function RunControls({ running, startLabel, startIcon, a, date, noun, las
       )}
       {a.err && <p role="alert" className="mt-3 text-caption text-error err-icon">{a.err}</p>}
       {!running && lastUnsaved && <p role="status" className="mt-2 text-caption text-warn">{lastUnsaved}</p>}
-    </>
+    </div>
   );
 }
 
@@ -353,22 +522,17 @@ export function ReviewView({ r, onChanged, pick: pickProp, onPick, plan }: { r: 
   const { running, saved: shown } = shownReview(r, pick);
   const a = useRunActions(() => backend.shortlineReviewStart(r.date), () => running ? backend.shortlineReviewCancel(running.id) : Promise.resolve(), () => setPick(null), onChanged);
 
+  const startLabel = versions.length ? "再写一版" : `让 AI 复盘 ${r.date}`;
   return (
-    <div className="space-y-3">
-      <Section icon={SquareTerminal} title="AI 复盘"
-        hint="情绪、资金、题材、龙虎榜、龙头五段各看自己那几块数据、各用一个新对话写，最后汇总并给明日验证提建议。写完程序逐个核对数字和证据编号。每次写完存一版，不覆盖旧版；写一次要几分钟，可以切去别的页面。">
-        <RunControls running={running} a={a} date={r.date} noun="复盘" lastUnsaved={lastUnsaved} startIcon={<SquareTerminal />}
-          startLabel={versions.length ? "再写一版" : `让 AI 复盘 ${r.date}`} />
-      </Section>
+    <div className="space-y-4">
+      <RunControls running={running} a={a} date={r.date} noun="复盘" lastUnsaved={lastUnsaved} startIcon={<SquareTerminal />} startLabel={startLabel}
+        extra={!running && shown ? (
+          <VersionBar versions={versions} shownId={shown.id} onPick={setPick} label="复盘版本" lead={`这一天写过 ${versions.length} 版：`}
+            text={(x) => clock(x.finished_at || x.created_at)} />
+        ) : undefined} />
 
       {running ? <ReviewBody v={fromRun(running)} r={r} plan={plan} />
-        : shown ? (
-          <>
-            <VersionBar versions={versions} shownId={shown.id} onPick={setPick} label="复盘版本" lead={`这一天写过 ${versions.length} 版：`}
-              text={(x) => clock(x.finished_at || x.created_at)} />
-            <ReviewBody v={fromSaved(shown)} r={r} plan={plan} />
-          </>
-        )
+        : shown ? <ReviewBody v={fromSaved(shown)} r={r} plan={plan} />
         : <ReviewStart date={r.date} />}
     </div>
   );
@@ -393,9 +557,9 @@ function ReviewStart({ date }: { date: string }) {
     <div className="panel p-4 text-body">
       <p className="font-medium text-1">{date} 还没写过 AI 复盘。</p>
       <ol className="mt-2 list-decimal space-y-1 pl-5 text-caption text-2">
-        <li>点上面「让 AI 复盘」：情绪、资金、题材、龙虎榜、龙头五段各看自己那几块数据，最后汇总。</li>
-        <li>写完程序逐个核对数字和证据编号，对不上的标出来；每次写完存一版，不覆盖旧版。</li>
-        <li>汇总给的明日验证建议可以一键加进下面的「明日验证」，下一个交易日收盘后自动对账。</li>
+        <li>点上面「让 AI 复盘」：先给一句话定性和三条要点，再分情绪、资金、题材、龙虎榜、龙头五项各一句结论。</li>
+        <li>汇总给出明天要看的几个读数，可以一键加进下面的「明日验证」，下一个交易日收盘后自动对账。</li>
+        <li>每个数字由程序对照资料包核对，悬停能看依据；写一次要几分钟，可以切去别的页面，每次存一版不覆盖旧版。</li>
       </ol>
     </div>
   );

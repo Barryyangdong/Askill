@@ -306,6 +306,11 @@ test("链路:各段只看自己的证据;之后的数不进;只给当天的来�
     assert.doesNotMatch(sum, /没写成,别当它们不存在】/, "没有真没写成的段");
     assert.match(sum, /每段只看到自己那几块数据/);
     assert.ok(!sum.includes("【资料包"), "汇总不再给资料包");
+    // 先结论后依据:分项第一行「结论:」;汇总按「定性 / 要点 / 存疑」逐行写(页面拿这几行做层级),金额换成亿 / 万亿
+    assert.match(msg("sentiment"), /第一行写「结论:」/);
+    assert.doesNotMatch(msg("sentiment"), /定性:/);
+    assert.match(sum, /\n定性:.*\n要点:[\s\S]*\n存疑:/);
+    assert.match(sum, /金额换成亿元或万亿元/);
     assert.equal(new Set(turn.seen.map((x) => x.session)).size, turn.seen.length, "每段一个新会话");
 
     const s = Object.fromEntries(r.stages.map((x) => [x.id, x]));

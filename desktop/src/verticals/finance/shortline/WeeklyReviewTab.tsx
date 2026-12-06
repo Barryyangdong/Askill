@@ -12,12 +12,11 @@ import { hideIf } from "@/lib/privacy";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { cleanReason } from "./api";
-import { Section } from "./FactsPanels";
 import { safeArray } from "./format";
-import { POLL_MS, RunControls, StageCard, VersionBar, clock, unsavedNote, useRunActions } from "./ReviewTab";
+import { POLL_MS, ReportLayout, RunControls, VersionBar, clock, unsavedNote, useRunActions } from "./ReviewTab";
 import { useShortlineView } from "./useView";
 import type { ReviewRun, ReviewStage, SavedWeekly, WeeklyReviewResult } from "./viewTypes";
-import { GapsAndSource, ViewSlot } from "./ViewBits";
+import { ViewSlot } from "./ViewBits";
 import type { ViewTabProps } from "./WeeklyTab";
 
 const STATUS_TEXT: Record<ReviewStage["status"], string> = { pending: "排队中", running: "在写…", done: "", failed: "没写成", skipped: "跳过", cancelled: "已停止" };
@@ -104,8 +103,6 @@ function useJournalOnce(): JournalView | null {
 type Shown = { date: string; settled: boolean | null; ai: string; gaps: string[]; stages: ReviewStage[]; when: string; days: string[] };
 
 export function WeeklyBody({ v }: { v: Shown }) {
-  const summary = v.stages.find((s) => s.id === "summary");
-  const parts = v.stages.filter((s) => s.id !== "summary");
   return (
     <div className="space-y-3">
       <p className="text-micro text-3">
@@ -114,11 +111,8 @@ export function WeeklyBody({ v }: { v: Shown }) {
       {v.settled === false && (
         <p role="status" className="warn-icon text-caption text-warn">写的时候 {v.date} 还没收盘，那天的数字后来可能变了；收盘后可以再写一版。</p>
       )}
-      <div className="grid gap-3 md:grid-cols-2">
-        {summary && <StageCard s={summary} wide />}
-        {parts.map((s) => <StageCard key={s.id} s={s} />)}
-      </div>
-      <GapsAndSource gaps={safeArray<string>(v.gaps)} source="AI 按这一周每天的情绪读数、题材、最高标和明日验证对账写（和其余分页同源）；数字和证据编号由程序核对。不含个人交易" />
+      <ReportLayout stages={v.stages} verdictLabel="本周定性" gaps={safeArray<string>(v.gaps)}
+        source="AI 按这一周每天的情绪读数、题材、最高标和明日验证对账写（和其余分页同源）；数字和证据编号由程序核对。不含个人交易" />
     </div>
   );
 }
@@ -145,23 +139,19 @@ export function WeeklyReviewView({ r, onChanged, myWeek, pick: pickProp, onPick 
   const a = useRunActions(() => backend.shortlineWeeklyReviewStart(r.date), () => running ? backend.shortlineWeeklyReviewCancel(running.id) : Promise.resolve(), () => setPick(null), onChanged);
 
   return (
-    <div className="space-y-3">
-      <Section icon={NotebookPen} title="AI 周报"
-        hint={`写 ${r.week_start} 起这一周（到 ${r.date} 为止）：情绪走势、题材轮动、明日验证回看三段各看自己那几块数据、各用一个新对话写，最后汇总并写下周看什么。写完程序逐个核对数字和证据编号。同一周写的几版都存着；写一次要几分钟，可以切去别的页面。`}>
-        <RunControls running={running} a={a} date={r.date} noun="周报" lastUnsaved={lastUnsaved} startIcon={<NotebookPen />}
-          startLabel={versions.length ? "再写一版" : `让 AI 写 ${md(r.week_start)} 这一周的周报`} />
-      </Section>
+    <div className="space-y-4">
+      <RunControls running={running} a={a} date={r.date} noun="周报" lastUnsaved={lastUnsaved} startIcon={<NotebookPen />}
+        startLabel={versions.length ? "再写一版" : `让 AI 写 ${md(r.week_start)} 这一周的周报`}
+        extra={!running && shown ? (
+          <VersionBar versions={versions} shownId={shown.id} onPick={setPick} label="周报版本" lead={`这一周写过 ${versions.length} 版：`}
+            text={(x) => `截至 ${md(x.date)} · ${clock(x.finished_at || x.created_at)}`} />
+        ) : undefined} />
+      <p className="text-micro text-3">写 {r.week_start} 起这一周（到 {r.date} 为止）：情绪走势、题材轮动、明日验证回看三项，最后汇总成一句定性和下周看点。</p>
 
       {myWeek}
 
       {running ? <WeeklyBody v={fromRun(running, [])} />
-        : shown ? (
-          <>
-            <VersionBar versions={versions} shownId={shown.id} onPick={setPick} label="周报版本" lead={`这一周写过 ${versions.length} 版：`}
-              text={(x) => `截至 ${md(x.date)} · ${clock(x.finished_at || x.created_at)}`} />
-            <WeeklyBody v={fromSaved(shown)} />
-          </>
-        )
+        : shown ? <WeeklyBody v={fromSaved(shown)} />
         : <p className="panel p-6 text-body text-3">{r.week_start} 起这一周还没写过 AI 周报。</p>}
     </div>
   );
