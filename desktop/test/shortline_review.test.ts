@@ -63,8 +63,8 @@ test("写好的复盘:汇总当头条(定性、要点、明天看的读数),分�
     assert.ok(t.indexOf("今日定性") < t.indexOf("情绪 涨停"), "汇总排第一");
     // 明天看的读数:名字、方向、理由;按钮在下
     assert.match(t, /明天看这几个读数 涨停家数 上升 如果涨停继续增加,说明情绪延续 炸板率 下降 另有 1 条建议不在读数清单里,没采用 加进明日验证/);
-    assert.match(html, /bg-up\/15 text-up"><svg[^]*?<\/svg>上升</, "上升红");
-    assert.match(html, /bg-down\/15 text-down"><svg[^]*?<\/svg>下降</, "下降绿");
+    assert.match(html, /bg-up\/15 text-up"><svg[\s\S]*?<\/svg>上升</, "上升红");
+    assert.match(html, /bg-down\/15 text-down"><svg[\s\S]*?<\/svg>下降</, "下降绿");
     // 分项:一行一句结论(旧格式取第一句),右边核对小结;正文在展开里
     assert.match(t, /分项 · 点开看依据 全部展开/);
     assert.match(t, /情绪 涨停 69 只,比昨天多 69-43=26 只 1 处算式对不上/, "旧格式没有「结论:」行:取第一句");
@@ -80,7 +80,7 @@ test("写好的复盘:汇总当头条(定性、要点、明天看的读数),分�
     assert.match(t, /有 1 处算式重算对不上（算式是它自己写的）： 「4\+1=6」→ 重算应为 5\.00/);
     assert.match(t, /引了 1 个资料包里没有的证据编号/);
     assert.match(t, /数字 3 个： 2 个对得上资料包 · 1 个写了算式且重算通过 · 1 个没有交代出处\s?（不等于错，但这一档没经过核对）/);
-    assert.match(t, /核对明细 · 查看依据（2 条） 有 1 处算式[^]*\[1\] limit_up_count = 69只 \(2026-10-09\) \[ev-aaaaaaaaaaaa\] \[2\] broken_rate/);
+    assert.match(t, /核对明细 · 查看依据（2 条） 有 1 处算式[\s\S]*\[1\] limit_up_count = 69只 \(2026-10-09\) \[ev-aaaaaaaaaaaa\] \[2\] broken_rate/);
     // 没写成 / 跳过:状态 + 原因(去掉错误码前缀)
     assert.match(t, /题材 没写成 模型没有交回可用的中文正文,已重试一次/, "错误码前缀不给人看");
     assert.match(t, /龙虎榜 跳过 资料都没取到,这一段不写/);
@@ -95,6 +95,34 @@ test("日报页:AI 复盘在上,明日验证嵌在下面,两份各自加载", as
     const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
     const t = textOf(r.html(() => createElement(AiPageProvider, {}, createElement(ReviewTab, { day: "2026-10-09", refreshNonce: 0, onBusy: noop })), {}));
     assert.match(t, /AI 复盘加载中… .*明日验证 明日验证加载中…/);
+  });
+});
+
+test("新版分段(情绪周期 / 主线 / 龙头与空间 / 资金):汇总头条下面接回看昨晚和我的自选,标签行不露出", async () => {
+  await withRenderer(async (r) => {
+    const { ReviewBody } = await r.load(FILE);
+    const st = (id: string, label: string, extra: Record<string, unknown>) => ({ id, label, desc: "", status: "done", text: "", evidence_count: 3, cited: [], unknown_cites: [], ...extra });
+    const stages = [
+      st("cycle", "情绪周期", { text: `结论:分歧,高标断板但首板还在扩\n昨日涨停中位收益 -2.1%[${A}]。`, audit: audit({ total: 1, bound: 1, derived: 0 }), cited: [{ id: A, line: "money_effect_median_ret = -2.1%" }] }),
+      st("mainline", "主线", { text: "结论:量子密码第 3 天,快讯在先。" }),
+      st("leader", "龙头与空间", { text: "结论:最高 7 板断板,空间被压在 5 板。" }),
+      st("capital", "资金", { text: "结论:成交比昨天少。" }),
+      st("summary", "汇总", {
+        text: [
+          "定性:分歧:高标断板、首板扩散",
+          `要点:昨日涨停中位收益 -2.1%[${A}]。`,
+          "回看:昨晚写的 2 条对了 1 条,炸板率没降。",
+          "自选:600825 今天没出现在梯队、首板和龙虎榜里。",
+          "存疑:无",
+        ].join("\n"),
+        audit: audit({ total: 1, bound: 1, derived: 0 }), cited: [{ id: A, line: "money_effect_median_ret = -2.1%" }],
+      }),
+    ];
+    const t = textOf(r.html(ReviewBody, { v: { ...SAVED, stages, sections: stages, when: "x" }, r: base }));
+    assert.match(t, /今日定性 数字已核对 分歧:高标断板、首板扩散 1 昨日涨停中位收益 -2\.1% 。 回看昨晚 昨晚写的 2 条对了 1 条,炸板率没降。 我的自选 600825 今天没出现在梯队、首板和龙虎榜里。/);
+    assert.doesNotMatch(t, /定性:|要点:|回看:|自选:|存疑/);
+    for (const x of ["情绪周期 分歧,高标断板但首板还在扩", "主线 量子密码第 3 天,快讯在先。", "龙头与空间 最高 7 板断板", "资金 成交比昨天少。"]) assert.ok(t.includes(x), x);
+    assert.ok(t.indexOf("情绪周期") < t.indexOf("主线 ") && t.indexOf("主线 ") < t.indexOf("龙头与空间") && t.indexOf("龙头与空间") < t.indexOf("资金 成交"), "按存下的顺序列");
   });
 });
 

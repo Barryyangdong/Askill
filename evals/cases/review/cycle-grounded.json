@@ -1,7 +1,7 @@
 {
-  "id": "review.sentiment.grounded",
-  "description": "合成示例:情绪段正文的数字都能在资料包找到,自算的差值写了完整算式,证据编号都在资料包里",
-  "prompt": "finance.review.section-sentiment",
+  "id": "review.cycle.grounded",
+  "description": "合成示例:情绪周期段正文的数字都能在资料包找到,自算的差值写了完整算式,证据编号都在资料包里",
+  "prompt": "finance.review.section-cycle",
   "checker": "shortline_review",
   "evidence": [
     { "id": "ev-a1b2c3d4e5f6", "line": "2026-10-09 涨停家数 69 只", "values": [69] },

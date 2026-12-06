@@ -1,7 +1,7 @@
 /**
  * AI 复盘 / 周报一段正文的「先结论、后依据」拆法。
  *
- * 2026-12-07 起提示词要求每段第一行写「结论:」,汇总段写「定性:」「要点:」「存疑:」几行(prompts/finance/review/)。
+ * 2026-12-07 起提示词要求每段第一行写「结论:」,汇总段写「定性:」「要点:」「回看:」「自选:」「存疑:」几行(prompts/finance/review/)。
  * 页面拿这几行做层级:汇总的定性是整份复盘的标题,各分项的结论是折叠行上的那一句;正文收在展开里。
  * 旧版(没有这几行)从第一句话里取一个短结论,正文原样保留,不改写、不丢字。
  */
@@ -15,13 +15,17 @@ export interface StageDigest {
   doubt: string;
   /** 周报汇总的「看点:」行(下周要看什么,带前提的条件) */
   watch: string[];
+  /** 日报汇总的「回看:」:昨晚写的明日验证今天对上了几条、错在哪 */
+  recap: string;
+  /** 日报汇总的「自选:」:自选股今天出现在哪(只有自选,不含持仓) */
+  mine: string;
   /** 去掉上面几行后的正文 */
   body: string;
   /** 结论是从正文第一句取的(旧版):正文没去掉它 */
   derived: boolean;
 }
 
-const LINE = /^(?:[-*•·]\s*)?(?:\*\*)?(定性|结论|要点|存疑|矛盾|看点)(?:\*\*)?\s*(?:\d+\s*)?[:：]\s*(.*)$/;
+const LINE = /^(?:[-*•·]\s*)?(?:\*\*)?(定性|结论|要点|存疑|矛盾|看点|回看|自选)(?:\*\*)?\s*(?:\d+\s*)?[:：]\s*(.*)$/;
 const NONE = /^(无|没有|暂无|无明显矛盾|未见矛盾)[。.]?$/;
 const EV = /\[(?:\s*ev-[0-9a-f]{6,}\s*[,，、]?\s*)+\]/g;
 /** 结论开头的复盘日(「2026-12-04赚钱效应弱」):标题旁边已经写了日期 */
@@ -44,6 +48,8 @@ export function digestStage(text: string): StageDigest {
   const points: string[] = [];
   const doubts: string[] = [];
   const watch: string[] = [];
+  const recap: string[] = [];
+  const mine: string[] = [];
   const rest: string[] = [];
   for (const raw of text.split(/\n/)) {
     const line = raw.trim();
@@ -54,11 +60,14 @@ export function digestStage(text: string): StageDigest {
     if (tag === "定性" || tag === "结论") { if (!headline) headline = v.replace(LEAD_DATE, ""); else if (v) rest.push(v); }
     else if (tag === "要点") { if (v) points.push(v); }
     else if (tag === "看点") { if (v) watch.push(v); }
+    else if (tag === "回看") { if (v) recap.push(v); }
+    else if (tag === "自选") { if (v) mine.push(v); }
     else if (v && !NONE.test(v)) doubts.push(v);
   }
   const body = rest.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-  if (headline) return { headline, points, doubt: doubts.join(" "), watch, body, derived: false };
-  return { headline: leadSentence(text), points, doubt: doubts.join(" "), watch, body, derived: true };
+  const common = { points, doubt: doubts.join(" "), watch, recap: recap.join(" "), mine: mine.join(" "), body };
+  if (headline) return { headline, ...common, derived: false };
+  return { headline: leadSentence(text), ...common, derived: true };
 }
 
 /** 去掉证据编号(建议理由这类短句里只要意思,出处在核对明细里) */

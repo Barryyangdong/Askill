@@ -19,6 +19,8 @@ test("新格式:定性 / 要点 / 存疑 / 看点按行拆出来,其余是正文
   assert.equal(d.body, "多出来的一句正文。");
   assert.equal(d.derived, false);
   assert.equal(digestStage("定性:修复\n存疑:无").doubt, "", "存疑写「无」不显示");
+  const daily = digestStage("定性:分歧\n要点:a\n回看:昨晚 2 条对了 1 条\n**自选**:600825 没出现\n存疑:无");
+  assert.deepEqual([daily.recap, daily.mine, daily.body], ["昨晚 2 条对了 1 条", "600825 没出现", ""], "日报汇总的回看 / 自选单独拆出来");
 });
 
 test("分项新格式:第一行「结论:」,正文去掉这一行;结论开头的日期去掉", () => {

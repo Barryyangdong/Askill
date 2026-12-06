@@ -1,8 +1,20 @@
 /**
- * AI 复盘的分段名单(移植自 Vibe AStock v2.0.0 review_agent/grounding.py 的 ROLE_SOURCES:情绪 / 资金 / 题材 / 龙虎榜 / 龙头 + 汇总)。
- * 单独成文件:台账种类(ledger_kinds.ts)要拿分段 id 做枚举,不该为此导入取数和调 AI 的代码。
+ * AI 复盘的分段名单。单独成文件:台账种类(ledger_kinds.ts)要拿分段 id 做枚举,不该为此导入取数和调 AI 的代码。
+ *
+ * 2026-12-07 起按收盘后要回答的问题分段:情绪周期 / 主线 / 龙头与空间 / 资金 + 汇总。
+ * 原来按数据目录分的五段(情绪 / 资金 / 题材 / 龙虎榜 / 龙头,移植自 Vibe AStock v2.0.0 的 ROLE_SOURCES)
+ * 写出来只是把盘面页上的数再念一遍;旧版存下的记录和旧版导入仍用那几个 id,台账枚举两套都认。
  */
 export const REVIEW_SECTIONS = [
+  { id: "cycle", label: "情绪周期" },
+  { id: "mainline", label: "主线" },
+  { id: "leader", label: "龙头与空间" },
+  { id: "capital", label: "资金" },
+  { id: "summary", label: "汇总" },
+] as const;
+
+/** 旧版五段式(2026-12-07 之前写的、旧版 Vibe AStock 导入的):只用来读旧记录和导入,新复盘不再写 */
+export const LEGACY_REVIEW_SECTIONS = [
   { id: "sentiment", label: "情绪" },
   { id: "capital", label: "资金" },
   { id: "theme", label: "题材" },
@@ -12,7 +24,11 @@ export const REVIEW_SECTIONS = [
 ] as const;
 
 export type ReviewSectionId = (typeof REVIEW_SECTIONS)[number]["id"];
-export const REVIEW_SECTION_IDS: ReviewSectionId[] = REVIEW_SECTIONS.map((s) => s.id);
+export type AnyReviewSectionId = ReviewSectionId | (typeof LEGACY_REVIEW_SECTIONS)[number]["id"];
+/** 台账里认的分段 id(新旧两套) */
+export const REVIEW_SECTION_IDS: AnyReviewSectionId[] = [...new Set([...REVIEW_SECTIONS, ...LEGACY_REVIEW_SECTIONS].map((s) => s.id))];
+/** 一版复盘最多几段(旧版六段) */
+export const REVIEW_SECTIONS_MAX = Math.max(REVIEW_SECTIONS.length, LEGACY_REVIEW_SECTIONS.length);
 
 /** AI 周报的分段:情绪走势 / 题材轮动 / 验证回看 + 汇总(VA 没有,沿用日复盘那套分段写、程序核对) */
 export const WEEKLY_SECTIONS = [

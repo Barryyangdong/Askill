@@ -1,5 +1,6 @@
 /**
- * 情绪复盘 · AI 复盘:情绪 / 资金 / 题材 / 龙虎榜 / 龙头 五段,最后汇总并给明日验证提建议。
+ * 情绪复盘 · AI 复盘:情绪周期 / 主线 / 龙头与空间 / 资金 四段,最后汇总(定性、要点、昨晚判断的回看、自选)并给明日验证提建议。
+ * 2026-12-07 之前写的版本是情绪 / 资金 / 题材 / 龙虎榜 / 龙头五段,照原样显示。
  * 移植自 Vibe AStock v2.0.0 的五分项复盘。每段只看自己那几块数据、用一个新对话写;写完由程序核对:
  *   - 数字分三档(对得上资料包 / 写了算式且重算通过 / 没有交代出处),算式算错的单独标红 —— 和多空辩论同一套;
  *   - 「查看依据」:正文里引到的每条证据原样列出;引了资料包里没有的编号,也标出来。
@@ -180,9 +181,18 @@ function StatusChip({ s }: { s: ReviewStage }) {
 const stageReason = (s: ReviewStage) => s.error && s.status !== "pending" && s.status !== "running" ? cleanReason(s.error) : "";
 
 /**
- * 汇总段 = 整份复盘的头条:定性一句话(大字)、要点 3 条、存疑一句,下面接明天看什么。
+ * 汇总段 = 整份复盘的头条:定性一句话(大字)、要点 3 条、昨晚判断的回看和自选各一句、存疑一句,下面接明天看什么。
  * 旧版没有这几行:定性从第一句取,原文放在下面。
  */
+function VerdictNote({ label, text, cited }: { label: string; text: string; cited: { id: string; line: string }[] }) {
+  return (
+    <div className="flex gap-3 text-body leading-relaxed">
+      <dt className="w-14 shrink-0 pt-px text-caption text-3">{label}</dt>
+      <dd className="min-w-0 text-1"><CitedLine text={text} cited={cited} /></dd>
+    </div>
+  );
+}
+
 export function Verdict({ s, label, children }: { s: ReviewStage; label: string; children?: ReactNode }) {
   const cited = safeArray<{ id: string; line: string }>(s.cited);
   useRegisterEvidence(cited.map((c) => parseEvidenceLine(c.id, c.line)));
@@ -207,6 +217,12 @@ export function Verdict({ s, label, children }: { s: ReviewStage; label: string;
                 </li>
               ))}
             </ol>
+          )}
+          {(d.recap || d.mine) && (
+            <dl className="mt-4 space-y-1.5 border-t border-line pt-3">
+              {d.recap && <VerdictNote label="回看昨晚" text={d.recap} cited={cited} />}
+              {d.mine && <VerdictNote label="我的自选" text={d.mine} cited={cited} />}
+            </dl>
           )}
           {d.body && <CitedText text={d.body} cited={cited} className="mt-3 text-2" />}
           {d.watch.length > 0 && (
@@ -392,7 +408,7 @@ export function Conditions({ date, conds, note, metrics, directions, locked = fa
 
 type Shown = Pick<SavedReview, "date" | "settled" | "ai" | "gaps" | "conditions" | "conditions_note" | "imported"> & { stages: ReviewStage[]; when: string };
 
-const SOURCE = "AI 按这一天的情绪、资金、题材、龙虎榜、梯队数据写(和其余分页同源);数字和证据编号由程序核对";
+const SOURCE = "AI 按这一天和近 10 个交易日的情绪、连板天梯、题材轮动与快讯、龙虎榜、资金数据写,并回看昨晚的明日验证(和其余分页同源);数字和证据编号由程序核对";
 /** 旧版导入的那几版:新版没有重算,不能说「由程序核对」 */
 const IMPORTED_SOURCE = "旧版 Vibe AStock 当时写的复盘，原文照搬；证据编号对照的是旧版当时的资料包，数字没有重算";
 
@@ -540,7 +556,7 @@ export function ReviewView({ r, onChanged, pick: pickProp, onPick, plan }: { r: 
 
 const stageLines = (stages: ReviewStage[]) => stages.map((s) => `【${s.label}】${s.status === "done" ? s.text : STATUS_TEXT[s.status] || "没写成"}`);
 
-/** 给右下角 Agent 面板的页面上下文:页面上正显示的那一份的汇总和五段正文(证据编号原样保留) */
+/** 给右下角 Agent 面板的页面上下文:页面上正显示的那一份的汇总和各段正文(证据编号原样保留) */
 export function reviewSummary(r: ReviewResult, pick: string | null = null): string {
   const { running, saved: v, index } = shownReview(r, pick);
   if (running) return [`${r.date} 的 AI 复盘正在写(${clock(running.started_at)} 开始),页面上是写到一半的这一版:`, ...stageLines(safeArray<ReviewStage>(running.stages))].join("\n");
@@ -557,7 +573,7 @@ function ReviewStart({ date }: { date: string }) {
     <div className="panel p-4 text-body">
       <p className="font-medium text-1">{date} 还没写过 AI 复盘。</p>
       <ol className="mt-2 list-decimal space-y-1 pl-5 text-caption text-2">
-        <li>点上面「让 AI 复盘」：先给一句话定性和三条要点，再分情绪、资金、题材、龙虎榜、龙头五项各一句结论。</li>
+        <li>点上面「让 AI 复盘」：先给一句话定性（处在情绪周期哪个阶段）和三条要点，回看昨晚的判断、说说自选，再分情绪周期、主线、龙头与空间、资金四项各一句结论。</li>
         <li>汇总给出明天要看的几个读数，可以一键加进下面的「明日验证」，下一个交易日收盘后自动对账。</li>
         <li>每个数字由程序对照资料包核对，悬停能看依据；写一次要几分钟，可以切去别的页面，每次存一版不覆盖旧版。</li>
       </ol>
@@ -566,7 +582,7 @@ function ReviewStart({ date }: { date: string }) {
 }
 
 /**
- * 日报:AI 五段复盘 + 明日验证(昨晚条件的对账、今晚写给下一场的条件、累计战绩)。
+ * 日报:AI 分段复盘 + 明日验证(昨晚条件的对账、今晚写给下一场的条件、累计战绩)。
  * 次日验证分页(/shortline/verify)也是这一页,进来直接滚到明日验证;盘面「写下次日验证条件」再把焦点放进第一个输入。
  */
 export function ReviewTab({ day, jumpToPlan = false, focusPlan = false }: ViewTabProps & { jumpToPlan?: boolean; focusPlan?: boolean }) {
@@ -584,7 +600,7 @@ export function ReviewTab({ day, jumpToPlan = false, focusPlan = false }: ViewTa
     key: `shortline:review:${day}`,
     title: `AI 日报 ${day}`,
     context: [r ? reviewSummary(r, pick) : "", v ? verifySummary(v) : ""].filter(Boolean).join("\n\n"),
-    suggestions: ["这份复盘里哪几句证据最弱", "五段之间有没有互相矛盾的地方", VERIFY_SUGGESTIONS[0]!],
+    suggestions: ["这份复盘里哪几句证据最弱", "各段之间有没有互相矛盾的地方", VERIFY_SUGGESTIONS[0]!],
   } : null);
   const plan: PlanLink = { locked: Boolean(v?.plan?.locked), onAdopted: reloadVerify };
   return (

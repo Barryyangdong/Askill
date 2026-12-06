@@ -3370,14 +3370,14 @@
     ],
     "headers": {
       "content-type": "application/json; charset=utf-8",
-      "content-length": "19883",
+      "content-length": "19902",
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
       "connection": "close"
     },
-    "bodySha": "587d6e98d48d9aa6",
-    "bodyBytes": 19883
+    "bodySha": "1fd3b5aa61573d4e",
+    "bodyBytes": 19902
   },
   "ledger 种类": {
     "status": 200,

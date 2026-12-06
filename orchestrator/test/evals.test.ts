@@ -12,7 +12,7 @@ test("evals/cases 下的示例用例全部按预期判定(正例通过,反例被
   const results = runCases(path.join(REPO, "evals", "cases"));
   assert.ok(results.length >= 3);
   for (const r of results) assert.ok(r.pass, `${r.id}:${r.error ?? r.asserts.filter((a) => !a.pass).map((a) => a.detail).join(";")}`);
-  const broken = results.find((r) => r.id === "review.sentiment.broken")!;
+  const broken = results.find((r) => r.id === "review.cycle.broken")!;
   assert.equal(broken.expect, "fail");
   // 反例里的四类问题,每一类都要被对应的检查抓到
   assert.deepEqual(broken.asserts.map((a) => [a.type, a.pass]),
