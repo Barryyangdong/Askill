@@ -5,6 +5,7 @@ import path from "node:path";
 import { REPO_SLUG } from "./brand.ts";
 import { installKind, isNewer, parseVersion, updateStatus, type UpdateDeps } from "./update_check.ts";
 import { productVersion } from "./version.ts";
+import { applyFileUpdate } from "./update_files.ts";
 
 /**
  * 一键更新(只管源码安装):把本机项目快进到 GitHub 上最新的**正式发布**标签,依赖有变就重装,然后请启动器重启。
@@ -73,12 +74,20 @@ export interface ApplyDeps extends UpdateDeps {
   platform?: NodeJS.Platform;
   /** 测试用:改用本机的仓库;正式运行固定是官方地址 */
   repoUrl?: string;
+  /** 测试用:按文件更新时下载源码包的地址(默认 GitHub 官方，再国内镜像) */
+  archiveUrls?: string[];
   /** 测试用:换掉镜像清单;空数组 = 不用镜像 */
   mirrors?: string[];
   /** 测试用:把镜像前缀替换为本机的仓库地址 */
   mirrorUrl?: (prefix: string) => string;
   /** 测试用:本机这个端口有没有程序在听(查 git 代理是不是开着) */
   probe?: (host: string, port: number) => Promise<boolean>;
+}
+
+/** 项目不是 git 检出:由 applyUpdate 改走按文件更新 */
+class NotGitCheckout extends Error {
+  from: string; to: string; tag: string;
+  constructor(from: string, to: string, tag: string) { super("not a git checkout"); this.from = from; this.to = to; this.tag = tag; }
 }
 
 class UpdateRefused extends Error {
@@ -104,6 +113,7 @@ export async function updatePreflight(d: ApplyDeps): Promise<{ ok: true; from: s
   try {
     return { ok: true, ...(await preflight(d)) };
   } catch (e) {
+    if (e instanceof NotGitCheckout) return { ok: true, from: e.from, to: e.to, tag: e.tag, head: "", branch: null };
     if (e instanceof UpdateRefused) return { ok: false, code: e.code, detail: e.message };
     throw e;
   }
@@ -148,14 +158,16 @@ async function preflight(d: ApplyDeps) {
   if (!status.latest) refuse("no_release", status.error ?? "GitHub 上还没有正式发布的版本。");
   const { tag, version: to } = status.latest!;
   if (!parseVersion(tag) || !isNewer(to, from)) refuse("up_to_date", `已经是最新版本（${from}）。`);
+  if ((d.busy?.() ?? 0) > 0) refuse("jobs_running", "还有任务在跑，等它们结束后再更新。");
+  // 不是 git 下载的(整包解压、拷贝安装)，或者电脑上没装 git:改走按文件更新
   const top = await git(d, ["rev-parse", "--show-toplevel"]);
-  if (top.code !== 0) refuse("not_git", "这个项目不是用 git 下载的，没法一键更新。请到发布页下载新版本。");
-  if (path.resolve(top.stdout.trim()) !== path.resolve(fs.realpathSync(d.repoRoot))) refuse("not_git", "项目目录和 git 仓库对不上，没法一键更新。");
+  if (top.code !== 0 || path.resolve(top.stdout.trim()) !== path.resolve(fs.realpathSync(d.repoRoot))) {
+    throw new NotGitCheckout(from, to, tag);
+  }
   const dirty = await git(d, ["status", "--porcelain", "--untracked-files=no"]);
   if (dirty.code !== 0) refuse("git_failed", "读不到项目的修改状态。");
   const changed = dirty.stdout.split("\n").filter(Boolean).length;
   if (changed) refuse("local_changes", `本机改过 ${changed} 个项目文件，一键更新会和它们冲突，所以没有动。可以先把改动另存，再更新。`);
-  if ((d.busy?.() ?? 0) > 0) refuse("jobs_running", "还有任务在跑，等它们结束后再更新。");
   const head = (await git(d, ["rev-parse", "HEAD"])).stdout.trim();
   const branchOut = await git(d, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
   const branch = branchOut.code === 0 ? branchOut.stdout.trim() : null;
@@ -179,6 +191,7 @@ export async function applyUpdate(d: ApplyDeps, onStep: (step: string) => void =
   let pre: Awaited<ReturnType<typeof preflight>>;
   try { pre = await preflight(d); }
   catch (e) {
+    if (e instanceof NotGitCheckout) return applyByFiles(d, e, onStep);
     if (e instanceof UpdateRefused) return { state: "failed", step: "检查", from: d.current ?? productVersion(), to: "", code: e.code, detail: e.message };
     throw e;
   }
@@ -273,6 +286,24 @@ async function downloadRelease(d: ApplyDeps, tag: string, onStep: (step: string)
     await git(d, ["update-ref", "-d", ref]);
   }
   return { ok: false, dead };
+}
+
+/** 整包解压、拷贝安装:从官方源码包按文件更新(见 update_files.ts),重启规则和 git 安装一样 */
+async function applyByFiles(d: ApplyDeps, t: NotGitCheckout, onStep: (step: string) => void): Promise<ApplyJob> {
+  const base = { from: t.from, to: t.to };
+  const archive = (prefix: string) => `${prefix}https://github.com/${REPO_SLUG}/archive/refs/tags/${t.tag}.tar.gz`;
+  const result = await applyFileUpdate({
+    repoRoot: d.repoRoot, repoSlug: REPO_SLUG, fetchImpl: d.fetchImpl,
+    archiveUrls: d.archiveUrls ?? [`https://codeload.github.com/${REPO_SLUG}/tar.gz/refs/tags/${t.tag}`, ...(d.mirrors ?? DOWNLOAD_MIRRORS).map(archive)],
+    installDependencies: () => installDependencies(d), dependencyFiles: DEPENDENCY_FILES,
+  }, t.from, t.to, t.tag, onStep);
+  if (!result.ok) return { state: "failed", step: result.step, ...base, code: result.code, detail: result.detail };
+  const scope = d.restartScope ?? "all";
+  const win = (d.platform ?? process.platform) === "win32";
+  const autoOk = !!d.canRestart && (scope === "backend" ? !result.uiDepsChanged : !win);
+  if (autoOk) return { state: "done", step: "正在重启…", ...base, restart: "auto" };
+  return { state: "done", step: "已更新，请重启", ...base, restart: "manual",
+    ...(d.canRestart && scope === "backend" && result.uiDepsChanged ? { detail: "页面用到的依赖有变化：请关掉启动窗口，再重新运行启动命令。" } : {}) };
 }
 
 async function rollback(d: ApplyDeps, head: string, branch: string | null) {

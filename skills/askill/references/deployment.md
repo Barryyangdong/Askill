@@ -38,7 +38,7 @@
    "<node>" "<Skill目录>/scripts/update-workspace.mjs" --repo "<项目绝对路径>" --ui-url "<当前项目本机页面地址>"
    ```
 
-   它只核对这台电脑上属于本项目的实例，由工作台服务按 GitHub 最新正式发布快进、依赖有变时重装、失败自动退回原版本，并由启动器用同一地址重启。返回 `updated: true` 且 `restart: "auto"` 时等待已完成，继续下一步；`restart: "manual"` 时按「中断与恢复」重启当前项目后继续。返回 `updated: false` 时照常继续，`reason` 为 `local_changes`、`diverged` 或 `jobs_running` 时向用户说明原因，不替用户丢弃改动。GitHub 连不上时，工作台会自己绕开没在运行的 git 代理直连、再走国内镜像，镜像下的版本和 GitHub 官方接口核对一致才用；不要另找镜像或手动下载新版本。`reason` 为 `git_proxy_down` 时这些都没走通：把返回的 `detail` 原样告诉用户，请用户打开代理软件后再说一次「启动短线王」；用户明确说不再用这个代理时，才删除对应的 git 代理设置（`detail` 里写明设在哪里）。`fetch_failed` 时说明网络不通。两种情况都保持当前版本继续接入。
+   它只核对这台电脑上属于本项目的实例，由工作台服务按 GitHub 最新正式发布快进、依赖有变时重装、失败自动退回原版本，并由启动器用同一地址重启。返回 `updated: true` 且 `restart: "auto"` 时等待已完成，继续下一步；`restart: "manual"` 时按「中断与恢复」重启当前项目后继续。不是用 git 下载的项目（ZIP 或完整包安装）也一样更新：较早的工作台会拒绝这类安装，这时脚本自己按文件更新（每个文件和 GitHub 官方文件清单核对、本机改过程序文件就不动、失败退回原版本），返回 `via: "files"` 和 `restart: "manual"`，按上面重启。返回 `updated: false` 时照常继续，`reason` 为 `local_changes`、`diverged` 或 `jobs_running` 时向用户说明原因，不替用户丢弃改动。GitHub 连不上时，工作台会自己绕开没在运行的 git 代理直连、再走国内镜像，镜像下的版本和 GitHub 官方接口核对一致才用；不要另找镜像或手动下载新版本。`reason` 为 `git_proxy_down` 时这些都没走通：把返回的 `detail` 原样告诉用户，请用户打开代理软件后再说一次「启动短线王」；用户明确说不再用这个代理时，才删除对应的 git 代理设置（`detail` 里写明设在哪里）。`fetch_failed` 时说明网络不通。两种情况都保持当前版本继续接入。
 3. 用选定的 **Node 绝对路径**执行下列命令，把三个占位符替换为实际路径、地址。在 PowerShell 中用 `&` 调用带引号的可执行文件。
 
    ```text

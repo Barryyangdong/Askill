@@ -46,12 +46,15 @@ def build(output: Path) -> dict:
         "scripts/verify-source.mjs",
         "scripts/remote.mjs",
         "scripts/remote-gateway.mjs",
+        "scripts/update-files.ts",
     ]
+    # Copied from the workbench at build time, so a workbench too old to update without git can be updated by the Skill.
+    sources = {"scripts/update-files.ts": root.parents[1] / "orchestrator/src/update_files.ts"}
     output.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(output, "w", ZIP_DEFLATED) as archive:
         # The downloadable package should reproduce across checkout times and platforms.
         for name in ["SKILL.md", *resources]:
-            content = packaged if name == "SKILL.md" else (root / name).read_text(encoding="utf-8")
+            content = packaged if name == "SKILL.md" else sources.get(name, root / name).read_text(encoding="utf-8")
             entry = ZipInfo(name)
             entry.create_system = 3
             entry.external_attr = 0o100644 << 16

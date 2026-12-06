@@ -54,3 +54,29 @@ test('an instance check that throws is reported, not crashed', async () => {
   const result = await updateWorkspace(options, { ...deps, instance: async () => { throw Object.assign(new Error('x'), { code: 'instance_mismatch' }); } });
   assert.deepEqual([result.ok, result.reason, calls.length], [false, 'instance_mismatch', 0]);
 });
+
+test('an older workbench that refuses a non-git install: the Skill updates the files itself and asks for a restart', async () => {
+  const { deps } = server({
+    '/api/update': { update_available: true, install: 'source', current: '2.5.0', latest: { version: '2.5.2', tag: 'v2.5.2' } },
+    '/api/update:apply': { state: 'running', step: '正在检查能否更新…' },
+    '/api/update:apply_status': { state: 'failed', code: 'not_git', detail: '这个项目不是用 git 下载的，没法一键更新。' },
+  });
+  const seen = [];
+  const fileUpdater = async () => ({ applyFileUpdate: async (d, from, to, tag) => { seen.push([d.repoRoot, d.repoSlug, from, to, tag, d.archiveUrls[0]]); return { ok: true, changed: 3 }; } });
+  const result = await updateWorkspace(options, { ...deps, fileUpdater });
+  assert.deepEqual(result, { ok: true, updated: true, from: '2.5.0', to: '2.5.2', restart: 'manual', via: 'files' });
+  assert.deepEqual(seen, [['/repo', 'Barryyangdong/Askill', '2.5.0', '2.5.2', 'v2.5.2', 'https://codeload.github.com/Barryyangdong/Askill/tar.gz/refs/tags/v2.5.2']]);
+
+  const refused = await updateWorkspace(options, { ...deps, fileUpdater: async () => ({ applyFileUpdate: async () => ({ ok: false, code: 'local_changes', detail: '本机改过 1 个程序文件' }) }) });
+  assert.deepEqual([refused.updated, refused.reason, refused.current], [false, 'local_changes', '2.5.0']);
+});
+
+test('the real file updater loads from the Skill (packaged copy) or the repository', async () => {
+  const { deps } = server({
+    '/api/update': { update_available: true, install: 'source', current: '0.0.1', latest: { version: '0.0.2', tag: 'v0.0.2' } },
+    '/api/update:apply': { state: 'failed', code: 'not_git' },
+  });
+  const fetchGitHub = async () => new Response('', { status: 503 });
+  const result = await updateWorkspace(options, { ...deps, fetchGitHub });
+  assert.deepEqual([result.updated, result.reason], [false, 'fetch_failed'], JSON.stringify(result));
+});

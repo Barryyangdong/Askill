@@ -224,3 +224,20 @@ test("GitHub 连不上时走国内镜像：提交编号和官方接口一致才�
   assert.equal(sh(second.repo, "rev-parse", "HEAD"), sh(second.repo, "rev-parse", "v1.0.0^{commit}"));
   assert.equal(before.length, 40);
 });
+
+test("不是 git 下载的项目(整包解压、拷贝安装)不再拒绝，改走按文件更新", async t => {
+  const { repo, deps } = fixture(t);
+  fs.rmSync(path.join(repo, ".git"), { recursive: true, force: true });
+  const release = { tag_name: "v1.1.0", draft: false, prerelease: false, published_at: "2026-12-03T00:00:00Z" };
+  const urls: string[] = [];
+  const fetchImpl = (async (u: string | URL) => {
+    urls.push(String(u));
+    return String(u).includes("/releases/") ? new Response(JSON.stringify(release)) : new Response("", { status: 503 });
+  }) as typeof fetch;
+  const steps: string[] = [];
+  const job = await applyUpdate({ ...deps, fetchImpl }, s => steps.push(s));
+  assert.notEqual(job.code, "not_git");
+  assert.deepEqual([job.state, job.code, job.step], ["failed", "fetch_failed", "核对"]);
+  assert.ok(urls.some(u => u.includes("/commits/v1.1.0")), "去官方接口核对新版本的文件清单");
+  assert.equal(fs.readFileSync(path.join(repo, "app.txt"), "utf8"), "v1\n");
+});
