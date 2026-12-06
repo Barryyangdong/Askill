@@ -51,6 +51,15 @@ class WorkspaceResolverTest(unittest.TestCase):
         self.assertEqual(process.returncode, 0 if success else 1, process.stderr)
         return json.loads(process.stdout if success else process.stderr)
 
+    def test_bundle_of_another_release_is_reused_when_its_files_are_official(self):
+        ns = runpy.run_path(str(self.resolver))
+        self.project.mkdir()
+        (self.project / "source-manifest.json").write_text('{"format":1,"product":"Askill","files":{}}')
+        # run_path hands back a copy of the globals; patch the ones resolve() actually reads.
+        ns["resolve"].__globals__["verify_release_files"] = lambda repo, pin: "1.0.13"
+        result = ns["resolve"](self.project, None, None)
+        self.assertEqual((result["verified_files"], result["version"], result.get("outdated")), ("release-files", "1.0.13", True))
+
     def test_install_reuse_and_never_overwrite(self):
         self.assertEqual(self.invoke("--archive", self.companion, "--destination", self.project)["action"], "installed")
         self.assertFalse((self.project / "SKILL.md").exists())
@@ -209,6 +218,32 @@ class ReleaseCheckoutTest(unittest.TestCase):
             self.assertFalse(Path(base, "b").exists(), "a copy that fails the file check is removed")
             with self.assertRaises(mismatch):
                 clone(Path(base, "c"), {k: v for k, v in pin.items() if k != "commit"}, remote=offline, mirrors=(), manifest=manifest)
+
+    def test_unpacked_release_is_confirmed_file_by_file_against_github(self):
+        ns = runpy.run_path(str(Path(__file__).with_name("resolve-workspace.py")))
+        verify, mismatch = ns["verify_release_files"], ns["WorkspaceMismatch"]
+        blob = lambda data: hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+        official = {"orchestrator/package.json": b'{"version": "2.3.0"}', "app.ts": b"code\n",
+                    "start.cmd": b"@echo off\n", "README.md": b"git readme", "desktop/test/x.test.ts": b"t"}
+        tree = {name: blob(data) for name, data in official.items()}
+        with tempfile.TemporaryDirectory() as base:
+            repo = Path(base)
+            local = dict(official, **{"start.cmd": b"@echo off\r\n", "README.md": b"bundle readme"})
+            del local["desktop/test/x.test.ts"]
+            for name, data in local.items():
+                (repo / name).parent.mkdir(parents=True, exist_ok=True)
+                (repo / name).write_bytes(data)
+            commits = lambda tag: "c" * 40 if tag == "v2.3.0" else None
+            trees = lambda commit: tree if commit == "c" * 40 else None
+            self.assertEqual(verify(repo, {"version": "2.5.0"}, commit_api=commits, tree_api=trees), "2.3.0")
+            with self.assertRaises(mismatch, msg="API unreachable"):
+                verify(repo, {"version": "2.5.0"}, commit_api=lambda tag: None, tree_api=trees)
+            (repo / "app.ts").write_bytes(b"changed\n")
+            with self.assertRaises(mismatch, msg="a program file was changed"):
+                verify(repo, {"version": "2.5.0"}, commit_api=commits, tree_api=trees)
+            (repo / "orchestrator/package.json").write_bytes(b'{"version": "2.1.0"}')
+            with self.assertRaises(mismatch, msg="too old to update itself"):
+                verify(repo, {"version": "2.5.0"}, commit_api=commits, tree_api=trees)
 
     def test_stopped_git_proxy_is_named(self):
         ns = runpy.run_path(str(Path(__file__).with_name("resolve-workspace.py")))

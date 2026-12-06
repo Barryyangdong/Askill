@@ -181,6 +181,66 @@ def verify_release_checkout(repo, pin, remote=OFFICIAL_REPO, api=official_commit
     return ".".join(map(str, best))
 
 
+# Files a bundle may lack or ship in another form: tests and repository automation may be absent,
+# packaging notes may differ. Everything else must match the official release byte for byte.
+OPTIONAL_PREFIXES = ("desktop/test/", "orchestrator/test/", ".github/", "assets/askill/")
+PACKAGING_NOTES = CHECKOUT_PACKAGING | {"CHANGELOG.md", "skills/askill/SKILL.md"}
+
+
+def blob_matches(content, sha):
+    """Same Git object as the official file, as is or with CRLF line ends folded (Windows scripts)."""
+    def blob(data):
+        return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+    return blob(content) == sha or (b"\r\n" in content and blob(content.replace(b"\r\n", b"\n")) == sha)
+
+
+def official_tree(commit, opener=None):
+    """Path -> Git object id of every file in an official commit, from GitHub's API; None when unavailable."""
+    request = urllib.request.Request(
+        COMMIT_API.replace("/commits/", "/git/trees/") + commit + "?recursive=1",
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "askill-skill"})
+    try:
+        with (opener or urllib.request.urlopen)(request, timeout=30) as response:
+            body = json.loads(response.read())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(body, dict) or body.get("truncated") or not isinstance(body.get("tree"), list):
+        return None
+    return {e["path"]: e["sha"] for e in body["tree"] if e.get("type") == "blob"}
+
+
+def verify_release_files(repo, pin, commit_api=official_commit, tree_api=official_tree):
+    """A workspace without Git (unpacked bundle, possibly updated file by file in the workbench) whose
+    program files match, one by one, the official release it declares in orchestrator/package.json."""
+    try:
+        declared = json.loads((repo / "orchestrator/package.json").read_text(encoding="utf-8"))["version"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise WorkspaceMismatch("Cannot read the workspace version")
+    minimum = min(filter(None, (parse_version(pin["version"]), parse_version(UPDATABLE_FLOOR))), default=None)
+    version = parse_version(str(declared))
+    if not version or not minimum or version < minimum:
+        raise WorkspaceMismatch(f"Workspace {declared} is older than the oldest release that can update itself")
+    commit = commit_api("v" + declared)
+    tree = tree_api(commit) if commit else None
+    if not tree:
+        raise WorkspaceMismatch("Cannot reach GitHub's API to confirm the release files")
+    for name, sha in tree.items():
+        if name.startswith(OPTIONAL_PREFIXES) or name in PACKAGING_NOTES:
+            continue
+        target = repo / name
+        if not target.is_file() or target.is_symlink() or not blob_matches(target.read_bytes(), sha):
+            raise WorkspaceMismatch(f"Workspace file differs from the official {declared}: {name}")
+    return declared
+
+
+def release_result(repo, release, pin, how):
+    result = {"verified": True, "action": "reused", "repo": str(repo), "version": release, "verified_files": how}
+    if parse_version(release) < parse_version(pin["version"]):
+        # Reused so the update step can move it forward in place.
+        result["outdated"] = True
+    return result
+
+
 def clone_workspace(destination, pin, remote=OFFICIAL_REPO, mirrors=MIRRORS, mirror_url=None, manifest=None):
     """Download the exact public workspace this skill was built against into a new directory.
 
@@ -300,6 +360,12 @@ def resolve(repo, companion, destination):
         if repo and (repo / MANIFEST).is_file():
             manifest = (repo / MANIFEST).read_bytes()
             checkout = False
+            if hashlib.sha256(manifest).hexdigest() != pin["manifest_sha256"]:
+                # A bundle of another release: accept it when its files are an official release.
+                try:
+                    return release_result(repo, verify_release_files(repo, pin), pin, "release-files")
+                except (WorkspaceMismatch, OSError):
+                    pass
         elif repo:
             if "git_manifest_sha256" in pin:
                 public_manifest = git_manifest(pin)
@@ -316,12 +382,13 @@ def resolve(repo, companion, destination):
                     except (WorkspaceMismatch, OSError, subprocess.TimeoutExpired):
                         release = None
                     if release:
-                        result = {"verified": True, "action": "reused", "repo": str(repo),
-                                  "version": release, "verified_files": "release-tag"}
-                        if parse_version(release) < parse_version(pin["version"]):
-                            # Reused so the update step can move it forward in place.
-                            result["outdated"] = True
-                        return result
+                        return release_result(repo, release, pin, "release-tag")
+                    # No Git: an unpacked bundle, possibly updated file by file in the workbench.
+                    if not (repo / ".git").exists():
+                        try:
+                            return release_result(repo, verify_release_files(repo, pin), pin, "release-files")
+                        except (WorkspaceMismatch, OSError):
+                            pass
                     # A full local checkout can contain the original version of the companion files.
                     if not (repo / "desktop/public/mentor-archives").is_dir():
                         if proxy_down:
