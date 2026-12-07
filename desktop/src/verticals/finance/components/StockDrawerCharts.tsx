@@ -6,13 +6,13 @@
  * 看过去的交易日时源站只给最近一个交易日的分时，写明看不了，不拿别的日子冒充。只画行情，不画买卖点。
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 
-import type { StockMinute } from "../../../../../orchestrator/src/finance/contract/stock.ts";
+import type { StockDaily, StockMinute } from "../../../../../orchestrator/src/finance/contract/stock.ts";
 import { backend } from "@/lib/backend";
-import { chartRequest, looksLikeAShare } from "@/lib/chartRequest";
+import { chartRequest } from "@/lib/chartRequest";
 import { parseKline, type KlineView } from "@/lib/klineView";
-import { queryKeys } from "@/lib/query/keys";
+import { aShareCode, dailyQuery, minuteQuery } from "@/lib/stockCharts";
 import { useDrawerReplayAt } from "@/lib/stockDrawer";
 import { sessionPhaseNow } from "@/lib/tradingCalendar";
 import { useTradingDay } from "@/lib/tradingDay";
@@ -59,7 +59,11 @@ export function DrawerCharts({ symbol, day }: { symbol: string; day: string | un
   const chartDay = replayAt?.date ?? day;
   const inSession = !chartDay && sessionPhaseNow(calendar) === "trading";
   const [mode, setMode] = useState<"minute" | "kline" | null>(null);
-  const aShare = looksLikeAShare(symbol);
+  const code = aShareCode(symbol);
+  const aShare = code !== null;
+  // 两样同时取（同一份查询键，悬停时可能已经预取过）：切「分时 / 日 K」不用再等
+  const minuteQ = useQuery({ ...minuteQuery(code ?? "", inSession), enabled: aShare });
+  const dailyQ = useQuery({ ...dailyQuery(code ?? ""), enabled: aShare });
   const shown = aShare ? mode ?? (inSession || replayAt ? "minute" : "kline") : "kline";
   useThemeVersion();
   const t = chartTokens();
@@ -77,8 +81,8 @@ export function DrawerCharts({ symbol, day }: { symbol: string; day: string | un
         </span>
       </div>
       {shown === "minute"
-        ? <DrawerMinute symbol={symbol} live={inSession} day={chartDay ?? null} clock={replayAt?.clock ?? null} />
-        : <DrawerKline symbol={symbol} day={chartDay ?? null} />}
+        ? <DrawerMinute q={minuteQ} day={chartDay ?? null} clock={replayAt?.clock ?? null} />
+        : aShare ? <DrawerDaily q={dailyQ} day={chartDay ?? null} /> : <DrawerKline symbol={symbol} day={chartDay ?? null} />}
     </section>
   );
 }
@@ -95,13 +99,7 @@ function Foot({ children }: { children: ReactNode }) {
   return <p className="mt-1.5 flex items-center gap-2 text-micro text-3">{children}</p>;
 }
 
-function DrawerMinute({ symbol, live, day, clock }: { symbol: string; live: boolean; day: string | null; clock: string | null }) {
-  const q = useQuery({
-    queryKey: queryKeys.market.stock("minute", symbol),
-    queryFn: ({ signal }) => backend.stockMinute(symbol, signal),
-    refetchInterval: live ? 30_000 : false,
-    staleTime: 20_000, retry: 1,
-  });
+function DrawerMinute({ q, day, clock }: { q: UseQueryResult<StockMinute>; day: string | null; clock: string | null }) {
   const d = q.data;
   const wrongDay = Boolean(d && day && d.date && d.date !== day);
   const data: StockMinute | null = useMemo(() => (d && !wrongDay ? { ...d, points: cutMinute(d.points, clock) } : null), [d, wrongDay, clock]);
@@ -131,17 +129,30 @@ function DrawerMinute({ symbol, live, day, clock }: { symbol: string; live: bool
   </>;
 }
 
-/** 日 K 的 ECharts 配置：K 线 + 成交量两格，价格轴在右、4 格，只标最高最低 */
-export function drawerKlineOption(v: KlineView, day: string | null, t: ReturnType<typeof chartTokens>) {
+type Bar = { date: string; open: number | null; high: number | null; low: number | null; close: number | null; volume: number | null };
+
+/** kline 工具的结果换成一根根日线（别的市场走工具时用） */
+export function barsOfView(v: KlineView): Bar[] {
   const s = v.series;
-  let end = s.dates.length;
-  if (day) { end = 0; for (let i = 0; i < s.dates.length; i++) if (s.dates[i]!.slice(0, 10) <= day) end = i + 1; }
+  return s.dates.map((date, i) => ({ date: date.slice(0, 10), open: s.open[i] ?? null, high: s.high[i] ?? null, low: s.low[i] ?? null, close: s.close[i] ?? null, volume: s.volume[i] ?? null }));
+}
+
+/** 画到哪一根：回放 / 看过去的日子时截到那一天（含）；返回最后一根的下标，没有是 -1 */
+export function lastBarIndex(bars: readonly Bar[], day: string | null): number {
+  if (!day) return bars.length - 1;
+  let end = -1;
+  for (let i = 0; i < bars.length; i++) if (bars[i]!.date <= day) end = i;
+  return end;
+}
+
+/** 日 K 的 ECharts 配置：K 线 + 成交量两格，价格轴在右、4 格，只标最高最低 */
+export function drawerKlineOption(bars: readonly Bar[], day: string | null, t: ReturnType<typeof chartTokens>) {
+  const end = lastBarIndex(bars, day) + 1;
   const from = Math.max(0, end - KLINE_BARS);
-  const idx = Array.from({ length: end - from }, (_, i) => from + i);
-  if (!idx.length) return null;
-  const upOf = (i: number) => (s.close[i] ?? 0) >= (s.open[i] ?? 0);
+  const shown = bars.slice(from, end);
+  if (!shown.length) return null;
   const axisLabel = { color: t.text3, fontSize: 11 };
-  const dates = idx.map((i) => s.dates[i]!.slice(5, 10));
+  const dates = shown.map((b) => b.date.slice(5, 10));
   return {
     animation: false,
     axisPointer: { link: [{ xAxisIndex: "all" }], label: { backgroundColor: t.bg2, color: t.text1 } },
@@ -158,20 +169,55 @@ export function drawerKlineOption(v: KlineView, day: string | null, t: ReturnTyp
       { type: "value", gridIndex: 1, position: "right", splitNumber: 1, axisLabel: { show: false }, axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false } },
     ],
     series: [
-      { name: "日 K", type: "candlestick", data: idx.map((i) => [s.open[i], s.close[i], s.low[i], s.high[i]]),
+      { name: "日 K", type: "candlestick", data: shown.map((b) => [b.open, b.close, b.low, b.high]),
         itemStyle: { color: t.up, color0: t.down, borderColor: t.up, borderColor0: t.down },
         markPoint: { symbol: "circle", symbolSize: 0, label: { color: t.text2, fontSize: 11, formatter: (p: { value: number }) => px(p.value) },
           data: [{ type: "max", valueDim: "highest", label: { position: "top" } }, { type: "min", valueDim: "lowest", label: { position: "bottom" } }] } },
       { name: "成交量", type: "bar", xAxisIndex: 1, yAxisIndex: 1, barCategoryGap: "30%",
-        data: idx.map((i) => ({ value: s.volume[i], itemStyle: { color: upOf(i) ? t.up : t.down, opacity: 0.6 } })) },
+        data: shown.map((b) => ({ value: b.volume, itemStyle: { color: (b.close ?? 0) >= (b.open ?? 0) ? t.up : t.down, opacity: 0.6 } })) },
     ],
   };
 }
 
+/** 日 K 图框：读数是画出来的最后一根，涨跌幅按前一根收盘算 */
+function DailyFrame({ bars, day, loading, error, onRetry, foot }: { bars: readonly Bar[] | null; day: string | null; loading: boolean; error: unknown; onRetry: () => void; foot: ReactNode }) {
+  const version = useThemeVersion();
+  const option = useMemo(() => (bars ? drawerKlineOption(bars, day, chartTokens()) : null), [bars, day, version]);
+  const i = bars ? lastBarIndex(bars, day) : -1;
+  const b = bars && i >= 0 ? bars[i]! : null;
+  const before = bars && i > 0 ? bars[i - 1]!.close : null;
+  const chg = b && fin(b.close) && fin(before) && before > 0 ? (b.close / before - 1) * 100 : null;
+  const read = b && <>
+    <Read className="text-2">{b.date.slice(5, 10)}</Read>
+    <Read label="开">{px(b.open)}</Read>
+    <Read label="高">{px(b.high)}</Read>
+    <Read label="低">{px(b.low)}</Read>
+    <Read label="收" className={tone(chg)}>{px(b.close)}</Read>
+    <Read className={tone(chg)}>{pct(chg)}</Read>
+  </>;
+  return <>
+    <Frame read={read}>
+      <DataState loading={loading} error={error} errorTitle="日线没取到" onRetry={onRetry} skeleton="chart" rows={1}
+        empty={!!bars && !option} emptyText={day ? `${day} 之前没有日线` : "没有日线"}>
+        {option && <EChart option={option} height={CHART_HEIGHT} />}
+      </DataState>
+    </Frame>
+    {bars && <Foot><span>近 {Math.min(KLINE_BARS, i + 1)} 根 · 前复权</span>{foot}<span className="ml-auto">周线、分钟线、均线在完整页面</span></Foot>}
+  </>;
+}
+
+function DrawerDaily({ q, day }: { q: UseQueryResult<StockDaily>; day: string | null }) {
+  const d = q.data;
+  const bars = d ? d.bars : null;
+  return <DailyFrame bars={d && d.bars.length ? bars : d ? [] : null} day={day} loading={q.isPending} onRetry={() => void q.refetch()}
+    error={q.isError ? q.error : d && !d.bars.length ? (d.gaps[0] ?? "日线没取到") : null}
+    foot={d && <span>{d.source}{d.fetched_at ? ` · ${beijingText(d.fetched_at, "time")}` : ""}</span>} />;
+}
+
+/** 别的市场（港股、美股）没有快速通道：照旧走 kline 工具 */
 function DrawerKline({ symbol, day }: { symbol: string; day: string | null }) {
   const [state, setState] = useState<{ view: KlineView | null; error: string | null; loading: boolean }>({ view: null, error: null, loading: true });
   const [retry, setRetry] = useState(0);
-  const version = useThemeVersion();
   useEffect(() => {
     const ctl = new AbortController();
     setState({ view: null, error: null, loading: true });
@@ -185,32 +231,9 @@ function DrawerKline({ symbol, day }: { symbol: string; day: string | null }) {
       .catch((e: unknown) => { if (!ctl.signal.aborted) setState({ view: null, error: shortError(e instanceof Error ? e.message : String(e)), loading: false }); });
     return () => ctl.abort();
   }, [symbol, retry]);
-  const v = state.view;
-  const option = useMemo(() => (v ? drawerKlineOption(v, day, chartTokens()) : null), [v, day, version]);
-  // 读数：画出来的最后一根
-  const s = v?.series;
-  let i = -1;
-  if (s) for (let k = 0; k < s.dates.length; k++) if (!day || s.dates[k]!.slice(0, 10) <= day) i = k;
-  // 涨跌幅按前一根收盘算（第一根没有前一根就不写）
-  const chg = s && i > 0 && fin(s.close[i]) && fin(s.close[i - 1]) && s.close[i - 1]! > 0 ? (s.close[i]! / s.close[i - 1]! - 1) * 100 : null;
-  const read = s && i >= 0 && <>
-    <Read className="text-2">{s.dates[i]!.slice(5, 10)}</Read>
-    <Read label="开">{px(s.open[i])}</Read>
-    <Read label="高">{px(s.high[i])}</Read>
-    <Read label="低">{px(s.low[i])}</Read>
-    <Read label="收" className={tone(chg)}>{px(s.close[i])}</Read>
-    <Read className={tone(chg)}>{pct(chg)}</Read>
-  </>;
-  return <>
-    <Frame read={read}>
-      <DataState loading={state.loading} error={state.error} onRetry={() => setRetry((n) => n + 1)} skeleton="chart" rows={1}
-        empty={!!v && !option} emptyText={day ? `${day} 之前没有日线` : "没有日线"}>
-        {option && <EChart option={option} height={CHART_HEIGHT} />}
-      </DataState>
-    </Frame>
-    {v && <Foot><span>近 {Math.min(KLINE_BARS, i + 1)} 根 · 前复权</span><span>{v.source}</span>
-      <span className="ml-auto">周线、分钟线、均线在完整页面</span></Foot>}
-  </>;
+  const bars = useMemo(() => (state.view ? barsOfView(state.view) : null), [state.view]);
+  return <DailyFrame bars={bars} day={day} loading={state.loading} error={state.error} onRetry={() => setRetry((n) => n + 1)}
+    foot={state.view && <span>{state.view.source}</span>} />;
 }
 
 /** 取数器的原始报错（退出码、代理地址）不给人看：长的只留一句人话 */

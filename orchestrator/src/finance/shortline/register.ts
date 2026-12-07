@@ -21,7 +21,7 @@ import { watchReplay } from "./watch_replay.ts";
 import { monitorLoopElsewhere } from "./monitor_state.ts";
 import { watchLayout, watchLayouts, watchLayoutsAct, watchLock, watchLockAct, watchPicks, watchPicksAct } from "./watch_store.ts";
 import { shortlineWatchThemes, shortlineWatchThemesAct } from "./watch_themes.ts";
-import { stockMinute, stockShortline } from "./stock_dossier.ts";
+import { stockDaily, stockMinute, stockShortline } from "./stock_dossier.ts";
 import { shortlineWeekly } from "./weekly.ts";
 import { shortlineWeeklyReview, shortlineWeeklyReviewAct } from "./weekly_review.ts";
 
@@ -38,6 +38,7 @@ registerView({ id: "shortline_review", label: "AI 复盘", run: shortlineReview,
 registerView({ id: "shortline_weekly", label: "近 5 天热度与龙头谱系", run: shortlineWeekly });
 registerView({ id: "stock_shortline", label: "个股短线档案", run: (ctx, query, signal) => stockShortline(ctx, query, signal) });
 registerView({ id: "stock_minute", label: "个股分时", run: stockMinute });
+registerView({ id: "stock_daily", label: "个股日 K", run: stockDaily });
 registerView({ id: "shortline_weekly_review", label: "AI 周报", run: shortlineWeeklyReview, act: shortlineWeeklyReviewAct });
 registerView({ id: "shortline_intraday", label: "竞价与盘中路径", run: shortlineIntraday, act: (ctx, body, signal) => shortlineIntradayAct(ctx, body, signal) });
 // 盯盘轮询顺带推一轮题材读数（不等它）：开仓定格、事件流、回放帧都靠这一轮，题材面板没开着也要有。持续监测在别的进程里跑时由那边推

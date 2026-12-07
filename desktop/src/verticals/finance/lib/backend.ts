@@ -38,7 +38,7 @@ import type { ChatConfirmResearchRequest, ChatProgress, ChatRequest, ChatRespons
 import type { PageQueryRequest, PageResult as PageResultContract } from "../../../../../orchestrator/src/contract/page.ts";
 import type { CodeBuddyConnectJob, CodeBuddyConnectRequest, CodeBuddyPathRequest, LocalAgentStatus, WorkBuddyHandoffState } from "../../../../../orchestrator/src/contract/local_agents.ts";
 import type { DigestStartRequest, DigestVersion, DigestWindow, NewsDesk, NewsReview } from "../../../../../orchestrator/src/finance/contract/news.ts";
-import type { StockDossier, StockMinute } from "../../../../../orchestrator/src/finance/contract/stock.ts";
+import type { StockDaily, StockDossier, StockMinute } from "../../../../../orchestrator/src/finance/contract/stock.ts";
 import type { ShortlineAiCancelRequest, ShortlineAiStartRequest, ShortlineViewQuery, ShortlineIntradayCaptureRequest, ShortlineViewId, ShortlineVerifySaveRequest, ShortlineWatchPollRequest } from "../../../../../orchestrator/src/finance/contract/shortline.ts";
 export type { CodeBuddyConnectJob, LocalAgentStatus, ShortlineViewId };
 export type { AlertDiff, RunListItem } from "../../../../../orchestrator/src/contract/research.ts";
@@ -519,6 +519,7 @@ export const backend = {
     call<StockDossier>(`/view/stock_shortline?${new URLSearchParams({ symbol, ...(date ? { date } : {}) })}`, { signal }),
   /** 个股当日分时：价、均价、累计主力净流入 */
   stockMinute: (symbol: string, signal?: AbortSignal) => call<StockMinute>(`/view/stock_minute?symbol=${encodeURIComponent(symbol)}`, { signal }),
+  stockDaily: (symbol: string, signal?: AbortSignal) => call<StockDaily>(`/view/stock_daily?symbol=${encodeURIComponent(symbol)}`, { signal }),
   /** 消息解读已存版本(新的在前) */
   newsDigests: (day: string, signal?: AbortSignal) => call<{ day: string; versions: DigestVersion[] }>(`/view/news_digest?day=${encodeURIComponent(day)}`, { signal }),
   /** 生成一版消息解读:先确认选中的本地订阅能用,再带上 AI 配置 */

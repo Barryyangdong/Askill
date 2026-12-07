@@ -46,7 +46,9 @@ export function BoardPanel({ item, meta, editing, link, onLink, onRemove, onClea
     if (!link.group || editing) return;
     const a = (e.target as HTMLElement).closest<HTMLElement>("[data-stock-link]");
     if (!a || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    link.pickStock({ code: a.dataset.stockLink!, name: a.textContent?.trim() || a.dataset.stockLink! });
+    const stock = { code: a.dataset.stockLink!, name: a.textContent?.trim() || a.dataset.stockLink! };
+    // 联动会让整块看板重画（几十个面板，还要重算选中样式）：等抽屉先画到屏上（下一帧之后）再联动，抽屉不等看板
+    requestAnimationFrame(() => window.setTimeout(() => link.pickStock(stock), 0));
   };
   const select = linkable && (
     <label className="watch-panel-link" title="联动编号：同编号的面板共用选中的个股和题材">

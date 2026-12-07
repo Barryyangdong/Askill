@@ -1,6 +1,7 @@
 /**
  * 全站股票名的统一写法：点一下打开右侧个股抽屉（不离开当前列表），⌘ / Ctrl 点击或中键打开完整个股页。
  * 来源页已经知道的东西（板位、涨停原因、题材）通过 meta 带给抽屉，抽屉先显示，不用再取一遍。
+ * 鼠标在名字上停一下就先取抽屉要的分时和日 K（lib/stockCharts.ts），点开时多半已经到了。
  *
  *   <StockLink code="002579" name="中京电子" />                 // 中京电子
  *   <StockLink code="002579" name="中京电子" showCode />        // 中京电子 002579
@@ -11,6 +12,8 @@ import type { MouseEvent, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { openStock, stockPageHref, useStockDrawer, type StockMeta } from "@/lib/stockDrawer";
 import { useNavigate } from "react-router-dom";
+import { queryClient } from "@/lib/query/client";
+import { coolStock, prefetchStockCharts, warmStock } from "@/lib/stockCharts";
 
 export interface StockLinkProps {
   code: string;
@@ -28,7 +31,12 @@ export function StockLink({ code, name, meta, showCode, className, children }: S
   const label = children ?? (name || code);
   // 带着来源的日子去完整页（历史样本看那一天的走势），/s/:symbol 会把查询参数转给个股页
   const href = stockPageHref(code) + (meta?.date ? `?date=${encodeURIComponent(meta.date)}` : "");
+  // 鼠标停一下 / 键盘移上来就先取分时和日 K：点开抽屉时多半已经到了
+  const warm = () => warmStock(queryClient, code);
+  const cool = coolStock;
   const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    cool();
+    prefetchStockCharts(queryClient, code);
     if (e.button !== 0 || e.altKey || e.shiftKey) return;
     e.preventDefault();
     e.stopPropagation();
@@ -37,7 +45,7 @@ export function StockLink({ code, name, meta, showCode, className, children }: S
   };
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1 whitespace-nowrap">
-      <a href={href} onClick={onClick} data-stock-link={code} aria-current={active ? "true" : undefined}
+      <a href={href} onClick={onClick} onPointerEnter={warm} onPointerLeave={cool} onFocus={warm} onBlur={cool} data-stock-link={code} aria-current={active ? "true" : undefined}
         title={`${name || code} ${code} · 点击看个股抽屉，⌘ 点击打开完整页`}
         className={cn("min-w-0 truncate font-medium text-1 underline-offset-2 hover:underline", active && "underline decoration-accent", className)}>
         {label}

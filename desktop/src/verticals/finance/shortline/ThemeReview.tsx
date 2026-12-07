@@ -16,6 +16,8 @@ import type { ViewTabProps } from "./WeeklyTab";
 import { useThemeHistoryMembers } from "./themeHistoryMembers";
 import { StockLink } from "@/components/StockLink";
 import { openStock, useStockDrawer, type StockMeta } from "@/lib/stockDrawer";
+import { queryClient } from "@/lib/query/client";
+import { coolStock, warmStock } from "@/lib/stockCharts";
 import { isImeComposing, useHotkey } from "../../../core/lib/hotkeys";
 import { detailData, useThemeDesk, type DetailProps, type HistoryMembers, type ThemeCatalogEntry } from "./themeDeskData";
 import { LazyMount } from "../review/feed/LazyMount";
@@ -164,6 +166,7 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
                     memberButton(stock.code)?.focus({ preventScroll: true });
                     openStock(stock.code, metaOf(stock.code, label));
                   } : undefined}
+                    onPointerEnter={linked ? () => warmStock(queryClient, stock.code) : undefined} onPointerLeave={linked ? coolStock : undefined}
                     className={cn("align-middle [&>td]:border-b [&>td]:border-line", linked && "theme-member-row cursor-pointer", expanded && "theme-member-current")}>
                     <td className="min-w-[4.3rem] px-1.5 py-1.5">
                       {linked ? <button type="button" aria-label={"打开" + label + "的个股抽屉"} aria-current={expanded ? "true" : undefined} data-member={stock.code}
