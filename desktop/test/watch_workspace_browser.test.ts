@@ -124,8 +124,9 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
     await page.getByText("从一只股票开始").waitFor();
     assert.equal(await page.locator('[data-panel="chart"]').count(),0);
     await page.goto(base+"shortline/themes?"+new URLSearchParams({date:review,sampleDate:sample,theme:"固态电池"}));
-    await page.getByRole("button",{name:"查看紫竹高科详情"}).click();
-    await page.getByRole("link",{name:/个股工作台/}).click();
+    await page.getByRole("button",{name:"打开紫竹高科的个股抽屉"}).click();
+    // 点股票打开右侧个股抽屉；抽屉的「完整页面」带着样本日去个股页，还能返回这个题材
+    await page.locator("[data-stock-drawer]").getByRole("button",{name:/^完整页面/}).click();
     await page.waitForURL("**/workbench?**");
     assert.equal(new URL(page.url()).searchParams.get("date"),sample);
     const panel=page.locator('[data-panel="chart"]');
@@ -146,7 +147,7 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
     assert.equal(returned.get("sampleDate"),sample);
     assert.equal(returned.get("theme"),"固态电池");
     assert.equal(returned.get("date"),review);
-    await page.getByRole("button",{name:"查看紫竹高科详情"}).waitFor();
+    await page.getByRole("button",{name:"打开紫竹高科的个股抽屉"}).waitFor();
 
     await page.setViewportSize({width:390,height:844});
     await page.goto(base+"workbench?symbol=002058&date="+sample);

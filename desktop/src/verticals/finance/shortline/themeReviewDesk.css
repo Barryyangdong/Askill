@@ -130,9 +130,6 @@ button.heat-block:focus-visible { outline: 1px solid hsl(var(--accent)); outline
 .theme-member-row:hover > td { background: hsl(var(--bg-2)); }
 .theme-member-row.theme-member-current > td { background: hsl(var(--bg-3)); }
 .theme-member-current > td:first-child { box-shadow: inset 2px 0 hsl(var(--accent)); }
-.theme-member-expand > td { background: hsl(var(--bg-2)); padding: 0 0 6px; border-bottom: 1px solid hsl(var(--line)); }
-.theme-member-detail-body { overflow: auto; overscroll-behavior: contain; }
-.theme-member-detail-body > .glass { padding: 6px; border: 0; box-shadow: none; background: transparent; }
 .theme-drivers { margin: 4px 12px 12px; font-size: var(--fs-caption); }
 .theme-drivers > summary { cursor: pointer; height: 28px; display: flex; align-items: center; gap: 6px; color: hsl(var(--text-2)); }
 .theme-drivers ul { display: grid; gap: 4px; padding: 4px 0 8px; }

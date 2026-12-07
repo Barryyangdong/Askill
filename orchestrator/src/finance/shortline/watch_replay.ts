@@ -88,7 +88,7 @@ export const REPLAY_PANELS: readonly ReplayPanel[] = [
   { id: "dragon", label: "龙头模式·实时", supported: true, reason: null },
   { id: "vane_today", label: "今日风向标 / 大盘风向标", supported: true, reason: null },
   { id: "gate", label: "开仓管理", supported: true, reason: null },
-  { id: "minute", label: "分时图 / 日 K 图", supported: false, reason: "分时和日线不进帧（每个题材、每只票一条线，放不下）；回放时用实时接口取当天整条线，由页面按回放时刻截断" },
+  { id: "minute", label: "题材分时 / 题材日 K", supported: false, reason: "分时和日线不进帧（每个题材、每只票一条线，放不下）；回放时用实时接口取当天整条线，由页面按回放时刻截断" },
   { id: "auction", label: "竞价榜", supported: true, reason: null },
   { id: "theme_members", label: "题材成分股", supported: false, reason: "成分股逐只的报价不留帧（一帧要存五千多只），回放时只有题材一级的读数" },
   { id: "positions", label: "持仓管理", supported: false, reason: "持仓只在本机实时计算，不落帧（成交、持仓、金额不进任何留存的读数）" },

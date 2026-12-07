@@ -335,3 +335,19 @@ test("实时连板天梯：纵轴矮时少写刻度字，0% 和 ±10% 一直在"
     assert.deepEqual(ladderTickLabels(60), [10, 0, -10]);
   });
 });
+
+test("题材分时 / 题材日 K：只跟联动选中的题材，联动里选的个股不画（个股走势在个股抽屉里）", async () => {
+  await withRenderer(async (r) => {
+    const stockOnly = { link: { group: 1, selection: { stock: { code: "300308", name: "中际旭创" }, theme: null, last: "stock" } } };
+    for (const name of ["MinutePanel", "KlinePanel"]) {
+      const t = textOf(await panel(r, "ChartPanels.tsx", name, themesProp(), stockOnly));
+      assert.match(t, name === "MinutePanel" ? /题材分时/ : /题材日 K/);
+      assert.match(t, /人形机器人/, "没选题材时画涨停最多的题材");
+      assert.doesNotMatch(t, /中际旭创|300308/);
+      assert.doesNotMatch(t, /六位代码/);
+    }
+    const picked = textOf(await panel(r, "ChartPanels.tsx", "MinutePanel", themesProp(), { link: { group: 1, selection: { stock: { code: "300308", name: "中际旭创" }, theme: "光模块", last: "stock" } } }));
+    assert.match(picked, /光模块/);
+    assert.match(picked, /联动 1/);
+  });
+});

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { queryKeys } from "@/lib/query/keys";
@@ -8,6 +8,7 @@ import { Disclaimer } from "@/components/ui/Disclaimer";
 import { storageGet, storageSet } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import { useWheelRouting } from "../../../core/lib/wheelRouting";
+import { useDrawerReplayAt } from "@/lib/stockDrawer";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { intradaySummary } from "@/shortline/IntradayTab";
 import { liveSummary } from "@/shortline/LiveTab";
@@ -73,6 +74,11 @@ export function Watch({ date: dateProp, stage: stageProp, form: formProp }: { da
   const { data, livePoll, liveIntraday } = useWatchSource({ date, forcedStage: stage, boardPoll: form === "board" ? "always" : "session", onOpenData: openData, panels });
   const replay = data.replay;
   const replayDispatch = useReplayStore(s => s.dispatch);
+  // 个股抽屉的走势跟着回放：分时画到回放那一分钟、日 K 画到回放那一天；离开回放、离开盯盘就清掉
+  const setDrawerAt = useDrawerReplayAt(s => s.set);
+  const replayOn = Boolean(replay), replayDate = replay?.date ?? null, replayClock = replay?.clock ?? null;
+  useEffect(() => { setDrawerAt(replayOn ? { date: replayDate, clock: replayClock } : null); }, [setDrawerAt, replayOn, replayDate, replayClock]);
+  useEffect(() => () => setDrawerAt(null), [setDrawerAt]);
   // 封不封由服务端判定（15 秒一问，到时段边界再问）
   const locked = useLockGuard(form);
   // 语音盯盘只对今天的实时轮询有意义；封盘时不播（规则在「数据」抽屉的「语音播报」）
