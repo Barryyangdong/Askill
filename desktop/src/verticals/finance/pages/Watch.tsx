@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { storageGet, storageSet } from "@/lib/storage";
 import { cn } from "@/lib/utils";
+import { useWheelRouting } from "../../../core/lib/wheelRouting";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { intradaySummary } from "@/shortline/IntradayTab";
 import { liveSummary } from "@/shortline/LiveTab";
@@ -104,8 +105,11 @@ export function Watch({ date: dateProp, stage: stageProp, form: formProp }: { da
     <CaptureButton target={captureRef} parts={captureParts} />
   </>;
 
+  const shellRef = useRef<HTMLDivElement>(null);
+  useWheelRouting(shellRef);
+
   return (
-    <div className="today-shell watch-shell" data-form={form} data-collapsed={collapsed ? "true" : undefined}>
+    <div ref={shellRef} className="today-shell watch-shell" data-form={form} data-collapsed={collapsed ? "true" : undefined}>
       <PageHeader
         title={date ? "盯盘回看" : "盯盘"}
         actions={<>
