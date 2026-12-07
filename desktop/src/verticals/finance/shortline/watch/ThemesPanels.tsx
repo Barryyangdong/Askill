@@ -3,6 +3,7 @@
  * 读数来自视图 shortline_watch_themes（WatchData 的 themes 一路）和它的 detail 动作；自选题材存服务端（shortline_watch_picks）。
  * 点题材名、个股名发出联动；成分股、题材全览跟着联动选中的题材换。都是已经发生的行情，不是推荐。
  */
+import { useRevealRows } from "@/components/ui/useRevealRows";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Star, X } from "lucide-react";
 import { StockLink } from "@/components/StockLink";
@@ -61,6 +62,8 @@ export function AllThemesPanel({ themes }: { themes: WatchThemes }) {
     return [...hit, ...sorted.filter(t => !hit.includes(t))];
   }, [data, level, q, sort, focus.stat]);
   const onSort = (k: string, first?: "asc" | "desc") => setSort(s => nextSort(s, k, first));
+  // 二级题材有近千个：先画前一批，滚到底再接着画（开看板不再被这一张表拖住）
+  const { limit, tail } = useRevealRows(rows.length);
   const actions = <span className="watch-board-actions"><SegmentedToggle value={level} options={LEVELS} onChange={setLevel} label="题材级别" />{tip}</span>;
   if (!data) return <Panel title="全部题材" actions={tip} dense><ThemesPending themes={themes} block={block} what="全部题材" /></Panel>;
   const total = level === "1" ? data.total.level1 : data.total.level2;
@@ -84,7 +87,7 @@ export function AllThemesPanel({ themes }: { themes: WatchThemes }) {
               <SortTh label="加权涨跌" k="pct" sort={sort} onSort={onSort} right className="w-[84px]" />
             </tr></thead>
             <tbody>
-              {rows.map(t => <tr key={t.code} data-picked={focus.stat?.code === t.code ? "true" : undefined}>
+              {rows.slice(0, limit).map(t => <tr key={t.code} data-picked={focus.stat?.code === t.code ? "true" : undefined}>
                 <td className="no"><PickStar code={t.code} name={t.name} /></td>
                 <td className="name" title={`${t.name}${t.parent_name ? ` · 属于${t.parent_name}` : ""}${t.cross ? " · 跨行业" : ""} · ${t.grade_label}`}><ThemeTag tag={t.name} /></td>
                 <td className="r num text-2">{data.lite ? "—" : t.members}</td>
@@ -92,6 +95,7 @@ export function AllThemesPanel({ themes }: { themes: WatchThemes }) {
                 <td className="r"><Num value={t.limit_down} digits={0} colorBy={t.limit_down ? "down" : "none"} /></td>
                 <td className="r"><Num value={t.pct} unit="%" signed colorBy="sign" /></td>
               </tr>)}
+              {tail(6)}
               {!rows.length && <tr><td colSpan={6} className="wp-empty">{q ? `没有名字里带「${q}」的题材。` : "这一级没有题材。"}</td></tr>}
             </tbody>
           </table>
@@ -108,10 +112,12 @@ export const MEMBERS_CALIBER = "成分股取自题材名单（腾讯板块成分
   + "另有事实标签：题材内最高板、近 10 日涨停次数最多、今日首封最早、今日涨幅第一。一只涨停都没有的题材没有龙一、龙二。总市值是名单快照里的总市值按现价折算的估算。都是已经发生的事，不是推荐。";
 
 function MemberRows({ rows, label, facts }: { rows: MemberRow[]; label: string; facts?: boolean }) {
+  // 大题材的「其他」有几百只：先画前一批，滚到底再接着画
+  const { limit, tail } = useRevealRows(rows.length);
   if (!rows.length) return null;
   return <>
     <tr className="wp-group"><td colSpan={5}>{label} <span className="num">{rows.length}</span> 只</td></tr>
-    {rows.map(m => <tr key={m.code}>
+    {rows.slice(0, limit).map(m => <tr key={m.code}>
       <td className="name wp-member" title={`${m.name} ${m.code}${m.facts.length ? ` · ${m.facts.join("、")}` : ""}`}>
         <span className="wp-member-line"><StockLink code={m.code} name={m.name} meta={{ boards: m.boards }} />
           {m.roles.map(r => <span key={r} className="wp-role" data-role={r}>{r}</span>)}</span>
@@ -122,6 +128,7 @@ function MemberRows({ rows, label, facts }: { rows: MemberRow[]; label: string; 
       <td className="r num text-2">{m.limit === "up" ? (m.board_label ?? (m.boards >= 2 ? `${m.boards}板` : "首板")) : m.limit === "down" ? <span className="text-down">跌停</span> : ""}{m.limit === "up" && m.first_seal ? <span className="wp-sub"> {sealText(m.first_seal)}</span> : null}</td>
       <td className="r opt"><Num value={m.amount_yuan} scale="auto" digits={1} className="text-2" /></td>
     </tr>)}
+    {tail(5)}
   </>;
 }
 

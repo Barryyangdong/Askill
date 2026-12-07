@@ -9,6 +9,8 @@ import { isImeComposing } from "../../../../core/lib/hotkeys";
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Check, GripVertical, Link2, Plus, RotateCcw, Star, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { Skeleton } from "@/components/ui/DataState";
+import { MountInTurn } from "@/components/ui/MountInTurn";
 import { cn } from "@/lib/utils";
 import { useChartHeight } from "../../immersive/PanelFrame";
 import { BoardChartHeightContext, PanelVariantContext } from "../../review/panelVariant";
@@ -82,7 +84,8 @@ export function BoardPanel({ item, meta, editing, link, onLink, onRemove, onClea
       <div ref={body} className={cn("watch-panel-body", meta.flush && "watch-panel-flush")} inert={editing || undefined}>
         <PanelVariantContext.Provider value="board">
           <BoardChartHeightContext.Provider value={chartHeight}>
-            <WatchPanelLinkContext.Provider value={link}>{children}</WatchPanelLinkContext.Provider>
+            {/* 一帧挂一块（MountInTurn）：开看板、从信息流切过来时不卡住界面 */}
+            <WatchPanelLinkContext.Provider value={link}><MountInTurn fallback={<Skeleton shape="text" rows={3} />}>{children}</MountInTurn></WatchPanelLinkContext.Provider>
           </BoardChartHeightContext.Provider>
         </PanelVariantContext.Provider>
       </div>

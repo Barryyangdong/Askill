@@ -1,7 +1,9 @@
-﻿# -Prebuilt:用已经打包好的页面(desktop\dist,由 vite preview 提供),不起开发服务器。免安装包用它
+﻿# 默认:先打包页面(第一次约半分钟,之后只在代码更新后重新打包,见 orchestrator\src\ui_build.ts),再由 vite preview 提供 —— 打开页面、切换都快
+# -Dev:用开发服务器(改代码时热更新;打开页面会慢一些)。也可以设环境变量 VRA_UI_DEV=1
+# -Prebuilt:用已经打包好的页面(desktop\dist),不检查、不重新打包。免安装包用它
 # -NoOpen:启动后不自动打开浏览器
 # -Port / -ApiPort:页面 / 本机 API 端口。默认 5940 / 8770(orchestrator/src/brand.ts 的 UI_PORT / API_PORT,和 Vibe Research 的 5930 / 8765 错开)，被占用或被系统保留时自动换一个空闲的；指定了就只用它
-param([switch]$Prebuilt, [switch]$NoOpen, [int]$Port = 0, [int]$ApiPort = 0)
+param([switch]$Prebuilt, [switch]$Dev, [switch]$NoOpen, [int]$Port = 0, [int]$ApiPort = 0)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $env:PYTHONUTF8 = "1"
@@ -26,6 +28,8 @@ if (-not (Test-NodeRuntime $nodeExe)) {
   if (-not $nodeExe) { throw "未找到可运行 TypeScript 的 Node.js。请安装 Node 22.18+ 或 24 LTS，然后重新启动短线王。" }
   Write-Host "[start] 使用 WorkBuddy 的 Node.js：$nodeExe"
 }
+if ($Prebuilt -and $Dev) { throw "-Dev 和 -Prebuilt 不能一起用。" }
+if ($env:VRA_UI_DEV -match '^(1|true|yes|on)$') { $Dev = $true }
 if ($Prebuilt -and -not (Test-Path (Join-Path $root "desktop\dist\index.html"))) {
   throw "缺少打包好的页面(desktop\dist)。先在 desktop 目录运行 npm run build,或去掉 -Prebuilt。"
 }
@@ -171,10 +175,18 @@ try {
   $env:Path = (Split-Path -Parent $nodeExe) + [IO.Path]::PathSeparator + $previousPath
   # 后端守护进程:同时拉起本机 API(只处理页面请求)和后台进程(定时任务、持续监测),两者崩溃各自自动重启、互不牵连。
   # 它的子孙进程都在 $apiTree 里,退出时整棵结束。本机 API 连续失败放弃时它才退出,下面据此关闭页面。
+  # 页面默认用打包好的:代码变了才重新打包;打包失败这次先用开发服务器,照样能用
+  $usePreview = -not $Dev
+  if ($usePreview -and -not $Prebuilt) {
+    & $nodeExe (Join-Path $root "orchestrator\src\ui_build.ts") ensure
+    if ($LASTEXITCODE -ne 0) { Write-Host "[start] 页面打包失败，这次先用开发服务器（打开页面会慢一些），下次启动再打包。"; $usePreview = $false }
+  }
+  # 后端守护进程据此在一键更新后先重新打包页面,再换新的 API 与后台进程
+  if ($usePreview -and -not $Prebuilt) { $env:VRA_UI_PREVIEW = "1" } else { Remove-Item Env:VRA_UI_PREVIEW -ErrorAction SilentlyContinue }
   $api = Start-Process -FilePath $nodeExe -ArgumentList @("orchestrator\src\backend_supervisor.ts", "--port", "$apiPortChosen", "--host", "127.0.0.1") -WorkingDirectory $root -PassThru -NoNewWindow
   # UI 由 Vite 按 VRA_LAN 决定绑定；默认回环，API 的回环绑定不变。打包好的页面由 vite preview 提供，同样只听回环。
   $viteArgs = @("node_modules\vite\bin\vite.js")
-  if ($Prebuilt) { $viteArgs += "preview" }
+  if ($usePreview) { $viteArgs += "preview" }
   $ui = Start-Process -FilePath $nodeExe -ArgumentList $viteArgs -WorkingDirectory (Join-Path $root "desktop") -PassThru -NoNewWindow
   Update-OwnedTrees
   $ready = $false

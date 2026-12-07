@@ -11,6 +11,7 @@
  * 先停止重启再结束两个子进程。后台进程放弃重启只打一行说明,不退出(页面仍可用)。
  * 一键更新:API 以 75 退出 = 代码已更新,结束旧的后台进程后重新拉起 API 与后台进程(新进程读新代码),
  * 端口不变,页面服务器不动,页面等到新版本的 API 起来后自己刷新。本守护进程自己的代码要到下次启动才换。
+ * 页面用打包好的(启动脚本设 VRA_UI_PREVIEW=1)时,重启前先把页面重新打包(ui_build.ts):vite preview 每个请求现找文件,打完就是新页面。
  *
  * 这里属于 Core:只管进程生命周期,不认识任何垂类业务。
  */
@@ -21,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import { BACKGROUND_PROCESS_ENV } from "./background_services.ts";
 import { stopChild, stopSupervised, superviseBackend, type BackendSupervisors } from "./startup.ts";
 import { RESTART_EXIT_CODE, type SupervisorOptions } from "./supervisor.ts";
+import { ensureUiBuild } from "./ui_build.ts";
 
 export interface BackendArgs { port: number; host: string }
 
@@ -67,6 +69,8 @@ export function runBackend(opts: {
   supervisor?: Omit<SupervisorOptions, "label" | "spawn" | "log">;
   /** 等旧的后台进程退干净的上限,默认 10 秒 */
   drainMs?: number;
+  /** 更新后、拉起新一代之前做的事(页面用打包好的时重新打包);失败只记一行,照样重启 */
+  beforeRestart?: () => Promise<void>;
 }): RunningBackend {
   const log = opts.log ?? ((l: string) => console.error(l));
   const kill = opts.kill ?? stopChild;
@@ -97,7 +101,10 @@ export function runBackend(opts: {
       if (code === RESTART_EXIT_CODE) {
         // 更新完成:两个子进程都换成新进程(新进程读到的是新代码);本守护进程自己不换
         log(`[backend] ${BACKEND_RESTART_NOTE}`);
-        void drain(sups.worker.stop()).then(() => { if (!stopped) launch(); });
+        void drain(sups.worker.stop())
+          .then(() => opts.beforeRestart?.())
+          .catch((e: unknown) => log(`[backend] 页面没重新打包好(${e instanceof Error ? e.message : String(e)}),请关掉启动窗口再重新运行启动命令。`))
+          .then(() => { if (!stopped) launch(); });
         return;
       }
       if (detail) log(`[backend] ${detail}`);
@@ -127,6 +134,7 @@ if (isEntryPath(process.argv[1])) {
   const backend = runBackend({
     spawnApi: () => spawn(cmd.api.file, cmd.api.args, cmd.api.opts),
     spawnWorker: () => spawn(cmd.worker.file, cmd.worker.args, cmd.worker.opts),
+    ...(process.env.VRA_UI_PREVIEW === "1" ? { beforeRestart: async () => { await ensureUiBuild(repoRoot, process.env, { log: (l) => console.error(l) }); } } : {}),
   });
   const quit = (code: number) => { backend.stop(); setTimeout(() => process.exit(code), 500).unref(); };
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const) {

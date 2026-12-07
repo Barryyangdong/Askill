@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { accessTokenPath, ensureAccessToken, isPlainRemoteHttp, normalizePublicUrl } from "../src/access_token.ts";
 import {
-  createShutdownMonitor, parseStartupArgs, remoteLinkLines, resolveStartupPorts, startupChildEnvs, startupMissingFiles, waitUntilReady,
+  createShutdownMonitor, parseStartupArgs, remoteLinkLines, resolveStartupPorts, startupChildEnvs, startupMissingFiles, uiDevRequested, waitUntilReady,
 } from "../src/startup.ts";
 import { API_PORT, UI_PORT } from "../src/brand.ts";
 import * as desktopBrand from "../../desktop/src/verticals/finance/lib/brand.ts";
@@ -72,10 +72,16 @@ test("各平台安装入口不把 npm 审计网络当成首次启动阻塞", () 
 });
 
 test("启动参数：帮助、禁止自动打开浏览器、端口、远程访问三件套，其余一律拒绝", () => {
-  const local = { remote: false, publicUrl: null, rotateAccess: false, prebuilt: false, port: null, apiPort: null };
+  const local = { remote: false, publicUrl: null, rotateAccess: false, prebuilt: false, dev: false, port: null, apiPort: null };
   assert.deepEqual(parseStartupArgs([]), { openBrowser: true, help: false, ...local });
   assert.deepEqual(parseStartupArgs(["--prebuilt", "--no-open"]), { openBrowser: false, help: false, ...local, prebuilt: true });
   assert.equal(parseStartupArgs(["--remote", "--prebuilt"]).prebuilt, true, "远程模式也可以用打包好的页面");
+  assert.deepEqual(parseStartupArgs(["--dev"]), { openBrowser: true, help: false, ...local, dev: true }, "开发服务器要自己点名");
+  assert.throws(() => parseStartupArgs(["--dev", "--prebuilt"]), /不能一起用/);
+  assert.throws(() => parseStartupArgs(["--remote", "--dev"]), /远程访问模式不能用开发服务器/);
+  assert.equal(uiDevRequested({ dev: false }, {}), false, "默认用打包好的页面");
+  assert.equal(uiDevRequested({ dev: false }, { VRA_UI_DEV: "1" }), true);
+  assert.equal(uiDevRequested({ dev: true }, {}), true);
   assert.deepEqual(parseStartupArgs(["--no-open"]), { openBrowser: false, help: false, ...local });
   assert.deepEqual(parseStartupArgs(["-h"]), { openBrowser: true, help: true, ...local });
   assert.deepEqual(parseStartupArgs(["--port", "9000", "--api-port=9001", "--no-open"]),
@@ -87,9 +93,9 @@ test("启动参数：帮助、禁止自动打开浏览器、端口、远程访�
   assert.throws(() => parseStartupArgs(["--ports", "9000"]), /未知参数/);
 
   assert.deepEqual(parseStartupArgs(["--remote", "--no-open", "--public-url", "https://Abc.Example.app/"]),
-    { openBrowser: false, help: false, remote: true, publicUrl: "https://abc.example.app", rotateAccess: false, prebuilt: false, port: null, apiPort: null });
+    { openBrowser: false, help: false, remote: true, publicUrl: "https://abc.example.app", rotateAccess: false, prebuilt: false, dev: false, port: null, apiPort: null });
   assert.deepEqual(parseStartupArgs(["--remote", "--public-url=https://abc.example.app:8443", "--rotate-access"]),
-    { openBrowser: true, help: false, remote: true, publicUrl: "https://abc.example.app:8443", rotateAccess: true, prebuilt: false, port: null, apiPort: null });
+    { openBrowser: true, help: false, remote: true, publicUrl: "https://abc.example.app:8443", rotateAccess: true, prebuilt: false, dev: false, port: null, apiPort: null });
   // 只在远程模式下有意义的参数，单独给就报错，不静默忽略
   assert.throws(() => parseStartupArgs(["--public-url", "https://abc.example.app"]), /只能和 --remote 一起用/);
   assert.throws(() => parseStartupArgs(["--rotate-access"]), /只能和 --remote 一起用/);
@@ -183,17 +189,22 @@ test("远程模式只把口令交给页面服务器：API 进程的环境里没�
   assert.match(source, /const spawnApi = \(\) => spawn\(process\.execPath, \[[^\]]*\], \{\s*cwd: repoRoot, env: apiEnv, detached/, "API 用剥掉口令的 apiEnv");
   assert.match(source, /\[viteBin, "preview"\], \{ cwd: desktopDir, env: uiEnv/);
   assert.match(source, /"npm", \["run", "dev", "--prefix", "desktop"\], \{ cwd: repoRoot, env: uiEnv/);
-  assert.match(source, /\[viteBin, "build"\][\s\S]*\[viteBin, "preview"\]/, "远程模式必须先 build 再 preview，不暴露开发服务器");
-  assert.match(source, /if \(access && !args\.prebuilt\) \{\s*console\.log\("\[start\] 远程访问模式：先打包页面/, "打包好的页面不再重新打包");
-  assert.match(source, /const ui = access \|\| args\.prebuilt\s*\? spawn\(process\.execPath, \[viteBin, "preview"\]/, "打包好的页面本机模式也走 preview");
+  // 页面默认先打包（不新鲜才打）再 preview；远程模式一定 preview、打包失败直接报错，不退回开发服务器
+  assert.match(source, /let preview = Boolean\(access\) \|\| args\.prebuilt \|\| !uiDevRequested\(args, env\);/);
+  assert.match(source, /if \(preview && !args\.prebuilt\) \{[\s\S]*?await ensureUiBuild\(repoRoot, uiEnv\);[\s\S]*?if \(access\) throw error;/, "打包好的页面（--prebuilt）不再检查、不重新打包");
+  assert.match(source, /const ui = preview\s*\? spawn\(process\.execPath, \[viteBin, "preview"\]/);
 });
 
-test("打包好的页面（免安装包）：Windows 启动器先查 desktop\\dist 再起 vite preview，工作目录是 desktop；不带 -Prebuilt 照旧走开发服务器", () => {
+test("Windows 启动器：默认先打包（不新鲜才打）再起 vite preview，-Dev 才走开发服务器；-Prebuilt 先查 desktop\\dist，工作目录是 desktop", () => {
   const ps = fs.readFileSync(path.join(REPO, "scripts/start.ps1"), "utf8");
-  assert.match(ps, /^\ufeff(?:#[^\n]*\n)*param\(\[switch\]\$Prebuilt, \[switch\]\$NoOpen, \[int\]\$Port = 0, \[int\]\$ApiPort = 0\)\n/, "param 必须是第一条语句(前面只能有注释)");
+  assert.match(ps, /^\ufeff(?:#[^\n]*\n)*param\(\[switch\]\$Prebuilt, \[switch\]\$Dev, \[switch\]\$NoOpen, \[int\]\$Port = 0, \[int\]\$ApiPort = 0\)\n/, "param 必须是第一条语句(前面只能有注释)");
   const check = ps.indexOf('Test-Path (Join-Path $root "desktop\\dist\\index.html")');
+  const ensure = ps.indexOf('& $nodeExe (Join-Path $root "orchestrator\\src\\ui_build.ts") ensure');
+  assert.ok(ensure > check && ensure < ps.indexOf("$api = Start-Process"), "先打包再起 API 和页面");
+  assert.ok(ps.includes('$usePreview = -not $Dev'));
+  assert.ok(ps.includes('$env:VRA_UI_PREVIEW = "1"'), "一键更新后由后端守护进程重新打包");
   const vite = ps.indexOf('$viteArgs = @("node_modules\\vite\\bin\\vite.js")');
-  const preview = ps.indexOf('if ($Prebuilt) { $viteArgs += "preview" }');
+  const preview = ps.indexOf('if ($usePreview) { $viteArgs += "preview" }');
   const ui = ps.indexOf('$ui = Start-Process -FilePath $nodeExe -ArgumentList $viteArgs -WorkingDirectory (Join-Path $root "desktop")');
   assert.ok(check > 0 && vite > check && preview > vite && ui > preview);
   assert.ok(check < ps.indexOf("$api = Start-Process"), "缺页面时连 API 都不起");

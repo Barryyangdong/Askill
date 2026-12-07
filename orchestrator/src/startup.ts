@@ -16,6 +16,7 @@ import { ACCESS_COOKIE, PRODUCT_NAME } from "./brand.ts";
 import { chooseStartupPorts, DEFAULT_API_PORT, DEFAULT_UI_PORT, portRequestFrom, productAlreadyRunning, takePortArgs, type PortChoice } from "./startup_ports.ts";
 import { BACKGROUND_PROCESS_ENV } from "./background_services.ts";
 import { ChildSupervisor, RESTART_EXIT_CODE, type SupervisorOptions } from "./supervisor.ts";
+import { ensureUiBuild } from "./ui_build.ts";
 
 export interface StartupArgs {
   openBrowser: boolean;
@@ -28,15 +29,22 @@ export interface StartupArgs {
   rotateAccess: boolean;
   /** 用已经打包好的页面（desktop/dist，由 vite preview 提供），不起开发服务器、不重新打包。免安装包用它 */
   prebuilt: boolean;
+  /**
+   * 用开发服务器（热更新，改代码用）。默认不用：本机也先打包（源码变了才重打，见 ui_build.ts）再由 vite preview 提供 ——
+   * 开发服务器每个页面第一次打开现编译、React 是开发版，慢一点的电脑上打开页面、切换都要等。
+   */
+  dev: boolean;
   /** 用户指定的页面 / 本机 API 端口；null = 用默认（被占用或被系统保留时自动换），见 startup_ports.ts */
   port: number | null;
   apiPort: number | null;
 }
 
 const USAGE = [
-  "用法: scripts/start [--no-open] [--prebuilt] [--port <端口>] [--api-port <端口>] [--remote [--public-url <地址>] [--rotate-access]]",
+  "用法: scripts/start [--no-open] [--dev | --prebuilt] [--port <端口>] [--api-port <端口>] [--remote [--public-url <地址>] [--rotate-access]]",
   "  --no-open          启动后不自动打开浏览器",
-  "  --prebuilt         用已经打包好的页面（desktop/dist），不起开发服务器；远程模式下也不再重新打包",
+  "  （默认）           先打包页面再提供（第一次约半分钟，之后只在代码更新后重新打包），打开页面、切换都快",
+  "  --dev              用开发服务器（改代码时热更新；打开页面会慢一些）。也可以设环境变量 VRA_UI_DEV=1",
+  "  --prebuilt         用已经打包好的页面（desktop/dist），不检查、不重新打包。免安装包用它",
   `  --port <端口>       页面端口。默认 ${DEFAULT_UI_PORT}，被占用或被系统保留时自动换一个空闲的，打开的就是实际用的地址；`,
   "                     指定了就只用它，不能用直接报错。远程访问模式下页面端口不自动换",
   `  --api-port <端口>   本机 API 端口（默认 ${DEFAULT_API_PORT}，规则同上）。两个端口也可以用环境变量 VRA_UI_PORT / VRA_API_PORT 指定`,
@@ -49,7 +57,7 @@ const USAGE = [
 export function parseStartupArgs(args: readonly string[]): StartupArgs {
   const ports = takePortArgs(args);
   const out: StartupArgs = {
-    openBrowser: true, help: false, remote: false, publicUrl: null, rotateAccess: false, prebuilt: false, port: ports.ui, apiPort: ports.api,
+    openBrowser: true, help: false, remote: false, publicUrl: null, rotateAccess: false, prebuilt: false, dev: false, port: ports.ui, apiPort: ports.api,
   };
   if (out.port !== null && out.port === out.apiPort) throw new Error(`--port 和 --api-port 不能相同（都是 ${out.port}）`);
   args = ports.rest;
@@ -61,15 +69,23 @@ export function parseStartupArgs(args: readonly string[]): StartupArgs {
     else if (arg === "--remote") out.remote = true;
     else if (arg === "--rotate-access") out.rotateAccess = true;
     else if (arg === "--prebuilt") out.prebuilt = true;
+    else if (arg === "--dev") out.dev = true;
     else if (arg === "--public-url" || arg.startsWith("--public-url=")) {
       const value = arg === "--public-url" ? args[++i] : arg.slice("--public-url=".length);
       if (!value || value.startsWith("--")) throw new Error("--public-url 后面要跟地址，如 --public-url https://xxx.example.app");
       out.publicUrl = normalizePublicUrl(value);
     } else unknown.push(arg);
   }
-  if (unknown.length > 0) throw new Error(`未知参数:${unknown.join(", ")}（可用:--no-open、--prebuilt、--port、--api-port、--remote、--public-url、--rotate-access、--help）`);
+  if (unknown.length > 0) throw new Error(`未知参数:${unknown.join(", ")}（可用:--no-open、--dev、--prebuilt、--port、--api-port、--remote、--public-url、--rotate-access、--help）`);
   if (!out.remote && (out.publicUrl !== null || out.rotateAccess)) throw new Error("--public-url 和 --rotate-access 只能和 --remote 一起用");
+  if (out.dev && out.prebuilt) throw new Error("--dev 和 --prebuilt 不能一起用");
+  if (out.dev && out.remote) throw new Error("远程访问模式不能用开发服务器（--dev）：页面对外只走打包好的");
   return out;
+}
+
+/** 要不要用开发服务器：--dev 或环境变量 VRA_UI_DEV=1 */
+export function uiDevRequested(args: Pick<StartupArgs, "dev">, env: NodeJS.ProcessEnv = process.env): boolean {
+  return args.dev || /^(1|true|yes|on)$/i.test((env.VRA_UI_DEV ?? "").trim());
 }
 
 export function repoRootFromStartup(): string {
@@ -181,15 +197,6 @@ function apiToken(repoRoot: string, env: NodeJS.ProcessEnv): string {
 }
 
 /** 跑一个必须成功的前置步骤（远程模式的页面打包），失败就停在这里，不带着旧页面或空目录对外 */
-function runToCompletion(command: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, env, stdio: "inherit" });
-    child.once("error", (error) => reject(new Error(`无法运行 ${path.basename(args[0] ?? command)}:${error.message}`)));
-    child.once("exit", (code, signal) => code === 0 ? resolve()
-      : reject(new Error(`页面打包失败（${code === null ? `信号 ${signal ?? "未知"}` : `退出码 ${code}`}），请查看上方日志。`)));
-  });
-}
-
 async function reachable(url: string, headers?: Record<string, string>): Promise<boolean> {
   try {
     const response = await fetch(url, { headers, signal: AbortSignal.timeout(1_000) });
@@ -349,9 +356,16 @@ export async function runStartup(
   const desktopDir = path.join(repoRoot, "desktop");
   const viteBin = path.join(desktopDir, "node_modules", "vite", "bin", "vite.js");
   const { apiEnv, uiEnv } = startupChildEnvs(env, access, args.publicUrl, ports);
-  if (access && !args.prebuilt) {
-    console.log("[start] 远程访问模式：先打包页面（首次约半分钟）…");
-    await runToCompletion(process.execPath, [viteBin, "build"], desktopDir, uiEnv);
+  // 页面默认用打包好的（源码变了才重打）；--dev 或 VRA_UI_DEV=1 用开发服务器。本机打包失败时这次先用开发服务器，照样能用
+  let preview = Boolean(access) || args.prebuilt || !uiDevRequested(args, env);
+  if (preview && !args.prebuilt) {
+    try {
+      await ensureUiBuild(repoRoot, uiEnv);
+    } catch (error) {
+      if (access) throw error;
+      console.log(`[start] ${error instanceof Error ? error.message : String(error)} 这次先用开发服务器（打开页面会慢一些），下次启动再打包。`);
+      preview = false;
+    }
   }
 
   const detached = true;
@@ -368,7 +382,7 @@ export async function runStartup(
   // 绑定策略交给 Vite 配置：默认回环；VRA_LAN=1 开放开发界面；远程模式由 vite preview 对外。API 始终只绑回环。
   // 打包好的页面（--prebuilt）本机模式也由 vite preview 提供，同样只听回环。
   const uiBase = `http://127.0.0.1:${ports.ui}`;
-  const ui = access || args.prebuilt
+  const ui = preview
     ? spawn(process.execPath, [viteBin, "preview"], { cwd: desktopDir, env: uiEnv, detached, stdio: "inherit" })
     : spawn("npm", ["run", "dev", "--prefix", "desktop"], { cwd: repoRoot, env: uiEnv, detached, stdio: "inherit" });
   let uiLaunchError: Error | null = null;
@@ -426,6 +440,7 @@ export function startupArgv(args: StartupArgs): string[] {
   if (args.remote) out.push("--remote");
   if (args.publicUrl) out.push("--public-url", args.publicUrl);
   if (args.prebuilt) out.push("--prebuilt");
+  if (args.dev) out.push("--dev");
   return out;
 }
 
