@@ -6,7 +6,7 @@ import { withRenderer, textOf } from "./helpers/render.ts";
 import { STATS_CHAPTERS, STATS_PANELS, STATS_SCENES, statsBoardIssues } from "../src/verticals/finance/shortline/statsBoard.ts";
 import { statsConclusion, statsCore, statsReadouts } from "../src/verticals/finance/shortline/statsReadings.ts";
 import { TODAY_CHAPTERS, TODAY_FEED, TODAY_PANELS, TODAY_SCENES, TODAY_STAGES, todayBoardIssues } from "../src/verticals/finance/shortline/todayBoard.ts";
-import { stageOf, todayChapterReadout, todayConclusion, todayCore } from "../src/verticals/finance/shortline/todayReadings.ts";
+import { nowReading, stageOf, todayChapterReadout, todayConclusion, todayCore } from "../src/verticals/finance/shortline/todayReadings.ts";
 
 const views = JSON.parse(readFileSync(new URL("./fixtures/shortline-views-2026-10-09.json", import.meta.url), "utf8"));
 const statsData = { weekly: views.weekly, history: views.history, samples: views.samples, structure: views.structure };
@@ -79,9 +79,9 @@ test("今日读数：阶段、此刻结论、各章读数都取全市场和昨�
   assert.equal(stageOf("closed", true), "closed");
   assert.equal(stageOf("morning" as any, false), "closed", "休市日按收盘后看");
   const c = todayConclusion("live", WATCH, INTRADAY);
-  assert.deepEqual(c.parts, ["盘中 10:55", "涨停 48、炸板 11、跌停 1，最高 6 板", "昨涨停中位 +2.10%，红盘 59%"]);
+  assert.deepEqual(c.parts, ["盘中 10:55", "涨停 48、炸板 11、跌停 1，最高 6 板", "昨涨停中位 +0.50%，红盘 67%"]);
   assert.equal(c.mood, "hot");
-  assert.deepEqual(todayCore(WATCH, INTRADAY).map(x => `${x.label} ${x.text}`), ["涨停 48", "跌停 1", "昨涨停中位 +2.10%", "昨涨停红/绿 2/1"]);
+  assert.deepEqual(todayCore(WATCH, INTRADAY).map(x => `${x.label} ${x.text}`), ["涨停 48", "跌停 1", "昨涨停中位 +0.50%", "昨涨停红/绿 2/1"]);
   assert.equal(todayChapterReadout("market", WATCH, INTRADAY).sentence, "昨日涨停股取到今天行情 3/4 只：上涨 2、下跌 1、封住 1；今天记下异动 2 条。");
   assert.equal(todayChapterReadout("path", WATCH, INTRADAY).sentence, "已存 2 个时点快照，最新 10:00；昨晚没写验证条件。");
   // 盘前没有快照：写前一个交易日和验证条件数
@@ -90,6 +90,26 @@ test("今日读数：阶段、此刻结论、各章读数都取全市场和昨�
   assert.ok(todayCore(null, null).every(x => x.text === "—"));
   const all = JSON.stringify([c, todayCore(WATCH, INTRADAY), ...TODAY_CHAPTERS.map(ch => todayChapterReadout(ch.id, WATCH, INTRADAY))]);
   assert.doesNotMatch(all, /私密持仓股|600999|88\.8/);
+});
+
+test("中途启动、当天一张时点快照都没有：全市场家数用此刻的盘中情绪，昨涨停中位按逐只报价现算", () => {
+  const noSnap = { ...INTRADAY, slots: INTRADAY.slots.map((s: any) => ({ ...s, state: "missing", snapshot: null })) };
+  const counts = { limit_up: 52, broken: 9, limit_down: 3, highest_board: 7, consec_count: 12, seal_rate: 0.85, broken_rate: 0.15, promotion_1to2: 0.31, promotion_all: 0.4 };
+  const v = { ...WATCH, clock: "14:39:46", phase: "afternoon", live_now: { counts, at: "2026-12-03T06:39:30.000Z" } };
+  const now = nowReading(v, noSnap);
+  assert.equal(now.live?.limit_up, 52);
+  assert.equal(now.label, "此刻 14:39");
+  assert.equal(now.median, 0.5);
+  assert.deepEqual(todayCore(v, noSnap).map(x => `${x.label} ${x.text}`), ["涨停 52", "跌停 3", "昨涨停中位 +0.50%", "昨涨停红/绿 2/1"]);
+  assert.match(todayChapterReadout("band", v, noSnap).sentence, /^此刻 14:39：涨停 52、炸板 9、跌停 3，最高 7 板/);
+  // 有比它新的时点快照就用快照；此刻读数更新就用此刻
+  const snapAt = { ...INTRADAY, slots: INTRADAY.slots.map((s: any) => s.snapshot ? { ...s, snapshot: { ...s.snapshot, captured_at: "2026-12-03T06:40:00.000Z" } } : s) };
+  assert.equal(nowReading(v, snapAt).live?.limit_up, 48);
+  assert.equal(nowReading(v, snapAt).label, "10:00 快照");
+  // 盘前、取数还没回来：写原因，不写成 0
+  assert.equal(nowReading({ ...WATCH, phase: "pre_open", ladder: null }, noSnap).label, "开盘后出数");
+  assert.equal(nowReading({ ...WATCH, live_now: { counts: null, at: null, reason: "盘中情绪没取到(超时)" } }, noSnap).label, "盘中情绪没取到(超时)");
+  assert.equal(nowReading({ ...WATCH, live_now: null }, noSnap).live, null);
 });
 
 test("看板总览和信息流章节画出来的是读数本身；持仓不出现在今日看板总览里", async () => {

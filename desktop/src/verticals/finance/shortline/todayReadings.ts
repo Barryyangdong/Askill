@@ -4,7 +4,8 @@
  * 🔴 持仓不进这里：读数只用全市场家数、昨日涨停股和异动条数，不碰持仓和浮动盈亏。
  */
 import { STAGE_TEXT, type TodayChapterId, type TodayStage } from "./todayBoard.ts";
-import type { IntradayResult, LadderWatchRow, Snapshot, WatchThemesView, WatchView } from "./watchTypes.ts";
+import type { IntradayResult, LadderWatchRow, LiveCounts, Snapshot, WatchThemesView, WatchView } from "./watchTypes.ts";
+import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 export interface TodayStat { label: string; text: string; tone?: "up" | "down"; title?: string }
 export interface TodayReadout { sentence: string; short: string; stats: TodayStat[] }
@@ -40,12 +41,53 @@ export function ladderNow(rows: readonly LadderWatchRow[]) {
   };
 }
 
-export const TODAY_HERO_RULE = "取最新一张盘中时点快照：全市场涨停、炸板、跌停家数和最高板；昨日涨停股今天的中位涨幅和红盘比例。盘前还没有快照时写昨日复盘日和验证条件数。";
+/** 昨日涨停股此刻的中位涨幅和红盘占比：按逐只报价现算（3 秒一刷）；一只今天的报价都没有 = null */
+export function ladderCohort(rows: readonly LadderWatchRow[] | undefined): { median: number; up_rate: number; sample: number } | null {
+  const pcts = (rows ?? []).filter(r => r.today && num(r.pct) != null).map(r => r.pct!).sort((a, b) => a - b);
+  if (!pcts.length) return null;
+  const mid = pcts.length >> 1;
+  const median = pcts.length % 2 ? pcts[mid]! : (pcts[mid - 1]! + pcts[mid]!) / 2;
+  return { median: Math.round(median * 100) / 100, up_rate: pcts.filter(p => p > 0).length / pcts.length, sample: pcts.length };
+}
+
+export interface NowReading {
+  /** 全市场涨停 / 炸板 / 跌停 / 最高板 / 1进2 */
+  live: LiveCounts | null;
+  /** 全市场家数出自哪：「此刻 14:39」「14:00 快照」，或者为什么还没有 */
+  label: string;
+  /** 昨日涨停股中位涨幅、红盘占比 */
+  median: number | null; up_rate: number | null;
+}
+
+/**
+ * 此刻读数。全市场家数：盯盘轮询带回的「此刻」盘中情绪（20 秒一取）比最新一张时点快照新就用它，否则用快照；
+ * 昨涨停中位：逐只报价现算，取不到再用快照。
+ * 🔴 时点快照只在各时点之后 8 分钟内存，中途才启动项目的话当天一张都没有 —— 读数不能因此整排空着。
+ */
+export function nowReading(v: WatchView | null, r: IntradayResult | null): NowReading {
+  const snap = newestSnapshot(r);
+  const ln = v?.live_now;
+  const now = ln?.counts && ln.at ? { counts: ln.counts, at: ln.at } : null;
+  const useNow = !!now && (!snap?.live || !(Date.parse(now.at) <= Date.parse(snap.captured_at)));
+  const live = useNow ? now!.counts : snap?.live ?? null;
+  const label = useNow ? `此刻 ${beijingText(now!.at, "time")}`
+    : snap?.live ? `${snap.slot} 快照`
+    : !v ? "取数中"
+    : v.trading_day === false || v.phase === "weekend" ? "今天休市"
+    : v.phase === "pre_open" || v.phase === "auction" ? "开盘后出数"
+    : ln?.reason ?? "取数中";
+  const c = ladderCohort(v?.ladder?.rows);
+  const median = c ? c.median : num(snap?.cohort?.median);
+  const up_rate = c ? c.up_rate : num(snap?.cohort?.up_rate);
+  return { live, label, median, up_rate };
+}
+
+export const TODAY_HERO_RULE = "全市场涨停、炸板、跌停家数和最高板取此刻的盘中情绪（约 20 秒一取；比它新的时点快照优先）；昨日涨停股今天的中位涨幅和红盘比例按逐只实时报价算。盘前写昨日复盘日和验证条件数。";
 export const TODAY_RULES: Record<TodayChapterId, string> = {
   yesterday: "取情绪历史里前一个交易日的读数：涨停、最高连板、炸板率、1进2、昨涨停今日中位。",
   plan: "前一晚写下的验证条件，只列条件；盘中才有读数。昨日梯队按板位分组。",
   auction: "09:25 竞价快照里昨日涨停股的高开比例和中位；竞价最强按此刻涨幅排（昨日梯队不再按竞价涨幅另列一遍，和竞价最强、行情池重复）。",
-  band: "最新一张时点快照的全市场读数；昨日涨停股此刻的红绿只数按实时报价算。涨跌分布与量能约 30 秒取一次，口径见面板的 ⓘ。",
+  band: "全市场读数取此刻的盘中情绪（约 20 秒一取，比它新的时点快照优先），中途启动也有；昨日涨停股此刻的中位、红绿只数按实时报价算。涨跌分布与量能约 30 秒取一次，口径见面板的 ⓘ。",
   close: "15:00 收盘快照存好、15:30 前后涨停池定稿、18:00 后龙虎榜和两融到齐。涨跌分布与量能是收盘时的读数。",
   path: "后台在 09:25 / 09:35 / 10:00 / 11:30 / 14:00 / 15:00 自动存时点快照；验证条件按每个时点的读数对照预期方向。",
   themes: "题材按涨停原因归组，一只票有几个原因就在几个题材里各算一次；各面板的取数来源、刷新间隔和口径见各自的 ⓘ。都是已经发生的行情，不是推荐。",
@@ -70,7 +112,10 @@ export function themesChapterReadout(id: "gate" | "desk", t: WatchThemesView | n
     stats: [{ label: "最强题材", text: top.name }, { label: "涨停", text: String(top.limit_up), tone: "up" }] };
 }
 
-function snapshotParts(s: Snapshot | null): { parts: string[]; stats: TodayStat[] } {
+const fromSnapshot = (s: Snapshot | null): NowReading | null =>
+  s ? { live: s.live, label: `${s.slot} 快照`, median: num(s.cohort?.median), up_rate: num(s.cohort?.up_rate) } : null;
+
+function readingParts(s: NowReading | null, auction = false): { parts: string[]; stats: TodayStat[] } {
   const parts: string[] = [];
   const stats: TodayStat[] = [];
   const live = s?.live;
@@ -79,25 +124,26 @@ function snapshotParts(s: Snapshot | null): { parts: string[]; stats: TodayStat[
     stats.push({ label: "涨停", text: String(live.limit_up), tone: "up" });
     if (num(live.broken_rate) != null) stats.push({ label: "炸板率", text: pct(live.broken_rate) });
   }
-  if (s && num(s.cohort?.median) != null) {
-    parts.push(`昨涨停中位 ${sgn(s.cohort.median)}，${s.slot === "09:25" ? "高开" : "红盘"} ${pct(s.cohort.up_rate)}`);
-    stats.push({ label: "昨涨停中位", text: sgn(s.cohort.median), tone: tone(s.cohort.median) });
+  if (s && s.median != null) {
+    parts.push(`昨涨停中位 ${sgn(s.median)}，${auction ? "高开" : "红盘"} ${pct(s.up_rate)}`);
+    stats.push({ label: "昨涨停中位", text: sgn(s.median), tone: tone(s.median) });
   }
   return { parts, stats };
 }
 
 export function todayChapterReadout(id: TodayChapterId, v: WatchView | null, r: IntradayResult | null): TodayReadout {
-  const snap = newestSnapshot(r);
   switch (id) {
     case "band": {
-      const { parts, stats } = snapshotParts(snap);
+      const now = nowReading(v, r);
+      const { parts, stats } = readingParts(now);
       if (!parts.length) return EMPTY;
-      return { sentence: `${snap!.slot} 快照：${parts.join("；")}。`, short: stats[0] ? `涨停 ${stats[0].text}` : snap!.slot, stats };
+      const from = now.live ? now.label : "昨日涨停股实时报价";
+      return { sentence: `${from}：${parts.join("；")}。`, short: stats[0] ? `涨停 ${stats[0].text}` : from, stats };
     }
     case "close": {
       const close = r?.slots.find(s => s.slot === "15:00");
       const saved = close?.state === "saved";
-      const { parts, stats } = snapshotParts(close?.snapshot ?? snap);
+      const { parts, stats } = readingParts(close?.snapshot ? fromSnapshot(close.snapshot) : nowReading(v, r));
       return { sentence: `${saved ? "15:00 收盘快照已存" : "收盘快照还没存好"}${parts.length ? `；${parts.join("；")}` : ""}。`, short: saved ? "已存" : "待存", stats };
     }
     case "path": {
@@ -152,27 +198,26 @@ export function todayChapterReadout(id: TodayChapterId, v: WatchView | null, r: 
 export function todayConclusion(stage: TodayStage, v: WatchView | null, r: IntradayResult | null): { parts: string[]; mood: "hot" | "cold" | null } {
   const parts: string[] = [];
   parts.push(`${STAGE_TEXT[stage]}${v?.clock ? ` ${v.clock.slice(0, 5)}` : ""}`);
-  const snap = stage === "pre" ? null : stage === "auction" ? r?.auction ?? null : newestSnapshot(r);
-  const { parts: read } = snapshotParts(snap);
+  const now = stage === "pre" ? null : stage === "auction" ? fromSnapshot(r?.auction ?? null) : nowReading(v, r);
+  const { parts: read } = readingParts(now, stage === "auction");
   if (read.length) parts.push(...read);
   else if (stage === "pre") {
     const d = todayChapterReadout("yesterday", v, r);
     if (d.short) parts.push(`前一个交易日 ${v?.ladder?.sample_date ?? d.short}`);
     if (r) parts.push(r.checks.items.length ? `待验证 ${r.checks.items.length} 条` : "昨晚没写验证条件");
   }
-  const median = num(snap?.cohort?.median);
+  const median = now?.median ?? null;
   return { parts, mood: median == null ? null : median > 0 ? "hot" : median < 0 ? "cold" : null };
 }
 
 /** 吸顶条 / 看板读数带的核心读数 */
 export function todayCore(v: WatchView | null, r: IntradayResult | null): { key: string; label: string; text: string; tone?: "up" | "down" }[] {
-  const snap = newestSnapshot(r);
-  const live = snap?.live;
+  const { live, median } = nowReading(v, r);
   const ls = v?.ladder ? ladderNow(v.ladder.rows) : null;
   return [
     { key: "limitUp", label: "涨停", text: num(live?.limit_up) == null ? "—" : String(live!.limit_up), tone: "up" },
     { key: "limitDown", label: "跌停", text: num(live?.limit_down) == null ? "—" : String(live!.limit_down), tone: "down" },
-    { key: "cohort", label: "昨涨停中位", text: sgn(num(snap?.cohort?.median)), tone: tone(num(snap?.cohort?.median)) },
+    { key: "cohort", label: "昨涨停中位", text: sgn(median), tone: tone(median) },
     { key: "ladder", label: "昨涨停红/绿", text: ls && ls.sample ? `${ls.up}/${ls.down}` : "—" },
   ];
 }

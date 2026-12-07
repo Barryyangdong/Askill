@@ -6,7 +6,8 @@
  */
 import type { CalendarEvent } from "./calendar.ts";
 import type { DeskItem } from "../../../../../orchestrator/src/finance/contract/news.ts";
-import type { GateData, IntradayResult, Snapshot, WatchAlert, WatchView } from "../shortline/watchTypes.ts";
+import type { GateData, IntradayResult, WatchAlert, WatchView } from "../shortline/watchTypes.ts";
+import { nowReading } from "../shortline/todayReadings.ts";
 
 export type GlanceStage = "pre" | "auction" | "live" | "closed" | "rest";
 export const GLANCE_STAGE_TEXT: Record<GlanceStage, string> = { pre: "盘前", auction: "集合竞价", live: "盘中", closed: "收盘后", rest: "休市" };
@@ -36,12 +37,6 @@ const pct = (x: number | null | undefined) => (fin(x) ? `${Math.round(x * 100)}%
 const tone = (x: number | null | undefined): "up" | "down" | undefined => (fin(x) ? (x > 0 ? "up" : x < 0 ? "down" : undefined) : undefined);
 const count = (x: number | null | undefined) => (fin(x) ? String(x) : "—");
 
-/** 已存时点里最新一张（有全市场家数的优先） */
-export function latestSnapshot(r: IntradayResult | null | undefined): Snapshot | null {
-  const saved = (r?.slots ?? []).flatMap((s) => (s.snapshot ? [s.snapshot] : []));
-  return saved.filter((s) => s.live).at(-1) ?? saved.at(-1) ?? null;
-}
-
 /** 情绪指数 + 档位：「54 中性」；没算出来是「—」 */
 export const moodText = (g: GateData | null | undefined) =>
   fin(g?.read.score) ? `${Math.round(g!.read.score!)}${g!.read.band_label ? ` ${g!.read.band_label}` : ""}` : "—";
@@ -62,8 +57,8 @@ export function glanceHero({ stage, v, r, gate, gateDay, settled }: HeroInput): 
   const today = v?.date ?? null;
   const b = gate?.breadth ?? null;
   const prev = gate?.prev_limit_up ?? null;
-  const snap = latestSnapshot(r);
-  const live = snap?.live ?? null;
+  // 全市场家数：此刻的盘中情绪或更新的时点快照（中途启动、当天还没快照时也有）
+  const live = nowReading(v, r).live;
   const highest = fin(live?.highest_board) ? `${live!.highest_board} 板` : "—";
   const marketCells: HeroCell[] = [
     { label: "涨停", text: count(b?.limit_up ?? live?.limit_up), tone: "up" },
