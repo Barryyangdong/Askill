@@ -23,7 +23,7 @@ import { heldFromLedger, replayTrades, tradeOf } from "../holdings.ts";
 import type { CalendarFacts } from "../session.ts";
 import { SCHEDULE_TZ, failedNote, pool, rowsOf } from "../schedule.ts";
 import { roundTo, validDate } from "./history.ts";
-import { clockOf, fetchTodayCalendar } from "./intraday.ts";
+import { clockOf, fetchTodayCalendar, liveOf, type LiveCounts } from "./intraday.ts";
 import { liveWatchFile, monitorLoopElsewhere, writePrivateJson } from "./monitor_state.ts";
 import { watchEvents, type WatchEvent } from "./watch_events.ts";
 
@@ -347,6 +347,11 @@ export interface WatchView {
   ladder: { sample_date: string; quote_date: string; highest: number; rows: (WatchRow & { boards: number; label: string; sector: string; at_limit: boolean | null })[] } | null;
   turnover: { date: string; rows: (WatchRow & { rank: number })[] } | null;
   bigcap: { total: number; date: string; refreshed_at: string | null; top: WatchRow[]; bottom: WatchRow[] } | null;
+  /**
+   * 此刻的盘中情绪(东财涨停 / 炸板 / 跌停池,cn_shortline_live),轮询里另起一路取、不等它。
+   * 时点快照只在 09:35 / 10:00 / 11:30 / 14:00 / 15:00 之后 8 分钟内存,中途才启动的话当天一张都没有,指标带靠它。
+   */
+  live_now?: { counts: LiveCounts | null; at: string | null; reason?: string } | null;
   alerts: Alert[];
   notes: string[];
   rules: { surge_pct: number; window_min: number; cooldown_min: number };
@@ -360,6 +365,8 @@ interface State {
   focusAt: number; bigAt: number; bigRefreshed: string | null;
   cal: { facts: CalendarFacts | null; at: number; ok: boolean; day: string };
   lists: Lists | null;
+  /** 此刻盘中情绪:最近一次取到的读数、上次发起的时刻、在不在取 */
+  liveNow: { counts: LiveCounts | null; at: number; reason?: string } | null; liveAt: number; liveBusy: boolean;
   inflight: Promise<WatchView> | null;
   last: WatchView | null; lastAt: number;
 }
@@ -370,7 +377,7 @@ function stateFor(ctx: ServiceContext, day: string): State {
   if (!st || st.day !== day) {
     st = {
       day, detect: newDetectState(), alerts: loadAlerts(ctx.dataRoot, day), quotes: new Map(), focusAt: 0, bigAt: 0, bigRefreshed: null,
-      cal: st?.cal ?? { facts: null, at: 0, ok: false, day: "" }, lists: null, inflight: null, last: null, lastAt: 0,
+      cal: st?.cal ?? { facts: null, at: 0, ok: false, day: "" }, lists: null, liveNow: null, liveAt: 0, liveBusy: false, inflight: null, last: null, lastAt: 0,
     };
     states.set(ctx.dataRoot, st);
   }
@@ -424,6 +431,32 @@ async function fetchQuotes(ctx: ServiceContext, codes: string[], fresh: boolean,
   return { quotes: wquotesOf(envs.filter(Boolean)), failedBatches: envs.filter((e) => !e).length, batches: batches.length };
 }
 
+/** 此刻盘中情绪多久取一次:连续竞价和午休 20 秒(数据源自己缓存 15 秒),收盘后 2 分钟 */
+export const LIVE_NOW_EVERY_MS = 20_000;
+const LIVE_NOW_CLOSED_MS = 120_000;
+/** 东财三池只在这几个时段有当天的数:竞价和尾盘集合竞价没有,开盘前和休市日不取 */
+const LIVE_NOW_PHASES: ReadonlySet<Phase> = new Set(["morning", "lunch", "afternoon", "closing_auction", "closed"]);
+
+/**
+ * 另起一路取此刻盘中情绪,不阻塞这一轮轮询(取到的下一轮带出去)。
+ * 尾盘集合竞价里数据源不给数:已有读数就留着,不拿失败盖掉。
+ */
+function refreshLiveNow(ctx: ServiceContext, st: State, day: string, phase: Phase, tradingDay: boolean | null, nowMs: number, fetch: Fetch): void {
+  if (tradingDay === false || !LIVE_NOW_PHASES.has(phase)) return;
+  if (phase === "closing_auction" && st.liveNow?.counts) return;
+  if (st.liveBusy || nowMs - st.liveAt < (phase === "closed" ? LIVE_NOW_CLOSED_MS : LIVE_NOW_EVERY_MS)) return;
+  st.liveBusy = true; st.liveAt = nowMs;
+  void fetch(ctx, { endpoint: "cn_shortline_live", timeout_ms: 15_000, signal: new AbortController().signal })
+    .then((r) => liveOf(r.envelope, day))
+    .catch((e: unknown) => ({ live: null, reason: `盘中情绪没取到(${e instanceof Error ? e.message.slice(0, 60) : ""})` }))
+    .then(({ live, reason }) => {
+      if (st.day !== day) return;
+      if (live) st.liveNow = { counts: live, at: Date.now() };
+      else if (!st.liveNow?.counts) st.liveNow = { counts: null, at: Date.now(), ...(reason ? { reason } : {}) };
+    })
+    .finally(() => { st.liveBusy = false; });
+}
+
 export interface PollDeps {
   fetch?: Fetch; clock?: () => Date;
   /** 监测循环调用:每轮结果写进 watch-live.json,给另一个进程里的页面请求直接用(见 monitor_state.ts) */
@@ -454,6 +487,7 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
   const cal = await calendar(ctx, st, day, nowMs, fetch, signal);
   const tradingDay = cal ? cal.is_today_trading_day : phase === "weekend" ? false : null;
   const live = continuous(phase) && tradingDay !== false;
+  refreshLiveNow(ctx, st, day, phase, tradingDay, nowMs, fetch);
   // 换日:昨天的价格窗口和封板状态都不算数(页面隔夜开着、没经过开盘前那一轮时也要清)
   if (st.detect.day !== day) { clearPriceWindow(st.detect); st.detect.limit.clear(); st.detect.day = day; }
 
@@ -533,6 +567,7 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
     ladder,
     turnover: lists.turnover ? { date: lists.turnover.date, rows: lists.turnover.stocks.map((t) => ({ ...row(t.code, t.name), rank: t.rank })) } : null,
     bigcap: lists.bigcaps ? { total: lists.bigcaps.total, date: lists.bigcaps.date, refreshed_at: st.bigRefreshed, top: byPct.slice(0, 10), bottom: byPct.slice(-5).reverse() } : null,
+    live_now: st.liveNow ? { counts: st.liveNow.counts, at: st.liveNow.counts ? new Date(st.liveNow.at).toISOString() : null, ...(st.liveNow.reason ? { reason: st.liveNow.reason } : {}) } : null,
     alerts: st.alerts,
     notes,
     rules: { surge_pct: SURGE_PCT, window_min: SURGE_WINDOW_MS / 60_000, cooldown_min: COOLDOWN_MS / 60_000 },

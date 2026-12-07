@@ -532,3 +532,40 @@ test("异动的名单标签一律中文：文件里混进的英文键读回来�
     assert.deepEqual(loadAlerts(ctx.dataRoot, DAY).map((a) => a.sources), [["自选"], ["持仓", "昨日梯队"]], "英文键 holdings 读回来是「持仓」：按标签去掉持仓的地方才拦得住");
   } finally { clean(ctx); }
 });
+
+test("此刻盘中情绪:中途启动也有全市场家数;另起一路取,20 秒一次;尾盘集合竞价不拿失败盖掉;盘前不取", async () => {
+  const ctx = tmpCtx();
+  try {
+    let n = 0;
+    let ok = true;
+    const liveEnv = () => (ok
+      ? { status: "ok", evidence: [], extra: { result: { date: DAY, live: { limit_up: 52 + n++, broken: 9, limit_down: 3, highest_board: 7, consec_count: 12, seal_rate: 0.85, broken_rate: 0.15, promotion_1to2: 0.31, promotion_all: 0.4 } } } }
+      : { status: "error", evidence: [], error: { message: "收盘集合竞价不给数" } });
+    const w = world({ cn_shortline_live: () => liveEnv() });
+    const c = dial("14:39:46");
+    await poll(ctx, w, c);
+    await new Promise((r) => setTimeout(r, 10));
+    c.set("14:39:50");
+    const v2 = await poll(ctx, w, c);
+    assert.equal(v2.live_now?.counts?.limit_up, 52);
+    assert.ok(v2.live_now?.at);
+    assert.equal(w.calls.filter((x) => x.endpoint === "cn_shortline_live").length, 1, "20 秒内不重取");
+    c.set("14:40:10");
+    await poll(ctx, w, c);
+    assert.equal(w.calls.filter((x) => x.endpoint === "cn_shortline_live").length, 2);
+    await new Promise((r) => setTimeout(r, 10));
+    // 尾盘集合竞价:已有读数就不再取,保留盘中最后的数
+    ok = false;
+    c.set("14:58:00");
+    const v3 = await poll(ctx, w, c);
+    assert.equal(v3.live_now?.counts?.limit_up, 53);
+    assert.equal(w.calls.filter((x) => x.endpoint === "cn_shortline_live").length, 2);
+  } finally { clean(ctx); }
+
+  const pre = tmpCtx();
+  try {
+    const w = world({ cn_shortline_live: new Error("不该取") });
+    await poll(pre, w, dial("09:05:00"));
+    assert.equal(w.calls.filter((x) => x.endpoint === "cn_shortline_live").length, 0, "开盘前没有当天的涨停池");
+  } finally { clean(pre); }
+});
