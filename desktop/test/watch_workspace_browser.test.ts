@@ -172,6 +172,8 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
     const recovery = page.getByRole("alert").filter({hasText:"个人台账读取失败"});
     await recovery.getByText("scripts\\start.cmd",{exact:true}).waitFor();
     await recovery.getByText("./scripts/start",{exact:true}).waitFor();
+    // 盘中个股页默认分时，按北京时间钟点变：切到 K 线再核对，不随跑测试的时刻变
+    await page.getByRole("group",{name:"图表"}).getByRole("button",{name:"K 线",exact:true}).click();
     await page.locator('[data-panel="chart"]').getByText("98654.00",{exact:true}).first().waitFor();
     assert.equal(await page.getByRole("button",{name:"加入自选",exact:true}).isDisabled(),true);
     assert.equal(await page.getByRole("button",{name:"写论点",exact:true}).count(),0);
