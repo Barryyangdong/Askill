@@ -5,6 +5,7 @@
 import { create } from "zustand";
 
 import { pushRecent } from "./recents.ts";
+import type { JourneyContext } from "./workspaceJourney";
 
 /** 来源页面已经知道的东西：抽屉先显示，不用再取一遍 */
 export interface StockMeta {
@@ -17,6 +18,11 @@ export interface StockMeta {
   themes?: string[];
   /** 这些信息是哪天的 */
   date?: string | null;
+  /**
+   * 从带上下文的页面打开（题材页的历史样本）：抽屉的「完整页面」带着这一天去个股页，并能一路返回来源页的那个题材、那个样本日。
+   * 不带时「完整页面」就是普通的个股页。
+   */
+  journey?: JourneyContext;
 }
 
 interface StockDrawerStore {
@@ -40,6 +46,20 @@ export const useStockDrawer = create<StockDrawerStore>((set, get) => ({
 }));
 
 export const openStock = (symbol: string, meta?: StockMeta) => useStockDrawer.getState().open(symbol, meta);
+
+/**
+ * 抽屉里的走势画到哪一刻：盯盘回放时由盯盘页写进来（回放的那一天、那一分钟），离开回放或离开盯盘清掉。
+ * 抽屉的分时只画到这一分钟、日 K 只画到这一天，和看板上的图一致，不拿此刻的走势冒充回放。
+ */
+export interface DrawerReplayAt { date: string | null; clock: string | null }
+export const useDrawerReplayAt = create<{ at: DrawerReplayAt | null; set: (at: DrawerReplayAt | null) => void }>((set, get) => ({
+  at: null,
+  set: (at) => {
+    const cur = get().at;
+    if (cur === at || (cur && at && cur.date === at.date && cur.clock === at.clock)) return;
+    set({ at });
+  },
+}));
 
 /** 完整个股页的地址 */
 export const stockPageHref = (symbol: string) => `/s/${encodeURIComponent(symbol)}`;

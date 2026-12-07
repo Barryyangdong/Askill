@@ -1,19 +1,17 @@
 /**
  * 个股抽屉：右侧滑出，宽 480，非模态（不加遮罩，列表照常能点、能 J/K）。手机上是底部弹出的卡片。
- * 内容：页头（名称、代码、现价、涨跌、板位、题材）→ 迷你走势（当日 5 分 / 日 K）→ 短线档案摘要（和个股页同一份）→ 所属题材 → 完整页面。
+ * 内容：页头（名称、代码、现价、涨跌、板位、题材）→ 走势（分时 / 日 K，和个股页同一套图；盯盘回放时画到回放那一刻）→ 短线档案摘要（和个股页同一份）→ 所属题材 → 完整页面。
  * 抽屉回答「这是谁」，个股页回答「它怎么走到今天」（见 lib/stockPage.ts 文件头）。板位、涨停原因自己取档案，不再靠打开它的列表传进来：
  * 从 ⌘K、自选、直接链接打开也有；列表传进来的（那一天的板位、原因）只在档案还没回来时先顶着。
  * 状态在 lib/stockDrawer.ts；`StockLink`、命令面板、表格 Enter 都从那里打开。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ArrowUpRight, Plus, X } from "lucide-react";
 
 import { api, type Quote } from "@/lib/api";
-import { backend } from "@/lib/backend";
 import { cn } from "@/lib/utils";
-import { chartRequest } from "@/lib/chartRequest";
-import { parseKline, type KlineView } from "@/lib/klineView";
+import { journeyHref } from "@/lib/workspaceJourney";
 import { stockPageHref, useStockDrawer, type StockMeta } from "@/lib/stockDrawer";
 import { addWatch, loadWatch } from "@/lib/watchlist";
 import { sessionPhaseNow } from "@/lib/tradingCalendar";
@@ -23,11 +21,7 @@ import { useThemeCatalog } from "@/shortline/themeCatalog";
 import { Num } from "./ui/Num";
 import { Delta } from "./ui/Delta";
 import { MarketBadge } from "./ui/MarketBadge";
-import { Tabs } from "./ui/Tabs";
-import { DataState } from "./ui/DataState";
-import { EChart } from "./ui/EChart";
-import { chartTokens } from "./ui/echartsTheme";
-import { useThemeVersion } from "./ui/chartPalette";
+import { DrawerCharts } from "./StockDrawerCharts";
 import { formatCombo, isImeComposing } from "../../../core/lib/hotkeys";
 import { DossierChips, DossierSummary, hasDossier, useStockDossier } from "@/stock/Dossier";
 
@@ -82,6 +76,13 @@ export function StockDrawer() {
 
 function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta; onClose: () => void }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  // 完整页面：带上下文打开的（题材页历史样本）带着那一天去个股页、能返回来源；其余是普通个股页
+  const fullPage = meta.journey
+    ? journeyHref(`/workbench?symbol=${encodeURIComponent(symbol)}${meta.date ? `&date=${encodeURIComponent(meta.date)}` : ""}`, location.pathname, location.search, { ...meta.journey, hash: location.hash })
+    : stockPageHref(symbol);
+  // 去了完整页就是同一只票的整页，抽屉收起来，不压在页面上
+  const openFull = () => { onClose(); navigate(fullPage); };
   const td = useTradingDay();
   const { calendar } = td;
   const dossierDay = td.pinned && !td.isLatest ? td.date : undefined;
@@ -122,7 +123,7 @@ function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta
       <h2 className="min-w-0 truncate text-title font-semibold text-1">{name}</h2>
       <span className="font-mono text-caption text-3">{symbol}</span>
       <div className="ml-auto flex items-center gap-0.5">
-        <button type="button" onClick={() => navigate(stockPageHref(symbol))} title={`完整页面  ${formatCombo("mod+enter")}`}
+        <button type="button" onClick={openFull} title={`完整页面  ${formatCombo("mod+enter")}`}
           className="flex h-7 items-center gap-1 rounded px-2 text-caption text-2 hover:bg-layer hover:text-1">
           完整页面 <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
         </button>
@@ -162,7 +163,7 @@ function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta
           ))}
         </div>}
       </section>
-      <MiniChart symbol={symbol} />
+      <DrawerCharts symbol={symbol} day={dossierDay} />
       {hasDossier(symbol) ? <section className="border-b border-line">
         <h3 className="flex items-center gap-2 px-3 pt-2 text-caption font-semibold text-2">短线档案<span className="font-normal text-3">近 20 个交易日</span></h3>
         <div className="px-3 pt-1.5"><DossierChips d={dossier.data} /></div>
@@ -180,7 +181,7 @@ function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta
       </section>
     </div>
     <footer className="flex h-11 shrink-0 items-center gap-2 border-t border-line px-3">
-      <button type="button" onClick={() => navigate(stockPageHref(symbol))}
+      <button type="button" onClick={openFull}
         className="flex h-7 items-center gap-1.5 rounded bg-accent px-2.5 text-caption font-medium text-white hover:bg-accent/90">
         完整个股页 <kbd className="hidden font-sans text-micro opacity-80 md:inline">{formatCombo("mod+enter")}</kbd>
       </button>
@@ -193,78 +194,4 @@ function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta
       <Link to={`/workbench?symbol=${encodeURIComponent(symbol)}&tab=debate`} className="text-caption text-2 hover:text-1">多空</Link>
     </footer>
   </>;
-}
-
-/** 取数器的原始报错（退出码、代理地址）不给人看：长的只留一句人话 */
-function shortError(msg: string): string {
-  if (/ProxyError|ConnectionError|Timeout|限流|不可用|退出码/.test(msg)) return "行情源这次连不上，稍后重试";
-  return msg.length > 60 ? `${msg.slice(0, 60)}…` : msg;
-}
-
-/** 迷你走势：当日 5 分钟线（收盘价折线）/ 日 K（近 60 根），高 160 */
-function MiniChart({ symbol }: { symbol: string }) {
-  const [period, setPeriod] = useState<"m5" | "day">("m5");
-  const [state, setState] = useState<{ view: KlineView | null; error: string | null; loading: boolean }>({ view: null, error: null, loading: true });
-  const [retry, setRetry] = useState(0);
-  useThemeVersion();
-  useEffect(() => {
-    const ctl = new AbortController();
-    setState({ view: null, error: null, loading: true });
-    // 分钟线只给不复权；日 K 用前复权
-    const { body } = chartRequest(symbol, period, period === "m5" ? "none" : "qfq");
-    backend.runTool<unknown>("kline", body, ctl.signal, "prefer")
-      .then((out) => {
-        if (ctl.signal.aborted) return;
-        const r = parseKline(out);
-        setState(r.ok ? { view: r.view, error: null, loading: false } : { view: null, error: shortError(r.error), loading: false });
-      })
-      .catch((e: unknown) => { if (!ctl.signal.aborted) setState({ view: null, error: shortError(e instanceof Error ? e.message : String(e)), loading: false }); });
-    return () => ctl.abort();
-  }, [symbol, period, retry]);
-
-  const option = useMemo(() => {
-    const v = state.view;
-    if (!v) return null;
-    const t = chartTokens();
-    const s = v.series;
-    if (period === "m5") {
-      // 只画最后一个交易日
-      const lastDay = s.dates.at(-1)?.slice(0, 10) ?? "";
-      const idx = s.dates.map((d, i) => (d.startsWith(lastDay) ? i : -1)).filter((i) => i >= 0);
-      const dates = idx.map((i) => s.dates[i]!.slice(11));
-      const close = idx.map((i) => s.close[i]);
-      const first = idx.length ? s.open[idx[0]!] : null;
-      return {
-        grid: { left: 4, right: 44, top: 8, bottom: 20 },
-        xAxis: { type: "category", data: dates, boundaryGap: false, axisLabel: { interval: Math.max(0, Math.floor(dates.length / 4) - 1) } },
-        yAxis: { type: "value", scale: true, splitNumber: 3 },
-        tooltip: { trigger: "axis" },
-        series: [{ type: "line", data: close, symbol: "none", lineStyle: { width: 1.25, color: t.text1 },
-          markLine: first != null ? { silent: true, symbol: "none", lineStyle: { type: "dashed", color: t.text3, width: 1 }, label: { show: false }, data: [{ yAxis: first }] } : undefined }],
-      };
-    }
-    const n = Math.min(60, s.dates.length);
-    const from = s.dates.length - n;
-    const rows = s.dates.slice(from).map((_, i) => [s.open[from + i], s.close[from + i], s.low[from + i], s.high[from + i]]);
-    return {
-      grid: { left: 4, right: 44, top: 8, bottom: 20 },
-      xAxis: { type: "category", data: s.dates.slice(from).map((d) => d.slice(5)), axisLabel: { interval: Math.max(0, Math.floor(n / 4) - 1) } },
-      yAxis: { type: "value", scale: true, splitNumber: 3 },
-      tooltip: { trigger: "axis" },
-      series: [{ type: "candlestick", data: rows, itemStyle: { color: t.up, color0: t.down, borderColor: t.up, borderColor0: t.down } }],
-    };
-  }, [state.view, period]);
-
-  return (
-    <section className="border-b border-line px-3 py-2">
-      <div className="mb-1 flex items-center justify-between">
-        <Tabs variant="segment" size="sm" label="走势周期" value={period} onChange={setPeriod}
-          options={[{ key: "m5", label: "当日 5 分" }, { key: "day", label: "日 K" }]} />
-        {state.view?.fetchedAt && <span className="num text-micro text-3">{state.view.source} · {state.view.last.slice(5)}</span>}
-      </div>
-      <DataState loading={state.loading} error={state.error} onRetry={() => setRetry((n) => n + 1)} skeleton="chart" rows={1}>
-        {option && <EChart option={option} height={160} />}
-      </DataState>
-    </section>
-  );
 }

@@ -10,7 +10,7 @@
  *    界面只做两件事:把他写的原样呈现出来,以及把"哪条到期了"算出来。
  */
 import type { LedgerKindDef } from "../plugin.ts";
-import { CITED_MAX, MAX_CONDITIONS, REVIEW_SECTIONS, REVIEW_SECTION_IDS, REVIEW_SECTION_STATUSES, SECTION_TEXT_MAX, WEEKLY_SECTIONS, WEEKLY_SECTION_IDS } from "./shortline/review_defs.ts";
+import { CITED_MAX, MAX_CONDITIONS, REVIEW_SECTIONS_MAX, REVIEW_SECTION_IDS, REVIEW_SECTION_STATUSES, SECTION_TEXT_MAX, WEEKLY_SECTIONS, WEEKLY_SECTION_IDS } from "./shortline/review_defs.ts";
 import { DIRECTIONS, DIRECTION_LABELS, VERIFY_METRICS, VERIFY_METRIC_KEYS } from "./shortline/verify_metrics.ts";
 import { DEFAULT_RULES, PLAYBOOKS, isFractionRule, type RuleKey } from "./journal/defs.ts";
 import { MAX_RATE } from "./journal/fees.ts";
@@ -367,7 +367,7 @@ export const FINANCE_LEDGER_KINDS: Record<string, LedgerKindDef> = {
       ai: TEXT(80),
       started_at: TEXT(40),
       finished_at: TEXT(40),
-      sections: { type: "array", minItems: 1, maxItems: REVIEW_SECTIONS.length, items: reviewSection(REVIEW_SECTION_IDS) },
+      sections: { type: "array", minItems: 1, maxItems: REVIEW_SECTIONS_MAX, items: reviewSection(REVIEW_SECTION_IDS) },
       gaps: { type: "array", maxItems: 80, items: TEXT(400) },
       conditions: {
         type: "array", maxItems: MAX_CONDITIONS,

@@ -7,14 +7,15 @@ import { withRenderer, textOf } from "./helpers/render.ts";
 const data = JSON.parse(readFileSync(new URL("./fixtures/shortline-2026-10-09.json", import.meta.url), "utf8"));
 const done = (result: unknown) => ({state: "done", result, status: "ok", why: ""});
 
-test("联动股票栏用原位详情按钮选择成员，收盘及区间涨幅可排序", async () => {
+test("联动股票栏点股票打开个股抽屉（不在表格里展开一行），收盘及区间涨幅可排序", async () => {
   await withRenderer(async r => {
     const { ThemeMembers } = await r.load("/src/verticals/finance/shortline/ThemeReview.tsx");
     const html = r.html(ThemeMembers, {
       cell: {date: data.date, tag: "固态电池"}, reviewDay: data.date, linked: true,
       themes: done(data.themes), ladder: done(data.ladder),
     });
-    assert.match(html, /aria-label="查看紫竹高科详情" aria-expanded="false"/);
+    assert.match(html, /aria-label="打开紫竹高科的个股抽屉"/);
+    assert.doesNotMatch(html, /aria-expanded/);
     for (const title of ["板位", "收盘", "涨跌幅", "10日", "20日"]) {
       assert.ok(html.includes(`aria-label="按${title}排序"`));
     }

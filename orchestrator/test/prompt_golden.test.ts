@@ -83,8 +83,8 @@ function cases(): Record<string, string> {
     ({ id, label, desc: "", status, text, evidence_count: 0, ...(error ? { error } : {}) });
   const dossier = (text: string, gaps: string[]) => ({ text, count: 1, values: [], scaled: [], lines: new Map(), gaps });
   const reviewStages = [
-    stage("sentiment", "情绪", "done", "情绪段正文[ev-aaaaaa]"), stage("capital", "资金", "skipped", "", "资料都没取到"),
-    stage("theme", "题材", "failed"), stage("dragon_tiger", "龙虎榜", "done", "龙虎榜正文"), stage("leader", "龙头", "done", "龙头正文"),
+    stage("cycle", "情绪周期", "done", "结论:退潮\n情绪周期正文[ev-aaaaaa]"), stage("mainline", "主线", "failed"),
+    stage("leader", "龙头与空间", "done", "龙头正文"), stage("capital", "资金", "skipped", "", "资料都没取到"),
     stage("summary", "汇总", "pending"),
   ];
   const reviewSession = (settled: boolean | null) => ({

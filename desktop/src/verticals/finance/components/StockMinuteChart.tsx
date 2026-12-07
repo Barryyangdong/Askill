@@ -54,8 +54,11 @@ const fmtMoney = (x: number | null | undefined, signed = false) =>
   formatNum(x, { scale: "auto", digits: fin(x) && Math.abs(x) >= 1e8 ? 2 : 0, signed });
 const fmtPct = (x: number) => `${x > 0 ? "+" : ""}${(x * 100).toFixed(2)}%`;
 
+/** 分时图纵轴半幅可取的涨跌幅档 */
+const NICE_HALF = [0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.1, 0.12, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.8, 1];
+
 /** 分时图的 ECharts 配置；没有分时点返回 null */
-export function minuteOption(data: StockMinute, t: MinuteChartTokens): Obj | null {
+export function minuteOption(data: StockMinute, t: MinuteChartTokens, opts: { compact?: boolean } = {}): Obj | null {
   if (!data.points.length) return null;
   const slots = slotPoints(data.points);
   const prev = fin(data.prev_close) && data.prev_close > 0 ? data.prev_close : null;
@@ -68,7 +71,10 @@ export function minuteOption(data: StockMinute, t: MinuteChartTokens): Obj | nul
   let priceRange: { min: number; max: number } | null = null;
   if (prev !== null) {
     const devs = [...price, ...avg].filter(fin).map((x) => Math.abs(x - prev));
-    const dev = Math.max(prev * 0.01, ...devs) * 1.05;
+    // 半幅取整到常用的涨跌幅档（±1%、±2%…±10%、±12%、±20%…），刻度落在整齐的百分比上，价格是这些百分比对应的价
+    const need = (Math.max(prev * 0.01, ...devs) / prev) * 1.02;
+    const half = NICE_HALF.find((x) => x >= need - 1e-9) ?? need;
+    const dev = prev * half;
     priceRange = { min: prev - dev, max: prev + dev };
   }
 
@@ -112,12 +118,13 @@ export function minuteOption(data: StockMinute, t: MinuteChartTokens): Obj | nul
   });
 
   const yAxis: Obj[] = [
-    { type: "value", position: "left", ...(priceRange ?? { scale: true }), splitNumber: 4,
+    // 有昨收时两根轴都按「昨收 ± 半幅」分 4 格：左边价格、右边涨跌幅、网格线三者对齐，不出现各算各的刻度
+    { type: "value", position: "left", ...(priceRange ? { ...priceRange, interval: (priceRange.max - priceRange.min) / 4 } : { scale: true, splitNumber: 4 }),
       axisLabel: { ...axisLabel, formatter: (x: number) => fmtPx(x) }, axisLine: { show: false }, axisTick: { show: false },
       splitLine: { lineStyle: { color: t.grid } } },
   ];
   if (prev !== null && priceRange) yAxis.push({
-    type: "value", position: "right", min: priceRange.min / prev - 1, max: priceRange.max / prev - 1, splitNumber: 4,
+    type: "value", position: "right", min: priceRange.min / prev - 1, max: priceRange.max / prev - 1, interval: (priceRange.max - prev) / prev / 2,
     axisLabel: { ...axisLabel, formatter: (x: number) => fmtPct(x) }, axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: false },
   });
   if (hasNet) yAxis.push({
@@ -134,9 +141,13 @@ export function minuteOption(data: StockMinute, t: MinuteChartTokens): Obj | nul
       trigger: "axis", axisPointer: { type: "line", lineStyle: { color: t.lineStrong } }, formatter: tooltipFormatter,
       backgroundColor: t.bg2, borderColor: t.lineStrong, textStyle: { color: t.text1, fontSize: 12 },
     },
-    grid: hasNet
-      ? [{ left: 56, right: 56, top: 8, height: "60%" }, { left: 56, right: 56, top: "70%", height: "24%" }]
-      : [{ left: 56, right: 56, top: 8, bottom: 24 }],
+    grid: (() => {
+      // 抽屉里窄：两边轴字留 44 / 52，上下贴边
+      const side = opts.compact ? { left: 44, right: 52 } : { left: 56, right: 56 };
+      return hasNet
+        ? [{ ...side, top: 8, height: opts.compact ? "64%" : "60%" }, { ...side, top: opts.compact ? "76%" : "70%", height: opts.compact ? "16%" : "24%" }]
+        : [{ ...side, top: 8, bottom: 24 }];
+    })(),
     xAxis: hasNet
       ? [{ ...xBase, axisLabel: { show: false } }, { ...xBase, gridIndex: 1, axisLabel: tickLabel }]
       : [{ ...xBase, axisLabel: tickLabel }],
@@ -145,9 +156,9 @@ export function minuteOption(data: StockMinute, t: MinuteChartTokens): Obj | nul
   };
 }
 
-export function StockMinuteChart({ data, height = 320 }: { data: StockMinute; height?: number }) {
+export function StockMinuteChart({ data, height = 320, compact = false }: { data: StockMinute; height?: number; compact?: boolean }) {
   const version = useThemeVersion();
-  const option = useMemo(() => minuteOption(data, chartTokens()), [data, version]);
+  const option = useMemo(() => minuteOption(data, chartTokens(), { compact }), [data, version, compact]);
   if (!option) return null;
   return <EChart option={option} height={height} />;
 }

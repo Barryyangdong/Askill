@@ -42,12 +42,12 @@
   .today-grid-3 { grid-template-columns: minmax(0, 1.2fr) minmax(280px, 1fr); }
   .today-grid-3 > .watch-events { grid-column: 1 / -1; }
 }
-.today-grid .watch-list { max-height: calc(100dvh - 220px); overflow: auto; overscroll-behavior: contain; }
+.today-grid .watch-list { max-height: calc(100dvh - 220px); overflow: auto; }
 .today-grid .watch-list thead th { position: sticky; top: 0; z-index: 1; background: hsl(var(--bg-1)); }
 .today-middle > .glass, .today-middle > .market-panel { padding: 12px; }
 
 /* 异动流：时间戳 · 类型 · 名称与说明 · 来源 */
-.watch-feed-list { max-height: calc(100dvh - 300px); overflow: auto; overscroll-behavior: contain; padding: 4px 0; }
+.watch-feed-list { max-height: calc(100dvh - 300px); overflow: auto; padding: 4px 0; }
 .watch-feed-list > li { display: grid; grid-template-columns: 56px 36px minmax(0, 1fr) auto; align-items: start; gap: 8px; padding: 6px 12px; border-bottom: 1px solid hsl(var(--line)); }
 .watch-feed-list > li:last-child { border-bottom: 0; }
 /* 窄格子（看板里的小格、1280 的全屏看板）：名单来源挪到第二行末尾，不和名称、代码叠在一起 */

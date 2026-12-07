@@ -1,7 +1,7 @@
 {
-  "id": "review.sentiment.broken",
+  "id": "review.cycle.broken",
   "description": "合成反例:算式算错、引用资料包里没有的编号、把昨日涨停样本说成全市场、还写了动作建议。检查必须把它拦下",
-  "prompt": "finance.review.section-sentiment",
+  "prompt": "finance.review.section-cycle",
   "checker": "shortline_review",
   "expect": "fail",
   "evidence": [

@@ -30,9 +30,9 @@ node scripts/run-evals.mts --json               # 机器读的结果
 
 ```json
 {
-  "id": "review.sentiment.grounded",
+  "id": "review.cycle.grounded",
   "description": "这份用例在测什么",
-  "prompt": "finance.review.section-sentiment",
+  "prompt": "finance.review.section-cycle",
   "checker": "shortline_review",
   "evidence": [
     { "id": "ev-a1b2c3d4e5f6", "line": "2026-10-09 涨停家数 69 只", "values": [69] }
@@ -84,7 +84,7 @@ EVAL_JUDGE_BASE_URL=https://… EVAL_JUDGE_MODEL=… EVAL_JUDGE_API_KEY=… \
 
 ```json
 {
-  "id": "review.sentiment.pair-example",
+  "id": "review.cycle.pair-example",
   "rubric_file": "../rubrics/review_section.md",
   "context": "两份产出共用的资料（评审只看这里）",
   "a": { "label": "当前提示词", "output": "……" },

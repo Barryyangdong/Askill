@@ -1,5 +1,5 @@
 /**
- * 个股短线档案(stock_shortline)和个股分时(stock_minute)。返回形状见 `../contract/stock.ts`。
+ * 个股短线档案(stock_shortline)、个股分时(stock_minute)和个股日 K(stock_daily)。返回形状见 `../contract/stock.ts`。
  *
  * 档案只把已有端点里和这只有关的读数按日子串起来:
  *   - 近 20 个交易日每天的涨停池 / 连板天梯(`cn_shortline_board_ladder`);某天没取到就写没取到,不当成「没涨停」
@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type {
-  DossierAlert, DossierDay, DossierDragonDay, DossierSeat, DossierTheme, MinutePoint, StockDossier, StockMinute,
+  DailyBar, DossierAlert, DossierDay, DossierDragonDay, DossierSeat, DossierTheme, MinutePoint, StockDaily, StockDossier, StockMinute,
 } from "../contract/stock.ts";
 import { localClock } from "../../notify.ts";
 import { fetchEndpoint, ServiceError, type ServiceContext } from "../../service.ts";
@@ -25,6 +25,9 @@ export const DOSSIER_DAYS = 20;
 const CONCURRENCY = 4;
 const TODAY_MAX_AGE_MS = 60_000;
 const MINUTE_MAX_AGE_MS = 30_000;
+/** 日 K 最后一根盘中会变：一分钟内的直接用缓存 */
+const DAILY_MAX_AGE_MS = 60_000;
+const DAILY_BARS = 120;
 const ALERTS_MAX = 50;
 const SETTLED_TTL_MS = 10 * 60_000;
 const TODAY_TTL_MS = 60_000;
@@ -405,6 +408,7 @@ interface SeriesBoard {
   code?: unknown;
   minute?: { date?: unknown; prev_close?: unknown; points?: unknown };
   fund?: { date?: unknown; points?: unknown };
+  kline?: { bars?: unknown };
   errors?: Record<string, unknown>;
 }
 
@@ -445,5 +449,44 @@ export async function stockMinute(ctx: ServiceContext, query: Record<string, str
   } catch (e) {
     if (signal.aborted) throw e;
     return { ...base, date: null, prev_close: null, points: [], gaps: [`分时没取到（${e instanceof Error ? e.message.slice(0, 60) : "没取到"}）`], fetched_at: null };
+  }
+}
+
+// ---------------------------------------------------------------- 日 K
+
+const pos = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
+
+/** 腾讯前复权日线整理成 DailyBar：日期升序、去重，开高低收缺一样或不是正数的整根丢掉 */
+export function dailyBars(board: SeriesBoard): DailyBar[] {
+  const rows = Array.isArray(board.kline?.bars) ? board.kline!.bars as Record<string, unknown>[] : [];
+  const out = new Map<string, DailyBar>();
+  for (const r of rows) {
+    const date = str(r?.date).slice(0, 10);
+    const [open, high, low, close] = [pos(r?.open), pos(r?.high), pos(r?.low), pos(r?.close)];
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || open === null || high === null || low === null || close === null) continue;
+    const volume = typeof r?.volume === "number" && Number.isFinite(r.volume) && r.volume >= 0 ? r.volume : null;
+    out.set(date, { date, open, high, low, close, volume });
+  }
+  return [...out.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+
+/**
+ * 个股日 K：走常驻取数进程池里的腾讯前复权日线（tx_board_series 的 kline 部分），一分钟内的直接用缓存。
+ * 个股抽屉用它秒出；kline 工具每次要另起进程再算复权，留给完整个股页的多周期、指标。
+ */
+export async function stockDaily(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal): Promise<StockDaily> {
+  const symbol = querySymbol(query);
+  const code = symbolOf(symbol)!;
+  const base = { symbol, source: "腾讯前复权日线" };
+  try {
+    const r = await fetchEndpoint(ctx, { endpoint: "tx_board_series", args: { codes: [code], parts: ["kline"], count: DAILY_BARS }, consistency: { mode: "prefer_cache", max_age_ms: DAILY_MAX_AGE_MS }, signal });
+    const res = (r.envelope as { extra?: { result?: { boards?: unknown } } }).extra?.result;
+    const board = usable(r.envelope) && Array.isArray(res?.boards) ? (res.boards as SeriesBoard[]).find((b) => str(b.code) === code) : undefined;
+    const bars = board ? dailyBars(board) : [];
+    const why = board?.errors?.kline ? `（${String(board.errors.kline).slice(0, 60)}）` : failedNote(r.envelope) ? `（${failedNote(r.envelope)}）` : "";
+    return { ...base, bars, gaps: bars.length ? [] : [`日线没取到${why}`], fetched_at: r.fetched_at ?? null };
+  } catch (e) {
+    if (signal.aborted) throw e;
+    return { ...base, bars: [], gaps: [`日线没取到（${e instanceof Error ? e.message.slice(0, 60) : "没取到"}）`], fetched_at: null };
   }
 }

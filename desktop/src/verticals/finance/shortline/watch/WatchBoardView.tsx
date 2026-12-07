@@ -2,14 +2,13 @@
  * 盯盘的「看板」形态：一块可以自己排版的网格，面板从注册表（todayBoard.ts）取，版面存成模版（templates.ts）。
  * - 模版条：切换模版、编辑模版、新建模版；编辑态工具条：改名、添加面板（面板库）、重置、清空、设为默认、删除模版、取消、完成。
  * - 面板外框（BoardPanel）：标题、联动编号、编辑态的删除；点个股 / 题材时按联动编号选中，同编号的面板跟着换。
- *   单击 = 联动选中；双击或回车 = 打开个股抽屉；⌘ / Ctrl 点击照旧开完整页。面板没有联动编号（不联动）时单击照旧开抽屉。
+ *   单击个股 = 打开右侧个股抽屉（分时、日 K 在抽屉里）并联动选中；⌘ / Ctrl 点击照旧开完整页。
  * 数据来自 WatchData.tsx 的统一数据源（实时或回放帧）。
  */
 import { isImeComposing } from "../../../../core/lib/hotkeys";
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Check, GripVertical, Link2, Plus, RotateCcw, Star, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { openStock } from "@/lib/stockDrawer";
 import { cn } from "@/lib/utils";
 import { useChartHeight } from "../../immersive/PanelFrame";
 import { BoardChartHeightContext, PanelVariantContext } from "../../review/panelVariant";
@@ -41,21 +40,15 @@ export function BoardPanel({ item, meta, editing, link, onLink, onRemove, onClea
   const scope = `[data-watch-panel="${item.i}"]`;
   const css = link.group ? linkCss(scope, link.selection) : "";
 
-  // 单击个股 = 联动选中（有联动编号时）；回车（键盘触发的 click，detail 为 0）、修饰键点击照旧
+  // 单击个股 = 打开右侧个股抽屉（StockLink 自己开，抽屉里有分时和日 K），同时按联动编号选中，同编号的面板（成分股等）跟着换；
+  // ⌘ / Ctrl 点击照旧开完整页，不动联动
   const onClickCapture = (e: MouseEvent<HTMLElement>) => {
     if (!link.group || editing) return;
     const a = (e.target as HTMLElement).closest<HTMLElement>("[data-stock-link]");
-    if (!a || e.detail === 0 || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    e.preventDefault();
-    e.stopPropagation();
-    link.pickStock({ code: a.dataset.stockLink!, name: a.textContent?.trim() || a.dataset.stockLink! });
-  };
-  const onDoubleClick = (e: MouseEvent<HTMLElement>) => {
-    if (!link.group || editing) return;
-    const a = (e.target as HTMLElement).closest<HTMLElement>("[data-stock-link]");
-    if (!a) return;
-    e.preventDefault();
-    openStock(a.dataset.stockLink!, { name: a.textContent?.trim() || undefined });
+    if (!a || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const stock = { code: a.dataset.stockLink!, name: a.textContent?.trim() || a.dataset.stockLink! };
+    // 联动会让整块看板重画（几十个面板，还要重算选中样式）：等抽屉先画到屏上（下一帧之后）再联动，抽屉不等看板
+    requestAnimationFrame(() => window.setTimeout(() => link.pickStock(stock), 0));
   };
   const select = linkable && (
     <label className="watch-panel-link" title="联动编号：同编号的面板共用选中的个股和题材">
@@ -74,7 +67,7 @@ export function BoardPanel({ item, meta, editing, link, onLink, onRemove, onClea
   const picked = link.group ? [link.selection.stock?.name, link.selection.theme].filter(Boolean).join(" · ") : "";
   return (
     <section className={cn("watch-panel", meta.bare && "watch-panel-bare")} data-watch-panel={item.i} data-panel={meta.id} aria-label={meta.title}
-      onClickCapture={onClickCapture} onDoubleClick={onDoubleClick}>
+      onClickCapture={onClickCapture}>
       {css && <style>{css}</style>}
       {(!meta.bare || editing) && (
         <header className="watch-panel-head" data-drag-handle={editing ? "true" : undefined}>

@@ -50,7 +50,7 @@ export function VoicePanelView({ settings, supported, log, blocked, replayClock 
         在播 <span className="num text-1">{onTypes.length}</span> / <span className="num">{VOICE_EVENT_TYPES.length}</span> 类：{onTypes.length ? onTypes.map(t => t.name).join("、") : "都关着"}
       </p>
       {log.length === 0 ? <p role="status" className="px-3 py-3 text-body text-3">{empty}</p> : (
-        <ol aria-label={replay ? "回放里的事件记录" : "播报记录"} className="min-h-0 flex-1 divide-y divide-line overflow-auto overscroll-contain px-3 py-1">
+        <ol aria-label={replay ? "回放里的事件记录" : "播报记录"} className="min-h-0 flex-1 divide-y divide-line overflow-auto px-3 py-1">
           {log.map(item => (
             <li key={item.id} className="grid grid-cols-[56px_minmax(0,1fr)_auto] items-baseline gap-2 py-1.5" data-private={item.personal ? "true" : undefined}>
               <span className="font-mono text-3">{item.ts}</span>

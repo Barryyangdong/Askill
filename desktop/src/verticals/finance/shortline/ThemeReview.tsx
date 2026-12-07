@@ -1,5 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { ThemeExpectations, findExpectation } from "./ThemeDayContext";
 import { DataState } from "@/components/ui/DataState";
 import { Tabs } from "@/components/ui/Tabs";
@@ -15,6 +15,9 @@ import { ROTATION_CALIBER, ThemeRotationSection, type ThemeCell } from "./ThemeR
 import type { ViewTabProps } from "./WeeklyTab";
 import { useThemeHistoryMembers } from "./themeHistoryMembers";
 import { StockLink } from "@/components/StockLink";
+import { openStock, useStockDrawer, type StockMeta } from "@/lib/stockDrawer";
+import { queryClient } from "@/lib/query/client";
+import { coolStock, warmStock } from "@/lib/stockCharts";
 import { isImeComposing, useHotkey } from "../../../core/lib/hotkeys";
 import { detailData, useThemeDesk, type DetailProps, type HistoryMembers, type ThemeCatalogEntry } from "./themeDeskData";
 import { LazyMount } from "../review/feed/LazyMount";
@@ -38,7 +41,6 @@ const sealOrder = (t?: string | null) => { const v = Number(String(t ?? "").repl
 
 export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) {
   const { cell, themes, ladder, reviewDay, managed, linked, history } = props;
-  const origin = {date:reviewDay, theme:cell.tag, sampleDate:cell.date, themeId:managed?.id};
   const {tree,node,byCode,reasons,members,all:todayMembers} = useMemo(() => detailData(props), [cell.tag,cell.date,themes,ladder,managed]);
   const historicalByCode = new Map(history?.members.map(stock => [stock.code, stock]));
   const all = history ? history.members : todayMembers;
@@ -67,18 +69,24 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
   const loading = themes.state === "loading" || ladder.state === "loading";
   const errors = [themes, ladder].flatMap(p => p.state === "done" && p.why ? [p.why] : []);
   const tableRef = useRef<HTMLTableElement>(null);
-  const detailId = useId();
   const activeIndex = sorted.findIndex(s => s.code === focus);
 
   function memberButton(code: string) {
     return tableRef.current?.querySelector<HTMLButtonElement>(`[data-member="${code}"]`);
   }
 
+  // 联动模式里点一只票 = 打开右侧个股抽屉（分时、日 K 在抽屉里），表格不再展开一行把下面的票挤下去
+  // journey：抽屉的「完整页面」带着样本日去个股页，并能返回这个题材、这个样本日
+  const metaOf = (code: string, name?: string | null): StockMeta => ({ name: name || code, boards: byCode.get(code)?.boards, reason: reasons.get(code) ?? null, themes: [cell.tag], date: cell.date,
+    journey: { date: reviewDay, theme: cell.tag, sampleDate: cell.date, themeId: managed?.id } });
+
   function showAdjacent(index: number) {
     const stock = sorted[index];
     if (!stock) return;
     setFocus(stock.code);
     memberButton(stock.code)?.focus({ preventScroll: true });
+    // 抽屉开着时跟着换；关着就不重新打开
+    useStockDrawer.getState().follow(stock.code, metaOf(stock.code, stock.name));
   }
 
   useLayoutEffect(() => {
@@ -92,10 +100,8 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
     const desk = row.closest<HTMLElement>(".theme-detail-scroll");
     const scroller = ownScrolls ? own : desk ?? own;
     if (!scroller) return;
-    // 行内展开的那一行（涨停原因 + 日 K）也要露出来
-    const expand = row.nextElementSibling?.classList.contains("theme-member-expand") ? row.nextElementSibling : null;
     const item = row.getBoundingClientRect();
-    const bottom = Math.max(item.bottom, expand?.getBoundingClientRect().bottom ?? 0);
+    const bottom = item.bottom;
     const viewport = scroller.getBoundingClientRect();
     const top = Math.max(viewport.top, table.tHead?.getBoundingClientRect().bottom ?? viewport.top);
     let next = scroller.scrollTop;
@@ -131,7 +137,7 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
           {filtered.length > 20 && <p className="text-xs text-3">共 {filtered.length} 只 · 按{memberColumns.find(c => c.key === sort.key)?.title}{sort.ascending ? "升序" : "降序"}</p>}
           <div className={cn(linked ? "theme-stock-scroll" : "max-h-[68dvh] overflow-auto")}>
             <table ref={tableRef} className="theme-member-table w-full min-w-[19.75rem] border-separate border-spacing-0 text-left text-body">
-              <caption className="sr-only">{linked ? "点击股票行查看日 K，上下方向键切换。列标题可排序。" : "题材内股票，列标题可排序"}</caption>
+              <caption className="sr-only">{linked ? "点击股票行在右侧个股抽屉看分时和日 K，上下方向键切换。列标题可排序。" : "题材内股票，列标题可排序"}</caption>
               <thead className="sticky top-0 z-10 bg-panel text-caption text-3"><tr>
                 <th scope="col" className="border-b border-line px-1.5 py-1.5 font-medium">股票</th>
                 {memberColumns.map(({key,title}) => <th scope="col" key={key} className="border-b border-line px-1.5 py-1.5 text-right font-medium"
@@ -148,7 +154,6 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
                 const historical = historicalByCode.get(stock.code);
                 const expanded = linked && focus === stock.code;
                 const pendingPrice = linked && quote.loading && !price;
-                const href = "/workbench?symbol=" + stock.code + "&date=" + cell.date;
                 const label = stock.name || stock.code;
                 const reason = reasons.get(stock.code) || (ladder.state === "loading" ? "正在读取当日涨停原因…" : "当日涨停原因原文未取得");
                 return [
@@ -159,10 +164,12 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
                   <tr key={stock.code} onClick={linked ? () => {
                     setFocus(stock.code);
                     memberButton(stock.code)?.focus({ preventScroll: true });
+                    openStock(stock.code, metaOf(stock.code, label));
                   } : undefined}
+                    onPointerEnter={linked ? () => warmStock(queryClient, stock.code) : undefined} onPointerLeave={linked ? coolStock : undefined}
                     className={cn("align-middle [&>td]:border-b [&>td]:border-line", linked && "theme-member-row cursor-pointer", expanded && "theme-member-current")}>
                     <td className="min-w-[4.3rem] px-1.5 py-1.5">
-                      {linked ? <button type="button" aria-label={"查看" + label + "详情"} aria-expanded={expanded} aria-controls={detailId} data-member={stock.code}
+                      {linked ? <button type="button" aria-label={"打开" + label + "的个股抽屉"} aria-current={expanded ? "true" : undefined} data-member={stock.code}
                         className="stock-name block text-left hover:underline"
                         onKeyDown={e => {
                           if (isImeComposing(e) || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
@@ -184,18 +191,6 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
                     {[price?.change,price?.return10,price?.return20].map((v,i) => <td key={i}
                       className="whitespace-nowrap px-1.5 text-right">{pendingPrice ? <span className="skeleton inline-block h-2.5 w-11 align-middle" aria-label="读取中" /> : <Num value={v} unit="%" signed colorBy="sign" />}</td>)}
                   </tr>,
-                  linked && expanded && <tr key={stock.code + "-expand"} className="theme-member-expand"><td colSpan={COLS} id={detailId}>
-                    <div className="flex items-center gap-2 px-2 pt-2 text-caption">
-                      <StockLink code={stock.code} name={label} className="stock-name" meta={{ boards: sample?.boards, reason: reasons.get(stock.code) ?? null, themes: [cell.tag], date: cell.date }} />
-                      <span className="min-w-0 flex-1 truncate text-2">首封 {hhmm(sample?.first_seal)}{highest>1 && sample?.boards===highest && " · 样本最高板"}{firstSeal && sample?.first_seal===firstSeal && " · 最早首封"}</span>
-                      <button type="button" aria-label="上一只股票" disabled={index===0} onClick={(e)=>{e.stopPropagation();showAdjacent(index-1);}} className="rounded p-1 text-2 hover:bg-layer disabled:opacity-40"><ChevronLeft size={14}/></button>
-                      <button type="button" aria-label="下一只股票" disabled={index===sorted.length-1} onClick={(e)=>{e.stopPropagation();showAdjacent(index+1);}} className="rounded p-1 text-2 hover:bg-layer disabled:opacity-40"><ChevronRight size={14}/></button>
-                      <JourneyLink context={origin} to={href} className="text-2 underline-offset-2 hover:text-1 hover:underline">个股工作台</JourneyLink>
-                      <button type="button" aria-label="收起个股详情" onClick={(e) => { e.stopPropagation(); setFocus(""); memberButton(stock.code)?.focus({ preventScroll:true }); }} className="rounded p-1 text-2 hover:bg-layer"><X size={14}/></button>
-                    </div>
-                    <p className="break-words px-2 pb-1 pt-1 text-caption text-2">{reason}</p>
-                    <div className="theme-member-detail-body" key={stock.code}><ThemePriceChart day={cell.date} name={label} symbol={stock.code} members={all} /></div>
-                  </td></tr>,
                   !linked && <tr key={stock.code + "-detail"}><td colSpan={COLS} className="bg-layer px-2 py-2">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                       <b>{label}</b><span>首封 {hhmm(sample?.first_seal)}</span>

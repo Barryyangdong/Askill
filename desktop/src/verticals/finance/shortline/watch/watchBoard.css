@@ -88,7 +88,7 @@ html[data-watch-collapsed] .mobile-tabbar { display: none; }
 .watch-panel-remove { display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--radius-control); color: hsl(var(--text-2)); }
 .watch-panel-remove:hover { background: hsl(var(--bg-3)); color: hsl(var(--error)); }
 .watch-panel-body {
-  flex: 1; min-height: 0; overflow: auto; padding: 10px; overscroll-behavior: contain;
+  flex: 1; min-height: 0; overflow: auto; padding: 10px;
   scrollbar-width: thin; scrollbar-color: hsl(var(--bg-3)) transparent;
 }
 .watch-panel-flush { padding: 0; }

@@ -5,17 +5,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { DataState } from "@/components/ui/DataState";
 import { StockMinuteChart } from "@/components/StockMinuteChart";
-import { backend } from "@/lib/backend";
-import { queryKeys } from "@/lib/query/keys";
+import { aShareCode, minuteQuery } from "@/lib/stockCharts";
 import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 export function MinutePanel({ symbol, live }: { symbol: string; live: boolean }) {
-  const q = useQuery({
-    queryKey: queryKeys.market.stock("minute", symbol),
-    queryFn: ({ signal }) => backend.stockMinute(symbol, signal),
-    refetchInterval: live ? 30_000 : false,
-    staleTime: 20_000, retry: 1,
-  });
+  // 和个股抽屉同一份查询（lib/stockCharts.ts）：抽屉里看过、悬停预取过的直接出
+  const q = useQuery(minuteQuery(aShareCode(symbol) ?? symbol, live));
   const d = q.data;
   return (
     <section aria-label="分时" className="panel min-w-0">

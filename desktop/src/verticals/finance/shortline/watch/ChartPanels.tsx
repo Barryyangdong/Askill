@@ -1,9 +1,10 @@
 /**
- * 分时图、日 K 图：跟着同编号联动选中的个股或题材画（两样都选过时按最近选的那一样）；没选时画涨停家数最多的二级题材，也可以输入代码。
- * 数据来自视图 shortline_watch_themes 的 detail 动作（个股：腾讯分时与前复权日 K；题材：本机按成分股流通市值加权聚合的分时，攒不够时用腾讯板块指数，日 K 是腾讯板块指数）。
+ * 题材分时、题材日 K：跟着同编号联动选中的题材画；没选时画涨停家数最多的二级题材。
+ * 个股的分时和日 K 在右侧个股抽屉里（看板上单击股票就打开），这两块不再画个股：点一只票，走势就出现在手边，不用去版面另一头找。
+ * 数据来自视图 shortline_watch_themes 的 detail 动作（本机按成分股流通市值加权聚合的分时，攒不够时用腾讯板块指数；日 K 是回算指数或板块指数）。
  * 回放时分时只画到回放的那一分钟、日 K 只画到回放的那一天；源站只给最近一个交易日的分时，回放更早的日子时写明。
  */
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { EChart } from "@/components/ui/EChart";
 import { Num } from "@/components/ui/Num";
 import { Panel } from "@/components/ui/Panel";
@@ -24,29 +25,17 @@ export const SESSION_MINUTES: string[] = (() => {
 
 export interface ChartTarget { kind: "stock" | "theme"; code: string; name: string; why: string }
 
-/** 画谁：联动选中的（按最近选的那一样）→ 自己输入的代码 → 涨停家数最多的二级题材 */
-export function useChartTarget(themes: WatchThemes, own: string | null): { target: ChartTarget | null; problem: string | null } {
+/** 画哪个题材：联动选中的题材 → 涨停家数最多的二级题材（联动里选的个股不管：个股走势在个股抽屉里） */
+export function useChartTarget(themes: WatchThemes): { target: ChartTarget | null; problem: string | null } {
   const link = useWatchLink();
   const sel = link.group ? link.selection : null;
-  const kind = sel?.last ?? (sel?.stock ? "stock" : sel?.theme ? "theme" : null);
-  if (sel && kind === "stock" && sel.stock) return { target: { kind: "stock", code: sel.stock.code, name: sel.stock.name, why: `联动 ${link.group}` }, problem: null };
-  if (sel && kind === "theme" && sel.theme) {
+  if (sel?.theme) {
     const stat = findTheme(themes.view, sel.theme);
     return stat ? { target: { kind: "theme", code: stat.code, name: stat.name, why: `联动 ${link.group}` }, problem: null }
       : { target: null, problem: themes.view ? NOT_IN_UNIVERSE(sel.theme) : "题材名单还没取到" };
   }
-  if (own) return { target: { kind: "stock", code: own, name: own, why: "手动输入" }, problem: null };
   const top: ThemeStat | undefined = [...(themes.view?.themes?.data?.level2 ?? [])].sort((a, b) => b.limit_up - a.limit_up || (b.pct ?? -99) - (a.pct ?? -99))[0];
-  return top ? { target: { kind: "theme", code: top.code, name: top.name, why: "没选中，默认涨停最多的题材" }, problem: null } : { target: null, problem: themes.view ? "题材名单里没有二级题材" : null };
-}
-
-function CodeInput({ onCode }: { onCode: (code: string | null) => void }) {
-  const [v, setV] = useState("");
-  return (
-    <form className="inline-flex" onSubmit={e => { e.preventDefault(); onCode(/^\d{6}$/.test(v.trim()) ? v.trim() : null); }}>
-      <input className="wp-select num" style={{ width: 84 }} aria-label="输入六位股票代码" placeholder="六位代码" value={v} maxLength={6} onChange={e => setV(e.target.value.replace(/\D/g, ""))} />
-    </form>
-  );
+  return top ? { target: { kind: "theme", code: top.code, name: top.name, why: "没选题材，默认涨停最多的" }, problem: null } : { target: null, problem: themes.view ? "题材名单里没有二级题材" : null };
 }
 
 /** pct：回放时由调用方按回放的那一刻 / 那一天算好传进来（undefined = 用此刻的报价；null = 写「—」，不拿今天的涨幅冒充） */
@@ -70,8 +59,7 @@ function useDetailFor(target: ChartTarget | null) {
 
 export function MinutePanel({ themes }: { themes: WatchThemes }) {
   const d = useWatchData();
-  const [own, setOwn] = useState<string | null>(null);
-  const { target, problem } = useChartTarget(themes, own);
+  const { target, problem } = useChartTarget(themes);
   const detail = useDetailFor(target);
   const p = usePalette();
   const replayDate = d.mode === "replay" ? d.replay?.date ?? null : null;
@@ -105,7 +93,7 @@ export function MinutePanel({ themes }: { themes: WatchThemes }) {
   }, [minute, wrongDay, clock, lastClose, p]);
   const reason = problem ?? (detail.error ? `没取到：${detail.error}` : detail.data && !minute ? detail.data.minute_reason ?? "没有分时" : wrongDay ? `源站只给最近一个交易日（${minute!.date}）的分时，回放的 ${replayDate} 没有逐分钟线` : null);
   return (
-    <Panel title="分时图" dense actions={<span className="watch-board-actions"><CodeInput onCode={setOwn} /><BoardTip label="分时图的口径">个股取腾讯分钟行情（价格、均价线，虚线是昨收），腾讯取不到换东财；题材取本机每分钟按成分股流通市值加权聚合的涨跌幅，攒不够 30 个点时依次用腾讯、东财的板块指数（它们自己编的指数，不是成分股加权）。实际用的源和没用上的源为什么没用写在图下。回放时只画到回放的那一分钟。</BoardTip></span>}>
+    <Panel title="题材分时" dense actions={<span className="watch-board-actions"><BoardTip label="题材分时的口径">点题材联动到这里；个股的分时点股票名在右侧抽屉里看。题材取本机每分钟按成分股流通市值加权聚合的涨跌幅，攒不够 30 个点时依次用腾讯、东财的板块指数（它们自己编的指数，不是成分股加权）。实际用的源和没用上的源为什么没用写在图下。回放时只画到回放的那一分钟。</BoardTip></span>}>
       <div className="wp-col">
         {target && <Head target={target} detail={detail.data} extra={minute && !wrongDay ? `${minute.date}${clock ? ` · 到 ${clock}` : ""}` : null}
           pct={replayDate ? (wrongDay || !minute ? null : [...cutSeries(minute.points, clock)].reverse().find(x => x.pct != null)?.pct ?? null) : undefined} />}
@@ -139,8 +127,7 @@ export function barPct(bars: readonly { date: string; close: number }[], day: st
 
 export function KlinePanel({ themes }: { themes: WatchThemes }) {
   const d = useWatchData();
-  const [own, setOwn] = useState<string | null>(null);
-  const { target, problem } = useChartTarget(themes, own);
+  const { target, problem } = useChartTarget(themes);
   const detail = useDetailFor(target);
   const p = usePalette();
   const replayDate = d.mode === "replay" ? d.replay?.date ?? null : null;
@@ -161,7 +148,7 @@ export function KlinePanel({ themes }: { themes: WatchThemes }) {
   }, [kline, replayDate, p]);
   const reason = problem ?? (detail.error ? `没取到：${detail.error}` : detail.data && !kline ? detail.data.kline_reason ?? "没有日 K" : null);
   return (
-    <Panel title="日 K 图" dense actions={<span className="watch-board-actions"><CodeInput onCode={setOwn} /><BoardTip label="日 K 图的口径">个股取腾讯前复权日线，腾讯取不到换东财；题材先用本机按回测面板逐日回算的成分股昨收流通市值加权指数（从 1000 点起连乘，高低点是近似），算不出来时依次用腾讯、东财的板块指数日线。实际用的源写在图下。近 {KLINE_BARS} 根，涨红跌绿。回放时只画到回放的那一天。</BoardTip></span>}>
+    <Panel title="题材日 K" dense actions={<span className="watch-board-actions"><BoardTip label="题材日 K 的口径">点题材联动到这里；个股的日 K 点股票名在右侧抽屉里看。题材先用本机按回测面板逐日回算的成分股昨收流通市值加权指数（从 1000 点起连乘，高低点是近似），算不出来时依次用腾讯、东财的板块指数日线。实际用的源写在图下。近 {KLINE_BARS} 根，涨红跌绿。回放时只画到回放的那一天。</BoardTip></span>}>
       <div className="wp-col">
         {target && <Head target={target} detail={detail.data} extra={kline ? `近 ${Math.min(KLINE_BARS, kline.bars.length)} 根${replayDate ? ` · 到 ${replayDate}` : ""}` : null}
           pct={replayDate ? barPct(kline?.bars ?? [], replayDate) : undefined} />}

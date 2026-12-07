@@ -40,7 +40,7 @@ import { buildRows, tagOf } from "./journal/rows.ts";
 import { JOURNAL_ONLY_STOCKS, buildEpisodes, isJournalSymbol } from "./journal/episodes.ts";
 import { settingsOf } from "./journal/view.ts";
 import { INTRADAY_DIR_REL, SLOTS, SCHEMA as SNAPSHOT_SCHEMA, driftMinutes, validWindow, writeNewJson, type Cohort, type LiveCounts, type Slot, type Snapshot, type TierStat, type TopBoard } from "./shortline/intraday.ts";
-import { CITED_MAX, REVIEW_SECTIONS, SECTION_TEXT_MAX } from "./shortline/review_defs.ts";
+import { CITED_MAX, LEGACY_REVIEW_SECTIONS, SECTION_TEXT_MAX } from "./shortline/review_defs.ts";
 import { VERIFY_METRIC_KEYS, type Direction } from "./shortline/verify_metrics.ts";
 
 export const VA_IMPORT_BACKUP_PREFIX = "旧版导入备份";
@@ -569,7 +569,8 @@ function reviewRecord(v: VaReview, key: string): Record<string, unknown> {
   const rg = isObj(d.report_grounding) ? d.report_grounding : null;
   const rgSections = new Map((Array.isArray(rg?.sections) ? rg!.sections as unknown[] : []).filter(isObj).map((s) => [str(s.key), s]));
   const analysts = new Map((Array.isArray(d.analysts) ? d.analysts : []).filter(isObj).map((a) => [str(a.key), a]));
-  const sections = REVIEW_SECTIONS.map((s) => {
+  // 旧版是五段式:按旧的分段 id 导入(新复盘的分段不同,页面照记录里的名字显示)
+  const sections = LEGACY_REVIEW_SECTIONS.map((s) => {
     if (s.id === "summary") {
       const text = summaryText(d).slice(0, SECTION_TEXT_MAX);
       const c = cites(text, lines);

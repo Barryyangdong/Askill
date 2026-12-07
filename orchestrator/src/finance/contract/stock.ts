@@ -1,5 +1,5 @@
 /**
- * 个股短线档案(stock_shortline)和个股分时(stock_minute)的返回形状。前后端共用;纯类型,不许 import 别的模块。
+ * 个股短线档案(stock_shortline)、个股分时(stock_minute)和个股日 K(stock_daily)的返回形状。前后端共用;纯类型,不许 import 别的模块。
  *
  * 个股页的定位:一只票的档案页。别的页面按「一天 / 一个题材 / 一个人」横着看市场,个股页竖着看一只票 ——
  * 把涨停池、连板天梯、题材树、龙虎榜、异动存档里和这只有关的读数按日子串起来。它不另存副本、不另下判断,
@@ -119,6 +119,18 @@ export interface MinutePoint {
   /** 当日累计主力净流入,元;没取到 = null */
   main_net: number | null;
 }
+/** 一根日线（前复权）；成交量单位是手 */
+export interface DailyBar { date: string; open: number; high: number; low: number; close: number; volume: number | null }
+
+/** 个股日 K（视图 stock_daily）：腾讯前复权日线，最后一根盘中按此刻报价。给个股抽屉秒出用，更多周期、指标走 kline 工具 */
+export interface StockDaily {
+  symbol: string;
+  bars: DailyBar[];
+  source: string;
+  gaps: string[];
+  fetched_at: string | null;
+}
+
 export interface StockMinute {
   symbol: string;
   date: string | null;

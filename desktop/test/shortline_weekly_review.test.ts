@@ -102,10 +102,13 @@ test("写好的周报:汇总在前;写的 AI、时间、算进来的交易日;�
     const pickedOld = textOf(r.html(WeeklyReviewView, { r: { ...base, versions: [SAVED, OLDER] }, onChanged: noop, pick: "w1", onPick: noop }));
     assert.match(pickedOld, /还没收盘/);
     assert.match(pickedOld, /算进来的交易日 10-08(?!、)/);
-    assert.ok(t.indexOf("【我的交易卡】") > t.indexOf("再写一版") && t.indexOf("【我的交易卡】") < t.indexOf("本周汇总"));
-    assert.ok(t.indexOf("本周汇总") < t.indexOf("情绪走势 每天的情绪读数"), "汇总排第一");
-    assert.match(t, /涨停从 43 只到 69 只 \[1\] 。/);
-    assert.match(t, /验证回看 明日验证对账 跳过 本周没有要对账的明日验证条件/);
+    assert.ok(t.indexOf("【我的交易卡】") > t.indexOf("再写一版") && t.indexOf("【我的交易卡】") < t.indexOf("本周定性"));
+    assert.ok(t.indexOf("本周定性") < t.indexOf("情绪走势 涨停从"), "汇总当头条排第一");
+    // 旧格式(没有「定性:」行)的汇总:标题取第一句,原文照样放在下面
+    assert.match(t, /本周定性 数字已核对 这一周情绪回暖 这一周情绪回暖/);
+    assert.match(t, /情绪走势 涨停从 43 只到 69 只/, "分项折叠行上是一句结论");
+    assert.match(html, /title="\[1\] limit_up_count = 69只 \(2026-10-09\) \[ev-aaaaaaaaaaaa\]"[^>]*>69 只</, "数悬停看依据");
+    assert.match(t, /验证回看 跳过 本周没有要对账的明日验证条件/);
     assert.match(t, /题材 2026-10-08:共 9 条记录.*来源：AI 按这一周每天的情绪读数、题材、最高标和明日验证对账写.*不含个人交易/);
   });
 });

@@ -1,5 +1,9 @@
 /**
- * AI 复盘(五段式):情绪 / 资金 / 题材 / 龙虎榜 / 龙头 各写一段,最后汇总并给明日验证提建议。
+ * AI 复盘:情绪周期 / 主线 / 龙头与空间 / 资金 各写一段,最后汇总(定性、要点、昨晚判断回看、自选)并给明日验证提建议。
+ * 2026-12-07 从按数据目录分的五段(情绪 / 资金 / 题材 / 龙虎榜 / 龙头)改成按收盘后要回答的问题分段:
+ * 原来资料包只有当天的汇总读数(盘面页上全有),各段互相看不见,写出来只是把数再念一遍。现在资料包补了
+ * 近 10 个交易日的读数、题材 5 日轮动、连板天梯(谁断了板、去哪了)、题材对应的快讯、昨晚明日验证的对账和自选,
+ * 一段里能把同一只票、同一个题材在不同数据里的样子连起来说。
  * 移植自 Vibe AStock v2.0.0 的 review_agent/daily.py + grounding.py(分段、各段看哪些材料、读法边界)。
  *
  * 做法照搬多空辩论(../../debate.ts):
@@ -22,10 +26,12 @@ import { localClock } from "../../notify.ts";
 import { claimTokens } from "../../number_fidelity.ts";
 import { ServiceError, agentTurnFor, fetchEndpoint, ledgerCheck, ledgerInsertMany, ledgerList, type ServiceContext } from "../../service.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
-import { validDate } from "./history.ts";
+import { newsReview } from "../news/review.ts";
+import { tradeWindow, validDate } from "./history.ts";
+import { shortlineVerify } from "./verification.ts";
 import { scaledOfEvidence, scaledOfText, shortlineClaims, strictBound, type ScaledValue, type ShortlineClaim } from "./review_numbers.ts";
 import { promptRefsWithPrefix, renderPrompt } from "../../prompt_catalog.ts";
-import { CITED_MAX, MAX_CONDITIONS, REVIEW_SECTIONS, SECTION_TEXT_MAX, type ReviewSectionId } from "./review_defs.ts";
+import { CITED_MAX, LEGACY_REVIEW_SECTIONS, MAX_CONDITIONS, REVIEW_SECTIONS, SECTION_TEXT_MAX, type ReviewSectionId } from "./review_defs.ts";
 import { DIRECTIONS, DIRECTION_LABELS, VERIFY_METRICS, type Direction } from "./verify_metrics.ts";
 
 export const LEDGER_KIND = "shortline_review";
@@ -53,15 +59,36 @@ export interface SourceDef {
   fallback?: SourceDef;
   /** 只要这几个字段(其余证据不进资料包;周报每天只看几项,全放会挤爆资料包) */
   keep?: string[];
+  /** 不是一个端点、由程序拼出来的来源(近 10 日读数、题材对应快讯、昨晚对账):取不到只记缺口,不挡开工 */
+  custom?: (ctx: ServiceContext, date: string, signal: AbortSignal) => Promise<{ evidence: Evidence[]; gaps: string[] }>;
 }
+
+/** 近几个交易日的情绪读数(和今天比、给明日验证定阈值) */
+const SERIES_DAYS = 10;
 
 export const SOURCES: Record<string, SourceDef> = {
   emotion: { key: "emotion", endpoint: "cn_shortline_emotion", title: "情绪四项", args: (d) => ({ date: d }) },
   cycle: { key: "cycle", endpoint: "cn_shortline_cycle", title: "情绪周期(近 10 个交易日)", args: (d) => ({ date: d }) },
   facts: { key: "facts", endpoint: "cn_shortline_facts", title: "盘面事实", args: (d) => ({ date: d }), cap: { fields: ["event", "event_ret"], head: 10 } },
-  themes: { key: "themes", endpoint: "cn_shortline_themes", title: "题材事件树", args: (d) => ({ date: d }), cap: { head: 10 } },
-  firstboard: { key: "firstboard", endpoint: "cn_shortline_firstboard", title: "首板名单(按首封时间)", args: (d) => ({ date: d }), cap: { head: 15 } },
-  ladder: { key: "ladder", endpoint: "cn_shortline_ladder", title: "昨日梯队", args: (d) => ({ date: d }) },
+  themes: {
+    key: "themes", endpoint: "cn_shortline_themes", title: "题材事件树", args: (d) => ({ date: d }), cap: { head: 6 },
+    // 每个题材只留判断强弱要用的几项(首板只数、跌停只数、末封时间这些盘面页上有,放全了会把龙虎榜挤出资料包)
+    keep: ["topic_concentration", "topic_state", "topic_limit_up", "topic_consec_boards", "topic_highest", "topic_broken_rate", "topic_first_seal", "topic_continuation_rate", "topic_members"],
+  },
+  firstboard: {
+    key: "firstboard", endpoint: "cn_shortline_firstboard", title: "首板名单(按首封时间)", args: (d) => ({ date: d }), cap: { head: 10 },
+    keep: ["first_board_count", "first_board", "first_board_seal_time", "first_board_broken_times", "first_board_reason"],
+  },
+  board_ladder: {
+    key: "board_ladder", endpoint: "cn_shortline_board_ladder", title: "连板天梯(每档是谁、首封开板、题材串;昨天各档今天没接上的去向)", args: (d) => ({ date: d }),
+    // 没接上的按板位从高到低排:留高位的,首板没接上的几十只只留前面几只
+    cap: { fields: ["ladder_fell", "ladder_fell_ret"], head: 15 },
+  },
+  rotation: {
+    key: "rotation", endpoint: "cn_shortline_theme_rotation", title: "题材轮动(近 5 个交易日每个题材每天的涨停只数、连续几天)", args: (d) => ({ date: d }),
+    // 按今天涨停只数排:前 8 个是今天的方向,后 4 个是昨天还在、今天没有的;名次和天数都能从每天的只数看出来,不放
+    cap: { head: 8, tail: 4 }, keep: ["rotation_topic_limit_up", "rotation_topic_status"],
+  },
   turnover: { key: "turnover", endpoint: "cn_shortline_turnover_top", title: "成交额前十", args: (d) => ({ date: d, top: 10 }) },
   trend: { key: "trend", endpoint: "em_market_trend", title: "主要指数与两市成交额", args: (d) => ({ days: 60, end: d }), cap: { fields: ["market_amount_total"], head: 0, tail: 10 } },
   margin: { key: "margin", endpoint: "em_market_margin", title: "两融余额(T 日数据 T+1 才发布)", args: () => ({ days: 10 }) },
@@ -70,8 +97,106 @@ export const SOURCES: Record<string, SourceDef> = {
     // 东财列表接口 2026-09 起时常整片取不到;新浪口径是「流入 − 流出」、行业分类也不同,只能单独看
     fallback: { key: "board_flow", endpoint: "sina_board_flow", title: "行业资金流(新浪口径,和东财主力净额不能比)", args: () => ({ board_type: "industry" }), cap: { head: 10, tail: 5 }, todayOnly: true },
   },
-  dragon: { key: "dragon", endpoint: "em_daily_dragon_tiger", title: "龙虎榜(按净买额排)", args: (d) => ({ trade_date: d }), cap: { head: 20, tail: 10 } },
+  dragon: { key: "dragon", endpoint: "em_daily_dragon_tiger", title: "龙虎榜(按净买额排)", args: (d) => ({ trade_date: d }), cap: { head: 12, tail: 8 } },
+  series: { key: "series", endpoint: "cn_shortline_daily", title: `近 ${SERIES_DAYS} 个交易日的情绪读数(和今天比用)`, args: (d) => ({ date: d }), custom: (ctx, d, sg) => fetchSeries(ctx, d, sg) },
+  news: { key: "news", endpoint: "news_review", title: "题材对应的快讯(程序按题材标签和点名个股配对,只说明先后)", args: (d) => ({ date: d }), custom: (ctx, d, sg) => fetchNews(ctx, d, sg) },
+  verify: { key: "verify", endpoint: "shortline_verify", title: "昨晚写的明日验证,用今天的读数对账", args: (d) => ({ date: d }), custom: (ctx, d, sg) => fetchVerify(ctx, d, sg) },
 };
+/** 汇总段里「自选」的来源:不取数,从前面取到的连板天梯、首板、龙虎榜、成交额前十里挑出自选股(见 watchHits) */
+const WATCH_SOURCE: SourceDef = { key: "watch", endpoint: "watch", title: "我的自选今天出现在哪(只有自选,不含持仓和成交)", args: () => ({}) };
+
+// ---------------------------------------------------------------- 程序拼出来的来源
+const SERIES_FIELDS = ["limit_up_count", "ladder_highest", "broken_rate", "money_effect_median_ret", "loss_deep5_count", "promotion_rate"];
+const NEWS_THEMES = 8;
+const NEWS_PER_THEME = 3;
+const WATCH_MAX = 30;
+
+/** 程序拼出来的证据:编号按内容算,同一份内容同一个编号 */
+export function synthEvidence(date: string, field: string, record_key: string, value: unknown, unit: string, note?: string, period = date): Evidence {
+  const id = `ev-${crypto.createHash("sha1").update([date, field, record_key, String(value), period].join("\u0000")).digest("hex").slice(0, 12)}`;
+  return { id, field, value, unit, period, record_key, ...(note ? { note } : {}) };
+}
+
+/** 近 N 个交易日的六项情绪读数:今天的数只有和前几天比才有意思 */
+async function fetchSeries(ctx: ServiceContext, date: string, signal: AbortSignal): Promise<{ evidence: Evidence[]; gaps: string[] }> {
+  const { window, gap } = await tradeWindow(ctx, date, SERIES_DAYS, signal);
+  const gaps = gap ? [`近 ${SERIES_DAYS} 日读数:${gap}`] : [];
+  const days = window.filter((d) => d <= date).slice(-SERIES_DAYS);
+  const rows = await pool(days, FETCH_CONCURRENCY, async (d) => {
+    try {
+      const r = await fetchEndpoint(ctx, { endpoint: "cn_shortline_daily", args: { date: d }, consistency: { mode: "prefer_cache" }, signal });
+      const env = r.envelope as { status?: string; evidence?: unknown[] };
+      if (env?.status === "failed") { gaps.push(`近 ${SERIES_DAYS} 日读数:${d} 没取到(${failedNote(env) || "原因不明"})`); return []; }
+      return (Array.isArray(env?.evidence) ? env.evidence : []).filter((e): e is Evidence =>
+        !!e && typeof e === "object" && typeof (e as Evidence).id === "string" && SERIES_FIELDS.includes((e as Evidence).field))
+        .map((e) => ({ ...e, period: e.period ?? d }));
+    } catch (e) {
+      if (signal.aborted) throw e;
+      gaps.push(`近 ${SERIES_DAYS} 日读数:${d} 没取到`);
+      return [];
+    }
+  });
+  // 按读数分组、组内按日期排:一项读数十天连着看
+  const evidence = rows.flat().sort((a, b) => SERIES_FIELDS.indexOf(a.field) - SERIES_FIELDS.indexOf(b.field) || String(a.period).localeCompare(String(b.period)));
+  return { evidence, gaps };
+}
+
+/** 收盘消息复盘(news/review.ts)的配对结果:涨停居前的几个题材各配几条快讯;配不上的写明 */
+async function fetchNews(ctx: ServiceContext, date: string, signal: AbortSignal): Promise<{ evidence: Evidence[]; gaps: string[] }> {
+  const r = await newsReview(ctx, { date }, signal);
+  const evidence: Evidence[] = [];
+  const top = r.themes.slice(0, NEWS_THEMES);
+  for (const t of top) {
+    if (!t.news.length) continue;
+    for (const n of t.news.slice(0, NEWS_PER_THEME)) {
+      evidence.push(synthEvidence(date, "theme_news", t.name, `${n.time.slice(5, 16)} ${n.title}`, "text",
+        `程序按${n.via === "题材" ? "题材标签" : "点名个股"}配对;只说明先后,不说明消息导致涨停`));
+    }
+    if (t.lead_min !== null) evidence.push(synthEvidence(date, "theme_news_lead", t.name, t.lead_min, "分钟", "最早一条消息到这个题材首只封板隔了几分钟"));
+  }
+  const none = top.filter((t) => !t.news.length).map((t) => t.name);
+  // 配不上的题材合成一句:一行行「未找到」只会占地方
+  return { evidence, gaps: [...r.notes.map((n) => `题材对应的快讯:${n}`), ...(none.length ? [`题材对应的快讯:${none.join("、")} 没找到对应消息`] : [])] };
+}
+
+/** 昨晚写的明日验证用今天的读数对账:汇总要回看昨天的判断对不对 */
+async function fetchVerify(ctx: ServiceContext, date: string, signal: AbortSignal): Promise<{ evidence: Evidence[]; gaps: string[] }> {
+  const v = await shortlineVerify(ctx, { date }, signal);
+  const c = v.check;
+  if (!c.available) return { evidence: [], gaps: [`昨晚的明日验证:${c.reason}`] };
+  if (!c.results.length) return { evidence: [], gaps: [`昨晚的明日验证:${c.set_date} 晚上没写条件`] };
+  const evidence: Evidence[] = [];
+  for (const x of c.results) {
+    const verdict = x.verified === null ? "判不了(数据没取到)" : x.verified ? "成立" : "不成立";
+    evidence.push(synthEvidence(date, "verify_result", x.label, `${c.set_date} 晚写「${x.direction_label}」,实际${x.actual_label ?? "取不到"},${verdict}`, "text",
+      x.reason ? `当时写的理由:${x.reason}` : undefined));
+    const unit = x.kind === "rate" ? "小数" : x.unit;
+    if (x.prev_value !== null) evidence.push(synthEvidence(date, "verify_prev", x.label, x.prev_value, unit, `${c.set_date} 的读数`, c.set_date));
+    if (x.cur_value !== null) evidence.push(synthEvidence(date, "verify_cur", x.label, x.cur_value, unit, `${c.date} 的读数`, c.date));
+  }
+  evidence.push(synthEvidence(date, "verify_hit", "合计", c.summary.hit, "条", `能判的 ${c.summary.decided} 条里成立的条数`));
+  return { evidence, gaps: c.provisional ? [`昨晚的明日验证:${c.date} 还没收盘,对账是暂定的`] : [] };
+}
+
+/**
+ * 自选今天出现在哪:从已经取到的连板天梯、首板、龙虎榜、成交额前十里按代码挑(用原证据编号,不另起);
+ * 一处都没出现的单列一行。🔴 只读自选(watch),持仓和成交不进 AI。
+ */
+export function watchHits(symbols: string[], fetched: Map<string, Fetched>, date: string): Fetched {
+  const codes = [...new Set(symbols.map((x) => /(\d{6})/.exec(x)?.[1]).filter((x): x is string => !!x))].slice(0, WATCH_MAX);
+  if (!codes.length) return { source: WATCH_SOURCE, evidence: [], gaps: ["自选:还没有自选股"], settled: null };
+  const want = new Set(codes);
+  const seen = new Set<string>();
+  const evidence: Evidence[] = [];
+  for (const k of ["board_ladder", "firstboard", "dragon", "turnover"]) {
+    for (const e of fetched.get(k)?.evidence ?? []) {
+      const code = /(\d{6})/.exec(String(e.record_key ?? ""))?.[1];
+      if (code && want.has(code)) { evidence.push(e); seen.add(code); }
+    }
+  }
+  for (const c of codes) if (!seen.has(c)) evidence.push(synthEvidence(date, "watch_quiet", c, "今天没出现在连板天梯、首板、龙虎榜和成交额前十里", "text"));
+  return { source: WATCH_SOURCE, evidence, gaps: [], settled: null };
+}
 
 // ---------------------------------------------------------------- 各段写什么
 // 提示词在 prompts/finance/review/(写法、读法边界、各段角色、资料框);这里只按段拼起来
@@ -84,27 +209,24 @@ interface SectionDef { id: ReviewSectionId; sources: string[]; desc: string; pro
 
 const SECTIONS: SectionDef[] = [
   {
-    id: "sentiment", sources: ["emotion", "cycle", "facts"], desc: "赚钱效应、晋级率、连板溢价、封板质量、亏钱效应、情绪周期",
-    prompt: () => renderPrompt("finance.review.section-sentiment"),
+    id: "cycle", sources: ["emotion", "series", "cycle", "facts"], desc: "处在情绪周期哪个阶段、赚钱和亏钱哪边占上风、亏钱效应集中在哪",
+    prompt: () => renderPrompt("finance.review.section-cycle"),
   },
   {
-    id: "capital", sources: ["trend", "margin", "turnover", "board_flow"], desc: "两市成交额、两融、成交额前十、行业资金流",
-    prompt: () => renderPrompt("finance.review.section-capital"),
+    id: "mainline", sources: ["rotation", "news", "themes", "dragon", "firstboard"], desc: "最强的方向是谁、第几天了、有没有消息、龙虎榜在买还是在卖",
+    prompt: () => renderPrompt("finance.review.section-mainline"),
   },
   {
-    id: "theme", sources: ["themes", "firstboard"], desc: "题材事件树、首板名单",
-    prompt: () => renderPrompt("finance.review.section-theme"),
-  },
-  {
-    id: "dragon_tiger", sources: ["dragon"], desc: "上榜只数、净买额居前和居后",
-    prompt: () => renderPrompt("finance.review.section-dragon-tiger"),
-  },
-  {
-    id: "leader", sources: ["emotion", "ladder", "facts"], desc: "最高标、梯队断层、昨日梯队反馈、分制度最高板",
+    id: "leader", sources: ["board_ladder", "emotion"], desc: "最高标是谁、属于哪条线、空间被谁压住、梯队有没有断层",
     prompt: () => renderPrompt("finance.review.section-leader"),
   },
   {
-    id: "summary", sources: [], desc: "最重要的几点、分项之间的矛盾、明日验证建议",
+    id: "capital", sources: ["trend", "margin", "turnover", "board_flow"], desc: "成交和融资在加还是在减、最活跃的票是涨是跌",
+    prompt: () => renderPrompt("finance.review.section-capital"),
+  },
+  {
+    // 汇总除了前面几段的正文,还有自己的小资料包:昨晚判断的对账、自选、近 10 日读数(给明日验证定阈值)
+    id: "summary", sources: ["verify", "watch", "series"], desc: "一句话定性、三条要点、昨晚的判断对不对、自选、明天看什么",
     prompt: () => renderPrompt("finance.review.section-summary", {
       max_conditions: String(MAX_CONDITIONS),
       metric_list: VERIFY_METRICS.map((m) => `\n- ${m.key}:${m.label}(${m.kind === "count" ? `差 ${Math.max(1, Math.ceil(m.eps))}${m.unit}以上` : m.kind === "pct" ? `变动超过 ${m.eps} 个百分点` : `变动超过 ${Math.round(m.eps * 100)} 个百分点`}才算升降)`).join(""),
@@ -112,6 +234,8 @@ const SECTIONS: SectionDef[] = [
   },
 ];
 const LABEL = new Map(REVIEW_SECTIONS.map((s) => [s.id, s.label]));
+/** 读旧记录用:旧版五段式的名字(记录里存了 label,这里只兜底) */
+const ANY_LABEL = new Map<string, string>([...LEGACY_REVIEW_SECTIONS.map((s) => [s.id, s.label] as const), ...REVIEW_SECTIONS.map((s) => [s.id, s.label] as const)]);
 
 // ---------------------------------------------------------------- 资料包
 export interface Evidence { id: string; field: string; value: unknown; unit?: string; period?: string; record_key?: string; note?: string }
@@ -227,6 +351,16 @@ export async function fetchSource(ctx: ServiceContext, src: SourceDef, date: str
 }
 
 async function fetchOne(ctx: ServiceContext, src: SourceDef, date: string, today: string, signal: AbortSignal): Promise<Fetched> {
+  if (src.custom) {
+    try {
+      const r = await src.custom(ctx, date, signal);
+      const { kept, gaps } = selectEvidence(src, r.evidence, date);
+      return { source: src, evidence: kept, gaps: [...r.gaps, ...gaps], settled: null };
+    } catch (e) {
+      if (signal.aborted) throw e;
+      return { source: src, evidence: [], gaps: [`${src.title}:没取到(${safeNote(e instanceof Error ? e.message : String(e)).slice(0, 120)})`], settled: null };
+    }
+  }
   if (src.todayOnly && date !== today) return { source: src, evidence: [], gaps: [`${src.title}:这个来源只给当天,复盘 ${date} 时没有`], settled: null };
   try {
     const r = await fetchEndpoint(ctx, { endpoint: src.endpoint, args: src.args(date), consistency: { mode: "prefer_cache" }, signal });
@@ -395,9 +529,11 @@ export function messageFor(s: Session, st: StageState): string {
     date: s.date, unsettled_note: s.settled === false ? renderPrompt("finance.review.unsettled-note") : "",
   });
   if (def.id === "summary") {
+    const own = s.dossiers.get("summary");
     return [
       head,
       ...summaryInputs(s),
+      ...(own?.count ? [renderPrompt("finance.review.dossier", { dossier: own.text }), own.gaps.length ? renderPrompt("finance.review.gaps", { gaps: own.gaps.join("\n") }) : ""] : []),
       renderPrompt("finance.review.role", { role: def.prompt() }),
       rules(true),
       renderPrompt("finance.review.delivery"),
@@ -582,8 +718,10 @@ async function prepareReview(ctx: ServiceContext, body: Record<string, unknown>,
   const agent = turn ? { turn, fingerprint: "", brain: "" } : agentTurnFor(ctx, body);
   const ai = aiName(body);
 
-  const used = [...new Set(SECTIONS.flatMap((d) => d.sources))];
+  const used = [...new Set(SECTIONS.flatMap((d) => d.sources))].filter((k) => k !== "watch");
   const fetched = new Map((await pool(used, FETCH_CONCURRENCY, (k) => fetchSource(ctx, SOURCES[k]!, date, today, signal))).map((f) => [f.source.key, f]));
+  const watched = (ledgerList(ctx, "watch").watch ?? []).map((r) => String(r.symbol ?? ""));
+  fetched.set("watch", watchHits(watched, fetched, date));
   if (signal.aborted) throw new ServiceError("cancelled", "已取消");
   const emotion = fetched.get("emotion")!;
   // 🔴 情绪数据一条都没有就不开:多半是这天不是交易日、还没开盘或东财整片没取到,写出来的只会是空话
@@ -592,15 +730,16 @@ async function prepareReview(ctx: ServiceContext, body: Record<string, unknown>,
   const dossiers = new Map<string, Dossier>();
   const stages: StageState[] = SECTIONS.map((def) => {
     const label = LABEL.get(def.id)!;
-    if (def.id === "summary") return { id: def.id, label, desc: def.desc, status: "pending", text: "", evidence_count: 0 };
     const d = renderDossier(def.sources.map((k) => fetched.get(k)!), date);
     dossiers.set(def.id, d);
+    // 汇总没有自己的资料也照写(前面几段的正文就是它的材料)
+    if (def.id === "summary") return { id: def.id, label, desc: def.desc, status: "pending", text: "", evidence_count: d.count };
     return d.count
       ? { id: def.id, label, desc: def.desc, status: "pending", text: "", evidence_count: d.count }
       : { id: def.id, label, desc: def.desc, status: "skipped", text: "", error: `资料都没取到,这一段不写:${d.gaps.join(";") || "原因不明"}`, evidence_count: 0 };
   });
   const gaps = [...new Set([...fetched.values()].flatMap((f) => f.gaps))];
-  const spec: RunSpec = { kind: LEDGER_KIND, group: date, noun: "复盘", message: messageFor, conditions: true, summarySkip: "前面五段都没写成,不汇总", extra: {}, promptRefs: REVIEW_PROMPT_REFS() };
+  const spec: RunSpec = { kind: LEDGER_KIND, group: date, noun: "复盘", message: messageFor, conditions: true, summarySkip: "前面几段都没写成,不汇总", extra: {}, promptRefs: REVIEW_PROMPT_REFS() };
   return launchRun(ctx, spec, { date, settled: emotion.settled, ai, ...(agent.brain ? { model: agent.brain } : {}), stages, gaps, dossiers }, agent.turn, now);
 }
 
@@ -660,7 +799,7 @@ export interface ReviewViewResult {
 const descOf = new Map(SECTIONS.map((d) => [d.id, d.desc]));
 
 /** 台账里的一版 → 页面用的形状;分段的显示名和说明按种类传进来 */
-export function savedOf(r: LedgerRecord, label: ReadonlyMap<string, string> = LABEL, desc: ReadonlyMap<string, string> = descOf): SavedReview | null {
+export function savedOf(r: LedgerRecord, label: ReadonlyMap<string, string> = ANY_LABEL, desc: ReadonlyMap<string, string> = descOf): SavedReview | null {
   if (!Array.isArray(r.sections)) return null;
   return {
     id: r.id, date: String(r.date), settled: typeof r.settled === "boolean" ? r.settled : null, ai: String(r.ai ?? ""),
