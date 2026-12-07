@@ -74,3 +74,15 @@ test("没有分时点不出图；没有昨收就不画中线和涨跌幅轴；�
   assert.equal(o.grid.length, 1);
   assert.equal(o.series[0].data[sessionMinutes().indexOf("11:30")], 10, "13:00 并到 11:30");
 });
+
+test("纵轴半幅取整到常用涨跌幅档：涨停票是 ±12%，左右刻度和网格对齐", () => {
+  const o = minuteOption(minute([
+    { time: "09:30", price: 10.2, avg: 10.1, main_net: null },
+    { time: "10:00", price: 11, avg: 10.6, main_net: null },
+  ]), T) as Obj;
+  const [py, pct] = o.yAxis;
+  assert.ok(Math.abs(pct.max - 0.12) < 1e-9 && Math.abs(pct.min + 0.12) < 1e-9);
+  assert.ok(Math.abs(py.max - 11.2) < 1e-9 && Math.abs(py.min - 8.8) < 1e-9);
+  assert.ok(Math.abs(py.interval - 0.6) < 1e-9, "价格轴 4 格");
+  assert.ok(Math.abs(pct.interval - 0.06) < 1e-9, "涨跌幅轴 4 格，和价格轴同一组网格");
+});

@@ -617,6 +617,11 @@ li[data-row-active] { background: hsl(var(--bg-3)); box-shadow: inset 2px 0 0 hs
 .stock-preview-drag:active { cursor: grabbing; }
 .stock-preview-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding-bottom: 20px; }
 .stock-preview-body > .glass { border: 0; margin-bottom: 0; box-shadow: none; }
+/* 个股抽屉的走势图框：比抽屉底色深一层，1px 细边，6px 圆角；顶上一行读数，和图之间一条细线 */
+.drawer-chart-frame { overflow: hidden; border: 1px solid hsl(var(--line)); border-radius: var(--radius-panel); background: hsl(var(--bg-1)); }
+.drawer-chart-read { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; min-height: 30px; padding: 6px 10px; border-bottom: 1px solid hsl(var(--line)); }
+.drawer-chart-body { padding: 6px 0 2px; }
+.drawer-chart-body > [role="status"], .drawer-chart-body > .data-state { margin: 8px 10px; }
 .stock-preview-resize { position: absolute; right: 0; bottom: 0; width: 28px; height: 28px; cursor: nwse-resize; touch-action: none; background: hsl(var(--card)); }
 @media (pointer: coarse) { .stock-preview-header button { min-height: 44px; } .stock-preview-resize { width: 40px; height: 40px; } }
 

@@ -10,13 +10,9 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ArrowUpRight, Plus, X } from "lucide-react";
 
 import { api, type Quote } from "@/lib/api";
-import { useQuery } from "@tanstack/react-query";
-import { backend } from "@/lib/backend";
 import { cn } from "@/lib/utils";
-import { queryKeys } from "@/lib/query/keys";
-import { looksLikeAShare } from "@/lib/chartRequest";
 import { journeyHref } from "@/lib/workspaceJourney";
-import { stockPageHref, useDrawerReplayAt, useStockDrawer, type StockMeta } from "@/lib/stockDrawer";
+import { stockPageHref, useStockDrawer, type StockMeta } from "@/lib/stockDrawer";
 import { addWatch, loadWatch } from "@/lib/watchlist";
 import { sessionPhaseNow } from "@/lib/tradingCalendar";
 import { useTradingDay } from "@/lib/tradingDay";
@@ -25,11 +21,7 @@ import { useThemeCatalog } from "@/shortline/themeCatalog";
 import { Num } from "./ui/Num";
 import { Delta } from "./ui/Delta";
 import { MarketBadge } from "./ui/MarketBadge";
-import { Tabs } from "./ui/Tabs";
-import { DataState } from "./ui/DataState";
-import { KlineCard } from "./KlineCard";
-import { StockMinuteChart } from "./StockMinuteChart";
-import { beijingText } from "../../../core/lib/beijingTime.ts";
+import { DrawerCharts } from "./StockDrawerCharts";
 import { formatCombo, isImeComposing } from "../../../core/lib/hotkeys";
 import { DossierChips, DossierSummary, hasDossier, useStockDossier } from "@/stock/Dossier";
 
@@ -201,58 +193,5 @@ function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta
       <Link to={`/workbench?symbol=${encodeURIComponent(symbol)}&tab=research`} className="ml-auto text-caption text-2 hover:text-1">研究</Link>
       <Link to={`/workbench?symbol=${encodeURIComponent(symbol)}&tab=debate`} className="text-caption text-2 hover:text-1">多空</Link>
     </footer>
-  </>;
-}
-
-/**
- * 走势：分时（价、均价、昨收、累计主力净流入，和个股页同一块）/ 日 K（和个股页同一个组件，紧凑版）。
- * 盘中、回放默认分时，其余默认日 K。回放时分时只画到回放的那一分钟、日 K 只画到回放的那一天；
- * 看过去的交易日（顶栏翻日或回放更早的日子）时，源站只给最近一个交易日的分时，写明看不了，不拿别的日子冒充。
- */
-function DrawerCharts({ symbol, day }: { symbol: string; day: string | undefined }) {
-  const { calendar } = useTradingDay();
-  const replayAt = useDrawerReplayAt((s) => s.at);
-  const chartDay = replayAt?.date ?? day;
-  const inSession = !chartDay && sessionPhaseNow(calendar) === "trading";
-  const [mode, setMode] = useState<"minute" | "kline" | null>(null);
-  const shown = mode ?? (inSession || replayAt ? "minute" : "kline");
-  const aShare = looksLikeAShare(symbol);
-  return (
-    <section aria-label="走势" className="border-b border-line px-3 py-2">
-      {aShare && <div className="mb-1.5 flex items-center justify-between gap-2">
-        <Tabs variant="segment" size="sm" label="走势" value={shown} onChange={setMode}
-          options={[{ key: "minute", label: "分时" }, { key: "kline", label: "日 K" }]} />
-        {replayAt && <span className="num text-micro text-3">回放 {replayAt.date ? `${replayAt.date.slice(5)} ` : ""}{replayAt.clock ?? ""}</span>}
-      </div>}
-      {aShare && shown === "minute"
-        ? <DrawerMinute symbol={symbol} live={inSession} day={chartDay ?? null} clock={replayAt?.clock ?? null} />
-        : <KlineCard key={`${symbol}-${chartDay ?? ""}`} compact symbol={symbol} asOf={chartDay} />}
-    </section>
-  );
-}
-
-/** 分时点截到回放的那一分钟（13:00 和 11:30 是同一刻度，按时间字符串比就行） */
-export function cutMinute<T extends { time: string }>(points: readonly T[], clock: string | null): T[] {
-  return clock ? points.filter((p) => p.time.slice(0, 5) <= clock) : [...points];
-}
-
-function DrawerMinute({ symbol, live, day, clock }: { symbol: string; live: boolean; day: string | null; clock: string | null }) {
-  const q = useQuery({
-    queryKey: queryKeys.market.stock("minute", symbol),
-    queryFn: ({ signal }) => backend.stockMinute(symbol, signal),
-    refetchInterval: live ? 30_000 : false,
-    staleTime: 20_000, retry: 1,
-  });
-  const d = q.data;
-  const wrongDay = Boolean(d && day && d.date && d.date !== day);
-  const data = useMemo(() => (d && !wrongDay ? { ...d, points: cutMinute(d.points, clock) } : null), [d, wrongDay, clock]);
-  return <>
-    <DataState loading={q.isPending} error={q.isError ? q.error : null} errorTitle="分时没取到" onRetry={() => void q.refetch()}
-      empty={!!d && (wrongDay || !data?.points.length)}
-      emptyText={wrongDay ? `源站只给最近一个交易日（${d!.date}）的分时，${day} 的分时看不了；切到日 K 看那一天` : clock ? `${clock} 之前还没有分时` : d?.gaps[0] ?? "这只今天还没有分时"}
-      skeleton="chart">
-      {data && data.points.length > 0 && <StockMinuteChart data={data} />}
-    </DataState>
-    {d && !wrongDay && <p className="mt-1 text-micro text-3">{d.date ? `${d.date} · ` : ""}{d.source}{d.fetched_at ? ` · ${beijingText(d.fetched_at, "time")}` : ""} · 黄线是均价，下面是累计主力净流入。只画行情，不画买卖点。</p>}
   </>;
 }
