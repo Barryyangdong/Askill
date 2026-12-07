@@ -327,7 +327,7 @@ export function Layout() {
             onKeyDown={e => { if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) scrollController.current?.cancel(); }} data-density={density} ref={mainRef} id="workspace-main" tabIndex={-1} className="min-h-0 flex-1 overflow-auto">
             <div className="workspace-content" aria-busy={navigation.state !== "idle"}>
               {!pathname.startsWith("/shortline") && <WorkspaceJourney />}
-              {navigation.state !== "idle" && <p role="status" className="mb-3 text-sm text-muted-foreground">正在打开页面…</p>}
+              <NavPending busy={navigation.state !== "idle"} />
               {workBuddyHandoff && <Suspense fallback={null}><WorkBuddyWorkspaceSetup key={workBuddyHandoff} id={workBuddyHandoff} /></Suspense>}
               <LedgerBoundary pathname={pathname}><Outlet /></LedgerBoundary>
             </div>
@@ -348,4 +348,19 @@ export function Layout() {
       </div>
     </AiPageProvider></WorkspaceContextScope.Provider>
   );
+}
+
+/**
+ * 换页时的提示：300ms 内打开的不提示（不闪一下）；再久就在内容区顶上画一条细进度线，不推开下面的内容。
+ * 文字留给读屏。
+ */
+function NavPending({ busy }: { busy: boolean }) {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (!busy) { setShown(false); return; }
+    const t = window.setTimeout(() => setShown(true), 300);
+    return () => window.clearTimeout(t);
+  }, [busy]);
+  if (!busy) return null;
+  return <div role="status" className="nav-pending" data-shown={shown || undefined}><span className="sr-only">正在打开页面…</span></div>;
 }

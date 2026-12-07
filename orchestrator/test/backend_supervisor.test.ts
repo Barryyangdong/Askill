@@ -13,7 +13,7 @@ import { backgroundInSeparateProcess } from "../src/background_services.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-function fakes(maxFailures = 5) {
+function fakes(maxFailures = 5, beforeRestart?: () => Promise<void>) {
   const spawned: Record<"api" | "worker", (EventEmitter & { pid: number })[]> = { api: [], worker: [] };
   const timers: { fn: () => void; ms: number }[] = [];
   const killed: number[] = [];
@@ -22,6 +22,7 @@ function fakes(maxFailures = 5) {
   const make = (k: "api" | "worker") => () => { const c = Object.assign(new EventEmitter(), { pid: pid++ }); spawned[k].push(c); return c as unknown as ChildProcess; };
   const backend = runBackend({
     spawnApi: make("api"), spawnWorker: make("worker"), log: (l) => logs.push(l), kill: (c) => killed.push(c.pid!), drainMs: 1_000,
+    ...(beforeRestart ? { beforeRestart } : {}),
     supervisor: { maxFailures, now: () => 0, setTimer: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; },
       clearTimer: (h) => { const i = timers.indexOf(h as never); if (i >= 0) timers.splice(i, 1); } },
   });
@@ -111,4 +112,28 @@ test("更新后重启途中收到关停:不再拉起新一代", async () => {
   f.spawned.worker[0]!.emit("exit", 143, null);
   await new Promise((r) => setImmediate(r));
   assert.deepEqual([f.spawned.api.length, f.spawned.worker.length], [1, 1]);
+});
+
+test("页面用打包好的(Windows):一键更新后先重新打包页面再拉起新一代;打包失败只记一行,照样重启", async () => {
+  const order: string[] = [];
+  let release: () => void = () => {};
+  const f = fakes(5, () => new Promise<void>((r) => { order.push("build"); release = r; }));
+  f.spawned.api[0]!.emit("exit", RESTART_EXIT_CODE, null);
+  f.spawned.worker[0]!.emit("exit", 143, null);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(order, ["build"]);
+  assert.equal(f.spawned.api.length, 1, "打包完才起新的 API");
+  release();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(f.spawned.api.length, 2);
+
+  const g = fakes(5, async () => { throw new Error("打包失败"); });
+  g.spawned.api[0]!.emit("exit", RESTART_EXIT_CODE, null);
+  g.spawned.worker[0]!.emit("exit", 143, null);
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(g.spawned.api.length, 2, "打包失败照样换新后端");
+  assert.ok(g.logs.some((l) => l.includes("页面没重新打包好")));
+  g.backend.stop();
+  f.backend.stop();
 });

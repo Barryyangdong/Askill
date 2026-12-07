@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useSwitch } from "@/lib/useSwitch";
 
 export interface PageTab<T extends string> { key: T; label: string; icon?: LucideIcon; badge?: ReactNode }
 
@@ -8,10 +9,11 @@ export interface PageTab<T extends string> { key: T; label: string; icon?: Lucid
 export function PageTabs<T extends string>({ value, options, onChange, label, className }: {
   value: T; options: PageTab<T>[]; onChange: (v: T) => void; label: string; className?: string; primaryKeys?: T[];
 }) {
+  const { shown, change } = useSwitch(value, onChange);
   return (
     <div role="group" aria-label={label} className={cn("workspace-tabs mb-4", className)}>
       {options.map(({ key, label: text, icon: Icon, badge }) => (
-        <button key={key} type="button" aria-pressed={value === key} onClick={() => onChange(key)}
+        <button key={key} type="button" aria-pressed={shown === key} onClick={() => change(key)}
           className="inline-flex items-center gap-1.5">
           {Icon && <Icon className="h-3.5 w-3.5" />}{text}{badge}
         </button>

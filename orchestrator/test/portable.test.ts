@@ -74,7 +74,7 @@ test("免安装包:构建脚本放运行时的位置和两个启动脚本找的�
   assert.match(sh, /exec sh "\$ROOT\/scripts\/start" --prebuilt "\$@"/);
   assert.match(ps, /Remove-Item Env:VRA_DATA_ROOT/);
   assert.match(ps, /start\.ps1"\) -Prebuilt -NoOpen:\$NoOpen -Port \$Port -ApiPort \$ApiPort/);
-  assert.match(read("scripts/start.ps1"), /param\(\[switch\]\$Prebuilt, \[switch\]\$NoOpen, \[int\]\$Port = 0, \[int\]\$ApiPort = 0\)/);
+  assert.match(read("scripts/start.ps1"), /param\(\[switch\]\$Prebuilt, \[switch\]\$Dev, \[switch\]\$NoOpen, \[int\]\$Port = 0, \[int\]\$ApiPort = 0\)/);
   assert.match(read("scripts/start.ps1"), /if \(-not \$NoOpen\) \{ Start-Process \$uiUrl \}/);
 });
 

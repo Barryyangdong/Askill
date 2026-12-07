@@ -776,3 +776,14 @@ a.stock-name:hover, button.stock-name:hover, .stock-name:is(a, button):focus-vis
 /* 行内文字链接：主文字色 + 细下划线，悬停下划线加深。正文里不用蓝字链接（强调色每屏 ≤3 处） */
 .link { color: hsl(var(--text-1)); text-decoration: underline; text-decoration-color: hsl(var(--line-strong)); text-underline-offset: 2px; transition: text-decoration-color var(--dur) var(--ease); }
 .link:hover { text-decoration-color: currentColor; }
+
+/* 换页超过 300ms 才出现的细进度线（Layout.tsx 的 NavPending），贴在内容区顶上、不占位置 */
+.nav-pending { position: sticky; top: 0; z-index: 30; height: 0; }
+.nav-pending[data-shown]::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px;
+  background-image: linear-gradient(hsl(var(--primary)), hsl(var(--primary)));
+  background-size: 30% 100%; background-repeat: no-repeat;
+  animation: nav-pending-run 1s linear infinite;
+}
+@keyframes nav-pending-run { from { background-position: -50% 0; } to { background-position: 150% 0; } }
+@media (prefers-reduced-motion: reduce) { .nav-pending[data-shown]::before { animation: none; background: hsl(var(--primary)); } }

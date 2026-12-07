@@ -6,8 +6,11 @@ import "./index.css";
 import { router } from "./verticals/finance/router";
 import { PRODUCT_NAME } from "./verticals/finance/lib/brand";
 import { QueryProvider } from "./verticals/finance/lib/query/Provider";
+import { prefetchRoutes } from "./verticals/finance/lib/routePrefetch";
 
 document.title = PRODUCT_NAME;
 const root = document.getElementById("root");
 if (!root) throw new Error("找不到 #root");
 createRoot(root).render(<StrictMode><QueryProvider><RouterProvider router={router} /></QueryProvider></StrictMode>);
+// 空闲时先把各页面的代码取下来，换页不用等（lib/routePrefetch.ts）
+if (import.meta.env.PROD) void prefetchRoutes(router.routes);

@@ -2,6 +2,7 @@ import { useRef, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 import { isImeComposing } from "../../../../core/lib/hotkeys";
+import { useSwitch } from "@/lib/useSwitch";
 
 export interface TabOption<T extends string> {
   key: T;
@@ -28,8 +29,10 @@ export interface TabsProps<T extends string> {
  * 全站只有三种 Tab 形态。不换行，放不下横向滚动；左右方向键切换，Home / End 到头尾。
  * 禁止 nav 嵌套 nav。
  */
-export function Tabs<T extends string>({ variant = "segment", value, options, onChange, label, size = "md", className }: TabsProps<T>) {
+export function Tabs<T extends string>({ variant = "segment", value: current, options, onChange: commit, label, size = "md", className }: TabsProps<T>) {
   const ref = useRef<HTMLDivElement>(null);
+  // 点了页签马上换，新内容在后台渲染、界面不冻住（lib/useSwitch.ts）
+  const { shown: value, change: onChange } = useSwitch(current, commit);
   const enabled = options.filter((o) => !o.disabled);
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(e)) return;
