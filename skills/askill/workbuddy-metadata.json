@@ -3,7 +3,7 @@
   "display_name_en": "Askill · A-Share Market Review",
   "description_zh": "A 股短线选手的本地作战台：练打法、看高手、盯盘、复盘，一个工作台全包。【模式】把你的打法写成规则：从 144 项指标里分层挑条件组成战法，程序逐笔回测，每一笔样本去了哪里、为什么被去掉都写清；几条战法配上仓位和风控组成模式，每天收盘记一笔模拟账本，并列出下个交易日按规则入选的股票。【游资圆桌】15 位游资的周期观和常用打法整理成档案，每个交易日各自解读同一张盘面；还能拿他们过去的真实现场盲练，先写下你的判断，再揭晓他当时怎么做。【选手看板】实盘比赛按交易日拆开：领先组和落后组各拿什么、谁新进、谁退出，排名怎么迁移。【盯盘】21 块面板自由拼成看板，连板天梯、题材涨停、资金流向联动切换，错过盘中能从 09:25 回放。【复盘】一句结论、近 20 日分位指标带、六章信息流，Shift+F 切到大屏沉浸式看板；判断写成条件，次日 09:15 锁定、收盘自动对账。直接用你已登录的 WorkBuddy 接入 AI，不用另填 API Key；数字由程序计算，AI 写的每个数字逐个核对；你的成交和盈亏只留在本机。不构成投资建议。",
   "description_en": "A local command center for A-share short-term traders: build your playbook, study the pros, watch the session, review the close. [Modes] Turn your playbook into rules: pick conditions from 144 indicators, backtest trade by trade with every sample accounted for, add sizing and risk limits, keep a paper ledger, and see what qualifies for the next session. [Trader Roundtable] 15 traders' cycle views and setups, each reading the same day's market; practice blind on their real past situations, then see what they did. [Contest Board] A live contest by day: what leaders and laggards hold, who added, who exited. [Watch] 21 linked panels in your own layout, with replay from 09:25. [Review] A one-line verdict, readings ranked against 20 sessions, a six-chapter feed and a full-screen board; write a read as a condition, locked at 09:15 and checked at the close. Uses your signed-in WorkBuddy, no API key; the program checks every figure the AI writes; your trades stay local. Not investment advice.",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "author": "Barryyangdong",
   "examples_zh": [
     "启动短线王，打开今天的盘面复盘。",
