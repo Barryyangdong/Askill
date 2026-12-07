@@ -21,6 +21,8 @@ export interface WatchView {
   ladder: { sample_date: string; quote_date: string; highest: number; rows: LadderWatchRow[] } | null;
   turnover: { date: string; rows: (WatchRow & { rank: number })[] } | null;
   bigcap: { total: number; date: string; refreshed_at: string | null; top: WatchRow[]; bottom: WatchRow[] } | null;
+  /** 此刻的盘中情绪（东财三池），轮询每 20 秒取一次；中途启动、当天还没有时点快照时指标带靠它 */
+  live_now?: { counts: LiveCounts | null; at: string | null; reason?: string } | null;
   alerts: WatchAlert[];
   /** 当日盯盘事件（风向标涨跌停、大盘、题材等级升降、新题材、持仓状态变化），新的在前；类型在文件后面 */
   events?: WatchEvent[];

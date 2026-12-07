@@ -21,7 +21,7 @@ import { usePalette } from "@/components/ui/chartPalette";
 import { cn } from "@/lib/utils";
 import { historyReading, useReviewHistory } from "../review/useReviewExtras";
 import { weekdayOf } from "./ReviewBoard";
-import { latestSnapshot, type IntradayState } from "./IntradayTab";
+import type { IntradayState } from "./IntradayTab";
 import { ladderStats, TodayStatusBar } from "./LiveTab";
 import { EMPTY_WATCH, WatchDataProvider, liveWatchData, type WatchData } from "./watch/WatchData";
 import { WatchPanelView } from "./watch/panelViews";
@@ -33,23 +33,22 @@ import type { IntradayResult, LadderWatchRow, WatchView } from "./watchTypes";
 import { FeedBar, type NavChapter } from "../review/feed/FeedBar";
 import { FlowChapter, FlowHero } from "../review/feed/Flow";
 import { STAGE_TEXT, TODAY_FEED, todayChapter, todayPanelsOf, type TodayChapterId, type TodayStage } from "./todayBoard";
-import { TODAY_HERO_RULE, TODAY_RULES, stageOf, themesChapterReadout, todayChapterReadout, todayConclusion, todayCore } from "./todayReadings";
+import { TODAY_HERO_RULE, TODAY_RULES, nowReading, stageOf, themesChapterReadout, todayChapterReadout, todayConclusion, todayCore } from "./todayReadings";
 
 export type { TodayStage };
 export { stageOf };
 
-/** 盘中指标带：最新一张时点快照的全市场读数 + 昨日涨停股此刻的强弱（3 秒一刷，数值变化闪一下） */
+/** 盘中指标带：此刻（或最新一张时点快照）的全市场读数 + 昨日涨停股此刻的强弱（3 秒一刷，数值变化闪一下） */
 export function LiveBand({ v, r }: { v: WatchView | null; r: IntradayResult | null }) {
-  const snap = latestSnapshot(r);
-  const live = snap?.live;
+  const { live, label, median, up_rate } = nowReading(v, r);
   const ls = v?.ladder ? ladderStats(v.ladder.rows) : null;
   const cells: { label: string; value: ReactNode; sub?: ReactNode }[] = [
-    { label: "涨停", value: <Num value={live?.limit_up} digits={0} colorBy="up" flash />, sub: snap && live ? `${snap.slot} 快照` : "待 09:35 快照" },
+    { label: "涨停", value: <Num value={live?.limit_up} digits={0} colorBy="up" flash />, sub: label },
     { label: "炸板", value: <Num value={live?.broken} digits={0} flash />, sub: live?.broken_rate != null ? <>炸板率 <Num value={live.broken_rate * 100} digits={0} unit="%" /></> : undefined },
     { label: "跌停", value: <Num value={live?.limit_down} digits={0} colorBy="down" flash /> },
     { label: "最高板", value: <Num value={live?.highest_board} digits={0} unit=" 板" flash />, sub: live?.consec_count != null ? `连板 ${live.consec_count} 只` : undefined },
     { label: "1进2", value: <Num value={live?.promotion_1to2 == null ? null : live.promotion_1to2 * 100} digits={0} unit="%" flash />, sub: "盘中暂算" },
-    { label: "昨涨停 · 中位", value: <Num value={snap?.cohort.median} unit="%" signed colorBy="sign" flash />, sub: snap ? `红盘 ${Math.round(snap.cohort.up_rate * 100)}%` : undefined },
+    { label: "昨涨停 · 中位", value: <Num value={median} unit="%" signed colorBy="sign" flash />, sub: up_rate != null ? `红盘 ${Math.round(up_rate * 100)}%` : undefined },
     { label: "昨涨停 · 此刻", value: ls && ls.sample ? <><Num value={ls.up} digits={0} colorBy="up" flash /><span className="mx-0.5 text-3">/</span><Num value={ls.down} digits={0} colorBy="down" flash /></> : "—",
       sub: ls ? `封住 ${ls.sealed ?? "—"} · 取到 ${ls.sample}/${ls.total}` : v ? undefined : "没有逐只报价" },
   ];
