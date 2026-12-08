@@ -7,7 +7,7 @@ from __future__ import annotations
 import os
 import sys
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Any, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common import EM_PUSH2_HOSTS, EM_PUSH2HIS_HOSTS, TZ_SH, UA, em_secid, norm_ticker  # noqa: E402
@@ -539,7 +539,32 @@ def _em_zt_api(endpoint: str, sort: str, date: str) -> list[dict]:
     pool = data.get("pool")
     if pool is not None and not isinstance(pool, list):
         raise RuntimeError(f"东财{endpoint}返回格式不对(pool 不是列表)")
-    return pool or []
+    return _dedupe_pool(pool or [])
+
+
+def _dedupe_pool(pool: list) -> list:
+    """同一只票在池子里出现不止一次时只留一行(按首次出现的位置)。
+    🔴 东财池子偶尔把同一只回两行(12-08 用户实测 2026-12-07 涨停池里 000521 两行):不去重,涨停家数多算一只,
+    昨日梯队还会因为「名单有重复」整份拒收。两行不一样时留最后封板时间晚的那行(上游后更新的状态)。"""
+    out: dict[str, Any] = {}
+    for p in pool:
+        if not isinstance(p, dict):
+            continue
+        code = str(p.get("c") or "").strip().zfill(6)
+        had = out.get(code)
+        if had is None or _seal_at(p) > _seal_at(had):
+            out[code] = p
+    return list(out.values())
+
+
+def _seal_at(p: dict) -> int:
+    v = p.get("lbt")
+    if v is None:
+        v = p.get("yfbt")
+    try:
+        return int(v or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _zt_stat(p: dict) -> str:
