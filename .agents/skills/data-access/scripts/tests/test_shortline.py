@@ -16,6 +16,7 @@ from sources import mappers_shortline as M
 from sources import shortline as S
 from sources import shortline_emotion as E
 from sources import shortline_facts as F
+from sources import shortline_watch as W
 from sources._http import DataNotAvailable
 
 REGISTRY = os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "..", "datasources", "registry.json")
@@ -203,6 +204,29 @@ class TestRows:
         assert r["first_seal"] == "092500" and r["sector"] == "出版" and r["board"] == "10cm"
         assert zb[0]["board"] == "北交所" and zb[0]["limit_price"] == 12.9 and zb[0]["broken_times"] == 2
         assert dt[0]["consec_dt"] == 2 and dt[0]["last_seal"] == "", "封板时间 0 = 没有"
+
+    def test_duplicate_rows_in_a_pool_count_once(self, monkeypatch):
+        """东财偶尔把同一只票回两行:只算一只,留最后封板晚的那行;昨日梯队照常出,不因重复整份拒收。"""
+        def zt(lbt, lbc):
+            return {"c": "000521", "n": "长虹美菱", "p": 5520, "zdp": 9.96, "hs": 13.0, "amount": 6e8, "ltsz": 4.8e9, "fund": 6e7,
+                    "fbt": 93039, "lbt": lbt, "zbc": 2, "lbc": lbc, "hybk": "白色家电", "zttj": {"days": 2, "ct": 2}}
+        other = {"c": "600825", "n": "新华传媒", "p": 8800, "zdp": 10.0, "hs": 4.7, "amount": 1e9, "ltsz": 9e9, "fund": 2e8,
+                 "fbt": 92500, "lbt": 92500, "zbc": 0, "lbc": 1, "hybk": "出版", "zttj": {"days": 1, "ct": 1}}
+        raw = [zt(93500, 1), other, zt(94133, 2)]
+        S._POOL.clear()
+        # 走真实的 _em_zt_api(去重在那里),只替换网络这一层
+        monkeypatch.setattr(S.em, "em_json", lambda url, **kw: {"rc": 0, "data": {"qdate": "20261208", "pool": raw}})
+        monkeypatch.setattr(W.S, "prev_trade_date", lambda d: "2026-12-07")
+        monkeypatch.setattr(W.S, "today_sh", lambda: "2026-12-08")
+        monkeypatch.setattr(W.S, "is_trade_day", lambda d: True)
+        try:
+            rows = S.pool("zt", "2026-12-07")
+            ladder = W.build_ladder()
+        finally:
+            S._POOL.clear()
+        assert [r["code"] for r in rows] == ["000521", "600825"]
+        assert rows[0]["boards"] == 2 and rows[0]["last_seal"] == "094133"
+        assert ladder["total"] == 2 and ladder["highest"] == 2
 
     def test_upstream_fallback_to_an_earlier_session_is_not_a_pool(self, monkeypatch):
         """周末 / 开盘前请求今天,上游回最近一个交易日的池子;qdate 早于请求日期 = 这一天还没数据 ⇒ 抛错(空池会被读成 0 家)。历史日期照常放行。"""
