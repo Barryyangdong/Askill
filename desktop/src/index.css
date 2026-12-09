@@ -528,8 +528,13 @@ li[data-row-active] { background: hsl(var(--bg-3)); box-shadow: inset 2px 0 0 hs
 /* 个股抽屉：右侧滑入 180ms */
 .stock-drawer { animation: drawer-in var(--dur-drawer) var(--ease); }
 @keyframes drawer-in { from { transform: translateX(16px); opacity: 0; } to { transform: none; opacity: 1; } }
-@media (max-width: 767px) { @keyframes drawer-in { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } } }
-@media (prefers-reduced-motion: reduce) { .stock-drawer { animation: none; } }
+.stock-drawer.stock-drawer-out { animation: drawer-out 140ms var(--ease) forwards; }
+@keyframes drawer-out { from { transform: none; opacity: 1; } to { transform: translateX(12px); opacity: 0; } }
+@media (max-width: 767px) {
+  @keyframes drawer-in { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+  @keyframes drawer-out { from { transform: none; opacity: 1; } to { transform: translateY(20px); opacity: 0; } }
+}
+@media (prefers-reduced-motion: reduce) { .stock-drawer, .stock-drawer.stock-drawer-out { animation: none; } }
 
 @media (max-width: 1100px) { .watch-workspace { grid-template-columns: 1fr; } }
 @media (max-width: 767px) {

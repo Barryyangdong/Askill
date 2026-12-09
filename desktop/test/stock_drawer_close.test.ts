@@ -1,0 +1,56 @@
+// 个股抽屉怎么关、图怎么秒出：点外面关（点别的股票是换只、点弹窗和 AI 侧栏不关、拖动不关）；服务端回旧的就很快再要一次。
+import test from "node:test";
+import assert from "node:assert/strict";
+import { withRenderer } from "./helpers/render.ts";
+
+test("点抽屉外面关；点在抽屉里、点在会打开股票的东西或弹窗上、拖动了、这一下又打开了一只，都不关", async () => {
+  await withRenderer(async (r) => {
+    const { shouldCloseOnClick } = await r.load("/src/verticals/finance/components/StockDrawer.tsx");
+    const base = { insideDrawer: false, keep: false, moved: 0, seqAtDown: 3, seqNow: 3 };
+    assert.equal(shouldCloseOnClick(base), true, "点空白处关");
+    assert.equal(shouldCloseOnClick({ ...base, insideDrawer: true }), false);
+    assert.equal(shouldCloseOnClick({ ...base, keep: true }), false);
+    assert.equal(shouldCloseOnClick({ ...base, moved: 20 }), false, "拖着选字不关");
+    assert.equal(shouldCloseOnClick({ ...base, moved: 4 }), true, "手抖几像素照样算点");
+    assert.equal(shouldCloseOnClick({ ...base, seqNow: 4 }), false, "这一下点击打开了另一只：换只，不关");
+  });
+});
+
+test("不关抽屉的地方：股票行、股票名链接、AI 侧栏、弹窗、菜单都在名单里", async () => {
+  await withRenderer(async (r) => {
+    const { KEEP_OPEN } = await r.load("/src/verticals/finance/components/StockDrawer.tsx");
+    for (const s of ["[data-stock-code]", "[data-stock-link]", "#ai-dock", "[data-overlay-open]", '[role="dialog"]', '[role="menu"]']) assert.ok(KEEP_OPEN.includes(s), s);
+  });
+});
+
+test("服务端回的是旧的（stale）就 1.5 秒后再要；新的按平常节奏", async () => {
+  await withRenderer(async (r) => {
+    const { nextPoll, minuteQuery, dailyQuery, STALE_RETRY_MS } = await r.load("/src/verticals/finance/lib/stockCharts.ts");
+    assert.equal(STALE_RETRY_MS, 1_500);
+    assert.equal(nextPoll({ stale: true }, false), 1_500);
+    assert.equal(nextPoll({ stale: false }, 30_000), 30_000);
+    assert.equal(nextPoll(undefined, false), false);
+    const live = minuteQuery("600000", true).refetchInterval;
+    assert.equal(live({ state: { data: { stale: true } } }), 1_500);
+    assert.equal(live({ state: { data: {} } }), 30_000);
+    assert.equal(minuteQuery("600000").refetchInterval({ state: { data: {} } }), false);
+    assert.equal(dailyQuery("600000").refetchInterval({ state: { data: { stale: true } } }), 1_500);
+    assert.equal(dailyQuery("600000").refetchInterval({ state: { data: {} } }), false);
+  });
+});
+
+test("打开同一只、换一只都让打开计数加一；没开着时跟随不动", async () => {
+  await withRenderer(async (r) => {
+    const { useStockDrawer } = await r.load("/src/verticals/finance/lib/stockDrawer.ts");
+    const s = useStockDrawer.getState();
+    s.close();
+    const n0 = useStockDrawer.getState().seq;
+    s.follow("600000");
+    assert.equal(useStockDrawer.getState().seq, n0, "关着时跟随不打开");
+    s.open("600000");
+    s.follow("000001");
+    assert.equal(useStockDrawer.getState().seq, n0 + 2);
+    assert.equal(useStockDrawer.getState().current?.symbol, "000001");
+    s.close();
+  });
+});

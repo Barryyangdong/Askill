@@ -135,7 +135,7 @@ function StockTable<R extends WatchRow>({ rows, cols, empty, label }: { rows: R[
         </thead>
         <tbody {...nav.containerProps}>
           {shown.map((r, i) => (
-            <tr key={r.code} className="border-t border-line" {...nav.rowProps(i)}>
+            <tr key={r.code} className="border-t border-line" data-stock-code={r.code} {...nav.rowProps(i)}>
               {cols.map((c) => <td key={c.key} data-col={c.key} className={cn("whitespace-nowrap px-2 py-1.5", c.className)}>{(c.cell as (x: R) => ReactNode)(r)}</td>)}
               <td data-col="time" className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-caption text-3" title={r.quote_time ?? "来源未提供时间"}>{quoteClock(r)}{!r.today && " · 非今日"}</td>
             </tr>

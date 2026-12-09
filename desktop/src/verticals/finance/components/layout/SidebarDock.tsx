@@ -84,7 +84,7 @@ function TodayDock({ onPick }: { onPick: () => void }) {
     </Block>
     <Block title={stage === "live" || stage === "auction" ? "盘中异动" : "最近一次异动"} more={<Link to="/watch" onClick={onPick}>盯盘</Link>}>
       {alerts.length
-        ? alerts.map((a, i) => <button key={`${a.ts}-${a.code}-${i}`} type="button" className="sbd-row" onClick={() => { openStock(a.code, { name: a.name }); onPick(); }}>
+        ? alerts.map((a, i) => <button key={`${a.ts}-${a.code}-${i}`} type="button" data-stock-code={a.code} className="sbd-row" onClick={() => { openStock(a.code, { name: a.name }); onPick(); }}>
             <span className="t num">{a.ts.match(/\d{2}:\d{2}/)?.[0] ?? a.ts}</span><span className="n">{a.name}</span><span className="sbd-chip">{a.kind}</span>
           </button>)
         : <Empty>{stage === "rest" || stage === "pre" ? "休市中，开盘后这里列急拉、封板、炸板" : "还没有异动"}</Empty>}
@@ -217,7 +217,7 @@ function ModeDock({ onPick }: { onPick: () => void }) {
           : <>
               <p className="sbd-k"><span>{p.for ? `${p.for.slice(5)} ` : ""}{p.open ? "可以开仓" : "不开新仓"}</span><span className="num">{p.candidates.length} 只</span></p>
               {!p.open && p.open_reason && <p className="sbd-k" style={{ marginTop: 4 }}>{p.open_reason}</p>}
-              {p.candidates.slice(0, 4).map(c => <button key={c.code} type="button" className="flex w-full justify-between gap-2 pt-1.5 text-caption hover:text-1" onClick={() => { openStock(c.code, { name: c.name }); onPick(); }}>
+              {p.candidates.slice(0, 4).map(c => <button key={c.code} type="button" data-stock-code={c.code} className="flex w-full justify-between gap-2 pt-1.5 text-caption hover:text-1" onClick={() => { openStock(c.code, { name: c.name }); onPick(); }}>
                 <span className="truncate">{c.name}</span><span className="shrink-0 text-micro text-3">{c.strategy_name}</span>
               </button>)}
               <p className="sbd-note">出自「{booked.name}」v{booked.book?.mode_version ?? booked.version}，按规则算出。历史统计不代表未来收益，不构成投资建议</p>
@@ -240,7 +240,7 @@ function StockDock({ onPick }: { onPick: () => void }) {
     </button></div>
     <Block title="最近看过">
       {stocks.length
-        ? stocks.map(s => <button key={s.id} type="button" className="sbd-row" onClick={() => { openStock(s.id, { name: s.label }); onPick(); }}>
+        ? stocks.map(s => <button key={s.id} type="button" data-stock-code={s.id} className="sbd-row" onClick={() => { openStock(s.id, { name: s.label }); onPick(); }}>
             <span className="n">{s.label}</span><Pct v={live.quotes[s.id]?.change_pct} />
           </button>)
         : <Empty>打开过的个股会列在这里</Empty>}
@@ -316,7 +316,7 @@ function MineDock({ onPick }: { onPick: () => void }) {
       {watch.isError ? <Empty>没取到：{errText(watch.error)}</Empty>
         : !watch.data ? null
         : codes.length
-          ? codes.map(c => { const q = live.quotes[c]; return <button key={c} type="button" className="sbd-row" onClick={() => { openStock(c, q ? { name: q.name } : undefined); onPick(); }}>
+          ? codes.map(c => { const q = live.quotes[c]; return <button key={c} type="button" data-stock-code={c} className="sbd-row" onClick={() => { openStock(c, q ? { name: q.name } : undefined); onPick(); }}>
               <span className="n">{q?.name ?? c}</span><Pct v={q?.change_pct} />
             </button>; })
           : <Empty>还没有自选</Empty>}

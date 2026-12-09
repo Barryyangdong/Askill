@@ -107,7 +107,7 @@ function SamplesFrame<T extends { code: string; name: string; event_date: string
               <thead><tr className="border-b border-line text-micro text-3 [&>th]:px-2 [&>th]:py-1.5 [&>th]:font-normal">{p.head(sort, onSort)}</tr></thead>
               <tbody {...nav.containerProps} aria-label="样本明细，J K 上下移动，回车打开这只股票">
                 {rows.map((s, i) => (
-                  <tr key={p.rowKey(s)} {...nav.rowProps(i)} onClick={() => open(s)} title="点一行看这只股票" className="cursor-pointer border-b border-line last:border-0 hover:bg-layer">{p.cells(s)}</tr>
+                  <tr key={p.rowKey(s)} {...nav.rowProps(i)} data-stock-code={s.code} onClick={() => open(s)} title="点一行看这只股票" className="cursor-pointer border-b border-line last:border-0 hover:bg-layer">{p.cells(s)}</tr>
                 ))}
               </tbody>
             </table>

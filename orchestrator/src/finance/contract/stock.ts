@@ -129,6 +129,8 @@ export interface StockDaily {
   source: string;
   gaps: string[];
   fetched_at: string | null;
+  /** 回的是今天早些时候存下的一份，新的正在后台取：页面一两秒后再要一次就是新的。不给 = 就是最新的 */
+  stale?: boolean;
 }
 
 export interface StockMinute {
@@ -140,4 +142,6 @@ export interface StockMinute {
   /** 分时 / 资金哪样没取到 */
   gaps: string[];
   fetched_at: string | null;
+  /** 回的是今天早些时候存下的一份，新的正在后台取：页面一两秒后再要一次就是新的。不给 = 就是最新的 */
+  stale?: boolean;
 }
