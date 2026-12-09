@@ -11,9 +11,14 @@
  *   页面照样秒开;这期间这一天不再重做,到期再来补(见 review_archive.ts)。
  * - 复盘「默认那天」的大盘读数(涨跌停、涨跌分布、指数走势……)源站缓存只给几分钟,这里每 4 分钟顺手热一次,
  *   页面打开就是现成的。
- * - 只在独立的后台进程里跑(workerOnly);状态写在共用数据区 `review-archive/prepare.json`。
+ * - 只在独立的后台进程里跑(workerOnly);状态写在数据区 `review-archive/prepare.json`。
+ * - 每一天在一个子进程里备(review_prepare_child.ts),堆上限 PREPARE_HEAP_MB:整理结果要把多天的原始数据读进内存,
+ *   放在常驻进程里内存只涨不落,小内存服务器上会被系统杀掉、连带停掉盯盘常备(2026-12-09 实测后台进程涨到约 680MB 被杀)。
+ * - 收盘那一阵(15:00–15:45)不补:收盘取数、近几天补齐、情绪历史预热都在这时候跑,叠在一起内存和源站都吃紧。
  */
+import { spawn } from "node:child_process";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { registerBackgroundService } from "../background_services.ts";
 import { atomicWrite, readJsonIfExists } from "../fsutil.ts";
@@ -31,6 +36,15 @@ export const MAX_DAY_ATTEMPTS = 3;
 const IDLE_MS = 10 * 60_000;
 const BUSY_MS = 5_000;
 const WARM_DEFAULT_MS = 4 * 60_000;
+/** 子进程的堆上限(MB) */
+export const PREPARE_HEAP_MB = 448;
+/** 一天最多做多久(超了停掉子进程,已存的留着) */
+const DAY_LIMIT_MS = 40 * 60_000;
+
+/** 能不能补:非交易时段,且不在收盘那一阵 */
+export function prepareWindowOpen(hm: string): boolean {
+  return backfillWindowOpen(hm) && !(hm >= "15:00" && hm < "15:45");
+}
 
 type Task =
   | { kind: "page"; query: string; ids: string[] }
@@ -78,6 +92,8 @@ export function dayArchived(ctx: ServiceContext, day: string): boolean {
 }
 
 export interface PrepareDeps {
+  /** 在子进程里备(生产);不给就在本进程里备(测试、本机脚本) */
+  inChild?: boolean;
   page?: typeof pageQuery;
   fetch?: typeof fetchEndpoint;
   view?: typeof runView;
@@ -131,7 +147,7 @@ export function daysToPrepare(tradingDates: string[], now = new Date()): string[
 export async function prepareOnce(ctx: ServiceContext, signal: AbortSignal, deps: PrepareDeps & { now?: () => Date; tradingDates?: string[] } = {}): Promise<number> {
   const now = deps.now ?? (() => new Date());
   const { day: today, hm } = clockOf(now());
-  const open = deps.windowOpen ?? (() => backfillWindowOpen(clockOf(new Date()).hm));
+  const open = deps.windowOpen ?? (() => prepareWindowOpen(clockOf(new Date()).hm));
   if (!open()) return IDLE_MS;
   let dates = deps.tradingDates;
   if (!dates) {
@@ -147,13 +163,35 @@ export async function prepareOnce(ctx: ServiceContext, signal: AbortSignal, deps
     if (tried >= MAX_DAY_ATTEMPTS) continue;
     state.attempts[day] = { on: today, n: tried + 1 };
     saveState(root, state);
-    const done = await prepareDay(ctx, day, signal, { ...deps, windowOpen: open });
+    const done = deps.inChild ? await prepareDayInChild(ctx, day, signal) : await prepareDay(ctx, day, signal, { ...deps, windowOpen: open });
     state.last_run_at = new Date().toISOString();
     state.last_note = `${day} ${done ? "已备齐" : `第 ${tried + 1} 次没备齐`}`;
     saveState(root, state);
     return BUSY_MS;
   }
   return IDLE_MS;
+}
+
+const CHILD = path.join(path.dirname(fileURLToPath(import.meta.url)), "review_prepare_child.ts");
+
+/** 在子进程里备一天:做完退出、内存全还;超了堆上限、超时或被叫停,只停它自己 */
+export function prepareDayInChild(ctx: ServiceContext, day: string, signal: AbortSignal, heapMb = PREPARE_HEAP_MB): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (signal.aborted) { resolve(false); return; }
+    const payload = JSON.stringify({ repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, python: ctx.python });
+    const child = spawn(process.execPath, [`--max-old-space-size=${heapMb}`, CHILD, payload, day], { stdio: ["ignore", "ignore", "inherit"], env: process.env });
+    const stop = () => { child.kill("SIGTERM"); setTimeout(() => child.kill("SIGKILL"), 5_000).unref(); };
+    const limit = setTimeout(stop, DAY_LIMIT_MS);
+    limit.unref();
+    signal.addEventListener("abort", stop, { once: true });
+    child.once("error", () => { clearTimeout(limit); resolve(false); });
+    child.once("exit", (code) => {
+      clearTimeout(limit);
+      signal.removeEventListener("abort", stop);
+      if (code !== 0 && code !== 2) console.error(`[review-prepare] ${day} 子进程异常退出(${code ?? "被终止"}),已存的读数留着,下一轮再试`);
+      resolve(code === 0);
+    });
+  });
 }
 
 /** 复盘默认那天的大盘读数:源站缓存只给几分钟,热一下,页面打开就是现成的 */
@@ -170,7 +208,7 @@ registerBackgroundService("finance-review-prepare", (ctx) => {
   let timer: ReturnType<typeof setTimeout> | undefined, warmTimer: ReturnType<typeof setTimeout> | undefined;
   const loop = async () => {
     let next = IDLE_MS;
-    try { next = await prepareOnce(ctx, controller.signal); } catch { next = IDLE_MS; }
+    try { next = await prepareOnce(ctx, controller.signal, { inChild: true }); } catch { next = IDLE_MS; }
     if (!closed) { timer = setTimeout(() => void loop(), next); timer.unref(); }
   };
   const warm = async () => {

@@ -52,7 +52,7 @@
 
 ## 2026-12-09 复盘数据仓：往日随点随看（分支 perf/review-archive，从网站版搬来）
 - 复盘各面板的整理结果收盘定稿后存进 `.local/review-archive/<日期>/`（`orchestrator/src/finance/review_archive.ts`）：齐了永久存，后台尽力算出没齐的存 3 天，页面现算的不齐结果不存；当天 16:00 后才存。
-- 后台进程的 `finance-review-prepare`（`review_prepare.ts`）在非交易时段把近 20 个交易日逐日备齐，取数时限放宽到 2 分钟；顺带每 4 分钟热一次默认那天的大盘读数。
+- 后台进程的 `finance-review-prepare`（`review_prepare.ts`）在非交易时段（避开收盘那一阵 15:00–15:45）把近 20 个交易日逐日备齐，每天在一个堆上限 448 MB 的子进程里做（`review_prepare_child.ts`，网站版实测放在后台进程里会涨到约 680 MB 被系统杀掉），取数时限放宽到 2 分钟；顺带每 4 分钟热一次默认那天的大盘读数。
 - 页面查询收 `day`，往日盘面也是整屏；复盘页上下文用本机记住的交易日历（`PageContextDef.probe`）；情绪节奏、打板指标刚没取到的日子 10 分钟内不再让页面干等。
 - 盯盘和复盘的日期分开记，进盯盘一律看今天（`lib/tradingDay.ts` 的 `switchScope`）。
 - 浏览器记住复盘、题材的公开读数（`cached.ts` 的 `remember`，只记有读数的），面板标题标「更新中」「没更新上 · 几点的数据」（`DataState.tsx` 的 `Freshness`）。
