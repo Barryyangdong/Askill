@@ -4,6 +4,8 @@
  * 抽屉回答「这是谁」，个股页回答「它怎么走到今天」（见 lib/stockPage.ts 文件头）。板位、涨停原因自己取档案，不再靠打开它的列表传进来：
  * 从 ⌘K、自选、直接链接打开也有；列表传进来的（那一天的板位、原因）只在档案还没回来时先顶着。
  * 状态在 lib/stockDrawer.ts；`StockLink`、命令面板、表格 Enter 都从那里打开。
+ * 关：右上角叉号、Esc、点抽屉外面任何地方（点的是另一只股票就换成那只，不关；点在弹窗、AI 侧栏里不关；拖动选字不关）、切到别的页面。
+ * 关的时候淡出一下（CLOSE_MS），不是一下子没了。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
@@ -13,6 +15,8 @@ import { api, type Quote } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { journeyHref } from "@/lib/workspaceJourney";
 import { stockPageHref, useStockDrawer, type StockMeta } from "@/lib/stockDrawer";
+import { queryClient } from "@/lib/query/client";
+import { STOCK_TARGET, useStockHoverWarm } from "@/lib/stockCharts";
 import { addWatch, loadWatch } from "@/lib/watchlist";
 import { sessionPhaseNow } from "@/lib/tradingCalendar";
 import { useTradingDay } from "@/lib/tradingDay";
@@ -26,6 +30,21 @@ import { formatCombo, isImeComposing } from "../../../core/lib/hotkeys";
 import { DossierChips, DossierSummary, hasDossier, useStockDossier } from "@/stock/Dossier";
 
 export const DRAWER_WIDTH = 480;
+/** 关的时候淡出多久（和 index.css 的 drawer-out 一致） */
+export const CLOSE_MS = 140;
+
+/** 点在这些东西上不算「点了抽屉外面」：会打开另一只股票的（由它换只）、弹窗和浮层、AI 侧栏 */
+export const KEEP_OPEN = `${STOCK_TARGET},[data-stock-keep],#ai-dock,[data-overlay-open],[role="dialog"],[role="menu"],[role="listbox"],[data-radix-popper-content-wrapper]`;
+/** 按下到松开挪了这么多像素就是在拖（选字、拖面板），不关 */
+const DRAG_PX = 6;
+
+/**
+ * 这一下点击该不该关抽屉：点在抽屉里、点在 KEEP_OPEN 上、拖动了、这一下点击里又打开了一只（seq 变了），都不关。
+ * 纯函数，测试直接调。
+ */
+export function shouldCloseOnClick(o: { insideDrawer: boolean; keep: boolean; moved: number; seqAtDown: number; seqNow: number }): boolean {
+  return !o.insideDrawer && !o.keep && o.moved <= DRAG_PX && o.seqAtDown === o.seqNow;
+}
 
 function useMedia(query: string) {
   const [m, setM] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);
@@ -41,6 +60,8 @@ function useMedia(query: string) {
 export function StockDrawer() {
   const current = useStockDrawer((s) => s.current);
   const close = useStockDrawer((s) => s.close);
+  const location = useLocation();
+  useStockHoverWarm(queryClient);
   const mobile = useMedia("(max-width: 767px)");
   const wide = useMedia("(min-width: 1280px)");
   const dockOpen = useAiDockState((s) => s.open);
@@ -60,16 +81,64 @@ export function StockDrawer() {
     return () => document.removeEventListener("keydown", key);
   }, [current, close]);
 
-  if (!current) return null;
+  // 点抽屉外面关：按下时记下位置和「打开了几次」，这一下点击的处理都跑完以后再看 —— 点的是另一只股票，它已经换只了，就不关
+  useEffect(() => {
+    if (!current) return;
+    let down: { x: number; y: number; seq: number; keep: boolean; inside: boolean } | null = null;
+    const onDown = (e: PointerEvent) => {
+      if (e.button !== 0) { down = null; return; }
+      const t = e.target instanceof Element ? e.target : null;
+      down = { x: e.clientX, y: e.clientY, seq: useStockDrawer.getState().seq,
+        inside: Boolean(t && ref.current?.contains(t)), keep: Boolean(t?.closest(KEEP_OPEN)) || !t?.isConnected };
+    };
+    const onClick = (e: MouseEvent) => {
+      const d = down;
+      down = null;
+      if (!d) return;
+      const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y);
+      // 等这一下点击里别的处理（打开另一只、换页）跑完
+      window.setTimeout(() => {
+        const s = useStockDrawer.getState();
+        if (s.current && shouldCloseOnClick({ insideDrawer: d.inside, keep: d.keep, moved, seqAtDown: d.seq, seqNow: s.seq })) s.close();
+      }, 0);
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("click", onClick, true);
+    return () => { document.removeEventListener("pointerdown", onDown, true); document.removeEventListener("click", onClick, true); };
+  }, [Boolean(current)]);
+
+  // 切到别的页面就关（同一页里换分页、换参数不关）
+  const path = useRef(location.pathname);
+  useEffect(() => {
+    if (path.current === location.pathname) return;
+    path.current = location.pathname;
+    if (useStockDrawer.getState().current) close();
+  }, [location.pathname, close]);
+
+  // 关的时候留一小会儿做淡出
+  const [leaving, setLeaving] = useState<typeof current>(null);
+  const last = useRef(current);
+  useEffect(() => {
+    if (current) { last.current = current; setLeaving(null); return; }
+    if (!last.current) return;
+    setLeaving(last.current);
+    last.current = null;
+    const t = window.setTimeout(() => setLeaving(null), CLOSE_MS);
+    return () => window.clearTimeout(t);
+  }, [current]);
+
+  const shown = current ?? leaving;
+  if (!shown) return null;
   const right = !mobile && wide && dockOpen ? dockWidth : 0;
   return (
-    <aside ref={ref} aria-label={`${current.meta.name || current.symbol} 个股抽屉`} data-stock-drawer
+    <aside ref={ref} aria-label={`${shown.meta.name || shown.symbol} 个股抽屉`} data-stock-drawer aria-hidden={current ? undefined : true}
       style={mobile ? undefined : { right, width: DRAWER_WIDTH }}
       className={cn(
         "stock-drawer floating fixed z-30 flex flex-col overflow-hidden",
+        !current && "stock-drawer-out pointer-events-none",
         mobile ? "inset-x-0 bottom-0 h-[85dvh] rounded-b-none" : "bottom-2 top-12 mr-2 rounded-lg",
       )}>
-      <DrawerBody key={current.symbol} symbol={current.symbol} meta={current.meta} onClose={close} />
+      <DrawerBody key={shown.symbol} symbol={shown.symbol} meta={shown.meta} onClose={close} />
     </aside>
   );
 }

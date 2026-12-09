@@ -86,7 +86,7 @@ export function OverviewTable({ rows, sources, scope, onScope, onPlan }: {
         <table className="ms-table">
           <thead><tr>{COLS.map((c) => <SortTh key={c.key} label={c.label} k={c.key} firstDir={c.firstDir} right={c.right} sort={sort} onSort={onSort} title={c.title} />)}</tr></thead>
           <tbody {...nav.containerProps}>
-            {shown.map((r, i) => <tr key={r.code} {...nav.rowProps(i)} title="点开个股抽屉；J / K 上下移动，Enter 打开"
+            {shown.map((r, i) => <tr key={r.code} {...nav.rowProps(i)} data-stock-code={r.code} title="点开个股抽屉；J / K 上下移动，Enter 打开"
               onClick={() => openStock(r.code, { name: r.name })}>
               <td>
                 <span className="font-medium text-1">{r.name}</span><span className="ms-code">{r.code}</span>

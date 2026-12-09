@@ -565,7 +565,7 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
               </thead>
               <tbody {...holdNav.containerProps}>
                 {shownHoldings.map((h, i) => (
-                  <tr key={h.code} {...holdNav.rowProps(i)} onClick={() => openStock(h.code, { name: h.name || h.code })}
+                  <tr key={h.code} {...holdNav.rowProps(i)} data-stock-code={h.code} onClick={() => openStock(h.code, { name: h.name || h.code })}
                     title="点开个股抽屉；J / K 上下移动，Enter 打开" className="cursor-pointer border-b border-border/30 transition-colors hover:bg-muted/40">
                     <td className="px-2 py-2.5">
                       {reorder && <span className="mr-1.5 align-middle"><MoveButtons name={h.name || h.code} first={i === 0} last={i === shownHoldings.length - 1} onMove={(d) => savedHoldOrder.move(shownHoldCodes, h.code, d, holdOrderMasked)} /></span>}

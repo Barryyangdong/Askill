@@ -27,6 +27,8 @@ export interface StockMeta {
 
 interface StockDrawerStore {
   current: { symbol: string; meta: StockMeta } | null;
+  /** 每打开 / 换一只加一：点在抽屉外面时用它判断这一下是不是又打开了一只（是就不关） */
+  seq: number;
   open: (symbol: string, meta?: StockMeta) => void;
   /** 抽屉开着时换一只（表格 J/K 跟随）；关着就不动 */
   follow: (symbol: string, meta?: StockMeta) => void;
@@ -35,12 +37,13 @@ interface StockDrawerStore {
 
 export const useStockDrawer = create<StockDrawerStore>((set, get) => ({
   current: null,
+  seq: 0,
   open: (symbol, meta = {}) => {
-    set({ current: { symbol, meta } });
+    set({ current: { symbol, meta }, seq: get().seq + 1 });
     pushRecent({ kind: "stock", id: symbol, label: meta.name || symbol, sub: symbol });
   },
   follow: (symbol, meta = {}) => {
-    if (get().current && get().current?.symbol !== symbol) set({ current: { symbol, meta } });
+    if (get().current && get().current?.symbol !== symbol) set({ current: { symbol, meta }, seq: get().seq + 1 });
   },
   close: () => set({ current: null }),
 }));
