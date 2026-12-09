@@ -17,7 +17,7 @@ import { fetchEndpoint, type ServiceContext } from "../../service.ts";
 import { readRawDoc } from "../candidates.ts";
 import { UNCLASSIFIED, parsePool, type ZtStock } from "../review_tiers.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
-import { consistencyFor, noteOf, retentionFloor, valuesOf } from "../shortline/history.ts";
+import { consistencyFor, fetchPastDay, noteOf, retentionFloor, valuesOf } from "../shortline/history.ts";
 import { MIN_REGIME_DAYS, REGIMES, entryScore, regimeCuts, regimeOf, type Regime } from "../shortline/samples.ts";
 import type { JournalRow } from "./rows.ts";
 import { groupBy } from "./stats.ts";
@@ -160,7 +160,7 @@ async function poolOf(ctx: ServiceContext, endpoint: "em_zt_pool" | "em_zb_pool"
 
 async function emotionOf(ctx: ServiceContext, day: string, oldest: string, signal: AbortSignal): Promise<{ score: number | null; money_effect: number | null; note: string }> {
   try {
-    const r = await fetchEndpoint(ctx, { endpoint: "cn_shortline_daily", args: { date: day }, consistency: consistencyFor(day, oldest, false), signal });
+    const r = await fetchPastDay(ctx, "cn_shortline_daily", day, consistencyFor(day, oldest, false), signal);
     // ⚠️ 端点自己的说明(settled)在 extra 里
     const env = r.envelope as { status?: string; extra?: { settled?: unknown } };
     if (env?.status === "failed") return { score: null, money_effect: null, note: failedNote(env) || "没取到" };

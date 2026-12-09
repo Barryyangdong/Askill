@@ -10,6 +10,10 @@
  *   上证A股指数日 K 只用来列出交易日(和异动接近度、涨停分档共用同一份缓存)。
  * 只读,不写盘(快照是取数服务自己写的)。
  */
+import fs from "node:fs";
+import path from "node:path";
+
+import { atomicWrite, readJsonIfExists } from "../../fsutil.ts";
 import { localClock } from "../../notify.ts";
 import { fetchEndpoint, ServiceError, type FetchResult, type ServiceContext } from "../../service.ts";
 import { readSnapshot, snapshotKey } from "../../snapshot.ts";
@@ -194,6 +198,51 @@ export function consistencyFor(d: string, oldest: string, fresh: boolean) {
   return fresh ? { mode: "fresh" as const } : d < oldest ? { mode: "cache_only" as const } : { mode: "prefer_cache" as const };
 }
 
+/**
+ * 往日的逐日取数（情绪历史、涨停样本、结构变化、明日验证、近 5 天、交易环境共用）。
+ * 东财只留最近 20 天左右，名义保留期（SOURCE_RETENTION_DAYS）里也有早就不给的日子：原来每次打开页面都现问一遍、
+ * 问不到也不记，60 天窗口一开就要等一两分钟。
+ * 现在：往日现问没拿到，记进 shortline/source-miss.json（API 和后台进程都看得到），
+ * PAST_MISS_MS 内页面再要这天只读缓存，没有就是没有、照常写「没取到」。
+ * 后台补数（ctx.fetchTimeoutFloorMs）不看这份记录、照样去问：问到了就把记录清掉，页面下次就有了。
+ */
+export const PAST_MISS_MS = 12 * 3_600_000;
+const missFile = (ctx: Pick<ServiceContext, "dataRoot">) => path.join(ctx.dataRoot, "shortline", "source-miss.json");
+const missKey = (endpoint: string, day: string) => `${endpoint}|${day}`;
+function readMisses(ctx: Pick<ServiceContext, "dataRoot">): Record<string, number> {
+  const raw = readJsonIfExists<Record<string, unknown>>(missFile(ctx));
+  return raw && typeof raw === "object" && !Array.isArray(raw)
+    ? Object.fromEntries(Object.entries(raw).filter((e): e is [string, number] => typeof e[1] === "number")) : {};
+}
+function writeMiss(ctx: Pick<ServiceContext, "dataRoot">, key: string, at: number | null, now: number): void {
+  const all = readMisses(ctx);
+  if (at === null ? all[key] === undefined : all[key] === at) return;
+  if (at === null) delete all[key]; else all[key] = at;
+  // 过期的顺手清掉，文件不会越积越大
+  for (const [k, v] of Object.entries(all)) if (now - v > PAST_MISS_MS) delete all[k];
+  try { fs.mkdirSync(path.dirname(missFile(ctx)), { recursive: true }); atomicWrite(missFile(ctx), JSON.stringify(all)); } catch { /* 记不下来：下次照旧现问 */ }
+}
+
+export async function fetchPastDay(
+  ctx: ServiceContext, endpoint: string, day: string, consistency: ReturnType<typeof consistencyFor>, signal: AbortSignal, now: Date = new Date(),
+): Promise<FetchResult> {
+  const today = localClock(now, SCHEDULE_TZ).day;
+  const past = day < today && consistency.mode === "prefer_cache";
+  const key = missKey(endpoint, day);
+  const t = now.getTime();
+  const page = !ctx.fetchTimeoutFloorMs;
+  const missed = past && page ? readMisses(ctx)[key] : undefined;
+  const how = missed !== undefined && t - missed < PAST_MISS_MS ? { mode: "cache_only" as const } : consistency;
+  try {
+    const r = await fetchEndpoint(ctx, { endpoint, args: { date: day }, consistency: how, signal });
+    if (past && how === consistency) writeMiss(ctx, key, r.envelope.status === "failed" ? t : null, t);
+    return r;
+  } catch (e) {
+    if (past && how === consistency && !signal.aborted) writeMiss(ctx, key, t, t);
+    throw e;
+  }
+}
+
 export const noteOf = (e: unknown) => e instanceof ServiceError && e.code === "no_snapshot" ? "超过东财保留期,当时也没缓存" : e instanceof Error ? e.message.slice(0, 60) : "没取到";
 
 /**
@@ -272,7 +321,7 @@ export async function dailySeries(ctx: ServiceContext, date: string, days: numbe
 
   const series = await pool(window, CONCURRENCY, async (d): Promise<DayRow> => {
     try {
-      const r = await fetchEndpoint(ctx, { endpoint: "cn_shortline_daily", args: { date: d }, consistency: consistencyFor(d, oldest, refresh && d === date), signal });
+      const r = await fetchPastDay(ctx, "cn_shortline_daily", d, consistencyFor(d, oldest, refresh && d === date), signal, now);
       // ⚠️ 端点自己的说明(degraded / settled)在 extra 里,信封顶层没有
       const env = r.envelope as { status?: string; extra?: { degraded?: unknown; settled?: unknown } };
       const settled = typeof env?.extra?.settled === "boolean" ? env.extra.settled : null;

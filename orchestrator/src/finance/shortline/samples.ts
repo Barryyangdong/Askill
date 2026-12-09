@@ -18,9 +18,9 @@
  * 只读,不写盘。
  */
 import { localClock } from "../../notify.ts";
-import { fetchEndpoint, ServiceError, type ServiceContext } from "../../service.ts";
+import { ServiceError, type ServiceContext } from "../../service.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
-import { consistencyFor, dailySeries, median, noteOf, retentionFloor, roundTo, validDate, type DayRow } from "./history.ts";
+import { consistencyFor, dailySeries, median, noteOf, retentionFloor, roundTo, validDate, type DayRow, fetchPastDay } from "./history.ts";
 
 export const SAMPLE_DAYS_DEFAULT = 30;
 export const SAMPLE_DAYS_MIN = 10;
@@ -262,7 +262,7 @@ export async function shortlineSamples(ctx: ServiceContext, query: Record<string
   const oldest = retentionFloor(now);
   const fetched = await pool(window, CONCURRENCY, async (d) => {
     try {
-      const r = await fetchEndpoint(ctx, { endpoint: "cn_shortline_settled", args: { date: d }, consistency: consistencyFor(d, oldest, refresh && d === date), signal });
+      const r = await fetchPastDay(ctx, "cn_shortline_settled", d, consistencyFor(d, oldest, refresh && d === date), signal);
       const env = r.envelope as { status?: string; extra?: { settled?: unknown } };
       if (env?.status === "failed") return { d, rows: null, settled: false, note: failedNote(env) || "没取到" };
       const rows = rowsOf(env);

@@ -15,9 +15,9 @@
  * 只读,不写盘。
  */
 import { localClock } from "../../notify.ts";
-import { fetchEndpoint, ledgerList, ServiceError, type ServiceContext } from "../../service.ts";
+import { ledgerList, ServiceError, type ServiceContext } from "../../service.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
-import { consistencyFor, median, noteOf, retentionFloor, roundTo, tradeWindow, validDate } from "./history.ts";
+import { consistencyFor, median, noteOf, retentionFloor, roundTo, tradeWindow, validDate, fetchPastDay } from "./history.ts";
 
 export const RECENT = 10;
 export const PRIOR = 20;
@@ -206,7 +206,7 @@ export async function shortlineStructure(ctx: ServiceContext, query: Record<stri
   const oldest = retentionFloor(now);
   const fetched = await pool(window, CONCURRENCY, async (d) => {
     try {
-      const r = await fetchEndpoint(ctx, { endpoint: "cn_shortline_structure", args: { date: d }, consistency: consistencyFor(d, oldest, refresh && d === date), signal });
+      const r = await fetchPastDay(ctx, "cn_shortline_structure", d, consistencyFor(d, oldest, refresh && d === date), signal);
       const env = r.envelope as { status?: string; extra?: { settled?: unknown } };
       if (env?.status === "failed") return { d, day: null, settled: false, note: failedNote(env) || "没取到" };
       return { d, day: structureOf(d, env), settled: env?.extra?.settled === true, note: "" };

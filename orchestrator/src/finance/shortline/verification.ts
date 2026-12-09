@@ -20,7 +20,7 @@ import { ServiceError, fetchEndpoint, ledgerCheck, ledgerInsertMany, ledgerList,
 import { klineBars } from "../abnormal.ts";
 import { calendarFromEnvelope } from "../session.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
-import { DAYS_MAX, consistencyFor, dailySeries, noteOf, retentionFloor, roundTo, validDate, type DayRow } from "./history.ts";
+import { DAYS_MAX, consistencyFor, dailySeries, noteOf, retentionFloor, roundTo, validDate, type DayRow, fetchPastDay } from "./history.ts";
 import { DIRECTIONS, DIRECTION_LABELS, VERIFY_METRICS, type Direction, type VerifyMetric } from "./verify_metrics.ts";
 
 export const LEDGER_KIND = "verification";
@@ -301,7 +301,7 @@ export async function shortlineVerify(ctx: ServiceContext, query: Record<string,
   const factsNotes: string[] = [];
   const factsList = await pool([...need].sort(), CONCURRENCY, async (d) => {
     try {
-      const r = await fetchEndpoint(ctx, { endpoint: "cn_shortline_facts", args: { date: d }, consistency: consistencyFor(d, oldest, refresh && d === date), signal });
+      const r = await fetchPastDay(ctx, "cn_shortline_facts", d, consistencyFor(d, oldest, refresh && d === date), signal);
       if ((r.envelope as { status?: string })?.status === "failed") { factsNotes.push(`${d}:${failedNote(r.envelope) || "没取到"}`); return [d, undefined] as const; }
       return [d, factsValuesOf(r.envelope)] as const;
     } catch (e) {
