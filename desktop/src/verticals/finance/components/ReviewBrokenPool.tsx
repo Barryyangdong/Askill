@@ -13,6 +13,7 @@ import { cachedQuery } from "@/lib/query/cached";
 import { queryKeys } from "@/lib/query/keys";
 import { ReviewBadge } from "./ReviewBadge";
 import { signClass } from "@/components/ui/numFormat";
+import { StockLink } from "@/components/StockLink";
 
 type Stage = "all" | "first" | "chain";
 type PoolRow = {
@@ -110,7 +111,7 @@ export function ReviewBrokenPool({ day }: { day: string }) {
             <td className="p-2 tabular-nums text-muted-foreground">{index + 1}</td>
             <td className="p-2">{category(row) ? <span title={row.topic ? "同花顺题材" : "东方财富行业"}><ReviewBadge>{category(row)}</ReviewBadge></span> : "—"}</td>
             <td className="p-2" title={`首封 ${row.first_seal.replace(/^(\d\d)(\d\d)(\d\d)$/, "$1:$2:$3") || "—"} · 开板 ${row.breaks} 次`}>
-              <strong>{row.name}</strong><span className="ml-1 font-mono text-muted-foreground">{row.code}</span>
+              <StockLink code={row.code} name={row.name} /><span className="ml-1 font-mono text-muted-foreground">{row.code}</span>
             </td>
             {columns.map(col => {
               const value = row[col.key];

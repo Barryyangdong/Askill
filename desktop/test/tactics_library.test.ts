@@ -274,3 +274,19 @@ test("战法目录不向 AI 登记页面上下文，也不碰台账", () => {
     assert.doesNotMatch(source, /ledgerUpsert|backend\.ledger|\/ledger\b/, `${name} 不能写台账`);
   }
 });
+
+test("战法库：共用缓存里已有战法视图（侧栏或上次进来取过）就直接画，不再出「正在读取」；没有时才出", async () => {
+  await withRenderer(async (r) => {
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const { TacticsTab } = await r.load("/src/verticals/finance/tactics/TacticsTab.tsx");
+    const { TACTICS_VIEW_KEY } = await r.load("/src/verticals/finance/tactics/tacticsViewQuery.ts");
+    const page = (client: any) => textOf(r.html(() => createElement(MemoryRouter, { initialEntries: ["/modes/tactics"] }, createElement(TacticsTab)), {}, { client }));
+    const cold = page(r.queryClient());
+    assert.match(cold, /正在读取战法/);
+    const warm = r.queryClient();
+    warm.setQueryData(TACTICS_VIEW_KEY, view({ modes: [], trash: { days: 30, tactics: [], modes: [] } }));
+    const shown = page(warm);
+    assert.doesNotMatch(shown, /正在读取战法/);
+    assert.match(shown, /我的首板/);
+  });
+});

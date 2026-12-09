@@ -11,6 +11,7 @@ import { FirstBoardPanel } from "./FirstBoardPanel";
 import { Caliber } from "./Caliber";
 import { DOWN_TEXT, finite, hhmm, pctColor, rate, safeArray, signed, yi } from "./format";
 import type { EmotionResult, FirstBoardResult, BoardLadderResult, LadderFell, LadderLevel, LadderStock } from "./types";
+import { StockLink } from "@/components/StockLink";
 
 const CALIBER =
   "板数 = 东财涨停池的连板数;断板后又涨停(反包)从 1 重新数,名字旁标「N天M板」。\n" +
@@ -50,7 +51,7 @@ function StockChip({ s }: { s: LadderStock }) {
         {s.broken_times > 0 && <span className="text-warn">炸{s.broken_times}</span>}
       </div>
       <div className="flex flex-wrap items-baseline gap-x-1 text-caption">
-        <strong className="stock-name break-words font-medium text-1">{s.name}</strong>
+        <StockLink code={s.code} name={s.name} meta={{ boards: s.boards, reason: s.reason || null }} />
         {s.rebound && <span className="rounded-xs border border-warn/60 px-1 text-micro font-medium text-warn">{s.label}</span>}
       </div>
       <p className="truncate text-micro text-3">{theme ?? "—"}</p>

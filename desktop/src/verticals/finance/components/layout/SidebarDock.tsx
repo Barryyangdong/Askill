@@ -15,6 +15,7 @@ import { useRecents } from "@/lib/recents";
 import { openStock } from "@/lib/stockDrawer";
 import { hydrateWatch, loadWatch } from "@/lib/watchlist";
 import { fmtPct, tacticsApi } from "@/lib/tactics";
+import { tacticsViewQuery } from "../../tactics/tacticsViewQuery";
 import { hallApi } from "@/lib/mentorHall";
 import { api } from "@/lib/api";
 import { backend } from "@/lib/backend";
@@ -162,7 +163,7 @@ function ReviewDock({ onPick }: { onPick: () => void }) {
 // ---------------------------------------------------------------- 模式
 
 function useTactics() {
-  return useQuery({ queryKey: queryKeys.app.any("tactics-view"), queryFn: ({ signal }) => tacticsApi.view(signal), staleTime: MIN5 });
+  return useQuery(tacticsViewQuery);
 }
 
 function ModeStatus() {

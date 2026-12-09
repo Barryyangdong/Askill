@@ -10,6 +10,7 @@ import { Num } from "@/components/ui/Num";
 import { Panel } from "@/components/ui/Panel";
 import { cn } from "@/lib/utils";
 import { BlockHead, Pending, fmt, pctColor, pctText, signedYi } from "./common";
+import { StockLink } from "@/components/StockLink";
 
 type Flow = ReturnType<typeof parseBoardFlow>;
 type Turnover = ReturnType<typeof parseTurnover>;
@@ -74,7 +75,7 @@ export function FundsCards({ flow: F, turnover: TV, page, flowDone, turnoverDone
               {TV.rows.map((s, i) => (
                 <tr key={s.code} className="border-b border-line">
                   <td className="px-2 py-1.5 num text-caption text-3">{i + 1}</td>
-                  <td className="whitespace-nowrap px-2 py-1.5"><span className="stock-name">{s.name || s.code}</span> <span className="font-mono text-micro text-3">{s.code}</span></td>
+                  <td className="whitespace-nowrap px-2 py-1.5"><StockLink code={s.code} name={s.name || s.code} /> <span className="font-mono text-micro text-3">{s.code}</span></td>
                   <td className="px-2 py-1.5 num">{fmt(s.price)}</td>
                   <td className="px-2 py-1.5"><Num value={s.pct} unit="%" signed colorBy="sign" /></td>
                   <td className="whitespace-nowrap px-2 py-1.5 num">{yiText(s.amount)}</td>

@@ -11,7 +11,7 @@ import type { MouseEvent, ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 import { openStock, stockPageHref, useStockDrawer, type StockMeta } from "@/lib/stockDrawer";
-import { useNavigate } from "react-router-dom";
+import { useInRouterContext, useNavigate, type NavigateFunction } from "react-router-dom";
 import { queryClient } from "@/lib/query/client";
 import { coolStock, prefetchStockCharts, warmStock } from "@/lib/stockCharts";
 
@@ -25,29 +25,38 @@ export interface StockLinkProps {
   children?: ReactNode;
 }
 
-export function StockLink({ code, name, meta, showCode, className, children }: StockLinkProps) {
-  const navigate = useNavigate();
+export function StockLink(props: StockLinkProps) {
+  // 不在路由里（静态渲染、测试）也能画：⌘ 点击交给浏览器按链接打开
+  return useInRouterContext() ? <RoutedStockLink {...props} /> : <StockLinkView {...props} navigate={null} />;
+}
+
+function RoutedStockLink(props: StockLinkProps) {
+  return <StockLinkView {...props} navigate={useNavigate()} />;
+}
+
+function StockLinkView({ code, name, meta, showCode, className, children, navigate }: StockLinkProps & { navigate: NavigateFunction | null }) {
   const active = useStockDrawer((s) => s.current?.symbol === code);
   const label = children ?? (name || code);
+  const date = meta?.date ?? null;
   // 带着来源的日子去完整页（历史样本看那一天的走势），/s/:symbol 会把查询参数转给个股页
-  const href = stockPageHref(code) + (meta?.date ? `?date=${encodeURIComponent(meta.date)}` : "");
+  const href = stockPageHref(code) + (date ? `?date=${encodeURIComponent(date)}` : "");
   // 鼠标停一下 / 键盘移上来就先取分时和日 K：点开抽屉时多半已经到了
   const warm = () => warmStock(queryClient, code);
   const cool = coolStock;
   const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
     cool();
     prefetchStockCharts(queryClient, code);
-    if (e.button !== 0 || e.altKey || e.shiftKey) return;
+    if (e.button !== 0 || e.altKey || e.shiftKey || ((e.metaKey || e.ctrlKey) && !navigate)) return;
     e.preventDefault();
     e.stopPropagation();
-    if (e.metaKey || e.ctrlKey) { navigate(href); return; }
+    if (navigate && (e.metaKey || e.ctrlKey)) { navigate(href); return; }
     openStock(code, { ...meta, name: name || meta?.name });
   };
   return (
-    <span className="inline-flex min-w-0 items-baseline gap-1 whitespace-nowrap">
+    <span className="stock-link-wrap inline-flex min-w-0 items-baseline gap-1 whitespace-nowrap">
       <a href={href} onClick={onClick} onPointerEnter={warm} onPointerLeave={cool} onFocus={warm} onBlur={cool} data-stock-link={code} aria-current={active ? "true" : undefined}
         title={`${name || code} ${code} · 点击看个股抽屉，⌘ 点击打开完整页`}
-        className={cn("min-w-0 truncate font-medium text-1 underline-offset-2 hover:underline", active && "underline decoration-accent", className)}>
+        className={cn("stock-link min-w-0 truncate", className)}>
         {label}
       </a>
       {showCode && <span className="font-mono text-micro text-3">{code}</span>}

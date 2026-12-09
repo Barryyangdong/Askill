@@ -81,6 +81,8 @@ export interface PyWorkerCallOptions {
   signal?: AbortSignal;
   /** 本次请求希望子进程看到的完整环境;只把与子进程启动时不同的项发过去(null = 本次取消该变量) */
   env?: Record<string, string>;
+  /** 有人正盯着等的请求：排到队首，不跟在一大批预取后面 */
+  urgent?: boolean;
 }
 
 export interface PyWorkerStats {
@@ -98,6 +100,7 @@ interface Job {
   id: number;
   request: Record<string, unknown>;
   env?: Record<string, string>;
+  urgent: boolean;
   resolve: (r: PyWorkerReply) => void;
   reject: (e: Error) => void;
   timer: NodeJS.Timeout;
@@ -174,13 +177,15 @@ export class PyWorkerPool {
     if (!this.#availableNow()) return Promise.reject(new PyWorkerError("unavailable", "常驻进程暂时起不来"));
     if (this.#queue.length >= this.#o.maxQueue) return Promise.reject(new PyWorkerError("queue_full", `排队已满(${this.#o.maxQueue})`));
     return new Promise<PyWorkerReply>((resolve, reject) => {
-      const job: Job = { id: this.#nextId++, request, env: opts.env, resolve, reject, settled: false, signal: opts.signal,
+      const job: Job = { id: this.#nextId++, request, env: opts.env, urgent: opts.urgent === true, resolve, reject, settled: false, signal: opts.signal,
         timer: setTimeout(() => this.#fail(job, new PyWorkerError("timeout", `超时(${Math.round(opts.timeoutMs / 1000)} 秒)`)), Math.max(1, opts.timeoutMs)) };
       if (opts.signal) {
         job.onAbort = () => this.#fail(job, new PyWorkerError("cancelled", "已取消"));
         opts.signal.addEventListener("abort", job.onAbort, { once: true });
       }
-      this.#queue.push(job);
+      // 插队只排在别的插队请求之后
+      if (opts.urgent) { const at = this.#queue.findIndex((j) => !j.urgent); this.#queue.splice(at < 0 ? this.#queue.length : at, 0, job); }
+      else this.#queue.push(job);
       this.#dispatch();
     });
   }

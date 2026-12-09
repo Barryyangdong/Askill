@@ -292,6 +292,8 @@ async function fetchEndpointCore(
     refresh?: boolean;
     consistency?: Consistency;
     signal?: AbortSignal;
+    /** 有人正盯着等的请求：进常驻进程池时排到队首 */
+    urgent?: boolean;
   },
 ): Promise<FetchResult> {
   if (req.signal?.aborted) throw new ServiceError("cancelled", "取数已取消");
@@ -358,7 +360,7 @@ async function fetchEndpointCore(
     //    并发安全性已核实:取数器把信封原子写到 fetch/<script>.json,raw 文件名带时间戳+pid+随机,
     //    且调用方拿的是 stdout 不是文件 —— 同端点并发不会互相污染。
     //    页面 / 后台 / MCP 这条路径优先交给常驻进程池(见 runPagedFetch);legacy 脚本与池起不来时仍是一次一进程。
-    const p = await runPagedFetch(ctx, ep, scriptsDir, { symbol, args, outDir, extra, timeout, signal: controller.signal },
+    const p = await runPagedFetch(ctx, ep, scriptsDir, { symbol, args, outDir, extra, timeout, signal: controller.signal, urgent: req.urgent === true },
       () => runFetchProcess(ctx.python, argv, { cwd: ctx.repoRoot, env: fetchEnv(extra), timeout, signal: controller.signal }));
     const dur = Date.now() - t0;
     let envelope: Record<string, unknown>;
@@ -554,7 +556,7 @@ type FetchOutcome = { status: number | null; stdout: string; stderr: string; env
 
 async function runPagedFetch(
   ctx: ServiceContext, ep: EndpointDef, scriptsDir: string,
-  req: { symbol: string; args: Record<string, unknown>; outDir: string; extra: Record<string, string>; timeout: number; signal: AbortSignal },
+  req: { symbol: string; args: Record<string, unknown>; outDir: string; extra: Record<string, string>; timeout: number; signal: AbortSignal; urgent?: boolean },
   argvMode: () => Promise<FetchOutcome>,
 ): Promise<FetchOutcome> {
   const pool = ep.module === "legacy" ? null : fetchPool(ctx, scriptsDir);
@@ -563,7 +565,7 @@ async function runPagedFetch(
   try {
     reply = await pool.call(
       { endpoint: ep.id, ...(ep.symbol_kind !== "none" ? { symbol: req.symbol } : {}), args: req.args, out_dir: req.outDir },
-      { timeoutMs: req.timeout, signal: req.signal, env: fetchEnv(req.extra) },
+      { timeoutMs: req.timeout, signal: req.signal, env: fetchEnv(req.extra), urgent: req.urgent },
     );
   } catch (e) {
     if (!(e instanceof PyWorkerError)) throw e;

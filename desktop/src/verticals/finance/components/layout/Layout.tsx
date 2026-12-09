@@ -35,6 +35,8 @@ import { MOBILE_TABS, NAV_SECTIONS, navPageOf, sectionHome as navSectionHome, wi
 import sectorsData from "@/data/sectors.json";
 import { PRODUCT_NAME } from "@/lib/brand";
 import { BrandMark } from "../ui/BrandMark";
+import { useQueryClient } from "@tanstack/react-query";
+import { prefetchTacticsView } from "../../tactics/tacticsViewQuery";
 import { NavGlyph, NavGlyphDefs, PAGE_GLYPH, SECTION_GLYPH } from "./NavGlyph";
 const PanelStatus = lazy(() => import("./SidebarDock").then(m => ({ default: m.PanelStatus })));
 const PanelDock = lazy(() => import("./SidebarDock").then(m => ({ default: m.PanelDock })));
@@ -183,6 +185,7 @@ export function Layout() {
   const dockSide = useAiDockState((x) => x.open) && !mobile && typeof window !== "undefined" && window.innerWidth >= 1280;
 
 
+  const queryClient = useQueryClient();
   /** 选中一个目的页：收起浮出的面板；手机上关抽屉并把焦点交给正文 */
   const picked = () => {
     setPeek(null);
@@ -195,6 +198,7 @@ export function Layout() {
     return <Link key={s.label} {...sidebarDestination(navSectionHome(s))} aria-label={s.label} title={s.label}
       aria-current={on ? "true" : undefined} data-on={on || undefined}
       onMouseEnter={() => { if (compact) setPeek(s); }} onFocus={() => { if (compact) setPeek(s); }}
+      onPointerEnter={() => { if (navSectionHome(s).startsWith("/modes")) prefetchTacticsView(queryClient); }}
       onClick={e => {
         if (e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
         if (navSectionHome(s) === "/distillation" && pathname === "/distillation") mainRef.current?.scrollTo({ top: 0 });

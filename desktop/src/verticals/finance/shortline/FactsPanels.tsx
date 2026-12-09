@@ -12,6 +12,7 @@ import { Panel } from "@/components/ui/Panel";
 import { InfoTip } from "../review/blocks/InfoTip";
 import { countColor, coverageNote, finite, hhmm, pctColor, plain, rate, ratioOf, safeArray, safeRecord, signed, strengthColor, tierOrder } from "./format";
 import type { BoardStat, ByBoard, EventLedger, FeedbackCell, FeedbackDetail, FeedbackMatrix, LedgerEvent, LossEffect, SealQuality, ThemeNode, ThemeRow, ThemeStructure, ThemeTree } from "./types";
+import { StockLink } from "@/components/StockLink";
 
 /**
  * 盘面各页的一块面板：共享层的 <Panel>（32px 标题条 + 正文），这里只把图标、口径、说明、操作摆进去。
@@ -98,7 +99,7 @@ export function Matrix({ fm }: { fm?: FeedbackMatrix }) {
               <tbody>
                 {details.map((d) => (
                   <tr key={d.code} className="border-b border-border/30 last:border-0">
-                    <td className="py-1 pr-2 font-semibold">{d.name}</td>
+                    <td className="py-1 pr-2"><StockLink code={d.code} name={d.name} /></td>
                     <td className="pr-2 text-muted-foreground">{d.code}</td>
                     <td className="pr-2 text-muted-foreground">{d.prev_tier}</td>
                     <td className={cn("pr-2 font-bold", pctColor(d.ret))}>{signed(d.ret)}</td>
@@ -268,7 +269,7 @@ export function ThemeTreeView({ t, onOpenThemes }: { t?: ThemeTree; onOpenThemes
                   )}
                   {safeArray<ThemeNode["members"][number]>(n.members).length > 0 && (
                     <span className="break-words opacity-80">
-                      {safeArray<ThemeNode["members"][number]>(n.members).map((m) => `${m.name}${m.label ?? `${m.boards}板`}`).join("、")}
+                      {safeArray<ThemeNode["members"][number]>(n.members).map((m, i) => <span key={m.code}>{i > 0 && "、"}<StockLink code={m.code} name={m.name} className="font-normal" meta={{ boards: m.boards }} />{m.label ?? `${m.boards}板`}</span>)}
                     </span>
                   )}
                 </div>
@@ -327,7 +328,7 @@ export function Themes({ ts }: { ts?: ThemeStructure }) {
             </span>
             {safeArray<ThemeRow["names"][number]>(t.names).length > 0 && (
               <span className="truncate text-micro text-2" title={safeArray<ThemeRow["names"][number]>(t.names).map((x) => `${x.name}(${x.boards}板)`).join("、")}>
-                {safeArray<ThemeRow["names"][number]>(t.names).slice(0, 3).map((x) => `${x.name}${x.boards}板`).join(" ")}
+                {safeArray<ThemeRow["names"][number]>(t.names).slice(0, 3).map((x, i) => <span key={x.code}>{i > 0 && " "}<StockLink code={x.code} name={x.name} className="font-normal text-2" meta={{ boards: x.boards }} />{x.boards}板</span>)}
               </span>
             )}
           </div>
@@ -364,7 +365,7 @@ export function Ledger({ el }: { el?: EventLedger }) {
   const Row = ({ e }: { e: LedgerEvent }) => (
     <div className="flex items-center gap-2 border-b border-border/40 py-1 text-xs last:border-0">
       <span className={cn("shrink-0 rounded px-1.5 py-0.5 text-micro font-bold", TAG_TONE[e.tag] || "bg-layer text-muted-foreground")}>{e.tag}</span>
-      <span className="font-semibold">{e.name}</span>
+      <StockLink code={e.code} name={e.name} meta={{ boards: e.boards > 0 ? e.boards : null }} />
       <span className="shrink-0 text-micro text-muted-foreground">{e.code}</span>
       {e.boards > 0 && <span className="shrink-0 text-micro text-1">{e.boards}板</span>}
       <span className={cn("shrink-0 tabular-nums", pctColor(e.ret))}>{signed(e.ret)}</span>

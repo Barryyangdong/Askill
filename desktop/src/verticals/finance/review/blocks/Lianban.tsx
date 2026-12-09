@@ -6,6 +6,7 @@ import { Panel } from "@/components/ui/Panel";
 import { useFold } from "../useFold";
 import { usePanelVariant } from "../panelVariant";
 import { BlockHead, Pending, fmt } from "./common";
+import { StockLink } from "@/components/StockLink";
 
 function LianbanRows({ short: S, lianban }: { short: ShortTerm; lianban: ShortTerm["stocks"] }) {
   return <>
@@ -20,7 +21,7 @@ function LianbanRows({ short: S, lianban }: { short: ShortTerm; lianban: ShortTe
         <tbody>
           {lianban.slice(0, 40).map((s) => (
             <tr key={s.code} className="border-b border-line">
-              <td className="whitespace-nowrap px-2 py-1.5" data-label="名称"><span className="stock-name">{s.name || s.code}</span> <span className="font-mono text-micro text-3">{s.code}</span></td>
+              <td className="whitespace-nowrap px-2 py-1.5" data-label="名称"><StockLink code={s.code} name={s.name || s.code} meta={{ boards: s.boards }} /> <span className="font-mono text-micro text-3">{s.code}</span></td>
               <td className="whitespace-nowrap px-2 py-1.5" data-label="连板"><MarketBadge kind="board" n={s.boards} /></td>
               <td className="px-2 py-1.5 font-mono text-caption text-2" data-label="首封">{s.firstSeal ?? "—"}</td>
               <td className="px-2 py-1.5 num" data-label="价格">{fmt(s.price)}</td>
@@ -74,7 +75,7 @@ export function DragonSummary({ dragon: D, page, done }: { dragon: Dragon | null
               {col.rows.map((x) => (
                 <li key={x.code} className="border-b border-line py-1.5 last:border-0">
                   <div className="flex items-center gap-2 text-body">
-                    <span className="flex-1 truncate"><span className="stock-name">{x.name || x.code}</span> <span className="font-mono text-micro text-3">{x.code}</span></span>
+                    <span className="flex-1 truncate"><StockLink code={x.code} name={x.name || x.code} /> <span className="font-mono text-micro text-3">{x.code}</span></span>
                     <Num value={x.pct} unit="%" signed colorBy="sign" className="text-caption" />
                     <Num value={x.net == null ? null : x.net / 1e8} digits={2} unit=" 亿" signed colorBy="sign" className="w-24 text-right text-caption" />
                   </div>
