@@ -516,7 +516,30 @@ def _now_sh() -> datetime:
     return datetime.now(TZ_SH)
 
 
+# 🔴 东财池子偶尔回一份缺行的名单(12-09 实测 2026-12-04 涨停池连取 12 次,3 次回 33 只、9 次回 37 只;
+#    短的那份每次都是全名单的子集)。缺行的那份要是被存成收盘定稿,这一天的涨停家数、梯队、晋级就永远少算。
+#    已收盘的日子取 _SETTLED_TRIES 次合并(按代码取并集:只会把漏掉的补回来,不会凭空多出票);
+#    盘中只取一次(盯盘几秒一轮,取三次会被限速;少的那几只下一轮就回来了)。
+_SETTLED_TRIES = 3
+_SETTLED_AFTER = "15:05"
+
+
+def _settled_day(date: str) -> bool:
+    now = _now_sh()
+    want, today = str(date).replace("-", ""), now.strftime("%Y%m%d")
+    return want < today or (want == today and now.strftime("%H:%M") >= _SETTLED_AFTER)
+
+
 def _em_zt_api(endpoint: str, sort: str, date: str) -> list[dict]:
+    if not _settled_day(date):
+        return _em_zt_api_once(endpoint, sort, date)
+    merged: list = []
+    for _ in range(_SETTLED_TRIES):
+        merged.extend(_em_zt_api_once(endpoint, sort, date))
+    return _dedupe_pool(merged)
+
+
+def _em_zt_api_once(endpoint: str, sort: str, date: str) -> list[dict]:
     # 🔴 开盘前上游什么时候把 qdate 切到今天没实测过:要是先切日期、池子还没清,下面的 qdate 核对拦不住昨天的池子。
     #    09:25 之前当天的池子必然是空的,直接报还没开盘(请求也不发)。
     now = _now_sh()

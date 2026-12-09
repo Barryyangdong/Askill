@@ -90,3 +90,27 @@ def test_yesterday_pool_seal_time_is_named_last_seal(monkeypatch):
     zt = [{"code": "600001", "name": "乙", "industry": "", "zt_stat": "", "first_seal": "09:31:00", "pct": 10.0}]
     r = MP.em_zt_pools(zt, _ctx(symbol="MARKET", market="CN", source="eastmoney", ep={"id": "em_zt_pool"}, args={"date": "20261009"}))
     assert any("首封 09:31:00" in e.get("note", "") for e in r["evidence"] if e.get("record_key") == "600001")
+
+
+def test_settled_day_merges_several_reads_so_a_short_reply_is_not_kept(monkeypatch):
+    """东财偶尔回缺行的名单(12-09 实测 12-04 涨停池 12 次里 3 次 33 只、9 次 37 只,短的是子集)。
+    收盘后的日子取三次按代码合并;盘中只取一次(不加倍压上游)。"""
+    full = [{"c": f"60000{i}", "n": f"票{i}", "lbt": 100000 + i} for i in range(5)]
+    replies = [full[:3], full, full[1:]]
+    calls: list = []
+
+    def fake(url, params=None, **k):
+        calls.append(params["date"])
+        return {"rc": 0, "data": {"qdate": 20261209, "pool": replies[(len(calls) - 1) % len(replies)]}}
+
+    monkeypatch.setattr(em, "em_json", fake)
+    monkeypatch.setattr(em, "_now_sh", lambda: datetime(2026, 12, 9, 14, 0, tzinfo=TZ_SH))
+    assert len(em._em_zt_api("getTopicZTPool", "fbt:asc", "20261204")) == 5, "往日:三次合并,缺的补回来"
+    assert len(calls) == 3
+    calls.clear()
+    assert len(em._em_zt_api("getTopicZTPool", "fbt:asc", "20261209")) == 3, "今天盘中:只取一次"
+    assert len(calls) == 1
+    calls.clear()
+    monkeypatch.setattr(em, "_now_sh", lambda: datetime(2026, 12, 9, 15, 10, tzinfo=TZ_SH))
+    assert len(em._em_zt_api("getTopicZTPool", "fbt:asc", "20261209")) == 5, "今天收盘后:也合并"
+    assert len(calls) == 3
