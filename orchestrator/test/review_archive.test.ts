@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import type { ServiceContext } from "../src/service.ts";
 import { archived, daySettled, noGaps, readArchive, seriesFilledSince, writeArchive } from "../src/finance/review_archive.ts";
-import { dayArchived, dayTasks, daysToPrepare, MAX_DAY_ATTEMPTS, prepareDay, prepareOnce, PREPARE_DAYS, PREPARE_TIMEOUT_FLOOR_MS } from "../src/finance/review_prepare.ts";
+import { prepareDayInChild, prepareWindowOpen, dayArchived, dayTasks, daysToPrepare, MAX_DAY_ATTEMPTS, prepareDay, prepareOnce, PREPARE_DAYS, PREPARE_TIMEOUT_FLOOR_MS } from "../src/finance/review_prepare.ts";
 
 const signal = new AbortController().signal;
 function ctxOf(): ServiceContext {
@@ -141,4 +141,19 @@ test("补数:尽力版还有效的日子算备过了,不反复重做", async () 
   await prepareOnce(ctx, signal, deps);
   assert.equal(viewRuns, perRound, "尽力版有效期内不再做");
   assert.equal(dayArchived(ctx, "2026-12-08"), false, "但不算齐");
+});
+
+test("补数时段:盘中、午休前后和收盘那一阵(15:00–15:45)都不补,收盘取数忙完再来", () => {
+  for (const hm of ["10:00", "13:30", "15:00", "15:30", "15:44"]) assert.equal(prepareWindowOpen(hm), false, hm);
+  for (const hm of ["08:00", "15:45", "20:00", "23:30"]) assert.equal(prepareWindowOpen(hm), true, hm);
+});
+
+test("补数子进程:真拉起来跑完退出;叫停就停", async () => {
+  const ctx = ctxOf();
+  // 参数不对:子进程自己退出(1),算没备齐
+  assert.equal(await prepareDayInChild(ctx, "不是日期", signal), false);
+  const ac = new AbortController();
+  const run = prepareDayInChild(ctx, "2026-12-08", ac.signal);
+  ac.abort();
+  assert.equal(await run, false, "叫停:子进程被终止,算没备齐");
 });
