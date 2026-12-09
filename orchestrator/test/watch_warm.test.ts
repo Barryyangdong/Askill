@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+import "../src/finance/register.ts";
+import "../src/finance/register_tasks.ts";
+import type { ServiceContext } from "../src/service.ts";
+import { runView, runViewAction } from "../src/views.ts";
+import { clockOf } from "../src/finance/shortline/intraday.ts";
+import { configFile } from "../src/finance/shortline/watch_config.ts";
+import { resetMonitorState, warmOwnerFile, warmViewFile, marketDrivenElsewhere } from "../src/finance/shortline/monitor_state.ts";
+import { servedBoard, servedThemes, warmDelay, warmOnce, WARM_CLOSED_DAY_MS, WARM_IDLE_MS, WARM_LUNCH_MS, WARM_MAX_AGE_MS, WARM_SESSION_MS, WARM_PENDING_MS } from "../src/finance/shortline/watch_warm.ts";
+import type { WatchBoardView } from "../src/finance/shortline/watch_board.ts";
+import type { ThemesOpts, WatchThemesView } from "../src/finance/shortline/watch_themes.ts";
+
+const signal = new AbortController().signal;
+const today = () => clockOf(new Date()).day;
+
+function roots() {
+  const market = fs.mkdtempSync(path.join(os.tmpdir(), "vra-warm-"));
+  const worker: ServiceContext = { repoRoot: process.cwd(), dataRoot: market, python: "/nonexistent/python-for-test", node: process.execPath };
+  // 本机 API 进程和后台进程用同一个数据目录
+  const user: ServiceContext = { ...worker };
+  return { market, worker, user };
+}
+
+const board = (extra: Partial<WatchBoardView> & { mark?: number } = {}) => ({ date: today(), clock: "10:00:00", phase: "morning", trading_day: true, quote_day: today(), session: true, poll_ms: 15000, mark: 1, ...extra }) as unknown as WatchBoardView;
+const block = (v: string) => ({ data: { v }, reason: null, as_of: "10:00:00", stale: false });
+const themes = (extra: Partial<WatchThemesView> = {}) => ({
+  date: today(), clock: "10:00:00", phase: "morning", trading_day: true, quote_day: today(), session: true, poll_ms: 15000, updating: false,
+  universe: {}, themes: block("t"), flow: block("f"), ladder: block("l"), dragon: block("d"), vane: block("v"), gate: block("g"), auction: block("a"), source: "test", ...extra,
+}) as unknown as WatchThemesView;
+
+async function holdInOtherProcess(file: string): Promise<ChildProcess> {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const child = spawn(process.execPath, ["-e", `const {DatabaseSync}=require("node:sqlite");const db=new DatabaseSync(${JSON.stringify(file)});db.exec("PRAGMA busy_timeout=0; BEGIN IMMEDIATE");console.log("held");setInterval(()=>{},1e6);`], { stdio: ["ignore", "pipe", "inherit"] });
+  await new Promise<void>((resolve, reject) => {
+    child.stdout!.once("data", () => resolve());
+    child.once("exit", (code) => reject(new Error(`holder exited ${code}`)));
+  });
+  return child;
+}
+async function kill(child: ChildProcess) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise<void>((resolve) => { child.once("exit", () => resolve()); child.kill("SIGKILL"); });
+}
+
+test("常备节奏:盘中 5 秒、午休 30 秒、开盘前和收盘后 1 分钟、休市日 10 分钟", () => {
+  assert.equal(warmDelay("morning", true), WARM_SESSION_MS);
+  assert.equal(warmDelay("auction", null), WARM_SESSION_MS);
+  assert.equal(warmDelay("closing_auction", true), WARM_SESSION_MS);
+  assert.equal(warmDelay("lunch", true), WARM_LUNCH_MS);
+  assert.equal(warmDelay("pre_open", true), WARM_IDLE_MS);
+  assert.equal(warmDelay("closed", true), WARM_IDLE_MS);
+  assert.equal(warmDelay("morning", false), WARM_CLOSED_DAY_MS);
+  assert.equal(warmDelay("weekend", null), WARM_CLOSED_DAY_MS);
+});
+
+test("推一轮:写下盘中面板和题材面板;读数没变(只有时刻变了)不重写", async () => {
+  const { market, worker } = roots();
+  let ticks = 0, n = 0;
+  const deps = {
+    board: async () => board({ clock: `10:00:0${n}` }),
+    themes: async () => themes({ clock: `10:00:0${n}` }),
+    tick: async () => { ticks++; },
+    clock: () => new Date(`${today()}T10:00:00+08:00`),
+  };
+  await warmOnce(worker, signal, deps);
+  const f = warmViewFile(market, "board");
+  const first = JSON.parse(fs.readFileSync(f, "utf8"));
+  assert.equal(first.view.mark, 1);
+  assert.equal(typeof first.cfg, "string");
+  assert.equal((fs.statSync(f).mode & 0o777).toString(8), "600");
+  assert.ok(fs.existsSync(warmViewFile(market, "themes")));
+  n = 1;
+  await warmOnce(worker, signal, deps);
+  assert.equal(JSON.parse(fs.readFileSync(f, "utf8")).at, first.at, "只有时刻变了:不重写");
+  await warmOnce(worker, signal, { ...deps, board: async () => board({ mark: 2 }) });
+  assert.equal(JSON.parse(fs.readFileSync(f, "utf8")).view.mark, 2, "读数变了:重写");
+  assert.equal(ticks, 3, "盘中顺带扫全市场");
+  // 休市日不扫全市场,10 分钟一轮
+  const next = await warmOnce(worker, signal, { ...deps, board: async () => board({ trading_day: false }) });
+  assert.equal(next, WARM_CLOSED_DAY_MS);
+  assert.equal(ticks, 3);
+});
+
+test("刚重启那一轮各块都「正在取」:不盖掉上次写好的读数,2 秒后再看;取到了照常节拍", async () => {
+  const { market, worker } = roots();
+  const pending = { data: null, reason: "正在取", as_of: null, stale: false };
+  const deps = { tick: async () => {}, themes: async () => themes(), clock: () => new Date(`${today()}T10:00:00+08:00`) };
+  await warmOnce(worker, signal, { ...deps, board: async () => board({ breadth: block("old"), ranks: block("r") } as never) });
+  // 模拟重启:内存里写过的记录不在了,文件还在
+  const next = await warmOnce(worker, signal, { ...deps, board: async () => board({ breadth: pending, ranks: block("r2") } as never) });
+  const v = JSON.parse(fs.readFileSync(warmViewFile(market, "board"), "utf8")).view;
+  assert.deepEqual(v.breadth.data, { v: "old" }, "正在取的块留旧读数");
+  assert.deepEqual(v.ranks.data, { v: "r2" }, "取到的块照常换新");
+  assert.equal(next, WARM_PENDING_MS);
+  // 换了一天:旧读数不能留
+  const tomorrow = board({ date: "2099-01-01", breadth: pending } as never);
+  await warmOnce(worker, signal, { ...deps, board: async () => tomorrow });
+  assert.equal(JSON.parse(fs.readFileSync(warmViewFile(market, "board"), "utf8")).view.breadth.data, null);
+  const done = await warmOnce(worker, signal, { ...deps, board: async () => board({ breadth: block("new") } as never) });
+  assert.equal(done, WARM_SESSION_MS);
+});
+
+test("API 进程:常备不在别的进程时照常现算;在别的进程时直接回文件、按要的分块裁剪;口径不同、停更、换日都退回现算", async () => {
+  resetMonitorState();
+  const { market, worker, user } = roots();
+  await warmOnce(worker, signal, { board: async () => board(), themes: async () => themes(), tick: async () => {}, clock: () => new Date() });
+  assert.equal(servedBoard(user), null, "没有别的进程常备:不回文件");
+  const holder = await holdInOtherProcess(warmOwnerFile(market));
+  try {
+    resetMonitorState();
+    assert.equal(marketDrivenElsewhere(market), true);
+    assert.equal((servedBoard(user) as unknown as { mark: number }).mark, 1);
+    const all = servedThemes(user, {})!;
+    assert.deepEqual(all.flow, block("f"));
+    const two = servedThemes(user, { parts: ["vane", "themes"] })!;
+    assert.deepEqual([two.themes, two.vane, two.flow, two.gate, two.auction], [block("t"), block("v"), null, null, null]);
+    assert.equal(servedThemes(user, { parts: ["themes", "vane"] }), two, "同一份文件、同样的分块:同一个对象");
+    assert.equal(servedThemes(user, { flow_source: "eastmoney" }), null, "指定数据源:现算");
+    assert.notEqual(servedThemes(user, { flow_source: "auto" }), null);
+    // 二级题材:默认给最热的 300 个,0 = 全部,别的条数照裁
+    const f0 = warmViewFile(market, "themes");
+    const raw0 = JSON.parse(fs.readFileSync(f0, "utf8"));
+    const l2 = Array.from({ length: 320 }, (_, i) => ({ code: `T${i}` }));
+    fs.writeFileSync(f0, JSON.stringify({ ...raw0, view: { ...raw0.view, themes: { ...block("t"), data: { level1: [], level2: l2, truncated: false } } } }));
+    const lvl = (o: ThemesOpts) => (servedThemes(user, o)!.themes!.data as unknown as { level2: unknown[]; truncated: boolean });
+    assert.deepEqual([lvl({}).level2.length, lvl({}).truncated], [300, true]);
+    assert.deepEqual([lvl({ themes_limit: 0 }).level2.length, lvl({ themes_limit: 0 }).truncated], [320, false]);
+    assert.equal(lvl({ themes_limit: 50 }).level2.length, 50);
+    fs.writeFileSync(f0, JSON.stringify(raw0));
+
+    // 经页面请求的入口:一次也不现取(python 不存在,现取就会失败)
+    const viaPage = await runViewAction(user, "shortline_watch_themes", { action: "poll", parts: ["ladder"] }, signal) as WatchThemesView;
+    assert.deepEqual([viaPage.ladder, viaPage.themes], [block("l"), null]);
+    assert.equal(((await runView(user, "shortline_watch_board", {}, signal)) as unknown as { mark: number }).mark, 1);
+
+    // 用户改过盯盘规则:题材口径不同,退回现算;盘中面板不受影响
+    fs.mkdirSync(path.dirname(configFile(user.dataRoot)), { recursive: true });
+    fs.writeFileSync(configFile(user.dataRoot), JSON.stringify({ universe: { concept_min_members: 6 } }));
+    assert.equal(servedThemes(user, {}), null);
+    assert.notEqual(servedBoard(user), null);
+    fs.rmSync(configFile(user.dataRoot));
+
+    // 停更太久(后台进程停了)
+    const f = warmViewFile(market, "board");
+    const raw = JSON.parse(fs.readFileSync(f, "utf8"));
+    fs.writeFileSync(f, JSON.stringify({ ...raw, at: Date.now() - WARM_MAX_AGE_MS - 1000 }));
+    assert.equal(servedBoard(user), null);
+    // 换了日子
+    fs.writeFileSync(f, JSON.stringify({ ...raw, view: { ...raw.view, date: "2020-01-02" } }));
+    assert.equal(servedBoard(user), null);
+    // 坏文件
+    fs.writeFileSync(f, "{");
+    assert.equal(servedBoard(user), null);
+  } finally {
+    await kill(holder);
+    resetMonitorState();
+  }
+});
+
+test("常备只在独立的后台进程里起:单进程形态(直接跑 API、测试)不起,照旧由页面带动", async () => {
+  const { registerBackgroundService, registeredBackgroundServices, startBackgroundServices } = await import("../src/background_services.ts");
+  const { warmIsLocal } = await import("../src/finance/shortline/monitor_state.ts");
+  assert.ok(registeredBackgroundServices().includes("finance-watch-warm"));
+  let starts = 0;
+  registerBackgroundService("warm-only-probe", () => { starts++; return () => {}; }, { workerOnly: true });
+  const ctx = roots().worker;
+  const stop = startBackgroundServices(ctx);
+  try {
+    assert.equal(starts, 0, "只在后台进程起的服务:单进程不起");
+    assert.equal(warmIsLocal(ctx.dataRoot), false, "常备没在本进程起");
+  } finally { stop(); }
+});

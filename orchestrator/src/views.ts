@@ -17,6 +17,12 @@ export interface ViewDef {
   maxActionBytes?: number;
   run(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal): Promise<unknown>;
   act?(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
+  /**
+   * 可选:这一屏的内容「变没变」的廉价指纹(读个文件的修改时间之类,不能取数、不能算)。
+   * 有它的视图可以经 `GET /view-stream?ids=…` 让页面在内容变了的那一刻收到通知、再来取,不必一直轮询;
+   * 返回 null = 此刻推不了(页面照常轮询)。
+   */
+  stamp?(ctx: ServiceContext): string | null;
 }
 
 const views = new Map<string, ViewDef>();
@@ -48,4 +54,14 @@ export async function runViewAction(ctx: ServiceContext, id: string, body: Recor
   if (!v) throw new ServiceError("not_found", `没有这个视图:${id}`);
   if (!v.act) throw new ServiceError("bad_request", `视图「${v.label}」没有写动作`);
   return v.act(ctx, body, signal);
+}
+
+/** 能推变更通知的视图 */
+export function viewStreamable(id: string): boolean {
+  return typeof views.get(id)?.stamp === "function";
+}
+
+/** 视图此刻的内容指纹(没有、出错都是 null) */
+export function viewStamp(ctx: ServiceContext, id: string): string | null {
+  try { return views.get(id)?.stamp?.(ctx) ?? null; } catch { return null; }
 }

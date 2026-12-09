@@ -11,11 +11,16 @@
  */
 import type { ServiceContext } from "./service.ts";
 
-const services = new Map<string, (ctx:ServiceContext)=>()=>void>();
-export function registerBackgroundService(id:string, start:(ctx:ServiceContext)=>()=>void) { services.set(id,start); }
+interface ServiceDef { start:(ctx:ServiceContext)=>()=>void; workerOnly:boolean }
+const services = new Map<string, ServiceDef>();
+/**
+ * 登记一个后台服务。`workerOnly`:只在独立的后台进程(worker.ts)里跑 —— 单进程形态(直接运行 api.ts、测试)不起,
+ * 那里照旧由页面请求带动;用于「替所有页面提前把数备好」这类只在双进程下才有意义、单进程里会和请求抢活的服务。
+ */
+export function registerBackgroundService(id:string, start:(ctx:ServiceContext)=>()=>void, opts:{ workerOnly?: boolean } = {}) { services.set(id,{ start, workerOnly: opts.workerOnly===true }); }
 export function registeredBackgroundServices(): string[] { return [...services.keys()]; }
-export function startBackgroundServices(ctx:ServiceContext) {
-  const stops = [...services.values()].map(start=>start(ctx));
+export function startBackgroundServices(ctx:ServiceContext, opts:{ inWorker?: boolean } = {}) {
+  const stops = [...services.values()].filter(s=>opts.inWorker===true || !s.workerOnly).map(s=>s.start(ctx));
   return () => {
     const errors: unknown[] = [];
     for (const stop of stops) { try { stop(); } catch (error) { errors.push(error); } }

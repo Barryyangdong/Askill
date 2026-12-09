@@ -4,11 +4,13 @@
  * 持仓管理读数（shortline_watch_positions，只在本机），自选题材（shortline_watch_picks）。
  * 多久再问听后端的 poll_ms；页面切走时停。后端各块按自己的间隔取数，这里问得再勤也不会多打源站。
  */
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
+import { PUSHED_FALLBACK_MS, subscribeView, usePushed } from "@/lib/viewStream";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { create } from "zustand";
 import { ApiError, callBackend } from "@/lib/backend";
 import { queryKeys } from "@/lib/query/keys";
+import { lastSeen } from "@/lib/query/lastSeen";
 import { storageGet, storageSet } from "@/lib/storage";
 import { cleanReason } from "../api";
 import type { FlowSource, PicksView, PositionsView, StockDetail, StocksView, ThemeDetail, ThemePick, ThemesPart, WatchThemesView } from "../watchTypes";
@@ -33,19 +35,32 @@ export const useFlowSource = create<{ source: FlowSource; set: (s: FlowSource) =
 
 /**
  * 题材读数的轮询。parts = 屏上面板用到的那几块（少算少传）；allThemes = 全部题材面板在屏上时把二级题材全给（默认只给最热的 300 个）。
- * parts 为空就不问。
+ * parts 为空就不问。和盘中面板一样：有变更推送时马上取、轮询放慢成兜底；打开时先摆出浏览器记住的上一次。
  */
 export function useWatchThemes(enabled: boolean, parts: readonly ThemesPart[], allThemes = false): WatchThemes {
   const source = useFlowSource(s => s.source);
   const list = ALL_PARTS.filter(p => parts.includes(p));
+  const queryKey = queryKeys.market.watch("themes", list.join(","), source, allThemes);
+  // 上一次看到的这几块：打开时先摆出来（lastSeen.ts）
+  const remembered = useMemo(() => lastSeen<WatchThemesView>(queryKey), [list.join(","), source, allThemes]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 后台算好新的一轮时后端推通知，马上取；有推送时轮询只当兜底（viewStream.ts）
+  const pushedNow = usePushed("shortline_watch_themes");
+  const on = enabled && list.length > 0;
   const read = useQuery({
-    queryKey: queryKeys.market.watch("themes", list.join(","), source, allThemes),
-    enabled: enabled && list.length > 0,
-    queryFn: ({ signal }) => post<WatchThemesView>(THEMES_PATH, { action: "poll", parts: list, flow_source: source, ...(allThemes ? { themes_limit: 0 } : {}) }, signal),
+    queryKey,
+    enabled: on,
+    queryFn: async ({ signal }) => {
+      const v = await post<WatchThemesView>(THEMES_PATH, { action: "poll", parts: list, flow_source: source, ...(allThemes ? { themes_limit: 0 } : {}) }, signal);
+      remembered.save(v);
+      return v;
+    },
+    ...remembered.initial(),
     staleTime: 0, retry: false, placeholderData: keepPreviousData,
     refetchOnWindowFocus: true, refetchIntervalInBackground: false,
-    refetchInterval: query => (query.state.status === "error" ? 30_000 : Math.max(2_000, query.state.data?.poll_ms ?? 15_000)),
+    refetchInterval: query => (query.state.status === "error" ? 30_000 : pushedNow ? PUSHED_FALLBACK_MS : Math.max(2_000, query.state.data?.poll_ms ?? 15_000)),
   });
+  const { refetch } = read;
+  useEffect(() => (on ? subscribeView("shortline_watch_themes", () => { void refetch({ cancelRefetch: false }); }) : undefined), [on, refetch]);
   const view = read.data ?? null, error = read.isError ? why(read.error) : null;
   return useMemo(() => ({ view, error }), [view, error]);
 }

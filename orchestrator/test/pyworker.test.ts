@@ -192,6 +192,30 @@ test("pyworker:处理满 N 个请求后退役换新进程;空闲超时也退役"
   } finally { await p.close(); }
 });
 
+test("pyworker:keepWarm —— 先起好、空闲不退到这个数以下、退役后补上;多出来的照常空闲退役", async () => {
+  const { p } = pool({ size: 2, keepWarm: 1, idleMs: 100, maxRequestsPerWorker: 1 });
+  try {
+    p.warm();
+    const until = async (cond: () => boolean) => { const end = Date.now() + 5_000; while (!cond()) { if (Date.now() > end) throw new Error("等不到"); await new Promise(r => setTimeout(r, 20)); } };
+    await until(() => p.stats.workers === 1 && p.stats.busy === 0 && p.stats.spawned === 1);
+    await new Promise(r => setTimeout(r, 300));
+    assert.equal(p.stats.workers, 1, "空闲超时也留着一个");
+    assert.equal(p.stats.spawned, 1);
+    // 处理满就退役,退役后补上一个
+    await p.call({ op: "echo" }, { timeoutMs: 5_000 });
+    await until(() => p.stats.spawned === 2 && p.stats.workers === 1);
+    // 同时来两个:起到 2 个,之后多出来的那个空闲退役,剩一个
+    const big = pool({ size: 2, keepWarm: 1, idleMs: 100 });
+    try {
+      await Promise.all([big.p.call({ op: "echo" }, { timeoutMs: 5_000 }), big.p.call({ op: "echo" }, { timeoutMs: 5_000 })]);
+      assert.equal(big.p.stats.workers, 2);
+      await until(() => big.p.stats.workers === 1);
+      await new Promise(r => setTimeout(r, 300));
+      assert.equal(big.p.stats.workers, 1);
+    } finally { await big.p.close(); }
+  } finally { await p.close(); }
+});
+
 test("pyworker:应答编号对不上 / 应答过大 → 杀掉该进程并报错", async () => {
   const { p } = pool({ maxLineBytes: 1024 });
   try {

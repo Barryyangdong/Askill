@@ -38,7 +38,7 @@ export interface RunningWorker {
 export function startWorker(ctx: ServiceContext, deps: WorkerDeps = {}): RunningWorker {
   const env = deps.env ?? process.env;
   const log = deps.log ?? ((line: string) => console.error(line));
-  const stopServices = (deps.startServices ?? startBackgroundServices)(ctx);
+  const stopServices = (deps.startServices ?? ((c: ServiceContext) => startBackgroundServices(c, { inWorker: true })))(ctx);
   const stopScheduler = env.VRA_SCHEDULER === "off" ? () => undefined : (deps.startScheduler ?? startScheduler)(ctx);
   let stopped: Promise<void> | null = null;
   return {

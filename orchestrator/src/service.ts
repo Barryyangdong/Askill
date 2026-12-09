@@ -1,4 +1,5 @@
 import {beginProgress} from "./guided_progress.ts";
+import { backgroundInSeparateProcess } from "./background_services.ts";
 import { recordSource } from "./source_health.ts";
 import { cachedRunRow, forgetRun } from "./run_index.ts";
 import { PyWorkerError, PyWorkerPool, type PyWorkerReply, type PyWorkerStats } from "./pyworker.ts";
@@ -516,11 +517,18 @@ function fetchPool(ctx: ServiceContext, scriptsDir: string): PyWorkerPool | null
     pool = new PyWorkerPool({
       command: ctx.python, args: [path.join(scriptsDir, "fetch_endpoint.py"), "--serve"], cwd: ctx.repoRoot,
       env: () => fetchEnv({}), size,
+      // 双进程形态(启动器拉起的常驻服务)一直备着一个:隔了很久才来的第一个请求也不用等 Python 启动
+      keepWarm: backgroundInSeparateProcess() ? 1 : 0,
       log: (line) => console.error(line), redact: (s) => redact(s, 300),
     });
     fetchPools.set(key, pool);
   }
   return pool;
+}
+
+/** 服务刚起来就把常驻取数进程起好(双进程形态下才会一直备着,见 keepWarm) */
+export function warmFetchPool(ctx: ServiceContext): void {
+  fetchPool(ctx, path.join(ctx.repoRoot, ".agents", "skills", "data-access", "scripts"))?.warm();
 }
 
 /** 关掉所有常驻取数进程(API 进程退出、测试收尾用) */

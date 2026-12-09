@@ -22,7 +22,7 @@ import { failedNote, pool, rowsOf } from "../schedule.ts";
 import { roundTo } from "./history.ts";
 import { clockOf, fetchTodayCalendar } from "./intraday.ts";
 import { marketQuotes, marketScanMeta, tickMarket, type MarketQuote } from "./market_scan.ts";
-import { monitorLoopElsewhere } from "./monitor_state.ts";
+import { marketDrivenElsewhere } from "./monitor_state.ts";
 import { phaseOf, wquotesOf, type Phase, type WQuote } from "./watch.ts";
 
 export const BREADTH_EVERY_MS = 30_000;
@@ -622,7 +622,7 @@ function ranksBlock(ctx: ServiceContext, st: State, env: { quoteDay: string | nu
   const todays = scan.completed_at ? scan.quotes.filter((q) => q.quote_time.startsWith(ymd)).length : 0;
   const completed = scan.completed_at ? Date.parse(scan.completed_at) : 0;
   // 页面开着、别的进程没在扫时，由页面带动扫一轮：交易时段跟 30 秒节拍，其余时段只在没有这一天的报价时补一轮（10 分钟内不重复要）
-  if (env.drive && !monitorLoopElsewhere(ctx.dataRoot)) {
+  if (env.drive && !marketDrivenElsewhere(ctx.dataRoot)) {
     const due = env.session ? env.nowMs - completed >= 30_000 : todays < 1000 && env.nowMs - st.scanAskedAt >= IDLE_EVERY_MS;
     if (due) { st.scanAskedAt = env.nowMs; deps.tick(ctx); }
   }

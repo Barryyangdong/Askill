@@ -1,10 +1,10 @@
 /** 定时提醒、垂类视图、用户自有台账与防篡改登记簿 */
 import type { Hono } from "hono";
 import { notifyAction, notifyOverview } from "../notify.ts";
-import { runView, runViewAction, viewActionBodyLimit } from "../views.ts";
+import { runView, runViewAction, viewActionBodyLimit, viewStamp, viewStreamable } from "../views.ts";
 import { assertGenericLedgerWrite, auditCheckHead, auditRegister, auditVerify, ledgerKinds, ledgerLabels, ledgerList, ledgerRemove, ledgerSnapshot, ledgerUpsert } from "../service.ts";
 import { isRemoteRequest } from "../request_origin.ts";
-import { abortable, jsonBody, on, queryOf, reply, type ApiEnv, type Step } from "../http/router.ts";
+import { abortable, handled, jsonBody, on, queryOf, reply, type ApiEnv, type Step } from "../http/router.ts";
 import type { RouteDeps } from "./deps.ts";
 
 export function notifyRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
@@ -15,6 +15,10 @@ export function notifyRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
   on(app, "POST", "/notify/:group/:action", jsonBody(), act);
 }
 
+const STREAM_MAX_IDS = 8;
+const STREAM_CHECK_MS = 1_000;
+const STREAM_PING_MS = 25_000;
+
 export function viewRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
   // 比赛浏览器和定时同步只许本机管(任何方法、任何子路径)
   app.use("/view/player_sync/*", async (c, next) => {
@@ -24,6 +28,31 @@ export function viewRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
     await next();
   });
   on(app, "GET", "/view/:name", abortable(), async (c) => reply(c, 200, await runView(ctx, c.var.parts[1]!, queryOf(c), c.var.signal)));
+  // 变更通知(Server-Sent Events):页面订阅几个视图,内容一变就收到 {id, stamp},再去取那一屏(只推通知、不推内容)
+  on(app, "GET", "/view-stream", (c) => {
+    const ids = [...new Set((queryOf(c).ids ?? "").split(",").filter(Boolean))];
+    if (!ids.length || ids.length > STREAM_MAX_IDS || !ids.every(viewStreamable)) {
+      return reply(c, 400, { error: "bad_query", message: `ids 要写 1–${STREAM_MAX_IDS} 个能推变更的视图名,逗号分隔` });
+    }
+    const req = c.env.incoming, res = c.env.outgoing;
+    res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no", connection: "keep-alive" });
+    const last = new Map(ids.map((id) => [id, viewStamp(ctx, id)] as const));
+    // 先告诉页面哪些此刻推得了(null 的照常轮询);断线后浏览器 3 秒自动重连
+    res.write(`retry: 3000\nevent: ready\ndata: ${JSON.stringify(Object.fromEntries(last))}\n\n`);
+    const check = setInterval(() => {
+      for (const id of ids) {
+        const stamp = viewStamp(ctx, id);
+        if (stamp === last.get(id)) continue;
+        last.set(id, stamp);
+        res.write(`data: ${JSON.stringify({ id, stamp })}\n\n`);
+      }
+    }, STREAM_CHECK_MS);
+    // 代理和浏览器空闲太久会掐断连接:隔一会儿写一行注释
+    const ping = setInterval(() => res.write(": ping\n\n"), STREAM_PING_MS);
+    const stop = () => { clearInterval(check); clearInterval(ping); };
+    req.once("close", stop); res.once("close", stop);
+    return handled();
+  });
   on(app, "POST", "/view/:name", jsonBody({ limit: (c) => viewActionBodyLimit(c.var.parts[1]!) }), abortable(), async (c) =>
     reply(c, 200, await runViewAction(ctx, c.var.parts[1]!, c.var.body, c.var.signal)));
 }

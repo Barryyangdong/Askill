@@ -86,5 +86,39 @@ export function monitorLoopElsewhere(dataRoot: string, now = Date.now()): boolea
   return value;
 }
 
+// ---------------------------------------------------------------- 盯盘读数常备(watch_warm.ts)
+
+/** 常备取数所在进程持有的内核锁:和监测循环分开,监测关着也照常备着全市场读数 */
+export const warmOwnerFile = (marketRoot: string) => path.join(marketRoot, "watch-warm.owner");
+/** 常备取数写下的盯盘读数(全市场一份,所有页面共用) */
+export const warmViewFile = (marketRoot: string, name: "board" | "themes") => path.join(marketRoot, "shortline", "watch-views", `${name}.json`);
+
+const localWarm = new Set<string>();
+export function markLocalWarm(marketRoot: string, on: boolean): void {
+  if (on) localWarm.add(path.resolve(marketRoot)); else localWarm.delete(path.resolve(marketRoot));
+}
+export function warmIsLocal(marketRoot: string): boolean { return localWarm.has(path.resolve(marketRoot)); }
+
+const warmCache = new Map<string, { at: number; value: boolean }>();
+/**
+ * 常备取数在**另一个**进程(后台进程)里跑:本进程(本机 API)的盯盘请求不自己取数、不自己算,
+ * 直接回它写下的文件。探测结果缓存 2 秒。
+ */
+export function warmElsewhere(marketRoot: string, now = Date.now()): boolean {
+  if (warmIsLocal(marketRoot)) return false;
+  const key = path.resolve(marketRoot);
+  const hit = warmCache.get(key);
+  if (hit && now - hit.at >= 0 && now - hit.at < 2_000) return hit.value;
+  let value = false;
+  try { value = ownershipHeld(warmOwnerFile(marketRoot)); } catch { value = false; }
+  warmCache.set(key, { at: now, value });
+  return value;
+}
+
+/** 全市场读数由别的进程推(监测循环或常备取数):本进程不推题材、不扫全市场、不写共用文件 */
+export function marketDrivenElsewhere(marketRoot: string, now = Date.now()): boolean {
+  return monitorLoopElsewhere(marketRoot, now) || warmElsewhere(marketRoot, now);
+}
+
 /** 测试用 */
-export function resetMonitorState(): void { localLoops.clear(); elsewhereCache.clear(); }
+export function resetMonitorState(): void { localLoops.clear(); elsewhereCache.clear(); localWarm.clear(); warmCache.clear(); }
