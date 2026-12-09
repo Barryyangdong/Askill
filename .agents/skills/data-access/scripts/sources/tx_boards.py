@@ -288,14 +288,18 @@ def board_series(codes: Any, parts: Any = None, count: int = 120) -> dict:
         raise ValueError("count 须在 2..640")
     loaders = {"minute": _minute, "fund": _fund, "kline": lambda c: _kline(c, count)}
     boards = []
+    first = True
     for code in dict.fromkeys(codes):
         b: dict = {"code": code, "errors": {}}
         for p in dict.fromkeys(want):
+            # 两次请求之间才隔一下;最后一次之后不等 —— 个股抽屉只取一只,收尾那一下白白多等
+            if not first:
+                time.sleep(_GAP_SEC)
+            first = False
             try:
                 b[p] = loaders[p](code)
             except Exception as e:  # noqa: BLE001
                 b["errors"][p] = f"{type(e).__name__}: {str(e)[:120]}"
-            time.sleep(_GAP_SEC)
         boards.append(b)
     if all(len(b["errors"]) == len(set(want)) for b in boards):
         raise ValueError(f"板块序列一样都没取到:{next(iter(boards[0]['errors'].values()))}")
