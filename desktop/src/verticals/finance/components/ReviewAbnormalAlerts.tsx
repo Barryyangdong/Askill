@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { cachedQuery } from "@/lib/query/cached";
 import { queryKeys } from "@/lib/query/keys";
 import { ReviewBadge } from "./ReviewBadge";
+import { StockLink } from "@/components/StockLink";
 
 type Kind = "near" | "disclosures" | "monitor";
 type AlertRow = {
@@ -60,7 +61,7 @@ function AlertList({ kind, rows, loading, problem, filtered, solo }: {
       : loading && !problem ? <DataState loading rows={2} source="异动数据" /> : <DataState error={problem || "数据暂不可用。"} errorTitle="没取到" />) : <ul className="divide-y divide-border/45">
       {rows.map(row => <li key={row.code} className="py-2 text-xs">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <strong>{row.name}</strong><span className="font-mono text-muted-foreground">{row.code}</span>
+          <StockLink code={row.code} name={row.name} /><span className="font-mono text-muted-foreground">{row.code}</span>
           {row.market === "BJ" && <ReviewBadge>北交所</ReviewBadge>}
           {row.pct != null && <span className={cn("tabular-nums", row.pct > 0 && "text-danger", row.pct < 0 && "text-success")}>{pct(row.pct)}</span>}
           {row.topic && <ReviewBadge tone="blue">{row.topic}</ReviewBadge>}

@@ -20,6 +20,7 @@ import { GapsAndSource } from "./ViewBits";
 import type { CaptureResult, CheckItem, IntradayResult, Slot, SlotRow, Snapshot } from "./watchTypes";
 import { Notice } from "@/components/ui/Notice";
 import { DataState } from "@/components/ui/DataState";
+import { StockLink } from "@/components/StockLink";
 
 const STATE_TEXT: Record<SlotRow["state"], string> = { saved: "已存", failed: "没存成", skipped: "休市", missing: "没存到", upcoming: "待存" };
 const STATE_STYLE: Record<SlotRow["state"], string> = {
@@ -96,7 +97,7 @@ function Auction({ snap, reason, basisLabel }: { snap: Snapshot | null; reason: 
           <div className="flex flex-wrap gap-2">
             {c.top_boards.map((t) => (
               <span key={t.code} className="rounded bg-layer px-2.5 py-1 text-caption">
-                <b className="stock-name font-medium">{t.name}</b> <span className="text-3"><span className="font-mono">{t.code}</span>{t.sector ? ` · ${t.sector}` : ""}</span>
+                <StockLink code={t.code} name={t.name} /> <span className="text-3"><span className="font-mono">{t.code}</span>{t.sector ? ` · ${t.sector}` : ""}</span>
                 <b className={cn("num ml-1.5 font-medium", pctColor(t.pct))}>{signed(t.pct)}</b>
               </span>
             ))}

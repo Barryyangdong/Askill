@@ -5,6 +5,7 @@ import { Section } from "./FactsPanels";
 import { finite, pctColor, rate, safeArray, signed } from "./format";
 import type { LineageItem, WeeklyDay, WeeklyResult } from "./viewTypes";
 import { GapsAndSource } from "./ViewBits";
+import { StockLink } from "@/components/StockLink";
 
 /** 情绪复盘各分页的公共入参：只认哪一天（刷新、忙碌状态由查询层统一管） */
 export interface ViewTabProps { day: string }
@@ -128,8 +129,8 @@ export function WeeklyLineage({ r }: { r: WeeklyResult }) {
               <div key={l.code} className={cn("rounded border-l-2 bg-layer p-3",
                 dd == null ? "border-l-line-strong" : atPeak ? "border-l-up" : "border-l-down")}>
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="stock-name flex flex-wrap items-baseline gap-1.5 text-body font-semibold text-1">
-                    {l.name}
+                  <span className="flex flex-wrap items-baseline gap-1.5 text-body font-semibold text-1">
+                    <StockLink code={l.code} name={l.name} className="font-semibold" />
                     <span className="font-mono text-micro font-normal text-3">{l.code}</span>
                     {/* 只标「当前最高标」不写板数:后端按复盘日的最高标判,前几天的高标断板了板数也照样最大 */}
                     {l.is_current_top && <span className="rounded-xs bg-selected px-1.5 py-0.5 text-micro font-medium text-1">当前最高标</span>}

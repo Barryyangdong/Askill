@@ -14,6 +14,7 @@ import { promotionFunnel, type FunnelStep } from "../funnel";
 import { useFold } from "../useFold";
 import { useBoardExpanded } from "../panelVariant";
 import { InfoTip } from "./InfoTip";
+import { StockLink } from "@/components/StockLink";
 
 const CALIBER = "板数 = 东财涨停池的连板数;断板后又涨停(反包)从 1 重新数,标「N天M板」。"
   + "每层表头的「2进3 2/5」= 昨天 2 板的 5 只里今天升到 3 板的有 2 只。"
@@ -36,7 +37,7 @@ function stockTitle(s: LadderStock): string {
 function StockBadge({ s }: { s: LadderStock }) {
   return (
     <li className="ladder-chip" title={stockTitle(s)}>
-      <span className="stock-name truncate">{s.name}</span>
+      <StockLink code={s.code} name={s.name} className="truncate" meta={{ boards: s.boards, reason: s.reason || null, themes: safeArray<string>(s.tags).filter(Boolean) }} />
       <span className="num shrink-0 text-micro text-3">{hhmm(s.first_seal)}</span>
       {s.broken_times > 0 && <span className="shrink-0 text-micro text-warn">炸{s.broken_times}</span>}
       {s.rebound && <span className="shrink-0 text-micro text-warn">{s.label}</span>}
@@ -48,7 +49,7 @@ function FellBadge({ f }: { f: LadderFell }) {
   const why = `${f.name} ${f.code} · 昨天 ${f.prev_label} · 今天${f.outcome}${f.ret != null ? ` ${signed(f.ret)}` : ""}`;
   return (
     <li className="ladder-chip ladder-chip-fell" title={why} aria-label={`断板：${why}`}>
-      <span className="truncate line-through">{f.name}</span>
+      <StockLink code={f.code} name={f.name} className="truncate line-through" />
       <span className="shrink-0 text-micro">{f.outcome === "没涨停" ? signed(f.ret) : f.outcome}</span>
     </li>
   );

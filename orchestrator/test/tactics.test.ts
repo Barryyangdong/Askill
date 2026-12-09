@@ -941,3 +941,17 @@ test("规则文字的写法改了：已存版本在打开战法页时、旧报�
   await act(ctx, { action: "run_get", run_id: record.run_id });
   assert.equal(calls.filter((c) => c.action === "render").length, 2, "报告也只重渲染一次");
 }));
+
+test("战法视图连开两次只起一次 Python 读预设和目录；面板在更新时不记；有操作就重读", async () => withRoot(async (ctx) => {
+  const calls = fakePython();
+  const count = (a: string) => calls.filter((c) => c.action === a).length;
+  await tacticsView(ctx); await tacticsView(ctx);
+  assert.deepEqual([count("presets"), count("indicators"), count("panel_status")], [1, 1, 1]);
+  await act(ctx, { action: "reorder", ids: [] }).catch(() => undefined);
+  await tacticsView(ctx);
+  assert.deepEqual([count("presets"), count("indicators"), count("panel_status")], [2, 2, 2], "操作之后重读");
+
+  const busy = fakePython({ panel_status: () => ({ ok: true, result: { empty: false, first: "2026-08-20", last: "2026-12-02", days: 68, updating: { action: "update", pid: 1 } } }) });
+  await tacticsView(ctx); await tacticsView(ctx);
+  assert.equal(busy.filter((c) => c.action === "panel_status").length, 2, "面板在更新：每次都问，页面看得到进度");
+}));

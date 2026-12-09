@@ -13,6 +13,7 @@ import { cachedQuery } from "@/lib/query/cached";
 import { queryKeys } from "@/lib/query/keys";
 import { ReviewBadge } from "./ReviewBadge";
 import { signClass } from "@/components/ui/numFormat";
+import { StockLink } from "@/components/StockLink";
 
 type Balance = { buy: number | null; sell: number | null; net: number | null };
 type Seat = Balance & { name: string; seat?: string };
@@ -199,7 +200,7 @@ function DragonList({ day, trend }: PageProps & { trend: TrendState }) {
               <tbody>
                 {estimates.map((row, index) => <tr key={`${row.name}/${row.symbol}/${index}`} className="border-b border-border/40 last:border-0">
                   <td className="px-2 py-2 font-semibold">{row.name}</td>
-                  <td className="px-2 py-2">{row.stock} <span className="text-muted-foreground">{row.symbol}</span></td>
+                  <td className="px-2 py-2"><StockLink code={row.symbol} name={row.stock} /> <span className="text-muted-foreground">{row.symbol}</span></td>
                   <td className={cn("px-2 py-2 font-semibold tabular-nums", signColor(row.net))}>{amount(row.net, true)}</td>
                   <td className="px-2 py-2 tabular-nums text-muted-foreground">{row.last_date}</td>
                   <td className="px-2 py-2 tabular-nums">{row.days}</td>
@@ -229,7 +230,7 @@ function DragonList({ day, trend }: PageProps & { trend: TrendState }) {
             <tbody>
               {ranked.map((row, index) => <tr key={`${row.symbol}/${row.span}/${index}`} className="border-b border-border/40 last:border-0 hover:bg-muted/20">
                 <td className="px-2 py-2 tabular-nums text-muted-foreground">{index + 1}</td>
-                <td className="px-2 py-2"><strong>{row.name || row.symbol}</strong> <span className="text-muted-foreground">{row.symbol}</span>
+                <td className="px-2 py-2"><StockLink code={row.symbol} name={row.name || row.symbol} meta={{ reason: row.reason ?? null }} /> <span className="text-muted-foreground">{row.symbol}</span>
                   {row.span === 3 && <span className="ml-1"><ReviewBadge>3 日累计</ReviewBadge></span>}
                   {row.board === "BJ" && <span className="ml-1"><ReviewBadge>北交所</ReviewBadge></span>}
                   {row.reason && <p title={row.reason} className="mt-0.5 max-w-44 truncate text-micro text-muted-foreground">{row.reason}</p>}

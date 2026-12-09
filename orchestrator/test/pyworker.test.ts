@@ -277,3 +277,15 @@ test("pyworker:空闲的池不阻止本进程退出", async () => {
   await new Promise(r => setTimeout(r, 100));
   assert.throws(() => process.kill(pid, 0), "父进程退出时子进程也已退出");
 });
+
+test("pyworker:urgent 请求排到队首(在别的 urgent 之后),不跟在一批预取后面", async () => {
+  const { p } = pool({ size: 1 });
+  try {
+    const order: string[] = [];
+    const call = (value: string, urgent?: boolean) => p.call({ op: "echo", value }, { timeoutMs: 5_000, urgent }).then((r) => { order.push(String(env(r).echo)); });
+    const busy = p.call({ op: "sleep", ms: 150 }, { timeoutMs: 5_000 });
+    await new Promise((r) => setTimeout(r, 50));   // 唯一的进程正忙,下面的都在排队
+    await Promise.all([busy, call("pre1"), call("pre2"), call("pre3"), call("drawer1", true), call("drawer2", true)]);
+    assert.deepEqual(order, ["drawer1", "drawer2", "pre1", "pre2", "pre3"]);
+  } finally { await p.close(); }
+});

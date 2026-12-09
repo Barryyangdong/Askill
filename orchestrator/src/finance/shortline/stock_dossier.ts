@@ -441,7 +441,7 @@ export async function stockMinute(ctx: ServiceContext, query: Record<string, str
   const code = symbolOf(symbol)!;
   const base = { symbol, source: "腾讯分时" };
   try {
-    const r = await fetchEndpoint(ctx, { endpoint: "tx_board_series", args: { codes: [code], parts: ["minute", "fund"] }, consistency: { mode: "prefer_cache", max_age_ms: MINUTE_MAX_AGE_MS }, signal });
+    const r = await fetchEndpoint(ctx, { endpoint: "tx_board_series", args: { codes: [code], parts: ["minute", "fund"] }, consistency: { mode: "prefer_cache", max_age_ms: MINUTE_MAX_AGE_MS }, signal, urgent: true });
     const res = (r.envelope as { extra?: { result?: { boards?: unknown } } }).extra?.result;
     const board = usable(r.envelope) && Array.isArray(res?.boards) ? (res.boards as SeriesBoard[]).find((b) => str(b.code) === code) : undefined;
     if (!board) return { ...base, date: null, prev_close: null, points: [], gaps: [`分时没取到${failedNote(r.envelope) ? `（${failedNote(r.envelope)}）` : ""}`], fetched_at: r.fetched_at ?? null };
@@ -479,7 +479,7 @@ export async function stockDaily(ctx: ServiceContext, query: Record<string, stri
   const code = symbolOf(symbol)!;
   const base = { symbol, source: "腾讯前复权日线" };
   try {
-    const r = await fetchEndpoint(ctx, { endpoint: "tx_board_series", args: { codes: [code], parts: ["kline"], count: DAILY_BARS }, consistency: { mode: "prefer_cache", max_age_ms: DAILY_MAX_AGE_MS }, signal });
+    const r = await fetchEndpoint(ctx, { endpoint: "tx_board_series", args: { codes: [code], parts: ["kline"], count: DAILY_BARS }, consistency: { mode: "prefer_cache", max_age_ms: DAILY_MAX_AGE_MS }, signal, urgent: true });
     const res = (r.envelope as { extra?: { result?: { boards?: unknown } } }).extra?.result;
     const board = usable(r.envelope) && Array.isArray(res?.boards) ? (res.boards as SeriesBoard[]).find((b) => str(b.code) === code) : undefined;
     const bars = board ? dailyBars(board) : [];

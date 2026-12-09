@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { Caliber } from "./Caliber";
 import { finite, hhmm, pctColor, safeArray, signed, yi } from "./format";
 import type { FirstBoardResult, FirstBoardStock } from "./types";
+import { StockLink } from "@/components/StockLink";
 
 /** 问 AI 这只票为什么涨停:只给已发生的客观数据,约束照 VA 原样(不预测个股、不给参与倾向) */
 export function firstBoardPrompt(date: string, s: FirstBoardStock): string {
@@ -66,7 +67,7 @@ export function FirstBoardPanel({ fb, embedded, stockNotes }: { fb: FirstBoardRe
               {stocks.map((s) => (
                 <tr key={s.code} title={stockNotes?.get(s.code)} className="border-b border-border/30">
                   <td className="whitespace-nowrap px-2 py-1.5">
-                    <span className="font-medium">{s.name}</span> <span className="text-micro text-muted-foreground">{s.code}</span>
+                    <StockLink code={s.code} name={s.name} meta={{ boards: 1, date: fb.date }} /> <span className="text-micro text-muted-foreground">{s.code}</span>
                     {s.rebound && <span className="ml-1 rounded bg-warn/15 px-1 text-micro font-bold text-warn">反包</span>}
                   </td>
                   <td className="whitespace-nowrap px-2 py-1.5 font-mono text-3">{hhmm(s.first_seal)}</td>

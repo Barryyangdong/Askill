@@ -170,7 +170,7 @@ export function ThemeMembers(props: DetailProps & { history?: HistoryMembers }) 
                     className={cn("align-middle [&>td]:border-b [&>td]:border-line", linked && "theme-member-row cursor-pointer", expanded && "theme-member-current")}>
                     <td className="min-w-[4.3rem] px-1.5 py-1.5">
                       {linked ? <button type="button" aria-label={"打开" + label + "的个股抽屉"} aria-current={expanded ? "true" : undefined} data-member={stock.code}
-                        className="stock-name block text-left hover:underline"
+                        className="stock-name block text-left"
                         onKeyDown={e => {
                           if (isImeComposing(e) || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
                           e.preventDefault();

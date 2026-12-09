@@ -763,9 +763,26 @@ li[data-row-active] { background: hsl(var(--bg-3)); box-shadow: inset 2px 0 0 hs
 .cmdk-input, .cmdk-input:focus-visible { outline: none; box-shadow: none; background: transparent !important; border: 0 !important; }
 
 /* 全站通用小件（原在 review/review.css，任何页面都能用 <StockLink> 和 <InfoTip>） */
-/* 股票名：正文色，悬停出下划线（不再用亮蓝） */
-.stock-name { color: hsl(var(--text-1)); font-weight: 500; text-underline-offset: 2px; }
-a.stock-name:hover, button.stock-name:hover, .stock-name:is(a, button):focus-visible, tr:hover .stock-name.is-link { text-decoration: underline; }
+/*
+ * 股票名（<StockLink>）：正文色，不画下划线。
+ * 悬停 = 字底下铺一层淡底（4px 圆角，四周留 3px 气口，不挤动排版）；按下再深一点；
+ * 个股抽屉正开着的那只 = 强调色字 + 淡强调色底，所在的表格行 / 列表项也铺一层更淡的底，回到列表一眼找得到刚看的是哪只。
+ * 外层 .stock-link-wrap 用同样大小的内边距 + 负外边距给底色留出地方：放在会裁切的格子里（如盯盘表格的名字列）也不被切掉。
+ */
+.stock-name { color: hsl(var(--text-1)); font-weight: 500; }
+.stock-link-wrap { margin-inline: -3px; padding-inline: 3px; }
+.stock-link, :is(a, button).stock-name {
+  color: hsl(var(--text-1)); font-weight: 500; text-decoration: none; cursor: pointer;
+  border-radius: 4px; padding: 1px 3px; margin: -1px -3px;
+  transition: background-color .12s ease, color .12s ease;
+}
+.stock-link:hover, :is(a, button).stock-name:hover { background: hsl(var(--text-1) / .08); color: hsl(var(--text-1)); }
+.stock-link:active, :is(a, button).stock-name:active { background: hsl(var(--text-1) / .14); }
+.stock-link:focus-visible, :is(a, button).stock-name:focus-visible { outline: 2px solid hsl(var(--accent) / .7); outline-offset: 0; }
+.stock-link[aria-current="true"], :is(a, button).stock-name:is([aria-current="true"], [aria-pressed="true"]) { color: hsl(var(--accent)); background: hsl(var(--accent) / .14); }
+.stock-link[aria-current="true"]:hover, :is(a, button).stock-name:is([aria-current="true"], [aria-pressed="true"]):hover { background: hsl(var(--accent) / .2); }
+:is(tr, li):has(.stock-link[aria-current="true"]) { background-color: hsl(var(--accent) / .05); }
+@media (prefers-reduced-motion: reduce) { .stock-link, :is(a, button).stock-name { transition: none; } }
 
 /* ⓘ 悬停卡 */
 .info-tip-card {

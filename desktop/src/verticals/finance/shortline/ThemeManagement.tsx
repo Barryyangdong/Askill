@@ -196,7 +196,7 @@ export function ThemeManagement({ day, catalog, sources, onReview, onSelect, onS
               onClick={e => {
                 if (e.target instanceof Element && !e.target.closest("button, select, a, input, label")) viewStock(s.code);
               }}><td className="px-2 py-2">
-            <button type="button" aria-pressed={chartCode===s.code} className="stock-name text-left hover:underline" onClick={()=>viewStock(s.code)}>{s.name||s.code}</button>
+            <button type="button" aria-pressed={chartCode===s.code} className="stock-name text-left" onClick={()=>viewStock(s.code)}>{s.name||s.code}</button>
             {s.name&&<small className="ml-1 font-mono text-micro text-3">{s.code}</small>}</td>
             <td className="px-2 py-2 tabular-nums">{prices[s.code]?.close?.toFixed(2) ?? "—"}</td>
             {(["change","return10","return20"] as const).map(field=>{

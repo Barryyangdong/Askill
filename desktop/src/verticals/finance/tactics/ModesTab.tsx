@@ -24,6 +24,7 @@ import { ModeRules } from "./ModeRules";
 import { TrashList } from "./Trash";
 import { MODE_FOOTNOTE, bookGateEnforce, emptyMode } from "./modeModel";
 import { parseSettings } from "./settingsModel";
+import { fetchTacticsView, useSharedTacticsView } from "./tacticsViewQuery";
 
 const SETTINGS_KEY = "tactics-mode-run-settings";
 const POLL_MS = 2000;
@@ -45,7 +46,7 @@ export function selectedMode(modes: readonly ModeView[], asked: string | null): 
 type Editing = { id: string | null; version: number; initial: ModeSpec; title: string; booking: boolean };
 
 export function ModesTab() {
-  const [view, setView] = useState<TacticsView | null>(null);
+  const [view, setView, client] = useSharedTacticsView();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [params, setParams] = useSearchParams();
@@ -63,9 +64,9 @@ export function ModesTab() {
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
   const load = useCallback(async () => {
-    try { const v = await tacticsApi.view(); if (alive.current) { setView(v); setError(""); } }
+    try { const v = await fetchTacticsView(client); if (alive.current) { setView(v); setError(""); } }
     catch (e) { if (alive.current) setError(e instanceof Error ? e.message : "模式没读到"); }
-  }, []);
+  }, [client, setView]);
   useEffect(() => { void load(); }, [load]);
 
   const modes = view?.modes ?? [];

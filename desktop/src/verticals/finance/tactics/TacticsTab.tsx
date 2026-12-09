@@ -15,6 +15,7 @@ import { TacticEditor } from "./Editor";
 import { TacticLibrary, type LibraryTab, type Selection } from "./Library";
 import { emptyTactic } from "./editorModel";
 import { parseSettings } from "./settingsModel";
+import { fetchTacticsView, useSharedTacticsView } from "./tacticsViewQuery";
 
 const SETTINGS_KEY = "tactics-run-settings";
 const POLL_MS = 1500;
@@ -45,7 +46,7 @@ export function targetOf(view: TacticsView, selected: Selection): DetailTarget |
 type Editing = { id: string | null; version: number; initial: TacticAst; title: string };
 
 export function TacticsTab() {
-  const [view, setView] = useState<TacticsView | null>(null);
+  const [view, setView, client] = useSharedTacticsView();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [params, setParams] = useSearchParams();
@@ -61,9 +62,9 @@ export function TacticsTab() {
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
   const load = useCallback(async () => {
-    try { const v = await tacticsApi.view(); if (alive.current) { setView(v); setError(""); setPolling((p) => [...new Set([...p, ...v.running.map((r) => r.run_id)])]); } }
+    try { const v = await fetchTacticsView(client); if (alive.current) { setView(v); setError(""); setPolling((p) => [...new Set([...p, ...v.running.map((r) => r.run_id)])]); } }
     catch (e) { if (alive.current) setError(e instanceof Error ? e.message : "战法没读到"); }
-  }, []);
+  }, [client, setView]);
   useEffect(() => { void load(); }, [load]);
 
   // 在跑的回测：隔一会儿问一次，跑完（或没跑成）就刷新整页数据

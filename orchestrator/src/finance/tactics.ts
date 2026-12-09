@@ -251,6 +251,30 @@ export async function py(ctx: PyCtx, request: Record<string, unknown>, opts: PyO
   }
 }
 
+/**
+ * 打开战法库、我的模式都要读这几样，每样新起一个 Python 进程（服务器上 0.9–1.5 秒一个），页面每次进来都要等。
+ * - 预设战法写死在代码里：记到进程结束。
+ * - 指标目录、面板状态跟着面板数据变：记 60 秒；面板在更新时不记（页面要看进度），战法库里一有操作就清掉。
+ * 只记成功的回复；换了 Python 替身（测试）就整组作废。
+ */
+const MEMO_MS = 60_000;
+const memo = new Map<string, { at: number; reply: Promise<PyReply> }>();
+let memoFor: unknown = null;
+export function forgetTacticsMemo(): void { memo.clear(); }
+async function pyMemo(ctx: PyCtx, action: "indicators" | "presets" | "panel_status", opts: PyOpts): Promise<PyReply> {
+  if (memoFor !== tacticsDeps.python) { memo.clear(); memoFor = tacticsDeps.python; }
+  const key = `${action}|${ctx.dataRoot}|${ctx.repoRoot}`;
+  const hit = memo.get(key);
+  if (hit && (action === "presets" || (Date.now() - hit.at < MEMO_MS && !ownershipHeld(panelLock(ctx as ServiceContext))))) return hit.reply;
+  const reply = py(ctx, { action }, { timeoutMs: opts.timeoutMs });
+  memo.set(key, { at: Date.now(), reply });
+  const r = await reply;
+  const updating = action !== "presets" && ((r.ok && Boolean(r.result.updating)) || ownershipHeld(panelLock(ctx as ServiceContext)));
+  if (!r.ok || updating) { if (memo.get(key)?.reply === reply) memo.delete(key); }
+  if (opts.signal?.aborted) throw opts.signal.reason ?? new Error("aborted");
+  return r;
+}
+
 export const why = (r: Exclude<PyReply, { ok: true }>): string => ("refused" in r ? [r.refused.reason, r.refused.remedy].filter(Boolean).join("；") : r.error);
 
 // ---------------------------------------------------------------- 存储
@@ -323,7 +347,7 @@ function settled<T extends RunSummary>(ctx: ServiceContext, run: T): T {
 // ---------------------------------------------------------------- 视图
 
 export async function loadPresets(ctx: ServiceContext, signal?: AbortSignal): Promise<{ presets: Preset[]; note: string; templates: BuyGroupTemplate[]; gateDefault: Record<string, unknown> | null } | { error: string }> {
-  const r = await py(ctx, { action: "presets" }, { timeoutMs: QUICK_TIMEOUT_MS, signal });
+  const r = await pyMemo(ctx, "presets", { timeoutMs: QUICK_TIMEOUT_MS, signal });
   if (!r.ok) return { error: why(r) };
   const list = Array.isArray(r.result.presets) ? (r.result.presets as Preset[]) : [];
   const templates = Array.isArray(r.result.buy_group_templates) ? (r.result.buy_group_templates as BuyGroupTemplate[]) : [];
@@ -455,7 +479,7 @@ export async function tacticsView(ctx: ServiceContext, _query: Record<string, st
   }
   try { await refreshVersionRules(ctx, signal); } catch { /* 规则文字没刷新不挡读取：下次再刷 */ }
   const [ind, pre, status] = await Promise.all([
-    py(ctx, { action: "indicators" }, quick), loadPresets(ctx, signal), py(ctx, { action: "panel_status" }, quick),
+    pyMemo(ctx, "indicators", quick), loadPresets(ctx, signal), pyMemo(ctx, "panel_status", quick),
   ]);
   const store = readStore(ctx);
   const errors: string[] = [];
@@ -1226,6 +1250,7 @@ async function todayAction(ctx: ServiceContext, body: Record<string, unknown>, s
 // ---------------------------------------------------------------- 动作入口
 
 export async function tacticsAction(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  forgetTacticsMemo();
   const withView = async () => ({ ok: true as const, view: await tacticsView(ctx, {}, signal) });
   switch (body.action) {
     case "save": return save(ctx, body, signal);
