@@ -164,13 +164,17 @@ test("按入场日环境分组:情绪三等分、当时板位;没取到 / 超过
     assert.ok(!calls.some((c) => c.args.date === "2026-10-12" || c.args.date === "20261012"), "没收盘的那天不取");
     const zt14 = () => ctx.calls().filter((c) => c.ep === "em_zt_pool" && c.args.date === "20260914").length;
     assert.equal(zt14(), 1);
-    // 再开一次:收盘后取到的池子和读数都读缓存(取失败的不缓存,会重取)
+    // 再开一次:收盘后取到的池子和读数都读缓存;取失败的不缓存。往日的情绪读数刚确认取不到的,12 小时内页面不再现问(fetchPastDay)
     const before = ctx.calls().length;
     const r2 = await journalEnvironment(ctx, {}, sig, NOW);
     assert.ok(r2.available);
     assert.equal(zt14(), 1);
     const again = ctx.calls().slice(before).map((c) => `${c.ep}:${String(c.args.date)}`).sort();
-    assert.deepEqual(again, ["cn_shortline_daily:2026-09-23", "em_zt_pool:20260922"]);
+    assert.deepEqual(again, ["em_zt_pool:20260922"]);
+    // 后台补数(带 fetchTimeoutFloorMs)不看这份记录,照样去问
+    const mark = ctx.calls().length;
+    await journalEnvironment(Object.assign(Object.create(ctx), { fetchTimeoutFloorMs: 120_000 }), {}, sig, NOW);
+    assert.ok(ctx.calls().slice(mark).some((c) => c.ep === "cn_shortline_daily" && c.args.date === "2026-09-23"), "后台补数照样重问取不到的那天");
   } finally {
     cleanup(ctx);
   }

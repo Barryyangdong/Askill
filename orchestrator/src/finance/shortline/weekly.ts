@@ -12,7 +12,7 @@ import { localClock } from "../../notify.ts";
 import { fetchEndpoint, ServiceError, type ServiceContext } from "../../service.ts";
 import { klineBars } from "../abnormal.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
-import { consistencyFor, dailySeries, noteOf, retentionFloor, roundTo, validDate } from "./history.ts";
+import { consistencyFor, dailySeries, noteOf, retentionFloor, roundTo, validDate, fetchPastDay } from "./history.ts";
 
 export const WEEKLY_DAYS = 5;
 const CONCURRENCY = 3;
@@ -107,7 +107,7 @@ export async function shortlineWeekly(ctx: ServiceContext, query: Record<string,
   const oldest = retentionFloor(now);
   const structures = await pool(series.map((s) => s.date), CONCURRENCY, async (d) => {
     try {
-      const r = await fetchEndpoint(ctx, { endpoint: "cn_shortline_structure", args: { date: d }, consistency: consistencyFor(d, oldest, refresh && d === date), signal });
+      const r = await fetchPastDay(ctx, "cn_shortline_structure", d, consistencyFor(d, oldest, refresh && d === date), signal);
       const env = r.envelope as { status?: string };
       if (env?.status === "failed") return { leaders: [], total: null, note: failedNote(env) || "没取到" };
       return { ...leadersOf(env), note: "" };
