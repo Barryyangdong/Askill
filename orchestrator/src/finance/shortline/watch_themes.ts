@@ -29,7 +29,7 @@ import { ServiceError, fetchEndpoint, ledgerSnapshot, type ServiceContext } from
 import { failedNote, rowsOf } from "../schedule.ts";
 import { roundTo } from "./history.ts";
 import { marketQuotes, marketScanMeta, type MarketQuote } from "./market_scan.ts";
-import { monitorLoopElsewhere, writePrivateJson } from "./monitor_state.ts";
+import { marketDrivenElsewhere, writePrivateJson } from "./monitor_state.ts";
 import { gateRead, type GateReadings, type GateRead } from "./open_gate.ts";
 import {
   aggregateThemes, divergentThemes, limitStateOf, mainThemeOf, symbolOf, mainlineOf, marketBreadth, quoteMap, rolesOf, strongestThemes, themeDayCount, themeHistory, themeMembers, todays, withGrades,
@@ -1088,7 +1088,7 @@ function sourcesStatus(dataRoot: string, nowMs: number): SourceStatusRow[] {
 // ---------------------------------------------------------------- 视图
 
 const defaultScan = (ctx: ServiceContext) => { const m = marketScanMeta(ctx); return { quotes: marketQuotes(ctx), day: m.day, completed_at: m.completed_at, expected: m.expected }; };
-const defaultOwner = (ctx: ServiceContext) => !monitorLoopElsewhere(ctx.dataRoot);
+const defaultOwner = (ctx: ServiceContext) => !marketDrivenElsewhere(ctx.dataRoot);
 const defaultPool = (ctx: ServiceContext): FrameExtras["pool"] => {
   try { const snap = ledgerSnapshot(ctx); const mine = myStocks(snap.records, snap.issues); return { watch: mine.watch, holdings: mine.holdings }; } catch { return null; }
 };

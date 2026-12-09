@@ -18,6 +18,7 @@ import { limitStateOf, mainThemeOf, symbolOf, vwapOf } from "./theme_calc.ts";
 import { watchConfig } from "./watch_config.ts";
 import { pushPersonalEvents, type WatchEvent } from "./watch_events.ts";
 import { shortlineWatchThemes, themesSnapshot, type ThemesDeps } from "./watch_themes.ts";
+import { marketDrivenElsewhere } from "./monitor_state.ts";
 import { myStocks, pnlPct } from "./watch.ts";
 
 export interface PositionTheme { code: string; name: string; level: number; grade: number; grade_label: string; pct: number | null; limit_up: number; limit_down: number }
@@ -108,6 +109,7 @@ export function positionsRead(ctx: ServiceContext, now: Date = new Date()): Posi
 export async function shortlineWatchPositions(ctx: ServiceContext): Promise<PositionsView> { return positionsRead(ctx); }
 export async function shortlineWatchPositionsAct(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, deps: ThemesDeps = {}): Promise<PositionsView> {
   if (body.action !== "poll") throw new ServiceError("bad_request", "action 只能是 poll");
-  await shortlineWatchThemes(ctx, true, { parts: ["themes"] }, signal, deps);
+  // 全市场读数由后台进程推着时,这里只用手上的(扫描文件、题材名单)算一遍,不在本进程取数
+  await shortlineWatchThemes(ctx, !marketDrivenElsewhere(ctx.dataRoot), { parts: ["themes"] }, signal, deps);
   return positionsRead(ctx, (deps.clock ?? (() => new Date()))());
 }

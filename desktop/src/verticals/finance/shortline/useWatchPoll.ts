@@ -9,6 +9,8 @@ import { useCallback, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { backend } from "@/lib/backend";
 import { queryKeys } from "@/lib/query/keys";
+import { lastSeen } from "@/lib/query/lastSeen";
+import { publicPart } from "./watchPublic";
 import { cleanReason } from "./api";
 import type { WatchView } from "./watchTypes";
 
@@ -42,6 +44,7 @@ const beatOf = (hash: string) => {
 };
 
 export const watchPollKey = queryKeys.market.watch("poll");
+const remembered = lastSeen<WatchView>(watchPollKey, publicPart);
 
 export function watchPollOptions(enabled = true) {
   return {
@@ -53,6 +56,7 @@ export function watchPollOptions(enabled = true) {
       try {
         const v = await backend.shortlineWatchPoll<WatchView>(signal, beat.first);
         beat.first = false;
+        remembered.save(v);
         beat.failures = 0;
         beat.took = Date.now() - started;
         return v;
@@ -61,6 +65,7 @@ export function watchPollOptions(enabled = true) {
         throw new Error(cleanReason(e instanceof Error ? e.message : String(e)) || "原因不明");
       }
     },
+    ...remembered.initial(),
     staleTime: 0,
     retry: false,
     refetchOnWindowFocus: true,

@@ -21,7 +21,7 @@ import { WorkBuddyHandoffs } from "./workbuddy_handoff.ts";
 import { CodeBuddyConnects } from "./codebuddy_connect.ts";
 import { RESTART_EXIT_CODE, UpdateRunner, launcherRestart } from "./update_apply.ts";
 import { BackgroundJobs } from "./background_jobs.ts";
-import { ServiceError, closeFetchPools, redact, safePath, serviceContext, type ServiceContext } from "./service.ts";
+import { ServiceError, closeFetchPools, redact, safePath, serviceContext, warmFetchPool, type ServiceContext } from "./service.ts";
 import { NOFOLLOW_FLAG, restrictPrivateFile } from "./fsutil.ts";
 import { startScheduler } from "./notify.ts";
 import { loadSavedAgentPaths } from "./local_agent_runtime.ts";
@@ -142,6 +142,8 @@ async function main(): Promise<void> {
   const srv = createApiServer(ctx, { token: tk.token, cookieLogin: loopback, backgroundServices: !separate });
   // 页面请求同样会用到常驻取数进程池:服务关闭时关掉(双进程形态下没有后台服务替它收尾)
   if (separate) srv.once("close", () => { void closeFetchPools(); });
+  // 起来就把常驻取数进程备好:重启后第一个打开页面的人不用等 Python 启动
+  if (separate) srv.once("listening", () => warmFetchPool(ctx));
   // 进程级兜底:漏网的 Promise 拒绝只记日志;未捕获异常 → 停止接请求、停后台服务 → 非 0 退出,由启动器的守护器重启
   installProcessGuards({
     shutdown: (done) => {

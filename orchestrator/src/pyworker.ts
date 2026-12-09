@@ -59,6 +59,11 @@ export interface PyWorkerPoolOptions {
   maxRequestsPerWorker?: number;
   /** 空闲多久退役,默认 5 分钟 */
   idleMs?: number;
+  /**
+   * 至少一直备着几个子进程,默认 0:空闲退役不退到这个数以下,退役、崩溃后补上,`warm()` 先起好。
+   * 第一个请求不用等 Python 启动(约 3 秒)。
+   */
+  keepWarm?: number;
   /** 单行应答上限,默认 64 MB */
   maxLineBytes?: number;
   /** 连续失败的退避:首次等待与上限,默认 1 秒 / 60 秒 */
@@ -149,7 +154,7 @@ export class PyWorkerPool {
 
   constructor(opts: PyWorkerPoolOptions) {
     this.#o = {
-      size: 3, maxQueue: 64, startTimeoutMs: 20_000, maxRequestsPerWorker: 500, idleMs: 300_000,
+      size: 3, maxQueue: 64, startTimeoutMs: 20_000, maxRequestsPerWorker: 500, idleMs: 300_000, keepWarm: 0,
       maxLineBytes: 64 * 1024 * 1024, backoffBaseMs: 1_000, backoffMaxMs: 60_000, killGraceMs: 2_000,
       ...opts,
     };
@@ -178,6 +183,13 @@ export class PyWorkerPool {
       this.#queue.push(job);
       this.#dispatch();
     });
+  }
+
+  /** 先把要一直备着的子进程起好(keepWarm 个;正在退避、已关闭时不起) */
+  warm(): void {
+    if (this.#closed || Date.now() < this.#retryAt) return;
+    const live = [...this.#workers].filter(w => w.state !== "dead" && w.state !== "retiring").length;
+    for (let i = live; i < Math.min(this.#o.keepWarm, this.#o.size); i++) this.#spawn();
   }
 
   /** 关闭:拒绝排队请求,关掉子进程的 stdin 让它们自行退出,宽限后强杀。 */
@@ -331,8 +343,16 @@ export class PyWorkerPool {
     w.state = "idle";
     this.#setRef(w, false);
     if (w.idleTimer) clearTimeout(w.idleTimer);
-    w.idleTimer = setTimeout(() => { if (w.state === "idle") this.#stop(w, "retire"); }, this.#o.idleMs);
-    w.idleTimer.unref();
+    const arm = () => {
+      w.idleTimer = setTimeout(() => {
+        if (w.state !== "idle") return;
+        // 要一直备着的那几个不退役,接着等
+        const live = [...this.#workers].filter(x => x.state !== "dead" && x.state !== "retiring").length;
+        if (live <= this.#o.keepWarm) arm(); else this.#stop(w, "retire");
+      }, this.#o.idleMs);
+      w.idleTimer.unref();
+    };
+    arm();
     this.#dispatch();
   }
 
@@ -408,6 +428,11 @@ export class PyWorkerPool {
       this.#log(w, `意外退出(退出码 ${code ?? sig})`);
     }
     this.#dispatch();
+    // 退役、崩溃后把要一直备着的补上(崩溃后的退避期内不补,过了退避再补)
+    if (this.#o.keepWarm > 0 && !this.#closed) {
+      const t = setTimeout(() => this.warm(), Math.max(1_000, this.#retryAt - Date.now()));
+      t.unref();
+    }
   }
 
   #startFailed(why: string): void {
