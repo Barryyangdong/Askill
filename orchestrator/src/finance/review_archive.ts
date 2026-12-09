@@ -24,8 +24,8 @@ import { atomicWrite, readJsonIfExists } from "../fsutil.ts";
 import type { ServiceContext } from "../service.ts";
 import { clockOf } from "./shortline/intraday.ts";
 
-/** 口径变了就加一:旧文件的指纹对不上,不再命中 */
-export const ARCHIVE_VERSION = 1;
+/** 口径变了就加一:旧文件的指纹对不上,不再命中。2 = 东财池子收盘日改成三次合并(之前可能存了缺行的名单) */
+export const ARCHIVE_VERSION = 2;
 /** 今天的读数要到这个时刻(北京时间)以后才算定稿 */
 export const TODAY_SETTLED_HM = "16:00";
 
