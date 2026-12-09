@@ -139,6 +139,18 @@ def test_series_accepts_stock_codes_and_keeps_amount(monkeypatch):
         t.board_series(['000001'], ['minute'])
 
 
+def test_series_waits_only_between_requests(monkeypatch):
+    seq = []
+    monkeypatch.setattr(t.time, 'sleep', lambda s: seq.append('sleep'))
+    monkeypatch.setattr(t, '_minute', lambda c: seq.append(f'minute:{c}') or {'points': []})
+    monkeypatch.setattr(t, '_fund', lambda c: seq.append(f'fund:{c}') or {'points': []})
+    t.board_series(['sz000001'], ['minute', 'fund'])
+    assert seq == ['minute:sz000001', 'sleep', 'fund:sz000001'], '最后一次请求之后不再等'
+    seq.clear()
+    t.board_series(['sz000001', 'sh600000'], ['minute'])
+    assert seq == ['minute:sz000001', 'sleep', 'minute:sh600000']
+
+
 def test_auction_open_takes_only_the_0925_match(monkeypatch):
     class R:
         def __init__(self, text): self.text = text
