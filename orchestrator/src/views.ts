@@ -23,6 +23,16 @@ export interface ViewDef {
    * 返回 null = 此刻推不了(页面照常轮询)。
    */
   stamp?(ctx: ServiceContext): string | null;
+  /**
+   * 可选:带参数的那一份(订阅名写成 `视图名:参数`,比如某一个代码)的廉价指纹,规矩同 stamp。
+   * 没有它的视图照样能按 `视图名:参数` 订阅,只是指纹一直是 null(页面照常轮询)。
+   */
+  stampFor?(ctx: ServiceContext, arg: string): string | null;
+  /**
+   * 可选:有页面订阅了 `视图名:参数` 时调一次(比如让后台开始盯着这一份),返回订阅断开时调的收尾。
+   * 同一份被几个页面订阅就调几次,各自收尾。
+   */
+  watch?(ctx: ServiceContext, arg: string): () => void;
 }
 
 const views = new Map<string, ViewDef>();
@@ -56,12 +66,30 @@ export async function runViewAction(ctx: ServiceContext, id: string, body: Recor
   return v.act(ctx, body, signal);
 }
 
-/** 能推变更通知的视图 */
+const STREAM_ARG = /^[0-9A-Za-z._-]{1,24}$/;
+/** 订阅名拆成视图名和参数:`视图名` 或 `视图名:参数` */
+function streamId(id: string): { view: ViewDef | undefined; arg: string | null } {
+  const at = id.indexOf(":");
+  if (at < 0) return { view: views.get(id), arg: null };
+  const arg = id.slice(at + 1);
+  return { view: STREAM_ARG.test(arg) ? views.get(id.slice(0, at)) : undefined, arg };
+}
+
+/** 能订阅变更通知的:有 stamp 的视图;`视图名:参数` 只要视图登记过(推不推得了看指纹是不是 null) */
 export function viewStreamable(id: string): boolean {
-  return typeof views.get(id)?.stamp === "function";
+  const { view, arg } = streamId(id);
+  return arg === null ? typeof view?.stamp === "function" : view !== undefined;
 }
 
 /** 视图此刻的内容指纹(没有、出错都是 null) */
 export function viewStamp(ctx: ServiceContext, id: string): string | null {
-  try { return views.get(id)?.stamp?.(ctx) ?? null; } catch { return null; }
+  const { view, arg } = streamId(id);
+  try { return (arg === null ? view?.stamp?.(ctx) : view?.stampFor?.(ctx, arg)) ?? null; } catch { return null; }
+}
+
+/** 有页面订阅这一份:让视图开始盯着(视图没要求就什么都不做)。返回订阅断开时调的收尾 */
+export function viewWatch(ctx: ServiceContext, id: string): () => void {
+  const { view, arg } = streamId(id);
+  if (arg === null || !view?.watch) return () => {};
+  try { return view.watch(ctx, arg); } catch { return () => {}; }
 }

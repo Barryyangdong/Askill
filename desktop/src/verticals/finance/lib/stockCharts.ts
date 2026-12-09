@@ -4,13 +4,21 @@
  * - 鼠标在股票名上停一下（INTENT_MS）就先取（prefetchStockCharts），点下去时多半已经到了；
  *   带 `data-stock-code` 的行（列表、看板）由外壳统一接悬停（useStockHoverWarm），不用每处自己接。
  * - 服务端先回今天早些时候存下的一份（`stale`）、后台去取新的时，STALE_RETRY_MS 后再要一次，图自己换成新的。
+ * - 盘中抽屉开着时订阅这只的分时变更（viewStream.ts 的 `stock_minute:<代码>`）：服务端取到新的就推通知、页面马上取；
+ *   推得了时轮询退成兜底（PUSHED_FALLBACK_MS），推不了（本机版、断线、盯的票太多）照常 30 秒一轮。
+ * - 看过的票浏览器记着（lib/query/lastSeen.ts 的 remembered）：再打开（刷新、隔天）先把记着的那份画出来，同时去取新的、原地换掉。
+ *   分时只认今天取到的；日 K 认 DAILY_KEEP_DAYS 天内取到的（历史那些根不会变，最后一根和复权由新取的那份纠正）。存之前去掉 stale。
  * 只认 6 位 A 股代码；别的市场抽屉照旧走 kline 工具。
  */
 import { useEffect } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 
+import type { StockDaily, StockMinute } from "../../../../../orchestrator/src/finance/contract/stock.ts";
+import { beijingText, beijingToday } from "../../../core/lib/beijingTime.ts";
 import { backend } from "./backend";
 import { queryKeys } from "./query/keys";
+import { remembered, type LastSeen } from "./query/lastSeen";
+import { PUSHED_FALLBACK_MS } from "./viewStream";
 
 export const INTENT_MS = 120;
 const KEEP_MS = 5 * 60_000;
@@ -27,17 +35,34 @@ export function aShareCode(symbol: string): string | null {
   return m ? m[1]! : null;
 }
 
-export const minuteQuery = (code: string, live = false) => ({
+export const DAILY_KEEP_DAYS = 30;
+const dropStale = <T extends { stale?: boolean }>(v: T): T => { const { stale: _s, ...rest } = v; return rest as T; };
+const keptMinute = (v: StockMinute) => Array.isArray(v.points) && v.points.length > 0 && !!v.fetched_at && beijingText(v.fetched_at, "date") === beijingToday();
+const keptDaily = (v: StockDaily) => Array.isArray(v.bars) && v.bars.length > 0 && !!v.fetched_at && Date.now() - Date.parse(v.fetched_at) < DAILY_KEEP_DAYS * 86_400_000;
+const memo = new Map<string, LastSeen<StockMinute> | LastSeen<StockDaily>>();
+function seen<T extends StockMinute | StockDaily>(kind: "minute" | "daily", code: string, keep: (v: T) => boolean): LastSeen<T> {
+  const id = `${kind}:${code}`;
+  let s = memo.get(id) as LastSeen<T> | undefined;
+  if (!s) { s = remembered<T>(queryKeys.market.stock(kind, code), dropStale, keep); memo.set(id, s as LastSeen<StockMinute>); }
+  return s;
+}
+
+/** 抽屉分时的变更订阅名 */
+export const minuteStreamId = (code: string) => `stock_minute:${code}`;
+
+export const minuteQuery = (code: string, live = false, pushed = false) => ({
   queryKey: queryKeys.market.stock("minute", code),
   // 不接 signal：抽屉关了、组件重挂了也让这次取完进缓存（接了 signal 查询库会在没人用时掐掉，悬停预取就白取了）
-  queryFn: () => backend.stockMinute(code),
-  refetchInterval: (q: { state: { data?: { stale?: boolean } } }) => nextPoll(q.state.data, live ? 30_000 : false),
+  queryFn: async () => { const v = await backend.stockMinute(code); seen<StockMinute>("minute", code, keptMinute).save(v); return v; },
+  ...(code ? seen<StockMinute>("minute", code, keptMinute).initial() : {}),
+  refetchInterval: (q: { state: { data?: { stale?: boolean } } }) => nextPoll(q.state.data, live ? (pushed ? PUSHED_FALLBACK_MS : 30_000) : false),
   staleTime: 20_000, gcTime: KEEP_MS, retry: 1,
 });
 
 export const dailyQuery = (code: string) => ({
   queryKey: queryKeys.market.stock("daily", code),
-  queryFn: () => backend.stockDaily(code),
+  queryFn: async () => { const v = await backend.stockDaily(code); seen<StockDaily>("daily", code, keptDaily).save(v); return v; },
+  ...(code ? seen<StockDaily>("daily", code, keptDaily).initial() : {}),
   refetchInterval: (q: { state: { data?: { stale?: boolean } } }) => nextPoll(q.state.data, false),
   staleTime: 60_000, gcTime: KEEP_MS, retry: 1,
 });

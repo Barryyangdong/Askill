@@ -25,8 +25,9 @@ test("不关抽屉的地方：股票行、股票名链接、AI 侧栏、弹窗�
 
 test("服务端回的是旧的（stale）就 1.5 秒后再要；新的按平常节奏", async () => {
   await withRenderer(async (r) => {
-    const { nextPoll, minuteQuery, dailyQuery, STALE_RETRY_MS } = await r.load("/src/verticals/finance/lib/stockCharts.ts");
+    const { nextPoll, minuteQuery, dailyQuery, STALE_RETRY_MS, minuteStreamId } = await r.load("/src/verticals/finance/lib/stockCharts.ts");
     assert.equal(STALE_RETRY_MS, 1_500);
+    assert.equal(minuteStreamId("600000"), "stock_minute:600000");
     assert.equal(nextPoll({ stale: true }, false), 1_500);
     assert.equal(nextPoll({ stale: false }, 30_000), 30_000);
     assert.equal(nextPoll(undefined, false), false);
@@ -34,6 +35,8 @@ test("服务端回的是旧的（stale）就 1.5 秒后再要；新的按平常�
     assert.equal(live({ state: { data: { stale: true } } }), 1_500);
     assert.equal(live({ state: { data: {} } }), 30_000);
     assert.equal(minuteQuery("600000").refetchInterval({ state: { data: {} } }), false);
+    assert.equal(minuteQuery("600000", true, true).refetchInterval({ state: { data: {} } }), 60_000, "有推送时轮询只当兜底");
+    assert.equal(minuteQuery("600000", true, true).refetchInterval({ state: { data: { stale: true } } }), 1_500);
     assert.equal(dailyQuery("600000").refetchInterval({ state: { data: { stale: true } } }), 1_500);
     assert.equal(dailyQuery("600000").refetchInterval({ state: { data: {} } }), false);
   });
@@ -52,5 +55,16 @@ test("打开同一只、换一只都让打开计数加一；没开着时跟随�
     assert.equal(useStockDrawer.getState().seq, n0 + 2);
     assert.equal(useStockDrawer.getState().current?.symbol, "000001");
     s.close();
+  });
+});
+
+test("脚注的「更新中」：服务端回的旧的，或记着的那份（一分钟前的）还在取新的", async () => {
+  await withRenderer(async (r) => {
+    const { updating } = await r.load("/src/verticals/finance/components/StockDrawerCharts.tsx");
+    const now = 1_000_000_000;
+    assert.equal(updating({ isFetching: false, dataUpdatedAt: now, data: { stale: true } }, now), true);
+    assert.equal(updating({ isFetching: true, dataUpdatedAt: now - 120_000, data: {} }, now), true);
+    assert.equal(updating({ isFetching: true, dataUpdatedAt: now - 5_000, data: {} }, now), false, "平常 30 秒一轮的刷新不闪「更新中」");
+    assert.equal(updating({ isFetching: false, dataUpdatedAt: now - 120_000, data: {} }, now), false);
   });
 });

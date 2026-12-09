@@ -57,3 +57,33 @@ test("视图变更通知:先说哪些推得了;指纹一变就推 {id, stamp};�
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("带参数的订阅 `视图名:参数`:登记过的视图都收;有 stampFor 的按参数给指纹,没有的给 null;订阅时调 watch、断开时收尾", async () => {
+  const watching: string[] = [];
+  let minute = "a";
+  registerView({ id: "stream_arg", label: "带参数的", run: async () => ({}), stampFor: (_c, arg) => (arg === "600000" ? minute : null),
+    watch: (_c, arg) => { watching.push(`+${arg}`); return () => watching.push(`-${arg}`); } });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "askill-stream-arg-"));
+  const server = createApiServer({ dataRoot: root, repoRoot: root, python: "python3", node: process.execPath }, { token: TOKEN, backgroundServices: false });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  try {
+    const bad = await subscribe(port, "stream_arg:%2Fetc");
+    assert.equal(bad.status, 400, "参数只许字母数字");
+    bad.close();
+    const s = await subscribe(port, "stream_probe,stream_arg:600000,stream_plain:1");
+    assert.equal(s.status, 200, "没有 stampFor 的视图带参数也收,只是推不了");
+    await until(() => s.text().includes("event: ready"));
+    assert.match(s.text(), /"stream_arg:600000":"a"/);
+    assert.match(s.text(), /"stream_plain:1":null/);
+    assert.deepEqual(watching, ["+600000"]);
+    minute = "b";
+    await until(() => s.text().includes(`data: {"id":"stream_arg:600000","stamp":"b"}`));
+    s.close();
+    await until(() => watching.includes("-600000"));
+    assert.deepEqual(watching, ["+600000", "-600000"], "断开收尾一次");
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
