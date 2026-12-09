@@ -22,6 +22,8 @@ export const PageQueryRequest = z.object({
   /** 块 id → 这一块的参数 */
   blockArgs: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
   mode: z.string().optional(),
+  /** 看哪一天(YYYY-MM-DD);不给 = 垂类按此刻解析的默认那天。能不能看、看哪些天由垂类的上下文解析决定 */
+  day: z.string().optional(),
 });
 export type PageQueryRequest = z.infer<typeof PageQueryRequest>;
 

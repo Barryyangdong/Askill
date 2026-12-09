@@ -63,7 +63,14 @@ export type ChatServiceResult = ChatResponse;
 export { redact } from "./service_redact.ts";
 
 
-export interface ServiceContext { repoRoot: string; dataRoot: string; python: string; node: string }
+export interface ServiceContext {
+  repoRoot: string; dataRoot: string; python: string; node: string;
+  /**
+   * 取数时限的下限(毫秒)。后台补数据时设:页面请求里写死的短时限(怕页面干等)对后台不适用,
+   * 慢源(一天一个大数据包)在短时限里永远取不完、也就永远存不下来。
+   */
+  fetchTimeoutFloorMs?: number;
+}
 
 export function repoRootFromHere(): string {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -343,7 +350,7 @@ async function fetchEndpointCore(
     const authValue = ep.auth_env ? authEnvValue(ep.auth_env, ctx.dataRoot) : undefined;
     if (ep.auth_env && authValue) extra[ep.auth_env] = authValue;
     if (process.env.VRA_ALLOW_INSECURE_TLS) extra.VRA_ALLOW_INSECURE_TLS = process.env.VRA_ALLOW_INSECURE_TLS;
-    const timeout = Math.min(Math.max(Number(req.timeout_ms) || 180_000, 1_000), 600_000);
+    const timeout = Math.min(Math.max(Number(req.timeout_ms) || 180_000, 1_000, ctx.fetchTimeoutFloorMs ?? 0), 600_000);
     const t0 = Date.now();
     // 🔴 **必须是异步 spawn,不能用 spawnSync** —— spawnSync 会阻塞整个 Node 事件循环,
     //    HTTP 服务在取数期间连别的请求都收不下:实测 3 个并发请求墙钟 ≈ 串行合计,
@@ -1113,7 +1120,7 @@ function envelopeWhy(envelope: unknown): string | undefined {
 
 export async function pageQuery(
   ctx: ServiceContext,
-  req: { query: string; symbol?: string; refresh?: boolean; blockArgs?: Record<string, Record<string, unknown>>; mode?: string; signal?: AbortSignal },
+  req: { query: string; symbol?: string; refresh?: boolean; blockArgs?: Record<string, Record<string, unknown>>; mode?: string; day?: unknown; signal?: AbortSignal },
   /** 只给测试换掉真实取数;生产路径一律是 fetchEndpoint */
   deps: { fetch?: typeof fetchEndpoint } = {},
 ): Promise<PageResult> {
@@ -1134,6 +1141,11 @@ export async function pageQuery(
     }
   }
 
+  // 指定了看哪一天:只收 YYYY-MM-DD,能不能看由垂类的上下文解析决定(比如不能看还没定稿的日子)
+  if (req.day !== undefined && (typeof req.day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(req.day))) {
+    throw new ServiceError("bad_day", `日期要写成 YYYY-MM-DD:${show(req.day)}`);
+  }
+  const day = typeof req.day === "string" ? req.day : undefined;
   // ① 先解析业务日期(如果这一页要)。日历端点自己声明了"从不缓存",所以这里拿到的是当下的时段。
   let context: Record<string, unknown> | null = null;
   let injected: Record<string, unknown> = {};
@@ -1143,13 +1155,15 @@ export async function pageQuery(
   if (def.needsContext && ctxDef) {
     // 🔴 解析上下文的那次取数**必须 fresh**:它算的是"此刻"(如当前时段),缓存住会被永久冻结。
     //    端点自己也声明了从不缓存,这里是第二道 —— 同一个不变量两边都守,不指望另一边。
-    const probe = await fetch(ctx, {
+    //    垂类给了 probe(静态部分缓存、随时刻变的部分现算)就先用它,拿不到再现取。
+    const quick = ctxDef.probe ? await ctxDef.probe(ctx, req.signal).catch(() => null) : null;
+    const probe = quick ? { envelope: quick } : await fetch(ctx, {
       endpoint: ctxDef.endpoint,
       ...(ctxDef.symbol ?? req.symbol ? { symbol: ctxDef.symbol ?? req.symbol } : {}),
       consistency: { mode: "fresh" },
       signal: req.signal,
     });
-    const resolved = ctxDef.resolve(probe.envelope, mode);
+    const resolved = ctxDef.resolve(probe.envelope, mode, day);
     if (resolved) {
       context = resolved.values;
       injected = resolved.inject;

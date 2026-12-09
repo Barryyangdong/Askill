@@ -38,16 +38,30 @@ const TURNOVER_FALLBACK = {
 export const FINANCE_PAGE_CONTEXT: PageContextDef = {
   verifyBusinessDate: closedReviewBlock,
   endpoint: "fetch_trade_calendar",
+  // 交易日历当天不变,按天缓存;此刻的时段按北京时间本地现算(规则与取数器一致,见 calendar_cache.ts)。
+  // 复盘每一页都先解析这个,原来每次现取一次日历(冷启动一个 Python 进程,约 1 秒)
+  probe: async (ctx, signal) => {
+    // 用时再加载:这两个模块经插件注册表绕回本文件,顶层导入会让插件在初始化前被读
+    const [{ fetchEndpoint }, { clockOf, fetchTodayCalendar }] = await Promise.all([import("../service.ts"), import("./shortline/intraday.ts")]);
+    const day = clockOf(new Date()).day;
+    const facts = await fetchTodayCalendar(ctx, day, fetchEndpoint, signal ?? new AbortController().signal);
+    if (!facts) return null;
+    return { status: "ok", evidence: Object.entries(facts).map(([field, value]) => ({ field, value })) };
+  },
   // 日历端点要一个主体,但只用来定位市场;给一个稳定的大盘股即可
   symbol: "300308",
   unavailable: "拿不到交易日历,无法确定该看哪一天 —— 下面的数据可能不是你以为的那一天",
   // live = 盘中看今天(进行中、收盘前还会变);不选 = 看已经收完盘的那一天
   modes: ["live"],
-  resolve: (envelope, mode) => {
+  resolve: (envelope, mode, day) => {
     const facts = calendarFromEnvelope(envelope as never);
     if (!facts) return null;
     const base = resolveSession(facts);
-    const s = mode === "live" ? liveSession(base) : { ...base, live: false };
+    const s0 = mode === "live" ? liveSession(base) : { ...base, live: false };
+    // 看往日:只能看不晚于默认复盘日的日子(更晚的还没收完盘,不当复盘);盘中「看今天」不接受指定日期
+    const s = day && mode !== "live" && day < s0.review_date
+      ? { ...s0, review_date: day, review_reason: "按所选日期", intraday: false, live: false }
+      : s0;
     /**
      * 同一个"看哪一天",**产出两种写法**,由各块用 `injectAs` 显式挑:
      *   `date`         → `YYYY-MM-DD`(全市场龙虎榜要这个)

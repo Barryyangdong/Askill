@@ -596,13 +596,18 @@ export interface PageContextDef {
   readonly verifyBusinessDate?: (block: import("./service.ts").PageBlockResult, context: Record<string, unknown> | null) => import("./service.ts").PageBlockResult;
   /** 解析上下文要先取哪个端点 */
   readonly endpoint: string;
+  /**
+   * 可选:不现取、直接给出「此刻」的上下文信封(比如静态部分按天缓存、随时刻变的部分本地现算)。
+   * 返回 null 就照常现取 `endpoint`。给了它,页面每次打开就不必先等一次取数。
+   */
+  readonly probe?: (ctx: import("./service.ts").ServiceContext, signal: AbortSignal | undefined) => Promise<unknown | null>;
   /** 该端点需要的主体(不需要就不给) */
   readonly symbol?: string;
   /**
    * 从取数信封解析。拿不到就返回 null —— **别编一个默认值**:
    * 编出来的业务日期会让整页显示错误的日子,而且看不出来。
    */
-  readonly resolve: (envelope: unknown, mode?: string) => { values: Record<string, unknown>; inject: Record<string, unknown> } | null;
+  readonly resolve: (envelope: unknown, mode?: string, day?: string) => { values: Record<string, unknown>; inject: Record<string, unknown> } | null;
   /** 拿不到时给用户看的话 */
   readonly unavailable: string;
   /**
@@ -1471,7 +1476,7 @@ function register(plugin: Plugin): void {
   // pageContext 里有 resolve 函数,ajv 表达不了 ⇒ 与下面那批一样手查形状
   if (plugin.pageContext !== undefined) {
     const pc = plugin.pageContext;
-    assertNoExtraKeys("pageContext", pc, ["endpoint", "symbol", "resolve", "unavailable", "modes", "verifyBusinessDate"]);
+    assertNoExtraKeys("pageContext", pc, ["endpoint", "symbol", "resolve", "unavailable", "modes", "verifyBusinessDate", "probe"]);
     if (pc.verifyBusinessDate !== undefined && typeof pc.verifyBusinessDate !== "function") throw new Error("Plugin.pageContext.verifyBusinessDate 必须是函数");
     if (pc.modes !== undefined) {
       const ms = pc.modes as unknown;

@@ -228,16 +228,17 @@ export function useMarketReview({ day, recentDay, mode, section, lazyDetails }: 
   const archived = useMemo(() => past ? (section === "report" ? peekArchivedMarket(past, "review") : archivedOverview(past)) ?? undefined : undefined,
     // 归档是本机缓存的快照，只在换日时重读
     [past, section]);
-  const historicalOnly = Boolean(past && !archived);
   // 复盘的几个查询只有收盘口径：顶栏切到「盘中」时不把 live 传过去（后端会拒），回落到最近收盘日
   const tense = resolveTense(section, mode);
   const daily = useDailyMarket({
-    section, selectedDay: day, expectedDay: day ?? recentDay, archived, mode: mode === undefined ? undefined : tense.mode, enabled: !historicalOnly, lazyDetails,
+    section, selectedDay: day, expectedDay: day ?? recentDay, archived, mode: mode === undefined ? undefined : tense.mode, lazyDetails,
   });
   // 业务日和所选日对不上（比如默认日变了）：退回按日取
-  const mismatch = !historicalOnly && (day ?? recentDay) && daily.bizDay && (day ?? recentDay) !== daily.bizDay ? (day ?? recentDay)! : null;
-  const histDay = past ?? mismatch;
-  const historical = historicalOnly || Boolean(mismatch);
+  // 往日也走整屏:服务器按所选日期取(数据仓里备好的,秒回);只有业务日对不上时才退回按日取的几块
+  const mismatch = (day ?? recentDay) && daily.bizDay && (day ?? recentDay) !== daily.bizDay ? (day ?? recentDay)! : null;
+  // 往日走整屏后，只有本机收盘归档（缺涨跌分布等要补）或业务日对不上时才按日补取
+  const histDay = (archived ? past : null) ?? mismatch;
+  const historical = Boolean(mismatch);
   const hist = useHistoricalDay(histDay, archived, Boolean(histDay) && section !== "report");
 
   const variant: ReviewData["variant"] = historical ? "historical" : archived ? "archived" : "live";

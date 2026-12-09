@@ -35,7 +35,10 @@ const extendedRotationQuery = cachedQuery<Panel<ThemeRotationResult>, string>({
 });
 
 /** 情绪复盘页的一组块（轮动 / 题材 / 天梯），按日取；日期对不上的结果作废 */
-export function useMarketPanel<T extends { date: string }>(query: BlockQuery, ids: string[], date: string | undefined): Panel<T> & { retry: () => void } {
+/** 这一块手上内容的新鲜度(给面板标题行的 Freshness) */
+export type PanelFreshness = { at: number; fetching: boolean; failed: boolean };
+
+export function useMarketPanel<T extends { date: string }>(query: BlockQuery, ids: string[], date: string | undefined): Panel<T> & { retry: () => void } & PanelFreshness {
   const client = useQueryClient();
   const options = shortlinePageQuery.options({ query, ids, date });
   const read = useQuery({ ...options, enabled: Boolean(date) });
@@ -53,7 +56,10 @@ export function useMarketPanel<T extends { date: string }>(query: BlockQuery, id
     // ids 是模块级常量
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [read.data, read.isError, read.error, date]);
-  return Object.assign(panel, { retry }) as Panel<T> & { retry: () => void };
+  const at = read.data ? read.dataUpdatedAt : 0, fetching = read.isFetching && read.data !== undefined, failed = read.isError;
+  // 同一份内容、同一个状态时对象不变(下游按它做依赖)
+  const withFresh = useMemo(() => ({ ...panel, at, fetching, failed }), [panel, at, fetching, failed]);
+  return Object.assign(withFresh, { retry }) as Panel<T> & { retry: () => void } & PanelFreshness;
 }
 
 export type ThemeCatalogEntry = { id?: string; name: string; path?: string; description?: string; members: {code: string; name?: string; role?: string}[] };

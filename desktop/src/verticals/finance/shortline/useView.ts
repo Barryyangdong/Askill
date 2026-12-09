@@ -34,6 +34,8 @@ export const shortlineViewQuery = cachedQuery<unknown, ViewParams>({
   key: ({ id, day, days }) => queryKeys.market.view(id, day, days),
   id: ({ id, day, days }) => JSON.stringify([id, day, days]),
   fetch: ({ id, day, days }, { signal, refresh }) => withSignal(signal, () => backend.shortlineView(id, { date: day, days, refresh })),
+  // 统计类是公开行情读数,浏览器记住上一次;明日验证(自己的判据)、AI 复盘这些不记
+  remember: ({ id }) => STATISTICS.has(id),
   ttl: (value, { id, day }) => {
     if (!STATISTICS.has(id)) return 0;
     const view = value as Statistics;

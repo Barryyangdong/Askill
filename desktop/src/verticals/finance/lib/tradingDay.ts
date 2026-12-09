@@ -273,6 +273,31 @@ export function usePageTradingDay(): TradingDay {
   return { ...td, ...state };
 }
 
+/**
+ * 复盘和盯盘各记各的日子：复盘里翻到哪天，不带进盯盘。
+ * - 进盯盘(地址里没写日子)一律看今天(跟着最新);要看往日盯盘,从「回放」进去(地址带 ?date=)。
+ * - 回到复盘(地址里没写日子)接着看上次在复盘里选的那天。
+ */
+export type TradingDayScope = "review" | "watch";
+export function tradingDayScope(path: string): TradingDayScope | null {
+  if (path === "/watch" || path.startsWith("/watch/")) return "watch";
+  if (path === "/shortline" || path.startsWith("/shortline/")) return "review";
+  return null;
+}
+type ScopePick = Pick<TradingDayStore, "picked" | "pickedMode">;
+const NONE: ScopePick = { picked: null, pickedMode: null };
+/**
+ * 从 from 换到 to 时该用的日子(纯函数,单测在 test/trading_day.test.ts)。
+ * memory 存每个范围上次的日子;返回换过去后的日子和更新过的 memory。
+ */
+export function switchScope(from: TradingDayScope | null, to: TradingDayScope, current: ScopePick, memory: Partial<Record<TradingDayScope, ScopePick>>): { pick: ScopePick; memory: Partial<Record<TradingDayScope, ScopePick>> } {
+  if (from === to) return { pick: current, memory };
+  const next = { ...memory, ...(from ? { [from]: { picked: current.picked, pickedMode: current.pickedMode } } : {}) };
+  return { pick: to === "watch" ? NONE : (next.review ?? NONE), memory: next };
+}
+let scopeMemory: Partial<Record<TradingDayScope, ScopePick>> = {};
+let lastScope: TradingDayScope | null = typeof window === "undefined" ? null : tradingDayScope(window.location.pathname);
+
 /** 认交易日的页面：只在这些地址上读写 `?date=` / `?mode=` */
 export function tradingDayPath(path: string): boolean {
   return path === "/shortline" || path.startsWith("/shortline/") || path === "/watch" || path.startsWith("/watch/");
@@ -327,7 +352,7 @@ export function TradingDayUrlSync() {
   useEffect(() => {
     // 🔴 store 的值现读，不用渲染时的闭包：开发模式下 effect 会跑两遍，第二遍的闭包还是旧值，
     //    拿它去写地址会把刚从地址读进来的日子又抹掉（连带清掉 sampleDate）。
-    const st = useTradingDayStore.getState();
+    let st = useTradingDayStore.getState();
     const storeNow = `${st.picked ?? ""}|${st.pickedMode ?? ""}`;
     const last = seen.current;
     seen.current = { url: urlSig, store: storeNow };
@@ -341,6 +366,18 @@ export function TradingDayUrlSync() {
       return;
     }
     if (!urlChanged) return;
+    // 换了范围(复盘 ⇄ 盯盘):先换成那个范围该看的日子,地址里写了日子的话下面再以地址为准
+    const scope = tradingDayScope(pathname);
+    if (scope && scope !== lastScope) {
+      const { pick, memory } = switchScope(lastScope, scope, { picked: st.picked, pickedMode: st.pickedMode }, scopeMemory);
+      scopeMemory = memory;
+      lastScope = scope;
+      if (pick.picked !== st.picked || pick.pickedMode !== st.pickedMode) {
+        st.set(pick);
+        st = useTradingDayStore.getState();
+        seen.current = { url: urlSig, store: `${pick.picked ?? ""}|${pick.pickedMode ?? ""}` };
+      }
+    }
     // 地址里有就听地址的
     if (urlDate || urlMode) {
       const patch: Partial<Pick<TradingDayStore, "picked" | "pickedMode">> = {};

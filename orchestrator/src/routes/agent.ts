@@ -36,7 +36,7 @@ export function toolRoutes(app: Hono<ApiEnv>, { ctx, jobs }: RouteDeps): void {
   // ⚠️ 能拨哪些键由垂类的 `userArgs` 白名单说了算,这里不放宽(见 service.pickUserArgs)。
   on(app, "POST", "/page/:query", abortable(), jsonBody(), async (c) => {
     const b = c.var.body as PageQueryRequest;
-    return reply(c, 200, await pageQuery(ctx, { query: c.var.parts[1]!, symbol: b?.symbol, refresh: b?.refresh === true, blockArgs: b?.blockArgs, ...(b?.mode !== undefined ? { mode: b.mode } : {}), signal: c.var.signal }));
+    return reply(c, 200, await pageQuery(ctx, { query: c.var.parts[1]!, symbol: b?.symbol, refresh: b?.refresh === true, blockArgs: b?.blockArgs, ...(b?.mode !== undefined ? { mode: b.mode } : {}), ...(b?.day !== undefined ? { day: b.day } : {}), signal: c.var.signal }));
   });
   // 垂类自带的工具:GET 列清单 / POST 跑一个。Core **不知道**这些工具各自是干什么的。
   on(app, "GET", "/tools", (c) => reply(c, 200, { tools: listTools() }));

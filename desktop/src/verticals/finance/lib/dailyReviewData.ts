@@ -79,6 +79,7 @@ export const dailyMarketQuery = cachedQuery<PageResult, MarketParams>({
     namespace: "daily-close-history", limit: 8, project: publicMarketSnapshot,
     valid: page => !!page?.context?.review_date && Array.isArray(page.blocks) && page.blocks.every(b => Array.isArray(b.envelope?.evidence)),
   },
+  rememberValue: page => page.blocks.some(b => b.status === "ok" || (b.status === "partial" && Boolean(b.envelope?.evidence?.length))),
   // 收盘口径：确认过的收盘归档直接用（跨标签），强制重取时先作废它
   fallback: ({ view, query, day }) => view === "close" ? archivedPage(day, query) : undefined,
   fetch: (params, { signal, refresh }) => {
@@ -91,7 +92,7 @@ export const dailyMarketQuery = cachedQuery<PageResult, MarketParams>({
     }
     return withSignal(signal, () => backend.page(query, {
       ...(refresh ? { refresh: true } : {}),
-      ...(view === "live" ? { mode: "live" as const } : {}),
+      ...(view === "live" ? { mode: "live" as const } : { ...(day ? { day } : {}) }),
     }));
   },
   ttl: (page, { view, query, day }) => {
