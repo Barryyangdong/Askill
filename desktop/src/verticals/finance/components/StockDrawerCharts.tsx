@@ -6,13 +6,14 @@
  * 看过去的交易日时源站只给最近一个交易日的分时，写明看不了，不拿别的日子冒充。只画行情，不画买卖点。
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 
 import type { StockDaily, StockMinute } from "../../../../../orchestrator/src/finance/contract/stock.ts";
 import { backend } from "@/lib/backend";
 import { chartRequest } from "@/lib/chartRequest";
 import { parseKline, type KlineView } from "@/lib/klineView";
-import { aShareCode, dailyQuery, minuteQuery } from "@/lib/stockCharts";
+import { aShareCode, dailyQuery, minuteQuery, minuteStreamId } from "@/lib/stockCharts";
+import { subscribeView, usePushed } from "@/lib/viewStream";
 import { useDrawerReplayAt } from "@/lib/stockDrawer";
 import { sessionPhaseNow } from "@/lib/tradingCalendar";
 import { useTradingDay } from "@/lib/tradingDay";
@@ -61,8 +62,16 @@ export function DrawerCharts({ symbol, day }: { symbol: string; day: string | un
   const [mode, setMode] = useState<"minute" | "kline" | null>(null);
   const code = aShareCode(symbol);
   const aShare = code !== null;
+  // 盘中（不在回放）订阅这只的分时变更：服务端取到新的就推，马上取；推得了时轮询退成兜底
+  const client = useQueryClient();
+  const streamId = aShare && inSession && !replayAt ? minuteStreamId(code!) : null;
+  const pushed = usePushed(streamId ?? "");
+  useEffect(() => {
+    if (!streamId) return;
+    return subscribeView(streamId, () => { void client.invalidateQueries({ queryKey: minuteQuery(code!).queryKey }); });
+  }, [streamId, client, code]);
   // 两样同时取（同一份查询键，悬停时可能已经预取过）：切「分时 / 日 K」不用再等
-  const minuteQ = useQuery({ ...minuteQuery(code ?? "", inSession), enabled: aShare });
+  const minuteQ = useQuery({ ...minuteQuery(code ?? "", inSession, pushed && streamId !== null), enabled: aShare });
   const dailyQ = useQuery({ ...dailyQuery(code ?? ""), enabled: aShare });
   const shown = aShare ? mode ?? (inSession || replayAt ? "minute" : "kline") : "kline";
   useThemeVersion();
@@ -95,6 +104,14 @@ function Frame({ read, children }: { read?: ReactNode; children: ReactNode }) {
   </div>;
 }
 
+/**
+ * 画的是旧的、新的正在路上：浏览器记着的那份（取到超过一分钟了还在取），或服务端先回的旧的（stale）。
+ * 脚注里写「更新中」，不让人当成此刻的。
+ */
+export function updating(q: { isFetching: boolean; dataUpdatedAt: number; data?: { stale?: boolean } }, now = Date.now()): boolean {
+  return Boolean(q.data?.stale) || (q.isFetching && now - q.dataUpdatedAt > 60_000);
+}
+
 function Foot({ children }: { children: ReactNode }) {
   return <p className="mt-1.5 flex items-center gap-2 text-micro text-3">{children}</p>;
 }
@@ -124,7 +141,7 @@ function DrawerMinute({ q, day, clock }: { q: UseQueryResult<StockMinute>; day: 
         {data && data.points.length > 0 && <StockMinuteChart data={data} height={CHART_HEIGHT} compact />}
       </DataState>
     </Frame>
-    {d && !wrongDay && <Foot><span className="num">{d.date}</span><span>{d.source}{d.fetched_at ? ` · ${beijingText(d.fetched_at, "time")} 更新` : ""}</span>
+    {d && !wrongDay && <Foot><span className="num">{d.date}</span><span>{d.source}{d.fetched_at ? ` · ${beijingText(d.fetched_at, "time")} 更新` : ""}{updating(q) ? " · 更新中" : ""}</span>
       <span className="ml-auto">虚线是昨收</span></Foot>}
   </>;
 }
@@ -211,7 +228,7 @@ function DrawerDaily({ q, day }: { q: UseQueryResult<StockDaily>; day: string | 
   const bars = d ? d.bars : null;
   return <DailyFrame bars={d && d.bars.length ? bars : d ? [] : null} day={day} loading={q.isPending} onRetry={() => void q.refetch()}
     error={q.isError ? q.error : d && !d.bars.length ? (d.gaps[0] ?? "日线没取到") : null}
-    foot={d && <span>{d.source}{d.fetched_at ? ` · ${beijingText(d.fetched_at, "time")}` : ""}</span>} />;
+    foot={d && <span>{d.source}{d.fetched_at ? ` · ${beijingText(d.fetched_at, "time")}` : ""}{updating(q) ? " · 更新中" : ""}</span>} />;
 }
 
 /** 别的市场（港股、美股）没有快速通道：照旧走 kline 工具 */

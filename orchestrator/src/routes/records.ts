@@ -1,7 +1,7 @@
 /** 定时提醒、垂类视图、用户自有台账与防篡改登记簿 */
 import type { Hono } from "hono";
 import { notifyAction, notifyOverview } from "../notify.ts";
-import { runView, runViewAction, viewActionBodyLimit, viewStamp, viewStreamable } from "../views.ts";
+import { runView, runViewAction, viewActionBodyLimit, viewStamp, viewStreamable, viewWatch } from "../views.ts";
 import { assertGenericLedgerWrite, auditCheckHead, auditRegister, auditVerify, ledgerKinds, ledgerLabels, ledgerList, ledgerRemove, ledgerSnapshot, ledgerUpsert } from "../service.ts";
 import { isRemoteRequest } from "../request_origin.ts";
 import { abortable, handled, jsonBody, on, queryOf, reply, type ApiEnv, type Step } from "../http/router.ts";
@@ -36,6 +36,8 @@ export function viewRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
     }
     const req = c.env.incoming, res = c.env.outgoing;
     res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no", connection: "keep-alive" });
+    // 带参数的那几份:告诉视图有人在看(比如后台开始盯着这只),断开时收尾
+    const unwatch = ids.map((id) => viewWatch(ctx, id));
     const last = new Map(ids.map((id) => [id, viewStamp(ctx, id)] as const));
     // 先告诉页面哪些此刻推得了(null 的照常轮询);断线后浏览器 3 秒自动重连
     res.write(`retry: 3000\nevent: ready\ndata: ${JSON.stringify(Object.fromEntries(last))}\n\n`);
@@ -49,7 +51,8 @@ export function viewRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
     }, STREAM_CHECK_MS);
     // 代理和浏览器空闲太久会掐断连接:隔一会儿写一行注释
     const ping = setInterval(() => res.write(": ping\n\n"), STREAM_PING_MS);
-    const stop = () => { clearInterval(check); clearInterval(ping); };
+    let stopped = false;
+    const stop = () => { if (stopped) return; stopped = true; clearInterval(check); clearInterval(ping); for (const u of unwatch) u(); };
     req.once("close", stop); res.once("close", stop);
     return handled();
   });
