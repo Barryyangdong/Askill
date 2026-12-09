@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { DataState } from "@/components/ui/DataState";
+import { DataState, Freshness } from "@/components/ui/DataState";
 import { TriangleAlert } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -92,6 +92,7 @@ export function ReviewAbnormalAlerts({ day, only }: { day: string; only?: Kind }
     <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1">
       <h3 className="flex items-center gap-1.5 text-sm font-semibold"><TriangleAlert className="h-4 w-4 text-warning" />严重异动预警</h3>
       <ReviewBadge>{day}</ReviewBadge>
+      <Freshness at={query.dataUpdatedAt} fetching={query.isFetching && query.data !== undefined} error={query.isError ? "重取失败" : ""} onRetry={() => void query.refetch()} />
       <ContextHelp>次日预警按东财收盘候选的累计偏离计算，显示已达到对应阈值 70% 至未达阈值的个股，供下一交易日观察。公告按巨潮资讯披露日期检索。监控区间取东财保留的名单。涨跌幅仅采用该日可核对的行情。</ContextHelp>
       <label className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
         <input type="checkbox" checked={beijing} onChange={event => setBeijing(event.target.checked)} />显示北交所

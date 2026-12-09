@@ -65,3 +65,38 @@ test("盯盘轮询存进浏览器前去掉持仓、自选和因它们才有的�
   assert.deepEqual([p.holdings, p.watchlist], [[], []]);
   assert.deepEqual(p.alerts.map((a) => a.code), ["000002"]);
 });
+
+test("复盘读数记住上一次:不限当天;新鲜快照过期后先摆上次的(带当初时刻、立刻去取),取失败也留着;不记的查询不存", async () => {
+  const s = new MemStorage();
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { localStorage: s, sessionStorage: new MemStorage() } });
+  clearLastSeen();
+  const { cachedQuery } = await import("../src/verticals/finance/lib/query/cached.ts");
+  const { QueryClient } = await import("@tanstack/react-query");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  let fail = false;
+  const def = (remember?: boolean) => cachedQuery<{ date: string; n: number }, string>({
+    client, key: (day) => ["test-remember", String(remember), day], id: (day) => day,
+    persist: { namespace: "test-remember", limit: 4, project: (v) => v, valid: (v) => !!v?.date },
+    ...(remember === false ? { remember: () => false } : {}),
+    fetch: async (day) => { if (fail) throw new Error("源站超时"); return { date: day, n: 7 }; },
+    ttl: () => 60_000, acrossPeriods: true,
+  });
+  const q = def();
+  const before = Date.now();
+  await q.read("2026-12-01");
+  // 新鲜快照(sessionStorage)没了,换一个新的查询客户端 = 关掉再打开
+  (globalThis as { window: { sessionStorage: MemStorage } }).window.sessionStorage = new MemStorage();
+  const opts = def().options("2026-12-01");
+  const init = (opts.initialData as () => unknown)();
+  assert.deepEqual(init, { date: "2026-12-01", n: 7 }, "往日的也记得");
+  assert.ok((opts.initialDataUpdatedAt as () => number)() >= before, "带当初的时刻");
+  fail = true;
+  await assert.rejects(client.fetchQuery({ ...opts, queryKey: [...opts.queryKey, "again"] }));
+  assert.deepEqual((def().options("2026-12-01").initialData as () => unknown)(), { date: "2026-12-01", n: 7 }, "取失败不删上次的");
+  fail = false;
+  const off = def(false);
+  await off.read("2026-12-02");
+  (globalThis as { window: { sessionStorage: MemStorage } }).window.sessionStorage = new MemStorage();
+  assert.equal((def(false).options("2026-12-02").initialData as () => unknown)(), undefined, "不记的查询不存");
+  clearLastSeen();
+});

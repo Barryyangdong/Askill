@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { DataState } from "@/components/ui/DataState";
+import { DataState, Freshness } from "@/components/ui/DataState";
 import { Gauge } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { EChart } from "@/components/ui/EChart";
@@ -111,6 +111,7 @@ export function ReviewBoardMetrics({ day }: { day: string }) {
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <h3 className="flex items-center gap-1.5 text-sm font-semibold"><Gauge className="h-4 w-4 text-3" />打板指标</h3>
       <ReviewBadge>{day}</ReviewBadge>
+      <Freshness at={dayRead.dataUpdatedAt} fetching={dayRead.isFetching && dayRead.data !== undefined} error={dayRead.isError ? "重取失败" : ""} onRetry={() => void dayRead.refetch()} />
       <ContextHelp>按东财收盘池统计。炸板率为炸板数除以涨停与炸板之和。回撤以触板价格为基准，溢价为前一交易日样本在本日的平均收盘涨跌幅。首板与连板按尝试封板前的连板数区分，均值只使用已取得报价的样本。</ContextHelp>
     </div>
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">

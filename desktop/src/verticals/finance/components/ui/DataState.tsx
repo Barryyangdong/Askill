@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { CircleAlert, RotateCw } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { beijingText, beijingToday } from "../../../../core/lib/beijingTime.ts";
 
 export type DataStatus = "loading" | "empty" | "error" | "stale" | "ready";
 
@@ -30,6 +31,12 @@ export interface DataStateProps {
   /** 慢的时候点名还在等的数据源 */
   source?: string;
   onCancel?: () => void;
+  /**
+   * 手上已经有内容（children 是真读数）时给它取到的时刻（毫秒）。给了就：
+   * 重取中照常显示内容、角上标「更新中」；重取失败也留着内容，标「没更新上 · 几点的数据」带重试；
+   * 内容是半小时前取的，角上淡淡标一下是几点的。不给 = 老样子（取数中骨架、失败只给原因）。
+   */
+  updatedAt?: number;
   className?: string;
   children?: ReactNode;
 }
@@ -53,11 +60,15 @@ function errorText(e: unknown): string {
  */
 export function DataState({
   status, loading, error, empty, emptyText = "没有数据", emptyAction, errorTitle = "没取到", onRetry, staleAt,
-  skeleton = "text", rows = 3, slowAfter = 8000, source, onCancel, className, children,
+  skeleton = "text", rows = 3, slowAfter = 8000, source, onCancel, updatedAt, className, children,
 }: DataStateProps) {
   const err = errorText(error);
+  const kept = Boolean(updatedAt && updatedAt > 0 && status !== "empty" && !empty);
   const state: DataStatus = status ?? (loading ? "loading" : err ? "error" : empty ? "empty" : staleAt ? "stale" : "ready");
-  const slow = useSlow(state === "loading", slowAfter);
+  const slow = useSlow(!kept && state === "loading", slowAfter);
+  if (kept) {
+    return <Kept at={updatedAt!} loading={Boolean(loading) || status === "loading"} error={err} onRetry={onRetry} className={className}>{children}</Kept>;
+  }
 
   if (state === "loading") {
     return (
@@ -105,6 +116,43 @@ export function DataState({
     );
   }
   return <>{children}</>;
+}
+
+/** 「几点的数据」：今天只写时刻，别的日子带上日期 */
+export function keptTime(at: number): string {
+  return beijingToday(new Date(at)) === beijingToday() ? beijingText(at, "time") : beijingText(at, "md-time");
+}
+
+/**
+ * 一块读数的新鲜度（放在面板标题行）：重取中「更新中」；重取失败「没更新上 · 几点的数据」带重试；
+ * 内容是半小时前取的，淡淡标一下几点的；刚取的什么都不标。没有内容时不显示（那时由 DataState 说状态）。
+ */
+export function Freshness({ at, fetching, error, onRetry, className }: { at?: number; fetching?: boolean; error?: string; onRetry?: () => void; className?: string }) {
+  if (!at || at <= 0) return null;
+  const old = Date.now() - at > 30 * 60_000;
+  const tag = fetching ? "更新中" : error ? `没更新上 · ${keptTime(at)} 的数据` : old ? `${keptTime(at)} 的数据` : "";
+  if (!tag) return null;
+  return (
+    <span role={error && !fetching ? "status" : undefined} title={error || undefined} data-freshness={fetching ? "updating" : error ? "failed" : "old"}
+      className={cn("num inline-flex items-center gap-1 rounded-xs bg-layer px-1.5 text-micro", error && !fetching ? "text-warn" : "text-3", className)}>
+      {tag}
+      {error && !fetching && onRetry && (
+        <button type="button" onClick={onRetry} className="inline-flex items-center hover:text-1" aria-label="重试">
+          <RotateCw className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      )}
+    </span>
+  );
+}
+
+/** 手上有内容时的取数状态：内容一直在，只在角上标一句 */
+function Kept({ at, loading, error, onRetry, className, children }: { at: number; loading: boolean; error: string; onRetry?: () => void; className?: string; children?: ReactNode }) {
+  return (
+    <div className={cn("relative min-w-0", className)}>
+      <Freshness at={at} fetching={loading} error={error} onRetry={onRetry} className="absolute right-0 top-0 z-[1]" />
+      {children}
+    </div>
+  );
 }
 
 function useSlow(active: boolean, after: number): boolean {

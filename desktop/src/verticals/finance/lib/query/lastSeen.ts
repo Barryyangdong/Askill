@@ -29,6 +29,14 @@ export interface LastSeen<T> {
 }
 
 export function lastSeen<T extends { date?: string | null }>(key: QueryKey, project: (value: T) => T = (v) => v): LastSeen<T> {
+  return remembered<T>(key, project, (value) => value.date === beijingToday());
+}
+
+/**
+ * 同上,但不限当天:按日期取的复盘读数(看哪天就是哪天的),下次打开同一天先摆上次的。
+ * `keep` 决定读回来的能不能用。
+ */
+export function remembered<T>(key: QueryKey, project: (value: T) => T = (v) => v, keep: (value: T) => boolean = () => true): LastSeen<T> {
   const id = PREFIX + hashKey(key);
   // initialData 和 initialDataUpdatedAt 各问一次：1 秒内共用同一次读取
   let peeked: { when: number; saved: Saved<T> | null } | null = null;
@@ -45,7 +53,7 @@ export function lastSeen<T extends { date?: string | null }>(key: QueryKey, proj
       const raw = s.getItem(id);
       if (!raw) return null;
       const saved = JSON.parse(raw) as Saved<T>;
-      if (!saved || typeof saved.at !== "number" || !saved.value || typeof saved.value !== "object" || saved.value.date !== beijingToday()) {
+      if (!saved || typeof saved.at !== "number" || !saved.value || typeof saved.value !== "object" || !keep(saved.value)) {
         s.removeItem(id);
         return null;
       }

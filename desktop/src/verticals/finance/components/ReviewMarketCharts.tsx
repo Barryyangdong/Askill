@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Info } from "lucide-react";
 import { Panel } from "@/components/ui/Panel";
-import { DataState } from "@/components/ui/DataState";
+import { DataState, Freshness } from "@/components/ui/DataState";
 import { Num } from "@/components/ui/Num";
 import { Delta } from "@/components/ui/Delta";
 import { EChart } from "@/components/ui/EChart";
@@ -90,6 +90,7 @@ function useReviewChart<T>(options: ReturnType<typeof limitsQuery.options> | Ret
     data: query.data as T | undefined,
     error: query.isError ? (query.error instanceof Error ? query.error.message : "数据暂时未取到。") : "",
     loading: query.isFetching,
+    fresh: <Freshness at={query.dataUpdatedAt} fetching={query.isFetching && query.data !== undefined} error={query.isError ? "重取失败" : ""} onRetry={() => void query.refetch()} />,
   };
 }
 
@@ -124,7 +125,7 @@ const rateOf = (p: LimitPoint) => {
 };
 
 export function ReviewLimitTrend({ day, height = chartHeight }: ChartProps) {
-  const { data, error, loading } = useReviewChart<LimitPoint[]>(limitsQuery.options(day));
+  const { data, error, loading, fresh } = useReviewChart<LimitPoint[]>(limitsQuery.options(day));
   const palette = usePalette();
   const available = data?.filter(p => p.up !== null || p.down !== null).length ?? 0;
   const last = data?.find(p => p.date === day);
@@ -197,7 +198,7 @@ export function ReviewLimitTrend({ day, height = chartHeight }: ChartProps) {
   }, [data]);
   const lastRate = last ? rateOf(last) : null;
   return <Panel className="min-w-0"
-    title={<span className="inline-flex items-center gap-1.5">涨跌停家数<Caliber text={`近 ${trendDays} 个交易日，东财收盘涨停池和跌停池口径。只统计已收盘且有证据的读数，缺值时柱子留空。`} /></span>}
+    title={<span className="inline-flex items-center gap-1.5">涨跌停家数<Caliber text={`近 ${trendDays} 个交易日，东财收盘涨停池和跌停池口径。只统计已收盘且有证据的读数，缺值时柱子留空。`} />{fresh}</span>}
     meta={last ? <span className="inline-flex items-center gap-3">
       <LegendDot color={palette.rise} label="涨停"><Num value={last.up} digits={0} className="text-1" /></LegendDot>
       <LegendDot color={palette.fall} label="跌停"><Num value={last.down} digits={0} className="text-1" /></LegendDot>
@@ -221,7 +222,7 @@ const pctLabel = (value: number) => {
 const AVERAGE_COLOR = "#F5A524";
 
 export function ReviewIndexIntraday({ day, height = chartHeight }: ChartProps) {
-  const { data, loading, error } = useReviewChart<MinuteView>(minutesQuery.options(day));
+  const { data, loading, error, fresh } = useReviewChart<MinuteView>(minutesQuery.options(day));
   const p = usePalette();
   const settings = useLocalPreference("chart-settings", () => parseChartSettings(null), parseChartSettings);
   const context = `sh000001:review-intraday:${day}`;
@@ -335,7 +336,7 @@ export function ReviewIndexIntraday({ day, height = chartHeight }: ChartProps) {
     };
   }, [data, p, support]);
   return <Panel className="min-w-0"
-    title={<span className="inline-flex items-center gap-1.5">上证指数分时<Caliber text="点位来自腾讯分钟行情。右轴涨跌幅以昨收为 0%。琥珀线是截至该分钟的点位均值。最高和最低按分钟点位统计。" /></span>}
+    title={<span className="inline-flex items-center gap-1.5">上证指数分时<Caliber text="点位来自腾讯分钟行情。右轴涨跌幅以昨收为 0%。琥珀线是截至该分钟的点位均值。最高和最低按分钟点位统计。" />{fresh}</span>}
     meta={data ? `${day} · ${data.complete ? "收盘" : "记录不完整"}` : day}
     actions={data && last != null ? <span className="inline-flex items-baseline gap-2">
       <Num value={last} className="text-body font-semibold text-1" />

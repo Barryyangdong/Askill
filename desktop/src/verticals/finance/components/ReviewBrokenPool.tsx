@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { DataState } from "@/components/ui/DataState";
+import { DataState, Freshness } from "@/components/ui/DataState";
 import { CircleAlert } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -78,6 +78,7 @@ export function ReviewBrokenPool({ day }: { day: string }) {
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <h3 className="flex items-center gap-1.5 text-sm font-semibold"><CircleAlert className="h-4 w-4 text-warning" />炸板池</h3>
       <ReviewBadge>{day}</ReviewBadge>
+      <Freshness at={query.dataUpdatedAt} fetching={query.isFetching && query.data !== undefined} error={query.isError ? "重取失败" : ""} onRetry={() => void query.refetch()} />
       {pool && <ReviewBadge tone="gold">{rows.length} 只</ReviewBadge>}
       <ContextHelp>名单、涨跌幅、收盘价和换手率取东财收盘炸板池。首板和连板按此前一交易日是否已收盘涨停划分。显示同花顺同日提供的近一年封板率，有题材时使用题材，其余显示东财行业。总市值取同一交易日收盘的腾讯总市值。</ContextHelp>
     </div>

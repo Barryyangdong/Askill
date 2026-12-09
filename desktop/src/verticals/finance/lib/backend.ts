@@ -747,7 +747,7 @@ export const backend = {
    * `mode`:这一屏的看法(页面声明过的才收,见后端 pageContext.modes)。每日复盘的 `live` = 盘中看今天(进行中);
    * 不给 = 后端默认(盘中看上一个交易日)。盘前 / 休市 / 收盘后给 live 也不起作用 —— 是否生效看回来的 `context.live`。
    */
-  page: (query: string, opts: { symbol?: string; refresh?: boolean; mode?: "live"; blockArgs?: Record<string, Record<string, unknown>> } = {}) =>
+  page: (query: string, opts: { symbol?: string; refresh?: boolean; mode?: "live"; blockArgs?: Record<string, Record<string, unknown>>; day?: string } = {}) =>
     call<PageResult>(`/page/${encodeURIComponent(query)}`, {
       method: "POST",
       body: JSON.stringify({
@@ -755,6 +755,8 @@ export const backend = {
         ...(opts.refresh ? { refresh: true } : {}),
         ...(opts.mode ? { mode: opts.mode } : {}),
         ...(opts.blockArgs ? { blockArgs: opts.blockArgs } : {}),
+        // 看往日:服务器按这一天取(收盘后备好的数据仓秒回);不给 = 服务器解析的默认复盘日
+        ...(opts.day ? { day: opts.day } : {}),
       } satisfies PageQueryRequest),
     }),
 

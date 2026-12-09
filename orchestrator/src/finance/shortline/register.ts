@@ -4,7 +4,8 @@
  */
 import { registerView } from "../../views.ts";
 import { reviewBoardMetrics } from "./board_review.ts";
-import { shortlineHistory, shortlineLimitTrend } from "./history.ts";
+import { retentionFloor, shortlineHistory, shortlineLimitTrend } from "./history.ts";
+import { archived, forDay, noGaps, seriesFilledSince } from "../review_archive.ts";
 import { reviewDragon, reviewDragonTrend } from "./dragon_review.ts";
 import { reviewSentimentRhythm } from "./sentiment_rhythm.ts";
 import { shortlineIntraday, shortlineIntradayAct } from "./intraday.ts";
@@ -28,17 +29,22 @@ import { stockDaily, stockMinute, stockShortline } from "./stock_dossier.ts";
 import { shortlineWeekly } from "./weekly.ts";
 import { shortlineWeeklyReview, shortlineWeeklyReviewAct } from "./weekly_review.ts";
 
-registerView({ id: "shortline_history", label: "情绪历史", run: shortlineHistory });
-registerView({ id: "review_board_metrics", label: "打板指标", run: reviewBoardMetrics });
-registerView({ id: "shortline_limit_trend", label: "收盘涨跌停趋势", run: shortlineLimitTrend });
-registerView({ id: "review_dragon", label: "龙虎榜收盘详榜", run: reviewDragon });
-registerView({ id: "review_dragon_trend", label: "龙虎榜收盘趋势", run: reviewDragonTrend });
-registerView({ id: "review_sentiment_rhythm", label: "收盘情绪节奏", run: reviewSentimentRhythm });
+registerView({ id: "shortline_history", label: "情绪历史", run: archived("shortline_history", shortlineHistory, { ok: (r, q) => forDay(r, q) && noGaps(r) }) });
+registerView({ id: "review_board_metrics", label: "打板指标", run: archived("review_board_metrics", reviewBoardMetrics, {
+  ok: (r) => noGaps(r) && seriesFilledSince(r, ["values"], retentionFloor(new Date())) && ((r as { series?: { complete?: boolean; date?: string }[] }).series ?? [])
+    .every((row) => row.complete === true || (row.date ?? "") < retentionFloor(new Date())),
+}) });
+registerView({ id: "shortline_limit_trend", label: "收盘涨跌停趋势", run: archived("shortline_limit_trend", (c, q, s) => shortlineLimitTrend(c, q, s), { ok: (r, q) => forDay(r, q) && seriesFilledSince(r, ["up", "down"], retentionFloor(new Date())) }) });
+registerView({ id: "review_dragon", label: "龙虎榜收盘详榜", run: archived("review_dragon", reviewDragon, { ok: (r, q) => forDay(r, q) && noGaps(r) && ((r as { rows?: unknown[] }).rows?.length ?? 0) > 0 }) });
+registerView({ id: "review_dragon_trend", label: "龙虎榜收盘趋势", run: archived("review_dragon_trend", reviewDragonTrend, { ok: (r, q) => forDay(r, q) && noGaps(r) }) });
+registerView({ id: "review_sentiment_rhythm", label: "收盘情绪节奏", run: archived("review_sentiment_rhythm", reviewSentimentRhythm, { ok: (r, q) => forDay(r, q) && seriesFilledSince(r, ["score"], retentionFloor(new Date())) }) });
 registerView({ id: "shortline_verify", label: "明日验证", run: shortlineVerify, act: shortlineVerifyAct });
-registerView({ id: "shortline_samples", label: "涨停样本统计", run: shortlineSamples });
-registerView({ id: "shortline_structure", label: "结构变化", run: shortlineStructure });
+registerView({ id: "shortline_samples", label: "涨停样本统计", run: archived("shortline_samples", (c, q, s) => shortlineSamples(c, q, s), { ok: (r, q) => forDay(r, q) && noGaps(r) }) });
+registerView({ id: "shortline_structure", label: "结构变化", run: archived("shortline_structure", (c, q, s) => shortlineStructure(c, q, s), {
+  ok: (r, q) => forDay(r, q) && noGaps(r) && (r as { missing_days?: unknown[] }).missing_days?.length === 0 && (r as { unsettled_days?: unknown[] }).unsettled_days?.length === 0,
+}) });
 registerView({ id: "shortline_review", label: "AI 复盘", run: shortlineReview, act: shortlineReviewAct });
-registerView({ id: "shortline_weekly", label: "近 5 天热度与龙头谱系", run: shortlineWeekly });
+registerView({ id: "shortline_weekly", label: "近 5 天热度与龙头谱系", run: archived("shortline_weekly", (c, q, s) => shortlineWeekly(c, q, s), { ok: (r, q) => forDay(r, q) && noGaps(r) }) });
 registerView({ id: "stock_shortline", label: "个股短线档案", run: (ctx, query, signal) => stockShortline(ctx, query, signal) });
 registerView({ id: "stock_minute", label: "个股分时", run: stockMinute });
 registerView({ id: "stock_daily", label: "个股日 K", run: stockDaily });

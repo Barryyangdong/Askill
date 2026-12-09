@@ -6,6 +6,11 @@ import { retentionFloor, tradeWindow, validDate } from "./history.ts";
 
 type Row = { date: string; values: Record<string, unknown> | null; complete?: boolean };
 
+const recentMiss = new Map<string, number>();
+const MISS_RETRY_MS = 10 * 60_000;
+/** 测试用 */
+export function resetBoardMetricMisses(): void { recentMiss.clear(); }
+
 export async function reviewBoardMetrics(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal) {
   const date = query.date ?? "";
   const now = new Date();
@@ -30,15 +35,21 @@ export async function reviewBoardMetrics(ctx: ServiceContext, query: Record<stri
     // Complete close data remains reusable. Partial close data is refreshed after its TTL, with a dated fallback.
     if (consistency.mode === "cache_only" || (previous?.complete && consistency.mode !== "fresh"))
       return previous || { date: day, values: null };
+    // 刚没取到的那天,10 分钟内页面请求不再去等(一天 30 秒超时 × 15 天,面板四五分钟出不来);后台补数放宽时限去取
+    const missKey = `${ctx.dataRoot}\u0000${JSON.stringify(args)}`;
+    if (consistency.mode !== "fresh" && !ctx.fetchTimeoutFloorMs && Date.now() - (recentMiss.get(missKey) ?? 0) < MISS_RETRY_MS)
+      return previous || { date: day, values: null };
     try {
       const { envelope } = await fetchEndpoint(ctx, {
         endpoint, args, signal, timeout_ms: 30_000,
         consistency,
       });
       const current = parse(envelope);
+      if (current?.complete) recentMiss.delete(missKey); else recentMiss.set(missKey, Date.now());
       if (current?.complete || (current && !previous?.complete)) return current;
     } catch (error) {
       if (signal.aborted) throw error;
+      recentMiss.set(missKey, Date.now());
     }
     return previous || { date: day, values: null };
   }

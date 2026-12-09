@@ -9,9 +9,10 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { phaseOf } from "@/components/ReviewSentimentRhythm";
 import { ContextHelp } from "../components/ui/ContextHelp";
 import { cn } from "@/lib/utils";
-import { DataState } from "@/components/ui/DataState";
+import { DataState, Freshness } from "@/components/ui/DataState";
 import { Tabs } from "@/components/ui/Tabs";
 import type { Panel } from "./api";
+import type { PanelFreshness } from "./themeDeskData";
 import { errorSummary, needsDetail } from "./errorSummary";
 import { columnLeaders, heatAlpha, heatInk, heatLevel } from "./rotationHeat";
 import { Section } from "./FactsPanels";
@@ -255,7 +256,8 @@ export function ThemeRotationView({ r, rail, scores, expectation, managedOutlook
 }
 
 /** 题材轮动这一块(还在取 / 没取到 / 取到了) */
-export function ThemeRotationSection({ p, rail, onRetry, ...selection }: MatrixSelection & MatrixContext & { p: Panel<ThemeRotationResult>; onRetry?: () => void }) {
+export function ThemeRotationSection({ p, rail, onRetry, ...selection }: MatrixSelection & MatrixContext & { p: Panel<ThemeRotationResult> & Partial<PanelFreshness>; onRetry?: () => void }) {
+  const fresh = <Freshness at={p.at} fetching={p.fetching} error={p.failed ? "重取失败" : ""} onRetry={onRetry} />;
   const raw = p.state === "done" && !p.result ? p.why || "原因不明" : "";
   const summary = errorSummary(raw);
   const body = p.state === "loading" ? <DataState loading skeleton="table" rows={8} source="题材轮动" />
@@ -269,7 +271,7 @@ export function ThemeRotationSection({ p, rail, onRetry, ...selection }: MatrixS
     {body}
   </section>;
   return (
-    <Section icon={Grid3x3} title="题材轮动 · 近 5 天哪些题材在前排" caliber={ROTATION_CALIBER}>
+    <Section icon={Grid3x3} title="题材轮动 · 近 5 天哪些题材在前排" caliber={ROTATION_CALIBER} action={fresh}>
       {body}
     </Section>
   );

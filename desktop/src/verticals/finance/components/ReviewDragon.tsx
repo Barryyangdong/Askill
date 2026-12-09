@@ -1,6 +1,6 @@
 import { type ReactNode, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { DataState } from "@/components/ui/DataState";
+import { DataState, Freshness } from "@/components/ui/DataState";
 import { ArrowDownUp, ChartNoAxesCombined, ListFilter } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
 import { EChart } from "@/components/ui/EChart";
@@ -65,6 +65,7 @@ function useDragonData<T>(options: ReturnType<typeof dragonQuery.options> | Retu
     data: query.data as T | undefined,
     loading: query.isFetching,
     error: query.isError ? (query.error instanceof Error ? query.error.message : "暂未取得数据。") : "",
+    fresh: <Freshness at={query.dataUpdatedAt} fetching={query.isFetching && query.data !== undefined} error={query.isError ? "重取失败" : ""} onRetry={() => void query.refetch()} />,
   };
 }
 
@@ -123,7 +124,7 @@ const measure = (row: DragonRow, tab: Tab, sort: Sort) => {
 type TrendState = ReturnType<typeof useDragonData<Trend>>;
 
 function DragonList({ day, trend }: PageProps & { trend: TrendState }) {
-  const { data, error, loading } = useDragonData<Dragon>(dragonQuery.options(day));
+  const { data, error, loading, fresh } = useDragonData<Dragon>(dragonQuery.options(day));
   const [tab, setTab] = useState<Tab>("joint");
   const [beijing, setBeijing] = useState(false);
   const [sort, setSort] = useState<{ field: Sort; ascending: boolean }>({ field: "net", ascending: false });
@@ -162,6 +163,7 @@ function DragonList({ day, trend }: PageProps & { trend: TrendState }) {
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <h3 className="flex items-center gap-1.5 text-sm font-semibold"><ListFilter className="h-4 w-4 text-3" />龙虎榜席位明细</h3>
       <ReviewBadge>{day}</ReviewBadge>
+      {fresh}
       {data?.fetched_at && <span className="text-micro text-muted-foreground">取于 {shortTime(data.fetched_at)}（北京时间）</span>}
       <ContextHelp>合力榜列出双方同向净买入或同向净卖出的股票。游资归类依据已能核验的公开席位对应关系。多日累计上榜记录另有标记。</ContextHelp>
     </div>
@@ -277,6 +279,7 @@ function DragonTrend({ day, trend, summary }: { day: string; trend: TrendState; 
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <h3 className="flex items-center gap-1.5 text-sm font-semibold"><ChartNoAxesCombined className="h-4 w-4 text-3" />龙虎榜成交趋势</h3>
       <ReviewBadge>{day}</ReviewBadge>
+      {trend.fresh}
       <ContextHelp>成交额为买入额与卖出额之和，净额为买入减卖出。趋势按单日披露逐股去重，避免重复累计多日榜。缺值处断线。</ContextHelp>
     </div>
     <div className="mb-3 grid gap-2 sm:grid-cols-3">

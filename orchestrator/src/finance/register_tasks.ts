@@ -5,6 +5,8 @@
  * 因而只在真正提供统一任务 API 的 composition root 加载。把两者混在同一个副作用入口里，
  * 会让实验 Direct CLI 即使完全不走 Deep，也在模块加载时拉入 Codex SDK。
  */
+import { archived, forDay, noGaps } from "./review_archive.ts";
+import "./review_prepare.ts";
 import "./register.ts";
 import "./shortline/monitor.ts";
 import "./tactics.ts";
@@ -54,7 +56,7 @@ registerView({ id: "calendar", label: "事件日历", run: eventCalendar });
 registerView({ id: "verdicts", label: "判据回看", run: verdictReview });
 registerView({ id: "candidates", label: "候选池", run: candidatePool });
 registerView({ id: "abnormal", label: "异动接近度", run: abnormalWatch });
-registerView({ id: "review_tiers", label: "涨停分档", run: reviewTiers });
+registerView({ id: "review_tiers", label: "涨停分档", run: archived("review_tiers", reviewTiers, { ok: (r, q) => forDay(r, q) && noGaps(r) }) });
 registerView({ id: "earnings_brief", label: "财报前瞻与复盘", run: earningsBrief });
 registerView({ id: "share_card", label: "研究分享卡", run: shareCard });
 registerView({ id: "holdings", label: "持仓", run: holdingsView, act: holdingsAct });

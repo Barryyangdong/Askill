@@ -33,6 +33,11 @@ export function rhythmScore(breadth: {up: number; total: number} | null, limits:
   return Math.round(50 * (breadth.up / breadth.total + limits.up / (limits.up + limits.down)));
 }
 
+const recentMiss = new Map<string, number>();
+const MISS_RETRY_MS = 10 * 60_000;
+/** 测试用 */
+export function resetRhythmMisses(): void { recentMiss.clear(); }
+
 export async function reviewSentimentRhythm(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal) {
   const date = query.date ?? "";
   const now = new Date();
@@ -51,13 +56,20 @@ export async function reviewSentimentRhythm(ctx: ServiceContext, query: Record<s
       const cached = stored && closingBreadth(stored.payload.envelope, day);
       const refresh = day === date && query.refresh === "1";
       if (cached && !refresh) return cached;
+      // 刚没取到的那天,10 分钟内页面请求不再去等(通达信盘后包收盘后几小时才发布,每次都等 15 秒超时,面板就一直出不来);
+      // 后台补数(review_prepare.ts)放宽时限去取,取到存下来后这里直接读
+      const missKey = `${ctx.dataRoot}\u0000${day}`;
+      if (!refresh && !ctx.fetchTimeoutFloorMs && Date.now() - (recentMiss.get(missKey) ?? 0) < MISS_RETRY_MS) return cached;
       try {
         const { envelope } = await fetchEndpoint(ctx, {
           endpoint, args, signal, timeout_ms: 15_000, consistency: { mode: "fresh" },
         });
-        return closingBreadth(envelope, day) ?? cached;
+        const got = closingBreadth(envelope, day);
+        if (got) recentMiss.delete(missKey); else recentMiss.set(missKey, Date.now());
+        return got ?? cached;
       } catch (error) {
         if (signal.aborted) throw error;
+        recentMiss.set(missKey, Date.now());
         return cached;
       }
     }),

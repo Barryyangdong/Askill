@@ -50,6 +50,13 @@
 - 常驻取数进程一起来就备好一个（`pyworker.ts` 的 `keepWarm`），重启后第一个请求不等 Python 启动。
 - 浏览器记住当天上一次看到的盯盘读数（`lib/query/lastSeen.ts`，不存持仓自选），打开先摆出来再换新；`GET /view-stream`（SSE）读数一变推通知，页面马上取，轮询退成 60 秒兜底（`lib/viewStream.ts`）。
 
+## 2026-12-09 复盘数据仓：往日随点随看（分支 perf/review-archive，从网站版搬来）
+- 复盘各面板的整理结果收盘定稿后存进 `.local/review-archive/<日期>/`（`orchestrator/src/finance/review_archive.ts`）：齐了永久存，后台尽力算出没齐的存 3 天，页面现算的不齐结果不存；当天 16:00 后才存。
+- 后台进程的 `finance-review-prepare`（`review_prepare.ts`）在非交易时段把近 20 个交易日逐日备齐，取数时限放宽到 2 分钟；顺带每 4 分钟热一次默认那天的大盘读数。
+- 页面查询收 `day`，往日盘面也是整屏；复盘页上下文用本机记住的交易日历（`PageContextDef.probe`）；情绪节奏、打板指标刚没取到的日子 10 分钟内不再让页面干等。
+- 盯盘和复盘的日期分开记，进盯盘一律看今天（`lib/tradingDay.ts` 的 `switchScope`）。
+- 浏览器记住复盘、题材的公开读数（`cached.ts` 的 `remember`，只记有读数的），面板标题标「更新中」「没更新上 · 几点的数据」（`DataState.tsx` 的 `Freshness`）。
+
 ## 用户的偏好（项目主人是产品经理，用中文沟通）
 - 界面气质：扁平、极简、高级、有科技感、带一点炫酷，参考苹果和谷歌的克制；不要 AI 味（渐变铺色、光晕堆叠、emoji、胶囊按钮、仪表盘或粒子装饰、营销腔文案）。详见 `design-brief.md`。
 - 复盘要两种模式并存且都做深：非全屏是上下滚动的信息流；全屏“沉浸式”是大屏看板，不对面板做取舍，全部面板靠场景编排纳入。详见 `review-modes-spec.md`。

@@ -15,6 +15,7 @@ import { hashKey, type QueryClient, type QueryFilters, type QueryKey, type UseQu
 /** 交给 useQuery / fetchQuery 的选项（queryKey 一定有） */
 export type CachedQueryOptions<T> = UseQueryOptions<T, Error, T, QueryKey> & { queryKey: QueryKey };
 import { queryClient as defaultClient } from "./client.ts";
+import { remembered } from "./lastSeen.ts";
 
 const hour = 3_600_000;
 const dayMs = 24 * hour;
@@ -173,6 +174,13 @@ export interface CachedQueryDefinition<T, P> {
   fallback?: (params: P) => { value: T; expires: number } | undefined;
   /** 跨交易阶段仍有效（历史日的收盘读数）；默认按交易阶段隔开 */
   acrossPeriods?: boolean;
+  /**
+   * 记住上一次（localStorage，见 lastSeen.ts）：没有新鲜内容时先把上次的摆出来、带着当初的时刻，同时去取新的；
+   * 取失败也一直留着上次的。只能放公开读数——默认有本机快照（persist）的才记，个人数据的查询返回 false。
+   */
+  remember?: (params: P) => boolean;
+  /** 哪些内容值得记（默认都记）：全是缺项、只有原因没有读数的不记，免得下次先摆出一屏「没取到」 */
+  rememberValue?: (value: T) => boolean;
   client?: QueryClient;
 }
 
@@ -188,6 +196,8 @@ export function cachedQuery<T, P>(def: CachedQueryDefinition<T, P>): CachedQuery
   const expiries = new Map<string, number>();
 
   const key = (params: P): QueryKey => periodBound ? [...def.key(params), { period: marketPeriod(Date.now()) }] : def.key(params);
+  const memoryOf = (params: P) => (def.remember ? def.remember(params) : Boolean(def.persist))
+    ? remembered<T>(["cached", ...def.key(params)], def.persist?.project ?? (v => v), def.persist?.valid ?? (() => true)) : null;
 
   const restore = (params: P) => {
     const hit = store?.peek(def.id(params)) ?? def.fallback?.(params);
@@ -199,7 +209,16 @@ export function cachedQuery<T, P>(def: CachedQueryDefinition<T, P>): CachedQuery
     const queryKey = key(params);
     const hash = hashKey(queryKey);
     let restored: ReturnType<typeof restore> | null = null;
-    const snapshot = () => (restored ??= restore(params) ?? undefined);
+    const memory = memoryOf(params);
+    /** 新鲜快照没有就摆上次记住的：它不进 expiries（staleTime 为 0），挂上就去取新的 */
+    let lastTime: number | undefined;
+    const snapshot = () => (restored ??= restore(params) ?? (() => {
+      const init = memory?.initial();
+      const value = init?.initialData();
+      if (value === undefined) return undefined;
+      lastTime = init!.initialDataUpdatedAt();
+      return { value, expires: 0 };
+    })());
     const built: CachedQueryOptions<T> = {
       queryKey,
       queryFn: async ({ signal }) => {
@@ -214,6 +233,7 @@ export function cachedQuery<T, P>(def: CachedQueryDefinition<T, P>): CachedQuery
           const expires = Date.now() + ttl;
           expiries.set(hash, expires);
           store?.save(id, value, expires);
+          if (!def.rememberValue || def.rememberValue(value)) memory?.save(value);
         }
         return value;
       },
@@ -221,10 +241,14 @@ export function cachedQuery<T, P>(def: CachedQueryDefinition<T, P>): CachedQuery
         const expires = expiries.get(query.queryHash);
         return expires ? Math.max(0, expires - query.state.dataUpdatedAt) : 0;
       },
-      ...(store || def.fallback ? {
+      ...(store || def.fallback || memory ? {
         initialData: () => snapshot()?.value,
-        // 快照的「取到时刻」按剩余有效期倒推：到期时刻和存进去时一样
-        initialDataUpdatedAt: () => { const hit = snapshot(); return hit ? Math.min(Date.now(), hit.expires - 1) : undefined; },
+        // 快照的「取到时刻」按剩余有效期倒推：到期时刻和存进去时一样；记住的那份用当初存的时刻
+        initialDataUpdatedAt: () => {
+          const hit = snapshot();
+          if (!hit) return undefined;
+          return hit.expires === 0 ? lastTime : Math.min(Date.now(), hit.expires - 1);
+        },
       } : {}),
     };
     return built;

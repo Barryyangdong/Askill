@@ -196,3 +196,23 @@ test("交易日条如实说核对范围：没取到全部估计；取到了写�
   assert.match(note.footer, /2026-10-28 之前未核对/);
   assert.match(calendarNote(true, cal).footer, /2026-11-02 之前未核对/, "老返回没写窗口：按第一个交易日算");
 });
+
+test("复盘和盯盘各记各的日子：复盘选的那天不带进盯盘，回到复盘接着看那天", async () => {
+  const { switchScope, tradingDayScope } = await import("../src/verticals/finance/lib/tradingDay.ts");
+  assert.equal(tradingDayScope("/watch"), "watch");
+  assert.equal(tradingDayScope("/shortline/themes"), "review");
+  assert.equal(tradingDayScope("/settings"), null);
+  const reviewPick = { picked: "2026-12-08", pickedMode: "close" as const };
+  // 复盘看 12-08 → 进盯盘:看今天
+  const toWatch = switchScope("review", "watch", reviewPick, {});
+  assert.deepEqual(toWatch.pick, { picked: null, pickedMode: null });
+  // 盯盘里回放了 12-01,再回复盘:还是复盘里选的 12-08
+  const back = switchScope("watch", "review", { picked: "2026-12-01", pickedMode: null }, toWatch.memory);
+  assert.deepEqual(back.pick, reviewPick);
+  // 下次再进盯盘:又是今天,不是上次回放的那天
+  assert.deepEqual(switchScope("review", "watch", back.pick, back.memory).pick, { picked: null, pickedMode: null });
+  // 同一范围里翻页不动
+  assert.deepEqual(switchScope("review", "review", reviewPick, {}).pick, reviewPick);
+  // 第一次打开就是复盘:没记过,跟着最新
+  assert.deepEqual(switchScope(null, "review", { picked: null, pickedMode: null }, {}).pick, { picked: null, pickedMode: null });
+});
