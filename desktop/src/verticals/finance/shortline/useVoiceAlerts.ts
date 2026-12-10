@@ -1,5 +1,7 @@
 /**
- * 语音盯盘的出声和状态（浏览器 Web Speech API 的 speechSynthesis，没有新依赖）。规则（去重、冷却、排队、文案）在 voiceAlerts.ts。
+ * 语音盯盘的出声和状态。规则（去重、冷却、排队、文案）在 voiceAlerts.ts。
+ * - 出声两种：开源音色（Kokoro，本机或浏览器里合成，见 voiceTts.ts）和浏览器自带音色（Web Speech API 的 speechSynthesis）。
+ *   选了开源音色但模型没齐、合成失败或超时，这一句自动改用浏览器音色念，不会没声。
  * - 设置存本机浏览器（localStorage），页头开关和「数据」抽屉里的设置读同一份。
  * - 页面不可见时不播；总开关关掉、离开页面时把没播完的停掉。
  * - 浏览器不支持 speechSynthesis 时什么都不播，界面上开关置灰并写明原因。
@@ -10,6 +12,7 @@ import { create } from "zustand";
 import { storageGet, storageSet } from "@/lib/storage";
 import type { WatchPoll } from "./useWatchPoll";
 import { useWatchPositions } from "./watch/themesData";
+import { DEFAULT_OPEN_VOICE, isOpenVoice, openVoiceReady, refreshVoiceTts, synthOpenVoice, warmOpenVoice } from "./voiceTts";
 import {
   VOICE_STORAGE_KEY, appendVoiceLog, naturalVoice, rankVoices, createVoiceState, enqueueVoice, ingestAlerts, parseVoiceSettings, wantsPositionEvents,
   type VoiceItem, type VoiceRule, type VoiceSettings,
@@ -65,12 +68,13 @@ let queue: VoiceItem[] = [];
 let speaking = false;
 let guard: ReturnType<typeof setTimeout> | undefined;
 
-function utter(speech: string, voiceId: string, done: () => void) {
+/** 浏览器自带音色念一句；voiceId 是开源音色（或空）时用排第一的浏览器音色 */
+function utterBrowser(speech: string, voiceId: string, done: () => void) {
   const u = new window.SpeechSynthesisUtterance(speech);
   u.lang = "zh-CN";
   const all = window.speechSynthesis.getVoices();
   // 选了就用选的；「自动」用排第一的中文音色（自然音色优先），都没有才交给浏览器默认
-  const voice = (voiceId ? all.find(v => v.voiceURI === voiceId) : undefined) ?? rankVoices(all)[0];
+  const voice = (voiceId && !isOpenVoice(voiceId) ? all.find(v => v.voiceURI === voiceId) : undefined) ?? rankVoices(all)[0];
   if (voice) { u.voice = voice; u.lang = voice.lang; }
   let finished = false;
   const finish = () => { if (finished) return; finished = true; clearTimeout(guard); done(); };
@@ -83,6 +87,42 @@ function utter(speech: string, voiceId: string, done: () => void) {
   // 个别浏览器念完不回调：最多等 15 秒
   guard = setTimeout(finish, 15_000);
   window.speechSynthesis.speak(u);
+}
+
+/** 这一句用哪个开源音色：选了开源音色就用它；「自动」在开源音色已经可用时用默认的那个；否则 null（用浏览器音色） */
+export function openVoiceFor(voiceId: string, ready: boolean): string | null {
+  if (isOpenVoice(voiceId)) return voiceId;
+  return !voiceId && ready ? DEFAULT_OPEN_VOICE : null;
+}
+
+let audio: HTMLAudioElement | null = null;
+/** 每次 stopVoice 加一：停了之后才合成完的那句不再念 */
+let generation = 0;
+
+function utter(speech: string, voiceId: string, done: () => void) {
+  const open = openVoiceFor(voiceId, openVoiceReady());
+  if (!open || typeof Audio === "undefined") { if (voiceSupported()) utterBrowser(speech, voiceId, done); else done(); return; }
+  const gen = generation;
+  let finished = false;
+  const finish = () => { if (finished) return; finished = true; clearTimeout(guard); done(); };
+  const fallback = () => { if (gen !== generation || finished) return; if (voiceSupported()) utterBrowser(speech, "", finish); else finish(); };
+  synthOpenVoice(open, speech).then(blob => {
+    if (gen !== generation) return;
+    const url = URL.createObjectURL(blob);
+    const a = new Audio(url);
+    audio = a;
+    const end = () => { URL.revokeObjectURL(url); if (audio === a) audio = null; finish(); };
+    a.onended = end;
+    a.onerror = () => { URL.revokeObjectURL(url); if (audio === a) audio = null; fallback(); };
+    guard = setTimeout(end, 15_000);
+    a.play().catch((e: unknown) => {
+      clearTimeout(guard);
+      URL.revokeObjectURL(url);
+      if (audio === a) audio = null;
+      if (e instanceof DOMException && e.name === "NotAllowedError") { useVoiceStore.getState().setBlocked("浏览器要先在页面上点一下才允许出声。"); finish(); }
+      else fallback();
+    });
+  }, fallback);
 }
 
 function drain() {
@@ -105,17 +145,19 @@ function speakItems(items: VoiceItem[]) {
 export function stopVoice() {
   queue = [];
   speaking = false;
+  generation++;
   clearTimeout(guard);
+  if (audio) { audio.pause(); audio = null; }
   if (voiceSupported()) window.speechSynthesis.cancel();
 }
 
 /** 试播：用当前音色念一句示例（不进文字记录） */
 export function testVoice() {
-  if (!voiceSupported()) return;
+  if (!voiceSupported() && !isOpenVoice(useVoiceStore.getState().settings.voice)) return;
   stopVoice();
   useVoiceStore.getState().setBlocked(null);
   speaking = true;
-  utter("语音播报试播。示例股份，三分钟急拉百分之三点二", useVoiceStore.getState().settings.voice, () => { speaking = false; drain(); });
+  utter("试播。示例股份，三分钟急拉百分之三点二", useVoiceStore.getState().settings.voice, () => { speaking = false; drain(); });
 }
 
 /**
@@ -138,6 +180,11 @@ export function useVoiceAlerts(poll: WatchPoll, enabled = true) {
     const say = marked.filter(i => i.status === "spoken");
     if (say.length) speakItems(say);
   }, [view, enabled, settings]);
+  // 开着播报时先问一下开源音色的状态（「自动」在本机合成可用时就用它）；选了开源音色、浏览器合成时先把模型载入浏览器
+  useEffect(() => {
+    if (!enabled || !settings.on) return;
+    void refreshVoiceTts().then(() => { if (isOpenVoice(settings.voice)) warmOpenVoice(); });
+  }, [enabled, settings.on, settings.voice]);
   // 关掉总开关或静音：没念完的停掉
   useEffect(() => { if (!settings.on || settings.muted) stopVoice(); }, [settings.on, settings.muted]);
   useEffect(() => stopVoice, []);

@@ -195,7 +195,7 @@ export const VOICE_EVENT_TYPES: VoiceEventType[] = [
       if (e.msg && finiteNum(e.count) === null) return msgLine(e);
       if (!tag) return null;
       const n = finiteNum(e.count);
-      return n !== null && Number.isInteger(n) && n > 0 ? { speech: `新题材，${tag}，涨停${spokenInt(n)}只`, text: `新题材 ${tag} 涨停 ${n} 只` }
+      return n !== null && Number.isInteger(n) && n > 0 ? { speech: `新题材，${tag}，涨停${spokenInt(n)}家`, text: `新题材 ${tag} 涨停 ${n} 只` }
         : { speech: `新题材，${tag}`, text: `新题材 ${tag}` };
     } },
   { key: "holding_state", name: "持仓状态变化", group: "持仓", desc: "持仓里的票封板、开板、跌停、翻红翻绿。只在本机播，文案不含金额和股数。", defaultOn: true, defaultCooldownMin: 5, personal: true,

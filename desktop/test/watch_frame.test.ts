@@ -427,7 +427,7 @@ test("语音注册表：预留的五类都登记了名称、默认开关、默�
   const line = (type: string, e: Record<string, unknown>) => voiceEventType(type)!.line({ type, ts: "10:00:00", ...e } as any, { windowMin: 3 });
   assert.deepEqual(line("vane_limit", { code: "600001", name: "甲 股份", direction: "up" }), { speech: "风向标甲股份，涨停", text: "风向标 甲股份 涨停" });
   assert.deepEqual(line("theme_level", { tag: "机器人", from: 2, to: 3 }), { speech: "题材机器人，升到三级", text: "题材 机器人 升到 3 级" });
-  assert.deepEqual(line("theme_new", { tag: "固态电池", count: 4 }), { speech: "新题材，固态电池，涨停四只", text: "新题材 固态电池 涨停 4 只" });
+  assert.deepEqual(line("theme_new", { tag: "固态电池", count: 4 }), { speech: "新题材，固态电池，涨停四家", text: "新题材 固态电池 涨停 4 只" });
   assert.deepEqual(line("market_monitor", { name: "上证指数", state: "急跌", change_pct: -0.6 }), { speech: "上证指数，急跌百分之零点六", text: "上证指数 急跌 0.6%" });
   assert.deepEqual(line("holding_state", { code: "600999", name: "某持仓", state: "开板" }), { speech: "持仓某持仓，开板", text: "持仓 某持仓 开板" });
   // 持仓文案不带金额、股数；任何一类都不念买卖措辞

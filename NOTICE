@@ -57,3 +57,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+
+盯盘语音的开源音色（选用后才下载到本机 .local/voice-tts/，不随本仓库分发）：
+Open-source voices for watch alerts (downloaded to .local/voice-tts/ only after the user picks one; not shipped in this repository):
+- Kokoro-82M v1.1-zh, Copyright hexgrad, Apache License 2.0 — https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh
+  （sherpa-onnx 转换版 kokoro-int8-multi-lang-v1_1：https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models）
+- sherpa-onnx（含浏览器 WASM 运行库）, Copyright Xiaomi Corporation and k2-fsa contributors, Apache License 2.0 — https://github.com/k2-fsa/sherpa-onnx

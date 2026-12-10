@@ -146,7 +146,7 @@ test("「语音播报」设置：总开关、静音、音色与试播、四类�
     const html = r.html(VoiceSettingsView, { settings, supported: true, voices, log, windowMin: 3, onChange: noop, onRule: noop, onTest: noop });
     const text = textOf(html);
     assert.match(text, /语音播报 静音，只留文字记录/);
-    assert.match(text, /音色 自动（自然音色优先） 婷婷（zh-CN） 美嘉（zh-TW） 试播/);
+    assert.match(text, /音色 自动（开源音色可用时优先） 婷婷（zh-CN） 美嘉（zh-TW） 试播/);
     assert.match(html, /<option value="v2" selected="">美嘉（zh-TW）<\/option>/);
     assert.match(text, /事件 播报 同一对象冷却 个股异动 急拉 分钟 急跌 分钟 封板 分钟 开板 分钟 风向标 风向标涨跌停 分钟 大盘 大盘监控 分钟 题材 题材等级升降 分钟 新题材 分钟 持仓 · 只在本机播，文案不含金额和股数 持仓状态变化 分钟/);
     for (const kind of ALERT_KINDS) assert.match(html, new RegExp(`aria-label="播报${kind}"`));
