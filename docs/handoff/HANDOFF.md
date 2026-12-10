@@ -63,6 +63,12 @@
 - 股票名不再画下划线：悬停铺淡底、按下更深，抽屉开着的那只强调色常亮、所在行淡淡标出（`index.css` 的 `.stock-link`）。`StockLink` 不在路由里也能画。
 - 常驻取数进程池支持插队（`urgent`）：抽屉要的分时、日 K 排到队首，不再跟在复盘页一大批取数后面等十几秒。
 
+## 2026-12-10 后台进程内存、联动默认不开、盯盘去掉信息流（PR #40）
+- 网站版盯盘面板空着、出得慢的根因：后台进程每 30–40 秒被容器内存上限杀掉。一轮扫描给五千多条报价各 `new Intl.DateTimeFormat`，ICU 原生内存只涨不还（JS 堆不到 170MB、进程 600–800MB）。格式器一律走 `orchestrator/src/intl_cache.ts` 的 `dateFormat`（热路径别再直接 new）；Linux 子进程设 `MALLOC_ARENA_MAX` 等（`startup.ts` 的 `withMallocTuning`）；整市场报价端点登记 `snapshot: false` 不存快照；双进程形态下 API 进程不扫全市场（`monitor_state.ts` 的 `marketDrivenElsewhere`）。
+- 龙头模式·实时：上一交易日收盘记录没存上时按东财已定稿涨停池补一天（`watch_themes.ts` 的 `withSettledPrev`），面板写明只有涨停股。
+- 联动默认不开：存版面带 `link_opt_in: 1`，没有这个标记的旧模版读进来一律不联动（原来的联动 1 是默认给的，使用者没设过）。
+- 盯盘只有看板和全屏看板：信息流形态、按阶段排章（`TODAY_FEED`、面板的 `feed`）和 `TodayDesk` 主体都删了，`?form=` 不再起作用；封盘配置里的 `feed` 键照旧收、不显示。
+
 ## 用户的偏好（项目主人是产品经理，用中文沟通）
 - 界面气质：扁平、极简、高级、有科技感、带一点炫酷，参考苹果和谷歌的克制；不要 AI 味（渐变铺色、光晕堆叠、emoji、胶囊按钮、仪表盘或粒子装饰、营销腔文案）。详见 `design-brief.md`。
 - 复盘要两种模式并存且都做深：非全屏是上下滚动的信息流；全屏“沉浸式”是大屏看板，不对面板做取舍，全部面板靠场景编排纳入。详见 `review-modes-spec.md`。
