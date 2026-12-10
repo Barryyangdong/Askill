@@ -287,7 +287,7 @@ export function dossierSentence(d: Omit<StockDossier, "sentence">): string {
 
 const cache = new Map<string, { at: number; ttl: number; value: StockDossier }>();
 /** 测试用 */
-export function resetDossierCache(): void { cache.clear(); ladderMiss.clear(); dragonMemo.clear(); resetDossierDays(); }
+export function resetDossierCache(): void { warmedThemes.clear(); cache.clear(); ladderMiss.clear(); dragonMemo.clear(); resetDossierDays(); }
 /** 过去的日子涨停池没取到(源站只留最近三周左右,更早给空池):记 30 分钟,别每次开档案都重取一遍 */
 const ladderMiss = new Map<string, { at: number; reason: string }>();
 const LADDER_MISS_TTL_MS = 30 * 60_000;
@@ -366,6 +366,7 @@ export async function stockShortline(ctx: ServiceContext, query: Record<string, 
 
   const ins = await marketInputs(ctx, date, window, today, now, signal);
   const { ladders, themes, dragon } = ins;
+  warmPastThemes(ctx, window, today, now);
   // 当天树里找不到它的题材时,看它最近一次涨停那天:先找最近一次涨停
   let lastThemes: ThemeTree | undefined;
   const lastHit = [...ladders].map((l, i) => ({ l, day: window[i]! })).reverse()
@@ -405,6 +406,23 @@ async function themesOf(ctx: ServiceContext, day: string, today: string, now: Da
   };
   if (day < today) return pastDay(ctx.dataRoot, "themes", day, () => load(), (v) => v.ok, now.getTime());
   return (await todayInput(ctx.dataRoot, "themes", day, load, now.getTime())).value;
+}
+
+/**
+ * 档案要「最近一次涨停那天」的题材树,那天的树没算过就得现算(一棵几十秒)。第一次有人开档案时,
+ * 把 20 天窗口里过去的日子挨个在后台算好存盘(按后台档排队,一天只做一遍),之后开别的票就不用等。
+ */
+const warmedThemes = new Set<string>();
+function warmPastThemes(ctx: ServiceContext, window: string[], today: string, now: Date): void {
+  const key = `${ctx.dataRoot}|${today}`;
+  if (warmedThemes.has(key)) return;
+  warmedThemes.add(key);
+  void (async () => {
+    for (const day of [...window].reverse()) {
+      if (day >= today) continue;
+      try { await themesOf(ctx, day, today, now); } catch { /* 下次有人开档案时 themesOf 自己会再试 */ }
+    }
+  })();
 }
 
 /** 龙虎榜傍晚才出:今天在这之前不去取 */
