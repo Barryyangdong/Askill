@@ -77,8 +77,8 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
       await route.fulfill({status,json});
     });
     await page.goto(base);
-    // 盯盘只有看板：第一次取不到时每块面板各有一个「重试」
-    await page.getByRole("button",{name:"重试"}).first().waitFor();
+    // 盯盘只有看板：第一次取不到时数据状态条写「行情没取到」，页头「刷新」重取
+    await page.getByText(/^行情没取到/).first().waitFor();
     const sidebar = page.getByLabel("产品侧栏");
     // 上游项目、抖音、GitHub 已从侧栏移到 设置 → 关于；侧栏底部只留收起按钮
     const upstream = sidebar.getByRole("link",{name:/上游项目.*新标签页打开/});
@@ -90,7 +90,7 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
     await sidebar.getByRole("button",{name:"展开侧栏"}).click();
     assert.equal(new URL(page.url()).pathname,"/watch");
     fail=false;
-    await page.getByRole("button",{name:"重试"}).first().click();
+    await page.getByRole("button",{name:"刷新",exact:true}).click();
     const status=page.getByLabel("交易阶段与报价时间");
     const pools=page.getByRole("tablist",{name:"行情池"});
     await status.getByText("盘前",{exact:true}).waitFor();
