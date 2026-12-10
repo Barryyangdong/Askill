@@ -8,7 +8,8 @@ import { Switch } from "@/components/ui/Switch";
 import { Tabs } from "@/components/ui/Tabs";
 import { cn } from "@/lib/utils";
 import { testVoice, useChineseVoices, useVoiceStore, voiceSupported, type VoiceOption } from "./useVoiceAlerts";
-import { Fragment } from "react";
+import { Fragment, useEffect } from "react";
+import { isOpenVoice, openVoicesOf, prepareVoiceTts, useVoiceTts, voiceTtsProgressText, warmOpenVoice, type OpenVoice } from "./voiceTts";
 import {
   ALERT_THRESHOLDS, COOLDOWN_MAX, COOLDOWN_MIN, VOICE_EVENT_TYPES, VOICE_GROUPS, VOICE_STATUS_TEXT, clampCooldown,
   type VoiceItem, type VoiceRule, type VoiceScope, type VoiceSettings,
@@ -47,6 +48,12 @@ export interface VoiceSettingsViewProps {
   settings: VoiceSettings;
   supported: boolean;
   voices: VoiceOption[];
+  /** 开源音色（Kokoro）；空 = 这台机器上关着 */
+  openVoices?: OpenVoice[];
+  /** 选了开源音色时，下面那一行说明（下载进度、就绪与否） */
+  openNote?: string | null;
+  /** 开源音色要下载 / 重试时的按钮 */
+  openAction?: { label: string; onClick: () => void } | null;
   log: VoiceItem[];
   blocked?: string | null;
   /** 异动按几分钟窗口判（后端口径，只用来写说明） */
@@ -57,8 +64,10 @@ export interface VoiceSettingsViewProps {
   onTest: () => void;
 }
 
-export function VoiceSettingsView({ settings, supported, voices, log, blocked, windowMin = 3, onChange, onRule, onTest }: VoiceSettingsViewProps) {
+export function VoiceSettingsView({ settings, supported, voices, openVoices = [], openNote = null, openAction = null, log, blocked, windowMin = 3, onChange, onRule, onTest }: VoiceSettingsViewProps) {
   const off = !supported;
+  const known = openVoices.some(v => v.id === settings.voice) || voices.some(v => v.id === settings.voice);
+  const openPicked = isOpenVoice(settings.voice) && openVoices.some(v => v.id === settings.voice);
   return (
     <div className="space-y-3 text-caption text-2">
       {off && <p role="status" className="text-warn">{VOICE_UNSUPPORTED}</p>}
@@ -69,14 +78,23 @@ export function VoiceSettingsView({ settings, supported, voices, log, blocked, w
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <label className="inline-flex items-center gap-2">音色
-          <select aria-label="音色" className={cn(CONTROL, "max-w-56")} disabled={off} value={voices.some(v => v.id === settings.voice) ? settings.voice : ""} onChange={e => onChange({ voice: e.target.value })}>
-            <option value="">自动（自然音色优先）</option>
-            {voices.map(v => <option key={v.id} value={v.id}>{v.label}</option>)}
+          <select aria-label="音色" className={cn(CONTROL, "max-w-64")} disabled={off} value={known ? settings.voice : ""} onChange={e => onChange({ voice: e.target.value })}>
+            <option value="">自动（开源音色可用时优先）</option>
+            {openVoices.length > 0 && <optgroup label="开源音色 · Kokoro">
+              {openVoices.map(v => <option key={v.id} value={v.id}>{v.label}</option>)}
+            </optgroup>}
+            {voices.length > 0 && <optgroup label="浏览器自带">
+              {voices.map(v => <option key={v.id} value={v.id}>{v.label}</option>)}
+            </optgroup>}
           </select>
         </label>
         <Button size="sm" disabled={off} onClick={onTest}>试播</Button>
-        {!off && voices.length === 0 && <span className="text-3">没列出中文音色，用浏览器默认的</span>}
+        {!off && voices.length === 0 && openVoices.length === 0 && <span className="text-3">没列出中文音色，用浏览器默认的</span>}
       </div>
+      {!off && openPicked && <div className="flex flex-wrap items-center gap-2 text-3">
+        {openNote && <span role="status">{openNote}</span>}
+        {openAction && <Button size="sm" onClick={openAction.onClick}>{openAction.label}</Button>}
+      </div>}
 
       <table className="data-table w-full text-left" aria-label="播报哪些事件">
         <thead className="text-micro text-3"><tr><th className="py-1 pr-2 font-medium">事件</th><th className="px-2 py-1 font-medium">播报</th><th className="px-2 py-1 font-medium">同一对象冷却</th></tr></thead>
@@ -120,6 +138,7 @@ export function VoiceSettingsView({ settings, supported, voices, log, blocked, w
         <li>「持仓状态变化」开着时，页面会在后台每 15 秒算一次持仓读数（只在本机，不发给任何 AI）；没有持仓就没有这类播报。</li>
         <li>一次念一条，最多排 3 条，积压时丢掉最旧的；到手时已过去两分钟以上的不念；页面切到后台不念。</li>
         <li>文案只说名称、事件和幅度，不含价格、金额、股数，也不是买卖建议。「只播持仓与自选」在本机浏览器里筛，不发给任何接口。</li>
+        {openVoices.length > 0 && <li>开源音色用的是 Kokoro-82M v1.1-zh（Apache-2.0，可商用），经 sherpa-onnx（Apache-2.0）在本机或浏览器里合成，要念的话不发给任何外部服务；选了才下载模型。合成没成功时这一句改用浏览器音色念。</li>}
       </ul>
 
       <div>
@@ -138,6 +157,19 @@ export function VoiceSettingsView({ settings, supported, voices, log, blocked, w
 export function VoiceSettingsBlock({ windowMin }: { windowMin?: number }) {
   const { settings, log, blocked, update, updateRule } = useVoiceStore();
   const voices = useChineseVoices();
-  return <VoiceSettingsView settings={settings} supported={voiceSupported()} voices={voices} log={log} blocked={blocked} windowMin={windowMin}
-    onChange={update} onRule={updateRule} onTest={testVoice} />;
+  const tts = useVoiceTts();
+  const openVoices = openVoicesOf(tts.status);
+  const state = tts.status?.state;
+  const openPicked = isOpenVoice(settings.voice);
+  // 选着开源音色、模型齐了：浏览器合成时先把模型载入浏览器
+  useEffect(() => { if (openPicked && state === "ready") warmOpenVoice(); }, [openPicked, state]);
+  const onChange = (patch: Partial<Omit<VoiceSettings, "rules">>) => {
+    update(patch);
+    // 选了开源音色才下载模型
+    if (patch.voice && isOpenVoice(patch.voice) && (state === "missing" || state === "failed")) void prepareVoiceTts();
+  };
+  const openAction = state === "missing" ? { label: "下载模型", onClick: () => { void prepareVoiceTts(); } }
+    : state === "failed" ? { label: "重新下载", onClick: () => { void prepareVoiceTts(); } } : null;
+  return <VoiceSettingsView settings={settings} supported={voiceSupported()} voices={voices} openVoices={openVoices} openNote={voiceTtsProgressText(tts)} openAction={openAction}
+    log={log} blocked={blocked} windowMin={windowMin} onChange={onChange} onRule={updateRule} onTest={testVoice} />;
 }

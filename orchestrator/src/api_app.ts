@@ -16,6 +16,7 @@ import { localAgentRoutes } from "./routes/local_agents.ts";
 import { debateRoutes, taskRoutes, toolRoutes } from "./routes/agent.ts";
 import { libraryRoutes, runRoutes } from "./routes/research.ts";
 import { ledgerRoutes, notifyRoutes, viewRoutes } from "./routes/records.ts";
+import { voiceRoutes } from "./routes/voice.ts";
 
 export function createApiApp(deps: RouteDeps & { token: string; cookieLogin: boolean }): Hono<ApiEnv> {
   const app = createRouter();
@@ -37,6 +38,7 @@ export function createApiApp(deps: RouteDeps & { token: string; cookieLogin: boo
   notifyRoutes(app, deps);
   viewRoutes(app, deps);
   ledgerRoutes(app, deps);
+  voiceRoutes(app, deps);
   app.notFound((c) => reply(c, 404, { error: "not found" }));
   app.onError((e, c) => { sendError(c.env.outgoing, e); return handled(); });
   return app;

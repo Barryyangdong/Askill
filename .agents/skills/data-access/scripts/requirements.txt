@@ -5,3 +5,5 @@ lxml>=4.9
 akshare>=1.12
 baostock>=0.9
 mootdx==0.11.7
+# 盯盘语音的开源音色（Kokoro 中文模型）在本机合成用（scripts/voice_tts.py；Apache-2.0）。模型文件选了音色才下载到 .local/
+sherpa-onnx==2.0.4
