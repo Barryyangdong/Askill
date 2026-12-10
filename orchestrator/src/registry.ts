@@ -55,6 +55,11 @@ export interface EndpointDef {
   /** Reuse evidenced partial readings within the endpoint's finite freshness window. */
   cache_partial?: boolean;
   /**
+   * `false` = 取到的结果不写快照。给调用方自己存结果、数据量又大的端点用(如全市场扫描的批量报价:
+   * 每 30 秒几十批、每批上 MB,快照几秒就过期,写它只是白白占内存和磁盘)。
+   */
+  snapshot?: boolean;
+  /**
    * 这个端点给谁看。缺省 `ui`(界面和 agent 都能用)。
    * `agent` = **界面不展示、只让 AI 调用**(如管制与准入、名单核查)——
    * 🔴 光靠"前端不渲染"守不住:以后任何一个通用端点列表组件都会把它列出来。

@@ -53,7 +53,7 @@ function tile(id: string, key = id, at?: { column: string; row: string }): TileD
     key, title: meta.title, focusId: meta.bare ? null : id, priority: meta.priority,
     column: at?.column ?? `${meta.grid.col} / span ${meta.grid.colSpan}`, row: at?.row ?? `${meta.grid.row} / span ${meta.grid.rowSpan}`,
     bare: meta.bare, flush: meta.flush, chart: id === "path" ? { reserve: 8, min: 140 } : undefined,
-    aside: ctx => tileAside(id, ctx), render: ctx => renderWatchPanel(id, ctx, "board"),
+    aside: ctx => tileAside(id, ctx), render: ctx => renderWatchPanel(id, ctx),
   };
 }
 
@@ -150,7 +150,7 @@ export function TodayImmersive() {
           {focused && !locked && <FocusFrame key={focused.id} id={focused.id} title={focused.title} meta={TODAY_SCENES[focused.scene]!.title}
             aside={tileAside(focused.id, ctx)} chart={focused.id === "path" ? { reserve: 8 } : undefined} origin={origin.current} closing={closing}
             onClose={collapse} onClosed={() => dispatch({ type: "blur" })}>
-            {renderWatchPanel(focused.id, ctx, "board")}
+            {renderWatchPanel(focused.id, ctx)}
           </FocusFrame>}
         </main>
       </WatchDataProvider>

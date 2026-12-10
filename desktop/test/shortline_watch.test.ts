@@ -233,26 +233,6 @@ test("给 AI 的竞价与盘中摘要:时点状态、竞价读数、路径、盘
   });
 });
 
-test("今日页:状态行只画一次、数据入口打开抽屉;竞价阶段不再重复列一遍梯队名单", async () => {
-  await withRenderer(async (r) => {
-    const { TodayDesk } = await r.load(`${DIR}/TodayDesk.tsx`);
-    const { MemoryRouter } = await r.load("react-router-dom");
-    const { AiPageProvider } = await r.load("/src/core/ai/pageContext.tsx");
-    const poll = { data: LIVE, error: null, live: true, receivedAt: 0, refresh: noop };
-    const desk = (stage: string, v = LIVE) => r.html(() => createElement(AiPageProvider, null, createElement(MemoryRouter, {}, createElement(TodayDesk, { poll: { ...poll, data: v }, intraday: { state: "done", r: INTRA }, stage, onOpenData: noop }))), {});
-    const live = desk("live");
-    assert.equal(live.match(/aria-label="交易阶段与报价时间"/g)?.length, 1, "状态行只有一条");
-    const t = textOf(live);
-    assert.match(t, /数据 · 1 条提示/);
-    assert.match(t, /各时点读数 2\/6/, "情绪路径上能直接看到存了几张,点开是抽屉里的各时点读数");
-    assert.match(t, /盘中异动 3 条/);
-    const auction = desk("auction", { ...LIVE, phase: "auction", phase_label: "集合竞价", detecting: false, alerts: [] });
-    assert.doesNotMatch(auction, /class="today-ladder"/, "竞价阶段的梯队看行情池,不再另列一份按板位分组的名单");
-    assert.match(textOf(auction), /竞价最强 10 只/);
-    assert.doesNotMatch(textOf(auction), /盘中异动/, "竞价不判断异动,异动栏不占位置");
-  });
-});
-
 test("数据抽屉:提示、各名单报价覆盖、时点快照(今天能补存一张)、口径与来源", async () => {
   await withRenderer(async (r) => {
     const { WatchDataDrawer } = await r.load(`${DIR}/WatchDataDrawer.tsx`);

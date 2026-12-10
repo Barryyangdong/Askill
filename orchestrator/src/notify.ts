@@ -24,6 +24,7 @@ import { UI_PORT } from "./brand.ts";
 import { NOFOLLOW_FLAG, restrictPrivateFileAsync, writeJson } from "./fsutil.ts";
 import { ownershipHeld, tryAcquireOwnershipIn, withOwnershipLock } from "./process_ownership.ts";
 import { ServiceError, type ServiceContext } from "./service.ts";
+import { dateFormat } from "./intl_cache.ts";
 
 // ---------------------------------------------------------------- 契约
 
@@ -332,7 +333,7 @@ const newId = () => crypto.randomBytes(6).toString("hex");
 
 /** 计划时区下的日期与时刻(不信任本机时区设置) */
 export function localClock(now: Date, timeZone: string): { day: string; hm: string } {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+  const parts = Object.fromEntries(dateFormat("en-CA", {
     timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   }).formatToParts(now).map((p) => [p.type, p.value]));
   return { day: `${parts.year}-${parts.month}-${parts.day}`, hm: `${parts.hour}:${parts.minute}` };

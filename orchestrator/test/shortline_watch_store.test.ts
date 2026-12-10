@@ -43,7 +43,7 @@ test("封盘：判定在服务端——此刻封不封、封到几点、为什�
     assert.deepEqual(v1.config.windows.map((w) => w.start), ["09:30", "13:00"], "时段按开始时间排好");
     assert.deepEqual(v1.config.pages, { board: true, feed: true, immersive: false }, "没写的形态按遮算");
     assert.deepEqual([v1.state.locked, v1.state.reason, v1.state.pages], [false, "不在封盘时段", { board: false, feed: false, immersive: false }]);
-    assert.deepEqual([v1.records[0]!.kind, v1.records[0]!.detail], ["config", "开启封盘；时段 09:30–11:30、13:00–15:00；午休不封；遮 看板、信息流"]);
+    assert.deepEqual([v1.records[0]!.kind, v1.records[0]!.detail], ["config", "开启封盘；时段 09:30–11:30、13:00–15:00；午休不封；遮 看板"]);
 
     const mid = await watchLock(ctx, {}, signal, sh("10:00"), TD);
     assert.deepEqual([mid.state.locked, mid.state.source, mid.state.until, mid.state.until_hm, mid.state.reason], [true, "schedule", sh("11:30").toISOString(), "11:30", "封盘中，到 11:30"]);

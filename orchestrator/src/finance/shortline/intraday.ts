@@ -32,6 +32,7 @@ import { cachedCalendar, rememberCalendar, tradingDatesOf } from "./calendar_cac
 import { consistencyFor, median, retentionFloor, roundTo, validDate, valuesOf } from "./history.ts";
 import { LEDGER_KIND, actualDirection, factsValuesOf, itemsByDate, metricValues } from "./verification.ts";
 import { DIRECTION_LABELS, VERIFY_METRICS, type Direction, type VerifyMetric } from "./verify_metrics.ts";
+import { dateFormat } from "../../intl_cache.ts";
 
 export const SLOTS = ["09:25", "09:35", "10:00", "11:30", "14:00", "15:00"] as const;
 export type Slot = (typeof SLOTS)[number];
@@ -76,7 +77,7 @@ export const windowEnd = (slot: Slot): string => (slot === "09:25" ? "09:29" : h
 /** 北京时间的日期、时分、时分秒 */
 export function clockOf(now: Date): { day: string; hm: string; hms: string } {
   const { day, hm } = localClock(now, SCHEDULE_TZ);
-  const hms = new Intl.DateTimeFormat("en-GB", { timeZone: SCHEDULE_TZ, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(now);
+  const hms = dateFormat("en-GB", { timeZone: SCHEDULE_TZ, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(now);
   return { day, hm, hms };
 }
 

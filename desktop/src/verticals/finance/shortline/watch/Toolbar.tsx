@@ -1,21 +1,16 @@
 /**
- * 盯盘页头的工具：形态切换（信息流 / 看板）、回放、数据状态条、折叠导航、全屏、分享截图。
+ * 盯盘页头的工具：回放、数据状态条、折叠导航、全屏、分享截图。
  * 封盘按钮在 Lockdown.tsx，语音开关在 VoiceSettings.tsx；页面（pages/Watch.tsx）把它们排在一起。
  */
 import { isImeComposing } from "../../../../core/lib/hotkeys";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Anchored } from "./Anchored";
 import { Camera, History, Maximize, Minimize, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { cn } from "@/lib/utils";
 import { enterFullscreen, leaveFullscreen } from "../../immersive/entry";
 import { useFullscreenFlag } from "../../immersive/shell";
 import { captureElement, saveBlob } from "./capture";
-import { WATCH_FORMS, type WatchForm, type WatchStatus } from "./status";
-
-export function FormSwitch({ value, onChange }: { value: WatchForm; onChange: (form: WatchForm) => void }) {
-  return <SegmentedToggle value={value} options={WATCH_FORMS} onChange={onChange} label="盯盘形态" />;
-}
+import type { WatchStatus } from "./status";
 
 const DOT: Record<WatchStatus["kind"], string> = { live: "bg-live", settled: "bg-flat", idle: "bg-flat", replay: "bg-accent", loading: "bg-flat", error: "bg-warn" };
 /** 数据状态条：一个状态点 + 一句话 */

@@ -12,6 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { writePrivateJson } from "./monitor_state.ts";
+import { dateFormat } from "../../intl_cache.ts";
 
 export type SourceId = "tencent" | "em_push2" | "em_relay" | "sina" | "local";
 export const SOURCE_LABEL: Record<SourceId, string> = { tencent: "腾讯", em_push2: "东财 push2", em_relay: "东财数据页转发", sina: "新浪", local: "本机聚合" };
@@ -218,7 +219,7 @@ export function sourceRecords(dataRoot: string): SourceRecord[] {
 
 const hm = (iso: string | null) => {
   if (!iso) return "";
-  return new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
+  return dateFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
 };
 
 /** 给人看的一行：「东财 push2 · 逐只主力净额：不可用，东财实时接口拒绝访问（HTTP 502），多半是本机网络出口不在大陆；12:03 起冷却到 12:08；已改用东财数据页转发」 */

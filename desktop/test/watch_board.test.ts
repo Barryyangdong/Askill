@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createElement, type ReactNode } from "react";
 import { withRenderer, textOf } from "./helpers/render.ts";
 import { boardFoot, boardReadout, breadthBars, breadthShares, clockText, parseThemeCols, rankValue, sealText, themeView, vaneRoleText, volumeCells, yiText } from "../src/verticals/finance/shortline/watchBoard.ts";
-import { TODAY_FEED, TODAY_PANELS, todayBoardIssues, todayPanelsOf } from "../src/verticals/finance/shortline/todayBoard.ts";
+import { TODAY_PANELS, todayBoardIssues } from "../src/verticals/finance/shortline/todayBoard.ts";
 import type { BoardBlock, BreadthData, Distribution, RankBoard, RankLists, RankRow, RanksData, ThemeColumn, ThemeLimitsData, ThemeStock, VaneData, VolumeRead, WatchBoardView } from "../src/verticals/finance/shortline/watchTypes.ts";
 
 const DAY = "2026-12-03", PREV = "2026-12-02";
@@ -127,14 +127,11 @@ test("涨跌分布与量能面板：11 档家数、三段比例、量能四格�
   });
 });
 
-test("注册表：涨跌分布并在「盘中读数」一章指标带下面（收盘后在「收盘定稿」），看板在盘中读数场景；自检通过", () => {
+test("注册表：涨跌分布在全屏看板的盘中读数场景；自检通过", () => {
   assert.deepEqual(todayBoardIssues(), []);
-  assert.deepEqual(todayPanelsOf("live", "band").map(p => p.id), ["band", "breadth"]);
-  assert.deepEqual(todayPanelsOf("closed", "close").map(p => p.id), ["close", "band", "breadth"]);
   const meta = TODAY_PANELS.find(p => p.id === "breadth")!;
   assert.equal(meta.scene, 2);
   assert.equal(meta.live, true);
-  assert.ok(TODAY_FEED.live.includes("band"));
 });
 
 // ---------------------------------------------------------------- 题材涨停
@@ -197,11 +194,8 @@ test("题材涨停面板：每栏题材名、涨停家数、跌停家数，栏�
   });
 });
 
-test("注册表：题材涨停在盘中、收盘后的「题材与排名」一章；全屏看板在「题材与排名」场景", () => {
+test("注册表：题材涨停在全屏看板的「题材与排名」场景", () => {
   assert.deepEqual(todayBoardIssues(), []);
-  assert.ok(TODAY_FEED.live.includes("themes") && TODAY_FEED.closed.includes("themes"));
-  assert.ok(!TODAY_FEED.pre.includes("themes") && !TODAY_FEED.auction.includes("themes"));
-  assert.equal(todayPanelsOf("live", "themes")[0]!.id, "themes");
   assert.equal(TODAY_PANELS.find(p => p.id === "themes")!.scene, 4);
 });
 
@@ -264,9 +258,8 @@ test("综合排名面板：四张榜各 20 行，可按板块看；涨速榜还�
   });
 });
 
-test("注册表：综合排名和题材涨停同在「题材与排名」一章；看板里行情池、异动、排名同一行不重叠", () => {
+test("注册表：综合排名和题材涨停同在「题材与排名」场景；看板里行情池、异动、排名同一行不重叠", () => {
   assert.deepEqual(todayBoardIssues(), []);
-  assert.deepEqual(todayPanelsOf("live", "themes").map(p => p.id).slice(0, 2), ["themes", "ranks"]);
   assert.equal(TODAY_PANELS.find(p => p.id === "ranks")!.scene, 4);
 });
 
@@ -312,12 +305,8 @@ test("昨日风向标面板：每个题材一行汇总此刻平均，下面是�
   });
 });
 
-test("注册表：四个面板都登记了；盘中信息流的章节和各章面板；看板每个场景格子不重叠", async () => {
+test("注册表：四个面板都登记了；看板每个场景格子不重叠", async () => {
   assert.deepEqual(todayBoardIssues(), []);
-  assert.deepEqual(TODAY_FEED.live, ["band", "gate", "market", "themes", "desk", "path"]);
-  assert.deepEqual(TODAY_FEED.closed, ["close", "gate", "themes", "desk", "path", "market"]);
-  assert.deepEqual(todayPanelsOf("live", "themes").map(p => p.id), ["themes", "ranks", "vane"]);
-  assert.deepEqual(todayPanelsOf("closed", "themes").map(p => p.id), ["themes", "ranks", "vane"]);
   for (const id of ["breadth", "themes", "ranks", "vane"]) assert.equal(TODAY_PANELS.find(p => p.id === id)!.live, true, `${id} 只在看今天时刷新`);
   await panels(async ({ text, load }) => {
     const { TODAY_SCENE_DEFS } = await load("/src/verticals/finance/immersive/TodayImmersive.tsx");

@@ -1,6 +1,6 @@
 /**
  * 盯盘面板的画法：注册表（todayBoard.ts 的 TODAY_PANELS）里每个 id 在这里接一个组件。
- * 信息流、看板、全屏看板三种形态都用这一份；数据一律从 useWatchData 拿（实时或回放帧），
+ * 看板、全屏看板都用这一份（标题由外面的格子画）；数据一律从 useWatchData 拿（实时或回放帧），
  * 回放不支持的面板由 WatchPanelView 统一换成「这块不支持回放」，面板自己不用判断。
  *
  * 加新面板：todayBoard.ts 登记一条 → 在 PANEL_VIEWS 里加一行。最小示例见 docs/handoff/worklog/benchmark-batch3-frame-done.md。
@@ -12,10 +12,9 @@ import {
 } from "lucide-react";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { DataState } from "@/components/ui/DataState";
-import { Panel } from "@/components/ui/Panel";
 import { BreadthPanel } from "../BreadthPanel";
 import { Auction, Checks, PathTable } from "../IntradayTab";
-import { LiveTab, TodayStatusBar } from "../LiveTab";
+import { TodayStatusBar } from "../LiveTab";
 import { AuctionTop, ClosedProgress, LadderNames, LiveBand, PathChart, PlanList, YesterdaySummary } from "../TodayDesk";
 import { todayPanelMeta, type WatchPanelIcon } from "../todayBoard";
 import { ReplayUnsupported, replaySupport, useWatchData, type WatchData } from "./WatchData";
@@ -40,13 +39,11 @@ function PositionsTile({ d }: { d: WatchData }) {
   return <PositionsPanel positions={d.positions} hide={hide} replay={d.mode === "replay"} />;
 }
 
-export type WatchVariant = "feed" | "board";
-type View = (d: WatchData, variant: WatchVariant) => ReactNode;
+type View = (d: WatchData) => ReactNode;
 
 /** 时点快照还没到：没取到写原因，还在取画骨架 */
-function waiting(d: WatchData, title: string, variant: WatchVariant): ReactNode {
-  const body = d.intraday.state === "failed" ? <DataState error={d.intraday.why} errorTitle={`${title}没取到`} /> : <DataState loading rows={3} source={title} />;
-  return variant === "feed" ? <Panel title={title}>{body}</Panel> : body;
+function waiting(d: WatchData, title: string): ReactNode {
+  return d.intraday.state === "failed" ? <DataState error={d.intraday.why} errorTitle={`${title}没取到`} /> : <DataState loading rows={3} source={title} />;
 }
 /** 前一个交易日：轮询里的梯队样本日，回放时用快照记下的前一日 */
 const prevDay = (d: WatchData): string | null =>
@@ -55,22 +52,20 @@ const prevDay = (d: WatchData): string | null =>
 /** 面板 id → 画法。新面板在这里加一行 */
 export const PANEL_VIEWS: Record<string, View> = {
   yesterday: d => <YesterdaySummary day={prevDay(d)} />,
-  plan: (d, variant) => (d.r || d.intraday.state === "loading" ? <PlanList r={d.r} /> : waiting(d, "验证条件", variant)),
-  auction: (d, variant) => (d.r ? <Auction snap={d.r.auction} reason={d.r.auction_reason} basisLabel={d.r.basis_labels.open} /> : waiting(d, "昨日涨停股 · 竞价强弱", variant)),
+  plan: d => (d.r || d.intraday.state === "loading" ? <PlanList r={d.r} /> : waiting(d, "验证条件")),
+  auction: d => (d.r ? <Auction snap={d.r.auction} reason={d.r.auction_reason} basisLabel={d.r.basis_labels.open} /> : waiting(d, "昨日涨停股 · 竞价强弱")),
   auctionTop: d => <AuctionTop v={d.poll.data} />,
   ladderNames: d => <LadderNames v={d.poll.data} sortByPct={d.stage === "auction"} />,
   close: d => <ClosedProgress v={d.poll.data} r={d.r} />,
-  band: (d, variant) => (d.poll.data || d.r ? <LiveBand v={d.poll.data} r={d.r} /> : variant === "feed" && d.mode === "live" ? null : waiting(d, "盘中读数", "board")),
+  band: d => (d.poll.data || d.r ? <LiveBand v={d.poll.data} r={d.r} /> : waiting(d, "盘中读数")),
   liveLadder: d => <LinkedLiveLadder v={d.poll.data} />,
   breadth: d => <><MarketMoodStrip vane={d.themes.view?.vane?.data ?? null} /><BreadthPanel board={d.board} /></>,
-  path: (d, variant) => (d.intraday.state === "failed" ? <DataState error={d.intraday.why} errorTitle="盘中读数没取到" className={variant === "feed" ? "panel px-3" : undefined} />
-    : <PathChart r={d.r} onDetail={variant === "feed" ? d.onOpenData : undefined} />),
-  checks: (d, variant) => (d.r ? <Checks checks={d.r.checks} date={d.r.date} closed={d.r.trading_day === false} today={d.r.today} /> : variant === "feed" ? null : waiting(d, "验证条件", variant)),
-  slots: (d, variant) => (d.r ? <PathTable slots={d.r.slots} closed={d.r.trading_day === false} today={d.r.today} /> : waiting(d, "时点快照", variant)),
+  path: d => (d.intraday.state === "failed" ? <DataState error={d.intraday.why} errorTitle="盘中读数没取到" /> : <PathChart r={d.r} />),
+  checks: d => (d.r ? <Checks checks={d.r.checks} date={d.r.date} closed={d.r.trading_day === false} today={d.r.today} /> : waiting(d, "验证条件")),
+  slots: d => (d.r ? <PathTable slots={d.r.slots} closed={d.r.trading_day === false} today={d.r.today} /> : waiting(d, "时点快照")),
   status: d => (d.poll.data ? <TodayStatusBar v={d.poll.data} paused={!d.poll.live} error={d.poll.error} onRetry={d.poll.refresh} onOpenData={d.onOpenData} />
     : <DataState loading rows={1} source="行情池与报价" />),
-  // 信息流里行情池和异动流是同一块（左行情池、右异动流）；看板里各占一格
-  pool: (d, variant) => (variant === "feed" ? <LiveTab poll={d.poll} hideStatus onOpenData={d.onOpenData} /> : <LinkedPool poll={d.poll} />),
+  pool: d => <LinkedPool poll={d.poll} />,
   alerts: d => <LinkedAlerts poll={d.poll} />,
   themes: d => <LinkedThemeLimits board={d.board} />,
   ranks: d => <LinkedRanks board={d.board} />,
@@ -96,17 +91,17 @@ export const PANEL_VIEWS: Record<string, View> = {
 };
 
 /** 按 id 画一个面板（不是 hook，看板格的 render 函数里也能用）。回放不支持的原地写明 */
-export function renderWatchPanel(id: string, d: WatchData, variant: WatchVariant): ReactNode {
+export function renderWatchPanel(id: string, d: WatchData): ReactNode {
   const meta = todayPanelMeta(id);
   const view = PANEL_VIEWS[id];
   if (!meta || !view) return <p className="p-3 text-body text-3" role="status">这个面板在当前版本里没有了。</p>;
   const { supported, reason } = replaySupport(id, d);
   if (!supported) return <ReplayUnsupported title={meta.title} reason={reason} />;
-  return view(d, variant);
+  return view(d);
 }
 
 /** 组件写法：数据从上下文拿 */
-export function WatchPanelView({ id, variant }: { id: string; variant: WatchVariant }) {
+export function WatchPanelView({ id }: { id: string }) {
   const d = useWatchData(id);
-  return <>{renderWatchPanel(id, d, variant)}</>;
+  return <>{renderWatchPanel(id, d)}</>;
 }

@@ -115,13 +115,30 @@ export function startupMissingFiles(
  * 本机模式:外面环境里残留的 VRA_REMOTE / VRA_PUBLIC_URL 一律去掉,不能因此对外开放或误开远程限制。
  * 推送里的链接要用对外地址:API 只拿到 VRA_PUSH_LINK_BASE(不是口令,只用来拼链接),不拿 VRA_PUBLIC_URL。
  */
+/**
+ * Linux(glibc)的内存分配器调成「大块用完就还给系统」:后台进程每 30 秒要过手几十 MB 的数据,
+ * 默认设置下大块会越攒越多碎片,进程常驻内存涨到堆的好几倍(2026-12-10 网站版实测 JS 堆不到 170MB,进程 600–800MB,
+ * 被容器内存上限反复杀掉)。使用者自己设过的不覆盖;macOS / Windows 不认这些变量,不设。
+ */
+export const LINUX_MALLOC_ENV: Readonly<Record<string, string>> = {
+  MALLOC_ARENA_MAX: "2",
+  MALLOC_MMAP_THRESHOLD_: "131072",
+  MALLOC_TRIM_THRESHOLD_: "131072",
+};
+export function withMallocTuning(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+  if (platform !== "linux") return env;
+  const out = { ...env };
+  for (const [k, v] of Object.entries(LINUX_MALLOC_ENV)) if (out[k] === undefined) out[k] = v;
+  return out;
+}
+
 export function startupChildEnvs(env: NodeJS.ProcessEnv, access: Pick<AccessToken, "token"> | null, publicUrl: string | null,
-  ports: Pick<PortChoice, "ui" | "api"> = { ui: DEFAULT_UI_PORT, api: DEFAULT_API_PORT }):
+  ports: Pick<PortChoice, "ui" | "api"> = { ui: DEFAULT_UI_PORT, api: DEFAULT_API_PORT }, platform: NodeJS.Platform = process.platform):
   { apiEnv: NodeJS.ProcessEnv; uiEnv: NodeJS.ProcessEnv } {
   // 两个进程都知道实际端口：页面服务器按它监听、把 /api 转给对的 API；API 拼推送里的本机链接要用页面端口
   // VRA_LAUNCHER_RESTART:告诉 API 这个启动器会接住「更新完请重启」
   // VRA_BACKGROUND_PROCESS=separate:定时任务与后台服务放在独立的 worker 进程(用 apiEnv 启动),API 只处理 HTTP
-  env = { ...env, VRA_UI_PORT: String(ports.ui), VRA_API_PORT: String(ports.api), VRA_LAUNCHER_RESTART: "1", [BACKGROUND_PROCESS_ENV]: "separate" };
+  env = withMallocTuning({ ...env, VRA_UI_PORT: String(ports.ui), VRA_API_PORT: String(ports.api), VRA_LAUNCHER_RESTART: "1", [BACKGROUND_PROCESS_ENV]: "separate" }, platform);
   if (!access) {
     const local: NodeJS.ProcessEnv = { ...env };
     delete local.VRA_REMOTE;

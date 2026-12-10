@@ -23,6 +23,7 @@ import crypto from "node:crypto";
 import { safePath, type ServiceContext } from "../service.ts";
 import { tryAcquireOwnershipIn } from "../process_ownership.ts";
 import { MAX_TACTICS, mutate, validate, writeJson, type Ast, type StoredTactic, type Validated } from "./tactics.ts";
+import { dateFormat } from "../intl_cache.ts";
 
 export const SOURCE_FILE = "mode-studio.json";
 const RECORD_FILE = "mode-studio-migration.json";
@@ -125,7 +126,7 @@ export function latestRules(raw: unknown): OldRule[] {
 }
 
 /** 归档文件名里的日子按北京时间（和页面、定时任务一致，不跟本机时区） */
-const localDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+const localDay = (d: Date) => dateFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 
 function archiveName(ctx: ServiceContext, day: string): string {
   for (let i = 1; ; i += 1) {

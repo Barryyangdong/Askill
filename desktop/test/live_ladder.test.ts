@@ -6,7 +6,7 @@ import {
   LADDER_AXIS_PX, LADDER_CHIP_PX, LADDER_COL_MAX_PX, LADDER_GUTTER_PX, LADDER_PLOT_PAD_PX, boardTag, fitLiveLadder, inferLimit, ladderColPx, ladderGapPct,
   ladderLaneSizes, ladderY, limitPctOf, liveLadderLayout,
 } from "../src/verticals/finance/shortline/liveLadder.ts";
-import { TODAY_FEED, todayBoardIssues, todayPanelsOf } from "../src/verticals/finance/shortline/todayBoard.ts";
+import { TODAY_PANELS, todayBoardIssues } from "../src/verticals/finance/shortline/todayBoard.ts";
 
 const DAY = "2026-12-03";
 type Row = Parameters<typeof liveLadderLayout>[0][number];
@@ -186,13 +186,10 @@ test("按图的实际高度算防重叠间隔：160 / 292 / 600 高的图上，�
   }
 });
 
-test("注册表：实时连板天梯排在竞价、盘中「行情与异动」一章的最前面，盘前和收盘后不排；格子不重叠", () => {
+test("注册表：实时连板天梯登记在行情池之前；格子不重叠", () => {
   assert.deepEqual(todayBoardIssues(), []);
-  for (const stage of ["auction", "live"] as const) {
-    assert.ok(TODAY_FEED[stage].includes("market"));
-    assert.deepEqual(todayPanelsOf(stage, "market").map(p => p.id), ["liveLadder", "pool", "alerts"]);
-  }
-  for (const stage of ["pre", "closed"] as const) assert.ok(!todayPanelsOf(stage, "market").some(p => p.id === "liveLadder"));
+  const ids = TODAY_PANELS.map(p => p.id);
+  assert.ok(ids.indexOf("liveLadder") >= 0 && ids.indexOf("liveLadder") < ids.indexOf("pool"));
 });
 
 const VIEW = {

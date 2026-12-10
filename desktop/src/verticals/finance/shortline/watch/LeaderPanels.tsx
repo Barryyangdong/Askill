@@ -124,6 +124,7 @@ export function DragonPanel({ themes }: { themes: WatchThemes }) {
         <div className="wp-two">
           <section aria-label="上一交易日龙头池">
             <p className="wp-two-head">上一交易日龙头池{data.prev ? <span className="num"> · {data.prev.date}</span> : null}</p>
+            {data.prev?.note ? <p className="wp-note">{data.prev.note}。</p> : null}
             {!data.prev ? <p className="wp-note" role="status">{data.prev_reason ?? "上一交易日的龙头池没取到"}。</p>
               : prevs.map(t => <div key={t.code} className="wp-block">
                   <p><span className="text-body font-semibold text-1"><ThemeTag tag={t.name} /></span><span className="num text-caption text-3">涨停 {t.limit_up} · 最高 {t.highest} 板</span></p>

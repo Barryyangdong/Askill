@@ -376,6 +376,8 @@ async function fetchEndpointCore(
     const result: FetchResult = { envelope, exit_code: p.status, out_dir: rel(ctx, outDir), duration_ms: dur, stderr_tail: redact(p.stderr || "", 300), cached: false, fetched_at: nowIso() };
     // 🔴 只有"真取到了"才写快照。判据取信封自己的 status 与证据条数 ——
     //    `failed` 或一条证据都没有,就是这次没取到,别让它变成用户下次打开看到的东西。
+    // 登记里写明不存快照的(调用方自己存、数据量大),取到就直接给
+    if (ep.snapshot === false) return result;
     const snap = writeSnapshot(ctx.dataRoot, snapKey, { endpoint: ep.id, symbol }, result, (r) => {
       const env = r.envelope as { status?: unknown; evidence?: unknown };
       if (!Array.isArray(env.evidence) || !env.evidence.length) return false;

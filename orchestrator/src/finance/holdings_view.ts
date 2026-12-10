@@ -24,6 +24,7 @@ import { ServiceError, ledgerCheck, ledgerInsertMany, ledgerList, ledgerRemove, 
 import { SCHEDULE_TZ } from "./schedule.ts";
 import { COST_METHODS, replayOrder, replayTrades, tradeOf, tradeProblem, type CostMethod, type ReplayResult, type Trade } from "./holdings.ts";
 import { PRODUCT_NAME } from "../brand.ts";
+import { dateFormat } from "../intl_cache.ts";
 
 export const BACKUP_PREFIX = "持仓迁移备份";
 export const IMPORT_BACKUP_PREFIX = "持仓导入备份";
@@ -167,7 +168,7 @@ export async function holdingsPerf(ctx: ServiceContext, _query: Record<string, s
 
 /** 备份文件夹名:`持仓迁移备份-YYYY-MM-DD`(导入是 `持仓导入备份-…`),同一天已有就加时分秒,再撞加序号 */
 export function backupDir(ctx: ServiceContext, now: Date, prefix: string): string {
-  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+  const p = Object.fromEntries(dateFormat("en-CA", {
     timeZone: SCHEDULE_TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
   }).formatToParts(now).map((x) => [x.type, x.value]));
   const day = `${p.year}-${p.month}-${p.day}`;

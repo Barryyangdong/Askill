@@ -11,6 +11,7 @@ import type { GateResult, JobContext, JobResult, NotifyMessage, ScheduleDef } fr
 import { fetchEndpoint, ledgerList, pageQuery, type PageResult } from "../service.ts";
 import { calendarFromEnvelope } from "./session.ts";
 import { verdictDue } from "./verdicts.ts";
+import { dateFormat } from "../intl_cache.ts";
 
 export const SCHEDULE_TZ = "Asia/Shanghai";
 
@@ -58,7 +59,7 @@ const yi = (yuan: number) => `${yuan > 0 ? "+" : ""}${(yuan / 1e8).toFixed(1)} �
 
 /** 计划时区下是星期几(0 = 周日) */
 function weekdayOf(now: Date): number {
-  const w = new Intl.DateTimeFormat("en-US", { timeZone: SCHEDULE_TZ, weekday: "short" }).format(now);
+  const w = dateFormat("en-US", { timeZone: SCHEDULE_TZ, weekday: "short" }).format(now);
   return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(w);
 }
 

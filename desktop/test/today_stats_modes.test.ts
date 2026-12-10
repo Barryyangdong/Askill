@@ -5,7 +5,7 @@ import { createElement, type ReactNode } from "react";
 import { withRenderer, textOf } from "./helpers/render.ts";
 import { STATS_CHAPTERS, STATS_PANELS, STATS_SCENES, statsBoardIssues } from "../src/verticals/finance/shortline/statsBoard.ts";
 import { statsConclusion, statsCore, statsReadouts } from "../src/verticals/finance/shortline/statsReadings.ts";
-import { TODAY_CHAPTERS, TODAY_FEED, TODAY_PANELS, TODAY_SCENES, TODAY_STAGES, todayBoardIssues } from "../src/verticals/finance/shortline/todayBoard.ts";
+import { TODAY_PANELS, TODAY_SCENES, todayBoardIssues } from "../src/verticals/finance/shortline/todayBoard.ts";
 import { nowReading, stageOf, todayChapterReadout, todayConclusion, todayCore } from "../src/verticals/finance/shortline/todayReadings.ts";
 
 const views = JSON.parse(readFileSync(new URL("./fixtures/shortline-views-2026-10-09.json", import.meta.url), "utf8"));
@@ -44,8 +44,6 @@ test("历史与统计、今日的面板注册表自检为空；每章都有面�
   assert.deepEqual(todayBoardIssues(), []);
   assert.deepEqual(STATS_SCENES.map(s => s.title), ["总览", "近 5 天", "情绪历史", "涨停样本", "结构变化"]);
   for (const c of STATS_CHAPTERS) assert.ok(STATS_PANELS.some(p => p.chapter === c.id), c.id);
-  // 今日每个阶段的信息流章节都在章节表里，每个面板至少在一个阶段排进信息流（行情池里的异动除外：和行情池同画）
-  for (const st of TODAY_STAGES) for (const id of TODAY_FEED[st]) assert.ok(TODAY_CHAPTERS.some(c => c.id === id), `${st}:${id}`);
   for (const p of TODAY_PANELS) assert.ok(p.scene >= 1 && p.scene < TODAY_SCENES.length, p.id);
 });
 
@@ -88,7 +86,7 @@ test("今日读数：阶段、此刻结论、各章读数都取全市场和昨�
   assert.deepEqual(todayConclusion("pre", WATCH, INTRADAY).parts, ["盘前 10:55", "前一个交易日 2026-12-02", "昨晚没写验证条件"]);
   // 都没取到：不写成 0
   assert.ok(todayCore(null, null).every(x => x.text === "—"));
-  const all = JSON.stringify([c, todayCore(WATCH, INTRADAY), ...TODAY_CHAPTERS.map(ch => todayChapterReadout(ch.id, WATCH, INTRADAY))]);
+  const all = JSON.stringify([c, todayCore(WATCH, INTRADAY), ...(["yesterday", "plan", "auction", "band", "close", "path", "market", "themes"] as const).map(id => todayChapterReadout(id, WATCH, INTRADAY))]);
   assert.doesNotMatch(all, /私密持仓股|600999|88\.8/);
 });
 

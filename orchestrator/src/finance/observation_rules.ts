@@ -5,6 +5,7 @@ import { localNotice } from "../notify.ts";
 import { wquotesOf, type WQuote } from "./shortline/watch.ts";
 import { registerView } from "../views.ts";
 import { tryAcquireOwnershipIn } from "../process_ownership.ts";
+import { dateFormat } from "../intl_cache.ts";
 
 /**
  * metric:price 现价 / pct 涨跌幅 / amount_yuan 成交额(元);
@@ -77,7 +78,7 @@ export async function evaluateObservations(ctx:ServiceContext,signal:AbortSignal
     const codes=[...new Set(records.map(r=>String(r.symbol)))];
     const envs:unknown[]=[];
     for(let i=0;i<codes.length;i+=50){const r=await fetchEndpoint(ctx,{endpoint:"tx_quotes_batch",args:{codes:codes.slice(i,i+50)},consistency:{mode:"fresh"},signal});envs.push(r.envelope);}
-    const quotes=wquotesOf(envs);const now=new Date();const date=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
+    const quotes=wquotesOf(envs);const now=new Date();const date=dateFormat("en-CA",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
     const file=path.join(ctx.dataRoot,"observation-checks.json");
     const checks=readJsonFile<Record<string,unknown>>(file,{});
     for(const record of records){

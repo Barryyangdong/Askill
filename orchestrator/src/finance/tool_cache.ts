@@ -1,6 +1,7 @@
 /** UI chart results only: no persistent or shared-account data, no shared processes. */
 import path from "node:path";
 import type { Plugin } from "../plugin.ts";
+import { dateFormat } from "../intl_cache.ts";
 
 type Request = Parameters<NonNullable<Plugin["wrapToolRequest"]>>[0];
 type Entry = { at: number; value: unknown };
@@ -9,7 +10,7 @@ const entries = new Map<string, Entry>();
 const pending = new Map<string, Pending>();
 const TTL = 30_000, LIMIT = 24;
 const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
-const day = (tz: string, now: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+const day = (tz: string, now: Date) => dateFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 
 function keyOf(req: Request): string | null {
   if (req.name !== "kline" || !obj(req.input)) return null;

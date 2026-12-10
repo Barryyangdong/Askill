@@ -172,7 +172,11 @@ export function gradeOf(limitUp: number, highest: number, persist: number, cfg: 
 
 export interface DayRow { zt: boolean; dt: boolean; boards: number; pct: number | null; first_seal: string | null }
 /** 某个已收盘交易日每只票的涨跌停、连板数、涨跌幅、首封时间（回测面板或本机收盘记录） */
-export interface PanelDay { date: string; rows: ReadonlyMap<string, DayRow> }
+export interface PanelDay {
+  date: string; rows: ReadonlyMap<string, DayRow>;
+  /** 不是完整的一天时写明缺什么(收盘记录没存上、拿东财涨停池补的:只有涨停股) */
+  note?: string;
+}
 export interface ThemeDay { date: string; limit_up: number; limit_down: number; highest: number; pct: number | null; persist: number; grade: number; label: string }
 
 /** 某一天、某个题材按成分股数出来的涨停 / 跌停家数、最高连板和加权涨跌幅（权重用名单快照里的流通市值） */

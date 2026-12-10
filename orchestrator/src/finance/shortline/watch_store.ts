@@ -7,7 +7,7 @@
  *   `lunch_locked`（午休 11:30–13:00 照不照封：false 时即使时段盖住了午休，午休也不封）；
  *   `trading_days_only`（只在交易日生效：今天开不开市看交易日历——盯盘共用的那份 baostock 日历，没有当天的缓存就主动取一次；
  *   实在取不到才按周一到周五估，这时 `trading_day_basis` 是 `weekday`、`trading_day_note` 和封盘理由里都写明节假日可能被当成交易日）；
- *   `pages`（遮哪些形态：board 看板 / feed 信息流 / immersive 全屏看板）。
+ *   `pages`（遮哪些形态：board 看板 / immersive 全屏看板；feed 是 2026-12-10 去掉的信息流，旧配置里的这个键照旧收、记录里不再写）。
  * - 此刻的判定 `state`：`locked`、`source`（schedule 时段 / lunch 午休 / temp 临时）、`until`（封到什么时候，ISO）、`until_hm`（北京时间 HH:MM）、
  *   `reason`（一句话：为什么封着 / 为什么没封）、`pages`（此刻哪些形态要遮；临时封盘三种都遮）、`trading_day`。
  * - 临时封盘：`{action:"lock", minutes, reason?}`（1–480 分钟）或 `{action:"lock", until:"close", reason?}`（封到今天 15:00）；不看配置和休市。
@@ -37,6 +37,7 @@ import { ServiceError, fetchEndpoint, type FetchResult, type ServiceContext } fr
 import { cachedCalendar } from "./calendar_cache.ts";
 import { fetchTodayCalendar } from "./intraday.ts";
 import { writePrivateJson } from "./monitor_state.ts";
+import { dateFormat } from "../../intl_cache.ts";
 
 const readJson = <T>(file: string): T | null => { try { return JSON.parse(fs.readFileSync(file, "utf8")) as T; } catch { return null; } };
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -99,7 +100,7 @@ function normalizeLock(c: unknown): LockConfig | null {
   return { enabled: x.enabled, windows, lunch_locked: x.lunch_locked !== false, trading_days_only: x.trading_days_only !== false, pages };
 }
 const shClock = (now: Date) => {
-  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", weekday: "short", hourCycle: "h23" }).formatToParts(now).map((x) => [x.type, x.value]));
+  const p = Object.fromEntries(dateFormat("en-GB", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", weekday: "short", hourCycle: "h23" }).formatToParts(now).map((x) => [x.type, x.value]));
   return { day: `${p.year}-${p.month}-${p.day}`, hm: `${p.hour}:${p.minute}`, weekend: p.weekday === "Sat" || p.weekday === "Sun" };
 };
 const atSh = (day: string, hm: string) => new Date(`${day}T${hm === "24:00" ? "23:59" : hm}:00+08:00`).toISOString();
@@ -202,7 +203,7 @@ export async function watchLockAct(ctx: ServiceContext, body: Record<string, unk
     if (lockStateOf(f, now, td).locked && JSON.stringify(c) !== JSON.stringify(f.config)) throw bad("封盘中不能改封盘配置；要改先强制解锁");
     f.config = c;
     const labels: Record<LockPage, string> = { board: "看板", feed: "信息流", immersive: "全屏看板" };
-    record("config", `${c.enabled ? "开启" : "关闭"}封盘；时段 ${c.windows.map((w) => `${w.start}–${w.end}`).join("、") || "无"}；午休${c.lunch_locked ? "照封" : "不封"}；遮 ${LOCK_PAGES.filter((k) => c.pages[k]).map((k) => labels[k]).join("、") || "无"}`, null);
+    record("config", `${c.enabled ? "开启" : "关闭"}封盘；时段 ${c.windows.map((w) => `${w.start}–${w.end}`).join("、") || "无"}；午休${c.lunch_locked ? "照封" : "不封"}；遮 ${LOCK_PAGES.filter((k) => k !== "feed" && c.pages[k]).map((k) => labels[k]).join("、") || "无"}`, null);
   } else if (body.action === "lock") {
     let until: Date, detail: string;
     if (body.until === "close") {
