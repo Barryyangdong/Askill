@@ -14,10 +14,11 @@ export type { LockConfig, LockPage, LockState, LockView, LockWindow };
 
 export const LOCK_WINDOWS_MAX = 6;
 export const TEMP_MINUTES_MAX = 480;
+/** 设置里能勾的页面。「feed」（原来的信息流）已去掉，旧配置里的这个键照旧存、不再显示 */
 export const LOCK_PAGES: { key: LockPage; label: string }[] = [
-  { key: "board", label: "盯盘 · 看板" }, { key: "feed", label: "盯盘 · 信息流" }, { key: "immersive", label: "盯盘 · 全屏看板" },
+  { key: "board", label: "盯盘 · 看板" }, { key: "immersive", label: "盯盘 · 全屏看板" },
 ];
-export const LOCK_SCOPE_NOTE = "封盘只遮盯盘的这三种形态；个股页、题材页、交易日志等其它页面现在不遮。";
+export const LOCK_SCOPE_NOTE = "封盘只遮盯盘的看板和全屏看板；个股页、题材页、交易日志等其它页面现在不遮。";
 export const UNLOCK_SCOPE_NOTE = "强制解锁只解到当前这一段结束，之后的时段照常封；每次解锁都记进封盘记录。";
 export const RECORD_KIND_TEXT: Record<LockRecordKind, string> = { config: "配置", temp_lock: "临时封盘", force_unlock: "强制解锁" };
 

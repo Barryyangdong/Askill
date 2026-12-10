@@ -20,6 +20,7 @@ import { pushPersonalEvents, type WatchEvent } from "./watch_events.ts";
 import { shortlineWatchThemes, themesSnapshot, type ThemesDeps } from "./watch_themes.ts";
 import { marketDrivenElsewhere } from "./monitor_state.ts";
 import { myStocks, pnlPct } from "./watch.ts";
+import { dateFormat } from "../../intl_cache.ts";
 
 export interface PositionTheme { code: string; name: string; level: number; grade: number; grade_label: string; pct: number | null; limit_up: number; limit_down: number }
 export interface PositionRow {
@@ -84,7 +85,7 @@ export function positionsRead(ctx: ServiceContext, now: Date = new Date()): Posi
   const keyOf = (t: string) => t.replace(/\d+/g, "#");
   const cur = new Map(rows.map((r) => [r.code, new Set(r.health.tags.map(keyOf))]));
   if (before) {
-    const hms = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(now);
+    const hms = dateFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(now);
     const events: WatchEvent[] = rows.flatMap((r) => r.health.tags.filter((t) => before.has(r.code) && !before.get(r.code)!.has(keyOf(t)) && t !== "没有今日报价")
       .map((t) => ({ id: `position|${r.code}|${t}|${hms.slice(0, 5)}`, ts: hms, at: now.toISOString(), kind: "position" as const, title: "持仓状态变化", msg: `持仓 ${r.name}：${t}`, code: r.code, personal: true })));
     pushPersonalEvents(ctx.dataRoot, snap.day, events);

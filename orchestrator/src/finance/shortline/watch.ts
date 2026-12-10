@@ -26,6 +26,7 @@ import { roundTo, validDate } from "./history.ts";
 import { clockOf, fetchTodayCalendar, liveOf, type LiveCounts } from "./intraday.ts";
 import { liveWatchFile, monitorLoopElsewhere, writePrivateJson } from "./monitor_state.ts";
 import { watchEvents, type WatchEvent } from "./watch_events.ts";
+import { dateFormat } from "../../intl_cache.ts";
 
 export const POLL_MS = 3_000;
 export const BIGCAP_EVERY_MS = 30_000;
@@ -51,7 +52,7 @@ const PHASE_LABELS: Record<Phase, string> = {
 
 /** 按北京时间钟点分时段(节假日另靠交易日历和行情时间判断) */
 export function phaseOf(now: Date): Phase {
-  const wd = new Intl.DateTimeFormat("en-US", { timeZone: SCHEDULE_TZ, weekday: "short" }).format(now);
+  const wd = dateFormat("en-US", { timeZone: SCHEDULE_TZ, weekday: "short" }).format(now);
   if (wd === "Sat" || wd === "Sun") return "weekend";
   const { hm } = clockOf(now);
   if (hm < "09:15") return "pre_open";

@@ -24,7 +24,6 @@ import { sourceLabels } from "./watch.ts";
 
 export const DOSSIER_DAYS = 20;
 const CONCURRENCY = 4;
-const TODAY_MAX_AGE_MS = 60_000;
 const MINUTE_MAX_AGE_MS = 30_000;
 /** 日 K 最后一根盘中会变：一分钟内的直接用缓存 */
 const DAILY_MAX_AGE_MS = 60_000;
@@ -327,9 +326,6 @@ function querySymbol(query: Record<string, string>): string {
   if (!/^\d{6}$/.test(symbol) || !symbolOf(symbol)) throw new ServiceError("bad_query", "symbol 要写成 6 位 A 股股票代码");
   return symbol;
 }
-
-const consistencyOf = (day: string, today: string) =>
-  day >= today ? { mode: "prefer_cache" as const, max_age_ms: TODAY_MAX_AGE_MS } : { mode: "prefer_cache" as const };
 
 function readAlerts(dataRoot: string, day: string): RawAlert[] {
   const rows: RawAlert[] = [];

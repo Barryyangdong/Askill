@@ -53,7 +53,7 @@ export function BoardPanel({ item, meta, editing, link, onLink, onRemove, onClea
     requestAnimationFrame(() => window.setTimeout(() => link.pickStock(stock), 0));
   };
   const select = linkable && (
-    <label className="watch-panel-link" title="联动编号：同编号的面板共用选中的个股和题材">
+    <label className="watch-panel-link" title={LINK_HELP}>
       <Link2 className="h-3 w-3" strokeWidth={1.75} aria-hidden="true" />
       <select aria-label={`${meta.title}的联动编号`} value={link.group} onChange={e => onLink(Number(e.target.value))} data-no-drag>
         <option value={LINK_NONE}>不联动</option>
@@ -84,7 +84,7 @@ export function BoardPanel({ item, meta, editing, link, onLink, onRemove, onClea
       <div ref={body} className={cn("watch-panel-body", meta.flush && "watch-panel-flush")} inert={editing || undefined}>
         <PanelVariantContext.Provider value="board">
           <BoardChartHeightContext.Provider value={chartHeight}>
-            {/* 一帧挂一块（MountInTurn）：开看板、从信息流切过来时不卡住界面 */}
+            {/* 一帧挂一块（MountInTurn）：打开看板时不卡住界面 */}
             <WatchPanelLinkContext.Provider value={link}><MountInTurn fallback={<Skeleton shape="text" rows={3} />}>{children}</MountInTurn></WatchPanelLinkContext.Provider>
           </BoardChartHeightContext.Provider>
         </PanelVariantContext.Provider>
@@ -92,6 +92,9 @@ export function BoardPanel({ item, meta, editing, link, onLink, onRemove, onClea
     </section>
   );
 }
+
+/** 面板标题右边「联动」选择的说明（悬停看得到） */
+export const LINK_HELP = "联动：给几个面板选同一个编号，在其中一个里点股票或题材，其余同编号的面板跟着只看它、或把它排到最前。默认不联动：点股票只打开右侧个股抽屉。";
 
 /** 面板库：注册表里的全部面板，写说明和已添加几个；「只放一个」的加过了就不能再加 */
 export function PanelLibrary({ items, onAdd, onClose }: { items: BoardPanelItem[]; onAdd: (panel: string) => void; onClose: () => void }) {
@@ -245,7 +248,7 @@ export function WatchBoardView({ template: given }: { template?: BoardTemplate }
         return (
           <BoardPanel item={item} meta={meta} editing={editing} link={link} onLink={g => store.setLink(item.i, g)} onRemove={() => store.remove(item.i)} onClear={() => store.clearLink(item.link)}>
             {/* 回放时刻变了、数据源换了都由 WatchPanelView 从上下文重读 */}
-            <WatchPanelView id={meta.id} variant="board" key={data.mode} />
+            <WatchPanelView id={meta.id} key={data.mode} />
           </BoardPanel>
         );
       }} />

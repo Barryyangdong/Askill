@@ -91,9 +91,20 @@ export const DEFAULT_PLACES: Place[] = [
   ["slots", 0, 184, 24, 11],
 ];
 
+/**
+ * 面板默认不联动：点股票只开右侧个股抽屉，别的面板不跟着变。要联动的自己在面板标题右边选编号。
+ * (2026-12-10 之前默认全部是 1 号联动,点一只票整块看板都跟着筛,使用者没设过、也不知道在哪关 —— 见 LINK_OPT_IN。)
+ */
 const itemOf = (meta: TodayPanelMeta, i: string, x: number, y: number, w: number, h: number, link?: number): BoardPanelItem => ({
-  i, panel: meta.id, x, y, w, h, minW: meta.min.w, minH: meta.min.h, link: link ?? (panelLinks(meta) ? 1 : LINK_NONE),
+  i, panel: meta.id, x, y, w, h, minW: meta.min.w, minH: meta.min.h, link: link ?? LINK_NONE,
 });
+const unlinked = (items: readonly BoardPanelItem[]): BoardPanelItem[] => items.map(it => ({ ...it, link: LINK_NONE }));
+
+/**
+ * 存到服务端的版面文档带这个标记 = 联动编号是使用者自己选的。
+ * 没有标记的是改默认之前存的：那时每个面板自动是 1 号联动，读回来一律当「不联动」、选中也清掉；之后再存就带上标记，以后自己选的照留。
+ */
+export const LINK_OPT_IN = 1;
 
 export function defaultItems(panels: readonly TodayPanelMeta[] = TODAY_PANELS): BoardPanelItem[] {
   const placed = DEFAULT_PLACES.flatMap(([id, x, y, w, h]) => { const meta = panels.find(p => p.id === id); return meta ? [itemOf(meta, id, x, y, w, h)] : []; });
@@ -208,13 +219,16 @@ export const setTemplateLinks = (doc: TemplateDoc, id: string, links: LinkState)
 export const userTemplates = (doc: TemplateDoc): BoardTemplate[] => doc.templates.filter(t => !t.builtin);
 
 /** 一套模版交给服务端存的那份版面文档（服务端只看 items 的基本形状，其余原样存） */
-export const layoutDocOf = (t: Pick<BoardTemplate, "items" | "links">): { items: BoardPanelItem[]; links: LinkState } => ({ items: t.items.map(it => ({ ...it })), links: t.links });
+export const layoutDocOf = (t: Pick<BoardTemplate, "items" | "links">): { items: BoardPanelItem[]; links: LinkState; link_opt_in: number } =>
+  ({ items: t.items.map(it => ({ ...it })), links: t.links, link_opt_in: LINK_OPT_IN });
 
 /** 服务端的一条 Layout → 页面的一套模版。内置默认模版的版面以页面这份为准（两边一致有测试守着） */
 export function templateOfLayout(l: Layout, at = nowIso()): BoardTemplate {
   const fallback = l.builtin ? DEFAULT_TEMPLATE_NAME : "未命名模版";
+  const chosen = (l.doc as { link_opt_in?: unknown } | undefined)?.link_opt_in === LINK_OPT_IN;
+  const items = l.builtin ? defaultItems() : parseItems(l.doc?.items);
   return {
-    id: l.id, name: cleanName(l.name, fallback), items: l.builtin ? defaultItems() : parseItems(l.doc?.items), links: l.builtin ? {} : parseLinkState(l.doc?.links),
+    id: l.id, name: cleanName(l.name, fallback), items: chosen ? items : unlinked(items), links: l.builtin || !chosen ? {} : parseLinkState(l.doc?.links),
     updatedAt: l.updated_at ?? at, version: l.version, ...(l.builtin ? { builtin: true } : {}),
   };
 }
@@ -240,21 +254,23 @@ export function uniqueName(doc: TemplateDoc, wanted: string): string {
  * 返回要新建的模版（名字已避开服务端现有的）和「原来的默认模版对应迁过去的第几个」（-1 = 默认还是内置的）。
  */
 export function migrationPlan(local: TemplateDoc, server: TemplateDoc): { create: { name: string; items: BoardPanelItem[]; links: LinkState }[]; defaultIndex: number } {
-  const base = JSON.stringify(defaultItems());
+  const shape = (items: readonly BoardPanelItem[]) => JSON.stringify(unlinked(items));
+  const base = shape(defaultItems());
   const create: { name: string; items: BoardPanelItem[]; links: LinkState }[] = [];
   let defaultIndex = -1;
   let names: TemplateDoc = server;
   for (const t of local.templates) {
     if (t.builtin || t.version != null) continue;
-    const untouched = t.id === DEFAULT_TEMPLATE_ID && t.name === DEFAULT_TEMPLATE_NAME && JSON.stringify(t.items) === base;
+    const untouched = t.id === DEFAULT_TEMPLATE_ID && t.name === DEFAULT_TEMPLATE_NAME && shape(t.items) === base;
     if (untouched || !t.items.length && t.id === DEFAULT_TEMPLATE_ID) continue;
     // 上一次迁到一半断了：服务端已经有一套一模一样的就不再传
-    const body = JSON.stringify(t.items);
-    if (server.templates.some(x => !x.builtin && JSON.stringify(x.items) === body && (x.name === t.name || x.name === "我的默认模版"))) continue;
+    const body = shape(t.items);
+    if (server.templates.some(x => !x.builtin && shape(x.items) === body && (x.name === t.name || x.name === "我的默认模版"))) continue;
     if (userTemplates(names).length >= TEMPLATE_MAX) break;
     const name = uniqueName(names, t.name === DEFAULT_TEMPLATE_NAME ? "我的默认模版" : t.name);
     if (local.defaultId === t.id) defaultIndex = create.length;
-    create.push({ name, items: t.items, links: t.links });
+    // 本机旧模版的联动编号也是当年自动给的：迁过去一律不联动
+    create.push({ name, items: unlinked(t.items), links: {} });
     names = { ...names, templates: [...names.templates, { ...t, id: `m${create.length}`, name }] };
   }
   return { create, defaultIndex };

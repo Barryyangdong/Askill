@@ -279,7 +279,7 @@ export interface DragonTheme {
   tiers: { boards: number; stocks: { code: string; name: string; first_seal: string | null; pct: number | null }[] }[];
 }
 export interface DragonData {
-  prev: { date: string; themes: { code: string; name: string; limit_up: number; highest: number; grade: number; leaders: (Leader & { prev_pct: number | null })[] }[] } | null;
+  prev: { date: string; note?: string | null; themes: { code: string; name: string; limit_up: number; highest: number; grade: number; leaders: (Leader & { prev_pct: number | null })[] }[] } | null;
   prev_reason: string | null;
   today: { date: string; themes: DragonTheme[] };
   notes: string[];

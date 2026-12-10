@@ -27,6 +27,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { dateFormat } from "./intl_cache.ts";
 
 
 export const FIXTURE_MANIFEST = "_fixture.json";
@@ -116,7 +117,7 @@ export function assertDisjoint(a: string, b: string, labelA: string, labelB: str
 
 /** Asia/Shanghai 的日历日 —— 与项目其它地方的"今天"口径一致 */
 export function shanghaiDay(now: Date = new Date()): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  return dateFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
 
 /** 递归列出目录下的相对路径(排序,保证 tree_sha256 确定) */

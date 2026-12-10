@@ -72,9 +72,10 @@ export function useWatchDetail(kind: "theme" | "stock", code: string | null | un
     queryKey: queryKeys.market.watch("detail", kind, code ?? ""),
     enabled: enabled && Boolean(code),
     queryFn: ({ signal }) => post<ThemeDetail | StockDetail>(THEMES_PATH, { action: "detail", kind, code }, signal),
-    staleTime: 20_000, retry: false, placeholderData: keepPreviousData,
+    // 服务刚好在重启的那几秒会失败：马上再试两次，还不行就每 10 秒试一次，不让「没取到」挂一分钟
+    staleTime: 20_000, retry: 2, retryDelay: 1_500, placeholderData: keepPreviousData,
     refetchOnWindowFocus: false, refetchIntervalInBackground: false,
-    refetchInterval: query => (query.state.status === "error" ? 60_000 : live ? 30_000 : false),
+    refetchInterval: query => (query.state.status === "error" ? 10_000 : live ? 30_000 : false),
   });
   // 换了代码、上一份还在占位时不拿它冒充
   const data = read.data && read.data.code === code ? read.data : null;
@@ -90,9 +91,9 @@ export function useWatchStocks(codes: readonly string[], enabled = true): Detail
     queryKey: queryKeys.market.watch("stocks", list.join(",")),
     enabled: enabled && list.length > 0,
     queryFn: ({ signal }) => post<StocksView>(THEMES_PATH, { action: "stocks", codes: list }, signal),
-    staleTime: 0, retry: false, placeholderData: keepPreviousData,
+    staleTime: 0, retry: 2, retryDelay: 1_500, placeholderData: keepPreviousData,
     refetchOnWindowFocus: true, refetchIntervalInBackground: false,
-    refetchInterval: query => (query.state.status === "error" ? 30_000 : 15_000),
+    refetchInterval: query => (query.state.status === "error" ? 10_000 : 15_000),
   });
   return { data: read.data ?? null, error: read.isError ? why(read.error) : null, loading: read.isFetching && !read.data };
 }

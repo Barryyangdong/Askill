@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BOARD_COLS, TODAY_PANELS, panelLinks, todayBoardIssues } from "../src/verticals/finance/shortline/todayBoard.ts";
+import { BOARD_COLS, TODAY_PANELS, todayBoardIssues } from "../src/verticals/finance/shortline/todayBoard.ts";
 import {
   addItem, cellRect, clampItem, colWidthOf, collides, compact, gridHeight, layoutIssues, layoutRows, moveItem, nudgeItem, removeItem, resizeItem, snapCell, snapSize,
   type GridItem,
@@ -10,7 +10,7 @@ import {
 } from "../src/verticals/finance/shortline/watch/link.ts";
 import {
   TEMPLATE_MAX, addPanel, canAddPanel, createTemplate, defaultDoc, defaultItems, deleteTemplate, panelCounts, parseItems, parseTemplateDoc, removePanel,
-  saveTemplate, setDefaultTemplate, setPanelLink, setTemplateLinks, templateOf,
+  saveTemplate, setDefaultTemplate, setPanelLink, setTemplateLinks, templateOf, layoutDocOf, templateOfLayout, LINK_OPT_IN,
 } from "../src/verticals/finance/shortline/watch/templates.ts";
 import {
   REPLAY_LENGTH, clockOf, cutIntraday, frameIndexAt, frameSource, initialReplay, minuteOf, minuteSource, minuteToPos, panelReplay, parseFrameTimes, parseFrameView, parseMinuteFrame, posToMinute, replayReducer,
@@ -21,7 +21,7 @@ import {
 } from "../src/verticals/finance/shortline/watch/lockdown.ts";
 import { CAPTURE_MASK, captureFileName, captureScale, maskSensitive, stampText } from "../src/verticals/finance/shortline/watch/capture.ts";
 import { LOCAL_KEYS, SERVER_PATHS, WATCH_STORE_KIND, isConflict, layoutsRemote, localDocStore, lockRemote, readFlag, writeFlag } from "../src/verticals/finance/shortline/watch/storage.ts";
-import { resolveForm, watchStatus } from "../src/verticals/finance/shortline/watch/status.ts";
+import { watchStatus } from "../src/verticals/finance/shortline/watch/status.ts";
 import { createVoiceState, defaultVoiceSettings, ingestAlerts, voiceEventType, watchEvents, VOICE_EVENT_TYPES } from "../src/verticals/finance/shortline/voiceAlerts.ts";
 
 const g = (i: string, x: number, y: number, w: number, h: number, extra: Partial<GridItem> = {}): GridItem => ({ i, x, y, w, h, ...extra });
@@ -102,14 +102,14 @@ test("注册表：每个面板都有说明、默认尺寸不小于最小尺寸�
   }
 });
 
-test("默认模版：注册表里的面板一个不落、不重叠、不出界；能联动的面板默认都在联动 1", () => {
+test("默认模版：注册表里的面板一个不落、不重叠、不出界；默认都不联动", () => {
   const items = defaultItems();
   assert.deepEqual(items.map(it => it.panel).sort(), TODAY_PANELS.map(p => p.id).sort());
   assert.deepEqual(layoutIssues(items, BOARD_COLS), []);
   for (const it of items) {
     const meta = TODAY_PANELS.find(p => p.id === it.panel)!;
     assert.ok(it.w >= meta.min.w && it.h >= meta.min.h, it.panel);
-    assert.equal(it.link, panelLinks(meta) ? 1 : 0, it.panel);
+    assert.equal(it.link, 0, it.panel);
   }
   // 首屏：状态行、指标带通栏，连板天梯在左、涨跌分布在右
   const of = (id: string) => items.find(it => it.panel === id)!;
@@ -324,8 +324,8 @@ test("封盘：遮不遮只看服务端给的 state；还没有读数时不遮",
 test("封盘：配置的一句话写法；时段的校验和服务端一致（最多 6 段、开始早于结束）；新加一段接在最后一段后面", () => {
   const c = defaultLockConfig();
   assert.equal(configText(c), "关闭");
-  assert.equal(configText({ ...c, enabled: true, pages: { ...c.pages, immersive: false } }), "交易日 09:00–11:30、13:00–15:00，午休照封，遮：看板、信息流");
-  assert.equal(configText({ ...c, enabled: true, trading_days_only: false, lunch_locked: false, windows: [{ start: "09:30", end: "10:30" }] }), "每天 09:30–10:30，午休不封，遮：看板、信息流、全屏看板");
+  assert.equal(configText({ ...c, enabled: true, pages: { ...c.pages, immersive: false } }), "交易日 09:00–11:30、13:00–15:00，午休照封，遮：看板");
+  assert.equal(configText({ ...c, enabled: true, trading_days_only: false, lunch_locked: false, windows: [{ start: "09:30", end: "10:30" }] }), "每天 09:30–10:30，午休不封，遮：看板、全屏看板");
   assert.equal(windowsIssue(c.windows), null);
   assert.equal(windowsIssue([{ start: "15:00", end: "09:00" }]), "第 1 段的结束时间要晚于开始时间。");
   assert.equal(windowsIssue([{ start: "09:00", end: "" }]), "第 1 段的时间没填全。");
@@ -404,8 +404,7 @@ test("存储适配层：模版、封盘都走服务端的视图；本机只留�
   assert.deepEqual([isConflict(Object.assign(new Error("x"), { code: "conflict" })), isConflict(new Error("x")), isConflict(null)], [true, false, false]);
 });
 
-test("形态与数据状态条：地址优先、其次上次用的；状态条写清此刻是实时、定格、回放还是没取到", () => {
-  assert.deepEqual([resolveForm("board", "feed"), resolveForm(null, "board"), resolveForm("x", null), resolveForm(null, "x")], ["board", "board", "feed", "feed"]);
+test("数据状态条：写清此刻是实时、定格、回放还是没取到", () => {
   const v = { date: "2026-12-03", clock: "10:31:07", phase: "morning", phase_label: "上午连续竞价", trading_day: true, quote_day: "2026-12-03", detecting: true } as any;
   assert.deepEqual(watchStatus(v), { kind: "live", text: "上午连续竞价 10:31:07" });
   assert.deepEqual(watchStatus(v, { paused: true }), { kind: "idle", text: "上午连续竞价 10:31:07 · 页面在后台，已暂停刷新" });
@@ -469,4 +468,19 @@ test("语音：后端 events 的形状（kind / msg / id）对到注册表；没
   const off = { ...settings, rules: { ...settings.rules, market_monitor: { on: false, cooldownMin: 10 } } };
   assert.deepEqual(ingestAlerts(createVoiceState(), view("10:45:01", later), off), []);
   assert.equal(ingestAlerts(state, view("10:45:01", later), settings).length, 1);
+});
+
+test("联动默认不开：服务端旧模版（使用者没自己选过联动）读进来一律不联动；自己选过的存上标记，读回来照旧", () => {
+  const linkedItems = defaultItems().map(it => ({ ...it, link: 1 }));
+  const old = { id: "a", name: "盘中", version: 2, updated_at: null, builtin: false, doc: { items: linkedItems, links: { 1: { stock: "000521", theme: null, last: "stock" } } } } as any;
+  const t = templateOfLayout(old);
+  assert.ok(t.items.every(it => it.link === 0), "旧的联动 1 是原来默认给的，读进来去掉");
+  assert.deepEqual(t.links, {});
+  const pool = t.items.find(it => it.panel === "pool")!;
+  const mine = setPanelLink(t.items, pool.i, 3);
+  const doc = layoutDocOf({ items: mine, links: {} });
+  assert.equal(doc.link_opt_in, LINK_OPT_IN);
+  const back = templateOfLayout({ ...old, doc });
+  assert.equal(back.items.find(it => it.i === pool.i)!.link, 3, "自己选的联动留着");
+  assert.ok(back.items.filter(it => it.i !== pool.i).every(it => it.link === 0));
 });

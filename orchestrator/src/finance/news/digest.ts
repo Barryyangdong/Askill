@@ -18,6 +18,7 @@ import { writePrivateJson } from "../shortline/monitor_state.ts";
 import { decorate, dictOf, marketOf, readArchive, type DeskItem } from "./desk.ts";
 import { prevWeekday } from "./review.ts";
 import type { DigestBullet, DigestVersion, DigestWindow } from "../contract/news.ts";
+import { dateFormat } from "../../intl_cache.ts";
 
 export const DIGEST_WINDOWS: Record<DigestWindow, { label: string }> = {
   pre: { label: "盘前（上一交易日收盘到今天开盘）" },
@@ -102,7 +103,7 @@ export async function newsDigestAct(ctx: ServiceContext, body: unknown, signal: 
   const window = (typeof b.window === "string" && b.window in DIGEST_WINDOWS ? b.window : "all") as DigestWindow;
   // 没接 AI 就别白取一遍数
   const agent = turnOf(ctx, { llm: b.llm, executionMode: b.executionMode });
-  const now = day === clock.day ? `${day} ${new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Shanghai", hourCycle: "h23" })}` : `${day} 23:59:59`;
+  const now = day === clock.day ? `${day} ${dateFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(new Date())}` : `${day} 23:59:59`;
   const { from, to } = windowRange(day, window, now);
   const raw = [prevWeekday(day), day].flatMap((d) => readArchive(ctx, d)).filter((x) => x.time > from && x.time <= to);
   if (!raw.length) throw new ServiceError("no_news", `${DIGEST_WINDOWS[window].label}这段时间没有快讯存档，没有可解读的`);

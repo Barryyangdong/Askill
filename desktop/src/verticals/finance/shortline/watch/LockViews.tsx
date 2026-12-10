@@ -185,7 +185,7 @@ export function LockPanelView({ view, state, notice, error, busy, onConfig, onTe
           <label className="mt-2 flex flex-wrap items-center gap-1.5 text-caption text-2">为什么封（可不写）
             <input className={cn(CONTROL, "min-w-0 flex-1")} aria-label="临时封盘原因" value={why} onChange={e => setWhy(e.target.value)} maxLength={200} autoComplete="off" />
           </label>
-          <p className="mt-1.5 text-micro text-3">不看上面的配置，从现在起三种形态都遮；休市日也可以用。{temping && state?.until_hm ? `现在这次封到 ${state.until_hm}。` : ""}</p>
+          <p className="mt-1.5 text-micro text-3">不看上面的配置，从现在起看板和全屏看板都遮；休市日也可以用。{temping && state?.until_hm ? `现在这次封到 ${state.until_hm}。` : ""}</p>
         </section>
         <section>
           <h3 className="watch-lock-h">封盘记录 <span className="num font-normal text-3">{view?.records.length ?? 0} 条</span></h3>

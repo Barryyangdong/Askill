@@ -157,3 +157,17 @@ test("default 会话的原始响应按环形保留:未被快照引用的只留�
     assert.ok(after2.length <= 8 + 1 + 3, `原始文件应被压住:${after2.length}`);
   } finally { delete process.env.VRA_RAW_RING; }
 });
+
+test("登记写了 snapshot:false 的整市场报价端点不存快照:再取照样现取,快照目录里没有它", async () => {
+  const ctx = fakeRepo(); repos.push(ctx.repoRoot);
+  const reg = JSON.parse(fs.readFileSync(path.join(REPO, "datasources", "registry.json"), "utf8"));
+  const eps = (reg.endpoints ?? reg) as { id?: string; snapshot?: boolean }[] | Record<string, { snapshot?: boolean }>;
+  const flag = (id: string) => (Array.isArray(eps) ? eps.find((e) => e.id === id)?.snapshot : eps[id]?.snapshot);
+  assert.deepEqual(["cn_market_quotes", "cn_market_quotes_backup", "em_quotes_batch"].map(flag), [false, false, false]);
+  const a = await fetchEndpoint(ctx, { endpoint: "em_quotes_batch", args: { codes: ["300301"] } });
+  const b = await fetchEndpoint(ctx, { endpoint: "em_quotes_batch", args: { codes: ["300301"] } });
+  assert.deepEqual([a.cached, b.cached], [false, false], "没存快照,第二次也是现取");
+  const snaps = path.join(ctx.dataRoot, "snapshots");
+  const found = fs.existsSync(snaps) ? fs.readdirSync(snaps, { recursive: true }).map(String).filter((f) => f.includes("em_quotes_batch")) : [];
+  assert.deepEqual(found, []);
+});

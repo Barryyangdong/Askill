@@ -1,17 +1,10 @@
 /**
  * 盯盘页头的数据状态条（纯函数）：盘中写交易阶段和北京时间；收盘后、休市写「最近交易日 … 收盘定格」；回放写回放到哪一刻。
- * 另：三种形态的名字和「记住上次用哪种」的读写。
  */
 import type { WatchView } from "../watchTypes.ts";
 
+/** 封盘判定按页面分：盯盘（看板）和全屏看板。「feed」是去掉了的信息流，旧的封盘规则里可能还写着它，照旧认 */
 export type WatchForm = "feed" | "board";
-export const WATCH_FORMS: { key: WatchForm; label: string }[] = [{ key: "feed", label: "信息流" }, { key: "board", label: "看板" }];
-export const FORM_STORAGE_KEY = "Askill-watch-form";
-/** 地址里的 ?form= 优先，其次是上次用的，默认信息流 */
-export function resolveForm(param: string | null | undefined, saved: string | null | undefined): WatchForm {
-  if (param === "board" || param === "feed") return param;
-  return saved === "board" ? "board" : "feed";
-}
 
 export interface WatchStatus {
   /** live = 正在交易时段刷新；settled = 收盘定格；idle = 盘前、午休等；replay = 回放；loading = 还没取到 */

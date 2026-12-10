@@ -48,6 +48,7 @@ import { watchConfig, type WatchConfig } from "./watch_config.ts";
 import { appendEvents, detectEvents, newEventState, type EventSnap, type EventState } from "./watch_events.ts";
 import { appendFrame, REPLAY_START, type ReplayBlock, type ReplayFrame, type ReplayThemeRow } from "./watch_replay.ts";
 import { myStocks, wquotesOf, type Phase, type WQuote } from "./watch.ts";
+import { dateFormat } from "../../intl_cache.ts";
 
 export const RANK_EVERY_MS = 30_000;
 export const INDEX_EVERY_MS = 15_000;
@@ -125,7 +126,7 @@ export interface DragonTheme {
   tiers: { boards: number; stocks: { code: string; name: string; first_seal: string | null; pct: number | null }[] }[];
 }
 export interface DragonData {
-  prev: { date: string; themes: { code: string; name: string; limit_up: number; highest: number; grade: number; leaders: (Leader & { prev_pct: number | null })[] }[] } | null;
+  prev: { date: string; note?: string | null; themes: { code: string; name: string; limit_up: number; highest: number; grade: number; leaders: (Leader & { prev_pct: number | null })[] }[] } | null;
   prev_reason: string | null;
   today: { date: string; themes: DragonTheme[] };
   notes: string[];
@@ -276,7 +277,7 @@ interface EmFlowRaw { date: string; at: string; hm: string; route: SourceId; net
 /** 东财那条折线：本机每取到一次东财净额，按题材汇总记一个点 */
 interface EmSeries { day: string; times: string[]; by: Map<string, (number | null)[]>; savedAt: number }
 interface SeriesRaw { date: string; by: Map<string, { time: string; net_yuan: number }[]> }
-interface PrevPool { date: string; strongest: string[]; themes: { def: ThemeDef; limit_up: number; highest: number; grade: number; leaders: { code: string; name: string; roles: string[]; facts: string[]; boards: number; first_seal: string | null; prev_pct: number | null }[] }[] }
+interface PrevPool { date: string; note?: string; strongest: string[]; themes: { def: ThemeDef; limit_up: number; highest: number; grade: number; leaders: { code: string; name: string; roles: string[]; facts: string[]; boards: number; first_seal: string | null; prev_pct: number | null }[] }[] }
 interface Hist { key: string; days: PanelDay[]; byTheme: Map<string, ThemeDay[]>; recent: Map<string, number>; prevDay: PanelDay | null; pool: PrevPool | null }
 interface Calc {
   stamp: string; day: string; scannedAt: string; u: Universe; qmap: Map<string, MarketQuote>; ladder: Map<string, LadderInfo> | null;
@@ -374,7 +375,7 @@ async function loadAltFlow(ctx: ServiceContext, fetch: Fetch, signal: AbortSigna
 }
 
 interface EmFlowResult { rows: { code: string; mkt: number | null; name: string; main_net_yuan: number | null }[]; source_time: string; expected: number | null }
-const bjHm = (d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
+const bjHm = (d: Date) => dateFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
 /**
  * 东财逐只主力净额（push2 → 数据页转发，冷却中的那条跳过）。代码按东财市场号 + 题材名单里有没有这只换成带前缀的（不按代码首位猜）；
  * 数据日期不是 quoteDay 的不用。
@@ -437,7 +438,7 @@ const ladderInfo = (day: LadderDay | null): Map<string, LadderInfo> | null =>
 
 function buildHist(ctx: ServiceContext, st: State, u: Universe, quoteDay: string, cfg: WatchConfig, history: NonNullable<ThemesDeps["history"]>): Hist {
   const days = history(ctx, quoteDay, Math.max(cfg.grades.history_days, cfg.roles.recent_days));
-  const key = `${u.built_at}|${quoteDay}|${days.map((d) => d.date).join(",")}|${JSON.stringify(cfg.grades)}`;
+  const key = `${u.built_at}|${quoteDay}|${days.map((d) => d.date + (d.note ? "*" : "")).join(",")}|${JSON.stringify(cfg.grades)}`;
   if (st.hist?.key === key) return st.hist;
   const byTheme = themeHistory(u, days, cfg.grades);
   const recent = new Map<string, number>();
@@ -452,7 +453,7 @@ function buildHist(ctx: ServiceContext, st: State, u: Universe, quoteDay: string
     const strongest = strongestThemes(stats, cfg.vane.strongest_top).map((s) => s.theme);
     const main = mainlineOf(stats, cfg.grades);
     const picked = [...new Map([...main, ...strongest].map((s) => [s.code, s])).values()].slice(0, 8);
-    pool = { date: prevDay.date, strongest: strongest.map((s) => s.code), themes: picked.map((s) => {
+    pool = { date: prevDay.date, ...(prevDay.note ? { note: prevDay.note } : {}), strongest: strongest.map((s) => s.code), themes: picked.map((s) => {
       const items = s.def.members.flatMap((sym) => { const r = prevDay.rows.get(sym); return r ? [{ sym, r }] : []; });
       const roles = rolesOf(items.map(({ sym, r }) => ({ code: sym.slice(2), pct: r.pct, zt: r.zt, boards: r.boards, first_seal: r.first_seal, recent: recent.get(sym.slice(2)) ?? 0, amount: null })), cfg.roles.recent_days);
       const leaders = items.flatMap(({ sym, r }) => {
@@ -858,7 +859,7 @@ function dragonData(c: Calc, st: State, hist: Hist, cfg: WatchConfig): DragonDat
   }
   const pool = hist.pool;
   return {
-    prev: pool ? { date: pool.date, themes: pool.themes.map((t) => ({ code: t.def.code, name: t.def.name, limit_up: t.limit_up, highest: t.highest, grade: t.grade,
+    prev: pool ? { date: pool.date, note: pool.note ?? null, themes: pool.themes.map((t) => ({ code: t.def.code, name: t.def.name, limit_up: t.limit_up, highest: t.highest, grade: t.grade,
       leaders: t.leaders.map((l) => { const q = c.qmap.get(symOf(c.u, l.code)); return { ...l, pct: q?.pct === null || q?.pct === undefined ? null : roundTo(q.pct, 2), limit: q ? limitStateOf(q) : null }; }) })) } : null,
     prev_reason: pool ? null : "没有上一交易日的记录（回测面板和本机收盘记录里都没有），龙头池出不来",
     today: { date: c.day, themes },
@@ -938,6 +939,24 @@ export interface FrameExtras { ladder: LadderDay | null; pool: { watch: { code: 
   /** 上一交易日的连板天梯（昨日梯队）：帧里记下这些票此刻的报价，回放时实时连板天梯、昨日梯队、竞价最强才能原样重画 */
   prevLadder?: LadderDay | null }
 /** 昨日梯队取哪一天的：今天这一场的涨停池写的上一交易日；涨停池还没取到（或还是别的日子的）时用历史面板里早于今天的最后一天 */
+/** 东财已定稿的涨停池 → 那一天的逐只记录(只有涨停股:涨跌幅、跌停都不知道) */
+export const SETTLED_ONLY_NOTE = "那天的收盘记录没存上，按东财涨停池补的：只有涨停股，领涨看不出来";
+export function ladderPanelDay(l: LadderDay, u: Universe): PanelDay {
+  const rows = new Map<string, DayRow>();
+  for (const level of l.levels) for (const x of level.stocks) {
+    const sym = symOf(u, x.code);
+    if (sym) rows.set(sym, { zt: true, dt: false, boards: Math.max(1, x.boards), pct: null, first_seal: x.first_seal });
+  }
+  return { date: l.date, rows, note: SETTLED_ONLY_NOTE };
+}
+/** 往日记录里缺了上一交易日、而那天的涨停池已定稿时,接在最后 */
+export function withSettledPrev(days: PanelDay[], ladder: LadderDay | null, u: Universe): PanelDay[] {
+  if (!ladder?.settled || !ladder.levels.length) return days;
+  const last = days[days.length - 1]?.date ?? "";
+  if (last >= ladder.date) return days;
+  return [...days, ladderPanelDay(ladder, u)];
+}
+
 export function prevLadderDay(today: Pick<LadderDay, "date" | "prev_date"> | null, quoteDay: string, histPrev: string | null): string | null {
   const fromToday = today && today.date === quoteDay ? today.prev_date : null;
   const d = fromToday ?? histPrev;
@@ -1168,7 +1187,11 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
   else if (!u) idle = uReason;
   else if (!scan.completed_at || sample < 1000) idle = `全市场扫描还没有 ${quoteDay} 的报价${driveFetch ? "，正在扫（约半分钟）" : ""}`;
   else {
-    hist = buildHist(ctx, st, u, quoteDay, cfg, deps.history ?? historyDays);
+    // 上一交易日的收盘记录没存上(那天收盘时程序没在跑、或被系统停过)时,用那天东财已定稿的涨停池补上:龙头池照样出得来
+    const prevDate = prevLadderDay(ladders.today, quoteDay, null);
+    const baseHistory = deps.history ?? historyDays;
+    const universe = u;
+    hist = buildHist(ctx, st, u, quoteDay, cfg, (c, b, n) => withSettledPrev(baseHistory(c, b, n), prevDate ? ladders.get(prevDate) : null, universe));
     const before = st.calc?.stamp;
     calc = compute(st, u, quoteDay, { quotes: scan.quotes, completed_at: scan.completed_at }, ladders.today, hist, cfg);
     const fresh = calc.stamp !== before;
@@ -1178,7 +1201,7 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
     if (cohortDay && cohortDay !== hist.prevDay?.date && driveFetch && !deps.ladders) wantSettledLadder(ctx, cohortDay, fetch);
     if (fresh || st.entered.day !== calc.day) trackEntered(st, calc, hm, cfg.vane, continuous);
     if (fresh && driveFetch && owner) {
-      const scanHm = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(scan.completed_at));
+      const scanHm = dateFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(scan.completed_at));
       if (continuous || phase === "closing_auction") recordMinute(ctx, st, calc, scanHm, nowMs);
       if (closed && scanHm >= "15:00") { recordMinute(ctx, st, calc, "15:00", nowMs); saveDayRecord(ctx, st, calc); }
     }

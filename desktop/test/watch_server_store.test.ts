@@ -183,7 +183,9 @@ test("模版 · 迁移与断网：本机旧模版第一次连上时迁到服务�
     st = store.getState();
     assert.equal(st.sync, "server");
     assert.deepEqual(s.calls.map(c => [c.action, c.name ?? c.id]), [["save", "竞价"], ["set_default", "srv1"]], "没动过的默认那套不迁");
-    assert.deepEqual([s.layouts[0]!.doc.items.length, s.layouts[0]!.doc.links["1"].theme], [mine.length, "机器人"]);
+    // 旧模版的联动是原来默认给的（使用者没设过），迁过去一律不联动、不带选中的东西
+    const moved = s.layouts[0]!.doc;
+    assert.deepEqual([moved.items.length, moved.items.every((it: any) => it.link === 0), moved.links, moved.link_opt_in], [mine.length, true, {}, 1]);
     assert.deepEqual([st.doc.templates.map((t: any) => t.name), st.doc.defaultId, st.activeId], [["默认模版", "竞价"], "srv1", "srv1"]);
     assert.match(st.notice, /本机原来存的 1 套模版已经迁到服务端/);
     assert.equal(mem.get(LOCAL_KEYS.templatesMigrated), "1");
@@ -303,7 +305,7 @@ test("封盘遮罩：只留说明和强制解锁入口，写明只解到当前�
     const { LockScreenView } = await load(`${DIR}/LockViews.tsx`);
     const view = lockView(LOCKED, { config: { ...defaultLockConfig(), enabled: true, pages: { board: true, feed: true, immersive: false } } });
     const screen = textOf(wrap(createElement(LockScreenView, { state: view.state, view, page: "board", error: null, onUnlock: noop })));
-    assert.equal(screen, "封盘中 封盘中，到 11:30。 「盯盘 · 看板」已遮住，盘中读数、行情池和异动都不显示。到 11:30 自动解除。这是你自己定的纪律，配置：交易日 09:00–11:30、13:00–15:00，午休照封，遮：看板、信息流。 强制解锁");
+    assert.equal(screen, "封盘中 封盘中，到 11:30。 「盯盘 · 看板」已遮住，盘中读数、行情池和异动都不显示。到 11:30 自动解除。这是你自己定的纪律，配置：交易日 09:00–11:30、13:00–15:00，午休照封，遮：看板。 强制解锁");
     const note = "交易日历没取到，先按周一到周五算；今天如果是节假日休市，会被当成交易日";
     const guessed = lockView({ ...LOCKED, trading_day_basis: "weekday", trading_day_note: note });
     const text = textOf(wrap(createElement(LockScreenView, { state: guessed.state, view: guessed, page: "feed", error: null, notice: "封盘状态没从服务端取到（连不上本机服务），先按 10:05 取到的那一份判定。", onUnlock: noop })));
@@ -326,8 +328,8 @@ test("封盘浮层：多段时段可增删改、午休、只在交易日、遮�
     const html = wrap(createElement(LockPanelView, { view: on, state: on.state, error: null, onConfig: noop, onTemp: noop, onClose: noop }));
     const text = textOf(html);
     assert.match(text, /封盘 封盘中，到 11:30。/);
-    assert.match(text, /配置 封盘中不能改，先强制解锁 按时段封盘 午休照封 只在交易日 第 1 段 到 第 2 段 到 添加一段 遮住 看板 信息流 全屏看板/);
-    assert.match(text, /封盘只遮盯盘的这三种形态.+今天是交易日。/);
+    assert.match(text, /配置 封盘中不能改，先强制解锁 按时段封盘 午休照封 只在交易日 第 1 段 到 第 2 段 到 添加一段 遮住 看板 全屏看板/);
+    assert.match(text, /封盘只遮盯盘的看板和全屏看板.+今天是交易日。/);
     assert.match(text, /临时封盘 30 分钟 1 小时 2 小时 封到收盘 分钟 开始 为什么封（可不写）/);
     assert.match(text, /封盘记录 3 条 12-03 10:10 强制解锁 强制解锁：这一段（到 11:30）不再封，之后的时段照封；原因：要核对一笔成交回报 12-03 09:00 临时封盘 临时封盘 30 分钟（到 09:30） 12-02 20:00 配置 开启封盘/);
     for (const name of ["第 1 段开始时间", "第 2 段结束时间", "删掉第 2 段", "临时封盘分钟数", "临时封盘原因"]) assert.match(html, new RegExp(`aria-label="${name}"`), name);

@@ -13,6 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { backgroundInSeparateProcess } from "../../background_services.ts";
 import { ownershipHeld } from "../../process_ownership.ts";
 
 export interface MonitorControl { enabled: boolean; changed_at: string }
@@ -115,8 +116,13 @@ export function warmElsewhere(marketRoot: string, now = Date.now()): boolean {
   return value;
 }
 
-/** 全市场读数由别的进程推(监测循环或常备取数):本进程不推题材、不扫全市场、不写共用文件 */
-export function marketDrivenElsewhere(marketRoot: string, now = Date.now()): boolean {
+/**
+ * 全市场读数由别的进程推(监测循环或常备取数):本进程不推题材、不扫全市场、不写共用文件。
+ * 双进程形态(scripts/start)里,本机 API 进程一律不推 —— 常备在后台进程里跑;后台进程刚好在重启的那几秒,
+ * API 原来会顶上自己扫一轮,两边同时扫、内存翻倍,小内存的机器上会把后台进程挤死,越挤越重启(2026-12-10 网站版)。
+ */
+export function marketDrivenElsewhere(marketRoot: string, now = Date.now(), env: NodeJS.ProcessEnv = process.env): boolean {
+  if (backgroundInSeparateProcess(env) && !warmIsLocal(marketRoot) && !loopIsLocal(marketRoot)) return true;
   return monitorLoopElsewhere(marketRoot, now) || warmElsewhere(marketRoot, now);
 }
 

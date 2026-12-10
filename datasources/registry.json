@@ -4718,6 +4718,7 @@
       },
       "enabled": true,
       "cache_max_age_sec": 5,
+      "snapshot": false,
       "stages": {},
       "notes": "最多100只；仅在主源缺失时补采；缺涨跌停价，不用于封板判断。"
     },
@@ -4745,6 +4746,7 @@
       },
       "enabled": true,
       "cache_max_age_sec": 5,
+      "snapshot": false,
       "stages": {},
       "notes": "仅该端点允许最多200只；严格市场前缀代码、保留源时间戳及逐行证据；不改变其他端点限制。"
     },
@@ -4998,6 +5000,7 @@
         "codes": 100
       },
       "cache_max_age_sec": 5,
+      "snapshot": false,
       "endpoint_label": "push2 ulist.np/get",
       "notes": "最多 100 只;字段名与 cn_market_quotes 相同,成交额换成万元、流通市值换成亿元与腾讯对齐。只有 push2 这一路;开发机访问不到,只用夹具验证过解析。"
     },

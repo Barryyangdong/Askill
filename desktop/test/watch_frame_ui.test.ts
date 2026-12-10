@@ -141,38 +141,36 @@ test("回放不支持的面板：原地写「这块不支持回放」和原因�
     const data = { ...EMPTY_WATCH, mode: "replay", r: frame.intraday, intraday: { state: "done", r: frame.intraday }, stage: "live",
       replay: { date: "2026-12-02", minute: 635, clock: "10:35", source, channels: source.channels, pinned: false } };
     const panel = (id: string, variant: "feed" | "board") => text(createElement(WatchDataProvider, { value: data },
-      createElement(PanelVariantContext.Provider, { value: variant }, createElement(WatchPanelView, { id, variant }))));
+      createElement(PanelVariantContext.Provider, { value: variant }, createElement(WatchPanelView, { id }))));
     assert.equal(panel("ranks", "board"), "这块不支持回放 回放的记录里没有涨跌分布、题材和排名。");
     assert.equal(panel("alerts", "board"), "这块不支持回放 回放的记录里没有个股报价与异动。");
-    assert.match(panel("ranks", "feed"), /^综合排名 这块不支持回放/, "信息流里自己带标题");
     assert.match(panel("close", "board"), /这块不支持回放 .+。/);
     assert.doesNotMatch(panel("plan", "board"), /不支持回放/, "只要时点快照的面板照常画");
   });
 });
 
-test("页头工具：形态切换、数据状态条、回放、折叠导航、全屏、分享截图都有可读的名字", async () => {
+test("页头工具：数据状态条、回放、折叠导航、全屏、分享截图都有可读的名字", async () => {
   await app(async ({ wrap, load }) => {
     const T = await load(`${DIR}/Toolbar.tsx`);
     const html = wrap(createElement("div", {},
-      createElement(T.FormSwitch, { value: "board", onChange: noop }),
       createElement(T.DataStatus, { status: { kind: "live", text: "上午连续竞价 10:31:07" } }),
       createElement(T.ReplayButton, { on: false, onClick: noop }),
       createElement(T.CollapseButton, { on: false, onChange: noop }),
       createElement(T.FullscreenButton, {}),
       createElement(T.CaptureButton, { target: { current: null }, parts: ["盯盘"] })));
     const text = textOf(html);
-    assert.match(text, /信息流 看板 上午连续竞价 10:31:07 回放/);
+    assert.match(text, /^上午连续竞价 10:31:07 回放/);
+    assert.doesNotMatch(text, /信息流/);
     for (const name of ["折叠导航", "全屏", "分享截图"]) assert.match(html, new RegExp(`(aria-label|title)="[^"]*${name}`), name);
   });
 });
 
-test("盯盘页：默认是信息流；指定看板形态时画模版条和看板；全屏看板的入口写 9 个场景", async () => {
+test("盯盘页：只有看板（信息流已去掉），打开就画模版条和看板；全屏看板的入口写 9 个场景", async () => {
   await app(async ({ wrap, load }) => {
     const { Watch } = await load("/src/verticals/finance/pages/Watch.tsx");
-    const feed = textOf(wrap(createElement(Watch, { date: null, stage: "live", form: "feed" })));
-    assert.match(feed, /盯盘 信息流 看板 回放/);
-    assert.doesNotMatch(feed, /编辑模版/);
-    const html = wrap(createElement(Watch, { date: null, stage: "live", form: "board" }));
+    const html = wrap(createElement(Watch, { date: null, stage: "live" }));
+    assert.doesNotMatch(textOf(html), /信息流/);
+    assert.match(textOf(html), /^盯盘 回放/);
     const board = textOf(html);
     assert.match(board, /默认模版 编辑模版 新建模版 正在取行情/);
     assert.match(html, /data-panel="liveLadder"/);

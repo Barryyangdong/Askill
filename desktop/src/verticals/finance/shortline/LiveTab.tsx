@@ -25,7 +25,6 @@ import { normalizeMarketSymbol } from "@/lib/marketSymbol";
 import { openStock, useStockDrawer } from "@/lib/stockDrawer";
 import { storageGet, storageSet } from "@/lib/storage";
 import { cn } from "@/lib/utils";
-import { useAiPage } from "../../../core/ai/pageContext";
 import { useRowNav } from "../../../core/lib/useRowNav";
 import { finite, signed, yi } from "./format";
 import type { WatchPoll } from "./useWatchPoll";
@@ -414,26 +413,6 @@ export function liveSummary(v: WatchView): string {
   if (v.turnover) out.push(`昨日成交额前十(${v.turnover.date}):${v.turnover.rows.map(row).join(";")}`);
   if (v.notes.length) out.push(`缺口:${v.notes.join(";")}`);
   return out.join("\n");
-}
-
-/** 盘中实时那一块（行情池 + 异动流）。页面按交易阶段决定外面再包什么 */
-export function LiveTab({ poll, band, middle, hideStatus, onOpenData }: { poll: WatchPoll; band?: ReactNode; middle?: ReactNode; hideStatus?: boolean; onOpenData?: () => void }) {
-  const { data, error, live, refresh } = poll;
-  const [threshold, setThreshold] = useState(THRESHOLDS[0]!);
-  const [scope, setScope] = useState<Scope>("all");
-  const [ladderMin, setLadderMin] = useState<LadderFilter>(1);
-  useAiPage(data ? {
-    key: "watch:live",
-    title: `盯盘 · 实时动态 ${data.date}`,
-    context: liveSummary(data),
-    suggestions: ["昨日涨停的票今天整体强不强", "这些异动集中在哪些题材", "自选里有没有跟着梯队走弱的"],
-  } : null);
-  if (!data) {
-    return !live ? <DataState status="empty" emptyText="页面在后台，先不取行情；切回来就开始取。" />
-      : error ? <DataState error={`实时动态这次没取到：${error}。稍后自动重试。`} errorTitle="实时动态没取到" onRetry={refresh} />
-      : <DataState loading skeleton="table" rows={8} source="行情池与报价" />;
-  }
-  return <LiveView v={data} threshold={threshold} scope={scope} ladderMin={ladderMin} onThreshold={setThreshold} onScope={setScope} onLadderMin={setLadderMin} error={error} paused={!live} band={band} middle={middle} onRetry={refresh} hideStatus={hideStatus} onOpenData={onOpenData} />;
 }
 
 /** 看板里的行情池一格：和盯盘页同一个组件，只是异动流另占一格、状态行放在别处 */
