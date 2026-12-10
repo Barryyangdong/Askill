@@ -16,7 +16,8 @@ import { cn } from "@/lib/utils";
 import { journeyHref } from "@/lib/workspaceJourney";
 import { stockPageHref, useStockDrawer, type StockMeta } from "@/lib/stockDrawer";
 import { queryClient } from "@/lib/query/client";
-import { STOCK_TARGET, useStockHoverWarm } from "@/lib/stockCharts";
+import { STOCK_TARGET, themesQuery, useStockHoverWarm } from "@/lib/stockCharts";
+import { useQuery } from "@tanstack/react-query";
 import { addWatch, loadWatch } from "@/lib/watchlist";
 import { sessionPhaseNow } from "@/lib/tradingCalendar";
 import { useTradingDay } from "@/lib/tradingDay";
@@ -44,6 +45,23 @@ const DRAG_PX = 6;
  */
 export function shouldCloseOnClick(o: { insideDrawer: boolean; keep: boolean; moved: number; seqAtDown: number; seqNow: number }): boolean {
   return !o.insideDrawer && !o.keep && o.moved <= DRAG_PX && o.seqAtDown === o.seqNow;
+}
+
+/** 所属题材先列几条，其余点「全部」展开 */
+export const THEMES_SHOWN = 10;
+type ThemeSourceRow = { name: string; level: 1 | 2; parent: string | null };
+/**
+ * 所属题材合在一起（同名只留一条，先来的说法为准）：从哪个页面点进来带的题材 → 近期涨停时的题材（短线档案）→
+ * 自己在题材管理里加的 → 题材全集里成分股有它的（盯盘「全部题材」同一份名单）。
+ */
+export function drawerThemes(src: { context: readonly string[]; recent: readonly string[]; own: readonly string[]; all: readonly ThemeSourceRow[] }): { name: string; sub: string }[] {
+  const out = new Map<string, string>();
+  const put = (name: string, sub: string) => { if (name && !out.has(name)) out.set(name, sub); };
+  for (const n of src.context) put(n, "");
+  for (const n of src.recent) put(n, "近期涨停");
+  for (const n of src.own) put(n, "我的题材");
+  for (const t of src.all) put(t.name, t.level === 1 ? "行业" : t.parent ?? "");
+  return [...out].map(([name, sub]) => ({ name, sub }));
 }
 
 function useMedia(query: string) {
@@ -175,10 +193,16 @@ function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta
 
   const q = quote.q;
   const name = q?.name || meta.name || symbol;
-  const themes = useMemo(() => {
-    const own = catalog.filter((t) => t.stocks.some((s) => s.code === symbol)).map((t) => t.name);
-    return [...new Set([...(meta.themes ?? []), ...own])];
-  }, [catalog, meta.themes, symbol]);
+  const themesQ = useQuery({ ...themesQuery(symbol), enabled: hasDossier(symbol) });
+  const themeRows = useMemo(() => drawerThemes({
+    context: meta.themes ?? [],
+    recent: dossier.data?.themes.map((t) => t.tag) ?? [],
+    own: catalog.filter((t) => t.stocks.some((s) => s.code === symbol)).map((t) => t.name),
+    all: themesQ.data?.themes ?? [],
+  }), [catalog, meta.themes, symbol, dossier.data, themesQ.data]);
+  const themes = themeRows.map((t) => t.name);
+  const [allThemes, setAllThemes] = useState(false);
+  useEffect(() => setAllThemes(false), [symbol]);
   const limitUp = q?.price != null && q.limit_up != null && q.price >= q.limit_up;
   const limitDown = q?.price != null && q.limit_down != null && q.price <= q.limit_down;
 
@@ -241,12 +265,22 @@ function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta
       </section> : null}
       <section className="px-3 py-2">
         <h3 className="mb-1 text-caption font-semibold text-2">所属题材</h3>
-        {themes.length
-          ? <ul className="divide-y divide-line">{themes.map((t) => <li key={t}>
-              <Link to={`/shortline/themes?theme=${encodeURIComponent(t)}`} className="flex h-8 items-center justify-between text-body text-1 hover:text-1">
-                <span>{t}</span><ArrowUpRight className="h-3.5 w-3.5 text-3" strokeWidth={1.75} />
+        {themeRows.length
+          ? <>
+            <ul className="divide-y divide-line">{(allThemes ? themeRows : themeRows.slice(0, THEMES_SHOWN)).map((t) => <li key={t.name}>
+              <Link to={`/shortline/themes?theme=${encodeURIComponent(t.name)}`} className="flex h-8 items-center justify-between gap-2 text-body text-1 hover:text-1">
+                <span className="truncate">{t.name}</span>
+                <span className="ml-auto shrink-0 text-caption text-3">{t.sub}</span>
+                <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-3" strokeWidth={1.75} />
               </Link></li>)}</ul>
-          : <p className="text-body text-3">没有记录。可以在题材管理里把它加进某个题材。</p>}
+            {themeRows.length > THEMES_SHOWN && <button type="button" onClick={() => setAllThemes((v) => !v)} className="mt-1 h-7 text-caption text-2 hover:text-1">
+              {allThemes ? "收起" : `全部 ${themeRows.length} 个`}
+            </button>}
+            {themesQ.data?.date && <p className="mt-1 text-micro text-3">{themesQ.data.source}，{themesQ.data.date} 的名单</p>}
+          </>
+          : themesQ.isPending && hasDossier(symbol)
+            ? <div className="space-y-2 py-1" aria-label="读取中">{[0, 1, 2].map((i) => <span key={i} className="skeleton block h-5 w-2/3" />)}</div>
+            : <p className="text-body text-3">{themesQ.data?.note ?? (themesQ.error ? `题材名单没读到：${themesQ.error instanceof Error ? themesQ.error.message : String(themesQ.error)}` : "没有记录。")}可以在题材管理里把它加进某个题材。</p>}
       </section>
     </div>
     <footer className="flex h-11 shrink-0 items-center gap-2 border-t border-line px-3">

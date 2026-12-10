@@ -11,7 +11,7 @@ import { storageGet, storageSet } from "@/lib/storage";
 import type { WatchPoll } from "./useWatchPoll";
 import { useWatchPositions } from "./watch/themesData";
 import {
-  VOICE_STORAGE_KEY, appendVoiceLog, chineseVoices, createVoiceState, enqueueVoice, ingestAlerts, parseVoiceSettings, wantsPositionEvents,
+  VOICE_STORAGE_KEY, appendVoiceLog, naturalVoice, rankVoices, createVoiceState, enqueueVoice, ingestAlerts, parseVoiceSettings, wantsPositionEvents,
   type VoiceItem, type VoiceRule, type VoiceSettings,
 } from "./voiceAlerts";
 
@@ -47,8 +47,8 @@ export interface VoiceOption { id: string; label: string }
 let voiceCache: VoiceOption[] = [];
 const NO_VOICES: VoiceOption[] = [];
 function readVoices() {
-  const list = voiceSupported() ? chineseVoices(window.speechSynthesis.getVoices()) : [];
-  const next = list.map(v => ({ id: v.voiceURI, label: `${v.name}（${v.lang}）` }));
+  const list = voiceSupported() ? rankVoices(window.speechSynthesis.getVoices()) : [];
+  const next = list.map(v => ({ id: v.voiceURI, label: `${v.name}（${v.lang}）${naturalVoice(v.name) ? " · 自然" : ""}` }));
   if (next.length !== voiceCache.length || next.some((v, i) => v.id !== voiceCache[i]!.id)) voiceCache = next;
   return voiceCache;
 }
@@ -68,7 +68,9 @@ let guard: ReturnType<typeof setTimeout> | undefined;
 function utter(speech: string, voiceId: string, done: () => void) {
   const u = new window.SpeechSynthesisUtterance(speech);
   u.lang = "zh-CN";
-  const voice = voiceId ? window.speechSynthesis.getVoices().find(v => v.voiceURI === voiceId) : undefined;
+  const all = window.speechSynthesis.getVoices();
+  // 选了就用选的；「自动」用排第一的中文音色（自然音色优先），都没有才交给浏览器默认
+  const voice = (voiceId ? all.find(v => v.voiceURI === voiceId) : undefined) ?? rankVoices(all)[0];
   if (voice) { u.voice = voice; u.lang = voice.lang; }
   let finished = false;
   const finish = () => { if (finished) return; finished = true; clearTimeout(guard); done(); };

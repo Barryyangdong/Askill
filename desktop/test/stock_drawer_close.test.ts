@@ -68,3 +68,31 @@ test("脚注的「更新中」：服务端回的旧的，或记着的那份（�
     assert.equal(updating({ isFetching: false, dataUpdatedAt: now - 120_000, data: {} }, now), false);
   });
 });
+
+test("所属题材：点进来带的、近期涨停时的、我的题材、题材全集合在一起，同名只留一条", async () => {
+  await withRenderer(async (r) => {
+    const { drawerThemes, THEMES_SHOWN } = await r.load("/src/verticals/finance/components/StockDrawer.tsx");
+    const rows = drawerThemes({
+      context: ["餐饮"], recent: ["中华老字号", "餐饮"], own: ["我的西安"],
+      all: [{ name: "预制菜", level: 2, parent: "食品饮料" }, { name: "中华老字号", level: 2, parent: "商贸零售" }, { name: "社会服务", level: 1, parent: null }],
+    });
+    assert.deepEqual(rows, [
+      { name: "餐饮", sub: "" }, { name: "中华老字号", sub: "近期涨停" }, { name: "我的西安", sub: "我的题材" },
+      { name: "预制菜", sub: "食品饮料" }, { name: "社会服务", sub: "行业" },
+    ]);
+    assert.equal(THEMES_SHOWN, 10);
+  });
+});
+
+test("档案也会回 stale：一两秒后再要；悬停预取把档案和所属题材一起取上", async () => {
+  await withRenderer(async (r) => {
+    const { dossierQuery, themesQuery, prefetchStockCharts } = await r.load("/src/verticals/finance/lib/stockCharts.ts");
+    assert.equal(dossierQuery("600000").refetchInterval({ state: { data: { stale: true } } }), 1_500);
+    assert.equal(dossierQuery("600000").refetchInterval({ state: { data: {} } }), false);
+    assert.deepEqual(dossierQuery("600000").queryKey.slice(-3), ["dossier", "600000", "latest"]);
+    const keys: string[] = [];
+    prefetchStockCharts({ prefetchQuery: (o: { queryKey: unknown[] }) => { keys.push(String(o.queryKey[2])); return Promise.resolve(); } }, "600000");
+    assert.deepEqual(keys.sort(), ["daily", "dossier", "minute", "themes"]);
+    assert.deepEqual(themesQuery("600000").queryKey.slice(-2), ["themes", "600000"]);
+  });
+});

@@ -107,6 +107,8 @@ export interface StockDossier {
   /** 缺了哪些(某天涨停池没取到、龙虎榜没核验、题材树没取到……) */
   gaps: string[];
   generated_at: string;
+  /** 用的今天读数(涨停池、题材树)有几分钟前的,新的正在后台取:页面一两秒后再要一次就是新的。不给 = 就是最新的 */
+  stale?: boolean;
 }
 
 /** 个股当日分时:价、均价、累计主力净流入 */
@@ -144,4 +146,25 @@ export interface StockMinute {
   fetched_at: string | null;
   /** 回的是今天早些时候存下的一份，新的正在后台取：页面一两秒后再要一次就是新的。不给 = 就是最新的 */
   stale?: boolean;
+}
+
+/** 一只票所属的题材(题材全集里成分股有它的,stock_themes):二级(行业细分、概念)在前,一级行业在后 */
+export interface StockThemeRow {
+  code: string;
+  name: string;
+  level: 1 | 2;
+  kind: "industry1" | "industry2" | "concept";
+  /** 二级归到的一级题材名 */
+  parent: string | null;
+  /** 成分股只数 */
+  members: number;
+}
+export interface StockThemes {
+  symbol: string;
+  /** 用的是哪个交易日的题材名单;还没有名单时是 null */
+  date: string | null;
+  source: string;
+  themes: StockThemeRow[];
+  /** 没有结果时说明原因 */
+  note?: string;
 }
