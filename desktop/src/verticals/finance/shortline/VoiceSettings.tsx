@@ -70,7 +70,7 @@ export function VoiceSettingsView({ settings, supported, voices, log, blocked, w
       <div className="flex flex-wrap items-center gap-2">
         <label className="inline-flex items-center gap-2">音色
           <select aria-label="音色" className={cn(CONTROL, "max-w-56")} disabled={off} value={voices.some(v => v.id === settings.voice) ? settings.voice : ""} onChange={e => onChange({ voice: e.target.value })}>
-            <option value="">自动</option>
+            <option value="">自动（自然音色优先）</option>
             {voices.map(v => <option key={v.id} value={v.id}>{v.label}</option>)}
           </select>
         </label>

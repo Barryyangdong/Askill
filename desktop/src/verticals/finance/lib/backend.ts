@@ -38,7 +38,7 @@ import type { ChatConfirmResearchRequest, ChatProgress, ChatRequest, ChatRespons
 import type { PageQueryRequest, PageResult as PageResultContract } from "../../../../../orchestrator/src/contract/page.ts";
 import type { CodeBuddyConnectJob, CodeBuddyConnectRequest, CodeBuddyPathRequest, LocalAgentStatus, WorkBuddyHandoffState } from "../../../../../orchestrator/src/contract/local_agents.ts";
 import type { DigestStartRequest, DigestVersion, DigestWindow, NewsDesk, NewsReview } from "../../../../../orchestrator/src/finance/contract/news.ts";
-import type { StockDaily, StockDossier, StockMinute } from "../../../../../orchestrator/src/finance/contract/stock.ts";
+import type { StockDaily, StockDossier, StockMinute, StockThemes } from "../../../../../orchestrator/src/finance/contract/stock.ts";
 import type { ShortlineAiCancelRequest, ShortlineAiStartRequest, ShortlineViewQuery, ShortlineIntradayCaptureRequest, ShortlineViewId, ShortlineVerifySaveRequest, ShortlineWatchPollRequest } from "../../../../../orchestrator/src/finance/contract/shortline.ts";
 export type { CodeBuddyConnectJob, LocalAgentStatus, ShortlineViewId };
 export type { AlertDiff, RunListItem } from "../../../../../orchestrator/src/contract/research.ts";
@@ -517,6 +517,8 @@ export const backend = {
   /** 个股短线档案：近 20 个交易日的涨停、题材位置、龙虎榜、异动（只有公开盘面，不含持仓） */
   stockDossier: (symbol: string, date?: string, signal?: AbortSignal) =>
     call<StockDossier>(`/view/stock_shortline?${new URLSearchParams({ symbol, ...(date ? { date } : {}) })}`, { signal }),
+  /** 个股所属题材：题材全集里成分股有它的（本机名单，不去源站） */
+  stockThemes: (symbol: string, signal?: AbortSignal) => call<StockThemes>(`/view/stock_themes?symbol=${encodeURIComponent(symbol)}`, { signal }),
   /** 个股当日分时：价、均价、累计主力净流入 */
   stockMinute: (symbol: string, signal?: AbortSignal) => call<StockMinute>(`/view/stock_minute?symbol=${encodeURIComponent(symbol)}`, { signal }),
   stockDaily: (symbol: string, signal?: AbortSignal) => call<StockDaily>(`/view/stock_daily?symbol=${encodeURIComponent(symbol)}`, { signal }),

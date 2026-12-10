@@ -25,6 +25,7 @@ import { watchLayout, watchLayouts, watchLayoutsAct, watchLock, watchLockAct, wa
 import { shortlineWatchThemes, shortlineWatchThemesAct, THEMES_PARTS, type FlowSource, type ThemesPart } from "./watch_themes.ts";
 
 const isThemesPart = (x: unknown): x is ThemesPart => typeof x === "string" && (THEMES_PARTS as readonly string[]).includes(x);
+import { stockThemes } from "./stock_themes.ts";
 import { stockDaily, stockMinute, stockShortline } from "./stock_dossier.ts";
 import { shortlineWeekly } from "./weekly.ts";
 import { shortlineWeeklyReview, shortlineWeeklyReviewAct } from "./weekly_review.ts";
@@ -46,6 +47,7 @@ registerView({ id: "shortline_structure", label: "结构变化", run: archived("
 registerView({ id: "shortline_review", label: "AI 复盘", run: shortlineReview, act: shortlineReviewAct });
 registerView({ id: "shortline_weekly", label: "近 5 天热度与龙头谱系", run: archived("shortline_weekly", (c, q, s) => shortlineWeekly(c, q, s), { ok: (r, q) => forDay(r, q) && noGaps(r) }) });
 registerView({ id: "stock_shortline", label: "个股短线档案", run: (ctx, query, signal) => stockShortline(ctx, query, signal) });
+registerView({ id: "stock_themes", label: "个股所属题材", run: async (ctx, query) => stockThemes(ctx, ctx.dataRoot, query) });
 registerView({ id: "stock_minute", label: "个股分时", run: stockMinute });
 registerView({ id: "stock_daily", label: "个股日 K", run: stockDaily });
 registerView({ id: "shortline_weekly_review", label: "AI 周报", run: shortlineWeeklyReview, act: shortlineWeeklyReviewAct });

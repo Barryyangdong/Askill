@@ -67,6 +67,21 @@ export const dailyQuery = (code: string) => ({
   staleTime: 60_000, gcTime: KEEP_MS, retry: 1,
 });
 
+/** 短线档案（stock_shortline）：今天的读数用了几分钟前的那份时（stale），一两秒后再要一次就是新的 */
+export const dossierQuery = (symbol: string, date?: string) => ({
+  queryKey: queryKeys.market.stock("dossier", symbol, date ?? "latest"),
+  queryFn: ({ signal }: { signal?: AbortSignal }) => backend.stockDossier(symbol, date, signal),
+  refetchInterval: (q: { state: { data?: { stale?: boolean } } }) => nextPoll(q.state.data, false),
+  staleTime: 60_000, retry: 1,
+});
+
+/** 所属题材（stock_themes）：本机的题材名单，一天才变一次 */
+export const themesQuery = (symbol: string) => ({
+  queryKey: queryKeys.market.stock("themes", symbol),
+  queryFn: ({ signal }: { signal?: AbortSignal }) => backend.stockThemes(symbol, signal),
+  staleTime: 10 * 60_000, retry: 1,
+});
+
 /** 鼠标停一下再取：划过一串名字不会每只都取。同一时刻只有一只在等 */
 let intent: ReturnType<typeof setTimeout> | null = null;
 export function warmStock(client: QueryClient, symbol: string): void {
@@ -77,12 +92,14 @@ export function coolStock(): void {
   if (intent != null) { clearTimeout(intent); intent = null; }
 }
 
-/** 先把分时和日 K 取上（已经在缓存里且没过期的不重取） */
+/** 先把分时、日 K、短线档案、所属题材都取上（已经在缓存里且没过期的不重取）：抽屉里各块一起出来 */
 export function prefetchStockCharts(client: QueryClient, symbol: string): void {
   const code = aShareCode(symbol);
   if (!code) return;
   void client.prefetchQuery(minuteQuery(code));
   void client.prefetchQuery(dailyQuery(code));
+  void client.prefetchQuery(dossierQuery(code));
+  void client.prefetchQuery(themesQuery(code));
 }
 
 /** 会打开个股抽屉的东西：列表行、侧栏条目标 `data-stock-code`，股票名链接（StockLink）标 `data-stock-link` */

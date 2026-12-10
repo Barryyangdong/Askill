@@ -17,6 +17,7 @@ import { localClock } from "../../notify.ts";
 import { fetchEndpoint, ServiceError, type ServiceContext } from "../../service.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
 import { readDaily, type DragonRow } from "./dragon_review.ts";
+import { pastDay, resetDossierDays, todayInput } from "./dossier_days.ts";
 import { tradeWindow, validDate } from "./history.ts";
 import { symbolOf } from "./theme_calc.ts";
 import { sourceLabels } from "./watch.ts";
@@ -287,7 +288,7 @@ export function dossierSentence(d: Omit<StockDossier, "sentence">): string {
 
 const cache = new Map<string, { at: number; ttl: number; value: StockDossier }>();
 /** 测试用 */
-export function resetDossierCache(): void { cache.clear(); ladderMiss.clear(); dragonMemo.clear(); }
+export function resetDossierCache(): void { cache.clear(); ladderMiss.clear(); dragonMemo.clear(); resetDossierDays(); }
 /** 过去的日子涨停池没取到(源站只留最近三周左右,更早给空池):记 30 分钟,别每次开档案都重取一遍 */
 const ladderMiss = new Map<string, { at: number; reason: string }>();
 const LADDER_MISS_TTL_MS = 30 * 60_000;
@@ -367,39 +368,88 @@ export async function stockShortline(ctx: ServiceContext, query: Record<string, 
   const hit = cache.get(key);
   if (hit && now.getTime() - hit.at < hit.ttl) return hit.value;
 
-  const ladders = await pool(window, CONCURRENCY, (day) => ladderDay(ctx.dataRoot, day, today, now, signal,
-    async () => (await fetchEndpoint(ctx, { endpoint: "cn_shortline_board_ladder", args: { date: day }, consistency: consistencyOf(day, today), signal })).envelope));
-  let themes: ThemeTree;
-  try {
-    const r = await fetchEndpoint(ctx, { endpoint: "cn_shortline_themes", args: { date }, consistency: consistencyOf(date, today), signal });
-    themes = themeTreeOf(r.envelope, date);
-  } catch (e) {
-    if (signal.aborted) throw e;
-    themes = { ok: false, reason: e instanceof Error ? e.message.slice(0, 60) : "没取到" };
-  }
+  const ins = await marketInputs(ctx, date, window, today, now, signal);
+  const { ladders, themes, dragon } = ins;
   // 当天树里找不到它的题材时,看它最近一次涨停那天:先找最近一次涨停
   let lastThemes: ThemeTree | undefined;
   const lastHit = [...ladders].map((l, i) => ({ l, day: window[i]! })).reverse()
     .find((x) => x.l.ok && x.l.stocks.some((s) => s.code === symbol));
-  if (lastHit && lastHit.day !== date) {
-    try {
-      const r = await fetchEndpoint(ctx, { endpoint: "cn_shortline_themes", args: { date: lastHit.day }, consistency: consistencyOf(lastHit.day, today), signal });
-      lastThemes = themeTreeOf(r.envelope, lastHit.day);
-    } catch (e) {
-      if (signal.aborted) throw e;
-      lastThemes = { ok: false, reason: e instanceof Error ? e.message.slice(0, 60) : "没取到" };
-    }
-  }
-  const dragon = await pool(window, CONCURRENCY, (day) => dayMemo(dragonMemo, ctx.dataRoot, day, today, now, async (): Promise<DragonDayInput> => {
-    const d = await readDaily(ctx, day, false, signal);
-    return { date: day, rows: d.rows, verified: d.rows.length > 0 };
-  }));
+  if (lastHit && lastHit.day !== date) lastThemes = await abortable(themesOf(ctx, lastHit.day, today, now), signal);
   const alerts = window.map((day) => ({ date: day, rows: readAlerts(ctx.dataRoot, day) }));
 
-  const value = assembleDossier({ symbol, date, window, ladders, themes, lastThemes, dragon, alerts, gaps, now });
+  const assembled = assembleDossier({ symbol, date, window, ladders, themes, lastThemes, dragon, alerts, gaps, now });
+  const value = ins.stale ? { ...assembled, stale: true } : assembled;
   for (const [k, v] of cache) if (now.getTime() - v.at >= v.ttl) cache.delete(k);
-  cache.set(key, { at: now.getTime(), ttl: date < today ? SETTLED_TTL_MS : TODAY_TTL_MS, value });
+  // 用了几分钟前的今天读数:只记几秒,后台补到新的以后下一次就换
+  cache.set(key, { at: now.getTime(), ttl: ins.stale ? STALE_TTL_MS : date < today ? SETTLED_TTL_MS : TODAY_TTL_MS, value });
   return value;
+}
+
+const STALE_TTL_MS = 3_000;
+/** 全市场按天的取数不跟某一次请求走(请求断了别的股票还要用):各自限时,请求断了只是这次不等 */
+const LOAD_TIMEOUT_MS = 120_000;
+const detached = () => AbortSignal.timeout(LOAD_TIMEOUT_MS);
+function abortable<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const off = () => reject(signal.reason);
+    signal.addEventListener("abort", off, { once: true });
+    p.then((v) => { signal.removeEventListener("abort", off); resolve(v); }, (e) => { signal.removeEventListener("abort", off); reject(e); });
+  });
+}
+const failed = (e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message.slice(0, 60) : "没取到" });
+
+/** 某天的题材树:过去的日子存盘(dossier_days.ts),今天的先用手上的 */
+async function themesOf(ctx: ServiceContext, day: string, today: string, now: Date): Promise<ThemeTree> {
+  const load = async (maxAge?: number): Promise<ThemeTree> => {
+    try {
+      const r = await fetchEndpoint(ctx, { endpoint: "cn_shortline_themes", args: { date: day }, consistency: maxAge === undefined ? { mode: "prefer_cache" } : { mode: "prefer_cache", max_age_ms: maxAge }, signal: detached() });
+      return themeTreeOf(r.envelope, day);
+    } catch (e) { return failed(e); }
+  };
+  if (day < today) return pastDay(ctx.dataRoot, "themes", day, () => load(), (v) => v.ok, now.getTime());
+  return (await todayInput(ctx.dataRoot, "themes", day, load, now.getTime())).value;
+}
+
+/** 龙虎榜傍晚才出:今天在这之前不去取 */
+const DRAGON_FROM_HM = "16:00";
+
+/** 档案要的全市场按天读数:20 天涨停池、所看那天的题材树、20 天龙虎榜。所有股票共用,过去的日子存盘 */
+async function marketInputs(ctx: ServiceContext, date: string, window: string[], today: string, now: Date, signal: AbortSignal) {
+  const root = ctx.dataRoot;
+  let stale = false;
+  const ladderLoad = (day: string) => (maxAge?: number) => ladderDay(root, day, today, now, detached(),
+    async () => (await fetchEndpoint(ctx, { endpoint: "cn_shortline_board_ladder", args: { date: day }, consistency: maxAge === undefined ? { mode: "prefer_cache" } : { mode: "prefer_cache", max_age_ms: maxAge }, signal: detached() })).envelope);
+  const ladders = await abortable(pool(window, CONCURRENCY, async (day): Promise<LadderDay> => {
+    if (day < today) return pastDay(root, "ladder", day, () => ladderLoad(day)(), (v) => v.ok, now.getTime());
+    const r = await todayInput(root, "ladder", day, ladderLoad(day), now.getTime());
+    if (!r.fresh) stale = true;
+    return r.value;
+  }), signal);
+  let themes: ThemeTree;
+  if (date < today) themes = await abortable(themesOf(ctx, date, today, now), signal);
+  else {
+    const load = async (maxAge: number): Promise<ThemeTree> => {
+      try {
+        const r = await fetchEndpoint(ctx, { endpoint: "cn_shortline_themes", args: { date }, consistency: { mode: "prefer_cache", max_age_ms: maxAge }, signal: detached() });
+        return themeTreeOf(r.envelope, date);
+      } catch (e) { return failed(e); }
+    };
+    const r = await abortable(todayInput(root, "themes", date, load, now.getTime()), signal);
+    if (!r.fresh) stale = true;
+    themes = r.value;
+  }
+  const beforeDragon = localClock(now, SCHEDULE_TZ).hm < DRAGON_FROM_HM;
+  const dragon = await abortable(pool(window, CONCURRENCY, async (day): Promise<DragonDayInput> => {
+    const load = async (): Promise<DragonDayInput> => {
+      const d = await readDaily(ctx, day, false, detached());
+      return { date: day, rows: d.rows, verified: d.rows.length > 0 };
+    };
+    if (day < today) return pastDay(root, "dragon", day, load, (v) => v.verified, now.getTime());
+    if (beforeDragon) return { date: day, rows: [], verified: false };
+    return dayMemo(dragonMemo, root, day, today, now, load);
+  }), signal);
+  return { ladders, themes, dragon, stale };
 }
 
 // ---------------------------------------------------------------- 分时

@@ -9,8 +9,7 @@ import { Link } from "react-router-dom";
 import type { DossierDay, StockDossier } from "../../../../../orchestrator/src/finance/contract/stock.ts";
 import { DataState } from "@/components/ui/DataState";
 import { formatNum } from "@/components/ui/numFormat";
-import { backend } from "@/lib/backend";
-import { queryKeys } from "@/lib/query/keys";
+import { dossierQuery } from "@/lib/stockCharts";
 import { dossierChips } from "@/lib/stockPage";
 import { cn } from "@/lib/utils";
 
@@ -18,13 +17,7 @@ import { cn } from "@/lib/utils";
 export const hasDossier = (symbol: string) => /^\d{6}$/.test(symbol);
 
 export function useStockDossier(symbol: string, date?: string) {
-  return useQuery({
-    queryKey: queryKeys.market.stock("dossier", symbol, date ?? "latest"),
-    queryFn: ({ signal }) => backend.stockDossier(symbol, date, signal),
-    enabled: hasDossier(symbol),
-    staleTime: 60_000,
-    retry: 1,
-  });
+  return useQuery({ ...dossierQuery(symbol, date), enabled: hasDossier(symbol) });
 }
 
 const sealText = (d: DossierDay) => [d.first_seal && `首封 ${d.first_seal.slice(0, 5)}`, d.broken_times != null && `开板 ${d.broken_times} 次`].filter(Boolean).join("，");

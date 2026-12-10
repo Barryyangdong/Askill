@@ -405,3 +405,16 @@ export function appendVoiceLog(log: VoiceItem[], items: VoiceItem[], max = LOG_M
 export function chineseVoices<T extends { lang: string }>(voices: T[]): T[] {
   return voices.filter(v => /^(zh|cmn|yue)\b/i.test(v.lang.replace("_", "-")));
 }
+
+/** 神经网络合成的自然音色（Edge 的 Online (Natural)、Chrome 的 Google 普通话、苹果的增强 / 优化 / Siri 音色），比系统老式音色顺耳得多 */
+export const naturalVoice = (name: string): boolean => /natural|neural|online|google|premium|enhanced|siri|增强|优化|高品质/i.test(name);
+
+/**
+ * 中文音色排个序：自然音色在前，普通话（zh-CN）在台湾、香港、粤语前面，同档按名字。
+ * 「自动」用排第一的，不再用浏览器默认那个（多半是最生硬的系统音色）。
+ */
+export function rankVoices<T extends { lang: string; name: string }>(voices: T[]): T[] {
+  const region = (lang: string) => { const l = lang.replace("_", "-").toLowerCase(); return l === "zh-cn" || l.startsWith("cmn") ? 0 : l.startsWith("zh-tw") ? 1 : 2; };
+  return chineseVoices(voices).map((v, i) => ({ v, i })).sort((a, b) =>
+    Number(naturalVoice(b.v.name)) - Number(naturalVoice(a.v.name)) || region(a.v.lang) - region(b.v.lang) || a.i - b.i).map((x) => x.v);
+}
