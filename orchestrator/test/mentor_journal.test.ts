@@ -277,8 +277,15 @@ test("两个进程：别的进程在写同一篇时不重复调 AI，等它写�
   // 「别的进程」占着同一篇手记的占位
   let otherBusy = true;
   const mine = (name: string) => name.startsWith("mentor/journal/");
+  // 显式交接:aiOnce 占位被拒(已经开始等别的进程)时通知测试,测试再让「别的进程」写完、放开占位
+  let refused: () => void = () => {};
+  const nextRefusal = () => new Promise<void>(r => { refused = r; });
   setCoordinationBackend(() => ({
-    tryHold: async (name) => (mine(name) && otherBusy ? null : async () => {}),
+    tryHold: async (name) => {
+      if (!(mine(name) && otherBusy)) return async () => {};
+      refused();
+      return null;
+    },
     held: async (name) => mine(name) && otherBusy,
     setFlag: async () => {}, setFlagIfAbsent: async () => true, getFlag: async () => null, clearFlag: async () => {},
   }));
@@ -287,8 +294,9 @@ test("两个进程：别的进程在写同一篇时不重复调 AI，等它写�
   const run: typeof lightChatTurn = async (opts, req) => { calls++; return answer(draft())(opts, req); };
   const deps: JournalDeps = { run, readFrames: frames([closeFrame(date)]), fetch: sources(date), series: series([]), now };
 
+  let entered = nextRefusal();
   const waiting = writeMentorJournal(ctx, "tuixue", { date, llm }, deps);
-  await new Promise(r => setTimeout(r, 30));
+  await entered;
   const file = path.join(ctx.dataRoot, "mentor-journal", "tuixue", date + ".json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const theirs = { id: "other-process", mentorId: "tuixue", date, slot: "收盘", asOf: closeFrame(date).asOf, frameId: closeFrame(date).id,
@@ -300,9 +308,12 @@ test("两个进程：别的进程在写同一篇时不重复调 AI，等它写�
   assert.equal(got.entry.id, "other-process");
   assert.equal(got.versions, 1);
 
+  // 第二次开始等的时刻要晚于上一篇的写成时刻,免得同一毫秒里把上一篇当成「别的进程刚写成的」
+  while (Date.now() <= Date.parse(theirs.generatedAt)) await new Promise(r => setImmediate(r));
   otherBusy = true;
+  entered = nextRefusal();
   const again = writeMentorJournal(ctx, "tuixue", { date, llm }, deps);
-  await new Promise(r => setTimeout(r, 30));
+  await entered;
   otherBusy = false;
   const own = await again;
   assert.equal(calls, 1, "别的进程没写成:自己写");
