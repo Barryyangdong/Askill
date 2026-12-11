@@ -17,11 +17,9 @@
  * （旧规则 id → 新战法 id，旧地址 `?rule=` 可以照它落到对应的战法）。
  * 校验没跑成（Python 起不来）就不改名，下次读战法时再迁。本文件自己读原 JSON，不依赖 mode_studio.ts。
  */
-import fs from "node:fs";
-import path from "node:path";
 import crypto from "node:crypto";
 import { safePath, type ServiceContext } from "../service.ts";
-import { tryAcquireOwnershipIn } from "../process_ownership.ts";
+import { coordination } from "../coordination.ts";
 import { userStore } from "../user_store.ts";
 import { MAX_TACTICS, MIGRATION_ID, SOURCE_ID, mutate, validate, type Ast, type StoredTactic, type Validated } from "./tactics.ts";
 import { dateFormat } from "../intl_cache.ts";
@@ -147,9 +145,7 @@ export const recordFile = (ctx: ServiceContext) => safePath(ctx, "tactics", RECO
 export async function migrateModeStudio(ctx: ServiceContext, signal?: AbortSignal, now = new Date()): Promise<MigrationRecord | null> {
   const docs = userStore(ctx.dataRoot).docs;
   if (!(await docs.get("mode-studio", SOURCE_ID))) return null;
-  const lock = safePath(ctx, "tactics", "mode-studio-migrate.owner");
-  fs.mkdirSync(path.dirname(lock), { recursive: true });
-  const release = tryAcquireOwnershipIn(lock);
+  const release = await coordination(ctx.dataRoot).tryHold("tactics/mode-studio-migrate");
   if (!release) return null;
   try {
     const source = await docs.get("mode-studio", SOURCE_ID);
@@ -202,5 +198,5 @@ export async function migrateModeStudio(ctx: ServiceContext, signal?: AbortSigna
     await docs.put("mode-studio", record.archived_as.slice(0, -".json".length), source.body);
     await docs.remove("mode-studio", SOURCE_ID);
     return record;
-  } finally { release(); }
+  } finally { await release().catch(() => { /* 占位到期自己会放 */ }); }
 }

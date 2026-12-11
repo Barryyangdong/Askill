@@ -22,7 +22,7 @@ import "./finance/register_tasks.ts";
 export const WORKER_SIGNAL_EXIT_CODE = 143;
 
 export interface WorkerDeps {
-  startScheduler?: typeof startScheduler;
+  startScheduler?: (ctx: ServiceContext) => () => void | Promise<void>;
   startServices?: (ctx: ServiceContext) => () => void;
   closePools?: () => Promise<void>;
   env?: NodeJS.ProcessEnv;
@@ -39,12 +39,12 @@ export function startWorker(ctx: ServiceContext, deps: WorkerDeps = {}): Running
   const env = deps.env ?? process.env;
   const log = deps.log ?? ((line: string) => console.error(line));
   const stopServices = (deps.startServices ?? ((c: ServiceContext) => startBackgroundServices(c, { inWorker: true })))(ctx);
-  const stopScheduler = env.VRA_SCHEDULER === "off" ? () => undefined : (deps.startScheduler ?? startScheduler)(ctx);
+  const stopScheduler: () => void | Promise<void> = env.VRA_SCHEDULER === "off" ? () => undefined : (deps.startScheduler ?? startScheduler)(ctx);
   let stopped: Promise<void> | null = null;
   return {
     stop: () => {
       stopped ??= (async () => {
-        try { stopScheduler(); } catch (e) { log(`[worker] 停止调度出错:${redact(String(e), 200)}`); }
+        try { await stopScheduler(); } catch (e) { log(`[worker] 停止调度出错:${redact(String(e), 200)}`); }
         try { stopServices(); } catch (e) {
           const details = e instanceof AggregateError ? e.errors.map(String).join("; ") : String(e);
           log(`[worker] 后台服务停止失败:${redact(details, 200)}`);

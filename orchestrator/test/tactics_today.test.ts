@@ -9,6 +9,8 @@ import { tacticsAction, tacticsDeps, tacticsIdle, tacticsView, type PyReply, typ
 import { tacticContext } from "../src/finance/tactic_watchlist.ts";
 import { latestRules, migrateModeStudio, migratedId, recordFile, ruleToTactic, type MigrationRecord } from "../src/finance/tactic_migrate.ts";
 import { ServiceError, ledgerUpsert, type ServiceContext } from "../src/service.ts";
+import { coordination } from "../src/coordination.ts";
+import { coordFiles, useMemoryCoordination } from "./helpers/memory_coordination.ts";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const signal = new AbortController().signal;
@@ -146,6 +148,21 @@ test("迁移：第一次读战法时迁、原文件改名留档、记录写明�
   assert.equal((await tacticsView(ctx)).tactics.length, 2);
   assert.equal(fs.readdirSync(root).filter((f) => f.startsWith("mode-studio.migrated-")).length, 2, "第二份留档换个名字，不盖掉第一份");
   assert.equal(await migrateModeStudio(ctx, signal), null, "原文件不在就什么都不做");
+}));
+
+test("迁移的占位换成别的实现：别处正在迁就不迁，数据目录下不落占位文件", async () => withRoot(async (ctx, root) => {
+  const mem = useMemoryCoordination();
+  try {
+    fakePython();
+    fs.writeFileSync(path.join(root, "mode-studio.json"), JSON.stringify(RULES));
+    const other = await coordination(root).tryHold("tactics/mode-studio-migrate");
+    assert.equal(await migrateModeStudio(ctx, signal), null, "别处正在迁");
+    assert.equal(fs.existsSync(path.join(root, "mode-studio.json")), true);
+    await other!();
+    assert.ok(await migrateModeStudio(ctx, signal));
+    assert.equal(mem.holds.size, 0);
+    assert.deepEqual(coordFiles(root), []);
+  } finally { mem.restore(); }
 }));
 
 test("迁移：校验跑不起来就不改名，下次再迁；转成战法后没通过校验的写进记录", async () => withRoot(async (ctx, root) => {

@@ -11,6 +11,8 @@ import {
 import { ServiceError, type ServiceContext } from "../src/service.ts";
 import { UI_PORT } from "../src/brand.ts";
 import { setUserStoreBackend, userStore } from "../src/user_store.ts";
+import { coordination } from "../src/coordination.ts";
+import { coordFiles, useMemoryCoordination } from "./helpers/memory_coordination.ts";
 
 const FEISHU = "https://open.feishu.cn/open-apis/bot/v2/hook/0123abcd-4567-89ef-0123-456789abcdef";
 const WECOM = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=693a91f6-7xxx-4bc4-97a0-0ec2sifa5aaa";
@@ -333,21 +335,17 @@ test("企业微信不收签名密钥;记着「运行中」却没在跑的任务�
   } finally { clean(ctx); }
 });
 
-test("一拍里排了几个任务:每个任务开始前刷新调度锁,慢任务不会让锁被当成死锁", async () => {
+test("一拍里排了几个慢任务:整拍都占着调度,别的进程插不进来;一拍结束才归还", async () => {
   const ctx = tmpCtx();
   try {
-    const lockFile = path.join(ctx.dataRoot, "notify", "tick.lock");
-    const seen: number[] = [];
-    const old = new Date(Date.now() - 3600_000);
-    const job = (id: string, fn: () => void) => ({ id, label: id, description: "", at: "15:40", defaultEnabled: true, run: async () => { fn(); return { messages: [] }; } });
-    const def: ScheduleDef = { timeZone: "Asia/Shanghai", gateNote: "", gate: async () => ({ status: "open" }), jobs: [
-      job("slow", () => fs.utimesSync(lockFile, old, old)),   // 模拟跑了很久:锁的修改时间停在一小时前
-      job("next", () => seen.push(fs.statSync(lockFile).mtimeMs)),
-    ] };
+    const c = coordination(ctx.dataRoot);
+    const seen: (boolean | null)[] = [];
+    const job = (id: string) => ({ id, label: id, description: "", at: "15:40", defaultEnabled: true,
+      run: async () => { const r = await c.tryHold("notify/tick"); seen.push(r === null); await r?.(); return { messages: [] }; } });
+    const def: ScheduleDef = { timeZone: "Asia/Shanghai", gateNote: "", gate: async () => ({ status: "open" }), jobs: [job("slow"), job("next")] };
     await tick(ctx, { now: sh("2026-10-08T15:40"), def });
-    assert.equal(seen.length, 1);
-    assert.ok(Date.now() - seen[0]! < 60_000, "第二个任务开始前锁被刷新过");
-    assert.ok(!fs.existsSync(lockFile), "一拍结束锁被释放");
+    assert.deepEqual(seen, [true, true], "每个任务跑的时候调度都还占着");
+    assert.equal(await c.held("notify/tick"), false, "一拍结束就归还");
   } finally { clean(ctx); }
 });
 
@@ -401,12 +399,39 @@ test("两个后台进程共用一个数据目录时,只有一个在调度", asyn
   const ctx = tmpCtx();
   try {
     const h = harness();
-    fs.mkdirSync(path.join(ctx.dataRoot, "notify"), { recursive: true });
-    fs.writeFileSync(path.join(ctx.dataRoot, "notify", "tick.lock"), "999:other");
+    const other = await coordination(ctx.dataRoot).tryHold("notify/tick");
+    assert.ok(other);
     const r = await tick(ctx, { now: sh("2026-10-08T15:40"), def: h.def });
     assert.match(r.skipped ?? "", /另一个后台进程/);
     assert.equal(h.runs.length, 0);
+    await other();
+    await tick(ctx, { now: sh("2026-10-08T15:40"), def: h.def });
+    assert.equal(h.runs.length, 1, "那边归还后照常调度");
   } finally { clean(ctx); }
+});
+
+test("占位换成别的实现:调度、任务占位照样起作用,数据目录下不落占位文件", async () => {
+  const ctx = tmpCtx();
+  const mem = useMemoryCoordination();
+  try {
+    const h = harness();
+    const root = path.resolve(ctx.dataRoot);
+    let during: string[] = [];
+    h.setRun(async () => { during = [...mem.holds.keys()]; return { messages: [] }; });
+    await tick(ctx, { now: sh("2026-10-08T15:40"), def: h.def });
+    assert.deepEqual(during.sort(), [`${root}|notify/job/digest`, `${root}|notify/tick`]);
+    assert.equal(mem.holds.size, 0, "跑完都归还");
+    // 别处占着这个任务:页面显示运行中,手动运行被拒绝
+    const other = await coordination(ctx.dataRoot).tryHold("notify/job/digest");
+    assert.ok(other);
+    assert.equal((await jobState(ctx, h)).running, true);
+    await assert.rejects(notifyAction(ctx, "jobs/run", { id: "digest" }, { def: h.def }), /正在运行/);
+    await other();
+    const held = await coordination(ctx.dataRoot).tryHold("notify/tick");
+    assert.match((await tick(ctx, { now: sh("2026-10-09T15:40"), def: h.def })).skipped ?? "", /另一个后台进程/);
+    await held!();
+    assert.deepEqual(coordFiles(ctx.dataRoot), []);
+  } finally { mem.restore(); clean(ctx); }
 });
 
 test("🔴 notify 目录或文件是符号链接 → 读写一律拒绝,数据目录外的文件一个字节不变(审计 A2)", async () => {

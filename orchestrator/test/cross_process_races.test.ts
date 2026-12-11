@@ -15,6 +15,8 @@ import { evaluateObservations } from "../src/finance/observation_rules.ts";
 import { CAPTURE_BUSY, readStatus, shortlineIntradayAct, writeStatus } from "../src/finance/shortline/intraday.ts";
 import { withOwnershipLock, OwnershipLockTimeout } from "../src/process_ownership.ts";
 import { ledgerUpsert, type ServiceContext } from "../src/service.ts";
+import { coordination } from "../src/coordination.ts";
+import { coordFiles, useMemoryCoordination } from "./helpers/memory_coordination.ts";
 
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src");
 const mod = (rel: string) => JSON.stringify(pathToFileURL(path.join(SRC, rel)).href);
@@ -68,6 +70,22 @@ test("条件核验:另一个进程正在评估这一轮时跳过,不取数、不
     await kill(holder);
     await assert.rejects(evaluateObservations(ctx, signal));
   } finally { await kill(holder); fs.rmSync(ctx.dataRoot, { recursive: true, force: true }); }
+});
+
+test("条件核验:占位换成别的实现,别处占着时照样跳过;数据目录下不落占位文件", async () => {
+  const ctx = tmpCtx();
+  const mem = useMemoryCoordination();
+  try {
+    await ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "000001", statement: "放量突破", type: "decision_point", status: "pending", rule: { metric: "price", operator: "gte", value: 10 } } });
+    const other = await coordination(ctx.dataRoot).tryHold("observation-eval");
+    assert.ok(other);
+    await evaluateObservations(ctx, signal);
+    assert.equal(fs.existsSync(path.join(ctx.dataRoot, "observation-checks.json")), false);
+    await other();
+    await assert.rejects(evaluateObservations(ctx, signal));
+    assert.equal(mem.holds.size, 0, "出错也归还");
+    assert.deepEqual(coordFiles(ctx.dataRoot), []);
+  } finally { mem.restore(); fs.rmSync(ctx.dataRoot, { recursive: true, force: true }); }
 });
 
 const DAY = "2026-10-12";

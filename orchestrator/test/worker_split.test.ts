@@ -221,7 +221,7 @@ test("定时任务在另一个进程里跑时:页面显示运行中,手动运行
   const def: ScheduleDef = { timeZone: "Asia/Shanghai", gateNote: "", gate: async () => ({ status: "open" }), jobs: [job] };
   fs.mkdirSync(path.join(ctx.dataRoot, "notify"), { recursive: true });
   const real = fs.realpathSync(ctx.dataRoot);
-  const holder = await holdInOtherProcess(path.join(real, "notify", "running-digest.owner"));
+  const holder = await holdInOtherProcess(path.join(real, "notify", "job", "digest.owner"));
   const sched = await holdInOtherProcess(path.join(real, "notify", "scheduler.owner"));
   try {
     fs.writeFileSync(path.join(real, "notify", "state.json"), JSON.stringify({ version: 1, jobs: { digest: { status: "running", note: "正在运行" } }, sent: {}, pushed: {} }));

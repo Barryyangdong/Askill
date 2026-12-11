@@ -1,9 +1,8 @@
-import path from "node:path";
 import { fetchEndpoint, ledgerList, ledgerReplace, ledgerUpsert, ServiceError, type ServiceContext } from "../service.ts";
 import { localNotice } from "../notify.ts";
 import { wquotesOf, type WQuote } from "./shortline/watch.ts";
 import { registerView } from "../views.ts";
-import { tryAcquireOwnershipIn } from "../process_ownership.ts";
+import { coordination } from "../coordination.ts";
 import { dateFormat } from "../intl_cache.ts";
 import { declareDocKind, declareStreamKind, userStore } from "../user_store.ts";
 
@@ -67,11 +66,11 @@ async function deliverPending(ctx:ServiceContext,pending:PendingNotice[]) {
 }
 /**
  * 同一数据目录同时只评估一轮:待投递提醒(observation-notices)和核验结果(observation-checks)在整轮(跨多次取数 await)
- * 里按内存副本读改写,两个进程(或同进程两次调用)交错就会互相覆盖。用内核锁 observation-eval.owner 标记谁在跑,
- * 持有者进程退出(含被强杀)立即释放;拿不到 = 别处正在评估,这一轮跳过。这两份只有评估这一处写,所以锁内整份写回。
+ * 里按内存副本读改写,两个进程(或同进程两次调用)交错就会互相覆盖。用占位 observation-eval(范围是这个数据目录)标记谁在跑,
+ * 拿不到 = 别处正在评估,这一轮跳过。这两份只有评估这一处写,所以占着时整份写回。
  */
 export async function evaluateObservations(ctx:ServiceContext,signal:AbortSignal) {
-  const release=tryAcquireOwnershipIn(path.join(ctx.dataRoot,"observation-eval.owner"));
+  const release=await coordination(ctx.dataRoot).tryHold("observation-eval");
   if(!release)return;
   try {
     const pending=await readDoc<PendingNotice[]>(ctx.dataRoot,NOTICES,[]);
@@ -105,7 +104,7 @@ export async function evaluateObservations(ctx:ServiceContext,signal:AbortSignal
       await deliverPending(ctx,pending);
     }
     await writeDoc(ctx.dataRoot,CHECKS,checks);
-  } finally {release();}
+  } finally {await release().catch(()=>{/* 占位到期自己会放 */});}
 }
 registerView({
   id: "observation_checks", label: "条件核验",

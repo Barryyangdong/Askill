@@ -13,6 +13,8 @@ import {
 import { ServiceError, ledgerKinds, listTools, runTool, type ServiceContext } from "../src/service.ts";
 import { currentPlugin } from "../src/plugin.ts";
 import { FINANCE_SCHEDULE } from "../src/finance/schedule.ts";
+import { coordination } from "../src/coordination.ts";
+import { coordFiles, useMemoryCoordination } from "./helpers/memory_coordination.ts";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const signal = new AbortController().signal;
@@ -365,6 +367,30 @@ test("并发：模式回测和战法回测合在一起最多两个", async () =>
   pending[0]!({ ok: true, result: { header: {}, default_hold: 5, stats: { n: 1 }, rules_text: [] } });
   pending[1]!({ ok: true, result: report() });
   await tacticsIdle();
+}));
+
+test("占位换成别的实现：模式回测、取消标记、账本占位照样起作用，数据目录下不落占位文件", async () => withRoot(async (ctx, root) => {
+  const mem = useMemoryCoordination();
+  try {
+    fakePython({ mode_run: (req) => new Promise<PyReply>((resolve) => { (req as { __signal?: AbortSignal }).__signal!.addEventListener("abort", () => resolve({ ok: false, error: "已取消" })); }) });
+    const inner = tacticsDeps.python;
+    tacticsDeps.python = (c, req, opts) => inner(c, { ...req, __signal: opts.signal }, opts);
+    const m = await newMode(ctx, (await newTactic(ctx)).id);
+    const r = path.resolve(root);
+    const started = (await act(ctx, { action: "mode_run", id: m.id, settings: SETTINGS })) as { run_id: string };
+    assert.deepEqual([...mem.holds.keys()].sort(), [`${r}|tactics/mode-run/${m.id}`, `${r}|tactics/run-slot`]);
+    assert.equal((await view(ctx)).modes[0]!.running, true);
+    await assert.rejects(act(ctx, { action: "mode_delete", id: m.id }), code("tactic_busy"));
+    const out = (await act(ctx, { action: "mode_run_cancel", run_id: started.run_id })) as { cancelled: boolean; stopped: boolean };
+    assert.deepEqual([out.cancelled, out.stopped], [true, true]);
+    assert.deepEqual([mem.holds.size, mem.flags.size], [0, 0]);
+    // 账本被别处占着在记
+    const book = await coordination(root).tryHold(`tactics/book/${m.id}`);
+    assert.deepEqual(await advanceBook(ctx, m.id), { status: "busy", note: "账本正在更新" });
+    await assert.rejects(act(ctx, { action: "mode_delete", id: m.id }), code("tactic_busy"));
+    await book!();
+    assert.deepEqual(coordFiles(root), []);
+  } finally { mem.restore(); }
 }));
 
 test("回测设置：区间、费率同战法，多一个初始资金，没有除权选项", () => {

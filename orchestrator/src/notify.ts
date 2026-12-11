@@ -14,7 +14,7 @@
  *    接口只回显打码后的地址;错误信息里一律去掉地址、key 和签名密钥。
  *
  * 数据经用户数据存储(user_store.ts)存取,默认落在 `<dataRoot>/notify/`:settings.json(设置,含凭据)/ state.json(各任务上次运行)/
- * inbox.json(收件箱,最多 300 条)。同目录下的 `*.owner`、`tick.lock` 是「谁在跑」的标记,仍直接用本机文件。
+ * inbox.json(收件箱,最多 300 条)。「谁在跑」(调度、每一拍、各任务)走 coordination.ts,范围是这个数据目录。
  */
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
@@ -22,7 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { UI_PORT } from "./brand.ts";
-import { ownershipHeld, tryAcquireOwnershipIn } from "./process_ownership.ts";
+import { coordination, type Release } from "./coordination.ts";
 import { ServiceError, type ServiceContext } from "./service.ts";
 import { dateFormat } from "./intl_cache.ts";
 import { declareDocKind, UserStoreError, userStore } from "./user_store.ts";
@@ -93,7 +93,7 @@ export interface ScheduleDef {
   jobs: readonly ScheduledJobDef[];
   /**
    * 每一拍(约每分钟)都调一次的钩子,给「一天在几个固定时点各做一次」的事用(比如盘中快照)。
-   * 在调度锁里运行、有超时;这一拍要不要干活由它自己判断,不干活时别联网。
+   * 在调度占位里运行、有超时;这一拍要不要干活由它自己判断,不干活时别联网。
    * `gate()` 是同一份当日开门判断(按天缓存),要用时再调。返回的一句话和出错都只进本拍报告,不影响定时任务。
    */
   beat?(b: { ctx: ServiceContext; day: string; hm: string; now: Date; signal: AbortSignal; gate: () => Promise<GateResult> }): Promise<string | void>;
@@ -625,18 +625,28 @@ async function deliver(ctx: ServiceContext, job: ScheduledJobDef, messages: Noti
   return [...new Set(notes.filter(Boolean))].join(";");
 }
 
-/** 某个任务「正在运行」的跨进程标记:持有者进程活着才算(被强杀时内核自动释放,不会一直显示运行中) */
-const jobOwnerFile = (dataRoot: string, id: string) => notifyPath(dataRoot, `running-${id.replace(/[^\w-]/g, "_")}.owner`);
-/** 调度器在跑的跨进程标记(双进程形态下页面所在的 API 进程据此显示「定时任务在运行」) */
-const schedulerOwnerFile = (dataRoot: string) => notifyPath(dataRoot, "scheduler.owner");
+/** 本数据目录的占位:先拒绝 notify 目录是符号链接的情况(默认实现的占位文件落在这个目录里) */
+function notifyCoord(dataRoot: string) {
+  notifyPath(dataRoot, "coord");
+  return coordination(dataRoot);
+}
+/** 某个任务「正在运行」的跨进程占位:持有者进程活着才算(进程没了会释放,不会一直显示运行中) */
+const jobHold = (id: string) => `notify/job/${id.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^[^A-Za-z0-9]/, "x")}`;
+/** 调度器在跑的跨进程占位(双进程形态下页面所在的 API 进程据此显示「定时任务在运行」) */
+const SCHEDULER_HOLD = "notify/scheduler";
+/** 每一拍的占位:同一数据目录同一时刻只有一个在调度 */
+const TICK_HOLD = "notify/tick";
 
 async function runJob(ctx: ServiceContext, def: ScheduleDef, job: ScheduledJobDef, now: Date, manual: boolean, deps: Deps): Promise<JobState> {
   const key = `${ctx.dataRoot}\0${job.id}`;
   if (running.has(key)) throw new ServiceError("notify_busy", `「${job.label}」正在运行,等它跑完再试`);
   // 另一个进程(定时任务所在的后台进程 / 页面手动运行所在的 API 进程)正在跑同一个任务
-  const release = tryAcquireOwnershipIn(jobOwnerFile(ctx.dataRoot, job.id));
-  if (!release) throw new ServiceError("notify_busy", `「${job.label}」正在运行,等它跑完再试`);
+  // 本进程的检查和登记之间没有 await;跨进程以占位结果为准
   running.add(key);
+  let release: Release | null = null;
+  try { release = await notifyCoord(ctx.dataRoot).tryHold(jobHold(job.id)); }
+  finally { if (!release) running.delete(key); }
+  if (!release) throw new ServiceError("notify_busy", `「${job.label}」正在运行,等它跑完再试`);
   const { day, hm } = localClock(now, def.timeZone);
   try {
     const prev = await mutateState(ctx.dataRoot, (s) => { const was = s.jobs[job.id] ?? {}; s.jobs[job.id] = { ...was, status: "running", note: "正在运行" }; return was; });
@@ -671,7 +681,7 @@ async function runJob(ctx: ServiceContext, def: ScheduleDef, job: ScheduledJobDe
     }
   } finally {
     running.delete(key);
-    release();
+    await release().catch(() => { /* 占位到期自己会放 */ });
   }
 }
 
@@ -705,33 +715,6 @@ async function gateFor(ctx: ServiceContext, def: ScheduleDef, day: string, now: 
   return p;
 }
 
-/**
- * 跨进程只让一个调度在跑(同一数据目录开了两个后台时,不推两遍)。
- * 每跑一个任务前 `touch` 一下:一拍里排了几个慢任务时,锁文件不会因为太久没动被另一个进程当成死锁清掉。
- */
-function tryLock(dataRoot: string, now: Date): { unlock: () => void; touch: () => void } | null {
-  const file = notifyPath(dataRoot, "tick.lock");
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const token = `${process.pid}:${newId()}`;
-  for (let i = 0; i < 2; i++) {
-    try {
-      fs.writeFileSync(file, token, { flag: "wx", mode: 0o600 });
-      const mine = () => { try { return fs.readFileSync(file, "utf8") === token; } catch { return false; } };
-      return {
-        unlock: () => { if (mine()) fs.rmSync(file, { force: true }); },
-        touch: () => { if (mine()) { try { const t = new Date(); fs.utimesSync(file, t, t); } catch { /* 已被清理 */ } } },
-      };
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      // 上次进程异常退出留下的锁:超过一个任务超时 + 门判定超时的时长还在,就当它死了
-      const age = now.getTime() - fs.statSync(file).mtimeMs;
-      if (age < JOB_TIMEOUT_MS * 2 + GATE_TIMEOUT_MS) return null;
-      fs.rmSync(file, { force: true });
-    }
-  }
-  return null;
-}
-
 export interface TickReport { day: string; hm: string; due: string[]; gate?: GateResult; ran: { id: string; status: string; note?: string }[]; skipped?: string; beat?: string }
 
 /**
@@ -747,10 +730,11 @@ export async function tick(ctx: ServiceContext, opts: { now?: Date; clock?: () =
   if (!def) return { ...report, skipped: "没有注册定时任务" };
   if (ticking.has(ctx.dataRoot)) return { ...report, skipped: "上一拍还没结束" };
   ticking.add(ctx.dataRoot);
-  let lock: ReturnType<typeof tryLock> = null;
+  // 跨进程只让一个调度在跑(同一数据目录开了两个后台时,不推两遍)
+  let unlock: Release | null = null;
   try {
-    lock = tryLock(ctx.dataRoot, now);
-    if (!lock) return { ...report, skipped: "另一个后台进程正在调度" };
+    unlock = await notifyCoord(ctx.dataRoot).tryHold(TICK_HOLD);
+    if (!unlock) return { ...report, skipped: "另一个后台进程正在调度" };
     if (def.beat) {
       try {
         const note = await withTimeout(BEAT_TIMEOUT_MS, (signal) => def.beat!({ ctx, day, hm, now, signal, gate: () => gateFor(ctx, def, day, now) }), "每拍钩子");
@@ -758,7 +742,6 @@ export async function tick(ctx: ServiceContext, opts: { now?: Date; clock?: () =
       } catch (e) {
         report.beat = `出错:${e instanceof Error ? e.message : String(e)}`;
       }
-      lock.touch();
     }
     const settings = await loadSettings(ctx.dataRoot);
     const state = await loadState(ctx.dataRoot);
@@ -794,7 +777,6 @@ export async function tick(ctx: ServiceContext, opts: { now?: Date; clock?: () =
       return report;
     }
     for (const [i, j] of due.entries()) {
-      lock.touch();
       // 前面的任务可能跑了几分钟:每个任务按它开始的时刻算(测试传了 now 就用 now)。
       // 🔴 开市判定和到点条件都是按开拍那一刻算的:队列跑过了午夜(或时钟跳到别的日期)就停,
       //    剩下的留给下一拍按新的一天重新判断 —— 否则周五的「开市」会带到周六,周六被记成跑过(2026-10-11 审计)
@@ -810,7 +792,7 @@ export async function tick(ctx: ServiceContext, opts: { now?: Date; clock?: () =
     }
     return report;
   } finally {
-    lock?.unlock();
+    await unlock?.().catch(() => { /* 占位到期自己会放 */ });
     ticking.delete(ctx.dataRoot);
   }
 }
@@ -818,8 +800,8 @@ export async function tick(ctx: ServiceContext, opts: { now?: Date; clock?: () =
 let schedulerTimer: NodeJS.Timeout | null = null;
 
 /** 后台每分钟一拍。由后台所在的进程启动(单进程形态 = API 入口 main;双进程形态 = worker.ts);`VRA_SCHEDULER=off` 关闭 */
-export function startScheduler(ctx: ServiceContext, opts: { intervalMs?: number; firstDelayMs?: number; def?: ScheduleDef | null; log?: (line: string) => void } = {}): () => void {
-  if (schedulerTimer) return () => undefined;
+export function startScheduler(ctx: ServiceContext, opts: { intervalMs?: number; firstDelayMs?: number; def?: ScheduleDef | null; log?: (line: string) => void } = {}): () => Promise<void> {
+  if (schedulerTimer) return async () => undefined;
   const log = opts.log ?? ((line: string) => console.error(line));
   const beat = () => {
     tick(ctx, opts.def === undefined ? {} : { def: opts.def }).then((r) => {
@@ -827,27 +809,41 @@ export function startScheduler(ctx: ServiceContext, opts: { intervalMs?: number;
       if (r.beat) log(`[notify] ${r.day} ${r.hm} ${scrubSecrets(r.beat)}`);
     }).catch((e) => log(`[notify] 调度出错:${scrubSecrets(e instanceof Error ? e.message : String(e))}`));
   };
-  // 跨进程标记「调度器在跑」:进程活着就一直持有,退出(含被强杀)时内核释放。拿不到 = 别的进程也开着调度,
-  // 照常起定时器(每一拍的 tick.lock 保证同一时刻只有一个在调度)
-  let releaseOwner: (() => void) | null = null;
-  try { releaseOwner = tryAcquireOwnershipIn(schedulerOwnerFile(ctx.dataRoot)); }
-  catch (e) { log(`[notify] 调度标记没建成:${scrubSecrets(e instanceof Error ? e.message : String(e))}`); }
+  // 跨进程标记「调度器在跑」:进程活着就一直占着。占不上 = 别的进程也开着调度,
+  // 照常起定时器(每一拍的占位保证同一时刻只有一个在调度)
+  let releaseOwner: Release | null = null;
+  let stopped = false;
+  const holding = (async () => {
+    try {
+      const r = await notifyCoord(ctx.dataRoot).tryHold(SCHEDULER_HOLD);
+      if (stopped) await r?.();
+      else releaseOwner = r;
+    } catch (e) { log(`[notify] 调度标记没建成:${scrubSecrets(e instanceof Error ? e.message : String(e))}`); }
+  })();
   const first = setTimeout(beat, opts.firstDelayMs ?? 5_000);
   schedulerTimer = setInterval(beat, opts.intervalMs ?? 60_000);
   first.unref();
   schedulerTimer.unref();
-  return () => { clearTimeout(first); if (schedulerTimer) clearInterval(schedulerTimer); schedulerTimer = null; releaseOwner?.(); releaseOwner = null; };
+  return () => {
+    clearTimeout(first);
+    if (schedulerTimer) clearInterval(schedulerTimer);
+    schedulerTimer = null;
+    stopped = true;
+    const r = releaseOwner;
+    releaseOwner = null;
+    return holding.then(() => r?.()).catch(() => { /* 占位到期自己会放 */ });
+  };
 }
 
-/** 调度器是否在跑:本进程起了,或另一个进程(双进程形态下的后台进程)正持有调度标记 */
-export function schedulerActive(dataRoot: string): boolean {
+/** 调度器是否在跑:本进程起了,或另一个进程(双进程形态下的后台进程)正占着调度标记 */
+export async function schedulerActive(dataRoot: string): Promise<boolean> {
   if (schedulerTimer !== null) return true;
-  try { return ownershipHeld(schedulerOwnerFile(dataRoot)); } catch { return false; }
+  try { return await notifyCoord(dataRoot).held(SCHEDULER_HOLD); } catch { return false; }
 }
 
-function jobBusy(dataRoot: string, id: string): boolean {
+async function jobBusy(dataRoot: string, id: string): Promise<boolean> {
   if (running.has(`${dataRoot}\0${id}`)) return true;
-  try { return ownershipHeld(jobOwnerFile(dataRoot, id)); } catch { return false; }
+  try { return await notifyCoord(dataRoot).held(jobHold(id)); } catch { return false; }
 }
 
 // ---------------------------------------------------------------- 接口
@@ -857,18 +853,20 @@ export async function notifyOverview(ctx: ServiceContext, opts: { def?: Schedule
   const settings = await loadSettings(ctx.dataRoot);
   const state = await loadState(ctx.dataRoot);
   const inbox = await loadInbox(ctx.dataRoot);
+  const jobs = def?.jobs ?? [];
+  const busyList = await Promise.all(jobs.map((j) => jobBusy(ctx.dataRoot, j.id)));
   return {
     scheduler: {
-      running: schedulerActive(ctx.dataRoot),
+      running: await schedulerActive(ctx.dataRoot),
       registered: def !== null,
       time_zone: def?.timeZone ?? null,
       gate_note: def?.gateNote ?? "",
       gate: state.gate ?? null,
       ui_base: uiBase(),
     },
-    jobs: (def?.jobs ?? []).map((j) => {
+    jobs: jobs.map((j, i) => {
       const st = state.jobs[j.id] ?? {};
-      const busy = jobBusy(ctx.dataRoot, j.id);
+      const busy = busyList[i]!;
       // 记着「运行中」、这个进程里却没在跑:上次跑到一半程序被关掉或重启了,别一直显示运行中
       const cut = st.status === "running" && !busy;
       return {

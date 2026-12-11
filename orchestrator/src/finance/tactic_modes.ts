@@ -19,12 +19,12 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { safePath, type ServiceContext } from "../service.ts";
 import { redact } from "../service_redact.ts";
-import { ownershipHeld, tryAcquireOwnershipIn } from "../process_ownership.ts";
+import type { Release } from "../coordination.ts";
 import { declareDocKind, userStore } from "../user_store.ts";
 import type { JobContext, JobResult } from "../notify.ts";
 import {
   DAY_RE, QUICK_TIMEOUT_MS, SLOTS_FULL, TRASH_DAYS, acquireRunSlot, checkSettings, fail, findReportDir, inFlight, newRunId, numOrNull, panelRederives, panelUpdating, purgeAt, py,
-  readReport, readReportCached, readStore, requestCancel, sideRunning, strOrNull, tacticsLimits, tacticsModeHooks, tacticsView, watchCancel, why, writeReport,
+  readReport, readReportCached, readStore, requestCancel, sideRunning, strOrNull, tacticsLimits, tacticsModeHooks, tacticsView, userCoord, watchCancel, why, writeReport,
   type Preset, type PyReply, type RuleLine, type RunSettings, type RunStatus, type Store, type TacticError, type TrashItem,
 } from "./tactics.ts";
 import { tacticContext } from "./tactic_watchlist.ts";
@@ -129,11 +129,12 @@ declareDocKind("tactic-book", { dir: "tactics/books", sealed: true, maxBytes: 64
 /** 模式回测报告走文件：`tactics/mode-runs/<模式>/<runId>.json` */
 const RUNS_PREFIX = "tactics/mode-runs";
 const runKey = (id: string, runId: string) => `${RUNS_PREFIX}/${id}/${runId}.json`;
-/** 一个模式同时只跑一个回测（内核锁，进程被强杀时立即释放） */
-const runLock = (ctx: ServiceContext, id: string) => safePath(ctx, "tactics", "mode-runs", id, "run.owner");
-const cancelFile = (ctx: ServiceContext, id: string, runId: string) => safePath(ctx, "tactics", "mode-runs", id, `${runId}.cancel`);
-/** 一个账本同时只有一个进程在记：页面点的（本机 API 进程）和收盘后的定时任务（后台进程）互相看得到 */
-const bookLock = (ctx: ServiceContext, id: string) => safePath(ctx, "tactics", "books", `${id}.owner`);
+/** 一个模式同时只跑一个回测（用户范围的占位） */
+const runHold = (id: string) => `tactics/mode-run/${id}`;
+/** 取消模式回测的标记（用户范围） */
+const cancelFlag = (id: string, runId: string) => `tactics/mode-cancel/${id}/${runId}`;
+/** 一个账本同时只有一个进程在记：页面点的（本机 API 进程）和收盘后的定时任务（后台进程）互相看得到（用户范围） */
+const bookHold = (id: string) => `tactics/book/${id}`;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PRESET_ID_RE = /^[a-z][a-z0-9_]{0,39}$/;
@@ -171,11 +172,17 @@ async function readBook(ctx: ServiceContext, id: string): Promise<BookFile | nul
 
 const modeId = (v: unknown): string => (typeof v === "string" && UUID_RE.test(v) ? v : fail("模式不存在"));
 const INTERRUPTED = "服务中途重启，这次回测没跑完";
-/** 记录写着「在跑」而回测锁没人拿着：跑它的进程已经没了，照实当成失败给出去（只在读时换，不落盘） */
-function settled<T extends ModeRunSummary>(ctx: ServiceContext, run: T): T {
-  if (run.status !== "running" || ownershipHeld(runLock(ctx, run.mode_id))) return run;
-  return { ...run, status: "failed", error: INTERRUPTED };
+/** 记录写着「在跑」而回测占位没人占着：跑它的进程已经没了，照实当成失败给出去（只在读时换，不落盘）。同一个模式只问一次 */
+async function settledAll<T extends ModeRunSummary>(ctx: ServiceContext, runs: T[]): Promise<T[]> {
+  const live = new Map<string, Promise<boolean>>();
+  return Promise.all(runs.map(async (run) => {
+    if (run.status !== "running") return run;
+    let held = live.get(run.mode_id);
+    if (!held) { held = userCoord(ctx).held(runHold(run.mode_id)); live.set(run.mode_id, held); }
+    return (await held) ? run : { ...run, status: "failed", error: INTERRUPTED };
+  }));
 }
+const settled = async <T extends ModeRunSummary>(ctx: ServiceContext, run: T): Promise<T> => (await settledAll(ctx, [run]))[0]!;
 
 // ---------------------------------------------------------------- 引用 → 完整规则
 
@@ -275,17 +282,17 @@ function refProblems(refs: RefInfo[]): string[] {
 
 async function modesView(ctx: ServiceContext, tactics: Store, presets: Preset[]): Promise<ModeView[]> {
   const store = await readModes(ctx);
-  return store.modes.map((m) => {
+  return Promise.all(store.modes.map(async (m) => {
     const latest = m.versions.at(-1)!;
-    const runs = (store.runs[m.id] ?? []).map((r) => settled(ctx, r));
+    const runs = await settledAll(ctx, store.runs[m.id] ?? []);
     const refs = refInfos(latest.spec, tactics, presets);
     const book = store.books[m.id];
     return {
       id: m.id, version: latest.version, name: latest.name, versions: m.versions, refs, problems: refProblems(refs),
       last_run: runs.at(-1) ?? null, run_count: runs.length, running: runs.some((r) => r.status === "running"),
-      book: book ? { ...book, updating: ownershipHeld(bookLock(ctx, m.id)) } : null,
+      book: book ? { ...book, updating: await userCoord(ctx).held(bookHold(m.id)) } : null,
     };
-  });
+  }));
 }
 
 // ---------------------------------------------------------------- 增删改
@@ -339,8 +346,8 @@ async function save(ctx: ServiceContext, body: Json, signal: AbortSignal) {
  */
 async function remove(ctx: ServiceContext, body: Json): Promise<void> {
   const id = modeId(body.id);
-  if (ownershipHeld(runLock(ctx, id))) fail("这个模式正在回测，等它跑完（或先取消）再删", "tactic_busy");
-  if (ownershipHeld(bookLock(ctx, id))) fail("这个模式的账本正在更新，等它记完再删", "tactic_busy");
+  if (await userCoord(ctx).held(runHold(id))) fail("这个模式正在回测，等它跑完（或先取消）再删", "tactic_busy");
+  if (await userCoord(ctx).held(bookHold(id))) fail("这个模式的账本正在更新，等它记完再删", "tactic_busy");
   await mutate(ctx, (store) => {
     const mode = store.modes.find((m) => m.id === id);
     if (!mode) fail("这个模式已经不在了");
@@ -371,7 +378,6 @@ async function eraseFiles(ctx: ServiceContext, id: string): Promise<void> {
   const store = userStore(ctx.dataRoot);
   await store.files.removePrefix(`${RUNS_PREFIX}/${id}`);
   await store.docs.remove("tactic-book", id);
-  fs.rmSync(bookLock(ctx, id), { force: true });
 }
 
 /** 在回收区里彻底删除：不等到期，模式、回测记录和账本现在就删，恢复不了 */
@@ -510,11 +516,11 @@ async function startRun(ctx: ServiceContext, body: Json): Promise<{ run_id: stri
   if (!version) fail("这个版本不存在");
   const resolved = resolveMode(version.spec, await readStore(ctx), true);
   if (resolved.errors.length) fail(`模式跑不了：${resolved.errors.map((e) => e.message).join("；")}`, "mode_broken");
-  const lock = tryAcquireOwnershipIn(runLock(ctx, id));
+  const lock = await userCoord(ctx).tryHold(runHold(id));
   if (!lock) fail("这个模式正在回测，等它跑完再来", "tactic_busy");
-  const slot = acquireRunSlot(ctx);
-  if (!slot) { lock(); fail(SLOTS_FULL, "tactic_busy"); }
-  const release = () => { slot(); lock(); };
+  const slot = await acquireRunSlot(ctx).catch(async (e: unknown) => { await lock(); throw e; });
+  if (!slot) { await lock(); fail(SLOTS_FULL, "tactic_busy"); }
+  const release = async () => { await Promise.allSettled([slot(), lock()]); };
   const runId = newRunId(new Date());
   const base: StoredModeRun = {
     run_id: runId, mode_id: id, mode_version: version.version, name: version.name, status: "running",
@@ -524,9 +530,9 @@ async function startRun(ctx: ServiceContext, body: Json): Promise<{ run_id: stri
   try {
     await writeReport(ctx, runKey(id, runId), base);
     await putSummary(ctx, id, summaryOf(base));
-  } catch (e) { release(); throw e; }
+  } catch (e) { await release(); throw e; }
   // 后台跑：不跟着这次请求的取消信号走（页面切走了回测照样跑完落盘），只受时限和用户点的「取消」约束
-  const cancel = watchCancel(runId, cancelFile(ctx, id, runId));
+  const cancel = watchCancel(userCoord(ctx), runId, cancelFlag(id, runId));
   const job = (async () => {
     let finished: StoredModeRun;
     try {
@@ -539,13 +545,13 @@ async function startRun(ctx: ServiceContext, body: Json): Promise<{ run_id: stri
     } catch (e) {
       finished = { ...base, status: "failed", finished_at: new Date().toISOString(), error: e instanceof Error ? redact(e.message, 200) : "回测没跑完" };
     }
-    cancel.stop();
+    await cancel.stop();
     try {
       // 跑的过程中模式被删了、或这条记录已经被挤出最近 20 次：不再写回去
       const still = ((await readModes(ctx)).runs[id] ?? []).some((r) => r.run_id === runId);
       if (still) { await writeReport(ctx, runKey(id, runId), finished); await putSummary(ctx, id, summaryOf(finished)); }
-    } catch { /* 落盘失败：锁一放，这条「在跑」的记录读出来就是「没跑完」，不会被当成成功 */ }
-    finally { release(); inFlight.delete(runId); }
+    } catch { /* 落盘失败：占位一还，这条「在跑」的记录读出来就是「没跑完」，不会被当成成功 */ }
+    finally { await release(); inFlight.delete(runId); }
   })();
   inFlight.set(runId, job);
   return { run_id: runId, status: "running" };
@@ -586,7 +592,7 @@ async function wantedRun(ctx: ServiceContext, body: Json): Promise<{ run: Stored
  */
 async function runGet(ctx: ServiceContext, body: Json): Promise<ModeRunRecord> {
   const { run: found, store } = await wantedRun(ctx, body);
-  const list = (store.runs[found.mode_id] ?? []).map((r) => settled(ctx, r));
+  const list = await settledAll(ctx, store.runs[found.mode_id] ?? []);
   const at = list.findIndex((r) => r.run_id === body.run_id);
   // 对比上一次：同一个模式更早的、最近一条跑完的。没跑完的、被拒绝的、取消的不拿来比
   const previous = (at >= 0 ? list.slice(0, at) : []).filter((r) => r.status === "done").at(-1) ?? null;
@@ -597,7 +603,7 @@ async function runGet(ctx: ServiceContext, body: Json): Promise<ModeRunRecord> {
       previousReport = prev ? digestOf(prev.report, "mode") : null;   // 上一次的报告没了：只剩摘要能比
     } catch { previousReport = null; }
   }
-  const run = settled(ctx, found);
+  const run = await settled(ctx, found);
   const total = Array.isArray(run.report?.samples) ? run.report.samples.length : 0;
   const omit = body.samples === false && !!run.report;
   const report = omit ? { ...run.report, samples: [] } : run.report;
@@ -626,16 +632,16 @@ async function runCsv(ctx: ServiceContext, body: Json) {
 /** 取消一次在跑的模式回测：停掉 Python，记录写成「已取消」，不留统计和报告。已经跑完的不动 */
 async function runCancel(ctx: ServiceContext, body: Json, signal: AbortSignal) {
   const { run: found } = await wantedRun(ctx, body);
-  const run = settled(ctx, found);
+  const run = await settled(ctx, found);
   let stopped = false;
-  if (run.status === "running") stopped = await requestCancel(run.run_id, cancelFile(ctx, run.mode_id, run.run_id), runLock(ctx, run.mode_id));
-  const now = settled(ctx, (await findRun(ctx, run.run_id)) ?? run);
+  if (run.status === "running") stopped = await requestCancel(userCoord(ctx), run.run_id, cancelFlag(run.mode_id, run.run_id), runHold(run.mode_id));
+  const now = await settled(ctx, (await findRun(ctx, run.run_id)) ?? run);
   return { ok: true as const, cancelled: now.status === "cancelled", stopped, status: now.status, view: await tacticsView(ctx, {}, signal) };
 }
 
 async function runsOf(ctx: ServiceContext, body: Json): Promise<{ runs: ModeRunSummary[] }> {
   const id = modeId(body.id);
-  return { runs: ((await readModes(ctx)).runs[id] ?? []).map((r) => settled(ctx, r)).reverse() };
+  return { runs: (await settledAll(ctx, (await readModes(ctx)).runs[id] ?? [])).reverse() };
 }
 
 // ---------------------------------------------------------------- 账本
@@ -696,7 +702,7 @@ function summaryFromSim(sim: Json): Partial<BookSummary> {
  * 一天一天往后记：每一步把上一步的 state 原样传回 Python，拿回那天的账本和次日计划存下来。
  */
 export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?: boolean; signal?: AbortSignal } = {}): Promise<BookOutcome> {
-  const release = tryAcquireOwnershipIn(bookLock(ctx, id));
+  const release: Release | null = await userCoord(ctx).tryHold(bookHold(id));
   if (!release) return { status: "busy", note: "账本正在更新" };
   try {
     const store = await readModes(ctx);
@@ -800,7 +806,7 @@ export async function advanceBook(ctx: ServiceContext, id: string, opts: { full?
     const reason = e instanceof Error ? redact(e.message, 200) : "账本没记成";
     try { await patchBook(ctx, id, { error: reason, updated_at: new Date().toISOString() }); } catch { /* 摘要没写上：下一次更新会再写 */ }
     return { status: "error", note: reason };
-  } finally { release(); }
+  } finally { await release().catch(() => { /* 占位到期自己会放 */ }); }
 }
 
 const bookJobs = new Map<string, Promise<void>>();
@@ -837,7 +843,7 @@ async function bookGet(ctx: ServiceContext, body: Json) {
   if (want && !dates.includes(want)) fail(`${want} 没有账本（不是交易日，或不在留存的范围里）`, "not_found");
   const date = want ?? full.at(-1) ?? dates.at(-1) ?? null;
   return {
-    book: { ...conf, updating: ownershipHeld(bookLock(ctx, id)) }, dates, date,
+    book: { ...conf, updating: await userCoord(ctx).held(bookHold(id)) }, dates, date,
     sim: date && book ? book.days[date] ?? null : null,
     steps: book ? stepDates.map((d) => stepRow(book.steps[d]!)) : [],
     step: date && book ? book.steps?.[date] ?? null : null,
@@ -865,7 +871,7 @@ export async function tacticModeBooksJob(j: Pick<JobContext, "ctx" | "signal"> &
   if (j.signal.aborted) throw new Error("已取消");
   if (!status.ok) throw new Error(`面板状态没读到：${why(status)}`);
   const last = strOrNull(status.result.last);
-  const writing = panelUpdating(j.ctx, status.result);
+  const writing = await panelUpdating(j.ctx, status.result);
   const hold = async (reason: string): Promise<never> => {
     for (const id of ids) await patchBook(j.ctx, id, { pending: reason });
     throw new Error(reason);
@@ -874,7 +880,7 @@ export async function tacticModeBooksJob(j: Pick<JobContext, "ctx" | "signal"> &
     await hold(`面板还没到今天（${j.day}）${last ? `，只到 ${last}` : ""}${writing ? `：${writing.text}` : ""}，今天的账本和次日计划还没记；面板补到后自动接着记`);
   }
   // 当天的分钟线、龙虎榜和除权明细还在取：这时候记，挂了盘中买点组的战法会全记成「缺分钟数据」
-  if (!j.manual && sideRunning(j.ctx)) await hold("今天的分钟线、龙虎榜还在取，取完面板要把今天重算一遍；账本和次日计划等它结束再记");
+  if (!j.manual && (await sideRunning(j.ctx))) await hold("今天的分钟线、龙虎榜还在取，取完面板要把今天重算一遍；账本和次日计划等它结束再记");
   const notes: string[] = [];
   const errors: string[] = [];
   for (const id of ids) {

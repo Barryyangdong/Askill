@@ -15,6 +15,8 @@ import { csvField, digestOf, modeSampleSpec, pageSamples, parseQuery, samplesCsv
 import { ServiceError, ledgerKinds, listTools, runTool, type ServiceContext } from "../src/service.ts";
 import { currentPlugin } from "../src/plugin.ts";
 import { FINANCE_SCHEDULE } from "../src/finance/schedule.ts";
+import { coordination } from "../src/coordination.ts";
+import { coordFiles, useMemoryCoordination } from "./helpers/memory_coordination.ts";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const signal = new AbortController().signal;
@@ -205,7 +207,7 @@ test("取消回测：停掉进程，记成已取消，没有统计和报告；�
   const record = (await act(ctx, { action: "run_get", run_id: started.run_id })) as RunRecord;
   assert.deepEqual([record.status, record.report, record.stats, record.error, record.refused], ["cancelled", null, null, null, null]);
   assert.ok(record.finished_at);
-  assert.deepEqual(fs.readdirSync(path.join(root, "tactics", "runs", t.id)).filter((f) => f.endsWith(".cancel")), [], "取消记号用完就删");
+  assert.equal(await coordination(root).getFlag(`tactics/cancel/${t.id}/${started.run_id}`), null, "取消标记用完就删");
   // 再取消一次、取消已经跑完的：照实回现在的状态，不改记录
   assert.deepEqual(await act(ctx, { action: "run_cancel", run_id: started.run_id }).then((r) => [(r as typeof out).cancelled, (r as typeof out).stopped]), [true, false]);
   assert.deepEqual(await act(ctx, { action: "run_cancel", run_id: first.run_id }).then((r) => [(r as typeof out).cancelled, (r as typeof out).status]), [false, "done"]);
@@ -226,11 +228,45 @@ test("别的进程放的取消记号：跑回测的这个进程自己看到并�
     tacticsDeps.python = (c, req, opts) => inner(c, { ...req, __signal: opts.signal }, opts);
     const t = await create(ctx);
     const started = (await act(ctx, { action: "run", tactic_id: t.id, settings: SETTINGS })) as { run_id: string };
-    // 不经过本进程的取消开关，只放记号文件（另一个进程点取消时就是这样）
-    fs.writeFileSync(path.join(root, "tactics", "runs", t.id, `${started.run_id}.cancel`), "x");
+    // 不经过本进程的取消开关，只放标记（另一个进程点取消时就是这样）
+    await coordination(root).setFlag(`tactics/cancel/${t.id}/${started.run_id}`, "x");
     await tacticsIdle();
     assert.equal(((await act(ctx, { action: "run_get", run_id: started.run_id })) as RunRecord).status, "cancelled");
   } finally { tacticsLimits.cancelCheckMs = old; }
+}));
+
+test("占位换成别的实现：回测占位、全局名额、取消标记、面板与旁路回补照样起作用，数据目录下不落占位文件", async () => withRoot(async (ctx, root) => {
+  const mem = useMemoryCoordination();
+  const old = tacticsLimits.cancelCheckMs;
+  tacticsLimits.cancelCheckMs = 20;
+  try {
+    fakePython({ run: (req) => new Promise<PyReply>((resolve) => { (req as { __signal?: AbortSignal }).__signal!.addEventListener("abort", () => resolve({ ok: false, error: "已取消" })); }) });
+    const inner = tacticsDeps.python;
+    tacticsDeps.python = (c, req, opts) => inner(c, { ...req, __signal: opts.signal }, opts);
+    const t = await create(ctx);
+    const r = path.resolve(root);
+    const started = (await act(ctx, { action: "run", tactic_id: t.id, settings: SETTINGS })) as { run_id: string };
+    assert.deepEqual([...mem.holds.keys()].sort(), [`${r}|tactics/run-slot`, `${r}|tactics/run/${t.id}`]);
+    await assert.rejects(act(ctx, { action: "run", tactic_id: t.id, settings: SETTINGS }), code("tactic_busy"));
+    assert.equal((await tacticsView(ctx)).running.length, 1, "占着就是在跑");
+    // 别的进程放的取消标记
+    await coordination(root).setFlag(`tactics/cancel/${t.id}/${started.run_id}`);
+    await tacticsIdle();
+    assert.equal(((await act(ctx, { action: "run_get", run_id: started.run_id })) as RunRecord).status, "cancelled");
+    assert.deepEqual([mem.holds.size, mem.flags.size], [0, 0], "跑完占位都还了、标记清了");
+    // 名额被别处占满
+    const others = [await coordination(root).tryHold("tactics/run-slot", { limit: 2 }), await coordination(root).tryHold("tactics/run-slot", { limit: 2 })];
+    await assert.rejects(act(ctx, { action: "run", tactic_id: t.id, settings: SETTINGS }), (e: unknown) => code("tactic_busy")(e) && /已经有 2 个回测在跑/.test((e as Error).message));
+    for (const o of others) await o!();
+    // 面板更新、旁路回补被别处占着
+    const panel = await coordination(root).tryHold("tactics/panel-update");
+    assert.match((await tacticsPanelJob({ ctx, signal })).note ?? "", /面板正在更新/);
+    await panel!();
+    const side = await coordination(root).tryHold("tactics/side-backfill");
+    await assert.rejects(tacticsPanelJob({ ctx, signal }), /旁路数据还在补/);
+    await side!();
+    assert.deepEqual(coordFiles(root), []);
+  } finally { tacticsLimits.cancelCheckMs = old; mem.restore(); }
 }));
 
 const PYTHON = [path.join(REPO, ".venv", "bin", "python"), "python3"].find((p) => spawnSync(p, ["-c", "pass"]).status === 0);
@@ -298,11 +334,11 @@ test("真进程：取消把 Python 杀掉、记成已取消；超时把它杀掉
 test("全局并发跨进程也成立：别的进程占满两个槽位时这里起不了回测，它一退出就能起", { skip: process.platform === "win32" ? "只在 POSIX 上测" : false }, async () => withRoot(async (ctx, root) => {
   fakePython();
   const t = await create(ctx);
-  const lockModule = path.join(REPO, "orchestrator", "src", "process_ownership.ts");
-  const slots = path.join(root, "tactics", "run-slots");
+  const coordModule = path.join(REPO, "orchestrator", "src", "coordination.ts");
   const child = spawn(process.execPath, ["--input-type=module", "-e", `
-    import { tryAcquireOwnershipIn } from ${JSON.stringify(lockModule)};
-    const held = [0, 1].map((i) => tryAcquireOwnershipIn(${JSON.stringify(slots)} + "/slot-" + i + ".owner"));
+    import { coordination } from ${JSON.stringify(coordModule)};
+    const c = coordination(${JSON.stringify(root)});
+    const held = [await c.tryHold("tactics/run-slot", { limit: 2 }), await c.tryHold("tactics/run-slot", { limit: 2 })];
     console.log(held.every(Boolean) ? "held" : "failed");
     setInterval(() => {}, 1000);
   `], { stdio: ["ignore", "pipe", "inherit"] });

@@ -15,8 +15,8 @@
  * - 收盘后的数据链（契约第 12 节）：先补旁路数据（题材成分、前一天晚到的龙虎榜……）→ 面板补到当天 → 再补当天的龙虎榜、分钟线和
  *   除权股票的股本（面板里有了当天才取得到）。前一步是定时任务「战法旁路数据回补」，后两步在「战法面板更新」里连着做。
  * - 存储：`<数据根>/tactics/tactics.json`（战法与版本只追加，另存各战法的回测摘要；删掉的战法连回测摘要进 `trash`，
- *   30 天内可恢复）、`<数据根>/tactics/runs/<战法>/<runId>.json`（完整报告，每条战法留最近 20 次）、
- *   `<数据根>/tactics/run-slots/slot-N.owner`（全局同时最多几个回测：跨进程的内核锁）。
+ *   30 天内可恢复）、`<数据根>/tactics/runs/<战法>/<runId>.json`（完整报告，每条战法留最近 20 次）。
+ * - 「谁在跑」走 coordination.ts：每条战法的回测、取消标记在用户范围；全站同时最多几个回测、面板更新、旁路回补在全站范围。
  *
  * 🔴 这些是规则和模拟统计，不是用户的真实成交：不进台账、不建台账种类。
  * 🔴 不登记成垂类工具：登记了就会出现在助手的工具目录里（目录不能按工具隐藏），模型就能自己跑回测、读样本。
@@ -30,7 +30,7 @@ import { spawn } from "node:child_process";
 import { safePath, ServiceError, type ServiceContext } from "../service.ts";
 import { redact } from "../service_redact.ts";
 import { fetchEnv } from "../config.ts";
-import { ownershipHeld, tryAcquireOwnershipIn } from "../process_ownership.ts";
+import { type Coordination, coordination, type Release } from "../coordination.ts";
 import { registerView } from "../views.ts";
 import { declareDocKind, userStore } from "../user_store.ts";
 import { tacticContext } from "./tactic_watchlist.ts";
@@ -105,7 +105,7 @@ export interface TacticsView {
   errors: string[];
 }
 
-/** 谁在写面板：Python 的 `panel_status.updating`（契约第 4 节）原样；只有本服务自己的更新锁拿着时由这里补一份 */
+/** 谁在写面板：Python 的 `panel_status.updating`（契约第 4 节）原样；只有本服务自己的更新占位占着时由这里补一份 */
 export interface PanelUpdating {
   active: true; inferred: boolean; pid: number | null; since: string | null;
   action: string | null; range: { start: string; end: string } | null; phase: string | null; current: string | null; text: string;
@@ -266,11 +266,11 @@ async function pyMemo(ctx: PyCtx, action: "indicators" | "presets" | "panel_stat
   if (memoFor !== tacticsDeps.python) { memo.clear(); memoFor = tacticsDeps.python; }
   const key = `${action}|${ctx.dataRoot}|${ctx.repoRoot}`;
   const hit = memo.get(key);
-  if (hit && (action === "presets" || (Date.now() - hit.at < MEMO_MS && !ownershipHeld(panelLock(ctx as ServiceContext))))) return hit.reply;
+  if (hit && (action === "presets" || (Date.now() - hit.at < MEMO_MS && !(await panelBusy(ctx as ServiceContext))))) return hit.reply;
   const reply = py(ctx, { action }, { timeoutMs: opts.timeoutMs });
   memo.set(key, { at: Date.now(), reply });
   const r = await reply;
-  const updating = action !== "presets" && ((r.ok && Boolean(r.result.updating)) || ownershipHeld(panelLock(ctx as ServiceContext)));
+  const updating = action !== "presets" && ((r.ok && Boolean(r.result.updating)) || (await panelBusy(ctx as ServiceContext)));
   if (!r.ok || updating) { if (memo.get(key)?.reply === reply) memo.delete(key); }
   if (opts.signal?.aborted) throw opts.signal.reason ?? new Error("aborted");
   return r;
@@ -294,17 +294,22 @@ export const SOURCE_ID = "mode-studio";
 /** 回测报告（单份可达几十 MB）走文件：`tactics/runs/<战法>/<runId>.json` */
 const ownerPrefix = (key: string) => `tactics/runs/${key}`;
 const runKey = (key: string, runId: string) => `tactics/runs/${key}/${runId}.json`;
-/** 一条战法同时只跑一个回测：这把内核锁从开跑持有到落盘；进程被强杀时内核立即释放 */
-const ownerLock = (ctx: ServiceContext, key: string) => safePath(ctx, "tactics", "runs", key, "run.owner");
-/** 全局同时最多 MAX_CONCURRENT_RUNS 个回测：每个回测占一把槽位锁，本机 API 进程、后台进程、命令行起的服务互相看得到 */
-const slotLock = (ctx: ServiceContext, i: number) => safePath(ctx, "tactics", "run-slots", `slot-${i}.owner`);
-/** 取消回测的记号：谁都可以放，跑这次回测的那个进程看到就停掉 Python */
-const cancelFile = (ctx: ServiceContext, key: string, runId: string) => safePath(ctx, "tactics", "runs", key, `${runId}.cancel`);
-/** 补面板同时只有一个：页面点的（本机 API 进程）和收盘后的定时任务（后台进程）互相看得到 */
-const panelLock = (ctx: ServiceContext) => safePath(ctx, "tactics", "panel-update.owner");
+/** 这个用户数据目录里的占位与标记 */
+export const userCoord = (ctx: ServiceContext): Coordination => coordination(ctx.dataRoot);
+/** 全站共用的占位（回测名额、公共面板）：范围是共用数据根，本机版就是数据目录 */
+export const sharedCoord = (ctx: ServiceContext): Coordination => coordination(ctx.dataRoot);
+/** 一条战法同时只跑一个回测：从开跑占到落盘（用户范围） */
+const runHold = (key: string) => `tactics/run/${key}`;
+/** 全局同时最多 MAX_CONCURRENT_RUNS 个回测：本机 API 进程、后台进程、命令行起的服务互相看得到（全站范围） */
+const SLOT_HOLD = "tactics/run-slot";
+/** 取消回测的标记：谁都可以放，跑这次回测的那个进程看到就停掉 Python（用户范围） */
+const cancelFlag = (key: string, runId: string) => `tactics/cancel/${key}/${runId}`;
+/** 补面板同时只有一个：页面点的（本机 API 进程）和收盘后的定时任务（后台进程）互相看得到（全站范围） */
+const PANEL_HOLD = "tactics/panel-update";
+const panelBusy = (ctx: ServiceContext): Promise<boolean> => sharedCoord(ctx).held(PANEL_HOLD);
 const panelStateFile = (ctx: ServiceContext) => safePath(ctx, "tactics", "panel-update.json");
-/** 旁路回补同时只有一趟：定时任务（后台进程）和页面点的面板更新（本机 API 进程）互相看得到 */
-const sideLock = (ctx: ServiceContext) => safePath(ctx, "tactics", "side-backfill.owner");
+/** 旁路回补同时只有一趟：定时任务（后台进程）和页面点的面板更新（本机 API 进程）互相看得到（全站范围） */
+const SIDE_HOLD = "tactics/side-backfill";
 const sideStateFile = (ctx: ServiceContext) => safePath(ctx, "tactics", "side-backfill.json");
 
 const TACTIC_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -348,7 +353,7 @@ export async function writeReport(ctx: ServiceContext, key: string, value: unkno
   await userStore(ctx.dataRoot).files.put(key, JSON.stringify(value));
 }
 
-/** 面板、旁路回补的状态文件（跟着面板和对应的锁，不是使用者自己的数据） */
+/** 面板、旁路回补的状态文件（跟着面板和对应的占位，不是使用者自己的数据） */
 function writeJson(file: string, value: unknown): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(3).toString("hex")}.tmp`;
@@ -360,13 +365,20 @@ function writeJson(file: string, value: unknown): void {
 const INTERRUPTED = "服务中途重启，这次回测没跑完";
 
 /**
- * 记录写着「在跑」，而那条战法的回测锁没人拿着：跑它的进程已经没了。照实当成失败给出去。
- * 只在读的时候换，不落盘（读不写盘）；下一次落盘时这条照旧，读出来仍然是失败。
+ * 记录写着「在跑」，而那条战法的回测占位没人占着：跑它的进程已经没了。照实当成失败给出去。
+ * 只在读的时候换，不落盘（读不写盘）；下一次落盘时这条照旧，读出来仍然是失败。同一条战法只问一次。
  */
-function settled<T extends RunSummary>(ctx: ServiceContext, run: T): T {
-  if (run.status !== "running" || ownershipHeld(ownerLock(ctx, ownerKey(run.owner)))) return run;
-  return { ...run, status: "failed", error: INTERRUPTED };
+async function settledAll<T extends RunSummary>(ctx: ServiceContext, runs: T[]): Promise<T[]> {
+  const live = new Map<string, Promise<boolean>>();
+  return Promise.all(runs.map(async (run) => {
+    if (run.status !== "running") return run;
+    const key = ownerKey(run.owner);
+    let held = live.get(key);
+    if (!held) { held = userCoord(ctx).held(runHold(key)); live.set(key, held); }
+    return (await held) ? run : { ...run, status: "failed", error: INTERRUPTED };
+  }));
 }
+const settled = async <T extends RunSummary>(ctx: ServiceContext, run: T): Promise<T> => (await settledAll(ctx, [run]))[0]!;
 
 // ---------------------------------------------------------------- 视图
 
@@ -394,7 +406,7 @@ function panelUpdateState(ctx: ServiceContext): { last_at: string | null; error:
  * 面板的「正在更新」：Python 那边看得到所有拿写入锁的进程（包括命令行直接跑的回补），原样给页面；
  * 它说没有、而本服务的更新锁有人拿着（刚点了更新，Python 还没拿到写入锁的那一小会儿），补一份自己的。
  */
-export function panelUpdating(ctx: ServiceContext, status: Record<string, unknown>): PanelUpdating | null {
+export async function panelUpdating(ctx: ServiceContext, status: Record<string, unknown>): Promise<PanelUpdating | null> {
   const u = status.updating;
   if (u && typeof u === "object" && !Array.isArray(u)) {
     const o = u as Record<string, unknown>;
@@ -405,14 +417,14 @@ export function panelUpdating(ctx: ServiceContext, status: Record<string, unknow
       phase: strOrNull(o.phase), current: strOrNull(o.current), text: strOrNull(o.text) ?? "面板正在更新",
     };
   }
-  if (!ownershipHeld(panelLock(ctx))) return null;
+  if (!(await panelBusy(ctx))) return null;
   return { active: true, inferred: false, pid: null, since: null, action: "update", range: null, phase: null, current: null, text: "正在把面板补到最近交易日" };
 }
 
 /** 视图里的面板状态：Python 的 panel_status 原样，加上本服务的更新状态 */
-export function panelView(ctx: ServiceContext, status: Record<string, unknown>): PanelView {
+export async function panelView(ctx: ServiceContext, status: Record<string, unknown>): Promise<PanelView> {
   const update = panelUpdateState(ctx);
-  return { ...status, updating: panelUpdating(ctx, status), update_error: update.error, update_refused: update.refused, update_last_at: update.last_at };
+  return { ...status, updating: await panelUpdating(ctx, status), update_error: update.error, update_refused: update.refused, update_last_at: update.last_at };
 }
 
 /** 模式那一段由 `tactic_modes.ts` 加载时接进来：视图多一个 modes，`mode_*` 动作交给它 */
@@ -512,14 +524,16 @@ export async function tacticsView(ctx: ServiceContext, _query: Record<string, st
   if (!ind.ok) errors.push(`指标目录没读到：${why(ind)}`);
   if ("error" in pre) errors.push(`预设战法没读到：${pre.error}`);
   if (!status.ok) errors.push(`面板状态没读到：${why(status)}`);
-  const runsOf = (key: string) => (store.runs[key] ?? []).map((r) => settled(ctx, r));
+  const settledRuns: Record<string, RunSummary[]> = {};
+  for (const [key, list] of Object.entries(store.runs)) settledRuns[key] = await settledAll(ctx, list ?? []);
+  const runsOf = (key: string) => settledRuns[key] ?? [];
   return {
     indicators: ind.ok && Array.isArray(ind.result.indicators) ? ind.result.indicators : [],
     not_in_phase1: ind.ok && Array.isArray(ind.result.not_in_phase1) ? ind.result.not_in_phase1 : [],
     indicators_side: ind.ok && ind.result.side && typeof ind.result.side === "object" && !Array.isArray(ind.result.side) ? (ind.result.side as Record<string, unknown>) : null,
     buy_group_templates: "error" in pre ? [] : pre.templates,
     open_gate_default: "error" in pre ? null : pre.gateDefault,
-    side: sideView(ctx),
+    side: await sideView(ctx),
     presets: "error" in pre ? [] : pre.presets.map((p) => { const runs = runsOf(`preset-${p.id}`); return { ...p, last_run: runs.at(-1) ?? null, run_count: runs.length }; }),
     presets_note: "error" in pre ? "" : pre.note,
     tactics: store.tactics.map((t) => {
@@ -528,8 +542,8 @@ export async function tacticsView(ctx: ServiceContext, _query: Record<string, st
       return { id: t.id, enabled: t.enabled, from_preset: t.from_preset, version: latest.version, name: latest.name, versions: t.versions, last_run: runs.at(-1) ?? null, run_count: runs.length };
     }),
     migrated_rules: await migratedRules(ctx),
-    panel: status.ok ? panelView(ctx, status.result) : null,
-    running: Object.values(store.runs).flat().map((r) => settled(ctx, r)).filter((r) => r.status === "running")
+    panel: status.ok ? await panelView(ctx, status.result) : null,
+    running: Object.values(settledRuns).flat().filter((r) => r.status === "running")
       .map((r) => ({ run_id: r.run_id, owner: r.owner, started_at: r.started_at })),
     modes: tacticsModeHooks.view ? await tacticsModeHooks.view(ctx, store, "error" in pre ? [] : pre.presets) : [],
     trash: { days: TRASH_DAYS, tactics: tacticTrashItems(store), modes: tacticsModeHooks.trash ? await tacticsModeHooks.trash(ctx) : [] },
@@ -610,7 +624,7 @@ async function clonePreset(ctx: ServiceContext, body: Record<string, unknown>, s
  */
 async function remove(ctx: ServiceContext, body: Record<string, unknown>): Promise<void> {
   const id = tacticId(body.id);
-  if (ownershipHeld(ownerLock(ctx, id))) fail("这条战法正在回测，等它跑完（或先取消）再删", "tactic_busy");
+  if (await userCoord(ctx).held(runHold(id))) fail("这条战法正在回测，等它跑完（或先取消）再删", "tactic_busy");
   await mutate(ctx, (store) => {
     const tactic = store.tactics.find((t) => t.id === id);
     if (!tactic) fail("这条战法已经不在了");
@@ -717,45 +731,48 @@ export async function tacticsIdle(): Promise<void> {
   while (inFlight.size) await Promise.allSettled([...inFlight.values()]);
 }
 
-/** 占一个全局回测槽位：都被占着（不论是哪个进程占的）就返回 null */
-export function acquireRunSlot(ctx: ServiceContext): (() => void) | null {
-  for (let i = 0; i < MAX_CONCURRENT_RUNS; i++) {
-    const release = tryAcquireOwnershipIn(slotLock(ctx, i));
-    if (release) return release;
-  }
-  return null;
+/** 占一个全局回测名额：都被占着（不论是哪个进程占的）就返回 null */
+export function acquireRunSlot(ctx: ServiceContext): Promise<Release | null> {
+  return sharedCoord(ctx).tryHold(SLOT_HOLD, { limit: MAX_CONCURRENT_RUNS });
 }
 export const SLOTS_FULL = `已经有 ${MAX_CONCURRENT_RUNS} 个回测在跑，等其中一个跑完（或取消一个）再来`;
 
-/** 本进程里在跑的回测各自的取消开关：同一个进程里点取消立刻生效，不用等下一次看记号 */
+/** 本进程里在跑的回测各自的取消开关：同一个进程里点取消立刻生效，不用等下一次看标记 */
 const cancellers = new Map<string, AbortController>();
 
 /**
- * 回测跑着的时候盯取消记号：本进程点的取消直接触发；别的进程放的记号隔 `cancelCheckMs` 看到。
- * 返回停止盯的函数（顺手把记号删掉）。
+ * 回测跑着的时候盯取消标记：本进程点的取消直接触发；别的进程放的标记隔 `cancelCheckMs` 看到。
+ * 返回停止盯的函数（顺手把标记清掉）。
  */
-export function watchCancel(runId: string, marker: string): { signal: AbortSignal; stop: () => void } {
+export function watchCancel(c: Coordination, runId: string, flag: string): { signal: AbortSignal; stop: () => Promise<void> } {
   const ctl = new AbortController();
   cancellers.set(runId, ctl);
-  const timer = setInterval(() => { if (!ctl.signal.aborted && fs.existsSync(marker)) ctl.abort(); }, tacticsLimits.cancelCheckMs);
+  let checking = false;
+  const timer = setInterval(() => {
+    if (ctl.signal.aborted || checking) return;
+    checking = true;
+    c.getFlag(flag).then((v) => { if (v !== null) ctl.abort(); }, () => { /* 下一次再看 */ }).finally(() => { checking = false; });
+  }, tacticsLimits.cancelCheckMs);
   timer.unref();
-  return { signal: ctl.signal, stop: () => { clearInterval(timer); cancellers.delete(runId); fs.rmSync(marker, { force: true }); } };
+  return {
+    signal: ctl.signal,
+    stop: async () => { clearInterval(timer); cancellers.delete(runId); await c.clearFlag(flag).catch(() => { /* 标记留着也只是让同一次回测停下 */ }); },
+  };
 }
 
 /**
- * 请求取消一次在跑的回测：放下记号（跑它的进程不论是不是本进程都会看到），本进程里的直接触发；
- * 然后等到那次回测的锁放掉（Python 已停、记录已写成「已取消」），最多等 `waitMs`。返回它是不是已经停了。
+ * 请求取消一次在跑的回测：放下标记（跑它的进程不论是不是本进程都会看到），本进程里的直接触发；
+ * 然后等到那次回测的占位归还（Python 已停、记录已写成「已取消」），最多等 `waitMs`。返回它是不是已经停了。
  */
-export async function requestCancel(runId: string, marker: string, lock: string, waitMs = 8_000): Promise<boolean> {
-  fs.mkdirSync(path.dirname(marker), { recursive: true });
-  fs.writeFileSync(marker, new Date().toISOString(), { mode: 0o600 });
+export async function requestCancel(c: Coordination, runId: string, flag: string, hold: string, waitMs = 8_000): Promise<boolean> {
+  await c.setFlag(flag, new Date().toISOString());
   cancellers.get(runId)?.abort();
   const deadline = Date.now() + waitMs;
-  while (ownershipHeld(lock)) {
+  while (await c.held(hold)) {
     if (Date.now() > deadline) return false;
     await new Promise((r) => setTimeout(r, 50));
   }
-  fs.rmSync(marker, { force: true });
+  await c.clearFlag(flag);
   return true;
 }
 
@@ -824,11 +841,11 @@ async function startRun(ctx: ServiceContext, body: Record<string, unknown>, sign
   const settings = checkSettings(body.settings);
   const { owner, tactic, rulesText } = await resolveTarget(ctx, body, signal);
   const key = ownerKey(owner);
-  const lock = tryAcquireOwnershipIn(ownerLock(ctx, key));
+  const lock = await userCoord(ctx).tryHold(runHold(key));
   if (!lock) fail("这条战法正在回测，等它跑完再来", "tactic_busy");
-  const slot = acquireRunSlot(ctx);
-  if (!slot) { lock(); fail(SLOTS_FULL, "tactic_busy"); }
-  const release = () => { slot(); lock(); };
+  const slot = await acquireRunSlot(ctx).catch(async (e: unknown) => { await lock(); throw e; });
+  if (!slot) { await lock(); fail(SLOTS_FULL, "tactic_busy"); }
+  const release = async () => { await Promise.allSettled([slot(), lock()]); };
   const runId = newRunId(new Date());
   const base: StoredRun = {
     run_id: runId, owner, name: typeof tactic.name === "string" ? tactic.name : "", status: "running",
@@ -838,9 +855,9 @@ async function startRun(ctx: ServiceContext, body: Record<string, unknown>, sign
   try {
     await writeReport(ctx, runKey(key, runId), base);
     await putSummary(ctx, key, summaryOf(base));
-  } catch (e) { release(); throw e; }
+  } catch (e) { await release(); throw e; }
   // 后台跑：不跟着这次请求的取消信号走（页面切走了回测照样跑完落盘），只受时限和用户点的「取消」约束
-  const cancel = watchCancel(runId, cancelFile(ctx, key, runId));
+  const cancel = watchCancel(userCoord(ctx), runId, cancelFlag(key, runId));
   const job = (async () => {
     let finished: StoredRun;
     try {
@@ -851,13 +868,13 @@ async function startRun(ctx: ServiceContext, body: Record<string, unknown>, sign
     } catch (e) {
       finished = { ...base, status: "failed", finished_at: new Date().toISOString(), error: e instanceof Error ? redact(e.message, 200) : "回测没跑完" };
     }
-    cancel.stop();
+    await cancel.stop();
     try {
       // 跑的过程中战法被删了、或这条记录已经被挤出最近 20 次：不再写回去
       const still = ((await readStore(ctx)).runs[key] ?? []).some((r) => r.run_id === runId);
       if (still) { await writeReport(ctx, runKey(key, runId), finished); await putSummary(ctx, key, summaryOf(finished)); }
-    } catch { /* 落盘失败：锁一放，这条「在跑」的记录读出来就是「没跑完」，不会被当成成功 */ }
-    finally { release(); inFlight.delete(runId); }
+    } catch { /* 落盘失败：占位一还，这条「在跑」的记录读出来就是「没跑完」，不会被当成成功 */ }
+    finally { await release(); inFlight.delete(runId); }
   })();
   inFlight.set(runId, job);
   return { run_id: runId, status: "running" };
@@ -926,7 +943,7 @@ async function runGet(ctx: ServiceContext, body: Record<string, unknown>, signal
   let fresh = wanted.run;
   try { fresh = await refreshRunRules(ctx, wanted.key, wanted.run, signal); } catch { /* 文字没刷新不挡打开报告 */ }
   const found = { ...wanted, run: fresh };
-  const list = (found.store.runs[found.key] ?? []).map((r) => settled(ctx, r));
+  const list = await settledAll(ctx, found.store.runs[found.key] ?? []);
   const at = list.findIndex((r) => r.run_id === body.run_id);
   // 对比上一次：同一条战法更早的、最近一条跑完的。没跑完的、被拒绝的、取消的不拿来比
   const previous = (at >= 0 ? list.slice(0, at) : []).filter((r) => r.status === "done").at(-1) ?? null;
@@ -937,7 +954,7 @@ async function runGet(ctx: ServiceContext, body: Record<string, unknown>, signal
       previousReport = prev ? digestOf(prev.report, "tactic") : null;   // 上一次的报告没了：只剩摘要能比
     } catch { previousReport = null; }
   }
-  const run = settled(ctx, found.run);
+  const run = await settled(ctx, found.run);
   const total = Array.isArray(run.report?.samples) ? run.report.samples.length : 0;
   const omit = body.samples === false && !!run.report;
   return { ...run, report: omit ? { ...run.report, samples: [] } : run.report, previous, previous_report: previousReport, samples_omitted: omit, samples_total: total };
@@ -970,16 +987,16 @@ async function runCsv(ctx: ServiceContext, body: Record<string, unknown>) {
  */
 async function runCancel(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal) {
   const found = await wantedRun(ctx, body);
-  const run = settled(ctx, found.run);
+  const run = await settled(ctx, found.run);
   let stopped = false;
-  if (run.status === "running") stopped = await requestCancel(run.run_id, cancelFile(ctx, found.key, run.run_id), ownerLock(ctx, found.key));
-  const now = settled(ctx, (await findRun(ctx, run.run_id))?.run ?? run);
+  if (run.status === "running") stopped = await requestCancel(userCoord(ctx), run.run_id, cancelFlag(found.key, run.run_id), runHold(found.key));
+  const now = await settled(ctx, (await findRun(ctx, run.run_id))?.run ?? run);
   return { ok: true as const, cancelled: now.status === "cancelled", stopped, status: now.status, view: await tacticsView(ctx, {}, signal) };
 }
 
 async function runsOfTarget(ctx: ServiceContext, body: Record<string, unknown>): Promise<{ runs: RunSummary[] }> {
   const key = body.preset !== undefined ? `preset-${presetId(body.preset)}` : tacticId(body.tactic_id);
-  return { runs: ((await readStore(ctx)).runs[key] ?? []).map((r) => settled(ctx, r)).reverse() };
+  return { runs: (await settledAll(ctx, (await readStore(ctx)).runs[key] ?? [])).reverse() };
 }
 
 // ---------------------------------------------------------------- 旁路数据回补
@@ -1011,14 +1028,14 @@ function readSideState(ctx: ServiceContext): SideStateFile {
 }
 
 const SIDE_INTERRUPTED = "回补中途停了（服务重启或进程被结束），下次接着来";
-/** 写着「在跑」而回补锁没人拿着：跑它的进程已经没了，照实当成没补成（只在读时换，不落盘） */
+/** 写着「在跑」而回补占位没人占着：跑它的进程已经没了，照实当成没补成（只在读时换，不落盘） */
 const sideSettled = (run: SideRun | null, running: boolean): SideRun | null =>
   run && run.ok === null && !running ? { ...run, ok: false, problems: [SIDE_INTERRUPTED] } : run;
 
-export function sideRunning(ctx: ServiceContext): boolean { return ownershipHeld(sideLock(ctx)); }
-export function sideView(ctx: ServiceContext): SideView {
+export function sideRunning(ctx: ServiceContext): Promise<boolean> { return sharedCoord(ctx).held(SIDE_HOLD); }
+export async function sideView(ctx: ServiceContext): Promise<SideView> {
   const st = readSideState(ctx);
-  const running = sideRunning(ctx);
+  const running = await sideRunning(ctx);
   return { running, pre: sideSettled(st.pre, running), post: sideSettled(st.post, running) };
 }
 /** 旁路数据晚到、面板因此重算过的记录（账本据此判断自己是不是按旧数据记的） */
@@ -1052,6 +1069,8 @@ export function summarizeSide(result: Record<string, unknown>): Pick<SideRun, "p
 }
 
 const sideJobs = new Map<string, Promise<SideRun>>();
+/** 本进程正在占回补占位的那一小会儿：同时来的几次等同一个结果，不会把自己当成「别的进程在跑」 */
+const sideStarting = new Map<string, Promise<{ job: Promise<SideRun> } | null>>();
 /** 等本进程里后台的旁路回补收尾（测试用） */
 export async function tacticsSideIdle(): Promise<void> {
   while (sideJobs.size) await Promise.allSettled([...sideJobs.values()]);
@@ -1059,14 +1078,24 @@ export async function tacticsSideIdle(): Promise<void> {
 
 /**
  * 起一趟旁路回补（后台跑，不跟着调用方的取消信号走：一趟可能比定时任务的 5 分钟上限长）。
- * 本进程已经有一趟在跑就返回那一趟；别的进程在跑返回 null。结果写进 `side-backfill.json`。
+ * 本进程已经有一趟在跑就给那一趟；别的进程在跑给 null。结果写进 `side-backfill.json`。
  */
-export function startSideBackfill(ctx: ServiceContext, phase: "pre" | "post", day: string): Promise<SideRun> | null {
+export function startSideBackfill(ctx: ServiceContext, phase: "pre" | "post", day: string): Promise<{ job: Promise<SideRun> } | null> {
   const key = path.resolve(ctx.dataRoot);
   const have = sideJobs.get(key);
-  if (have) return have;
-  const release = tryAcquireOwnershipIn(sideLock(ctx));
-  if (!release) return null;
+  if (have) return Promise.resolve({ job: have });
+  const starting = sideStarting.get(key);
+  if (starting) return starting;
+  const p = (async () => {
+    const release = await sharedCoord(ctx).tryHold(SIDE_HOLD);
+    if (!release) return null;
+    return { job: sideJob(ctx, key, phase, day, release) };
+  })().finally(() => sideStarting.delete(key));
+  sideStarting.set(key, p);
+  return p;
+}
+
+function sideJob(ctx: ServiceContext, key: string, phase: "pre" | "post", day: string, release: Release): Promise<SideRun> {
   const base: SideRun = { phase, day, started_at: new Date().toISOString(), finished_at: null, ok: null, problems: [], notes: [], rederived_since: null };
   const save = (run: SideRun) => {
     const st = readSideState(ctx);
@@ -1085,9 +1114,9 @@ export function startSideBackfill(ctx: ServiceContext, phase: "pre" | "post", da
     } catch (e) {
       done = { ...base, finished_at: new Date().toISOString(), ok: false, problems: [e instanceof Error ? redact(e.message, 200) : "旁路回补没跑成"] };
     }
-    try { save(done); } catch { /* 状态没记上：锁一放，这一趟读出来是「中途停了」，下次会重跑 */ }
+    try { save(done); } catch { /* 状态没记上：占位一还，这一趟读出来是「中途停了」，下次会重跑 */ }
     return done;
-  })().finally(() => { release(); sideJobs.delete(key); });
+  })().finally(async () => { await release().catch(() => { /* 占位到期自己会放 */ }); sideJobs.delete(key); });
   sideJobs.set(key, job);
   return job;
 }
@@ -1120,13 +1149,13 @@ export async function tacticsSideJob(j: Pick<JobContext, "ctx" | "signal"> & { d
   if (!status.ok) throw new Error(`面板状态没读到：${why(status)}`);
   if (status.result.empty === true) return { messages: [], note: "面板还是空的，旁路数据要等面板有了行情才知道补哪些" };
   const day = j.day ?? new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-  const view = sideView(j.ctx);
+  const view = await sideView(j.ctx);
   // 今天这一趟已经补成了（重试或手动再点）：不重复跑
   if (!j.manual && !view.running && view.pre?.day === day && view.pre.ok === true) return { messages: [], note: view.pre.notes.join("；") || "旁路数据今天已经补过" };
-  const job = startSideBackfill(j.ctx, "pre", day);
-  if (!job) throw new Error(`${STILL("另一个进程的旁路数据", view.pre ?? view.post)}，等它结束`);
-  const out = await waitSide(job, tacticsLimits.jobWaitMs, j.signal);
-  if (out === "running") throw new Error(`${STILL("旁路数据", sideView(j.ctx).pre)}，后台接着补，补完面板再更新`);
+  const started = await startSideBackfill(j.ctx, "pre", day);
+  if (!started) throw new Error(`${STILL("另一个进程的旁路数据", view.pre ?? view.post)}，等它结束`);
+  const out = await waitSide(started.job, tacticsLimits.jobWaitMs, j.signal);
+  if (out === "running") throw new Error(`${STILL("旁路数据", (await sideView(j.ctx)).pre)}，后台接着补，补完面板再更新`);
   if (!out.ok) throw new Error(`旁路数据没补全：${out.problems.join("；")}`);
   return { messages: [], note: out.notes.join("；") || "旁路数据已是最新" };
 }
@@ -1167,25 +1196,25 @@ async function runPanelUpdate(ctx: ServiceContext, opts: PyOpts): Promise<PanelO
  * 返回 `{done: true, note}`，或 `{done: false, reason}`（还在跑 / 没补全）。
  */
 async function sideAfterPanel(ctx: ServiceContext, last: string, waitMs: number, signal?: AbortSignal): Promise<{ done: true; note: string } | { done: false; reason: string }> {
-  const view = sideView(ctx);
+  const view = await sideView(ctx);
   if (!view.running && view.post?.day === last && view.post.ok === true) return { done: true, note: view.post.notes.join("；") };
-  const job = startSideBackfill(ctx, "post", last);
-  if (!job) return { done: false, reason: `${STILL("另一个进程的旁路数据", view.post ?? view.pre)}，等它结束` };
-  const out = await waitSide(job, waitMs, signal);
-  if (out === "running") return { done: false, reason: `${STILL(`${last} 的分钟线、龙虎榜`, sideView(ctx).post)}，后台接着补` };
+  const started = await startSideBackfill(ctx, "post", last);
+  if (!started) return { done: false, reason: `${STILL("另一个进程的旁路数据", view.post ?? view.pre)}，等它结束` };
+  const out = await waitSide(started.job, waitMs, signal);
+  if (out === "running") return { done: false, reason: `${STILL(`${last} 的分钟线、龙虎榜`, (await sideView(ctx)).post)}，后台接着补` };
   if (!out.ok) return { done: false, reason: `${last} 的旁路数据没补全：${out.problems.join("；")}` };
   return { done: true, note: out.notes.join("；") };
 }
 
-/** 页面点的「更新面板」：后台跑，立即返回。已经在更新就什么都不做。面板补完接着补那一天的旁路数据 */
-function startPanelUpdate(ctx: ServiceContext): void {
-  const release = tryAcquireOwnershipIn(panelLock(ctx));
+/** 页面点的「更新面板」：后台跑，占上就返回。已经在更新就什么都不做。面板补完接着补那一天的旁路数据 */
+async function startPanelUpdate(ctx: ServiceContext): Promise<void> {
+  const release = await sharedCoord(ctx).tryHold(PANEL_HOLD);
   if (!release) return;
   const id = `panel-${crypto.randomBytes(3).toString("hex")}`;
   const job = (async () => {
     const out = await runPanelUpdate(ctx, { timeoutMs: PANEL_UPDATE_TIMEOUT_MS });
     if (out.ok && out.last) await sideAfterPanel(ctx, out.last, SIDE_LIGHT_TIMEOUT_MS + 60_000);
-  })().then(() => undefined, () => undefined).finally(() => { release(); panelJobs.delete(id); });
+  })().then(() => undefined, () => undefined).finally(async () => { await release().catch(() => { /* 占位到期自己会放 */ }); panelJobs.delete(id); });
   panelJobs.set(id, job);
 }
 const panelJobs = new Map<string, Promise<void>>();
@@ -1196,10 +1225,10 @@ const panelJobs = new Map<string, Promise<void>>();
  */
 async function panelUpdateAction(ctx: ServiceContext, signal: AbortSignal) {
   const status = await py(ctx, { action: "panel_status" }, { timeoutMs: QUICK_TIMEOUT_MS, signal });
-  const busy = status.ok ? panelUpdating(ctx, status.result) : null;
+  const busy = status.ok ? await panelUpdating(ctx, status.result) : null;
   if (busy) return { ok: true as const, refused: { reason: `${busy.text}，等它结束再更新`, remedy: "面板一次只能有一个任务在写；等它结束后再点一次" }, view: await tacticsView(ctx, {}, signal) };
-  if (sideRunning(ctx)) return { ok: true as const, refused: { reason: "旁路数据（题材成分、龙虎榜、分钟线）正在回补，等它结束再更新面板", remedy: "回补完会自己让面板重算；过几分钟再点一次" }, view: await tacticsView(ctx, {}, signal) };
-  startPanelUpdate(ctx);
+  if (await sideRunning(ctx)) return { ok: true as const, refused: { reason: "旁路数据（题材成分、龙虎榜、分钟线）正在回补，等它结束再更新面板", remedy: "回补完会自己让面板重算；过几分钟再点一次" }, view: await tacticsView(ctx, {}, signal) };
+  await startPanelUpdate(ctx);
   return { ok: true as const, refused: null, view: await tacticsView(ctx, {}, signal) };
 }
 /** 等本进程里后台的面板更新收尾（测试用） */
@@ -1219,8 +1248,8 @@ export async function tacticsPanelJob(j: Pick<JobContext, "ctx" | "signal"> & { 
   if (!status.ok) throw new Error(`面板状态没读到：${why(status)}`);
   try { await sweepTacticTrash(j.ctx); await tacticsModeHooks.sweep?.(j.ctx); } catch { /* 回收区没清成不挡补面板 */ }
   if (status.result.empty === true) return { messages: [], note: "面板还是空的，先回补一段历史（python -m backtest.tactics.panel build），之后每天收盘后自动接着补" };
-  if (sideRunning(j.ctx)) { const v = sideView(j.ctx); throw new Error(`${STILL("旁路数据", v.pre?.ok === null ? v.pre : v.post)}，面板等它补完再更新`); }
-  const release = tryAcquireOwnershipIn(panelLock(j.ctx));
+  if (await sideRunning(j.ctx)) { const v = await sideView(j.ctx); throw new Error(`${STILL("旁路数据", v.pre?.ok === null ? v.pre : v.post)}，面板等它补完再更新`); }
+  const release = await sharedCoord(j.ctx).tryHold(PANEL_HOLD);
   if (!release) return { messages: [], note: "面板正在更新（页面上点的），这次不重复跑" };
   try {
     const out = await runPanelUpdate(j.ctx, { timeoutMs: PANEL_JOB_TIMEOUT_MS, signal: j.signal });
@@ -1232,7 +1261,7 @@ export async function tacticsPanelJob(j: Pick<JobContext, "ctx" | "signal"> & { 
     const side = await sideAfterPanel(j.ctx, out.last, Math.max(5_000, tacticsLimits.jobWaitMs - (Date.now() - began)), j.signal);
     if (!side.done) throw new Error(`${out.note}；${side.reason}`);
     return { messages: [], note: [out.note, side.note].filter(Boolean).join("；") };
-  } finally { release(); }
+  } finally { await release().catch(() => { /* 占位到期自己会放 */ }); }
 }
 
 // ---------------------------------------------------------------- 开仓读数与旁路数据状态
@@ -1260,7 +1289,7 @@ async function openGateAction(ctx: ServiceContext, body: Record<string, unknown>
 async function sideStatusAction(ctx: ServiceContext, signal: AbortSignal) {
   const r = await py(ctx, { action: "side_status" }, { timeoutMs: QUICK_TIMEOUT_MS, signal });
   if (!r.ok) fail(`旁路数据状态没读到：${why(r)}`, "tactics_unavailable");
-  return { ok: true as const, status: r.result, side: sideView(ctx) };
+  return { ok: true as const, status: r.result, side: await sideView(ctx) };
 }
 
 // ---------------------------------------------------------------- 今日入选
