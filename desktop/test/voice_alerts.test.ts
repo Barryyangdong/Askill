@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { withRenderer, textOf } from "./helpers/render.ts";
 import {
-  ALERT_KINDS, QUEUE_MAX, appendVoiceLog, chineseVoices, naturalVoice, rankVoices, clampCooldown, createVoiceState, defaultVoiceSettings, enqueueVoice, ingestAlerts,
+  ALERT_KINDS, QUEUE_MAX, appendVoiceLog, chineseVoices, googleOnlineVoice, naturalVoice, rankVoices, clampCooldown, createVoiceState, defaultVoiceSettings, enqueueVoice, ingestAlerts,
   parseVoiceSettings, spokenInt, spokenPct, voiceLine, voiceMatches, VOICE_EVENT_TYPES, type VoiceSettings,
 } from "../src/verticals/finance/shortline/voiceAlerts.ts";
 
@@ -186,13 +186,16 @@ test("音色排序：自然音色（Edge Natural、Google、苹果增强）在�
     { name: "Microsoft Huihui - Chinese (Simplified, PRC)", lang: "zh-CN" },
     { name: "Microsoft HsiaoChen Online (Natural) - Chinese (Taiwan)", lang: "zh-TW" },
     { name: "Microsoft Xiaoxiao Online (Natural) - Chinese (Mainland)", lang: "zh-CN" },
-    { name: "Google 普通话（中国大陆）", lang: "zh-CN" },
+    { name: "Google 普通话（中国大陆）", lang: "zh-CN", localService: false },
     { name: "Samantha", lang: "en-US" },
     { name: "Sinji", lang: "zh-HK" },
     { name: "Tingting", lang: "zh-CN" },
   ];
   assert.deepEqual(rankVoices(voices).map(v => v.name.split(" ")[0] === "Microsoft" ? v.name.split(" ")[1] : v.name.split(" ")[0]),
-    ["Xiaoxiao", "Google", "HsiaoChen", "Huihui", "Tingting", "Sinji"]);
+    ["Xiaoxiao", "HsiaoChen", "Huihui", "Tingting", "Sinji", "Google"]);
+  // 谷歌在线音色要连谷歌服务器，大陆连不上：排最后
+  assert.equal(googleOnlineVoice({ name: "Google 普通话（中国大陆）", localService: false }), true);
+  assert.equal(googleOnlineVoice({ name: "Microsoft Xiaoxiao Online (Natural) - Chinese (Mainland)", localService: false }), false);
   assert.equal(naturalVoice("Tingting (Enhanced)"), true);
   assert.equal(naturalVoice("婷婷（优化音质）"), true);
   assert.equal(naturalVoice("Tingting"), false);

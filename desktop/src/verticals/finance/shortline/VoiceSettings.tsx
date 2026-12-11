@@ -49,6 +49,8 @@ export interface VoiceSettingsViewProps {
   voices: VoiceOption[];
   log: VoiceItem[];
   blocked?: string | null;
+  /** 最近一次试播用了哪个音色、中途换过哪些 */
+  heard?: string | null;
   /** 异动按几分钟窗口判（后端口径，只用来写说明） */
   windowMin?: number;
   onChange: (patch: Partial<Omit<VoiceSettings, "rules">>) => void;
@@ -57,7 +59,7 @@ export interface VoiceSettingsViewProps {
   onTest: () => void;
 }
 
-export function VoiceSettingsView({ settings, supported, voices, log, blocked, windowMin = 3, onChange, onRule, onTest }: VoiceSettingsViewProps) {
+export function VoiceSettingsView({ settings, supported, voices, log, blocked, heard = null, windowMin = 3, onChange, onRule, onTest }: VoiceSettingsViewProps) {
   const off = !supported;
   return (
     <div className="space-y-3 text-caption text-2">
@@ -75,6 +77,7 @@ export function VoiceSettingsView({ settings, supported, voices, log, blocked, w
           </select>
         </label>
         <Button size="sm" disabled={off} onClick={onTest}>试播</Button>
+        {heard && !off && <span role="status" className="text-3">{heard}</span>}
         {!off && voices.length === 0 && <span className="text-3">没列出中文音色，用浏览器默认的</span>}
       </div>
 
@@ -136,8 +139,8 @@ export function VoiceSettingsView({ settings, supported, voices, log, blocked, w
 }
 
 export function VoiceSettingsBlock({ windowMin }: { windowMin?: number }) {
-  const { settings, log, blocked, update, updateRule } = useVoiceStore();
+  const { settings, log, blocked, heard, update, updateRule } = useVoiceStore();
   const voices = useChineseVoices();
-  return <VoiceSettingsView settings={settings} supported={voiceSupported()} voices={voices} log={log} blocked={blocked} windowMin={windowMin}
+  return <VoiceSettingsView settings={settings} supported={voiceSupported()} voices={voices} log={log} blocked={blocked} heard={heard} windowMin={windowMin}
     onChange={update} onRule={updateRule} onTest={testVoice} />;
 }
