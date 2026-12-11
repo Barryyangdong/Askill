@@ -410,11 +410,18 @@ export function chineseVoices<T extends { lang: string }>(voices: T[]): T[] {
 export const naturalVoice = (name: string): boolean => /natural|neural|online|google|premium|enhanced|siri|增强|优化|高品质/i.test(name);
 
 /**
- * 中文音色排个序：自然音色在前，普通话（zh-CN）在台湾、香港、粤语前面，同档按名字。
+ * 要连谷歌服务器才念得出来的在线音色（Chrome 的「Google 普通话」等）：中国大陆连不上，念的时候没声也不报错。
+ * Edge 的 Online (Natural) 走微软的服务器，大陆能用，不算在内。
+ */
+export const googleOnlineVoice = (v: { name: string; localService?: boolean }): boolean => v.localService !== true && /google/i.test(v.name);
+
+/**
+ * 中文音色排个序：自然音色在前，普通话（zh-CN）在台湾、香港、粤语前面，同档按名字；谷歌在线音色一律排最后（大陆连不上）。
  * 「自动」用排第一的，不再用浏览器默认那个（多半是最生硬的系统音色）。
  */
-export function rankVoices<T extends { lang: string; name: string }>(voices: T[]): T[] {
+export function rankVoices<T extends { lang: string; name: string; localService?: boolean }>(voices: T[]): T[] {
   const region = (lang: string) => { const l = lang.replace("_", "-").toLowerCase(); return l === "zh-cn" || l.startsWith("cmn") ? 0 : l.startsWith("zh-tw") ? 1 : 2; };
   return chineseVoices(voices).map((v, i) => ({ v, i })).sort((a, b) =>
-    Number(naturalVoice(b.v.name)) - Number(naturalVoice(a.v.name)) || region(a.v.lang) - region(b.v.lang) || a.i - b.i).map((x) => x.v);
+    Number(googleOnlineVoice(a.v)) - Number(googleOnlineVoice(b.v))
+    || Number(naturalVoice(b.v.name)) - Number(naturalVoice(a.v.name)) || region(a.v.lang) - region(b.v.lang) || a.i - b.i).map((x) => x.v);
 }

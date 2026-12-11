@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { withRenderer, textOf } from "./helpers/render.ts";
 import { defaultVoiceSettings, type VoiceSettings } from "../src/verticals/finance/shortline/voiceAlerts.ts";
 import {
-  DEFAULT_OPEN_VOICE, OPEN_VOICES_FALLBACK, isOpenVoice, openVoicesOf, voiceTtsProgressText, type VoiceTtsStatus, type VoiceTtsView,
+  DEFAULT_OPEN_VOICE, OPEN_VOICES_FALLBACK, __resetVoiceTts, isOpenVoice, openVoicesOf, synthOpenVoice, voiceTtsProgressText, type VoiceTtsStatus, type VoiceTtsView,
 } from "../src/verticals/finance/shortline/voiceTts.ts";
 
 const DIR = "/src/verticals/finance/shortline";
@@ -69,5 +69,69 @@ test("音色下拉框：开源音色和浏览器自带分组列出；选了开�
     // 后端把开源音色关了：不出分组和说明
     const none = r.html(VoiceSettingsView, { ...base, openVoices: [], settings: ON });
     assert.doesNotMatch(none, /开源音色 · Kokoro|Kokoro-82M/);
+    // 试播在等合成：「试播」旁写明在干什么，免得以为没声
+    const waiting = r.html(VoiceSettingsView, { ...base, settings: { ...ON, voice: "kokoro-f1" }, testing: "正在合成…（在浏览器里合成，一句要几秒）" });
+    assert.match(textOf(waiting), /试播 正在合成…（在浏览器里合成，一句要几秒）/);
+  });
+});
+
+test("浏览器合成：模型还没载入浏览器时这句马上退回浏览器音色，不等十几秒超时", async () => {
+  __resetVoiceTts(status({ engine: "wasm" }), { state: "loading", done: 1, total: 2 });
+  const t0 = Date.now();
+  await assert.rejects(synthOpenVoice("kokoro-f1", "涨停"), /还在载入/);
+  assert.ok(Date.now() - t0 < 200);
+  assert.match(voiceTtsProgressText(view(status({ engine: "wasm" }), { state: "loading" }))!, /载入好之前先用浏览器音色念/);
+  __resetVoiceTts();
+});
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+test("浏览器音色：报错、或在线音色几秒没开念，就换下一个音色重念；都念不出来写明原因", async () => {
+  await withRenderer(async r => {
+    const m = await r.load(`${DIR}/useVoiceAlerts.ts`);
+    const voices = [
+      { name: "Google 普通话（中国大陆）", lang: "zh-CN", voiceURI: "g", localService: false },
+      { name: "Microsoft Huihui - Chinese (Simplified, PRC)", lang: "zh-CN", voiceURI: "h", localService: true },
+    ];
+    const spoken: string[] = [];
+    let behave: Record<string, "ok" | "error" | "silent"> = {};
+    class Utterance {
+      voice: { voiceURI: string } | null = null; lang = "";
+      onstart?: () => void; onend?: () => void; onerror?: (e: { error: string }) => void;
+      text: string;
+      constructor(text: string) { this.text = text; }
+    }
+    const synth = {
+      getVoices: () => voices, cancel() {}, addEventListener() {}, removeEventListener() {},
+      speak(u: Utterance) {
+        const id = u.voice?.voiceURI ?? "";
+        spoken.push(id);
+        setTimeout(() => { if (behave[id] === "ok") { u.onstart?.(); u.onend?.(); } else if (behave[id] === "error") u.onerror?.({ error: "synthesis-failed" }); }, 0);
+      },
+    };
+    const g = globalThis as { window?: unknown };
+    const prev = g.window;
+    g.window = { speechSynthesis: synth, SpeechSynthesisUtterance: Utterance };
+    try {
+      const store = m.useVoiceStore.getState();
+      behave = { g: "error", h: "ok" };
+      store.update({ voice: "" });
+      m.testVoice(); await sleep(30);
+      assert.deepEqual(spoken, ["h"], "「自动」先用本机音色，谷歌在线音色排最后");
+      spoken.length = 0;
+      store.update({ voice: "g" });
+      m.testVoice(); await sleep(30);
+      assert.deepEqual(spoken, ["g", "h"], "选的音色报错：换下一个重念");
+      spoken.length = 0;
+      behave = { g: "silent", h: "ok" };
+      m.testVoice(); await sleep(m.ONLINE_START_MS + 300);
+      assert.deepEqual(spoken, ["g", "h"], "在线音色不出声也不报错：几秒后换");
+      spoken.length = 0;
+      behave = { g: "error", h: "error" };
+      m.testVoice(); await sleep(30);
+      assert.deepEqual(spoken, ["g", "h"]);
+      assert.match(m.useVoiceStore.getState().blocked ?? "", /谷歌在线音色/, "都念不出来：写明原因，不悄悄没声");
+      m.stopVoice();
+    } finally { g.window = prev; }
   });
 });

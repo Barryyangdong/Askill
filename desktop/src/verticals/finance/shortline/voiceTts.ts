@@ -40,9 +40,9 @@ export const OPEN_VOICES_FALLBACK: OpenVoice[] = [
  */
 export const openVoiceText = (text: string): string =>
   text.replace(/[A-Za-z]{2,}/g, w => (/^[A-Z]+$/.test(w) ? ` ${w.split("").join(" ")} ` : ` ${w} `)).replace(/\s+/g, " ").trim();
-/** 合成超过这个时长的一句不等了，这句用浏览器音色念（浏览器里合成慢，一句短话约 3 秒，放宽些） */
+/** 合成超过这个时长的一句不等了，这句用浏览器音色念（浏览器里合成慢：一句播报在快的电脑上要 3–6 秒，慢的电脑更久）；只算合成，不算把模型载入浏览器 */
 export const SYNTH_TIMEOUT_MS = 8_000;
-export const WASM_SYNTH_TIMEOUT_MS = 15_000;
+export const WASM_SYNTH_TIMEOUT_MS = 8_000;
 
 // ---------------------------------------------------------------- 状态
 
@@ -153,6 +153,7 @@ const wasmTotal = () => 190_700_000;
 
 /** 选了开源音色、浏览器合成时：先把模型载入浏览器（第一次要下载），之后念得快 */
 export function warmOpenVoice(): void {
+  if (typeof Worker === "undefined") return;
   if (status?.state === "ready" && status.engine === "wasm" && wasmLoad.state !== "loading" && wasmLoad.state !== "ready") wasmWorker(status);
 }
 
@@ -185,16 +186,18 @@ export async function synthOpenVoice(voiceId: string, rawText: string, timeoutMs
   if (!s || s.state !== "ready") throw new Error("开源音色的模型还没下载好");
   const voice = s.voices.find(v => v.id === voiceId);
   if (!voice) throw new Error("没有这个音色");
+  // 浏览器合成：模型还没载入浏览器（第一次要下载，之后每次打开页面也要十几秒）时这句不等，马上交给浏览器音色念；载入接着在后台做
+  if (s.engine === "wasm" && wasmLoad.state !== "ready") { warmOpenVoice(); throw new Error("开源音色还在载入浏览器"); }
   const run = s.engine === "native"
     ? fetch("/api/voice-tts/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ voice: voiceId, text }) })
         .then(async r => { if (!r.ok) throw new Error(`合成失败（${r.status}）`); return r.blob(); })
     : s.engine === "wasm" ? wasmSpeak(s, voice.sid, text) : Promise.reject(new Error("开源音色没有开启"));
   const limit = timeoutMs ?? (s.engine === "wasm" ? WASM_SYNTH_TIMEOUT_MS : SYNTH_TIMEOUT_MS);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const blob = await Promise.race([run, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("合成超时")), limit); })])
+  // 超时了也让它合成完记下来：同一句下次再念就不用等
+  run.then(b => remember(key, b), () => {});
+  return await Promise.race([run, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("合成超时")), limit); })])
     .finally(() => clearTimeout(timer));
-  remember(key, blob);
-  return blob;
 }
 
 /** 下载进度写成一句话（界面用） */
@@ -213,7 +216,7 @@ export function voiceTtsProgressText(v: VoiceTtsView): string | null {
   if (s.state === "failed") return `模型没下载成：${s.error ?? "原因不明"}。念的时候先用浏览器音色。`;
   if (s.engine === "native") return "已就绪，本机合成。";
   const w = v.wasm;
-  if (w.state === "loading") return w.done && w.total ? `正在把模型载入浏览器：${mb(w.done)} / ${mb(w.total)}` : "正在把模型载入浏览器…";
+  if (w.state === "loading") return `${w.done && w.total ? `正在把模型载入浏览器：${mb(w.done)} / ${mb(w.total)}。` : "正在把模型载入浏览器…"}载入好之前先用浏览器音色念。`;
   if (w.state === "failed") return `浏览器没能载入模型：${w.error ?? "原因不明"}。念的时候先用浏览器音色。`;
   if (w.state === "ready") return "已就绪，在浏览器里合成。";
   return "已就绪，在浏览器里合成（第一次要把模型载入浏览器）。";
