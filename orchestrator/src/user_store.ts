@@ -45,6 +45,8 @@ export interface UserStreams {
   parts(kind: string): Promise<string[]>;
   /** 删掉名字排在 `before` 之前的分段,返回删了几段 */
   prune(kind: string, before: string): Promise<number>;
+  /** 删掉一个分段;原来有返回 true */
+  remove(kind: string, part: string): Promise<boolean>;
 }
 
 export interface FileMeta { key: string; size: number; updatedAt: number }
@@ -270,6 +272,12 @@ function fileStore(dataRoot: string): UserStore {
       let n = 0;
       for (const part of await streams.parts(kind)) if (part < before) { fs.rmSync(partFile(kind, part), { force: true }); n++; }
       return n;
+    },
+    async remove(kind, part) {
+      const file = partFile(kind, part);
+      if (!fs.existsSync(file)) return false;
+      fs.rmSync(file, { force: true });
+      return true;
     },
   };
 

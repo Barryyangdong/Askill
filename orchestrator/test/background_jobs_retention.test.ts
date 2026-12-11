@@ -22,7 +22,7 @@ test("保留策略默认 30 天 / 200 条,可用环境变量调整", () => {
   assert.deepEqual(jobRetention({ VRA_JOB_RETENTION_DAYS: "7", VRA_JOB_RETENTION_MAX: "10" }), { maxAgeDays: 7, maxFinished: 10 });
 });
 
-test("启动时清理过期的已结束任务记录与事件文件;条数超限时删最旧的;运行中断的不受影响", () => {
+test("启动时清理过期的已结束任务记录与事件文件;条数超限时删最旧的;运行中断的不受影响", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "askill-jobs-ret-"));
   const dir = path.join(root, "background-jobs");
   fs.mkdirSync(dir, { recursive: true });
@@ -32,13 +32,14 @@ test("启动时清理过期的已结束任务记录与事件文件;条数超限�
   const interrupted = seed(dir, 6, "running", 90);
   const jobs = new BackgroundJobs(root, { retention: { maxAgeDays: 30, maxFinished: 3 }, now: () => NOW });
   try {
-    const ids = jobs.list().map((j) => j.id);
+    await jobs.prune();
+    const ids = (await jobs.list()).map((j) => j.id);
     assert.ok(!ids.includes(old) && !ids.includes(oldFailed));
     for (const f of [old, oldFailed]) {
       assert.equal(fs.existsSync(path.join(dir, `${f}.json`)), false);
       assert.equal(fs.existsSync(path.join(dir, `${f}.events.jsonl`)), false);
     }
-    // 服务重启时中断的任务被标成 failed、更新时间是此刻:保留
+    // 没有进程占着的「运行中」被标成 failed、更新时间是此刻:保留
     assert.ok(ids.includes(interrupted));
     // 留 3 条:中断的 + 最近两条;最旧的那条 recent 被按条数删掉
     assert.equal(ids.length, 3);
@@ -53,12 +54,12 @@ test("任务结束时也会顺手清理,运行中的任务不会被删", async (
   try {
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
-    const a = jobs.start("a", "A", async () => {});
-    const running = jobs.start("r", "R", async () => { await gate; });
-    await new Promise((r) => setTimeout(r, 20));
-    const b = jobs.start("b", "B", async () => {});
-    await new Promise((r) => setTimeout(r, 20));
-    const ids = jobs.list().map((j) => j.id);
+    const a = await jobs.start("a", "A", async () => {});
+    const running = await jobs.start("r", "R", async () => { await gate; });
+    await new Promise((r) => setTimeout(r, 30));
+    const b = await jobs.start("b", "B", async () => {});
+    await new Promise((r) => setTimeout(r, 30));
+    const ids = (await jobs.list()).map((j) => j.id);
     assert.ok(ids.includes(running), "运行中的不删");
     assert.ok(ids.includes(b));
     assert.ok(!ids.includes(a), "超出条数的最旧已结束任务被删");

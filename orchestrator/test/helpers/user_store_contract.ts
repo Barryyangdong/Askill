@@ -75,6 +75,8 @@ export async function userStoreContract(make: () => Promise<UserStore>, other?: 
   assert.deepEqual(await s.streams.parts("contract-log"), ["2026-01-01", "2026-01-02", "2026-01-03", "chain"]);
   assert.equal(await s.streams.prune("contract-log", "2026-01-03"), 2);
   assert.deepEqual(await s.streams.parts("contract-log"), ["2026-01-03", "chain"]);
+  assert.deepEqual([await s.streams.remove("contract-log", "chain"), await s.streams.remove("contract-log", "chain")], [true, false]);
+  assert.deepEqual([await s.streams.parts("contract-log"), await s.streams.read("contract-log", "chain")], [["2026-01-03"], []]);
 
   // 文件
   assert.equal(await s.files.get("up/a.bin"), null);

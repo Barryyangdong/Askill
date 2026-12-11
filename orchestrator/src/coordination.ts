@@ -21,6 +21,8 @@ export interface Coordination {
   held(name: string): Promise<boolean>;
   /** 留一个标记;`ttlMs` 到了自动消失(默认实现不支持有效期,靠调用方清) */
   setFlag(name: string, value?: string, ttlMs?: number): Promise<void>;
+  /** 只在还没有这个标记时留下;留成了返回 true(几方同时来只有一方成) */
+  setFlagIfAbsent(name: string, value?: string, ttlMs?: number): Promise<boolean>;
   getFlag(name: string): Promise<string | null>;
   clearFlag(name: string): Promise<void>;
 }
@@ -58,6 +60,11 @@ function fileCoordination(scope: string): Coordination {
     async setFlag(name, value = "1") {
       fs.mkdirSync(path.dirname(flag(name)), { recursive: true });
       fs.writeFileSync(flag(name), value, { mode: 0o600 });
+    },
+    async setFlagIfAbsent(name, value = "1") {
+      fs.mkdirSync(path.dirname(flag(name)), { recursive: true });
+      try { fs.writeFileSync(flag(name), value, { mode: 0o600, flag: "wx" }); return true; }
+      catch (e) { if ((e as NodeJS.ErrnoException).code === "EEXIST") return false; throw e; }
     },
     async getFlag(name) {
       try { return fs.readFileSync(flag(name), "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return null; throw e; }

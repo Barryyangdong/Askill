@@ -48,6 +48,14 @@ export async function coordinationContract(make: () => Promise<[Coordination, Co
   await b.clearFlag("jobs/x/cancel");
   assert.equal(await a.getFlag("jobs/x/cancel"), null);
 
+  // 只留一次:几方同时来只有一方成
+  const won = await Promise.all([a.setFlagIfAbsent("jobs/x/decision", "甲"), b.setFlagIfAbsent("jobs/x/decision", "乙"), a.setFlagIfAbsent("jobs/x/decision", "丙")]);
+  assert.equal(won.filter(Boolean).length, 1);
+  assert.equal(await b.getFlag("jobs/x/decision"), ["甲", "乙", "丙"][won.indexOf(true)]);
+  await a.clearFlag("jobs/x/decision");
+  assert.equal(await b.setFlagIfAbsent("jobs/x/decision"), true);
+  await b.clearFlag("jobs/x/decision");
+
   for (const bad of ["", "../x", "a//b", "/abs", "a/b/c/d/e", "有空 格"]) await assert.rejects(a.tryHold(bad));
 
   if (other) {

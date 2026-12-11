@@ -30,19 +30,19 @@ export function preferenceRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
 }
 
 export function jobRoutes(app: Hono<ApiEnv>, { ctx, jobs }: RouteDeps): void {
-  on(app, "GET", "/background-jobs", (c) => reply(c, 200, jobs.list()));
-  on(app, "GET", "/background-jobs/:id", (c) => {
-    const job = jobs.get(c.var.parts[1]!, Math.max(0, Number(queryOf(c).after) || 0));
+  on(app, "GET", "/background-jobs", async (c) => reply(c, 200, await jobs.list()));
+  on(app, "GET", "/background-jobs/:id", async (c) => {
+    const job = await jobs.get(c.var.parts[1]!, Math.max(0, Number(queryOf(c).after) || 0));
     return reply(c, job ? 200 : 404, job ?? { error: "任务不存在" });
   });
-  on(app, "POST", "/background-jobs/:id/cancel/*", (c) => reply(c, 200, { requested: jobs.cancel(c.var.parts[1]!) }));
+  on(app, "POST", "/background-jobs/:id/cancel/*", async (c) => reply(c, 200, { requested: await jobs.cancel(c.var.parts[1]!) }));
   on(app, "POST", "/background-jobs",
     jsonBody({ schema: BackgroundJobStartRequest, invalid: (c) => reply(c, 400, { error: "任务参数无效" }) }),
-    (c) => {
+    async (c) => {
       const b = bodyOf(c, BackgroundJobStartRequest);
       const symbol = String(b.symbol);
       const previous = previousOf(b.previous);
-      const id = jobs.start(`debate:${symbol}`, symbol, (signal, emit) => debateBackground(ctx, { symbol, depth: String(b.depth ?? "2"), previous, llm: b.llm, executionMode: b.executionMode }, signal, emit, id));
+      const id = await jobs.start(`debate:${symbol}`, symbol, (signal, emit) => debateBackground(ctx, { symbol, depth: String(b.depth ?? "2"), previous, llm: b.llm, executionMode: b.executionMode }, signal, emit, id));
       return reply(c, 202, { id });
     });
 }

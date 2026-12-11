@@ -46,12 +46,12 @@ export function toolRoutes(app: Hono<ApiEnv>, { ctx, jobs }: RouteDeps): void {
   on(app, "GET", "/guided-progress/:session/:turn", async (c) => reply(c, 200, await progressOf(ctx.dataRoot, c.var.parts[1]!, c.var.parts[2]!)));
   on(app, "POST", "/guided-tool/:name", abortable(), jsonBody(), async (c) =>
     reply(c, 200, await guidedToolTurn(ctx, c.var.parts[1]!, c.var.body as never, c.var.signal)));
-  on(app, "POST", "/guided-job/:name", jsonBody(), (c) => {
+  on(app, "POST", "/guided-job/:name", jsonBody(), async (c) => {
     const b = c.var.body, name = c.var.parts[1]!;
     const spec = Object.hasOwn(currentPlugin().tools ?? {}, name) ? currentPlugin().tools?.[name] : undefined;
     if (!spec?.archive) return reply(c, 400, { error: "此工具不支持后台任务" });
     if (!GuidedJobMessage.safeParse(b.message).success) return reply(c, 400, { error: "消息内容无效" });
-    const id: string = startGuidedJob(jobs, name, String(b.session ?? ""), String(b.turn ?? ""), spec.label,
+    const id: string = await startGuidedJob(jobs, name, String(b.session ?? ""), String(b.turn ?? ""), spec.label,
       (signal, phase, output) => guidedToolTurn(ctx, name, b, signal, phase, output),
       async (reply, marker) => {
         const p = spec.archive!;

@@ -280,7 +280,7 @@ test("两个进程：别的进程在写同一篇时不重复调 AI，等它写�
   setCoordinationBackend(() => ({
     tryHold: async (name) => (mine(name) && otherBusy ? null : async () => {}),
     held: async (name) => mine(name) && otherBusy,
-    setFlag: async () => {}, getFlag: async () => null, clearFlag: async () => {},
+    setFlag: async () => {}, setFlagIfAbsent: async () => true, getFlag: async () => null, clearFlag: async () => {},
   }));
   t.after(() => { setCoordinationBackend(null); aiOnceLimits.pollMs = savedPoll; });
   let calls = 0;
