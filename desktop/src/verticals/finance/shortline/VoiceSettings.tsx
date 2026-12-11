@@ -56,6 +56,8 @@ export interface VoiceSettingsViewProps {
   openAction?: { label: string; onClick: () => void } | null;
   log: VoiceItem[];
   blocked?: string | null;
+  /** 试播在等开源音色合成时的说明 */
+  testing?: string | null;
   /** 异动按几分钟窗口判（后端口径，只用来写说明） */
   windowMin?: number;
   onChange: (patch: Partial<Omit<VoiceSettings, "rules">>) => void;
@@ -64,7 +66,7 @@ export interface VoiceSettingsViewProps {
   onTest: () => void;
 }
 
-export function VoiceSettingsView({ settings, supported, voices, openVoices = [], openNote = null, openAction = null, log, blocked, windowMin = 3, onChange, onRule, onTest }: VoiceSettingsViewProps) {
+export function VoiceSettingsView({ settings, supported, voices, openVoices = [], openNote = null, openAction = null, log, blocked, testing = null, windowMin = 3, onChange, onRule, onTest }: VoiceSettingsViewProps) {
   const off = !supported;
   const known = openVoices.some(v => v.id === settings.voice) || voices.some(v => v.id === settings.voice);
   const openPicked = isOpenVoice(settings.voice) && openVoices.some(v => v.id === settings.voice);
@@ -89,6 +91,7 @@ export function VoiceSettingsView({ settings, supported, voices, openVoices = []
           </select>
         </label>
         <Button size="sm" disabled={off} onClick={onTest}>试播</Button>
+        {testing && !off && <span role="status" className="text-caption text-3">{testing}</span>}
         {!off && voices.length === 0 && openVoices.length === 0 && <span className="text-3">没列出中文音色，用浏览器默认的</span>}
       </div>
       {!off && openPicked && <div className="flex flex-wrap items-center gap-2 text-3">
@@ -155,7 +158,7 @@ export function VoiceSettingsView({ settings, supported, voices, openVoices = []
 }
 
 export function VoiceSettingsBlock({ windowMin }: { windowMin?: number }) {
-  const { settings, log, blocked, update, updateRule } = useVoiceStore();
+  const { settings, log, blocked, testing, update, updateRule } = useVoiceStore();
   const voices = useChineseVoices();
   const tts = useVoiceTts();
   const openVoices = openVoicesOf(tts.status);
@@ -171,5 +174,5 @@ export function VoiceSettingsBlock({ windowMin }: { windowMin?: number }) {
   const openAction = state === "missing" ? { label: "下载模型", onClick: () => { void prepareVoiceTts(); } }
     : state === "failed" ? { label: "重新下载", onClick: () => { void prepareVoiceTts(); } } : null;
   return <VoiceSettingsView settings={settings} supported={voiceSupported()} voices={voices} openVoices={openVoices} openNote={voiceTtsProgressText(tts)} openAction={openAction}
-    log={log} blocked={blocked} windowMin={windowMin} onChange={onChange} onRule={updateRule} onTest={testVoice} />;
+    log={log} blocked={blocked} testing={testing} windowMin={windowMin} onChange={onChange} onRule={updateRule} onTest={testVoice} />;
 }
