@@ -6,13 +6,20 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
+import os from "node:os";
 import { openAssistantBridge, type AssistantTool } from "../src/assistant_bridge.ts";
 import { assistantTurn } from "../src/assistant_turn.ts";
 import { assistantTools, confirmChatResearch, serviceContext, type ResearchProposal, type startResearch } from "../src/service.ts";
+import { runtimeSourceFingerprint } from "../src/runtime_provider.ts";
 import "../src/finance/register.ts";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const schema = z.object({ text: z.string().max(100) }).strict();
+const tmpRoot = (t: { after: (fn: () => void) => void }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "askill-assistant-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
 
 test("bridge validates auth, origin, schema and tool names before side effects", async () => {
   let calls = 0;
@@ -88,7 +95,7 @@ test("fetch envelopes and nested calculations report failures without hiding par
   } finally { await bridge.close(); }
 });
 
-test("assistant retains bounded same-source history, isolates changed provider and hands the product tools to chatSend", async () => {
+test("assistant retains bounded same-source history, isolates changed provider and hands the product tools to chatSend", async (t) => {
   let n = 0;
   const tools: AssistantTool[] = [];
   const complete: Parameters<typeof assistantTurn>[2] = async (opts, req) => {
@@ -101,19 +108,19 @@ test("assistant retains bounded same-source history, isolates changed provider a
     if (n === 3) assert.doesNotMatch(opts.contextText!, /第一句/);
     return { session: req.session!, reply: "已回答", redacted: 0, duration_ms: 1 };
   };
-  const opts = { repoRoot: repo, dataRoot: "/test-assistant", tools, sourceKey: "a" };
+  const opts = { repoRoot: repo, dataRoot: tmpRoot(t), tools, sourceKey: "a" };
   await assistantTurn(opts, { session: "history", message: "第一句" }, complete);
   await assistantTurn(opts, { session: "history", message: "第二句" }, complete);
   await assistantTurn({ ...opts, sourceKey: "b" }, { session: "history", message: "第三句" }, complete);
 });
 
-test("手打上限只管问题：页面数据多也能问，历史只记问题（每日复盘一点就报「消息须为 1–4000 字符」）", async () => {
+test("手打上限只管问题：页面数据多也能问，历史只记问题（每日复盘一点就报「消息须为 1–4000 字符」）", async (t) => {
   const seen: { message: string; maxMessage?: number; contextText?: string }[] = [];
   const complete: Parameters<typeof assistantTurn>[2] = async (opts, req) => {
     seen.push({ message: req.message, maxMessage: opts.maxMessage, contextText: opts.contextText });
     return { session: req.session!, reply: "已回答", redacted: 0, duration_ms: 1 };
   };
-  const opts = { repoRoot: repo, dataRoot: "/test-assistant-page", tools: [] as AssistantTool[], sourceKey: "a" };
+  const opts = { repoRoot: repo, dataRoot: tmpRoot(t), tools: [] as AssistantTool[], sourceKey: "a" };
   const page = `【当前页面的数据】\n${"甲".repeat(9000)}`;
   await assistantTurn(opts, { session: "page", message: `${page}\n\n【问题】\n做一次复盘` }, complete);
   assert.equal(seen[0]!.message.length > 9000, true, "整条连同页面数据交给模型");
@@ -138,8 +145,8 @@ test("tool catalog opens web, data, compute and task tools without accepting pro
   assert.equal(start.schema.safeParse({ symbol: "300308", llm: { provider: "other" } }).success, false);
 });
 
-test("research requires a one-use UI confirmation and remains bound to the selected model and data root", async () => {
-  const ctx = serviceContext({ repoRoot: repo });
+test("research requires a one-use UI confirmation and remains bound to the selected model and data root", async (t) => {
+  const ctx = { ...serviceContext({ repoRoot: repo }), dataRoot: tmpRoot(t) };
   const llm = { provider: "cli-claude" };
   const proposals: ResearchProposal[] = [];
   const tool = assistantTools(ctx, llm, proposals).find((t) => t.name === "start_research")!;
@@ -149,7 +156,7 @@ test("research requires a one-use UI confirmation and remains bound to the selec
   const proposal = proposals[0];
   let calls = 0;
   const start = (async (_ctx, request) => { calls++; assert.deepEqual(request.llm, llm); assert.equal(request.overwrite, undefined); return { run_id: "confirmed" }; }) as typeof startResearch;
-  await assert.rejects(() => confirmChatResearch({ ...ctx, dataRoot: ctx.dataRoot + "-other" }, { id: proposal.id, llm }, start));
+  await assert.rejects(() => confirmChatResearch({ ...ctx, dataRoot: tmpRoot(t) }, { id: proposal.id, llm }, start));
   await assert.rejects(() => confirmChatResearch(ctx, { id: proposal.id, llm: { provider: "cli-codex" } }, start));
   await assert.rejects(() => confirmChatResearch(ctx, { id: proposal.id, llm, executionMode: "direct" }, start));
   assert.equal(calls, 0);
@@ -157,4 +164,52 @@ test("research requires a one-use UI confirmation and remains bound to the selec
   assert.equal(calls, 1);
   await assert.rejects(() => confirmChatResearch(ctx, { id: proposal.id, llm }, start));
   assert.equal(calls, 1);
+});
+
+test("Agent 对话历史存在共享存储里:另一个进程接得上;同一会话两边同时问只有一个能进", async (t) => {
+  const root = tmpRoot(t);
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  const seen: string[] = [];
+  const complete: Parameters<typeof assistantTurn>[2] = async (opts, req) => {
+    seen.push(opts.contextText ?? "");
+    if (req.message === "慢问题") await blocked;
+    return { session: req.session!, reply: `答:${req.message}`, redacted: 0, duration_ms: 1 };
+  };
+  const opts = { repoRoot: repo, dataRoot: root, tools: [] as AssistantTool[], sourceKey: "a" };
+  await assistantTurn(opts, { session: "xproc", message: "第一句" }, complete);
+  // 历史只在数据存储里:进程内没有缓存,另一个进程按同样的数据目录就能接上
+  assert.equal(fs.readdirSync(path.join(root, "sessions", "assistant")).filter((n) => n.endsWith(".json")).length, 1);
+  const slow = assistantTurn(opts, { session: "xproc", message: "慢问题" }, complete);
+  await new Promise((r) => setTimeout(r, 20));
+  await assert.rejects(assistantTurn(opts, { session: "xproc", message: "插一句" }, complete), (e: Error & { code?: string }) => e.code === "chat_busy");
+  release();
+  await slow;
+  await assistantTurn({ ...opts }, { session: "xproc", message: "第三句" }, complete);
+  assert.match(seen.at(-1)!, /第一句[\s\S]*慢问题/);
+  assert.doesNotMatch(seen.at(-1)!, /插一句/);
+});
+
+test("待确认的研究存在共享存储里:另一个进程能确认,两边同时确认只成功一次", async (t) => {
+  const root = tmpRoot(t);
+  const llm = { provider: "cli-claude" };
+  const proposals: ResearchProposal[] = [];
+  const tool = assistantTools({ ...serviceContext({ repoRoot: repo }), dataRoot: root }, llm, proposals).find((x) => x.name === "start_research")!;
+  await tool.run(tool.schema.parse({ symbol: "300308" }) as never, new AbortController().signal);
+  // 来源指纹含密钥派生值:落盘的只有加盐哈希
+  const stored = fs.readFileSync(path.join(root, "sessions", "proposals.json"), "utf8");
+  assert.ok(stored.includes(proposals[0]!.id));
+  assert.ok(!stored.includes(await runtimeSourceFingerprint(repo, root, llm)));
+  let calls = 0;
+  const start = (async () => { calls++; return { run_id: "confirmed" }; }) as unknown as typeof startResearch;
+  // 「另一个进程」:新建的服务上下文,只靠数据目录找到提案
+  const ctx2 = { ...serviceContext({ repoRoot: repo }), dataRoot: root };
+  const results = await Promise.allSettled([
+    confirmChatResearch(ctx2, { id: proposals[0]!.id, llm, executionMode: "agent" }, start),
+    confirmChatResearch(ctx2, { id: proposals[0]!.id, llm, executionMode: "agent" }, start),
+  ]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  assert.equal(calls, 1, "只启动一个任务");
+  const failed = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+  assert.equal((failed.reason as { code?: string }).code, "confirmation_expired");
 });

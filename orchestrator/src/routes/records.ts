@@ -1,10 +1,12 @@
 /** 定时提醒、垂类视图、用户自有台账与防篡改登记簿 */
 import type { Hono } from "hono";
 import { notifyAction, notifyOverview } from "../notify.ts";
-import { runView, runViewAction, viewActionBodyLimit, viewStamp, viewStreamable, viewWatch } from "../views.ts";
+import { runView, runViewAction, viewActionBodyLimit, viewPrepared, viewStreamable, viewWatch } from "../views.ts";
+import { viewStreamHub } from "../view_stream_hub.ts";
+import { SECURITY_HEADERS } from "../http/respond.ts";
 import { assertGenericLedgerWrite, auditCheckHead, auditRegister, auditVerify, ledgerKinds, ledgerLabels, ledgerList, ledgerRemove, ledgerSnapshot, ledgerUpsert } from "../service.ts";
 import { isRemoteRequest } from "../request_origin.ts";
-import { abortable, handled, jsonBody, on, queryOf, reply, type ApiEnv, type Step } from "../http/router.ts";
+import { abortable, handled, jsonBody, on, queryOf, reply, type ApiContext, type ApiEnv, type Step } from "../http/router.ts";
 import type { RouteDeps } from "./deps.ts";
 
 export function notifyRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
@@ -16,8 +18,25 @@ export function notifyRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
 }
 
 const STREAM_MAX_IDS = 8;
-const STREAM_CHECK_MS = 1_000;
-const STREAM_PING_MS = 25_000;
+
+/** If-None-Match 里有没有这个 ETag(弱比较,`*` 也算) */
+function etagMatches(header: string | string[] | undefined, tag: string): boolean {
+  const raw = Array.isArray(header) ? header.join(",") : header;
+  if (!raw) return false;
+  const bare = (t: string) => t.trim().replace(/^W\//, "");
+  return raw.split(",").some((t) => t.trim() === "*" || bare(t) === bare(tag));
+}
+
+/** 带 ETag 回现成结果:一致回 304 不带正文。只许浏览器自己留、每次先问(不给共享缓存) */
+function sendTagged(c: ApiContext, etag: string, body: unknown): Response {
+  const res = c.env.outgoing, tag = `"${etag}"`;
+  const headers = { ...SECURITY_HEADERS, "Cache-Control": "private, no-cache", ETag: tag };
+  if (etagMatches(c.env.incoming.headers["if-none-match"], tag)) { res.writeHead(304, headers); res.end(); return handled(); }
+  const data = JSON.stringify(body);
+  res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(data), ...headers });
+  res.end(data);
+  return handled();
+}
 
 export function viewRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
   // 比赛浏览器和定时同步只许本机管(任何方法、任何子路径)
@@ -27,8 +46,16 @@ export function viewRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
     }
     await next();
   });
-  on(app, "GET", "/view/:name", abortable(), async (c) => reply(c, 200, await runView(ctx, c.var.parts[1]!, queryOf(c), c.var.signal)));
-  // 变更通知(Server-Sent Events):页面订阅几个视图,内容一变就收到 {id, stamp},再去取那一屏(只推通知、不推内容)
+  // 内容完全由指纹决定的视图(见 ViewDef.prepared)带 ETag,没变回 304;其余照常跑
+  on(app, "GET", "/view/:name", abortable(), async (c) => {
+    const name = c.var.parts[1]!, query = queryOf(c);
+    const hit = await viewPrepared(ctx, name, query);
+    if (hit) return sendTagged(c, hit.etag, hit.body);
+    return reply(c, 200, await runView(ctx, name, query, c.var.signal));
+  });
+  // 变更通知(Server-Sent Events):页面订阅几个视图,内容一变就收到 {id, stamp},再去取那一屏(只推通知、不推内容)。
+  // 本进程所有连接共用一个 hub(view_stream_hub.ts):每拍每个视图只算一次指纹
+  const hub = viewStreamHub(ctx);
   on(app, "GET", "/view-stream", (c) => {
     const ids = [...new Set((queryOf(c).ids ?? "").split(",").filter(Boolean))];
     if (!ids.length || ids.length > STREAM_MAX_IDS || !ids.every(viewStreamable)) {
@@ -38,22 +65,18 @@ export function viewRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
     res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no", connection: "keep-alive" });
     // 带参数的那几份:告诉视图有人在看(比如后台开始盯着这只),断开时收尾
     const unwatch = ids.map((id) => viewWatch(ctx, id));
-    const last = new Map(ids.map((id) => [id, viewStamp(ctx, id)] as const));
+    // 代理和浏览器空闲太久会掐断连接:hub 隔一会儿写一行注释
+    const member = hub.join(ids, {
+      send: (id, stamp) => { res.write(`data: ${JSON.stringify({ id, stamp })}\n\n`); },
+      ping: () => { res.write(": ping\n\n"); },
+    });
     // 先告诉页面哪些此刻推得了(null 的照常轮询);断线后浏览器 3 秒自动重连
-    res.write(`retry: 3000\nevent: ready\ndata: ${JSON.stringify(Object.fromEntries(last))}\n\n`);
-    const check = setInterval(() => {
-      for (const id of ids) {
-        const stamp = viewStamp(ctx, id);
-        if (stamp === last.get(id)) continue;
-        last.set(id, stamp);
-        res.write(`data: ${JSON.stringify({ id, stamp })}\n\n`);
-      }
-    }, STREAM_CHECK_MS);
-    // 代理和浏览器空闲太久会掐断连接:隔一会儿写一行注释
-    const ping = setInterval(() => res.write(": ping\n\n"), STREAM_PING_MS);
+    res.write(`retry: 3000\nevent: ready\ndata: ${JSON.stringify(member.initial)}\n\n`);
     let stopped = false;
-    const stop = () => { if (stopped) return; stopped = true; clearInterval(check); clearInterval(ping); for (const u of unwatch) u(); };
-    req.once("close", stop); res.once("close", stop);
+    const stop = () => { if (stopped) return; stopped = true; member.leave(); for (const u of unwatch) u(); };
+    /** 关掉这条连接(收尾同断开;网站版的每人连接数上限挤掉旧连接也调它) */
+    const closeThis = () => { stop(); if (!res.writableEnded) res.end(); };
+    req.once("close", stop); res.once("close", stop); res.once("error", closeThis);
     return handled();
   });
   on(app, "POST", "/view/:name", jsonBody({ limit: (c) => viewActionBodyLimit(c.var.parts[1]!) }), abortable(), async (c) =>

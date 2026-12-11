@@ -211,7 +211,7 @@ test("链路:本周两天 + 上周三天;各段只看自己的证据;题材只�
     const started = await startWeeklyReview(ctx, { date: "2026-10-10", ai: "Claude 订阅" }, sig(), NOW, turn);
     assert.equal(started.date, "2026-10-09", "周六写的:算到这周最后一个交易日");
     await assert.rejects(startWeeklyReview(ctx, { date: "2026-10-08" }, sig(), NOW, turn), (e: unknown) => e instanceof ServiceError && e.code === "review_busy" && /2026-10-05 起这一周的周报/.test(e.message));
-    assert.throws(() => cancelReview(ctx, started.id), (e: unknown) => e instanceof ServiceError && e.code === "not_found", "日复盘那边停不掉周报");
+    await assert.rejects(cancelReview(ctx, started.id), (e: unknown) => e instanceof ServiceError && e.code === "not_found", "日复盘那边停不掉周报");
     const r = await reviewFinished(started.id);
     assert.equal(r.outcome, "completed");
     assert.deepEqual(r.stages.map((s) => `${s.id}:${s.status}`), ["trend:done", "themes:done", "verify:done", "summary:done"]);

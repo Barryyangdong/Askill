@@ -267,3 +267,44 @@ test("换一个存储：手记各版本进新存储，读取一致，原数据�
   assert.deepEqual(saved.map((v: { id: string }) => v.id), [first.entry.id, second.entry.id]);
   assert.deepEqual(filesUnder(ctx.dataRoot).filter(f => f.startsWith("mentor-")), []);
 });
+
+test("两个进程：别的进程在写同一篇时不重复调 AI，等它写完读它那篇；它没写成就自己写", async t => {
+  const ctx = setup(t), date = "2026-11-30";
+  const { setCoordinationBackend } = await import("../src/coordination.ts");
+  const { aiOnceLimits } = await import("../src/finance/mentor_once.ts");
+  const savedPoll = aiOnceLimits.pollMs;
+  aiOnceLimits.pollMs = 5;
+  // 「别的进程」占着同一篇手记的占位
+  let otherBusy = true;
+  const mine = (name: string) => name.startsWith("mentor/journal/");
+  setCoordinationBackend(() => ({
+    tryHold: async (name) => (mine(name) && otherBusy ? null : async () => {}),
+    held: async (name) => mine(name) && otherBusy,
+    setFlag: async () => {}, getFlag: async () => null, clearFlag: async () => {},
+  }));
+  t.after(() => { setCoordinationBackend(null); aiOnceLimits.pollMs = savedPoll; });
+  let calls = 0;
+  const run: typeof lightChatTurn = async (opts, req) => { calls++; return answer(draft())(opts, req); };
+  const deps: JournalDeps = { run, readFrames: frames([closeFrame(date)]), fetch: sources(date), series: series([]), now };
+
+  const waiting = writeMentorJournal(ctx, "tuixue", { date, llm }, deps);
+  await new Promise(r => setTimeout(r, 30));
+  const file = path.join(ctx.dataRoot, "mentor-journal", "tuixue", date + ".json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const theirs = { id: "other-process", mentorId: "tuixue", date, slot: "收盘", asOf: closeFrame(date).asOf, frameId: closeFrame(date).id,
+    generatedAt: new Date().toISOString(), reading: draft(), unverified: [], gaps: [], edition: "persona-1" };
+  fs.writeFileSync(file, JSON.stringify([theirs]));
+  otherBusy = false;
+  const got = await waiting;
+  assert.equal(calls, 0, "别的进程写成了就不再调 AI");
+  assert.equal(got.entry.id, "other-process");
+  assert.equal(got.versions, 1);
+
+  otherBusy = true;
+  const again = writeMentorJournal(ctx, "tuixue", { date, llm }, deps);
+  await new Promise(r => setTimeout(r, 30));
+  otherBusy = false;
+  const own = await again;
+  assert.equal(calls, 1, "别的进程没写成:自己写");
+  assert.equal(own.versions, 2);
+});

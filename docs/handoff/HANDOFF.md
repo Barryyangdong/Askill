@@ -46,7 +46,7 @@
 - 用户盯盘「昨日梯队没取到」：东财 2026-12-07 涨停池把 000521 回了两行，昨日梯队按「名单有重复」整份拒收。去重放在所有池子共用的 `eastmoney._em_zt_api`（同代码留最后封板时间晚的那行），涨停家数也不会多算。
 
 ## 2026-12-09 盯盘打开就有数（分支 perf/instant-watch，从网站版搬来）
-- 后台进程的 `finance-watch-warm`（`orchestrator/src/finance/shortline/watch_warm.ts`）不管页面开没开，按节拍算好盘中面板和题材面板写进 `.local/shortline/watch-views/`，API 进程的盯盘请求直接回文件；重启后第一轮不拿「正在取」盖掉上次读数。只在双进程形态（`scripts/start`）里起，单进程照旧由页面带动。
+- 后台进程的 `finance-watch-warm`（`orchestrator/src/finance/shortline/watch_warm.ts`）不管页面开没开，按节拍算好盘中面板和题材面板写进 `.local/snapshots/watch/`（经 `src/snapshots.ts` 发布），API 进程的盯盘请求直接回文件；重启后第一轮不拿「正在取」盖掉上次读数。只在双进程形态（`scripts/start`）里起，单进程照旧由页面带动。
 - 常驻取数进程一起来就备好一个（`pyworker.ts` 的 `keepWarm`），重启后第一个请求不等 Python 启动。
 - 浏览器记住当天上一次看到的盯盘读数（`lib/query/lastSeen.ts`，不存持仓自选），打开先摆出来再换新；`GET /view-stream`（SSE）读数一变推通知，页面马上取，轮询退成 60 秒兜底（`lib/viewStream.ts`）。
 

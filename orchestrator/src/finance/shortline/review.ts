@@ -22,6 +22,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { auditNumbers } from "../../arithmetic.ts";
 import { ChatError } from "../../chat.ts";
+import { coordination, type Coordination, type Release } from "../../coordination.ts";
 import type { LedgerRecord } from "../../ledger.ts";
 import { localClock } from "../../notify.ts";
 import { claimTokens } from "../../number_fidelity.ts";
@@ -34,6 +35,7 @@ import { scaledOfEvidence, scaledOfText, shortlineClaims, strictBound, type Scal
 import { promptRefsWithPrefix, renderPrompt } from "../../prompt_catalog.ts";
 import { CITED_MAX, LEGACY_REVIEW_SECTIONS, MAX_CONDITIONS, REVIEW_SECTIONS, SECTION_TEXT_MAX, type ReviewSectionId } from "./review_defs.ts";
 import { DIRECTIONS, DIRECTION_LABELS, VERIFY_METRICS, type Direction } from "./verify_metrics.ts";
+import { declareDocKind, userStore } from "../../user_store.ts";
 
 export const LEDGER_KIND = "shortline_review";
 /** 一段资料包的上限:太长会把角色指令挤掉;超了截断并在缺口里说 */
@@ -42,8 +44,18 @@ export const MAX_DOSSIER = 20000;
 const MAX_RUNNING = 2;
 /** 全站所有使用者合计同时在跑的上限 */
 const MAX_RUNNING_TOTAL = 6;
-/** 跑完的复盘在内存里留多久(页面靠它拿到最后的结果和报错;存下来的版本在台账里) */
+/** 跑完的稿留多久(页面靠它拿到最后的结果和报错;存下来的版本在台账里) */
 const KEEP_FINISHED_MS = 30 * 60 * 1000;
+/**
+ * 正在写 / 刚写完的稿:一份一个文档 `<数据目录>/review-runs/<编号>.json`(进度、正文、报错),几个服务进程都查得到。
+ * 资料包和取消开关只在写它的那个进程里。
+ */
+const RUN_KIND = "review-run";
+declareDocKind(RUN_KIND, { dir: "review-runs" });
+/** 进度落盘至多这么久一次(跑完必落) */
+const PERSIST_MS = 400;
+/** 写它的进程多久看一次取消标记(测试可调小) */
+export const reviewLimits = { cancelCheckMs: 300 };
 const MAX_NOTE = 300;
 const FETCH_CONCURRENCY = 3;
 
@@ -467,7 +479,11 @@ export interface Session extends Omit<ReviewRun, "outcome"> {
   abort: AbortController;
   finishedAt: number | null;
   finished: Promise<void>;
+  /** 进度变了:排一次落盘(节流) */
+  changed: () => void;
 }
+/** 落盘的那份:页面要看的状态 + 归属(哪种稿、哪一组)和写完的时刻 */
+interface StoredRun extends Omit<ReviewRun, "outcome"> { kind: string; group: string; finishedAt: number | null }
 export type TurnFn = (message: string, session: string, signal?: AbortSignal) => Promise<string>;
 
 /** 一种分段 AI 稿(日复盘 / 周报)跟别的不一样的地方;分段跑、核对、存台账共用 */
@@ -490,16 +506,96 @@ export interface RunSpec {
   promptRefs: string[];
 }
 
+/** 本进程里正在写 / 刚写完的(带资料包和取消开关);别的进程写的只在文档里 */
 const sessions = new Map<string, Session>();
-/** 过了 ensureCapacity、还在取资料的开工请求(见 ensureCapacity) */
-const starting = new Map<symbol, { scope: string; kind: string; group: string }>();
 const scopeOf = (ctx: Pick<ServiceContext, "dataRoot">): string => path.resolve(ctx.dataRoot);
+/** 这个使用者的占位与标记 */
+const userCoord = (ctx: Pick<ServiceContext, "dataRoot">): Coordination => coordination(ctx.dataRoot);
+/** 全站共用的占位(全站名额):范围是共用数据根,本机版就是数据目录 */
+const sharedCoord = (ctx: Pick<ServiceContext, "dataRoot">): Coordination => coordination(ctx.dataRoot);
+/** 一份稿从开写占到跑完落盘(别的进程据此判断它是不是真在写) */
+const runHold = (id: string) => `review/run/${id}`;
+/** 同一组(同一天 / 同一周)同时只写一份 */
+const groupHold = (kind: string, group: string) => `review/group/${kind}/${group}`;
+/** 每个使用者同时写的名额(日复盘和周报合计) */
+const SLOT_HOLD = "review/slot";
+/** 全站同时写的名额 */
+const SLOT_ALL_HOLD = "review/slot-all";
+/** 停一份稿的标记:谁都可以放,写它的进程看到就停 */
+const cancelFlag = (id: string) => `review/cancel/${id}`;
+const ORPHANED = "写这份稿的服务进程已中断,没写完";
 
 function sweep(now = Date.now()): void {
   for (const [k, s] of sessions) if (s.finishedAt !== null && now - s.finishedAt > KEEP_FINISHED_MS) sessions.delete(k);
 }
 
-function project(s: Session): ReviewRun {
+function storedOf(s: Session): StoredRun {
+  const { outcome: _outcome, ...state } = project(s);
+  return { ...state, kind: s.spec.kind, group: s.spec.group, finishedAt: s.finishedAt };
+}
+function parseRun(body: string | null | undefined): StoredRun | null {
+  if (!body) return null;
+  try { const r = JSON.parse(body) as StoredRun; return r && typeof r.id === "string" && Array.isArray(r.stages) && typeof r.kind === "string" ? r : null; } catch { return null; }
+}
+const expired = (r: StoredRun, now: number) => r.done && r.finishedAt !== null && now - r.finishedAt > KEEP_FINISHED_MS;
+
+/** 读一份落盘的稿:过期的删掉当没有;标着在写、但没人占着的(那个进程没了)改成失败 */
+async function readRun(ctx: Pick<ServiceContext, "dataRoot">, id: string, now = Date.now()): Promise<StoredRun | null> {
+  const docs = userStore(ctx.dataRoot).docs;
+  let r: StoredRun | null;
+  try { r = parseRun((await docs.get(RUN_KIND, id))?.body); } catch { return null; }
+  if (!r) return null;
+  if (expired(r, now)) { await docs.remove(RUN_KIND, id).catch(() => false); return null; }
+  if (!r.done && !(await userCoord(ctx).held(runHold(id)))) {
+    return docs.update(RUN_KIND, id, (cur) => {
+      const x = parseRun(cur);
+      if (!x || x.done) return { result: x };
+      for (const st of x.stages) if (st.status === "running" || st.status === "pending") { st.status = "failed"; st.error = ORPHANED; }
+      x.done = true;
+      x.finishedAt = Date.now();
+      x.finished_at = x.finished_at ?? new Date().toISOString();
+      return { body: JSON.stringify(x), result: x };
+    });
+  }
+  return r;
+}
+
+/** 这个使用者落盘的全部稿(顺手清掉过期的);本进程里的用内存里那份(比落盘的新) */
+async function allRuns(ctx: Pick<ServiceContext, "dataRoot">): Promise<StoredRun[]> {
+  const scope = scopeOf(ctx);
+  const out: StoredRun[] = [];
+  const now = Date.now();
+  for (const m of await userStore(ctx.dataRoot).docs.list(RUN_KIND)) {
+    const mine = sessions.get(m.id);
+    if (mine && mine.scope === scope) { out.push(storedOf(mine)); continue; }
+    const r = await readRun(ctx, m.id, now);
+    if (r) out.push(r);
+  }
+  return out;
+}
+
+/** 一份稿的落盘:`soon` 节流排一次,`flush` 立刻写(按先后串起来,不会旧的盖新的) */
+function writer(ctx: Pick<ServiceContext, "dataRoot">, s: Session): { soon: () => void; flush: () => Promise<void> } {
+  let last = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let chain: Promise<void> = Promise.resolve();
+  const write = (): Promise<void> => {
+    last = Date.now();
+    const body = JSON.stringify(storedOf(s));
+    chain = chain.catch(() => { /* 上一次没写成,这次照写 */ }).then(async () => { await userStore(ctx.dataRoot).docs.put(RUN_KIND, s.id, body); });
+    return chain;
+  };
+  return {
+    soon: () => {
+      if (timer) return;
+      timer = setTimeout(() => { timer = null; write().catch(() => { /* 下一次再写 */ }); }, Math.max(0, last + PERSIST_MS - Date.now()));
+      timer.unref();
+    },
+    flush: () => { if (timer) { clearTimeout(timer); timer = null; } return write(); },
+  };
+}
+
+function project(s: Omit<ReviewRun, "outcome">): ReviewRun {
   const done = s.stages.filter((x) => x.status === "done").length;
   const outcome: ReviewRun["outcome"] = !s.done ? "running"
     : s.stages.some((x) => x.status === "cancelled") ? "cancelled"
@@ -571,6 +667,7 @@ async function runStage(s: Session, st: StageState, turn: TurnFn): Promise<void>
     return;
   }
   st.status = "running";
+  s.changed();
   const signal = s.abort.signal;
   try {
     const message = s.spec.message(s, st);
@@ -652,6 +749,7 @@ async function runAll(ctx: ServiceContext, s: Session, turn: TurnFn, now: () => 
     if (st.status !== "pending") continue;
     if (s.abort.signal.aborted) { st.status = "cancelled"; st.error = "已停止"; continue; }
     await runStage(s, st, turn);
+    s.changed();
   }
   s.finished_at = now().toISOString();
   // 存完再标完成:页面看到「完成」时 saved_id / save_error 已经有了
@@ -660,24 +758,29 @@ async function runAll(ctx: ServiceContext, s: Session, turn: TurnFn, now: () => 
   s.finishedAt = Date.now();
 }
 
+/** 开工占下的名额:`release` 放回;`adopt` 交给跑起来的那份稿(之后 `release` 不再放,由它跑完时放) */
+export interface Capacity { release: () => Promise<void>; adopt: () => () => Promise<void> }
+
 /**
  * 开工前的检查(同一个数据目录里):同一组(同一天 / 同一周)不能同时写两份;日复盘和周报合起来最多同时跑 MAX_RUNNING 份;
- * 全站合计最多 MAX_RUNNING_TOTAL 份。
+ * 全站合计最多 MAX_RUNNING_TOTAL 份。都是占位,别的服务进程起的也算。
  * `label` 是报错里说的那一组(「2026-10-09 的复盘」「2026-10-05 起这一周的周报」)。
- * 过了检查就先占一个名额(还在取资料、没进 sessions 的也算),返回释放函数:调用方在 launchRun 之后或失败时释放。
+ * 过了检查就先占着(还在取资料的也算):调用方开工成功时交给 launchRun,失败时放回。
  * 🔴 不先占的话,两次几乎同时点开工会都通过检查(取资料要几秒),同一天写出两份、或超过上限。
  */
-export function ensureCapacity(ctx: Pick<ServiceContext, "dataRoot">, kind: string, group: string, label: string): () => void {
+export async function ensureCapacity(ctx: Pick<ServiceContext, "dataRoot">, kind: string, group: string, label: string): Promise<Capacity> {
   sweep();
-  const scope = scopeOf(ctx);
-  const all = [...[...sessions.values()].filter((s) => !s.done).map((s) => ({ scope: s.scope, kind: s.spec.kind, group: s.spec.group })), ...starting.values()];
-  const mine = all.filter((s) => s.scope === scope);
-  if (mine.some((s) => s.kind === kind && s.group === group)) throw new ServiceError("review_busy", `${label}正在写,等它写完或先停掉`);
-  if (mine.length >= MAX_RUNNING) throw new ServiceError("capacity_full", `同时在写的 AI 复盘和周报合计最多 ${MAX_RUNNING} 份,等前面的写完`);
-  if (all.length >= MAX_RUNNING_TOTAL) throw new ServiceError("capacity_full", "现在同时在写 AI 复盘和周报的人太多,稍后再试");
-  const key = Symbol(label);
-  starting.set(key, { scope, kind, group });
-  return () => { starting.delete(key); };
+  const held: Release[] = [];
+  const giveBack = async () => { await Promise.allSettled(held.splice(0).map((r) => r())); };
+  const take = async (r: Release | null, err: () => ServiceError) => { if (!r) { await giveBack(); throw err(); } held.push(r); };
+  await take(await userCoord(ctx).tryHold(groupHold(kind, group)), () => new ServiceError("review_busy", `${label}正在写,等它写完或先停掉`));
+  await take(await userCoord(ctx).tryHold(SLOT_HOLD, { limit: MAX_RUNNING }), () => new ServiceError("capacity_full", `同时在写的 AI 复盘和周报合计最多 ${MAX_RUNNING} 份,等前面的写完`));
+  await take(await sharedCoord(ctx).tryHold(SLOT_ALL_HOLD, { limit: MAX_RUNNING_TOTAL }), () => new ServiceError("capacity_full", "现在同时在写 AI 复盘和周报的人太多,稍后再试"));
+  let adopted = false;
+  return {
+    release: async () => { if (!adopted) await giveBack(); },
+    adopt: () => { adopted = true; return giveBack; },
+  };
 }
 
 /** 请求里带的 AI 显示名(剥控制字符、限长) */
@@ -687,7 +790,8 @@ export const aiName = (body: Record<string, unknown>) => typeof body.ai === "str
  * 资料包备好以后:建一次会话,在后台一段段跑,跑完存台账。立即返回当前状态。
  * 资料都没取到的段由调用方标成 skipped 传进来。
  */
-export function launchRun(ctx: ServiceContext, spec: RunSpec, init: { date: string; settled: boolean | null; ai: string; model?: string; stages: StageState[]; gaps: string[]; dossiers: Map<string, Dossier> }, turn: TurnFn, now: Date): ReviewRun {
+export async function launchRun(ctx: ServiceContext, spec: RunSpec, init: { date: string; settled: boolean | null; ai: string; model?: string; stages: StageState[]; gaps: string[]; dossiers: Map<string, Dossier> }, turn: TurnFn, now: Date, cap: Capacity): Promise<ReviewRun> {
+  const giveBack = cap.adopt();
   let resolveFinished!: () => void;
   const s: Session = {
     id: `r${now.getTime().toString(36)}${crypto.randomBytes(4).toString("hex")}`, scope: scopeOf(ctx),
@@ -696,13 +800,33 @@ export function launchRun(ctx: ServiceContext, spec: RunSpec, init: { date: stri
     done: false, saved_id: null, save_error: null,
     spec, abort: new AbortController(), finishedAt: null,
     finished: new Promise<void>((r) => { resolveFinished = r; }),
+    changed: () => { /* 下面换成落盘 */ },
   };
+  const c = userCoord(ctx);
+  const alive = await c.tryHold(runHold(s.id));
+  const w = writer(ctx, s);
+  s.changed = w.soon;
   sessions.set(s.id, s);
+  try { await w.flush(); }
+  catch (e) { sessions.delete(s.id); await Promise.allSettled([alive?.(), giveBack()]); throw e; }
+  // 顺手清掉这个使用者过期的稿
+  await allRuns(ctx).catch(() => []);
+  // 别的进程放的停止标记:看到就停
+  const watch = setInterval(() => {
+    if (s.abort.signal.aborted) return;
+    c.getFlag(cancelFlag(s.id)).then((v) => { if (v !== null) s.abort.abort(); }, () => { /* 下一次再看 */ });
+  }, reviewLimits.cancelCheckMs);
+  watch.unref();
   // 后台跑:请求本身结束不影响它;停要走 action=cancel
   void runAll(ctx, s, turn, () => new Date()).catch((e) => {
     for (const x of s.stages) if (x.status === "running" || x.status === "pending") { x.status = "failed"; x.error = e instanceof Error ? e.message : String(e); }
     s.done = true;
     s.finishedAt = Date.now();
+  }).then(async () => {
+    clearInterval(watch);
+    // 跑完必落;落完才放占位(别的进程看到「没人占着」时文档已经是最终状态)
+    await w.flush().catch(() => { /* 落不下也要放占位 */ });
+    await Promise.allSettled([alive?.(), giveBack(), c.clearFlag(cancelFlag(s.id))]);
   }).finally(resolveFinished);
   return project(s);
 }
@@ -716,15 +840,15 @@ export async function startReview(ctx: ServiceContext, body: Record<string, unkn
   if (!validDate(date)) throw new ServiceError("bad_request", "date 要写成 YYYY-MM-DD");
   const today = localClock(now, SCHEDULE_TZ).day;
   if (date > today) throw new ServiceError("bad_request", `${date} 还没到`);
-  const release = ensureCapacity(ctx, LEDGER_KIND, date, `${date} 的复盘`);
+  const cap = await ensureCapacity(ctx, LEDGER_KIND, date, `${date} 的复盘`);
   try {
-    return await prepareReview(ctx, body, date, today, signal, now, turn);
+    return await prepareReview(ctx, body, date, today, signal, now, cap, turn);
   } finally {
-    release();
+    await cap.release();
   }
 }
 
-async function prepareReview(ctx: ServiceContext, body: Record<string, unknown>, date: string, today: string, signal: AbortSignal, now: Date, turn?: TurnFn): Promise<ReviewRun> {
+async function prepareReview(ctx: ServiceContext, body: Record<string, unknown>, date: string, today: string, signal: AbortSignal, now: Date, cap: Capacity, turn?: TurnFn): Promise<ReviewRun> {
   // 没接 AI 就别白取一遍数
   const agent = turn ? { turn, fingerprint: "", brain: "" } : await agentTurnFor(ctx, body);
   const ai = aiName(body);
@@ -751,26 +875,35 @@ async function prepareReview(ctx: ServiceContext, body: Record<string, unknown>,
   });
   const gaps = [...new Set([...fetched.values()].flatMap((f) => f.gaps))];
   const spec: RunSpec = { kind: LEDGER_KIND, group: date, noun: "复盘", message: messageFor, conditions: true, summarySkip: "前面几段都没写成,不汇总", extra: {}, promptRefs: REVIEW_PROMPT_REFS() };
-  return launchRun(ctx, spec, { date, settled: emotion.settled, ai, ...(agent.brain ? { model: agent.brain } : {}), stages, gaps, dossiers }, agent.turn, now);
+  return await launchRun(ctx, spec, { date, settled: emotion.settled, ai, ...(agent.brain ? { model: agent.brain } : {}), stages, gaps, dossiers }, agent.turn, now, cap);
 }
 
-/** 停一次复盘 / 周报。只认同一个数据目录发起的、这个台账种类的(日复盘页停不掉周报,反过来也一样) */
-export function cancelRun(ctx: Pick<ServiceContext, "dataRoot">, id: string, kind: string, noun: string): ReviewRun {
+/**
+ * 停一次复盘 / 周报。只认同一个数据目录发起的、这个台账种类的(日复盘页停不掉周报,反过来也一样)。
+ * 本进程在写的直接停;别的进程在写的放停止标记,它看到就停(返回时多半还没停下)。
+ */
+export async function cancelRun(ctx: Pick<ServiceContext, "dataRoot">, id: string, kind: string, noun: string): Promise<ReviewRun> {
+  const missing = () => new ServiceError("not_found", `没有这次${noun}(可能已经写完很久、被清掉了)`);
   const s = sessions.get(id);
-  if (!s || s.scope !== scopeOf(ctx) || s.spec.kind !== kind) throw new ServiceError("not_found", `没有这次${noun}(可能已经写完很久、被清掉了)`);
-  if (!s.done) s.abort.abort();
-  return project(s);
+  if (s && s.scope === scopeOf(ctx)) {
+    if (s.spec.kind !== kind) throw missing();
+    if (!s.done) s.abort.abort();
+    return project(s);
+  }
+  const r = await readRun(ctx, id);
+  if (!r || r.kind !== kind) throw missing();
+  if (!r.done) await userCoord(ctx).setFlag(cancelFlag(id), new Date().toISOString());
+  return project(r);
 }
 
-export function cancelReview(ctx: Pick<ServiceContext, "dataRoot">, id: string): ReviewRun {
+export function cancelReview(ctx: Pick<ServiceContext, "dataRoot">, id: string): Promise<ReviewRun> {
   return cancelRun(ctx, id, LEDGER_KIND, "复盘");
 }
 
-/** 内存里这个数据目录某一组正在写 / 刚写完的(新的在前) */
-export function runsOf(ctx: Pick<ServiceContext, "dataRoot">, kind: string, group: string): ReviewRun[] {
+/** 这个数据目录某一组正在写 / 刚写完的(新的在前;别的进程写的也在) */
+export async function runsOf(ctx: Pick<ServiceContext, "dataRoot">, kind: string, group: string): Promise<ReviewRun[]> {
   sweep();
-  const scope = scopeOf(ctx);
-  return [...sessions.values()].filter((s) => s.scope === scope && s.spec.kind === kind && s.spec.group === group).sort((a, b) => b.started_at.localeCompare(a.started_at)).map(project);
+  return (await allRuns(ctx)).filter((r) => r.kind === kind && r.group === group).sort((a, b) => b.started_at.localeCompare(a.started_at)).map(project);
 }
 
 /** 测试用:等后台跑完 */
@@ -781,11 +914,15 @@ export async function reviewFinished(id: string): Promise<ReviewRun> {
   return project(s);
 }
 
-/** 测试用:清空内存里的复盘 */
+/** 测试用:停掉并清空本进程里的复盘 */
 export function resetReviews(): void {
   for (const s of sessions.values()) s.abort.abort();
   sessions.clear();
-  starting.clear();
+}
+
+/** 测试用:忘掉本进程里的复盘但不停(模拟换了一个进程来查、来停) */
+export function forgetLocalReviews(): void {
+  sessions.clear();
 }
 
 // ---------------------------------------------------------------- 视图
@@ -853,7 +990,7 @@ export async function shortlineReview(ctx: ServiceContext, query: Record<string,
     directions: DIRECTIONS.map((k) => ({ key: k, label: DIRECTION_LABELS[k] })),
     versions,
     dates: [...counts].map(([d, count]) => ({ date: d, count })).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30),
-    runs: runsOf(ctx, LEDGER_KIND, date),
+    runs: await runsOf(ctx, LEDGER_KIND, date),
   };
 }
 

@@ -43,7 +43,7 @@ export function toolRoutes(app: Hono<ApiEnv>, { ctx, jobs }: RouteDeps): void {
   on(app, "POST", "/tool/:name", abortable(), jsonBody(), async (c) =>
     reply(c, 200, await runToolRequest(ctx, c.var.parts[1]!, c.var.body as { input?: unknown; llm?: unknown; executionMode?: unknown }, c.var.signal)));
   // 对话式工具：Agent 负责补问和组参数；条件齐备后仍由上面的同一条工具执行链真实运行。
-  on(app, "GET", "/guided-progress/:session/:turn", (c) => reply(c, 200, progressOf(ctx.dataRoot, c.var.parts[1]!, c.var.parts[2]!)));
+  on(app, "GET", "/guided-progress/:session/:turn", async (c) => reply(c, 200, await progressOf(ctx.dataRoot, c.var.parts[1]!, c.var.parts[2]!)));
   on(app, "POST", "/guided-tool/:name", abortable(), jsonBody(), async (c) =>
     reply(c, 200, await guidedToolTurn(ctx, c.var.parts[1]!, c.var.body as never, c.var.signal)));
   on(app, "POST", "/guided-job/:name", jsonBody(), (c) => {
@@ -112,22 +112,22 @@ export function taskRoutes(app: Hono<ApiEnv>, { ctx, workBuddyHandoffs }: RouteD
     reply(c, 200, await resumeUnifiedTask(ctx, c.var.body, c.var.signal, { deepTargetResolver: deepTargetResolverFor(ctx.dataRoot) })));
   // Normal Agent chat uses product tools; direct mode and internal probes stay separate.
   on(app, "POST", "/chat/confirm-research", jsonBody(), async (c) => reply(c, 200, await confirmChatResearch(ctx, c.var.body)));
-  on(app, "GET", { path: "/chat/progress/*", raw: /^\/chat\/progress\// }, (c) =>
-    reply(c, 200, readChatProgress(ctx.dataRoot, c.env.url.pathname.slice("/chat/progress/".length))));
+  on(app, "GET", { path: "/chat/progress/*", raw: /^\/chat\/progress\// }, async (c) =>
+    reply(c, 200, await readChatProgress(ctx.dataRoot, c.env.url.pathname.slice("/chat/progress/".length))));
   // body 里可带 `llm`(界面上选的模型 + 用户自己的 key)。
   // 🔴 key 只在这一次请求的内存里流转 —— 不写配置、不进日志、不入账本。
   on(app, "POST", "/chat", abortable(), jsonBody(), async (c) => {
     const b = c.var.body;
-    let progress: ReturnType<typeof beginChatProgress> | undefined;
+    let progress: Awaited<ReturnType<typeof beginChatProgress>> | undefined;
     if (b.progress_id !== undefined) {
-      try { progress = beginChatProgress(ctx.dataRoot, b.progress_id); }
+      try { progress = await beginChatProgress(ctx.dataRoot, b.progress_id); }
       catch { throw new ServiceError("bad_progress_id", "任务状态编号无效或已占用"); }
     }
     try {
       const result = await chatSend(ctx, b as never, c.var.signal, progress);
-      progress?.("complete");
+      await progress?.("complete");
       return reply(c, 200, result);
-    } catch (error) { progress?.("failed"); throw error; }
+    } catch (error) { await progress?.("failed"); throw error; }
   });
   // 外部 RSS 标题翻译：与自由对话分开，后端固定 developer 指令、schema 与一次性线程。
   on(app, "POST", "/translate-headlines", abortable(), jsonBody(), async (c) => reply(c, 200, await translateHeadlines(ctx, c.var.body as never, c.var.signal)));

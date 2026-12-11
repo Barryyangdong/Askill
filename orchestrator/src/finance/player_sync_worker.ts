@@ -224,7 +224,7 @@ export async function readDays(ctx:ServiceContext,page:Page,id:string,userId:str
     }
     // Full tournaments can outlast the ten-minute membership cache.
     await verify(ctx,page,userId,id);
-    const result=publishContestDay(ctx,userId,data);
+    const result=await publishContestDay(ctx,userId,data);
     recordContest(ctx,id,date+" 已同步 · "+result.playerCount+" 名选手 · 版本 "+result.revision,{date});
   }
   if(historyRange){

@@ -8,6 +8,7 @@ import { z } from "zod";
 import { sha256Text } from "../fsutil.ts";
 import { userStore } from "../user_store.ts";
 import { readJsonDoc, updateJsonDoc } from "./mentor_store.ts";
+import { aiOnce, onceName } from "./mentor_once.ts";
 import { ChatError } from "../chat.ts";
 import { lightChatTurn } from "../light_chat.ts";
 import { localClock } from "../notify.ts";
@@ -38,6 +39,8 @@ const RECENT_DAYS = 10;
 const EARLIER_DAYS = 3;
 const SECOND_BOARD_LIMIT = 20;
 const pending = new Map<string, Promise<{ entry: JournalEntry; versions: number }>>();
+/** 别的进程在写同一篇时最多等多久(一稿两次尝试、每次至多五分钟) */
+const JOURNAL_WAIT_MS = 11 * 60_000;
 const bad = (message: string): never => { throw new ServiceError("bad_request", message); };
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
@@ -273,7 +276,7 @@ async function generate(ctx: ServiceContext, mentorId: string, persona: MentorPe
   throw new ServiceError("mentor_journal_invalid", "手记两次都没通过校验，没有保存：" + error + "。可以重新生成。");
 }
 
-/** 生成一篇手记并追加为当天的新一版。同一人物、同一截面、同一模型的并发请求只生成一次。 */
+/** 生成一篇手记并追加为当天的新一版。同一人物、同一截面、同一模型的并发请求只生成一次(别的服务进程在写的也算)。 */
 export async function writeMentorJournal(ctx: ServiceContext, mentorId: string, input: Record<string, unknown>, deps: JournalDeps = {}) {
   const persona = personaOf(ctx, mentorId);
   if (!persona) return bad("这位人物还没有人格档案，写不了手记。");
@@ -303,7 +306,16 @@ export async function writeMentorJournal(ctx: ServiceContext, mentorId: string, 
   const key = JSON.stringify([ctx.dataRoot, mentorId, frame.id, llm.provider, llm.model, llm.baseURL]);
   let task = pending.get(key);
   if (!task) {
-    task = generate(ctx, mentorId, persona, frame, llm, deps, now).finally(() => pending.delete(key));
+    const since = new Date().toISOString();
+    // 别的进程写成的那一篇:同一截面、在开始等之后写的、同一个大脑
+    const theirs = async () => {
+      const brain = await brainLabelOf(ctx, llm).catch(() => "");
+      const rows = await versionsOf(ctx, mentorId, frame.date);
+      const entry = rows.filter(r => r.frameId === frame.id && r.generatedAt >= since && (!brain || !r.model || r.model === brain)).at(-1);
+      return entry ? { entry, versions: rows.length } : undefined;
+    };
+    task = aiOnce(ctx.dataRoot, onceName("journal", key), JOURNAL_WAIT_MS, () => generate(ctx, mentorId, persona, frame, llm, deps, now), theirs)
+      .finally(() => pending.delete(key));
     pending.set(key, task);
   }
   return task;

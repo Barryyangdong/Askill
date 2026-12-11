@@ -490,14 +490,14 @@ test("中途停:已写好的留着,正在写的和后面的都标已停止;整�
     };
     const s = await startReview(ctx, { date: DATE }, sig(), NOW, turn);
     await inTurn;
-    const c = cancelReview(ctx, s.id);
+    const c = await cancelReview(ctx, s.id);
     assert.equal(c.done, false);
     const r = await reviewFinished(s.id);
     assert.equal(r.outcome, "cancelled");
     assert.deepEqual(r.stages.map((x) => x.status), ["done", "cancelled", "cancelled", "cancelled", "cancelled"]);
     assert.equal(r.saved_id, null);
     assert.deepEqual((await ledgerList(ctx, "shortline_review")).shortline_review ?? [], []);
-    assert.throws(() => cancelReview(ctx, "nope"), (e: unknown) => e instanceof ServiceError && e.code === "not_found");
+    await assert.rejects(cancelReview(ctx, "nope"), (e: unknown) => e instanceof ServiceError && e.code === "not_found");
   } finally { cleanup(ctx); }
 });
 
@@ -515,11 +515,42 @@ test("两个使用者(数据目录)同一天的复盘互不相见:看不到对�
     await inTurn;
     assert.deepEqual((await shortlineReview(a, { date: DATE }, sig())).runs.map((r) => r.id), [mine.id]);
     assert.deepEqual((await shortlineReview(b, { date: DATE }, sig())).runs, [], "别人在写的稿看不到");
-    assert.throws(() => cancelReview(b, mine.id), (e: unknown) => e instanceof ServiceError && e.code === "not_found", "拿到编号也停不掉别人的");
+    await assert.rejects(cancelReview(b, mine.id), (e: unknown) => e instanceof ServiceError && e.code === "not_found", "拿到编号也停不掉别人的");
     const theirs = await startReview(b, { date: DATE }, sig(), NOW, fakeTurn(TEXTS));
     assert.equal((await reviewFinished(theirs.id)).outcome, "completed", "同一天另一个人照样能写");
     assert.deepEqual((await shortlineReview(a, { date: DATE }, sig())).runs.map((r) => r.id), [mine.id]);
-    assert.equal(cancelReview(a, mine.id).done, false);
+    assert.equal((await cancelReview(a, mine.id)).done, false);
     assert.equal((await reviewFinished(mine.id)).outcome, "cancelled");
   } finally { cleanup(a); cleanup(b); }
+});
+
+test("两个进程:一处开写,另一处查得到进度、停得掉(标记);同一天再开被占位挡住", async () => {
+  const { forgetLocalReviews, reviewLimits } = await import("../src/finance/shortline/review.ts");
+  const ctx = fakeCtx();
+  const saved = reviewLimits.cancelCheckMs;
+  reviewLimits.cancelCheckMs = 10;
+  const until = async (ok: () => Promise<boolean>) => { for (let i = 0; i < 400 && !(await ok()); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(await ok(), "等太久"); };
+  try {
+    ctx.setCfg(CFG);
+    let entered!: () => void;
+    const inTurn = new Promise<void>((r) => { entered = r; });
+    const turn: TurnFn = async (_m, session, signal) => {
+      if (session.endsWith("-cycle")) return TEXTS.cycle;
+      return new Promise((_, reject) => { entered(); signal!.addEventListener("abort", () => reject(new Error("aborted"))); });
+    };
+    const s = await startReview(ctx, { date: DATE }, sig(), NOW, turn);
+    await inTurn;
+    forgetLocalReviews();
+    const runs = async () => (await shortlineReview(ctx, { date: DATE }, sig())).runs;
+    await until(async () => (await runs())[0]?.stages[0]?.status === "done");
+    assert.equal((await runs())[0]!.id, s.id);
+    assert.equal((await runs())[0]!.done, false);
+    await assert.rejects(startReview(ctx, { date: DATE }, sig(), NOW, turn), (e: unknown) => e instanceof ServiceError && e.code === "review_busy");
+    assert.equal((await cancelReview(ctx, s.id)).done, false);
+    await until(async () => (await runs())[0]?.done === true);
+    const r = (await runs())[0]!;
+    assert.equal(r.outcome, "cancelled");
+    assert.deepEqual(r.stages.map((x) => x.status), ["done", "cancelled", "cancelled", "cancelled", "cancelled"]);
+    await assert.rejects(cancelReview(ctx, "nope"), (e: unknown) => e instanceof ServiceError && e.code === "not_found");
+  } finally { reviewLimits.cancelCheckMs = saved; cleanup(ctx); }
 });

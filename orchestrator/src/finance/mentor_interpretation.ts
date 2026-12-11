@@ -10,6 +10,7 @@ import { ServiceError, checkLlmShape, type ServiceContext } from "../service.ts"
 import type { MentorInsight } from "./mentor_insight.ts";
 import type { MaterialEvidence } from "./mentor_materials.ts";
 import { readJsonDocIfOk, updateJsonDoc } from "./mentor_store.ts";
+import { aiOnce, onceName } from "./mentor_once.ts";
 import { requestsArchiveDialogue, requestsArchiveImage, requestsMentorQuotation, retrieveMentorEvidence } from "./mentor_retrieval.ts";
 import type { MentorPack } from "./mentors.ts";
 
@@ -644,6 +645,8 @@ export async function savedSynthesis(ctx: ServiceContext, pack: MentorPack, date
   return cachedViews(await readJsonDocIfOk<unknown>(ctx, SYNTHESIS, synthesisKey(pack,date,basis))).reverse().find(row=>!runtimes || runtimes.includes(row.runtime))?.reply;
 }
 const pending = new Map<string,Promise<Reply>>();
+/** 别的进程在生成同一份深入研判时最多等多久 */
+const SYNTHESIS_WAIT_MS = 5 * 60_000;
 export async function synthesizeMentor(ctx: ServiceContext, pack: MentorPack, view: MentorInsight, basis: string, input: Record<string,unknown>, run = lightChatTurn) : Promise<Reply> {
   const llm = checkLlmShape(input.llm);
   if (!llm) throw new ServiceError("bad_request","请先选择用于深入研判的模型。");
@@ -656,14 +659,16 @@ export async function synthesizeMentor(ctx: ServiceContext, pack: MentorPack, vi
   const active = pending.get(key);
   if (active) return active;
   const question = mentorSynthesisQuestion();
-  const work = askMentor(ctx,pack,view,{llm,question},run,true).then(async reply=>{
+  // 别的服务进程在生成同一份:等它写进缓存再读
+  const theirs = async () => cachedViews(await readJsonDocIfOk<unknown>(ctx, SYNTHESIS, file)).reverse().find(s=>runtimes.includes(s.runtime))?.reply;
+  const work = aiOnce(ctx.dataRoot, onceName("synthesis", key), SYNTHESIS_WAIT_MS, () => askMentor(ctx,pack,view,{llm,question},run,true).then(async reply=>{
     if (reply.mode === "ai") {
       // 读后追加是一次原子的改写：同时生成的两份不互相覆盖
       try { await updateJsonDoc<unknown, null>(ctx, SYNTHESIS, file, (cur) => ({ value: [...cachedViews(cur),{runtime,groundingVersion,promptRefs:MENTOR_PROMPT_REFS(),reply}], result: null }), { lenient: true }); }
       catch { return {...reply,note:["note" in reply && typeof reply.note==="string" ? reply.note : "","本次观点已生成，本机缓存写入失败。"].filter(Boolean).join(" ")}; }
     }
     return reply;
-  }).finally(()=>pending.delete(key));
+  }), theirs).finally(()=>pending.delete(key));
   pending.set(key,work);
   return work;
 }

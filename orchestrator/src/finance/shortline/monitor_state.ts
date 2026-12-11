@@ -91,8 +91,6 @@ export function monitorLoopElsewhere(dataRoot: string, now = Date.now()): boolea
 
 /** 常备取数所在进程持有的内核锁:和监测循环分开,监测关着也照常备着全市场读数 */
 export const warmOwnerFile = (marketRoot: string) => path.join(marketRoot, "watch-warm.owner");
-/** 常备取数写下的盯盘读数(全市场一份,所有页面共用) */
-export const warmViewFile = (marketRoot: string, name: "board" | "themes") => path.join(marketRoot, "shortline", "watch-views", `${name}.json`);
 
 const localWarm = new Set<string>();
 export function markLocalWarm(marketRoot: string, on: boolean): void {

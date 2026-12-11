@@ -19,7 +19,7 @@ import { SCHEDULE_TZ, pool } from "../schedule.ts";
 import { tradeWindow, validDate } from "./history.ts";
 import {
   aiName, ensureCapacity, fetchSource, launchRun, renderDossier, runsOf, safeNote, savedOf, cancelRun, summaryInputs, sectionFrame,
-  type Dossier, type Evidence, type Fetched, type ReviewRun, type RunSpec, type SavedReview, type Session, type SourceDef, type StageState, type TurnFn,
+  type Capacity, type Dossier, type Evidence, type Fetched, type ReviewRun, type RunSpec, type SavedReview, type Session, type SourceDef, type StageState, type TurnFn,
 } from "./review.ts";
 import { WEEKLY_SECTIONS, type WeeklySectionId } from "./review_defs.ts";
 import { shortlineVerify, type ItemResult } from "./verification.ts";
@@ -214,15 +214,15 @@ export async function startWeeklyReview(ctx: ServiceContext, body: Record<string
   const today = localClock(now, SCHEDULE_TZ).day;
   if (end > today) throw new ServiceError("bad_request", `${end} 还没到`);
   const ws = weekStart(end);
-  const release = ensureCapacity(ctx, LEDGER_KIND, ws, `${ws} 起这一周的周报`);
+  const cap = await ensureCapacity(ctx, LEDGER_KIND, ws, `${ws} 起这一周的周报`);
   try {
-    return await prepareWeekly(ctx, body, end, ws, today, signal, now, turn);
+    return await prepareWeekly(ctx, body, end, ws, today, signal, now, cap, turn);
   } finally {
-    release();
+    await cap.release();
   }
 }
 
-async function prepareWeekly(ctx: ServiceContext, body: Record<string, unknown>, end: string, ws: string, today: string, signal: AbortSignal, now: Date, turn?: TurnFn): Promise<ReviewRun> {
+async function prepareWeekly(ctx: ServiceContext, body: Record<string, unknown>, end: string, ws: string, today: string, signal: AbortSignal, now: Date, cap: Capacity, turn?: TurnFn): Promise<ReviewRun> {
   const agent = turn ? { turn, fingerprint: "", brain: "" } : await agentTurnFor(ctx, body);
   const ai = aiName(body);
 
@@ -281,7 +281,7 @@ async function prepareWeekly(ctx: ServiceContext, body: Record<string, unknown>,
     kind: LEDGER_KIND, group: ws, noun: "周报", message: messageFor(week), conditions: false,
     summarySkip: "前面三段都没写成,不汇总", extra: { week_start: ws, days }, promptRefs: WEEKLY_PROMPT_REFS(),
   };
-  return launchRun(ctx, spec, { date: last, settled: trendOf(last).settled, ai, ...(agent.brain ? { model: agent.brain } : {}), stages, gaps, dossiers }, agent.turn, now);
+  return await launchRun(ctx, spec, { date: last, settled: trendOf(last).settled, ai, ...(agent.brain ? { model: agent.brain } : {}), stages, gaps, dossiers }, agent.turn, now, cap);
 }
 
 // ---------------------------------------------------------------- 视图
@@ -315,7 +315,7 @@ export async function shortlineWeeklyReview(ctx: ServiceContext, query: Record<s
     sections: SECTIONS.map((d) => ({ id: d.id, label: LABEL.get(d.id)!, desc: d.desc })),
     versions,
     weeks: [...counts].map(([w, count]) => ({ week_start: w, count })).sort((a, b) => b.week_start.localeCompare(a.week_start)).slice(0, 12),
-    runs: runsOf(ctx, LEDGER_KIND, ws),
+    runs: await runsOf(ctx, LEDGER_KIND, ws),
   };
 }
 

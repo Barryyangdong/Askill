@@ -5,6 +5,7 @@
  *
  * - 推得了的视图（连接建立时后端说的指纹不是 null）：页面轮询放慢成兜底（usePushed 为真时由调用方决定间隔）；
  * - 推不了、断线（浏览器 3 秒自动重连）：usePushed 为假，页面照常按原来的间隔轮询，不会因为推送断了就停更。
+ * - 收到通知后随机等 0–400ms 再让页面去取：同一刻收到通知的页面错开来取，不一起涌到后端（回放、手动刷新不经过这里）。
  */
 import { useSyncExternalStore } from "react";
 
@@ -15,6 +16,18 @@ const pushedSubs = new Set<Listener>();
 let source: EventSource | null = null;
 let connectedIds = "";
 let scheduled = false;
+
+/** 收到通知后最多等这么久再取 */
+export const PUSH_JITTER_MS = 400;
+/** 同一个视图等着的那一次：等的时候又来通知就并成一次 */
+const waiting = new Map<string, ReturnType<typeof setTimeout>>();
+function fire(id: string) {
+  if (waiting.has(id)) return;
+  waiting.set(id, setTimeout(() => {
+    waiting.delete(id);
+    for (const fn of listeners.get(id) ?? []) fn();
+  }, Math.floor(Math.random() * PUSH_JITTER_MS)));
+}
 
 const notifyPushed = () => { for (const fn of pushedSubs) fn(); };
 function setPushed(id: string, on: boolean) {
@@ -45,7 +58,7 @@ function reconnect() {
     try {
       const { id, stamp } = JSON.parse(e.data) as { id: string; stamp: string | null };
       setPushed(id, typeof stamp === "string");
-      if (typeof stamp === "string") for (const fn of listeners.get(id) ?? []) fn();
+      if (typeof stamp === "string") fire(id);
     } catch { /* 跳过 */ }
   };
   // 断了：先当推不了（照常轮询），浏览器自己重连，连上后 ready 再说

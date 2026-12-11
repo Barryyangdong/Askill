@@ -20,7 +20,7 @@ import { replayBackfill } from "./replay_backfill.ts";
 import { shortlineWatchPositions, shortlineWatchPositionsAct } from "./watch_positions.ts";
 import { watchReplay } from "./watch_replay.ts";
 import { marketDrivenElsewhere } from "./monitor_state.ts";
-import { servedBoard, servedThemes, warmStamp } from "./watch_warm.ts";
+import { preparedBoard, preparedThemes, servedBoard, servedThemes, warmSnapshotName, warmStamp } from "./watch_warm.ts";
 import { watchLayout, watchLayouts, watchLayoutsAct, watchLock, watchLockAct, watchPicks, watchPicksAct } from "./watch_store.ts";
 import { shortlineWatchThemes, shortlineWatchThemesAct, THEMES_PARTS, type FlowSource, type ThemesPart } from "./watch_themes.ts";
 
@@ -58,19 +58,24 @@ registerView({ id: "shortline_watch", label: "盯盘 · 实时动态", run: shor
   if (!marketDrivenElsewhere(ctx.dataRoot)) void shortlineWatchThemes(ctx, true, { parts: ["flow"] }, new AbortController().signal).catch(() => {});
   return view;
 } });
-// 盘中面板、题材面板:后台进程常备着读数时直接回它写下的文件(watch_warm.ts),不在本进程现取现算
-registerView({ id: "shortline_watch_board", label: "盯盘 · 盘中面板", stamp: (ctx) => warmStamp(ctx, "board"), run: async (ctx, _query, signal) => servedBoard(ctx) ?? shortlineWatchBoard(ctx, false, signal), act: async (ctx, body, signal) => {
-  if (body.action === "poll") { const hit = servedBoard(ctx); if (hit) return hit; }
+// 盘中面板、题材面板:后台进程常备着读数时直接回它发布的快照(watch_warm.ts),不在本进程现取现算;
+// 变更通知跟着快照的变更事件走,GET 取整屏带快照指纹当 ETag
+registerView({ id: "shortline_watch_board", label: "盯盘 · 盘中面板", stamp: (ctx) => warmStamp(ctx, "board"), snapshot: { scope: (ctx) => ctx.dataRoot, name: warmSnapshotName("board") },
+  prepared: (ctx) => preparedBoard(ctx),
+  run: async (ctx, _query, signal) => (await servedBoard(ctx)) ?? shortlineWatchBoard(ctx, false, signal), act: async (ctx, body, signal) => {
+  if (body.action === "poll") { const hit = await servedBoard(ctx); if (hit) return hit; }
   return shortlineWatchBoardAct(ctx, body, signal);
 } });
 // 盯盘规则每个请求只读一次,交给后面的读文件和现算
-registerView({ id: "shortline_watch_themes", label: "盯盘 · 题材面板", stamp: (ctx) => warmStamp(ctx, "themes"), run: async (ctx, _query, signal) => {
+registerView({ id: "shortline_watch_themes", label: "盯盘 · 题材面板", stamp: (ctx) => warmStamp(ctx, "themes"), snapshot: { scope: (ctx) => ctx.dataRoot, name: warmSnapshotName("themes") },
+  prepared: async (ctx) => preparedThemes(ctx, {}, await watchConfig(ctx)),
+  run: async (ctx, _query, signal) => {
   const cfg = await watchConfig(ctx);
-  return servedThemes(ctx, {}, cfg) ?? shortlineWatchThemes(ctx, false, {}, signal, { cfg });
+  return (await servedThemes(ctx, {}, cfg)) ?? shortlineWatchThemes(ctx, false, {}, signal, { cfg });
 }, act: async (ctx, body, signal) => {
   const cfg = await watchConfig(ctx);
   if (body.action === "poll" && (body.parts === undefined || (Array.isArray(body.parts) && body.parts.every(isThemesPart)))) {
-    const hit = servedThemes(ctx, { ...(Array.isArray(body.parts) ? { parts: body.parts as ThemesPart[] } : {}),
+    const hit = await servedThemes(ctx, { ...(Array.isArray(body.parts) ? { parts: body.parts as ThemesPart[] } : {}),
       ...(body.flow_source !== undefined ? { flow_source: body.flow_source as FlowSource } : {}), ...(body.themes_limit !== undefined ? { themes_limit: body.themes_limit as number } : {}) }, cfg);
     if (hit) return hit;
   }

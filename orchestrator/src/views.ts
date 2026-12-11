@@ -10,6 +10,7 @@
  * 🔴 读(run)永远不写盘;要写就走 act —— 写操作与台账写入同一套防护(只认 POST + JSON + Bearer)。
  */
 import { ServiceError, type ServiceContext } from "./service.ts";
+import { snapshots } from "./snapshots.ts";
 
 export interface ViewDef {
   id: string;
@@ -33,6 +34,17 @@ export interface ViewDef {
    * 同一份被几个页面订阅就调几次,各自收尾。
    */
   watch?(ctx: ServiceContext, arg: string): () => void;
+  /**
+   * 可选:这一屏的指纹跟着一份共用快照(snapshots.ts)。变更通知由快照的变更事件推动、不等下一拍;
+   * 没写 stamp 时指纹就是这份快照的指纹。
+   */
+  snapshot?: { scope(ctx: ServiceContext): string; name: string };
+  /**
+   * 可选:内容完全由指纹决定时的现成结果。`GET /view/<名字>` 拿它的指纹当 ETag,
+   * 请求带的 If-None-Match 一致就回 304、不跑 run;返回 null = 此刻没有现成的,照常 run(不带 ETag)。
+   * 🔴 只给不含个人数据的公共内容用。
+   */
+  prepared?(ctx: ServiceContext, query: Record<string, string>): Promise<{ etag: string; body: unknown } | null>;
 }
 
 const views = new Map<string, ViewDef>();
@@ -78,13 +90,37 @@ function streamId(id: string): { view: ViewDef | undefined; arg: string | null }
 /** 能订阅变更通知的:有 stamp 的视图;`视图名:参数` 只要视图登记过(推不推得了看指纹是不是 null) */
 export function viewStreamable(id: string): boolean {
   const { view, arg } = streamId(id);
-  return arg === null ? typeof view?.stamp === "function" : view !== undefined;
+  return arg === null ? typeof view?.stamp === "function" || view?.snapshot !== undefined : view !== undefined;
 }
 
 /** 视图此刻的内容指纹(没有、出错都是 null) */
 export function viewStamp(ctx: ServiceContext, id: string): string | null {
   const { view, arg } = streamId(id);
-  try { return (arg === null ? view?.stamp?.(ctx) : view?.stampFor?.(ctx, arg)) ?? null; } catch { return null; }
+  try {
+    if (arg !== null) return view?.stampFor?.(ctx, arg) ?? null;
+    if (view?.stamp) return view.stamp(ctx) ?? null;
+    if (!view?.snapshot) return null;
+    const snap = snapshots(view.snapshot.scope(ctx));
+    snap.track(view.snapshot.name);
+    return snap.stamp(view.snapshot.name);
+  } catch { return null; }
+}
+
+/** 指纹跟着快照的视图:订阅快照的变更事件,这一份变了就调 fn;不跟快照的返回 null */
+export function viewChanges(ctx: ServiceContext, id: string, fn: () => void): (() => void) | null {
+  const { view, arg } = streamId(id);
+  if (arg !== null || !view?.snapshot) return null;
+  const { name } = view.snapshot;
+  const snap = snapshots(view.snapshot.scope(ctx));
+  snap.track(name);
+  return snap.onChange((n) => { if (n === name) fn(); });
+}
+
+/** 视图的现成结果(见 ViewDef.prepared);没有就是 null */
+export async function viewPrepared(ctx: ServiceContext, id: string, query: Record<string, string>): Promise<{ etag: string; body: unknown } | null> {
+  const v = views.get(id);
+  if (!v) throw new ServiceError("not_found", `没有这个视图:${id}`);
+  return v.prepared ? v.prepared(ctx, query) : null;
 }
 
 /** 有页面订阅这一份:让视图开始盯着(视图没要求就什么都不做)。返回订阅断开时调的收尾 */

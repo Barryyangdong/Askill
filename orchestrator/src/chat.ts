@@ -12,13 +12,15 @@
  * 执行规则共用 assistant_bridge.ts 的同一个执行器。没传工具就是一次性问答(连接探针、翻译、内部任务)。
  * 回答都过**同一套合规 gate** —— 产出红线对对话同样生效。
  *
- * 会话是进程内的:API 重启后对话历史就没了。这是刻意的 ——
- * 把对话落盘等于又建了一份"用户数据",而它的价值远不如研究产物,不值得那份持久化与迁移负担。
+ * 会话上文是短时状态:存在使用者自己的数据存储里(`sessions/chat/<编号>.json`,空闲 2 小时作废、每人至多 64 个),
+ * 几个服务进程都接得上;「同一会话同一时刻只答一条」靠协调层的占位。
  */
 import crypto from "node:crypto";
 import { renderPrompt } from "./prompt_catalog.ts";
 import path from "node:path";
 
+import { coordination, type Release } from "./coordination.ts";
+import { declareDocKind, userStore } from "./user_store.ts";
 import { createToolExecutor, openAssistantBridge, MAX_TOOL_CALLS_PER_TURN, type AssistantTool, type ToolExecutor, type ToolReceipt } from "./assistant_bridge.ts";
 import { gatePatterns } from "./config.ts";
 import { maskKnownSecret } from "./agent_runner.ts";
@@ -46,9 +48,11 @@ export class ChatError extends Error {
 
 interface Session {
   turns: { role: "user" | "assistant"; text: string }[];
-  lastUsed: number;
-  busy: boolean;
 }
+
+/** 对话上文:可能带用户资料片段,不外传 */
+const SESSION_KIND = "chat-session";
+declareDocKind(SESSION_KIND, { dir: "sessions/chat", sealed: true });
 
 type ApiComplete = (request: ChatRequest) => Promise<ChatReply>;
 /** 一轮的原始产出。`toolTexts` 只在进程内给数字闸门用,不进返回值 */
@@ -146,27 +150,46 @@ function recentTurns(s: Session): Session["turns"] {
   return out;
 }
 
-const sessions = new Map<string, Session>();
+/** 本进程用过的数据目录(只给诊断计数用) */
+const touchedRoots = new Set<string>();
+const busyName = (id: string) => `sessions/busy/chat-${id}`;
 
-function sweep(): void {
-  const now = Date.now();
-  for (const [k, s] of sessions) if (!s.busy && now - s.lastUsed > SESSION_IDLE_MS) sessions.delete(k);
+/** 读一个会话;没有、坏了或空闲超时都当没有 */
+async function loadSession(dataRoot: string, id: string): Promise<Session | null> {
+  const doc = await userStore(dataRoot).docs.get(SESSION_KIND, id);
+  if (!doc || Date.now() - doc.updatedAt > SESSION_IDLE_MS) return null;
+  try {
+    const turns = (JSON.parse(doc.body) as { turns?: unknown }).turns;
+    return Array.isArray(turns) ? { turns: turns as Session["turns"] } : null;
+  } catch { return null; }
 }
 
-function reserveSessionSlot(): void {
-  while (sessions.size >= MAX_SESSIONS) {
-    const oldest = [...sessions.entries()]
-      .filter(([, s]) => !s.busy)
-      .sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
-    if (!oldest) throw new ChatError("chat_capacity", "对话会话正忙，请稍后再试");
-    sessions.delete(oldest[0]);
+/** 清掉这个使用者空闲超时的会话;新开一个前,满了就淘汰最旧的空闲会话 */
+async function reserveSessionSlot(dataRoot: string, self: string): Promise<void> {
+  const docs = userStore(dataRoot).docs;
+  const coord = coordination(dataRoot);
+  const now = Date.now();
+  const live: { id: string; updatedAt: number }[] = [];
+  for (const d of await docs.list(SESSION_KIND)) {
+    if (d.id === self) continue;
+    if (now - d.updatedAt > SESSION_IDLE_MS && !(await coord.held(busyName(d.id)))) await docs.remove(SESSION_KIND, d.id);
+    else live.push(d);
   }
+  live.sort((a, b) => a.updatedAt - b.updatedAt);
+  let count = live.length;
+  for (const d of live) {
+    if (count < MAX_SESSIONS) break;
+    if (await coord.held(busyName(d.id))) continue;
+    await docs.remove(SESSION_KIND, d.id);
+    count--;
+  }
+  if (count >= MAX_SESSIONS) throw new ChatError("chat_capacity", "对话会话正忙，请稍后再试");
 }
 
 /**
  * 模型 API 来源的会话指纹:对**真正发出去的那几样东西**取哈希(端点 / 模型 / key / 结构化方式 / 来源名)。
  * 用户中途换 key、换模型、换一家,指纹就变 ⇒ 自然换新会话,不会"配置改了但没生效"。
- * ⚠️ 含密钥派生值 ⇒ **只留在内存里当 Map 的键,永不落盘、永不进日志**。
+ * ⚠️ 含密钥派生值 ⇒ 只拿来再哈希成会话编号,原值永不落盘、永不进日志。
  */
 function apiFingerprint(api: ResolvedApiProvider): string {
   return crypto.createHash("sha256")
@@ -391,8 +414,6 @@ export async function chatSend(
     })).digest("hex")
     : "no-reports";
 
-  sweep();
-
   // ⚠️ 调用方给了 dataRoot 就整个按它走(用户配置 + 用户模板 + 数据根);没给才按产品配置链推。
   const dataRoot = path.resolve(opts.dataRoot ?? loadProductConfig(opts.repoRoot, { env: process.env }).resolved.dataRoot);
   // 🔴 判据是"**传没传 llm**",不是"provider 填没填":`{provider:""}` 必须报 bad_provider,
@@ -408,66 +429,66 @@ export async function chatSend(
     );
   }
 
-  // 🔴 会话表的键必须带上**真实数据根**与**来源指纹**,不能只用客户端给的会话名:
+  // 🔴 会话编号按**真实数据根**(各自的存储)与**来源指纹**分开,不能只用客户端给的会话名:
   //    另一个数据根用同名会话(`default` 尤其容易撞)不能接上别人的上下文;
   //    换了大脑 / key / 模型也不能续用旧会话。分隔符用 NUL:会话名的字符集(SESSION_RE)不含它。
   const persistent = opts.persistent !== false;
   const source = rt.runtime === "local-agent" ? `local:${rt.agent}` : `api:${apiFingerprint(rt.api)}`;
-  const sessionKey = `${dataRoot}\u0000${source}\u0000${reportScopeFingerprint}\u0000${session}`;
-  let s = persistent ? sessions.get(sessionKey) : undefined;
-  if (persistent && s?.busy) throw new ChatError("chat_busy", "这个 Agent 会话正在回答上一条消息");
-  if (!s || s.turns.length >= MAX_TURNS * 2) {
-    if (persistent) {
-      if (s) sessions.delete(sessionKey);
-      reserveSessionSlot();
-    }
-    s = { turns: [], lastUsed: Date.now(), busy: false };
-    if (persistent) sessions.set(sessionKey, s);
+  const sessionId = crypto.createHash("sha256").update(`${source}\u0000${reportScopeFingerprint}\u0000${session}`).digest("hex");
+  let release: Release | null = null;
+  if (persistent) {
+    release = await coordination(dataRoot).tryHold(busyName(sessionId));
+    if (!release) throw new ChatError("chat_busy", "这个 Agent 会话正在回答上一条消息");
   }
-
-  const opening = opts.preambleText ?? preamble();
-  const systemPrompt = [opening, opts.developerInstructions ?? ""].filter(Boolean).join("\n\n---\n\n");
-  const turnBody = context ? `${context}\n\n---\n\n【用户本轮问题】\n${message}` : message;
-  const history = recentTurns(s);
-  const t0 = Date.now();
-  let turn: TurnRaw;
-  if (persistent) s.busy = true;
   try {
+    let s = persistent ? await loadSession(dataRoot, sessionId) : null;
+    if (!s || s.turns.length >= MAX_TURNS * 2) {
+      if (persistent) await reserveSessionSlot(dataRoot, sessionId);
+      s = { turns: [] };
+    }
+    const opening = opts.preambleText ?? preamble();
+    const systemPrompt = [opening, opts.developerInstructions ?? ""].filter(Boolean).join("\n\n---\n\n");
+    const turnBody = context ? `${context}\n\n---\n\n【用户本轮问题】\n${message}` : message;
+    const history = recentTurns(s);
+    const t0 = Date.now();
+    let turn: TurnRaw;
     if (rt.runtime === "local-agent") {
-      // 本机 CLI 每轮是一次独立会话:历史由产品在进程内保管,拼进用户层
+      // 本机 CLI 每轮是一次独立会话:历史由产品保管,拼进用户层
       const transcript = history.map((x) => `${x.role === "user" ? "用户" : "Agent"}：${x.text}`).join("\n\n");
       const userPrompt = transcript ? `【本会话此前内容】\n${transcript}\n\n【本轮】\n${turnBody}` : turnBody;
       turn = await localAgentTurn(opts, rt.agent, rt.env, systemPrompt, userPrompt, timeoutMs);
     } else {
       turn = await apiTurn(opts, rt.api, systemPrompt, history, turnBody, timeoutMs);
     }
-  } finally {
-    if (persistent) s.busy = false;
-    s.lastUsed = Date.now();
-  }
 
-  const clean = scrubKey(turn.raw, rt.runtime === "api" ? rt.api.apiKey : "");
-  // 指定了输出结构时按字段过红线：有的 CLI 把整份 JSON 写在一行里，逐行移除会把整份结果连同结构一起删掉
-  const gated = opts.skipGate ? { reply: clean, redacted: 0 } : opts.outputSchema !== undefined ? applyGateStructured(clean) : applyGate(clean);
-  const redacted = gated.redacted;
-  // 数字闸门放在红线之后:被整行移除的内容不用再核对;出处 = 本轮发给模型的全部文字 + 工具结果
-  const numbers = opts.numberGate && !opts.skipGate
-    ? gateNumbers(gated.reply, [systemPrompt, turnBody, ...history.map((x) => x.text), ...(turn.toolTexts ?? [])])
-    : { reply: gated.reply, masked: 0 };
-  const reply = numbers.reply;
-  const citationErrors = reportCitationErrors(reply, opts.reportSources ?? []);
-  if (citationErrors.length) {
-    throw new ChatError("report_citation_invalid", `Agent 没有保留可核验的资料引用：${citationErrors.join("；")}`);
+    const clean = scrubKey(turn.raw, rt.runtime === "api" ? rt.api.apiKey : "");
+    // 指定了输出结构时按字段过红线：有的 CLI 把整份 JSON 写在一行里，逐行移除会把整份结果连同结构一起删掉
+    const gated = opts.skipGate ? { reply: clean, redacted: 0 } : opts.outputSchema !== undefined ? applyGateStructured(clean) : applyGate(clean);
+    const redacted = gated.redacted;
+    // 数字闸门放在红线之后:被整行移除的内容不用再核对;出处 = 本轮发给模型的全部文字 + 工具结果
+    const numbers = opts.numberGate && !opts.skipGate
+      ? gateNumbers(gated.reply, [systemPrompt, turnBody, ...history.map((x) => x.text), ...(turn.toolTexts ?? [])])
+      : { reply: gated.reply, masked: 0 };
+    const reply = numbers.reply;
+    const citationErrors = reportCitationErrors(reply, opts.reportSources ?? []);
+    if (citationErrors.length) {
+      throw new ChatError("report_citation_invalid", `Agent 没有保留可核验的资料引用：${citationErrors.join("；")}`);
+    }
+    // 模型 API 的会话里,资料正文每轮都随本轮问题重新给;历史只记问题本身,省得同一份资料在历史里堆叠
+    rememberTurn(s, "user", rt.runtime === "local-agent" ? turnBody : message);
+    rememberTurn(s, "assistant", reply);
+    if (persistent) {
+      await userStore(dataRoot).docs.put(SESSION_KIND, sessionId, JSON.stringify({ turns: s.turns }));
+      touchedRoots.add(dataRoot);
+    }
+    return {
+      session, reply, redacted, duration_ms: Date.now() - t0,
+      ...(turn.toolActivity ? { tool_activity: turn.toolActivity } : {}),
+      ...(numbers.masked ? { numbers_masked: numbers.masked } : {}),
+    };
+  } finally {
+    await release?.();
   }
-  // 模型 API 的会话里,资料正文每轮都随本轮问题重新给;历史只记问题本身,省得同一份资料在历史里堆叠
-  rememberTurn(s, "user", rt.runtime === "local-agent" ? turnBody : message);
-  rememberTurn(s, "assistant", reply);
-  s.lastUsed = Date.now();
-  return {
-    session, reply, redacted, duration_ms: Date.now() - t0,
-    ...(turn.toolActivity ? { tool_activity: turn.toolActivity } : {}),
-    ...(numbers.masked ? { numbers_masked: numbers.masked } : {}),
-  };
 }
 
 export interface HeadlineTranslationItem {
@@ -700,15 +721,18 @@ export function applyGateStructured(text: string): { reply: string; redacted: nu
   return { reply: redacted ? JSON.stringify(out) : text, redacted };
 }
 
-/** 诊断用:当前有几个活动会话 */
-export function chatSessionCount(): number {
-  sweep();
-  return sessions.size;
+/** 诊断用:还没过期的会话数;不给数据目录 = 本进程用过的那些数据目录合计 */
+export async function chatSessionCount(...dataRoots: string[]): Promise<number> {
+  let n = 0;
+  for (const root of dataRoots.length ? dataRoots.map((r) => path.resolve(r)) : [...touchedRoots]) {
+    n += (await userStore(root).docs.list(SESSION_KIND)).filter((d) => Date.now() - d.updatedAt <= SESSION_IDLE_MS).length;
+  }
+  return n;
 }
 
-/** 测试用:清空会话 */
+/** 测试用:诊断计数不再计入此前用过的数据目录 */
 export function resetChatSessions(): void {
-  sessions.clear();
+  touchedRoots.clear();
 }
 
 /** 模型 API 工具循环里喂回模型的固定说明 */

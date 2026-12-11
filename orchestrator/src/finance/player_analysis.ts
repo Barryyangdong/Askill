@@ -7,13 +7,50 @@ import { registerView } from "../views.ts";
 import { comparePlayers, analyzePlayers, complete, stockHistory, type PlayerOptions } from "./player_analysis_metrics.ts";
 import { invalid, normalizePlayerImport, type PlayerImport } from "./player_analysis_import.ts";
 import { recognizeScreenshot, reviewScreenshot } from "./player_screenshot.ts";
+import { declareDocKind, userStore } from "../user_store.ts";
 
 type Match = Pick<PlayerImport,"matchId"|"matchName"|"divisionId"|"divisionName"> & {dates:string[]};
 type Version = {revision:number; importedAt:string};
 interface MembershipResult {userId:string;checkedAt:string;matches:{matchId:string;name:string;spmatchSeq?:string}[]}
-type Preview = {data:PlayerImport; digest:string; root:string; expires:number; generation:string; baseRevision:number};
-const previews = new Map<string, Preview>();
+/** `created`:建立时刻(毫秒,带小数,同一毫秒建的也分得出先后) */
+type Preview = {data:PlayerImport; digest:string; expires:number; generation:string; baseRevision:number; created:number};
 const limitBytes = 8 * 1024 * 1024;
+/**
+ * 导入预览:一份一个文档 `<数据目录>/player-analysis/previews/<编号>.json`,「预览 → 确认」可以落在不同服务进程。
+ * 含选手持仓,不外传;10 分钟(且不晚于参赛核验到期)作废,每个使用者最多留 8 份,新的挤掉最旧的。
+ */
+const PREVIEW_KIND = "player-preview";
+declareDocKind(PREVIEW_KIND, { dir: "player-analysis/previews", sealed: true, maxBytes: limitBytes + 64 * 1024 });
+const MAX_PREVIEWS = 8;
+const PREVIEW_MS = 10 * 60_000;
+const parsePreview = (body:string|null|undefined):Preview|null => {
+  if (!body) return null;
+  try { const p=JSON.parse(body) as Preview; return p && typeof p.digest==="string" && typeof p.expires==="number" && p.data ? p : null; } catch { return null; }
+};
+
+/** 读一份预览:没有、过期都当没有(过期的顺手删掉) */
+async function readPreview(ctx:ServiceContext, id:string):Promise<Preview|null> {
+  const docs=userStore(ctx.dataRoot).docs;
+  let p:Preview|null;
+  try { p=parsePreview((await docs.get(PREVIEW_KIND,id))?.body); } catch { return null; }
+  if (p && p.expires<=Date.now()) { await docs.remove(PREVIEW_KIND,id).catch(()=>false); return null; }
+  return p;
+}
+
+/** 存一份预览:先清掉过期的,再挤掉最早建的,腾到能放下这一份 */
+async function savePreview(ctx:ServiceContext, id:string, p:Preview):Promise<void> {
+  const docs=userStore(ctx.dataRoot).docs;
+  const now=Date.now();
+  const kept:{id:string;at:number}[]=[];
+  for (const m of await docs.list(PREVIEW_KIND)) {
+    const old=parsePreview((await docs.get(PREVIEW_KIND,m.id))?.body);
+    if (!old || old.expires<=now) await docs.remove(PREVIEW_KIND,m.id);
+    else kept.push({id:m.id,at:typeof old.created==="number"?old.created:m.updatedAt});
+  }
+  kept.sort((a,b)=>a.at-b.at);
+  while (kept.length>=MAX_PREVIEWS) await docs.remove(PREVIEW_KIND,kept.shift()!.id);
+  await docs.put(PREVIEW_KIND,id,JSON.stringify(p));
+}
 // Cache one immutable analysis only; the grant and current watch/follow lists are read on every request.
 let recentAnalysis: {key:string; json:string} | undefined;
 let recentHistory: {key:string; days:PlayerImport[]} | undefined;
@@ -203,7 +240,7 @@ export function readPlayerAnalysis(ctx:ServiceContext,q:Record<string,string>,wa
   });
 }
 
-function prepare(ctx:ServiceContext, value:unknown, expectedUserId:unknown, automated=false) {
+async function prepare(ctx:ServiceContext, value:unknown, expectedUserId:unknown, automated=false) {
   const inputMatch=(value && typeof value==="object" && "matchId" in value) ? value.matchId : null;
   const member=withStore(ctx,false,db=>authorize(membershipOf(db),inputMatch,expectedUserId));
   if (value && typeof value==="object" && ("sourceUserId" in value || "sourceMatchSeq" in value)) {
@@ -213,8 +250,6 @@ function prepare(ctx:ServiceContext, value:unknown, expectedUserId:unknown, auto
   }
   const data = normalizePlayerImport(value);
   const now = Date.now();
-  for (const [id,p] of previews) if (p.expires <= now) previews.delete(id);
-  while (previews.size>=8) previews.delete(previews.keys().next().value!);
   const previewId = randomUUID();
   const warnings:string[]=[];
   if (!data.rankComplete) warnings.push("榜单覆盖不完整，无法确认首尾组成员。");
@@ -247,13 +282,13 @@ function prepare(ctx:ServiceContext, value:unknown, expectedUserId:unknown, auto
       warnings.push(`此次覆盖下降：名单 ${prior.players.length} → ${data.players.length} 人，完整可读持仓 ${readable(prior)} → ${readable(data)} 人，完整榜单 ${prior.rankComplete?"是":"否"} → ${data.rankComplete?"是":"否"}。确认后将默认显示新版本，旧版本仍可回看。`);
     } else warnings.push("该日已有快照，本次文件按整日版本保存；请核对覆盖范围。");
   }
-  previews.set(previewId,{data,digest,root:ctx.dataRoot,expires:Math.min(now+10*60000,Date.parse(member.expiresAt)),generation:member.generation,baseRevision:Number(current?.revision??0)});
+  await savePreview(ctx,previewId,{data,digest,expires:Math.min(now+PREVIEW_MS,Date.parse(member.expiresAt)),generation:member.generation,baseRevision:Number(current?.revision??0),created:performance.timeOrigin+performance.now()});
   return {previewId,matchName:data.matchName,divisionName:data.divisionName,date:data.date,playerCount:data.players.length,warnings};
 }
 
-export function publishContestDay(ctx:ServiceContext,userId:string,data:unknown) {
-  const preview=prepare(ctx,data,userId,true);
-  const saved=writePlayerAnalysis(ctx,{action:"commitImport",expectedUserId:userId,previewId:preview.previewId});
+export async function publishContestDay(ctx:ServiceContext,userId:string,data:unknown) {
+  const preview=await prepare(ctx,data,userId,true);
+  const saved=await writePlayerAnalysis(ctx,{action:"commitImport",expectedUserId:userId,previewId:preview.previewId});
   if(!("revision" in saved)) invalid("快照未发布");
   return {playerCount:preview.playerCount,revision:saved.revision};
 }
@@ -271,15 +306,18 @@ export function checkContestReport(ctx:ServiceContext,matchId:string,body:Record
   });
 }
 
-export function writePlayerAnalysis(ctx:ServiceContext,body:Record<string,unknown>) {
+/**
+ * 写操作。「确认导入」只写入一次:同一份预览再确认(或在另一个进程同时确认)时,快照库按内容指纹认出已经写过,返回同一个版本号。
+ */
+export async function writePlayerAnalysis(ctx:ServiceContext,body:Record<string,unknown>) {
   if(body.action==="reviewScreenshot") return withStore(ctx,true,db=>{
     authorize(membershipOf(db),body.matchId,body.expectedUserId);
     return reviewScreenshot(db!,body);
   });
-  if (body.action==="previewImport") return prepare(ctx,body.data,body.expectedUserId);
+  if (body.action==="previewImport") return await prepare(ctx,body.data,body.expectedUserId);
   if (body.action==="commitImport") {
-    const preview = previews.get(String(body.previewId));
-    if (!preview || preview.root!==ctx.dataRoot || preview.expires<=Date.now()) invalid("导入预览已过期，请重新选择文件");
+    const preview = await readPreview(ctx,String(body.previewId));
+    if (!preview) invalid("导入预览已过期，请重新选择文件");
     const {data,digest} = preview;
     return withStore(ctx,true,db=>{
       const member=authorize(membershipOf(db),data.matchId,body.expectedUserId);
@@ -328,7 +366,7 @@ registerView({id:"player_analysis",label:"选手分析",maxActionBytes:limitByte
       return result;
     }
     if (body.action==="bindProfile") return bindPlayerProfile(ctx,body.userId,signal,(await import("./player_membership.ts")).getPlayerMembership);
-    return writePlayerAnalysis(ctx,body);
+    return await writePlayerAnalysis(ctx,body);
   }});
 
 registerView({id:"player_sync",label:"选手比赛同步",

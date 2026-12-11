@@ -11,12 +11,17 @@ import type { ServiceContext } from "../src/service.ts";
 import { runView, runViewAction } from "../src/views.ts";
 import { clockOf } from "../src/finance/shortline/intraday.ts";
 import { watchConfig } from "../src/finance/shortline/watch_config.ts";
-import { resetMonitorState, warmOwnerFile, warmViewFile, marketDrivenElsewhere } from "../src/finance/shortline/monitor_state.ts";
+import { resetMonitorState, warmOwnerFile, marketDrivenElsewhere } from "../src/finance/shortline/monitor_state.ts";
+import { snapshots } from "../src/snapshots.ts";
 import { servedBoard, servedThemes, warmDelay, warmOnce, WARM_CLOSED_DAY_MS, WARM_IDLE_MS, WARM_LUNCH_MS, WARM_MAX_AGE_MS, WARM_SESSION_MS, WARM_PENDING_MS } from "../src/finance/shortline/watch_warm.ts";
 import type { WatchBoardView } from "../src/finance/shortline/watch_board.ts";
 import type { ThemesOpts, WatchThemesView } from "../src/finance/shortline/watch_themes.ts";
 
 const signal = new AbortController().signal;
+/** 常备发布的快照落在数据目录里的文件(默认实现) */
+const warmViewFile = (market: string, name: "board" | "themes") => path.join(market, "snapshots", "watch", `${name}.json`);
+/** 像后台进程那样整份换掉一份快照 */
+const republish = (market: string, name: "board" | "themes", body: string) => snapshots(market).publish(`watch/${name}`, body);
 const today = () => clockOf(new Date()).day;
 
 function roots() {
@@ -110,30 +115,30 @@ test("API 进程:常备不在别的进程时照常现算;在别的进程时直�
   resetMonitorState();
   const { market, worker, user } = roots();
   await warmOnce(worker, signal, { board: async () => board(), themes: async () => themes(), tick: async () => {}, clock: () => new Date() });
-  assert.equal(servedBoard(user), null, "没有别的进程常备:不回文件");
+  assert.equal(await servedBoard(user), null, "没有别的进程常备:不回文件");
   const holder = await holdInOtherProcess(warmOwnerFile(market));
   try {
     resetMonitorState();
     assert.equal(marketDrivenElsewhere(market), true);
-    assert.equal((servedBoard(user) as unknown as { mark: number }).mark, 1);
-    const all = servedThemes(user, {}, await watchConfig(user))!;
+    assert.equal(((await servedBoard(user)) as unknown as { mark: number }).mark, 1);
+    const all = (await servedThemes(user, {}, await watchConfig(user)))!;
     assert.deepEqual(all.flow, block("f"));
-    const two = servedThemes(user, { parts: ["vane", "themes"] }, await watchConfig(user))!;
+    const two = (await servedThemes(user, { parts: ["vane", "themes"] }, await watchConfig(user)))!;
     assert.deepEqual([two.themes, two.vane, two.flow, two.gate, two.auction], [block("t"), block("v"), null, null, null]);
-    assert.equal(servedThemes(user, { parts: ["themes", "vane"] }, await watchConfig(user)), two, "同一份文件、同样的分块:同一个对象");
-    assert.equal(servedThemes(user, { flow_source: "eastmoney" }, await watchConfig(user)), null, "指定数据源:现算");
-    assert.notEqual(servedThemes(user, { flow_source: "auto" }, await watchConfig(user)), null);
+    assert.equal(await servedThemes(user, { parts: ["themes", "vane"] }, await watchConfig(user)), two, "同一份文件、同样的分块:同一个对象");
+    assert.equal(await servedThemes(user, { flow_source: "eastmoney" }, await watchConfig(user)), null, "指定数据源:现算");
+    assert.notEqual(await servedThemes(user, { flow_source: "auto" }, await watchConfig(user)), null);
     // 二级题材:默认给最热的 300 个,0 = 全部,别的条数照裁
     const f0 = warmViewFile(market, "themes");
     const raw0 = JSON.parse(fs.readFileSync(f0, "utf8"));
     const l2 = Array.from({ length: 320 }, (_, i) => ({ code: `T${i}` }));
-    fs.writeFileSync(f0, JSON.stringify({ ...raw0, view: { ...raw0.view, themes: { ...block("t"), data: { level1: [], level2: l2, truncated: false } } } }));
+    await republish(market, "themes", JSON.stringify({ ...raw0, view: { ...raw0.view, themes: { ...block("t"), data: { level1: [], level2: l2, truncated: false } } } }));
     const cfg0 = await watchConfig(user);
-    const lvl = (o: ThemesOpts) => (servedThemes(user, o, cfg0)!.themes!.data as unknown as { level2: unknown[]; truncated: boolean });
-    assert.deepEqual([lvl({}).level2.length, lvl({}).truncated], [300, true]);
-    assert.deepEqual([lvl({ themes_limit: 0 }).level2.length, lvl({ themes_limit: 0 }).truncated], [320, false]);
-    assert.equal(lvl({ themes_limit: 50 }).level2.length, 50);
-    fs.writeFileSync(f0, JSON.stringify(raw0));
+    const lvl = async (o: ThemesOpts) => ((await servedThemes(user, o, cfg0))!.themes!.data as unknown as { level2: unknown[]; truncated: boolean });
+    assert.deepEqual([(await lvl({})).level2.length, (await lvl({})).truncated], [300, true]);
+    assert.deepEqual([(await lvl({ themes_limit: 0 })).level2.length, (await lvl({ themes_limit: 0 })).truncated], [320, false]);
+    assert.equal((await lvl({ themes_limit: 50 })).level2.length, 50);
+    await republish(market, "themes", JSON.stringify(raw0));
 
     // 经页面请求的入口:一次也不现取(python 不存在,现取就会失败)
     const viaPage = await runViewAction(user, "shortline_watch_themes", { action: "poll", parts: ["ladder"] }, signal) as WatchThemesView;
@@ -144,21 +149,21 @@ test("API 进程:常备不在别的进程时照常现算;在别的进程时直�
     const cfgFile = path.join(user.dataRoot, "shortline", "watch-config.json");
     fs.mkdirSync(path.dirname(cfgFile), { recursive: true });
     fs.writeFileSync(cfgFile, JSON.stringify({ universe: { concept_min_members: 6 } }));
-    assert.equal(servedThemes(user, {}, await watchConfig(user)), null);
-    assert.notEqual(servedBoard(user), null);
+    assert.equal(await servedThemes(user, {}, await watchConfig(user)), null);
+    assert.notEqual(await servedBoard(user), null);
     fs.rmSync(cfgFile);
 
     // 停更太久(后台进程停了)
     const f = warmViewFile(market, "board");
     const raw = JSON.parse(fs.readFileSync(f, "utf8"));
-    fs.writeFileSync(f, JSON.stringify({ ...raw, at: Date.now() - WARM_MAX_AGE_MS - 1000 }));
-    assert.equal(servedBoard(user), null);
+    await republish(market, "board", JSON.stringify({ ...raw, at: Date.now() - WARM_MAX_AGE_MS - 1000 }));
+    assert.equal(await servedBoard(user), null);
     // 换了日子
-    fs.writeFileSync(f, JSON.stringify({ ...raw, view: { ...raw.view, date: "2020-01-02" } }));
-    assert.equal(servedBoard(user), null);
+    await republish(market, "board", JSON.stringify({ ...raw, view: { ...raw.view, date: "2020-01-02" } }));
+    assert.equal(await servedBoard(user), null);
     // 坏文件
-    fs.writeFileSync(f, "{");
-    assert.equal(servedBoard(user), null);
+    await republish(market, "board", "{");
+    assert.equal(await servedBoard(user), null);
   } finally {
     await kill(holder);
     resetMonitorState();

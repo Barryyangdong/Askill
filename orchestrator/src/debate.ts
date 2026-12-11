@@ -11,16 +11,20 @@
  *    argue 过反面 —— 那不是对抗,是一个人写辩论稿。新会话 + 只喂它该看的前置产出,
  *    才谈得上"独立反证"。
  *
- * ⚠️ 状态**只在内存**里,随空闲清扫。理由:一场辩论一两分钟就跑完,不值得为它新增
- *    一种落盘格式;要留存,用户点"存为研究记录"进台账(那才是留痕该去的地方)。
+ * ⚠️ 场次状态一场一份文档(`debate-session`),几个服务进程都读得到:开场、推进、补资料可以落在不同进程。
+ *    空闲一小时作废;要留存,用户点"存为研究记录"进台账(那才是留痕该去的地方)。
+ *    正在生成的那一段(取消开关、预览回调)只在发起它的进程里;别的进程要停它就放取消标记。
  * ⚠️ 每个阶段的产出都走 `chatSend`,因此**照常过合规 gate** —— 辩论不是红线的豁免区。
  */
+import crypto from "node:crypto";
 import { auditNumbers } from "./arithmetic.ts";
 import { ChatError, chatSend } from "./chat.ts";
 import { claimTokens, numberBound } from "./number_fidelity.ts";
 import { currentPlugin } from "./plugin.ts";
 import { promptRefs, renderPrompt } from "./prompt_catalog.ts";
 import {referenceIssue} from './evidence_reference_gate.ts';
+import { coordination } from "./coordination.ts";
+import { declareDocKind, userStore, UserStoreError } from "./user_store.ts";
 
 export class DebateError extends Error {
   code: string;
@@ -147,10 +151,18 @@ interface Session extends Omit<DebateState, "outcome"> {
   dossierValues: number[];
   dossierIds: string[];
   lastUsed: number;
+  /**
+   * 这一场的代次:开场时随机生成。推进写回时代次对不上(这一场已被清掉、同一编号又开了新的)就丢弃,
+   * 旧会话晚到的结果不会写进新会话。
+   */
+  gen: string;
 }
 
-const sessions = new Map<string, Session>();
+/** 场次文档:`<数据目录>/debate-sessions/<编号>.json`(资料包、各阶段正文都在里面) */
+const KIND = "debate-session";
+declareDocKind(KIND, { dir: "debate-sessions", maxBytes: 8 * 1024 * 1024 });
 const IDLE_MS = 60 * 60 * 1000;
+/** 每个使用者(数据目录)同时留着的场次上限 */
 const MAX_SESSIONS = 20;
 /** 资料包上限:太长会把角色指令本身挤掉 */
 const MAX_DOSSIER = 36000;
@@ -158,6 +170,15 @@ const MAX_DOSSIER = 36000;
 export const MAX_DEBATE_MESSAGE = 60000;
 /** Long dossier synthesis may exceed ordinary chat's three-minute deadline. */
 export const DEBATE_TURN_TIMEOUT_MS = 180_000;
+/** 生成中多久看一次取消标记(测试可调小) */
+export const debateLimits = { cancelCheckMs: 300 };
+/** 一个阶段正在生成:从占上到写回结果一直占着(别的进程据此判断这一段是不是真在跑) */
+const stageHold = (id: string, stage: string) => `debate/${id}/${stage}`;
+/** 取消这一场的标记:谁都可以放,正在生成的那个进程看到就停 */
+const cancelFlag = (id: string) => `debate/${id}/cancel`;
+/** 本进程里正在生成的各段的取消开关:同一进程里取消立刻生效 */
+const live = new Map<string, Set<AbortController>>();
+const ORPHANED = "生成这一段的服务进程已中断，这一段没有写完";
 
 /** 辩论各阶段共用的开场(prompts/core/debate/preamble.md) */
 export const debatePreamble = (): string => renderPrompt("core.debate.preamble");
@@ -168,21 +189,78 @@ export function debateFormatInstruction(): string {
 
 /** 有阶段在跑 = 这一场正忙,清扫与淘汰都要绕开它 */
 const busy = (s: Session) => s.stages.some((x) => x.status === "running");
+const settle = (s: Session) => { s.done = s.stages.every((x) => x.status !== "pending" && x.status !== "running"); };
 
-function sweep(): void {
-  const now = Date.now();
-  // 🔴 **在跑的不清、不淘汰**:把正在等模型返回的那一场删掉,调用回来时会写进一个
-  //    已经不在 Map 里的对象 —— 用户拿到 not_found,而这次调用的钱已经花了(审计 pages-r1-P2)。
-  for (const [k, s] of sessions) if (!busy(s) && now - s.lastUsed > IDLE_MS) sessions.delete(k);
+function parse(body: string | null | undefined): Session | null {
+  if (!body) return null;
+  try {
+    const s = JSON.parse(body) as Session;
+    return s && typeof s.id === "string" && typeof s.gen === "string" && Array.isArray(s.stages) ? s : null;
+  } catch { return null; }
+}
+const docsOf = (dataRoot: string) => userStore(dataRoot).docs;
+
+/** 原子地改一场:代次对不上或已经没了返回 null;`fn` 返回 false = 不写 */
+async function change<T>(dataRoot: string, id: string, gen: string, fn: (s: Session) => T | false): Promise<{ s: Session; result: T | false } | null> {
+  return docsOf(dataRoot).update(KIND, id, (cur) => {
+    const s = parse(cur);
+    if (!s || s.gen !== gen) return { result: null };
+    const result = fn(s);
+    if (result === false) return { result: { s, result } };
+    s.lastUsed = Date.now();
+    return { body: JSON.stringify(s), result: { s, result } };
+  });
+}
+
+async function drop(dataRoot: string, id: string, gen: string): Promise<void> {
+  await docsOf(dataRoot).update(KIND, id, (cur) => (parse(cur)?.gen === gen ? { body: null, result: null } : { result: null }));
+  await coordination(dataRoot).clearFlag(cancelFlag(id)).catch(() => { /* 留着也只会让这个编号的推进停下 */ });
+}
+
+/**
+ * 读一场。标着「在跑」但没人占着的阶段(那个进程没了)改成失败;空闲超过一小时的作废(顺手删掉)。
+ * 🔴 **在跑的不作废**:把正在等模型返回的那一场删掉,调用回来时写不回去 ——
+ *    用户拿到 not_found,而这次调用的钱已经花了(审计 pages-r1-P2)。
+ */
+async function load(dataRoot: string, id: string): Promise<Session | null> {
+  let doc;
+  try { doc = await docsOf(dataRoot).get(KIND, String(id)); } catch { return null; }
+  let s = parse(doc?.body);
+  if (!s) return null;
+  const c = coordination(dataRoot);
+  const dead: string[] = [];
+  for (const st of s.stages) if (st.status === "running" && !(await c.held(stageHold(s.id, st.id)))) dead.push(st.id);
+  if (dead.length) {
+    const fixed = await change(dataRoot, s.id, s.gen, (cur) => {
+      for (const st of cur.stages) if (dead.includes(st.id) && st.status === "running") { st.status = "failed"; st.error = ORPHANED; st.finished_at = new Date().toISOString(); }
+      settle(cur);
+      return true;
+    });
+    if (!fixed) return null;
+    s = fixed.s;
+  }
+  if (!busy(s) && Date.now() - s.lastUsed > IDLE_MS) { await drop(dataRoot, s.id, s.gen); return null; }
+  return s;
+}
+
+/** 清掉作废的,再腾到能放下新的一场;返回还留着几场 */
+async function sweep(dataRoot: string): Promise<number> {
+  const kept: Session[] = [];
+  for (const m of await docsOf(dataRoot).list(KIND)) {
+    const s = await load(dataRoot, m.id);
+    if (s) kept.push(s);
+  }
   // 🔴 腾到**能再放一场**为止(`>=` 不是 `>`)。写成 `>` 的话:满 20 时这里一个都不淘汰,
   //    紧接着的容量检查(`>= MAX`)直接拒开 —— **淘汰逻辑从此是死代码,第 21 场永远开不了**。
   //    (自己刚写出来的 bug:两处边界一个用 `>` 一个用 `>=`,各自看都对。)
-  while (sessions.size >= MAX_SESSIONS) {
-    const idle = [...sessions.entries()].filter(([, s]) => !busy(s)).sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
+  while (kept.length >= MAX_SESSIONS) {
+    const idle = kept.filter((s) => !busy(s)).sort((a, b) => a.lastUsed - b.lastUsed)[0];
     // 全都在跑就**不硬删**,让 startDebate 拒开 —— 宁可让新的开不了,也不弄丢在跑的那一场
     if (!idle) break;
-    sessions.delete(idle[0]);
+    await drop(dataRoot, idle.id, idle.gen);
+    kept.splice(kept.indexOf(idle), 1);
   }
+  return kept.length;
 }
 
 function debateDef() {
@@ -261,7 +339,9 @@ function auditStageText(text: string, known: number[]): DebateNumberAudit {
 }
 
 /** 开一场辩论。资料包在这一刻拉一次,之后所有角色**共用这一份**。 */
-export function startDebate(req: {
+export async function startDebate(req: {
+  /** 发起者的数据目录:场次存在这里,上限也按它算 */
+  dataRoot: string;
   id: string;
   symbol: string;
   envelopes: { script?: string; evidence?: unknown[] }[];
@@ -271,19 +351,20 @@ export function startDebate(req: {
   previous?: { text: string; at: string };
   /** 服务层生成的 AI 来源摘要；Core 不解释它，只保证后续推进不换源。 */
   sourceFingerprint?: string;
-}): DebateState {
+}): Promise<DebateState> {
+  const exists = new DebateError("debate_exists", "这个辩论编号已存在，请使用新的编号重开");
   // 拒绝同名覆盖，包括尚未推进/已经完成的场次；重开必须使用新的 id。
-  if (sessions.has(req.id)) throw new DebateError("debate_exists", "这个辩论编号已存在，请使用新的编号重开");
-  sweep();
+  if (await docsOf(req.dataRoot).get(KIND, req.id).catch(() => null)) throw exists;
+  const kept = await sweep(req.dataRoot);
   const def = debateDef();
   const { text, count, truncated, values,ids } = renderDossier(req.envelopes);
   const gaps = [...req.gaps];
   if (truncated) gaps.push(`资料包按来源限额压缩（总预算 ${MAX_DOSSIER} 字符），省略的证据未进入本场`);
-  // 🔴 一条证据都没有就不开场 —— 没有共同事实的"辩论"是两段作文,比不辩更糟:
-  //    它看着像做过功课。
-  if (sessions.size >= MAX_SESSIONS) {
+  if (kept >= MAX_SESSIONS) {
     throw new DebateError("capacity_full", `同时在跑的辩论太多(${MAX_SESSIONS} 场上限),等前面的跑完再开`);
   }
+  // 🔴 一条证据都没有就不开场 —— 没有共同事实的"辩论"是两段作文,比不辩更糟:
+  //    它看着像做过功课。
   if (!count) throw new DebateError("no_dossier", "资料包是空的(取数全部失败);没有共同事实的辩论只是两段作文,不开");
   const s: Session = {
     id: req.id,
@@ -300,63 +381,112 @@ export function startDebate(req: {
     ...(req.previous ? { previous: { text: String(req.previous.text).slice(0, 6000), at: String(req.previous.at).slice(0, 32) } } : {}),
     ...(req.sourceFingerprint ? { sourceFingerprint: req.sourceFingerprint } : {}),
     lastUsed: Date.now(),
+    gen: crypto.randomBytes(8).toString("hex"),
   };
-  sessions.set(req.id, s);
+  // 同一编号几乎同时开两场:只有先写成的那场算数
+  try { await docsOf(req.dataRoot).put(KIND, req.id, JSON.stringify(s), { ifVersion: 0 }); }
+  catch (e) { if (e instanceof UserStoreError && e.code === "conflict") throw exists; throw e; }
   return project(s);
 }
 
 /** Append shared evidence only between settled stages; earlier output stays unchanged. */
-export function supplementDebate(id:string,envelopes:{script?:string;evidence?:unknown[]}[],gaps:string[]):DebateState {
-  const s=sessions.get(id);if(!s)throw new DebateError("unknown_debate","Unknown session");
-  if(busy(s)||s.done)throw new DebateError("debate_busy","Cannot supplement an active or finished stage");
+export async function supplementDebate(dataRoot:string,id:string,envelopes:{script?:string;evidence?:unknown[]}[],gaps:string[]):Promise<DebateState> {
+  const unknown=()=>new DebateError("unknown_debate","Unknown session");
+  const s=await load(dataRoot,id);if(!s)throw unknown();
+  const busyError=()=>new DebateError("debate_busy","Cannot supplement an active or finished stage");
+  if(busy(s)||s.done)throw busyError();
   const rendered=renderDossier(envelopes);
   if(rendered.text.length>7000)throw new DebateError("bad_request","Supplement exceeds budget");
-  if(rendered.count){s.dossier+='\n【追加的共同资料：仅后续阶段可见，早期主张尚未基于这些片段核查】\n'+rendered.text;s.evidence_count+=rendered.count;s.dossierValues.push(...rendered.values);s.dossierIds.push(...rendered.ids);}
-  s.gaps.push(...gaps);return project(s);
+  const r=await change(dataRoot,s.id,s.gen,cur=>{
+    if(busy(cur)||cur.done)return false;
+    if(rendered.count){cur.dossier+='\n【追加的共同资料：仅后续阶段可见，早期主张尚未基于这些片段核查】\n'+rendered.text;cur.evidence_count+=rendered.count;cur.dossierValues.push(...rendered.values);cur.dossierIds.push(...rendered.ids);}
+    cur.gaps.push(...gaps);return true;
+  });
+  if(!r)throw unknown();
+  if(r.result===false)throw busyError();
+  return project(r.s);
 }
 
 /** 跑下一个待跑的阶段。一次一个 —— 界面据此逐段显示,不用干等整场。 */
 /** 一轮对话的最小签名。**测试注入用** —— 单测不该真去起引擎(又慢又在并发下 EPIPE) */
 export type ChatFn = (message: string, session: string, signal?: AbortSignal, timeoutMs?: number) => Promise<string>;
 
+type Outcome = { kind: "done"; text: string; audit: DebateNumberAudit } | { kind: "failed" | "shutdown"; error: string } | { kind: "cancelled" };
+
 export async function advanceDebate(
-  opts: { repoRoot: string; dataRoot?: string; python?: string; signal?: AbortSignal; onState?: (state: DebateState) => void; onPreview?: (stage: string, text: string) => void },
+  opts: { repoRoot: string; dataRoot: string; python?: string; signal?: AbortSignal; onState?: (state: DebateState) => void; onPreview?: (stage: string, text: string) => void },
   req: { id: string; sourceFingerprint?: string; stageId?: string },
   chat?: ChatFn,
 ): Promise<DebateState> {
   if (opts.signal?.aborted) throw new DebateError("cancelled", "辩论请求已取消");
-  const s = sessions.get(String(req.id));
-  if (!s) throw new DebateError("unknown_debate", "没有这场辩论(可能已超时清掉),重开一场");
-  if (s.sourceFingerprint !== req.sourceFingerprint) {
+  const { dataRoot } = opts;
+  const gone = () => new DebateError("unknown_debate", "没有这场辩论(可能已超时清掉),重开一场");
+  const loaded = await load(dataRoot, String(req.id));
+  if (!loaded) throw gone();
+  if (loaded.sourceFingerprint !== req.sourceFingerprint) {
     throw new DebateError("debate_source_changed", "这场辩论创建后 AI 来源已经变化，请使用当前 AI 重新开一场");
   }
-  s.lastUsed = Date.now();
   const def = debateDef();
+  const busyError = () => new DebateError("debate_busy", "这一场已经有阶段在跑了,等它跑完");
+  const unavailable = () => new DebateError("debate_busy", "This stage is unavailable");
+  const required = () => new DebateError("debate_busy", "A required stage is still active");
   // 🔴 已经有一个阶段在跑就直接拒 —— 双击"下一阶段"、客户端重试、两个页面同时开着,
   //    都会让两个请求读到同一个 pending 阶段:各自打一次模型(**双倍花费**),
   //    后回来的覆盖先回来的,后续阶段看到哪一版取决于谁先完成 —— 结果不可复现。
-  //    JS 单线程挡不住这个:`await` 一让出去,第二个请求就进来了。
-  if (!req.stageId && s.stages.some((x) => x.status === "running")) {
-    throw new DebateError("debate_busy", "这一场已经有阶段在跑了,等它跑完");
-  }
-  const stage = req.stageId ? s.stages.find(x => x.id === req.stageId) : s.stages.find((x) => x.status === "pending");
-  if (req.stageId && (!stage || stage.status !== "pending")) throw new DebateError("debate_busy", "This stage is unavailable");
-  if (!stage) {
-    s.done = true;
-    return project(s);
+  //    两个请求可能落在不同进程:真正的占位是下面的阶段占位 + 文档里的原子改写。
+  if (!req.stageId && busy(loaded)) throw busyError();
+  const picked = req.stageId ? loaded.stages.find(x => x.id === req.stageId) : loaded.stages.find((x) => x.status === "pending");
+  if (req.stageId && (!picked || picked.status !== "pending")) throw unavailable();
+  if (!picked) {
+    if (loaded.done) return project(loaded);
+    const r = await change(dataRoot, loaded.id, loaded.gen, (cur) => { if (busy(cur)) return false; settle(cur); return true; });
+    return project(r?.s ?? loaded);
   }
   // 🔴 会抛的校验**全部放在占位之前**。反过来的话,`bad_stage` 抛出去时这一阶段
   //    永远停在 running —— 之后每次 advance 都撞 debate_busy,**整场卡死**
   //    (审计 pages-r2:这正是我上一轮自己引入的)。
-  const sd = def.stages.find((x) => x.id === stage.id);
-  if (!sd) throw new DebateError("bad_stage", `阶段 ${stage.id} 不在契约里(插件被换过?重开一场)`);
-  if (sd.sees.some(id => s.stages.some(x => x.id === id && (x.status === "pending" || x.status === "running")))) {
-    throw new DebateError("debate_busy", "A required stage is still active");
-  }
-  // **在 await 之前同步占位**:这一行与上面的忙碌检查之间没有 await,所以是原子的
-  stage.status = "running";
-  stage.started_at = new Date().toISOString();
+  const sd = def.stages.find((x) => x.id === picked.id);
+  if (!sd) throw new DebateError("bad_stage", `阶段 ${picked.id} 不在契约里(插件被换过?重开一场)`);
+  const seesActive = (s: Session) => sd.sees.some(id => s.stages.some(x => x.id === id && (x.status === "pending" || x.status === "running")));
+  if (seesActive(loaded)) throw required();
+  // 先占这一段(别的进程据此知道它真在跑),再在文档里原子地标成 running(再核一遍上面的条件)
+  const c = coordination(dataRoot);
+  const release = await c.tryHold(stageHold(loaded.id, picked.id));
+  if (!release) throw req.stageId ? unavailable() : busyError();
+  let claimed: Session;
+  try {
+    let refused: DebateError | null = null;
+    const r = await change(dataRoot, loaded.id, loaded.gen, (cur) => {
+      const st = cur.stages.find((x) => x.id === picked.id);
+      if (!req.stageId && busy(cur)) refused = busyError();
+      else if (!st || st.status !== "pending") refused = req.stageId ? unavailable() : busyError();
+      else if (seesActive(cur)) refused = required();
+      if (refused || !st) return false;
+      st.status = "running";
+      st.started_at = new Date().toISOString();
+      return true;
+    });
+    if (!r) throw gone();
+    if (refused) throw refused;
+    claimed = r.s;
+  } catch (e) { await release(); throw e; }
+  const s = claimed;
+  const stage = s.stages.find((x) => x.id === picked.id)!;
   opts.onState?.(project(s));
+
+  // 取消:请求断开(本进程)、本进程里的取消、别的进程放的标记,都停这一段
+  const ctl = new AbortController();
+  const stopLocal = () => ctl.abort();
+  opts.signal?.addEventListener("abort", stopLocal, { once: true });
+  if (opts.signal?.aborted) ctl.abort();
+  const mine = live.get(`${dataRoot}|${s.id}`) ?? new Set<AbortController>();
+  mine.add(ctl);
+  live.set(`${dataRoot}|${s.id}`, mine);
+  const look = () => c.getFlag(cancelFlag(s.id)).then((v) => { if (v !== null) ctl.abort(); }, () => { /* 下一次再看 */ });
+  await look();
+  const timer = setInterval(() => { void look(); }, debateLimits.cancelCheckMs);
+  timer.unref();
+  const signal = ctl.signal;
 
   // 只喂它**该看**的前置产出:多方不该看到裁判稿,裁判要看到全部 —— 由契约的 sees 决定。
   const seen = sd.sees
@@ -383,6 +513,7 @@ export async function advanceDebate(
     .filter(Boolean)
     .join("\n\n");
 
+  let outcome: Outcome = { kind: "failed", error: "" };
   try {
     // 🔴 每个阶段一个**全新会话**:同一会话里连着扮演多空 = 一个人写辩论稿,不是对抗。
     // 资料包 + 前置产出 + 角色指令都在这一条里 —— 用户手打的 4000 上限对它不适用
@@ -392,8 +523,8 @@ export async function advanceDebate(
       const remaining = deadline - Date.now();
       if (remaining <= 0) throw new ChatError("timeout", "本环节等待超时，请重试。");
       return chat
-        ? await chat(body, key, opts.signal, remaining)
-        : (await chatSend({ ...opts, preambleText: debatePreamble(), onPreview: text => opts.onPreview?.(stage.id, text), thinkingEnabled: false, reasoningEffort: "low", persistent: false, maxMessage: MAX_DEBATE_MESSAGE, timeoutMs: remaining }, { session: key, message: body })).reply;
+        ? await chat(body, key, signal, remaining)
+        : (await chatSend({ ...opts, signal, preambleText: debatePreamble(), onPreview: text => opts.onPreview?.(stage.id, text), thinkingEnabled: false, reasoningEffort: "low", persistent: false, maxMessage: MAX_DEBATE_MESSAGE, timeoutMs: remaining }, { session: key, message: body })).reply;
     };
     // Language screening catches wrong-language output, not every possible form of drafting.
     // Strip machine identifiers so evidence-heavy Chinese reports are not rejected for their IDs.
@@ -405,12 +536,13 @@ export async function advanceDebate(
       const latin = (prose.match(/[a-z]/gi) ?? []).length;
       return han > 0 && han >= latin * 0.2;
     };
+    if (signal.aborted) throw new DebateError("cancelled", "辩论请求已取消");
     let text = await generate(message, session);
-    if (opts.signal?.aborted) throw new DebateError("cancelled", "辩论请求已取消");
+    if (signal.aborted) throw new DebateError("cancelled", "辩论请求已取消");
     if (!formatOk(text)||referenceIssue(text,s.dossierIds)) {
       const issue=referenceIssue(text,s.dossierIds);
       text = await generate(debateFormatRetryMessage(message, issue), `${session}-format-retry`);
-      if (opts.signal?.aborted) throw new DebateError("cancelled", "辩论请求已取消");
+      if (signal.aborted) throw new DebateError("cancelled", "辩论请求已取消");
       if (!formatOk(text)) throw new DebateError("bad_output_format", def.outputLanguage === "zh"
         ? "模型未返回可用的正式中文陈述，已重试一次；本阶段正文未展示，请重新发起辩论。"
         : "模型未返回正文，已重试一次；请重新发起辩论。");
@@ -418,47 +550,62 @@ export async function advanceDebate(
       if(citationError)throw new DebateError('bad_evidence_reference',`${citationError}，已纠正一次仍未通过；本阶段正文不作为有效结论。`);
     }
     // 底层即使在取消后正常返回，也不能将晚到正文记成完成。
-    if (opts.signal?.aborted) throw new DebateError("cancelled", "辩论请求已取消");
-    stage.text = text;
-    stage.status = "done";
+    if (signal.aborted) throw new DebateError("cancelled", "辩论请求已取消");
     // 🔴 **产出落定就地自查**。引用来的数字能跟资料包比对,算出来的数字比不了 ——
     //    后者是唯一一类「谁都没在看」的数字,而它就摆在核对过的数字旁边,看着一样可信。
     //    实测抓到过:同比算反方向(+0.2% 实为 −2.04%)、拿隔年的数当去年基数。
     // ⚠️ 只标不改:重算对不上不代表结论一定错(也可能是算式写得不规整),
     //    但**必须让人看见**,而不是让它混在正确的数字里。
-    stage.audit = auditStageText(stage.text, s.dossierValues);
+    outcome = { kind: "done", text, audit: auditStageText(text, s.dossierValues) };
   } catch (e) {
     // 停止未确认是失败，不得被外层的取消信号覆盖成“已停止”。余下流程不再调用模型。
-    if (e instanceof ChatError && e.code === "agent_shutdown_failed") {
-      for (const item of s.stages) if (item.status === "running" || item.status === "pending") {
-        item.status = "failed";
-        item.error = `${e.code}:${e.message}`;
-      }
-    } else if (opts.signal?.aborted) {
-      stage.status = "cancelled";
-      stage.error = "用户已中止辩论";
-      for (const item of s.stages) if (item.status === "running" || item.status === "pending") {
-        item.status = "cancelled";
-        item.error = "用户已中止辩论";
-      }
-    } else {
-      stage.error = e instanceof ChatError ? `${e.code}:${e.message}` : e instanceof Error ? e.message : String(e);
-    }
+    if (e instanceof ChatError && e.code === "agent_shutdown_failed") outcome = { kind: "shutdown", error: `${e.code}:${e.message}` };
+    else if (signal.aborted) outcome = { kind: "cancelled" };
+    else outcome = { kind: "failed", error: e instanceof ChatError ? `${e.code}:${e.message}` : e instanceof Error ? e.message : String(e) };
   } finally {
-    // 普通失败在此收口；已取消阶段保留自己的终态。
-    if (stage.status !== "done" && stage.status !== "cancelled") stage.status = "failed";
-    // 跑完再刷一次:一个阶段要一分钟,只在开头刷会让长阶段看着像"空闲了一分钟"
-    s.lastUsed = Date.now();
-    s.done = s.stages.every((x) => x.status !== "pending" && x.status !== "running");
-    stage.finished_at = new Date().toISOString();
-    opts.onState?.(project(s));
+    clearInterval(timer);
+    opts.signal?.removeEventListener("abort", stopLocal);
+    mine.delete(ctl);
+    if (!mine.size) live.delete(`${dataRoot}|${s.id}`);
   }
-  return project(s);
+  const apply = (cur: Session): boolean => {
+    const st = cur.stages.find((x) => x.id === stage.id);
+    // 这一段已经不在跑(被别的阶段的取消一并停掉了):晚到的结果丢弃
+    if (!st || st.status !== "running") return false;
+    if (outcome.kind === "done") { st.text = outcome.text; st.status = "done"; st.audit = outcome.audit; }
+    else if (outcome.kind === "shutdown") {
+      for (const item of cur.stages) if (item.status === "running" || item.status === "pending") { item.status = "failed"; item.error = outcome.error; }
+    } else if (outcome.kind === "cancelled") {
+      for (const item of cur.stages) if (item.status === "running" || item.status === "pending") { item.status = "cancelled"; item.error = "用户已中止辩论"; }
+    } else { st.status = "failed"; st.error = outcome.error; }
+    // 跑完再刷一次:一个阶段要一分钟,只在开头刷会让长阶段看着像"空闲了一分钟"
+    settle(cur);
+    st.finished_at = new Date().toISOString();
+    return true;
+  };
+  let final: Session;
+  try {
+    const r = await change(dataRoot, s.id, s.gen, (cur) => apply(cur));
+    // 这一场已被清掉或同一编号已经重开:结果不写回去,只回给这次请求
+    if (r) final = r.s;
+    else { apply(s); final = s; }
+  } finally { await release(); }
+  opts.onState?.(project(final));
+  return project(final);
 }
 
-export function getDebate(id: string): DebateState | null {
-  const s = sessions.get(String(id));
+export async function getDebate(dataRoot: string, id: string): Promise<DebateState | null> {
+  const s = await load(dataRoot, String(id));
   return s ? project(s) : null;
+}
+
+/**
+ * 停一场辩论:放下取消标记(正在生成的那个进程不论是不是本进程都会看到),本进程里的直接停。
+ * 停下来的那一段会把这一场余下的阶段一并标成已中止。
+ */
+export async function cancelDebate(dataRoot: string, id: string): Promise<void> {
+  await coordination(dataRoot).setFlag(cancelFlag(String(id)), new Date().toISOString());
+  for (const ctl of live.get(`${dataRoot}|${id}`) ?? []) ctl.abort();
 }
 
 /** 对外只给状态,不外传资料包原文(很长,界面也用不上) */
@@ -486,9 +633,9 @@ function project(s: Session): DebateState {
   };
 }
 
-/** 测试用:清空会话 */
+/** 测试用:忘掉本进程里正在生成的各段的取消开关(模拟换了一个进程;场次文档不动) */
 export function resetDebates(): void {
-  sessions.clear();
+  live.clear();
 }
 
 /** 辩论陈述格式不对或引用有问题时的重写要求;issue = 引用问题(没有就是空) */

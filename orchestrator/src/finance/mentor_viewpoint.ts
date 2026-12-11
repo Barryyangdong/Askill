@@ -11,6 +11,7 @@ import { buildMentorPlaybook, type MentorPlaybook } from "./mentor_playbook.ts";
 import { dimensionsFor, factGroup, readMarketThroughMentor } from "./mentor_market_readout.ts";
 import { readMentorMarketWindow, type MentorMarketWindow } from "./mentor_market_window.ts";
 import { directionConditions, saveVersion, versions, visibleWatches, type Direction, type Viewpoint } from "./mentor_view_observations.ts";
+import { aiOnce, onceName } from "./mentor_once.ts";
 
 const rank=z.enum(["主攻观察","备选","等待","回避"]);
 const roles=z.enum(["前排核心待核","容量中军待核","同组跟随","后排补涨待核","题材代表样本"]);
@@ -25,6 +26,8 @@ type Llm=NonNullable<ReturnType<typeof checkLlmShape>>;
 const digest=(value:unknown)=>sha256Text(JSON.stringify(value)).slice(0,32);
 const deskVersion=10;
 const pending=new Map<string,Promise<Viewpoint>>();
+/** 别的进程在生成同一份观点时最多等多久 */
+const VIEWPOINT_WAIT_MS=5*60_000;
 
 function inputString(input:Record<string,unknown>, key:string, max:number) {
   const s=input[key];
@@ -331,24 +334,33 @@ export async function mentorViewpoint(ctx:ServiceContext, pack:MentorPack,input:
     current=published.filter(v=>v.basis===basis && v.mode==="ai" && (!runtime || v.runtime===runtime)).at(-1);
     if (!current) {
       const base=baseline(pack,frame,prev,evidence,basis,book,window);
+      /** 接上前一版的主攻变化并存成新的一版 */
+      const publish=async (made:Viewpoint):Promise<Viewpoint>=>{
+        let cur=made;
+        const prior=published.filter(v=>v.playbook && Date.parse(v.asOf)<Date.parse(frame.asOf) && v.mode===cur.mode && v.runtime===cur.runtime)
+          .sort((a,b)=>Date.parse(b.asOf)-Date.parse(a.asOf))[0];
+        if (prior) {
+          const before=prior.directions.find(d=>d.rank==="主攻观察"), after=cur.directions.find(d=>d.rank==="主攻观察");
+          if (before?.id!==after?.id) cur={...cur,change:(after?"主攻转为"+after.theme+" · "+after.role:"撤销原主攻 "+before?.theme)+"。"+cur.change};
+        }
+        const saved=await saveVersion(ctx,cur.mode==="rules"?{...cur,notice:base.notice}:cur);
+        // A transient provider failure describes this request, never the cached rules.
+        return {...saved,notice:cur.notice};
+      };
       if (llm && runtime) {
         const key=JSON.stringify([ctx.dataRoot,basis,runtime]);
-        let task=pending.get(key);
-        if (!task) {
-          task=generate(ctx,base,frame,prev,llm,runtime,run).finally(()=>pending.delete(key));
-          pending.set(key,task);
+        const joined=pending.get(key);
+        if (joined) current=await publish(await joined);
+        else {
+          // 别的服务进程在生成同一份:等它存下这一版再读(只认模型写成的)
+          const theirs=async()=>(await versions(ctx,pack.id,frame.date)).filter(v=>v.basis===basis && v.mode==="ai" && v.runtime===runtime).at(-1);
+          current=await aiOnce(ctx.dataRoot,onceName("viewpoint",key),VIEWPOINT_WAIT_MS,async()=>{
+            const task=generate(ctx,base,frame,prev,llm,runtime,run).finally(()=>pending.delete(key));
+            pending.set(key,task);
+            return publish(await task);
+          },theirs);
         }
-        current=await task;
-      } else current=base;
-      const prior=published.filter(v=>v.playbook && Date.parse(v.asOf)<Date.parse(frame.asOf) && v.mode===current!.mode && v.runtime===current!.runtime)
-        .sort((a,b)=>Date.parse(b.asOf)-Date.parse(a.asOf))[0];
-      if (prior) {
-        const before=prior.directions.find(d=>d.rank==="主攻观察"), after=current.directions.find(d=>d.rank==="主攻观察");
-        if (before?.id!==after?.id) current={...current,change:(after?"主攻转为"+after.theme+" · "+after.role:"撤销原主攻 "+before?.theme)+"。"+current.change};
-      }
-      const saved=await saveVersion(ctx,current.mode==="rules"?{...current,notice:base.notice}:current);
-      // A transient provider failure describes this request, never the cached rules.
-      current={...saved,notice:current.notice};
+      } else current=await publish(base);
     }
   }
   const history=(await versions(ctx,pack.id,frame.date)).filter(v=>Date.parse(v.asOf)<=Date.parse(frame.asOf))

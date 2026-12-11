@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
 
 import "../src/finance/register.ts";
 import { DebateError, advanceDebate, getDebate, renderDossier, resetDebates, startDebate, supplementDebate, type ChatFn } from "../src/debate.ts";
@@ -10,32 +10,38 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ChatError, chatSend } from "../src/chat.ts";
 
+let D = "";
+/** 每个用例一个新的数据目录(场次文档存在这里),并忘掉本进程里的取消开关 */
+const made: string[] = [];
+const reset = () => { resetDebates(); D = fs.mkdtempSync(path.join(os.tmpdir(), "vra-debate-")); made.push(D); };
+after(() => { for (const d of made) fs.rmSync(d, { recursive: true, force: true }); });
+const until = async (ok: () => boolean) => { for (let i = 0; i < 1000 && !ok(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(ok(), "等太久"); };
 const ENV = (evidence: Record<string, unknown>[]) => ({ script: "t", evidence });
 test('invalid references are corrected once, never fed to later stages as valid output',async()=>{
- resetDebates();startDebate({id:'bad-reference',symbol:'600825',depth:'1',envelopes:[ENV([{id:'ev-real',value:1}])],gaps:[]});
+ reset();await startDebate({dataRoot:D,id:'bad-reference',symbol:'600825',depth:'1',envelopes:[ENV([{id:'ev-real',value:1}])],gaps:[]});
  let calls=0;
- const state=await advanceDebate({repoRoot:process.cwd()},{id:'bad-reference',stageId:'bull'},async()=>{calls++;return '虚构材料支持当前结论 [ev-invented]';});
+ const state=await advanceDebate({repoRoot:process.cwd(),dataRoot:D},{id:'bad-reference',stageId:'bull'},async()=>{calls++;return '虚构材料支持当前结论 [ev-invented]';});
  assert.equal(calls,2);assert.equal(state.stages[0]?.status,'failed');assert.equal(state.stages[0]?.text,'');
  assert.match(state.stages[0]?.error??'',/不存在的证据/);
 });
 
 test("shared supplement reaches both later roles without rewriting prior output",async()=>{
- resetDebates();const id='supplement-shared';
- startDebate({id,symbol:'600825',depth:'2',envelopes:[ENV([{id:'ev-original',value:1}])],gaps:[]});
- for(const stageId of ['bull','bear','bull_rebut','bear_rebut'])await advanceDebate({repoRoot:process.cwd()},{id,stageId},async()=> '原始陈述保持不变');
- const state=supplementDebate(id,[ENV([{id:'ev-added',field:'excerpt',value:'追加公共证据独有片段'}])],['仅部分材料']);
+ reset();const id='supplement-shared';
+ await startDebate({dataRoot:D,id,symbol:'600825',depth:'2',envelopes:[ENV([{id:'ev-original',value:1}])],gaps:[]});
+ for(const stageId of ['bull','bear','bull_rebut','bear_rebut'])await advanceDebate({repoRoot:process.cwd(),dataRoot:D},{id,stageId},async()=> '原始陈述保持不变');
+ const state=await supplementDebate(D,id,[ENV([{id:'ev-added',field:'excerpt',value:'追加公共证据独有片段'}])],['仅部分材料']);
  assert.equal(state.stages[0]!.text,'原始陈述保持不变');assert.equal(state.evidence_count,2);
- for(const stageId of ['bull_reply','bear_reply'])await advanceDebate({repoRoot:process.cwd()},{id,stageId},async message=>{assert.match(message,/追加公共证据独有片段/);return '依据追加片段修正观点';});
+ for(const stageId of ['bull_reply','bear_reply'])await advanceDebate({repoRoot:process.cwd(),dataRoot:D},{id,stageId},async message=>{assert.match(message,/追加公共证据独有片段/);return '依据追加片段修正观点';});
 });
 
 test("完整交锋：回应读到对方质询与自身原观点，综合者看到真实修正", async () => {
-  resetDebates();
+  reset();
   const id = "dialogue-correction";
-  startDebate({ id, symbol: "600825", depth: "2", envelopes: [ENV([{ id: "ev-a", value: 1 }])], gaps: [], previous: { text: "上次独有判断基线", at: "2026-11-15T10:00:00Z" } });
+  await startDebate({dataRoot:D, id, symbol: "600825", depth: "2", envelopes: [ENV([{ id: "ev-a", value: 1 }])], gaps: [], previous: { text: "上次独有判断基线", at: "2026-11-15T10:00:00Z" } });
   const answers: Record<string, string> = { bull: "多方原观点：改善具有持续性", bear: "空方原观点：单期不足", bull_rebut: "多方问题：反证是什么", bear_rebut: "空方质询：累计改善是否掩盖单季亏损", bull_reply: "多方修正：撤回持续性主张", bear_reply: "空方回应：仍须核实单季口径", referee: "综合判断：累计改善成立，持续性证据不足" };
-  const opts = { repoRoot: process.cwd() };
+  const opts = { repoRoot:process.cwd(),dataRoot:D };
   await assert.rejects(advanceDebate(opts, { id, stageId: "bull_reply" }, async () => "不应调用"), /required stage/);
-  for (const stage of getDebate(id)!.stages) {
+  for (const stage of (await getDebate(D,id))!.stages) {
     await advanceDebate(opts, { id, stageId: stage.id }, async message => {
       if (stage.id === "referee") assert.match(message, /上次独有判断基线/);
       else assert.doesNotMatch(message, /上次独有判断基线/);
@@ -47,7 +53,7 @@ test("完整交锋：回应读到对方质询与自身原观点，综合者看�
       return answers[stage.id]!;
     });
   }
-  assert.equal(getDebate(id)!.outcome, "completed");
+  assert.equal((await getDebate(D,id))!.outcome, "completed");
 });
 
 test("来源配额避免长来源挤掉后续材料，省略的数字不进入复核", () => {
@@ -64,21 +70,21 @@ test("来源配额避免长来源挤掉后续材料，省略的数字不进入�
 });
 
 test("独立陈述可以同时运行，依赖阶段必须等待；每段开始和完成立即发状态", async () => {
-  resetDebates();
+  reset();
   const id = "concurrent-visible";
-  startDebate({ id, symbol: "600825", depth: "1", envelopes: [ENV([{ id: "ev-a", value: 1 }])], gaps: [] });
+  await startDebate({dataRoot:D, id, symbol: "600825", depth: "1", envelopes: [ENV([{ id: "ev-a", value: 1 }])], gaps: [] });
   const states: string[] = [];
   const finish: Array<(text: string) => void> = [];
-  const opts = { repoRoot: process.cwd(), onState: (s: any) => states.push(s.stages.map((x: any) => `${x.id}:${x.status}`).join(",")) };
-  const chat: ChatFn = async () => new Promise(resolve => finish.push(resolve));
+  const opts = { repoRoot:process.cwd(),dataRoot:D, onState: (s: any) => states.push(s.stages.map((x: any) => `${x.id}:${x.status}`).join(",")) };
+  const chat: ChatFn = async (_m, session) => new Promise(resolve => { finish[session.endsWith("-bear") ? 1 : 0] = resolve; });
   const bull = advanceDebate(opts, { id, stageId: "bull" }, chat);
   const bear = advanceDebate(opts, { id, stageId: "bear" }, chat);
-  assert.equal(finish.length, 2);
+  await until(() => finish.filter(Boolean).length === 2);
   assert.match(states[1]!, /bull:running,bear:running/);
   await assert.rejects(advanceDebate(opts, { id, stageId: "referee" }, chat), /required stage/);
   await assert.rejects(advanceDebate(opts, { id, stageId: "bull" }, chat), /unavailable/);
   finish[1]!("现有资料不足以确认该观点。"); await bear;
-  assert.equal(getDebate(id)?.done, false);
+  assert.equal((await getDebate(D,id))?.done, false);
   finish[0]!("现有资料存在支持与限制。"); await bull;
   const final = await advanceDebate(opts, { id, stageId: "referee" }, async () => "双方分歧需要后续事实验证。");
   assert.equal(final.outcome, "completed");
@@ -86,12 +92,12 @@ test("独立陈述可以同时运行，依赖阶段必须等待；每段开始�
 });
 
 test("中文辩论草稿最多重试一次，失败正文不展示也不传给主持", async () => {
-  resetDebates();
+  reset();
   const id = "language-guard";
-  startDebate({ id, symbol: "600519", depth: "1", envelopes: [ENV([{ id: "ev-a", value: 1 }])], gaps: [] });
+  await startDebate({dataRoot:D, id, symbol: "600519", depth: "1", envelopes: [ENV([{ id: "ev-a", value: 1 }])], gaps: [] });
   const draft = "We need to prepare the response. Let's craft the final answer. ".repeat(6);
   const sessions: string[] = [];
-  const first = await advanceDebate({ repoRoot: process.cwd() }, { id }, async (message, session) => {
+  const first = await advanceDebate({ repoRoot:process.cwd(),dataRoot:D }, { id }, async (message, session) => {
     sessions.push(session);
     assert.match(message, /中文/);
     return sessions.length === 1 ? draft : "现有证据不足，暂不能判断。";
@@ -101,12 +107,12 @@ test("中文辩论草稿最多重试一次，失败正文不展示也不传给�
   assert.equal(first.stages[0]?.text, "现有证据不足，暂不能判断。");
   let attempts = 0;
   const shortDraft = "We need to prepare the response. Let's craft the final answer. 中文";
-  const second = await advanceDebate({ repoRoot: process.cwd() }, { id }, async () => { attempts++; return shortDraft; });
+  const second = await advanceDebate({ repoRoot:process.cwd(),dataRoot:D }, { id }, async () => { attempts++; return shortDraft; });
   assert.equal(attempts, 2);
   assert.equal(second.stages[1]?.status, "failed");
   assert.equal(second.stages[1]?.text, "");
   assert.match(second.stages[1]?.error ?? "", /正式中文/);
-  await advanceDebate({ repoRoot: process.cwd() }, { id }, async (message) => {
+  await advanceDebate({ repoRoot:process.cwd(),dataRoot:D }, { id }, async (message) => {
     assert.ok(!message.includes(draft));
     assert.ok(!message.includes(shortDraft));
     return "资料不足，需补充核验；EPS、PE 等术语可保留。[ev-a]";
@@ -114,18 +120,18 @@ test("中文辩论草稿最多重试一次，失败正文不展示也不传给�
 });
 
 test("中文辩论保留英文术语与大量证据引用，取消不触发格式重试", async () => {
-  resetDebates();
-  const init = (id: string) => startDebate({ id, symbol: "600519", depth: "1", envelopes: [ENV([{ id: "ev-a", value: 1 }])], gaps: [] });
-  init("language-ids");
+  reset();
+  const init = (id: string) => startDebate({dataRoot:D, id, symbol: "600519", depth: "1", envelopes: [ENV([{ id: "ev-a", value: 1 }])], gaps: [] });
+  await init("language-ids");
   const valid = "资料不足，需核实 EPS 与 PE。" + " [ev-a]".repeat(40);
   let calls = 0;
-  const ok = await advanceDebate({ repoRoot: process.cwd() }, { id: "language-ids" }, async () => { calls++; return valid; });
+  const ok = await advanceDebate({ repoRoot:process.cwd(),dataRoot:D }, { id: "language-ids" }, async () => { calls++; return valid; });
   assert.equal(calls, 1);
   assert.equal(ok.stages[0]?.text, valid);
-  init("language-cancel");
+  await init("language-cancel");
   const ctrl = new AbortController();
   calls = 0;
-  const cancelled = await advanceDebate({ repoRoot: process.cwd(), signal: ctrl.signal }, { id: "language-cancel" }, async () => {
+  const cancelled = await advanceDebate({ repoRoot:process.cwd(),dataRoot:D, signal: ctrl.signal }, { id: "language-cancel" }, async () => {
     calls++; ctrl.abort(); return "We need to prepare a response.";
   });
   assert.equal(calls, 1);
@@ -135,12 +141,12 @@ test("中文辩论保留英文术语与大量证据引用，取消不触发格�
 
 for (const agent of ["claude", "codebuddy"] as const) {
   test(`${agent} 经真实聊天路由跑完七阶段辩论，不混用来源`, async (t) => {
-    resetDebates();
+    reset();
     const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vra-debate-local-"));
     t.after(() => fs.rmSync(dataRoot, { recursive: true, force: true }));
     const opts = { repoRoot: fileURLToPath(new URL("../../", import.meta.url)), dataRoot };
     const id = `local-${agent}`;
-    startDebate({ id, symbol: "300308", sourceFingerprint: agent,
+    await startDebate({dataRoot, id, symbol: "300308", sourceFingerprint: agent,
       envelopes: [ENV([{ id: "ev-test", field: "sample", value: 1 }])], gaps: ["合成测试，不代表真实行情"] });
     let count = 0;
     for (let i = 0; i < 7; i++) {
@@ -155,47 +161,49 @@ for (const agent of ["claude", "codebuddy"] as const) {
       assert.equal(state.stages[i]!.status, "done");
     }
     assert.equal(count, 7);
-    assert.equal(getDebate(id)?.outcome, "completed");
+    assert.equal((await getDebate(dataRoot,id))?.outcome, "completed");
   });
 }
 
 test("同名辩论不能覆盖在途状态，取消丢弃晚到结果并终止剩余阶段", async () => {
-  resetDebates();
-  const req = { id: "d-cancel", symbol: "300308", envelopes: [ENV([{ id: "ev-a", field: "value", value: 1 }])], gaps: [] };
-  startDebate(req);
+  reset();
+  const req = { dataRoot: D, id: "d-cancel", symbol: "300308", envelopes: [ENV([{ id: "ev-a", field: "value", value: 1 }])], gaps: [] };
+  await startDebate(req);
   const ctrl = new AbortController();
   let release!: (value: string) => void;
   let observed: AbortSignal | undefined;
-  const run = advanceDebate({ repoRoot: process.cwd(), signal: ctrl.signal }, { id: req.id }, async (_m, _s, signal) => {
+  const run = advanceDebate({ repoRoot:process.cwd(),dataRoot:D, signal: ctrl.signal }, { id: req.id }, async (_m, _s, signal) => {
     observed = signal;
     return await new Promise<string>(resolve => { release = resolve; });
   });
   try {
-    assert.throws(() => startDebate(req), (e: unknown) => e instanceof DebateError && e.code === "debate_exists");
-    assert.equal(getDebate(req.id)?.stages[0]?.status, "running");
-    assert.equal(observed, ctrl.signal);
-  } finally { ctrl.abort(); release("这个晚到结果不得接受"); }
+    await until(() => observed !== undefined);
+    await assert.rejects(startDebate(req), (e: unknown) => e instanceof DebateError && e.code === "debate_exists");
+    assert.equal((await getDebate(D,req.id))?.stages[0]?.status, "running");
+    assert.equal(observed!.aborted, false);
+  } finally { ctrl.abort(); assert.equal(observed?.aborted, true, "请求的取消要传到模型调用"); release("这个晚到结果不得接受"); }
   const end = await run;
   assert.equal(end.done, true);
   assert.equal(end.outcome, "cancelled");
   assert.ok(end.stages.every(s => s.status === "cancelled" && !s.text));
-  assert.deepEqual(getDebate(req.id), end);
-  const unchanged = await advanceDebate({ repoRoot: process.cwd() }, { id: req.id }, async () => { throw new Error("取消后不能再调模型"); });
+  assert.deepEqual((await getDebate(D,req.id)), end);
+  const unchanged = await advanceDebate({ repoRoot:process.cwd(),dataRoot:D }, { id: req.id }, async () => { throw new Error("取消后不能再调模型"); });
   assert.deepEqual(unchanged, end);
 });
 
 test("辩论取消保留已完成阶段；提前取消不占用阶段", async () => {
-  resetDebates();
+  reset();
   const id = "d-partial-cancel";
-  startDebate({ id, symbol: "300308", envelopes: [ENV([{ value: 1 }])], gaps: [] });
-  await assert.rejects(advanceDebate({ repoRoot: process.cwd(), signal: AbortSignal.abort() }, { id }, async () => "不该调用"),
+  await startDebate({dataRoot:D, id, symbol: "300308", envelopes: [ENV([{ value: 1 }])], gaps: [] });
+  await assert.rejects(advanceDebate({ repoRoot:process.cwd(),dataRoot:D, signal: AbortSignal.abort() }, { id }, async () => "不该调用"),
     (e: unknown) => e instanceof DebateError && e.code === "cancelled");
-  assert.equal(getDebate(id)?.stages[0]?.status, "pending");
-  await advanceDebate({ repoRoot: process.cwd() }, { id }, async () => "已完成的内容");
+  assert.equal((await getDebate(D,id))?.stages[0]?.status, "pending");
+  await advanceDebate({ repoRoot:process.cwd(),dataRoot:D }, { id }, async () => "已完成的内容");
   const ctrl = new AbortController();
-  const end = await advanceDebate({ repoRoot: process.cwd(), signal: ctrl.signal }, { id }, async (_m, _s, signal) => {
-    assert.equal(signal, ctrl.signal);
+  const end = await advanceDebate({ repoRoot:process.cwd(),dataRoot:D, signal: ctrl.signal }, { id }, async (_m, _s, signal) => {
+    assert.equal(signal?.aborted, false);
     ctrl.abort();
+    assert.equal(signal?.aborted, true, "请求的取消要传到模型调用");
     throw new Error("模拟底层响应取消");
   });
   assert.equal(end.outcome, "cancelled");
@@ -206,10 +214,10 @@ test("辩论取消保留已完成阶段；提前取消不占用阶段", async ()
 
 test("底层停止未确认不得升级为已取消，余下阶段失败且不能继续调用模型", async () => {
   for (const completed of [0, 1]) {
-    resetDebates();
+    reset();
     const id = `shutdown-failed-${completed}`;
-    const opts = { repoRoot: process.cwd() };
-    startDebate({ id, symbol: "300308", envelopes: [ENV([{ value: 1 }])], gaps: [] });
+    const opts = { repoRoot:process.cwd(),dataRoot:D };
+    await startDebate({dataRoot:D, id, symbol: "300308", envelopes: [ENV([{ value: 1 }])], gaps: [] });
     if (completed) await advanceDebate(opts, { id }, async () => "已经完成的正文");
     const ac = new AbortController();
     const end = await advanceDebate({ ...opts, signal: ac.signal }, { id }, async () => {
@@ -238,17 +246,17 @@ test("n/a 之类的类型标记不当单位贴在数字后面", () => {
   assert.match(text, /name = 某公司 \(/, text);
 });
 
-test("🔴 资料包为空时拒绝开场 —— 没有共同事实的辩论只是两段作文", () => {
-  resetDebates();
-  assert.throws(
-    () => startDebate({ id: "d-empty", symbol: "300308", envelopes: [ENV([])], gaps: ["全挂了"] }),
+test("🔴 资料包为空时拒绝开场 —— 没有共同事实的辩论只是两段作文", async () => {
+  reset();
+  await assert.rejects(
+    startDebate({dataRoot:D, id: "d-empty", symbol: "300308", envelopes: [ENV([])], gaps: ["全挂了"] }),
     (e: unknown) => e instanceof DebateError && e.code === "no_dossier",
   );
 });
 
-test("开场后阶段按契约排好、全部 pending;gaps 原样带着", () => {
-  resetDebates();
-  const st = startDebate({
+test("开场后阶段按契约排好、全部 pending;gaps 原样带着", async () => {
+  reset();
+  const st = await startDebate({dataRoot:D,
     id: "d1",
     symbol: "300308",
     envelopes: [ENV([{ id: "ev-3", field: "price", value: 1, unit: "元", period: "2026-08-26" }])],
@@ -262,12 +270,12 @@ test("开场后阶段按契约排好、全部 pending;gaps 原样带着", () => 
   );
   assert.equal(st.done, false);
   // 对外投影不带资料包原文
-  assert.equal((getDebate("d1") as unknown as Record<string, unknown>).dossier, undefined);
+  assert.equal(((await getDebate(D,"d1")) as unknown as Record<string, unknown>).dossier, undefined);
 });
 
 test("🔴 一场辩论开始后不许中途换 AI 来源", async () => {
-  resetDebates();
-  startDebate({
+  reset();
+  await startDebate({dataRoot:D,
     id: "d-source",
     symbol: "300308",
     envelopes: [ENV([{ id: "ev-source", field: "price", value: 1, unit: "元", period: "2026-08-26" }])],
@@ -275,12 +283,12 @@ test("🔴 一场辩论开始后不许中途换 AI 来源", async () => {
     sourceFingerprint: "source-a",
   });
   await assert.rejects(
-    () => advanceDebate({ repoRoot: process.cwd() }, { id: "d-source", sourceFingerprint: "source-b" }, async () => "不应执行"),
+    () => advanceDebate({ repoRoot:process.cwd(),dataRoot:D }, { id: "d-source", sourceFingerprint: "source-b" }, async () => "不应执行"),
     (e: unknown) => e instanceof DebateError && e.code === "debate_source_changed",
   );
-  assert.equal(getDebate("d-source")?.stages[0]?.status, "pending", "换源被拒后不得占用或改写阶段");
+  assert.equal((await getDebate(D,"d-source"))?.stages[0]?.status, "pending", "换源被拒后不得占用或改写阶段");
   const continued = await advanceDebate(
-    { repoRoot: process.cwd() },
+    { repoRoot:process.cwd(),dataRoot:D },
     { id: "d-source", sourceFingerprint: "source-a" },
     async () => "多方论据…",
   );
@@ -315,8 +323,8 @@ test("综合者必须看到全部六段立论、质询与回应", () => {
  * ⚠️ 用真的并发跑(两个 promise 同时在飞),不是顺序调两次 —— 顺序调根本不会重现。
  */
 test("同一场辩论不许被并发推进", async () => {
-  resetDebates();
-  startDebate({
+  reset();
+  await startDebate({dataRoot:D,
     id: "d-race",
     symbol: "300308",
     envelopes: [ENV([{ id: "ev-9", field: "price", value: 1, unit: "元", period: "2026-08-26" }])],
@@ -324,7 +332,7 @@ test("同一场辩论不许被并发推进", async () => {
   });
   // chatSend 会去打真模型 —— 这里只要证明**第二个请求在第一个还没回来时被拒**,
   // 所以给一个必然失败但会 await 的环境即可:两个都进来的话,第二个不会是 debate_busy。
-  const opts = { repoRoot: process.cwd() };
+  const opts = { repoRoot:process.cwd(),dataRoot:D };
   // 🔴 注入假 chat:单测不该真去起引擎 —— 慢,而且在并发跑测试时会 EPIPE(实测)
   // 慢一点才撞得上:第一个还挂在 await 里时,第二个进来必须被拒
   const slow: ChatFn = () => new Promise((r) => setTimeout(() => r("多方论据…"), 120));
@@ -338,23 +346,25 @@ test("同一场辩论不许被并发推进", async () => {
 });
 
 test("🔴 容量满时淘汰空闲的那场,但**在跑的**必须留下", async () => {
-  resetDebates();
+  reset();
   const mk = (id: string) =>
-    startDebate({
+    startDebate({dataRoot:D,
       id,
       symbol: "300308",
       envelopes: [ENV([{ id: `ev-${id}`, field: "price", value: 1, unit: "元", period: "2026-08-26" }])],
       gaps: [],
     });
   // 最旧的那场让它进入 running(chatSend 会失败,但在失败前它是 busy 的)
-  mk("d-busy");
-  const slow: ChatFn = () => new Promise((r) => setTimeout(() => r("…"), 200));
-  const running = advanceDebate({ repoRoot: process.cwd() }, { id: "d-busy" }, slow).catch(() => null);
+  await mk("d-busy");
+  let entered = false;
+  const slow: ChatFn = () => { entered = true; return new Promise((r) => setTimeout(() => r("…"), 200)); };
+  const running = advanceDebate({ repoRoot:process.cwd(),dataRoot:D }, { id: "d-busy" }, slow).catch(() => null);
+  await until(() => entered);
   // 填到容量上限:必须真的填满,否则淘汰逻辑根本不会被触发 ——
   // ⚠️ 上一版这个测试只开了 2 场就断言"没被淘汰",**它测的根本不是淘汰**(变异掉守卫仍然绿)。
-  for (let i = 0; i < 25; i++) mk(`d-filler-${i}`);
-  assert.ok(getDebate("d-busy"), "在跑的那一场被淘汰了 —— 调用回来会写进一个已经不在表里的对象");
-  assert.equal(getDebate("d-filler-0"), null, "空闲的老场次应该被淘汰掉(不然容量上限形同虚设)");
+  for (let i = 0; i < 25; i++) await mk(`d-filler-${i}`);
+  assert.ok((await getDebate(D,"d-busy")), "在跑的那一场被淘汰了 —— 调用回来会写进一个已经不在表里的对象");
+  assert.equal((await getDebate(D,"d-filler-0")), null, "空闲的老场次应该被淘汰掉(不然容量上限形同虚设)");
   await running;
 });
 
@@ -364,14 +374,14 @@ test("🔴 容量满时淘汰空闲的那场,但**在跑的**必须留下", asyn
  * 这一场从此每次 advance 都撞 `debate_busy` —— **自己把自己锁死**,而且看不出为什么。
  */
 test("阶段失败后能继续推进下一个(不会卡在 running)", async () => {
-  resetDebates();
-  startDebate({
+  reset();
+  await startDebate({dataRoot:D,
     id: "d-stuck",
     symbol: "300308",
     envelopes: [ENV([{ id: "ev-s", field: "price", value: 1, unit: "元", period: "2026-08-26" }])],
     gaps: [],
   });
-  const opts = { repoRoot: process.cwd() };
+  const opts = { repoRoot:process.cwd(),dataRoot:D };
   // 🔴 注入假 chat:单测不该真去起引擎 —— 慢,而且在并发跑测试时会 EPIPE(实测)
   const boom: ChatFn = () => Promise.reject(new Error("测试用:模型不可用"));
   // 第一次:chatSend 会失败(测试环境没有可用模型)→ 该阶段标 failed
@@ -388,14 +398,14 @@ test("阶段失败后能继续推进下一个(不会卡在 running)", async () =
  * 全部阶段都失败时 done 也是 true —— 界面只看 done 会把"五段全空"显示成"辩论正常完成"。
  */
 test("全部失败时 outcome=failed,而 done 仍是 true", async () => {
-  resetDebates();
-  startDebate({
+  reset();
+  await startDebate({dataRoot:D,
     id: "d-allfail",
     symbol: "300308",
     envelopes: [ENV([{ id: "ev-f", field: "price", value: 1, unit: "元", period: "2026-08-26" }])],
     gaps: [],
   });
-  const opts = { repoRoot: process.cwd() };
+  const opts = { repoRoot:process.cwd(),dataRoot:D };
   // 🔴 注入假 chat:单测不该真去起引擎 —— 慢,而且在并发跑测试时会 EPIPE(实测)
   const boom: ChatFn = () => Promise.reject(new Error("测试用:模型不可用"));
   let st = await advanceDebate(opts, { id: "d-allfail" }, boom);
@@ -405,7 +415,7 @@ test("全部失败时 outcome=failed,而 done 仍是 true", async () => {
 });
 
 test("开场取资料包:端点只拿到一部分时,缺口带上端点自己的说明(在 extra.degraded 里,信封顶层没有)", async () => {
-  resetDebates();
+  reset();
   const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "va-debate-gap-"));
   try {
@@ -432,11 +442,75 @@ print(json.dumps({'script':ep,'status':'partial','extra':{'degraded':'复权因�
 });
 
 test("数字复核把待核对的数字原文逐个带出来，资料包里有的不算", async () => {
-  resetDebates();
-  startDebate({ id: "unsourced-list", symbol: "600825", depth: "1", envelopes: [ENV([{ id: "ev-a", field: "pe_ttm", value: 12.5 }])], gaps: [] });
-  const state = await advanceDebate({ repoRoot: process.cwd() }, { id: "unsourced-list", stageId: "bull" },
+  reset();
+  await startDebate({dataRoot:D, id: "unsourced-list", symbol: "600825", depth: "1", envelopes: [ENV([{ id: "ev-a", field: "pe_ttm", value: 12.5 }])], gaps: [] });
+  const state = await advanceDebate({ repoRoot:process.cwd(),dataRoot:D }, { id: "unsourced-list", stageId: "bull" },
     async () => "市盈率 12.5 倍 [ev-a]，毛利率 37.8%，同比再增 37.8%。");
   const audit = state.stages.find(s => s.id === "bull")!.audit!;
   assert.equal(audit.loose, 2);
   assert.deepEqual(audit.unsourced, ["37.8%"], "同一个数字只列一次，资料包里的 12.5 不列");
+});
+
+test("两个进程：一处开场另一处接着推进；同一段同时推进只进一个；取消标记对面看得到；重开后旧回调不写进新场次", async () => {
+  reset();
+  const { cancelDebate, debateLimits } = await import("../src/debate.ts");
+  const { userStore } = await import("../src/user_store.ts");
+  const saved = debateLimits.cancelCheckMs;
+  debateLimits.cancelCheckMs = 10;
+  try {
+    const id = "two-proc";
+    await startDebate({ dataRoot: D, id, symbol: "600825", depth: "1", envelopes: [ENV([{ id: "ev-a", value: 1 }])], gaps: [] });
+    // 「另一个进程」:本进程里的东西全忘掉,只剩场次文档
+    resetDebates();
+    const opts = { repoRoot: process.cwd(), dataRoot: D };
+    const one = await advanceDebate(opts, { id, stageId: "bull" }, async () => "现有资料存在支持与限制。[ev-a]");
+    assert.equal(one.stages[0]?.status, "done");
+
+    // 同一段同时推进:只有一个调到模型
+    let calls = 0;
+    const slow: ChatFn = () => { calls++; return new Promise((r) => setTimeout(() => r("资料不足，需继续核实。"), 50)); };
+    const both = await Promise.allSettled([advanceDebate(opts, { id, stageId: "bear" }, slow), advanceDebate(opts, { id, stageId: "bear" }, slow)]);
+    assert.equal(both.filter((r) => r.status === "fulfilled").length, 1);
+    assert.ok(both.some((r) => r.status === "rejected" && r.reason instanceof DebateError && r.reason.code === "debate_busy"));
+    assert.equal(calls, 1);
+
+    // 取消标记:正在生成的那一段(本进程的开关已忘掉)看到标记就停,余下阶段一并中止
+    let entered = false;
+    const run = advanceDebate(opts, { id, stageId: "referee" }, (_m, _s, signal) => new Promise((_, reject) => {
+      entered = true;
+      signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    }));
+    await until(() => entered);
+    resetDebates();
+    await cancelDebate(D, id);
+    const end = await run;
+    assert.equal(end.outcome, "cancelled");
+    assert.equal((await getDebate(D, id))?.stages[2]?.status, "cancelled");
+
+    // 代次:同一编号被清掉又重开,旧的那一段晚回来不写进新场次
+    const id2 = "two-proc-gen";
+    await startDebate({ dataRoot: D, id: id2, symbol: "600825", depth: "1", envelopes: [ENV([{ id: "ev-a", value: 1 }])], gaps: [] });
+    let finish!: (t: string) => void;
+    const old = advanceDebate(opts, { id: id2, stageId: "bull" }, () => new Promise((r) => { finish = r; }));
+    await until(() => finish !== undefined);
+    await userStore(D).docs.remove("debate-session", id2);
+    await startDebate({ dataRoot: D, id: id2, symbol: "600825", depth: "1", envelopes: [ENV([{ id: "ev-a", value: 1 }])], gaps: [] });
+    finish("旧会话晚到的结果。[ev-a]");
+    assert.equal((await old).stages[0]?.status, "done", "这次请求自己拿得到结果");
+    const fresh = await getDebate(D, id2);
+    assert.equal(fresh?.stages[0]?.status, "pending", "新场次不被旧回调改写");
+    assert.equal(fresh?.stages[0]?.text, "");
+  } finally { debateLimits.cancelCheckMs = saved; }
+});
+
+test("换一个存储:场次照样开、推进、读得到,原数据目录下不落场次文件", async (t) => {
+  reset();
+  const { swapStore } = await import("./helpers/swap_store.ts");
+  const other = swapStore(t, D);
+  await startDebate({ dataRoot: D, id: "swapped", symbol: "600825", depth: "1", envelopes: [ENV([{ id: "ev-a", value: 1 }])], gaps: [] });
+  const st = await advanceDebate({ repoRoot: process.cwd(), dataRoot: D }, { id: "swapped" }, async () => "现有资料存在支持与限制。[ev-a]");
+  assert.equal(st.stages[0]?.status, "done");
+  assert.equal((await getDebate(D, "swapped"))?.stages[0]?.text, "现有资料存在支持与限制。[ev-a]");
+  assert.ok(!fs.existsSync(path.join(D, "debate-sessions")));
+  assert.ok(fs.existsSync(path.join(other, "debate-sessions", "swapped.json")));
 });

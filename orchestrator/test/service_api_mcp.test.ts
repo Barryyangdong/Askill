@@ -110,7 +110,7 @@ test("界面选定来源的辩论沿用内部材料上限，而不是普通消�
   process.env.CLAUDE_BIN = cli.bin;
   const llm = { provider: "cli-claude" };
   const id = "debate-long-source";
-  startDebateCore({ id, symbol: "300308", sourceFingerprint: await runtimeSourceFingerprint(REPO, root, llm), gaps: [],
+  await startDebateCore({ dataRoot: root, id, symbol: "300308", sourceFingerprint: await runtimeSourceFingerprint(REPO, root, llm), gaps: [],
     envelopes: [{ evidence: Array.from({ length: 80 }, (_, i) => ({ id: `ev-long-${i}`, field: `sample-${i}`, value: "仅为验收的合成材料".repeat(10) })) }] });
   const out = await debateAdvance(ctx, { id, llm });
   assert.equal(out.stages[0]!.status, "done", out.stages[0]!.error);
@@ -246,6 +246,11 @@ async function waitUntil(check: () => boolean): Promise<void> {
   while (!check() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
   assert.ok(check(), "等待测试链路就绪超时");
 }
+async function waitFor(check: () => Promise<boolean>): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  while (!(await check()) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.ok(await check(), "等待测试链路就绪超时");
+}
 
 function readTestPid(file: string): number {
   const text = fs.readFileSync(file, "utf8").trim();
@@ -309,7 +314,7 @@ else:
       assert.equal(fs.readFileSync(modeFile, "utf8"), mode === "pool" ? "serve" : "argv", "取数没走预期的那条路径");
       request.destroy();
       await waitUntil(() => { try { process.kill(pid!, 0); return false; } catch { return true; } });
-      assert.equal(getDebate("http-dossier-cancel"), null);
+      assert.equal(await getDebate(ctx.dataRoot, "http-dossier-cancel"), null);
       assert.equal(fs.readdirSync(path.join(ctx.dataRoot, "mcp")).length, 1, "取消后不能再开下一源取数");
     } finally {
       if (before === undefined) delete process.env.VRA_PYWORKER; else process.env.VRA_PYWORKER = before;
@@ -347,7 +352,7 @@ test("断开 /debate/advance：后台默认与界面 API 来源都把取消传�
     for (const [index, llm] of sources.entries()) {
       modelRequests.length = 0;
       const id = `http-model-cancel-${index}`;
-      startDebateCore({ id, symbol: "300308", gaps: [],
+      await startDebateCore({ dataRoot: root, id, symbol: "300308", gaps: [],
         envelopes: [{ script: "fixture", evidence: [{ id: "ev-fixture", field: "price", value: 1 }] }],
         sourceFingerprint: await runtimeSourceFingerprint(REPO, root, llm) });
       const request = http.request({ host: "127.0.0.1", port: (server.address() as { port: number }).port,
@@ -356,13 +361,13 @@ test("断开 /debate/advance：后台默认与界面 API 来源都把取消传�
       try {
         request.end(JSON.stringify({ ...(llm ? { llm } : {}) }));
         await waitUntil(() => modelRequests.length === 1);
-        assert.equal(getDebate(id)?.stages[0]?.status, "running");
+        assert.equal((await getDebate(root, id))?.stages[0]?.status, "running");
         request.destroy();
-        await waitUntil(() => getDebate(id)?.done === true);
+        await waitFor(async () => (await getDebate(root, id))?.done === true);
         await waitUntil(() => modelRequests[0]?.aborted === true);
         assert.equal(modelRequests.length, 1, "取消后不能再发下一阶段的模型请求");
-        assert.equal(getDebate(id)?.outcome, "cancelled");
-        assert.ok(getDebate(id)?.stages.every(stage => stage.status === "cancelled" && !stage.text));
+        assert.equal((await getDebate(root, id))?.outcome, "cancelled");
+        assert.ok((await getDebate(root, id))?.stages.every(stage => stage.status === "cancelled" && !stage.text));
       } finally { request.destroy(); }
     }
   } finally {

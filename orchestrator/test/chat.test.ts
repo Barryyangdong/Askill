@@ -218,7 +218,7 @@ test("本机 Agent:对话规则每轮都在系统层,历史由产品拼进用户
   assert.match(calls[1]!.opts.userPrompt, /用户：第一问/);
   assert.match(calls[1]!.opts.userPrompt, /Agent：第一轮回答/);
   assert.match(calls[1]!.opts.userPrompt, /【本轮】\n第二问$/);
-  assert.equal(chatSessionCount(), 1);
+  assert.equal(await chatSessionCount(), 1);
 });
 
 test("模型 API:系统层 + 历史 + 本轮问题按角色发;同一会话复用", async () => {
@@ -234,7 +234,7 @@ test("模型 API:系统层 + 历史 + 本轮问题按角色发;同一会话复�
   assert.deepEqual(msgs.slice(1).map((m) => m.content), ["第一问", "第一轮回答", "第二问"]);
   assert.equal(seen[1]!.model, "test-model");
   assert.equal(seen[1]!.apiKey, API.apiKey);
-  assert.equal(chatSessionCount(), 1);
+  assert.equal(await chatSessionCount(), 1);
 });
 
 test("服务端检索出的资料每轮都跟随本轮问题;模型 API 的历史只记问题本身(资料不在历史里堆叠)", async () => {
@@ -295,7 +295,7 @@ test("本轮资料召回集合变化时必须换新会话，旧片段不能残�
   await chatSend({ repoRoot: REPO, dataRoot: apiRoot, apiComplete }, { session: "scope-api", message: "第二问", llm: API });
   assert.deepEqual((seen[1]!.messages as ChatMessage[]).map((m) => m.role), ["system", "user"], "带资料与不带资料的轮次不能共用会话");
   assert.ok(!JSON.stringify(seen[1]!.messages).includes("只属于第一轮的片段"));
-  assert.equal(chatSessionCount(), 2);
+  assert.equal(await chatSessionCount(), 2);
 
   resetChatSessions();
   const calls: LocalCall[] = [];
@@ -347,7 +347,7 @@ test("标题翻译:规则只在系统层、数据只放用户层、schema 交给
   const two = await translateHeadlines({ repoRoot: REPO, dataRoot: root, localAgentRunner: runner }, req);
   assert.equal(one.items[0]?.id, "a");
   assert.equal(two.items[0]?.id, "a");
-  assert.equal(chatSessionCount(), 0, "一次性翻译不得进入自由对话会话表");
+  assert.equal(await chatSessionCount(), 0, "一次性翻译不得进入自由对话会话表");
   assert.match(calls[0]!.opts.systemPrompt, /外部 RSS/);
   assert.doesNotMatch(calls[0]!.opts.systemPrompt, /对话模式/, "翻译不带自由对话的开场白");
   assert.equal(calls[0]!.opts.userPrompt, JSON.stringify({ items: [req.items[0]] }), "用户层只放 JSON 数据，不混入任务规则");
@@ -400,7 +400,7 @@ test("连接探针：后端固定令牌、不带资料、一次性会话，走�
   const two = await llmProbe({ repoRoot: REPO, dataRoot: root, localAgentRunner: echo }, { llm: CLAUDE });
   assert.equal(one.ok, true);
   assert.equal(two.ok, true);
-  assert.equal(chatSessionCount(), 0, "探针不得进入自由对话会话表");
+  assert.equal(await chatSessionCount(), 0, "探针不得进入自由对话会话表");
   const tokens = calls.map((c) => c.opts.userPrompt.match(/probe-[0-9a-f]{16}/g) ?? []);
   for (const [i, c] of calls.entries()) {
     assert.equal(tokens[i]!.length, 1, "用户层只有后端生成的一次性令牌");
@@ -461,11 +461,11 @@ test("🔴 会话按「数据根 + 会话名」索引 —— 只按会话名索�
   // 两个数据根都用默认会话名(`default` 最容易撞)
   await chatSend({ repoRoot: REPO, dataRoot: a, localAgentRunner: fakeLocal("好", capA) }, { session: "default", message: "甲的第一问", llm: CLAUDE });
   await chatSend({ repoRoot: REPO, dataRoot: b, localAgentRunner: fakeLocal("好", capB) }, { session: "default", message: "乙的第一问", llm: CLAUDE });
-  assert.equal(chatSessionCount(), 2, "两个数据根必须是两个会话");
+  assert.equal(await chatSessionCount(), 2, "两个数据根必须是两个会话");
   assert.equal(capB[0]!.opts.userPrompt, "乙的第一问", "乙没有接上甲的历史");
   await chatSend({ repoRoot: REPO, dataRoot: a, localAgentRunner: fakeLocal("好", capA) }, { session: "default", message: "甲的第二问", llm: CLAUDE });
   assert.match(capA[1]!.opts.userPrompt, /用户：甲的第一问/, "同数据根同会话名 = 同一个会话");
-  assert.equal(chatSessionCount(), 2);
+  assert.equal(await chatSessionCount(), 2);
 });
 
 test("🔴 后台默认换了来源就不能再复用旧会话 —— 换大脑等于「配置改了但没生效」", async () => {
@@ -479,7 +479,7 @@ test("🔴 后台默认换了来源就不能再复用旧会话 —— 换大脑�
   fs.writeFileSync(cfgFile, JSON.stringify({ provider: { profile: "cli-claude" } }));
   await chatSend(opts, { session: "default", message: "第一问" });
   assert.equal(calls[0]!.agent, "claude");
-  assert.equal(chatSessionCount(), 1);
+  assert.equal(await chatSessionCount(), 1);
 
   // 用户改配置换成 mimo(它有自己的 base_url / 默认模型)
   fs.writeFileSync(cfgFile, JSON.stringify({ provider: { profile: "mimo" } }));
@@ -489,7 +489,7 @@ test("🔴 后台默认换了来源就不能再复用旧会话 —— 换大脑�
   } finally {
     delete process.env.MIMO_API_KEY;
   }
-  assert.equal(chatSessionCount(), 2, "换来源必须是一个新会话,不能续用旧的");
+  assert.equal(await chatSessionCount(), 2, "换来源必须是一个新会话,不能续用旧的");
   assert.equal(seen[0]!.model, "mimo-v2.6-flash", "新会话要用新来源模板的模型");
   assert.equal(seen[0]!.baseURL, "https://api.xiaomimimo.com/v1");
   assert.deepEqual((seen[0]!.messages as ChatMessage[]).map((m) => m.role), ["system", "user"], "新会话从第一轮开始");
@@ -504,11 +504,11 @@ test("🔴 指纹要覆盖**真正发出去的整份配置** —— 手挑几个
   try {
     await send();
     await send();
-    assert.equal(chatSessionCount(), 1, "同样配置要复用同一个会话");
+    assert.equal(await chatSessionCount(), 1, "同样配置要复用同一个会话");
     // 轮换密钥:来源 / 端点 / 模型一个都没变 —— 手挑字段的指纹在这里完全看不出区别
     process.env.MIMO_API_KEY = "key-BBBBBBBBBBBBBBBB";
     await send();
-    assert.equal(chatSessionCount(), 2, "换了密钥必须重开会话,否则继续按旧凭据计费");
+    assert.equal(await chatSessionCount(), 2, "换了密钥必须重开会话,否则继续按旧凭据计费");
   } finally {
     delete process.env.MIMO_API_KEY;
   }
@@ -523,15 +523,15 @@ test("llm 覆盖:换 key / 换模型 / 换来源都要重开会话 —— 同一
   const mimo = { provider: "mimo", apiKey: "key-AAAAAAAAAAAA", baseURL: "https://gw.example.com/v1", model: "mimo-v2.6-pro" };
   await send(mimo);
   await send(mimo);
-  assert.equal(chatSessionCount(), 1, "同样配置要复用同一个会话");
+  assert.equal(await chatSessionCount(), 1, "同样配置要复用同一个会话");
   // 🔴 只换 key:来源 / 端点 / 模型全没变。指纹要是没覆盖到密钥,
   //    这里会**静默复用旧会话、继续按旧凭据计费**,而且请求正常返回、不报错。
   await send({ ...mimo, apiKey: "key-BBBBBBBBBBBB" });
-  assert.equal(chatSessionCount(), 2, "换了 key 必须重开会话");
+  assert.equal(await chatSessionCount(), 2, "换了 key 必须重开会话");
   await send({ ...mimo, model: "mimo-v2.6-flash" });
-  assert.equal(chatSessionCount(), 3, "换了模型必须重开会话");
+  assert.equal(await chatSessionCount(), 3, "换了模型必须重开会话");
   await send({ ...mimo, provider: "deepseek" });
-  assert.equal(chatSessionCount(), 4, "换了来源必须重开会话");
+  assert.equal(await chatSessionCount(), 4, "换了来源必须重开会话");
 });
 
 test("llm 覆盖:key 只随这一次请求发出去,不改动本进程环境", async () => {
@@ -657,7 +657,7 @@ test("会话总量有上限，持续换 session 会淘汰最旧的空闲会话",
   for (let i = 0; i < 70; i += 1) {
     await chatSend({ repoRoot: REPO, dataRoot: root, localAgentRunner: fakeLocal("回答") }, { session: `cap-${i}`, message: "问题", llm: CLAUDE });
   }
-  assert.equal(chatSessionCount(), 64);
+  assert.equal(await chatSessionCount(), 64);
 });
 
 // ── 并发与取消 ────────────────────────────────────────────────────────
@@ -880,4 +880,57 @@ test("🔴 模型输出被截断(finish_reason=length):这一轮报错,半截回
   const svc = fs.readFileSync(path.join(REPO, "orchestrator", "src", "service.ts"), "utf8");
   const at = svc.indexOf('if (raw.finishReason === "length") throw new ServiceError("reply_truncated", REPLY_TRUNCATED);');
   assert.ok(at > 0 && at < svc.indexOf("applyGate(String(raw.message.content", at), "截断检查在合规门之前");
+});
+
+// ── 多个服务进程 ──────────────────────────────────────────────────────
+
+test("会话上文存在共享存储里:另一个进程建立的会话接得上;那边还在回答时这边同一会话被挡住", async (t) => {
+  const { spawn } = await import("node:child_process");
+  const { pathToFileURL } = await import("node:url");
+  const root = tmp();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const entered = path.join(root, "entered"), gate = path.join(root, "gate");
+  const script = path.join(root, "child.mjs");
+  const src = (rel: string) => pathToFileURL(path.join(REPO, "orchestrator", "src", rel)).href;
+  fs.writeFileSync(script, [
+    `import fs from "node:fs";`,
+    `await import(${JSON.stringify(src("finance/register.ts"))});`,
+    `const { chatSend } = await import(${JSON.stringify(src("chat.ts"))});`,
+    `const [repoRoot, dataRoot, entered, gate] = process.argv.slice(2);`,
+    `const runner = async () => { fs.writeFileSync(entered, "1"); while (!fs.existsSync(gate)) await new Promise((r) => setTimeout(r, 20)); return "子进程的回答"; };`,
+    `await chatSend({ repoRoot, dataRoot, localAgentRunner: runner }, { session: "xproc", message: "子进程的问题", llm: { provider: "cli-claude" } });`,
+  ].join("\n"));
+  const child = spawn(process.execPath, [script, REPO, root, entered, gate], { stdio: ["ignore", "ignore", "pipe"] });
+  let stderr = "";
+  child.stderr.on("data", (d) => { stderr += String(d); });
+  const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
+  for (let i = 0; i < 500 && !fs.existsSync(entered); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(fs.existsSync(entered), `子进程没进到回答这一步:${stderr}`);
+
+  const calls: LocalCall[] = [];
+  const opts = { repoRoot: REPO, dataRoot: root, localAgentRunner: fakeLocal("这边的回答", calls) };
+  await assert.rejects(chatSend(opts, { session: "xproc", message: "这边插一句", llm: CLAUDE }), (e) => e instanceof ChatError && e.code === "chat_busy");
+  assert.equal(calls.length, 0, "被挡住的不能调用大脑");
+  await chatSend(opts, { session: "other", message: "别的会话", llm: CLAUDE });
+
+  fs.writeFileSync(gate, "1");
+  assert.equal(await exited, 0, stderr);
+  await chatSend(opts, { session: "xproc", message: "接着问", llm: CLAUDE });
+  assert.match(calls[1]!.opts.userPrompt, /用户：子进程的问题/);
+  assert.match(calls[1]!.opts.userPrompt, /Agent：子进程的回答/);
+  assert.equal(await chatSessionCount(root), 2);
+});
+
+test("会话上文经统一的用户数据接口存取:换一个存储后行为一致,原数据目录下不落文件", async (t) => {
+  const { setUserStoreBackend, userStore } = await import("../src/user_store.ts");
+  const root = tmp(), other = tmp();
+  t.after(() => { setUserStoreBackend(null); fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(other, { recursive: true, force: true }); });
+  setUserStoreBackend((dir) => (path.resolve(dir) === path.resolve(root) ? userStore(other) : null));
+  const calls: LocalCall[] = [];
+  const opts = { repoRoot: REPO, dataRoot: root, localAgentRunner: fakeLocal("好", calls) };
+  await chatSend(opts, { session: "moved", message: "第一问", llm: CLAUDE });
+  await chatSend(opts, { session: "moved", message: "第二问", llm: CLAUDE });
+  assert.match(calls[1]!.opts.userPrompt, /用户：第一问/);
+  assert.equal(fs.existsSync(path.join(root, "sessions", "chat")), false);
+  assert.equal(fs.readdirSync(path.join(other, "sessions", "chat")).filter((n) => n.endsWith(".json")).length, 1);
 });

@@ -51,6 +51,7 @@ import { CredentialError, authEnvValue, savedCredential } from "./saved_credenti
 import { runMetrics } from "./run_compare.ts";
 import { AuditError, appendAudit, checkHead, formatHead, ledgerSeal, registerAudit, verifyAudit, type AuditInput, type AuditReport, type AuditSnapshot, type HeadCheck } from "./audit_chain.ts";
 import { userStore } from "./user_store.ts";
+import { addProposal, peekProposal, takeProposal } from "./research_proposals.ts";
 import { PRODUCT_NAME } from "./brand.ts";
 import type { AlertsResult, RunCompareResult, RunListItem, RunReport, RunStatus, StartResult } from "./contract/research.ts";
 import type { LedgerKindDef, LedgerLabels, LedgerRemoved } from "./contract/ledger.ts";
@@ -1490,7 +1491,7 @@ export async function debateStart(ctx: ServiceContext, req: { symbol: string; se
   try {
     if (signal?.aborted) throw new ServiceError("cancelled", "辩论请求已取消");
     const previous=(await latestArchivedComparison(ctx,def,symbol))??req.previous;
-    return startDebate({ id, symbol, envelopes, gaps, sourceFingerprint, previous, ...(req.depth ? { depth: req.depth } : {}) });
+    return await startDebate({ dataRoot: ctx.dataRoot, id, symbol, envelopes, gaps, sourceFingerprint, previous, ...(req.depth ? { depth: req.depth } : {}) });
   } catch (e) {
     if (e instanceof DebateError) throw new ServiceError(e.code, e.message);
     throw e;
@@ -1558,10 +1559,10 @@ export async function debateRunStream(ctx: ServiceContext, req: Parameters<typeo
           const fetched=await fetchEndpoint(ctx,{endpoint:definition.documents.endpoint,symbol:req.symbol,session:state.id,timeout_ms:20000,signal});
           const docs=await documentDossier([fetched.envelope as {script?:string;evidence?:unknown[]}],definition.documents,signal,focus);
           signal.throwIfAborted();
-          state=supplementDebate(state.id,docs.envelopes,[`质询关键词补查：${focus.join("、")}；仅追加实际提取片段，未命中不代表全文不存在。`,...docs.gaps]);
+          state=await supplementDebate(ctx.dataRoot,state.id,docs.envelopes,[`质询关键词补查：${focus.join("、")}；仅追加实际提取片段，未命中不代表全文不存在。`,...docs.gaps]);
           emit({type:"dossier",title:"质询关键词补查",ok:docs.envelopes.length>0,loaded:1,total:1});
         }catch{
-          signal.throwIfAborted();state=supplementDebate(state.id,[],["质询关键词补查未完成，后续判断仍受原资料缺口限制。"]);
+          signal.throwIfAborted();state=await supplementDebate(ctx.dataRoot,state.id,[],["质询关键词补查未完成，后续判断仍受原资料缺口限制。"]);
           emit({type:"dossier",title:"质询关键词补查",ok:false,loaded:1,total:1});
         }
         emit({type:"state",state});
@@ -1582,7 +1583,7 @@ export async function debateRunStream(ctx: ServiceContext, req: Parameters<typeo
       const failed = results.find(result => result.status === "rejected");
       if (failed?.status === "rejected") throw failed.reason;
     } finally { signal.removeEventListener("abort", abort); }
-    state = getDebate(state.id)!;
+    state = (await getDebate(ctx.dataRoot, state.id))!;
   }
   emit({ type: "done", state });
 }
@@ -1950,8 +1951,6 @@ async function sourceFingerprintOf(ctx: ServiceContext, llm?: LlmOverride): Prom
 }
 
 
-const researchProposals = new Map<string, { proposal: ResearchProposal; dataRoot: string; source: string; expires: number }>();
-
 export async function confirmChatResearch(ctx: ServiceContext, req: { id?: unknown; llm?: LlmOverride; executionMode?: unknown }, start = startResearch): Promise<StartResult> {
   let mode: "agent" | "direct";
   try { mode = assertExecutionMode(req.executionMode); }
@@ -1959,15 +1958,15 @@ export async function confirmChatResearch(ctx: ServiceContext, req: { id?: unkno
   if (mode !== "agent") throw new ServiceError("agent_required", "确认研究要调用工具：请先接入 AI；接口调用时 executionMode 要用 agent");
   const llm = checkLlmShape(req.llm);
   const key = String(req.id ?? "");
-  const item = researchProposals.get(key);
-  if (!item || item.expires < Date.now() || item.dataRoot !== ctx.dataRoot) throw new ServiceError("confirmation_expired", "研究确认已过期，请重新提出任务");
+  const expired = () => new ServiceError("confirmation_expired", "研究确认已过期，请重新提出任务");
+  if (!/^[0-9a-f-]{36}$/.test(key) || !(await peekProposal(ctx.dataRoot, key))) throw expired();
   let source: string;
   try { source = await runtimeSourceFingerprint(ctx.repoRoot, ctx.dataRoot, llm); }
   catch { throw new ServiceError("source_changed", "AI 来源无法确认，请重新接入并提出任务"); }
-  if (item.source !== source) throw new ServiceError("source_changed", "AI 来源已更改，请用当前来源重新提出任务");
-  // One-use confirmation: double-clicking never creates two detached jobs.
-  researchProposals.delete(key);
-  const { id: _id, ...params } = item.proposal;
+  // 只确认一次:取出与删除是一次原子操作,连点两下、两个进程同时确认都只启动一个任务
+  const taken = await takeProposal(ctx.dataRoot, key, source);
+  if (!taken.ok) throw taken.reason === "expired" ? expired() : new ServiceError("source_changed", "AI 来源已更改，请用当前来源重新提出任务");
+  const { id: _id, ...params } = taken.proposal;
   return await start(ctx, { ...params, executionMode: "agent", ...(llm ? { llm } : {}) });
 }
 
@@ -2027,12 +2026,12 @@ export function assistantTools(ctx: ServiceContext, llm?: LlmOverride, proposals
       (a) => ({ label: "计算工具", target: [a.name, typeof a.input.fn === "string" ? a.input.fn : typeof a.input.action === "string" ? a.input.action : ""].filter(Boolean).join(" · ") })),
     tool("start_research", "准备完整研究任务（会使用所选模型额度）。界面会请求用户确认，确认前没有启动，不能声称已运行。不覆盖已有任务，来源固定为当前用户选择。", z.object({ symbol: id, market: id.optional(), company_name: z.string().max(80).optional(), endpoints: z.enum(["full", "core"]).default("core") }).strict(),
       async (a) => {
-        // 先解析来源再查容量:查完到登记之间不再让出,并发的两次调用不会一起越过上限
         const source = await runtimeSourceFingerprint(ctx.repoRoot, ctx.dataRoot, llm);
-        for (const [key, value] of researchProposals) if (value.expires < Date.now()) researchProposals.delete(key);
-        if (proposals.length >= 3 || researchProposals.size >= 128) throw new ServiceError("confirmation_capacity", "待确认任务较多，请先处理已有任务");
+        const full = () => new ServiceError("confirmation_capacity", "待确认任务较多，请先处理已有任务");
+        if (proposals.length >= 3) throw full();
         const proposal = { ...a, id: crypto.randomUUID() };
-        researchProposals.set(proposal.id, { proposal, dataRoot: ctx.dataRoot, source, expires: Date.now() + 600_000 });
+        // 查容量与登记在同一次原子操作里,并发的两次调用不会一起越过上限
+        if (!(await addProposal(ctx.dataRoot, proposal, source))) throw full();
         proposals.push(proposal);
         return { confirmation_required: true, ...proposal, started: false };
       }),
@@ -2443,7 +2442,7 @@ export async function guidedToolTurn(
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(session)) throw new ServiceError("bad_session", "会话名不合法");
   const llm = checkLlmShape(req.llm);
   await assertAgentRuntime(ctx, llm);
-  const progress=beginProgress(ctx.dataRoot,name,session);
+  const progress=await beginProgress(ctx.dataRoot,name,session);
   try {
     const reply=await guidedToolTurnCore(
       { repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, python: ctx.python, signal },
@@ -2455,12 +2454,12 @@ export async function guidedToolTurn(
         ...(llm ? { llm } : {}),
         ...(spec.uiArgs ? { uiArgs: spec.uiArgs } : {}),
       },
-      { onOutput, onPhase:phase=>{progress(phase);onPhase?.(phase);}, chat: chatSendCore, runTool: (tool, body) => runTool(ctx, tool, body, signal) },
+      { onOutput, onPhase:phase=>{void progress(phase);onPhase?.(phase);}, chat: chatSendCore, runTool: (tool, body) => runTool(ctx, tool, body, signal) },
     );
-    progress(reply.status);
+    await progress(reply.status);
     return reply;
   } catch (e) {
-    progress(signal?.aborted?"cancelled":"failed");
+    await progress(signal?.aborted?"cancelled":"failed");
     if (e instanceof GuidedToolError) throw new ServiceError(e.code, e.message);
     throw e;
   }
