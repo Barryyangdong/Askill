@@ -1458,6 +1458,18 @@ export function watchStocks(ctx: ServiceContext, body: Record<string, unknown>):
     notes: ["总市值是名单快照里的总市值按现价折算的估算", ...(missing ? [`${missing} 只没有今日报价（停牌、北交所未扫到或代码不在全市场扫描里）`] : [])] };
 }
 
+/** `GET` 查询串里的取法:parts=逗号分开的块名、flow_source、themes_limit;不认识的块、不合规的值忽略 */
+export function themesQueryOpts(query: Record<string, string>): ThemesOpts {
+  const parts = query.parts ? query.parts.split(",").filter(isPart) : undefined;
+  const src = query.flow_source;
+  const limit = query.themes_limit !== undefined && /^\d{1,4}$/.test(query.themes_limit) ? Number(query.themes_limit) : undefined;
+  return {
+    ...(parts?.length ? { parts } : {}),
+    ...(src === "auto" || src === "tencent" || src === "eastmoney" || src === "sina" ? { flow_source: src } : {}),
+    ...(limit !== undefined && limit <= 2000 ? { themes_limit: limit } : {}),
+  };
+}
+
 export async function shortlineWatchThemesAct(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, deps: ThemesDeps = {}): Promise<WatchThemesView | ThemeDetail | StockDetail | StocksView> {
   if (body.action === "detail") return watchDetail(ctx, body, signal, deps);
   if (body.action === "stocks") return watchStocks(ctx, body);

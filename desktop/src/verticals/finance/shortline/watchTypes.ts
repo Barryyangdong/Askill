@@ -434,7 +434,7 @@ export interface ReplayFrameView {
   date: string; time: string; exact: boolean; frame: ReplayFrame; panels: ReplayPanel[];
   /** 这一分钟（含）之前的个股异动，新的在前，最多 200 条 */
   alerts: WatchAlert[];
-  /** 这一分钟（含）之前的盯盘事件（不含持仓那一类：它只在内存里），新的在前，最多 200 条 */
+  /** 这一分钟（含）之前的盯盘事件（不含持仓那一类：它不进回放），新的在前，最多 200 条 */
   events: WatchEvent[];
   /** 当天定格的竞价榜（09:25 之后的帧才带；那天没有定格就是 null） */
   auction: AuctionData | null;

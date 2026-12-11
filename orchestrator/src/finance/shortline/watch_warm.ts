@@ -239,7 +239,8 @@ export async function preparedThemes(ctx: ServiceContext, opts: ThemesOpts, cfg:
     if (out.themes && t && Array.isArray(t.level2) && limit > 0 && t.level2.length > limit) out.themes = { ...out.themes, data: { ...t, level2: t.level2.slice(0, limit), truncated: true } };
     byKey.set(key, out);
   }
-  return { etag: got.stamp, body: out };
+  // 同一版快照的不同裁法指纹不同
+  return { etag: `${got.stamp}.${crypto.createHash("sha256").update(key).digest("hex").slice(0, 8)}`, body: out };
 }
 
 /** 题材面板:能直接回快照就回(见 preparedThemes) */

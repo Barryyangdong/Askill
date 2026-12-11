@@ -8,14 +8,14 @@ import { test } from "node:test";
 import "../src/finance/register.ts";
 import "../src/finance/register_tasks.ts";
 import type { ServiceContext } from "../src/service.ts";
-import { runView, runViewAction } from "../src/views.ts";
+import { runView, runViewAction, viewPrepared } from "../src/views.ts";
 import { clockOf } from "../src/finance/shortline/intraday.ts";
 import { watchConfig } from "../src/finance/shortline/watch_config.ts";
 import { resetMonitorState, warmOwnerFile, marketDrivenElsewhere } from "../src/finance/shortline/monitor_state.ts";
 import { snapshots } from "../src/snapshots.ts";
 import { servedBoard, servedThemes, warmDelay, warmOnce, WARM_CLOSED_DAY_MS, WARM_IDLE_MS, WARM_LUNCH_MS, WARM_MAX_AGE_MS, WARM_SESSION_MS, WARM_PENDING_MS } from "../src/finance/shortline/watch_warm.ts";
 import type { WatchBoardView } from "../src/finance/shortline/watch_board.ts";
-import type { ThemesOpts, WatchThemesView } from "../src/finance/shortline/watch_themes.ts";
+import { themesQueryOpts, type ThemesOpts, type WatchThemesView } from "../src/finance/shortline/watch_themes.ts";
 
 const signal = new AbortController().signal;
 /** 常备发布的快照落在数据目录里的文件(默认实现) */
@@ -144,6 +144,14 @@ test("API 进程:常备不在别的进程时照常现算;在别的进程时直�
     const viaPage = await runViewAction(user, "shortline_watch_themes", { action: "poll", parts: ["ladder"] }, signal) as WatchThemesView;
     assert.deepEqual([viaPage.ladder, viaPage.themes], [block("l"), null]);
     assert.equal(((await runView(user, "shortline_watch_board", {}, signal)) as unknown as { mark: number }).mark, 1);
+    // GET 带查询串:按 parts 裁,不同裁法指纹不同;同样的裁法指纹一样
+    const pa = (await viewPrepared(user, "shortline_watch_themes", { parts: "ladder" }))!;
+    const pb = (await viewPrepared(user, "shortline_watch_themes", { parts: "ladder,themes" }))!;
+    assert.deepEqual([(pa.body as WatchThemesView).ladder, (pa.body as WatchThemesView).themes], [block("l"), null]);
+    assert.notEqual(pa.etag, pb.etag);
+    assert.equal((await viewPrepared(user, "shortline_watch_themes", { parts: "ladder" }))!.etag, pa.etag);
+    assert.equal(await viewPrepared(user, "shortline_watch_themes", { flow_source: "eastmoney" }), null, "指定数据源:没有现成的");
+    assert.deepEqual(themesQueryOpts({ parts: "ladder,别的,vane", flow_source: "x", themes_limit: "0" }), { parts: ["ladder", "vane"], themes_limit: 0 });
 
     // 用户改过盯盘规则:题材口径不同,退回现算;盘中面板不受影响
     const cfgFile = path.join(user.dataRoot, "shortline", "watch-config.json");

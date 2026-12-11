@@ -2,8 +2,8 @@
  * 盯盘 · 持仓管理读数：每只持仓的题材环境、健康分、状态标签，和总仓位汇总。
  *
  * 🔴 **只在本机算、只给页面本人看。** 这个视图读的是持仓、成本和股数（台账里对助手隐藏的那几种记录），所以：
- * - 不登记成任何 AI 工具、不进 MCP、不进聊天上下文，也不落盘、不进回放帧；视图返回里带 `local_only: true`，页面不得把它放进给 AI 的上下文。
- * - 持仓状态变化的事件只留在进程内存里（watch_events.ts 的 pushPersonalEvents），带 `personal: true`。
+ * - 不登记成任何 AI 工具、不进 MCP、不进聊天上下文，不进回放帧、共用快照；视图本身不存；返回里带 `local_only: true`，页面不得把它放进给 AI 的上下文。
+ * - 持仓状态变化的事件和上一轮的状态标签存在使用者自己的不外传文档里（watch_events.ts 的 `watch-personal`，按天一份），事件带 `personal: true`。
  * - 测试 `shortline_watch_positions.test.ts` 守着：助手工具、MCP、对话相关的源码里不出现这个模块和这个视图名。
  *
  * 口径：
@@ -16,7 +16,7 @@ import { roundTo } from "./history.ts";
 import { healthRead, type HealthRead } from "./open_gate.ts";
 import { limitStateOf, mainThemeOf, symbolOf, vwapOf } from "./theme_calc.ts";
 import { watchConfig, type WatchConfig } from "./watch_config.ts";
-import { pushPersonalEvents, type WatchEvent } from "./watch_events.ts";
+import { updatePersonal, type WatchEvent } from "./watch_events.ts";
 import { shortlineWatchThemes, themesSnapshot, type ThemesDeps } from "./watch_themes.ts";
 import { marketDrivenElsewhere } from "./monitor_state.ts";
 import { myStocks, pnlPct } from "./watch.ts";
@@ -39,13 +39,10 @@ export interface PositionsView {
     by_theme: { code: string; name: string; weight_pct: number; count: number }[] } | null;
   reason: string | null; notes: string[];
 }
-export const POSITIONS_PRIVACY = "持仓、成本、市值只在本机计算和显示，不进 AI、不落盘、不进回放";
+export const POSITIONS_PRIVACY = "持仓、成本、市值只为你本人计算和显示，只存在你自己的数据里，不发给任何 AI、不进回放";
 
-/** 每个数据目录上一轮各只持仓的状态标签(只记当天的);最多记这么多个数据目录,最久没用的先丢 */
-export const PREV_TAGS_MAX = 200;
-const prevTags = new Map<string, { day: string; tags: Map<string, Set<string>> }>();
-/** 测试用 */
-export function resetWatchPositions(): void { prevTags.clear(); }
+/** 测试用（上一轮的状态标签存在各自的数据目录里，测试清目录即可） */
+export function resetWatchPositions(): void { /* 没有进程内状态 */ }
 
 /** `cfg`:这一次用的盯盘规则(调用方已经取过就传进来);不给就读一次 */
 export async function positionsRead(ctx: ServiceContext, now: Date = new Date(), cfgIn?: WatchConfig): Promise<PositionsView> {
@@ -80,22 +77,19 @@ export async function positionsRead(ctx: ServiceContext, now: Date = new Date(),
   const themes = new Map<string, { code: string; name: string; value: number; count: number }>();
   for (const r of valued) if (r.theme) { const t = themes.get(r.theme.code) ?? { code: r.theme.code, name: r.theme.name, value: 0, count: 0 }; t.value += r.market_value_yuan!; t.count++; themes.set(r.theme.code, t); }
 
-  // 状态标签有了新的一条 → 记一条本机事件（第一轮只记下状态）
-  const root = ctx.dataRoot;
-  const last = prevTags.get(root);
-  const before = last && last.day === snap.day ? last.tags : undefined;
+  // 状态标签有了新的一条 → 记一条持仓事件（当天第一轮只记下状态）。和上一轮比、记事件、存这一轮在同一次原子读-改-写里
   // 只有家数变了的标签（「所属题材今日涨停 3 只」→「4 只」）不算新的一条：按去掉数字后的文字比
   const keyOf = (t: string) => t.replace(/\d+/g, "#");
-  const cur = new Map(rows.map((r) => [r.code, new Set(r.health.tags.map(keyOf))]));
-  if (before) {
-    const hms = dateFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(now);
-    const events: WatchEvent[] = rows.flatMap((r) => r.health.tags.filter((t) => before.has(r.code) && !before.get(r.code)!.has(keyOf(t)) && t !== "没有今日报价")
-      .map((t) => ({ id: `position|${r.code}|${t}|${hms.slice(0, 5)}`, ts: hms, at: now.toISOString(), kind: "position" as const, title: "持仓状态变化", msg: `持仓 ${r.name}：${t}`, code: r.code, personal: true })));
-    pushPersonalEvents(ctx.dataRoot, snap.day, events);
-  }
-  prevTags.delete(root);
-  prevTags.set(root, { day: snap.day, tags: cur });
-  for (const k of prevTags.keys()) { if (prevTags.size <= PREV_TAGS_MAX) break; prevTags.delete(k); }
+  const cur: Record<string, string[]> = Object.fromEntries(rows.map((r) => [r.code, [...new Set(r.health.tags.map(keyOf))]]));
+  const hms = dateFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(now);
+  try {
+    await updatePersonal(ctx.dataRoot, snap.day, (doc) => {
+      const before = doc.tags;
+      const events: WatchEvent[] = !before ? [] : rows.flatMap((r) => r.health.tags.filter((t) => Array.isArray(before[r.code]) && !before[r.code].includes(keyOf(t)) && t !== "没有今日报价")
+        .map((t) => ({ id: `position|${r.code}|${t}|${hms.slice(0, 5)}`, ts: hms, at: now.toISOString(), kind: "position" as const, title: "持仓状态变化", msg: `持仓 ${r.name}：${t}`, code: r.code, personal: true })));
+      return { events, tags: cur };
+    });
+  } catch { /* 没记下：下一轮照常比 */ }
 
   return {
     ...base, quote_day: snap.day, as_of: snap.scanned_at, rows: rows.sort((a, b) => (b.weight_pct ?? -1) - (a.weight_pct ?? -1) || a.code.localeCompare(b.code)),

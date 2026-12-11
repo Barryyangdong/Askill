@@ -14,7 +14,8 @@ import { assembleUniverse, buildUniverse, kickUniverse, latestUniverse, readUniv
 import { readAuction } from "../src/finance/shortline/watch_auction.ts";
 import type { LadderDay, WatchBoardView } from "../src/finance/shortline/watch_board.ts";
 import { DEFAULT_WATCH_CONFIG as CFG } from "../src/finance/shortline/watch_config.ts";
-import { eventsFile, resetWatchEvents, watchEvents } from "../src/finance/shortline/watch_events.ts";
+import { PERSONAL_KIND, eventsFile, resetWatchEvents, watchEvents } from "../src/finance/shortline/watch_events.ts";
+import { docKind, userStore } from "../src/user_store.ts";
 import { POSITIONS_PRIVACY, positionsRead, resetWatchPositions, shortlineWatchPositionsAct } from "../src/finance/shortline/watch_positions.ts";
 import { framesOf, replayFile, resetReplay, watchReplay, type ReplayFrame } from "../src/finance/shortline/watch_replay.ts";
 import {
@@ -230,7 +231,7 @@ test("落盘只由负责的进程做：10:30 / 14:30 开仓判定定格（不回
     assert.deepEqual([got.time, got.exact, got.alerts, got.auction], ["10:31", false, [], null]);
 
     // 事件：第一轮只记状态；之后题材掉档、风向标开板都是「后来发生的」
-    const ev = watchEvents(ctx.dataRoot, DAY);
+    const ev = await watchEvents(ctx.dataRoot, DAY);
     assert.deepEqual(ev.map((e) => [e.kind, e.msg]), [["grade", "题材「热题材」等级 3 档 → 1 档（沉寂）"]]);
     assert.deepEqual(got.events, [], "10:31 那一帧之前还没有事件");
     assert.equal((await watchReplay(ctx, { date: DAY, time: "14:40" }) as typeof got).events.length, 1);
@@ -261,7 +262,7 @@ test("收盘后：记一份当天的涨跌停记录供以后回算；名单过�
     assert.deepEqual([days.map((x) => x.date), days[0]!.rows.get("sz000001")], [[DAY], { zt: true, dt: false, boards: 3, pct: 10, first_seal: "094000" }], "下一个交易日就能拿它回算");
     assert.deepEqual(historyDays(ctx, DAY, 10), [], "只取这一天之前的");
     assert.equal(framesOf(ctx.dataRoot, DAY).length, 0, "收盘后不再落帧");
-    assert.deepEqual(watchEvents(ctx.dataRoot, DAY), [], "收盘后不出事件");
+    assert.deepEqual(await watchEvents(ctx.dataRoot, DAY), [], "收盘后不出事件");
   } finally { clean(ctx); }
 });
 
@@ -333,7 +334,7 @@ test("点开一个题材：成分股分有地位 / 其他两组，分时、日 K
 
 // ---------------------------------------------------------------- 持仓（只在本机）
 
-test("持仓管理读数：题材环境、健康分、事实标签、总仓位汇总；标 local_only；状态变化的事件只在内存里，不落盘", async () => {
+test("持仓管理读数：题材环境、健康分、事实标签、总仓位汇总；标 local_only；状态变化的事件只存在使用者自己的不外传文档里，不进公共事件、回放", async () => {
   const ctx = tmpCtx();
   try {
     assert.deepEqual([(await positionsRead(ctx)).reason, (await positionsRead(ctx)).local_only, (await positionsRead(ctx)).privacy], ["没有持仓", true, POSITIONS_PRIVACY]);
@@ -354,15 +355,19 @@ test("持仓管理读数：题材环境、健康分、事实标签、总仓位�
     assert.deepEqual([v.summary!.count, v.summary!.priced, v.summary!.market_value_yuan, v.summary!.day_pnl_yuan, v.summary!.day_pnl_pct], [2, 2, 15_800, 800, 5.33]);
     assert.deepEqual(v.summary!.by_theme.map((x) => [x.name, x.weight_pct, x.count]), [["热题材", 69.62, 1], ["冷题材", 30.38, 1]]);
     assert.match(v.notes.join(), /不是占总资产的仓位.*不是操作建议/);
-    assert.deepEqual(watchEvents(ctx.dataRoot, DAY), [], "第一轮只记下状态");
+    assert.deepEqual(await watchEvents(ctx.dataRoot, DAY), [], "第一轮只记下状态");
 
     // 000001 开板回落到均价下方：多了「跌破分时均价」「跌破开盘价」两条
     const fell = THEMED.map((x) => (x.symbol === "sz000001" ? q("sz000001", -1, { high: 11, volume: 10_000_000 / (10.5 * 100) }) : x));
     const d2 = deps({ themed: fell, completed: `${DAY}T02:40:00.000Z`, hms: "10:41" });
     await shortlineWatchPositionsAct(ctx, { action: "poll" }, signal, d2);
-    const ev = watchEvents(ctx.dataRoot, DAY).filter((e) => e.kind === "position");
+    const ev = (await watchEvents(ctx.dataRoot, DAY)).filter((e) => e.kind === "position");
     assert.deepEqual(ev.map((e) => [e.msg, e.personal, e.ts]).sort(), [["持仓 名01：跌破分时均价", true, "10:41:00"], ["持仓 名01：跌破开盘价", true, "10:41:00"]]);
-    assert.ok(!fs.existsSync(eventsFile(ctx.dataRoot, DAY)) || !/持仓/.test(fs.readFileSync(eventsFile(ctx.dataRoot, DAY), "utf8")), "持仓事件不落盘");
+    assert.ok(!fs.existsSync(eventsFile(ctx.dataRoot, DAY)) || !/持仓/.test(fs.readFileSync(eventsFile(ctx.dataRoot, DAY), "utf8")), "持仓事件不进公共事件文件");
+    assert.equal(docKind(PERSONAL_KIND).sealed, true);
+    assert.deepEqual((await userStore(ctx.dataRoot).docs.list(PERSONAL_KIND)).map((x) => x.id), [DAY], "持仓那一类按天一份");
+    assert.ok(!fs.existsSync(replayFile(ctx.dataRoot, DAY)) || !/持仓|personal/.test(fs.readFileSync(replayFile(ctx.dataRoot, DAY), "utf8")), "持仓事件不进回放帧");
+    assert.ok(!(await watchReplay(ctx, { date: DAY, time: "14:40" }) as { events?: { kind: string }[] }).events?.some((x) => x.kind === "position"), "回放视图不带持仓事件");
     await assert.rejects(shortlineWatchPositionsAct(ctx, { action: "别的" }, signal, d), (e: unknown) => e instanceof ServiceError);
     for (const f of fs.readdirSync(path.join(ctx.dataRoot, "shortline"), { recursive: true }) as string[]) {
       const p = path.join(ctx.dataRoot, "shortline", f);
@@ -382,7 +387,7 @@ test("持仓状态按数据目录分别记：两个使用者交替轮询，各�
     await shortlineWatchPositionsAct(a, { action: "poll" }, signal, d2);
     await shortlineWatchPositionsAct(b, { action: "poll" }, signal, d2);
     for (const ctx of [a, b]) {
-      assert.deepEqual(watchEvents(ctx.dataRoot, DAY).filter((e) => e.kind === "position").map((e) => e.msg).sort(), ["持仓 名01：跌破分时均价", "持仓 名01：跌破开盘价"]);
+      assert.deepEqual((await watchEvents(ctx.dataRoot, DAY)).filter((e) => e.kind === "position").map((e) => e.msg).sort(), ["持仓 名01：跌破分时均价", "持仓 名01：跌破开盘价"]);
     }
   } finally { clean(a); clean(b); }
 });

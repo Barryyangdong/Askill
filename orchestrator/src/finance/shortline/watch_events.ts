@@ -7,14 +7,17 @@
  * | market | 指数在窗口内（默认 3 分钟）涨跌超过阈值（默认 0.4%）；全市场涨停 / 跌停家数在窗口内增加超过阈值（默认 10 / 5 家） |
  * | grade | 题材等级升降（升降前后有一边到了 grade_min 档才记） |
  * | new_theme | 题材在盘中第一次进入涨停家数前几名（默认前 5、至少 3 只涨停；09:35 之前已经在前几名的不记） |
- * | position | 持仓的状态标签有了新的一条（只在本机内存里，不落盘、不进 AI） |
+ * | position | 持仓的状态标签有了新的一条（只存在使用者自己的数据里，不进 AI、不进回放、不进共用快照） |
  *
  * 文案由程序拼，写的是已经发生的事；每条带去重键 id，同一件事在冷却时间内（默认 5 分钟）不重复记。
- * 公共事件落盘在 `<数据根>/shortline/watch-events/<日期>.jsonl`；持仓事件只留在进程内存里。
+ * 公共事件落盘在 `<数据根>/shortline/watch-events/<日期>.jsonl`；持仓事件和上一轮的持仓状态标签存在使用者自己的
+ * 不外传文档 `watch-personal` 里（按天一份，默认实现在 `<数据根>/shortline/watch-personal/<日期>.json`，过了当天即清）。
  * 第一轮只记下当时的状态、不出事件（程序刚启动时看到的「已经涨停」不是此刻发生的）。
  */
 import fs from "node:fs";
 import path from "node:path";
+
+import { declareDocKind, userStore } from "../../user_store.ts";
 
 import type { LimitState } from "./theme_calc.ts";
 import type { WatchConfig } from "./watch_config.ts";
@@ -151,21 +154,64 @@ export function appendEvents(dataRoot: string, day: string, events: readonly Wat
   if (fresh.length) fs.appendFileSync(file, `${fresh.map((e) => JSON.stringify(e)).join("\n")}\n`, { mode: 0o600 });
 }
 
-/** 持仓事件：只在内存里，按数据目录 + 日期存 */
-const personal = new Map<string, WatchEvent[]>();
-export function pushPersonalEvents(dataRoot: string, day: string, events: readonly WatchEvent[]): void {
-  if (!events.length) return;
-  for (const k of personal.keys()) if (!k.endsWith(`|${day}`)) personal.delete(k);
-  const key = `${dataRoot}|${day}`;
-  const have = personal.get(key) ?? [];
+/**
+ * 持仓那一类：每人每天一份不外传文档，放当天的持仓事件和上一轮各只持仓的状态标签。
+ * 读-改-写走 `docs.update`：几个进程同时为同一人算，同一条状态变化只记一次。
+ */
+export const PERSONAL_KIND = "watch-personal";
+declareDocKind(PERSONAL_KIND, { dir: "shortline/watch-personal", sealed: true, maxBytes: 1024 * 1024 });
+
+export interface PersonalDoc {
+  /** 上一轮各只持仓的状态标签（去掉数字后的文字）；null = 今天还没记过 */
+  tags: Record<string, string[]> | null;
+  events: WatchEvent[];
+}
+const parsePersonal = (body: string | null): PersonalDoc => {
+  if (body === null) return { tags: null, events: [] };
+  try {
+    const v = JSON.parse(body) as Partial<PersonalDoc>;
+    const tags = v.tags && typeof v.tags === "object" ? v.tags : null;
+    const events = Array.isArray(v.events) ? v.events.filter((e) => e && typeof e.id === "string" && typeof e.msg === "string") : [];
+    return { tags, events };
+  } catch { return { tags: null, events: [] }; }
+};
+const mergeEvents = (have: readonly WatchEvent[], events: readonly WatchEvent[]): WatchEvent[] => {
   const seen = new Set(have.map((e) => e.id));
-  personal.set(key, [...have, ...events.filter((e) => !seen.has(e.id)).map((e) => ({ ...e, personal: true as const }))].slice(-EVENTS_KEEP));
+  return [...have, ...events.filter((e) => !seen.has(e.id)).map((e) => ({ ...e, personal: true as const }))].slice(-EVENTS_KEEP);
+};
+
+/**
+ * 原子地改当天那份：`fn` 同步，拿到现有内容，返回本轮新记的事件和新的状态标签（undefined = 不改标签）。
+ * 返回实际新记下的事件。当天第一次写时顺手删掉别的日子的。
+ */
+export async function updatePersonal(dataRoot: string, day: string, fn: (cur: PersonalDoc) => { events: readonly WatchEvent[]; tags?: Record<string, string[]> }): Promise<WatchEvent[]> {
+  const docs = userStore(dataRoot).docs;
+  const { fresh, first } = await docs.update(PERSONAL_KIND, day, (body) => {
+    const cur = parsePersonal(body);
+    const out = fn(cur);
+    const seen = new Set(cur.events.map((e) => e.id));
+    const fresh = out.events.filter((e) => !seen.has(e.id));
+    const next: PersonalDoc = { tags: out.tags ?? cur.tags, events: mergeEvents(cur.events, fresh) };
+    const changed = fresh.length > 0 || (out.tags !== undefined && JSON.stringify(out.tags) !== JSON.stringify(cur.tags));
+    return { body: changed ? JSON.stringify(next) : undefined, result: { fresh: fresh.map((e) => ({ ...e, personal: true as const })), first: body === null && changed } };
+  });
+  if (first) {
+    for (const d of await docs.list(PERSONAL_KIND)) if (d.id !== day) await docs.remove(PERSONAL_KIND, d.id).catch(() => false);
+  }
+  return fresh;
+}
+export async function pushPersonalEvents(dataRoot: string, day: string, events: readonly WatchEvent[]): Promise<void> {
+  if (!events.length) return;
+  await updatePersonal(dataRoot, day, () => ({ events }));
+}
+export async function loadPersonalEvents(dataRoot: string, day: string): Promise<WatchEvent[]> {
+  return parsePersonal((await userStore(dataRoot).docs.get(PERSONAL_KIND, day))?.body ?? null).events;
 }
 
-/** 盯盘轮询带回去的事件流：公共的（落盘）+ 持仓的（本机内存），新的在前 */
-export function watchEvents(dataRoot: string, day: string, limit = 100): WatchEvent[] {
-  return [...loadEvents(dataRoot, day), ...(personal.get(`${dataRoot}|${day}`) ?? [])]
+/** 盯盘轮询带回去的事件流：公共的 + 持仓的（使用者自己的文档），新的在前 */
+export async function watchEvents(dataRoot: string, day: string, limit = 100): Promise<WatchEvent[]> {
+  return [...loadEvents(dataRoot, day), ...(await loadPersonalEvents(dataRoot, day))]
     .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id)).slice(0, limit);
 }
-/** 测试用 */
-export function resetWatchEvents(): void { personal.clear(); }
+/** 测试用（持仓那一类存在各自的数据目录里，测试清目录即可） */
+export function resetWatchEvents(): void { /* 没有进程内状态 */ }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,7 +11,8 @@ import { ServiceError, type ServiceContext } from "../src/service.ts";
 import type { MarketQuote } from "../src/finance/shortline/market_scan.ts";
 import { auctionCandidates, auctionFixed, auctionMatching, auctionRebuilt, readAuction, saveAuction, type AuctionData } from "../src/finance/shortline/watch_auction.ts";
 import { DEFAULT_WATCH_CONFIG as CFG, watchConfig, watchConfigAct, watchConfigView } from "../src/finance/shortline/watch_config.ts";
-import { appendEvents, detectEvents, eventsFile, loadEvents, newEventState, pushPersonalEvents, resetWatchEvents, watchEvents, type EventSnap, type WatchEvent } from "../src/finance/shortline/watch_events.ts";
+import { PERSONAL_KIND, appendEvents, detectEvents, eventsFile, loadEvents, newEventState, pushPersonalEvents, resetWatchEvents, updatePersonal, watchEvents, type EventSnap, type WatchEvent } from "../src/finance/shortline/watch_events.ts";
+import { docKind, setUserStoreBackend, userStore } from "../src/user_store.ts";
 import { REPLAY_PANELS, appendFrame, frameAt, framesOf, replayDays, replayFile, resetReplay, watchReplay, type ReplayFrame } from "../src/finance/shortline/watch_replay.ts";
 import {
   BUILTIN_ID, BUILTIN_LAYOUT, LAYOUTS_MAX, LOCK_RECORDS_KEEP, UNLOCK_PHRASE, CALENDAR_UNKNOWN_NOTE, PICKS_MAX, lockStateOf, normalizeDoc, resetLockCalendar, scheduleAt, segmentEnd, watchLayout, watchLayouts, watchLayoutsAct, watchLock, watchLockAct, watchPicks, watchPicksAct,
@@ -417,24 +419,73 @@ test("事件源：冷却时间内同一件事不重复记；等级在低档之�
   assert.deepEqual(detectEvents(gap, snap(120, { limit_up: 45, limit_down: 5 }), CFG).map((e) => e.title), ["涨停家数增加"]);
 });
 
-test("事件流：公共事件落盘去重；持仓事件只在内存里、带 personal，不写进文件；新的在前", () => {
+test("事件流：公共事件落盘去重；持仓事件存进使用者自己的不外传文档、带 personal，不写进公共事件文件；过了当天即清；新的在前", async () => {
   const ctx = tmpCtx();
   try {
+    assert.equal(docKind(PERSONAL_KIND).sealed, true, "持仓那一类是不外传的种类");
     const e = (id: string, at: string, o: Partial<WatchEvent> = {}): WatchEvent => ({ id, ts: at.slice(11, 19), at, kind: "market", title: "题", msg: `事 ${id}`, ...o });
     appendEvents(ctx.dataRoot, "2026-10-12", [e("a", "2026-10-12T02:00:00.000Z"), e("b", "2026-10-12T02:01:00.000Z")]);
     appendEvents(ctx.dataRoot, "2026-10-12", [e("b", "2026-10-12T02:01:00.000Z"), e("c", "2026-10-12T02:02:00.000Z"), e("p0", "2026-10-12T02:02:30.000Z", { kind: "position", personal: true })]);
-    assert.deepEqual(loadEvents(ctx.dataRoot, "2026-10-12").map((x) => x.id), ["a", "b", "c"], "重复的不再写，带 personal 的不落盘");
-    pushPersonalEvents(ctx.dataRoot, "2026-10-12", [e("p1", "2026-10-12T02:03:00.000Z", { kind: "position", msg: "持仓 甲：跌破分时均价" })]);
-    pushPersonalEvents(ctx.dataRoot, "2026-10-12", [e("p1", "2026-10-12T02:03:00.000Z", { kind: "position" })]);
-    const all = watchEvents(ctx.dataRoot, "2026-10-12");
+    assert.deepEqual(loadEvents(ctx.dataRoot, "2026-10-12").map((x) => x.id), ["a", "b", "c"], "重复的不再写，带 personal 的不进公共事件文件");
+    await pushPersonalEvents(ctx.dataRoot, "2026-10-12", [e("p1", "2026-10-12T02:03:00.000Z", { kind: "position", msg: "持仓 甲：跌破分时均价" })]);
+    await pushPersonalEvents(ctx.dataRoot, "2026-10-12", [e("p1", "2026-10-12T02:03:00.000Z", { kind: "position" })]);
+    const all = await watchEvents(ctx.dataRoot, "2026-10-12");
     assert.deepEqual(all.map((x) => [x.id, x.personal ?? false]), [["p1", true], ["c", false], ["b", false], ["a", false]]);
     assert.doesNotMatch(fs.readFileSync(eventsFile(ctx.dataRoot, "2026-10-12"), "utf8"), /持仓|p1|p0/);
-    assert.deepEqual(watchEvents(ctx.dataRoot, "2026-10-12", 2).map((x) => x.id), ["p1", "c"]);
-    assert.deepEqual(watchEvents(ctx.dataRoot, "2026-10-13"), []);
-    pushPersonalEvents(ctx.dataRoot, "2026-10-13", [e("p2", "2026-10-13T02:00:00.000Z", { kind: "position" })]);
-    assert.deepEqual(watchEvents(ctx.dataRoot, "2026-10-12").map((x) => x.id), ["c", "b", "a"], "换了一天：前一天的持仓事件清掉");
+    assert.ok(fs.existsSync(path.join(ctx.dataRoot, "shortline", "watch-personal", "2026-10-12.json")), "默认实现落在使用者自己的数据目录里");
+    assert.deepEqual((await watchEvents(ctx.dataRoot, "2026-10-12", 2)).map((x) => x.id), ["p1", "c"]);
+    assert.deepEqual(await watchEvents(ctx.dataRoot, "2026-10-13"), []);
+    await pushPersonalEvents(ctx.dataRoot, "2026-10-13", [e("p2", "2026-10-13T02:00:00.000Z", { kind: "position" })]);
+    assert.deepEqual((await watchEvents(ctx.dataRoot, "2026-10-12")).map((x) => x.id), ["c", "b", "a"], "换了一天：前一天的持仓事件清掉");
+    assert.deepEqual((await userStore(ctx.dataRoot).docs.list(PERSONAL_KIND)).map((d) => d.id), ["2026-10-13"]);
+    // 上限 300 条，留最新的
+    await pushPersonalEvents(ctx.dataRoot, "2026-10-13", Array.from({ length: 320 }, (_, i) => e(`q${i}`, `2026-10-13T03:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.000Z`, { kind: "position" })));
+    const kept = await watchEvents(ctx.dataRoot, "2026-10-13", 1000);
+    assert.equal(kept.length, 300);
+    assert.equal(kept[0]!.id, "q319");
     fs.appendFileSync(eventsFile(ctx.dataRoot, "2026-10-12"), "{坏行\n");
     assert.equal(loadEvents(ctx.dataRoot, "2026-10-12").length, 3);
+  } finally { clean(ctx); }
+});
+
+test("持仓那一类换一个存储也一样：数据目录下不落文件", async () => {
+  const ctx = tmpCtx();
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), "vra-wstore-alt-"));
+  setUserStoreBackend((root) => (root === ctx.dataRoot ? userStore(other) : null));
+  try {
+    const n = await updatePersonal(ctx.dataRoot, "2026-10-12", () => ({ events: [], tags: { "000001": ["x"] } }));
+    assert.deepEqual(n, []);
+    const fresh = await updatePersonal(ctx.dataRoot, "2026-10-12", (doc) => ({ events: doc.tags?.["000001"]?.includes("y") ? [] : [{ id: "position|000001|y|10:00", ts: "10:00:00", at: "2026-10-12T02:00:00.000Z", kind: "position", title: "持仓状态变化", msg: "持仓 甲：y" }], tags: { "000001": ["x", "y"] } }));
+    assert.deepEqual(fresh.map((x) => [x.id, x.personal]), [["position|000001|y|10:00", true]]);
+    assert.deepEqual((await watchEvents(ctx.dataRoot, "2026-10-12")).map((x) => x.msg), ["持仓 甲：y"]);
+    assert.ok(!fs.existsSync(path.join(ctx.dataRoot, "shortline", "watch-personal")), "原数据目录下不落文件");
+    assert.ok(fs.existsSync(path.join(other, "shortline", "watch-personal", "2026-10-12.json")));
+  } finally { setUserStoreBackend(null); clean(ctx); fs.rmSync(other, { recursive: true, force: true }); }
+});
+
+function personalInChild(root: string, days: string[], tag: string): ChildProcess & { out: Promise<string> } {
+  const mod = path.resolve("src/finance/shortline/watch_events.ts");
+  // 和持仓读数同样的比法：上一轮没有的标签记一条事件，再存这一轮；事件编号带各自的进程标记（模拟两边各自的时刻）
+  const code = `const m=await import(${JSON.stringify(mod)});let n=0;for(const day of ${JSON.stringify(days)}){const got=await m.updatePersonal(${JSON.stringify(root)},day,(doc)=>({events:doc.tags&&!doc.tags["000001"].includes("y")?[{id:"position|000001|y|"+${JSON.stringify(tag)},ts:"10:00:00",at:"2026-10-12T02:00:00.000Z",kind:"position",title:"持仓状态变化",msg:"持仓 甲：y"}]:[],tags:{"000001":["x","y"]}}));n+=got.length;}console.log(n);`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "inherit"] }) as ChildProcess & { out: Promise<string> };
+  child.out = new Promise((resolve, reject) => {
+    let buf = "";
+    child.stdout!.on("data", (d) => { buf += d; });
+    child.once("exit", (c) => (c === 0 ? resolve(buf.trim()) : reject(new Error(`子进程退出 ${c}`))));
+  });
+  return child;
+}
+
+test("两个进程同时为同一人比持仓状态：同一条状态变化只记一个事件", async () => {
+  const ctx = tmpCtx();
+  try {
+    const days = Array.from({ length: 300 }, (_, i) => `d${String(i).padStart(3, "0")}`);
+    // 每天先记下上一轮的状态（只有 x）
+    for (const day of days) await userStore(ctx.dataRoot).docs.put(PERSONAL_KIND, day, JSON.stringify({ tags: { "000001": ["x"] }, events: [] }));
+    const [c1, c2] = [personalInChild(ctx.dataRoot, days, "A"), personalInChild(ctx.dataRoot, days, "B")];
+    const outs = (await Promise.all([c1.out, c2.out])).map(Number);
+    assert.equal(outs[0]! + outs[1]!, days.length, "两边合起来每天正好一条");
+    for (const day of days) assert.equal((await watchEvents(ctx.dataRoot, day)).length, 1, day);
   } finally { clean(ctx); }
 });
 

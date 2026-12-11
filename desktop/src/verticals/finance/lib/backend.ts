@@ -242,6 +242,19 @@ export function withSignal<T>(signal: AbortSignal | undefined, run: () => T): T 
 }
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await request(path, init)).body as T;
+}
+
+/** 带指纹的 GET 的结果:304 = 和上一次一样(不带正文);`etag` = 回包的指纹,null = 这次不是带指纹的现成结果 */
+export type Tagged<T> = { notModified: true } | { notModified: false; body: T; etag: string | null };
+/** GET 并带上一次的指纹(If-None-Match);不走浏览器自己的缓存,304 原样交回来 */
+export async function callTagged<T>(path: string, etag: string | null, signal?: AbortSignal): Promise<Tagged<T>> {
+  const { res, body } = await request(path, { signal, cache: "no-store", ...(etag ? { headers: { "If-None-Match": etag } } : {}) });
+  if (res.status === 304) return { notModified: true };
+  return { notModified: false, body: body as T, etag: res.headers.get("ETag") };
+}
+
+async function request(path: string, init?: RequestInit): Promise<{ res: Response; body: unknown }> {
   const signal = init?.signal ?? ambientSignal;
   init = signal ? { ...init, signal } : init;
   const agentPath = isAgentPath(path);
@@ -269,6 +282,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   // 顶栏状态灯：代理报「本机服务没起来」算离线，其余能回包都算连得上
   if (res.status === 502 && text.includes("api_unreachable")) reportApiDown("本机服务没有启动或已经关闭");
   else reportApiOk();
+  // 带了 If-None-Match 才会收到:没变,没有正文
+  if (res.status === 304) return { res, body: null };
   let body: unknown = null;
   try {
     body = text ? JSON.parse(text) : null;
@@ -284,7 +299,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     const message = agentPath ? friendlyAgentError(new ApiError(raw, res.status, code)) : raw;
     throw new ApiError(message, res.status, code === "turn_failed" && AGENT_AUTH_ERROR.test(raw) ? "agent_not_ready" : code);
   }
-  return body as T;
+  return { res, body };
 }
 
 /**

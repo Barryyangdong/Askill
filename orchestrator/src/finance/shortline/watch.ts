@@ -599,11 +599,11 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
  */
 /**
  * 盯盘轮询：个股异动（alerts）之外，另带盯盘其余规则的事件流 events（风向标涨跌停、大盘监控、题材等级升降、新题材、持仓状态变化，见 watch_events.ts）。
- * events 每次现读（公共的在当天的事件文件里，持仓的在本机内存里），不进后台进程写给页面的那份共享结果。
+ * events 每次现读（公共的在当天的事件文件里，持仓的在使用者自己的不外传文档里），不进后台进程写给页面的那份共享结果。
  */
 export async function shortlineWatchAct(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, deps: PollDeps = {}): Promise<WatchView & { events: WatchEvent[] }> {
   const view = await watchPoll(ctx, body, signal, deps);
-  const events = watchEvents(ctx.dataRoot, view.date);
+  const events = await watchEvents(ctx.dataRoot, view.date);
   // 几个窗口共用同一次轮询结果时，事件没变就还给同一个对象
   const stamp = `${events.length}|${events[0]?.id ?? ""}`;
   const hit = withEvents.get(view);
