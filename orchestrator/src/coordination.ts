@@ -4,6 +4,8 @@
  * - **占位** `tryHold(name)`:拿到就一直占着,直到归还或占着它的进程没了;别人拿不到(返回 null)。`limit` 大于 1 时最多同时占 N 个。
  *   用来保证后台循环、定时任务、长时间计算同一时刻只有一份在跑,以及判断「是不是正在别处跑」(`held`)。
  * - **标记** `setFlag / getFlag / clearFlag`:给正在跑的那一方留个话(比如「请停下」)。
+ * - **登记集合** `mark / marked`(可选):各方往同一个名字下登记成员,每个成员到期自己消失。只有几份服务共用的实现才有;
+ *   默认实现没有(同一台机器上没有需要合并的东西),调用方据此退回原来的做法。
  *
  * 默认实现用数据目录里的占位文件(内核锁,进程没了立刻释放)。`setCoordinationBackend` 可以让某些范围改用别的实现
  * (那里靠带有效期的租约:进程没了,过了有效期才释放)。只保护一份数据的读-改-写不用这个,用数据存储自带的原子操作。
@@ -25,6 +27,10 @@ export interface Coordination {
   setFlagIfAbsent(name: string, value?: string, ttlMs?: number): Promise<boolean>;
   getFlag(name: string): Promise<string | null>;
   clearFlag(name: string): Promise<void>;
+  /** 登记几个成员,`ttlMs` 后各自过期(再登记就续上) */
+  mark?(name: string, members: readonly string[], ttlMs: number): Promise<void>;
+  /** 还没过期的成员 */
+  marked?(name: string): Promise<string[]>;
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(\/[A-Za-z0-9][A-Za-z0-9._-]{0,95}){0,3}$/;

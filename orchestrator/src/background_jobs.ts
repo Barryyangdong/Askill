@@ -332,10 +332,15 @@ export class BackgroundJobs {
    * `run` 在下一轮事件循环才开始:调用方先拿到编号。
    */
   async start(key: string, title: string, run: (signal: AbortSignal, emit: (event: unknown) => void) => Promise<void>): Promise<string> {
+    return (await this.startDetailed(key, title, run)).id;
+  }
+
+  /** 同 `start`,另外说明是新建的(`created`)还是复用了已在跑的同 key 任务(那样 `run` 不会被调用) */
+  async startDetailed(key: string, title: string, run: (signal: AbortSignal, emit: (event: unknown) => void) => Promise<void>): Promise<{ id: string; created: boolean }> {
     if (this.closing) throw new Error("后台任务服务正在关闭。");
     const c = this.coord;
     const releaseKey = await c.tryHold(keyHold(key));
-    if (!releaseKey) return this.runningIdOf(key);
+    if (!releaseKey) return { id: await this.runningIdOf(key), created: false };
     const releases: Release[] = [releaseKey];
     const now = new Date().toISOString();
     const job: Job = { id: crypto.randomUUID(), key, title, status: "running", created_at: now, updated_at: now, seq: 0, events: [] };
@@ -392,7 +397,7 @@ export class BackgroundJobs {
         job.error = controller.signal.aborted ? "任务已中止，已完成内容保留。" : "任务未完成，已完成内容保留。请检查任务阶段或数据连接。";
       }).finally(() => this.finish(live));
     });
-    return job.id;
+    return { id: job.id, created: true };
   }
 
   /** 排进这个任务的落盘队列;队列本身不会失败,各步自己处理错误 */
