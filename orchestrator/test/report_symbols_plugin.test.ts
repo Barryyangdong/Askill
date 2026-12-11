@@ -28,11 +28,11 @@ test("插件不给代码规则时,入库不识别代码、提问不按代码召�
     resetPlugin(); registerPlugin({ ...FINANCE_PLUGIN, reportRecall: rules });
     const bare = await addReport(root, { name: "腾讯控股-HK:700.txt", content: b64("港股 HK:700 业务复盘") });
     assert.deepEqual(bare.symbols, []);
-    assert.notEqual(reportRecallPlan(root, "HK:700 最近怎么样", rules)?.reason, "symbol");
+    assert.notEqual((await reportRecallPlan(root, "HK:700 最近怎么样", rules))?.reason, "symbol");
   } finally { resetPlugin(); registerPlugin(FINANCE_PLUGIN); }
   try {
     const hk = await addReport(root, { name: "腾讯点评-HK:700.txt", content: b64("港股 HK:700 游戏收入回暖") });
     assert.deepEqual(hk.symbols, ["00700"]);
-    assert.equal(reportRecallPlan(root, "HK:700 最近怎么样", FINANCE_PLUGIN.reportRecall)?.reason, "symbol");
+    assert.equal((await reportRecallPlan(root, "HK:700 最近怎么样", FINANCE_PLUGIN.reportRecall))?.reason, "symbol");
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

@@ -10,6 +10,7 @@ import {
 } from "../src/notify.ts";
 import { ServiceError, type ServiceContext } from "../src/service.ts";
 import { UI_PORT } from "../src/brand.ts";
+import { setUserStoreBackend, userStore } from "../src/user_store.ts";
 
 const FEISHU = "https://open.feishu.cn/open-apis/bot/v2/hook/0123abcd-4567-89ef-0123-456789abcdef";
 const WECOM = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=693a91f6-7xxx-4bc4-97a0-0ec2sifa5aaa";
@@ -40,8 +41,8 @@ function harness(at = "15:40"): Harness {
   return h;
 }
 
-const inbox = (ctx: ServiceContext) => notifyOverview(ctx, { def: null }).inbox;
-const jobState = (ctx: ServiceContext, h: Harness) => notifyOverview(ctx, { def: h.def }).jobs[0]!;
+const inbox = async (ctx: ServiceContext) => (await notifyOverview(ctx, { def: null })).inbox;
+const jobState = async (ctx: ServiceContext, h: Harness) => (await notifyOverview(ctx, { def: h.def })).jobs[0]!;
 
 test("时钟按计划时区算,不看本机时区", () => {
   assert.deepEqual(localClock(new Date("2026-10-08T07:40:00Z"), "Asia/Shanghai"), { day: "2026-10-08", hm: "15:40" });
@@ -121,7 +122,7 @@ test("到点前不跑、不查门;到点后跑一次,当天不再跑,第二天�
     r = await tick(ctx, { now: sh("2026-10-08T15:40"), def: h.def });
     assert.deepEqual(r.ran.map((x) => x.status), ["ok"]);
     assert.equal(h.runs[0]!.day, "2026-10-08");
-    assert.equal(inbox(ctx).unread, 1);
+    assert.equal((await inbox(ctx)).unread, 1);
     r = await tick(ctx, { now: sh("2026-10-08T20:00"), def: h.def });
     assert.deepEqual(r.due, []);
     assert.equal(h.runs.length, 1);
@@ -142,7 +143,7 @@ test("门关着:标成今天不运行,不跑任务,当天不再查", async () =>
     assert.equal(h.runs.length, 0);
     await tick(ctx, { now: sh("2026-10-10T17:00"), def: h.def });
     assert.equal(h.gateCalls, 1);
-    assert.equal(inbox(ctx).total, 0, "休息日不往收件箱塞东西");
+    assert.equal((await inbox(ctx)).total, 0, "休息日不往收件箱塞东西");
   } finally { clean(ctx); }
 });
 
@@ -154,12 +155,12 @@ test("门判定取不到:当天不跑、只说明一次,15 分钟后再试,恢�
     let r = await tick(ctx, { now: sh("2026-10-08T15:40"), def: h.def });
     assert.equal(r.ran[0]!.status, "blocked");
     assert.equal(h.runs.length, 0, "取不到就不跑,不当成开门");
-    assert.equal(jobState(ctx, h).status, "blocked");
+    assert.equal((await jobState(ctx, h)).status, "blocked");
     await tick(ctx, { now: sh("2026-10-08T15:50"), def: h.def });
     assert.equal(h.gateCalls, 1, "15 分钟内不重复查");
     await tick(ctx, { now: sh("2026-10-08T15:56"), def: h.def });
     assert.equal(h.gateCalls, 2);
-    const notices = inbox(ctx).items.filter((x) => x.kind === "notice");
+    const notices = (await inbox(ctx)).items.filter((x) => x.kind === "notice");
     assert.equal(notices.length, 1, "同一天只说明一次");
     assert.match(notices[0]!.lines[0]!, /日历连不上/);
     h.setGate({ status: "open" });
@@ -174,16 +175,16 @@ test("任务失败:10 分钟后重试,第三次还失败就放弃并在收件箱
     const h = harness();
     h.setRun(async () => { throw new Error("上游 502"); });
     await tick(ctx, { now: sh("2026-10-08T15:40"), def: h.def });
-    assert.match(jobState(ctx, h).note, /第 1 次失败,10 分钟后重试:上游 502/);
+    assert.match((await jobState(ctx, h)).note, /第 1 次失败,10 分钟后重试:上游 502/);
     await tick(ctx, { now: sh("2026-10-08T15:45"), def: h.def });
     assert.equal(h.runs.length, 1, "重试间隔没到不跑");
     await tick(ctx, { now: sh("2026-10-08T15:50"), def: h.def });
     await tick(ctx, { now: sh("2026-10-08T16:00"), def: h.def });
     assert.equal(h.runs.length, 3);
-    assert.match(jobState(ctx, h).note, /今天试了 3 次都失败/);
+    assert.match((await jobState(ctx, h)).note, /今天试了 3 次都失败/);
     await tick(ctx, { now: sh("2026-10-08T17:00"), def: h.def });
     assert.equal(h.runs.length, 3, "放弃后当天不再试");
-    assert.equal(inbox(ctx).items.filter((x) => x.kind === "notice").length, 1);
+    assert.equal((await inbox(ctx)).items.filter((x) => x.kind === "notice").length, 1);
   } finally { clean(ctx); }
 });
 
@@ -193,8 +194,8 @@ test("任务返回的消息格式不对按失败处理,不往收件箱写半截�
     const h = harness();
     h.setRun(async () => ({ messages: [{ title: "x", lines: [1 as unknown as string], dedupeKey: "k" }] }));
     await tick(ctx, { now: sh("2026-10-08T15:40"), def: h.def });
-    assert.equal(jobState(ctx, h).status, "failed");
-    assert.equal(inbox(ctx).total, 0);
+    assert.equal((await jobState(ctx, h)).status, "failed");
+    assert.equal((await inbox(ctx)).total, 0);
   } finally { clean(ctx); }
 });
 
@@ -210,7 +211,7 @@ test("设置文件仅当前用户可读;接口只回显打码地址,不回显签
   const ctx = tmpCtx();
   try {
     const h = harness();
-    const ov = await notifyAction(ctx, "webhooks/add", { kind: "feishu", url: FEISHU, secret: "SECsupersecret999", label: "研究群" }, { def: h.def }) as ReturnType<typeof notifyOverview>;
+    const ov = await notifyAction(ctx, "webhooks/add", { kind: "feishu", url: FEISHU, secret: "SECsupersecret999", label: "研究群" }, { def: h.def }) as Awaited<ReturnType<typeof notifyOverview>>;
     const text = JSON.stringify(ov);
     assert.doesNotMatch(text, /0123abcd-4567|SECsupersecret/);
     assert.equal(ov.settings.webhooks[0]!.signed, true);
@@ -229,7 +230,7 @@ test("发送测试:飞书带秒级时间戳与签名;钉钉签名拼在地址上
     const h = harness();
     await notifyAction(ctx, "webhooks/add", { kind: "feishu", url: FEISHU, secret: "SECsupersecret999" }, { def: h.def });
     await notifyAction(ctx, "webhooks/add", { kind: "dingtalk", url: DING, secret: "SECdingsecret0001" }, { def: h.def });
-    const hooks = notifyOverview(ctx, { def: h.def }).settings.webhooks;
+    const hooks = (await notifyOverview(ctx, { def: h.def })).settings.webhooks;
     const calls: { url: string; body: Record<string, unknown> }[] = [];
     const deps = { fetch: fakeFetch(calls), sleep: async () => undefined };
     assert.deepEqual(await notifyAction(ctx, "test", { channel: hooks[0]!.id }, { def: h.def, deps }), { channel: "飞书", ok: true });
@@ -268,18 +269,18 @@ test("推送过滤:静默时段只进收件箱;24 小时内同一条不重复推
     const deps = { fetch: fakeFetch(calls), sleep: async () => undefined };
     await tick(ctx, { now: sh("2026-10-08T15:40"), def: h.def, deps });
     assert.equal(calls.length, 0);
-    assert.match(jobState(ctx, h).note, /静默时段/);
-    assert.equal(inbox(ctx).unread, 1);
+    assert.match((await jobState(ctx, h)).note, /静默时段/);
+    assert.equal((await inbox(ctx)).unread, 1);
     await notifyAction(ctx, "settings", { quiet: { enabled: false } }, { def: h.def });
     await tick(ctx, { now: sh("2026-10-09T16:30"), def: h.def, deps });
     assert.equal(calls.length, 1);
     assert.equal((calls[0]!.body.text as { content: string }).content, "【同一条】\nx");
     await tick(ctx, { now: sh("2026-10-10T16:00"), def: h.def, deps });
     assert.equal(calls.length, 1, "不到 24 小时,同一条不再推");
-    assert.match(jobState(ctx, h).note, /24 小时内推过/);
+    assert.match((await jobState(ctx, h)).note, /24 小时内推过/);
     await notifyAction(ctx, "jobs/run", { id: "digest" }, { def: h.def, deps, now: sh("2026-10-10T16:05") });
     assert.equal(calls.length, 2, "手动运行是用户要看,照推");
-    assert.equal(jobState(ctx, h).last_day, "2026-10-10", "手动运行不改「今天已跑」的记录");
+    assert.equal((await jobState(ctx, h)).last_day, "2026-10-10", "手动运行不改「今天已跑」的记录");
   } finally { clean(ctx); }
 });
 
@@ -318,15 +319,15 @@ test("企业微信不收签名密钥;记着「运行中」却没在跑的任务�
     const h = harness();
     await assert.rejects(notifyAction(ctx, "webhooks/add", { kind: "wecom", url: WECOM, secret: "SECsupersecret999" }, { def: h.def }), /没有签名密钥/);
     await notifyAction(ctx, "webhooks/add", { kind: "wecom", url: WECOM, secret: "" }, { def: h.def });
-    assert.equal(notifyOverview(ctx, { def: h.def }).settings.webhooks[0]!.signed, false);
+    assert.equal((await notifyOverview(ctx, { def: h.def })).settings.webhooks[0]!.signed, false);
     // 老版本存下的企业微信密钥:页面也不能显示成「已签名」
     const sp = path.join(ctx.dataRoot, "notify", "settings.json");
     const saved = JSON.parse(fs.readFileSync(sp, "utf8")) as { webhooks: Record<string, unknown>[] };
     saved.webhooks[0]!.secret = "SEColdsecret0001";
     fs.writeFileSync(sp, JSON.stringify(saved));
-    assert.equal(notifyOverview(ctx, { def: h.def }).settings.webhooks[0]!.signed, false);
+    assert.equal((await notifyOverview(ctx, { def: h.def })).settings.webhooks[0]!.signed, false);
     fs.writeFileSync(path.join(ctx.dataRoot, "notify", "state.json"), JSON.stringify({ version: 1, jobs: { digest: { status: "running", note: "正在运行" } }, sent: {}, pushed: {} }));
-    const j = jobState(ctx, h);
+    const j = (await jobState(ctx, h));
     assert.deepEqual([j.status, j.running], ["failed", false]);
     assert.match(j.note, /没有正常结束/);
   } finally { clean(ctx); }
@@ -385,14 +386,14 @@ test("收件箱:标已读、清空、最多留 300 条", async () => {
     h.setRun(async () => ({ messages: Array.from({ length: 160 }, () => ({ title: `m${k}`, lines: [], dedupeKey: `k${k++}` })) }));
     await tick(ctx, { now: sh("2026-10-08T15:40"), def: h.def });
     await tick(ctx, { now: sh("2026-10-09T15:40"), def: h.def });
-    assert.equal(inbox(ctx).total, 300);
-    const first = inbox(ctx).items[0]!.id;
+    assert.equal((await inbox(ctx)).total, 300);
+    const first = (await inbox(ctx)).items[0]!.id;
     await notifyAction(ctx, "inbox/read", { ids: [first] }, { def: h.def });
-    assert.equal(inbox(ctx).unread, 299);
+    assert.equal((await inbox(ctx)).unread, 299);
     await notifyAction(ctx, "inbox/read", { all: true }, { def: h.def });
-    assert.equal(inbox(ctx).unread, 0);
+    assert.equal((await inbox(ctx)).unread, 0);
     await notifyAction(ctx, "inbox/clear", {}, { def: h.def });
-    assert.equal(inbox(ctx).total, 0);
+    assert.equal((await inbox(ctx)).total, 0);
   } finally { clean(ctx); }
 });
 
@@ -416,7 +417,7 @@ test("🔴 notify 目录或文件是符号链接 → 读写一律拒绝,数据�
     fs.writeFileSync(victim, "外部文件\n");
     fs.symlinkSync(outside, path.join(ctx.dataRoot, "notify"), "dir");
     await assert.rejects(notifyAction(ctx, "settings", { system: true }, { def: null }), (e: unknown) => e instanceof ServiceError && e.code === "notify_path_symlink");
-    assert.throws(() => notifyOverview(ctx, { def: null }), (e: unknown) => e instanceof ServiceError && e.code === "notify_path_symlink");
+    await assert.rejects(notifyOverview(ctx, { def: null }), (e: unknown) => e instanceof ServiceError && e.code === "notify_path_symlink");
     assert.equal(fs.readFileSync(victim, "utf8"), "外部文件\n");
     assert.deepEqual(fs.readdirSync(outside), ["settings.json"], "外部目录里不能多出临时文件");
 
@@ -436,11 +437,11 @@ test("🔴 设置 / 收件箱文件坏了 → 明确报错,写操作不能拿默
     const settings = path.join(dir, "settings.json");
     const broken = '{"version":1,"webhooks":[{"id":"a","kind":"feishu","url":"' + FEISHU + '"';   // 截断
     fs.writeFileSync(settings, broken);
-    assert.throws(() => notifyOverview(ctx, { def: null }), (e: unknown) => e instanceof ServiceError && e.code === "notify_file_corrupt");
+    await assert.rejects(notifyOverview(ctx, { def: null }), (e: unknown) => e instanceof ServiceError && e.code === "notify_file_corrupt");
     await assert.rejects(notifyAction(ctx, "settings", { system: true }, { def: null }), (e: unknown) => e instanceof ServiceError && e.code === "notify_file_corrupt");
     assert.equal(fs.readFileSync(settings, "utf8"), broken, "原文件被覆盖了");
     fs.writeFileSync(settings, "[1,2]");
-    assert.throws(() => notifyOverview(ctx, { def: null }), (e: unknown) => e instanceof ServiceError && e.code === "notify_file_corrupt", "结构不对也不能当默认值");
+    await assert.rejects(notifyOverview(ctx, { def: null }), (e: unknown) => e instanceof ServiceError && e.code === "notify_file_corrupt", "结构不对也不能当默认值");
     fs.rmSync(settings);
 
     const inboxFile = path.join(dir, "inbox.json");
@@ -448,7 +449,7 @@ test("🔴 设置 / 收件箱文件坏了 → 明确报错,写操作不能拿默
     await assert.rejects(notifyAction(ctx, "inbox/read", { all: true }, { def: null }), (e: unknown) => e instanceof ServiceError && e.code === "notify_file_corrupt");
     assert.equal(fs.readFileSync(inboxFile, "utf8"), '{"version":1,"items":[{"id":"x"');
     fs.rmSync(inboxFile);
-    assert.equal(inbox(ctx).total, 0, "文件不存在才是空收件箱");
+    assert.equal((await inbox(ctx)).total, 0, "文件不存在才是空收件箱");
   } finally { clean(ctx); }
 });
 
@@ -467,7 +468,7 @@ test("🔴 JSON 能解析、里面某一条坏了:同样报损坏,改开关 / �
     ]) {
       const text = JSON.stringify(body);
       fs.writeFileSync(settings, text);
-      assert.throws(() => notifyOverview(ctx, { def: null }), isCorrupt, text);
+      await assert.rejects(notifyOverview(ctx, { def: null }), isCorrupt, text);
       await assert.rejects(notifyAction(ctx, "settings", { system: true }, { def: null }), isCorrupt, text);
       assert.equal(fs.readFileSync(settings, "utf8"), text, "原字节保留");
     }
@@ -560,7 +561,7 @@ test("🔴 队列跑过午夜就停:周五的开市判定不带到周六,剩下�
     assert.deepEqual(ran, [{ id: "first", day: "2026-10-09" }], "第二个任务没在周六按周五的判定跑");
     assert.equal(r.ran[1]?.status, "deferred");
     assert.match(r.ran[1]?.note ?? "", /2026-10-10/);
-    const st = notifyOverview(ctx, { def }).jobs.find((x) => x.id === "second")!;
+    const st = (await notifyOverview(ctx, { def })).jobs.find((x) => x.id === "second")!;
     assert.notEqual(st.last_day, "2026-10-10", "周六不能被记成已运行");
     // 周六到点那一拍按周六重新查门:休市 → 两个任务都记为今天不运行,一个都不跑
     h.setGate({ status: "closed", reason: "周末休市" });
@@ -580,4 +581,24 @@ test("🔴 队列跑过午夜就停:周五的开市判定不带到周六,剩下�
   } finally {
     clean(ctx);
   }
+});
+
+test("换一个存储:设置、状态、收件箱都走它,原数据目录下不落这三份文件", async () => {
+  const ctx = tmpCtx();
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), "vra-notify-store-"));
+  setUserStoreBackend((root) => (root === ctx.dataRoot ? userStore(other) : null));
+  try {
+    const h = harness();
+    await notifyAction(ctx, "webhooks/add", { kind: "wecom", url: WECOM }, { def: h.def });
+    await notifyAction(ctx, "settings", { cooldown_min: 5 }, { def: h.def });
+    await tick(ctx, { now: sh("2026-10-08T15:40"), def: h.def });
+    assert.equal((await jobState(ctx, h)).status, "ok");
+    assert.equal((await inbox(ctx)).unread, 1);
+    await notifyAction(ctx, "inbox/read", { all: true }, { def: h.def });
+    const ov = await notifyOverview(ctx, { def: h.def });
+    assert.deepEqual([ov.inbox.unread, ov.settings.cooldown_min, ov.settings.webhooks.length], [0, 5, 1]);
+    const local = fs.existsSync(path.join(ctx.dataRoot, "notify")) ? fs.readdirSync(path.join(ctx.dataRoot, "notify")) : [];
+    assert.deepEqual(local.filter((n) => /^(settings|state|inbox)\.json$/.test(n)), []);
+    assert.deepEqual(fs.readdirSync(path.join(other, "notify")).filter((n) => n.endsWith(".json")).sort(), ["inbox.json", "settings.json", "state.json"]);
+  } finally { setUserStoreBackend(null); clean(ctx); fs.rmSync(other, { recursive: true, force: true }); }
 });

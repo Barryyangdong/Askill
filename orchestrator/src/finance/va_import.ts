@@ -889,7 +889,7 @@ const KIND_LABELS: Record<string, string> = {
 };
 
 async function backup(ctx: ServiceContext, now: Date, kinds: readonly string[], snapshots: number): Promise<string> {
-  const dir = backupDir(ctx, now, VA_IMPORT_BACKUP_PREFIX);
+  const dir = await backupDir(ctx, now, VA_IMPORT_BACKUP_PREFIX);
   fs.mkdirSync(dir, { recursive: true });
   // 台账在数据库里:按旧版文件格式导出导入前的内容。没有记录的种类也导出一份空的 ——
   // 恢复时复制回去就是「这种台账回到空」,与导入前一致

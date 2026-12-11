@@ -5,10 +5,9 @@
  * getReport 三个端口，并把六阶段运行状态投影为统一 TaskEvent。
  */
 import { randomUUID } from "node:crypto";
-import fs from "node:fs";
 
-import { atomicWrite, readJsonIfExists, restrictPrivateFile } from "../fsutil.ts";
-import { getReport, researchStatus, safePath, startResearch, ServiceError, type RunStatus, type ServiceContext,
+import { declareDocKind, userStore } from "../user_store.ts";
+import { getReport, researchStatus, startResearch, ServiceError, type RunStatus, type ServiceContext,
   type StartResult } from "../service.ts";
 import { isTrustedRouteDecision, type ExecutionEngine, type ExecutionResumeRef, type RouteDecision,
   type AgentEngineFamily, type TaskEvent } from "../task_router.ts";
@@ -22,7 +21,7 @@ export interface DeepResearchTarget {
 }
 
 export interface DeepTargetResolver {
-  resolveDeepTarget(route: RouteDecision): DeepResearchTarget;
+  resolveDeepTarget(route: RouteDecision): Promise<DeepResearchTarget>;
 }
 
 export interface DeepResearchBackend {
@@ -71,9 +70,12 @@ const REPORT_ID_RE = /^[0-9a-f]{32}$/;
 // 设硬上限而不是永久 queued，避免配置/宪法错误发生在 prepareRunDir 前时前端无限轮询。
 const STARTUP_GRACE_MS = 60_000;
 
-function bindingPath(ctx: Pick<ServiceContext, "dataRoot">, runId: string): string {
+/** task-runs/<runId>.json:任务和研究运行的绑定 */
+declareDocKind("task-run", { dir: "task-runs" });
+
+function bindingId(runId: string): string {
   if (!RUN_ID_RE.test(runId)) throw new DeepExecutionError("resume_not_found", "Deep 运行编号无效");
-  return safePath(ctx, "task-runs", `${runId}.json`);
+  return runId;
 }
 
 function validBinding(value: unknown, runId: string): value is DeepRunBinding {
@@ -88,16 +90,16 @@ function validBinding(value: unknown, runId: string): value is DeepRunBinding {
     typeof item.created_at === "string" && Number.isFinite(Date.parse(item.created_at));
 }
 
-function readBinding(ctx: Pick<ServiceContext, "dataRoot">, runId: string): DeepRunBinding {
-  const value = readJsonIfExists<unknown>(bindingPath(ctx, runId));
+async function readBinding(ctx: Pick<ServiceContext, "dataRoot">, runId: string): Promise<DeepRunBinding> {
+  const body = (await userStore(ctx.dataRoot).docs.get("task-run", bindingId(runId)))?.body;
+  let value: unknown = null;
+  try { value = body === undefined ? null : JSON.parse(body); } catch { value = null; }
   if (!validBinding(value, runId)) throw new DeepExecutionError("resume_not_found", "找不到可恢复的 Deep 任务绑定");
   return value;
 }
 
-function saveBinding(ctx: Pick<ServiceContext, "dataRoot">, binding: DeepRunBinding): void {
-  const file = bindingPath(ctx, binding.run_id);
-  atomicWrite(file, JSON.stringify(binding, null, 2) + "\n");
-  restrictPrivateFile(file);
+async function saveBinding(ctx: Pick<ServiceContext, "dataRoot">, binding: DeepRunBinding): Promise<void> {
+  await userStore(ctx.dataRoot).docs.put("task-run", bindingId(binding.run_id), JSON.stringify(binding, null, 2) + "\n");
 }
 
 function event(runId: string, taskId: string, sequence: number, type: TaskEvent["type"],
@@ -149,19 +151,19 @@ export class DeepResearchEngine implements ExecutionEngine {
         throw new DeepExecutionError("invalid_route", "Deep 执行器只接受已路由并绑定真实 Agent 家族的任务");
       }
       if (signal?.aborted) throw new DeepExecutionError("deep_start_failed", "Deep 任务已取消，未启动长流程");
-      const target = this.#resolveTarget(route);
+      const target = await this.#resolveTarget(route);
       const binding: DeepRunBinding = {
         schema_version: 1, run_id: runId, task_id: route.task.id,
         route_fingerprint: route.routeFingerprint, symbol: target.symbol, market: target.market,
         report_ids: [...target.reportIds], created_at: this.#now().toISOString(),
       };
-      saveBinding(this.#ctx, binding);
+      await saveBinding(this.#ctx, binding);
       try {
         await this.#backend.start({ symbol: target.symbol, market: target.market, endpoints: "full", knowledge: "on",
           run_id: runId }, { taskObjective: route.task.objective, reportIds: target.reportIds,
           reportRevisions: target.reportRevisions, ...(this.#runtimeLlm ? { runtimeLlm: this.#runtimeLlm } : {}) });
       } catch (error) {
-        try { fs.unlinkSync(bindingPath(this.#ctx, runId)); } catch { /* 启动失败清理尽力而为；原错误优先 */ }
+        try { await userStore(this.#ctx.dataRoot).docs.remove("task-run", runId); } catch { /* 启动失败清理尽力而为；原错误优先 */ }
         throw error;
       }
       yield event(runId, route.task.id, ++sequence, "started", {
@@ -178,7 +180,7 @@ export class DeepResearchEngine implements ExecutionEngine {
 
   async *resume(run: ExecutionResumeRef, signal?: AbortSignal): AsyncIterable<TaskEvent> {
     if (signal?.aborted) throw new DeepExecutionError("deep_start_failed", "Deep 状态读取已取消");
-    const binding = readBinding(this.#ctx, run.runId);
+    const binding = await readBinding(this.#ctx, run.runId);
     if (run.routeFingerprint !== binding.route_fingerprint) {
       throw new DeepExecutionError("resume_mismatch", "恢复指纹与 Deep 运行创建时不一致");
     }

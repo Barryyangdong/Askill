@@ -19,6 +19,7 @@
  * 分段跑、核对、存台账这套(launchRun 起)AI 周报(./weekly_review.ts)也用:两边只在资料包和各段提示词上不同。
  */
 import crypto from "node:crypto";
+import path from "node:path";
 import { auditNumbers } from "../../arithmetic.ts";
 import { ChatError } from "../../chat.ts";
 import type { LedgerRecord } from "../../ledger.ts";
@@ -37,8 +38,10 @@ import { DIRECTIONS, DIRECTION_LABELS, VERIFY_METRICS, type Direction } from "./
 export const LEDGER_KIND = "shortline_review";
 /** 一段资料包的上限:太长会把角色指令挤掉;超了截断并在缺口里说 */
 export const MAX_DOSSIER = 20000;
-/** 同时在跑的复盘上限(每段一次 AI 调用,跑满一次要几分钟) */
+/** 每个使用者(数据目录)同时在跑的复盘和周报上限(每段一次 AI 调用,跑满一次要几分钟) */
 const MAX_RUNNING = 2;
+/** 全站所有使用者合计同时在跑的上限 */
+const MAX_RUNNING_TOTAL = 6;
 /** 跑完的复盘在内存里留多久(页面靠它拿到最后的结果和报错;存下来的版本在台账里) */
 const KEEP_FINISHED_MS = 30 * 60 * 1000;
 const MAX_NOTE = 300;
@@ -455,6 +458,8 @@ export interface ReviewRun {
   saved_id: string | null; save_error: string | null;
 }
 export interface Session extends Omit<ReviewRun, "outcome"> {
+  /** 发起者的数据目录:查、停、名额都只在同一个数据目录里算 */
+  scope: string;
   spec: RunSpec;
   /** 写这份稿的大脑(runtimeBrainLabel);测试注入的 turn 没有 */
   model?: string;
@@ -487,7 +492,8 @@ export interface RunSpec {
 
 const sessions = new Map<string, Session>();
 /** 过了 ensureCapacity、还在取资料的开工请求(见 ensureCapacity) */
-const starting = new Map<symbol, { kind: string; group: string }>();
+const starting = new Map<symbol, { scope: string; kind: string; group: string }>();
+const scopeOf = (ctx: Pick<ServiceContext, "dataRoot">): string => path.resolve(ctx.dataRoot);
 
 function sweep(now = Date.now()): void {
   for (const [k, s] of sessions) if (s.finishedAt !== null && now - s.finishedAt > KEEP_FINISHED_MS) sessions.delete(k);
@@ -655,18 +661,22 @@ async function runAll(ctx: ServiceContext, s: Session, turn: TurnFn, now: () => 
 }
 
 /**
- * 开工前的检查:同一组(同一天 / 同一周)不能同时写两份;日复盘和周报合起来最多同时跑 MAX_RUNNING 份。
+ * 开工前的检查(同一个数据目录里):同一组(同一天 / 同一周)不能同时写两份;日复盘和周报合起来最多同时跑 MAX_RUNNING 份;
+ * 全站合计最多 MAX_RUNNING_TOTAL 份。
  * `label` 是报错里说的那一组(「2026-10-09 的复盘」「2026-10-05 起这一周的周报」)。
  * 过了检查就先占一个名额(还在取资料、没进 sessions 的也算),返回释放函数:调用方在 launchRun 之后或失败时释放。
  * 🔴 不先占的话,两次几乎同时点开工会都通过检查(取资料要几秒),同一天写出两份、或超过上限。
  */
-export function ensureCapacity(kind: string, group: string, label: string): () => void {
+export function ensureCapacity(ctx: Pick<ServiceContext, "dataRoot">, kind: string, group: string, label: string): () => void {
   sweep();
-  const busy = [...[...sessions.values()].filter((s) => !s.done).map((s) => s.spec), ...starting.values()];
-  if (busy.some((s) => s.kind === kind && s.group === group)) throw new ServiceError("review_busy", `${label}正在写,等它写完或先停掉`);
-  if (busy.length >= MAX_RUNNING) throw new ServiceError("capacity_full", `同时在写的 AI 复盘和周报合计最多 ${MAX_RUNNING} 份,等前面的写完`);
+  const scope = scopeOf(ctx);
+  const all = [...[...sessions.values()].filter((s) => !s.done).map((s) => ({ scope: s.scope, kind: s.spec.kind, group: s.spec.group })), ...starting.values()];
+  const mine = all.filter((s) => s.scope === scope);
+  if (mine.some((s) => s.kind === kind && s.group === group)) throw new ServiceError("review_busy", `${label}正在写,等它写完或先停掉`);
+  if (mine.length >= MAX_RUNNING) throw new ServiceError("capacity_full", `同时在写的 AI 复盘和周报合计最多 ${MAX_RUNNING} 份,等前面的写完`);
+  if (all.length >= MAX_RUNNING_TOTAL) throw new ServiceError("capacity_full", "现在同时在写 AI 复盘和周报的人太多,稍后再试");
   const key = Symbol(label);
-  starting.set(key, { kind, group });
+  starting.set(key, { scope, kind, group });
   return () => { starting.delete(key); };
 }
 
@@ -680,7 +690,7 @@ export const aiName = (body: Record<string, unknown>) => typeof body.ai === "str
 export function launchRun(ctx: ServiceContext, spec: RunSpec, init: { date: string; settled: boolean | null; ai: string; model?: string; stages: StageState[]; gaps: string[]; dossiers: Map<string, Dossier> }, turn: TurnFn, now: Date): ReviewRun {
   let resolveFinished!: () => void;
   const s: Session = {
-    id: `r${now.getTime().toString(36)}${crypto.randomBytes(4).toString("hex")}`,
+    id: `r${now.getTime().toString(36)}${crypto.randomBytes(4).toString("hex")}`, scope: scopeOf(ctx),
     ...init, started_at: now.toISOString(), finished_at: null,
     conditions: [], conditions_note: "",
     done: false, saved_id: null, save_error: null,
@@ -706,7 +716,7 @@ export async function startReview(ctx: ServiceContext, body: Record<string, unkn
   if (!validDate(date)) throw new ServiceError("bad_request", "date 要写成 YYYY-MM-DD");
   const today = localClock(now, SCHEDULE_TZ).day;
   if (date > today) throw new ServiceError("bad_request", `${date} 还没到`);
-  const release = ensureCapacity(LEDGER_KIND, date, `${date} 的复盘`);
+  const release = ensureCapacity(ctx, LEDGER_KIND, date, `${date} 的复盘`);
   try {
     return await prepareReview(ctx, body, date, today, signal, now, turn);
   } finally {
@@ -744,22 +754,23 @@ async function prepareReview(ctx: ServiceContext, body: Record<string, unknown>,
   return launchRun(ctx, spec, { date, settled: emotion.settled, ai, ...(agent.brain ? { model: agent.brain } : {}), stages, gaps, dossiers }, agent.turn, now);
 }
 
-/** 停一次复盘 / 周报。只认这个台账种类的(日复盘页停不掉周报,反过来也一样) */
-export function cancelRun(id: string, kind: string, noun: string): ReviewRun {
+/** 停一次复盘 / 周报。只认同一个数据目录发起的、这个台账种类的(日复盘页停不掉周报,反过来也一样) */
+export function cancelRun(ctx: Pick<ServiceContext, "dataRoot">, id: string, kind: string, noun: string): ReviewRun {
   const s = sessions.get(id);
-  if (!s || s.spec.kind !== kind) throw new ServiceError("not_found", `没有这次${noun}(可能已经写完很久、被清掉了)`);
+  if (!s || s.scope !== scopeOf(ctx) || s.spec.kind !== kind) throw new ServiceError("not_found", `没有这次${noun}(可能已经写完很久、被清掉了)`);
   if (!s.done) s.abort.abort();
   return project(s);
 }
 
-export function cancelReview(id: string): ReviewRun {
-  return cancelRun(id, LEDGER_KIND, "复盘");
+export function cancelReview(ctx: Pick<ServiceContext, "dataRoot">, id: string): ReviewRun {
+  return cancelRun(ctx, id, LEDGER_KIND, "复盘");
 }
 
-/** 内存里某一组正在写 / 刚写完的(新的在前) */
-export function runsOf(kind: string, group: string): ReviewRun[] {
+/** 内存里这个数据目录某一组正在写 / 刚写完的(新的在前) */
+export function runsOf(ctx: Pick<ServiceContext, "dataRoot">, kind: string, group: string): ReviewRun[] {
   sweep();
-  return [...sessions.values()].filter((s) => s.spec.kind === kind && s.spec.group === group).sort((a, b) => b.started_at.localeCompare(a.started_at)).map(project);
+  const scope = scopeOf(ctx);
+  return [...sessions.values()].filter((s) => s.scope === scope && s.spec.kind === kind && s.spec.group === group).sort((a, b) => b.started_at.localeCompare(a.started_at)).map(project);
 }
 
 /** 测试用:等后台跑完 */
@@ -842,13 +853,13 @@ export async function shortlineReview(ctx: ServiceContext, query: Record<string,
     directions: DIRECTIONS.map((k) => ({ key: k, label: DIRECTION_LABELS[k] })),
     versions,
     dates: [...counts].map(([d, count]) => ({ date: d, count })).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30),
-    runs: runsOf(LEDGER_KIND, date),
+    runs: runsOf(ctx, LEDGER_KIND, date),
   };
 }
 
 export async function shortlineReviewAct(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal): Promise<ReviewRun> {
   if (body.action === "start") return startReview(ctx, body, signal);
-  if (body.action === "cancel") return cancelReview(String(body.id ?? ""));
+  if (body.action === "cancel") return cancelReview(ctx, String(body.id ?? ""));
   throw new ServiceError("bad_request", "只支持 action=start / cancel");
 }
 

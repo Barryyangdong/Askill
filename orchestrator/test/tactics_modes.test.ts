@@ -316,8 +316,8 @@ test("每个模式只留最近 20 次；对比上一次指向更早的那次完�
 
   await act(ctx, { action: "mode_delete", id: m.id });
   const deletedAt = Date.parse((await view(ctx)).trash.modes[0]!.deleted_at);
-  assert.deepEqual(sweepModeTrash(ctx, deletedAt + 30 * 86_400_000 - 1000), []);
-  assert.deepEqual(sweepModeTrash(ctx, deletedAt + 30 * 86_400_000), [m.id]);
+  assert.deepEqual(await sweepModeTrash(ctx, deletedAt + 30 * 86_400_000 - 1000), []);
+  assert.deepEqual(await sweepModeTrash(ctx, deletedAt + 30 * 86_400_000), [m.id]);
   assert.deepEqual([fs.existsSync(dir), fs.existsSync(bookPath), (await view(ctx)).trash.modes], [false, false, []]);
 
   const other = await newMode(ctx, (await newTactic(ctx)).id);
@@ -757,4 +757,43 @@ test("模式里的开仓判定、盘中风控、按持仓条件卖出原样交�
   await runOnce(ctx, m.id);
   assert.equal(timeout, tacticsLimits.minuteRunTimeoutMs);
   assert.deepEqual((calls.find((c) => c.action === "mode_run")!.mode as Record<string, unknown>).open_gate, extra.open_gate);
+}));
+
+test("换一个存储：战法库、回测报告、模式库、账本都进新存储，行为不变，原数据目录下不落数据文件", async () => withRoot(async (ctx, root) => {
+  const { setUserStoreBackend, userStore } = await import("../src/user_store.ts");
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), "askill-modes-store-"));
+  setUserStoreBackend((d) => (path.resolve(d) === path.resolve(root) ? userStore(other) : null));
+  try {
+    fakePython();
+    const t = await newTactic(ctx);
+    const tRun = (await act(ctx, { action: "run", tactic_id: t.id, settings: SETTINGS })) as { run_id: string };
+    await tacticsIdle();
+    assert.equal(((await act(ctx, { action: "run_get", run_id: tRun.run_id })) as { status: string }).status, "done");
+    const m = await newMode(ctx, t.id);
+    const run = await runOnce(ctx, m.id);
+    assert.equal(run.status, "done");
+    assert.equal(((await act(ctx, { action: "mode_run_samples", run_id: run.run_id })) as { total: number }).total, 2);
+    await act(ctx, { action: "mode_toggle", id: m.id, enabled: true, start: "2026-11-23", capital: 300000 });
+    await tacticModesIdle();
+    assert.equal((await bookOf(ctx, m.id)).as_of, "2026-12-03");
+    const v = await view(ctx);
+    assert.deepEqual([v.tactics.length, v.tactics[0]!.run_count, v.modes.length, v.modes[0]!.run_count], [1, 1, 1, 1]);
+    // 数据都在新存储里（默认实现的路径）
+    for (const rel of ["tactics/tactics.json", "tactics/modes.json", `tactics/books/${m.id}.json`, `tactics/runs/${t.id}/${tRun.run_id}.json`, `tactics/mode-runs/${m.id}/${run.run_id}.json`]) {
+      assert.ok(fs.existsSync(path.join(other, rel)), rel);
+    }
+    // 原数据目录下只剩「谁在跑」的锁文件，没有数据
+    const left: string[] = [];
+    const walk = (dir: string) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else left.push(path.relative(root, p)); } };
+    walk(root);
+    assert.deepEqual(left.filter((f) => !/\.owner$/.test(f)), []);
+    // 删除、彻底删除也作用在新存储上
+    await act(ctx, { action: "mode_delete", id: m.id });
+    await act(ctx, { action: "mode_purge", id: m.id });
+    assert.equal(fs.existsSync(path.join(other, "tactics", "books", `${m.id}.json`)), false);
+    assert.equal(fs.existsSync(path.join(other, "tactics", "mode-runs", m.id, `${run.run_id}.json`)), false);
+  } finally {
+    setUserStoreBackend(null);
+    fs.rmSync(other, { recursive: true, force: true });
+  }
 }));

@@ -25,7 +25,7 @@ test('201 条生产聚合提醒持久化完整集合，短链接可通过默认 
  let storedLink='';
  try {
   await notifyAction(ctx,'jobs/run',{id:'synthetic'},{def,deps:{system:async()=>{pushes++;},fetch:async()=>{pushes++;throw Error('must not push');}}});
-  const saved=notifyOverview(ctx,{def}).inbox.items[0]!;storedLink=saved.link!;
+  const saved=(await notifyOverview(ctx,{def})).inbox.items[0]!;storedLink=saved.link!;
   assert.ok(Buffer.byteLength(storedLink)<256);assert.equal(pushes,0);
   assert.equal(new URL(storedLink,'http://local').searchParams.get('message'),saved.id);
   assert.equal(new URL(storedLink,'http://local').pathname,'/observations');assert.equal(new URL(storedLink,'http://local').searchParams.get('due'),'1');

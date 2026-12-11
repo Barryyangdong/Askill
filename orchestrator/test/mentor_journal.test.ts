@@ -103,7 +103,7 @@ test("有档案的人物生成手记并落盘；再生成一次追加新版，�
   const saved = JSON.parse(fs.readFileSync(path.join(ctx.dataRoot, "mentor-journal", "tuixue", date + ".json"), "utf8"));
   assert.deepEqual(saved.map((v: { id: string }) => v.id), [first.entry.id, second.entry.id]);
 
-  const listed = listMentorJournal(ctx, "tuixue");
+  const listed = await listMentorJournal(ctx, "tuixue");
   assert.ok(listed.available);
   assert.equal(listed.days[0].versions, 2);
   assert.equal(listed.days[0].latest.id, second.entry.id);
@@ -119,7 +119,7 @@ test("同一人物同一截面的并发请求只生成一次", async t => {
   const [a, b] = await Promise.all([writeMentorJournal(ctx, "tuixue", { date, llm }, deps), writeMentorJournal(ctx, "tuixue", { date, llm }, deps)]);
   assert.equal(calls, 1);
   assert.equal(a.entry.id, b.entry.id);
-  assert.equal(listMentorJournal(ctx, "tuixue").days?.[0].versions, 1);
+  assert.equal((await listMentorJournal(ctx, "tuixue")).days?.[0].versions, 1);
 });
 
 test("前几个交易日的手记和预案带进提示词并要求对账；当天和更晚的不带", async t => {
@@ -189,13 +189,13 @@ test("盘中截面不带收盘定稿的天梯和题材轮动", async t => {
 
 test("没有人格档案的人物：读取返回 available:false，生成直接拒绝", async t => {
   const ctx = setup(t);
-  assert.deepEqual(listMentorJournal(ctx, "tgb-0"), { available: false });
+  assert.deepEqual(await listMentorJournal(ctx, "tgb-0"), { available: false });
   const never: typeof lightChatTurn = async () => assert.fail("没有档案时不应调用模型");
   await assert.rejects(writeMentorJournal(ctx, "tgb-0", { date: "2026-11-30", llm }, { run: never, now }), /没有人格档案/);
   const call = (method: string, parts: string[], fields: Record<string, unknown> = {}) =>
     mentorRoute(ctx, method, parts, async () => fields, { today: mentorToday, shortline: mentorShortline, coach: never });
   await assert.rejects(call("GET", ["tgb-0", "journal"]), /没有找到该人物资料包/);
-  assert.deepEqual(await call("GET", ["tuixue", "journal"]), { ...listMentorJournal(ctx, "tuixue") });
+  assert.deepEqual(await call("GET", ["tuixue", "journal"]), { ...(await listMentorJournal(ctx, "tuixue")) });
   await assert.rejects(call("POST", ["tgb-0", "journal"], { date: "2026-11-30", llm }), /没有找到该人物资料包/);
   const list = await call("GET", []) as { mentors: { id: string; persona?: boolean }[] };
   assert.equal(list.mentors.find(m => m.id === "tuixue")?.persona, true);
@@ -250,4 +250,20 @@ test("AI 那边明确报了原因（比如没授权）：照实告诉用户，�
   const other: JournalDeps = { ...deps, run: async () => { throw new Error("stderr 里的原始内容"); } };
   await assert.rejects(writeMentorJournal(ctx, "tuixue", { date, llm }, other),
     (e: Error & { code?: string }) => e.code === "mentor_journal_unavailable" && !/stderr/.test(e.message), "未受控的异常正文不外露");
+});
+
+test("换一个存储：手记各版本进新存储，读取一致，原数据目录下不落文件", async t => {
+  const { filesUnder, swapStore } = await import("./helpers/swap_store.ts");
+  const ctx = setup(t), date = "2026-11-30";
+  const other = swapStore(t, ctx.dataRoot);
+  const deps: JournalDeps = { run: answer(draft()), readFrames: frames([closeFrame(date)]), fetch: sources(date), series: series([]), now };
+  const first = await writeMentorJournal(ctx, "tuixue", { date, llm }, deps);
+  const second = await writeMentorJournal(ctx, "tuixue", { date, llm }, deps);
+  assert.equal(second.versions, 2);
+  const listed = await listMentorJournal(ctx, "tuixue");
+  assert.ok(listed.available);
+  assert.equal(listed.days[0].versions, 2);
+  const saved = JSON.parse(fs.readFileSync(path.join(other, "mentor-journal", "tuixue", date + ".json"), "utf8"));
+  assert.deepEqual(saved.map((v: { id: string }) => v.id), [first.entry.id, second.entry.id]);
+  assert.deepEqual(filesUnder(ctx.dataRoot).filter(f => f.startsWith("mentor-")), []);
 });

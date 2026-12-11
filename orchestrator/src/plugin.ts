@@ -504,11 +504,11 @@ export interface SavedCredential {
   /** 远程访问模式下拒绝在页面修改时给的提示 */
   readonly remoteLockedMessage: string;
   /** 页面看到的状态(来源、打码后的样子),不回传原文 */
-  readonly status: (dataRoot: string, env: NodeJS.ProcessEnv) => unknown;
+  readonly status: (dataRoot: string, env: NodeJS.ProcessEnv) => Promise<unknown>;
   /** 交给取数 / 工具子进程的值;没有或不合格 = null */
-  readonly value: (dataRoot: string, env: NodeJS.ProcessEnv) => string | null;
+  readonly value: (dataRoot: string, env: NodeJS.ProcessEnv) => Promise<string | null>;
   /** 保存;input 原样是请求体里的那个字段(可能不是文字),null 或空白 = 清除。返回新状态 */
-  readonly save: (dataRoot: string, input: unknown, env: NodeJS.ProcessEnv) => unknown;
+  readonly save: (dataRoot: string, input: unknown, env: NodeJS.ProcessEnv) => Promise<unknown>;
 }
 
 export interface PageBlockDef {

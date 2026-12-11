@@ -1,7 +1,7 @@
-import fs from "node:fs";
-import { readJson, sha256Text, writeJson } from "../fsutil.ts";
-import { withLock } from "../ledger.ts";
-import { safePath, ServiceError, type ServiceContext } from "../service.ts";
+import { sha256Text } from "../fsutil.ts";
+import { ServiceError, type ServiceContext } from "../service.ts";
+import { userStore } from "../user_store.ts";
+import { jsonText, readJsonDoc, updateJsonDoc } from "./mentor_store.ts";
 import { archivedIntradayFrames, type ViewCandidate, type ViewFrame } from "./mentor_view_frames.ts";
 import type { ViewEvidence } from "./mentor_view_evidence.ts";
 import type { MentorPlaybook } from "./mentor_playbook.ts";
@@ -24,21 +24,18 @@ type Watch = Pick<Viewpoint,"mentorId"|"mentorName"|"frameId"|"date"|"asOf"> &
   Pick<Direction,"theme"|"role"|"play"|"trigger"|"cancel"|"check"> & {id:string; viewId:string; directionId:string; checks?:Check[]};
 type Check={frameId:string;date:string;asOf:string;status:string;reason:string};
 
-function stored<T>(file:string):T[] { return fs.existsSync(file) ? readJson<T[]>(file) : []; }
-function versionsFile(ctx:ServiceContext, mentorId:string, date:string) {
-  return safePath(ctx,"mentor-viewpoints",mentorId,date+".json");
+/** 观点按天一份文档：种类 `mentor-viewpoint`，编号 `<人物>/<日期>` */
+const VIEWPOINT="mentor-viewpoint";
+const versionsKey=(mentorId:string, date:string)=>`${mentorId}/${date}`;
+export async function versions(ctx:ServiceContext, mentorId:string, date:string):Promise<Viewpoint[]> {
+  return await readJsonDoc<Viewpoint[]>(ctx,VIEWPOINT,versionsKey(mentorId,date)) ?? [];
 }
-export function versions(ctx:ServiceContext, mentorId:string, date:string) {
-  return stored<Viewpoint>(versionsFile(ctx,mentorId,date));
-}
-export function saveVersion(ctx:ServiceContext, v:Viewpoint) {
-  const file=versionsFile(ctx,v.mentorId,v.date);
-  return withLock(file,()=>{
-    const all=stored<Viewpoint>(file);
+export function saveVersion(ctx:ServiceContext, v:Viewpoint):Promise<Viewpoint> {
+  return updateJsonDoc<Viewpoint[],Viewpoint>(ctx,VIEWPOINT,versionsKey(v.mentorId,v.date),(cur)=>{
+    const all=cur ?? [];
     const existing=all.find(row=>row.id===v.id);
-    if (existing) return existing;
-    writeJson(file,[...all,v]);
-    return v;
+    if (existing) return {result:existing};
+    return {value:[...all,v],result:v};
   });
 }
 export function directionConditions(candidate: ViewCandidate, kind:ViewFrame["kind"], role:string) {
@@ -97,7 +94,16 @@ function evaluate(w:Watch, frame:ViewFrame, previous:ViewFrame|undefined) {
     reason:`同一固定组 ${c.denominator} 只中有 ${c.numerator} 只上涨；只核验群体条件，承接与成交另查。`};
 }
 
-const watchFile=(ctx:ServiceContext)=>safePath(ctx,"mentor-viewpoints","observations.json");
+/** 钉住的观察：文档 `mentor-viewpoints/observations.json` */
+const WATCH:[string,string]=["mentor-view-watch","observations"];
+const watchesOf=(body:string|null):Watch[]=>body===null ? [] : JSON.parse(body) as Watch[];
+/** 原子地改钉住的观察：`fn` 同步，返回新列表（不给 = 不改） */
+function updateWatches<R>(ctx:ServiceContext, fn:(all:Watch[])=>{value?:Watch[];result:R}):Promise<R> {
+  return userStore(ctx.dataRoot).docs.update(...WATCH,(cur)=>{
+    const {value,result}=fn(watchesOf(cur));
+    return {body:value===undefined?undefined:jsonText(value),result};
+  });
+}
 
 function checkWatch(w:Watch, frames:ViewFrame[], date:string, cutoff:number) {
   const checks=[...(w.checks ?? [])];
@@ -120,21 +126,19 @@ function checkWatch(w:Watch, frames:ViewFrame[], date:string, cutoff:number) {
 }
 
 /** Replay the selected person's intraday observations from the same archived evidence, without changing the ledger. */
-export function reviewIntradayWatches(ctx:ServiceContext, mentorId:string, date:string, asOf:string, archive=archivedIntradayFrames) {
+export async function reviewIntradayWatches(ctx:ServiceContext, mentorId:string, date:string, asOf:string, archive=archivedIntradayFrames) {
   const cutoff=Math.min(Date.parse(asOf),Date.now());
-  const watches=stored<Watch>(watchFile(ctx)).filter(w=>w.mentorId===mentorId && w.date===date
+  const watches=watchesOf((await userStore(ctx.dataRoot).docs.get(...WATCH))?.body ?? null).filter(w=>w.mentorId===mentorId && w.date===date
     && w.check.kind==="fixed-group" && Date.parse(w.asOf)<=cutoff);
   if (!watches.length) return [];
   const frames=archive(ctx,date,cutoff);
   return watches.map(w=>checkWatch(w,frames,date,cutoff).view).reverse();
 }
 
-export function visibleWatches(ctx:ServiceContext, frame:ViewFrame, frames:ViewFrame[], archive=archivedIntradayFrames) {
+export async function visibleWatches(ctx:ServiceContext, frame:ViewFrame, frames:ViewFrame[], archive=archivedIntradayFrames) {
   const cutoff=Date.parse(frame.asOf);
-  const file=watchFile(ctx);
-  if (!fs.existsSync(file)) return [];
-  return withLock(file,()=>{
-    const all=stored<Watch>(file);
+  if (!(await userStore(ctx.dataRoot).docs.get(...WATCH))) return [];
+  return updateWatches(ctx,(all)=>{
     let changed=false;
     const sourceDays=new Map<string,ViewFrame[]>();
     const result=all.filter(w=>w.date<=frame.date && Date.parse(w.asOf)<=cutoff).map(w=>{
@@ -147,29 +151,20 @@ export function visibleWatches(ctx:ServiceContext, frame:ViewFrame, frames:ViewF
       if (checks.length!==(w.checks?.length ?? 0)) {w.checks=checks;changed=true;}
       return view;
     });
-    if (changed) writeJson(file,all);
-    return result.reverse();
+    return {value:changed?all:undefined,result:result.reverse()};
   });
 }
 
-export function updateViewWatch(ctx:ServiceContext, mentorId:string, input:Record<string,unknown>) {
-  const file=watchFile(ctx);
-  if (input.action==="remove" && typeof input.watchId==="string") return withLock(file,()=>{
-    const all=stored<Watch>(file);
-    writeJson(file,all.filter(w=>w.id!==input.watchId));
-    return {ok:true};
-  });
+export async function updateViewWatch(ctx:ServiceContext, mentorId:string, input:Record<string,unknown>) {
+  if (input.action==="remove" && typeof input.watchId==="string") return updateWatches(ctx,(all)=>
+    ({value:all.filter(w=>w.id!==input.watchId),result:{ok:true}}));
   if (input.action!=="pin" || typeof input.date!=="string" || !/^\d{4}-\d\d-\d\d$/.test(input.date))
     throw new ServiceError("bad_request","请指定观察操作及原观点日期。");
-  const view=versions(ctx,mentorId,input.date).find(v=>v.id===input.viewId && v.frameId===input.frameId);
+  const view=(await versions(ctx,mentorId,input.date)).find(v=>v.id===input.viewId && v.frameId===input.frameId);
   const dir=view?.directions.find(d=>d.id===input.directionId);
   if (!view || !dir) throw new ServiceError("bad_request","没有找到所选观点版本或方向，请刷新。");
   const watch:Watch={id:sha256Text(view.id+"|"+dir.id).slice(0,32),viewId:view.id,
     directionId:dir.id,theme:dir.theme,role:dir.role,play:dir.play,trigger:dir.trigger,cancel:dir.cancel,check:dir.check,
     date:view.date,frameId:view.frameId,asOf:view.asOf,mentorId,mentorName:view.mentorName};
-  return withLock(file,()=>{
-    const all=stored<Watch>(file);
-    if (!all.some(w=>w.id===watch.id)) writeJson(file,[...all,watch]);
-    return {ok:true};
-  });
+  return updateWatches(ctx,(all)=>({value:all.some(w=>w.id===watch.id)?undefined:[...all,watch],result:{ok:true}}));
 }

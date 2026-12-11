@@ -2,18 +2,19 @@ import { caseActionLabel, caseDisclosureDay, packEvidenceAtClose } from "./mento
 import { promptRefsWithPrefix, renderPrompt } from "../prompt_catalog.ts";
 import { z } from "zod";
 import { matchingRuleCases, ruleDescription } from "./mentor_method_rules.ts";
-import { readJsonIfExists, sha256Text, writeJson } from "../fsutil.ts";
+import { sha256Text } from "../fsutil.ts";
 import { lightChatTurn } from "../light_chat.ts";
 import { gateNumbers } from "../number_gate.ts";
 import { reportCitations, reportCitationErrors } from "../report_library.ts";
-import { ServiceError, checkLlmShape, safePath, type ServiceContext } from "../service.ts";
+import { ServiceError, checkLlmShape, type ServiceContext } from "../service.ts";
 import type { MentorInsight } from "./mentor_insight.ts";
-import type { mentorMaterialEvidence } from "./mentor_materials.ts";
+import type { MaterialEvidence } from "./mentor_materials.ts";
+import { readJsonDocIfOk, updateJsonDoc } from "./mentor_store.ts";
 import { requestsArchiveDialogue, requestsArchiveImage, requestsMentorQuotation, retrieveMentorEvidence } from "./mentor_retrieval.ts";
 import type { MentorPack } from "./mentors.ts";
 
 type Evidence = MentorInsight["evidence"][number];
-type Material = ReturnType<typeof mentorMaterialEvidence>[number];
+type Material = MaterialEvidence;
 const marketTopics: Record<string, RegExp> = {"强势股反馈":/昨日.*涨停|强势股|接力梯队|连板|打板/, "量能":/成交额|成交量|资金/, "题材":/题材/, "市场广度":/市场广度|上涨家数|涨跌分布/};
 
 function materialOrigin(item: Material): Pick<Evidence,"origin"|"originalExcerpt"|"source"|"kind"> {
@@ -617,12 +618,13 @@ function runtimeKeys(llm: NonNullable<ReturnType<typeof checkLlmShape>>) {
   if (llm.provider === "cli-codebuddy" && !llm.baseURL && (!llm.model || llm.model === "codebuddy")) return workBuddyDefaults;
   return [sha256Text(JSON.stringify([llm.provider,llm.model || null,llm.baseURL || null]))];
 }
-function synthesisFile(ctx: ServiceContext, pack: MentorPack, date: string, basis: string) {
-  return safePath(ctx,"mentor-synthesis",pack.id,date,basis+".json");
+/** 深入研判的缓存：种类 `mentor-synthesis`，编号 `<人物>/<日期>/<依据>`，每次生成追加一条 */
+const SYNTHESIS = "mentor-synthesis";
+function synthesisKey(pack: MentorPack, date: string, basis: string) {
+  return `${pack.id}/${date}/${basis}`;
 }
 // The cached viewpoint is reproducible. Read failures must not hide the underlying market facts.
-function cachedViews(file: string): Stored[] {
-  const rows = readJsonIfExists<unknown>(file);
+function cachedViews(rows: unknown): Stored[] {
   if (!Array.isArray(rows)) return [];
   return rows.filter((row): row is Stored => {
     const reply = row?.reply;
@@ -636,28 +638,28 @@ function cachedViews(file: string): Stored[] {
       "citationId" in e && e.citationId === citationId(e.id));
   });
 }
-export function savedSynthesis(ctx: ServiceContext, pack: MentorPack, date: string, basis: string, input?: unknown) {
+export async function savedSynthesis(ctx: ServiceContext, pack: MentorPack, date: string, basis: string, input?: unknown) {
   const llm = checkLlmShape(input);
   const runtimes = llm && runtimeKeys(llm);
-  const file = synthesisFile(ctx,pack,date,basis);
-  return cachedViews(file).reverse().find(row=>!runtimes || runtimes.includes(row.runtime))?.reply;
+  return cachedViews(await readJsonDocIfOk<unknown>(ctx, SYNTHESIS, synthesisKey(pack,date,basis))).reverse().find(row=>!runtimes || runtimes.includes(row.runtime))?.reply;
 }
 const pending = new Map<string,Promise<Reply>>();
 export async function synthesizeMentor(ctx: ServiceContext, pack: MentorPack, view: MentorInsight, basis: string, input: Record<string,unknown>, run = lightChatTurn) : Promise<Reply> {
   const llm = checkLlmShape(input.llm);
   if (!llm) throw new ServiceError("bad_request","请先选择用于深入研判的模型。");
-  const file = synthesisFile(ctx,pack,view.date,basis);
+  const file = synthesisKey(pack,view.date,basis);
   const runtimes = runtimeKeys(llm);
   const runtime = runtimes[0]!;
-  const stored = cachedViews(file).reverse().find(s=>runtimes.includes(s.runtime));
+  const stored = cachedViews(await readJsonDocIfOk<unknown>(ctx, SYNTHESIS, file)).reverse().find(s=>runtimes.includes(s.runtime));
   if (stored) return stored.reply;
-  const key = file + runtime;
+  const key = JSON.stringify([ctx.dataRoot, file, runtime]);
   const active = pending.get(key);
   if (active) return active;
   const question = mentorSynthesisQuestion();
-  const work = askMentor(ctx,pack,view,{llm,question},run,true).then(reply=>{
+  const work = askMentor(ctx,pack,view,{llm,question},run,true).then(async reply=>{
     if (reply.mode === "ai") {
-      try { writeJson(file,[...cachedViews(file),{runtime,groundingVersion,promptRefs:MENTOR_PROMPT_REFS(),reply}]); }
+      // 读后追加是一次原子的改写：同时生成的两份不互相覆盖
+      try { await updateJsonDoc<unknown, null>(ctx, SYNTHESIS, file, (cur) => ({ value: [...cachedViews(cur),{runtime,groundingVersion,promptRefs:MENTOR_PROMPT_REFS(),reply}], result: null }), { lenient: true }); }
       catch { return {...reply,note:["note" in reply && typeof reply.note==="string" ? reply.note : "","本次观点已生成，本机缓存写入失败。"].filter(Boolean).join(" ")}; }
     }
     return reply;

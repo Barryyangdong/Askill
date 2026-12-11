@@ -2,21 +2,20 @@
  * SEC EDGAR 的联系方式(设置页选填)。
  *
  * SEC 要求每个访问者在 User-Agent 里写自己的「英文姓名 邮箱」,不写一律 403;产品不能替用户编一个,也不冒充浏览器。
- * 所以由用户自己填:只存在数据根的 sec-contact.json(权限 0600),只交给声明了 VRA_SEC_CONTACT 的端点 / 工具的
+ * 所以由用户自己填:经用户数据存储存成不外传的文档(默认实现是数据根的 sec-contact.json,权限 0600),只交给声明了 VRA_SEC_CONTACT 的端点 / 工具的
  * 取数子进程,由取数层放进发往 SEC 的请求头 —— 不进日志、错误信息,也不发给别处。
  *
  * 环境变量 VRA_SEC_CONTACT 设了就以它为准(部署者的配置),页面不能改。
- * 每次取数现读这个小文件:设置页保存后,已经开着的后台、MCP 进程不用重启就能用上。
+ * 每次取数现读这一份:设置页保存后,已经开着的后台、MCP 进程不用重启就能用上。
  */
-import fs from "node:fs";
-import path from "node:path";
-import { randomBytes } from "node:crypto";
-import { restrictPrivateFile } from "../fsutil.ts";
 import type { SavedCredential } from "../plugin.ts";
 import { CredentialError } from "../saved_credentials.ts";
+import { declareDocKind, userStore } from "../user_store.ts";
 
 export const SEC_CONTACT_VAR = "VRA_SEC_CONTACT";
 export const SEC_CONTACT_FILE = "sec-contact.json";
+const KIND = "sec-contact";
+declareDocKind(KIND, { dir: ".", sealed: true, maxBytes: 4096 });
 const MAX_CONTACT = 200;
 /** 姓名 + 空格 + 邮箱,邮箱在最后(SEC 示例的顺序);邮箱域名至少两段 */
 const CONTACT_RE = /^([^@]+?) ([^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+)$/;
@@ -57,9 +56,11 @@ const validContact = (v: string): string | null => { try { return normalizeSecCo
 const envContact = (env: NodeJS.ProcessEnv) => String(env[SEC_CONTACT_VAR] ?? "").trim();
 
 /** 设置页保存的联系方式。文件没有、读不懂或内容不合格一律当没填:坏文件不能拖垮取数。 */
-export function readSavedSecContact(dataRoot: string): string | null {
+export async function readSavedSecContact(dataRoot: string): Promise<string | null> {
   try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(path.join(dataRoot, SEC_CONTACT_FILE), "utf8"));
+    const doc = await userStore(dataRoot).docs.get(KIND, KIND);
+    if (!doc) return null;
+    const parsed: unknown = JSON.parse(doc.body);
     const v = parsed && typeof parsed === "object" ? (parsed as { contact?: unknown }).contact : undefined;
     return typeof v === "string" ? validContact(v) : null;
   } catch {
@@ -72,7 +73,7 @@ export function readSavedSecContact(dataRoot: string): string | null {
  * 🔴 环境变量也按同一口径整理、校验:夹着换行的值会被请求库拒绝,而它的报错里带着整串原值。
  *    环境变量设了但格式不对 = 当没填(不退回设置页存的那份:设了环境变量页面就锁住,用户看到的是「格式不对」)。
  */
-export function secContactValue(dataRoot: string, env: NodeJS.ProcessEnv = process.env): string | null {
+export async function secContactValue(dataRoot: string, env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
   const e = envContact(env);
   return e ? validContact(e) : readSavedSecContact(dataRoot);
 }
@@ -86,36 +87,31 @@ export function maskSecContact(v: string): string {
   return `${name} ${m[2].slice(0, 1)}***${m[2].slice(at)}`;
 }
 
-export function secContactStatus(dataRoot: string, env: NodeJS.ProcessEnv = process.env): SecContactStatus {
+export async function secContactStatus(dataRoot: string, env: NodeJS.ProcessEnv = process.env): Promise<SecContactStatus> {
   const e = envContact(env);
   if (e) {
     const v = validContact(e);
     return { source: "env", masked: maskSecContact(v ?? e.replace(/\s+/g, " ")), valid: v !== null };
   }
-  const saved = readSavedSecContact(dataRoot);
+  const saved = await readSavedSecContact(dataRoot);
   return saved ? { source: "saved", masked: maskSecContact(saved), valid: true } : { source: "none", masked: null, valid: false };
 }
 
 /**
- * 设置页保存 / 清除(input 为 null 或空白 = 清除,回到东财)。
- * 先写同目录临时文件(创建时就是 0600)再改名:不会留下写了一半的文件,也没有一段时间是别人可读的。
+ * 设置页保存 / 清除(input 为 null 或空白 = 清除,回到东财)。单值,最后一次写为准;
+ * 存储负责整份替换(不留写了一半的内容)和不外传内容的权限收紧。
  */
-export function saveSecContact(dataRoot: string, input: string | null, env: NodeJS.ProcessEnv = process.env): SecContactStatus {
+export async function saveSecContact(dataRoot: string, input: string | null, env: NodeJS.ProcessEnv = process.env): Promise<SecContactStatus> {
   if (envContact(env)) {
     throw new SecContactError("sec_contact_env_locked", "SEC 联系方式已由环境变量 VRA_SEC_CONTACT 指定；要改请改这个变量");
   }
-  const file = path.join(dataRoot, SEC_CONTACT_FILE);
+  const docs = userStore(dataRoot).docs;
   if (input === null || !String(input).trim()) {
-    fs.rmSync(file, { force: true });
+    await docs.remove(KIND, KIND);
     return secContactStatus(dataRoot, env);
   }
   const contact = normalizeSecContact(input);
-  fs.mkdirSync(dataRoot, { recursive: true });
-  const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify({ contact, saved_at: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  // Windows 上 mode 不起作用:用和 api.token 同一套办法收紧成只有自己可读
-  try { restrictPrivateFile(tmp); fs.renameSync(tmp, file); }
-  catch (error) { fs.rmSync(tmp, { force: true }); throw error; }
+  await docs.put(KIND, KIND, `${JSON.stringify({ contact, saved_at: new Date().toISOString() }, null, 2)}\n`);
   return secContactStatus(dataRoot, env);
 }
 
@@ -130,7 +126,7 @@ export const SEC_CONTACT_CREDENTIAL: SavedCredential = {
   remoteLockedMessage: "远程访问模式下不能在页面里修改 SEC 联系方式：请部署者用环境变量 VRA_SEC_CONTACT 设置后重启",
   status: (dataRoot, env) => secContactStatus(dataRoot, env),
   value: (dataRoot, env) => secContactValue(dataRoot, env),
-  save: (dataRoot, input, env) => {
+  save: async (dataRoot, input, env) => {
     if (input !== null && typeof input !== "string") throw new SecContactError("bad_sec_contact", "联系方式必须是文字");
     return saveSecContact(dataRoot, input, env);
   },

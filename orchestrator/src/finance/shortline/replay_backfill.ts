@@ -49,7 +49,7 @@ export interface BackfillInput {
   persist: ReadonlyMap<string, number>; builtAt: string;
 }
 /** 纯计算：把分钟序列和首封时间拼成逐分钟的帧 */
-export function rebuildFrames(inp: BackfillInput, cfg: ReturnType<typeof watchConfig>): ReplayFrame[] {
+export function rebuildFrames(inp: BackfillInput, cfg: Awaited<ReturnType<typeof watchConfig>>): ReplayFrame[] {
   const sealed = inp.stocks.flatMap((s) => { const hm = sealHm(s.first_seal); return hm ? [{ ...s, hm }] : []; });
   const symSet = new Map(inp.themes.map((t) => [t.code, new Set(t.members.map((m) => m.slice(2)))]));
   const approx = ["题材涨跌幅是腾讯板块指数的分时，不是成分股加权", "涨停家数按收盘涨停池的首封时间累计，盘中炸板、收盘没封住的票不在内", "涨跌分布、综合排名、开仓读数没有逐分钟数据"];
@@ -106,7 +106,7 @@ async function seriesFor(ctx: ServiceContext, codes: string[], parts: string[], 
 export async function replayBackfill(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, deps: BackfillDeps = {}): Promise<BackfillResult> {
   if (body.action !== "backfill") throw new ServiceError("bad_request", "action 只能是 backfill");
   const fetch: Fetch = deps.fetch ?? fetchEndpoint;
-  const cfg = watchConfig(ctx);
+  const cfg = await watchConfig(ctx);
   const notes: string[] = [];
   // 指数分时说了算：它是哪天的，就回填哪天
   const idx = await seriesFor(ctx, INDICES.map((i) => i.symbol).filter((s) => !s.startsWith("bj")), ["minute"], fetch, signal);

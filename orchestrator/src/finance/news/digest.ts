@@ -5,20 +5,18 @@
  *   - 每条要点至少引用一条;引用的编号必须在本次资料包里
  *   - 要点里的数字必须原样出现在它引用的快讯里(不许自己算、估、编)
  *   - 不许出现买卖 / 仓位 / 目标价 / 推荐类说法
- * 每次生成存成新版本(<dataRoot>/news/digest-<day>.json),不覆盖旧的。
+ * 每次生成存成新版本(用户数据的 `news-digest` 文档,一天一份,默认在 <dataRoot>/news/digest-<day>.json),不覆盖旧的。
  * 资料包只有公开快讯和程序打的标签,不含自选、持仓。
  */
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 import { agentTurnFor, ServiceError, type ServiceContext } from "../../service.ts";
 import { renderPromptWithRef } from "../../prompt_catalog.ts";
 import { clockOf } from "../shortline/intraday.ts";
-import { writePrivateJson } from "../shortline/monitor_state.ts";
 import { decorate, dictOf, marketOf, readArchive, type DeskItem } from "./desk.ts";
 import { prevWeekday } from "./review.ts";
 import type { DigestBullet, DigestVersion, DigestWindow } from "../contract/news.ts";
 import { dateFormat } from "../../intl_cache.ts";
+import { declareDocKind, userStore } from "../../user_store.ts";
 
 export const DIGEST_WINDOWS: Record<DigestWindow, { label: string }> = {
   pre: { label: "盘前（上一交易日收盘到今天开盘）" },
@@ -80,17 +78,22 @@ export function verifyDigest(text: string, pack: PackLine[]): { bullets: DigestB
   return { bullets, errors };
 }
 
-const digestFile = (ctx: Pick<ServiceContext, "dataRoot">, day: string) => path.join(ctx.dataRoot, "news", `digest-${day}.json`);
-export function readDigests(ctx: Pick<ServiceContext, "dataRoot">, day: string): DigestVersion[] {
-  try { const v = JSON.parse(fs.readFileSync(digestFile(ctx, day), "utf8")) as { versions?: DigestVersion[] }; return Array.isArray(v.versions) ? v.versions : []; }
-  catch { return []; }
+/** 一天一份 `{versions:[…]}`,编号 `digest-<日期>`,每天留最近 50 个版本 */
+declareDocKind("news-digest", { dir: "news" });
+const DIGEST_KEEP = 50;
+const versionsOf = (text: string | null | undefined): DigestVersion[] => {
+  if (!text) return [];
+  try { const v = JSON.parse(text) as { versions?: DigestVersion[] }; return Array.isArray(v.versions) ? v.versions : []; } catch { return []; }
+};
+export async function readDigests(ctx: Pick<ServiceContext, "dataRoot">, day: string): Promise<DigestVersion[]> {
+  try { return versionsOf((await userStore(ctx.dataRoot).docs.get("news-digest", `digest-${day}`))?.body); } catch { return []; }
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 export async function newsDigestView(ctx: ServiceContext, query: Record<string, string>): Promise<{ day: string; versions: DigestVersion[] }> {
   const day = query.day ?? clockOf(new Date()).day;
   if (!DAY.test(day)) throw new ServiceError("bad_query", "day 要写成 YYYY-MM-DD");
-  return { day, versions: readDigests(ctx, day).slice().reverse() };
+  return { day, versions: (await readDigests(ctx, day)).slice().reverse() };
 }
 
 export async function newsDigestAct(ctx: ServiceContext, body: unknown, signal: AbortSignal,
@@ -123,7 +126,8 @@ export async function newsDigestAct(ctx: ServiceContext, body: unknown, signal: 
         brain: agent.brain, prompt_ref: ref, attempts: attempt, bullets: last.bullets,
         pack: pack.map(({ text: _text, ...rest }) => rest),
       };
-      writePrivateJson(digestFile(ctx, day), { versions: [...readDigests(ctx, day), version].slice(-50) });
+      // 原子追加:同时生成完的两版都留下
+      await userStore(ctx.dataRoot).docs.update("news-digest", `digest-${day}`, (cur) => ({ body: JSON.stringify({ versions: [...versionsOf(cur), version].slice(-DIGEST_KEEP) }), result: null }));
       return version;
     }
     retry = `【上一稿没通过核对，请改正后重写全部要点】\n${last.errors.map((e) => `- ${e}`).join("\n")}\n`;

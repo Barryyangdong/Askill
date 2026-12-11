@@ -13,6 +13,7 @@ import type { Manifest } from "../src/merge.ts";
 import { loadRun } from "../src/validator.ts";
 import { APPENDIX_REL, VIEWER_REL, renderAppendix, collectViewerData, scrubForTest, writeViewer } from "../src/viewer.ts";
 import { EventsLog } from "../src/agent_runner.ts";
+import { filesUnder, swapStore } from "./helpers/swap_store.ts";
 
 
 import "../src/finance/register.ts";   // 测试文件也是入口:插件要先注册
@@ -57,7 +58,7 @@ test("viewer:生成自包含 viewer.html + report_appendix.md,含证据 / 计算
   assert.ok(renderAppendix(d).includes("raw/a.json"));
 });
 
-test("knowledge:归档到 .local/knowledge(runs + latest + 索引),正文只含结构化字段;召回按 as_of+valid_days 判 fresh/stale;refuted 不召回", () => {
+test("knowledge:归档到 .local/knowledge(runs + latest + 索引),正文只含结构化字段;召回按 as_of+valid_days 判 fresh/stale;refuted 不召回", async () => {
   const { cfg, ledger, manifest } = fakeRun();
   const run = loadRun(cfg.runDir, ledger as never, { plan: stageScripts(), critical: packCriticalScripts(), endpoints: {} });
   const now = new Date("2026-08-22T06:00:00Z");
@@ -71,14 +72,14 @@ test("knowledge:归档到 .local/knowledge(runs + latest + 索引),正文只含�
   const idx = JSON.parse(fs.readFileSync(path.join(cfg.dataRoot, "knowledge", "manifest.json"), "utf8"));
   assert.equal(idx.companies["SZ:300308"].last_run_id, "kv1");
   // 召回:同日 fresh;91 天后 stale;改 status: refuted 后不召回;截断
-  const k1 = recallKnowledge(cfg, { now });
+  const k1 = await recallKnowledge(cfg, { now });
   assert.ok(k1 && k1.status === "fresh" && k1.as_of === "2026-08-22" && k1.text.includes("裁决点") && !k1.text.startsWith("---"));
-  const k2 = recallKnowledge(cfg, { now: new Date("2026-11-25T06:00:00Z") });
+  const k2 = await recallKnowledge(cfg, { now: new Date("2026-11-25T06:00:00Z") });
   assert.equal(k2?.status, "stale");
-  const k3 = recallKnowledge(cfg, { now, maxChars: 50 });
+  const k3 = await recallKnowledge(cfg, { now, maxChars: 50 });
   assert.ok(k3?.truncated && k3.text.length < 120);
   fs.writeFileSync(r.latestFile, txt.replace("status: fresh", "status: refuted"));
-  assert.equal(recallKnowledge(cfg, { now }), null);
+  assert.equal(await recallKnowledge(cfg, { now }), null);
   assert.equal(shDate(new Date("2026-08-22T17:00:00Z")), "2026-08-23");
   assert.equal(companyDir({ dataRoot: "/d", symbol: "AAPL", market: "US" }), path.join("/d", "knowledge", "companies", "US_AAPL"));
 });
@@ -116,7 +117,7 @@ test("提示词:召回的 cfg.knowledge 注入为知识层档案;scenario.knowle
 });
 
 
-test("knowledge:私密信息 gate 整行删除(邮箱 / 手机 / 用户路径 / 密钥);stale 运行归档为 stale;shouldRecall 在 scenario.knowledge 存在时为 false", () => {
+test("knowledge:私密信息 gate 整行删除(邮箱 / 手机 / 用户路径 / 密钥);stale 运行归档为 stale;shouldRecall 在 scenario.knowledge 存在时为 false", async () => {
   const { cfg, ledger, manifest } = fakeRun();
   writeJson(path.join(cfg.runDir, "stages", "risk.json"), { stage: "risk", status: "complete", summary: "联系人 someone@example.com 电话 13800138000", evidence_ids: [], calculation_ids: [], gaps: [],
     counter_evidence: [{ claim: "文件在 /Users/someone/Desktop/私密.xlsx", counter: "api_key: sk-xxxx", evidence_ids: [] }], decision_points: [{ what_would_change: "正常裁决点", next_data_point: "2026-10-30" }], source_conflicts: [] });
@@ -127,7 +128,7 @@ test("knowledge:私密信息 gate 整行删除(邮箱 / 手机 / 用户路径 / 
   assert.ok(!txt.includes("someone@example.com") && !txt.includes("13800138000") && !txt.includes("/Users/someone") && !txt.includes("sk-xxxx"));
   assert.ok(txt.includes("正常裁决点"));
   assert.ok(txt.includes("status: stale") && txt.includes("运行状态 stale"));
-  assert.equal(recallKnowledge(cfg)?.status, "stale");
+  assert.equal((await recallKnowledge(cfg))?.status, "stale");
   assert.deepEqual(sensitiveHits("a\nfoo@bar.com\n密钥: x\nok").map((h) => h.line), [2, 3]);
   assert.equal(shouldRecall({ knowledgeRecall: true, scenario: null }), true);
   assert.equal(shouldRecall({ knowledgeRecall: true, scenario: { knowledge: { as_of: "2026-01-01", text: "t" } } }), false);
@@ -148,7 +149,7 @@ test("viewer:DOM id 唯一;agent 写的 </script> / HTML 载荷不会逃出数�
   assert.ok(!html.includes("<img src=x onerror=alert(2)>"), "静态 HTML 不含原样载荷");
 });
 
-test("knowledge:frontmatter 动态字段(公司名 / 来源)单行规范化 + 敏感回退;11 位金额不被当成手机号", () => {
+test("knowledge:frontmatter 动态字段(公司名 / 来源)单行规范化 + 敏感回退;11 位金额不被当成手机号", async () => {
   assert.equal(safeFmValue("中际旭创", "300308"), "中际旭创");
   assert.equal(safeFmValue("恶意\nname: x\n# 注入", "300308"), "恶意 name x 注入");
   assert.equal(safeFmValue("联系 foo@bar.com", "300308"), "300308");
@@ -167,7 +168,7 @@ test("knowledge:frontmatter 动态字段(公司名 / 来源)单行规范化 + �
   const txt = fs.readFileSync(r.latestFile, "utf8");
   const fm = txt.split("\n---\n")[0];
   assert.ok(!fm.includes("\nstatus: refuted") && !fm.includes("\nvalid_days: 1\n") && fm.includes("name: 恶意公司 status refuted"), fm);
-  assert.equal(recallKnowledge(cfg)?.status, "fresh");
+  assert.equal((await recallKnowledge(cfg))?.status, "fresh");
 });
 
 test("knowledge:召回截断按章节——插件标 tail 的章节保留,只截中间章节", () => {
@@ -193,7 +194,7 @@ test("knowledge:召回截断按章节——插件标 tail 的章节保留,只截
   // 显式传 tailTitles(旧档案 / 第三方标题)也要生效
   assert.ok(truncateBySection(["## A", "x".repeat(4000), "## B", "keep"].join("\n"), 1000, ["B"]).text.includes("keep"));
 });
-test("knowledge:档案 frontmatter 是不可信输入——valid_days 异常值不能把召回带崩", () => {
+test("knowledge:档案 frontmatter 是不可信输入——valid_days 异常值不能把召回带崩", async () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "vra-vd-"));
   const cfg = makeConfig({ symbol: "VD1", market: "SZ", repoRoot: repo, runId: "vd1", python: "false" });
   const dir = companyDir(cfg);
@@ -204,13 +205,13 @@ test("knowledge:档案 frontmatter 是不可信输入——valid_days 异常值�
   // 1e100 不夹紧的话 as_of + valid_days 天会超出 Date 范围 → RangeError(不是"永远 fresh")
   for (const bad of ["1e100", "-1", "0", "abc", "99999999999999999999", "1.5"]) {
     write(bad);
-    const r = recallKnowledge(cfg);
+    const r = await recallKnowledge(cfg);
     assert.equal(r?.valid_days, fallback, `valid_days=${bad} 应回退到插件声明的 ${fallback}`);
     assert.ok(r?.status === "fresh" || r?.status === "stale");
   }
   // 合法值照常生效
   write("30");
-  assert.equal(recallKnowledge(cfg)?.valid_days, 30);
+  assert.equal((await recallKnowledge(cfg))?.valid_days, 30);
 });
 
 test("knowledge:截断严格不超预算 + 标题整行匹配 + 匹配不上退到保护最后一节(Codex archive-r1)", () => {
@@ -411,4 +412,17 @@ withLock(P, () => {
   assert.ok(idx.companies["US:OTHER"], "另一个进程加的那项还在");
   assert.equal(idx.companies["SZ:300308"]?.last_run_id, "kv1", "这次归档的那项也在");
   assert.equal(fs.existsSync(`${idxPath}.lock`), false, "锁用完放掉");
+});
+
+test("knowledge:换一个存储后召回读的是那份存储,原数据目录下不落文件", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "vra-kv-swap-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const other = swapStore(t, root);
+  const latest = path.join(other, "knowledge", "companies", "SZ_300308", "latest.md");
+  fs.mkdirSync(path.dirname(latest), { recursive: true });
+  fs.writeFileSync(latest, "---\nas_of: 2026-08-22\nstatus: fresh\nvalid_days: 90\nrun_id: kv9\n---\n## 1. 概况\n正文\n");
+  const k = await recallKnowledge({ dataRoot: root, symbol: "300308", market: "SZ" }, { now: new Date("2026-08-23T06:00:00Z") });
+  assert.ok(k && k.status === "fresh" && k.run_id === "kv9" && k.text.includes("正文"));
+  assert.equal(await recallKnowledge({ dataRoot: root, symbol: "600519", market: "SH" }), null);
+  assert.deepEqual(filesUnder(root), []);
 });

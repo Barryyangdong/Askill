@@ -137,7 +137,7 @@ test("后台进程按拍跑定时任务;停下后调度标记释放、不再有�
     for (let i = 0; i < 100 && beats < 3; i++) await new Promise((r) => setTimeout(r, 20));
     assert.ok(beats >= 3, `跑了 ${beats} 拍`);
     assert.equal(servicesStarted, 1);
-    assert.equal(notifyOverview(ctx, { def }).scheduler.running, true);
+    assert.equal((await notifyOverview(ctx, { def })).scheduler.running, true);
     assert.equal(ownershipHeld(path.join(fs.realpathSync(ctx.dataRoot), "notify", "scheduler.owner")), true);
     await worker.stop();
     await worker.stop();
@@ -145,7 +145,7 @@ test("后台进程按拍跑定时任务;停下后调度标记释放、不再有�
     const after = beats;
     await new Promise((r) => setTimeout(r, 80));
     assert.equal(beats, after, "停下后不再有拍");
-    assert.equal(notifyOverview(ctx, { def }).scheduler.running, false);
+    assert.equal((await notifyOverview(ctx, { def })).scheduler.running, false);
   } finally { fs.rmSync(ctx.dataRoot, { recursive: true, force: true }); }
 });
 
@@ -225,13 +225,13 @@ test("定时任务在另一个进程里跑时:页面显示运行中,手动运行
   const sched = await holdInOtherProcess(path.join(real, "notify", "scheduler.owner"));
   try {
     fs.writeFileSync(path.join(real, "notify", "state.json"), JSON.stringify({ version: 1, jobs: { digest: { status: "running", note: "正在运行" } }, sent: {}, pushed: {} }));
-    const o = notifyOverview(ctx, { def });
+    const o = await notifyOverview(ctx, { def });
     assert.equal(o.scheduler.running, true, "调度在后台进程里跑");
     assert.deepEqual([o.jobs[0]!.status, o.jobs[0]!.running], ["running", true], "不把另一个进程正在跑的任务误标成中断");
     await assert.rejects(notifyAction(ctx, "jobs/run", { id: "digest" }, { def }), /正在运行/);
     await kill(holder);
     await kill(sched);
-    const after = notifyOverview(ctx, { def });
+    const after = await notifyOverview(ctx, { def });
     assert.equal(after.scheduler.running, false);
     assert.deepEqual([after.jobs[0]!.status, after.jobs[0]!.running], ["failed", false], "那个进程被杀了:如实标中断");
   } finally { await kill(holder); await kill(sched); fs.rmSync(ctx.dataRoot, { recursive: true, force: true }); }

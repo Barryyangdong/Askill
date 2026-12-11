@@ -18,13 +18,13 @@ export function previousOf(v: unknown): { text: string; at: string } | undefined
 }
 
 export function preferenceRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
-  on(app, "GET", "/preference-backup", (c) => reply(c, 200, preferenceBackup(ctx.dataRoot)));
-  on(app, "POST", "/preference-backup", jsonBody({ limit: PREFERENCE_BACKUP_MAX_BYTES }), (c) => reply(c, 200, restorePreferences(ctx.dataRoot, c.var.body)));
+  on(app, "GET", "/preference-backup", async (c) => reply(c, 200, await preferenceBackup(ctx.dataRoot)));
+  on(app, "POST", "/preference-backup", jsonBody({ limit: PREFERENCE_BACKUP_MAX_BYTES }), async (c) => reply(c, 200, await restorePreferences(ctx.dataRoot, c.var.body)));
   on(app, "GET", "/source-health", (c) => reply(c, 200, sourceHealth(ctx.dataRoot)));
-  on(app, "GET", "/preferences/:key", (c) => reply(c, 200, preference(ctx.dataRoot, c.var.parts[1]!)));
-  on(app, "POST", "/preferences/:key", jsonBody(), (c) => {
+  on(app, "GET", "/preferences/:key", async (c) => reply(c, 200, await preference(ctx.dataRoot, c.var.parts[1]!)));
+  on(app, "POST", "/preferences/:key", jsonBody(), async (c) => {
     const b = c.var.body;
-    try { return reply(c, 200, savePreference(ctx.dataRoot, c.var.parts[1]!, b.value, Number(b.revision))); }
+    try { return reply(c, 200, await savePreference(ctx.dataRoot, c.var.parts[1]!, b.value, Number(b.revision))); }
     catch { return reply(c, 409, { error: "设置保存失败或版本已变化，请重新载入。" }); }
   });
 }

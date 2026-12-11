@@ -173,3 +173,29 @@ test("迁移：原文件不是合法 JSON 也改名留档，记一笔", async ()
   assert.match(record.skipped[0]!.reason, /读不出来/);
   assert.equal(fs.readFileSync(path.join(root, record.archived_as), "utf8"), "{oops");
 }));
+
+test("迁移换一个存储：原文件、留档、迁移记录、战法库都在新存储里，原数据目录下不落数据文件", async () => withRoot(async (ctx, root) => {
+  const { setUserStoreBackend, userStore } = await import("../src/user_store.ts");
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), "askill-migrate-store-"));
+  setUserStoreBackend((d) => (path.resolve(d) === path.resolve(root) ? userStore(other) : null));
+  try {
+    fakePython();
+    fs.writeFileSync(path.join(other, "mode-studio.json"), JSON.stringify(RULES));
+    const view: TacticsView = await tacticsView(ctx);
+    assert.deepEqual(view.tactics.map((t) => t.id), [migratedId("r-watch"), migratedId("r-index")]);
+    assert.deepEqual(view.migrated_rules, { "r-watch": migratedId("r-watch"), "r-index": migratedId("r-index") });
+    assert.equal(fs.existsSync(path.join(other, "mode-studio.json")), false);
+    const archived = fs.readdirSync(other).filter((f) => f.startsWith("mode-studio.migrated-"));
+    assert.equal(archived.length, 1);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(other, archived[0]!), "utf8")), RULES);
+    assert.ok(fs.existsSync(path.join(other, "tactics", "mode-studio-migration.json")));
+    assert.ok(fs.existsSync(path.join(other, "tactics", "tactics.json")));
+    const left: string[] = [];
+    const walk = (dir: string) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else left.push(path.relative(root, p)); } };
+    walk(root);
+    assert.deepEqual(left.filter((f) => !/\.owner$/.test(f)), [], "原数据目录下只剩迁移锁");
+  } finally {
+    setUserStoreBackend(null);
+    fs.rmSync(other, { recursive: true, force: true });
+  }
+}));

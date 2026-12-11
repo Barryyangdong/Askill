@@ -30,16 +30,19 @@
  * - `GET` 读；`POST {action:"save", themes, version}` 整份写，`version` 和服务端不一致说明别处改过，拒绝（错误码 conflict）。
  */
 import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 
 import { ServiceError, fetchEndpoint, type FetchResult, type ServiceContext } from "../../service.ts";
 import { cachedCalendar } from "./calendar_cache.ts";
 import { fetchTodayCalendar } from "./intraday.ts";
-import { writePrivateJson } from "./monitor_state.ts";
 import { dateFormat } from "../../intl_cache.ts";
+import { declareDocKind, userStore } from "../../user_store.ts";
 
-const readJson = <T>(file: string): T | null => { try { return JSON.parse(fs.readFileSync(file, "utf8")) as T; } catch { return null; } };
+// 三份文档都在 <数据根>/shortline/ 下,编号就是文件名
+declareDocKind("watch-lock", { dir: "shortline" });
+declareDocKind("watch-layouts", { dir: "shortline", maxBytes: 8 * 1024 * 1024 });
+declareDocKind("watch-picks", { dir: "shortline" });
+const parseJson = <T>(text: string | null): T | null => { if (text === null) return null; try { return JSON.parse(text) as T; } catch { return null; } };
+const readDoc = async <T>(dataRoot: string, kind: string): Promise<T | null> => parseJson<T>((await userStore(dataRoot).docs.get(kind, kind))?.body ?? null);
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const bad = (msg: string) => new ServiceError("bad_request", msg);
 
@@ -76,10 +79,7 @@ export interface LockView { config: LockConfig; state: LockState; temp: LockFile
 const ALL_PAGES: Record<LockPage, boolean> = { board: true, feed: true, immersive: true };
 const NO_PAGES: Record<LockPage, boolean> = { board: false, feed: false, immersive: false };
 export const DEFAULT_LOCK: LockConfig = { enabled: false, windows: [{ start: "09:00", end: "11:30" }, { start: "13:00", end: "15:00" }], lunch_locked: true, trading_days_only: true, pages: ALL_PAGES };
-const lockFile = (dataRoot: string) => path.join(dataRoot, "shortline", "watch-lock.json");
-
-function loadLock(dataRoot: string): LockFile {
-  const j = readJson<Partial<LockFile>>(lockFile(dataRoot));
+function lockOf(j: Partial<LockFile> | null): LockFile {
   return { config: j?.config ? normalizeLock(j.config) ?? DEFAULT_LOCK : DEFAULT_LOCK, temp: j?.temp ?? null, unlocked_until: j?.unlocked_until ?? null, records: Array.isArray(j?.records) ? j.records : [] };
 }
 function normalizeLock(c: unknown): LockConfig | null {
@@ -182,58 +182,61 @@ const lockView = (f: LockFile, now: Date, td: TradingDay): LockView => ({ config
   records: [...f.records].reverse(), unlock_phrase: UNLOCK_PHRASE, unlock_reason_min: UNLOCK_REASON_MIN, now: now.toISOString() });
 const NEVER = new AbortController().signal;
 export async function watchLock(ctx: ServiceContext, _q?: Record<string, string>, signal?: AbortSignal, now: Date = new Date(), td?: TradingDay, fetch: Fetch = fetchEndpoint): Promise<LockView> {
-  return lockView(loadLock(ctx.dataRoot), now, td ?? await tradingDayOf(ctx, now, fetch, signal ?? NEVER));
+  const f = lockOf(await readDoc<Partial<LockFile>>(ctx.dataRoot, "watch-lock"));
+  return lockView(f, now, td ?? await tradingDayOf(ctx, now, fetch, signal ?? NEVER));
 }
 
 export async function watchLockAct(ctx: ServiceContext, body: Record<string, unknown>, signal?: AbortSignal, now: Date = new Date(), tdIn?: TradingDay, fetch: Fetch = fetchEndpoint): Promise<LockView> {
   if (body.action !== "config" && body.action !== "lock" && body.action !== "unlock") throw bad("action 只能是 config、lock 或 unlock");
   const td = tdIn ?? await tradingDayOf(ctx, now, fetch, signal ?? NEVER);
-  const f = loadLock(ctx.dataRoot);
-  const iso = now.toISOString();
-  const record = (kind: LockRecordKind, detail: string, reason: string | null) => { f.records = [...f.records, { at: iso, kind, detail, reason }].slice(-LOCK_RECORDS_KEEP); };
-  const reasonOf = (min: number): string | null => {
-    const r = typeof body.reason === "string" ? body.reason.trim() : "";
-    if (r.length > 200) throw bad("原因太长（最多 200 字）");
-    if (r.length < min) throw bad(`要写原因（至少 ${min} 个字）`);
-    return r || null;
-  };
-  if (body.action === "config") {
-    const c = normalizeLock(body.config);
-    if (!c) throw bad("封盘配置不对：enabled 要是布尔值，windows 是最多 6 段 {start, end}（HH:MM，开始早于结束），pages 里的值要是布尔值");
-    if (lockStateOf(f, now, td).locked && JSON.stringify(c) !== JSON.stringify(f.config)) throw bad("封盘中不能改封盘配置；要改先强制解锁");
-    f.config = c;
-    const labels: Record<LockPage, string> = { board: "看板", feed: "信息流", immersive: "全屏看板" };
-    record("config", `${c.enabled ? "开启" : "关闭"}封盘；时段 ${c.windows.map((w) => `${w.start}–${w.end}`).join("、") || "无"}；午休${c.lunch_locked ? "照封" : "不封"}；遮 ${LOCK_PAGES.filter((k) => k !== "feed" && c.pages[k]).map((k) => labels[k]).join("、") || "无"}`, null);
-  } else if (body.action === "lock") {
-    let until: Date, detail: string;
-    if (body.until === "close") {
-      const { day, hm } = shClock(now);
-      if (hm >= "15:00") throw bad("今天 15:00 已经过了，没法封到收盘");
-      until = new Date(`${day}T15:00:00+08:00`); detail = "临时封盘到 15:00";
+  // 读-改-写在同一次原子更新里:同时到的两个请求不会互相盖掉记录
+  return userStore(ctx.dataRoot).docs.update("watch-lock", "watch-lock", (cur) => {
+    const f = lockOf(parseJson<Partial<LockFile>>(cur));
+    const iso = now.toISOString();
+    const record = (kind: LockRecordKind, detail: string, reason: string | null) => { f.records = [...f.records, { at: iso, kind, detail, reason }].slice(-LOCK_RECORDS_KEEP); };
+    const reasonOf = (min: number): string | null => {
+      const r = typeof body.reason === "string" ? body.reason.trim() : "";
+      if (r.length > 200) throw bad("原因太长（最多 200 字）");
+      if (r.length < min) throw bad(`要写原因（至少 ${min} 个字）`);
+      return r || null;
+    };
+    if (body.action === "config") {
+      const c = normalizeLock(body.config);
+      if (!c) throw bad("封盘配置不对：enabled 要是布尔值，windows 是最多 6 段 {start, end}（HH:MM，开始早于结束），pages 里的值要是布尔值");
+      if (lockStateOf(f, now, td).locked && JSON.stringify(c) !== JSON.stringify(f.config)) throw bad("封盘中不能改封盘配置；要改先强制解锁");
+      f.config = c;
+      const labels: Record<LockPage, string> = { board: "看板", feed: "信息流", immersive: "全屏看板" };
+      record("config", `${c.enabled ? "开启" : "关闭"}封盘；时段 ${c.windows.map((w) => `${w.start}–${w.end}`).join("、") || "无"}；午休${c.lunch_locked ? "照封" : "不封"}；遮 ${LOCK_PAGES.filter((k) => k !== "feed" && c.pages[k]).map((k) => labels[k]).join("、") || "无"}`, null);
+    } else if (body.action === "lock") {
+      let until: Date, detail: string;
+      if (body.until === "close") {
+        const { day, hm } = shClock(now);
+        if (hm >= "15:00") throw bad("今天 15:00 已经过了，没法封到收盘");
+        until = new Date(`${day}T15:00:00+08:00`); detail = "临时封盘到 15:00";
+      } else {
+        const minutes = body.minutes;
+        if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < 1 || minutes > 480) throw bad("minutes 要是 1–480 的整数，或者 until 写 \"close\"（封到 15:00）");
+        until = new Date(now.getTime() + minutes * 60_000); detail = `临时封盘 ${minutes} 分钟（到 ${shClock(until).hm}）`;
+      }
+      const reason = reasonOf(0);
+      f.temp = { from: iso, until: until.toISOString(), reason };
+      f.unlocked_until = null;
+      record("temp_lock", detail, reason);
     } else {
-      const minutes = body.minutes;
-      if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < 1 || minutes > 480) throw bad("minutes 要是 1–480 的整数，或者 until 写 \"close\"（封到 15:00）");
-      until = new Date(now.getTime() + minutes * 60_000); detail = `临时封盘 ${minutes} 分钟（到 ${shClock(until).hm}）`;
+      const state = lockStateOf(f, now, td);
+      if (!state.locked) throw bad("现在没有在封盘");
+      if (body.confirm !== UNLOCK_PHRASE) throw bad(`确认文字不对，要一字不差地输入「${UNLOCK_PHRASE}」`);
+      const reason = reasonOf(UNLOCK_REASON_MIN);
+      if (state.source === "temp") {
+        f.temp = null;
+        // 取消临时封盘后如果正落在时段封盘里，这一段也一起解开（不然解了等于没解）
+        const again = lockStateOf(f, now, td);
+        if (again.locked) f.unlocked_until = again.until;
+        record("force_unlock", `强制解锁：取消临时封盘${again.locked ? `，并解开到 ${again.until_hm} 的这一段` : ""}`, reason);
+      } else { f.unlocked_until = state.until; record("force_unlock", `强制解锁：这一段（到 ${state.until_hm}）不再封，之后的时段照封`, reason); }
     }
-    const reason = reasonOf(0);
-    f.temp = { from: iso, until: until.toISOString(), reason };
-    f.unlocked_until = null;
-    record("temp_lock", detail, reason);
-  } else {
-    const state = lockStateOf(f, now, td);
-    if (!state.locked) throw bad("现在没有在封盘");
-    if (body.confirm !== UNLOCK_PHRASE) throw bad(`确认文字不对，要一字不差地输入「${UNLOCK_PHRASE}」`);
-    const reason = reasonOf(UNLOCK_REASON_MIN);
-    if (state.source === "temp") {
-      f.temp = null;
-      // 取消临时封盘后如果正落在时段封盘里，这一段也一起解开（不然解了等于没解）
-      const again = lockStateOf(f, now, td);
-      if (again.locked) f.unlocked_until = again.until;
-      record("force_unlock", `强制解锁：取消临时封盘${again.locked ? `，并解开到 ${again.until_hm} 的这一段` : ""}`, reason);
-    } else { f.unlocked_until = state.until; record("force_unlock", `强制解锁：这一段（到 ${state.until_hm}）不再封，之后的时段照封`, reason); }
-  }
-  writePrivateJson(lockFile(ctx.dataRoot), f);
-  return lockView(f, now, td);
+    return { body: JSON.stringify(f), result: lockView(f, now, td) };
+  });
 }
 
 // ---------------------------------------------------------------- 盯盘模版
@@ -263,9 +266,7 @@ export const BUILTIN_PLACES: [string, number, number, number, number][] = [
 export const BUILTIN_LAYOUT: Layout = { id: BUILTIN_ID, name: "默认模版", version: 1, updated_at: null, builtin: true,
   doc: { items: BUILTIN_PLACES.map(([panel, x, y, w, h]) => ({ i: panel, panel, x, y, w, h, link: 0 })), links: {} } };
 
-const layoutsFile = (dataRoot: string) => path.join(dataRoot, "shortline", "watch-layouts.json");
-function loadLayouts(dataRoot: string): LayoutFile {
-  const j = readJson<Partial<LayoutFile>>(layoutsFile(dataRoot));
+function layoutsOf(j: Partial<LayoutFile> | null): LayoutFile {
   // 旧结构（schema 1，面板清单在 panels 里）不认，当没存过
   const layouts = j?.schema === 2 && Array.isArray(j.layouts)
     ? j.layouts.filter((l) => l && typeof l.id === "string" && l.id !== BUILTIN_ID && l.doc && typeof l.doc === "object" && Array.isArray(l.doc.items)).map((l) => ({ ...l, builtin: false })) : [];
@@ -291,52 +292,55 @@ export function normalizeDoc(raw: unknown): LayoutDoc {
   return doc as LayoutDoc;
 }
 
-export async function watchLayouts(ctx: ServiceContext): Promise<LayoutsView> { return layoutsView(loadLayouts(ctx.dataRoot)); }
+const loadLayouts = async (dataRoot: string): Promise<LayoutFile> => layoutsOf(await readDoc<Partial<LayoutFile>>(dataRoot, "watch-layouts"));
+export async function watchLayouts(ctx: ServiceContext): Promise<LayoutsView> { return layoutsView(await loadLayouts(ctx.dataRoot)); }
 export async function watchLayout(ctx: ServiceContext, id: string): Promise<LayoutOneView> {
-  const f = loadLayouts(ctx.dataRoot);
+  const f = await loadLayouts(ctx.dataRoot);
   const layout = [BUILTIN_LAYOUT, ...f.layouts].find((l) => l.id === id);
   if (!layout) throw new ServiceError("not_found", "没有这套模版");
   return { layout, is_default: f.default_id === layout.id };
 }
 export async function watchLayoutsAct(ctx: ServiceContext, body: Record<string, unknown>, _signal?: AbortSignal, now: Date = new Date()): Promise<LayoutsView> {
-  const f = loadLayouts(ctx.dataRoot);
-  const find = (id: unknown) => { if (id === BUILTIN_ID) throw bad("内置默认模版不能改、不能删；复制一套再改"); const l = f.layouts.find((x) => x.id === id); if (!l) throw new ServiceError("not_found", "没有这套模版"); return l; };
-  const nameOf = (fallback?: string) => {
-    const name = typeof body.name === "string" ? body.name.trim() : fallback ?? "";
-    if (!name || name.length > LAYOUT_NAME_MAX) throw bad(`模版名字要 1–${LAYOUT_NAME_MAX} 个字`);
-    return name;
-  };
-  const room = () => { if (f.layouts.length >= LAYOUTS_MAX) throw bad(`最多存 ${LAYOUTS_MAX} 套模版`); };
-  const newId = () => crypto.randomUUID().slice(0, 12);
-  if (body.action === "save") {
-    const name = nameOf();
-    const doc = normalizeDoc(body.doc);
-    if (body.id === BUILTIN_ID) find(body.id);
-    const have = typeof body.id === "string" ? f.layouts.find((x) => x.id === body.id) : undefined;
-    if (have) {
-      if (body.version !== have.version) throw new ServiceError("conflict", typeof body.version === "number"
-        ? `这套模版在别处改过了（现在是第 ${have.version} 版，你手上是第 ${body.version} 版），重新读取后再存` : `改已有的模版要带 version（现在是第 ${have.version} 版）`);
-      Object.assign(have, { name, doc, version: have.version + 1, updated_at: now.toISOString() });
-    } else {
-      if (body.id !== undefined && body.id !== null && (typeof body.id !== "string" || !/^[A-Za-z0-9_-]{1,40}$/.test(body.id))) throw bad("id 只能是 1–40 位的字母、数字、- 和 _");
+  // 版本核对和写入在同一次原子更新里
+  return userStore(ctx.dataRoot).docs.update("watch-layouts", "watch-layouts", (cur) => {
+    const f = layoutsOf(parseJson<Partial<LayoutFile>>(cur));
+    const find = (id: unknown) => { if (id === BUILTIN_ID) throw bad("内置默认模版不能改、不能删；复制一套再改"); const l = f.layouts.find((x) => x.id === id); if (!l) throw new ServiceError("not_found", "没有这套模版"); return l; };
+    const nameOf = (fallback?: string) => {
+      const name = typeof body.name === "string" ? body.name.trim() : fallback ?? "";
+      if (!name || name.length > LAYOUT_NAME_MAX) throw bad(`模版名字要 1–${LAYOUT_NAME_MAX} 个字`);
+      return name;
+    };
+    const room = () => { if (f.layouts.length >= LAYOUTS_MAX) throw bad(`最多存 ${LAYOUTS_MAX} 套模版`); };
+    const newId = () => crypto.randomUUID().slice(0, 12);
+    if (body.action === "save") {
+      const name = nameOf();
+      const doc = normalizeDoc(body.doc);
+      if (body.id === BUILTIN_ID) find(body.id);
+      const have = typeof body.id === "string" ? f.layouts.find((x) => x.id === body.id) : undefined;
+      if (have) {
+        if (body.version !== have.version) throw new ServiceError("conflict", typeof body.version === "number"
+          ? `这套模版在别处改过了（现在是第 ${have.version} 版，你手上是第 ${body.version} 版），重新读取后再存` : `改已有的模版要带 version（现在是第 ${have.version} 版）`);
+        Object.assign(have, { name, doc, version: have.version + 1, updated_at: now.toISOString() });
+      } else {
+        if (body.id !== undefined && body.id !== null && (typeof body.id !== "string" || !/^[A-Za-z0-9_-]{1,40}$/.test(body.id))) throw bad("id 只能是 1–40 位的字母、数字、- 和 _");
+        room();
+        f.layouts.push({ id: typeof body.id === "string" ? body.id : newId(), name, version: 1, updated_at: now.toISOString(), builtin: false, doc });
+      }
+    } else if (body.action === "copy_builtin") {
       room();
-      f.layouts.push({ id: typeof body.id === "string" ? body.id : newId(), name, version: 1, updated_at: now.toISOString(), builtin: false, doc });
-    }
-  } else if (body.action === "copy_builtin") {
-    room();
-    f.layouts.push({ id: newId(), name: nameOf(`${BUILTIN_LAYOUT.name} 副本`), version: 1, updated_at: now.toISOString(), builtin: false, doc: structuredClone(BUILTIN_LAYOUT.doc) });
-  } else if (body.action === "delete") {
-    const l = find(body.id);
-    f.layouts = f.layouts.filter((x) => x !== l);
-    if (f.default_id === l.id) f.default_id = BUILTIN_ID;
-  } else if (body.action === "set_default") {
-    if (body.id !== BUILTIN_ID) find(body.id);
-    f.default_id = body.id as string;
-  } else if (body.action === "reset") {
-    f.layouts = []; f.default_id = BUILTIN_ID;
-  } else throw bad("action 只能是 save、copy_builtin、delete、set_default 或 reset");
-  writePrivateJson(layoutsFile(ctx.dataRoot), f);
-  return layoutsView(f);
+      f.layouts.push({ id: newId(), name: nameOf(`${BUILTIN_LAYOUT.name} 副本`), version: 1, updated_at: now.toISOString(), builtin: false, doc: structuredClone(BUILTIN_LAYOUT.doc) });
+    } else if (body.action === "delete") {
+      const l = find(body.id);
+      f.layouts = f.layouts.filter((x) => x !== l);
+      if (f.default_id === l.id) f.default_id = BUILTIN_ID;
+    } else if (body.action === "set_default") {
+      if (body.id !== BUILTIN_ID) find(body.id);
+      f.default_id = body.id as string;
+    } else if (body.action === "reset") {
+      f.layouts = []; f.default_id = BUILTIN_ID;
+    } else throw bad("action 只能是 save、copy_builtin、delete、set_default 或 reset");
+    return { body: JSON.stringify(f), result: layoutsView(f) };
+  });
 }
 
 // ---------------------------------------------------------------- 自选题材
@@ -345,7 +349,6 @@ export const PICKS_MAX = 40;
 export interface ThemePick { code: string; name: string }
 export interface PicksView { themes: ThemePick[]; version: number; updated_at: string | null; limits: { themes: number } }
 interface PicksFile { themes: ThemePick[]; version: number; updated_at: string | null }
-const picksFile = (dataRoot: string) => path.join(dataRoot, "shortline", "watch-picks.json");
 function normalizePicks(raw: unknown): ThemePick[] | null {
   if (!Array.isArray(raw) || raw.length > PICKS_MAX) return null;
   const out: ThemePick[] = [];
@@ -358,20 +361,20 @@ function normalizePicks(raw: unknown): ThemePick[] | null {
   }
   return out;
 }
-function loadPicks(dataRoot: string): PicksFile {
-  const j = readJson<Partial<PicksFile>>(picksFile(dataRoot));
+function picksOf(j: Partial<PicksFile> | null): PicksFile {
   const themes = normalizePicks(j?.themes) ?? [];
   return { themes, version: typeof j?.version === "number" && j.version >= 0 ? j.version : 0, updated_at: typeof j?.updated_at === "string" ? j.updated_at : null };
 }
 const picksView = (f: PicksFile): PicksView => ({ ...f, limits: { themes: PICKS_MAX } });
-export async function watchPicks(ctx: ServiceContext): Promise<PicksView> { return picksView(loadPicks(ctx.dataRoot)); }
+export async function watchPicks(ctx: ServiceContext): Promise<PicksView> { return picksView(picksOf(await readDoc<Partial<PicksFile>>(ctx.dataRoot, "watch-picks"))); }
 export async function watchPicksAct(ctx: ServiceContext, body: Record<string, unknown>, _signal?: AbortSignal, now: Date = new Date()): Promise<PicksView> {
   if (body.action !== "save") throw bad("action 只能是 save");
   const themes = normalizePicks(body.themes);
   if (!themes) throw bad(`themes 要是最多 ${PICKS_MAX} 个 { code, name }`);
-  const f = loadPicks(ctx.dataRoot);
-  if (body.version !== f.version) throw new ServiceError("conflict", `自选题材在别处改过了（现在是第 ${f.version} 版），重新读取后再改`);
-  const next: PicksFile = { themes, version: f.version + 1, updated_at: now.toISOString() };
-  writePrivateJson(picksFile(ctx.dataRoot), next);
-  return picksView(next);
+  return userStore(ctx.dataRoot).docs.update("watch-picks", "watch-picks", (cur) => {
+    const f = picksOf(parseJson<Partial<PicksFile>>(cur));
+    if (body.version !== f.version) throw new ServiceError("conflict", `自选题材在别处改过了（现在是第 ${f.version} 版），重新读取后再改`);
+    const next: PicksFile = { themes, version: f.version + 1, updated_at: now.toISOString() };
+    return { body: JSON.stringify(next), result: picksView(next) };
+  });
 }

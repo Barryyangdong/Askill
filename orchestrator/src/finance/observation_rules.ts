@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import path from "node:path";
 import { fetchEndpoint, ledgerList, ledgerReplace, ledgerUpsert, ServiceError, type ServiceContext } from "../service.ts";
 import { localNotice } from "../notify.ts";
@@ -6,6 +5,13 @@ import { wquotesOf, type WQuote } from "./shortline/watch.ts";
 import { registerView } from "../views.ts";
 import { tryAcquireOwnershipIn } from "../process_ownership.ts";
 import { dateFormat } from "../intl_cache.ts";
+import { declareDocKind, declareStreamKind, userStore } from "../user_store.ts";
+
+// 都在数据目录本身:observation-checks.json、observation-notices.json、observation-events.jsonl
+declareDocKind("observation-checks", { dir: "." });
+declareDocKind("observation-notices", { dir: "." });
+declareStreamKind("observation-events", { dir: "." });
+const CHECKS = "observation-checks", NOTICES = "observation-notices", EVENTS = "observation-events";
 
 /**
  * metric:price 现价 / pct 涨跌幅 / amount_yuan 成交额(元);
@@ -43,14 +49,12 @@ export function hitNote(rule:ObservationRule,result:ReturnType<typeof evaluateRu
   return `条件命中：${head}；来源：腾讯行情快照。只确认该读数，不判断投资观点成立。`;
 }
 interface PendingNotice {id:string;symbol:string;statement:string;reason:string}
-function readJsonFile<T>(file:string,fallback:T):T {
-  try { return JSON.parse(fs.readFileSync(file,"utf8")) as T; }
-  catch(error) { if((error as NodeJS.ErrnoException).code==="ENOENT")return fallback; throw error; }
+async function readDoc<T>(dataRoot:string,kind:string,fallback:T):Promise<T> {
+  const doc=await userStore(dataRoot).docs.get(kind,kind);
+  return doc?JSON.parse(doc.body) as T:fallback;
 }
-function writeJsonFile(file:string,value:unknown) {
-  const tmp=`${file}.${process.pid}.tmp`;fs.writeFileSync(tmp,JSON.stringify(value),{mode:0o600});fs.renameSync(tmp,file);
-}
-async function deliverPending(ctx:ServiceContext,file:string,pending:PendingNotice[]) {
+const writeDoc=async(dataRoot:string,kind:string,value:unknown)=>{await userStore(dataRoot).docs.put(kind,kind,JSON.stringify(value));};
+async function deliverPending(ctx:ServiceContext,pending:PendingNotice[]) {
   const records=(await ledgerList(ctx,"criterion")).criterion??[];
   for(const item of [...pending]) {
     const record=records.find(r=>r.id===item.id);
@@ -58,29 +62,27 @@ async function deliverPending(ctx:ServiceContext,file:string,pending:PendingNoti
       await localNotice(ctx.dataRoot,{id:`criterion-${item.id}`,job:"observation",job_label:"观察条件",title:`${item.symbol} · 条件命中`,lines:[item.statement,item.reason],link:`/observations?id=${encodeURIComponent(item.id)}`});
     }
     // An unapplied or edited verdict must not produce a stale notification.
-    pending.splice(pending.indexOf(item),1);writeJsonFile(file,pending);
+    pending.splice(pending.indexOf(item),1);await writeDoc(ctx.dataRoot,NOTICES,pending);
   }
 }
 /**
- * 同一数据目录同时只评估一轮:observation-notices.json / observation-checks.json 在整轮(跨多次取数 await)
- * 里按内存副本读改写,两个进程(或同进程两次调用)交错就会互相覆盖。用内核锁 observation-eval.owner 标记,
- * 持有者进程退出(含被强杀)立即释放;拿不到 = 别处正在评估,这一轮跳过。
+ * 同一数据目录同时只评估一轮:待投递提醒(observation-notices)和核验结果(observation-checks)在整轮(跨多次取数 await)
+ * 里按内存副本读改写,两个进程(或同进程两次调用)交错就会互相覆盖。用内核锁 observation-eval.owner 标记谁在跑,
+ * 持有者进程退出(含被强杀)立即释放;拿不到 = 别处正在评估,这一轮跳过。这两份只有评估这一处写,所以锁内整份写回。
  */
 export async function evaluateObservations(ctx:ServiceContext,signal:AbortSignal) {
   const release=tryAcquireOwnershipIn(path.join(ctx.dataRoot,"observation-eval.owner"));
   if(!release)return;
   try {
-    const noticeFile=path.join(ctx.dataRoot,"observation-notices.json");
-    const pending=readJsonFile<PendingNotice[]>(noticeFile,[]);
-    await deliverPending(ctx,noticeFile,pending);
+    const pending=await readDoc<PendingNotice[]>(ctx.dataRoot,NOTICES,[]);
+    await deliverPending(ctx,pending);
     const records=((await ledgerList(ctx,"criterion")).criterion??[]).filter(r=>r.status==="pending"&&r.rule&&/^\d{6}$/.test(String(r.symbol??"")));
     if(!records.length)return;
     const codes=[...new Set(records.map(r=>String(r.symbol)))];
     const envs:unknown[]=[];
     for(let i=0;i<codes.length;i+=50){const r=await fetchEndpoint(ctx,{endpoint:"tx_quotes_batch",args:{codes:codes.slice(i,i+50)},consistency:{mode:"fresh"},signal});envs.push(r.envelope);}
     const quotes=wquotesOf(envs);const now=new Date();const date=dateFormat("en-CA",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
-    const file=path.join(ctx.dataRoot,"observation-checks.json");
-    const checks=readJsonFile<Record<string,unknown>>(file,{});
+    const checks=await readDoc<Record<string,unknown>>(ctx.dataRoot,CHECKS,{});
     for(const record of records){
       const result=record.due&&String(record.due)<date?{status:"expired",reason:"观察期已结束，请复核"}:evaluateRule(record.rule as ObservationRule,quotes.get(String(record.symbol)),now,record.created_at);
       checks[record.id]={...result,checked_at:now.toISOString()};
@@ -92,22 +94,22 @@ export async function evaluateObservations(ctx:ServiceContext,signal:AbortSignal
       // Persist delivery intent and evidence before changing the criterion. A restart can
       // retry the local notification only when the exact verdict actually committed.
       pending.push({id:record.id,symbol:String(record.symbol),statement:String(record.statement),reason});
-      writeJsonFile(noticeFile,pending);
-      fs.appendFileSync(path.join(ctx.dataRoot,"observation-events.jsonl"),JSON.stringify({at:now.toISOString(),criterion:record,result,phase:"observed"})+"\n",{mode:0o600});
+      await writeDoc(ctx.dataRoot,NOTICES,pending);
+      await userStore(ctx.dataRoot).streams.append(EVENTS,EVENTS,[JSON.stringify({at:now.toISOString(),criterion:record,result,phase:"observed"})]);
       try {
         await ledgerUpsert(ctx,{kind:"criterion",record:{...record,status:record.type==="falsifier"?"broken":"met",judged_at:date,verdict_note:reason}});
       } catch (e) {
         if (!(e instanceof ServiceError && e.code === "version_conflict")) throw e;
         delete checks[record.id];
       }
-      await deliverPending(ctx,noticeFile,pending);
+      await deliverPending(ctx,pending);
     }
-    writeJsonFile(file,checks);
+    await writeDoc(ctx.dataRoot,CHECKS,checks);
   } finally {release();}
 }
 registerView({
   id: "observation_checks", label: "条件核验",
-  run: async ctx => readJsonFile(path.join(ctx.dataRoot, "observation-checks.json"), {}),
+  run: async ctx => readDoc(ctx.dataRoot, CHECKS, {}),
   act: async (ctx, { action, id }) => {
     if (action !== "stop" || typeof id !== "string" || !id) throw new ServiceError("bad_request", "请选择要停止的记录");
     const [record] = await ledgerReplace(ctx, {

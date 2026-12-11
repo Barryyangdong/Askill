@@ -128,7 +128,7 @@ test("候选或有反例的方法只能给观察条件，无手册时仅保留�
   const reply=await askViewpoint(ctx,pack,{...req,viewId:raw.id,question:"为什么优先回购？"},never);
   assert.match(reply.answer,/没有可应用/);
   const {playbook:_book,...legacy}=raw;
-  saveVersion(ctx,{...legacy,id:"old-cache",basis:"old-basis",mode:"ai",summary:"原来的原话匹配稿"});
+  await saveVersion(ctx,{...legacy,id:"old-cache",basis:"old-basis",mode:"ai",summary:"原来的原话匹配稿"});
   const normal=await mentorViewpoint(ctx,pack,{date,frameId:"b"},never,read);
   assert.notEqual(normal.view?.id,"old-cache");
   const pinned=await mentorViewpoint(ctx,pack,{date,frameId:"b",viewId:"old-cache"},never,read);
@@ -226,40 +226,40 @@ test("固定组观察钉住原版；失效写入后回看早帧不泄漏且同�
   const request=(frameId:string)=>mentorViewpoint(ctx,pack,{date,frameId},undefined,read);
   const first=(await request("b")).view!;
   const pin={date,frameId:"b",viewId:first.id,directionId:first.directions[0].id,action:"pin"};
-  updateViewWatch(ctx,pack.id,pin);updateViewWatch(ctx,pack.id,pin);
+  await updateViewWatch(ctx,pack.id,pin);await updateViewWatch(ctx,pack.id,pin);
   const later=await request("d");
   assert.equal(later.watches.length,1);assert.equal(later.watches[0].status,"条件失效");
   assert.match(later.watches[0].reason,/3 只上涨/);
   assert.equal((await request("a")).watches.length,0);
   const initial=await request("b");
   assert.equal(initial.watches[0].events.length,0);assert.equal(initial.watches[0].status,"待确认");
-  updateViewWatch(ctx,pack.id,{action:"remove",watchId:later.watches[0].id});
+  await updateViewWatch(ctx,pack.id,{action:"remove",watchId:later.watches[0].id});
   assert.equal((await request("d")).watches.length,0);
 });
 test("收盘复盘只读核对当人当日的盘中观察，严格按复盘资料时间重放",async t=>{
   const ctx=setup(t);
   const first=(await mentorViewpoint(ctx,pack,{date,frameId:"b"},undefined,read)).view!;
   const pin={action:"pin",date,frameId:first.frameId,viewId:first.id,directionId:first.directions[0].id};
-  updateViewWatch(ctx,pack.id,pin);
+  await updateViewWatch(ctx,pack.id,pin);
   const file=path.join(ctx.dataRoot,"mentor-viewpoints","observations.json");
   const before=fs.readFileSync(file,"utf8");
   const check=(name:string,day:string,cutoff:string)=>reviewIntradayWatches(ctx,name,day,cutoff,()=>all);
-  assert.deepEqual(check("other",date,all[3].asOf),[]);
-  assert.deepEqual(check(pack.id,"2025-06-04",all[3].asOf),[]);
-  assert.deepEqual(check(pack.id,date,all[0].asOf),[]);
-  assert.equal(check(pack.id,date,all[1].asOf)[0].status,"待确认");
-  const closed=check(pack.id,date,all[3].asOf)[0];
+  assert.deepEqual(await check("other",date,all[3].asOf),[]);
+  assert.deepEqual(await check(pack.id,"2025-06-04",all[3].asOf),[]);
+  assert.deepEqual(await check(pack.id,date,all[0].asOf),[]);
+  assert.equal((await check(pack.id,date,all[1].asOf))[0].status,"待确认");
+  const closed=(await check(pack.id,date,all[3].asOf))[0];
   assert.equal(closed.status,"条件失效");
   assert.equal(closed.events.at(-1)?.frameId,all[2].id);
   assert.equal(closed.viewId,first.id);
   assert.equal(fs.readFileSync(file,"utf8"),before);
   await mentorViewpoint(ctx,pack,{date,frameId:"d"},undefined,read);
-  assert.deepEqual(check(pack.id,date,all[1].asOf)[0].events,[]);
+  assert.deepEqual((await check(pack.id,date,all[1].asOf))[0].events,[]);
   const dir=path.join(ctx.repoRoot,"knowledge","mentors");
   fs.mkdirSync(dir,{recursive:true});
   fs.writeFileSync(path.join(dir,pack.id+".json"),JSON.stringify(pack));
   const send=(asOf:string)=>mentorRoute(ctx,"POST",[pack.id,"review-observations"],async()=>({date,asOf}));
-  assert.deepEqual(await send(all[1].asOf),check(pack.id,date,all[1].asOf));
+  assert.deepEqual(await send(all[1].asOf),await check(pack.id,date,all[1].asOf));
   await assert.rejects(send("invalid"),/复盘日期或数据时间无效/);
 });
 test("两个角色核验不同谓词；隔日首次打开也能从原日留档补核失效",async t=>{
@@ -272,17 +272,17 @@ test("两个角色核验不同谓词；隔日首次打开也能从原日留档�
     f.candidates[0].frontAtLimit=f===b;
   }
   const base=(await mentorViewpoint(ctx,pack,{date,frameId:"b"},undefined,read)).view!;
-  const roleVersion=(id:string,role:string)=>{
+  const roleVersion=async(id:string,role:string)=>{
     const dir={...base.directions[0],role,id,...directionConditions(b.candidates[0],"intraday",role)};
-    const v=saveVersion(ctx,{...base,id,directions:[dir]});
-    updateViewWatch(ctx,pack.id,{action:"pin",date,frameId:v.frameId,viewId:v.id,directionId:dir.id});
+    const v=await saveVersion(ctx,{...base,id,directions:[dir]});
+    await updateViewWatch(ctx,pack.id,{action:"pin",date,frameId:v.frameId,viewId:v.id,directionId:dir.id});
   };
-  roleVersion("front-demo","前排核心待核");roleVersion("group-demo","同组跟随");
-  const statuses=visibleWatches(ctx,c,[b,c]);
+  await roleVersion("front-demo","前排核心待核");await roleVersion("group-demo","同组跟随");
+  const statuses=await visibleWatches(ctx,c,[b,c]);
   assert.equal(statuses.find(w=>w.role==="前排核心待核")?.status,"待确认");
   assert.equal(statuses.find(w=>w.role==="同组跟随")?.status,"条件满足");
   const next={...b,id:"next",date:"2025-06-04",asOf:"2025-06-04T10:00:00+08:00"};
-  const later=visibleWatches(ctx,next,[next],()=>[b,c,d]);
+  const later=await visibleWatches(ctx,next,[next],()=>[b,c,d]);
   assert.ok(later.every(w=>w.status==="条件失效" && w.events.at(-1)?.frameId==="d"));
 });
 
@@ -340,4 +340,18 @@ test("正文点名的主题可加入观察，模型的其他方向不会挤掉�
   const saved=(await mentorViewpoint(ctx,pack,{date,llm:{provider:"cli-codebuddy"}},run,readFrame,buildTestBook)).view!;
   assert.equal(saved.mode,"ai");assert.deepEqual(saved.directions.map(d=>d.theme),["机器人","算力"]);
   assert.ok(saved.directions[0].evidenceIds.includes("group"));
+});
+
+test("换一个存储：观点各版本和盘中观察进新存储，行为不变，原数据目录下不落文件",async t=>{
+  const { filesUnder, swapStore } = await import("./helpers/swap_store.ts");
+  const ctx=setup(t);
+  const other=swapStore(t,ctx.dataRoot);
+  const request=(frameId:string)=>mentorViewpoint(ctx,pack,{date,frameId},undefined,read);
+  const first=(await request("b")).view!;
+  await updateViewWatch(ctx,pack.id,{date,frameId:"b",viewId:first.id,directionId:first.directions[0].id,action:"pin"});
+  const later=await request("d");
+  assert.equal(later.watches.length,1);assert.equal(later.watches[0].status,"条件失效");
+  assert.ok(fs.existsSync(path.join(other,"mentor-viewpoints","observations.json")));
+  assert.ok(fs.existsSync(path.join(other,"mentor-viewpoints",pack.id,date+".json")));
+  assert.deepEqual(filesUnder(ctx.dataRoot).filter(f=>f.startsWith("mentor-")),[]);
 });

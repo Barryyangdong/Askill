@@ -178,7 +178,7 @@ archiveReplay("收盘发言必须同时保有判断、具体方向和改判画�
     const rejected=await run(key,edit);
     assert.equal(rejected.mode,"local",key);assert.ok(rejected.text && rejected.evidenceIds.length);
     assert.equal("issue" in rejected && rejected.issue,"verification_failed");
-    assert.equal(savedSynthesis(ctx,secondary,day,key),undefined);
+    assert.equal(await savedSynthesis(ctx,secondary,day,key),undefined);
   }
 });
 
@@ -193,27 +193,27 @@ test("深入研判按人物、快照和大脑复用；伪造引用没有进入�
   const input = {llm:{provider:"local-codex"}};
   const [one,two] = await Promise.all([1,2].map(()=>synthesizeMentor(ctx,trader,view,"abc",input,engine)));
   assert.equal(one.mode,"ai");assert.deepEqual(two,one);assert.equal(calls,1);
-  assert.deepEqual(savedSynthesis(ctx,trader,view.date,"abc"),one);
-  assert.deepEqual(savedSynthesis(ctx,trader,view.date,"abc",input.llm),one);
-  assert.deepEqual(savedSynthesis(ctx,trader,view.date,"abc",{...input.llm,model:"",baseURL:""}),one);
-  assert.equal(savedSynthesis(ctx,trader,view.date,"abc",{provider:"local-claude"}),undefined);
+  assert.deepEqual(await savedSynthesis(ctx,trader,view.date,"abc"),one);
+  assert.deepEqual(await savedSynthesis(ctx,trader,view.date,"abc",input.llm),one);
+  assert.deepEqual(await savedSynthesis(ctx,trader,view.date,"abc",{...input.llm,model:"",baseURL:""}),one);
+  assert.equal(await savedSynthesis(ctx,trader,view.date,"abc",{provider:"local-claude"}),undefined);
   await synthesizeMentor(ctx,trader,view,"abc",input,engine);assert.equal(calls,1);
   const oldFile = path.join(ctx.dataRoot,"mentor-synthesis",trader.id,view.date,"abc.json");
   const [old] = JSON.parse(fs.readFileSync(oldFile,"utf8"));
   old.groundingVersion=12;
   fs.writeFileSync(oldFile,JSON.stringify([old]));
-  assert.equal(savedSynthesis(ctx,trader,view.date,"abc"),undefined);
+  assert.equal(await savedSynthesis(ctx,trader,view.date,"abc"),undefined);
   await synthesizeMentor(ctx,trader,view,"abc",input,engine);assert.equal(calls,2);
   for (const corrupt of ["{","null",JSON.stringify([null]),JSON.stringify([{...old,reply:{mode:"ai",text:"残缺缓存"}}])]) {
     fs.writeFileSync(oldFile,corrupt);
-    assert.equal(savedSynthesis(ctx,trader,view.date,"abc"),undefined);
+    assert.equal(await savedSynthesis(ctx,trader,view.date,"abc"),undefined);
     assert.equal((await synthesizeMentor(ctx,trader,view,"abc",input,engine)).mode,"ai");
-    assert.equal(savedSynthesis(ctx,trader,view.date,"abc")?.mode,"ai");
+    assert.equal((await savedSynthesis(ctx,trader,view.date,"abc"))?.mode,"ai");
   }
   const fake:typeof engine = async ()=>({reply:"[资料:00000000000000000000000000000000 p.-]",redacted:0,duration_ms:1,session:"test"});
   const rejected = await synthesizeMentor(ctx,trader,view,"changed",input,fake);
   assert.equal(rejected.mode,"local");
-  assert.equal(savedSynthesis(ctx,trader,view.date,"changed"),undefined);
+  assert.equal(await savedSynthesis(ctx,trader,view.date,"changed"),undefined);
   const disconnected:typeof engine = async opts=>{
     const draft=spokenFixture(opts.contextText!);
     draft.focus.sources=[...draft.judgment.sources];
@@ -231,7 +231,7 @@ test("深入研判按人物、快照和大脑复用；伪造引用没有进入�
   const repaired = await synthesizeMentor(ctx,trader,view,"repair",input,repair);
   assert.equal(repaired.mode,"ai");
   assert.equal(attempts,2);
-  assert.deepEqual(savedSynthesis(ctx,trader,view.date,"repair",input.llm),repaired);
+  assert.deepEqual(await savedSynthesis(ctx,trader,view.date,"repair",input.llm),repaired);
   assert.ok(rejected.text && rejected.evidenceIds.length);
   assert.doesNotMatch(rejected.text,/00000000000000000000000000000000/);
   const noProfile = {...view,evidence:view.evidence.filter(e=>e.kind==="market")};
@@ -264,7 +264,7 @@ test("赵老哥的收盘判断提供分段证据配对；模型不可用时仍�
     assert.ok(fromModel.includes(section.text));
   }
   assert.match(fromModel,/focus 的观察切口：[\s\S]*?能支持这一段的来源：[^\n]*P\d+[^\n]*M\d+|focus 的观察切口：[\s\S]*?能支持这一段的来源：[^\n]*M\d+[^\n]*P\d+/);
-  assert.equal(savedSynthesis(ctx,person,day,"outage"),undefined);
+  assert.equal(await savedSynthesis(ctx,person,day,"outage"),undefined);
 });
 
 archiveReplay("自动研判送入当日复盘与已公开资料，材料更新后才重新生成",async t=>{
@@ -385,7 +385,7 @@ test("改判由盘面与后果共同决定，末段修复保留已核对的取�
     assert.equal(failed.mode,"local");
     assert.ok(failed.text && failed.evidenceIds.length);
     assert.doesNotMatch("note" in failed?String(failed.note):"",/sources|请|最后|编号|JSON/);
-    assert.equal(savedSynthesis(ctx,trader,view.date,flaw,input.llm),undefined);
+    assert.equal(await savedSynthesis(ctx,trader,view.date,flaw,input.llm),undefined);
   }
 });
 
@@ -404,4 +404,24 @@ archiveReplay("历史请求的完整提示排除未来案例；裁剪后仍须�
   assert.equal(result.mode,"local");
   assert.ok(result.text && result.evidenceIds.length);
   assert.doesNotMatch(result.text,/999999999/);
+});
+
+test("换一个存储：深入研判存档进新存储，复用行为不变，原数据目录下不落文件",async t=>{
+  const { filesUnder, swapStore } = await import("./helpers/swap_store.ts");
+  const ctx = context(t);
+  const other = swapStore(t, ctx.dataRoot);
+  const view = reviewedView();
+  let calls = 0;
+  const engine:typeof lightChatTurn = async (opts)=>{
+    calls++;
+    return {reply:JSON.stringify(spokenFixture(opts.contextText!)),redacted:0,duration_ms:1,session:"test"};
+  };
+  const input = {llm:{provider:"local-codex"}};
+  const one = await synthesizeMentor(ctx,trader,view,"abc",input,engine);
+  assert.equal(one.mode,"ai");
+  assert.deepEqual(await synthesizeMentor(ctx,trader,view,"abc",input,engine),one);
+  assert.equal(calls,1);
+  assert.deepEqual(await savedSynthesis(ctx,trader,view.date,"abc"),one);
+  assert.ok(filesUnder(other).some(f=>f.startsWith("mentor-")));
+  assert.deepEqual(filesUnder(ctx.dataRoot).filter(f=>f.startsWith("mentor-")),[]);
 });

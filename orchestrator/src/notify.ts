@@ -13,7 +13,8 @@
  * 🔴 群机器人地址本身就是凭据(拿到地址就能往群里发消息):只存本机 `notify/settings.json`(仅当前用户可读),
  *    接口只回显打码后的地址;错误信息里一律去掉地址、key 和签名密钥。
  *
- * 数据落在 `<dataRoot>/notify/`:settings.json(设置,0600)/ state.json(各任务上次运行)/ inbox.json(收件箱,最多 300 条)。
+ * 数据经用户数据存储(user_store.ts)存取,默认落在 `<dataRoot>/notify/`:settings.json(设置,含凭据)/ state.json(各任务上次运行)/
+ * inbox.json(收件箱,最多 300 条)。同目录下的 `*.owner`、`tick.lock` 是「谁在跑」的标记,仍直接用本机文件。
  */
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
@@ -21,10 +22,15 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { UI_PORT } from "./brand.ts";
-import { NOFOLLOW_FLAG, restrictPrivateFileAsync, writeJson } from "./fsutil.ts";
-import { ownershipHeld, tryAcquireOwnershipIn, withOwnershipLock } from "./process_ownership.ts";
+import { ownershipHeld, tryAcquireOwnershipIn } from "./process_ownership.ts";
 import { ServiceError, type ServiceContext } from "./service.ts";
 import { dateFormat } from "./intl_cache.ts";
+import { declareDocKind, UserStoreError, userStore } from "./user_store.ts";
+
+/** notify/state.json、notify/inbox.json */
+declareDocKind("notify", { dir: "notify" });
+/** notify/settings.json:群机器人地址和签名密钥 */
+declareDocKind("notify-settings", { dir: "notify", sealed: true });
 
 // ---------------------------------------------------------------- 契约
 
@@ -166,8 +172,8 @@ const DEFAULT_SETTINGS: Settings = {
 };
 
 /**
- * notify 目录下的文件路径。目录与文件**逐级拒绝符号链接**:不能借一条链接把设置 / 收件箱读写到数据目录以外
- * (Codex 审计 2026-10-09 A2)。
+ * notify 目录下的本机文件路径。目录与文件**逐级拒绝符号链接**:不能借一条链接把设置 / 收件箱读写到数据目录以外
+ * (Codex 审计 2026-10-09 A2)。读写设置、状态、收件箱前也先过一遍这道检查。
  */
 function notifyPath(dataRoot: string, name: string): string {
   const base = fs.existsSync(dataRoot) ? fs.realpathSync(dataRoot) : path.resolve(dataRoot);
@@ -179,7 +185,13 @@ function notifyPath(dataRoot: string, name: string): string {
   }
   return path.join(dir, name);
 }
-const fileOf = (dataRoot: string, name: "settings" | "state" | "inbox") => notifyPath(dataRoot, `${name}.json`);
+
+type NotifyDoc = "settings" | "state" | "inbox";
+const docOf = (dataRoot: string, name: NotifyDoc): [kind: string, id: string] => {
+  notifyPath(dataRoot, `${name}.json`);
+  return [name === "settings" ? "notify-settings" : "notify", name];
+};
+const toText = (v: unknown) => JSON.stringify(v, null, 2) + "\n";
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
@@ -188,28 +200,38 @@ const corrupt = (name: string): never => {
   throw new ServiceError("notify_file_corrupt", `通知的 ${name}.json 读不出来（内容损坏或不是普通文件），为免覆盖原文件已停止读写；请修复或删除数据目录里的 notify/${name}.json 后重试`);
 };
 
-/** 读 notify 下的 JSON。不存在 = null;存在却读不出 / 解析不了 → 报错(不打开符号链接) */
-function readNotifyJson(dataRoot: string, name: "settings" | "state" | "inbox"): unknown {
-  const file = fileOf(dataRoot, name);
-  let fd: number;
-  try { fd = fs.openSync(file, fs.constants.O_RDONLY | NOFOLLOW_FLAG); } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
-    return corrupt(name);
-  }
-  try {
-    if (!fs.fstatSync(fd).isFile()) return corrupt(name);
-    const parsed: unknown = JSON.parse(fs.readFileSync(fd, "utf8"));
-    // 文件里写着 null 不等于「没有文件」:当成没有,下一次保存就用默认值把它覆盖了(审计第二轮 A4)
-    return parsed === null ? corrupt(name) : parsed;
-  } catch (e) {
-    if (e instanceof ServiceError) throw e;
-    return corrupt(name);
-  } finally { fs.closeSync(fd); }
+/** 存储读不出(不是普通文件、没权限等)按损坏处理;业务错误和存储自己的错误照原样抛 */
+const ioCorrupt = (name: NotifyDoc) => (e: unknown): never => {
+  if (e instanceof ServiceError || e instanceof UserStoreError || !(e instanceof Error && "syscall" in e)) throw e;
+  return corrupt(name);
+};
+
+/** 解析 notify 下的 JSON。不存在 = null;解析不了 → 报错 */
+function parseNotify(name: NotifyDoc, body: string | null): unknown {
+  if (body === null) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(body); } catch { return corrupt(name); }
+  // 文件里写着 null 不等于「没有文件」:当成没有,下一次保存就用默认值把它覆盖了(审计第二轮 A4)
+  return parsed === null ? corrupt(name) : parsed;
 }
 
-/** 读设置。没有文件 = 默认值;文件坏了**报错**(原文件里可能还有能救回来的机器人地址,不能让下一次保存覆盖掉) */
-export function loadSettings(dataRoot: string): Settings {
-  const raw = readNotifyJson(dataRoot, "settings");
+async function readNotify(dataRoot: string, name: NotifyDoc): Promise<unknown> {
+  const [kind, id] = docOf(dataRoot, name);
+  const doc = await userStore(dataRoot).docs.get(kind, id).catch(ioCorrupt(name));
+  return parseNotify(name, doc?.body ?? null);
+}
+
+/** 原子的读-改-写:`fn` 同步,拿到解析后的内容(没有是 null),返回要写回的值(undefined = 不改) */
+function updateNotify<T>(dataRoot: string, name: NotifyDoc, fn: (raw: unknown) => { value?: unknown; result: T }): Promise<T> {
+  const [kind, id] = docOf(dataRoot, name);
+  return userStore(dataRoot).docs.update(kind, id, (cur) => {
+    const { value, result } = fn(parseNotify(name, cur));
+    return { ...(value === undefined ? {} : { body: toText(value) }), result };
+  }).catch(ioCorrupt(name));
+}
+
+/** 设置没有文件 = 默认值;内容坏了**报错**(原文件里可能还有能救回来的机器人地址,不能让下一次保存覆盖掉) */
+function parseSettings(raw: unknown): Settings {
   if (raw === null) return structuredClone(DEFAULT_SETTINGS);
   if (!isObj(raw)) return corrupt("settings");
   const quiet = isObj(raw.quiet) ? raw.quiet : {};
@@ -237,25 +259,17 @@ export function loadSettings(dataRoot: string): Settings {
   };
 }
 
-/** 设置里有机器人地址 / 签名密钥:临时文件一创建就是仅当前用户可读,收紧后再换名,中间没有「谁都能读」的窗口 */
-async function saveSettings(dataRoot: string, s: Settings): Promise<void> {
-  const file = fileOf(dataRoot, "settings");
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(s, null, 2) + "\n", { flag: "wx", mode: 0o600 });
-    await restrictPrivateFileAsync(tmp);
-    fs.renameSync(tmp, file);
-  } catch (e) {
-    fs.rmSync(tmp, { force: true });
-    throw e;
-  }
+export async function loadSettings(dataRoot: string): Promise<Settings> {
+  return parseSettings(await readNotify(dataRoot, "settings"));
+}
+
+/** 改设置:读出、改、写回在同一次原子操作里;`fn` 里报错就不写 */
+function mutateSettings(dataRoot: string, fn: (s: Settings) => void): Promise<void> {
+  return updateNotify(dataRoot, "settings", (raw) => { const s = parseSettings(raw); fn(s); return { value: s, result: undefined }; });
 }
 
 /** 运行状态只是去重 / 冷却用的记账:坏了按空状态重来(最多重推一次),不挡住调度。符号链接照样拒绝 */
-function loadState(dataRoot: string): State {
-  let raw: unknown = null;
-  try { raw = readNotifyJson(dataRoot, "state"); } catch (e) { if (!(e instanceof ServiceError && e.code === "notify_file_corrupt")) throw e; }
+function parseState(raw: unknown): State {
   const strMap = (v: unknown): Record<string, string> => (isObj(v) ? Object.fromEntries(Object.entries(v).filter(([, x]) => typeof x === "string")) as Record<string, string> : {});
   if (!isObj(raw)) return { version: 1, jobs: {}, sent: {}, pushed: {} };
   const gate = isObj(raw.gate) && typeof raw.gate.day === "string" && typeof raw.gate.checked_at === "string"
@@ -269,9 +283,13 @@ function loadState(dataRoot: string): State {
     pushed: strMap(raw.pushed),
   };
 }
+const corruptAsEmpty = (e: unknown): null => { if (e instanceof ServiceError && e.code === "notify_file_corrupt") return null; throw e; };
 
-function loadInbox(dataRoot: string): InboxItem[] {
-  const raw = readNotifyJson(dataRoot, "inbox");
+async function loadState(dataRoot: string): Promise<State> {
+  return parseState(await readNotify(dataRoot, "state").catch(corruptAsEmpty));
+}
+
+function parseInbox(raw: unknown): InboxItem[] {
   if (raw === null) return [];
   const items = isObj(raw) && Array.isArray(raw.items) ? raw.items : corrupt("inbox");
   // 某一条结构坏了(比如 lines 被写成字符串,正文其实还在)也按损坏报错,不悄悄滤掉 ——
@@ -280,51 +298,46 @@ function loadInbox(dataRoot: string): InboxItem[] {
   return items as InboxItem[];
 }
 
-/** Exact local snapshot lookup, including items outside the overview page. */
-export function notifyInboxItem(dataRoot: string, id: string): InboxItem | null {
-  return loadInbox(dataRoot).find(item => item.id === id) ?? null;
+async function loadInbox(dataRoot: string): Promise<InboxItem[]> {
+  return parseInbox(await readNotify(dataRoot, "inbox"));
 }
 
-/** 同一进程内的读改写一律排队,避免收件箱「标已读」和任务写入互相覆盖 */
-let chain: Promise<unknown> = Promise.resolve();
-function serial<T>(fn: () => T | Promise<T>): Promise<T> {
-  const p = chain.then(fn, fn);
-  chain = p.catch(() => undefined);
-  return p;
+/** Exact local snapshot lookup, including items outside the overview page. */
+export async function notifyInboxItem(dataRoot: string, id: string): Promise<InboxItem | null> {
+  return (await loadInbox(dataRoot)).find(item => item.id === id) ?? null;
 }
 
 /**
- * 跨进程的读改写:双进程形态下定时任务(写 state / 收件箱)和本机 API(标已读、清空)在两个进程里,
- * 进程内排队管不到对方 —— 同步的读改写整段再持一把内核锁(process_ownership.ts:持有者进程退出即释放)。
+ * 状态的读改写:双进程形态下定时任务和本机 API 在两个进程里,由存储的原子读-改-写保证互不覆盖。
+ * 状态读坏了按空状态重来。
  */
-function serialLocked<T>(dataRoot: string, fn: () => T): Promise<T> {
-  return serial(() => withOwnershipLock(notifyPath(dataRoot, "io.owner"), fn));
+function mutateState<T = void>(dataRoot: string, fn: (s: State) => T): Promise<T> {
+  const [kind, id] = docOf(dataRoot, "state");
+  return userStore(dataRoot).docs.update(kind, id, (cur) => {
+    let raw: unknown = null;
+    try { raw = parseNotify("state", cur); } catch (e) { corruptAsEmpty(e); }
+    const s = parseState(raw);
+    const result = fn(s);
+    return { body: toText(s), result };
+  }).catch(ioCorrupt("state"));
 }
 
-function mutateState(dataRoot: string, fn: (s: State) => void): Promise<State> {
-  return serialLocked(dataRoot, () => {
-    const s = loadState(dataRoot);
-    fn(s);
-    writeJson(fileOf(dataRoot, "state"), s);
-    return s;
+/** 收件箱的读改写;`fn` 返回 undefined = 不改 */
+function mutateInbox(dataRoot: string, fn: (items: InboxItem[]) => InboxItem[] | undefined): Promise<void> {
+  return updateNotify(dataRoot, "inbox", (raw) => {
+    const items = fn(parseInbox(raw));
+    return { ...(items === undefined ? {} : { value: { version: 1, items: items.slice(0, INBOX_MAX) } }), result: undefined };
   });
 }
 
 function addInbox(dataRoot: string, items: InboxItem[]): Promise<void> {
   if (!items.length) return Promise.resolve();
-  return serialLocked(dataRoot, () => {
-    const all = [...items, ...loadInbox(dataRoot)].slice(0, INBOX_MAX);
-    writeJson(fileOf(dataRoot, "inbox"), { version: 1, items: all });
-  });
+  return mutateInbox(dataRoot, (all) => [...items, ...all]);
 }
 
 /** Local-only notices; this does not transmit to configured external channels. */
 export async function localNotice(dataRoot:string, item:Omit<InboxItem,"read"|"kind"|"at">) {
-  await serialLocked(dataRoot, () => {
-    const all=loadInbox(dataRoot);
-    if(all.some(x=>x.id===item.id)) return;
-    writeJson(fileOf(dataRoot,"inbox"),{version:1,items:[{...item,read:false,kind:"message",at:new Date().toISOString()},...all].slice(0,INBOX_MAX)});
-  });
+  await mutateInbox(dataRoot, (all) => (all.some(x=>x.id===item.id) ? undefined : [{...item,read:false,kind:"message",at:new Date().toISOString()},...all]));
 }
 
 const newId = () => crypto.randomBytes(6).toString("hex");
@@ -579,11 +592,11 @@ async function deliver(ctx: ServiceContext, job: ScheduledJobDef, messages: Noti
   await addInbox(ctx.dataRoot, deliveries.map(({ id, message: m }) => ({
     id, at: now.toISOString(), job: job.id, job_label: job.label, title: m.title, lines: m.lines, ...(m.link ? { link: m.link } : {}), ...(m.context ? { context: m.context } : {}), read: false, kind: "message" as const,
   })));
-  const settings = loadSettings(ctx.dataRoot);
+  const settings = await loadSettings(ctx.dataRoot);
   const hasChannel = settings.system || settings.webhooks.some((h) => h.enabled);
   if (!hasChannel) return "已放进收件箱(没开推送)";
   if (!manual && inQuietHours(settings.quiet, hm)) return "已放进收件箱(静默时段不推送)";
-  const state = loadState(ctx.dataRoot);
+  const state = await loadState(ctx.dataRoot);
   const notes: string[] = [];
   const sentKeys: string[] = [];
   let pushedAny = false;
@@ -626,10 +639,10 @@ async function runJob(ctx: ServiceContext, def: ScheduleDef, job: ScheduledJobDe
   running.add(key);
   const { day, hm } = localClock(now, def.timeZone);
   try {
-    const prev = loadState(ctx.dataRoot).jobs[job.id] ?? {};
-    await mutateState(ctx.dataRoot, (s) => { s.jobs[job.id] = { ...prev, status: "running", note: "正在运行" }; });
+    const prev = await mutateState(ctx.dataRoot, (s) => { const was = s.jobs[job.id] ?? {}; s.jobs[job.id] = { ...was, status: "running", note: "正在运行" }; return was; });
     try {
-      const r = checkResult(await withTimeout(JOB_TIMEOUT_MS, (signal) => job.run({ ctx, day, now, signal, state: prev.data, manual, at: jobAt(loadSettings(ctx.dataRoot), job) }), `「${job.label}」`));
+      const at = jobAt(await loadSettings(ctx.dataRoot), job);
+      const r = checkResult(await withTimeout(JOB_TIMEOUT_MS, (signal) => job.run({ ctx, day, now, signal, state: prev.data, manual, at }), `「${job.label}」`));
       const pushNote = await deliver(ctx, job, r.messages, now, hm, manual, deps);
       const note = [r.note ?? (r.messages.length ? `生成 ${r.messages.length} 条` : "没有要提醒的"), pushNote].filter(Boolean).join(";");
       const next: JobState = {
@@ -668,11 +681,12 @@ async function runJob(ctx: ServiceContext, def: ScheduleDef, job: ScheduledJobDe
  */
 const gateInflight = new Map<string, Promise<GateResult>>();
 
-function gateFor(ctx: ServiceContext, def: ScheduleDef, day: string, now: Date): Promise<GateResult> {
-  const cached = loadState(ctx.dataRoot).gate;
+async function gateFor(ctx: ServiceContext, def: ScheduleDef, day: string, now: Date): Promise<GateResult> {
+  const cached = (await loadState(ctx.dataRoot)).gate;
   if (cached && cached.day === day && (cached.status !== "unavailable" || now.getTime() - Date.parse(cached.checked_at) < GATE_RETRY_MS)) {
-    return Promise.resolve({ status: cached.status, reason: cached.reason ?? "" } as GateResult);
+    return { status: cached.status, reason: cached.reason ?? "" } as GateResult;
   }
+  // 从这里到登记进行中的查询之间没有 await:同时到的几次只会有一次真去判断
   const key = `${ctx.dataRoot}\n${day}`;
   const pending = gateInflight.get(key);
   if (pending) return pending;
@@ -746,8 +760,8 @@ export async function tick(ctx: ServiceContext, opts: { now?: Date; clock?: () =
       }
       lock.touch();
     }
-    const settings = loadSettings(ctx.dataRoot);
-    const state = loadState(ctx.dataRoot);
+    const settings = await loadSettings(ctx.dataRoot);
+    const state = await loadState(ctx.dataRoot);
     const due = def.jobs.filter((j) => {
       const st = state.jobs[j.id];
       if (!jobEnabled(settings, j) || jobAt(settings, j) > hm || st?.last_day === day) return false;
@@ -759,12 +773,13 @@ export async function tick(ctx: ServiceContext, opts: { now?: Date; clock?: () =
     const gate = await gateFor(ctx, def, day, now);
     report.gate = gate;
     if (gate.status === "unavailable") {
-      const fresh = loadState(ctx.dataRoot);
-      await mutateState(ctx.dataRoot, (s) => {
+      const noticed = await mutateState(ctx.dataRoot, (s) => {
+        const had = s.gate_notice_day === day;
         for (const j of due) s.jobs[j.id] = { ...(s.jobs[j.id] ?? {}), status: "blocked", note: `今天还没运行:${gate.reason}(15 分钟后再试)` };
         s.gate_notice_day = day;
+        return had;
       });
-      if (fresh.gate_notice_day !== day) {
+      if (!noticed) {
         await addInbox(ctx.dataRoot, [{ id: newId(), at: now.toISOString(), job: "", job_label: "定时任务", title: "今天的定时任务暂时没运行",
           lines: [gate.reason, "判断不了今天该不该运行时不运行,15 分钟后会再试一次;一直取不到就整天不推。"], read: false, kind: "notice" }]);
       }
@@ -837,11 +852,11 @@ function jobBusy(dataRoot: string, id: string): boolean {
 
 // ---------------------------------------------------------------- 接口
 
-export function notifyOverview(ctx: ServiceContext, opts: { def?: ScheduleDef | null; platform?: NodeJS.Platform } = {}) {
+export async function notifyOverview(ctx: ServiceContext, opts: { def?: ScheduleDef | null; platform?: NodeJS.Platform } = {}) {
   const def = opts.def === undefined ? currentSchedule() : opts.def;
-  const settings = loadSettings(ctx.dataRoot);
-  const state = loadState(ctx.dataRoot);
-  const inbox = loadInbox(ctx.dataRoot);
+  const settings = await loadSettings(ctx.dataRoot);
+  const state = await loadState(ctx.dataRoot);
+  const inbox = await loadInbox(ctx.dataRoot);
   return {
     scheduler: {
       running: schedulerActive(ctx.dataRoot),
@@ -888,8 +903,7 @@ export async function notifyAction(ctx: ServiceContext, action: string, body: un
   switch (action) {
     case "settings": {
       onlyKeys(b, ["system", "quiet", "cooldown_min", "jobs"]);
-      await serial(async () => {
-        const s = loadSettings(ctx.dataRoot);
+      await mutateSettings(ctx.dataRoot, (s) => {
         if (b.system !== undefined) { if (typeof b.system !== "boolean") bad("system 必须是 true / false"); s.system = b.system as boolean; }
         if (b.quiet !== undefined) {
           const q = isObj(b.quiet) ? b.quiet : bad("quiet 必须是对象");
@@ -913,7 +927,6 @@ export async function notifyAction(ctx: ServiceContext, action: string, body: un
             s.jobs[id] = { ...(s.jobs[id] ?? {}), ...(o as { enabled?: boolean; at?: string }) };
           }
         }
-        await saveSettings(ctx.dataRoot, s);
       });
       return notifyOverview(ctx, { def });
     }
@@ -927,12 +940,10 @@ export async function notifyAction(ctx: ServiceContext, action: string, body: un
       if (kind === "wecom" && b.secret !== undefined && b.secret !== "") bad("企业微信群机器人没有签名密钥,不用填");
       const secret = b.secret === undefined || b.secret === "" ? undefined : typeof b.secret === "string" && /^[\x21-\x7e]{8,128}$/.test(b.secret.trim()) ? b.secret.trim() : bad("签名密钥格式不对");
       const label = b.label === undefined ? "" : typeof b.label === "string" ? b.label.trim().slice(0, 40) : bad("label 必须是文字");
-      await serial(async () => {
-        const s = loadSettings(ctx.dataRoot);
+      await mutateSettings(ctx.dataRoot, (s) => {
         if (s.webhooks.length >= 10) bad("最多 10 个群机器人");
         if (s.webhooks.some((h) => h.url === url)) bad("这个机器人已经加过了");
         s.webhooks.push({ id: newId(), kind, url: url!, ...(secret ? { secret } : {}), label, enabled: true });
-        await saveSettings(ctx.dataRoot, s);
       });
       return notifyOverview(ctx, { def });
     }
@@ -942,19 +953,17 @@ export async function notifyAction(ctx: ServiceContext, action: string, body: un
       if (typeof b.id !== "string") bad("缺少 id");
       if (b.enabled !== undefined && typeof b.enabled !== "boolean") bad("enabled 必须是 true / false");
       if (b.label !== undefined && typeof b.label !== "string") bad("label 必须是文字");
-      await serial(async () => {
-        const s = loadSettings(ctx.dataRoot);
+      await mutateSettings(ctx.dataRoot, (s) => {
         const i = s.webhooks.findIndex((h) => h.id === b.id);
         if (i < 0) throw new ServiceError("not_found", "没有这个群机器人(可能已经删掉了)");
         if (action === "webhooks/remove") s.webhooks.splice(i, 1);
         else s.webhooks[i] = { ...s.webhooks[i]!, ...(b.enabled !== undefined ? { enabled: b.enabled as boolean } : {}), ...(b.label !== undefined ? { label: (b.label as string).trim().slice(0, 40) } : {}) };
-        await saveSettings(ctx.dataRoot, s);
       });
       return notifyOverview(ctx, { def });
     }
     case "test": {
       onlyKeys(b, ["channel"]);
-      const settings = loadSettings(ctx.dataRoot);
+      const settings = await loadSettings(ctx.dataRoot);
       const now = opts.now ?? new Date();
       const stamp = def ? `${localClock(now, def.timeZone).day} ${localClock(now, def.timeZone).hm}` : `${now.toISOString().slice(0, 16).replace("T", " ")}(UTC)`;
       const msg: NotifyMessage = { title: "测试消息", lines: [`这是一条测试消息,${stamp} 发出。收到说明这个渠道能用。`], link: "/inbox", dedupeKey: `test:${now.getTime()}` };
@@ -978,15 +987,12 @@ export async function notifyAction(ctx: ServiceContext, action: string, body: un
     case "inbox/read": {
       onlyKeys(b, ["ids", "all"]);
       const ids = b.all === true ? null : Array.isArray(b.ids) && b.ids.every((x) => typeof x === "string") ? new Set(b.ids as string[]) : bad("要么 all:true,要么给 ids");
-      await serialLocked(ctx.dataRoot, () => {
-        const items = loadInbox(ctx.dataRoot).map((x) => (ids === null || ids.has(x.id) ? { ...x, read: true } : x));
-        writeJson(fileOf(ctx.dataRoot, "inbox"), { version: 1, items });
-      });
+      await mutateInbox(ctx.dataRoot, (all) => all.map((x) => (ids === null || ids.has(x.id) ? { ...x, read: true } : x)));
       return notifyOverview(ctx, { def });
     }
     case "inbox/clear": {
       onlyKeys(b, []);
-      await serialLocked(ctx.dataRoot, () => writeJson(fileOf(ctx.dataRoot, "inbox"), { version: 1, items: [] }));
+      await mutateInbox(ctx.dataRoot, () => []);
       return notifyOverview(ctx, { def });
     }
     default:

@@ -24,7 +24,7 @@ export function themesOfStock(u: Universe, symbol: string, deny: readonly string
   return rows.sort((a, b) => b.level - a.level || a.members - b.members || a.name.localeCompare(b.name, "zh"));
 }
 
-export function stockThemes(ctx: ServiceContext, root: string, query: Record<string, string>): StockThemes {
+export async function stockThemes(ctx: ServiceContext, root: string, query: Record<string, string>): Promise<StockThemes> {
   const symbol = (query.symbol ?? "").trim();
   if (!/^\d{6}$/.test(symbol) || !symbolOf(symbol)) throw new ServiceError("bad_query", "symbol 要写成 6 位 A 股股票代码");
   const u = latestUniverse(root);
@@ -32,7 +32,7 @@ export function stockThemes(ctx: ServiceContext, root: string, query: Record<str
     kickUniverse(ctx);
     return { symbol, date: null, source: UNIVERSE_SOURCE, themes: [], note: "题材名单还没取到，正在后台取，稍后再打开" };
   }
-  const cfg = watchConfig(ctx).universe;
+  const cfg = (await watchConfig(ctx)).universe;
   const themes = themesOfStock(u, symbol, [...cfg.concept_name_deny, ...cfg.em_extra_name_deny]);
   return { symbol, date: u.date, source: UNIVERSE_SOURCE, themes, ...(themes.length ? {} : { note: `${u.date} 的题材名单里没有这只` }) };
 }

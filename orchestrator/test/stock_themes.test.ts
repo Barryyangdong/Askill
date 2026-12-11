@@ -40,20 +40,20 @@ test("屏蔽词里有指数成分、风格、财务属性、热度榜这类", ()
   for (const n of ["预制菜", "中华老字号", "低空经济", "白酒概念", "量子通信"]) assert.ok(!deny.some((w) => n.includes(w)), n);
 });
 
-test("读本机名单;没有名单时回空、写明原因", () => {
+test("读本机名单;没有名单时回空、写明原因", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "vra-stock-themes-"));
   const ctx = { repoRoot: root, dataRoot: root, python: "false", node: process.execPath } as ServiceContext;
   try {
     resetUniverse();
-    const none = stockThemes(ctx, root, { symbol: "000721" });
+    const none = await stockThemes(ctx, root, { symbol: "000721" });
     assert.equal(none.date, null);
     assert.match(none.note ?? "", /还没取到/);
     fs.mkdirSync(path.dirname(universeFile(root, U.date)), { recursive: true });
     fs.writeFileSync(universeFile(root, U.date), JSON.stringify(U));
-    const r = stockThemes(ctx, root, { symbol: "000721" });
+    const r = await stockThemes(ctx, root, { symbol: "000721" });
     assert.equal(r.date, "2026-12-09");
     assert.deepEqual(r.themes.map((t) => t.name), ["旅游概念", "预制菜", "社会服务"]);
-    assert.match(stockThemes(ctx, root, { symbol: "600003" }).note ?? "", /2026-12-09 的题材名单里没有这只/);
-    assert.throws(() => stockThemes(ctx, root, { symbol: "12" }));
+    assert.match((await stockThemes(ctx, root, { symbol: "600003" })).note ?? "", /2026-12-09 的题材名单里没有这只/);
+    await assert.rejects(stockThemes(ctx, root, { symbol: "12" }));
   } finally { resetUniverse(); fs.rmSync(root, { recursive: true, force: true }); }
 });

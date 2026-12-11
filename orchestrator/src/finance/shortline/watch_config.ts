@@ -1,15 +1,12 @@
 /**
  * 盯盘 · 题材、等级、开仓读数、事件这几块的规则与阈值。
  *
- * 全部是**确定性规则**：默认值写在这里，用户可以在 `<数据根>/shortline/watch-config.json` 里改（只认下面出现过的键、只认有限数字 / 布尔 / 字符串数组，
+ * 全部是**确定性规则**：默认值写在这里，用户可以改（存在用户数据的 `watch-config` 文档里，默认是 `<数据根>/shortline/watch-config.json`）（只认下面出现过的键、只认有限数字 / 布尔 / 字符串数组，
  * 别的原样忽略）。视图 `shortline_watch_config`：GET 读当前生效的值和默认值，POST `{action:"save", config}` 存、`{action:"reset"}` 恢复默认。
  * 改了以后下一轮计算就生效；已经定格落盘的读数（10:30 / 14:30 的判定、竞价榜、回放帧）不回头重算。
  */
-import fs from "node:fs";
-import path from "node:path";
-
 import { ServiceError, type ServiceContext } from "../../service.ts";
-import { writePrivateJson } from "./monitor_state.ts";
+import { declareDocKind, userStore } from "../../user_store.ts";
 
 export interface GradeRule { grade: number; label: string; min_limit_up: number; min_highest: number; min_persist: number }
 
@@ -143,7 +140,9 @@ export const DEFAULT_WATCH_CONFIG: WatchConfig = {
   replay: { keep_days: 20, themes_top: 40 },
 };
 
-export const configFile = (dataRoot: string) => path.join(dataRoot, "shortline", "watch-config.json");
+/** 存在 <数据根>/shortline/watch-config.json */
+declareDocKind("watch-config", { dir: "shortline" });
+const DOC = "watch-config";
 
 /** 把用户写的值叠到默认值上：结构以默认值为准，类型对不上的键忽略 */
 export function mergeConfig<T>(base: T, over: unknown): T {
@@ -170,16 +169,13 @@ export function mergeConfig<T>(base: T, over: unknown): T {
   return base;
 }
 
-const cache = new Map<string, { stamp: number; config: WatchConfig }>();
-export function watchConfig(ctx: Pick<ServiceContext, "dataRoot">): WatchConfig {
-  const file = configFile(ctx.dataRoot);
-  let stamp = 0;
-  try { stamp = fs.statSync(file).mtimeMs; } catch { return DEFAULT_WATCH_CONFIG; }
-  const hit = cache.get(file);
-  if (hit && hit.stamp === stamp) return hit.config;
+/** 按数据目录记住解析好的配置,文档版本变了才重新解析;最多记这么多个数据目录,最久没用的先丢 */
+const CACHE_MAX = 500;
+const cache = new Map<string, { version: number; config: WatchConfig }>();
+function parseConfig(text: string): WatchConfig {
   let config = DEFAULT_WATCH_CONFIG;
   try {
-    config = mergeConfig(DEFAULT_WATCH_CONFIG, JSON.parse(fs.readFileSync(file, "utf8")));
+    config = mergeConfig(DEFAULT_WATCH_CONFIG, JSON.parse(text));
     // 等级规则要从高到低；打乱了就按档位重排
     config = { ...config, grades: { ...config.grades, rules: [...config.grades.rules].sort((a, b) => b.grade - a.grade) } };
     // 多空日的门槛是「满足几条判据」：对不上判据条数的（比如旧版按分数写的 60 / 40）退回默认
@@ -188,22 +184,38 @@ export function watchConfig(ctx: Pick<ServiceContext, "dataRoot">): WatchConfig 
       const d = DEFAULT_WATCH_CONFIG.gate;
       config = { ...config, gate: { ...g, criteria: d.criteria, long_min: d.long_min, short_max: d.short_max } };
     }
-  } catch { /* 文件坏了：用默认值 */ }
-  cache.set(file, { stamp, config });
+  } catch { /* 内容坏了：用默认值 */ }
+  return config;
+}
+
+/**
+ * 当前生效的盯盘规则(用户改过的叠在默认值上)。每次都读一遍存储;
+ * 同一次请求 / 同一轮计算里只取一次,往下传(见 ThemesDeps.cfg、positionsRead 的 cfg 参数)。
+ */
+export async function watchConfig(ctx: Pick<ServiceContext, "dataRoot">): Promise<WatchConfig> {
+  const doc = await userStore(ctx.dataRoot).docs.get(DOC, DOC);
+  if (!doc) { cache.delete(ctx.dataRoot); return DEFAULT_WATCH_CONFIG; }
+  const hit = cache.get(ctx.dataRoot);
+  if (hit && hit.version === doc.version) { cache.delete(ctx.dataRoot); cache.set(ctx.dataRoot, hit); return hit.config; }
+  const config = parseConfig(doc.body);
+  cache.delete(ctx.dataRoot);
+  cache.set(ctx.dataRoot, { version: doc.version, config });
+  for (const k of cache.keys()) { if (cache.size <= CACHE_MAX) break; cache.delete(k); }
   return config;
 }
 
 export interface WatchConfigView { config: WatchConfig; defaults: WatchConfig; customized: boolean; file: string }
 export async function watchConfigView(ctx: ServiceContext): Promise<WatchConfigView> {
-  return { config: watchConfig(ctx), defaults: DEFAULT_WATCH_CONFIG, customized: fs.existsSync(configFile(ctx.dataRoot)), file: "shortline/watch-config.json" };
+  const customized = (await userStore(ctx.dataRoot).docs.get(DOC, DOC)) !== null;
+  return { config: await watchConfig(ctx), defaults: DEFAULT_WATCH_CONFIG, customized, file: "shortline/watch-config.json" };
 }
 export async function watchConfigAct(ctx: ServiceContext, body: Record<string, unknown>): Promise<WatchConfigView> {
   if (body.action === "reset") {
-    fs.rmSync(configFile(ctx.dataRoot), { force: true });
+    await userStore(ctx.dataRoot).docs.remove(DOC, DOC);
   } else if (body.action === "save") {
     if (!body.config || typeof body.config !== "object" || Array.isArray(body.config)) throw new ServiceError("bad_request", "config 要是一个对象");
     // 存的是叠完以后的完整配置：写错的键不会留在文件里
-    writePrivateJson(configFile(ctx.dataRoot), mergeConfig(DEFAULT_WATCH_CONFIG, body.config));
+    await userStore(ctx.dataRoot).docs.put(DOC, DOC, JSON.stringify(mergeConfig(DEFAULT_WATCH_CONFIG, body.config)));
   } else throw new ServiceError("bad_request", "action 只能是 save 或 reset");
   return watchConfigView(ctx);
 }

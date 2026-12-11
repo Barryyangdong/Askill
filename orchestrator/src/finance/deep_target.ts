@@ -35,7 +35,7 @@ export class FinanceDeepTargetResolver implements DeepTargetResolver {
   readonly #dataRoot: string;
   constructor(dataRoot: string) { this.#dataRoot = dataRoot; }
 
-  resolveDeepTarget(route: RouteDecision): DeepResearchTarget {
+  async resolveDeepTarget(route: RouteDecision): Promise<DeepResearchTarget> {
     const explicit = route.materials.inputs
       .filter((item) => item.kind === "entity" && item.status === "ready")
       .map((item) => item.id);
@@ -49,7 +49,7 @@ export class FinanceDeepTargetResolver implements DeepTargetResolver {
       if (item.status !== "ready") {
         throw new DeepExecutionError("deep_start_failed", "所选资料已缺失或尚未解析完成，请刷新资料列表后重新发起任务");
       }
-      const found = reportText(this.#dataRoot, item.id);
+      const found = await reportText(this.#dataRoot, item.id);
       if (!found || revisionOf(found.text) !== item.revision) {
         throw new DeepExecutionError("deep_start_failed", "资料在路由后发生变化，请重新发起任务");
       }

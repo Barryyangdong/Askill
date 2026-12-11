@@ -40,8 +40,20 @@ export async function userStoreContract(make: () => Promise<UserStore>, other?: 
   assert.equal(await s.docs.update("contract-doc", "fresh", (cur) => ({ body: "new", result: cur })), null);
   assert.deepEqual([await s.docs.remove("contract-doc", "fresh"), await s.docs.remove("contract-doc", "fresh")], [true, false]);
 
+  // 带层级的编号:各层互不相干;按前缀列举;同样能原子读-改-写
+  await s.docs.put("contract-doc", "甲/2026-01-01", "j1");
+  await s.docs.put("contract-doc", "甲/2026-01-02", "j2");
+  await s.docs.put("contract-doc", "乙/2026-01-01", "y1");
+  assert.equal((await s.docs.get("contract-doc", "甲/2026-01-02"))!.body, "j2");
+  assert.deepEqual((await s.docs.list("contract-doc", "甲")).map((d) => d.id), ["甲/2026-01-01", "甲/2026-01-02"]);
+  assert.deepEqual((await s.docs.list("contract-doc", "没有")).length, 0);
+  assert.ok((await s.docs.list("contract-doc")).every((d) => !d.id.includes("/")), "不给前缀只列不带层级的");
+  assert.equal(await s.docs.update("contract-doc", "甲/2026-01-01", (cur) => ({ body: `${cur}!`, result: cur })), "j1");
+  for (const id of ["甲/2026-01-01", "甲/2026-01-02", "乙/2026-01-01"]) assert.equal(await s.docs.remove("contract-doc", id), true);
+  for (const bad of ["a/b/c/d/e", "a//b", "a/../b", "/a"]) await assert.rejects(s.docs.get("contract-doc", bad), code("bad_name"));
+
   // 名字、大小、没登记的种类
-  for (const bad of ["", "..", "a/b", ".hidden", "a\\b", "x".repeat(200)]) await assert.rejects(s.docs.get("contract-doc", bad), code("bad_name"));
+  for (const bad of ["", "..", ".hidden", "a\\b", "x".repeat(200)]) await assert.rejects(s.docs.get("contract-doc", bad), code("bad_name"));
   await assert.rejects(s.docs.get("never-declared", "a"), code("bad_name"));
   await assert.rejects(s.docs.put("contract-small", "a", "x".repeat(17)), code("too_large"));
 

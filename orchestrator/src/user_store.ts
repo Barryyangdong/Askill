@@ -12,7 +12,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { atomicWrite } from "./fsutil.ts";
+import { restrictPrivateFile } from "./fsutil.ts";
 import { OwnershipLockTimeout, withOwnershipLock } from "./process_ownership.ts";
 
 export class UserStoreError extends Error {
@@ -30,7 +30,8 @@ export interface UserDocs {
   put(kind: string, id: string, body: string, opts?: { ifVersion?: number }): Promise<number>;
   /** 原子的读-改-写:`fn` 同步,拿到现有正文(没有是 null),返回新正文(null = 删除、undefined = 不改)和要带出去的结果 */
   update<T>(kind: string, id: string, fn: (cur: string | null) => { body?: string | null; result: T }): Promise<T>;
-  list(kind: string): Promise<DocMeta[]>;
+  /** 按编号升序列出一层:不给 `prefix` = 编号不带层级的那些;给了 = 正好在「prefix/」下一层的 */
+  list(kind: string, prefix?: string): Promise<DocMeta[]>;
   remove(kind: string, id: string): Promise<boolean>;
 }
 
@@ -106,6 +107,14 @@ export function checkName(name: string): string {
   if (typeof name !== "string" || !NAME.test(name)) throw new UserStoreError("bad_name", `名字不合法:${JSON.stringify(name)}`);
   return name;
 }
+/** 文档编号:一个名字,或用 / 分开的最多四段(每段都是合法名字),例如「某人/某天」 */
+export function checkDocId(id: string): string {
+  if (typeof id !== "string" || id.length > 256) throw new UserStoreError("bad_name", `名字不合法:${JSON.stringify(id)}`);
+  const segs = id.split("/");
+  if (segs.length > 4) throw new UserStoreError("bad_name", `名字不合法:${JSON.stringify(id)}`);
+  for (const seg of segs) checkName(seg);
+  return id;
+}
 /** 文件路径:用 / 分开的几段,每段都是合法名字 */
 export function checkFileKey(key: string): string {
   if (typeof key !== "string" || !key || key.length > 512) throw new UserStoreError("bad_name", `文件路径不合法:${JSON.stringify(key)}`);
@@ -141,11 +150,28 @@ const readText = (file: string): string | null => {
   try { return fs.readFileSync(file, "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return null; throw e; }
 };
 const mtime = (file: string): number => Math.floor(fs.statSync(file).mtimeMs);
+/**
+ * 写一份文件:先写临时文件再换名;一创建就只有当前用户可读(数据目录里都是使用者自己的东西)。
+ * `strict`(不外传的内容):在权限模型不同的系统上再额外收紧一次。
+ */
+function writePrivate(file: string, data: string | Buffer, strict = false): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = path.join(path.dirname(file), `.tmp-${process.pid}-${crypto.randomBytes(6).toString("hex")}.part`);
+  try {
+    fs.writeFileSync(tmp, data, { flag: "wx", mode: 0o600 });
+    if (strict) restrictPrivateFile(tmp);
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+const writeDoc = (file: string, body: string, def: DocKindDef): void => writePrivate(file, body, def.sealed === true);
 
 function fileStore(dataRoot: string): UserStore {
   const root = path.resolve(dataRoot);
   const dirOf = (def: DocKindDef, kind: string) => (def.dir === "." ? root : path.join(root, def.dir ?? kind));
-  const docFile = (kind: string, id: string) => { const def = docKind(kind); return path.join(dirOf(def, kind), `${checkName(id)}${def.ext ?? ".json"}`); };
+  const docFile = (kind: string, id: string) => { const def = docKind(kind); const segs = checkDocId(id).split("/"); return path.join(dirOf(def, kind), ...segs.slice(0, -1), `${segs.at(-1)}${def.ext ?? ".json"}`); };
   const partFile = (kind: string, part: string) => { const def = streamKind(kind); return path.join(dirOf(def, kind), `${checkName(part)}${def.ext ?? ".jsonl"}`); };
   const fileOf = (key: string) => path.join(root, ...checkFileKey(key).split("/"));
   const lines = (file: string): string[] => (readText(file) ?? "").split("\n").filter((l) => l.trim());
@@ -158,8 +184,9 @@ function fileStore(dataRoot: string): UserStore {
     },
     async put(kind, id, body, opts = {}) {
       const file = docFile(kind, id);
-      checkSize(body, docKind(kind));
-      const write = () => { atomicWrite(file, body); return versionOf(body); };
+      const def = docKind(kind);
+      checkSize(body, def);
+      const write = () => { writeDoc(file, body, def); return versionOf(body); };
       if (opts.ifVersion === undefined) { fs.mkdirSync(path.dirname(file), { recursive: true }); return write(); }
       return locked(file, () => {
         const cur = readText(file);
@@ -173,25 +200,28 @@ function fileStore(dataRoot: string): UserStore {
       return locked(file, () => {
         const { body, result } = fn(readText(file));
         if (body === null) fs.rmSync(file, { force: true });
-        else if (body !== undefined) { checkSize(body, def); atomicWrite(file, body); }
+        else if (body !== undefined) { checkSize(body, def); writeDoc(file, body, def); }
         return result;
       });
     },
-    async list(kind) {
+    async list(kind, prefix) {
       const def = docKind(kind);
       const ext = def.ext ?? ".json";
-      let names: string[];
-      try { names = fs.readdirSync(dirOf(def, kind)); } catch { return []; }
+      const base = dirOf(def, kind);
       const out: DocMeta[] = [];
-      for (const n of names.sort()) {
-        if (!n.endsWith(ext)) continue;
-        const id = n.slice(0, -ext.length);
-        if (!NAME.test(id)) continue;
-        const file = path.join(dirOf(def, kind), n);
-        const body = readText(file);
-        if (body !== null) out.push({ id, version: versionOf(body), updatedAt: mtime(file), size: Buffer.byteLength(body, "utf8") });
+      // 只列这一层:不给前缀 = 不带层级的那些;给了前缀 = 正好在「prefix/」下一层的
+      const rel = prefix === undefined ? "" : `${checkDocId(prefix)}/`;
+      const dir = prefix === undefined ? base : path.join(base, ...prefix.split("/"));
+      let entries: fs.Dirent[];
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
+      for (const e of entries) {
+        if (!e.isFile() || !e.name.endsWith(ext)) continue;
+        const name = e.name.slice(0, -ext.length);
+        if (!NAME.test(name)) continue;
+        const body = readText(path.join(dir, e.name));
+        if (body !== null) out.push({ id: `${rel}${name}`, version: versionOf(body), updatedAt: mtime(path.join(dir, e.name)), size: Buffer.byteLength(body, "utf8") });
       }
-      return out;
+      return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     },
     async remove(kind, id) {
       const file = docFile(kind, id);
@@ -201,12 +231,24 @@ function fileStore(dataRoot: string): UserStore {
     },
   };
 
+  const endsOpen = (file: string): boolean => {
+    let fd: number;
+    try { fd = fs.openSync(file, "r"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return false; throw e; }
+    try {
+      const size = fs.fstatSync(fd).size;
+      if (!size) return false;
+      const last = Buffer.alloc(1);
+      fs.readSync(fd, last, 0, 1, size - 1);
+      return last[0] !== 0x0a;
+    } finally { fs.closeSync(fd); }
+  };
   const appendLines = (kind: string, file: string, bodies: readonly string[]) => {
     if (!bodies.length) return;
     const def = streamKind(kind);
     for (const b of bodies) { checkLine(b); checkSize(b, def); }
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, `${bodies.join("\n")}\n`, { mode: 0o600 });
+    // 上一次写到一半断掉、没留换行:先补一个,别让新记录和半截粘成同一行
+    fs.appendFileSync(file, `${endsOpen(file) ? "\n" : ""}${bodies.join("\n")}\n`, { mode: 0o600 });
   };
   const streams: UserStreams = {
     async append(kind, part, bodies) { const file = partFile(kind, part); locked(file, () => appendLines(kind, file, bodies)); },
@@ -245,7 +287,7 @@ function fileStore(dataRoot: string): UserStore {
       const file = fileOf(key);
       const buf = typeof data === "string" ? Buffer.from(data, "utf8") : data;
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      atomicWrite(file, buf);
+      writePrivate(file, buf, true);
       return { size: buf.length, sha256: crypto.createHash("sha256").update(buf).digest("hex") };
     },
     async get(key) {

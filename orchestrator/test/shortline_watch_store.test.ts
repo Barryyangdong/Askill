@@ -9,7 +9,7 @@ import "../src/finance/register_tasks.ts";
 import { ServiceError, type ServiceContext } from "../src/service.ts";
 import type { MarketQuote } from "../src/finance/shortline/market_scan.ts";
 import { auctionCandidates, auctionFixed, auctionMatching, auctionRebuilt, readAuction, saveAuction, type AuctionData } from "../src/finance/shortline/watch_auction.ts";
-import { DEFAULT_WATCH_CONFIG as CFG, configFile, watchConfig, watchConfigAct, watchConfigView } from "../src/finance/shortline/watch_config.ts";
+import { DEFAULT_WATCH_CONFIG as CFG, watchConfig, watchConfigAct, watchConfigView } from "../src/finance/shortline/watch_config.ts";
 import { appendEvents, detectEvents, eventsFile, loadEvents, newEventState, pushPersonalEvents, resetWatchEvents, watchEvents, type EventSnap, type WatchEvent } from "../src/finance/shortline/watch_events.ts";
 import { REPLAY_PANELS, appendFrame, frameAt, framesOf, replayDays, replayFile, resetReplay, watchReplay, type ReplayFrame } from "../src/finance/shortline/watch_replay.ts";
 import {
@@ -280,17 +280,17 @@ test("规则配置视图：存的是叠到默认值上的完整配置；等级�
     assert.deepEqual([v1.customized, v1.config.gate.long_min, v1.config.gate.morning_at, v1.config.gate.short_max], [true, 5, "10:00", 1]);
     assert.deepEqual(v1.config.grades.rules.map((r) => r.grade), [5, 4, 3, 2]);
     assert.deepEqual(v1.defaults, CFG);
-    assert.ok(!("乱写" in JSON.parse(fs.readFileSync(configFile(ctx.dataRoot), "utf8"))));
-    assert.equal(watchConfig(ctx).gate.long_min, 5);
+    const configFile = path.join(ctx.dataRoot, "shortline", "watch-config.json");
+    assert.ok(!("乱写" in JSON.parse(fs.readFileSync(configFile, "utf8"))));
+    assert.equal((await watchConfig(ctx)).gate.long_min, 5);
     // 旧版把多空门槛写成分数（60 / 40）：对不上判据条数，退回默认的 4 / 1
-    fs.writeFileSync(configFile(ctx.dataRoot), JSON.stringify({ gate: { long_min: 60, short_max: 40 } }));
-    fs.utimesSync(configFile(ctx.dataRoot), new Date(), new Date(Date.now() + 2500));
-    assert.deepEqual([watchConfig(ctx).gate.long_min, watchConfig(ctx).gate.short_max], [4, 1]);
+    fs.writeFileSync(configFile, JSON.stringify({ gate: { long_min: 60, short_max: 40 } }));
+    const old = await watchConfig(ctx);
+    assert.deepEqual([old.gate.long_min, old.gate.short_max], [4, 1]);
     await assert.rejects(watchConfigAct(ctx, { action: "save", config: [] }), bad(/config 要是一个对象/));
     await assert.rejects(watchConfigAct(ctx, { action: "别的" }), bad(/save 或 reset/));
-    fs.writeFileSync(configFile(ctx.dataRoot), "{坏的");
-    fs.utimesSync(configFile(ctx.dataRoot), new Date(), new Date(Date.now() + 5000));
-    assert.deepEqual(watchConfig(ctx), CFG);
+    fs.writeFileSync(configFile, "{坏的");
+    assert.deepEqual(await watchConfig(ctx), CFG);
     const v2 = await runViewAction(ctx, "shortline_watch_config", { action: "reset" }, signal) as typeof v0;
     assert.deepEqual([v2.customized, v2.config], [false, CFG]);
   } finally { clean(ctx); }

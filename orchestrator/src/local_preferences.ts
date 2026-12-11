@@ -1,49 +1,60 @@
-import fs from "node:fs";
-import path from "node:path";
+import { declareDocKind, userStore } from "./user_store.ts";
 
 const KEYS = new Set(["workspace", "candidate-presets", "candidate-form", "workbench", "chart-settings"]);
+const MAX = 128000;
 // Five full preference entries, plus their keys and the export envelope.
-export const PREFERENCE_BACKUP_MAX_BYTES = KEYS.size * 128000 + 1024;
-export function preference(root: string, key: string) {
+export const PREFERENCE_BACKUP_MAX_BYTES = KEYS.size * MAX + 1024;
+
+/** preferences/<key>.json 与 preferences/before-restore.json */
+declareDocKind("preference", { dir: "preferences", maxBytes: PREFERENCE_BACKUP_MAX_BYTES });
+/** preferences/<key>.json.backup:上一次保存前的内容 */
+declareDocKind("preference-backup", { dir: "preferences", ext: ".json.backup", maxBytes: MAX });
+
+type Entry = { revision: number; value: unknown };
+const EMPTY: Entry = { revision: 0, value: null };
+const parse = (body: string | null): Entry => (body === null ? { ...EMPTY } : JSON.parse(body) as Entry);
+
+export async function preference(root: string, key: string): Promise<Entry> {
   if (!KEYS.has(key)) throw new Error("Unsupported preference");
-  const file = path.join(root, "preferences", `${key}.json`);
-  if (!fs.existsSync(file)) return { revision: 0, value: null };
-  return JSON.parse(fs.readFileSync(file, "utf8")) as {revision: number; value: unknown};
+  return parse((await userStore(root).docs.get("preference", key))?.body ?? null);
 }
-export function savePreference(root: string, key: string, value: unknown, expected: number) {
-  const prev = preference(root, key);
-  if (prev.revision !== expected) throw new Error("设置已在其他窗口更新，请重新载入后修改。");
-  const next = { revision: prev.revision + 1, value };
-  const json = JSON.stringify(next);
-  if (Buffer.byteLength(json) > 128000) throw new Error("设置内容过大");
-  const dir = path.join(root, "preferences"); fs.mkdirSync(dir, {recursive:true});
-  const file = path.join(dir, `${key}.json`);
-  if (fs.existsSync(file)) fs.copyFileSync(file, file + ".backup");
-  fs.writeFileSync(file + ".tmp", json, {mode:0o600}); fs.renameSync(file + ".tmp", file);
+export async function savePreference(root: string, key: string, value: unknown, expected: number): Promise<Entry> {
+  if (!KEYS.has(key)) throw new Error("Unsupported preference");
+  const store = userStore(root);
+  const { next, prevBody } = await store.docs.update("preference", key, (cur) => {
+    const prev = parse(cur);
+    if (prev.revision !== expected) throw new Error("设置已在其他窗口更新，请重新载入后修改。");
+    const next = { revision: prev.revision + 1, value };
+    const json = JSON.stringify(next);
+    if (Buffer.byteLength(json) > MAX) throw new Error("设置内容过大");
+    return { body: json, result: { next, prevBody: cur } };
+  });
+  if (prevBody !== null) await store.docs.put("preference-backup", key, prevBody);
   return next;
 }
 
-export function preferenceBackup(root: string) {
-  return {version:1,created_at:new Date().toISOString(),preferences:Object.fromEntries([...KEYS].map(key=>[key,preference(root,key)]))};
+export async function preferenceBackup(root: string) {
+  const preferences: Record<string, Entry> = {};
+  for (const key of KEYS) preferences[key] = await preference(root, key);
+  return { version: 1, created_at: new Date().toISOString(), preferences };
 }
-export function restorePreferences(root:string, input:unknown) {
-  const bundle=input as ReturnType<typeof preferenceBackup>;
-  if(!bundle||bundle.version!==1||!bundle.preferences||typeof bundle.preferences!=="object"||Array.isArray(bundle.preferences))throw Error("Invalid backup format");
-  const entries=Object.entries(bundle.preferences);
-  if(!entries.length||entries.some(([key,item])=>!KEYS.has(key)||!item||!Number.isInteger(item.revision)||!Object.hasOwn(item,"value"))||Buffer.byteLength(JSON.stringify(bundle))>PREFERENCE_BACKUP_MAX_BYTES)throw Error("Invalid backup entries");
+export async function restorePreferences(root: string, input: unknown) {
+  const bundle = input as Awaited<ReturnType<typeof preferenceBackup>>;
+  if (!bundle || bundle.version !== 1 || !bundle.preferences || typeof bundle.preferences !== "object" || Array.isArray(bundle.preferences)) throw Error("Invalid backup format");
+  const entries = Object.entries(bundle.preferences);
+  if (!entries.length || entries.some(([key, item]) => !KEYS.has(key) || !item || !Number.isInteger(item.revision) || !Object.hasOwn(item, "value")) || Buffer.byteLength(JSON.stringify(bundle)) > PREFERENCE_BACKUP_MAX_BYTES) throw Error("Invalid backup entries");
   // Validate every entry before the first write. Preserve the previous complete bundle.
-  for(const [,item] of entries)if(Buffer.byteLength(JSON.stringify(item))>128000)throw Error("Preference too large");
-  const before=preferenceBackup(root);
-  const dir=path.join(root,"preferences");fs.mkdirSync(dir,{recursive:true});
-  fs.writeFileSync(path.join(dir,"before-restore.json"),JSON.stringify(before),{mode:0o600});
-  try { for(const [key,item] of entries)savePreference(root,key,item.value,preference(root,key).revision); }
-  catch(error) {
-    for(const [key,item] of Object.entries(before.preferences)) {
-      const file=path.join(dir,`${key}.json`);
-      if(item.revision===0)fs.rmSync(file,{force:true});
-      else {fs.writeFileSync(file+".tmp",JSON.stringify(item),{mode:0o600});fs.renameSync(file+".tmp",file);}
+  for (const [, item] of entries) if (Buffer.byteLength(JSON.stringify(item)) > MAX) throw Error("Preference too large");
+  const store = userStore(root);
+  const before = await preferenceBackup(root);
+  await store.docs.put("preference", "before-restore", JSON.stringify(before));
+  try { for (const [key, item] of entries) await savePreference(root, key, item.value, (await preference(root, key)).revision); }
+  catch (error) {
+    for (const [key, item] of Object.entries(before.preferences)) {
+      if (item.revision === 0) await store.docs.remove("preference", key);
+      else await store.docs.put("preference", key, JSON.stringify(item));
     }
     throw error;
   }
-  return {restored:entries.length};
+  return { restored: entries.length };
 }

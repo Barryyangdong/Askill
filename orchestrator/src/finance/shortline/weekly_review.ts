@@ -214,7 +214,7 @@ export async function startWeeklyReview(ctx: ServiceContext, body: Record<string
   const today = localClock(now, SCHEDULE_TZ).day;
   if (end > today) throw new ServiceError("bad_request", `${end} 还没到`);
   const ws = weekStart(end);
-  const release = ensureCapacity(LEDGER_KIND, ws, `${ws} 起这一周的周报`);
+  const release = ensureCapacity(ctx, LEDGER_KIND, ws, `${ws} 起这一周的周报`);
   try {
     return await prepareWeekly(ctx, body, end, ws, today, signal, now, turn);
   } finally {
@@ -315,12 +315,12 @@ export async function shortlineWeeklyReview(ctx: ServiceContext, query: Record<s
     sections: SECTIONS.map((d) => ({ id: d.id, label: LABEL.get(d.id)!, desc: d.desc })),
     versions,
     weeks: [...counts].map(([w, count]) => ({ week_start: w, count })).sort((a, b) => b.week_start.localeCompare(a.week_start)).slice(0, 12),
-    runs: runsOf(LEDGER_KIND, ws),
+    runs: runsOf(ctx, LEDGER_KIND, ws),
   };
 }
 
 export async function shortlineWeeklyReviewAct(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal): Promise<ReviewRun> {
   if (body.action === "start") return startWeeklyReview(ctx, body, signal);
-  if (body.action === "cancel") return cancelRun(String(body.id ?? ""), LEDGER_KIND, "周报");
+  if (body.action === "cancel") return cancelRun(ctx, String(body.id ?? ""), LEDGER_KIND, "周报");
   throw new ServiceError("bad_request", "只支持 action=start / cancel");
 }

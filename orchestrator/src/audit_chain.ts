@@ -12,16 +12,20 @@
  * ⚠️ 登记失败**不能**拦住原来的操作(研究照常结束、台账照常保存)——调用方吞掉错误、只打一行日志;
  *    没登记上的对象下次核对会显示成「没登记」或「和登记时不一样」,不会被说成没问题。
  *
- * 落盘:`<dataRoot>/audit/chain.jsonl`,一行一条,只追加,写入持台账同一套文件锁(`ledger.withLock`)。
- * ⚠️ 这把锁现在是内核级的(SQLite 写锁,持有者死了内核立即释放),两个进程同时追加不会撞号。
+ * 存放:用户数据存储(user_store.ts)的记录流 `audit` 的 `chain` 段,默认落在 `<dataRoot>/audit/chain.jsonl`,一行一条,只追加。
+ * ⚠️ 追加用存储的原子追加(拿到最后一条、分配序号、写入在同一次操作里),两个进程同时追加不会撞号。
  *    万一仍有两条撞上同一个序号(库外工具改过登记簿),核对会把后一条报成「接不上」—— 宁可多报一处,不会悄悄漏掉。
  *    不为此放宽链的规则:放宽了,别人也就能往链上插一条「同号」的登记。
  */
 import fs from "node:fs";
 import path from "node:path";
 
-import { NOFOLLOW_FLAG, nowIso, sha256File, sha256Text } from "./fsutil.ts";
-import { withLock } from "./ledger.ts";
+import { nowIso, sha256File, sha256Text } from "./fsutil.ts";
+import { declareStreamKind, userStore } from "./user_store.ts";
+
+/** audit/chain.jsonl */
+declareStreamKind("audit", { dir: "audit", maxBytes: 16 * 1024 * 1024 });
+const PART = "chain";
 
 export const GENESIS = "0".repeat(64);
 
@@ -184,62 +188,68 @@ export function parseChain(text: string): ParsedChain {
   return { entries, problems };
 }
 
-/** 登记簿所在的文件夹不能是链接:否则读写都落到别处去了 */
-function guardChainDir(dataRoot: string): void {
-  let st: fs.Stats;
-  try { st = fs.lstatSync(path.dirname(chainFile(dataRoot))); } catch { return; }
-  if (st.isSymbolicLink()) throw new AuditError("chain_link", "登记簿所在的文件夹是一个符号链接，不读它（可能被人换掉了）");
+/** 本机文件形态下,登记簿所在的文件夹和登记簿本身都不能是链接:否则读写都落到别处去了 */
+function guardChain(dataRoot: string): void {
+  const file = chainFile(dataRoot);
+  for (const [p, what] of [[path.dirname(file), "登记簿所在的文件夹"], [file, "登记簿"]] as const) {
+    let st: fs.Stats;
+    try { st = fs.lstatSync(p); } catch { return; }
+    if (st.isSymbolicLink()) throw new AuditError("chain_link", `${what}是一个符号链接，不读它（可能被人换掉了）`);
+  }
 }
 
-function readChainText(dataRoot: string): string {
-  guardChainDir(dataRoot);
-  const file = chainFile(dataRoot);
-  if (!fs.existsSync(file)) return "";
-  if (fs.lstatSync(file).isSymbolicLink()) throw new AuditError("chain_link", "登记簿是一个符号链接，不读它（可能被人换掉了）");
-  return fs.readFileSync(file, "utf8");
+/**
+ * 整份登记簿,按行拼回文本。最后不补换行:最后一行读不出来时按「没写完」说明
+ * (追加时存储会先另起一行,半截之后再有登记,它就成了中间读不出来的一行)。
+ */
+async function readChainText(dataRoot: string): Promise<string> {
+  guardChain(dataRoot);
+  return (await userStore(dataRoot).streams.read("audit", PART)).map((r) => r.body).join("\n");
 }
 
 /* ---------------- 写链 ---------------- */
 
-/** 最后一条格式完整的登记:先看最后一行,读不出来再整份解析 */
-function lastEntry(text: string): AuditEntry | null {
-  const lines = text.split("\n").filter((l) => l.trim());
-  const tail = lines.at(-1);
-  if (tail) {
-    try { const e = asEntry(JSON.parse(tail)); if (e) return e; } catch { /* 走整份解析 */ }
-  }
-  return parseChain(text).entries.at(-1) ?? null;
-}
+/** 最后一行读不出来、又没有整份解析的结果可用:读一遍整份再来 */
+class NeedWholeChain extends Error {}
 
-/** 追加若干条(同一次写入、同一把锁)。返回写进去的登记 */
-export function appendAudit(dataRoot: string, items: readonly AuditInput[]): AuditEntry[] {
+/** 追加若干条(一次原子追加)。返回写进去的登记 */
+export async function appendAudit(dataRoot: string, items: readonly AuditInput[]): Promise<AuditEntry[]> {
   if (!items.length) return [];
-  const file = chainFile(dataRoot);
-  guardChainDir(dataRoot);   // 锁文件也建在这个文件夹里:先查,别把锁写到别处
-  return withLock(file, () => {
-    const text = readChainText(dataRoot);
-    const last = lastEntry(text);
-    let prev = last?.hash ?? GENESIS;
-    let seq = last?.seq ?? 0;
-    const at = nowIso();
-    const out = items.map((it) => {
-      seq += 1;
-      const base: Omit<AuditEntry, "hash"> = { seq, at, subject: it.subject, ref: it.ref, action: it.action, content: it.content, ...(it.files ? { files: it.files } : {}), prev };
-      const e: AuditEntry = { ...base, hash: entryHash(base) };
-      prev = e.hash;
-      return e;
-    });
-    // 上一次写到一半断掉、没留换行:先补一个,别让新登记和半截粘成同一行(那样新的这条也读不出来)
-    const lead = text && !text.endsWith("\n") ? "\n" : "";
-    const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT | NOFOLLOW_FLAG, 0o600);
+  guardChain(dataRoot);
+  const streams = userStore(dataRoot).streams;
+  // 最后一行读不出来(写到一半断掉)时,接在整份解析出的最后一条完整登记后面;只在条数没变时沿用这份结果
+  let whole: { count: number; last: AuditEntry | null } | null = null;
+  for (let attempt = 0; ; attempt++) {
+    let out: AuditEntry[] = [];
     try {
-      fs.writeSync(fd, Buffer.from(lead + out.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf8"));
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
+      await streams.appendWith("audit", PART, (tail, count) => {
+        let last: AuditEntry | null = null;
+        if (tail !== null) {
+          try { last = asEntry(JSON.parse(tail)); } catch { /* 走整份解析 */ }
+          if (!last) {
+            if (!whole || whole.count !== count) throw new NeedWholeChain();
+            last = whole.last;
+          }
+        }
+        let prev = last?.hash ?? GENESIS;
+        let seq = last?.seq ?? 0;
+        const at = nowIso();
+        out = items.map((it) => {
+          seq += 1;
+          const base: Omit<AuditEntry, "hash"> = { seq, at, subject: it.subject, ref: it.ref, action: it.action, content: it.content, ...(it.files ? { files: it.files } : {}), prev };
+          const e: AuditEntry = { ...base, hash: entryHash(base) };
+          prev = e.hash;
+          return e;
+        });
+        return out.map((e) => JSON.stringify(e));
+      });
+      return out;
+    } catch (e) {
+      if (!(e instanceof NeedWholeChain) || attempt >= 4) throw e;
+      const rows = await streams.read("audit", PART);
+      whole = { count: rows.length, last: parseChain(rows.map((r) => r.body).join("\n")).entries.at(-1) ?? null };
     }
-    return out;
-  });
+  }
 }
 
 /* ---------------- 核对 ---------------- */
@@ -287,8 +297,8 @@ function diffFiles(was: Record<string, string> | undefined, now: Record<string, 
 const keyOf = (subject: AuditSubject, ref: string) => `${subject}\u0000${ref}`;
 
 /** 只读:复算链、对比现状。不写任何东西 */
-export function verifyAudit(dataRoot: string, snap: AuditSnapshot): AuditReport {
-  const { entries, problems } = parseChain(readChainText(dataRoot));
+export async function verifyAudit(dataRoot: string, snap: AuditSnapshot): Promise<AuditReport> {
+  const { entries, problems } = parseChain(await readChainText(dataRoot));
   const latest = new Map<string, AuditEntry>();
   for (const e of entries) latest.set(keyOf(e.subject, e.ref), e);
   const issues: AuditIssue[] = [];
@@ -333,8 +343,8 @@ export function verifyAudit(dataRoot: string, snap: AuditSnapshot): AuditReport 
  * 按现状登记:没登记的补登(总是做);和登记时不一样的「按现在的内容重新登记」、
  * 不见了的「确认已经不在」只在调用方明确要求时做 —— 这两类等于用户认下了改动,旧登记仍留在链上。
  */
-export function registerAudit(dataRoot: string, snap: AuditSnapshot, opts: { changed?: boolean; missing?: boolean } = {}): AuditEntry[] {
-  const report = verifyAudit(dataRoot, snap);
+export async function registerAudit(dataRoot: string, snap: AuditSnapshot, opts: { changed?: boolean; missing?: boolean } = {}): Promise<AuditEntry[]> {
+  const report = await verifyAudit(dataRoot, snap);
   const items: AuditInput[] = [];
   for (const i of report.issues) {
     const action: AuditAction | null = i.kind === "unregistered" ? "backfill" : i.kind === "changed" && opts.changed ? "reseal" : i.kind === "missing" && opts.missing ? "drop" : null;
@@ -364,11 +374,11 @@ export interface HeadCheck { ok: boolean; seq: number | null; why: string }
  * 拿以前保存的链头来比。对得上 = 从第 1 条到那一条,登记簿在保存链头之后没被改写过
  * (前提是链本身在那之前是通的 —— 每条都压着上一条的指纹)。
  */
-export function checkHead(dataRoot: string, saved: string): HeadCheck {
+export async function checkHead(dataRoot: string, saved: string): Promise<HeadCheck> {
   const hash = /\b[0-9a-f]{64}\b/i.exec(saved)?.[0]?.toLowerCase();
   if (!hash) return { ok: false, seq: null, why: "没在粘贴的内容里找到 64 位的指纹" };
   const m = /第\s*(\d+)\s*条/.exec(saved);
-  const { entries, problems } = parseChain(readChainText(dataRoot));
+  const { entries, problems } = parseChain(await readChainText(dataRoot));
   const target = m ? entries.find((e) => e.seq === Number(m[1])) : entries.find((e) => e.hash === hash);
   const seq = m ? Number(m[1]) : target?.seq ?? null;
   if (!target) {

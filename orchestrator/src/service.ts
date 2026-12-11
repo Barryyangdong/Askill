@@ -50,6 +50,7 @@ import { redact } from "./service_redact.ts";
 import { CredentialError, authEnvValue, savedCredential } from "./saved_credentials.ts";
 import { runMetrics } from "./run_compare.ts";
 import { AuditError, appendAudit, checkHead, formatHead, ledgerSeal, registerAudit, verifyAudit, type AuditInput, type AuditReport, type AuditSnapshot, type HeadCheck } from "./audit_chain.ts";
+import { userStore } from "./user_store.ts";
 import { PRODUCT_NAME } from "./brand.ts";
 import type { AlertsResult, RunCompareResult, RunListItem, RunReport, RunStatus, StartResult } from "./contract/research.ts";
 import type { LedgerKindDef, LedgerLabels, LedgerRemoved } from "./contract/ledger.ts";
@@ -349,7 +350,7 @@ async function fetchEndpointCore(
     }
     // 取数进程:最小环境 + 该端点声明的 auth_env(只此一个;垂类声明过的另认设置页保存的)+ 用户显式的 TLS 降级开关
     const extra: Record<string, string> = {};
-    const authValue = ep.auth_env ? authEnvValue(ep.auth_env, ctx.dataRoot) : undefined;
+    const authValue = ep.auth_env ? await authEnvValue(ep.auth_env, ctx.dataRoot) : undefined;
     if (ep.auth_env && authValue) extra[ep.auth_env] = authValue;
     if (process.env.VRA_ALLOW_INSECURE_TLS) extra.VRA_ALLOW_INSECURE_TLS = process.env.VRA_ALLOW_INSECURE_TLS;
     const timeout = Math.min(Math.max(Number(req.timeout_ms) || 180_000, 1_000, ctx.fetchTimeoutFloorMs ?? 0), 600_000);
@@ -1035,16 +1036,16 @@ export function deleteRun(ctx: ServiceContext, runId: string): { run_id: string;
     console.error(`[deleteRun] 删除未完成(${code}):${redact(e instanceof Error ? e.message : String(e), 200)}`);
     throw new ServiceError("delete_failed", `删除没能完成(${code}),这次归档可能只删掉了一部分,请检查该运行目录的权限或是否被其他程序占用`);
   }
-  auditQuietly(ctx, [{ subject: "run", ref: id, action: "remove", content: null }]);
+  void auditQuietly(ctx, [{ subject: "run", ref: id, action: "remove", content: null }]);
   forgetRun(ctx.dataRoot, id);
   return { run_id: id, deleted: true };
 }
 
-export function knowledgeRecall(ctx: ServiceContext, symbol: string, market: string): (Omit<KnowledgeRecall, "path"> & { path: string }) | null {
+export async function knowledgeRecall(ctx: ServiceContext, symbol: string, market: string): Promise<(Omit<KnowledgeRecall, "path"> & { path: string }) | null> {
   const sym = assertSymbol(symbol, "cn6");
   const mk = assertMarket(market);
   safePath(ctx, "knowledge", "companies", `${mk || "XX"}_${sym}`, "latest.md");
-  const k = recallKnowledge({ dataRoot: ctx.dataRoot, symbol: sym, market: mk });
+  const k = await recallKnowledge({ dataRoot: ctx.dataRoot, symbol: sym, market: mk });
   return k ? { ...k, path: rel(ctx, k.path) } : null;
 }
 
@@ -1404,19 +1405,19 @@ function credentialOrThrow(id: string) {
 }
 
 /** 设置页选填凭据的状态(垂类声明,见 Plugin.savedCredentials):只给来源和打码后的样子,不回传原文 */
-export function credentialStatus(ctx: Pick<ServiceContext, "dataRoot">, id: string, env: NodeJS.ProcessEnv = process.env): unknown {
+export async function credentialStatus(ctx: Pick<ServiceContext, "dataRoot">, id: string, env: NodeJS.ProcessEnv = process.env): Promise<unknown> {
   return credentialOrThrow(id).status(ctx.dataRoot, env);
 }
 
 /** 设置页保存 / 清除选填凭据:请求体 {<bodyField>: 值},值为 null = 清除 */
-export function setCredential(ctx: Pick<ServiceContext, "dataRoot">, id: string, body: unknown, env: NodeJS.ProcessEnv = process.env): unknown {
+export async function setCredential(ctx: Pick<ServiceContext, "dataRoot">, id: string, body: unknown, env: NodeJS.ProcessEnv = process.env): Promise<unknown> {
   const c = credentialOrThrow(id);
   // 远程访问模式:拿到分享链接的人不能替部署者改这台机器以谁的名义访问外部服务
   if (env.VRA_REMOTE === "1") throw new ServiceError("remote_forbidden", c.remoteLockedMessage);
   const input = body && typeof body === "object" && !Array.isArray(body) && Object.hasOwn(body, c.bodyField)
     ? (body as Record<string, unknown>)[c.bodyField] : undefined;
   try {
-    return c.save(ctx.dataRoot, input, env);
+    return await c.save(ctx.dataRoot, input, env);
   } catch (error) {
     if (error instanceof CredentialError) throw new ServiceError(error.code, error.message);
     throw error;
@@ -1763,7 +1764,7 @@ export async function ledgerUpsert(ctx: ServiceContext, req: { kind: string; rec
   if (!rec || typeof rec !== "object" || Array.isArray(rec)) throw new ServiceError("bad_record", "record 必须是对象");
   let saved: LedgerRecord;
   try { saved = await upsertLedgerRecord(ctx.dataRoot, k, rec as Record<string, unknown>); } catch (e) { asServiceError(e); }
-  auditQuietly(ctx, [ledgerSeal(k, saved)]);
+  await auditQuietly(ctx, [ledgerSeal(k, saved)]);
   return saved;
 }
 
@@ -1788,7 +1789,7 @@ export async function ledgerInsertMany(ctx: ServiceContext, req: { kind: string;
   if (!Array.isArray(req.records)) throw new ServiceError("bad_record", "records 必须是数组");
   let added: LedgerRecord[];
   try { added = await insertLedgerRecords(ctx.dataRoot, k, req.records, req.receipt); } catch (e) { asServiceError(e); }
-  auditQuietly(ctx, added.map((r) => ledgerSeal(k, r)));
+  await auditQuietly(ctx, added.map((r) => ledgerSeal(k, r)));
   return added;
 }
 
@@ -1800,7 +1801,7 @@ export async function ledgerReplace(ctx: ServiceContext, req: { kind: string; ma
   try { out = await replaceLedgerRecords(ctx.dataRoot, k, req.match, req.records); } catch (e) { asServiceError(e); }
   const seals: AuditInput[] = out.saved.map((r) => ledgerSeal(k, r));
   for (const id of out.removed) seals.push({ subject: "ledger", ref: `${k}/${id}`, action: "remove", content: null });
-  auditQuietly(ctx, seals);
+  await auditQuietly(ctx, seals);
   return out.records;
 }
 
@@ -1819,7 +1820,7 @@ export async function ledgerRemove(ctx: ServiceContext, req: { kind: string; id:
   const k = ledgerGuard(ctx, req.kind);
   let removed: boolean;
   try { removed = await removeLedgerRecord(ctx.dataRoot, k, String(req.id ?? "")); } catch (e) { asServiceError(e); }
-  if (removed) auditQuietly(ctx, [{ subject: "ledger", ref: `${k}/${String(req.id)}`, action: "remove", content: null }]);
+  if (removed) await auditQuietly(ctx, [{ subject: "ledger", ref: `${k}/${String(req.id)}`, action: "remove", content: null }]);
   return { removed };
 }
 
@@ -1830,10 +1831,10 @@ export async function ledgerRemove(ctx: ServiceContext, req: { kind: string; id:
  * 登记失败**不拦原来的操作**:记录已经存好 / 研究已经删掉,登记簿写不进去只打一行日志。
  * 没登记上的东西下次核对会显示成「没登记」或「和登记时不一样」,不会被说成没问题。
  */
-function auditQuietly(ctx: ServiceContext, items: readonly AuditInput[]): void {
+async function auditQuietly(ctx: ServiceContext, items: readonly AuditInput[]): Promise<void> {
   try {
     safePath(ctx, "audit", "chain.jsonl");
-    appendAudit(ctx.dataRoot, items);
+    await appendAudit(ctx.dataRoot, items);
   } catch (e) {
     console.error(`[audit] 登记没写进去(${items.length} 条):${redact(e instanceof Error ? e.message : String(e), 200)}`);
   }
@@ -1862,16 +1863,6 @@ async function auditSnapshotOf(ctx: ServiceContext): Promise<AuditSnapshot> {
   return { runs, ledger };
 }
 
-function auditCall<T>(ctx: ServiceContext, fn: () => T): T {
-  try {
-    safePath(ctx, "audit", "chain.jsonl");
-    return fn();
-  } catch (e) {
-    if (e instanceof AuditError) throw new ServiceError(e.code, e.message);
-    asServiceError(e);
-  }
-}
-
 async function auditCallAsync<T>(ctx: ServiceContext, fn: () => Promise<T>): Promise<T> {
   try {
     safePath(ctx, "audit", "chain.jsonl");
@@ -1885,7 +1876,7 @@ async function auditCallAsync<T>(ctx: ServiceContext, fn: () => Promise<T>): Pro
 /** 只读核对:链是否完好、现状和登记是否一致。附上可复制的链头文字 */
 export async function auditVerify(ctx: ServiceContext): Promise<AuditReport & { head_text: string | null }> {
   return auditCallAsync(ctx, async () => {
-    const r = verifyAudit(ctx.dataRoot, await auditSnapshotOf(ctx));
+    const r = await verifyAudit(ctx.dataRoot, await auditSnapshotOf(ctx));
     return { ...r, head_text: r.head ? formatHead(r.head) : null };
   });
 }
@@ -1897,10 +1888,10 @@ export async function auditRegister(ctx: ServiceContext, req: { changed?: unknow
 }
 
 /** 拿以前保存的链头来比 */
-export function auditCheckHead(ctx: ServiceContext, saved: unknown): HeadCheck {
+export async function auditCheckHead(ctx: ServiceContext, saved: unknown): Promise<HeadCheck> {
   if (typeof saved !== "string" || !saved.trim()) throw new ServiceError("bad_head", "请粘贴以前保存的链头");
   if (saved.length > 2000) throw new ServiceError("bad_head", "粘贴的内容太长了，只要链头那一行");
-  return auditCall(ctx, () => checkHead(ctx.dataRoot, saved));
+  return auditCallAsync(ctx, () => checkHead(ctx.dataRoot, saved));
 }
 
 // ---------------- 自由对话 ----------------
@@ -2060,12 +2051,10 @@ async function retrievePublicWeb(ctx: ServiceContext, input: unknown, signal: Ab
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("invalid_shape");
   } catch { throw new ServiceError("web_retrieval_failed", "搜索服务返回格式异常，请稍后重试"); }
   // Archive exactly the retrieval provider response, not an assertion of original-site HTTP bytes.
-  const name = `${crypto.randomUUID()}.json`;
-  const dir = safePath(ctx, "chat-web");
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(safePath(ctx, "chat-web", name), result.stdout, { flag: "wx", mode: 0o600 });
+  const key = `chat-web/${crypto.randomUUID()}.json`;
+  const { sha256 } = await userStore(ctx.dataRoot).files.put(key, result.stdout);
   const { raw: _raw, ...visible } = value;
-  return { ...visible, archive_ref: `chat-web/${name}`, archive_sha256: crypto.createHash("sha256").update(result.stdout).digest("hex") };
+  return { ...visible, archive_ref: key, archive_sha256: sha256 };
 }
 
 export async function chatSend(
@@ -2085,7 +2074,7 @@ export async function chatSend(
     if (lengthProblem) throw new ChatError("bad_message", lengthProblem);
     // 🔴 不再对每条消息全库检索：泛词会误召回无关报告并把资料发给模型（#39，判据见 reportRecallPlan）。
     // 不做「跟进沿用上一轮范围」(理由见 reportRecallPlan 文档):不带目标、只是跟进的句子不召回,线程按既有设计随召回集合变化重开。
-    const plan = reportRecallPlan(ctx.dataRoot, message, currentPlugin().reportRecall ?? {});
+    const plan = await reportRecallPlan(ctx.dataRoot, message, currentPlugin().reportRecall ?? {});
     const reports = plan
       // 明确选中了几份就给几份的位置与字数:「比较这六份报告」选中六份却只注入五份、或 12k 字上限在第六份处停住,
       //   模型会把不完整的比较当成功交出去(Codex r17 / r18 P2)。仍放不下时在上下文末尾明说,让回答带上「比较不完整」。
@@ -2203,8 +2192,8 @@ const reportSummary = (r: ReportRecord): ReportSummary => ({
   chars: r.chars, pages: r.pages, truncated: r.truncated, symbols: [...r.symbols],
 });
 
-export function reportsList(ctx: ServiceContext): ReportSummary[] {
-  try { return listStoredReports(ctx.dataRoot).map(reportSummary); }
+export async function reportsList(ctx: ServiceContext): Promise<ReportSummary[]> {
+  try { return (await listStoredReports(ctx.dataRoot)).map(reportSummary); }
   catch (e) { if (e instanceof ReportLibraryError) throw new ServiceError(e.code, e.message); throw e; }
 }
 
@@ -2219,16 +2208,16 @@ export async function reportDelete(ctx: ServiceContext, req: { id?: unknown }): 
 }
 
 /** Local authenticated preview of extracted text, never raw HTML or filesystem paths. */
-export function reportPreview(ctx: ServiceContext, id: unknown): ReportPreview | null {
+export async function reportPreview(ctx: ServiceContext, id: unknown): Promise<ReportPreview | null> {
   try {
-    const found = reportText(ctx.dataRoot, id);
+    const found = await reportText(ctx.dataRoot, id);
     return found ? { report: reportSummary(found.record), text: found.text.slice(0, 100_000),
       truncated: found.record.truncated || found.text.length > 100_000 } : null;
   } catch (e) { if (e instanceof ReportLibraryError) throw new ServiceError(e.code, e.message); throw e; }
 }
 
-export function reportDownload(ctx: ServiceContext, id: unknown): { report: ReportSummary; path: string } | null {
-  try { const found = reportFile(ctx.dataRoot, id); return found ? { report: reportSummary(found.record), path: found.path } : null; }
+export async function reportDownload(ctx: ServiceContext, id: unknown): Promise<{ report: ReportSummary; data: Buffer } | null> {
+  try { const found = await reportFile(ctx.dataRoot, id); return found ? { report: reportSummary(found.record), data: found.data } : null; }
   catch (e) { if (e instanceof ReportLibraryError) throw new ServiceError(e.code, e.message); throw e; }
 }
 
@@ -2345,10 +2334,10 @@ const TOOL_DEFAULT_TIMEOUT_MS = 300_000;
  *    这里只区分"进程跑起来了没有"。把两者混成一个 HTTP 错误的话,
  *    界面就只能显示"失败了",而用户真正需要看到的往往是那句"为什么不成立"。
  */
-function toolAuthEnv(ctx: Pick<ServiceContext, "dataRoot">, names: readonly string[] | undefined): Record<string, string> {
+async function toolAuthEnv(ctx: Pick<ServiceContext, "dataRoot">, names: readonly string[] | undefined): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
   for (const name of names ?? []) {
-    const v = authEnvValue(name, ctx.dataRoot);
+    const v = await authEnvValue(name, ctx.dataRoot);
     if (v) out[name] = v;
   }
   return out;
@@ -2368,7 +2357,7 @@ export async function runTool(
   const r = await runFetchProcess(ctx.python, ["-m", spec.module], {
     cwd: ctx.repoRoot,
     // 普通工具不调用模型；沿用取数基础白名单，不继承 provider key 或 VRA_* 私密配置——只加它自己声明的 authEnv。
-    env: fetchEnv(toolAuthEnv(ctx, spec.authEnv)),
+    env: fetchEnv(await toolAuthEnv(ctx, spec.authEnv)),
     timeout: spec.timeoutMs ?? TOOL_DEFAULT_TIMEOUT_MS,
     input,
     signal,

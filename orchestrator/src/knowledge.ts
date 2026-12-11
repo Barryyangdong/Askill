@@ -15,6 +15,11 @@ import type { RunView, StageOutput } from "./validator.ts";
 
 
 import { currentPlugin, type ArchiveBlock } from "./plugin.ts";
+import { UserStoreError, declareDocKind, userStore } from "./user_store.ts";
+
+/** 主体档案:编号「<市场>_<代码>/latest」,默认实现落在 knowledge/companies/<市场>_<代码>/latest.md */
+const COMPANY_KIND = "knowledge-company";
+declareDocKind(COMPANY_KIND, { dir: "knowledge/companies", ext: ".md" });
 
 // 档案模板(有效期 / 条数上限 / 分节与区块)由插件的 archive 契约声明,见 plugin.ts;
 // 这里只留**与垂类无关**的提示词预算。
@@ -78,11 +83,17 @@ function parseFrontmatter(text: string): Record<string, string> {
   return out;
 }
 
-/** 召回:latest.md 存在 → 按 as_of + valid_days 判 fresh / stale;status=refuted 的档案不召回;文本截断到 maxChars */
-export function recallKnowledge(cfg: Pick<RunConfig, "dataRoot" | "symbol" | "market">, opts: { maxChars?: number; now?: Date } = {}): KnowledgeRecall | null {
+/**
+ * 召回:latest.md 存在 → 按 as_of + valid_days 判 fresh / stale;status=refuted 的档案不召回;文本截断到 maxChars。
+ * 经用户数据存储读;`path` 是默认实现里的位置,只用于记录出处。
+ */
+export async function recallKnowledge(cfg: Pick<RunConfig, "dataRoot" | "symbol" | "market">, opts: { maxChars?: number; now?: Date } = {}): Promise<KnowledgeRecall | null> {
   const p = path.join(companyDir(cfg), "latest.md");
-  if (!fs.existsSync(p)) return null;
-  const text = fs.readFileSync(p, "utf8");
+  let doc: { body: string } | null;
+  try { doc = await userStore(cfg.dataRoot).docs.get(COMPANY_KIND, `${cfg.market || "XX"}_${cfg.symbol}/latest`); }
+  catch (e) { if (e instanceof UserStoreError && e.code === "bad_name") return null; throw e; }
+  if (!doc) return null;
+  const text = doc.body;
   const fm = parseFrontmatter(text);
   if (fm.status === "refuted") return null;
   const asOf = fm.as_of || "1970-01-01";

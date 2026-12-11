@@ -22,7 +22,8 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { safePath, type ServiceContext } from "../service.ts";
 import { tryAcquireOwnershipIn } from "../process_ownership.ts";
-import { MAX_TACTICS, mutate, validate, writeJson, type Ast, type StoredTactic, type Validated } from "./tactics.ts";
+import { userStore } from "../user_store.ts";
+import { MAX_TACTICS, MIGRATION_ID, SOURCE_ID, mutate, validate, type Ast, type StoredTactic, type Validated } from "./tactics.ts";
 import { dateFormat } from "../intl_cache.ts";
 
 export const SOURCE_FILE = "mode-studio.json";
@@ -128,13 +129,15 @@ export function latestRules(raw: unknown): OldRule[] {
 /** 归档文件名里的日子按北京时间（和页面、定时任务一致，不跟本机时区） */
 const localDay = (d: Date) => dateFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 
-function archiveName(ctx: ServiceContext, day: string): string {
+/** 留档的编号（文件名去掉 .json）：已经有了就加 -2、-3 */
+async function archiveId(ctx: ServiceContext, day: string): Promise<string> {
   for (let i = 1; ; i += 1) {
-    const name = `mode-studio.migrated-${day}${i > 1 ? `-${i}` : ""}.json`;
-    if (!fs.existsSync(safePath(ctx, name))) return name;
+    const id = `${SOURCE_ID}.migrated-${day}${i > 1 ? `-${i}` : ""}`;
+    if (!(await userStore(ctx.dataRoot).docs.get("mode-studio", id))) return id;
   }
 }
 
+/** 迁移记录在默认存储里的位置 */
 export const recordFile = (ctx: ServiceContext) => safePath(ctx, "tactics", RECORD_FILE);
 
 /**
@@ -142,17 +145,19 @@ export const recordFile = (ctx: ServiceContext) => safePath(ctx, "tactics", RECO
  * 迁完返回迁移记录（也落盘）。
  */
 export async function migrateModeStudio(ctx: ServiceContext, signal?: AbortSignal, now = new Date()): Promise<MigrationRecord | null> {
-  const file = safePath(ctx, SOURCE_FILE);
-  if (!fs.existsSync(file)) return null;
-  fs.mkdirSync(path.dirname(recordFile(ctx)), { recursive: true });
-  const release = tryAcquireOwnershipIn(safePath(ctx, "tactics", "mode-studio-migrate.owner"));
+  const docs = userStore(ctx.dataRoot).docs;
+  if (!(await docs.get("mode-studio", SOURCE_ID))) return null;
+  const lock = safePath(ctx, "tactics", "mode-studio-migrate.owner");
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  const release = tryAcquireOwnershipIn(lock);
   if (!release) return null;
   try {
-    if (!fs.existsSync(file)) return null;          // 别的进程刚迁完
+    const source = await docs.get("mode-studio", SOURCE_ID);
+    if (!source) return null;          // 别的进程刚迁完
     const day = localDay(now);
     let raw: unknown = null;
     let unreadable = false;
-    try { raw = JSON.parse(fs.readFileSync(file, "utf8")); } catch { unreadable = true; }
+    try { raw = JSON.parse(source.body); } catch { unreadable = true; }
     const rules = latestRules(raw);
     const skipped: MigrationRecord["skipped"] = [];
     const ready: { rule: OldRule; value: Validated; notes: string[] }[] = [];
@@ -169,7 +174,7 @@ export async function migrateModeStudio(ctx: ServiceContext, signal?: AbortSigna
     }
     const createdAt = now.toISOString();
     const converted: MigrationRecord["converted"] = [];
-    mutate(ctx, (store) => {
+    await mutate(ctx, (store) => {
       for (const { rule, value, notes } of ready) {
         const id = migratedId(rule.id);
         const already = store.tactics.some((t) => t.id === id) || store.trash.some((t) => t.tactic.id === id);
@@ -186,14 +191,16 @@ export async function migrateModeStudio(ctx: ServiceContext, signal?: AbortSigna
     });
     const o = (raw && typeof raw === "object" ? raw : {}) as { combinations?: unknown; runs?: unknown };
     const record: MigrationRecord = {
-      migrated_at: createdAt, source: SOURCE_FILE, archived_as: archiveName(ctx, day), converted, skipped,
+      migrated_at: createdAt, source: SOURCE_FILE, archived_as: `${await archiveId(ctx, day)}.json`, converted, skipped,
       not_migrated: {
         combinations: Array.isArray(o.combinations) ? o.combinations.length : 0, snapshots: Array.isArray(o.runs) ? o.runs.length : 0,
         note: "组合（几条规则 + 观察名额）和观察快照没有迁：这部分由「模式」接替；原样留在改名后的文件里",
       },
     };
-    writeJson(recordFile(ctx), record);
-    fs.renameSync(file, safePath(ctx, record.archived_as));
+    await docs.put("tactics-migration", MIGRATION_ID, JSON.stringify(record));
+    // 原文件改名留档：先存一份留档，再删原文件（中途断了，下次再迁：战法 id 不变，只多一份留档）
+    await docs.put("mode-studio", record.archived_as.slice(0, -".json".length), source.body);
+    await docs.remove("mode-studio", SOURCE_ID);
     return record;
   } finally { release(); }
 }

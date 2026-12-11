@@ -316,7 +316,7 @@ export async function mentorViewpoint(ctx:ServiceContext, pack:MentorPack,input:
   }
   const frames=data.frames.filter(f=>Date.parse(f.asOf)<=Date.parse(frame.asOf));
   const prev=frames.filter(f=>Date.parse(f.asOf)<Date.parse(frame.asOf)).sort((a,b)=>Date.parse(b.asOf)-Date.parse(a.asOf))[0];
-  const published=versions(ctx,pack.id,frame.date);
+  const published=await versions(ctx,pack.id,frame.date);
   let current:Viewpoint|undefined;
   if (viewId) {
     current=published.find(v=>v.id===viewId && v.frameId===frame.id);
@@ -346,12 +346,12 @@ export async function mentorViewpoint(ctx:ServiceContext, pack:MentorPack,input:
         const before=prior.directions.find(d=>d.rank==="主攻观察"), after=current.directions.find(d=>d.rank==="主攻观察");
         if (before?.id!==after?.id) current={...current,change:(after?"主攻转为"+after.theme+" · "+after.role:"撤销原主攻 "+before?.theme)+"。"+current.change};
       }
-      const saved=saveVersion(ctx,current.mode==="rules"?{...current,notice:base.notice}:current);
+      const saved=await saveVersion(ctx,current.mode==="rules"?{...current,notice:base.notice}:current);
       // A transient provider failure describes this request, never the cached rules.
       current={...saved,notice:current.notice};
     }
   }
-  const history=versions(ctx,pack.id,frame.date).filter(v=>Date.parse(v.asOf)<=Date.parse(frame.asOf))
+  const history=(await versions(ctx,pack.id,frame.date)).filter(v=>Date.parse(v.asOf)<=Date.parse(frame.asOf))
     .sort((a,b)=>Date.parse(b.asOf)-Date.parse(a.asOf))
     .map(v=>({id:v.id,frameId:v.frameId,asOf:v.asOf,mode:v.mode,headline:v.headline,change:v.change,hasPlaybook:!!v.playbook}));
   return {...result,frame:{id:frame.id,slot:frame.slot,asOf:frame.asOf,kind:frame.kind,gaps:frame.gaps,
@@ -359,7 +359,7 @@ export async function mentorViewpoint(ctx:ServiceContext, pack:MentorPack,input:
     facts:viewId?current.evidence.filter(e=>e.kind==="盘面事实" && !e.id.endsWith("/sessions")).map(e=>({id:e.id,label:e.title,value:e.text,source:e.source,group:e.group})):
       frame.facts.map(f=>({id:f.id,label:f.label,value:f.text,source:f.source,group:factGroup(f)}))},
     view:!current.playbook?{...current,notice:"历史稿 · 使用当时的原文检索依据生成。"+current.notice}:
-      viewId && !current.readout?{...current,notice:"历史稿 · 按发布时保存的行情与手册回放。"+current.notice}:current,history,watches:visibleWatches(ctx,frame,frames)};
+      viewId && !current.readout?{...current,notice:"历史稿 · 按发布时保存的行情与手册回放。"+current.notice}:current,history,watches:await visibleWatches(ctx,frame,frames)};
 }
 
 export async function askViewpoint(ctx:ServiceContext, pack:MentorPack, input:Record<string,unknown>, run=lightChatTurn) {
@@ -368,7 +368,7 @@ export async function askViewpoint(ctx:ServiceContext, pack:MentorPack, input:Re
   const llm=checkLlmShape(input.llm);
   if (!question || !llm || !date || !z.iso.date().safeParse(date).success)
     throw new ServiceError("bad_request","请选择模型、已保存的观点并输入问题。");
-  const v=versions(ctx,pack.id,date).find(row=>row.id===viewId && row.frameId===frameId);
+  const v=(await versions(ctx,pack.id,date)).find(row=>row.id===viewId && row.frameId===frameId);
   if (!v) throw new ServiceError("bad_request","找不到当前人物、日期和截面对应的观点。");
   if (v.playbook && !v.evidence.some(e=>e.ruleId || e.kind==="人物打法")) {
     return {answer:"这一版只有共用盘面记录。手册在当前时点没有可应用的人物方法，无法据此判断这位游资会怎样取舍。",evidenceIds:v.evidenceIds};

@@ -157,7 +157,7 @@ test("消息解读:第一稿不过把问题交回重写;第二稿通过才存成
   const v = await newsDigestAct({ ...ctx, python: "/nonexistent" } as never, { action: "start", day, window: "session" }, new AbortController().signal, fakeTurn);
   assert.equal(v.attempts, 2);
   assert.match(seen[1]!, /上一稿没通过核对/);
-  assert.deepEqual(readDigests(ctx, day).map((x) => x.id), [v.id]);
+  assert.deepEqual((await readDigests(ctx, day)).map((x) => x.id), [v.id]);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

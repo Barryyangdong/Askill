@@ -15,6 +15,7 @@ import { ServiceError, type ServiceContext } from "../src/service.ts";
 import { researchReportContext } from "../src/orchestrate.ts";
 import { researchFailure } from "../src/research_failure.ts";
 import { detectPython } from "../src/init.ts";
+import { setUserStoreBackend, userStore } from "../src/user_store.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "vra-deep-engine-"));
@@ -83,7 +84,7 @@ test("Deep 适配器只启动现有六阶段入口，并把任务与材料范围
   assert.equal(binding.symbol, "300308");
   assert.deepEqual(binding.report_ids, [report.id]);
   assert.equal(JSON.stringify(binding).includes(route.task.objective), false, "绑定账本不复制用户任务正文");
-  const recalled = researchReportContext({ dataRoot, symbol: "300308", taskObjective: route.task.objective,
+  const recalled = await researchReportContext({ dataRoot, symbol: "300308", taskObjective: route.task.objective,
     reportIds: [report.id], reportRevisions: { [report.id]: reportRevision } });
   assert.ok(recalled?.text.includes("收入变化"));
   assert.equal(recalled?.text.includes("未勾选秘密段落"), false, "Deep 不得按同代码扩到用户未勾选的资料");
@@ -96,7 +97,7 @@ test("Deep 长流程在真正读取资料时复核路由版本，不会静默改
   const expected = route.materials.inputs.find((item) => item.id === report.id)!.revision!;
   const textFile = path.join(dataRoot, "knowledge", "reports", "texts", `${report.id}.txt`);
   fs.writeFileSync(textFile, "公司代码 300308。后来变化的新正文。", "utf8");
-  assert.throws(() => researchReportContext({ dataRoot, symbol: "300308", taskObjective: route.task.objective,
+  await assert.rejects(async () => researchReportContext({ dataRoot, symbol: "300308", taskObjective: route.task.objective,
     reportIds: [report.id], reportRevisions: { [report.id]: expected } }), /资料在任务路由后发生变化/);
 });
 
@@ -111,7 +112,7 @@ test("Deep 接受上限内的 16 份圈选资料时，每一份都进入研究�
   const revisions = Object.fromEntries(route.materials.inputs
     .filter((item) => item.kind === "report")
     .map((item) => [item.id, item.revision!]));
-  const recalled = researchReportContext({ dataRoot, symbol: "300308", taskObjective: route.task.objective,
+  const recalled = await researchReportContext({ dataRoot, symbol: "300308", taskObjective: route.task.objective,
     reportIds: reports.map((report) => report.id), reportRevisions: revisions });
   assert.equal(recalled?.hits.length, 16);
   assert.deepEqual(new Set(recalled?.hits.map((hit) => hit.id)), new Set(reports.map((report) => report.id)));
@@ -286,7 +287,7 @@ test("Deep 认得港股 / 美股:资料里的 00700.HK、实体 AAPL 都按对�
     try {
       const report = await addReport(dataRoot, { name, content: Buffer.from(content, "utf8").toString("base64") });
       const route = await deepRoute(dataRoot, [report.id], entity);
-      const t = new FinanceDeepTargetResolver(dataRoot).resolveDeepTarget(route);
+      const t = await new FinanceDeepTargetResolver(dataRoot).resolveDeepTarget(route);
       assert.deepEqual({ symbol: t.symbol, market: t.market }, want);
     } finally { fs.rmSync(dataRoot, { recursive: true, force: true }); }
   }
@@ -294,6 +295,30 @@ test("Deep 认得港股 / 美股:资料里的 00700.HK、实体 AAPL 都按对�
   try {
     const report = await addReport(mixed, { name: "腾讯-00700.HK.md", content: Buffer.from("港股 00700。", "utf8").toString("base64") });
     const route = await deepRoute(mixed, [report.id], "AAPL");
-    assert.throws(() => new FinanceDeepTargetResolver(mixed).resolveDeepTarget(route), (e: unknown) => e instanceof DeepExecutionError && e.code === "deep_multiple_entities");
+    await assert.rejects(async () => new FinanceDeepTargetResolver(mixed).resolveDeepTarget(route), (e: unknown) => e instanceof DeepExecutionError && e.code === "deep_multiple_entities");
   } finally { fs.rmSync(mixed, { recursive: true, force: true }); }
+});
+
+test("换一个存储:任务绑定写进它、恢复时从它读,原数据目录下不落 task-runs", async (t) => {
+  const dataRoot = tmp();
+  const other = tmp();
+  t.after(() => { setUserStoreBackend(null); fs.rmSync(dataRoot, { recursive: true, force: true }); fs.rmSync(other, { recursive: true, force: true }); });
+  const route = await deepRoute(dataRoot, []);
+  setUserStoreBackend((root) => (root === dataRoot ? userStore(other) : null));
+  const backend: DeepResearchBackend = {
+    start(request) { return { run_id: request.run_id!, run_dir: `runs/${request.run_id}`, log: `logs/${request.run_id}.log`, pid: 42 }; },
+    status(runId) { return { run_id: runId, exists: false, status: null, exit_code: null, stages: [],
+      evidence_count: null, calculation_count: null, finished_at: null, last_events: [], report: false, viewer: null }; },
+    report(runId) { return { run_id: runId, report: null, appendix: null, availability: "missing", run_status: null }; },
+  };
+  const engine = new DeepResearchEngine({ ctx: ctx(dataRoot), engineFamily: "api_agent", materials: new FinanceDeepTargetResolver(dataRoot), backend });
+  const events = [];
+  for await (const event of engine.run(route)) events.push(event);
+  assert.deepEqual(events.map((event) => event.type), ["started"]);
+  const runId = events[0]!.runId;
+  assert.equal(fs.existsSync(path.join(dataRoot, "task-runs")), false);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(other, "task-runs", `${runId}.json`), "utf8")).route_fingerprint, route.routeFingerprint);
+  const resumed = [];
+  for await (const event of engine.resume({ runId, routeFingerprint: route.routeFingerprint })) resumed.push(event);
+  assert.equal(resumed[0]?.type, "progress");
 });

@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
-import fs from "node:fs";
-import { readJson, readJsonIfExists, writeJson } from "../fsutil.ts";
-import { withLock } from "../ledger.ts";
-import { safePath, ServiceError, type ServiceContext } from "../service.ts";
+import { ServiceError, type ServiceContext } from "../service.ts";
+import { userStore } from "../user_store.ts";
+import { jsonText, readJsonDoc, reviseJsonDoc } from "./mentor_store.ts";
 import { validDate } from "./shortline/history.ts";
 import type { MentorCase } from "./mentors.ts";
 import { isHoldingsSnapshot } from "./mentor_pack_evidence.ts";
@@ -57,9 +56,16 @@ function getText(value: unknown, limit: number, label: string): string {
   if (typeof value !== "string" || !value.trim() || value.length > limit) invalid(`请填写${label}，最多 ${limit} 个字符。`);
   return value.trim().replace(/\r\n?/g, "\n");
 }
-function storeFile(ctx: Context, mentor: string, file: string) {
+/** 资料的存放位置：文档 `mentor-material-index` 编号 `<人物>/index`（各次导入），文件 `mentor-materials/<人物>/<id>.json`（原文） */
+const INDEX = "mentor-material-index";
+function checkedMentor(mentor: string): string {
   if (!/^[a-z][a-z0-9_-]{0,63}$/.test(mentor)) invalid("人物编号无效");
-  return safePath(ctx, "mentor-materials", mentor, file);
+  return mentor;
+}
+const indexId = (mentor: string) => `${checkedMentor(mentor)}/index`;
+const originalKey = (mentor: string, id: string) => `mentor-materials/${checkedMentor(mentor)}/${id}.json`;
+async function readOriginal(ctx: Context, key: string): Promise<{ text?: string } | null> {
+  try { const buf = await userStore(ctx.dataRoot).files.get(key); return buf === null ? null : JSON.parse(buf.toString("utf8")); } catch { return null; }
 }
 function sourceUrl(value: unknown): string {
   const input = getText(value, 1500, "公开出处链接");
@@ -159,25 +165,29 @@ function tradeExtracts(text: string, publishedDay: string): Extract[] {
   return [...events.values()];
 }
 
-function history(ctx: Context, mentor: string): MaterialRevision[] {
-  const file = storeFile(ctx, mentor, "index.json");
+async function history(ctx: Context, mentor: string): Promise<MaterialRevision[]> {
   // A malformed store must not be mistaken for an empty one on the next import.
-  const revisions = fs.existsSync(file) ? readJson<MaterialRevision[]>(file) : [];
-  return revisions.map(revision => {
-    if (!revision.evidence.some(e => e.selfReported && isHoldingsSnapshot(e.excerpt))) return revision;
-    // Earlier imports split screenshot captions into sentences and marked each as spoken.
-    // Keep citation IDs stable and recover the paragraph boundary from the saved local original.
-    const original = /^[a-f0-9]{32}$/.test(revision.id) ? storeFile(ctx,mentor,revision.id+".json") : undefined;
-    const raw = original ? readJsonIfExists<{text?:string}>(original)?.text : undefined;
-    const captions = typeof raw === "string" && raw.trim() ? new Set(extractSpeech(raw,revision.kind,chinaDate(revision.publishedAt))
-      .filter(e=>e.fromHoldingsImage).map(e=>e.excerpt)) : null;
-    return {...revision,evidence:revision.evidence.map(item => {
-      if (captions?.has(item.excerpt) || isHoldingsSnapshot(item.excerpt))
-        return {...item,fromHoldingsImage:true as const,selfReported:false,summary:"持仓截图整理"};
-      if (!captions && item.selfReported) return {...item,selfReported:false,summary:"原始材料缺失，发言人待核对"};
-      return item;
+  return historyOf(ctx, mentor, await readJsonDoc<MaterialRevision[]>(ctx, INDEX, indexId(mentor)) ?? []);
+}
+async function historyOf(ctx: Context, mentor: string, revisions: MaterialRevision[]): Promise<MaterialRevision[]> {
+  const out: MaterialRevision[] = [];
+  for (const revision of revisions) out.push(await repaired(ctx, mentor, revision));
+  return out;
+}
+async function repaired(ctx: Context, mentor: string, revision: MaterialRevision): Promise<MaterialRevision> {
+  if (!revision.evidence.some(e => e.selfReported && isHoldingsSnapshot(e.excerpt))) return revision;
+  // Earlier imports split screenshot captions into sentences and marked each as spoken.
+  // Keep citation IDs stable and recover the paragraph boundary from the saved local original.
+  const original = /^[a-f0-9]{32}$/.test(revision.id) ? originalKey(mentor,revision.id) : undefined;
+  const raw = original ? (await readOriginal(ctx, original))?.text : undefined;
+  const captions = typeof raw === "string" && raw.trim() ? new Set(extractSpeech(raw,revision.kind,chinaDate(revision.publishedAt))
+    .filter(e=>e.fromHoldingsImage).map(e=>e.excerpt)) : null;
+  return {...revision,evidence:revision.evidence.map(item => {
+    if (captions?.has(item.excerpt) || isHoldingsSnapshot(item.excerpt))
+      return {...item,fromHoldingsImage:true as const,selfReported:false,summary:"持仓截图整理"};
+    if (!captions && item.selfReported) return {...item,selfReported:false,summary:"原始材料缺失，发言人待核对"};
+    return item;
     })};
-  });
 }
 
 /** Within-statement activity only. Repeated fills were already collapsed by day, symbol and side. */
@@ -211,10 +221,10 @@ function tradePattern(entries: MaterialEvidence[], day: string): MaterialEvidenc
 function response(revisions: MaterialRevision[]): MaterialHistory {
   return { version: revisions.at(-1)?.version ?? 0, materials: [...revisions].reverse() };
 }
-export function listMentorMaterials(ctx: Context, mentor: string): MaterialHistory {
-  return response(history(ctx, mentor));
+export async function listMentorMaterials(ctx: Context, mentor: string): Promise<MaterialHistory> {
+  return response(await history(ctx, mentor));
 }
-export function importMentorMaterial(ctx: Context, mentor: string, body: Record<string, unknown>, now = new Date()): MaterialHistory {
+export async function importMentorMaterial(ctx: Context, mentor: string, body: Record<string, unknown>, now = new Date()): Promise<MaterialHistory> {
   const kind = body.kind;
   if (kind !== "statement" && kind !== "interview" && kind !== "trades" && kind !== "secondary") invalid("请选择发言、访谈、公开交割或二手整理。");
   if (body.publicSource !== true) invalid("请确认导入的是所选人物的公开材料。");
@@ -225,10 +235,10 @@ export function importMentorMaterial(ctx: Context, mentor: string, body: Record<
   if (day > chinaDate(now.toISOString()) || String(body.publishedAt).trim().length > 10 && Date.parse(publishedAt) > now.getTime()) invalid("发布时间不能晚于现在。");
   const text = getText(body.text, 60000, "公开材料正文");
   const id = hash([mentor, kind, title, url, publishedAt, text]);
-  const index = storeFile(ctx, mentor, "index.json");
-  return withLock(index, () => {
-    const revisions = history(ctx, mentor);
-    if (revisions.some(item => item.id === id)) return response(revisions);
+  // 补正旧记录要读原文（异步），所以按读到的版本算好再「版本对得上才写」；原文按内容编号，重写一次无害
+  return reviseJsonDoc<MaterialRevision[], MaterialHistory>(ctx, INDEX, indexId(mentor), async (stored) => {
+    const revisions = await historyOf(ctx, mentor, stored ?? []);
+    if (revisions.some(item => item.id === id)) return { result: response(revisions) };
     const previous = [...revisions].reverse().find(item => item.kind === kind && item.title === title && item.sourceUrl === url);
     const extracts = kind === "trades" ? tradeExtracts(text, day) : extractSpeech(text, kind, day);
     const unique = new Map<string, MaterialEvidence>();
@@ -246,18 +256,17 @@ export function importMentorMaterial(ctx: Context, mentor: string, body: Record<
       previousVersion: previous?.version ?? null, evidence, added: nextNames.filter(s => !priorSet.has(s)), removed: priorNames.filter(s => !nextSet.has(s)),
     };
     // Only the local original contains full text and extra CSV columns. The public evidence view exposes selected fields.
-    writeJson(storeFile(ctx, mentor, id + ".json"), { id, title, kind, sourceUrl: url, publishedAt, text });
+    await userStore(ctx.dataRoot).files.put(originalKey(mentor, id), jsonText({ id, title, kind, sourceUrl: url, publishedAt, text }));
     revisions.push(revision);
-    writeJson(index, revisions);
-    return response(revisions);
+    return { value: revisions, result: response(revisions) };
   });
 }
 
 /** Only the latest publicly available revision per source at that instant. Imported dates never stand in for publication dates. */
-export function mentorMaterialEvidence(ctx: Context, mentor: string, asOf: string, cases?: MentorCase[]): MaterialEvidence[] {
+export async function mentorMaterialEvidence(ctx: Context, mentor: string, asOf: string, cases?: MentorCase[]): Promise<MaterialEvidence[]> {
   const cutoff = timestamp(asOf, "15:00:00");
   const current = new Map<string, MaterialRevision>();
-  for (const revision of history(ctx, mentor)) {
+  for (const revision of await history(ctx, mentor)) {
     if (revision.publishedAt > cutoff) continue;
     const key = JSON.stringify([revision.kind, revision.title, revision.sourceUrl]);
     const prior = current.get(key);

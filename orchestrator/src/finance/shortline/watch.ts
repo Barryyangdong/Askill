@@ -10,7 +10,7 @@
  *   竞价和午休的报价不进比较基准(午休后重新攒)。
  *   「3 分钟内」= 现价和窗口内**最低 / 最高**一帧比(单调队列维护),不是和最早一帧比:先跌后拉、先拉后跌不漏报、不晚报。
  *   午休只清价格窗口、保留封板状态:上午封板、午后一开盘就开板要报出来;换日和其余休市时段才清封板状态。
- * - 当天的异动追加写进 `<数据目录>/shortline/alerts/<日期>.jsonl`,后台重启后接着显示。
+ * - 当天的异动追加进用户数据的记录流 `watch-alerts`(按日期分段,默认在 `<数据目录>/shortline/alerts/<日期>.jsonl`),后台重启后接着显示。
  * - 只列客观读数,不排序打分、不给买卖倾向。
  */
 import fs from "node:fs";
@@ -27,6 +27,7 @@ import { clockOf, fetchTodayCalendar, liveOf, type LiveCounts } from "./intraday
 import { liveWatchFile, monitorLoopElsewhere, writePrivateJson } from "./monitor_state.ts";
 import { watchEvents, type WatchEvent } from "./watch_events.ts";
 import { dateFormat } from "../../intl_cache.ts";
+import { declareStreamKind, userStore } from "../../user_store.ts";
 
 export const POLL_MS = 3_000;
 export const BIGCAP_EVERY_MS = 30_000;
@@ -302,16 +303,19 @@ export function sourceLabels(sources: readonly unknown[]): string[] {
 
 // ---------------------------------------------------------------- 存取异动
 
+/** 一天一段;sources 里有「持仓」「自选」标签(持仓派生),换存储时加密存放 */
+export const ALERTS_STREAM = "watch-alerts";
+declareStreamKind(ALERTS_STREAM, { dir: "shortline/alerts", sealed: true });
+/** 默认存储下某天异动所在的文件 */
 export const alertsFile = (dataRoot: string, day: string) => path.join(dataRoot, ALERTS_DIR_REL, `${day}.jsonl`);
 const KINDS: AlertKind[] = ["急拉", "急跌", "封板", "开板"];
 
 /** 当天的异动(新的在前)。坏行跳过 */
-export function loadAlerts(dataRoot: string, day: string): Alert[] {
-  let text = "";
-  try { text = fs.readFileSync(alertsFile(dataRoot, day), "utf8"); } catch { return []; }
+export async function loadAlerts(dataRoot: string, day: string): Promise<Alert[]> {
+  let rows: { body: string }[];
+  try { rows = await userStore(dataRoot).streams.read(ALERTS_STREAM, day); } catch { return []; }
   const out: Alert[] = [];
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue;
+  for (const { body: line } of rows) {
     try {
       const a = JSON.parse(line) as Alert;
       if (typeof a.ts === "string" && A_SHARE.test(a.code) && KINDS.includes(a.kind) && typeof a.msg === "string" && Array.isArray(a.sources)) out.push({ ...a, sources: sourceLabels(a.sources) });
@@ -320,11 +324,10 @@ export function loadAlerts(dataRoot: string, day: string): Alert[] {
   return out.reverse().slice(0, ALERTS_KEEP);
 }
 
-function appendAlerts(dataRoot: string, day: string, alerts: Alert[]): string | null {
+async function appendAlerts(dataRoot: string, day: string, alerts: Alert[]): Promise<string | null> {
   if (!alerts.length) return null;
   try {
-    fs.mkdirSync(path.dirname(alertsFile(dataRoot, day)), { recursive: true });
-    fs.appendFileSync(alertsFile(dataRoot, day), alerts.map((a) => JSON.stringify(a)).join("\n") + "\n", "utf8");
+    await userStore(dataRoot).streams.append(ALERTS_STREAM, day, alerts.map((a) => JSON.stringify(a)));
     return null;
   } catch {
     return "异动没存上(检查数据目录的权限或磁盘空间),页面上照常显示";
@@ -373,11 +376,12 @@ interface State {
 }
 const states = new Map<string, State>();
 
-function stateFor(ctx: ServiceContext, day: string): State {
+/** `loaded`:调用方事先读好的当天异动,只在要新建状态时用 */
+function stateFor(ctx: ServiceContext, day: string, loaded: Alert[]): State {
   let st = states.get(ctx.dataRoot);
   if (!st || st.day !== day) {
     st = {
-      day, detect: newDetectState(), alerts: loadAlerts(ctx.dataRoot, day), quotes: new Map(), focusAt: 0, bigAt: 0, bigRefreshed: null,
+      day, detect: newDetectState(), alerts: loaded, quotes: new Map(), focusAt: 0, bigAt: 0, bigRefreshed: null,
       cal: st?.cal ?? { facts: null, at: 0, ok: false, day: "" }, lists: null, liveNow: null, liveAt: 0, liveBusy: false, inflight: null, last: null, lastAt: 0,
     };
     states.set(ctx.dataRoot, st);
@@ -518,7 +522,7 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
     if (r.failedBatches) notes.push(`行情这一轮分 ${r.batches} 批取,${r.failedBatches} 批没取到,稍后自动重试`);
 
     if (live && deps.skipDetect) {
-      st.alerts = loadAlerts(ctx.dataRoot, day).slice(0, ALERTS_KEEP);
+      st.alerts = (await loadAlerts(ctx.dataRoot, day)).slice(0, ALERTS_KEEP);
     } else if (live) {
       const fresh: Alert[] = [];
       for (const c of want) {
@@ -527,7 +531,7 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
         fresh.push(...detect(st.detect, c, { name: q.name || c, price: q.price, pct: q.pct, limit_up: q.limit_up }, nowMs, hms, tags.get(c) ?? []));
       }
       if (fresh.length) {
-        const err = appendAlerts(ctx.dataRoot, day, fresh);
+        const err = await appendAlerts(ctx.dataRoot, day, fresh);
         if (err) notes.push(err);
         st.alerts = [...fresh.reverse(), ...st.alerts].slice(0, ALERTS_KEEP);
       }
@@ -603,8 +607,11 @@ async function watchPoll(ctx: ServiceContext, body: Record<string, unknown>, _si
   // A recent view is reusable only for the current local list. Replacing the state
   // also isolates any old in-flight completion from the new list's cache.
   const personal = await currentPersonal(ctx);
-  // 读完台账再取状态:从这里到发起取数之间不再有 await,同一进程的两次轮询不会交错
-  let st = stateFor(ctx, day);
+  // 要新建当天状态时先把记下的异动读好
+  const cur = states.get(ctx.dataRoot);
+  const loaded = cur && cur.day === day ? [] : await loadAlerts(ctx.dataRoot, day);
+  // 读完台账和异动再取状态:从这里到发起取数之间不再有 await,同一进程的两次轮询不会交错
+  let st = stateFor(ctx, day, loaded);
   if (st.ledgerIdentity !== undefined && st.ledgerIdentity !== personal.identity) {
     // Keep public lists and quotes but detach old in-flight work and mutable state.
     const lists = st.lists ? { ...st.lists, holdings: personal.holdings, watch: personal.watch, costs: personal.costs,
@@ -658,5 +665,5 @@ export async function shortlineWatchAlerts(ctx: ServiceContext, query: Record<st
   const date = query.date ?? today;
   if (!validDate(date)) throw new ServiceError("bad_query", "date 要写成 YYYY-MM-DD");
   if (date > today) throw new ServiceError("bad_query", `${date} 还没到`);
-  return { date, alerts: loadAlerts(ctx.dataRoot, date) };
+  return { date, alerts: await loadAlerts(ctx.dataRoot, date) };
 }

@@ -178,7 +178,7 @@ export interface BuildResult { universe: Universe; rank: RankResult }
  * 板块榜取不到、或成分股失败超过两成，就不落盘（留着上一份），抛出原因。
  */
 export async function buildUniverse(ctx: ServiceContext, signal: AbortSignal, fetch: UniverseFetch = fetchEndpoint, now: () => Date = () => new Date()): Promise<BuildResult> {
-  const cfg = watchConfig(ctx).universe;
+  const cfg = (await watchConfig(ctx)).universe;
   const r = await fetch(ctx, { endpoint: "tx_board_rank", args: { board_type: "all" }, consistency: { mode: "fresh" }, signal });
   const rank = resultOf<RankResult>(r.envelope);
   if (failed(r.envelope) || !rank?.boards?.length) throw new Error(failedNote(r.envelope) || "腾讯板块榜没取到");

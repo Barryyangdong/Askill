@@ -490,13 +490,36 @@ test("中途停:已写好的留着,正在写的和后面的都标已停止;整�
     };
     const s = await startReview(ctx, { date: DATE }, sig(), NOW, turn);
     await inTurn;
-    const c = cancelReview(s.id);
+    const c = cancelReview(ctx, s.id);
     assert.equal(c.done, false);
     const r = await reviewFinished(s.id);
     assert.equal(r.outcome, "cancelled");
     assert.deepEqual(r.stages.map((x) => x.status), ["done", "cancelled", "cancelled", "cancelled", "cancelled"]);
     assert.equal(r.saved_id, null);
     assert.deepEqual((await ledgerList(ctx, "shortline_review")).shortline_review ?? [], []);
-    assert.throws(() => cancelReview("nope"), (e: unknown) => e instanceof ServiceError && e.code === "not_found");
+    assert.throws(() => cancelReview(ctx, "nope"), (e: unknown) => e instanceof ServiceError && e.code === "not_found");
   } finally { cleanup(ctx); }
+});
+
+test("两个使用者(数据目录)同一天的复盘互不相见:看不到对方在写的稿、停不掉对方的、同一天各写各的", async () => {
+  const a = fakeCtx(), b = fakeCtx();
+  try {
+    a.setCfg(CFG); b.setCfg(CFG);
+    let entered!: () => void;
+    const inTurn = new Promise<void>((r) => { entered = r; });
+    const hold: TurnFn = async (_m, _session, signal) => new Promise((_, reject) => {
+      entered();
+      signal!.addEventListener("abort", () => reject(new Error("aborted")));
+    });
+    const mine = await startReview(a, { date: DATE }, sig(), NOW, hold);
+    await inTurn;
+    assert.deepEqual((await shortlineReview(a, { date: DATE }, sig())).runs.map((r) => r.id), [mine.id]);
+    assert.deepEqual((await shortlineReview(b, { date: DATE }, sig())).runs, [], "别人在写的稿看不到");
+    assert.throws(() => cancelReview(b, mine.id), (e: unknown) => e instanceof ServiceError && e.code === "not_found", "拿到编号也停不掉别人的");
+    const theirs = await startReview(b, { date: DATE }, sig(), NOW, fakeTurn(TEXTS));
+    assert.equal((await reviewFinished(theirs.id)).outcome, "completed", "同一天另一个人照样能写");
+    assert.deepEqual((await shortlineReview(a, { date: DATE }, sig())).runs.map((r) => r.id), [mine.id]);
+    assert.equal(cancelReview(a, mine.id).done, false);
+    assert.equal((await reviewFinished(mine.id)).outcome, "cancelled");
+  } finally { cleanup(a); cleanup(b); }
 });

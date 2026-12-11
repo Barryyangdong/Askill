@@ -15,7 +15,7 @@ import { shortlineStructure } from "./structure.ts";
 import { shortlineVerify, shortlineVerifyAct } from "./verification.ts";
 import { shortlineWatchAct, shortlineWatchAlerts } from "./watch.ts";
 import { shortlineWatchBoard, shortlineWatchBoardAct } from "./watch_board.ts";
-import { watchConfigAct, watchConfigView } from "./watch_config.ts";
+import { watchConfig, watchConfigAct, watchConfigView } from "./watch_config.ts";
 import { replayBackfill } from "./replay_backfill.ts";
 import { shortlineWatchPositions, shortlineWatchPositionsAct } from "./watch_positions.ts";
 import { watchReplay } from "./watch_replay.ts";
@@ -63,13 +63,18 @@ registerView({ id: "shortline_watch_board", label: "盯盘 · 盘中面板", sta
   if (body.action === "poll") { const hit = servedBoard(ctx); if (hit) return hit; }
   return shortlineWatchBoardAct(ctx, body, signal);
 } });
-registerView({ id: "shortline_watch_themes", label: "盯盘 · 题材面板", stamp: (ctx) => warmStamp(ctx, "themes"), run: async (ctx, _query, signal) => servedThemes(ctx, {}) ?? shortlineWatchThemes(ctx, false, {}, signal), act: async (ctx, body, signal) => {
+// 盯盘规则每个请求只读一次,交给后面的读文件和现算
+registerView({ id: "shortline_watch_themes", label: "盯盘 · 题材面板", stamp: (ctx) => warmStamp(ctx, "themes"), run: async (ctx, _query, signal) => {
+  const cfg = await watchConfig(ctx);
+  return servedThemes(ctx, {}, cfg) ?? shortlineWatchThemes(ctx, false, {}, signal, { cfg });
+}, act: async (ctx, body, signal) => {
+  const cfg = await watchConfig(ctx);
   if (body.action === "poll" && (body.parts === undefined || (Array.isArray(body.parts) && body.parts.every(isThemesPart)))) {
     const hit = servedThemes(ctx, { ...(Array.isArray(body.parts) ? { parts: body.parts as ThemesPart[] } : {}),
-      ...(body.flow_source !== undefined ? { flow_source: body.flow_source as FlowSource } : {}), ...(body.themes_limit !== undefined ? { themes_limit: body.themes_limit as number } : {}) });
+      ...(body.flow_source !== undefined ? { flow_source: body.flow_source as FlowSource } : {}), ...(body.themes_limit !== undefined ? { themes_limit: body.themes_limit as number } : {}) }, cfg);
     if (hit) return hit;
   }
-  return shortlineWatchThemesAct(ctx, body, signal);
+  return shortlineWatchThemesAct(ctx, body, signal, { cfg });
 } });
 // 🔴 持仓管理只给页面本人看：不登记成任何 AI 工具，不进 MCP、不进聊天上下文（见 watch_positions.ts 文件头）
 registerView({ id: "shortline_watch_positions", label: "盯盘 · 持仓管理（仅本机）", run: (ctx) => shortlineWatchPositions(ctx), act: (ctx, body, signal) => shortlineWatchPositionsAct(ctx, body, signal) });

@@ -3,8 +3,10 @@ import { renderPrompt } from "../prompt_catalog.ts";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { readJson, sha256Text, writeJson } from "../fsutil.ts";
-import { checkLlmShape, safePath, ServiceError, type ServiceContext } from "../service.ts";
+import { sha256Text } from "../fsutil.ts";
+import { checkLlmShape, ServiceError, type ServiceContext } from "../service.ts";
+import { userStore } from "../user_store.ts";
+import { jsonText } from "./mentor_store.ts";
 import { NO_ROUTE, segmentTable, type SegmentRequest, type SegmentRoute } from "../http/segment_table.ts";
 import { lightChatTurn } from "../light_chat.ts";
 import { mentorShortline } from "./mentor_shortline.ts";
@@ -141,40 +143,63 @@ function answer(body: Record<string, unknown>, hinted: boolean, packVersion: str
   if (choice !== "open" && choice !== "no_open" && choice !== "unknown") invalid("请选择出手判断");
   return {choice, packVersion, reason: field(body, "reason"), condition: field(body, "condition"), hinted, at: new Date().toISOString()};
 }
-function history(file: string): History {
-  if (!fs.existsSync(file)) return { attempts: [], plans: [], hintedCases: [], hintedDates: [] };
-  return readJson<History>(file);
+/** 学习记录：文档 `mentor-study/<人物>.json` */
+const parseHistory = (body: string | null): History => body === null ? { attempts: [], plans: [], hintedCases: [], hintedDates: [] } : JSON.parse(body) as History;
+async function readHistory(ctx: ServiceContext, id: string): Promise<History> {
+  return parseHistory((await userStore(ctx.dataRoot).docs.get("mentor-study", id))?.body ?? null);
+}
+/** 学习记录的读-改-写是一次原子更新（并发的作答不互相覆盖）：`fn` 同步，`keep: true` = 没改、不写 */
+function updateHistory<R>(ctx: ServiceContext, id: string, fn: (state: History) => { result: R; keep?: boolean }): Promise<R> {
+  return userStore(ctx.dataRoot).docs.update("mentor-study", id, (cur) => {
+    const state = parseHistory(cur);
+    const { result, keep } = fn(state);
+    return { body: keep ? undefined : jsonText(state), result };
+  });
 }
 const loadedPacks = new Map<string,{stamp:string;pack:Pack}>();
 function fileStamp(file:string) {
   const stat=fs.statSync(file,{bigint:true});
   return [stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(":");
 }
-function loadPack(dir: string, id: string): Pack {
-  if (!idPattern.test(id)) invalid("人物编号无效");
-  const file = path.join(dir, id + ".json");
-  if (!fs.existsSync(file)) invalid("没有找到该人物资料包");
+/** 解析一份人物包（按 stamp 缓存最近 32 份）；evidence = 内置人物包旁边的原始记录文件 */
+function packFrom(cacheKey: string, id: string, stampOf: () => { stamp: string; evidence?: string; evidenceStamp: string }, read: () => string): Pack {
   try {
-    const evidence=path.join(dir,"evidence",id+".json");
-    const evidenceStamp=fs.existsSync(evidence) ? fileStamp(evidence) : "";
-    const stamp=fileStamp(file)+"|"+evidenceStamp;
-    const cached=loadedPacks.get(file);
+    const {stamp, evidence, evidenceStamp} = stampOf();
+    const cached=loadedPacks.get(cacheKey);
     if (cached?.stamp===stamp) return cached.pack;
-    const raw=fs.readFileSync(file,"utf8");
+    const raw=read();
     const pack = packSchema.parse(JSON.parse(raw));
     const inline=!!(pack.records?.length || pack.dialogues?.length);
     if (pack.id === id && (!pack.archiveEvidence || evidenceStamp || inline)) {
       registerArchive(pack,sha256Text(raw)+"|"+evidenceStamp,pack.archiveEvidence && evidenceStamp ? evidence : undefined);
       if (inline) pack.archiveEvidence=true;
-      loadedPacks.set(file,{stamp,pack});
+      loadedPacks.set(cacheKey,{stamp,pack});
       if (loadedPacks.size>32) loadedPacks.delete(loadedPacks.keys().next().value!);
       return pack;
     }
   } catch { /* Report a bounded user-facing error; never expose the raw source file. */ }
   return invalid("人物资料包格式异常：" + id);
 }
-function studyMaterials(ctx: ServiceContext, pack: Pack) {
-  const materials = mentorMaterialEvidence(ctx, pack.id, new Date().toISOString());
+/** 内置人物包（仓库 knowledge/mentors） */
+function loadPack(dir: string, id: string): Pack {
+  if (!idPattern.test(id)) invalid("人物编号无效");
+  const file = path.join(dir, id + ".json");
+  if (!fs.existsSync(file)) invalid("没有找到该人物资料包");
+  const evidence=path.join(dir,"evidence",id+".json");
+  return packFrom(file, id, () => {
+    const evidenceStamp=fs.existsSync(evidence) ? fileStamp(evidence) : "";
+    return {stamp:fileStamp(file)+"|"+evidenceStamp, evidence, evidenceStamp};
+  }, () => fs.readFileSync(file,"utf8"));
+}
+/** 本机收录的人物包：文档 `mentor-profiles/<id>.json` */
+async function loadCustomPack(ctx: ServiceContext, id: string): Promise<Pack> {
+  if (!idPattern.test(id)) invalid("人物编号无效");
+  const doc = await userStore(ctx.dataRoot).docs.get("mentor-profile", id);
+  if (!doc) invalid("没有找到该人物资料包");
+  return packFrom(`${path.resolve(ctx.dataRoot)}|mentor-profile|${id}`, id, () => ({stamp:String(doc.version), evidenceStamp:""}), () => doc.body);
+}
+async function studyMaterials(ctx: ServiceContext, pack: Pack) {
+  const materials = await mentorMaterialEvidence(ctx, pack.id, new Date().toISOString());
   const quotes = pack.quotes.filter(q=>q.origin !== "secondary" && !isHoldingsSnapshot(q.text));
   const seen = new Set(materials.length ? quotes.map(q => JSON.stringify([q.text, q.url])) : []);
   const secondarySources = new Map<string,{title:string;date:string;url:string;text:string}>();
@@ -225,37 +250,34 @@ interface MentorEnv {
   services: MentorServices;
   /** 内置人物包目录 */
   dir: string;
-  /** 本机收录的人物包目录 */
-  customDir: string;
   card: (p: Pack) => ReturnType<typeof mentorCard>;
 }
 
-function mentorCard(ctx: ServiceContext, p: Pack) {
-  return {id:p.id, name:p.name, summary:p.summary, version:p.version, caseCount:p.cases.length, quoteCount:studyMaterials(ctx,p).quotes.length,...(p.displayOrder!==undefined && {displayOrder:p.displayOrder}),...(hasMentorPersona(ctx.repoRoot,p.id) && {persona:true})};
+async function mentorCard(ctx: ServiceContext, p: Pack) {
+  return {id:p.id, name:p.name, summary:p.summary, version:p.version, caseCount:p.cases.length, quoteCount:(await studyMaterials(ctx,p)).quotes.length,...(p.displayOrder!==undefined && {displayOrder:p.displayOrder}),...(hasMentorPersona(ctx.repoRoot,p.id) && {persona:true})};
 }
 
 function mentorEnv(ctx: ServiceContext, services: MentorServices): MentorEnv {
   const dir = path.join(ctx.repoRoot, "knowledge", "mentors");
-  const customDir = safePath(ctx, "mentor-profiles");
-  return {ctx, services, dir, customDir, card: (p) => mentorCard(ctx, p)};
+  return {ctx, services, dir, card: (p) => mentorCard(ctx, p)};
 }
 
-function listMentors({ctx, dir, customDir, card}: MentorEnv) {
-  const files = (root: string) => fs.existsSync(root) ? fs.readdirSync(root).filter(name => /^[a-z][a-z0-9_-]*\.json$/.test(name)).sort() : [];
-  const mentors = [dir,customDir].flatMap(root => files(root).flatMap(name => {
+async function listMentors({ctx, dir, card}: MentorEnv) {
+  const builtin = fs.existsSync(dir) ? fs.readdirSync(dir).filter(name => /^[a-z][a-z0-9_-]*\.json$/.test(name)).sort().map(name => name.slice(0,-5)) : [];
+  const custom = (await userStore(ctx.dataRoot).docs.list("mentor-profile")).map(d => d.id).filter(id => /^[a-z][a-z0-9_-]*$/.test(id)).sort();
+  const mentors: Awaited<ReturnType<typeof mentorCard>>[] = [];
+  for (const [id, isCustom] of [...builtin.map(id => [id, false] as const), ...custom.map(id => [id, true] as const)]) {
     try {
-      if (root === customDir) safePath(ctx, "mentor-profiles", name);
-      return [card(loadPack(root, name.slice(0,-5)))];
+      mentors.push(await card(isCustom ? await loadCustomPack(ctx, id) : loadPack(dir, id)));
     } catch (error) {
       if (!(error instanceof ServiceError)) throw error;
-      return [];
     }
-  }));
+  }
   mentors.sort((a,b)=>(a.displayOrder??Number.MAX_SAFE_INTEGER)-(b.displayOrder??Number.MAX_SAFE_INTEGER));
   return mentors;
 }
 
-async function importPack({ctx, dir, customDir, card}: MentorEnv, body: SegmentRequest["body"]) {
+async function importPack({ctx, dir, card}: MentorEnv, body: SegmentRequest["body"]) {
   const input=await body(32*1024*1024);
   const parsed=packSchema.safeParse(input);
   if (!parsed.success) invalid("人物包校验失败："+parsed.error.issues.slice(0,4).map(e=>e.path.join(".")+" "+e.message).join("；"));
@@ -269,38 +291,40 @@ async function importPack({ctx, dir, customDir, card}: MentorEnv, body: SegmentR
   for (const resource of Object.values(incoming.archiveResources ?? {})) {
     if (!["public","dist"].some(folder=>fs.existsSync(path.join(ctx.repoRoot,"desktop",folder,resource.slice(1))))) invalid("本机没有安装人物包引用的静态档案："+resource);
   }
-  const target=safePath(ctx,"mentor-profiles",filename);
-  if (fs.existsSync(target)) {
-    const previous=packSchema.parse(readJson(target));
-    if (isDeepStrictEqual(previous,incoming)) return card(loadPack(customDir,incoming.id));
-    if (previous.name!==incoming.name) invalid("该编号已经属于其他人物");
-    const empty=!previous.quotes.length && !previous.cases.length && !previous.methods.length && !previous.records?.length && !previous.dialogues?.length && !previous.referenceProfile && !previous.behavior;
-    if (!empty && previous.version===incoming.version) invalid("同版本的内容不同。追加资料请更新 version");
-    for (const key of ["cases","quotes","methods","records","dialogues","sourceExercises"] as const) {
-      const entries=new Set((incoming[key] ?? []).map(row=>JSON.stringify(row)));
-      if (previous[key]?.some(row=>!entries.has(JSON.stringify(row)))) invalid("追加版本需要保留原有的 "+key+" 记录");
+  // 比对旧版和写入是一次原子更新：同时导入同一编号不会互相覆盖
+  await userStore(ctx.dataRoot).docs.update("mentor-profile", incoming.id, (cur) => {
+    if (cur !== null) {
+      const previous=packSchema.parse(JSON.parse(cur));
+      if (isDeepStrictEqual(previous,incoming)) return {result:null};
+      if (previous.name!==incoming.name) invalid("该编号已经属于其他人物");
+      const empty=!previous.quotes.length && !previous.cases.length && !previous.methods.length && !previous.records?.length && !previous.dialogues?.length && !previous.referenceProfile && !previous.behavior;
+      if (!empty && previous.version===incoming.version) invalid("同版本的内容不同。追加资料请更新 version");
+      for (const key of ["cases","quotes","methods","records","dialogues","sourceExercises"] as const) {
+        const entries=new Set((incoming[key] ?? []).map(row=>JSON.stringify(row)));
+        if (previous[key]?.some(row=>!entries.has(JSON.stringify(row)))) invalid("追加版本需要保留原有的 "+key+" 记录");
+      }
     }
-  }
-  writeJson(target,incoming);
-  return card(loadPack(customDir,incoming.id));
+    return {body:jsonText(incoming),result:null};
+  });
+  return card(await loadCustomPack(ctx,incoming.id));
 }
 
 async function createMentor(env: MentorEnv, body: SegmentRequest["body"]) {
-  const {ctx, customDir, card} = env;
-  const mentors = listMentors(env);
+  const {ctx, card} = env;
+  const mentors = await listMentors(env);
   const name = field(await body(), "name", 36).normalize("NFKC").trim();
   if (!name || /[\u0000-\u001f<>]/u.test(name)) invalid("人物名称含有无效字符");
   const existing = mentors.find(p => p.name === name);
   if (existing) return existing;
   const id = "person-" + sha256Text(name).slice(0, 20);
-  const target = safePath(ctx, "mentor-profiles", id + ".json");
-  if (!fs.existsSync(target)) writeJson(target, {id,name,version:"1",summary:"由本地收录的公开资料建立人物档案。",methods:[],quotes:[],cases:[]});
-  return card(loadPack(customDir, id));
+  await userStore(ctx.dataRoot).docs.update("mentor-profile", id, (cur) =>
+    cur === null ? {body:jsonText({id,name,version:"1",summary:"由本地收录的公开资料建立人物档案。",methods:[],quotes:[],cases:[]}),result:null} : {result:null});
+  return card(await loadCustomPack(ctx, id));
 }
 
 /** 某一位人物之下的接口:base 只有原始人物包;其余接口拿合并了本机方法沉淀的 pack 与学习记录文件 */
 interface PersonEnv extends MentorEnv { basePack: Pack }
-interface StudyEnv extends PersonEnv { pack: Pack; file: string }
+interface StudyEnv extends PersonEnv { pack: Pack }
 
 /** 只用原始人物包的接口(在合并本机沉淀之前处理) */
 const BASE_PERSON_ROUTES: readonly SegmentRoute<PersonEnv>[] = [
@@ -309,32 +333,32 @@ const BASE_PERSON_ROUTES: readonly SegmentRoute<PersonEnv>[] = [
 
 const INSIGHT_ACTIONS = ["insight","ask","condition","synthesis"] as const;
 
-async function insightAction(action: (typeof INSIGHT_ACTIONS)[number], body: SegmentRequest["body"], {ctx,pack,file,services}: StudyEnv) {
+async function insightAction(action: (typeof INSIGHT_ACTIONS)[number], body: SegmentRequest["body"], {ctx,pack,services}: StudyEnv) {
   const input = await body();
   const date = action === "insight" && input.date === undefined ? undefined : field(input, "date", 10);
   const result = await mentorInsight(ctx, pack, date, undefined, action === "insight" && input.refresh === true);
-  const insight = withMaterialEvidence(result, result.asOf ? mentorMaterialEvidence(ctx, pack.id, result.asOf, pack.cases) : [], pack);
+  const insight = withMaterialEvidence(result, result.asOf ? await mentorMaterialEvidence(ctx, pack.id, result.asOf, pack.cases) : [], pack);
   // A later wall clock on the same evening is not a change of evidence.
   const basis = sha256Text(JSON.stringify({...insight,retrieval:mentorRetrievalFingerprint(pack,insight),asOf:undefined,evidence:insight.evidence.map(e=>({
     ...e,source:e.source.replace(/ · \d{4}-\d{2}-\d{2}T[\d:.+-]+Z?$/, ""),
   }))})).slice(0, 24);
   if (input.basis !== undefined && input.basis !== basis) throw new ServiceError("stale_mentor_basis","研判依据已更新，请刷新研判后重试。");
-  function noteHints(caseIds: string[]) {
+  async function noteHints(caseIds: string[]) {
     if (!caseIds.length) return;
-    const state = history(file);
-    const added = caseIds.filter(id => !hintsFor(state,id).includes("人物研判对照"));
-    if (!added.length) return;
-    for (const id of added) markHint(state,id,"人物研判对照");
-    writeJson(file,state);
+    await updateHistory(ctx, pack.id, (state) => {
+      const added = caseIds.filter(id => !hintsFor(state,id).includes("人物研判对照"));
+      for (const id of added) markHint(state,id,"人物研判对照");
+      return {result:null, keep:!added.length};
+    });
   }
   if (action === "ask" || action === "synthesis") {
     const reply = action === "ask" ? await askMentor(ctx, pack, insight, input, services.coach)
       : await synthesizeMentor(ctx,pack,insight,basis,input,services.coach);
     if (action === "synthesis" && reply.mode !== "ai") {
-      const archivedSynthesis = savedSynthesis(ctx,pack,insight.date,basis);
+      const archivedSynthesis = await savedSynthesis(ctx,pack,insight.date,basis);
       if (archivedSynthesis) return {...reply,archivedSynthesis};
     }
-    noteHints(reply.evidence.flatMap(item => item.caseId ? [item.caseId] : []));
+    await noteHints(reply.evidence.flatMap(item => item.caseId ? [item.caseId] : []));
     return reply;
   }
   if (action === "condition") {
@@ -343,20 +367,20 @@ async function insightAction(action: (typeof INSIGHT_ACTIONS)[number], body: Seg
     await shortlineVerifyAct(ctx, {action:"append",date:insight.date,items:[condition]}, AbortSignal.timeout(60_000));
     return {date:insight.date,metric:condition.metric};
   }
-  noteHints(insight.hintedCaseIds);
+  await noteHints(insight.hintedCaseIds);
   const stored = insight.conditions.length ? itemsByDate((await ledgerList(ctx, LEDGER_KIND))[LEDGER_KIND] ?? []).byDate.get(insight.date) ?? [] : [];
   const referenceChecks = pack.referenceProfile && packEvidenceAtClose(pack.referenceProfile.asOf,insight.date)
     ? pack.referenceProfile.rules.map(rule => ({title:rule.title, observation:rule.observation ?? rule.condition}))
     : [];
-  return {...insight,basis,referenceChecks,synthesis:savedSynthesis(ctx,pack,insight.date,basis,input.llm),savedMetrics:insight.conditions.filter(c => stored.some(s => s.metric === c.metric && s.direction === c.direction)).map(c => c.metric)};
+  return {...insight,basis,referenceChecks,synthesis:await savedSynthesis(ctx,pack,insight.date,basis,input.llm),savedMetrics:insight.conditions.filter(c => stored.some(s => s.metric === c.metric && s.direction === c.direction)).map(c => c.metric)};
 }
 
 /** 人物学习页的整份档案(GET /mentors/:id) */
-export type MentorStudyProfile = ReturnType<typeof studyProfile>;
+export type MentorStudyProfile = Awaited<ReturnType<typeof studyProfile>>;
 
-function studyProfile({ctx,pack,file}: StudyEnv) {
-  const state = history(file);
-  const {quotes,secondarySources} = studyMaterials(ctx,pack);
+async function studyProfile({ctx,pack}: StudyEnv) {
+  const state = await readHistory(ctx, pack.id);
+  const {quotes,secondarySources} = await studyMaterials(ctx,pack);
   const playbook=buildMentorPlaybook(pack,new Date().toISOString());
   const capabilities = {methods:playbook.rules.length>0 || !!pack.referenceProfile || pack.methods.length > 0 || secondarySources.length > 0, practice:pack.cases.length > 0,
     quotes:quotes.length > 0, plans:true};
@@ -383,7 +407,7 @@ function studyProfile({ctx,pack,file}: StudyEnv) {
     attempts:state.attempts, plans:state.plans};
 }
 
-async function todayView(method: string, {ctx,pack,file,services}: StudyEnv) {
+async function todayView(method: string, {ctx,pack,services}: StudyEnv) {
   const today = await services.today(ctx, pack.cases);
   const shortline = today.date && today.status !== "unavailable"
     ? await services.shortline(ctx,today.date) : null;
@@ -393,51 +417,54 @@ async function todayView(method: string, {ctx,pack,file,services}: StudyEnv) {
     return {...today, shortline, summary:summary + validation, matches:[]};
   }
   if (today.status === "ready" && today.date) {
-    const state = history(file);
-    state.hintedDates = [...new Set([...state.hintedDates, today.date])];
-    for (const match of today.matches) markHint(state,match.caseId,"今日盘面对照");
-    writeJson(file,state);
+    const date = today.date;
+    await updateHistory(ctx, pack.id, (state) => {
+      state.hintedDates = [...new Set([...state.hintedDates, date])];
+      for (const match of today.matches) markHint(state,match.caseId,"今日盘面对照");
+      return {result:null};
+    });
   }
   return {...today, shortline, summary:today.summary + validation};
 }
 
-async function planAction(action: "plan" | "review", body: SegmentRequest["body"], {ctx,pack,file,services}: StudyEnv) {
+async function planAction(action: "plan" | "review", body: SegmentRequest["body"], {ctx,pack,services}: StudyEnv) {
   const input = await body();
   const date = field(input,"date",10);
   const today = await services.today(ctx,pack.cases);
-  const state = history(file);
-  let plan = state.plans.find(p=>p.date === date);
-  if (action === "plan") {
-    if (plan) return plan;
-    if (today.date !== date || today.status !== "ready" || !today.asOf || !today.market) invalid("请使用已更新的完整收盘数据保存计划");
-    plan = {date,market:today.market,asOf:today.asOf,...answer(input,state.hintedDates.includes(date),pack.version)};
-    state.plans.push(plan);
-  } else {
-    if (!plan || today.status === "unavailable" || !today.date || today.date <= date) invalid("需要下一交易日的收盘数据后再复核计划");
-    plan.review = field(input,"review"); plan.reviewAt = new Date().toISOString();
-  }
-  writeJson(file,state);
-  return plan;
+  return updateHistory(ctx, pack.id, (state) => {
+    let plan = state.plans.find(p=>p.date === date);
+    if (action === "plan") {
+      if (plan) return {result:plan, keep:true};
+      if (today.date !== date || today.status !== "ready" || !today.asOf || !today.market) invalid("请使用已更新的完整收盘数据保存计划");
+      plan = {date,market:today.market,asOf:today.asOf,...answer(input,state.hintedDates.includes(date),pack.version)};
+      state.plans.push(plan);
+    } else {
+      if (!plan || today.status === "unavailable" || !today.date || today.date <= date) invalid("需要下一交易日的收盘数据后再复核计划");
+      plan.review = field(input,"review"); plan.reviewAt = new Date().toISOString();
+    }
+    return {result:plan};
+  });
 }
 
-/** 练习类接口的公共前置:读请求体、找题、读学习记录(顺序与报错同原来) */
-async function practice(body: SegmentRequest["body"], {pack,file}: StudyEnv) {
+/** 练习类接口的公共前置:读请求体、找题(顺序与报错同原来);改学习记录的在各自的原子更新里再找初答 */
+async function practice(body: SegmentRequest["body"], {pack}: StudyEnv) {
   const input = await body();
   const item = pack.cases.find(c=>c.id === input.caseId);
   if (!item) invalid("未找到历史案例");
-  const state = history(file);
-  return {input, item, state, entry: state.attempts.find(a=>a.caseId === item.id)};
+  return {input, item};
 }
+const entryOf = (state: History, caseId: string) => state.attempts.find(a=>a.caseId === caseId);
 
-/** 需要先有初答的练习接口 */
+/** 需要先有初答的练习接口(只读) */
 async function answered(body: SegmentRequest["body"], env: StudyEnv) {
   const p = await practice(body, env);
-  if (!p.entry) invalid("请先独立提交这道练习");
-  return {...p, entry: p.entry};
+  const entry = entryOf(await readHistory(env.ctx, env.pack.id), p.item.id);
+  if (!entry) invalid("请先独立提交这道练习");
+  return {...p, entry};
 }
 
 async function coachAction(body: SegmentRequest["body"], env: StudyEnv) {
-  const {pack,file,services,ctx} = env;
+  const {pack,services,ctx} = env;
   const {input,item,entry} = await answered(body, env);
   if (entry.coach) return {text:entry.coach};
   if (entry.packVersion !== pack.version) invalid("此练习来自较早的资料版本，请查看保存的历史反馈");
@@ -458,12 +485,12 @@ async function coachAction(body: SegmentRequest["body"], env: StudyEnv) {
   if (item.evidenceType==="author_post" && /交割单|账户验证|新开仓|开新仓|加仓|满仓|重仓|轻仓/.test(text)) {
     text = "本题依据作者对次日买入情况的公开自述。回到前一天收盘，你写下的哪个条件能用当时的资料核对？";
   }
-  const latest = history(file);
-  const saved = latest.attempts.find(a=>a.caseId === item.id);
-  if (!saved) invalid("初答已不存在，请刷新");
-  saved.coach ??= text;
-  writeJson(file,latest);
-  return {text:saved.coach};
+  return updateHistory(ctx, pack.id, (latest) => {
+    const saved = entryOf(latest, item.id);
+    if (!saved) invalid("初答已不存在，请刷新");
+    saved.coach ??= text;
+    return {result:{text:saved.coach}};
+  });
 }
 
 /**
@@ -500,34 +527,41 @@ const STUDY_ROUTES: readonly SegmentRoute<StudyEnv>[] = [
   {method:"POST", path:"plan", handle: ({body}, env) => planAction("plan", body, env)},
   {method:"POST", path:"review", handle: ({body}, env) => planAction("review", body, env)},
   {method:"POST", path:"example", handle: async ({body}, env) => {
-    const {input,item,state} = await practice(body, env);
-    const {pack,file} = env;
+    const {input,item} = await practice(body, env);
+    const {pack,ctx} = env;
     const method = pack.methods.find(m=>m.id === input.methodId);
     if (!method) invalid("未找到方法");
     const role = method.support?.caseId === item.id ? "support" : method.counter?.caseId === item.id ? "counter" : null;
     if (!role) invalid("此题不属于该方法");
-    markHint(state,item.id,"方法案例 · " + method.title);
     // The two linked exercises form an explicit support/counter pair.
     // Opening either role also tells the learner the remaining exercise's role.
     const paired = role === "support" ? method.counter : method.support;
-    if (paired) markHint(state,paired.caseId,"已看配对案例 · " + method.title);
-    writeJson(file,state);
+    await updateHistory(ctx, pack.id, (state) => {
+      markHint(state,item.id,"方法案例 · " + method.title);
+      if (paired) markHint(state,paired.caseId,"已看配对案例 · " + method.title);
+      return {result:null};
+    });
     return {caseId:item.id,date:item.date,note:method[role]!.note,role,reveal:item.reveal,methodId:method.id,...(item.evidenceType && {evidenceType:item.evidenceType})};
   }},
   {method:"POST", path:"attempt", handle: async ({body}, env) => {
-    const {input,item,state,entry} = await practice(body, env);
-    if (entry) return entry;
-    const a = answer(input,state.hintedCases.includes(item.id),env.pack.version);
-    const created = {...a,caseId:item.id,...(item.evidenceType && {evidenceType:item.evidenceType}),hintSources:[...hintsFor(state,item.id)],reveal:item.reveal,feedback:localFeedback(item,a)};
-    state.attempts.push(created);
-    writeJson(env.file,state);
-    return created;
+    const {input,item} = await practice(body, env);
+    return updateHistory<Attempt>(env.ctx, env.pack.id, (state) => {
+      const entry = entryOf(state, item.id);
+      if (entry) return {result:entry, keep:true};
+      const a = answer(input,state.hintedCases.includes(item.id),env.pack.version);
+      const created = {...a,caseId:item.id,...(item.evidenceType && {evidenceType:item.evidenceType}),hintSources:[...hintsFor(state,item.id)],reveal:item.reveal,feedback:localFeedback(item,a)};
+      state.attempts.push(created);
+      return {result:created};
+    });
   }},
   {method:"POST", path:"revise", handle: async ({body}, env) => {
-    const {input,state,entry} = await answered(body, env);
-    entry.revision = field(input,"revision"); entry.revisionAt = new Date().toISOString();
-    writeJson(env.file,state);
-    return entry;
+    const {input,item} = await practice(body, env);
+    return updateHistory(env.ctx, env.pack.id, (state) => {
+      const entry = entryOf(state, item.id);
+      if (!entry) invalid("请先独立提交这道练习");
+      entry.revision = field(input,"revision"); entry.revisionAt = new Date().toISOString();
+      return {result:entry};
+    });
   }},
   {method:"POST", path:"coach", handle: ({body}, env) => coachAction(body, env)},
   {method:"POST", path:"*", handle: async ({body}, env) => { await answered(body, env); return invalid("无效的学习操作"); }},
@@ -539,28 +573,26 @@ const studyTable = segmentTable(STUDY_ROUTES);
 
 /** `/mentors/:id/...`:先校验人物路径与编号、读人物包,再交给上面两张表 */
 async function personRoute(req: SegmentRequest, env: MentorEnv) {
-  const {ctx, dir, customDir} = env;
+  const {ctx, dir} = env;
   const parts = req.parts;
   const deeds = parts[1] === "deeds";
   if (!parts[0] || parts.length > (deeds ? 4 : 2)) invalid("无效的人物路径");
   if (!idPattern.test(parts[0])) invalid("人物编号无效");
   const isCustom = !fs.existsSync(path.join(dir, parts[0]+".json"));
-  if (isCustom) safePath(ctx, "mentor-profiles", parts[0]+".json");
-  const basePack = loadPack(isCustom ? customDir : dir, parts[0]);
+  const basePack = isCustom ? await loadCustomPack(ctx, parts[0]) : loadPack(dir, parts[0]);
   const sub = {method: req.method, parts: parts.slice(1), body: req.body};
   const base = await baseTable(sub, {...env, basePack});
   if (base !== NO_ROUTE) return base;
-  const pack = packWithLocalPlaybook(ctx,basePack);
-  const file = safePath(ctx, "mentor-study", pack.id + ".json");
-  return studyTable(sub, {...env, basePack, pack, file});
+  const pack = await packWithLocalPlaybook(ctx,basePack);
+  return studyTable(sub, {...env, basePack, pack});
 }
 
 /** `/mentors/...` 的路由表(路径相对 `mentors`)。顺序即优先级,最后一条把其余路径都交给某位人物 */
 const MENTOR_ROUTES: readonly SegmentRoute<MentorEnv>[] = [
   {method:"GET", path:"pack-schema", handle: () => ({...z.toJSONSchema(packSchema,{io:"input"}),title:"Askill 人物包 v1",additionalProperties:false})},
   {method:"POST", path:"import-pack", handle: ({body}, env) => importPack(env, body)},
-  {method:"GET", path:"board/:date?", handle: ({params}, env) => mentorBoard(env.ctx,listMentors(env),params.date)},
-  {method:"GET", path:"", handle: (_req, env) => ({mentors: listMentors(env)})},
+  {method:"GET", path:"board/:date?", handle: async ({params}, env) => mentorBoard(env.ctx,await listMentors(env),params.date)},
+  {method:"GET", path:"", handle: async (_req, env) => ({mentors: await listMentors(env)})},
   {method:"POST", path:"", handle: ({body}, env) => createMentor(env, body)},
   {method:"*", path:"*", handle: (req, env) => personRoute(req, env)},
 ];

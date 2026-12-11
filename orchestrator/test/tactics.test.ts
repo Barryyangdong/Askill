@@ -165,9 +165,9 @@ test("删除是进回收区：30 天内原样恢复（版本、启停、回测�
   // 到期：差一秒不清，过了才清；清的时候报告文件一起删
   await act(ctx, { action: "delete", id: a.id });
   const deletedAt = Date.parse((await tacticsView(ctx)).trash.tactics[0]!.deleted_at);
-  assert.deepEqual(sweepTacticTrash(ctx, deletedAt + TRASH_DAYS * 86_400_000 - 1000), []);
+  assert.deepEqual(await sweepTacticTrash(ctx, deletedAt + TRASH_DAYS * 86_400_000 - 1000), []);
   assert.equal((await tacticsView(ctx)).trash.tactics.length, 1);
-  assert.deepEqual(sweepTacticTrash(ctx, deletedAt + TRASH_DAYS * 86_400_000), [a.id]);
+  assert.deepEqual(await sweepTacticTrash(ctx, deletedAt + TRASH_DAYS * 86_400_000), [a.id]);
   assert.equal(fs.existsSync(dir), false, "到期清理：回测记录跟着一起删");
   assert.deepEqual((await tacticsView(ctx)).trash.tactics, []);
   await assert.rejects(act(ctx, { action: "run_get", run_id: done.run_id }), code("not_found"));

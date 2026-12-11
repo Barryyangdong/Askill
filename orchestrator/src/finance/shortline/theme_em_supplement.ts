@@ -160,7 +160,7 @@ export interface RefreshDeps { fetch?: Fetch; now?: () => Date }
 export async function refreshEmMap(ctx: ServiceContext, u: Universe, signal: AbortSignal, deps: RefreshDeps = {}): Promise<EmMap> {
   const fetch = deps.fetch ?? fetchEndpoint;
   const now = deps.now ?? (() => new Date());
-  const cfg = watchConfig(ctx).universe;
+  const cfg = (await watchConfig(ctx)).universe;
   const prev = readEmMap(ctx.dataRoot);
   const base = stripEm(u);
   const fail = (why: string): EmMap => { const m = { ...prev, error: why.slice(0, 200), tried_at: now().toISOString() }; writePrivateJson(emMapFile(ctx.dataRoot), m); return m; };

@@ -5,12 +5,13 @@ import fs from "node:fs";
 import { renderPrompt } from "../prompt_catalog.ts";
 import path from "node:path";
 import { z } from "zod";
-import { readJson, sha256Text, writeJson } from "../fsutil.ts";
-import { withLock } from "../ledger.ts";
+import { sha256Text } from "../fsutil.ts";
+import { userStore } from "../user_store.ts";
+import { readJsonDoc, updateJsonDoc } from "./mentor_store.ts";
 import { ChatError } from "../chat.ts";
 import { lightChatTurn } from "../light_chat.ts";
 import { localClock } from "../notify.ts";
-import { brainLabelOf, checkLlmShape, fetchEndpoint, safePath, ServiceError, type ServiceContext } from "../service.ts";
+import { brainLabelOf, checkLlmShape, fetchEndpoint, ServiceError, type ServiceContext } from "../service.ts";
 import { readMentorPersona, type MentorPersona } from "./mentor_persona.ts";
 import { PERSONA_PROMPT_REFS, buildPersonaReadingPrompt, checkPersonaReading, personaReadingSchema, type PersonaReading, type PersonaReadingInput } from "./mentor_persona_reading.ts";
 import { readMentorViewFrames, type ViewFrame } from "./mentor_view_frames.ts";
@@ -48,28 +49,30 @@ export function hasMentorPersona(repoRoot: string, mentorId: string) {
   return /^[a-z0-9-]+$/.test(mentorId) && fs.existsSync(path.join(repoRoot, "knowledge", "mentors", "personas", mentorId + ".json"));
 }
 
-const dayFile = (ctx: ServiceContext, mentorId: string, date: string) => safePath(ctx, "mentor-journal", mentorId, date + ".json");
-export function versionsOf(ctx: ServiceContext, mentorId: string, date: string): JournalEntry[] {
-  const file = dayFile(ctx, mentorId, date);
-  if (!fs.existsSync(file)) return [];
-  const rows = readJson<JournalEntry[]>(file);
-  return Array.isArray(rows) ? rows.filter(r => r && r.date === date && r.mentorId === mentorId && !!r.reading) : [];
+/** 手记按天一份文档：种类 `mentor-journal`，编号 `<人物>/<日期>`，每生成一次追加一版 */
+const JOURNAL = "mentor-journal";
+const dayKey = (mentorId: string, date: string) => `${mentorId}/${date}`;
+const validRows = (rows: unknown, mentorId: string, date: string): JournalEntry[] =>
+  Array.isArray(rows) ? (rows as JournalEntry[]).filter(r => r && r.date === date && r.mentorId === mentorId && !!r.reading) : [];
+export async function versionsOf(ctx: ServiceContext, mentorId: string, date: string): Promise<JournalEntry[]> {
+  return validRows(await readJsonDoc<unknown>(ctx, JOURNAL, dayKey(mentorId, date)), mentorId, date);
 }
 /** 有手记的交易日，新的在前。 */
-export function savedDates(ctx: ServiceContext, mentorId: string): string[] {
-  const dir = safePath(ctx, "mentor-journal", mentorId);
-  if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir).filter(n => n.endsWith(".json") && validDate(n.slice(0, -5))).map(n => n.slice(0, -5)).sort().reverse();
+export async function savedDates(ctx: ServiceContext, mentorId: string): Promise<string[]> {
+  return (await userStore(ctx.dataRoot).docs.list(JOURNAL, mentorId)).map(d => d.id.slice(mentorId.length + 1))
+    .filter(n => validDate(n)).sort().reverse();
 }
 
 /** 某人物的手记：按日期倒序，最近 20 个有手记的交易日，每天给最新一版和版数。 */
-export function listMentorJournal(ctx: ServiceContext, mentorId: string) {
+export async function listMentorJournal(ctx: ServiceContext, mentorId: string) {
   const persona = personaOf(ctx, mentorId);
   if (!persona) return { available: false as const };
-  const days = savedDates(ctx, mentorId).flatMap(date => {
-    const all = versionsOf(ctx, mentorId, date);
-    return all.length ? [{ date, versions: all.length, latest: all[all.length - 1] }] : [];
-  }).slice(0, DAYS_LISTED);
+  const days: { date: string; versions: number; latest: JournalEntry }[] = [];
+  for (const date of await savedDates(ctx, mentorId)) {
+    if (days.length >= DAYS_LISTED) break;
+    const all = await versionsOf(ctx, mentorId, date);
+    if (all.length) days.push({ date, versions: all.length, latest: all[all.length - 1]! });
+  }
   return {
     available: true as const,
     persona: {
@@ -165,15 +168,17 @@ function readingText(values: Record<string, number | null>): string {
   }).join("，");
 }
 
-function earlierJournals(ctx: ServiceContext, mentorId: string, date: string, tradingDays: string[] | null) {
+async function earlierJournals(ctx: ServiceContext, mentorId: string, date: string, tradingDays: string[] | null) {
   const allowed = tradingDays?.slice(-EARLIER_DAYS);
   const floor = new Date(Date.parse(date + "T00:00:00Z") - 7 * 86_400_000).toISOString().slice(0, 10);
-  return savedDates(ctx, mentorId)
-    .filter(d => d < date && (allowed ? allowed.includes(d) : d >= floor)).slice(0, EARLIER_DAYS).reverse()
-    .flatMap(d => {
-      const last = versionsOf(ctx, mentorId, d).at(-1);
-      return last ? [{ date: d, journal: last.reading.journal, plan: last.reading.plan }] : [];
-    });
+  const days = (await savedDates(ctx, mentorId))
+    .filter(d => d < date && (allowed ? allowed.includes(d) : d >= floor)).slice(0, EARLIER_DAYS).reverse();
+  const out: { date: string; journal: string; plan: JournalEntry["reading"]["plan"] }[] = [];
+  for (const d of days) {
+    const last = (await versionsOf(ctx, mentorId, d)).at(-1);
+    if (last) out.push({ date: d, journal: last.reading.journal, plan: last.reading.plan });
+  }
+  return out;
 }
 
 async function gather(ctx: ServiceContext, mentorId: string, persona: MentorPersona, frame: ViewFrame, deps: JournalDeps, now: Date) {
@@ -212,7 +217,7 @@ async function gather(ctx: ServiceContext, mentorId: string, persona: MentorPers
     gaps.push(`之前 ${RECENT_DAYS} 个交易日的情绪读数没取到（${signal.aborted ? "超时" : e instanceof Error ? e.message.slice(0, 60) : "没取到"}）。`);
   }
 
-  const earlier = earlierJournals(ctx, mentorId, date, tradingDays);
+  const earlier = await earlierJournals(ctx, mentorId, date, tradingDays);
   if (earlier.length) input.earlier = earlier;
   return { input, gaps: [...new Set([...gaps, ...frame.gaps])] };
 }
@@ -255,11 +260,9 @@ async function generate(ctx: ServiceContext, mentorId: string, persona: MentorPe
         reading: checked.reading, unverified: checked.unverified, gaps, edition: persona.edition,
         promptRefs: PERSONA_PROMPT_REFS(), ...(brain ? { model: brain } : {}),
       };
-      const file = dayFile(ctx, mentorId, frame.date);
-      const versions = withLock(file, () => {
-        const all = [...versionsOf(ctx, mentorId, frame.date), entry];
-        writeJson(file, all);
-        return all.length;
+      const versions = await updateJsonDoc<unknown, number>(ctx, JOURNAL, dayKey(mentorId, frame.date), (cur) => {
+        const all = [...validRows(cur, mentorId, frame.date), entry];
+        return { value: all, result: all.length };
       });
       return { entry, versions };
     } catch (e) {

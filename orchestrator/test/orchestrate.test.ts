@@ -451,7 +451,7 @@ test("防篡改登记:研究结束(成功、异常都算)各登记一条,登记�
     // 附录和查看器在登记之前就写好了,界面直接给人看 ⇒ 也登记
     for (const f of ["viewer.html", "report_appendix.md"]) assert.ok(files.includes(f) && fs.existsSync(path.join(cfg.runDir, f)), `缺 ${f}`);
     const snap = { runs: new Map([["seal-ok", { dir: cfg.runDir, finished: true }]]), ledger: new Map() };
-    assert.deepEqual(verifyAudit(cfg.dataRoot, snap).issues, [], "登记之后什么都没再改");
+    assert.deepEqual((await verifyAudit(cfg.dataRoot, snap)).issues, [], "登记之后什么都没再改");
 
     const boomCfg = makeConfig({ symbol: "300308", market: "SZ", repoRoot: repo, runId: "seal-boom", python: "false" });
     const boom: FetchExecutor = () => { throw new Error("取数执行器炸了"); };

@@ -10,7 +10,7 @@ import "../src/finance/register_tasks.ts";
 import type { ServiceContext } from "../src/service.ts";
 import { runView, runViewAction } from "../src/views.ts";
 import { clockOf } from "../src/finance/shortline/intraday.ts";
-import { configFile } from "../src/finance/shortline/watch_config.ts";
+import { watchConfig } from "../src/finance/shortline/watch_config.ts";
 import { resetMonitorState, warmOwnerFile, warmViewFile, marketDrivenElsewhere } from "../src/finance/shortline/monitor_state.ts";
 import { servedBoard, servedThemes, warmDelay, warmOnce, WARM_CLOSED_DAY_MS, WARM_IDLE_MS, WARM_LUNCH_MS, WARM_MAX_AGE_MS, WARM_SESSION_MS, WARM_PENDING_MS } from "../src/finance/shortline/watch_warm.ts";
 import type { WatchBoardView } from "../src/finance/shortline/watch_board.ts";
@@ -116,19 +116,20 @@ test("API 进程:常备不在别的进程时照常现算;在别的进程时直�
     resetMonitorState();
     assert.equal(marketDrivenElsewhere(market), true);
     assert.equal((servedBoard(user) as unknown as { mark: number }).mark, 1);
-    const all = servedThemes(user, {})!;
+    const all = servedThemes(user, {}, await watchConfig(user))!;
     assert.deepEqual(all.flow, block("f"));
-    const two = servedThemes(user, { parts: ["vane", "themes"] })!;
+    const two = servedThemes(user, { parts: ["vane", "themes"] }, await watchConfig(user))!;
     assert.deepEqual([two.themes, two.vane, two.flow, two.gate, two.auction], [block("t"), block("v"), null, null, null]);
-    assert.equal(servedThemes(user, { parts: ["themes", "vane"] }), two, "同一份文件、同样的分块:同一个对象");
-    assert.equal(servedThemes(user, { flow_source: "eastmoney" }), null, "指定数据源:现算");
-    assert.notEqual(servedThemes(user, { flow_source: "auto" }), null);
+    assert.equal(servedThemes(user, { parts: ["themes", "vane"] }, await watchConfig(user)), two, "同一份文件、同样的分块:同一个对象");
+    assert.equal(servedThemes(user, { flow_source: "eastmoney" }, await watchConfig(user)), null, "指定数据源:现算");
+    assert.notEqual(servedThemes(user, { flow_source: "auto" }, await watchConfig(user)), null);
     // 二级题材:默认给最热的 300 个,0 = 全部,别的条数照裁
     const f0 = warmViewFile(market, "themes");
     const raw0 = JSON.parse(fs.readFileSync(f0, "utf8"));
     const l2 = Array.from({ length: 320 }, (_, i) => ({ code: `T${i}` }));
     fs.writeFileSync(f0, JSON.stringify({ ...raw0, view: { ...raw0.view, themes: { ...block("t"), data: { level1: [], level2: l2, truncated: false } } } }));
-    const lvl = (o: ThemesOpts) => (servedThemes(user, o)!.themes!.data as unknown as { level2: unknown[]; truncated: boolean });
+    const cfg0 = await watchConfig(user);
+    const lvl = (o: ThemesOpts) => (servedThemes(user, o, cfg0)!.themes!.data as unknown as { level2: unknown[]; truncated: boolean });
     assert.deepEqual([lvl({}).level2.length, lvl({}).truncated], [300, true]);
     assert.deepEqual([lvl({ themes_limit: 0 }).level2.length, lvl({ themes_limit: 0 }).truncated], [320, false]);
     assert.equal(lvl({ themes_limit: 50 }).level2.length, 50);
@@ -140,11 +141,12 @@ test("API 进程:常备不在别的进程时照常现算;在别的进程时直�
     assert.equal(((await runView(user, "shortline_watch_board", {}, signal)) as unknown as { mark: number }).mark, 1);
 
     // 用户改过盯盘规则:题材口径不同,退回现算;盘中面板不受影响
-    fs.mkdirSync(path.dirname(configFile(user.dataRoot)), { recursive: true });
-    fs.writeFileSync(configFile(user.dataRoot), JSON.stringify({ universe: { concept_min_members: 6 } }));
-    assert.equal(servedThemes(user, {}), null);
+    const cfgFile = path.join(user.dataRoot, "shortline", "watch-config.json");
+    fs.mkdirSync(path.dirname(cfgFile), { recursive: true });
+    fs.writeFileSync(cfgFile, JSON.stringify({ universe: { concept_min_members: 6 } }));
+    assert.equal(servedThemes(user, {}, await watchConfig(user)), null);
     assert.notEqual(servedBoard(user), null);
-    fs.rmSync(configFile(user.dataRoot));
+    fs.rmSync(cfgFile);
 
     // 停更太久(后台进程停了)
     const f = warmViewFile(market, "board");

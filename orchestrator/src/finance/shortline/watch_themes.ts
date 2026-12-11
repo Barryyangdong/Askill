@@ -269,6 +269,8 @@ export interface ThemesDeps extends BoardDeps {
   universe?: (ctx: ServiceContext, onOrBefore: string) => Universe | null;
   /** 行情池里有哪些票（自选、持有）；默认读台账 */
   pool?: (ctx: ServiceContext) => FrameExtras["pool"] | Promise<FrameExtras["pool"]>;
+  /** 这一次用的盯盘规则(调用方已经取过就传进来,不再读一遍);不给就读一次 */
+  cfg?: WatchConfig;
 }
 
 interface AltFlow { date: string | null; rows: FlowRow[] }
@@ -1125,7 +1127,7 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
   const fetch: Fetch = deps.fetch ?? fetchEndpoint;
   const clock = deps.clock ?? (() => new Date());
   const scanOf = deps.scan ?? defaultScan;
-  const cfg = watchConfig(ctx);
+  const cfg = deps.cfg ?? await watchConfig(ctx);
   const st = stateOf(ctx);
   const want = new Set<ThemesPart>(opts.parts?.length ? opts.parts : THEMES_PARTS);
   const bv = await (deps.board ?? ((c, d, s) => shortlineWatchBoard(c, d, s, deps)))(ctx, driveFetch, signal);
@@ -1334,7 +1336,7 @@ const noteOf = (src: SourceId, tx: string, em: string) => (src === "tencent" ? t
 export async function watchDetail(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, deps: ThemesDeps = {}): Promise<ThemeDetail | StockDetail> {
   const fetch: Fetch = deps.fetch ?? fetchEndpoint;
   const clock = deps.clock ?? (() => new Date());
-  const cfg = watchConfig(ctx);
+  const cfg = deps.cfg ?? await watchConfig(ctx);
   const st = stateOf(ctx);
   const code = typeof body.code === "string" ? body.code : "";
   const c = st.calc;

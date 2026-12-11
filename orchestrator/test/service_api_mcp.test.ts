@@ -255,7 +255,7 @@ function readTestPid(file: string): number {
   return pid;
 }
 
-test("测试 PID 信号不得把空文件或零当作进程号", () => {
+test("测试 PID 信号不得把空文件或零当作进程号", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "vra-pid-test-"));
   const file = path.join(root, "pid");
   try {
@@ -428,8 +428,8 @@ test("service:端点列表 / 取数(子进程 + 落 .local/mcp,只带 auth_env,s
   assert.equal(getEvidence(ctx, "r1", { field: "pe_ttm" }).total, 1);
   assert.equal(getEvidence(ctx, "r1", { q: "tencent" }).total, 2);
   assert.deepEqual({ run_id: listRuns(ctx)[0].run_id, name: listRuns(ctx)[0].name }, { run_id: "r1", name: "中际旭创" });
-  assert.equal(knowledgeRecall(ctx, "300308", "SZ"), null);
-  assert.throws(() => knowledgeRecall(ctx, "300308", "XX"), (e: unknown) => e instanceof ServiceError && e.code === "bad_market");
+  assert.equal(await knowledgeRecall(ctx, "300308", "SZ"), null);
+  await assert.rejects(async () => knowledgeRecall(ctx, "300308", "XX"), (e: unknown) => e instanceof ServiceError && e.code === "bad_market");
   const red = redact("x ?token=abc&key=def https://h/p?sig=1 api_key: sk-1");
   assert.ok(!red.includes("abc") && !red.includes("def") && !red.includes("sig=1") && !red.includes("sk-1") && red.includes("***"), red);
 });

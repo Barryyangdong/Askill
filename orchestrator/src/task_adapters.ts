@@ -27,7 +27,7 @@ export class ReportTaskMaterials implements TaskMaterialResolver, QuickMaterialL
     if (ref.kind === "entity") return Object.freeze({ ...ref, status: "ready" as const,
       revision: `entity-v1-${revisionOf(ref.id)}`, contentMode: "non_text" as const, contentChars: 0 });
     if (ref.kind !== "report" && ref.kind !== "document") return { ...ref, status: "missing" };
-    const found = reportText(this.#dataRoot, ref.id);
+    const found = await reportText(this.#dataRoot, ref.id);
     if (!found) return { ...ref, status: "missing" };
     return Object.freeze({ ...ref, status: "ready" as const, revision: revisionOf(found.text),
       contentMode: "text" as const, contentChars: found.text.length });
@@ -37,7 +37,7 @@ export class ReportTaskMaterials implements TaskMaterialResolver, QuickMaterialL
     if ((expected.kind !== "report" && expected.kind !== "document") || expected.status !== "ready") {
       throw new Error("Quick 只读取路由器确认过的本地文档正文");
     }
-    const found = reportText(this.#dataRoot, expected.id);
+    const found = await reportText(this.#dataRoot, expected.id);
     if (!found || revisionOf(found.text) !== expected.revision || found.text.length !== expected.contentChars) {
       throw new Error("资料在路由后发生变化，请重新发起任务");
     }

@@ -6,6 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { attitudeOf, mentorBoard, mentorLedger, mentorPersonaView, scriptVerdicts, type BoardDeps } from "../src/finance/mentor_board.ts";
 import { readMentorPersona } from "../src/finance/mentor_persona.ts";
+import { savedDates } from "../src/finance/mentor_journal.ts";
 import { mentorRoute } from "../src/finance/mentors.ts";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -46,26 +47,26 @@ test("态度由模式适配推出：有条件齐 → 可出手；只有差一步
   assert.equal(attitudeOf(undefined), "未看盘");
 });
 
-test("圆桌只列有档案的人物；不给日期取最新手记那天，没写的人标未看盘", t => {
+test("圆桌只列有档案的人物；不给日期取最新手记那天，没写的人标未看盘", async t => {
   const ctx = setup(t);
   const people = [{ id: "tuixue", name: "退学炒股" }, { id: "tgb-464623", name: "乔帮主" }, { id: "tgb-0", name: "无档案" }];
-  assert.deepEqual(mentorBoard(ctx, people).mentors.map(m => [m.id, m.attitude]), [["tuixue", "未看盘"], ["tgb-464623", "未看盘"]]);
+  assert.deepEqual((await mentorBoard(ctx, people)).mentors.map(m => [m.id, m.attitude]), [["tuixue", "未看盘"], ["tgb-464623", "未看盘"]]);
   save(ctx, "tuixue", "2026-11-27", reading(["不适用"]));
   save(ctx, "tuixue", "2026-11-30", reading(["差一步", "不适用"]));
-  const board = mentorBoard(ctx, people);
+  const board = await mentorBoard(ctx, people);
   assert.equal(board.date, "2026-11-30");
   const [tuixue, qiao] = board.mentors as Record<string, unknown>[];
   assert.deepEqual([tuixue.attitude, tuixue.stageName, tuixue.core, tuixue.watch, tuixue.near, tuixue.ready],
     ["等信号", persona.cycle.stages[0].name, "算力是核心。", ["全筑股份"], 1, 0]);
   assert.deepEqual([qiao.attitude, qiao.lastDate, qiao.stageName], ["未看盘", null, undefined]);
-  assert.equal(mentorBoard(ctx, people, "2026-11-27").mentors[0].attitude, "不做");
-  assert.throws(() => mentorBoard(ctx, people, "2026-13-40"), /交易日格式/);
+  assert.equal((await mentorBoard(ctx, people, "2026-11-27")).mentors[0].attitude, "不做");
+  await assert.rejects(mentorBoard(ctx, people, "2026-13-40"), /交易日格式/);
 });
 
-test("完整档案：没有档案返回 available:false；本机有原帖索引时只把档案用到的编号对成网址", t => {
+test("完整档案：没有档案返回 available:false；本机有原帖索引时只把档案用到的编号对成网址", async t => {
   const ctx = setup(t);
-  assert.deepEqual(mentorPersonaView(ctx, "tgb-0"), { available: false });
-  const bare = mentorPersonaView(ctx, "tuixue");
+  assert.deepEqual(await mentorPersonaView(ctx, "tgb-0"), { available: false });
+  const bare = await mentorPersonaView(ctx, "tuixue");
   assert.ok(bare.available && bare.sources === null && bare.refCount > 10);
   assert.equal(bare.persona.modes.length, persona.modes.length);
   const used = persona.principles[0].refs[0];
@@ -75,12 +76,27 @@ test("完整档案：没有档案返回 available:false；本机有原帖索引�
     { i: 99999, date: "2017-08-08 10:00", url: "https://m.tgb.cn/a/unused" },
     { i: persona.principles[0].refs.at(-1), date: "2017-08-09", url: "javascript:alert(1)" },
   ]));
-  const linked = mentorPersonaView(ctx, "tuixue");
+  const linked = await mentorPersonaView(ctx, "tuixue");
   assert.ok(linked.available && linked.sources);
   assert.equal(linked.sources.total, 3);
   assert.deepEqual(linked.sources.links[String(used)], { date: "2017-08-07 19:30", url: "https://m.tgb.cn/a/demo" });
   assert.equal(linked.sources.links["99999"], undefined);
   assert.ok(Object.values(linked.sources.links).every(l => l.url.startsWith("https://")));
+});
+
+test("换一个存储：原帖索引和手记从新存储读，原数据目录下不落文件", async t => {
+  const { filesUnder, swapStore } = await import("./helpers/swap_store.ts");
+  const ctx = setup(t);
+  const other = swapStore(t, ctx.dataRoot);
+  const used = persona.principles[0].refs[0];
+  fs.mkdirSync(path.join(other, "mentor-raw", "tuixue"), { recursive: true });
+  fs.writeFileSync(path.join(other, "mentor-raw", "tuixue", "index.json"), JSON.stringify([{ i: used, date: "2017-08-07 19:30", url: "https://m.tgb.cn/a/demo" }]));
+  const linked = await mentorPersonaView(ctx, "tuixue");
+  assert.ok(linked.available && linked.sources);
+  assert.deepEqual(linked.sources.links[String(used)], { date: "2017-08-07 19:30", url: "https://m.tgb.cn/a/demo" });
+  save({ dataRoot: other }, "tuixue", "2026-11-30", reading(["可出手"]));
+  assert.deepEqual(await savedDates(ctx as never, "tuixue"), ["2026-11-30"]);
+  assert.deepEqual(filesUnder(ctx.dataRoot), []);
 });
 
 test("剧本判定只认点了名又有结论的分句；含糊或一句里点两条的都留待对账", () => {

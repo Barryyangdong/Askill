@@ -1,9 +1,8 @@
 // 游资板块的三份只读视图：圆桌（各人当天怎么定性）、完整人格档案（带原帖出处）、对账（剧本和下一交易日实际读数并排）。
 // 都只读人格档案、已保存的手记和程序算好的盘面读数；自己的成交、持仓、练习作答不进这里。
-import fs from "node:fs";
-import { readJson } from "../fsutil.ts";
 import { localClock } from "../notify.ts";
-import { safePath, ServiceError, type ServiceContext } from "../service.ts";
+import { ServiceError, type ServiceContext } from "../service.ts";
+import { readJsonDoc } from "./mentor_store.ts";
 import { savedDates, versionsOf, type JournalEntry } from "./mentor_journal.ts";
 import { readMentorPersona, type MentorPersona } from "./mentor_persona.ts";
 import { dailySeries, validDate, type DayRow } from "./shortline/history.ts";
@@ -30,17 +29,19 @@ export function attitudeOf(reading: { modes: { fit: string }[] } | undefined): A
 }
 
 /** 圆桌：所有有档案的人物在同一个交易日的定性。不给日期就取任何一位最新手记的那天。 */
-export function mentorBoard(ctx: ServiceContext, mentors: { id: string; name: string }[], date?: string) {
+export async function mentorBoard(ctx: ServiceContext, mentors: { id: string; name: string }[], date?: string) {
   if (date !== undefined && !validDate(date)) throw new ServiceError("bad_request", "交易日格式不正确。");
-  const seats = mentors.flatMap(m => {
+  const seats: { id: string; name: string; persona: MentorPersona; dates: string[]; entry?: JournalEntry }[] = [];
+  for (const m of mentors) {
     const persona = personaOf(ctx, m.id);
-    return persona ? [{ id: m.id, name: m.name, persona, dates: savedDates(ctx, m.id) }] : [];
-  });
+    if (persona) seats.push({ id: m.id, name: m.name, persona, dates: await savedDates(ctx, m.id) });
+  }
   const day = date ?? seats.flatMap(s => s.dates.slice(0, 1)).sort().at(-1) ?? "";
+  if (day) for (const seat of seats) seat.entry = (await versionsOf(ctx, seat.id, day)).at(-1);
   return {
     date: day,
     mentors: seats.map(seat => {
-      const entry = day ? versionsOf(ctx, seat.id, day).at(-1) : undefined;
+      const entry = seat.entry;
       const base = { id: seat.id, name: seat.name, attitude: attitudeOf(entry?.reading), lastDate: seat.dates[0] ?? null };
       if (!entry) return base;
       const r = entry.reading;
@@ -64,25 +65,22 @@ function collectRefs(node: unknown, into: Set<number>) {
 }
 
 /** 完整人格档案。本机有原帖索引时，把档案里用到的编号对成日期和网址；没有就只给 null，页面显示出处条数。 */
-export function mentorPersonaView(ctx: ServiceContext, mentorId: string) {
+export async function mentorPersonaView(ctx: ServiceContext, mentorId: string) {
   const persona = personaOf(ctx, mentorId);
   if (!persona) return { available: false as const };
   const used = new Set<number>();
   collectRefs(persona, used);
   let sources: { total: number; links: Record<string, { date: string; url: string }> } | null = null;
   try {
-    const file = safePath(ctx, "mentor-raw", mentorId, "index.json");
-    if (fs.existsSync(file)) {
-      const rows = readJson<unknown>(file);
-      if (Array.isArray(rows)) {
-        const links: Record<string, { date: string; url: string }> = {};
-        for (const row of rows as { i?: unknown; date?: unknown; url?: unknown }[]) {
-          if (!row || !Number.isInteger(row.i) || !used.has(row.i as number)) continue;
-          if (typeof row.url !== "string" || !/^https?:\/\//i.test(row.url)) continue;
-          links[String(row.i)] = { date: typeof row.date === "string" ? row.date.slice(0, 16) : "", url: row.url };
-        }
-        sources = { total: rows.length, links };
+    const rows = await readJsonDoc<unknown>(ctx, "mentor-raw-index", `${mentorId}/index`);
+    if (Array.isArray(rows)) {
+      const links: Record<string, { date: string; url: string }> = {};
+      for (const row of rows as { i?: unknown; date?: unknown; url?: unknown }[]) {
+        if (!row || !Number.isInteger(row.i) || !used.has(row.i as number)) continue;
+        if (typeof row.url !== "string" || !/^https?:\/\//i.test(row.url)) continue;
+        links[String(row.i)] = { date: typeof row.date === "string" ? row.date.slice(0, 16) : "", url: row.url };
       }
+      sources = { total: rows.length, links };
     }
   } catch { sources = null; }
   return { available: true as const, persona, refCount: used.size, sources };
@@ -159,7 +157,7 @@ export async function mentorLedger(ctx: ServiceContext, mentorId: string, deps: 
   const persona = personaOf(ctx, mentorId);
   if (!persona) return { available: false as const };
   const now = deps.now ?? new Date(), today = localClock(now, "Asia/Shanghai").day;
-  const dates = savedDates(ctx, mentorId).slice(0, LEDGER_DAYS);
+  const dates = (await savedDates(ctx, mentorId)).slice(0, LEDGER_DAYS);
   let rows: DayRow[] = [], marketGap = "";
   if (dates.length) {
     try {
@@ -172,8 +170,12 @@ export async function mentorLedger(ctx: ServiceContext, mentorId: string, deps: 
       marketGap = "盘面读数没取到（" + (e instanceof Error && e.message ? e.message.slice(0, 60) : "超时") + "）";
     }
   }
+  const journals = new Map<string, JournalEntry[]>();
+  const journalOf = async (date: string) => { if (!journals.has(date)) journals.set(date, await versionsOf(ctx, mentorId, date)); return journals.get(date)!; };
+  for (const date of dates) await journalOf(date);
+  for (const date of dates) { const at = rows.findIndex(r => r.date === date); if (at >= 0 && rows[at + 1]) await journalOf(rows[at + 1]!.date); }
   const days = dates.flatMap((date): LedgerDay[] => {
-    const all = versionsOf(ctx, mentorId, date);
+    const all = journals.get(date)!;
     const entry = all.at(-1);
     if (!entry) return [];
     const at = rows.findIndex(r => r.date === date);
@@ -189,7 +191,7 @@ export async function mentorLedger(ctx: ServiceContext, mentorId: string, deps: 
         : "下一个交易日还没有盘面");
       return [{ ...base, next: null, nextWhy: why }];
     }
-    const nextEntry: JournalEntry | undefined = versionsOf(ctx, mentorId, nextRow.date).at(-1);
+    const nextEntry: JournalEntry | undefined = journals.get(nextRow.date)?.at(-1);
     const review = nextEntry?.reading.review;
     return [{
       ...base,

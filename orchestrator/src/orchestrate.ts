@@ -160,11 +160,11 @@ export function seedFixtureInto(cfg: RunConfig, runDir: string, calcVersion?: st
  * 研究结束(不论成败)后在防篡改登记簿里记一条:运行目录里每个内容文件的指纹。
  * 只登记 `<dataRoot>/runs/<run-id>` 下的正式运行(核对也只看那里);登记失败只记事件,不改运行结果。
  */
-function sealRun(cfg: RunConfig, deps: Deps): void {
+async function sealRun(cfg: RunConfig, deps: Deps): Promise<void> {
   try {
     if (path.resolve(cfg.runDir) !== path.resolve(cfg.dataRoot, "runs", cfg.runId)) return;
     if (!fs.existsSync(path.join(cfg.runDir, "manifest.json"))) return;
-    const [e] = appendAudit(cfg.dataRoot, [runSeal(cfg.runId, cfg.runDir)]);
+    const [e] = await appendAudit(cfg.dataRoot, [runSeal(cfg.runId, cfg.runDir)]);
     if (e) deps.runner.log("orchestrator", "audit.sealed", { seq: e.seq, hash: e.hash, files: Object.keys(e.files ?? {}).length });
   } catch (err) {
     try { deps.runner.log("orchestrator", "audit.seal_failed", { error: err instanceof Error ? err.message : String(err) }); } catch { /* 尽力而为 */ }
@@ -175,7 +175,7 @@ export async function runResearch(cfg: RunConfig, deps: Deps, onlyStages?: Stage
   prepareRunDir(cfg);
   try {
     const r = await runResearchInner(cfg, deps, onlyStages);
-    sealRun(cfg, deps);
+    await sealRun(cfg, deps);
     return r;
   } catch (e) {
     // 异常路径也要闭合领域事件(API / UI 不会永远停在 running),并把 manifest 标为 failed
@@ -195,7 +195,7 @@ export async function runResearch(cfg: RunConfig, deps: Deps, onlyStages?: Stage
     } catch { /* 尽力而为 */ }
     deps.runner.log("orchestrator", cancelled ? "research.cancelled" : "research.failed", { error: msg });
     deps.runner.log("orchestrator", "research.finished", { run_id: cfg.runId, status: cancelled ? "cancelled" : "failed", exit_code: 3, error: msg });
-    sealRun(cfg, deps);
+    await sealRun(cfg, deps);
     throw e;
   }
 }
@@ -297,8 +297,8 @@ async function runResearchInner(cfg: RunConfig, deps: Deps, onlyStages?: Stage[]
   // M2 知识层召回:只在未由 scenario 注入且开启时;注入文本进全阶段提示词,由 knowledge_conflicts 裁决
   let library: { ids: Set<string>; text: string } | undefined;
   if (shouldRecall(cfg)) {
-    const k = recallKnowledge(cfg);
-    const reports = researchReportContext(cfg);
+    const k = await recallKnowledge(cfg);
+    const reports = await researchReportContext(cfg);
     // 只收片段正文:资料头一行的编号、文件名、上传日期里的数字不算出处
     if (reports?.hits.length) library = { ids: new Set(reports.hits.map((x) => x.id)), text: reports.hits.map((x) => x.snippet).join("\n") };
     manifest.user_reports = reports?.hits.map((x) => ({ id: x.id, name: x.name, page: x.page })) ?? [];
@@ -611,7 +611,7 @@ async function runResearchInner(cfg: RunConfig, deps: Deps, onlyStages?: Stage[]
 }
 
 /** Deep 任务圈选了资料时只使用这份白名单；旧研究入口仍沿用按对象召回。 */
-export function researchReportContext(cfg: Pick<RunConfig, "dataRoot" | "symbol" | "companyName" | "taskObjective" | "reportIds" | "reportRevisions">): ReportContext | null {
+export function researchReportContext(cfg: Pick<RunConfig, "dataRoot" | "symbol" | "companyName" | "taskObjective" | "reportIds" | "reportRevisions">): Promise<ReportContext | null> {
   return cfg.reportIds?.length
     ? reportContext(cfg.dataRoot, cfg.taskObjective ?? cfg.symbol, {
         // Deep 最多允许 16 份；单份检索片段上限约 1,780 字，40K 足以让每份至少进入一个片段。

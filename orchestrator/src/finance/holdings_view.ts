@@ -16,16 +16,16 @@
  * 🔴 同一代码已经有用户自己录的流水:不自动转(可能是同一笔持仓记了两遍,也可能是另一个账户),留给用户选。
  * ⚠️ 旧记录没写建立日期的,按迁移当天记,并在备注里写明 —— 收益率从这天算起,用户可以改日期。
  */
-import fs from "node:fs";
 import path from "node:path";
 import { localClock } from "../notify.ts";
-import { exportLedgerKind, type LedgerIssue, type LedgerRecord } from "../ledger.ts";
+import { exportLedgerKindText, type LedgerIssue, type LedgerRecord } from "../ledger.ts";
 import { ServiceError, ledgerCheck, ledgerInsertMany, ledgerList, ledgerRemove, ledgerSnapshot, ledgerUpsert, runTool, safePath, type ServiceContext } from "../service.ts";
 import { SCHEDULE_TZ } from "./schedule.ts";
 import { COST_METHODS, replayOrder, replayTrades, tradeOf, tradeProblem, type CostMethod, type ReplayResult, type Trade } from "./holdings.ts";
 import { PRODUCT_NAME } from "../brand.ts";
 import { dateFormat } from "../intl_cache.ts";
 import { serialized } from "../serial.ts";
+import { userStore } from "../user_store.ts";
 
 export const BACKUP_PREFIX = "持仓迁移备份";
 export const IMPORT_BACKUP_PREFIX = "持仓导入备份";
@@ -167,29 +167,36 @@ export async function holdingsPerf(ctx: ServiceContext, _query: Record<string, s
   return runTool(ctx, "perf", { trades, charts: true }, signal);
 }
 
-/** 备份文件夹名:`持仓迁移备份-YYYY-MM-DD`(导入是 `持仓导入备份-…`),同一天已有就加时分秒,再撞加序号 */
-export function backupDir(ctx: ServiceContext, now: Date, prefix: string): string {
+/**
+ * 备份文件夹名:`持仓迁移备份-YYYY-MM-DD`(导入是 `持仓导入备份-…`),同一天已有就加时分秒,再撞加序号。
+ * 备份存在用户数据的文件里(`ledger/<文件夹名>/…`,含交易流水和持有,不外传),返回文件夹名。
+ */
+export async function backupName(ctx: ServiceContext, now: Date, prefix: string): Promise<string> {
   const p = Object.fromEntries(dateFormat("en-CA", {
     timeZone: SCHEDULE_TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
   }).formatToParts(now).map((x) => [x.type, x.value]));
   const day = `${p.year}-${p.month}-${p.day}`;
   const names = [`${prefix}-${day}`, `${prefix}-${day}-${p.hour}${p.minute}${p.second}`];
   for (let i = 2; i < 100; i++) names.push(`${prefix}-${day}-${p.hour}${p.minute}${p.second}-${i}`);
-  for (const n of names) {
-    const dir = safePath(ctx, "ledger", n);
-    if (!fs.existsSync(dir)) return dir;
-  }
+  const files = userStore(ctx.dataRoot).files;
+  for (const n of names) if (!(await files.list(`ledger/${n}`)).length) return n;
   throw new ServiceError("backup_failed", "备份文件夹名用尽,请清理 ledger 里的旧备份后再试");
 }
 
+/** 数据目录里的备份文件夹(从旧版导入直接往这个文件夹里写文件) */
+export async function backupDir(ctx: ServiceContext, now: Date, prefix: string): Promise<string> {
+  return safePath(ctx, "ledger", await backupName(ctx, now, prefix));
+}
+
 async function backup(ctx: ServiceContext, now: Date, why: string, prefix = BACKUP_PREFIX): Promise<string> {
-  const dir = backupDir(ctx, now, prefix);
-  fs.mkdirSync(dir, { recursive: true });
+  const name = await backupName(ctx, now, prefix);
+  const files = userStore(ctx.dataRoot).files;
   // 台账在数据库里:按旧版文件格式导出改动前的内容(没有记录也导出空文件,恢复时就回到「没有」)
   const counts: Record<string, number> = {};
   for (const k of ["position", "trade"]) {
-    safePath(ctx, "ledger", `${k}.json`);
-    counts[k] = await exportLedgerKind(ctx.dataRoot, k, path.join(dir, `${k}.json`));
+    const out = await exportLedgerKindText(ctx.dataRoot, k);
+    await files.put(`ledger/${name}/${k}.json`, out.text);
+    counts[k] = out.records;
   }
   const at = localClock(now, SCHEDULE_TZ);
   const lines = [
@@ -204,8 +211,8 @@ async function backup(ctx: ServiceContext, now: Date, why: string, prefix = BACK
       + "软件会用它们整份替换持有记录和交易流水,替换前的内容另存到 ledger/数据库迁移备份-<日期>/,就回到改动前。",
     "",
   ];
-  fs.writeFileSync(path.join(dir, "README.md"), lines.join("\n"), { flag: "wx" });
-  return path.relative(path.resolve(ctx.dataRoot), dir).split(path.sep).join("/");
+  await files.put(`ledger/${name}/README.md`, lines.join("\n"));
+  return `ledger/${name}`;
 }
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);

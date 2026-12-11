@@ -25,6 +25,9 @@ test("数据存储(数据目录里的文件):落在登记的目录和扩展名�
   await s.streams.append("log-test", "2026-01-01", ["{}"]);
   assert.equal(fs.readFileSync(path.join(dir, "note.txt"), "utf8"), "hi");
   assert.equal(fs.readFileSync(path.join(dir, "logs", "x", "2026-01-01.jsonl"), "utf8"), "{}\n");
+  // 写出来的文件只有当前用户可读
+  await s.files.put("priv/x.bin", "x");
+  if (process.platform !== "win32") for (const f of ["note.txt", "logs/x/2026-01-01.jsonl", "priv/x.bin"]) assert.equal(fs.statSync(path.join(dir, f)).mode & 0o777, 0o600, f);
   assert.throws(() => declareDocKind("bad-dir", { dir: "../up" }));
   assert.throws(() => declareDocKind("Bad Kind"));
 });

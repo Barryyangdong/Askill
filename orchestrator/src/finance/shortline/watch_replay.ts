@@ -201,7 +201,7 @@ export async function watchReplay(ctx: ServiceContext, query: Record<string, str
   const frame = await enrichRebuilt(ctx, hit.frame, date, deps.fetch);
   return {
     date, time: hit.frame.t, exact: hit.exact, frame, panels: REPLAY_PANELS,
-    alerts: loadAlerts(ctx.dataRoot, date).filter((a) => a.ts <= upto).slice(0, 200),
+    alerts: (await loadAlerts(ctx.dataRoot, date)).filter((a) => a.ts <= upto).slice(0, 200),
     events: loadEvents(ctx.dataRoot, date).filter((e) => e.ts <= upto).sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 200),
     auction: hit.frame.t >= "09:25" ? readAuction(ctx.dataRoot, date) : null,
   };

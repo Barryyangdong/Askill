@@ -466,6 +466,12 @@ function importLegacy(dataRoot: string, kind: string): void {
  * 把一种台账按旧版文件格式写到 `dest`(带 `exported_from` 标记;旧版本读它时忽略这个键)。
  * 没有记录也写一份空的 —— 恢复时复制回去就是「这种台账清空」,与备份那一刻一致。返回条数。
  */
+/** 一种台账按旧版文件格式导出的文本和条数(不落盘,由调用方决定存到哪) */
+export async function exportLedgerKindText(dataRoot: string, kind: string): Promise<{ text: string; records: number }> {
+  const data = await readState(dataRoot, kind);
+  return { text: fileText(data, kind), records: data.records.length };
+}
+
 export async function exportLedgerKind(dataRoot: string, kind: string, dest: string): Promise<number> {
   const data = await readState(dataRoot, kind);
   fs.mkdirSync(path.dirname(dest), { recursive: true });

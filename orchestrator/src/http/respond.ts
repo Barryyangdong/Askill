@@ -4,9 +4,7 @@
  * 路由层(Hono)只负责「这条请求归谁处理」;写响应仍直接落在 `http.ServerResponse` 上,
  * 这样换路由框架不会改动任何响应头的名字、大小写和顺序(见 test/api_characterization.test.ts)。
  */
-import fs from "node:fs";
 import type http from "node:http";
-import { NOFOLLOW_FLAG } from "../fsutil.ts";
 
 /** 所有响应统一带:不缓存、不发 Referer(登录 URL 含 token)、禁止 MIME 嗅探 */
 export const SECURITY_HEADERS = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" } as const;
@@ -36,26 +34,15 @@ export function send(res: http.ServerResponse, code: number, body: unknown, type
   res.end(data);
 }
 
-export function sendFile(res: http.ServerResponse, file: string, name: string, type: string): void {
-  // 校验和打开必须落在同一个文件描述符上；若在 lstat 与读取之间把文件换成符号链接，
-  // 仅靠路径检查仍可能把资料库之外的文件下载出去。
-  const fd = fs.openSync(file, fs.constants.O_RDONLY | NOFOLLOW_FLAG);
-  try {
-    const stat = fs.fstatSync(fd);
-    if (!stat.isFile()) throw new Error("download target is not a regular file");
-    res.writeHead(200, {
-      "Content-Type": type,
-      "Content-Length": stat.size,
-      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
-      ...SECURITY_HEADERS,
-    });
-    const stream = fs.createReadStream(file, { fd, autoClose: true });
-    stream.on("error", () => res.destroy());
-    stream.pipe(res);
-  } catch (e) {
-    fs.closeSync(fd);
-    throw e;
-  }
+/** 把一份文件内容作为下载附件写回(内容已在内存里,来自用户数据存储) */
+export function sendAttachment(res: http.ServerResponse, data: Buffer, name: string, type: string): void {
+  res.writeHead(200, {
+    "Content-Type": type,
+    "Content-Length": data.length,
+    "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
+    ...SECURITY_HEADERS,
+  });
+  res.end(data);
 }
 
 /**

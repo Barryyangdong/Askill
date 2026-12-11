@@ -1,18 +1,20 @@
 import { z } from "zod";
 import { renderPrompt } from "../prompt_catalog.ts";
-import { readJsonIfExists, sha256Text, writeJson } from "../fsutil.ts";
-import { withLock } from "../ledger.ts";
+import { sha256Text } from "../fsutil.ts";
 import { lightChatTurn } from "../light_chat.ts";
 import { gateNumbers } from "../number_gate.ts";
-import { checkLlmShape, safePath, ServiceError, type ServiceContext } from "../service.ts";
+import { checkLlmShape, ServiceError, type ServiceContext } from "../service.ts";
 import { archiveFingerprint, shareArchive } from "./mentor_archive_evidence.ts";
 import { listMentorMaterials, mentorMaterialEvidence } from "./mentor_materials.ts";
 import { buildMentorPlaybook, compileMentorPlaybookDraft, registerPlaybookCandidates, type PlaybookCandidate, type PlaybookSource } from "./mentor_playbook.ts";
 import type { MentorPack } from "./mentors.ts";
+import { readJsonDocIfOk, reviseJsonDoc } from "./mentor_store.ts";
 
 interface Revision {version:number; basis:string; generatedAt:string; rules:PlaybookCandidate[]; materialVersion:number}
 const active=new Map<string,Promise<{version:number;count:number}>>();
-const fileFor=(ctx:ServiceContext,id:string)=>safePath(ctx,"mentor-playbooks",id,"revisions.json");
+/** 规则草稿的各版：种类 `mentor-playbook`，编号 `<人物>/revisions` */
+const PLAYBOOK="mentor-playbook";
+const keyFor=(id:string)=>`${id}/revisions`;
 const purpose=z.enum(["theme","risk","plan","behavior"]);
 const dimension=z.enum(["index","breadth","emotion","themes","flows","leaders","intraday","events"]);
 const phrase=z.string().trim().min(2).max(300);
@@ -20,18 +22,18 @@ const answer=z.object({rules:z.array(z.object({title:phrase.optional(),logic:phr
   purpose,windowLabel:phrase.optional(),question:phrase.optional(),dimensions:z.array(dimension).min(1).max(4).optional(),
   basisKind:z.enum(["判断方法","执行习惯","反省守则"]),
   events:z.array(z.string()).min(2).max(6)})).max(3)});
-function imports(ctx:ServiceContext,pack:MentorPack) {
-  return mentorMaterialEvidence(ctx,pack.id,new Date().toISOString()).filter(e=>e.selfReported && !e.fromHoldingsImage && (e.kind==="statement" || e.kind==="interview"))
+async function imports(ctx:ServiceContext,pack:MentorPack) {
+  return (await mentorMaterialEvidence(ctx,pack.id,new Date().toISOString())).filter(e=>e.selfReported && !e.fromHoldingsImage && (e.kind==="statement" || e.kind==="interview"))
     .map(e=>({date:e.date,title:e.title,text:e.excerpt,url:e.sourceUrl,role:"principle" as const}));
 }
 const knownImports=(sources:PlaybookSource[],rules:PlaybookCandidate[])=>rules.flatMap(r=>r.sources.filter(s=>
   sources.some(full=>full.date===s.date && full.url===s.url && full.text.includes(s.text))));
-export function packWithLocalPlaybook(ctx:ServiceContext,pack:MentorPack):MentorPack {
-  const revisions=readJsonIfExists<Revision[]>(fileFor(ctx,pack.id));
+export async function packWithLocalPlaybook(ctx:ServiceContext,pack:MentorPack):Promise<MentorPack> {
+  const revisions=await readJsonDocIfOk<Revision[]>(ctx,PLAYBOOK,keyFor(pack.id));
   if (!revisions?.length) return pack;
   const copy={...pack};
   shareArchive(pack,copy);
-  const history=listMentorMaterials(ctx,pack.id);
+  const history=await listMentorMaterials(ctx,pack.id);
   function restore(revision:Revision,version:number,at:string) {
     const latest=new Map<string,typeof history.materials[number]>();
     for (const m of history.materials) {
@@ -57,16 +59,16 @@ export function packWithLocalPlaybook(ctx:ServiceContext,pack:MentorPack):Mentor
 export async function distillMentorPlaybook(ctx:ServiceContext,pack:MentorPack,input:Record<string,unknown>,run=lightChatTurn) {
   const llm=checkLlmShape(input.llm);
   if (!llm) throw new ServiceError("bad_request","请先在「接入 AI」中选择用于提炼打法的模型。");
-  const materialVersion=listMentorMaterials(ctx,pack.id).version;
-  const materials=imports(ctx,pack);
+  const materialVersion=(await listMentorMaterials(ctx,pack.id)).version;
+  const materials=await imports(ctx,pack);
   const merged={...pack,quotes:[...pack.quotes,...materials.map(m=>({date:m.date,text:m.text,source:m.title,url:m.url}))]};
   const draft=compileMentorPlaybookDraft(merged);
   if (!draft.groups.length) throw new ServiceError("bad_request","还缺同一问题下、来自不同日期的两次独立记录。可先补充本人的发言或访谈。");
   const basis=sha256Text(JSON.stringify([6,draft.version,materialVersion,archiveFingerprint(pack),llm.provider,llm.model]));
-  const file=fileFor(ctx,pack.id);
-  const prior=readJsonIfExists<Revision[]>(file)?.at(-1);
+  const file=keyFor(pack.id);
+  const prior=(await readJsonDocIfOk<Revision[]>(ctx,PLAYBOOK,file))?.at(-1);
   if (prior?.basis===basis) return {version:prior.version,count:prior.rules.length};
-  const key=file+"|"+basis;
+  const key=JSON.stringify([ctx.dataRoot,file,basis]);
   const pending=active.get(key);
   if (pending) return pending;
   const job=(async()=>{
@@ -132,15 +134,15 @@ export async function distillMentorPlaybook(ctx:ServiceContext,pack:MentorPack,i
     const accepted=new Set(buildMentorPlaybook(probe,new Date().toISOString()).rules.map(r=>r.id));
     const verified=rules.filter(r=>accepted.has(r.id));
     if (!verified.length) throw new ServiceError("bad_request","原稿引用无法核对，请检查公开资料的日期和出处。");
-    return withLock(file,()=>{
-      const revisions=readJsonIfExists<Revision[]>(file) ?? [],latest=revisions.at(-1);
-      if (latest?.basis===basis) return {version:latest.version,count:latest.rules.length};
-      if (listMentorMaterials(ctx,pack.id).version!==materialVersion || latest?.version!==prior?.version)
+    // 写前要再核对资料版本（异步），所以按读到的版本算好再「版本对得上才写」
+    return reviseJsonDoc<Revision[],{version:number;count:number}>(ctx,PLAYBOOK,file,async(cur)=>{
+      const revisions=cur ?? [],latest=revisions.at(-1);
+      if (latest?.basis===basis) return {result:{version:latest.version,count:latest.rules.length}};
+      if ((await listMentorMaterials(ctx,pack.id)).version!==materialVersion || latest?.version!==prior?.version)
         throw new ServiceError("bad_request","研究期间资料或手册已更新，请按新资料重新提炼。");
       const version=(latest?.version ?? 0)+1;
-      writeJson(file,[...revisions,{version,basis,materialVersion,generatedAt:new Date().toISOString(),rules:verified}]);
-      return {version,count:verified.length};
-    });
+      return {value:[...revisions,{version,basis,materialVersion,generatedAt:new Date().toISOString(),rules:verified}],result:{version,count:verified.length}};
+    },{lenient:true});
   })();
   active.set(key,job);
   try {return await job;} finally {active.delete(key);}

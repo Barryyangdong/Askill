@@ -85,7 +85,7 @@ test("independent attempts stay blind, survive retries and keep separate revisio
   assert.match(JSON.stringify(await get()),/记录起始仓位/);
   assert.match(JSON.stringify(await get()),/样本太少/);
   await assert.rejects(mentorRoute(ctx,"GET",[".."],async()=>({})),/人物编号/);
-  assert.equal(fs.readdirSync(path.join(ctx.dataRoot,"mentor-study")).length,1);
+  assert.deepEqual(fs.readdirSync(path.join(ctx.dataRoot,"mentor-study")).filter(n=>n.endsWith(".json")),["example.json"],"只有这一位人物的学习记录（另有原子更新用的锁文件）");
 });
 
 test("speech-only mentor has no exercises or data from other mentors",async t=>{
@@ -231,21 +231,49 @@ test("WorkBuddy 快捷接入与省略订阅模型可复用各自原有的已核�
   const legacyHashes=[null,"codebuddy"].map(model=>sha256Text(JSON.stringify([picker.provider,model,null])));
   for (const runtime of legacyHashes) {
     fs.writeFileSync(file,JSON.stringify([{runtime,groundingVersion:16,reply}]));
-    assert.equal(savedSynthesis(ctx,pack,view.date,"basis",picker),undefined,"旧核验版本不可作为本轮已核对稿");
+    assert.equal(await savedSynthesis(ctx,pack,view.date,"basis",picker),undefined,"旧核验版本不可作为本轮已核对稿");
     fs.writeFileSync(file,JSON.stringify([{runtime,groundingVersion:17,reply}]));
     for (const llm of [picker,implicit]) {
-      assert.deepEqual(savedSynthesis(ctx,pack,view.date,"basis",llm),reply);
+      assert.deepEqual(await savedSynthesis(ctx,pack,view.date,"basis",llm),reply);
       const fetched=await synthesizeMentor(ctx,pack,view,"basis",{llm},async()=>assert.fail("已有同一订阅的稿件"));
       assert.deepEqual(fetched,reply);
     }
     for (const other of [{provider:"cli-codex"}, {...picker,model:"other"}, {...picker,baseURL:"https://custom.example/v1"}])
-      assert.equal(savedSynthesis(ctx,pack,view.date,"basis",other),undefined);
+      assert.equal(await savedSynthesis(ctx,pack,view.date,"basis",other),undefined);
   }
   const api={provider:"openai-compatible",model:"codebuddy",baseURL:"https://custom.example/v1"};
   const runtime=sha256Text(JSON.stringify([api.provider,api.model,api.baseURL]));
   fs.writeFileSync(file,JSON.stringify([{runtime,groundingVersion:17,reply}]));
-  assert.equal(savedSynthesis(ctx,pack,view.date,"basis",picker),undefined);
-  assert.equal(savedSynthesis(ctx,pack,view.date,"basis",{...api,model:"another-model"}),undefined);
-  assert.equal(savedSynthesis(ctx,pack,view.date,"basis",{...api,baseURL:"https://other.example/v1"}),undefined);
-  assert.deepEqual(savedSynthesis(ctx,pack,view.date,"basis",api),reply);
+  assert.equal(await savedSynthesis(ctx,pack,view.date,"basis",picker),undefined);
+  assert.equal(await savedSynthesis(ctx,pack,view.date,"basis",{...api,model:"another-model"}),undefined);
+  assert.equal(await savedSynthesis(ctx,pack,view.date,"basis",{...api,baseURL:"https://other.example/v1"}),undefined);
+  assert.deepEqual(await savedSynthesis(ctx,pack,view.date,"basis",api),reply);
+});
+
+test("换一个存储：学习记录（作答、修改）和导入的人物包进新存储，原数据目录下不落文件", async t => {
+  const { filesUnder, swapStore } = await import("./helpers/swap_store.ts");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(),"mentor-route-swap-"));
+  t.after(() => fs.rmSync(root,{recursive:true,force:true}));
+  const dir = path.join(root,"knowledge","mentors");
+  fs.mkdirSync(dir,{recursive:true});
+  const pack = {id:"example",name:"样例",summary:"",version:"1",quotes:[],
+    cases:[{id:"lesson",date:"2017-05-03",nextDate:"2017-05-04",prompt:"提问",market:{pct:1,d5:1,d20:0},
+      positionPct:0,holdingCount:0,reveal:{action:"open",summary:"揭晓专用",sources:["可信原件"]}}]};
+  fs.writeFileSync(path.join(dir,"example.json"),JSON.stringify(pack));
+  const ctx = {repoRoot:root,dataRoot:path.join(root,"local"),python:"python",node:process.execPath};
+  const other = swapStore(t, ctx.dataRoot);
+  const post = (op:string, fields:Record<string,unknown>) => mentorRoute(ctx,"POST",["example",op],async()=>fields);
+  const original = {caseId:"lesson",choice:"unknown",reason:"样本太少",condition:"核对市场宽度"};
+  const [a, b] = await Promise.all([post("attempt",original), post("attempt",{...original,choice:"open"})]);
+  assert.deepEqual(a, b, "并发的两次初答只记下一份");
+  await post("revise",{caseId:"lesson",revision:"记录起始仓位"});
+  const profile = await mentorRoute(ctx,"GET",["example"],async()=>({})) as {attempts:{revision?:string}[]};
+  assert.deepEqual(profile.attempts.map(x=>x.revision),["记录起始仓位"]);
+  const imported = {id:"custom-one",name:"自建",summary:"",version:"1",quotes:[],cases:[],methods:[]};
+  await mentorRoute(ctx,"POST",["import-pack"],async()=>imported);
+  const listed = await mentorRoute(ctx,"GET",[],async()=>({})) as {mentors:{id:string}[]};
+  assert.deepEqual(listed.mentors.map(m=>m.id).sort(),["custom-one","example"]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(other,"mentor-study","example.json"),"utf8")).attempts.length,1);
+  assert.ok(fs.existsSync(path.join(other,"mentor-profiles","custom-one.json")));
+  assert.deepEqual(filesUnder(ctx.dataRoot),[]);
 });

@@ -9,7 +9,7 @@ import type { RouteDeps } from "./deps.ts";
 
 export function notifyRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
   // 写操作同样一律 POST JSON;群机器人地址只回显打码后的样子
-  on(app, "GET", "/notify", (c) => reply(c, 200, notifyOverview(ctx)));
+  on(app, "GET", "/notify", async (c) => reply(c, 200, await notifyOverview(ctx)));
   const act: Step = async (c) => reply(c, 200, await notifyAction(ctx, c.var.parts.slice(1).join("/"), c.var.body));
   on(app, "POST", "/notify/:action", jsonBody(), act);
   on(app, "POST", "/notify/:group/:action", jsonBody(), act);
@@ -86,5 +86,5 @@ export function ledgerRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
   // ---- 防篡改登记簿(audit_chain.ts):核对只读;登记 / 比链头同样走 POST JSON ----
   on(app, "GET", "/audit", async (c) => reply(c, 200, await auditVerify(ctx)));
   on(app, "POST", "/audit/register", jsonBody(), async (c) => reply(c, 200, await auditRegister(ctx, { changed: c.var.body.changed, missing: c.var.body.missing })));
-  on(app, "POST", "/audit/check-head", jsonBody(), (c) => reply(c, 200, auditCheckHead(ctx, c.var.body.head)));
+  on(app, "POST", "/audit/check-head", jsonBody(), async (c) => reply(c, 200, await auditCheckHead(ctx, c.var.body.head)));
 }

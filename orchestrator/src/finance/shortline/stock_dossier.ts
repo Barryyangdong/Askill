@@ -20,7 +20,8 @@ import { readDaily, type DragonRow } from "./dragon_review.ts";
 import { pastDay, resetDossierDays, todayInput } from "./dossier_days.ts";
 import { tradeWindow, validDate } from "./history.ts";
 import { symbolOf } from "./theme_calc.ts";
-import { sourceLabels } from "./watch.ts";
+import { ALERTS_STREAM, sourceLabels } from "./watch.ts";
+import { userStore } from "../../user_store.ts";
 
 export const DOSSIER_DAYS = 20;
 const CONCURRENCY = 4;
@@ -31,7 +32,8 @@ const DAILY_BARS = 120;
 const ALERTS_MAX = 50;
 const SETTLED_TTL_MS = 10 * 60_000;
 const TODAY_TTL_MS = 60_000;
-const ALERT_DIRS = ["shortline/market-alerts", "shortline/alerts"] as const;
+/** 全市场扫描的异动(数据目录里的文件);自己盯盘的异动另从用户数据的记录流读 */
+const MARKET_ALERTS_DIR = "shortline/market-alerts";
 /** 异动来源里这些是取数源的名字,不是「为什么盯着它」 */
 const DATA_SOURCES = new Set(["腾讯", "东财", "新浪", "新浪备源"]);
 
@@ -327,16 +329,14 @@ function querySymbol(query: Record<string, string>): string {
   return symbol;
 }
 
-function readAlerts(dataRoot: string, day: string): RawAlert[] {
+async function readAlerts(dataRoot: string, day: string): Promise<RawAlert[]> {
   const rows: RawAlert[] = [];
-  for (const dir of ALERT_DIRS) {
-    let text = "";
-    try { text = fs.readFileSync(path.join(dataRoot, dir, `${day}.jsonl`), "utf8"); } catch { continue; }
-    for (const line of text.split("\n")) {
-      if (!line.trim()) continue;
-      try { const a = JSON.parse(line) as unknown; if (a && typeof a === "object") rows.push(a as RawAlert); } catch { /* 坏行跳过 */ }
-    }
-  }
+  const take = (line: string) => {
+    if (!line.trim()) return;
+    try { const a = JSON.parse(line) as unknown; if (a && typeof a === "object") rows.push(a as RawAlert); } catch { /* 坏行跳过 */ }
+  };
+  try { for (const line of fs.readFileSync(path.join(dataRoot, MARKET_ALERTS_DIR, `${day}.jsonl`), "utf8").split("\n")) take(line); } catch { /* 没有这天 */ }
+  try { for (const r of await userStore(dataRoot).streams.read(ALERTS_STREAM, day)) take(r.body); } catch { /* 没有这天 */ }
   return rows;
 }
 
@@ -372,7 +372,7 @@ export async function stockShortline(ctx: ServiceContext, query: Record<string, 
   const lastHit = [...ladders].map((l, i) => ({ l, day: window[i]! })).reverse()
     .find((x) => x.l.ok && x.l.stocks.some((s) => s.code === symbol));
   if (lastHit && lastHit.day !== date) lastThemes = await abortable(themesOf(ctx, lastHit.day, today, now), signal);
-  const alerts = window.map((day) => ({ date: day, rows: readAlerts(ctx.dataRoot, day) }));
+  const alerts = await Promise.all(window.map(async (day) => ({ date: day, rows: await readAlerts(ctx.dataRoot, day) })));
 
   const assembled = assembleDossier({ symbol, date, window, ladders, themes, lastThemes, dragon, alerts, gaps, now });
   const value = ins.stale ? { ...assembled, stale: true } : assembled;

@@ -61,11 +61,11 @@ export function localAgentRoutes(app: Hono<ApiEnv>, { ctx, workBuddyHandoffs, co
   // 设置页的选填凭据(垂类声明,见 Plugin.savedCredentials):GET 只给来源和打码后的样子;POST {<字段>: 值},值为 null = 清除
   on(app, "GET", "/settings/:name", async (c, next) => {
     const name = c.var.parts[1]!;
-    return savedCredential(name) ? reply(c, 200, credentialStatus(ctx, name)) : next();
+    return savedCredential(name) ? reply(c, 200, await credentialStatus(ctx, name)) : next();
   });
   on(app, "POST", "/settings/:name", async (c, next) => {
     const name = c.var.parts[1]!;
     if (!savedCredential(name)) return next();
-    return jsonBody()(c, async () => reply(c, 200, setCredential(ctx, name, c.var.body, envForRequest(c.env.incoming))));
+    return jsonBody()(c, async () => reply(c, 200, await setCredential(ctx, name, c.var.body, envForRequest(c.env.incoming))));
   });
 }

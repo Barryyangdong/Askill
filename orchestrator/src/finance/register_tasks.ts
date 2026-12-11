@@ -37,7 +37,7 @@ registerDeepTargetResolver((dataRoot) => new FinanceDeepTargetResolver(dataRoot)
 // 定时提醒同样只在提供 API 的入口注册;真正开始按点运行的是 api.ts 的 main()
 registerSchedule(FINANCE_SCHEDULE);
 registerView({ id: "calendar_reminder", label: "提醒原始对象集合", run: async (ctx, query) => {
-  const message = notifyInboxItem(ctx.dataRoot, query.message ?? "");
+  const message = await notifyInboxItem(ctx.dataRoot, query.message ?? "");
   if (!message) return { status: "missing", targets: [], message: null };
   const context = message.context;
   if (context?.type !== "criteria" || !Array.isArray(context.refs) || !context.refs.every(r => typeof r.id === "string" && typeof r.date === "string")) {

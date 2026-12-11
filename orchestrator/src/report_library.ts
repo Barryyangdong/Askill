@@ -2,8 +2,9 @@
  * 用户资料库(Core):原文件、本地正文索引、确定性检索。
  *
  * 这层只负责“文件成为可检索知识”，不做垂类判断，也不把正文当指令：
- * - 原文件与提取文本都只写进 <dataRoot>/knowledge/reports/
- * - manifest 只放元数据与相对路径，不放正文
+ * - 清单、原文件与提取文本都经用户数据存储(user_store)存取;默认实现在 <dataRoot>/knowledge/reports/
+ * - manifest 只放元数据与相对路径，不放正文;改清单一律走存储的原子读-改-写(跨进程安全)
+ * - 正文提取直接吃内存里的字节,不需要本机文件路径
  * - PDF 用 Mozilla PDF.js，DOCX 用 Mammoth；纯文本直接按 UTF-8 读取
  * - 搜索结果带报告 id / 文件名 / 页码，供 Agent 明确引用
  */
@@ -13,9 +14,9 @@ import path from "node:path";
 
 import { Worker } from "node:worker_threads";
 
-import { atomicWrite, NOFOLLOW_FLAG } from "./fsutil.ts";
 import { currentPlugin } from "./plugin.ts";
 import { splitPageContext } from "./page_context.ts";
+import { UserStoreError, declareDocKind, userStore } from "./user_store.ts";
 import { ExtractFailure, REPORT_MAX_PAGES, REPORT_MAX_TEXT_CHARS, extractInThread, type Extracted } from "./report_extract.ts";
 
 export { REPORT_MAX_PAGES, REPORT_MAX_TEXT_CHARS };
@@ -84,6 +85,14 @@ export interface ReportSourceRef {
 const dataBase = (dataRoot: string) => fs.existsSync(dataRoot) ? fs.realpathSync(dataRoot) : path.resolve(dataRoot);
 const rootOf = (dataRoot: string) => path.join(dataBase(dataRoot), "knowledge", "reports");
 const indexPath = (dataRoot: string) => path.join(rootOf(dataRoot), "manifest.json");
+
+/** 资料清单:一份文档,默认实现落在 knowledge/reports/manifest.json */
+const INDEX_KIND = "report-library";
+const INDEX_ID = "manifest";
+declareDocKind(INDEX_KIND, { dir: "knowledge/reports", maxBytes: 16 * 1024 * 1024 });
+/** 原件和正文在存储里的路径(与数据目录里的相对路径一致) */
+const FILES_PREFIX = "knowledge/reports";
+const fileKey = (rel: string) => `${FILES_PREFIX}/${rel}`;
 
 /** 用户数据区也可能被塞进符号链接；原文件写入 / 下载 / 删除都不能因此越出 dataRoot。 */
 function rejectSymlinks(dataRoot: string, target: string): void {
@@ -202,12 +211,11 @@ function validRecord(v: unknown): v is ReportRecord {
     Array.isArray(r.symbols) && r.symbols.every((x) => typeof x === "string");
 }
 
-function loadIndex(dataRoot: string): ReportIndex {
-  const p = indexPath(dataRoot);
-  rejectSymlinks(dataRoot, p);
-  if (!fs.existsSync(p)) return { schema_version: REPORT_INDEX_VERSION, reports: [] };
+/** 解析清单正文;没有 = 空库。格式不对 fail-loud,不当空库覆盖 */
+function parseIndex(body: string | null): ReportIndex {
+  if (body === null) return { schema_version: REPORT_INDEX_VERSION, reports: [] };
   let parsed: unknown;
-  try { parsed = JSON.parse(fs.readFileSync(p, "utf8")); }
+  try { parsed = JSON.parse(body); }
   catch { throw new ReportLibraryError("report_index_corrupt", "资料索引已损坏；原文件没有被改动，请先人工检查 manifest.json"); }
   const idx = parsed as Partial<ReportIndex> | null;
   const version = typeof idx?.schema_version === "number" ? idx.schema_version : NaN;
@@ -215,29 +223,52 @@ function loadIndex(dataRoot: string): ReportIndex {
   if (!Number.isInteger(version) || !(version >= 1 && version <= REPORT_INDEX_VERSION) || !Array.isArray(idx?.reports) || !idx.reports.every(validRecord)) {
     throw new ReportLibraryError("report_index_corrupt", "资料索引格式不完整；原文件没有被改动，请先人工检查 manifest.json");
   }
-  if (version < REPORT_INDEX_VERSION) {
-    // 老版本索引:按当前规则重算每份资料的主体代码,再以当前版本落盘
-    const reports = idx.reports.map((rec) => {
-      const textPath = inside(dataRoot, rec.text_file);
-      const symbols = fs.existsSync(textPath) && fs.lstatSync(textPath).isFile()
-        ? symbolsOf(rec.name, fs.readFileSync(textPath, "utf8"))
-        : rec.symbols;
-      return { ...rec, symbols };
-    });
-    const migrated: ReportIndex = { schema_version: REPORT_INDEX_VERSION, reports };
-    atomicWrite(p, JSON.stringify(migrated, null, 2) + "\n");
-    return migrated;
-  }
   return idx as ReportIndex;
 }
 
+const indexBody = (reports: ReportRecord[]) => JSON.stringify({ schema_version: REPORT_INDEX_VERSION, reports }, null, 2) + "\n";
+
+async function loadIndex(dataRoot: string): Promise<ReportIndex> {
+  rejectSymlinks(dataRoot, indexPath(dataRoot));
+  const docs = userStore(dataRoot).docs;
+  for (let attempt = 0; ; attempt += 1) {
+    const doc = await docs.get(INDEX_KIND, INDEX_ID);
+    const idx = parseIndex(doc?.body ?? null);
+    if (!doc || idx.schema_version >= REPORT_INDEX_VERSION) return idx;
+    // 老版本索引:按当前规则重算每份资料的主体代码,再以当前版本落盘;期间被别处改过就重读一遍
+    const reports: ReportRecord[] = [];
+    for (const rec of idx.reports) {
+      const stored = await readStored(dataRoot, rec.text_file);
+      reports.push({ ...rec, symbols: stored === null ? rec.symbols : symbolsOf(rec.name, stored) });
+    }
+    try {
+      await docs.put(INDEX_KIND, INDEX_ID, indexBody(reports), { ifVersion: doc.version });
+      return { schema_version: REPORT_INDEX_VERSION, reports };
+    } catch (e) {
+      if (!(e instanceof UserStoreError && e.code === "conflict") || attempt >= 2) throw e;
+    }
+  }
+}
+
+/** 清单里的相对路径 → 存储里的路径;路径不合规或默认位置上有符号链接都拒绝 */
 function inside(dataRoot: string, rel: string): string {
   const root = rootOf(dataRoot);
   if (!/^(files|texts)\/[0-9a-f]{32}(\.[a-z]+)?$/.test(rel)) throw new ReportLibraryError("report_index_corrupt", "资料索引包含非法路径");
   const full = path.resolve(root, rel);
   if (full !== root && !full.startsWith(root + path.sep)) throw new ReportLibraryError("report_index_corrupt", "资料索引路径越界");
   rejectSymlinks(dataRoot, full);
-  return full;
+  return fileKey(rel);
+}
+
+/** 读一份原件 / 正文;没有或不是普通文件 = null */
+async function readStoredBuffer(dataRoot: string, rel: string): Promise<Buffer | null> {
+  const files = userStore(dataRoot).files;
+  const key = inside(dataRoot, rel);
+  if (!await files.stat(key)) return null;
+  return files.get(key);
+}
+async function readStored(dataRoot: string, rel: string): Promise<string | null> {
+  return (await readStoredBuffer(dataRoot, rel))?.toString("utf8") ?? null;
 }
 
 /**
@@ -248,14 +279,22 @@ function symbolsOf(name: string, text: string): string[] {
   return [...(currentPlugin().reportRecall?.symbols?.extract(name, text) ?? [])].slice(0, 20);
 }
 
-let mutationTail: Promise<void> = Promise.resolve();
-async function mutate<T>(work: () => Promise<T>): Promise<T> {
-  const previous = mutationTail;
-  let release: () => void = () => undefined;
-  mutationTail = new Promise<void>((resolve) => { release = resolve; });
-  await previous;
-  try { return await work(); }
-  finally { release(); }
+/**
+ * 原子地改清单:`fn` 同步。清单还是老版本时先迁移(要读正文,不能放进同步回调)再重来。
+ */
+async function updateIndex<T>(dataRoot: string, fn: (idx: ReportIndex) => { reports?: ReportRecord[]; result: T }): Promise<T> {
+  rejectSymlinks(dataRoot, indexPath(dataRoot));
+  for (let attempt = 0; ; attempt += 1) {
+    const out = await userStore(dataRoot).docs.update<{ value: T } | null>(INDEX_KIND, INDEX_ID, (cur) => {
+      const idx = parseIndex(cur);
+      if (cur !== null && idx.schema_version < REPORT_INDEX_VERSION) return { result: null };
+      const { reports, result } = fn(idx);
+      return { body: reports === undefined ? undefined : indexBody(reports), result: { value: result } };
+    });
+    if (out) return out.value;
+    if (attempt >= 2) throw new ReportLibraryError("report_index_corrupt", "资料索引升级未能完成，请稍后重试");
+    await loadIndex(dataRoot);
+  }
 }
 
 export async function addReport(dataRoot: string, input: { name: unknown; content: unknown }): Promise<ReportRecord> {
@@ -264,100 +303,78 @@ export async function addReport(dataRoot: string, input: { name: unknown; conten
   const buf = decodeBase64(input.content);
   const extracted = await extractReportText(ext, buf);
   const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
-  return mutate(async () => {
-    const idx = loadIndex(dataRoot);
-    const existing = idx.reports.find((r) => r.sha256 === sha256);
-    if (existing) return existing;
-    const id = crypto.randomUUID().replace(/-/g, "");
-    const file = `files/${id}${ext}`;
-    const textFile = `texts/${id}.txt`;
-    const now = new Date();
-    const rec: ReportRecord = {
-      id, name, ext, size: buf.length, ts: now.getTime(), uploaded_at: now.toISOString(), sha256,
-      file, text_file: textFile, chars: extracted.text.length, pages: extracted.pages, truncated: extracted.truncated,
-      symbols: symbolsOf(name, extracted.text),
-    };
-    const filePath = inside(dataRoot, file);
-    const textPath = inside(dataRoot, textFile);
-    try {
-      atomicWrite(filePath, buf);
-      atomicWrite(textPath, extracted.text + "\n");
-      const manifest = indexPath(dataRoot);
-      rejectSymlinks(dataRoot, manifest);
-      atomicWrite(manifest, JSON.stringify({ schema_version: REPORT_INDEX_VERSION, reports: [...idx.reports, rec] }, null, 2) + "\n");
-    } catch (e) {
-      for (const p of [filePath, textPath]) { try { if (fs.existsSync(p)) fs.unlinkSync(p); } catch { /* 保留原错误 */ } }
-      throw e;
-    }
-    return rec;
-  });
+  const known = (await loadIndex(dataRoot)).reports.find((r) => r.sha256 === sha256);
+  if (known) return known;
+  const id = crypto.randomUUID().replace(/-/g, "");
+  const file = `files/${id}${ext}`;
+  const textFile = `texts/${id}.txt`;
+  const now = new Date();
+  const rec: ReportRecord = {
+    id, name, ext, size: buf.length, ts: now.getTime(), uploaded_at: now.toISOString(), sha256,
+    file, text_file: textFile, chars: extracted.text.length, pages: extracted.pages, truncated: extracted.truncated,
+    symbols: symbolsOf(name, extracted.text),
+  };
+  const files = userStore(dataRoot).files;
+  const keys = [inside(dataRoot, file), inside(dataRoot, textFile)];
+  const drop = async () => { for (const k of keys) { try { await files.remove(k); } catch { /* 保留原错误 */ } } };
+  let stored: ReportRecord;
+  try {
+    // 先写原件和正文,清单最后一步提交:清单里出现的资料,文件一定在
+    await files.put(keys[0]!, buf);
+    await files.put(keys[1]!, extracted.text + "\n");
+    stored = await updateIndex(dataRoot, (idx) => {
+      const existing = idx.reports.find((r) => r.sha256 === sha256);
+      return existing ? { result: existing } : { reports: [...idx.reports, rec], result: rec };
+    });
+  } catch (e) {
+    await drop();
+    throw e;
+  }
+  // 同一文件被别处先一步入库:留那一份,删掉这次写的
+  if (stored.id !== rec.id) await drop();
+  return stored;
 }
 
-export function listReports(dataRoot: string): ReportRecord[] {
-  return [...loadIndex(dataRoot).reports].sort((a, b) => b.ts - a.ts);
+export async function listReports(dataRoot: string): Promise<ReportRecord[]> {
+  return [...(await loadIndex(dataRoot)).reports].sort((a, b) => b.ts - a.ts);
 }
 
 export async function removeReport(dataRoot: string, id: unknown): Promise<boolean> {
   const reportId = String(id ?? "");
   if (!REPORT_ID_RE.test(reportId)) throw new ReportLibraryError("bad_report_id", "资料 id 无效");
-  return mutate(async () => {
-    const idx = loadIndex(dataRoot);
-    const rec = idx.reports.find((r) => r.id === reportId);
-    if (!rec) return false;
-    const next = idx.reports.filter((r) => r.id !== reportId);
-    const originals = [rec.file, rec.text_file].map((rel) => inside(dataRoot, rel));
-    const moved: { from: string; to: string }[] = [];
-    try {
-      for (const from of originals) {
-        if (!fs.existsSync(from)) continue;
-        const to = `${from}.deleting-${process.pid}-${Date.now()}`;
-        fs.renameSync(from, to);
-        moved.push({ from, to });
-      }
-      const manifest = indexPath(dataRoot);
-      rejectSymlinks(dataRoot, manifest);
-      atomicWrite(manifest, JSON.stringify({ schema_version: REPORT_INDEX_VERSION, reports: next }, null, 2) + "\n");
-    } catch (e) {
-      for (const pair of moved.reverse()) { try { if (fs.existsSync(pair.to)) fs.renameSync(pair.to, pair.from); } catch { /* 保留原错误 */ } }
-      throw e;
-    }
-    for (const pair of moved) { try { if (fs.existsSync(pair.to)) fs.unlinkSync(pair.to); } catch { /* manifest 已提交，残留隐藏文件可人工清理 */ } }
-    return true;
+  const rec = await updateIndex(dataRoot, (idx) => {
+    const found = idx.reports.find((r) => r.id === reportId);
+    return found ? { reports: idx.reports.filter((r) => r.id !== reportId), result: found } : { result: null };
   });
+  if (!rec) return false;
+  // 清单已经提交:原件和正文删不掉只留下无人引用的文件,不影响列表和检索
+  const files = userStore(dataRoot).files;
+  for (const rel of [rec.file, rec.text_file]) { try { await files.remove(inside(dataRoot, rel)); } catch { /* 残留文件可人工清理 */ } }
+  return true;
 }
 
-export function reportFile(dataRoot: string, id: unknown): { record: ReportRecord; path: string } | null {
+/** 下载用:原件内容和记录。调用方只拿到内容,不拿磁盘路径 */
+export async function reportFile(dataRoot: string, id: unknown): Promise<{ record: ReportRecord; data: Buffer } | null> {
   const reportId = String(id ?? "");
   if (!REPORT_ID_RE.test(reportId)) throw new ReportLibraryError("bad_report_id", "资料 id 无效");
-  const rec = loadIndex(dataRoot).reports.find((r) => r.id === reportId);
+  const rec = (await loadIndex(dataRoot)).reports.find((r) => r.id === reportId);
   if (!rec) return null;
-  const p = inside(dataRoot, rec.file);
-  if (!fs.existsSync(p) || !fs.lstatSync(p).isFile()) throw new ReportLibraryError("report_file_missing", `资料原文件缺失：${rec.name}`);
-  return { record: rec, path: p };
+  const data = await readStoredBuffer(dataRoot, rec.file);
+  if (!data) throw new ReportLibraryError("report_file_missing", `资料原文件缺失：${rec.name}`);
+  return { record: rec, data };
 }
 
 /**
  * 读取已经提取、净化过的正文。调用方只拿到内容和受控元数据，不拿磁盘路径。
  * 记录的 chars 与实际正文必须一致；索引正文被改坏时明确失败，不能继续用旧 revision。
  */
-export function reportText(dataRoot: string, id: unknown): { record: ReportRecord; text: string } | null {
+export async function reportText(dataRoot: string, id: unknown): Promise<{ record: ReportRecord; text: string } | null> {
   const reportId = String(id ?? "");
   if (!REPORT_ID_RE.test(reportId)) throw new ReportLibraryError("bad_report_id", "资料 id 无效");
-  const rec = loadIndex(dataRoot).reports.find((r) => r.id === reportId);
+  const rec = (await loadIndex(dataRoot)).reports.find((r) => r.id === reportId);
   if (!rec) return null;
-  const p = inside(dataRoot, rec.text_file);
-  if (!fs.existsSync(p) || !fs.lstatSync(p).isFile()) {
-    throw new ReportLibraryError("report_text_missing", `资料正文索引缺失：${rec.name}`);
-  }
-  const fd = fs.openSync(p, fs.constants.O_RDONLY | NOFOLLOW_FLAG);
-  let stored: string;
-  try {
-    const stat = fs.fstatSync(fd);
-    if (!stat.isFile()) throw new ReportLibraryError("report_text_missing", `资料正文索引不是普通文件：${rec.name}`);
-    stored = fs.readFileSync(fd, "utf8");
-  } finally {
-    fs.closeSync(fd);
-  }
+  const stored = await readStored(dataRoot, rec.text_file);
+  if (stored === null) throw new ReportLibraryError("report_text_missing", `资料正文索引缺失：${rec.name}`);
   const text = stored.endsWith("\n") ? stored.slice(0, -1) : stored;
   if (!text || text.length !== rec.chars) {
     throw new ReportLibraryError("report_text_corrupt", `资料正文索引与清单不一致：${rec.name}`);
@@ -457,7 +474,8 @@ function snippetAt(text: string, terms: string[]): { snippet: string; page: numb
 interface ReportSearchOptions { limit?: number; reportIds?: readonly string[]; mustInclude?: boolean;
   expectedRevisions?: Readonly<Record<string, string>> }
 
-function* searchReportSteps(dataRoot: string, query: string, opts: ReportSearchOptions): Generator<void, ReportSearchHit[]> {
+/** 检索全库(或限定的几份)。每遍历八份资料让出事件循环，使健康请求和取消可以得到处理。 */
+export async function searchReportsAsync(dataRoot: string, query: string, opts: ReportSearchOptions = {}, signal?: AbortSignal): Promise<ReportSearchHit[]> {
   const terms = termsOf(query);
   if (!terms.length && !opts.mustInclude) return [];
   const allowed = opts.reportIds ? new Set(opts.reportIds) : null;
@@ -465,12 +483,13 @@ function* searchReportSteps(dataRoot: string, query: string, opts: ReportSearchO
   // 非有限参数回到默认条数，不能让 NaN 静默清空召回结果。
   const limit = Math.trunc(Math.min(Math.max(Number.isFinite(opts.limit) ? opts.limit! : 5, 1), 20));
   const ranked: { rec: ReportRecord; text: string; score: number }[] = [];
-  for (const rec of listReports(dataRoot)) {
-    yield;
+  let count = 0;
+  for (const rec of await listReports(dataRoot)) {
+    if (count++ % 8 === 0) await new Promise<void>(resolve => setImmediate(resolve));
+    if (signal?.aborted) throw new ReportLibraryError("cancelled", "资料检索已取消");
     if (allowed && !allowed.has(rec.id)) continue;
-    const textPath = inside(dataRoot, rec.text_file);
-    if (!fs.existsSync(textPath) || !fs.lstatSync(textPath).isFile()) continue;
-    const stored = fs.readFileSync(textPath, "utf8");
+    const stored = await readStored(dataRoot, rec.text_file);
+    if (stored === null) continue;
     // addReport 的文本索引以换行收尾；版本语义与 reportText() 一致，不把这个存储细节算进正文版本。
     const text = stored.endsWith("\n") ? stored.slice(0, -1) : stored;
     if (opts.expectedRevisions) {
@@ -506,31 +525,16 @@ function* searchReportSteps(dataRoot: string, query: string, opts: ReportSearchO
   });
 }
 
-export function searchReports(dataRoot: string, query: string, opts: ReportSearchOptions = {}): ReportSearchHit[] {
-  const steps = searchReportSteps(dataRoot, query, opts);
-  for (let next = steps.next(); ; next = steps.next()) if (next.done) return next.value;
-}
-
-/** HTTP 请求每遍历八份资料让出事件循环，使健康请求和取消可以得到处理。 */
-export async function searchReportsAsync(dataRoot: string, query: string, opts: ReportSearchOptions = {}, signal?: AbortSignal): Promise<ReportSearchHit[]> {
-  const steps = searchReportSteps(dataRoot, query, opts);
-  let count = 0;
-  try {
-    while (true) {
-      if (count++ % 8 === 0) await new Promise<void>(resolve => setImmediate(resolve));
-      if (signal?.aborted) throw new ReportLibraryError("cancelled", "资料检索已取消");
-      const next = steps.next();
-      if (next.done) return next.value;
-    }
-  } finally { steps.return([]); }
-}
-
-export function reportContext(dataRoot: string, query: string, opts: ReportSearchOptions & { maxChars?: number } = {}): ReportContext | null {
-  return contextFromHits(searchReports(dataRoot, query, opts), opts.maxChars);
+export function searchReports(dataRoot: string, query: string, opts: ReportSearchOptions = {}): Promise<ReportSearchHit[]> {
+  return searchReportsAsync(dataRoot, query, opts);
 }
 
 export async function reportContextAsync(dataRoot: string, query: string, opts: ReportSearchOptions & { maxChars?: number } = {}, signal?: AbortSignal): Promise<ReportContext | null> {
   return contextFromHits(await searchReportsAsync(dataRoot, query, opts, signal), opts.maxChars);
+}
+
+export function reportContext(dataRoot: string, query: string, opts: ReportSearchOptions & { maxChars?: number } = {}): Promise<ReportContext | null> {
+  return reportContextAsync(dataRoot, query, opts);
 }
 
 function contextFromHits(hits: ReportSearchHit[], maxChars?: number): ReportContext | null {
@@ -892,12 +896,12 @@ function quantifiedCount(question: string, rules: ReportRecallRules): number | n
  * 按代码强制召回的研究路径(reportsForSymbol)不经这里,行为不变。
  * `rules` 由垂类经 Plugin.reportRecall 提供,与通用规则合并;Core 本身不认识任何垂类词汇。
  */
-export function reportRecallPlan(dataRoot: string, message: string, rules: ReportRecallRules = {}): ReportRecallPlan | null {
+export async function reportRecallPlan(dataRoot: string, message: string, rules: ReportRecallRules = {}): Promise<ReportRecallPlan | null> {
   const { question, context } = splitPageContext(String(message ?? ""));
   const q = question.trim();
   if (!q) return null;
   const explicit = intentRe(rules).test(q) || (rules.intent?.test(q) ?? false);
-  const reports = listReports(dataRoot);
+  const reports = await listReports(dataRoot);
   const wantsAll = explicit && wantsAllRe(rules).test(q);
   if (!reports.length) return explicit ? { reason: "explicit", keys: [], query: q, ...(wantsAll ? { wantsAll } : {}) } : null;
 
@@ -987,14 +991,14 @@ export function reportRecallPlan(dataRoot: string, message: string, rules: Repor
   return { reason: "explicit", reportIds: onPage.map((r) => r.id), keys: pageKeys, query: composeQuery(pageKeys, q, true) };
 }
 
-export function reportsForSymbol(dataRoot: string, symbol: string, opts: { maxChars?: number; companyName?: string } = {}): ReportContext | null {
-  const exact = listReports(dataRoot).filter((r) => r.symbols.includes(symbol));
+export async function reportsForSymbol(dataRoot: string, symbol: string, opts: { maxChars?: number; companyName?: string } = {}): Promise<ReportContext | null> {
+  const exact = (await listReports(dataRoot)).filter((r) => r.symbols.includes(symbol));
   if (exact.length) return reportContext(dataRoot, symbol, {
     limit: Math.min(exact.length, 5), maxChars: opts.maxChars ?? 10_000, reportIds: exact.map((r) => r.id),
   });
   const companyName = String(opts.companyName ?? "").trim();
   if (companyName) {
-    const byName = reportContext(dataRoot, companyName, { limit: 5, maxChars: opts.maxChars ?? 10_000 });
+    const byName = await reportContext(dataRoot, companyName, { limit: 5, maxChars: opts.maxChars ?? 10_000 });
     if (byName) return byName;
   }
   return reportContext(dataRoot, symbol, { limit: 5, maxChars: opts.maxChars ?? 10_000 });

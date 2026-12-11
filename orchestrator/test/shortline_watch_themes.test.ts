@@ -371,6 +371,22 @@ test("持仓管理读数：题材环境、健康分、事实标签、总仓位�
   } finally { clean(ctx); }
 });
 
+test("持仓状态按数据目录分别记：两个使用者交替轮询，各自的状态变化照样记成事件", async () => {
+  const a = tmpCtx(), b = tmpCtx();
+  try {
+    for (const ctx of [a, b]) await ledgerUpsert(ctx, { kind: "position", record: { symbol: "000001", name: "名01", shares: 1000, cost: 8 } });
+    await shortlineWatchPositionsAct(a, { action: "poll" }, signal, deps());
+    await shortlineWatchPositionsAct(b, { action: "poll" }, signal, deps());
+    const fell = THEMED.map((x) => (x.symbol === "sz000001" ? q("sz000001", -1, { high: 11, volume: 10_000_000 / (10.5 * 100) }) : x));
+    const d2 = deps({ themed: fell, completed: `${DAY}T02:40:00.000Z`, hms: "10:41" });
+    await shortlineWatchPositionsAct(a, { action: "poll" }, signal, d2);
+    await shortlineWatchPositionsAct(b, { action: "poll" }, signal, d2);
+    for (const ctx of [a, b]) {
+      assert.deepEqual(watchEvents(ctx.dataRoot, DAY).filter((e) => e.kind === "position").map((e) => e.msg).sort(), ["持仓 名01：跌破分时均价", "持仓 名01：跌破开盘价"]);
+    }
+  } finally { clean(a); clean(b); }
+});
+
 test("🔴 持仓读数不进 AI：助手工具、MCP、对话、页面上下文这些源码都不引用持仓模块、不能按名字跑视图", () => {
   const src = path.join(process.cwd(), "src");
   const files = (fs.readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith(".ts")).map((f) => f.split(path.sep).join("/"));

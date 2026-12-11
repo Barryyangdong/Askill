@@ -15,7 +15,7 @@ import { ledgerSnapshot, ServiceError, type ServiceContext } from "../../service
 import { roundTo } from "./history.ts";
 import { healthRead, type HealthRead } from "./open_gate.ts";
 import { limitStateOf, mainThemeOf, symbolOf, vwapOf } from "./theme_calc.ts";
-import { watchConfig } from "./watch_config.ts";
+import { watchConfig, type WatchConfig } from "./watch_config.ts";
 import { pushPersonalEvents, type WatchEvent } from "./watch_events.ts";
 import { shortlineWatchThemes, themesSnapshot, type ThemesDeps } from "./watch_themes.ts";
 import { marketDrivenElsewhere } from "./monitor_state.ts";
@@ -41,11 +41,14 @@ export interface PositionsView {
 }
 export const POSITIONS_PRIVACY = "持仓、成本、市值只在本机计算和显示，不进 AI、不落盘、不进回放";
 
-const prevTags = new Map<string, Map<string, Set<string>>>();
+/** 每个数据目录上一轮各只持仓的状态标签(只记当天的);最多记这么多个数据目录,最久没用的先丢 */
+export const PREV_TAGS_MAX = 200;
+const prevTags = new Map<string, { day: string; tags: Map<string, Set<string>> }>();
 /** 测试用 */
 export function resetWatchPositions(): void { prevTags.clear(); }
 
-export async function positionsRead(ctx: ServiceContext, now: Date = new Date()): Promise<PositionsView> {
+/** `cfg`:这一次用的盯盘规则(调用方已经取过就传进来);不给就读一次 */
+export async function positionsRead(ctx: ServiceContext, now: Date = new Date(), cfgIn?: WatchConfig): Promise<PositionsView> {
   const base = { local_only: true as const, privacy: POSITIONS_PRIVACY };
   const none = (reason: string, quoteDay: string | null = null): PositionsView => ({ ...base, quote_day: quoteDay, as_of: null, rows: [], summary: null, reason, notes: [] });
   let mine: ReturnType<typeof myStocks>;
@@ -53,7 +56,7 @@ export async function positionsRead(ctx: ServiceContext, now: Date = new Date())
   if (!mine.holdings.length) return none("没有持仓");
   const snap = themesSnapshot(ctx);
   if (!snap) return none("还没有今天的题材读数（全市场扫描和题材名单都要先有）");
-  const cfg = watchConfig(ctx);
+  const cfg = cfgIn ?? await watchConfig(ctx);
   const rows: PositionRow[] = mine.holdings.map((h) => {
     const sym = symbolOf(h.code) ?? "";
     const q = snap.qmap.get(sym) ?? null, cost = mine.costs.get(h.code);
@@ -78,9 +81,9 @@ export async function positionsRead(ctx: ServiceContext, now: Date = new Date())
   for (const r of valued) if (r.theme) { const t = themes.get(r.theme.code) ?? { code: r.theme.code, name: r.theme.name, value: 0, count: 0 }; t.value += r.market_value_yuan!; t.count++; themes.set(r.theme.code, t); }
 
   // 状态标签有了新的一条 → 记一条本机事件（第一轮只记下状态）
-  const key = `${ctx.dataRoot}|${snap.day}`;
-  for (const k of prevTags.keys()) if (k !== key) prevTags.delete(k);
-  const before = prevTags.get(key);
+  const root = ctx.dataRoot;
+  const last = prevTags.get(root);
+  const before = last && last.day === snap.day ? last.tags : undefined;
   // 只有家数变了的标签（「所属题材今日涨停 3 只」→「4 只」）不算新的一条：按去掉数字后的文字比
   const keyOf = (t: string) => t.replace(/\d+/g, "#");
   const cur = new Map(rows.map((r) => [r.code, new Set(r.health.tags.map(keyOf))]));
@@ -90,7 +93,9 @@ export async function positionsRead(ctx: ServiceContext, now: Date = new Date())
       .map((t) => ({ id: `position|${r.code}|${t}|${hms.slice(0, 5)}`, ts: hms, at: now.toISOString(), kind: "position" as const, title: "持仓状态变化", msg: `持仓 ${r.name}：${t}`, code: r.code, personal: true })));
     pushPersonalEvents(ctx.dataRoot, snap.day, events);
   }
-  prevTags.set(key, cur);
+  prevTags.delete(root);
+  prevTags.set(root, { day: snap.day, tags: cur });
+  for (const k of prevTags.keys()) { if (prevTags.size <= PREV_TAGS_MAX) break; prevTags.delete(k); }
 
   return {
     ...base, quote_day: snap.day, as_of: snap.scanned_at, rows: rows.sort((a, b) => (b.weight_pct ?? -1) - (a.weight_pct ?? -1) || a.code.localeCompare(b.code)),
@@ -111,6 +116,7 @@ export async function shortlineWatchPositions(ctx: ServiceContext): Promise<Posi
 export async function shortlineWatchPositionsAct(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, deps: ThemesDeps = {}): Promise<PositionsView> {
   if (body.action !== "poll") throw new ServiceError("bad_request", "action 只能是 poll");
   // 全市场读数由后台进程推着时,这里只用手上的(扫描文件、题材名单)算一遍,不在本进程取数
-  await shortlineWatchThemes(ctx, !marketDrivenElsewhere(ctx.dataRoot), { parts: ["themes"] }, signal, deps);
-  return positionsRead(ctx, (deps.clock ?? (() => new Date()))());
+  const cfg = deps.cfg ?? await watchConfig(ctx);
+  await shortlineWatchThemes(ctx, !marketDrivenElsewhere(ctx.dataRoot), { parts: ["themes"] }, signal, { ...deps, cfg });
+  return positionsRead(ctx, (deps.clock ?? (() => new Date()))(), cfg);
 }

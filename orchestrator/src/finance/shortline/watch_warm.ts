@@ -108,14 +108,16 @@ export interface WarmDeps {
 /** 推一轮:取数(各块到点才真去取)、算好、写文件。返回下一轮隔多久 */
 export async function warmOnce(ctx: ServiceContext, signal: AbortSignal, deps: WarmDeps = {}): Promise<number> {
   const root = ctx.dataRoot;
+  // 这一轮只读一次盯盘规则:算题材和写文件用同一份
+  const wcfg = await watchConfig(ctx);
   const board = await (deps.board ?? ((c, s) => shortlineWatchBoard(c, true, s)))(ctx, signal);
   const phase = phaseOf((deps.clock ?? (() => new Date()))());
   const trading = board.trading_day;
   // 全市场扫描(综合排名、题材读数都靠它):盘中 30 秒一轮,自己会去重
   if (trading !== false && SESSION.has(phase)) await (deps.tick ?? tickMarket)(ctx, signal).catch(() => {});
   // 二级题材全给(themes_limit 0),页面要前 300 个时在读的时候裁(servedThemes)
-  const themes = await (deps.themes ?? ((c, s) => shortlineWatchThemes(c, true, { themes_limit: 0 }, s)))(ctx, signal);
-  const cfg = cfgKeyOf(watchConfig(ctx));
+  const themes = await (deps.themes ?? ((c, s) => shortlineWatchThemes(c, true, { themes_limit: 0 }, s, { cfg: wcfg })))(ctx, signal);
+  const cfg = cfgKeyOf(wcfg);
   writeIfChanged(warmViewFile(root, "board"), cfg, board);
   writeIfChanged(warmViewFile(root, "themes"), cfg, themes);
   const pending = hasPending(board) || hasPending(themes);
@@ -195,14 +197,14 @@ export function servedBoard(ctx: ServiceContext, nowMs = Date.now()): WatchBoard
 const sliced = new WeakMap<object, Map<string, WatchThemesView>>();
 /**
  * 题材面板:只回要的那几块(和现算一样,没要的块是 null),二级题材按要的条数裁(默认最热的 300 个,0 = 全部)。
- * 指定了别的数据源,或用户改过盯盘规则,就退回现算。
+ * 指定了别的数据源,或用户改过盯盘规则(`cfg` 是调用方这次取到的规则),就退回现算。
  */
-export function servedThemes(ctx: ServiceContext, opts: ThemesOpts, nowMs = Date.now()): WatchThemesView | null {
+export function servedThemes(ctx: ServiceContext, opts: ThemesOpts, cfg: WatchConfig, nowMs = Date.now()): WatchThemesView | null {
   const root = ctx.dataRoot;
   if (!warmElsewhere(root, nowMs)) return null;
   if (opts.flow_source !== undefined && opts.flow_source !== "auto") return null;
   const f = readWarm<WatchThemesView>(warmViewFile(root, "themes"));
-  if (!f || !usable(f, nowMs) || f.cfg !== cfgKeyOf(watchConfig(ctx))) return null;
+  if (!f || !usable(f, nowMs) || f.cfg !== cfgKeyOf(cfg)) return null;
   const want: ThemesPart[] = opts.parts?.length ? [...new Set(opts.parts)].sort() : [...THEMES_PARTS];
   const limit = opts.themes_limit ?? THEMES_LIMIT;
   const key = `${want.join(",")}|${limit}`;
