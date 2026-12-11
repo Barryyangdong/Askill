@@ -192,7 +192,7 @@ test("结构变化:最近 10 天 vs 之前 20 天;字段变化列出明细;制�
     const early = await shortlineStructure(ctx, { date: "2026-09-25" }, sig(), new Date("2026-09-26T08:00:00Z"));
     assert.ok(early.structure.available && early.structure.shifted.length === 0, "那时两边都是同一种结构");
     ctx.clearCalls();
-    ledgerInsertMany(ctx, { kind: "regime_event", records: [
+    await ledgerInsertMany(ctx, { kind: "regime_event", records: [
       { date: "2026-11-01", title: "新规施行", note: "提前公布" },
       { date: "2026-07-06", title: "主板 ST 涨跌幅改 10%" },
     ] });

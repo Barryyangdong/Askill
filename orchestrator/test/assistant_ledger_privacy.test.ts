@@ -20,14 +20,14 @@ test("read_ledger 不返回成交、持仓和交易日志,只说明哪些没给"
   const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "va-ledger-ai-"));
   try {
     const ctx = { ...serviceContext({ repoRoot: repo }), dataRoot };
-    ledgerUpsert(ctx, { kind: "watch", record: { symbol: "600519", name: "贵州茅台", note: "自选备注WATCH" } });
-    ledgerUpsert(ctx, { kind: "note", record: { title: "研究笔记NOTE" } });
-    ledgerUpsert(ctx, { kind: "trade", record: { symbol: "300308", type: "buy", date: "2026-10-09", shares: 1234, price: 98.76, note: "成交备注TRADE" } });
-    ledgerUpsert(ctx, { kind: "position", record: { symbol: "000001", shares: 4321, cost: 11.11, note: "持有备注POS" } });
-    ledgerUpsert(ctx, { kind: "closed_position", record: { symbol: "000002", closed_at: "2026-10-08", price: 7.77, shares: 500, cost: 8.88, note: "清仓备注CLOSED" } });
+    await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "600519", name: "贵州茅台", note: "自选备注WATCH" } });
+    await ledgerUpsert(ctx, { kind: "note", record: { title: "研究笔记NOTE" } });
+    await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "300308", type: "buy", date: "2026-10-09", shares: 1234, price: 98.76, note: "成交备注TRADE" } });
+    await ledgerUpsert(ctx, { kind: "position", record: { symbol: "000001", shares: 4321, cost: 11.11, note: "持有备注POS" } });
+    await ledgerUpsert(ctx, { kind: "closed_position", record: { symbol: "000002", closed_at: "2026-10-08", price: 7.77, shares: 500, cost: 8.88, note: "清仓备注CLOSED" } });
 
-    const condition=ledgerUpsert(ctx,{kind:"criterion",record:{symbol:"600519",type:"decision_point",statement:"公开条件"}});
-    savePlanReview(ctx,{criterion_id:condition.id,outcome:"unknown",reason:"PRIVATE_EXECUTION_REVIEW",trade_ids:[]});
+    const condition=await ledgerUpsert(ctx,{kind:"criterion",record:{symbol:"600519",type:"decision_point",statement:"公开条件"}});
+    await savePlanReview(ctx,{criterion_id:condition.id,outcome:"unknown",reason:"PRIVATE_EXECUTION_REVIEW",trade_ids:[]});
 
     const tool = assistantTools(ctx, { provider: "cli-claude", model: "", apiKey: "" }).find((t) => t.name === "read_ledger")!;
     const out = await tool.run(tool.schema.parse({}) as never, new AbortController().signal) as { records: Record<string, unknown[]>; withheld: string[] };

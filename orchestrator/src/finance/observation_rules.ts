@@ -51,7 +51,7 @@ function writeJsonFile(file:string,value:unknown) {
   const tmp=`${file}.${process.pid}.tmp`;fs.writeFileSync(tmp,JSON.stringify(value),{mode:0o600});fs.renameSync(tmp,file);
 }
 async function deliverPending(ctx:ServiceContext,file:string,pending:PendingNotice[]) {
-  const records=ledgerList(ctx,"criterion").criterion??[];
+  const records=(await ledgerList(ctx,"criterion")).criterion??[];
   for(const item of [...pending]) {
     const record=records.find(r=>r.id===item.id);
     if(record?.verdict_note===item.reason&&["met","broken"].includes(String(record.status))) {
@@ -73,7 +73,7 @@ export async function evaluateObservations(ctx:ServiceContext,signal:AbortSignal
     const noticeFile=path.join(ctx.dataRoot,"observation-notices.json");
     const pending=readJsonFile<PendingNotice[]>(noticeFile,[]);
     await deliverPending(ctx,noticeFile,pending);
-    const records=(ledgerList(ctx,"criterion").criterion??[]).filter(r=>r.status==="pending"&&r.rule&&/^\d{6}$/.test(String(r.symbol??"")));
+    const records=((await ledgerList(ctx,"criterion")).criterion??[]).filter(r=>r.status==="pending"&&r.rule&&/^\d{6}$/.test(String(r.symbol??"")));
     if(!records.length)return;
     const codes=[...new Set(records.map(r=>String(r.symbol)))];
     const envs:unknown[]=[];
@@ -86,7 +86,7 @@ export async function evaluateObservations(ctx:ServiceContext,signal:AbortSignal
       checks[record.id]={...result,checked_at:now.toISOString()};
       if(result.status!=="triggered")continue;
       // Re-read before writing so a user pause/edit cannot be overwritten by an in-flight fetch.
-      const current=(ledgerList(ctx,"criterion").criterion??[]).find(r=>r.id===record.id);
+      const current=((await ledgerList(ctx,"criterion")).criterion??[]).find(r=>r.id===record.id);
       if(!current||current.updated_at!==record.updated_at||current.status!=="pending")continue;
       const reason=hitNote(record.rule as ObservationRule,result);
       // Persist delivery intent and evidence before changing the criterion. A restart can
@@ -95,7 +95,7 @@ export async function evaluateObservations(ctx:ServiceContext,signal:AbortSignal
       writeJsonFile(noticeFile,pending);
       fs.appendFileSync(path.join(ctx.dataRoot,"observation-events.jsonl"),JSON.stringify({at:now.toISOString(),criterion:record,result,phase:"observed"})+"\n",{mode:0o600});
       try {
-        ledgerUpsert(ctx,{kind:"criterion",record:{...record,status:record.type==="falsifier"?"broken":"met",judged_at:date,verdict_note:reason}});
+        await ledgerUpsert(ctx,{kind:"criterion",record:{...record,status:record.type==="falsifier"?"broken":"met",judged_at:date,verdict_note:reason}});
       } catch (e) {
         if (!(e instanceof ServiceError && e.code === "version_conflict")) throw e;
         delete checks[record.id];
@@ -110,7 +110,7 @@ registerView({
   run: async ctx => readJsonFile(path.join(ctx.dataRoot, "observation-checks.json"), {}),
   act: async (ctx, { action, id }) => {
     if (action !== "stop" || typeof id !== "string" || !id) throw new ServiceError("bad_request", "请选择要停止的记录");
-    const [record] = ledgerReplace(ctx, {
+    const [record] = await ledgerReplace(ctx, {
       kind: "criterion", match: r => r.id === id,
       records: ([current]) => {
         if (!current) throw new ServiceError("not_found", "原计划已删除");

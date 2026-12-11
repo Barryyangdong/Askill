@@ -45,11 +45,11 @@ const prevTags = new Map<string, Map<string, Set<string>>>();
 /** 测试用 */
 export function resetWatchPositions(): void { prevTags.clear(); }
 
-export function positionsRead(ctx: ServiceContext, now: Date = new Date()): PositionsView {
+export async function positionsRead(ctx: ServiceContext, now: Date = new Date()): Promise<PositionsView> {
   const base = { local_only: true as const, privacy: POSITIONS_PRIVACY };
   const none = (reason: string, quoteDay: string | null = null): PositionsView => ({ ...base, quote_day: quoteDay, as_of: null, rows: [], summary: null, reason, notes: [] });
   let mine: ReturnType<typeof myStocks>;
-  try { const snap = ledgerSnapshot(ctx); mine = myStocks(snap.records, snap.issues); } catch { return none("持仓没读出来（台账有问题，去「我的股票」看看）"); }
+  try { const snap = await ledgerSnapshot(ctx); mine = myStocks(snap.records, snap.issues); } catch { return none("持仓没读出来（台账有问题，去「我的股票」看看）"); }
   if (!mine.holdings.length) return none("没有持仓");
   const snap = themesSnapshot(ctx);
   if (!snap) return none("还没有今天的题材读数（全市场扫描和题材名单都要先有）");

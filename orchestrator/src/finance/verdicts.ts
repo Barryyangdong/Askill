@@ -215,8 +215,7 @@ async function collectFacts(ctx: ServiceContext, items: { record: LedgerRecord; 
   return { byId, gaps };
 }
 
-function namesFrom(ctx: ServiceContext): Map<string, string> {
-  const snap = ledgerSnapshot(ctx);
+function namesFrom(snap: Awaited<ReturnType<typeof ledgerSnapshot>>): Map<string, string> {
   const recs = snap.records;
   const names = new Map<string, string>();
   const named = [...heldFromLedger(recs, snap.issues), ...(recs.trade ?? []), ...(recs.watch ?? [])];
@@ -239,10 +238,12 @@ async function fillNames(ctx: ServiceContext, names: Map<string, string>, symbol
 export async function verdictReview(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()): Promise<VerdictResult> {
   const consistency: Consistency = query.refresh === "1" ? { mode: "fresh" } : { mode: "prefer_cache", max_age_ms: ANN_MAX_AGE_MS };
   const today = localClock(now, SCHEDULE_TZ).day;
-  const recs = ledgerList(ctx);
+  // 一次读出,判据和名字来自同一份台账
+  const snap = await ledgerSnapshot(ctx);
+  const recs = snap.records;
   const criteria = recs.criterion ?? [];
   const theses = new Map((recs.thesis ?? []).map((t) => [t.id, str(t.title)]));
-  const names = namesFrom(ctx);
+  const names = namesFrom(snap);
   await fillNames(ctx, names, criteria.map((r) => str(r.symbol)), consistency, signal);
   const nameOf = (s: string) => names.get(s) ?? "";
 
@@ -290,7 +291,7 @@ export function verdictMessage(day: string, fresh: VerdictItem[], olderPending: 
 export async function verdictDue(j: JobContext): Promise<JobResult> {
   const prev = (j.state && typeof j.state === "object" ? j.state : {}) as VerdictState;
   const notified = new Set(prev.notified ?? []);
-  const recs = ledgerList(j.ctx);
+  const recs = await ledgerList(j.ctx);
   const due = dueCriteria(recs.criterion ?? [], j.day);
   if (!due.length) return { messages: [], note: "没有到期的判据" };
   // 手动「立即运行」列出全部到期没判的;定时只报新到期的,免得同一条天天推

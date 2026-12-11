@@ -12,13 +12,13 @@ test('latest server archive selects exact subject and excludes audit appendix',a
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'askill-baseline-'));
  try{
   const add=(symbol:string,text:string)=>upsertRecord(root,'note',{category:'debate',title:`多空辩论 · ${symbol}`,body:`## 综合判断\n${text}\n### 数字复核\n不应进入比较基线`});
-  add('600825','较早判断');await new Promise(r=>setTimeout(r,10));
-  const latest=add('600825','最近一次已保存判断');add('600519','其他股票不得混入');
-  const result=latestArchivedComparison({dataRoot:root} as ServiceContext,currentPlugin().debate!,'600825');
+  await add('600825','较早判断');await new Promise(r=>setTimeout(r,10));
+  const latest=await add('600825','最近一次已保存判断');await add('600519','其他股票不得混入');
+  const result=await latestArchivedComparison({dataRoot:root} as ServiceContext,currentPlugin().debate!,'600825');
   assert.deepEqual(result,{text:'最近一次已保存判断',at:latest.created_at});
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
-test('辩论各角色带上提示词版本;归档记录可以写溯源字段,旧记录不写照样能读',()=>{
+test('辩论各角色带上提示词版本;归档记录可以写溯源字段,旧记录不写照样能读',async ()=>{
  const def=currentPlugin().debate!;
  for(const s of def.stages){
   const refs=debateStagePromptRefs(s);
@@ -28,8 +28,8 @@ test('辩论各角色带上提示词版本;归档记录可以写溯源字段,旧
  }
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'askill-provenance-'));
  try{
-  const rec=upsertRecord(root,'note',{category:'debate',title:'多空辩论 · 600825',body:'## 综合判断\n有溯源',prompt_refs:debateStagePromptRefs(def.stages[0]!),model:'cli-claude'});
+  const rec=await upsertRecord(root,'note',{category:'debate',title:'多空辩论 · 600825',body:'## 综合判断\n有溯源',prompt_refs:debateStagePromptRefs(def.stages[0]!),model:'cli-claude'});
   assert.deepEqual(rec.prompt_refs,debateStagePromptRefs(def.stages[0]!));
-  assert.throws(()=>upsertRecord(root,'note',{category:'debate',title:'多空辩论 · 600825',body:'x',prompt_refs:['不是引用']}));
+  await assert.rejects(()=>upsertRecord(root,'note',{category:'debate',title:'多空辩论 · 600825',body:'x',prompt_refs:['不是引用']}));
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });

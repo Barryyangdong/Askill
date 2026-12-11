@@ -14,9 +14,9 @@
  * AI 从复盘里提炼的条件随五段式复盘一起移植。
  * run 只读;写条件走 act(整晚一起替换,没变的条目不重写,免得改理由也被当成事后改)。
  */
-import { withLock, type LedgerRecord } from "../../ledger.ts";
+import type { LedgerRecord } from "../../ledger.ts";
 import { localClock } from "../../notify.ts";
-import { ServiceError, fetchEndpoint, ledgerCheck, ledgerInsertMany, ledgerList, ledgerReplace, safePath, type ServiceContext } from "../../service.ts";
+import { ServiceError, fetchEndpoint, ledgerCheck, ledgerList, ledgerReplace, type ServiceContext } from "../../service.ts";
 import { klineBars } from "../abnormal.ts";
 import { calendarFromEnvelope } from "../session.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
@@ -286,7 +286,7 @@ export async function shortlineVerify(ctx: ServiceContext, query: Record<string,
   if (query.refresh !== undefined && query.refresh !== "1") throw new ServiceError("bad_query", "refresh 只能是 1");
   if (date > localClock(now, SCHEDULE_TZ).day) throw new ServiceError("bad_query", `${date} 还没到`);
   const refresh = query.refresh === "1";
-  const { byDate, skipped } = itemsByDate(ledgerList(ctx, LEDGER_KIND)[LEDGER_KIND] ?? []);
+  const { byDate, skipped } = itemsByDate((await ledgerList(ctx, LEDGER_KIND))[LEDGER_KIND] ?? []);
   const { series, gaps } = await dailySeries(ctx, date, BASELINE_DAYS, refresh, signal, now);
   if (skipped) gaps.push(`台账里有 ${skipped} 条验证条件不合规或重复,没算进来`);
 
@@ -434,33 +434,39 @@ export async function shortlineVerifyAct(ctx: ServiceContext, body: Record<strin
   const unsure = !next && date < today && (bars.length === 0 || (isWeekday(today) && todayOpen === null));
 
   if (append) {
-    return withLock(safePath(ctx, "verification-append-" + date), () => {
-      const item = want[0]!;
-      const all = ledgerList(ctx, LEDGER_KIND)[LEDGER_KIND] ?? [];
-      const sameMetric = all.filter(record => record.date === date && record.metric === item.metric);
-      if (sameMetric.some(record => record.direction !== item.direction)) {
-        throw new ServiceError("bad_request", "次日验证已有这个读数的其他方向，可在次日验证中核对。");
-      }
-      const added = sameMetric.length ? [] : ledgerInsertMany(ctx, { kind: LEDGER_KIND, records: [item] });
-      return { date, items: itemsByDate([...all,...added]).byDate.get(date) ?? [] };
+    // 查重和新增在同一个事务里:同一读数已有就不再加,方向不同就拒
+    const item = want[0]!;
+    await ledgerReplace(ctx, {
+      kind: LEDGER_KIND, match: (r) => r.date === date && r.metric === item.metric,
+      records: (sameMetric) => {
+        if (sameMetric.some(record => record.direction !== item.direction)) {
+          throw new ServiceError("bad_request", "次日验证已有这个读数的其他方向，可在次日验证中核对。");
+        }
+        return sameMetric.length ? sameMetric : [item];
+      },
     });
+    return { date, items: itemsByDate((await ledgerList(ctx, LEDGER_KIND))[LEDGER_KIND] ?? []).byDate.get(date) ?? [] };
   }
-  const existing = (ledgerList(ctx, LEDGER_KIND)[LEDGER_KIND] ?? []).filter((r) => r.date === date);
   const keepMetrics = new Set(want.map((w) => w.metric));
-  const removes = existing.some((r) => !keepMetrics.has(String(r.metric)));
-  if (unsure && removes && late(firstWeekdayAfter(date))) {
-    throw new ServiceError("bad_request", `交易日历和日 K 暂时都没取到,确认下一场还没开盘之前不能删 ${date} 那晚的条件(删掉的不留记录);稍后再试`);
-  }
   // 🔴 整晚一次落盘(审计 2026-10-11 Codex 范围 2 第 4 条):原来逐条删、逐条加,删完、加之前出错或进程退出,这晚就永久残缺
-  const byMetric = new Map<string, LedgerRecord>();
-  for (const r of existing) if (!byMetric.has(String(r.metric))) byMetric.set(String(r.metric), r);
-  const records = want.map((w): Record<string, unknown> => {
-    const keep = byMetric.get(w.metric);
-    if (!keep) return w;
-    // 没变就原样交回:updated_at 不动,下一场开盘后才重存一遍的条目不会被当成「事后改」
-    const same = keep.direction === w.direction && (keep.reason ?? "") === w.reason && !ledgerCheck(ctx, LEDGER_KIND, keep);
-    return same ? keep : { id: keep.id, ...w };
+  // 读现状、判能不能删、写回都在同一个事务里
+  await ledgerReplace(ctx, {
+    kind: LEDGER_KIND, match: (r) => r.date === date,
+    records: (existing) => {
+      const removes = existing.some((r) => !keepMetrics.has(String(r.metric)));
+      if (unsure && removes && late(firstWeekdayAfter(date))) {
+        throw new ServiceError("bad_request", `交易日历和日 K 暂时都没取到,确认下一场还没开盘之前不能删 ${date} 那晚的条件(删掉的不留记录);稍后再试`);
+      }
+      const byMetric = new Map<string, LedgerRecord>();
+      for (const r of existing) if (!byMetric.has(String(r.metric))) byMetric.set(String(r.metric), r);
+      return want.map((w): Record<string, unknown> => {
+        const keep = byMetric.get(w.metric);
+        if (!keep) return w;
+        // 没变就原样交回:updated_at 不动,下一场开盘后才重存一遍的条目不会被当成「事后改」
+        const same = keep.direction === w.direction && (keep.reason ?? "") === w.reason && !ledgerCheck(ctx, LEDGER_KIND, keep);
+        return same ? keep : { id: keep.id, ...w };
+      });
+    },
   });
-  ledgerReplace(ctx, { kind: LEDGER_KIND, match: (r) => r.date === date, records });
-  return { date, items: itemsByDate(ledgerList(ctx, LEDGER_KIND)[LEDGER_KIND] ?? []).byDate.get(date) ?? [] };
+  return { date, items: itemsByDate((await ledgerList(ctx, LEDGER_KIND))[LEDGER_KIND] ?? []).byDate.get(date) ?? [] };
 }

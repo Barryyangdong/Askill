@@ -73,10 +73,10 @@ function requestOf(value: unknown): UnifiedTaskRequest {
     ...(raw.expectedRouteFingerprint === undefined ? {} : { expectedRouteFingerprint: raw.expectedRouteFingerprint as string }) };
 }
 
-function quickProviderOf(ctx: ServiceContext, llm?: LlmOverride): QuickProvider {
+async function quickProviderOf(ctx: ServiceContext, llm?: LlmOverride): Promise<QuickProvider> {
   try {
     if (!llm) throw new ServiceError("quick_provider_unsupported", "直连模式缺少 AI 来源配置");
-    return resolveDirectProvider(ctx.repoRoot, ctx.dataRoot, llm);
+    return await resolveDirectProvider(ctx.repoRoot, ctx.dataRoot, llm);
   } catch (error) {
     if (error instanceof ServiceError) throw error;
     if (error instanceof RuntimeProviderError) throw new ServiceError(error.code, error.message);
@@ -132,10 +132,10 @@ const NO_SOURCE_FINGERPRINT = "0".repeat(64);
  * 确定性任务(浏览、登记源刷新、计算)照样能路由执行 —— 它们根本不调用模型;
  * 用占位指纹路由,其余路线在路由后照实报来源错误。请求里**显式**带的来源解析失败则照常报错。
  */
-function taskSource(ctx: ServiceContext, llm?: LlmOverride): { fingerprint: string; family: AgentEngineFamily; unavailable?: RuntimeProviderError } {
+async function taskSource(ctx: ServiceContext, llm?: LlmOverride): Promise<{ fingerprint: string; family: AgentEngineFamily; unavailable?: RuntimeProviderError }> {
   try {
-    const selected = resolveSelectedRuntime(ctx.repoRoot, ctx.dataRoot, llm);
-    return { fingerprint: runtimeSourceFingerprint(ctx.repoRoot, ctx.dataRoot, llm),
+    const selected = await resolveSelectedRuntime(ctx.repoRoot, ctx.dataRoot, llm);
+    return { fingerprint: await runtimeSourceFingerprint(ctx.repoRoot, ctx.dataRoot, llm),
       family: selected.runtime === "local-agent" ? "local_agent" : "api_agent" };
   } catch (error) {
     if (llm || !(error instanceof RuntimeProviderError)) throw error;
@@ -155,7 +155,7 @@ export async function runUnifiedTask(ctx: ServiceContext, input: unknown, signal
   const router = new TaskRouter({ materials, operations });
   let route: RouteDecision;
   try {
-    const source = taskSource(ctx, req.llm);
+    const source = await taskSource(ctx, req.llm);
     route = await router.route(req.task, signal, req.executionMode, source.fingerprint, source.family);
     if (source.unavailable && route.target !== "deterministic") throw source.unavailable;
   }
@@ -170,7 +170,7 @@ export async function runUnifiedTask(ctx: ServiceContext, input: unknown, signal
   }
   if (route.target === "deep" && req.llm) {
     try {
-      resolveRuntimeProvider(ctx.repoRoot, ctx.dataRoot, req.llm);
+      await resolveRuntimeProvider(ctx.repoRoot, ctx.dataRoot, req.llm);
     }
     catch (error) {
       throw new ServiceError(error instanceof RuntimeProviderError ? error.code : "bad_llm",
@@ -192,7 +192,7 @@ export async function runUnifiedTask(ctx: ServiceContext, input: unknown, signal
     ? new DeterministicEngine(operations)
     : route.target === "quick"
       ? req.executionMode === "direct"
-        ? new QuickEngine({ provider: dependencies.quickProvider ?? quickProviderOf(ctx, req.llm),
+        ? new QuickEngine({ provider: dependencies.quickProvider ?? await quickProviderOf(ctx, req.llm),
             materials, requestTimeoutMs: 120_000, engineFamily: "direct_api",
             ...(dependencies.complete ? { complete: dependencies.complete } : {}) })
         : new QuickEngine({ provider: dependencies.quickProvider ?? agentQuickProvider(req.llm),

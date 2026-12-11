@@ -161,22 +161,22 @@ test("行情读取:只认 6 位个股;成交额万元换成元;行情时间必�
   assert.equal(inSessionQuote(q("202610121000"), DAY, "morning"), false, "格式不对");
 });
 
-test("名单:持仓和自选只要 A 股(B 股、港美股不进);每只票带上为什么在名单里", () => {
+test("名单:持仓和自选只要 A 股(B 股、港美股不进);每只票带上为什么在名单里", async () => {
   const ctx = tmpCtx();
   try {
-    ledgerUpsert(ctx, { kind: "position", record: { symbol: "600825", name: "新华传媒", shares: 100, cost: 5 } });
-    ledgerUpsert(ctx, { kind: "position", record: { symbol: "900901", name: "B股", shares: 100, cost: 1 } });
-    ledgerUpsert(ctx, { kind: "watch", record: { symbol: "300750", name: "宁德时代" } });
-    ledgerUpsert(ctx, { kind: "watch", record: { symbol: "AAPL", name: "苹果" } });
-    ledgerUpsert(ctx, { kind: "watch", record: { symbol: "00700.HK", name: "腾讯" } });
-    const snap = ledgerSnapshot(ctx);
+    await ledgerUpsert(ctx, { kind: "position", record: { symbol: "600825", name: "新华传媒", shares: 100, cost: 5 } });
+    await ledgerUpsert(ctx, { kind: "position", record: { symbol: "900901", name: "B股", shares: 100, cost: 1 } });
+    await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "300750", name: "宁德时代" } });
+    await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "AAPL", name: "苹果" } });
+    await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "00700.HK", name: "腾讯" } });
+    const snap = await ledgerSnapshot(ctx);
     const { holdings, watch } = myStocks(snap.records, snap.issues);
     assert.deepEqual(holdings, [{ code: "600825", name: "新华传媒" }]);
     assert.deepEqual(watch, [{ code: "300750", name: "宁德时代" }]);
     // 浮动盈亏:旧持有记录的 cost 是每股成本;两个账户合起来算;成本 ≤ 0 算不出比例
-    ledgerUpsert(ctx, { kind: "position", record: { symbol: "600825", name: "新华传媒", account: "另一户", shares: 300, cost: 7 } });
-    ledgerUpsert(ctx, { kind: "position", record: { symbol: "000002", name: "乙", shares: 100, cost: -1 } });
-    const s2 = ledgerSnapshot(ctx);
+    await ledgerUpsert(ctx, { kind: "position", record: { symbol: "600825", name: "新华传媒", account: "另一户", shares: 300, cost: 7 } });
+    await ledgerUpsert(ctx, { kind: "position", record: { symbol: "000002", name: "乙", shares: 100, cost: -1 } });
+    const s2 = await ledgerSnapshot(ctx);
     const costs = myStocks(s2.records, s2.issues).costs;
     assert.deepEqual(costs.get("600825"), { shares: 400, cost_total: 2600 });
     assert.equal(pnlPct(7.8, costs.get("600825")), 20);
@@ -195,8 +195,8 @@ test("名单:持仓和自选只要 A 股(B 股、港美股不进);每只票带�
 test("盘中轮询:持仓 / 梯队每次现取,大票 30 秒一次;3 分钟内拉升记成异动并写进当天文件;多个窗口 2.5 秒内共用一次结果", async () => {
   const ctx = tmpCtx();
   try {
-    ledgerUpsert(ctx, { kind: "position", record: { symbol: "000001", name: "甲", shares: 100, cost: 5 } });
-    ledgerUpsert(ctx, { kind: "watch", record: { symbol: "900901", name: "B股" } });
+    await ledgerUpsert(ctx, { kind: "position", record: { symbol: "000001", name: "甲", shares: 100, cost: 5 } });
+    await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "900901", name: "B股" } });
     const w = world();
     for (const s of [...LADDER.map((x) => x.code), "300750", ...BIG.map((x) => x.code)]) w.prices[s] = { price: 10, pct: 1 };
     w.prices["600825"] = { price: 11, pct: 10, limit_up: 11 };
@@ -258,7 +258,7 @@ test("盘中轮询:持仓 / 梯队每次现取,大票 30 秒一次;3 分钟内�
 test("竞价和午休的报价不进比较(VA 同口径):午休只清价格基准、保留封板状态,下午一开盘就开板要报;竞价那一笔不当基准", async () => {
   const ctx = tmpCtx();
   try {
-    ledgerUpsert(ctx, { kind: "watch", record: { symbol: "000001", name: "甲" } });
+    await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "000001", name: "甲" } });
     const w = world({ cn_shortline_bigcaps: { status: "ok", evidence: [], extra: { result: { date: DAY, count: 0, stocks: [] } } } });
     w.prices["000001"] = { price: 11, limit_up: 11, time: "20261012112958" };
     const c = dial("11:29:00");
@@ -296,7 +296,7 @@ test("竞价和午休的报价不进比较(VA 同口径):午休只清价格基�
 test("今天休市:不判断、间隔 60 秒、写明休市;行情时间不是今天的行标成「不是今天」", async () => {
   const ctx = tmpCtx();
   try {
-    ledgerUpsert(ctx, { kind: "watch", record: { symbol: "000001", name: "甲" } });
+    await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "000001", name: "甲" } });
     const w = world({ fetch_trade_calendar: calEnv(false) });
     w.prices["000001"] = { price: 10, time: "20261009150003" };
     const c = dial("10:00:00");
@@ -316,7 +316,7 @@ test("今天休市:不判断、间隔 60 秒、写明休市;行情时间不是�
 test("取不到的照实说:日历没取到、日历日期对不上、名单没取到、某批行情没取到 —— 不拿旧价冒充现价", async () => {
   const ctx = tmpCtx();
   try {
-    ledgerUpsert(ctx, { kind: "watch", record: { symbol: "000001", name: "甲" } });
+    await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "000001", name: "甲" } });
     let fail = false;
     const w = world({
       fetch_trade_calendar: calEnv(true, PREV),     // 日期不是今天 = 没取到
@@ -441,8 +441,8 @@ test("台账身份变更不复用快照或旧在途名单", async () => {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   try {
-    const watch = ledgerUpsert(ctx, { kind: "watch", record: { symbol: "000001", name: "合成自选" } });
-    const held = ledgerUpsert(ctx, { kind: "position", record: { symbol: "000002", name: "合成持仓", shares: 100, cost: 10 } });
+    const watch = await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "000001", name: "合成自选" } });
+    const held = await ledgerUpsert(ctx, { kind: "position", record: { symbol: "000002", name: "合成持仓", shares: 100, cost: 10 } });
     await poll(ctx, w, c);
     c.set("10:00:04");
     let entered!: () => void;
@@ -453,8 +453,8 @@ test("台账身份变更不复用快照或旧在途名单", async () => {
     };
     const old = shortlineWatchAct(ctx, { action: "poll" }, signal, { fetch: slow, clock: c.clock });
     await started;
-    ledgerRemove(ctx, { kind: "watch", id: watch.id });
-    ledgerRemove(ctx, { kind: "position", id: held.id });
+    await ledgerRemove(ctx, { kind: "watch", id: watch.id });
+    await ledgerRemove(ctx, { kind: "position", id: held.id });
     const current = await shortlineWatchAct(ctx, { action: "poll", snapshot: true }, signal, { fetch: w.fetch, clock: c.clock });
     assert.equal(current.updating, undefined);
     assert.deepEqual(current.watchlist, []);
@@ -475,27 +475,27 @@ test("台账增删与成本修改立即生效，公开名单和数据根隔离",
   w.prices["600825"] = { price: 12 };
   w.prices["000002"] = { price: 12 };
   try {
-    const watch = ledgerUpsert(ctx, { kind: "watch", record: { symbol: "600825", name: "自选" } });
-    const held = ledgerUpsert(ctx, { kind: "position", record: { symbol: "000002", name: "持仓", shares: 100, cost: 10 } });
+    const watch = await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "600825", name: "自选" } });
+    const held = await ledgerUpsert(ctx, { kind: "position", record: { symbol: "000002", name: "持仓", shares: 100, cost: 10 } });
     const first = await get(ctx);
     assert.equal(first.holdings[0]?.pnl_pct, 20);
-    ledgerRemove(ctx, { kind: "watch", id: watch.id });
-    ledgerUpsert(ctx, { kind: "position", record: { ...held, cost: 6 } });
+    await ledgerRemove(ctx, { kind: "watch", id: watch.id });
+    await ledgerUpsert(ctx, { kind: "position", record: { ...held, cost: 6 } });
     const changed = await get(ctx, true);
     assert.deepEqual(changed.watchlist, []);
     assert.equal(changed.holdings[0]?.pnl_pct, 100);
     assert.ok(changed.ladder?.rows.some((r) => r.code === "600825"), "公开梯队仍保留同一股票");
-    const added = ledgerUpsert(ctx, { kind: "watch", record: { symbol: "000003", name: "新增" } });
+    const added = await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "000003", name: "新增" } });
     const next = await get(ctx);
     assert.deepEqual(next.watchlist.map((r) => r.code), ["000003"]);
     assert.equal(next.watchlist[0]?.price, null);
-    const trade = ledgerUpsert(ctx, { kind: "trade", record: { symbol: "000004", name: "流水持仓", type: "opening", date: DAY, shares: 100, price: 8 } });
+    const trade = await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "000004", name: "流水持仓", type: "opening", date: DAY, shares: 100, price: 8 } });
     assert.ok((await get(ctx)).holdings.some((r) => r.code === "000004"));
-    ledgerRemove(ctx, { kind: "trade", id: trade.id });
+    await ledgerRemove(ctx, { kind: "trade", id: trade.id });
     assert.ok(!(await get(ctx, true)).holdings.some((r) => r.code === "000004"));
     const separate = await get(other, true);
     assert.deepEqual(separate.watchlist, []); assert.deepEqual(separate.holdings, []);
-    ledgerRemove(ctx, { kind: "watch", id: added.id });
+    await ledgerRemove(ctx, { kind: "watch", id: added.id });
     now = sh("10:00", "2026-10-13");
     const dayAfter = await get(ctx, true);
     assert.equal(dayAfter.updating, undefined);
@@ -506,13 +506,13 @@ test("台账增删与成本修改立即生效，公开名单和数据根隔离",
 test("删除私人来源后历史异动不回流，公开来源仍保留", async () => {
   const ctx = tmpCtx(), w = world(), c = dial("10:00");
   try {
-    const watch = ledgerUpsert(ctx, { kind: "watch", record: { symbol: "600825", name: "合成" } });
+    const watch = await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "600825", name: "合成" } });
     const file = alertsFile(ctx.dataRoot, DAY);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const alert = { ts: "10:00:00", code: "600825", name: "合成", kind: "急拉", change_pct: 2, price: 12, pct: 2, msg: "测试", sources: ["自选", "昨日4板"] };
     fs.writeFileSync(file, JSON.stringify(alert) + "\n");
     assert.deepEqual((await poll(ctx, w, c)).alerts[0]?.sources, ["自选", "昨日4板"]);
-    ledgerRemove(ctx, { kind: "watch", id: watch.id });
+    await ledgerRemove(ctx, { kind: "watch", id: watch.id });
     const after = await shortlineWatchAct(ctx, { action: "poll", snapshot: true }, signal, { fetch: w.fetch, clock: c.clock });
     assert.deepEqual(after.alerts[0]?.sources, ["昨日4板"]);
   } finally { clean(ctx); }

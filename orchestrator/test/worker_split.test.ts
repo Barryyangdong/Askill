@@ -286,7 +286,7 @@ test("盯盘:监测循环在后台进程时,页面请求直接用它写下的那
   resetWatchState(); resetMonitorState();
   let holder: ChildProcess | null = null;
   try {
-    ledgerUpsert(ctx, { kind: "watch", record: { symbol: "000001", name: "甲" } });
+    await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "000001", name: "甲" } });
     // 后台进程这一轮:取数并发布
     const worker = world();
     worker.prices["000001"] = { price: 10, pct: 1, time: "20261012100000" };
@@ -321,7 +321,7 @@ test("盯盘:监测循环在后台进程时,页面请求直接用它写下的那
     const solo = tmpCtx();
     try {
       resetWatchState(); resetMonitorState();
-      ledgerUpsert(solo, { kind: "watch", record: { symbol: "000001", name: "甲" } });
+      await ledgerUpsert(solo, { kind: "watch", record: { symbol: "000001", name: "甲" } });
       const w = world();
       w.prices["000001"] = { price: 10, pct: 1, time: "20261012100100" };
       await shortlineWatchAct(solo, { action: "poll" }, signal, { fetch: w.fetch, clock: () => sh("10:01:00") });

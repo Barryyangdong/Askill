@@ -579,7 +579,7 @@ export async function shortlineIntraday(ctx: ServiceContext, query: Record<strin
   const setDate = snapshots.find((s) => s.prev_date)?.prev_date ?? null;
   let items: CheckItem[] = [];
   if (setDate) {
-    const { byDate } = itemsByDate(ledgerList(ctx, LEDGER_KIND)[LEDGER_KIND] ?? []);
+    const { byDate } = itemsByDate((await ledgerList(ctx, LEDGER_KIND))[LEDGER_KIND] ?? []);
     const conds = byDate.get(setDate) ?? [];
     if (conds.length) {
       const how = consistencyFor(setDate, retentionFloor(now), false);

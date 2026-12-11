@@ -42,11 +42,11 @@ function writeLegacy(root: string, kind: string, records: unknown[], extra: Reco
 const imports = (root: string) => stateDb(root).prepare("SELECT kind, mode, records, moved_to, done FROM ledger_imports ORDER BY seq").all() as { kind: string; mode: string; records: number; moved_to: string; done: number }[];
 const backupDirs = (root: string) => fs.readdirSync(path.join(root, "ledger")).filter((f) => f.startsWith("数据库迁移备份-"));
 
-function captureLog<T>(fn: () => T): { value: T; lines: string[] } {
+async function captureLog<T>(fn: () => T | Promise<T>): Promise<{ value: T; lines: string[] }> {
   const lines: string[] = [];
   const orig = console.log;
   console.log = (...a: unknown[]) => { lines.push(a.map(String).join(" ")); };
-  try { return { value: fn(), lines }; } finally { console.log = orig; }
+  try { return { value: await fn(), lines }; } finally { console.log = orig; }
 }
 
 test("夹具本身符合垂类契约(否则下面测的是坏数据)", () => {
@@ -56,17 +56,17 @@ test("夹具本身符合垂类契约(否则下面测的是坏数据)", () => {
   }
 });
 
-test("首次迁移:记录原样进库(键序不变、防篡改指纹不变),原文件挪进备份文件夹只读保留,有说明和日志", () => {
+test("首次迁移:记录原样进库(键序不变、防篡改指纹不变),原文件挪进备份文件夹只读保留,有说明和日志", async () => {
   const root = tmpRoot();
   const original = fs.readFileSync(writeLegacy(root, "trade", TRADES, { receipts: RECEIPTS }));
   writeLegacy(root, "note", NOTES);
   fs.writeFileSync(path.join(root, "ledger", "trade.json.lock"), "999999:deadbeef"); // 旧版残留锁:不挡
 
-  const { value: trades, lines } = captureLog(() => listRecords(root, "trade"));
+  const { value: trades, lines } = await captureLog(() => listRecords(root, "trade"));
   assert.equal(JSON.stringify(trades), JSON.stringify(TRADES), "逐条逐键一致,顺序一致");
   assert.deepEqual(trades.map(fingerprint), TRADES.map(fingerprint));
-  assert.deepEqual(receiptOf(root, "trade", RECEIPT_KEY), RECEIPTS[RECEIPT_KEY]);
-  assert.equal(listRecords(root, "note")[0]!.body, "情绪退潮，控制节奏");
+  assert.deepEqual((await receiptOf(root, "trade", RECEIPT_KEY)), RECEIPTS[RECEIPT_KEY]);
+  assert.equal((await listRecords(root, "note"))[0]!.body, "情绪退潮，控制节奏");
 
   assert.ok(!fs.existsSync(path.join(root, "ledger", "trade.json")), "原位置不再有文件(旧版本不会再读到一份过期的)");
   const [dir] = backupDirs(root);
@@ -82,27 +82,27 @@ test("首次迁移:记录原样进库(键序不变、防篡改指纹不变),原�
   if (process.platform !== "win32") assert.equal(fs.statSync(path.join(root, "state", "app.db")).mode & 0o777, 0o600, "库文件只给本人读写");
 });
 
-test("幂等:迁过之后再读写不会重复导入,也不再动备份", () => {
+test("幂等:迁过之后再读写不会重复导入,也不再动备份", async () => {
   const root = tmpRoot();
   writeLegacy(root, "trade", TRADES);
-  listRecords(root, "trade");
+  await listRecords(root, "trade");
   const snapshot = JSON.stringify(fs.readdirSync(path.join(root, "ledger"), { recursive: true }));
-  for (let i = 0; i < 3; i++) assert.equal(listRecords(root, "trade").length, 3);
+  for (let i = 0; i < 3; i++) assert.equal((await listRecords(root, "trade")).length, 3);
   closeStateDb(root); // 换个连接(相当于重启)
-  assert.equal(listRecords(root, "trade").length, 3);
+  assert.equal((await listRecords(root, "trade")).length, 3);
   assert.equal(imports(root).length, 1);
   assert.equal(JSON.stringify(fs.readdirSync(path.join(root, "ledger"), { recursive: true })), snapshot);
 });
 
-test("崩溃恢复:导入已提交、文件还没挪走就断电 —— 下次只补挪文件,不重复导入、不当成恢复", () => {
+test("崩溃恢复:导入已提交、文件还没挪走就断电 —— 下次只补挪文件,不重复导入、不当成恢复", async () => {
   const root = tmpRoot();
   const file = writeLegacy(root, "trade", TRADES);
   const text = fs.readFileSync(file);
-  listRecords(root, "trade");
+  await listRecords(root, "trade");
   // 还原「提交之后、挪文件之前」的现场:文件回到原处,流水标未挪走
   fs.writeFileSync(file, text);
   stateDb(root).prepare("UPDATE ledger_imports SET done = 0").run();
-  const { lines } = captureLog(() => assert.equal(listRecords(root, "trade").length, 3));
+  const { lines } = await captureLog(async () => assert.equal((await listRecords(root, "trade")).length, 3));
   assert.equal(lines.length, 0, "不是新的导入,不打导入日志");
   assert.ok(!fs.existsSync(file));
   assert.deepEqual(imports(root).map((r) => [r.mode, r.done]), [["migrate", 1]]);
@@ -110,17 +110,17 @@ test("崩溃恢复:导入已提交、文件还没挪走就断电 —— 下次�
   assert.ok(!files.some((f) => f.includes("导入前的数据库内容")), "没有多余的数据库快照");
 });
 
-test("按备份恢复:把备份的 <kind>.json 复制回 ledger ⇒ 整份替换,替换前的数据库内容另存一份", () => {
+test("按备份恢复:把备份的 <kind>.json 复制回 ledger ⇒ 整份替换,替换前的数据库内容另存一份", async () => {
   const root = tmpRoot();
   writeLegacy(root, "trade", TRADES);
-  listRecords(root, "trade");
-  const added = upsertRecord(root, "trade", { symbol: "000001", type: "buy", date: "2026-09-10", shares: 100, price: 11 });
+  await listRecords(root, "trade");
+  const added = await upsertRecord(root, "trade", { symbol: "000001", type: "buy", date: "2026-09-10", shares: 100, price: 11 });
   const dir = path.join(root, "ledger", backupDirs(root)[0]!);
   fs.copyFileSync(path.join(dir, "trade.json"), path.join(root, "ledger", "trade.json"));
   fs.chmodSync(path.join(root, "ledger", "trade.json"), 0o600);
 
-  const { lines } = captureLog(() => listRecords(root, "trade"));
-  assert.equal(JSON.stringify(listRecords(root, "trade")), JSON.stringify(TRADES), "回到备份那一刻");
+  const { lines } = await captureLog(() => listRecords(root, "trade"));
+  assert.equal(JSON.stringify((await listRecords(root, "trade"))), JSON.stringify(TRADES), "回到备份那一刻");
   assert.ok(lines.some((l) => /整份替换/.test(l)), lines.join("\n"));
   const snap = fs.readdirSync(dir).find((f) => f.startsWith("trade-导入前的数据库内容"));
   assert.ok(snap, "替换前的数据库内容另存了");
@@ -130,36 +130,36 @@ test("按备份恢复:把备份的 <kind>.json 复制回 ledger ⇒ 整份替换
   assert.deepEqual(imports(root).map((r) => r.mode), ["migrate", "replace"]);
 });
 
-test("降级后又升级:旧版本从空白记的新文件(id 与库里毫无交集)⇒ 追加,库里原有记录不丢", () => {
+test("降级后又升级:旧版本从空白记的新文件(id 与库里毫无交集)⇒ 追加,库里原有记录不丢", async () => {
   const root = tmpRoot();
   writeLegacy(root, "trade", TRADES);
-  listRecords(root, "trade");
+  await listRecords(root, "trade");
   const fromOld = { symbol: "000002", type: "buy", date: "2026-09-20", shares: 300, price: 8, id: "trade-9e000000-0000-4000-8000-000000000009", kind: "trade", created_at: at("2026-09-20", "10:00"), updated_at: at("2026-09-20", "10:00") };
   writeLegacy(root, "trade", [fromOld]);
-  const rs = listRecords(root, "trade");
+  const rs = await listRecords(root, "trade");
   assert.deepEqual(rs.map((r) => r.id), [...TRADES.map((r) => r.id), fromOld.id]);
   assert.deepEqual(imports(root).map((r) => r.mode), ["migrate", "append"]);
 });
 
-test("损坏的旧文件:报 corrupt、一行不导、原文件原样留着;修好后照常迁入", () => {
+test("损坏的旧文件:报 corrupt、一行不导、原文件原样留着;修好后照常迁入", async () => {
   const root = tmpRoot();
   const file = writeLegacy(root, "trade", TRADES);
   fs.writeFileSync(file, "{ 写到一半");
-  assert.throws(() => listRecords(root, "trade"), (e: unknown) => e instanceof LedgerError && e.code === "corrupt");
-  assert.throws(() => upsertRecord(root, "trade", { symbol: "000001", type: "buy", date: "2026-09-10" }), (e: unknown) => e instanceof LedgerError && e.code === "corrupt");
+  await assert.rejects(() => listRecords(root, "trade"), (e: unknown) => e instanceof LedgerError && e.code === "corrupt");
+  await assert.rejects(() => upsertRecord(root, "trade", { symbol: "000001", type: "buy", date: "2026-09-10" }), (e: unknown) => e instanceof LedgerError && e.code === "corrupt");
   assert.equal(fs.readFileSync(file, "utf8"), "{ 写到一半");
   assert.equal(imports(root).length, 0);
   writeLegacy(root, "trade", TRADES);
-  assert.equal(listRecords(root, "trade").length, 3);
+  assert.equal((await listRecords(root, "trade")).length, 3);
 });
 
-test("导出:按旧版格式写出(旧版本能读),删掉数据库后再导回来内容不变", () => {
+test("导出:按旧版格式写出(旧版本能读),删掉数据库后再导回来内容不变", async () => {
   const root = tmpRoot();
   writeLegacy(root, "trade", TRADES, { receipts: RECEIPTS });
   writeLegacy(root, "note", NOTES);
-  listRecords(root, "trade"); listRecords(root, "note");
+  await listRecords(root, "trade"); await listRecords(root, "note");
   const out = path.join(root, "export");
-  const done = exportLedger(root, out);
+  const done = await exportLedger(root, out);
   assert.deepEqual(done.find((d) => d.kind === "trade"), { kind: "trade", records: 3 });
   assert.ok(done.some((d) => d.kind === "position" && d.records === 0), "空的种类也导出一份空文件");
   const file = JSON.parse(fs.readFileSync(path.join(out, "trade.json"), "utf8")) as { schema_version: number; kind: string; records: unknown[]; receipts: unknown };
@@ -173,14 +173,14 @@ test("导出:按旧版格式写出(旧版本能读),删掉数据库后再导回�
   const fresh = tmpRoot();
   fs.mkdirSync(path.join(fresh, "ledger"));
   fs.copyFileSync(path.join(out, "trade.json"), path.join(fresh, "ledger", "trade.json"));
-  assert.equal(JSON.stringify(listRecords(fresh, "trade")), JSON.stringify(TRADES));
-  assert.deepEqual(receiptOf(fresh, "trade", RECEIPT_KEY), RECEIPTS[RECEIPT_KEY]);
+  assert.equal(JSON.stringify((await listRecords(fresh, "trade"))), JSON.stringify(TRADES));
+  assert.deepEqual((await receiptOf(fresh, "trade", RECEIPT_KEY)), RECEIPTS[RECEIPT_KEY]);
 });
 
 test("命令行导出:node orchestrator/src/ledger.ts export <目录>(不需要插件也能导出库里全部种类)", async () => {
   const root = tmpRoot();
   writeLegacy(root, "trade", TRADES);
-  listRecords(root, "trade");
+  await listRecords(root, "trade");
   const out = path.join(root, "cli-export");
   const r = await new Promise<{ code: number | null; out: string }>((resolve) => {
     const p = spawn(process.execPath, [path.join(HERE, "..", "src", "ledger.ts"), "export", out], { env: { ...process.env, VRA_DATA_ROOT: root } });
@@ -201,18 +201,18 @@ test("多个进程同时首次打开:只导入一次,记录不重复", async () 
   fs.writeFileSync(script, [
     `import ${JSON.stringify(path.join(HERE, "..", "src", "finance", "register.ts"))};`,
     `import { listRecords } from ${JSON.stringify(path.join(HERE, "..", "src", "ledger.ts"))};`,
-    `const n = listRecords(process.argv[2], "trade").length; if (n !== 3) { console.error("got " + n); process.exit(1); }`,
+    `const n = (await listRecords(process.argv[2], "trade")).length; if (n !== 3) { console.error("got " + n); process.exit(1); }`,
   ].join("\n"));
   const codes = await Promise.all([0, 1, 2, 3].map(() => new Promise<number | null>((resolve) => {
     const p = spawn(process.execPath, [script, root], { stdio: ["ignore", "ignore", "inherit"] });
     p.on("exit", resolve);
   })));
   assert.deepEqual(codes, [0, 0, 0, 0]);
-  assert.equal(listRecords(root, "trade").length, 3);
+  assert.equal((await listRecords(root, "trade")).length, 3);
   assert.deepEqual(imports(root).map((r) => [r.mode, r.done]), [["migrate", 1]]);
 });
 
-test("数据库来自更新的版本:拒绝打开,不在不认识的结构上写", () => {
+test("数据库来自更新的版本:拒绝打开,不在不认识的结构上写", async () => {
   const root = tmpRoot();
   stateDb(root);
   closeStateDb(root);
@@ -220,5 +220,5 @@ test("数据库来自更新的版本:拒绝打开,不在不认识的结构上写
   raw.exec("PRAGMA user_version = 99");
   raw.close();
   assert.throws(() => stateDb(root), (e: unknown) => e instanceof StateDbError && e.code === "newer_schema");
-  assert.throws(() => listRecords(root, "trade"), (e: unknown) => e instanceof LedgerError && e.code === "storage");
+  await assert.rejects(() => listRecords(root, "trade"), (e: unknown) => e instanceof LedgerError && e.code === "storage");
 });

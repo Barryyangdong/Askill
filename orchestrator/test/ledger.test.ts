@@ -56,38 +56,38 @@ function tamper(root: string, kind: string, id: string, edit: (r: Record<string,
   } finally { db.close(); }
 }
 
-test("清仓名称备注可选、真实保存重读，旧记录兼容，长备注不截断而明确拒绝", () => {
+test("清仓名称备注可选、真实保存重读，旧记录兼容，长备注不截断而明确拒绝", async () => {
   const root = tmpRoot();
   const base = { symbol: "600519", closed_at: "2026-09-01", price: 1200, shares: 1, cost: 1000 };
-  upsertRecord(root, "closed_position", base);
-  const saved = upsertRecord(root, "closed_position", { ...base, name: "贵州茅台", note: "核对中报后复盘" });
-  assert.equal(listRecords(root, "closed_position").find(r => r.id === saved.id)?.note, "核对中报后复盘");
-  assert.throws(() => upsertRecord(root, "closed_position", { ...base, note: "字".repeat(1001) }), LedgerError);
-  assert.equal(listRecords(root, "closed_position").length, 2);
+  await upsertRecord(root, "closed_position", base);
+  const saved = await upsertRecord(root, "closed_position", { ...base, name: "贵州茅台", note: "核对中报后复盘" });
+  assert.equal((await listRecords(root, "closed_position")).find(r => r.id === saved.id)?.note, "核对中报后复盘");
+  await assert.rejects(() => upsertRecord(root, "closed_position", { ...base, note: "字".repeat(1001) }), LedgerError);
+  assert.equal((await listRecords(root, "closed_position")).length, 2);
 });
 
-test("整批新增:全部写进去、id 各不相同、录入时间按传入顺序递增;信封字段由 Core 定", () => {
+test("整批新增:全部写进去、id 各不相同、录入时间按传入顺序递增;信封字段由 Core 定", async () => {
   const root = tmpRoot();
   const k = anyKind();
   const one = buildMinimal(k);
-  const first = upsertRecord(root, k, one);
-  const added = insertRecords(root, k, [{ ...one }, { ...one, kind: "别的", created_at: "1999-01-01T00:00:00.000Z" }, { ...one }]);
+  const first = await upsertRecord(root, k, one);
+  const added = await insertRecords(root, k, [{ ...one }, { ...one, kind: "别的", created_at: "1999-01-01T00:00:00.000Z" }, { ...one }]);
   // 🔴 录入时间按字符串比先后:整批写入要和单条写入同一种写法,否则先录的反而排在后面
   assert.ok(added.every((r) => r.created_at.slice(-6) === first.created_at.slice(-6) && r.created_at > first.created_at), `${first.created_at} / ${added[0]!.created_at}`);
   assert.equal(added.length, 3);
   assert.equal(new Set(added.map((r) => r.id)).size, 3);
   assert.ok(added.every((r) => r.kind === k && r.created_at === r.updated_at));
   assert.ok(added[0]!.created_at < added[1]!.created_at && added[1]!.created_at < added[2]!.created_at, "同一批按传入顺序逐条晚 1 毫秒");
-  assert.deepEqual(listRecords(root, k).map((r) => r.id), [first.id, ...added.map((r) => r.id)]);
-  assert.deepEqual(insertRecords(root, k, []), []);
-  assert.equal(listRecords(root, k).length, 4);
+  assert.deepEqual((await listRecords(root, k)).map((r) => r.id), [first.id, ...added.map((r) => r.id)]);
+  assert.deepEqual((await insertRecords(root, k, [])), []);
+  assert.equal((await listRecords(root, k)).length, 4);
 });
 
-test("🔴 整批新增要么全写、要么全不写:有一条不对、带 id、不是对象,都一条不写并报第几条", () => {
+test("🔴 整批新增要么全写、要么全不写:有一条不对、带 id、不是对象,都一条不写并报第几条", async () => {
   const root = tmpRoot();
   const k = anyKind();
   const one = buildMinimal(k);
-  upsertRecord(root, k, one);
+  await upsertRecord(root, k, one);
   const before = rawRows(root, k);
   const cases: [unknown[], RegExp][] = [
     [[one, { ...one, 多余字段: 1 }, one], /第 2 条/],
@@ -96,24 +96,24 @@ test("🔴 整批新增要么全写、要么全不写:有一条不对、带 id�
     [[[one]], /第 1 条不是对象/],
   ];
   for (const [rows, msg] of cases) {
-    assert.throws(() => insertRecords(root, k, rows as Record<string, unknown>[]), (e: unknown) => e instanceof LedgerError && e.code === "bad_record" && msg.test(e.message));
+    await assert.rejects(() => insertRecords(root, k, rows as Record<string, unknown>[]), (e: unknown) => e instanceof LedgerError && e.code === "bad_record" && msg.test(e.message));
     assert.equal(rawRows(root, k), before, `${msg}:库里一字未动`);
   }
-  assert.throws(() => insertRecords(root, "不存在的种类", [one]), LedgerError);
+  await assert.rejects(() => insertRecords(root, "不存在的种类", [one]), LedgerError);
 });
 
-test("🔴 两个进程同时往同一种台账整批写:一条不丢(数据库写锁是内核级互斥)", () => {
+test("🔴 两个进程同时往同一种台账整批写:一条不丢(数据库写锁是内核级互斥)", async () => {
   const root = tmpRoot();
   const k = anyKind();
   const one = buildMinimal(k);
-  upsertRecord(root, k, one);
+  await upsertRecord(root, k, one);
   const here = path.dirname(fileURLToPath(import.meta.url));
   const script = path.join(root, "writer.ts");
   fs.writeFileSync(script, [
     `import ${JSON.stringify(path.join(here, "..", "src", "finance", "register.ts"))};`,
     `import { insertRecords, upsertRecord } from ${JSON.stringify(path.join(here, "..", "src", "ledger.ts"))};`,
     `const one = ${JSON.stringify(one)};`,
-    `for (let i = 0; i < 40; i++) { if (i % 2) insertRecords(process.argv[2], ${JSON.stringify(k)}, [one, one]); else upsertRecord(process.argv[2], ${JSON.stringify(k)}, one); }`,
+    `for (let i = 0; i < 40; i++) { if (i % 2) await insertRecords(process.argv[2], ${JSON.stringify(k)}, [one, one]); else await upsertRecord(process.argv[2], ${JSON.stringify(k)}, one); }`,
   ].join("\n"));
   // 三个进程并发:旧的文件锁在这里会因「读到锁失效 → 删除」的窗口偶发丢写
   const run = `const { spawn } = require("node:child_process");
@@ -123,43 +123,43 @@ test("🔴 两个进程同时往同一种台账整批写:一条不丢(数据库�
   const r = spawnSync(process.execPath, ["-e", run], { encoding: "utf8", timeout: 60_000 });
   assert.equal(r.status, 0, r.stderr);
   // 每个进程 20 次单条 + 20 次两条 = 60 条
-  assert.equal(listRecords(root, k).length, 1 + 3 * 60);
-  assert.equal(new Set(listRecords(root, k).map((x) => x.id)).size, 1 + 3 * 60);
+  assert.equal((await listRecords(root, k)).length, 1 + 3 * 60);
+  assert.equal(new Set((await listRecords(root, k)).map((x) => x.id)).size, 1 + 3 * 60);
 });
 
-test("🔴 整组替换:组内改 / 删 / 加一次写完,正文没变的原样留下,组外不动;有一条不对或 id 不在组里就一条不写", () => {
+test("🔴 整组替换:组内改 / 删 / 加一次写完,正文没变的原样留下,组外不动;有一条不对或 id 不在组里就一条不写", async () => {
   const root = tmpRoot();
   const kind = anyKind();
   const rec = buildMinimal(kind);
-  const [a, b, other] = insertRecords(root, kind, [rec, rec, rec]);
+  const [a, b, other] = await insertRecords(root, kind, [rec, rec, rec]);
   const inGroup = (r: { id: string }) => r.id === a!.id || r.id === b!.id;
   const raw = () => rawRows(root, kind);
 
   // 正文没变(连信封一起交回、字段先后打乱也算没变):原样,不写盘
   const shuffled = Object.fromEntries(Object.entries(a!).reverse());
   const before = raw();
-  const same = replaceRecords(root, kind, inGroup, [shuffled, b!]);
+  const same = await replaceRecords(root, kind, inGroup, [shuffled, b!]);
   assert.deepEqual(same.saved, []);
   assert.deepEqual(same.removed, []);
   assert.equal(raw(), before);
 
   // 留 a(不变)、删 b、加一条
-  const out = replaceRecords(root, kind, inGroup, [a!, rec]);
+  const out = await replaceRecords(root, kind, inGroup, [a!, rec]);
   assert.deepEqual(out.removed, [b!.id]);
   assert.equal(out.saved.length, 1);
   assert.deepEqual(out.records[0], a, "没变的那条连 updated_at 都不动");
-  const ids = listRecords(root, kind).map((r) => r.id);
+  const ids = (await listRecords(root, kind)).map((r) => r.id);
   assert.deepEqual(ids, [a!.id, other!.id, out.saved[0]!.id], "组外原位不动,新增接在末尾");
 
-  const bad = (inputs: Record<string, unknown>[], code: string) => {
+  const bad = async (inputs: Record<string, unknown>[], code: string) => {
     const snap = raw();
-    assert.throws(() => replaceRecords(root, kind, (r) => r.id === a!.id, inputs), (e: unknown) => e instanceof LedgerError && e.code === code);
+    await assert.rejects(() => replaceRecords(root, kind, (r) => r.id === a!.id, inputs), (e: unknown) => e instanceof LedgerError && e.code === code);
     assert.equal(raw(), snap, "一条都没写");
   };
-  bad([rec, { ...rec, 不认识的字段: 1 }], "bad_record");
-  bad([{ id: other!.id, ...rec }], "not_found"); // 组外的 id 不许借道改
-  bad([a!, a!], "bad_record");
-  bad([{ id: "", ...rec }], "bad_id");
+  await bad([rec, { ...rec, 不认识的字段: 1 }], "bad_record");
+  await bad([{ id: other!.id, ...rec }], "not_found"); // 组外的 id 不许借道改
+  await bad([a!, a!], "bad_record");
+  await bad([{ id: "", ...rec }], "bad_id");
 });
 
 test("只校验不写:能存返回 null、不能存返回原因,磁盘上什么都不产生", () => {
@@ -188,30 +188,30 @@ test("种类表来自插件,不是 Core 写死的", () => {
   }
 });
 
-test("增改删:id / created_at 由 Core 拥有,更新是整条替换", () => {
+test("增改删:id / created_at 由 Core 拥有,更新是整条替换", async () => {
   const root = tmpRoot();
   const kind = "position";
-  const a = upsertRecord(root, kind, { symbol: "300308", shares: 100, cost: 846, note: "先写一条" });
+  const a = await upsertRecord(root, kind, { symbol: "300308", shares: 100, cost: 846, note: "先写一条" });
   assert.ok(a.id.startsWith(`${kind}-`));
   assert.equal(a.kind, kind);
   assert.equal(a.created_at, a.updated_at);
 
-  const b = upsertRecord(root, kind, { id: a.id, symbol: "300308", shares: 200, cost: 846 });
+  const b = await upsertRecord(root, kind, { id: a.id, symbol: "300308", shares: 200, cost: 846 });
   assert.equal(b.id, a.id);
   assert.equal(b.created_at, a.created_at, "created_at 不因更新而改变");
   assert.equal(b.shares, 200);
   // 🔴 整条替换而非字段合并:否则"我把 note 清空了"与"我这次没提 note"无法区分
   assert.ok(!("note" in b), "更新是整条替换,没提到的字段就该消失");
 
-  assert.equal(listRecords(root, kind).length, 1);
-  assert.equal(removeRecord(root, kind, a.id), true);
-  assert.equal(removeRecord(root, kind, a.id), false, "删不存在的要返回 false,不能假装删了");
-  assert.equal(listRecords(root, kind).length, 0);
+  assert.equal((await listRecords(root, kind)).length, 1);
+  assert.equal((await removeRecord(root, kind, a.id)), true);
+  assert.equal((await removeRecord(root, kind, a.id)), false, "删不存在的要返回 false,不能假装删了");
+  assert.equal((await listRecords(root, kind)).length, 0);
 });
 
-test("客户端塞信封字段无效:kind / created_at 一律由 Core 定", () => {
+test("客户端塞信封字段无效:kind / created_at 一律由 Core 定", async () => {
   const root = tmpRoot();
-  const r = upsertRecord(root, "position", {
+  const r = await upsertRecord(root, "position", {
     symbol: "300308",
     shares: 1,
     cost: 1,
@@ -223,10 +223,10 @@ test("客户端塞信封字段无效:kind / created_at 一律由 Core 定", () =
   assert.notEqual(r.created_at, "1999-01-01");
 });
 
-test("未知种类一律拒绝 —— 它会被拼进文件路径,白名单是唯一防线", () => {
+test("未知种类一律拒绝 —— 它会被拼进文件路径,白名单是唯一防线", async () => {
   const root = tmpRoot();
   for (const bad of ["nosuch", "../api.token", "position/../../x", "POSITION", ""]) {
-    assert.throws(
+    await assert.rejects(
       () => listRecords(root, bad),
       (e: unknown) => e instanceof LedgerError && e.code === "unknown_kind",
       `应拒绝 ${JSON.stringify(bad)}`,
@@ -236,7 +236,7 @@ test("未知种类一律拒绝 —— 它会被拼进文件路径,白名单是�
   assert.ok(!fs.existsSync(path.join(root, "api.token")));
 });
 
-test("字段校验:必填缺失 / 多余字段 / 类型不对都要当场拒绝", () => {
+test("字段校验:必填缺失 / 多余字段 / 类型不对都要当场拒绝", async () => {
   const root = tmpRoot();
   const bad: Record<string, unknown>[] = [
     { symbol: "300308" }, // 缺 shares / cost
@@ -246,30 +246,30 @@ test("字段校验:必填缺失 / 多余字段 / 类型不对都要当场拒绝"
     { symbol: "300308", shares: 1, cost: 1, opened_at: "2026/08/25" }, // 日期格式
   ];
   for (const rec of bad) {
-    assert.throws(
+    await assert.rejects(
       () => upsertRecord(root, "position", rec),
       (e: unknown) => e instanceof LedgerError && e.code === "bad_record",
       `应拒绝 ${JSON.stringify(rec)}`,
     );
   }
-  assert.equal(listRecords(root, "position").length, 0, "被拒的记录一条都不许落盘");
+  assert.equal((await listRecords(root, "position")).length, 0, "被拒的记录一条都不许落盘");
 });
 
-test("更新不存在的 id 要报错,不能悄悄变成新增", () => {
+test("更新不存在的 id 要报错,不能悄悄变成新增", async () => {
   const root = tmpRoot();
-  assert.throws(
+  await assert.rejects(
     () => upsertRecord(root, "position", { id: "position-nope", symbol: "300308", shares: 1, cost: 1 }),
     (e: unknown) => e instanceof LedgerError && e.code === "not_found",
   );
-  assert.equal(listRecords(root, "position").length, 0);
+  assert.equal((await listRecords(root, "position")).length, 0);
 });
 
-test("文件损坏时报错并保留原文件 —— 不许'尽力解析'后丢掉一半记录", () => {
+test("文件损坏时报错并保留原文件 —— 不许'尽力解析'后丢掉一半记录", async () => {
   const root = tmpRoot();
   const f = path.join(root, "ledger", "position.json");
   fs.mkdirSync(path.dirname(f), { recursive: true });
   fs.writeFileSync(f, JSON.stringify({ schema_version: 1, records: { not: "an array" } }));
-  assert.throws(
+  await assert.rejects(
     () => listRecords(root, "position"),
     (e: unknown) => e instanceof LedgerError && e.code === "corrupt",
   );
@@ -319,25 +319,25 @@ test("锁:活着的持有者不许被抢,超时要报 locked 而不是覆盖写"
   }
 });
 
-test("listAll 覆盖全部声明的种类(少一种 = 界面上整块静默消失)", () => {
+test("listAll 覆盖全部声明的种类(少一种 = 界面上整块静默消失)", async () => {
   const root = tmpRoot();
   const k = anyKind();
-  upsertRecord(root, k, buildMinimal(k));
-  const all = listAll(root);
+  await upsertRecord(root, k, buildMinimal(k));
+  const all = await listAll(root);
   assert.deepEqual(Object.keys(all).sort(), Object.keys(kinds()).sort());
   assert.equal(all[k]!.length, 1);
 });
 
-test("每种声明的种类都真的能存进去(靠 required 造记录,加字段时不会假绿)", () => {
+test("每种声明的种类都真的能存进去(靠 required 造记录,加字段时不会假绿)", async () => {
   const root = tmpRoot();
   for (const k of Object.keys(kinds())) {
-    const r = upsertRecord(root, k, buildMinimal(k));
+    const r = await upsertRecord(root, k, buildMinimal(k));
     assert.equal(r.kind, k);
-    assert.equal(listRecords(root, k).length, 1, `${k} 应落盘 1 条`);
+    assert.equal((await listRecords(root, k)).length, 1, `${k} 应落盘 1 条`);
   }
 });
 
-test("损坏记录要逐条查出来 —— 只看'records 是数组'会让坏数据一路走到界面", () => {
+test("损坏记录要逐条查出来 —— 只看'records 是数组'会让坏数据一路走到界面", async () => {
   const root = tmpRoot();
   const f = path.join(root, "ledger", "position.json");
   fs.mkdirSync(path.dirname(f), { recursive: true });
@@ -351,7 +351,7 @@ test("损坏记录要逐条查出来 —— 只看'records 是数组'会让坏�
   ];
   for (const [why, records] of cases) {
     fs.writeFileSync(f, JSON.stringify({ schema_version: 1, records }));
-    assert.throws(
+    await assert.rejects(
       () => listRecords(root, "position"),
       (e: unknown) => e instanceof LedgerError && e.code === "corrupt",
       `应判损坏:${why}`,
@@ -359,57 +359,57 @@ test("损坏记录要逐条查出来 —— 只看'records 是数组'会让坏�
   }
 });
 
-test("id 用 UUID 且新增前查重(撞 id 会让更新与删除给出不同答案)", () => {
+test("id 用 UUID 且新增前查重(撞 id 会让更新与删除给出不同答案)", async () => {
   const root = tmpRoot();
   const ids = new Set<string>();
-  for (let i = 0; i < 30; i++) ids.add(upsertRecord(root, "position", { symbol: "300308", shares: 1, cost: 1 }).id);
+  for (let i = 0; i < 30; i++) ids.add((await upsertRecord(root, "position", { symbol: "300308", shares: 1, cost: 1 })).id);
   assert.equal(ids.size, 30, "30 次新增要有 30 个不同 id");
   for (const id of ids) assert.match(id, /^position-[0-9a-f-]{36}$/, `id 应是 种类-UUID:${id}`);
 });
 
-test("🔴 库里的记录也要按契约复核 —— 数据库能被库外工具改,写入路径的校验绕得过去", () => {
+test("🔴 库里的记录也要按契约复核 —— 数据库能被库外工具改,写入路径的校验绕得过去", async () => {
   const root = tmpRoot();
-  const ok = upsertRecord(root, "position", { symbol: "300308", shares: 100, cost: 8.46 });
-  const bad = upsertRecord(root, "position", { symbol: "300309", shares: 1, cost: 1 });
+  const ok = await upsertRecord(root, "position", { symbol: "300308", shares: 100, cost: 8.46 });
+  const bad = await upsertRecord(root, "position", { symbol: "300309", shares: 1, cost: 1 });
   // 绕过软件把一条改成**违反契约**的记录(类型错 + 多一个字段)
   tamper(root, "position", bad.id, (r) => ({ ...r, symbol: "not-a-symbol", shares: "很多", cost: -100, unexpected: true }));
 
-  const r = listRecordsChecked(root, "position");
+  const r = await listRecordsChecked(root, "position");
   // 不删不改:两条都还在(丢掉用户手写的数据比报告问题更糟)
   assert.equal(r.records.length, 2);
   assert.equal(r.issues.length, 1, "只有那条坏的被报出来");
   assert.equal(r.issues[0]!.id, bad.id);
   assert.ok(/symbol|shares|cost|unexpected/.test(r.issues[0]!.why), `问题描述要点到字段:${r.issues[0]!.why}`);
   assert.ok(r.records.some((x) => x.id === ok.id));
-  assert.deepEqual(listAllIssues(root).position?.map((i) => i.id), [bad.id]);
+  assert.deepEqual((await listAllIssues(root)).position?.map((i) => i.id), [bad.id]);
 });
 
-test("🔴 日期必须是真实存在的日历日 —— 只查外形会让 2026-02-31 进到期清单", () => {
+test("🔴 日期必须是真实存在的日历日 —— 只查外形会让 2026-02-31 进到期清单", async () => {
   const root = tmpRoot();
   for (const bad of ["2026-99-99", "2026-02-31", "2026-13-01", "2026-00-10", "2026-8-1"]) {
-    assert.throws(
+    await assert.rejects(
       () => upsertRecord(root, "action", { title: "复核", due: bad }),
       (e: unknown) => e instanceof LedgerError && e.code === "bad_record",
       `应拒绝 ${bad}`,
     );
   }
   // 合法的照过:闰年 2 月 29 要能存(不是把日期一律收紧)
-  assert.equal(upsertRecord(root, "action", { title: "复核", due: "2028-02-29" }).due, "2028-02-29");
-  assert.equal(upsertRecord(root, "action", { title: "没有日期" }).title, "没有日期");
-  assert.equal(upsertRecord(root, "action", { title: "留空", due: "" }).due, "");
+  assert.equal((await upsertRecord(root, "action", { title: "复核", due: "2028-02-29" })).due, "2028-02-29");
+  assert.equal((await upsertRecord(root, "action", { title: "没有日期" })).title, "没有日期");
+  assert.equal((await upsertRecord(root, "action", { title: "留空", due: "" })).due, "");
 });
 
-test("写入中途出错整段回滚:库里一行不写,不返回假的成功", () => {
+test("写入中途出错整段回滚:库里一行不写,不返回假的成功", async () => {
   const root = tmpRoot();
-  const first = upsertRecord(root, "thesis", { title: "第一条" });
+  const first = await upsertRecord(root, "thesis", { title: "第一条" });
   const before = rawRows(root, "thesis");
   // 整组替换的回调在事务里执行:回调抛错 = 整段回滚
-  assert.throws(() => replaceRecords(root, "thesis", () => true, () => { throw new Error("中途出错"); }), /中途出错/);
+  await assert.rejects(() => replaceRecords(root, "thesis", () => true, () => { throw new Error("中途出错"); }), /中途出错/);
   assert.equal(rawRows(root, "thesis"), before);
   // 库里信封被改坏 ⇒ 读写都报损坏,不带着坏数据继续写
   tamper(root, "thesis", first.id, (r) => ({ ...r, kind: "note" }));
-  assert.throws(() => upsertRecord(root, "thesis", { title: "第二条" }), (e: unknown) => e instanceof LedgerError && e.code === "corrupt");
-  assert.throws(() => listRecords(root, "thesis"), (e: unknown) => e instanceof LedgerError && e.code === "corrupt");
+  await assert.rejects(() => upsertRecord(root, "thesis", { title: "第二条" }), (e: unknown) => e instanceof LedgerError && e.code === "corrupt");
+  await assert.rejects(() => listRecords(root, "thesis"), (e: unknown) => e instanceof LedgerError && e.code === "corrupt");
 });
 
 test("🔴 注册期拒绝 Core 不认识的 format —— 未知 format 会被 ajv 静默忽略,等于那条字段没校验", () => {
@@ -426,54 +426,54 @@ test("🔴 注册期拒绝 Core 不认识的 format —— 未知 format 会被 
   assert.ok(JSON.stringify(kinds()).includes('"format":"date"'), "前提:垂类确实在用 format(不用了就该删这条测试)");
 });
 
-test("🔴 台账文件损坏 ≠ 文件不存在 —— 当成不存在会让下一次新增把原文件覆盖掉", () => {
+test("🔴 台账文件损坏 ≠ 文件不存在 —— 当成不存在会让下一次新增把原文件覆盖掉", async () => {
   const root = tmpRoot();
-  upsertRecord(root, "thesis", { title: "本来就有的一条" });
+  await upsertRecord(root, "thesis", { title: "本来就有的一条" });
   const file = path.join(root, "ledger", "thesis.json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, "{ 这不是 JSON");
 
   // 读:必须报"损坏",不能报成"空台账"(那是伪装成"你本来就没记过东西")
-  assert.throws(() => listRecords(root, "thesis"), (e: unknown) => e instanceof LedgerError && e.code === "corrupt");
+  await assert.rejects(() => listRecords(root, "thesis"), (e: unknown) => e instanceof LedgerError && e.code === "corrupt");
   // 写:同样要拒,绝不能把只含新记录的文件盖上去
-  assert.throws(
+  await assert.rejects(
     () => upsertRecord(root, "thesis", { title: "新的一条" }),
     (e: unknown) => e instanceof LedgerError && e.code === "corrupt",
   );
   assert.equal(fs.readFileSync(file, "utf8"), "{ 这不是 JSON", "原文件必须原样留着,等人工处理");
 });
 
-test("🔴 持仓成本允许为负 —— 分红 / 送转吃够了之后是真实存在的状态", () => {
+test("🔴 持仓成本允许为负 —— 分红 / 送转吃够了之后是真实存在的状态", async () => {
   const root = tmpRoot();
   // 上游 Vibe-Research issue #3：用户拿这个来报的。卡 minimum:0 的后果是这类持仓录不进来，
   // 而盈亏本来就按 (现价 − 成本) × 股数 算，成本为负照样算得对。
-  const r = upsertRecord(root, "position", { symbol: "600519", name: "负成本", shares: 100, cost: -1.5 });
+  const r = await upsertRecord(root, "position", { symbol: "600519", name: "负成本", shares: 100, cost: -1.5 });
   assert.equal(r.cost, -1.5);
   // 股数仍不许为负(做空是另一回事,没有证据说要支持,不顺手放开)
-  assert.throws(() => upsertRecord(root, "position", { symbol: "600519", shares: -1, cost: 10 }), /shares/);
+  await assert.rejects(() => upsertRecord(root, "position", { symbol: "600519", shares: -1, cost: 10 }), /shares/);
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test("自选与持仓同时接受 A 股 / 港股 / 美股的规范代码", () => {
+test("自选与持仓同时接受 A 股 / 港股 / 美股的规范代码", async () => {
   const root = tmpRoot();
   for (const [i, symbol] of ["600519", "00700.HK", "AAPL", "BRK.B", "USB"].entries()) {
-    const pos = upsertRecord(root, "position", { symbol, shares: i + 1, cost: 10 });
-    const watch = upsertRecord(root, "watch", { symbol });
+    const pos = await upsertRecord(root, "position", { symbol, shares: i + 1, cost: 10 });
+    const watch = await upsertRecord(root, "watch", { symbol });
     assert.equal(pos.symbol, symbol);
     assert.equal(watch.symbol, symbol);
   }
   for (const bad of [
     "hk00700", "700.HK", "aapl", "600519.SH", "../AAPL", "AAPL/../../x",
   ]) {
-    assert.throws(() => upsertRecord(root, "watch", { symbol: bad }), /symbol/, `非规范形应拒绝:${bad}`);
+    await assert.rejects(() => upsertRecord(root, "watch", { symbol: bad }), /symbol/, `非规范形应拒绝:${bad}`);
   }
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-test("研究记录能完整保存多阶段回测或辩论报告", () => {
+test("研究记录能完整保存多阶段回测或辩论报告", async () => {
   const root = tmpRoot();
   const body = "完整报告。".repeat(5_000); // 明显超过旧的 2 万字限制
-  const saved = upsertRecord(root, "note", { category: "debate", title: "长报告", body });
+  const saved = await upsertRecord(root, "note", { category: "debate", title: "长报告", body });
   assert.equal(saved.body, body);
   fs.rmSync(root, { recursive: true, force: true });
 });

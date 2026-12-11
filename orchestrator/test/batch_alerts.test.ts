@@ -63,18 +63,18 @@ function repoWithRuns(): string {
   return repo;
 }
 
-test("batch:--provider / --model 覆盖后台默认,批次开始前解析一次、每个子进程拿同一份来源描述;没配来源当场报错;v1 参数报错", () => {
+test("batch:--provider / --model 覆盖后台默认,批次开始前解析一次、每个子进程拿同一份来源描述;没配来源当场报错;v1 参数报错", async () => {
   const repo = repoWithRuns();
   const envs: NodeJS.ProcessEnv[] = [];
   const runner = (_argv: string[], env: NodeJS.ProcessEnv) => { envs.push(env); return { status: 0 }; };
   try {
-    runBatch({ symbols: ["300308", "002463"], batchId: "bt-provider", repoRoot: repo, python: "python3", provider: "cli-codex", runner });
+    await runBatch({ symbols: ["300308", "002463"], batchId: "bt-provider", repoRoot: repo, python: "python3", provider: "cli-codex", runner });
     assert.equal(envs.length, 2);
     for (const env of envs) assert.deepEqual(JSON.parse(String(env.VRA_REQUEST_LLM_META)), { provider: "cli-codex" });
     // 没配后台默认、也没给 --provider:一个都不跑就报错
-    assert.throws(() => runBatch({ symbols: ["300308"], batchId: "bt-none", repoRoot: repo, runner }),
+    await assert.rejects(() => runBatch({ symbols: ["300308"], batchId: "bt-none", repoRoot: repo, runner }),
       (e: unknown) => e instanceof ServiceError && e.code === "ai_source_not_configured");
-    assert.throws(() => runBatch({ symbols: ["300308"], batchId: "bt-model", repoRoot: repo, provider: "cli-codex", model: "gpt-x", runner }),
+    await assert.rejects(() => runBatch({ symbols: ["300308"], batchId: "bt-model", repoRoot: repo, provider: "cli-codex", model: "gpt-x", runner }),
       (e: unknown) => e instanceof ServiceError && e.code === "model_not_supported", "订阅 Agent 的模型不能用 --model 覆盖");
     assert.equal(envs.length, 2, "解析失败时一个子进程都不拉起");
     // 模型 API 模板:--model 跟着来源描述走,key 放进模板声明的变量
@@ -83,7 +83,7 @@ test("batch:--provider / --model 覆盖后台默认,批次开始前解析一次�
       { id: "fixture-api", name: "Fixture", base_url: "https://api.fixture.invalid/v1", env_key: "FIXTURE_BATCH_KEY", default_model: "fixture-default" });
     process.env.FIXTURE_BATCH_KEY = "fixture-batch-key";
     try {
-      runBatch({ symbols: ["300308"], batchId: "bt-api", repoRoot: repo, provider: "fixture-api", model: "fixture-m", runner });
+      await runBatch({ symbols: ["300308"], batchId: "bt-api", repoRoot: repo, provider: "fixture-api", model: "fixture-m", runner });
     } finally { delete process.env.FIXTURE_BATCH_KEY; }
     const api = envs.at(-1)!;
     assert.equal(api.FIXTURE_BATCH_KEY, "fixture-batch-key");
@@ -91,7 +91,7 @@ test("batch:--provider / --model 覆盖后台默认,批次开始前解析一次�
     assert.deepEqual([meta.provider, meta.model], ["fixture-api", "fixture-m"]);
     assert.doesNotMatch(String(api.VRA_REQUEST_LLM_META), /fixture-batch-key/, "来源描述里不带 key");
     // --no-agent 不解析来源
-    runBatch({ symbols: ["300308"], batchId: "bt-dry", repoRoot: repo, noAgent: true, runner });
+    await runBatch({ symbols: ["300308"], batchId: "bt-dry", repoRoot: repo, noAgent: true, runner });
     assert.equal(envs.at(-1)!.VRA_REQUEST_LLM_META, undefined);
   } finally { fs.rmSync(repo, { recursive: true, force: true }); }
   // 命令行入口:v1 参数(含等号写法)报错并指路,不悄悄用后台默认跑
@@ -119,18 +119,18 @@ test("batch:--provider / --model 覆盖后台默认,批次开始前解析一次�
   } finally { fs.rmSync(empty, { recursive: true, force: true }); }
 });
 
-test("batch:汇总只转录各运行产物;runner 注入不真跑;非法代码记错", () => {
+test("batch:汇总只转录各运行产物;runner 注入不真跑;非法代码记错", async () => {
   const repo = repoWithRuns();
   const calls: string[][] = [];
-  const r = runBatch({ symbols: ["300308", "../x"], market: "SZ", endpoints: "core", knowledge: "off", batchId: "bt1", repoRoot: repo, python: "python3", noAgent: true,
+  const r = await runBatch({ symbols: ["300308", "../x"], market: "SZ", endpoints: "core", knowledge: "off", batchId: "bt1", repoRoot: repo, python: "python3", noAgent: true,
     runner: (argv) => { calls.push(argv); const id = argv[argv.indexOf("--run-id") + 1]; fs.mkdirSync(path.join(repo, ".local", "runs", id), { recursive: true }); writeJson(path.join(repo, ".local", "runs", id, "manifest.json"), { status: "complete", evidence_count: 3, calculation_count: 1, evidence_conflicts: [] }); return { status: 0 }; } });
   assert.equal(calls.length, 1);
   assert.ok(calls[0].includes("--endpoints") && calls[0].includes("core") && calls[0].includes("--knowledge") && calls[0].includes("off") && calls[0].includes("--market"));
   assert.equal(r.items.length, 2);
   assert.equal(r.items[0].status, "complete");
   assert.equal(r.items[1].error, "非法代码");
-  assert.throws(() => runBatch({ symbols: ["300308"], market: "XX", repoRoot: repo, runner: () => ({ status: 0 }) }), /非法市场/);
-  assert.throws(() => runBatch({ symbols: ["300308"], endpoints: "all" as never, repoRoot: repo, runner: () => ({ status: 0 }) }), /endpoints/);
+  await assert.rejects(() => runBatch({ symbols: ["300308"], market: "XX", repoRoot: repo, runner: () => ({ status: 0 }) }), /非法市场/);
+  await assert.rejects(() => runBatch({ symbols: ["300308"], endpoints: "all" as never, repoRoot: repo, runner: () => ({ status: 0 }) }), /endpoints/);
   const md = fs.readFileSync(path.join(r.dir, "summary.md"), "utf8");
   assert.ok(md.includes("bt1-300308") && md.includes("非法代码") && !md.includes("建仓"));
   const it = collectRun(path.join(repo, ".local", "runs", "a2"), "300308", "a2", 0, 1000);
@@ -219,7 +219,7 @@ test("alerts:按事实键对齐两次运行;只列两值;默认取同标的最�
   assert.deepEqual(same.map((d) => [d.kind, d.base?.id]), [["changed", "ev-1"]]);
 });
 
-test("🔴 同一 batch-id 重跑被拒(退出码 3)时,目录里旧的 complete 清单和报告不算本次结果,批次退出码非 0(审计 A12)", () => {
+test("🔴 同一 batch-id 重跑被拒(退出码 3)时,目录里旧的 complete 清单和报告不算本次结果,批次退出码非 0(审计 A12)", async () => {
   const repo = repoWithRuns();
   const old = (id: string) => {
     const d = path.join(repo, ".local", "runs", id);
@@ -231,7 +231,7 @@ test("🔴 同一 batch-id 重跑被拒(退出码 3)时,目录里旧的 complete
   };
   old("bt-re-300308"); old("bt-re-002463");
   // 300308:子进程直接拒绝(不写清单);002463:子进程中途被杀(status null)
-  const r = runBatch({ symbols: ["300308", "002463"], batchId: "bt-re", repoRoot: repo, noAgent: true,
+  const r = await runBatch({ symbols: ["300308", "002463"], batchId: "bt-re", repoRoot: repo, noAgent: true,
     runner: (argv) => ({ status: argv.includes("300308") ? 3 : null }) });
   for (const it of r.items) {
     assert.equal(it.status, "failed", it.symbol);
@@ -243,7 +243,7 @@ test("🔴 同一 batch-id 重跑被拒(退出码 3)时,目录里旧的 complete
   assert.ok(!fs.readFileSync(path.join(r.dir, "summary.md"), "utf8").includes("旧报告"));
 
   // 本次写了清单但子进程异常退出(退出码 1):不算完成
-  const r2 = runBatch({ symbols: ["300308"], batchId: "bt-crash", repoRoot: repo, noAgent: true,
+  const r2 = await runBatch({ symbols: ["300308"], batchId: "bt-crash", repoRoot: repo, noAgent: true,
     runner: (argv) => { const id = argv[argv.indexOf("--run-id") + 1]; const d = path.join(repo, ".local", "runs", id); fs.mkdirSync(d, { recursive: true });
       writeJson(path.join(d, "manifest.json"), { status: "complete", evidence_count: 3, calculation_count: 1, evidence_conflicts: [] }); return { status: 1 }; } });
   assert.equal(r2.items[0].status, "failed");
@@ -251,7 +251,7 @@ test("🔴 同一 batch-id 重跑被拒(退出码 3)时,目录里旧的 complete
   assert.equal(batchExitCode(r2.items), 2);
 
   // 本次真跑失败(写了 failed 清单、退出码 3):照常转录本次产物
-  const r3 = runBatch({ symbols: ["300308"], batchId: "bt-fail", repoRoot: repo, noAgent: true,
+  const r3 = await runBatch({ symbols: ["300308"], batchId: "bt-fail", repoRoot: repo, noAgent: true,
     runner: (argv) => { const id = argv[argv.indexOf("--run-id") + 1]; const d = path.join(repo, ".local", "runs", id); fs.mkdirSync(d, { recursive: true });
       writeJson(path.join(d, "manifest.json"), { status: "failed", evidence_count: 2, calculation_count: 0, evidence_conflicts: [] }); return { status: 3 }; } });
   assert.equal(r3.items[0].status, "failed");

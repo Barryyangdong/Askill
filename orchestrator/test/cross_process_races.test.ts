@@ -59,7 +59,7 @@ test("条件核验:另一个进程正在评估这一轮时跳过,不取数、不
   const ctx = tmpCtx();
   let holder: ChildProcess | null = null;
   try {
-    ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "000001", statement: "放量突破", type: "decision_point", status: "pending", rule: { metric: "price", operator: "gte", value: 10 } } });
+    await ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "000001", statement: "放量突破", type: "decision_point", status: "pending", rule: { metric: "price", operator: "gte", value: 10 } } });
     holder = await hold(path.join(ctx.dataRoot, "observation-eval.owner"));
     await evaluateObservations(ctx, signal);   // 拿不到锁:直接返回(真取数会因为 python 不存在而报错)
     assert.equal(fs.existsSync(path.join(ctx.dataRoot, "observation-checks.json")), false);

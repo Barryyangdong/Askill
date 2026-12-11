@@ -138,23 +138,23 @@ test("tool catalog opens web, data, compute and task tools without accepting pro
   assert.equal(start.schema.safeParse({ symbol: "300308", llm: { provider: "other" } }).success, false);
 });
 
-test("research requires a one-use UI confirmation and remains bound to the selected model and data root", () => {
+test("research requires a one-use UI confirmation and remains bound to the selected model and data root", async () => {
   const ctx = serviceContext({ repoRoot: repo });
   const llm = { provider: "cli-claude" };
   const proposals: ResearchProposal[] = [];
   const tool = assistantTools(ctx, llm, proposals).find((t) => t.name === "start_research")!;
-  const draft = tool.run(tool.schema.parse({ symbol: "300308" }) as never, new AbortController().signal) as { started: boolean };
+  const draft = await tool.run(tool.schema.parse({ symbol: "300308" }) as never, new AbortController().signal) as { started: boolean };
   assert.equal(draft.started, false);
   assert.equal(proposals.length, 1);
   const proposal = proposals[0];
   let calls = 0;
-  const start = ((_ctx, request) => { calls++; assert.deepEqual(request.llm, llm); assert.equal(request.overwrite, undefined); return { run_id: "confirmed" }; }) as typeof startResearch;
-  assert.throws(() => confirmChatResearch({ ...ctx, dataRoot: ctx.dataRoot + "-other" }, { id: proposal.id, llm }, start));
-  assert.throws(() => confirmChatResearch(ctx, { id: proposal.id, llm: { provider: "cli-codex" } }, start));
-  assert.throws(() => confirmChatResearch(ctx, { id: proposal.id, llm, executionMode: "direct" }, start));
+  const start = (async (_ctx, request) => { calls++; assert.deepEqual(request.llm, llm); assert.equal(request.overwrite, undefined); return { run_id: "confirmed" }; }) as typeof startResearch;
+  await assert.rejects(() => confirmChatResearch({ ...ctx, dataRoot: ctx.dataRoot + "-other" }, { id: proposal.id, llm }, start));
+  await assert.rejects(() => confirmChatResearch(ctx, { id: proposal.id, llm: { provider: "cli-codex" } }, start));
+  await assert.rejects(() => confirmChatResearch(ctx, { id: proposal.id, llm, executionMode: "direct" }, start));
   assert.equal(calls, 0);
-  assert.equal(confirmChatResearch(ctx, { id: proposal.id, llm, executionMode: "agent" }, start).run_id, "confirmed");
+  assert.equal((await confirmChatResearch(ctx, { id: proposal.id, llm, executionMode: "agent" }, start)).run_id, "confirmed");
   assert.equal(calls, 1);
-  assert.throws(() => confirmChatResearch(ctx, { id: proposal.id, llm }, start));
+  await assert.rejects(() => confirmChatResearch(ctx, { id: proposal.id, llm }, start));
   assert.equal(calls, 1);
 });

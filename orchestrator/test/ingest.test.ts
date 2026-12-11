@@ -105,7 +105,7 @@ for (const agent of ["claude", "codex", "codebuddy"] as const) {
       },
     }, { kind: "position", files: [{ name: "a.csv", content_base64: b64("代码,数量\n300308,100") }] });
     assert.equal(out.drafts[0]!.source_file, "a.csv");
-    assert.deepEqual(listRecords(root, "position"), []);
+    assert.deepEqual((await listRecords(root, "position")), []);
   });
 }
 
@@ -139,7 +139,7 @@ test("WorkBuddy 图片走原生附件，混合文本仍须读完白名单工具"
       },
     }, { kind: "position", files: [{ name: "表格.png", content_base64: PNG }, ...(mixed ? [{ name: "notes.txt", content_base64: b64("说明") }] : [])] });
     assert.equal(out.drafts[0]?.source_file, "表格.png");
-    assert.deepEqual(listRecords(root, "position"), []);
+    assert.deepEqual((await listRecords(root, "position")), []);
   }
 });
 
@@ -374,7 +374,7 @@ test("🔴 只产草稿,绝不写台账 —— 转写认错一个数字,落库�
     { kind: "position", files: [{ name: "a.csv", content_base64: b64("x") }] },
   );
   assert.equal(r.drafts.length, 1);
-  assert.equal(listRecords(root, "position").length, 0, "台账必须一条都没多");
+  assert.equal((await listRecords(root, "position")).length, 0, "台账必须一条都没多");
   // 草稿不带信封字段:id/kind/created_at 只有真正落库时才由 Core 给
   for (const k of ["id", "kind", "created_at", "updated_at"]) {
     assert.ok(!(k in r.drafts[0]!.fields), `草稿不该自带 ${k}`);
@@ -707,9 +707,9 @@ test("🔴 必填字段没读到的草稿要**标出来**,而不是让人点一�
   assert.deepEqual(r.drafts[1]!.missing_required, [], "好的那条不受连累");
   // 口径要对得上落库:标了缺必填的,落库确实会被拒
   await assert.rejects(
-    async () => { upsertRecord(root, "position", r.drafts[0]!.fields); },
+    async () => { await upsertRecord(root, "position", r.drafts[0]!.fields); },
     (e: unknown) => e instanceof Error && /symbol/.test(e.message),
     "标出来的那条,落库路径也确实拒",
   );
-  assert.ok(upsertRecord(root, "position", r.drafts[1]!.fields).id, "没标的那条要能真存进去");
+  assert.ok((await upsertRecord(root, "position", r.drafts[1]!.fields)).id, "没标的那条要能真存进去");
 });

@@ -10,7 +10,7 @@ import { beginChatProgress, readChatProgress } from "../chat_progress.ts";
 import { isRemoteRequest } from "../request_origin.ts";
 import {
   IMPORT_MAX_TOTAL_BYTES, ServiceError, chatSend, confirmChatResearch, debateAdvance, debateRunStream, debateStart, fetchEndpoint,
-  guidedToolTurn, ingestFiles, ledgerKinds, ledgerList, ledgerUpsert, listEndpoints, listTools, llmProbe, pageQuery, redact,
+  guidedToolTurn, ingestFiles, ledgerKinds, ledgerReplace, listEndpoints, listTools, llmProbe, pageQuery, redact,
   runToolRequest, translateHeadlines,
 } from "../service.ts";
 import { SECURITY_HEADERS } from "../http/respond.ts";
@@ -53,12 +53,13 @@ export function toolRoutes(app: Hono<ApiEnv>, { ctx, jobs }: RouteDeps): void {
     if (!GuidedJobMessage.safeParse(b.message).success) return reply(c, 400, { error: "消息内容无效" });
     const id: string = startGuidedJob(jobs, name, String(b.session ?? ""), String(b.turn ?? ""), spec.label,
       (signal, phase, output) => guidedToolTurn(ctx, name, b, signal, phase, output),
-      (reply, marker) => {
+      async (reply, marker) => {
         const p = spec.archive!;
         const tag = `<!-- task:${marker} -->`;
-        if ((ledgerList(ctx, p.kind)[p.kind] ?? []).some(r => String(r.body ?? "").includes(tag))) return;
         const body = [`# ${reply.title}`, "", `## ${p.sections[0]}`, reply.question, "", `## ${p.sections[1]}`, reply.hypothesis, "", `## ${p.sections[2]}`, ...(reply.logic ?? []).map(v => `- ${v}`), "", `## ${p.sections[3]}`, reply.report, "", `[查看完整工具结果与图表](/tasks?job=${id})`, "", tag].join("\n");
-        ledgerUpsert(ctx, { kind: p.kind, record: { category: p.category, title: reply.title, body, ...(p.sourcePage && ledgerKinds(ctx)[p.kind]?.properties.workspace_source ? { workspace_source: { page: p.sourcePage, job: id } } : {}) } });
+        const record = { category: p.category, title: reply.title, body, ...(p.sourcePage && ledgerKinds(ctx)[p.kind]?.properties.workspace_source ? { workspace_source: { page: p.sourcePage, job: id } } : {}) };
+        // 查重和写入在同一个事务里:已归档过(正文带这个标记)就不再写
+        await ledgerReplace(ctx, { kind: p.kind, match: r => String(r.body ?? "").includes(tag), records: (cur) => (cur.length ? cur : [record]) });
       });
     return reply(c, 202, { id });
   });
@@ -110,7 +111,7 @@ export function taskRoutes(app: Hono<ApiEnv>, { ctx, workBuddyHandoffs }: RouteD
   on(app, "POST", "/tasks/resume", abortable(), jsonBody(), async (c) =>
     reply(c, 200, await resumeUnifiedTask(ctx, c.var.body, c.var.signal, { deepTargetResolver: deepTargetResolverFor(ctx.dataRoot) })));
   // Normal Agent chat uses product tools; direct mode and internal probes stay separate.
-  on(app, "POST", "/chat/confirm-research", jsonBody(), (c) => reply(c, 200, confirmChatResearch(ctx, c.var.body)));
+  on(app, "POST", "/chat/confirm-research", jsonBody(), async (c) => reply(c, 200, await confirmChatResearch(ctx, c.var.body)));
   on(app, "GET", { path: "/chat/progress/*", raw: /^\/chat\/progress\// }, (c) =>
     reply(c, 200, readChatProgress(ctx.dataRoot, c.env.url.pathname.slice("/chat/progress/".length))));
   // body 里可带 `llm`(界面上选的模型 + 用户自己的 key)。

@@ -30,9 +30,9 @@ test("研究子进程:带空格的路径照样拉得起;v1 的 engine 字段明�
       fs.mkdirSync(path.join(repoRoot, "orchestrator/src"), { recursive: true });
       fs.writeFileSync(path.join(repoRoot, "orchestrator/src/run.ts"), "console.log(JSON.stringify(process.argv.slice(2)))");
       const ctx: ServiceContext = { repoRoot, dataRoot: path.join(repoRoot, "data"), python: "python3", node: process.execPath };
-      assert.throws(() => startResearch(ctx, { symbol: "300308", market: "SZ", engine: "codex" }), /engine 参数已在 v2\.0 移除/);
+      await assert.rejects(() => startResearch(ctx, { symbol: "300308", market: "SZ", engine: "codex" }), /engine 参数已在 v2\.0 移除/);
       // 干跑不调大脑,也就不要求先配好 AI 来源
-      const result = startResearch(ctx, { symbol: "300308", market: "SZ", run_id: "launch-check", no_agent: true });
+      const result = await startResearch(ctx, { symbol: "300308", market: "SZ", run_id: "launch-check", no_agent: true });
       const log = path.join(ctx.dataRoot, result.log);
       let output = "";
       for (let i = 0; i < 100; i++) {

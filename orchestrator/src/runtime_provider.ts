@@ -105,9 +105,9 @@ export function remotePageBaseUrlError(value: string): string | null {
 export const RUNTIME_KEY_VAR = "VRA_RUNTIME_API_KEY";
 
 /** 把界面给的一份配置解析成大脑 + 环境。 */
-export function resolveRuntimeProvider(
+export async function resolveRuntimeProvider(
   repoRoot: string, dataRoot: string, llm: LlmOverride, baseEnv: NodeJS.ProcessEnv = process.env,
-): ResolvedRuntimeProvider {
+): Promise<ResolvedRuntimeProvider> {
   const id = String(llm.provider ?? "").trim();
   if (!id) throw new RuntimeProviderError("bad_provider", "没有指定 AI 来源");
   // 停用的 id(v1 的 openai = 产品内置 Codex 的订阅登录)直接报错指路,不按同名模板解析成按量 API
@@ -201,10 +201,10 @@ function customEndpoint(name: string, base: string, key: string, model: string, 
  * 🔴 后台默认**没配就报错**:v1 有一个"产品自带引擎 + 产品专用登录"的隐式默认,v2 已经没有了;
  *    这里再编一个默认出来,就是在用户不知情时替他选了大脑。
  */
-export function resolveSelectedRuntime(
+export async function resolveSelectedRuntime(
   repoRoot: string, dataRoot: string, llm?: LlmOverride, baseEnv: NodeJS.ProcessEnv = process.env,
   opts: DefaultSourceOptions = {},
-): ResolvedRuntimeProvider {
+): Promise<ResolvedRuntimeProvider> {
   return resolveRuntimeProvider(repoRoot, dataRoot, llm ?? defaultLlm(repoRoot, dataRoot, baseEnv, opts), baseEnv);
 }
 
@@ -287,10 +287,10 @@ export function parseRequestLlmMeta(raw: string, env: NodeJS.ProcessEnv): LlmOve
 }
 
 /** 两段式任务和多轮辩论用的真实 AI 来源绑定；只暴露摘要，不保留 key。 */
-export function runtimeSourceFingerprint(
+export async function runtimeSourceFingerprint(
   repoRoot: string, dataRoot: string, llm?: LlmOverride, baseEnv: NodeJS.ProcessEnv = process.env,
-): string {
-  const selected = resolveSelectedRuntime(repoRoot, dataRoot, llm, baseEnv);
+): Promise<string> {
+  const selected = await resolveSelectedRuntime(repoRoot, dataRoot, llm, baseEnv);
   const source = selected.runtime === "local-agent"
     ? { runtime: selected.runtime, agent: selected.agent }
     : { runtime: selected.runtime, provider: selected.api.name, baseURL: selected.api.baseURL, model: selected.api.model, apiKey: selected.api.apiKey };
@@ -301,18 +301,18 @@ export function runtimeSourceFingerprint(
  * 落盘的 AI 产物里记「这次是哪个大脑写的」:本机订阅 Agent 记 `cli-<agent>`(实际模型由已登录的 CLI 决定,产品拿不到),
  * 模型 API 记 `<模板 id>/<模型>`。不含端点地址和 key。
  */
-export function runtimeBrainLabel(
+export async function runtimeBrainLabel(
   repoRoot: string, dataRoot: string, llm?: LlmOverride, baseEnv: NodeJS.ProcessEnv = process.env,
-): string {
-  const selected = resolveSelectedRuntime(repoRoot, dataRoot, llm, baseEnv);
+): Promise<string> {
+  const selected = await resolveSelectedRuntime(repoRoot, dataRoot, llm, baseEnv);
   return (selected.runtime === "local-agent" ? `cli-${selected.agent}` : `${selected.api.name}/${selected.api.model}`).slice(0, 160);
 }
 
 /** 只要模型 API(页面直连对话);本机订阅 Agent 不走这条 */
-export function resolveDirectProvider(
+export async function resolveDirectProvider(
   repoRoot: string, dataRoot: string, llm: LlmOverride, baseEnv: NodeJS.ProcessEnv = process.env,
-): ResolvedApiProvider {
-  const resolved = resolveRuntimeProvider(repoRoot, dataRoot, llm, baseEnv);
+): Promise<ResolvedApiProvider> {
+  const resolved = await resolveRuntimeProvider(repoRoot, dataRoot, llm, baseEnv);
   if (resolved.runtime !== "api") throw new RuntimeProviderError("direct_provider_unsupported", "本机订阅 Agent 不走 API 直连");
   return resolved.api;
 }

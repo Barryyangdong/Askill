@@ -164,7 +164,7 @@ test("模式卡写入:建卡当天是第一版;内容改了开新版本、次日
   await assert.rejects(save({ name: "a", playbook: "打板", setup: "x".repeat(801) }), bad(/什么情况下做」最多 800 字\(现在 801 字\)/));
   await assert.rejects(save({ name: "a", playbook: "打板", exit: 3 }), bad(/怎么出」要是文字/));
   await assert.rejects(save({ name: "a", playbook: "打板", card_id: "nope" }), bad(/没找到这条打法/));
-  assert.equal((ledgerList(ctx, "mode_card").mode_card ?? []).length, 1, "拒收的一条都没写");
+  assert.equal(((await ledgerList(ctx, "mode_card")).mode_card ?? []).length, 1, "拒收的一条都没写");
 
   // 视图:卡片带业绩分段(没有交易也能看)
   const v = await view(ctx);
@@ -179,7 +179,7 @@ test("模式卡写入:建卡当天是第一版;内容改了开新版本、次日
   await assert.rejects(save({ name: "a", playbook: "打板", card_id: "broken" }), bad(/不合台账规则/));
 
   // 旧数据导入的卡:改了以后还记得从哪来
-  const old = ledgerUpsert(ctx, { kind: "mode_card", record: { name: "旧卡", playbook: "打板", migrated_from: "va:abc", versions: [{ version: 1, since: "2026-09-01", playbook: "打板", changes: "初版" }] } });
+  const old = await ledgerUpsert(ctx, { kind: "mode_card", record: { name: "旧卡", playbook: "打板", migrated_from: "va:abc", versions: [{ version: 1, since: "2026-09-01", playbook: "打板", changes: "初版" }] } });
   const mig = (await save({ card_id: old.id, name: "旧卡", playbook: "打板", setup: "新写的" })).result as { card: LedgerRecord; new_version: boolean };
   assert.deepEqual([mig.new_version, mig.card.migrated_from, (mig.card.versions as ModeVersion[]).map((v) => [v.version, v.since])], [true, "va:abc", [[1, "2026-09-01"], [2, "2026-10-10"]]]);
 
@@ -322,7 +322,7 @@ test("最大浮盈浮亏视图:逐笔取不复权日 K(区间 = 买入到卖出)
       },
       fail: ["600036"],
     });
-    ledgerInsertMany(ctx, { kind: "trade", records: [
+    await ledgerInsertMany(ctx, { kind: "trade", records: [
       fill("600519", "buy", "2026-09-14", 1000, 10), fill("600519", "sell", "2026-09-17", 1000, 11),
       fill("000001", "buy", "2026-09-18", 100, 10), fill("000001", "sell", "2026-09-18", 100, 9.8),
       fill("600000", "buy", "2026-09-18", 100, 10),
@@ -373,7 +373,7 @@ test("最大浮盈浮亏视图:卖出当天收盘前取的行情不定稿,收盘
   const ctx = fakeCtx();
   try {
     ctx.setCfg({ hl: { "600519": [["2099-01-05", 10.5, 9.8], ["2099-01-06", 11, 10]] } });
-    ledgerInsertMany(ctx, { kind: "trade", records: [fill("600519", "buy", "2099-01-05", 1000, 10), fill("600519", "sell", "2099-01-06", 1000, 10.5)] });
+    await ledgerInsertMany(ctx, { kind: "trade", records: [fill("600519", "buy", "2099-01-05", 1000, 10), fill("600519", "sell", "2099-01-06", 1000, 10.5)] });
     const kl = () => ctx.calls().filter((c) => c.ep === "tx_kline").length;
     const before = await journalExcursion(ctx, {}, sig, new Date("2099-01-06T03:00:00Z"));
     assert.ok(before.available);
@@ -449,13 +449,13 @@ test("归因视图:默认用最近一个交易日的条件对账;按入场日把
     ];
     fs.writeFileSync(path.join(ctx.dataRoot, "ledger", "verification.json"), JSON.stringify({ schema_version: 1, kind: "verification",
       records: items.map((r, i) => ({ id: `v${i}`, kind: "verification", created_at: r.updated_at, ...r })) }));
-    const ids = ledgerInsertMany(ctx, { kind: "trade", records: [
+    const ids = (await ledgerInsertMany(ctx, { kind: "trade", records: [
       fill("600519", "buy", "2026-09-30", 1000, 10), fill("600519", "sell", "2026-10-08", 1000, 10.5),
       fill("000001", "buy", "2026-10-09", 1000, 10), fill("000001", "sell", "2026-10-09", 1000, 9.8),
       fill("600036", "buy", "2026-10-09", 100, 20), fill("600036", "sell", "2026-10-09", 100, 21),
       fill("600000", "buy", "2026-09-22", 100, 10), fill("600000", "sell", "2026-09-23", 100, 11),
       fill("601318", "buy", "2026-10-08", 100, 50),
-    ] }).map((x) => x.id);
+    ] })).map((x) => x.id);
     await journalAct(ctx, { action: "tag", trade_id: ids[4], as_planned: false }, sig, NOW);
 
     const now = new Date("2026-10-10T08:00:00Z"); // 周六

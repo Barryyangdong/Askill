@@ -205,12 +205,12 @@ export function researchEnv(env: NodeJS.ProcessEnv = process.env): Record<string
  *  - 模型 API:key 放进模板声明的变量(自填端点用 VRA_RUNTIME_API_KEY),来源描述本身不含 key。
  * 解析失败(没配来源 / 缺 key / 认不出的来源)当场报错,不拉起一个注定失败、还要等宽限期才收口的子进程。
  */
-export function researchRuntimeEnv(ctx: Pick<ServiceContext, "repoRoot" | "dataRoot">, llm: LlmOverride | undefined,
-  baseEnv: NodeJS.ProcessEnv = process.env, defaults: DefaultSourceOptions = {}): Record<string, string> {
+export async function researchRuntimeEnv(ctx: Pick<ServiceContext, "repoRoot" | "dataRoot">, llm: LlmOverride | undefined,
+  baseEnv: NodeJS.ProcessEnv = process.env, defaults: DefaultSourceOptions = {}): Promise<Record<string, string>> {
   try {
     // defaults = 命令行对后台默认的临时覆盖(批量运行的 --provider / --model);页面请求自带 llm,用不到它
     const selected = llm ?? defaultLlm(ctx.repoRoot, ctx.dataRoot, baseEnv, defaults);
-    const runtime = resolveRuntimeProvider(ctx.repoRoot, ctx.dataRoot, selected, baseEnv);
+    const runtime = await resolveRuntimeProvider(ctx.repoRoot, ctx.dataRoot, selected, baseEnv);
     const out: Record<string, string> = {};
     if (runtime.runtime === "local-agent") {
       for (const [k, v] of Object.entries(localSubscriptionEnv(baseEnv, runtime.agent))) if (v !== undefined) out[k] = v;
@@ -627,7 +627,7 @@ export interface ResearchTaskContext {
   runtimeLlm?: LlmOverride;
 }
 
-export function startResearch(ctx: ServiceContext, req: { symbol: string; company_name?: string; market?: string; stages?: string[]; endpoints?: "full" | "core"; knowledge?: "on" | "off"; run_id?: string; overwrite?: boolean; no_agent?: boolean; engine?: unknown; executionMode?: unknown; llm?: unknown }, internal: ResearchTaskContext = {}): StartResult {
+export async function startResearch(ctx: ServiceContext, req: { symbol: string; company_name?: string; market?: string; stages?: string[]; endpoints?: "full" | "core"; knowledge?: "on" | "off"; run_id?: string; overwrite?: boolean; no_agent?: boolean; engine?: unknown; executionMode?: unknown; llm?: unknown }, internal: ResearchTaskContext = {}): Promise<StartResult> {
   // v1 的 engine 字段(codex / direct)已经没有意义:大脑只由 llm(或后台默认)决定。
   // 带了就明确拒绝 —— 悄悄忽略会让调用方以为自己指定的引擎生效了。
   if (req.engine !== undefined) {   // null 也算带了:JSON 里写出这个字段就是想指定引擎
@@ -693,7 +693,7 @@ export function startResearch(ctx: ServiceContext, req: { symbol: string; compan
   const childEnv = researchEnv();
   childEnv.VRA_DATA_ROOT = path.resolve(ctx.dataRoot);
   // 干跑(no_agent)不调大脑,也就不要求配好 AI 来源
-  if (req.no_agent !== true) Object.assign(childEnv, researchRuntimeEnv(ctx, runtimeLlm));
+  if (req.no_agent !== true) Object.assign(childEnv, await researchRuntimeEnv(ctx, runtimeLlm));
   if (taskObjective) childEnv.VRA_TASK_OBJECTIVE = taskObjective;
   if (reportIds.length) childEnv.VRA_TASK_REPORT_IDS = reportIds.join(",");
   if (reportIds.length) childEnv.VRA_TASK_REPORT_REVISIONS = JSON.stringify(reportRevisions);
@@ -1438,8 +1438,8 @@ export async function debateStart(ctx: ServiceContext, req: { symbol: string; se
   catch (error) { throw new ServiceError(error instanceof RuntimeProviderError ? error.code : "bad_execution_mode", error instanceof Error ? error.message : String(error)); }
   if (mode === "direct") throw new ServiceError("agent_required", "多空辩论要调用工具：请先接入 AI；接口调用时 executionMode 要用 agent");
   const llm = checkLlmShape(req.llm);
-  assertAgentRuntime(ctx, llm);
-  const sourceFingerprint = sourceFingerprintOf(ctx, llm);
+  await assertAgentRuntime(ctx, llm);
+  const sourceFingerprint = await sourceFingerprintOf(ctx, llm);
   const def = currentPlugin().debate;
   if (!def) throw new ServiceError("not_supported", "这个垂类没有声明辩论");
   const symbol = assertSymbol(req.symbol, "cn6");
@@ -1488,7 +1488,7 @@ export async function debateStart(ctx: ServiceContext, req: { symbol: string; se
   }
   try {
     if (signal?.aborted) throw new ServiceError("cancelled", "辩论请求已取消");
-    const previous=latestArchivedComparison(ctx,def,symbol)??req.previous;
+    const previous=(await latestArchivedComparison(ctx,def,symbol))??req.previous;
     return startDebate({ id, symbol, envelopes, gaps, sourceFingerprint, previous, ...(req.depth ? { depth: req.depth } : {}) });
   } catch (e) {
     if (e instanceof DebateError) throw new ServiceError(e.code, e.message);
@@ -1497,10 +1497,10 @@ export async function debateStart(ctx: ServiceContext, req: { symbol: string; se
 }
 
 /** Server archives take precedence over a possibly stale browser snapshot. */
-export function latestArchivedComparison(ctx:ServiceContext,def:NonNullable<ReturnType<typeof currentPlugin>["debate"]>,symbol:string):{text:string;at:string}|undefined {
+export async function latestArchivedComparison(ctx:ServiceContext,def:NonNullable<ReturnType<typeof currentPlugin>["debate"]>,symbol:string):Promise<{text:string;at:string}|undefined> {
   const policy=def.archive;const label=def.stages.find(s=>s.id===def.comparisonStage)?.label;
   if(!policy||!label)return;
-  const records=(ledgerList(ctx,policy.kind)[policy.kind]??[]).filter(r=>r.title===`${policy.title} · ${symbol}`&&r.category===policy.category&&Date.parse(r.created_at)<=Date.now())
+  const records=((await ledgerList(ctx,policy.kind))[policy.kind]??[]).filter(r=>r.title===`${policy.title} · ${symbol}`&&r.category===policy.category&&Date.parse(r.created_at)<=Date.now())
     .sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
   for(const record of records){
     const lines=String(record.body??"").split(/\r?\n/);const start=lines.findIndex(line=>line.trim()===`## ${label}`);
@@ -1518,8 +1518,8 @@ export async function debateAdvance(ctx: ServiceContext, req: { id: string; llm?
   catch (error) { throw new ServiceError(error instanceof RuntimeProviderError ? error.code : "bad_execution_mode", error instanceof Error ? error.message : String(error)); }
   if (mode === "direct") throw new ServiceError("agent_required", "多空辩论要调用工具：请先接入 AI；接口调用时 executionMode 要用 agent");
   const llm = checkLlmShape(req.llm);
-  assertAgentRuntime(ctx, llm);
-  const sourceFingerprint = sourceFingerprintOf(ctx, llm);
+  await assertAgentRuntime(ctx, llm);
+  const sourceFingerprint = await sourceFingerprintOf(ctx, llm);
   try {
     return await advanceDebate(
       { repoRoot: ctx.repoRoot, dataRoot: ctx.dataRoot, python: ctx.python, signal,
@@ -1609,7 +1609,7 @@ export async function debateBackground(ctx: ServiceContext, req: Parameters<type
         ...latest.stages.filter(s => s.status === "failed" || s.status === "cancelled").flatMap(s => [`- 未完成：${s.label}${s.error ? `（${s.error}）` : ""}`]),
       ].join("\n");
       const marker = `<!-- run:${latest.id} -->`;
-      if (!(ledgerList(ctx, policy.kind)[policy.kind] ?? []).some(r => String(r.body ?? "").includes(marker))) {
+      {
         const fields = ledgerKinds(ctx)[policy.kind]?.properties;
         // 溯源:写成的各阶段用到的提示词版本 + 写稿的大脑;台账种类声明了这两个字段才写
         const debateDef = currentPlugin().debate!;
@@ -1619,12 +1619,14 @@ export async function debateBackground(ctx: ServiceContext, req: Parameters<type
           ...debateDef.stages.filter(s => done.has(s.id)).flatMap(s => debateStagePromptRefs(s)),
         ])];
         let brain = "";
-        try { brain = brainLabelOf(ctx, checkLlmShape(req.llm)); } catch { /* 来源解析不了只是少记一项 */ }
-        ledgerUpsert(ctx, { kind: policy.kind, record: { category: policy.category, title: `${policy.title} · ${latest.symbol}`, body: body + "\n" + marker,
+        try { brain = await brainLabelOf(ctx, checkLlmShape(req.llm)); } catch { /* 来源解析不了只是少记一项 */ }
+        const record = { category: policy.category, title: `${policy.title} · ${latest.symbol}`, body: body + "\n" + marker,
           ...(fields?.prompt_refs ? { prompt_refs: refs } : {}),
           ...(fields?.model && brain ? { model: brain } : {}),
           ...(fields?.symbol ? { symbol: latest.symbol } : {}),
-          ...(policy.sourcePage && jobId && fields?.workspace_source ? { workspace_source: { page: policy.sourcePage, job: jobId, symbol: latest.symbol } } : {}) } });
+          ...(policy.sourcePage && jobId && fields?.workspace_source ? { workspace_source: { page: policy.sourcePage, job: jobId, symbol: latest.symbol } } : {}) };
+        // 查重和写入在同一个事务里:这一场已归档过(正文带这个标记)就不再写
+        await ledgerReplace(ctx, { kind: policy.kind, match: r => String(r.body ?? "").includes(marker), records: (cur) => (cur.length ? cur : [record]) });
       }
     }
   }
@@ -1636,26 +1638,26 @@ export async function debateBackground(ctx: ServiceContext, req: Parameters<type
  * 垂类视图里要调 AI(一轮、全新会话、不留记忆)时用:来源检查、来源指纹、单条上限和超时都和多空辩论同一套。
  * 在取数之前调 —— 没接 AI 就别白取一遍数。
  */
-export function agentTurnFor(ctx: ServiceContext, req: { llm?: unknown; executionMode?: unknown }): {
+export async function agentTurnFor(ctx: ServiceContext, req: { llm?: unknown; executionMode?: unknown }): Promise<{
   fingerprint: string;
   /** 落盘时记的大脑标识(runtimeBrainLabel):不含地址和 key */
   brain: string;
   turn: (message: string, session: string, signal?: AbortSignal) => Promise<string>;
-} {
+}> {
   let mode: "agent" | "direct";
   try { mode = assertExecutionMode(req.executionMode); }
   catch (error) { throw new ServiceError(error instanceof RuntimeProviderError ? error.code : "bad_execution_mode", error instanceof Error ? error.message : String(error)); }
   if (mode === "direct") throw new ServiceError("agent_required", "这一步要调用 AI：请先接入 AI；接口调用时 executionMode 要用 agent");
   const llm = checkLlmShape(req.llm);
-  assertAgentRuntime(ctx, llm);
-  const fingerprint = sourceFingerprintOf(ctx, llm);
+  await assertAgentRuntime(ctx, llm);
+  const fingerprint = await sourceFingerprintOf(ctx, llm);
   return {
     fingerprint,
-    brain: brainLabelOf(ctx, llm),
+    brain: await brainLabelOf(ctx, llm),
     turn: async (message, session, signal) => {
       // 🔴 每一轮都会按 llm 重新解析来源:没指定 llm 时用的是「后台默认」,多段任务进行中默认被改成别家,
       //    后面几段就换了模型写(模型 API 还会另行计费)。和开工时记下的来源对不上就停,不混着写
-      if (sourceFingerprintOf(ctx, llm) !== fingerprint) {
+      if (await sourceFingerprintOf(ctx, llm) !== fingerprint) {
         throw new ServiceError("ai_source_changed", "开工以后 AI 来源改了(后台默认换了别家,或换了模型 / key);这次就停在这里,没写完的请重新开始");
       }
       return (await chatSendCore(
@@ -1678,17 +1680,17 @@ function ledgerGuard(ctx: ServiceContext, kind: unknown): string {
   return k;
 }
 
-export function ledgerList(ctx: ServiceContext, kind?: string): Record<string, LedgerRecord[]> {
+export async function ledgerList(ctx: ServiceContext, kind?: string): Promise<Record<string, LedgerRecord[]>> {
   try {
     if (kind === undefined) {
       // 🔴 全量读取也要逐种类过一遍 safePath。原来这里直接调 listAll ——
       //    于是"单个种类走第二道防线、全量入口不走",而全量恰恰是界面的主入口:
       //    ledger 目录里若被放了指向数据区外的符号链接,单查挡得住、全查挡不住。
       //    **防线只在次要入口生效 = 没有防线。**
-      return ledgerSnapshot(ctx).records;
+      return (await ledgerSnapshot(ctx)).records;
     }
     const k = ledgerGuard(ctx, kind);
-    return { [k]: listRecordsOf(ctx.dataRoot, k) };
+    return { [k]: await listRecordsOf(ctx.dataRoot, k) };
   } catch (e) { asServiceError(e); }
 }
 
@@ -1725,9 +1727,9 @@ export function thermoSeries(ctx: ServiceContext, endpoint: string): {
  * 给模型看的台账:去掉垂类标了 `hiddenFromAssistant` 的种类(只在页面里给用户本人看的记录)。
  * 🔴 聊天助手只能走这一条读台账;MCP 桥(assistant_tools_mcp)复用同一组工具,所以本机 CLI 也一样。
  */
-export function assistantLedgerSnapshot(ctx: ServiceContext): ReturnType<typeof ledgerSnapshot> & { withheld: string[] } {
+export async function assistantLedgerSnapshot(ctx: ServiceContext): Promise<Awaited<ReturnType<typeof ledgerSnapshot>> & { withheld: string[] }> {
   const defs = ledgerKindDefs();
-  const snap = ledgerSnapshot(ctx);
+  const snap = await ledgerSnapshot(ctx);
   const keep = <T>(m: Record<string, T>): Record<string, T> => {
     const out = Object.create(null) as Record<string, T>;
     for (const [k, v] of Object.entries(m)) if (defs[k] && defs[k]!.hiddenFromAssistant !== true) out[k] = v;
@@ -1738,16 +1740,16 @@ export function assistantLedgerSnapshot(ctx: ServiceContext): ReturnType<typeof 
   return { records: keep(snap.records), issues: keep(snap.issues), withheld };
 }
 
-export function ledgerSnapshot(ctx: ServiceContext): {
+export async function ledgerSnapshot(ctx: ServiceContext): Promise<{
   records: Record<string, LedgerRecord[]>;
   issues: Record<string, LedgerIssue[]>;
-} {
+}> {
   try {
     const records: Record<string, LedgerRecord[]> = Object.create(null);
     const issues: Record<string, LedgerIssue[]> = Object.create(null);
     for (const k of Object.keys(ledgerKindDefs())) {
       ledgerGuard(ctx, k); // 每个种类都过第二道 safePath(与单查同口径)
-      const r = listRecordsChecked(ctx.dataRoot, k);
+      const r = await listRecordsChecked(ctx.dataRoot, k);
       records[k] = r.records;
       if (r.issues.length) issues[k] = r.issues;
     }
@@ -1755,12 +1757,12 @@ export function ledgerSnapshot(ctx: ServiceContext): {
   } catch (e) { asServiceError(e); }
 }
 
-export function ledgerUpsert(ctx: ServiceContext, req: { kind: string; record: Record<string, unknown> }): LedgerRecord {
+export async function ledgerUpsert(ctx: ServiceContext, req: { kind: string; record: Record<string, unknown> }): Promise<LedgerRecord> {
   const k = ledgerGuard(ctx, req.kind);
   const rec = req.record;
   if (!rec || typeof rec !== "object" || Array.isArray(rec)) throw new ServiceError("bad_record", "record 必须是对象");
   let saved: LedgerRecord;
-  try { saved = upsertLedgerRecord(ctx.dataRoot, k, rec as Record<string, unknown>); } catch (e) { asServiceError(e); }
+  try { saved = await upsertLedgerRecord(ctx.dataRoot, k, rec as Record<string, unknown>); } catch (e) { asServiceError(e); }
   auditQuietly(ctx, [ledgerSeal(k, saved)]);
   return saved;
 }
@@ -1771,31 +1773,31 @@ export function ledgerCheck(ctx: ServiceContext, kind: string, record: Record<st
 }
 
 /** 一次新增多条:整批校验,有一条不对就一条都不写(见 ledger.insertRecords) */
-export function ledgerReceipt(ctx: ServiceContext, kind: string, key: string) {
+export async function ledgerReceipt(ctx: ServiceContext, kind: string, key: string) {
   const k = ledgerGuard(ctx, kind);
-  try { return receiptOf(ctx.dataRoot, k, key); } catch (e) { asServiceError(e); }
+  try { return await receiptOf(ctx.dataRoot, k, key); } catch (e) { asServiceError(e); }
 }
 
-export function ledgerCancelReceipt(ctx: ServiceContext, kind: string, key: string) {
+export async function ledgerCancelReceipt(ctx: ServiceContext, kind: string, key: string) {
   const k = ledgerGuard(ctx, kind);
-  try { return cancelReceipt(ctx.dataRoot, k, key); } catch (e) { asServiceError(e); }
+  try { return await cancelReceipt(ctx.dataRoot, k, key); } catch (e) { asServiceError(e); }
 }
 
-export function ledgerInsertMany(ctx: ServiceContext, req: { kind: string; records: readonly Record<string, unknown>[]; receipt?: { key: string; digest: string } }): LedgerRecord[] {
+export async function ledgerInsertMany(ctx: ServiceContext, req: { kind: string; records: readonly Record<string, unknown>[]; receipt?: { key: string; digest: string } }): Promise<LedgerRecord[]> {
   const k = ledgerGuard(ctx, req.kind);
   if (!Array.isArray(req.records)) throw new ServiceError("bad_record", "records 必须是数组");
   let added: LedgerRecord[];
-  try { added = insertLedgerRecords(ctx.dataRoot, k, req.records, req.receipt); } catch (e) { asServiceError(e); }
+  try { added = await insertLedgerRecords(ctx.dataRoot, k, req.records, req.receipt); } catch (e) { asServiceError(e); }
   auditQuietly(ctx, added.map((r) => ledgerSeal(k, r)));
   return added;
 }
 
 /** 整组替换,只落一次盘(见 ledger.replaceRecords);返回替换后的这一组 */
-export function ledgerReplace(ctx: ServiceContext, req: { kind: string; match: (r: LedgerRecord) => boolean; records: GroupInputs }): LedgerRecord[] {
+export async function ledgerReplace(ctx: ServiceContext, req: { kind: string; match: (r: LedgerRecord) => boolean; records: GroupInputs }): Promise<LedgerRecord[]> {
   const k = ledgerGuard(ctx, req.kind);
   if (!Array.isArray(req.records) && typeof req.records !== "function") throw new ServiceError("bad_record", "records 必须是数组或更新函数");
-  let out: ReturnType<typeof replaceLedgerRecords>;
-  try { out = replaceLedgerRecords(ctx.dataRoot, k, req.match, req.records); } catch (e) { asServiceError(e); }
+  let out: Awaited<ReturnType<typeof replaceLedgerRecords>>;
+  try { out = await replaceLedgerRecords(ctx.dataRoot, k, req.match, req.records); } catch (e) { asServiceError(e); }
   const seals: AuditInput[] = out.saved.map((r) => ledgerSeal(k, r));
   for (const id of out.removed) seals.push({ subject: "ledger", ref: `${k}/${id}`, action: "remove", content: null });
   auditQuietly(ctx, seals);
@@ -1813,10 +1815,10 @@ export function assertGenericLedgerWrite(ctx: ServiceContext, kind: unknown): vo
   if (def.managedWrites === true) throw new ServiceError("managed_kind", `「${def.label}」只能在它自己的页面里改`);
 }
 
-export function ledgerRemove(ctx: ServiceContext, req: { kind: string; id: string }): LedgerRemoved {
+export async function ledgerRemove(ctx: ServiceContext, req: { kind: string; id: string }): Promise<LedgerRemoved> {
   const k = ledgerGuard(ctx, req.kind);
   let removed: boolean;
-  try { removed = removeLedgerRecord(ctx.dataRoot, k, String(req.id ?? "")); } catch (e) { asServiceError(e); }
+  try { removed = await removeLedgerRecord(ctx.dataRoot, k, String(req.id ?? "")); } catch (e) { asServiceError(e); }
   if (removed) auditQuietly(ctx, [{ subject: "ledger", ref: `${k}/${String(req.id)}`, action: "remove", content: null }]);
   return { removed };
 }
@@ -1837,7 +1839,7 @@ function auditQuietly(ctx: ServiceContext, items: readonly AuditInput[]): void {
   }
 }
 
-function auditSnapshotOf(ctx: ServiceContext): AuditSnapshot {
+async function auditSnapshotOf(ctx: ServiceContext): Promise<AuditSnapshot> {
   const runs = new Map<string, { dir: string; finished: boolean }>();
   const root = path.join(path.resolve(ctx.dataRoot), "runs");
   if (fs.existsSync(root)) {
@@ -1856,7 +1858,7 @@ function auditSnapshotOf(ctx: ServiceContext): AuditSnapshot {
     }
   }
   const ledger = new Map<string, Record<string, unknown>>();
-  for (const [k, rs] of Object.entries(ledgerSnapshot(ctx).records)) for (const r of rs) ledger.set(`${k}/${r.id}`, r);
+  for (const [k, rs] of Object.entries((await ledgerSnapshot(ctx)).records)) for (const r of rs) ledger.set(`${k}/${r.id}`, r);
   return { runs, ledger };
 }
 
@@ -1870,18 +1872,28 @@ function auditCall<T>(ctx: ServiceContext, fn: () => T): T {
   }
 }
 
+async function auditCallAsync<T>(ctx: ServiceContext, fn: () => Promise<T>): Promise<T> {
+  try {
+    safePath(ctx, "audit", "chain.jsonl");
+    return await fn();
+  } catch (e) {
+    if (e instanceof AuditError) throw new ServiceError(e.code, e.message);
+    asServiceError(e);
+  }
+}
+
 /** 只读核对:链是否完好、现状和登记是否一致。附上可复制的链头文字 */
-export function auditVerify(ctx: ServiceContext): AuditReport & { head_text: string | null } {
-  return auditCall(ctx, () => {
-    const r = verifyAudit(ctx.dataRoot, auditSnapshotOf(ctx));
+export async function auditVerify(ctx: ServiceContext): Promise<AuditReport & { head_text: string | null }> {
+  return auditCallAsync(ctx, async () => {
+    const r = verifyAudit(ctx.dataRoot, await auditSnapshotOf(ctx));
     return { ...r, head_text: r.head ? formatHead(r.head) : null };
   });
 }
 
 /** 补登没登记的;`changed` / `missing` 为 true 时把「改过的」按现状重新登记、把「不见了的」确认掉 */
-export function auditRegister(ctx: ServiceContext, req: { changed?: unknown; missing?: unknown }): { added: number; report: AuditReport & { head_text: string | null } } {
-  const added = auditCall(ctx, () => registerAudit(ctx.dataRoot, auditSnapshotOf(ctx), { changed: req.changed === true, missing: req.missing === true }));
-  return { added: added.length, report: auditVerify(ctx) };
+export async function auditRegister(ctx: ServiceContext, req: { changed?: unknown; missing?: unknown }): Promise<{ added: number; report: AuditReport & { head_text: string | null } }> {
+  const added = await auditCallAsync(ctx, async () => registerAudit(ctx.dataRoot, await auditSnapshotOf(ctx), { changed: req.changed === true, missing: req.missing === true }));
+  return { added: added.length, report: await auditVerify(ctx) };
 }
 
 /** 拿以前保存的链头来比 */
@@ -1920,9 +1932,9 @@ export function checkLlmShape(llm: unknown): LlmOverride | undefined {
   return o as unknown as LlmOverride;
 }
 
-function selectedRuntimeOf(ctx: ServiceContext, llm?: LlmOverride) {
+async function selectedRuntimeOf(ctx: ServiceContext, llm?: LlmOverride) {
   try {
-    return resolveSelectedRuntime(ctx.repoRoot, ctx.dataRoot, llm);
+    return await resolveSelectedRuntime(ctx.repoRoot, ctx.dataRoot, llm);
   } catch (error) {
     if (error instanceof RuntimeProviderError) throw new ServiceError(error.code, error.message);
     throw new ServiceError("bad_llm", error instanceof Error ? error.message : String(error));
@@ -1930,16 +1942,16 @@ function selectedRuntimeOf(ctx: ServiceContext, llm?: LlmOverride) {
 }
 
 /** Validate source before side effects. Actual execution must retain this source; no fallback. */
-function assertAgentRuntime(ctx: ServiceContext, llm?: LlmOverride): void { selectedRuntimeOf(ctx, llm); }
+async function assertAgentRuntime(ctx: ServiceContext, llm?: LlmOverride): Promise<void> { await selectedRuntimeOf(ctx, llm); }
 
 /** 落盘产物里的大脑标识;解析不出来时记空,不因为这一项挡住写作 */
-export function brainLabelOf(ctx: ServiceContext, llm?: LlmOverride): string {
-  try { return runtimeBrainLabel(ctx.repoRoot, ctx.dataRoot, llm); } catch { return ""; }
+export async function brainLabelOf(ctx: ServiceContext, llm?: LlmOverride): Promise<string> {
+  try { return await runtimeBrainLabel(ctx.repoRoot, ctx.dataRoot, llm); } catch { return ""; }
 }
 
-function sourceFingerprintOf(ctx: ServiceContext, llm?: LlmOverride): string {
+async function sourceFingerprintOf(ctx: ServiceContext, llm?: LlmOverride): Promise<string> {
   try {
-    return runtimeSourceFingerprint(ctx.repoRoot, ctx.dataRoot, llm);
+    return await runtimeSourceFingerprint(ctx.repoRoot, ctx.dataRoot, llm);
   } catch (error) {
     if (error instanceof RuntimeProviderError) throw new ServiceError(error.code, error.message);
     throw new ServiceError("bad_llm", error instanceof Error ? error.message : String(error));
@@ -1949,7 +1961,7 @@ function sourceFingerprintOf(ctx: ServiceContext, llm?: LlmOverride): string {
 
 const researchProposals = new Map<string, { proposal: ResearchProposal; dataRoot: string; source: string; expires: number }>();
 
-export function confirmChatResearch(ctx: ServiceContext, req: { id?: unknown; llm?: LlmOverride; executionMode?: unknown }, start = startResearch): StartResult {
+export async function confirmChatResearch(ctx: ServiceContext, req: { id?: unknown; llm?: LlmOverride; executionMode?: unknown }, start = startResearch): Promise<StartResult> {
   let mode: "agent" | "direct";
   try { mode = assertExecutionMode(req.executionMode); }
   catch (error) { throw new ServiceError(error instanceof RuntimeProviderError ? error.code : "bad_execution_mode", "执行模式无效：executionMode 只能是 agent 或 direct"); }
@@ -1959,13 +1971,13 @@ export function confirmChatResearch(ctx: ServiceContext, req: { id?: unknown; ll
   const item = researchProposals.get(key);
   if (!item || item.expires < Date.now() || item.dataRoot !== ctx.dataRoot) throw new ServiceError("confirmation_expired", "研究确认已过期，请重新提出任务");
   let source: string;
-  try { source = runtimeSourceFingerprint(ctx.repoRoot, ctx.dataRoot, llm); }
+  try { source = await runtimeSourceFingerprint(ctx.repoRoot, ctx.dataRoot, llm); }
   catch { throw new ServiceError("source_changed", "AI 来源无法确认，请重新接入并提出任务"); }
   if (item.source !== source) throw new ServiceError("source_changed", "AI 来源已更改，请用当前来源重新提出任务");
   // One-use confirmation: double-clicking never creates two detached jobs.
   researchProposals.delete(key);
   const { id: _id, ...params } = item.proposal;
-  return start(ctx, { ...params, executionMode: "agent", ...(llm ? { llm } : {}) });
+  return await start(ctx, { ...params, executionMode: "agent", ...(llm ? { llm } : {}) });
 }
 
 /** The model receives capabilities, never service credentials or caller-controlled paths. */
@@ -2023,11 +2035,13 @@ export function assistantTools(ctx: ServiceContext, llm?: LlmOverride, proposals
     tool("run_tool", "执行产品工具，先查目录确认参数。calc 的 input 为 {fn:函数名,args:参数对象}，不是 function/inputs/name。输出中的 ok/error/status 是业务结果，必须如实检查。", z.object({ name: id, input: z.record(z.string(), z.unknown()) }).strict(), (a, signal) => runTool(ctx, a.name, a.input, signal),
       (a) => ({ label: "计算工具", target: [a.name, typeof a.input.fn === "string" ? a.input.fn : typeof a.input.action === "string" ? a.input.action : ""].filter(Boolean).join(" · ") })),
     tool("start_research", "准备完整研究任务（会使用所选模型额度）。界面会请求用户确认，确认前没有启动，不能声称已运行。不覆盖已有任务，来源固定为当前用户选择。", z.object({ symbol: id, market: id.optional(), company_name: z.string().max(80).optional(), endpoints: z.enum(["full", "core"]).default("core") }).strict(),
-      (a) => {
+      async (a) => {
+        // 先解析来源再查容量:查完到登记之间不再让出,并发的两次调用不会一起越过上限
+        const source = await runtimeSourceFingerprint(ctx.repoRoot, ctx.dataRoot, llm);
         for (const [key, value] of researchProposals) if (value.expires < Date.now()) researchProposals.delete(key);
         if (proposals.length >= 3 || researchProposals.size >= 128) throw new ServiceError("confirmation_capacity", "待确认任务较多，请先处理已有任务");
         const proposal = { ...a, id: crypto.randomUUID() };
-        researchProposals.set(proposal.id, { proposal, dataRoot: ctx.dataRoot, source: runtimeSourceFingerprint(ctx.repoRoot, ctx.dataRoot, llm), expires: Date.now() + 600_000 });
+        researchProposals.set(proposal.id, { proposal, dataRoot: ctx.dataRoot, source, expires: Date.now() + 600_000 });
         proposals.push(proposal);
         return { confirmation_required: true, ...proposal, started: false };
       }),
@@ -2091,10 +2105,10 @@ export async function chatSend(
         ? `${reports.text}\n\n⚠️ 本轮只放进了 ${reports.hits.length} 份资料${selected ? `(明确选中 ${selected} 份)` : ""};回答里要明确说明比较 / 汇总不完整,不要装作看全了。`
         : reports.text)
       : undefined;
-    let provider: ReturnType<typeof resolveDirectProvider> | null = null;
+    let provider: Awaited<ReturnType<typeof resolveDirectProvider>> | null = null;
     if (executionMode === "direct") {
       if (!llm) throw new ServiceError("direct_provider_unsupported", "普通对话需要已选择的 AI 配置");
-      try { provider = resolveDirectProvider(ctx.repoRoot, ctx.dataRoot, llm); }
+      try { provider = await resolveDirectProvider(ctx.repoRoot, ctx.dataRoot, llm); }
       catch (error) {
         // A valid local subscription source stays on its own CLI transport, with no tools.
         // Never hide invalid keys, endpoints or unknown providers by selecting another source.
@@ -2165,7 +2179,7 @@ export async function chatSend(
           finally { onProgress?.("waiting"); }
         },
       })),
-        sourceKey: runtimeSourceFingerprint(ctx.repoRoot, ctx.dataRoot, llm) }, chatRequest);
+        sourceKey: await runtimeSourceFingerprint(ctx.repoRoot, ctx.dataRoot, llm) }, chatRequest);
     const used = new Set(reportCitations(turn.reply).map((x) => `${x.id}\u0000${x.page ?? "-"}`));
     return {
       ...turn,
@@ -2230,10 +2244,10 @@ export async function translateHeadlines(
   try { executionMode = assertExecutionMode(req.executionMode); }
   catch (error) { throw new ServiceError(error instanceof RuntimeProviderError ? error.code : "bad_execution_mode", error instanceof Error ? error.message : String(error)); }
   try {
-    let provider: ReturnType<typeof resolveDirectProvider> | null = null;
+    let provider: Awaited<ReturnType<typeof resolveDirectProvider>> | null = null;
     if (executionMode === "direct") {
       if (!llm) throw new ServiceError("direct_provider_unsupported", "普通翻译需要已选择的 AI 配置");
-      try { provider = resolveDirectProvider(ctx.repoRoot, ctx.dataRoot, llm); }
+      try { provider = await resolveDirectProvider(ctx.repoRoot, ctx.dataRoot, llm); }
       catch (error) {
         if (!(error instanceof RuntimeProviderError && error.code === "direct_provider_unsupported")) throw error;
       }
@@ -2285,7 +2299,7 @@ export async function llmProbe(ctx: ServiceContext, req: { llm?: LlmOverride }, 
     );
     if (!llm) return { ...result, direct_supported: false, direct_reason: "当前没有请求级 API 配置" };
     try {
-      resolveDirectProvider(ctx.repoRoot, ctx.dataRoot, llm);
+      await resolveDirectProvider(ctx.repoRoot, ctx.dataRoot, llm);
       return { ...result, direct_supported: true, direct_reason: "模型 API 来源:普通对话直接调接口,也能做材料定位" };
     } catch (error) {
       return { ...result, direct_supported: false,
@@ -2308,7 +2322,7 @@ export async function ingestFiles(ctx: ServiceContext, req: { kind: string; file
   catch (error) { throw new ServiceError(error instanceof RuntimeProviderError ? error.code : "bad_execution_mode", error instanceof Error ? error.message : String(error)); }
   if (executionMode === "direct") throw new ServiceError("agent_required", "资料转写要调用工具读取文件：请先接入 AI；接口调用时 executionMode 要用 agent");
   const llm = checkLlmShape(req.llm);
-  assertAgentRuntime(ctx, llm);
+  await assertAgentRuntime(ctx, llm);
   // 与台账同一把尺子:kind 先过 guard(白名单 + safePath),再进转写
   ledgerGuard(ctx, req.kind);
   safePath(ctx, "import");
@@ -2402,7 +2416,7 @@ export async function runToolRequest(
     if (mode === "direct") {
       throw new ServiceError("agent_required", "这个工具要用 AI：请先接入 AI；接口调用时 executionMode 要用 agent");
     }
-    assertAgentRuntime(ctx, llm);
+    await assertAgentRuntime(ctx, llm);
   }
   const run = () => runTool(ctx, name, req.input, signal);
   const wrapper = currentPlugin().wrapToolRequest;
@@ -2439,7 +2453,7 @@ export async function guidedToolTurn(
   // Validate before allocating progress so malformed input keeps its public code.
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(session)) throw new ServiceError("bad_session", "会话名不合法");
   const llm = checkLlmShape(req.llm);
-  assertAgentRuntime(ctx, llm);
+  await assertAgentRuntime(ctx, llm);
   const progress=beginProgress(ctx.dataRoot,name,session);
   try {
     const reply=await guidedToolTurnCore(

@@ -344,7 +344,7 @@ test("候选池:自选里的基金 / 债券、港股 / 美股不核对,写明原
   try {
     ctx.setCfg({ quotes: { "600519": { security_name: "贵州茅台", pe_ttm: 19, pb: 6, market_cap: 15000, turnover_amount: 300000, turnover_rate: 0.2 } } });
     for (const record of [{ symbol: "600519", name: "贵州茅台" }, { symbol: "510300", name: "沪深300ETF" }, { symbol: "00700.HK", name: "腾讯控股" }, { symbol: "AAPL", name: "" }]) {
-      ledgerUpsert(ctx, { kind: "watch", record });
+      await ledgerUpsert(ctx, { kind: "watch", record });
     }
     const r: CandidateResult = await run(ctx, { universe: "watch", pe_ttm_max: "20" });
     assert.deepEqual(r.rows.map((x) => [x.symbol, x.name, x.verdict]), [["600519", "贵州茅台", "met"]]);
@@ -364,10 +364,10 @@ test("候选池:「我的持仓」按交易流水重放算(卖光的不算),没�
   const ctx = fakeCtx();
   try {
     ctx.setCfg({ quotes: Object.fromEntries(["600519", "601318", "000858"].map((s) => [s, { security_name: s, pe_ttm: 10, pb: 1, market_cap: 1000, turnover_amount: 300000, turnover_rate: 1 }])) });
-    ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", name: "贵州茅台", type: "buy", date: "2025-01-02", shares: 100, price: 10 } });
-    ledgerUpsert(ctx, { kind: "trade", record: { symbol: "000858", name: "五粮液", type: "buy", date: "2025-01-02", shares: 100, price: 10 } });
-    ledgerUpsert(ctx, { kind: "trade", record: { symbol: "000858", type: "sell", date: "2025-02-02", shares: 100, price: 11 } });
-    ledgerUpsert(ctx, { kind: "position", record: { symbol: "601318", name: "中国平安", shares: 10, cost: 50 } });
+    await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", name: "贵州茅台", type: "buy", date: "2025-01-02", shares: 100, price: 10 } });
+    await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "000858", name: "五粮液", type: "buy", date: "2025-01-02", shares: 100, price: 10 } });
+    await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "000858", type: "sell", date: "2025-02-02", shares: 100, price: 11 } });
+    await ledgerUpsert(ctx, { kind: "position", record: { symbol: "601318", name: "中国平安", shares: 10, cost: 50 } });
     const r = await run(ctx, { universe: "position", pe_ttm_max: "20" });
     assert.deepEqual(r.rows.map((x) => x.symbol).sort(), ["600519", "601318"]);
     assert.equal(r.universe.size, 2);

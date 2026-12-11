@@ -356,7 +356,7 @@ export async function eventCalendar(ctx: ServiceContext, query: Record<string, s
   const from = localClock(now, SCHEDULE_TZ).day;
   const to = addDays(from, days);
 
-  const snap = ledgerSnapshot(ctx);
+  const snap = await ledgerSnapshot(ctx);
   const recs = snap.records;
   const symbols = new Map<string, { symbol: string; name: string; origin: ("自选" | "持有")[] }>();
   // 持有排在前面:A 股只查前 CN_MAX 只时,先保证持有的。持有 = 交易流水重放后还持有的(含还没迁成流水的旧持有记录)

@@ -400,7 +400,7 @@ export async function chatSend(
   //    没传 llm = 用后台默认;后台默认也没配就报 ai_source_not_configured,不替用户挑一个。
   let rt: ResolvedRuntimeProvider;
   try {
-    rt = resolveSelectedRuntime(opts.repoRoot, dataRoot, req.llm);
+    rt = await resolveSelectedRuntime(opts.repoRoot, dataRoot, req.llm);
   } catch (e) {
     throw new ChatError(
       e instanceof RuntimeProviderError ? e.code : "bad_llm",

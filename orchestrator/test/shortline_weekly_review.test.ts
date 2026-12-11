@@ -262,14 +262,14 @@ test("链路:本周两天 + 上周三天;各段只看自己的证据;题材只�
     assert.deepEqual(st.summary!.cited!.map((c) => c.id), [LU("2026-10-09")]);
     assert.equal(st.summary!.text, TEXTS.summary, "周报汇总不拆 json");
 
-    const saved = ledgerList(ctx, "shortline_weekly_review").shortline_weekly_review!;
+    const saved = (await ledgerList(ctx, "shortline_weekly_review")).shortline_weekly_review!;
     assert.equal(saved.length, 1);
     assert.deepEqual([saved[0]!.date, saved[0]!.week_start, saved[0]!.days, saved[0]!.settled, saved[0]!.ai], ["2026-10-09", "2026-10-05", ["2026-10-08", "2026-10-09"], true, "Claude 订阅"]);
     assert.ok(!("conditions" in saved[0]!), "周报不存明日验证建议");
     const refs = saved[0]!.prompt_refs as string[];
     assert.ok(refs.includes(promptRef("finance.weekly.section-summary")) && refs.includes(promptRef("finance.review.delivery")), "周报自己的和共用的资料框都记下");
     assert.equal(r.saved_id, saved[0]!.id);
-    assert.deepEqual(ledgerList(ctx, "shortline_review").shortline_review ?? [], [], "不写进日复盘");
+    assert.deepEqual((await ledgerList(ctx, "shortline_review")).shortline_review ?? [], [], "不写进日复盘");
 
     // 同一周的任何一天都看得到这一版;下一周看不到
     const v = await shortlineWeeklyReview(ctx, { date: "2026-10-07" }, sig());
@@ -295,7 +295,7 @@ test("没写过条件:验证回看跳过;最后一天没数据(节假日)不算�
     assert.equal(r1.settled, false);
     assert.match(turn.seen.find((x) => x.session.endsWith("-trend"))!.message, /最后一天 2026-10-09 还没收盘/);
     assert.match(turn.seen.find((x) => x.session.endsWith("-summary"))!.message, /这些分项跳过了,原因如下;别当它们不存在,也别说成没写成】\n- 验证回看:本周没有要对账的明日验证条件/);
-    assert.equal(ledgerList(ctx, "shortline_weekly_review").shortline_weekly_review![0]!.settled, false);
+    assert.equal((await ledgerList(ctx, "shortline_weekly_review")).shortline_weekly_review![0]!.settled, false);
 
     // 10-09 一条都没取到:按节假日处理,本周只算 10-08
     const daily = { ...DAILY };
@@ -306,7 +306,7 @@ test("没写过条件:验证回看跳过;最后一天没数据(节假日)不算�
     assert.equal(s2.date, "2026-10-08");
     await reviewFinished(s2.id);
     assert.match(turn2.seen.find((x) => x.session.endsWith("-trend"))!.message, /算进来的交易日 2026-10-08\(2026-10-05、2026-10-06、2026-10-07、2026-10-09 休市\)/);
-    const rec = ledgerList(ctx, "shortline_weekly_review").shortline_weekly_review!.find((x) => x.id === (s2 as { saved_id: string | null }).saved_id || x.date === "2026-10-08")!;
+    const rec = (await ledgerList(ctx, "shortline_weekly_review")).shortline_weekly_review!.find((x) => x.id === (s2 as { saved_id: string | null }).saved_id || x.date === "2026-10-08")!;
     assert.deepEqual(rec.days, ["2026-10-08"]);
   } finally { cleanup(ctx); }
 });
@@ -329,7 +329,7 @@ test("本周一天的读数都没有不开工、不调 AI;交易日历没取到�
   try {
     ctx2.setCfg({ ...CFG, klines: [] });
     // 前一晚写过条件,但日 K 没取到、对不了账:不能说成「本周没有条件」
-    ledgerInsertMany(ctx2, { kind: "verification", records: [{ date: "2026-10-08", metric: "limit_up_count", direction: "up", reason: "" }] });
+    await ledgerInsertMany(ctx2, { kind: "verification", records: [{ date: "2026-10-08", metric: "limit_up_count", direction: "up", reason: "" }] });
     const turn = fakeTurn(TEXTS);
     const s = await startWeeklyReview(ctx2, { date: "2026-10-09" }, sig(), NOW, turn);
     const r = await reviewFinished(s.id);
@@ -360,6 +360,6 @@ test("中途停:只能用周报的停止;日复盘和周报合计最多同时两
     assert.equal(ra.saved_id, null);
     await shortlineWeeklyReviewAct(ctx, { action: "cancel", id: b.id }, sig());
     await reviewFinished(b.id);
-    assert.deepEqual(ledgerList(ctx, "shortline_weekly_review").shortline_weekly_review ?? [], []);
+    assert.deepEqual((await ledgerList(ctx, "shortline_weekly_review")).shortline_weekly_review ?? [], []);
   } finally { cleanup(ctx); }
 });

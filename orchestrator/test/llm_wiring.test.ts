@@ -124,7 +124,7 @@ test("🔴 前端「这份配置能不能用」的口径必须与后端一致 �
   for (const c of cases) {
     const front = isUsable(c);
     let back = true;
-    try { resolveRuntimeProvider(REPO_ROOT, DATA, c, {}); } catch { back = false; }
+    try { await resolveRuntimeProvider(REPO_ROOT, DATA, c, {}); } catch { back = false; }
     // 前端严 ⇒ 能用的配置被判「坏了」；前端松 ⇒ 界面说"已配置"、一提问才报错。两种都是分岔。
     assert.equal(front, back, `口径不一致:${JSON.stringify(c)} 前端=${front} 后端=${back}`);
   }
@@ -135,7 +135,7 @@ test("🔴 Base URL 不得携带查询凭据或 fragment", async () => {
   const REPO_ROOT = path.resolve(LIB, "..", "..", "..", "..", "..");
   const DATA = path.join(REPO_ROOT, ".local");
   for (const baseURL of ["https://gateway.example/v1?api_key=secret", "https://gateway.example/v1#secret"]) {
-    assert.throws(
+    await assert.rejects(
       () => resolveRuntimeProvider(REPO_ROOT, DATA, { provider: "custom", baseURL, apiKey: "separate-key", model: "m" }, {}),
       (error: unknown) => error instanceof RuntimeProviderError && error.code === "bad_base_url" && !error.message.includes("secret"),
     );
@@ -150,8 +150,8 @@ test("🔴 未显式传 llm 时，路由指纹绑定真实后台默认来源而�
       provider: { profile: "deepseek", auth: "api_key" },
       defaults: { model: "deepseek-chat" },
     }));
-    const a = runtimeSourceFingerprint(REPO, root, undefined, { DEEPSEEK_API_KEY: "route-key-a" });
-    const b = runtimeSourceFingerprint(REPO, root, undefined, { DEEPSEEK_API_KEY: "route-key-b" });
+    const a = await runtimeSourceFingerprint(REPO, root, undefined, { DEEPSEEK_API_KEY: "route-key-a" });
+    const b = await runtimeSourceFingerprint(REPO, root, undefined, { DEEPSEEK_API_KEY: "route-key-b" });
     assert.notEqual(a, b, "后台默认 key 变化后，旧路由指纹必须失效");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

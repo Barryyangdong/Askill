@@ -26,7 +26,7 @@ export interface DeepTargetResolver {
 }
 
 export interface DeepResearchBackend {
-  start(request: Parameters<typeof startResearch>[1], internal?: Parameters<typeof startResearch>[2]): StartResult;
+  start(request: Parameters<typeof startResearch>[1], internal?: Parameters<typeof startResearch>[2]): StartResult | Promise<StartResult>;
   status(runId: string, lastEvents?: number): RunStatus;
   report(runId: string): ReturnType<typeof getReport>;
 }
@@ -157,7 +157,7 @@ export class DeepResearchEngine implements ExecutionEngine {
       };
       saveBinding(this.#ctx, binding);
       try {
-        this.#backend.start({ symbol: target.symbol, market: target.market, endpoints: "full", knowledge: "on",
+        await this.#backend.start({ symbol: target.symbol, market: target.market, endpoints: "full", knowledge: "on",
           run_id: runId }, { taskObjective: route.task.objective, reportIds: target.reportIds,
           reportRevisions: target.reportRevisions, ...(this.#runtimeLlm ? { runtimeLlm: this.#runtimeLlm } : {}) });
       } catch (error) {

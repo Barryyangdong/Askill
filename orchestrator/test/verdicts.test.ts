@@ -120,19 +120,19 @@ test("注册:判据到期任务排在自选变化之后,视图 verdicts 可用",
 });
 
 test("台账:判据可以写判定日和判定说明;判定日要是真日期", withRoot(async (ctx) => {
-  const r = ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "600519", type: "decision_point", statement: "x", due: "2026-10-01", status: "met", judged_at: "2026-10-08", verdict_note: "三季报已披露" } });
+  const r = await ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "600519", type: "decision_point", statement: "x", due: "2026-10-01", status: "met", judged_at: "2026-10-08", verdict_note: "三季报已披露" } });
   assert.equal(r.judged_at, "2026-10-08");
-  assert.throws(() => ledgerUpsert(ctx, { kind: "criterion", record: { type: "decision_point", statement: "x", judged_at: "2026-02-31" } }), ServiceError);
+  await assert.rejects(() => ledgerUpsert(ctx, { kind: "criterion", record: { type: "decision_point", statement: "x", judged_at: "2026-02-31" } }), ServiceError);
 }));
 
 test("整合:到期的带上事实说明;港股 / 没代码分别说明;来源取不到如实写", withRoot(async (ctx) => {
-  ledgerUpsert(ctx, { kind: "watch", record: { symbol: "300308", name: "中际旭创" } });
-  const th = ledgerUpsert(ctx, { kind: "thesis", record: { symbol: "300308", title: "光模块放量", status: "active" } });
-  ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "300308", thesis_id: th.id, type: "decision_point", statement: "800G 过半", due: "2026-10-01", status: "pending" } });
-  ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "00700.HK", type: "falsifier", statement: "游戏版号停发", due: "2026-10-08", status: "pending" } });
-  ledgerUpsert(ctx, { kind: "criterion", record: { type: "decision_point", statement: "降息落地", due: "2026-10-05", status: "pending" } });
-  ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "300308", type: "decision_point", statement: "未到期", due: "2026-12-01", status: "pending" } });
-  ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "300308", type: "decision_point", statement: "判过", due: "2026-09-01", status: "met", judged_at: "2026-09-02" } });
+  await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "300308", name: "中际旭创" } });
+  const th = await ledgerUpsert(ctx, { kind: "thesis", record: { symbol: "300308", title: "光模块放量", status: "active" } });
+  await ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "300308", thesis_id: th.id, type: "decision_point", statement: "800G 过半", due: "2026-10-01", status: "pending" } });
+  await ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "00700.HK", type: "falsifier", statement: "游戏版号停发", due: "2026-10-08", status: "pending" } });
+  await ledgerUpsert(ctx, { kind: "criterion", record: { type: "decision_point", statement: "降息落地", due: "2026-10-05", status: "pending" } });
+  await ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "300308", type: "decision_point", statement: "未到期", due: "2026-12-01", status: "pending" } });
+  await ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "300308", type: "decision_point", statement: "判过", due: "2026-09-01", status: "met", judged_at: "2026-09-02" } });
   const now = new Date("2026-10-08T09:00:00Z");
   const r = await verdictReview(ctx, {}, new AbortController().signal, now);
   assert.equal(r.today, TODAY);
@@ -159,8 +159,8 @@ function annSnapshot(ctx: ServiceContext, symbol: string, ageMs: number, evidenc
 }
 
 test("公告快照:两小时内的直接用、带上取数时间;更旧的不用(重新取,取不到就如实说)", withRoot(async (ctx) => {
-  ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "300308", type: "decision_point", statement: "新", due: "2026-10-01", status: "pending" } });
-  ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "600519", type: "decision_point", statement: "旧", due: "2026-10-01", status: "pending" } });
+  await ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "300308", type: "decision_point", statement: "新", due: "2026-10-01", status: "pending" } });
+  await ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "600519", type: "decision_point", statement: "旧", due: "2026-10-01", status: "pending" } });
   const fresh = annSnapshot(ctx, "300308", ANN_MAX_AGE_MS - 60_000, [ann("2026-10-05", "三季度业绩预告")]);
   annSnapshot(ctx, "600519", ANN_MAX_AGE_MS + 60_000, [ann("2026-10-05", "旧快照里的公告")]);
   const r = await verdictReview(ctx, {}, new AbortController().signal, new Date("2026-10-08T09:00:00Z"));
@@ -174,7 +174,7 @@ test("定时任务:只报新到期的;同一条不天天推;改了到期日到�
   const job = (day: string, state: unknown, manual = false) => verdictDue({ ctx, day, now: new Date(`${day}T08:30:00Z`), signal: sig, state, manual });
   assert.deepEqual(await job(TODAY, undefined), { messages: [], note: "没有到期的判据" });
 
-  const a = ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "600519", type: "decision_point", statement: "A", due: "2026-10-03", status: "pending" } });
+  const a = await ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "600519", type: "decision_point", statement: "A", due: "2026-10-03", status: "pending" } });
   const r1 = await job(TODAY, undefined);
   assert.equal(r1.messages.length, 1);
   assert.match(r1.messages[0]!.lines[0]!, /A$/);
@@ -183,13 +183,13 @@ test("定时任务:只报新到期的;同一条不天天推;改了到期日到�
   const r2 = await job("2026-10-09", r1.state);
   assert.deepEqual(r2, { messages: [], note: "没有新到期的判据(还有 1 条到期没判)" });
 
-  ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "600519", type: "decision_point", statement: "B", due: "2026-10-09", status: "pending" } });
+  await ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "600519", type: "decision_point", statement: "B", due: "2026-10-09", status: "pending" } });
   const r3 = await job("2026-10-09", r1.state);
   assert.equal(r3.messages[0]!.lines.filter((l) => /到期 2026-/.test(l)).length, 1, "只列新到期的 B");
   assert.ok(r3.messages[0]!.lines.includes("另有 1 条早先到期、还没判"));
 
   // A 改到期日后在新日子再报一次
-  ledgerUpsert(ctx, { kind: "criterion", record: { ...a, symbol: "600519", type: "decision_point", statement: "A", due: "2026-10-09", status: "pending" } });
+  await ledgerUpsert(ctx, { kind: "criterion", record: { ...a, symbol: "600519", type: "decision_point", statement: "A", due: "2026-10-09", status: "pending" } });
   const r4 = await job("2026-10-09", r3.state);
   assert.equal(r4.messages.length, 1);
   assert.match(r4.messages[0]!.lines[0]!, /:A$/);
@@ -199,8 +199,8 @@ test("定时任务:只报新到期的;同一条不天天推;改了到期日到�
 }));
 
  test("提醒对象视图只返回指定同股记录，拒绝私人台账种类", withRoot(async ctx=>{
- const a=ledgerUpsert(ctx,{kind:"criterion",record:{symbol:"600000",type:"decision_point",statement:"A",due:"2026-11-16",status:"pending"}});
- const b=ledgerUpsert(ctx,{kind:"criterion",record:{symbol:"600000",type:"decision_point",statement:"B",due:"2026-11-17",status:"met"}});
+ const a=await ledgerUpsert(ctx,{kind:"criterion",record:{symbol:"600000",type:"decision_point",statement:"A",due:"2026-11-16",status:"pending"}});
+ const b=await ledgerUpsert(ctx,{kind:"criterion",record:{symbol:"600000",type:"decision_point",statement:"B",due:"2026-11-17",status:"met"}});
  const signal=new AbortController().signal;
  const result=await runView(ctx,"calendar_objects",{kind:"criterion",ids:a.id},signal) as {records:LedgerRecord[]};
  assert.deepEqual(result.records.map(r=>r.id),[a.id]);assert.notEqual(a.id,b.id);

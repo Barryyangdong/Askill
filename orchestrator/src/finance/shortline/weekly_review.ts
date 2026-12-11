@@ -223,7 +223,7 @@ export async function startWeeklyReview(ctx: ServiceContext, body: Record<string
 }
 
 async function prepareWeekly(ctx: ServiceContext, body: Record<string, unknown>, end: string, ws: string, today: string, signal: AbortSignal, now: Date, turn?: TurnFn): Promise<ReviewRun> {
-  const agent = turn ? { turn, fingerprint: "", brain: "" } : agentTurnFor(ctx, body);
+  const agent = turn ? { turn, fingerprint: "", brain: "" } : await agentTurnFor(ctx, body);
   const ai = aiName(body);
 
   const { window, gap } = await tradeWindow(ctx, end, WINDOW_DAYS, signal);
@@ -302,7 +302,7 @@ export async function shortlineWeeklyReview(ctx: ServiceContext, query: Record<s
   const date = query.date ?? "";
   if (!validDate(date)) throw new ServiceError("bad_query", "date 要写成 YYYY-MM-DD");
   const ws = weekStart(date);
-  const records = ledgerList(ctx, LEDGER_KIND)[LEDGER_KIND] ?? [];
+  const records = (await ledgerList(ctx, LEDGER_KIND))[LEDGER_KIND] ?? [];
   const versions = records.filter((r) => r.week_start === ws).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
     .flatMap((r): SavedWeekly[] => {
       const v = savedOf(r, LABEL, DESC);

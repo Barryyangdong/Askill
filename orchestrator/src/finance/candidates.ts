@@ -248,7 +248,7 @@ export async function candidatePool(ctx: ServiceContext, query: Record<string, s
     }
   } else {
     // 「我的持仓」= 交易流水重放后还持有的(加上还没迁成流水的旧持有记录),不是台账里出现过的全部代码
-    const listed = uid === "position" ? (() => { const s = ledgerSnapshot(ctx); return heldFromLedger(s.records, s.issues); })() : (ledgerList(ctx)[uid] ?? []).map((r) => ({ symbol: str(r.symbol), name: str(r.name) }));
+    const listed = uid === "position" ? await (async () => { const s = await ledgerSnapshot(ctx); return heldFromLedger(s.records, s.issues); })() : ((await ledgerList(ctx))[uid] ?? []).map((r) => ({ symbol: str(r.symbol), name: str(r.name) }));
     const all = uniqSorted(listed.filter((m) => m.symbol));
     const funds = all.filter((m) => /^\d{6}$/.test(m.symbol) && isCnFundOrBond(m.symbol));
     const other = all.filter((m) => !/^\d{6}$/.test(m.symbol));

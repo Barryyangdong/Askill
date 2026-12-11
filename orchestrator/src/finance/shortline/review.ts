@@ -612,7 +612,7 @@ async function runStage(s: Session, st: StageState, turn: TurnFn): Promise<void>
   }
 }
 
-function save(ctx: ServiceContext, s: Session): void {
+async function save(ctx: ServiceContext, s: Session): Promise<void> {
   if (!s.stages.some((x) => x.status === "done") || s.stages.some((x) => x.status === "cancelled")) return;
   const record: Record<string, unknown> = {
     date: s.date,
@@ -635,7 +635,7 @@ function save(ctx: ServiceContext, s: Session): void {
   const why = ledgerCheck(ctx, s.spec.kind, record);
   if (why) { s.save_error = `没存上:${why}`; return; }
   try {
-    s.saved_id = ledgerInsertMany(ctx, { kind: s.spec.kind, records: [record] })[0]?.id ?? null;
+    s.saved_id = (await ledgerInsertMany(ctx, { kind: s.spec.kind, records: [record] }))[0]?.id ?? null;
   } catch (e) {
     s.save_error = `没存上:${e instanceof Error ? e.message : String(e)}`;
   }
@@ -648,8 +648,9 @@ async function runAll(ctx: ServiceContext, s: Session, turn: TurnFn, now: () => 
     await runStage(s, st, turn);
   }
   s.finished_at = now().toISOString();
+  // 存完再标完成:页面看到「完成」时 saved_id / save_error 已经有了
+  await save(ctx, s);
   s.done = true;
-  save(ctx, s);
   s.finishedAt = Date.now();
 }
 
@@ -715,12 +716,12 @@ export async function startReview(ctx: ServiceContext, body: Record<string, unkn
 
 async function prepareReview(ctx: ServiceContext, body: Record<string, unknown>, date: string, today: string, signal: AbortSignal, now: Date, turn?: TurnFn): Promise<ReviewRun> {
   // 没接 AI 就别白取一遍数
-  const agent = turn ? { turn, fingerprint: "", brain: "" } : agentTurnFor(ctx, body);
+  const agent = turn ? { turn, fingerprint: "", brain: "" } : await agentTurnFor(ctx, body);
   const ai = aiName(body);
 
   const used = [...new Set(SECTIONS.flatMap((d) => d.sources))].filter((k) => k !== "watch");
   const fetched = new Map((await pool(used, FETCH_CONCURRENCY, (k) => fetchSource(ctx, SOURCES[k]!, date, today, signal))).map((f) => [f.source.key, f]));
-  const watched = (ledgerList(ctx, "watch").watch ?? []).map((r) => String(r.symbol ?? ""));
+  const watched = ((await ledgerList(ctx, "watch")).watch ?? []).map((r) => String(r.symbol ?? ""));
   fetched.set("watch", watchHits(watched, fetched, date));
   if (signal.aborted) throw new ServiceError("cancelled", "已取消");
   const emotion = fetched.get("emotion")!;
@@ -829,7 +830,7 @@ export async function shortlineReview(ctx: ServiceContext, query: Record<string,
   const date = query.date ?? "";
   if (!validDate(date)) throw new ServiceError("bad_query", "date 要写成 YYYY-MM-DD");
   sweep();
-  const records = ledgerList(ctx, LEDGER_KIND)[LEDGER_KIND] ?? [];
+  const records = (await ledgerList(ctx, LEDGER_KIND))[LEDGER_KIND] ?? [];
   const versions = records.filter((r) => r.date === date).sort((a, b) => writtenAt(b) - writtenAt(a) || String(b.created_at).localeCompare(String(a.created_at)))
     .map((r) => savedOf(r)).filter((x): x is SavedReview => !!x);
   const counts = new Map<string, number>();

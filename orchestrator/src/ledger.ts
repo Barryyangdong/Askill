@@ -13,6 +13,8 @@
  * 写事务里 —— 内核级互斥,API 与后台两个进程同时写也不会互相覆盖;中途出错整段回滚,一行不写。
  * 这是用户手写的数据,丢一条就是真丢。
  * 旧版本的 `ledger/<kind>.json` 在第一次读写这种台账时自动迁入(见 `importLegacy`),原文件挪进备份文件夹、不删。
+ * 存储可换:`setLedgerBackend` 登记后,对应数据目录的读写交给登记的后端;种类白名单与字段校验仍在这里做。
+ * 对外读写接口一律返回 Promise(本机数据库仍是同步执行)。
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -46,7 +48,7 @@ function newAjv(): InstanceType<typeof AjvCtor> {
 /** 与契约同一份定义,别在这里再写一遍(两处各写一份 = 迟早漂移) */
 export const ENVELOPE_KEYS = LEDGER_ENVELOPE_KEYS;
 
-interface LedgerFile {
+export interface LedgerFile {
   schema_version: number;
   kind: string;
   records: LedgerRecord[];
@@ -260,8 +262,32 @@ function dbError(e: unknown): never {
   throw e;
 }
 
+/* ---------------- 存储接缝 ---------------- */
+
+/** 一个数据目录的台账存在哪:不登记时用本机数据库(默认);登记后由它决定 */
+export interface LedgerBackend {
+  /** 读一种台账的现状 */
+  read(kind: string): Promise<LedgerFile>;
+  /** 读-改-写:在排他事务里读出现状交给 fn(同步,直接改传入的对象),fn 抛错整段回滚、一行不写 */
+  update<T>(kind: string, fn: (data: LedgerFile) => T): Promise<T>;
+}
+
+let backendOf: ((dataRoot: string) => LedgerBackend | null) | null = null;
+
+/** 登记(或清掉)台账后端的选择函数;返回 null 的数据目录仍用本机数据库 */
+export function setLedgerBackend(resolve: ((dataRoot: string) => LedgerBackend | null) | null): void {
+  backendOf = resolve;
+}
+
 /** 读-改-写一种台账:整段在一个写事务里(跨进程互斥),`fn` 抛错就整段回滚、一行不写 */
-function withKind<T>(dataRoot: string, kind: string, fn: (data: LedgerFile) => T): T {
+async function withKind<T>(dataRoot: string, kind: string, fn: (data: LedgerFile) => T): Promise<T> {
+  fileOf(dataRoot, kind);
+  const backend = backendOf?.(dataRoot);
+  if (backend) return backend.update(kind, fn);
+  return withLocalKind(dataRoot, kind, fn);
+}
+
+function withLocalKind<T>(dataRoot: string, kind: string, fn: (data: LedgerFile) => T): T {
   importLegacy(dataRoot, kind);
   try {
     const db = stateDb(dataRoot);
@@ -276,7 +302,14 @@ function withKind<T>(dataRoot: string, kind: string, fn: (data: LedgerFile) => T
 }
 
 /** 只读一种台账。数据库还没建过(从没写过台账)时直接当空的,不为一次读取去建库 */
-function readState(dataRoot: string, kind: string): LedgerFile {
+async function readState(dataRoot: string, kind: string): Promise<LedgerFile> {
+  fileOf(dataRoot, kind);
+  const backend = backendOf?.(dataRoot);
+  if (backend) return backend.read(kind);
+  return readLocalState(dataRoot, kind);
+}
+
+function readLocalState(dataRoot: string, kind: string): LedgerFile {
   importLegacy(dataRoot, kind);
   if (!fs.existsSync(stateDbPath(dataRoot))) return { schema_version: 1, kind, records: [] };
   try { return readKind(stateDb(dataRoot), kind).data; } catch (e) { dbError(e); }
@@ -433,24 +466,25 @@ function importLegacy(dataRoot: string, kind: string): void {
  * 把一种台账按旧版文件格式写到 `dest`(带 `exported_from` 标记;旧版本读它时忽略这个键)。
  * 没有记录也写一份空的 —— 恢复时复制回去就是「这种台账清空」,与备份那一刻一致。返回条数。
  */
-export function exportLedgerKind(dataRoot: string, kind: string, dest: string): number {
-  const data = readState(dataRoot, kind);
+export async function exportLedgerKind(dataRoot: string, kind: string, dest: string): Promise<number> {
+  const data = await readState(dataRoot, kind);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.writeFileSync(dest, fileText(data, kind), { flag: "wx", mode: 0o600 });
   return data.records.length;
 }
 
 /** 导出全部种类(声明过的 + 数据库里有的)到 `destDir/<kind>.json` */
-export function exportLedger(dataRoot: string, destDir: string): { kind: string; records: number }[] {
+export async function exportLedger(dataRoot: string, destDir: string): Promise<{ kind: string; records: number }[]> {
   const names = new Set(Object.keys(kinds()));
-  if (fs.existsSync(stateDbPath(dataRoot))) try {
+  // 登记了后端的数据目录只导出声明过的种类(未声明的种类只在本机数据库里找得到)
+  if (!backendOf?.(dataRoot) && fs.existsSync(stateDbPath(dataRoot))) try {
     for (const r of stateDb(dataRoot).prepare("SELECT DISTINCT kind FROM ledger_records").all() as { kind: string }[]) names.add(r.kind);
   } catch (e) { dbError(e); }
   const out: { kind: string; records: number }[] = [];
   for (const kind of [...names].sort()) {
     if (!/^[a-z][a-z0-9_]{0,31}$/.test(kind)) continue;
     if (Object.prototype.hasOwnProperty.call(kinds(), kind)) {
-      out.push({ kind, records: exportLedgerKind(dataRoot, kind, path.join(destDir, `${kind}.json`)) });
+      out.push({ kind, records: await exportLedgerKind(dataRoot, kind, path.join(destDir, `${kind}.json`)) });
       continue;
     }
     // 插件已不再声明的种类(换过垂类 / 种类改名):照原样导出,不丢
@@ -484,9 +518,9 @@ function newId(kind: string): string {
  *    老记录会全部"不合契约" —— 若在这里抛错,用户的台账会在一次升级后整份打不开,
  *    而且他连进界面把字段补上的机会都没有。比原来的 bug 更糟。
  */
-export function listRecordsChecked(dataRoot: string, kind: string): { records: LedgerRecord[]; issues: LedgerIssue[] } {
+export async function listRecordsChecked(dataRoot: string, kind: string): Promise<{ records: LedgerRecord[]; issues: LedgerIssue[] }> {
   fileOf(dataRoot, kind);
-  const records = readState(dataRoot, kind).records;
+  const records = (await readState(dataRoot, kind)).records;
   const fn = validatorFor(kind);
   const issues: LedgerIssue[] = [];
   for (const r of records) {
@@ -497,8 +531,8 @@ export function listRecordsChecked(dataRoot: string, kind: string): { records: L
   return { records, issues };
 }
 
-export function listRecords(dataRoot: string, kind: string): LedgerRecord[] {
-  return listRecordsChecked(dataRoot, kind).records;
+export async function listRecords(dataRoot: string, kind: string): Promise<LedgerRecord[]> {
+  return (await listRecordsChecked(dataRoot, kind)).records;
 }
 
 /** 即使系统时钟回拨或同一毫秒连写，两次变更仍有不同的版本。 */
@@ -512,7 +546,7 @@ function nextUpdate(prev: LedgerRecord, at = Date.now()): string {
  * 新增或更新一条。带 `id` 且能找到 = 更新(**整条替换,不做字段级合并**);否则新增。
  * 不合并是刻意的:合并会让"我把某个字段清空了"和"我这次没提这个字段"变得无法区分。
  */
-export function upsertRecord(dataRoot: string, kind: string, input: Record<string, unknown>): LedgerRecord {
+export async function upsertRecord(dataRoot: string, kind: string, input: Record<string, unknown>): Promise<LedgerRecord> {
   fileOf(dataRoot, kind);
   const rest: Record<string, unknown> = { ...input };
   const id = rest.id;
@@ -564,13 +598,13 @@ export function checkRecord(kind: string, input: Record<string, unknown>): strin
  * 🔴 同一批的 `created_at` 按传入顺序逐条加 1 毫秒:按录入先后排序的地方(同一天的几条谁先谁后)要能从记录本身还原,
  *    全写成同一个时刻的话,先后就只剩随机 id 决定了。
  */
-export function receiptOf(dataRoot: string, kind: string, key: string): { digest: string; ids: string[] } | undefined {
+export async function receiptOf(dataRoot: string, kind: string, key: string): Promise<{ digest: string; ids: string[] } | undefined> {
   fileOf(dataRoot, kind);
-  return readState(dataRoot, kind).receipts?.[key];
+  return (await readState(dataRoot, kind)).receipts?.[key];
 }
 
 /** 在与批量插入相同的锁和文件中登记取消，迟到请求不能再写入。 */
-export function cancelReceipt(dataRoot: string, kind: string, key: string): "recorded" | "cancelled" {
+export async function cancelReceipt(dataRoot: string, kind: string, key: string): Promise<"recorded" | "cancelled"> {
   fileOf(dataRoot, kind);
   return withKind(dataRoot, kind, (data) => {
     const prior = data.receipts?.[key];
@@ -580,7 +614,7 @@ export function cancelReceipt(dataRoot: string, kind: string, key: string): "rec
   });
 }
 
-export function insertRecords(dataRoot: string, kind: string, inputs: readonly Record<string, unknown>[], receipt?: { key: string; digest: string }): LedgerRecord[] {
+export async function insertRecords(dataRoot: string, kind: string, inputs: readonly Record<string, unknown>[], receipt?: { key: string; digest: string }): Promise<LedgerRecord[]> {
   fileOf(dataRoot, kind);
   const fn = validatorFor(kind);
   const rests = inputs.map((input, i) => {
@@ -635,12 +669,12 @@ function bodyKey(r: Record<string, unknown>): string {
  */
 export type GroupInputs = readonly Record<string, unknown>[] | ((current: readonly LedgerRecord[]) => readonly Record<string, unknown>[]);
 
-export function replaceRecords(
+export async function replaceRecords(
   dataRoot: string,
   kind: string,
   match: (r: LedgerRecord) => boolean,
   inputs: GroupInputs,
-): { records: LedgerRecord[]; saved: LedgerRecord[]; removed: string[] } {
+): Promise<{ records: LedgerRecord[]; saved: LedgerRecord[]; removed: string[] }> {
   fileOf(dataRoot, kind);
   const fn = validatorFor(kind);
   return withKind(dataRoot, kind, (data) => {
@@ -689,7 +723,7 @@ export function replaceRecords(
 }
 
 /** 删除一条。返回是否真的删掉了 —— 调用方要能区分"删了"和"本来就没有" */
-export function removeRecord(dataRoot: string, kind: string, id: string): boolean {
+export async function removeRecord(dataRoot: string, kind: string, id: string): Promise<boolean> {
   if (typeof id !== "string" || !id) throw new LedgerError("bad_id", "id 必须是非空字符串");
   fileOf(dataRoot, kind);
   return withKind(dataRoot, kind, (data) => {
@@ -701,19 +735,19 @@ export function removeRecord(dataRoot: string, kind: string, id: string): boolea
 }
 
 /** 全部种类的记录(界面一次性拉取用) */
-export function listAll(dataRoot: string): Record<string, LedgerRecord[]> {
+export async function listAll(dataRoot: string): Promise<Record<string, LedgerRecord[]>> {
   // 用无原型对象:种类名由插件给,普通 `{}` 上写 `constructor` / `__proto__` 这类键会碰到原型
   // (前者虽能建自有属性但读起来歧义,后者会触发 setter)。注册期已挡住多数,这里再断一次根。
   const out = Object.create(null) as Record<string, LedgerRecord[]>;
-  for (const k of Object.keys(kinds())) out[k] = listRecords(dataRoot, k);
+  for (const k of Object.keys(kinds())) out[k] = await listRecords(dataRoot, k);
   return out;
 }
 
 /** 全部种类里不合契约的记录(界面据此提示"这几条要修",而不是装作没看见) */
-export function listAllIssues(dataRoot: string): Record<string, LedgerIssue[]> {
+export async function listAllIssues(dataRoot: string): Promise<Record<string, LedgerIssue[]>> {
   const out = Object.create(null) as Record<string, LedgerIssue[]>;
   for (const k of Object.keys(kinds())) {
-    const issues = listRecordsChecked(dataRoot, k).issues;
+    const issues = (await listRecordsChecked(dataRoot, k)).issues;
     if (issues.length) out[k] = issues;
   }
   return out;
@@ -731,7 +765,7 @@ if (isEntry(process.argv[1])) {
     const dataRoot = resolveDataRoot(repoRoot, readConfiguredDataRoot(repoRoot));
     const { day, hms } = localStamp();
     const dest = path.resolve(process.argv[3] ?? path.join(dataRoot, "ledger", `数据库导出-${day}-${hms}`));
-    const out = exportLedger(dataRoot, dest);
+    const out = await exportLedger(dataRoot, dest);
     console.log([
       `已把台账按旧版文件格式导出到:${dest}`,
       ...out.map((o) => `- ${o.kind}.json:${o.records} 条`),

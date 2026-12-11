@@ -50,8 +50,8 @@ const sig = new AbortController().signal;
 type Avail = Extract<JournalView, { available: true }>;
 
 test("视图:没改过费率时按成交日期估;用户填过费率的优先", withRoot(async (ctx) => {
-  ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "buy", date: "2023-01-04", shares: 10000, price: 10 } });
-  ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "sell", date: "2023-01-05", shares: 10000, price: 10 } });
+  await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "buy", date: "2023-01-04", shares: 10000, price: 10 } });
+  await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "sell", date: "2023-01-05", shares: 10000, price: 10 } });
   let v = (await journalView(ctx, {}, sig, NOW)) as Avail;
   assert.equal(v.settings.fees_default, true);
   assert.deepEqual(v.settings.fees, DEFAULT_FEES, "给页面的设置不变");
@@ -64,8 +64,8 @@ test("视图:没改过费率时按成交日期估;用户填过费率的优先", 
 }));
 
 test("只改佣金:印花税、过户费仍按成交日期查表;改了哪项只存哪项", withRoot(async (ctx) => {
-  ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "buy", date: "2022-04-27", shares: 10000, price: 10 } });
-  ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "sell", date: "2023-01-05", shares: 10000, price: 10 } });
+  await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "buy", date: "2022-04-27", shares: 10000, price: 10 } });
+  await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "sell", date: "2023-01-05", shares: 10000, price: 10 } });
   await journalAct(ctx, { action: "settings", fees: { commission_rate: 0.0001, commission_min: 0 } }, sig, NOW);
   let v = (await journalView(ctx, {}, sig, NOW)) as Avail;
   assert.equal(v.settings.fees_default, false);
@@ -87,10 +87,10 @@ test("只改佣金:印花税、过户费仍按成交日期查表;改了哪项只
 }));
 
 test("旧版本一起存进去的、和初值相同的印花税和过户费:读取时视为没改过,仍按日期查表", withRoot(async (ctx) => {
-  ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "buy", date: "2023-01-04", shares: 10000, price: 10 } });
-  ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "sell", date: "2023-01-05", shares: 10000, price: 10 } });
+  await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "buy", date: "2023-01-04", shares: 10000, price: 10 } });
+  await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "sell", date: "2023-01-05", shares: 10000, price: 10 } });
   // 模拟旧表单:只改了佣金,却把 4 项一起写进台账
-  ledgerUpsert(ctx, { kind: "journal_settings", record: { commission_rate: 0.0001, commission_min: 5, stamp_tax_rate: DEFAULT_FEES.stamp_tax_rate, transfer_fee_rate: DEFAULT_FEES.transfer_fee_rate } });
+  await ledgerUpsert(ctx, { kind: "journal_settings", record: { commission_rate: 0.0001, commission_min: 5, stamp_tax_rate: DEFAULT_FEES.stamp_tax_rate, transfer_fee_rate: DEFAULT_FEES.transfer_fee_rate } });
   const v = (await journalView(ctx, {}, sig, NOW)) as Avail;
   assert.equal(v.settings.fees_default, false);
   assert.deepEqual(v.settings.fees_custom, ["commission_rate", "commission_min"], "佣金存了就算;和初值相同的税费不算");

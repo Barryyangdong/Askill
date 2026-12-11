@@ -121,7 +121,7 @@ async function latestTradingDay(ctx: ServiceContext, today: string, signal: Abor
 export async function journalAttribution(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()) {
   const today = localClock(now, SCHEDULE_TZ).day;
   if (query.date !== undefined && (!realDay(query.date) || query.date > today)) throw new ServiceError("bad_query", "date 要写成 YYYY-MM-DD,而且不能晚于今天");
-  const d = loadJournalData(ctx);
+  const d = await loadJournalData(ctx);
   if (!d.settings.fees) return { available: false as const, reason: d.settings.problem ?? "交易日志设置有问题", gaps: [] as string[] };
   const date = query.date ?? await latestTradingDay(ctx, today, signal);
   const v = await shortlineVerify(ctx, { date }, signal, now);

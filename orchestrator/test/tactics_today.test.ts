@@ -48,16 +48,16 @@ test("今日入选：预设和我的战法都能跑；带自选名单只在规�
   assert.equal((sent.tactic as { name: string }).name, "空间龙头");
   assert.equal("context" in sent, false, "规则没用到自选就不带名单");
 
-  ledgerUpsert(ctx, { kind: "watch", record: { symbol: "600519", name: "贵州茅台" } });
-  ledgerUpsert(ctx, { kind: "watch", record: { symbol: "00700.HK", name: "腾讯控股" } });
-  ledgerUpsert(ctx, { kind: "watch", record: { symbol: "000001", name: "平安银行" } });
+  await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "600519", name: "贵州茅台" } });
+  await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "00700.HK", name: "腾讯控股" } });
+  await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "000001", name: "平安银行" } });
   const mine = { ...AST, name: "自选里的涨停", pool_exclude: [{ ind: "in_watchlist", op: "is", value: false }] };
   const saved = (await act(ctx, { action: "save", base_version: 0, tactic: mine })) as { id: string };
   await act(ctx, { action: "today", tactic_id: saved.id, date: "2026-12-03" });
   const sent2 = calls.filter((c) => c.action === "today").at(-1)!;
   assert.deepEqual(sent2.context, { watchlist: ["000001", "600519"] });
   assert.equal(sent2.date, "2026-12-03");
-  assert.deepEqual(tacticContext(ctx, AST), {});
+  assert.deepEqual((await tacticContext(ctx, AST)), {});
 
   fakePython({ today: () => ({ ok: false, refused: { reason: "本机还没有战法面板数据", remedy: "先回补" } }) });
   assert.deepEqual(await act(ctx, { action: "today", preset: "space_leader" }), { ok: false, owner: { kind: "preset", id: "space_leader", version: null }, refused: { reason: "本机还没有战法面板数据", remedy: "先回补" } });
@@ -74,7 +74,7 @@ test("自选名单只读台账的「我的自选」一种，不写台账", () =>
 
 test("回测把自选名单随请求带上（规则用到时），不写进回测记录", async () => withRoot(async (ctx) => {
   const calls = fakePython({ run: () => ({ ok: true, result: { header: {}, default_hold: 5, stats: { n: 0 }, samples: [] } }) });
-  ledgerUpsert(ctx, { kind: "watch", record: { symbol: "600519", name: "贵州茅台" } });
+  await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "600519", name: "贵州茅台" } });
   const saved = (await act(ctx, { action: "save", base_version: 0, tactic: { ...AST, pool_exclude: [{ ind: "in_watchlist", op: "is", value: false }] } })) as { id: string };
   await act(ctx, { action: "run", tactic_id: saved.id, settings: { range: { months: 3 }, commission_bps: 2.5, slippage_pct: 0.1, oos_ratio: 0.3 } });
   await tacticsIdle();

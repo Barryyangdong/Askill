@@ -350,7 +350,7 @@ test("链路:各段只看自己的证据;之后的数不进;只给当天的来�
     assert.match(r.conditions_note, /另有 1 条/);
 
     assert.ok(r.saved_id); assert.equal(r.save_error, null);
-    const saved = ledgerList(ctx, "shortline_review").shortline_review!;
+    const saved = (await ledgerList(ctx, "shortline_review")).shortline_review!;
     assert.equal(saved.length, 1);
     assert.equal(saved[0]!.ai, "Claude 订阅");
     assert.equal(saved[0]!.settled, true);
@@ -410,7 +410,7 @@ test("还没收盘:提示 AI 并存成未收盘版;当天的行业资金流东�
     assert.ok(r.gaps.some((g) => /情绪四项:不完整\(这一天还没收盘\)/.test(g)));
     assert.ok(r.gaps.some((g) => /改用行业资金流\(新浪口径/.test(g)));
     assert.ok(turn.seen.find((x) => x.session.endsWith("-capital"))!.message.includes(id("sina")));
-    assert.equal(ledgerList(ctx, "shortline_review").shortline_review![0]!.settled, false);
+    assert.equal((await ledgerList(ctx, "shortline_review")).shortline_review![0]!.settled, false);
   } finally { cleanup(ctx); }
 });
 
@@ -439,7 +439,7 @@ test("格式不对重试一次;再不对这段算失败,其余照写;一段都�
       assert.deepEqual(f.stages.map((s) => s.status), ["failed", "failed", "failed", "failed", "skipped"]);
       assert.match(f.stages[4]!.error!, /前面几段都没写成/);
       assert.equal(f.saved_id, null);
-      assert.deepEqual(ledgerList(ctx2, "shortline_review").shortline_review ?? [], []);
+      assert.deepEqual((await ledgerList(ctx2, "shortline_review")).shortline_review ?? [], []);
     } finally { cleanup(ctx2); }
   } finally { cleanup(ctx); }
 });
@@ -452,7 +452,7 @@ test("🔴 开工后 AI 来源换了:这一轮不调 AI 直接停,后面几段�
     // 没指定 llm = 用后台默认;开工时是 Claude 订阅,中途被改成 Codex 订阅
     const cfg = (profile: string) => fs.writeFileSync(path.join(ctx.dataRoot, "config.json"), JSON.stringify({ provider: { profile } }));
     cfg("cli-claude");
-    const agent = agentTurnFor(ctx, { executionMode: "agent" });
+    const agent = await agentTurnFor(ctx, { executionMode: "agent" });
     cfg("cli-codex");
     await assert.rejects(agent.turn("写一段", "s1"), (e: unknown) => e instanceof ServiceError && e.code === "ai_source_changed");
 
@@ -496,7 +496,7 @@ test("中途停:已写好的留着,正在写的和后面的都标已停止;整�
     assert.equal(r.outcome, "cancelled");
     assert.deepEqual(r.stages.map((x) => x.status), ["done", "cancelled", "cancelled", "cancelled", "cancelled"]);
     assert.equal(r.saved_id, null);
-    assert.deepEqual(ledgerList(ctx, "shortline_review").shortline_review ?? [], []);
+    assert.deepEqual((await ledgerList(ctx, "shortline_review")).shortline_review ?? [], []);
     assert.throws(() => cancelReview("nope"), (e: unknown) => e instanceof ServiceError && e.code === "not_found");
   } finally { cleanup(ctx); }
 });

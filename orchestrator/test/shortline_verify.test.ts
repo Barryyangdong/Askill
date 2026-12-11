@@ -313,32 +313,32 @@ test("取不到的说清楚:日 K 没取到就没有前一晚;事实表没取到
 
 test("写条件:整晚替换;没变的不重写;下一场开盘后不收;不是交易日、重复、超量、乱填都拒", async () => {
   const ctx = fakeCtx();
-  const list = () => ledgerList(ctx, "verification").verification!;
+  const list = async () => (await ledgerList(ctx, "verification")).verification!;
   try {
     ctx.setCfg({ klines: K });
     const r = await act(ctx, { action: "save", date: "2026-10-09", items: [
       { metric: "limit_up_count", direction: "up", reason: " 延续 " }, { metric: "broken_rate", direction: "down" }] }, "2026-10-09T12:00:00Z");
     assert.deepEqual(r.items.map((x) => [x.metric, x.direction, x.reason]), [["limit_up_count", "up", "延续"], ["broken_rate", "down", ""]]);
-    const before = Object.fromEntries(list().map((x) => [x.metric, x.updated_at]));
+    const before = Object.fromEntries((await list()).map((x) => [x.metric, x.updated_at]));
 
     // 第二次:涨停那条没变、炸板率改方向、新增最高板 → 涨停那条 updated_at 不动
     await new Promise((res) => setTimeout(res, 5));
     await act(ctx, { action: "save", date: "2026-10-09", items: [
       { metric: "limit_up_count", direction: "up", reason: "延续" }, { metric: "broken_rate", direction: "up" }, { metric: "highest_board", direction: "flat" }] }, "2026-10-09T13:00:00Z");
-    const after = Object.fromEntries(list().map((x) => [x.metric, x]));
+    const after = Object.fromEntries((await list()).map((x) => [x.metric, x]));
     assert.equal(after.limit_up_count!.updated_at, before.limit_up_count, "没变就不重写,免得被当成事后改");
     assert.notEqual(after.broken_rate!.updated_at, before.broken_rate);
     assert.equal(after.broken_rate!.direction, "up");
-    assert.equal(list().length, 3);
+    assert.equal((await list()).length, 3);
     // 清空
     await act(ctx, { action: "save", date: "2026-10-09", items: [] }, "2026-10-09T13:00:00Z");
-    assert.equal(list().length, 0);
+    assert.equal((await list()).length, 0);
 
     // 下一场(10-09)09:15 以后不能再写 10-08 那晚;09:14 还行
     await act(ctx, { action: "save", date: "2026-10-08", items: [{ metric: "limit_up_count", direction: "up" }] }, "2026-10-09T01:14:00Z");
     await assert.rejects(act(ctx, { action: "save", date: "2026-10-08", items: [{ metric: "limit_up_count", direction: "down" }] }, "2026-10-09T01:15:00Z"),
       (e: unknown) => e instanceof ServiceError && /已经开盘/.test(e.message));
-    assert.equal(list()[0]!.direction, "up");
+    assert.equal((await list())[0]!.direction, "up");
 
     const bad: [Record<string, unknown>, RegExp][] = [
       [{ action: "delete", date: "2026-10-09", items: [] }, /action=save/],
@@ -355,7 +355,7 @@ test("写条件:整晚替换;没变的不重写;下一场开盘后不收;不是�
     for (const [b, re] of bad) {
       await assert.rejects(act(ctx, b, "2026-10-10T08:00:00Z"), (e: unknown) => e instanceof ServiceError && re.test(e.message), JSON.stringify(b).slice(0, 80));
     }
-    assert.equal(list().length, 1, "拒掉的一条都没写");
+    assert.equal((await list()).length, 1, "拒掉的一条都没写");
   } finally { cleanup(ctx); }
 });
 
@@ -370,7 +370,7 @@ test("人物研判追加条件保留已写的条件和时间，重试不重复�
     await save("append","broken_rate","down","人物方法的反证");
     await save("append","broken_rate","down","另一种表述");
     await assert.rejects(save("append","limit_up_count","down","相反判断"),/其他方向/);
-    const current = itemsByDate(ledgerList(ctx,"verification").verification!).byDate.get(date)!;
+    const current = itemsByDate((await ledgerList(ctx,"verification")).verification!).byDate.get(date)!;
     assert.equal(current.length,2);
     assert.deepEqual(current.find(it=>it.metric==="limit_up_count"),original.items[0]);
     assert.equal(current.find(it=>it.metric==="broken_rate")?.reason,"人物方法的反证");
@@ -379,19 +379,19 @@ test("人物研判追加条件保留已写的条件和时间，重试不重复�
 
 test("🔴 写条件整晚只落一次盘:写盘失败时原来那晚一条不少(审计 2026-10-11 Codex 范围 2 第 4 条)", async () => {
   const ctx = fakeCtx();
-  const list = () => ledgerList(ctx, "verification").verification!;
+  const list = async () => (await ledgerList(ctx, "verification")).verification!;
   try {
     ctx.setCfg({ klines: K });
     await act(ctx, { action: "save", date: "2026-10-09", items: [{ metric: "limit_up_count", direction: "up", reason: "A" }, { metric: "broken_rate", direction: "down" }] }, "2026-10-09T12:00:00Z");
     // 换成完全不同的两条(要删两条、加两条)
     await act(ctx, { action: "save", date: "2026-10-09", items: [{ metric: "highest_board", direction: "flat" }, { metric: "market_limit_down", direction: "up" }] }, "2026-10-09T12:10:00Z");
-    assert.deepEqual(list().map((x) => x.metric).sort(), ["highest_board", "market_limit_down"]);
+    assert.deepEqual((await list()).map((x) => x.metric).sort(), ["highest_board", "market_limit_down"]);
     // 写盘失败:删和加在同一个数据库事务里,这晚原样不动,不会只剩一半
     const undo = failLedgerWrites(ctx.dataRoot, "verification");
     try {
       await assert.rejects(act(ctx, { action: "save", date: "2026-10-09", items: [{ metric: "limit_up_count", direction: "down" }] }, "2026-10-09T12:20:00Z"));
     } finally { undo(); }
-    assert.deepEqual(list().map((x) => x.metric).sort(), ["highest_board", "market_limit_down"]);
+    assert.deepEqual((await list()).map((x) => x.metric).sort(), ["highest_board", "market_limit_down"]);
   } finally { cleanup(ctx); }
 });
 test("写条件:今天是工作日、日 K 还没有今天也放行;日 K 取不到放行(对账时照样查事后)", async () => {
@@ -418,11 +418,11 @@ test("写条件:日 K 里还没有下一场、日历说今天开市 → 今天 0
     await act(ctx, { action: "save", date: "2026-10-09", items: [{ metric: "limit_up_count", direction: "up" }] }, "2026-10-12T01:10:00Z");
     await assert.rejects(act(ctx, { action: "save", date: "2026-10-09", items: [] }, "2026-10-12T01:20:00Z"),
       (e: unknown) => e instanceof ServiceError && /2026-10-12 已经开盘/.test(e.message), "开盘后删条件也不行");
-    assert.equal(ledgerList(ctx, "verification").verification!.length, 1);
+    assert.equal((await ledgerList(ctx, "verification")).verification!.length, 1);
     // 日历说今天休市(工作日):下一场还没到,照常能改
     ctx.setCfg({ klines: K, calendar: { day: "2026-10-12", trading: false } });
     await act(ctx, { action: "save", date: "2026-10-09", items: [] }, "2026-10-12T02:00:00Z");
-    assert.equal(ledgerList(ctx, "verification").verification!.length, 0);
+    assert.equal((await ledgerList(ctx, "verification")).verification!.length, 0);
     // 国庆:今天(10-01,周四)是工作日但休市 → 不收今天的条件
     ctx.setCfg({ klines: K.filter((d) => d <= "2026-09-30"), calendar: { day: "2026-10-01", trading: false } });
     await assert.rejects(act(ctx, { action: "save", date: "2026-10-01", items: [{ metric: "limit_up_count", direction: "up" }] }, "2026-10-01T12:00:00Z"),
@@ -432,18 +432,18 @@ test("写条件:日 K 里还没有下一场、日历说今天开市 → 今天 0
 
 test("写条件:日 K 和日历都取不到时,下一个工作日 09:15 起不许删(删掉的不留记录);改写照常放行、对账时标事后", async () => {
   const ctx = fakeCtx();
-  const list = () => ledgerList(ctx, "verification").verification!;
+  const list = async () => (await ledgerList(ctx, "verification")).verification!;
   try {
     ctx.setCfg({});
     await act(ctx, { action: "save", date: "2026-10-08", items: [{ metric: "limit_up_count", direction: "up" }, { metric: "broken_rate", direction: "down" }] }, "2026-10-08T12:00:00Z");
     await assert.rejects(act(ctx, { action: "save", date: "2026-10-08", items: [{ metric: "limit_up_count", direction: "up" }] }, "2026-10-09T02:00:00Z"),
       (e: unknown) => e instanceof ServiceError && /不能删/.test(e.message));
-    assert.equal(list().length, 2);
+    assert.equal((await list()).length, 2);
     await act(ctx, { action: "save", date: "2026-10-08", items: [{ metric: "limit_up_count", direction: "down" }, { metric: "broken_rate", direction: "down" }] }, "2026-10-09T02:00:00Z");
-    assert.equal(list().find((x) => x.metric === "limit_up_count")!.direction, "down", "改写放行(写下时间在 09:15 之后,对账时是事后)");
+    assert.equal((await list()).find((x) => x.metric === "limit_up_count")!.direction, "down", "改写放行(写下时间在 09:15 之后,对账时是事后)");
     // 09:15 以前删,放行
     await act(ctx, { action: "save", date: "2026-10-08", items: [{ metric: "limit_up_count", direction: "down" }] }, "2026-10-09T01:00:00Z");
-    assert.equal(list().length, 1);
+    assert.equal((await list()).length, 1);
   } finally { cleanup(ctx); }
   const wk = fakeCtx();
   try {
@@ -451,6 +451,6 @@ test("写条件:日 K 和日历都取不到时,下一个工作日 09:15 起不�
     wk.setCfg({ klines: K });
     await act(wk, { action: "save", date: "2026-10-09", items: [{ metric: "limit_up_count", direction: "up" }] }, "2026-10-09T12:00:00Z");
     await act(wk, { action: "save", date: "2026-10-09", items: [] }, "2026-10-10T08:00:00Z");
-    assert.equal(ledgerList(wk, "verification").verification!.length, 0);
+    assert.equal((await ledgerList(wk, "verification")).verification!.length, 0);
   } finally { cleanup(wk); }
 });

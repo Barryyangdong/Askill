@@ -11,7 +11,7 @@ import { configFromArgs } from "../src/run.ts";
 import "../src/finance/register.ts";   // 测试文件也是入口:插件要先注册
 function tmpRepo(): string { return fs.mkdtempSync(path.join(os.tmpdir(), "vra-pc-")); }
 
-test("产品配置:无文件 → 内置默认;相对路径相对产品根解析;没有默认大脑", () => {
+test("产品配置:无文件 → 内置默认;相对路径相对产品根解析;没有默认大脑", async () => {
   const repo = tmpRepo();
   const pc = loadProductConfig(repo, { env: {} });
   assert.deepEqual(pc.sources, ["builtin"]);
@@ -25,7 +25,7 @@ test("产品配置:无文件 → 内置默认;相对路径相对产品根解析;
   assert.deepEqual(pc.ignoredLegacy, []);
 });
 
-test("产品配置:产品文件 ← 用户文件 ← 环境变量 ← CLI 逐层覆盖;schema 拒绝未知字段、密钥与非法 id", () => {
+test("产品配置:产品文件 ← 用户文件 ← 环境变量 ← CLI 逐层覆盖;schema 拒绝未知字段、密钥与非法 id", async () => {
   const repo = tmpRepo();
   fs.writeFileSync(path.join(repo, PRODUCT_CONFIG_FILE), JSON.stringify({ defaults: { max_retries: 1 }, paths: { data_root: "data" } }));
   fs.mkdirSync(path.join(repo, "data"), { recursive: true });
@@ -63,7 +63,7 @@ test("产品配置:产品文件 ← 用户文件 ← 环境变量 ← CLI 逐层
   assert.throws(() => loadProductConfig(repo, { env: {} }), /JSON/);
 });
 
-test("显式给了空的来源覆盖:进校验报错,不按真假值跳过、落回后台默认", () => {
+test("显式给了空的来源覆盖:进校验报错,不按真假值跳过、落回后台默认", async () => {
   const repo = tmpRepo();
   fs.writeFileSync(path.join(repo, PRODUCT_CONFIG_FILE), JSON.stringify({ paths: { data_root: "data" } }));
   fs.mkdirSync(path.join(repo, "data"), { recursive: true });
@@ -72,7 +72,7 @@ test("显式给了空的来源覆盖:进校验报错,不按真假值跳过、落
   assert.throws(() => loadProductConfig(repo, { env: {}, providerOverride: "" }), /不是合法的 AI 来源 id/);
 });
 
-test("v1 旧配置照样能加载:旧引擎字段与旧环境变量只记进 ignoredLegacy,绝不被当成默认大脑", () => {
+test("v1 旧配置照样能加载:旧引擎字段与旧环境变量只记进 ignoredLegacy,绝不被当成默认大脑", async () => {
   const repo = tmpRepo();
   fs.writeFileSync(path.join(repo, PRODUCT_CONFIG_FILE), JSON.stringify({ engine: { codex_path: "engine/bin/codex", codex_home: "home" } }));
   fs.mkdirSync(path.join(repo, ".local"), { recursive: true });
@@ -91,24 +91,24 @@ test("v1 旧配置照样能加载:旧引擎字段与旧环境变量只记进 ign
   assert.ok(!("reasoning" in pc.defaults) && !("constitution" in pc.paths), "旧字段不混进合并后的配置");
 });
 
-test("configFromArgs:产品配置进入 RunConfig;CLI 覆盖配置文件;旧引擎字段不影响干跑", () => {
+test("configFromArgs:产品配置进入 RunConfig;CLI 覆盖配置文件;旧引擎字段不影响干跑", async () => {
   const repo = tmpRepo();
   fs.writeFileSync(path.join(repo, PRODUCT_CONFIG_FILE), JSON.stringify({ engine: { codex_path: "engine/bin/codex" }, defaults: { turn_timeout_min: 7, gate_retries: 1 } }));
-  let { cfg, sources } = configFromArgs({ symbol: "300308", "repo-root": repo, "no-agent": true }, {});
+  let { cfg, sources } = await configFromArgs({ symbol: "300308", "repo-root": repo, "no-agent": true }, {});
   assert.equal(cfg.turnTimeoutMs, 7 * 60_000);
   assert.equal(cfg.gateRetries, 1);
   assert.equal(cfg.runDir, path.join(repo, ".local", "runs", cfg.runId));
   assert.equal(cfg.constitutionPath, path.join(repo, "methodology", "constitution.md"));
   assert.equal(cfg.engine, "none");
   assert.ok(sources.some((s) => s.endsWith(PRODUCT_CONFIG_FILE)));
-  ({ cfg } = configFromArgs({ symbol: "300308", "repo-root": repo, "no-agent": true, "turn-timeout-min": "3", "gate-retries": "0" }, {}));
+  ({ cfg } = await configFromArgs({ symbol: "300308", "repo-root": repo, "no-agent": true, "turn-timeout-min": "3", "gate-retries": "0" }, {}));
   assert.equal(cfg.turnTimeoutMs, 3 * 60_000);
   assert.equal(cfg.gateRetries, 0);
 });
 
 /* ===== 数据根:代码与用户数据分离 ===== */
 
-test("VRA_DATA_ROOT 改数据根 —— 用户配置与产物必须同时跟着走", () => {
+test("VRA_DATA_ROOT 改数据根 —— 用户配置与产物必须同时跟着走", async () => {
   const repo = tmpRepo();
   const data = tmpRepo();                        // 一个与产品根完全无关的位置
   // 用户配置放在**新数据根**下:能读到它,才证明"读配置的根"确实换了
@@ -120,11 +120,11 @@ test("VRA_DATA_ROOT 改数据根 —— 用户配置与产物必须同时跟着�
   assert.equal(pc.defaults.max_retries, 4, "没读到新数据根下的用户配置 —— 说明读配置的根还是旧的");
   assert.equal(pc.provider.profile, "cli-codebuddy");
   assert.ok(pc.sources.some((s) => s.startsWith(data)), `用户配置来源应指向新数据根:${pc.sources.join(" / ")}`);
-  const { cfg } = configFromArgs({ symbol: "300308", "repo-root": repo, "no-agent": true }, { VRA_DATA_ROOT: data });
+  const { cfg } = await configFromArgs({ symbol: "300308", "repo-root": repo, "no-agent": true }, { VRA_DATA_ROOT: data });
   assert.equal(cfg.runDir, path.join(data, "runs", cfg.runId), "运行产物要落在新数据根");
 });
 
-test("调用方显式 override 优先于 VRA_DATA_ROOT", () => {
+test("调用方显式 override 优先于 VRA_DATA_ROOT", async () => {
   const repo = tmpRepo();
   const viaEnv = tmpRepo();
   const viaOpt = tmpRepo();

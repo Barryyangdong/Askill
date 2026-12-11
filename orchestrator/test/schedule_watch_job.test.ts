@@ -69,7 +69,7 @@ const codes = (n: number) => Array.from({ length: n }, (_, i) => String(600000 +
 test("🔴 自选超过 50 只:行情每 50 只一批取,结果合并;一批失败只影响那一批并写明(审计第三轮 B5)", async () => {
   const ctx = fakeCtx();
   try {
-    for (const c of codes(51)) ledgerUpsert(ctx, { kind: "watch", record: { symbol: c, name: `样本${c}` } });
+    for (const c of codes(51)) await ledgerUpsert(ctx, { kind: "watch", record: { symbol: c, name: `样本${c}` } });
     ctx.setCfg({ day: "2026-10-12" });
     const r = await runOn(ctx, "2026-10-12", undefined);
     const batches = ctx.calls().filter((c) => c.ep === "tx_quotes_batch").map((c) => c.args!.codes!.length).sort((a, b) => b - a);
@@ -97,7 +97,7 @@ test("🔴 自选超过 50 只:行情每 50 只一批取,结果合并;一批失�
 test("🔴 公告取数失败不推进检查起点:恢复后补提醒一次,之后不再重复(审计第三轮 B6)", async () => {
   const ctx = fakeCtx();
   try {
-    ledgerUpsert(ctx, { kind: "watch", record: { symbol: "600519", name: "贵州茅台" } });
+    await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "600519", name: "贵州茅台" } });
     ctx.setCfg({ day: "2026-10-12" });
     let r = await runOn(ctx, "2026-10-12", undefined);
     assert.deepEqual(r.state, { since: "2026-10-12", seen: { "600519": [] }, behind: {} });

@@ -237,7 +237,7 @@ export async function pool<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>
 }
 
 async function watchChanges(j: JobContext): Promise<JobResult> {
-  const recs = ledgerList(j.ctx, "watch").watch ?? [];
+  const recs = (await ledgerList(j.ctx, "watch")).watch ?? [];
   const watch = [...new Map(recs.flatMap((r) => (typeof r.symbol === "string" && r.symbol
     ? [[r.symbol, { symbol: r.symbol, name: typeof r.name === "string" ? r.name : "" }] as const] : []))).values()];
   if (!watch.length) return { messages: [], note: "自选为空,没有可看的" };

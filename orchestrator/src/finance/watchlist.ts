@@ -4,7 +4,7 @@ import { normalizeMarketSymbol } from "./market_symbol.ts";
 
 registerView({
   id: "watchlist", label: "自选",
-  run: async ctx => ledgerList(ctx, "watch").watch ?? [],
+  run: async ctx => (await ledgerList(ctx, "watch")).watch ?? [],
   act: async (ctx, body) => {
     const { action, symbols } = body;
     if (action !== "add" && action !== "remove" && action !== "replace") throw new ServiceError("bad_request", "未知自选操作");
@@ -13,7 +13,7 @@ registerView({
     }
     const wanted = new Set(symbols.map(s => normalizeMarketSymbol(s)!));
     let added = 0;
-    ledgerReplace(ctx, {
+    await ledgerReplace(ctx, {
       kind: "watch",
       match: row => {
         const code = normalizeMarketSymbol(row.symbol);
@@ -29,6 +29,6 @@ registerView({
         return [...kept, ...fresh.map(symbol => ({ symbol }))];
       },
     });
-    return { added, records: ledgerList(ctx, "watch").watch ?? [] };
+    return { added, records: (await ledgerList(ctx, "watch")).watch ?? [] };
   },
 });

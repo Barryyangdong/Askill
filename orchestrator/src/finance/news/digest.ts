@@ -102,7 +102,7 @@ export async function newsDigestAct(ctx: ServiceContext, body: unknown, signal: 
   if (!DAY.test(day) || day > clock.day) throw new ServiceError("bad_query", "day 要写成 YYYY-MM-DD,且不能是未来的日子");
   const window = (typeof b.window === "string" && b.window in DIGEST_WINDOWS ? b.window : "all") as DigestWindow;
   // 没接 AI 就别白取一遍数
-  const agent = turnOf(ctx, { llm: b.llm, executionMode: b.executionMode });
+  const agent = await turnOf(ctx, { llm: b.llm, executionMode: b.executionMode });
   const now = day === clock.day ? `${day} ${dateFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(new Date())}` : `${day} 23:59:59`;
   const { from, to } = windowRange(day, window, now);
   const raw = [prevWeekday(day), day].flatMap((d) => readArchive(ctx, d)).filter((x) => x.time > from && x.time <= to);

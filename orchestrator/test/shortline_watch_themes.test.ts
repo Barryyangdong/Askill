@@ -336,11 +336,11 @@ test("点开一个题材：成分股分有地位 / 其他两组，分时、日 K
 test("持仓管理读数：题材环境、健康分、事实标签、总仓位汇总；标 local_only；状态变化的事件只在内存里，不落盘", async () => {
   const ctx = tmpCtx();
   try {
-    assert.deepEqual([positionsRead(ctx).reason, positionsRead(ctx).local_only, positionsRead(ctx).privacy], ["没有持仓", true, POSITIONS_PRIVACY]);
-    ledgerUpsert(ctx, { kind: "position", record: { symbol: "000001", name: "名01", shares: 1000, cost: 8 } });
-    ledgerUpsert(ctx, { kind: "position", record: { symbol: "600002", name: "名02", shares: 500, cost: 12 } });
-    assert.match(positionsRead(ctx).reason!, /还没有今天的题材读数/);
-    assert.deepEqual(positionsRead(ctx).rows, [], "没有读数时不列一排 0");
+    assert.deepEqual([(await positionsRead(ctx)).reason, (await positionsRead(ctx)).local_only, (await positionsRead(ctx)).privacy], ["没有持仓", true, POSITIONS_PRIVACY]);
+    await ledgerUpsert(ctx, { kind: "position", record: { symbol: "000001", name: "名01", shares: 1000, cost: 8 } });
+    await ledgerUpsert(ctx, { kind: "position", record: { symbol: "600002", name: "名02", shares: 500, cost: 12 } });
+    assert.match((await positionsRead(ctx)).reason!, /还没有今天的题材读数/);
+    assert.deepEqual((await positionsRead(ctx)).rows, [], "没有读数时不列一排 0");
 
     const d = deps();
     const v = await shortlineWatchPositionsAct(ctx, { action: "poll" }, signal, d);

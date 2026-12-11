@@ -285,7 +285,7 @@ test("视图:各时点状态如实分开(存了 / 没存原因 / 还没到);竞�
     const f = fakeFetch({ tx_quotes_batch: intraday });
     await captureSnapshot(ctx, "10:00", signal, { fetch: f.fetch, clock: clockSeq("10:01") });
     await intradayBeat({ ctx, signal, gate: async () => ({ status: "open" }) }, { fetch: fakeFetch({ cn_shortline_ladder: new Error("连不上") }).fetch, clock: clockSeq("11:31") });
-    ledgerInsertMany(ctx, { kind: "verification", records: [
+    await ledgerInsertMany(ctx, { kind: "verification", records: [
       { date: PREV, metric: "limit_up_count", direction: "up", reason: "量能回来" },
       { date: PREV, metric: "money_effect_median", direction: "down" },
       { date: PREV, metric: "theme_concentration", direction: "up" },

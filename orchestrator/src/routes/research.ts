@@ -38,7 +38,7 @@ export function libraryRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
 }
 
 export function runRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
-  on(app, "POST", "/research", jsonBody(), (c) => reply(c, 202, startResearch(ctx, c.var.body as ResearchStartRequest)));
+  on(app, "POST", "/research", jsonBody(), async (c) => reply(c, 202, await startResearch(ctx, c.var.body as ResearchStartRequest)));
   on(app, "POST", "/research/cancel",
     jsonBody({ schema: ResearchCancelRequest, invalid: () => { throw new ServiceError("bad_request", "取消只接受研究编号"); } }),
     (c) => reply(c, 200, cancelResearch(ctx, bodyOf(c, ResearchCancelRequest).run_id)));

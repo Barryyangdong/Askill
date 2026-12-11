@@ -230,7 +230,7 @@ async function generate(ctx: ServiceContext, mentorId: string, persona: MentorPe
   const { input, gaps } = await gather(ctx, mentorId, persona, frame, deps, now);
   const { context, message } = buildPersonaReadingPrompt(input);
   const outputSchema = z.toJSONSchema(personaReadingSchema);
-  const brain = brainLabelOf(ctx, llm);
+  const brain = await brainLabelOf(ctx, llm);
   let error = "";
   for (let attempt = 0; attempt < 2; attempt++) {
     let reply: string;

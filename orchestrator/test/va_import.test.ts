@@ -36,7 +36,7 @@ function withRoot(fn: (ctx: ServiceContext, va: string) => Promise<void> | void)
 }
 
 const act = async (ctx: ServiceContext, body: Record<string, unknown>) => runViewAction(ctx, "va_import", body, sig);
-const list = (ctx: ServiceContext, kind: string): LedgerRecord[] => ledgerList(ctx, kind)[kind] ?? [];
+const list = async (ctx: ServiceContext, kind: string): Promise<LedgerRecord[]> => (await ledgerList(ctx, kind))[kind] ?? [];
 const grp = (p: ImportPreview, key: string) => p.groups.find((g) => g.key === key)!;
 const reasons = (p: ImportPreview, key: string) => grp(p, key).skipped.map((s) => s.why);
 
@@ -106,7 +106,7 @@ test("预览:逐类列出能导的、已导过的、跳过的和原因;不写任
 }));
 
 test("导入:写进新版各处、先备份;交易日志按轮拆开、标注挂在每轮第一笔;再导一次什么都不写", withRoot(async (ctx, va) => {
-  ledgerUpsert(ctx, { kind: "note", record: { title: "已有的笔记", body: "x", category: "review" } });
+  await ledgerUpsert(ctx, { kind: "note", record: { title: "已有的笔记", body: "x", category: "review" } });
   const before = hashTree(va);
   const r = await act(ctx, { action: "import", dir: va }) as ImportResult;
   assert.deepEqual(r.failed, []);
@@ -127,7 +127,7 @@ test("导入:写进新版各处、先备份;交易日志按轮拆开、标注挂
   assert.match(readme, /旧版的数据目录没有动过/);
 
   // 交易:每笔成交一条流水,带来源;费用只有旧版填了实际费用的才带
-  const trades = list(ctx, "trade");
+  const trades = await list(ctx, "trade");
   assert.ok(trades.every((t) => /^va:journal:[0-9a-f]{12}:\d+$/.test(String(t.migrated_from)) && t.note === "从旧版交易日志导入"));
   assert.deepEqual(trades.filter((t) => t.fee !== undefined).map((t) => [t.symbol, t.fee]), [["300750", 5], ["300750", 6.2]]);
   // 同日做 T 保持旧版的录入先后(买卖买卖),不被排成买买卖卖
@@ -156,7 +156,7 @@ test("导入:写进新版各处、先备份;交易日志按轮拆开、标注挂
   assert.equal(v.settings.rules.max_positions, 2);
   assert.equal(v.settings.equity_base, 200000);
   // 模式卡:两个版本原样带过来,老版本的打法不被新值覆盖
-  const card = list(ctx, "mode_card")[0]!;
+  const card = (await list(ctx, "mode_card"))[0]!;
   assert.deepEqual((card.versions as Record<string, unknown>[]).map((x) => [x.version, x.playbook, x.exit]), [[1, "打板", "次日不及预期走"], [2, "接力", "次日冲高走"]]);
 
   // 盘中快照:新版自己读得回来(和当场存的同一套检查)
@@ -173,7 +173,7 @@ test("导入:写进新版各处、先备份;交易日志按轮拆开、标注挂
   assert.ok(s1000!.gaps.some((g) => /没记价格口径/.test(g)));
 
   // 深挖 → 研究记录
-  const notes = list(ctx, "note").filter((n) => n.migrated_from);
+  const notes = (await list(ctx, "note")).filter((n) => n.migrated_from);
   assert.equal(notes.length, 1);
   assert.equal(notes[0]!.category, "debate");
   assert.match(String(notes[0]!.title), /测试甲\(600519\)个股深挖 · 2026-09-07\(旧版导入\)/);
@@ -186,11 +186,11 @@ test("导入:写进新版各处、先备份;交易日志按轮拆开、标注挂
   assert.equal(again.backup, null);
   assert.deepEqual(again.written, {});
   assert.deepEqual(again.groups.map((g) => g.already), [4, 0, 1, 3, 3, 2, 2]);
-  assert.equal(list(ctx, "trade").length, 9);
+  assert.equal((await list(ctx, "trade")).length, 9);
 }));
 
 test("复盘:每份一版、标「旧版导入」;同一晚按写完时刻排新在前;证据编号带上、没有的列出来", withRoot(async (ctx, va) => {
-  runImport(ctx, va, NOW);
+  await runImport(ctx, va, NOW);
   const r = await shortlineReview(ctx, { date: "2026-09-07" }, sig) as unknown as { versions: Record<string, unknown>[] };
   assert.deepEqual(r.versions.map((x) => [x.finished_at, x.imported, x.settled]), [
     ["2026-09-08T21:50:00.000+08:00", true, true],
@@ -222,9 +222,9 @@ test("复盘:每份一版、标「旧版导入」;同一晚按写完时刻排新
 
   // 7 月的早期格式:盘中写的(14:20,没说收盘)→ 不算收盘后;多空辩论是进攻派 / 退潮派
   // 导入之后才存进来、但写完得更早的一版(比如新版自己补跑的):按写完时刻排,不按存进来的先后
-  const src = list(ctx, "shortline_review").find((x) => x.finished_at === "2026-09-08T21:50:00.000+08:00")!;
+  const src = (await list(ctx, "shortline_review")).find((x) => x.finished_at === "2026-09-08T21:50:00.000+08:00")!;
   const { id: _i, kind: _k, created_at: _c, updated_at: _u, migrated_from: _m, ...rest } = src;
-  ledgerUpsert(ctx, { kind: "shortline_review", record: { ...rest, finished_at: "2026-09-07T16:00:00.000+08:00" } });
+  await ledgerUpsert(ctx, { kind: "shortline_review", record: { ...rest, finished_at: "2026-09-07T16:00:00.000+08:00" } });
   const again = await shortlineReview(ctx, { date: "2026-09-07" }, sig) as unknown as { versions: Record<string, unknown>[] };
   assert.deepEqual(again.versions.map((x) => [x.finished_at, x.imported]), [
     ["2026-09-08T21:50:00.000+08:00", true], ["2026-09-07T16:00:00.000+08:00", false], ["2026-09-07T15:40:00.000+08:00", true],
@@ -239,8 +239,8 @@ test("复盘:每份一版、标「旧版导入」;同一晚按写完时刻排新
 }));
 
 test("明日验证:最后一版复盘的条件 + 自己写的(同一读数以自己写的为准);写下时刻按旧版的,事后的照样标事后", withRoot(async (ctx, va) => {
-  runImport(ctx, va, NOW);
-  const recs = list(ctx, "verification");
+  await runImport(ctx, va, NOW);
+  const recs = await list(ctx, "verification");
   assert.deepEqual(recs.map((r) => [r.date, r.metric, r.direction, r.reason ?? "", r.written_at ?? ""]).sort(), [
     ["2026-09-07", "broken_rate", "up", "", ""],
     ["2026-09-07", "highest_board", "up", "高度打开", "2026-09-08T21:50:00.000+08:00"],
@@ -255,7 +255,7 @@ test("明日验证:最后一版复盘的条件 + 自己写的(同一读数以自
   // 自己写的没记时间 → 按导入时刻算,也是事后
   assert.equal(isLate(items.find((i) => i.metric === "limit_up_count")!, "2026-09-08"), true);
   // 导入后又改过的条件,写下时刻按改的那一刻(旧版的时间不再算数)
-  const edited = ledgerUpsert(ctx, { kind: "verification", record: { ...recs.find((r) => r.metric === "highest_board")!, reason: "改过" } });
+  const edited = await ledgerUpsert(ctx, { kind: "verification", record: { ...recs.find((r) => r.metric === "highest_board")!, reason: "改过" } });
   const ei = itemsByDate([edited]).byDate.get("2026-09-07")![0]!;
   assert.equal(ei.written_at, undefined);
   assert.equal(ei.updated_at, edited.updated_at);
@@ -269,42 +269,42 @@ test("明日验证:最后一版复盘的条件 + 自己写的(同一读数以自
 }));
 
 test("中途断掉 / 删过:标注没写进去的再导会补上;成交只剩一部分的不再导、说原因", withRoot(async (ctx, va) => {
-  runImport(ctx, va, NOW);
+  await runImport(ctx, va, NOW);
   // 删掉两条标注 → 再导只补标注,成交不重复
-  const tags = list(ctx, "journal_tag");
-  for (const t of tags.filter((x) => x.symbol === "600519")) ledgerRemove(ctx, { kind: "journal_tag", id: t.id });
-  const p = previewOf(planImport(ctx, resolveVaDir(ctx, va), NOW));
+  const tags = await list(ctx, "journal_tag");
+  for (const t of tags.filter((x) => x.symbol === "600519")) await ledgerRemove(ctx, { kind: "journal_tag", id: t.id });
+  const p = previewOf((await planImport(ctx, resolveVaDir(ctx, va), NOW)));
   assert.deepEqual([grp(p, "journal").add, grp(p, "journal").already], [1, 3]);
   assert.ok(grp(p, "journal").notes.some((n) => /只补上标注/.test(n)));
-  const r = runImport(ctx, resolveVaDir(ctx, va), NOW);
+  const r = await runImport(ctx, resolveVaDir(ctx, va), NOW);
   assert.deepEqual(r.written, { journal_tag: 2 });
-  assert.equal(list(ctx, "trade").length, 9);
+  assert.equal((await list(ctx, "trade")).length, 9);
   const v = await journalView(ctx, {}, sig, NOW);
   assert.ok(v.available && v.orphans.length === 0 && v.conflicts.length === 0);
   // 删掉 002463 的一笔成交 → 这条不再导,说明原因
-  const one = list(ctx, "trade").find((t) => t.symbol === "002463")!;
-  ledgerRemove(ctx, { kind: "trade", id: one.id });
-  const p2 = previewOf(planImport(ctx, resolveVaDir(ctx, va), NOW));
+  const one = (await list(ctx, "trade")).find((t) => t.symbol === "002463")!;
+  await ledgerRemove(ctx, { kind: "trade", id: one.id });
+  const p2 = previewOf((await planImport(ctx, resolveVaDir(ctx, va), NOW)));
   assert.equal(grp(p2, "journal").add, 0);
   assert.match(reasons(p2, "journal")[0]!, /4 笔成交只有 3 笔还在/);
 }));
 
 test("不覆盖新版已有的:设置已存在不动;同一晚同一读数自己写过的不导;快照时点已有的跳过", withRoot(async (ctx, va) => {
-  ledgerUpsert(ctx, { kind: "journal_settings", record: { commission_rate: 0.0001 } });
-  ledgerUpsert(ctx, { kind: "verification", record: { date: "2026-09-07", metric: "highest_board", direction: "down" } });
+  await ledgerUpsert(ctx, { kind: "journal_settings", record: { commission_rate: 0.0001 } });
+  await ledgerUpsert(ctx, { kind: "verification", record: { date: "2026-09-07", metric: "highest_board", direction: "down" } });
   const dest = path.join(ctx.dataRoot, "shortline", "intraday", "2026-09-08");
   fs.mkdirSync(dest, { recursive: true });
   fs.writeFileSync(path.join(dest, "0925.json"), "{}");
-  const p = previewOf(planImport(ctx, resolveVaDir(ctx, va), NOW));
+  const p = previewOf((await planImport(ctx, resolveVaDir(ctx, va), NOW)));
   assert.equal(grp(p, "settings").add, 0);
   assert.match(reasons(p, "settings").join(), /已经有交易日志设置,没覆盖/);
   assert.equal(grp(p, "verification").add, 2);
   assert.match(reasons(p, "verification").join(), /已经有这个读数的条件,没覆盖/);
   assert.deepEqual([grp(p, "intraday").add, grp(p, "intraday").already], [1, 1]);
-  const r = runImport(ctx, resolveVaDir(ctx, va), NOW);
+  const r = await runImport(ctx, resolveVaDir(ctx, va), NOW);
   assert.equal(fs.readFileSync(path.join(dest, "0925.json"), "utf8"), "{}");
-  assert.equal(list(ctx, "journal_settings").length, 1);
-  assert.equal(list(ctx, "journal_settings")[0]!.commission_rate, 0.0001);
+  assert.equal((await list(ctx, "journal_settings")).length, 1);
+  assert.equal((await list(ctx, "journal_settings"))[0]!.commission_rate, 0.0001);
   // 备份只备份这次要写的:条件写了 → 备份里有导入前的;设置没写 → 不备份
   assert.ok(fs.existsSync(path.join(ctx.dataRoot, r.backup!, "verification.json")));
   assert.ok(!fs.existsSync(path.join(ctx.dataRoot, r.backup!, "journal_settings.json")));
@@ -322,7 +322,7 @@ test("坏文件:读不出 / 符号链接 / 卖超 都跳过并说明,不影响�
   env.trades.push({ id: "badbadbad004", code: "900901", date: "2026-09-01", fills: [{ side: "buy", date: "2026-09-01", price: 1, shares: 100 }] });
   env.trades.push({ id: "badbadbad005", code: "510300", date: "2026-09-01", fills: [{ side: "buy", date: "2026-09-01", price: 4, shares: 1000 }] });
   fs.writeFileSync(path.join(va, "journal", "trades.json"), JSON.stringify(env));
-  const p = previewOf(planImport(ctx, resolveVaDir(ctx, va), NOW));
+  const p = previewOf((await planImport(ctx, resolveVaDir(ctx, va), NOW)));
   assert.match(reasons(p, "modes")[0]!, /不是有效的 JSON/);
   assert.match(reasons(p, "deepdive").join(), /符号链接/);
   assert.deepEqual(reasons(p, "journal").map((w) => w.slice(0, 16)), ["成交明细里卖出超过了持有(旧版也", "代码不是 6 位数字", "第 1 笔价格或股数不对", B_SHARE_UNSUPPORTED.slice(0, 16), JOURNAL_ONLY_STOCKS.slice(0, 16)]);
@@ -348,15 +348,15 @@ test("文件夹是符号链接 / 读不了:整组不读并说明(不只查最后
   fs.writeFileSync(path.join(va, "deepdive", "600519.json"), JSON.stringify({ ...base, job_id: j2, verdict_md: "# 第二版\n\n- 乙" }));
   fs.chmodSync(path.join(va, "intraday"), 0o000);
   try {
-    const p = previewOf(planImport(ctx, resolveVaDir(ctx, va), NOW));
+    const p = previewOf((await planImport(ctx, resolveVaDir(ctx, va), NOW)));
     assert.equal(grp(p, "journal").add, 0);
     assert.match(reasons(p, "journal").join(), /所在文件夹是符号链接/);
     assert.match(reasons(p, "settings").join(), /所在文件夹是符号链接/, "journal/fees.json 也不读");
     assert.ok(grp(p, "reviews").skipped.some((x) => x.what === "reviews/_versions/" && /符号链接/.test(x.why)), JSON.stringify(grp(p, "reviews").skipped));
     assert.ok(grp(p, "intraday").skipped.some((x) => x.what === "intraday/" && /读不了\(EACCES\)/.test(x.why)), JSON.stringify(grp(p, "intraday").skipped));
     assert.deepEqual([grp(p, "deepdive").add, grp(p, "deepdive").already], [2, 1], "两个版本各导一份;当前那份和第二版内容相同,算一份");
-    runImport(ctx, resolveVaDir(ctx, va), NOW);
-    const again = previewOf(planImport(ctx, resolveVaDir(ctx, va), NOW));
+    await runImport(ctx, resolveVaDir(ctx, va), NOW);
+    const again = previewOf((await planImport(ctx, resolveVaDir(ctx, va), NOW)));
     assert.deepEqual([grp(again, "deepdive").add, grp(again, "deepdive").already], [0, 3]);
   } finally { fs.chmodSync(path.join(va, "intraday"), 0o755); }
 }));
@@ -368,29 +368,29 @@ test("预演:旧版各条记录各算各的,新版同一只票的流水合在一
   env.trades.push({ id: "overlap00002", code: "600036", date: "2026-09-03", playbook: "打板", created_at: "2026-09-03 15:00:00 CST", fills: [{ side: "buy", date: "2026-09-03", price: 10, shares: 100 }, { side: "sell", date: "2026-09-04", price: 11, shares: 100 }] });
   fs.writeFileSync(path.join(va, "journal", "trades.json"), JSON.stringify(env));
   // 新版里已经记过、带标注的一轮:导入的流水和它合成一轮 → 已记的标注会被顶掉
-  const mine = ledgerUpsert(ctx, { kind: "trade", record: { symbol: "300750", type: "buy", date: "2026-09-03", shares: 100, price: 200 } });
-  ledgerUpsert(ctx, { kind: "trade", record: { symbol: "300750", type: "sell", date: "2026-09-05", shares: 100, price: 210 } });
-  ledgerUpsert(ctx, { kind: "journal_tag", record: { symbol: "300750", trade_id: mine.id, playbook: "打板" } });
-  const p = previewOf(planImport(ctx, resolveVaDir(ctx, va), NOW));
+  const mine = await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "300750", type: "buy", date: "2026-09-03", shares: 100, price: 200 } });
+  await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "300750", type: "sell", date: "2026-09-05", shares: 100, price: 210 } });
+  await ledgerUpsert(ctx, { kind: "journal_tag", record: { symbol: "300750", trade_id: mine.id, playbook: "打板" } });
+  const p = previewOf((await planImport(ctx, resolveVaDir(ctx, va), NOW)));
   assert.ok(p.warnings.some((w) => /^导入的 600036 的标注:同一笔交易有多条标注/.test(w)), p.warnings.join("\n"));
   assert.ok(p.warnings.includes("已记的 300750 的标注会被导入的标注顶掉(同一笔交易只认最后修改的那条)"), p.warnings.join("\n"));
   assert.ok(!p.warnings.some((w) => /算不了/.test(w)), p.warnings.join("\n"));
   // 预演不写东西
-  assert.equal(list(ctx, "trade").length, 2);
-  assert.equal(list(ctx, "journal_tag").length, 1);
+  assert.equal((await list(ctx, "trade")).length, 2);
+  assert.equal((await list(ctx, "journal_tag")).length, 1);
 }));
 
 test("预演:新版里已经手记过同一笔成交(同代码、同一天、同方向、同价同量),导入前提醒可能记重", withRoot(async (ctx, va) => {
-  ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "buy", date: "2026-09-01", shares: 100, price: 10, fee: 5 } }); // 费用不比
-  ledgerUpsert(ctx, { kind: "trade", record: { symbol: "300750", type: "buy", date: "2026-09-02", shares: 100, price: 200.01 } }); // 价不同
-  ledgerUpsert(ctx, { kind: "trade", record: { symbol: "002463", type: "buy", date: "2026-09-08", shares: 200, price: 20 } }); // 量不同
-  ledgerUpsert(ctx, { kind: "trade", record: { symbol: "300750", type: "sell", date: "2026-09-02", shares: 100, price: 200 } }); // 方向不同
+  await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "buy", date: "2026-09-01", shares: 100, price: 10, fee: 5 } }); // 费用不比
+  await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "300750", type: "buy", date: "2026-09-02", shares: 100, price: 200.01 } }); // 价不同
+  await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "002463", type: "buy", date: "2026-09-08", shares: 200, price: 20 } }); // 量不同
+  await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "300750", type: "sell", date: "2026-09-02", shares: 100, price: 200 } }); // 方向不同
   const dup = (p: { warnings: string[] }) => p.warnings.filter((w) => w.includes("和已记的一笔同价同量"));
-  const p = previewOf(planImport(ctx, resolveVaDir(ctx, va), NOW));
+  const p = previewOf((await planImport(ctx, resolveVaDir(ctx, va), NOW)));
   assert.deepEqual(dup(p), ["导入的 600519 2026-09-01 那笔买入和已记的一笔同价同量,一模一样;如果是同一笔就记重了,导入后到「我的股票」的交易流水删掉多的那笔"]);
   // 导完再预览:导过的按来源跳过,不再拿自己导进去的那笔当重复
-  runImport(ctx, resolveVaDir(ctx, va), NOW);
-  assert.deepEqual(dup(previewOf(planImport(ctx, resolveVaDir(ctx, va), NOW))), []);
+  await runImport(ctx, resolveVaDir(ctx, va), NOW);
+  assert.deepEqual(dup(previewOf((await planImport(ctx, resolveVaDir(ctx, va), NOW)))), []);
 }));
 
 test("snapshotOf:只收旧版 schema 3、时点和日期对得上、09:25 必须证明是开盘价", () => {

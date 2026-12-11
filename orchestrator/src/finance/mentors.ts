@@ -344,7 +344,7 @@ async function insightAction(action: (typeof INSIGHT_ACTIONS)[number], body: Seg
     return {date:insight.date,metric:condition.metric};
   }
   noteHints(insight.hintedCaseIds);
-  const stored = insight.conditions.length ? itemsByDate(ledgerList(ctx, LEDGER_KIND)[LEDGER_KIND] ?? []).byDate.get(insight.date) ?? [] : [];
+  const stored = insight.conditions.length ? itemsByDate((await ledgerList(ctx, LEDGER_KIND))[LEDGER_KIND] ?? []).byDate.get(insight.date) ?? [] : [];
   const referenceChecks = pack.referenceProfile && packEvidenceAtClose(pack.referenceProfile.asOf,insight.date)
     ? pack.referenceProfile.rules.map(rule => ({title:rule.title, observation:rule.observation ?? rule.condition}))
     : [];

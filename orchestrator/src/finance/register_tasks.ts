@@ -50,7 +50,7 @@ registerView({ id: "calendar_objects", label: "提醒关联对象", run: async (
   if (!["criterion", "thesis", "action"].includes(kind ?? "")) throw new Error("不支持的日历对象类型");
   const ids = new Set((query.ids ?? "").split(",").filter(Boolean));
   if (ids.size > 200) throw new Error("对象过多");
-  return { records: (ledgerList(ctx, kind)[kind!] ?? []).filter(r => ids.has(r.id)) };
+  return { records: ((await ledgerList(ctx, kind))[kind!] ?? []).filter(r => ids.has(r.id)) };
 } });
 registerView({ id: "calendar", label: "事件日历", run: eventCalendar });
 registerView({ id: "verdicts", label: "判据回看", run: verdictReview });

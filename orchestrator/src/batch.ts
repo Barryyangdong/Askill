@@ -78,11 +78,11 @@ export function batchExitCode(items: readonly BatchItem[]): number {
   return items.some((i) => i.status === "failed" || i.status === null || i.error) ? 2 : 0;
 }
 
-export function runBatch(opts: { symbols: string[]; market?: string; endpoints?: "full" | "core"; knowledge?: "on" | "off"; python?: string; batchId?: string; noAgent?: boolean; overwrite?: boolean; repoRoot?: string;
+export async function runBatch(opts: { symbols: string[]; market?: string; endpoints?: "full" | "core"; knowledge?: "on" | "off"; python?: string; batchId?: string; noAgent?: boolean; overwrite?: boolean; repoRoot?: string;
   /** 命令行对后台默认的临时覆盖;不传就用后台默认 */
   provider?: string; model?: string;
   /** 测试注入:不真拉起子进程;env 是本来要交给子进程的那份(含来源描述) */
-  runner?: (argv: string[], env: NodeJS.ProcessEnv) => { status: number | null } }): { batchId: string; dir: string; items: BatchItem[] } {
+  runner?: (argv: string[], env: NodeJS.ProcessEnv) => { status: number | null } }): Promise<{ batchId: string; dir: string; items: BatchItem[] }> {
   const ctx = serviceContext({ repoRoot: opts.repoRoot, python: opts.python });
   const market = assertMarket(opts.market);
   const scope = assertScope(opts.endpoints);
@@ -93,7 +93,7 @@ export function runBatch(opts: { symbols: string[]; market?: string; endpoints?:
   // 不跑出一整排失败的运行。每个子进程拿到的是同一份来源描述,与服务层拉起单次研究同一条交接路径。
   const childEnv: NodeJS.ProcessEnv = {
     ...researchEnv(),
-    ...(opts.noAgent ? {} : researchRuntimeEnv(ctx, undefined, process.env, { providerOverride: opts.provider, model: opts.model })),
+    ...(opts.noAgent ? {} : await researchRuntimeEnv(ctx, undefined, process.env, { providerOverride: opts.provider, model: opts.model })),
   };
   const dir = path.join(ctx.dataRoot, "batches", batchId);
   fs.mkdirSync(dir, { recursive: true });
@@ -123,7 +123,7 @@ async function main(): Promise<void> {
   const str = (v: unknown) => (typeof v === "string" ? v : undefined);
   const symbols = (str(a.symbols) ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   if (!symbols.length) { console.error("用法:node orchestrator/src/batch.ts --symbols 300308,002463 [--provider <AI 来源>] [--model m] [--market SZ] [--endpoints full|core] [--knowledge on|off] [--python P] [--batch-id X] [--no-agent] [--overwrite]"); process.exit(2); }
-  const r = runBatch({ symbols, provider: optionValue(a, "provider"), model: optionValue(a, "model"), market: str(a.market), endpoints: str(a.endpoints) as "full" | "core" | undefined, knowledge: str(a.knowledge) as "on" | "off" | undefined, python: str(a.python), batchId: str(a["batch-id"]), noAgent: a["no-agent"] === true, overwrite: a.overwrite === true, repoRoot: str(a["repo-root"]) ?? repoRootFromHere() });
+  const r = await runBatch({ symbols, provider: optionValue(a, "provider"), model: optionValue(a, "model"), market: str(a.market), endpoints: str(a.endpoints) as "full" | "core" | undefined, knowledge: str(a.knowledge) as "on" | "off" | undefined, python: str(a.python), batchId: str(a["batch-id"]), noAgent: a["no-agent"] === true, overwrite: a.overwrite === true, repoRoot: str(a["repo-root"]) ?? repoRootFromHere() });
   console.error(`[batch] ${r.batchId} done → ${r.dir}/summary.md`);
   process.exit(batchExitCode(r.items));
 }

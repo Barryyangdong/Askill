@@ -115,7 +115,8 @@ function bounded(value:string|undefined, fallback:number, max:number):number {
   return n;
 }
 
-export function readPlayerAnalysis(ctx:ServiceContext,q:Record<string,string>) {
+/** `watch` 是自选股代码(调用方先从台账读好;只看赛事列表时不用传) */
+export function readPlayerAnalysis(ctx:ServiceContext,q:Record<string,string>,watch:readonly string[]=[]) {
   return withStore(ctx,false,db=>{
     const bound=membershipOf(db);
     if (q.expectedUserId && q.expectedUserId!==bound?.userId) invalid("绑定账号不符，请刷新重试");
@@ -146,7 +147,7 @@ export function readPlayerAnalysis(ctx:ServiceContext,q:Record<string,string>) {
     const followed = db.prepare("SELECT playerId FROM follows WHERE matchId=? AND divisionId=? ORDER BY playerId").all(q.matchId,q.divisionId).map(r=>String(r.playerId));
     if (q.rankBasis && !["today","previous","yesterday"].includes(q.rankBasis)) invalid("分组依据无效");
     const options:PlayerOptions = {date,rankBasis:q.rankBasis==="today"?"today":"previous",n:bounded(q.groupSize,20,10000),
-      ...(q.groupPct ? {pct:bounded(q.groupPct,10,50)/100} : {}), followed,watch:(ledgerList(ctx,"watch").watch??[]).map(r=>String(r.symbol))};
+      ...(q.groupPct ? {pct:bounded(q.groupPct,10,50)/100} : {}), followed,watch:[...watch]};
     const common = {date,revision:version.revision,importedAt:version.importedAt,asOf};
     const officialMatchSeq=bound?.matches.find(m=>m.matchId===q.matchId)?.spmatchSeq;
     const context = {...common,officialMatchSeq,matches,membership:publicBinding(bound),versions,followed};
@@ -316,7 +317,8 @@ export function writePlayerAnalysis(ctx:ServiceContext,body:Record<string,unknow
 registerView({id:"player_analysis",label:"选手分析",maxActionBytes:limitBytes,
   run:async(ctx,q,signal)=>{
     if (q.mode==="catalog") return (await import("./player_analysis_catalog.ts")).getPlayerCatalog(signal);
-    return readPlayerAnalysis(ctx,q);
+    const watch=(q.matchId||q.divisionId)&&q.mode!=="screenshot" ? ((await ledgerList(ctx,"watch")).watch??[]).map(r=>String(r.symbol)) : [];
+    return readPlayerAnalysis(ctx,q,watch);
   },
   act:async(ctx,body,signal)=>{
     if(body.action==="recognizeScreenshot"){

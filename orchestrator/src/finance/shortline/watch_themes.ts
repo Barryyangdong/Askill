@@ -268,7 +268,7 @@ export interface ThemesDeps extends BoardDeps {
   owner?: (ctx: ServiceContext) => boolean;
   universe?: (ctx: ServiceContext, onOrBefore: string) => Universe | null;
   /** 行情池里有哪些票（自选、持有）；默认读台账 */
-  pool?: (ctx: ServiceContext) => FrameExtras["pool"];
+  pool?: (ctx: ServiceContext) => FrameExtras["pool"] | Promise<FrameExtras["pool"]>;
 }
 
 interface AltFlow { date: string | null; rows: FlowRow[] }
@@ -1108,8 +1108,8 @@ function sourcesStatus(dataRoot: string, nowMs: number): SourceStatusRow[] {
 
 const defaultScan = (ctx: ServiceContext) => { const m = marketScanMeta(ctx); return { quotes: marketQuotes(ctx), day: m.day, completed_at: m.completed_at, expected: m.expected }; };
 const defaultOwner = (ctx: ServiceContext) => !marketDrivenElsewhere(ctx.dataRoot);
-const defaultPool = (ctx: ServiceContext): FrameExtras["pool"] => {
-  try { const snap = ledgerSnapshot(ctx); const mine = myStocks(snap.records, snap.issues); return { watch: mine.watch, holdings: mine.holdings }; } catch { return null; }
+const defaultPool = async (ctx: ServiceContext): Promise<FrameExtras["pool"]> => {
+  try { const snap = await ledgerSnapshot(ctx); const mine = myStocks(snap.records, snap.issues); return { watch: mine.watch, holdings: mine.holdings }; } catch { return null; }
 };
 
 export interface ThemesOpts { parts?: readonly ThemesPart[]; flow_source?: FlowSource; themes_limit?: number }
@@ -1139,6 +1139,8 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
   const bg = new AbortController().signal;
   const owner = (deps.owner ?? defaultOwner)(ctx);
   const ymd = quoteDay?.replaceAll("-", "") ?? "";
+  // 这一分钟可能要写回放帧:先读好自选和持仓(从这里到写帧不再有 await)
+  const framePool = driveFetch && owner && session && quoteDay && hm >= REPLAY_START && st.frameAt !== `${quoteDay} ${hm}` ? await (deps.pool ?? defaultPool)(ctx) : null;
 
   // ---- 题材名单（腾讯 + 东财按名称补充；补充的映射表一直沿用，东财当天取不到也照上一次的合并）
   const u0 = quoteDay ? (deps.universe ?? ((c, d) => latestUniverse(c.dataRoot, d)))(ctx, quoteDay) : null;
@@ -1229,7 +1231,7 @@ export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: bool
       st.frameAt = `${quoteDay} ${hm}`;
       // 帧里的资金流用候补顺序取到的那一份（页面手动选新浪时也按自动的记），写明是哪个源
       const frameFlow = flowSrc === "auto" ? flow?.data ?? null : flowData(ctx, st, "auto", calc, u, cfg, quoteDay, nowMs).data;
-      try { appendFrame(ctx.dataRoot, quoteDay, buildFrame(calc, st, hist, bv, idx, frameFlow, read, hm, clock().toISOString(), cfg, { ladder: ladders.today, pool: (deps.pool ?? defaultPool)(ctx), prevLadder: ((d) => (d ? ladders.get(d) : null))(prevLadderDay(ladders.today, quoteDay, hist.prevDay?.date ?? null)) }), cfg.replay.keep_days); } catch { /* 这一帧没落下 */ }
+      try { appendFrame(ctx.dataRoot, quoteDay, buildFrame(calc, st, hist, bv, idx, frameFlow, read, hm, clock().toISOString(), cfg, { ladder: ladders.today, pool: framePool, prevLadder: ((d) => (d ? ladders.get(d) : null))(prevLadderDay(ladders.today, quoteDay, hist.prevDay?.date ?? null)) }), cfg.replay.keep_days); } catch { /* 这一帧没落下 */ }
     }
     if (want.has("gate")) gate = gateData(calc, hist, idx, closes, frozen, { hm, open, phase }, cfg);
   }

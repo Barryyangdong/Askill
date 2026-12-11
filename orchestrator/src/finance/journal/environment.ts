@@ -183,7 +183,7 @@ function gapLines(items: { day: string; note: string }[], what: string): string[
 
 /** `GET /view/journal_env` —— 交易日志「交易记录」页的按入场日环境分组 */
 export async function journalEnvironment(ctx: ServiceContext, _query: Record<string, string>, signal: AbortSignal, now = new Date()) {
-  const d = loadJournalData(ctx);
+  const d = await loadJournalData(ctx);
   if (!d.settings.fees) return { available: false as const, reason: d.settings.problem ?? "交易日志设置有问题" };
   const { rows } = computeJournal(d, d.settings.fees);
   if (!rows.length) return { available: false as const, reason: "还没有交易记录" };

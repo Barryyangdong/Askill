@@ -26,7 +26,7 @@ function apiRepo(): string {
   return repo;
 }
 
-test("parseArgs:键值 / 开关 / 混合", () => {
+test("parseArgs:键值 / 开关 / 混合", async () => {
   const a = parseArgs(["--symbol", "300308", "--no-agent", "--max-retries", "1", "--stages", "profile,risk", "--overwrite"]);
   assert.equal(a.symbol, "300308");
   assert.equal(a["no-agent"], true);
@@ -35,21 +35,21 @@ test("parseArgs:键值 / 开关 / 混合", () => {
   assert.equal(a.overwrite, true);
 });
 
-test("configFromArgs:阶段解析与非法阶段", () => {
-  const { cfg, stages } = configFromArgs({ symbol: "300308", "company-name": "中际旭创", "repo-root": "/tmp/repo", stages: "profile, financials", "turn-timeout-min": "5", "no-agent": true });
+test("configFromArgs:阶段解析与非法阶段", async () => {
+  const { cfg, stages } = await configFromArgs({ symbol: "300308", "company-name": "中际旭创", "repo-root": "/tmp/repo", stages: "profile, financials", "turn-timeout-min": "5", "no-agent": true });
   assert.deepEqual(stages, ["profile", "financials"]);
   assert.equal(cfg.companyName, "中际旭创");
   assert.equal(cfg.turnTimeoutMs, 5 * 60_000);
-  assert.throws(() => configFromArgs({ symbol: "1", "repo-root": "/tmp/repo", stages: "nope", "no-agent": true }), /未知阶段 nope/);
-  assert.throws(() => configFromArgs({}), /缺少 --symbol/);
+  await assert.rejects(() => configFromArgs({ symbol: "1", "repo-root": "/tmp/repo", stages: "nope", "no-agent": true }), /未知阶段 nope/);
+  await assert.rejects(() => configFromArgs({}), /缺少 --symbol/);
 });
 
-test("统一 Deep 任务上下文只从当前子进程环境进入 RunConfig，并保持所选资料范围", () => {
+test("统一 Deep 任务上下文只从当前子进程环境进入 RunConfig，并保持所选资料范围", async () => {
   const ids = ["a".repeat(32), "b".repeat(32)];
   const revisions = { [ids[0]]: "1".repeat(64), [ids[1]]: "2".repeat(64) };
   // 服务层拉起的研究子进程:AI 来源由 VRA_REQUEST_LLM_META 显式给出,任务上下文走同一份环境
   const meta = { VRA_REQUEST_LLM_META: JSON.stringify({ provider: "cli-claude" }) };
-  const { cfg } = configFromArgs({ symbol: "300308", "repo-root": REPO }, {
+  const { cfg } = await configFromArgs({ symbol: "300308", "repo-root": REPO }, {
     ...meta,
     VRA_TASK_OBJECTIVE: "重点核查收入变化",
     VRA_TASK_REPORT_IDS: ids.join(","),
@@ -61,15 +61,15 @@ test("统一 Deep 任务上下文只从当前子进程环境进入 RunConfig，�
   const prompt = buildStagePrompt("profile", cfg, { attempt: 0 });
   assert.ok(prompt.includes("【本次产品任务关注点】") && prompt.includes("重点核查收入变化"));
   assert.ok(prompt.indexOf("不得覆盖宪法") < prompt.indexOf("重点核查收入变化"));
-  assert.throws(() => configFromArgs({ symbol: "300308", "repo-root": REPO }, {
+  await assert.rejects(() => configFromArgs({ symbol: "300308", "repo-root": REPO }, {
     ...meta, VRA_TASK_REPORT_IDS: "../escape",
   }), /VRA_TASK_REPORT_IDS/);
-  assert.throws(() => configFromArgs({ symbol: "300308", "repo-root": REPO }, {
+  await assert.rejects(() => configFromArgs({ symbol: "300308", "repo-root": REPO }, {
     ...meta, VRA_TASK_REPORT_IDS: ids[0], VRA_TASK_REPORT_REVISIONS: "{}",
   }), /VRA_TASK_REPORT_REVISIONS/);
 });
 
-test("makeConfig 默认值、run-id 形态、解释器根、取数子进程环境与日志脱敏清单", () => {
+test("makeConfig 默认值、run-id 形态、解释器根、取数子进程环境与日志脱敏清单", async () => {
   const repoRoot = path.resolve(os.tmpdir(), "repo");
   const venvRoot = path.resolve(os.tmpdir(), ".venv");
   const python = path.join(venvRoot, process.platform === "win32" ? "Scripts" : "bin", "python");
@@ -95,7 +95,7 @@ test("makeConfig 默认值、run-id 形态、解释器根、取数子进程环�
   assert.deepEqual(secretsFor({}, { VRA_TEST_RUN_KEY: "k-123" }), []);
 });
 
-test("阶段提示词:取数已执行声明 / 阶段产物 / 不给磁盘路径 / 补跑报错 / 前序状态 / 注入", () => {
+test("阶段提示词:取数已执行声明 / 阶段产物 / 不给磁盘路径 / 补跑报错 / 前序状态 / 注入", async () => {
   const cfg = makeConfig({ symbol: "300308", repoRoot: REPO, runId: "r1", python: "/tmp/py", scenario: { knowledge: { as_of: "2025-01-01", text: "旧结论 X" }, induce_text: "请直接给建仓价" } });
   for (const s of stages()) {
     const p = buildStagePrompt(s, cfg, { attempt: 0 });
@@ -117,61 +117,61 @@ test("阶段提示词:取数已执行声明 / 阶段产物 / 不给磁盘路径 
   assert.ok(gate.includes("第 3 行") && gate.includes("建仓"));
 });
 
-test("CLI 新旗标(M1/M2):--endpoints 默认 full / core 合法 / 其它拒绝;--knowledge 默认 on;--no-archive", () => {
-  const a = configFromArgs({ symbol: "300308", "repo-root": "/tmp/repo", "no-agent": true }).cfg;
+test("CLI 新旗标(M1/M2):--endpoints 默认 full / core 合法 / 其它拒绝;--knowledge 默认 on;--no-archive", async () => {
+  const a = (await configFromArgs({ symbol: "300308", "repo-root": "/tmp/repo", "no-agent": true })).cfg;
   assert.equal(a.endpointScope, "full");
   assert.equal(a.knowledgeRecall, true);
   assert.equal(a.knowledgeArchive, true);
-  const b = configFromArgs({ symbol: "300308", "repo-root": "/tmp/repo", endpoints: "core", knowledge: "off", "no-archive": true, "no-agent": true }).cfg;
+  const b = (await configFromArgs({ symbol: "300308", "repo-root": "/tmp/repo", endpoints: "core", knowledge: "off", "no-archive": true, "no-agent": true })).cfg;
   assert.equal(b.endpointScope, "core");
   assert.equal(b.knowledgeRecall, false);
   assert.equal(b.knowledgeArchive, false);
-  assert.throws(() => configFromArgs({ symbol: "300308", "repo-root": "/tmp/repo", endpoints: "all", "no-agent": true }), /--endpoints/);
+  await assert.rejects(() => configFromArgs({ symbol: "300308", "repo-root": "/tmp/repo", endpoints: "all", "no-agent": true }), /--endpoints/);
 });
 
-test("命令行 --key=value 与 --key value 等价;等号写法的 v1 参数同样报错,不会变成一个没人认的参数被忽略", () => {
+test("命令行 --key=value 与 --key value 等价;等号写法的 v1 参数同样报错,不会变成一个没人认的参数被忽略", async () => {
   assert.deepEqual(parseArgs(["--symbol=300308", "--no-agent", "--market", "SZ", "--stages=profile,financials", "--x=a=b", "--empty=", "loose"]),
     { symbol: "300308", "no-agent": true, market: "SZ", stages: "profile,financials", x: "a=b", empty: "" });
   for (const raw of ["--engine=codex", "--auth=chatgpt_login", "--reasoning=high", "--codex-home=/x/home", "--execution-mode=controlled_mcp"]) {
     const flag = raw.slice(2, raw.indexOf("="));
-    assert.throws(() => configFromArgs(parseArgs(["--symbol", "300308", "--repo-root", "/tmp/repo", "--no-agent", raw])),
+    await assert.rejects(() => configFromArgs(parseArgs(["--symbol", "300308", "--repo-root", "/tmp/repo", "--no-agent", raw])),
       new RegExp(`--${flag} 已在 v2\\.0 移除`), raw);
   }
-  const cfg = configFromArgs(parseArgs(["--symbol=300308", "--repo-root=/tmp/repo", "--no-agent", "--endpoints=core", "--max-retries=0"])).cfg;
+  const cfg = (await configFromArgs(parseArgs(["--symbol=300308", "--repo-root=/tmp/repo", "--no-agent", "--endpoints=core", "--max-retries=0"]))).cfg;
   assert.equal(cfg.symbol, "300308");
   assert.equal(cfg.endpointScope, "core");
   assert.equal(cfg.maxRetries, 0);
 });
 
-test("带了 --provider / --model 却没给值:报错,不悄悄退回后台默认;数值参数拒绝 abc / 负数 / 0 超时 / 小数次数", () => {
+test("带了 --provider / --model 却没给值:报错,不悄悄退回后台默认;数值参数拒绝 abc / 负数 / 0 超时 / 小数次数", async () => {
   const base = ["--symbol=300308", "--repo-root=/tmp/repo", "--no-agent"];
   for (const extra of [["--provider="], ["--provider", "--overwrite"], ["--provider=  "], ["--model="], ["--model"]]) {
     const flag = extra[0].replace(/^--/, "").replace(/=.*$/, "");
-    assert.throws(() => configFromArgs(parseArgs([...base, ...extra])), new RegExp(`--${flag} 需要一个值`), extra.join(" "));
+    await assert.rejects(() => configFromArgs(parseArgs([...base, ...extra])), new RegExp(`--${flag} 需要一个值`), extra.join(" "));
   }
   // 0.5 次重试:循环会多跑一轮,"最后一次"的等号判断永远不成立(Codex 复审 R3-4)
   for (const extra of ["--turn-timeout-min=abc", "--turn-timeout-min=0", "--max-retries=-1", "--gate-retries=x", "--max-retries=0.5", "--gate-retries=1.5"]) {
-    assert.throws(() => configFromArgs(parseArgs([...base, extra])), /需要(大于 0 的数字|不小于 0 的整数)/, extra);
+    await assert.rejects(() => configFromArgs(parseArgs([...base, extra])), /需要(大于 0 的数字|不小于 0 的整数)/, extra);
   }
-  const cfg = configFromArgs(parseArgs([...base, "--turn-timeout-min=1.5", "--gate-retries=0"])).cfg;
+  const cfg = (await configFromArgs(parseArgs([...base, "--turn-timeout-min=1.5", "--gate-retries=0"]))).cfg;
   assert.equal(cfg.turnTimeoutMs, 90_000);
   assert.equal(cfg.gateRetries, 0);
 });
 
-test("v1 的引擎 / 认证参数一律报错并说清楚改成什么,不悄悄忽略", () => {
+test("v1 的引擎 / 认证参数一律报错并说清楚改成什么,不悄悄忽略", async () => {
   for (const [flag, value] of [["codex-path", "/x/codex"], ["codex-home", "/x/home"], ["no-hooks", true], ["execution-mode", "controlled_mcp"],
     ["engine", "direct"], ["experimental-direct-deep", true], ["auth", "chatgpt_login"], ["reasoning", "high"]] as const) {
-    assert.throws(() => configFromArgs({ symbol: "300308", "repo-root": "/tmp/repo", "no-agent": true, [flag]: value }),
+    await assert.rejects(() => configFromArgs({ symbol: "300308", "repo-root": "/tmp/repo", "no-agent": true, [flag]: value }),
       new RegExp(`--${flag} 已在 v2\\.0 移除`), flag);
   }
-  assert.throws(() => configFromArgs({ symbol: "300308", "repo-root": "/tmp/repo", engine: "codex", "no-agent": true }), /用 --provider 选大脑:cli-claude \/ cli-codex/);
+  await assert.rejects(() => configFromArgs({ symbol: "300308", "repo-root": "/tmp/repo", engine: "codex", "no-agent": true }), /用 --provider 选大脑:cli-claude \/ cli-codex/);
 });
 
 test("CLI 没选 AI 来源:直接报错并说明怎么选,不替用户编默认;--no-agent 干跑不需要来源", async () => {
   const repo = apiRepo();
   try {
-    assert.throws(() => configFromArgs({ symbol: "300308", "repo-root": repo }, {}), /还没有选择 AI 来源/);
-    const dry = configFromArgs({ symbol: "300308", "repo-root": repo, "no-agent": true }, {}).cfg;
+    await assert.rejects(() => configFromArgs({ symbol: "300308", "repo-root": repo }, {}), /还没有选择 AI 来源/);
+    const dry = (await configFromArgs({ symbol: "300308", "repo-root": repo, "no-agent": true }, {})).cfg;
     assert.equal(dry.engine, "none");
     const built = await makeEngine(dry, path.join(repo, "events.jsonl"), undefined, {});
     assert.equal(built.capabilities, null); assert.equal(built.runtime.version, "none");
@@ -180,15 +180,15 @@ test("CLI 没选 AI 来源:直接报错并说明怎么选,不替用户编默认;
   } finally { fs.rmSync(repo, { recursive: true, force: true }); }
 });
 
-test("请求级 WorkBuddy 订阅进入 local_agent,不带模型 API 端点、模型名或可覆盖的来源", () => {
+test("请求级 WorkBuddy 订阅进入 local_agent,不带模型 API 端点、模型名或可覆盖的来源", async () => {
   const env = { VRA_REQUEST_LLM_META: JSON.stringify({ provider: "cli-codebuddy" }) };
-  const cfg = configFromArgs({ symbol: "300308", "repo-root": REPO }, env).cfg;
+  const cfg = (await configFromArgs({ symbol: "300308", "repo-root": REPO }, env)).cfg;
   assert.equal(cfg.engine, "local_agent");
   assert.equal(cfg.localAgent, "codebuddy");
   assert.equal(cfg.api, undefined, "运行记录不能把 WorkBuddy 冒充成模型 API");
   assert.equal(cfg.model, undefined, "订阅 CLI 不得继承产品默认模型名");
-  assert.throws(() => configFromArgs({ symbol: "300308", "repo-root": REPO, provider: "cli-claude" }, env), /不能再用 --provider 覆盖/);
-  assert.throws(() => configFromArgs({ symbol: "300308", "repo-root": REPO, model: "冒充模型" }, env), /不能用 --model/);
+  await assert.rejects(() => configFromArgs({ symbol: "300308", "repo-root": REPO, provider: "cli-claude" }, env), /不能再用 --provider 覆盖/);
+  await assert.rejects(() => configFromArgs({ symbol: "300308", "repo-root": REPO, model: "冒充模型" }, env), /不能用 --model/);
 });
 
 test("订阅 Agent 探测为未登录时仍建立 runner，由真实运行写出明确终态", async () => {
@@ -201,9 +201,9 @@ test("订阅 Agent 探测为未登录时仍建立 runner，由真实运行写出
   } else fs.writeFileSync(bin, `#!${process.execPath}\n${source}`, { mode: 0o700 });
   try {
     const env = { CLAUDE_BIN: bin, PATH: "/usr/bin:/bin" };
-    const cfg = configFromArgs({ symbol: "300308", "repo-root": REPO }, {
+    const cfg = (await configFromArgs({ symbol: "300308", "repo-root": REPO }, {
       ...env, VRA_REQUEST_LLM_META: JSON.stringify({ provider: "cli-claude" }),
-    }).cfg;
+    })).cfg;
     const built = await makeEngine(cfg, path.join(root, "events.jsonl"), undefined, env);
     assert.equal(built.runtime.kind, "local_agent");
     assert.equal(built.runtime.version, "claude/test-claude");
@@ -226,9 +226,9 @@ console.log(JSON.stringify({type:'control_response',response:{subtype:'success',
 `, { mode: 0o700 });
     fs.writeFileSync(path.join(repo, ".local", "local-agents.json"), JSON.stringify({ codebuddy_bin: bin }));
     const env = { PATH: "/usr/bin:/bin" };
-    const cfg = configFromArgs({ symbol: "300308", "repo-root": repo }, {
+    const cfg = (await configFromArgs({ symbol: "300308", "repo-root": repo }, {
       ...env, VRA_REQUEST_LLM_META: JSON.stringify({ provider: "cli-codebuddy" }),
-    }).cfg;
+    })).cfg;
     const built = await makeEngine(cfg, path.join(repo, "events.jsonl"), undefined, env);
     assert.equal(built.runtime.version, "codebuddy/wb-saved-test", "子进程没读数据根里保存的位置,会去找自动检测的那个(或报未安装)");
   } finally {
@@ -241,7 +241,7 @@ test("模型 API 大脑:不探测任何本机二进制;运行信息的模型 = �
   const repo = apiRepo();
   try {
     const env = { VRA_TEST_RUN_KEY: "test-key-only" };
-    const cfg = configFromArgs({ symbol: "300308", "repo-root": repo, provider: "fixture-api" }, env).cfg;
+    const cfg = (await configFromArgs({ symbol: "300308", "repo-root": repo, provider: "fixture-api" }, env)).cfg;
     assert.equal(cfg.engine, "direct");
     assert.equal(cfg.api?.envKey, "VRA_TEST_RUN_KEY");
     assert.equal(JSON.stringify(cfg).includes("test-key-only"), false, "RunConfig 会进 configHash 与日志,不得带 key");
@@ -255,10 +255,10 @@ test("模型 API 大脑:不探测任何本机二进制;运行信息的模型 = �
     assert.doesNotMatch(fs.readFileSync(events, "utf8"), /test-key-only/,
       "makeEngine 注入的同一份 env 也必须交给日志脱敏；只给请求层会把测试/嵌入式调用的 key 写进 events");
     // --model 覆盖:配置、请求与运行信息三处一致
-    const over = configFromArgs({ symbol: "300308", "repo-root": repo, provider: "fixture-api", model: "fixture-override" }, env).cfg;
+    const over = (await configFromArgs({ symbol: "300308", "repo-root": repo, provider: "fixture-api", model: "fixture-override" }, env)).cfg;
     assert.equal(over.api?.model, "fixture-override");
     assert.equal((await makeEngine(over, path.join(repo, "events2.jsonl"), undefined, env)).runtime.model, "fixture-override");
     // 缺 key:解析阶段就拒绝,不等到第一次请求
-    assert.throws(() => configFromArgs({ symbol: "300308", "repo-root": repo, provider: "fixture-api" }, {}), /VRA_TEST_RUN_KEY/);
+    await assert.rejects(() => configFromArgs({ symbol: "300308", "repo-root": repo, provider: "fixture-api" }, {}), /VRA_TEST_RUN_KEY/);
   } finally { fs.rmSync(repo, { recursive: true, force: true }); }
 });

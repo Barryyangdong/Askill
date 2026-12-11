@@ -106,14 +106,14 @@ test("按入场日环境分组:情绪三等分、当时板位;没取到 / 超过
         "20260918": [["600000", 1, 93000]], "20260921": [], "20260923": [["000001", 1, 93000]],
       },
     });
-    ledgerInsertMany(ctx, { kind: "trade", records: [
+    await ledgerInsertMany(ctx, { kind: "trade", records: [
       ...round("600519", "2026-09-14", "2026-09-15", 10, 11), ...round("000001", "2026-09-15", "2026-09-16", 10, 9.5),
       ...round("600000", "2026-09-16", "2026-09-17", 10, 10.8), ...round("300750", "2026-09-17", "2026-09-18", 20, 19),
       ...round("002594", "2026-09-18", "2026-09-21", 10, 10.4), ...round("600036", "2026-09-21", "2026-09-22", 10, 10),
       ...round("601318", "2026-09-22", "2026-09-23", 10, 10.3), ...round("600900", "2026-09-01", "2026-09-02", 10, 10.5),
       ...round("601012", "2026-10-12", null, 10, 0),
     ] });
-    ledgerUpsert(ctx, { kind: "journal_tag", record: { symbol: "000002", date: "2026-09-23", pnl_pct: -2 } });
+    await ledgerUpsert(ctx, { kind: "journal_tag", record: { symbol: "000002", date: "2026-09-23", pnl_pct: -2 } });
     // 10-12 13:00(北京):保留期从 09-14 起,09-01 只读缓存;10-12 还没收盘
     const NOW = new Date("2026-10-12T05:00:00Z");
     const r = await journalEnvironment(ctx, {}, sig, NOW);
@@ -185,7 +185,7 @@ test("缓存的池子是那天收盘前取的:保留期内重取一次;超过保
   try {
     // 取数时间是真实时钟,2099 年那天的收盘还没到 ⇒ 缓存一定是「收盘前取的」
     ctx.setCfg({ daily: { "2099-01-05": day(50, 3, 0.2) }, zt: { "20990105": [["600519", 1, 93000]] }, zb: { "20990105": [["000001", 1, 93000]] } });
-    ledgerInsertMany(ctx, { kind: "trade", records: round("600519", "2099-01-05", "2099-01-06", 10, 11) });
+    await ledgerInsertMany(ctx, { kind: "trade", records: round("600519", "2099-01-05", "2099-01-06", 10, 11) });
     const NOW = new Date("2099-01-06T08:00:00Z");
     const count = (ep: string) => ctx.calls().filter((c) => c.ep === ep).length;
     const r1 = await journalEnvironment(ctx, {}, sig, NOW);
@@ -209,7 +209,7 @@ test("缓存还在、落盘的池子全表没了:保留期内重取;超出保留
   const ctx = fakeCtx();
   try {
     ctx.setCfg({ daily: { "2026-09-30": day(50, 3, 0.2) }, zt: { "20260930": [["600519", 1, 93000]] }, zb: { "20260930": [["000001", 1, 93000]] } });
-    ledgerInsertMany(ctx, { kind: "trade", records: round("600519", "2026-09-30", "2026-10-09", 10, 11) });
+    await ledgerInsertMany(ctx, { kind: "trade", records: round("600519", "2026-09-30", "2026-10-09", 10, 11) });
     const NOW = new Date("2026-10-12T08:00:00Z");
     const count = (ep: string) => ctx.calls().filter((c) => c.ep === ep).length;
     const lose = () => {

@@ -28,6 +28,7 @@ import { localClock } from "../notify.ts";
 import { nowIso } from "../fsutil.ts";
 import { exportLedgerKind, type LedgerRecord } from "../ledger.ts";
 import { ServiceError, ledgerCheck, ledgerInsertMany, ledgerSnapshot, safePath, type ServiceContext } from "../service.ts";
+import { serialized } from "../serial.ts";
 import { PRODUCT_NAME } from "../brand.ts";
 import { backupDir } from "./holdings_view.ts";
 import { B_SHARE, B_SHARE_UNSUPPORTED, tradeOf, type Trade } from "./holdings.ts";
@@ -239,7 +240,7 @@ function vaFills(raw: unknown): VaFill[] | string {
   return out.map((f, i) => ({ f, i })).sort((a, b) => (a.f.date < b.f.date ? -1 : a.f.date > b.f.date ? 1 : a.i - b.i)).map((x) => x.f);
 }
 
-function planJournal(ctx: ServiceContext, dir: string, snap: ReturnType<typeof ledgerSnapshot>, g: Group): JournalItem[] {
+function planJournal(ctx: ServiceContext, dir: string, snap: LedgerSnap, g: Group): JournalItem[] {
   const r = readJson(path.join(dir, "journal", "trades.json"));
   if (!r) return [];
   if ("why" in r) { g.skipped.push({ what: "journal/trades.json", why: r.why }); return []; }
@@ -336,7 +337,7 @@ function planJournal(ctx: ServiceContext, dir: string, snap: ReturnType<typeof l
  * 预演:把要导的流水和标注加进现有的,按新版规则重放一遍,列出会对不上的(卖超、同一轮几条标注……)。
  * 只列代码、日期、方向和原因,不列成交价和股数(重放的原因里会有「卖出 N 股」,页面隐私模式按措辞遮)。
  */
-function journalWarnings(snap: ReturnType<typeof ledgerSnapshot>, items: readonly JournalItem[], now: Date): string[] {
+function journalWarnings(snap: LedgerSnap, items: readonly JournalItem[], now: Date): string[] {
   if (!items.length) return [];
   const settings = settingsOf(snap.records.journal_settings ?? [], snap.issues.journal_settings ?? []);
   const fees = datedIfDefault(settings.fees ?? settings.defaults.fees, settings);
@@ -389,7 +390,7 @@ function journalWarnings(snap: ReturnType<typeof ledgerSnapshot>, items: readonl
 
 /* ---- 交易日志设置 ---- */
 
-function planSettings(ctx: ServiceContext, dir: string, snap: ReturnType<typeof ledgerSnapshot>, g: Group): Record<string, unknown>[] {
+function planSettings(ctx: ServiceContext, dir: string, snap: LedgerSnap, g: Group): Record<string, unknown>[] {
   const rec: Record<string, unknown> = {};
   const parts: string[] = [];
   const fees = readJson(path.join(dir, "journal", "fees.json"));
@@ -427,7 +428,7 @@ function planSettings(ctx: ServiceContext, dir: string, snap: ReturnType<typeof 
 
 /* ---- 模式卡 ---- */
 
-function planModes(ctx: ServiceContext, dir: string, snap: ReturnType<typeof ledgerSnapshot>, g: Group): Record<string, unknown>[] {
+function planModes(ctx: ServiceContext, dir: string, snap: LedgerSnap, g: Group): Record<string, unknown>[] {
   const r = readJson(path.join(dir, "modes", "cards.json"));
   if (!r) return [];
   if ("why" in r) { g.skipped.push({ what: "modes/cards.json", why: r.why }); return []; }
@@ -605,7 +606,7 @@ function reviewRecord(v: VaReview, key: string): Record<string, unknown> {
   };
 }
 
-function planReviews(ctx: ServiceContext, dir: string, snap: ReturnType<typeof ledgerSnapshot>, g: Group, vg: Group): { reviews: Record<string, unknown>[]; verification: Record<string, unknown>[] } {
+function planReviews(ctx: ServiceContext, dir: string, snap: LedgerSnap, g: Group, vg: Group): { reviews: Record<string, unknown>[]; verification: Record<string, unknown>[] } {
   const list = readReviews(dir, g).sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.finished !== b.finished ? (a.finished < b.finished ? -1 : 1) : a.rel < b.rel ? -1 : 1));
   const done = migratedSet(snap.records.shortline_review);
   const reviews: Record<string, unknown>[] = [];
@@ -779,7 +780,7 @@ function deepdiveNote(d: Record<string, unknown>, key: string): Record<string, u
   };
 }
 
-function planDeepdive(ctx: ServiceContext, dir: string, snap: ReturnType<typeof ledgerSnapshot>, g: Group): Record<string, unknown>[] {
+function planDeepdive(ctx: ServiceContext, dir: string, snap: LedgerSnap, g: Group): Record<string, unknown>[] {
   const base = path.join(dir, "deepdive");
   const files = [
     ...entries(base, "file", skipDir(g, "deepdive/")).filter((f) => /^\d{6}\.json$/.test(f)).map((f) => ({ file: path.join(base, f), rel: f })),
@@ -832,13 +833,16 @@ function notImported(dir: string): ImportPlan["not_imported"] {
 
 /* ---------------- 预览 / 导入 ---------------- */
 
-export function planImport(ctx: ServiceContext, dir: string, now = new Date()): ImportPlan {
+type LedgerSnap = Awaited<ReturnType<typeof ledgerSnapshot>>;
+
+export async function planImport(ctx: ServiceContext, dir: string, now = new Date()): Promise<ImportPlan> {
+  const snap = await ledgerSnapshot(ctx);
+  // 读完台账后整段同步:scanRoot 是模块级的,中间不能让出
   scanRoot = path.resolve(dir);
-  try { return planImportIn(ctx, dir, now); } finally { scanRoot = ""; }
+  try { return planImportIn(ctx, dir, snap, now); } finally { scanRoot = ""; }
 }
 
-function planImportIn(ctx: ServiceContext, dir: string, now: Date): ImportPlan {
-  const snap = ledgerSnapshot(ctx);
+function planImportIn(ctx: ServiceContext, dir: string, snap: LedgerSnap, now: Date): ImportPlan {
   const gj = group("journal", "交易记录"), gs = group("settings", "交易日志设置"), gm = group("modes", "打法（旧版叫模式卡）");
   const gr = group("reviews", "AI 复盘"), gv = group("verification", "明日验证条件"), gi = group("intraday", "盘中快照"), gd = group("deepdive", "个股深挖");
   const journal = planJournal(ctx, dir, snap, gj);
@@ -884,7 +888,7 @@ const KIND_LABELS: Record<string, string> = {
   shortline_review: "AI 复盘", verification: "明日验证条件", note: "研究记录",
 };
 
-function backup(ctx: ServiceContext, now: Date, kinds: readonly string[], snapshots: number): string {
+async function backup(ctx: ServiceContext, now: Date, kinds: readonly string[], snapshots: number): Promise<string> {
   const dir = backupDir(ctx, now, VA_IMPORT_BACKUP_PREFIX);
   fs.mkdirSync(dir, { recursive: true });
   // 台账在数据库里:按旧版文件格式导出导入前的内容。没有记录的种类也导出一份空的 ——
@@ -892,7 +896,7 @@ function backup(ctx: ServiceContext, now: Date, kinds: readonly string[], snapsh
   const copied: string[] = [], absent: string[] = [];
   for (const k of kinds) {
     safePath(ctx, "ledger", `${k}.json`);
-    (exportLedgerKind(ctx.dataRoot, k, path.join(dir, `${k}.json`)) ? copied : absent).push(k);
+    ((await exportLedgerKind(ctx.dataRoot, k, path.join(dir, `${k}.json`))) ? copied : absent).push(k);
   }
   const at = localClock(now, SCHEDULE_TZ);
   const lines = [
@@ -918,8 +922,13 @@ function backup(ctx: ServiceContext, now: Date, kinds: readonly string[], snapsh
  * 真导入。先备份涉及的台账文件,再按种类整批写:流水 → 标注(要流水的新 id)→ 其余;最后新建快照文件。
  * 某一种写失败(磁盘、并发改动)记进 failed、其余照写;再导一次会把没写进去的补上(已写的按来源跳过)。
  */
-export function runImport(ctx: ServiceContext, dir: string, now = new Date()): ImportResult {
-  const plan = planImport(ctx, dir, now);
+export function runImport(ctx: ServiceContext, dir: string, now = new Date()): Promise<ImportResult> {
+  // 同一个数据目录的导入排队:前一次写完,后一次的预演才看得到它写的(按来源跳过)
+  return serialized(`va_import:${path.resolve(ctx.dataRoot)}`, () => runImportNow(ctx, dir, now));
+}
+
+async function runImportNow(ctx: ServiceContext, dir: string, now: Date): Promise<ImportResult> {
+  const plan = await planImport(ctx, dir, now);
   const preview = previewOf(plan);
   const result: ImportResult = { ...preview, backup: null, written: {}, failed: [] };
   if (!preview.total) return result;
@@ -929,11 +938,11 @@ export function runImport(ctx: ServiceContext, dir: string, now = new Date()): I
     ...(plan.journal.some((j) => j.tags.length) ? ["journal_tag"] : []),
     ...Object.entries(plan.records).filter(([, rs]) => rs.length).map(([k]) => k),
   ];
-  result.backup = backup(ctx, now, kinds, plan.snapshots.length);
-  const write = (kind: string, records: Record<string, unknown>[]): LedgerRecord[] | null => {
+  result.backup = await backup(ctx, now, kinds, plan.snapshots.length);
+  const write = async (kind: string, records: Record<string, unknown>[]): Promise<LedgerRecord[] | null> => {
     if (!records.length) return [];
     try {
-      const added = ledgerInsertMany(ctx, { kind, records });
+      const added = await ledgerInsertMany(ctx, { kind, records });
       result.written[kind] = added.length;
       return added;
     } catch (e) {
@@ -941,17 +950,17 @@ export function runImport(ctx: ServiceContext, dir: string, now = new Date()): I
       return null;
     }
   };
-  const added = write("trade", trades);
+  const added = await write("trade", trades);
   if (added) {
     const ids = new Map(added.map((r) => [str(r.migrated_from), r.id]));
     for (const j of plan.journal) for (const [k, id] of j.existing) ids.set(k, id);
     const tags = plan.journal.flatMap((j) => j.tags.map((t) => ({ ...t.record, ...(t.trade_key ? { trade_id: ids.get(t.trade_key) ?? "" } : {}) })))
       .filter((t) => !("trade_id" in t) || t.trade_id);
-    write("journal_tag", tags.map((t) => (t.trade_id === "" ? (({ trade_id: _drop, ...rest }) => rest)(t) : t)));
+    await write("journal_tag", tags.map((t) => (t.trade_id === "" ? (({ trade_id: _drop, ...rest }) => rest)(t) : t)));
   } else if (plan.journal.some((j) => j.tags.length)) {
     result.failed.push({ what: KIND_LABELS.journal_tag!, why: "交易流水没写进去,标注也没写(再导一次会一起补上)" });
   }
-  for (const [kind, rs] of Object.entries(plan.records)) write(kind, rs);
+  for (const [kind, rs] of Object.entries(plan.records)) await write(kind, rs);
   let made = 0;
   for (const s of plan.snapshots) {
     // 只新建、绝不覆盖(和定时存档同一个写法)
@@ -978,5 +987,5 @@ export async function vaImportView(_ctx: ServiceContext, _query: Record<string, 
 export async function vaImportAct(ctx: ServiceContext, body: Record<string, unknown>, _signal?: AbortSignal, now = new Date()): Promise<ImportPreview | ImportResult> {
   if (body.action !== "preview" && body.action !== "import") throw new ServiceError("bad_request", "只支持 action=preview / import");
   const dir = resolveVaDir(ctx, body.dir);
-  return body.action === "preview" ? previewOf(planImport(ctx, dir, now)) : runImport(ctx, dir, now);
+  return body.action === "preview" ? previewOf(await planImport(ctx, dir, now)) : runImport(ctx, dir, now);
 }

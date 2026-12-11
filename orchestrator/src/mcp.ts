@@ -143,7 +143,7 @@ export function buildServer(ctx: ServiceContext): McpServer {
     inputSchema: { symbol: z.string(), market: z.string().optional(), stages: z.array(z.string()).optional(), endpoints: z.enum(["full", "core"]).optional(), knowledge: z.enum(["on", "off"]).optional(), run_id: z.string().optional(),
       overwrite: z.boolean().optional().describe("不能用来复用已用过的 run_id:用过的编号一律报 run_exists"), no_agent: z.boolean().optional(),
       engine: z.unknown().optional().describe("v2.0 已移除,不要传:传任何值都会被拒绝(engine_removed);模型只由后台默认 AI 来源决定") } },
-    (a) => wrap(() => startResearch(ctx, a)));
+    (a) => wrapAsync(() => startResearch(ctx, a)));
   server.registerTool("research_status", { title: "研究运行状态", description: "读 manifest 与最近事件:状态 / 各阶段 / 证据数 / 是否有报告与查看器。", annotations: READ_LOCAL, inputSchema: { run_id: z.string(), last_events: z.number().int().min(1).max(50).optional() } },
     (a) => wrap(() => researchStatus(ctx, a.run_id, a.last_events)));
   server.registerTool("get_report", { title: "读报告", description: "availability=ready 才返回已结束且通过最终校验的报告与附录；unvalidated 表示本地草稿未获放行，missing 表示无报告。run_status=incomplete 时须保留资料缺口说明。", annotations: READ_LOCAL, inputSchema: { run_id: z.string() } }, (a) => wrap(() => getReport(ctx, a.run_id)));

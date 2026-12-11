@@ -357,18 +357,18 @@ test("成交请求标识在响应丢失、标注缺失和删除流水后仍防�
   const script = `import ${JSON.stringify(register)}; import { journalAct } from ${JSON.stringify(entry)}; const [ctx, body] = JSON.parse(process.argv[1]); try { await journalAct(ctx, body); process.exitCode = 1; } catch (e) { if (e.code !== 'partial') { console.error(e); process.exitCode = 1; } }`;
   const restarted = spawnSync(process.execPath, ["--input-type=module", "-e", script, JSON.stringify([ctx, body])], { encoding: "utf8" });
   assert.equal(restarted.status, 0, restarted.stderr);
-  assert.equal(ledgerList(ctx, "trade").trade!.length, 1);
-  assert.doesNotMatch(JSON.stringify(ledgerList(ctx, "trade")), /receipts|b829600e/);
-  const trade = ledgerList(ctx, "trade").trade![0]!;
-  ledgerUpsert(ctx, { kind: "trade", record: { ...trade, price: 11 } });
-  ledgerReplace(ctx, { kind: "trade", match: () => true, records: [{ ...trade, price: 12 }] });
+  assert.equal((await ledgerList(ctx, "trade")).trade!.length, 1);
+  assert.doesNotMatch(JSON.stringify((await ledgerList(ctx, "trade"))), /receipts|b829600e/);
+  const trade = (await ledgerList(ctx, "trade")).trade![0]!;
+  await ledgerUpsert(ctx, { kind: "trade", record: { ...trade, price: 11 } });
+  await ledgerReplace(ctx, { kind: "trade", match: () => true, records: [{ ...trade, price: 12 }] });
   await assert.rejects(act(ctx, body), partial);
   await assert.rejects(act(ctx, { ...body, note: "不同" }), (e: unknown) => e instanceof ServiceError && e.code === "request_conflict");
-  ledgerRemove(ctx, { kind: "journal_tag", id: result.tag.id });
+  await ledgerRemove(ctx, { kind: "journal_tag", id: result.tag.id });
   await assert.rejects(act(ctx, body), partial);
-  ledgerRemove(ctx, { kind: "trade", id: result.trade_ids[0]! });
+  await ledgerRemove(ctx, { kind: "trade", id: result.trade_ids[0]! });
   await assert.rejects(act({ ...ctx }, body), partial);
-  assert.equal(ledgerList(ctx, "trade").trade!.length, 0);
+  assert.equal((await ledgerList(ctx, "trade")).trade!.length, 0);
 }));
 
 test("取消未到达请求会持久化墓碑并拒绝迟到成交", withRoot(async (ctx) => {
@@ -377,7 +377,7 @@ test("取消未到达请求会持久化墓碑并拒绝迟到成交", withRoot(as
   assert.deepEqual((await act(ctx, { action: "record_cancel", request_id: body.request_id })).result, { state: "cancelled" });
   assert.deepEqual((await act({ ...ctx }, { action: "record_cancel", request_id: body.request_id })).result, { state: "cancelled" });
   await assert.rejects(act(ctx, body), (e: unknown) => e instanceof ServiceError && e.code === "request_cancelled");
-  assert.equal(ledgerList(ctx, "trade").trade!.length, 0);
+  assert.equal((await ledgerList(ctx, "trade")).trade!.length, 0);
 }));
 
 test("标注落盘失败后同一请求不再写成交", withRoot(async (ctx) => {
@@ -387,9 +387,9 @@ test("标注落盘失败后同一请求不再写成交", withRoot(async (ctx) =>
   try {
     await assert.rejects(act(ctx, body), (e: unknown) => e instanceof ServiceError && e.code === "partial");
   } finally { undo(); }
-  assert.equal(ledgerList(ctx, "trade").trade!.length, 1);
+  assert.equal((await ledgerList(ctx, "trade")).trade!.length, 1);
   await assert.rejects(act(ctx, body), (e: unknown) => e instanceof ServiceError && e.code === "partial");
-  assert.equal(ledgerList(ctx, "trade").trade!.length, 1);
+  assert.equal((await ledgerList(ctx, "trade")).trade!.length, 1);
 }));
 
 test("视图:空账本也能打开;设置默认值标出来;没有流水就没有交易", withRoot(async (ctx) => {
@@ -419,7 +419,7 @@ test("记一笔:成交整批写进交易流水并写标注;算不了的一条都
   assert.equal(res.trade_ids.length, 2);
   assert.equal(res.tag.trade_id, res.trade_ids[0]);
   assert.equal(res.tag.planned_at, NOW.toISOString());
-  const trades = ledgerList(ctx, "trade").trade!;
+  const trades = (await ledgerList(ctx, "trade")).trade!;
   assert.equal(trades.length, 2);
   assert.equal(trades[1]!.fee, undefined); // 没填费用就不写,交易日志里按费率估
   const v = out.view as Avail;
@@ -441,8 +441,8 @@ test("记一笔:成交整批写进交易流水并写标注;算不了的一条都
   // 补一笔更早的卖出会让已记的卖出变成卖超
   await assert.rejects(act(ctx, { action: "record", symbol: "600519", fills: [{ type: "buy", date: "2026-10-01", shares: 100, price: 9 }, { type: "sell", date: "2026-10-02", shares: 100, price: 9 }, { type: "sell", date: "2026-10-08", shares: 1, price: 9 }] }), bad(/算不了/));
   // 新的几笔自己能算,但会让已记的卖出变成卖超(在它之前补了一笔卖出)
-  ledgerUpsert(ctx, { kind: "trade", record: { symbol: "000002", type: "buy", date: "2026-09-01", shares: 1000, price: 10 } });
-  ledgerUpsert(ctx, { kind: "trade", record: { symbol: "000002", type: "sell", date: "2026-09-09", shares: 900, price: 10 } });
+  await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "000002", type: "buy", date: "2026-09-01", shares: 1000, price: 10 } });
+  await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "000002", type: "sell", date: "2026-09-09", shares: 900, price: 10 } });
   await assert.rejects(act(ctx, { action: "record", symbol: "000002", fills: [{ type: "sell", date: "2026-09-05", shares: 500, price: 11 }] }), bad(/会让已记的 1 笔流水算不了/));
   // 中间卖光过
   await assert.rejects(act(ctx, { action: "record", symbol: "000001", fills: [{ type: "buy", date: "2026-09-01", shares: 100, price: 9 }, { type: "sell", date: "2026-09-02", shares: 100, price: 9 }, { type: "buy", date: "2026-09-03", shares: 100, price: 9 }] }), bad(/分开记/));
@@ -452,12 +452,12 @@ test("记一笔:成交整批写进交易流水并写标注;算不了的一条都
   await assert.rejects(act(ctx, { action: "record", symbol: "510300", fills: [{ type: "buy", date: "2026-09-01", shares: 100, price: 4 }] }), bad(/ETF/));
   await assert.rejects(act(ctx, { action: "record", symbol: "000001", fills: [{ type: "buy", date: "2026-02-31", shares: 100, price: 9 }] }), bad(/写不进去/));
   await assert.rejects(act(ctx, { action: "record", symbol: "000001", fills: [{ type: "buy", date: "2026-09-01", shares: 100, price: 9 }], pnl_pct: 3 }), bad(/不能手填/));
-  assert.equal(ledgerList(ctx, "trade").trade!.length, 4);
-  assert.equal(ledgerList(ctx, "journal_tag").journal_tag!.length, 1);
+  assert.equal((await ledgerList(ctx, "trade")).trade!.length, 4);
+  assert.equal((await ledgerList(ctx, "journal_tag")).journal_tag!.length, 1);
 }));
 
 test("标注:有就改;只改备注不重盖标注时间;改了止损重盖", withRoot(async (ctx) => {
-  const b = ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "buy", date: "2026-10-08", shares: 100, price: 10, fee: 5 } });
+  const b = await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "buy", date: "2026-10-08", shares: 100, price: 10, fee: 5 } });
   const first = (await act(ctx, { action: "tag", trade_id: b.id, planned_stop: 9, playbook: "低吸" })).result as LedgerRecord;
   assert.equal(first.planned_at, NOW.toISOString());
   const later = new Date("2026-10-12T02:00:00Z");
@@ -469,12 +469,12 @@ test("标注:有就改;只改备注不重盖标注时间;改了止损重盖", wi
   assert.equal(third.note, undefined); // 整条替换:没传的备注清掉
   const v = (await view(ctx)) as Avail;
   assert.equal(v.rows[0]!.plan_late, true);
-  assert.equal(ledgerList(ctx, "journal_tag").journal_tag!.length, 1);
+  assert.equal((await ledgerList(ctx, "journal_tag")).journal_tag!.length, 1);
   await assert.rejects(act(ctx, { action: "tag", trade_id: "nope" }), bad(/找不到这笔交易/));
   await assert.rejects(act(ctx, { action: "tag", trade_id: b.id, playbook: "追涨" }), bad(/打法只能是/));
   await assert.rejects(act(ctx, { action: "tag", trade_id: b.id, as_planned: "yes" }), bad(/按计划/));
   // 流水删了:标注挂不上,列出来
-  ledgerRemove(ctx, { kind: "trade", id: b.id });
+  await ledgerRemove(ctx, { kind: "trade", id: b.id });
   const gone = (await view(ctx)) as Avail;
   assert.equal(gone.rows.length, 0);
   assert.match(gone.orphans[0]!.why, /已经删了/);
@@ -524,9 +524,9 @@ test("设置:费率只存改过的项、可以一起改回默认;规矩可以只
   assert.equal(v.settings.rules.max_trades_per_day, 5);
   assert.equal(v.settings.rules_default, false);
   assert.equal(v.settings.equity_base, 200000);
-  assert.equal(ledgerList(ctx, "journal_settings").journal_settings!.length, 1);
+  assert.equal((await ledgerList(ctx, "journal_settings")).journal_settings!.length, 1);
   // 估的费用用新费率:佣金最低 0
-  ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "buy", date: "2026-10-08", shares: 100, price: 10 } });
+  await ledgerUpsert(ctx, { kind: "trade", record: { symbol: "600519", type: "buy", date: "2026-10-08", shares: 100, price: 10 } });
   v = (await view(ctx)) as Avail;
   close(v.episodes[0]!.fills[0]!.fee, 1000 * 0.0001 + 1000 * 0.00001);
 

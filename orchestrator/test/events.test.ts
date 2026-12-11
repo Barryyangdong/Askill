@@ -193,12 +193,12 @@ test("整合:来源全取不到时每一项都进 gaps,台账照常出;港股如
   // python 指向 false:任何取数都失败,不联网
   const ctx: ServiceContext = { repoRoot: REPO, dataRoot, python: "false", node: process.execPath };
   try {
-    ledgerUpsert(ctx, { kind: "position", record: { symbol: "300308", name: "中际旭创", shares: 1, cost: 1 } });
-    ledgerUpsert(ctx, { kind: "watch", record: { symbol: "300308", name: "" } });
-    ledgerUpsert(ctx, { kind: "watch", record: { symbol: "AAPL", name: "苹果" } });
-    ledgerUpsert(ctx, { kind: "watch", record: { symbol: "00700.HK", name: "腾讯控股" } });
-    ledgerUpsert(ctx, { kind: "watch", record: { symbol: "510300", name: "沪深300ETF" } });
-    ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "300308", type: "decision_point", statement: "800G 过半", due: "2026-10-20", status: "pending" } });
+    await ledgerUpsert(ctx, { kind: "position", record: { symbol: "300308", name: "中际旭创", shares: 1, cost: 1 } });
+    await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "300308", name: "" } });
+    await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "AAPL", name: "苹果" } });
+    await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "00700.HK", name: "腾讯控股" } });
+    await ledgerUpsert(ctx, { kind: "watch", record: { symbol: "510300", name: "沪深300ETF" } });
+    await ledgerUpsert(ctx, { kind: "criterion", record: { symbol: "300308", type: "decision_point", statement: "800G 过半", due: "2026-10-20", status: "pending" } });
     const now = new Date("2026-10-08T09:00:00Z");
     const r = await eventCalendar(ctx, { days: "999" }, new AbortController().signal, now);
     // days 超上限按 90 天算
@@ -220,7 +220,7 @@ test("整合:来源全取不到时每一项都进 gaps,台账照常出;港股如
     assert.equal(r2.window.days, 30);
     assert.ok(!r2.gaps.some((g) => g.startsWith("宏观日历")));
 
-    for (let i = 0; i < CN_MAX + 2; i++) ledgerUpsert(ctx, { kind: "watch", record: { symbol: String(600000 + i * 3).padStart(6, "0") } });
+    for (let i = 0; i < CN_MAX + 2; i++) await ledgerUpsert(ctx, { kind: "watch", record: { symbol: String(600000 + i * 3).padStart(6, "0") } });
     const r3 = await eventCalendar(ctx, { macro: "0" }, new AbortController().signal, now);
     assert.ok(r3.gaps.includes(`A 股只查了前 ${CN_MAX} 只(持有优先),另有 3 只没查`), r3.gaps.filter((g) => g.startsWith("A 股")).join());
     assert.ok(r3.gaps.some((g) => g.startsWith("中际旭创 300308 预约披露")), "持有的排在前面,一定被查到");

@@ -141,8 +141,8 @@ export function fieldDrift(days: DayStructure[]): PoolDrift[] {
 export interface RegimeEvent { id: string; date: string; title: string; note: string; upcoming: boolean }
 
 /** 台账里人工登记的制度事件(按日期排);日期不合法的跳过并说明。 */
-export function regimeEvents(ctx: ServiceContext, today: string): { events: RegimeEvent[]; skipped: number } {
-  const rows = ledgerList(ctx, LEDGER_KIND)[LEDGER_KIND] ?? [];
+export async function regimeEvents(ctx: ServiceContext, today: string): Promise<{ events: RegimeEvent[]; skipped: number }> {
+  const rows = (await ledgerList(ctx, LEDGER_KIND))[LEDGER_KIND] ?? [];
   const events: RegimeEvent[] = [];
   let skipped = 0;
   for (const r of rows) {
@@ -243,7 +243,7 @@ export async function shortlineStructure(ctx: ServiceContext, query: Record<stri
   }
   const drift = fieldDrift([...usable.values()]);
   const changed = drift.filter((d) => d.changed).map((d) => d.label);
-  const { events, skipped } = regimeEvents(ctx, today);
+  const { events, skipped } = await regimeEvents(ctx, today);
   if (skipped) gaps.push(`${skipped} 条制度事件日期或标题不对,没列出`);
 
   return {

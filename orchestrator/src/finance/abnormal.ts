@@ -271,7 +271,7 @@ export async function abnormalWatch(ctx: ServiceContext, query: Record<string, s
   if (query.refresh !== undefined && query.refresh !== "1") throw new ServiceError("bad_query", "refresh 只能是 1");
   const consistency = query.refresh === "1" ? { mode: "fresh" as const } : { mode: "prefer_cache" as const, max_age_ms: MAX_AGE_MS };
   const gaps: string[] = [];
-  const recs = ledgerList(ctx, "watch").watch ?? [];
+  const recs = (await ledgerList(ctx, "watch")).watch ?? [];
   const seen = new Set<string>();
   const list: { symbol: string; name: string }[] = [];
   for (const r of recs) {

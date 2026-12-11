@@ -300,7 +300,7 @@ test("异动接近度:按板块取基准指数,逐只推算;不适用、没取�
       names: { "002242": "九阳股份" },
     });
     for (const [s, n] of [["600519", "贵州茅台"], ["002242"], ["300308", "中际旭创"], ["688981", "中芯国际"], ["603189", "*ST网达"], ["600002", "博天退"],
-      ["600003", "样本三"], ["510300", "沪深300ETF"], ["00700.HK", "腾讯控股"], ["920627", "北交样本"], ["900901"], ["600519", "贵州茅台"]] as [string, string?][]) watch(ctx, s, n);
+      ["600003", "样本三"], ["510300", "沪深300ETF"], ["00700.HK", "腾讯控股"], ["920627", "北交样本"], ["900901"], ["600519", "贵州茅台"]] as [string, string?][]) await watch(ctx, s, n);
     const r = await run(ctx);
     const by = new Map(r.rows.map((x) => [x.symbol, x]));
     assert.deepEqual(r.rows.map((x) => x.symbol).sort(), ["002242", "300308", "600002", "600003", "600519", "603189", "688981"]);
@@ -340,8 +340,8 @@ test("自选里没有沪深主板时,不写换手率那条", async () => {
   const ctx = fakeCtx();
   try {
     ctx.setCfg({ klines: { sh000688: idxTo("2026-10-08", 100), "688981": flatTo("2026-10-08", 81) } });
-    watch(ctx, "688981", "中芯国际");
-    watch(ctx, "00700.HK", "腾讯控股");
+    await watch(ctx, "688981", "中芯国际");
+    await watch(ctx, "00700.HK", "腾讯控股");
     const r = await run(ctx);
     assert.deepEqual(r.gaps, ["港股 / 美股 腾讯控股 00700.HK:不适用 A 股的异常波动标准"]);
     assert.equal(r.rows[0]!.result!.level, 0);

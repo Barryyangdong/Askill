@@ -237,7 +237,7 @@ export async function runDoctor(opts: {
     }
   } else {
     try {
-      const rt = resolveSelectedRuntime(repoRoot, dataRoot, undefined, env);
+      const rt = await resolveSelectedRuntime(repoRoot, dataRoot, undefined, env);
       if (rt.runtime !== "api") throw new RuntimeProviderError("bad_provider", `${profile} 解析成了本机 Agent`);
       defaultUsable = true;
       add({ id: "ai_default", title: "后台默认 AI 来源", status: "ok",

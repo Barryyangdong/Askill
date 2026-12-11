@@ -7,10 +7,10 @@
  */
 import { ledgerList, type ServiceContext } from "../service.ts";
 
-export function tacticContext(ctx: ServiceContext, rules: unknown): { context?: { watchlist: string[] } } {
+export async function tacticContext(ctx: ServiceContext, rules: unknown): Promise<{ context?: { watchlist: string[] } }> {
   if (!JSON.stringify(rules ?? null).includes('"in_watchlist"')) return {};
   try {
-    const rows = ledgerList(ctx, "watch").watch ?? [];
+    const rows = (await ledgerList(ctx, "watch")).watch ?? [];
     const codes = rows.map((r) => (typeof r.symbol === "string" ? r.symbol : "")).filter((s) => /^\d{6}$/.test(s));
     return { context: { watchlist: [...new Set(codes)].sort() } };
   } catch { return {}; }

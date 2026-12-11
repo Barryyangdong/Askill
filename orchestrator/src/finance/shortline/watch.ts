@@ -228,7 +228,7 @@ async function loadLists(ctx: ServiceContext, cal: CalendarFacts | null, fetch: 
   const notes: string[] = [];
   let holdings: Lists["holdings"] = [], watch: Lists["watch"] = [], costs: Lists["costs"] = new Map();
   try {
-    const snap = ledgerSnapshot(ctx);
+    const snap = await ledgerSnapshot(ctx);
     ({ holdings, watch, costs } = myStocks(snap.records, snap.issues));
   } catch {
     notes.push("持仓和自选没读出来(台账有问题,去「我的股票」看看)");
@@ -388,9 +388,9 @@ function stateFor(ctx: ServiceContext, day: string): State {
 /** 测试用:清掉进程里的盯盘状态 */
 export function resetWatchState(): void { states.clear(); }
 
-function currentPersonal(ctx: ServiceContext) {
+async function currentPersonal(ctx: ServiceContext) {
   try {
-    const snap = ledgerSnapshot(ctx);
+    const snap = await ledgerSnapshot(ctx);
     const identity = crypto.createHash("sha256").update(JSON.stringify(
       ["watch", "position", "trade"].map((kind) => [snap.records[kind] ?? [], snap.issues[kind] ?? []]),
     )).digest("hex");
@@ -400,7 +400,7 @@ function currentPersonal(ctx: ServiceContext) {
   }
 }
 
-function currentAlerts(alerts: Alert[], personal: ReturnType<typeof currentPersonal>): Alert[] {
+function currentAlerts(alerts: Alert[], personal: Awaited<ReturnType<typeof currentPersonal>>): Alert[] {
   const held = new Set(personal.holdings.map((x) => x.code));
   const watched = new Set(personal.watch.map((x) => x.code));
   return alerts.flatMap((alert) => {
@@ -600,10 +600,11 @@ async function watchPoll(ctx: ServiceContext, body: Record<string, unknown>, _si
   const clock = deps.clock ?? (() => new Date());
   const now = clock();
   const day = clockOf(now).day;
-  let st = stateFor(ctx, day);
   // A recent view is reusable only for the current local list. Replacing the state
   // also isolates any old in-flight completion from the new list's cache.
-  const personal = currentPersonal(ctx);
+  const personal = await currentPersonal(ctx);
+  // 读完台账再取状态:从这里到发起取数之间不再有 await,同一进程的两次轮询不会交错
+  let st = stateFor(ctx, day);
   if (st.ledgerIdentity !== undefined && st.ledgerIdentity !== personal.identity) {
     // Keep public lists and quotes but detach old in-flight work and mutable state.
     const lists = st.lists ? { ...st.lists, holdings: personal.holdings, watch: personal.watch, costs: personal.costs,
@@ -635,7 +636,7 @@ async function watchPoll(ctx: ServiceContext, body: Record<string, unknown>, _si
   const p = pollOnce(ctx, st, new AbortController().signal, deps)
     .then(async (v) => {
       // A ledger edit while I/O was pending must not return the old private list.
-      if (currentPersonal(ctx).identity !== personal.identity || clockOf(clock()).day !== day)
+      if ((await currentPersonal(ctx)).identity !== personal.identity || clockOf(clock()).day !== day)
         return watchPoll(ctx, { action: "poll" }, _signal, deps);
       const filtered = { ...v, personal_unavailable: personal.failed, alerts: currentAlerts(v.alerts, personal) };
       st.last = filtered; st.lastAt = clock().getTime();

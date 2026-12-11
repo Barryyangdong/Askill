@@ -25,6 +25,7 @@ import { SCHEDULE_TZ } from "./schedule.ts";
 import { COST_METHODS, replayOrder, replayTrades, tradeOf, tradeProblem, type CostMethod, type ReplayResult, type Trade } from "./holdings.ts";
 import { PRODUCT_NAME } from "../brand.ts";
 import { dateFormat } from "../intl_cache.ts";
+import { serialized } from "../serial.ts";
 
 export const BACKUP_PREFIX = "持仓迁移备份";
 export const IMPORT_BACKUP_PREFIX = "持仓导入备份";
@@ -132,8 +133,8 @@ export async function holdingsView(ctx: ServiceContext, query: Record<string, st
   return buildView(ctx, methodOf(query.method), now);
 }
 
-function buildView(ctx: ServiceContext, method: CostMethod, now: Date): HoldingsView {
-  const snap = ledgerSnapshot(ctx);
+async function buildView(ctx: ServiceContext, method: CostMethod, now: Date): Promise<HoldingsView> {
+  const snap = await ledgerSnapshot(ctx);
   const tradeRecs = snap.records.trade ?? [];
   const bad = new Map((snap.issues.trade ?? []).map((i) => [i.id, i.why]));
   const all = tradeRecs.map(tradeOf);
@@ -159,7 +160,7 @@ function buildView(ctx: ServiceContext, method: CostMethod, now: Date): Holdings
  * 🔴 字段不合台账规则的流水不送去算(持仓明细里已经逐条列了原因);还没迁移的旧持有记录没有交易日期,也不算。
  */
 export async function holdingsPerf(ctx: ServiceContext, _query: Record<string, string>, signal?: AbortSignal): Promise<unknown> {
-  const snap = ledgerSnapshot(ctx);
+  const snap = await ledgerSnapshot(ctx);
   const bad = new Set((snap.issues.trade ?? []).map((i) => i.id));
   const trades = (snap.records.trade ?? []).filter((r) => !bad.has(r.id)).map(tradeOf)
     .map(({ id, symbol, name, type, date, shares, price, fee, amount, ratio, created_at }) => ({ id, symbol, name, type, date, shares, price, fee, amount, ratio, created_at }));
@@ -181,14 +182,14 @@ export function backupDir(ctx: ServiceContext, now: Date, prefix: string): strin
   throw new ServiceError("backup_failed", "备份文件夹名用尽,请清理 ledger 里的旧备份后再试");
 }
 
-function backup(ctx: ServiceContext, now: Date, why: string, prefix = BACKUP_PREFIX): string {
+async function backup(ctx: ServiceContext, now: Date, why: string, prefix = BACKUP_PREFIX): Promise<string> {
   const dir = backupDir(ctx, now, prefix);
   fs.mkdirSync(dir, { recursive: true });
   // 台账在数据库里:按旧版文件格式导出改动前的内容(没有记录也导出空文件,恢复时就回到「没有」)
   const counts: Record<string, number> = {};
   for (const k of ["position", "trade"]) {
     safePath(ctx, "ledger", `${k}.json`);
-    counts[k] = exportLedgerKind(ctx.dataRoot, k, path.join(dir, `${k}.json`));
+    counts[k] = await exportLedgerKind(ctx.dataRoot, k, path.join(dir, `${k}.json`));
   }
   const at = localClock(now, SCHEDULE_TZ);
   const lines = [
@@ -215,59 +216,66 @@ const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringif
  * 新增 + 删旧是两次写,中间出错或进程退出就留下两笔期初,持仓被加成两份(审计第二轮 B3)。
  * 改写之后、删旧记录之前退出也不怕:流水已经和旧记录一致,下次打开归为「已转过」,自动删旧记录。
  */
-export function convertOne(ctx: ServiceContext, pos: LedgerRecord, day: string, replace?: LedgerRecord): { trade_id: string } | { why: string } {
+export async function convertOne(ctx: ServiceContext, pos: LedgerRecord, day: string, replace?: LedgerRecord): Promise<{ trade_id: string } | { why: string }> {
   let created: LedgerRecord;
   try {
-    created = ledgerUpsert(ctx, { kind: "trade", record: replace ? { ...openingFrom(pos, day), id: replace.id } : openingFrom(pos, day) });
+    created = await ledgerUpsert(ctx, { kind: "trade", record: replace ? { ...openingFrom(pos, day), id: replace.id } : openingFrom(pos, day) });
   } catch (e) {
     return { why: `写入流水失败:${e instanceof Error ? e.message : String(e)}` };
   }
-  const back = (ledgerList(ctx, "trade").trade ?? []).find((t) => t.id === created.id);
+  const back = ((await ledgerList(ctx, "trade")).trade ?? []).find((t) => t.id === created.id);
   if (!back || str(back.migrated_from) !== pos.id) return { why: "流水写入后回读不到,旧记录没删" };
-  const now = (ledgerList(ctx, "position").position ?? []).find((p) => p.id === pos.id);
+  const now = ((await ledgerList(ctx, "position")).position ?? []).find((p) => p.id === pos.id);
   if (!now || !sameJson(now, pos)) {
     // 撤回:新增的删掉;原地改写的写回原样
-    if (replace) ledgerUpsert(ctx, { kind: "trade", record: { ...replace } });
-    else ledgerRemove(ctx, { kind: "trade", id: created.id });
+    if (replace) await ledgerUpsert(ctx, { kind: "trade", record: { ...replace } });
+    else await ledgerRemove(ctx, { kind: "trade", id: created.id });
     return { why: now ? "迁移时这条旧记录被别处改了,已撤回,下次再迁" : "迁移时这条旧记录被别处删了,已撤回" };
   }
-  ledgerRemove(ctx, { kind: "position", id: pos.id });
+  await ledgerRemove(ctx, { kind: "position", id: pos.id });
   return { trade_id: created.id };
 }
 
 /**
  * 自动迁移:pending 转成期初流水,stale 删旧记录。没有要做的就什么都不写(也不备份)。
  *
- * ⚠️ 整个迁移同步执行(中间没有 await):同一个进程里两个请求(两个标签页同时打开、开发模式下页面加载两次)
- *    会一个接一个跑,后一个看到的已经迁完。只有两个进程同时迁移同一份数据才可能各写一笔期初 ——
+ * ⚠️ 同一个进程里的迁移、确认、导入按数据目录排队(`serialized`):两个标签页同时打开、开发模式下页面加载两次,
+ *    后一个看到的已经迁完。只有两个进程同时迁移同一份数据才可能各写一笔期初 ——
  *    台账新增时不能指定 id,没法靠固定 id 去重;真碰上了在流水列表里删掉多的那笔。
  */
-export function migrateLegacy(ctx: ServiceContext, now = new Date()): MigrationResult {
-  const snap = ledgerSnapshot(ctx);
+export function migrateLegacy(ctx: ServiceContext, now = new Date()): Promise<MigrationResult> {
+  return serialized(lockKey(ctx), () => migrateNow(ctx, now));
+}
+
+/** 持仓写入动作的排队键:同一个数据目录一条队 */
+const lockKey = (ctx: ServiceContext) => `holdings:${path.resolve(ctx.dataRoot)}`;
+
+async function migrateNow(ctx: ServiceContext, now: Date): Promise<MigrationResult> {
+  const snap = await ledgerSnapshot(ctx);
   const positions = snap.records.position ?? [];
   const legacy = classifyLegacy(positions, snap.issues.position ?? [], snap.records.trade ?? []);
   const todo = legacy.filter((l) => l.state === "pending" || l.state === "stale");
   const out: MigrationResult = { backup: null, migrated: [], removed_stale: [], failed: [] };
   if (!todo.length) return out;
-  out.backup = backup(ctx, now, "持仓改成按交易流水计算,旧持有记录转成「期初持仓」流水");
+  out.backup = await backup(ctx, now, "持仓改成按交易流水计算,旧持有记录转成「期初持仓」流水");
   const day = today(now);
   for (const l of todo) {
     const pos = positions.find((p) => p.id === l.id)!;
     if (l.state === "stale") {
-      const cur = (ledgerList(ctx, "position").position ?? []).find((p) => p.id === pos.id);
-      if (cur && sameJson(cur, pos)) { ledgerRemove(ctx, { kind: "position", id: pos.id }); out.removed_stale.push(pos.id); }
+      const cur = ((await ledgerList(ctx, "position")).position ?? []).find((p) => p.id === pos.id);
+      if (cur && sameJson(cur, pos)) { await ledgerRemove(ctx, { kind: "position", id: pos.id }); out.removed_stale.push(pos.id); }
       continue;
     }
-    const r = convertOne(ctx, pos, day);
+    const r = await convertOne(ctx, pos, day);
     if ("trade_id" in r) out.migrated.push({ position_id: pos.id, trade_id: r.trade_id, symbol: l.symbol });
     else out.failed.push({ position_id: pos.id, symbol: l.symbol, why: r.why });
   }
   return out;
 }
 
-function findLegacy(ctx: ServiceContext, id: unknown): { pos: LedgerRecord; info: LegacyPosition; issue: string | null } {
+async function findLegacy(ctx: ServiceContext, id: unknown): Promise<{ pos: LedgerRecord; info: LegacyPosition; issue: string | null }> {
   if (typeof id !== "string" || !id) throw new ServiceError("bad_request", "要给出旧持有记录的 id");
-  const snap = ledgerSnapshot(ctx);
+  const snap = await ledgerSnapshot(ctx);
   const pos = (snap.records.position ?? []).find((p) => p.id === id);
   if (!pos) throw new ServiceError("not_found", "没有这条旧持有记录(可能已经迁移或删除)");
   const info = classifyLegacy([pos], snap.issues.position ?? [], snap.records.trade ?? [])[0]!;
@@ -275,8 +283,12 @@ function findLegacy(ctx: ServiceContext, id: unknown): { pos: LedgerRecord; info
 }
 
 /** 用户确认:冲突的这条照样转成期初持仓 */
-export function adoptLegacy(ctx: ServiceContext, id: unknown, now = new Date()): MigrationResult {
-  const { pos, info, issue } = findLegacy(ctx, id);
+export function adoptLegacy(ctx: ServiceContext, id: unknown, now = new Date()): Promise<MigrationResult> {
+  return serialized(lockKey(ctx), () => adoptNow(ctx, id, now));
+}
+
+async function adoptNow(ctx: ServiceContext, id: unknown, now: Date): Promise<MigrationResult> {
+  const { pos, info, issue } = await findLegacy(ctx, id);
   if (info.state === "skipped") throw new ServiceError("bad_request", `这条旧记录没法转:${info.why}`);
   if (info.state === "stale") throw new ServiceError("bad_request", "这条已经转过了,旧记录会在下次打开持仓页时删掉");
   // 🔴 「已转过一笔、旧记录后来被改了」这种冲突在分类时**先于**数量 / 成本检查返回,
@@ -285,23 +297,27 @@ export function adoptLegacy(ctx: ServiceContext, id: unknown, now = new Date()):
   if (!info.symbol) throw new ServiceError("bad_request", "这条旧记录没法转:没有代码");
   if (!(info.shares !== null && info.shares > 0)) throw new ServiceError("bad_request", "这条旧记录没法转:数量是 0,不算持有;不需要可以直接删掉");
   if (info.cost === null) throw new ServiceError("bad_request", "这条旧记录没法转:没有成本");
-  const out: MigrationResult = { backup: backup(ctx, now, `用户确认把旧持有记录 ${info.symbol} 转成期初持仓流水`), migrated: [], removed_stale: [], failed: [] };
+  const out: MigrationResult = { backup: await backup(ctx, now, `用户确认把旧持有记录 ${info.symbol} 转成期初持仓流水`), migrated: [], removed_stale: [], failed: [] };
   // 已按它转过、之后旧记录又被改了(conflict 的另一种):原地改写原来那笔期初(见 convertOne)。
   // 写不进去时原来那笔原样还在;不止一笔(以前两个进程同时迁移留下的)时改写第一笔、删掉多的
-  const previous = (ledgerList(ctx, "trade").trade ?? []).filter((t) => str(t.migrated_from) === pos.id);
-  const r = convertOne(ctx, pos, today(now), previous[0]);
+  const previous = ((await ledgerList(ctx, "trade")).trade ?? []).filter((t) => str(t.migrated_from) === pos.id);
+  const r = await convertOne(ctx, pos, today(now), previous[0]);
   if ("trade_id" in r) {
-    for (const t of previous.slice(1)) ledgerRemove(ctx, { kind: "trade", id: t.id });
+    for (const t of previous.slice(1)) await ledgerRemove(ctx, { kind: "trade", id: t.id });
     out.migrated.push({ position_id: pos.id, trade_id: r.trade_id, symbol: info.symbol });
   } else out.failed.push({ position_id: pos.id, symbol: info.symbol, why: r.why });
   return out;
 }
 
 /** 用户确认:不要这条旧记录(先备份再删) */
-export function discardLegacy(ctx: ServiceContext, id: unknown, now = new Date()): MigrationResult {
-  const { pos, info } = findLegacy(ctx, id);
-  const out: MigrationResult = { backup: backup(ctx, now, `用户确认删除旧持有记录 ${info.symbol}`), migrated: [], removed_stale: [], failed: [] };
-  ledgerRemove(ctx, { kind: "position", id: pos.id });
+export function discardLegacy(ctx: ServiceContext, id: unknown, now = new Date()): Promise<MigrationResult> {
+  return serialized(lockKey(ctx), () => discardNow(ctx, id, now));
+}
+
+async function discardNow(ctx: ServiceContext, id: unknown, now: Date): Promise<MigrationResult> {
+  const { pos, info } = await findLegacy(ctx, id);
+  const out: MigrationResult = { backup: await backup(ctx, now, `用户确认删除旧持有记录 ${info.symbol}`), migrated: [], removed_stale: [], failed: [] };
+  await ledgerRemove(ctx, { kind: "position", id: pos.id });
   out.removed_stale.push(pos.id);
   return out;
 }
@@ -339,9 +355,9 @@ function sameTradeKey(t: Trade): string {
 const importTrade = (rec: Record<string, unknown>, i: number): Trade =>
   tradeOf({ ...rec, id: `import:${i}`, kind: "trade", created_at: `~${String(i).padStart(5, "0")}`, updated_at: "" } as LedgerRecord);
 
-export function previewImport(ctx: ServiceContext, rawRows: unknown, rawSelected?: unknown): ImportPreview {
+export async function previewImport(ctx: ServiceContext, rawRows: unknown, rawSelected?: unknown): Promise<ImportPreview> {
   const rows = importRows(rawRows);
-  const snap = ledgerSnapshot(ctx);
+  const snap = await ledgerSnapshot(ctx);
   const bad = new Set((snap.issues.trade ?? []).map((i) => i.id));
   const existing = (snap.records.trade ?? []).map(tradeOf);
   const existingKeys = new Set(existing.map(sameTradeKey));
@@ -376,38 +392,40 @@ export function previewImport(ctx: ServiceContext, rawRows: unknown, rawSelected
 }
 
 /** 把这些行一次写进台账(先备份)。有一行不对就整批不写,报出第几条 */
-export function importTrades(ctx: ServiceContext, rawRows: unknown, now = new Date()): ImportResult {
+export async function importTrades(ctx: ServiceContext, rawRows: unknown, now = new Date()): Promise<ImportResult> {
   const rows = importRows(rawRows);
   const problems = rows.map((rec, i) => rowProblem(ctx, rec, importTrade(rec, i))).map((p, i) => (p ? `第 ${i + 1} 条:${p}` : "")).filter(Boolean);
   if (problems.length) {
     throw new ServiceError("bad_request", `有 ${problems.length} 条数据不对,这次一条都没写:${problems.slice(0, 5).join(";")}${problems.length > 5 ? " …" : ""}`);
   }
-  const dir = backup(ctx, now, `从表格导入 ${rows.length} 笔交易流水`, IMPORT_BACKUP_PREFIX);
-  const added = ledgerInsertMany(ctx, { kind: "trade", records: rows });
-  return { backup: dir, imported: added.length, ids: added.map((r) => r.id) };
+  return serialized(lockKey(ctx), async () => {
+    const dir = await backup(ctx, now, `从表格导入 ${rows.length} 笔交易流水`, IMPORT_BACKUP_PREFIX);
+    const added = await ledgerInsertMany(ctx, { kind: "trade", records: rows });
+    return { backup: dir, imported: added.length, ids: added.map((r) => r.id) };
+  });
 }
 
 /** 旧持有记录的三个动作:migrate / adopt / discard */
 export async function legacyAct(ctx: ServiceContext, body: Record<string, unknown>, _signal?: AbortSignal, now = new Date()): Promise<{ result: MigrationResult; view: HoldingsView }> {
   const method = methodOf(body.method);
   const action = body.action;
-  const result = action === "migrate" ? migrateLegacy(ctx, now)
-    : action === "adopt" ? adoptLegacy(ctx, body.id, now)
-    : action === "discard" ? discardLegacy(ctx, body.id, now)
+  const result = action === "migrate" ? await migrateLegacy(ctx, now)
+    : action === "adopt" ? await adoptLegacy(ctx, body.id, now)
+    : action === "discard" ? await discardLegacy(ctx, body.id, now)
     : (() => { throw new ServiceError("bad_request", `不认识的动作 ${JSON.stringify(action)}(只有 migrate / adopt / discard / import_preview / import)`); })();
-  return { result, view: buildView(ctx, method, now) };
+  return { result, view: await buildView(ctx, method, now) };
 }
 
 /** `POST /view/holdings` 的入口:导入两个动作在这里,其余交给 legacyAct */
 export async function holdingsAct(ctx: ServiceContext, body: Record<string, unknown>, signal?: AbortSignal, now = new Date()): Promise<unknown> {
   if (body.action === "import_preview") {
-    const p = previewImport(ctx, body.rows, body.selected);
+    const p = await previewImport(ctx, body.rows, body.selected);
     return { preview: p.rows, existing_issues: p.existing_issues };
   }
   if (body.action === "import") {
     const method = methodOf(body.method);
-    const imported = importTrades(ctx, body.rows, now);
-    return { imported, view: buildView(ctx, method, now) };
+    const imported = await importTrades(ctx, body.rows, now);
+    return { imported, view: await buildView(ctx, method, now) };
   }
   return legacyAct(ctx, body, signal, now);
 }

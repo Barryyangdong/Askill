@@ -299,7 +299,7 @@ export async function ingestFiles(
   const dataRoot = path.resolve(opts.dataRoot ?? loadProductConfig(opts.repoRoot, { env: process.env }).resolved.dataRoot);
   // 用户选的那份,没带就用后台默认;都没有就报错 —— 不替用户挑大脑
   let runtime: ResolvedRuntimeProvider;
-  try { runtime = resolveSelectedRuntime(opts.repoRoot, dataRoot, opts.llm); }
+  try { runtime = await resolveSelectedRuntime(opts.repoRoot, dataRoot, opts.llm); }
   catch (error) {
     throw new IngestError(error instanceof RuntimeProviderError ? error.code : "bad_llm", error instanceof Error ? error.message : String(error));
   }

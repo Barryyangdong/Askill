@@ -819,7 +819,7 @@ async function startRun(ctx: ServiceContext, body: Record<string, unknown>, sign
     let finished: StoredRun;
     try {
       const { range, ...costs } = settings;
-      const reply = await py(ctx, { action: "run", tactic, range, ...costs, ...tacticContext(ctx, tactic) }, { timeoutMs: runTimeoutFor(tactic), signal: cancel.signal });
+      const reply = await py(ctx, { action: "run", tactic, range, ...costs, ...await tacticContext(ctx, tactic) }, { timeoutMs: runTimeoutFor(tactic), signal: cancel.signal });
       // 点了取消：不管 Python 停在哪一步，这次都记成「已取消」，不留统计和报告
       finished = cancel.signal.aborted ? { ...base, status: "cancelled", finished_at: new Date().toISOString() } : finishRun(base, reply, new Date().toISOString());
     } catch (e) {
@@ -1237,7 +1237,7 @@ export const TODAY_TIMEOUT_MS = 180_000;
  */
 async function todayAction(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal) {
   const { owner, tactic } = await resolveTarget(ctx, body, signal);
-  const request: Record<string, unknown> = { action: "today", tactic, ...tacticContext(ctx, tactic) };
+  const request: Record<string, unknown> = { action: "today", tactic, ...await tacticContext(ctx, tactic) };
   if (body.date !== undefined && body.date !== null) {
     if (typeof body.date !== "string" || !DAY_RE.test(body.date) || Number.isNaN(Date.parse(body.date))) fail("日期要写成 YYYY-MM-DD");
     request.date = body.date;

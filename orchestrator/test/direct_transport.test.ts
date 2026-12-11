@@ -72,7 +72,7 @@ test("本机 HTTP 模型配置通过真实解析后能完成直连请求", async
       env_key: "LOCAL_TEST_KEY", default_model: "local-model",
       direct: { supported: true, base_url: ep.baseURL, structured_output: "prompt" },
     }));
-    const config = resolveDirectProvider(repo, dataRoot, {
+    const config = await resolveDirectProvider(repo, dataRoot, {
       provider: "local-fixture", apiKey: FAKE_KEY, model: "local-model",
     });
     const result = await chatCompletion({ ...baseReq, ...config });

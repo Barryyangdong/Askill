@@ -110,7 +110,7 @@ test("界面选定来源的辩论沿用内部材料上限，而不是普通消�
   process.env.CLAUDE_BIN = cli.bin;
   const llm = { provider: "cli-claude" };
   const id = "debate-long-source";
-  startDebateCore({ id, symbol: "300308", sourceFingerprint: runtimeSourceFingerprint(REPO, root, llm), gaps: [],
+  startDebateCore({ id, symbol: "300308", sourceFingerprint: await runtimeSourceFingerprint(REPO, root, llm), gaps: [],
     envelopes: [{ evidence: Array.from({ length: 80 }, (_, i) => ({ id: `ev-long-${i}`, field: `sample-${i}`, value: "仅为验收的合成材料".repeat(10) })) }] });
   const out = await debateAdvance(ctx, { id, llm });
   assert.equal(out.stages[0]!.status, "done", out.stages[0]!.error);
@@ -349,7 +349,7 @@ test("断开 /debate/advance：后台默认与界面 API 来源都把取消传�
       const id = `http-model-cancel-${index}`;
       startDebateCore({ id, symbol: "300308", gaps: [],
         envelopes: [{ script: "fixture", evidence: [{ id: "ev-fixture", field: "price", value: 1 }] }],
-        sourceFingerprint: runtimeSourceFingerprint(REPO, root, llm) });
+        sourceFingerprint: await runtimeSourceFingerprint(REPO, root, llm) });
       const request = http.request({ host: "127.0.0.1", port: (server.address() as { port: number }).port,
         path: `/debate/${id}/advance`, method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" } });
       request.on("error", () => { /* 断开请求是本测试的输入 */ });
@@ -542,7 +542,7 @@ test("service:符号链接穿越被拒(运行目录 / 产物文件 / session 目
   fs.mkdirSync(path.join(ctx.dataRoot, "logs"), { recursive: true });
   fs.writeFileSync(path.join(outside, "victim.log"), "");
   fs.symlinkSync(path.join(outside, "victim.log"), path.join(ctx.dataRoot, "logs", "svc-link.log"));
-  assert.throws(() => startResearch(ctx, { symbol: "300308", run_id: "svc-link", no_agent: true }), (e: unknown) => e instanceof ServiceError && e.code === "path_symlink");
+  await assert.rejects(() => startResearch(ctx, { symbol: "300308", run_id: "svc-link", no_agent: true }), (e: unknown) => e instanceof ServiceError && e.code === "path_symlink");
   assert.equal(fs.readFileSync(path.join(outside, "victim.log"), "utf8"), "", "数据区外文件不得被追加");
   fs.mkdirSync(path.join(ctx.dataRoot, "runs", "r3"));
   fs.writeFileSync(path.join(outside, "m.json"), JSON.stringify({ status: "OUTSIDE", symbol: "X" }));
@@ -557,7 +557,7 @@ test("service:符号链接穿越被拒(运行目录 / 产物文件 / session 目
 
 test("service:startResearch 立即返回相对路径;子进程最小环境(researchEnv);参数校验", async () => {
   const ctx = fakeCtx();
-  const r = startResearch(ctx, { symbol: "300308", market: "SZ", endpoints: "core", knowledge: "off", no_agent: true, run_id: "svc-test-1" });
+  const r = await startResearch(ctx, { symbol: "300308", market: "SZ", endpoints: "core", knowledge: "off", no_agent: true, run_id: "svc-test-1" });
   assert.equal(r.run_id, "svc-test-1");
   assert.equal(r.run_dir, "runs/svc-test-1");
   assert.equal(r.log, "logs/svc-test-1.log");
@@ -565,7 +565,7 @@ test("service:startResearch 立即返回相对路径;子进程最小环境(resea
   assert.ok(fs.existsSync(path.join(ctx.dataRoot, r.log)));
   // 港股 / 美股已有完整必需取数链(报价 / 资料 / 按公告日筛过的财务 / 一致预期),可以启动
   for (const [symbol, market] of [["00700", "HK"], ["NVDA", "US"]] as const) {
-    assert.equal(startResearch(ctx, { symbol, market, no_agent: true, run_id: `svc-${market}` }).run_id, `svc-${market}`);
+    assert.equal((await startResearch(ctx, { symbol, market, no_agent: true, run_id: `svc-${market}` })).run_id, `svc-${market}`);
   }
   // 守卫本身仍在:把非 A 股端点全部停用 → 计划里一个必需取数都没有 → 拒绝空跑
   const ctxEmpty = fakeCtx();
@@ -573,7 +573,7 @@ test("service:startResearch 立即返回相对路径;子进程最小环境(resea
   const regObj = JSON.parse(fs.readFileSync(regPath, "utf8")) as { endpoints: { market: string[]; enabled?: boolean }[] };
   for (const e of regObj.endpoints) if (!e.market.includes("CN")) e.enabled = false;
   fs.writeFileSync(regPath, JSON.stringify(regObj));
-  assert.throws(
+  await assert.rejects(
     () => startResearch(ctxEmpty, { symbol: "NVDA", market: "US", no_agent: true, run_id: "svc-us-empty" }),
     (e: unknown) => e instanceof ServiceError && e.code === "unsupported_market",
     "没有完整必需取数链的市场不应空跑并消耗模型额度",
@@ -584,36 +584,36 @@ test("service:startResearch 立即返回相对路径;子进程最小环境(resea
     VRA_TASK_REPORT_REVISIONS: JSON.stringify({ ["a".repeat(32)]: "b".repeat(64) }),
     AWS_SECRET_ACCESS_KEY: "leak", GITHUB_TOKEN: "leak", CODEX_API_KEY: "leak", HTTPS_PROXY: "p" });
   assert.deepEqual(Object.keys(env).sort(), ["HOME", "HTTPS_PROXY", "PATH", "VRA_SEC_CONTACT"]);
-  assert.throws(() => startResearch(ctx, { symbol: "300308", market: "XX" }), (e: unknown) => e instanceof ServiceError && e.code === "bad_market");
-  assert.throws(() => startResearch(ctx, { symbol: "300308", stages: ["nope"] }), (e: unknown) => e instanceof ServiceError && e.code === "bad_stage");
-  assert.throws(() => startResearch(ctx, { symbol: "300308", company_name: `中际旭创\n${"x".repeat(80)}` }), (e: unknown) => e instanceof ServiceError && e.code === "bad_company_name");
-  assert.throws(() => startResearch(ctx, { symbol: "300308", run_id: "../x" }), (e: unknown) => e instanceof ServiceError && e.code === "bad_run_id");
-  assert.throws(() => startResearch(ctx, { symbol: "300308", endpoints: "all" as never }), (e: unknown) => e instanceof ServiceError && e.code === "bad_scope");
+  await assert.rejects(() => startResearch(ctx, { symbol: "300308", market: "XX" }), (e: unknown) => e instanceof ServiceError && e.code === "bad_market");
+  await assert.rejects(() => startResearch(ctx, { symbol: "300308", stages: ["nope"] }), (e: unknown) => e instanceof ServiceError && e.code === "bad_stage");
+  await assert.rejects(() => startResearch(ctx, { symbol: "300308", company_name: `中际旭创\n${"x".repeat(80)}` }), (e: unknown) => e instanceof ServiceError && e.code === "bad_company_name");
+  await assert.rejects(() => startResearch(ctx, { symbol: "300308", run_id: "../x" }), (e: unknown) => e instanceof ServiceError && e.code === "bad_run_id");
+  await assert.rejects(() => startResearch(ctx, { symbol: "300308", endpoints: "all" as never }), (e: unknown) => e instanceof ServiceError && e.code === "bad_scope");
   for (const engine of ["direct", null, 0, false, {}]) {
-    assert.throws(
+    await assert.rejects(
       () => startResearch(ctx, { symbol: "300308", engine }),
       (e: unknown) => e instanceof ServiceError && e.code === "engine_removed",
       `v2 起 engine 参数整个移除:不能借它绕开 llm 的大脑选择,也不能被静默忽略(${JSON.stringify(engine)})`,
     );
   }
-  const workBuddy = startResearch(ctx, {
+  const workBuddy = await startResearch(ctx, {
     symbol: "300308", run_id: "svc-workbuddy", no_agent: true,
     llm: { provider: "cli-codebuddy" },
   });
   assert.equal(workBuddy.run_id, "svc-workbuddy", "已校验的 WorkBuddy 订阅档应能进入六阶段子进程");
 });
 
-test("service:研究子进程带上所选订阅 Agent 的 CLI 位置(*_BIN),不带别家的,也不带 key(#50)", () => {
+test("service:研究子进程带上所选订阅 Agent 的 CLI 位置(*_BIN),不带别家的,也不带 key(#50)", async () => {
   const ctx = fakeCtx();
   const base = { PATH: "/bin", HOME: "/h", CODEBUDDY_BIN: "/opt/wb/codebuddy", CLAUDE_BIN: "/opt/c/claude", CODEX_BIN: "/opt/x/codex", OPENAI_API_KEY: "sk-leak" };
-  const wb = researchRuntimeEnv(ctx, { provider: "cli-codebuddy" }, base);
+  const wb = await researchRuntimeEnv(ctx, { provider: "cli-codebuddy" }, base);
   assert.equal(wb.CODEBUDDY_BIN, "/opt/wb/codebuddy", "对话能用、研究却报未安装的根源:位置没带进子进程");
   assert.equal(wb.CLAUDE_BIN, undefined);
   assert.equal(wb.CODEX_BIN, undefined);
   assert.equal(wb.OPENAI_API_KEY, undefined);
-  assert.equal(researchRuntimeEnv(ctx, { provider: "cli-claude" }, base).CLAUDE_BIN, "/opt/c/claude");
-  assert.equal(researchRuntimeEnv(ctx, { provider: "cli-codex" }, base).CODEX_BIN, "/opt/x/codex");
-  assert.equal(researchRuntimeEnv(ctx, { provider: "cli-codex" }, { ...base, CODEX_BIN: "  " }).CODEX_BIN, undefined, "空白值不算设置");
+  assert.equal((await researchRuntimeEnv(ctx, { provider: "cli-claude" }, base)).CLAUDE_BIN, "/opt/c/claude");
+  assert.equal((await researchRuntimeEnv(ctx, { provider: "cli-codex" }, base)).CODEX_BIN, "/opt/x/codex");
+  assert.equal((await researchRuntimeEnv(ctx, { provider: "cli-codex" }, { ...base, CODEX_BIN: "  " })).CODEX_BIN, undefined, "空白值不算设置");
 });
 
 test("HTTP API:token 必需 / 非本机 Origin 403 / 跨站 403 / 非 JSON POST 415 / 路由 / 无绝对路径 / 500 脱敏", async () => {
@@ -1004,18 +1004,18 @@ test("台账全量读取也要过 safePath —— 防线只在次要入口生效
   const ctx = { repoRoot: root, dataRoot: root, python: PY, node: process.execPath } as ServiceContext;
 
   // 先正常写一条(台账在数据库里);旧版文件的位置上被塞了指向区外的链接
-  ledgerUpsert(ctx, { kind: "position", record: { symbol: "300308", shares: 1, cost: 1 } });
+  await ledgerUpsert(ctx, { kind: "position", record: { symbol: "300308", shares: 1, cost: 1 } });
   const f = path.join(root, "ledger", "position.json");
   fs.writeFileSync(path.join(outside, "evil.json"), JSON.stringify({ schema_version: 1, kind: "position", records: [] }));
   fs.mkdirSync(path.dirname(f), { recursive: true });
   fs.symlinkSync(path.join(outside, "evil.json"), f); // 数据区里被塞了指向区外的链接
 
   // 单查会被挡 —— 这条原本就过
-  assert.throws(() => ledgerList(ctx, "position"), (e: unknown) => e instanceof ServiceError && e.code === "path_symlink");
+  await assert.rejects(() => ledgerList(ctx, "position"), (e: unknown) => e instanceof ServiceError && e.code === "path_symlink");
   // 🔴 全查是界面的**主入口**,原实现直接调 listAll,绕过了这道防线
-  assert.throws(() => ledgerList(ctx), (e: unknown) => e instanceof ServiceError && e.code === "path_symlink");
+  await assert.rejects(() => ledgerList(ctx), (e: unknown) => e instanceof ServiceError && e.code === "path_symlink");
   // 台账层自己也不跟着链接去导入区外的文件(不靠调用方先查)
-  assert.throws(() => listRecords(root, "position"), (e: unknown) => e instanceof LedgerError && e.code === "unsafe_path");
+  await assert.rejects(() => listRecords(root, "position"), (e: unknown) => e instanceof LedgerError && e.code === "unsafe_path");
 });
 
 /** 真仓库根(读得到注册表)+ 临时数据根(快照不污染本机) */
@@ -1031,10 +1031,10 @@ const svcCtx = (): ServiceContext => {
   return { repoRoot: root, dataRoot: root, python: PY, node: process.execPath } as ServiceContext;
 };
 
-test("🔴 /ledger 的 records 与 issues 必须来自同一次读盘(分两次读会自相矛盾)", () => {
+test("🔴 /ledger 的 records 与 issues 必须来自同一次读盘(分两次读会自相矛盾)", async () => {
   const ctx = svcCtx();
-  const rec = ledgerUpsert(ctx, { kind: "thesis", record: { title: "正常一条" } });
-  const snap = ledgerSnapshot(ctx);
+  const rec = await ledgerUpsert(ctx, { kind: "thesis", record: { title: "正常一条" } });
+  const snap = await ledgerSnapshot(ctx);
   assert.ok(snap.records.thesis?.some((r) => r.id === rec.id));
   assert.deepEqual({ ...snap.issues }, {});
 
@@ -1042,7 +1042,7 @@ test("🔴 /ledger 的 records 与 issues 必须来自同一次读盘(分两次�
   const d = readLedgerDoc(ctx.dataRoot, "thesis");
   d.records[0]!.title = 123; // title 应是字符串
   writeLedgerDoc(ctx.dataRoot, "thesis", d);
-  const bad = ledgerSnapshot(ctx);
+  const bad = await ledgerSnapshot(ctx);
   assert.equal(bad.records.thesis?.length, 1, "坏记录仍然返回(不删不改)");
   assert.equal(bad.issues.thesis?.length, 1, "同一份响应里必须同时报出问题");
   assert.equal(bad.issues.thesis![0]!.id, rec.id, "issue 指的就是响应里那条");
@@ -1054,7 +1054,7 @@ test("🔴 垂类自管的台账种类(managedWrites)不许经通用接口写或
   // 金融包:计划复核保留快照契约；明日验证有时间锁；AI 复盘与周报由专属流程写入。
   assert.deepEqual(managed.sort(), ["plan_review", "shortline_review", "shortline_weekly_review", "verification"]);
   // 内部写入照常(页面自己的写入流程走这些)
-  const seeded = ledgerUpsert(ctx, { kind: "verification", record: { date: "2026-10-09", metric: VERIFY_METRIC_KEYS[0]!, direction: DIRECTIONS[0]! } });
+  const seeded = await ledgerUpsert(ctx, { kind: "verification", record: { date: "2026-10-09", metric: VERIFY_METRIC_KEYS[0]!, direction: DIRECTIONS[0]! } });
   const server = createApiServer(ctx, { token: "t-test-token-0123456789" });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const port = (server.address() as { port: number }).port;
@@ -1070,7 +1070,7 @@ test("🔴 垂类自管的台账种类(managedWrites)不许经通用接口写或
       assert.equal(d.status, 400, `${k} 通用删除必须被拒`);
       assert.equal(((await d.json()) as { error?: string }).error, "managed_kind");
     }
-    assert.equal(ledgerList(ctx, "verification").verification?.length, 1, "被拒的删除没有删掉");
+    assert.equal((await ledgerList(ctx, "verification")).verification?.length, 1, "被拒的删除没有删掉");
     const g = await fetch(`http://127.0.0.1:${port}/ledger/verification`, { headers: { authorization: "Bearer t-test-token-0123456789" } });
     assert.equal(g.status, 200, "读照常");
     assert.equal(((await g.json()) as { verification?: unknown[] }).verification?.length, 1);
@@ -1430,7 +1430,7 @@ test("全局 direct 模式在任何副作用前拒绝需要 Agent 的能力", as
   const ctx: ServiceContext = { repoRoot: REPO, dataRoot: root, python: PY, node: process.execPath };
   const isAgentRequired = (error: unknown) => error instanceof ServiceError && error.code === "agent_required";
   try {
-    assert.throws(
+    await assert.rejects(
       () => startResearch(ctx, { symbol: "300308", executionMode: "direct" }),
       isAgentRequired,
       "六阶段研究必须在建运行目录前拒绝",

@@ -55,15 +55,15 @@ test("真实启动失败会收口状态；重用编号不启动第二个 worker"
   try {
     const ctx: ServiceContext = { repoRoot: root, dataRoot: path.join(root, "data"), node: path.join(root, "missing-node"), python: "python3" };
     // 这条测的是进程拉不起来时的收口,与 AI 接入无关 ⇒ no_agent(v2 没有默认大脑,不给就会先报未接入)
-    const result = startResearch(ctx, { symbol: "300308", run_id: "spawn-failed", endpoints: "core", no_agent: true });
+    const result = await startResearch(ctx, { symbol: "300308", run_id: "spawn-failed", endpoints: "core", no_agent: true });
     assert.equal(result.pid, undefined);
     await waitUntil(() => !!readResearchControl(ctx.dataRoot, result.run_id)?.finished_at);
     assert.equal(researchStatus(ctx, result.run_id).status, "failed");
-    assert.throws(() => startResearch(ctx, { symbol: "300308", run_id: result.run_id, endpoints: "core", overwrite: true, no_agent: true }), /编号已使用/);
+    await assert.rejects(() => startResearch(ctx, { symbol: "300308", run_id: result.run_id, endpoints: "core", overwrite: true, no_agent: true }), /编号已使用/);
     const oldRun = path.join(ctx.dataRoot, "runs/legacy");
     fs.mkdirSync(oldRun);
     fs.writeFileSync(path.join(oldRun, "manifest.json"), JSON.stringify({ finished_at: "yesterday", status: "complete" }));
-    assert.throws(() => startResearch(ctx, { symbol: "300308", run_id: "legacy", overwrite: true, no_agent: true }), /编号已使用/);
+    await assert.rejects(() => startResearch(ctx, { symbol: "300308", run_id: "legacy", overwrite: true, no_agent: true }), /编号已使用/);
     assert.equal(readResearchControl(ctx.dataRoot, "legacy"), null);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

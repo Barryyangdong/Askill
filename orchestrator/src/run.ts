@@ -124,7 +124,7 @@ function engineFields(runtime: ResolvedRuntimeProvider | null, explicitModel: st
   };
 }
 
-export function configFromArgs(args: Record<string, string | boolean>, env: NodeJS.ProcessEnv = process.env): { cfg: RunConfig; stages?: Stage[]; sources: string[]; progress: boolean } {
+export async function configFromArgs(args: Record<string, string | boolean>, env: NodeJS.ProcessEnv = process.env): Promise<{ cfg: RunConfig; stages?: Stage[]; sources: string[]; progress: boolean }> {
   if (!str(args.symbol)) throw new Error("缺少 --symbol");
   assertNoRemovedFlags(args);
   let scenario: Scenario | null = null;
@@ -143,10 +143,10 @@ export function configFromArgs(args: Record<string, string | boolean>, env: Node
     if (providerOverride !== undefined) throw new Error("请求级 AI 来源(由服务层给出)不能再用 --provider 覆盖");
     const llm = parseRequestLlmMeta(requestMeta, env);
     if (cliModel !== undefined) llm.model = cliModel;
-    runtime = resolveRuntimeProvider(repoRoot, dataRoot, llm, env);
+    runtime = await resolveRuntimeProvider(repoRoot, dataRoot, llm, env);
     explicitModel = llm.model;
   } else if (!noAgent) {
-    runtime = resolveSelectedRuntime(repoRoot, dataRoot, undefined, env, { providerOverride, model: cliModel, userConfigPath: str(args.config) });
+    runtime = await resolveSelectedRuntime(repoRoot, dataRoot, undefined, env, { providerOverride, model: cliModel, userConfigPath: str(args.config) });
     explicitModel = cliModel ?? pc.defaults.model ?? undefined;
   }
   if (runtime?.runtime === "local-agent" && cliModel !== undefined) {
@@ -264,7 +264,7 @@ function engineLabel(cfg: RunConfig): string {
 
 async function main(): Promise<number> {
   let cfg: RunConfig, stages: Stage[] | undefined, sources: string[], progress: boolean;
-  try { ({ cfg, stages, sources, progress } = configFromArgs(parseArgs(process.argv.slice(2)))); }
+  try { ({ cfg, stages, sources, progress } = await configFromArgs(parseArgs(process.argv.slice(2)))); }
   catch (e) { console.error(`参数 / 配置错误:${e instanceof Error ? e.message : String(e)}`); return 3; }
   console.error(`[orchestrator] run ${cfg.runId} → ${cfg.runDir}\n[orchestrator] config sources: ${sources.join(" ← ")}; engine=${engineLabel(cfg)}`);
   // 进度只写 stderr:六阶段要跑十几分钟,没有它用户全程看不到任何内容(见 progress.ts 顶部)。
