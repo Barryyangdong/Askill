@@ -2,7 +2,8 @@
  * 盯盘 · 实时动态(移植自 Vibe AStock v2.0.0 vr/watchtower.py)。
  *
  * VA 用常驻线程每 3 秒全量轮询;这里改成**页面开着时由页面带动**:盯盘页每隔几秒请求一次,
- * 后台取行情、和上几次比、发现异动就记下来。判断状态放在后台进程里,开几个窗口都只算一份、不会重复报;页面关了就不取。
+ * 后台取行情、和上几次比、发现异动就记下来。判定只看行情,按共用数据根只算一份(watch_market.ts):同一只票一轮只判一次,
+ * 再按每个人的名单筛出他的异动;开几个窗口、几个人同时盯都不会重复判、重复报。页面关了就不取。
  *
  * - 名单:持仓、自选、昨日梯队(昨日涨停股)、昨日成交额前十每次都取;500 亿以上大票(约 380 只)每 30 秒取一次。
  * - 规则(VA 同口径):3 分钟内涨跌 ≥ 1.5% 报急拉 / 急跌(至少攒够 1 分钟才判);碰到涨停价报封板,离开涨停价报开板;
@@ -10,7 +11,8 @@
  *   竞价和午休的报价不进比较基准(午休后重新攒)。
  *   「3 分钟内」= 现价和窗口内**最低 / 最高**一帧比(单调队列维护),不是和最早一帧比:先跌后拉、先拉后跌不漏报、不晚报。
  *   午休只清价格窗口、保留封板状态:上午封板、午后一开盘就开板要报出来;换日和其余休市时段才清封板状态。
- * - 当天的异动追加进用户数据的记录流 `watch-alerts`(按日期分段,默认在 `<数据目录>/shortline/alerts/<日期>.jsonl`),后台重启后接着显示。
+ * - 当天的异动追加进用户数据的记录流 `watch-alerts`(按日期分段,默认在 `<数据目录>/shortline/alerts/<日期>.jsonl`),后台重启后接着显示;
+ *   追加由按人筛选这一步做,同一事件对同一人只追加一次。
  * - 只列客观读数,不排序打分、不给买卖倾向。
  */
 import fs from "node:fs";
@@ -28,6 +30,7 @@ import { liveWatchFile, monitorLoopElsewhere, writePrivateJson } from "./monitor
 import { watchEvents, type WatchEvent } from "./watch_events.ts";
 import { dateFormat } from "../../intl_cache.ts";
 import { declareStreamKind, userStore } from "../../user_store.ts";
+import { deliverToUser, feedMarket, idleMarket, resetMarketState, watchSharedRoot, type MarketQuoteIn } from "./watch_market.ts";
 
 export const POLL_MS = 3_000;
 export const BIGCAP_EVERY_MS = 30_000;
@@ -364,7 +367,9 @@ export interface WatchView {
 
 interface State {
   ledgerIdentity?: string;
-  day: string; detect: DetectState; alerts: Alert[];
+  day: string; alerts: Alert[];
+  /** 本进程上次把这个人的游标推到第几号(和文档里的对不上 = 别处替他追加过,重读记录流) */
+  cursor?: number;
   quotes: Map<string, WQuote>;
   focusAt: number; bigAt: number; bigRefreshed: string | null;
   cal: { facts: CalendarFacts | null; at: number; ok: boolean; day: string };
@@ -381,7 +386,7 @@ function stateFor(ctx: ServiceContext, day: string, loaded: Alert[]): State {
   let st = states.get(ctx.dataRoot);
   if (!st || st.day !== day) {
     st = {
-      day, detect: newDetectState(), alerts: loaded, quotes: new Map(), focusAt: 0, bigAt: 0, bigRefreshed: null,
+      day, alerts: loaded, quotes: new Map(), focusAt: 0, bigAt: 0, bigRefreshed: null,
       cal: st?.cal ?? { facts: null, at: 0, ok: false, day: "" }, lists: null, liveNow: null, liveAt: 0, liveBusy: false, inflight: null, last: null, lastAt: 0,
     };
     states.set(ctx.dataRoot, st);
@@ -390,7 +395,7 @@ function stateFor(ctx: ServiceContext, day: string, loaded: Alert[]): State {
 }
 
 /** 测试用:清掉进程里的盯盘状态 */
-export function resetWatchState(): void { states.clear(); }
+export function resetWatchState(): void { states.clear(); resetMarketState(); }
 
 async function currentPersonal(ctx: ServiceContext) {
   try {
@@ -468,6 +473,8 @@ export interface PollDeps {
   publish?: boolean;
   /** 不在本进程判异动:异动由别的进程判、写进当天归档,这里每轮从归档读 */
   skipDetect?: boolean;
+  /** 共用数据根(测试用;不给按 watchSharedRoot 取) */
+  sharedRoot?: string;
 }
 
 interface PublishedWatch { at: number; day: string; identity: string; view: WatchView }
@@ -493,8 +500,7 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
   const tradingDay = cal ? cal.is_today_trading_day : phase === "weekend" ? false : null;
   const live = continuous(phase) && tradingDay !== false;
   refreshLiveNow(ctx, st, day, phase, tradingDay, nowMs, fetch);
-  // 换日:昨天的价格窗口和封板状态都不算数(页面隔夜开着、没经过开盘前那一轮时也要清)
-  if (st.detect.day !== day) { clearPriceWindow(st.detect); st.detect.limit.clear(); st.detect.day = day; }
+  const shared = watchSharedRoot(ctx, deps.sharedRoot);
 
   if (!st.lists || nowMs - st.lists.at >= LISTS_EVERY_MS || st.lists.quote_day !== (cal?.last_trading_day ?? null)) {
     st.lists = { ...(await loadLists(ctx, cal, fetch, signal)), at: nowMs };
@@ -524,25 +530,33 @@ async function pollOnce(ctx: ServiceContext, st: State, signal: AbortSignal, dep
     if (live && deps.skipDetect) {
       st.alerts = (await loadAlerts(ctx.dataRoot, day)).slice(0, ALERTS_KEEP);
     } else if (live) {
-      const fresh: Alert[] = [];
+      // 判定交给共用的一份(只看行情、同一只票一轮只判一次),再按这个人的名单筛
+      const input: [string, MarketQuoteIn][] = [];
       for (const c of want) {
         const q = r.quotes.get(c);
         if (!q || q.price === null || !inSessionQuote(q, day, phase)) continue;
-        fresh.push(...detect(st.detect, c, { name: q.name || c, price: q.price, pct: q.pct, limit_up: q.limit_up }, nowMs, hms, tags.get(c) ?? []));
+        input.push([c, { name: q.name || c, price: q.price, pct: q.pct, limit_up: q.limit_up }]);
       }
-      if (fresh.length) {
-        const err = await appendAlerts(ctx.dataRoot, day, fresh);
-        if (err) notes.push(err);
-        st.alerts = [...fresh.reverse(), ...st.alerts].slice(0, ALERTS_KEEP);
+      const fed = await feedMarket(shared, day, nowMs, hms, input);
+      if (fed.error) notes.push(fed.error);
+      try {
+        const got = await deliverToUser(ctx.dataRoot, day, fed.events, fed.before, tags, nowMs);
+        const foreign = st.cursor !== undefined && got.prev !== st.cursor;
+        st.cursor = got.next;
+        if (got.alerts.length) {
+          const err = await appendAlerts(ctx.dataRoot, day, got.alerts);
+          if (err) notes.push(err);
+        }
+        if (foreign) st.alerts = (await loadAlerts(ctx.dataRoot, day)).slice(0, ALERTS_KEEP);
+        else if (got.alerts.length) st.alerts = [...got.alerts.reverse(), ...st.alerts].slice(0, ALERTS_KEEP);
+      } catch {
+        notes.push("这一轮异动没筛出来(数据目录暂时写不进),下一轮接着筛");
       }
     }
   }
   // 竞价、午休、收盘后的报价不进连续竞价的比较基准:下一段重新攒。
   // 封板状态只在换日和午休以外的休市时段清:午休清掉的话,上午封板、13:00 一开盘就炸的票不报开板(审查 D #5)
-  if (!live) {
-    clearPriceWindow(st.detect);
-    if (phase !== "lunch" || tradingDay === false) st.detect.limit.clear();
-  }
+  if (!live) idleMarket(shared, day, phase === "lunch" && tradingDay !== false);
 
   const row = (code: string, name = ""): WatchRow => {
     const q = st.quotes.get(code);
@@ -616,12 +630,7 @@ async function watchPoll(ctx: ServiceContext, body: Record<string, unknown>, _si
     // Keep public lists and quotes but detach old in-flight work and mutable state.
     const lists = st.lists ? { ...st.lists, holdings: personal.holdings, watch: personal.watch, costs: personal.costs,
       notes: [...st.lists.notes.filter((n) => !n.startsWith("持仓和自选没读出来")), ...(personal.failed ? ["持仓和自选没读出来(台账有问题,去「我的股票」看看)"] : [])] } : null;
-    st = { ...st, lists, quotes: new Map(st.quotes), detect: {
-      frames: new Map([...st.detect.frames].map(([code, frames]) => [code, [...frames]])),
-      limit: new Map(st.detect.limit), cooldown: new Map(st.detect.cooldown),
-      lo: new Map([...st.detect.lo].map(([code, q]) => [code, [...q]])), hi: new Map([...st.detect.hi].map(([code, q]) => [code, [...q]])),
-      day: st.detect.day,
-    }, alerts: [...st.alerts], focusAt: 0, inflight: null, last: null, lastAt: 0 };
+    st = { ...st, lists, quotes: new Map(st.quotes), alerts: [...st.alerts], focusAt: 0, inflight: null, last: null, lastAt: 0 };
     states.set(ctx.dataRoot, st);
   }
   st.ledgerIdentity = personal.identity;
