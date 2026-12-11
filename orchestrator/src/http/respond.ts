@@ -58,28 +58,6 @@ export function sendFile(res: http.ServerResponse, file: string, name: string, t
   }
 }
 
-/** 二进制内容(合成好的音频这类):直接回,不当附件下载 */
-export function sendBytes(res: http.ServerResponse, data: Buffer, type: string): void {
-  res.writeHead(200, { "Content-Type": type, "Content-Length": data.length, ...SECURITY_HEADERS });
-  res.end(data);
-}
-
-/** 大文件按流回(不当附件下载);和 sendFile 一样在同一个文件描述符上校验与读取 */
-export function sendStream(res: http.ServerResponse, file: string, type: string): void {
-  const fd = fs.openSync(file, fs.constants.O_RDONLY | NOFOLLOW_FLAG);
-  try {
-    const stat = fs.fstatSync(fd);
-    if (!stat.isFile()) throw new Error("target is not a regular file");
-    res.writeHead(200, { "Content-Type": type, "Content-Length": stat.size, ...SECURITY_HEADERS });
-    const stream = fs.createReadStream(file, { fd, autoClose: true });
-    stream.on("error", () => res.destroy());
-    stream.pipe(res);
-  } catch (e) {
-    fs.closeSync(fd);
-    throw e;
-  }
-}
-
 /**
  * 路由处理函数的返回值:响应已经直接写到 Node 的响应对象上了。
  * Hono 要求处理函数返回一个 Response,这个占位对象只用来结束分发,不会被写出去(见 node_adapter.ts)。

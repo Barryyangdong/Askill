@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { withRenderer, textOf } from "./helpers/render.ts";
 import {
-  ALERT_KINDS, QUEUE_MAX, appendVoiceLog, chineseVoices, googleOnlineVoice, naturalVoice, rankVoices, clampCooldown, createVoiceState, defaultVoiceSettings, enqueueVoice, ingestAlerts,
+  ALERT_KINDS, QUEUE_MAX, appendVoiceLog, chineseVoices, naturalVoice, rankVoices, clampCooldown, createVoiceState, defaultVoiceSettings, enqueueVoice, ingestAlerts,
   parseVoiceSettings, spokenInt, spokenPct, voiceLine, voiceMatches, VOICE_EVENT_TYPES, type VoiceSettings,
 } from "../src/verticals/finance/shortline/voiceAlerts.ts";
 
@@ -146,7 +146,7 @@ test("「语音播报」设置：总开关、静音、音色与试播、四类�
     const html = r.html(VoiceSettingsView, { settings, supported: true, voices, log, windowMin: 3, onChange: noop, onRule: noop, onTest: noop });
     const text = textOf(html);
     assert.match(text, /语音播报 静音，只留文字记录/);
-    assert.match(text, /音色 自动（开源音色可用时优先） 婷婷（zh-CN） 美嘉（zh-TW） 试播/);
+    assert.match(text, /音色 自动（自然音色优先） 婷婷（zh-CN） 美嘉（zh-TW） 试播/);
     assert.match(html, /<option value="v2" selected="">美嘉（zh-TW）<\/option>/);
     assert.match(text, /事件 播报 同一对象冷却 个股异动 急拉 分钟 急跌 分钟 封板 分钟 开板 分钟 风向标 风向标涨跌停 分钟 大盘 大盘监控 分钟 题材 题材等级升降 分钟 新题材 分钟 持仓 · 只在本机播，文案不含金额和股数 持仓状态变化 分钟/);
     for (const kind of ALERT_KINDS) assert.match(html, new RegExp(`aria-label="播报${kind}"`));
@@ -186,16 +186,13 @@ test("音色排序：自然音色（Edge Natural、Google、苹果增强）在�
     { name: "Microsoft Huihui - Chinese (Simplified, PRC)", lang: "zh-CN" },
     { name: "Microsoft HsiaoChen Online (Natural) - Chinese (Taiwan)", lang: "zh-TW" },
     { name: "Microsoft Xiaoxiao Online (Natural) - Chinese (Mainland)", lang: "zh-CN" },
-    { name: "Google 普通话（中国大陆）", lang: "zh-CN", localService: false },
+    { name: "Google 普通话（中国大陆）", lang: "zh-CN" },
     { name: "Samantha", lang: "en-US" },
     { name: "Sinji", lang: "zh-HK" },
     { name: "Tingting", lang: "zh-CN" },
   ];
   assert.deepEqual(rankVoices(voices).map(v => v.name.split(" ")[0] === "Microsoft" ? v.name.split(" ")[1] : v.name.split(" ")[0]),
-    ["Xiaoxiao", "HsiaoChen", "Huihui", "Tingting", "Sinji", "Google"]);
-  // 谷歌在线音色要连谷歌服务器，大陆连不上：排最后，只剩它时才用
-  assert.equal(googleOnlineVoice({ name: "Google 普通话（中国大陆）", localService: false }), true);
-  assert.equal(googleOnlineVoice({ name: "Microsoft Xiaoxiao Online (Natural) - Chinese (Mainland)", localService: false }), false);
+    ["Xiaoxiao", "Google", "HsiaoChen", "Huihui", "Tingting", "Sinji"]);
   assert.equal(naturalVoice("Tingting (Enhanced)"), true);
   assert.equal(naturalVoice("婷婷（优化音质）"), true);
   assert.equal(naturalVoice("Tingting"), false);

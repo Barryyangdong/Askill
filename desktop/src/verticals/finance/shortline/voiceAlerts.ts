@@ -195,7 +195,7 @@ export const VOICE_EVENT_TYPES: VoiceEventType[] = [
       if (e.msg && finiteNum(e.count) === null) return msgLine(e);
       if (!tag) return null;
       const n = finiteNum(e.count);
-      return n !== null && Number.isInteger(n) && n > 0 ? { speech: `新题材，${tag}，涨停${spokenInt(n)}家`, text: `新题材 ${tag} 涨停 ${n} 只` }
+      return n !== null && Number.isInteger(n) && n > 0 ? { speech: `新题材，${tag}，涨停${spokenInt(n)}只`, text: `新题材 ${tag} 涨停 ${n} 只` }
         : { speech: `新题材，${tag}`, text: `新题材 ${tag}` };
     } },
   { key: "holding_state", name: "持仓状态变化", group: "持仓", desc: "持仓里的票封板、开板、跌停、翻红翻绿。只在本机播，文案不含金额和股数。", defaultOn: true, defaultCooldownMin: 5, personal: true,
@@ -410,18 +410,11 @@ export function chineseVoices<T extends { lang: string }>(voices: T[]): T[] {
 export const naturalVoice = (name: string): boolean => /natural|neural|online|google|premium|enhanced|siri|增强|优化|高品质/i.test(name);
 
 /**
- * 要连谷歌服务器才念得出来的在线音色（Chrome 的「Google 普通话」等）：中国大陆连不上，念的时候没声也不报错。
- * Edge 的 Online (Natural) 走微软的服务器，大陆能用，不算在内。
- */
-export const googleOnlineVoice = (v: { name: string; localService?: boolean }): boolean => v.localService !== true && /google/i.test(v.name);
-
-/**
- * 中文音色排个序：自然音色在前，普通话（zh-CN）在台湾、香港、粤语前面，同档按名字；谷歌在线音色一律排最后（大陆连不上）。
+ * 中文音色排个序：自然音色在前，普通话（zh-CN）在台湾、香港、粤语前面，同档按名字。
  * 「自动」用排第一的，不再用浏览器默认那个（多半是最生硬的系统音色）。
  */
-export function rankVoices<T extends { lang: string; name: string; localService?: boolean }>(voices: T[]): T[] {
+export function rankVoices<T extends { lang: string; name: string }>(voices: T[]): T[] {
   const region = (lang: string) => { const l = lang.replace("_", "-").toLowerCase(); return l === "zh-cn" || l.startsWith("cmn") ? 0 : l.startsWith("zh-tw") ? 1 : 2; };
   return chineseVoices(voices).map((v, i) => ({ v, i })).sort((a, b) =>
-    Number(googleOnlineVoice(a.v)) - Number(googleOnlineVoice(b.v))
-    || Number(naturalVoice(b.v.name)) - Number(naturalVoice(a.v.name)) || region(a.v.lang) - region(b.v.lang) || a.i - b.i).map((x) => x.v);
+    Number(naturalVoice(b.v.name)) - Number(naturalVoice(a.v.name)) || region(a.v.lang) - region(b.v.lang) || a.i - b.i).map((x) => x.v);
 }
