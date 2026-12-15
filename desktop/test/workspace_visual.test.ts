@@ -35,7 +35,9 @@ test("七项主导航与设置归属正确，保留真实 AI 入口", () => {
   assert.match(layout, /<NavGlyphDefs \/>/, "选中渐变在外壳里挂一次");
   // 面板：展开时跟着当前栏目；收起成图标栏时，悬停或键盘聚焦图标浮出该栏目面板，Escape 关掉
   assert.match(layout, /const shown = compact \? peek : current;/);
-  assert.match(layout, /onMouseEnter=\{\(\) => \{ if \(compact\) setPeek\(s\); \}\} onFocus=\{\(\) => \{ if \(compact\) setPeek\(s\); \}\}/);
+  // 折叠时悬停、聚焦都展开分区(同时预取那一页,lib/pagePrefetch.ts)
+  assert.match(layout, /onMouseEnter=\{\(\) => \{ if \(compact\) setPeek\(s\);[^}]*\}\}/);
+  assert.match(layout, /onFocus=\{\(\) => \{ if \(compact\) setPeek\(s\);[^}]*\}\}/);
   assert.match(layout, /if \(e\.key === "Escape"\) \{ e\.preventDefault\(\); setPeek\(null\); \}/);
   assert.match(layout, /aria-label=\{compact \? "固定侧栏面板" : "收起侧栏"\}/, "面板标题行的按钮收起 / 固定面板");
   assert.match(layout, /\{compact && <button type="button" onClick=\{\(\) => setCollapsed\(false\)\} aria-label="展开侧栏"/, "收起后图标栏里有展开按钮");

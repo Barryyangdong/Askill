@@ -81,7 +81,7 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
     if (!forSymbol) { setTheses(null); setCriteria(null); return Promise.resolve(); }
     // 外壳读过的台账（查询层，只在内存）先摆出来：同一只、同一份，再重读核对
     setTheses(cachedOf(client, forSymbol, "thesis")); setCriteria(cachedOf(client, forSymbol, "criterion")); setErr("");
-    return readLedger(client)
+    return readLedger(client, { fresh: true })
       .then((d) => {
         if (my !== seq.current) return;   // 期间又发了新请求(换主体 / 保存后刷新)⇒ 这份已过期
         const mine = (rs: LedgerRecord[] | undefined) => (rs ?? []).filter((r) => String(r.symbol ?? "") === forSymbol);

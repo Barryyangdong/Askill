@@ -46,7 +46,7 @@ function ObservationEditor({ symbol }: { symbol: string }) {
     const id = ++seq.current;
     setLoading(records === null); setError("");
     try {
-      const data = await readLedger(client);
+      const data = await readLedger(client, { fresh: true });
       if (alive.current && seq.current === id) setRecords(data.records);
     } catch (e) { if (alive.current && seq.current === id) setError(`读取失败：${String(e)}`); }
     finally { if (alive.current && seq.current === id) setLoading(false); }
