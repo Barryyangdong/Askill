@@ -9,7 +9,8 @@ import {createApiServer} from "../../orchestrator/src/api.ts";
 import {createServer} from "vite";
 import http from "node:http";
 
-const input={symbol:"600519",period:"day",adjust:"qfq",charts:true};
+// 港股照旧走 Python 工具(沪深个股的 K 线改走共用区的 kline_chart.ts,不经这个工具进程)
+const input={symbol:"00700.HK",period:"day",adjust:"qfq",charts:true};
 test("实际 HTTP: K 线缓存、强刷、旧契约重试与其他错误", async()=>{
  const vite=await createServer({root:process.cwd(),logLevel:"silent",appType:"custom",server:{middlewareMode:true,hmr:false},optimizeDeps:{noDiscovery:true,include:[]},ssr:{noExternal:["react-router-dom","react-router"]}});
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"chart-http-"));
