@@ -664,12 +664,13 @@ def _parse(value: str, what: str) -> date:
 def build(start: str, end: str, *, root: Optional[Path] = None, pause: float = 1.5, retries: int = 3,
           fetcher: Callable[[str], list[dict]] = fetch_package, today: Optional[date] = None,
           log: Callable[[str], None] = lambda _msg: None, sleep: Callable[[float], None] = time.sleep,
-          action: str = "build") -> dict:
+          action: str = "build", incremental: bool = False) -> dict:
     """回补 [start, end]。已有的日子不重下；失败的日子下次再跑会重试（断点续传）。
 
     面板必须是一条不断的链：请求的区间会自动接到已有范围上；任何一天下载失败就停在那一天，不跳过。
     全程拿着写入锁；别的进程正在写时抛 PanelBusy。返回里的 stopped：None = 没有中途停下；
     {"date", "reason"} = 这一天重试后仍下载失败，停在这里（它之前的已经存好）。
+    incremental：只算增量，派生口径版本变了的整条重算不在这里做（见 `_rederive`）。
     """
     today = today or datetime.now().date()
     first, last = _parse(start, "起始日"), _parse(end, "结束日")
@@ -683,12 +684,12 @@ def build(start: str, end: str, *, root: Optional[Path] = None, pause: float = 1
         first = date.fromisoformat(SOURCE_FIRST_DAY)
     with writing(root, action, first.isoformat(), last.isoformat()) as progress:
         return _build(first, last, root=root, pause=pause, retries=retries, fetcher=fetcher, today=today, log=log,
-                      sleep=sleep, progress=progress)
+                      sleep=sleep, progress=progress, incremental=incremental)
 
 
 def _build(first: date, last: date, *, root: Optional[Path], pause: float, retries: int,
            fetcher: Callable[[str], list[dict]], today: date, log: Callable[[str], None],
-           sleep: Callable[[float], None], progress: _Progress) -> dict:
+           sleep: Callable[[float], None], progress: _Progress, incremental: bool = False) -> dict:
     have = list_days(root)
     if have:
         have_first, have_last = date.fromisoformat(have[0]), date.fromisoformat(have[-1])
@@ -742,23 +743,41 @@ def _build(first: date, last: date, *, root: Optional[Path], pause: float, retri
         if stopped is not None:
             break
     progress.set(phase="derive", current=None)
-    _rederive(root=root, meta=meta, since=min(fetched) if fetched else None, progress=progress)
+    _rederive(root=root, meta=meta, since=min(fetched) if fetched else None, progress=progress, incremental=incremental)
     return {"fetched": fetched, "stopped": stopped, "status": status(root, _self_writing=True)}
 
 
-def rederive(*, root: Optional[Path] = None, meta: Optional[dict] = None, since: Optional[str] = None) -> None:
+def rederive(*, root: Optional[Path] = None, meta: Optional[dict] = None, since: Optional[str] = None,
+             incremental: bool = False) -> None:
     """从第一个需要重算的日子起按日期顺序重算派生列，并刷新 meta（拿写入锁）。
 
-    需要重算：还没派生过、日期不早于 since、或这一天的涨停池快照从无到有（或反过来）。它之后的日子全部跟着重算。
+    需要重算：还没派生过、日期不早于 since、这一天的涨停池快照从无到有（或反过来）、旁路数据指纹变了、
+    或派生口径版本（DERIVE_VERSION）和当时不一样。它之后的日子全部跟着重算。
+    incremental=True（白天面板更新、收盘后和 21:00 的旁路回补用）：派生口径版本变了不算理由 —— 那是从面板第一天起的整条重算，
+    留给夜里 02:00 那一趟（`backfill nightly`）；还没派生过的新日子照常接着算。待重算的起点见 `rederive_due`。
     """
     with writing(root, "rederive") as progress:
-        _rederive(root=root, meta=meta, since=since, progress=progress)
+        _rederive(root=root, meta=meta, since=since, progress=progress, incremental=incremental)
 
 
-def _rederive(*, root: Optional[Path], meta: Optional[dict], since: Optional[str], progress: _Progress) -> None:
+def rederive_due(root: Optional[Path] = None, meta: Optional[dict] = None) -> Optional[dict]:
+    """派生口径版本变了、还没整条重算的：{"since": 第一个按旧口径算的日子, "reason": …}；没有是 None。"""
+    meta = meta if meta is not None else read_meta(root)
+    info = meta.get("day_info") or {}
+    for day in list_days(root):
+        known = info.get(day)
+        if known is not None and known.get("v") != DERIVE_VERSION:
+            return {"since": day, "version": DERIVE_VERSION,
+                    "reason": f"派生口径改到了第 {DERIVE_VERSION} 版，{day} 起按旧口径算的日子要整条重算，留给夜里 02:00 那一趟"}
+    return None
+
+
+def _rederive(*, root: Optional[Path], meta: Optional[dict], since: Optional[str], progress: _Progress,
+              incremental: bool = False) -> None:
     """重算结果先写到临时目录，全部算完再一起换上去：换之前别的进程读到的仍是上一版完整的派生数据。
 
     换的那一小会儿（逐个文件改名）在 meta 里留 `deriving` 标记；进程在这中间死掉，下次重算从标记的日子起重来。
+    incremental 见 `rederive`。
     """
     meta = meta if meta is not None else read_meta(root)
     interrupted = (meta.get("deriving") or {}).get("since")
@@ -773,7 +792,7 @@ def _rederive(*, root: Optional[Path], meta: Optional[dict], since: Optional[str
     for i, day in enumerate(days):
         known = info.get(day)
         if (known is None or (since is not None and day >= since) or bool(known.get("pool")) != (day in pools)
-                or known.get("v") != DERIVE_VERSION or known.get("side") != side_sig(day, root)):
+                or (not incremental and known.get("v") != DERIVE_VERSION) or known.get("side") != side_sig(day, root)):
             start = i
             break
     if start is not None:
@@ -887,17 +906,17 @@ def refresh_meta(meta: dict, root: Optional[Path] = None) -> dict:
     return meta
 
 
-def update(*, root: Optional[Path] = None, today: Optional[date] = None, **kwargs: Any) -> dict:
-    """补到最近交易日。面板还是空的时不知道从哪天起，拒绝并提示先 build。"""
+def update(*, root: Optional[Path] = None, today: Optional[date] = None, incremental: bool = False, **kwargs: Any) -> dict:
+    """补到最近交易日。面板还是空的时不知道从哪天起，拒绝并提示先 build。incremental 见 `rederive`。"""
     have = list_days(root)
     if not have:
         raise PanelError("面板还是空的，不知道从哪天补起；先回补一段历史行情（要给起止日期）")
     today = today or datetime.now().date()
     start = date.fromisoformat(have[-1]) + timedelta(days=1)
     if start > today:
-        rederive(root=root)
+        rederive(root=root, incremental=incremental)
         return {"fetched": [], "stopped": None, "status": status(root)}
-    return build(start.isoformat(), today.isoformat(), root=root, today=today, action="update", **kwargs)
+    return build(start.isoformat(), today.isoformat(), root=root, today=today, action="update", incremental=incremental, **kwargs)
 
 
 def status(root: Optional[Path] = None, *, _self_writing: bool = False) -> dict:
@@ -924,6 +943,7 @@ def status(root: Optional[Path] = None, *, _self_writing: bool = False) -> dict:
         "gaps": [d for d in meta.get("gaps", []) if d in ready_set],
         "pool_days": [d for d in meta.get("pool_days", []) if d in ready_set], "columns": meta.get("columns", {}),
         "built_at": meta.get("built_at"), "source_first_day": SOURCE_FIRST_DAY,
+        "rederive_due": rederive_due(root, meta),
         "note": "first / last / days 是已算好、回测能用的连续日期段；files 是磁盘上已下载的范围；pending 是已下载还没算好的日子；"
                 "no_package 是源站返回 404 的工作日（节假日，或源站缺包）；gaps 是前收对不上昨收、判为中间缺了交易日的日子",
     }

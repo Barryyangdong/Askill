@@ -75,6 +75,11 @@ export interface ScheduledJobDef {
   /** 默认时刻 HH:MM(计划时区),用户可改 */
   at: string;
   defaultEnabled: boolean;
+  /**
+   * true = 不看当天的开门判断(gate),每天到点都跑:任务自己判断有没有活(比如凌晨收拾前一天攒下的事,
+   * 凌晨不属于哪一个开门日)。不写 = 跟着开门判断走。
+   */
+  everyDay?: boolean;
   run(job: JobContext): Promise<JobResult>;
 }
 
@@ -753,37 +758,41 @@ export async function tick(ctx: ServiceContext, opts: { now?: Date; clock?: () =
     });
     report.due = due.map((j) => j.id);
     if (!due.length) return report;
-    const gate = await gateFor(ctx, def, day, now);
-    report.gate = gate;
-    if (gate.status === "unavailable") {
-      const noticed = await mutateState(ctx.dataRoot, (s) => {
-        const had = s.gate_notice_day === day;
-        for (const j of due) s.jobs[j.id] = { ...(s.jobs[j.id] ?? {}), status: "blocked", note: `今天还没运行:${gate.reason}(15 分钟后再试)` };
-        s.gate_notice_day = day;
-        return had;
-      });
-      if (!noticed) {
-        await addInbox(ctx.dataRoot, [{ id: newId(), at: now.toISOString(), job: "", job_label: "定时任务", title: "今天的定时任务暂时没运行",
-          lines: [gate.reason, "判断不了今天该不该运行时不运行,15 分钟后会再试一次;一直取不到就整天不推。"], read: false, kind: "notice" }]);
+    // 每天都跑的任务不看开门判断;其余的只在判断为开门时跑。都只有前一种时不去判断(不联网)
+    const gated = due.filter((j) => j.everyDay !== true);
+    let runnable = due;
+    if (gated.length) {
+      const gate = await gateFor(ctx, def, day, now);
+      report.gate = gate;
+      if (gate.status === "unavailable") {
+        const noticed = await mutateState(ctx.dataRoot, (s) => {
+          const had = s.gate_notice_day === day;
+          for (const j of gated) s.jobs[j.id] = { ...(s.jobs[j.id] ?? {}), status: "blocked", note: `今天还没运行:${gate.reason}(15 分钟后再试)` };
+          s.gate_notice_day = day;
+          return had;
+        });
+        if (!noticed) {
+          await addInbox(ctx.dataRoot, [{ id: newId(), at: now.toISOString(), job: "", job_label: "定时任务", title: "今天的定时任务暂时没运行",
+            lines: [gate.reason, "判断不了今天该不该运行时不运行,15 分钟后会再试一次;一直取不到就整天不推。"], read: false, kind: "notice" }]);
+        }
+        for (const j of gated) report.ran.push({ id: j.id, status: "blocked", note: gate.reason });
+        runnable = due.filter((j) => j.everyDay === true);
+      } else if (gate.status === "closed") {
+        await mutateState(ctx.dataRoot, (s) => {
+          for (const j of gated) s.jobs[j.id] = { ...(s.jobs[j.id] ?? {}), last_day: day, status: "skipped", note: `今天不运行:${gate.reason}` };
+        });
+        for (const j of gated) report.ran.push({ id: j.id, status: "skipped", note: gate.reason });
+        runnable = due.filter((j) => j.everyDay === true);
       }
-      for (const j of due) report.ran.push({ id: j.id, status: "blocked", note: gate.reason });
-      return report;
     }
-    if (gate.status === "closed") {
-      await mutateState(ctx.dataRoot, (s) => {
-        for (const j of due) s.jobs[j.id] = { ...(s.jobs[j.id] ?? {}), last_day: day, status: "skipped", note: `今天不运行:${gate.reason}` };
-      });
-      for (const j of due) report.ran.push({ id: j.id, status: "skipped", note: gate.reason });
-      return report;
-    }
-    for (const [i, j] of due.entries()) {
+    for (const [i, j] of runnable.entries()) {
       // 前面的任务可能跑了几分钟:每个任务按它开始的时刻算(测试传了 now 就用 now)。
       // 🔴 开市判定和到点条件都是按开拍那一刻算的:队列跑过了午夜(或时钟跳到别的日期)就停,
       //    剩下的留给下一拍按新的一天重新判断 —— 否则周五的「开市」会带到周六,周六被记成跑过(2026-10-11 审计)
       const at = clock();
       const c = localClock(at, def.timeZone);
       if (c.day !== day) {
-        for (const rest of due.slice(i)) report.ran.push({ id: rest.id, status: "deferred", note: `已经到了 ${c.day},留给下一拍按新的一天重新判断` });
+        for (const rest of runnable.slice(i)) report.ran.push({ id: rest.id, status: "deferred", note: `已经到了 ${c.day},留给下一拍按新的一天重新判断` });
         break;
       }
       if (jobAt(settings, j) > c.hm) { report.ran.push({ id: j.id, status: "deferred", note: "时钟往回调了,还没到点" }); continue; }

@@ -6,6 +6,12 @@
  *
  * 门判定:周末直接不跑(不联网);工作日查交易日历,`is_today_trading_day` 那条证据的日期必须就是今天,
  * 对不上或取不到一律 unavailable —— Core 会当天不跑并说明,不把「查不到」当成「开市」。
+ * 例外是夜里 02:00 的「战法数据夜间重算」(`everyDay`):凌晨不属于哪个交易日,它收拾的是前面攒下的活
+ * (股本每周全量、整条重算),每天都看一眼,没活就很快结束;周末、节假日后的第一个凌晨照样跑。
+ *
+ * 收盘后的时间表(2026-12-15 起):15:40 收盘摘要、16:15 自选变化、16:30 判据到期、17:05 短线收盘取数、
+ * 17:30 战法面板更新(开头先落今天的题材成分快照)、17:45 模式账本、21:00 战法数据夜间补齐、02:00 战法数据夜间重算。
+ * 重活(起子进程的大批取数和整理)放在夜里,和复盘补数这些后台大活共用一个名额(heavy_slot.ts),不同时跑。
  */
 import type { GateResult, JobContext, JobResult, NotifyMessage, ScheduleDef } from "../notify.ts";
 import { fetchEndpoint, ledgerList, pageQuery, type PageResult } from "../service.ts";
@@ -303,7 +309,7 @@ async function watchChanges(j: JobContext): Promise<JobResult> {
 
 export const FINANCE_SCHEDULE: ScheduleDef = {
   timeZone: SCHEDULE_TZ,
-  gateNote: "按北京时间,只在 A 股交易日运行(周末、节假日不跑);交易日历取不到时当天不运行,并在收件箱说明。",
+  gateNote: "按北京时间,只在 A 股交易日运行(周末、节假日不跑;夜里 02:00 的战法数据夜间重算例外,每天都看一眼);交易日历取不到时当天不运行,并在收件箱说明。",
   gate: financeGate,
   // 短线的盘中快照:每一拍看一次是否到了快照时点(09:25 / 09:35 / 10:00 / 11:30 / 14:00 / 15:00)。
   // 动态导入:intraday.ts 反过来要用本文件的 pool / rowsOf,静态互相导入容易在加载顺序上出事
@@ -325,11 +331,6 @@ export const FINANCE_SCHEDULE: ScheduleDef = {
       run: closeDigest,
     },
     {
-      id: "tactics_side_backfill", label: "战法旁路数据回补", at: "16:05", defaultEnabled: true,
-      description: "A 股收盘后、战法面板更新之前跑:落今天的题材成分快照、刷新交易日历,补上前一天晚到的龙虎榜和分钟线;股本只重取新股和最近除权除息的股票,每 7 天一轮全量(约半小时)。当天的龙虎榜、分钟线要等面板有了当天才取得到,由「战法面板更新」补完面板后接着取。一趟没跑完就在后台接着补、隔 10 分钟再看;有一类没补成写明是哪一类和原因,重试时从断点接着来。面板还是空的时什么都不做。不推送消息。",
-      run: async (j) => (await import("./tactics.ts")).tacticsSideJob(j),
-    },
-    {
       id: "watch_changes", label: "自选变化", at: "16:15", defaultEnabled: true,
       description: "自选里每只的当日涨跌(港美股标出行情日)、A 股自选上次以来的新公告标题,以及离交易所异常波动标准较近的(按规则推算,以交易所公告为准)。只列事实。",
       run: watchChanges,
@@ -347,7 +348,7 @@ export const FINANCE_SCHEDULE: ScheduleDef = {
     },
     {
       id: "tactics_panel_update", label: "战法面板更新", at: "17:30", defaultEnabled: true,
-      description: "A 股收盘后把战法回测用的日线面板补到当天(通达信盘后包,一个交易日约 10 秒),并合并当天的涨停池定稿快照;补到当天后接着取当天的龙虎榜、分钟线和除权股票的股本,再让面板把当天重算。排在短线收盘取数和旁路数据回补之后;当天的包还没发布、下载失败、或旁路数据还在补时写明原因,隔 10 分钟再试。面板还是空的不会自动回补历史。不推送消息。",
+      description: "A 股收盘后先刷新交易日历、落今天的题材成分快照(面板算今天的题材读数要用,约 5 分钟,在后台取,取完再往下走),再把战法回测用的日线面板补到当天(通达信盘后包,一个交易日约 10 秒),并合并当天的涨停池定稿快照;补到当天后接着取当天的龙虎榜、分钟线和除权除息股票的股本,再让面板把当天重算。只算增量:派生口径版本变了要从头整条重算的,只记下来留给夜里 02:00 的「战法数据夜间重算」。排在短线收盘取数之后;题材成分还在取、当天的包还没发布、下载失败、或旁路数据还在补时写明原因,隔 10 分钟再试,当天没补成的由 21:00 的「战法数据夜间补齐」接着补。面板还是空的不会自动回补历史。不推送消息。",
       // 动态导入:和上面几条同一个写法,不让定时清单的加载顺序牵扯到战法模块
       run: async (j) => (await import("./tactics.ts")).tacticsPanelJob(j),
     },
@@ -355,6 +356,16 @@ export const FINANCE_SCHEDULE: ScheduleDef = {
       id: "tactics_mode_books", label: "模式账本更新", at: "17:45", defaultEnabled: true,
       description: "A 股收盘后、战法面板更新之后,给所有启用记账的模式把模拟账本记到当天,并按规则算出次日计划(程序按用户自己的规则算,是虚拟账户,不是真实成交,不构成投资建议)。面板还没到当天、或当天的分钟线和龙虎榜还在取,就不记、写明原因,隔 10 分钟再试;没有启用记账的模式时什么都不做。不推送消息。",
       run: async (j) => (await import("./tactic_modes.ts")).tacticModeBooksJob(j),
+    },
+    {
+      id: "tactics_night_fill", label: "战法数据夜间补齐", at: "21:00", defaultEnabled: true,
+      description: "A 股交易日 21:00:逐类看今天和近几天的战法旁路数据齐没齐 —— 面板没到当天(盘后包发布晚了)先把面板补到当天,近 10 个交易日里还没有的龙虎榜(收盘后晚发布的)、缺的分钟线(最多 5 天)、新股和除权除息股票的股本,缺的重取;变了就让面板把受影响的日子重算,并同步回测读的列式文件。晚到的数据当天夜里补上,不拖到第二天下午。和复盘补数这些大活排队,不同时跑。一趟比较长时在后台接着做完,结果记在战法页的旁路数据状态里;有一类没补成写明是哪一类和原因,隔 10 分钟再试。不推送消息。",
+      run: async (j) => (await import("./tactics.ts")).tacticsNightJob(j),
+    },
+    {
+      id: "tactics_nightly_heavy", label: "战法数据夜间重算", at: "02:00", defaultEnabled: true, everyDay: true,
+      description: "每天夜里 02:00(不看是不是交易日,没活就很快结束):股本每 7 天一轮全量(约半小时)、派生口径版本变了时把面板从头整条重算(白天的面板更新只算增量、把这件事留到这里)、同步回测读的列式文件,再清掉回收区里过期的战法和模式、换下来的旧版列式文件。和复盘补数这些大活排队,不同时跑;错过了夜里(服务停着)的,09:00 到 20:30 之间不补跑,留给下一个夜里。一趟比较长时在后台接着做完,结果记在战法页的旁路数据状态里。不推送消息。",
+      run: async (j) => (await import("./tactics.ts")).tacticsHeavyJob(j),
     },
   ],
 };

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import "../src/finance/register.ts";
 import { spawn, spawnSync } from "node:child_process";
 import {
-  py, tacticsAction, tacticsView, tacticsDeps, tacticsIdle, tacticsPanelIdle, tacticsPanelJob, tacticsSideIdle, tacticsSideJob, checkSettings, sweepTacticTrash, tacticsLimits,
+  py, tacticsAction, tacticsView, tacticsDeps, tacticsIdle, tacticsPanelIdle, tacticsPanelJob, tacticsSideIdle, tacticsNightJob, tacticsHeavyJob, checkSettings, sweepTacticTrash, tacticsLimits,
   runTimeoutFor, summarizeSide, usesMinute, panelRederives,
   MAX_RUNS_PER_TACTIC, MINUTE_RUN_TIMEOUT_MS, RUN_TIMEOUT_MS, TRASH_DAYS, type PyReply, type RunRecord, type RunSummary, type TacticsView,
 } from "../src/finance/tactics.ts";
@@ -17,6 +17,7 @@ import { currentPlugin } from "../src/plugin.ts";
 import { FINANCE_SCHEDULE } from "../src/finance/schedule.ts";
 import { coordination, setCoordinationBackend } from "../src/coordination.ts";
 import { coordFiles, useMemoryCoordination } from "./helpers/memory_coordination.ts";
+import { HEAVY_SLOT_HOLD, heavySlotPoll } from "../src/finance/heavy_slot.ts";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const signal = new AbortController().signal;
@@ -31,12 +32,12 @@ const report = (n = 143) => ({
 });
 
 /** Python 的替身：按 action 回话；没给的 action 走默认（校验通过、目录为空、面板有数） */
-function fakePython(over: Record<string, Handler> = {}): Record<string, unknown>[] {
+function fakePython(over: Record<string, Handler> = {}, last = "2026-12-02"): Record<string, unknown>[] {
   const calls: Record<string, unknown>[] = [];
   const base: Record<string, Handler> = {
     indicators: () => ({ ok: true, result: { indicators: [{ id: "zt" }], not_in_phase1: [{ name: "量比" }], note: "" } }),
     presets: () => ({ ok: true, result: { note: "示例参数，非推荐", presets: [{ id: "first_board", note: "示例", description: "首板", tactic: { ...AST, name: "首板" }, valid: true, rules_text: ["【选股范围】独立个股"] }] } }),
-    panel_status: () => ({ ok: true, result: { empty: false, first: "2026-08-20", last: "2026-12-02", days: 68 } }),
+    panel_status: () => ({ ok: true, result: { empty: false, first: "2026-08-20", last, days: 68 } }),
     validate: (req) => ({ ok: true, result: { valid: true, errors: [], rules: [{ section: "选股范围", text: "独立个股" }], rules_text: ["【选股范围】独立个股"], tactic: { ...(req.tactic as object), default_hold: 10 } } }),
     run: () => ({ ok: true, result: report() }),
     panel_update: () => ({ ok: true, result: { fetched: ["2026-12-03"], stopped: null, status: { last: "2026-12-03", failed: {} } } }),
@@ -45,7 +46,7 @@ function fakePython(over: Record<string, Handler> = {}): Record<string, unknown>
   return calls;
 }
 
-/** `backfill daily` 一切顺利时的返回（契约第 12 节） */
+/** `backfill daily` 一切顺利时的返回（契约第 12 节；prepanel、nightly 只有其中几项） */
 const SIDE_OK = {
   calendar: { through: "2026-12-31" }, themes: { skipped: "今天已有快照" }, lhb: { fetched: 0, stopped: null, pending: [], days: 487 },
   minute: { fetched: 0, stopped: null, left: 0, days: 487 }, capital: { fetched: 0, failed: 0, new: 0, ex: 0, full: 0, changed_ex: {} }, panel: { rederived_since: null },
@@ -847,7 +848,7 @@ test("视图带上盘中买点组模板、12 条预设的探索标记、各组�
   assert.deepEqual(view.open_gate_default, { risk: { low_min: 65, high_max: 35 }, enforce: false }, "开仓判定的默认配置由 Python 给，页面不另抄");
   assert.deepEqual(view.indicators_side, { minute: "2024-12-02", lhb: "2024-12-02" });
   assert.deepEqual(view.not_in_phase1, [{ label: "盘中封单金额", indicator: "i_seal_fund", reason: "没有历史挂单", tried: ["逐笔"] }]);
-  assert.deepEqual(view.side, { running: false, pre: null, post: null });
+  assert.deepEqual(view.side, { running: false, pre: null, post: null, night: null, heavy: null });
   const tactic = { ...AST, buy_groups: [template.group], fill: { at: "intraday" }, exits: [{ type: "board_break", when: "watch", days: 2 }, { type: "below_vwap", pct: 1, after: 1000 }, { type: "theme_fade", drop: 2 }, { type: "custom", mode: "any", items: [{ ind: "hold_drawdown_pct", op: ">=", value: 8 }] }] };
   const saved = await create(ctx, tactic);
   assert.deepEqual(calls.find((c) => c.action === "validate")!.tactic, tactic, "盘中买点组和新卖点一个字段都不丢");
@@ -870,7 +871,7 @@ test("开仓读数与旁路数据状态：只把日期和配置交给 Python，�
   fakePython({ open_gate: () => ({ ok: false, error: "炸了" }) });
   await assert.rejects(act(ctx, { action: "open_gate" }), code("tactics_unavailable"));
   fakePython({ side_status: () => ({ ok: true, result: status }) });
-  assert.deepEqual(await act(ctx, { action: "side_status" }), { ok: true, status, side: { running: false, pre: null, post: null } });
+  assert.deepEqual(await act(ctx, { action: "side_status" }), { ok: true, status, side: { running: false, pre: null, post: null, night: null, heavy: null } });
 }));
 
 test("旁路回补的结果怎么读：哪类没补成、补了什么、面板从哪天起重算", () => {
@@ -891,100 +892,219 @@ test("旁路回补的结果怎么读：哪类没补成、补了什么、面板�
     "2026-12-14 的龙虎榜是 18:30 前取的（上交所和席位明细可能还有晚到的），下一趟再核对一遍，变了面板会重算那天"]);
 });
 
-test("定时任务「旁路数据回补」：排在面板更新之前；补成写结果，当天不重复跑；没补全抛出原因、重试接着来；空面板不联网", async () => withRoot(async (ctx) => {
-  const job = FINANCE_SCHEDULE.jobs.find((j) => j.id === "tactics_side_backfill")!;
-  assert.deepEqual([job.at, job.defaultEnabled], ["16:05", true]);
-  assert.ok(job.at < FINANCE_SCHEDULE.jobs.find((j) => j.id === "tactics_panel_update")!.at, "排在战法面板更新之前（题材成分要先记在今天名下）");
-  assert.ok(job.at > "15:00", "收盘之后");
-  fakePython();
-  const j = { ctx, signal, day: "2026-12-04" };
+test("定时任务「战法数据夜间补齐」（21:00）：补晚到的龙虎榜、缺的分钟线；补成写结果，当天不重复跑；没补全抛出原因、重试接着来；空面板不联网", async () => withRoot(async (ctx) => {
+  const job = FINANCE_SCHEDULE.jobs.find((j) => j.id === "tactics_night_fill")!;
+  assert.deepEqual([job.at, job.defaultEnabled, job.everyDay === true], ["21:00", true, false]);
+  assert.equal(FINANCE_SCHEDULE.jobs.some((j) => j.id === "tactics_side_backfill"), false, "16:05 那一趟撤掉了");
+  fakePython({}, "2026-12-03");   // 面板已经到当天
+  const j = { ctx, signal, day: "2026-12-03" };
 
   // 有一类没补成：抛出是哪一类、为什么；状态里记着
   let calls = fakeBackfill(() => ({ ok: true, result: { ...SIDE_OK, lhb: { fetched: 0, stopped: { date: "2026-12-03", reason: "RuntimeError: 东财龙虎榜 total 报表不可用" }, pending: [], days: 486 } } }));
-  await assert.rejects(tacticsSideJob(j), /旁路数据没补全：龙虎榜停在 2026-12-03：RuntimeError: 东财龙虎榜 total 报表不可用/);
-  assert.deepEqual(calls, [["daily"]], "面板更新之前那一趟允许做股本的每周全量");
+  await assert.rejects(tacticsNightJob(j), /夜间补齐没做完：龙虎榜停在 2026-12-03：RuntimeError: 东财龙虎榜 total 报表不可用/);
+  assert.deepEqual(calls, [["daily"]], "面板已经到当天：只跑一趟增量回补，不做股本全量");
   let side = (await tacticsView(ctx)).side;
-  assert.deepEqual([side.running, side.pre!.day, side.pre!.ok, side.pre!.problems.length], [false, "2026-12-04", false, 1]);
+  assert.deepEqual([side.running, side.night!.day, side.night!.ok, side.night!.problems.length, side.night!.queued], [false, "2026-12-03", false, 1, false]);
 
   // 重试：再跑一趟（各类都是断点续传），这次补成
-  calls = fakeBackfill(() => ({ ok: true, result: { ...SIDE_OK, lhb: { fetched: 1, stopped: null, pending: [], days: 487 }, panel: { rederived_since: "2026-12-03" } } }));
-  assert.deepEqual(await tacticsSideJob(j), { messages: [], note: "龙虎榜补了 1 天；面板从 2026-12-03 起重算过" });
-  assert.equal(calls.length, 1);
+  calls = fakeBackfill(() => ({ ok: true, result: { ...SIDE_OK, lhb: { fetched: 1, stopped: null, pending: [], days: 487 }, panel: { rederived_since: "2026-12-02" } } }));
+  assert.deepEqual(await tacticsNightJob(j), { messages: [], note: "龙虎榜补了 1 天；面板从 2026-12-02 起重算过" });
   side = (await tacticsView(ctx)).side;
-  assert.deepEqual([side.pre!.ok, side.pre!.rederived_since], [true, "2026-12-03"]);
-  assert.deepEqual(panelRederives(ctx).map((e) => e.since), ["2026-12-03"], "面板因为晚到的数据重算过：记下来，账本据此判断要不要重算");
+  assert.deepEqual([side.night!.ok, side.night!.rederived_since], [true, "2026-12-02"]);
+  assert.deepEqual(panelRederives(ctx).map((e) => e.since), ["2026-12-02"], "面板因为晚到的数据重算过：记下来，账本据此判断要不要重算");
 
-  // 今天已经补成：定时重试不再跑；手动点才再跑一趟
-  assert.match((await tacticsSideJob(j)).note!, /龙虎榜补了 1 天/);
+  // 今天已经补成：定时重试不再跑；手动点才再跑一趟；第二天要重新跑
+  assert.match((await tacticsNightJob(j)).note!, /龙虎榜补了 1 天/);
   assert.equal(calls.length, 1);
-  await tacticsSideJob({ ...j, manual: true });
+  await tacticsNightJob({ ...j, manual: true });
   assert.equal(calls.length, 2);
-  // 第二天要重新跑
-  await tacticsSideJob({ ...j, day: "2026-12-07" });
-  assert.equal(calls.length, 3);
 
   // 进程没跑成、被别的进程占着
   fakeBackfill(() => ({ ok: false, refused: { reason: "另一个进程正在回补「minute」，等它结束再跑", remedy: "等它结束" } }));
-  await assert.rejects(tacticsSideJob({ ...j, day: "2026-12-08" }), /旁路数据没补全：另一个进程正在回补「minute」，等它结束再跑；等它结束/);
+  await assert.rejects(tacticsNightJob({ ...j, day: "2026-12-02" }), /夜间补齐没做完：另一个进程正在回补「minute」，等它结束再跑；等它结束/);
   fakeBackfill(() => { throw new Error("spawn ENOENT"); });
-  await assert.rejects(tacticsSideJob({ ...j, day: "2026-12-08" }), /旁路数据没补全：spawn ENOENT/);
+  await assert.rejects(tacticsNightJob({ ...j, day: "2026-12-02" }), /夜间补齐没做完：spawn ENOENT/);
 
   const none = fakeBackfill();
   fakePython({ panel_status: () => ({ ok: true, result: { empty: true } }) });
-  assert.match((await tacticsSideJob({ ...j, day: "2026-12-09" })).note!, /面板还是空的/);
+  assert.match((await tacticsNightJob({ ...j, day: "2026-12-09" })).note!, /面板还是空的/);
   assert.equal(none.length, 0, "空面板不去联网");
 }));
 
-test("一趟回补比任务上限长：抛「还在补」，后台接着跑；重试时不重复起，补完照常给结果；这期间面板任务等它", async () => withRoot(async (ctx) => {
+test("夜间补齐：17:30 那次面板没补到当天（盘后包发布晚了）先补面板，再补旁路数据；面板被别处占着就只补旁路数据", async () => withRoot(async (ctx, root) => {
+  const calls = fakePython({ panel_update: () => ({ ok: true, result: { fetched: ["2026-12-04"], stopped: null, status: { last: "2026-12-04", failed: {} } } }) });
+  const side = fakeBackfill();
+  const done = await tacticsNightJob({ ctx, signal, day: "2026-12-04" });
+  assert.deepEqual(side, [["prepanel"], ["daily"]], "题材成分快照 17:30 没落上的一起补上，再补旁路数据");
+  assert.equal(calls.filter((c) => c.action === "panel_update").length, 1);
+  assert.equal(done.note, "面板已补到 2026-12-04，这次补了 1 天");
+
+  // 盘后包到 21:00 还没发布：照实写明，旁路数据照补
+  fakePython();
+  let again = fakeBackfill();
+  assert.match((await tacticsNightJob({ ctx, signal, day: "2026-12-07" })).note!, /2026-12-07 的盘后包还没发布，面板只到 2026-12-03/);
+  assert.deepEqual(again, [["prepanel"], ["daily"]]);
+
+  // 面板正在别处更新（页面上点的）：不抢，只补旁路数据
+  const panel = await coordination(root).tryHold("tactics/panel-update");
+  again = fakeBackfill();
+  const busy = fakePython();
+  assert.match((await tacticsNightJob({ ctx, signal, day: "2026-12-08" })).note!, /面板正在别处更新，这一趟只补旁路数据/);
+  assert.deepEqual(again, [["daily"]]);
+  assert.equal(busy.some((c) => c.action === "panel_update"), false);
+  await panel!();
+}));
+
+test("定时任务「战法数据夜间重算」（02:00，每天都看一眼）：股本全量、整条重算、列式文件同步走 backfill nightly；白天错过了不补跑；清回收区", async () => withRoot(async (ctx) => {
+  const job = FINANCE_SCHEDULE.jobs.find((j) => j.id === "tactics_nightly_heavy")!;
+  assert.deepEqual([job.at, job.everyDay], ["02:00", true]);
+  fakePython();
+  const night = (hm: string, day = "2026-12-05") => ({ ctx, signal, day, now: new Date(`${day}T${hm}:00+08:00`) });
+
+  let calls = fakeBackfill(() => ({ ok: true, result: { capital: { fetched: 5100, failed: 0, new: 2, ex: 3, full: 5095, changed_ex: {} }, panel: { rederived_since: "2024-12-02", last: "2026-12-04" }, columnar: { ok: true } } }));
+  // 周六凌晨照样跑（周五攒下的活）
+  assert.deepEqual(await tacticsHeavyJob(night("02:00")), { messages: [], note: "股本重取 5100 只（新股 2、除权除息 3、每周全量 5095）；面板从 2024-12-02 起重算过" });
+  assert.deepEqual(calls, [["nightly"]]);
+  const side = (await tacticsView(ctx)).side;
+  assert.deepEqual([side.heavy!.phase, side.heavy!.day, side.heavy!.ok, side.heavy!.queued], ["heavy", "2026-12-05", true, false]);
+  assert.deepEqual(panelRederives(ctx).map((e) => e.since), ["2024-12-02"], "整条重算也记下来：账本据此从开始记账日重算");
+  // 同一天重试不重复跑；没活的夜里很快结束
+  await tacticsHeavyJob(night("02:10"));
+  assert.equal(calls.length, 1);
+  calls = fakeBackfill(() => ({ ok: true, result: { capital: { fetched: 0, failed: 0 }, panel: { rederived_since: null } } }));
+  assert.deepEqual(await tacticsHeavyJob(night("02:00", "2026-12-06")), { messages: [], note: "没有要重算的" });
+
+  // 回收区过期的战法在这里清掉（原来在面板更新里）
+  const gone = await create(ctx);
+  await act(ctx, { action: "delete", id: gone.id });
+  const file = path.join(ctx.dataRoot, "tactics", "tactics.json");
+  const store = JSON.parse(fs.readFileSync(file, "utf8")) as { trash: { deleted_at: string }[] };
+  store.trash[0]!.deleted_at = "2026-10-01T00:00:00.000Z";
+  fs.writeFileSync(file, JSON.stringify(store));
+  await tacticsHeavyJob(night("02:00", "2026-12-06"));
+  assert.deepEqual((await tacticsView(ctx)).trash.tactics, []);
+
+  // 服务停了一夜、白天才起来：09:00–20:30 不补跑，留给下一个夜里；手动点照跑
+  calls = fakeBackfill();
+  assert.match((await tacticsHeavyJob(night("10:30", "2026-12-07"))).note!, /白天（09:00–20:30）不做整条重算这类重活，留给下一个夜里/);
+  assert.match((await tacticsHeavyJob(night("20:29", "2026-12-07"))).note!, /留给下一个夜里/);
+  assert.equal(calls.length, 0);
+  await tacticsHeavyJob(night("20:30", "2026-12-07"));
+  assert.equal(calls.length, 1, "晚上 20:30 以后补跑");
+  await tacticsHeavyJob({ ...night("11:00", "2026-12-08"), manual: true });
+  assert.equal(calls.length, 2);
+
+  // 没补全：抛出原因，定时机制 10 分钟后再试
+  fakeBackfill(() => ({ ok: true, result: { capital: { fetched: 10, failed: 3 }, panel: { error: "PanelBusy: 另一个任务正在写面板" } } }));
+  await assert.rejects(tacticsHeavyJob(night("02:00", "2026-12-09")), /夜间重算没做完：面板重算：PanelBusy: 另一个任务正在写面板；股本有 3 只没取到/);
+}));
+
+test("夜里两趟和复盘补数这些大活共用重活名额：别的进程占着时排队（状态写「在排队」），轮到了才起 Python；一趟比任务上限长时后台接着做", async () => withRoot(async (ctx, root) => {
   const wait = tacticsLimits.jobWaitMs;
+  const poll = heavySlotPoll.ms;
   tacticsLimits.jobWaitMs = 30;
+  heavySlotPoll.ms = 10;
+  try {
+    fakePython({}, "2026-12-03");   // 面板已经到当天：夜间补齐只补旁路数据
+    // 另一个进程（网站版 market 容器里的复盘补数）占着重活名额
+    const other = await coordination(root).tryHold(HEAVY_SLOT_HOLD);
+    assert.ok(other);
+    const calls = fakeBackfill();
+    const queued = await tacticsHeavyJob({ ctx, signal, day: "2026-12-05", now: new Date("2026-12-05T02:00:00+08:00") });
+    assert.match(queued.note!, /夜间重算在排队，等复盘补数这些大活做完再开始，后台接着做完/);
+    assert.deepEqual(calls, [], "名额没轮到：不起 Python");
+    let side = (await tacticsView(ctx)).side;
+    assert.deepEqual([side.running, side.heavy!.ok, side.heavy!.queued], [true, null, true]);
+    // 这期间 21:00 那一趟、面板更新都等它
+    await assert.rejects(tacticsNightJob({ ctx, signal, day: "2026-12-03" }), /另一趟旁路数据在排队.*等它结束再夜间补齐/);
+    await other!();
+    await tacticsSideIdle();
+    assert.deepEqual(calls, [["nightly"]]);
+    side = (await tacticsView(ctx)).side;
+    assert.deepEqual([side.running, side.heavy!.ok, side.heavy!.queued], [false, true, false]);
+    assert.equal(await coordination(root).held(HEAVY_SLOT_HOLD), false, "做完放出名额");
+
+    // 轮到了、但一趟比任务上限长：不算失败，后台接着做；做完结果照常记下
+    let finish!: (r: PyReply) => void;
+    fakeBackfill(() => new Promise<PyReply>((resolve) => { finish = resolve; }));
+    const long = await tacticsNightJob({ ctx, signal, day: "2026-12-03" });
+    assert.match(long.note!, /夜间补齐还在补（已经 0 分钟），后台接着做完/);
+    assert.equal(await coordination(root).held(HEAVY_SLOT_HOLD), true, "跑着的时候占着名额");
+    finish({ ok: true, result: { ...SIDE_OK, minute: { fetched: 2, stopped: null, left: 0, days: 489 } } });
+    await tacticsSideIdle();
+    assert.deepEqual(await tacticsNightJob({ ctx, signal, day: "2026-12-03" }), { messages: [], note: "分钟线补了 2 天" });
+  } finally { tacticsLimits.jobWaitMs = wait; heavySlotPoll.ms = poll; }
+}));
+
+test("面板更新开头先落今天的题材成分快照：快照还在取就等它（不重复起），这期间页面点更新被拒；取完接着补面板；没取成不挡面板", async () => withRoot(async (ctx) => {
+  const pre = tacticsLimits.preWaitMs;
+  tacticsLimits.preWaitMs = 30;
   try {
     fakePython();
     let finish!: (r: PyReply) => void;
-    const calls = fakeBackfill(() => new Promise<PyReply>((resolve) => { finish = resolve; }));
-    const j = { ctx, signal, day: "2026-12-04" };
-    await assert.rejects(tacticsSideJob(j), /旁路数据还在补（已经 0 分钟），后台接着补，补完面板再更新/);
+    const calls = fakeBackfill((args) => (args[0] === "prepanel" ? new Promise<PyReply>((resolve) => { finish = resolve; }) : { ok: true, result: SIDE_OK }));
+    const j = { ctx, signal, day: "2026-12-03" };
+    await assert.rejects(tacticsPanelJob(j), /今天的交易日历、题材成分快照还在补（已经 0 分钟），后台接着取，取完面板再更新/);
     assert.equal((await tacticsView(ctx)).side.running, true);
-    await assert.rejects(tacticsSideJob(j), /旁路数据还在补/);
-    assert.equal(calls.length, 1, "还在跑的那一趟不重复起");
-    await assert.rejects(tacticsPanelJob(j), /旁路数据还在补（已经 0 分钟），面板等它补完再更新/);
+    await assert.rejects(tacticsPanelJob(j), /题材成分快照还在补/);
+    assert.deepEqual(calls, [["prepanel"]], "还在跑的那一趟不重复起");
     const refused = (await act(ctx, { action: "panel_update" })) as { refused: { reason: string } | null };
-    assert.match(refused.refused!.reason, /旁路数据（题材成分、龙虎榜、分钟线）正在回补/);
-    finish({ ok: true, result: { ...SIDE_OK, minute: { fetched: 1, stopped: null, left: 0, days: 487 } } });
+    assert.match(refused.refused!.reason, /旁路数据（题材成分、龙虎榜、分钟线、股本）正在回补/);
+    finish({ ok: true, result: { calendar: { through: "2026-12-31" }, themes: { themes: 500 } } });
     await tacticsSideIdle();
-    assert.deepEqual(await tacticsSideJob(j), { messages: [], note: "分钟线补了 1 天" });
-    assert.equal(calls.length, 1);
-  } finally { tacticsLimits.jobWaitMs = wait; }
+    assert.equal((await tacticsPanelJob(j)).note, "面板已补到 2026-12-03，这次补了 1 天");
+    assert.deepEqual(calls, [["prepanel"], ["daily"]]);
+
+    // 第二天：快照没取成也照常补面板，写明 21:00 再补；不在面板任务里反复重取
+    fakePython({ panel_update: () => ({ ok: true, result: { fetched: ["2026-12-04"], stopped: null, status: { last: "2026-12-04", failed: {} } } }) });
+    const next = fakeBackfill((args) => (args[0] === "prepanel" ? { ok: true, result: { calendar: { through: "2026-12-31" }, themes: { error: "ConnectionError: 腾讯板块连不上" } } } : { ok: true, result: SIDE_OK }));
+    assert.equal((await tacticsPanelJob({ ...j, day: "2026-12-04" })).note, "交易日历、题材成分这次没取全（题材成分：ConnectionError: 腾讯板块连不上），面板照常更新，21:00 夜间补齐再补；面板已补到 2026-12-04，这次补了 1 天");
+    assert.deepEqual(next, [["prepanel"], ["daily"]]);
+    await tacticsPanelJob({ ...j, day: "2026-12-04" });
+    assert.equal(next.length, 2);
+  } finally { tacticsLimits.preWaitMs = pre; }
 }));
 
-test("面板补到当天后接着取当天的龙虎榜、分钟线（不做股本全量）；同一天补成过就不再取；没补全抛出等重试", async () => withRoot(async (ctx) => {
+test("面板补到当天后接着取当天的龙虎榜、分钟线（不做股本全量）；同一天补成过就不再取；没补全抛出等重试；整条重算留给夜里", async () => withRoot(async (ctx) => {
   fakePython();
   const j = { ctx, signal, day: "2026-12-03" };
-  let calls = fakeBackfill(() => ({ ok: true, result: { ...SIDE_OK, lhb: { fetched: 0, stopped: null, pending: ["2026-12-03"], days: 486 }, minute: { fetched: 1, stopped: null, left: 0, days: 487 }, panel: { rederived_since: "2026-12-03" } } }));
+  let calls = fakeBackfill((args) => (args[0] === "prepanel" ? { ok: true, result: SIDE_OK } : { ok: true, result: { ...SIDE_OK, lhb: { fetched: 0, stopped: null, pending: ["2026-12-03"], days: 486 }, minute: { fetched: 1, stopped: null, left: 0, days: 487 }, panel: { rederived_since: "2026-12-03" } } }));
   const done = await tacticsPanelJob(j);
-  assert.deepEqual(calls, [["daily", "--light"]]);
+  assert.deepEqual(calls, [["prepanel"], ["daily"]]);
   assert.equal(done.note, "面板已补到 2026-12-03，这次补了 1 天；2026-12-03 的龙虎榜还没发布，下一趟再取；用到龙虎榜的条件这一天先按缺数据算；分钟线补了 1 天；面板从 2026-12-03 起重算过");
   const side = (await tacticsView(ctx)).side;
-  assert.deepEqual([side.post!.phase, side.post!.day, side.post!.ok], ["post", "2026-12-03", true]);
+  assert.deepEqual([side.post!.phase, side.post!.day, side.post!.ok, side.pre!.day], ["post", "2026-12-03", true, "2026-12-03"]);
   // 同一天重试（或手动再点）：这一天的旁路数据已经补成，不再取
   await tacticsPanelJob(j);
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
 
   // 没补全：面板是补到了，但这次任务算没成，隔 10 分钟再来
-  calls = fakeBackfill(() => ({ ok: true, result: { ...SIDE_OK, minute: { fetched: 0, stopped: { date: "2026-12-04", reason: "RuntimeError: 通达信服务器都连不上" }, left: 1, days: 487 } } }));
-  fakePython({ panel_update: () => ({ ok: true, result: { fetched: ["2026-12-04"], stopped: null, status: { last: "2026-12-04", failed: {} } } }) });
-  await assert.rejects(tacticsPanelJob({ ...j, day: "2026-12-04" }), /面板已补到 2026-12-04，这次补了 1 天；2026-12-04 的旁路数据没补全：分钟线停在 2026-12-04：RuntimeError: 通达信服务器都连不上/);
-  calls = fakeBackfill();
-  assert.match((await tacticsPanelJob({ ...j, day: "2026-12-04" })).note!, /面板已补到 2026-12-04/);
-  assert.equal(calls.length, 1);
+  calls = fakeBackfill((args) => (args[0] === "prepanel" ? { ok: true, result: SIDE_OK } : { ok: true, result: { ...SIDE_OK, minute: { fetched: 0, stopped: { date: "2026-12-04", reason: "RuntimeError: 通达信服务器都连不上" }, left: 1, days: 487 } } }));
+  // 派生口径版本变了：今天的增量照常算，整条重算只记下来留给 02:00
+  const due = { since: "2024-12-02", version: 7, reason: "派生口径改到了第 7 版" };
+  fakePython({ panel_update: () => ({ ok: true, result: { fetched: ["2026-12-04"], stopped: null, status: { last: "2026-12-04", failed: {}, rederive_due: due } } }) });
+  await assert.rejects(tacticsPanelJob({ ...j, day: "2026-12-04" }), /面板已补到 2026-12-04，这次补了 1 天；派生口径版本变了，2024-12-02 起的整条重算留给夜里 02:00，今天的增量照常算；2026-12-04 的旁路数据没补全：分钟线停在 2026-12-04：RuntimeError: 通达信服务器都连不上/);
+  calls = fakeBackfill(() => ({ ok: true, result: { ...SIDE_OK, panel: { rederived_since: null, deferred: due } } }));
+  assert.match((await tacticsPanelJob({ ...j, day: "2026-12-04" })).note!, /面板已补到 2026-12-04.*派生口径版本变了，2024-12-02 起的整条重算留给夜里 02:00/);
+  assert.deepEqual(calls, [["daily"]], "快照今天已经取过：只补旁路数据");
 
-  // 页面点的更新面板同样接着取
+  // 页面点的更新面板同样接着取（不落快照：那是面板任务开头的事）
   calls = fakeBackfill();
   fakePython({ panel_update: () => ({ ok: true, result: { fetched: ["2026-12-07"], stopped: null, status: { last: "2026-12-07", failed: {} } } }) });
   await act(ctx, { action: "panel_update" });
   await tacticsPanelIdle(); await tacticsSideIdle();
-  assert.deepEqual(calls, [["daily", "--light"]]);
+  assert.deepEqual(calls, [["daily"]]);
   assert.equal((await tacticsView(ctx)).side.post!.day, "2026-12-07");
+}));
+
+test("旁路数据状态文件是旧版本写的（只有 pre、post 两趟）：照样读，新的两趟是空的", async () => withRoot(async (ctx, root) => {
+  const run = { phase: "pre", day: "2026-12-12", started_at: "2026-12-12T08:05:00.000Z", finished_at: "2026-12-12T08:12:00.000Z", ok: true, problems: [], notes: ["龙虎榜补了 1 天"], rederived_since: null };
+  fs.mkdirSync(path.join(root, "tactics"), { recursive: true });
+  fs.writeFileSync(path.join(root, "tactics", "side-backfill.json"), JSON.stringify({ pre: run, post: null, rederived: [{ at: "2026-12-12T08:12:00.000Z", since: "2026-12-11" }, { at: 1 }] }));
+  fakePython();
+  const side = (await tacticsView(ctx)).side;
+  assert.deepEqual([side.running, side.pre!.notes, side.post, side.night, side.heavy], [false, ["龙虎榜补了 1 天"], null, null, null]);
+  assert.deepEqual(panelRederives(ctx), [{ at: "2026-12-12T08:12:00.000Z", since: "2026-12-11" }]);
 }));
 
 test("规则文字的写法改了：已存版本在打开战法页时、旧报告在打开时按新写法重渲染一次，规则本身不动", async () => withRoot(async (ctx, root) => {

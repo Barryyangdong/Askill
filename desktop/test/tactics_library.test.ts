@@ -244,6 +244,26 @@ test("面板状态：已下载到哪天、已算好到哪天、正在补哪一�
   });
 });
 
+test("旁路数据回补的几趟：面板更新前后、21:00 夜间补齐、02:00 夜间重算各写一行；排队、没补全各写各的；老服务端没有夜里两趟也能画", async () => {
+  await withRenderer(async (r) => {
+    const { SideCoverage } = await r.load("/src/verticals/finance/tactics/Detail.tsx");
+    const at = "2026-12-15T13:00:00.000Z";
+    const runOf = (phase: string, over: Record<string, unknown> = {}) => ({ phase, day: "2026-12-15", started_at: at, finished_at: at, ok: true, problems: [], notes: [], rederived_since: null, ...over });
+    const text = textOf(r.html(SideCoverage, { runs: {
+      running: true, pre: runOf("pre"), post: runOf("post", { notes: ["分钟线补了 1 天"] }),
+      night: runOf("night", { ok: false, problems: ["龙虎榜停在 2026-12-15：连不上"] }),
+      heavy: runOf("heavy", { ok: null, queued: true, finished_at: null }),
+    } }));
+    assert.match(text, /面板更新前那一趟补好了/);
+    assert.match(text, /面板补到当天后那一趟补好了：分钟线补了 1 天/);
+    assert.match(text, /21:00 夜间补齐没补全：龙虎榜停在 2026-12-15：连不上。下一次定时任务会接着补/);
+    assert.match(text, /02:00 夜间重算在排队，等复盘补数这些大活做完再开始/);
+    const old = textOf(r.html(SideCoverage, { runs: { running: false, pre: runOf("pre"), post: null } }));
+    assert.match(old, /面板更新前那一趟补好了/);
+    assert.doesNotMatch(old, /夜间/);
+  });
+});
+
 test("战法库拖动排序：往下拖落在目标后面，往上拖落在目标前面；每行有拖动手柄，上移下移按钮还在", async () => {
   await withRenderer(async (r) => {
     const { TacticLibrary, dragOrder } = await r.load("/src/verticals/finance/tactics/Library.tsx");

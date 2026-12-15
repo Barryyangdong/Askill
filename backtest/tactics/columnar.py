@@ -723,6 +723,18 @@ def sync(root: Optional[Path] = None, *, minute: bool = True) -> dict:
     return out
 
 
+def sweep(root: Optional[Path] = None) -> dict:
+    """清掉换下来的旧版列式文件和没生成完的半成品（夜里 02:00 那一趟收尾时调）。生成时也会顺手清，这里管的是之后一直没再生成的那几天。"""
+    base = store_dir(root)
+    keep = _current(base)
+    if keep is None:
+        return {"ok": True, "removed": 0}
+    before = sum(1 for p in base.iterdir() if p.is_dir()) if base.is_dir() else 0
+    _sweep(base, keep)
+    after = sum(1 for p in base.iterdir() if p.is_dir()) if base.is_dir() else 0
+    return {"ok": True, "removed": before - after}
+
+
 def _light(side: Mapping[str, Any], store: Store, at: int) -> dict:
     day = {k: v for k, v in side.items() if k != "themes_meta"}
     day["_store"], day["_d"] = store, at

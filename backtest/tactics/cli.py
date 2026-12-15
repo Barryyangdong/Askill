@@ -181,7 +181,8 @@ def handle(req: Any) -> dict:
         if action == "panel_status":
             return {"ok": True, "result": panel.status()}
         if action == "panel_update":
-            return {"ok": True, "result": _with_columnar(panel.update())}
+            # 只算增量：派生口径版本变了的整条重算留给夜里 02:00（backfill nightly），状态里的 rederive_due 写着从哪天起
+            return {"ok": True, "result": _with_columnar(panel.update(incremental=True))}
         return {"ok": True, "result": _with_columnar(panel.build(str(req.get("start") or ""), str(req.get("end") or "")))}
     except Refused as exc:
         return {"ok": False, "refused": {"reason": exc.reason, "remedy": exc.remedy}}

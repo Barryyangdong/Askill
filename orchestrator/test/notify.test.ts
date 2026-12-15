@@ -171,6 +171,36 @@ test("门判定取不到:当天不跑、只说明一次,15 分钟后再试,恢�
   } finally { clean(ctx); }
 });
 
+test("每天都跑的任务(everyDay)不看开门判断:门关着、取不到照样跑;只剩它到点时不去判断", async () => {
+  const ctx = tmpCtx();
+  try {
+    const h = harness("15:40");
+    const nightly: JobContext[] = [];
+    const def: ScheduleDef = { ...h.def, jobs: [...h.def.jobs, { id: "night", label: "夜里收拾", description: "测试", at: "02:00", defaultEnabled: true, everyDay: true, run: async (j) => { nightly.push(j); return { messages: [] }; } }] };
+    // 周六凌晨:只有每天都跑的那项到点,不去判断开不开门
+    h.setGate({ status: "closed", reason: "今天休息" });
+    let r = await tick(ctx, { now: sh("2026-10-10T02:00"), def });
+    assert.deepEqual([r.due, r.ran.map((x) => [x.id, x.status]), h.gateCalls], [["night"], [["night", "ok"]], 0]);
+    assert.equal(nightly[0]!.day, "2026-10-10");
+    // 下午两项都到点(那项当天已跑过):门关着,只把要看门的那项标成不运行
+    r = await tick(ctx, { now: sh("2026-10-10T16:00"), def });
+    assert.deepEqual(r.ran, [{ id: "digest", status: "skipped", note: "今天休息" }]);
+    // 门取不到:要看门的那项挡住,每天都跑的那项照跑
+    h.setGate(new Error("日历连不上"));
+    r = await tick(ctx, { now: sh("2026-10-12T16:00"), def });
+    assert.deepEqual(r.ran.map((x) => [x.id, x.status]), [["digest", "blocked"], ["night", "ok"]]);
+    assert.deepEqual([h.runs.length, nightly.length], [0, 2]);
+    // 旧版本存下的、现在已经没有的任务 id(比如撤掉的定时任务的开关)读进来不报错,也不影响别的任务
+    const sp = path.join(ctx.dataRoot, "notify", "settings.json");
+    fs.mkdirSync(path.dirname(sp), { recursive: true });
+    fs.writeFileSync(sp, JSON.stringify({ ...(fs.existsSync(sp) ? JSON.parse(fs.readFileSync(sp, "utf8")) : {}), jobs: { gone_job: { enabled: false, at: "16:05" } } }));
+    h.setGate({ status: "open" });
+    r = await tick(ctx, { now: sh("2026-10-13T16:00"), def });
+    assert.deepEqual(r.ran.map((x) => [x.id, x.status]), [["digest", "ok"], ["night", "ok"]]);
+    assert.deepEqual((await notifyOverview(ctx, { def })).jobs.map((j) => j.id), ["digest", "night"]);
+  } finally { clean(ctx); }
+});
+
 test("任务失败:10 分钟后重试,第三次还失败就放弃并在收件箱说明", async () => {
   const ctx = tmpCtx();
   try {

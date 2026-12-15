@@ -226,12 +226,11 @@ def test_ex_right_days_and_daily_rederive_after_late_dividend(tmp_path, monkeypa
     seed(tmp_path, at="2026-03-01", full_at="2026-03-01", codes=codes)
     client = Client(div={"600007": (2026, 3, 4, 5.0)})
     monkeypatch.setattr(capital.tdx, "connect", lambda *a, **k: client)
-    monkeypatch.setattr(backfill.calendar, "refresh", lambda **k: {"through": "2026-12-31"})
     monkeypatch.setattr(backfill.themes, "snapshot_days", lambda root=None: [date.today().isoformat()])
     monkeypatch.setattr(backfill.lhb, "backfill", lambda days, **k: {"fetched": 0, "stopped": None, "pending": [], "days": 0})
     monkeypatch.setattr(backfill, "run_minute", lambda *a, **k: {"fetched": 0, "stopped": None, "left": 0, "days": 0})
     panel.rederive(root=tmp_path)                                                   # 股本表从无到有：先让指纹对上
-    out = backfill.run("daily", root=tmp_path, light=True)
+    out = backfill.run("daily", root=tmp_path)
     assert client.asked == ["600007"]                                                # 只取了除权的那一只
     assert out["capital"]["changed_ex"] == {"600007": "2026-03-04"}
     assert out["panel"]["rederived_since"] == "2026-03-04"
@@ -240,7 +239,7 @@ def test_ex_right_days_and_daily_rederive_after_late_dividend(tmp_path, monkeypa
     assert out["columnar"]["ok"] and out["columnar"]["panel"]["days"] == 3
     assert columnar.Store.open(tmp_path).covers(days, tmp_path)
     # 再跑一趟：没有新东西，面板不重算，列式文件也不重建
-    again = backfill.run("daily", root=tmp_path, light=True)
+    again = backfill.run("daily", root=tmp_path)
     assert again["capital"]["fetched"] == 0 and again["panel"] == {"rederived_since": None}
     assert again["columnar"]["ok"] and "panel" not in again["columnar"]
 
@@ -274,3 +273,64 @@ def test_revision_from_effective_day_and_reproducible_snapshot(tmp_path):
     assert panel.rows_as_dicts(panel.read_day("2026-03-03", tmp_path))[code]["fs"] == 2000
     panel.rederive(root=tmp_path, since="2026-03-02")
     assert panel.status(tmp_path)["snapshot"] == corrected
+
+
+def test_prepanel_refreshes_calendar_and_takes_todays_theme_snapshot_once(tmp_path, monkeypatch):
+    taken: list[str] = []
+    have: list[str] = []
+    monkeypatch.setattr(backfill.calendar, "refresh", lambda **k: {"through": "2026-12-31"})
+    monkeypatch.setattr(backfill.themes, "snapshot_days", lambda root=None: list(have))
+
+    def snap(day, **_k):
+        taken.append(day)
+        have.append(day)
+        return {"themes": 500}
+    monkeypatch.setattr(backfill.themes, "snapshot", snap)
+    out = backfill.run("prepanel", root=tmp_path)
+    assert out == {"calendar": {"through": "2026-12-31"}, "themes": {"themes": 500}} and taken == [date.today().isoformat()]
+    # 同一天再跑（21:00 夜间补齐的 daily 里也有这一步）：已有快照就跳过
+    assert backfill.run("prepanel", root=tmp_path)["themes"] == {"skipped": "今天已有快照"} and len(taken) == 1
+    # 一项失败不挡另一项
+    monkeypatch.setattr(backfill.calendar, "refresh", lambda **k: (_ for _ in ()).throw(ConnectionError("深交所连不上")))
+    assert backfill.run("prepanel", root=tmp_path)["calendar"] == {"error": "ConnectionError: 深交所连不上"}
+
+
+def test_derive_version_change_is_left_to_nightly_and_daytime_stays_incremental(tmp_path, monkeypatch):
+    days = ["2026-03-02", "2026-03-03", "2026-03-04"]
+    panel.build(days[0], days[1], root=tmp_path, today=date(2026, 3, 10), sleep=lambda _s: None, fetcher=lambda day: raw_rows({}))
+    seed(tmp_path, at="2026-03-10", full_at="2026-03-10", codes=backfill.all_codes(tmp_path))
+    panel.rederive(root=tmp_path)                                                   # 股本表从无到有：先让指纹对上
+    # 派生口径升级了：已有的日子都是按旧版本算的
+    meta = panel.read_meta(tmp_path)
+    for d in days[:2]:
+        meta["day_info"][d]["v"] = panel.DERIVE_VERSION - 1
+    panel.write_meta(meta, tmp_path)
+    before = {d: panel.day_path(d, tmp_path).read_bytes() for d in days[:2]}
+    assert panel.rederive_due(tmp_path)["since"] == days[0]
+
+    # 白天的面板更新：新的一天照常增量接上，旧日子不动，状态里写明待重算
+    panel.build(days[2], days[2], root=tmp_path, today=date(2026, 3, 10), sleep=lambda _s: None, fetcher=lambda day: raw_rows({}),
+                incremental=True)
+    assert panel.ready_days(tmp_path) == days
+    assert {d: panel.day_path(d, tmp_path).read_bytes() for d in days[:2]} == before
+    info = panel.read_meta(tmp_path)["day_info"]
+    assert [info[d]["v"] for d in days] == [panel.DERIVE_VERSION - 1] * 2 + [panel.DERIVE_VERSION]
+    assert panel.status(tmp_path)["rederive_due"]["since"] == days[0]
+
+    # 白天、21:00 那一趟（daily）也只算增量，把待重算原样报出来
+    monkeypatch.setattr(backfill.themes, "snapshot_days", lambda root=None: [date.today().isoformat()])
+    monkeypatch.setattr(backfill.lhb, "backfill", lambda days, **k: {"fetched": 0, "stopped": None, "pending": [], "days": 0})
+    monkeypatch.setattr(backfill, "run_minute", lambda *a, **k: {"fetched": 0, "stopped": None, "left": 0, "days": 0})
+    monkeypatch.setattr(capital.tdx, "connect", lambda *a, **k: Client())
+    monkeypatch.setattr(capital.time, "sleep", lambda _s: None)                     # 夜里那趟股本全量逐只取，测试里不停顿
+    out = backfill.run("daily", root=tmp_path)
+    assert out["panel"]["rederived_since"] is None and out["panel"]["deferred"]["since"] == days[0]
+    assert [panel.read_meta(tmp_path)["day_info"][d]["v"] for d in days[:2]] == [panel.DERIVE_VERSION - 1] * 2
+
+    # 夜里 02:00：整条重算、列式文件同步、清理
+    night = backfill.run("nightly", root=tmp_path)
+    assert night["panel"]["rederived_since"] == days[0] and "deferred" not in night["panel"]
+    assert panel.rederive_due(tmp_path) is None
+    assert [panel.read_meta(tmp_path)["day_info"][d]["v"] for d in days] == [panel.DERIVE_VERSION] * 3
+    assert night["columnar"]["ok"] and night["sweep"]["ok"]
+    assert backfill.run("nightly", root=tmp_path)["panel"] == {"rederived_since": None}   # 没活就不重算

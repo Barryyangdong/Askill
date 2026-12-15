@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import "../src/finance/register.ts";
-import { tacticsAction, tacticsView, tacticsDeps, tacticsIdle, tacticsPanelIdle, tacticsSideIdle, tacticsSideJob, tacticsLimits, type PyReply, type TacticsView } from "../src/finance/tactics.ts";
+import { tacticsAction, tacticsView, tacticsDeps, tacticsIdle, tacticsPanelIdle, tacticsSideIdle, tacticsNightJob, tacticsLimits, type PyReply, type TacticsView } from "../src/finance/tactics.ts";
 import {
   BOOK_SCHEMA, BOOK_STEP_DAYS, MAX_RUNS_PER_MODE, advanceBook, checkModeSettings, panelTradingDays, resolveMode, sweepModeTrash, tacticModeBooksJob, tacticModesIdle, weekdaysBetween,
   type BookSummary, type ModeRunRecord, type ModeRunSummary, type ModeView,
@@ -726,17 +726,19 @@ test("龙虎榜、分钟线晚到，面板把记过的日子重算了：账本�
 
   // 面板补到 12-04 之后重算了 12-04：账本只记到 12-03，不受影响，接着记一天
   side("2026-12-04");
+  fakePython({}, "2026-12-04");
   await new Promise((r) => setTimeout(r, 5));
-  await tacticsSideJob({ ctx, signal, day: "2026-12-04" });
+  await tacticsNightJob({ ctx, signal, day: "2026-12-04" });
   let calls = fakePython({}, "2026-12-04");
   await advanceBook(ctx, m.id);
   assert.deepEqual(calls.filter((c) => c.action === "mode_book").map((c) => c.as_of), ["2026-12-04"]);
   assert.equal((await bookOf(ctx, m.id)).reset, null);
 
-  // 第二天补到了 12-04 的龙虎榜，面板从 12-04 起重算：账本已经记过 12-04，要重算
+  // 当天夜里 21:00 补到了 12-04 的龙虎榜，面板从 12-04 起重算：账本已经记过 12-04，要重算
   side("2026-12-04");
+  fakePython({}, "2026-12-04");
   await new Promise((r) => setTimeout(r, 5));
-  await tacticsSideJob({ ctx, signal, day: "2026-12-07" });
+  await tacticsNightJob({ ctx, signal, day: "2026-12-04", manual: true });
   calls = fakePython({}, "2026-12-04");
   await advanceBook(ctx, m.id);
   const redo = calls.filter((c) => c.action === "mode_book");
@@ -758,7 +760,8 @@ test("当天的分钟线、龙虎榜还在取：定时记账先不记并写明�
   try {
     let finish!: (r: PyReply) => void;
     tacticsDeps.backfill = () => new Promise<PyReply>((resolve) => { finish = resolve; });
-    await assert.rejects(tacticsSideJob({ ctx, signal, day: "2026-12-03" }), /还在补/);
+    fakePython({}, "2026-12-03");
+    assert.match((await tacticsNightJob({ ctx, signal, day: "2026-12-03" })).note!, /夜间补齐(还在补|在排队).*后台接着做完/);
     const calls = fakePython({}, "2026-12-03");
     await assert.rejects(tacticModeBooksJob({ ctx, signal, day: "2026-12-03" }), /今天的分钟线、龙虎榜还在取，取完面板要把今天重算一遍；账本和次日计划等它结束再记/);
     assert.equal(calls.some((c) => c.action === "mode_book"), false);

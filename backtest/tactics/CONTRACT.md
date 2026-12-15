@@ -1032,24 +1032,29 @@ score: {items: […]}, rules: [{ind, op, value}], risk: {low_min, high_max}, enf
 
 ```
 python -m backtest.tactics.sources.backfill status
-python -m backtest.tactics.sources.backfill daily                 # 每天收盘后跑：日历、题材成分、龙虎榜、分钟线、股本，最后让面板重算变了的日子
-python -m backtest.tactics.sources.backfill daily --light         # 同上，但这一趟不做股本的每周全量
+python -m backtest.tactics.sources.backfill prepanel              # 面板更新之前：交易日历、今天的题材成分快照（已有就跳过）
+python -m backtest.tactics.sources.backfill daily                 # 面板补到当天之后、21:00 夜间补齐：龙虎榜、分钟线、新股和除权的股本，面板增量重算
+python -m backtest.tactics.sources.backfill nightly               # 夜里 02:00：股本每周全量、派生口径版本变了的整条重算、列式文件同步、清理
 python -m backtest.tactics.sources.backfill capital|lhb|themes|calendar|minute [--start --end --date --workers --limit --refresh]
 ```
 
 每类一把文件锁（另一个进程在跑时直接拒绝，不排队）；都是断点续传，中断后同一条命令接着来；请求之间有间隔。
 
-`daily` 的口径：
+`prepanel` / `daily` / `nightly` 的口径（定时任务见 `orchestrator/src/finance/schedule.ts`）：
 
-- **一天跑两趟**。当天的龙虎榜、分钟线（分钟池要看当天谁触及过涨停）和除权明细，都要等面板里有了当天才取得到；题材成分快照则要在面板派生当天之前就记在今天名下。
-  所以顺序是：先跑一趟 `daily`（落今天的题材成分，顺带补上前一天晚到的）→ `panel_update` 把面板补到当天 → 再跑一趟 `daily --light`（取当天的龙虎榜、分钟线、除权股票的股本）。
-- **股本不再每天全量重取**（全量约半小时）：只取股本表里还没有的新股，和最近 5 个面板日里除权因子不是 1、且上次取数早于除权日的股票；
-  每 7 天一轮全量兜底（解禁、增发这类不除权的股本变动靠它跟上，一轮可以跨几天跑完）。每只股票记取数日 `at`，一轮取齐才记 `full_at`。`--light` 那一趟不做全量。
+- **每个交易日的顺序**。当天的龙虎榜、分钟线（分钟池要看当天谁触及过涨停）和除权明细，都要等面板里有了当天才取得到；题材成分快照则要在面板派生当天之前就记在今天名下。
+  所以 17:30 是：`prepanel`（刷新交易日历、落今天的题材成分）→ `panel_update` 把面板补到当天 → `daily`（取当天的龙虎榜、分钟线、除权股票的股本）；
+  21:00 再跑一趟 `daily`（面板没到当天先补面板），把晚到的龙虎榜、缺的分钟线当天夜里补上；夜里 02:00 跑 `nightly`（每天都跑，不看交易日）。
+- **白天只算增量**。`panel_update` 和 `daily` 让面板重算时，派生口径版本（`DERIVE_VERSION`）变了不算理由 —— 那是从面板第一天起的整条重算，
+  留给 `nightly`；还没派生过的新日子照常接着算。待重算的起点在 `panel_status` 的 `rederive_due: {since, version, reason} | null`，`daily` 的返回里是 `panel.deferred`。
+- **股本**（全量约半小时）：`daily` 只取股本表里还没有的新股，和最近 5 个面板日里除权因子不是 1、且上次取数早于除权日的股票；
+  每 7 天一轮的全量兜底（解禁、增发这类不除权的股本变动靠它跟上，一轮可以跨几天跑完）只在 `nightly` 里做。每只股票记取数日 `at`，一轮取齐才记 `full_at`。
 - **龙虎榜**：今天和昨天查到空榜不落盘（多半是还没发布），记进返回的 `lhb.pending`，下一趟再取；更早的日子空榜照落（查过，没有）。
 - **最后一步让面板重算**：旁路文件新到的日子（指纹和派生时不一样）、分红送转明细这次才取到的除权日，从最早的那一天起重算；
   返回 `panel: {rederived_since: 日期或 null}`。面板正在被别的进程写时这一步记 `panel.error`，下一次 `panel_update` 会把指纹变了的日子补算。
-- 返回：`{calendar, themes, lhb: {fetched, stopped, pending[], days}, minute: {fetched, stopped, left, days}, capital: {fetched, failed, new, ex, full, full_at, changed_ex}, panel}`；
-  某一步出错是 `{error}`，不挡其余几步。
+  `nightly` 连派生口径版本变了的日子一起重算。最后把回测读的列式文件补到最新（`columnar`）。
+- 返回：`prepanel` 是 `{calendar, themes}`；`daily` 是 `{themes, lhb: {fetched, stopped, pending[], days}, minute: {fetched, stopped, left, days}, capital: {fetched, failed, new, ex, full, full_at, changed_ex}, panel, columnar}`；
+  `nightly` 是 `{capital, panel, columnar, sweep}`（`sweep` 清掉换下来的旧版列式文件）。某一步出错是 `{error}`，不挡其余几步。
 `side_status` 动作返回 `{capital: {codes, fetched_at}, lhb: {days, first, last, panel_days_missing}, minute: {…}, themes: {snapshots[]}, calendar: {through}, panel}`。
 面板 `meta.json` 的 `columns` 多了 `cap / lhb / minute / theme / roll / algo` 各组的 `start`，`indicators` 动作据此给 `effective_start`。
 面板日文件多了：行里的 `fs ts lhb seat hot mfs mot auc zt250 touch250 n250` 列、`xdiv`（当日除权的分红送转明细）、`themes`（题材表）、`lead`（龙头名单）、`side`。
@@ -1106,8 +1111,8 @@ python -m backtest.tactics.sources.backfill capital|lhb|themes|calendar|minute [
 **服务端要留意**
 
 - 用到分钟线的回测（有 `buy_groups`、`below_vwap` 或盘中风控）每个交易日多读一个分钟文件，比纯日线慢，超时要放宽。
-- 每天收盘后除了 `panel_update`，还要跑 `python -m backtest.tactics.sources.backfill daily`（没有对应的 CLI 动作，是单独的入口）：`panel_update` 之前一趟、之后一趟（`--light`），
-  顺序和原因见第 12 节。只跑前一趟的话，面板最后一天永远没有龙虎榜和分钟线，挂了盘中买点组的模式在账本里会一直记「缺分钟数据」。
+- 每天收盘后除了 `panel_update`，还要跑 `python -m backtest.tactics.sources.backfill`（没有对应的 CLI 动作，是单独的入口）：`panel_update` 之前 `prepanel`、之后 `daily`，
+  21:00 再 `daily` 一趟，夜里 02:00 `nightly`，顺序和原因见第 12 节。不跑 `panel_update` 之后那趟 `daily` 的话，面板最后一天没有龙虎榜和分钟线，挂了盘中买点组的模式在账本里会记「缺分钟数据」。
 
 ### 2026-12-15 回测方法核对后的口径变化
 

@@ -83,17 +83,21 @@ export const SIDE_GROUPS: { key: keyof IndicatorSide; label: string; uses: strin
 ];
 
 /** 一趟旁路数据回补的一句话：在跑、补好了（补了什么、还差什么）、没补成（哪一类、为什么） */
+const SIDE_RUN_NAME: Record<SideRun["phase"], string> = {
+  pre: "面板更新前那一趟", post: "面板补到当天后那一趟", night: "21:00 夜间补齐", heavy: "02:00 夜间重算",
+};
+
 export function sideRunText(run: SideRun): { text: string; tone: "busy" | "ok" | "warn" } {
-  const which = run.phase === "pre" ? "面板更新前那一趟" : "面板补到当天后那一趟";
-  if (run.ok === null) return { text: `${which}正在补`, tone: "busy" };
+  const which = SIDE_RUN_NAME[run.phase] ?? "旁路数据回补";
+  if (run.ok === null) return { text: run.queued ? `${which}在排队，等复盘补数这些大活做完再开始` : `${which}正在补`, tone: "busy" };
   if (run.ok) return { text: `${which}补好了${run.notes.length ? `：${run.notes.join("；")}` : ""}`, tone: "ok" };
   return { text: `${which}没补全：${run.problems.join("；") || "原因不明"}。下一次定时任务会接着补`, tone: "warn" };
 }
 
-/** 分钟线、龙虎榜、题材成分、股本各覆盖到哪，和最近两趟回补的情况 */
+/** 分钟线、龙虎榜、题材成分、股本各覆盖到哪，和最近各趟回补的情况 */
 export function SideCoverage({ side, runs }: { side?: IndicatorSide | null; runs?: SideView | null }) {
   const rows = SIDE_GROUPS.map((g) => ({ ...g, info: side?.[g.key] ?? null }));
-  const list = [runs?.pre, runs?.post].filter((r): r is SideRun => !!r);
+  const list = [runs?.pre, runs?.post, runs?.night, runs?.heavy].filter((r): r is SideRun => !!r);
   if (!side && !list.length) return null;
   return (
     <div className="space-y-1 text-caption text-3">
@@ -117,7 +121,7 @@ export function PanelCoverage({ panel, errors, onUpdate, busy, refused, side, si
   panel: PanelStatus | null; errors?: string[]; onUpdate?: () => void; busy?: boolean;
   /** 刚点「补到最近交易日」被拒绝了（别的进程正在写面板）：原样显示 */
   refused?: { reason: string; remedy: string } | null;
-  /** 分钟线、龙虎榜、题材成分、股本各从哪天起有；最近两趟回补 */
+  /** 分钟线、龙虎榜、题材成分、股本各从哪天起有；最近各趟回补 */
   side?: IndicatorSide | null; sideRuns?: SideView | null;
 }) {
   if (!panel) return <Notice className="text-caption text-2">{errors?.find((e) => e.startsWith("面板状态")) ?? "面板状态没读到，原因不明"}。不知道本机数据覆盖到哪，回测可能跑不了。</Notice>;

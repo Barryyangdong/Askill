@@ -737,14 +737,21 @@ export interface PanelStatus {
   update_last_at: string | null;
 }
 
-/** 收盘后旁路数据（题材成分、龙虎榜、分钟线、股本）回补的一趟：pre 在面板更新前，post 在面板补到当天之后 */
+/**
+ * 旁路数据（交易日历、题材成分、龙虎榜、分钟线、股本）回补的一趟：pre 是 17:30 面板更新开头那一趟，post 在面板补到当天之后，
+ * night 是 21:00 夜间补齐，heavy 是夜里 02:00 的夜间重算（股本全量、整条重算）
+ */
+export type SidePhase = "pre" | "post" | "night" | "heavy";
 export interface SideRun {
-  phase: "pre" | "post"; day: string; started_at: string; finished_at: string | null;
+  phase: SidePhase; day: string; started_at: string; finished_at: string | null;
   /** null = 还在跑 */
   ok: boolean | null;
+  /** true = 在排队，等复盘补数这些大活做完再开始 */
+  queued?: boolean;
   problems: string[]; notes: string[]; rederived_since: string | null;
 }
-export interface SideView { running: boolean; pre: SideRun | null; post: SideRun | null }
+/** 老服务端没有 night、heavy */
+export interface SideView { running: boolean; pre: SideRun | null; post: SideRun | null; night?: SideRun | null; heavy?: SideRun | null }
 /** 各组数据本机从哪天起有（`indicators` 动作的 side） */
 export type IndicatorSide = Partial<Record<IndicatorGroup, { start: string | null; source?: string; note?: string; days?: number; exact_from?: string | null }>>;
 
@@ -755,7 +762,7 @@ export interface TacticsView {
   indicators_side?: IndicatorSide | null;
   /** 盘中买点组的模板，第一条是「竞价弱转强」；老服务端没有 */
   buy_group_templates?: BuyGroupTemplate[];
-  /** 最近两趟旁路数据回补；老服务端没有 */
+  /** 最近各趟旁路数据回补；老服务端没有 */
   side?: SideView;
   /** 开仓判定的默认配置（Python 给的原样），模式编辑器拿它当起点；没读到是 null */
   open_gate_default?: OpenGateConfig | null;

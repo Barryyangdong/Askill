@@ -20,7 +20,26 @@ test("金融定时任务在 API 入口注册,形状合法", () => {
   assert.equal(currentSchedule(), FINANCE_SCHEDULE);
   validateSchedule(FINANCE_SCHEDULE);
   assert.equal(FINANCE_SCHEDULE.timeZone, "Asia/Shanghai");
-  assert.deepEqual(FINANCE_SCHEDULE.jobs.map((j) => [j.id, j.at]), [["shortline_premarket", "09:05"], ["close_digest", "15:40"], ["tactics_side_backfill", "16:05"], ["watch_changes", "16:15"], ["verdict_due", "16:30"], ["shortline_close_fetch", "17:05"], ["tactics_panel_update", "17:30"], ["tactics_mode_books", "17:45"]]);
+  assert.deepEqual(FINANCE_SCHEDULE.jobs.map((j) => [j.id, j.at]), [["shortline_premarket", "09:05"], ["close_digest", "15:40"], ["watch_changes", "16:15"], ["verdict_due", "16:30"], ["shortline_close_fetch", "17:05"], ["tactics_panel_update", "17:30"], ["tactics_mode_books", "17:45"], ["tactics_night_fill", "21:00"], ["tactics_nightly_heavy", "02:00"]]);
+});
+
+test("收盘后的时间表:16:05 的旁路数据回补撤掉;21:00 夜间补齐跟着交易日走;02:00 夜间重算不看交易日、每天都看一眼", () => {
+  const job = (id: string) => FINANCE_SCHEDULE.jobs.find((j) => j.id === id);
+  assert.equal(job("tactics_side_backfill"), undefined);
+  const night = job("tactics_night_fill")!, heavy = job("tactics_nightly_heavy")!;
+  assert.deepEqual([night.at, night.everyDay === true, night.defaultEnabled], ["21:00", false, true]);
+  assert.deepEqual([heavy.at, heavy.everyDay, heavy.defaultEnabled], ["02:00", true, true]);
+  // 只有夜间重算不看门:其余照旧只在交易日跑
+  assert.deepEqual(FINANCE_SCHEDULE.jobs.filter((j) => j.everyDay).map((j) => j.id), ["tactics_nightly_heavy"]);
+  // 收盘后 15:00–18:30 的高峰里不再有回补这类重活:战法只剩面板更新(增量)和模式账本
+  assert.deepEqual(FINANCE_SCHEDULE.jobs.filter((j) => j.at >= "15:00" && j.at < "18:30").map((j) => j.id),
+    ["close_digest", "watch_changes", "verdict_due", "shortline_close_fetch", "tactics_panel_update", "tactics_mode_books"]);
+  // 说明文字按新做法写:面板更新开头落题材成分、整条重算留给夜里;夜间两项写明做什么、和大活排队
+  assert.match(job("tactics_panel_update")!.description, /题材成分快照.*只算增量.*02:00/);
+  assert.match(night.description, /龙虎榜.*分钟线.*面板.*列式文件.*排队/);
+  assert.match(heavy.description, /不看是不是交易日.*股本每 7 天一轮全量.*整条重算.*列式文件.*清掉.*排队.*09:00 到 20:30/);
+  for (const j of FINANCE_SCHEDULE.jobs) assert.doesNotMatch(j.description, /16:05|旁路数据回补之后/, j.id);
+  assert.match(FINANCE_SCHEDULE.gateNote, /02:00/);
 });
 
 test("门判定:交易日开、休市关、日期对不上或取不到都算取不到(不当成开市)", () => {
