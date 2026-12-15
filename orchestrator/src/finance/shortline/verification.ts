@@ -75,6 +75,7 @@ export interface Item {
   updated_at: string;
   /** 从旧版导入、导入后没改过的条件:旧版里当初写下的时间(判「事后」用它,不用导入时刻) */
   written_at?: string;
+  review_id?: string;
 }
 
 export interface Baseline {
@@ -98,6 +99,7 @@ export interface ItemResult {
   /** 单条超额:成立记 1、不成立记 0,减去基准发生率 */
   edge: number | null;
   written_at: string;
+  review_id?: string;
 }
 
 export interface Summary {
@@ -116,6 +118,7 @@ export interface PlanItem {
   base_value: number | null;
   baseline: number | null; baseline_samples: number | null; baseline_reason: string | null; baseline_note: string;
   written_at: string;
+  review_id?: string;
 }
 
 export interface TrackDay { set_date: string; date: string; total: number; decided: number; hit: number; excluded: number }
@@ -191,7 +194,7 @@ export function verifyItems(items: Item[], prev: MetricValues, cur: MetricValues
     const verified = actual === null ? null : actual === it.direction;
     const b = withBaseline(baseline(m.key), it.direction, m);
     out.push({
-      id: it.id, ...metricView(m),
+      id: it.id, ...metricView(m), ...(it.review_id ? {review_id:it.review_id} : {}),
       direction: it.direction, direction_label: DIRECTION_LABELS[it.direction], reason: it.reason,
       prev_value: p, cur_value: c, actual, actual_label: actual ? DIRECTION_LABELS[actual] : null,
       verified, late: isLate(it, nextDay), ...b,
@@ -263,7 +266,7 @@ export function itemsByDate(records: LedgerRecord[]): { byDate: Map<string, Item
     const date = typeof r.date === "string" ? r.date : "";
     const metric = typeof r.metric === "string" ? r.metric : "";
     if (!validDate(date) || !BY_KEY.has(metric) || !isDirection(r.direction) || (r.reason !== undefined && typeof r.reason !== "string")) { skipped++; continue; }
-    const it: Item = { id: r.id, date, metric, direction: r.direction, reason: (r.reason as string | undefined) ?? "", created_at: r.created_at, updated_at: r.updated_at, ...originalTime(r) };
+    const it: Item = { id: r.id, date, metric, direction: r.direction, reason: (r.reason as string | undefined) ?? "", created_at: r.created_at, updated_at: r.updated_at, ...originalTime(r), ...(typeof r.review_id === "string" ? {review_id:r.review_id} : {}) };
     const k = `${date}|${metric}`;
     const prev = latest.get(k);
     if (prev) skipped++;
@@ -332,7 +335,7 @@ export async function shortlineVerify(ctx: ServiceContext, query: Record<string,
     const items = byDate.get(set.date) ?? [];
     const results = verifyItems(items, values[i]!, values[i + 1]!, next.date, baselineAt(i));
     const provisional = next.settled !== true;
-    if (next.date === date) check = { available: true, set_date: set.date, date, provisional, results, summary: summarize(results) };
+    if (next.date === date) check = { available: true, set_date: set.date, date, provisional, results, summary: summarize(results.filter(r => !r.late && !provisional)) };
     if (!results.length) continue;
     const keep = results.filter((r) => !r.late && !provisional);
     excludedLate += results.filter((r) => r.late).length;
@@ -351,7 +354,7 @@ export async function shortlineVerify(ctx: ServiceContext, query: Record<string,
   const plan = (byDate.get(date) ?? []).flatMap((it): PlanItem[] => {
     const m = BY_KEY.get(it.metric);
     if (!m) return [];
-    return [{ id: it.id, ...metricView(m), direction: it.direction, direction_label: DIRECTION_LABELS[it.direction], reason: it.reason,
+    return [{ id: it.id, ...metricView(m), ...(it.review_id ? {review_id:it.review_id} : {}), direction: it.direction, direction_label: DIRECTION_LABELS[it.direction], reason: it.reason,
       base_value: values[last]![m.key] ?? null, ...withBaseline(planBaseline(m.key), it.direction, m), written_at: it.written_at || it.updated_at }];
   });
 
@@ -397,7 +400,8 @@ async function nextSession(ctx: ServiceContext, date: string, today: string, sig
  */
 export async function shortlineVerifyAct(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, now = new Date()): Promise<{ date: string; items: Item[] }> {
   const append = body.action === "append";
-  if (!append && body.action !== "save") throw new ServiceError("bad_request", "只支持 action=save（保存整晚）或 append（追加一项）");
+  const adopt = body.action === "adopt";
+  if (!append && !adopt && body.action !== "save") throw new ServiceError("bad_request", "只支持 action=save（保存整晚）或 append（追加一项）");
   const date = typeof body.date === "string" ? body.date : "";
   if (!validDate(date)) throw new ServiceError("bad_request", "date 要写成 YYYY-MM-DD");
   const today = localClock(now, SCHEDULE_TZ).day;
@@ -405,6 +409,10 @@ export async function shortlineVerifyAct(ctx: ServiceContext, body: Record<strin
   if (!Array.isArray(body.items)) throw new ServiceError("bad_request", "items 要是数组");
   if (append && body.items.length !== 1) throw new ServiceError("bad_request", "每次加入一个研判条件");
   if (body.items.length > MAX_ITEMS) throw new ServiceError("bad_request", `最多 ${MAX_ITEMS} 条(一个读数一条),太多了反而没重点`);
+  // 批量采用只追加新读数。来源须是同一天已存下的 AI 复盘版本，条件逐条和那一版核对，不能凭空写来源。
+  const source = adopt && typeof body.review_id === "string" ?
+    ((await ledgerList(ctx,"shortline_review")).shortline_review ?? []).find(r=>r.id===body.review_id && r.date===date) : null;
+  if (adopt && (!source || !Array.isArray(source.conditions))) throw new ServiceError("bad_request","未找到该日的日报版本，请重新打开日报");
   const seen = new Set<string>();
   const want = body.items.map((raw, i) => {
     const x = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : null) as Record<string, unknown> | null;
@@ -417,7 +425,9 @@ export async function shortlineVerifyAct(ctx: ServiceContext, body: Record<strin
     if (x.reason !== undefined && typeof x.reason !== "string") throw new ServiceError("bad_request", `第 ${i + 1} 条:理由要是文字`);
     const reason = ((x.reason as string | undefined) ?? "").trim();
     if (reason.length > REASON_MAX) throw new ServiceError("bad_request", `第 ${i + 1} 条:理由最多 ${REASON_MAX} 字`);
-    return { date, metric, direction: x.direction, reason };
+    if (adopt && !(source!.conditions as {metric:string;direction:string}[]).some(c=>c.metric===metric && c.direction===x.direction))
+      throw new ServiceError("bad_request","所选条件和日报版本不一致");
+    return { date, metric, direction: x.direction, reason, ...(source ? {review_id:source.id} : {}) };
   });
   for (const w of want) {
     const why = ledgerCheck(ctx, LEDGER_KIND, w);
@@ -453,6 +463,10 @@ export async function shortlineVerifyAct(ctx: ServiceContext, body: Record<strin
   await ledgerReplace(ctx, {
     kind: LEDGER_KIND, match: (r) => r.date === date,
     records: (existing) => {
+      if (adopt) {
+        if (existing.some(r=>keepMetrics.has(String(r.metric)))) throw new ServiceError("conflict","已有相同读数，请重新核对");
+        return [...existing,...want];
+      }
       const removes = existing.some((r) => !keepMetrics.has(String(r.metric)));
       if (unsure && removes && late(firstWeekdayAfter(date))) {
         throw new ServiceError("bad_request", `交易日历和日 K 暂时都没取到,确认下一场还没开盘之前不能删 ${date} 那晚的条件(删掉的不留记录);稍后再试`);

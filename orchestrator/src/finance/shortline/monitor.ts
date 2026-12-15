@@ -101,7 +101,8 @@ function runLoop(ctx:ServiceContext,release:()=>void):()=>void {
       current.running=true;
       try {
         const view=await shortlineWatchAct(ctx,{action:"poll"},controller.signal,{publish:true});
-        if(!disposed&&current.enabled&&view.trading_day===true&&["morning","afternoon"].includes(view.phase)) {
+        const closeCheck=view.phase==="closed" && clockOf(new Date()).hm < "15:05";
+        if(!disposed&&current.enabled&&view.trading_day===true&&(["morning","afternoon"].includes(view.phase)||closeCheck)) {
           await evaluateObservations(ctx,controller.signal);
         }
         const finished=new Date().toISOString();

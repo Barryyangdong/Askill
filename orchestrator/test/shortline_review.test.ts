@@ -132,7 +132,13 @@ test("自选:按代码从连板天梯、首板、龙虎榜、成交额前十里�
   const r = watchHits(["sh603232", "600825 新华传媒", "坏的"], fetched as never, DATE);
   assert.deepEqual(r.evidence.slice(0, 2).map((e) => e.id), [ladder.id, dragon.id], "用原编号,不另起");
   assert.equal(r.evidence.length, 3, "题材里出现的不算(只看个股名单)");
-  assert.equal(r.evidence[2]!.field, "watch_quiet");
+  assert.equal(r.evidence[2]!.field, "watch_unknown");
+  assert.match(r.gaps.join(""), /覆盖|未定稿/);
+  const rows = Array.from({length: 21}, (_,i) => ev(String(i), "dragon", 1, { record_key: String(600000 + i), period: DATE }));
+  const capped = selectEvidence(SOURCES.dragon!, rows, DATE);
+  const full = new Map([["dragon", { source: SOURCES.dragon!, watchRows: rows, evidence: capped.kept, gaps: capped.gaps, settled: true }]]);
+  assert.equal(watchHits(["600012"], full, DATE).evidence[0]!.id, rows[12]!.id);
+  assert.equal(watchHits(["600012"], full, "2000-01-01").evidence[0]!.field, "watch_unknown");
   assert.equal(r.evidence[2]!.record_key, "600825");
   assert.deepEqual(watchHits([], fetched as never, DATE).gaps, ["自选:还没有自选股"]);
   // 程序拼的证据:同样内容同样编号

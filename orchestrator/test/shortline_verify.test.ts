@@ -235,7 +235,7 @@ test("链路:前一晚的条件用这一天对账;基准只用写条件那晚及
     assert.deepEqual([c.theme_concentration!.prev_value, c.theme_concentration!.cur_value, c.theme_concentration!.verified, c.theme_concentration!.late, c.theme_concentration!.baseline],
       [0.2, 0.35, true, false, null], "08:59 写的不算事后;这项没有基准");
     assert.deepEqual([c.highest_board!.verified, c.highest_board!.late], [true, true], "14:00 才写:照样对账,标事后");
-    assert.equal(r.check.summary.decided, 4);
+    assert.deepEqual([r.check.summary.decided, r.check.summary.hit], [3, 2], "单日、累计都只统计事前条件");
 
     // 计划:这晚写给下一场的,带今天的读数作对照
     assert.deepEqual(r.plan.items.map((x) => [x.metric, x.direction_label, x.base_value]), [["deep_loss_count", "下降", 5], ["market_limit_down", "下降", 12]]);
@@ -453,4 +453,23 @@ test("写条件:日 K 和日历都取不到时,下一个工作日 09:15 起不�
     await act(wk, { action: "save", date: "2026-10-09", items: [] }, "2026-10-10T08:00:00Z");
     assert.equal((await ledgerList(wk, "verification")).verification!.length, 0);
   } finally { cleanup(wk); }
+});
+
+test("从同日 AI 复盘采用新条件，不能覆盖手动记录、伪造版本或调换方向",async()=>{
+  const ctx=fakeCtx();
+  const date="2026-10-09", now="2026-10-09T12:00:00Z";
+  const items=[{metric:"limit_up_count",direction:"up",reason:"延续"}];
+  const request={date,items,action:"adopt",review_id:"report-1"};
+  try{
+    ctx.setCfg({klines:K,calendar:{day:date,trading:true}});
+    ctx.writeItems([{date,metric:"highest_board",direction:"down"}]);
+    await assert.rejects(act(ctx,request,now),/未找到/);
+    fs.writeFileSync(path.join(ctx.dataRoot,"ledger","shortline_review.json"),JSON.stringify({schema_version:1,kind:"shortline_review",records:[
+      {id:"report-1",date,kind:"shortline_review",conditions:items,created_at:now,updated_at:now}
+    ]}));
+    await assert.rejects(act(ctx,{...request,items:[{...items[0],direction:"down"}]},now),/不一致/);
+    const r=await act(ctx,request,now);
+    assert.deepEqual(r.items.map(x=>x.review_id),["report-1",undefined]);
+    await assert.rejects(act(ctx,request,now),/已有相同/);
+  }finally{cleanup(ctx);}
 });

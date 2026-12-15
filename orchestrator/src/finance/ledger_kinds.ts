@@ -255,7 +255,16 @@ export const FINANCE_LEDGER_KINDS: Record<string, LedgerKindDef> = {
       /** 判定那天与判定时写的理由(「观察条件」页判定或条件自动命中时写入;改回待判时清掉) */
       judged_at: DATE,
       verdict_note: TEXT(1000),
+      debate_source: { type: "object", additionalProperties: false, required: ["session","point","what","metric","threshold","favors","ev"], properties: {
+        session: {type:"string", pattern:"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}, point: {type:"integer", minimum:0, maximum:30},
+        what: NONEMPTY(500), metric: TEXT(80), threshold: TEXT(120), favors: {enum:["pro","con","neutral"]},
+        ev: {type:"array",maxItems:40,items:NONEMPTY(200)}, previous_id: NONEMPTY(100),
+      } },
+      first_hit: { type: "object", additionalProperties: false, required: ["quote_time", "value"], properties: {
+        quote_time: { type: "string", pattern: "^[0-9]{14}$" }, value: { type: "number" }, limit: { type: "number" }, original_due: DATE,
+      } },
       rule: { type: "object", additionalProperties: false, required: ["metric", "operator", "value"], properties: {
+        mode: { enum: ["once", "close", "manual"] },
         /** limit_up / limit_down = 触及涨停价 / 跌停价;这两种 operator、value 照填,判定时不看 value(observation_rules.ts) */
         metric: { enum: ["price", "pct", "amount_yuan", "limit_up", "limit_down"] }, operator: { enum: ["gte", "lte"] }, value: { type: "number" },
       } },
@@ -325,6 +334,8 @@ export const FINANCE_LEDGER_KINDS: Record<string, LedgerKindDef> = {
       metric: { type: "string", enum: VERIFY_METRIC_KEYS },
       direction: { type: "string", enum: DIRECTIONS },
       reason: TEXT(200),
+      /** 只在用户采用已留存 AI 日报建议时由服务端验证并写入。 */
+      review_id: TEXT(120),
       /** 从旧版导入的条件:记旧数据来源,重复导入据此跳过 */
       migrated_from: TEXT(80),
       /**

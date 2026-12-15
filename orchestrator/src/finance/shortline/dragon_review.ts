@@ -9,11 +9,9 @@ const DAYS = 15;
 type Amounts = { buy: number | null; sell: number | null; net: number | null; turnover: number | null };
 type Seat = Amounts & { name: string; seat: string };
 type Group = Amounts & { seats: Seat[] };
-export type DragonRow = { symbol: string; name: string; board: string; pct: number | null; span: number | null;
+export type DragonRow = { symbol: string; name: string; board: string; pct: number | null; span: number | null; seat_complete?: boolean;
   total: Amounts; hot: Group; institution: Group };
 export type Daily = { date: string; rows: DragonRow[]; gaps: string[]; fetched_at?: string };
-type Estimate = { name: string; symbol: string; stock: string; board: string; net: number; last_date: string; days: number };
-
 function queryDate(query: Record<string, string>) {
   const date = query.date ?? "";
   if (!validDate(date) || date > localClock(new Date(), SCHEDULE_TZ).day)
@@ -50,28 +48,31 @@ export async function readDaily(ctx: ServiceContext, date: string, refresh: bool
   return { date, rows: [], gaps: [`${date} 暂未核验龙虎榜披露`] };
 }
 
-function estimatePositions(days: Daily[]): Estimate[] {
-  const positions = new Map<string, Estimate & { disclosedDays: Set<string> }>();
-  for (const day of days) {
-    for (const row of day.rows) {
-      if (row.span !== 1 || row.hot.net === null) continue;
-      for (const seat of row.hot.seats) {
-        if (seat.net === null || seat.net === 0) continue;
-        const key = `${seat.name}:${row.symbol}`;
-        const current = positions.get(key) ?? {
-          name: seat.name, symbol: row.symbol, stock: row.name, board: row.board, net: 0, last_date: day.date,
-          days: 0, disclosedDays: new Set<string>(),
-        };
-        current.net += seat.net;
-        current.last_date = day.date;
-        current.disclosedDays.add(day.date);
-        positions.set(key, current);
-      }
-    }
+/** 只累加逐日可核实的营业部披露。同标签可能覆盖多家营业部，保留逐笔明细供核对。 */
+export function disclosurePaths(days: Daily[]) {
+  const series = [...days].sort((a, b) => a.date.localeCompare(b.date)).map(day => ({
+    ...day, byStock: new Map(day.rows.map(row => [row.symbol, row])),
+  }));
+  const pairs = new Map<string, {name:string;symbol:string;stock:string;board:string}>();
+  for (const day of series) for (const row of day.rows) for (const seat of row.hot.seats) {
+    pairs.set(seat.name + ":" + row.symbol, { name: seat.name, symbol: row.symbol, stock: row.name, board: row.board });
   }
-  return [...positions.values()].filter(row => row.net > 0)
-    .sort((a, b) => b.net - a.net)
-    .map(({ disclosedDays, ...row }) => ({ ...row, days: disclosedDays.size, net: Math.round(row.net * 100) / 100 }));
+  return [...pairs.values()].map(pair => {
+    const path = series.map(day => {
+      const row = day.byStock.get(pair.symbol);
+      const seats = row?.hot.seats.filter(s => s.name === pair.name) ?? [];
+      const status = !day.rows.length ? "未采集" : !row ? "股票未上榜" :
+        row.seat_complete === false ? "席位不全" : !seats.length ? "该标签未披露" :
+        seats.some(s => !Number.isFinite(s.net)) ? "净额缺失" : "已披露";
+      const net = status === "已披露" ? Math.round(seats.reduce((sum,s) => sum+s.net!,0)*100)/100 : null;
+      return {date:day.date, span:row?.span ?? null, status, net, seats};
+    });
+    const shown = path.filter(d => d.seats.length);
+    const single = shown.filter(d => d.span === 1);
+    const net = single.length && single.every(d => d.net !== null)
+      ? Math.round(single.reduce((sum,d) => sum+d.net!,0)*100)/100 : null;
+    return {...pair, net, days:single.length, last_date:shown.at(-1)!.date, path};
+  }).sort((a,b) => Math.abs(b.net ?? 0)-Math.abs(a.net ?? 0) || b.last_date.localeCompare(a.last_date));
 }
 
 function dailyTrend({ date, rows }: Daily) {
@@ -87,7 +88,7 @@ function dailyTrend({ date, rows }: Daily) {
 export async function reviewDragon(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal) {
   const date = queryDate(query);
   const data = await readDaily(ctx, date, query.refresh === "1", signal);
-  return { ...data, source: SOURCE, estimates: estimatePositions([data]) };
+  return { ...data, source: SOURCE, estimates: disclosurePaths([data]) };
 }
 
 export async function reviewDragonTrend(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal) {
@@ -96,5 +97,5 @@ export async function reviewDragonTrend(ctx: ServiceContext, query: Record<strin
   if (!targetPresent) return { date, series: [], estimates: [], gaps: [gap ?? "所选日期未在交易日窗口中。"], source: SOURCE };
   const days = await pool(window, 3, day => readDaily(ctx, day, day === date && query.refresh === "1", signal));
   const gaps = [...(gap ? [gap] : []), ...days.flatMap(day => day.gaps)];
-  return { date, series: days.map(dailyTrend), estimates: estimatePositions(days), gaps: [...new Set(gaps)], source: SOURCE };
+  return { date, series: days.map(dailyTrend), estimates: disclosurePaths(days), gaps: [...new Set(gaps)], source: SOURCE };
 }

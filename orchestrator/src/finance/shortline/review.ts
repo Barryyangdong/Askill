@@ -118,7 +118,7 @@ export const SOURCES: Record<string, SourceDef> = {
   verify: { key: "verify", endpoint: "shortline_verify", title: "昨晚写的明日验证,用今天的读数对账", args: (d) => ({ date: d }), custom: (ctx, d, sg) => fetchVerify(ctx, d, sg) },
 };
 /** 汇总段里「自选」的来源:不取数,从前面取到的连板天梯、首板、龙虎榜、成交额前十里挑出自选股(见 watchHits) */
-const WATCH_SOURCE: SourceDef = { key: "watch", endpoint: "watch", title: "我的自选今天出现在哪(只有自选,不含持仓和成交)", args: () => ({}) };
+const WATCH_SOURCE: SourceDef = { key: "watch", endpoint: "watch", title: "当前自选在复盘日出现在哪(只有自选,不含持仓和成交)", args: () => ({}) };
 
 // ---------------------------------------------------------------- 程序拼出来的来源
 const SERIES_FIELDS = ["limit_up_count", "ladder_highest", "broken_rate", "money_effect_median_ret", "loss_deep5_count", "promotion_rate"];
@@ -181,7 +181,9 @@ async function fetchVerify(ctx: ServiceContext, date: string, signal: AbortSigna
   if (!c.available) return { evidence: [], gaps: [`昨晚的明日验证:${c.reason}`] };
   if (!c.results.length) return { evidence: [], gaps: [`昨晚的明日验证:${c.set_date} 晚上没写条件`] };
   const evidence: Evidence[] = [];
+  const late = c.results.filter(x => x.late).length;
   for (const x of c.results) {
+    if (x.late) continue;
     const verdict = x.verified === null ? "判不了(数据没取到)" : x.verified ? "成立" : "不成立";
     evidence.push(synthEvidence(date, "verify_result", x.label, `${c.set_date} 晚写「${x.direction_label}」,实际${x.actual_label ?? "取不到"},${verdict}`, "text",
       x.reason ? `当时写的理由:${x.reason}` : undefined));
@@ -189,8 +191,11 @@ async function fetchVerify(ctx: ServiceContext, date: string, signal: AbortSigna
     if (x.prev_value !== null) evidence.push(synthEvidence(date, "verify_prev", x.label, x.prev_value, unit, `${c.set_date} 的读数`, c.set_date));
     if (x.cur_value !== null) evidence.push(synthEvidence(date, "verify_cur", x.label, x.cur_value, unit, `${c.date} 的读数`, c.date));
   }
-  evidence.push(synthEvidence(date, "verify_hit", "合计", c.summary.hit, "条", `能判的 ${c.summary.decided} 条里成立的条数`));
-  return { evidence, gaps: c.provisional ? [`昨晚的明日验证:${c.date} 还没收盘,对账是暂定的`] : [] };
+  if (c.summary.decided && !c.provisional) evidence.push(synthEvidence(date, "verify_hit", "合计", c.summary.hit, "条", `能判的 ${c.summary.decided} 条里成立的条数`));
+  const gaps: string[] = [];
+  if (late) gaps.push(`明日验证:另有 ${late} 条事后记录,未计入事前判断`);
+  if (c.provisional) gaps.push(`明日验证:${c.date} 尚未定稿,仅供暂看,不计入统计`);
+  return { evidence, gaps };
 }
 
 /**
@@ -198,19 +203,30 @@ async function fetchVerify(ctx: ServiceContext, date: string, signal: AbortSigna
  * 一处都没出现的单列一行。🔴 只读自选(watch),持仓和成交不进 AI。
  */
 export function watchHits(symbols: string[], fetched: Map<string, Fetched>, date: string): Fetched {
-  const codes = [...new Set(symbols.map((x) => /(\d{6})/.exec(x)?.[1]).filter((x): x is string => !!x))].slice(0, WATCH_MAX);
+  const all = [...new Set(symbols.map((x) => /(\d{6})/.exec(x)?.[1]).filter((x): x is string => !!x))];
+  const codes = all.slice(0, WATCH_MAX);
   if (!codes.length) return { source: WATCH_SOURCE, evidence: [], gaps: ["自选:还没有自选股"], settled: null };
   const want = new Set(codes);
   const seen = new Set<string>();
   const evidence: Evidence[] = [];
+  const gaps: string[] = [];
+  if (all.length > codes.length) gaps.push(`当前自选共 ${all.length} 只，仅核对前 ${codes.length} 只`);
+  const missing: string[] = [];
   for (const k of ["board_ladder", "firstboard", "dragon", "turnover"]) {
-    for (const e of fetched.get(k)?.evidence ?? []) {
+    const f = fetched.get(k);
+    const rows = f?.watchRows ?? f?.evidence ?? [];
+    if (!rows.length || f?.settled === false || f?.gaps.some(g => !(f.watchRows && g.includes("资料包只放了")))) missing.push(SOURCES[k]!.title.split("(")[0]!);
+    for (const e of rows) {
+      const end = periodEnd(e);
+      if (DATE_RE.test(end) && end !== date) continue;
       const code = /(\d{6})/.exec(String(e.record_key ?? ""))?.[1];
       if (code && want.has(code)) { evidence.push(e); seen.add(code); }
     }
   }
-  for (const c of codes) if (!seen.has(c)) evidence.push(synthEvidence(date, "watch_quiet", c, "今天没出现在连板天梯、首板、龙虎榜和成交额前十里", "text"));
-  return { source: WATCH_SOURCE, evidence, gaps: [], settled: null };
+  if (missing.length) gaps.push(`自选:${missing.join("、")}缺失、不全或未定稿，不能断言未上榜`);
+  for (const c of codes) if (!seen.has(c)) evidence.push(synthEvidence(date, missing.length ? "watch_unknown" : "watch_quiet", c,
+    missing.length ? "已取名单中未匹配，覆盖不足，待核实" : "当日未出现在连板天梯、首板、龙虎榜和成交额前十里", "text"));
+  return { source: WATCH_SOURCE, evidence, gaps, settled: null };
 }
 
 // ---------------------------------------------------------------- 各段写什么
@@ -254,7 +270,7 @@ const ANY_LABEL = new Map<string, string>([...LEGACY_REVIEW_SECTIONS.map((s) => 
 
 // ---------------------------------------------------------------- 资料包
 export interface Evidence { id: string; field: string; value: unknown; unit?: string; period?: string; record_key?: string; note?: string }
-export interface Fetched { source: SourceDef; evidence: Evidence[]; gaps: string[]; settled: boolean | null }
+export interface Fetched { watchRows?: Evidence[]; source: SourceDef; evidence: Evidence[]; gaps: string[]; settled: boolean | null }
 export interface Dossier {
   text: string; count: number; values: number[];
   /** 同一批出处带上单位量级:核对正文用它(严格比,不再七种倍率乱试) */
@@ -387,7 +403,10 @@ async function fetchOne(ctx: ServiceContext, src: SourceDef, date: string, today
       && (!src.keep || src.keep.includes((e as Evidence).field)));
     const { kept, gaps } = selectEvidence(src, raw, date);
     if (env?.status === "partial") gaps.unshift(`${src.title}:不完整${typeof env.extra?.degraded === "string" && env.extra.degraded ? `(${safeNote(env.extra.degraded)})` : ""}`);
-    return { source: src, evidence: kept, gaps, settled };
+    // 短名单仅用于通用段落。个人匹配保留同一交易日的完整公开名单，绝不往公共缓存写用户代码。
+    const watchRows = ["board_ladder", "firstboard", "dragon", "turnover"].includes(src.key)
+      ? raw.filter(e => !DATE_RE.test(periodEnd(e)) || periodEnd(e) === date) : undefined;
+    return { source: src, evidence: kept, gaps, settled, ...(watchRows ? { watchRows } : {}) };
   } catch (e) {
     if (signal.aborted) throw e;
     return { source: src, evidence: [], gaps: [`${src.title}:没取到(${safeNote(e instanceof Error ? e.message : String(e)).slice(0, 120)})`], settled: null };

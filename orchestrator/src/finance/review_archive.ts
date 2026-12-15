@@ -48,10 +48,17 @@ function keyQuery(query: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(query).filter(([k]) => k !== "refresh").sort(([a], [b]) => a.localeCompare(b)));
 }
 
+/**
+ * 某一块单独改了口径时加一(只作废这一块的旧文件,不连带全部重算)。
+ * review_dragon / review_dragon_trend 1 = 龙虎榜复盘改成保留净卖、抵消、多日榜和缺报的逐日披露路径,旧文件没有这些字段。
+ */
+export const ID_VERSIONS: Readonly<Record<string, number>> = { review_dragon: 1, review_dragon_trend: 1 };
+
 export function archiveFile(root: string, id: string, query: Record<string, string>): string | null {
   const day = query.date;
   if (!day || !DAY_RE.test(day) || !/^[a-z][a-z0-9_-]{0,39}$/.test(id)) return null;
-  const sig = crypto.createHash("sha1").update(`${ARCHIVE_VERSION}\u0000${id}\u0000${JSON.stringify(keyQuery(query))}`).digest("hex").slice(0, 16);
+  const v = ID_VERSIONS[id] ? `\u0000v${ID_VERSIONS[id]}` : "";
+  const sig = crypto.createHash("sha1").update(`${ARCHIVE_VERSION}\u0000${id}\u0000${JSON.stringify(keyQuery(query))}${v}`).digest("hex").slice(0, 16);
   return path.join(root, "review-archive", day, `${id}-${sig}.json`);
 }
 

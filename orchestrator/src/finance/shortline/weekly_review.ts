@@ -73,7 +73,7 @@ export interface DayCheck { set_date: string; date: string; provisional: boolean
 export function verifyEvidence(c: DayCheck): Evidence[] {
   const out: Evidence[] = [];
   for (const r of c.results) {
-    const key = `${c.set_date} 晚写·${r.label}`;
+    const key = `${c.set_date} ${r.late ? "事后补记" : "晚写"}·${r.label}`;
     const id = (field: string) => evId(c.set_date, c.date, r.metric, field);
     out.push({ id: id("direction"), field: "判断方向", value: r.direction_label, unit: "text", period: c.set_date, record_key: key, ...(r.reason ? { note: `理由:${safeNote(r.reason)}` } : {}) });
     if (r.prev_value !== null) out.push({ id: id("prev"), field: "前一晚读数", value: r.prev_value, unit: unitOf(r), period: c.set_date, record_key: key });
@@ -255,7 +255,7 @@ async function prepareWeekly(ctx: ServiceContext, body: Record<string, unknown>,
   const synth = (title: string, evidence: Evidence[]): Fetched => ({ source: { key: title, endpoint: "", title, args: () => ({}) }, evidence, gaps: [], settled: null });
   const verifyParts = checks.length
     ? [synth(`本周合计(${ws} 到 ${last})`, tallyEvidence(ws, last, weekTally(checks))),
-      ...checks.map((c) => synth(`${c.set_date} 晚写的条件,${c.date} 对账${c.provisional ? "(暂定)" : ""}`, verifyEvidence(c)))]
+      ...checks.map((c) => synth(`${c.set_date} 的条件,${c.date} 对账${c.provisional ? "(暂定)" : ""}`, verifyEvidence(c)))]
     : [];
   const parts: Record<Exclude<WeeklySectionId, "summary">, Fetched[]> = {
     trend: [...lastWeek, ...days].map(trendOf),

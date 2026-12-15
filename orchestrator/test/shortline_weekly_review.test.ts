@@ -60,7 +60,7 @@ test("对账写成证据:读数照搬、比例标小数、取不到的不写;合
     item({ metric: "market_amount_total", label: "两市成交额", unit: "元", prev_value: null, actual_label: null, verified: null }),
   ] };
   const ev = verifyEvidence(c);
-  const of = (label: string) => ev.filter((e) => e.record_key === `2026-10-08 晚写·${label}`);
+  const of = (label: string) => ev.filter((e) => e.record_key === `2026-10-08 ${label==="最高连板高度"?"事后补记":"晚写"}·${label}`);
   assert.deepEqual(of("涨停家数").map((e) => [e.field, e.value, e.unit, e.period]), [
     ["判断方向", "上升", "text", "2026-10-08"], ["前一晚读数", 50, "家", "2026-10-08"], ["当天读数", 80, "家", "2026-10-09"],
     ["实际方向", "上升", "text", "2026-10-09"], ["对账结果", "成立", "text", "2026-10-09"]]);
@@ -238,11 +238,11 @@ test("链路:本周两天 + 上周三天;各段只看自己的证据;题材只�
     const vf = msg("verify");
     assert.ok(vf.includes(`本周条件条数 = 4条 (2026-10-05..2026-10-09) [${TALLY("本周条件条数")}]`));
     assert.ok(vf.includes("不计入战绩的条数 = 1条") && vf.includes("计入战绩且能判的条数 = 3条") && vf.includes("其中成立的条数 = 2条"));
-    assert.ok(vf.includes("### 2026-09-30 晚写的条件,2026-10-08 对账") && vf.includes("### 2026-10-08 晚写的条件,2026-10-09 对账"));
+    assert.ok(vf.includes("### 2026-09-30 的条件,2026-10-08 对账") && vf.includes("### 2026-10-08 的条件,2026-10-09 对账"));
     assert.match(vf, /2026-09-30 晚写·涨停家数 对账结果 = 成立/);
     assert.match(vf, /2026-10-08 晚写·炸板率 当天读数 = 0\.4\(小数\) \(2026-10-09\)/);
     assert.match(vf, /2026-10-08 晚写·炸板率 对账结果 = 不成立/);
-    assert.match(vf, /2026-10-08 晚写·最高连板高度 对账结果 = 成立 \(2026-10-09\) \[ev-[0-9a-f]{12}\] — 下一场开盘竞价后才写或改,不计入战绩/);
+    assert.match(vf, /2026-10-08 事后补记·最高连板高度 对账结果 = 成立 \(2026-10-09\) \[ev-[0-9a-f]{12}\] — 下一场开盘竞价后才写或改,不计入战绩/);
     assert.ok(!vf.includes("跌超5%家数"), "上周的对账不进");
     assert.ok(!vf.includes(LU("2026-10-09")), "验证段看不到情绪证据");
 
