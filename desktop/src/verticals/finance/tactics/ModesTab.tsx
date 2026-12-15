@@ -8,6 +8,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Link, useSearchParams } from "react-router-dom";
 
 import { storageGet, storageSet } from "@/lib/storage";
+import { queryClient } from "@/lib/query/client";
+import { modeBookQuery } from "@/lib/query/shared";
 import {
   DEFAULT_MODE_RUN_SETTINGS, tacticsApi,
   type ModeBookDay, type ModeRunRecord, type ModeRunSettings, type ModeRunSummary, type ModeSpec, type ModeView, type TacticError, type TacticsView,
@@ -103,7 +105,7 @@ export function ModesTab() {
   useEffect(() => {
     if (!bookKey || !mode) return;
     const ctl = new AbortController();
-    tacticsApi.modeBookGet(mode.id, undefined, ctl.signal)
+    queryClient.fetchQuery({ ...modeBookQuery(mode.id), staleTime: 0 })
       .then((d) => { if (!ctl.signal.aborted) setLatestDay({ key: bookKey, day: d }); })
       .catch((e) => { if (!ctl.signal.aborted) setLatestDay({ key: bookKey, day: null, error: e instanceof Error ? e.message : "没读到" }); });
     return () => ctl.abort();

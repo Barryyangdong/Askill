@@ -7,18 +7,14 @@ import { useMemo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
-import { queryKeys } from "@/lib/query/keys";
+import { calendarQuery, ledgerQuery, mentorBoardQuery, modeBookQuery, myReportsQuery, newsDeskQuery, tacticsViewQuery } from "@/lib/query/shared";
 import { useAiRuntime } from "@/hooks/useAiRuntime";
 import { aiConnectionLabel } from "@/lib/aiConnection";
 import { useLiveQuotes } from "@/hooks/useLiveQuotes";
 import { useRecents } from "@/lib/recents";
 import { openStock } from "@/lib/stockDrawer";
-import { hydrateWatch, loadWatch } from "@/lib/watchlist";
-import { fmtPct, tacticsApi } from "@/lib/tactics";
-import { tacticsViewQuery } from "../../tactics/tacticsViewQuery";
-import { hallApi } from "@/lib/mentorHall";
-import { api } from "@/lib/api";
-import { backend } from "@/lib/backend";
+import { loadWatch } from "@/lib/watchlist";
+import { fmtPct } from "@/lib/tactics";
 import { groupOf } from "@/lib/calendar";
 import { glanceStage, GLANCE_STAGE_TEXT, nextWeekday } from "@/lib/glance";
 import { useShell } from "@/lib/shell";
@@ -28,8 +24,6 @@ import sectorsData from "@/data/sectors.json";
 import { useWatchPoll } from "../../shortline/useWatchPoll";
 import { useTradingDay } from "@/lib/tradingDay";
 import { useReviewDay } from "../../shortline/useReviewDay";
-
-const MIN5 = 5 * 60_000;
 
 // ---------------------------------------------------------------- 小零件
 
@@ -96,7 +90,7 @@ function TodayDock({ onPick }: { onPick: () => void }) {
 }
 
 function TodayNews({ onPick }: { onPick: () => void }) {
-  const desk = useQuery({ queryKey: queryKeys.market.panel("news-desk", "latest"), queryFn: ({ signal }) => backend.newsDesk({}, signal), staleTime: 60_000 });
+  const desk = useQuery(newsDeskQuery());
   const items = (desk.data?.items ?? []).slice(0, 5);
   return <Block title={desk.data?.day ? `快讯 · ${desk.data.day.slice(5)}` : "快讯"} more={<Link to="/intel" onClick={onPick}>市场资讯</Link>}>
     {desk.isError ? <Empty>没取到：{errText(desk.error)}</Empty>
@@ -169,7 +163,7 @@ function ReviewDock({ onPick }: { onPick: () => void }) {
 // ---------------------------------------------------------------- 模式
 
 function useTactics() {
-  return useQuery(tacticsViewQuery);
+  return useQuery(tacticsViewQuery());
 }
 
 function ModeStatus() {
@@ -185,11 +179,7 @@ function ModeDock({ onPick }: { onPick: () => void }) {
   const q = useTactics();
   const modes = q.data?.modes ?? [];
   const booked = modes.find(m => m.book?.enabled) ?? null;
-  const plan = useQuery({
-    queryKey: queryKeys.app.any("mode-book", booked?.id ?? ""),
-    queryFn: ({ signal }) => tacticsApi.modeBookGet(booked!.id, undefined, signal),
-    enabled: !!booked, staleTime: MIN5,
-  });
+  const plan = useQuery({ ...modeBookQuery(booked?.id ?? ""), enabled: !!booked });
   const p = plan.data?.sim?.plan ?? null;
   return <>
     <Block title="我的模式" more={<Link to="/modes" onClick={onPick}>全部</Link>}>
@@ -259,7 +249,7 @@ function StockDock({ onPick }: { onPick: () => void }) {
 
 function ResearchDock({ onPick }: { onPick: () => void }) {
   const hideNames = usePrivacyMode().on;
-  const reports = useQuery({ queryKey: queryKeys.kb.any("my-reports"), queryFn: () => api.myReports(), staleTime: MIN5 });
+  const reports = useQuery(myReportsQuery());
   const sectors = (sectorsData.sectors as { key: string; label: string; tagline?: string; hot?: boolean }[]);
   const shown = [...sectors.filter(s => s.hot), ...sectors.filter(s => !s.hot)].slice(0, 6);
   const recent = [...(reports.data ?? [])].sort((a, b) => b.ts - a.ts).slice(0, 3);
@@ -286,7 +276,7 @@ function ResearchDock({ onPick }: { onPick: () => void }) {
 const ATTITUDE_TONE: Record<string, string> = { 可出手: "text-up", 等信号: "text-warn", 不做: "text-down", 未看盘: "text-3" };
 
 function PeopleDock({ onPick }: { onPick: () => void }) {
-  const board = useQuery({ queryKey: queryKeys.kb.any("mentor-board", "latest"), queryFn: ({ signal }) => hallApi.board("", signal), staleTime: MIN5 });
+  const board = useQuery(mentorBoardQuery());
   const seats = [...(board.data?.mentors ?? [])].sort((a,b) => Number(b.core != null) - Number(a.core != null));
   return <Block title={board.data?.date ? `AI 模拟 · ${board.data.date.slice(5)}` : "AI 模拟手记"} more={<Link to="/distillation" onClick={onPick}>游资</Link>}>
     {board.isError ? <Empty>没取到：{errText(board.error)}</Empty>
@@ -303,8 +293,8 @@ function PeopleDock({ onPick }: { onPick: () => void }) {
 
 function MineDock({ onPick }: { onPick: () => void }) {
   const hide = usePrivacyMode().on;
-  // 台账取一次：自选（顺手刷新自选缓存）和观察条件都从这里来
-  const ledger = useQuery({ queryKey: queryKeys.own.any("sidebar-ledger"), queryFn: async () => { const l = backend.ledger(); await hydrateWatch(l); return l; }, staleTime: MIN5 });
+  // 台账和工作台启动时读的是同一份（LedgerBoundary）：自选（顺手刷新自选缓存）和观察条件都从这里来，不另取
+  const ledger = useQuery(ledgerQuery());
   const watchCodes = useMemo(() => ledger.data ? loadWatch() : undefined, [ledger.data]);
   const watch = { ...ledger, data: watchCodes };
   const today = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
@@ -312,7 +302,7 @@ function MineDock({ onPick }: { onPick: () => void }) {
     .sort((a, b) => String(a.due ?? "9999").localeCompare(String(b.due ?? "9999")));
   const codes = useMemo(() => (watch.data ?? []).slice(0, 8), [watch.data]);
   const live = useLiveQuotes(codes, codes.length > 0);
-  const cal = useQuery({ queryKey: queryKeys.own.any("calendar", 10), queryFn: () => backend.calendar({ days: 10 }), staleTime: MIN5 });
+  const cal = useQuery(calendarQuery(10));
   // 只列自选带出来的公司事件；只因持仓才出现的不放进侧栏
   const watched = new Set((cal.data?.symbols ?? []).filter(s => s.origin.includes("自选")).map(s => s.symbol));
   // 自选的公司事件在前，再补能对上题材的催化（宏观里认出题材的会议、政策），合起来最多 4 条

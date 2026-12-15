@@ -45,6 +45,8 @@ import { readWorkspaceContext, rememberWorkspace, workspaceHref } from "@/lib/wo
 import { WorkspaceScroll } from "@/lib/workspaceScroll";
 import { WorkspaceContextScope } from "@/components/WorkspaceLink";
 import { reviewNavigation } from "@/lib/reviewNavigation";
+import { coolPage, prefetchNeighbors, prefetchPage, warmPage } from "@/lib/pagePrefetch";
+import "@/lib/pagePrefetchTable";
 
 const ICONS: Record<NavIcon, LucideIcon> = {
   Home, Swords, Activity, Flame, Zap, Gavel, Radar, Thermometer, LayoutGrid, CandlestickChart, FlaskConical, ListFilter, Star, Wallet, CalendarDays, Bell, Library, FileText, NotebookPen, Settings, BookOpenCheck,
@@ -83,6 +85,14 @@ export function Layout() {
     return { to: workspaceHref(to, context) };
   };
   const navigation = useNavigation();
+  const client = useQueryClient();
+  /** 导航入口：鼠标停 120ms 先取那一页的代码和公开读数；手指按下就取（手机没有悬停） */
+  const prefetchProps = (to: string) => ({
+    onMouseEnter: () => warmPage(client, to), onMouseLeave: coolPage, onFocus: () => warmPage(client, to), onBlur: coolPage,
+    onTouchStart: () => { prefetchPage(client, to); },
+  });
+  // 进了一页：空闲时顺手预取它的邻居（进复盘取题材、历史与统计）
+  useEffect(() => { prefetchNeighbors(client, pathname); }, [client, pathname]);
   const aiRuntime = useAiRuntime();
   useTheme(); // 确保主题 hook 在此挂载，把 data-theme / class 写到 <html>
   const privacy = usePrivacyMode();
@@ -185,7 +195,6 @@ export function Layout() {
   const dockSide = useAiDockState((x) => x.open) && !mobile && typeof window !== "undefined" && window.innerWidth >= 1280;
 
 
-  const queryClient = useQueryClient();
   /** 选中一个目的页：收起浮出的面板；手机上关抽屉并把焦点交给正文 */
   const picked = () => {
     setPeek(null);
@@ -197,8 +206,10 @@ export function Layout() {
     const on = current === s;
     return <Link key={s.label} {...sidebarDestination(navSectionHome(s))} aria-label={s.label} title={s.label}
       aria-current={on ? "true" : undefined} data-on={on || undefined}
-      onMouseEnter={() => { if (compact) setPeek(s); }} onFocus={() => { if (compact) setPeek(s); }}
-      onPointerEnter={() => { if (navSectionHome(s).startsWith("/modes")) prefetchTacticsView(queryClient); }}
+      onMouseEnter={() => { if (compact) setPeek(s); warmPage(client, navSectionHome(s)); }} onMouseLeave={coolPage}
+      onFocus={() => { if (compact) setPeek(s); warmPage(client, navSectionHome(s)); }} onBlur={coolPage}
+      onTouchStart={() => { prefetchPage(client, navSectionHome(s)); }}
+      onPointerEnter={() => { if (navSectionHome(s).startsWith("/modes")) prefetchTacticsView(client); }}
       onClick={e => {
         if (e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
         if (navSectionHome(s) === "/distillation" && pathname === "/distillation") mainRef.current?.scrollTo({ top: 0 });
@@ -210,7 +221,7 @@ export function Layout() {
   };
 
   const pageLinks = (s: NavSection) => s.pages.map(({ to, label }) => (
-    <Link key={to} {...sidebarDestination(to)} aria-label={label} aria-current={here?.page.to === to ? "page" : undefined}
+    <Link key={to} {...sidebarDestination(to)} {...prefetchProps(to)} aria-label={label} aria-current={here?.page.to === to ? "page" : undefined}
       onClick={picked} className="workspace-nav-link sb-pg">
       <NavGlyph name={PAGE_GLYPH[to] ?? SECTION_GLYPH[s.label] ?? "board"} size={16} /><span className="truncate">{label}</span>
     </Link>
@@ -340,7 +351,7 @@ export function Layout() {
             {MOBILE_TABS.map((t) => {
               const Icon = ICONS[t.icon];
               const active = here?.section.label === t.section;
-              return <Link key={t.to} {...sidebarDestination(t.to)} aria-current={active ? "page" : undefined}
+              return <Link key={t.to} {...sidebarDestination(t.to)} {...prefetchProps(t.to)} aria-current={active ? "page" : undefined}
                 className={cn("relative flex h-14 flex-col items-center justify-center gap-0.5 text-micro", active ? "text-1" : "text-3")}>
                 {active && <span aria-hidden="true" className="absolute inset-x-6 top-0 h-0.5 bg-accent" />}
                 <Icon className="h-5 w-5" strokeWidth={1.75} />{t.label}
