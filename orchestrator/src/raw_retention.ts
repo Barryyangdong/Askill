@@ -54,7 +54,8 @@ export interface RawPruneReport {
   errors: number;
 }
 
-const RAW_REF_RE = /raw\/[A-Za-z0-9_.-]+/g;
+// 文件名里可能有 +(计算型端点的来源写成「eastmoney+calc」,落盘名就带 +):漏了它,快照引用的原文只认到 + 之前、保护不住,7 天后被删
+const RAW_REF_RE = /raw\/[A-Za-z0-9_.+-]+/g;
 
 /**
  * 快照文件 → 它引用的原始文件。按文件修改时间缓存:环形清理几分钟跑一次,

@@ -47,6 +47,17 @@ test("超过保留天数的删除;仍被快照引用的原始文件保留", asyn
   assert.ok(fs.existsSync(raw));
 });
 
+test("文件名带 + 的原文(计算型端点「eastmoney+calc」落的盘)被快照引用时同样保留", async () => {
+  const { root, now, put } = setup();
+  const referenced = put("extracted_tdx+calc__daily_readings_1.json", 30);
+  const other = put("tdx+calc__daily_readings_2.json", 30);
+  fs.writeFileSync(path.join(root, "snapshots", "ep-1.json"), JSON.stringify({ schema: 1, payload: { out_dir: "mcp/default",
+    envelope: { evidence: [{ raw_ref: "raw/extracted_tdx+calc__daily_readings_1.json" }] } } }));
+  await pruneRawResponses(root, { enabled: true, maxAgeDays: 7, maxTotalBytes: 0 }, now);
+  assert.equal(fs.existsSync(referenced), true);
+  assert.equal(fs.existsSync(other), false);
+});
+
 test("总量超过上限时从最旧的未引用文件开始删,直到降到上限以内", async () => {
   const { root, put, now } = setup();
   const f1 = put("1.json", 3, 100);
