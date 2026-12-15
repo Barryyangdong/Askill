@@ -12,7 +12,8 @@ import path from "node:path";
 import { fetchEndpoint, ServiceError, type ServiceContext } from "../../service.ts";
 import { readRawDoc } from "../candidates.ts";
 import { parsePool, parseReasons, type ZtStock } from "../review_tiers.ts";
-import { latestUniverse } from "../shortline/theme_universe.ts";
+import { dayFetch, noteValue, registerDayValue, stampOf } from "../shortline/day_inputs.ts";
+import { latestUniverse, universeDates, universeFile } from "../shortline/theme_universe.ts";
 import { marketQuotes, type MarketQuote } from "../shortline/market_scan.ts";
 import { phaseOf } from "../shortline/watch.ts";
 import { clockOf,fetchTodayCalendar } from "../shortline/intraday.ts";
@@ -92,6 +93,11 @@ export function poolMaxAge(day: string, clock: { day: string; hm: string }): num
   return Math.max(60_000, sinceClose);
 }
 
+// 收盘消息复盘定稿前「输入没变不重算」要核对的两份本机读数(见 shortline/day_inputs.ts):
+// 打标签的词表用到的题材名单文件(哪几天、各自的修改时刻),和全市场报价里的代码与名字(配对只用名字,不看涨跌)
+registerDayValue("theme_universe_files", (ctx) => universeDates(ctx.dataRoot).map((d) => [d, stampOf(universeFile(ctx.dataRoot, d))]));
+registerDayValue("market_quote_names", (ctx) => marketQuotes(ctx).map((q) => [q.symbol, q.name]));
+
 /** 当天涨停池、涨停原因、全市场报价(后台扫描有就用,不另取) */
 export async function marketOf(ctx: ServiceContext, day: string, signal: AbortSignal): Promise<Market> {
   const notes: string[] = [];
@@ -103,8 +109,8 @@ export async function marketOf(ctx: ServiceContext, day: string, signal: AbortSi
   if(inactive)return {pool:new Map(),reasons:new Map(),quotes:new Map(),hot:[],notes:["休市或盘前，仅展示消息，暂无当日交易读数。"]};
   const consistency = { mode: "prefer_cache" as const, max_age_ms: poolMaxAge(day, clock) };
   const [poolDoc, reasonDoc] = await Promise.all([
-    fetchEndpoint(ctx, { endpoint: "em_zt_pool", args: { date: day.replace(/-/g, "") }, consistency, signal }).then((r) => docOf(ctx, r)).catch((e) => { if (signal.aborted) throw e; return null; }),
-    fetchEndpoint(ctx, { endpoint: "ths_hot_reason", args: { date: day }, consistency, signal }).then((r) => docOf(ctx, r)).catch((e) => { if (signal.aborted) throw e; return null; }),
+    dayFetch(ctx, { endpoint: "em_zt_pool", args: { date: day.replace(/-/g, "") }, consistency, signal }, "raw").then((r) => docOf(ctx, r)).catch((e) => { if (signal.aborted) throw e; return null; }),
+    dayFetch(ctx, { endpoint: "ths_hot_reason", args: { date: day }, consistency, signal }, "raw").then((r) => docOf(ctx, r)).catch((e) => { if (signal.aborted) throw e; return null; }),
   ]);
   const stocks = parsePool(poolDoc);
   if (!stocks) notes.push("涨停池没取到（盘前、休市日如此），涨停和封板时间这次标不出来");
@@ -115,12 +121,13 @@ export async function marketOf(ctx: ServiceContext, day: string, signal: AbortSi
   for (const [code, tags] of reasons) if (pool.has(code)) for (const t of tags) count.set(t, (count.get(t) ?? 0) + 1);
   const hot = [...count].map(([name, limit_up]) => ({ name, limit_up })).sort((a, b) => b.limit_up - a.limit_up || a.name.localeCompare(b.name, "zh-CN")).slice(0, 15);
   const quotes = new Map<string, MarketQuote>();
-  if (live) for (const q of marketQuotes(ctx)) quotes.set(q.symbol.slice(-6), q);
+  if (live) { for (const q of marketQuotes(ctx)) quotes.set(q.symbol.slice(-6), q); noteValue(ctx, "market_quote_names", {}); }
   return { pool, reasons, quotes, hot, notes };
 }
 
 const dictCache = new Map<string, { at: number; dict: TagDict }>();
 export function dictOf(ctx: ServiceContext, day: string, market: Market): TagDict {
+  noteValue(ctx, "theme_universe_files", {});
   const key = `${ctx.dataRoot}\u0000${day}\u0000${market.reasons.size}\u0000${market.quotes.size > 0}`;
   const hit = dictCache.get(key);
   if (hit && Date.now() - hit.at < 5 * 60_000) return hit.dict;

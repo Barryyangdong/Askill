@@ -248,7 +248,7 @@ export async function structureMarket(ctx: ServiceContext, query: Record<string,
     const kept = fresh ? undefined : settledRow(ctx, "cn_shortline_structure", d, "structure", (r) => structureDay(d, r), import.meta.url);
     if (kept) return kept;
     try {
-      return structureDay(d, await fetchPastDay(ctx, "cn_shortline_structure", d, consistencyFor(d, oldest, fresh), signal));
+      return structureDay(d, await fetchPastDay(ctx, "cn_shortline_structure", d, consistencyFor(d, oldest, fresh), signal, now));
     } catch (e) {
       if (signal.aborted) throw e;
       return { d, day: null, settled: false, note: noteOf(e) };

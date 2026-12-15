@@ -1,6 +1,11 @@
+/**
+ * 龙虎榜收盘详榜与 15 日趋势。逐日披露经 day_inputs.ts:往日那天定稿(18:30 以后取全、两市都有)的那份算出的一天
+ * 存成小文件、以后直接读;今天的常备一轮里同一份今天的龙虎榜只取一次。半张榜、没取到的日子照原来那样取。
+ */
 import { localClock } from "../../notify.ts";
-import { fetchEndpoint, ServiceError, type ServiceContext } from "../../service.ts";
+import { ServiceError, type FetchResult, type ServiceContext } from "../../service.ts";
 import { pool, SCHEDULE_TZ } from "../schedule.ts";
+import { dayFetch, settledRow } from "./day_inputs.ts";
 import { tradeWindow, validDate } from "./history.ts";
 
 const SOURCE = "东方财富龙虎榜公开披露 · 游资为 Tushare 公开示例的营业部标签样本";
@@ -20,32 +25,43 @@ function queryDate(query: Record<string, string>) {
   return date;
 }
 
+const labelsOf = (r: FetchResult) => (r.envelope.extra as { seat_labels_version?: number } | undefined)?.seat_labels_version;
+const unverified = (date: string): Daily => ({ date, rows: [], gaps: [`${date} 暂未核验龙虎榜披露`] });
+
+/** 一份取数结果 → 那天的披露 */
+function dailyOf(date: string, result: FetchResult): Daily {
+  const { envelope, fetched_at } = result;
+  const extra = envelope.extra as (Partial<Daily> & { seat_labels_version?: number }) | undefined;
+  if ((envelope.status === "ok" || envelope.status === "partial") &&
+      extra?.date === date && Array.isArray(extra.rows) && extra.rows.length) {
+    const gaps = Array.isArray(extra.gaps) ? [...extra.gaps] : [];
+    if (extra.seat_labels_version !== 2) gaps.push(`${date} 暂时使用上次的游资标签。`);
+    return { date, rows: extra.rows, gaps, fetched_at };
+  }
+  return unverified(date);
+}
+
 /** 某天的龙虎榜披露;没核验到 = rows 空、gaps 写明(个股档案也读这一份) */
 export async function readDaily(ctx: ServiceContext, date: string, refresh: boolean, signal: AbortSignal): Promise<Daily> {
+  // 那天定稿的那份算出的一天已经存着(往日读存档);旧标签的那份要按新标签重取,不直接用
+  const kept = refresh ? undefined : settledRow(ctx, "cn_review_dragon", date, "dragon", (r) => (labelsOf(r) === 2 ? dailyOf(date, r) : null), import.meta.url, { day: date });
+  if (kept) return kept;
   try {
     const request = { endpoint: "cn_review_dragon", args: { day: date }, refresh, signal, timeout_ms: 45_000 };
-    let result = await fetchEndpoint(ctx, request);
-    const oldLabels = result.envelope.extra as { seat_labels_version?: number } | undefined;
-    if (result.cached && oldLabels?.seat_labels_version !== 2) {
+    let result = await dayFetch(ctx, request);
+    if (result.cached && labelsOf(result) !== 2) {
       try {
-        const updated = await fetchEndpoint(ctx, { ...request, refresh: true });
+        const updated = await dayFetch(ctx, { ...request, refresh: true });
         if (updated.envelope.status === "ok" || updated.envelope.status === "partial") result = updated;
       } catch (error) {
         if (signal.aborted) throw error;
       }
     }
-    const { envelope, fetched_at } = result;
-    const extra = envelope.extra as (Partial<Daily> & { seat_labels_version?: number }) | undefined;
-    if ((envelope.status === "ok" || envelope.status === "partial") &&
-        extra?.date === date && Array.isArray(extra.rows) && extra.rows.length) {
-      const gaps = Array.isArray(extra.gaps) ? [...extra.gaps] : [];
-      if (extra.seat_labels_version !== 2) gaps.push(`${date} 暂时使用上次的游资标签。`);
-      return { date, rows: extra.rows, gaps, fetched_at };
-    }
+    return dailyOf(date, result);
   } catch (error) {
     if (signal.aborted) throw error;
   }
-  return { date, rows: [], gaps: [`${date} 暂未核验龙虎榜披露`] };
+  return unverified(date);
 }
 
 /** 只累加逐日可核实的营业部披露。同标签可能覆盖多家营业部，保留逐笔明细供核对。 */

@@ -345,7 +345,7 @@ export async function shortlineVerify(ctx: ServiceContext, query: Record<string,
   const factsNotes: string[] = [];
   const factsList = await pool([...need].sort(), CONCURRENCY, async (d) => {
     try {
-      const r = await fetchPastDay(ctx, "cn_shortline_facts", d, consistencyFor(d, oldest, refresh && d === date), signal);
+      const r = await fetchPastDay(ctx, "cn_shortline_facts", d, consistencyFor(d, oldest, refresh && d === date), signal, now);
       if ((r.envelope as { status?: string })?.status === "failed") { factsNotes.push(`${d}:${failedNote(r.envelope) || "没取到"}`); return [d, undefined] as const; }
       return [d, factsValuesOf(r.envelope)] as const;
     } catch (e) {

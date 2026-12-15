@@ -9,13 +9,14 @@
  * 每个行业里的个股按 连板数 → 首次封板时间 → 代码 排,排第一的就是这个行业今天的「最高板」(固定规则,不是推荐);
  * 界面另按连板数数出梯队(几只首板、几只 2 板…),看这个行业是只有一只孤零零的高标,还是有一层层跟着的。
  * 没做的:板块内「头号股贡献占比」(按市值的龙头集中度)—— 要板块成分和市值全表,东财列表接口 2026-09 起取不到。
+ * 取数经 day_inputs.ts:今天的常备一轮里同一份只取一次,收盘定稿前今天的涨停池、题材标签没变就不重算。
  */
 import { localClock } from "../notify.ts";
 import { cachedCalendar } from "./shortline/calendar_cache.ts";
-import { fetchEndpoint, ServiceError, type ServiceContext } from "../service.ts";
+import { ServiceError, type ServiceContext } from "../service.ts";
 import { klineBars } from "./abnormal.ts";
-import { readRawDoc } from "./candidates.ts";
 import { SCHEDULE_TZ, failedNote } from "./schedule.ts";
+import { dayFetch, firstRawDoc } from "./shortline/day_inputs.ts";
 
 export type TierId = "mainline" | "today" | "scattered" | "single";
 
@@ -166,22 +167,18 @@ export async function reviewTiers(ctx: ServiceContext, query: Record<string, str
   const get = async (endpoint: string, args: Record<string, unknown>, day: string, symbol?: string) => {
     // 东财仅保留约一个月，长窗口回查只读既有快照。
     if (endpoint === "em_zt_pool" && Date.parse(clock.day) - Date.parse(day) > 28 * 86_400_000)
-      return fetchEndpoint(ctx, { endpoint, symbol, args, consistency: {mode:"cache_only"}, signal });
+      return dayFetch(ctx, { endpoint, symbol, args, consistency: {mode:"cache_only"}, signal }, "raw");
     const fresh = query.refresh === "1" && day === date;
     const live = day >= clock.day;
     const consistency = fresh ? { mode: "fresh" as const } : { mode: "prefer_cache" as const, max_age_ms: live ? TODAY_MAX_AGE_MS : PAST_MAX_AGE_MS };
-    let r = await fetchEndpoint(ctx, { endpoint, symbol, args, consistency, signal });
+    let r = await dayFetch(ctx, { endpoint, symbol, args, consistency, signal }, "raw");
     if (r.cached && !live) {
       const at = localClock(new Date(r.fetched_at), SCHEDULE_TZ);
-      if (at.day < day || (at.day === day && at.hm < CLOSE_HM)) r = await fetchEndpoint(ctx, { endpoint, symbol, args, consistency: { mode: "fresh" }, signal });
+      if (at.day < day || (at.day === day && at.hm < CLOSE_HM)) r = await dayFetch(ctx, { endpoint, symbol, args, consistency: { mode: "fresh" }, signal }, "raw");
     }
     return r;
   };
-  const docOf = (r: { envelope: unknown; out_dir: string }) => {
-    const evs = (r.envelope as { evidence?: { raw_ref?: unknown }[] })?.evidence;
-    const ref = (Array.isArray(evs) ? evs : []).map((e) => (typeof e?.raw_ref === "string" ? e.raw_ref : "")).find(Boolean);
-    return ref ? readRawDoc(ctx, r.out_dir, ref) : null;
-  };
+  const docOf = (r: { envelope: unknown; out_dir: string }) => firstRawDoc(ctx, r);
   const pool = async (day: string): Promise<{ stocks: ZtStock[] | null; note: string }> => {
     try {
       const r = await get("em_zt_pool", { date: compact(day) }, day);
@@ -199,7 +196,7 @@ export async function reviewTiers(ctx: ServiceContext, query: Record<string, str
     pool(date),
     get("ths_hot_reason", { date }, date).then((r) => ((r.envelope as { status?: string })?.status === "failed" ? null : docOf(r))).catch((e) => { if (signal.aborted) throw e; return null; }),
     // 前两个交易日:从上证A股指数日 K 的日期里找。参数和异动接近度取的一样(100 根),共用一份缓存
-    fetchEndpoint(ctx, { endpoint: "tx_kline", symbol: "sh000002", args: { count: 100 }, consistency: { mode: "prefer_cache", max_age_ms: TODAY_MAX_AGE_MS }, signal })
+    dayFetch(ctx, { endpoint: "tx_kline", symbol: "sh000002", args: { count: 100 }, consistency: { mode: "prefer_cache", max_age_ms: TODAY_MAX_AGE_MS }, signal }, "kline")
       .then((r) => klineBars(ctx, r.envelope, r.out_dir).map((b) => b.date).filter((d) => d < date).slice(-2).reverse())
       .catch((e) => { if (signal.aborted) throw e; return [] as string[]; }),
   ]);

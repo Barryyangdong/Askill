@@ -8,9 +8,9 @@
  *   复盘的其余各屏盘中默认看上一个交易日(已在数据仓里),今天的还不是复盘,不算。这一轮很轻,就在后台进程里做。
  * - 收盘后(15:00 起)到今天各块全部定稿进仓(最晚的龙虎榜一档 18:30)、最迟 20:00:今天的全部复盘任务(和往日补数同一张表,
  *   review_prepare.ts 的 dayTasks)一轮一轮看,15:40 前每 60 秒、之后每 2 分钟一轮;已经定稿进仓的块跳过,所以越往后越轻。
- *   多日块(情绪历史、涨停样本、结构变化、近 5 天、明日验证的全市场序列、涨跌停趋势、情绪节奏、打板指标,见 TRACED_VIEWS)
- *   只现算今天这一天:往日那些天读那天定稿时存下的逐日读数,同一份今天的取数一轮只取一次;定稿前今天的输入没变就不重算,
- *   常备区那份只续上时间(都在 shortline/day_inputs.ts)。别的块照旧每轮算。
+ *   多日块(情绪历史、涨停样本、结构变化、近 5 天、明日验证的全市场序列、涨跌停趋势、情绪节奏、打板指标、龙虎榜两块)
+ *   只现算今天这一天:往日那些天读那天定稿时存下的逐日读数,同一份今天的取数一轮只取一次;这些块和涨停分档、收盘消息复盘
+ *   (见 TRACED_VIEWS)定稿前今天的输入没变就不重算,常备区那份只续上时间(都在 shortline/day_inputs.ts)。整屏页面照旧每轮算。
  *   这一轮放在子进程里做(堆上限同往日补数),做完退出、内存全还。这段时间往日补数让路(todayBusy),两边的子进程不叠在一起。
  * - 20:00 以后、开盘前、休市日:不算。今天还有没齐的块,由往日补数在夜里接着补。
  * - 取数都走原来的端点缓存(prefer_cache):源站请求数跟端点自己的缓存期走,不随打开次数增长;
@@ -54,6 +54,10 @@ const ROUND_LIMIT_MS = 15 * 60_000;
 export const TRACED_VIEWS: ReadonlySet<string> = new Set([
   "shortline_history", "shortline_samples", VERIFY_MARKET_ID, STRUCTURE_ARCHIVE_ID, "shortline_weekly",
   "shortline_limit_trend", "review_sentiment_rhythm", "review_board_metrics",
+  // 龙虎榜两块定稿在 18:30:之前只是不重算,半张榜照样写缺口、不进数据仓;18:30 起每轮照常算,进不进仓按原来的规矩
+  "review_dragon", "review_dragon_trend",
+  // 涨停分档、收盘消息复盘:交易日历只决定休市拒收(常备只在交易日跑),没记
+  "review_tiers", "news_review",
 ]);
 
 export type TodayPhase = "session" | "settling" | "idle" | "closed_day";

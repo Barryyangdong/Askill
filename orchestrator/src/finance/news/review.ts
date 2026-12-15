@@ -4,10 +4,13 @@
  * 🔴 配对全是程序做的:快讯打上了这个题材的标签,或者点名了这个题材里今天涨停的票,就算对应。
  *    配不上的题材写「未找到对应消息」,不编、不让模型补。只陈述先后,不说消息「导致」了涨停。
  * 窗口:上一个工作日 15:00 到当天 15:00(节假日前后窗口会短一些,只看存档里有的)。
+ * 后台常备定稿前核对输入(shortline/day_inputs.ts):窗口里的快讯、当天涨停池与涨停原因、词表用的题材名单、全市场报价的名字都没变就不重算。
  */
 import { ServiceError, type ServiceContext } from "../../service.ts";
+import { dayValue, registerDayValue } from "../shortline/day_inputs.ts";
 import { clockOf } from "../shortline/intraday.ts";
 import { decorate, dictOf, marketOf, readArchive, type DeskItem } from "./desk.ts";
+import type { FlashItem } from "./tag.ts";
 import { minutesToSeal } from "./tag.ts";
 import type { NewsReview, ThemePairing } from "../contract/news.ts";
 
@@ -50,15 +53,22 @@ export function pairThemes(items: DeskItem[], market: Awaited<ReturnType<typeof 
   });
 }
 
+const windowOf = (day: string) => ({ from: `${prevWeekday(day)} 15:00:00`, to: `${day} 15:00:00` });
+/** 窗口里的快讯(存档里上一个工作日 15:00 到当天 15:00 的条目) */
+function windowItems(ctx: Pick<ServiceContext, "dataRoot">, day: string): FlashItem[] {
+  const { from, to } = windowOf(day);
+  const raw = [];
+  for (let d = prevWeekday(day); d <= day; d = shift(d, 1)) raw.push(...readArchive(ctx, d));
+  return raw.filter((x) => x.time > from && x.time <= to);
+}
+registerDayValue("news_window", (ctx, a) => windowItems(ctx, String(a.day)));
+
 export async function newsReview(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal): Promise<NewsReview> {
   const today = clockOf(new Date()).day;
   const day = query.date ?? today;
   if (!DAY.test(day) || day > today) throw new ServiceError("bad_query", "date 要写成 YYYY-MM-DD,且不能是未来的日子");
-  const from = `${prevWeekday(day)} 15:00:00`;
-  const to = `${day} 15:00:00`;
-  const raw = [];
-  for (let d = prevWeekday(day); d <= day; d = shift(d, 1)) raw.push(...readArchive(ctx, d));
-  const inWindow = raw.filter((x) => x.time > from && x.time <= to);
+  const { from, to } = windowOf(day);
+  const inWindow = dayValue<FlashItem[]>(ctx, "news_window", { day });
   const market = await marketOf(ctx, day, signal);
   const notes = [...market.notes];
   if (!inWindow.length) notes.push("这个窗口里没有快讯存档：只存工作台开着时取到的快讯，所以下面每个题材都配不上");

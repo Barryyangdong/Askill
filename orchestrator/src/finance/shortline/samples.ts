@@ -277,7 +277,7 @@ export async function shortlineSamples(ctx: ServiceContext, query: Record<string
     const kept = fresh ? undefined : settledRow(ctx, "cn_shortline_settled", d, "samples", (r) => sampleDay(d, r), import.meta.url);
     if (kept) return kept;
     try {
-      return sampleDay(d, await fetchPastDay(ctx, "cn_shortline_settled", d, consistencyFor(d, oldest, fresh), signal));
+      return sampleDay(d, await fetchPastDay(ctx, "cn_shortline_settled", d, consistencyFor(d, oldest, fresh), signal, now));
     } catch (e) {
       if (signal.aborted) throw e;
       return { d, rows: null, settled: false, note: noteOf(e) };

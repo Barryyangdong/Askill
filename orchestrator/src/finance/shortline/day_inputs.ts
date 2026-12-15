@@ -13,6 +13,7 @@
  *    时刻分支记分在哪一边),下一轮先核对 —— 往日的看文件动没动(不解析、不重新问源站),今天的照常取一次(一轮只取一次)比内容,
  *    都没变就不重算,常备区那份只续上时间。今天的输入一变、或往日哪天的快照有了变化,照常整块重算(拼窗口、分位、分环境都在这里,
  *    口径不变)。往日缺的那天,输入没变时不再重问源站;今天的输入一变重算时照旧去问,夜里补数也照旧补。
+ *    不经取数的本机读数(快讯存档之类)按登记的读法记内容摘要(registerDayValue / dayValue)。
  *    只有读数全部经由这里的块才能这样核对(review_today_warm.ts 的 TRACED_VIEWS);别的块照旧每轮重算。
  *
  * 只放全市场的公开读数;不碰任何人的持仓、自选、验证条件。
@@ -27,6 +28,7 @@ import { atomicWrite, readJsonIfExists } from "../../fsutil.ts";
 import { fetchEndpoint, ServiceError, snapshotFileOf, type FetchResult, type ServiceContext } from "../../service.ts";
 import { readSnapshot, settledSnapshot, snapshotFile, snapshotKey, type Snapshot } from "../../snapshot.ts";
 import { klineBars } from "../abnormal.ts";
+import { readRawDoc } from "../candidates.ts";
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const KIND_RE = /^[a-z][a-z0-9_-]{0,39}$/;
@@ -42,10 +44,12 @@ export type Probe =
   /** 今天的取数(或不分日子的,如列交易日的日 K):再取一次比摘要;digest = 只比实际用到的那部分 */
   | { k: "fetch"; req: Omit<FetchReq, "signal">; digest?: Digest; hash: string }
   /** 按时刻分支的(某时刻以前今天的读数不取):分在哪一边 */
-  | { k: "clock"; hm: string; before: boolean };
+  | { k: "clock"; hm: string; before: boolean }
+  /** 不经取数的本机读数(快讯存档窗口里的条目之类):登记过的读法再读一次比摘要 */
+  | { k: "value"; name: string; args: Record<string, unknown>; hash: string };
 
-/** 取数结果里实际用到的那部分 */
-export type Digest = "kline";
+/** 取数结果里实际用到的那部分:kline = 日 K 的逐根;raw = 第一份原始明细文件(涨停池这类明细不在信封里) */
+export type Digest = "kline" | "raw";
 
 interface Round { day: string; memo: Map<string, Promise<FetchResult>> }
 interface Trace { files: Set<string>; probes: Map<string, Probe>; pending: Promise<unknown>[] }
@@ -83,8 +87,16 @@ function envelopeBody(env: unknown): unknown {
   };
 }
 
+/** 第一条带原始文件的证据指向的那份明细(和涨停分档、消息复盘读明细的办法一样) */
+export function firstRawDoc(ctx: Pick<ServiceContext, "dataRoot">, r: { envelope: unknown; out_dir: string }): unknown {
+  const evs = (r.envelope as { evidence?: { raw_ref?: unknown }[] } | null)?.evidence;
+  const ref = (Array.isArray(evs) ? evs : []).map((e) => (typeof e?.raw_ref === "string" ? e.raw_ref : "")).find(Boolean);
+  return ref ? readRawDoc(ctx, r.out_dir, ref) : null;
+}
+
 function digestOf(ctx: ServiceContext, r: FetchResult, digest?: Digest): string {
   if (digest === "kline") return sha(klineBars(ctx, r.envelope, r.out_dir));
+  if (digest === "raw") return sha({ status: (r.envelope as { status?: unknown }).status, doc: firstRawDoc(ctx, r) });
   return sha({ status: (r.envelope as { status?: unknown }).status, exit: r.exit_code, body: envelopeBody(r.envelope) });
 }
 const errorHash = (e: unknown) => sha({ error: e instanceof ServiceError ? e.code : "", message: e instanceof Error ? e.message : String(e) });
@@ -143,6 +155,26 @@ export function daySnapshot<T = unknown>(ctx: Pick<ServiceContext, "dataRoot">, 
   return snap;
 }
 
+type ValueRead = (ctx: ServiceContext, args: Record<string, unknown>) => unknown;
+const valueReads = new Map<string, ValueRead>();
+/** 登记一种不经取数的本机读数(只读盘、不联网、同样的盘面读出同样的结果),下一轮核对时照这个读法再读一次 */
+export function registerDayValue(name: string, read: ValueRead): void {
+  valueReads.set(name, read);
+}
+/** 读一份登记过的本机读数;在记输入的块里记下它的摘要 */
+export function dayValue<T>(ctx: ServiceContext, name: string, args: Record<string, unknown>): T {
+  const read = valueReads.get(name);
+  if (!read) throw new Error(`没登记的本机读数:${name}`);
+  const value = read(ctx, args) as T;
+  if (roundStore.getStore()) traceStore.getStore()?.probes.set(`value:${name}:${JSON.stringify(canonical(args))}`, { k: "value", name, args, hash: sha(value) });
+  return value;
+}
+
+/** 只记不用:块里别处已经读过这份本机读数,在记输入的块里按登记的读法读一次记下摘要(不在记的时候什么都不做) */
+export function noteValue(ctx: ServiceContext, name: string, args: Record<string, unknown>): void {
+  if (roundStore.getStore() && traceStore.getStore()) dayValue(ctx, name, args);
+}
+
 /** 记一个往日的状态文件(补数状态之类):在记输入的块里才记 */
 export function noteFile(file: string): void {
   traceStore.getStore()?.files.add(file);
@@ -174,11 +206,14 @@ export const rowsFile = (root: string, day: string, kind: string) => path.join(r
  * @param kind 这一行的种类(同一端点可以算出不同的行,如结构变化和近 5 天都读涨停结构)
  * @param derive 从取数结果算出这一行 —— 和调用方原来对 fetchPastDay 的结果做的一模一样
  * @param source 定义 derive 的源文件(import.meta.url),它的内容就是版本
+ * @param args 取那天的参数(默认 { date: 那天 };按别的参数名取日子的端点传进来)
+ * derive 给 null = 这份定稿快照不能直接用(调用方照原来那样取,比如要按新标签重取):存下来、下次照样给 null
  */
-export function settledRow<T>(ctx: ServiceContext, endpoint: string, day: string, kind: string, derive: (r: FetchResult) => T, source: string): T | undefined {
+export function settledRow<T>(ctx: ServiceContext, endpoint: string, day: string, kind: string, derive: (r: FetchResult) => T, source: string,
+  args: Record<string, unknown> = { date: day }): T | undefined {
   if (!DAY_RE.test(day) || !KIND_RE.test(kind)) return undefined;
   let where: ReturnType<typeof snapshotFileOf>;
-  try { where = snapshotFileOf(ctx, { endpoint, args: { date: day } }); } catch { return undefined; }
+  try { where = snapshotFileOf(ctx, { endpoint, args }); } catch { return undefined; }
   const stamp = stampOf(where.file);
   if (!stamp) return undefined;
   const root = ctx.dataRoot;
@@ -212,7 +247,8 @@ const isProbe = (p: unknown): p is Probe => {
   return !!o && (o.k === "file" ? typeof o.file === "string" && (o.stamp === null || typeof o.stamp === "string")
     : o.k === "snap" ? typeof o.endpoint === "string" && !!rec(o.args) && typeof o.hash === "string"
       : o.k === "fetch" ? !!rec(o.req) && typeof (o.req as { endpoint?: unknown }).endpoint === "string" && typeof o.hash === "string"
-        : o.k === "clock" ? typeof o.hm === "string" && typeof o.before === "boolean" : false);
+        : o.k === "clock" ? typeof o.hm === "string" && typeof o.before === "boolean"
+          : o.k === "value" ? typeof o.name === "string" && valueReads.has(o.name) && !!rec(o.args) && typeof o.hash === "string" : false);
 };
 
 /**
@@ -226,9 +262,16 @@ export async function probesHold(ctx: ServiceContext, probes: unknown, hm: strin
     if (p.k === "file" && stampOf(p.file) !== p.stamp) return false;
     if (p.k === "clock" && (hm < p.hm) !== p.before) return false;
     if (p.k === "snap" && snapHash(readSnapshot(root, snapshotKey(p.endpoint, "", p.args))) !== p.hash) return false;
+    if (p.k === "value") {
+      let hash: string;
+      try { hash = sha(valueReads.get(p.name)!(ctx, p.args)); } catch { return false; }
+      if (hash !== p.hash) return false;
+    }
   }
   for (const p of probes) {
     if (p.k !== "fetch") continue;
+    // 上一轮按快照内容临时硬刷新过(旧标签重取之类):一次性的补救,核对时不照着再刷,直接重算(重算时按那时的快照决定要不要再刷)
+    if (p.req.refresh === true) return false;
     if (signal.aborted) return false;
     const hash = await dayFetch(ctx, { ...p.req, signal }, p.digest).then((r) => digestOf(ctx, r, p.digest), errorHash);
     if (hash !== p.hash) return false;
