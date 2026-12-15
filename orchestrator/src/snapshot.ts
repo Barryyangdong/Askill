@@ -16,6 +16,7 @@
  * ⚠️ `SNAPSHOT_SCHEMA` 是结构版本:信封结构变了就 +1,旧快照自动作废重取,
  *    不会拿新代码去读旧形状。
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -255,4 +256,63 @@ export function preSettleSnapshot(snap: Snapshot | null, date: unknown, settlesA
   const cut = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${settlesAt}`);
   const at = Date.parse(snap.fetched_at);
   return Number.isFinite(cut) && now >= cut && !(Number.isFinite(at) && at >= cut);
+}
+
+// ---------------------------------------------------------------- 先回旧、后台补
+
+/**
+ * 公共读数过期时,**页面在等的那次请求**不再现取:先回上一份快照(带它取到的时刻、标「已过期」),
+ * 同时后台补一份(service.ts 的 fetchEndpointCore)。页面看到 `stale` 会在几秒后再来取一次,那时就是新的。
+ *
+ * 哪些旧快照还能这样先顶上,由垂类决定(`setStaleServePolicy`):比如只认同一个时段里取的,
+ * 跨过定稿时刻、换了日子的不顶(那等于拿别的阶段的数冒充这一阶段)。垂类没登记 = 不启用,照旧现取。
+ */
+export type StaleServePolicy = (fetchedAtMs: number, nowMs: number, maxAgeMs: number) => boolean;
+let stalePolicy: StaleServePolicy | null = null;
+
+export function setStaleServePolicy(policy: StaleServePolicy | null): void {
+  stalePolicy = policy;
+}
+
+/** 这份过期快照能不能先顶上(垂类没登记规则时一律不能) */
+export function staleServable(snap: Snapshot | null, maxAgeMs: number, now = Date.now()): boolean {
+  if (!snap || !stalePolicy) return false;
+  const at = Date.parse(snap.fetched_at);
+  if (!Number.isFinite(at) || at > now) return false;
+  try { return stalePolicy(at, now, maxAgeMs); } catch { return false; }
+}
+
+/**
+ * 「页面在等」的读范围:只有在这里面的取数才会先回旧快照(HTTP 的视图、页面查询、/fetch 在这里面跑)。
+ * 后台任务、AI 资料包不在里面 —— 它们要的是真数,不该拿到旧的。
+ * 范围里记着「这次有没有拿旧快照顶上」,路由据此在结果上标 `stale: true`。
+ */
+const readScope = new AsyncLocalStorage<{ stale: boolean } | null>();
+
+export async function servingStale<T>(fn: () => Promise<T>): Promise<{ value: T; stale: boolean }> {
+  const box = { stale: false };
+  const value = await readScope.run(box, fn);
+  return { value, stale: box.stale };
+}
+
+/** 当前是不是在「页面在等」的读范围里 */
+export function staleAllowed(): boolean {
+  return !!readScope.getStore();
+}
+
+/** 记一笔:这次拿旧快照顶上了 */
+export function noteStaleServed(): void {
+  const box = readScope.getStore();
+  if (box) box.stale = true;
+}
+
+/** 离开读范围执行(后台补取用:它不该再拿旧的,也不该给发起请求的那一屏记「已过期」) */
+export function outsideReadScope<T>(fn: () => T): T {
+  return readScope.run(null, fn);
+}
+
+/** 结果上标 `stale: true`(只给普通对象标;数组、空值原样返回) */
+export function markStale<T>(value: T, stale: boolean): T {
+  if (!stale || !value || typeof value !== "object" || Array.isArray(value)) return value;
+  return { ...(value as Record<string, unknown>), stale: true } as T;
 }

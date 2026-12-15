@@ -42,7 +42,8 @@ import { detectPython, loadProductConfig } from "./productConfig.ts";
 import { apiCapabilityOf, apiVerificationOf, loadProviderProfile, withOutputSchema } from "./providers.ts";
 import { REGISTRY_REL, buildStagePlan, fetchArgv, loadRegistry, type EndpointDef } from "./registry.ts";
 import { productVersion } from "./version.ts";
-import { DEFAULT_CONSISTENCY, preSettleSnapshot, readSnapshot, servedFromSnapshot, snapshotKey, snapshotUsable, writeSnapshot, type Consistency } from "./snapshot.ts";
+import { DEFAULT_CONSISTENCY, noteStaleServed, outsideReadScope, preSettleSnapshot, readSnapshot, servedFromSnapshot, snapshotKey, snapshotUsable, staleAllowed, staleServable, writeSnapshot, type Consistency } from "./snapshot.ts";
+import { currentFetchPriority, fetchPriorityRank, withFetchPriority, type FetchPriority } from "./fetch_priority.ts";
 import { currentPlugin } from "./plugin.ts";
 import { ReportLibraryError, addReport, listReports as listStoredReports, removeReport, reportCitationErrors, reportCitations, reportContextAsync, reportFile, reportRecallPlan, reportText, type ReportRecord } from "./report_library.ts";
 import { detachRecords } from "./guided_records.ts";
@@ -288,6 +289,8 @@ export interface FetchResult {
   cached: boolean;
   /** 这份数据是什么时候取到的。**界面必须显示它** —— 拿旧数据不说是旧的等于骗人 */
   fetched_at: string;
+  /** true = 这份快照已经过了端点的有效期,先拿来顶上,后台正在补一份新的(页面过几秒再取就是新的) */
+  stale?: boolean;
 }
 
 /**
@@ -304,8 +307,8 @@ async function fetchEndpointCore(
     refresh?: boolean;
     consistency?: Consistency;
     signal?: AbortSignal;
-    /** 有人正盯着等的请求：进常驻进程池时排到队首 */
-    urgent?: boolean;
+    /** 谁在等:不给 = 看当前异步上下文(fetch_priority.ts),决定在常驻取数进程池里排哪一档 */
+    priority?: FetchPriority;
   },
 ): Promise<FetchResult> {
   if (req.signal?.aborted) throw new ServiceError("cancelled", "取数已取消");
@@ -351,13 +354,29 @@ async function fetchEndpointCore(
   if (consistency.mode === "cache_only") {
     throw new ServiceError("no_snapshot", `端点 ${ep.id} 没有可用快照,而本次要求只读缓存(不联网)`);
   }
+  const flightKey = `${ctx.dataRoot}\u0000${snapKey}`;
+  const priority = req.priority ?? currentFetchPriority();
+  // 先回旧、后台补:页面在等的一次读(HTTP 视图 / 页面查询 / /fetch),公共端点的快照只是过了有效期 ——
+  // 立即回这份(标 stale、带它取到的时刻),后台补一份新的。同一份查询同时只补一份,补的期间别的请求也回旧的。
+  // 不走这条路的:要最新的(刷新)、调用方自己给了时效上限、要用户自己凭据的端点、从不缓存的端点、
+  // 定稿时刻前取的那份(过了定稿时刻必须现取,不能拿盘中版本顶)、垂类规则不认的(跨时段、跨日)。
+  if (hit && !preSettle && consistency.mode === "prefer_cache" && consistency.max_age_ms === undefined && !ep.auth_env
+    && epMaxAge !== null && epMaxAge > 0 && priority !== "background" && staleAllowed() && staleServable(hit, epMaxAge)) {
+    if (!inFlight.has(flightKey)) revalidate(ctx, flightKey, epMaxAge, { endpoint: ep.id, ...(needSymbol ? { symbol } : {}), args, session, ...(req.timeout_ms !== undefined ? { timeout_ms: req.timeout_ms } : {}) });
+    noteStaleServed();
+    return { ...hit.payload, cached: true, fetched_at: hit.fetched_at, stale: true };
+  }
   // 🔴 single-flight:同一份查询并发进来时只真取一次。
   //    没有它,一屏五个卡片指向同一端点就会打五次上游;更糟的是**先发后回**的慢请求
   //    会把新结果覆盖成旧的(Codex 架构评审 arch-r1 §F-6)。
-  const flightKey = `${ctx.dataRoot}\u0000${snapKey}`;
   const flying = inFlight.get(flightKey);
-  if (flying) return subscribeFlight(flying, req.signal);
+  if (flying) {
+    // 低档发起的那次还在排队,更高档的请求合并进来:按更高的那档排(页面请求不排在后台慢任务后面,点开的图不排在页面批量后面)
+    if (fetchPriorityRank(priority) > fetchPriorityRank(flying.lane.value)) { flying.lane.value = priority; for (const p of fetchPools.values()) p.reprioritized(); }
+    return subscribeFlight(flying, req.signal);
+  }
   const controller = new AbortController();
+  const lane = { value: priority };
   const run = (async (): Promise<FetchResult> => {
     const argv = fetchArgv(ep, ep.id, { scriptsDir, symbol, runDir: outDir });
     if (Object.keys(args).length) {
@@ -378,7 +397,7 @@ async function fetchEndpointCore(
     //    并发安全性已核实:取数器把信封原子写到 fetch/<script>.json,raw 文件名带时间戳+pid+随机,
     //    且调用方拿的是 stdout 不是文件 —— 同端点并发不会互相污染。
     //    页面 / 后台 / MCP 这条路径优先交给常驻进程池(见 runPagedFetch);legacy 脚本与池起不来时仍是一次一进程。
-    const p = await runPagedFetch(ctx, ep, scriptsDir, { symbol, args, outDir, extra, timeout, signal: controller.signal, urgent: req.urgent === true },
+    const p = await runPagedFetch(ctx, ep, scriptsDir, { symbol, args, outDir, extra, timeout, signal: controller.signal, lane },
       () => runFetchProcess(ctx.python, argv, { cwd: ctx.repoRoot, env: fetchEnv(extra), timeout, signal: controller.signal }));
     const dur = Date.now() - t0;
     let envelope: Record<string, unknown>;
@@ -406,7 +425,7 @@ async function fetchEndpointCore(
     });
     return snap ? { ...result, fetched_at: snap.fetched_at } : result;
   })();
-  const flight: FetchFlight = { promise: run, controller, subscribers: 0, remove: () => {
+  const flight: FetchFlight = { promise: run, controller, subscribers: 0, lane, remove: () => {
     if (inFlight.get(flightKey) === flight) inFlight.delete(flightKey);
   } };
   inFlight.set(flightKey, flight);
@@ -419,8 +438,34 @@ async function fetchEndpointCore(
  * 🔴 没有它:一屏五个卡片指向同一端点会打五次上游;更糟的是**先发后回**的慢请求会把
  *    新结果覆盖成旧的(Codex 架构评审 arch-r1 §F-6)。
  */
-interface FetchFlight { promise: Promise<FetchResult>; controller: AbortController; subscribers: number; remove: () => void }
+interface FetchFlight { promise: Promise<FetchResult>; controller: AbortController; subscribers: number; remove: () => void;
+  /** 这次取数在进程池里排哪一档;页面请求合并进来时改成 user */
+  lane: { value: FetchPriority } }
 const inFlight = new Map<string, FetchFlight>();
+
+/**
+ * 后台补一份过期的公共快照(先回旧、后台补)。
+ * - 同一份查询:正在飞的不再起(调用方先查 inFlight);刚补过(成没成都算)的 `revalidateGapMs` 内不再补 ——
+ *   源站挂了时不至于每个请求都去打一次。
+ * - 按「后台」档排队、离开页面的读范围(它要真数)、不接页面的取消信号(用户切走了也要把这份补完,下一个人就是新的)。
+ */
+const revalidatedAt = new Map<string, number>();
+function revalidateGapMs(maxAgeMs: number): number {
+  return Math.min(Math.max(maxAgeMs, 5_000), 30_000);
+}
+function revalidate(ctx: ServiceContext, key: string, maxAgeMs: number, req: { endpoint: string; symbol?: string; args: Record<string, unknown>; session: string; timeout_ms?: number }): void {
+  const now = Date.now();
+  if (now - (revalidatedAt.get(key) ?? 0) < revalidateGapMs(maxAgeMs)) return;
+  revalidatedAt.set(key, now);
+  if (revalidatedAt.size > 2_000) for (const [k, at] of revalidatedAt) if (now - at >= 30_000) revalidatedAt.delete(k);
+  void outsideReadScope(() => withFetchPriority("background", () => fetchEndpointCore(ctx, { ...req, consistency: { mode: "fresh" }, priority: "background" })))
+    .catch(() => undefined);
+}
+
+/** 测试用:清掉「刚补过」的记录 */
+export function resetRevalidation(): void {
+  revalidatedAt.clear();
+}
 
 /** 每个等待者独立取消;最后一个离开才停共享子进程,并立即允许新请求。 */
 function subscribeFlight(flight: FetchFlight, signal?: AbortSignal): Promise<FetchResult> {
@@ -593,7 +638,7 @@ type FetchOutcome = { status: number | null; stdout: string; stderr: string; env
 
 async function runPagedFetch(
   ctx: ServiceContext, ep: EndpointDef, scriptsDir: string,
-  req: { symbol: string; args: Record<string, unknown>; outDir: string; extra: Record<string, string>; timeout: number; signal: AbortSignal; urgent?: boolean },
+  req: { symbol: string; args: Record<string, unknown>; outDir: string; extra: Record<string, string>; timeout: number; signal: AbortSignal; lane: { value: FetchPriority } },
   argvMode: () => Promise<FetchOutcome>,
 ): Promise<FetchOutcome> {
   const pool = ep.module === "legacy" ? null : fetchPool(ctx, scriptsDir);
@@ -602,7 +647,8 @@ async function runPagedFetch(
   try {
     reply = await pool.call(
       { endpoint: ep.id, ...(ep.symbol_kind !== "none" ? { symbol: req.symbol } : {}), args: req.args, out_dir: req.outDir },
-      { timeoutMs: req.timeout, signal: req.signal, env: fetchEnv(req.extra), ...(req.urgent ? { priority: "now" as const } : {}) },
+      // 档位在派活那一刻才看:后台发起、排着队时有页面请求合并进来,就按页面档派
+      { timeoutMs: req.timeout, signal: req.signal, env: fetchEnv(req.extra), priority: () => (req.lane.value === "background" ? "low" : req.lane.value === "interactive" ? "now" : "high") },
     );
   } catch (e) {
     if (!(e instanceof PyWorkerError)) throw e;

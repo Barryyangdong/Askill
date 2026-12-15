@@ -42,6 +42,24 @@ export function isFinal(value: unknown): boolean {
 }
 export const FINAL_TTL = 7 * dayMs;
 
+/**
+ * 服务器的「先回旧、后台补」标记(后端 snapshot.ts servingStale):这份是过了有效期的上一份,先拿来顶上,
+ * 服务器正在后台补新的。页面照常摆出来(带着它当初的时刻),但不当新鲜内容:不进本机快照、不记住,
+ * 几秒后再取一次(3 / 6 / 12 / 30 秒退避,补好了就停)。
+ */
+export function serverStale(value: unknown): boolean {
+  return !!value && typeof value === "object" && (value as { stale?: unknown }).stale === true;
+}
+export const STALE_RETRY_MS = [3_000, 6_000, 12_000, 30_000] as const;
+/** 连着拿到几次「已过期」(按 queryHash):决定下一次隔多久再取 */
+const staleStreak = new Map<string, number>();
+/** 这个查询要不要因为「已过期、后台在补」再取一次;返回间隔或 false。自己另设 refetchInterval 的查询拿它合进去 */
+export function staleRefetch(query: { queryHash: string; state: { data: unknown } }): number | false {
+  if (!serverStale(query.state.data)) return false;
+  const n = staleStreak.get(query.queryHash) ?? 1;
+  return STALE_RETRY_MS[Math.min(n, STALE_RETRY_MS.length) - 1]!;
+}
+
 
 /** 已收盘的历史日 30 分钟，当天或没收稳的 1 分钟 */
 export function reviewTtl(date: string | null | undefined, settled = true) {
@@ -254,7 +272,11 @@ export function cachedQuery<T, P>(def: CachedQueryDefinition<T, P>): CachedQuery
         store?.forget(id);
         expiries.delete(hash);
         const value = await def.fetch(params, { signal, refresh });
-        const ttl = def.ttl(value, params);
+        // 服务器先拿过期的上一份顶上:不算新鲜、不进本机快照,refetchInterval 过几秒再取
+        const stale = serverStale(value);
+        if (stale) staleStreak.set(hash, (staleStreak.get(hash) ?? 0) + 1); else staleStreak.delete(hash);
+        if (staleStreak.size > 500) staleStreak.delete(staleStreak.keys().next().value!);
+        const ttl = stale ? 0 : def.ttl(value, params);
         if (ttl > 0) {
           const expires = Date.now() + ttl;
           expiries.set(hash, expires);
@@ -267,6 +289,7 @@ export function cachedQuery<T, P>(def: CachedQueryDefinition<T, P>): CachedQuery
         const expires = expiries.get(query.queryHash);
         return expires ? Math.max(0, expires - query.state.dataUpdatedAt) : 0;
       },
+      refetchInterval: query => staleRefetch(query),
       ...(store || def.fallback || memory ? {
         initialData: () => snapshot()?.value,
         // 快照的「取到时刻」按剩余有效期倒推：到期时刻和存进去时一样；记住的那份用当初存的时刻

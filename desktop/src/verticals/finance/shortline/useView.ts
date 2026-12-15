@@ -5,7 +5,7 @@
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { backend, withSignal, type ShortlineViewId } from "@/lib/backend";
-import { cachedQuery, FINAL_TTL, isFinal, pastDay, refreshQueries, reviewTtl } from "@/lib/query/cached";
+import { cachedQuery, FINAL_TTL, isFinal, pastDay, refreshQueries, reviewTtl, staleRefetch } from "@/lib/query/cached";
 import { queryKeys } from "@/lib/query/keys";
 import { cleanReason } from "./api";
 import type { HistoryResult, SamplesResult, WeeklyResult } from "./viewTypes";
@@ -81,7 +81,11 @@ export function useShortlineView<T>(id: ShortlineViewId, day: string | null, day
   const query = useQuery({
     ...shortlineViewQuery.options(params),
     enabled: Boolean(day),
-    ...(options.refetchInterval ? { refetchInterval: (q: { state: { data: unknown } }) => options.refetchInterval!(q.state.data as T | undefined) } : {}),
+    // 自己要跟进度的视图另设间隔时,和「服务器先回旧、后台在补」的再取合起来,取近的那个
+    ...(options.refetchInterval ? { refetchInterval: (q: { queryHash: string; state: { data: unknown } }) => {
+      const own = options.refetchInterval!(q.state.data as T | undefined), retry = staleRefetch(q);
+      return own === false ? retry : retry === false ? own : Math.min(own, retry);
+    } } : {}),
   });
   const reload = () => { void client.invalidateQueries({ queryKey: shortlineViewQuery.key(params), exact: true }); };
   /** 「重试」：让后端也不用缓存，重取这一个视图 */

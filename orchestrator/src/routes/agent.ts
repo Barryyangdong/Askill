@@ -8,6 +8,7 @@ import { resumeUnifiedTask, runUnifiedTask } from "../task_service.ts";
 import { deepTargetResolverFor } from "../deep_target_registry.ts";
 import { beginChatProgress, readChatProgress } from "../chat_progress.ts";
 import { isRemoteRequest } from "../request_origin.ts";
+import { markStale, servingStale } from "../snapshot.ts";
 import {
   IMPORT_MAX_TOTAL_BYTES, ServiceError, chatSend, confirmChatResearch, debateAdvance, debateRunStream, debateStart, fetchEndpoint,
   guidedToolTurn, ingestFiles, ledgerKinds, ledgerReplace, listEndpoints, listTools, llmProbe, pageQuery, redact,
@@ -30,13 +31,15 @@ export function toolRoutes(app: Hono<ApiEnv>, { ctx, jobs }: RouteDeps): void {
   // 界面查询:页面按**名字**要一屏数据,不点名物理端点(见 service.pageQuery)
   on(app, "GET", "/page/:query", abortable(), async (c) => {
     const q = queryOf(c);
-    return reply(c, 200, await pageQuery(ctx, { query: c.var.parts[1]!, symbol: q.symbol, refresh: q.refresh === "1", ...(q.mode ? { mode: q.mode } : {}), signal: c.var.signal }));
+    const { value, stale } = await servingStale(() => pageQuery(ctx, { query: c.var.parts[1]!, symbol: q.symbol, refresh: q.refresh === "1", ...(q.mode ? { mode: q.mode } : {}), signal: c.var.signal }));
+    return reply(c, 200, markStale(value, stale));
   });
   // 用户在界面上拨过某个块参数的那次查询走 POST:参数是结构化的,塞查询串会变成字符串猜类型。
   // ⚠️ 能拨哪些键由垂类的 `userArgs` 白名单说了算,这里不放宽(见 service.pickUserArgs)。
   on(app, "POST", "/page/:query", abortable(), jsonBody(), async (c) => {
     const b = c.var.body as PageQueryRequest;
-    return reply(c, 200, await pageQuery(ctx, { query: c.var.parts[1]!, symbol: b?.symbol, refresh: b?.refresh === true, blockArgs: b?.blockArgs, ...(b?.mode !== undefined ? { mode: b.mode } : {}), ...(b?.day !== undefined ? { day: b.day } : {}), signal: c.var.signal }));
+    const { value, stale } = await servingStale(() => pageQuery(ctx, { query: c.var.parts[1]!, symbol: b?.symbol, refresh: b?.refresh === true, blockArgs: b?.blockArgs, ...(b?.mode !== undefined ? { mode: b.mode } : {}), ...(b?.day !== undefined ? { day: b.day } : {}), signal: c.var.signal }));
+    return reply(c, 200, markStale(value, stale));
   });
   // 垂类自带的工具:GET 列清单 / POST 跑一个。Core **不知道**这些工具各自是干什么的。
   on(app, "GET", "/tools", (c) => reply(c, 200, { tools: listTools() }));
@@ -103,7 +106,8 @@ export function debateRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
 }
 
 export function taskRoutes(app: Hono<ApiEnv>, { ctx, workBuddyHandoffs }: RouteDeps): void {
-  on(app, "POST", "/fetch", abortable(), jsonBody(), async (c) => reply(c, 200, await fetchEndpoint(ctx, { ...c.var.body, signal: c.var.signal } as never)));
+  // 结果自带 stale(过期的公共快照先顶上、后台在补)
+  on(app, "POST", "/fetch", abortable(), jsonBody(), async (c) => reply(c, 200, (await servingStale(() => fetchEndpoint(ctx, { ...c.var.body, signal: c.var.signal } as never))).value));
   // 统一任务入口：客户端只提交高层 task；路由器自行决定 deterministic / Quick / Deep。
   // Deep 只经适配器启动既有六阶段编排；旧 /research 保持兼容。
   on(app, "POST", "/tasks", abortable(), jsonBody(), async (c) =>

@@ -74,4 +74,6 @@ export interface PageResult {
    *    (Codex 架构评审 arch-r1 §F-1)。
    */
   mixed_ages: boolean;
+  /** true = 这一屏用了过期的上一份快照先顶上,服务器正在后台补新的(页面过几秒再取) */
+  stale?: boolean;
 }

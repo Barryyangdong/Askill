@@ -6,6 +6,7 @@ import { viewStreamHub } from "../view_stream_hub.ts";
 import { SECURITY_HEADERS } from "../http/respond.ts";
 import { assertGenericLedgerWrite, auditCheckHead, auditRegister, auditVerify, ledgerKinds, ledgerLabels, ledgerList, ledgerRemove, ledgerSnapshot, ledgerUpsert } from "../service.ts";
 import { isRemoteRequest } from "../request_origin.ts";
+import { markStale, servingStale } from "../snapshot.ts";
 import { abortable, handled, jsonBody, on, queryOf, reply, type ApiContext, type ApiEnv, type Step } from "../http/router.ts";
 import type { RouteDeps } from "./deps.ts";
 
@@ -51,7 +52,9 @@ export function viewRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
     const name = c.var.parts[1]!, query = queryOf(c);
     const hit = await viewPrepared(ctx, name, query);
     if (hit) return sendTagged(c, hit.etag, hit.body);
-    return reply(c, 200, await runView(ctx, name, query, c.var.signal));
+    // 页面在等的读:公共读数过期时先回上一份、后台补(snapshot.ts servingStale);用过旧快照的结果标 stale,页面过几秒再取
+    const { value, stale } = await servingStale(() => runView(ctx, name, query, c.var.signal));
+    return reply(c, 200, markStale(value, stale));
   });
   // 变更通知(Server-Sent Events):页面订阅几个视图,内容一变就收到 {id, stamp},再去取那一屏(只推通知、不推内容)。
   // 本进程所有连接共用一个 hub(view_stream_hub.ts):每拍每个视图只算一次指纹
