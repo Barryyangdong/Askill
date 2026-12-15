@@ -119,7 +119,7 @@ export function FlowPanel({ themes }: { themes: WatchThemes }) {
   const data = block?.data ?? null;
   const basis = data?.basis ?? data?.sources.find(s => s.id === source)?.basis ?? "";
   const tip = <BoardTip label="题材资金流向的口径">
-    {`数据源默认自动：先腾讯，腾讯取不到（或在失败冷却的 5 分钟里）换东财（push2 → 东财数据页转发），哪个能取到用哪个；也可手动只用一个。${(data?.sources ?? []).filter(s => s.id !== "auto").map(s => `${s.label}——${s.basis}`).join("；")}。东财是本机按题材名单把成分股的主力净额加起来，和腾讯自己的板块净额口径不同；同一天的逐分钟折线只用一个源，不拼接。新浪是它自己的行业分类，对不上题材名单。盘中约 30 秒刷新一次，逐分钟序列 60 秒一次。资金流是源站按成交方向推算的，不是真实的买卖双方，已经发生的数，不是推荐。`}
+    {`数据源默认自动：先腾讯，腾讯取不到（或在失败冷却的 5 分钟里）换东财（东财数据页转发 → push2），哪个能取到用哪个；也可手动只用一个。${(data?.sources ?? []).filter(s => s.id !== "auto").map(s => `${s.label}——${s.basis}`).join("；")}。东财是本机按题材名单把成分股的主力净额加起来，和腾讯自己的板块净额口径不同；同一天的逐分钟折线只用一个源，不拼接。新浪是它自己的行业分类，对不上题材名单。盘中约 30 秒刷新一次，逐分钟序列 60 秒一次。资金流是源站按成交方向推算的，不是真实的买卖双方，已经发生的数，不是推荐。`}
   </BoardTip>;
   const sourcePick = (
     <select className="wp-select" aria-label="资金流数据源" value={source} onChange={e => setSource(e.target.value as FlowSource)} disabled={d.mode === "replay"}

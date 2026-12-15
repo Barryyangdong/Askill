@@ -48,22 +48,46 @@ def push2_down(host, path, params):
     return Resp(502, None)
 
 
-def test_board_list_falls_back_to_relay_and_scales_pct(monkeypatch):
+def merged(*names, extra=None):
+    """把实测录下的单列响应按板块 / 股票代码拼成一次多列请求的样子(转发一次回 key 里列出的全部列,2026-12-15 实测)"""
+    rows: dict = {x["f12"]: dict(x) for x in RELAY[names[0]]["data"]["diff"]}   # 行以第一列(排序列)那份为准,其余列往上拼
+    for n in names[1:]:
+        for x in RELAY[n]["data"]["diff"]:
+            if x["f12"] in rows:
+                rows[x["f12"]].update(x)
+    out = list(rows.values())
+    for x in out:
+        x.update((extra or {}).get(x["f12"], {}))
+    return {"rc": 0, "data": {"total": len(out), "diff": out}}
+
+
+def test_board_list_relay_first_one_request_all_fields(monkeypatch):
+    """服务器上 push2 的 clist 连接几乎全被断开(2026-12-15 线上逐个试过),转发能取到:默认先走转发,一次请求带上全部列,不碰 push2。"""
+    first = RELAY["relay_concept_f62"]["data"]["diff"][0]
+    stamp = RELAY["relay_concept_f124"]["data"]["diff"][0]["f124"]   # 实测的行情时间
+    body = merged("relay_concept_f62", "relay_concept_f3", extra={first["f12"]: {"f6": 5123456789, "f124": stamp}})
+    calls = router(monkeypatch, lambda host, path, p: Resp(200, body) if host == "data.eastmoney.com" else Resp(502, None))
+    r = e.board_list("concept")
+    assert r["route"] == "relay" and r["route_errors"] == {}
+    assert [c[0] for c in calls] == ["data.eastmoney.com"], "一类板块一次请求"
+    assert calls[0][2]["key"].split(",")[0] == "f62" and {"f3", "f6", "f124"} <= set(calls[0][2]["key"].split(","))
+    b = next(x for x in r["boards"] if x["code"] == first["f12"])
+    pct_raw = next(x["f3"] for x in RELAY["relay_concept_f3"]["data"]["diff"] if x["f12"] == first["f12"])
+    assert b["main_net_yuan"] == first["f62"] and b["pct"] == round(pct_raw / 100, 2) and b["amount_yuan"] == 5123456789
+    assert r["source_time"].startswith("20261204")
+    m = e.board_list_map(r, {"as_of": "2026-12-04"})
+    assert m.get("status") in (None, "ok") and m["evidence"][0]["period"] == "2026-12-04"
+
+
+def test_board_list_relay_down_falls_back_to_push2(monkeypatch):
     def h(host, path, p):
-        if host != "data.eastmoney.com":
-            return Resp(502, None)
-        return Resp(200, RELAY[{"f62": "relay_concept_f62", "f3": "relay_concept_f3", "f124": "relay_concept_f124"}[p["key"]]])
+        return Resp(502, None) if host == "data.eastmoney.com" else Resp(200, PUSH2["clist_concept"])
     calls = router(monkeypatch, h)
     r = e.board_list("concept")
-    assert r["route"] == "relay" and "502" in r["route_errors"]["push2"]
-    first = RELAY["relay_concept_f62"]["data"]["diff"][0]
-    b = r["boards"][0]
-    pct_raw = next(x["f3"] for x in RELAY["relay_concept_f3"]["data"]["diff"] if x["f12"] == first["f12"])
-    assert b["code"] == first["f12"] and b["main_net_yuan"] == first["f62"] and b["pct"] == round(pct_raw / 100, 2) and b["amount_yuan"] is None
-    assert r["source_time"].startswith("20261204")
-    assert {c[0] for c in calls} == {"push2delay.eastmoney.com", "push2.eastmoney.com", "data.eastmoney.com"}
+    assert r["route"] == "push2" and "502" in r["route_errors"]["relay"]
+    assert calls[0][0] == "data.eastmoney.com" and calls[1][0] != "data.eastmoney.com", "先转发、后 push2"
     m = e.board_list_map(r, {"as_of": "2026-12-04"})
-    assert m["status"] == "partial" and m["missing"][0]["record_key"] == "push2" and m["evidence"][0]["period"] == "2026-12-04"
+    assert m["status"] == "partial" and m["missing"][0]["record_key"] == "relay"
 
 
 def test_board_list_push2_fields(monkeypatch):
@@ -75,26 +99,28 @@ def test_board_list_push2_fields(monkeypatch):
 
 
 def test_board_list_relay_counts(monkeypatch):
-    def h(host, path, p):
-        if host != "data.eastmoney.com":
-            return Resp(502, None)
-        if p["key"] in ("f104", "f105", "f106"):
-            rows = [{"f12": x["f12"], "f13": 90, "f14": x["f14"], p["key"]: {"f104": 10, "f105": 18, "f106": 1}[p["key"]]} for x in RELAY["relay_concept_f62"]["data"]["diff"]]
-            return Resp(200, {"rc": 0, "data": {"total": len(rows), "diff": rows}})
-        return Resp(200, RELAY[{"f62": "relay_concept_f62", "f3": "relay_concept_f3", "f124": "relay_concept_f124"}[p["key"]]])
-    router(monkeypatch, h)
+    counts = {x["f12"]: {"f104": 10, "f105": 18, "f106": 1} for x in RELAY["relay_concept_f62"]["data"]["diff"]}
+    body = merged("relay_concept_f62", "relay_concept_f3", "relay_concept_f124", extra=counts)
+    calls = router(monkeypatch, lambda host, path, p: Resp(200, body) if host == "data.eastmoney.com" else Resp(502, None))
     r = e.board_list("concept", with_counts=True)
     assert all(b["members_est"] == 29 and b["up"] == 10 and b["down"] == 18 for b in r["boards"])
+    assert len(calls) == 1, "家数和别的列同一次请求带回来"
+    assert all(b["members_est"] is None for b in e.board_list("concept")["boards"]), "不要家数时不估"
 
 
 def test_only_relay_route_skips_push2(monkeypatch):
-    calls = router(monkeypatch, lambda host, path, p: Resp(200, RELAY["relay_member_BK1130_f62"]))
+    # 转发不认 fltt:价格、涨跌幅乘了 100(2026-12-15 实测同一只 push2 给 24.59 / 5.63,转发给 2459 / 563),市值原样
+    body = merged("relay_member_BK1130_f62", extra={"600410": {"f2": 1234, "f3": -563, "f20": 11285219470, "f21": 10140232865}})
+    calls = router(monkeypatch, lambda host, path, p: Resp(200, body))
     r = e.board_members(["BK1130"], routes=["relay"])
     assert {c[0] for c in calls} == {"data.eastmoney.com"} and r["route"] == "relay"
+    assert calls[0][2]["key"].split(",")[0] == "f62" and {"f2", "f3", "f20", "f21"} <= set(calls[0][2]["key"].split(","))
     b = r["boards"][0]
     assert b["total"] == 29 and len(b["members"]) == 29
     m = b["members"][0]
-    assert m["code"] == "600410" and m["mkt"] == 1 and m["price"] is None and m["main_net_yuan"] == 2838037536
+    assert m == {"code": "600410", "mkt": 1, "name": m["name"], "price": 12.34, "pct": -5.63, "main_net_yuan": 2838037536,
+                 "float_cap_yuan": 10140232865, "total_cap_yuan": 11285219470}
+    assert b["members"][1]["price"] is None, "源站没给的列留空,不当 0"
     with pytest.raises(ValueError):
         e.board_members(["BK1130"], routes=["push3"])
     with pytest.raises(ValueError):
@@ -143,20 +169,23 @@ def test_stock_flow_relay_sweeps_industry_groups(monkeypatch):
         if host != "data.eastmoney.com":
             return Resp(502, None)
         if p["code"] == "m:90+s:2":
-            return Resp(200, RELAY[f"relay_industry1_{p['key']}"])
-        if p["key"] == "f124":
-            return Resp(200, {"rc": 0, "data": {"total": 1, "diff": [{"f12": "000001", "f13": 0, "f14": "x", "f124": 1796358233}]}})
+            assert p["key"] == "f104,f105,f106", "行业家数一次请求"
+            return Resp(200, merged("relay_industry1_f104", "relay_industry1_f105", "relay_industry1_f106"))
+        assert p["key"].split(",")[0] == "f62" and {"f66", "f72", "f124"} <= set(p["key"].split(","))
         codes = [c[2:] for c in p["code"].split("+")[0].split(",")]
         n = sum(sizes[c] for c in codes)
-        rows = [{"f12": f"{abs(hash(c)) % 10**6:06d}", "f13": 1 if i % 2 else 0, "f14": c, "f62": i} for c in codes for i in range(2)]
+        rows = [{"f12": f"{abs(hash(c)) % 10**6:06d}", "f13": 1 if i % 2 else 0, "f14": c, "f62": i, "f66": 2 * i, "f72": -i,
+                 "f124": 1796358233 if i else 1796350000} for c in codes for i in range(2)]
         return Resp(200, {"rc": 0, "data": {"total": min(n, 600) if "+m:" in p["code"] else n, "diff": rows}})
     calls = router(monkeypatch, h)
     r = e.stock_flow()
-    assert r["route"] == "relay" and r["source_time"] == "20261204122353" and "push2" in r["route_errors"]
-    asked = [c[2]["code"] for c in calls if c[0] == "data.eastmoney.com" and c[2]["key"] == "f62"]
+    assert r["route"] == "relay" and r["source_time"] == "20261204122353" and r["route_errors"] == {}
+    assert {c[0] for c in calls} == {"data.eastmoney.com"}, "转发取到了就不碰 push2"
+    asked = [c[2]["code"] for c in calls if c[2]["code"] != "m:90+s:2"]
     flat = {b[2:] for code in asked for b in code.split("+")[0].split(",")}
     assert flat == set(sizes)
-    assert r["rows"][0]["super_net_yuan"] is None and r["expected"] == sum(sizes.values())
+    row = next(x for x in r["rows"] if x["main_net_yuan"] == 1)
+    assert (row["super_net_yuan"], row["big_net_yuan"]) == (2, -1) and r["expected"] == sum(sizes.values())
     m = e.stock_flow_map(r, {"as_of": "2026-12-04"})
     assert m["evidence"][0]["period"] == "2026-12-04"
 

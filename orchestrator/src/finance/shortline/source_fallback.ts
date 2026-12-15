@@ -1,5 +1,5 @@
 /**
- * 盯盘取数的「先后候补」：同一个量按 腾讯 → 东财 push2 → 东财数据页转发 → 新浪（有的才排）的顺序取，哪个能取到用哪个；
+ * 盯盘取数的「先后候补」：同一个量按 腾讯 → 东财（数据页转发、push2，各接口自己排先后）→ 新浪（有的才排）的顺序取，哪个能取到用哪个；
  * 并记下每个源、每个接口最近一次的成败和原因。失败的源进冷却（COOLDOWN_MS 之后再试一次），不每次请求都去撞一遍 502。
  *
  * - 题材分类只有一套（腾讯名单 + 东财按名称补充，见 theme_em_supplement.ts）；候补只发生在「同一个量」上，题材代码不跟着源变。
@@ -235,7 +235,7 @@ export function describeRecord(r: SourceRecord, nowMs = Date.now()): string {
 export interface Tried { source: SourceId; label: string; state: "used" | "failed" | "cooling" | "skipped"; reason: string | null }
 export interface StepResult<T> { data: T; used: SourceId; errors?: Partial<Record<SourceId, string>> }
 export interface Step<T> {
-  /** 这一步能走哪几个源（一个调用可能内部换几条路，比如东财 push2 → 转发） */
+  /** 这一步能走哪几个源（一个调用可能内部换几条路，比如东财数据页转发 → push2） */
   sources: SourceId[];
   /** allowed = sources 里没在冷却的；返回 null 表示这一步取到了但不能用（比如日期不对），原因写在 why 里 */
   run: (allowed: SourceId[]) => Promise<StepResult<T> | { none: string; errors?: Partial<Record<SourceId, string>> }>;

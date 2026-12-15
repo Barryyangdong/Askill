@@ -4920,7 +4920,7 @@
         "routes": 2
       },
       "cache_max_age_sec": 30,
-      "endpoint_label": "push2 clist(m:90+t:3 / m:90+s:2|4|8);data.eastmoney.com dataapi/bkzj/getbkzj 转发",
+      "endpoint_label": "data.eastmoney.com dataapi/bkzj/getbkzj 转发(一次带全部列);push2 clist(m:90+t:3 / m:90+s:2|4|8)",
       "notes": "东财自己的板块分类(BK 开头),盯盘只按名称映射到题材名单当对照、补成分。主力净额元(= 超大单 + 大单,东财阈值)。转发那一路一次只给一个字段:没有成交额;with_counts=true 时另取上涨 / 下跌 / 平盘家数估成分股数(停牌不计)。routes = push2 / relay 的子集,按给的顺序试(不给 = 先 push2 后 relay);每一路的失败原因写在 result.route_errors,盯盘据此记健康、进冷却。"
     },
     {
@@ -4950,7 +4950,7 @@
         "routes": 2
       },
       "cache_max_age_sec": 300,
-      "endpoint_label": "push2 clist(b:BKxxxx);data.eastmoney.com dataapi/bkzj/getbkzj 转发(超 600 只按沪 / 深北拆)",
+      "endpoint_label": "data.eastmoney.com dataapi/bkzj/getbkzj 转发(超 600 只按沪 / 深北拆);push2 clist(b:BKxxxx)",
       "notes": "codes 为 1..40 个 BK 开头的东财板块代码。只给东财市场号 mkt(1 沪 / 0 深或北),不按代码猜市场。routes = push2 / relay 的子集,按给的顺序试(不给 = 先 push2 后 relay);每一路的失败原因写在 result.route_errors,盯盘据此记健康、进冷却。"
     },
     {
@@ -4976,7 +4976,7 @@
         "routes": 2
       },
       "cache_max_age_sec": 60,
-      "endpoint_label": "push2 clist(沪深京 A 股);data.eastmoney.com dataapi/bkzj/getbkzj 转发(按东财一级行业拼组,约 15 次请求)",
+      "endpoint_label": "data.eastmoney.com dataapi/bkzj/getbkzj 转发(按东财一级行业拼组,十来次请求);push2 clist(沪深京 A 股)",
       "notes": "元;主力 = 超大单 + 大单,按东财的大小单阈值(和腾讯逐笔单笔 ≥ 20 万元或 ≥ 6 万股的口径不同,不能拼接)。盯盘用它 × 题材成分名单自己汇总题材资金流。routes = push2 / relay 的子集,按给的顺序试(不给 = 先 push2 后 relay);每一路的失败原因写在 result.route_errors,盯盘据此记健康、进冷却。"
     },
     {

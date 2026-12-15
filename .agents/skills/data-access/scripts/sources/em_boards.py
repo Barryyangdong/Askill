@@ -28,7 +28,9 @@ from common import EM_PUSH2_HOSTS, EM_PUSH2HIS_HOSTS, TZ_SH, UA  # noqa: E402
 from sources._http import em  # noqa: E402
 from sources.mappers import ev, extracted, out  # noqa: E402
 
-ROUTES = ("push2", "relay")
+# 转发排在前面:服务器上 push2 / push2delay 的 clist 连接几乎全被断开(2026-12-15 线上逐个试过:板块榜、成分、逐只主力净额走 push2 全断,
+# 走转发都取到),转发一次就能带上全部字段,口径和 push2 一样。push2 留作候补
+ROUTES = ("relay", "push2")
 ROUTE_LABEL = {"push2": "东财 push2", "relay": "东财数据页转发"}
 _REF = {"User-Agent": UA, "Referer": "https://data.eastmoney.com/bkzj/hy.html"}
 _RELAY = "https://data.eastmoney.com/dataapi/bkzj/getbkzj"
@@ -115,6 +117,8 @@ def _clist(fs: str, fields: str, fid: str = "f62") -> tuple[list[dict], int]:
 
 
 def _relay(key: str, code: str) -> tuple[list[dict], int]:
+    """data.eastmoney.com 的板块资金转发。key 可以是逗号分隔的多列:按第一列降序,回 key 里列出的每一列(外加 f12 / f13 / f14)。
+    它不认 fltt:价格、涨跌幅是乘了 100 的整数(实测 2026-12-15:f2=2459 即 24.59 元,f3=563 即 5.63%),金额、市值、家数原样。"""
     r = em(_RELAY, params={"key": key, "code": code}, headers=_REF, timeout=12, ext="json")
     if r.status_code != 200:
         raise RuntimeError(f"data.eastmoney.com HTTP {r.status_code}")
@@ -139,6 +143,12 @@ def _latest(rows: list[dict]) -> str:
     return stamps[-1] if stamps else ""
 
 
+def _pct(v: Any) -> Optional[float]:
+    """转发那一路的涨跌幅是乘了 100 的整数"""
+    x = _f(v)
+    return None if x is None else round(x / 100, 2)
+
+
 def _est(x: dict) -> Optional[int]:
     parts = [_f(x.get(k)) for k in ("f104", "f105", "f106")]
     return None if all(p is None for p in parts) else int(sum(p or 0 for p in parts))
@@ -161,8 +171,8 @@ def board_list(board_type: str = "all", routes: Any = None, with_counts: bool = 
     """东财板块榜。board_type: concept / industry1 / industry2 / industry3 / all。
 
     返回 {boards: [{code(BK…), name, kind, pct(%), main_net_yuan, amount_yuan|None, up|None, down|None, members_est|None}], source_time(YYYYMMDDHHMMSS,取不到空串),
-    route(push2|relay), route_errors: {route: 原因}}。转发那一路没有成交额(一次只给一个字段,不为它多打请求)。
-    with_counts:另取上涨 / 下跌 / 平盘家数,members_est = 三者之和(停牌的不在里面,所以是估计);转发那一路每类多 3 次请求。
+    route(relay|push2), route_errors: {route: 原因}}。两路字段一样;转发那一路每类一次请求就带上全部列。
+    with_counts:members_est = 上涨 + 下跌 + 平盘家数之和(停牌的不在里面,所以是估计)。
     """
     kinds = tuple(BOARD_KINDS) if board_type == "all" else (board_type,)
     if any(k not in BOARD_KINDS for k in kinds):
@@ -179,25 +189,14 @@ def board_list(board_type: str = "all", routes: Any = None, with_counts: bool = 
         return boards, _latest(raw)
 
     def relay() -> tuple[list[dict], str]:
-        boards = []
+        boards, raw = [], []
         for k in kinds:
-            net, _ = _relay("f62", BOARD_KINDS[k])
-            pct: dict[str, float] = {}
-            for x in _relay("f3", BOARD_KINDS[k])[0]:
-                v = _f(x.get("f3"))
-                if v is not None:
-                    pct[str(x.get("f12"))] = round(v / 100, 2)
-            counts: dict[str, dict] = {}
-            if with_counts:
-                for key in ("f104", "f105", "f106"):
-                    for x in _relay(key, BOARD_KINDS[k])[0]:
-                        counts.setdefault(str(x.get("f12")), {})[key] = x.get(key)
-            boards += [{"code": str(x["f12"]), "name": str(x.get("f14") or ""), "kind": k, "pct": pct.get(str(x["f12"])),
-                        "main_net_yuan": _f(x.get("f62")), "amount_yuan": None,
-                        "up": _f(counts.get(str(x["f12"]), {}).get("f104")), "down": _f(counts.get(str(x["f12"]), {}).get("f105")),
-                        "members_est": _est(counts[str(x["f12"])]) if str(x["f12"]) in counts else None} for x in net if _BK.fullmatch(str(x.get("f12") or ""))]
-        stamp = _latest(_relay("f124", BOARD_KINDS[kinds[0]])[0])
-        return boards, stamp
+            rows, _ = _relay("f62,f3,f6,f104,f105,f106,f124", BOARD_KINDS[k])
+            raw += rows
+            boards += [{"code": str(x["f12"]), "name": str(x.get("f14") or ""), "kind": k, "pct": _pct(x.get("f3")),
+                        "main_net_yuan": _f(x.get("f62")), "amount_yuan": _f(x.get("f6")), "up": _f(x.get("f104")), "down": _f(x.get("f105")),
+                        "members_est": _est(x) if with_counts else None} for x in rows if _BK.fullmatch(str(x.get("f12") or ""))]
+        return boards, _latest(raw)
 
     (boards, stamp), route, errors = _try(_routes(routes), {"push2": push2, "relay": relay})
     if not boards:
@@ -254,7 +253,7 @@ def board_members(codes: Any, routes: Any = None) -> dict:
     """一批东财板块的成分股。codes: 1..40 个 BK 开头的板块代码。
 
     返回 {boards: [{code, total, members: [{code(6 位), mkt(东财市场号 1 沪 / 0 深或北), name, price, pct(%), main_net_yuan, float_cap_yuan, total_cap_yuan}], error?}],
-    route, route_errors}。转发那一路只有代码、名称、主力净额,价格和市值是 None。某个板块取不到只记在它自己的 error 里。
+    route, route_errors}。两路字段一样。某个板块取不到只记在它自己的 error 里。
     """
     if not isinstance(codes, list) or not 1 <= len(codes) <= MEMBER_CODES_MAX or any(not isinstance(c, str) or not _BK.fullmatch(c) for c in codes):
         raise ValueError(f"codes 须为 1..{MEMBER_CODES_MAX} 个 BK 开头的东财板块代码")
@@ -263,7 +262,7 @@ def board_members(codes: Any, routes: Any = None) -> dict:
         if route == "push2":
             rows, total = _clist(f"b:{code}", "f2,f3,f12,f13,f14,f20,f21,f62")
             return {"code": code, "total": total or len(rows), "members": [m for m in (_member(x, False) for x in rows) if m]}
-        rows, total, _full = _relay_all("f62", f"b:{code}")
+        rows, total, _full = _relay_all("f62,f2,f3,f20,f21", f"b:{code}")
         return {"code": code, "total": total, "members": [m for m in (_member(x, True) for x in rows) if m]}
 
     def run(route: str) -> list[dict]:
@@ -323,7 +322,7 @@ def stock_flow(routes: Any = None) -> dict:
     route, route_errors}。
     - push2:clist 一次翻完全市场,带超大单 f66、大单 f72。
     - relay:转发一次最多 600 行,所以按东财一级行业(31 个,覆盖全部 A 股)拼成每组不超过约 520 只的几组来取,单个超 600 的按沪 / 深北拆;
-      先用上涨 / 下跌 / 平盘家数估每个行业多大(3 次请求),整轮约 15 次请求。没有超大单、大单的拆分。
+      先用上涨 / 下跌 / 平盘家数估每个行业多大(1 次请求),整轮十来次请求;同样带超大单 f66、大单 f72。
     """
     def push2() -> tuple[list[dict], str, Optional[int]]:
         rows, total = _clist(A_FS, "f12,f13,f14,f62,f66,f72,f124")
@@ -334,26 +333,22 @@ def stock_flow(routes: Any = None) -> dict:
     def relay() -> tuple[list[dict], str, Optional[int]]:
         fs = BOARD_KINDS["industry1"]
         size: dict[str, int] = {}
-        for key in ("f104", "f105", "f106"):
-            for x in _relay(key, fs)[0]:
-                c = str(x.get("f12") or "")
-                if _BK.fullmatch(c):
-                    size[c] = size.get(c, 0) + int(_f(x.get(key)) or 0)
+        for x in _relay("f104,f105,f106", fs)[0]:
+            c = str(x.get("f12") or "")
+            if _BK.fullmatch(c):
+                size[c] = _est(x) or 0
         if not size:
             raise RuntimeError("东财一级行业名单是空的")
         got: dict[str, dict] = {}
         total = 0
-        stamp = ""
         for group in _pack(list(size.items())):
-            rows, n, _full = _relay_all("f62", ",".join(f"b:{c}" for c in group))
+            rows, n, _full = _relay_all("f62,f66,f72,f124", ",".join(f"b:{c}" for c in group))
             total += n
             for x in rows:
                 got[f"{x.get('f13')}.{x.get('f12')}"] = x
-            if not stamp:
-                stamp = _latest(_relay("f124", f"b:{group[-1]}")[0])
         rows_out = [{"code": str(x["f12"]), "mkt": int(_f(x.get("f13")) or 0), "name": str(x.get("f14") or ""), "main_net_yuan": _f(x.get("f62")),
-                     "super_net_yuan": None, "big_net_yuan": None} for x in got.values() if re.fullmatch(r"\d{6}", str(x.get("f12") or ""))]
-        return rows_out, stamp, total or None
+                     "super_net_yuan": _f(x.get("f66")), "big_net_yuan": _f(x.get("f72"))} for x in got.values() if re.fullmatch(r"\d{6}", str(x.get("f12") or ""))]
+        return rows_out, _latest(list(got.values())), total or None
 
     (rows, stamp, expected), route, errors = _try(_routes(routes), {"push2": push2, "relay": relay})
     if not rows:

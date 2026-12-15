@@ -10,7 +10,7 @@
  * | 题材名单 | 腾讯板块（theme_universe.ts），每个交易日收盘后取一次并落盘 | 每天一次 |
  * | 全部题材、天梯、龙头、风向标、开仓读数 | 名单 × 全市场扫描的报价（腾讯，30 秒一轮）聚合；连板数与首封时间用题材涨停那一块的涨停池 | 跟着扫描 |
  * | 逐日历史（近 10 个交易日） | 回测面板 `tactics/panel/` 和本机收盘记录 `shortline/theme-days/`，按今天的名单回算 | 每天一次 |
- * | 题材资金流向 | 自动按候补顺序：腾讯板块榜 tx_board_rank → 东财逐只主力净额 em_stock_flow × 题材成分名单自己汇总（push2 → 数据页转发）；可手动只用其中一个，新浪 sina_board_flow 只当对照 | 腾讯 30 秒，东财 90 秒 |
+ * | 题材资金流向 | 自动按候补顺序：腾讯板块榜 tx_board_rank → 东财逐只主力净额 em_stock_flow × 题材成分名单自己汇总（数据页转发 → push2）；可手动只用其中一个，新浪 sina_board_flow 只当对照 | 腾讯 30 秒，东财 90 秒 |
  * | 资金流折线 | 腾讯时 tx_board_series（整天由腾讯给）；东财时本机每取一次记一个点（从切过去那一刻起攒）；同一天不拼接两个源 | 60 秒 |
  * | 指数 | tx_quotes_batch | 15 秒 |
  * | 竞价榜 | 全市场扫描（见 watch_auction.ts） | 跟着扫描，09:25 定格 |
@@ -411,11 +411,11 @@ async function loadAltFlow(ctx: ServiceContext, fetch: Fetch, signal: AbortSigna
 interface EmFlowResult { rows: { code: string; mkt: number | null; name: string; main_net_yuan: number | null }[]; source_time: string; expected: number | null }
 const bjHm = (d: Date) => dateFormat("en-GB", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
 /**
- * 东财逐只主力净额（push2 → 数据页转发，冷却中的那条跳过）。代码按东财市场号 + 题材名单里有没有这只换成带前缀的（不按代码首位猜）；
+ * 东财逐只主力净额（数据页转发 → push2：服务器上 push2 的列表接口几乎全被断开，2026-12-15；冷却中的那条跳过）。代码按东财市场号 + 题材名单里有没有这只换成带前缀的（不按代码首位猜）；
  * 数据日期不是 quoteDay 的不用。
  */
 export async function loadEmFlow(ctx: ServiceContext, quoteDay: string, u: Universe | null, fetch: Fetch, signal: AbortSignal, now: () => Date = () => new Date()): Promise<{ data: EmFlowRaw } | { none: string }> {
-  const res = await runChain<EmFlowResult>(ctx.dataRoot, "stock_flow", [{ sources: ["em_push2", "em_relay"], run: (allowed) => emCall<EmFlowResult>(ctx, fetch, "em_stock_flow", {}, allowed, signal) }], () => now().getTime());
+  const res = await runChain<EmFlowResult>(ctx.dataRoot, "stock_flow", [{ sources: ["em_relay", "em_push2"], run: (allowed) => emCall<EmFlowResult>(ctx, fetch, "em_stock_flow", {}, allowed, signal) }], () => now().getTime());
   if (!res.data) throw new Error(res.reason ?? "东财逐只主力净额没取到");
   const st = res.data.source_time ?? "";
   const d = /^\d{14}$/.test(st) ? `${st.slice(0, 4)}-${st.slice(4, 6)}-${st.slice(6, 8)}` : "";

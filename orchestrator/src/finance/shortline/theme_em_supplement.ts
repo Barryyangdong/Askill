@@ -13,7 +13,7 @@
  * 名单里的题材不会因为当天取不到东财就少了一批；文件里写明东财成分是哪天取的。腾讯以后有了同名概念时，那个东财题材退下（记在 retired 里）。
  * 合并是幂等的：名单里由东财补的成分、东财题材都带标记，重新合并前先去掉。
  *
- * 东财板块榜和成分走 em_board_list / em_board_members（push2 → 数据页转发），每天收盘后补一次（约 150 个板块的成分，几分钟），
+ * 东财板块榜和成分走 em_board_list / em_board_members（数据页转发 → push2），每天收盘后补一次（约 150 个板块的成分，几分钟），
  * 映射表第一次建之前在任何时候都可以补。来源健康和冷却见 source_fallback.ts（接口 em_boards）。
  */
 import fs from "node:fs";
@@ -169,7 +169,7 @@ export async function refreshEmMap(ctx: ServiceContext, u: Universe, signal: Abo
   const boards: EmBoardRow[] = [];
   let date: string | null = null, route: string | null = null;
   for (const [board_type, with_counts] of [["concept", true], ["industry1", false], ["industry2", false]] as const) {
-    const res = await runChain(ctx.dataRoot, "em_boards", [{ sources: ["em_push2", "em_relay"], run: (allowed) => emCall<{ boards: EmBoardRow[]; source_time: string }>(ctx, fetch, "em_board_list", { board_type, with_counts }, allowed, signal) }]);
+    const res = await runChain(ctx.dataRoot, "em_boards", [{ sources: ["em_relay", "em_push2"], run: (allowed) => emCall<{ boards: EmBoardRow[]; source_time: string }>(ctx, fetch, "em_board_list", { board_type, with_counts }, allowed, signal) }]);
     if (!res.data) return fail(`东财板块榜（${board_type}）没取到：${res.reason}`);
     boards.push(...res.data.boards);
     const st = res.data.source_time;
@@ -212,7 +212,7 @@ export async function refreshEmMap(ctx: ServiceContext, u: Universe, signal: Abo
   for (let i = 0; i < want.length; i += MEMBER_BATCH) {
     if (signal.aborted) return fail("取消了");
     const codes = want.slice(i, i + MEMBER_BATCH);
-    const res = await runChain(ctx.dataRoot, "em_boards", [{ sources: ["em_push2", "em_relay"], run: (allowed) => emCall<{ boards: { code: string; members: EmMemberRow[]; error?: string }[] }>(ctx, fetch, "em_board_members", { codes }, allowed, signal) }]);
+    const res = await runChain(ctx.dataRoot, "em_boards", [{ sources: ["em_relay", "em_push2"], run: (allowed) => emCall<{ boards: { code: string; members: EmMemberRow[]; error?: string }[] }>(ctx, fetch, "em_board_members", { codes }, allowed, signal) }]);
     if (!res.data) { memberErr = res.reason; continue; }
     for (const b of res.data.boards) if (!b.error) membersBy.set(b.code, [...new Set(b.members.flatMap((m) => { const s = emSymbol(m.code, m.mkt, has); return s ? [s] : []; }))]);
   }

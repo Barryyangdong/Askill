@@ -153,6 +153,23 @@ const emFetch = (calls: string[] = [], down = false) => fetchOf((endpoint, args)
   return fail("测试里没有这个端点");
 }, calls);
 
+test("东财板块榜、成分先走数据页转发、再走 push2（服务器上 push2 的列表接口几乎全被断开，2026-12-15 线上逐个试过）", async () => {
+  const ctx = tmpCtx();
+  try {
+    const routes: [string, unknown][] = [];
+    const inner = emFetch();
+    const fetch = (async (c: ServiceContext, req: { endpoint: string; args?: Record<string, unknown> }) => {
+      routes.push([req.endpoint, req.args?.routes]);
+      return (inner as unknown as (c: ServiceContext, r: typeof req) => Promise<unknown>)(c, req);
+    }) as unknown as F;
+    await refreshEmMap(ctx, universe(), signal, { fetch, now: () => at("15:30") });
+    assert.ok(routes.some(([e]) => e === "em_board_list") && routes.some(([e]) => e === "em_board_members"));
+    assert.deepEqual(routes[0], ["em_board_list", ["relay", "push2"]], "先转发、后 push2");
+    // 这份假数据里 push2 报了 502：之后 push2 冷却，只走转发
+    for (const [endpoint, r] of routes.slice(1)) assert.deepEqual(r, ["relay"], `${endpoint}：push2 冷却中只走转发`);
+  } finally { clean(ctx); }
+});
+
 test("东财代码换成带前缀的：按东财市场号和名单里有没有，不按代码首位猜", () => {
   const has = (s: string) => ["sh600001", "sz000001", "bj830001"].includes(s);
   assert.deepEqual([emSymbol("600001", 1, has), emSymbol("000001", 0, has), emSymbol("830001", 0, has), emSymbol("600001", 0, has), emSymbol("12345", 1, has), emSymbol("000001", null, has)],
@@ -316,12 +333,12 @@ test("资金流：东财取不到、腾讯正常时照常用腾讯；手动指�
     assert.equal(calls.filter((c) => c === "em_stock_flow").length, 0, "腾讯取得到：自动时不去打东财");
     const man = await poll(ctx, d, { parts: ["flow"], flow_source: "eastmoney" });
     assert.equal(man.flow!.data, null);
-    assert.match(man.flow!.reason!, /东财 push2：拒绝访问（HTTP 502）；东财数据页转发：连不上/);
+    assert.match(man.flow!.reason!, /东财数据页转发：连不上；东财 push2：拒绝访问（HTTP 502）/, "先试数据页转发、再试 push2");
     resetWatchThemes(); resetSourceStatus();
     state.tx = "down";
     const both = await poll(ctx, d);
     assert.equal(both.flow!.data, null);
-    assert.match(both.flow!.reason!, /^腾讯：.*拒绝访问（HTTP 502）；东财：.*东财 push2：拒绝访问（HTTP 502）.*东财数据页转发：连不上/);
+    assert.match(both.flow!.reason!, /^腾讯：.*拒绝访问（HTTP 502）；东财：.*东财数据页转发：连不上.*东财 push2：拒绝访问（HTTP 502）/);
   } finally { clean(ctx); }
 });
 
