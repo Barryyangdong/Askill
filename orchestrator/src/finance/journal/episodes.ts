@@ -24,15 +24,8 @@ import { bookKey, replayOrder, replayTrades, buyAccountFor, sellAccountFor, type
 import { estimateFee, type FeeConfig } from "./fees.ts";
 import { daysBetween, pyRound, sum } from "./num.ts";
 
-export const A_SHARE = /^\d{6}$/;
-/**
- * 六位代码里不是股票的:1、5 开头的基金 / ETF / LOF / 债券 / 可转债 / 深市回购,沪市 01、02 开头的国债,204 开头的沪市国债逆回购。
- * 🔴 交易日志只算 A 股股票:ETF、债券混进来会算进股票的胜率和纪律统计,还会按股票扣印花税(审计 2026-10-11 Codex 范围 2 第 7 条)。
- *    持仓页照常算它们(那是资产),只是不进交易日志。B 股另由持仓页的规则提示。
- */
-export const CN_NOT_STOCK = /^(?:[15]\d{5}|0[12]\d{4}|204\d{3})$/;
-/** 能进交易日志的代码:A 股股票(六位代码、不是基金债券回购) */
-export const isJournalSymbol = (symbol: string): boolean => A_SHARE.test(symbol) && !CN_NOT_STOCK.test(symbol);
+import { isJournalSymbol } from "../market_symbol.ts";
+export { A_SHARE, CN_NOT_STOCK, isJournalSymbol } from "../market_symbol.ts";
 export const JOURNAL_ONLY_STOCKS = "交易日志只管 A 股股票:代码要是 6 位数字,ETF、基金、债券、可转债、回购不记";
 const EPS = 1e-8;
 export const T0_WARNING = "有卖出超过了当天开盘前持有的股数(当天买进的当天不能卖),没证明有足够的隔夜底仓,不认定为可执行的 A 股做 T";

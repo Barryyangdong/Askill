@@ -46,8 +46,8 @@ const dateNote = (rows: readonly JournalRow[]) => (rows.some((r) => !r.episode?.
 
 export function equityCurve(rows: readonly JournalRow[]) {
   const closed = closedByExit(rows);
-  if (!closed.length) return { available: false as const, reason: "还没有已平仓且填了成交明细的交易" };
-  const points: { date: string; cum_pnl: number; pnl: number; drawdown: number }[] = [];
+  if (!closed.length) return { available: false as const, reason: "还没有卖出且填了成交明细的交易" };
+  const points: { key:string; date: string; cum_pnl: number; pnl: number; drawdown: number }[] = [];
   let cum = 0, peak = 0, peakDate: string | null = null, maxDd = 0, maxDdFrom: string | null = null, ddStart: string | null = null;
   let longest = 0, under = 0;
   for (const r of closed) {
@@ -61,7 +61,7 @@ export function equityCurve(rows: readonly JournalRow[]) {
       const dd = peak - cum;
       if (dd > maxDd) { maxDd = dd; maxDdFrom = ddStart; }
     }
-    points.push({ date: d, cum_pnl: pyRound(cum, 2), pnl: pyRound(pnl, 2), drawdown: pyRound(peak - cum, 2) });
+    points.push({ key:r.key, date: d, cum_pnl: pyRound(cum, 2), pnl: pyRound(pnl, 2), drawdown: pyRound(peak - cum, 2) });
   }
   const pnls = closed.map((r) => r.realized_pnl!);
   const wins = pnls.filter((v) => v > 0), losses = pnls.filter((v) => v < 0);
@@ -125,7 +125,7 @@ type WindowStats = ReturnType<typeof windowStats> & { win_rate?: number | null; 
 
 export function rolling(rows: readonly JournalRow[]) {
   const closed = closedByExit(rows);
-  if (!closed.length) return { available: false as const, reason: "还没有已平仓且填了成交明细的交易" };
+  if (!closed.length) return { available: false as const, reason: "还没有卖出且填了成交明细的交易" };
   const lifetime = windowStats(closed) as WindowStats;
   const windows: Record<string, WindowStats & { window: number; enough: boolean }> = {};
   // 样本不够时不拿全部冒充那个窗口:只有 12 笔却报「近 50 笔」,会让人以为打法在 50 笔的尺度上验证过
