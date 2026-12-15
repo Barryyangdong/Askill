@@ -323,7 +323,7 @@
       "layer": "3 信号",
       "function": "board_fund_flow",
       "mapper": "em_board_fund_flow",
-      "endpoint_label": "push2/clist 主力净额",
+      "endpoint_label": "数据页板块资金接口(取不到再走 push2/clist) 主力净额",
       "args": {
         "board_type": "industry",
         "period": "today",

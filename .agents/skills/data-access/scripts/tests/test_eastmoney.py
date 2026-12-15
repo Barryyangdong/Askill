@@ -107,6 +107,61 @@ def test_windows_eastmoney_lock_never_writes_before_locking(tmp_path, monkeypatc
     assert calls == [(FakeMsvcrt.LK_LOCK, 0, 1, b""), (FakeMsvcrt.LK_UNLCK, 0, 1, b"")], calls
 
 
+def _bkzj_down(params):
+    import requests
+    raise requests.exceptions.ConnectionError("Connection aborted.")
+
+
+def test_board_fund_flow_reads_data_page_api_first(monkeypatch):
+    """服务器上 push2 / push2delay 的 clist 几乎全被重置(2026-12-15 线上 272 次只成 14 次),
+    数据页「板块资金流」接口照常能取:先走它,一次回全部板块,不必翻页。
+    它不认 fltt:涨跌幅、主力净占比是乘了 100 的整数(实测同一时刻 push2 给 1.82,它给 182)。"""
+    seen = {}
+
+    def bkzj(params):
+        seen.update(params)
+        diff = [{"f12": f"BK{i:04d}", "f13": 90, "f14": f"板块{i}", "f62": (2 - i) * 1e9, "f184": 251 - i, "f3": 182 - i,
+                 "f124": 1797320397, "f204": "北方华创", "f205": "002371", "f66": 3e9, "f72": 1e9, "f78": -2e9, "f84": -1e9} for i in range(5)]
+        diff[2]["f62"] = "-"   # 上游没给的值排最后,不当 0
+        return {"rc": 0, "data": {"total": 5, "diff": list(reversed(diff))}}
+
+    def push2(*a, **k):
+        raise AssertionError("数据页接口取到了就不该再打 push2")
+
+    monkeypatch.setattr(eastmoney, "_bkzj_json", bkzj)
+    monkeypatch.setattr(eastmoney, "_push2_json", push2)
+    r = eastmoney.board_fund_flow("industry", "today", 20)
+    assert seen["code"] == "m:90+t:2" and seen["key"].split(",")[0] == "f62", "key 第一列决定排序,要是主力净额"
+    assert r["via"] == "bkzj" and r["total"] == 5 and r["expected"] == 5
+    assert [x["code"] for x in r["rows"]] == ["BK0000", "BK0001", "BK0003", "BK0004", "BK0002"]
+    top = r["rows"][0]
+    assert (top["main_net"], top["main_pct"], top["change_pct"], top["leader"], top["super_large_net"]) == (2e9, 2.51, 1.82, "北方华创", 3e9)
+    assert r["rows"][-1]["main_net"] == "-"
+    assert r["source_close_date"] == "2026-12-15"
+
+
+def test_board_fund_flow_5d_scales_its_own_percent_columns(monkeypatch):
+    def bkzj(params):
+        assert params["key"].split(",")[0] == "f164"
+        return {"rc": 0, "data": {"total": 1, "diff": [{"f12": "BK1", "f14": "x", "f164": 8.8e9, "f165": 79, "f109": -24, "f257": "长鑫科技", "f124": 1797320397}]}}
+
+    monkeypatch.setattr(eastmoney, "_bkzj_json", bkzj)
+    row = eastmoney.board_fund_flow("industry", "5d", 5)["rows"][0]
+    assert (row["main_net"], row["main_pct"], row["change_pct"], row["leader"]) == (8.8e9, 0.79, -0.24, "长鑫科技")
+
+
+def test_board_fund_flow_falls_back_to_push2(monkeypatch):
+    """数据页接口回了空表或报错:改走 push2,结果标出走的是哪条。"""
+    def push2(_path, params=None, headers=None, timeout=None):
+        return {"data": {"diff": [{"f12": "BK1", "f14": "x", "f3": 1.82, "f62": 1e8, "f184": 2.51}], "total": 1}}
+
+    monkeypatch.setattr(eastmoney, "_push2_json", push2)
+    for broken in (lambda params: {"rc": 0, "data": None}, lambda params: {"rc": 0, "data": {"total": 0, "diff": []}}, _bkzj_down):
+        monkeypatch.setattr(eastmoney, "_bkzj_json", broken)
+        r = eastmoney.board_fund_flow("industry", "today", 20)
+        assert r["via"] == "push2" and r["rows"][0]["main_pct"] == 2.51
+
+
 def test_board_fund_flow_paging_does_not_assume_requested_page_size(monkeypatch):
     """🔴 别假设上游认你请求的页大小。
 
@@ -126,8 +181,10 @@ def test_board_fund_flow_paging_does_not_assume_requested_page_size(monkeypatch)
                 for i in range(start, min(start + PAGE, TOTAL))]
         return {"data": {"diff": diff, "total": TOTAL}}
 
+    monkeypatch.setattr(eastmoney, "_bkzj_json", _bkzj_down)
     monkeypatch.setattr(eastmoney, "_push2_json", fake)
     r = eastmoney.board_fund_flow("industry", "today", 500)
+    assert r["via"] == "push2"
     assert len(r["rows"]) == TOTAL, f"该取全 {TOTAL} 个,实际 {len(r['rows'])}(第一版只拿到一页 {PAGE})"
     assert r["total"] == TOTAL
     # 尾部必须真的是负数 —— 这正是"净流出最多"那一栏要用的
@@ -142,6 +199,7 @@ def test_board_fund_flow_stops_on_empty_page(monkeypatch):
         diff = [{"f12": "B1", "f14": "x", "f3": 1.0, "f62": 1e8, "f184": 1.0}] * 100 if pn == 1 else []
         return {"data": {"diff": diff, "total": 0}}
 
+    monkeypatch.setattr(eastmoney, "_bkzj_json", _bkzj_down)
     monkeypatch.setattr(eastmoney, "_push2_json", fake)
     r = eastmoney.board_fund_flow("industry", "today", 500)
     assert len(r["rows"]) == 100

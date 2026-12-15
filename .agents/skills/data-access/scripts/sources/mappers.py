@@ -296,7 +296,7 @@ def em_board_fund_flow(result: dict, ctx: dict) -> dict:
     specs = [("main_net", f"board_main_net_{per}", "元"), ("main_pct", f"board_main_pct_{per}", "%"), ("change_pct", f"board_change_pct_{per}", "%")]
     source_day = result.get("source_close_date")
     evs = rows_fields(ctx, rows, specs, period_of=lambda r: source_day or today_str(), key_of=lambda r: f"{result.get('board_type')}|{r.get('code')}", note_of=lambda r: f"{r.get('name')} 排名 {r.get('rank')}")
-    extra = {"board_type": result.get("board_type"), "period": per, "total": result.get("total"), "source_close_date": source_day}
+    extra = {"board_type": result.get("board_type"), "period": per, "total": result.get("total"), "source_close_date": source_day, "via": result.get("via")}
     want = result.get("expected")
     if isinstance(want, int) and len(rows) < want:
         return out(evs, extra=extra, status="partial", missing=[{"field": specs[0][1], "period": today_str(), "reason": f"上游共 {result.get('total')} 个板块,应取 {want} 个,分页中途断了,只拿到 {len(rows)} 个"}])

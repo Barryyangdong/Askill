@@ -254,14 +254,59 @@ def _common_close_day(items: list) -> str:
     return days.pop() if len(days) == 1 else ""
 
 
+BKZJ_URL = "https://data.eastmoney.com/dataapi/bkzj/getbkzj"
+# 东财数据页的板块资金接口不认 fltt,涨跌幅、主力净占比这几列是乘了 100 的整数(实测 2026-12-15:f3=182 即 1.82%)
+_BKZJ_PCT = frozenset({"f3", "f184", "f109", "f165", "f160", "f175"})
+
+
+def _bkzj_json(params: dict) -> dict:
+    return em_json(BKZJ_URL, params=params, headers={"User-Agent": UA, "Referer": "https://data.eastmoney.com/bkzj/hy.html"}, timeout=15)
+
+
+def _bkzj_items(fs: str, fields: list[str]) -> tuple[list, int]:
+    """东财数据页「板块资金流」用的接口:一次回全部板块,按 key 的第一列降序,只回 key 里列出的字段。
+    🔴 服务器上 push2 / push2delay 的 clist 几乎全被重置(2026-12-15 线上 272 次只成 14 次),这条照常能取,所以排在前面。"""
+    d = _bkzj_json({"key": ",".join(fields), "code": fs})
+    if not isinstance(d, dict) or not isinstance(d.get("data"), dict):
+        raise RuntimeError(f"东财板块资金接口返回异常:rc={d.get('rc') if isinstance(d, dict) else type(d).__name__}")
+    data = d["data"]
+    items = []
+    for it in data.get("diff") or []:
+        if not isinstance(it, dict):
+            continue
+        row = dict(it)
+        for k in _BKZJ_PCT & row.keys():
+            v = row[k]
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                row[k] = round(v / 100, 2)
+        items.append(row)
+    if not items:
+        raise RuntimeError("东财板块资金接口没有返回板块")
+    # 上游按 key 第一列降序给;这里按同一列再排一遍(稳定排序,缺值的排最后),不靠上游的顺序
+    first = fields[0]
+    items.sort(key=lambda r: (0, -float(r[first])) if _is_num(r.get(first)) else (1, 0.0))
+    return items, int(data.get("total") or 0)
+
+
+def _is_num(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v
+
+
 def board_fund_flow(board_type: str = "industry", period: str = "today", top_n: int = 20) -> dict:
-    """板块资金流向排名(主力净额降序);main_net 元,main_pct %;today 另有四档净额。"""
+    """板块资金流向排名(主力净额降序);main_net 元,main_pct %;today 另有四档净额。
+    先取东财数据页的板块资金接口,取不到再走 push2 clist(两边同一份数,字段一致)。"""
     if board_type not in _BOARD_FS:
         raise ValueError(f"board_type 须为 {list(_BOARD_FS)}")
     if period not in _BOARD_PERIOD:
         raise ValueError(f"period 须为 {list(_BOARD_PERIOD)}")
     fid, f_main, f_pct, f_chg, f_leader = _BOARD_PERIOD[period]
     fields = ["f12", "f14", "f124", f_chg, f_main, f_pct] + ([f_leader] if f_leader else []) + (["f66", "f72", "f78", "f84"] if period == "today" else [])
+    try:
+        # key 的第一列决定排序:放主力净额那一列
+        items, total = _bkzj_items(_BOARD_FS[board_type], list(dict.fromkeys([fid, *fields])))
+        return _board_fund_rows(items, total, board_type, period, top_n, f_main, f_pct, f_chg, f_leader, expected=min(top_n, total) if total else None, via="bkzj")
+    except Exception:  # noqa: BLE001 — 换 push2 再试一次;那边也失败就抛那边的错
+        pass
     base = {"pz": "200", "po": "1", "np": "1", "fltt": "2", "invt": "2", "fid": fid, "fs": _BOARD_FS[board_type], "fields": ",".join(dict.fromkeys(fields))}
 
     def page(pn: int):
@@ -286,6 +331,11 @@ def board_fund_flow(board_type: str = "industry", period: str = "today", top_n: 
             break
     # 🔴 中途空页 / 短页不能证明取完:上游说有 total 条、请求了 top_n 条,实际少于 min(两者) 就是半份(映射层标 partial)
     expected = min(top_n, total) if total else None
+    return _board_fund_rows(items, total, board_type, period, top_n, f_main, f_pct, f_chg, f_leader, expected=expected, via="push2")
+
+
+def _board_fund_rows(items: list, total: int, board_type: str, period: str, top_n: int, f_main: str, f_pct: str, f_chg: str, f_leader: Optional[str],
+                     expected: Optional[int], via: str) -> dict:
     total = max(total, len(items))
     rows = []
     for i, it in enumerate(items):
@@ -294,7 +344,7 @@ def board_fund_flow(board_type: str = "industry", period: str = "today", top_n: 
         if period == "today":
             row.update({"super_large_net": it.get("f66", 0), "large_net": it.get("f72", 0), "medium_net": it.get("f78", 0), "small_net": it.get("f84", 0)})
         rows.append(row)
-    return {"board_type": board_type, "period": period, "total": total, "expected": expected, "rows": rows[:top_n], "source_close_date": _common_close_day(items[:top_n])}
+    return {"board_type": board_type, "period": period, "total": total, "expected": expected, "rows": rows[:top_n], "source_close_date": _common_close_day(items[:top_n]), "via": via}
 
 
 DRAGON_PAGE_SIZE = 500

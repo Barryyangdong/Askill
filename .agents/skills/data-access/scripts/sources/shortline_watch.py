@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sources import astock_ported as P  # noqa: E402
 from sources import shortline as S  # noqa: E402
 from sources import sina  # noqa: E402
-from sources._http import DataNotAvailable  # noqa: E402
+from sources._http import DataNotAvailable, NotYetPublished  # noqa: E402
 
 # ---------------------------------------------------------------- 昨日梯队
 
@@ -113,13 +113,16 @@ def build_turnover_top(date: Optional[str] = None, top: int = 10) -> dict:
         day = S.review_day(date)
         n = S.now_sh()
         if day == S.today_sh() and n.hour < _TDX_HOUR:
-            raise DataNotAvailable(f"{day} 的通达信盘后包 {_TDX_HOUR} 点后才发布")
+            raise NotYetPublished(f"{day} 的通达信盘后包 {_TDX_HOUR} 点后才发布")
     else:
         from sources.astock_defaults import latest_trading_day
         day = latest_trading_day(_TDX_HOUR)
     frame = P.tdx_daily_package(day)
     dates = {str(x) for x in frame["date"].unique()}
     if dates != {day}:
+        # 当天过了 17 点、通达信还挂着上一天的包:是还没发布,不是源站坏了
+        if date and day == S.today_sh() and all(d < day for d in dates):
+            raise NotYetPublished(f"{day} 的通达信盘后包还没发布(现在挂的是 {sorted(dates)[-1]})")
         raise DataNotAvailable(f"通达信盘后包的日期是 {sorted(dates)}，不是 {day}")
     rows: list[dict[str, Any]] = []
     for rec in frame.to_dict("records"):

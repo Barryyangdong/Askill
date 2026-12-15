@@ -15,7 +15,12 @@ def _pages(total: int, sizes: dict[int, int]):
     return fake
 
 
+def _bkzj_down(params):
+    raise RuntimeError("数据页接口不通")
+
+
 def test_board_fund_flow_short_page_with_rows_left_is_partial(monkeypatch):
+    monkeypatch.setattr(eastmoney, "_bkzj_json", _bkzj_down)   # 这里测的是 push2 翻页那条路
     monkeypatch.setattr(eastmoney, "_push2_json", _pages(496, {1: 100, 2: 0}))
     r = eastmoney.board_fund_flow("industry", "today", 500)
     assert len(r["rows"]) == 100 and r["expected"] == 496
@@ -26,6 +31,15 @@ def test_board_fund_flow_short_page_with_rows_left_is_partial(monkeypatch):
     r = eastmoney.board_fund_flow("industry", "today", 500)
     m = mappers.em_board_fund_flow(r, _ctx(symbol="MARKET", market="CN", source="eastmoney", ep={"id": "em_board_fund_flow"}))
     assert len(r["rows"]) == 150 and m.get("status") in (None, "ok") and not m.get("missing")
+
+
+def test_board_fund_flow_data_page_short_list_is_partial(monkeypatch):
+    """数据页接口一次回全部:回的比它自己报的 total 少,同样标半份,不当成就这么多板块。"""
+    monkeypatch.setattr(eastmoney, "_bkzj_json", lambda params: {"rc": 0, "data": {"total": 496, "diff": [
+        {"f12": f"B{i}", "f14": "x", "f3": 100, "f62": 1e8 - i, "f184": 100} for i in range(300)]}})
+    r = eastmoney.board_fund_flow("industry", "today", 500)
+    m = mappers.em_board_fund_flow(r, _ctx(symbol="MARKET", market="CN", source="eastmoney", ep={"id": "em_board_fund_flow"}))
+    assert r["via"] == "bkzj" and m["status"] == "partial" and "只拿到 300" in m["missing"][0]["reason"]
 
 
 def test_turnover_rank_short_page_is_partial(monkeypatch):

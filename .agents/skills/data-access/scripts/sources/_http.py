@@ -186,6 +186,11 @@ class DataNotAvailable(RuntimeError):
     """该日 / 该标的确实没有数据(非交易日、文件未发布)——可安全回退;与配置 / 网络错误区分。"""
 
 
+class NotYetPublished(DataNotAvailable):
+    """这一天的数据源站还没发布(如当天收盘后、发布时刻之前):到点就有,不是源站故障。
+    信封照旧 failed(没有证据),另标 extra.not_yet_published,来源健康统计不把它算成连续失败。"""
+
+
 class ResourceUnavailable(RuntimeError):
     """资源未取得，不能据此推断业务无数据。日期/形式回退仅由对应源函数决定。"""
 

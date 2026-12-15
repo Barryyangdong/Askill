@@ -28,6 +28,24 @@ test('field consistency anomalies are recorded separately from failures',()=>{
   assert.match(r.last_field_anomaly??'',/600002\(limit\)/);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+test('当天数据还没到发布时刻(not_yet_published)不算失败,也不清零之前的连续失败',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'askill-health-'));
+ try{
+  // 线上 2026-12-15:收盘后每分钟问一次当天的通达信盘后包(17 点后才发布),健康检查报「连续失败 56 次」
+  for(let i=0;i<5;i++)recordSource(root,'cn_shortline_turnover_top',false,false,30,{not_yet_published:true});
+  let r=sourceHealth(root)[0]!;
+  assert.deepEqual([r.requests,r.success,r.failed,r.consecutive_failures,r.not_yet_published],[5,0,0,0,5]);
+  assert.equal(r.success_rate,null,'没有一次真取数,成功率无从谈起');
+  // 真失败照样累计;随后的「还没发布」不把它抹掉
+  recordSource(root,'cn_shortline_turnover_top',false,false,3000);
+  recordSource(root,'cn_shortline_turnover_top',false,false,30,{not_yet_published:true});
+  r=sourceHealth(root)[0]!;
+  assert.deepEqual([r.failed,r.consecutive_failures,r.not_yet_published],[1,1,6]);
+  // 标记只认 true(别的写法照失败算)
+  recordSource(root,'cn_shortline_turnover_top',false,false,30,{not_yet_published:'yes'});
+  assert.equal(sourceHealth(root)[0]!.consecutive_failures,2);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
 test('旧的 source-health.json 导入库里后改名保留,接着累加',()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'askill-health-'));
  try{

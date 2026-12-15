@@ -20,7 +20,7 @@ from sources import mappers_shortline as M
 from sources import shortline as S
 from sources import shortline_watch as W
 from sources import sina
-from sources._http import DataNotAvailable
+from sources._http import DataNotAvailable, NotYetPublished
 
 REGISTRY = os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "..", "datasources", "registry.json")
 
@@ -148,8 +148,26 @@ class TestTurnoverTop:
         monkeypatch.setattr(S, "review_day", lambda d: d)
         monkeypatch.setattr(S, "today_sh", lambda: "2026-10-09")
         monkeypatch.setattr(S, "now_sh", lambda: datetime(2026, 10, 9, 16, 30, tzinfo=TZ_SH))
-        with pytest.raises(DataNotAvailable, match="17 点后"):
+        with pytest.raises(NotYetPublished, match="17 点后"):
             W.build_turnover_top("2026-10-09")
+
+    def test_today_after_publish_hour_but_package_still_previous_day(self, monkeypatch):
+        """过了 17 点、通达信还挂着上一天的包:还没发布,不是源站坏了。"""
+        monkeypatch.setattr(P, "tdx_daily_package", lambda d: _frame(_ROWS, day="2026-10-08"))
+        monkeypatch.setattr(S, "review_day", lambda d: d)
+        monkeypatch.setattr(S, "today_sh", lambda: "2026-10-09")
+        monkeypatch.setattr(S, "now_sh", lambda: datetime(2026, 10, 9, 17, 10, tzinfo=TZ_SH))
+        with pytest.raises(NotYetPublished, match="还没发布"):
+            W.build_turnover_top("2026-10-09")
+
+    def test_past_day_package_mismatch_is_not_pending(self, monkeypatch):
+        """往日的包日期对不上是真问题,不能标成「还没发布」藏起来。"""
+        monkeypatch.setattr(P, "tdx_daily_package", lambda d: _frame(_ROWS, day="2026-10-08"))
+        monkeypatch.setattr(S, "review_day", lambda d: d)
+        monkeypatch.setattr(S, "today_sh", lambda: "2026-10-10")
+        with pytest.raises(DataNotAvailable) as e:
+            W.build_turnover_top("2026-10-09")
+        assert not isinstance(e.value, NotYetPublished)
 
     def test_top_range(self):
         with pytest.raises(ValueError):

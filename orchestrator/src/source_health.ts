@@ -1,5 +1,5 @@
 /**
- * 数据源健康统计(请求数、成功率、延迟分位、连续失败、字段异常)。
+ * 数据源健康统计(请求数、成功率、延迟分位、连续失败、字段异常、「当天还没发布」次数)。
  *
  * 落盘:`state/app.db` 的 `source_health` 表,一个端点一行,每次取数在一个小写事务里读改写这一行。
  * 以前是 `source-health.json`:每次取数(含缓存命中)同步重写整份文件,而且 API 与后台两个进程各拿一份内存副本、
@@ -14,10 +14,12 @@ import path from "node:path";
 import { stateDbFast, writeTx } from "./state_db.ts";
 
 interface Health { endpoint: string; requests: number; success: number; failed: number; cached: number; consecutive_failures: number; last_ms: number; last_at: string; durations?:number[];
+  /** 源站说「这一天的数据还没到发布时刻」的次数(信封 extra.not_yet_published):不算成功也不算失败,不动连续失败 */
+  not_yet_published?: number; last_not_yet_published_at?: string;
   /** 取到了、但字段一致性校验没过的条数(如报价字段对不上前收 × 限幅);不算失败,单独记 */
   field_anomalies?: number; last_field_anomaly?: string; last_field_anomaly_at?: string }
-/** 信封 extra 里取数层标出的字段异常({代码: [问题]}) */
-export interface SourceExtra { field_anomalies?: unknown }
+/** 信封 extra 里取数层标出的字段异常({代码: [问题]})、「还没发布」标记 */
+export interface SourceExtra { field_anomalies?: unknown; not_yet_published?: unknown }
 
 const LEGACY = "source-health.json";
 
@@ -52,6 +54,8 @@ export function recordSource(root: string, endpoint: string, ok: boolean, cached
       if (hit) { try { row = { ...row, ...(JSON.parse(hit.row) as Health) }; } catch { /* 坏行:重新计 */ } }
       row.requests++; if (cached) row.cached++;
       else if (ok) { row.success++; row.consecutive_failures=0; }
+      // 源站这一天的数据还没到发布时刻:源站没坏,到点就有 —— 不记失败,也不清零连续失败
+      else if (extra?.not_yet_published === true) { row.not_yet_published = (row.not_yet_published ?? 0) + 1; row.last_not_yet_published_at = new Date().toISOString(); }
       else { row.failed++; row.consecutive_failures++; }
       if(!cached&&Number.isFinite(ms)&&ms>=0)row.durations=[...(row.durations??[]),Math.round(ms)].slice(-100);
       const anomalies = !cached && extra?.field_anomalies && typeof extra.field_anomalies === "object" ? Object.entries(extra.field_anomalies as Record<string, unknown>) : [];

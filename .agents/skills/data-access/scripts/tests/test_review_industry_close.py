@@ -1,6 +1,8 @@
 import pytest
+import requests
 
-from sources._http import DataNotAvailable
+from sources import review_industry as RI
+from sources._http import DataNotAvailable, NotYetPublished
 from sources.review_industry import parse_industry_close
 
 
@@ -27,3 +29,38 @@ def test_reads_only_dated_closed_public_rankings():
                     page.replace("801011.SI", "801010.SI"), page.replace("1.25 亿元", "1.25 %")):
         with pytest.raises(DataNotAvailable):
             parse_industry_close(invalid, "2026-11-19")
+
+
+class _Resp:
+    def __init__(self, status, text=""):
+        self.status_code, self.text = status, text
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"{self.status_code} Client Error")
+
+
+def test_todays_page_404_means_not_yet_published(monkeypatch):
+    """线上 2026-12-15:15:00 起每分钟问一次当天的收盘页,大波浪 15:50 才生成,之前 404 被记成源站连续失败。"""
+    monkeypatch.setattr(RI, "review_day", lambda d: d)
+    monkeypatch.setattr(RI, "today_sh", lambda: "2026-12-15")
+    monkeypatch.setattr(RI, "http_get", lambda *a, **k: _Resp(404))
+    with pytest.raises(NotYetPublished, match="还没发布"):
+        RI.industry_close("2026-12-15")
+
+
+def test_past_page_404_is_still_an_error(monkeypatch):
+    """往日的页面 404 不是「还没发布」:照常报错(地址规则变了要能在健康检查里看出来)。"""
+    monkeypatch.setattr(RI, "review_day", lambda d: d)
+    monkeypatch.setattr(RI, "today_sh", lambda: "2026-12-15")
+    monkeypatch.setattr(RI, "http_get", lambda *a, **k: _Resp(404))
+    with pytest.raises(requests.HTTPError):
+        RI.industry_close("2026-12-14")
+
+
+def test_todays_published_page_is_read(monkeypatch):
+    monkeypatch.setattr(RI, "review_day", lambda d: d)
+    monkeypatch.setattr(RI, "today_sh", lambda: "2026-11-19")
+    monkeypatch.setattr(RI, "http_get", lambda *a, **k: _Resp(200, daily_page("2026-11-19")))
+    r = RI.industry_close("2026-11-19")
+    assert len(r["rows"]) == 16 and r["source_url"].endswith("/moneyflow/2026-11-19")

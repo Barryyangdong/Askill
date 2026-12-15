@@ -4,9 +4,9 @@ from datetime import datetime
 
 from lxml import html
 
-from sources._http import DataNotAvailable, http_get
+from sources._http import DataNotAvailable, NotYetPublished, http_get
 from sources.mappers import out, rows_fields
-from sources.shortline import review_day
+from sources.shortline import review_day, today_sh
 
 
 def parse_industry_close(text: str, day: str) -> dict:
@@ -56,6 +56,9 @@ def industry_close(date=None):
     day = review_day(date)
     url = f"https://www.yyqyx.com/moneyflow/{day}"
     response = http_get(url, timeout=10, encoding="utf-8", ext="html")
+    # 大波浪当天的收盘页收盘后才生成(2026-12-15 那页 15:50 生成),之前这个地址是 404:当天的 404 是还没发布
+    if response.status_code == 404 and day == today_sh():
+        raise NotYetPublished(f"{day} 的收盘资金统计大波浪还没发布(收盘后约一小时生成)")
     response.raise_for_status()
     return {**parse_industry_close(response.text, day), "source_url": url}
 

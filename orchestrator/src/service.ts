@@ -1,6 +1,6 @@
 import {beginProgress} from "./guided_progress.ts";
 import { backgroundInSeparateProcess } from "./background_services.ts";
-import { recordSource } from "./source_health.ts";
+import { recordSource, type SourceExtra } from "./source_health.ts";
 import { cachedRunRow, forgetRun } from "./run_index.ts";
 import { PyWorkerError, PyWorkerPool, type PyWorkerReply, type PyWorkerStats } from "./pyworker.ts";
 import { withSpawnSlot } from "./spawn_limit.ts";
@@ -2614,7 +2614,7 @@ export async function fetchEndpoint(ctx: ServiceContext, req: Parameters<typeof 
   const started = Date.now();
   try {
     const result = await fetchEndpointCore(ctx,req);
-    recordSource(ctx.dataRoot,req.endpoint,result.envelope.status !== "failed",result.cached,Date.now()-started,(result.envelope as { extra?: { field_anomalies?: unknown } }).extra);
+    recordSource(ctx.dataRoot,req.endpoint,result.envelope.status !== "failed",result.cached,Date.now()-started,(result.envelope as { extra?: SourceExtra }).extra);
     return result;
   } catch(error) {
     if (!req.signal?.aborted) recordSource(ctx.dataRoot,String(req.endpoint).slice(0,80),false,false,Date.now()-started);

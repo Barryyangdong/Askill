@@ -5,7 +5,8 @@
       python fetch_endpoint.py --serve   (常驻模式:stdin / stdout 逐行 JSON,协议见文件下半部)
 流程:读注册表 → 解析代码(按端点 market / symbol_kind)→ 导入 sources.<module> 的函数 → with capture() 调用(raw 自动落盘)
       → mappers.<mapper>(result, ctx) 产出 evidence / extra / missing → 状态与退出码(0 ok / 2 partial / 3 failed)。
-端点级守卫:enabled=false 或需鉴权而环境变量缺失 → failed + 明确原因(不静默);上游函数抛 DataNotAvailable → failed(该日无数据)。
+端点级守卫:enabled=false 或需鉴权而环境变量缺失 → failed + 明确原因(不静默);上游函数抛 DataNotAvailable → failed(该日无数据);
+          抛 NotYetPublished(它的子类:当天数据源站还没到发布时刻)→ 同样 failed,另标 extra.not_yet_published。
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ from typing import Any, Optional
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from common import atomic_write_json, finish, lib_versions, norm_ticker, now_iso, record_error, redact_text, result_skeleton  # noqa: E402
-from sources._http import DataNotAvailable, assert_us_ticker, capture, norm_hk  # noqa: E402
+from sources._http import DataNotAvailable, NotYetPublished, assert_us_ticker, capture, norm_hk  # noqa: E402
 from core.stdio_utf8 import force_utf8_stdio  # noqa: E402
 import shared_throttle  # noqa: E402
 
@@ -146,6 +147,10 @@ def run_request(endpoint: str, symbol_in: str = "MARKET", args_text: str = "{}",
             res["extra"]["degraded"] = mapped["degraded"]
         if not res["evidence"] and status == "failed":
             record_error(res, ctx["source"], ctx["endpoint"], RuntimeError(mapped.get("reason", "源返回空,无证据")))
+    except NotYetPublished as e:
+        record_error(res, ctx["source"], ctx["endpoint"], e)
+        res["extra"]["degraded"] = "该日数据源站还没发布(非错误,到点再取)"
+        res["extra"]["not_yet_published"] = True
     except DataNotAvailable as e:
         record_error(res, ctx["source"], ctx["endpoint"], e)
         res["extra"]["degraded"] = "该日 / 该标的无数据(非错误)"
