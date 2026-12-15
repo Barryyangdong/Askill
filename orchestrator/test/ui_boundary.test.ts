@@ -92,10 +92,10 @@ test("导航与路由双向对得上 —— 有导航没路由=点了白屏,有�
   const boards = ["/shortline/immersive", "/shortline/themes/immersive", "/shortline/stats/immersive", "/watch/immersive"];
   const shortlineSrc = fs.readFileSync(path.join(FINANCE, "pages", "Shortline.tsx"), "utf8");
   assert.ok((shortlineSrc.match(/<ImmersiveEntry\b/g) ?? []).length >= 3, "盘面页、题材页、历史与统计都要挂全屏看板入口");
-  assert.match(shortlineSrc, /<ImmersiveEntry route=\{THEME_ROUTE\}/, "题材看板的入口要指向题材路由");
-  assert.match(shortlineSrc, /<ImmersiveEntry route=\{STATS_ROUTE\}/, "历史与统计看板的入口要指向统计路由");
+  assert.match(shortlineSrc, /<ImmersiveEntry\b[^>]*\broute=\{THEME_ROUTE\}/, "题材看板的入口要指向题材路由");
+  assert.match(shortlineSrc, /<ImmersiveEntry\b[^>]*\broute=\{STATS_ROUTE\}/, "历史与统计看板的入口要指向统计路由");
   const watchSrc = fs.readFileSync(path.join(FINANCE, "pages", "Watch.tsx"), "utf8");
-  assert.match(watchSrc, /<ImmersiveEntry route=\{TODAY_ROUTE\}/, "盯盘要挂今日看板入口");
+  assert.match(watchSrc, /<ImmersiveEntry\b[^>]*\broute=\{TODAY_ROUTE\}/, "盯盘要挂今日看板入口");
   // 并进别的页的地址（个股页的研究/多空栏目、资料库里的研究记录等）挂在所属导航项的 activePaths 上，点导航项就能到
   const merged = NAV_SECTIONS.flatMap((s) => sectionPages(s).flatMap((p) => p.activePaths ?? []));
   const orphan = staticRoutes.filter((p) => p !== "/" && !navTos.includes(p) && !merged.includes(p) && !["/tasks", "/inbox", ...boards].includes(p) && !redirects.includes(p));
