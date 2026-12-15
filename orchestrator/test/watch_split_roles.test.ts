@@ -22,8 +22,8 @@ import { assembleUniverse, resetUniverse, universeFile, type RankBoardRow, type 
 import type { LadderDay, WatchBoardView } from "../src/finance/shortline/watch_board.ts";
 import { DEFAULT_WATCH_CONFIG as CFG, watchConfig } from "../src/finance/shortline/watch_config.ts";
 import type { PositionsView } from "../src/finance/shortline/watch_positions.ts";
-import { resetWatchThemes, settleWatchThemes, shortlineWatchThemes, themesSnapshot, type StocksView, type ThemeDetail, type StockDetail, type ThemesDeps } from "../src/finance/shortline/watch_themes.ts";
-import { LANE_GRADES_PENDING, RECOVERING, warmOnce } from "../src/finance/shortline/watch_warm.ts";
+import { resetWatchThemes, settleWatchThemes, SHARED_NO_OWN_KLINE, sharedLookup, shortlineWatchThemes, themesSnapshot, type SharedQuotes, type StocksView, type ThemeDetail, type StockDetail, type ThemesDeps } from "../src/finance/shortline/watch_themes.ts";
+import { LANE_GRADES_PENDING, LANE_PARSED_MAX, parsedNames, readWarm, RECOVERING, warmOnce } from "../src/finance/shortline/watch_warm.ts";
 import { snapshots } from "../src/snapshots.ts";
 
 const signal = new AbortController().signal;
@@ -126,9 +126,11 @@ test("双进程形态:本机 API 进程从后台发布的快照里答自选股�
     assert.equal(t.members_reason, null);
     assert.deepEqual(t.members!.ranked.map((m) => [m.code, m.roles.join(), m.boards]), [["000001", "龙一", 3], ["000002", "龙二", 1]]);
     assert.equal(t.members!.ranked[0]!.recent_limit_ups, 2);
+    assert.equal(t.members!.recent_reason, null);
     assert.deepEqual(t.members!.others.map((m) => [m.code, m.pct, m.limit]), [["000003", 10, "up"], ["000004", -2, null], ["600001", -3, null]]);
     assert.deepEqual([t.stat!.limit_up, t.stat!.grade], [3, 3]);
     assert.deepEqual(t.history.map((h) => [h.date, h.limit_up, h.grade]), [["2026-10-08", 2, 2], [PREV, 2, 2]]);
+    assert.equal(t.history_reason, null);
 
     // 点开个股:此刻报价、所属题材
     const s = await runViewAction(ctx, "shortline_watch_themes", { action: "detail", kind: "stock", code: "000001" }, signal) as StockDetail;
@@ -172,4 +174,109 @@ test("双进程形态:本机 API 进程从后台发布的快照里答自选股�
     restore();
     fs.rmSync(ctx.dataRoot, { recursive: true, force: true });
   }
+});
+
+test("双进程形态:点开题材不读回测面板、题材分时文件同一版只读一次、近几日涨停取不到写明原因、名单文件晚到也能答", async (t) => {
+  const restore = withSeparate();
+  const ctx = root();
+  try {
+    const uf = universeFile(ctx.dataRoot, PREV);
+    fs.mkdirSync(path.dirname(uf), { recursive: true });
+    fs.writeFileSync(uf, JSON.stringify(universe()));
+    await backgroundRound(ctx);
+
+    // 名单文件不在:答不出;名单文件出现后,报价快照没变也要答得出(没读到的不留)
+    const saved = fs.readFileSync(uf);
+    fs.rmSync(uf);
+    const gone = await runViewAction(ctx, "shortline_watch_themes", { action: "stocks", codes: ["000001"] }, signal) as StocksView;
+    assert.deepEqual(gone.rows, []);
+    assert.ok(gone.reason);
+    fs.writeFileSync(uf, saved);
+    const back = await runViewAction(ctx, "shortline_watch_themes", { action: "stocks", codes: ["000001"] }, signal) as StocksView;
+    assert.equal(back.reason, null);
+    assert.equal(back.rows[0]!.theme!.name, "热题材");
+
+    // 数据目录里有回测面板、今天的题材分时
+    const panel = path.join(ctx.dataRoot, "tactics", "panel", "2026");
+    fs.mkdirSync(panel, { recursive: true });
+    for (const d of ["2026-10-08", PREV]) fs.writeFileSync(path.join(panel, `${d}.json.gz`), "不是真的面板");
+    const mfile = path.join(ctx.dataRoot, "shortline", "theme-minutes", `${DAY}.json`);
+    fs.mkdirSync(path.dirname(mfile), { recursive: true });
+    const times = Array.from({ length: 40 }, (_, i) => `10:${String(i).padStart(2, "0")}`);
+    fs.writeFileSync(mfile, JSON.stringify({ date: DAY, times, series: { [HOT]: times.map((_, i) => i / 10) } }));
+    const reads: string[] = [];
+    const realRead = fs.readFileSync, realDir = fs.readdirSync;
+    t.mock.method(fs, "readFileSync", (...a: Parameters<typeof fs.readFileSync>) => { reads.push(String(a[0])); return realRead(...a); });
+    t.mock.method(fs, "readdirSync", (...a: Parameters<typeof fs.readdirSync>) => { reads.push(String(a[0])); return (realDir as (...x: unknown[]) => unknown)(...a); });
+    const d1 = await runViewAction(ctx, "shortline_watch_themes", { action: "detail", kind: "theme", code: HOT }, signal) as ThemeDetail;
+    const d2 = await runViewAction(ctx, "shortline_watch_themes", { action: "detail", kind: "theme", code: HOT }, signal) as ThemeDetail;
+    t.mock.restoreAll();
+    // 本机 API 进程的请求路径上不读回测面板
+    assert.deepEqual(reads.filter((f) => f.includes(path.join("tactics", "panel"))), []);
+    assert.deepEqual([d1.tried!.kline[0]!.state, d1.tried!.kline[0]!.reason], ["skipped", SHARED_NO_OWN_KLINE]);
+    // 题材分时:本机聚合的用上了,文件同一版只读一次
+    assert.equal(d1.minute!.source, "成分股流通市值加权（本机每分钟聚合）");
+    assert.equal(d2.minute!.points.length, 40);
+    assert.equal(reads.filter((f) => f === mfile).length, 1);
+    // 前几个交易日的记录都在:没有要说明的
+    assert.deepEqual([d1.members!.recent_reason, d1.history_reason], [null, null]);
+
+    // 改了规则、要的天数比后台这一轮那份多,按新规则算的还没有:近几日涨停不按 0 算,写明原因
+    const cfgFile = path.join(ctx.dataRoot, "shortline", "watch-config.json");
+    fs.mkdirSync(path.dirname(cfgFile), { recursive: true });
+    fs.writeFileSync(cfgFile, JSON.stringify({ roles: { recent_days: 20 } }));
+    const pend = await runViewAction(ctx, "shortline_watch_themes", { action: "detail", kind: "theme", code: HOT }, signal) as ThemeDetail;
+    assert.match(pend.members!.recent_reason ?? "", /近 20 日/);
+    assert.deepEqual([...pend.members!.ranked, ...pend.members!.others].map((m) => m.recent_limit_ups), [null, null, null, null, null]);
+    assert.equal(pend.members!.ranked.some((m) => m.facts.some((f) => f.includes("近 20 日"))), false);
+    // 后台下一轮按新规则算好(本机两个进程读同一份规则)
+    await new Promise((r) => setTimeout(r, 20));
+    await backgroundRound(ctx, true);
+    const done = await runViewAction(ctx, "shortline_watch_themes", { action: "detail", kind: "theme", code: HOT }, signal) as ThemeDetail;
+    assert.equal(done.members!.recent_reason, null);
+    assert.equal(done.members!.ranked[0]!.recent_limit_ups, 2);
+  } finally {
+    t.mock.restoreAll();
+    restore();
+    fs.rmSync(ctx.dataRoot, { recursive: true, force: true });
+  }
+});
+
+test("共用读数拼不齐时写明原因:逐日记录没发布、报价日对不上、改过的规则要的天数更多", () => {
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vra-split-lookup-"));
+  try {
+    const uf = universeFile(dataRoot, PREV);
+    fs.mkdirSync(path.dirname(uf), { recursive: true });
+    fs.writeFileSync(uf, JSON.stringify(universe()));
+    const quotes: SharedQuotes = { date: DAY, day: DAY, scanned_at: `${DAY}T02:30:00.000Z`, universe: { date: PREV, built_at: `${PREV}T08:00:00.000Z` }, cols: [], quotes: {}, ladder: null };
+    const none = sharedLookup(dataRoot, quotes, [], null, 10)!;
+    assert.deepEqual([none.recent, none.recent_reason, none.history_reason], [null, "前几个交易日的记录后台还没发布，等它下一轮", "前几个交易日的记录后台还没发布，等它下一轮"]);
+    const old = sharedLookup(dataRoot, quotes, [], { date: DAY, day: PREV, span: 10, by_theme: {}, zt_days: [] }, 10)!;
+    assert.equal(old.recent, null);
+    assert.match(old.recent_reason ?? "", /对不上/);
+    const short = sharedLookup(dataRoot, quotes, [], { date: DAY, day: DAY, span: 10, by_theme: {}, zt_days: [] }, 20)!;
+    assert.deepEqual([short.recent, short.history_reason], [null, null]);
+    assert.match(short.recent_reason ?? "", /近 20 日/);
+  } finally { fs.rmSync(dataRoot, { recursive: true, force: true }); }
+});
+
+test("按另一套规则各一份的快照,本进程解析好的最多留几份", async () => {
+  const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "vra-split-parsed-"));
+  try {
+    const body = (cfg: string) => JSON.stringify({ at: Date.now(), cfg, view: { date: DAY } });
+    await snapshots(dataRoot).publish("watch/themes", body("default"));
+    assert.ok(await readWarm(dataRoot, "themes", true));
+    const n = LANE_PARSED_MAX + 4;
+    for (let i = 0; i < n; i++) {
+      const k = `k${String(i).padStart(15, "0")}`;
+      await snapshots(dataRoot).publish(`watch/themes-${k}`, body(k));
+      assert.ok(await readWarm(dataRoot, `themes-${k}`, true));
+    }
+    const kept = parsedNames();
+    const lanes = kept.filter((x) => x.startsWith("themes-"));
+    assert.equal(lanes.length, LANE_PARSED_MAX);
+    assert.ok(lanes.includes(`themes-k${String(n - 1).padStart(15, "0")}`), "最近用的留着");
+    assert.equal(lanes.includes("themes-k000000000000000"), false, "最久没用的丢了");
+    assert.ok(kept.includes("themes"), "默认那份不丢");
+  } finally { fs.rmSync(dataRoot, { recursive: true, force: true }); }
 });

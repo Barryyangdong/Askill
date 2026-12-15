@@ -74,7 +74,7 @@ function replayTheme(root: string, frames: ReplayFrame[], date: string, time: st
     if (u && Date.parse(u.built_at) <= cutoff) { universe = u; break; }
   }
   const def = topic && universe?.themes.find((t) => t.code === code && t.name === topic.name);
-  const members = def && universe ? themeMembers(def, universe, new Map(), null, null, 0) : null;
+  const members = def && universe ? themeMembers(def, universe, new Map(), null, null, 0, "回放只留了当时的名单和龙头，不算近几日涨停") : null;
   if (members) {
     const ladder = new Map(frame?.board_ladder?.levels.flatMap((l) => l.stocks.map((s) => [s.code, s] as const)));
     const leaders = frame?.dragon?.find((t) => t.code === code)?.leaders;

@@ -269,6 +269,23 @@ export function warmStamp(ctx: ServiceContext, name: WarmName): string | null {
 
 /** 本进程按指纹留一份解析好的:同一版只解析一次 */
 const parsed = new Map<string, { stamp: string; file: WarmFile<unknown> | null }>();
+/** 按改过的规则各一份的(`themes-<指纹>`、`theme-days-<指纹>`)最多留这么多份,最久没用的先丢 */
+export const LANE_PARSED_MAX = LANES_MAX * 2;
+const isLaneName = (name: WarmName) => name.startsWith("themes-") || name.startsWith("theme-days-");
+function keepParsed(root: string, name: WarmName, hit: { stamp: string; file: WarmFile<unknown> | null }): void {
+  const at = `${root}\0${name}`;
+  parsed.delete(at);
+  parsed.set(at, hit);
+  if (!isLaneName(name)) return;
+  const lanesKept = [...parsed.keys()].filter((k) => isLaneName(k.slice(k.indexOf("\0") + 1) as WarmName));
+  for (const k of lanesKept.slice(0, Math.max(0, lanesKept.length - LANE_PARSED_MAX))) {
+    parsed.delete(k);
+    const i = k.indexOf("\0");
+    snapshots(k.slice(0, i)).forget?.(warmSnapshotName(k.slice(i + 1) as WarmName));
+  }
+}
+/** 测试用:本进程留着的解析结果的名字 */
+export const parsedNames = () => [...parsed.keys()].map((k) => k.slice(k.indexOf("\0") + 1));
 export async function readWarm<T>(root: string, name: WarmName, eager = false): Promise<{ stamp: string; file: WarmFile<T> } | null> {
   const snap = snapshots(root), key = warmSnapshotName(name), at = `${root}\0${name}`;
   snap.track(key);
@@ -287,8 +304,8 @@ export async function readWarm<T>(root: string, name: WarmName, eager = false): 
       if (raw && typeof raw.at === "number" && typeof raw.cfg === "string" && raw.view && typeof raw.view === "object") file = raw;
     } catch { file = null; }
     hit = { stamp: got.stamp, file };
-    parsed.set(at, hit);
   }
+  keepParsed(root, name, hit);
   return hit.file ? { stamp: hit.stamp, file: hit.file as WarmFile<T> } : null;
 }
 
@@ -429,6 +446,8 @@ export async function servedLookup(ctx: ServiceContext, cfg: WatchConfig, nowMs 
   if (hit?.key === key) return hit.look;
   const t = themes?.file.view.themes?.data;
   const look = sharedLookup(root, q.file.view, t ? [...t.level1, ...t.level2] : [], days?.file.view ?? null, cfg.roles.recent_days, notes);
+  // 名单文件还没读到:不留,下次请求再读(报价快照盘后、午休不变,留着就一直答不出)
+  if (!look) { lookups.delete(at); return null; }
   // 一套规则只留最新的一份;几套规则的总数和题材面板一样有上限
   lookups.delete(at);
   lookups.set(at, { key, look });
