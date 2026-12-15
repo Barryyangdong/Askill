@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { NewsReview, ThemePairing } from "../../../../../orchestrator/src/finance/contract/news.ts";
 import { backend } from "@/lib/backend";
-import { cachedQuery, pastDay } from "@/lib/query/cached";
+import { cachedQuery, FINAL_TTL, isFinal, pastDay } from "@/lib/query/cached";
 import { errorText } from "@/lib/query/client";
 import { queryKeys } from "@/lib/query/keys";
 import { DataState } from "@/components/ui/DataState";
@@ -75,7 +75,7 @@ export const newsReviewQuery = cachedQuery<NewsReview, string>({
   remember: () => true,
   rememberValue: r => r.themes.length > 0,
   acrossPeriods: pastDay,
-  ttl: (r, day) => r.day !== day ? 0 : !pastDay(day) ? 60_000 : r.themes.length ? 30 * 60_000 : 5 * 60_000,
+  ttl: (r, day) => r.day !== day ? 0 : isFinal(r) ? FINAL_TTL : !pastDay(day) ? 60_000 : r.themes.length ? 30 * 60_000 : 5 * 60_000,
 });
 
 /** 收盘消息复盘：当天每个涨停题材，最早一条对应快讯比首封早多久（全部由程序配对，AI 不参与） */

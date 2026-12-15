@@ -115,3 +115,26 @@ test("收盘消息复盘登记进复盘面板注册表：信息流和沉浸式�
     assert.deepEqual(registryIssues(), []); assert.deepEqual(feedIssues(), []);
   });
 });
+
+test("收盘消息复盘的缓存：服务器标了定稿（进了复盘数据仓）就长期有效，当天没定稿的 1 分钟后重取", async (t) => {
+  await withRenderer(async (r) => {
+    const { newsReviewQuery } = await r.load("/src/verticals/finance/news/NewsReviewPanel.tsx");
+    const { backend } = await r.load("/src/verticals/finance/lib/backend.ts");
+    let now = Date.parse("2026-12-09T15:40:00+08:00");
+    t.mock.method(Date, "now", () => now);
+    let final = false;
+    const calls = t.mock.method(backend, "newsReview", async (day: string) => ({
+      day, window: { from: "", to: "" }, coverage_from: null, themes: [], matched: 0, notes: [], ...(final ? { archive_final: true } : {}),
+    }));
+    await newsReviewQuery.read("2026-12-09");
+    now += 61_000;
+    await newsReviewQuery.read("2026-12-09");
+    assert.equal(calls.mock.callCount(), 2, "当天没定稿：1 分钟后重取");
+    final = true;
+    now += 61_000;
+    await newsReviewQuery.read("2026-12-09");
+    now += 3 * 3_600_000;
+    await newsReviewQuery.read("2026-12-09");
+    assert.equal(calls.mock.callCount(), 3, "定稿了：几小时后照样用缓存");
+  });
+});

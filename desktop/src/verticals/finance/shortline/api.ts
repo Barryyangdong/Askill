@@ -4,7 +4,7 @@
  * 页面只认查询名,端点 id 只在后端的查询声明里(orchestrator/src/finance/shortline/pages.ts)。
  */
 import { backend, withSignal, type PageBlock, type PageContext, type PageResult } from "@/lib/backend";
-import { cachedQuery, reviewTtl } from "@/lib/query/cached";
+import { cachedQuery, FINAL_TTL, isFinal, reviewTtl } from "@/lib/query/cached";
 import { queryKeys } from "@/lib/query/keys";
 import type { EmotionResult } from "./types";
 
@@ -96,6 +96,8 @@ export const shortlinePageQuery = cachedQuery<PageResult, MarketPageParams>({
   })),
   ttl: (page, { query, ids, date }) => {
     if (query === "shortline" && (!page.context || "error" in page.context)) return 0;
+    // 指定了日子、服务器标了定稿（进了复盘数据仓）：以后不会再变。没指定日子的（默认那天会换）照下面的规矩
+    if (date && isFinal(page) && ids.every(id => { const panel = panelOf<{date?: string}>(page.blocks.find(block => block.id === id)); return panel.state === "done" && panel.result?.date === date; })) return FINAL_TTL;
     const panels = ids.map(id => panelOf<{date?: string}>(page.blocks.find(block => block.id === id)));
     let partial = false;
     for (const panel of panels) {

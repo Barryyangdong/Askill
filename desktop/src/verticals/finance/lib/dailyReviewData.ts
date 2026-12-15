@@ -3,7 +3,7 @@ import { backend, withSignal, type Evidence, type PageBlock, type PageResult } f
 import { beijingDay } from "./homeTasks.ts";
 import { allowsPublishedHistory } from "./marketReview.ts";
 import type { ReviewTiersResult } from "./reviewTiers.ts";
-import { cachedQuery, snapshotStore } from "./query/cached.ts";
+import { cachedQuery, FINAL_TTL, isFinal, snapshotStore } from "./query/cached.ts";
 import { queryClient } from "./query/client.ts";
 import { queryKeys } from "./query/keys.ts";
 
@@ -103,6 +103,8 @@ export const dailyMarketQuery = cachedQuery<PageResult, MarketParams>({
       if (confirmedMarketClose(page, page.context.review_date, query)) {
         if (!closedMarket.peek(key)) closedMarket.save(key, page, Date.now() + archiveTtl);
       } else closedMarket.forget(key);
+      // 指定了日子、服务器标了定稿（进了复盘数据仓）：以后不会再变
+      if (day && isFinal(page)) return FINAL_TTL;
       if (page.blocks.some(b => b.business_date && b.business_date !== page.context.review_date &&
         !(b.status === "partial" && allowsPublishedHistory(b.id) && b.business_date < page.context.review_date!))) return 0;
       if (page.query === query && !page.context.live && page.blocks.length &&
