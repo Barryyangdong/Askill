@@ -22,6 +22,7 @@ import { registerBackgroundService } from "../background_services.ts";
 import { fetchEndpoint, ledgerSnapshot, type ServiceContext } from "../service.ts";
 import { addDays, fetchMacro, isCnFundOrBond, MACRO_PREPARE_DAYS, quoteNames } from "./events.ts";
 import { inHeavySlot } from "./heavy_slot.ts";
+import { todayBusy } from "./review_today.ts";
 import { heldFromLedger } from "./holdings.ts";
 import { quoteCodeOf } from "./schedule.ts";
 import { cachedCalendar } from "./shortline/calendar_cache.ts";
@@ -240,6 +241,8 @@ export async function stockPrepareOnce(ctx: ServiceContext, signal: AbortSignal,
   }
   const day = targetDay(today, hm, todayTrading, dates);
   if (!day) return IDLE_MS;
+  // 今天的复盘常备收盘后还在干活(龙虎榜要到傍晚才定稿):先让它,免得排在个股预算后面
+  if (todayBusy(root)) return IDLE_MS;
   const state = readPrepareState(ctx);
   if (state.day === day && state.finished_at) return IDLE_MS;
   const tried = state.attempts && state.attempts.on === today ? state.attempts.n : 0;

@@ -1,5 +1,5 @@
 /**
- * 后台「大活」排队:复盘补数(review_prepare)、个股盘后预算(stock_prepare)和战法数据的夜间两趟(21:00 夜间补齐、02:00 夜间重算,tactics.ts)
+ * 后台「大活」排队:复盘补数(review_prepare)、复盘今天常备(review_today_warm)、个股盘后预算(stock_prepare)和战法数据的夜间两趟(21:00 夜间补齐、02:00 夜间重算,tactics.ts)
  * 都是一口气做很多取数和整理,各自起子进程(Node 子进程 + 常驻 Python,或战法的 Python)。几样同时跑电脑吃不消,
  * 所以一次只放一个出去,做完一个再下一个。
  *

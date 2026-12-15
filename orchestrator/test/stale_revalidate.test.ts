@@ -142,11 +142,12 @@ test("🔴 定稿时刻之前取的那份,过了定稿时刻不能拿来顶 —�
     const r = await servingStale(() => fetchEndpoint(ctx, { endpoint: "cn_review_abnormal", args }));
     assert.equal(r.stale, false);
     assert.equal(calls().length, 2, "现取了");
-    // 定稿之后取的那份过期了:可以先顶上
+    // 定稿之后取全的那份就是定稿(snapshot.ts 的 settledSnapshot):过了有效期也直接用,不标旧、不再取
     age("cn_review_abnormal", args, ago(120_000));
     const ok = await servingStale(() => fetchEndpoint(ctx, { endpoint: "cn_review_abnormal", args }));
-    assert.equal(ok.stale, true);
-    await waitFor(() => calls().length === 3);
+    assert.equal(ok.stale, false);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(calls().length, 2, "定稿的不再取");
   } finally { setStaleServePolicy(null); }
 });
 
@@ -172,13 +173,17 @@ test("后台补的那次失败了:短时间内不再每个请求都去打源站"
 
 test("金融的规矩:同一个北京时间时段里取的才顶,跨 09:15 / 09:30 / 11:30 / 13:00 / 15:00 / 16:00、跨日都不顶", () => {
   const at = (s: string) => Date.parse(`${s}+08:00`);
-  assert.equal(staleWithinWindow(at("2026-03-02T10:00:00"), at("2026-03-02T10:20:00"), 300_000), true, "盘中同一段");
+  assert.equal(staleWithinWindow(at("2026-03-02T10:00:00"), at("2026-03-02T10:08:00"), 300_000), true, "盘中同一段");
+  assert.equal(staleWithinWindow(at("2026-03-02T10:00:00"), at("2026-03-02T10:20:00"), 300_000), false, "盘中最多旧 10 分钟");
+  assert.equal(staleWithinWindow(at("2026-03-02T10:00:00"), at("2026-03-02T10:04:00"), 5_000), false, "盘中 5 秒有效期的最多旧 3 分钟");
+  assert.equal(staleWithinWindow(at("2026-03-02T15:20:00"), at("2026-03-02T15:35:00"), 300_000), false, "跨 15:30 定稿");
+  assert.equal(staleWithinWindow(at("2026-03-02T18:20:00"), at("2026-03-02T18:35:00"), 300_000), false, "跨龙虎榜 18:30 定稿");
   assert.equal(staleWithinWindow(at("2026-03-02T11:20:00"), at("2026-03-02T13:05:00"), 300_000), false, "跨午休");
   assert.equal(staleWithinWindow(at("2026-03-02T14:58:00"), at("2026-03-02T15:02:00"), 300_000), false, "跨收盘");
   assert.equal(staleWithinWindow(at("2026-03-02T15:50:00"), at("2026-03-02T16:01:00"), 300_000), false, "跨复盘定稿 16:00");
   assert.equal(staleWithinWindow(at("2026-03-02T23:50:00"), at("2026-03-03T00:05:00"), 300_000), false, "跨日");
-  assert.equal(staleWithinWindow(at("2026-03-02T17:00:00"), at("2026-03-02T20:00:00"), 300_000), false, "超过 max(20 倍有效期, 30 分钟)");
-  assert.equal(staleWithinWindow(at("2026-03-02T17:00:00"), at("2026-03-02T20:00:00"), 3_600_000), true, "长有效期的放宽到 20 倍");
+  assert.equal(staleWithinWindow(at("2026-03-02T19:00:00"), at("2026-03-02T22:00:00"), 300_000), false, "超过 max(20 倍有效期, 30 分钟)");
+  assert.equal(staleWithinWindow(at("2026-03-02T19:00:00"), at("2026-03-02T21:00:00"), 3_600_000), true, "长有效期的放宽到 20 倍");
   assert.equal(marketWindow(at("2026-03-02T09:14:59")) + 1, marketWindow(at("2026-03-02T09:15:00")));
 });
 

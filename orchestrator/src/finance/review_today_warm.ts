@@ -21,6 +21,7 @@ import { registerBackgroundService } from "../background_services.ts";
 import { tryAcquireOwnershipIn } from "../process_ownership.ts";
 import { fetchEndpoint, pageQuery, type PageResult, type ServiceContext } from "../service.ts";
 import { runView } from "../views.ts";
+import { inHeavySlot } from "./heavy_slot.ts";
 import { archivedComplete, daySettled, PARTIAL_TODAY_MS, readArchive, settleHmOf } from "./review_archive.ts";
 import { LIVE_MODE, liveKey, PAGE_LIVE_IDS } from "./review_page_store.ts";
 import { archiveSlot, dayArchived, dayTasks, PREPARE_HEAP_MB, PREPARE_TIMEOUT_FLOOR_MS, runDayInChild } from "./review_prepare.ts";
@@ -137,7 +138,7 @@ export async function todayOnce(ctx: ServiceContext, signal: AbortSignal, deps: 
   if (phase === "settling" && trading === true) {
     if (dayArchived(ctx, day)) { setTodayBusy(root, false); return TODAY_IDLE_MS; }
     setTodayBusy(root, true);
-    const done = await (deps.round ?? ((d: string) => runDayInChild(ctx, d, signal, { mode: "today", heapMb: PREPARE_HEAP_MB, limitMs: ROUND_LIMIT_MS, poolSize: 2 })))(day);
+    const done = await (deps.round ?? ((d: string) => inHeavySlot(() => runDayInChild(ctx, d, signal, { mode: "today", heapMb: PREPARE_HEAP_MB, limitMs: ROUND_LIMIT_MS, poolSize: 2 }), ctx)))(day);
     if (done) { setTodayBusy(root, false); return TODAY_IDLE_MS; }
     return settlingDelay(clockOf(now()).hm);
   }
