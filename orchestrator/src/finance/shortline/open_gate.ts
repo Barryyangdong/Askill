@@ -131,21 +131,23 @@ export function gateRead(readings: GateReadings, cfg: WatchConfig["gate"]): Gate
     return { id: r.ind, label: ruleText(r), op: r.op, unit: unitOf(r.ind), raw: rawOf(readings[r.ind]), met: hit };
   });
   // 缺的判据足以改变结论时不判定
-  const day: GateDay | null = met >= cfg.long_min ? "long" : met + unknown <= cfg.short_max ? "short" : unknown && met + unknown >= cfg.long_min ? null : "neutral";
+  const day: GateDay | null = met >= cfg.long_min ? "long" : met + unknown <= cfg.short_max ? "short" : unknown && (met + unknown >= cfg.long_min || met <= cfg.short_max) ? null : "neutral";
 
   const open = weighted(cfg.score_items, { ...readings, emotion_index: emotion.score });
   const rules: GateRule[] = cfg.rules.filter((r) => OPS.includes(r.op)).map((r) => ({ id: r.ind, label: ruleText(r), op: r.op, unit: unitOf(r.ind), value: rawOf(readings[r.ind]), threshold: r.value, hit: testRule(readings[r.ind], r.op, r.value) }));
   const blocked = rules.some((r) => r.hit === true);
+  const unresolved = rules.some(r => r.hit === null);
+  if (unresolved) open.score = null;
   const risk: GateRisk | null = blocked ? "high" : open.score === null ? null : open.score >= cfg.risk_low_min ? "low" : open.score <= cfg.risk_high_max ? "high" : "mid";
-  const verdict: GateVerdict | null = blocked ? "blocked" : day;
+  const verdict: GateVerdict | null = blocked ? "blocked" : unresolved ? null : day;
   return {
     score: emotion.score, band: band?.band ?? null, band_label: band?.label ?? null,
-    verdict, verdict_label: blocked ? BLOCKED_LABEL : day ? DAY_LABELS[day] : "读数不够，不判定",
+    verdict, verdict_label: blocked ? BLOCKED_LABEL : unresolved && day ? "绝对规则未核验" : day ? DAY_LABELS[day] : "读数不够，不判定",
     items: emotion.items, rules, coverage: emotion.coverage,
     reason: emotion.score === null ? `能算的打分项权重只占 ${(emotion.coverage * 100).toFixed(0)}%，不到一半，不出分数` : null,
     day: { verdict: day, label: day ? DAY_LABELS[day] : null, met, unknown, total: criteria.length, long_min: cfg.long_min, short_max: cfg.short_max, criteria },
-    open: { score: open.score, items: open.items, coverage: open.coverage, risk, risk_label: risk ? RISK_LABELS[risk] : null },
-    blocked, blocked_text: blocked ? `${BLOCKED_LABEL}：${rules.filter((r) => r.hit).map((r) => r.label).join("；")}` : null,
+    open: { score: open.score, items: open.items, coverage: open.coverage, risk, risk_label: risk ? RISK_LABELS[risk] : "未核验" },
+    blocked, blocked_text: blocked ? `${BLOCKED_LABEL}：${rules.filter((r) => r.hit).map((r) => r.label).join("；")}` : unresolved ? "绝对规则缺数据，未核验" : null,
     statement: GATE_STATEMENT,
   };
 }

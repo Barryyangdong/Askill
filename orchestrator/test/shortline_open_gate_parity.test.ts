@@ -85,7 +85,7 @@ test("同一组读数，盯盘和回测算出同样的情绪指数、五档、�
     assert.deepEqual(r.open.items.map((i) => [i.id, i.score]), w.score_items, `${c.name}：开仓打分明细`);
     assert.deepEqual(r.rules.map((x) => [x.id, x.hit]), w.rules, `${c.name}：绝对规则`);
     assert.deepEqual([r.blocked, r.open.risk, r.open.risk_label], [w.blocked, w.risk, w.risk_label], `${c.name}：是否触发与风险档`);
-    assert.equal(r.verdict, w.blocked ? "blocked" : w.day, `${c.name}：触发绝对规则时判定是 blocked，否则就是多空日`);
+    assert.equal(r.verdict, w.blocked ? "blocked" : r.rules.some(rule=>rule.hit===null) ? null : w.day, `${c.name}：缺少绝对规则读数时不判定`);
   }
 });
 
