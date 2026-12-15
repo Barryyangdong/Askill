@@ -314,17 +314,17 @@ export const alertsFile = (dataRoot: string, day: string) => path.join(dataRoot,
 const KINDS: AlertKind[] = ["急拉", "急跌", "封板", "开板"];
 
 /** 当天的异动(新的在前)。坏行跳过 */
-export async function loadAlerts(dataRoot: string, day: string): Promise<Alert[]> {
+export async function loadAlerts(dataRoot: string, day: string, until = "23:59:59"): Promise<Alert[]> {
   let rows: { body: string }[];
   try { rows = await userStore(dataRoot).streams.read(ALERTS_STREAM, day); } catch { return []; }
   const out: Alert[] = [];
   for (const { body: line } of rows) {
     try {
       const a = JSON.parse(line) as Alert;
-      if (typeof a.ts === "string" && A_SHARE.test(a.code) && KINDS.includes(a.kind) && typeof a.msg === "string" && Array.isArray(a.sources)) out.push({ ...a, sources: sourceLabels(a.sources) });
+      if (typeof a.ts === "string" && a.ts <= until && A_SHARE.test(a.code) && KINDS.includes(a.kind) && typeof a.msg === "string" && Array.isArray(a.sources)) out.push({ ...a, sources: sourceLabels(a.sources) });
     } catch { /* 坏行跳过 */ }
   }
-  return out.reverse().slice(0, ALERTS_KEEP);
+  return out.reverse().sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, ALERTS_KEEP);
 }
 
 async function appendAlerts(dataRoot: string, day: string, alerts: Alert[]): Promise<string | null> {

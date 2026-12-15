@@ -2,6 +2,7 @@
  * 短线(Vibe AStock)的界面视图登记。和 VR 原有的视图分开放,VR 合并上游时这边不打架。
  * 由 `../register_tasks.ts` 导入一次(提供 API 的入口才需要视图)。
  */
+import type { ServiceContext } from "../../service.ts";
 import { registerView } from "../../views.ts";
 import { reviewBoardMetrics } from "./board_review.ts";
 import { retentionFloor, shortlineHistory, shortlineLimitTrend } from "./history.ts";
@@ -15,14 +16,15 @@ import { shortlineStructure } from "./structure.ts";
 import { shortlineVerify, shortlineVerifyAct } from "./verification.ts";
 import { shortlineWatchAct, shortlineWatchAlerts } from "./watch.ts";
 import { shortlineWatchBoard, shortlineWatchBoardAct } from "./watch_board.ts";
-import { watchConfig, watchConfigAct, watchConfigView } from "./watch_config.ts";
+import { watchConfig, watchConfigAct, watchConfigView, type WatchConfig } from "./watch_config.ts";
 import { replayBackfill } from "./replay_backfill.ts";
 import { shortlineWatchPositions, shortlineWatchPositionsAct } from "./watch_positions.ts";
+import { watchTrace } from "./watch_trace.ts";
 import { watchReplay } from "./watch_replay.ts";
 import { marketDrivenElsewhere } from "./monitor_state.ts";
-import { preparedBoard, preparedThemes, servedBoard, servedThemes, warmSnapshotName, warmStamp } from "./watch_warm.ts";
+import { preparedBoard, preparedThemes, readsOnly, servedBoard, servedLookup, servedThemes, warmSnapshotName, warmStamp } from "./watch_warm.ts";
 import { watchLayout, watchLayouts, watchLayoutsAct, watchLock, watchLockAct, watchPicks, watchPicksAct } from "./watch_store.ts";
-import { shortlineWatchThemes, shortlineWatchThemesAct, themesQueryOpts, THEMES_PARTS, type FlowSource, type ThemesPart } from "./watch_themes.ts";
+import { shortlineWatchThemes, shortlineWatchThemesAct, themesQueryOpts, THEMES_PARTS, type FlowSource, type ThemesLookup, type ThemesPart } from "./watch_themes.ts";
 
 const isThemesPart = (x: unknown): x is ThemesPart => typeof x === "string" && (THEMES_PARTS as readonly string[]).includes(x);
 import { stockThemes } from "./stock_themes.ts";
@@ -66,6 +68,12 @@ registerView({ id: "shortline_watch_board", label: "盯盘 · 盘中面板", sta
   if (body.action === "poll") { const hit = await servedBoard(ctx); if (hit) return hit; }
   return shortlineWatchBoardAct(ctx, body, signal);
 } });
+/**
+ * 只读快照的进程(双进程形态的本机 API):点开题材 / 个股、自选股面板、持仓管理要查的个股和题材成分,
+ * 从后台发布的共用快照里拼(watch_warm.ts 的 servedLookup);本进程从不算全市场,计算内存是空的。单进程形态用本进程算好的。
+ */
+const lookupDeps = async (ctx: ServiceContext, cfg: WatchConfig): Promise<{ lookup?: ThemesLookup | null }> =>
+  (readsOnly(ctx.dataRoot) ? { lookup: await servedLookup(ctx, cfg) } : {});
 // 盯盘规则每个请求只读一次,交给后面的读文件和现算
 registerView({ id: "shortline_watch_themes", label: "盯盘 · 题材面板", stamp: (ctx) => warmStamp(ctx, "themes"), snapshot: { scope: (ctx) => ctx.dataRoot, name: warmSnapshotName("themes") },
   prepared: async (ctx, query) => preparedThemes(ctx, themesQueryOpts(query), await watchConfig(ctx)),
@@ -79,10 +87,13 @@ registerView({ id: "shortline_watch_themes", label: "盯盘 · 题材面板", st
       ...(body.flow_source !== undefined ? { flow_source: body.flow_source as FlowSource } : {}), ...(body.themes_limit !== undefined ? { themes_limit: body.themes_limit as number } : {}) }, cfg);
     if (hit) return hit;
   }
-  return shortlineWatchThemesAct(ctx, body, signal, { cfg });
+  const look = body.action === "stocks" || body.action === "detail" ? await lookupDeps(ctx, cfg) : {};
+  return shortlineWatchThemesAct(ctx, body, signal, { cfg, ...look });
 } });
 // 🔴 持仓管理只给页面本人看：不登记成任何 AI 工具，不进 MCP、不进聊天上下文（见 watch_positions.ts 文件头）
-registerView({ id: "shortline_watch_positions", label: "盯盘 · 持仓管理（仅本机）", run: (ctx) => shortlineWatchPositions(ctx), act: (ctx, body, signal) => shortlineWatchPositionsAct(ctx, body, signal) });
+registerView({ id: "shortline_watch_positions", label: "盯盘 · 持仓管理（仅本机）", run: async (ctx) => { const cfg = await watchConfig(ctx); return shortlineWatchPositions(ctx, { cfg, ...(await lookupDeps(ctx, cfg)) }); },
+  act: async (ctx, body, signal) => { const cfg = await watchConfig(ctx); return shortlineWatchPositionsAct(ctx, body, signal, { cfg, ...(await lookupDeps(ctx, cfg)) }); } });
+registerView({ id: "shortline_watch_trace", label: "盯盘 · 现场天梯变化", run: watchTrace });
 registerView({ id: "shortline_watch_replay", label: "盯盘 · 回放帧", run: (ctx, query) => watchReplay(ctx, query), act: (ctx, body, signal) => replayBackfill(ctx, body, signal) });
 registerView({ id: "shortline_watch_lock", label: "盯盘 · 封盘", run: (ctx, query, signal) => watchLock(ctx, query, signal), act: (ctx, body, signal) => watchLockAct(ctx, body, signal) });
 registerView({ id: "shortline_watch_layouts", label: "盯盘 · 模版", maxActionBytes: 512 * 1024, run: (ctx, query) => (query.id === undefined ? watchLayouts(ctx) : watchLayout(ctx, query.id)), act: (ctx, body) => watchLayoutsAct(ctx, body) });

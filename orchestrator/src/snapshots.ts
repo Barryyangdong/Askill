@@ -22,6 +22,8 @@ export interface Snapshots {
   onChange(fn: (name: string, stamp: string) => void): () => void;
   /** 让 `stamp` 开始跟着这一份(默认实现据此决定看哪些文件);重复调用无害 */
   track(name: string): void;
+  /** 本进程暂时不看这一份了:丢掉留着的正文、不再跟着(再 `track` / `read` 就恢复)。可选 */
+  forget?(name: string): void;
 }
 
 const NAME = /^[a-z0-9][a-z0-9._-]{0,63}(\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}){0,2}$/;
@@ -76,6 +78,7 @@ function fileSnapshots(scope: string): Snapshots {
       try { body = await fs.promises.readFile(file(name), "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return null; throw e; }
       return { stamp: snapshotStamp(body), body };
     },
+    forget(name) { tracked.delete(checkSnapshotName(name)); },
     // 定时器在跑时它已替跟着的那几份看过文件;没跑(没有订阅)就现看一眼,免得一直回旧指纹
     stamp(name) { return tracked.has(checkSnapshotName(name)) && timer ? (known.get(name)?.stamp ?? look(name)) : look(name); },
     track(name) { tracked.add(checkSnapshotName(name)); look(name); arm(); },

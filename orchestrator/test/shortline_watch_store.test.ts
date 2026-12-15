@@ -333,7 +333,7 @@ test("回放视图：不带参数列有帧的日子和每个面板支不支持�
     const empty = await watchReplay(ctx, {}) as { days: unknown[]; panels: typeof REPLAY_PANELS; start: string };
     assert.deepEqual([empty.days, empty.start], [[], "09:25"]);
     const off = empty.panels.filter((p) => !p.supported);
-    assert.deepEqual(off.map((p) => p.id), ["minute", "theme_members", "positions"]);
+    assert.deepEqual(off.map((p) => p.id), ["positions"]);
     for (const p of off) assert.ok(p.reason && p.reason.length > 8, `${p.id} 写明了为什么不支持`);
     for (const p of empty.panels.filter((x) => x.supported)) assert.equal(p.reason, null);
     assert.match(off.find((p) => p.id === "positions")!.reason!, /持仓只在本机实时计算，不落帧/);

@@ -38,7 +38,7 @@ import {
 import { cooling, describeRecord, humanReason, noteFallback, recordSource, runChain, sourceRecords, SOURCE_LABEL, IFACE_LABEL, type SourceId, type SourceRecord, type Tried } from "./source_fallback.ts";
 import { applyEmMap, emCall, emMapFile, emMapRunning, emSummary, emSymbol, kickEmMap, readEmMap, type EmMap, type EmSummary } from "./theme_em_supplement.ts";
 import { ownThemeKline } from "./theme_kline.ts";
-import { kickUniverse, latestUniverse, resultOf, universeBuilding, universeError, universeFile, type RankResult, type ThemeDef, type Universe } from "./theme_universe.ts";
+import { kickUniverse, latestUniverse, readUniverse, resultOf, universeBuilding, universeError, universeFile, type RankResult, type ThemeDef, type Universe } from "./theme_universe.ts";
 import { auctionCandidates, auctionFixed, auctionMatching, auctionRebuilt, readAuction, saveAuction, BASIS_FIXED, BASIS_MATCHING, type AuctionData } from "./watch_auction.ts";
 import {
   IDLE_EVERY_MS, LUNCH_EVERY_MS, block, boardLadders, drive, shortlineWatchBoard, slot, wantSettledLadder,
@@ -185,6 +185,8 @@ export interface ThemeDetail {
   kline: { bars: { date: string; open: number; close: number; high: number; low: number; volume: number | null }[]; source: string } | null; kline_reason: string | null;
   fund: { date: string; points: { time: string; main_net_yuan: number | null; super_net_yuan: number | null; big_net_yuan: number | null }[]; basis: string; source?: string } | null; fund_reason: string | null;
   history: ThemeDay[];
+  /** 逐日历史没取到的原因;取到了是 null */
+  history_reason?: string | null;
   /** 分时、日 K、分钟资金流各自按候补顺序试了哪些源 */
   tried?: { minute: Tried[]; kline: Tried[]; fund: Tried[] };
   /** 对应的东财板块（按名称映射），没有是 null */
@@ -273,6 +275,11 @@ export interface ThemesDeps extends BoardDeps {
   cfg?: WatchConfig;
   /** 按另一套盯盘规则算(后台进程替改过规则的用户算,见 watch_warm.ts):计算缓存和「新题材」记录单独一份,取到的数据和默认那份共用 */
   lane?: string;
+  /**
+   * 个股、题材成分这几个读数从哪儿查(点开题材 / 个股、自选股面板):不给 = 本进程最近一次算好的(themesSnapshot);
+   * 只读快照的进程(双进程形态的本机 API)给的是按后台发布的共用快照拼好的(watch_warm.ts 的 servedLookup),null = 还没有
+   */
+  lookup?: ThemesLookup | null;
 }
 
 interface AltFlow { date: string | null; rows: FlowRow[] }
@@ -282,7 +289,7 @@ interface EmFlowRaw { date: string; at: string; hm: string; route: SourceId; net
 interface EmSeries { day: string; times: string[]; by: Map<string, (number | null)[]>; savedAt: number }
 interface SeriesRaw { date: string; by: Map<string, { time: string; net_yuan: number }[]> }
 interface PrevPool { date: string; note?: string; strongest: string[]; themes: { def: ThemeDef; limit_up: number; highest: number; grade: number; leaders: { code: string; name: string; roles: string[]; facts: string[]; boards: number; first_seal: string | null; prev_pct: number | null }[] }[] }
-interface Hist { key: string; days: PanelDay[]; byTheme: Map<string, ThemeDay[]>; recent: Map<string, number>; prevDay: PanelDay | null; pool: PrevPool | null }
+interface Hist { key: string; /** 要了几天(盯盘规则里历史天数、近几日涨停天数取大的) */ span: number; days: PanelDay[]; byTheme: Map<string, ThemeDay[]>; recent: Map<string, number>; prevDay: PanelDay | null; pool: PrevPool | null }
 interface Calc {
   stamp: string; day: string; scannedAt: string; u: Universe; qmap: Map<string, MarketQuote>; ladder: Map<string, LadderInfo> | null;
   stats: ThemeStat[]; byCode: Map<string, ThemeStat>; breadth: MarketBreadth;
@@ -464,8 +471,9 @@ const ladderInfo = (day: LadderDay | null): Map<string, LadderInfo> | null =>
   day ? new Map(day.levels.flatMap((lv) => lv.stocks.map((s) => [s.code, { boards: s.boards, label: s.label, first_seal: s.first_seal }] as const))) : null;
 
 function buildHist(ctx: ServiceContext, st: State, u: Universe, quoteDay: string, cfg: WatchConfig, history: NonNullable<ThemesDeps["history"]>): Hist {
-  const days = history(ctx, quoteDay, Math.max(cfg.grades.history_days, cfg.roles.recent_days));
-  const key = `${u.built_at}|${quoteDay}|${days.map((d) => d.date + (d.note ? "*" : "")).join(",")}|${JSON.stringify(cfg.grades)}`;
+  const span = Math.max(cfg.grades.history_days, cfg.roles.recent_days);
+  const days = history(ctx, quoteDay, span);
+  const key = `${u.built_at}|${quoteDay}|${days.map((d) => d.date + (d.note ? "*" : "")).join(",")}|${JSON.stringify(cfg.grades)}|${cfg.roles.recent_days}`;
   if (st.hist?.key === key) return st.hist;
   const byTheme = themeHistory(u, days, cfg.grades);
   const recent = new Map<string, number>();
@@ -490,7 +498,7 @@ function buildHist(ctx: ServiceContext, st: State, u: Universe, quoteDay: string
       return { def: s.def, limit_up: s.limit_up, highest: s.highest, grade: s.grade, leaders };
     }) };
   }
-  st.hist = { key, days, byTheme, recent, prevDay, pool };
+  st.hist = { key, span, days, byTheme, recent, prevDay, pool };
   return st.hist;
 }
 const leaderRank = (roles: readonly string[]) => (roles.includes("龙一") ? 0 : roles.includes("龙二") ? 1 : 2);
@@ -639,6 +647,17 @@ function readMinutes(dataRoot: string, day: string): Minutes | null {
     return { day, times: j.times, series: new Map(Object.entries(j.series)), dirtyAt: 0, savedAt: Date.now() };
   } catch { return null; }
 }
+/** 已保存的题材分时(按文件修改时间留一份，同一版只读一次)。双进程形态下后台进程在写、本机 API 进程只读时用；拿到的只读不改 */
+let lastMinutes: { file: string; stamp: number; data: Minutes | null } | undefined;
+function savedMinutes(root: string, day: string): Minutes | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const file = minutesFile(root, day);
+  let stamp: number;
+  try { stamp = fs.statSync(file).mtimeMs; } catch { return null; }
+  if (!lastMinutes || lastMinutes.file !== file || lastMinutes.stamp !== stamp) lastMinutes = { file, stamp, data: readMinutes(root, day) };
+  return lastMinutes.data;
+}
+
 /** 记一个点：同一分钟后到的覆盖先到的。每分钟最多落盘一次 */
 function recordMinute(ctx: ServiceContext, st: State, c: Calc, hm: string, nowMs: number): void {
   if (st.minutes?.day !== c.day) st.minutes = readMinutes(ctx.dataRoot, c.day) ?? { day: c.day, times: [], series: new Map(), dirtyAt: 0, savedAt: 0 };
@@ -1141,11 +1160,139 @@ const defaultPool = async (ctx: ServiceContext): Promise<FrameExtras["pool"]> =>
 
 export interface ThemesOpts { parts?: readonly ThemesPart[]; flow_source?: FlowSource; themes_limit?: number }
 
-/** 最近一次算好的题材读数（持仓管理、回放回填用）。没算过返回 null */
-export function themesSnapshot(ctx: ServiceContext): { day: string; u: Universe; qmap: QuoteMap; byCode: ReadonlyMap<string, ThemeStat>; ofStock: ReadonlyMap<string, string[]>; scanned_at: string } | null {
+/**
+ * 查个股、题材成分用的一份读数(点开题材 / 个股、自选股面板、持仓管理、回放回填):报价日、此刻报价、题材名单、各题材读数、
+ * 涨停梯队、近几日涨停次数、各题材逐日历史。本进程算过就是 themesSnapshot;只读快照的进程按后台发布的共用快照拼(sharedLookup)。
+ */
+export interface ThemesLookup {
+  day: string; scanned_at: string; u: Universe; qmap: QuoteMap; byCode: ReadonlyMap<string, ThemeStat>;
+  defs: ReadonlyMap<string, ThemeDef>; ofStock: ReadonlyMap<string, string[]>;
+  ladder: ReadonlyMap<string, LadderInfo> | null;
+  /** 六位代码 → 近 N 个交易日涨停次数(N = 盯盘规则的 roles.recent_days) */
+  recent: ReadonlyMap<string, number> | null;
+  /** recent 是 null 时的原因 */
+  recent_reason: string | null;
+  history: (code: string) => ThemeDay[];
+  /** 逐日历史没有时的原因 */
+  history_reason: string | null;
+  /** 只读快照的进程拼的(按后台发布的共用快照):请求路径上不读回测面板这类大文件 */
+  shared: boolean;
+  /** 读数口径上要说明的(后台正在恢复、改过的规则还在算等) */
+  notes: string[];
+}
+
+/** 最近一次算好的题材读数(本进程算过才有)。没算过返回 null */
+export function themesSnapshot(ctx: ServiceContext): ThemesLookup | null {
   const st = states.get(ctx.dataRoot);
   if (!st?.calc) return null;
-  return { day: st.calc.day, u: st.calc.u, qmap: st.calc.qmap, byCode: st.calc.byCode, ofStock: defsOf(st, st.calc.u).ofStock, scanned_at: st.calc.scannedAt };
+  const c = st.calc, defs = defsOf(st, c.u), hist = st.hist;
+  return { day: c.day, u: c.u, qmap: c.qmap, byCode: c.byCode, defs: defs.by, ofStock: defs.ofStock, scanned_at: c.scannedAt, ladder: c.ladder,
+    recent: hist?.recent ?? null, recent_reason: hist ? null : HIST_PENDING, history: (code) => hist?.byTheme.get(code) ?? [], history_reason: hist ? null : HIST_PENDING,
+    shared: false, notes: [] };
+}
+const HIST_PENDING = "前几个交易日的记录还没读到";
+
+// ---------------------------------------------------------------- 共用快照:后台进程发布、只读快照的进程拼回查询用的读数
+
+/** 精简报价的列(顺序就是快照里每行的顺序) */
+export const SHARED_QUOTE_COLS = ["name", "price", "pct", "open", "high", "low", "last_close", "amount", "limit_up", "limit_down", "float_cap", "quote_time"] as const;
+type SharedQuoteRow = [string, number | null, number | null, number | null, number | null, number | null, number | null, number | null, number | null, number | null, number | null, string];
+/**
+ * 全市场的公开读数,和盯盘规则无关、所有人共用一份(快照 `watch/quotes`):今天的报价(精简)、涨停梯队。
+ * 不含任何人的持仓、自选。题材读数(等级随盯盘规则变)不在这里,在题材面板的快照里;逐日历史、近几日涨停名单在 SharedThemeDays。
+ */
+export interface SharedQuotes {
+  /** 发布那一刻是哪天(过了这天就不能用) */
+  date: string;
+  /** 报价日 */
+  day: string; scanned_at: string;
+  /** 算的时候用的题材名单:哪天的、何时建的(只读的进程从数据目录里读同一份名单) */
+  universe: { date: string; built_at: string };
+  cols: readonly string[];
+  quotes: Record<string, SharedQuoteRow>;
+  /** 六位代码 → [连板数, 连板说法, 首封时刻] */
+  ladder: Record<string, [number, string, string | null]> | null;
+}
+/**
+ * 各题材逐日历史和近几日涨停名单(取几天、等级怎么定都随盯盘规则变,按口径各一份:快照 `watch/theme-days`、`watch/theme-days-<口径指纹>`)
+ */
+export interface SharedThemeDays {
+  date: string; day: string;
+  /** 按这套规则要了几天(近几日涨停的天数超过它,这份就不够用);旧版快照没有 */
+  span?: number;
+  by_theme: Record<string, ThemeDay[]>;
+  /** 报价日之前最近几个交易日各自涨停的六位代码(升序) */
+  zt_days: { date: string; codes: string[] }[];
+}
+
+/** 要发布的一份:`sig` 不变说明内容没变(不用拼、不用重新发布);`build` 拼出正文 */
+export interface SharedPiece<T> { sig: string; build: () => T }
+/** 后台进程:按本进程最近一次算好的读数拼出共用报价 */
+export function sharedQuotes(ctx: ServiceContext, date: string): SharedPiece<SharedQuotes> | null {
+  const c = states.get(ctx.dataRoot)?.calc;
+  if (!c) return null;
+  // calc.stamp 已含报价日、扫描时刻、涨停梯队的版本
+  return { sig: `${date}|${c.stamp}`, build: () => {
+    const quotes: Record<string, SharedQuoteRow> = {};
+    for (const [sym, q] of c.qmap) quotes[sym] = [q.name, q.price, q.pct, q.open, q.high, q.low, q.last_close, q.amount, q.limit_up, q.limit_down ?? null, q.float_cap ?? null, q.quote_time];
+    return {
+      date, day: c.day, scanned_at: c.scannedAt, universe: { date: c.u.date, built_at: c.u.built_at }, cols: SHARED_QUOTE_COLS, quotes,
+      ladder: c.ladder ? Object.fromEntries([...c.ladder].map(([code, l]) => [code, [l.boards, l.label, l.first_seal]])) : null,
+    };
+  } };
+}
+
+/** 后台进程:各题材逐日历史(lane 给了就是按那套改过的规则算的那份) */
+export function sharedThemeDays(ctx: ServiceContext, date: string, lane?: string): SharedPiece<SharedThemeDays> | null {
+  const st = lane ? lanes.get(`${ctx.dataRoot}\u0000${lane}`) : states.get(ctx.dataRoot);
+  const hist = st?.hist, c = st?.calc;
+  if (!hist || !c) return null;
+  return { sig: `${date}|${c.day}|${hist.key}`, build: () => ({ date, day: c.day, span: hist.span, by_theme: Object.fromEntries(hist.byTheme),
+    zt_days: hist.days.map((d) => ({ date: d.date, codes: [...d.rows].flatMap(([sym, r]) => (r.zt ? [sym.slice(2)] : [])) })) }) };
+}
+
+const sharedDefs = new WeakMap<Universe, { by: Map<string, ThemeDef>; ofStock: Map<string, string[]> }>();
+/** 同一版共用报价只拼一次报价表(快照读进来的那份对象按版本留着) */
+const sharedQmaps = new WeakMap<SharedQuotes, Map<string, MarketQuote>>();
+/**
+ * 只读快照的进程:按共用报价、题材读数(题材面板快照里的全部一级、二级)、逐日历史拼回查询用的读数。
+ * 题材名单从数据目录里读同一份(后台进程合好东财补充后写回的);名单文件不在了返回 null。
+ */
+export function sharedLookup(root: string, q: SharedQuotes, stats: readonly ThemeStat[], days: SharedThemeDays | null, recentDays: number, notes: string[] = []): ThemesLookup | null {
+  const u = readUniverse(root, q.universe.date);
+  if (!u) return null;
+  let defs = sharedDefs.get(u);
+  if (!defs) {
+    const ofStock = new Map<string, string[]>();
+    for (const t of u.themes) for (const m of t.members) { const a = ofStock.get(m); if (a) a.push(t.code); else ofStock.set(m, [t.code]); }
+    defs = { by: new Map(u.themes.map((t) => [t.code, t])), ofStock };
+    sharedDefs.set(u, defs);
+  }
+  let qmap = sharedQmaps.get(q);
+  if (!qmap) {
+    qmap = new Map();
+    for (const [symbol, r] of Object.entries(q.quotes)) {
+      qmap.set(symbol, { symbol, name: r[0], price: r[1], pct: r[2], open: r[3], high: r[4], low: r[5], last_close: r[6], amount: r[7], limit_up: r[8], limit_down: r[9], float_cap: r[10], quote_time: r[11] });
+    }
+    sharedQmaps.set(q, qmap);
+  }
+  // 逐日历史、近几日涨停要和报价是同一个报价日的;取不到写明原因,不按 0 算
+  const d = days && days.day === q.day ? days : null;
+  const why = !days ? "前几个交易日的记录后台还没发布，等它下一轮"
+    : !d ? `前几个交易日的记录是按 ${days.day} 备的，和此刻报价日 ${q.day} 对不上，等后台下一轮` : null;
+  let recent: Map<string, number> | null = null;
+  let recentWhy = why;
+  if (d && d.span !== undefined && d.span < recentDays) recentWhy = `按你改过的规则（近 ${recentDays} 日）的涨停记录后台还没算好，几秒后就有`;
+  else if (d) {
+    recent = new Map();
+    for (const z of d.zt_days.slice(-recentDays)) for (const code of z.codes) recent.set(code, (recent.get(code) ?? 0) + 1);
+  }
+  const byTheme = d?.by_theme ?? null;
+  return {
+    day: q.day, scanned_at: q.scanned_at, u, qmap, byCode: new Map(stats.map((s) => [s.code, s])), defs: defs.by, ofStock: defs.ofStock,
+    ladder: q.ladder ? new Map(Object.entries(q.ladder).map(([code, [boards, label, first_seal]]) => [code, { boards, label, first_seal }])) : null,
+    recent, recent_reason: recent ? null : recentWhy, history: (code) => byTheme?.[code] ?? [], history_reason: why, shared: true, notes,
+  };
 }
 
 export async function shortlineWatchThemes(ctx: ServiceContext, driveFetch: boolean, opts: ThemesOpts, signal: AbortSignal, deps: ThemesDeps = {}): Promise<WatchThemesView> {
@@ -1360,13 +1507,14 @@ const pctOf = (price: number, prev: number | null) => (prev && prev > 0 ? roundT
 const local = (state: Tried["state"], reason: string | null): Tried => ({ source: "local", label: SOURCE_LABEL.local, state, reason });
 const noteOf = (src: SourceId, tx: string, em: string) => (src === "tencent" ? tx : em);
 
+export const SHARED_NO_OWN_KLINE = "本机 API 进程不按回测面板回算（要逐日读上百个文件），用板块日 K";
 export async function watchDetail(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, deps: ThemesDeps = {}): Promise<ThemeDetail | StockDetail> {
   const fetch: Fetch = deps.fetch ?? fetchEndpoint;
   const clock = deps.clock ?? (() => new Date());
   const cfg = deps.cfg ?? await watchConfig(ctx);
   const st = stateOf(ctx);
   const code = typeof body.code === "string" ? body.code : "";
-  const c = st.calc;
+  const c = deps.lookup === undefined ? themesSnapshot(ctx) : deps.lookup;
   const nowMs = clock().getTime();
   if (body.kind === "theme") {
     if (!/^(?:pt[0-9A-Za-z]{6,10}|BK\d{4})$/.test(code)) throw new ServiceError("bad_request", "code 要是题材代码（pt 开头，或东财补进来的 BK 开头）");
@@ -1376,11 +1524,12 @@ export async function watchDetail(ctx: ServiceContext, body: Record<string, unkn
     const emMap = emMapOf(ctx, st);
     const emBoard = def.origin === "eastmoney" ? { code: def.code, name: def.name } : emMap.map[code] ? { code: emMap.map[code]!.em_code, name: emMap.map[code]!.em_name } : null;
     // 分时：本机每分钟聚合的优先（要攒够 30 个点）
-    const m = c && (st.minutes?.day === c.day ? st.minutes : readMinutes(ctx.dataRoot, c.day));
+    const m = c && (st.minutes?.day === c.day ? st.minutes : savedMinutes(ctx.dataRoot, c.day));
     const own = m?.series.get(code);
     const ownMinute: DetailSeries | null = m && own && own.filter((v) => v !== null).length >= 30 ? { date: m.day, source: "成分股流通市值加权（本机每分钟聚合）", points: m.times.map((time, i) => ({ time, pct: own[i] ?? null })) } : null;
-    // 日 K：本机按回测面板逐日回算的优先（至少 20 根）
-    const quoteDay = c?.day ?? null;
+    // 日 K：本机按回测面板逐日回算的优先（至少 20 根）。只读快照的进程（双进程形态的本机 API）不回算：要逐日读最多 120 个面板文件、
+    // 同步解压解析，会卡住 API 进程（网站版 2026-12-15 接口容器扛不住），直接取板块日 K
+    const quoteDay = c && !c.shared ? c.day : null;
     const ownK = quoteDay ? ownThemeKline(ctx.dataRoot, def.members, quoteDay, 120, c ? { date: c.day, quotes: c.qmap } : null) : null;
     const ownKOk = !!ownK && ownK.bars.length >= 20;
     const want: Part[] = ["fund", ...(ownMinute ? [] : ["minute" as const]), ...(ownKOk ? [] : ["kline" as const])];
@@ -1398,14 +1547,14 @@ export async function watchDetail(ctx: ServiceContext, body: Record<string, unkn
     return {
       kind: "theme", code, name: def.name, stat: c?.byCode.get(code) ?? null,
       def: { kind: def.kind, level: def.level, parent: def.parent, parent_name: parent, parent_overlap: def.parent_overlap, cross: def.cross, members: def.members.length },
-      members: c ? themeMembers(def, c.u, c.qmap, c.ladder, st.hist?.recent ?? null, cfg.roles.recent_days) : null, members_reason: c ? null : "还没有今天的全市场报价，成分股的实时读数出不来",
+      members: c ? themeMembers(def, c.u, c.qmap, c.ladder, c.recent, cfg.roles.recent_days, c.recent_reason) : null, members_reason: c ? null : "还没有今天的全市场报价，成分股的实时读数出不来",
       minute, minute_reason: minute ? null : ser.why.minute ?? "没取到",
       kline, kline_reason: kline ? null : ser.why.kline ?? "没取到",
       fund, fund_reason: fund ? null : ser.why.fund ?? "没取到",
-      history: st.hist?.byTheme.get(code) ?? [],
+      history: c?.history(code) ?? [], history_reason: c ? c.history_reason : "还没有今天的题材读数",
       tried: {
         minute: [ownMinute ? local("used", null) : local("skipped", ownMinuteWhy), ...ser.tried.minute],
-        kline: [ownKOk ? local("used", null) : local("skipped", ownK ? `回测面板里只算出 ${ownK.bars.length} 根（要 20 根）` : "没有回测面板，本机算不出"), ...ser.tried.kline],
+        kline: [ownKOk ? local("used", null) : local("skipped", c?.shared ? SHARED_NO_OWN_KLINE : ownK ? `回测面板里只算出 ${ownK.bars.length} 根（要 20 根）` : "没有回测面板，本机算不出"), ...ser.tried.kline],
         fund: ser.tried.fund,
       },
       em_board: emBoard,
@@ -1417,7 +1566,7 @@ export async function watchDetail(ctx: ServiceContext, body: Record<string, unkn
     if (!sym) throw new ServiceError("bad_request", `${code} 不是沪深北的股票代码`);
     const ser = await detailSeries(ctx, { tx: sym, em: sym }, ["minute", "kline", "fund"], fetch, signal, nowMs);
     const q = c?.qmap.get(sym) ?? null;
-    const themes = c ? (defsOf(st, c.u).ofStock.get(sym) ?? []).flatMap((tc) => { const d = defsOf(st, c.u).by.get(tc), x = c.byCode.get(tc);
+    const themes = c ? (c.ofStock.get(sym) ?? []).flatMap((tc) => { const d = c.defs.get(tc), x = c.byCode.get(tc);
       return d ? [{ code: tc, name: d.name, level: d.level as number, grade: x?.grade ?? null, grade_label: x?.grade_label ?? null, pct: x?.pct ?? null, limit_up: x?.limit_up ?? null, limit_down: x?.limit_down ?? null }] : []; })
       .sort((a, b) => (b.grade ?? 0) - (a.grade ?? 0) || (b.limit_up ?? 0) - (a.limit_up ?? 0)) : [];
     const sm = ser.got.minute;
@@ -1460,10 +1609,10 @@ export interface StocksView { quote_day: string | null; as_of: string | null; ro
  * `POST {action:"stocks", codes:[…]}`：一批个股此刻的报价、市值和所属题材，都从最近一轮全市场扫描和题材名单里读，不另外取数。
  * 页面传自选股的代码；这里不读台账，也不带股数、成本。
  */
-export function watchStocks(ctx: ServiceContext, body: Record<string, unknown>): StocksView {
+export function watchStocks(ctx: ServiceContext, body: Record<string, unknown>, lookup?: ThemesLookup | null): StocksView {
   if (!Array.isArray(body.codes) || body.codes.length > STOCKS_MAX || body.codes.some((c) => typeof c !== "string" || !/^\d{6}$/.test(c))) throw new ServiceError("bad_request", `codes 要是最多 ${STOCKS_MAX} 个六位代码`);
   const codes = [...new Set(body.codes as string[])];
-  const snap = themesSnapshot(ctx);
+  const snap = lookup === undefined ? themesSnapshot(ctx) : lookup;
   if (!snap) return { quote_day: null, as_of: null, rows: [], reason: "还没有今天的题材读数（全市场扫描和题材名单都要先有）", notes: [] };
   const rows: StockRead[] = codes.map((code) => {
     const sym = symbolOf(code) ?? "";
@@ -1482,7 +1631,7 @@ export function watchStocks(ctx: ServiceContext, body: Record<string, unknown>):
   });
   const missing = rows.filter((r) => r.price === null).length;
   return { quote_day: snap.day, as_of: snap.scanned_at, rows, reason: null,
-    notes: ["总市值是名单快照里的总市值按现价折算的估算", ...(missing ? [`${missing} 只没有今日报价（停牌、北交所未扫到或代码不在全市场扫描里）`] : [])] };
+    notes: ["总市值是名单快照里的总市值按现价折算的估算", ...(missing ? [`${missing} 只没有今日报价（停牌、北交所未扫到或代码不在全市场扫描里）`] : []), ...snap.notes] };
 }
 
 /** `GET` 查询串里的取法:parts=逗号分开的块名、flow_source、themes_limit;不认识的块、不合规的值忽略 */
@@ -1499,7 +1648,7 @@ export function themesQueryOpts(query: Record<string, string>): ThemesOpts {
 
 export async function shortlineWatchThemesAct(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, deps: ThemesDeps = {}): Promise<WatchThemesView | ThemeDetail | StockDetail | StocksView> {
   if (body.action === "detail") return watchDetail(ctx, body, signal, deps);
-  if (body.action === "stocks") return watchStocks(ctx, body);
+  if (body.action === "stocks") return watchStocks(ctx, body, deps.lookup);
   if (body.action !== "poll") throw new ServiceError("bad_request", "action 只能是 poll、detail 或 stocks");
   const parts = Array.isArray(body.parts) ? body.parts.filter(isPart) : undefined;
   const src = body.flow_source;

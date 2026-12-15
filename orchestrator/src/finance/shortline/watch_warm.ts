@@ -14,6 +14,10 @@
  *   后台进程每一轮另按它算一份、发布成 `watch/themes-<口径指纹>`(只算最近 5 分钟有人在用的,最多 8 套)。
  *   双进程形态里本机 API 进程从不自己算全市场:它没有全市场扫描、没有取数槽位,现算既出不来读数(原来改过规则的人题材读数是空的)、
  *   又多起取数进程挤内存(2026-12-15 网站版:后台进程一被系统杀掉、读数一停更,API 就按请求现取现算,内存更紧、后台进程又被杀,越挤越死)。
+ * - 点开题材 / 个股、自选股面板、持仓管理要查任意个股和题材成分:后台另发布两份精简的共用快照 —— `watch/quotes`(今天的报价精简字段、
+ *   涨停梯队,和盯盘规则无关)和 `watch/theme-days`(各题材逐日历史、近几日涨停名单,按登记的另一套规则算的另有 `watch/theme-days-<口径指纹>`);
+ *   本机 API 进程按它们、题材面板快照里的题材读数和数据目录里的题材名单拼回查询用的读数(servedLookup),不在本进程算全市场。
+ *   只有全市场的公开读数,不带持仓、自选;持仓管理在 API 进程里按本人台账另算。只在读数变了时重新发布。
  * - 后台进程暂时不在(崩溃、正在重启):API 照常回上一次的读数,各块标「后台正在恢复」;读数是不是新鲜只看后台进程在不在,不看发布时刻
  *   (读数没变就不重新发布,午休、收盘后几十分钟不发布是常态)。
  */
@@ -29,7 +33,10 @@ import { markLocalWarm, warmElsewhere, warmIsLocal, warmOwnerFile } from "./moni
 import { phaseOf, type Phase } from "./watch.ts";
 import { shortlineWatchBoard, type WatchBoardView } from "./watch_board.ts";
 import { watchConfig, type WatchConfig } from "./watch_config.ts";
-import { keepLanes, shortlineWatchThemes, THEMES_LIMIT, THEMES_PARTS, type ThemesOpts, type ThemesPart, type WatchThemesView } from "./watch_themes.ts";
+import {
+  keepLanes, sharedLookup, sharedQuotes, sharedThemeDays, shortlineWatchThemes, THEMES_LIMIT, THEMES_PARTS,
+  type SharedPiece, type SharedQuotes, type SharedThemeDays, type ThemesLookup, type ThemesOpts, type ThemesPart, type WatchThemesView,
+} from "./watch_themes.ts";
 
 export interface WarmFile<T> {
   /** 写下的时刻(毫秒) */
@@ -39,8 +46,11 @@ export interface WarmFile<T> {
   view: T;
 }
 
-/** themes-<口径指纹>:按某个用户改过的盯盘规则另算的那份题材读数 */
-export type WarmName = "board" | "themes" | `themes-${string}`;
+/**
+ * themes-<口径指纹>:按某个用户改过的盯盘规则另算的那份题材读数。
+ * quotes:查个股、题材成分用的共用报价(和规则无关);theme-days[-<口径指纹>]:各题材逐日历史(见 watch_themes.ts 的 SharedQuotes)
+ */
+export type WarmName = "board" | "themes" | `themes-${string}` | "quotes" | "theme-days" | `theme-days-${string}`;
 /** 两份读数的快照名 */
 export const warmSnapshotName = (name: WarmName) => `watch/${name}`;
 
@@ -140,8 +150,10 @@ export async function warmOnce(ctx: ServiceContext, signal: AbortSignal, deps: W
   const cfg = cfgKeyOf(wcfg);
   await publishIfChanged(root, "board", cfg, board);
   await publishIfChanged(root, "themes", cfg, themes);
+  await publishShared(root, "quotes", SHARED, sharedQuotes(ctx, board.date));
+  await publishShared(root, "theme-days", cfg, sharedThemeDays(ctx, board.date));
   // 改过盯盘规则的用户:按各自的规则另算一份(只读不取、不落盘,取到的数据和上面那份共用)
-  if (deps.lanes !== false && backgroundInSeparateProcess()) await warmLanes(ctx, signal, cfg, deps).catch(() => {});
+  if (deps.lanes !== false && backgroundInSeparateProcess()) await warmLanes(ctx, signal, cfg, board.date, deps).catch(() => {});
   const pending = hasPending(board) || hasPending(themes);
   const delay = warmDelay(phase, trading);
   // 连着「正在取」最多快看一分钟(题材名单这种要一两分钟才建好的,之后照常节拍,不一直空转算)
@@ -151,6 +163,18 @@ export async function warmOnce(ctx: ServiceContext, signal: AbortSignal, deps: W
 }
 const pendingStreak = new Map<string, number>();
 const WARM_PENDING_TRIES = 30;
+
+/** 共用报价的口径(和盯盘规则无关) */
+const SHARED = "shared";
+const sharedSigs = new Map<string, string>();
+/** 共用快照:按调用方给的签名判断变没变(报价几十秒才换一轮,不用每轮整份序列化比对) */
+async function publishShared(root: string, name: WarmName, cfg: string, got: SharedPiece<{ date: string }> | null): Promise<void> {
+  if (!got) return;
+  const key = `${root}\0${name}`, sig = `${cfg}|${got.sig}`;
+  if (sharedSigs.get(key) === sig) return;
+  await snapshots(root).publish(warmSnapshotName(name), JSON.stringify({ at: Date.now(), cfg, view: got.build() } satisfies WarmFile<unknown>));
+  sharedSigs.set(key, sig);
+}
 
 // ---------------------------------------------------------------- 改过的盯盘规则
 
@@ -191,7 +215,7 @@ export async function wantLane(root: string, key: string, cfg: WatchConfig, now 
 }
 
 /** 后台进程:按还有人在用的几套规则各算一份、发布 */
-async function warmLanes(ctx: ServiceContext, signal: AbortSignal, defaultKey: string, deps: WarmDeps): Promise<void> {
+async function warmLanes(ctx: ServiceContext, signal: AbortSignal, defaultKey: string, date: string, deps: WarmDeps): Promise<void> {
   const root = ctx.dataRoot;
   const live = liveLanes(await readLanes(root), Date.now()).filter(([k, r]) => k !== defaultKey && cfgKeyOf(r.cfg) === k).slice(0, LANES_MAX);
   keepLanes(ctx, live.map(([k]) => k));
@@ -199,7 +223,10 @@ async function warmLanes(ctx: ServiceContext, signal: AbortSignal, defaultKey: s
     : (c: ServiceContext, cfg: WatchConfig, lane: string, s: AbortSignal) => shortlineWatchThemes(c, false, { themes_limit: 0 }, s, { cfg, lane, owner: () => false });
   for (const [key, req] of live) {
     if (signal.aborted) return;
-    try { await publishIfChanged(root, `themes-${key}`, key, await run(ctx, req.cfg, key, signal)); }
+    try {
+      await publishIfChanged(root, `themes-${key}`, key, await run(ctx, req.cfg, key, signal));
+      await publishShared(root, `theme-days-${key}`, key, sharedThemeDays(ctx, date, key));
+    }
     catch (e) { if (signal.aborted) return; console.error(`[warm] 按改过的盯盘规则(${key})算题材读数没算完:${e instanceof Error ? e.message.slice(0, 120) : String(e)}`); }
   }
 }
@@ -242,6 +269,23 @@ export function warmStamp(ctx: ServiceContext, name: WarmName): string | null {
 
 /** 本进程按指纹留一份解析好的:同一版只解析一次 */
 const parsed = new Map<string, { stamp: string; file: WarmFile<unknown> | null }>();
+/** 按改过的规则各一份的(`themes-<指纹>`、`theme-days-<指纹>`)最多留这么多份,最久没用的先丢 */
+export const LANE_PARSED_MAX = LANES_MAX * 2;
+const isLaneName = (name: WarmName) => name.startsWith("themes-") || name.startsWith("theme-days-");
+function keepParsed(root: string, name: WarmName, hit: { stamp: string; file: WarmFile<unknown> | null }): void {
+  const at = `${root}\0${name}`;
+  parsed.delete(at);
+  parsed.set(at, hit);
+  if (!isLaneName(name)) return;
+  const lanesKept = [...parsed.keys()].filter((k) => isLaneName(k.slice(k.indexOf("\0") + 1) as WarmName));
+  for (const k of lanesKept.slice(0, Math.max(0, lanesKept.length - LANE_PARSED_MAX))) {
+    parsed.delete(k);
+    const i = k.indexOf("\0");
+    snapshots(k.slice(0, i)).forget?.(warmSnapshotName(k.slice(i + 1) as WarmName));
+  }
+}
+/** 测试用:本进程留着的解析结果的名字 */
+export const parsedNames = () => [...parsed.keys()].map((k) => k.slice(k.indexOf("\0") + 1));
 export async function readWarm<T>(root: string, name: WarmName, eager = false): Promise<{ stamp: string; file: WarmFile<T> } | null> {
   const snap = snapshots(root), key = warmSnapshotName(name), at = `${root}\0${name}`;
   snap.track(key);
@@ -260,8 +304,8 @@ export async function readWarm<T>(root: string, name: WarmName, eager = false): 
       if (raw && typeof raw.at === "number" && typeof raw.cfg === "string" && raw.view && typeof raw.view === "object") file = raw;
     } catch { file = null; }
     hit = { stamp: got.stamp, file };
-    parsed.set(at, hit);
   }
+  keepParsed(root, name, hit);
   return hit.file ? { stamp: hit.stamp, file: hit.file as WarmFile<T> } : null;
 }
 
@@ -367,4 +411,46 @@ export async function preparedThemes(ctx: ServiceContext, opts: ThemesOpts, cfg:
 /** 题材面板:能直接回快照就回(见 preparedThemes) */
 export async function servedThemes(ctx: ServiceContext, opts: ThemesOpts, cfg: WatchConfig, nowMs = Date.now()): Promise<WatchThemesView | null> {
   return (await preparedThemes(ctx, opts, cfg, nowMs))?.body ?? null;
+}
+
+// ---------------------------------------------------------------- 查个股、题材成分(只读快照的进程)
+
+const lookups = new Map<string, { key: string; look: ThemesLookup | null }>();
+export const LANE_GRADES_PENDING = "题材等级先按改规则之前算好的那份；按新规则算的几秒后就有";
+/**
+ * 只读快照的进程查个股、题材成分用的读数:共用报价(`watch/quotes`) + 这套盯盘规则的题材读数(题材面板快照)和逐日历史(`watch/theme-days…`)
+ * + 数据目录里的题材名单。不取数、不算全市场。还没有今天的共用报价、或名单文件不在,返回 null。
+ * 刚改过盯盘规则、后台还没按新规则算过一轮时:登记这套规则(后台和本机 API 读同一份规则,下一轮就按它算),等级先按改之前那份给、写明。
+ */
+export async function servedLookup(ctx: ServiceContext, cfg: WatchConfig, nowMs = Date.now()): Promise<ThemesLookup | null> {
+  const root = ctx.dataRoot;
+  const q = await servable<SharedQuotes>(root, "quotes", nowMs);
+  if (!q) return null;
+  const want = cfgKeyOf(cfg);
+  const notes: string[] = [];
+  let themes = await servable<WatchThemesView>(root, "themes", nowMs);
+  let days = await servable<SharedThemeDays>(root, "theme-days", nowMs);
+  if (themes && themes.file.cfg !== want) {
+    void wantLane(root, want, cfg, nowMs).catch(() => {});
+    const lane = await servable<WatchThemesView>(root, `themes-${want}`, nowMs);
+    if (lane && lane.file.cfg === want) {
+      themes = lane;
+      const laneDays = await servable<SharedThemeDays>(root, `theme-days-${want}`, nowMs);
+      days = laneDays && laneDays.file.cfg === want ? laneDays : null;
+    } else notes.push(LANE_GRADES_PENDING);
+  }
+  if (!q.live) notes.push(RECOVERING);
+  const key = `${q.stamp}|${themes?.stamp ?? ""}|${days?.stamp ?? ""}|${cfg.roles.recent_days}|${notes.join()}`;
+  const at = `${root}\0${want}`;
+  const hit = lookups.get(at);
+  if (hit?.key === key) return hit.look;
+  const t = themes?.file.view.themes?.data;
+  const look = sharedLookup(root, q.file.view, t ? [...t.level1, ...t.level2] : [], days?.file.view ?? null, cfg.roles.recent_days, notes);
+  // 名单文件还没读到:不留,下次请求再读(报价快照盘后、午休不变,留着就一直答不出)
+  if (!look) { lookups.delete(at); return null; }
+  // 一套规则只留最新的一份;几套规则的总数和题材面板一样有上限
+  lookups.delete(at);
+  lookups.set(at, { key, look });
+  while (lookups.size > LANES_MAX + 1) lookups.delete(lookups.keys().next().value!);
+  return look;
 }

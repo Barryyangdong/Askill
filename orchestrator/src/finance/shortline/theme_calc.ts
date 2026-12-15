@@ -241,7 +241,8 @@ export function mainlineOf<T extends { level: number; grade: number; limit_up: n
 export const ROLE_FIRST = "龙一";
 export const ROLE_SECOND = "龙二";
 export const ROLE_LEAD = "领涨";
-export interface RoleInput { code: string; pct: number | null; zt: boolean; boards: number; first_seal: string | null; recent: number; amount: number | null }
+/** recent:近 N 日涨停次数;null = 这几日的记录没取到(不按 0 算) */
+export interface RoleInput { code: string; pct: number | null; zt: boolean; boards: number; first_seal: string | null; recent: number | null; amount: number | null }
 export interface RoleOut { roles: string[]; facts: string[] }
 
 const sealKey = (t: string | null) => t ?? "999999";
@@ -253,7 +254,7 @@ export function rolesOf(items: readonly RoleInput[], recentDays: number): Map<st
   const zts = items.filter((i) => i.zt).sort((a, b) => b.boards - a.boards || sealKey(a.first_seal).localeCompare(sealKey(b.first_seal)) || a.code.localeCompare(b.code));
   const maxBoards = zts.length ? zts[0]!.boards : 0;
   if (maxBoards >= 2) for (const i of zts.filter((x) => x.boards === maxBoards)) out.get(i.code)!.facts.push(`题材内最高板（${maxBoards} 板）`);
-  const maxRecent = Math.max(0, ...items.map((i) => i.recent));
+  const maxRecent = Math.max(0, ...items.map((i) => i.recent ?? 0));
   if (maxRecent >= 2) for (const i of items.filter((x) => x.recent === maxRecent)) out.get(i.code)!.facts.push(`近 ${recentDays} 日涨停 ${maxRecent} 次，题材内最多`);
   const sealed = zts.filter((i) => i.first_seal).sort((a, b) => sealKey(a.first_seal).localeCompare(sealKey(b.first_seal)) || a.code.localeCompare(b.code));
   if (sealed.length) out.get(sealed[0]!.code)!.facts.push(`今日首封最早（${sealText(sealed[0]!.first_seal!)}）`);
@@ -272,11 +273,16 @@ export interface MemberRow {
   total_cap_yuan: number | null;
   float_cap_yuan: number | null; amount_yuan: number | null;
   limit: LimitState; boards: number; board_label: string | null; first_seal: string | null;
-  recent_limit_ups: number; roles: string[]; facts: string[];
+  /** 近 N 日涨停次数;null = 这几日的记录没取到,原因见 ThemeMembers.recent_reason */
+  recent_limit_ups: number | null; roles: string[]; facts: string[];
 }
-export interface ThemeMembers { ranked: MemberRow[]; others: MemberRow[]; priced: number; total: number }
+export interface ThemeMembers {
+  ranked: MemberRow[]; others: MemberRow[]; priced: number; total: number;
+  /** 近几日涨停次数没取到的原因(这时「近 N 日涨停最多」那条事实不出);取到了是 null */
+  recent_reason?: string | null;
+}
 
-export function themeMembers(t: ThemeDef, u: Universe, quotes: QuoteMap, ladder: ReadonlyMap<string, LadderInfo> | null, recent: ReadonlyMap<string, number> | null, recentDays: number): ThemeMembers {
+export function themeMembers(t: ThemeDef, u: Universe, quotes: QuoteMap, ladder: ReadonlyMap<string, LadderInfo> | null, recent: ReadonlyMap<string, number> | null, recentDays: number, recentWhy?: string | null): ThemeMembers {
   const base = t.members.map((sym) => {
     const code = sym.slice(2), q = quotes.get(sym) ?? null, snap = u.stocks[sym] ?? null, lad = ladder?.get(code) ?? null;
     const limit = q ? limitStateOf(q) : null;
@@ -287,7 +293,7 @@ export function themeMembers(t: ThemeDef, u: Universe, quotes: QuoteMap, ladder:
       total_cap_yuan: totalYi === null ? null : Math.round(totalYi * 1e8), float_cap_yuan: floatYi === null ? null : Math.round(floatYi * 1e8),
       amount_yuan: q && q.amount !== null ? Math.round(q.amount * 1e4) : null,
       limit, boards: limit === "up" ? lad?.boards ?? 0 : 0, board_label: limit === "up" ? lad?.label ?? null : null, first_seal: limit === "up" ? lad?.first_seal ?? null : null,
-      recent_limit_ups: recent?.get(code) ?? 0,
+      recent_limit_ups: recent ? recent.get(code) ?? 0 : null,
     };
   });
   const roles = rolesOf(base.map((b) => ({ code: b.code, pct: b.pct, zt: b.limit === "up", boards: b.boards, first_seal: b.first_seal, recent: b.recent_limit_ups, amount: b.amount_yuan })), recentDays);
@@ -298,6 +304,7 @@ export function themeMembers(t: ThemeDef, u: Universe, quotes: QuoteMap, ladder:
     ranked: rows.filter((r) => r.roles.length || r.facts.length).sort((a, b) => rank(a) - rank(b) || b.boards - a.boards || byPct(a, b)),
     others: rows.filter((r) => !r.roles.length && !r.facts.length).sort(byPct),
     priced: rows.filter((r) => r.pct !== null).length, total: rows.length,
+    recent_reason: recent ? null : recentWhy || `近 ${recentDays} 日的涨停记录还没取到，「近几日涨停最多」先不判`,
   };
 }
 
