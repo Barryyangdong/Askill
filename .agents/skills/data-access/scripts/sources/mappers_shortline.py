@@ -155,6 +155,36 @@ def shortline_daily_map(result: dict, ctx: dict) -> dict:
     return a.finish(bool(result.get("settled")), extra, "每日情绪读数一项都没算出来")
 
 
+def shortline_daily_tdx_map(result: dict, ctx: dict) -> dict:
+    """历史补数那份:证据字段名和东财原生的一模一样(情绪历史按字段取,不用分两套),
+    来源写在每条证据的说明和 extra.origin 里,页面据此标「推算」、说口径差别。"""
+    if not result:
+        return empty("通达信盘后包推算的每日情绪读数为空")
+    day, prev = result["date"], result.get("prev_date")
+    a = _Acc(ctx, day)
+    r: dict = result.get("readings") or {}
+    src = "通达信盘后包按收盘价推算"
+    a.num("limit_up_count", r.get("limit_up"), "只", note=f"收盘价等于涨停价的 A 股只数(不含 ST);{src}")
+    a.num("ladder_highest", r.get("highest_board"), "板", note=f"连续收在涨停价的天数;{src}")
+    a.num("broken_rate", r.get("broken_rate"), "小数", note=f"炸板 ÷ (涨停 + 炸板),炸板 = 最高价摸到涨停价、收盘没封住;{src}")
+    n = f"{prev} 收盘涨停的票在 {day} 的表现;{src}"
+    a.num("money_effect_sample", r.get("sample"), "只", note=n + (f";{result['sample_note']}" if result.get("sample_note") else ""))
+    a.num("money_effect_median_ret", r.get("money_effect"), "%", note=n)
+    a.num("loss_deep5_count", r.get("deep_loss"), "只", note=n + ";跌幅 ≥ 5%")
+    n = f"{prev} 首板在 {day} 仍收在涨停价的比例;{src}"
+    a.num("promotion_base", r.get("promotion_base"), "只", key="1进2", note=n)
+    a.num("promotion_promoted", r.get("promotion_promoted"), "只", key="1进2", note=n)
+    a.num("promotion_rate", r.get("promotion_1to2"), "小数", key="1进2", note=n)
+    fields = {"summary": "limit_up_count", "settled": "money_effect_median_ret", "settled_partial": "money_effect_sample", "promotion": "promotion_rate"}
+    for k, why in (r.get("reasons") or {}).items():
+        a.missing.append({"field": fields.get(k, k), "period": day, "reason": why})
+    extra = {"date": day, "prev_date": prev, "settled": result.get("settled"), "origin": result.get("origin"), "diff_note": result.get("diff_note"),
+             "text": render_daily(result) + "(" + src + ")", "result": result,
+             "computation": {"kind": "computed_endpoint", "library": "sources.shortline_tdx_history.build_daily_tdx", "params": {"date": day},
+                             "note": "取数层确定性计算(非 calc DAG);通达信每日盘后包按收盘价和涨跌幅制度推算,东财保留期以外的日子用"}}
+    return a.finish(bool(result.get("settled")), extra, "盘后包推算的每日情绪读数一项都没算出来")
+
+
 # ---------------------------------------------------------------- 昨日涨停股当日表现明细
 def shortline_settled_map(result: dict, ctx: dict) -> dict:
     """逐只证据以代码作 record_key。是否再涨停写成「是 / 否」文字(布尔不进数字证据);判不了就不写。"""

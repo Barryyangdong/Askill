@@ -3951,6 +3951,32 @@
       "market": [
         "CN"
       ],
+      "source": "tdx+calc",
+      "compliance": "cn-public",
+      "symbol_kind": "none",
+      "symbol_param": "code",
+      "stages": {},
+      "enabled": true,
+      "computed": true,
+      "libs": [],
+      "mapper_module": "mappers_shortline",
+      "id": "cn_shortline_daily_tdx",
+      "title": "短线每日情绪读数·历史补数(东财保留期以外的日子,用通达信每日盘后包按收盘价推算的同六项)",
+      "layer": "10 情绪",
+      "module": "shortline_tdx_history",
+      "function": "build_daily_tdx",
+      "mapper": "shortline_daily_tdx_map",
+      "endpoint_label": "通达信每日盘后包(当天 + 往前追连板的几天)→ daily_readings",
+      "cache_settles_at": "15:00+08:00",
+      "args": {
+        "date": null
+      },
+      "notes": "计算型端点:东财涨停类池子只留约 20–28 个自然日,情绪历史更早的日子由后台补数任务(history_backfill.ts)在非交易时段用它补一次,页面只读快照、不现取。证据字段名和 cn_shortline_daily 一致,extra.origin = tdx_package、extra.diff_note 写口径差别:涨停 = 收盘价等于涨停价(不含 ST,同东财),炸板 = 最高价摸到涨停价没封住(东财只算封过板又打开的,这里偏多),没有封板时间。每天下一个约 2.7MB 的盘后包,连板往前追的几天同一进程里只下一次。和东财原生存在不同的快照里,不会盖掉东财的"
+    },
+    {
+      "market": [
+        "CN"
+      ],
       "source": "eastmoney+calc",
       "compliance": "cn-public",
       "symbol_kind": "none",
