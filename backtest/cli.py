@@ -334,6 +334,13 @@ def main() -> None:
                 # 同一份已缓存的数据上重跑邻近参数；只对两参数的内置策略做
                 grid = run_grid(plan, key, req.get("params") or {}, loader, Path(scratch) / "grid")
                 view = _result_view(result, charts=req.get("charts") is True, sensitivity=grid, costs=costs)
+                if req.get("charts") is True:
+                    from backtest.detail import simulation_rows
+                    ui = view.setdefault("ui_only", {})
+                    try:
+                        ui["records"] = simulation_rows(Path(scratch) / "main", result.metrics)
+                    except (OSError, ValueError, TypeError, KeyError):
+                        ui["records_error"] = "本次明细文件缺失或格式不完整，仅展示可复核的汇总。"
                 if split is not None:
                     view["holdout"] = holdout_compare(plan, split, key, req.get("params") or {}, loader, Path(scratch)/"holdout")
                     view["required_disclosures"].append(view["holdout"].get("note") or "留出验证未完整完成，不能声称通过样本外检验。")

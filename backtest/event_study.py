@@ -497,6 +497,9 @@ def build(req: Dict[str, Any], out_dir: Path) -> Tuple[Dict[str, Any], Optional[
     code = _code(req.get("symbol"))
     market = market_of(code)
     mname = MARKET_NAMES[market]
+    as_of = req.get("as_of")
+    if as_of is not None and (not isinstance(as_of, str) or not as_of or _iso(as_of) != as_of or as_of > _market_today(market).isoformat()):
+        raise EventError("回看日无效或晚于交易所当地日期")
     kind = req.get("kind")
     if kind not in KINDS:
         names = "、".join(f"{k}（{v['label']}）" for k, v in KINDS.items() if market in v["markets"])
@@ -527,6 +530,12 @@ def build(req: Dict[str, Any], out_dir: Path) -> Tuple[Dict[str, Any], Optional[
         raw_events, bad, upcoming = _lockup_events(rows, _market_today(market))
     else:
         raw_events, bad = _holder_events(rows, spec["direction"])
+    if as_of:
+        raw_events = [ev for ev in raw_events if ev["date"] <= as_of]
+        upcoming = []  # 今日的解禁排期无法证明当时已经可见
+        if kind == "buyback":
+            for ev in raw_events:
+                ev["detail"] = "仅按首次公告日统计，未保留当时的方案金额与进度"
     raw_events.sort(key=lambda e: e["date"])
 
     result: Dict[str, Any] = {
@@ -535,6 +544,8 @@ def build(req: Dict[str, Any], out_dir: Path) -> Tuple[Dict[str, Any], Optional[
         "horizons": [{"key": k, "from": a, "to": b, "label": lab} for k, a, b, lab in HORIZONS],
         "events": [], "gaps": [], "summary": [], "notes": [], "sources": source_names([ev_source]),
     }
+    if as_of:
+        result["as_of"] = as_of
     if kind == "lockup":
         result["upcoming"] = upcoming          # 已经排期、还没到的解禁：只列出来，不算涨跌
     if bad:
@@ -565,11 +576,15 @@ def build(req: Dict[str, Any], out_dir: Path) -> Tuple[Dict[str, Any], Optional[
         return result, None
 
     lo = (date.fromisoformat(raw_events[0]["date"]) - timedelta(days=LEAD_DAYS)).isoformat()
-    hi = _market_today(market).isoformat()
+    hi = as_of or _market_today(market).isoformat()
     stock, why, endpoint = _closes(code, lo, hi, out_dir / "stock")
+    if as_of and stock is not None:
+        stock = stock.loc[stock.index <= pd.Timestamp(hi)]
     if stock is None or stock.empty:
         raise EventError(f"这只股票的日线没取到：{why or '没有价格'}")
     bench, bench_error = _benchmark(market, lo, hi, out_dir / "benchmark")
+    if as_of and bench is not None:
+        bench = bench.loc[bench.index <= pd.Timestamp(hi)]
     if bench is None or bench.empty:
         raise EventError(f"{bm.label}没取到：{bench_error or '没有价格'}")
     result["sources"] = source_names([ev_source, endpoint, bm.endpoint])
@@ -670,6 +685,7 @@ CATALOG = {
     "parameters": {
         "symbol": "股票代码：A 股如 600519（沪深；北交所、ETF 不支持）、港股如 00700.HK、美股如 AAPL",
         "kind": "A 股 earnings_forecast / holder_increase / holder_decrease / buyback / survey / dragon_tiger / lockup；港股、美股 earnings_release",
+        "as_of": "可选，按交易所当地日期 YYYY-MM-DD 截止事件和全部收益窗口",
         "charts": "true 时附平均路径（界面画图用）",
     },
 }

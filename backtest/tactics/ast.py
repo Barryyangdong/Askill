@@ -63,6 +63,8 @@ def normalize(tactic: dict) -> dict:
             out[key] = {**out[key], **copy.deepcopy(value)}
         else:
             out[key] = copy.deepcopy(value)
+    if "dedupe" in out["rank"]:
+        out["rank"]["skip_prev_selected"] = out["rank"]["dedupe"] != "none"
     for block in ("pool_exclude",):
         out[block] = [_norm_condition(c) for c in out[block]]
     for block in ("timing", "theme", "stock"):
@@ -278,7 +280,7 @@ def _check_rank(rank: Any, err) -> None:
         err("rank", "「每天取前几只」必须是 {by, dir, top} 对象")
         return
     for key in rank:
-        if key not in ("by", "param", "dir", "top", "skip_prev_selected"):
+        if key not in ("by", "param", "dir", "top", "skip_prev_selected", "dedupe"):
             err(f"rank.{key}", f"不认识的字段「{key}」")
     spec = catalog().get(str(rank.get("by", DEFAULTS["rank"]["by"])))
     if spec is None or not spec.get("rankable"):
@@ -291,7 +293,9 @@ def _check_rank(rank: Any, err) -> None:
     if not _is_int(top) or not 1 <= top <= MAX_TOP:
         err("rank.top", f"每天取前几只必须是 1 到 {MAX_TOP} 的整数")
     if not isinstance(rank.get("skip_prev_selected", True), bool):
-        err("rank.skip_prev_selected", "是否去掉前一日已入选的必须是 true 或 false")
+        err("rank.skip_prev_selected", "是否去掉前一日曾达标的必须是 true 或 false")
+    if rank.get("dedupe", "passed") not in ("none", "passed", "ranked"):
+        err("rank.dedupe", "去重范围只能是 none、passed 或 ranked")
 
 
 def _check_fill(fill: Any, err, intraday: bool = False) -> None:
@@ -430,9 +434,15 @@ def _block_text(block: dict) -> str:
     return f"（{mode}）" + "；".join(condition_text(c) for c in block["items"])
 
 
-def render(tactic: dict) -> list[dict]:
+def render(tactic: dict, *, strict: bool = False) -> list[dict]:
     """把（已校验的）战法渲染成逐行规则文字：[{section, text}]。"""
     t = normalize(tactic)
+    if strict:
+        t["fill"]["skip_limit_open"] = True
+        t["defer_on_limit_down"] = True
+        for exit_rule in t["exits"]:
+            if exit_rule["type"] in ("board_break", "theme_fade", "custom") and exit_rule.get("when", "same_day") == "same_day":
+                exit_rule["when"] = "observe"
     lines: list[dict] = []
 
     def add(section: str, text: str) -> None:
@@ -451,7 +461,8 @@ def render(tactic: dict) -> list[dict]:
     rank = t["rank"]
     spec = catalog()[rank["by"]]
     by = spec["label"].replace("N", str(rank.get("param")), 1) if spec.get("param") and rank.get("param") else spec["label"]
-    head = "先去掉前一交易日已入选的，再" if rank["skip_prev_selected"] else ""
+    head = ("先去掉前一交易日达标榜前 K 名（去重前），再" if rank.get("dedupe") == "ranked" else
+            "先去掉前一交易日曾达标的，再" if rank["skip_prev_selected"] else "")
     add("每天取前几只", f"{head}按「{by}」{'从大到小' if rank['dir'] == 'desc' else '从小到大'}取前 {rank['top']} 只（同值按代码顺序）")
     fill = t["fill"]
     for i, group in enumerate(t["buy_groups"]):
@@ -475,6 +486,8 @@ def render(tactic: dict) -> list[dict]:
             mode = item.get("when", "same_day")
             tail = "当天收盘卖）" if mode == "same_day" else "观察到次日开盘卖）" if mode == "observe" else \
                 f"之后 {item.get('days', 1)} 个交易日内没有重新涨停，在最后一天收盘卖）"
+            if strict and mode == "watch":
+                tail = f"之后 {item.get('days', 1)} 个交易日内没有重新涨停，下一交易日开盘尝试卖出）"
             exits.append("断板卖出（收盘没涨停，" + tail)
         elif kind == "below_vwap":
             pct = item.get("pct", 0)
@@ -494,7 +507,7 @@ def render(tactic: dict) -> list[dict]:
         elif kind == "trailing":
             exits.append(f"移动止损 {_fmt(item['pct'])}%（从买入后最高价回落）")
         else:
-            exits.append("炸板卖出（触及涨停没封住，当天收盘卖）")
+            exits.append("炸板卖出（触及涨停没封住，次日开盘尝试卖出）" if strict else "炸板卖出（触及涨停没封住，当天收盘卖）")
     add("卖点", "；".join(exits) + "（任一触发即卖；买入当天不能卖）" if exits else "不设卖点，持有到期")
     tiers = " / ".join(str(d) for d in sorted(t["hold_days"]))
     expire = "开盘价" if t["expire_at"] == "open" else "收盘价"
@@ -503,5 +516,5 @@ def render(tactic: dict) -> list[dict]:
     return lines
 
 
-def render_text(tactic: dict) -> list[str]:
-    return [f"【{line['section']}】{line['text']}" for line in render(tactic)]
+def render_text(tactic: dict, *, strict: bool = False) -> list[str]:
+    return [f"【{line['section']}】{line['text']}" for line in render(tactic, strict=strict)]

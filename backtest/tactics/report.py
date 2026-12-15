@@ -1,18 +1,23 @@
 """战法回测：请求 → 引擎 → 报告 JSON。报告结构见 CONTRACT.md 第 3 节。"""
 from __future__ import annotations
 
+import hashlib
+import json
 import math
+import os
+import random
 import statistics
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator, Optional, TypeVar
+from typing import Any, Callable, Iterable, Iterator, Mapping, Optional, TypeVar
 
 from backtest.tactics import extras, panel
 from backtest.tactics.ast import normalize, render, render_text, validate
-from backtest.tactics.engine import (EXIT_REASON, FUNNEL_LABEL, FUNNEL_ORDER, NEVER, WARMUP_DAYS, Config, Engine,
+from backtest.tactics.engine import (EXIT_REASON, FUNNEL_LABEL, FUNNEL_ORDER, NEVER, WARMUP_DAYS, Config, DayCtx, Engine,
                                      Leg, Sample)
+from backtest.tactics.nav import NavPath
 
 T = TypeVar("T")
 MIN_SAMPLES = 20          # 少于这么多笔，均值类读数不出
@@ -20,6 +25,30 @@ MIN_MONTH_SAMPLES = 10    # 少于这么多笔的月份标 low_sample（界面�
 MONTH_CHOICES = (3, 6, 12, 24)
 BINS = [-10.0, -7.0, -5.0, -3.0, -1.0, 0.0, 1.0, 3.0, 5.0, 7.0, 10.0]
 LOW_SAMPLE_REASON = f"样本少于 {MIN_SAMPLES} 笔，均值、区间、盈亏比和平均超额不出（几笔极端值就能左右结果）"
+
+
+class _CpuPacer:
+    """仅在服务端指定份额时启用。按实际进程 CPU 时间计算，磁盘等待和调度等待抵扣休眠。"""
+
+    def __init__(self) -> None:
+        value = os.environ.get("VRA_TACTICS_CPU_PERCENT", "").strip()
+        percent = int(value) if value.isdecimal() and len(value) <= 2 else 0
+        self.factor = 100 / percent if percent else 0.0
+        self.wall = time.monotonic()
+        self.cpu = time.process_time()
+
+    def tick(self, *, flush: bool = False) -> None:
+        if not self.factor:
+            return
+        cpu = time.process_time() - self.cpu
+        if not flush and cpu < 0.05:
+            return
+        wait = cpu * self.factor - (time.monotonic() - self.wall)
+        if wait > 0:
+            time.sleep(wait)
+        # 一段长等待不应让后续交易日攒出长时间满核额度。
+        self.wall = time.monotonic()
+        self.cpu = time.process_time()
 
 
 class Refused(Exception):
@@ -32,6 +61,51 @@ class Refused(Exception):
 
 def _r(value: Optional[float], digits: int = 2) -> Optional[float]:
     return None if value is None else round(value, digits)
+
+
+def rules_hash(t: dict) -> str:
+    canonical = json.dumps(t, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def audit_metadata(t: dict, prep: Optional[Prepared], cfg: Config) -> dict:
+    snapshot = "inline"
+    if prep is not None:
+        snapshot = prep.status.get("snapshot") or "legacy-" + rules_hash({
+            "days": prep.days, **{k: prep.status.get(k) for k in ("built_at", "columns", "gaps", "pool_days", "version")}})
+    return {"version": 2, "execution": "strict" if cfg.strict else "explore",
+            "snapshot_id": snapshot, "rules_hash": rules_hash(t)}
+
+
+def _block_ci(trades: list[dict]) -> Optional[list]:
+    """按信号日聚类，连续日为块，保留同日相关性；随机序列固定以支持复核。"""
+    clusters: dict[str, list[float]] = {}
+    for item in trades:
+        clusters.setdefault(item["event_date"], []).append(item["ret"])
+    n = len(clusters)
+    if n < 5:
+        return None
+    width = max(2, round(math.sqrt(n)))
+    # 预合计循环块，避免对每笔成交做数百次重复模拟。
+    groups = [(sum(v), len(v)) for _, v in sorted(clusters.items())]
+    blocks, tail = divmod(n, width)
+    extended = groups + groups[:width]
+    runs = []
+    partial = []
+    for i in range(n):
+        run = extended[i:i + width]
+        runs.append((sum(a for a, _ in run), sum(b for _, b in run)))
+        if tail:
+            partial.append((sum(a for a, _ in run[:tail]), sum(b for _, b in run[:tail])))
+    rng = random.Random(1729)
+    means = []
+    for _ in range(500):
+        parts = rng.choices(runs, k=blocks)
+        if tail:
+            parts.append(rng.choice(partial))
+        means.append(sum(a for a, _ in parts) / sum(b for _, b in parts))
+    means.sort()
+    return [_r(means[24]), _r(means[474])]
 
 
 def stats(trades: list[dict], total_days: int) -> dict:
@@ -52,7 +126,7 @@ def stats(trades: list[dict], total_days: int) -> dict:
     losses = [r for r in rets if r < 0]
     out["win_rate"] = _r(len(wins) / n * 100)
     out["median_return"] = _r(statistics.median(rets))
-    out["max_gain"], out["max_loss"] = _r(max(rets)), _r(min(rets))
+    out["max_gain"], out["max_loss"] = _r(max(wins)) if wins else None, _r(min(losses)) if losses else None
     streak = worst = 0
     for r in rets:
         streak = streak + 1 if r < 0 else 0
@@ -61,9 +135,11 @@ def stats(trades: list[dict], total_days: int) -> dict:
     out["covered_days"] = len({t["event_date"] for t in ordered})
     if n >= MIN_SAMPLES:
         mean = sum(rets) / n
-        half = 1.645 * statistics.stdev(rets) / math.sqrt(n)
         out["avg_return"] = _r(mean)
-        out["avg_return_ci90"] = [_r(mean - half), _r(mean + half)]
+        out["avg_return_ci90"] = _block_ci(ordered)
+        if out["avg_return_ci90"] is None:
+            out["low_sample"] = True
+            out["low_sample_reason"] = "独立信号日期少于 5 个，区间不出"
         excess = [t["excess"] for t in ordered if t["excess"] is not None]
         out["avg_excess"] = _r(sum(excess) / len(excess)) if len(excess) == n else None
         if wins and losses:
@@ -92,7 +168,7 @@ def distribution(rets: Iterable[float]) -> list[dict]:
 
 def _leg_trade(s: Sample, leg: Leg) -> dict:
     return {"ret": leg.ret, "excess": None if leg.bench is None or leg.ret is None else leg.ret - leg.bench,
-            "event_date": s.event_date, "order": (s.buy_date, s.code)}
+            "event_date": s.event_date, "code": s.code, "sell_date": leg.sell_date, "order": (s.buy_date, s.code)}
 
 
 def _reason_text(leg: Leg) -> Optional[str]:
@@ -104,6 +180,8 @@ def _reason_text(leg: Leg) -> Optional[str]:
 
 def _leg_view(s: Sample, leg: Leg) -> dict:
     out: dict[str, Any] = {"status": {"open": "holding"}.get(leg.status, leg.status), "sell_date": leg.sell_date,
+                           "sell_time": leg.sell_time, "sell_at": "intraday" if leg.sell_time else leg.sell_at,
+                           "ambiguous": leg.ambiguous,
                            "sell_price": _r(leg.sell_px, 3), "exit_reason": _reason_text(leg),
                            "return_pct": _r(leg.ret), "excess_pct": None, "holding": leg.status == "open",
                            "float_return_pct": None}
@@ -115,6 +193,177 @@ def _leg_view(s: Sample, leg: Leg) -> dict:
     return out
 
 
+def _features(row: Mapping[str, Any]) -> Optional[tuple[float, float]]:
+    # 两个正值才能做比例匹配。流通股本为万股，流通市值为亿元。
+    cap = row["fs"] * row["c"] / 1e4 if row.get("fs") else row.get("float_cap")
+    amount = row.get("amt")
+    if not cap or cap <= 0 or not amount or amount <= 0:
+        return None
+    return math.log2(cap), math.log2(amount)
+
+
+def _match_day(ctx: DayCtx, pool: list[str], selected: list[Sample]) -> dict[str, dict[str, str]]:
+    """仅以收盘已知的特征匹配。日内两组各自不放回，不以次日成交或收益补选。"""
+    chosen = {s.code for s in selected}
+    rest = sorted(code for code in pool if code not in chosen)
+    random.Random(ctx.date).shuffle(rest)
+    pairs = {s.code: {"pool": code} for s, code in zip(selected, rest)}
+    targets = {s.code: _features(ctx.rows[s.code]) for s in selected}
+    if not any(targets.values()):
+        return pairs
+    buckets: dict[tuple, list[tuple[str, float, float]]] = {}
+    needed = {(ctx.rows[code].get("board"), ctx.rows[code].get("zt")) for code, target in targets.items() if target}
+    for code in rest:
+        row = ctx.rows[code]
+        if (row.get("board"), row.get("zt")) not in needed:
+            continue
+        values = _features(row)
+        if values and row.get("board") and row.get("zt") is not None:
+            x, y = values
+            key = (row["board"], row["zt"], math.floor(x), math.floor(y))
+            buckets.setdefault(key, []).append((code, x, y))
+    used: set[str] = set()
+    for pick in selected:
+        values = targets[pick.code]
+        if values is None:
+            continue
+        target = ctx.rows[pick.code]
+        a, b = values
+        candidates = ((abs(x-a) + abs(y-b), code)
+                      for i in range(math.floor(a)-1, math.floor(a)+2)
+                      for j in range(math.floor(b)-1, math.floor(b)+2)
+                      for code, x, y in buckets.get((target.get("board"), target.get("zt"), i, j), [])
+                      if code not in used and abs(x-a) <= 1 and abs(y-b) <= 1)
+        best = min(candidates, default=None)
+        if best:
+            used.add(best[1])
+            pairs.setdefault(pick.code, {})["matched"] = best[1]
+    return pairs
+
+
+@dataclass(slots=True)
+class _Outcome:
+    code: str
+    status: str
+    ret: Optional[float]  # 维持引擎原始精度；只在输出显示字段时舍入。
+
+
+class _ResearchEngine(Engine):
+    """单战法事件研究的对照支路。共享行情、冻结名单及当时可用指标，订单独立执行。"""
+
+    def __init__(self, t: dict, cfg: Optional[Config], starts: Optional[dict[str, Optional[str]]]):
+        super().__init__(t, cfg, starts)
+        self.nav = NavPath(t["default_hold"], t["fill"]["at"], self.cfg.commission, _reason_text)
+        conditions = [c for _, c in self.conditions()]
+        # 只有滚动指标和分时成交读取复权历史。持有期内的除权仍逐笔按当日 xr 结算。
+        history_inds = {"close_vs_prev_open", "vol_ratio", "ret_n", "zt_count_n", "new_high_n", "ma_dist_n",
+                        "mkt_ztn_top", "theme_ztn_rank", "theme_ztn_tie"}
+        minute = self.needs_minute or self.minute_for_order
+        self.history_limit = self.required_history() if minute or any(c.ind in history_inds for c in conditions) else 0
+        self.lookback = max([int(minute)] + [c.back for c in conditions])
+        self.control_pool = []
+        self._probes: dict[tuple[str, str], dict[str, Sample]] = {}
+        self.controls: dict[tuple[str, str], dict[str, _Outcome]] = {}
+        self.later: list[Sample] = []
+        self.baseline = Engine(t, self.cfg, starts)
+        self.other = Engine(t, replace(self.cfg, strict=not self.cfg.strict), starts)
+        for branch in (self.baseline, self.other):
+            branch.recent, branch.hist, branch.cum = self.recent, self.hist, self.cum
+            branch.theme_hist = self.theme_hist
+            branch.holds = [t["default_hold"]]
+
+    def feed(self, day: dict, mode: str) -> None:
+        first = len(self.samples)
+        # 固定盘前委托（含顺延单）。当日收盘新选出的订单不占用当日预算。
+        orders = tuple(self.pending) if mode == "select" else ()
+        super().feed(day, mode)
+        ctx = self.recent[-1]
+        if mode == "select":
+            self.nav.advance(ctx, orders, gap_before=bool(day.get("gap_before")))
+        for branch in (self.baseline, self.other):
+            branch.idx = self.idx
+            branch._fill_pending(ctx)
+            branch._update_positions(ctx)
+        self.baseline.pending.extend(self.later)
+        self.later.clear()
+        if first == len(self.samples):
+            return
+        selected = self.samples[first:]
+        matched = _match_day(ctx, self.control_pool or [], selected)
+        for s in selected:
+            delayed, variant = replace(s, legs={}), replace(s, legs={})
+            self.later.append(delayed)
+            self.other.pending.append(variant)
+            probes = {"delay": delayed, "variant": variant}
+            for kind, code in matched.get(s.code, {}).items():
+                peer = Sample(ctx.date, code, ctx.rows[code]["name"], "pending", attempts_left=s.attempts_left,
+                              theme=self.primary(ctx, code))
+                probes[kind] = peer
+                self.baseline.pending.append(peer)
+            self._probes[(ctx.date, s.code)] = probes
+
+    def needs_followup(self) -> bool:
+        """默认持有档结束后，其余档位、顺延单、延期对照与匹配对照可能仍在持有。"""
+        return bool(self.later) or any(b.pending or b.open for b in (self, self.baseline, self.other))
+
+    def release_day(self) -> None:
+        # 分时仅用于本日成交。次日盘前横截面取自前日收盘与已锁定的题材，不用前日分时。
+        if self.recent and self.recent[-1].minute:
+            ctx = self.recent[-1]
+            ctx.minute = None
+            ctx.cache = {key: val for key, val in ctx.cache.items()
+                         if not isinstance(key, tuple) or key[0] not in ("minute", "peers")}
+        while len(self.recent) > self.lookback:
+            self.recent.popleft()
+
+    def finish(self) -> None:
+        super().finish()
+        self.baseline.pending.extend(self.later)
+        self.baseline.finish()
+        self.other.finish()
+        # 报告只需要对照订单的代码、最终状态和未舍入收益。逐条释放完整样本及持有档，
+        # 避免长区间报告同时保留四组对照的全部订单对象和 JSON 明细。
+        hold = self.t["default_hold"]
+        for key in list(self._probes):
+            result = {}
+            for kind, peer in self._probes.pop(key).items():
+                leg = peer.legs.get(hold)
+                result[kind] = _Outcome(peer.code, leg.status if leg else peer.status, leg.ret if leg else None)
+            self.controls[key] = result
+
+
+def _control_audit(engine: Engine, trades: list[dict], stress: list[dict]) -> list[dict]:
+    if not isinstance(engine, _ResearchEngine):
+        return []
+    pairs: dict[str, list[tuple[float, float]]] = {"pool": [], "matched": []}
+    scenarios: dict[str, list[float]] = {"delay": [], "variant": []}
+    source = {(tr["event_date"], tr["code"]): tr["ret"] for tr in trades}
+    for event_key, probes in engine.controls.items():
+        for kind, peer in probes.items():
+            if peer.ret is None:
+                continue
+            if kind in scenarios:
+                scenarios[kind].append(peer.ret)
+            elif event_key in source:
+                pairs[kind].append((source[event_key], peer.ret))
+    for key, label in (("delay", "推迟 1 个交易日尝试成交"), ("variant", "探索执行" if engine.cfg.strict else "严格执行")):
+        v = scenarios[key]
+        stress.append({"label": label, "n": len(v), "avg_pct": _r(statistics.mean(v)) if len(v) >= MIN_SAMPLES else None})
+    out = []
+    for key, label, note in (
+        ("pool", "同日股票池", "同日股票池剔除已入选股票后按固定日期种子等概率不放回抽样。"),
+        ("matched", "同板块匹配", "同板块、同涨停状态，流通市值和成交额各相差不超过一倍，按对数距离最近不放回匹配。")
+    ):
+        p = pairs[key]
+        enough = len(p) >= MIN_SAMPLES
+        a = statistics.mean(x for x, _ in p) if enough else None
+        b = statistics.mean(y for _, y in p) if enough else None
+        out.append({"label": label, "n": len(p), "paired_pct": _r(a), "control_pct": _r(b),
+                    "diff_pct": _r(a - b) if a is not None and b is not None else None,
+                    "note": note + "沿用买入和卖出规则，仅统计两边均结算的配对，少于 20 对不出均值。"})
+    return out
+
+
 def run_days(tactic: dict, days: Iterable[dict], start: str, end: str, *, config: Optional[Config] = None,
              starts: Optional[dict[str, Optional[str]]] = None, oos_ratio: float = 0.0) -> dict:
     """在给定的面板日序列上跑一次（days 按日期升序，可以含 start 之前的预热日和 end 之后的日子）。
@@ -122,7 +371,7 @@ def run_days(tactic: dict, days: Iterable[dict], start: str, end: str, *, config
     返回报告里与数据有关的部分；头部由 run_backtest 补。tactic 必须已校验。
     """
     t = normalize(tactic)
-    engine = Engine(t, config, starts)
+    engine = _ResearchEngine(t, config, starts)
     ordered = list(days) if not isinstance(days, list) else days
     dates = [d["date"] for d in ordered]
     before = [d for d in dates if d < start]
@@ -135,7 +384,55 @@ def run_days(tactic: dict, days: Iterable[dict], start: str, end: str, *, config
     return build(engine, t, oos_ratio)
 
 
-def build(engine: Engine, t: dict, oos_ratio: float) -> dict:
+def _audit(engine: Engine, t: dict, trades: list[dict], samples: list[dict], cross_boundary: int) -> dict:
+    by_day: dict[str, list[float]] = {}
+    by_code: dict[str, list[float]] = {}
+    rets = sorted(x["ret"] for x in trades)
+    n, total = len(rets), sum(rets)
+    for tr in trades:
+        by_day.setdefault(tr["event_date"], []).append(tr["ret"])
+        by_code.setdefault(tr["code"], []).append(tr["ret"])
+
+    def without_best(groups: dict[str, list[float]]) -> Optional[float]:
+        if len(groups) < 2:
+            return None
+        best = max(groups.values(), key=sum)  # 按对样本总收益的贡献剔除
+        return _r((total - sum(best)) / (n - len(best)))
+
+    stress = []
+    slip = engine.cfg.slippage
+    for bp in (5, 10, 20):
+        extra = bp / 10000
+        multiplier = (1 - slip - extra) / (1 - slip) * (1 + slip) / (1 + slip + extra)
+        avg = _r((100 + total / n) * multiplier - 100) if n >= MIN_SAMPLES else None
+        stress.append({"label": f"同笔重估 · 单边滑点 +{bp}bp", "avg_pct": avg, "n": n})
+    controls = _control_audit(engine, trades, stress)
+    windows = []
+    days = engine.event_days
+    # 固定日历窗口，不使用跨出窗口后才知道的卖价。
+    for i in range(0, len(days), 21):
+        span = days[i:i+21]
+        group = [tr for tr in trades if span[0] <= tr["event_date"] <= tr["sell_date"] <= span[-1]]
+        windows.append({"start": span[0], "end": span[-1], "n": len(group), "days": len(span),
+                        "avg_pct": _r(sum(x["ret"] for x in group) / len(group)) if len(group) >= MIN_SAMPLES else None,
+                        "win_pct": _r(100 * sum(x["ret"] > 0 for x in group) / len(group)) if group else None})
+    filled = sum(s["buy_price"] is not None for s in samples)
+    known = sum(s["status"] not in ("no_buy_data", "no_minute") for s in samples)
+    return {**audit_metadata(t, None, engine.cfg),
+            "rank_missing": engine.rank_missing, "stock_count": len(by_code),
+            "day_equal_pct": _r(statistics.mean(statistics.mean(v) for v in by_day.values())) if n >= MIN_SAMPLES else None,
+            "without_best_day_pct": without_best(by_day) if n >= MIN_SAMPLES else None,
+            "without_best_stock_pct": without_best(by_code) if n >= MIN_SAMPLES else None,
+            "tail5_pct": _r(statistics.mean(rets[:math.ceil(n * 0.05)])) if n >= MIN_SAMPLES else None,
+            "fill_pct": _r(100 * filled / known) if known else None, "fill_known": known,
+            "fill_unknown": len(samples) - known,
+            "ambiguous": sum(bool(s.get("ambiguous")) for s in samples),
+            "ci_note": "模拟成交率排除缺行情及缺分钟线、无法判断的样本。90% 区间按信号日聚类，连续信号日分块重采样 500 次。少于 20 笔或 5 个日期不展示区间。"
+                       "按贡献剔除最佳日、最佳股票。滑点压力按原成交重估。延迟和执行对照重新模拟成交。分窗每 21 个交易日，仅统计窗内已退出样本。",
+            "controls": controls, "stress": stress, "windows": windows, "cross_boundary": cross_boundary}
+
+
+def build(engine: Engine, t: dict, oos_ratio: float, *, consume: bool = False) -> dict:
     default_hold = t["default_hold"]
     event_days = engine.event_days
     total_days = len(event_days)
@@ -146,10 +443,19 @@ def build(engine: Engine, t: dict, oos_ratio: float) -> dict:
     tier_trades: dict[int, list[dict]] = {h: [] for h in engine.holds}
     tier_open = {h: 0 for h in engine.holds}
     tier_ex = {h: 0 for h in engine.holds}
-    for s in engine.samples:
+    # 正式回测在本次调用后不再读引擎，按原顺序逐笔取出并释放。离线探针仍可复查样本。
+    samples: Iterable[Sample] = engine.samples
+    if consume:
+        engine.samples.reverse()
+        samples = (engine.samples.pop() for _ in range(len(engine.samples)))
+    for s in samples:
         view: dict[str, Any] = {"event_date": s.event_date, "code": s.code, "name": s.name, "buy_date": s.buy_date,
                                 "buy_price": _r(s.buy_px, 3), "buy_time": s.buy_time, "buy_group": s.buy_group,
-                                "theme": s.theme}
+                                "theme": s.theme, "signal_time": s.signal_time, "rank": s.rank}
+        if isinstance(engine, _ResearchEngine):
+            probes = engine.controls[(s.event_date, s.code)]
+            view["controls"] = {k: {"code": p.code, "status": p.status, "return_pct": _r(p.ret)}
+                                for k, p in probes.items()}
         if s.status != "filled":
             funnel[s.status] += 1
             view.update({"status": s.status, "status_label": FUNNEL_LABEL[s.status], "sell_date": None,
@@ -177,26 +483,41 @@ def build(engine: Engine, t: dict, oos_ratio: float) -> dict:
     monthly: dict[str, list[float]] = {}
     for trade in main_trades:
         monthly.setdefault(trade["event_date"][:7], []).append(trade["ret"])
+    cross_boundary = 0
     split: Optional[dict] = None
     if oos_ratio > 0:
         cut = int(round(total_days * (1 - oos_ratio)))
         if 0 < cut < total_days:
             split_date = event_days[cut]
+            train = [x for x in main_trades if x["sell_date"] < split_date]
+            test = [x for x in main_trades if split_date <= x["event_date"] <= x["sell_date"] <= event_days[-1]]
+            cross_boundary = len(main_trades) - len(train) - len(test)
             split = {
                 "ratio": oos_ratio, "split_date": split_date,
                 "in_sample": {"start": event_days[0], "end": event_days[cut - 1], "trading_days": cut,
-                              "stats": stats([x for x in main_trades if x["event_date"] < split_date], cut)},
+                              "stats": stats(train, cut)},
                 "out_of_sample": {"start": split_date, "end": event_days[-1], "trading_days": total_days - cut,
-                                  "stats": stats([x for x in main_trades if x["event_date"] >= split_date], total_days - cut)},
-                "note": "按事件日的先后切：前一段是样本内，后一段是样本外，两段用同一套固定规则，各自统计，不拼接。"
+                                  "stats": stats(test, total_days - cut)},
+                "note": f"按事件日切分，排除 {cross_boundary} 笔跨越各段末日才退出的样本，完整事件统计仍保留。"
                         "这不是自动选优；看过样本外结果再改规则，那一段就不再是没见过的样本。",
             }
         else:
             split = {"ratio": oos_ratio, "split_date": None, "in_sample": None, "out_of_sample": None,
                      "note": "交易日太少，切不出两段"}
+    summary = stats(main_trades, total_days)
+    path = {}
+    if isinstance(engine, _ResearchEngine):
+        nav = engine.nav.result(bool(funnel["missing"] or engine.timing_missing_days))
+        path["nav"] = nav
+        summary.update(nav_return_pct=nav["return_pct"], nav_drawdown_pct=nav["max_drawdown_pct"],
+                       nav_closed=nav["closed"], nav_win_rate=nav["win_rate"], nav_reason=nav["reason"],
+                       nav_avg_return_pct=nav["avg_return_pct"],
+                       nav_trades=len(nav["trades"]), nav_day_count=total_days)
     return {
+        **path,
         "default_hold": default_hold,
-        "stats": stats(main_trades, total_days),
+        "audit": _audit(engine, t, main_trades, samples_out, cross_boundary),
+        "stats": summary,
         "tiers": [{"hold_days": h, "stats": stats(tier_trades[h], total_days), "holding": tier_open[h],
                    "ex_right_dropped": tier_ex[h]} for h in engine.holds],
         "distribution": distribution(x["ret"] for x in main_trades),
@@ -322,7 +643,7 @@ def rejected_conditions(engine_conditions: list, event_days: list[str]) -> list[
             "data_start": None if nowhere else c.valid_from, "affected_days": affected, "total_days": len(event_days),
             "reason": ("本机面板里完全没有这个指标的数据" if nowhere else
                        f"这个指标本机从 {c.valid_from} 起才有，回测区间里有 {affected} 个交易日早于它"),
-            "handling": ("排序时这些日子按代码顺序取" if where == "排序依据" else
+            "handling": ("排序值缺失的不入榜，记为条件缺数据" if where == "排序依据" else
                          "这些交易日里该条件不参与判定，按缺数据处理：受影响的股票记入样本去向的「条件缺数据」，不计入统计"),
         })
     return out
@@ -372,9 +693,28 @@ def usable_days(root: Optional[Path]) -> tuple[dict, list[str], list[str]]:
     return status, days, files
 
 
-def prepare(rng: Any, root: Optional[Path], today: date) -> Prepared:
+def cutoff(as_of: Any, today: date) -> str:
+    if as_of is None:
+        return today.isoformat()
+    try:
+        bound = date.fromisoformat(str(as_of))
+    except ValueError as exc:
+        raise Refused("数据截止日必须是 YYYY-MM-DD") from exc
+    if bound.isoformat() != as_of or bound > today:
+        raise Refused("数据截止日须为 YYYY-MM-DD 且不能晚于今天")
+    return bound.isoformat()
+
+
+def prepare(rng: Any, root: Optional[Path], today: date, *, as_of: Any = None) -> Prepared:
     status, days, files = usable_days(root)
+    bound = cutoff(as_of, today)
+    days = [d for d in days if d <= bound]
+    files = [d for d in files if d <= bound]
+    if not days:
+        raise Refused(f"截至 {bound} 没有可用行情", "将数据截止日移到已覆盖的交易区间内")
     req_start, req_end, start, end, notes = resolve_range(rng, days, today, files)
+    if as_of is not None:
+        notes.append(f"数据截止 {bound}，此后行情不用于成交、退出或统计。尚未退出的样本保留为持有。")
     in_range = [d for d in days if start <= d <= end]
     if not in_range:
         raise Refused(f"{start} 至 {end} 之间没有交易日", "换一个区间")
@@ -399,8 +739,10 @@ def stream_days(load_from: str, load_to: str, days: list[str], root: Optional[Pa
             raise PanelChanging(d) from exc
         if panel.chain_broken(prev, day):
             raise PanelChanging(d)
-        prev = day
+        # 连续性自检只读前日的日期与序号，避免解压下一日时仍保留前日完整分时表。
+        prev = {"date": day["date"], "chain_index": day.get("chain_index", -2)}
         yield panel.attach(day, root, minute=minute and (minute_from is None or d >= minute_from))
+        del day
 
 
 def with_stable_panel(fn: Callable[[], T], *, tries: int = 3, wait: float = 1.0) -> T:
@@ -456,41 +798,70 @@ def run_backtest(req: dict, *, root: Optional[Path] = None, today: Optional[date
     ex_right = req.get("ex_right", "adjust")
     if ex_right not in ("adjust", "drop"):
         raise Refused("除权处理只能是 adjust（复权）或 drop（剔除）")
-    cfg = Config(commission=commission_bps / 10000, slippage=slippage_pct / 100, ex_right=ex_right)
+    execution = req.get("execution", "strict")
+    if execution not in ("strict", "explore"):
+        raise Refused("执行口径只能是 strict 或 explore")
+    cfg = Config(commission=commission_bps / 10000, slippage=slippage_pct / 100, ex_right=ex_right,
+                 strict=execution == "strict")
     t = normalize(tactic)
 
     def once() -> tuple[Prepared, dict]:
-        prep = prepare(req.get("range"), root, today)
-        engine = Engine(t, cfg, prep.starts)
-        for day in stream_days(prep.load_from, prep.days[-1], prep.days, root, minute=engine.needs_minute,
+        prep = prepare(req.get("range"), root, today, as_of=req.get("as_of"))
+        engine = _ResearchEngine(t, cfg, prep.starts)
+        pacer = _CpuPacer()
+        for day in stream_days(prep.load_from, prep.days[-1], prep.days, root, minute=engine.needs_minute or engine.minute_for_order,
                                minute_from=prep.start):
-            engine.feed(day, prep.mode_of(day["date"]))
+            current = day["date"]
+            engine.feed(day, prep.mode_of(current))
+            engine.release_day()
+            del day
+            pacer.tick()
+            if current >= prep.end and not engine.needs_followup():
+                break
         engine.finish()
-        return prep, build(engine, t, oos_ratio)
+        # 构建报告只读已结算的样本与净值，释放共享的行情窗口。
+        engine.recent.clear()
+        engine.hist.clear()
+        engine.cum.clear()
+        engine.theme_hist.clear()
+        result = build(engine, t, oos_ratio, consume=True)
+        pacer.tick(flush=True)
+        return prep, result
 
     prep, body = with_stable_panel(once)
+    body["audit"].update(audit_metadata(t, prep, cfg))
+    if not body["stats"]["n"]:
+        unavailable = sum(item["count"] for item in body["funnel"]["items"]
+                          if item["id"] in ("missing", "no_minute", "no_buy_data"))
+        if unavailable or body["funnel"]["timing_missing_days"] or body["rejected_conditions"]:
+            prep.notes.append("没有可结算样本，存在数据缺口。请核对样本去向和指标覆盖，不能据此认定规则从未触发。")
+    prep.notes.append("严格执行，涨停不追价、跌停顺延，收盘后才确认的卖点次日开盘执行。" if cfg.strict else
+                      "探索口径，可含不可成交价格或收盘确认同价成交，仅供敏感性分析。")
     header = header_of(prep, {
+        "execution": execution,
         "commission_bps": commission_bps, "slippage_pct": slippage_pct, "ex_right": ex_right,
-        "note": "佣金按成交金额单边计（不设 5 元最低，因为这里按单笔收益率统计、没有资金量）；"
+        "note": "佣金按成交金额单边计（无固定本金，不设 5 元最低）；"
                 "印花税和过户费按成交日查 datasources/cn_equity_fees.json；滑点买入加价、卖出减价"})
+    header["as_of"] = req.get("as_of")
     return {
         "header": header,
         "tactic": t,
-        "rules_text": render_text(t),
-        "rules": render(t),
+        "rules_text": render_text(t, strict=cfg.strict),
+        "rules": render(t, strict=cfg.strict),
         **body,
         "disclosures": DISCLOSURES,
     }
 
 
 DISCLOSURES = [
-    "这是历史上符合这套规则的样本的统计，不是买卖建议，也不预测以后。",
+    "历史统计不代表未来收益，不构成投资建议。",
     "T 日收盘后用当日及更早的数据选股，T+1 成交；买入当天不能卖（T+1）。",
     "价格是不复权日线；涨跌停价按前收 × (1 ± 比例) 四舍五入到分自算。持有期跨除权日时按交易所参考价算出的因子复权。",
-    "卖点用日线判：止损、移动止损、止盈按当日最高最低价是否触及判定，同一天都触及时按下跌的先成交；"
-    "看不到分时，盘中先后顺序是近似。",
-    "超额 = 这一笔的净收益 − 同一买卖时点的上证指数涨跌幅（开盘对开盘、收盘对收盘；盘中触发的卖出按当日指数收盘）。",
-    "按单笔收益率统计，每笔等权，没有资金曲线、仓位和名额；整手、最低佣金不适用。",
-    "平均收益的 90% 区间是正态近似（均值 ± 1.645 × 标准差 ÷ √笔数），样本之间并不独立，区间偏窄。",
+    "有分钟数据时按首个可执行事件退出。缺少路径或同根冲突时优先下行，冲突笔数在审计中列示。",
+    "超额为净收益减同期上证指数涨跌幅。缺少对应的指数时点或分时成交时不提供超额。",
+    "总收益按默认持有档模拟，初始净值 1。每日预算取昨收净值除以持有天数与昨收现金的较小值，盘前待买单等分，同股可分批。"
+    "未成交份额留现金，卖出款次日可用。期末持仓按收盘估值，明确停牌沿用前值。忽略整手和最低佣金。",
+    "路径胜率和单笔均值只统计区间内实际模拟平仓的批次。事件统计逐笔等权，可跟踪到区间外的数据截止日。",
+    "平均收益 90% 区间按连续信号日分块重采样，不能消除同股、市场状态及持仓重叠带来的相关性。",
     "ST 按当日简称字面判，上市交易日数在面板起点前上市的股票是估算，都是近似。",
 ]

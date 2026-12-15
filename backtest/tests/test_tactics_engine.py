@@ -85,7 +85,9 @@ def test_limit_up_open_cannot_buy_goes_to_funnel_and_defer():
     assert sample(report, "600001")["status"] == "limit_open" and sample(report, "600001")["buy_date"] is None
     deferred = run(days, tactic(fill={"at": "open", "skip_limit_open": True, "defer_days": 1}))
     assert sample(deferred, "600001")["buy_date"] == D[3] and funnel(deferred)["counted"] == 1
-    allowed = run(days, tactic(fill={"at": "open", "skip_limit_open": False, "defer_days": 0}))
+    ideal = tactic(fill={"at": "open", "skip_limit_open": False, "defer_days": 0})
+    assert funnel(run(days, ideal))["limit_open"] == 1
+    allowed = run(days, ideal, config=Config(commission=0, slippage=0, strict=False))
     assert sample(allowed, "600001")["buy_date"] == D[2] and sample(allowed, "600001")["buy_price"] == 12.1
 
 
@@ -102,7 +104,8 @@ def test_limit_down_defers_the_sale():
     leg = sample(report, "600001")["tiers"]["1"]
     assert leg["sell_date"] == D[4] and leg["sell_price"] == 9.5
     assert "到期卖出" in leg["exit_reason"] and "顺延 1 日" in leg["exit_reason"]
-    forced = run(days, tactic(defer_on_limit_down=False))
+    assert sample(run(days, tactic(defer_on_limit_down=False)), "600001")["sell_date"] == D[4]
+    forced = run(days, tactic(defer_on_limit_down=False), config=Config(commission=0, slippage=0, strict=False))
     assert sample(forced, "600001")["tiers"]["1"]["sell_date"] == D[3]
     assert sample(forced, "600001")["tiers"]["1"]["sell_price"] == 9.9
 
@@ -140,7 +143,8 @@ def test_exits_stop_loss_take_profit_trailing_and_board_break():
     board = {1: "zt", 2: (11.0, 12.1, 11.0, 12.1), 3: (12.1, 12.5, 12.0, 12.3)}
     same = run(days_of(7, {"600001": board}), tactic(exits=[{"type": "board_break", "when": "same_day"}], **hold))
     s = sample(same, "600001")
-    assert (s["sell_date"], s["sell_price"], s["exit_reason"]) == (D[3], 12.3, "断板卖出")
+    assert (s["sell_date"], s["sell_price"], s["exit_reason"]) == (D[4], 12.3, "断板卖出")
+    assert s["sell_at"] == "open"
     observe = run(days_of(7, {"600001": {**board, 4: (12.0, 12.2, 11.9, 12.1)}}),
                   tactic(exits=[{"type": "board_break", "when": "observe"}], **hold))
     s = sample(observe, "600001")
@@ -148,7 +152,8 @@ def test_exits_stop_loss_take_profit_trailing_and_board_break():
     broken = run(days_of(7, {"600001": {**board, 3: (12.1, 13.31, 12.1, 12.6)}}),
                  tactic(exits=[{"type": "limit_broken"}], **hold))
     s = sample(broken, "600001")
-    assert (s["sell_date"], s["sell_price"], s["exit_reason"]) == (D[3], 12.6, "炸板卖出")
+    assert (s["sell_date"], s["sell_price"], s["exit_reason"]) == (D[4], 12.6, "炸板卖出")
+    assert s["sell_at"] == "open"
 
 
 def test_funnel_items_sum_to_selected():
@@ -251,14 +256,15 @@ def test_fewer_than_twenty_samples_gives_no_means():
         stocks[f"6001{i:02d}"] = {1: "zt", 2: (11.0, 11.0, 11.0, 11.0), 3: (11.0, 11.6, 10.4, 11.5 if up else 10.5)}
     many = run(days_of(6, stocks), tactic(rank={"by": "amount", "dir": "desc", "top": 50, "skip_prev_selected": True}))
     st = many["stats"]
-    assert st["n"] == 24 and not st["low_sample"] and st["low_sample_reason"] is None
+    assert st["n"] == 24 and st["low_sample"] and "信号日期" in st["low_sample_reason"]
     assert st["win_rate"] == pytest.approx(66.67) and st["avg_return"] is not None
-    assert st["avg_return_ci90"][0] < st["avg_return"] < st["avg_return_ci90"][1]
+    assert st["avg_return_ci90"] is None
     assert st["profit_loss_ratio"] == pytest.approx(1.0, abs=0.05) and st["avg_excess"] is not None
     assert st["profit_loss_ratio_reason"] is None and "少于" in few["stats"]["profit_loss_ratio_reason"]
     # 样本够 20 笔、但没有一笔亏损（或没有一笔盈利）：盈亏比是 null，原因写在 profit_loss_ratio_reason
     from backtest.tactics.report import stats
-    wins = stats([{"ret": 1.0 + i / 10, "excess": 0.5, "event_date": D[1], "order": i} for i in range(20)], 5)
+    wins = stats([{"ret": 1.0 + i / 10, "excess": 0.5, "event_date": D[i], "order": i} for i in range(20)], 20)
+    assert wins["avg_return_ci90"][0] < wins["avg_return"] < wins["avg_return_ci90"][1]
     assert wins["profit_loss_ratio"] is None and wins["profit_loss_ratio_reason"] == "没有亏损的样本，盈亏比没有分母"
     assert wins["avg_return"] is not None and not wins["low_sample"]
     losses = stats([{"ret": -1.0, "excess": None, "event_date": D[1], "order": i} for i in range(20)], 5)
@@ -276,8 +282,9 @@ def test_in_sample_out_of_sample_split():
     split = report["split"]
     assert split["split_date"] == D[7] and split["ratio"] == 0.3
     assert (split["in_sample"]["trading_days"], split["out_of_sample"]["trading_days"]) == (7, 3)
-    assert split["in_sample"]["stats"]["n"] == 6 and split["out_of_sample"]["stats"]["n"] == 2
-    assert split["in_sample"]["stats"]["n"] + split["out_of_sample"]["stats"]["n"] == report["stats"]["n"]
+    assert split["in_sample"]["stats"]["n"] == 4 and split["out_of_sample"]["stats"]["n"] == 1
+    assert report["audit"]["cross_boundary"] == 3
+    assert split["in_sample"]["stats"]["n"] + split["out_of_sample"]["stats"]["n"] + 3 == report["stats"]["n"]
     assert run(days_of(12, stocks), tactic(), 0, 9)["split"] is None
 
 

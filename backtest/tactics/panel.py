@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
+from functools import lru_cache
 import json
 import os
 import shutil
@@ -51,7 +53,7 @@ POOL_COLS = ["first_seal", "seal_fund", "broken_times", "turnover", "float_cap",
 # 近 250 个面板日的涨停天数 / 触板天数 / 实际天数
 SIDE_COLS = ["fs", "ts", "lhb", "seat", "hot", "mfs", "mot", "auc", "zt250", "touch250", "n250"]
 COLS = COLS + SIDE_COLS
-DERIVE_VERSION = 4                    # 派生口径的版本：变了就整条链重算
+DERIVE_VERSION = 5                    # 派生口径的版本：变了就整条链重算
 HISTORY_DAYS = 260                    # 重算前要重放多少个面板日来恢复滚动状态
 INDEX_KEY = "sh000001"
 GAP_SHARE = 0.2                       # 前收对不上昨收的股票超过这个比例，判为中间缺了交易日
@@ -110,8 +112,9 @@ def write_day(data: dict, root: Optional[Path] = None, *, base: Optional[Path] =
     path = day_path(data["date"], root) if base is None else base / data["date"][:4] / f"{data['date']}.json.gz"
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    with gzip.open(tmp, "wt", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
+    # 先在内存编码，避免逐字段压缩；同内容重建生成同一份归档。
+    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+    tmp.write_bytes(gzip.compress(payload, compresslevel=3, mtime=0))
     tmp.replace(path)
 
 
@@ -531,16 +534,31 @@ def load_side(day: str, root: Optional[Path] = None) -> dict:
             "member": themes_src.membership(day, root)}
 
 
+@lru_cache(maxsize=768)
+def _equity_signature(base: Path, revision: int, day: str) -> str:
+    cap = capital_src.Capital.load(base)
+    h = hashlib.sha256()
+    for code in sorted(cap.codes):
+        shares, dividend = cap.shares(code, day), cap.dividend(code, day)
+        if shares != (None, None) or dividend is not None:
+            h.update(repr((code, shares, dividend)).encode())
+    return h.hexdigest()[:24]
+
+
 def side_sig(day: str, root: Optional[Path] = None) -> list:
-    """旁路数据的指纹（不读文件内容）：变了这一天就要重算。"""
+    """区分股本变动的实际生效日。只刷新抓取时间时不触发全历史重算。"""
     def stamp(path: Path) -> int:
         try:
-            return int(path.stat().st_mtime)
-        except OSError:
+            return path.stat().st_mtime_ns
+        except FileNotFoundError:
             return 0
     member = themes_src.membership(day, root)
-    return [capital_src.path(root).exists(), stamp(side_store.day_file("lhb", day, root)),
-            stamp(side_store.day_file("minute", day, root)), member["ref"] if member else None]
+    cap_stamp = stamp(capital_src.path(root))
+    ref = member["ref"] if member else None
+    return [_equity_signature(root or local_root(), cap_stamp, day) if cap_stamp else False,
+            stamp(side_store.day_file("lhb", day, root)), stamp(side_store.day_file("minute", day, root)),
+            ref, stamp(side_store.side_dir(root) / "themes" / f"{ref}.json.gz") if ref else 0]
+
 
 
 def attach(day: dict, root: Optional[Path] = None, *, minute: bool = False) -> dict:
@@ -670,7 +688,9 @@ def _build(first: date, last: date, *, root: Optional[Path], pause: float, retri
         if first > have_last:
             first = have_last + timedelta(days=1)
     meta = read_meta(root)
-    skip = set(have) | set(meta["no_package"])
+    calendar = (side_store.read_json(side_store.side_dir(root) / "calendar.json") or {}).get("days", {})
+    skip = set(have) | {d for d in meta["no_package"] if not calendar.get(d)}
+    skip.update(d for d, opened in calendar.items() if opened is False)
     todo = [d for d in _weekdays(first, last) if d not in skip]
     # 向后接的按日期升序取、向前接的按降序取：中途失败时，已存下的部分仍与已有范围相连
     forward = [d for d in todo if not have or d > have[0]]
@@ -690,6 +710,11 @@ def _build(first: date, last: date, *, root: Optional[Path], pause: float, retri
                     log(f"{day} 已取")
                     break
                 except NoPackage:
+                    if calendar.get(day):
+                        error = "交易所日历为开市日，盘后包尚未发布或缺失"
+                        if attempt + 1 < retries:
+                            sleep(pause * (attempt + 2) * 2)
+                        continue
                     error = None
                     if (today - date.fromisoformat(day)).days > TAIL_DAYS:
                         meta["no_package"] = sorted(set(meta["no_package"]) | {day})
@@ -757,7 +782,8 @@ def _rederive(*, root: Optional[Path], meta: Optional[dict], since: Optional[str
             data = derive_day(read_day(day, root), prev, names, pools.get(day), load_side(day, root), hist)
             write_day(data, root, base=tmp)
             hist.push(data)
-            fresh[day] = {"gap": bool(data["gap_before"]), "pool": bool(data["pool"]["available"]),
+            fresh[day] = {"sha256": hashlib.sha256((tmp / day[:4] / f"{day}.json.gz").read_bytes()).hexdigest(),
+                          "rows": len(data["rows"]), "gap": bool(data["gap_before"]), "pool": bool(data["pool"]["available"]),
                           "lb_null": data["market"].get("max_lb") is None, "prev": data["prev_date"] is not None,
                           "v": DERIVE_VERSION, "side": sig, "cap": bool(data["side"]["capital"]),
                           "lhb": bool(data["side"]["lhb"]), "minute": data["side"]["minute"] is not None,
@@ -831,6 +857,23 @@ def refresh_meta(meta: dict, root: Optional[Path] = None) -> dict:
                      "note": "情绪周期、节奏、趋势状态、开仓打分这类要回看 10–20 个面板日的算法读数"},
         },
     })
+    fingerprint = hashlib.sha256()
+    for day in days:
+        checksum = info.get(day, {}).get("sha256")
+        if not checksum:
+            checksum = hashlib.sha256(day_path(day, root).read_bytes()).hexdigest()
+            if day in info:
+                info[day]["sha256"] = checksum
+        fingerprint.update(f"{day}/{checksum}".encode())
+        for kind in ("minute", "lhb"):
+            file = side_store.day_file(kind, day, root)
+            if file.is_file():
+                fingerprint.update(hashlib.sha256(file.read_bytes()).digest())
+    for ref in sorted({str(i["side"][3]) for i in info.values() if len(i.get("side") or []) > 3 and i["side"][3]}):
+        member_file = side_store.side_dir(root) / "themes" / f"{ref}.json.gz"
+        if member_file.is_file():
+            fingerprint.update(hashlib.sha256(member_file.read_bytes()).digest())
+    meta["snapshot"] = fingerprint.hexdigest()
     write_meta(meta, root)
     return meta
 
@@ -853,6 +896,7 @@ def status(root: Optional[Path] = None, *, _self_writing: bool = False) -> dict:
     meta = read_meta(root)
     files = list_days(root)
     ready = ready_days(root, meta)
+    from .lab import missing_sessions
     ready_set = set(ready)
     waiting = [d for d in files if d not in ready_set]
     pending: Optional[dict] = None
@@ -860,6 +904,9 @@ def status(root: Optional[Path] = None, *, _self_writing: bool = False) -> dict:
         pending = {"count": len(waiting), "first": waiting[0], "last": waiting[-1],
                    "reason": "这些日子的行情已经下载，派生数据（涨跌停、连板、除权因子等）要等这一轮回补结束后一起算，算好之前回测不用它们"}
     return {
+        "snapshot": meta.get("snapshot"), "sessions": ready, "missing_sessions": missing_sessions(ready, root),
+        "coverage": {k: [d for d in ready if meta["day_info"][d].get(k)] for k in
+                     ("minute", "pool", "lhb", "cap", "theme_exact")},
         "empty": not files, "first": ready[0] if ready else None, "last": ready[-1] if ready else None,
         "days": len(ready), "ready": bool(ready),
         "files": {"first": files[0] if files else None, "last": files[-1] if files else None, "days": len(files)},

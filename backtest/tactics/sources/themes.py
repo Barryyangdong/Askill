@@ -1,7 +1,7 @@
 """题材成分股：腾讯板块（概念约 800 个 + 申万二级行业约 124 个）的当前成分，按快照日落盘 `<side>/themes/<日期>.json.gz`。
 
 历史归属拿不到（东财、同花顺、腾讯的板块成分都只有当前口径；东财 push2 接口在本机被断开连接）：
-某个交易日用「不晚于它的最近一份快照」；早于第一份快照的日子用第一份快照，是**近似**（用后来的成分回看，带前视）。
+某个交易日用「不晚于它的最近一份快照」；早于第一份快照的日子缺数据。
 从有快照那天起逐日用当日口径。题材宇宙 = 成分股 5 至 300 只的概念板块 + 全部申万二级行业。
 """
 from __future__ import annotations
@@ -129,7 +129,9 @@ def membership(day: str, root: Optional[Path] = None) -> Optional[dict]:
     if not days:
         return None
     earlier = [d for d in days if d <= day]
-    ref = earlier[-1] if earlier else days[0]
+    if not earlier:
+        return None
+    ref = earlier[-1]
     path = store.side_dir(root) / "themes" / f"{ref}.json.gz"
     try:
         universe = _universe(str(path), path.stat().st_mtime)

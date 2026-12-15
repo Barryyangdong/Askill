@@ -169,7 +169,7 @@ def _pct(r: dict) -> float:
 
 
 def _vwap(r: dict) -> Optional[float]:
-    return r["amt"] / r["vol"] if r["vol"] > 0 and r["amt"] > 0 else None
+    return r["amt"] / r["vol"] if (r.get("vol") or 0) > 0 and (r.get("amt") or 0) > 0 else None
 
 
 def theme_table(live: dict[str, dict], member: Optional[dict], hist: History, mkt_mean: Optional[float]) -> tuple[Optional[dict], dict]:
@@ -190,7 +190,7 @@ def theme_table(live: dict[str, dict], member: Optional[dict], hist: History, mk
         st = hist.themes.get(name) or {}
         leader = None
         if zts and known:
-            leader = min(zts, key=lambda r: (-r["lb"], r["seal"] if r["seal"] is not None else 9999, -r["amt"], r["code"]))
+            leader = min(zts, key=lambda r: (-r["lb"], r["seal"] if r["seal"] is not None else 9999, -(r.get("amt") or 0), r["code"]))
         rows[name] = {
             "name": name, "kind": item["kind"], "n": len(ms), "pct": round(pct, 3),
             "cum": round(float(st.get("cum", 1.0)) * (1 + pct / 100), 6),

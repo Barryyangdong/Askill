@@ -126,15 +126,15 @@ def test_watchlist_and_index_in_pool(tmp_path):
     def fake_members(index_id: str, **_kw: Any) -> dict:
         calls.append(index_id)
         codes = frozenset({"600001"}) if index_id == "hs300" else None
-        return {"id": index_id, "label": index_src.BY_ID[index_id]["label"], "codes": codes, "as_of": "2026-11-28",
-                "fetched_at": "2026-03-30T10:00:00", "stale": False, "error": None if codes else "TimeoutError: 超时"}
+        return {"id": index_id, "label": index_src.BY_ID[index_id]["label"], "codes": codes, "as_of": "2026-03-02",
+                "fetched_at": "2026-03-02T10:00:00", "stale": False, "error": None if codes else "TimeoutError: 超时"}
 
     t = tactic(pool_exclude=[{"ind": "index_member", "op": "not_in", "value": ["hs300"]}])
     with extras.use(extras.load({"tactic": t}, root=tmp_path, index_members=fake_members)):
         out = today_picks({"tactic": t}, root=tmp_path, today=TODAY)
     assert calls == ["hs300"] and picks_of(out) == ["600001"]
     assert out["picks"][0]["basis"][0]["value"] == "沪深300"
-    assert any("沪深300（2026-11-28，1 只）" in n and "前视" not in n for n in out["notes"])
+    assert any("沪深300（2026-03-02，1 只）" in n and "前视" not in n for n in out["notes"])
     t = tactic(pool_exclude=[{"ind": "index_member", "op": "not_in", "value": ["zz500"]}])
     with extras.use(extras.load({"tactic": t}, root=tmp_path, index_members=fake_members)):
         out = today_picks({"tactic": t}, root=tmp_path, today=TODAY)
@@ -177,15 +177,16 @@ def test_valuation_fetch_and_backward_ratio(tmp_path):
     assert v.value("pe_ttm", "600001", "2026-12-04", {"c": 11.0}) == pytest.approx(22.0)
     assert v.value("pb", "600003", "2026-12-04", {"c": 11.0}) is None
     assert "没有市净率" in v.missing_reason("pb", "600003", "2026-12-04")
-    # 更早的一天：股本缺记录时按价格比回推
-    assert v.value("pe_ttm", "600001", "2026-12-01", {"c": 5.5}) == pytest.approx(11.0)
-    assert v.value("pe_ttm", "600002", "2026-12-01", {"c": 5.5}) == pytest.approx(-10.0)
+    # 首份快照以前为缺值；之后股本缺记录时按价格比估算
+    assert v.value("pe_ttm", "600001", "2026-12-01", {"c": 5.5}) is None
+    assert v.value("pe_ttm", "600001", "2026-12-07", {"c": 5.5}) == pytest.approx(11.0)
+    assert v.value("pe_ttm", "600002", "2026-12-07", {"c": 5.5}) == pytest.approx(-10.0)
     # 有股本：送转后每股摊薄跟着换算（快照日股本 ts_snap 由文件给）
     data = store.read_day("valuation", "2026-12-04", tmp_path)
     data["items"]["600001"][3] = 2000.0
     store.write_json(store.day_file("valuation", "2026-12-04", tmp_path), data)
     v = val_src.Valuation(tmp_path)
-    assert v.value("pe_ttm", "600001", "2026-11-02", {"c": 11.0, "ts": 1000.0}) == pytest.approx(11.0)
+    assert v.value("pe_ttm", "600001", "2026-12-07", {"c": 11.0, "ts": 1000.0}) == pytest.approx(11.0)
     # ensure：快照不早于面板最后一天就不取
     assert val_src.ensure([], "2026-12-04", root=tmp_path, fetcher=lambda *a, **k: 1 / 0)["fetched"] is False
     later = val_src.ensure([], "2026-12-07", root=tmp_path, fetcher=lambda *a, **k: 1 / 0)

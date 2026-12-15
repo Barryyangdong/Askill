@@ -698,7 +698,7 @@
     ],
     "blocked": false,
     "risk": null,
-    "risk_label": null
+    "risk_label": "未核验"
    }
   },
   {
@@ -801,7 +801,7 @@
     ],
     "blocked": false,
     "risk": null,
-    "risk_label": null
+    "risk_label": "未核验"
    }
   },
   {
@@ -867,7 +867,7 @@
       true
      ]
     ],
-    "open_score": 51.5,
+    "open_score": null,
     "score_items": [
      [
       "emotion_index",
@@ -905,8 +905,8 @@
      ]
     ],
     "blocked": false,
-    "risk": "mid",
-    "risk_label": "中"
+    "risk": null,
+    "risk_label": "未核验"
    }
   },
   {
@@ -1665,7 +1665,7 @@
       true
      ]
     ],
-    "open_score": 75.2,
+    "open_score": null,
     "score_items": [
      [
       "emotion_index",
@@ -1703,8 +1703,8 @@
      ]
     ],
     "blocked": false,
-    "risk": "low",
-    "risk_label": "低"
+    "risk": null,
+    "risk_label": "未核验"
    }
   },
   {

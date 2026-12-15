@@ -14,9 +14,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-import pandas as pd
-
-from backtest.engines.china_a import _band_for, _cent, _price_limit, fee_rates_on
+from backtest.engines.cn_fees import fee_rates_on
 
 __all__ = ["BOARDS", "EPS", "NameHistory", "board_of", "day_flags", "fee_rates_on", "is_stock", "limit_band",
            "limit_prices", "name_is_st"]
@@ -70,8 +68,12 @@ def limit_band(code: str, day: str, is_st: bool, listing_day: Optional[int] = No
 
     listing_day 是上市后第几个交易日（上市首日 = 1）；不知道就按普通涨跌幅。
     """
+    # 仅在建库时计算涨跌停。读取已发布的面板不需要 pandas。
+    from backtest.engines.china_a import _band_for, _price_limit
+
     d = date.fromisoformat(day)
     if listing_day is not None and listing_day <= 5 and listed:
+        import pandas as pd
         bar = pd.Series({"date": pd.Timestamp(day), "is_st": 1.0 if is_st else 0.0,
                          "ipo_yyyymmdd": float(listed.replace("-", "")), "listing_day": float(listing_day)})
         band = _band_for(code, bar)
@@ -89,6 +91,8 @@ def limit_prices(prev_close: float, band: tuple[float, float], code: str = "") -
     但 2026-11-27 / 12-02 的盘后包与东财涨停池对拍，四舍五入会比实际涨停价高 1 分
     （前收 18.92 → 实际 24.59，四舍五入是 24.60），封死的北交所涨停会被漏判，所以这里单独处理。
     """
+    from backtest.engines.china_a import _cent
+
     pre = Decimal(str(prev_close))
     up, dn = pre * (Decimal(1) + Decimal(str(band[0]))), pre * (Decimal(1) - Decimal(str(band[1])))
     if board_of(code) == "bse":

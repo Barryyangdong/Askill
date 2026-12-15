@@ -8,13 +8,14 @@
 """
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Optional
 
 from backtest.tactics import extras, report
 from backtest.tactics.ast import catalog, normalize, render_text, validate
-from backtest.tactics.engine import NEVER, WARMUP_DAYS, Compiled, Config, DayCtx, Engine, combine, compare
+from backtest.tactics.engine import NEVER, WARMUP_DAYS, Compiled, Config, DayCtx, Engine, compare
 from backtest.tactics.report import Refused
 
 MAX_MISSING = 100
@@ -88,9 +89,7 @@ def basis(engine: Engine, ctx: DayCtx, code: str) -> list[dict]:
         hit = compare(v, c.op, c.value)
         lines.append(_line("股票池", "exclude", c, v, None if hit is None else not hit))
     if engine.theme:
-        mode = engine.t["theme"]["mode"]
-        tags = engine.themes_of(ctx, code)
-        tag = next((t for t in tags if combine((engine._eval(c, code, t) for c in engine.theme), mode) is True), None)
+        tag = engine.signal_theme(ctx, code)
         for c in engine.theme:
             v = engine.value(c, code, tag)
             lines.append(_line(f"择题材（{tag}）" if tag else "择题材", "require", c, v, compare(v, c.op, c.value)))
@@ -132,6 +131,10 @@ def today_picks(req: dict, *, root: Optional[Path] = None, today: Optional[date]
         raise Refused("战法规则没有通过校验：" + "；".join(e["message"] for e in errors[:5]), "按提示改好规则再看")
     assert isinstance(tactic, dict)
     t = normalize(tactic)
+    bound = report.cutoff(req.get("as_of"), today or datetime.now().date())
+    explain_code = req.get("explain_code")
+    if explain_code is not None and (not isinstance(explain_code, str) or not re.fullmatch(r"[0-9]{6}", explain_code)):
+        raise Refused("反查代码须为六位数字")
     want = req.get("date")
     if want is not None:
         try:
@@ -143,13 +146,17 @@ def today_picks(req: dict, *, root: Optional[Path] = None, today: Optional[date]
 
     def once() -> tuple[dict, list[str], str, Engine, DayCtx]:
         status, days, _files = report.usable_days(root)
+        days = [d for d in days if d <= bound]
+        if not days:
+            raise Refused(f"截至 {bound} 没有可用行情")
         target = days[-1] if want is None else want
         if target not in days:
             raise Refused(f"面板里没有 {target} 这一天（能用的是 {days[0]} 至 {days[-1]}，非交易日没有行情）",
                           "换一个交易日，或不带日期看最近一个交易日")
         i = days.index(target)
         seed = days[i - 1] if i > 0 else None
-        engine = Engine(t, Config(), report.effective_starts(status))
+        engine = Engine(t, Config(strict=req.get("execution", "strict") == "strict"), report.effective_starts(status))
+        engine.history_limit = engine.required_history()
         ctx: Optional[DayCtx] = None
         for day in report.stream_days(days[max(0, i - WARMUP_DAYS)], target, days, root):
             c = engine._ingest(day)
@@ -162,17 +169,27 @@ def today_picks(req: dict, *, root: Optional[Path] = None, today: Optional[date]
         assert ctx is not None
         return status, days, target, engine, ctx
 
-    status, days, target, engine, ctx = report.with_stable_panel(once)
+    return picks_from_context(req, *report.with_stable_panel(once))
+
+
+def picks_from_context(req: dict, status: dict, days: list[str], target: str, engine: Engine, ctx: DayCtx) -> dict:
+    """共享最终日的只读行情。engine.prev_passed 必须仍为前一日的集合。"""
+    t = engine.t
+    explain_code = req.get("explain_code")
+    want = req.get("date")
     prev = set(engine.prev_passed)
-    timing, passed, missing = engine.screen(ctx)
+    trace: dict[str, tuple] = {}
+    timing, passed, missing = engine.screen(ctx, trace=trace)
     rank = t["rank"]
     fresh = [c for c in passed if c not in prev] if rank["skip_prev_selected"] else list(passed)
-    order = engine.ranked(fresh)
+    order, rank_missing = engine.rank_candidates(fresh)
+    unknown_rank = set(rank_missing)
+    missing.extend(rank_missing)
     picks, cut = order[:rank["top"]], order[rank["top"]:]
     rank_label = _rank_label(t)
     name_of = lambda code: ctx.rows[code]["name"]  # noqa: E731
 
-    timing_lines = []
+    timing_lines: list[dict] = []
     for c in engine.timing:
         v = engine.value(c, None)
         timing_lines.append({"condition": c.text, "value": show(c, v), "ok": compare(v, c.op, c.value),
@@ -181,15 +198,19 @@ def today_picks(req: dict, *, root: Optional[Path] = None, today: Optional[date]
     out_picks = []
     for n, (code, v) in enumerate(picks):
         out_picks.append({
-            "order": n + 1, "code": code, "name": name_of(code), "theme": engine.primary(ctx, code),
+            "order": n + 1, "code": code, "name": name_of(code), "theme": engine.signal_theme(ctx, code),
             "rank_value": None if v is None else round(float(v), 4), "rank_shown": show(rank_spec, v),
-            "rank_text": f"{rank_label}排在第 {n + 1} 名" + ("（排序读数缺，排在最后）" if v is None else ""),
+            "rank_text": f"{rank_label}排在第 {n + 1} 名",
             "basis": basis(engine, ctx, code),
         })
     by_condition: dict[str, int] = {}
     missing_rows: list[dict] = []
     for code in sorted(missing):
-        conds = missing_conditions(engine, ctx, code)
+        conds = ([{"section": "排序", "condition": rank_label, "reason": why_missing(engine, rank_spec, ctx, code)}]
+                 if code in unknown_rank else missing_conditions(engine, ctx, code))
+        if timing is None:
+            conds.extend({"section": "择时", "condition": x["condition"], "reason": x["reason"]}
+                         for x in timing_lines if x["ok"] is None)
         for item in conds:
             by_condition[item["condition"]] = by_condition.get(item["condition"], 0) + 1
         if len(missing_rows) < MAX_MISSING:
@@ -198,19 +219,73 @@ def today_picks(req: dict, *, root: Optional[Path] = None, today: Optional[date]
     if timing is None:
         notes.append("择时条件缺数据：这一天符合其余条件的股票都记为「缺数据，无法判定」，没有列为入选")
     files = status.get("files") or {}
-    if files.get("last") and files["last"] > target and want is None:
+    if files.get("last") and files["last"] > target and want is None and req.get("as_of") is None:
         notes.append(f"{files['last']} 的行情已下载但派生数据还没算好，这里看的是 {target}")
     if status.get("updating"):
         notes.append(str(status["updating"].get("text") or "面板正在更新"))
     if t["buy_groups"]:
         notes.append("这条战法有盘中买点组：要到下一个交易日盘中逐分钟判，这里只列盘后选出的股票")
     live = sum(1 for r in ctx.rows.values() if not r["halt"])
+    dedupe_label = "前一交易日榜内" if rank.get("dedupe") == "ranked" else "前一交易日曾达标"
+    stages: list[dict] = []
+    remaining = live
+
+    def stage(label: str, ok: int, missing_count: int = 0) -> None:
+        nonlocal remaining
+        stages.append({"label": label, "input": remaining, "passed": ok, "missing": missing_count})
+        remaining = ok
+
+    if engine.timing:
+        stage("择时", live if timing else 0, live if timing is None else 0)
+    active = list(trace.values()) if timing else []
+    for i, (label, conditions) in enumerate((("股票池", engine.pool_exclude), ("择股", engine.stock), ("择题材", engine.theme))):
+        if conditions:
+            count = sum(values[i] is None for values in active)
+            active = [values for values in active if values[i] is True]
+            stage(label, len(active), count)
+    if rank["skip_prev_selected"]:
+        stage("去重", len(fresh))
+    stage("排序有效", len(order), len(rank_missing))
+    stage("入选", len(picks))
+    explain = None
+    if explain_code:
+        code = explain_code
+        row = ctx.rows.get(code)
+        place = next((i + 1 for i, pair in enumerate(order) if pair[0] == code), None)
+        details = basis(engine, ctx, code) if row and not row["halt"] else []
+        shown = show(rank_spec, engine.value(rank_spec, code)) if row and not row["halt"] else "缺数据"
+        if not row:
+            state, reason = "无行情", "当日面板中没有这只股票"
+        elif row["halt"]:
+            state, reason = "停牌", "当日停牌，不参加筛选"
+        elif timing is False:
+            state, reason = "择时未通过", "当日市场条件未满足"
+        elif code in unknown_rank:
+            state, reason = "排序缺数据", why_missing(engine, rank_spec, ctx, code)
+        elif code in missing:
+            gaps = missing_conditions(engine, ctx, code)
+            state = "条件缺数据"
+            reason = "择时条件缺数据" if timing is None else "、".join(x["condition"] for x in gaps) or "条件无法判断"
+        elif place is not None:
+            state = "入选" if place <= rank["top"] else "排名落选"
+            reason = f"{rank_label}第 {place} 名，取前 {rank['top']} 只"
+        elif code in passed:
+            state, reason = "去重", dedupe_label
+        else:
+            values = trace[code]
+            state = "股票池剔除" if values[0] is False else "择股未通过" if values[1] is False else "择题材未通过"
+            reason = next((x["condition"] for x in details if x["ok"] is False and x["section"].startswith(state[:2])),
+                          "所属题材未达标" if values[2] is False else "未通过当前条件组合")
+        explain = {"code": code, "name": name_of(code) if row else "", "status": state, "reason": reason,
+                   "rank": place, "rank_shown": shown, "basis": details}
     return {
+        "stages": stages, "explain": explain,
         "date": target, "panel": {"first": days[0], "last": days[-1]},
-        "tactic_name": t["name"], "rules_text": render_text(t),
+        "tactic_name": t["name"], "rules_text": render_text(t, strict=req.get("execution", "strict") == "strict"),
         "timing": {"result": timing, "mode": t["timing"]["mode"], "items": timing_lines},
-        "rank": {"text": f"{'先去掉前一交易日已入选的，再' if rank['skip_prev_selected'] else ''}{rank_label}取前 {rank['top']} 只",
-                 "top": rank["top"], "skip_prev_selected": rank["skip_prev_selected"]},
+        "rank": {"text": f"{'先去掉' + dedupe_label + '的，再' if rank['skip_prev_selected'] else ''}{rank_label}取前 {rank['top']} 只",
+                 "top": rank["top"], "skip_prev_selected": rank["skip_prev_selected"],
+                 "dedupe": rank.get("dedupe") or ("passed" if rank["skip_prev_selected"] else "none")},
         "buy_at": FILL_TEXT.get(t["fill"]["at"], "下一个交易日"),
         "picks": out_picks,
         "counts": {"stocks": live, "passed": len(passed), "missing": len(missing), "consecutive": len(passed) - len(fresh),
