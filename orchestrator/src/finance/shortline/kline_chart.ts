@@ -2,7 +2,7 @@
  * 沪深个股的日 / 周 / 月 K 线(完整个股页的 kline 工具、个股抽屉的日 K 共用这一份)。
  *
  * 为什么不再起 `python -m backtest.kline`:那条路每次要起一个工具进程,工具里再各起一个进程取腾讯 K 线和新浪复权因子,
- * 一次约 1.8 秒;这里两样都走常驻取数进程池(fetchEndpoint),取到的快照、算好的整段 K 线都放共用区,谁打开都是同一份。
+ * 一次约 1.8 秒;这里两样都走常驻取数进程池(fetchEndpoint),取到的快照、算好的整段 K 线都放缓存区,几处页面读同一份。
  *
  * 口径和 backtest/kline.py 逐条一致(改那边要同时改这里,一致性测试拿同一份数据两边各算一遍比对):
  * - 取腾讯**不复权**价,再按新浪复权因子等比换算(不用腾讯自带的等差前复权,原因见 kline.py 文件头);
@@ -354,7 +354,7 @@ export const chartKey = (req: ChartRequest) => `${req.six}-${req.period}-${req.a
 const flights = new Map<string, Promise<ChartReply>>();
 
 /**
- * 取一份整段 K 线:共用区里有够新的(盘中一分钟内;盘后是收盘之后算的)就直接给,否则取数、算好、写回共用区。
+ * 取一份整段 K 线:缓存区里有够新的(盘中一分钟内;盘后是收盘之后算的)就直接给,否则取数、算好、写回缓存区。
  * `fresh` = 页面点了「重新取」,跳过缓存。`priority: "interactive"` = 用户当场点开、正等着看(进程池里排最前,见 fetch_priority.ts)。
  * `staleOk` = 有今天早些时候算好的就先给它、标 stale,后台算新的(个股抽屉用;AI 工具、完整个股页不用,要的就是此刻的)。
  * 取不到、算不成回 `{ok:false, error}`(和 kline 工具一样当结论给界面)。
@@ -383,7 +383,7 @@ export async function chartOf(ctx: ServiceContext, req: ChartRequest, opts: { fr
   });
 }
 
-/** 同一份整段 K 线同时只算一次:正在算就跟着等那一次,否则起一次(算好写回共用区) */
+/** 同一份整段 K 线同时只算一次:正在算就跟着等那一次,否则起一次(算好写回缓存区) */
 function flightOf(ctx: ServiceContext, req: ChartRequest, fresh: boolean, now: Date, priority: FetchPriority | undefined): Promise<ChartReply> {
   const key = chartKey(req);
   const opts = { fresh, priority };
@@ -393,7 +393,7 @@ function flightOf(ctx: ServiceContext, req: ChartRequest, fresh: boolean, now: D
     flying = (async () => {
       try {
         const reply = await compute(ctx, req, !!opts.fresh, undefined, now, opts.priority);
-        if (reply.ok) { try { writeStockCache(ctx, "kline", key, reply, now.getTime()); } catch { /* 共用区写不了也照样给这次的结果 */ } }
+        if (reply.ok) { try { writeStockCache(ctx, "kline", key, reply, now.getTime()); } catch { /* 缓存区写不了也照样给这次的结果 */ } }
         return reply;
       } catch (e) {
         if (e instanceof ChartError) return { ok: false as const, error: e.message };

@@ -7,7 +7,6 @@
  *   回来又是「加载中」。浏览器不给 IndexedDB（隐私模式、测试环境）时退回 localStorage 的老办法。
  * - 存不进去不影响正常取数。
  * - 只放公开行情读数。持仓、自选这类个人的东西由调用方的 `project` 去掉再存（盯盘轮询见 useWatchPoll.ts）；
- *   网站版退出登录时整组清掉（clearLastSeen）。
  * - 摆出来的内容带着当初收到的时刻（initialDataUpdatedAt），页面照常按它显示「截至几点」，并立刻去取新的。
  */
 import { hashKey, type QueryKey } from "@tanstack/react-query";
@@ -207,13 +206,13 @@ function readIndex(s: Storage): Record<string, { at: number; size: number }> {
   } catch { return {}; }
 }
 
-/** 退出登录：记住的读数整组清掉 */
+/** 记住的读数整组清掉（测试换场时用） */
 export function clearLastSeen(): Promise<void> {
   held.clear(); heldTotal = 0;
   lastSave.clear();
   const s = store();
   if (s) try { for (const k of Object.keys(s)) if (k.startsWith(PREFIX)) s.removeItem(k); } catch { /* 无所谓 */ }
-  // 退出登录后马上换页：等 IndexedDB 真清完（最多 1 秒），免得下一个登录的人看到上一个人的
+  // 等 IndexedDB 真清完（最多 1 秒）再返回
   if (!db) return Promise.resolve();
   const current = db;
   return Promise.race([

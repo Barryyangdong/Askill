@@ -38,7 +38,7 @@ const scopes: { id: Scope; label: string }[] = [
   { id: "total", label: "总榜" }, { id: "hot", label: "游资" }, { id: "institution", label: "机构" },
 ];
 
-/** 收盘龙虎榜：服务器定稿的 7 天；齐全 30 分钟，有缺口 90 秒。公开读数，浏览器记住上一次、往日不按交易阶段换 key */
+/** 收盘龙虎榜：本机服务定稿的 7 天；齐全 30 分钟，有缺口 90 秒。公开读数，浏览器记住上一次、往日不按交易阶段换 key */
 export const dragonQuery = cachedQuery<Dragon, string>({
   key: day => queryKeys.market.panel("dragon-v2", day),
   id: day => day,

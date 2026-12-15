@@ -103,7 +103,7 @@ export const dailyMarketQuery = cachedQuery<PageResult, MarketParams>({
       if (confirmedMarketClose(page, page.context.review_date, query)) {
         if (!closedMarket.peek(key)) closedMarket.save(key, page, Date.now() + archiveTtl);
       } else closedMarket.forget(key);
-      // 指定了日子、服务器标了定稿（进了复盘数据仓）：以后不会再变
+      // 指定了日子、本机服务标了定稿（进了复盘数据仓）：以后不会再变
       if (day && isFinal(page)) return FINAL_TTL;
       if (page.blocks.some(b => b.business_date && b.business_date !== page.context.review_date &&
         !(b.status === "partial" && allowsPublishedHistory(b.id) && b.business_date < page.context.review_date!))) return 0;

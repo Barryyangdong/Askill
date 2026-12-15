@@ -8,10 +8,10 @@
  *   - 盯盘异动存档(全市场扫描、盯盘名单);🔴 只因持仓才记下的异动不收,持仓不能从这里漏出去
  * 一句话由程序拼,只写已经发生的事。
  *
- * 公共部分(涨停池、题材、龙虎榜、全市场异动)全站一份:按代码和日子存在共用区 `stock-cache/dossier/`,
- * 谁打开都读同一份(后台在盘后给当天涨停、上龙虎榜和大家关注的股票提前算好,见 stock_prepare.ts);
- * 每个人自己的盯盘异动(带自选 / 持仓来源)请求时从自己的数据目录读出来再并进去,不进共用区。
- * 分时和日 K 也放共用区:日 K 和完整个股页的 K 线是同一份(kline_chart.ts),分时收盘后取到的存下来,盘后不再重取。
+ * 公共部分(涨停池、题材、龙虎榜、全市场异动)只算一份:按代码和日子存在缓存区 `stock-cache/dossier/`,
+ * 抽屉和整页读同一份(后台在盘后给当天涨停、上龙虎榜和盯盘名单里的股票提前算好,见 stock_prepare.ts);
+ * 自己的盯盘异动(带自选 / 持仓来源)请求时从个人数据目录读出来再并进去,不进缓存区。
+ * 分时和日 K 也放缓存区:日 K 和完整个股页的 K 线是同一份(kline_chart.ts),分时收盘后取到的存下来,盘后不再重取。
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -41,7 +41,7 @@ const DAILY_BARS = 120;
 const ALERTS_MAX = 50;
 const SETTLED_TTL_MS = 10 * 60_000;
 const TODAY_TTL_MS = 60_000;
-/** 全市场异动在共用区(公共部分用它);自己盯盘的异动(带持仓 / 自选来源)在用户数据的记录流里(请求时并进去) */
+/** 全市场异动在缓存区(公共部分用它);自己盯盘的异动(带持仓 / 自选来源)在个人数据的记录流里(请求时并进去) */
 const MARKET_ALERT_DIR = "shortline/market-alerts";
 /** 异动来源里这些是取数源的名字,不是「为什么盯着它」 */
 const DATA_SOURCES = new Set(["腾讯", "东财", "新浪", "新浪备源"]);
@@ -308,7 +308,7 @@ export function dossierSentence(d: Omit<StockDossier, "sentence">): string {
 
 // ---------------------------------------------------------------- 取数
 
-/** 公共档案在内存里的一份(键是共用区 + 代码 + 日子,不分用户) */
+/** 公共档案在内存里的一份(键是数据区 + 代码 + 日子) */
 const cache = new Map<string, { at: number; complete: boolean; value: StockDossier }>();
 const flights = new Map<string, Promise<PublicDossier>>();
 /** 测试用 */
@@ -361,7 +361,7 @@ function parseAlertLines(lines: Iterable<string>): RawAlert[] {
   }
   return rows;
 }
-/** 共用区里某天的全市场异动 */
+/** 缓存区里某天的全市场异动 */
 function readAlerts(root: string, dir: string, day: string): RawAlert[] {
   let text = "";
   try { text = fs.readFileSync(path.join(root, dir, `${day}.jsonl`), "utf8"); } catch { return []; }
@@ -397,11 +397,11 @@ export function dossierUsable(f: { at: number; complete: boolean; value: { date:
   return now.getTime() - f.at >= -60_000 && now.getTime() - f.at < ttl;
 }
 
-/** 档案公共部分在共用区里的键 */
+/** 档案公共部分在缓存区里的键 */
 const dossierKey = (symbol: string, date: string) => `${symbol}-${date}`;
 
 /**
- * 档案的公共部分:涨停池、题材、龙虎榜、全市场异动。内存 → 共用区文件 → 现算(算完写回共用区),同一只同一天同时只算一次。
+ * 档案的公共部分:涨停池、题材、龙虎榜、全市场异动。内存 → 缓存区文件 → 现算(算完写回缓存区),同一只同一天同时只算一次。
  * `force` = 后台预算,不看缓存直接算。
  */
 export async function dossierPublic(ctx: ServiceContext, symbol: string, win: { date: string; window: string[]; gaps: string[] }, today: string, now: Date, signal: AbortSignal, force = false): Promise<PublicDossier> {
@@ -432,14 +432,14 @@ export async function dossierPublic(ctx: ServiceContext, symbol: string, win: { 
     const alerts = window.map((day) => ({ date: day, rows: readAlerts(root, MARKET_ALERT_DIR, day) }));
     const assembled = assembleDossier({ symbol, date, window, ladders, themes, lastThemes, dragon, alerts, gaps, now });
     const complete = !ins.stale && themes.ok && ladders[ladders.length - 1]?.ok === true && dragon[dragon.length - 1]?.verified === true;
-    // 用了几分钟前的今天读数:标 stale(页面一两秒后再要),不记、不写共用区 —— 下一次再拼一遍(读数都在内存里,很快),
+    // 用了几分钟前的今天读数:标 stale(页面一两秒后再要),不记、不写缓存区 —— 下一次再拼一遍(读数都在内存里,很快),
     // 后台补到新的以后就是新的
     const value = ins.stale ? { ...assembled, stale: true } : assembled;
     const out: PublicDossier = { value, complete, at: now.getTime() };
     for (const [k, v] of cache) if (!dossierUsable(v, today, now, root)) cache.delete(k);
     if (ins.stale) return out;
     cache.set(memKey, out);
-    try { writeStockCache(ctx, "dossier", dossierKey(symbol, date), { complete, dossier: value }, out.at); } catch { /* 共用区写不了也照样给这次的结果 */ }
+    try { writeStockCache(ctx, "dossier", dossierKey(symbol, date), { complete, dossier: value }, out.at); } catch { /* 缓存区写不了也照样给这次的结果 */ }
     return out;
   })();
   if (force) return run;
@@ -447,7 +447,7 @@ export async function dossierPublic(ctx: ServiceContext, symbol: string, win: { 
   try { return await run; } finally { if (flights.get(memKey) === run) flights.delete(memKey); }
 }
 
-/** 自己的盯盘异动(带自选 / 持仓来源,用户数据的记录流);本机模式和全市场异动在同一个根下,但目录不同,不会重复 */
+/** 自己的盯盘异动(带自选 / 持仓来源,个人数据的记录流);本机模式和全市场异动在同一个根下,但目录不同,不会重复 */
 async function ownAlerts(ctx: ServiceContext, window: string[]): Promise<AlertDayInput[]> {
   return Promise.all(window.map(async (day) => {
     let rows: { body: string }[] = [];
@@ -593,7 +593,7 @@ function minuteOf(symbol: string, env: unknown, fetchedAt: string | null): Stock
 }
 
 /**
- * 取到、有点位的分时进共用区(带取到的时刻)。新不新由读的时候按 settle_clock 判断:盘中 30 秒内算新,
+ * 取到、有点位的分时进缓存区(带取到的时刻)。新不新由读的时候按 settle_clock 判断:盘中 30 秒内算新,
  * 收盘定稿后取到的那份一直算新(盘后、夜里再打开就读它,不再去源站);盘中存的旧一点的那份用来「先回旧、后台补」。
  */
 function keepMinute(ctx: ServiceContext, m: StockMinute): void {
@@ -613,7 +613,7 @@ async function fetchMinute(ctx: ServiceContext, symbol: string, signal: AbortSig
 }
 
 /**
- * 个股分时。共用区里有够新的直接给;有今天早些时候的(盘中后台按盯盘名单常备着,见 chart_warm.ts),
+ * 个股分时。缓存区里有够新的直接给;有今天早些时候的(盘中后台按盯盘名单常备着,见 chart_warm.ts),
  * 先给它、标 stale,后台取新的(stale_refresh.ts);都没有才现取。
  */
 export async function stockMinute(ctx: ServiceContext, query: Record<string, string>, signal: AbortSignal, now = new Date()): Promise<StockMinute> {
@@ -638,7 +638,7 @@ export async function stockMinute(ctx: ServiceContext, query: Record<string, str
 /** 端点一次最多几只(注册表 arg_array_limits.codes) */
 export const MINUTE_BATCH = 12;
 
-/** 后台预算:一批股票的分时一次取回、按只存进共用区。返回存下了几只 */
+/** 后台预算:一批股票的分时一次取回、按只存进缓存区。返回存下了几只 */
 export async function prepareMinutes(ctx: ServiceContext, symbols: string[], signal: AbortSignal, _now = new Date()): Promise<number> {
   const list = symbols.filter((s) => /^\d{6}$/.test(s) && symbolOf(s));
   let n = 0;
@@ -687,7 +687,7 @@ export function barsFromSeries(s: ChartSeries, n = DAILY_BARS): DailyBar[] {
 }
 
 /**
- * 个股日 K：和完整个股页的 K 线是同一份(kline_chart.ts:腾讯不复权价按新浪因子等比前复权,走常驻取数进程,放共用区),
+ * 个股日 K：和完整个股页的 K 线是同一份(kline_chart.ts:腾讯不复权价按新浪因子等比前复权,走常驻取数进程,放缓存区),
  * 取最后 120 根给抽屉;抽屉和整页的价格一致,谁先打开谁取,另一个直接读。
  * 北交所整段 K 线取不了(腾讯只给最新一根区间数据),照旧走腾讯前复权日线(tx_board_series 的 kline 部分)。
  */

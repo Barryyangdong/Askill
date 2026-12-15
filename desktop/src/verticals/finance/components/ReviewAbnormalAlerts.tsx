@@ -31,7 +31,7 @@ export const abnormalQuery = cachedQuery<Result, string>({
   },
   fetch: async (day, { signal, refresh }) => {
     const { envelope } = await withSignal(signal, () => backend.fetch("cn_review_abnormal", {
-      // 当天盘中异动随时在出:16:00 前每次现取;之后服务器取一次定稿版(注册表 cache_settles_at)、以后都读它,不再每次跳过缓存
+      // 当天盘中异动随时在出:16:00 前每次现取;之后本机服务取一次定稿版(注册表 cache_settles_at)、以后都读它,不再每次跳过缓存
       args: { day }, refresh: refresh || (day === beijingDay() && beijingText(new Date(), "time") < "16:00"),
     }));
     const result = envelope.extra as Result | undefined;

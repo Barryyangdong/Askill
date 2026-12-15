@@ -77,7 +77,7 @@ export function viewRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
     res.write(`retry: 3000\nevent: ready\ndata: ${JSON.stringify(member.initial)}\n\n`);
     let stopped = false;
     const stop = () => { if (stopped) return; stopped = true; member.leave(); for (const u of unwatch) u(); };
-    /** 关掉这条连接(收尾同断开;网站版的每人连接数上限挤掉旧连接也调它) */
+    /** 关掉这条连接(收尾同断开) */
     const closeThis = () => { stop(); if (!res.writableEnded) res.end(); };
     req.once("close", stop); res.once("close", stop); res.once("error", closeThis);
     return handled();

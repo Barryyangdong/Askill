@@ -15,7 +15,7 @@ type DayPoint = { date: string; up: number | null; total: number | null; score: 
 type Rhythm = { date: string; series: DayPoint[] };
 
 const emptyReason = "所选日期暂无可核验的收盘情绪节奏。";
-/** 近 15 日情绪节奏：服务器定稿的 7 天、跨交易阶段；15 天都齐 30 分钟，否则 90 秒 */
+/** 近 15 日情绪节奏：本机服务定稿的 7 天、跨交易阶段；15 天都齐 30 分钟，否则 90 秒 */
 export const rhythmQuery = cachedQuery<Rhythm, string>({
   key: day => queryKeys.market.panel("sentiment-rhythm", day),
   id: day => day,

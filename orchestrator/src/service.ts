@@ -520,7 +520,7 @@ async function runFetchProcess(
   argv: string[],
   opts: { cwd: string; env: Record<string, string>; timeout: number; input?: string; signal?: AbortSignal },
 ): Promise<{ status: number | null; stdout: string; stderr: string }> {
-  // 🔴 先占子进程名额(spawn_limit.ts):一个长任务同时起七八个 Python 会撞上小容器的内存上限。
+  // 🔴 先占子进程名额(spawn_limit.ts):一个长任务同时起七八个 Python 会把电脑内存挤满。
   //    排队时间也算进这次的时限,排不到就照实报,不无限等
   const wait = AbortSignal.any([...(opts.signal ? [opts.signal] : []), AbortSignal.timeout(opts.timeout)]);
   try {
@@ -1593,7 +1593,7 @@ export async function debateDossier(ctx: ServiceContext, symbol: string, id: str
 export const debateFetchLimits = { budgetMs: 75_000, timeoutMs: 25_000, minRetryMs: 6_000 };
 /**
  * 主来源连续没取到几次之后,备用来源先上(本进程里记;过了 preferMs 再让主来源先试,好了就换回来)。
- * 主来源在某台服务器上一直取不到时(比如源站对这台机器的出口返回的不是预期格式),每一场都先白等它一次没有意义。
+ * 主来源在某台机器上一直取不到时(比如源站对这台机器的出口返回的不是预期格式),每一场都先白等它一次没有意义。
  */
 export const debateFallbackPolicy = { afterFails: 2, preferMs: 6 * 3600_000 };
 const primaryFails = new Map<string, { fails: number; at: number }>();

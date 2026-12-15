@@ -34,7 +34,7 @@ export function marketPeriod(now: number) {
 }
 
 /**
- * 服务器的定稿标记（后端 review_archive.ts 的 ARCHIVE_FINAL）：这份是那天收盘定稿、齐了、进了复盘数据仓的结果，以后不会再变。
+ * 本机服务的定稿标记（后端 review_archive.ts 的 ARCHIVE_FINAL）：这份是那天收盘定稿、齐了、进了复盘数据仓的结果，以后不会再变。
  * 带它的内容一律按定稿对待（FINAL_TTL、跨交易阶段），页面不再各自猜「齐不齐」——前后端口径一致。
  */
 export function isFinal(value: unknown): boolean {
@@ -43,8 +43,8 @@ export function isFinal(value: unknown): boolean {
 export const FINAL_TTL = 7 * dayMs;
 
 /**
- * 服务器的「先回旧、后台补」标记(后端 snapshot.ts servingStale):这份是过了有效期的上一份,先拿来顶上,
- * 服务器正在后台补新的。页面照常摆出来(带着它当初的时刻),但不当新鲜内容:不进本机快照、不记住,
+ * 本机服务的「先回旧、后台补」标记(后端 snapshot.ts servingStale):这份是过了有效期的上一份,先拿来顶上,
+ * 本机服务正在后台补新的。页面照常摆出来(带着它当初的时刻),但不当新鲜内容:不进本机快照、不记住,
  * 几秒后再取一次(3 / 6 / 12 / 30 秒退避,补好了就停)。
  */
 export function serverStale(value: unknown): boolean {
@@ -255,7 +255,7 @@ export function cachedQuery<T, P>(def: CachedQueryDefinition<T, P>): CachedQuery
       const value = init?.initialData();
       if (value === undefined) return undefined;
       lastTime = init!.initialDataUpdatedAt();
-      // 服务器标了定稿的（进了复盘数据仓、以后不会变）：按当初取到的时刻算新鲜期，期内直接用、不重取。
+      // 本机服务标了定稿的（进了复盘数据仓、以后不会变）：按当初取到的时刻算新鲜期，期内直接用、不重取。
       // 其余的照旧先摆出来再去取新的 —— 「齐不齐、能不能跨标签复用」各查询自有更细的规矩（如涨停分档只认收盘后取得的），不能在这里绕过
       if (!isFinal(value)) return { value, expires: 0 };
       const ttl = lastTime === undefined ? 0 : def.ttl(value, params);
@@ -272,7 +272,7 @@ export function cachedQuery<T, P>(def: CachedQueryDefinition<T, P>): CachedQuery
         store?.forget(id);
         expiries.delete(hash);
         const value = await def.fetch(params, { signal, refresh });
-        // 服务器先拿过期的上一份顶上:不算新鲜、不进本机快照,refetchInterval 过几秒再取
+        // 本机服务先拿过期的上一份顶上:不算新鲜、不进本机快照,refetchInterval 过几秒再取
         const stale = serverStale(value);
         if (stale) staleStreak.set(hash, (staleStreak.get(hash) ?? 0) + 1); else staleStreak.delete(hash);
         if (staleStreak.size > 500) staleStreak.delete(staleStreak.keys().next().value!);

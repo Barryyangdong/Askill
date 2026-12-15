@@ -1,5 +1,5 @@
 /**
- * 个股公共读数的共用缓存:按股票代码存在共用数据区 `stock-cache/<种类>/<键>.json`,谁打开都读同一份。
+ * 个股公共读数的缓存:按股票代码存在本机数据区 `stock-cache/<种类>/<键>.json`,几处页面读同一份。
  *
  * - 种类:kline(整段 K 线,完整个股页和抽屉日 K 共用)、minute(分时)、dossier(短线档案的公共部分)、
  *   另有两份整表:names.json(代码 → 名字)和 macro.json(宏观日历)。
@@ -55,7 +55,7 @@ export function writeStockCache(ctx: Pick<ServiceContext, "dataRoot">, kind: Sto
   fs.renameSync(tmp, file);
 }
 
-/** 删掉一个种类里超过 maxAgeMs 没更新的文件(后台预算每轮收尾时清一次,共用区不无限长) */
+/** 删掉一个种类里超过 maxAgeMs 没更新的文件(后台预算每轮收尾时清一次,缓存区不无限长) */
 export function purgeStockCache(ctx: Pick<ServiceContext, "dataRoot">, kind: StockCacheKind, maxAgeMs: number, now = Date.now()): number {
   let dir: string;
   try { dir = path.dirname(stockCacheFile(ctx, kind, "x")); } catch { return 0; }

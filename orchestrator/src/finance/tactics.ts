@@ -149,7 +149,7 @@ export const tacticsLimits = {
 const PANEL_UPDATE_TIMEOUT_MS = 600_000;
 /** 夜里 02:00 那一趟：每 7 天一轮的股本全量约半小时，加上 21:00 没做成的整条重算 */
 const SIDE_TIMEOUT_MS = 3_000_000;
-/** 派生口径版本变了的整条重算（21:00 夜间补齐开头）：服务器上 152 天约 130 秒，留足余量 */
+/** 派生口径版本变了的整条重算（21:00 夜间补齐开头）：实测 152 天约 130 秒，留足余量 */
 const REDERIVE_TIMEOUT_MS = 1_200_000;
 /** 白天和 21:00 那几趟（不做股本全量、不做整条重算）：题材成分约 5 分钟，一个交易日的分钟线一两分钟 */
 const SIDE_LIGHT_TIMEOUT_MS = 900_000;
@@ -195,7 +195,7 @@ function shapeReply(raw: unknown): PyReply | null {
  */
 function spawnModule(ctx: PyCtx, module: string, args: string[], stdin: string | null, opts: ModuleOpts): Promise<PyReply> {
   // 短调用(开仓读数、指标目录、面板状态这类 30 秒内的)和取数的一次一进程共用子进程名额(spawn_limit.ts):
-  // 一个长任务里同时起好几个 Python 会撞上小容器的内存上限。回测、面板更新这类长任务另有自己的名额上限,不在这里排
+  // 一个长任务里同时起好几个 Python 会把电脑内存挤满。回测、面板更新这类长任务另有自己的名额上限,不在这里排
   if (opts.timeoutMs > QUICK_TIMEOUT_MS) return runModule(ctx, module, args, stdin, opts);
   const wait = AbortSignal.any([...(opts.signal ? [opts.signal] : []), AbortSignal.timeout(opts.timeoutMs)]);
   return withSpawnSlot(() => runModule(ctx, module, args, stdin, opts), wait)
@@ -297,8 +297,8 @@ export const why = (r: Exclude<PyReply, { ok: true }>): string => ("refused" in 
 
 /**
  * 打开战法页原来每次起 3 个 Python 进程(指标目录、预设、面板状态),账本、开仓读数又各起一个。
- * 它们只取决于两样东西:战法程序本身(backtest/tactics 下的文件)和共用区里的面板(tactics/panel)。
- * 这里按「程序版本 + 面板版本」记住结果:内存一份,共用区 `tactics/py-cache/` 一份(全是公开的程序输出和全市场面板读数,
+ * 它们只取决于两样东西:战法程序本身(backtest/tactics 下的文件)和数据区里的面板(tactics/panel)。
+ * 这里按「程序版本 + 面板版本」记住结果:内存一份,数据区 `tactics/py-cache/` 一份(全是公开的程序输出和全市场面板读数,
  * 不含谁的战法、模式);两样都没变就直接给,所有用户共用,重启后也不用再起进程。
  * - 面板正在写(Python 的进度文件还在,或本服务的面板更新锁有人拿着)时不读也不记,照旧现问 Python;
  * - 面板状态里有「已下载还没算好」「正在更新」的,不记。
@@ -420,7 +420,7 @@ export async function cachedPy(ctx: ServiceContext, action: CachedAction, opts: 
   return memoPy(ctx, action, panel === null ? null : `${code}|${panel}`, { action }, opts);
 }
 
-/** 开仓读数:默认配置的结果全站一份(按日子记在共用区);自己改过配置的只在内存里记,不落共用区 */
+/** 开仓读数:默认配置的结果只算一份(按日子记在数据区);自己改过配置的只在内存里记,不落盘 */
 const gateMemo = new Map<string, PyReply>();
 const GATE_MEMO_MAX = 64;
 async function cachedOpenGate(ctx: ServiceContext, request: Record<string, unknown>, opts: PyOpts): Promise<PyReply> {

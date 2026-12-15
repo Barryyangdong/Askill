@@ -31,7 +31,7 @@ const PUBLIC = new Set<ShortlineViewId>(["shortline_weekly", "shortline_history"
 const REMEMBERED = new Set<ShortlineViewId>(["shortline_weekly", "shortline_history", "shortline_samples"]);
 
 /**
- * 新鲜期按服务器说的算:带定稿标记(进了复盘数据仓)的 7 天、跨交易阶段;统计类没定稿的看有没有读数和缺口;
+ * 新鲜期按本机服务说的算:带定稿标记(进了复盘数据仓)的 7 天、跨交易阶段;统计类没定稿的看有没有读数和缺口;
  * 明日验证、AI 复盘这类会被写动作改掉的视图不留新鲜期,每次打开都重读(写完以后 reload 照常强制重取)。
  */
 export const shortlineViewQuery = cachedQuery<unknown, ViewParams>({
@@ -81,7 +81,7 @@ export function useShortlineView<T>(id: ShortlineViewId, day: string | null, day
   const query = useQuery({
     ...shortlineViewQuery.options(params),
     enabled: Boolean(day),
-    // 自己要跟进度的视图另设间隔时,和「服务器先回旧、后台在补」的再取合起来,取近的那个
+    // 自己要跟进度的视图另设间隔时,和「本机服务先回旧、后台在补」的再取合起来,取近的那个
     ...(options.refetchInterval ? { refetchInterval: (q: { queryHash: string; state: { data: unknown } }) => {
       const own = options.refetchInterval!(q.state.data as T | undefined), retry = staleRefetch(q);
       return own === false ? retry : retry === false ? own : Math.min(own, retry);

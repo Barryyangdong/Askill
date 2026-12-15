@@ -786,7 +786,7 @@ export const backend = {
         ...(opts.refresh ? { refresh: true } : {}),
         ...(opts.mode ? { mode: opts.mode } : {}),
         ...(opts.blockArgs ? { blockArgs: opts.blockArgs } : {}),
-        // 看往日:服务器按这一天取(收盘后备好的数据仓秒回);不给 = 服务器解析的默认复盘日
+        // 看往日:本机服务按这一天取(收盘后备好的数据仓秒回);不给 = 本机服务解析的默认复盘日
         ...(opts.day ? { day: opts.day } : {}),
       } satisfies PageQueryRequest),
     }),

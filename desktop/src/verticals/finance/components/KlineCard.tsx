@@ -44,7 +44,7 @@ export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, 
   useEffect(() => { if (period !== selectedPeriod) setPeriod(period); }, [period, selectedPeriod]);
   const [adjust, setAdjust] = useState<Adjust>(asOf ? "none" : "qfq");
   const minute=period.startsWith('m')&&period!=='month';
-  // 统一查询层（lib/stockQueries.ts）：同一只、同一周期和复权全站一份，记住上一次——再打开先摆上次的图，同时去取新的。
+  // 统一查询层（lib/stockQueries.ts）：同一只、同一周期和复权只有一份，记住上一次——再打开先摆上次的图，同时去取新的。
   // 查询键里带着代码、周期和复权：换了股票、新的还没回来时不显示上一只的图
   const client = useQueryClient();
   const params = { symbol, period, adjust };

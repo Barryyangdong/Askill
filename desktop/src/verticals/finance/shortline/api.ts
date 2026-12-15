@@ -96,7 +96,7 @@ export const shortlinePageQuery = cachedQuery<PageResult, MarketPageParams>({
   })),
   ttl: (page, { query, ids, date }) => {
     if (query === "shortline" && (!page.context || "error" in page.context)) return 0;
-    // 指定了日子、服务器标了定稿（进了复盘数据仓）：以后不会再变。没指定日子的（默认那天会换）照下面的规矩
+    // 指定了日子、本机服务标了定稿（进了复盘数据仓）：以后不会再变。没指定日子的（默认那天会换）照下面的规矩
     if (date && isFinal(page) && ids.every(id => { const panel = panelOf<{date?: string}>(page.blocks.find(block => block.id === id)); return panel.state === "done" && panel.result?.date === date; })) return FINAL_TTL;
     const panels = ids.map(id => panelOf<{date?: string}>(page.blocks.find(block => block.id === id)));
     let partial = false;

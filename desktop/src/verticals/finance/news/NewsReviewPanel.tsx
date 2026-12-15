@@ -66,7 +66,7 @@ export function NewsReviewView({ r }: { r: NewsReview }) {
 
 /**
  * 收盘消息复盘的查询：公开读数，进统一缓存、浏览器记住上一次（原来组件自己取、没缓存，每次进来、折叠再展开都从「加载中」开始）。
- * 服务器标了定稿（收盘后进了复盘数据仓）的 7 天；往日 30 分钟、跨交易阶段；当天 1 分钟（盘中快讯还在进）；一条配对都没有的 5 分钟后再看。
+ * 本机服务标了定稿（收盘后进了复盘数据仓）的 7 天；往日 30 分钟、跨交易阶段；当天 1 分钟（盘中快讯还在进）；一条配对都没有的 5 分钟后再看。
  */
 export const newsReviewQuery = cachedQuery<NewsReview, string>({
   key: day => queryKeys.market.panel("news-review", day),
