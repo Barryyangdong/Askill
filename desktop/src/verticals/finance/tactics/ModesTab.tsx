@@ -16,13 +16,13 @@ import { Button } from "@/components/ui/Button";
 import { Notice } from "@/components/ui/Notice";
 import { Panel } from "@/components/ui/Panel";
 import { PanelCoverage } from "./Detail";
-import { ModeBook, ModePlan, SimTag } from "./ModeBook";
+import { BookTimeline, ModeBook, ModePlan, ModePlanReview, SimTag } from "./ModeBook";
 import { ModeEditor } from "./ModeEditor";
 import { ModeGatePanel } from "./ModeGate";
 import { ModeHead, ModeOverview, ModeSwitcher } from "./ModeOverview";
 import { ModeRules } from "./ModeRules";
 import { TrashList } from "./Trash";
-import { MODE_FOOTNOTE, bookGateEnforce, emptyMode } from "./modeModel";
+import { MODE_FOOTNOTE, bookGateEnforce, emptyMode, singleModeDraft } from "./modeModel";
 import { parseSettings } from "./settingsModel";
 import { fetchTacticsView, useSharedTacticsView } from "./tacticsViewQuery";
 
@@ -35,7 +35,8 @@ export function parseModeSettings(raw: string | null): ModeRunSettings {
   const base = parseSettings(raw, DEFAULT_MODE_RUN_SETTINGS);
   let capital = DEFAULT_MODE_RUN_SETTINGS.capital;
   try { const v = (JSON.parse(raw ?? "") as { capital?: unknown } | null)?.capital; if (typeof v === "number" && Number.isFinite(v)) capital = v; } catch { /* 用默认 */ }
-  return { ...base, capital };
+  const { execution: _execution, ex_right: _exRight, ...strict } = base;
+  return { ...strict, capital };
 }
 
 /** 地址里指名的模式优先，其次第一个 */
@@ -43,7 +44,7 @@ export function selectedMode(modes: readonly ModeView[], asked: string | null): 
   return modes.find((m) => m.id === asked) ?? modes[0] ?? null;
 }
 
-type Editing = { id: string | null; version: number; initial: ModeSpec; title: string; booking: boolean };
+type Editing = { id: string | null; version: number; initial: ModeSpec; title: string; booking: boolean; importedSettings?: ModeRunSettings };
 
 export function ModesTab() {
   const [view, setView, client] = useSharedTacticsView();
@@ -61,6 +62,7 @@ export function ModesTab() {
   const [panelRefused, setPanelRefused] = useState<{ reason: string; remedy: string } | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const alive = useRef(true);
+  const timeline = useRef<HTMLDivElement>(null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
   const load = useCallback(async () => {
@@ -95,7 +97,7 @@ export function ModesTab() {
 
   // 账本：记到哪天变了就重新取最近一天（「今天」那块的次日计划和账本默认都看它）；换了日期另取那一天
   const book = mode?.book ?? null;
-  const wantDate = mode && date?.id === mode.id ? date.date : "";
+  const wantDate = book && mode && date?.id === mode.id ? date.date : "";
   const bookKey = mode && book ? `${mode.id}|${book.as_of ?? ""}|${book.updated_at ?? ""}` : "";
   const dayKey = bookKey && wantDate ? `${bookKey}|${wantDate}` : "";
   useEffect(() => {
@@ -130,6 +132,23 @@ export function ModesTab() {
     finally { if (alive.current) setBusy(false); }
   };
 
+  const full = modes.length >= MAX_MODES;
+  // 从战法库「用这条战法开模式」跳来（地址带 simulate=…）：只打开一次草稿。沿用区间和成本，但取消不改变原模式的回测偏好。
+  const importing = useRef("");
+  const [draftError, setDraftError] = useState("");
+  useEffect(() => {
+    if (!params.has("simulate")) { importing.current = ""; return; }
+    if (!view || editing || importing.current === params.toString()) return;
+    importing.current = params.toString();
+    const draft = singleModeDraft(params, view.tactics, view.presets, settings);
+    setDraftError(full ? `最多 ${MAX_MODES} 个模式，请先整理已有模式。` : draft.error ?? "");
+    if (!full && draft.initial) setEditing({ id: null, version: 0, initial: draft.initial, title: draft.title,
+      importedSettings: draft.settings, booking: false });
+    const next = new URLSearchParams(params);
+    for (const key of ["simulate", "version", "months", "start", "end", "commission_bps", "slippage_pct", "oos_ratio", "execution", "ex_right"]) next.delete(key);
+    setParams(next, { replace: true });
+  }, [params, view, editing, full, settings, setParams]);
+
   if (!view) {
     return error
       ? <p role="alert" className="text-body text-2"><Notice tone="error" as="span">模式没读到：{error}</Notice> <button type="button" className="ml-2 underline" onClick={() => void load()}>再读一次</button></p>
@@ -162,6 +181,7 @@ export function ModesTab() {
     if (!editing) return [];
     const r = await tacticsApi.modeSave({ ...(editing.id ? { id: editing.id } : {}), base_version: editing.version, mode: spec });
     if (!r.ok) return r.errors;
+    if (editing.importedSettings) setSettingsState(editing.importedSettings);
     setView(r.view); setEditing(null); setHistory(null);
     setNotice({ id: r.id, node: <Notice role="status">已保存为 v{r.version}。规则变了，要重新回测{editing.booking ? "；账本从开始记账日按新规则重算" : ""}。</Notice> });
     patch({ m: r.id });
@@ -169,41 +189,57 @@ export function ModesTab() {
   };
 
   const latestShown = latestDay && latestDay.key === bookKey ? latestDay : null;
-  const shownDay = wantDate ? (day && day.key === dayKey ? day : null) : latestShown;
-  const latestSim = latestShown?.day?.sim ?? null;
+  const requested = wantDate ? (day && day.key === dayKey ? day : null) : latestShown;
+  const data = requested?.day;
+  const dateMismatch = data && ((wantDate && data.date !== wantDate) || (data.sim && (data.date !== data.sim.as_of || data.date !== data.sim.plan.based_on)));
+  const shownDay = dateMismatch ? { day: null, error: "所选日期与账本或计划不一致，请刷新。" } : requested;
+  const sim = shownDay?.day?.sim;
+  const chooseDay = (d: string) => {
+    if (mode) setDate({ id: mode.id, date: d === latestShown?.day?.date ? "" : d });
+  };
   const editMode = () => { if (!mode) return; const latest = mode.versions.at(-1)!; setEditing({ id: mode.id, version: mode.version, initial: latest.spec, title: `编辑 · ${mode.name}`, booking: !!mode.book?.enabled }); };
   const source = mode ? `出自模式「${mode.name}」第 ${book?.mode_version ?? mode.version} 版；程序按规则算，没有经过模型。` : "";
   const gateEnforce = mode ? bookGateEnforce(mode, book?.mode_version ?? null) : null;
   return (
     <div className="flex min-w-0 flex-col gap-2">
       {error && <p role="alert" className="text-caption text-2"><Notice tone="error" as="span">{error}</Notice></p>}
+      {draftError && <Notice tone="error">{draftError} <Link to="/modes/tactics" className="underline">返回战法库</Link></Notice>}
       {view.errors.length > 0 && <div className="space-y-1 text-caption text-2">{view.errors.map((e) => <Notice key={e}>{e}</Notice>)}</div>}
       {view.modes === undefined && <Notice className="text-caption text-2">本机服务还是旧版本，没有模式功能；重启一次服务再来。</Notice>}
       {mode ? <>
         <ModeSwitcher modes={modes} selected={mode.id} max={MAX_MODES} onNew={startNew} onSelect={(id) => { setHistory(null); patch({ m: id }); }} />
-        <ModeHead mode={mode} panel={view.panel} busy={busy} notice={notice?.id === mode.id ? notice.node : undefined} trashDays={view.trash?.days}
+        <ModeHead mode={mode} panel={view.panel} settings={settings} busy={busy} notice={notice?.id === mode.id ? notice.node : undefined} trashDays={view.trash?.days}
           onEdit={editMode}
           onDelete={() => void act(() => tacticsApi.modeRemove(mode.id)).then((r) => { if (r) patch({ m: null }); })}
           onBook={(req) => void act(() => tacticsApi.modeToggle(mode.id, req))} />
 
-        <Section title="今天" note="开仓判定、明日候选和持仓的卖出条件，按最近一个交易日收盘后的数据">
-          <ModeGatePanel mode={mode} refreshKey={view.panel?.last ?? ""} indicators={view.indicators} />
+        <div ref={timeline} className="tc-plan-anchor" tabIndex={-1}>
+        <Section title={wantDate ? `历史计划 · ${wantDate}` : "收盘计划"} note="回看时，计划与模拟账本同步到所选交易日，最新开仓判定暂时隐藏。">
+          {book && <BookTimeline day={latestShown?.day} selected={wantDate} onDate={chooseDay} />}
+          {!wantDate && <ModeGatePanel mode={mode} refreshKey={view.panel?.last ?? ""} indicators={view.indicators} />}
+          {shownDay?.day?.legacy && <Notice>旧账本 · 仅供复核。更新账本后按严格口径重新计算，首次计划保留。</Notice>}
+          {shownDay?.day && <ModePlanReview day={shownDay.day} onDate={chooseDay} indicators={view.indicators} />}
           {!book ? (
             <Panel title={<span className="inline-flex items-center gap-2">明日候选与持仓<SimTag /></span>}>
-              <p className="text-caption text-3">启用记账后，这里每天收盘后列出下一个交易日按规则会买哪些候选、持仓什么条件卖、最晚哪天卖。</p>
+              <p className="text-caption text-3">启用模拟记账后，收盘更新次日候选与持仓卖出条件。</p>
             </Panel>
-          ) : latestSim ? <ModePlan sim={latestSim} latest source={source} gateEnforce={gateEnforce} indicators={view.indicators} />
+          ) : sim ? <ModePlan sim={sim} latest={!wantDate} source={source} gateEnforce={gateEnforce} indicators={view.indicators} />
             : (
               <Panel title={<span className="inline-flex items-center gap-2">明日候选与持仓<SimTag /></span>}>
-                <p role="status" className="text-caption text-3">{latestShown?.error ? `账本没读到：${latestShown.error}` : book.updating ? "正在记账，记完这里列出明日候选和持仓的卖出条件。" : !latestShown ? "正在读取…" : "账本还没记出第一天。"}</p>
+                <p role="status" className="text-caption text-3">{shownDay?.error ? `账本没读到：${shownDay.error}` : wantDate ? (shownDay ? "当日没有完整账本，留存原件可在复核栏查看。" : "正在读取历史账本…") : book.updating ? "正在记账，记完这里列出明日候选和持仓的卖出条件。" : !latestShown ? "正在读取…" : "账本还没记出第一天。"}</p>
               </Panel>
             )}
         </Section>
 
-        <Section title="账本">
+        </div>
+        <Section title={wantDate ? `历史账本 · ${wantDate}` : "账本"}>
           <ModeBook book={book} day={shownDay?.day ?? null} error={shownDay?.error} busy={busy} plan={false}
             source={source} gateEnforce={gateEnforce} indicators={view.indicators}
-            onDate={(d) => setDate({ id: mode.id, date: d === (latestShown?.day?.dates.at(-1) ?? "") ? "" : d })}
+            onDate={(d) => {
+              chooseDay(d);
+              timeline.current?.focus({ preventScroll: true });
+              timeline.current?.scrollIntoView({ block: "start" });
+            }}
             onRefresh={(full) => void act(() => tacticsApi.modeBookRefresh(mode.id, full))} />
         </Section>
 

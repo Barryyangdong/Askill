@@ -6,12 +6,15 @@
  * 键盘：焦点落在表里时 J / K（或 ↓ / ↑）换行，Home / End 到头尾，Enter 打开这只股票的抽屉。
  * 样本不登记给 AI（这个目录不引用页面上下文登记）。
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
 import { Download } from "lucide-react";
+import { isImeComposing } from "../../../core/lib/hotkeys";
 
 import { cn } from "@/lib/utils";
 import { openStock } from "@/lib/stockDrawer";
 import { nextSort, type SortState } from "@/lib/tableSort";
+import { reportTarget } from "./studio";
+import { SampleStory } from "./SampleStory";
 import {
   fmtMoney, fmtPct, tacticsApi, toneOf,
   type CsvFile, type ModeRunRecord, type ModeSample, type RunRecord, type SamplePage, type SampleQuery, type TacticSample,
@@ -39,7 +42,16 @@ export function downloadCsv(name: string, text: string) {
 
 type OnSort = (key: string, first?: "asc" | "desc") => void;
 
+// 只有分页接口实际支持的去向才允许从漏斗进入。每份报告隔离，保留表格排序。
+export function useSampleDrill(runId: string, first?: SamplePage<unknown> | null) {
+  const [index, setIndex] = useState({ runId, counts: first?.counts, filter: "all" });
+  const jump = useRef<((key: string) => void) | null>(null);
+  return { counts: index.runId === runId ? index.counts : undefined, filter: index.runId === runId ? index.filter : "all", setIndex, jump };
+}
+export type SampleDrill = ReturnType<typeof useSampleDrill>;
+
 interface FrameProps<T extends { code: string; name: string; event_date: string }> {
+  drill?: SampleDrill;
   runId: string;
   fetchPage: (q: SampleQuery, signal: AbortSignal) => Promise<SamplePage<T>>;
   fetchCsv: (q: Pick<SampleQuery, "filter" | "sort">) => Promise<CsvFile>;
@@ -49,7 +61,8 @@ interface FrameProps<T extends { code: string; name: string; event_date: string 
   minWidth: number;
   csvTitle: string;
   head: (sort: SortState | null, onSort: OnSort) => ReactNode;
-  cells: (row: T) => ReactNode;
+  story?: (row:T) => ReactNode;
+  cells: (row: T, show: ()=>void) => ReactNode;
   rowKey: (row: T) => string;
 }
 
@@ -62,19 +75,58 @@ function SamplesFrame<T extends { code: string; name: string; event_date: string
   const [error, setError] = useState("");
   const [csv, setCsv] = useState<{ busy: boolean; error: string }>({ busy: false, error: "" });
   const [tick, setTick] = useState(0);
+  const target = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(!!p.first);
+  // 回测结果上方先读曲线。接近样本去向或直接定位样本时，再取分页明细。
+  useEffect(() => {
+    if (visible) return;
+    const el = target.current;
+    if (!el || typeof IntersectionObserver === "undefined") { setVisible(true); return; }
+    const observer = new IntersectionObserver(rows => {
+      if (rows.some(row => row.isIntersecting)) setVisible(true);
+    }, {rootMargin:"900px 0px"});
+    observer.observe(el);
+    const funnel = el.closest(".tro-report")?.querySelector("#tactic-funnel");
+    if (funnel) observer.observe(funnel);
+    return () => observer.disconnect();
+  }, [visible]);
   const fetchPage = useRef(p.fetchPage);
   fetchPage.current = p.fetchPage;
 
   useEffect(() => {
+    if (!visible) return;
     const ctl = new AbortController();
     setLoading(true);
     fetchPage.current({ filter, sort, page }, ctl.signal)
       .then((d) => { if (!ctl.signal.aborted) { setData(d); setError(""); setLoading(false); if (d.page !== page) setPage(d.page); } })
       .catch((e) => { if (!ctl.signal.aborted) { setError(e instanceof Error ? e.message : "没读到"); setLoading(false); } });
     return () => ctl.abort();
-  }, [p.runId, filter, sort, page, tick]);
+  }, [visible, p.runId, filter, sort, page, tick]);
 
-  const rows = data?.rows ?? [];
+  const setIndex = p.drill?.setIndex;
+  useEffect(() => {
+    if (data) setIndex?.({ runId: p.runId, counts: data.counts, filter });
+  }, [data, setIndex, filter, p.runId]);
+  const switchFilter = (key: string) => {
+    if (key === filter && page === 1 && !error) return;
+    setFilter(key); setPage(1); setError(""); setLoading(true); setTick(n => n + 1);
+  };
+  useImperativeHandle(p.drill?.jump, () => (key: string) => {
+    setVisible(true);
+    switchFilter(key);
+    target.current?.focus({ preventScroll: true });
+    target.current?.scrollIntoView({ block: "start" });
+  });
+  const rows = loading || error ? [] : data?.rows ?? [];
+  const [chosen, choose] = useState<number|null>(null);
+  const why = useRef<HTMLDivElement>(null);
+  const active = chosen == null ? null : rows[chosen];
+  useEffect(()=>{choose(null);}, [p.runId, filter, sort, page, tick]);
+  useEffect(()=>{
+    if (!active || !why.current) return;
+    why.current.focus({preventScroll:true});
+    why.current.scrollIntoView({block:"nearest"});
+  },[active]);
   const open = (s: T) => openStock(s.code, { name: s.name, date: s.event_date });
   const nav = useRowNav({ count: rows.length, onOpen: (i) => { const s = rows[i]; if (s) open(s); } });
   const onSort: OnSort = (key, firstDir) => { setSort((cur) => nextSort(cur, key, firstDir)); setPage(1); };
@@ -85,14 +137,15 @@ function SamplesFrame<T extends { code: string; name: string; event_date: string
   };
 
   return (
+    <div className="tc-sample-target" tabIndex={-1} ref={target} role="region" aria-label="样本明细">
     <Panel title="样本明细" dense id="tactic-samples"
       meta={p.meta(data ? data.total_all : null)}
-      actions={<Button size="sm" variant="secondary" icon={<Download className="h-3.5 w-3.5" strokeWidth={1.75} />} loading={csv.busy} disabled={csv.busy || !data || data.total === 0}
+      actions={<Button size="sm" variant="secondary" icon={<Download className="h-3.5 w-3.5" strokeWidth={1.75} />} loading={csv.busy} disabled={csv.busy || !data || data.total === 0 || loading || !!error}
         title={p.csvTitle} onClick={() => void exportCsv()}>导出 CSV</Button>}>
       {csv.error && <Notice tone="error" role="alert" className="px-3 pt-2 text-caption text-2">CSV 没导出来：{csv.error}</Notice>}
       {data && (
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
-          <Tabs variant="chip" size="sm" label="按去向筛选" value={filter} onChange={(k) => { setFilter(k); setPage(1); }}
+          <Tabs variant="chip" size="sm" label="按去向筛选" value={filter} onChange={switchFilter}
             options={[{ key: "all", label: "全部", badge: data.total_all }, ...data.counts.map((c) => ({ key: c.key, label: c.label, badge: c.count }))]} />
         </div>
       )}
@@ -100,20 +153,30 @@ function SamplesFrame<T extends { code: string; name: string; event_date: string
         <p role="alert" className="px-3 py-2 text-caption text-2"><Notice tone="error" as="span">样本明细没读到：{error}</Notice>
           <button type="button" className="ml-2 underline underline-offset-2 hover:text-1" onClick={() => setTick((n) => n + 1)}>再读一次</button></p>
       )}
-      {!data ? (!error && <div className="p-3"><p role="status" className="text-caption text-3">正在读取样本明细…</p><div className="skeleton mt-2 h-4 w-2/3" /><div className="skeleton mt-2 h-4 w-1/2" /></div>)
+      {p.story && active && chosen != null && <div className="ts-why" ref={why} tabIndex={-1} role="region" aria-label="样本复核"
+        onKeyDown={e=>{if(isImeComposing(e))return; if(e.key==="Escape") { choose(null); target.current?.focus({preventScroll:true}); }}}>
+        <div className="ts-row">
+          <strong>{active.name} {active.code}</strong><span className="ts-tip">本页 {chosen+1} / {rows.length}</span>
+          <button className="ts-link" disabled={!chosen} onClick={()=>choose(chosen-1)}>上一笔</button>
+          <button className="ts-link" disabled={chosen===rows.length-1} onClick={()=>choose(chosen+1)}>下一笔</button>
+          <button className="ts-link ml-auto" onClick={()=>choose(null)}>关闭复核</button>
+        </div>
+        {p.story(active)}
+      </div>}
+      {!data || loading || error ? (!error && <div className="p-3"><p role="status" className="text-caption text-3">正在读取样本明细…</p><div className="skeleton mt-2 h-4 w-2/3" /><div className="skeleton mt-2 h-4 w-1/2" /></div>)
         : !rows.length ? <p className="p-3 text-caption text-3">{data.total_all ? "这个去向下没有样本。" : "没有进入每天前几只的样本。"}</p> : (
           <div className={cn("overflow-x-auto", loading && "opacity-60")} aria-busy={loading}>
             <table className="num w-full text-caption" style={{ minWidth: p.minWidth }}>
               <thead><tr className="border-b border-line text-micro text-3 [&>th]:px-2 [&>th]:py-1.5 [&>th]:font-normal">{p.head(sort, onSort)}</tr></thead>
               <tbody {...nav.containerProps} aria-label="样本明细，J K 上下移动，回车打开这只股票">
                 {rows.map((s, i) => (
-                  <tr key={p.rowKey(s)} {...nav.rowProps(i)} data-stock-code={s.code} onClick={() => open(s)} title="点一行看这只股票" className="cursor-pointer border-b border-line last:border-0 hover:bg-layer">{p.cells(s)}</tr>
+                  <tr key={p.rowKey(s)} {...nav.rowProps(i)} data-stock-code={s.code} onClick={() => open(s)} title="点一行看这只股票" className="cursor-pointer border-b border-line last:border-0 hover:bg-layer">{p.cells(s,()=>choose(i))}</tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-      {data && data.total > 0 && (
+      {data && !error && !loading && data.total > 0 && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-3 py-2 text-caption text-3">
           <span className="num">第 {data.from}–{data.to} 条，共 {data.total} 条</span>
           <span className="text-micro">点一下表格后：<kbd className={KBD}>J</kbd> <kbd className={KBD}>K</kbd> 上下移动，<kbd className={KBD}>Enter</kbd> 打开这只股票</span>
@@ -125,6 +188,7 @@ function SamplesFrame<T extends { code: string; name: string; event_date: string
         </div>
       )}
     </Panel>
+    </div>
   );
 }
 
@@ -152,15 +216,15 @@ const fillOf = (t: unknown): "open" | "close" | "intraday" | null => {
   return at === "open" || at === "close" || at === "intraday" ? at : null;
 };
 
-export function TacticSamples({ record, first }: { record: Pick<RunRecord, "run_id"> & { report?: RunRecord["report"] }; first?: SamplePage<TacticSample> | null }) {
+export function TacticSamples({ record, first, drill }: { drill?: SampleDrill; record: Pick<RunRecord, "run_id"> & Partial<Pick<RunRecord,"owner">> & { report?: RunRecord["report"] }; first?: SamplePage<TacticSample> | null }) {
   const at = fillOf(record.report?.tactic);
   const intraday = at === "intraday";
   return (
-    <SamplesFrame<TacticSample> runId={record.run_id} first={first} minWidth={intraday ? 1180 : 1000}
+    <SamplesFrame<TacticSample> key={record.run_id} drill={drill} runId={record.run_id} first={first} minWidth={intraday ? 1180 : 1000}
       fetchPage={(q, signal) => tacticsApi.runSamples(record.run_id, q, signal)}
       fetchCsv={(q) => tacticsApi.runCsv(record.run_id, q)}
       csvTitle="按当前筛选和排序导出全部行；每个持有档各带一列"
-      meta={(total) => <>排序后进了每天前几只的 <span className="num">{total ?? "…"}</span> 条；被挤掉、连续入选、缺数据的只有计数，见样本去向</>}
+      meta={(total) => <>排序后进了每天前几只的 <span className="num">{total ?? "…"}</span> 条；按排名截断、去重或缺数据的只有计数，见样本去向</>}
       rowKey={(s) => `${s.event_date}-${s.code}`}
       head={(sort, onSort) => <>
         <SortTh label="事件日" k="event_date" sort={sort} onSort={onSort} className="pl-3 text-left" />
@@ -175,10 +239,14 @@ export function TacticSamples({ record, first }: { record: Pick<RunRecord, "run_
         <SortTh label="收益" k="return" sort={sort} onSort={onSort} right />
         <SortTh label="超额" k="excess" sort={sort} onSort={onSort} right className="pr-3" />
       </>}
-      cells={(s) => {
+      story={record.owner && record.report?.audit ? s=><SampleStory key={s.event_date+s.code}
+        target={reportTarget({owner:record.owner!})} sample={s} execution={record.report!.audit!.execution}/> : undefined}
+      cells={(s,show) => {
         const ret = shownReturn(s);
         return <>
-          <td className="whitespace-nowrap py-1.5 pl-3 pr-2 text-2">{s.event_date}</td>
+          <td className="whitespace-nowrap py-1.5 pl-3 pr-2 text-2">
+            {record.owner && record.report?.audit ? <button className="ts-link" onClick={e=>{e.stopPropagation();show();}}
+              onKeyDown={e=>e.stopPropagation()}>{s.event_date} · 复核</button> : s.event_date}</td>
           <td className="px-2 py-1.5"><StockLink code={s.code} name={s.name} showCode meta={{ date: s.event_date }} /></td>
           <ThemeCell text={s.theme_text ?? s.theme ?? null} />
           <td className={cn("whitespace-nowrap px-2 py-1.5", s.status === "counted" ? "text-2" : "text-1")}>{s.status_label}</td>
@@ -205,11 +273,11 @@ export function modeShownPnl(s: Pick<ModeSample, "holding" | "float_pnl" | "pnl"
   return s.holding ? (s.float_pnl ?? null) : s.pnl;
 }
 
-export function ModeSamples({ record, first }: { record: Pick<ModeRunRecord, "run_id"> & { report?: ModeRunRecord["report"] }; first?: SamplePage<ModeSample> | null }) {
+export function ModeSamples({ record, first, drill }: { drill?: SampleDrill; record: Pick<ModeRunRecord, "run_id"> & { report?: ModeRunRecord["report"] }; first?: SamplePage<ModeSample> | null }) {
   const fills = (record.report?.mode?.strategies ?? []).map((st) => fillOf(st.tactic));
   const intraday = fills.includes("intraday");
   return (
-    <SamplesFrame<ModeSample> runId={record.run_id} first={first} minWidth={intraday ? 1320 : 1180}
+    <SamplesFrame<ModeSample> key={record.run_id} drill={drill} runId={record.run_id} first={first} minWidth={intraday ? 1320 : 1180}
       fetchPage={(q, signal) => tacticsApi.modeRunSamples(record.run_id, q, signal)}
       fetchCsv={(q) => tacticsApi.modeRunCsv(record.run_id, q)}
       csvTitle="按当前筛选和排序导出全部行"

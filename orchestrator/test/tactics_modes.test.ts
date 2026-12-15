@@ -463,6 +463,12 @@ test("规则、资金、开始记账日变了：账本不带 state 从头重算�
   assert.deepEqual(cont.map((c) => [c.as_of, (c.state as { as_of: string }).as_of]), [["2026-12-03", "2026-12-02"]]);
   assert.equal((await bookOf(ctx, m.id)).reset, null);
 
+  const frozen = async () => (await act(ctx, { action: "mode_book_get", id: m.id })) as {
+    original: { plan: unknown; version: number; recorded_at: string; matches: boolean; source: string };
+  };
+  const first = (await frozen()).original;
+  assert.deepEqual([first.version, first.matches, first.source], [1, true, "latest"]);
+  assert.ok(first.recorded_at);
   // 改规则（存成 v2）：后台自动从头重算
   calls2.length = 0;
   await act(ctx, { action: "mode_save", id: m.id, base_version: 1, mode: spec(t.id, { name: "首板 + 二板 v2" }) });
@@ -473,6 +479,8 @@ test("规则、资金、开始记账日变了：账本不带 state 从头重算�
   let book = await bookOf(ctx, m.id);
   assert.equal(book.reset!.reason, "规则变了，账本已从开始记账日重算（模式从 v1 改到 v2）");
   assert.deepEqual([book.mode_version, book.as_of, book.days], [2, "2026-12-03", 4]);
+  const retained = (await frozen()).original;
+  assert.deepEqual([retained.version, retained.matches, retained.plan, retained.recorded_at], [1, false, first.plan, first.recorded_at]);
 
   // 改初始资金（重新启用时填了别的数）：同样重算
   calls2.length = 0;
@@ -822,4 +830,34 @@ test("换一个存储：战法库、回测报告、模式库、账本都进新�
     setUserStoreBackend(null);
     fs.rmSync(other, { recursive: true, force: true });
   }
+}));
+
+
+test("报告只关联同一版本、同一区间与执行成本，重跑不借用旧配置", async () => withRoot(async (ctx) => {
+  let tid = "";
+  fakePython({
+    run: () => ({ ok: true, result: { ...report(), default_hold: 5 } }),
+    mode_run: () => ({ ok: true, result: { ...report(), strategies: [{ id: tid, index: 0, version: 1 }] } }),
+  });
+  tid = (await newTactic(ctx)).id;
+  const m = await newMode(ctx, tid);
+  await act(ctx, { action: "save", id: tid, base_version: 1, tactic: { ...AST, name: "新版首板" } });
+  const individual = async (version: number, slippage_pct: number) => {
+    const { run_id } = await act(ctx, { action: "run", tactic_id: tid, version, settings: { ...SETTINGS, slippage_pct } }) as { run_id: string };
+    await tacticsIdle();
+    return run_id;
+  };
+  await individual(2, 0.1);
+  await individual(1, 0.2);
+  const old = await runOnce(ctx, m.id);
+  assert.equal(old.links[0]!.run_id, null);
+  const right = await individual(1, 0.1);
+  const exact = await runOnce(ctx, m.id);
+  assert.equal(exact.links[0]!.run_id, right);
+  assert.equal(exact.previous?.run_id, old.run_id);
+  const diff = await act(ctx, { action: "mode_run", id: m.id, settings: { ...SETTINGS, capital: 500000 } }) as { run_id: string };
+  await tacticsIdle();
+  const record = await act(ctx, { action: "mode_run_get", run_id: diff.run_id }) as ModeRunRecord;
+  assert.equal(record.previous, null);
+  await assert.rejects(act(ctx, { action: "mode_run", id: m.id, settings: { ...SETTINGS, execution: "explore" } }), /严格/);
 }));

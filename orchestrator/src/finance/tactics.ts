@@ -33,6 +33,7 @@ import { fetchEnv } from "../config.ts";
 import { type Coordination, coordination, type Release } from "../coordination.ts";
 import { registerView } from "../views.ts";
 import { declareDocKind, userStore } from "../user_store.ts";
+import { provenance, preflight, conflicts, fingerprint, compareSamples, type Frozen, type Provenance } from "./tactic_lab.ts";
 import { tacticContext } from "./tactic_watchlist.ts";
 import { CSV_NAME_RE, digestOf, pageSamples, parseQuery as parseSampleQuery, samplesCsv, tacticSampleSpec, type SampleQuery } from "./tactic_samples.ts";
 import type { JobContext, JobResult } from "../notify.ts";
@@ -46,8 +47,9 @@ export type RunOwner = { kind: "tactic"; id: string; version: number } | { kind:
 /** cancelled = 用户点了取消：进程已停，没有报告，也不留半截结果 */
 export type RunStatus = "running" | "done" | "refused" | "failed" | "cancelled";
 export type RunRange = { months: 3 | 6 | 12 | 24 } | { start: string; end: string };
-export interface RunSettings { range: RunRange; commission_bps: number; slippage_pct: number; oos_ratio: number; ex_right?: "adjust" | "drop" }
+export interface RunSettings { execution?: "strict" | "explore"; range: RunRange; commission_bps: number; slippage_pct: number; oos_ratio: number; ex_right?: "adjust" | "drop" }
 export interface RunSummary {
+  provenance?: Provenance; forward?: string;
   run_id: string; owner: RunOwner; name: string; status: RunStatus; started_at: string; finished_at: string | null;
   settings: RunSettings; stats: Record<string, unknown> | null; default_hold: number | null;
   range: { start: string; end: string } | null; trading_days: number | null; data_as_of: string | null;
@@ -74,7 +76,7 @@ export interface Version { version: number; created_at: string; name: string; ta
 export interface StoredTactic { id: string; enabled: boolean; from_preset: string | null; versions: Version[] }
 /** 回收区里的一条战法：战法本身、它的回测摘要、什么时候删的。报告文件留在原处，清理时一起删 */
 export interface TrashedTactic { tactic: StoredTactic; runs: RunSummary[]; deleted_at: string }
-export interface Store { schema: 1; tactics: StoredTactic[]; runs: Record<string, RunSummary[]>; trash: TrashedTactic[] }
+export interface Store { schema: 1; freezes?: Frozen[]; attempts?: Record<string, number>; tactics: StoredTactic[]; runs: Record<string, RunSummary[]>; trash: TrashedTactic[] }
 /** 回收区的一行（战法和模式同一形状） */
 export interface TrashItem { id: string; name: string; version: number; deleted_at: string; purge_at: string; run_count: number; booking?: boolean }
 export interface Preset { id: string; note: string; description: string; tactic: Ast; valid: boolean; rules_text: string[]; explore?: boolean }
@@ -123,15 +125,18 @@ export type PanelView = Record<string, unknown> & {
 export const MAX_RUNS_PER_TACTIC = 20;
 /** 我的战法最多多少条 */
 export const MAX_TACTICS = 50;
-/** 同时最多几个回测进程（一个回测要把整段面板读进内存） */
+/** 同时最多几个回测进程 */
 export const MAX_CONCURRENT_RUNS = 2;
 export const RUN_TIMEOUT_MS = 300_000;
 /** 用到分钟线的回测（盘中买点组、跌破分时均价、盘中风控）每个交易日多读一个分钟文件，比纯日线慢得多 */
 export const MINUTE_RUN_TIMEOUT_MS = 1_200_000;
 /** 删掉的战法、模式在回收区留多少天 */
 export const TRASH_DAYS = 30;
-/** 回测的时限和多久看一次「有没有人要取消」：测试里调小 */
-export const tacticsLimits = { runTimeoutMs: RUN_TIMEOUT_MS, minuteRunTimeoutMs: MINUTE_RUN_TIMEOUT_MS, cancelCheckMs: 400, jobWaitMs: 240_000 };
+/** 单战法回测同时输出多档事件样本和逐笔估值，单独设置上限。测试里调小。 */
+export const tacticsLimits = {
+  runTimeoutMs: RUN_TIMEOUT_MS, minuteRunTimeoutMs: MINUTE_RUN_TIMEOUT_MS, cancelCheckMs: 400, jobWaitMs: 240_000,
+  pythonOutputMiB: 64, singleTacticOutputMiB: 96,
+};
 const PANEL_UPDATE_TIMEOUT_MS = 600_000;
 /** 旁路回补：平时几分钟（题材成分约 5 分钟）；每 7 天一轮的股本全量约半小时 */
 const SIDE_TIMEOUT_MS = 3_000_000;
@@ -140,7 +145,6 @@ const SIDE_LIGHT_TIMEOUT_MS = 900_000;
 /** 定时任务自己有 5 分钟上限，留一点余量让 Python 先于它收尾 */
 const PANEL_JOB_TIMEOUT_MS = 280_000;
 export const QUICK_TIMEOUT_MS = 30_000;
-const PY_MAX_BUFFER = 64 * 1024 * 1024;
 const KILL_GRACE_MS = 3_000;
 
 // ---------------------------------------------------------------- Python 进程
@@ -153,6 +157,7 @@ export type PyReply =
 
 export type PyCtx = Pick<ServiceContext, "repoRoot" | "dataRoot" | "python">;
 export interface PyOpts { timeoutMs: number; signal?: AbortSignal }
+type ModuleOpts = PyOpts & { singleTactic?: boolean };
 
 /** 回复的形状不对也算出错：不把一坨认不出的东西当成功 */
 function shapeReply(raw: unknown): PyReply | null {
@@ -173,7 +178,7 @@ function shapeReply(raw: unknown): PyReply | null {
  * 退出码非 0 而 stdout 是一份合规的「不成立」回复（回补入口被别的进程占着时就是这样）时照那份回复给。
  * 用 `close` 而不是 `exit`：`exit` 时 stdout 可能还没读完，会拿到截断的 JSON。
  */
-function spawnModule(ctx: PyCtx, module: string, args: string[], stdin: string | null, opts: PyOpts): Promise<PyReply> {
+function spawnModule(ctx: PyCtx, module: string, args: string[], stdin: string | null, opts: ModuleOpts): Promise<PyReply> {
   return new Promise((resolve) => {
     if (opts.signal?.aborted) { resolve({ ok: false, error: "已取消" }); return; }
     const child = spawn(ctx.python, ["-m", module, ...args], {
@@ -182,6 +187,8 @@ function spawnModule(ctx: PyCtx, module: string, args: string[], stdin: string |
       env: fetchEnv({ VRA_DATA_ROOT: path.resolve(ctx.dataRoot) }),
       stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
     });
+    const limitMiB = opts.singleTactic ? tacticsLimits.singleTacticOutputMiB : tacticsLimits.pythonOutputMiB;
+    const maxBytes = limitMiB * 1024 * 1024;
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let outLen = 0;
@@ -206,15 +213,21 @@ function spawnModule(ctx: PyCtx, module: string, args: string[], stdin: string |
     };
     child.stdin.on("error", () => undefined);   // 子进程没读完就退了：交给退出码去报
     child.stdin.end(stdin ?? "");
-    child.stdout.on("data", (chunk: Buffer) => { outLen += chunk.length; if (outLen > PY_MAX_BUFFER) stop("overflow"); else out.push(chunk); });
+    child.stdout.on("data", (chunk: Buffer) => { outLen += chunk.length; if (outLen > maxBytes) stop("overflow"); else out.push(chunk); });
     // 回补会往 stderr 写很多进度：只留最后一段，报错时带上
     child.stderr.on("data", (chunk: Buffer) => { err.push(chunk); if (err.length > 32) err.shift(); });
     child.on("error", (e) => done({ ok: false, error: `Python 没起来：${redact(e.message, 200)}` }));
-    child.on("close", (code) => {
+    child.on("close", (code, signal) => {
       if (stopped === "timeout") return done({ ok: false, error: `超过 ${Math.round(opts.timeoutMs / 1000)} 秒没跑完，已停止` });
       if (stopped === "cancelled") return done({ ok: false, error: "已取消" });
-      if (stopped === "overflow") return done({ ok: false, error: "输出太大，已停止" });
-      const text = Buffer.concat(out).toString("utf8");
+      if (stopped === "overflow") return done({ ok: false, error: opts.singleTactic
+        ? `回测报告超过 ${limitMiB} MiB，已停止。请缩短区间、减少每日入选数或持有档位后重试。`
+        : "输出太大，已停止" });
+      if (signal) return done({ ok: false, error: signal === "SIGKILL"
+        ? "计算进程被系统强制终止，可能是内存不足。请稍后重试，或缩短回测区间。"
+        : `计算进程中途停止（${signal}），没有生成完整结果。` });
+      const text = (out.length === 1 ? out[0]! : Buffer.concat(out, outLen)).toString("utf8");
+      out.length = 0;
       let parsed: unknown;
       let shaped: PyReply | null = null;
       try { parsed = JSON.parse(text); shaped = shapeReply(parsed); } catch { parsed = undefined; }
@@ -231,7 +244,9 @@ function spawnModule(ctx: PyCtx, module: string, args: string[], stdin: string |
 
 /** `python -m backtest.tactics.cli`：请求从 stdin 进 */
 const spawnPython = (ctx: PyCtx, request: Record<string, unknown>, opts: PyOpts): Promise<PyReply> =>
-  spawnModule(ctx, "backtest.tactics.cli", [], JSON.stringify(request), opts);
+  spawnModule(ctx, "backtest.tactics.cli", [], JSON.stringify(request), {
+    ...opts, singleTactic: request.action === "run",
+  });
 /** `python -m backtest.tactics.sources.backfill <args>`：旁路数据回补（联网，慢），不走 cli 的动作表 */
 const spawnBackfill = (ctx: PyCtx, args: string[], opts: PyOpts): Promise<PyReply> =>
   spawnModule(ctx, "backtest.tactics.sources.backfill", args, null, opts);
@@ -278,6 +293,53 @@ async function pyMemo(ctx: PyCtx, action: "indicators" | "presets" | "panel_stat
 
 export const why = (r: Exclude<PyReply, { ok: true }>): string => ("refused" in r ? [r.refused.reason, r.refused.remedy].filter(Boolean).join("；") : r.error);
 
+// ---------------------------------------------------------------- 回测出处（数据快照 + 程序版本）
+
+const STAMP_TTL_MS = 5_000;
+let codeStampMemo: { repo: string; at: number; stamp: string } | null = null;
+
+/** 战法程序的版本：backtest/tactics 下 .py / .json 的名字和内容，加上费用表 */
+export function tacticsCodeStamp(repoRoot: string, now = Date.now()): string {
+  if (codeStampMemo && codeStampMemo.repo === repoRoot && now - codeStampMemo.at < STAMP_TTL_MS) return codeStampMemo.stamp;
+  const h = crypto.createHash("sha1");
+  const walk = (dir: string) => {
+    let names: string[];
+    try { names = fs.readdirSync(dir).sort(); } catch { return; }
+    for (const n of names) {
+      if (n === "__pycache__" || n.startsWith(".")) continue;
+      const p = path.join(dir, n);
+      let st: fs.Stats;
+      try { st = fs.statSync(p); } catch { continue; }
+      if (st.isDirectory()) walk(p);
+      else if (/\.(py|json)$/.test(n)) h.update(path.relative(repoRoot, p)).update(fs.readFileSync(p));
+    }
+  };
+  walk(path.join(repoRoot, "backtest", "tactics"));
+  for (const f of ["backtest/__init__.py", "backtest/stdio_utf8.py", "datasources/cn_equity_fees.json"]) {
+    try { h.update(f).update(fs.readFileSync(path.join(repoRoot, f))); } catch { /* 没有就算了 */ }
+  }
+  const stamp = h.digest("hex").slice(0, 16);
+  codeStampMemo = { repo: repoRoot, at: now, stamp };
+  return stamp;
+}
+
+/**
+ * 这次回测出自哪份面板、哪版程序（tactic_lab.ts 的 provenance）。面板内容摘要由 Python 派生面板时写进 meta.json 的 snapshot；
+ * 还没按新版派生过（或正在派生）的面板没有摘要，记成 legacy-…：能跑回测，但不能拿来冻结验证、跨次比数。
+ */
+export async function runProvenance(ctx: ServiceContext, tactic: unknown, settings: RunSettings): Promise<Provenance> {
+  const file = safePath(ctx, "tactics", "panel", "meta.json");
+  let snapshot: string | null = null;
+  let stamp = "pending";
+  try {
+    const text = await fs.promises.readFile(file, "utf8");
+    const meta = JSON.parse(text) as { snapshot?: unknown; deriving?: unknown };
+    if (typeof meta.snapshot === "string" && !meta.deriving) snapshot = meta.snapshot;
+    stamp = crypto.createHash("sha1").update(text).digest("hex").slice(0, 16);
+  } catch { /* 面板还没建 */ }
+  return provenance(snapshot ?? `legacy-${stamp}`, tacticsCodeStamp(ctx.repoRoot), tactic, settings);
+}
+
 // ---------------------------------------------------------------- 存储
 
 export function fail(message: string, code = "bad_request"): never { throw new ServiceError(code, message); }
@@ -300,7 +362,7 @@ export const userCoord = (ctx: ServiceContext): Coordination => coordination(ctx
 export const sharedCoord = (ctx: ServiceContext): Coordination => coordination(ctx.dataRoot);
 /** 一条战法同时只跑一个回测：从开跑占到落盘（用户范围） */
 const runHold = (key: string) => `tactics/run/${key}`;
-/** 全局同时最多 MAX_CONCURRENT_RUNS 个回测：本机 API 进程、后台进程、命令行起的服务互相看得到（全站范围） */
+/** 全局同时最多 MAX_CONCURRENT_RUNS 个回测：本机 API 进程、后台进程、命令行起的服务互相看得到 */
 const SLOT_HOLD = "tactics/run-slot";
 /** 取消回测的标记：谁都可以放，跑这次回测的那个进程看到就停掉 Python（用户范围） */
 const cancelFlag = (key: string, runId: string) => `tactics/cancel/${key}/${runId}`;
@@ -327,6 +389,8 @@ function parseStore(body: string | null): Store {
   const s = (raw && typeof raw === "object" ? raw : {}) as Partial<Store>;
   return {
     schema: 1, tactics: Array.isArray(s.tactics) ? s.tactics : [], runs: s.runs && typeof s.runs === "object" ? s.runs : {},
+    ...(Array.isArray(s.freezes) ? { freezes: s.freezes } : {}),
+    ...(s.attempts ? { attempts: s.attempts } : {}),
     trash: Array.isArray(s.trash) ? s.trash.filter((t) => t && t.tactic && typeof t.deleted_at === "string") : [],
   };
 }
@@ -362,23 +426,62 @@ function writeJson(file: string, value: unknown): void {
 }
 
 
-const INTERRUPTED = "服务中途重启，这次回测没跑完";
+export const INTERRUPTED = "回测进程已中断，可能是服务重启或资源不足。未生成完整报告，请重新运行。";
+
+// 占位按战法互斥，状态必须归到具体任务。新一轮启动不能让上次中断的记录重新显示在跑。
+export async function heldRunId(c: Coordination, hold: string): Promise<string | null> {
+  if (!await c.held(hold)) return null;
+  // 滚动期间旧进程只占位，没有写入任务编号。
+  return (await c.getFlag(hold)) ?? "legacy";
+}
+export async function holdRun(c: Coordination, name: string, runId: string): Promise<Release | null> {
+  const unlock = await c.tryHold(name);
+  if (!unlock) return null;
+  try {
+    await c.setFlag(name, runId);
+    return async () => {
+      try {
+        if (await c.getFlag(name) === runId) await c.clearFlag(name);
+      } finally { await unlock(); }
+    };
+  } catch (e) {
+    await unlock().catch(() => {});
+    throw e;
+  }
+}
 
 /**
- * 记录写着「在跑」，而那条战法的回测占位没人占着：跑它的进程已经没了。照实当成失败给出去。
- * 只在读的时候换，不落盘（读不写盘）；下一次落盘时这条照旧，读出来仍然是失败。同一条战法只问一次。
+ * 占位只在写好最终摘要后归还。读摘要与查占位之间另一份 API 可能正好跑完，
+ * 所以先按归属查完所有占位，有疑问时只复读一次整份摘要，不逐条读回测报告。
+ * 同一个归属、同一个任务都对得上才采纳终态。仍然失联的记录只在返回时标为中断。
  */
-async function settledAll<T extends RunSummary>(ctx: ServiceContext, runs: T[]): Promise<T[]> {
-  const live = new Map<string, Promise<boolean>>();
-  return Promise.all(runs.map(async (run) => {
-    if (run.status !== "running") return run;
-    const key = ownerKey(run.owner);
-    let held = live.get(key);
-    if (!held) { held = userCoord(ctx).held(runHold(key)); live.set(key, held); }
-    return (await held) ? run : { ...run, status: "failed", error: INTERRUPTED };
-  }));
+export async function settleRunLists<T extends { run_id: string; status: RunStatus }>(
+  ctx: ServiceContext, runs: Record<string, T[]>, hold: (key: string) => string,
+  reload: (ctx: ServiceContext) => Promise<{ runs: Record<string, T[]> }>,
+): Promise<Record<string, T[]>> {
+  const suspect = new Map<string, string | null>();
+  for (const [key, list] of Object.entries(runs)) {
+    if (!list?.some((r) => r.status === "running")) continue;
+    const id = await heldRunId(userCoord(ctx), hold(key));
+    if (id !== "legacy" && list.some((r) => r.status === "running" && r.run_id !== id)) suspect.set(key, id);
+  }
+  if (!suspect.size) return runs;
+  const fresh = await reload(ctx);
+  const result = { ...runs };
+  for (const [key, live] of suspect) {
+    result[key] = runs[key]!.map((run) => {
+      if (run.status !== "running" || run.run_id === live) return run;
+      const final = fresh.runs[key]?.find((r) => r.run_id === run.run_id);
+      if (final && final.status !== "running") return final;
+      return { ...run, status: "failed", error: INTERRUPTED };
+    });
+  }
+  return result;
 }
-const settled = async <T extends RunSummary>(ctx: ServiceContext, run: T): Promise<T> => (await settledAll(ctx, [run]))[0]!;
+
+async function settledAll(ctx: ServiceContext, key: string, runs: RunSummary[]): Promise<RunSummary[]> {
+  return (await settleRunLists(ctx, { [key]: runs }, runHold, readStore))[key]!;
+}
 
 // ---------------------------------------------------------------- 视图
 
@@ -445,6 +548,8 @@ export async function sweepTacticTrash(ctx: ServiceContext, now = Date.now()): P
   const gone = await mutate(ctx, (store) => {
     const out = store.trash.filter((t) => expired(t.deleted_at, now)).map((t) => t.tactic.id);
     store.trash = store.trash.filter((t) => !out.includes(t.tactic.id));
+    if (store.freezes) store.freezes = store.freezes.filter(f => !out.includes(f.key));
+    if (store.attempts) for (const key of out) delete store.attempts[key];
     return out;
   });
   for (const id of gone) await userStore(ctx.dataRoot).files.removePrefix(ownerPrefix(id));
@@ -524,8 +629,7 @@ export async function tacticsView(ctx: ServiceContext, _query: Record<string, st
   if (!ind.ok) errors.push(`指标目录没读到：${why(ind)}`);
   if ("error" in pre) errors.push(`预设战法没读到：${pre.error}`);
   if (!status.ok) errors.push(`面板状态没读到：${why(status)}`);
-  const settledRuns: Record<string, RunSummary[]> = {};
-  for (const [key, list] of Object.entries(store.runs)) settledRuns[key] = await settledAll(ctx, list ?? []);
+  const settledRuns = await settleRunLists(ctx, store.runs, runHold, readStore);
   const runsOf = (key: string) => settledRuns[key] ?? [];
   return {
     indicators: ind.ok && Array.isArray(ind.result.indicators) ? ind.result.indicators : [],
@@ -653,6 +757,8 @@ async function purge(ctx: ServiceContext, body: Record<string, unknown>): Promis
   await mutate(ctx, (store) => {
     if (!store.trash.some((t) => t.tactic.id === id)) fail("回收区里没有这条战法");
     store.trash = store.trash.filter((t) => t.tactic.id !== id);
+    if (store.freezes) store.freezes = store.freezes.filter(f => f.key !== id);
+    if (store.attempts) delete store.attempts[id];
   });
   await userStore(ctx.dataRoot).files.removePrefix(ownerPrefix(id));
 }
@@ -686,7 +792,7 @@ export function checkSettings(raw: unknown): RunSettings {
     if (![3, 6, 12, 24].includes(r.months as number)) fail("回测区间只能选近 3、6、12、24 个月，或自己填起止日");
     range = { months: r.months as 3 | 6 | 12 | 24 };
   } else {
-    const ok = (v: unknown): v is string => typeof v === "string" && DAY_RE.test(v) && !Number.isNaN(Date.parse(v));
+    const ok = (v: unknown): v is string => typeof v === "string" && DAY_RE.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v);
     if (!ok(r.start) || !ok(r.end)) fail("起止日要写成 YYYY-MM-DD");
     if (r.start > r.end) fail("起始日不能晚于结束日");
     range = { start: r.start, end: r.end };
@@ -699,6 +805,7 @@ export function checkSettings(raw: unknown): RunSettings {
   if (s.ex_right !== undefined && s.ex_right !== "adjust" && s.ex_right !== "drop") fail("除权处理只能是复权或剔除");
   return {
     range,
+    ...(s.execution === undefined ? {} : { execution: s.execution === "strict" || s.execution === "explore" ? s.execution : fail("无效执行口径") }),
     commission_bps: num(s.commission_bps, 0, 30, "佣金（万分之几）", 2.5),
     slippage_pct: num(s.slippage_pct, 0, 2, "滑点（%）", 0.1),
     oos_ratio: num(s.oos_ratio, 0, 0.5, "样本外比例", 0.3),
@@ -706,13 +813,21 @@ export function checkSettings(raw: unknown): RunSettings {
   };
 }
 
-/** 这条战法的回测要不要读分钟线：挂了盘中买点组，或卖点里有「跌破分时均价」 */
+/** 与 Engine.needs_minute / minute_for_order 对齐：多个盘中卖点也要读分钟线判断触发顺序。 */
 export function usesMinute(tactic: unknown): boolean {
   if (!tactic || typeof tactic !== "object") return false;
   const t = tactic as { buy_groups?: unknown; exits?: unknown; fill?: { at?: unknown } };
   if (Array.isArray(t.buy_groups) && t.buy_groups.length > 0) return true;
   if (t.fill && typeof t.fill === "object" && t.fill.at === "intraday") return true;
-  return Array.isArray(t.exits) && t.exits.some((e) => !!e && typeof e === "object" && (e as { type?: unknown }).type === "below_vwap");
+  if (!Array.isArray(t.exits)) return false;
+  const intraday = new Set<string>();
+  for (const exit of t.exits) {
+    if (!exit || typeof exit !== "object") continue;
+    const type = (exit as { type?: unknown }).type;
+    if (type === "below_vwap") return true;
+    if (type === "stop_loss" || type === "trailing" || type === "take_profit") intraday.add(type);
+  }
+  return intraday.size > 1;
 }
 /** 回测的时限：读分钟线的放宽（契约第 13 节） */
 export const runTimeoutFor = (tactic: unknown): number => (usesMinute(tactic) ? Math.max(tacticsLimits.runTimeoutMs, tacticsLimits.minuteRunTimeoutMs) : tacticsLimits.runTimeoutMs);
@@ -769,6 +884,8 @@ export async function requestCancel(c: Coordination, runId: string, flag: string
   cancellers.get(runId)?.abort();
   const deadline = Date.now() + waitMs;
   while (await c.held(hold)) {
+    const other = await c.getFlag(hold);
+    if (other !== null && other !== runId) break;
     if (Date.now() > deadline) return false;
     await new Promise((r) => setTimeout(r, 50));
   }
@@ -785,9 +902,19 @@ async function putSummary(ctx: ServiceContext, key: string, summary: RunSummary)
   const dropped = await mutate(ctx, (store) => {
     const list = store.runs[key] ?? [];
     const at = list.findIndex((r) => r.run_id === summary.run_id);
-    if (at >= 0) list[at] = summary; else list.push(summary);
-    // 只留最近 20 次：超出的从最旧的删起，摘要和报告文件一起删
-    const gone = list.length > MAX_RUNS_PER_TACTIC ? list.splice(0, list.length - MAX_RUNS_PER_TACTIC) : [];
+    if (at >= 0) list[at] = summary;
+    else {
+      const attempts = store.attempts ??= {};
+      attempts[key] = (attempts[key] ?? list.length) + 1;
+      list.push(summary);
+    }
+    const frozen = new Set(store.freezes?.filter(f => f.key === key).map(f => f.run_id));
+    const gone: RunSummary[] = [];
+    while (list.length > MAX_RUNS_PER_TACTIC) {
+      const i = list.findIndex(r => !frozen.has(r.run_id));
+      if (i === -1) break;
+      gone.push(...list.splice(i,1));
+    }
     store.runs[key] = list;
     return gone.map((r) => r.run_id);
   });
@@ -805,6 +932,7 @@ function finishRun(base: StoredRun, reply: PyReply, finishedAt: string): StoredR
       : { ...base, status: "failed", finished_at: finishedAt, error: reply.error };
   }
   const report = reply.result;
+  report.header = { ...objOf(report.header), provenance: base.provenance, ...(base.forward ? { forward: base.forward } : {}) };
   const header = (report.header && typeof report.header === "object" ? report.header : {}) as Record<string, unknown>;
   const range = (header.range && typeof header.range === "object" ? header.range : {}) as Record<string, unknown>;
   const stats = report.stats && typeof report.stats === "object" && !Array.isArray(report.stats) ? (report.stats as Record<string, unknown>) : null;
@@ -837,17 +965,20 @@ async function resolveTarget(ctx: ServiceContext, body: Record<string, unknown>,
   return { owner: { kind: "tactic", id, version: version.version }, tactic: version.tactic, rulesText: version.rules_text };
 }
 
-async function startRun(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal): Promise<{ run_id: string; status: RunStatus }> {
+async function startRun(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, forward?: Frozen): Promise<{ run_id: string; status: RunStatus }> {
   const settings = checkSettings(body.settings);
   const { owner, tactic, rulesText } = await resolveTarget(ctx, body, signal);
   const key = ownerKey(owner);
-  const lock = await userCoord(ctx).tryHold(runHold(key));
+  const source = await runProvenance(ctx, tactic, settings);
+  const runId = newRunId(new Date());
+  // 占位里记下这次的编号：读记录时据此分清「在跑的是这一次」还是「上一次没跑完」
+  const lock = await holdRun(userCoord(ctx), runHold(key), runId);
   if (!lock) fail("这条战法正在回测，等它跑完再来", "tactic_busy");
   const slot = await acquireRunSlot(ctx).catch(async (e: unknown) => { await lock(); throw e; });
   if (!slot) { await lock(); fail(SLOTS_FULL, "tactic_busy"); }
   const release = async () => { await Promise.allSettled([slot(), lock()]); };
-  const runId = newRunId(new Date());
   const base: StoredRun = {
+    provenance: source, ...(forward ? { forward: forward.id } : {}),
     run_id: runId, owner, name: typeof tactic.name === "string" ? tactic.name : "", status: "running",
     started_at: new Date().toISOString(), finished_at: null, settings, stats: null, default_hold: null, range: null,
     trading_days: null, data_as_of: null, refused: null, error: null, tactic, rules_text: rulesText, report: null, rules_rev: RULES_REV,
@@ -862,7 +993,10 @@ async function startRun(ctx: ServiceContext, body: Record<string, unknown>, sign
     let finished: StoredRun;
     try {
       const { range, ...costs } = settings;
-      const reply = await py(ctx, { action: "run", tactic, range, ...costs, ...await tacticContext(ctx, tactic) }, { timeoutMs: runTimeoutFor(tactic), signal: cancel.signal });
+      const reply = await py(ctx, { action: "run", tactic, range, ...costs, ...(forward && "end" in range ? {as_of:range.end} : {}), ...await tacticContext(ctx, tactic) }, { timeoutMs: runTimeoutFor(tactic), signal: cancel.signal });
+      if (reply.ok && !cancel.signal.aborted && (await runProvenance(ctx,tactic,settings)).snapshot !== source.snapshot) {
+        throw new Error("计算中行情版本已变更，请使用新快照重新运行");
+      }
       // 点了取消：不管 Python 停在哪一步，这次都记成「已取消」，不留统计和报告
       finished = cancel.signal.aborted ? { ...base, status: "cancelled", finished_at: new Date().toISOString() } : finishRun(base, reply, new Date().toISOString());
     } catch (e) {
@@ -906,19 +1040,34 @@ export async function readReportCached<T>(ctx: ServiceContext, key: string): Pro
   if (lastRead.id !== id || lastRead.updatedAt !== st.updatedAt || lastRead.size !== st.size) {
     const buf = await files.get(key);
     if (!buf) fail("回测记录不存在", "not_found");
-    lastRead.value = JSON.parse(buf.toString("utf8"));
+    const parsed = JSON.parse(buf.toString("utf8")) as T;
+    lastRead.value = parsed;
     lastRead.id = id; lastRead.updatedAt = st.updatedAt; lastRead.size = st.size;
   }
   return lastRead.value as T;
 }
 
+/** 读取运行中记录和检查占位之间，另一份 API 可能已完成写盘并释放占位。只在疑似中断时再读一次。 */
+export async function readRunState<T extends { run_id: string; status: RunStatus }>(ctx: ServiceContext, file: string, hold: string): Promise<T> {
+  const run = await readReportCached<T>(ctx, file);
+  if (run.status !== "running") return run;
+  const id = await heldRunId(userCoord(ctx), hold);
+  if (id === run.run_id || id === "legacy") return run;
+  const final = await readReport<T>(ctx, file);
+  if (!final) fail("回测记录不存在", "not_found");
+  return final.status === "running" ? { ...final, status: "failed", error: INTERRUPTED } : final;
+}
+
 async function wantedRun(ctx: ServiceContext, body: Record<string, unknown>): Promise<{ key: string; run: StoredRun; store: Store }> {
   if (typeof body.run_id !== "string" || !RUN_ID_RE.test(body.run_id)) fail("回测记录不存在", "not_found");
-  const found = await findRun(ctx, body.run_id);
-  if (!found) fail("回测记录不存在（每条战法只留最近 20 次）", "not_found");
   const store = await readStore(ctx);
-  if (store.trash.some((t) => t.tactic.id === found.key)) fail("这条战法在回收区，恢复之后才能看它的回测", "not_found");
-  return { ...found, store };
+  // 用摘要定位，轮询不遍历用户所有报告文件。旧文件丢失摘要时才按目录回查。
+  const key = Object.keys(store.runs).find(k => OWNER_KEY_RE.test(k) && store.runs[k]?.some(r => r.run_id === body.run_id))
+    ?? await findReportDir(ctx, "tactics/runs", body.run_id, OWNER_KEY_RE);
+  if (!key) fail("回测记录不存在（每条战法只留最近 20 次）", "not_found");
+  if (store.trash.some((t) => t.tactic.id === key)) fail("这条战法在回收区，恢复之后才能看它的回测", "not_found");
+  const run = await readRunState<StoredRun>(ctx, runKey(key, body.run_id), runHold(key));
+  return { key, run, store };
 }
 
 /**
@@ -943,26 +1092,26 @@ async function runGet(ctx: ServiceContext, body: Record<string, unknown>, signal
   let fresh = wanted.run;
   try { fresh = await refreshRunRules(ctx, wanted.key, wanted.run, signal); } catch { /* 文字没刷新不挡打开报告 */ }
   const found = { ...wanted, run: fresh };
-  const list = await settledAll(ctx, found.store.runs[found.key] ?? []);
+  const list = found.store.runs[found.key] ?? [];
   const at = list.findIndex((r) => r.run_id === body.run_id);
   // 对比上一次：同一条战法更早的、最近一条跑完的。没跑完的、被拒绝的、取消的不拿来比
   const previous = (at >= 0 ? list.slice(0, at) : []).filter((r) => r.status === "done").at(-1) ?? null;
   let previousReport: Record<string, unknown> | null = null;
-  if (previous) {
+  // 正在轮询或未完成时只需摘要，不重复读取上一次的整包交易明细。
+  if (previous && fresh.status === "done") {
     try {
       const prev = await readReport<StoredRun>(ctx, runKey(found.key, previous.run_id));
       previousReport = prev ? digestOf(prev.report, "tactic") : null;   // 上一次的报告没了：只剩摘要能比
     } catch { previousReport = null; }
   }
-  const run = await settled(ctx, found.run);
+  const run = found.run;
   const total = Array.isArray(run.report?.samples) ? run.report.samples.length : 0;
   const omit = body.samples === false && !!run.report;
   return { ...run, report: omit ? { ...run.report, samples: [] } : run.report, previous, previous_report: previousReport, samples_omitted: omit, samples_total: total };
 }
 
 async function doneReport(ctx: ServiceContext, body: Record<string, unknown>): Promise<{ run: StoredRun; report: Record<string, unknown> }> {
-  const found = await wantedRun(ctx, body);
-  const run = await readReportCached<StoredRun>(ctx, runKey(found.key, found.run.run_id));
+  const { run } = await wantedRun(ctx, body);
   if (run.status !== "done" || !run.report) fail("这次回测没有生成报告，没有样本明细", "not_found");
   return { run, report: run.report };
 }
@@ -987,16 +1136,16 @@ async function runCsv(ctx: ServiceContext, body: Record<string, unknown>) {
  */
 async function runCancel(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal) {
   const found = await wantedRun(ctx, body);
-  const run = await settled(ctx, found.run);
+  const run = found.run;
   let stopped = false;
   if (run.status === "running") stopped = await requestCancel(userCoord(ctx), run.run_id, cancelFlag(found.key, run.run_id), runHold(found.key));
-  const now = await settled(ctx, (await findRun(ctx, run.run_id))?.run ?? run);
+  const now = (await settledAll(ctx, found.key, [(await findRun(ctx, run.run_id))?.run ?? run]))[0]!;
   return { ok: true as const, cancelled: now.status === "cancelled", stopped, status: now.status, view: await tacticsView(ctx, {}, signal) };
 }
 
 async function runsOfTarget(ctx: ServiceContext, body: Record<string, unknown>): Promise<{ runs: RunSummary[] }> {
   const key = body.preset !== undefined ? `preset-${presetId(body.preset)}` : tacticId(body.tactic_id);
-  return { runs: (await settledAll(ctx, (await readStore(ctx)).runs[key] ?? [])).reverse() };
+  return { runs: (await settledAll(ctx, key, (await readStore(ctx)).runs[key] ?? [])).reverse() };
 }
 
 // ---------------------------------------------------------------- 旁路数据回补
@@ -1302,17 +1451,155 @@ export const TODAY_TIMEOUT_MS = 180_000;
  * 给出入选股票和逐条依据、缺数据的股票和原因（契约第 14 节）。程序计算，不经过模型；不落盘、不占回测名额。
  * 「不成立」（面板是空的、日期不对）原样给页面看；真出错报错。
  */
-async function todayAction(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal) {
-  const { owner, tactic } = await resolveTarget(ctx, body, signal);
-  const request: Record<string, unknown> = { action: "today", tactic, ...await tacticContext(ctx, tactic) };
+async function todayAction(ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal, preview = false) {
+  const { owner, tactic } = await (preview ? labTarget : resolveTarget)(ctx, body, signal);
+  const request: Record<string, unknown> = { action: preview ? "preview" : "today", tactic, ...await tacticContext(ctx, tactic) };
+  if (body.execution !== undefined) request.execution = body.execution === "strict" || body.execution === "explore" ? body.execution : fail("无效执行口径");
+  if (body.explain_code !== undefined) request.explain_code = codeField(body.explain_code);
+  if (preview && body.omit !== undefined) {
+    if (typeof body.omit !== "string" || !/^(timing|stock|theme|pool_exclude)\.\d{1,3}$/.test(body.omit)) fail("请指定有效条件");
+    request.omit = body.omit;
+  }
   if (body.date !== undefined && body.date !== null) {
     if (typeof body.date !== "string" || !DAY_RE.test(body.date) || Number.isNaN(Date.parse(body.date))) fail("日期要写成 YYYY-MM-DD");
     request.date = body.date;
   }
-  const r = await py(ctx, request, { timeoutMs: TODAY_TIMEOUT_MS, signal });
+  // 预演要把整段历史筛一遍，和回测一样占一个回测名额；今日入选只算一天，不占
+  let release: Release | null = null;
+  let r: PyReply;
+  try {
+    if (preview) {
+      release = await acquireRunSlot(ctx);
+      if (!release) fail(SLOTS_FULL, "tactic_busy");
+    }
+    r = await py(ctx, request, { timeoutMs: TODAY_TIMEOUT_MS, signal });
+  } finally { await release?.(); }
   if (!r.ok) return "refused" in r ? { ok: false as const, owner, refused: r.refused } : fail(`今日入选没算成：${r.error}`, "tactics_unavailable");
   return { ok: true as const, owner, today: r.result };
 }
+
+// 规则实验保持在页面专用服务内。输入只接收当前用户自己的版本或编辑草稿。
+function codeField(value: unknown): string {
+  if (typeof value !== "string" || !/^\d{6}$/.test(value)) fail("输入 6 位股票代码");
+  return value;
+}
+
+async function labTarget(ctx: ServiceContext, body: Ast, signal: AbortSignal) {
+  if (body.tactic === undefined) return resolveTarget(ctx, body, signal);
+  if (body.preset !== undefined || body.tactic_id !== undefined) fail("不能同时提交草稿和保存的版本");
+  const result = await validate(ctx,body.tactic,signal);
+  if (!result.ok) fail(result.errors[0]?.message ?? "草稿校验未通过");
+  return { owner: {kind:"preset",id:"draft",version:null} as const, tactic:result.value.tactic, rulesText:result.value.rules_text };
+}
+async function inspectLab(ctx: ServiceContext, tactic: Ast, settings: RunSettings, signal: AbortSignal) {
+  const opts = {timeoutMs: QUICK_TIMEOUT_MS,signal};
+  const [panel, catalog] = await Promise.all([pyMemo(ctx,"panel_status",opts),pyMemo(ctx,"indicators",opts)]);
+  if (!panel.ok || !catalog.ok) fail("读取历史覆盖失败，请刷新", "tactics_unavailable");
+  return preflight(tactic,settings,panel.result,catalog.result,(await runProvenance(ctx,tactic,settings)).snapshot);
+}
+
+function shanghaiDay() { return new Date(Date.now()+8*3600_000).toISOString().slice(0,10); }
+async function publishedSessions(ctx: ServiceContext,signal: AbortSignal) {
+  const status = await pyMemo(ctx,"panel_status",{timeoutMs:QUICK_TIMEOUT_MS,signal});
+  if (!status.ok) fail("未读取到已发布的历史数据","tactics_unavailable");
+  return (Array.isArray(status.result.sessions) ? status.result.sessions : []).filter((d):d is string =>
+    typeof d === "string" && DAY_RE.test(d) && d <= shanghaiDay());
+}
+async function freezeLab(ctx: ServiceContext, body: Ast) {
+  const {run} = await doneReport(ctx,body);
+  const source = run.provenance;
+  if (!source || source.execution !== "strict" || source.snapshot.startsWith("legacy-") || run.forward) {
+    fail("请先完成一次有数据快照的严格历史研究");
+  }
+  if (typeof body.question !== "string" || !body.question.trim() || body.question.length>240) fail("请填写 1 到 240 字的验证问题");
+  const question=body.question.trim(), key=ownerKey(run.owner);
+  if ((await runProvenance(ctx,run.tactic,run.settings)).signature!==source.signature) fail("数据或引擎已经变化，请按当前口径重跑后冻结");
+  const frozen=await mutate(ctx,(store)=>{
+    const runs=store.runs[key] ?? [];
+    if(!runs.some(r=>r.run_id===run.run_id)) fail("原实验已移出历史");
+    const items=store.freezes ??= [];
+    const existing=items.find(f=>f.run_id===run.run_id);
+    if(existing) return existing;
+    if(items.filter(f=>f.key===key).length>=10) fail("当前战法已保留 10 个冻结实验，请先结束一条验证");
+    const entry: Frozen={id:crypto.randomUUID(),key,run_id:run.run_id,name:run.name,version:run.owner.version,question,
+      at:new Date().toISOString(),after:[shanghaiDay(),run.data_as_of ?? ""].sort()[1]!,
+      snapshot:source.snapshot,signature:source.signature,rule:source.rule,seen:store.attempts?.[key] ?? runs.length};
+    items.push(entry);
+    return entry;
+  });
+  return {frozen: {...frozen,forward_days:0}};
+}
+async function forwardLab(ctx: ServiceContext,body:Ast,signal:AbortSignal) {
+  const store=await readStore(ctx);
+  const f=store.freezes?.find(item=>item.id===body.id);
+  if(!f || !store.runs[f.key]?.some(r=>r.run_id===f.run_id)) fail("找不到冻结版本","not_found");
+  const base=await readReport<StoredRun>(ctx,runKey(f.key,f.run_id));
+  if (!base?.provenance || !base.tactic || base.provenance.signature!==f.signature) fail("冻结记录不完整，无法继续");
+  const live=await runProvenance(ctx,base.tactic,base.settings);
+  if (live.engine!==base.provenance.engine) fail("引擎口径已改变，请重新建立冻结验证");
+  const days=(await publishedSessions(ctx,signal)).filter(day=>day>f.after);
+  if(!days.length) fail("冻结后还没有发布新的完整交易日");
+  const end=days.at(-1)!;
+  const target=base.owner.kind==="preset"?{preset:base.owner.id}:{tactic_id:f.key,version:f.version};
+  const found=await resolveTarget(ctx,target,signal);
+  if (fingerprint(found.tactic)!==f.rule) fail("原规则版本已更改或丢失");
+  const dup=store.runs[f.key]?.find(r=>r.forward===f.id && r.status==="done" && r.range?.end===end && r.provenance?.snapshot===live.snapshot);
+  if(dup)return {run_id:dup.run_id,status:"done"};
+  return startRun(ctx,{...target,settings:{...base.settings,range:{start:days[0],end},oos_ratio:0}},signal,f);
+}
+
+async function experiment(ctx: ServiceContext,body:Ast,signal:AbortSignal) {
+  if(body.action==="freeze") return freezeLab(ctx,body);
+  if(body.action==="forget_freeze") {
+    await mutate(ctx,store=>{
+      const index = store.freezes?.findIndex(item=>item.id===body.id) ?? -1;
+      if(index<0)fail("没有这条冻结记录","not_found");
+      store.freezes!.splice(index,1);
+    });
+    return {ok:true};
+  }
+  if(body.action==="forward") return forwardLab(ctx,body,signal);
+  if(body.action==="compare_runs"){
+    const after=await doneReport(ctx,body);
+    const before=await doneReport(ctx,{run_id:body.previous_id});
+    const reasons=conflicts(before.run,after.run);
+    return {comparable:reasons.length===0,reasons,...compareSamples(before.report,after.report)};
+  }
+  if (body.action==="frozen"){
+    const {owner}=await resolveTarget(ctx,body,signal);
+    const store=await readStore(ctx);
+    const items=(store.freezes??[]).filter(f=>f.key===ownerKey(owner) && f.version===owner.version);
+    const days=items.length ? await publishedSessions(ctx,signal) : [];
+    return {items:items.reverse().map(f=>({...f,forward_days:days.filter(d=>d>f.after).length}))};
+  }
+  if (body.action==="preflight"){
+    const {tactic}=await labTarget(ctx,body,signal);
+    return inspectLab(ctx,tactic,checkSettings(body.settings),signal);
+  }
+  if (body.action==="replay_until") {
+    await resolveTarget(ctx,body,signal);
+    const r=await py(ctx,{action:"replay_until",code:codeField(body.code),date:body.date,until:body.until},{timeoutMs:QUICK_TIMEOUT_MS,signal});
+    if(!r.ok)fail(why(r),"tactics_unavailable");
+    return r.result;
+  }
+  if(body.action==="preview") return todayAction(ctx,body,signal,true);
+  const {tactic}=await resolveTarget(ctx,body,signal);
+  const settings=checkSettings(body.settings);
+  if(typeof body.omit!=="string" || !/^(timing|stock|theme|pool_exclude)\.\d{1,3}$/.test(body.omit))fail("请指定要对照的条件");
+  const checked=await inspectLab(ctx,tactic,settings,signal);
+  if(!checked.ready)fail(checked.blockers[0]!);
+  let release:Release|null=null;
+  try {
+    release=await acquireRunSlot(ctx);
+    if(!release)fail(SLOTS_FULL,"tactic_busy");
+    const r=await py(ctx,{action:"ablate",tactic,...settings,omit:body.omit,...await tacticContext(ctx,tactic)},
+      {timeoutMs:2*runTimeoutFor(tactic),signal});
+    if(!r.ok)fail(why(r),"tactics_unavailable");
+    if((await runProvenance(ctx,tactic,settings)).snapshot!==checked.snapshot)fail("两次计算之间行情已更新，需重新对照");
+    return r.result;
+  }finally{await release?.();}
+}
+
 
 // ---------------------------------------------------------------- 动作入口
 
@@ -1320,6 +1607,8 @@ export async function tacticsAction(ctx: ServiceContext, body: Record<string, un
   forgetTacticsMemo();
   const withView = async () => ({ ok: true as const, view: await tacticsView(ctx, {}, signal) });
   switch (body.action) {
+    case "preview": case "preflight": case "freeze": case "frozen": case "replay_until":
+    case "forget_freeze": case "forward": case "compare_runs": case "ablate": return experiment(ctx, body, signal);
     case "save": return save(ctx, body, signal);
     case "clone_preset": return clonePreset(ctx, body, signal);
     case "delete": await remove(ctx, body); return withView();
@@ -1344,3 +1633,4 @@ export async function tacticsAction(ctx: ServiceContext, body: Record<string, un
 }
 
 registerView({ id: "tactics", label: "战法", run: tacticsView, act: tacticsAction });
+

@@ -87,7 +87,7 @@ export interface TacticForm {
   timing: GroupForm;
   theme: GroupForm;
   stock: GroupForm;
-  rank: { by: string; param: string; dir: "desc" | "asc"; top: string; skip_prev_selected: boolean };
+  rank: { by: string; param: string; dir: "desc" | "asc"; top: string; dedupe?: "passed" | "ranked" | "none"; skip_prev_selected: boolean };
   buy_groups: BuyGroupForm[];
   fill: { at: "open" | "close" | "intraday"; skip_limit_open: boolean; defer_days: string };
   exits: ExitForm[];
@@ -265,7 +265,7 @@ export function astToForm(t: TacticAst): TacticForm {
     name: t.name ?? "", scope: t.scope === "theme" ? "theme" : "stock",
     pool_exclude: (t.pool_exclude ?? []).map(conditionToForm),
     timing: groupToForm(t.timing), theme: groupToForm(t.theme), stock: groupToForm(t.stock),
-    rank: { by: t.rank?.by ?? "amount", param: t.rank?.param === undefined ? "" : String(t.rank.param), dir: t.rank?.dir === "asc" ? "asc" : "desc", top: String(t.rank?.top ?? 5), skip_prev_selected: t.rank?.skip_prev_selected !== false },
+    rank: { by: t.rank?.by ?? "amount", param: t.rank?.param === undefined ? "" : String(t.rank.param), dir: t.rank?.dir === "asc" ? "asc" : "desc", top: String(t.rank?.top ?? 5), ...(t.rank?.dedupe ? { dedupe: t.rank.dedupe } : {}), skip_prev_selected: t.rank?.skip_prev_selected !== false },
     buy_groups: groups,
     fill: { at: groups.length || t.fill?.at === "intraday" ? "intraday" : t.fill?.at === "close" ? "close" : "open", skip_limit_open: t.fill?.skip_limit_open !== false, defer_days: String(t.fill?.defer_days ?? 0) },
     exits: (t.exits ?? []).map(exitToForm),
@@ -285,7 +285,7 @@ export function formToAst(f: TacticForm, catalog: Catalog): TacticAst {
     name: f.name.trim(), scope: f.scope,
     pool_exclude: f.pool_exclude.map((c) => formToCondition(c, catalog)),
     timing: group(f.timing), theme: group(f.theme), stock: group(f.stock),
-    rank: { by: f.rank.by, ...(rankInd?.param ? { param: numOr(f.rank.param) as number } : {}), dir: f.rank.dir, top: numOr(f.rank.top) as number, skip_prev_selected: f.rank.skip_prev_selected },
+    rank: { by: f.rank.by, ...(rankInd?.param ? { param: numOr(f.rank.param) as number } : {}), dir: f.rank.dir, top: numOr(f.rank.top) as number, ...(f.rank.dedupe ? { dedupe: f.rank.dedupe } : {}), skip_prev_selected: f.rank.skip_prev_selected },
     buy_groups: buyGroups,
     // 有买点组就是盘中成交（Python 的 normalize 也这么归）；选了盘中而一组都没填，照样交上去让校验写明
     fill: { at: buyGroups.length ? "intraday" : f.fill.at, skip_limit_open: f.fill.skip_limit_open, defer_days: numOr(f.fill.defer_days) as number },

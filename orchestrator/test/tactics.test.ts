@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import "../src/finance/register.ts";
 import { spawn, spawnSync } from "node:child_process";
 import {
-  tacticsAction, tacticsView, tacticsDeps, tacticsIdle, tacticsPanelIdle, tacticsPanelJob, tacticsSideIdle, tacticsSideJob, checkSettings, sweepTacticTrash, tacticsLimits,
+  py, tacticsAction, tacticsView, tacticsDeps, tacticsIdle, tacticsPanelIdle, tacticsPanelJob, tacticsSideIdle, tacticsSideJob, checkSettings, sweepTacticTrash, tacticsLimits,
   runTimeoutFor, summarizeSide, usesMinute, panelRederives,
   MAX_RUNS_PER_TACTIC, MINUTE_RUN_TIMEOUT_MS, RUN_TIMEOUT_MS, TRASH_DAYS, type PyReply, type RunRecord, type RunSummary, type TacticsView,
 } from "../src/finance/tactics.ts";
@@ -15,7 +15,7 @@ import { csvField, digestOf, modeSampleSpec, pageSamples, parseQuery, samplesCsv
 import { ServiceError, ledgerKinds, listTools, runTool, type ServiceContext } from "../src/service.ts";
 import { currentPlugin } from "../src/plugin.ts";
 import { FINANCE_SCHEDULE } from "../src/finance/schedule.ts";
-import { coordination } from "../src/coordination.ts";
+import { coordination, setCoordinationBackend } from "../src/coordination.ts";
 import { coordFiles, useMemoryCoordination } from "./helpers/memory_coordination.ts";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
@@ -270,13 +270,42 @@ test("占位换成别的实现：回测占位、全局名额、取消标记、�
 }));
 
 const PYTHON = [path.join(REPO, ".venv", "bin", "python"), "python3"].find((p) => spawnSync(p, ["-c", "pass"]).status === 0);
-/** 一个真的、会一直睡下去的 Python 进程当回测：校验和读状态照常回话，`run` / `mode_run` 记下自己的 pid 然后睡 */
-function sleepyRepo(root: string): string {
+function pythonRepo(root: string, script: string[]): string {
   const repo = path.join(root, "fake-repo");
   fs.mkdirSync(path.join(repo, "backtest", "tactics"), { recursive: true });
   fs.writeFileSync(path.join(repo, "backtest", "__init__.py"), "");
   fs.writeFileSync(path.join(repo, "backtest", "tactics", "__init__.py"), "");
-  fs.writeFileSync(path.join(repo, "backtest", "tactics", "cli.py"), [
+  fs.writeFileSync(path.join(repo, "backtest", "tactics", "cli.py"), script.join("\n"));
+  return repo;
+}
+
+test("单战法回测允许较大报告，超出上限整份拒绝，其他命令不扩容", { skip: !PYTHON }, async () => withRoot(async (base, root) => {
+  const repoRoot = pythonRepo(root, [
+    "import json, sys",
+    "req = json.load(sys.stdin)",
+    "print(json.dumps({'ok': True, 'result': {'text': 'x' * req['size']}}))",
+  ]);
+  const invoke = (action: string, size: number) =>
+    py({ ...base, repoRoot, python: PYTHON! }, { action, size }, { timeoutMs: 60_000 });
+  const old = { ...tacticsLimits };
+  assert.deepEqual([old.pythonOutputMiB, old.singleTacticOutputMiB], [64, 96]);
+  try {
+    tacticsLimits.pythonOutputMiB = 1;
+    tacticsLimits.singleTacticOutputMiB = 2;
+    const bytes = 1_200_000;
+    const ok = await invoke("run", bytes);
+    assert.ok(ok.ok);
+    assert.equal(String(ok.result.text).length, bytes);
+    assert.deepEqual(await invoke("mode_run", bytes), { ok: false, error: "输出太大，已停止" });
+    const over = await invoke("run", bytes * 2);
+    assert.ok(!over.ok && "error" in over);
+    assert.match(over.error, /超过 2 MiB.*缩短区间/);
+  } finally { Object.assign(tacticsLimits, old); }
+}));
+
+/** 一个真的、会一直睡下去的 Python 进程当回测：校验和读状态照常回话，`run` / `mode_run` 记下自己的 pid 然后睡 */
+function sleepyRepo(root: string): string {
+  return pythonRepo(root, [
     "import json, os, sys, time",
     "req = json.load(sys.stdin)",
     "a = req.get('action')",
@@ -288,8 +317,7 @@ function sleepyRepo(root: string): string {
     "    print(json.dumps({'ok': True, 'result': {'valid': True, 'errors': [], 'rules': [], 'rules_text': [], 'tactic': req['tactic']}}))",
     "else:",
     "    print(json.dumps({'ok': True, 'result': {'empty': False, 'first': '2026-08-20', 'last': '2026-12-02', 'days': 68, 'indicators': [], 'presets': [], 'note': ''}}))",
-  ].join("\n"));
-  return repo;
+  ]);
 }
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 async function waitFor<T>(read: () => T | null | undefined | false, ms = 10_000): Promise<T> {
@@ -599,9 +627,9 @@ test("记录写着在跑、跑它的进程已经没了：读出来是没跑完�
   const file = path.join(root, "tactics", "runs", t.id, `${done.run_id}.json`);
   fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), status: "running", report: null, stats: null }));
   const view = await tacticsView(ctx);
-  assert.deepEqual([view.tactics[0]!.last_run!.status, view.tactics[0]!.last_run!.error, view.running.length], ["failed", "服务中途重启，这次回测没跑完", 0]);
+  assert.deepEqual([view.tactics[0]!.last_run!.status, view.tactics[0]!.last_run!.error, view.running.length], ["failed", "回测进程已中断，可能是服务重启或资源不足。未生成完整报告，请重新运行。", 0]);
   const record = (await act(ctx, { action: "run_get", run_id: done.run_id })) as RunRecord;
-  assert.deepEqual([record.status, record.error], ["failed", "服务中途重启，这次回测没跑完"]);
+  assert.deepEqual([record.status, record.error], ["failed", "回测进程已中断，可能是服务重启或资源不足。未生成完整报告，请重新运行。"]);
   // 不挡后面再跑
   assert.equal((await runOnce(ctx, { tactic_id: t.id })).status, "done");
 }));
@@ -796,6 +824,13 @@ test("读分钟线的回测时限放宽；纯日线的不变", () => {
   assert.equal(usesMinute({ ...AST, buy_groups: [], exits: [{ type: "stop_loss", pct: 7 }] }), false);
   assert.equal(usesMinute({ ...AST, exits: [{ type: "below_vwap", pct: 0, after: 935 }] }), true);
   assert.equal(usesMinute({ ...AST, fill: { at: "intraday" } }), true);
+  for (const types of [["stop_loss", "take_profit"], ["stop_loss", "trailing"], ["trailing", "take_profit"], ["stop_loss", "trailing", "take_profit"]]) {
+    const exits = types.map(type => ({ type, pct: 7 }));
+    assert.equal(runTimeoutFor({ ...AST, fill: { at: "open" }, exits }), MINUTE_RUN_TIMEOUT_MS);
+  }
+  for (const types of [["stop_loss", "stop_loss"], ["take_profit", "board_break"], ["trailing", "theme_fade"]]) {
+    assert.equal(runTimeoutFor({ ...AST, exits: types.map(type => ({ type })) }), RUN_TIMEOUT_MS);
+  }
   assert.deepEqual([runTimeoutFor(AST), runTimeoutFor({ ...AST, exits: [{ type: "below_vwap" }] })], [RUN_TIMEOUT_MS, MINUTE_RUN_TIMEOUT_MS]);
   assert.ok(MINUTE_RUN_TIMEOUT_MS >= 4 * RUN_TIMEOUT_MS);
 });
@@ -990,4 +1025,95 @@ test("战法视图连开两次只起一次 Python 读预设和目录；面板在
   const busy = fakePython({ panel_status: () => ({ ok: true, result: { empty: false, first: "2026-08-20", last: "2026-12-02", days: 68, updating: { action: "update", pid: 1 } } }) });
   await tacticsView(ctx); await tacticsView(ctx);
   assert.equal(busy.filter((c) => c.action === "panel_status").length, 2, "面板在更新：每次都问，页面看得到进度");
+}));
+
+test("冻结实验保留原报告，禁止跨账号读取、重复冻结和倒填历史验证", async () => withRoot(async (ctx,root) => {
+  const sessions = ["2026-11-30","2026-12-01","2026-12-02"];
+  fakePython({ panel_status: () => ({ok:true,result:{sessions,last:sessions.at(-1)}}) });
+  const panel = path.join(root,"tactics","panel");
+  fs.mkdirSync(panel,{recursive:true});
+  fs.writeFileSync(path.join(panel,"meta.json"),JSON.stringify({snapshot:"a".repeat(64)}));
+  const target={preset:"first_board"};
+  const first=await runOnce(ctx,target);
+  const request={action:"freeze",run_id:first.run_id,question:"后续名单重叠多少？"};
+  const a=await act(ctx,request) as {frozen:{id:string;forward_days:number}};
+  assert.equal(a.frozen.forward_days,0);
+  assert.deepEqual(await act(ctx,request),a);
+  await assert.rejects(act(ctx,{action:"forward",id:a.frozen.id}),/没有发布/);
+  const other = {...ctx,dataRoot:path.join(root,"another")};
+  await assert.rejects(act(other,request));
+  await assert.rejects(act(other,{action:"forward",id:a.frozen.id}));
+  for (let i=0; i<20; i++) await runOnce(ctx,target);
+  assert.equal((await act(ctx,{action:"run_get",run_id:first.run_id}) as RunRecord).status,"done");
+  fs.writeFileSync(path.join(panel,"meta.json"),JSON.stringify({snapshot:"b".repeat(64)}));
+  const last=await runOnce(ctx,target);
+  const result=await act(ctx,{action:"compare_runs",run_id:last.run_id,previous_id:first.run_id}) as {comparable:boolean;reasons:string[]};
+  assert.equal(result.comparable,false);
+  assert.ok(result.reasons.includes("数据快照变化"));
+  await assert.rejects(act(other,{action:"forget_freeze",id:a.frozen.id}));
+  await act(ctx,{action:"forget_freeze",id:a.frozen.id});
+  assert.deepEqual(await act(ctx,{action:"frozen",...target}),{items:[]});
+  await assert.rejects(act(other,{action:"compare_runs",run_id:last.run_id,previous_id:first.run_id}));
+}));
+
+test("预检按开市日缺口、指标依赖及实际覆盖阻断，不能把缺失项当成零",async()=>withRoot(async ctx=>{
+  fakePython({panel_status:()=>({ok:true,result:{sessions:["2026-12-01","2026-12-03"],last:"2026-12-03",
+    missing_sessions:["2026-12-02"],coverage:{minute:[]}}}),
+    indicators:()=>({ok:true,result:{indicators:[{id:"zt",group:"minute"}]}})});
+  const result = await act(ctx,{action:"preflight",preset:"first_board",settings:SETTINGS}) as {ready:boolean;blockers:string[]};
+  assert.equal(result.ready,false);
+  assert.match(result.blockers.join("|"),/日历.*分钟/);
+  await assert.rejects(act(ctx,{action:"preview",preset:"first_board",omit:"stock.-1"}),/有效条件/);
+  await assert.rejects(act(ctx,{action:"replay_until",preset:"first_board",code:"01"}),/6 位/);
+}));
+
+test("轮询新任务不展开上一次报告；上一条中断不会被同一战法的新占位唤醒", async () => withRoot(async (ctx, root) => {
+  fakePython();
+  const { id } = await create(ctx);
+  const first = await runOnce(ctx, { tactic_id:id });
+  const previous = await runOnce(ctx, { tactic_id:id });
+  const file = path.join(root, "tactics", "runs", id, first.run_id + ".json");
+  fs.writeFileSync(file, JSON.stringify({ ...first, status:"running", report:null, stats:null }));
+  let finish!: (reply:PyReply) => void;
+  const gate = new Promise<PyReply>(resolve => { finish = resolve; });
+  fakePython({ run: () => gate });
+  const started = await act(ctx, { action:"run", tactic_id:id, settings:SETTINGS }) as RunSummary;
+  try {
+    const old = await act(ctx, { action:"run_get", run_id:first.run_id }) as RunRecord;
+    assert.equal(old.status,"failed");
+    const now = await act(ctx, { action:"run_get", run_id:started.run_id, samples:false }) as RunRecord;
+    assert.equal(now.status,"running");
+    assert.equal(now.previous?.run_id,previous.run_id);
+    assert.equal(now.previous_report,null);
+  } finally { finish({ok:true,result:report()}); }
+  await tacticsIdle();
+  const done = await act(ctx, { action:"run_get", run_id:started.run_id, samples:false }) as RunRecord;
+  assert.equal(done.status,"done");
+  assert.ok(done.previous_report);
+}));
+
+test("轮询恰逢另一份服务落盘并归还名额时，以真实完成报告为准", async () => withRoot(async (ctx, root) => {
+  fakePython();
+  const {id} = await create(ctx);
+  const prior = await runOnce(ctx, {tactic_id:id});
+  const file = path.join(root,"tactics","runs",id,prior.run_id + ".json");
+  const final = fs.readFileSync(file);
+  fs.writeFileSync(file,JSON.stringify({ ...prior, status:"running", stats:null, report:null }));
+  const fallback = coordination(root);
+  let returned = false;
+  setCoordinationBackend(() => ({
+    ...fallback, async held(name) {
+      if (name === `tactics/run/${id}`) {
+        returned = true;
+        fs.writeFileSync(file,final);
+      }
+      return false;
+    },
+  }));
+  try {
+    const record = await act(ctx, {action:"run_get", run_id:prior.run_id}) as RunRecord;
+    assert.ok(returned);
+    assert.equal(record.status,"done");
+    assert.equal(record.stats?.n, prior.stats?.n);
+  } finally { setCoordinationBackend(null); }
 }));

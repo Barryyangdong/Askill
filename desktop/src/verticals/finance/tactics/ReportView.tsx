@@ -1,6 +1,6 @@
 /**
  * 回测报告的展示：给一份回测记录，画出头部、规则、统计、档位、分布、按月、样本内外、样本去向、缺数据的条件和样本明细。
- * 纯展示，不取数；数字全部来自程序按规则算出的报告，这里不改写、不补充。
+ * 对照采用服务端样本匹配，数字全部来自程序按规则算出的报告，这里不改写、不补充。
  * 回测样本不登记给 AI（这个目录不引用页面上下文登记）。
  */
 import { Fragment, useMemo, useState, type ReactNode } from "react";
@@ -12,8 +12,11 @@ import { Notice } from "@/components/ui/Notice";
 import { Panel } from "@/components/ui/Panel";
 import { Switch } from "@/components/ui/Switch";
 import { usePalette } from "@/components/ui/chartPalette";
+import { StudyReport, SampleCompare, useSampleCompare } from "./StudyReport";
+import { ReturnOverview } from "./ReturnOverview";
+import { ReportFreeze } from "./Validation";
 import { DeltaTd, DeltaText, DeltaTh } from "./Delta";
-import { TacticSamples } from "./Samples";
+import { TacticSamples, useSampleDrill, type SampleDrill } from "./Samples";
 import { TimeNote, When } from "./When";
 import { deltaOf, prevFunnelCount, prevRow, statDelta, statDeltas, type Delta, type StatDelta } from "./compare";
 import { compareNote, funnelRows, ownerLabel, rangeClamped, statCells, statText, type StatKey } from "./reportModel";
@@ -36,30 +39,42 @@ export { Fact, TH as REPORT_TH, TD as REPORT_TD };
 
 export function ReportView({ record, defaultCompare = false, samplesFirst }: ReportViewProps) {
   const report = record.report;
+  const drill = useSampleDrill(record.run_id, samplesFirst);
   const cmp = compareNote(record);
   const [compare, setCompare] = useState(defaultCompare);
+  const comparing = compare && cmp.available;
+  const check = useSampleCompare(record, comparing && !!report?.audit);
   if (!report) {
     return <Panel title="回测报告"><p className="text-body text-2">这次回测没有生成报告。</p></Panel>;
   }
-  const on = compare && cmp.available;
+  const on = comparing && (!report.audit || !!check.data?.comparable);
   const deltas = on && record.previous?.stats ? statDeltas(report.stats, record.previous.stats) : null;
   // 各表的差值要上一次那份报告里的对应块；读不到时各表不加差值列（头部写明），统计格照常比
   const pr = on ? record.previous_report ?? null : null;
   return (
-    <div className="mx-auto flex max-w-screen-xl flex-col gap-2">
-      <Head record={record} report={report} compare={on} onCompare={setCompare} cmp={cmp} tablesMissing={on && !pr} />
+    <div className="tro-report mx-auto flex min-w-0 flex-col gap-2">
+      <Head record={record} report={report} compare={comparing} onCompare={setCompare} cmp={cmp} tablesMissing={on && !pr} />
+      <ReturnOverview key={record.run_id} record={record} />
+      <div className="tro-study" id="return-study">
+        <h3>样本研究</h3>
+        <span>每笔样本等权统计，不受每日仓位限制，可跟踪至区间结束后。</span>
+        {report.nav?.available && <button type="button" onClick={() => document.getElementById("return-top")?.scrollIntoView()}>返回收益曲线 ↑</button>}
+      </div>
+      {comparing && report.audit && <SampleCompare state={check}/>}
+      <StudyReport key={record.run_id} report={report} record={record}/>
+      {report.audit && <ReportFreeze record={record}/>}
       <Rules report={report} record={record} />
-      <StatsGrid stats={report.stats} deltas={deltas} meta={<>默认档：最长持有 <span className="num">{report.default_hold}</span> 日；收益已扣费用和滑点</>} />
+      <StatsGrid stats={report.stats} clustered={!!report.audit} deltas={deltas} meta={<>默认档：最长持有 <span className="num">{report.default_hold}</span> 日；收益已扣费用和滑点</>} />
       <Tiers report={report} prev={pr ? pr.tiers : undefined} />
       <div className="grid gap-2 lg:grid-cols-2">
         <Distribution buckets={report.distribution} meta="默认档" />
         <Monthly rows={report.monthly} prev={pr ? pr.monthly : undefined} />
       </div>
       <Split split={report.split} prev={pr ? pr.split : undefined} />
-      <Funnel funnel={report.funnel} meta={`默认档（最长持有 ${report.default_hold} 日）`} prev={pr ? pr.funnel : undefined} />
+      <Funnel drill={drill} funnel={report.funnel} meta={`默认档（最长持有 ${report.default_hold} 日）`} prev={pr ? pr.funnel : undefined} />
       <MinuteNote funnel={report.funnel} minute={report.minute} intraday={report.tactic?.fill?.at === "intraday"} />
       <Rejected report={report} />
-      <TacticSamples record={record} first={samplesFirst} />
+      <TacticSamples record={record} drill={drill} first={samplesFirst} />
       <Foot record={record} report={report} />
     </div>
   );
@@ -78,27 +93,49 @@ function Head({ record, report, compare, onCompare, cmp, tablesMissing }: { reco
   const h = report.header;
   const prev = record.previous;
   return (
-    <section className="panel min-w-0 p-3" aria-label="回测概况">
-      <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
-        <div className="min-w-0">
-          <h2 className="text-title font-semibold text-1">{record.name} <span className="num text-body font-normal text-3">{ownerLabel(record)}</span></h2>
-          <p className="mt-0.5 text-caption text-3">出自战法「{record.name}」{record.owner.kind === "tactic" ? `第 ${record.owner.version} 版` : "（预设，示例参数）"}，程序按规则回测，没有经过模型。</p>
-        </div>
+    <section className="panel min-w-0 p-3" aria-label="回测概况" id="return-top">
+      <div className="tro-heading">
+        <h2 className="text-title font-semibold text-1">{record.name} <span className="num text-body font-normal text-3">{ownerLabel(record)}</span></h2>
+        <span className="num">{h.range.start} 至 {h.range.end} · {h.trading_days} 个交易日</span>
+        {record.forward && <span>前向验证</span>}
+        {record.settings.execution === "explore" ? <span className="text-warn">历史探索 · 含理想化假设</span> :
+          record.settings.execution === "strict" || report.nav ? <span>严格执行</span> : null}
         <div className="ml-auto flex flex-wrap items-center gap-2 text-caption text-2">
           <Switch on={compare} onChange={onCompare} disabled={!cmp.available} title={cmp.available ? "统计格下面写上一次的值和差值；档位、按月、样本内外、样本去向各表多出「较上次」一列" : cmp.reason}>对比上一次</Switch>
           {!cmp.available && <span className="text-3">{cmp.reason}</span>}
         </div>
       </div>
-      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
-        <Fact k="回测时间"><When iso={h.ran_at} zone /></Fact>
-        <Fact k="数据截止">{h.data_as_of}</Fact>
-        <Fact k="区间">{h.range.start} 至 {h.range.end}</Fact>
-        <Fact k="交易日">{h.trading_days} 天</Fact>
-      </dl>
-      <TimeNote />
-      {rangeClamped(h.range) && <p className="mt-2 text-caption text-2">要的是 <span className="num">{h.range.requested_start} 至 {h.range.requested_end}</span>，本机面板只有 <span className="num">{h.panel.first} 至 {h.panel.last}</span>，按能算的这一段算。</p>}
-      {h.notes.map((n) => <Notice key={n} className="mt-2 text-caption text-2">{n}</Notice>)}
-      <PanelBusyNote panel={h.panel} />
+      {rangeClamped(h.range) && <p className="mt-2 text-caption text-warn">已按可用数据缩短回测区间。</p>}
+      {h.missing_dates.length > 0 && <p className="mt-2 text-caption text-warn">数据缺口 {h.missing_dates.length} 日，详见数据与口径。</p>}
+      <details className="mt-1 text-caption text-2">
+        <summary className="cursor-pointer hover:text-1">数据与口径 · 截至 {h.data_as_of} · 默认持有上限 {report.default_hold} 日</summary>
+        <p className="mt-1 text-3">出自战法「{record.name}」{record.owner.kind === "tactic" ? `第 ${record.owner.version} 版` : "（预设，示例参数）"}，程序按规则回测，没有经过模型。</p>
+        <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
+          <Fact k="回测时间"><When iso={h.ran_at} zone /></Fact>
+          <Fact k="数据截止">{h.data_as_of}</Fact>
+          <Fact k="区间">{h.range.start} 至 {h.range.end}</Fact>
+          <Fact k="交易日">{h.trading_days} 天</Fact>
+        </dl>
+        <TimeNote />
+        {rangeClamped(h.range) && <p className="mt-2 text-caption text-2">要的是 <span className="num">{h.range.requested_start} 至 {h.range.requested_end}</span>，本机面板只有 <span className="num">{h.panel.first} 至 {h.panel.last}</span>，按能算的这一段算。</p>}
+        {h.notes.map((n) => <Notice key={n} className="mt-2 text-caption text-2">{n}</Notice>)}
+        <PanelBusyNote panel={h.panel} />
+        <div className="mt-2 border-t border-line pt-2 text-caption text-2">
+          <p className="text-micro text-3">面板缺的日子</p>
+          {h.missing_dates.length
+            ? <ul className="mt-1 space-y-0.5">{h.missing_dates.map((m) => <li key={m.date}><span className="num text-1">{m.date}</span> {m.reason}</li>)}</ul>
+            : <p className="mt-1">区间里没有缺口日。</p>}
+          {h.no_package_weekdays && h.no_package_weekdays.count > 0 && (
+            <details className="mt-1"><summary className="cursor-pointer text-2 hover:text-1">有 <span className="num">{h.no_package_weekdays.count}</span> 个工作日源站没有盘后包</summary>
+              <p className="mt-1 text-3">{h.no_package_weekdays.note}</p>
+              <p className="num mt-1 text-3">{h.no_package_weekdays.dates.join("、")}</p>
+            </details>
+          )}
+          {h.pool_snapshot_days && (
+            <p className="mt-1 text-3">涨停池快照：本机有 <span className="num">{h.pool_snapshot_days.count}</span> 天{h.pool_snapshot_days.first ? <>，从 <span className="num">{h.pool_snapshot_days.first}</span> 起</> : null}。{h.pool_snapshot_days.note}</p>
+          )}
+        </div>
+      </details>
       {compare && prev && (
         <div className="mt-2 border-t border-line pt-2 text-caption text-2">
           <p>上一次：<When iso={prev.started_at} zone className="num" /> · {cmp.version} · <span className="num">{cmp.range}</span><span className="ml-2 text-3">差值 = 这次减上一次，<span className="text-up">↑</span> 变大、<span className="text-down">↓</span> 变小，只说数字的方向。</span></p>
@@ -106,21 +143,6 @@ function Head({ record, report, compare, onCompare, cmp, tablesMissing }: { reco
           {tablesMissing && <Notice className="mt-1">{TABLES_MISSING}</Notice>}
         </div>
       )}
-      <div className="mt-2 border-t border-line pt-2 text-caption text-2">
-        <p className="text-micro text-3">面板缺的日子</p>
-        {h.missing_dates.length
-          ? <ul className="mt-1 space-y-0.5">{h.missing_dates.map((m) => <li key={m.date}><span className="num text-1">{m.date}</span> {m.reason}</li>)}</ul>
-          : <p className="mt-1">区间里没有缺口日。</p>}
-        {h.no_package_weekdays && h.no_package_weekdays.count > 0 && (
-          <details className="mt-1"><summary className="cursor-pointer text-2 hover:text-1">有 <span className="num">{h.no_package_weekdays.count}</span> 个工作日源站没有盘后包</summary>
-            <p className="mt-1 text-3">{h.no_package_weekdays.note}</p>
-            <p className="num mt-1 text-3">{h.no_package_weekdays.dates.join("、")}</p>
-          </details>
-        )}
-        {h.pool_snapshot_days && (
-          <p className="mt-1 text-3">涨停池快照：本机有 <span className="num">{h.pool_snapshot_days.count}</span> 天{h.pool_snapshot_days.first ? <>，从 <span className="num">{h.pool_snapshot_days.first}</span> 起</> : null}。{h.pool_snapshot_days.note}</p>
-        )}
-      </div>
     </section>
   );
 }
@@ -153,8 +175,8 @@ function Rules({ report, record }: { report: TacticReport; record: RunRecord }) 
 
 // ------------------------------------------------------------------ 统计格
 
-export function StatsGrid({ stats, deltas, meta, title = "统计" }: { stats: TacticStats; deltas: StatDelta[] | null; meta?: ReactNode; title?: string }) {
-  const cells = statCells(stats);
+export function StatsGrid({ stats, deltas, meta, title = "统计", clustered = false }: { clustered?: boolean; stats: TacticStats; deltas: StatDelta[] | null; meta?: ReactNode; title?: string }) {
+  const cells = statCells(stats, clustered);
   return (
     <section className="panel min-w-0" aria-label="统计">
       <header className="flex h-8 items-center gap-2 border-b border-line px-3"><h3 className="text-body font-semibold text-1">{title}</h3>{meta && <span className="min-w-0 truncate text-caption text-3">{meta}</span>}</header>
@@ -357,12 +379,16 @@ const SEG_TONES = ["hsl(var(--line-strong))", "hsl(var(--text-3) / .6)", "hsl(va
 
 type FunnelOf = Pick<TacticFunnel, "selected" | "items" | "sum" | "sum_matches" | "passed_before_rank" | "note"> & Partial<TacticFunnel>;
 /** 样本去向。单条战法的报告带择时和缺数据的条件；模式报告的去向项更多（名额、额度、同题材……），这几项没有 */
-export function Funnel({ funnel: f, meta, id = "tactic-funnel", prev }: { funnel: FunnelOf; meta?: string; id?: string; /** 上一次的样本去向（对比打开时给）；按去向对上 */ prev?: { selected: number; items: FunnelItem[] } | null }) {
+export function Funnel({ funnel: f, meta, id = "tactic-funnel", prev, drill }: { drill?: SampleDrill; funnel: FunnelOf; meta?: string; id?: string; /** 上一次的样本去向（对比打开时给）；按去向对上 */ prev?: { selected: number; items: FunnelItem[] } | null }) {
   const m = funnelRows(f);
   const cmp = prev !== undefined;
   const was = (id: string) => deltaOf(f.items.find((i) => i.id === id)?.count, prevFunnelCount(prev, id), "int");
   const missingBy = f.missing_by_condition ?? [];
   const missingEx = f.missing_examples ?? [];
+  const linked = (row: { id: string; count: number }) => f.sum_matches && row.count > 0 && drill?.counts?.some(c => c.key === row.id && c.count === row.count);
+  const label = (row: { id: string; label: string; count: number }) => linked(row)
+    ? <button type="button" className="tc-sample-link" aria-label={`查看${row.label}的 ${row.count} 条样本`} aria-pressed={drill?.filter === row.id} onClick={() => drill?.jump.current?.(row.id)}>{row.label}</button>
+    : <span title={row.count && drill?.counts ? "仅统计，没有对应的完整明细" : undefined}>{row.label}</span>;
   const segs = [...m.dropped.filter((r) => r.count > 0), ...(m.countedRow && m.countedRow.count > 0 ? [m.countedRow] : [])];
   return (
     <Panel title="样本去向" meta={meta} id={id}>
@@ -373,11 +399,15 @@ export function Funnel({ funnel: f, meta, id = "tactic-funnel", prev }: { funnel
       </p>
       {!f.sum_matches && <Notice tone="error" role="alert" className="mt-2 text-caption text-1">各项相加对不上选中数（相加 {f.sum}，选中 {f.selected}）。这份报告的去向不可信，请重新回测。</Notice>}
       {m.selected > 0 && (
-        <div className="mt-3 flex h-3 w-full overflow-hidden rounded-sm bg-layer" role="img" aria-label={`选中 ${m.selected}，计入 ${m.counted}`}>
-          {segs.map((r, i) => (
-            <span key={r.id} title={`${r.label} ${r.count}（${r.shareText}）`} style={{ width: `${(r.share ?? 0) * 100}%`, minWidth: 2, ...(r.counted ? {} : { background: SEG_TONES[i % SEG_TONES.length] }) }}
-              className={cn("h-full border-r border-panel last:border-r-0", r.counted && "bg-accent")} />
-          ))}
+        <div className="tc-funnel-strip mt-3 flex w-full overflow-hidden rounded-sm bg-layer" role="group" aria-label={`选中 ${m.selected}，计入 ${m.counted}`}>
+          {segs.map((r, i) => {
+            const Tag = linked(r) ? "button" : "span";
+            const title = `${r.label} ${r.count}（${r.shareText}）`;
+            return <Tag key={r.id} title={title} aria-label={Tag === "button" ? `筛选${title}` : undefined}
+              onClick={Tag === "button" ? () => drill?.jump.current?.(r.id) : undefined}
+              style={{ width: `${(r.share ?? 0) * 100}%`, minWidth: 2, ...(r.counted ? {} : { background: SEG_TONES[i % SEG_TONES.length] }) }}
+              className={cn("h-full border-r border-panel last:border-r-0", r.counted && "bg-accent")} />;
+          })}
         </div>
       )}
       <table className="num mt-3 w-full text-caption">
@@ -386,15 +416,16 @@ export function Funnel({ funnel: f, meta, id = "tactic-funnel", prev }: { funnel
           <tr className="border-b border-line"><td className="py-1.5 text-1">选中</td><td className={cn(TD, "text-1")}>{m.selected}</td>{cmp && <DeltaTd delta={deltaOf(m.selected, prev?.selected, "int")} />}<td className={cn(TD, "pr-0 text-3")}>{m.selected > 0 ? "100.0%" : "—"}</td></tr>
           {m.dropped.map((r) => (
             <tr key={r.id} className={cn("border-b border-line", r.count === 0 && "text-3")}>
-              <td className={cn("py-1.5 pl-4", r.count ? "text-2" : "text-3")}><span className="mr-1.5 text-3">−</span>{r.label}</td>
+              <td className={cn("py-1.5 pl-4", r.count ? "text-2" : "text-3")}><span className="mr-1.5 text-3">−</span>{label(r)}</td>
               <td className={cn(TD, r.count ? "text-1" : "text-3")}>{r.count}</td>
               {cmp && <DeltaTd delta={was(r.id)} />}
               <td className={cn(TD, "pr-0", r.count ? "text-2" : "text-3")}>{r.shareText}</td>
             </tr>
           ))}
-          <tr><td className="py-1.5 font-medium text-1">{m.countedRow?.label ?? "计入统计"}</td><td className={cn(TD, "font-medium text-1")}>{m.counted}</td>{cmp && <DeltaTd delta={m.countedRow ? was(m.countedRow.id) : deltaOf(null, null, "int")} />}<td className={cn(TD, "pr-0 text-1")}>{m.countedRow?.shareText ?? "—"}</td></tr>
+          <tr><td className="py-1.5 font-medium text-1">{m.countedRow ? label(m.countedRow) : "计入统计"}</td><td className={cn(TD, "font-medium text-1")}>{m.counted}</td>{cmp && <DeltaTd delta={m.countedRow ? was(m.countedRow.id) : deltaOf(null, null, "int")} />}<td className={cn(TD, "pr-0 text-1")}>{m.countedRow?.shareText ?? "—"}</td></tr>
         </tbody>
       </table>
+      {segs.some(linked) && <p className="mt-2 text-micro text-3">点带下划线的去向查看样本。其余仅作统计。</p>}
       <dl className="mt-3 grid grid-cols-1 gap-x-4 gap-y-1 border-t border-line pt-2 text-caption text-2 sm:grid-cols-3">
         <div><dt className="inline text-3">排序前条件满足：</dt><dd className="num inline text-1">{f.passed_before_rank} 个股票·日</dd></div>
         {f.timing_blocked_days !== undefined && <div><dt className="inline text-3">择时没过：</dt><dd className="num inline text-1">{f.timing_blocked_days} 天</dd></div>}

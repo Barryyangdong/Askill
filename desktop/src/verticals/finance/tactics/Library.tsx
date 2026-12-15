@@ -1,9 +1,9 @@
-/** 战法库（左栏）：预设和我的两段；每行是名称加最近一次回测的胜率与盈亏比。纯展示。 */
-import { useState } from "react";
+/** 战法库（左栏）：预设和我的两段；每行是名称加最近一次回测的摘要（新版回测是累计收益与平仓胜率）。可按名称、规则搜索和按状态筛选。 */
+import { useEffect, useRef, useState } from "react";
 import { GripVertical, Plus, Trash2 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { fmtNum, fmtPct, runBrief, type MyTactic, type PresetTactic, type RunSummary, type TacticsView } from "@/lib/tactics";
+import { TACTIC_FOOTNOTE, fmtNum, fmtPct, runBrief, toneOf, type TacticAst, type MyTactic, type PresetTactic, type RunSummary, type TacticsView } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
 import { MoveButtons } from "@/components/ui/SortTh";
 import { Switch } from "@/components/ui/Switch";
@@ -18,6 +18,10 @@ export const PRESET_EXPLORE_TAG = "样本极少，仅探索";
 export type Selection = { kind: "preset"; id: string } | { kind: "mine"; id: string } | null;
 
 function Brief({ run }: { run: RunSummary | null }) {
+  const s = run?.stats;
+  if (run?.status === "done" && s?.nav_return_pct != null) return <span className="num text-caption text-2">
+    累计 <b className={toneOf(s.nav_return_pct)}>{fmtPct(s.nav_return_pct, 2, true)}</b> · 平仓胜率 {fmtPct(s.nav_win_rate, 1)}
+  </span>;
   const b = runBrief(run);
   if (b.tone !== "ok") return <span className={cn("text-caption", b.tone === "warn" ? "text-warn" : "text-3")}>{b.text}</span>;
   return (
@@ -32,6 +36,8 @@ export interface TacticLibraryProps {
   view: TacticsView;
   tab: LibraryTab;
   selected: Selection;
+  /** 右侧已展示预设说明和风险提示时不重复。 */
+  withDetail?: boolean;
   busy?: boolean;
   onTab: (t: LibraryTab) => void;
   onSelect: (s: NonNullable<Selection>) => void;
@@ -55,7 +61,7 @@ export function dragOrder(ids: readonly string[], from: string, to: string): str
   return next;
 }
 
-export function TacticLibrary({ view, tab, selected, busy, onTab, onSelect, onNew, onMove, onReorder, onToggle, onDelete, onRestore, onPurge }: TacticLibraryProps) {
+export function TacticLibrary({ view, tab, selected, withDetail, busy, onTab, onSelect, onNew, onMove, onReorder, onToggle, onDelete, onRestore, onPurge }: TacticLibraryProps) {
   const [asking, setAsking] = useState("");
   const [drag, setDrag] = useState<{ id: string; over: string | null } | null>(null);
   const drop = (to: string) => {
@@ -63,28 +69,67 @@ export function TacticLibrary({ view, tab, selected, busy, onTab, onSelect, onNe
     setDrag(null);
     if (next) onReorder!(next);
   };
-  const mine = view.tactics, presets = view.presets;
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("全部");
+  const word = query.trim().toLowerCase();
+  const filtered = !!word || filter !== "全部";
+  const match = (a: TacticAst | undefined, rules: string[], run: RunSummary | null) =>
+    !!a && (!word || [a.name, ...rules].join(" ").toLowerCase().includes(word)) &&
+    (filter === "全部" || (filter === "未回测" ? run == null
+      : filter === "已完成" ? run?.status === "done"
+      : filter === "盘中买点" ? a.fill?.at === "intraday"
+      : filter === "题材筛选" ? a.scope === "theme"
+      : !!run && run.status !== "done" && run.status !== "running"));
+  const mine = filtered ? view.tactics.filter(t=>{
+    const current = t.versions.find(v=>v.version===t.version);
+    return match(current?.tactic,current?.rules_text ?? [],t.last_run?.owner.version===t.version ? t.last_run : null);
+  }) : view.tactics;
+  const live = (id:string,kind:"tactic"|"preset") => view.running.find(j=>j.owner.kind===kind && j.owner.id===id);
+  const presets = filtered ? view.presets.filter(p=>match(p.tactic,p.rules_text,p.last_run)) : view.presets;
+  const count = tab==="mine"?view.tactics.length:view.presets.length;
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const box = list.current;
+    const item = box?.querySelector<HTMLElement>('[data-active="true"]');
+    if (!box || !item) return;
+    if (item.offsetLeft < box.scrollLeft || item.offsetLeft + item.offsetWidth > box.scrollLeft + box.clientWidth) {
+      box.scrollLeft = item.offsetLeft - (box.clientWidth - item.offsetWidth) / 2;
+    }
+    if (item.offsetTop < box.scrollTop || item.offsetTop + item.offsetHeight > box.scrollTop + box.clientHeight) {
+      box.scrollTop = item.offsetTop - (box.clientHeight - item.offsetHeight) / 2;
+    }
+  }, [tab, selected?.id]);
   const row = (active: boolean) => ({ className: "tc-row", "data-active": active ? "true" : undefined });
   const pick = "min-w-0 flex-1 text-left";
   return (
     <section className="panel min-w-0" aria-label="战法库">
       <header className="flex items-center gap-2 border-b border-line px-3 py-2">
-        <Tabs variant="segment" size="sm" label="战法库" value={tab} onChange={onTab}
-          options={[{ key: "mine", label: "我的", badge: mine.length }, { key: "preset", label: "预设", badge: presets.length }]} />
+        <Tabs variant="segment" size="sm" label="战法库" value={tab} onChange={v=>{setQuery(""); setFilter("全部"); onTab(v);}}
+          options={[{ key: "mine", label: "我的", badge: view.tactics.length }, { key: "preset", label: "预设", badge: view.presets.length }]} />
         <Button size="sm" variant="secondary" icon={<Plus />} className="ml-auto" onClick={onNew}>新增战法</Button>
       </header>
-      {tab === "preset" ? (
+      {(count >= 3 || filtered) && <div className="ts-search px-3 pt-2">
+        <input type="search" className="ts-control" aria-label="搜索战法名称和规则" placeholder="搜索名称、规则" value={query} onChange={e=>setQuery(e.target.value)}/>
+        <select className="ts-control" aria-label="筛选战法" value={filter} onChange={e=>setFilter(e.target.value)}>
+          {["全部","未回测","已完成","未完成","盘中买点","题材筛选"].map(label=><option key={label}>{label}</option>)}
+        </select>
+      </div>}
+      {filtered && count>0 && !(tab==="mine" ? mine : presets).length ?
+        <p className="ts-tip px-3 py-6">没有符合条件的战法。<button className="ts-link" onClick={()=>{setQuery(""); setFilter("全部");}}>清除筛选</button></p>
+      : tab === "preset" ? (
         presets.length ? <>
-          <ul>
-            {presets.map((p: PresetTactic) => (
+          <ul ref={list}>
+            {presets.map((p: PresetTactic, index) => (
               <li key={p.id} {...row(selected?.kind === "preset" && selected.id === p.id)}>
                 <button type="button" className={pick} aria-current={selected?.kind === "preset" && selected.id === p.id ? "true" : undefined} onClick={() => onSelect({ kind: "preset", id: p.id })}>
                   <span className="flex min-w-0 items-baseline gap-1.5">
+                    <span aria-hidden className="num mr-2 text-caption text-3">{String((filtered ? view.presets.indexOf(p) : index) + 1).padStart(2, "0")}</span>
                     <span className="truncate text-body font-medium text-1">{p.tactic.name}</span>
+                    {!p.last_run && !p.explore && p.tactic.rank?.top && <span className="num ml-auto shrink-0 text-caption text-3">前 {p.tactic.rank.top} 只</span>}
                     {p.explore && <span className="shrink-0 rounded-sm border border-warn/50 px-1 text-micro text-warn" title="这类形态在历史上出现得很少，回测样本极少，统计只能当探索看">{PRESET_EXPLORE_TAG}</span>}
                   </span>
                   <span className="block text-micro text-3">{PRESET_EXAMPLE_TAG}</span>
-                  <Brief run={p.last_run} />
+                  {live(p.id,"preset") ? <span className="text-caption text-accent">回测中</span> : p.last_run && <Brief run={p.last_run} />}
                 </button>
               </li>
             ))}
@@ -92,21 +137,22 @@ export function TacticLibrary({ view, tab, selected, busy, onTab, onSelect, onNe
           {view.presets_note && <p className="border-t border-line px-3 py-2 text-micro leading-5 text-3">{view.presets_note}</p>}
         </> : <p className="px-3 py-6 text-caption text-3">预设没读到。{view.errors[0] ?? ""}</p>
       ) : mine.length ? (
-        <ul>
+        <ul ref={list}>
           {mine.map((t: MyTactic, i) => {
             const active = selected?.kind === "mine" && selected.id === t.id;
             return (
               <li key={t.id} {...row(active)} style={asking === t.id ? { flexWrap: "wrap" } : undefined} data-drag-over={drag && drag.over === t.id && drag.id !== t.id ? "true" : undefined}
                 onDragOver={onReorder && drag ? (e) => { e.preventDefault(); if (drag.over !== t.id) setDrag({ ...drag, over: t.id }); } : undefined}
                 onDrop={onReorder && drag ? (e) => { e.preventDefault(); drop(t.id); } : undefined}>
-                {onReorder && mine.length > 1 && (
+                {!filtered && onReorder && mine.length > 1 && (
                   <span draggable={!busy} aria-hidden="true" title="拖动排序（键盘用右边的上移 / 下移）" className="tc-grip"
                     onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t.id); setDrag({ id: t.id, over: null }); }}
                     onDragEnd={() => setDrag(null)}><GripVertical className="h-3.5 w-3.5" strokeWidth={1.75} /></span>
                 )}
                 <button type="button" className={cn(pick, !t.enabled && "opacity-60")} aria-current={active ? "true" : undefined} onClick={() => onSelect({ kind: "mine", id: t.id })}>
                   <span className="block truncate text-body font-medium text-1">{t.name} <span className="num text-caption font-normal text-3">v{t.version}</span>{!t.enabled && <span className="ml-1.5 text-micro font-normal text-3">已停用</span>}</span>
-                  <Brief run={t.last_run} />
+                  {!live(t.id,"tactic") && t.last_run?.owner.kind === "tactic" && t.last_run.owner.version !== t.version && <span className="num text-caption text-warn">v{t.last_run.owner.version} · </span>}
+                  {live(t.id,"tactic") ? <span className="text-caption text-accent">v{live(t.id,"tactic")!.owner.version} 回测中</span> : <Brief run={t.last_run} />}
                 </button>
                 {asking === t.id ? (
                   <span className="flex w-full basis-full flex-wrap items-center justify-end gap-1" role="alert">
@@ -116,7 +162,7 @@ export function TacticLibrary({ view, tab, selected, busy, onTab, onSelect, onNe
                   </span>
                 ) : (
                   <span className="flex shrink-0 items-center gap-1.5">
-                    <MoveButtons name={t.name} first={i === 0} last={i === mine.length - 1} onMove={(d) => onMove(t.id, d)} />
+                    {!filtered && <MoveButtons name={t.name} first={i === 0} last={i === mine.length - 1} onMove={(d) => onMove(t.id, d)} />}
                     <Switch on={t.enabled} disabled={busy} label={`${t.name}：${t.enabled ? "启用中，点一下停用" : "已停用，点一下启用"}`} title={t.enabled ? "启用中" : "已停用"} onChange={(v) => onToggle(t.id, v)} />
                     <button type="button" aria-label={`删除 ${t.name}`} title="删除（移进回收区，可恢复）" disabled={busy} onClick={() => setAsking(t.id)} className="rounded p-1 text-3 hover:bg-layer hover:text-1 disabled:opacity-40"><Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} /></button>
                   </span>
@@ -132,6 +178,7 @@ export function TacticLibrary({ view, tab, selected, busy, onTab, onSelect, onNe
           <Button size="sm" className="mt-3" onClick={() => onTab("preset")}>看预设</Button>
         </div>
       )}
+      {!withDetail && <p className="border-t border-line px-3 py-2 text-micro leading-5 text-3">{TACTIC_FOOTNOTE}。</p>}
       {tab === "mine" && view.trash && onRestore && onPurge && <TrashList kind="战法" items={view.trash.tactics} days={view.trash.days} busy={busy} onRestore={onRestore} onPurge={onPurge} />}
     </section>
   );

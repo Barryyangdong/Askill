@@ -1,0 +1,47 @@
+.ts-curve {
+  min-width:0;
+  color:hsl(var(--text-2));
+  font-size:var(--fs-caption);
+  font-variant-numeric:tabular-nums;
+  line-height:1.35;
+}
+.ts-curve-empty { padding:2rem 0; text-align:center; color:hsl(var(--text-3)); }
+.ts-curve-tools, .ts-curve-legend, .ts-curve-legend span, .ts-curve-range {
+  display:flex; align-items:center; flex-wrap:wrap;
+}
+.ts-curve-tools { gap:.3rem .8rem; justify-content:space-between; margin-bottom:.25rem; min-height:28px; }
+.ts-curve-legend { gap:.3rem .9rem; }
+.ts-curve-legend span { gap:.35rem; white-space:nowrap; }
+.ts-curve .up { color:hsl(var(--up)); }
+.ts-curve .down { color:hsl(var(--down)); }
+.ts-curve .flat { color:hsl(var(--text-2)); }
+.ts-curve .dd { color:hsl(var(--warn)); }
+.ts-curve .mark { color:hsl(var(--accent)); }
+.ts-curve-legend i { width:4px; height:9px; border-radius:1px; background:currentColor; }
+.ts-curve-legend i.dd { width:11px; height:8px; border-bottom:2px solid; background:hsl(var(--warn)/.17); }
+.ts-curve-legend i.mark { width:8px; height:8px; border:2px solid; border-radius:50%; background:none; }
+.ts-curve-range {
+  margin-left:auto; padding:2px; border-radius:7px;
+  background:hsl(var(--bg-1)); box-shadow:inset 0 0 0 1px hsl(var(--line));
+}
+.ts-curve-range button {
+  padding:0 .6rem; min-height:24px; border:0; border-radius:5px; background:transparent;
+  font:inherit; color:hsl(var(--text-2)); cursor:pointer;
+}
+.ts-curve-range button:hover { color:hsl(var(--text-1)); }
+.ts-curve-range button[aria-pressed="true"] { background:hsl(var(--accent)/.11); color:hsl(var(--accent)); font-weight:600; }
+.ts-curve-plot { touch-action:pan-y pinch-zoom; cursor:crosshair; user-select:none; -webkit-user-select:none; }
+.ts-curve-plot:focus-visible, .ts-curve-range button:focus-visible { outline:2px solid hsl(var(--accent)/.75); outline-offset:2px; }
+.ts-curve-plot svg { display:block; pointer-events:none; }
+.ts-curve-plot text { fill:hsl(var(--text-2)); font-size:11px; }
+.ts-curve-plot stop { stop-color:currentColor; }
+.ts-curve-plot .grid-x { stroke:hsl(var(--line)/.45); stroke-dasharray:2 4; }
+.ts-curve-plot .grid-y { stroke:hsl(var(--line)/.7); }
+.ts-curve-plot .baseline { stroke:hsl(var(--text-3)/.8); stroke-dasharray:4 4; }
+.ts-curve-plot path:is(.up, .down) { stroke:currentColor; opacity:.85; }
+.ts-curve-plot .crosshair { stroke:hsl(var(--text-2)/.7); stroke-dasharray:3 3; }
+.ts-curve-plot .cursor { fill:currentColor; stroke:hsl(var(--bg-2)); stroke-width:1.5px; }
+.ts-curve-plot .mark { fill:hsl(var(--bg-2)); stroke:currentColor; stroke-width:2px; }
+@media (pointer:coarse) {
+  .ts-curve-range button { min-width:46px; min-height:34px; }
+}

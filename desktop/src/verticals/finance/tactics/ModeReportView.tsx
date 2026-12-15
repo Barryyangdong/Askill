@@ -9,13 +9,15 @@ import { Link } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import { fmtMoney, fmtPct, toneOf, type ModePreviousReport, type ModeReport, type ModeRunRecord, type ModeSample, type SamplePage } from "@/lib/tactics";
 import { Notice } from "@/components/ui/Notice";
+import { ModeTrace } from "./ModeTrace";
+import { ModeStressView } from "./ModeStress";
 import { Panel } from "@/components/ui/Panel";
 import { Switch } from "@/components/ui/Switch";
 import { DeltaTd, DeltaText, DeltaTh } from "./Delta";
 import { EquityCurve } from "./ModeCharts";
 import { SimTag } from "./ModeBook";
 import { Distribution, Fact, Funnel, MinuteNote, Monthly, PanelBusyNote, REPORT_TD as TD, REPORT_TH as TH, Split, StatCellTd, StatsGrid, TABLES_MISSING } from "./ReportView";
-import { ModeSamples } from "./Samples";
+import { ModeSamples, useSampleDrill } from "./Samples";
 import { TimeNote, When } from "./When";
 import { deltaOf, prevRow, statDelta, statDeltas } from "./compare";
 import { MODE_FOOTNOTE, SIM_NOTE } from "./modeModel";
@@ -23,11 +25,12 @@ import { hhmmText } from "./editorModel";
 import { capitalCells, dividendText, drawdownText, impactCells, modeCompareNote, strategyHref, trackedText, type ReportCell } from "./modeReportModel";
 import { rangeClamped } from "./reportModel";
 
-const ACTION: Record<string, string> = { no_new: "不开新仓", clear_all: "清仓", reduce_to: "减仓", sell_matched: "卖出满足条件的持仓" };
+const ACTION: Record<string, string> = { unverified: "未验证 · 暂停新仓", no_new: "不开新仓", clear_all: "清仓", reduce_to: "减仓", sell_matched: "卖出满足条件的持仓" };
 
 /** `samplesFirst`：已经拿到的样本明细第一页（测试直接给；页面上不给，明细自己向服务端一页一页要） */
 export function ModeReportView({ record, defaultCompare = false, samplesFirst }: { record: ModeRunRecord; defaultCompare?: boolean; samplesFirst?: SamplePage<ModeSample> | null }) {
   const report = record.report;
+  const drill = useSampleDrill(record.run_id, samplesFirst);
   const cmp = modeCompareNote(record);
   const [compare, setCompare] = useState(defaultCompare);
   if (!report) return <Panel title="模式报告"><p className="text-body text-2">这次回测没有生成报告。</p></Panel>;
@@ -43,7 +46,9 @@ export function ModeReportView({ record, defaultCompare = false, samplesFirst }:
       <Capital report={report} prev={prev?.capital ?? null} prevFull={pr?.capital ?? null} />
       <StatsGrid stats={report.stats} deltas={deltas} title="单笔统计" meta="每笔买卖的净收益，已扣费用和滑点；资金收益看上面一排" />
       <Impact report={report} prev={pr ? pr.position_impact : undefined} />
+      <ModeTrace key={record.run_id} id={record.run_id} report={report} />
       <Curve report={report} />
+      {report.execution_stress && <ModeStressView stress={report.execution_stress} />}
       <div className="grid min-w-0 gap-2 lg:grid-cols-2">
         <MonthlyEquity rows={report.monthly_equity} prev={pr ? pr.monthly_equity : undefined} />
         <Monthly rows={report.monthly} title="按月单笔" prev={pr ? pr.monthly : undefined} />
@@ -53,9 +58,9 @@ export function ModeReportView({ record, defaultCompare = false, samplesFirst }:
         <Distribution buckets={report.distribution} meta="全部战法" />
         <Split split={report.split} prev={pr ? pr.split : undefined} extra={[{ label: "资金收益", value: equityReturn, cell: (side) => { const v = equityReturn(side); return <span className={cn("num", toneOf(v))}>{v === null ? "没有数" : fmtPct(v, 2, true)}</span>; } }]} />
       </div>
-      <Funnel funnel={report.funnel} meta="各战法相加" id="mode-funnel" prev={pr ? pr.funnel : undefined} />
+      <Funnel drill={drill} funnel={report.funnel} meta="各战法相加" id="mode-funnel" prev={pr ? pr.funnel : undefined} />
       <MinuteNote funnel={report.funnel} intraday={(report.mode?.strategies ?? []).some((st) => st.tactic?.fill?.at === "intraday") || (report.mode?.risk ?? []).some((r) => r.when === "intraday")} />
-      <ModeSamples record={record} first={samplesFirst} />
+      <ModeSamples record={record} drill={drill} first={samplesFirst} />
       <Foot report={report} />
     </div>
   );
@@ -94,6 +99,14 @@ function Head({ record, report, compare, onCompare, cmp, tablesMissing }: { reco
         <Fact k="初始资金">{fmtMoney(report.capital.initial)}</Fact>
       </dl>
       <TimeNote />
+      {h.provenance ? <details className="mt-2 text-micro text-2">
+        <summary className="cursor-pointer text-accent">严格成交 · 快照 {h.provenance.snapshot.slice(0, 12)} · 核验口径</summary>
+        <dl className="num grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 break-all py-2">
+          <dt>快照</dt><dd>{h.provenance.snapshot}</dd><dt>引擎</dt><dd>{h.provenance.engine}</dd>
+          <dt>规则</dt><dd>{h.provenance.rule}</dd><dt>运行签名</dt><dd>{h.provenance.signature}</dd>
+        </dl>
+        仅关联同版本、同区间、同成本和同快照的报告。
+      </details> : <p className="mt-2 text-micro text-warn">旧口径 · 仅供复核 · 缺少版本或行情快照记录</p>}
       {rangeClamped(h.range) && <p className="mt-2 text-caption text-2">要的是 <span className="num">{h.range.requested_start} 至 {h.range.requested_end}</span>，本机面板只有 <span className="num">{h.panel.first} 至 {h.panel.last}</span>，按能算的这一段算。</p>}
       {[...h.notes, ...record.notes].map((n) => <Notice key={n} className="mt-2 text-caption text-2">{n}</Notice>)}
       <PanelBusyNote panel={h.panel} />
@@ -189,11 +202,11 @@ function Impact({ report, prev }: { report: ModeReport; prev?: ModePreviousRepor
       </dl>
       <div className="space-y-1 border-t border-line px-3 py-2 text-caption leading-5 text-2">
         <p>{p.theme_note}</p>
-        {(miss.tier > 0 || miss.gate > 0 || miss.risk > 0) && <Notice>条件缺数据的交易日：仓位档位 <span className="num">{miss.tier}</span> 天、启用条件 <span className="num">{miss.gate}</span> 天、风控规则 <span className="num">{miss.risk}</span> 天；缺数据按不满足算。</Notice>}
+        {(miss.tier > 0 || miss.gate > 0 || miss.risk > 0) && <Notice>条件缺数据的交易日：仓位档位 <span className="num">{miss.tier}</span> 天、启用条件 <span className="num">{miss.gate}</span> 天、风控规则 <span className="num">{miss.risk}</span> 天{report.execution_stress ? "。关键风控未验证则暂停新仓。" : "；缺数据按不满足算。"}</Notice>}
         {report.risk_log.length > 0 && (
           <details>
-            <summary className="cursor-pointer text-2 hover:text-1">风控触发的 <span className="num">{report.risk_log.length}</span> 天</summary>
-            <ul className="num mt-1 grid gap-x-4 gap-y-0.5 sm:grid-cols-2 lg:grid-cols-3">{report.risk_log.map((r, i) => <li key={i}><span className="text-1">{r.date}</span> 风控 {r.rule + 1}{r.when === "intraday" && r.at ? `（盘中 ${hhmmText(r.at)}）` : ""} · {ACTION[r.action] ?? r.action}{r.sell.length > 0 && `，卖出 ${r.sell.length} 只`}</li>)}</ul>
+            <summary className="cursor-pointer text-2 hover:text-1">风控记录 <span className="num">{report.risk_log.length}</span> 条</summary>
+            <ul className="num mt-1 grid gap-x-4 gap-y-0.5 sm:grid-cols-2 lg:grid-cols-3">{report.risk_log.map((r, i) => <li key={i}><span className="text-1">{r.date}</span> {r.rule < 0 ? "开仓判定" : `风控 ${r.rule + 1}`}{r.when === "intraday" && r.at ? `（盘中 ${hhmmText(r.at)}）` : ""} · {ACTION[r.action] ?? r.action}{r.sell.length > 0 && `，卖出 ${r.sell.length} 只`}</li>)}</ul>
           </details>
         )}
         <p className="text-3">这几项也都列在下面的样本去向里；被挡掉的信号没有成交，不进单笔统计。</p>
@@ -256,14 +269,14 @@ function Strategies({ record, report, prev }: { record: ModeRunRecord; report: M
           </tr></thead>
           <tbody>
             {report.strategies.map((s) => {
-              const href = strategyHref(record.links.find((l) => l.index === s.index));
+              const href = strategyHref(record.links.find((l) => l.index === s.index), s.version);
               const was = cmp ? prevRow(prev, (x) => x.index === s.index && x.id === s.id) : null;
               return (
                 <tr key={s.index} className="border-b border-line last:border-0">
                   <td className="whitespace-nowrap px-3 py-1.5 text-left">
-                    {href ? <Link className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={href.to} title={href.report ? "看这条战法单独回测的报告" : "这条战法还没单独回测过，去战法库看它"}>{s.name}</Link> : <span className="text-1">{s.name}</span>}
+                    {href ? <Link className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={href.to} title={href.report ? "看这条战法单独回测的报告" : "没有同口径的单战法报告，查看规则"}>{s.name}</Link> : <span className="text-1">{s.name}</span>}
                     <span className="ml-1.5 text-3">{s.version !== null ? `v${s.version}` : s.id?.startsWith("preset:") ? "预设" : ""}</span>
-                    {href && !href.report && <span className="ml-1.5 text-micro text-3">没单独回测过</span>}
+                    {href && !href.report && <span className="ml-1.5 text-micro text-3">无匹配报告</span>}
                   </td>
                   <td className={cn(TD, "text-2")}>{s.selected}</td>
                   {cmp && <DeltaTd delta={deltaOf(s.selected, was?.selected, "int")} />}

@@ -38,14 +38,16 @@ test("今日入选：入选股票链到个股页，带逐条依据和「建立�
     const text = textOf(html);
     assert.match(html, /href="\/workbench\?symbol=600519"/);
     assert.match(html, /href="\/observations\?symbol=600519"/);
+    assert.match(html, /href="\/workbench\?symbol=000001"/);
+    assert.match(html, /href="\/workbench\?symbol=000002"/);
     assert.match(text, /2026-12-04 收盘后/);
-    assert.match(text, /符合条件 3 只 · 前一交易日已入选 1 只 · 排在前 10 名之后 1 只 · 缺数据无法判定 2 只/);
+    assert.match(text, /当日有行情 5100 符合条件 3 昨日达标 1 排名靠后 1 最终入选 1 缺数据 2/);
     assert.match(text, /贵州茅台 600519 白酒 按「成交额」从大到小排在第 1 名 · 12.5 亿元 建立观察条件/);
     assert.match(text, /股票池 · 剔除 是否 ST 是 否 不剔除/);
     assert.match(text, /择股 是否全市场最高板 是 是 满足/);
     assert.match(text, /按规则在下一个交易日开盘买入/);
-    assert.match(text, /前一交易日已入选、这次不再列入：平安银行 000001/);
-    assert.match(text, /排在前 10 名之后：万科A 000002（3 亿元）/);
+    assert.match(text, /前一交易日已达标、这次不再列入： ?平安银行 000001/);
+    assert.match(text, /排在前 10 名之后： ?万科A 000002（3 亿元）/);
     assert.match(text, /缺数据、无法判定的 2 只/);
     assert.match(text, /市盈率\(TTM\) ≤ 20：腾讯行情里没有这只股票的市盈率/);
     assert.match(text, /市盈率、市净率是 2026-12-04 腾讯行情的原值/);
@@ -63,14 +65,29 @@ test("今日入选：择时不满足写明不选股；拒绝和出错各写各�
     const refused = textOf(r.html(TodayPicksView, { state: { kind: "refused", reason: "面板里没有 2026-12-05 这一天", remedy: "换一个交易日" } }));
     assert.match(refused, /没选成：面板里没有 2026-12-05 这一天 ?（换一个交易日）/);
     assert.match(textOf(r.html(TodayPicksView, { state: { kind: "error", message: "今日入选没算成：超时" } })), /没选成：今日入选没算成：超时/);
-    assert.match(textOf(r.html(TodayPicksView, { state: { kind: "idle" } })), /点「选一次」/);
+    assert.match(textOf(r.html(TodayPicksView, { state: { kind: "idle" } })), /点「按收盘筛选」/);
   });
 });
 
-test("战法详情里有「今日入选」一块，按钮是「选一次」", async () => {
+test("战法详情里有「今日入选」一块，按钮是「按收盘筛选」", async () => {
   await withRenderer(async (r) => {
     const { TodayPicks } = await r.load("/src/verticals/finance/tactics/TodayPicks.tsx");
     const text = textOf(r.html(TodayPicks, { target: { preset: "space_leader" } }));
-    assert.match(text, /今日入选 最近一个已收盘交易日 选一次/);
+    assert.match(text, /今日入选 最近一个已收盘交易日 按收盘筛选/);
+  });
+});
+
+test("历史反查展示未入选原因、排序缺数与按层筛选，不把未知当成零",async()=>{
+  await withRenderer(async r=>{
+    const { TodayPicksView }=await r.load("/src/verticals/finance/tactics/TodayPicks.tsx");
+    const data=result({
+      explain:{code:"000002",name:"样例",status:"排序缺数据",reason:"没有对应快照",rank:null,rank_shown:"缺数据",basis:[]},
+      stages:[{label:"排序有效",input:2,passed:1,missing:1}],
+      rank:{text:"按成交额排序",top:1,skip_prev_selected:true,dedupe:"ranked"},
+    });
+    const text=textOf(await router(r,createElement(TodayPicksView,{state:{kind:"done",result:data}})));
+    assert.match(text,/单股反查 样例 000002 缺数据 排序缺数据 没有对应快照 排序有效 2 → 1 缺数 1/);
+    assert.match(text,/昨日前列.*前一交易日排名靠前/);
+    assert.doesNotMatch(text,/第 0 名/);
   });
 });

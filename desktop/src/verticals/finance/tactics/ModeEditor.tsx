@@ -166,6 +166,33 @@ export interface ModeEditorFormProps {
   onForm: (f: ModeForm) => void;
 }
 
+/** 只读取表单里的配置数量。点节点定位相应规则，不触发计算或保存。 */
+function RuleIndex({ form }: { form: ModeForm }) {
+  const steps = [
+    ["战法分配", "战法", form.strategies.filter(s => s.ref && s.enabled).length + " 条启用"],
+    ["仓位档位", "仓位", form.tiers.length ? form.tiers.length + " 个条件档" : "默认档"],
+    ["名额", "名额", "持有上限"],
+    ["候选", "候选", form.take_order === "round_robin" ? "轮流" : "按顺序"],
+    ["风控规则", "风控", form.risk.length + " 条"],
+    ["开仓判定", "判定", form.gate.editable ? form.gate.on && form.gate.enforce ? "拦高风险" : "只列读数" : "只读"],
+  ] as const;
+  return (
+    <nav className="tc-rule-index" aria-label="跳转到模式规则">
+      {steps.map(([target, title, detail]) => (
+        <button key={target} type="button" aria-label={target + " · " + detail} onClick={(event) => {
+          const section = event.currentTarget.closest("nav")?.parentElement?.querySelector<HTMLElement>('section[aria-label="' + target + '"]');
+          if (!section) return;
+          section.tabIndex = -1;
+          section.focus({ preventScroll: true });
+          section.scrollIntoView({ block: "start", inline: "nearest" });
+        }}>
+          <strong>{title}</strong><span>{detail}</span>
+        </button>
+      ))}
+    </nav>
+  );
+}
+
 /** 抽屉里的表单本体（不含外壳和保存按钮），测试直接渲染它 */
 export function ModeEditorForm({ form, indicators, tactics, presets, errors, onForm }: ModeEditorFormProps) {
   const catalog = useMemo(() => catalogOf(indicators), [indicators]);
@@ -178,6 +205,7 @@ export function ModeEditorForm({ form, indicators, tactics, presets, errors, onF
   const drawdown = form.risk.some((r) => r.conditions.some((c) => c.ind === "acct_drawdown_pct"));
   return (
     <div>
+      <RuleIndex form={form} />
       {errors.length > 0 && <Notice tone="error" role="alert" className="mt-3 text-caption text-2">有 {errors.length} 处没通过校验，已标在对应位置，改完再保存。</Notice>}
       {loose.length > 0 && <Errors items={loose.map((e) => (e.path ? `${e.path}：${e.message}` : e.message))} />}
 
@@ -291,6 +319,11 @@ export function ModeEditorForm({ form, indicators, tactics, presets, errors, onF
           <Input size="sm" className="num w-14" inputMode="decimal" aria-label="单票上限（成）" value={form.max_per_stock} onChange={(e) => onForm({ ...form, max_per_stock: e.target.value })} />
           <span className="text-caption text-3">成</span>
         </Row>
+        <Row label="流动性上限" errors={errorsAt(errors, "max_turnover_pct")}>
+          <Input size="sm" className="num w-20" inputMode="decimal" placeholder="不限制" aria-label="单次买入占前日成交额上限（%）"
+            value={form.max_turnover_pct ?? ""} onChange={(e) => onForm({ ...form, max_turnover_pct: e.target.value })} />
+          <span className="text-caption text-3">% · 前日成交额占比，超限缩量，缺数据暂停该笔</span>
+        </Row>
         <Row label="同题材上限" errors={errorsAt(errors, "max_per_theme")}>
           <SegmentedToggle label="同题材上限" value={form.themeLimited ? "y" : "n"} options={[{ key: "n", label: "不限" }, { key: "y", label: "限制" }]} onChange={(v) => onForm({ ...form, themeLimited: v === "y" })} />
           {form.themeLimited && <><Input size="sm" className="num w-14" inputMode="numeric" aria-label="同题材最多几只" value={form.max_per_theme} onChange={(e) => onForm({ ...form, max_per_theme: e.target.value })} /><span className="text-caption text-3">只</span></>}
@@ -335,7 +368,7 @@ export function ModeEditorForm({ form, indicators, tactics, presets, errors, onF
                 <span className="ml-auto"><RemoveButton label={`删掉风控 ${i + 1}`} onClick={() => onForm({ ...form, risk: form.risk.filter((x) => x.key !== r.key) })} /></span>
               </div>
               <p className="text-micro leading-5 text-3">{r.when === "intraday"
-                ? "盘中只能用四个账户读数（持仓只数、仓位、当日盈亏、回撤），按那一刻的分钟价估算；缺分钟数据的持仓按前一日收盘价算。"
+                ? "盘中只能用四个账户读数（持仓只数、仓位、当日盈亏、回撤），按开盘前持仓和对应分钟价估算，不含当日买卖。缺少必要行情时，暂停该时点之后的新仓。"
                 : r.action === "sell_matched" ? "逐只持仓判：大盘层、账户层条件对所有持仓相同，持仓层条件各算各的；满足的那几只下一个交易日开盘卖。至少要一条持仓层条件。"
                   : "可以用大盘层和账户层条件；持仓层条件只配「卖出满足条件的持仓」。"}</p>
               <Errors items={[...errorsAt(errors, `${base}.value`), ...errorsAt(errors, `${base}.action`), ...errorsAt(errors, `${base}.at`), ...errorsAt(errors, `${base}.when`)]} />

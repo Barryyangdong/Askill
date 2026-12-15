@@ -4,7 +4,7 @@
  */
 import {
   LOW_SAMPLE_N, fmtMoney, fmtNum, fmtPct, toneOf,
-  type CatalogLayer, type Condition, type GateCriterion, type GateItem, type Indicator, type ModeBookSummary, type ModeRefInfo, type ModeRisk, type ModeRunSummary, type ModeSpec, type ModeStrategy, type ModeView,
+  type CatalogLayer, type Condition, type GateCriterion, type GateItem, type Indicator, type ModeBookSummary, type ModeRefInfo, type ModeRisk, type ModeRunSettings, type ModeRunSummary, type ModeSpec, type ModeStrategy, type ModeView,
   type MyTactic, type OpenGateConfig, type OpenGateReading, type PlanHolding, type PresetTactic, type RiskAction, type StrategyRef, type TacticError, type TacticOp,
 } from "../lib/tactics";
 import { INTRADAY_ACCOUNT, conditionToForm, formToCondition, hhmmText, hhmmValue, type Catalog, type CondForm } from "./editorModel";
@@ -65,6 +65,7 @@ export interface ModeForm {
   default_tier: string;
   max_holdings: string;
   max_per_stock: string;
+  max_turnover_pct?: string;
   themeLimited: boolean; max_per_theme: string;
   pick_cap: string;
   take_order: "by_order" | "round_robin";
@@ -180,7 +181,8 @@ export function gateLines(g: OpenGateReading): GateLine[] {
  * 次日计划里那句：按这天收盘的读数判的开仓风险，和它拦没拦开仓。
  * `enforced` 是 Python 说的「这一次因为开仓判定拦了下一个交易日」；模式有没有配「高风险不开新仓」另由 `configured` 给（不知道就是 null）
  */
-export function planGateText(pg: { risk: "low" | "mid" | "high" | null; score: number | null; blocked: boolean; enforced: boolean }, configured: boolean | null = null): string {
+export function planGateText(pg: { unknown?: boolean; risk: "low" | "mid" | "high" | null; score: number | null; blocked: boolean; enforced: boolean }, configured: boolean | null = null): string {
+  if (pg.unknown) return pg.enforced ? "开仓判定未验证 · 关键读数缺失，下一个交易日暂停新仓" : "开仓判定未验证 · 仅展示，未启用强制拦截";
   const risk = pg.risk === "low" ? "低风险" : pg.risk === "mid" ? "中风险" : pg.risk === "high" ? "高风险" : "判不出";
   const why = pg.blocked ? "绝对规则触发" : pg.score === null ? "开仓打分没算出来" : `开仓打分 ${pg.score.toFixed(1)}`;
   const effect = pg.enforced ? "模式配了「高风险不开新仓」，下一个交易日不开新仓"
@@ -216,6 +218,7 @@ export function specToForm(spec: ModeSpec, gateDefault?: OpenGateConfig | null):
     default_tier: str(spec.default_tier),
     max_holdings: str(spec.max_holdings),
     max_per_stock: str(spec.max_per_stock),
+    max_turnover_pct: str(spec.max_turnover_pct ?? null),
     themeLimited: spec.max_per_theme !== null && spec.max_per_theme !== undefined, max_per_theme: str(spec.max_per_theme ?? 2),
     pick_cap: str(spec.pick_cap),
     take_order: spec.take_order === "round_robin" ? "round_robin" : "by_order",
@@ -248,6 +251,7 @@ export function formToSpec(f: ModeForm, catalog: Catalog, gateDefault?: OpenGate
     default_tier: num(f.default_tier),
     max_holdings: num(f.max_holdings),
     max_per_stock: num(f.max_per_stock),
+    ...(f.max_turnover_pct?.trim() ? { max_turnover_pct: num(f.max_turnover_pct) } : {}),
     max_per_theme: f.themeLimited ? num(f.max_per_theme) : null,
     pick_cap: num(f.pick_cap),
     take_order: f.take_order,
@@ -295,7 +299,7 @@ export function blockErrors(errors: readonly TacticError[], base: string, shown:
   }
   return out;
 }
-const PLACED = /^(name|default_tier|max_holdings|max_per_stock|max_per_theme|pick_cap|take_order|strategies|tiers|risk|open_gate)(\[|\.|$)/;
+const PLACED = /^(name|default_tier|max_holdings|max_per_stock|max_turnover_pct|max_per_theme|pick_cap|take_order|strategies|tiers|risk|open_gate)(\[|\.|$)/;
 /** 页面上没有对应位置的错误：放在最上面，带上原始位置 */
 export function looseModeErrors(errors: readonly TacticError[]): TacticError[] {
   return errors.filter((e) => !PLACED.test(e.path));
@@ -432,8 +436,44 @@ export function bookStartProblem(start: string, capital: number, panel: { first:
 
 const RISK_ACTION_TEXT: Record<string, string> = { no_new: "不开新仓", clear_all: "清仓", reduce_to: "减仓", sell_matched: "卖出满足条件的持仓" };
 /** 逐日流水里一条风控触发写成一句：有服务端给的文字就用它，没有就按动作拼 */
-export function stepRiskText(r: { rule: number; action: RiskAction; text?: string; sell?: string[]; when?: string; at?: number | null }): string {
+export function stepRiskText(r: { rule: number; action: RiskAction | "unverified"; text?: string; sell?: string[]; when?: string; at?: number | null }): string {
+  if (r.text && (r.rule < 0 || r.text.includes(`风控 ${r.rule + 1}`))) return r.text;
   if (r.text) return `风控 ${r.rule + 1}：${r.text}`;
   const when = r.when === "intraday" && r.at ? `盘中 ${hhmmText(r.at)} ` : "";
   return `风控 ${r.rule + 1} ${when}触发：${RISK_ACTION_TEXT[r.action] ?? r.action}${r.sell?.length ? `，卖出 ${r.sell.length} 只` : ""}`;
+}
+
+
+/** 仅接受本人的确切版本或目录中可用的预设，外部链接只能创建未保存草稿。 */
+export function singleModeDraft(params: URLSearchParams, tactics: readonly MyTactic[], presets: readonly PresetTactic[], defaults: ModeRunSettings) {
+  const id = params.get("simulate") ?? "";
+  let label: string, ref: StrategyRef;
+  if (id.startsWith("preset:")) {
+    const p = presets.find((x) => x.id === id.slice(7) && x.valid);
+    if (!p) return { error: "预设不存在或尚未通过校验，请回战法库检查。" } as const;
+    label = p.tactic.name;
+    ref = { kind: "preset", id: p.id };
+  } else {
+    const owner = tactics.find((x) => x.id === id);
+    const selected = owner?.versions.find((v) => String(v.version) === params.get("version"));
+    if (!owner || !selected || !owner.enabled) return { error: "该版本不存在或战法已停用，请回战法库检查。" } as const;
+    label = selected.name;
+    ref = { kind: "tactic", id, version: selected.version };
+  }
+  const months = Number(params.get("months"));
+  const start = params.get("start"), end = params.get("end");
+  const range = months === 3 || months === 6 || months === 12 || months === 24 ? { months: months as 3 | 6 | 12 | 24 }
+    : start && end && /^\d{4}-\d{2}-\d{2}$/.test(start) && /^\d{4}-\d{2}-\d{2}$/.test(end) && start <= end
+      ? { start, end } : defaults.range;
+  const number = (key: "commission_bps" | "slippage_pct" | "oos_ratio", max: number) => {
+    const raw = params.get(key);
+    return raw?.trim() && Number(raw) >= 0 && Number(raw) <= max ? Number(raw) : defaults[key];
+  };
+  const settings: ModeRunSettings = { range, capital: defaults.capital, commission_bps: number("commission_bps", 30),
+    slippage_pct: number("slippage_pct", 2), oos_ratio: number("oos_ratio", 0.5) };
+  const source = ref.kind === "preset" ? "预设" : `v${ref.version}`;
+  const initial: ModeSpec = { ...emptyMode(), name: `${label.slice(0, 28)} · ${source} 模拟`, strategies: [
+    { ref, enabled: true, pick_cap: "auto", lot: "equal", gate: { mode: "always", items: [] }, reserve: 0 },
+  ] };
+  return { initial, settings, title: `单战法模拟 · ${source} · 严格撮合 · 复权` } as const;
 }
