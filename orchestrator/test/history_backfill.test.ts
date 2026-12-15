@@ -209,3 +209,18 @@ test("子进程里补一批:做完退出,补上的存成快照、状态记下", 
     assert.equal(await backfillInChild(ctx, ["bad"], sig()), false, "参数不对:子进程拒绝");
   } finally { cleanup(ctx); }
 });
+
+test("复盘补数每天先试一次,之后就让推算补数轮流上:不再两边互相等", async () => {
+  const { reviewPrepareBusy } = await import("../src/finance/shortline/history_backfill.ts");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "askill-prepare-busy-"));
+  try {
+    const ctx = { dataRoot: root, repoRoot: root, python: "python3", node: process.execPath } as ServiceContext;
+    const now = new Date("2026-12-09T14:00:00Z");   // 北京时间 22:00
+    const dates = ["2026-12-04", "2026-12-07", "2026-12-08", "2026-12-09"];
+    assert.equal(reviewPrepareBusy(ctx, dates, now), true, "还有一次都没试过的日子:先让复盘补数");
+    const attempts = Object.fromEntries(dates.map((d) => [d, { on: "2026-12-09", n: 1 }]));
+    fs.mkdirSync(path.join(root, "review-archive"), { recursive: true });
+    fs.writeFileSync(path.join(root, "review-archive", "prepare.json"), JSON.stringify({ attempts }));
+    assert.equal(reviewPrepareBusy(ctx, dates, now), false, "每天都试过一次了:轮到推算补数");
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

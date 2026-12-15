@@ -23,7 +23,7 @@ import { readJsonIfExists } from "../../fsutil.ts";
 import { fetchEndpoint, type FetchResult, type ServiceContext } from "../../service.ts";
 import { readSnapshot, snapshotKey } from "../../snapshot.ts";
 import { purgeArchived } from "../review_archive.ts";
-import { MAX_DAY_ATTEMPTS, dayCovered, daysToPrepare } from "../review_prepare.ts";
+import { dayCovered, daysToPrepare } from "../review_prepare.ts";
 import { failedNote } from "../schedule.ts";
 import { loadHistoryBackfillState, saveHistoryBackfillState } from "./backfill_state.ts";
 import { cachedCalendar } from "./calendar_cache.ts";
@@ -108,14 +108,19 @@ export async function backfillDays(ctx: ServiceContext, days: string[], signal: 
   return done;
 }
 
-/** 复盘补数(review_prepare.ts)还在忙吗:近 20 个交易日里还有没备齐、今天也没试满的日子 */
+/**
+ * 复盘补数(review_prepare.ts)还在忙吗:近 20 个交易日里还有没备齐、今天一次都还没试过的日子。
+ * 原来要等每天都试满 3 次才轮到这里 —— 可复盘补数里的情绪历史、明日验证要 60 天窗口,
+ * 东财不给的日子正等着这里推算补上,它自己怎么试都备不齐:两边互相等(2026-12-09 实测推算一天都没开始过)。
+ * 现在每天先让复盘补数试一次,之后两边轮流(同排一条「同一时刻只放一个子进程」的队,内存不会叠)。
+ */
 export function reviewPrepareBusy(ctx: ServiceContext, tradingDates: string[], now: Date): boolean {
   const raw = readJsonIfExists<{ attempts?: Record<string, { on?: string; n?: number }> }>(path.join(ctx.dataRoot, "review-archive", "prepare.json"));
   const today = clockOf(now).day;
   return daysToPrepare(tradingDates, now).some((d) => {
     if (dayCovered(ctx, d)) return false;
     const a = raw?.attempts?.[d];
-    return !(a && a.on === today && (a.n ?? 0) >= MAX_DAY_ATTEMPTS);
+    return !(a && a.on === today && (a.n ?? 0) >= 1);
   });
 }
 

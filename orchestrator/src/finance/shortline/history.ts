@@ -20,7 +20,7 @@ import { localClock } from "../../notify.ts";
 import { fetchEndpoint, ServiceError, type FetchResult, type ServiceContext } from "../../service.ts";
 import { readSnapshot, snapshotKey } from "../../snapshot.ts";
 import { klineBars } from "../abnormal.ts";
-import { backfillPending, loadHistoryBackfillState } from "./backfill_state.ts";
+import { backfillGaveUp, backfillPending, loadHistoryBackfillState } from "./backfill_state.ts";
 import { SCHEDULE_TZ, failedNote, pool } from "../schedule.ts";
 import { settledMaxAge } from "./settle_clock.ts";
 
@@ -338,12 +338,13 @@ export async function dailySeries(ctx: ServiceContext, date: string, days: numbe
   const { window, gap } = await tradeWindow(ctx, date, days, signal);
   if (gap) gaps.push(gap);
 
+  const state = loadHistoryBackfillState(ctx.dataRoot);
   const series = await pool(window, CONCURRENCY, async (d): Promise<DayRow> => {
     // 补数那份只读快照:有它说明后台已经确认过东财不给这天了,东财那边也只读缓存、不再白问
     const estimated = readEstimated(ctx, d);
     let native: DayRow;
     try {
-      const r = await fetchPastDay(ctx, "cn_shortline_daily", d, estimated ? { mode: "cache_only" } : consistencyFor(d, oldest, refresh && d === date), signal, now);
+      const r = await fetchPastDay(ctx, "cn_shortline_daily", d, estimated || backfillGaveUp(state, d) ? { mode: "cache_only" } : consistencyFor(d, oldest, refresh && d === date), signal, now);
       native = rowOf(d, r);
     } catch (e) {
       if (signal.aborted) throw e;
@@ -364,9 +365,9 @@ export async function dailySeries(ctx: ServiceContext, date: string, days: numbe
   if (older) gaps.push(`${older} 个交易日没取到读数(东财这几张池只留最近 20 多天,更早又没缓存过的日子取不到),不进统计`);
   const target = series[series.length - 1]!;
   if (target.status === "missing") gaps.unshift(`${date} 的读数没取到${target.note ? `(${target.note})` : ""}`);
-  const state = loadHistoryBackfillState(ctx.dataRoot);
   const missing = series.filter((s) => s.status === "missing").map((s) => s.date);
-  return { series, gaps, complete: !gap && missing.every((d) => d < oldest && !backfillPending(state, d)) };
+  // 齐了 = 缺的都是补不回来的：保留期以外、或补数确认过东财不给也推算不出来（名义保留期里也有这种日子）
+  return { series, gaps, complete: !gap && missing.every((d) => (d < oldest || backfillGaveUp(state, d)) && !backfillPending(state, d)) };
 }
 
 /** 一份 cn_shortline_daily(或补数那份)的取数结果 → 一行。失败 / 一项都没有就是 missing */

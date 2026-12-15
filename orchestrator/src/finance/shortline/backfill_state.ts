@@ -49,3 +49,8 @@ export function saveHistoryBackfillState(root: string, s: HistoryBackfillState):
 export function backfillPending(s: HistoryBackfillState, day: string): boolean {
   return s.from !== undefined && day >= s.from && s.unavailable[day] === undefined;
 }
+
+/** 补数确认过这一天补不回来（东财不给、通达信也推算不出来） */
+export function backfillGaveUp(s: HistoryBackfillState, day: string): boolean {
+  return s.unavailable[day] !== undefined;
+}
