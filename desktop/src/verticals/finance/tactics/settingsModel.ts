@@ -47,7 +47,7 @@ export function rangeNote(r: RunRange, cov: Coverage): string | null {
 export function settingsBrief(s: RunSettings): string {
   const range = "months" in s.range ? `近 ${s.range.months} 个月` : `${s.range.start} 至 ${s.range.end}`;
   const pct = (v: number) => String(Math.round(v * 1000) / 1000);
-  return `${range} · 佣金万 ${pct(s.commission_bps)} · 滑点 ${pct(s.slippage_pct)}% · ${s.oos_ratio > 0 ? `样本外 ${pct(s.oos_ratio * 100)}%` : "不切样本外"}`;
+  return `${range} · 佣金万 ${pct(s.commission_bps)} · 滑点 ${pct(s.slippage_pct)}% · ${s.oos_ratio > 0 ? `样本外 ${pct(s.oos_ratio * 100)}%` : "不切样本外"}${s.ex_right === "drop" ? " · 跨除权剔除" : ""}`;
 }
 
 /** 从浏览器里存的文字读回设置；坏的、缺的都回到默认 */
@@ -59,6 +59,6 @@ export function parseSettings(raw: string | null, fallback: RunSettings): RunSet
     const range: RunRange = r && "months" in r && [3, 6, 12, 24].includes(r.months) ? { months: r.months }
       : r && "start" in r && DAY.test(r.start) && DAY.test(r.end) ? { start: r.start, end: r.end } : fallback.range;
     const num = (x: unknown, d: number) => (typeof x === "number" && Number.isFinite(x) ? x : d);
-    return { range, commission_bps: num(v.commission_bps, fallback.commission_bps), slippage_pct: num(v.slippage_pct, fallback.slippage_pct), oos_ratio: num(v.oos_ratio, fallback.oos_ratio) };
+    return { range, ...(v.ex_right === "drop" ? { ex_right: "drop" as const } : {}), ...(v.execution === "explore" ? { execution: "explore" as const } : {}), commission_bps: num(v.commission_bps, fallback.commission_bps), slippage_pct: num(v.slippage_pct, fallback.slippage_pct), oos_ratio: num(v.oos_ratio, fallback.oos_ratio) };
   } catch { return fallback; }
 }

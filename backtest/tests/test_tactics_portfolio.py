@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from backtest.tests.test_tactics_support import business_days, make_days, tactic
+from backtest.tactics import columnar
 from backtest.tactics import cli, panel
 from backtest.tactics.ast import catalog
 from backtest.tactics.engine import Config
@@ -380,7 +381,7 @@ def test_report_sections_split_and_strategy_breakdown():
                            "condition_missing_days"}
     assert report["stats"]["n"] == 6 and sum(b["count"] for b in report["distribution"]) == 6
     split = report["split"]
-    assert split["in_sample"]["stats"]["n"] + split["out_of_sample"]["stats"]["n"] == 6
+    assert (split["in_sample"]["stats"]["n"], split["out_of_sample"]["stats"]["n"], split["cross_boundary"]) == (3, 2, 1)
     assert split["split_date"] == D[8] and split["in_sample"]["equity_return_pct"] is not None
     row = report["strategies"][0]
     assert (row["label"], row["id"], row["version"], row["n"], row["bought"]) == ("测试战法（v2）", "t1", 2, 6, 6)
@@ -591,3 +592,162 @@ def test_cli_mode_actions_on_disk_panel(tmp_path, monkeypatch):
         assert got["ok"] is False and word in got["refused"]["reason"]
     with pytest.raises(Refused, match="还没有算好的行情"):
         mode_book({"mode": m, "start": D[18]}, root=tmp_path, today=today)
+
+
+def test_portfolio_risk_timeline():
+    """同一配置、同一日线，仅改变当天 14:00 的一分钟线。11:01 的买入不应变化。"""
+    from backtest.tests.test_tactics_phase3 import FILL, bars, build, buy_group_tactic, cond, mode, run
+    a, b = "600001", "600002"
+    stocks = {**FILL, a: {1: "zt", 3: (11., 11., 10., 11.)}, b: {2: "zt"}}
+    risk = [
+        {"when": "intraday", "at": 1000, "conditions": [cond("acct_holdings", ">=", 1)],
+         "action": "reduce_to", "value": 8},
+        {"when": "intraday", "at": 1400, "conditions": [cond("acct_day_pnl_pct", "<=", -1)],
+         "action": "no_new", "value": 1},
+    ]
+    t = buy_group_tactic([[cond("i_time", ">=", 1100)]], fill={"at": "intraday", "skip_limit_open": True, "defer_days": 0})
+    m = mode({"tactic": t, "lot": 2}, risk=risk)
+    assert not validate_mode(m), validate_mode(m)
+
+    def day_bars(price_at_1400=11., low_at_1430=11.):
+        minutes = [*range(571, 691), *range(781, 901)]
+        points = [(n // 60 * 100 + n % 60, 11.) for n in minutes]
+        return bars([(k, {1400: price_at_1400, 1430: low_at_1430}.get(k, value)) for k, value in points])
+
+    variants = []
+    for px in (11., 10.):
+        minute = {2: {a: day_bars()}, 3: {a: day_bars(px, 10.), b: day_bars()}}
+        out = run(build(7, stocks, minute=minute), m)
+        sample = next(row for row in out["samples"] if row["code"] == b)
+        variants.append({"A在14点的价格": px, "B成交时刻": sample.get("buy_time"),
+                         "B状态": sample["status"], "风控触发": [r["at"] for r in out["risk_log"]]})
+    assert [r["B成交时刻"] for r in variants] == [1101, 1101]
+    assert variants[0]["风控触发"] != variants[1]["风控触发"]
+
+
+def test_rolling_portfolio_peak_preserves_sell_date():
+    """按 mode_book 的滚动预热窗口推进。全量重算的结算与逐日续算应完全一致。"""
+    from backtest.tactics.engine import WARMUP_DAYS
+    from backtest.tests.test_tactics_phase3 import cond
+    signal = WARMUP_DAYS + 10
+    buy = signal + 1
+    days = days_of(buy + 4, {"600001": {signal: "zt"}})
+    start = days[0]["date"]
+    exit_rule = {"type": "custom", "items": [cond("hold_no_high_days", ">=", 2)], "when": "observe"}
+    m = mode({"tactic": hold(7, exits=[exit_rule]), "lot": 2})
+    assert not validate_mode(m), validate_mode(m)
+    state = book_days(m, days[:buy + 1], start)["state"]
+
+    def snapshot(out):
+        sim = out["sim"]
+        return {"未创新高天数": [s["hold_no_high_days"] for s in sim["holdings"]],
+                "卖出": [s["reason"] for s in sim["sells_today"]],
+                "现金": sim["cash"], "总资产": sim["equity"]}
+
+    rows = []
+    for n in range(buy + 1, buy + 4):
+        restart = max(0, (n - 1) - WARMUP_DAYS)
+        inc = book_days(m, days[restart:n + 1], start, state=state)
+        state = inc["state"]
+        fresh = book_days(m, days[:n + 1], start)
+        rows.append({"交易日索引": n, "续算": snapshot(inc), "重算": snapshot(fresh)})
+    expected = bool(rows[-1]["重算"]["卖出"])
+    assert expected and all(r["续算"] == r["重算"] for r in rows)
+
+
+def test_liquidity_uses_prior_turnover_and_cost_stress_excludes_tail():
+    assert validate_mode(mode(max_turnover_pct=0))
+    assert validate_mode(mode(max_turnover_pct=101))
+    days = days_of(8, {"600001": {1: "zt"}})
+    def set_amount(index, amt):
+        row = next(r for r in days[index]["rows"] if r[0] == "600001")
+        row[days[index]["cols"].index("amt")] = amt
+    set_amount(1, 1_000_000)
+    set_amount(2, 99)
+    r = run(days, mode(max_turnover_pct=1), end=3)
+    row = r["samples"][0]
+    assert row["capacity_limited"] and row["shares"] == 900
+    assert row["prior_amount"] == 1_000_000
+    stress = r["execution_stress"]
+    assert stress["gross"] == 9900 and stress["fees"] == row["buy_tax"]
+    assert stress["slippage"][1]["drag"] == 9.9
+    assert [b["over"] for b in stress["scale"]] == [0, 1, 1]
+    assert stress["max_ratio"] == .99 and stress["limited"] == 1
+    set_amount(1, 0)
+    missing = run(days, mode(max_turnover_pct=1))
+    assert missing["samples"][0]["status"] == "no_quota"
+    assert "成交额" in missing["samples"][0]["status_label"]
+    assert missing["execution_stress"]["max_ratio"] is None
+    assert run(days, mode())["samples"][0]["shares"] == 1800
+
+
+def test_250_daily_restores_match_uninterrupted_simulator_and_duplicate_batch():
+    from backtest.tactics.engine import WARMUP_DAYS
+    from backtest.tactics.portfolio import Simulator, checked_mode
+    stocks: dict[str, dict[int, Any]] = {"600001": {n: "zt" for n in range(1, 250, 17)},
+              "600002": {n: "zt" for n in range(3, 250, 19)}}
+    for n in range(4, 250, 17):
+        stocks["600001"][n] = "halt"
+    stocks["600001"][3] = (5.25, 5.25, 5.25, 5.25, 5.25)
+    days = days_of(250, stocks)
+    days[3]["xdiv"] = {"600001": [5.0, 10.0, 0.0, 0.0]}
+    m = mode({"tactic": hold(5), "lot": 1}, max_turnover_pct=0.3)
+    baseline = Simulator(checked_mode(m), Config(), None, 100_000)
+    state = None
+    start = days[0]["date"]
+    for i, day in enumerate(columnar.as_light(days)):
+        baseline.step(day)
+        window = days[max(0, i - WARMUP_DAYS - 1):i + 1]
+        out = book_days(m, window, start, state=state, capital=100_000)
+        assert out["sim"] == baseline.book(), i
+        assert out["steps"] == [baseline.day_summary()], i
+        if i in (4, 151, 249):
+            assert book_days(m, window, start, state=state, capital=100_000) == out
+            duplicate = book_days(m, window, start, state=out["state"], capital=100_000)
+            assert duplicate["steps"] == []
+            assert duplicate["sim"] == out["sim"]
+        state = out["state"]
+    assert baseline.book()["dividends_total"] > 0
+
+
+def test_intraday_missing_minutes_block_new_at_close_and_appear_in_daily_step():
+    from backtest.tests.test_tactics_phase3 import cond
+    days = days_of(4, {"600001": {1: "zt"}, "600002": {2: "zt"}})
+    m = mode({"tactic": hold(3, fill={"at": "close", "skip_limit_open": True, "defer_days": 0}), "lot": 1},
+             risk=[{"when": "intraday", "at": at, "conditions": [cond("acct_day_pnl_pct", "<=", -5)],
+                    "action": "no_new", "value": 1} for at in (1000, 1400)])
+    out = book_days(m, days, D[0])
+    assert [event["action"] for event in out["steps"][-1]["risk_triggered"]] == ["unverified", "unverified"]
+    assert out["state"]["missing_days"]["risk"] == 1
+    assert out["sim"]["skipped_today"][0]["status"] == "no_open"
+
+
+def test_unknown_gate_and_close_risk_cannot_clear_a_new_position():
+    days = days_of(7, {"600001": {1: "zt"}})
+    days[1]["market"]["zt_count"] = None
+    condition = {"ind": "zt_count", "op": ">=", "value": 1000}
+    enforce = mode(open_gate={"rules": [condition], "enforce": True})
+    sim = book_days(enforce, days[:2], D[0])["sim"]
+    assert sim["plan"]["open_gate"]["unknown"] and not sim["plan"]["open"]
+    assert sim["plan"]["risk_triggered"][0]["action"] == "unverified"
+    assert run(days, enforce)["samples"][0]["status"] == "no_open"
+    assert run(days, mode(open_gate={"rules": [condition], "enforce": False}))["samples"][0]["status"] == "counted"
+    risk = mode(risk=[{"when": "close", "conditions": [condition], "action": "no_new", "value": 1}])
+    result = run(days, risk)
+    assert result["samples"][0]["status"] == "no_open"
+    assert result["risk_log"][0]["action"] == "unverified"
+    assert result["position_impact"]["risk_triggered"] == 0
+
+def test_isolated_contrast_retains_original(tmp_path, monkeypatch):
+    days, mode = busy_panel()
+    install(tmp_path, days)
+    monkeypatch.setenv("VRA_DATA_ROOT", str(tmp_path))
+    req = {"mode": {**mode, "max_turnover_pct": 0.00001}, "range": {"start": D[2], "end": D[15]}}
+    base = run_mode(req, root=tmp_path, today=date.fromisoformat(D[20]))
+    for axis in ("slots", "theme", "picks", "liquidity"):
+        out = run_mode(dict(req, contrast=axis), root=tmp_path, today=date.fromisoformat(D[20]))
+        assert base["curve"] == out["curve"] and out["capital"] == base["capital"]
+        assert out["contrast"]["changed"] == sum("alternate" in r for r in out["samples"])
+    assert out["contrast"]["first"] and out["contrast"]["changed"] > 0
+    reference = run_mode(dict(req, mode=mode), root=tmp_path, today=date.fromisoformat(D[20]))
+    assert out["contrast"]["total"] == reference["capital"]["total_return_pct"]

@@ -47,7 +47,7 @@ function ratioCell(stats: TacticStats, c: StatCell): StatCell {
   return c.missing && stats.n > 0 && stats.profit_loss_ratio_reason ? { ...c, text: stats.profit_loss_ratio_reason } : c;
 }
 
-export function statCells(stats: TacticStats): StatCell[] {
+export function statCells(stats: TacticStats, clustered = false): StatCell[] {
   const cell = (key: StatKey, label: string, v: number | null, fmt: (v: number) => string, o: { signed?: boolean; meanLike?: boolean; sub?: string; hint?: string } = {}): StatCell => {
     const ok = v !== null && v !== undefined && Number.isFinite(v);
     return { key, label, value: ok ? v : null, text: ok ? fmt(v) : missingText(stats, !!o.meanLike), signed: !!o.signed, sub: ok ? o.sub : undefined, hint: o.hint, missing: !ok };
@@ -58,12 +58,12 @@ export function statCells(stats: TacticStats): StatCell[] {
     cell("win_rate", "胜率", stats.win_rate, (v) => pct(v, false), { hint: "盈利笔数 ÷ 计入笔数，持平不算盈利" }),
     ratioCell(stats, cell("profit_loss_ratio", "盈亏比", stats.profit_loss_ratio, (v) => v.toFixed(2), { meanLike: true, hint: "盈利样本的平均收益 ÷ 亏损样本平均收益的绝对值" })),
     { key: "n", label: "笔数", value: stats.n, text: String(stats.n), signed: false, missing: false, hint: "计入统计的笔数（已了结）" },
-    cell("avg_return", "平均收益", stats.avg_return, (v) => pct(v, true), {
+    cell("avg_return", "单笔平均收益", stats.avg_return, (v) => pct(v, true), {
       signed: true, meanLike: true, hint: "每笔等权，已扣佣金、印花税、过户费和滑点",
-      sub: ci ? `90% 区间 ${pct(ci[0], true)} ~ ${pct(ci[1], true)}（正态近似，偏窄）` : undefined,
+      sub: ci ? `90% 区间 ${pct(ci[0], true)} ~ ${pct(ci[1], true)}${clustered ? "（按信号日分块）" : "（正态近似，偏窄）"}` : undefined,
     }),
     cell("median_return", "中位收益", stats.median_return, (v) => pct(v, true), { signed: true }),
-    cell("avg_excess", "平均超额", stats.avg_excess, (v) => pct(v, true), { signed: true, meanLike: true, sub: "相对同期上证指数", hint: "每笔净收益 − 同一买卖时点的上证指数涨跌幅" }),
+    cell("avg_excess", "平均超额", stats.avg_excess, (v) => pct(v, true), { signed: true, meanLike: true, sub: "相对同期上证指数", hint: "每笔净收益减去同期上证指数涨跌幅。盘中成交使用日线近似，非逐分钟对照" }),
     cell("max_gain", "最大单笔盈利", stats.max_gain, (v) => pct(v, true), { signed: true }),
     cell("max_loss", "最大单笔亏损", stats.max_loss, (v) => pct(v, true), { signed: true }),
     cell("max_consecutive_losses", "最长连亏", stats.max_consecutive_losses, (v) => `${v} 笔`),
@@ -136,7 +136,7 @@ export function ownerLabel(record: Pick<RunRecord, "owner">): string {
 
 export function backHref(record: Pick<RunRecord, "owner">): string {
   const id = encodeURIComponent(record.owner.id);
-  return record.owner.kind === "tactic" ? `/modes/tactics?tactic=${id}` : `/modes/tactics?preset=${id}`;
+  return record.owner.kind === "tactic" ? `/modes/tactics?tactic=${id}&version=${record.owner.version}` : `/modes/tactics?preset=${id}`;
 }
 
 /** 请求的区间被面板覆盖范围夹过 */

@@ -226,7 +226,7 @@ def evaluate(readings: dict, config: Optional[dict] = None, session: str = "clos
         verdict = "long"
     elif met + unknown <= cfg["long_short"]["short_max"]:
         verdict = "short"
-    elif unknown and met + unknown >= cfg["long_short"]["long_min"]:
+    elif unknown and (met + unknown >= cfg["long_short"]["long_min"] or met <= cfg["long_short"]["short_max"]):
         verdict = None                                    # 缺的判据足以改变结论
     else:
         verdict = "neutral"
@@ -240,6 +240,9 @@ def evaluate(readings: dict, config: Optional[dict] = None, session: str = "clos
         blocked = blocked or hit is True
         rules.append({"ind": rule["ind"], "text": _rule_text(rule), "unit": _unit(rule["ind"]), "raw": raw if _num(raw) or isinstance(raw, bool) else None,
                       "hit": hit})
+    unresolved = any(r["hit"] is None for r in rules)
+    if unresolved:
+        score = None  # 必要约束未核验，不能让剩余分项看起来像完整评分
     risk: Optional[str]
     if blocked:
         risk = "high"
@@ -255,9 +258,10 @@ def evaluate(readings: dict, config: Optional[dict] = None, session: str = "clos
                        "long_min": cfg["long_short"]["long_min"], "short_max": cfg["long_short"]["short_max"],
                        "criteria": criteria},
         "score": {"value": score, "items": score_items},
-        "rules": rules, "blocked": blocked,
-        "blocked_text": "绝对规则触发：" + "；".join(r["text"] for r in rules if r["hit"]) if blocked else None,
-        "risk": risk, "risk_label": RISKS.get(risk or ""),
+        "rules": rules, "blocked": blocked, "unknown": unresolved,
+        "blocked_text": "绝对规则触发：" + "；".join(r["text"] for r in rules if r["hit"]) if blocked else
+                        "绝对规则缺数据，未核验" if unresolved else None,
+        "risk": risk, "risk_label": RISKS.get(risk or "", "未核验"),
         "statement": STATEMENT,
     }
 

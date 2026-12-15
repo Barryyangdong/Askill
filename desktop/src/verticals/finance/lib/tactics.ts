@@ -6,6 +6,7 @@
  * 战法和回测结果是规则与模拟统计，不是用户的真实成交：不进台账，也不登记进 AI 的页面上下文。
  */
 import { callBackend } from "./backend";
+import type { PathStats, ReturnPath } from "../tactics/returnPath";
 
 // ------------------------------------------------------------------ 指标目录
 
@@ -84,7 +85,7 @@ export interface TacticAst {
   timing: ConditionGroup;
   theme: ConditionGroup;
   stock: ConditionGroup;
-  rank: { by: string; param?: number; dir: "desc" | "asc"; top: number; skip_prev_selected: boolean };
+  rank: { by: string; param?: number; dir: "desc" | "asc"; top: number; dedupe?: "passed" | "ranked" | "none"; skip_prev_selected: boolean };
   /** 盘中买点组，最多 5 组，任一组满足即买。老版本的战法里没有这个字段 */
   buy_groups?: BuyGroup[];
   /** intraday = T+1 盘中按买点组买（触发后下一分钟的开盘价）；填了买点组时一律是它 */
@@ -104,6 +105,7 @@ export interface RuleLine { section: string; text: string }
 export type RunRange = { months: 3 | 6 | 12 | 24 } | { start: string; end: string };
 
 export interface RunSettings {
+  execution?: "strict" | "explore";
   range: RunRange;
   commission_bps: number;
   slippage_pct: number;
@@ -114,7 +116,7 @@ export interface RunSettings {
 export const DEFAULT_RUN_SETTINGS: RunSettings = { range: { months: 3 }, commission_bps: 2.5, slippage_pct: 0.1, oos_ratio: 0.3 };
 
 /** 统计块：`stats`、`tiers[].stats`、`split.*.stats` 同一形状。样本少于 20 笔时均值类是 null */
-export interface TacticStats {
+export interface TacticStats extends PathStats {
   n: number;
   win_rate: number | null;
   profit_loss_ratio: number | null;
@@ -148,6 +150,11 @@ export interface TacticSampleTier {
 }
 
 export interface TacticSample {
+  rank?: number | null;
+  signal_time?: number | null;
+  sell_time?: number | null;
+  sell_at?: "open" | "close" | null;
+  ambiguous?: boolean;
   event_date: string;
   code: string;
   name: string;
@@ -192,8 +199,31 @@ export interface TacticFunnel {
 
 export interface SplitSide { start: string | null; end: string | null; trading_days: number; stats: TacticStats }
 
+export interface TacticAudit {
+  controls?: { label: string; n: number; paired_pct: number|null; control_pct: number|null; diff_pct: number|null; note: string }[];
+  version: number;
+  execution: "strict" | "explore";
+  rules_hash: string;
+  snapshot_id: string;
+  rank_missing: number;
+  stock_count: number;
+  day_equal_pct: number | null;
+  without_best_day_pct: number | null;
+  without_best_stock_pct: number | null;
+  tail5_pct: number | null;
+  fill_pct: number | null;
+  ambiguous: number;
+  ci_note: string;
+  stress: { label: string; avg_pct: number | null; n: number }[];
+  windows: { start: string; end: string; n: number; days: number; avg_pct: number | null; win_pct: number | null }[];
+  cross_boundary: number;
+}
+
 export interface TacticReport {
+  nav?: ReturnPath;
+  audit?: TacticAudit;
   header: {
+    provenance?: {snapshot: string; engine: string; signature: string; execution: string; rule: string};
     ran_at: string;
     data_as_of: string;
     range: { requested_start: string; requested_end: string; start: string; end: string };
@@ -283,6 +313,7 @@ export interface ModeSpec {
   default_tier: number;
   max_holdings: number;
   max_per_stock: number;
+  max_turnover_pct?: number | null;
   max_per_theme: number | null;
   pick_cap: number;
   take_order: "by_order" | "round_robin";
@@ -307,7 +338,7 @@ export interface ModeRefInfo {
   in_trash?: boolean;
 }
 
-export interface ModeRunSettings extends RunSettings { capital: number }
+export interface ModeRunSettings extends RunSettings { capital: number; contrast?:string }
 export const DEFAULT_MODE_RUN_SETTINGS: ModeRunSettings = { range: { months: 6 }, commission_bps: 2.5, slippage_pct: 0.1, oos_ratio: 0.3, capital: 200000 };
 
 export interface ModeStats extends TacticStats { holding?: number; holding_float_pnl?: number | null; holding_float_pct?: number | null }
@@ -348,6 +379,8 @@ export interface ModeStrategyRow {
   timing_blocked_days: number; rejected_conditions: TacticReport["rejected_conditions"];
 }
 export interface ModeSample {
+  budget?:number; capacity_limited?:boolean; slots_before?:number; cash_before?:number; decision_day?:string;
+  difference_day?:string; alternate?:{status_label:string;buy_date:string|null;shares:number|null;amount:number|null;sell_date:string|null;pnl:number|null};
   event_date: string; code: string; name: string;
   /** 模式里第几条战法（从 0 数） */
   strategy: number; strategy_name: string; strategy_id: string | null; strategy_version: number | null;
@@ -372,7 +405,16 @@ export interface ResolvedMode {
   open_gate?: OpenGateConfig | null;
   [k: string]: unknown;
 }
+export interface ModeStress {
+  gross: number; fees: number; avg_invested: number | null; underwater: number;
+  limit: number | null; assumed_limit: number; limited: number; measured: number; filled: number; max_ratio: number | null;
+  scale: { multiple: number; over: number }[];
+  slippage: { bps: number; drag: number; return_pct: number }[];
+}
+
 export interface ModeReport {
+  contrast?:{axis:string;label:string;changed:number;total:number;final:number;first:ModeSample|null;through:string};
+  execution_stress?: ModeStress;
   header: TacticReport["header"];
   mode: ResolvedMode;
   rules_text: string[];
@@ -395,10 +437,10 @@ export interface ModeReport {
   monthly: TacticReport["monthly"];
   strategies: ModeStrategyRow[];
   distribution: TacticReport["distribution"];
-  split: { ratio: number; split_date: string | null; in_sample: ModeSplitSide; out_of_sample: ModeSplitSide; note: string } | null;
+  split: { cross_boundary?: number; ratio: number; split_date: string | null; in_sample: ModeSplitSide; out_of_sample: ModeSplitSide; note: string } | null;
   funnel: { selected: number; items: FunnelItem[]; sum: number; sum_matches: boolean; passed_before_rank: number; note: string };
   samples: ModeSample[];
-  risk_log: { date: string; rule: number; action: RiskAction; sell: string[]; when?: "close" | "intraday"; at?: number | null }[];
+  risk_log: { date: string; rule: number; action: RiskAction | "unverified"; sell: string[]; when?: "close" | "intraday"; at?: number | null }[];
   event_days: number;
   condition_missing_days: { tier: number; gate: number; risk: number; note: string };
   statement: string;
@@ -480,10 +522,11 @@ export interface SimHolding {
   hold_peak_pct?: number | null; hold_drawdown_pct?: number | null; hold_no_high_days?: number | null; buy_time?: number | null; dividends?: number | null;
 }
 /** at：「开盘」「收盘」或「盘中 09:32」 */
-export interface SimBuy { code: string; name: string; strategy: number; strategy_name: string; event_date: string; price: number; shares: number; amount: number; position_pct: number | null; at: string; commission?: number | null; buy_time?: number | null }
+export interface SimBuy { capacity_limited?: boolean; prior_amount?: number | null; budget?: number; code: string; name: string; strategy: number; strategy_name: string; event_date: string; price: number; shares: number; amount: number; position_pct: number | null; at: string; commission?: number | null; buy_time?: number | null }
 export interface SimSell { code: string; name: string; strategy: number; strategy_name: string; buy_date: string; price: number; shares: number; amount: number; reason: string; return_pct: number | null; pnl: number | null; at: string; commission?: number | null }
 export interface SimSkip { code: string; name: string; strategy: number; strategy_name: string; event_date: string; status: string; reason: string }
 export interface PlanCandidate {
+  capacity?: number | null;
   order: number; code: string; name: string; strategy: number; strategy_name: string; strategy_id: string | null; strategy_version: number | null;
   event_date: string; rank_in_strategy: number | null; rank_by: string; rank_by_label: string; rank_dir: "desc" | "asc"; rank_value: number | null; rank_text: string;
   buy_at: string; planned_amount: number; themes: string[] | null; deferred: boolean; note: string | null;
@@ -500,12 +543,12 @@ export interface SimPlan {
   for: string; based_on: string; open: boolean; open_reason: string;
   cap_tenths: number; cap_amount: number; tier: number | null; position_tenths_now: number;
   free_slots: number; slots_freed_if_planned_sells_fill: number; max_holdings: number;
-  risk_triggered: { rule: number; action: RiskAction; value?: number | null; text: string; sell: string[] }[];
+  risk_triggered: { rule: number; action: RiskAction | "unverified"; value?: number | null; text: string; sell: string[] }[];
   candidates: PlanCandidate[];
   holdings: PlanHolding[];
   note: string;
   /** 按 based_on 那天收盘的读数判的开仓风险；enforced = 模式配了「高风险不开新仓」 */
-  open_gate?: { risk: "low" | "mid" | "high" | null; score: number | null; blocked: boolean; enforced: boolean } | null;
+  open_gate?: { unknown?: boolean; risk: "low" | "mid" | "high" | null; score: number | null; blocked: boolean; enforced: boolean } | null;
 }
 /** 某一天收盘后的账本和下一个交易日的计划（`mode_book` 的 sim） */
 export interface ModeSim {
@@ -528,9 +571,17 @@ export interface BookStepRow {
 /** 某一天的完整流水 */
 export interface BookStep extends Omit<BookStepRow, "skipped" | "dividend_count" | "risk"> {
   buys_list: SimBuy[]; sells_list: SimSell[]; skipped_list: SimSkip[]; dividends_list: DividendEntry[];
-  risk_triggered: { rule: number; action: RiskAction; text?: string; sell?: string[]; when?: string; at?: number | null }[];
+  risk_triggered: { rule: number; action: RiskAction | "unverified"; text?: string; sell?: string[]; when?: string; at?: number | null }[];
+}
+export interface FrozenPlan {
+  snapshot?: string; engine?: string;
+  plan: SimPlan; version: number; recorded_at: string | null;
+  source: "replay" | "legacy" | "latest"; matches: boolean; changed: boolean;
 }
 export interface ModeBookDay {
+  legacy?: boolean;
+  original?: FrozenPlan | null;
+  prior?: FrozenPlan | null;
   book: ModeBookSummary | null;
   /** 有账本的日子（从早到晚） */
   dates: string[];
@@ -575,6 +626,8 @@ export type RunStatus = "running" | "done" | "refused" | "failed" | "cancelled";
 
 /** 一次回测的摘要：战法库和历史回测列表用，不带样本明细 */
 export interface RunSummary {
+  provenance?: TacticReport["header"]["provenance"];
+  forward?: string;
   run_id: string;
   owner: RunOwner;
   /** 回测时的战法名 */
@@ -741,12 +794,14 @@ export interface TodayPick {
 }
 export interface TodayMissing { code: string; name: string; conditions: { section: string; condition: string; reason: string }[] }
 export interface TodayResult {
+  stages?: { label: string; input: number; passed: number; missing: number }[];
+  explain?: {code: string; name: string; status: string; reason: string; basis: TodayBasisLine[]; rank: number | null; rank_shown: string} | null;
   date: string;
   panel: { first: string; last: string };
   tactic_name: string;
   rules_text: string[];
   timing: { result: boolean | null; mode: "all" | "any"; items: { condition: string; value: string; ok: boolean | null; reason: string | null }[] };
-  rank: { text: string; top: number; skip_prev_selected: boolean };
+  rank: { text: string; top: number; dedupe?: "passed" | "ranked" | "none"; skip_prev_selected: boolean };
   buy_at: string;
   picks: TodayPick[];
   counts: { stocks: number; passed: number; missing: number; consecutive: number; rank_cut: number; picked: number };
@@ -801,7 +856,7 @@ export const tacticsApi = {
   modeRestore: (id: string) => post<{ ok: true; view: TacticsView }>({ action: "mode_restore", id }),
   modePurge: (id: string) => post<{ ok: true; view: TacticsView }>({ action: "mode_purge", id }),
   modeRunCancel: (runId: string) => post<CancelResult>({ action: "mode_run_cancel", run_id: runId }),
-  modeRunSamples: (runId: string, q: SampleQuery = {}, signal?: AbortSignal) => post<SamplePage<ModeSample>>({ action: "mode_run_samples", run_id: runId, ...q }, signal),
+  modeRunSamples: (runId: string, q: SampleQuery & {trace?:boolean;term?:string;start?:string;end?:string;changes?:boolean;limited?:boolean} = {}, signal?: AbortSignal) => post<SamplePage<ModeSample>>({ action: "mode_run_samples", run_id: runId, ...q }, signal),
   modeRunCsv: (runId: string, q: Pick<SampleQuery, "filter" | "sort"> = {}) => post<CsvFile>({ action: "mode_run_csv", run_id: runId, ...q }),
   /** 启用记账要给开始记账日和初始资金；停用只传 enabled: false */
   modeToggle: (id: string, req: { enabled: false } | { enabled: true; start: string; capital: number; commission_bps?: number; slippage_pct?: number }) =>

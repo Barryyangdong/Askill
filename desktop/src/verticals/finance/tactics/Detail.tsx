@@ -1,18 +1,17 @@
 /**
  * 战法详情（右侧）：头部操作、六格统计、规则文字版、回测设置、本机数据覆盖范围、历史回测、今日入选。
- * 除「今日入选」自己点了才取数外，都是纯展示。
+ * 查看旧版本时按需读取最近的回测摘要；今日入选仅在主动筛选时计算。
  * 规则文字直接用 Python 渲染好的；统计只来自最近一次回测，没回测过、没跑成、样本不足各写各的，不写成 0。
  */
-import { useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
-import { Copy, Pencil, Play, RefreshCw, Settings2, X } from "lucide-react";
+import { lazy, Suspense, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { Copy, History, Pencil, Play, RefreshCw, Settings2, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { Floating } from "./Floating";
 import { When } from "./When";
 import {
   LOW_SAMPLE_N, RANGE_MONTHS, TACTIC_FOOTNOTE, fmtNum, fmtPct, localZone, rangeLabel, toneOf,
-  type IndicatorSide, type MyTactic, type PanelStatus, type PresetTactic, type RuleLine, type RunSettings, type RunSummary, type SideRun, type SideView, type TacticsView,
+  type IndicatorSide, type MyTactic, type PanelStatus, type PresetTactic, tacticsApi, type RunSettings, type RunSummary, type SideRun, type SideView, type TacticsView,
 } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Field";
@@ -21,6 +20,10 @@ import { Panel } from "@/components/ui/Panel";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { Switch } from "@/components/ui/Switch";
 import { PRESET_EXAMPLE_TAG, PRESET_EXPLORE_TAG } from "./Library";
+import { RuleFlow, splitRuleText, versionRules } from "./RuleFlow";
+import { Preflight, usePreflight } from "./Preflight";
+import { Progress, ReportLink, RunDesk } from "./runDesk";
+import type { TodayResult, TacticAst } from "@/lib/tactics";
 import { TodayPicks } from "./TodayPicks";
 import { monthsNote, rangeNote, settingsBrief, settingsProblem } from "./settingsModel";
 import "./tactics.css";
@@ -29,15 +32,11 @@ export { TACTIC_FOOTNOTE };
 
 export type DetailTarget = { kind: "preset"; preset: PresetTactic } | { kind: "mine"; tactic: MyTactic };
 
-/** 「【择股】（全部满足）…」→ 段名和正文 */
-export function splitRuleText(line: string): RuleLine {
-  const m = /^【(.+?)】(.*)$/s.exec(line);
-  return m ? { section: m[1]!, text: m[2]! } : { section: "", text: line };
-}
+export { splitRuleText };
 
 export interface DetailCell { label: string; value: string; tone?: string; muted?: boolean }
 
-/** 六格统计：笔数、胜率、盈亏比、平均收益、最大单笔盈利、最大单笔亏损 */
+/** 六格统计：新版回测给累计收益路径的摘要；旧记录保留原来的样本口径（笔数、胜率、盈亏比、平均收益、最大单笔盈利、最大单笔亏损） */
 export function detailCells(run: RunSummary | null): DetailCell[] {
   const labels = ["笔数", "胜率", "盈亏比", "平均收益", "最大单笔盈利", "最大单笔亏损"];
   const all = (value: string): DetailCell[] => labels.map((label) => ({ label, value, muted: true }));
@@ -46,6 +45,17 @@ export function detailCells(run: RunSummary | null): DetailCell[] {
   if (run.status === "cancelled") return all("已取消");
   if (run.status !== "done" || !run.stats) return all("没跑成");
   const s = run.stats;
+  if (s.nav_return_pct != null) {
+    const dd = s.nav_drawdown_pct == null ? null : -s.nav_drawdown_pct;
+    return [
+      { label: "累计收益率", value: fmtPct(s.nav_return_pct, 2, true), tone: toneOf(s.nav_return_pct) },
+      { label: "最大回撤", value: fmtPct(dd), tone: toneOf(dd) },
+      { label: "买入笔数", value: String(s.nav_trades ?? "—") },
+      { label: "已平仓", value: String(s.nav_closed ?? "—") },
+      { label: "平仓胜率", value: fmtPct(s.nav_win_rate, 1) },
+      { label: "单笔平均收益", value: fmtPct(s.nav_avg_return_pct, 2, true), tone: toneOf(s.nav_avg_return_pct) },
+    ];
+  }
   if (s.n === 0) return [{ label: "笔数", value: "0" }, ...labels.slice(1).map((label) => ({ label, value: "没有样本", muted: true }))];
   const low = `样本不足 ${LOW_SAMPLE_N} 笔`;
   const mean = (v: number | null, text: string, tone?: string): Omit<DetailCell, "label"> => v === null ? { value: s.low_sample ? low : "没算出来", muted: true } : { value: text, tone };
@@ -200,7 +210,11 @@ export function RunSettingsForm({ settings, panel, onChange }: { settings: RunSe
           <Input size="sm" block className="num mt-1" inputMode="decimal" defaultValue={pctIn(settings.oos_ratio * 100)} key={`o${settings.oos_ratio}`} onBlur={(e) => onChange({ ...settings, oos_ratio: num(e.target.value, settings.oos_ratio * 100) / 100 })} />
         </label>
       </div>
-      <p className="text-micro leading-5 text-3">佣金单边计，印花税和过户费按成交日的费率另算；滑点买入加价、卖出减价；样本外按事件日先后切出最后一段，0 = 不切。</p>
+      {!("capital" in settings) && <div className="ts-row text-caption text-2">
+        除权处理 <SegmentedToggle label="除权处理" value={settings.ex_right ?? "adjust"} options={[{key:"adjust",label:"复权"},{key:"drop",label:"剔除"}]}
+          onChange={v=>onChange({...settings,ex_right:v as "adjust"|"drop"})}/>
+      </div>}
+      <p className="text-micro leading-5 text-3">佣金单边计，印花税和过户费按成交日另算。滑点买入加价、卖出减价。样本外按事件日留出末段，0 表示不切分。</p>
       {problem && <Notice tone="error" role="alert" className="text-caption text-2">{problem}</Notice>}
     </div>
   );
@@ -217,20 +231,30 @@ function SettingsPop({ settings, panel, onChange }: { settings: RunSettings; pan
   );
 }
 
+const InlineReport = lazy(() => import("./ReportPage").then(m => ({ default:m.InlineReport })));
+
 function RunLine({ run, current }: { run: RunSummary; current: number | null }) {
   const s = run.stats;
   const version = run.owner.kind === "tactic" ? `v${run.owner.version}` : "预设";
+  const hasPath = s?.nav_return_pct != null;
   return (
     <tr className="border-t border-line">
-      <td className="num py-1.5 pr-3 text-2"><When iso={run.started_at} /></td>
+      <td className="num py-1.5 pr-3 text-2"><When iso={run.started_at} /><span className="ts-tip block">{run.forward?"前向验证":run.provenance?.execution==="strict"?"严格执行":run.provenance?.execution==="explore"?"历史探索":"旧版口径"}</span></td>
       <td className="num py-1.5 pr-3 text-2">{version}{current !== null && run.owner.version !== current && <span className="ml-1 text-micro text-3">旧版</span>}</td>
       <td className="num py-1.5 pr-3 text-2">{run.range ? `${run.range.start} 至 ${run.range.end}` : rangeLabel(run.settings.range)}</td>
       {run.status === "done" && s ? <>
-        <td className="num py-1.5 pr-3 text-right text-1">{s.n}</td>
+        <td className={cn("num py-1.5 pr-3 text-right", toneOf(s.nav_return_pct))} title={s.nav_reason ?? undefined}>{fmtPct(s.nav_return_pct, 2, true)}</td>
+        {hasPath ? <>
+          <td className="num py-1.5 pr-3 text-right text-1">{s.nav_trades}</td>
+          <td className="num py-1.5 pr-3 text-right text-1">{fmtPct(s.nav_win_rate, 1)}</td>
+          <td className={cn("num py-1.5 pr-3 text-right", toneOf(s.nav_avg_return_pct))}>{fmtPct(s.nav_avg_return_pct, 2, true)}</td>
+        </> : <>
+        <td className="num py-1.5 pr-3 text-right text-1">样本 {s.n}</td>
         <td className="num py-1.5 pr-3 text-right text-1">{s.n ? fmtPct(s.win_rate, 1) : "没有样本"}</td>
         <td className={cn("num py-1.5 pr-3 text-right", s.avg_return === null ? "text-3" : toneOf(s.avg_return))}>{s.avg_return === null ? (s.n ? `不足 ${LOW_SAMPLE_N} 笔` : "—") : fmtPct(s.avg_return, 2, true)}</td>
-      </> : <td colSpan={3} className="py-1.5 pr-3 text-3">{run.status === "running" ? "回测中" : run.status === "cancelled" ? "已取消，没有统计" : run.status === "refused" ? `没跑成：${run.refused?.reason ?? ""}` : `出错：${run.error ?? ""}`}</td>}
-      <td className="py-1.5 text-right"><Link className="text-caption text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={`/modes/report/${encodeURIComponent(run.run_id)}`}>报告</Link></td>
+        </>}
+      </> : <td colSpan={4} className="py-1.5 pr-3 text-3">{run.status === "running" ? "回测中" : run.status === "cancelled" ? "已取消，没有统计" : run.status === "refused" ? `没跑成：${run.refused?.reason ?? ""}` : `出错：${run.error ?? ""}`}</td>}
+      <td className="py-1.5 text-right"><ReportLink className="td-history-link" id={run.run_id} version={run.owner.version}>报告</ReportLink></td>
     </tr>
   );
 }
@@ -257,11 +281,36 @@ export interface TacticDetailProps {
   cancelling?: boolean;
   onEdit: () => void;
   onClone: () => void;
+  onVariant?: (ast:TacticAst)=>void;
   onToggle: (enabled: boolean) => void;
   onHistory: () => void;
   onPanelUpdate: () => void;
   /** 刚点更新面板被拒绝了：那句进度说明 */
   panelRefused?: { reason: string; remedy: string } | null;
+}
+
+// last_run 是战法级别的，跨版本时只能从保留的历史中定位同一版本。
+function useVersionRun(mine: MyTactic | null, version: number | undefined, history: RunSummary[] | null | undefined) {
+  const id = mine?.id, latest = mine?.last_run;
+  const direct = latest?.owner.kind === "tactic" && latest.owner.id === id && latest.owner.version === version;
+  const key = mine?.run_count && !direct ? `${id}:${mine.run_count}:${latest?.run_id}:${latest?.status}` : "";
+  const [data, setData] = useState<{ key: string; runs: RunSummary[]; error?: string }>();
+  useEffect(() => {
+    if (!key || !id || history) return;
+    const controller = new AbortController();
+    tacticsApi.runs({ tactic_id: id }, controller.signal).then(({ runs }) => {
+      if (!controller.signal.aborted) setData({ key, runs });
+    }).catch(() => {
+      if (!controller.signal.aborted) setData({ key, runs: [], error: "未能核对当前版本的回测，请刷新重试。" });
+    });
+    return () => controller.abort();
+  }, [key, id, history]);
+  const cached = data?.key === key ? data : null;
+  const runs = history ?? cached?.runs;
+  return {
+    run: direct ? latest : runs?.find(r => r.owner.kind === "tactic" && r.owner.id === id && r.owner.version === version),
+    status: key ? (!history && cached?.error) || (runs ? `最近 20 次记录中没有 v${version} 的回测。` : `正在核对 v${version} 的回测…`) : "未回测",
+  };
 }
 
 export function TacticDetail(p: TacticDetailProps) {
@@ -270,21 +319,47 @@ export function TacticDetail(p: TacticDetailProps) {
   const preset = target.kind === "preset" ? target.preset : null;
   const shown = mine ? (mine.versions.find((v) => v.version === (p.version ?? mine.version)) ?? mine.versions.at(-1)!) : null;
   const name = shown?.name ?? preset!.tactic.name;
-  const rules: RuleLine[] = shown ? (shown.rules.length ? shown.rules : shown.rules_text.map(splitRuleText)) : preset!.rules_text.map(splitRuleText);
-  const last = mine ? mine.last_run : preset!.last_run;
+  const rules = shown ? versionRules(shown) : preset!.rules_text.map(splitRuleText);
+  const key = mine ? `mine:${mine.id}:${shown!.version}` : `preset:${preset!.id}`;
+  const versionRun = useVersionRun(mine, shown?.version, p.historyError ? null : p.history);
+  const last = mine ? versionRun.run : preset!.last_run;
   const count = mine ? mine.run_count : preset!.run_count;
   const cov = { first: view.panel?.first ?? null, last: view.panel?.last ?? null };
   const problem = settingsProblem(settings, cov);
+  const ast = shown?.tactic ?? preset!.tactic;
+  const owner = mine ? { tactic_id: mine.id, version: shown!.version } : { preset: preset!.id };
+  const ready = !view.panel?.empty && !!cov.first && !!cov.last && view.panel?.ready !== false;
+  const publish = JSON.stringify([cov.first, cov.last, view.panel?.built_at]);
+  const preflight = usePreflight(owner, settings, publish, !!problem || !ready);
+  const [screen, setScreen] = useState<TodayResult>();
+  const launch = useRef<((path?:string,code?:string)=>void) | null>(null);
   const running = p.running || last?.status === "running";
-  const stale = mine && last && last.owner.kind === "tactic" && last.owner.version !== mine.version;
   const old = mine && shown && shown.version !== mine.version;
-  const cells = detailCells(running && last?.status !== "running" ? { ...(last ?? ({} as RunSummary)), status: "running" } as RunSummary : last);
-  const reportTo = last && last.status !== "running" ? `/modes/report/${encodeURIComponent(last.run_id)}` : null;
+  const otherRun = mine && view.running.find(r => r.owner.kind === "tactic" && r.owner.id === mine.id && r.owner.version !== shown!.version);
+  const cells = !running && last?.status === "done" && last.stats && (last.stats.n > 0 || last.stats.nav_return_pct != null) ? detailCells(last) : [];
+  const desk = useContext(RunDesk);
+  const head = useRef<HTMLElement>(null);
+  const focus = desk?.focus;
+  const showReport = (!!focus && !desk?.collapsed) || !!desk?.opening;
+  const working = desk?.live;
+  const latest = working?.run_id ?? last?.run_id;
+  const selected = showReport ? focus?.id : undefined;
+  const watching = !!working && working.run_id === focus?.id;
+  const history = !!p.history;
+  const previous = !!selected && !!latest && selected!==latest;
+  useEffect(() => {
+    if (!selected && !desk?.opening && !history) return;
+    const el = head.current?.parentElement;
+    if (!el) return;
+    const top = el.getBoundingClientRect().top;
+    const frame = document.getElementById("workspace-main")?.getBoundingClientRect().top ?? 0;
+    if (top < frame - 1 || top > window.innerHeight * .45) el.scrollIntoView({block:"start"});
+  }, [selected, desk?.opening, history]);
   return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <section className="panel min-w-0 p-4">
+    <div className="tc-detail flex min-w-0 flex-col gap-2">
+      <section ref={head} className="td-head panel min-w-0 p-4" data-results={showReport || undefined}>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <h3 className="text-title font-semibold text-1">{name}</h3>
+          <h3 className="min-w-0 break-words text-title font-semibold text-1">{name}</h3>
           {mine ? (
             mine.versions.length > 1 && p.onVersion ? (
               <select aria-label="看哪个版本" className="num h-7 rounded border border-line-strong bg-selected px-1.5 text-caption text-1" value={shown!.version} onChange={(e) => p.onVersion!(Number(e.target.value))}>
@@ -295,74 +370,97 @@ export function TacticDetail(p: TacticDetailProps) {
             <span className="text-caption text-3">预设 · {PRESET_EXAMPLE_TAG}</span>
             {preset!.explore && <span className="rounded-sm border border-warn/50 px-1 text-micro text-warn">{PRESET_EXPLORE_TAG}</span>}
           </>}
-          {mine && <Switch on={mine.enabled} disabled={p.busy} onChange={p.onToggle}><span className="text-caption text-2">{mine.enabled ? "启用" : "停用"}</span></Switch>}
-          <div className="ml-auto flex flex-wrap items-center gap-1.5">
-            <Button size="sm" variant="ghost" aria-expanded={!!p.history} onClick={p.onHistory}>历史回测（<span className="num">{count}</span> 次）</Button>
-            {reportTo ? <Link to={reportTo} className="inline-flex h-7 items-center rounded px-2 text-caption font-medium text-2 hover:bg-layer hover:text-1">查看完整报告</Link>
-              : <span className="inline-flex h-7 items-center px-2 text-caption text-4" title="还没有回测报告">查看完整报告</span>}
-            {mine ? <Button size="sm" icon={<Pencil />} disabled={p.busy} onClick={p.onEdit}>编辑</Button>
+          {mine && !old && <Switch on={mine.enabled} disabled={p.busy} onChange={p.onToggle}><span className="text-caption text-2">{mine.enabled ? "启用" : "停用"}</span></Switch>}
+          <div className="ml-auto flex flex-wrap items-center gap-1.5" role="group" aria-label="战法操作">
+            {showReport && <SettingsPop settings={settings} panel={view.panel} onChange={p.onSettings} />}
+            {old ? <Button size="sm" icon={<Copy />} disabled={p.busy} onClick={p.onEdit}>另存此版</Button>
+              : mine ? <Button size="sm" icon={<Pencil />} disabled={p.busy} onClick={p.onEdit}>编辑</Button>
               : <Button size="sm" icon={<Copy />} disabled={p.busy} onClick={p.onClone}>另存为我的战法</Button>}
-            <Button size="sm" variant="primary" icon={<Play />} loading={running} disabled={!!problem || p.busy} title={problem ?? undefined} onClick={p.onRun}>{running ? "回测中" : "回测"}</Button>
+            <Button size="sm" variant="primary" icon={<Play />} loading={running} disabled={running || !!otherRun || !!problem || p.busy || !preflight.data?.ready} title={problem ?? undefined} onClick={p.onRun}>{running ? "回测中" : "回测"}</Button>
             {running && p.onCancel && <Button size="sm" variant="ghost" icon={<X />} loading={p.cancelling} disabled={p.cancelling} title="停掉这次回测；不留半截的统计" onClick={p.onCancel}>取消</Button>}
           </div>
         </div>
-        {preset && <p className="mt-1.5 text-caption text-2">{preset.description} <span className="text-3">{preset.note}</span></p>}
+        {!showReport && preset && <p className="mt-1.5 text-caption text-2">{preset.description} <span className="text-3">{preset.note}</span></p>}
         {p.notice && <div className="mt-2 text-caption text-2">{p.notice}</div>}
 
-        <dl className="metric-strip mt-3 grid-cols-2 rounded bg-layer sm:grid-cols-3 xl:grid-cols-6" aria-label="最近一次回测">
+        <div className="td-tabs" role="group" aria-label="战法工作区">
+          <button type="button" aria-pressed={!showReport && !history} onClick={() => desk?.rules()}>规则与筛选</button>
+          <button type="button" disabled={!latest && !selected && !desk?.opening}
+            className="td-results" aria-pressed={showReport && !history}
+            onClick={() => { const id=selected ?? latest; if (id) desk?.open(id); }}>
+            {running && !previous && <i aria-hidden="true" />}回测结果
+            {running && !previous ? <small>计算中</small> : previous ? <small>历史</small> : null}
+          </button>
+          {(count > 0 || latest || history) && <button type="button" aria-pressed={history} aria-expanded={history} onClick={p.onHistory}>
+            <History aria-hidden="true"/>历史回测 <span className="num">{count}</span>
+          </button>}
+          {showReport && !previous && <span className="td-next num" title="修改回测设置只影响下一次运行">下次回测 · {settingsBrief(settings)}</span>}
+          {previous && <button data-new="" className="td-latest" type="button" onClick={()=>desk?.open(latest!)}>{running?"查看进度":"最新结果"} →</button>}
+          {!showReport && last?.status==="done" && !running &&
+            <ReportLink id={last.run_id} className="td-latest">收益曲线与逐笔交易 →</ReportLink>}
+        </div>
+        {!showReport && <>
+        {cells.length > 0 && <dl className="metric-strip mt-3 grid-cols-2 rounded bg-layer sm:grid-cols-3 xl:grid-cols-6" aria-label="最近一次回测">
           {cells.map((c) => (
             <div key={c.label} className="metric-strip-cell">
               <dt className="truncate text-micro text-2">{c.label}</dt>
               <dd className={cn("num mt-1 font-semibold", c.muted ? "text-body leading-5 text-3" : cn("truncate text-metric", c.tone ?? "text-1"))} title={c.muted ? c.value : undefined}>{c.value}</dd>
             </div>
           ))}
-        </dl>
-        <div className="mt-2 space-y-1 text-caption text-3">
+        </dl>}
+        <div className="mt-2 space-y-1 text-caption text-3" role="status">
+          {otherRun && <p>v{otherRun.owner.version} 正在回测。完成后可运行当前版本。</p>}
+          {!running && last?.status === "done" && last.stats && (last.stats.nav_return_pct != null ? (
+            (last.stats.nav_closed ?? 0) < LOW_SAMPLE_N && <p className="text-warn">{last.stats.nav_closed ? `已平仓不足 ${LOW_SAMPLE_N} 笔` : "暂无平仓交易"}</p>
+          ) : <p>{last.stats.nav_reason ? `累计收益率不可用 · ${last.stats.nav_reason}` : "旧报告仅含单笔样本统计，重新回测可查看累计收益率。"}</p>)}
+          {!running && last?.status === "done" && last.stats?.nav_return_pct == null && last.stats?.n === 0 && <p>笔数 0 · 没有样本</p>}
+          {!running && last?.status === "done" && !last.stats && <Notice>回测已完成，统计缺失。</Notice>}
+          {!running && last?.status === "refused" && !last.refused && <Notice>回测未执行，缺少原因。</Notice>}
           {last && last.status === "done" && <p className="num">
             <When iso={last.started_at} zone /> 回测 · {last.owner.kind === "tactic" ? `v${last.owner.version}` : "预设"} · {last.range ? `${last.range.start} 至 ${last.range.end}` : rangeLabel(last.settings.range)}
-            {last.trading_days !== null && ` · ${last.trading_days} 个交易日`}{last.default_hold !== null && ` · 默认看 ${last.default_hold} 日`}
+            {last.trading_days !== null && ` · ${last.trading_days} 个交易日`}{last.default_hold !== null && ` · 默认看 ${last.default_hold} 日`} · {last.forward?"前向验证":last.provenance?.execution==="strict"?"严格执行":last.provenance?.execution==="explore"?"历史探索":"旧版口径"}
           </p>}
-          {last?.status === "done" && last.stats && last.stats.n > 0 && last.stats.low_sample && <Notice>{last.stats.low_sample_reason ?? `样本不足 ${LOW_SAMPLE_N} 笔，均值类读数不显示。`}</Notice>}
-          {stale && last?.status === "done" && <Notice>这是 v{last.owner.version} 的回测。规则已经改到 v{mine!.version}，要重新回测。</Notice>}
+          {last?.status === "done" && last.stats && last.stats.nav_return_pct == null && last.stats.n > 0 && last.stats.low_sample && <Notice>{last.stats.low_sample_reason ?? `样本不足 ${LOW_SAMPLE_N} 笔，均值类读数不显示。`}</Notice>}
           {last?.status === "refused" && last.refused && <Notice>上次没跑成：{last.refused.reason}{last.refused.remedy && <span className="text-3">（{last.refused.remedy}）</span>}</Notice>}
           {last?.status === "failed" && <Notice tone="error">上次回测出错：{last.error ?? "原因不明"}</Notice>}
-          {last?.status === "cancelled" && !running && <p>上次回测取消了，没有统计。点「回测」重新跑一次。</p>}
-          {!last && !running && <p>还没回测过。点「回测」按下面的设置跑一次。</p>}
+          {last?.status === "cancelled" && !running && <p>上次回测已取消，没有统计。</p>}
+          {!last && !running && <p>{mine ? versionRun.status : "未回测"}</p>}
         </div>
-
-        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-2.5">
+        </>}
+        <div className="td-settings mt-3 border-t border-line" hidden={showReport}>
           <SettingsPop settings={settings} panel={view.panel} onChange={p.onSettings} />
-          <span className="num text-caption text-2">{settingsBrief(settings)}</span>
-          {problem ? <Notice tone="error" as="span" className="text-caption text-2">{problem}</Notice> : rangeNote(settings.range, cov) && <span className="text-caption text-warn">{rangeNote(settings.range, cov)}</span>}
+          <span className="td-settings-note num text-caption text-2">{settingsBrief(settings)}</span>
+          {problem ? (cov.first && cov.last && <Notice tone="error" as="span" className="text-caption text-2">{problem}</Notice>) : rangeNote(settings.range, cov) && <span className="text-caption text-warn">{rangeNote(settings.range, cov)}</span>}
         </div>
-        <div className="mt-2"><PanelCoverage panel={view.panel} errors={view.errors} onUpdate={p.onPanelUpdate} busy={p.busy} refused={p.panelRefused} side={view.indicators_side} sideRuns={view.side} /></div>
+        {showReport && problem && <Notice tone="error">{problem}</Notice>}
+        <div hidden={showReport && !!preflight.data?.ready && !problem}><Preflight published={view.panel?.last} state={preflight} ast={ast} target={owner} settings={settings} onSettings={p.onSettings} /></div>
+        {!showReport && <div className="mt-2"><PanelCoverage panel={view.panel} errors={view.errors} onUpdate={p.onPanelUpdate} busy={p.busy} refused={p.panelRefused} side={view.indicators_side} sideRuns={view.side} /></div>}
       </section>
-
-      <TodayPicks target={mine ? { tactic_id: mine.id, version: shown!.version } : { preset: preset!.id }} />
 
       {p.history && (
         <Panel title="历史回测" meta={<span className="num">{p.history.length} 次 · 每条战法留最近 20 次</span>}>
-          {p.historyError ? <Notice tone="error">{p.historyError}</Notice> : p.history.length ? (
+          {p.historyError ? <Notice tone="error">{p.historyError} <button type="button" className="ts-link" onClick={p.onHistory}>重试</button></Notice> : p.history.length ? (
             <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-caption">
-              <thead><tr className="text-micro text-3"><th className="py-1 pr-3 font-normal" title="回测是几点跑的，按这台电脑的时区">时间（<span className="num">{localZone()}</span>）</th><th className="py-1 pr-3 font-normal">版本</th><th className="py-1 pr-3 font-normal" title="交易日，北京时间">区间（交易日）</th><th className="py-1 pr-3 text-right font-normal">笔数</th><th className="py-1 pr-3 text-right font-normal">胜率</th><th className="py-1 pr-3 text-right font-normal">平均收益</th><th /></tr></thead>
+              <thead><tr className="text-micro text-3"><th className="py-1 pr-3 font-normal" title="回测是几点跑的，按这台电脑的时区">时间（<span className="num">{localZone()}</span>）</th><th className="py-1 pr-3 font-normal">版本</th><th className="py-1 pr-3 font-normal" title="交易日，北京时间">区间（交易日）</th><th className="py-1 pr-3 text-right font-normal">累计收益率</th><th className="py-1 pr-3 text-right font-normal">笔数</th><th className="py-1 pr-3 text-right font-normal">胜率</th><th className="py-1 pr-3 text-right font-normal">单笔均值</th><th /></tr></thead>
               <tbody>{p.history.map((r) => <RunLine key={r.run_id} run={r} current={mine ? mine.version : null} />)}</tbody>
             </table></div>
           ) : <p className="text-caption text-3">还没有回测记录。</p>}
         </Panel>
       )}
 
-      <Panel title="规则" meta={mine ? <span className="num">v{shown!.version} · <When iso={shown!.created_at} zone /> 保存{old ? " · 旧版本，只读" : ""}</span> : "只读，另存后可改"}>
-        <dl className="divide-y divide-line">
-          {rules.map((r, i) => (
-            <div key={i} className="flex gap-3 py-1.5 text-body leading-6">
-              {r.section && <dt className="w-28 shrink-0 text-caption leading-6 text-3">{r.section}</dt>}
-              <dd className="min-w-0 flex-1 text-1">{r.text}</dd>
-            </div>
-          ))}
-        </dl>
-        {!rules.length && <p className="text-caption text-3">这条规则没通过校验，没有文字版。</p>}
-      </Panel>
-      <p className="px-1 text-micro leading-5 text-3">{TACTIC_FOOTNOTE}。回测是程序按规则算的：T 日收盘后选股，T+1 成交，买入当天不能卖，每笔等权，不经过模型。</p>
+      {(focus || showReport) && <div className="td-report" hidden={history || !showReport}>
+        {desk?.opening || watching ? <Progress job={desk?.opening ? undefined : working} retrying={desk?.retrying}/> :
+          focus && <Suspense fallback={<p className="text-caption text-3" role="status">正在读取结果…</p>}>
+            <InlineReport key={focus.id} target={focus} />
+          </Suspense>}
+      </div>}
+      <div className="td-rules" hidden={showReport || history}>
+      <RuleFlow key={key} onStudy={ready ? (path,code)=>launch.current?.(path,code) : undefined} reportId={last?.status==="done" ? last.run_id : null} screen={screen} history={last?.status === "done" ? last.stats : null} view={view} current={{ key, title: shown ? `${name} v${shown.version}` : `${name} · 预设`, rules }} ast={shown?.tactic ?? preset!.tactic}
+        meta={shown ? <span className="num">v{shown.version} · <When iso={shown.created_at} zone /> 保存{old ? " · 旧版本，只读" : ""}</span> : "只读，另存后可改"} />
+      <TodayPicks key={key} launchRef={launch} target={owner} ast={ast} panel={view.panel} indicators={view.indicators}
+        settings={settings} onResult={setScreen} onVariant={p.onVariant} allowHistory={!!preflight.data?.ready} />
+      </div>
+      <p className="px-1 text-micro leading-5 text-3">{TACTIC_FOOTNOTE}。回测由程序按规则计算，不经过模型。</p>
     </div>
   );
 }

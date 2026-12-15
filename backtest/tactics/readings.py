@@ -51,6 +51,9 @@ class History:
         self.themes: dict[str, dict] = {}
         self.lead: Optional[dict] = None
         self.last: Optional[str] = None
+        # 每只股票最近一次有行情那天的 {streak, seen, ld, ld_approx, c}：停牌的股票盘后包里整行没有，
+        # 复牌那天要接着停牌前算（连板不断、除权因子照算、上市天数照数），不能当新股。
+        self.carry: dict[str, dict] = {}
 
     def roll(self, code: str, zt: bool, touch: bool) -> tuple[int, int, int]:
         """加上今天之后近 250 个面板日（这只股票自己在面板里的日子）的 (涨停天数, 触板天数, 天数)。"""
@@ -72,8 +75,11 @@ class History:
             self.__init__()                                                     # type: ignore[misc]
         idx = {c: i for i, c in enumerate(day["cols"])}
         i_zt, i_touch, i_c, i_xr = idx["zt"], idx["touch"], idx["c"], idx["xr"]
+        i_carry = [(k, idx[k]) for k in ("streak", "seen", "ld", "ld_approx", "c") if k in idx]
         for r in day["rows"]:
             code = r[0]
+            if len(i_carry) == 5:
+                self.carry[code] = {k: r[i] for k, i in i_carry}
             flags = self.flags.get(code)
             if flags is None:
                 flags = self.flags[code] = deque(maxlen=ROLL_DAYS)
@@ -169,7 +175,7 @@ def _pct(r: dict) -> float:
 
 
 def _vwap(r: dict) -> Optional[float]:
-    return r["amt"] / r["vol"] if r["vol"] > 0 and r["amt"] > 0 else None
+    return r["amt"] / r["vol"] if (r.get("vol") or 0) > 0 and (r.get("amt") or 0) > 0 else None
 
 
 def theme_table(live: dict[str, dict], member: Optional[dict], hist: History, mkt_mean: Optional[float]) -> tuple[Optional[dict], dict]:
@@ -190,7 +196,7 @@ def theme_table(live: dict[str, dict], member: Optional[dict], hist: History, mk
         st = hist.themes.get(name) or {}
         leader = None
         if zts and known:
-            leader = min(zts, key=lambda r: (-r["lb"], r["seal"] if r["seal"] is not None else 9999, -r["amt"], r["code"]))
+            leader = min(zts, key=lambda r: (-r["lb"], r["seal"] if r["seal"] is not None else 9999, -(r.get("amt") or 0), r["code"]))
         rows[name] = {
             "name": name, "kind": item["kind"], "n": len(ms), "pct": round(pct, 3),
             "cum": round(float(st.get("cum", 1.0)) * (1 + pct / 100), 6),

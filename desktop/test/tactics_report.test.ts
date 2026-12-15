@@ -356,7 +356,7 @@ test("报告页的几种状态：回测中（能取消）、已取消、被拒�
     assert.doesNotMatch(cancelled, /胜率|回测出错/);
     const refused = html({ state: "ready", record: record({ status: "refused", stats: null, refused: { reason: "面板 2026-08-07 还没有算派生列", remedy: "先把面板补完再回测" } }, null) });
     assert.match(squash(textOf(refused)), /这次没跑成，没有生成统计。面板2026-08-07还没有算派生列怎么办：先把面板补完再回测/);
-    assert.match(refused, /href="\/modes\/tactics\?tactic=t1"/);
+    assert.match(refused, /href="\/modes\/tactics\?tactic=t1&amp;version=3"/);
     assert.match(view({ state: "ready", record: record({ status: "failed", stats: null, error: "战法回测内部执行失败（KeyError）" }, null) }), /回测出错，没有生成统计。战法回测内部执行失败（KeyError）/);
     const missing = html({ state: "missing", why: "没有这次回测" });
     assert.match(squash(textOf(missing)), /这份回测没找到：没有这次回测.*回战法库/);
@@ -449,7 +449,7 @@ test("样本明细：翻页状态、筛选计数、读取中和读不到；收�
 
     assert.deepEqual(ui.shownReturn(SAMPLES[0]), { value: -2.98, floating: false });
     assert.deepEqual(ui.shownReturn(SAMPLES[2]), { value: 3.21, floating: true });
-    assert.equal(m.backHref(record()), "/modes/tactics?tactic=t1");
+    assert.equal(m.backHref(record()), "/modes/tactics?tactic=t1&version=3");
     // 筛选、排序、分页和 CSV 不在页面上再算一遍
     for (const gone of ["selectSamples", "samplesCsv", "pageOf", "csvField", "statusCounts"]) assert.equal(m[gone], undefined, `${gone} 应该只在服务端`);
   });
@@ -463,4 +463,65 @@ test("回测样本不登记给 AI：tactics 目录不引用页面上下文登记
     const src = fs.readFileSync(path.join(dir, f), "utf8");
     assert.doesNotMatch(src, /core\/ai\/pageContext|useAiPage|useAiDraft|AiPageProvider/, `${f} 不该把战法或回测样本登记进 AI 的页面上下文`);
   }
+});
+
+
+test("样本去向仅在明细支持该状态且数量对得上时开放筛选", async () => {
+  await withRenderer(async r => {
+    const { ReportView } = await r.load("/src/verticals/finance/tactics/ReportView.tsx");
+    const { MemoryRouter } = await r.load("react-router-dom");
+    const samplesFirst = samplePage(SAMPLES, { counts: [
+      { key: "counted", label: "计入统计", count: 143 },
+      { key: "limit_open", label: "开盘涨停买不进", count: 20 },
+    ] });
+    const html = r.html(() => createElement(MemoryRouter, {}, createElement(ReportView, { record: record(), samplesFirst })), {});
+    assert.match(html, /aria-label="查看计入统计的 143 条样本"/);
+    assert.doesNotMatch(html, /aria-label="查看(?:开盘涨停买不进|排序后不在每天前几只里)的/);
+  });
+});
+
+test("收益报告分开显示路径收益与单笔收益，当日贡献只读取截至当天的持仓标记", async () => {
+  await withRenderer(async r => {
+    const nav = {
+      available: true, hold_days: 2, skipped: 1, return_pct: 2, max_drawdown_pct: 0,
+      avg_return_pct: 6, win_rate: 100, closed: 1,
+      points: [
+        { date:"2026-11-30", nav:1, return_pct:0, day_pct:0, drawdown_pct:0, buys:0, sells:0, holdings:0, cash_pct:100 },
+        { date:"2026-12-01", nav:1.01, return_pct:1, day_pct:1, drawdown_pct:0, buys:1, sells:0, holdings:1, cash_pct:50/1.01 },
+        { date:"2026-12-02", nav:1.02, return_pct:2, day_pct:1/1.01, drawdown_pct:0, buys:1, sells:1, holdings:1, cash_pct:53/1.02 },
+      ],
+      trades: [
+        { code:"600002", name:"模拟甲", event_date:"2026-11-30", buy_date:"2026-12-01", sell_date:"2026-12-02",
+          allocated:.5, weight_pct:50, return_pct:6, marks:[2,6], contribution_pp:3, buy_price:10, sell_price:10.6 },
+        { code:"600003", name:"模拟乙", event_date:"2026-12-01", buy_date:"2026-12-02", sell_date:null,
+          allocated:.5, weight_pct:50/1.01, return_pct:-2, marks:[-2], contribution_pp:-1, buy_price:20 },
+      ],
+    };
+    const { dayLots } = await r.load("/src/verticals/finance/tactics/returnPath.ts");
+    const calendar = new Map(nav.points.map((p, i) => [p.date, i]));
+    assert.deepEqual(dayLots(nav, calendar, 0), []);
+    const a = dayLots(nav, calendar, 1);
+    assert.equal(a.length, 1);
+    assert.equal(a[0].action, "买入");
+    assert.equal(a[0].returnPct, 2);
+    assert.equal(a[0].contribution, 1);
+    const b = dayLots(nav, calendar, 2);
+    assert.equal(b[0].action, "卖出");
+    assert.equal(b[0].returnPct, 6);
+    assert.equal(b[0].contribution + b[1].contribution, nav.points[2]!.day_pct);
+    const view = await mountView(r);
+    const text = view({ record: record({}, report({ nav })) });
+    assert.match(text, /累计收益率\+2\.00%净值1\.00→1\.0200/);
+    assert.match(text, /单笔平均收益\+6\.00%仅已平仓/);
+    assert.match(text, /1笔因可用现金不足未买入/);
+    assert.match(text, /当日明细.*卖出模拟甲.*买入模拟乙/);
+    assert.match(text, /合计贡献\+2\.00个百分点.*样本研究/);
+    assert.doesNotMatch(text, /旧报告/);
+    const old = view({ record: record() });
+    assert.match(old, /旧报告.*按原区间重新回测/);
+    assert.doesNotMatch(view({ record: record({ forward:"frozen" }) }), /按原区间重新回测/);
+    const invalid = view({ record: record({}, report({ nav: { available:false, reason:"缺少收盘价" } })) });
+    assert.match(invalid, /累计收益率—缺少收盘价/);
+    assert.doesNotMatch(invalid, /累计收益率[+-]?0\.00%/);
+  });
 });

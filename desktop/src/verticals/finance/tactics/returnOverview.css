@@ -1,0 +1,84 @@
+.tro-report { width:100%; max-width:1600px; container: returns / inline-size; }
+.tro-report :is(#return-top,#return-day,#return-trades,#return-study,#tactic-samples) { scroll-margin-top:4.25rem; }
+.tro-heading, .tro-notes, .tro-head, .tro-dates, .tro-filters, .tro-notes nav, .tro-notes summary {
+  display:flex; align-items:center; flex-wrap:wrap; gap:.4rem .9rem;
+}
+.tro-heading, .tro-notes, .tro-head, .tro-day, .tro-study { font-size:var(--fs-caption); color:hsl(var(--text-2)); }
+.tro-heading summary, .tro-notes summary { cursor:pointer; }
+.tro-heading summary:hover, .tro-notes summary:hover { color:hsl(var(--text-1)); }
+.tro-heading h2 { overflow-wrap:anywhere; }
+.tro-performance, .tro-plot, .tro-day, #return-trades { min-width:0; }
+.tro-metrics { display:grid; grid-template-columns:1.35fr repeat(5,1fr); padding:.95rem 0; }
+.tro-metrics > div { display:grid; padding:0 clamp(.6rem, 1.3vw, 1.5rem); align-content:space-between; min-width:0; }
+.tro-metrics > div + div { border-left:1px solid hsl(var(--line)); }
+.tro-metrics dt { font-size:var(--fs-caption); color:hsl(var(--text-2)); }
+.tro-metrics dd:first-of-type { font-size:clamp(1.3rem,1.55vw,1.65rem); font-weight:600; letter-spacing:-.028em; line-height:1.15; margin:.35rem 0; overflow-wrap:anywhere; }
+.tro-metrics > div:first-child dd:first-of-type { font-size:clamp(1.65rem,2.2vw,2.2rem); margin:.14rem 0; }
+.tro-metrics dd + dd { font-size:var(--fs-caption); color:hsl(var(--text-3)); }
+.tro-notes { justify-content:space-between; align-items:baseline; border-top:1px solid hsl(var(--line)); padding:.48rem 1rem; }
+.tro-notes details { flex:1 1 21rem; }
+.tro-notes summary { gap:.4rem; }
+.tro-notes summary::before { content:""; width:6px; height:6px; border:solid currentColor; border-width:0 1px 1px 0; transform:rotate(-45deg); }
+.tro-notes details[open] summary::before { transform:rotate(45deg); }
+.tro-notes p { margin:.42rem 0; max-width:72em; line-height:1.7; }
+.tro-report :is(.tro-notes,.tro-head,.tro-day,.tro-study) button { cursor:pointer; }
+.tro-notes button, .tro-head > button, .tro-study button { color:hsl(var(--accent)); }
+.tro-notes button:hover, .tro-study button:hover { text-decoration:underline; text-underline-offset:3px; }
+.tro-timeline { display:grid; grid-template-columns:minmax(0,1.98fr) minmax(360px,1fr); gap:.5rem; }
+.tro-plot, .tro-day { padding:.7rem .9rem; }
+.tro-head { font-variant-numeric:tabular-nums; margin-bottom:.52rem; min-height:28px; gap:.4rem .8rem; }
+.tro-head h3, .tro-study h3 { color:hsl(var(--text-1)); font-weight:600; font-size:var(--fs-body); }
+.tro-head h3 span { color:hsl(var(--text-2)); font-size:var(--fs-caption); font-weight:400; margin-left:.4rem; }
+.tro-instruction { margin-left:auto; color:hsl(var(--text-3)); }
+.tro-head b { font-weight:600; }
+@container returns (max-width:1150px) { .tro-instruction { display:none; } }
+.tro-dates { margin-left:auto; gap:.12rem; flex-wrap:nowrap; }
+.tro-dates button { display:grid; place-items:center; width:1.7rem; aspect-ratio:1; border-radius:var(--radius-control); }
+.tro-dates select { background:hsl(var(--bg-2)); color:hsl(var(--text-1)); border:1px solid hsl(var(--line)); border-radius:var(--radius-control); padding:.2rem .3rem; cursor:pointer; }
+.tro-dates button:disabled { opacity:.35; cursor:default; }
+.tro-filters { gap:.12rem; background:hsl(var(--bg-1)); padding:.15rem; border-radius:var(--radius-control); }
+.tro-filters button { border-radius:calc(var(--radius-control) - 1px); flex:1 0 auto; padding:.25rem .22rem; }
+.tro-filters button:hover, .tro-dates button:enabled:hover, .tro-lots button:hover { background:hsl(var(--bg-3)); }
+.tro-filters button[aria-pressed=true], .tro-lots button[data-selected=true] { color:hsl(var(--accent)); background:hsl(var(--accent)/.1); }
+.tro-day { display:flex; flex-direction:column; font-variant-numeric:tabular-nums; }
+.tro-table-head, .tro-lots button { display:grid; grid-template-columns:minmax(0,1fr) 5.4rem 4.45rem; gap:.35rem; align-items:center; text-align:right; width:100%; }
+.tro-table-head { color:hsl(var(--text-3)); padding:.46rem .24rem .32rem; }
+.tro-table-head span:first-child, .tro-lots button span { text-align:left; }
+.tro-lots { flex:1 1 0; min-height:151px; overflow-y:auto; overscroll-behavior:contain; }
+.tro-lots button { border-top:1px solid hsl(var(--line)/.7); padding:.36rem .24rem; }
+.tro-lots span { display:flex; align-items:center; gap:.33rem; }
+.tro-lots i { font-size:var(--fs-caption); font-style:normal; color:hsl(var(--text-3)); flex:none; }
+.tro-lots i[data-action=买入] { color:hsl(var(--up)); }
+.tro-lots i[data-action=卖出] { color:hsl(var(--down)); }
+.tro-lots strong { text-overflow:ellipsis; overflow:hidden; white-space:nowrap; color:hsl(var(--text-1)); }
+.tro-lots strong, .tro-lots b { font-weight:500; }
+.tro-lots small, .tro-hint { color:hsl(var(--text-3)); font-size:var(--fs-caption); }
+.tro-hint { margin-top:.42rem; }
+.tro-empty { text-align:center; padding:3rem 0; color:hsl(var(--text-3)); }
+.tro-study { display:flex; flex-wrap:wrap; align-items:center; gap:.3rem .9rem; padding:.9rem .35rem .3rem; }
+.tro-study button { margin-left:auto; }
+.tro-report :is(button,summary,select):focus-visible { outline:2px solid hsl(var(--accent)); outline-offset:-2px; }
+@container returns (max-width:920px) {
+  .tro-metrics { grid-template-columns:repeat(3,1fr); row-gap:.9rem; }
+  .tro-metrics > div:nth-child(4) { border-left:none; }
+  .tro-plot, .tro-day { padding:.7rem; }
+}
+@container returns (max-width:900px) {
+  .tro-timeline { grid-template-columns:minmax(0,1fr); }
+  .tro-lots { flex:auto; min-height:0; max-height:220px; }
+  .tro-empty { padding:1rem 0; }
+}
+@container returns (max-width:580px) {
+  .tro-metrics { grid-template-columns:repeat(2,1fr); }
+  .tro-metrics > div:nth-child(odd) { border-left:none; }
+  .tro-metrics > div:nth-child(even) { border-left:1px solid hsl(var(--line)); }
+  .tro-metrics > div { padding:0 .74rem; }
+  .tro-notes { padding:.55rem .74rem; }
+  .tro-head { gap:.25rem .65rem; }
+  .tro-plot .tro-head h3 { width:100%; }
+  .tro-table-head, .tro-lots button { grid-template-columns:minmax(0,1fr) 5rem 4rem; }
+  .tro-lots span { display:grid; grid-template-columns:auto minmax(0,1fr); gap:0 .4rem; }
+  .tro-lots small { grid-column:2; }
+  .tro-dates button, .tro-dates select, .tro-filters button { min-height:34px; }
+  .tro-study button { margin-left:0; }
+}

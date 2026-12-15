@@ -24,14 +24,14 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parent.parent))
 
 from backtest.stdio_utf8 import force_utf8_stdio  # noqa: E402
-from backtest.tactics import extras, gate, panel, portfolio  # noqa: E402
+from backtest.tactics import columnar, extras, gate, lab, panel, portfolio  # noqa: E402
 from backtest.tactics.sources import backfill as side_backfill  # noqa: E402
 from backtest.tactics.ast import catalog, condition_text, normalize, render, render_text, validate  # noqa: E402
 from backtest.tactics.report import Refused, effective_starts, run_backtest  # noqa: E402
 from backtest.tactics.today import today_picks  # noqa: E402
 
 ACTIONS = ("indicators", "presets", "validate", "render", "run", "today", "panel_status", "panel_update", "panel_build",
-           "mode_validate", "mode_run", "mode_book", "open_gate", "side_status")
+           "mode_validate", "mode_run", "mode_book", "open_gate", "side_status", "preview", "ablate", "replay_until")
 SESSIONS = {"early": "早盘（10:30 定格的读数）", "late": "尾盘（14:30 定格的读数）", "close": "收盘"}
 
 
@@ -128,7 +128,16 @@ def render_many(tactics: Any) -> dict:
     return {"items": items}
 
 
-EXTRA_ACTIONS: dict[str, Callable[[dict], dict]] = {"run": run_backtest, "today": today_picks, "mode_run": portfolio.run_mode, "mode_book": portfolio.mode_book}
+EXTRA_ACTIONS: dict[str, Callable[[dict], dict]] = {"run": run_backtest, "preview": lab.preview, "ablate": lab.ablate, "today": today_picks, "mode_run": portfolio.run_mode, "mode_book": portfolio.mode_book}
+
+
+def _with_columnar(result: dict) -> dict:
+    """面板写完顺手把列式文件补到最新，回测就不用等。补不成不算面板更新失败：下一次回测发现旧了会自己补，补不了会报出原因。"""
+    try:
+        result["columnar"] = columnar.sync()
+    except Exception as exc:  # noqa: BLE001
+        result["columnar"] = {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
+    return result
 
 
 def handle(req: Any) -> dict:
@@ -151,6 +160,8 @@ def handle(req: Any) -> dict:
                                            "rules_text": render_text(tactic), "tactic": normalize(tactic)}}
         if action == "render":
             return {"ok": True, "result": render_many(req.get("tactics"))}
+        if action == "replay_until":
+            return {"ok": True, "result": lab.replay(req)}
         if action in EXTRA_ACTIONS:
             # 自选、指数成分、市盈率 / 市净率不在面板里：按规则里用到的装好（extras.py），算完就卸
             with extras.use(extras.load(req)):
@@ -170,8 +181,8 @@ def handle(req: Any) -> dict:
         if action == "panel_status":
             return {"ok": True, "result": panel.status()}
         if action == "panel_update":
-            return {"ok": True, "result": panel.update()}
-        return {"ok": True, "result": panel.build(str(req.get("start") or ""), str(req.get("end") or ""))}
+            return {"ok": True, "result": _with_columnar(panel.update())}
+        return {"ok": True, "result": _with_columnar(panel.build(str(req.get("start") or ""), str(req.get("end") or "")))}
     except Refused as exc:
         return {"ok": False, "refused": {"reason": exc.reason, "remedy": exc.remedy}}
     except panel.PanelBusy as exc:
@@ -191,7 +202,9 @@ def main() -> None:
     except ValueError:
         print(json.dumps({"ok": False, "error": "stdin 不是合法 JSON"}, ensure_ascii=False))
         return
-    print(json.dumps(handle(req), ensure_ascii=False))
+    # 批量成交和逐日估值可占数十 MB。流式写紧凑 JSON，不截断明细或降低数值精度。
+    json.dump(handle(req), sys.stdout, ensure_ascii=False, separators=(",", ":"))
+    sys.stdout.write("\n")
 
 
 if __name__ == "__main__":

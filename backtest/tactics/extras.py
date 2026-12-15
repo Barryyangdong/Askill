@@ -7,8 +7,7 @@
 - 指数成分：只取规则里点到的那几个指数（sources/indexes.py）。
 - 估值：规则里用到市盈率或市净率时，本机最近一份快照早于面板最后一天就取一轮新的（sources/valuation.py）。
 
-自选和指数成分都只有「现在」这一份，回测里更早的日子也按它判，存在前视；估值只有取过快照的日子是原值，
-其余日子回推。这几句写进报告说明（notes）。
+严格回测禁止将当前自选和指数成分回投历史。估值只按已发布快照及更早信息计算。
 """
 from __future__ import annotations
 
@@ -16,7 +15,7 @@ import re
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Callable, Iterator, Mapping, Optional
 
 from backtest.tactics.sources import indexes as index_src
 from backtest.tactics.sources import valuation as val_src
@@ -63,7 +62,8 @@ def _clean(text: str) -> str:
 class Extra:
     def __init__(self, *, watch: Optional[frozenset[str]] = None, watch_given: bool = False,
                  indexes: Optional[dict[str, dict]] = None, valuation: Optional[val_src.Valuation] = None,
-                 val_info: Optional[dict] = None, used_ids: Optional[set[str]] = None):
+                 val_info: Optional[dict] = None, used_ids: Optional[set[str]] = None, strict_history: bool = False):
+        self.strict_history = strict_history
         self.watch = watch
         self.watch_given = watch_given
         self.indexes = indexes or {}
@@ -85,7 +85,14 @@ class Extra:
                 out.append(str(index_id))
         return out
 
-    def value(self, ind: str, code: str, day: str, row: dict, cond_value: Any = None) -> Any:
+    def value(self, ind: str, code: str, day: str, row: Mapping[str, Any], cond_value: Any = None) -> Any:
+        if self.strict_history and ind == WATCH:
+            return None
+        if ind == INDEX:
+            for index_id in (cond_value if isinstance(cond_value, list) else [cond_value]):
+                info = self.indexes.get(str(index_id), {})
+                if not info.get("as_of") or not info.get("fetched_at") or max(str(info["as_of"])[:10], str(info["fetched_at"])[:10]) > day:
+                    return None
         if ind == WATCH:
             return None if self.watch is None else code in self.watch
         if ind == INDEX:
@@ -96,12 +103,14 @@ class Extra:
 
     def missing_reason(self, ind: str, code: str, day: str, cond_value: Any = None) -> Optional[str]:
         if ind == WATCH:
-            return "没有拿到自选名单" if self.watch is None else None
+            return "当前自选不能用于历史筛选" if self.strict_history else "没有拿到自选名单" if self.watch is None else None
         if ind == INDEX:
             wanted = cond_value if isinstance(cond_value, list) else [cond_value]
             bad = [self.indexes.get(str(i)) or {"label": str(i)} for i in wanted]
             bad = [b for b in bad if b.get("codes") is None]
-            return "、".join(f"{b['label']}成分没取到" for b in bad) or None
+            if bad:
+                return "、".join(f"{b['label']}成分没取到" for b in bad)
+            return "当日或以前没有已获取的指数成分快照" if self.value(ind, code, day, {}, cond_value) is None else None
         if ind in VALUATION:
             if self.valuation is None:
                 return "本机还没有取到过市盈率、市净率（腾讯行情没取成）"
@@ -116,6 +125,8 @@ class Extra:
         if WATCH in self.used:
             if self.watch is None:
                 out.append("没有拿到自选名单，「在我的自选里」这一条按缺数据处理")
+            elif self.strict_history:
+                out.append(f"为防前视，当前自选名单（{len(self.watch)} 只）不能作为历史成分，按缺数据处理")
             elif history:
                 out.append(f"「在我的自选里」按现在的自选名单（{len(self.watch)} 只）判，回测里更早的日子也用这份名单，存在前视")
         if INDEX in self.used:
@@ -127,7 +138,7 @@ class Extra:
             got = [i for i in self.indexes.values() if i.get("codes") is not None]
             if got:
                 listed = "、".join(f"{i['label']}（{i.get('as_of') or '日期不明'}，{len(i['codes'])} 只）" for i in got)
-                tail = "；回测里更早的日子也用这份名单，历史上调进调出的看不到，存在前视" if history else ""
+                tail = "；在当时尚未取得的成分按缺数据处理"
                 out.append(f"指数成分按中证 / 国证官网最近公布的名单判：{listed}{tail}")
         if self.used & set(VALUATION):
             info = self.val_info or {}
@@ -139,7 +150,9 @@ class Extra:
                     out.append(f"这次没取成新的腾讯行情（{_clean(str(info['error']))}），市盈率、市净率用的是 {val.ref_day} 那份")
                 if history:
                     out.append(f"市盈率、市净率只有取过腾讯行情快照的 {len(val.days)} 天（最近 {val.ref_day}）是原值，其余日子按每股收益、"
-                               "每股净资产不变，用股价和总股本从最近一份快照回推：财报更新带来的变化看不到，用到比当天晚的快照时存在前视")
+                               "每股净资产不变，取不晚于决策日的最近快照按股价和总股本换算。缺少历史快照不作推算")
+                elif day is not None and val.basis(day) is None:
+                    out.append("本日及以前没有估值快照，按缺数据处理")
                 elif day is not None and val.basis(day) != day:
                     out.append(f"市盈率、市净率用 {val.basis(day)} 的腾讯行情，按 {day} 的收盘价和总股本回推")
                 elif day is not None:
@@ -200,4 +213,6 @@ def load(req: dict, *, root: Optional[Path] = None, today: Optional[date] = None
         valuation = val_src.Valuation(root)
         if not valuation:
             valuation = None
-    return Extra(watch=watch, watch_given=given, indexes=indexes, valuation=valuation, val_info=info, used_ids=inds)
+    return Extra(watch=watch, watch_given=given, indexes=indexes, valuation=valuation, val_info=info, used_ids=inds,
+                 strict_history=req.get("execution") != "explore" and bool(
+                     req.get("range") or req.get("mode") or req.get("date") or req.get("as_of")))

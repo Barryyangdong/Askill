@@ -14,12 +14,12 @@ import copy
 import hashlib
 import json
 import math
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
-from backtest.tactics import ast, extras, intraday, report
+from backtest.tactics import ast, columnar, extras, intraday, report
 from backtest.tactics import gate as gating
 from backtest.tactics.ast import catalog, check_condition, condition_text
 from backtest.tactics.engine import EXIT_REASON, WARMUP_DAYS, Compiled, Config, DayCtx, Engine, Leg, Sample, compare
@@ -35,7 +35,7 @@ MAX_TIERS = 6
 MAX_RISK = 6
 MAX_CONDITIONS = 10
 DEFAULT_CAPITAL = 200_000.0
-STATE_SCHEMA = 2
+STATE_SCHEMA = 3
 MIN_COMMISSION = 5.0             # 每笔佣金最低 5 元（佣金比例是 0 时不收）
 RISK_ACTIONS = ("no_new", "clear_all", "reduce_to", "sell_matched")
 ACCOUNT_INDICATORS = ("acct_holdings", "acct_position_pct", "acct_day_pnl_pct", "acct_drawdown_pct", "acct_candidates",
@@ -44,6 +44,7 @@ INTRADAY_ACCOUNT = ("acct_holdings", "acct_position_pct", "acct_day_pnl_pct", "a
 
 MODE_DEFAULTS: dict[str, Any] = {
     "tiers": [], "default_tier": 10, "max_holdings": 5, "max_per_stock": 2, "max_per_theme": None,
+    "max_turnover_pct": None,
     "pick_cap": 10, "take_order": "by_order", "risk": [], "open_gate": None,
 }
 STRATEGY_DEFAULTS: dict[str, Any] = {
@@ -57,7 +58,7 @@ FUNNEL_ORDER = ["missing", "consecutive", "rank_cut", "gate_off", "strategy_cap"
                 "ex_right", "holding", "counted"]
 FUNNEL_LABEL = {
     "missing": "条件缺数据，无法判定",
-    "consecutive": "连续入选只算首次（前一交易日已入选）",
+    "consecutive": "昨日达标后剔除（排名前去重）",
     "rank_cut": "排序后不在该战法每天前几只里",
     "gate_off": "该战法当天的启用条件不满足",
     "strategy_cap": "超出该战法每天候选上限",
@@ -193,6 +194,9 @@ def validate_mode(mode: Any) -> list[dict]:
     if reserved > 10 + 1e-9:
         err("strategies", f"各战法的预留仓位加起来是 {reserved:g} 成，超过了 10 成")
 
+    max_turnover = mode.get("max_turnover_pct")
+    if max_turnover is not None and (not _is_num(max_turnover) or not 0 < max_turnover <= 100):
+        err("max_turnover_pct", "前日成交额占比上限需大于 0 且不超过 100%，留空表示不设限制")
     tiers = mode.get("tiers", [])
     if not isinstance(tiers, list):
         err("tiers", "仓位档位必须是数组")
@@ -386,6 +390,8 @@ def render_mode(mode: dict) -> list[dict]:
         add("开仓判定", f"每天收盘后算开仓打分和绝对规则（权重、阈值是这个模式自己配的）；打分 ≥ {og['risk']['low_min']:g} 记低风险、"
                         f"≤ {og['risk']['high_max']:g} 或绝对规则触发记高风险；" +
                         ("高风险时下一个交易日不开新仓" if og["enforce"] else "只显示读数，不拦买入") + f"。{gating.STATEMENT}")
+    if m["max_turnover_pct"] is not None:
+        add("流动性", f"单次模拟买入金额不超过前一交易日成交额的 {m['max_turnover_pct']:g}%，不足时缩量，缺少成交额不买")
     add("记账", "T 日收盘后选出候选，T+1 按各战法的成交假设买入（有盘中买点组的在盘中买）；主板、创业板按 100 股一手，"
                "科创板 200 股起、北交所 100 股起，之后 1 股递增；每笔佣金最低 5 元；现金分红单独记进现金；"
                "仓位上限、每只金额按前一交易日收盘的总资产算；卖出当天回笼的资金当天可用")
@@ -457,8 +463,9 @@ class Simulator:
                  capital: float = DEFAULT_CAPITAL):
         """mode 必须已经 normalize_mode 过。"""
         self.mode = mode
+        self.relax_slots = False  # 对照只跳过名额检查，等分金额仍按原定持股数
         base = config or Config()
-        self.cfg = Config(commission=base.commission, slippage=base.slippage, ex_right="adjust")
+        self.cfg = Config(commission=base.commission, slippage=base.slippage, ex_right="adjust", strict=base.strict)
         self.active = [i for i, s in enumerate(mode["strategies"]) if s["enabled"]]
         self.engines: dict[int, Engine] = {}
         self.calendar: Optional[Callable[[str, int], tuple[list[str], bool]]] = None   # 之后 n 个交易日（官方日历）
@@ -467,16 +474,18 @@ class Simulator:
             t["hold_days"] = [t["default_hold"]]          # 模式里每条战法只用它的默认档
             self.engines[i] = Engine(t, self.cfg, starts)
         self.lead = self.engines[self.active[0]]            # 大盘层条件借它来取值
+        self.lead.history_limit = max(engine.required_history() for engine in self.engines.values())
         self.gates = {i: [self.lead._compile(c) for c in mode["strategies"][i]["gate"]["items"]] for i in self.active}
         self.tiers = [[self.lead._compile(c) for c in t["conditions"]] for t in mode["tiers"]]
         self.risk = [[self.lead._compile(c) for c in r["conditions"]] for r in mode["risk"]]
-        self.needs_minute = any(e.needs_minute for e in self.engines.values()) or \
+        self.needs_minute = any(e.needs_minute or e.minute_for_order for e in self.engines.values()) or \
             any(r["when"] == "intraday" for r in mode["risk"])
         self.tail_curve: list[dict] = []
         self.dividend_log: list[dict] = []
         self.dividends_today: list[dict] = []
         self.gate_last: Optional[dict] = None
-        self._after: Optional[dict] = None            # 当天盘中风控触发后：{"at", "no_new", "cap"}
+        self._after: list[dict] = []  # 按风控发生时刻保留不可变快照，买入只能读早于本次撮合的约束。
+        self._risk_today: list[dict] = []
         self.initial = float(capital)
         self.cash = float(capital)
         self.equity = float(capital)
@@ -494,6 +503,8 @@ class Simulator:
         self.days = 0
         self.theme_known_days = 0
         self.missing_days = {"tier": 0, "gate": 0, "risk": 0}
+        self._missing_on: dict[str, str] = {}
+        self._unknown_market = False
         self.buys_today: list[dict] = []
         self.sells_today: list[dict] = []
         self.skipped_today: list[dict] = []
@@ -505,9 +516,23 @@ class Simulator:
 
     # ── 预热（只进历史，不记账） ──
 
+    def _contexts(self, day: dict) -> dict[int, DayCtx]:
+        """同一账户内的规则只解码一次行情。订单、筛选集合和派生值缓存仍各自持有。"""
+        ctx = self.lead._ingest(day)
+        views = {self.active[0]: ctx}
+        for i in self.active[1:]:
+            engine = self.engines[i]
+            engine.hist, engine.cum, engine.theme_hist = self.lead.hist, self.lead.cum, self.lead.theme_hist
+            engine.idx = ctx.idx
+            current = replace(ctx, cache={})
+            engine.recent.append(current)
+            views[i] = current
+        return views
+
     def warm(self, day: dict, seed: bool) -> None:
-        for engine in self.engines.values():
-            ctx = engine._ingest(day)
+        contexts = self._contexts(day)
+        for i, engine in self.engines.items():
+            ctx = contexts[i]
             if seed:
                 engine._select(ctx, record=False)
             else:
@@ -517,7 +542,7 @@ class Simulator:
 
     def step(self, day: dict, tail: bool = False) -> None:
         """tail：区间结束之后的跟踪日——只推进持仓和已选出的候选，不再选股，资金曲线记在 tail_curve。"""
-        ctxs = {i: engine._ingest(day) for i, engine in self.engines.items()}
+        ctxs = self._contexts(day)
         ctx = ctxs[self.active[0]]
         today = ctx.date
         if self.start is None:
@@ -534,7 +559,10 @@ class Simulator:
         for pos in self.positions:
             pos.age += 1
             s = pos.sample
+            # 引擎的日序号随滚动预热改变；峰值只按买入后的相对日龄推进。
+            peak_age = max(0, pos.leg.peak_idx - s.buy_idx)
             s.buy_idx = ctx.idx - pos.age
+            pos.leg.peak_idx = s.buy_idx + peak_age
             self.engines[pos.si]._step(s, ctxs[pos.si])
             leg = pos.leg
             if leg.status == "done":
@@ -608,7 +636,7 @@ class Simulator:
         """刚走完的这一天（账本一次推进多天时，逐日返回）。"""
         point = (self.tail_curve or self.curve)[-1] if not self.curve else self.curve[-1]
         return {**point, "buys_list": self.buys_today, "sells_list": self.sells_today, "skipped_list": self.skipped_today,
-                "dividends_list": self.dividends_today, "risk_triggered": self.next["risk"],
+                "dividends_list": self.dividends_today, "risk_triggered": self._risk_today + self.next["risk"],
                 "next_cap": self.next["cap"], "next_no_new": self.next["no_new"]}
 
     # ── 分红送转 ──
@@ -639,31 +667,44 @@ class Simulator:
 
     def _risk_intraday(self, ctxs: dict[int, DayCtx], ctx: DayCtx) -> None:
         """在规则给的时刻，按「开盘前的持仓 × 那一刻的价格」估账户读数；触发就按下一分钟的开盘价卖。
-        有分钟线的持仓用分钟价；没有的用当日开盘价估、按收盘价卖（近似）。当天开盘那一轮的买卖不算进估值。"""
-        self._after = None
+        按持仓快照观察，不含当日新仓。必要分钟报价缺失时不估价卖出，暂停后续新增模拟仓位。"""
+        self._after = []
+        self._risk_today = []
         rules = sorted(((r["at"], i) for i, r in enumerate(self.mode["risk"]) if r["when"] == "intraday"))
         if not rules or not self.positions:
-            return
-        if ctx.minute is None:
-            self.missing_days["risk"] += 1
             return
         for at, i in rules:
             rule = self.mode["risk"][i]
             mi = intraday.minute_index(at)
             est: list[tuple[Position, float, Optional[float]]] = []
+            next_ticks: dict[str, int] = {}
+            unavailable = []
             for pos in self.positions:
-                row = ctx.rows.get(pos.sample.code)
-                if row is None or row["halt"]:
+                code = pos.sample.code
+                row = ctx.rows.get(code)
+                if row is not None and row["halt"]:
                     est.append((pos, pos.value, None))
                     continue
-                me = self.engines[pos.si].minute_of(ctxs[pos.si], pos.sample.code)
-                px, sell = row["o"], row["c"]
-                if me is not None:
-                    k = me.at_or_before(mi)
-                    px = me.c[k] if k is not None else row["pc"]
-                    nxt = (k + 1) if k is not None else 0
-                    sell = me.o[nxt] if nxt < len(me) and me.t[nxt] <= intraday.LAST_FILL else None
-                est.append((pos, px * pos.shares * pos.resid, sell))
+                me = self.engines[pos.si].minute_of(ctxs[pos.si], code)
+                k = me.at_or_before(mi) if me is not None else None
+                if me is None or k is None or me.t[k] != at:
+                    unavailable.append(code)
+                    est.append((pos, pos.value, None))
+                    continue
+                nxt = k + 1
+                sell = None
+                if nxt < len(me) and me.t[nxt] <= intraday.LAST_FILL and me.o[nxt] > 0:
+                    sell = me.o[nxt]
+                    next_ticks[code] = me.t[nxt]
+                est.append((pos, me.c[k] * pos.shares * pos.resid, sell))
+            after = {**(self._after[-1] if self._after else {"no_new": False, "cap": None}), "at": at}
+            if unavailable and (any(c.ind != "acct_holdings" for c in self.risk[i]) or rule["action"] == "reduce_to"):
+                self._note_missing("risk", ctx.date)
+                self._after.append({**after, "no_new": True})
+                self._risk_today.append({"when": "intraday", "at": at, "rule": i, "sell": [], "action": "unverified",
+                                         "text": f"{at//100:02d}:{at%100:02d} 风控 {i+1} 缺 {len(unavailable)} 只持仓分钟价，暂停此后的新仓"})
+                self.risk_log.append({**self._risk_today[-1], "date": ctx.date})
+                continue
             value = sum(v for _p, v, _s in est)
             equity = self.cash + value
             peak = max(self.peak, equity)
@@ -674,7 +715,6 @@ class Simulator:
             if not all(compare(acct.get(c.ind), c.op, c.value) is True for c in self.risk[i]):
                 continue
             sold: list[str] = []
-            after = self._after or {"at": at, "no_new": False, "cap": None}
             if rule["action"] == "no_new":
                 after["no_new"] = True
                 self.no_new_left = max(self.no_new_left, int(rule.get("value") or 1) - 1)
@@ -682,7 +722,7 @@ class Simulator:
                 after["no_new"] = True
                 for pos, _v, sell in est:
                     if sell is not None and pos.leg.force is None:
-                        pos.leg.force = [sell, "risk_intraday"]
+                        pos.leg.force = [sell, "risk_intraday", next_ticks[pos.sample.code]]
                         sold.append(pos.sample.code)
             else:
                 target = float(rule["value"])
@@ -693,12 +733,14 @@ class Simulator:
                         break
                     if sell is None or pos.leg.force is not None:
                         continue
-                    pos.leg.force = [sell, "risk_intraday"]
+                    pos.leg.force = [sell, "risk_intraday", next_ticks[pos.sample.code]]
                     left -= v
                     sold.append(pos.sample.code)
-            self._after = after
-            self.risk_log.append({"date": ctx.date, "rule": i, "action": rule["action"], "sell": sold, "when": "intraday",
-                                  "at": at, "account": {k: _r(v, 3) for k, v in acct.items()}})
+            self._after.append(after)
+            event = {"date": ctx.date, "rule": i, "action": rule["action"], "sell": sold, "when": "intraday",
+                     "at": at, "account": {k: _r(v, 3) if not unavailable or k == "acct_holdings" else None for k, v in acct.items()}}
+            self.risk_log.append(event)
+            self._risk_today.append({**event, "text": f"{at//100:02d}:{at%100:02d} 风控 {i+1} 触发，{_risk_action_text(rule)}"})
 
     def _by_trigger_time(self, cands: list[Candidate], ctxs: dict[int, DayCtx]) -> list[Candidate]:
         """盘中买点的候选按触发后成交的时刻排（同一分钟按原来的顺序）；没触发的排在后面。"""
@@ -736,6 +778,7 @@ class Simulator:
                     "sell_price": _r(leg.sell_px, 3), "exit_reason": reason, "return_pct": _r(ret),
                     "excess_pct": _r(excess), "pnl": _r(pnl), "holding": False, "hold_days": pos.age,
                     "shares_sold": pos.shares, "dividends": _r(pos.dividends), "sell_commission": _r(fee),
+                    "sell_tax": _r(gross - proceeds - fee), "sell_notional": _r(gross),
                     "_ret": ret, "_excess": excess})
         self.sells_today.append({"code": s.code, "name": s.name, "strategy": pos.si, "strategy_name": rec["strategy_name"],
                                  "buy_date": s.buy_date, "price": _r(leg.sell_px, 3), "shares": pos.shares,
@@ -761,9 +804,11 @@ class Simulator:
     def _drop(self, c: Candidate, status: str) -> None:
         rec = self.samples[c.rec]
         rec.update({"status": status, "status_label": FUNNEL_LABEL[status]})
+        if status == "no_quota" and rec.get("capacity_limited"):
+            rec["status_label"] = "流动性上限不足起买量" if rec.get("prior_amount") else "缺上一交易日成交额"
         self.skipped_today.append({"code": c.sample.code, "name": c.sample.name, "strategy": c.si,
                                    "strategy_name": rec["strategy_name"], "event_date": c.sample.event_date,
-                                   "status": status, "reason": FUNNEL_LABEL[status]})
+                                   "status": status, "reason": rec["status_label"]})
 
     def _reserved_for_others(self, si: int, held: list[Position], ref: float) -> float:
         total = 0.0
@@ -787,6 +832,8 @@ class Simulator:
         free_at_start = mode["max_holdings"] - len(held)
         for c in cands:
             engine, ctx, s = self.engines[c.si], ctxs[c.si], c.sample
+            self.samples[c.rec].update({"decision_day": ctx.date, "slots_before": max(0, mode["max_holdings"] - len(held)),
+                                        "cash_before": _r(self.cash)})
             fail, px = engine.fill_check(s, ctx)
             if fail:
                 if s.attempts_left > 0 and fail != "no_minute":
@@ -798,7 +845,9 @@ class Simulator:
                 continue
             info = engine._fills.get((s.code, ctx.idx))
             when = int(info["time"]) if info else None
-            after = self._after if self._after and (kind == "close" or (when is not None and when >= self._after["at"])) else None
+            # 分钟开盘成交先于同分钟收盘信号，不把之后发生的风控套用到更早的订单。
+            cutoff = 1500 if kind == "close" else (when or 0)
+            after = next((a for a in reversed(self._after) if a["at"] < cutoff), None)
             day_cap = float(plan["cap"]) if not after or after["cap"] is None else min(float(plan["cap"]), float(after["cap"]))
             if plan["no_new"] or day_cap <= 0 or (after and after["no_new"]):
                 engine._fills.pop((s.code, ctx.idx), None)
@@ -807,10 +856,10 @@ class Simulator:
             if any(p.sample.code == s.code for p in held):
                 self._drop(c, "already_held")
                 continue
-            if free_at_start <= 0:
+            if not self.relax_slots and free_at_start <= 0:
                 self._drop(c, "slot_full")
                 continue
-            if mode["max_holdings"] - len(held) <= 0:
+            if not self.relax_slots and mode["max_holdings"] - len(held) <= 0:
                 self._drop(c, "crowded")
                 continue
             limit = mode["max_per_theme"]
@@ -821,6 +870,18 @@ class Simulator:
                     continue
             room = day_cap / 10 * ref - sum(p.basis for p in held) - self._reserved_for_others(c.si, held, ref)
             amount = min(self.lot_amount(c.si, day_cap, ref), room, self.cash)
+            prior = engine._ctx(1)
+            prior_value = (prior.rows.get(s.code) or {}).get("amt") if prior is not None else None
+            limited = mode["max_turnover_pct"]
+            rec = self.samples[c.rec]
+            rec.update({"attempt_day": ctx.date, "budget": _r(max(0.0, amount)),
+                        "prior_amount": _r(prior_value) if prior_value and prior_value > 0 else None,
+                        "capacity_limited": False})
+            if limited is not None:
+                available = max(0.0, prior_value or 0.0) * limited / 100
+                if available < amount:
+                    rec["capacity_limited"] = True
+                    amount = available
             rates = self._fees(ctx.date)
             other = 1 + rates["transfer_fee"] + rates["stamp_tax_buy"]
             unit_cost = px * (other + self.cfg.commission)
@@ -833,6 +894,7 @@ class Simulator:
                 self._drop(c, "no_quota")
                 continue
             fee = self._commission(px * shares)
+            rec.update({"buy_tax": _r(px * shares * (other - 1)), "buy_notional": _r(px * shares)})
             cost = px * shares * other + fee
             engine.fill_apply(s, ctx, px)
             pos = Position(s, c.si, shares, cost, c.rec, list(c.themes or []), 0, cost, cost)
@@ -848,9 +910,15 @@ class Simulator:
             self.buys_today.append({"code": s.code, "name": s.name, "strategy": c.si, "strategy_name": rec["strategy_name"],
                                     "event_date": s.event_date, "price": _r(px, 3), "shares": shares, "amount": _r(cost),
                                     "commission": _r(fee), "position_pct": rec["position_pct"], "at": at,
-                                    "buy_time": s.buy_time})
+                                    "buy_time": s.buy_time, "capacity_limited": rec["capacity_limited"],
+                                    "budget": rec["budget"], "prior_amount": rec["prior_amount"]})
 
     # ── 选股、合并、判重 ──
+
+    def _note_missing(self, what: str, day: str) -> None:
+        if self._missing_on.get(what) != day:
+            self.missing_days[what] += 1
+            self._missing_on[what] = day
 
     def _market(self, conds: list[Compiled], mode: str, what: str) -> bool:
         """大盘层 / 账户层条件。缺数据按不满足算，并记一天。"""
@@ -861,8 +929,9 @@ class Simulator:
             else:
                 results.append(self.lead._eval(c, None))
         hit = any(r is True for r in results) if mode == "any" else all(r is True for r in results)
-        if not hit and any(r is None for r in results):
-            self.missing_days[what] += 1
+        self._unknown_market = not hit and any(r is None for r in results) and (mode == "any" or False not in results)
+        if self._unknown_market and self.as_of is not None:
+            self._note_missing(what, self.as_of)
         return hit
 
     def _select(self, ctxs: dict[int, DayCtx], ctx: DayCtx) -> None:
@@ -941,6 +1010,12 @@ class Simulator:
                 continue
             shared = [c for c in conds if c.spec["layer"] != "holding"]
             if shared and not self._market(shared, "all", "risk"):
+                if self._unknown_market:
+                    self.no_new_left = max(self.no_new_left, 1)
+                    reason = f"风控 {i + 1} 数据不足，未验证，下一个交易日不开新仓"
+                    reasons.append(reason)
+                    fired.append({"when": "close", "rule": i, "action": "unverified", "text": reason, "sell": []})
+                    self.risk_log.append({**fired[-1], "date": today})
                 continue
             text = f"风控 {i + 1} 触发（{'；'.join(c.text for c in conds)}）：{_risk_action_text(rule)}"
             sold: list[str] = []
@@ -984,17 +1059,25 @@ class Simulator:
         result = gating.evaluate(market, mode["open_gate"])
         self.gate_last = result
         enforced = False
-        if mode["open_gate"] is not None and mode["open_gate"]["enforce"] and (result["blocked"] or result["risk"] == "high"):
+        unknown = bool(result.get("unknown")) or result["risk"] is None
+        if mode["open_gate"] is not None and mode["open_gate"]["enforce"] and (unknown or result["blocked"] or result["risk"] == "high"):
             enforced = True
             self.no_new_left = max(self.no_new_left, 1)
-            reasons.append("开仓判定是高风险（" + (result["blocked_text"] or f"开仓打分 {result['score']['value']:.1f}") +
-                           "）：下一个交易日不开新仓")
+            if unknown and not result["blocked"]:
+                self._note_missing("risk", today)
+                reasons.append("开仓判定缺必要数据，未验证，下一个交易日不开新仓")
+            else:
+                reasons.append("开仓判定是高风险（" + (result["blocked_text"] or f"开仓打分 {result['score']['value']:.1f}") +
+                               "）：下一个交易日不开新仓")
+            fired.append({"when": "close", "rule": -1, "action": "unverified" if unknown else "no_new",
+                          "text": reasons[-1], "sell": []})
+            self.risk_log.append({**fired[-1], "date": today})
         no_new = self.no_new_left > 0
         if no_new:
             self.no_new_left -= 1
         self.next = {"cap": cap, "tier": tier, "no_new": no_new, "reasons": reasons, "risk": fired,
                      "open_gate": {"risk": result["risk"], "score": _r(result["score"]["value"], 1),
-                                   "blocked": result["blocked"], "enforced": enforced}}
+                                   "blocked": result["blocked"], "enforced": enforced, "unknown": unknown}}
 
     # ── 账本与次日计划 ──
 
@@ -1037,6 +1120,13 @@ class Simulator:
             rank_spec = catalog()[rank["by"]]
             label = rank_spec["label"].replace("N", str(rank.get("param")), 1) if rank.get("param") else rank_spec["label"]
             rec = self.samples[c.rec]
+            current = engine._ctx(0)
+            turnover = (current.rows.get(c.sample.code) or {}).get("amt") if current is not None else None
+            planned = self.lot_amount(c.si, cap, self.equity) if can_open else 0.0
+            capacity = None
+            if mode["max_turnover_pct"] is not None:
+                capacity = max(0.0, turnover or 0.0) * mode["max_turnover_pct"] / 100
+                planned = min(planned, capacity)
             candidates.append({
                 "order": n + 1, "code": c.sample.code, "name": c.sample.name, "strategy": c.si,
                 "strategy_name": _strategy_label(spec), "strategy_id": spec["id"], "strategy_version": spec["version"],
@@ -1044,7 +1134,7 @@ class Simulator:
                 "rank_by": rank["by"], "rank_by_label": label, "rank_dir": rank["dir"], "rank_value": rec["rank_value"],
                 "rank_text": f"按「{label}」{'从大到小' if rank['dir'] == 'desc' else '从小到大'}排在该战法当天第 {rec['rank_in_strategy']} 名",
                 "buy_at": {"open": "开盘", "close": "收盘"}.get(engine.t["fill"]["at"], "盘中买点"),
-                "planned_amount": _r(self.lot_amount(c.si, cap, self.equity)) if can_open else 0.0,
+                "planned_amount": _r(planned), "capacity": _r(capacity),
                 "themes": c.themes, "deferred": c.sample.event_date != self.as_of,
                 "note": "上一个交易日停牌或涨停没买进，按战法的顺延规则再试" if c.sample.event_date != self.as_of else None,
             })
@@ -1087,7 +1177,7 @@ class Simulator:
         idx = s.buy_idx + pos.age
         return {"hold_peak_pct": _r((peak / buy - 1) * 100) if buy > 0 else None,
                 "hold_drawdown_pct": _r((peak - close) / peak * 100) if peak > 0 else None,
-                "hold_no_high_days": max(0, idx - (leg.peak_idx if leg.peak_idx >= 0 else s.buy_idx))}
+                "hold_no_high_days": max(0, idx - max(leg.peak_idx, s.buy_idx))}
 
     def _sell_plan(self, pos: Position, engine: Engine) -> dict:
         s, leg = pos.sample, pos.leg
@@ -1110,8 +1200,10 @@ class Simulator:
                               "text": f"移动止损：从买入后最高价回落 {item['pct']:g}%（按到今天为止的最高价，触发价 {level:.2f} 元）"})
             elif kind == "board_break":
                 mode_ = item.get("when", "same_day")
+                if self.cfg.strict and mode_ == "same_day":
+                    mode_ = "observe"
                 when = "当天收盘卖" if mode_ == "same_day" else "次日开盘卖" if mode_ == "observe" else \
-                    f"之后 {item.get('days', 1)} 个交易日内没有重新涨停就在最后一天收盘卖" + \
+                    f"之后 {item.get('days', 1)} 个交易日内没有重新涨停" + ("，次日开盘尝试卖" if self.cfg.strict else "就在最后一天收盘卖") + \
                     (f"（已在观察，还剩 {leg.watch} 日）" if leg.watch is not None else "")
                 conds.append({"type": kind, "price": None, "text": f"断板卖出：收盘没涨停，{when}"})
             elif kind == "below_vwap":
@@ -1126,7 +1218,11 @@ class Simulator:
                               "text": "自定义条件（" + ("全部满足" if item.get("mode", "all") == "all" else "任一满足") + "）：" +
                                       "；".join(condition_text(c) for c in item["items"])})
             else:
-                conds.append({"type": kind, "price": None, "text": "炸板卖出：触及涨停没封住，当天收盘卖"})
+                conds.append({"type": kind, "price": None, "text": "炸板卖出：触及涨停没封住，次日开盘尝试卖出" if self.cfg.strict else "炸板卖出：触及涨停没封住，当天收盘卖"})
+        if self.cfg.strict:
+            for condition in conds:
+                if condition["type"] in ("theme_fade", "custom"):
+                    condition["text"] += "（收盘确认，次日开盘尝试卖出）"
         left = leg.hold - pos.age
         expire = "开盘价" if engine.t["expire_at"] == "open" else "收盘价"
         latest: Optional[str] = None
@@ -1156,7 +1252,8 @@ class Simulator:
             "initial": self.initial, "cash": self.cash, "equity": self.equity, "peak": self.peak,
             "positions": [{"sample": asdict(p.sample), "si": p.si, "shares": p.shares, "cost": p.cost, "rec": p.rec,
                            "themes": p.themes, "age": p.age, "value": p.value, "basis": p.basis, "resid": p.resid,
-                           "dividends": p.dividends} for p in self.positions],
+                           "dividends": p.dividends, "peak_age": max(0, p.leg.peak_idx - p.sample.buy_idx)}
+                          for p in self.positions],
             "pending": [{"sample": asdict(c.sample), "si": c.si, "rec": c.rec, "themes": c.themes,
                          "rank_value": c.rank_value} for c in self.pending],
             "samples": self.samples, "curve": self.curve, "risk_log": self.risk_log, "next": self.next,
@@ -1182,12 +1279,16 @@ class Simulator:
                                    list(p["themes"]), int(p["age"]), float(p["value"]), float(p["basis"]),
                                    float(p.get("resid", 1.0)), float(p.get("dividends", 0.0)))
                           for p in state["positions"]]
+        for pos, saved_pos in zip(self.positions, state["positions"]):
+            pos.leg.peak_idx = pos.sample.buy_idx + int(saved_pos["peak_age"])
         self.dividend_log = list(state.get("dividend_log") or [])
         self.dividends_today = list(state.get("dividends_today") or [])
         self.gate_last = state.get("gate_last")
         self.pending = [Candidate(sample_of(c["sample"]), int(c["si"]), int(c["rec"]), c["themes"], c["rank_value"])
                         for c in state["pending"]]
-        self.samples, self.curve, self.risk_log = state["samples"], state["curve"], state["risk_log"]
+        # 同一检查点可以安全重试。推进会改样本状态并追加流水，不回写调用方持有的旧状态。
+        self.samples = [dict(row) for row in state["samples"]]
+        self.curve, self.risk_log = list(state["curve"]), list(state["risk_log"])
         self.next, self.no_new_left = state["next"], int(state["no_new_left"])
         self.gate_open = {int(k): bool(v) for k, v in state["gate_open"].items()}
         self.theme_known_days, self.missing_days = int(state["theme_known_days"]), dict(state["missing_days"])
@@ -1229,7 +1330,7 @@ def _drawdown(curve: list[dict], initial: float) -> dict:
 
 
 def _trade(rec: dict, order: int) -> dict:
-    return {"ret": rec["_ret"], "excess": rec["_excess"], "event_date": rec["event_date"], "order": (rec["buy_date"], order)}
+    return {"ret": rec["_ret"], "excess": rec["_excess"], "event_date": rec["event_date"], "sell_date": rec["sell_date"], "order": (rec["buy_date"], order)}
 
 
 def build_report(sim: Simulator, oos_ratio: float, event_days: list[str]) -> dict:
@@ -1309,15 +1410,20 @@ def build_report(sim: Simulator, oos_ratio: float, event_days: list[str]) -> dic
             split_date = event_days[cut]
             before = [p for p in curve if p["date"] < split_date]
             mid = before[-1]["equity"] if before else sim.initial
+            settled = [x for x in trades if x["event_date"] < split_date and x["sell_date"] < split_date]
+            withheld = [r for r in sim.samples if r["event_date"] < split_date and
+                        (r.get("sell_date") is None or r["sell_date"] >= split_date)
+                        and (r.get("buy_date") or r["status"] == "pending")]
             split = {
                 "ratio": oos_ratio, "split_date": split_date,
+                "cross_boundary": len(withheld),
                 "in_sample": {"start": event_days[0], "end": event_days[cut - 1], "trading_days": cut,
-                              "stats": report.stats([x for x in trades if x["event_date"] < split_date], cut),
+                              "stats": report.stats(settled, cut),
                               "equity_return_pct": _r((mid / sim.initial - 1) * 100)},
                 "out_of_sample": {"start": split_date, "end": event_days[-1], "trading_days": total_days - cut,
-                                  "stats": report.stats([x for x in trades if x["event_date"] >= split_date], total_days - cut),
+                                  "stats": report.stats([x for x in trades if x["event_date"] >= split_date and x["sell_date"] <= event_days[-1]], total_days - cut),
                                   "equity_return_pct": _r((final / mid - 1) * 100) if mid > 0 else None},
-                "note": "按事件日的先后切：单笔统计按样本的事件日归段；资金收益按切分日前后的总资产算，是同一个账户接着记的"
+                "note": f"样本内剔除 {len(withheld)} 笔切分时尚未结清的信号。时间分段只统计信号与退出都在同一段的完整交易；资金收益按切分日前后的总资产算，是同一个账户接着记的"
                         "（样本外那一段开始时可能带着样本内买的持仓）。两段用同一套固定规则，不是自动选优。",
             }
         else:
@@ -1341,8 +1447,31 @@ def build_report(sim: Simulator, oos_ratio: float, event_days: list[str]) -> dic
     if mode["max_per_theme"] is not None:
         theme_note = (f"同题材上限只在有题材数据的日子生效：区间 {total_days} 个交易日里有 {sim.theme_known_days} 个有，"
                       f"其余 {total_days - sim.theme_known_days} 个交易日入选的股票没有题材，这一条不生效")
+    # 冲击测算固定成交与持仓路径，仅统计回测区间内当时可见的成本与买入容量。
+    end = curve[-1]["date"] if curve else ""
+    buys = [s for s in sim.samples if s.get("buy_date") and s["buy_date"] <= end]
+    sells = [s for s in sim.samples if s.get("sell_date") and s["sell_date"] <= end and s.get("sell_notional") is not None]
+    gross = sum(s["buy_notional"] for s in buys) + sum(s["sell_notional"] for s in sells)
+    fees = sum(s["buy_commission"] + s["buy_tax"] for s in buys) + sum(s["sell_commission"] + s["sell_tax"] for s in sells)
+    rates = [s["buy_notional"] / s["prior_amount"] * 100 for s in buys if s.get("prior_amount")]
+    adverse = []
+    for bp in (5, 10, 20):
+        impact = gross * bp / 10000
+        adverse.append({"bps": bp, "drag": _r(impact), "return_pct": _r((final - impact - sim.initial) / sim.initial * 100)})
+    cap_pct = mode["max_turnover_pct"] or 1.0
+    below = duration = 0
+    for point in curve:
+        below = below + 1 if point["drawdown_pct"] > 0 else 0
+        duration = max(duration, below)
+    stress = {"gross": _r(gross), "fees": _r(fees), "limit": mode["max_turnover_pct"],
+              "avg_invested": _r(sum(p["position_pct"] for p in curve) / len(curve)) if curve else None,
+              "underwater": duration, "assumed_limit": cap_pct,
+              "limited": sum(1 for r in sim.samples if r.get("capacity_limited") and r["attempt_day"] <= end),
+              "measured": len(rates), "filled": len(buys), "max_ratio": _r(max(rates), 4) if rates else None,
+              "scale": [{"multiple": k, "over": sum(1 for rate in rates if rate * k > cap_pct)} for k in (1, 2, 5)],
+              "slippage": adverse}
     return {
-        "stats": stats,
+        "stats": stats, "execution_stress": stress,
         "capital": {
             "initial": _r(sim.initial), "final": _r(final), "total_return_pct": _r((final / sim.initial - 1) * 100),
             "pnl": _r(final - sim.initial), "realized_pnl": _r(closed_pnl), "float_pnl": _r(float_pnl),
@@ -1364,7 +1493,7 @@ def build_report(sim: Simulator, oos_ratio: float, event_days: list[str]) -> dic
             "slot_full": funnel["slot_full"], "crowded": funnel["crowded"], "no_quota": funnel["no_quota"],
             "no_open": funnel["no_open"], "theme_full": funnel["theme_full"], "already_held": funnel["already_held"],
             "flat_days_pct": _r(flat / len(curve) * 100) if curve else None,
-            "risk_triggered": len(sim.risk_log), "theme_limit_days": sim.theme_known_days, "theme_note": theme_note,
+            "risk_triggered": sum(1 for r in sim.risk_log if r["action"] != "unverified"), "theme_limit_days": sim.theme_known_days, "theme_note": theme_note,
             "note": "slot_full = 因名额已满没买的信号数；crowded = 同刻被挤掉的笔数；flat_days_pct = 无持仓日占比",
         },
         "curve": curve,
@@ -1385,7 +1514,7 @@ def build_report(sim: Simulator, oos_ratio: float, event_days: list[str]) -> dic
         "risk_log": sim.risk_log,
         "event_days": total_days,
         "condition_missing_days": {**sim.missing_days,
-                                   "note": "仓位档位、启用条件、风控规则里的条件当天缺数据的交易日数；缺数据按不满足算"},
+                                   "note": "仓位档位、启用条件、风控规则里的条件当天缺数据的交易日数。启用条件缺失按不满足算，关键风控未验证则暂停新仓"},
     }
 
 
@@ -1397,13 +1526,13 @@ DISCLOSURES = [
     "不够起买量记「额度不足未买」。",
     "同一天的顺序：开盘卖出 → 开盘买入 → 盘中买点（按触发时刻先后）→ 收盘买入；盘中和收盘卖出回笼的资金只有收盘买入的战法当天能用。",
     "有盘中买点组的战法按 1 分钟线撮合：买点在某一分钟满足，按下一分钟的开盘价成交；买入日这只股票没有分钟数据记「缺分钟数据」。",
-    "止损、止盈、移动止损用日线判，盘中先后顺序是近似；涨停买不进、跌停卖不出顺延，口径与单条战法回测相同。",
-    "盘中风控按「开盘前的持仓 × 判定时刻的价格」估算账户读数（不含当天开盘那一轮的买卖）；没有分钟线的持仓用开盘价估、按收盘价卖，是近似。",
+    "按严格时序处理收盘确认的条件，最早于下一个交易日尝试卖出。无法区分同一根行情内的先后时按模型假设，成交不能保证。",
+    "盘中风控按开盘前持仓快照与时点价格估算，不含当日买卖。必要报价缺失时暂停后续新仓，卖出须有可执行价格；触发后下一分钟起生效。",
     "除权日：有分红送转明细的，现金分红按每股派现记进现金（不扣红利税）、送转股加到股数；没有明细的（北交所、配股）把除权因子折进持仓。"
     "卖点的触发价始终按除权因子换算。",
     "费用：佣金按成交金额单边计，每笔最低 5 元；印花税、过户费按成交日的费率；滑点买入加价、卖出减价。单笔收益按这一笔实际的现金进出算。",
     "区间最后一天之后不再选股，没卖掉的持仓接着记到卖出或面板最后一天（capital.tracked）；资金曲线和复利总收益只算区间内。",
-    "超额 = 这一笔的净收益 − 同一买卖时点的上证指数涨跌幅（盘中买入的按当日指数收盘）。样本之间不独立，平均收益的 90% 区间偏窄。",
+    "超额为相同时点的上证指数对照。没有同频基准时不计算该笔超额。压力测算固定成交路径，使用上一交易日成交额观察容量，不模拟真实排队。",
     "题材 = 入选当天的主题材（板块成分快照；第一份快照之前的日子用那份快照回看，是近似）。没有题材数据的日子「同题材上限」不生效。",
     "开仓判定、情绪指数等读数是对已发生盘面的分类，是用户自己设的权重和阈值算出来的，不是开仓建议。",
 ]
@@ -1428,7 +1557,7 @@ def run_mode_days(mode: dict, days: Iterable[dict], start: str, end: str, *, con
     """在给定的面板日序列上跑一次模式回测（days 按日期升序，可含 start 之前的预热日；end 之后的日子只用来跟踪没了结的持仓）。"""
     m = checked_mode(mode)
     sim = Simulator(m, config, starts, capital)
-    ordered = list(days)
+    ordered = list(columnar.as_light(days))
     before = [d["date"] for d in ordered if d["date"] < start]
     seed_day = before[-1] if before else None
     event_days: list[str] = []
@@ -1448,44 +1577,88 @@ def run_mode_days(mode: dict, days: Iterable[dict], start: str, end: str, *, con
 def run_mode(req: dict, *, root: Optional[Path] = None, today: Optional[date] = None) -> dict:
     today = today or datetime.now().date()
     m = checked_mode(req.get("mode"))
+    if req.get("execution", "strict") != "strict":
+        raise Refused("组合与模拟账本只支持严格成交", "使用严格口径重跑")
     commission_bps, slippage_pct = report.cost_settings(req)
     oos_ratio = report._num(req, "oos_ratio", 0.3, 0, 0.5, "样本外比例")
     capital = _capital(req)
     cfg = Config(commission=commission_bps / 10000, slippage=slippage_pct / 100)
 
-    def once() -> tuple[report.Prepared, Simulator]:
+    axis = req.get("contrast", "none")
+    labels = {"slots": "持股名额", "liquidity": "前日成交额限制", "theme": "同题材上限", "picks": "模式候选上限"}
+    if axis != "none" and (not isinstance(axis, str) or axis not in labels):
+        raise Refused("组合对照项无效", "每次只能放开一种约束")
+
+    def once() -> tuple[report.Prepared, Simulator, Optional[Simulator]]:
         prep = report.prepare(req.get("range"), root, today)
         sim = Simulator(m, cfg, prep.starts, capital)
+        other = None
+        if axis != "none":
+            variant = copy.deepcopy(m)
+            if axis == "liquidity":
+                variant["max_turnover_pct"] = None
+            if axis == "theme":
+                variant["max_per_theme"] = None
+            if axis == "picks":
+                variant["pick_cap"] = 10**9
+            other = Simulator(variant, cfg, prep.starts, capital)
+            other.relax_slots = axis == "slots"
         for day in report.stream_days(prep.load_from, prep.days[-1], prep.days, root, minute=sim.needs_minute,
                                       minute_from=prep.start):
             kind = prep.mode_of(day["date"])
-            if kind == "select":
-                sim.step(day)
-            elif kind == "after":
-                if not sim.positions and not sim.pending:
-                    break
-                sim.step(day, tail=True)
-            else:
-                sim.warm(day, seed=kind == "seed")
-        return prep, sim
+            active = [account for account in (sim, other) if account is not None and
+                      (kind != "after" or account.positions or account.pending)]
+            if not active:
+                break
+            for account in active:
+                if kind == "select":
+                    account.step(day)
+                elif kind == "after":
+                    account.step(day, tail=True)
+                else:
+                    account.warm(day, seed=kind == "seed")
+        return prep, sim, other
 
-    prep, sim = report.with_stable_panel(once)
+    prep, sim, other = report.with_stable_panel(once)
+    main = build_report(sim, oos_ratio, prep.in_range)
+    if other is not None:
+        alt = build_report(other, oos_ratio, prep.in_range)
+        def record_id(r: dict) -> tuple:
+            return r["event_date"], r["strategy"], r["code"], r["rank_in_strategy"]
+        variants = {record_id(s): s for s in alt["samples"]}
+        if len(variants) != len(main["samples"]) or set(variants) != {record_id(s) for s in main["samples"]}:
+            raise Refused("两组候选无法逐一对齐", "请单独运行原组合，不能比较不同信号池")
+        changes = []
+        for rec in main["samples"]:
+            alt_row = variants[record_id(rec)]
+            if any(rec.get(k) != alt_row.get(k) for k in ("status", "buy_date", "shares", "sell_date", "pnl")):
+                rec["alternate"] = {k: alt_row.get(k) for k in ("status_label", "buy_date", "shares", "amount", "sell_date", "pnl")}
+                dates = [r.get("decision_day") or r["event_date"] for r in (rec, alt_row)]
+                if axis == "picks" and "mode_cap" in (rec["status"], alt_row["status"]):
+                    dates.append(rec["event_date"])
+                rec["difference_day"] = min(dates)
+                changes.append(rec)
+        first = min(changes, key=lambda r: r["difference_day"], default=None)
+        main["contrast"] = {"axis": axis, "label": labels[axis], "changed": len(changes),
+                            "total": alt["capital"]["total_return_pct"], "final": alt["capital"]["final"],
+                            "first": first, "through": prep.in_range[-1]}
     header = report.header_of(prep, _costs(commission_bps, slippage_pct, capital))
+    header["audit"] = report.audit_metadata(m, prep, cfg)
     return {
         "header": header, "mode": m, "rules_text": render_mode_text(m), "rules": render_mode(m),
-        **build_report(sim, oos_ratio, prep.in_range),
+        **main,
         "statement": STATEMENT, "disclosures": DISCLOSURES,
     }
 
 
 def state_key(mode: dict, capital: float, cfg: Config, start: str) -> str:
-    blob = json.dumps([mode, capital, cfg.commission, cfg.slippage, start], ensure_ascii=False, sort_keys=True)
+    blob = json.dumps([mode, capital, cfg.commission, cfg.slippage, cfg.strict, start], ensure_ascii=False, sort_keys=True)
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()
 
 
-def book_days(mode: dict, days: list[dict], start: str, *, config: Optional[Config] = None,
+def book_days(mode: dict, days: Iterable[dict], start: str, *, config: Optional[Config] = None,
               starts: Optional[dict[str, Optional[str]]] = None, capital: float = DEFAULT_CAPITAL,
-              state: Optional[dict] = None, key_start: Optional[str] = None,
+              state: Optional[dict] = None, key_start: Optional[str] = None, day_keys: Optional[list[str]] = None,
               calendar: Optional[Callable[[str, int], tuple[list[str], bool]]] = None) -> dict:
     """账本与次日计划的纯函数：days 是截至 T 日的面板（升序，含 start 之前的预热日），T = days 的最后一天。
 
@@ -1498,9 +1671,13 @@ def book_days(mode: dict, days: list[dict], start: str, *, config: Optional[Conf
     sim.calendar = calendar
     steps: list[dict] = []
     key = state_key(m, float(capital), sim.cfg, key_start or start)   # key_start：用户请求的开始记账日（start 可能被夹过）
-    if not days:
+    days = columnar.as_light(days)
+    if day_keys is None:
+        days = list(days)
+        day_keys = [d["date"] for d in days]
+    if not day_keys:
         raise Refused("没有面板数据", "先回补行情")
-    last = days[-1]["date"]
+    last = day_keys[-1]
     if state is None and start > last:
         raise Refused(f"开始记账日 {start} 晚于面板最后一天 {last}", "把开始记账日改到有行情的日子")
     resume: Optional[str] = None
@@ -1509,11 +1686,11 @@ def book_days(mode: dict, days: list[dict], start: str, *, config: Optional[Conf
             raise Refused("账本状态和现在的模式或设置对不上（模式改过，或开始记账日、资金、费率变了）",
                           "不带 state，从开始记账日重新算一遍")
         resume = str(state["as_of"])
-        if resume > last or resume not in {d["date"] for d in days}:
+        if resume > last or resume not in day_keys:
             raise Refused(f"账本状态记到 {resume}，但给的面板里没有这一天", "不带 state，从开始记账日重新算一遍")
         sim.load_state(state)
     edge = resume if resume is not None else start
-    before = [d["date"] for d in days if (d["date"] <= edge if resume is not None else d["date"] < edge)]
+    before = [d for d in day_keys if (d <= edge if resume is not None else d < edge)]
     seed_day = before[-1] if before else None
     for day in days:
         d = day["date"]
@@ -1566,9 +1743,10 @@ def mode_book(req: dict, *, root: Optional[Path] = None, today: Optional[date] =
         anchor = resume if resume is not None and resume in usable else next((d for d in usable if d >= first), usable[-1])
         load_from = usable[max(0, usable.index(anchor) - WARMUP_DAYS)]
         probe = Simulator(checked_mode(req["mode"]), cfg, None, capital)
-        loaded = list(report.stream_days(load_from, usable[-1], usable, root, minute=probe.needs_minute,
-                                         minute_from=resume or first))
+        loaded = report.stream_days(load_from, usable[-1], usable, root, minute=probe.needs_minute,
+                                    minute_from=resume or first)
         out = book_days(req["mode"], loaded, first, config=cfg, starts=report.effective_starts(status),
+                        day_keys=[d for d in usable if d >= load_from],
                         capital=capital, state=state, key_start=start,
                         calendar=lambda after, n: calendar_src.next_open_days(after, n, root, usable))
         return out, notes, status, days

@@ -6,6 +6,7 @@ from datetime import date
 from typing import Any
 
 from backtest.tactics import panel
+from backtest.tactics import columnar
 from backtest.tactics.sources import backfill, capital, lhb, store
 
 
@@ -97,7 +98,8 @@ def test_capital_daily_backfill_fetches_few_and_marks_dates(tmp_path):
     assert quiet.asked == [] and again["fetched"] == 0 and again["changed_ex"] == {}
 
 
-def test_capital_weekly_full_round_marks_done_only_when_complete(tmp_path):
+def test_capital_weekly_full_round_marks_done_only_when_complete(tmp_path, monkeypatch):
+    monkeypatch.setattr(capital.tdx, "connect", lambda **_: Client())
     seed(tmp_path)
     flaky = Client(fail={"600003"})
     out = capital.backfill(CODES, root=tmp_path, pause=0, client=flaky, ex_days={}, today="2026-12-08")
@@ -177,6 +179,41 @@ def test_ex_right_days_and_daily_rederive_after_late_dividend(tmp_path, monkeypa
     assert out["capital"]["changed_ex"] == {"600007": "2026-03-04"}
     assert out["panel"]["rederived_since"] == "2026-03-04"
     assert panel.read_day(days[2], tmp_path)["xdiv"] == {"600007": [5.0, 0.0, 0.0, 0.0]}
-    # 再跑一趟：没有新东西，面板不重算
+    # 面板重算完，回测读的列式文件跟着补到最新：不用等第一个回测的人来重建
+    assert out["columnar"]["ok"] and out["columnar"]["panel"]["days"] == 3
+    assert columnar.Store.open(tmp_path).covers(days, tmp_path)
+    # 再跑一趟：没有新东西，面板不重算，列式文件也不重建
     again = backfill.run("daily", root=tmp_path, light=True)
     assert again["capital"]["fetched"] == 0 and again["panel"] == {"rederived_since": None}
+    assert again["columnar"]["ok"] and "panel" not in again["columnar"]
+
+def test_capital_reconnect_failure_retries_unfinished_codes(tmp_path, monkeypatch):
+    def unavailable(**kwargs):
+        raise RuntimeError("测试断线")
+    monkeypatch.setattr(capital.tdx, "connect", unavailable)
+    seed(tmp_path)
+    failed = Client(fail={"600003"})
+    capital.backfill(CODES, root=tmp_path, pause=0, client=failed, ex_days={}, today="2026-12-08")
+    again = Client()
+    capital.backfill(CODES, root=tmp_path, pause=0, client=again, ex_days={}, today="2026-12-09")
+    assert again.asked == ["600003", "600004"]
+
+
+def test_revision_from_effective_day_and_reproducible_snapshot(tmp_path):
+    code = "600001"
+    for day in ("2026-03-02", "2026-03-03"):
+        row = [code, "样例", "sh", 10, 10, 10, 10, 10, 1000000, 10000000]
+        panel.write_day({"date": day, "cols": panel.RAW_COLS, "rows": [row]}, tmp_path)
+    seed(tmp_path, at="2026-03-02", full_at="2026-03-02")
+    panel.rederive(root=tmp_path)
+    original = panel.status(tmp_path)["snapshot"]
+    data = store.read_json(capital.path(tmp_path))
+    data["codes"][code]["cap"].append(["2026-03-03", 2000.0, 2000.0])
+    store.write_json(capital.path(tmp_path), data)
+    assert backfill.stale_since(tmp_path) == "2026-03-03"
+    panel.rederive(root=tmp_path)
+    corrected = panel.status(tmp_path)["snapshot"]
+    assert corrected != original
+    assert panel.rows_as_dicts(panel.read_day("2026-03-03", tmp_path))[code]["fs"] == 2000
+    panel.rederive(root=tmp_path, since="2026-03-02")
+    assert panel.status(tmp_path)["snapshot"] == corrected

@@ -119,7 +119,7 @@ test("模式报告：头部、模式配置、资金、单笔统计、仓位影�
     assert.match(t, /空仓未买 180 .*额度不足未买 69 .*名额已满未买 0 同刻被挤掉 70 .*同题材已满未买 1 已持有不重复买 17 风控触发 16 次 空仓日占比 21\.6%/);
     assert.match(t, /同题材上限只在有涨停原因快照的日子生效：区间 125 个交易日里有 8 个有快照/);
     assert.match(t, /条件缺数据的交易日：仓位档位 0 天、启用条件 2 天、风控规则 0 天；缺数据按不满足算/);
-    assert.match(t, /风控触发的 1 天 2026-06-23 风控 1 · 不开新仓/);
+    assert.match(t, /风控记录 1 条 2026-06-23 风控 1 · 不开新仓/);
     // 资金曲线与最大回撤
     assert.match(t, /最大回撤 49\.37%：2026-06-22（总资产 224,151）到 2026-11-27（113,486），到区间结束还没有回到回撤前的高点。/);
     // 按月资金收益
@@ -127,10 +127,10 @@ test("模式报告：头部、模式配置、资金、单笔统计、仓位影�
     // 各战法拆分：有单独回测的跳战法报告，没有的跳战法库
     assert.match(t, /战法 选中 进前几只 买进 了结笔数 胜率 盈亏比 平均收益 还在持有 盈亏/);
     assert.match(t, /首板 预设 7246 625 209 206 44\.66% 0\.89 -0\.75% 3 -46,004/);
-    assert.match(t, /二板确认 v3 没单独回测过 1044 480 169 167/);
+    assert.match(t, /二板确认 v3 无匹配报告 1044 480 169 167/);
     assert.match(t, /二板确认：择时没过 3 天，被判重去掉 4 只/);
     assert.match(html, /href="\/modes\/report\/20261203-190211-a1b2c3"/);
-    assert.match(html, /href="\/modes\/tactics\?tactic=t2"/);
+    assert.match(html, /href="\/modes\/tactics\?tactic=t2&amp;version=3"/);
     // 样本内外：多一行资金收益
     assert.match(t, /资金收益 -35\.18% -11\.13%/);
     // 样本去向
@@ -224,7 +224,7 @@ test("模式报告的对比上一次：资金和统计格写上次的值和差�
     assert.match(f, /月份 月末总资产 较上次 当月盈亏 较上次 当月收益 较上次 2026-06 219,048 ↑9,048 \+19,048 ↑9,048 \+9\.52% ↑4\.52 2026-07 180,101 没法比 -38,948 没法比 -17\.78% 没法比/);
     assert.match(f, /2026-06 61 ↑11 \+0\.41% 持平 49\.18% ↓2\.82/);
     assert.match(f, /首板 预设 7246 ↑246 625 持平 209 ↑4 206 ↑6 44\.66% ↓1\.34 0\.89 持平 -0\.75% ↓0\.25 3 ↑2 -46,004 ↓6,004/);
-    assert.match(f, /二板确认 v3 没单独回测过 1044 没法比 480 没法比/, "序号一样但不是同一条战法，不硬比");
+    assert.match(f, /二板确认 v3 无匹配报告 1044 没法比 480 没法比/, "序号一样但不是同一条战法，不硬比");
     assert.match(f, /资金收益 -35\.18% ↓5\.18 -11\.13% 持平/);
     assert.match(f, /笔数 274 ↑14 99 ↑9/);
     assert.match(f, /选中 8290 ↑290 100\.0%/);
@@ -308,5 +308,21 @@ test("模式报告的纯函数：资金格和仓位影响的差值、战法报�
     assert.deepEqual(m.modeCompareNote({ previous: null, range: null, settings: summary().settings, mode_version: 1 }).available, false);
     const cmp = m.modeCompareNote({ previous: summary({ settings: { ...summary().settings, capital: 500000 }, range: { start: "2026-01-01", end: "2026-06-01" } }), range: summary().range, settings: summary().settings, mode_version: 2 });
     assert.deepEqual(cmp.caveats, ["两次区间不同，只能粗看", "两次的初始资金不同"]);
+  });
+});
+
+
+test("组合的冲击成本和流动性均展示分母与测算边界", async () => {
+  await withRenderer(async (r) => {
+    const { ModeStressView } = await r.load("/src/verticals/finance/tactics/ModeStress.tsx");
+    const stress = {
+      gross: 300000, fees: 127.5, avg_invested: 75.5, underwater: 18, limit: null, assumed_limit: 1,
+      limited: 0, measured: 11, filled: 13, max_ratio: 1.6321,
+      scale: [{ multiple: 5, over: 4 }], slippage: [{ bps: 10, drag: 300, return_pct: -1.5 }],
+    };
+    const text = textOf(await r.html(ModeStressView, { stress }));
+    assert.match(text, /税费合计 127\.50 .*最长回撤期 18 个交易日.*1\.6321%.*未设硬上限/);
+    assert.match(text, /5× 4 \/ 11 笔.*可测 11 \/ 13 笔买入/);
+    assert.match(text, /10 bp 300\.00 -1\.50%/);
   });
 });

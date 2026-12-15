@@ -208,6 +208,13 @@ def run(action: str, *, root: Optional[Path] = None, start: Optional[str] = None
                 out["panel"] = {"rederived_since": since, "last": next(iter(panel.ready_days(root)[-1:]), None)}
         except Exception as exc:  # noqa: BLE001 - 面板正在被别的进程写：下次面板更新会把指纹变了的日子补算
             out["panel"] = {"error": f"{type(exc).__name__}: {exc}"[:200]}
+        # 面板重算过、或分钟线新到了：把回测读的列式文件补到最新，免得第一个来回测的人等它重建。
+        # 补不成不算回补失败，回测开跑时发现旧了会自己补。
+        try:
+            from backtest.tactics import columnar
+            out["columnar"] = columnar.sync(root)
+        except Exception as exc:  # noqa: BLE001
+            out["columnar"] = {"ok": False, "reason": f"{type(exc).__name__}: {exc}"[:200]}
         return out
     raise ValueError(f"没有这个动作：{action}")
 

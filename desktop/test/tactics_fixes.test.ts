@@ -293,7 +293,7 @@ test("战法详情：回测中旁边有「取消」，不在跑就没有；已�
     const running = await router(r, createElement(TacticDetail, { ...base, running: true, target: { kind: "mine", tactic: mine({ last_run: run({ status: "running", stats: null, finished_at: null }) }) } }));
     assert.match(textOf(running), /回测中 取消/);
     assert.match(running, /<button[^>]*title="停掉这次回测；不留半截的统计"[^>]*>/);
-    assert.match(textOf(running), /笔数 回测中 胜率 回测中/);
+    assert.doesNotMatch(textOf(running), /笔数 回测中|胜率 回测中/);
     const idle = await router(r, createElement(TacticDetail, { ...base, target: { kind: "mine", tactic: mine() } }));
     assert.doesNotMatch(idle, /停掉这次回测/);
     // 正在取消：按钮不能再点
@@ -303,15 +303,15 @@ test("战法详情：回测中旁边有「取消」，不在跑就没有；已�
     const cancelledRun = run({ status: "cancelled", stats: null });
     assert.ok(detailCells(cancelledRun).every((c: any) => c.value === "已取消" && c.muted));
     const cancelled = textOf(await router(r, createElement(TacticDetail, { ...base, target: { kind: "mine", tactic: mine({ last_run: cancelledRun }) } })));
-    assert.match(cancelled, /笔数 已取消 胜率 已取消/);
-    assert.match(cancelled, /上次回测取消了，没有统计。点「回测」重新跑一次。/);
+    assert.doesNotMatch(cancelled, /笔数 已取消|胜率 已取消/);
+    assert.match(cancelled, /上次回测已取消，没有统计。/);
     assert.doesNotMatch(cancelled, /没跑成|出错/);
     assert.deepEqual([runBrief(cancelledRun).text, runBrief(cancelledRun).tone], ["上次已取消", "none"]);
 
     // 历史回测：时间列的表头带这台电脑的时区；区间写明是交易日；已取消的一行照实写
     const hist = await router(r, createElement(TacticDetail, { ...base, target: { kind: "mine", tactic: mine() }, history: [run(), cancelledRun] }));
     const ht = textOf(hist);
-    assert.match(ht, /时间（ UTC[+-]?[\d:]* ） 版本 区间（交易日） 笔数 胜率 平均收益/);
+    assert.match(ht, /时间（ UTC[+-]?[\d:]* ） 版本 区间（交易日） 累计收益率 笔数 胜率 单笔均值/);
     assert.match(ht, /已取消，没有统计 报告/);
     assert.match(hist, /<time dateTime="2026-12-03T10:02:11\.000Z" title="2026-12-0\d \d\d:02:11（UTC[^，]*，这台电脑的时区）"/);
     // 最近一次回测和规则保存时间旁边带时区
@@ -331,7 +331,7 @@ const mode = (over: Partial<ModeView> = {}): ModeView => ({
   refs: [{ index: 0, kind: "tactic", id: "t1", version: 1, name: "我的首板", latest_version: 1, state: "ok", enabled: true }], ...over,
 });
 
-test("模式概览：回测中旁边有「取消」；已取消的九格写「已取消」；引用的战法在回收区时写明恢复它才能跑", async () => {
+test("模式概览：回测中旁边有「取消」；已取消时只显示一次状态；引用的战法在回收区时写明恢复它才能跑", async () => {
   await withRenderer(async (r) => {
     const { ModeOverview } = await r.load("/src/verticals/finance/tactics/ModeOverview.tsx");
     const m = await r.load("/src/verticals/finance/tactics/modeModel.ts");
@@ -346,9 +346,9 @@ test("模式概览：回测中旁边有「取消」；已取消的九格写「�
     assert.ok(m.modeCells(cancelledRun).every((c: any) => c.value === "已取消" && c.muted));
     assert.equal(m.modeBrief({ last_run: cancelledRun, running: false }).text, "上次已取消");
     const cancelled = textOf(await router(r, createElement(ModeOverview, { ...base, mode: mode({ last_run: cancelledRun }), history: [modeRun(), cancelledRun] })));
-    assert.match(cancelled, /胜率 已取消 盈亏比 已取消/);
-    assert.match(cancelled, /上次回测取消了，没有统计。点「回测」重新跑一次。/);
-    assert.match(cancelled, /上次回测取消了，没有资金曲线。/);
+    assert.doesNotMatch(cancelled, /胜率 已取消|盈亏比 已取消/);
+    assert.match(cancelled, /上次回测已取消，没有统计。/);
+    assert.doesNotMatch(cancelled, /资金曲线/);
     assert.match(cancelled, /时间（ UTC[+-]?[\d:]* ） 版本 区间（交易日）/);
     assert.match(cancelled, /已取消，没有统计 报告/);
 

@@ -111,11 +111,11 @@ export function modeCompareNote(record: Pick<ModeRunRecord, "previous" | "range"
 }
 
 /** 各战法拆分那一行跳到哪份战法报告；那条战法没单独回测过就跳到战法库里的它 */
-export function strategyHref(link: { kind: "tactic" | "preset"; id: string; run_id: string | null } | undefined): { to: string; report: boolean } | null {
+export function strategyHref(link: { kind: "tactic" | "preset"; id: string; run_id: string | null } | undefined, version?: number | null): { to: string; report: boolean } | null {
   if (!link) return null;
   if (link.run_id) return { to: `/modes/report/${encodeURIComponent(link.run_id)}`, report: true };
   const id = encodeURIComponent(link.id);
-  return { to: link.kind === "tactic" ? `/modes/tactics?tactic=${id}` : `/modes/tactics?preset=${id}`, report: false };
+  return { to: link.kind === "tactic" ? `/modes/tactics?tactic=${id}${version ? `&version=${version}` : ""}` : `/modes/tactics?preset=${id}`, report: false };
 }
 
 /** 一笔分红送转写成一句：「每 10 股派 3 元，记进现金 1,200 元；送转 400 股」 */

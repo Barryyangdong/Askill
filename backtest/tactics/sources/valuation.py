@@ -4,17 +4,18 @@
 行情日取腾讯给的成交时间里的日期（收盘后取到的就是当天收盘）。腾讯把空值写成 0：市盈率、市净率的 0 记为缺数据；
 市盈率为负是亏损，是真实的值。
 
-没有历史来源：只有取过快照的那些日子是腾讯的原值。其余日子按「每股收益、每股净资产不变」从最近的快照回推：
+只有取过快照的那些日子是腾讯的原值。其他日期只沿用当日以前的最近一份快照，假设每股收益和每股净资产不变：
     读数(T) = 快照读数 × (T 日收盘价 × T 日总股本) ÷ (快照现价 × 快照总股本)
 总股本来自面板（股本变迁），送转、增发后每股摊薄也跟着换算；股本缺记录（北交所）时只按价格比回推。
-财报更新带来的变化看不到；用的是比 T 日晚的快照时带前视。这两项写进指标的 note 和报告说明。
+无法反映快照以后的财报变化，首份快照前的历史均记作缺数据。
 """
 from __future__ import annotations
 
 import time
+from bisect import bisect_right
 from collections import Counter, OrderedDict
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from backtest.tactics.sources import store
 
@@ -91,7 +92,6 @@ class Valuation:
         self.root = root
         self.days = sorted(days if days is not None else store.list_days(KIND, root))
         self.ref_day: Optional[str] = self.days[-1] if self.days else None
-        self._set = set(self.days)
         self._cache: "OrderedDict[str, dict]" = OrderedDict()
 
     def __bool__(self) -> bool:
@@ -107,10 +107,11 @@ class Valuation:
         return self._cache[day]
 
     def basis(self, day: str) -> Optional[str]:
-        """这一天用哪份快照：当天有就用当天，否则用最近一份。"""
-        return day if day in self._set else self.ref_day
+        """只可取不晚于估值日的快照，追加未来行情不能影响先前取值。"""
+        i = bisect_right(self.days, day)
+        return self.days[i - 1] if i else None
 
-    def value(self, ind: str, code: str, day: str, row: dict) -> Optional[float]:
+    def value(self, ind: str, code: str, day: str, row: Mapping[str, Any]) -> Optional[float]:
         snap = self.basis(day)
         if snap is None:
             return None
@@ -132,7 +133,7 @@ class Valuation:
     def missing_reason(self, ind: str, code: str, day: str) -> str:
         snap = self.basis(day)
         if snap is None:
-            return "本机还没有取到过市盈率、市净率（腾讯行情没取成）"
+            return f"{day} 及以前无可用估值快照"
         item = self._items(snap).get(code)
         what = "市盈率(TTM)" if ind == "pe_ttm" else "市净率"
         if not item:

@@ -8,6 +8,7 @@ from typing import Any, Optional
 import pytest
 
 from backtest.tests.test_tactics_support import bar, business_days, row_of, tactic
+from backtest.tactics.columnar import as_light
 from backtest.tactics import cli, gate, intraday, readings
 from backtest.tactics.ast import catalog, render_text, validate
 from backtest.tactics.engine import Config, Engine
@@ -84,7 +85,7 @@ def bars(points: list[tuple[int, float]], *, auc: Optional[tuple[float, float]] 
 
 def engine_on(days: list[dict], t: dict, upto: Optional[int] = None) -> Engine:
     eng = Engine(normalize(t), FREE)
-    for day in days[:upto]:
+    for day in as_light(days[:upto]):
         eng.feed(day, "select")
     eng.finish()
     return eng
@@ -509,7 +510,11 @@ def test_exit_board_break_watch_waits_for_reseal():
     days = build(12, stocks)
     t = hold_tactic([{"type": "board_break", "when": "watch", "days": 2}], hold=9, fill={"at": "close", "skip_limit_open": False, "defer_days": 0})
     assert validate(t) == [] and "之后 2 个交易日内没有重新涨停" in "\n".join(render_text(t))
-    eng = engine_on(days, t)
+    assert engine_on(days, t).samples[0].status == "limit_open"
+    eng = Engine(normalize(t), Config(commission=0, slippage=0, strict=False))
+    for day in as_light(days):
+        eng.feed(day, "select")
+    eng.finish()
     first = eng.samples[0]
     assert first.buy_date == D[2] and (first.legs[9].reason, first.legs[9].sell_date) == ("board_break", D[7])
     assert [e["path"] for e in validate(hold_tactic([{"type": "board_break", "when": "same_day", "days": 2}]))] == ["exits[0].days"]
@@ -524,7 +529,7 @@ def test_exit_theme_fade_and_custom_holding_conditions():
     eng = engine_on(days, t)
     s = next(x for x in eng.samples if x.code == "600002")
     assert s.theme == "题材甲" and (s.legs[6].reason, s.legs[6].sell_date, s.legs[6].sell_at) == ("theme_fade", D[4], "open")
-    # 自定义：持有期最高浮盈 ≥ 5% 且自峰值回撤 ≥ 3%（持仓层）且上涨占比 ≥ 0（大盘层）→ 当天收盘卖
+    # 自定义：持有期最高浮盈 ≥ 5% 且自峰值回撤 ≥ 3%（持仓层）且上涨占比 ≥ 0（大盘层）→ 收盘确认后次日开盘卖
     stocks = {**FILL, "600001": {1: "zt", 3: (11.0, 11.8, 11.0, 11.7), 4: (11.7, 11.7, 11.2, 11.3)}}
     days = build(9, stocks)
     t = hold_tactic([{"type": "custom", "mode": "all", "items": [cond("hold_peak_pct", ">=", 5), cond("hold_drawdown_pct", ">=", 3),
@@ -532,7 +537,7 @@ def test_exit_theme_fade_and_custom_holding_conditions():
     assert validate(t) == [] and "自定义条件（全部满足）持有期最高浮盈 ≥ 5%" in "\n".join(render_text(t))
     eng = engine_on(days, t)
     leg = eng.samples[0].legs[6]
-    assert (leg.reason, leg.sell_date, leg.sell_px) == ("custom", D[4], 11.3)       # 峰值 11.8，11.3 回撤 4.2%
+    assert (leg.reason, leg.sell_date, leg.sell_px) == ("custom", D[5], 11.3)       # 峰值 11.8，11.3 回撤 4.2%
     # 未创新高天数
     t = hold_tactic([{"type": "custom", "items": [cond("hold_no_high_days", ">=", 2)], "when": "observe"}])
     leg = engine_on(days, t).samples[0].legs[6]

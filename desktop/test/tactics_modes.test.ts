@@ -177,10 +177,10 @@ test("回测概览：九格、版本区间和回测时间、回测操作；模�
     assert.match(t, /初始资金 200,000/);
     assert.match(t, /历史统计不代表未来收益，不构成投资建议/);
 
-    // 没回测过：九格都写「未回测」，不写成 0
+    // 没回测过只写一次，不显示空统计格和空曲线
     const fresh = textOf(await router(r, createElement(ModeOverview, { ...props, mode: mode({ last_run: null, run_count: 0, book: null, problems: [] }) })));
-    assert.equal(fresh.match(/未回测/g)?.length, 11, "九格 + 两条战法各一处");
-    assert.match(fresh, /还没回测过/);
+    assert.equal(fresh.match(/未回测/g)?.length, 1);
+    assert.doesNotMatch(fresh, /胜率|资金曲线|累计收益/);
     assert.doesNotMatch(fresh, /胜率 0|笔数 0/);
 
     // 模式改到了 v2，回测还是 v1 的
@@ -190,7 +190,7 @@ test("回测概览：九格、版本区间和回测时间、回测操作；模�
     // 被拒绝：原因和怎么办原样写出来
     const refused = textOf(await router(r, createElement(ModeOverview, { ...props, mode: mode({ last_run: run({ status: "refused", stats: null, capital: null, refused: { reason: "面板还没有算好派生数据", remedy: "等回补结束" } }) }) })));
     assert.match(refused, /上次没跑成：面板还没有算好派生数据 （等回补结束）/);
-    assert.equal(refused.match(/ 没跑成 /g)?.length, 9, "九格都写没跑成，不写成 0");
+    assert.doesNotMatch(refused, /胜率|资金曲线|累计收益/, "拒绝时不显示空统计格");
   });
 });
 
@@ -198,7 +198,7 @@ test("已启用战法表：战法、笔数、胜率、盈亏比、版本；数�
   await withRenderer(async (r) => {
     const { StrategyTable } = await r.load("/src/verticals/finance/tactics/ModeOverview.tsx");
     const row = (index: number, name: string, n: number, win: number | null, ratio: number | null) => ({
-      index, name, label: name, id: null, version: null, n, win_rate: win, profit_loss_ratio: ratio, avg_return: null, stats: stats({ n, win_rate: win, profit_loss_ratio: ratio, low_sample: n < 20 }),
+      index, name, label: name, id: index ? "preset:second_board" : "t1", version: index ? null : 2, n, win_rate: win, profit_loss_ratio: ratio, avg_return: null, stats: stats({ n, win_rate: win, profit_loss_ratio: ratio, low_sample: n < 20 }),
       selected: 0, top_ranked: 0, bought: 0, holding: 0, duplicates_removed: 0, pnl: null, timing_blocked_days: 0, rejected_conditions: [],
     });
     const record = { ...run(), rules_text: [], previous: null, links: [], samples_omitted: true, report: { strategies: [row(0, "我的首板", 206, 44.66, 0.89), row(1, "二板确认", 7, 42.86, null)] } as unknown as ModeReport } as ModeRunRecord;
@@ -572,7 +572,7 @@ test("模式页不把账本、候选、持仓计划登记给 AI，也不写台�
   }
 });
 
-test("我的模式：没有模式时三步起步，第一步链到战法库；账本把最近一天的次日计划让给「今天」，回看更早的日子照样列当时的计划", async () => {
+test("我的模式：无模式时三步起步；账本与计划跟随所选日期，回看不重复展示最新计划", async () => {
   await withRenderer(async (r) => {
     const { ModesStart } = await r.load("/src/verticals/finance/tactics/ModesTab.tsx");
     const html = await router(r, createElement(ModesStart, { onNew: noop }));
@@ -586,6 +586,47 @@ test("我的模式：没有模式时三步起步，第一步链到战法库；�
     assert.match(latest, /当日账本/);
     assert.doesNotMatch(latest, /次日计划/, "最近一天的计划在「今天」那块");
     const older = textOf(await router(r, createElement(ModeBook, { book: book(), day: { ...DAY, date: "2026-12-02" }, onDate: noop, onRefresh: noop, plan: false })));
-    assert.match(older, /次日计划.*回看的是当时的计划/);
+    assert.doesNotMatch(older, /次日计划/);
+    const { BookTimeline, ModePlan } = await r.load("/src/verticals/finance/tactics/ModeBook.tsx");
+    const history = textOf(r.html(BookTimeline, { day: DAY, selected: "2026-12-02", onDate: noop }));
+    assert.match(history, /历史回看.*返回最新/);
+    const live = textOf(r.html(BookTimeline, { day: DAY, selected: "", onDate: noop }));
+    assert.match(live, /最新账本/);
+    assert.doesNotMatch(live, /返回最新/);
+    const historicalPlan = textOf(await router(r, createElement(ModePlan, { sim: DAY.sim, latest: false })));
+    assert.match(historicalPlan, /次日计划.*按该日数据回放/);
+  });
+});
+
+
+test("单战法模拟只打开指定的版本，沿用输入成本，不带入探索和不复权口径", async () => {
+  await withRenderer(async (r) => {
+    const m = await r.load("/src/verticals/finance/tactics/modeModel.ts");
+    const make = (q: string) => m.singleModeDraft(new URLSearchParams(q), MINE, PRESETS, run().settings);
+    const draft = make("simulate=t1&version=2&start=2026-09-01&end=2026-12-01&commission_bps=3.5&slippage_pct=0&oos_ratio=0&execution=explore&ex_right=drop");
+    assert.deepEqual(draft.initial.strategies.map((s: { ref: unknown }) => s.ref), [{ kind: "tactic", id: "t1", version: 2 }]);
+    assert.match(draft.title, /严格撮合/);
+    assert.deepEqual(draft.settings, { range: { start: "2026-09-01", end: "2026-12-01" }, capital: 200000, commission_bps: 3.5, slippage_pct: 0, oos_ratio: 0 });
+    assert.ok(make("simulate=t1&version=1").error);
+    assert.ok(make("simulate=t1").error);
+    assert.deepEqual(make("simulate=preset:second_board&months=3").initial.strategies[0].ref, { kind: "preset", id: "second_board" });
+    const spec = { ...SPEC, max_turnover_pct: 0.15 };
+    const form = m.specToForm(spec);
+    assert.equal(m.formToSpec(form, new Map()).max_turnover_pct, 0.15);
+    assert.match(m.planGateText({ risk: null, unknown: true, enforced: true, blocked: false, score: null }), /未验证.*暂停新仓/);
+  });
+});
+
+test("原计划复核按交易日、战法和原信号日核对，不用别的模式版本归因", async () => {
+  await withRenderer(async (r) => {
+    const { ModePlanReview } = await r.load("/src/verticals/finance/tactics/ModeBook.tsx");
+    const prior = { plan: SIM.plan, source: "replay", version: 1, matches: true, changed: false };
+    const fill = { ...SIM.plan.candidates[0], amount: 32100, at: "开盘", capacity_limited: true };
+    const day = { ...DAY, calendar: [SIM.as_of, "2026-12-04"], date: "2026-12-04", prior,
+      step: { date: "2026-12-04", buys_list: [fill], skipped_list: [] } };
+    const show = async (over: object) => textOf(await router(r, createElement(ModePlanReview, { day: { ...day, ...over }, onDate: noop, indicators: [] })));
+    assert.match(await show({}), /回放核对.*1 只候选.*1 笔模拟成交.*通富微电.*32,100\.00 元 · 容量缩量/);
+    assert.match(await show({ prior: { ...prior, matches: false } }), /不匹配，无法核对/);
+    assert.match(await show({ step: { ...day.step, buys_list: [{ ...fill, event_date: "2026-11-30" }] } }), /0 笔模拟成交.*待核实/);
   });
 });

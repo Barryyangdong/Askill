@@ -693,3 +693,21 @@ def test_market_today_uses_the_exchange_timezone_not_the_machine(monkeypatch):
     assert E._market_today("a_share") == E.date(2026, 10, 9)
     assert E._market_today("us_equity") == E.date(2026, 10, 8)
     assert "date.today()" not in Path(E.__file__).read_text(encoding="utf-8"), "回看里不再用本机日期"
+
+
+def test_history_cuts_disclosures_and_window_even_if_provider_returns_latest(monkeypatch, tmp_path):
+    entries = [{"first_notice": str(CAL[i].date()), "progress": "未来已完成", "done_amount": 9e8} for i in (K, K + 8)]
+    monkeypatch.setattr(E, "_event_rows", lambda *_: (entries, "em_buyback_history", None))
+    monkeypatch.setattr(E, "_closes", lambda *_: (_stock(), None, "tx_kline"))
+    monkeypatch.setattr(E, "_benchmark", lambda *_: (_index(), None))
+    day = str(CAL[K + 2].date())
+    req = {"symbol": "600519", "kind": "buyback", "as_of": day}
+    result = E.run(req, tmp_path)
+    assert result["as_of"] == day
+    assert len(result["events"]) == 1
+    assert result["events"][0]["d0_5"] is None
+    assert result["events"][0]["days_after"] == 2
+    assert "未来已完成" not in str(result)
+    for invalid in ("2100-01-01", "2020-02-31"):
+        with pytest.raises(E.EventError):
+            E.run({**req, "as_of": invalid}, tmp_path)

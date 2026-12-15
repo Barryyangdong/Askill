@@ -120,11 +120,20 @@ class Minute:
 
 
 def rank_at(me: Minute, k: int, peers: list[Minute]) -> Optional[int]:
-    """时点 k 的实时涨幅在 peers（含自己）里排第几（1 = 最高）。只在有分钟线的股票里排。"""
-    mine = me.pct_at(me.mi[k])
-    if mine is None:
+    """时点 k 的实时涨幅在 peers（含自己）里排第几（1 = 最高）。比较集合不全不排名。"""
+    # 11:30 和 13:00 的交易分钟序号均为 120。截取前缀必须比较真实时钟。
+    if me.pc <= 0 or me not in peers:
         return None
-    return 1 + sum(1 for p in peers if p is not me and (p.pct_at(me.mi[k]) or -1e9) > mine)
+    mine = (me.c[k] / me.pc - 1) * 100
+    rank = 1
+    for other in peers:
+        j = bisect.bisect_right(other.t, me.t[k]) - 1
+        if j < 0 or other.pc <= 0:
+            return None
+        pct = (other.c[j] / other.pc - 1) * 100
+        if pct > mine + EPS:
+            rank += 1
+    return rank
 
 
 def scan_buy(me: Minute, groups: list[list[Any]], evaluate: Callable[[Any, int], Optional[bool]], *,
@@ -132,17 +141,21 @@ def scan_buy(me: Minute, groups: list[list[Any]], evaluate: Callable[[Any, int],
     """逐时点判买点组：组间任一满足即触发，组内同一时点全部满足。
     → {"status": "filled" | "no_trigger" | "limit_open", "price", "time", "group", "bar"}。
     触发后下一根分钟线开盘在涨停价（或加滑点越过涨停价）时买不进，继续往后等下一次触发。"""
-    blocked = False
+    blocked = unknown = False
     n = len(me)
+    if n < 2:
+        return {"status": "no_minute"}
     for k in range(n - 1):
         nxt = k + 1
         if me.t[nxt] > LAST_FILL:
             break
         hit: Optional[int] = None
         for gi, items in enumerate(groups):
-            if all(evaluate(cond, k) is True for cond in items):
+            checks = [evaluate(cond, k) for cond in items]
+            if all(v is True for v in checks):
                 hit = gi
                 break
+            unknown |= False not in checks and None in checks
         if hit is None:
             continue
         px = me.o[nxt]
@@ -154,7 +167,7 @@ def scan_buy(me: Minute, groups: list[list[Any]], evaluate: Callable[[Any, int],
             buy = min(buy, me.up)
         return {"status": "filled", "price": buy, "time": me.t[nxt], "signal_time": me.t[k], "group": hit, "bar": nxt,
                 "peak": max(buy, max(me.h[nxt:]))}
-    return {"status": "limit_open" if blocked else "no_trigger"}
+    return {"status": "limit_open" if blocked else "no_minute" if unknown else "no_trigger"}
 
 
 def scan_below_vwap(me: Minute, pct: float, after: int) -> Optional[tuple[float, int]]:

@@ -8,7 +8,8 @@ import { ChevronDown, Plus, Trash2, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { isImeComposing } from "../../../core/lib/hotkeys";
-import type { BuyGroupTemplate, Indicator, TacticAst, TacticError, TacticOp } from "@/lib/tactics";
+import { DraftImpact } from "./ConditionStudy";
+import type { PanelStatus, RunSettings, BuyGroupTemplate, Indicator, TacticAst, TacticError, TacticOp } from "@/lib/tactics";
 import { Button } from "@/components/ui/Button";
 import { Input, Select } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
@@ -401,7 +402,12 @@ export function TacticEditorForm({ form, indicators, errors, templates = [], onF
         <Row label="取前" errors={[...fieldErrors(errors, "rank.top"), ...fieldErrors(errors, "rank.dir")]}>
           <Input size="sm" className="num w-14" inputMode="numeric" aria-label="每天取前几只" value={form.rank.top} onChange={(e) => onForm({ ...form, rank: { ...form.rank, top: e.target.value } })} />
           <span className="text-caption text-3">只（1 到 50）</span>
-          <Check on={form.rank.skip_prev_selected} onChange={(v) => onForm({ ...form, rank: { ...form.rank, skip_prev_selected: v } })}>先去掉前一交易日已入选的</Check>
+          <Select size="sm" aria-label="连续去重" value={form.rank.dedupe ?? (form.rank.skip_prev_selected ? "passed" : "none")}
+            onChange={e => onForm({ ...form, rank: { ...form.rank, dedupe: e.target.value as TacticAst["rank"]["dedupe"], skip_prev_selected: e.target.value !== "none" } })}>
+            <option value="passed">排除昨日曾达标</option>
+            <option value="ranked">排除昨日原始前 {form.rank.top} 名</option>
+            <option value="none">不去重</option>
+          </Select>
         </Row>
       </section>
 
@@ -473,7 +479,7 @@ export function TacticEditorForm({ form, indicators, errors, templates = [], onF
             {freeExits.map((t) => <Button key={t.type} size="sm" variant="secondary" onClick={() => onForm({ ...form, exits: [...form.exits, newExit(t.type)] })}>{t.label}</Button>)}
           </div>
         )}
-        <p className="mt-2 text-micro leading-5 text-3">「跌破分时均价」要读分钟线，只覆盖分钟池；「题材退潮」看入选当天的主题材，没有题材成分的日子不判。同一天几个卖点都触发时，盘中的先于收盘的，止损先于止盈。</p>
+        <p className="mt-2 text-micro leading-5 text-3">「跌破分时均价」要读分钟线，只覆盖分钟池；「题材退潮」看入选当天的主题材，没有题材成分的日子不判。严格执行按可成交时序处理。收盘后才确认的退出条件，最早于下一交易日执行。</p>
         <Errors items={errors.filter((e) => e.path === "exits").map((e) => e.message)} />
       </section>
 
@@ -503,6 +509,8 @@ export function TacticEditorForm({ form, indicators, errors, templates = [], onF
 }
 
 export interface TacticEditorProps {
+  panel?: PanelStatus | null;
+  settings?: RunSettings;
   /** 标题里的名字和版本：新增时 version 为 0 */
   title: string;
   version: number;
@@ -515,7 +523,7 @@ export interface TacticEditorProps {
   onClose: () => void;
 }
 
-export function TacticEditor({ title, version, initial, indicators, templates, onSave, onClose }: TacticEditorProps) {
+export function TacticEditor({ panel, settings, title, version, initial, indicators, templates, onSave, onClose }: TacticEditorProps) {
   const catalog = useMemo(() => catalogOf(indicators), [indicators]);
   const start = useMemo(() => astToForm(initial), [initial]);
   const [form, setForm] = useState<TacticForm>(start);
@@ -547,6 +555,7 @@ export function TacticEditor({ title, version, initial, indicators, templates, o
           <span className="num text-caption text-3">{version ? `v${version} → 保存为 v${version + 1}` : "保存为 v1"}</span>
           <button type="button" onClick={tryClose} aria-label="关上" title="关上（Esc）" className="ml-auto rounded p-1 text-3 hover:bg-layer hover:text-1"><X className="h-4 w-4" strokeWidth={1.75} /></button>
         </div>
+        <DraftImpact panel={panel} settings={settings} initial={initial} current={formToAst(form, catalog)} />
         <div className="tc-drawer-body"><TacticEditorForm form={form} indicators={indicators} errors={errors} templates={templates} onForm={setForm} /></div>
         <div className="tc-drawer-foot">
           {asking ? <>
