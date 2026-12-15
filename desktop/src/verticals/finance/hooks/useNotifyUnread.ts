@@ -14,6 +14,11 @@ export const notifyKey = queryKeys.app.notify();
  * 收件箱写完（标已读、清空、立即运行……）把后端回的最新总览放进查询缓存：侧栏未读数立刻跟上。
  * 取代以前的 NOTIFY_CHANGED 全局事件。
  */
+/** 内存里现有的收件箱总览（没有就 null）：收件箱页拿它当首帧 */
+export function peekNotify(): NotifyOverview | null {
+  return queryClient.getQueryData<NotifyOverview>(notifyKey) ?? null;
+}
+
 export function publishNotify(overview: NotifyOverview) {
   queryClient.setQueryData(notifyKey, overview);
 }

@@ -1,5 +1,7 @@
+import { useRead } from '@/lib/query/useRead';
+import { queryKeys } from '@/lib/query/keys';
 // 「原帖」：他说过的话、原帖里的问答、素材导入，三段合在一个入口里。有没有人格档案都能看。
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { mentorApi, type Mentor, type Profile } from '@/lib/distillation';
 import type { SourceSeg } from '@/lib/mentorHall';
 import { DataState } from './ui/DataState';
@@ -51,15 +53,8 @@ export function MentorSourcesView({mentor, profile, seg, onSeg}: {mentor: Mentor
 }
 
 export function MentorSources({mentor, seg, onSeg}: {mentor: Mentor; seg: SourceSeg; onSeg: (seg: SourceSeg) => void}) {
-  const [profile, setProfile] = useState<Profile>();
-  const [error, setError] = useState('');
-  const [retry, setRetry] = useState(0);
-  useEffect(() => {
-    let active = true;
-    setProfile(undefined); setError('');
-    mentorApi.profile(mentor.id).then(p => { if (active) setProfile(p); }, e => { if (active) setError(e instanceof Error ? e.message : '原帖没读到'); });
-    return () => { active = false; };
-  }, [mentor.id, mentor.version, retry]);
-  if (!profile) return <DataState loading={!error} error={error} errorTitle="原帖没读到" onRetry={() => setRetry(n => n + 1)} skeleton="text" rows={5} className="mh-block mh-pad"/>;
+  // 和「跟他练」同一份档案查询（kb，只在内存）；人物版本变了另起一份
+  const { data: profile, error, retry } = useRead<Profile>(queryKeys.kb.any('mentor-load', 'profile:' + mentor.id, mentor.version), () => mentorApi.profile(mentor.id), { fallbackError: '原帖没读到' });
+  if (!profile) return <DataState loading={!error} error={error} errorTitle="原帖没读到" onRetry={retry} skeleton="text" rows={5} className="mh-block mh-pad"/>;
   return <MentorSourcesView mentor={mentor} profile={profile} seg={seg} onSeg={onSeg}/>;
 }

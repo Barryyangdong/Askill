@@ -2,6 +2,9 @@ import { ObservationEvidence } from "./ui/ObservationEvidence";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { backend, type LedgerRecord } from "@/lib/backend";
+import { useQueryClient } from "@tanstack/react-query";
+import { ledgerQuery, readLedger } from "@/lib/query/personal";
+import type { LedgerOverview } from "../../../../../orchestrator/src/contract/ledger.ts";
 import { normalizeMarketSymbol } from "@/lib/marketSymbol";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { ContextHelp } from "@/components/ui/ContextHelp";
@@ -25,10 +28,12 @@ export function ObservationCards({ symbol }: { symbol: string }) {
 function ObservationEditor({ symbol }: { symbol: string }) {
   const code = normalizeMarketSymbol(symbol);
   const { on: hide } = usePrivacyMode();
-  const [records, setRecords] = useState<Record<string, LedgerRecord[]> | null>(null);
+  // 外壳读过的台账（查询层，只在内存）先摆出来，再重读
+  const client = useQueryClient();
+  const [records, setRecords] = useState<Record<string, LedgerRecord[]> | null>(() => client.getQueryData<LedgerOverview>(ledgerQuery.queryKey)?.records ?? null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(records === null);
   const [title, setTitle] = useState("");
   const [reason, setReason] = useState("");
   const [evidence, setEvidence] = useState("");
@@ -39,9 +44,9 @@ function ObservationEditor({ symbol }: { symbol: string }) {
   const seq = useRef(0);
   const load = async () => {
     const id = ++seq.current;
-    setLoading(true); setError("");
+    setLoading(records === null); setError("");
     try {
-      const data = await backend.ledger();
+      const data = await readLedger(client);
       if (alive.current && seq.current === id) setRecords(data.records);
     } catch (e) { if (alive.current && seq.current === id) setError(`读取失败：${String(e)}`); }
     finally { if (alive.current && seq.current === id) setLoading(false); }

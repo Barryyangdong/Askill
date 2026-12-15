@@ -1,3 +1,5 @@
+import { useQuery } from "@tanstack/react-query";
+import { queryKeys } from "@/lib/query/keys";
 import { Check, Cpu, Database, ExternalLink, KeyRound, LoaderCircle, MessageCircle, RefreshCw, ShieldCheck, SquareTerminal, Terminal, Trash2, Wrench, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Inbox } from "./Inbox";
@@ -151,13 +153,10 @@ export function Settings() {
   const runtime = useAiRuntime();
   const privacy = usePrivacyMode();
   // 本机服务连没连上：整页只读一次，AI 大脑分区也用它（不再各取一遍）
-  const [info, setInfo] = useState<ProductInfo | null>(null);
-  const [infoErr, setInfoErr] = useState("");
-  useEffect(() => {
-    backend.product()
-      .then(setInfo)
-      .catch((e: unknown) => setInfoErr(e instanceof Error ? e.message : String(e)));
-  }, []);
+  // 走查询层（app）：再进设置页，状态灯直接是上次的，不再从「正在检测」开始
+  const product = useQuery({ queryKey: queryKeys.app.any("product"), queryFn: () => backend.product(), staleTime: 5 * 60_000, retry: false });
+  const info: ProductInfo | null = product.data ?? null;
+  const infoErr = product.isError && !product.data ? (product.error instanceof Error ? product.error.message : String(product.error)) : "";
   const host = typeof window === "undefined" ? "127.0.0.1" : window.location.host;
   const local = typeof window === "undefined" || isLocalHost(window.location.hostname);
   const lights: StatusLight[] = [

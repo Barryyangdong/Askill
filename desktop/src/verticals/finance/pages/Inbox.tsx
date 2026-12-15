@@ -7,7 +7,7 @@ import { Bell, BellOff, CheckCheck, Clock, Inbox as InboxIcon, Play, Plus, Send,
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Panel } from "@/components/ui/Panel";
 import { backend, ApiError } from "@/lib/backend";
-import { publishNotify } from "@/hooks/useNotifyUnread";
+import { peekNotify, publishNotify } from "@/hooks/useNotifyUnread";
 import { WEBHOOK_KINDS, formatInboxTime, jobStatusLabel, type NotifyJob, type NotifyOverview, type WebhookKind } from "@/lib/notify";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { cn } from "@/lib/utils";
@@ -87,7 +87,8 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
   const { on: hide } = usePrivacyMode();
   const location=useLocation();
   const navigationType=useNavigationType();
-  const [data, setData] = useState<NotifyOverview | null>(null);
+  // 侧栏未读数那份收件箱总览（查询层，只在内存）先摆出来，再按原来的节奏重读
+  const [data, setData] = useState<NotifyOverview | null>(() => peekNotify());
   // 读取失败和操作失败分开记:操作失败后会自动重读一次,重读成功不能把操作失败的原因冲掉(第四轮审计 C7)
   const [loadError, setLoadError] = useState("");
   const [actError, setActError] = useState("");
@@ -116,6 +117,7 @@ export function Inbox({ settings = false }: { settings?: boolean } = {}) {
       if (mounted.current && ticket === epoch.current) {
         setData(result);
         setLoadError("");
+        publishNotify(result);
       }
     } catch (e) {
       if (mounted.current && ticket === epoch.current) setLoadError(errText(e));

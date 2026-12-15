@@ -3,6 +3,15 @@ import { useEffect, useRef, useState } from "react";
 import { Target, CalendarClock, ShieldAlert, Plus } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { backend, ApiError, type LedgerRecord } from "@/lib/backend";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { ledgerQuery, readLedger } from "@/lib/query/personal";
+import type { LedgerOverview } from "../../../../../../orchestrator/src/contract/ledger.ts";
+
+/** 外壳读过的台账里这一只的论点 / 判据（查询层，只在内存）；没有就是 null */
+function cachedOf(client: QueryClient, symbol: string, kind: "thesis" | "criterion"): LedgerRecord[] | null {
+  const d = symbol ? client.getQueryData<LedgerOverview>(ledgerQuery.queryKey) : undefined;
+  return d ? (d.records[kind] ?? []).filter((r) => String(r.symbol ?? "") === symbol) : null;
+}
 import { THESIS_STATUS_LABEL, verdictLabel } from "@/lib/verdicts";
 import { useLocation } from "react-router-dom";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
@@ -39,8 +48,9 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
   const { hash } = useLocation();
   const shown = (value: unknown) => hide ? maskPrivateText(String(value ?? "")) : String(value ?? "");
   /** `null` = 还没取回 / 取不到；`[]` = 这个主体确实没有记录。**两者不能混** */
-  const [theses, setTheses] = useState<LedgerRecord[] | null>(null);
-  const [criteria, setCriteria] = useState<LedgerRecord[] | null>(null);
+  const client = useQueryClient();
+  const [theses, setTheses] = useState<LedgerRecord[] | null>(() => cachedOf(client, symbol, "thesis"));
+  const [criteria, setCriteria] = useState<LedgerRecord[] | null>(() => cachedOf(client, symbol, "criterion"));
   const [err, setErr] = useState("");
   const [saving, setSaving] = useState(false);
   const [savedNote, setSavedNote] = useState("");
@@ -69,9 +79,9 @@ export function ThesisPanel({ symbol, name }: { symbol: string; name?: string })
   const load = (forSymbol: string): Promise<void> => {
     const my = ++seq.current;
     if (!forSymbol) { setTheses(null); setCriteria(null); return Promise.resolve(); }
-    setTheses(null); setCriteria(null); setErr("");
-    return backend
-      .ledger()
+    // 外壳读过的台账（查询层，只在内存）先摆出来：同一只、同一份，再重读核对
+    setTheses(cachedOf(client, forSymbol, "thesis")); setCriteria(cachedOf(client, forSymbol, "criterion")); setErr("");
+    return readLedger(client)
       .then((d) => {
         if (my !== seq.current) return;   // 期间又发了新请求(换主体 / 保存后刷新)⇒ 这份已过期
         const mine = (rs: LedgerRecord[] | undefined) => (rs ?? []).filter((r) => String(r.symbol ?? "") === forSymbol);

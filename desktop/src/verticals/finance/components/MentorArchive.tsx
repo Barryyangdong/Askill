@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useRead } from '@/lib/query/useRead';
+import { queryKeys } from '@/lib/query/keys';
 import { mentorApi, type Dialogue, type Profile, type SourceRecord } from '@/lib/distillation';
 
 export function ArchiveLink({ path }: { path?: string }) {
@@ -113,31 +115,25 @@ function PracticeNote({prompt,quote,name,noteKey,legacyKeys,reference}: {prompt:
 }
 
 export function MentorDialogues({ id, path }: { id: string; path: string }) {
-  const [rows, setRows] = useState<Dialogue[]>();
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
+  // 原帖对话（kb，只在内存）：换个人物再换回来直接出
+  const read = useRead<Dialogue[]>(queryKeys.kb.any('mentor-dialogues', id, path), async signal => {
+    if (!localResource(path)) throw new Error();
+    let data: unknown;
+    if (path === '/api/mentors/' + encodeURIComponent(id) + '/dialogues') {
+      data = await mentorApi.dialogues(id, signal);
+    } else {
+      const response = await fetch(path, {signal});
+      if (!response.ok) throw new Error();
+      data = await response.json();
+    }
+    if (!Array.isArray(data)) throw new Error();
+    return data as Dialogue[];
+  }, { staleTime: 10 * 60_000, fallbackError: '对话未能读取' });
+  const rows = read.data;
+  const failed = !!read.error && !rows;
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(12);
-  useEffect(() => {
-    const controller = new AbortController();
-    setRows(undefined); setFailed(false);
-    async function load() {
-      if (!localResource(path)) throw new Error();
-      let data: unknown;
-      if (path === '/api/mentors/' + encodeURIComponent(id) + '/dialogues') {
-        data = await mentorApi.dialogues(id, controller.signal);
-      } else {
-        const response = await fetch(path, {signal:controller.signal});
-        if (!response.ok) throw new Error();
-        data = await response.json();
-      }
-      if (!Array.isArray(data)) throw new Error();
-      if (!controller.signal.aborted) setRows(data);
-    }
-    load().catch(() => { if (!controller.signal.aborted) setFailed(true); });
-    return () => controller.abort();
-  }, [id, path, attempt]);
-  if (failed) return <div role="alert">对话未能读取。 <button className="mentor-button" onClick={() => setAttempt(n => n + 1)}>重试</button></div>;
+  if (failed) return <div role="alert">对话未能读取。 <button className="mentor-button" onClick={read.retry}>重试</button></div>;
   if (!rows) return <p role="status">正在读取原帖对话…</p>;
   const needle = query.trim().toLowerCase();
   const matches = needle ? rows.filter(r => [r.date,r.questionAuthor,r.answerAuthor,r.question,r.answer,r.answerReplyId,r.questionReplyId]
@@ -159,21 +155,13 @@ export function MentorDialogues({ id, path }: { id: string; path: string }) {
 }
 
 export function MentorRecords({id,count}: {id:string;count:number}) {
-  const [records,setRecords] = useState<SourceRecord[]>();
-  const [error,setError] = useState('');
-  const [attempt,retry] = useState(0);
+  // 原始资料（kb，只在内存）
+  const read = useRead<SourceRecord[]>(queryKeys.kb.any('mentor-records', id), signal => mentorApi.records(id, signal), { staleTime: 10 * 60_000, fallbackError: '读取资料失败。' });
+  const records = read.data, error = records ? '' : read.error;
   const [limit,more] = useState(12);
-  useEffect(() => {
-    const controller = new AbortController();
-    setError(''); setRecords(undefined);
-    mentorApi.records(id,controller.signal).then(rows => {
-      if (!controller.signal.aborted) setRecords(rows);
-    }, e => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : '读取资料失败。'); });
-    return () => controller.abort();
-  },[id,attempt]);
   return <section className="space-y-3 border-t border-line pt-4">
     <h3 className="font-semibold">图片、OCR 与原始资料 · {count} 条</h3>
-    {error ? <p role="alert">{error} <button className="mentor-button" onClick={() => retry(n=>n+1)}>重试</button></p> :
+    {error ? <p role="alert">{error} <button className="mentor-button" onClick={read.retry}>重试</button></p> :
       !records ? <p role="status">正在读取资料…</p> : <>
         {records.slice(0,limit).map((row,i) => <article key={i} className="space-y-2 rounded bg-layer p-3">
           <p className="text-xs text-muted-foreground">{row.date} · {row.source}</p>

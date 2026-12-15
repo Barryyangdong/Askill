@@ -7,9 +7,9 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
 import { Link } from "react-router-dom";
 import { DataState } from "@/components/ui/DataState";
-import { api } from "@/lib/api";
-import { backend } from "@/lib/backend";
-import { queryKeys } from "@/lib/query/keys";
+import { deskQuery, filingsQuery } from "@/lib/stockQueries";
+import { useTradingDay } from "@/lib/tradingDay";
+import { beijingToday } from "../../../core/lib/beijingTime.ts";
 import { stockNews, type StockNewsRow } from "@/lib/stockPage";
 import { cn } from "@/lib/utils";
 import { hasDossier, useStockDossier } from "./Dossier";
@@ -30,19 +30,20 @@ export function StockNewsList({ rows }: { rows: StockNewsRow[] }) {
   );
 }
 
+/** 要查快讯的那几天：交易日历里截到回看日的最近几个交易日（不等短线档案回来）；日历还没有时退回档案的窗口 */
+export function flashDays(tradingDates: readonly string[], asOf: string | undefined, dossierWindow: readonly string[] | undefined): string[] {
+  const until = asOf ?? "9999-12-31";
+  const fromCalendar = tradingDates.filter((d) => d <= until && d <= beijingToday()).slice(-FLASH_DAYS);
+  return fromCalendar.length ? fromCalendar : (dossierWindow ?? []).slice(-FLASH_DAYS);
+}
+
 export function StockNews({ symbol, asOf }: { symbol: string; asOf?: string }) {
   const dossier = useStockDossier(symbol, asOf);
-  const days = (dossier.data?.window ?? []).slice(-FLASH_DAYS);
-  const desks = useQueries({ queries: days.map((day) => ({
-    queryKey: queryKeys.market.stock("flash", day),
-    queryFn: ({ signal }: { signal: AbortSignal }) => backend.newsDesk({ day }, signal),
-    staleTime: 60_000, retry: 1,
-  })) });
-  const filings = useQuery({
-    queryKey: queryKeys.market.stock("filings", symbol),
-    queryFn: () => api.announcements(symbol),
-    enabled: hasDossier(symbol), staleTime: 3_600_000, retry: 1,
-  });
+  const { calendar } = useTradingDay();
+  // 异动（档案）、快讯、公告三样同时取：快讯的日子按交易日历定，不再等档案
+  const days = flashDays(calendar.tradingDates, asOf, dossier.data?.window);
+  const desks = useQueries({ queries: days.map((day) => ({ ...deskQuery.options(day), retry: 1 })) });
+  const filings = useQuery({ ...filingsQuery.options(symbol), enabled: hasDossier(symbol), retry: 1 });
   if (!hasDossier(symbol)) return <p className="panel p-3 text-body text-3">消息合流只有 A 股有。<Link className="sp-link" to={`/intel/filings?symbol=${symbol}`}>看这只的公告与新闻 →</Link></p>;
 
   const flashes = desks.flatMap((q) => (q.data?.items ?? []).filter((it) => it.stocks.some((s) => s.code === symbol)).map((it) => ({ time: it.time, title: it.title, url: it.url })));

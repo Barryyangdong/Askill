@@ -8,7 +8,8 @@
  * 读数全是盯盘、复盘、提醒、消息台已经算好的那几份，这里只挑出来排；不经过模型，不荐股。
  * 🔴 持仓只在本机比对：不登记进页面上下文；隐私模式下只因持仓才出现的条目不列。
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { ChevronRight, ExternalLink } from "lucide-react";
 import type { DeskItem, NewsReview } from "../../../../../orchestrator/src/finance/contract/news.ts";
@@ -18,19 +19,23 @@ import { DataState } from "@/components/ui/DataState";
 import { Num } from "@/components/ui/Num";
 import { StockLink } from "@/components/StockLink";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
-import { api, type Announcement } from "@/lib/api";
 import { backend } from "@/lib/backend";
 import { KIND_META, type CalendarEvent, type CalendarResult } from "@/lib/calendar";
 import { GLANCE_STAGE_TEXT, dayAgenda, isTask, glanceHero, glanceStage, mineStream, nextWeekday, type GlanceHero, type GlanceStage, type MineFiling, type MineRow } from "@/lib/glance";
-import { formatInboxTime, type InboxItem } from "@/lib/notify";
-import { beijingText } from "../../../core/lib/beijingTime.ts";
+import { formatInboxTime, type InboxItem, type NotifyOverview } from "@/lib/notify";
+import { beijingText, beijingToday } from "../../../core/lib/beijingTime.ts";
+import { notifyKey, publishNotify } from "@/hooks/useNotifyUnread";
+import { calendarQuery } from "@/lib/query/personal";
+import { deskQuery, filingsQuery } from "@/lib/stockQueries";
+import { newsReviewQuery } from "@/news/NewsReviewPanel";
+import { tradingDayActions } from "@/lib/tradingDay";
+import { latestClosedDay } from "@/lib/tradingCalendar";
 import { maskPrivateText } from "@/lib/privacy";
 import { cn } from "@/lib/utils";
-import { gatherWatchFeed } from "@/lib/watchFeed";
 import { loadWatch } from "@/lib/watchlist";
 import { useIntraday } from "@/shortline/IntradayTab";
 import { useWatchPoll } from "@/shortline/useWatchPoll";
-import { useShortlineView } from "@/shortline/useView";
+import { shortlineViewQuery, useShortlineView } from "@/shortline/useView";
 import { useWatchThemes } from "@/shortline/watch/themesData";
 import type { CheckItem, IntradayResult, WatchView } from "@/shortline/watchTypes";
 import type { VerifyResult, WeeklyResult } from "@/shortline/viewTypes";
@@ -274,21 +279,16 @@ export function GlanceView(p: GlanceProps) {
 
 // ---------------------------------------------------------------- 取数
 
-function useNotify(enabled: boolean) {
-  const [items, setItems] = useState<InboxItem[]>([]);
-  const load = useCallback(() => { backend.notify().then((o) => setItems(o.inbox.items)).catch(() => {}); }, []);
-  useEffect(() => {
-    if (!enabled) return;
-    load();
-    const on = () => { if (document.visibilityState === "visible") load(); };
-    document.addEventListener("visibilitychange", on);
-    return () => document.removeEventListener("visibilitychange", on);
-  }, [enabled, load]);
+/** 收件箱：和侧栏未读数同一份查询（只在内存）；不等盘面，进页面就取 */
+function useNotify() {
+  const client = useQueryClient();
+  const q = useQuery({ queryKey: notifyKey, queryFn: ({ signal }) => backend.notify(signal), staleTime: 0, retry: false, refetchOnWindowFocus: true });
   const read = useCallback((id: string) => {
-    setItems((xs) => xs.map((x) => (x.id === id ? { ...x, read: true } : x)));
-    backend.notifyAction("inbox/read", { ids: [id] }).then((o) => setItems(o.inbox.items)).catch(() => {});
-  }, []);
-  return { items, read };
+    const now = client.getQueryData<NotifyOverview>(notifyKey);
+    if (now) client.setQueryData<NotifyOverview>(notifyKey, { ...now, inbox: { ...now.inbox, items: now.inbox.items.map((x) => (x.id === id ? { ...x, read: true } : x)) } });
+    backend.notifyAction("inbox/read", { ids: [id] }).then(publishNotify).catch(() => {});
+  }, [client]);
+  return { items: q.data?.inbox.items ?? [], read };
 }
 
 /** 这一段要摊开哪几条提醒：盘前看今天的盘前提醒；收盘后看今天的收盘摘要；休市看没读的盘前提醒和收盘摘要（最多 2 条） */
@@ -302,42 +302,24 @@ export function pickReminders(items: InboxItem[], stage: GlanceStage, today: str
 }
 
 function useMine(v: WatchView | null, stage: GlanceStage | null, lastDay: string | null, hide: boolean) {
-  const [news, setNews] = useState<DeskItem[]>([]);
-  const [filings, setFilings] = useState<MineFiling[]>([]);
-  const [loading, setLoading] = useState(true);
   const watch = useMemo(() => new Set(loadWatch().filter((c) => /^\d{6}$/.test(c))), []);
   const held = useMemo(() => new Set((v?.holdings ?? []).map((h) => h.code)), [v?.holdings]);
-  const day = v?.date ?? null;
+  // 盘面还没回来时先按北京时间的今天取快讯；回来以后日子不同才换
+  const day = v?.date ?? beijingToday();
   const overnight = stage === "pre" || stage === "auction" || stage === "rest";
-  const codesKey = [...watch, ...held].sort().join(",");
+  const days = overnight && lastDay && lastDay !== day ? [lastDay, day] : [day];
+  const live = stage === "live" || stage === "auction";
+  // 快讯和公告同时取，都不等盘面：自选的公告一进来就取，持仓的等盘面带来代码再补（逐只一份查询，已取的不重取）
+  const desks = useQueries({ queries: days.map((d) => ({ ...deskQuery.options(d), retry: false, refetchInterval: live ? 60_000 : (false as const), refetchIntervalInBackground: false })) });
+  const codes = [...new Set([...watch, ...held])].sort().slice(0, MAX_FILING_CODES);
+  const filingReads = useQueries({ queries: codes.map((code) => ({ ...filingsQuery.options(code), retry: false })) });
+  const news: DeskItem[] = desks.flatMap((q) => q.data?.items ?? []);
+  const nameOf = new Map([...(v?.watchlist ?? []), ...(v?.holdings ?? [])].map((r) => [r.code, r.name]));
+  const filings: MineFiling[] = codes.flatMap((code, i) => (filingReads[i]?.data ?? []).map((x) => ({ code, name: nameOf.get(code) ?? code, date: x.date, title: x.title.replace(/^[^:：]*[:：]/, ""), url: x.url })));
+  const loading = desks.some((q) => q.isPending);
 
-  useEffect(() => {
-    if (!day) return;
-    let gone = false;
-    const days = overnight && lastDay && lastDay !== day ? [lastDay, day] : [day];
-    const pull = () => Promise.all(days.map((d) => backend.newsDesk({ day: d }).then((x) => x.items).catch(() => [] as DeskItem[])))
-      .then((xs) => { if (!gone) setNews(xs.flat()); });
-    void pull().finally(() => { if (!gone) setLoading(false); });
-    if (stage !== "live" && stage !== "auction") return () => { gone = true; };
-    const t = setInterval(() => { if (document.visibilityState === "visible") void pull(); }, 60_000);
-    return () => { gone = true; clearInterval(t); };
-  }, [day, lastDay, overnight, stage]);
-
-  useEffect(() => {
-    const codes = codesKey ? codesKey.split(",").slice(0, MAX_FILING_CODES) : [];
-    if (!codes.length) { setFilings([]); return; }
-    let gone = false;
-    void gatherWatchFeed<Announcement>(codes, (c) => api.announcements(c)).then((g) => {
-      if (gone) return;
-      const nameOf = new Map([...(v?.watchlist ?? []), ...(v?.holdings ?? [])].map((r) => [r.code, r.name]));
-      setFilings(g.got.flatMap(({ code, items }) => items.map((x) => ({ code, name: nameOf.get(code) ?? code, date: x.date, title: x.title.replace(/^[^:：]*[:：]/, ""), url: x.url }))));
-    });
-    return () => { gone = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [codesKey]);
-
-  const since = overnight && lastDay ? `${lastDay} 15:00` : day ? `${day} 00:00` : undefined;
-  const rows = day ? mineStream({ day, alerts: v?.alerts ?? [], news, filings, watch, held, hide, since }) : [];
+  const since = overnight && lastDay ? `${lastDay} 15:00` : `${day} 00:00`;
+  const rows = v ? mineStream({ day, alerts: v.alerts ?? [], news, filings, watch, held, hide, since }) : [];
   return { rows, loading, sinceNote: overnight && lastDay ? `${lastDay.slice(5)} 收盘以后` : "今天" };
 }
 
@@ -348,23 +330,24 @@ export function Companion() {
   const stage = glanceStage(v);
   const { st } = useIntraday(null);
   const r = st.state === "done" ? st.r : null;
-  const themes = useWatchThemes(Boolean(v), ["gate"]);
+  // 各块同时取，不等盘面回来：题材读数（开仓判定）、收件箱、日历一进页面就发
+  const themes = useWatchThemes(true, ["gate"]);
   const gate = themes.view?.gate?.data ?? null;
   const gateDay = themes.view?.quote_day ?? null;
   const today = v?.date ?? null;
   const lastDay = stage === "pre" || stage === "auction" || stage === "rest" ? (gateDay && gateDay !== today ? gateDay : r?.checks.set_date ?? null) : today;
 
-  const notify = useNotify(Boolean(v));
-  const [cal, setCal] = useState<CalendarResult | null>(null);
-  const [calError, setCalError] = useState(false);
-  useEffect(() => { if (v) backend.calendar({ days: 10 }).then((c) => { setCal(c); setCalError(false); }).catch(() => setCalError(true)); }, [Boolean(v)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const notify = useNotify();
+  const calRead = useQuery(calendarQuery(10));
+  const cal: CalendarResult | null = calRead.data ?? null;
+  const calError = calRead.isError && !calRead.data;
   const verifyDay = stage === "closed" ? today : stage === "rest" ? gateDay : null;
   const [verifySt] = useShortlineView<VerifyResult>("shortline_verify", verifyDay, undefined);
   const verify = verifySt.state === "done" ? verifySt.data : null;
   const [weeklySt] = useShortlineView<WeeklyResult>("shortline_weekly", stage === "rest" || stage === "pre" ? gateDay : null, undefined);
   const weekly = weeklySt.state === "done" ? weeklySt.data : null;
-  const [newsReview, setNewsReview] = useState<NewsReview | null>(null);
-  useEffect(() => { if (stage === "closed" && today) backend.newsReview(today).then(setNewsReview).catch(() => setNewsReview(null)); }, [stage, today]);
+  const newsReviewRead = useQuery({ ...newsReviewQuery.options(today ?? ""), enabled: stage === "closed" && !!today, retry: false });
+  const newsReview: NewsReview | null = stage === "closed" ? newsReviewRead.data ?? null : null;
   const mine = useMine(v, stage, lastDay, hide);
 
   useAiPage({
@@ -405,4 +388,14 @@ export function Companion() {
       <p className="mt-2 text-micro text-3">读数由程序按固定规则算出，只描述已经发生的盘面，不构成投资建议。持仓只在本机比对。</p>
     </div>
   );
+}
+
+/**
+ * 预取今日速览的公开读数（侧栏入口悬停时调）：今天的消息台、上一个已收盘交易日的「这一周」。
+ * 不预取盘面轮询（里面带着自选和持仓）、提醒、日历、验证条件这些个人数据。
+ */
+export function prefetchCompanion(client: QueryClient): void {
+  void client.prefetchQuery(deskQuery.options(beijingToday()));
+  const settled = latestClosedDay(tradingDayActions.state().calendar);
+  if (settled) void client.prefetchQuery(shortlineViewQuery.options({ id: "shortline_weekly", day: settled, days: undefined }));
 }

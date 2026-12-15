@@ -12,6 +12,9 @@
  *  ③ 鉴权与密钥都不在浏览器:Bearer 由 Vite 代理注入(见 vite.config.ts)。
  */
 import { saveBlob } from "./download.ts";
+import { queryClient } from "./query/client.ts";
+import { readLedger } from "./query/personal.ts";
+import type { LedgerOverview } from "../../../../../orchestrator/src/contract/ledger.ts";
 import {
   ApiError, backend, noteKV, num, round2, rows, scalar, str,
   type Envelope, type Evidence,
@@ -520,6 +523,9 @@ async function macroProbabilityOf(refresh = false): Promise<MacroProbability> {
  * 旧版清仓记录(closed_position)只读 + 可删,单独汇总,不和流水的已实现盈亏相加(两边可能记的是同一笔卖出)。
  */
 async function portfolioOf(method: CostMethod = "average", refresh = false): Promise<PortfolioData> {
+  // 台账不依赖持仓：和持仓同时取（并进查询层那一份，外壳刚读过就不再读）；行情要等持仓带来代码
+  const ledger = readLedger(queryClient);
+  ledger.catch(() => undefined);
   let view = await backend.holdings(method);
   let migration: MigrationResult | null = null;
   let migrationError: string | null = null;
@@ -532,16 +538,17 @@ async function portfolioOf(method: CostMethod = "average", refresh = false): Pro
       migrationError = e instanceof Error && e.message ? e.message : "自动迁移失败";
     }
   }
-  return assemble(view, migration, refresh, migrationError);
+  // 迁移改过台账：先取的那份作废，迁完再读
+  return assemble(view, migration, refresh, migrationError, migration || migrationError ? undefined : ledger);
 }
 
-async function assemble(view: HoldingsView, migration: MigrationResult | null, refresh: boolean, migrationError: string | null = null): Promise<PortfolioData> {
+async function assemble(view: HoldingsView, migration: MigrationResult | null, refresh: boolean, migrationError: string | null = null, ledger?: Promise<LedgerOverview>): Promise<PortfolioData> {
   const codes = view.holdings.map((h) => h.symbol);
   let quoteError: string | null = null;
   const [quotes, fxRes, led] = await Promise.all([
     codes.length ? quoteMap(codes, refresh).catch((e: unknown) => { quoteError = `行情没取到:${e instanceof Error && e.message ? e.message : "接口没响应"}`; return {} as Record<string, Quote>; }) : Promise.resolve({} as Record<string, Quote>),
     view.holdings.some((h) => currencyOfSymbol(h.symbol) !== "CNY") ? backend.fetch("fx_rates", { refresh }).catch(() => null) : Promise.resolve(null),
-    backend.ledger(),
+    ledger ?? backend.ledger(),
   ]);
 
   const holdings: Holding[] = view.holdings.flatMap((h) => {

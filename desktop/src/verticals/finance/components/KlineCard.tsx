@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { CandlestickChart, Loader2, RefreshCw } from "lucide-react";
 
 import { EChart } from "@/components/ui/EChart";
 import { Panel } from "@/components/ui/Panel";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { usePalette } from "@/components/ui/chartPalette";
-import { ApiError, backend } from "@/lib/backend";
-import { fmtChange, fmtPrice, fmtVolume, klineOption, parseKline, type KlineResult, type LimitUpMark } from "@/lib/klineView";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { forceFetch } from "@/lib/query/cached";
+import { filingsQuery, klineQuery } from "@/lib/stockQueries";
+import { fmtChange, fmtPrice, fmtVolume, klineOption, type LimitUpMark } from "@/lib/klineView";
 
 import { replayView } from "@/lib/klineReplay";
 import { ContextHelp } from "@/components/ui/ContextHelp";
@@ -16,15 +18,13 @@ import {ChartAnnotations} from './ChartAnnotations';
 import {parseChartSettings,visibleChartLines} from '../lib/chartAnnotations';
 import {useLocalPreference} from '../hooks/useLocalPreference';
 import {usePrivacyMode} from '../hooks/usePrivacyMode';
-import {api,type Announcement} from '../lib/api';
+import {type Announcement} from '../lib/api';
 import {chartEvents} from '../lib/chartEvents';
 import {Link} from 'react-router-dom';
-import { ChartCache, chartRequest, currentChart, looksLikeAShare, type Period, type Adjust } from "../lib/chartRequest";
+import { chartRequest, looksLikeAShare, type Period, type Adjust } from "../lib/chartRequest";
 import { signClass } from "@/components/ui/numFormat";
 import { isImeComposing } from '../../../core/lib/hotkeys';
 
-// Memory-only, bounded reuse. Never persist quote data or cache failures.
-const chartCache = new ChartCache<KlineResult>();
 
 const PERIODS: { key: Period; label: string }[] = [{ key: "day", label: "日线" }, { key: "week", label: "周线" }, { key: "month", label: "月线" }];
 const MINUTES: {key:Period;label:string}[]=[{key:'m5',label:'5分'},{key:'m15',label:'15分'},{key:'m60',label:'60分'}];
@@ -44,64 +44,36 @@ export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, 
   useEffect(() => { if (period !== selectedPeriod) setPeriod(period); }, [period, selectedPeriod]);
   const [adjust, setAdjust] = useState<Adjust>(asOf ? "none" : "qfq");
   const minute=period.startsWith('m')&&period!=='month';
-  // 结果连同它是哪只一起记：换了股票、新的还没回来时不显示上一只的图（放在 effect 里清空会先闪一帧旧图）
-  const { key: requestKey, body } = chartRequest(symbol, period, adjust);
-  const [got, setGot] = useState<{ key: string; res: KlineResult } | null>(null);
-  const res = currentChart(requestKey, got);
+  // 统一查询层（lib/stockQueries.ts）：同一只、同一周期和复权全站一份，记住上一次——再打开先摆上次的图，同时去取新的。
+  // 查询键里带着代码、周期和复权：换了股票、新的还没回来时不显示上一只的图
+  const client = useQueryClient();
+  const params = { symbol, period, adjust };
+  const read = useQuery({ ...klineQuery.options(params), retry: false });
+  const res = read.data ?? null;
+  const loading = read.isFetching;
+  const requestKey = chartRequest(symbol, period, adjust).key;
   const [replaySymbol, setReplaySymbol] = useState<string | null>(null);
   const replay = !!asOf || replaySymbol === symbol;
   const [structure, setStructure] = useState(false);
   const [step, setStep] = useState<number | null>(null);
   useEffect(() => { setStep(null); setReplaySymbol(null); }, [symbol]);
-  const [retry, setRetry] = useState(0);
-  const [loading, setLoading] = useState(true);
   const [slow, setSlow] = useState(false);
-  const previousRetry = useRef(retry);
+  useEffect(() => {
+    setSlow(false);
+    if (!read.isFetching) return;
+    const t = setTimeout(() => setSlow(true), 5000);
+    return () => clearTimeout(t);
+  }, [read.isFetching, requestKey]);
   const [eventsOn,setEventsOn]=useState(false);
-  const [eventData,setEventData]=useState<{code:string;items:Announcement[];error?:string}|null>(null);
   const eventCode=looksLikeAShare(symbol)?symbol.match(/\d{6}/)?.[0]??'':'';
   const eventsVisible=eventsOn&&period==='day'&&!replay&&!!eventCode;
-  useEffect(()=>{
-    if(!eventsVisible)return;
-    let current=true;
-    setEventData(null);
-    api.announcements(eventCode).then(items=>{if(current)setEventData({code:eventCode,items});})
-      .catch(()=>{if(current)setEventData({code:eventCode,items:[],error:'公告暂未取到，可重开重试'});});
-    return()=>{current=false;};
-  },[eventCode,eventsVisible,retry]);
+  // 公告标记和个股消息栏目同一份公告查询
+  const filings=useQuery({...filingsQuery.options(eventCode),enabled:eventsVisible,retry:false});
+  const eventData=useMemo(()=>filings.data?{code:eventCode,items:filings.data,error:undefined as string|undefined}:filings.isError?{code:eventCode,items:[] as Announcement[],error:'公告暂未取到，可重开重试'}:null,[filings.data,filings.isError,eventCode]);
+  /** 「刷新」：后端也不用缓存（K 线工具按 fresh 取） */
+  const refetch = () => { void forceFetch(client, klineQuery.options(params)).catch(() => undefined); };
 
   const aShareCode = looksLikeAShare(symbol);
-  useEffect(() => {
-    const ctl = new AbortController();
-    const force = previousRetry.current !== retry;
-    previousRetry.current = retry;
-    const cached = chartCache.get(requestKey, force, Date.now());
-    setSlow(false);
-    if (cached) {
-      setGot({key: requestKey, res: cached.ok ? { ...cached, view: { ...cached.view, cached: true } } : cached}); setLoading(false);
-      return () => ctl.abort();
-    }
-    const cacheToken = chartCache.token(requestKey);
-    setLoading(true);
-    const slowTimer = setTimeout(() => setSlow(true), 5000);
-    // 港美股不传复权：页面上不显示这个选项，传了上一只 A 股留下的选择只会换来一句看不懂的提示
-    backend.runTool<unknown>("kline", body, ctl.signal, force ? "fresh" : "prefer")
-      .then((out) => {
-        if (ctl.signal.aborted) return;
-        const result = parseKline(out);
-        if (result.ok && result.view.fetchedAt && Number.isFinite(Date.parse(result.view.fetchedAt)) && !(out && typeof out === "object" && "cached" in out && out.cached === true)) {
-          chartCache.setIfCurrent(requestKey, cacheToken, result, Date.now());
-        }
-        setGot({ key: requestKey, res: result });
-      })
-      .catch((e) => {
-        if (ctl.signal.aborted) return;
-        setGot({ key: requestKey, res: { ok: false, error: e instanceof ApiError ? e.message : String(e) } });
-      })
-      .finally(() => { clearTimeout(slowTimer); if (!ctl.signal.aborted) setLoading(false); });
-    // 切代码 / 周期 / 复权时丢掉上一次还没回来的请求，免得慢的那次后到把新图盖掉
-    return () => { clearTimeout(slowTimer); ctl.abort(); };
-  }, [symbol, period, adjust, aShareCode, requestKey, retry]);
 
   const rawView = res?.ok ? res.view : null;
   const sourceView = rawView && asOf ? replayView(rawView, asOf) : rawView;
@@ -143,7 +115,7 @@ export function KlineCard({ symbol, title, action, initialPeriod = "day", asOf, 
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <SegmentedToggle label="周期" value={period} onChange={p=>{setPeriod(p);if(MINUTES.some(m=>m.key===p))setAdjust('none');}} options={aShareCode?[...PERIODS,...MINUTES]:PERIODS} disabled={replayActive} />
           {aShare && <SegmentedToggle label="复权" value={adjust} onChange={setAdjust} options={ADJUSTS} disabled={replayActive || minute} />}
-          <button type="button" aria-label="刷新 K 线" disabled={loading} onClick={() => { setGot(null); setRetry(n => n + 1); }} className="grid h-7 w-7 place-items-center rounded border border-line-strong text-2 hover:bg-layer hover:text-1 disabled:opacity-50"><RefreshCw className="h-3.5 w-3.5" /></button>
+          <button type="button" aria-label="刷新 K 线" disabled={loading} onClick={refetch} className="grid h-7 w-7 place-items-center rounded border border-line-strong text-2 hover:bg-layer hover:text-1 disabled:opacity-50"><RefreshCw className="h-3.5 w-3.5" /></button>
           {aShareCode && !asOf && <button type="button" aria-pressed={replayActive} disabled={loading} onClick={() => { setReplaySymbol(replay ? null : symbol); setStep(null); setPeriod("day"); setAdjust("none"); }} className="h-7 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer disabled:opacity-50">{replayActive ? "退出回看" : "逐日回看"}</button>}
           {action}
           {aShareCode&&<button type="button" aria-pressed={eventsVisible} disabled={period!=='day'||replayActive} onClick={()=>setEventsOn(on=>!on)} className="h-7 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer disabled:opacity-40">公告标记</button>}

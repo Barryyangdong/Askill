@@ -241,6 +241,16 @@ export function withSignal<T>(signal: AbortSignal | undefined, run: () => T): T 
   try { return run(); } finally { ambientSignal = previous; }
 }
 
+/**
+ * 写过一次（非 GET 且成功）就告诉查询层：个人数据的缓存标成过期，下次打开照常先摆出来、再去取新的。
+ * 查询层（query/client.ts）在这里登记；backend 不直接引用查询层，免得两边互相 import。
+ */
+const writeListeners = new Set<(path: string) => void>();
+export function onBackendWrite(listener: (path: string) => void): () => void {
+  writeListeners.add(listener);
+  return () => { writeListeners.delete(listener); };
+}
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return (await request(path, init)).body as T;
 }
@@ -299,6 +309,7 @@ async function request(path: string, init?: RequestInit): Promise<{ res: Respons
     const message = agentPath ? friendlyAgentError(new ApiError(raw, res.status, code)) : raw;
     throw new ApiError(message, res.status, code === "turn_failed" && AGENT_AUTH_ERROR.test(raw) ? "agent_not_ready" : code);
   }
+  if (init?.method && init.method.toUpperCase() !== "GET") for (const listener of writeListeners) { try { listener(path); } catch { /* 失效通知出错不影响这次写 */ } }
   return { res, body };
 }
 

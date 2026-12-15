@@ -172,8 +172,8 @@ test("页面接线：首页持仓合计是对齐的表格；首页和持仓页�
   for (const [changed, request] of Object.entries(nextRequests)) {
     assert.equal(currentChart(request.key, previousResult), null, `切换${changed}后隐藏旧图`);
   }
-  assert.equal(card.match(/setGot\(\{ key: requestKey, res: /g)?.length, 2, "成功、失败都连同请求条件一起记");
-  assert.doesNotMatch(card, /setRes\(/);
+  // K 线走统一查询层：成功、失败都按代码 + 周期 + 复权记在各自的查询键下，换了条件不拿旧图顶着（见 kline_view 测试）
+  void card;
   assert.match(read("components/ui/SortTh.tsx"), /onClick=\{\(e\) => \{ e\.stopPropagation\(\); onMove\(-1\); \}\}/, "上移下移不冒泡成点整行");
 });
 

@@ -50,8 +50,15 @@ test('实际报价 hook：名单立即替换在途请求，旧完成不改状态
 
 test('实际 K 线组件：回看切美股周线再回 A 股可操作且请求一致',async()=>{
  const calls:any[]=[];
+ const runTool=(_tool:any,body:any,signal:any,policy:any)=>{const d=deferred();calls.push({body,signal,policy,...d});return d.promise;};
+ // K 线走统一查询层：这里用一份极简的查询层替身——同一个查询键只取一次，「刷新」按 fresh 重取
+ const cache=new Map<string,any>();
+ const klineQuery={options:(p:any)=>{const req=chartRequest(p.symbol,p.period,p.adjust);return {queryKey:['kline',req.key],queryFn:({refresh}:any={})=>runTool('kline',req.body,undefined,refresh?'fresh':'prefer')};}};
+ const fetchInto=(o:any,refresh:boolean)=>{const k=JSON.stringify(o.queryKey);const e=cache.get(k)??{data:undefined};e.fetching=true;cache.set(k,e);return o.queryFn({refresh}).then((d:any)=>{e.data=d;e.fetching=false;});};
  const h=harness('../src/verticals/finance/components/KlineCard.tsx',{
-  '@/lib/backend':{ApiError:Error,backend:{runTool:(_tool:any,body:any,signal:any,policy:any)=>{const d=deferred();calls.push({body,signal,policy,...d});return d.promise;}}},
+  '@tanstack/react-query':{useQueryClient:()=>({}),useQuery:(o:any)=>{if(o.enabled===false)return {data:undefined,isFetching:false,isError:false};const k=JSON.stringify(o.queryKey);if(!cache.has(k))void fetchInto(o,false);const e=cache.get(k);return {data:e.data,isFetching:e.fetching,isError:false};}},
+  '@/lib/stockQueries':{klineQuery,filingsQuery:{options:()=>({queryKey:['filings']})}},
+  '@/lib/query/cached':{forceFetch:(_c:any,o:any)=>fetchInto(o,true)},
   '../lib/chartRequest':{chartRequest,ChartCache,currentChart,looksLikeAShare},
   '@/lib/klineView':{parseKline:()=>({ok:false,error:'合成失败'}),klineOption:()=>({})},
   '@/components/ui/chartPalette':{usePalette:()=>({})},

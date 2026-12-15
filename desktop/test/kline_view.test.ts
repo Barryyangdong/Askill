@@ -134,14 +134,19 @@ test("数字格式", () => {
   assert.equal(fmtChange(null), "—");
 });
 
-test("研究页接上走势卡：走 K 线工具、要序列、切换时丢掉旧请求", () => {
+test("研究页接上走势卡：走 K 线工具、要序列、切换时丢掉旧请求", async () => {
   const page = readFileSync(new URL("../src/verticals/finance/components/StockPage.tsx", import.meta.url), "utf8");
   const card = readFileSync(new URL("../src/verticals/finance/components/KlineCard.tsx", import.meta.url), "utf8");
   const chart = readFileSync(new URL("../src/verticals/finance/components/ui/EChart.tsx", import.meta.url), "utf8");
   assert.match(page, /import \{ KlineCard \} from "\.\/KlineCard"/);
   assert.match(page, /<KlineCard key=\{`\$\{symbol\}:\$\{asOf \?\? "latest"\}`\} symbol=\{symbol\} asOf=\{asOf\}/);
-  assert.match(card, /backend\.runTool<unknown>\("kline", body, ctl\.signal[,)]/);
-  assert.match(card, /return \(\) => ctl\.abort\(\)/);
+  void card;
+  // K 线走统一查询层：代码、周期、复权不同就是不同的查询键——切换时不拿上一只的图顶着，旧请求没人要了由查询库取消
+  const { klineQuery } = await import("../src/verticals/finance/lib/stockQueries.ts");
+  const key = (symbol: string, period: "day" | "week", adjust: "qfq" | "none") => JSON.stringify(klineQuery.key({ symbol, period, adjust }));
+  assert.notEqual(key("600519", "day", "qfq"), key("000001", "day", "qfq"));
+  assert.notEqual(key("600519", "day", "qfq"), key("600519", "week", "qfq"));
+  assert.notEqual(key("600519", "day", "qfq"), key("600519", "day", "none"));
   assert.match(chart, /CandlestickChart, GridComponent/, "K 线图要按需注册，否则画出来是空白");
 });
 

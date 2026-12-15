@@ -12,6 +12,12 @@ registerPagePrefetch("/shortline/themes", fromModule(review, m => m.prefetchThem
 registerPagePrefetch("/shortline/history", fromModule(review, m => m.prefetchStats));
 registerPagePrefetch("/shortline/review", fromModule(review, m => m.prefetchReviewDay));
 
+// 复盘那几页的预取函数各页文件里也有一份(pages/Shortline.tsx、shortline/StatsFeed.tsx、ThemeWorkspace.tsx,进页后空闲时用);
+// 侧栏悬停用上面 reviewPrefetch 这套,同一份查询只取一次
+registerPagePrefetch("/intel", fromModule(() => import("../pages/Intel"), m => m.prefetchIntel));
+registerPagePrefetch("/companion", fromModule(() => import("../pages/Companion"), m => m.prefetchCompanion));
+// 个股页要带代码:股票名悬停已经在预取(lib/stockCharts.ts、components/StockPage.tsx 的 prefetchStockPage),这里不登记
+
 // 进复盘任何一页，空闲时顺手把题材、历史与统计取上
 for (const path of ["/shortline", "/shortline/themes", "/shortline/review", "/shortline/history"]) {
   registerNeighbors(path, ["/shortline/themes", "/shortline/history"]);
