@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import "../src/finance/register.ts";
 import { spawn, spawnSync } from "node:child_process";
 import {
-  py, tacticsAction, tacticsView, tacticsDeps, tacticsIdle, tacticsPanelIdle, tacticsPanelJob, tacticsSideIdle, tacticsNightJob, tacticsHeavyJob, tacticsPreJob, checkSettings, sweepTacticTrash, tacticsLimits,
+  py, tacticsAction, tacticsView, tacticsDeps, tacticsIdle, tacticsPanelIdle, tacticsPanelJob, tacticsSideIdle, tacticsNightJob, tacticsHeavyJob, tacticsPreJob, localCatchUp, checkSettings, sweepTacticTrash, tacticsLimits,
   runTimeoutFor, summarizeSide, usesMinute, panelRederives,
   MAX_RUNS_PER_TACTIC, MINUTE_RUN_TIMEOUT_MS, RUN_TIMEOUT_MS, TRASH_DAYS, type PyReply, type RunRecord, type RunSummary, type TacticsView,
 } from "../src/finance/tactics.ts";
@@ -1175,6 +1175,54 @@ test("口径升级（DERIVE_VERSION 变了）不新旧混算：17:30 面板只�
   calls = fakeBackfill((args) => (args[0] === "rederive" ? { ok: true, result: { panel: { error: "PanelBusy: 另一个任务正在写面板" } } } : { ok: true, result: { ...SIDE_OK, panel: { rederived_since: null, deferred: due } } }));
   await assert.rejects(tacticsNightJob({ ...j, day: "2026-12-07" }), /夜间补齐没做完：整条重算：面板重算：PanelBusy: 另一个任务正在写面板/);
   assert.deepEqual(calls, [["rederive"], ["daily"]]);
+}));
+
+test("本机补跑：口径升级时 17:30 不等 21:00 在后台整条重算；17:45 记完账本，今天凌晨 02:00 那趟没做成就在后台补做；手动不连带", async () => withRoot(async (ctx) => {
+  const due = { since: "2024-12-02", version: 7, reason: "派生口径改到了第 7 版" };
+  let upgraded = false;
+  const statusOf = () => ({ ok: true as const, result: upgraded
+    ? { empty: false, first: "2024-12-02", last: "2026-12-04", days: 486, rederive_due: null }
+    : { empty: false, first: "2024-12-02", last: "2026-12-03", days: 485, rederive_due: due } });
+  fakePython({ panel_status: statusOf });
+  let calls = fakeBackfill((args) => {
+    if (args[0] === "rederive") { upgraded = true; return { ok: true, result: { panel: { rederived_since: "2024-12-02", last: "2026-12-04" }, columnar: { ok: true } } }; }
+    return { ok: true, result: SIDE_OK };
+  });
+  const j = { ctx, day: "2026-12-04", manual: false };
+  const base = { messages: [], note: "口径升级，今晚 21:00 整条重算后补上今天" };
+
+  // 手动「立即运行」不连带补跑
+  assert.deepEqual(await localCatchUp({ ...j, manual: true }, "night", base), base);
+  assert.deepEqual(calls, []);
+
+  // 17:30：口径升级还没整条重算 → 马上在后台做 21:00 那一趟
+  const out = await localCatchUp(j, "night", base);
+  assert.match(out.note!, /本机不等 21:00：已在后台开始整条重算/);
+  await tacticsSideIdle();
+  assert.deepEqual(calls, [["rederive"], ["daily"]]);
+  assert.deepEqual([(await tacticsView(ctx)).side.night!.day, (await tacticsView(ctx)).side.night!.ok], ["2026-12-04", true]);
+  // 重算过了：再来不重复起；没有口径升级也不起
+  assert.deepEqual(await localCatchUp(j, "night", base), base);
+  assert.equal(calls.length, 2);
+
+  // 17:45：今天凌晨那趟没做成 → 后台补做 backfill nightly；做过就不再起
+  calls = fakeBackfill();
+  const books = await localCatchUp(j, "heavy", { messages: [], note: "记了 1 个模式" });
+  assert.equal(books.note, "记了 1 个模式；今天凌晨 02:00 的战法数据夜间重算没做成（电脑关着或白天开机跳过了），已在后台补做");
+  await tacticsSideIdle();
+  assert.deepEqual(calls, [["nightly"]]);
+  assert.deepEqual(await localCatchUp(j, "heavy", { messages: [] }), { messages: [] });
+  assert.equal(calls.length, 1);
+  // 第二天凌晨 02:00 照常跑过：17:45 不再补
+  await tacticsHeavyJob({ ctx, signal, day: "2026-12-07", now: new Date("2026-12-07T02:00:00+08:00") });
+  assert.equal(calls.length, 2);
+  assert.deepEqual(await localCatchUp({ ...j, day: "2026-12-07" }, "heavy", { messages: [] }), { messages: [] });
+  assert.equal(calls.length, 2);
+
+  // 定时清单里 17:30、17:45 两条接上了补跑
+  const runOf = (id: string) => String(FINANCE_SCHEDULE.jobs.find((x) => x.id === id)!.run);
+  assert.match(runOf("tactics_panel_update"), /localCatchUp\(j, "night"/);
+  assert.match(runOf("tactics_mode_books"), /localCatchUp\(j, "heavy"/);
 }));
 
 test("旁路数据状态文件是旧版本写的（只有 pre、post 两趟）：照样读，新的两趟是空的", async () => withRoot(async (ctx, root) => {

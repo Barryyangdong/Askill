@@ -1531,6 +1531,45 @@ export async function tacticsHeavyJob(j: Pick<JobContext, "ctx" | "signal"> & { 
   return nightlyPhase(j, "heavy", j.day ?? clock.day, "夜间重算", "没有要重算的");
 }
 
+/**
+ * 本机版的补跑（网站版没有这一段，服务器整夜开着）：电脑晚上常关着，21:00、02:00 两趟可能一直赶不上 ——
+ * Core 的定时任务只在当天到点之后跑，21:00 那趟错过了第二天白天不会补；02:00 那趟白天开机会跳过（HEAVY_DAYTIME）。
+ * - 17:30 面板更新发现口径升级还没整条重算：不等 21:00，马上在后台做 21:00 那一趟（整条重算、面板补到当天、补旁路数据，
+ *   重算完接着记一次模式账本）。不然晚上不开机的电脑上面板会一直停着不往后算。
+ * - 17:45 模式账本记完：今天凌晨 02:00 那趟没做成（电脑关着、或白天开机跳过了），在后台补做
+ *   （股本每周全量、列式文件同步与清理、回收区）。
+ * 21:00 的其余活（晚到的龙虎榜、缺的分钟线、17:30 那次没补到当天的面板）第二天 17:30 面板更新和它后面那一趟旁路回补会补上。
+ * 都在重活名额里排队；补跑没起成不影响原任务的结果，只在说明里写一句。手动「立即运行」不连带补跑。
+ */
+export async function localCatchUp(j: Pick<JobContext, "ctx" | "day" | "manual">, phase: "night" | "heavy", r: JobResult): Promise<JobResult> {
+  if (j.manual) return r;
+  let extra: string | null = null;
+  try { extra = phase === "night" ? await catchUpNight(j.ctx, j.day) : await catchUpHeavy(j.ctx, j.day); }
+  catch { /* 补跑没起成：下一次 17:30 / 17:45 再看 */ }
+  return extra ? { ...r, note: [r.note, extra].filter(Boolean).join("；") } : r;
+}
+
+async function catchUpNight(ctx: ServiceContext, day: string): Promise<string | null> {
+  const status = await py(ctx, { action: "panel_status" }, { timeoutMs: QUICK_TIMEOUT_MS });
+  if (!status.ok || status.result.empty === true || deferredNote(status.result.rederive_due) === null) return null;
+  const view = await sideView(ctx);
+  if (view.night?.day === day && view.night.ok !== false) return null;   // 今天这一趟做过或正在做
+  const started = await startSideBackfill(ctx, "night", day);
+  if (!started) return "本机不等 21:00 整条重算：另一趟旁路数据在跑，21:00 或明天 17:30 再看";
+  return "本机不等 21:00：已在后台开始整条重算，做完把面板补到今天、接着记一次模式账本";
+}
+
+async function catchUpHeavy(ctx: ServiceContext, day: string): Promise<string | null> {
+  const view = await sideView(ctx);
+  if (view.heavy?.day === day && view.heavy.ok !== false) return null;   // 今天凌晨做过或正在做
+  const status = await py(ctx, { action: "panel_status" }, { timeoutMs: QUICK_TIMEOUT_MS });
+  if (!status.ok || status.result.empty === true) return null;
+  try { await sweepTacticTrash(ctx); } catch { /* 回收区没清成不挡补跑 */ }
+  const started = await startSideBackfill(ctx, "heavy", day);
+  if (!started) return "今天凌晨的战法数据夜间重算没做成，另一趟旁路数据在跑，明天再补";
+  return "今天凌晨 02:00 的战法数据夜间重算没做成（电脑关着或白天开机跳过了），已在后台补做";
+}
+
 // ---------------------------------------------------------------- 面板更新
 
 interface PanelOutcome {
