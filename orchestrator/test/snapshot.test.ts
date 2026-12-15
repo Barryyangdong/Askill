@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { SNAPSHOT_SCHEMA, listSnapshots, readSnapshot, resetSnapshotMemory, snapshotKey, snapshotUsable, writeSnapshot } from "../src/snapshot.ts";
+import { SNAPSHOT_SCHEMA, listSnapshots, readSnapshot, resetSnapshotMemory, snapshotKey, snapshotMemoryStats, snapshotUsable, writeSnapshot } from "../src/snapshot.ts";
 
 const tmp = (): string => fs.mkdtempSync(path.join(os.tmpdir(), "vra-snap-"));
 const ok = () => true;
@@ -169,4 +169,41 @@ test("🔴 快照键要**递归**规范化:嵌套对象键序不同是同一个�
   );
   // 数组顺序是语义的一部分,不能一起排掉
   assert.notEqual(snapshotKey("ep", "s", { a: [1, 2] }), snapshotKey("ep", "s", { a: [2, 1] }));
+});
+
+test("内存层不只涨不落:过期就删,总量有上限,超大的单份不进内存层;remember:false 读完就丢", (t) => {
+  resetSnapshotMemory();
+  const root = tmp();
+  const clock = { now: Date.parse("2026-12-15T08:00:00Z") };
+  t.mock.method(Date, "now", () => clock.now);
+  try {
+    // 每份约 1MB:写 40 份,内存层合计不超过 32MB,最早写的先被挤掉(读它要回磁盘,内容照旧)
+    const big = "x".repeat(1024 * 1024);
+    for (let i = 0; i < 40; i++) writeSnapshot(root, snapshotKey("ep", "s", { i }), META, { i, big }, ok);
+    const full = snapshotMemoryStats();
+    assert.ok(full.bytes <= 32 * 1024 * 1024 && full.entries < 40, JSON.stringify(full));
+    assert.equal(readSnapshot<{ i: number }>(root, snapshotKey("ep", "s", { i: 0 }))?.payload.i, 0, "挤掉的回磁盘读");
+    // 过了 60 秒没人再读:下一次读任何一份时把过期的全删掉
+    clock.now += 61_000;
+    readSnapshot(root, snapshotKey("ep", "s", { i: 39 }), { remember: false });
+    assert.deepEqual(snapshotMemoryStats(), { entries: 0, bytes: 0 });
+    // remember:false 读完不留
+    readSnapshot(root, snapshotKey("ep", "s", { i: 5 }), { remember: false });
+    assert.equal(snapshotMemoryStats().entries, 0);
+    readSnapshot(root, snapshotKey("ep", "s", { i: 5 }));
+    assert.equal(snapshotMemoryStats().entries, 1);
+    // 单份超过 4MB 的不进内存层
+    writeSnapshot(root, snapshotKey("ep", "huge"), META, { big: "y".repeat(5 * 1024 * 1024) }, ok);
+    assert.equal(snapshotMemoryStats().entries, 1);
+    assert.equal(readSnapshot<{ big: string }>(root, snapshotKey("ep", "huge"))?.payload.big.length, 5 * 1024 * 1024);
+    assert.equal(snapshotMemoryStats().entries, 1);
+    // 同一份重写:按新的字节数记,不重复累加
+    const before = snapshotMemoryStats().bytes;
+    writeSnapshot(root, snapshotKey("ep", "s", { i: 5 }), META, { i: 5, big }, ok);
+    writeSnapshot(root, snapshotKey("ep", "s", { i: 5 }), META, { i: 5, big }, ok);
+    assert.equal(snapshotMemoryStats().bytes, before);
+  } finally {
+    resetSnapshotMemory();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

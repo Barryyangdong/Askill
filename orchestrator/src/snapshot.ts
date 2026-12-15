@@ -27,6 +27,13 @@ export const SNAPSHOT_SCHEMA = 1;
 
 /** 内存层存活时间:同一次会话里连点几下不重复读盘。磁盘层没有过期概念(那是用户点刷新的事) */
 const MEM_TTL_MS = 60_000;
+/**
+ * 内存层的总量上限(按快照文件的字节数算;解析出来的对象大约是它的几倍)。常驻进程里读过的大快照过期就删、
+ * 超了先删最早读的 —— 不能只涨不落。单份比 MEM_MAX_ENTRY_BYTES 还大的不进内存层,每次读盘。
+ */
+const MEM_MAX_BYTES = 32 * 1024 * 1024;
+const MEM_MAX_ENTRY_BYTES = 4 * 1024 * 1024;
+const MEM_MAX_ENTRIES = 512;
 
 /**
  * 取数一致性策略。**不能只有一个 `refresh: boolean`** ——
@@ -52,7 +59,39 @@ export interface Snapshot<T = unknown> {
   payload: T;
 }
 
-const mem = new Map<string, { at: number; snap: Snapshot }>();
+/** 插入顺序就是读入时刻的先后(每次放进去都先删旧的),从头删就是先删最早的 */
+const mem = new Map<string, { at: number; snap: Snapshot; bytes: number }>();
+let memBytes = 0;
+
+function forget(file: string): void {
+  const e = mem.get(file);
+  if (!e) return;
+  mem.delete(file);
+  memBytes -= e.bytes;
+}
+
+/** 删掉过期的;再要放 `room` 字节进来时,超出上限就从最早的删起 */
+function sweep(now: number, room = 0, slots = 0): void {
+  for (const [file, e] of mem) {
+    const over = memBytes + room > MEM_MAX_BYTES || mem.size + slots > MEM_MAX_ENTRIES;
+    if (!over && now - e.at < MEM_TTL_MS) break;
+    forget(file);
+  }
+}
+
+function remember(file: string, snap: Snapshot, bytes: number): void {
+  const now = Date.now();
+  forget(file);
+  sweep(now, bytes, 1);
+  if (bytes > MEM_MAX_ENTRY_BYTES) return;
+  mem.set(file, { at: now, snap, bytes });
+  memBytes += bytes;
+}
+
+/** 诊断 / 测试用:内存层现在有几份、合计多少字节 */
+export function snapshotMemoryStats(): { entries: number; bytes: number } {
+  return { entries: mem.size, bytes: memBytes };
+}
 
 /**
  * 递归规范化:对象按键名排序,数组保序(数组的顺序是语义的一部分)。
@@ -113,16 +152,24 @@ export function snapshotUsable(snap: Snapshot | null, c: Consistency, endpointMa
   return age <= Math.min(...limits);
 }
 
-/** 读快照。没有 / 结构版本对不上 → null(调用方去真取) */
-export function readSnapshot<T = unknown>(dataRoot: string, key: string): Snapshot<T> | null {
+/**
+ * 读快照。没有 / 结构版本对不上 → null(调用方去真取)。
+ * `remember: false`:读完就丢,不进内存层(只读一次的大快照,免得挤掉常用的)。
+ */
+export function readSnapshot<T = unknown>(dataRoot: string, key: string, opts: { remember?: boolean } = {}): Snapshot<T> | null {
   const file = fileOf(dataRoot, key);
   if (!linkFree(file)) return null;
-  const hit = mem.get(file);
-  if (hit && Date.now() - hit.at < MEM_TTL_MS) return hit.snap as Snapshot<T>;
-  const raw = readJsonIfExists<Snapshot<T>>(file);
+  const keep = opts.remember !== false;
+  sweep(Date.now());
+  const hit = keep ? mem.get(file) : undefined;
+  if (hit) return hit.snap as Snapshot<T>;
+  let text: string;
+  try { text = fs.readFileSync(file, "utf8"); } catch { return null; }
+  let raw: Snapshot<T> | null;
+  try { raw = JSON.parse(text) as Snapshot<T>; } catch { return null; }
   // ⚠️ 读的是产品自己写的文件,但仍要查形状:用户可能手改过,也可能是上一个版本写的
   if (!raw || typeof raw !== "object" || raw.schema !== SNAPSHOT_SCHEMA || typeof raw.fetched_at !== "string") return null;
-  mem.set(file, { at: Date.now(), snap: raw as Snapshot });
+  if (keep) remember(file, raw as Snapshot, Buffer.byteLength(text));
   return raw;
 }
 
@@ -148,8 +195,9 @@ export function writeSnapshot<T>(
   };
   const file = fileOf(dataRoot, key);
   if (!linkFree(file)) return null;   // 不写:本次结果照常返回,只是不留快照
-  atomicWrite(file, `${JSON.stringify(snap, null, 2)}\n`);
-  mem.set(file, { at: Date.now(), snap: snap as Snapshot });
+  const text = `${JSON.stringify(snap, null, 2)}\n`;
+  atomicWrite(file, text);
+  remember(file, snap as Snapshot, Buffer.byteLength(text));
   return snap;
 }
 
@@ -169,6 +217,7 @@ export function listSnapshots(dataRoot: string): { key: string; endpoint: string
 /** 测试用:清空内存层(磁盘层不动) */
 export function resetSnapshotMemory(): void {
   mem.clear();
+  memBytes = 0;
 }
 
 /**
