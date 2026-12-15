@@ -383,6 +383,13 @@ export interface Plugin {
     readonly dossierEndpoints: readonly string[];
     readonly documents?: { endpoint: string; field: string; hosts: readonly string[]; titlePattern: string; limit: number };
     readonly comparisonStage?: string;
+    /**
+     * 哪个阶段除正文外还要交一份结构化结论(倾向、双方论点及其下场、关键数字、观察点)。
+     * 结构化部分由 Core 解析、逐条核对证据编号、数字和产出红线;解析不了就只用正文,不让整场失败。
+     */
+    readonly verdictStage?: string;
+    /** 「数据截至」取哪条证据的所属期:脚本名 + 字段名。不声明 = 不写截至日 */
+    readonly asOf?: { readonly script: string; readonly field: string };
     readonly archive?: { kind: string; category: string; title: string; sourcePage?: string };
     readonly fallbackEndpoints?: Readonly<Record<string, string>>;
     readonly supplement?: { afterStages: readonly string[]; keywords: readonly string[]; expansions?: Readonly<Record<string,readonly string[]>> };
@@ -808,6 +815,8 @@ export const PLUGIN_SCHEMA = {
       properties: {
         outputLanguage: { enum: ["zh"] },
         comparisonStage: NONBLANK,
+        verdictStage: NONBLANK,
+        asOf: { type: "object", additionalProperties: false, required: ["script", "field"], properties: { script: NONBLANK, field: NONBLANK } },
         archive: { type: "object", additionalProperties: false, required: ["kind", "category", "title"], properties: { kind: NONBLANK, category: NONBLANK, title: NONBLANK, sourcePage: {type:"string",pattern:"^/[a-z0-9-]+$"} } },
         fallbackEndpoints: { type: "object", additionalProperties: NONBLANK },
         supplement: { type: "object", additionalProperties: false, required: ["afterStages", "keywords"], properties: { afterStages: strArray({minItems:1}), keywords: strArray({minItems:1}), expansions:{type:"object",additionalProperties:strArray({minItems:1,maxItems:4})} } },
@@ -1256,6 +1265,8 @@ function checkRelations(d: Decl): void {
         }
         seenIds.push(st.id);
       }
+      const vs = (dbg as { verdictStage?: string }).verdictStage;
+      if (vs !== undefined && !allIds.includes(vs)) throw new Error(`Plugin.debate.verdictStage 指向 ${vs},但没有这个阶段`);
     }
   }
   // 台账:与 stageSchemas 同样的三条 —— required ⊆ properties、片段真能编译、不许 $ref。

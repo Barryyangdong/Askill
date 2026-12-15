@@ -17,6 +17,10 @@ export const FINANCE_DEBATE: NonNullable<Plugin["debate"]> = {
   dossierEndpoints: ["tx_quote", "fetch_profile", "fetch_financials", "indicators_cn", "cninfo_announcements", "em_market_breadth", "em_stock_news", "em_concept_blocks"],
   documents: { endpoint: "cninfo_announcements", field: "announcement_title", hosts: ["static.cninfo.com.cn"], titlePattern: "风险|异常波动|重组|购买资产|业绩|季度报告|年度报告|审计|评估|减持|诉讼|停牌|复牌", limit: 3 },
   comparisonStage: "referee",
+  // 综合判断除正文外交一份结构化结论(倾向、双方论点下场、关键数字、观察点),页面据此排结论区和交锋两栏
+  verdictStage: "referee",
+  // 「数据截至」用行情快照的所属交易日(交易所时间戳,不是抓取日)
+  asOf: { script: "tx_quote", field: "price" },
   supplement: {afterStages:["bull_rebut","bear_rebut"],keywords:["审计","评估","重组","减持","诉讼","扣非","单季","现金流"],expansions:{"审计":["保留意见","持续经营","无法表示意见"],"评估":["估值增值","收益法","业绩承诺"],"重组":["购买资产","交易对方","交割"],"减持":["股份变动","持股比例"],"诉讼":["仲裁","被执行","判决"],"扣非":["非经常性损益","政府补助"],"单季":["第三季度","本报告期"],"现金流":["经营活动","现金净额","应收账款"]}},
   archive: { kind: "note", category: "debate", title: "多空辩论", sourcePage: "/debate" },
   fallbackEndpoints: { em_stock_news: "exa_market_voice" },

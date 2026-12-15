@@ -1452,6 +1452,8 @@ export async function debateStart(ctx: ServiceContext, req: { symbol: string; se
 
   const envelopes: { script?: string; evidence?: unknown[] }[] = [];
   const gaps: string[] = [];
+  /** 每类来源取得怎么样:页面「可信度」一栏据此写「用了几类资料、几类没取全」 */
+  const sources: { name: string; status: "ok" | "partial" | "failed" }[] = [];
   let loaded = 0;
   await Promise.all(def.dossierEndpoints.map(async (ep) => {
     if (signal?.aborted) throw new ServiceError("cancelled", "辩论请求已取消");
@@ -1480,22 +1482,38 @@ export async function debateStart(ctx: ServiceContext, req: { symbol: string; se
         gaps.push(`${alternate}：备用检索未完成`);
       }
     }
+    const own = gaps.filter(g => g.startsWith(`${ep}:`));
+    sources.push({ name: ep, status: !own.length ? "ok" : recovered || own.every(g => /^[^:]+:partial/.test(g)) ? "partial" : "failed" });
     progress?.({ type: "dossier", title: ep, ok: recovered || !gaps.some(g => g.startsWith(`${ep}:`)), loaded: ++loaded, total: def.dossierEndpoints.length + (def.documents ? 1 : 0) });
   }));
   envelopes.sort((a, b) => def.dossierEndpoints.indexOf(a.script ?? "") - def.dossierEndpoints.indexOf(b.script ?? ""));
   if (def.documents) {
     const docs = await documentDossier(envelopes, def.documents, signal);
     envelopes.push(...docs.envelopes); gaps.push(...docs.gaps);
+    if (docs.envelopes.length || docs.gaps.length) sources.push({ name: "document_text", status: !docs.envelopes.length ? "failed" : docs.gaps.length ? "partial" : "ok" });
     progress?.({ type: "dossier", title: "document_text", ok: docs.envelopes.length > 0, loaded: loaded + 1, total: loaded + 1 });
   }
   try {
     if (signal?.aborted) throw new ServiceError("cancelled", "辩论请求已取消");
     const previous=(await latestArchivedComparison(ctx,def,symbol))??req.previous;
-    return await startDebate({ dataRoot: ctx.dataRoot, id, symbol, envelopes, gaps, sourceFingerprint, previous, ...(req.depth ? { depth: req.depth } : {}) });
+    sources.sort((a, b) => def.dossierEndpoints.indexOf(a.name) - def.dossierEndpoints.indexOf(b.name));
+    return await startDebate({ dataRoot: ctx.dataRoot, id, symbol, envelopes, gaps, sources, sourceFingerprint, previous, ...(req.depth ? { depth: req.depth } : {}) });
   } catch (e) {
     if (e instanceof DebateError) throw new ServiceError(e.code, e.message);
     throw e;
   }
+}
+
+/**
+ * 归档末尾的一行数据注释：`<!-- debate-data:{JSON} -->`。正文渲染时看不见；页面打开归档时读它还原结论区。
+ * JSON 里的 `>` 写成 \u003e，正文里不会出现提前结束注释的 `-->`。老归档没有这一行，页面按正文尽力还原。
+ */
+export function debateArchiveData(state: DebateState): string {
+  const timing = state.stages.filter(s => s.started_at && s.finished_at).map(s => ({ id: s.id, started_at: s.started_at, finished_at: s.finished_at }));
+  const data = { version: 1, outcome: state.outcome, ...(state.as_of ? { as_of: state.as_of } : {}), ...(state.sources ? { sources: state.sources } : {}),
+    ...(state.verdict !== undefined ? { verdict: state.verdict, verdict_notes: state.verdict_notes ?? [] } : {}),
+    ...(state.evidence ? { evidence: state.evidence } : {}), stages: timing };
+  return `<!-- debate-data:${JSON.stringify(data).replace(/>/g, "\\u003e")} -->`;
 }
 
 /** Server archives take precedence over a possibly stale browser snapshot. */
@@ -1609,6 +1627,8 @@ export async function debateBackground(ctx: ServiceContext, req: Parameters<type
         ]),
         // 没完成的环节照实写进归档：哪一段、为什么没成
         ...latest.stages.filter(s => s.status === "failed" || s.status === "cancelled").flatMap(s => [`- 未完成：${s.label}${s.error ? `（${s.error}）` : ""}`]),
+        // 结构化结论、来源情况、引用出处、各环节用时：页面据此把归档还原成结果页。放在注释里，正文阅读时看不见
+        debateArchiveData(latest),
       ].join("\n");
       const marker = `<!-- run:${latest.id} -->`;
       {

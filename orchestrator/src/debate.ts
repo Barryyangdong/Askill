@@ -25,6 +25,8 @@ import { promptRefs, renderPrompt } from "./prompt_catalog.ts";
 import {referenceIssue} from './evidence_reference_gate.ts';
 import { coordination } from "./coordination.ts";
 import { declareDocKind, userStore, UserStoreError } from "./user_store.ts";
+import { parseVerdict, splitVerdictBlock, type DebateVerdict } from "./debate_verdict.ts";
+export type { DebateVerdict } from "./debate_verdict.ts";
 
 export class DebateError extends Error {
   code: string;
@@ -109,9 +111,38 @@ export interface DebateStageState {
   error?: string;
 }
 
+/** 一条证据的出处(页面上的引用序号悬停时显示):字段、取值摘要、所属期、来源、抓取时点 */
+export interface DebateEvidenceMeta {
+  script?: string;
+  field: string;
+  value?: string;
+  period?: string;
+  source?: string;
+  as_of?: string;
+}
+
+/** 资料包里每一类来源取得怎么样(页面的「可信度」用):name 是取数端点 id,由垂类页面翻成人话 */
+export interface DebateSource {
+  name: string;
+  status: "ok" | "partial" | "failed";
+}
+
 export interface DebateState {
   id: string;
   symbol: string;
+  /** 「数据截至」:插件声明的那条证据的所属期(没声明 / 没取到 = 没有) */
+  as_of?: string;
+  /** 各类来源的取数结果;老场次没有 */
+  sources?: DebateSource[];
+  /**
+   * 综合阶段的结构化结论。undefined = 还没跑到 / 这个插件不要;null = 交了但解析不了(页面退回只用正文)。
+   * 里面每条都核过证据编号、数字和红线(见 debate_verdict.ts)。
+   */
+  verdict?: DebateVerdict | null;
+  /** 核对结构化结论时丢掉了什么(人话) */
+  verdict_notes?: string[];
+  /** 各阶段正文和结构化结论里引用到的证据出处(只给用到的那些,不外传整个资料包) */
+  evidence?: Record<string, DebateEvidenceMeta>;
   /** 资料包里有多少条证据 —— 界面要显示,让用户知道两边是在多少事实上打 */
   evidence_count: number;
   /** 资料包哪些来源取失败了。**必须显示** —— 少了一块,辩论的地基就窄了一截 */
@@ -150,6 +181,8 @@ interface Session extends Omit<DebateState, "outcome"> {
   /** 资料包里所有数值。用来判「产出里这个数字是引来的,还是它自己算的」 */
   dossierValues: number[];
   dossierIds: string[];
+  /** 证据编号 → 出处(老场次没有) */
+  dossierMeta?: Record<string, DebateEvidenceMeta>;
   lastUsed: number;
   /**
    * 这一场的代次:开场时随机生成。推进写回时代次对不上(这一场已被清掉、同一编号又开了新的)就丢弃,
@@ -281,10 +314,11 @@ function safeNote(v: unknown): string {
   return t.length > MAX_NOTE ? t.slice(0, MAX_NOTE) + "…" : t;
 }
 
-export function renderDossier(envelopes: { script?: string; evidence?: unknown[] }[]): { text: string; count: number; truncated: boolean; values: number[]; ids:string[] } {
+export function renderDossier(envelopes: { script?: string; evidence?: unknown[] }[]): { text: string; count: number; truncated: boolean; values: number[]; ids:string[]; meta: Record<string, DebateEvidenceMeta> } {
   const lines: string[] = [];
   const values: number[] = [];
   const ids:string[]=[];
+  const meta: Record<string, DebateEvidenceMeta> = {};
   let count = 0;
   let truncated = false;
   const nonempty = envelopes.filter(e => Array.isArray(e.evidence) && e.evidence.length);
@@ -306,13 +340,19 @@ export function renderDossier(envelopes: { script?: string; evidence?: unknown[]
         `${e.source ? ` 来源:${safeNote(e.source)}` : ""}${e.as_of ? ` 时点:${safeNote(e.as_of)}` : ""}${e.note ? ` — ${safeNote(e.note)}` : ""}`;
       if (size + line.length + 1 > allowance - 50) { truncated = true; continue; }
       section.push(line); size += line.length + 1; count++;
-      if(typeof e.id==='string'&&e.id.trim())ids.push(safeNote(e.id));
+      if(typeof e.id==='string'&&e.id.trim()){
+        const id=safeNote(e.id);ids.push(id);
+        const short=(v:unknown,n:number)=>{const t=safeNote(v);return t.length>n?t.slice(0,n)+"…":t;};
+        meta[id]={ ...(env.script?{script:safeNote(env.script)}:{}), field:safeNote(e.field??""),
+          ...(e.value!==undefined&&e.value!==null?{value:short(e.value,140)+(typeof e.value==="number"?unit:"")}:{}),
+          ...(e.period?{period:safeNote(e.period)}:{}), ...(e.source?{source:safeNote(e.source)}:{}), ...(e.as_of?{as_of:safeNote(e.as_of)}:{}) };
+      }
       if (typeof e.value === "number" && Number.isFinite(e.value)) values.push(e.value);
     }
     lines.push(section.join("\n"));
   }
   if (truncated) lines.push("…(按来源限额省略部分证据；未展示内容不可作为论据)");
-  return { text: lines.join("\n"), count, truncated, values,ids };
+  return { text: lines.join("\n"), count, truncated, values,ids,meta };
 }
 
 
@@ -330,7 +370,8 @@ function pickStages(
 
 /** 把一段产出的数字分三档,并重算它自己写下的算式。 */
 function auditStageText(text: string, known: number[]): DebateNumberAudit {
-  const a = auditNumbers(text, known, (line) => claimTokens(line), numberBound);
+  // 证据编号先整段遮掉:`ev-doc-700f2e0cf426` 这类带前缀的编号,数字识别会读出 -700、2e0 这样的「数字」
+  const a = auditNumbers(text.replace(/\b(?:ev|calc)-[A-Za-z0-9_-]+/g, (m) => " ".repeat(m.length)), known, (line) => claimTokens(line), numberBound);
   return {
     total: a.total, bound: a.bound, derived: a.derived, loose: a.loose.length,
     badMath: a.badMath.map((c) => ({ raw: c.raw, stated: c.stated, recomputed: c.recomputed, percent: c.percent })),
@@ -351,13 +392,16 @@ export async function startDebate(req: {
   previous?: { text: string; at: string };
   /** 服务层生成的 AI 来源摘要；Core 不解释它，只保证后续推进不换源。 */
   sourceFingerprint?: string;
+  /** 各类来源取得怎么样(页面可信度一栏用) */
+  sources?: DebateSource[];
 }): Promise<DebateState> {
   const exists = new DebateError("debate_exists", "这个辩论编号已存在，请使用新的编号重开");
   // 拒绝同名覆盖，包括尚未推进/已经完成的场次；重开必须使用新的 id。
   if (await docsOf(req.dataRoot).get(KIND, req.id).catch(() => null)) throw exists;
   const kept = await sweep(req.dataRoot);
   const def = debateDef();
-  const { text, count, truncated, values,ids } = renderDossier(req.envelopes);
+  const { text, count, truncated, values,ids,meta } = renderDossier(req.envelopes);
+  const asOf = dataAsOf(req.envelopes, def.asOf);
   const gaps = [...req.gaps];
   if (truncated) gaps.push(`资料包按来源限额压缩（总预算 ${MAX_DOSSIER} 字符），省略的证据未进入本场`);
   if (kept >= MAX_SESSIONS) {
@@ -372,6 +416,9 @@ export async function startDebate(req: {
     evidence_count: count,
     dossierValues: values,
     dossierIds:ids,
+    dossierMeta: meta,
+    ...(asOf ? { as_of: asOf } : {}),
+    ...(req.sources?.length ? { sources: req.sources.map((x) => ({ name: String(x.name).slice(0, 60), status: x.status })) } : {}),
     gaps,
     // 按档位挑阶段。🔴 认不出的档位**跑全部**,不是跑零个 —— 少跑等于悄悄换了一个更弱的产物。
     //    `sees` 那边本来就按"这一场里存不存在且已完成"过滤,所以少几个阶段不用另外处理。
@@ -399,7 +446,7 @@ export async function supplementDebate(dataRoot:string,id:string,envelopes:{scri
   if(rendered.text.length>7000)throw new DebateError("bad_request","Supplement exceeds budget");
   const r=await change(dataRoot,s.id,s.gen,cur=>{
     if(busy(cur)||cur.done)return false;
-    if(rendered.count){cur.dossier+='\n【追加的共同资料：仅后续阶段可见，早期主张尚未基于这些片段核查】\n'+rendered.text;cur.evidence_count+=rendered.count;cur.dossierValues.push(...rendered.values);cur.dossierIds.push(...rendered.ids);}
+    if(rendered.count){cur.dossier+='\n【追加的共同资料：仅后续阶段可见，早期主张尚未基于这些片段核查】\n'+rendered.text;cur.evidence_count+=rendered.count;cur.dossierValues.push(...rendered.values);cur.dossierIds.push(...rendered.ids);cur.dossierMeta={...(cur.dossierMeta??{}),...rendered.meta};}
     cur.gaps.push(...gaps);return true;
   });
   if(!r)throw unknown();
@@ -411,7 +458,7 @@ export async function supplementDebate(dataRoot:string,id:string,envelopes:{scri
 /** 一轮对话的最小签名。**测试注入用** —— 单测不该真去起引擎(又慢又在并发下 EPIPE) */
 export type ChatFn = (message: string, session: string, signal?: AbortSignal, timeoutMs?: number) => Promise<string>;
 
-type Outcome = { kind: "done"; text: string; audit: DebateNumberAudit } | { kind: "failed" | "shutdown"; error: string } | { kind: "cancelled" };
+type Outcome = { kind: "done"; text: string; audit: DebateNumberAudit; verdict?: { value: DebateVerdict | null; notes: string[] } } | { kind: "failed" | "shutdown"; error: string } | { kind: "cancelled" };
 
 export async function advanceDebate(
   opts: { repoRoot: string; dataRoot: string; python?: string; signal?: AbortSignal; onState?: (state: DebateState) => void; onPreview?: (stage: string, text: string) => void },
@@ -536,17 +583,21 @@ export async function advanceDebate(
       const latin = (prose.match(/[a-z]/gi) ?? []).length;
       return han > 0 && han >= latin * 0.2;
     };
+    // 综合阶段末尾的结构化代码块单独核对(见 debate_verdict.ts):正文的格式与引用检查只看代码块之前的正文,
+    // 代码块里编了不存在的证据编号只丢那一条,不让整段重写、更不让整场失败
+    const withVerdict = def.verdictStage === sd.id;
+    const proseOf = (t: string) => (withVerdict ? splitVerdictBlock(t).prose : t);
     if (signal.aborted) throw new DebateError("cancelled", "辩论请求已取消");
     let text = await generate(message, session);
     if (signal.aborted) throw new DebateError("cancelled", "辩论请求已取消");
-    if (!formatOk(text)||referenceIssue(text,s.dossierIds)) {
-      const issue=referenceIssue(text,s.dossierIds);
+    if (!formatOk(proseOf(text))||referenceIssue(proseOf(text),s.dossierIds)) {
+      const issue=referenceIssue(proseOf(text),s.dossierIds);
       text = await generate(debateFormatRetryMessage(message, issue), `${session}-format-retry`);
       if (signal.aborted) throw new DebateError("cancelled", "辩论请求已取消");
-      if (!formatOk(text)) throw new DebateError("bad_output_format", def.outputLanguage === "zh"
+      if (!formatOk(proseOf(text))) throw new DebateError("bad_output_format", def.outputLanguage === "zh"
         ? "模型未返回可用的正式中文陈述，已重试一次；本阶段正文未展示，请重新发起辩论。"
         : "模型未返回正文，已重试一次；请重新发起辩论。");
-      const citationError=referenceIssue(text,s.dossierIds);
+      const citationError=referenceIssue(proseOf(text),s.dossierIds);
       if(citationError)throw new DebateError('bad_evidence_reference',`${citationError}，已纠正一次仍未通过；本阶段正文不作为有效结论。`);
     }
     // 底层即使在取消后正常返回，也不能将晚到正文记成完成。
@@ -556,7 +607,12 @@ export async function advanceDebate(
     //    实测抓到过:同比算反方向(+0.2% 实为 −2.04%)、拿隔年的数当去年基数。
     // ⚠️ 只标不改:重算对不上不代表结论一定错(也可能是算式写得不规整),
     //    但**必须让人看见**,而不是让它混在正确的数字里。
-    outcome = { kind: "done", text, audit: auditStageText(text, s.dossierValues) };
+    if (withVerdict) {
+      // 🔴 结构化结论里的数字和正文同一套三级核对;关键数字格只收核得上的
+      const numberOk = (v: string) => { const a = auditStageText(v, s.dossierValues); return a.total > 0 && a.loose === 0 && a.badMath.length === 0; };
+      const parsed = parseVerdict(text, { ids: s.dossierIds, numberOk });
+      outcome = { kind: "done", text: parsed.prose, audit: auditStageText([parsed.prose, ...parsed.texts].join("\n"), s.dossierValues), verdict: { value: parsed.verdict, notes: parsed.notes } };
+    } else outcome = { kind: "done", text, audit: auditStageText(text, s.dossierValues) };
   } catch (e) {
     // 停止未确认是失败，不得被外层的取消信号覆盖成“已停止”。余下流程不再调用模型。
     if (e instanceof ChatError && e.code === "agent_shutdown_failed") outcome = { kind: "shutdown", error: `${e.code}:${e.message}` };
@@ -572,7 +628,10 @@ export async function advanceDebate(
     const st = cur.stages.find((x) => x.id === stage.id);
     // 这一段已经不在跑(被别的阶段的取消一并停掉了):晚到的结果丢弃
     if (!st || st.status !== "running") return false;
-    if (outcome.kind === "done") { st.text = outcome.text; st.status = "done"; st.audit = outcome.audit; }
+    if (outcome.kind === "done") {
+      st.text = outcome.text; st.status = "done"; st.audit = outcome.audit;
+      if (outcome.verdict) { cur.verdict = outcome.verdict.value; cur.verdict_notes = outcome.verdict.notes; }
+    }
     else if (outcome.kind === "shutdown") {
       for (const item of cur.stages) if (item.status === "running" || item.status === "pending") { item.status = "failed"; item.error = outcome.error; }
     } else if (outcome.kind === "cancelled") {
@@ -630,7 +689,36 @@ function project(s: Session): DebateState {
     stages: s.stages.map((x) => ({ ...x })),
     done: s.done,
     outcome,
+    ...(s.as_of ? { as_of: s.as_of } : {}),
+    ...(s.sources ? { sources: s.sources.map((x) => ({ ...x })) } : {}),
+    ...(s.verdict !== undefined ? { verdict: s.verdict, verdict_notes: [...(s.verdict_notes ?? [])] } : {}),
+    ...(s.dossierMeta ? { evidence: citedEvidence(s) } : {}),
   };
+}
+
+/** 已完成各段正文和结构化结论里引用到的证据出处 */
+function citedEvidence(s: Session): Record<string, DebateEvidenceMeta> {
+  const meta = s.dossierMeta ?? {};
+  const out: Record<string, DebateEvidenceMeta> = {};
+  const add = (id: string) => { const m = meta[id]; if (m && !out[id]) out[id] = { ...m }; };
+  for (const st of s.stages) if (st.status === "done") for (const m of st.text.matchAll(/\bev-[A-Za-z0-9_-]+\b/g)) add(m[0]);
+  const v = s.verdict;
+  if (v) for (const item of [...v.pro, ...v.con, ...v.agreed, ...v.numbers, ...v.watch]) for (const id of item.ev) add(id);
+  return out;
+}
+
+/** 「数据截至」:插件声明的那条证据的所属期;只认 YYYY-MM-DD 开头的 */
+function dataAsOf(envelopes: { script?: string; evidence?: unknown[] }[], spec: { script: string; field: string } | undefined): string | undefined {
+  if (!spec) return undefined;
+  for (const env of envelopes) {
+    if (env.script !== spec.script) continue;
+    for (const raw of env.evidence ?? []) {
+      const e = raw as { field?: unknown; period?: unknown } | null;
+      const p = typeof e?.period === "string" ? e.period : "";
+      if (e?.field === spec.field && /^\d{4}-\d{2}-\d{2}/.test(p)) return p.slice(0, 10);
+    }
+  }
+  return undefined;
 }
 
 /** 测试用:忘掉本进程里正在生成的各段的取消开关(模拟换了一个进程;场次文档不动) */
