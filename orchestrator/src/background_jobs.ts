@@ -9,6 +9,7 @@
  *   跑任务的进程在任务期间占着 `jobs/run/<编号>`。标着运行中却没人占着的(进程没了)读到时就地改成失败。
  * - 别的进程来取消:记录改成 cancelling 并放标记 `jobs/cancel/<编号>`,跑任务的进程每 300ms 看一次。
  */
+import { DETAIL_KIND } from "./guided_records.ts";
 import crypto from "node:crypto";
 import { coordination, type Release } from "./coordination.ts";
 import { declareDocKind, declareStreamKind, userStore } from "./user_store.ts";
@@ -258,6 +259,7 @@ export class BackgroundJobs {
     const removed: string[] = [];
     for (const job of doomed) {
       try {
+        if (job.key.startsWith("guided:")) await this.store.docs.remove(DETAIL_KIND, job.id);
         await this.store.docs.remove(JOB_KIND, job.id);
         for (const part of parts) if (part === job.id || part.startsWith(`${job.id}.`)) await this.store.streams.remove(EVENT_KIND, part);
         await this.coord.clearFlag(cancelFlag(job.id));
@@ -331,12 +333,12 @@ export class BackgroundJobs {
    * 发起一个任务,返回编号。同 key 的已在跑(不论哪个进程)就返回它的编号。
    * `run` 在下一轮事件循环才开始:调用方先拿到编号。
    */
-  async start(key: string, title: string, run: (signal: AbortSignal, emit: (event: unknown) => void) => Promise<void>): Promise<string> {
+  async start(key: string, title: string, run: (signal: AbortSignal, emit: (event: unknown) => void, taskId: string) => Promise<void>): Promise<string> {
     return (await this.startDetailed(key, title, run)).id;
   }
 
   /** 同 `start`,另外说明是新建的(`created`)还是复用了已在跑的同 key 任务(那样 `run` 不会被调用) */
-  async startDetailed(key: string, title: string, run: (signal: AbortSignal, emit: (event: unknown) => void) => Promise<void>): Promise<{ id: string; created: boolean }> {
+  async startDetailed(key: string, title: string, run: (signal: AbortSignal, emit: (event: unknown) => void, taskId: string) => Promise<void>): Promise<{ id: string; created: boolean }> {
     if (this.closing) throw new Error("后台任务服务正在关闭。");
     const c = this.coord;
     const releaseKey = await c.tryHold(keyHold(key));
@@ -389,7 +391,7 @@ export class BackgroundJobs {
     setImmediate(() => {
       void Promise.resolve().then(() => {
         controller.signal.throwIfAborted();
-        return run(controller.signal, emit);
+        return run(controller.signal, emit, job.id);
       }).then(() => {
         job.status = controller.signal.aborted ? "cancelled" : "completed";
       }, () => {

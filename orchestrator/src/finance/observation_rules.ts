@@ -17,7 +17,7 @@ const CHECKS = "observation-checks", NOTICES = "observation-notices", EVENTS = "
  * limit_up / limit_down 触及涨停价 / 跌停价:operator、value 照 schema 要填(页面填 gte / lte 和 0),判定时不看 value,
  * 现价 ≥ 涨停价 − 0.005 / 现价 ≤ 跌停价 + 0.005 算触及(价格按分报,差半分以内就是同一价位)。
  */
-export interface ObservationRule {metric:"price"|"pct"|"amount_yuan"|"limit_up"|"limit_down";operator:"gte"|"lte";value:number}
+export interface ObservationRule {mode?:"once"|"close"|"manual";metric:"price"|"pct"|"amount_yuan"|"limit_up"|"limit_down";operator:"gte"|"lte";value:number}
 export const RULE_METRICS=["price","pct","amount_yuan","limit_up","limit_down"] as const;
 /** 涨跌停价按分报,和现价差在半分以内算同一价位 */
 const LIMIT_EPS=0.005;
@@ -47,7 +47,22 @@ export function hitNote(rule:ObservationRule,result:ReturnType<typeof evaluateRu
     :JSON.stringify(result);
   return `条件命中：${head}；来源：腾讯行情快照。只确认该读数，不判断投资观点成立。`;
 }
-interface PendingNotice {id:string;symbol:string;statement:string;reason:string}
+interface PendingNotice {id:string;symbol:string;statement:string;reason:string;touch?:string;close?:boolean}
+type FirstHit={quote_time:string;value:number;limit?:number;original_due?:string};
+
+/** 仅接受当日收盘窗口的行情，过期行情、错过收盘均交由人工。 */
+export function observationStep(rule:ObservationRule,first:Pick<FirstHit,"quote_time">|undefined,result:ReturnType<typeof evaluateRule>,date:string) {
+  if (!result.quote_time || result.value == null) return;
+  const time = result.quote_time;
+  const hit = result.status === "triggered";
+  if (time.slice(0,8)!==date.replaceAll("-","")) return;
+  if (rule.mode==="close" && time.slice(8)>="150000" && time.slice(8)<"150500") {
+    if (first ? first.quote_time.slice(0,8)!==time.slice(0,8) || first.quote_time>time : !hit) return;
+    return {stage:"close" as const, hit};
+  }
+  if (!hit || first || time.slice(8)>="150000" && rule.mode==="close") return;
+  return {stage:rule.mode==="close"||rule.mode==="manual"?"touch" as const:"once" as const, hit};
+}
 async function readDoc<T>(dataRoot:string,kind:string,fallback:T):Promise<T> {
   const doc=await userStore(dataRoot).docs.get(kind,kind);
   return doc?JSON.parse(doc.body) as T:fallback;
@@ -57,8 +72,9 @@ async function deliverPending(ctx:ServiceContext,pending:PendingNotice[]) {
   const records=(await ledgerList(ctx,"criterion")).criterion??[];
   for(const item of [...pending]) {
     const record=records.find(r=>r.id===item.id);
-    if(record?.verdict_note===item.reason&&["met","broken"].includes(String(record.status))) {
-      await localNotice(ctx.dataRoot,{id:`criterion-${item.id}`,job:"observation",job_label:"观察条件",title:`${item.symbol} · 条件命中`,lines:[item.statement,item.reason],link:`/observations?id=${encodeURIComponent(item.id)}`});
+    if(record && (item.touch ? record.status==="pending" && record.statement===item.statement && (record.first_hit as FirstHit|undefined)?.quote_time===item.touch :
+        record.verdict_note===item.reason&&["met","broken"].includes(String(record.status)))) {
+      await localNotice(ctx.dataRoot,{id:`criterion-${item.id}${item.touch?`-${item.touch}`:item.close?"-close":""}`,job:"observation",job_label:"观察条件",title:`${item.symbol} · ${item.touch?"首次触达":item.close?"收盘核验":"条件命中"}`,lines:[item.statement,item.reason],link:`/observations?id=${encodeURIComponent(item.id)}`});
     }
     // An unapplied or edited verdict must not produce a stale notification.
     pending.splice(pending.indexOf(item),1);await writeDoc(ctx.dataRoot,NOTICES,pending);
@@ -83,20 +99,27 @@ export async function evaluateObservations(ctx:ServiceContext,signal:AbortSignal
     const quotes=wquotesOf(envs);const now=new Date();const date=dateFormat("en-CA",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
     const checks=await readDoc<Record<string,unknown>>(ctx.dataRoot,CHECKS,{});
     for(const record of records){
-      const result=record.due&&String(record.due)<date?{status:"expired",reason:"观察期已结束，请复核"}:evaluateRule(record.rule as ObservationRule,quotes.get(String(record.symbol)),now,record.created_at);
+      const result:ReturnType<typeof evaluateRule>=record.due&&String(record.due)<date?{status:"expired",reason:"观察期已结束，请复核"}:evaluateRule(record.rule as ObservationRule,quotes.get(String(record.symbol)),now,record.created_at);
       checks[record.id]={...result,checked_at:now.toISOString()};
-      if(result.status!=="triggered")continue;
+      const rule=record.rule as ObservationRule;
+      const first=record.first_hit as FirstHit|undefined;
+      const step=observationStep(rule,first,result,date);
+      if(!step)continue;
       // Re-read before writing so a user pause/edit cannot be overwritten by an in-flight fetch.
       const current=((await ledgerList(ctx,"criterion")).criterion??[]).find(r=>r.id===record.id);
       if(!current||current.updated_at!==record.updated_at||current.status!=="pending")continue;
-      const reason=hitNote(record.rule as ObservationRule,result);
+      const touch=step.stage==="touch", close=step.stage==="close";
+      const reason=touch?`首次触达 · ${hms(result.quote_time!)} · 读数 ${result.value}，${rule.mode==="close"?"待收盘核验":"待人工复核"}。来源：腾讯行情快照。`
+        :close?`收盘${step.hit?"仍满足":"未满足"} · ${hms(result.quote_time!)} · 读数 ${result.value}。来源：腾讯行情快照。`:hitNote(rule,result);
+      const first_hit=first??{quote_time:result.quote_time!,value:result.value!,...(result.limit!=null?{limit:result.limit}:{}),original_due:String(record.due??"")};
       // Persist delivery intent and evidence before changing the criterion. A restart can
       // retry the local notification only when the exact verdict actually committed.
-      pending.push({id:record.id,symbol:String(record.symbol),statement:String(record.statement),reason});
+      pending.push({id:record.id,symbol:String(record.symbol),statement:String(record.statement),reason,...(touch?{touch:first_hit.quote_time}:{}),close});
       await writeDoc(ctx.dataRoot,NOTICES,pending);
       await userStore(ctx.dataRoot).streams.append(EVENTS,EVENTS,[JSON.stringify({at:now.toISOString(),criterion:record,result,phase:"observed"})]);
       try {
-        await ledgerUpsert(ctx,{kind:"criterion",record:{...record,status:record.type==="falsifier"?"broken":"met",judged_at:date,verdict_note:reason}});
+        await ledgerUpsert(ctx,{kind:"criterion",record:{...record,first_hit,
+          ...(touch?{due:date}:{status:(record.type==="falsifier")===step.hit?"broken":"met",judged_at:date,verdict_note:reason})}});
       } catch (e) {
         if (!(e instanceof ServiceError && e.code === "version_conflict")) throw e;
         delete checks[record.id];

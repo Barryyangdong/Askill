@@ -166,3 +166,17 @@ test("后台预取节奏:交易时段 08:30 起每分钟,其余每 10 分钟", (
   assert.equal(nextDelayMs(new Date("2026-12-04T00:00:00Z")), 600_000);
   assert.equal(nextDelayMs(new Date("2026-12-05T02:00:00Z")), 600_000);
 });
+
+test("多轮重复报道只计一次，修订前正文和采集时刻分开留存",()=>{
+ const a=item({id:"a",title:"公开材料中的进度更新至百分之五十"});
+ const b={...a,id:"b",source:"另一公开来源"};
+ const merged=mergeInto([], [a,b],"2026-12-04T06:00:00Z");
+ const again=mergeInto(merged,[b],"2026-12-04T06:01:00Z");
+ assert.equal(again.length,1);
+ const edited=mergeInto(again,[{...a,title:"公开材料中的进度更新至百分之六十"}],"2026-12-04T06:02:00Z")[0]!;
+ assert.equal(edited.revision_count,1);
+ assert.equal(edited.previous?.title,a.title);
+ assert.equal(edited.captured_at,"2026-12-04T06:00:00Z");
+ assert.notEqual(edited.revised_at,edited.captured_at);
+ assert.equal(merged[0]?.revision_count,undefined);
+});

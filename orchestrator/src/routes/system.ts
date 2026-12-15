@@ -1,4 +1,5 @@
 /** 本机设置、后台任务、产品信息与新版提示 */
+import { recordPage } from "../guided_records.ts";
 import type { Hono } from "hono";
 import { preference, savePreference, preferenceBackup, restorePreferences, PREFERENCE_BACKUP_MAX_BYTES } from "../local_preferences.ts";
 import { sourceHealth } from "../source_health.ts";
@@ -31,6 +32,12 @@ export function preferenceRoutes(app: Hono<ApiEnv>, { ctx }: RouteDeps): void {
 
 export function jobRoutes(app: Hono<ApiEnv>, { ctx, jobs }: RouteDeps): void {
   on(app, "GET", "/background-jobs", async (c) => reply(c, 200, await jobs.list()));
+  on(app, "GET", "/background-jobs/:id/records", async (c) => {
+    const id = c.var.parts[1]!;
+    const job = await jobs.get(id);
+    const page = job?.key.startsWith("guided:") ? await recordPage(ctx.dataRoot, id, queryOf(c)) : null;
+    return reply(c, page ? 200 : 404, page ?? { error: "任务未保留明细" });
+  });
   on(app, "GET", "/background-jobs/:id", async (c) => {
     const job = await jobs.get(c.var.parts[1]!, Math.max(0, Number(queryOf(c).after) || 0));
     return reply(c, job ? 200 : 404, job ?? { error: "任务不存在" });

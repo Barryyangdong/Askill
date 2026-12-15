@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import "../src/finance/register.ts";
-import {evaluateRule, hitNote} from "../src/finance/observation_rules.ts";
+import {evaluateRule, hitNote, observationStep} from "../src/finance/observation_rules.ts";
 import os from "node:os";
 import {ledgerCheck, type ServiceContext} from "../src/service.ts";
 const quote={name:"公开样例",price:10,pct:2,amount_yuan:5000000,limit_up:11,limit_down:9,quote_time:"20261116093030"};
@@ -51,4 +51,25 @@ test("台账 schema 收 limit_up / limit_down,别的指标名照旧拒绝",()=>{
   assert.equal(ledgerCheck(ctx,"criterion",rec("limit_up")),null);
   assert.equal(ledgerCheck(ctx,"criterion",rec("limit_down")),null);
   assert.notEqual(ledgerCheck(ctx,"criterion",rec("seal")),null);
+});
+
+test("触达 / 收盘核验 / 人工复核三种方式:盘中首次触达只记下、收盘窗口再核一次,过期行情和错过收盘都不判",()=>{
+  const day="2026-11-16";
+  const hit=(time:string)=>({status:"triggered",reason:"",value:11,quote_time:"20261116"+time});
+  const miss=(time:string)=>({status:"waiting",reason:"",value:9,quote_time:"20261116"+time});
+  const rule=(mode?:"once"|"close"|"manual")=>({...(mode?{mode}:{}),metric:"price" as const,operator:"gte" as const,value:10});
+  assert.deepEqual(observationStep(rule(),undefined,hit("094200"),day),{stage:"once",hit:true});
+  assert.deepEqual(observationStep(rule("close"),undefined,hit("094200"),day),{stage:"touch",hit:true});
+  assert.deepEqual(observationStep(rule("manual"),undefined,hit("094200"),day),{stage:"touch",hit:true});
+  // 已经触达过:盘中再命中不重复记
+  assert.equal(observationStep(rule("close"),{quote_time:"20261116094200"},hit("100000"),day),undefined);
+  // 收盘窗口(15:00–15:05):上午触达过的,收盘没满足也要给结论
+  assert.deepEqual(observationStep(rule("close"),{quote_time:"20261116094200"},miss("150000"),day),{stage:"close",hit:false});
+  // 没触达过、收盘才满足:直接按收盘核验
+  assert.deepEqual(observationStep(rule("close"),undefined,hit("150100"),day),{stage:"close",hit:true});
+  assert.equal(observationStep(rule("close"),undefined,miss("150100"),day),undefined);
+  // 错过收盘窗口、别的日子的行情、读数缺失:不判
+  assert.equal(observationStep(rule("close"),{quote_time:"20261116094200"},miss("150600"),day),undefined);
+  assert.equal(observationStep(rule(),undefined,{...hit("094200"),quote_time:"20261113094200"},day),undefined);
+  assert.equal(observationStep(rule(),undefined,{status:"unknown",reason:"现价缺失"},day),undefined);
 });

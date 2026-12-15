@@ -117,25 +117,43 @@ const tsOf = (t: string) => Date.parse(`${t.slice(0, 10)}T${t.slice(11, 19)}+08:
  * 把新取到的一批并进存档:同 id 的更新;不同来源、30 分钟内、相似度 ≥ 0.5 的算同一事件,并进早的那条。
  * 和取数层 news_flash.merge 同一条规则 —— 这里管的是「上一轮已经存了、这一轮另一源才发」的情形。
  */
-export function mergeInto(archive: FlashItem[], incoming: FlashItem[]): FlashItem[] {
+const version=({title,time,source,content,url,captured_at,revised_at}:FlashItem)=>({title,time,source,content,url,captured_at:revised_at??captured_at});
+const substantive=(x:FlashItem)=>(x.title+x.content).normalize("NFKC").replace(/[\s，,。；;！!、]/gu,"");
+export function mergeInto(archive: FlashItem[], incoming: FlashItem[], fetched?:string): FlashItem[] {
   const byId = new Map(archive.map((x) => [x.id, { ...x, also: [...x.also] }]));
   const list = [...byId.values()];
   for (const it of [...incoming].sort((a, b) => a.time.localeCompare(b.time))) {
     const same = byId.get(it.id);
-    if (same) { Object.assign(same, { ...it, also: [...new Set([...same.also, ...it.also])] }); continue; }
+    if (same) {
+      const changed=substantive(same)!==substantive(it);
+      if(changed){
+        same.previous=version(same);
+        same.original??=same.previous;
+        same.original_time??=same.time;
+        same.revised_at=fetched;
+        same.revision_count=(same.revision_count??0)+1;
+      }
+      const time=changed?it.time:[it.time,same.time].sort()[0]!;
+      Object.assign(same, { ...it,time,also:[...new Set([...same.also,...it.also])] });
+      continue;
+    }
+    // A report already merged in a previous polling round must not become a second event.
+    if(list.some(row=>row.related?.some(v=>v.id===it.id)))continue;
     const t = tsOf(it.time);
     const text = it.title + it.content.slice(0, 80);
     const twin = list.find((k) => k.source !== it.source && !k.also.includes(it.source) && Math.abs(tsOf(k.time) - t) <= DEDUP_MINUTES * 60_000
       && similarity(text, k.title + k.content.slice(0, 80)) >= DEDUP_SIMILARITY);
     if (twin) {
+      twin.related=[...twin.related??[],{id:it.id,source:it.source,url:it.url,time:it.time}];
       twin.also = [...new Set([...twin.also, it.source, ...it.also])];
       twin.important ||= it.important;
       twin.src_themes = [...new Set([...twin.src_themes, ...it.src_themes])];
       twin.src_stocks = [...new Set([...twin.src_stocks, ...it.src_stocks])];
-      if (it.time < twin.time) twin.time = it.time;
+      if (it.time < (twin.original_time??twin.time)) {twin.original=version(it);twin.original_time=it.time;}
+      if (it.time < twin.time && !twin.revision_count) twin.time = it.time;
       continue;
     }
-    const fresh = { ...it, also: [...it.also] };
+    const fresh = { ...it, also: [...it.also], ...(fetched?{captured_at:fetched}:{}) };
     byId.set(it.id, fresh);
     list.push(fresh);
   }

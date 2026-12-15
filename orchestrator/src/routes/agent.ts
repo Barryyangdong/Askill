@@ -52,7 +52,7 @@ export function toolRoutes(app: Hono<ApiEnv>, { ctx, jobs }: RouteDeps): void {
     if (!spec?.archive) return reply(c, 400, { error: "此工具不支持后台任务" });
     if (!GuidedJobMessage.safeParse(b.message).success) return reply(c, 400, { error: "消息内容无效" });
     const id: string = await startGuidedJob(jobs, name, String(b.session ?? ""), String(b.turn ?? ""), spec.label,
-      (signal, phase, output) => guidedToolTurn(ctx, name, b, signal, phase, output),
+      (signal, phase, output, taskId) => guidedToolTurn(ctx, name, b, signal, phase, output, taskId),
       async (reply, marker) => {
         const p = spec.archive!;
         const tag = `<!-- task:${marker} -->`;

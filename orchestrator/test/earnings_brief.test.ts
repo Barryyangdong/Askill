@@ -389,3 +389,20 @@ test("港股:按香港时间认盘后;本季预期截止日对不上要写缺口
     assert.deepEqual([f.market, f.upcoming, f.consensus, f.history, f.reaction, f.fetched_at], ["HK", null, null, [], null, null]);
   } finally { cleanup(ctx); }
 });
+
+test("先取最新财报再回看，实际披露日之前看不到该期，披露当日无未来反应",async()=>{
+  const ctx=fakeCtx();
+  try {
+    ctx.setCfg(CN_CFG);
+    await run(ctx,{symbol:"600519"},CN_NOW);
+    const old=await run(ctx,{symbol:"600519",as_of:"2026-08-14"},CN_NOW);
+    assert.equal(old.history[0]!.id,"2026年一季报");
+    assert.deepEqual([old.consensus,old.upcoming,old.forecast],[null,null,null]);
+    const day=await run(ctx,{symbol:"600519",as_of:"2026-08-15"},CN_NOW);
+    assert.equal(day.history[0]!.id,"2026年半年报");
+    assert.equal(day.history[0]!.reaction_day,null);
+    assert.ok(day.history.every(row=>row.surprise===null));
+    await assert.rejects(run(ctx,{symbol:"600519",as_of:"2026-02-31"},CN_NOW),/回看日/);
+    await assert.rejects(run(ctx,{symbol:"600519",as_of:"2030-11-01"},CN_NOW),/回看日/);
+  } finally { cleanup(ctx); }
+});

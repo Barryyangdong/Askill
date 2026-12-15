@@ -42,6 +42,7 @@ export interface PastReport {
 }
 
 export interface EarningsBriefResult {
+  as_of?: string;
   symbol: string;
   market: Market;
   upcoming: null | { period: string | null; label: string; date: string; days: number | null; note: string };
@@ -203,6 +204,11 @@ export async function earningsBrief(ctx: ServiceContext, query: Record<string, s
   if (!/^(?:\d{6}|\d{4,5}|\d{1,5}\.HK|[A-Z][A-Z0-9.\-]{0,9})$/.test(symbol)) throw new ServiceError("bad_query", "symbol 要写 A 股 6 位代码、港股 4–5 位代码(或 .HK 后缀)或美股代码");
   if (query.refresh !== undefined && query.refresh !== "1") throw new ServiceError("bad_query", "refresh 只能是 1");
   const fresh = query.refresh === "1";
+  const asOf = query.as_of;
+  if (asOf !== undefined && (!/^\d{4}-\d{2}-\d{2}$/.test(asOf) || !Number.isFinite(Date.parse(asOf)) ||
+      new Date(asOf).toISOString().slice(0,10) !== asOf || asOf > localClock(now, EXCHANGE.CN.tz).day)) {
+    throw new ServiceError("bad_query","财报回看日无效或晚于今天");
+  }
   /** 缺口按代码里的先后排,不按并发取数 / 计算谁先回来:异步的在发起时就占好位置 */
   const gapAt: [number, string][] = [];
   let seq = 0;
@@ -259,16 +265,16 @@ export async function earningsBrief(ctx: ServiceContext, query: Record<string, s
     if (bse) gap("北交所:腾讯日 K 不支持,财报后的涨跌没算");
     const [disc, est, fc, kl] = await Promise.all([
       get("预约披露日", "next_disclosure", undefined, SLOW_MAX_AGE_MS),
-      get("一致预期", "fetch_estimates", undefined, SLOW_MAX_AGE_MS),
-      get("业绩预告", "earnings_forecast", undefined, SLOW_MAX_AGE_MS),
+      asOf ? null : get("一致预期", "fetch_estimates", undefined, SLOW_MAX_AGE_MS),
+      asOf ? null : get("业绩预告", "earnings_forecast", undefined, SLOW_MAX_AGE_MS),
       bse ? Promise.resolve(null) : get("日 K", "tx_kline", { count: CN_KLINE_COUNT }, KLINE_MAX_AGE_MS),
     ]);
     const appoint = disc ? parseAppoint(readRawDoc(ctx, disc.out_dir, rawRefOf(disc))) : [];
     if (disc && !appoint.length) gap("预约披露表的原始文件读不到,财报日没列");
-    const published = appoint.filter((a) => a.actual);
+    const published = appoint.filter((a) => a.actual && (!asOf || a.actual <= asOf));
     const latestPeriod = published[0]?.period ?? "";
     const next = appoint.filter((a) => !a.actual && a.appoint && a.period > latestPeriod).sort((a, b) => a.period.localeCompare(b.period))[0];
-    if (next?.appoint) {
+    if (!asOf && next?.appoint) {
       const days = daysBetween(today, next.appoint);
       upcoming = {
         period: next.period, label: next.label, date: next.appoint, days,
@@ -278,7 +284,7 @@ export async function earningsBrief(ctx: ServiceContext, query: Record<string, s
           days < 0 ? "预约日已过,还没看到实际披露" : "",
         ].filter(Boolean).join(";"),
       };
-    } else if (disc && appoint.length) gap("下一期的预约披露日还没公布");
+    } else if (!asOf && disc && appoint.length) gap("下一期的预约披露日还没公布");
     events = published.slice(0, 8).map((a) => ({ id: a.label, period: a.period, date: a.actual!, published: a.actual!, timing: "before_open" as Timing }));
 
     // 一致预期是全年的(FY),不是这一季的
@@ -319,7 +325,7 @@ export async function earningsBrief(ctx: ServiceContext, query: Record<string, s
     const today = localClock(now, EXCHANGE[market].tz).day;
     const y = ya ? parseYahoo(readRawDoc(ctx, ya.out_dir, rawRefOf(ya))) : null;
     if (ya && !y) gap("Yahoo 原始文件读不到,财报日和历史没列");
-    if (y?.next) {
+    if (!asOf && y?.next) {
       const days = daysBetween(today, y.next.date);
       upcoming = {
         period: y.current.period, label: y.current.id ? `${y.current.id}(日历季度${y.current.period ? `,截至 ${y.current.period}` : ""})` : "下一次财报",
@@ -330,24 +336,31 @@ export async function earningsBrief(ctx: ServiceContext, query: Record<string, s
           days < 0 ? "日期已过,Yahoo 还没更新" : "",
         ].filter(Boolean).join(";"),
       };
-    } else if (y) gap("Yahoo 没有下一次财报日");
-    const t = y?.trend0q;
+    } else if (!asOf && y) gap("Yahoo 没有下一次财报日");
+    const t = asOf ? undefined : y?.trend0q;
     if (t && t.avg !== null) {
       if (y?.current.period && t.period && t.period !== y.current.period) gap(`Yahoo 本季预期的截止日 ${t.period} 和下一份财报的报告期 ${y.current.period} 对不上`);
       consensus = { label: `本季每股收益一致预期${t.period ? `(截至 ${t.period})` : ""}`, unit: y?.currency ?? "", mean: t.avg, low: t.low, high: t.high, count: t.count, dispersion: null, revenue_mean: t.revenue };
-    } else if (y) gap("Yahoo 没有本季的一致预期");
+    } else if (!asOf && y) gap("Yahoo 没有本季的一致预期");
     for (const q of y?.quarters ?? []) {
-      if (q.reported === null) { gap(`${q.id} 没有发布时刻,财报后的涨跌没算`); continue; }
+      if (q.reported === null) { if (!asOf) gap(`${q.id} 没有发布时刻,财报后的涨跌没算`); continue; }
       const tm = timingOf(q.reported, market);
+      if (asOf && tm.day > asOf) continue;
       if (!tm.timing) gap(`${q.id} 的发布时刻不明(当地 00:00),财报后的涨跌没算`);
       events.push({ id: q.id, period: q.period, date: tm.day, published: tm.local, timing: tm.timing });
-      if (q.actual !== null && q.estimate !== null) surpriseIn.set(q.id, { basis: "consensus", unit: y!.currency, args: { actual: q.actual, estimate: q.estimate, unit: y!.currency } });
+      if (!asOf && q.actual !== null && q.estimate !== null) surpriseIn.set(q.id, { basis: "consensus", unit: y!.currency, args: { actual: q.actual, estimate: q.estimate, unit: y!.currency } });
     }
     bars = kl ? yahooBars(readRawDoc(ctx, kl.out_dir, rawRefOf(kl)), market) : [];
     if (kl && !bars.length) gap("Yahoo 日 K 的原始文件读不到,财报后的涨跌没算");
   }
 
   // ---------------- 计算:全部交给 calc ----------------
+  if (asOf) {
+    // 发布日和反应日分开截断，避免盘后公布的报告看到下一交易日的涨跌。
+    bars = bars.filter(b => b.date <= asOf);
+    if (market==="CN") sources=["东财实际披露日","腾讯前复权日 K"];
+    if (!events.length) gap("截至回看日，来源未返回可核实披露日的财报。");
+  }
   const timed = events.filter((e) => e.timing !== null);
   const [reaction, dispersion, ...surprises] = await Promise.all([
     timed.length && bars.length >= 2
@@ -388,7 +401,7 @@ export async function earningsBrief(ctx: ServiceContext, query: Record<string, s
   const latestRx = rxs[0];
   const clock = localClock(now, EXCHANGE[market].tz);
   const result: EarningsBriefResult = {
-    symbol, market, upcoming, consensus, forecast, history,
+    symbol, market, upcoming, consensus, forecast, history, ...(asOf ? {as_of:asOf} : {}),
     reaction: reaction && rd ? {
       mean_abs: numOf(reaction), prior_n: fin(rd.prior_n) ?? 0, lookback: LOOKBACK,
       latest_vs_mean: numOf(isObj(rd.latest_abs_over_mean) ? rd.latest_abs_over_mean : null),

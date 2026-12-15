@@ -14,7 +14,7 @@ import { parsePool, parseReasons, type ZtStock } from "../review_tiers.ts";
 import { latestUniverse } from "../shortline/theme_universe.ts";
 import { marketQuotes, type MarketQuote } from "../shortline/market_scan.ts";
 import { phaseOf } from "../shortline/watch.ts";
-import { clockOf } from "../shortline/intraday.ts";
+import { clockOf,fetchTodayCalendar } from "../shortline/intraday.ts";
 import { writePrivateJson } from "../shortline/monitor_state.ts";
 import type { DeskItem, NewsDesk } from "../contract/news.ts";
 import { buildDict, mergeInto, minutesToSeal, tagItem, type FlashItem, type TagDict } from "./tag.ts";
@@ -55,7 +55,7 @@ export async function pullFlash(ctx: ServiceContext, signal: AbortSignal, fresh:
   const byDay = new Map<string, FlashItem[]>();
   for (const it of items) byDay.set(it.time.slice(0, 10), [...(byDay.get(it.time.slice(0, 10)) ?? []), it]);
   for (const [day, list] of byDay) {
-    const merged = mergeInto(readArchive(ctx, day), list).slice(0, KEEP_PER_DAY);
+    const merged = mergeInto(readArchive(ctx, day), list, r.fetched_at).slice(0, KEEP_PER_DAY);
     writePrivateJson(archiveFile(ctx, day), { schema: 1, day, updated_at: r.fetched_at, items: merged } satisfies Archive);
   }
   writePrivateJson(statusFile(ctx), status);
@@ -95,6 +95,10 @@ export async function marketOf(ctx: ServiceContext, day: string, signal: AbortSi
   const notes: string[] = [];
   const clock = clockOf(new Date());
   const live = day === clock.day;
+  const weekend = [0,6].includes(new Date(day+"T00:00:00Z").getUTCDay());
+  const inactive = day>clock.day||weekend||(live&&(clock.hm<"09:30"||
+    (await fetchTodayCalendar(ctx,day,fetchEndpoint,signal))?.is_today_trading_day===false));
+  if(inactive)return {pool:new Map(),reasons:new Map(),quotes:new Map(),hot:[],notes:["休市或盘前，仅展示消息，暂无当日交易读数。"]};
   const consistency = { mode: "prefer_cache" as const, max_age_ms: poolMaxAge(day, clock) };
   const [poolDoc, reasonDoc] = await Promise.all([
     fetchEndpoint(ctx, { endpoint: "em_zt_pool", args: { date: day.replace(/-/g, "") }, consistency, signal }).then((r) => docOf(ctx, r)).catch((e) => { if (signal.aborted) throw e; return null; }),
