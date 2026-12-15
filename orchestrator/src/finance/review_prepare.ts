@@ -24,6 +24,7 @@ import { registerBackgroundService } from "../background_services.ts";
 import { atomicWrite, readJsonIfExists } from "../fsutil.ts";
 import { fetchEndpoint, pageQuery, type ServiceContext } from "../service.ts";
 import { runView } from "../views.ts";
+import { inHeavySlot } from "./heavy_slot.ts";
 import { archivedComplete, daySettled, readArchive } from "./review_archive.ts";
 import { cachedCalendar } from "./shortline/calendar_cache.ts";
 import { backfillWindowOpen } from "./shortline/close_backfill.ts";
@@ -163,7 +164,8 @@ export async function prepareOnce(ctx: ServiceContext, signal: AbortSignal, deps
     if (tried >= MAX_DAY_ATTEMPTS) continue;
     state.attempts[day] = { on: today, n: tried + 1 };
     saveState(root, state);
-    const done = deps.inChild ? await prepareDayInChild(ctx, day, signal) : await prepareDay(ctx, day, signal, { ...deps, windowOpen: open });
+    // 子进程和战法数据的夜间两趟(21:00、02:00)排队,不同时跑(heavy_slot.ts)
+    const done = deps.inChild ? await inHeavySlot(() => prepareDayInChild(ctx, day, signal), ctx) : await prepareDay(ctx, day, signal, { ...deps, windowOpen: open });
     state.last_run_at = new Date().toISOString();
     state.last_note = `${day} ${done ? "已备齐" : `第 ${tried + 1} 次没备齐`}`;
     saveState(root, state);
