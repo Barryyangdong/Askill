@@ -10,7 +10,9 @@ import { cn } from "@/lib/utils";
 import { rememberedSector } from "./SectorDetail";
 import { NewsFlash } from "../news/NewsFlash";
 import { MyStocksNews } from "../news/MyStocksNews";
-import { OutsidePanel } from "../news/OutsidePanel";
+import { OutsidePanel, cctvQuery, macroQuery, wscnQuery } from "../news/OutsidePanel";
+import { newsDeskQuery } from "../news/queries";
+import type { QueryClient } from "@tanstack/react-query";
 
 /**
  * 市场资讯 = A 股消息台（2026-12 重做）。三个栏目按一天的节奏排：
@@ -33,6 +35,17 @@ const GROUPS = [
 ] as const;
 const LAST_TAB = "Askill-intel-tab";
 const LEGACY: Record<string, TabKey> = { events: "outside" };
+
+/**
+ * 市场资讯要预取的公开读数（今天的快讯、新闻联播、外围快讯、事件概率），和页面同一份缓存（只预取公开的，「我的票」不预取）。
+ * 全站预取（鼠标停在侧栏入口上）调它。
+ */
+export function prefetchIntel(client: QueryClient) {
+  void client.prefetchQuery(newsDeskQuery.options(shanghaiToday()));
+  void client.prefetchQuery(cctvQuery.options());
+  void client.prefetchQuery(wscnQuery.options());
+  void client.prefetchQuery(macroQuery.options());
+}
 
 export const shanghaiToday = (now = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(now);
 

@@ -1,11 +1,14 @@
 /**
- * 情绪复盘的「表头 + 今日情绪几块」：先取 `shortline`(定业务日 + 情绪四项)，再按同一天并发取盘面事实、题材与首板、情绪周期、连板天梯。
+ * 情绪复盘的「表头 + 今日情绪几块」：`shortline`(定业务日 + 情绪四项)和按同一天的盘面事实、题材与首板、情绪周期、连板天梯同时发出。
+ * 复盘日先用本机核对过的交易日历估（tradingDay.ts 的 reviewDayGuess，和后端同一口径），不等页头那一次往返；
+ * 日历没核对过（第一次打开、取不到）才等页头定日子。后端定下的日子和估的不一样时以后端为准。
  * 盘面页（pages/Shortline.tsx）和沉浸式看板共用，同 key 的请求全站只发一次。
  * 页面右上角「刷新」用 useMarketRefresh：屏上所有行情查询带 refresh=1 重取。
  */
 import { useMemo, useSyncExternalStore } from "react";
 import { useIsFetching, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { refreshQueries } from "@/lib/query/cached";
+import { useReviewDayGuess } from "@/lib/tradingDay";
 import { queryKeys } from "@/lib/query/keys";
 import {
   LOADING, badDayReason, blocksFailed, blocksOf, emotionFailed, emotionOf, shortlinePageQuery,
@@ -38,7 +41,9 @@ export function useReviewDay({ date, blocks }: { date: string | undefined; block
   const head: DayHead | null = r?.head ?? null;
   const defaultDay = r?.defaultDay ?? null;
   const emotion = (r?.emotion ?? LOADING) as Panel<EmotionResult>;
-  const day = head?.day ?? null;
+  // 页头还在路上：先用本机日历估的复盘日（核对过才有），各分页和下面几块凭它同时发请求
+  const guess = useReviewDayGuess(date);
+  const day = head ? head.day : guess;
   // 这天不能复盘(不是交易日 / 还没到)或没拿到复盘日:整页一句话,其余分页也不去取
   const bad = date && defaultDay && date > defaultDay
     ? `所选日期晚于最近已收盘交易日 ${defaultDay}`
@@ -46,7 +51,7 @@ export function useReviewDay({ date, blocks }: { date: string | undefined; block
   const noDay = head && !headBusy && !bad && !day ? head.contextError ?? "没拿到复盘日" : null;
   const blocked = bad ?? noDay;
 
-  const ready = blocks && !headBusy && !blocked && Boolean(day);
+  const ready = blocks && !blocked && Boolean(day);
   const reads = useQueries({
     queries: BLOCKS.map(({ query, ids }) => ({ ...shortlinePageQuery.options({ query, ids, date: day ?? undefined }), enabled: ready })),
   });

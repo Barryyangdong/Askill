@@ -145,7 +145,8 @@ export function StatsImmersive() {
   const route: BoardRoute = useMemo(() => ({ ...STATS_ROUTE, page: statsExitPage(urlScene, readEntry()?.from) }), [urlScene]);
   const shell = useSceneShell({ count: STATS_SCENE_COUNT, route, group: "历史与统计看板", root: rootRef });
   const { state, dispatch, mode, fullscreen, toggleFullscreen, exit, right } = shell;
-  const ready = !day.blocked && !day.headBusy && day.day;
+  // 复盘日先用本机日历估的（useReviewDay），不等页头回来
+  const ready = !day.blocked && day.day;
   return (
     <div ref={rootRef} className="imm-root" style={{ right }} data-layout={mode}>
       {ready

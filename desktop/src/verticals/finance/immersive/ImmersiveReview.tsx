@@ -21,7 +21,7 @@ function Board({ shell }: { shell: Shell }) {
   const { state, dispatch, day } = shell;
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const { data } = useMarketReview({ day: day.date, recentDay: day.recentDay, mode: day.mode, section: "overview" });
+  const { data } = useMarketReview({ day: day.date, recentDay: day.recentDay, mode: day.mode, section: "overview", hintDay: day.day });
   const leave = useCallback((path: string) => {
     void leaveFullscreen();
     clearEntry();
