@@ -986,3 +986,4 @@ tacticsModeHooks.view = modesView;
 tacticsModeHooks.act = modesAction;
 tacticsModeHooks.trash = modeTrashItems;
 tacticsModeHooks.sweep = async (ctx) => { await sweepModeTrash(ctx); };
+tacticsModeHooks.books = (j) => tacticModeBooksJob(j);

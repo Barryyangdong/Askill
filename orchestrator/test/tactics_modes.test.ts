@@ -750,6 +750,40 @@ test("龙虎榜、分钟线晚到，面板把记过的日子重算了：账本�
   assert.equal(calls.some((c) => c.action === "mode_book"), false);
 }));
 
+test("口径升级那天：17:45 账本记不上；21:00 整条重算、面板补到当天后当晚接着记一次账本（走账本自己的规则）；没做整条重算的夜里不额外记", async () => withRoot(async (ctx) => {
+  fakePython({}, "2026-12-02");
+  const m = await newMode(ctx, (await newTactic(ctx)).id);
+  await act(ctx, { action: "mode_toggle", id: m.id, enabled: true, start: "2026-12-01", capital: 200000 });
+  await tacticModesIdle();
+  assert.equal((await bookOf(ctx, m.id)).as_of, "2026-12-02");
+  const due = { since: "2026-12-01", version: 7, reason: "派生口径改到了第 7 版" };
+  let upgraded = false;
+  const status = () => ({ ok: true as const, result: upgraded
+    ? { empty: false, first: "2026-04-03", last: "2026-12-03", days: 165, ready: true, updating: null, rederive_due: null }
+    : { empty: false, first: "2026-04-03", last: "2026-12-02", days: 164, ready: true, updating: null, rederive_due: due } });
+  // 17:45：面板停在前一天，账本不记、写明原因
+  let calls = fakePython({ panel_status: status });
+  await assert.rejects(tacticModeBooksJob({ ctx, signal, day: "2026-12-03" }), /面板还没到今天（2026-12-03），只到 2026-12-02/);
+  // 21:00：整条重算把今天算上 → 夜间补齐结束后接着记账本
+  tacticsDeps.backfill = async (_ctx, args) => {
+    if (args[0] === "rederive") { upgraded = true; return { ok: true, result: { panel: { rederived_since: "2026-12-01" } } }; }
+    return { ok: true, result: {} };
+  };
+  await tacticsNightJob({ ctx, signal, day: "2026-12-03" });
+  await tacticsSideIdle();
+  const book = await bookOf(ctx, m.id);
+  assert.deepEqual([book.as_of, book.pending], ["2026-12-03", null]);
+  assert.equal(calls.filter((c) => c.action === "mode_book").at(-1)!.as_of, "2026-12-03");
+  assert.equal(book.reset!.reason.includes("2026-12-01 起"), true, "整条重算记进了重算记录：账本从开始记账日重算");
+
+  // 没有口径升级的夜里：夜间补齐不额外记账本（17:45 那次照常记）
+  calls = fakePython({}, "2026-12-03");
+  tacticsDeps.backfill = async () => ({ ok: true, result: {} });
+  await tacticsNightJob({ ctx, signal, day: "2026-12-03", manual: true });
+  await tacticsSideIdle();
+  assert.equal(calls.some((c) => c.action === "mode_book"), false);
+}));
+
 test("当天的分钟线、龙虎榜还在取：定时记账先不记并写明原因，取完再记", async () => withRoot(async (ctx) => {
   fakePython({}, "2026-12-02");
   const m = await newMode(ctx, (await newTactic(ctx)).id);

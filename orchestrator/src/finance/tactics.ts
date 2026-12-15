@@ -572,7 +572,9 @@ export const tacticsModeHooks: {
   act: ((ctx: ServiceContext, body: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>) | null;
   trash: ((ctx: ServiceContext) => Promise<TrashItem[]>) | null;
   sweep: ((ctx: ServiceContext) => Promise<void>) | null;
-} = { view: null, act: null, trash: null, sweep: null };
+  /** 定时任务「模式账本更新」那一套（tactic_modes.ts 的 tacticModeBooksJob）：21:00 口径升级整条重算后当晚补记一次 */
+  books: ((j: Pick<JobContext, "ctx" | "signal"> & { day?: string }) => Promise<JobResult>) | null;
+} = { view: null, act: null, trash: null, sweep: null, books: null };
 
 /** 回收区的到期日：删除后满 TRASH_DAYS 天 */
 export const purgeAt = (deletedAt: string): string => new Date(Date.parse(deletedAt) + TRASH_DAYS * 86_400_000).toISOString();
@@ -1213,10 +1215,12 @@ export interface SideRun {
   notes: string[];
   /** 这一趟让面板从哪天起重算了；没有重算是 null */
   rederived_since: string | null;
+  /** 21:00 夜间补齐做过口径升级的整条重算：这一趟结束后当晚接着记一次模式账本 */
+  upgraded?: boolean;
 }
 export type SideView = { running: boolean } & Record<SidePhase, SideRun | null>;
 type SideStateFile = Record<SidePhase, SideRun | null> & { rederived: { at: string; since: string }[] };
-type SideSummary = Pick<SideRun, "problems" | "notes" | "rederived_since">;
+type SideSummary = Pick<SideRun, "problems" | "notes" | "rederived_since" | "upgraded">;
 
 /** 只认现在这几趟；旧版本的 pre 是原来 16:05 那一趟，形状一样，照样读 */
 function readSideState(ctx: ServiceContext): SideStateFile {
@@ -1319,6 +1323,7 @@ async function nightWork(ctx: ServiceContext, day: string): Promise<SideSummary>
   const problems: string[] = [];
   const notes: string[] = [];
   let rederivedSince: string | null = null;
+  let upgraded = false;
   const panelStatus = () => py(ctx, { action: "panel_status" }, { timeoutMs: QUICK_TIMEOUT_MS });
   let status = await panelStatus();
   const lastOf = () => (status.ok ? strOrNull(status.result.last) : null);
@@ -1333,7 +1338,7 @@ async function nightWork(ctx: ServiceContext, day: string): Promise<SideSummary>
           const since = strOrNull(objOf(status.result.rederive_due).since);
           const full = await backfillWork(ctx, ["rederive"], REDERIVE_TIMEOUT_MS);
           if (full.problems.length) problems.push(...full.problems.map((p) => `整条重算：${p}`));
-          else notes.push(`口径升级，面板从 ${since ?? full.rederived_since ?? "第一天"} 起整条重算过`);
+          else { notes.push(`口径升级，面板从 ${since ?? full.rederived_since ?? "第一天"} 起整条重算过`); upgraded = true; }
           rederivedSince = full.rederived_since;
           status = await panelStatus();
         }
@@ -1353,7 +1358,21 @@ async function nightWork(ctx: ServiceContext, day: string): Promise<SideSummary>
   }
   const side = await backfillWork(ctx, ["daily"], SIDE_LIGHT_TIMEOUT_MS);
   const since = [rederivedSince, side.rederived_since].filter((d): d is string => !!d).sort()[0] ?? null;
-  return { problems: [...problems, ...side.problems], notes: [...notes, ...side.notes], rederived_since: since };
+  return { problems: [...problems, ...side.problems], notes: [...notes, ...side.notes], rederived_since: since, ...(upgraded ? { upgraded } : {}) };
+}
+
+/**
+ * 口径升级那天 17:45 的模式账本记不上（面板停在前一天）。21:00 整条重算、面板补到当天之后，当晚接着跑一次「模式账本更新」
+ * 那一套（它自己的规则：面板没到当天照旧不记、写明原因）。要等这一趟回补结束（旁路回补占位放掉）才跑，不然账本会当成「还在取」。
+ */
+const sideFollowups = new Set<Promise<void>>();
+function booksAfterUpgrade(ctx: ServiceContext, job: Promise<SideRun>): void {
+  const follow = job.then(async (run) => {
+    if (!run.upgraded || !tacticsModeHooks.books) return;
+    try { await tacticsModeHooks.books({ ctx, signal: new AbortController().signal, day: run.day }); }
+    catch { /* 账本自己记下没记的原因（pending）；第二天 17:45 照常再记 */ }
+  }).catch(() => undefined).finally(() => sideFollowups.delete(follow));
+  sideFollowups.add(follow);
 }
 
 function sideWork(ctx: ServiceContext, phase: SidePhase, day: string): SideWork {
@@ -1370,7 +1389,10 @@ const sideJobs = new Map<string, { phase: SidePhase; job: Promise<SideRun> }>();
 const sideStarting = new Map<string, { phase: SidePhase; p: Promise<{ job: Promise<SideRun> } | null> }>();
 /** 等本进程里后台的旁路回补收尾（测试用） */
 export async function tacticsSideIdle(): Promise<void> {
-  while (sideJobs.size) await Promise.allSettled([...sideJobs.values()].map((s) => s.job));
+  while (sideJobs.size || sideFollowups.size) {
+    await Promise.allSettled([...sideJobs.values()].map((s) => s.job));
+    await Promise.allSettled([...sideFollowups]);
+  }
 }
 
 /**
@@ -1386,7 +1408,9 @@ export function startSideBackfill(ctx: ServiceContext, phase: SidePhase, day: st
   const p = (async () => {
     const release = await sharedCoord(ctx).tryHold(SIDE_HOLD);
     if (!release) return null;
-    return { job: sideJob(ctx, key, phase, day, release, sideWork(ctx, phase, day)) };
+    const job = sideJob(ctx, key, phase, day, release, sideWork(ctx, phase, day));
+    if (phase === "night") booksAfterUpgrade(ctx, job);
+    return { job };
   })().finally(() => sideStarting.delete(key));
   sideStarting.set(key, { phase, p });
   return p;
