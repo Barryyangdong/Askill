@@ -22,6 +22,7 @@ import { registerBackgroundService } from "../../background_services.ts";
 import { readJsonIfExists } from "../../fsutil.ts";
 import { fetchEndpoint, type FetchResult, type ServiceContext } from "../../service.ts";
 import { readSnapshot, snapshotKey } from "../../snapshot.ts";
+import { inHeavySlot } from "../heavy_slot.ts";
 import { purgeArchived } from "../review_archive.ts";
 import { dayCovered, daysToPrepare } from "../review_prepare.ts";
 import { failedNote } from "../schedule.ts";
@@ -167,7 +168,8 @@ export async function historyBackfillOnce(ctx: ServiceContext, signal: AbortSign
     }
     return IDLE_MS;
   }
-  if (deps.inChild) await backfillInChild(ctx, todo, signal);
+  // 和复盘补数、今天常备、个股预算同排一队:同一时刻后台只放一个子进程出去
+  if (deps.inChild) await inHeavySlot(() => backfillInChild(ctx, todo, signal), ctx);
   else await backfillDays(ctx, todo, signal, { fetch: deps.fetch, windowOpen: open, pauseMs: deps.pauseMs, now });
   return BUSY_MS;
 }

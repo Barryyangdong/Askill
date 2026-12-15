@@ -114,7 +114,7 @@ async function todayRound(ctx: ServiceContext, day: string, signal: AbortSignal,
       else if (slot && TRACED_VIEWS.has(t.id) && !daySettled(day, now(), settleHmOf(slot.id))) {
         // 定稿前:上一轮记下的输入(往日的文件、今天的取数内容)都没变就不重算,常备区那份续上时间
         const prev = readTodayFile(ctx, slot.id, slot.query);
-        if (prev && await probesHold(slow, prev.probes, clockOf(now()).hm, signal)) { writeToday(ctx, slot.id, slot.query, prev.result, now().getTime(), prev.probes); continue; }
+        if (prev && await probesHold(slow, prev.probes, clockOf(now()).hm, signal)) { writeToday(ctx, slot.id, slot.query, checkedAt(prev.result, now()), now().getTime(), prev.probes); continue; }
         ({ value: result, probes } = await traceBlock(() => view(slow, t.id, { ...t.query, date: day }, signal)));
       }
       else result = await view(slow, t.id, { ...t.query, date: day }, signal);
@@ -126,6 +126,13 @@ async function todayRound(ctx: ServiceContext, day: string, signal: AbortSignal,
     }
   }
   return dayArchived(ctx, day);
+}
+
+/** 输入核对过没变、沿用上一轮结果时,「取于几点」写成这次核对的时刻:数字没变,但这一刻刚确认过仍是最新的 */
+function checkedAt(result: unknown, at: Date): unknown {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return result;
+  const r = result as Record<string, unknown>;
+  return typeof r.fetched_at === "string" ? { ...r, fetched_at: at.toISOString() } : result;
 }
 
 /** 盘中一轮(在后台进程里跑,很轻):复盘页盘中「看今天」的两屏 */

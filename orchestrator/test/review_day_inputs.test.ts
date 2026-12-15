@@ -168,7 +168,7 @@ const missFile = (dataRoot: string) => path.join(dataRoot, "shortline", "source-
 const readMissFile = (dataRoot: string) => { try { return fs.readFileSync(missFile(dataRoot), "utf8"); } catch { return null; } };
 const restoreMissFile = (dataRoot: string, v: string | null) => { if (v === null) fs.rmSync(missFile(dataRoot), { force: true }); else fs.writeFileSync(missFile(dataRoot), v); };
 /** 今天那天每次现取(没定稿不进快照),取到的时刻次次不同:比之前抹掉,别的一个字段都不抹 */
-const liveFree = (x: unknown): unknown => JSON.parse(JSON.stringify(x, (k, v) => (v && typeof v === "object" && !Array.isArray(v) && v.cached === false && typeof v.fetched_at === "string" ? { ...v, fetched_at: "<现取>" } : v)));
+const liveFree = (x: unknown): unknown => JSON.parse(JSON.stringify(x, (_k, v) => (v && typeof v === "object" && !Array.isArray(v) && v.cached === false && typeof v.fetched_at === "string" ? { ...v, fetched_at: "<现取>" } : v)));
 
 test("往日读存档:和原来逐日经 fetchPastDay 读快照算出的逐字段一致(今天没定稿、往日有缺、有推算补的、有超过保留期的)", async () => {
   const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "va-dayin-data-"));
