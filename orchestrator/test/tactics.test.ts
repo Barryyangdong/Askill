@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import "../src/finance/register.ts";
 import { spawn, spawnSync } from "node:child_process";
 import {
-  py, tacticsAction, tacticsView, tacticsDeps, tacticsIdle, tacticsPanelIdle, tacticsPanelJob, tacticsSideIdle, tacticsNightJob, tacticsHeavyJob, checkSettings, sweepTacticTrash, tacticsLimits,
+  py, tacticsAction, tacticsView, tacticsDeps, tacticsIdle, tacticsPanelIdle, tacticsPanelJob, tacticsSideIdle, tacticsNightJob, tacticsHeavyJob, tacticsPreJob, checkSettings, sweepTacticTrash, tacticsLimits,
   runTimeoutFor, summarizeSide, usesMinute, panelRederives,
   MAX_RUNS_PER_TACTIC, MINUTE_RUN_TIMEOUT_MS, RUN_TIMEOUT_MS, TRASH_DAYS, type PyReply, type RunRecord, type RunSummary, type TacticsView,
 } from "../src/finance/tactics.ts";
@@ -1036,36 +1036,74 @@ test("夜里两趟和复盘补数这些大活共用重活名额：别的进程�
   } finally { tacticsLimits.jobWaitMs = wait; heavySlotPoll.ms = poll; }
 }));
 
-test("面板更新开头先落今天的题材成分快照：快照还在取就等它（不重复起），这期间页面点更新被拒；取完接着补面板；没取成不挡面板", async () => withRoot(async (ctx) => {
-  const pre = tacticsLimits.preWaitMs;
-  tacticsLimits.preWaitMs = 30;
+test("定时任务「战法题材成分快照」（16:45）：只跑 backfill prepanel（不派生、不占重活名额）；取好了当天不重复取；比任务上限长时后台接着取；没取成抛出等重试", async () => withRoot(async (ctx, root) => {
+  const job = FINANCE_SCHEDULE.jobs.find((j) => j.id === "tactics_prepanel")!;
+  assert.deepEqual([job.at, job.everyDay === true], ["16:45", false]);
+  const wait = tacticsLimits.jobWaitMs;
+  tacticsLimits.jobWaitMs = 30;
   try {
-    fakePython();
-    let finish!: (r: PyReply) => void;
-    const calls = fakeBackfill((args) => (args[0] === "prepanel" ? new Promise<PyReply>((resolve) => { finish = resolve; }) : { ok: true, result: SIDE_OK }));
+    const py = fakePython();
     const j = { ctx, signal, day: "2026-12-03" };
-    await assert.rejects(tacticsPanelJob(j), /今天的交易日历、题材成分快照还在补（已经 0 分钟），后台接着取，取完面板再更新/);
-    assert.equal((await tacticsView(ctx)).side.running, true);
-    await assert.rejects(tacticsPanelJob(j), /题材成分快照还在补/);
-    assert.deepEqual(calls, [["prepanel"]], "还在跑的那一趟不重复起");
-    const refused = (await act(ctx, { action: "panel_update" })) as { refused: { reason: string } | null };
-    assert.match(refused.refused!.reason, /旁路数据（题材成分、龙虎榜、分钟线、股本）正在回补/);
-    finish({ ok: true, result: { calendar: { through: "2026-12-31" }, themes: { themes: 500 } } });
-    await tacticsSideIdle();
-    assert.equal((await tacticsPanelJob(j)).note, "面板已补到 2026-12-03，这次补了 1 天");
-    assert.deepEqual(calls, [["prepanel"], ["daily"]]);
+    // 重活名额被复盘补数占着也不等：快照只联网取数
+    const heavy = await coordination(root).tryHold(HEAVY_SLOT_HOLD);
+    let calls = fakeBackfill(() => ({ ok: true, result: { calendar: { through: "2026-12-31" }, themes: { themes: 500 } } }));
+    assert.deepEqual(await tacticsPreJob(j), { messages: [], note: "交易日历、题材成分快照都取好了" });
+    assert.deepEqual(calls, [["prepanel"]]);
+    assert.equal(py.some((c) => c.action === "panel_update"), false, "不碰面板");
+    await heavy!();
+    await tacticsPreJob(j);
+    assert.equal(calls.length, 1, "当天取好了不重复取");
 
-    // 第二天：快照没取成也照常补面板，写明 21:00 再补；不在面板任务里反复重取
-    fakePython({ panel_update: () => ({ ok: true, result: { fetched: ["2026-12-04"], stopped: null, status: { last: "2026-12-04", failed: {} } } }) });
-    const next = fakeBackfill((args) => (args[0] === "prepanel" ? { ok: true, result: { calendar: { through: "2026-12-31" }, themes: { error: "ConnectionError: 腾讯板块连不上" } } } : { ok: true, result: SIDE_OK }));
-    assert.equal((await tacticsPanelJob({ ...j, day: "2026-12-04" })).note, "交易日历、题材成分这次没取全（题材成分：ConnectionError: 腾讯板块连不上），面板照常更新，21:00 夜间补齐再补；面板已补到 2026-12-04，这次补了 1 天");
-    assert.deepEqual(next, [["prepanel"], ["daily"]]);
-    await tacticsPanelJob({ ...j, day: "2026-12-04" });
-    assert.equal(next.length, 2);
-  } finally { tacticsLimits.preWaitMs = pre; }
+    // 没取成：抛出原因，定时机制 10 分钟后再试
+    calls = fakeBackfill(() => ({ ok: true, result: { calendar: { through: "2026-12-31" }, themes: { error: "ConnectionError: 腾讯板块连不上" } } }));
+    await assert.rejects(tacticsPreJob({ ...j, day: "2026-12-04" }), /交易日历、题材成分快照没做完：题材成分：ConnectionError: 腾讯板块连不上/);
+
+    // 一趟比任务上限长：不算失败，后台接着取
+    let finish!: (r: PyReply) => void;
+    fakeBackfill(() => new Promise<PyReply>((resolve) => { finish = resolve; }));
+    assert.match((await tacticsPreJob({ ...j, day: "2026-12-07" })).note!, /交易日历、题材成分快照还在补（已经 0 分钟），后台接着做完/);
+    finish({ ok: true, result: { themes: { themes: 500 } } });
+    await tacticsSideIdle();
+    assert.deepEqual([(await tacticsView(ctx)).side.pre!.day, (await tacticsView(ctx)).side.pre!.ok], ["2026-12-07", true]);
+  } finally { tacticsLimits.jobWaitMs = wait; }
 }));
 
-test("面板补到当天后接着取当天的龙虎榜、分钟线（不做股本全量）；同一天补成过就不再取；没补全抛出等重试；整条重算留给夜里", async () => withRoot(async (ctx) => {
+test("面板更新（17:30）用 16:45 取好的快照；那趟还在取就等它取完、没取成就自己再取一次并等到取完（不 20 秒就抛出重试）；再取还没取成也照常补面板", async () => withRoot(async (ctx) => {
+  fakePython();
+  const j = { ctx, signal, day: "2026-12-03" };
+  // 16:45 那趟取好了：面板任务直接补面板，不再取快照
+  let calls = fakeBackfill((args) => (args[0] === "prepanel" ? { ok: true, result: { themes: { themes: 500 } } } : { ok: true, result: SIDE_OK }));
+  await tacticsPreJob(j);
+  assert.equal((await tacticsPanelJob(j)).note, "面板已补到 2026-12-03，这次补了 1 天");
+  assert.deepEqual(calls, [["prepanel"], ["daily"]]);
+
+  // 16:45 那趟还在取（取得慢）：面板任务等它取完再补面板，一次就成，不抛出等 10 分钟
+  fakePython({ panel_update: () => ({ ok: true, result: { fetched: ["2026-12-04"], stopped: null, status: { last: "2026-12-04", failed: {} } } }) });
+  let finish!: (r: PyReply) => void;
+  calls = fakeBackfill((args) => (args[0] === "prepanel" ? new Promise<PyReply>((resolve) => { finish = resolve; }) : { ok: true, result: SIDE_OK }));
+  const wait = tacticsLimits.jobWaitMs;
+  tacticsLimits.jobWaitMs = 30;
+  try { assert.match((await tacticsPreJob({ ...j, day: "2026-12-04" })).note!, /还在补/); } finally { tacticsLimits.jobWaitMs = wait; }
+  const panel = tacticsPanelJob({ ...j, day: "2026-12-04" });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(calls, [["prepanel"]], "还在跑的那一趟不重复起，面板等它");
+  const refused = (await act(ctx, { action: "panel_update" })) as { refused: { reason: string } | null };
+  assert.match(refused.refused!.reason, /旁路数据（题材成分、龙虎榜、分钟线、股本）正在回补/);
+  finish({ ok: true, result: { calendar: { through: "2026-12-31" }, themes: { themes: 500 } } });
+  assert.equal((await panel).note, "面板已补到 2026-12-04，这次补了 1 天");
+  assert.deepEqual(calls, [["prepanel"], ["daily"]]);
+
+  // 16:45 那趟（含重试）都没取成：面板任务自己再取一次；还是没取成也照常补面板，写明 21:00 再补
+  fakePython({ panel_update: () => ({ ok: true, result: { fetched: ["2026-12-07"], stopped: null, status: { last: "2026-12-07", failed: {} } } }) });
+  calls = fakeBackfill((args) => (args[0] === "prepanel" ? { ok: true, result: { calendar: { through: "2026-12-31" }, themes: { error: "ConnectionError: 腾讯板块连不上" } } } : { ok: true, result: SIDE_OK }));
+  await assert.rejects(tacticsPreJob({ ...j, day: "2026-12-07" }), /题材成分：ConnectionError/);
+  assert.equal((await tacticsPanelJob({ ...j, day: "2026-12-07" })).note, "交易日历、题材成分这次没取全（题材成分：ConnectionError: 腾讯板块连不上），面板照常更新，21:00 夜间补齐再补；面板已补到 2026-12-07，这次补了 1 天");
+  assert.deepEqual(calls, [["prepanel"], ["prepanel"], ["daily"]], "16:45 一次、面板任务再取一次");
+  // 面板这次补成了：重试不会再来；手动再点面板任务时（快照没取成）会再取一次
+  assert.equal(tacticsLimits.preWaitMs >= 5 * 60_000, true, "等快照取完的时长够题材成分取一趟（约 5 分钟）");
+}));
+
+test("面板补到当天后接着取当天的龙虎榜、分钟线（不做股本全量）；同一天补成过就不再取；没补全抛出等重试", async () => withRoot(async (ctx) => {
   fakePython();
   const j = { ctx, signal, day: "2026-12-03" };
   let calls = fakeBackfill((args) => (args[0] === "prepanel" ? { ok: true, result: SIDE_OK } : { ok: true, result: { ...SIDE_OK, lhb: { fetched: 0, stopped: null, pending: ["2026-12-03"], days: 486 }, minute: { fetched: 1, stopped: null, left: 0, days: 487 }, panel: { rederived_since: "2026-12-03" } } }));
@@ -1080,21 +1118,63 @@ test("面板补到当天后接着取当天的龙虎榜、分钟线（不做股�
 
   // 没补全：面板是补到了，但这次任务算没成，隔 10 分钟再来
   calls = fakeBackfill((args) => (args[0] === "prepanel" ? { ok: true, result: SIDE_OK } : { ok: true, result: { ...SIDE_OK, minute: { fetched: 0, stopped: { date: "2026-12-04", reason: "RuntimeError: 通达信服务器都连不上" }, left: 1, days: 487 } } }));
-  // 派生口径版本变了：今天的增量照常算，整条重算只记下来留给 02:00
-  const due = { since: "2024-12-02", version: 7, reason: "派生口径改到了第 7 版" };
-  fakePython({ panel_update: () => ({ ok: true, result: { fetched: ["2026-12-04"], stopped: null, status: { last: "2026-12-04", failed: {}, rederive_due: due } } }) });
-  await assert.rejects(tacticsPanelJob({ ...j, day: "2026-12-04" }), /面板已补到 2026-12-04，这次补了 1 天；派生口径版本变了，2024-12-02 起的整条重算留给夜里 02:00，今天的增量照常算；2026-12-04 的旁路数据没补全：分钟线停在 2026-12-04：RuntimeError: 通达信服务器都连不上/);
-  calls = fakeBackfill(() => ({ ok: true, result: { ...SIDE_OK, panel: { rederived_since: null, deferred: due } } }));
-  assert.match((await tacticsPanelJob({ ...j, day: "2026-12-04" })).note!, /面板已补到 2026-12-04.*派生口径版本变了，2024-12-02 起的整条重算留给夜里 02:00/);
-  assert.deepEqual(calls, [["daily"]], "快照今天已经取过：只补旁路数据");
+  fakePython({ panel_update: () => ({ ok: true, result: { fetched: ["2026-12-04"], stopped: null, status: { last: "2026-12-04", failed: {} } } }) });
+  await assert.rejects(tacticsPanelJob({ ...j, day: "2026-12-04" }), /面板已补到 2026-12-04，这次补了 1 天；2026-12-04 的旁路数据没补全：分钟线停在 2026-12-04：RuntimeError: 通达信服务器都连不上/);
 
-  // 页面点的更新面板同样接着取（不落快照：那是面板任务开头的事）
+  // 页面点的更新面板同样接着取（不落快照：那是 16:45 的事）
   calls = fakeBackfill();
   fakePython({ panel_update: () => ({ ok: true, result: { fetched: ["2026-12-07"], stopped: null, status: { last: "2026-12-07", failed: {} } } }) });
   await act(ctx, { action: "panel_update" });
   await tacticsPanelIdle(); await tacticsSideIdle();
   assert.deepEqual(calls, [["daily"]]);
   assert.equal((await tacticsView(ctx)).side.post!.day, "2026-12-07");
+}));
+
+test("口径升级（DERIVE_VERSION 变了）不新旧混算：17:30 面板只下载不派生、不算失败、不取当天旁路数据，写明今晚 21:00 补上；21:00 在重活名额里先整条重算，再补当天", async () => withRoot(async (ctx, root) => {
+  const due = { since: "2024-12-02", version: 7, reason: "派生口径改到了第 7 版" };
+  let upgraded = false;
+  const statusOf = () => ({ ok: true as const, result: upgraded
+    ? { empty: false, first: "2024-12-02", last: "2026-12-04", days: 486, rederive_due: null }
+    : { empty: false, first: "2024-12-02", last: "2026-12-03", days: 485, rederive_due: due } });
+  const py = fakePython({
+    panel_status: statusOf,
+    panel_update: () => ({ ok: true, result: { fetched: ["2026-12-04"], stopped: null, status: statusOf().result } }),
+  });
+  let calls = fakeBackfill((args) => (args[0] === "prepanel" ? { ok: true, result: { themes: { themes: 500 } } } : { ok: true, result: { ...SIDE_OK, panel: { rederived_since: null, deferred: due } } }));
+  const j = { ctx, signal, day: "2026-12-04" };
+  const panel = await tacticsPanelJob(j);
+  assert.equal(panel.note, "口径升级，今晚 21:00 整条重算后补上今天（2024-12-02 起按旧口径算的日子要整条重算；新旧口径不混着算，重算之前面板先不往后算）；这次下载了 1 天，面板先停在 2026-12-03");
+  assert.deepEqual(calls, [["prepanel"]], "今天没派生：当天的龙虎榜、分钟线留给 21:00");
+  // 页面上点更新也一样：不接着取旁路数据
+  await act(ctx, { action: "panel_update" });
+  await tacticsPanelIdle(); await tacticsSideIdle();
+  assert.deepEqual(calls, [["prepanel"]]);
+
+  // 21:00：复盘补数占着重活名额时排队；轮到了先整条重算（今天一起算上），面板到了当天就不再补面板，再补旁路数据
+  const wait = tacticsLimits.jobWaitMs, poll = heavySlotPoll.ms;
+  tacticsLimits.jobWaitMs = 30; heavySlotPoll.ms = 10;
+  try {
+    const other = await coordination(root).tryHold(HEAVY_SLOT_HOLD);
+    calls = fakeBackfill((args) => {
+      if (args[0] === "rederive") { upgraded = true; return { ok: true, result: { panel: { rederived_since: "2024-12-02", last: "2026-12-04" }, columnar: { ok: true } } }; }
+      return { ok: true, result: { ...SIDE_OK, lhb: { fetched: 1, stopped: null, pending: [], days: 487 } } };
+    });
+    assert.match((await tacticsNightJob(j)).note!, /夜间补齐在排队/);
+    assert.deepEqual(calls, [], "名额没轮到不起整条重算");
+    await other!();
+    await tacticsSideIdle();
+    assert.deepEqual(calls, [["rederive"], ["daily"]]);
+    assert.equal(py.filter((c) => c.action === "panel_update").length, 2, "17:30 和页面上点的那两次；整条重算已经把今天算上，21:00 不再补面板");
+    const night = (await tacticsView(ctx)).side.night!;
+    assert.deepEqual([night.ok, night.notes, night.rederived_since], [true, ["口径升级，面板从 2024-12-02 起整条重算过", "龙虎榜补了 1 天"], "2024-12-02"]);
+    assert.deepEqual(panelRederives(ctx).map((e) => e.since), ["2024-12-02"], "账本据此从头重算");
+  } finally { tacticsLimits.jobWaitMs = wait; heavySlotPoll.ms = poll; }
+
+  // 整条重算没做成：写明原因，抛出等重试；面板没到当天也不往后补（补了就是新旧混算）
+  upgraded = false;
+  calls = fakeBackfill((args) => (args[0] === "rederive" ? { ok: true, result: { panel: { error: "PanelBusy: 另一个任务正在写面板" } } } : { ok: true, result: { ...SIDE_OK, panel: { rederived_since: null, deferred: due } } }));
+  await assert.rejects(tacticsNightJob({ ...j, day: "2026-12-07" }), /夜间补齐没做完：整条重算：面板重算：PanelBusy: 另一个任务正在写面板/);
+  assert.deepEqual(calls, [["rederive"], ["daily"]]);
 }));
 
 test("旁路数据状态文件是旧版本写的（只有 pre、post 两趟）：照样读，新的两趟是空的", async () => withRoot(async (ctx, root) => {

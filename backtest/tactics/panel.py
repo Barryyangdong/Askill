@@ -753,8 +753,10 @@ def rederive(*, root: Optional[Path] = None, meta: Optional[dict] = None, since:
 
     需要重算：还没派生过、日期不早于 since、这一天的涨停池快照从无到有（或反过来）、旁路数据指纹变了、
     或派生口径版本（DERIVE_VERSION）和当时不一样。它之后的日子全部跟着重算。
-    incremental=True（白天面板更新、收盘后和 21:00 的旁路回补用）：派生口径版本变了不算理由 —— 那是从面板第一天起的整条重算，
-    留给夜里 02:00 那一趟（`backfill nightly`）；还没派生过的新日子照常接着算。待重算的起点见 `rederive_due`。
+    incremental=True（面板更新、`backfill daily` 用）：只接着算新的日子和旁路数据变了的日子。派生口径版本变了（`rederive_due`
+    不是 None）时一天都不算 —— 新日子接在旧口径的前一天上算出来就是新旧混算，回测会读到两种口径拼在一起的面板；
+    这时新下载的日子留在「已下载、还没算好」里，等整条重算（21:00 夜间补齐的 `backfill rederive`，没跑成的话 02:00 的
+    `backfill nightly` 兜底）一起算。所以任何时刻算好的日子都是同一个口径：要么全旧，要么全新。
     """
     with writing(root, "rederive") as progress:
         _rederive(root=root, meta=meta, since=since, progress=progress, incremental=incremental)
@@ -768,7 +770,8 @@ def rederive_due(root: Optional[Path] = None, meta: Optional[dict] = None) -> Op
         known = info.get(day)
         if known is not None and known.get("v") != DERIVE_VERSION:
             return {"since": day, "version": DERIVE_VERSION,
-                    "reason": f"派生口径改到了第 {DERIVE_VERSION} 版，{day} 起按旧口径算的日子要整条重算，留给夜里 02:00 那一趟"}
+                    "reason": f"派生口径改到了第 {DERIVE_VERSION} 版，{day} 起按旧口径算的日子要整条重算；新旧口径不混着算，"
+                              "重算之前新下载的日子先不算，21:00 夜间补齐整条重算后一起补上"}
     return None
 
 
@@ -780,6 +783,10 @@ def _rederive(*, root: Optional[Path], meta: Optional[dict], since: Optional[str
     incremental 见 `rederive`。
     """
     meta = meta if meta is not None else read_meta(root)
+    if incremental and rederive_due(root, meta) is not None:
+        # 口径升级还没整条重算：一天都不算，免得新旧口径混在一起（见 `rederive`）；这次下载记下的失败、缺包照常存
+        refresh_meta(meta, root)
+        return
     interrupted = (meta.get("deriving") or {}).get("since")
     if interrupted:
         since = min(since, str(interrupted)) if since else str(interrupted)
@@ -928,9 +935,12 @@ def status(root: Optional[Path] = None, *, _self_writing: bool = False) -> dict:
     ready_set = set(ready)
     waiting = [d for d in files if d not in ready_set]
     pending: Optional[dict] = None
+    due = rederive_due(root, meta)
     if waiting:
         pending = {"count": len(waiting), "first": waiting[0], "last": waiting[-1],
-                   "reason": "这些日子的行情已经下载，派生数据（涨跌停、连板、除权因子等）要等这一轮回补结束后一起算，算好之前回测不用它们"}
+                   "reason": ("这些日子的行情已经下载；派生口径升级了，要等整条重算（21:00 夜间补齐）后和前面的日子按新口径一起算，"
+                              "算好之前回测不用它们" if due else
+                              "这些日子的行情已经下载，派生数据（涨跌停、连板、除权因子等）要等这一轮回补结束后一起算，算好之前回测不用它们")}
     return {
         "snapshot": meta.get("snapshot"), "sessions": ready, "missing_sessions": missing_sessions(ready, root),
         "coverage": {k: [d for d in ready if meta["day_info"][d].get(k)] for k in
@@ -943,7 +953,7 @@ def status(root: Optional[Path] = None, *, _self_writing: bool = False) -> dict:
         "gaps": [d for d in meta.get("gaps", []) if d in ready_set],
         "pool_days": [d for d in meta.get("pool_days", []) if d in ready_set], "columns": meta.get("columns", {}),
         "built_at": meta.get("built_at"), "source_first_day": SOURCE_FIRST_DAY,
-        "rederive_due": rederive_due(root, meta),
+        "rederive_due": due,
         "note": "first / last / days 是已算好、回测能用的连续日期段；files 是磁盘上已下载的范围；pending 是已下载还没算好的日子；"
                 "no_package 是源站返回 404 的工作日（节假日，或源站缺包）；gaps 是前收对不上昨收、判为中间缺了交易日的日子",
     }

@@ -254,12 +254,12 @@ test("旁路数据回补的几趟：面板更新前后、21:00 夜间补齐、02
       night: runOf("night", { ok: false, problems: ["龙虎榜停在 2026-12-15：连不上"] }),
       heavy: runOf("heavy", { ok: null, queued: true, finished_at: null }),
     } }));
-    assert.match(text, /面板更新前那一趟补好了/);
+    assert.match(text, /题材成分快照那一趟补好了/);
     assert.match(text, /面板补到当天后那一趟补好了：分钟线补了 1 天/);
     assert.match(text, /21:00 夜间补齐没补全：龙虎榜停在 2026-12-15：连不上。下一次定时任务会接着补/);
     assert.match(text, /02:00 夜间重算在排队，等复盘补数这些大活做完再开始/);
     const old = textOf(r.html(SideCoverage, { runs: { running: false, pre: runOf("pre"), post: null } }));
-    assert.match(old, /面板更新前那一趟补好了/);
+    assert.match(old, /题材成分快照那一趟补好了/);
     assert.doesNotMatch(old, /夜间/);
   });
 });

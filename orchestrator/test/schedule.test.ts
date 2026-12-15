@@ -20,10 +20,10 @@ test("金融定时任务在 API 入口注册,形状合法", () => {
   assert.equal(currentSchedule(), FINANCE_SCHEDULE);
   validateSchedule(FINANCE_SCHEDULE);
   assert.equal(FINANCE_SCHEDULE.timeZone, "Asia/Shanghai");
-  assert.deepEqual(FINANCE_SCHEDULE.jobs.map((j) => [j.id, j.at]), [["shortline_premarket", "09:05"], ["close_digest", "15:40"], ["watch_changes", "16:15"], ["verdict_due", "16:30"], ["shortline_close_fetch", "17:05"], ["tactics_panel_update", "17:30"], ["tactics_mode_books", "17:45"], ["tactics_night_fill", "21:00"], ["tactics_nightly_heavy", "02:00"]]);
+  assert.deepEqual(FINANCE_SCHEDULE.jobs.map((j) => [j.id, j.at]), [["shortline_premarket", "09:05"], ["close_digest", "15:40"], ["watch_changes", "16:15"], ["verdict_due", "16:30"], ["tactics_prepanel", "16:45"], ["shortline_close_fetch", "17:05"], ["tactics_panel_update", "17:30"], ["tactics_mode_books", "17:45"], ["tactics_night_fill", "21:00"], ["tactics_nightly_heavy", "02:00"]]);
 });
 
-test("收盘后的时间表:16:05 的旁路数据回补撤掉;21:00 夜间补齐跟着交易日走;02:00 夜间重算不看交易日、每天都看一眼", () => {
+test("收盘后的时间表:16:05 的旁路数据回补撤掉;16:45 只取题材成分快照;21:00 夜间补齐跟着交易日走;02:00 夜间重算不看交易日、每天都看一眼", async () => {
   const job = (id: string) => FINANCE_SCHEDULE.jobs.find((j) => j.id === id);
   assert.equal(job("tactics_side_backfill"), undefined);
   const night = job("tactics_night_fill")!, heavy = job("tactics_nightly_heavy")!;
@@ -31,13 +31,20 @@ test("收盘后的时间表:16:05 的旁路数据回补撤掉;21:00 夜间补齐
   assert.deepEqual([heavy.at, heavy.everyDay, heavy.defaultEnabled], ["02:00", true, true]);
   // 只有夜间重算不看门:其余照旧只在交易日跑
   assert.deepEqual(FINANCE_SCHEDULE.jobs.filter((j) => j.everyDay).map((j) => j.id), ["tactics_nightly_heavy"]);
-  // 收盘后 15:00–18:30 的高峰里不再有回补这类重活:战法只剩面板更新(增量)和模式账本
+  // 收盘后 15:00–18:30 的高峰里不再有回补这类重活:战法只剩只联网的快照、面板更新(增量)和模式账本
   assert.deepEqual(FINANCE_SCHEDULE.jobs.filter((j) => j.at >= "15:00" && j.at < "18:30").map((j) => j.id),
-    ["close_digest", "watch_changes", "verdict_due", "shortline_close_fetch", "tactics_panel_update", "tactics_mode_books"]);
-  // 说明文字按新做法写:面板更新开头落题材成分、整条重算留给夜里;夜间两项写明做什么、和大活排队
-  assert.match(job("tactics_panel_update")!.description, /题材成分快照.*只算增量.*02:00/);
-  assert.match(night.description, /龙虎榜.*分钟线.*面板.*列式文件.*排队/);
-  assert.match(heavy.description, /不看是不是交易日.*股本每 7 天一轮全量.*整条重算.*列式文件.*清掉.*排队.*09:00 到 20:30/);
+    ["close_digest", "watch_changes", "verdict_due", "tactics_prepanel", "shortline_close_fetch", "tactics_panel_update", "tactics_mode_books"]);
+  const pre = job("tactics_prepanel")!, panel = job("tactics_panel_update")!;
+  assert.deepEqual([pre.at, pre.everyDay === true, pre.defaultEnabled, pre.timeoutMs], ["16:45", false, true, undefined]);
+  // 面板更新要先等快照重取完再补面板:时限放宽,和战法模块里的预算一致
+  const { PANEL_JOB_LIMIT_MS, tacticsLimits } = await import("../src/finance/tactics.ts");
+  assert.equal(panel.timeoutMs, PANEL_JOB_LIMIT_MS);
+  assert.ok(tacticsLimits.preWaitMs < PANEL_JOB_LIMIT_MS - 5 * 60_000, "等完快照还给面板留够时间");
+  // 说明文字按新做法写
+  assert.match(pre.description, /交易日历.*题材成分.*今天名下.*只联网取数,不派生面板、不起重活/);
+  assert.match(panel.description, /16:45 取好的今天题材成分快照\(没取成就先再取一次、等它取完\).*只算增量.*口径升级,今晚 21:00 整条重算后补上今天/);
+  assert.match(night.description, /口径升级了先把面板整条重算.*龙虎榜.*分钟线.*面板.*列式文件.*排队/);
+  assert.match(heavy.description, /不看是不是交易日.*股本每 7 天一轮全量.*21:00 没做成的整条重算.*列式文件.*清掉.*排队.*09:00 到 20:30/);
   for (const j of FINANCE_SCHEDULE.jobs) assert.doesNotMatch(j.description, /16:05|旁路数据回补之后/, j.id);
   assert.match(FINANCE_SCHEDULE.gateNote, /02:00/);
 });

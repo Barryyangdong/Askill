@@ -80,6 +80,8 @@ export interface ScheduledJobDef {
    * 凌晨不属于哪一个开门日)。不写 = 跟着开门判断走。
    */
   everyDay?: boolean;
+  /** 这个任务一次最多跑多久(毫秒);不写 = 5 分钟。要先等一段前置工作再接着做的任务才放宽 */
+  timeoutMs?: number;
   run(job: JobContext): Promise<JobResult>;
 }
 
@@ -657,7 +659,7 @@ async function runJob(ctx: ServiceContext, def: ScheduleDef, job: ScheduledJobDe
     const prev = await mutateState(ctx.dataRoot, (s) => { const was = s.jobs[job.id] ?? {}; s.jobs[job.id] = { ...was, status: "running", note: "正在运行" }; return was; });
     try {
       const at = jobAt(await loadSettings(ctx.dataRoot), job);
-      const r = checkResult(await withTimeout(JOB_TIMEOUT_MS, (signal) => job.run({ ctx, day, now, signal, state: prev.data, manual, at }), `「${job.label}」`));
+      const r = checkResult(await withTimeout(job.timeoutMs ?? JOB_TIMEOUT_MS, (signal) => job.run({ ctx, day, now, signal, state: prev.data, manual, at }), `「${job.label}」`));
       const pushNote = await deliver(ctx, job, r.messages, now, hm, manual, deps);
       const note = [r.note ?? (r.messages.length ? `生成 ${r.messages.length} 条` : "没有要提醒的"), pushNote].filter(Boolean).join(";");
       const next: JobState = {

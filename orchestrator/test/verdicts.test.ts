@@ -115,7 +115,7 @@ test("提醒消息:逐条写判据和期间公告,不写建议", () => {
 });
 
 test("注册:判据到期任务排在自选变化之后,视图 verdicts 可用", () => {
-  assert.deepEqual(currentSchedule()!.jobs.map((j) => [j.id, j.at]), [["shortline_premarket", "09:05"], ["close_digest", "15:40"], ["watch_changes", "16:15"], ["verdict_due", "16:30"], ["shortline_close_fetch", "17:05"], ["tactics_panel_update", "17:30"], ["tactics_mode_books", "17:45"], ["tactics_night_fill", "21:00"], ["tactics_nightly_heavy", "02:00"]]);
+  assert.deepEqual(currentSchedule()!.jobs.map((j) => [j.id, j.at]), [["shortline_premarket", "09:05"], ["close_digest", "15:40"], ["watch_changes", "16:15"], ["verdict_due", "16:30"], ["tactics_prepanel", "16:45"], ["shortline_close_fetch", "17:05"], ["tactics_panel_update", "17:30"], ["tactics_mode_books", "17:45"], ["tactics_night_fill", "21:00"], ["tactics_nightly_heavy", "02:00"]]);
   assert.ok(listViews().some((v) => v.id === "verdicts"));
 });
 

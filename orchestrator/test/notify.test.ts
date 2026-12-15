@@ -201,6 +201,23 @@ test("每天都跑的任务(everyDay)不看开门判断:门关着、取不到照
   } finally { clean(ctx); }
 });
 
+test("任务可以自己定一次最多跑多久(timeoutMs):到时限就中止、按失败重试;没写的照旧 5 分钟", async () => {
+  const ctx = tmpCtx();
+  try {
+    const h = harness("15:40");
+    let aborted = false;
+    const def: ScheduleDef = { ...h.def, jobs: [{ id: "slow", label: "慢任务", description: "测试", at: "15:40", defaultEnabled: true, timeoutMs: 40,
+      run: (j) => new Promise(() => { j.signal.addEventListener("abort", () => { aborted = true; }); }) }] };
+    const r = await tick(ctx, { now: sh("2026-10-08T15:40"), def });
+    assert.deepEqual(r.ran.map((x) => [x.id, x.status]), [["slow", "failed"]]);
+    assert.match(r.ran[0]!.note ?? "", /第 1 次失败,10 分钟后重试:「慢任务」超时\(0 秒\)/);
+    assert.equal(aborted, true, "到时限把任务的 signal 掐掉");
+    // 没写时限的任务不受影响:照常跑完
+    const quick = await tick(ctx, { now: sh("2026-10-09T15:40"), def: h.def });
+    assert.deepEqual(quick.ran.map((x) => [x.id, x.status]), [["digest", "ok"]]);
+  } finally { clean(ctx); }
+});
+
 test("任务失败:10 分钟后重试,第三次还失败就放弃并在收件箱说明", async () => {
   const ctx = tmpCtx();
   try {

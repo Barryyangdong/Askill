@@ -295,7 +295,7 @@ def test_prepanel_refreshes_calendar_and_takes_todays_theme_snapshot_once(tmp_pa
     assert backfill.run("prepanel", root=tmp_path)["calendar"] == {"error": "ConnectionError: 深交所连不上"}
 
 
-def test_derive_version_change_is_left_to_nightly_and_daytime_stays_incremental(tmp_path, monkeypatch):
+def test_derive_version_change_never_mixes_old_and_new_days(tmp_path, monkeypatch):
     days = ["2026-03-02", "2026-03-03", "2026-03-04"]
     panel.build(days[0], days[1], root=tmp_path, today=date(2026, 3, 10), sleep=lambda _s: None, fetcher=lambda day: raw_rows({}))
     seed(tmp_path, at="2026-03-10", full_at="2026-03-10", codes=backfill.all_codes(tmp_path))
@@ -308,16 +308,21 @@ def test_derive_version_change_is_left_to_nightly_and_daytime_stays_incremental(
     before = {d: panel.day_path(d, tmp_path).read_bytes() for d in days[:2]}
     assert panel.rederive_due(tmp_path)["since"] == days[0]
 
-    # 白天的面板更新：新的一天照常增量接上，旧日子不动，状态里写明待重算
+    # 17:30 的面板更新：新的一天只下载不派生（接在旧口径的前一天上算就是新旧混算），旧日子不动；回测读到的仍是全旧的那一段
     panel.build(days[2], days[2], root=tmp_path, today=date(2026, 3, 10), sleep=lambda _s: None, fetcher=lambda day: raw_rows({}),
                 incremental=True)
-    assert panel.ready_days(tmp_path) == days
+    assert panel.list_days(tmp_path) == days and panel.ready_days(tmp_path) == days[:2]
     assert {d: panel.day_path(d, tmp_path).read_bytes() for d in days[:2]} == before
     info = panel.read_meta(tmp_path)["day_info"]
-    assert [info[d]["v"] for d in days] == [panel.DERIVE_VERSION - 1] * 2 + [panel.DERIVE_VERSION]
-    assert panel.status(tmp_path)["rederive_due"]["since"] == days[0]
+    assert days[2] not in info and [info[d]["v"] for d in days[:2]] == [panel.DERIVE_VERSION - 1] * 2
+    st = panel.status(tmp_path)
+    assert st["rederive_due"]["since"] == days[0] and st["last"] == days[1]
+    assert st["pending"]["first"] == days[2] and "整条重算" in st["pending"]["reason"]
+    # 面板更新再点一次（已到今天）也一样不算
+    panel.update(root=tmp_path, today=date(2026, 3, 4), incremental=True)
+    assert panel.ready_days(tmp_path) == days[:2]
 
-    # 白天、21:00 那一趟（daily）也只算增量，把待重算原样报出来
+    # 这时候的 daily：旁路数据照补，面板一天都不重算，把待重算原样报出来
     monkeypatch.setattr(backfill.themes, "snapshot_days", lambda root=None: [date.today().isoformat()])
     monkeypatch.setattr(backfill.lhb, "backfill", lambda days, **k: {"fetched": 0, "stopped": None, "pending": [], "days": 0})
     monkeypatch.setattr(backfill, "run_minute", lambda *a, **k: {"fetched": 0, "stopped": None, "left": 0, "days": 0})
@@ -325,12 +330,30 @@ def test_derive_version_change_is_left_to_nightly_and_daytime_stays_incremental(
     monkeypatch.setattr(capital.time, "sleep", lambda _s: None)                     # 夜里那趟股本全量逐只取，测试里不停顿
     out = backfill.run("daily", root=tmp_path)
     assert out["panel"]["rederived_since"] is None and out["panel"]["deferred"]["since"] == days[0]
-    assert [panel.read_meta(tmp_path)["day_info"][d]["v"] for d in days[:2]] == [panel.DERIVE_VERSION - 1] * 2
+    assert panel.ready_days(tmp_path) == days[:2]
 
-    # 夜里 02:00：整条重算、列式文件同步、清理
-    night = backfill.run("nightly", root=tmp_path)
-    assert night["panel"]["rederived_since"] == days[0] and "deferred" not in night["panel"]
-    assert panel.rederive_due(tmp_path) is None
+    # 21:00 夜间补齐开头的整条重算：三天一起按新口径算好，列式文件同步
+    fixed = backfill.run("rederive", root=tmp_path)
+    assert fixed["panel"]["rederived_since"] == days[0] and "deferred" not in fixed["panel"] and fixed["columnar"]["ok"]
+    assert panel.rederive_due(tmp_path) is None and panel.ready_days(tmp_path) == days
     assert [panel.read_meta(tmp_path)["day_info"][d]["v"] for d in days] == [panel.DERIVE_VERSION] * 3
+    assert backfill.run("rederive", root=tmp_path)["panel"] == {"rederived_since": None}   # 没活就不重算
+
+    # 夜里 02:00：整条重算只是兜底，这里已经没活；列式文件同步、清理照做
+    night = backfill.run("nightly", root=tmp_path)
+    assert night["panel"] == {"rederived_since": None}
     assert night["columnar"]["ok"] and night["sweep"]["ok"]
-    assert backfill.run("nightly", root=tmp_path)["panel"] == {"rederived_since": None}   # 没活就不重算
+
+
+def test_nightly_still_does_the_full_rederive_when_the_evening_run_did_not(tmp_path, monkeypatch):
+    days = ["2026-03-02", "2026-03-03"]
+    panel.build(days[0], days[1], root=tmp_path, today=date(2026, 3, 10), sleep=lambda _s: None, fetcher=lambda day: raw_rows({}))
+    seed(tmp_path, at="2026-03-10", full_at="2026-03-10", codes=backfill.all_codes(tmp_path))
+    panel.rederive(root=tmp_path)
+    meta = panel.read_meta(tmp_path)
+    meta["day_info"][days[1]]["v"] = panel.DERIVE_VERSION - 1
+    panel.write_meta(meta, tmp_path)
+    monkeypatch.setattr(capital.tdx, "connect", lambda *a, **k: Client())
+    monkeypatch.setattr(capital.time, "sleep", lambda _s: None)
+    night = backfill.run("nightly", root=tmp_path)
+    assert night["panel"]["rederived_since"] == days[1] and panel.rederive_due(tmp_path) is None

@@ -12,9 +12,10 @@
  * - 规则里用到「在我的自选里」时，回测、今日入选、模式回测和账本把现在的自选名单（只含 A 股 6 位代码）随请求交给 Python
  *   （`tactic_watchlist.ts`），不落进回测记录。持仓不交（持仓不进任何规则）。
  * - 旧「模式研究 → 观察」里存的规则，第一次读战法时一次性转成「我的战法」（`tactic_migrate.ts`）。
- * - 收盘后的数据链（契约第 12 节）：17:30「战法面板更新」里连着做三步 —— 刷新交易日历、落今天的题材成分快照 → 面板补到当天
- *   （只算增量）→ 补当天的龙虎榜、分钟线和除权股票的股本（面板里有了当天才取得到）；21:00「战法数据夜间补齐」把晚到的龙虎榜、
- *   缺的分钟线补上；夜里 02:00「战法数据夜间重算」做股本每周全量、派生口径版本变了的整条重算、列式文件同步和清理。
+ * - 收盘后的数据链（契约第 12 节）：16:45「战法题材成分快照」刷新交易日历、落今天的题材成分快照（只联网取数）→
+ *   17:30「战法面板更新」把面板补到当天（只算增量）→ 接着补当天的龙虎榜、分钟线和除权股票的股本（面板里有了当天才取得到）；
+ *   21:00「战法数据夜间补齐」派生口径升级了先整条重算，再把晚到的龙虎榜、缺的分钟线补上；夜里 02:00「战法数据夜间重算」
+ *   做股本每周全量、整条重算兜底、列式文件清理。派生口径升级还没整条重算时面板一天都不往后算，任何时刻只有一种口径。
  * - 存储：`<数据根>/tactics/tactics.json`（战法与版本只追加，另存各战法的回测摘要；删掉的战法连回测摘要进 `trash`，
  *   30 天内可恢复）、`<数据根>/tactics/runs/<战法>/<runId>.json`（完整报告，每条战法留最近 20 次）。
  * - 「谁在跑」走 coordination.ts：每条战法的回测、取消标记在用户范围；全站同时最多几个回测、面板更新、旁路回补在全站范围。
@@ -94,7 +95,7 @@ export interface TacticsView {
   buy_group_templates: BuyGroupTemplate[];
   /** 开仓判定的默认配置（Python 给的原样）：模式编辑器打开「开仓判定」时的起点；没读到是 null */
   open_gate_default: Record<string, unknown> | null;
-  /** 旁路数据回补的情况（最近各一趟：面板更新前、面板更新后、21:00 夜间补齐、02:00 夜间重算） */
+  /** 旁路数据回补的情况（最近各一趟：16:45 题材成分快照、面板更新后、21:00 夜间补齐、02:00 夜间重算） */
   side: SideView;
   presets: (Preset & { last_run: RunSummary | null; run_count: number })[];
   presets_note: string;
@@ -138,17 +139,26 @@ export const TRASH_DAYS = 30;
 /** 单战法回测同时输出多档事件样本和逐笔估值，单独设置上限。测试里调小。 */
 export const tacticsLimits = {
   runTimeoutMs: RUN_TIMEOUT_MS, minuteRunTimeoutMs: MINUTE_RUN_TIMEOUT_MS, cancelCheckMs: 400, jobWaitMs: 240_000,
-  /** 17:30 面板更新开头等交易日历、题材成分快照多久：等不到就隔 10 分钟再来（题材成分约 5 分钟），别把面板更新挤出任务的 5 分钟上限 */
-  preWaitMs: 20_000,
+  /**
+   * 16:45 那趟交易日历、题材成分快照没取成时，17:30 面板更新自己再取一次，等它多久（题材成分约 5 分钟）：
+   * 等到取完再补面板，不靠 10 分钟后重试 —— 那样 17:45 的模式账本会被拖到 18:00 以后
+   */
+  preWaitMs: 600_000,
   pythonOutputMiB: 64, singleTacticOutputMiB: 96,
 };
 const PANEL_UPDATE_TIMEOUT_MS = 600_000;
-/** 夜里 02:00 那一趟：每 7 天一轮的股本全量约半小时，加上派生口径版本变了的整条重算 */
+/** 夜里 02:00 那一趟：每 7 天一轮的股本全量约半小时，加上 21:00 没做成的整条重算 */
 const SIDE_TIMEOUT_MS = 3_000_000;
+/** 派生口径版本变了的整条重算（21:00 夜间补齐开头）：服务器上 152 天约 130 秒，留足余量 */
+const REDERIVE_TIMEOUT_MS = 1_200_000;
 /** 白天和 21:00 那几趟（不做股本全量、不做整条重算）：题材成分约 5 分钟，一个交易日的分钟线一两分钟 */
 const SIDE_LIGHT_TIMEOUT_MS = 900_000;
-/** 定时任务自己有 5 分钟上限，留一点余量让 Python 先于它收尾 */
-const PANEL_JOB_TIMEOUT_MS = 280_000;
+/**
+ * 「战法面板更新」这个定时任务的时限（登记在 schedule.ts 的 timeoutMs）：16:45 的快照没取成时要先等它重取（最多 preWaitMs），
+ * 再补面板。面板这一步用剩下的时间，留一点余量让 Python 先于任务收尾
+ */
+export const PANEL_JOB_LIMIT_MS = 1_200_000;
+const PANEL_JOB_TIMEOUT_MS = PANEL_JOB_LIMIT_MS - 20_000;
 export const QUICK_TIMEOUT_MS = 30_000;
 const KILL_GRACE_MS = 3_000;
 
@@ -1178,10 +1188,12 @@ async function runsOfTarget(ctx: ServiceContext, body: Record<string, unknown>):
 
 /**
  * 战法面板的旁路数据（交易日历、题材成分、龙虎榜、分钟线、股本）每天分几趟补（时刻见 schedule.ts）：
- * - `pre`：17:30 战法面板更新开头，刷新交易日历、落今天的题材成分快照（`backfill prepanel`），面板派生今天时要用；
+ * - `pre`：16:45 刷新交易日历、落今天的题材成分快照（`backfill prepanel`，只联网取数），面板派生今天时要用；
+ *   没取成的话 17:30 面板更新开头再跑一次；
  * - `post`：面板补到当天之后，取当天的龙虎榜、分钟线和除权除息股票的股本，面板增量重算（`backfill daily`）；
- * - `night`：21:00 夜间补齐，面板没到当天先补面板，再把晚到的龙虎榜（近 10 个面板日）、缺的分钟线补上（`backfill daily`）；
- * - `heavy`：夜里 02:00，股本每周一轮全量、派生口径版本变了的整条重算、列式文件同步、清理（`backfill nightly`）。
+ * - `night`：21:00 夜间补齐，派生口径版本变了先整条重算（`backfill rederive`），面板没到当天再补面板，
+ *   再把晚到的龙虎榜（近 10 个面板日）、缺的分钟线补上（`backfill daily`）；
+ * - `heavy`：夜里 02:00，股本每周一轮全量、整条重算兜底、列式文件同步、清理（`backfill nightly`）。
  * 全站同一时刻只有一趟（`SIDE_HOLD`）；night、heavy 再排进重活名额（heavy_slot.ts），不和复盘补数这些大活同时起子进程。
  */
 export type SidePhase = "pre" | "post" | "night" | "heavy";
@@ -1240,10 +1252,15 @@ export function panelRederives(ctx: ServiceContext): { at: string; since: string
 const SIDE_LABEL: Record<string, string> = { calendar: "交易日历", themes: "题材成分", lhb: "龙虎榜", minute: "分钟线", capital: "股本与分红", panel: "面板重算" };
 const objOf = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
-/** 派生口径版本变了、整条重算留到夜里的那句话（Python 的 `rederive_due`）；没有是 null */
+/**
+ * 派生口径升级、还没整条重算时的那句话（Python 的 `rederive_due`）；没有是 null。
+ * 这时面板一天都不往后算（新旧口径不混着算，回测读到的要么全旧要么全新），等 21:00 夜间补齐整条重算后一起补上
+ */
 function deferredNote(v: unknown): string | null {
   const due = objOf(v);
-  return typeof due.since === "string" ? `派生口径版本变了，${due.since} 起的整条重算留给夜里 02:00，今天的增量照常算` : null;
+  return typeof due.since === "string"
+    ? `口径升级，今晚 21:00 整条重算后补上今天（${due.since} 起按旧口径算的日子要整条重算；新旧口径不混着算，重算之前面板先不往后算）`
+    : null;
 }
 
 /** `backfill daily` 的返回（契约第 12 节）→ 没补成的、补了什么、面板从哪天起重算 */
@@ -1286,39 +1303,57 @@ async function backfillWork(ctx: ServiceContext, args: string[], timeoutMs: numb
   const reply = shapeReply(r) ?? { ok: false as const, error: "输出的形状不对" };
   if (!reply.ok) return { problems: [why(reply)], notes: [], rederived_since: null };
   const sum = summarizeSide(reply.result);
-  // 白天、21:00 那几趟只算增量：派生口径版本变了的整条重算留到夜里，写一句
+  // 口径升级还没整条重算：这一趟没让面板往后算，写一句
   const deferred = deferredNote(objOf(reply.result.panel).deferred);
   return deferred ? { ...sum, notes: [...sum.notes, deferred] } : sum;
 }
 
 /**
- * 21:00 夜间补齐：面板没到当天（17:30 那次盘后包还没发布、或没跑成）先补面板（题材成分快照 17:30 没落上的一起补上），
- * 再跑一趟 `backfill daily`：近 10 个面板日里还没有的龙虎榜、缺的分钟线、新股和除权除息的股本，变了的日子增量重算、同步列式文件。
+ * 21:00 夜间补齐（在重活名额里跑）：
+ * 1. 派生口径升级了：先整条重算（`backfill rederive`，17:30 只下载没派生的今天一起算上），面板里只留新口径；
+ * 2. 面板没到当天（17:30 那次盘后包还没发布、或没跑成）再把面板补到当天（题材成分快照没落上的一起补上）；
+ * 3. 再跑一趟 `backfill daily`：近 10 个面板日里还没有的龙虎榜（17:30 取的暂定榜在这里核对）、缺的分钟线、新股和除权除息的股本，
+ *    变了的日子增量重算、同步列式文件。
  */
 async function nightWork(ctx: ServiceContext, day: string): Promise<SideSummary> {
   const problems: string[] = [];
   const notes: string[] = [];
-  const status = await py(ctx, { action: "panel_status" }, { timeoutMs: QUICK_TIMEOUT_MS });
-  const last = status.ok ? strOrNull(status.result.last) : null;
+  let rederivedSince: string | null = null;
+  const panelStatus = () => py(ctx, { action: "panel_status" }, { timeoutMs: QUICK_TIMEOUT_MS });
+  let status = await panelStatus();
+  const lastOf = () => (status.ok ? strOrNull(status.result.last) : null);
+  const dueOf = () => (status.ok ? deferredNote(status.result.rederive_due) !== null : false);
   if (!status.ok) problems.push(`面板状态没读到：${why(status)}`);
-  else if (!last || last < day) {
+  else if (dueOf() || !lastOf() || lastOf()! < day) {
     const release = await sharedCoord(ctx).tryHold(PANEL_HOLD);
-    if (!release) notes.push("面板正在别处更新，这一趟只补旁路数据");
+    if (!release) notes.push(dueOf() ? "面板正在别处更新，这一趟不做整条重算，只补旁路数据" : "面板正在别处更新，这一趟只补旁路数据");
     else {
       try {
-        const pre = await backfillWork(ctx, ["prepanel"], SIDE_LIGHT_TIMEOUT_MS);
-        problems.push(...pre.problems);
-        const out = await runPanelUpdate(ctx, { timeoutMs: PANEL_UPDATE_TIMEOUT_MS });
-        if (!out.ok) problems.push(`面板没补成：${out.refused ? [out.refused.reason, out.refused.remedy].filter(Boolean).join("；") : out.error}`);
-        else {
-          notes.push(out.note);
-          if (out.last && out.last < day) notes.push(`${day} 的盘后包还没发布，面板只到 ${out.last}`);
+        if (dueOf()) {
+          const since = strOrNull(objOf(status.result.rederive_due).since);
+          const full = await backfillWork(ctx, ["rederive"], REDERIVE_TIMEOUT_MS);
+          if (full.problems.length) problems.push(...full.problems.map((p) => `整条重算：${p}`));
+          else notes.push(`口径升级，面板从 ${since ?? full.rederived_since ?? "第一天"} 起整条重算过`);
+          rederivedSince = full.rederived_since;
+          status = await panelStatus();
+        }
+        const last = lastOf();
+        if (status.ok && !dueOf() && (!last || last < day)) {
+          const pre = await backfillWork(ctx, ["prepanel"], SIDE_LIGHT_TIMEOUT_MS);
+          problems.push(...pre.problems);
+          const out = await runPanelUpdate(ctx, { timeoutMs: PANEL_UPDATE_TIMEOUT_MS });
+          if (!out.ok) problems.push(`面板没补成：${out.refused ? [out.refused.reason, out.refused.remedy].filter(Boolean).join("；") : out.error}`);
+          else {
+            notes.push(out.note);
+            if (out.last && out.last < day) notes.push(`${day} 的盘后包还没发布，面板只到 ${out.last}`);
+          }
         }
       } finally { await release().catch(() => { /* 占位到期自己会放 */ }); }
     }
   }
   const side = await backfillWork(ctx, ["daily"], SIDE_LIGHT_TIMEOUT_MS);
-  return { problems: [...problems, ...side.problems], notes: [...notes, ...side.notes], rederived_since: side.rederived_since };
+  const since = [rederivedSince, side.rederived_since].filter((d): d is string => !!d).sort()[0] ?? null;
+  return { problems: [...problems, ...side.problems], notes: [...notes, ...side.notes], rederived_since: since };
 }
 
 function sideWork(ctx: ServiceContext, phase: SidePhase, day: string): SideWork {
@@ -1407,11 +1442,11 @@ const STILL = (what: string, run: SideRun | null): string =>
 const shanghaiClock = (now: Date): { day: string; hm: string } => { const iso = new Date(now.getTime() + 8 * 3600_000).toISOString(); return { day: iso.slice(0, 10), hm: iso.slice(11, 16) }; };
 
 /**
- * 夜里两趟（night / heavy）的定时任务共用：这一天的这一趟已经补成就不再跑（手动除外）；
+ * 16:45 快照和夜里两趟（pre / night / heavy）的定时任务共用：这一天的这一趟已经补成就不再跑（手动除外）；
  * 起一趟后等一会儿：补完照结果给（没补全抛出原因，定时机制隔 10 分钟再试，各类都是断点续传）；
  * 等不到（排在大活后面、或这一趟本来就长）不算失败，说明在后台接着跑，结果记在旁路数据状态里。
  */
-async function nightlyPhase(j: Pick<JobContext, "ctx" | "signal"> & { manual?: boolean }, phase: "night" | "heavy", day: string, label: string, quiet: string): Promise<JobResult> {
+async function nightlyPhase(j: Pick<JobContext, "ctx" | "signal"> & { manual?: boolean }, phase: "pre" | "night" | "heavy", day: string, label: string, quiet: string): Promise<JobResult> {
   const view = await sideView(j.ctx);
   const prev = view[phase];
   if (!j.manual && !view.running && prev?.day === day && prev.ok === true) return { messages: [], note: prev.notes.join("；") || quiet };
@@ -1433,8 +1468,19 @@ async function panelReady(j: Pick<JobContext, "ctx" | "signal">, emptyNote: stri
 }
 
 /**
- * 定时任务「战法数据夜间补齐」（交易日 21:00）：收盘后晚到的龙虎榜、没取全的分钟线当天夜里补上，不拖到第二天下午；
- * 17:30 那次面板没补到当天（盘后包发布晚了）的，这里先把面板补到当天。不推送消息。
+ * 定时任务「战法题材成分快照」（交易日 16:45）：刷新交易日历、把当时的题材成分记在今天名下（`backfill prepanel`）。
+ * 只联网取数，不派生面板、不占重活名额。收盘后成分不再变，16:45 取到的就是今天的成分；17:30 面板更新派生今天时用它。
+ * 题材成分约 5 分钟，比任务上限长时在后台接着取；没取成抛出，隔 10 分钟再试，17:30 面板更新还会再取一次。不推送消息。
+ */
+export async function tacticsPreJob(j: Pick<JobContext, "ctx" | "signal"> & { day?: string; manual?: boolean }): Promise<JobResult> {
+  const empty = await panelReady(j, "面板还是空的，题材成分快照等面板有了行情再取");
+  if (empty) return empty;
+  return nightlyPhase(j, "pre", j.day ?? shanghaiClock(new Date()).day, "交易日历、题材成分快照", "交易日历、题材成分快照都取好了");
+}
+
+/**
+ * 定时任务「战法数据夜间补齐」（交易日 21:00）：派生口径升级了先整条重算；收盘后晚到的龙虎榜、没取全的分钟线当天夜里补上，
+ * 不拖到第二天下午；17:30 那次面板没补到当天（盘后包发布晚了）的，这里先把面板补到当天。不推送消息。
  */
 export async function tacticsNightJob(j: Pick<JobContext, "ctx" | "signal"> & { day?: string; manual?: boolean }): Promise<JobResult> {
   const empty = await panelReady(j, "面板还是空的，旁路数据要等面板有了行情才知道补哪些");
@@ -1447,7 +1493,7 @@ export const HEAVY_DAYTIME = { from: "09:00", to: "20:30" };
 
 /**
  * 定时任务「战法数据夜间重算」（每天 02:00，不看交易日：前一天开没开市都看一眼，没活就很快结束）：
- * 股本每周一轮全量（约半小时）、派生口径版本变了的整条重算（白天的面板更新只记下待重算、只算增量）、列式文件同步，
+ * 股本每周一轮全量（约半小时）、21:00 没做成的整条重算（兜底）、列式文件同步，
  * 再清掉回收区里过期的战法和模式、换下来的旧版列式文件。不推送消息。
  */
 export async function tacticsHeavyJob(j: Pick<JobContext, "ctx" | "signal"> & { day?: string; now?: Date; manual?: boolean }): Promise<JobResult> {
@@ -1463,7 +1509,11 @@ export async function tacticsHeavyJob(j: Pick<JobContext, "ctx" | "signal"> & { 
 
 // ---------------------------------------------------------------- 面板更新
 
-interface PanelOutcome { ok: boolean; note: string; error: string | null; refused?: { reason: string; remedy: string } | null; last?: string | null }
+interface PanelOutcome {
+  ok: boolean; note: string; error: string | null; refused?: { reason: string; remedy: string } | null; last?: string | null;
+  /** 派生口径升级、还没整条重算：这次只下载没派生，面板停在 last，等 21:00 夜间补齐整条重算后补上 */
+  upgrade?: boolean;
+}
 
 /**
  * 补到最近交易日。`stopped` 是 `null` 或 `{date, reason}`（契约第 0 节）：某一天重试后仍下载失败，停在那儿了 ——
@@ -1487,7 +1537,9 @@ async function runPanelUpdate(ctx: ServiceContext, opts: PyOpts): Promise<PanelO
       out = { ok: false, note: "", error: redact(`停在 ${date}${reason ? `：${reason}` : ""}（面板到 ${last}，这次补了 ${fetched} 天）`, 300) };
     } else {
       const deferred = deferredNote(status.rederive_due);
-      out = { ok: true, note: `面板已补到 ${last}，这次补了 ${fetched} 天${deferred ? `；${deferred}` : ""}`, error: null, last: strOrNull(status.last) };
+      out = deferred
+        ? { ok: true, note: `${deferred}；这次下载了 ${fetched} 天，面板先停在 ${last}`, error: null, last: strOrNull(status.last), upgrade: true }
+        : { ok: true, note: `面板已补到 ${last}，这次补了 ${fetched} 天`, error: null, last: strOrNull(status.last) };
     }
   }
   try { writeJson(panelStateFile(ctx), { last_at: new Date().toISOString(), error: out.error, refused: out.refused ?? null }); } catch { /* 状态没记上不影响面板本身 */ }
@@ -1517,7 +1569,7 @@ async function startPanelUpdate(ctx: ServiceContext): Promise<void> {
   const id = `panel-${crypto.randomBytes(3).toString("hex")}`;
   const job = (async () => {
     const out = await runPanelUpdate(ctx, { timeoutMs: PANEL_UPDATE_TIMEOUT_MS });
-    if (out.ok && out.last) await sideAfterPanel(ctx, out.last, SIDE_LIGHT_TIMEOUT_MS + 60_000);
+    if (out.ok && out.last && !out.upgrade) await sideAfterPanel(ctx, out.last, SIDE_LIGHT_TIMEOUT_MS + 60_000);
   })().then(() => undefined, () => undefined).finally(async () => { await release().catch(() => { /* 占位到期自己会放 */ }); panelJobs.delete(id); });
   panelJobs.set(id, job);
 }
@@ -1541,13 +1593,14 @@ export async function tacticsPanelIdle(): Promise<void> {
 }
 
 /**
- * 面板更新开头那一趟（pre）：刷新交易日历、落今天的题材成分快照（面板派生今天时要用），今天跑过（成没成都算）就不再跑 ——
- * 没取成的不挡面板更新，21:00 夜间补齐再补。题材成分约 5 分钟，等不到就让定时机制隔 10 分钟再来，它在后台接着取。
+ * 面板更新之前要有今天的题材成分快照（16:45「战法题材成分快照」取的）。取好了直接用；那一趟还在取就等它；
+ * 没取成（或没跑）就在这里再取一次、等它取完 —— 不靠 10 分钟后重试，免得把 17:45 的模式账本拖到 18:00 以后。
+ * 再取还是没取成也照常补面板（题材按近似算），写明 21:00 再补。
  */
 async function prePanel(ctx: ServiceContext, day: string, signal: AbortSignal): Promise<{ done: true; note: string } | { done: false; reason: string }> {
   const view = await sideView(ctx);
   const finished = (run: SideRun): { done: true; note: string } => ({ done: true, note: run.ok ? "" : `交易日历、题材成分这次没取全（${run.problems.join("；")}），面板照常更新，21:00 夜间补齐再补` });
-  if (!view.running && view.pre?.day === day && view.pre.ok !== null) return finished(view.pre);
+  if (!view.running && view.pre?.day === day && view.pre.ok === true) return finished(view.pre);
   const started = await startSideBackfill(ctx, "pre", day);
   if (!started) return { done: false, reason: `${STILL("另一趟旁路数据", runningRun(view))}，面板等它补完再更新` };
   const out = await waitSide(started.job, tacticsLimits.preWaitMs, signal);
@@ -1556,10 +1609,11 @@ async function prePanel(ctx: ServiceContext, day: string, signal: AbortSignal): 
 }
 
 /**
- * 定时任务「战法面板更新」：交易日收盘后先刷新交易日历、落今天的题材成分快照，再把面板补到当天，
- * 接着补当天的龙虎榜、分钟线和除权股票的股本。只算增量：派生口径版本变了的整条重算留给夜里 02:00。不推送消息。
+ * 定时任务「战法面板更新」（交易日 17:30）：用 16:45 取好的题材成分快照（没取成就先再取一次、等它取完），把面板补到当天，
+ * 接着补当天的龙虎榜、分钟线和除权股票的股本。只算增量；派生口径升级了还没整条重算时面板一天都不往后算（新旧口径不混），
+ * 写明「口径升级，今晚 21:00 整条重算后补上今天」，不算失败。不推送消息。
  * 没补成就抛错（定时机制会记下原因、隔 10 分钟再试）；面板还是空的不算错 —— 不知道从哪天补起，只说明一句。
- * 旁路数据那一趟还在跑（题材成分还在取，或这一趟比任务上限长）也抛出去，重试时接着看，不重复起。
+ * 旁路数据那一趟还在跑（这一趟比等待时长还长）也抛出去，重试时接着看，不重复起。
  */
 export async function tacticsPanelJob(j: Pick<JobContext, "ctx" | "signal"> & { day?: string }): Promise<JobResult> {
   const began = Date.now();
@@ -1571,13 +1625,15 @@ export async function tacticsPanelJob(j: Pick<JobContext, "ctx" | "signal"> & { 
   const release = await sharedCoord(j.ctx).tryHold(PANEL_HOLD);
   if (!release) return { messages: [], note: "面板正在更新（页面上点的），这次不重复跑" };
   try {
-    const out = await runPanelUpdate(j.ctx, { timeoutMs: Math.max(30_000, PANEL_JOB_TIMEOUT_MS - (Date.now() - began)), signal: j.signal });
+    const out = await runPanelUpdate(j.ctx, { timeoutMs: Math.max(30_000, Math.min(PANEL_UPDATE_TIMEOUT_MS, PANEL_JOB_TIMEOUT_MS - (Date.now() - began))), signal: j.signal });
     if (!out.ok) throw new Error(`面板没补成：${out.refused ? [out.refused.reason, out.refused.remedy].filter(Boolean).join("；") : out.error}`);
+    // 口径升级还没整条重算：今天只下载没派生，当天的龙虎榜、分钟线也留给 21:00 整条重算之后再补
+    if (out.upgrade) return { messages: [], note: [pre.note, out.note].filter(Boolean).join("；") };
     // 定时任务只在交易日跑：补完面板还没到今天，就是今天的盘后包还没发布。抛出去让 Core 隔 10 分钟再试，
     // 试够次数仍没有就算了，21:00 的夜间补齐会再补
     if (j.day && out.last && out.last < j.day) throw new Error(`今天（${j.day}）的盘后包还没发布，面板只到 ${out.last}`);
     if (!out.last) return { messages: [], note: [pre.note, out.note].filter(Boolean).join("；") };
-    const side = await sideAfterPanel(j.ctx, out.last, Math.max(5_000, tacticsLimits.jobWaitMs - (Date.now() - began)), j.signal);
+    const side = await sideAfterPanel(j.ctx, out.last, Math.max(5_000, Math.min(tacticsLimits.jobWaitMs, PANEL_JOB_TIMEOUT_MS - (Date.now() - began))), j.signal);
     if (!side.done) throw new Error(`${out.note}；${side.reason}`);
     return { messages: [], note: [pre.note, out.note, side.note].filter(Boolean).join("；") };
   } finally { await release().catch(() => { /* 占位到期自己会放 */ }); }

@@ -84,7 +84,7 @@ export const SIDE_GROUPS: { key: keyof IndicatorSide; label: string; uses: strin
 
 /** 一趟旁路数据回补的一句话：在跑、补好了（补了什么、还差什么）、没补成（哪一类、为什么） */
 const SIDE_RUN_NAME: Record<SideRun["phase"], string> = {
-  pre: "面板更新前那一趟", post: "面板补到当天后那一趟", night: "21:00 夜间补齐", heavy: "02:00 夜间重算",
+  pre: "题材成分快照那一趟", post: "面板补到当天后那一趟", night: "21:00 夜间补齐", heavy: "02:00 夜间重算",
 };
 
 export function sideRunText(run: SideRun): { text: string; tone: "busy" | "ok" | "warn" } {
