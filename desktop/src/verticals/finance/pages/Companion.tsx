@@ -344,7 +344,7 @@ export function Companion() {
   const verifyDay = stage === "closed" ? today : stage === "rest" ? gateDay : null;
   const [verifySt] = useShortlineView<VerifyResult>("shortline_verify", verifyDay, undefined);
   const verify = verifySt.state === "done" ? verifySt.data : null;
-  const [weeklySt] = useShortlineView<WeeklyResult>("shortline_weekly", stage === "rest" || stage === "pre" ? gateDay : null, undefined);
+  const [weeklySt] = useShortlineView<WeeklyResult>("shortline_weekly", stage === "rest" || stage === "pre" ? gateDay : stage === "closed" ? today : null, undefined);
   const weekly = weeklySt.state === "done" ? weeklySt.data : null;
   const newsReviewRead = useQuery({ ...newsReviewQuery.options(today ?? ""), enabled: stage === "closed" && !!today, retry: false });
   const newsReview: NewsReview | null = stage === "closed" ? newsReviewRead.data ?? null : null;

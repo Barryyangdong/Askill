@@ -49,7 +49,13 @@ test('首屏一句话：各段说该段最要紧的读数，全角标点，取�
  const settled=G.glanceHero({stage:'rest',v:{...V,date:'2026-10-11'},r:null,gate,gateDay:'2026-10-09',settled:{date:'2026-10-09',limit_up:57,highest_board:9,broken_rate:0.2}});
  assert.equal(settled.sentence,'休市 · 上个交易日 2026-10-09：涨停 57，最高 9 板，情绪 54 中性','涨停家数用收盘定稿的涨停池，和「这一周」同一个数');
  assert.deepEqual(settled.cells.map(c=>`${c.label}=${c.text}`),['涨停=57','最高板=9 板','炸板率=20%','情绪指数=54 中性','昨涨停今天=+2.35%']);
- for(const h of [live,auction,pre,rest])assert.doesNotMatch(h.sentence,/[,;]|:(?!\d)/,'句子里不出现半角标点');
+ // 收盘后涨停池定稿了:用定稿的数(和复盘盘面一致),不写报价口径的跌停和实时池的 1进2;没定稿照旧
+ const closedFixed=G.glanceHero({stage:'closed',v:V,r:R,gate,gateDay:'2026-10-12',settled:{date:'2026-10-12',limit_up:53,highest_board:5,broken_rate:0.284,settled:true}});
+ assert.equal(closedFixed.sentence,'收盘 · 涨停 53，最高 5 板，炸板率 28% · 情绪 54 中性，开仓判定「可以开仓」');
+ assert.deepEqual(closedFixed.cells.map(c=>`${c.label}=${c.text}`),['涨停=53','最高板=5 板','炸板率=28%','情绪指数=54 中性','昨涨停今天=+2.35%']);
+ const closedOpen=G.glanceHero({stage:'closed',v:V,r:R,gate,gateDay:'2026-10-12',settled:{date:'2026-10-12',limit_up:53,highest_board:5,broken_rate:0.284,settled:false}});
+ assert.match(closedOpen.sentence,/^收盘 · 涨停 61，跌停 4/,'涨停池还没定稿:照旧用盘中读数');
+ for(const h of [live,auction,pre,rest,closedFixed])assert.doesNotMatch(h.sentence,/[,;]|:(?!\d)/,'句子里不出现半角标点');
 });
 
 test('和我的票有关：异动、点名我的票的快讯、公告合成一条流，新的在前；隐私模式下只在持仓里的不列',()=>{

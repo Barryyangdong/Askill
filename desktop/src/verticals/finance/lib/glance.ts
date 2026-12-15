@@ -49,7 +49,7 @@ export interface HeroInput {
   /** 开仓读数说的是哪一天（休市、盘前是上一个交易日） */
   gateDay: string | null;
   /** 上一个交易日收盘定稿的涨停池读数（近 5 日统计里那一天）：盘前、休市优先用它，和「这一周」对得上 */
-  settled?: { date: string; limit_up: number | null; highest_board: number | null; broken_rate: number | null } | null;
+  settled?: { date: string; limit_up: number | null; highest_board: number | null; broken_rate: number | null; settled?: boolean | null } | null;
 }
 
 /** 首屏：一句话 + 三四个读数。都是盯盘那几份读数里取的，取不到写「—」并在句子里说清楚 */
@@ -119,10 +119,27 @@ export function glanceHero({ stage, v, r, gate, gateDay, settled }: HeroInput): 
 
   // 盘中、收盘后
   const verdict = gate?.read.verdict_label || null;
+  const tail = [`情绪 ${moodText(gate)}`, ...(verdict ? [`开仓判定「${verdict}」`] : [])];
+  // 收盘后涨停池定稿了(约 15:30):涨停、最高板、炸板率用定稿的数,和复盘盘面、「这一周」同一个数。
+  // 不写跌停和 1进2:开仓读数里的家数按报价数(含 ST 等),盘中情绪那份是东财实时池,都和定稿的口径对不上
+  const closedFixed = stage === "closed" && settled && today && settled.date === today && settled.settled !== false ? settled : null;
+  if (closedFixed) {
+    const top = fin(closedFixed.highest_board) ? `${closedFixed.highest_board} 板` : "—";
+    return {
+      sentence: `收盘 · 涨停 ${count(closedFixed.limit_up)}，最高 ${top}，炸板率 ${pct(closedFixed.broken_rate)} · ${tail.join("，")}`,
+      dateNote: otherDay,
+      cells: [
+        { label: "涨停", text: count(closedFixed.limit_up), tone: "up" },
+        { label: "最高板", text: top },
+        { label: "炸板率", text: pct(closedFixed.broken_rate) },
+        marketCells[2]!,
+        marketCells[3]!,
+      ],
+    };
+  }
   const head = stage === "closed" ? "收盘" : `盘中 ${v?.clock?.slice(0, 5) ?? ""}`.trim();
   const facts = [`涨停 ${count(b?.limit_up ?? live?.limit_up)}`, `跌停 ${count(b?.limit_down ?? live?.limit_down)}`];
   if (highest !== "—") facts.push(`最高 ${highest}`);
-  const tail = [`情绪 ${moodText(gate)}`, ...(verdict ? [`开仓判定「${verdict}」`] : [])];
   return {
     sentence: `${head} · ${facts.join("，")} · ${tail.join("，")}`,
     dateNote: otherDay,
