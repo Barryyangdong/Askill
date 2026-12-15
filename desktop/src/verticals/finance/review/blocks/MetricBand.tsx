@@ -7,6 +7,7 @@
  * 「较昨日」和分位是后补的（近 5 日 → 近 20 日），没到之前数值照常显示。
  * 一格等了 8 秒还没数：写「比平时慢」并给重试；所有来源都回来了仍没有数：写「没取到」并给重试，不留骨架。
  */
+import { BandTrace } from "./BandTrace";
 import { useEffect, useState, type ReactNode } from "react";
 import { exchangeHeadline, yiText, BREADTH_RULE } from "@/lib/marketReview";
 import { formatNum } from "@/components/ui/numFormat";
@@ -34,6 +35,7 @@ interface Cell {
   percentile: number | null;
   sub?: ReactNode;
   href?: string;
+  trace?: (number | null | undefined)[];
 }
 
 function deltaText(cur: number, prev: number, kind: Kind): string {
@@ -104,6 +106,7 @@ function BandCell({ c, deltaWaiting, onRetry }: { c: Cell; deltaWaiting: boolean
         <PercentileTag p={c.percentile} />
       </div>
       <PercentileLine p={c.percentile} />
+      {c.has && c.trace && <BandTrace label={c.label} values={c.trace} />}
     </>}
   </>;
   return c.href
@@ -174,6 +177,13 @@ export function MetricBand({ data, extra, onlyChanges = false }: { data: ReviewD
     { key: "p12", label: "1进2", hint: "昨天首板今天又涨停的比例", has: promotion12 != null, pending: histWaiting || extraWaiting || waitingFor("limits"), change: "promotion12",
       value: <Num value={promotion12 == null ? null : promotion12 * 100} digits={0} unit="%" />, cur: promotion12, prev: p12.prev, kind: "rate", higherHotter: true, percentile: p12.percentile },
   ];
+  if (day) {
+    const fields: Record<string,string> = { broken:"broken_rate", highest:"highest_board", money:"money_effect", p12:"promotion_1to2" };
+    for (const c of cells) {
+      if (c.key==="limitUp" || c.key==="limitDown") c.trace=lim.filter(p=>p.date<=day).map(p=>c.key==="limitUp"?p.up:p.down);
+      else if (fields[c.key]) c.trace=h?.series?.filter(p=>p.date<=day).map(p=>p.values[fields[c.key]!]);
+    }
+  }
   const retry = () => { data.onRetryParts(); history.retry(); limits.retry(); };
   // 「较昨日」来自情绪历史（先 5 日后 20 日）；成交额 / 跌停的前一日在各自序列里，跟着序列走
   const deltaWaiting = (c: Cell) => c.key === "amount" ? waitingFor("trend") : c.key === "limitDown" ? limWaiting : histWaiting;

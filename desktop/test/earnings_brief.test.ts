@@ -100,9 +100,8 @@ test("个股研究页:看走势的那只下面放财报卡(A 股 / 港股 / 美�
   assert.match(page, /<div hidden=\{tab !== "fundamentals"\}[\s\S]{0,1200}<EarningsBriefCard symbol=\{symbol\} onData=\{setEarn\} \/>[\s\S]{0,200}<EventStudyCard symbol=\{symbol\} onData=\{setEvents\} \/>/);
   assert.match(page, /earn && earn\.symbol === symbol\.toUpperCase\(\) \? `\\n\\n个股财报\(\$\{earn\.symbol\}\):\\n\$\{earningsSummary\(earn\)/, "别的票的结果不进上下文");
   const card = read("components/EarningsBriefCard.tsx");
-  assert.match(card, /backend\.earningsBrief\(\{ symbol, refresh \}\)/);
-  assert.match(card, /if \(my !== seq\.current\) return;/, "慢请求回来时已经换了票就丢掉");
-  assert.match(card, /if \(!refresh\) \{ setData\(null\); onData\(null\); \}/, "换票先清掉上一只的");
+  // 取数挪进统一查询层（lib/stockQueries.ts 的 earningsQuery）：查询键带代码，换票不拿上一只的结果（渲染断言见 fe_other_pages_query 测试）
+  assert.match(read("lib/stockQueries.ts"), /backend\.earningsBrief\(\{ symbol, refresh \}\)/);
   assert.doesNotMatch(card, /text-danger|text-success|text-up\b|text-down\b|text-red|text-green|bg-red|bg-green/);
   assert.match(card, /PAST_ONLY/);
   assert.match(card, /以公司公告为准/);

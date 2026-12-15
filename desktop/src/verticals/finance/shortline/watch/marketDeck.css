@@ -1,0 +1,120 @@
+.wd-deck {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:8px;
+  margin-bottom:8px;
+  font-variant-numeric:tabular-nums;
+  color:hsl(var(--text-1));
+  font-size:12px;
+}
+.wd-tile {
+  overflow:hidden;
+  border:1px solid hsl(var(--line));
+  background:hsl(var(--panel, var(--bg-1)));
+  border-radius:9px;
+  min-width:0;
+  --wd-row:clamp(26px,3.6vh,30px);
+}
+.wd-tile>header {
+  height:34px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  padding:0 10px;
+  border-bottom:1px solid hsl(var(--line) / .76);
+  font-size:11px;
+  color:hsl(var(--text-2));
+}
+.wd-tile>header>button { display:flex; align-items:center; gap:6px; font-size:13px; font-weight:650; color:hsl(var(--text-1)) }
+.wd-tile>header>button svg:first-child {color:hsl(var(--accent))}
+.wd-tile>header>button svg:last-child {opacity:.3}
+.wd-tile>header>button:hover { color:hsl(var(--accent)) }
+.wd-tile>header>button:hover svg {opacity:1}
+.wd-switch {display:flex; gap:2px}
+.wd-switch button {padding:2px 6px; border-radius:4px}
+.wd-switch button[aria-pressed=true],.wd-switch button:hover {color:hsl(var(--accent)); background:hsl(var(--accent) / .1)}
+.wd-body {height:calc(var(--wd-row) * 6 + 8px); padding-block:4px}
+.wd-tile b {font-weight:600}
+.wd-line {height:var(--wd-row); display:flex; align-items:center; gap:10px; padding-inline:11px; border-bottom:1px solid hsl(var(--line) / .35)}
+.wd-line:last-child {border:0}
+.wd-line:hover {background:hsl(var(--accent) / .065)}
+.wd-line small {color:hsl(var(--text-3)); font-size:11px; min-width:14px; text-align:right}
+.wd-line .wd-level {text-align:center; flex:0 0 29px; color:hsl(var(--warn)); font-size:11px; background:hsl(var(--warn) / .09); border-radius:4px; line-height:17px}
+.wd-line b {text-align:right; min-width:56px}
+.wd-line b:has(+ .wd-level) {min-width:18px}
+.wd-name,.wd-tail,.wd-line a,.wd-line button,.wd-map span {white-space:nowrap; text-overflow:ellipsis; overflow:hidden}
+.wd-line a,.wd-line button {min-width:0; flex:1; text-align:left; font-size:12px}
+.wd-name {width:33%}
+.wd-tail {width:25%; text-align:right; color:hsl(var(--text-2))}
+.wd-meter,.wd-zero {flex:1; height:5px; background:hsl(var(--line) / .64); border-radius:1px}
+.wd-meter i,.wd-zero i {display:block; height:100%; opacity:.88; border-radius:1px}
+.wd-zero {position:relative; height:9px; background:none}
+.wd-zero i {position:absolute}
+.wd-zero:before {content:""; width:1px; position:absolute; inset:-6px 50%; background:hsl(var(--text-3) / .6)}
+.wd-map {height:100%; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:3px; padding:3px 7px}
+.wd-map>:is(div,button) {display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; border-radius:4px; font-size:11px; line-height:1.15}
+.wd-map span {max-width:96%}
+.wd-map b {font-size:12px}
+.wd-hist {height:100%; padding:6px 10px; display:flex; flex-direction:column}
+.wd-split,.wd-ratio,.wd-plot {display:flex; justify-content:space-between; align-items:center; color:hsl(var(--text-2))}
+.wd-ratio {gap:2px; margin:7px 1px 3px}
+.wd-ratio i {height:4px; border-radius:1px}
+.wd-plot {flex:1; position:relative; font-size:10px; background:repeating-linear-gradient(0deg,hsl(var(--line) / .56) 0 1px, transparent 1px 25%); background-position:0 -17px}
+.wd-plot>div {display:flex; align-items:center; justify-content:flex-end; flex-direction:column; height:100%; flex:1; min-width:0}
+.wd-plot>div:hover {background:hsl(var(--text-3) / .09)}
+.wd-plot i {margin-top:3px; width:72%; background:currentColor; opacity:.88; border-radius:2px 2px 0 0}
+.wd-plot small {font-size:10px; line-height:17px; color:hsl(var(--text-2))}
+@container watch-shell (min-width:800px) {
+  .watch-shell>.watch-replay {padding:5px 10px; margin-bottom:6px; gap:7px}
+  .watch-shell .replay-snapshot {margin:8px 0 10px}
+  .watch-shell .replay-snapshot>div {display:flex; align-items:baseline; gap:8px; justify-content:space-between; padding-inline:1.2cqi}
+  .watch-shell .replay-snapshot dd {font-size:clamp(15px,1.45cqi,22px)}
+}
+@container watch-shell (max-width:1100px) {.wd-deck {grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container watch-shell (max-width:880px) {.wd-deck {grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container watch-shell (max-width:580px) {.wd-deck {grid-template-columns:1fr}}
+@media (prefers-reduced-motion:no-preference) {
+  .wd-meter i,.wd-zero i,.wd-plot i {transition:width .2s ease-out,height .2s ease-out}
+  .wd-map>:is(div,button) {transition:background-color .24s}
+}
+.wd-tiers,.wd-volume {display:grid; height:100%; align-items:center; padding:0 12px}
+.wd-tiers>div {display:grid; grid-template-columns:42px 1fr 40px; align-items:center}
+.wd-tiers b {text-align:right}
+.wd-tiers strong {color:hsl(var(--warn))}
+.wd-dots {display:flex; gap:3px; flex-wrap:wrap}
+.wd-dots i {width:8px; height:8px; background:hsl(var(--up) / .8); border-radius:2px}
+.wd-volume .wd-meter {display:block;margin-top:6px}
+.wd-volume b {font-size:15px;color:hsl(var(--text-1))}
+.wd-map a, .wd-map button {font-size:11px}
+.wd-line > .stock-link-wrap {flex:1; max-width:38%}
+.wd-line > .stock-link-wrap .stock-link {flex:none; max-width:100%}
+.wd-line .wd-tail {margin-left:auto}
+.wd-line > .stock-link-wrap + span:not(.wd-meter) {margin-left:auto}
+.watch-shell .replay-snapshot > div:first-child {padding-inline-start:0}
+@container watch-shell (max-width:1199px) {.wd-universe {display:none}}
+@container watch-shell (min-width:1161px) {
+  .wd-tile {font-size:clamp(12px,.89cqi,16px);--wd-row:clamp(26px,3.6vh,40px)}
+  .wd-tile>header {font-size:clamp(11px,.81cqi,14px)}
+  .wd-tile>header>button {font-size:clamp(13px,.98cqi,17px)}
+  .wd-line a,.wd-line button,.wd-map b {font-size:inherit}
+  .wd-line small,.wd-map>:is(div,button),.wd-plot,.wd-plot small {font-size:clamp(11px,.8cqi,14px)}
+  .wd-line .wd-level {font-size:clamp(11px,.78cqi,14px);min-width:35px}
+  .wd-map>:is(div,button) {box-shadow:inset 0 0 0 1px hsl(var(--highlight)/.04)}
+  .wd-map>:is(div,button):hover {box-shadow:inset 0 0 0 1px hsl(var(--highlight)/.35)}
+  .wd-plot i {background:linear-gradient(currentColor,transparent 185%);border-top:1px solid currentColor}
+  .wd-tile .wd-meter i {mask-image:linear-gradient(to right, #0007,black)}
+  .wd-tile .wd-zero i {opacity:.9}
+}
+@container watch-shell (min-width:1101px) and (max-width:1230px) {
+  .wd-line {gap:4px;padding-inline:7px}
+  .wd-line .wd-level {min-width:29px}
+  .wd-tile>header {padding-inline:6px}
+  .wd-tile>header>button {gap:3px}
+  .wd-tile>header>span {font-size:10px}
+  .wd-plot small,.wd-plot {font-size:10px}
+}
+
+.wd-line button.wd-name {flex:0 1 36%;font-weight:500}
+.wd-line button.wd-name:hover,.wd-line button.wd-name[aria-pressed=true] {color:hsl(var(--accent))}
+.wd-map>button:is(:hover,[aria-pressed=true]) {box-shadow:inset 0 0 0 1.5px hsl(var(--accent))}
+.wd-line:has(:is(button[aria-pressed=true],[data-market-hit])) {background:hsl(var(--accent)/.1);box-shadow:inset 2px 0 hsl(var(--accent))}

@@ -9,6 +9,7 @@
  */
 import type { MouseEvent, ReactNode } from "react";
 
+import { useMarketSelection } from "./MarketSelection";
 import { cn } from "@/lib/utils";
 import { openStock, stockPageHref, useStockDrawer, type StockMeta } from "@/lib/stockDrawer";
 import { useInRouterContext, useNavigate, type NavigateFunction } from "react-router-dom";
@@ -37,7 +38,9 @@ function RoutedStockLink(props: StockLinkProps) {
 function StockLinkView({ code, name, meta, showCode, className, children, navigate }: StockLinkProps & { navigate: NavigateFunction | null }) {
   const active = useStockDrawer((s) => s.current?.symbol === code);
   const label = children ?? (name || code);
-  const date = meta?.date ?? null;
+  const selection = useMarketSelection();
+  const date = meta?.date ?? selection?.day ?? null;
+  const mark = selection?.stock?.code === code ? "stock" : selection?.related.has(code) ? "theme" : undefined;
   // 带着来源的日子去完整页（历史样本看那一天的走势），/s/:symbol 会把查询参数转给个股页
   const href = stockPageHref(code) + (date ? `?date=${encodeURIComponent(date)}` : "");
   // 鼠标停一下 / 键盘移上来就先取分时和日 K：点开抽屉时多半已经到了
@@ -50,11 +53,12 @@ function StockLinkView({ code, name, meta, showCode, className, children, naviga
     e.preventDefault();
     e.stopPropagation();
     if (navigate && (e.metaKey || e.ctrlKey)) { navigate(href); return; }
-    openStock(code, { ...meta, name: name || meta?.name });
+    selection?.chooseStock({ code, name: name || meta?.name || code });
+    openStock(code, { ...meta, ...(date ? {date} : {}), name: name || meta?.name });
   };
   return (
     <span className="stock-link-wrap inline-flex min-w-0 items-baseline gap-1 whitespace-nowrap">
-      <a href={href} onClick={onClick} onPointerEnter={warm} onPointerLeave={cool} onFocus={warm} onBlur={cool} data-stock-link={code} aria-current={active ? "true" : undefined}
+      <a href={href} onClick={onClick} onPointerEnter={warm} onPointerLeave={cool} onFocus={warm} onBlur={cool} data-stock-link={code} data-market-hit={mark} aria-current={active ? "true" : undefined}
         title={`${name || code} ${code} · 点击看个股抽屉，⌘ 点击打开完整页`}
         className={cn("stock-link min-w-0 truncate", className)}>
         {label}

@@ -246,11 +246,19 @@ export function AiDock({ send, configured, copy, renderReplyActions, renderReply
           </button>
         </div>
       </div>
+      {configured && registered && page.context && (
+        <details key={pageKey} className="ai-dock-context shrink-0 border-b border-line text-xs">
+          <summary className="cursor-pointer px-4 py-2 text-2 hover:text-1">查看随提问发送的页面内容</summary>
+          <pre className="max-h-[22dvh] overflow-auto whitespace-pre-wrap break-words bg-layer px-4 py-3 font-sans leading-relaxed text-2">
+            {displayText ? displayText(page.context) : page.context}
+          </pre>
+        </details>
+      )}
       {registered && !page.context && configured && (
         <p role="status" className="shrink-0 border-b border-line px-3 py-1.5 text-xs text-3">本页数据还没取到，只能回答一般问题。</p>
       )}
       {!registered && configured && (
-        <p role="status" className="shrink-0 border-b border-line px-3 py-1.5 text-xs text-3">这一页没有登记数据，回答不会引用页面上的数字。</p>
+        <p role="status" className="shrink-0 border-b border-line px-3 py-1.5 text-xs text-3">本页不附带数据，仅发送你的提问。</p>
       )}
 
       {!configured ? (

@@ -9,6 +9,8 @@ import { cn } from "@/lib/utils";
 import { Caliber } from "./Caliber";
 import { finite, hhmm, pctColor, safeArray, signed, yi } from "./format";
 import type { FirstBoardResult, FirstBoardStock } from "./types";
+import { useState } from "react";
+import { useMarketSelection } from "@/components/MarketSelection";
 import { StockLink } from "@/components/StockLink";
 
 /** 问 AI 这只票为什么涨停:只给已发生的客观数据,约束照 VA 原样(不预测个股、不给参与倾向) */
@@ -27,7 +29,20 @@ export function firstBoardPrompt(date: string, s: FirstBoardStock): string {
 
 export function FirstBoardPanel({ fb, embedded, stockNotes }: { fb: FirstBoardResult; embedded?: boolean; stockNotes?: Map<string, string> }) {
   const draft = useAiDraft();
-  const stocks = safeArray<FirstBoardStock>(fb.stocks);
+  const source = safeArray<FirstBoardStock>(fb.stocks);
+  const selected = useMarketSelection();
+  const [mode, setMode] = useState<"first" | "amount" | "broken">("first");
+  const [query, setQuery] = useState("");
+  const [only, setOnly] = useState(false);
+  const [all, setAll] = useState(false);
+  const related = (s:FirstBoardStock) => selected?.stock ? selected.stock.code === s.code : !!selected?.related.has(s.code);
+  const linked = selected?.stock || selected?.theme;
+  const term = query.trim().toLowerCase();
+  const stocks = selected ? source.filter(s=>(!only || !linked || related(s)) &&
+    (!term || [s.code,s.name,s.reason,s.sector].some(text=>text?.toLowerCase().includes(term)))) : source;
+  if (selected && mode === "amount") stocks.sort((a,b)=>(b.amount ?? -1)-(a.amount ?? -1));
+  if (selected && mode === "broken") stocks.sort((a,b)=>(b.broken_times ?? -1)-(a.broken_times ?? -1));
+  const peak = Math.max(1,...source.map(s=>s.amount ?? 0));
   return (
     <div className={embedded ? "min-w-0" : "glass p-4"}>
       <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -44,17 +59,30 @@ export function FirstBoardPanel({ fb, embedded, stockNotes }: { fb: FirstBoardRe
           涨停 {fb.total_limit_up ?? "—"} 家 · 首板 {fb.first_count ?? "—"} 家{(fb.rebound_count ?? 0) > 0 && `（其中反包 ${fb.rebound_count}）`} · 客观公开榜单，非推荐 / 非预测
         </span>
       </div>
-      {fb.reason_note && (
+      {fb.reason_note && !selected && (
         <p className="mb-2 flex items-start gap-1.5 text-micro text-muted-foreground">
           <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" /> 涨停原因：{fb.reason_note}
         </p>
       )}
       {!fb.available ? (
         <p className="py-4 text-center text-sm text-muted-foreground">首板名单没取到：{fb.reason || "原因不明"}</p>
-      ) : stocks.length === 0 ? (
+      ) : source.length === 0 ? (
         <p className="py-4 text-center text-sm text-muted-foreground">这一天没有首板涨停股</p>
       ) : (
-        <div className="overflow-x-auto">
+        <>
+        {selected && <div className="rd-first-tools">
+          <input type="search" aria-label="筛选首板" placeholder="名称、代码、涨停原因" value={query} onChange={e=>setQuery(e.target.value)} />
+          <select aria-label="首板排序" value={mode} onChange={e=>setMode(e.target.value as typeof mode)}>
+            <option value="first">首封时间 ↑</option><option value="amount">成交额 ↓</option><option value="broken">炸板次数 ↓</option>
+          </select>
+          {linked && <button type="button" aria-pressed={only} onClick={()=>setOnly(!only)}>只看联动 · {source.filter(related).length}</button>}
+          <small>{stocks.length} / {source.length} 只</small>
+          {fb.reason_note && <Caliber text={fb.reason_note}/>}
+          {stocks.length > 8 && <button className="rd-expand" type="button" aria-expanded={all} onClick={()=>setAll(!all)}>{all?"收起明细":"展开全部"}</button>}
+        </div>}
+        <div className={selected ? "rd-first-scroll" : "overflow-x-auto"} data-expanded={all || undefined}
+          key={selected ? [mode,term,only,selected.stock?.code,selected.theme].join("-") : undefined}>
+          {!stocks.length && <p className="py-3 text-caption text-3">没有匹配的首板记录</p>}
           <table className="w-full text-xs">
             <thead className="bg-card">
               <tr className="border-b border-border text-left text-micro text-muted-foreground">
@@ -74,7 +102,9 @@ export function FirstBoardPanel({ fb, embedded, stockNotes }: { fb: FirstBoardRe
                   <td className="num whitespace-nowrap px-2 py-1.5">{s.broken_times > 0 ? <span className="text-warn">{s.broken_times} 次</span> : <span className="text-3">0</span>}</td>
                   <td className="px-2 py-1.5 num">{finite(s.close) ?? "—"}</td>
                   <td className={cn("px-2 py-1.5 num", pctColor(s.ret))}>{signed(s.ret)}</td>
-                  <td className="whitespace-nowrap px-2 py-1.5 num text-muted-foreground">{yi(s.amount)}</td>
+                  <td className="whitespace-nowrap px-2 py-1.5 num text-muted-foreground" style={selected && s.amount != null ? {
+                    background:"linear-gradient(90deg,hsl(var(--accent)/.15) "+s.amount*100/peak+"%,transparent 0)"
+                  }: undefined}>{yi(s.amount)}</td>
                   <td className="whitespace-nowrap px-2 py-1.5 num text-muted-foreground">{yi(s.float_cap)}</td>
                   <td className="max-w-56 px-2 py-1.5 text-micro">{s.reason || <span className="text-muted-foreground">—</span>}</td>
                   <td className="whitespace-nowrap px-2 py-1.5 text-micro text-muted-foreground">{s.sector}</td>
@@ -91,6 +121,7 @@ export function FirstBoardPanel({ fb, embedded, stockNotes }: { fb: FirstBoardRe
             </tbody>
           </table>
         </div>
+        </>
       )}
     </div>
   );

@@ -89,7 +89,7 @@ export function Intel() {
 
       <Panel title={cur.label} meta={cur.desc}>
         {cur.key === "flash" ? (
-          <NewsFlash key={day} day={day} isToday={day === today} />
+          <NewsFlash key={day+(params.get("q")??focused??"")} initial={params.get("q")??focused} day={day} isToday={day === today} />
         ) : cur.key === "filings" || cur.key === "news" ? (
           <MyStocksNews key={`${cur.key}:${focused ?? "mine"}`} kind={cur.key} focused={focused} onKind={(k) => go(k)} />
         ) : (
@@ -97,7 +97,7 @@ export function Intel() {
         )}
       </Panel>
 
-      <p className="mt-3 text-caption text-3">只做公开信息整理：题材标签、涨停和封板时间由程序算，写的是已经发生的事，不推荐、不预测涨跌。消息先后不代表因果。</p>
+      <p className="mt-3 text-caption text-3">公开信息整理 · 题材与封板数据由程序计算。消息先后不代表因果。</p>
       <Disclaimer />
     </div>
   );

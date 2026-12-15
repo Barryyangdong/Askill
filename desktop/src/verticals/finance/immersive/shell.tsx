@@ -118,6 +118,7 @@ export function useSceneShell({ count, route, group, root }: { count: number; ro
     if (urlScene !== stateRef.current.scene) dispatch({ type: "goto", scene: urlScene });
   }, [urlScene, dispatch]);
   useEffect(() => {
+    if (count === 1) return;
     if (state.scene === synced.current && params.get("scene") != null) return;
     synced.current = state.scene;
     setParams(prev => searchWithScene(prev, state.scene), { replace: true });
@@ -175,13 +176,13 @@ export function useSceneShell({ count, route, group, root }: { count: number; ro
 
   // 快捷键（后登记的先拿到：盖住键盘精灵的数字键）
   const drawerOpen = useStockDrawer(s => Boolean(s.current));
-  useHotkey(["left", "right"], e => { dispatch({ type: e.key === "ArrowLeft" ? "prev" : "next" }); }, { description: "上一个 / 下一个场景", group });
-  useHotkey(sceneDigits(count), e => { dispatch({ type: "goto", scene: Number(e.key) }); }, { description: `直达场景 0–${count - 1}`, group });
+  useHotkey(["left", "right"], e => { dispatch({ type: e.key === "ArrowLeft" ? "prev" : "next" }); }, { description: "上一个 / 下一个场景", enabled: count > 1, group });
+  useHotkey(sceneDigits(count), e => { dispatch({ type: "goto", scene: Number(e.key) }); }, { enabled: count > 1, description: `直达场景 0–${count - 1}`, group });
   useHotkey(["up", "down"], e => {
     if (pagesRef.current < 2 || stateRef.current.focus) return false;
     dispatch({ type: "page", dir: e.key === "ArrowUp" ? -1 : 1, pages: pagesRef.current });
-  }, { description: "场景内翻屏（小屏）", group });
-  useHotkey("space", () => { dispatch({ type: "toggleCruise" }); }, { description: "自动巡航 / 暂停", group });
+  }, { description: "场景内翻屏（小屏）", enabled: count > 1, group });
+  useHotkey("space", () => { dispatch({ type: "toggleCruise" }); }, { description: "自动巡航 / 暂停", enabled: count > 1, group });
   useHotkey("f", () => toggleFullscreen(), { description: "浏览器全屏", group });
   useHotkey("enter", () => {
     const tile = document.activeElement?.closest<HTMLElement>(".imm-tile");

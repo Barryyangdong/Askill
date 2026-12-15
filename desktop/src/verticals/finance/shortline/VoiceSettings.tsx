@@ -2,7 +2,8 @@
  * 语音盯盘的界面：页头的开关（VoiceToggle）和「数据」抽屉里的「语音播报」一节（VoiceSettingsBlock）。
  * 两个 *View 组件只收 props（测试直接渲染它们）；带状态的包装读 useVoiceAlerts.ts 里的那一份设置。
  */
-import { Volume2 } from "lucide-react";
+import { Volume2, VolumeX } from "lucide-react";
+import { IconButton } from "@/components/ui/IconButton";
 import { Button } from "@/components/ui/Button";
 import { Switch } from "@/components/ui/Switch";
 import { Tabs } from "@/components/ui/Tabs";
@@ -17,27 +18,29 @@ import {
 export const VOICE_UNSUPPORTED = "这个浏览器不支持语音合成（speechSynthesis），没法播报。";
 const CONTROL = "h-7 rounded border border-line-strong bg-selected px-2 text-caption text-1 disabled:opacity-50";
 
-/** 页头：语音开关 + 最近一条播报的文字（页面内提示，不依赖系统通知） */
+/**
+ * 页头：语音开关，一个带状态的图标按钮（开着亮起、静音换成划掉的喇叭）。
+ * 最近一条播报的文字不再常驻在页头：悬停提示里看得到，读屏照旧实时念（aria-live）；完整记录在「语音播报」面板和「数据」抽屉。
+ */
 export function VoiceToggleView({ on, muted, supported, latest, needsGesture = false, onChange }: {
   on: boolean; muted: boolean; supported: boolean; latest: VoiceItem | null;
   /** 刷新页面后开关仍开着、还没点过页面：浏览器还不让出声 */
   needsGesture?: boolean;
   onChange: (next: boolean) => void;
 }) {
-  const waiting = supported && on && !muted && needsGesture;
-  return (
-    <span className="inline-flex min-w-0 items-center gap-2">
-      {supported && on && latest && <span role="status" aria-live="polite" className="max-w-64 truncate text-caption text-2" title={`${latest.ts} ${latest.text}（${VOICE_STATUS_TEXT[latest.status]}）`}>
-        <span className="num text-3">{latest.ts}</span> {latest.text}
-      </span>}
-      {waiting && <span role="status" title={VOICE_NEEDS_GESTURE} className="whitespace-nowrap text-caption text-warn">点一下页面恢复语音</span>}
-      {!supported && <span className="text-caption text-3">浏览器不支持语音</span>}
-      <Switch on={supported && on} onChange={onChange} disabled={!supported}
-        title={!supported ? VOICE_UNSUPPORTED : on ? "关掉语音播报" : "打开后，新到的急拉、急跌、封板、开板等事件会念出来；规则在「数据」里的「语音播报」"}>
-        <Volume2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />语音{supported && on && muted ? "（静音）" : ""}
-      </Switch>
-    </span>
-  );
+  const active = supported && on;
+  const waiting = active && !muted && needsGesture;
+  const label = !supported ? "语音（浏览器不支持语音）" : active ? (muted ? "语音（静音）：已开" : waiting ? "语音：已开，点一下页面恢复出声" : "语音：已开") : "语音：已关";
+  const hint = !supported ? VOICE_UNSUPPORTED
+    : waiting ? VOICE_NEEDS_GESTURE
+    : active ? (latest ? `最近：${latest.ts} ${latest.text}（${VOICE_STATUS_TEXT[latest.status]}）。点一下关掉语音播报` : "点一下关掉语音播报")
+    : "打开后，新到的急拉、急跌、封板、开板等事件会念出来；规则在「数据」里的「语音播报」";
+  return <>
+    {active && latest && <span role="status" aria-live="polite" className="sr-only"><span>{latest.ts}</span> {latest.text}</span>}
+    {waiting && <span role="status" className="whitespace-nowrap text-caption text-warn">点一下页面恢复语音</span>}
+    <IconButton role="switch" aria-checked={active} label={label} hint={hint} disabled={!supported} active={active}
+      icon={active && !muted ? <Volume2 /> : <VolumeX />} dot={active ? (muted || waiting ? "warn" : "accent") : undefined} onClick={() => onChange(!on)} />
+  </>;
 }
 
 export function VoiceToggle() {

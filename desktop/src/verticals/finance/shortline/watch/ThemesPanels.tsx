@@ -61,6 +61,7 @@ export function AllThemesPanel({ themes }: { themes: WatchThemes }) {
     const hit = focus.stat ? sorted.filter(t => t.code === focus.stat!.code) : [];
     return [...hit, ...sorted.filter(t => !hit.includes(t))];
   }, [data, level, q, sort, focus.stat]);
+  const peak = Math.max(1, ...rows.map(t => Math.abs(t.pct ?? 0)));
   const onSort = (k: string, first?: "asc" | "desc") => setSort(s => nextSort(s, k, first));
   // 二级题材有近千个：先画前一批，滚到底再接着画（开看板不再被这一张表拖住）
   const { limit, tail } = useRevealRows(rows.length);
@@ -93,7 +94,10 @@ export function AllThemesPanel({ themes }: { themes: WatchThemes }) {
                 <td className="r num text-2">{data.lite ? "—" : t.members}</td>
                 <td className="r"><Num value={t.limit_up} digits={0} colorBy={t.limit_up ? "up" : "none"} /></td>
                 <td className="r"><Num value={t.limit_down} digits={0} colorBy={t.limit_down ? "down" : "none"} /></td>
-                <td className="r"><Num value={t.pct} unit="%" signed colorBy="sign" /></td>
+                <td className="r wd-weight">
+                  {t.pct != null && <i aria-hidden="true" style={{ width: 100 * Math.abs(t.pct) / peak + "%", background: t.pct >= 0 ? "hsl(var(--up))" : "hsl(var(--down))" }} />}
+                  <Num value={t.pct} unit="%" signed colorBy="sign" />
+                </td>
               </tr>)}
               {tail(6)}
               {!rows.length && <tr><td colSpan={6} className="wp-empty">{q ? `没有名字里带「${q}」的题材。` : "这一级没有题材。"}</td></tr>}
@@ -140,11 +144,11 @@ export function MembersPanel({ themes }: { themes: WatchThemes }) {
   const link = useWatchLink();
   const d = useWatchData();
   const [own, setOwn] = useState<string | null>(null);
-  const linked = link.group ? link.selection.theme : null;
+  const linked = link.group || link.deck ? link.selection.theme : null;
   const linkedStat = findTheme(themes.view, linked);
   const ownStat = own ? [...(themes.view?.themes?.data?.level2 ?? []), ...(themes.view?.themes?.data?.level1 ?? [])].find(t => t.code === own) ?? null : null;
   const stat = linked ? linkedStat : ownStat ?? defaultTheme(themes);
-  const detail = useThemeDetail(stat?.code ?? null, Boolean(stat), d.mode === "live");
+  const detail = useThemeDetail(stat?.code ?? null, Boolean(stat), d.mode === "live", d.replay);
   const tip = <BoardTip label="题材成分股的口径">{MEMBERS_CALIBER}</BoardTip>;
   const options = themes.view?.themes?.data?.level2.slice(0, 60) ?? [];
   const picker = !linked && options.length > 0 && (
@@ -154,7 +158,7 @@ export function MembersPanel({ themes }: { themes: WatchThemes }) {
   );
   const head = (
     <div className="wp-tools">
-      {linked ? <span className="text-caption text-2">联动 {link.group}：<b className="text-1">{linked}</b></span> : picker}
+      {linked ? <span className="text-caption text-2">{link.deck ? "本页" : "联动 " + link.group} · <b className="text-1">{linked}</b></span> : picker}
       {stat && <span className="num text-caption text-3">加权 <Num value={stat.pct} unit="%" signed colorBy="sign" /> · 涨停 <span className="text-up">{stat.limit_up}</span> · 跌停 {stat.limit_down} · {stat.grade_label}</span>}
     </div>
   );
@@ -177,12 +181,13 @@ export function MembersPanel({ themes }: { themes: WatchThemes }) {
             <MemberRows rows={others} label="其他" />
           </tbody>
         </table>
+        {m.recent_reason && <p className="wp-note" role="status">{m.recent_reason}</p>}
       </div>
     );
   }
   return (
     <Panel title="题材成分股" dense actions={tip} meta={detail.data ? <span className="num">{detail.data.name} · 取到报价 {detail.data.members?.priced ?? 0}/{detail.data.members?.total ?? 0} 只</span> : undefined}>
-      <div className="wp-col">{head}{body}<p className="watch-board-foot">{linked ? "跟着联动选中的题材换；" : "没选题材时显示涨停家数最多的二级题材；"}交易时段约每 30 秒重取一次。</p></div>
+      <div className="wp-col">{head}{body}<p className="watch-board-foot">{linked ? "跟着联动选中的题材换；" : "没选题材时显示涨停家数最多的二级题材；"}{d.replay ? "按当时留存的题材名单，行情仅含当时记录的天梯与龙头。" : "交易时段约每 30 秒重取一次。"}</p></div>
     </Panel>
   );
 }
@@ -225,7 +230,7 @@ export function WatchThemesPanel({ themes }: { themes: WatchThemes }) {
     </div>
   );
   return (
-    <Panel title="自选题材" dense actions={<BoardTip label="自选题材的口径">{ALL_THEMES_CALIBER}自选题材的清单存在本机服务里（自选题材、题材全览两个面板共用），只存题材代码和名字。</BoardTip>}>
+    <Panel title="自选题材" dense actions={<BoardTip label="自选题材的口径">{ALL_THEMES_CALIBER}自选题材的清单{"存在本机服务里"}（自选题材、题材全览两个面板共用），只存题材代码和名字。</BoardTip>}>
       <div className="wp-col">
         {tools}
         {s.error && <p className="wp-note text-warn" role="alert">{s.error}</p>}
@@ -277,12 +282,14 @@ function OverviewColumn({ code, name, stat, linked, tag }: { code: string; name:
   const detail = useThemeDetail(code, !replay, true);
   const members = detail.data?.members ? [...detail.data.members.ranked, ...detail.data.members.others].sort((a, b) => (b.pct ?? -99) - (a.pct ?? -99)) : null;
   return (
-    <section aria-label={name}>
+    <section aria-label={name} style={replay && stat?.pct != null ? {
+      backgroundColor: `hsl(var(--${stat.pct >= 0 ? "up" : "down"}) / ${Math.min(.27, Math.abs(stat.pct) * .035)})`,
+    } : undefined}>
       <header>
         <p className="flex items-baseline gap-1.5 truncate text-body font-semibold text-1"><ThemeTag tag={stat?.name ?? name} />{linked && <span className="wp-sub font-normal">联动</span>}{tag && <span className="wp-sub font-normal">{tag}</span>}</p>
         <p className="num text-caption text-3">{stat ? <>加权 <Num value={stat.pct} unit="%" signed colorBy="sign" /> · 涨停 <span className="text-up">{stat.limit_up}</span> · 跌停 <span className={stat.limit_down ? "text-down" : undefined}>{stat.limit_down}</span></> : "读数里没有它"}</p>
       </header>
-      {replay ? <p className="wp-note" role="status">回放时只有题材一级的读数，成分股逐只的报价不留帧。</p>
+      {replay ? null
         : detail.error ? <p className="wp-note" role="alert">成分股没取到：{detail.error}</p>
         : !detail.data ? <p className="wp-note" role="status">在取成分股…</p>
         : !members ? <p className="wp-note">成分股没取到：{detail.data.members_reason ?? "原因不明"}</p>
@@ -298,6 +305,7 @@ function OverviewColumn({ code, name, stat, linked, tag }: { code: string; name:
 }
 
 export function ThemeOverviewPanel({ themes }: { themes: WatchThemes }) {
+  const replay = useWatchData().mode === "replay";
   const s = useThemePicks();
   useEffect(() => { s.hydrate(); }, [s.hydrate]);
   const stats = useAllStats(themes);
@@ -316,7 +324,10 @@ export function ThemeOverviewPanel({ themes }: { themes: WatchThemes }) {
         {focus.active && focus.reason && <LinkFocusBar focus={focus} what="题材全览" />}
         {!s.loaded ? <p className="wp-empty" role="status">在取自选题材…</p>
           : !cols.length ? <div className="wp-empty"><p>{themes.view ? "还没有自选题材，今天也还没有涨停的题材。" : "还没有自选题材。"}</p><p className="mt-1 text-caption">在「自选题材」面板里输入题材名添加，或在「全部题材」里点 ☆；也可以在别的面板点一个题材，这里跟着联动显示。</p></div>
-          : <div className="wp-overview">{cols.map(c => <OverviewColumn key={c.code} code={c.code} name={c.name} stat={stats.get(c.code) ?? null} linked={c.linked} tag={c.top ? "涨停最多" : undefined} />)}</div>}
+          : <>
+              {replay && <p className="wp-note" role="status">回放仅保留题材读数，未记录逐股报价。</p>}
+              <div className={replay ? "wp-overview wd-tiles" : "wp-overview"}>{cols.map(c => <OverviewColumn key={c.code} code={c.code} name={c.name} stat={stats.get(c.code) ?? null} linked={c.linked} tag={c.top ? "涨停最多" : undefined} />)}</div>
+            </>}
       </div>
     </Panel>
   );

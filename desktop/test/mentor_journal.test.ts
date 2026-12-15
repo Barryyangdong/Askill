@@ -162,7 +162,9 @@ test("日期轨列出他看过的交易日，同一天多版显示版数，当�
     assert.match(empty, /模拟视角/, "没有手记时模拟视角标签也在");
     assert.match(empty, /让他看这一天的盘/);
     assert.doesNotMatch(empty, /重新生成|模式适配 \d/);
-    assert.match(text({ list: { ...list(), days: [] }, date: "" }), /还没看过盘 .*退学炒股还没看过盘。/);
+    const noHistory = text({ list: { ...list(), days: [] }, date: "" });
+    assert.match(noHistory, /退学炒股还没看过盘。/);
+    assert.doesNotMatch(noHistory, /看过的日子/, "首次生成前不显示空历史轨");
     // 没选日子：圆桌在看 12-01，而他只写到 11-30 —— 显示 12-01 还没看盘，不拿旧的一篇顶上
     const behind = text({ list: list(), date: "", latestDate: "2026-12-01" });
     assert.match(behind, /2026-12-01 退学炒股还没看盘。/);

@@ -23,3 +23,19 @@ export function watchStatus(v: Pick<WatchView, "date" | "clock" | "phase" | "pha
   if (opts.error) return { kind: "error", text: `${v.phase_label} ${clock} · 这次没取到，显示上一次的` };
   return { kind: v.detecting ? "live" : "idle", text: `${v.phase_label} ${clock}` };
 }
+
+/** 状态芯片上的那一句（不超过十来个字）和状态点的颜色；完整说明在点开的详情里 */
+export interface WatchChip { tone: "live" | "idle" | "warn" | "accent"; text: string }
+
+export function watchChip(v: (Pick<WatchView, "date" | "clock" | "phase" | "phase_label" | "trading_day" | "quote_day" | "detecting"> & Pick<Partial<WatchView>, "updating">) | null,
+  opts: { replay?: { date: string | null; clock: string } | null; error?: string | null; paused?: boolean } = {}): WatchChip {
+  if (opts.replay) return { tone: "accent", text: `回放 ${(opts.replay.date ?? "").slice(5)} ${opts.replay.clock.slice(0, 5)}`.replace(/\s+/g, " ").trim() };
+  if (!v) return opts.error ? { tone: "warn", text: "行情没取到" } : { tone: "idle", text: "正在取行情" };
+  // 保留上次行情时，刷新失败的提示优先于旧快照上的更新中、收盘和休市状态。
+  if (opts.error && !opts.paused) return { tone: "warn", text: "刷新失败 · 上次行情" };
+  if (v.updating) return { tone: "idle", text: "更新中" };
+  if (v.trading_day === false || v.phase === "weekend") return { tone: "idle", text: `休市 · ${(v.quote_day ?? "—").slice(5) || "—"} 定格` };
+  if (v.phase === "closed") return { tone: "idle", text: `已收盘 · ${v.date.slice(5)} 定格` };
+  if (opts.paused) return { tone: "warn", text: "后台暂停中" };
+  return { tone: v.detecting ? "live" : "idle", text: `${v.phase_label} ${v.clock.slice(0, 8)}` };
+}

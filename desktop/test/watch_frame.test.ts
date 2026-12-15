@@ -102,18 +102,19 @@ test("注册表：每个面板都有说明、默认尺寸不小于最小尺寸�
   }
 });
 
-test("默认模版：注册表里的面板一个不落、不重叠、不出界；默认都不联动", () => {
+test("默认模版：注册表里的面板一个不落（页头已有同一份内容的「交易阶段与报价」除外）、不重叠、不出界；默认都不联动", () => {
   const items = defaultItems();
-  assert.deepEqual(items.map(it => it.panel).sort(), TODAY_PANELS.map(p => p.id).sort());
+  assert.deepEqual(items.map(it => it.panel).sort(), TODAY_PANELS.filter(p => !p.offDefault).map(p => p.id).sort());
+  assert.deepEqual(TODAY_PANELS.filter(p => p.offDefault).map(p => p.id), ["status"], "状态在页头的状态标里，默认版面不再放一份；面板库里还能加");
   assert.deepEqual(layoutIssues(items, BOARD_COLS), []);
   for (const it of items) {
     const meta = TODAY_PANELS.find(p => p.id === it.panel)!;
     assert.ok(it.w >= meta.min.w && it.h >= meta.min.h, it.panel);
     assert.equal(it.link, 0, it.panel);
   }
-  // 首屏：状态行、指标带通栏，连板天梯在左、涨跌分布在右
+  // 首屏：指标带通栏打头，连板天梯在左、涨跌分布在右
   const of = (id: string) => items.find(it => it.panel === id)!;
-  assert.deepEqual([of("status").y, of("status").w, of("band").w], [0, 24, 24]);
+  assert.deepEqual([of("band").y, of("band").w], [0, 24]);
   assert.ok(of("liveLadder").x === 0 && of("breadth").x >= of("liveLadder").w);
   // 注册表里新加、没排进默认版面的面板：接在最下面
   const extra = { ...TODAY_PANELS[0]!, id: "新面板" };
@@ -173,7 +174,8 @@ test("模版：新建、改名保存、设默认、删除；面板库的计数�
   assert.equal(full.templates.length, TEMPLATE_MAX);
   assert.equal(createTemplate(full), null);
 
-  const items = defaultItems();
+  assert.equal(canAddPanel(defaultItems(), "status"), true, "默认版面里没有状态行，面板库里能加");
+  const items = addPanel(defaultItems(), "status");
   assert.equal(canAddPanel(items, "status"), false);
   assert.equal(addPanel(items, "status").length, items.length);
   const twice = addPanel(items, "ranks");
@@ -212,11 +214,11 @@ test("联动：选中态的样式只圈自己这一格里的那只票和那个�
 
 // ---------------------------------------------------------------- 回放
 
-const slot = (s: string, saved: boolean) => ({ slot: s, window_end: s, state: saved ? "saved" : "missing", reason: saved ? null : "没存", snapshot: saved ? { slot: s, clock: s } : null });
+const slot = (s: string, saved: boolean) => ({ slot: s, window_end: s, state: saved ? "saved" : "missing", reason: saved ? null : "没存", snapshot: saved ? { slot: s, clock: s, date: "2026-12-02", captured_at: `2026-12-02T${s}:00+08:00` } : null });
 const INTRADAY = {
   date: "2026-12-02", today: false, trading_day: true,
   slots: [slot("09:35", true), slot("10:00", true), slot("10:30", true), slot("11:30", false), slot("14:00", true), slot("15:00", true)],
-  auction: { slot: "09:25" }, auction_reason: null,
+  auction: { slot: "09:25", date: "2026-12-02", captured_at: "2026-12-02T09:25:00+08:00" }, auction_reason: null,
   checks: { set_date: "2026-12-01", items: [{ id: "c1", points: [{ slot: "09:35" }, { slot: "10:30" }, { slot: "15:00" }] }] },
   warnings: [], gaps: [], basis_labels: {}, source: "", generated_at: "",
 } as any;
@@ -257,7 +259,14 @@ test("回放控制：进入、播放暂停、倍速、拖动、重来、走到 1
 test("回放帧：时点快照按时刻裁开，后面的时点改回待存、验证读数只留到这一刻；帧按「不晚于这一分钟的最后一帧」取", () => {
   const cut = cutIntraday(INTRADAY, 10 * 60 + 10);
   assert.deepEqual(cut.slots.map((s: { state: string }) => s.state), ["saved", "saved", "upcoming", "upcoming", "upcoming", "upcoming"]);
-  assert.deepEqual(cut.checks.items[0].points.map((p: { slot: string }) => p.slot), ["09:35"]);
+  assert.deepEqual(cut.checks.items, [], "没有版本的人工条件不进入回放");
+  const delayed = structuredClone(INTRADAY);
+  delayed.slots[0].snapshot.captured_at = "2026-12-02T09:38:23+08:00";
+  assert.equal(cutIntraday(delayed, 576).slots[0]?.snapshot, null);
+  assert.ok(cutIntraday(delayed, 578).slots[0]?.snapshot);
+  assert.equal(cutIntraday(delayed, 578, Date.parse("2026-12-02T09:38:22+08:00")).slots[0]?.snapshot, null);
+  assert.ok(cutIntraday(delayed, 578, Date.parse("2026-12-02T09:38:23+08:00")).slots[0]?.snapshot);
+  assert.equal(snapshotSource(delayed).marks[0], 578);
   assert.ok(cut.auction);
   assert.equal(cutIntraday(INTRADAY, 9 * 60 + 20).auction, null);
   assert.equal(INTRADAY.slots[2].state, "saved", "不改原对象");

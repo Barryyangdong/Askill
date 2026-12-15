@@ -6,7 +6,11 @@
 import type { ReactNode } from "react";
 import { CalendarClock, Flame, Layers, TrendingUp, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { ContextHelp } from "@/components/ui/ContextHelp";
+import { useMarketSelection } from "@/components/MarketSelection";
+import { ReviewCycle } from "./ReviewCycle";
+import { FractionBar } from "./ReviewBreakdowns";
+import { InfoTip } from "../review/blocks/InfoTip";
+import { InPanelHead } from "./watch/headSlot";
 import { coverageNote, finite, ladderNote, ladderRows, pctColor, plain, rate, safeArray, safeRecord, signed, trendColor } from "./format";
 import type { ConsecPremium, EmotionCycle, LadderGap, MoneyEffect, Promotion, PromotionTier } from "./types";
 
@@ -22,7 +26,7 @@ export function Card({ icon: Icon, title, hint, caliber, available, reason, chil
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Icon className="h-4 w-4 text-3" />
         <h3 className="text-sm font-semibold">{title}</h3>
-        <ContextHelp label="口径">{hint}{caliber && <p className="mt-2 whitespace-pre-line">{plain(caliber)}</p>}</ContextHelp>
+        <InPanelHead><InfoTip label={`${title}的口径`}>{hint}{caliber && <span className="mt-2 block whitespace-pre-line">{plain(caliber)}</span>}</InfoTip></InPanelHead>
       </div>
       {available ? children : (
         <p className="text-sm text-muted-foreground">这一项没算出来{reason ? `:${plain(reason)}` : ""}</p>
@@ -47,6 +51,7 @@ function Partial({ c }: { c?: Parameters<typeof coverageNote>[0] }) {
 }
 
 export function MoneyEffectCard({ me }: { me: MoneyEffect }) {
+  const market = useMarketSelection();
   return (
     <Card
       icon={Flame} title="昨日涨停股表现"
@@ -68,6 +73,7 @@ export function MoneyEffectCard({ me }: { me: MoneyEffect }) {
         <span>翻红率 <b className="text-1">{rate(me.positive_rate)}</b></span>
         <span>再度涨停 <b className="text-1">{rate(me.limit_up_again_rate)}</b></span>
       </div>
+      {market && <div title="翻红率"><FractionBar value={me.positive_rate} color="up"/></div>}
       <Partial c={me} />
     </Card>
   );
@@ -104,6 +110,7 @@ export function PromotionCard({ pr }: { pr: Promotion }) {
 }
 
 export function ConsecPremiumCard({ cp }: { cp: ConsecPremium }) {
+  const market = useMarketSelection();
   return (
     <Card
       icon={Layers} title="昨日连板股溢价"
@@ -121,6 +128,7 @@ export function ConsecPremiumCard({ cp }: { cp: ConsecPremium }) {
         <span>样本 {cp.sample ?? "—"} 只</span>
         <span>翻红率 <b className="text-1">{rate(cp.positive_rate)}</b></span>
       </div>
+      {market && <div title="翻红率"><FractionBar value={cp.positive_rate} color="up"/></div>}
       <Partial c={cp} />
     </Card>
   );
@@ -153,6 +161,7 @@ export function LadderCard({ lg }: { lg: LadderGap }) {
 }
 
 export function CycleCard({ cy }: { cy: EmotionCycle }) {
+  const market = useMarketSelection();
   const series = safeArray<NonNullable<EmotionCycle["series"]>[number]>(cy.series);
   return (
     <Card
@@ -170,6 +179,14 @@ export function CycleCard({ cy }: { cy: EmotionCycle }) {
         <Stat label={`起点 ${cy.trough_date ?? "—"}`} value={`第 ${cy.day_n ?? "—"} 天`} />
         <Stat label="涨停池周期分" value={finite(cy.current_score) != null ? finite(cy.current_score)!.toFixed(2) : "—"} valueClass={trendColor(cy.trend)} />
       </div>
+      {market?.day ? <>
+        <ReviewCycle cycle={cy} day={market.day}/>
+        <div className="rd-cycle-meta">
+          近 {cy.window ?? "—"} 日 · 起点标红 · 启发式划分
+          <b className={trendColor(cy.trend)}>{cy.trend}</b>
+          {finite(cy.pctile) != null && <span>分位 {rate(cy.pctile)}</span>}
+        </div>
+      </> : <>
       <p className="mt-2 text-micro leading-relaxed text-3">
         启发式，不是精确周期划分。全市场压成一个数，而不同题材可能同时处在启动 / 高潮 / 退潮。
       </p>
@@ -207,6 +224,7 @@ export function CycleCard({ cy }: { cy: EmotionCycle }) {
           <span className="ml-2 font-bold text-1">加粗</span> 这一天
         </>}
       </p>
+      </>}
       {cy.requested_window != null && cy.window != null && cy.window < cy.requested_window && (
         <p role="status" className="mt-1 text-micro text-warn">要的是 {cy.requested_window} 天，只取到 {cy.window} 天</p>
       )}

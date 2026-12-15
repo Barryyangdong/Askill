@@ -20,6 +20,7 @@ function harness(path:string, dependencies:Record<string,any>) {
       useReviewDay: () => ({head: null, defaultDay: null, day: null, panels: {emotion: {state: 'loading'}}, headBusy: true, bad: null, noDay: null, blocked: null}),
       useMarketRefresh: () => ({busy: false, refresh: async () => {}}),
     },
+    '../review/useFold': {useFold: (_key: string, initial: unknown) => [initial, () => {}]},
     ...dependencies,
   };
   let interval:any; let slots:any[]=[], i=0, effects:any[]=[], pending:any[]=[];
@@ -40,8 +41,9 @@ function harness(path:string, dependencies:Record<string,any>) {
 }
 const tick=async()=>{for(let i=0;i<5;i++)await Promise.resolve();};
 
-function nodes(x:any):any[]{if(!x)return [];if(Array.isArray(x))return x.flatMap(nodes);if(typeof x!=='object')return [];return [x,...nodes(x.props?.children),...nodes(x.props?.actions)];}
-function words(x:any):string{if(x==null)return '';if(Array.isArray(x))return x.map(words).join(' ');if(typeof x==='object')return words(x.props?.children);return String(x);}
+// 页头的取数状态（status）收在状态标的弹层里，也算页面上看得到的内容
+function nodes(x:any):any[]{if(!x)return [];if(Array.isArray(x))return x.flatMap(nodes);if(typeof x!=='object')return [];return [x,...nodes(x.props?.children),...nodes(x.props?.actions),...nodes(x.props?.status)];}
+function words(x:any):string{if(x==null)return '';if(Array.isArray(x))return x.map(words).join(' ');if(typeof x==='object')return x.props?.status==null?words(x.props?.children):[words(x.props?.children),words(x.props.status)].join(' ');return String(x);}
 const overview=(unread:number,title='合成提醒')=>({inbox:{total:1,unread,items:[{id:'m',title,read:!unread,lines:['原消息'],at:'',kind:'message'}]},jobs:[],settings:{quiet:{enabled:false,from:'22:00',to:'07:00'},webhooks:[]},scheduler:{}});
 test('收件箱标题和原消息正文跟随屏幕隐私设置',async()=>{
  const message='成本价 23.45 元，持有 300 股';

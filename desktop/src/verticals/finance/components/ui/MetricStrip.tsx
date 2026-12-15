@@ -12,17 +12,22 @@ export interface Metric {
   delta?: ReactNode;
   /** 标签悬停说明（口径） */
   hint?: string;
+  /** 这一格偏向哪边（涨 / 跌色），画成格子左边一道细色线；不给就是中性 */
+  tone?: "up" | "down";
 }
 
-/** 指标带：一行多格，格间 1px 竖线分隔；每格 = 11px 标签 + 22px 数值 + 12px 变化量。窄屏自动折成 2 列。 */
-export function MetricStrip({ items, className, "aria-label": label }: { items: Metric[]; className?: string; "aria-label"?: string }) {
+/**
+ * 指标卡一排（全站的读数排都用它）：一格一张卡 —— 小号淡标签 + 大数字 + 可选的细线和次级读数；数字等宽。
+ * 放不下自动折行。size="sm" 小一号（一排超过六格时）；放在面板 / 浮层里自动小一号、卡片垫高一层。样式在 index.css 的 .metric-cards。
+ */
+export function MetricStrip({ items, className, size, "aria-label": label }: { items: Metric[]; className?: string; size?: "sm" | "md"; "aria-label"?: string }) {
   return (
-    <dl aria-label={label} className={cn("panel metric-strip", className)}>
+    <dl aria-label={label} data-size={size === "sm" ? "sm" : undefined} className={cn("metric-strip metric-cards", className)}>
       {items.map((m, i) => (
-        <div key={m.key ?? i} className="metric-strip-cell">
-          <dt className="truncate text-micro text-2" title={m.hint}>{m.label}</dt>
-          <dd className="mt-1 truncate text-metric font-semibold text-1">{m.value}</dd>
-          {m.delta != null && <dd className="mt-0.5 truncate text-caption text-2">{m.delta}</dd>}
+        <div key={m.key ?? i} className="metric-strip-cell" data-tone={m.tone}>
+          <dt className="truncate" title={m.hint}>{m.label}</dt>
+          <dd className="num truncate text-1">{m.value}</dd>
+          {m.delta != null && <dd className="truncate text-caption">{m.delta}</dd>}
         </div>
       ))}
     </dl>

@@ -1,3 +1,6 @@
+import { ReviewSelection, SelectionChip } from "@/components/MarketSelection";
+import "./reviewDetails.css";
+import { TopicExplorer } from "../review/feed/MarketOverview";
 /**
  * 盘面复盘（/shortline）的非全屏模式：一条可以快速扫读的信息流。
  * ┌ 盘中说明条（顶栏切到「盘中」时：当天盘中读数 + 回落到最近收盘日的说明）
@@ -16,8 +19,8 @@ import { useEffect, type ReactNode } from "react";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { JourneyLink as Link } from "@/components/JourneyLink";
 import { DataState } from "@/components/ui/DataState";
-import { ReviewMarketCharts } from "@/components/ReviewMarketCharts";
-import { ReviewSentimentRhythm } from "@/components/ReviewSentimentRhythm";
+import { ReviewMarketCharts, hasMarketCharts } from "@/components/ReviewMarketCharts";
+import { ReviewSentimentRhythm, rhythmQuery } from "@/components/ReviewSentimentRhythm";
 import { useTradingDay } from "@/lib/tradingDay";
 import { useMarketReview, type DetailKey, type ReviewData } from "../pages/DailyReview";
 import type { ReviewMode } from "@/lib/dailyReviewData";
@@ -25,7 +28,7 @@ import { composedRender } from "../review/sections";
 import type { ReviewSectionId } from "../review/panelRegistry";
 import { coreReadings, panelChanges, readingChange, type FeedSectionId } from "../review/readingRules";
 import { REVIEW_SECTION_META, feedUnitsOf, sectionReadout, type FeedPanelMeta } from "../review/panelRegistry";
-import { reviewPanel, type PanelToday } from "../review/panels";
+import { hasVerify, panelsLocal, reviewPanel, type PanelToday } from "../review/panels";
 import { PanelVariantContext } from "../review/panelVariant";
 import { MetricBand } from "../review/blocks/MetricBand";
 import { BreadthCard, ExchangeBreakdown } from "../review/blocks/BreadthCard";
@@ -71,6 +74,7 @@ function Body<T>({ p, name, skeleton = "text", children }: { p: Panel<T>; name: 
 }
 
 type BoardProps = {
+  heading?: HTMLElement | null;
   /** 业务日（后端确认过的复盘日）；用于今日情绪那几块和次日验证 */
   day: string | null;
   /** 用户选的日子（地址里的 ?date=）；不给 = 默认复盘日 */
@@ -84,12 +88,18 @@ type BoardProps = {
   onVerify: () => void;
   /** 吸顶条右侧附加的操作（如「沉浸式」入口） */
   actions?: ReactNode;
+  /** 「只看变化」由页头的开关管（页面传进来）；不传就用自己的状态，开关画在章节条右侧 */
+  onlyChanges?: boolean;
 };
 
-export function ReviewBoard({ day, date, recentDay, mode, panels, onThemes, onVerify, actions }: BoardProps) {
-  const { data } = useMarketReview({ day: date, recentDay, mode, section: "overview", lazyDetails: true });
+/** 「只看变化」记在哪（页头开关和信息流读同一个键） */
+export const ONLY_CHANGES_KEY = "feed:only-changes";
+
+export function ReviewBoard({ heading, day, date, recentDay, mode, panels, onThemes, onVerify, actions, onlyChanges: onlyChangesProp }: BoardProps) {
+  const { data } = useMarketReview({ day: date, recentDay, mode, section: "overview", lazyDetails: true, hintDay: day });
   const { readings, pending, band } = useFeedReadings(data, panels);
-  const [onlyChanges, setOnlyChanges] = useFold("feed:only-changes", false);
+  const [ownOnlyChanges, setOnlyChanges] = useFold(ONLY_CHANGES_KEY, false);
+  const onlyChanges = onlyChangesProp ?? ownOnlyChanges;
   const td = useTradingDay();
 
   // 右上角 AI 聊的就是这一页（原来由今日情绪那一块登记）
@@ -113,21 +123,21 @@ export function ReviewBoard({ day, date, recentDay, mode, panels, onThemes, onVe
   const views: Record<string, ReactNode> = {
     // 指标带放在页头
     "market.band": null,
-    "market.charts": data.day ? <ReviewMarketCharts day={data.day} height={236} /> : null,
+    "market.charts": data.day ? <ReviewMarketCharts day={data.day} height={164} /> : null,
     "market.indices": data.variant === "historical" ? null : <IndexQuotes layout="list" indices={data.R.trend?.indices ?? []} done={partDone("trend")} error={partError("trend")} onRetry={data.onRetryParts} />,
     "market.breadth": <BreadthCard part="chart" breadth={data.breadth} page={data.page} done={partDone("breadth")}
       error={data.breadthError || (data.breadth ? "" : partError("breadth"))} onRetry={data.onRetryParts} />,
     "market.exchanges": <ExchangeBreakdown breadth={data.breadth} done={partDone("breadth")}
       error={data.breadthError || (data.breadth ? "" : partError("breadth"))} onRetry={data.onRetryParts} />,
     "market.live": data.liveAvailable && !data.fellBack ? <Link to="/watch" className="feed-inline-link">看今日盘中</Link> : null,
-    "emotion.rhythm": data.day ? <ReviewSentimentRhythm key={data.day} day={data.day} height={208} /> : null,
+    "emotion.rhythm": data.day ? <ReviewSentimentRhythm key={data.day} day={data.day} height={148} /> : null,
     "emotion.cycle": <Body p={cycle} name="涨停池周期位置">{c => <CycleCard cy={c.cycle ?? OFF} />}</Body>,
     "emotion.money": <Body p={emotion} name="昨日涨停股表现" skeleton="metric">{r => <MoneyEffectCard me={r.money_effect ?? (OFF as MoneyEffect)} />}</Body>,
     "emotion.premium": <Body p={emotion} name="昨日连板股溢价" skeleton="metric">{r => <ConsecPremiumCard cp={r.consec_premium ?? (OFF as ConsecPremium)} />}</Body>,
     "emotion.matrix": <Body p={facts} name="分板位反馈" skeleton="table">{f => <Matrix fm={f.feedback} />}</Body>,
     "emotion.loss": <Body p={facts} name="亏损分布">{f => <LossEffectSection le={f.loss_effect} />}</Body>,
     "relay.ladder": <LadderBoard p={ladder} />,
-    "relay.firstboard": <Body p={firstboard} name="首板明细" skeleton="table">{fb => <FirstBoardPanel fb={fb} />}</Body>,
+    "relay.firstboard": <Body p={firstboard} name="首板明细" skeleton="table">{fb => <FirstBoardPanel key={fb.date} fb={fb} />}</Body>,
     "relay.lianban": <Demand data={data} need={["indicators"]}><LianbanTable short={data.R.short} page={data.page} flat /></Demand>,
     "relay.seal": <Body p={facts} name="封板质量" skeleton="metric">{f => <SealQualitySection sq={f.seal_quality} />}</Body>,
     "relay.system": <Body p={facts} name="不同涨跌幅制度">{f => <BoardSystemSection bb={f.by_board} />}</Body>,
@@ -141,6 +151,19 @@ export function ReviewBoard({ day, date, recentDay, mode, panels, onThemes, onVe
     "themes.tiers": ["tiers"], "themes.funds": ["funds"], "themes.dragon": ["funds"], "background.charts": ["indicators"],
   };
   const today: PanelToday = { day, panels, onThemes, onVerify };
+  /** 单独写了画法的块有没有现成数据（本机缓存 / 这一屏已取到的）：有就直接画，不等滚到附近；其余按块里的注册表面板判断 */
+  const arrived = (p: Panel<unknown>) => p.state === "done";
+  const localOf: Record<string, () => boolean> = {
+    "market.charts": () => Boolean(data.day && hasMarketCharts(data.day)),
+    "emotion.rhythm": () => Boolean(data.day && rhythmQuery.has(data.day)),
+    "emotion.cycle": () => arrived(cycle), "emotion.money": () => arrived(emotion), "emotion.premium": () => arrived(emotion),
+    "emotion.matrix": () => arrived(facts), "emotion.loss": () => arrived(facts), "relay.seal": () => arrived(facts), "relay.system": () => arrived(facts),
+    "themes.timing": () => arrived(facts), "risk.events": () => arrived(facts),
+    "relay.ladder": () => arrived(ladder), "relay.firstboard": () => arrived(firstboard), "themes.tree": () => arrived(themes),
+    "relay.lianban": () => Boolean(data.R.short),
+    "risk.check": () => Boolean(day && hasVerify(day)),
+  };
+  const eagerOf = (unit: FeedPanelMeta) => Boolean(unit.lazy) && (localOf[unit.id]?.() ?? panelsLocal(unit.panels, { data, today }));
   const nodeOf = (unit: FeedPanelMeta): ReactNode => {
     if (unit.id in views) return views[unit.id];
     // 沿用 6 段版面里同一块的合成版式（并排的图、带摘要的龙虎榜）
@@ -153,7 +176,7 @@ export function ReviewBoard({ day, date, recentDay, mode, panels, onThemes, onVe
   };
   const itemsOf = (section: ReviewSectionId): FeedItem[] => feedUnitsOf(section).flatMap(unit => {
     const node = nodeOf(unit);
-    return node == null || node === false ? [] : [{ meta: unit, node }];
+    return node == null || node === false ? [] : [{ meta: unit, node, eager: eagerOf(unit) }];
   });
 
   const chapters = REVIEW_SECTION_META.map(section => ({ section, items: itemsOf(section.id) }));
@@ -178,16 +201,20 @@ export function ReviewBoard({ day, date, recentDay, mode, panels, onThemes, onVe
   </>;
   const heroLoading = !readings.breadthLabel && readings.limitUp == null && (pending.market || pending.emotion);
   const conclusion = conclusionOf(readings);
+  // 当日题材（公开读数）：交给联动选择
+  const themeRows = themes.state === "done" && themes.result?.tree?.available !== false ? themes.result?.tree?.themes ?? [] : [];
+  const overview = day && day === shown && !onlyChanges ? <TopicExplorer key={day} day={day} panels={panels} onThemes={onThemes} /> : null;
 
   // tabIndex=-1：点一下正文焦点就落进信息流，J / K 才换章；没点过时字母都交给键盘精灵
-  return <div className="review-feed" tabIndex={-1} data-only-changes={onlyChanges || undefined}>
+  return <ReviewSelection day={shown ?? ""} themes={themes.state === "done" && themes.result?.date === shown ? themeRows : []}>
+  <div className="review-feed" tabIndex={-1} data-only-changes={onlyChanges || undefined}>
     {data.fellBack && <LivePulse day={shown} onClose={() => td.setMode("close")} />}
-    <FeedHero readings={readings} loading={heroLoading} meta={meta}>
+    <FeedHero heading={heading} readings={readings} loading={heroLoading} meta={meta} map={overview}>
       <MetricBand data={data} extra={band} onlyChanges={onlyChanges} />
     </FeedHero>
-    <FeedBar chapters={nav} core={coreReadings(readings)} onlyChanges={onlyChanges} onToggleChanges={() => setOnlyChanges(!onlyChanges)} extra={actions}
+    <FeedBar chapters={nav} core={coreReadings(readings)} onlyChanges={onlyChanges} onToggleChanges={onlyChangesProp == null ? () => setOnlyChanges(!onlyChanges) : undefined} extra={<><SelectionChip />{actions}</>}
       conclusion={conclusion.length ? <ConclusionParts parts={conclusion} compact /> : <span className="text-3">{shown ?? "盘面"}</span>} />
     {chapters.map(({ section, items }, index) => <FeedChapter key={section.id} id={section.id as ReviewSectionId} index={index} title={section.title}
       items={items} readings={readings} onlyChanges={onlyChanges} pending={pending[section.id as FeedSectionId]} />)}
-  </div>;
+  </div></ReviewSelection>;
 }

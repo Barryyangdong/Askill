@@ -14,18 +14,18 @@ export function readPalette(): ChartPalette {
   // 没有页面时（界面测试在 Node 里渲染）一律用下面的兜底色
   const s = typeof document === "undefined" ? null : getComputedStyle(document.documentElement);
   return {
-    text: token(s, "--text-3", "#646C78"),
-    grid: token(s, "--line", "#1C2027"),
-    axis: token(s, "--line-strong", "#2A2F38"),
-    strong: token(s, "--text-1", "#E8EAED"),
-    // 主序列用主文字色，不再用品牌蓝（规范：系列色 白 / 琥珀 / 蓝 / 灰，红绿只表示涨跌）
-    primary: token(s, "--text-1", "#E8EAED"),
-    benchmark: token(s, "--warn", "#F5A524"),
-    rise: token(s, "--up", "#F23645"),
-    fall: token(s, "--down", "#12B76A"),
-    neutral: token(s, "--bg-2", "#14171C"),
-    tooltipBg: token(s, "--bg-2", "#14171C"),
-    tooltipText: token(s, "--text-1", "#E8EAED"),
+    text: token(s, "--text-3", "#95A8BC"),
+    grid: token(s, "--line", "#232E39"),
+    axis: token(s, "--line-strong", "#3D4C5C"),
+    strong: token(s, "--text-1", "#EEF5FC"),
+    // 主线与缩略走势共用强调色，涨跌和比较基准分开编码。
+    primary: token(s, "--accent", "#64DDF5"),
+    benchmark: token(s, "--warn", "#F6BC70"),
+    rise: token(s, "--up", "#FF7482"),
+    fall: token(s, "--down", "#44D6A3"),
+    neutral: token(s, "--bg-2", "#17212C"),
+    tooltipBg: token(s, "--bg-2", "#17212C"),
+    tooltipText: token(s, "--text-1", "#EEF5FC"),
   };
 }
 

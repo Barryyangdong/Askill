@@ -1,7 +1,10 @@
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { NewsReview, ThemePairing } from "../../../../../orchestrator/src/finance/contract/news.ts";
 import { backend } from "@/lib/backend";
+import { cachedQuery, pastDay } from "@/lib/query/cached";
+import { errorText } from "@/lib/query/client";
+import { queryKeys } from "@/lib/query/keys";
 import { DataState } from "@/components/ui/DataState";
 import { cn } from "@/lib/utils";
 
@@ -61,17 +64,25 @@ export function NewsReviewView({ r }: { r: NewsReview }) {
   );
 }
 
+/**
+ * 收盘消息复盘的查询：公开读数，进统一缓存、浏览器记住上一次（原来组件自己取、没缓存，每次进来、折叠再展开都从「加载中」开始）。
+ * 服务器标了定稿（收盘后进了复盘数据仓）的 7 天；往日 30 分钟、跨交易阶段；当天 1 分钟（盘中快讯还在进）；一条配对都没有的 5 分钟后再看。
+ */
+export const newsReviewQuery = cachedQuery<NewsReview, string>({
+  key: day => queryKeys.market.panel("news-review", day),
+  id: day => day,
+  fetch: (day, { signal }) => backend.newsReview(day, signal),
+  remember: () => true,
+  rememberValue: r => r.themes.length > 0,
+  acrossPeriods: pastDay,
+  ttl: (r, day) => r.day !== day ? 0 : !pastDay(day) ? 60_000 : r.themes.length ? 30 * 60_000 : 5 * 60_000,
+});
+
 /** 收盘消息复盘：当天每个涨停题材，最早一条对应快讯比首封早多久（全部由程序配对，AI 不参与） */
 export function NewsReviewPanel({ day }: { day: string }) {
-  const [r, setR] = useState<NewsReview | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    const c = new AbortController();
-    setR(null); setErr(null);
-    backend.newsReview(day, c.signal).then(setR).catch((e) => { if (!c.signal.aborted) setErr(e instanceof Error ? e.message : "没取到"); });
-    return () => c.abort();
-  }, [day]);
-  if (err) return <DataState error={err} errorTitle="消息配对没取到" />;
+  const query = useQuery(newsReviewQuery.options(day));
+  const r = query.data;
+  if (!r && query.isError) return <DataState error={errorText(query.error)} errorTitle="消息配对没取到" />;
   if (!r) return <DataState status="loading" />;
   return <NewsReviewView r={r} />;
 }

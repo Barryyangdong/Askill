@@ -2,7 +2,7 @@
 import { cn } from "@/lib/utils";
 import { hideIf } from "@/lib/privacy";
 import { maskJournalText, money, priceText, sharesText, type AtRisk, type JournalSettings } from "@/lib/journal";
-import { Panel, Tile } from "./bits";
+import { Panel, Tile, Tiles } from "./bits";
 import { EquityBaseEditor, type Act } from "./forms";
 
 export const pctOf = (v: number | null | undefined) => (typeof v === "number" ? `账户 ${v}%` : undefined);
@@ -21,12 +21,12 @@ export function AtRiskPanel({ a, settings, hide, act }: { a: AtRisk; settings: J
   }
   return (
     <Panel title="按计划止损估算的在险资金" hint={hint}>
-      <div className="metric-strip -mx-4 -mt-4 border-b border-line">
+      <Tiles>
         <Tile k="有止损的合计在险（元）" v={minus(a.total_at_risk, hide)} cls={a.total_at_risk > 0 ? "text-success" : undefined} sub={pctOf(a.at_risk_of_equity_pct)} />
         <Tile k="在场" v={`${a.position_count} 笔`} sub={`你的上限 ${a.rules.max_positions} 只${a.rules.is_default ? "（初值）" : ""}`} />
         <Tile k="占用本金（元）" v={hideIf(hide, money(a.total_capital))} sub={pctOf(a.capital_of_equity_pct)} />
         <Tile k="没写止损" v={`${a.unbounded_count} 笔`} cls={a.unbounded_count > 0 ? "text-warning" : undefined} />
-      </div>
+      </Tiles>
       {a.unbounded_note && <p className="mt-3 rounded-lg bg-warning/10 px-3 py-2 text-micro leading-relaxed text-warning">{maskJournalText(a.unbounded_note, hide)}</p>}
       {a.over_position_limit && (
         <p className="mt-2 text-xs text-warning">在场 {a.over_position_limit.actual} 只，超过你自己写的上限 {a.over_position_limit.limit} 只。</p>

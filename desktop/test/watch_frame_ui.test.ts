@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createElement, type ReactNode } from "react";
 import { withRenderer, textOf } from "./helpers/render.ts";
-import { TODAY_PANELS } from "../src/verticals/finance/shortline/todayBoard.ts";
-import { defaultItems, defaultTemplate } from "../src/verticals/finance/shortline/watch/templates.ts";
+import { TODAY_PANELS, TODAY_SCENES } from "../src/verticals/finance/shortline/todayBoard.ts";
+import { addPanel, defaultItems, defaultTemplate } from "../src/verticals/finance/shortline/watch/templates.ts";
 import { selectStock, selectTheme } from "../src/verticals/finance/shortline/watch/link.ts";
 import { snapshotSource } from "../src/verticals/finance/shortline/watch/replay.ts";
 
@@ -21,21 +21,26 @@ async function app(run: (x: { wrap: (node: ReactNode) => string; text: (node: Re
   });
 }
 
-test("模版条：平时是模版下拉、编辑模版、新建模版，右侧放数据状态条", async () => {
+test("页头的模版下拉；编辑、新建模版在「更多」菜单里；编辑工具条平时不出", async () => {
   await app(async ({ wrap, load }) => {
-    const { TemplateBar } = await load(`${DIR}/WatchBoardView.tsx`);
-    const html = wrap(createElement(TemplateBar, { aside: createElement("span", {}, "上午连续竞价 10:31:07") }));
-    const text = textOf(html);
-    assert.match(text, /默认模版 编辑模版 新建模版 上午连续竞价 10:31:07/);
+    const { TemplateBar, TemplatePicker } = await load(`${DIR}/WatchBoardView.tsx`);
+    const html = wrap(createElement(TemplatePicker, {}));
+    assert.match(textOf(html), /^当前模版 默认模版$/);
+    assert.match(html, /role="group" aria-label="看板模版"/);
     assert.match(html, /aria-label="当前模版"/);
-    assert.doesNotMatch(text, /添加面板|完成/, "不在编辑态时不出编辑工具");
+    // 编辑 / 新建：菜单项（内置模版点编辑会先复制一套，说明写在菜单项下面）
+    const T = await load(`${DIR}/Toolbar.tsx`);
+    const { useTemplateActions } = await load(`${DIR}/WatchBoardView.tsx`);
+    const Menu = () => createElement(T.WatchMoreMenu, { onCollapse: noop, capture: { target: { current: null }, parts: [] }, extra: useTemplateActions(), defaultOpen: true });
+    assert.match(textOf(wrap(createElement(Menu, {}))), /^编辑模版 内置默认模版只读：会先复制成一套你自己的模版，再进编辑 新建模版 照当前这套抄一份，接着改 折叠导航/);
+    assert.doesNotMatch(textOf(wrap(createElement(TemplateBar, {}))), /添加面板|完成/, "不在编辑态时不出编辑工具");
   });
 });
 
 test("面板库：注册表里的面板全在，写说明和已添加几个；每套只放一个的加过了不能再加", async () => {
   await app(async ({ wrap, load }) => {
     const { PanelLibrary } = await load(`${DIR}/WatchBoardView.tsx`);
-    const items = defaultItems().filter(it => it.panel !== "vane");
+    const items = addPanel(defaultItems(), "status").filter(it => it.panel !== "vane");
     const html = wrap(createElement(PanelLibrary, { items, onAdd: noop, onClose: noop }));
     const text = textOf(html);
     assert.match(text, new RegExp(`面板库 共 ${TODAY_PANELS.length} 个面板 · 这套模版里放了 ${items.length} 个`));
@@ -97,7 +102,10 @@ test("看板：按模版把面板一格一格画出来；空模版写怎么加�
   await app(async ({ wrap, load }) => {
     const { WatchBoardView } = await load(`${DIR}/WatchBoardView.tsx`);
     const { WatchDataProvider, EMPTY_WATCH } = await load(`${DIR}/WatchData.tsx`);
-    const t = defaultTemplate("t");
+    const base = defaultTemplate("t");
+    // 默认版面不放「交易阶段与报价」（页头状态标里已有）；自己存过的模版里有它的照旧画出来
+    assert.doesNotMatch(wrap(createElement(WatchDataProvider, { value: EMPTY_WATCH }, createElement(WatchBoardView, { template: base }))), /data-panel="status"/);
+    const t = { ...base, items: addPanel(base.items, "status") };
     const html = wrap(createElement(WatchDataProvider, { value: EMPTY_WATCH }, createElement(WatchBoardView, { template: t })));
     for (const p of TODAY_PANELS) assert.match(html, new RegExp(`data-panel="${p.id}"`), `${p.id} 画出来了`);
     assert.match(html, /aria-label="看板 · 默认模版"/);
@@ -108,7 +116,7 @@ test("看板：按模版把面板一格一格画出来；空模版写怎么加�
   });
 });
 
-const slot = (s: string, saved: boolean) => ({ slot: s, window_end: s, state: saved ? "saved" : "missing", reason: null, snapshot: saved ? { slot: s } : null });
+const slot = (s: string, saved: boolean) => ({ slot: s, window_end: s, state: saved ? "saved" : "missing", reason: null, snapshot: saved ? { slot: s, date:"2026-12-02", captured_at:`2026-12-02T${s}:00+08:00` } : null });
 const INTRADAY = { date: "2026-12-02", today: false, trading_day: true, slots: [slot("09:35", true), slot("10:00", true), slot("15:00", false)], auction: null, auction_reason: null,
   checks: { set_date: null, items: [] }, warnings: [], gaps: [], basis_labels: {}, source: "", generated_at: "" } as any;
 
@@ -118,6 +126,9 @@ test("回放条：播放 / 暂停、回到开头、1× 2× 4×、当前回放时
     const replay = { date: "2026-12-02", minute: 635, clock: "10:35", source: snapshotSource(INTRADAY), channels: ["intraday"], pinned: false };
     const props = { replay, playing: false, speed: 2, pos: 70, onToggle: noop, onRestart: noop, onSpeed: noop, onSeek: noop, onExit: noop };
     const html = wrap(createElement(ReplayBarView, props));
+    const delayed = wrap(createElement(ReplayBarView, { ...props, replay: { ...replay, source: { ...replay.source, visibleUntil: 630, label: "延迟 · 截至 10:30" } } }));
+    assert.match(delayed, /aria-valuetext="10:30"/);
+    assert.match(textOf(delayed), /延迟 · 截至 10:30/);
     const text = textOf(html);
     assert.match(text, /回放 1× 2× 4× 12-02 10:35 09:25 10:30 11:30 14:00 15:00 2 个时点快照 退出回放/);
     assert.match(html, /aria-label="播放"/);
@@ -149,19 +160,24 @@ test("回放不支持的面板：原地写「这块不支持回放」和原因�
   });
 });
 
-test("页头工具：数据状态条、回放、折叠导航、全屏、分享截图都有可读的名字", async () => {
+test("页头工具：状态芯片、数据入口、回放、折叠导航、全屏、分享截图都有可读的名字；低频的三个也在「更多」菜单里", async () => {
   await app(async ({ wrap, load }) => {
     const T = await load(`${DIR}/Toolbar.tsx`);
     const html = wrap(createElement("div", {},
-      createElement(T.DataStatus, { status: { kind: "live", text: "上午连续竞价 10:31:07" } }),
+      createElement(T.WatchStatusChip, { chip: { tone: "live", text: "上午连续竞价 10:31:07" }, detail: createElement("p", {}, "每 3 秒刷新") }),
+      createElement(T.DataInfoButton, { notes: 2, stale: 5, onClick: noop }),
       createElement(T.ReplayButton, { on: false, onClick: noop }),
       createElement(T.CollapseButton, { on: false, onChange: noop }),
       createElement(T.FullscreenButton, {}),
       createElement(T.CaptureButton, { target: { current: null }, parts: ["盯盘"] })));
     const text = textOf(html);
-    assert.match(text, /^上午连续竞价 10:31:07 回放/);
-    assert.doesNotMatch(text, /信息流/);
-    for (const name of ["折叠导航", "全屏", "分享截图"]) assert.match(html, new RegExp(`(aria-label|title)="[^"]*${name}`), name);
+    assert.equal(text, "上午连续竞价 10:31:07 回放", "栏上只有一句状态和带字的主操作；详情、快捷键、说明都不常驻");
+    assert.match(html, /aria-label="数据与口径，2 条提示"/);
+    for (const name of ["折叠导航", "全屏", "分享截图"]) assert.match(html, new RegExp(`aria-label="[^"]*${name}`), name);
+    // 状态详情点开才有
+    assert.match(textOf(wrap(createElement(T.WatchStatusChip, { chip: { tone: "live", text: "上午连续竞价 10:31:07" }, detail: createElement("p", {}, "每 3 秒刷新"), defaultOpen: true }))), /上午连续竞价 10:31:07 每 3 秒刷新/);
+    const menu = textOf(wrap(createElement(T.WatchMoreMenu, { onCollapse: noop, capture: { target: { current: null }, parts: ["盯盘"] }, defaultOpen: true })));
+    assert.equal(menu, "折叠导航 藏起侧栏和页头，只留内容 Esc 展开 浏览器全屏 分享截图 存成 PNG，自动遮掉持仓金额、股数和盈亏");
   });
 });
 
@@ -170,10 +186,31 @@ test("盯盘页：只有看板（信息流已去掉），打开就画模版条�
     const { Watch } = await load("/src/verticals/finance/pages/Watch.tsx");
     const html = wrap(createElement(Watch, { date: null, stage: "live" }));
     assert.doesNotMatch(textOf(html), /信息流/);
-    assert.match(textOf(html), /^盯盘 回放/);
-    const board = textOf(html);
-    assert.match(board, /默认模版 编辑模版 新建模版 正在取行情/);
+    // 页头一行：标题 + 状态芯片 ｜ 模版下拉 ｜ 回放、封盘；图标按钮（编辑 / 新建模版、语音、沉浸式、更多、刷新）不占字
+    assert.match(textOf(html), /^盯盘 正在取行情 当前模版 默认模版 十分钟变化 回放 封盘 沉浸式/);
+    assert.equal((html.match(/data-primary="true"/g) ?? []).length, 1, "页头只有一个主按钮");
+    for (const name of ["数据与口径", "沉浸式", "更多", "刷新"]) assert.match(html, new RegExp(`aria-label="${name}"`), name);
+    assert.match(html, /aria-label="语音：已关"|aria-label="语音（浏览器不支持语音）"/);
+    assert.match(html, /role="toolbar" aria-label="盯盘工具"/);
+    assert.doesNotMatch(textOf(html), /⇧F|Shift ?\+? ?F/, "快捷键不常驻在栏上");
     assert.match(html, /data-panel="liveLadder"/);
-    assert.match(html, /9 个场景/);
+    // 全屏看板有几个场景写在沉浸式按钮的悬停提示里（平时不在页面上）
+    assert.equal(TODAY_SCENES.length, 9);
+  });
+});
+
+test("默认盯盘首屏在回填帧使用该帧的公开摘要，分档样本独立统计，无数据时让出空间", async () => {
+  await app(async ({ text, load }) => {
+    const { MarketDeck } = await load(`${DIR}/MarketDeck.tsx`);
+    const { EMPTY_WATCH } = await load(`${DIR}/WatchData.tsx`);
+    const data = { ...EMPTY_WATCH, mode: "replay", frame: null };
+    assert.equal(text(createElement(MarketDeck, { data })), "");
+    const frame = { rebuilt: true, breadth: { up: 888, down: 999, bins: [["up0", 30], ["flat", 2], ["down2", 14]] },
+      themes: [{ level: 2, code: "sample", name: "样本题材", limit_up: null, pct: -1.27 }] };
+    const reading = text(createElement(MarketDeck, { data: { ...data, frame } }));
+    assert.match(reading, /分档 46 家/);
+    assert.match(reading, /涨 30 平 2 跌 14/);
+    assert.match(reading, /样本题材.*-1.27%.*—/);
+    assert.doesNotMatch(reading, /888|999/);
   });
 });

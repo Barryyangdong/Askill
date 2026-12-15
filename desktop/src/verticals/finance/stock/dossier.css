@@ -1,0 +1,6 @@
+.dossier-events { container-type: inline-size; }
+.dossier-events ol { grid-template-columns: repeat(var(--event-days), minmax(0, 1fr)); }
+@container (max-width: 490px) {
+  .dossier-events ol { grid-template-columns: repeat(min(var(--event-days), 10), minmax(0, 1fr)); row-gap: 4px; }
+  .dossier-events .event-legend { order: 1; flex-basis: 100%; text-align: center; }
+}

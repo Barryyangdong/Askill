@@ -1,3 +1,4 @@
+import { StockLink } from "@/components/StockLink";
 import { useState } from "react";
 import { DataState } from "@/components/ui/DataState";
 import { Layers, RefreshCw } from "lucide-react";
@@ -27,7 +28,7 @@ export function ReviewTiersCard({ data, loading, error, bizDay, onRefresh }: {
   const [showSingle, setShowSingle] = useState(true);
   const singles = data?.groups.filter((g) => g.tier === "single") ?? [];
 
-  return <GlassCard className="mb-6">
+  return <GlassCard className="rv-industries mb-6">
     <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
         <h3 className="flex items-center gap-1.5 font-semibold"><Layers className="h-4 w-4 text-3" /> 涨停行业分布</h3>
@@ -65,7 +66,7 @@ export function ReviewTiersCard({ data, loading, error, bizDay, onRefresh }: {
               <ReviewBadge tone={TIER_STYLE[t.id].tone}>{t.label}</ReviewBadge>
               <span className="text-xs font-normal text-muted-foreground">{t.rule}</span>
             </h4>
-            <ul className={cn("grid gap-2", groups.length > 1 && "lg:grid-cols-2")}>
+            <ul className="rv-groups">
               {groups.map(g => {
                 const top = topOf(g);
                 const unknown = unknownBoards(g.stocks);
@@ -78,7 +79,7 @@ export function ReviewTiersCard({ data, loading, error, bizDay, onRefresh }: {
                   {top?.boards != null && <>
                     <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
                       <span className="text-muted-foreground">最高板</span>
-                      <strong>{top.name || top.symbol}</strong>
+                      <StockLink name={top.name || top.symbol} code={top.symbol} />
                       <BoardBadge boards={top.boards} />
                       {top.first_seal && <span className="tabular-nums text-muted-foreground">{top.first_seal.slice(0, 5)} 首封</span>}
                     </div>
@@ -90,7 +91,7 @@ export function ReviewTiersCard({ data, loading, error, bizDay, onRefresh }: {
                   </>}
                   <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-1">
                     {g.stocks.map(s => <span className="inline-flex items-baseline gap-1" key={s.symbol}>
-                      {s.name || s.symbol}{s.boards != null && s.boards > 1 && <BoardBadge boards={s.boards} />}
+                      <StockLink name={s.name || s.symbol} code={s.symbol} />{s.boards != null && s.boards > 1 && <BoardBadge boards={s.boards} />}
                     </span>)}
                   </div>
                   {g.tags.length > 0 && <div className="mt-1.5 flex flex-wrap items-center gap-1">
@@ -111,11 +112,11 @@ export function ReviewTiersCard({ data, loading, error, bizDay, onRefresh }: {
             <button type="button" aria-expanded={showSingle} onClick={() => setShowSingle(v => !v)} className={BTN}>{showSingle ? "收起单只明细" : "展开单只明细"}</button>
           </div>
           {!showSingle && <p className="text-xs leading-5 text-muted-foreground">{singles.map(g => g.industry).join("、")}</p>}
-          {showSingle && <ul className="grid gap-x-4 lg:grid-cols-2">
+          {showSingle && <ul className="rv-groups rv-single">
             {singles.map(g => <li key={g.industry} className="flex min-w-0 flex-wrap items-center gap-1.5 border-b border-border/40 py-2 text-xs">
               <ReviewBadge>{g.industry}</ReviewBadge>
               {g.stocks.map(s => <span className="flex flex-wrap items-center gap-1" key={s.symbol}>
-                <strong className="mr-0.5">{s.name || s.symbol}</strong>
+                <StockLink name={s.name || s.symbol} code={s.symbol} />
                 {s.boards != null && s.boards > 1 && <BoardBadge boards={s.boards} />}
                 {s.tags.map(tag => <ReviewBadge key={tag} tone="blue">{tag}</ReviewBadge>)}
               </span>)}

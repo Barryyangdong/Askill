@@ -66,6 +66,7 @@ test('复盘页头只保留日期，页内统计和报告切换仍保留来源�
    useMarketRefresh:()=>({busy:false,refresh:async()=>{}}),
   },
   '@/lib/nav':{navTitle}, '@/lib/reviewNavigation':{reviewNavigation},
+  '../review/useFold':{useFold:(_key:string,initial:unknown)=>[initial,()=>{}]},
  ...pageTradingDay(params),
  });
  const Workspace=nodes(h.render(h.exports.Shortline)).find(n=>typeof n.type==='function')!.type;

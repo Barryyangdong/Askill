@@ -1,6 +1,9 @@
+import { MentorTraining } from "../components/MentorTraining";
 import { HistoricalScene, MethodExamples } from '@/components/MentorLearning';
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryKeys } from '@/lib/query/keys';
 import { Check, ChevronDown, Upload, UserPlus } from 'lucide-react';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { signClass } from '@/components/ui/numFormat';
@@ -18,32 +21,33 @@ import { AttitudeTag, Block, SimulatedTag, Tag } from '@/components/mentorParts'
 import { ArchiveLink, ForumPractice } from '@/components/MentorArchive';
 import { InfoTip } from '../review/blocks/InfoTip';
 import { choices, mentorApi, mentorRuntimeKey, type Attempt, type Choice, type Decision, type Lesson, type Market, type Mentor, type Plan, type Profile } from '@/lib/distillation';
-import { defaultMentorId, hallApi, hallLocation, HALL_TABS, lastMentor, rememberMentor, type Board, type HallTab, type SourceSeg } from '@/lib/mentorHall';
+import { defaultMentorId, hallLocation, HALL_TABS, lastMentor, rememberMentor, type Board, type HallTab, type SourceSeg } from '@/lib/mentorHall';
 import { writeJournal } from '@/lib/mentorJournal';
+import { mentorBoardQuery } from '@/lib/query/shared';
 import { AI_RUNTIME_CHANGED, readAiRuntime } from '@/lib/llmStore';
 import './mentorDesk.css';
 import './mentorHall.css';
 import { isImeComposing } from '../../../core/lib/hotkeys';
+import { clearDraft, readDraft, useDraft, writeDraft } from '@/lib/useDraft';
 
 const isNewTab = (v: string | null) => HALL_TABS.some(t => t.key === v);
 const panel = 'panel p-4 space-y-3';
 const field = 'w-full rounded border border-line-strong bg-selected px-3 py-2 text-body text-1';
-const button = 'inline-flex min-h-7 items-center rounded border border-line-strong px-3 py-1 text-body font-medium text-1 transition-colors hover:bg-layer disabled:opacity-50';
-const primary = 'inline-flex h-8 items-center rounded bg-accent px-3 text-body font-medium text-white transition-colors hover:bg-accent/90 disabled:opacity-50';
+const button = 'btn inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-line-strong/80 bg-panel font-medium text-1 hover:border-line-strong hover:bg-layer active:bg-selected disabled:pointer-events-none disabled:opacity-50 h-8 px-3 text-body';
+const primary = 'btn inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-3 text-body font-medium text-white hover:bg-accent/90 active:bg-accent/80 disabled:pointer-events-none disabled:opacity-50';
 const muted = 'text-body leading-6 text-2';
 const errorText = (e: unknown) => e instanceof Error ? e.message : '操作未完成，请重试。';
 
+/**
+ * 游资页的读数走查询层（kb：人物列表、档案；圆桌在下面）：同一会话里再进来先摆上次的，不再从「正在读取」开始。
+ * 列表里有自己导入的人物、档案里有自己的作答——只在内存，不进浏览器存储。
+ */
 function useLoad<T>(load: () => Promise<T>, identity: string) {
-  const [value, setValue] = useState<T>();
-  const [error, setError] = useState('');
-  const [retry, setRetry] = useState(0);
-  useEffect(() => {
-    let active = true;
-    setValue(undefined); setError('');
-    load().then(v => { if (active) setValue(v); }, e => { if (active) setError(errorText(e)); });
-    return () => { active = false; };
-  }, [identity, retry]);
-  return { value, setValue, error, retry: () => setRetry(n => n + 1) };
+  const client = useQueryClient();
+  const queryKey = queryKeys.kb.any('mentor-load', identity);
+  const read = useQuery({ queryKey, queryFn: load, staleTime: 30_000, retry: false });
+  const setValue = (next: T | ((prev: T | undefined) => T | undefined)) => client.setQueryData<T>(queryKey, next as T);
+  return { value: read.data, setValue, error: read.isError ? errorText(read.error) : '', retry: () => { void read.refetch(); } };
 }
 
 function Status({ error, retry }: { error: string; retry: () => void }) {
@@ -81,9 +85,12 @@ function writeLocal(key: string, value: string) {
   } catch { /* The form remains usable when browser storage is unavailable. */ }
 }
 
+/** 练习初答的草稿走全站统一的草稿保管（页面重开时才落到本标签页，读回即删） */
+const decisionDraftKey = (key: string) => `distillation-decision:${key}`;
+
 function initialDraft(key: string): Decision {
   try {
-    const draft = JSON.parse(readLocal(key));
+    const draft = JSON.parse(readDraft(decisionDraftKey(key)));
     if (Object.hasOwn(choices, draft.choice) && typeof draft.reason === 'string' && typeof draft.condition === 'string') return draft;
   } catch { /* No saved draft. */ }
   return { choice: 'unknown', reason: '', condition: '' };
@@ -121,7 +128,7 @@ function DecisionForm({ busy, submit, label, draftKey, lesson }: { draftKey: str
   const [choice, choose] = useState<Choice>(draft.choice);
   const [reason, setReason] = useState(draft.reason);
   const [condition, setCondition] = useState(draft.condition);
-  useEffect(() => writeLocal(draftKey, JSON.stringify({choice,reason,condition})), [draftKey,choice,reason,condition]);
+  useEffect(() => writeDraft(decisionDraftKey(draftKey), reason || condition ? JSON.stringify({choice,reason,condition}) : ''), [draftKey,choice,reason,condition]);
   function send(event: FormEvent) {
     event.preventDefault();
     if (reason.trim() && condition.trim()) submit({ choice, reason: reason.trim(), condition: condition.trim() });
@@ -140,8 +147,8 @@ function DecisionRead({ decision, lesson }: { decision: Decision; lesson?: Lesso
   return <div className="space-y-1 border-l-2 border-accent pl-3 text-body"><strong>{lessonChoices(lesson)[decision.choice]}</strong><p>依据 · {decision.reason}</p><p>复核条件 · {decision.condition}</p></div>;
 }
 
-function NoteForm({ saved, label, busy, submit }: { saved?: string; label: string; busy: boolean; submit: (v: string) => void }) {
-  const [text, setText] = useState(saved ?? '');
+function NoteForm({ saved, label, busy, submit, draftKey }: { saved?: string; label: string; busy: boolean; submit: (v: string) => void; draftKey: string }) {
+  const [text, setText] = useDraft(draftKey, saved ?? '');
   return <form className="space-y-2" onSubmit={e => { e.preventDefault(); if (text.trim()) submit(text.trim()); }}>
     <label className="block space-y-1 text-body text-2">{label}<textarea className={field} value={text} rows={2} maxLength={800} onChange={e => setText(e.target.value)}/></label>
     <button className={button} disabled={busy || !text.trim() || saved === text.trim()}>保存{label}</button>
@@ -179,8 +186,8 @@ export function LessonPanel({ id, lesson, answer, update }: { id: string; lesson
       <h3 className="font-medium">练习反馈</h3><p className={muted}>{answer.feedback}</p>
       {answer.coach ? <div className="rounded bg-layer p-3"><strong className="text-body">AI 教练 · 案例与作答标签追问</strong><p className="whitespace-pre-wrap text-body">{answer.coach}</p></div> :
         <button className={button} disabled={act.busy} onClick={() => void act.run(async () => { const coach = await mentorApi.coach(id, lesson.id); update({ ...answer, coach: coach.text }); })}>请 AI 根据案例与作答标签追问</button>}
-      <NoteForm saved={answer.revision} busy={act.busy} label="复盘笔记" submit={v => void act.run(async () => update(await mentorApi.revise(id, lesson.id, v)))}/>
-    </> : <DecisionForm draftKey={id + lesson.id} lesson={lesson} busy={act.busy} label="保存初答并揭晓" submit={v => void act.run(async () => { update(await mentorApi.answer(id, lesson.id, v)); writeLocal(id + lesson.id, ''); })}/>}
+      <NoteForm draftKey={`distillation-revision:${id}:${lesson.id}`} saved={answer.revision} busy={act.busy} label="复盘笔记" submit={v => void act.run(async () => { update(await mentorApi.revise(id, lesson.id, v)); clearDraft(`distillation-revision:${id}:${lesson.id}`); })}/>
+    </> : <DecisionForm draftKey={id + lesson.id} lesson={lesson} busy={act.busy} label="保存初答并揭晓" submit={v => void act.run(async () => { update(await mentorApi.answer(id, lesson.id, v)); clearDraft(decisionDraftKey(id + lesson.id)); })}/>}
     {act.errorNode}
   </section>;
 }
@@ -190,7 +197,7 @@ function ArchivePlan({ id, plan, update }: { id: string; plan: Plan; update: (p:
   return <details className={panel}><summary>{plan.date} · {plan.hinted ? '看过对照' : '独立计划'}</summary><DecisionRead decision={plan}/>
     {plan.market && <MarketRow market={plan.market}/>}
     {plan.asOf && <p className={muted}>计划行情截至 {plan.asOf}</p>}
-    <NoteForm label="执行复核" saved={plan.review} busy={act.busy} submit={v => void act.run(async () => update(await mentorApi.review(id, plan.date, v)))}/>{act.errorNode}</details>;
+    <NoteForm draftKey={`distillation-review:${id}:${plan.date}`} label="执行复核" saved={plan.review} busy={act.busy} submit={v => void act.run(async () => { update(await mentorApi.review(id, plan.date, v)); clearDraft(`distillation-review:${id}:${plan.date}`); })}/>{act.errorNode}</details>;
 }
 
 export async function importPackFile(file: File) {
@@ -279,7 +286,7 @@ export function MentorPicker({items, current, onSelect, onCreate, onImported}: {
 
 /** 历史盲练：按日期揭晓的真实案例。先独立作答，再看他当时怎么做的。 */
 function HistoryPractice({id}: {id: string}) {
-  const { value: profile, setValue, error, retry } = useLoad(() => mentorApi.profile(id), id);
+  const { value: profile, setValue, error, retry } = useLoad(() => mentorApi.profile(id), 'profile:' + id);
   const [active, select] = useState(() => readLocal(id + 'active'));
   useEffect(() => { writeLocal(id + 'active', active); }, [id, active]);
   if (!profile) return <Block title="历史盲练" label="历史盲练"><div className="mh-pad"><Status error={error} retry={retry}/></div></Block>;
@@ -292,11 +299,18 @@ function HistoryPractice({id}: {id: string}) {
     if (answer) return answer.hinted ? '提示后作答' : '已独立作答';
     return c.hinted ? '看过对照' : '待练';
   }
-  const independent = profile.attempts.filter(a => !a.hinted).length;
+  const firstAnswers=profile.attempts.filter(a=>!a.hinted);
+  const independent=firstAnswers.length;
+  const judged=firstAnswers.filter(a=>a.choice!=="unknown"&&["open","no_open"].includes(a.reveal.action));
+  const same=judged.filter(a=>a.reveal.action===a.choice).length;
   return <>
     <Block title="历史盲练" count={profile.cases.length ? profile.cases.length + ' 题' : undefined} label="历史盲练"
       tip={<InfoTip label="历史盲练说明">拿他过去某一天的真实现场出题：你先答，再揭晓他当时实际怎么做的。作答记录存在本机。</InfoTip>}
       extra={profile.cases.length > 0 && <span className="mh-hidden-note">独立作答 <span className="num">{independent}</span> 次 · 写过复盘 <span className="num">{profile.attempts.filter(a => a.revision).length}</span> 次</span>}>
+      {!!profile.cases.length&&<div className="mh-pad space-y-1 text-caption">
+        <p className="num">独立初答与已披露行为 · 一致 {same} · 相反 {judged.length-same} · 资料不足或未判断 {independent-judged.length}</p>
+        <p className="text-3">行为相似度不能衡量盈亏。提示后作答 {profile.attempts.length-independent} 题 · 只看对照 {profile.cases.filter(c=>c.hinted&&!profile.attempts.some(a=>a.caseId===c.id)).length} 题</p>
+      </div>}
       {lesson ? <div className="mh-practice">
         <aside aria-label="历史案例">
           {profile.cases.map(c => <button key={c.id} type="button" aria-pressed={lesson.id === c.id} onClick={() => select(c.id)}>
@@ -312,7 +326,7 @@ function HistoryPractice({id}: {id: string}) {
           ))}
         </div>
       </div> : <div className="mh-pad space-y-3">
-        <p className="mh-empty">{profile.name}的资料里还没有能按日期揭晓的历史案例。</p>
+        <p className="mh-empty">{profile.name}的资料里还没有能按日期揭晓的历史案例。档案中的事后整理缺少独立的作答时点及后续行为证据，可先按打法练习公开盘面。</p>
         <ForumPractice profile={profile}/>
       </div>}
     </Block>
@@ -333,13 +347,13 @@ function subscribeRuntime(update: () => void) {
 export function NoPersonaNote({mentor}: {mentor: Mentor}) {
   return <section className="mh-block mh-blank mh-nopersona" aria-label="还没有档案">
     <p className="mh-blank-title">{mentor.name}还没有蒸馏出档案<Tag tone="ghost">只有原帖</Tag></p>
-    <p className="mh-empty">这位的公开原帖太少（现有 <span className="num">{mentor.quoteCount}</span> 条发言、<span className="num">{mentor.caseCount}</span> 个可核对的案例），
-      还凑不出他的周期观和常用打法，所以没有「今天怎么看」「他的打法」「说过的对不对」「跟他练」这几栏。能看的是下面的原帖；素材补够以后会出现在圆桌上。</p>
+    <p className="mh-empty">公开原帖太少（现有 <span className="num font-medium text-accent">{mentor.quoteCount}</span> 条发言、<span className="num font-medium text-accent">{mentor.caseCount}</span> 个可核对的案例），
+      {mentor.quoteCount ? '能看的是下面的原帖。' : '可在下方「导入素材」补充公开资料。'}</p>
   </section>;
 }
 
 export function Distillation() {
-  const { value, setValue, error, retry } = useLoad(mentorApi.list, 'all');
+  const { value, setValue, error, retry } = useLoad(mentorApi.list, 'list');
   const [params, setParams] = useSearchParams();
   const items = value?.mentors ?? [];
   const rawDate = params.get('date') ?? '';
@@ -349,22 +363,22 @@ export function Distillation() {
   const aiReady = readAiRuntime().status === 'ok';
 
   // 圆桌：跟着所选交易日；手记写完（revision 变了）重读
-  const [board, setBoard] = useState<Board>();
-  const [boardError, setBoardError] = useState('');
-  const [boardSettled, setBoardSettled] = useState(false);
+  // 圆桌（kb，只在内存）和人物列表同时取；手记写完（revision 变了）重读
   const [revision, setRevision] = useState(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    setBoardError('');
-    hallApi.board(date, controller.signal).then(
-      data => { if (!controller.signal.aborted) { setBoard(data); setBoardSettled(true); } },
-      e => { if (!controller.signal.aborted) { setBoardError(errorText(e)); setBoardSettled(true); } });
-    return () => controller.abort();
-  }, [date, revision]);
+  // 和侧栏「今天怎么看」同一份查询(不带日期时同一个键):同时打开只取一次
+  const boardRead = useQuery({ ...mentorBoardQuery(date), staleTime: 30_000, retry: false });
+  const board: Board | undefined = boardRead.data;
+  const boardError = boardRead.isError ? errorText(boardRead.error) : '';
+  const boardSettled = !boardRead.isPending;
+  const refetchBoard = boardRead.refetch;
+  const seenRevision = useRef(revision);
+  useEffect(() => { if (seenRevision.current !== revision) { seenRevision.current = revision; void refetchBoard(); } }, [revision, refetchBoard]);
 
   const selected = params.get('mentor');
-  // 地址里没点名：等圆桌回来再定默认看谁（上次选的 → 当天已看盘的第一位 → 退学炒股）
-  const fallbackId = selected ? undefined : boardSettled || !items.some(m => m.persona) ? defaultMentorId(items, board, lastMentor()) : undefined;
+  // 地址里没点名：上次选的还在就直接看他，不等圆桌；否则等圆桌回来再定（当天已看盘的第一位 → 退学炒股）
+  const last = lastMentor();
+  const lastKnown = items.some(m => m.id === last && m.persona);
+  const fallbackId = selected ? undefined : lastKnown || boardSettled || !items.some(m => m.persona) ? defaultMentorId(items, board, last) : undefined;
   const mentor = items.find(m => m.id === (selected ?? fallbackId));
   const deciding = !!value && !selected && !mentor && items.length > 0 && !boardSettled;
   const tab: HallTab = mentor?.persona ? wantedTab : 'sources';
@@ -377,6 +391,10 @@ export function Distillation() {
       // 旧结构的参数不再带着走
       for (const key of ['view', 'frame', 'version', 'theme']) next.delete(key);
       if (!isNewTab(next.get('tab'))) next.delete('tab');
+      if (updates.mentor || updates.tab || updates.date != null) {
+        next.delete('stage');
+        next.delete('method');
+      }
       for (const [k, v] of Object.entries(updates)) { if (v) next.set(k, v); else next.delete(k); }
       if (next.get('tab') === 'today') next.delete('tab');
       if (next.get('tab') !== 'sources') next.delete('seg');
@@ -423,39 +441,45 @@ export function Distillation() {
 
   const others = items.filter(m => !m.persona);
   const picker = <MentorPicker items={others} current={mentor && !mentor.persona ? mentor : undefined} onSelect={selectMentor} onCreate={added} onImported={added}/>;
+  if (!value) return <div className="mentor-page mh-page">
+    <PageHeader title="游资"/><Status error={error} retry={retry}/>
+  </div>;
   return <div className="mentor-page mh-page">
-    {value ? <>
-      <MentorBoardView board={board} loading={!boardSettled} error={boardError} currentId={mentor?.id} aiReady={aiReady} round={round} others={picker}
-        onSelect={selectMentor} onRound={() => void runRound()} onStop={() => stopRound.current?.abort()}/>
+    <MentorBoardView board={board} blind={tab==='drill'} compare={tab === 'today'} loading={!boardSettled} error={boardError} currentId={mentor?.id} aiReady={aiReady} round={round} others={picker}
+      onSelect={selectMentor} onRound={() => void runRound()} onStop={() => stopRound.current?.abort()}>
       {roundNote && <p className="mh-round-note" role="status">{roundNote}</p>}
-    </> : <PageHeader title="游资"/>}
     {mentor ? <>
       <header className="mh-person">
         <div className="mh-person-id">
-          <h1>{mentor.name}</h1>
-          {mentor.persona ? <SimulatedTag/> : <Tag tone="ghost">只有原帖</Tag>}
-          {seat?.stageName && <span className="mh-person-now"><Tag tone="plain">{seat.stageName}</Tag><AttitudeTag attitude={seat.attitude}/></span>}
+          <h2>{mentor.name}</h2>
+          {mentor.persona && tab==='today' && <SimulatedTag/>}
+          {tab !== 'drill' && seat?.stageName && <span className="mh-person-now"><Tag tone="plain">{seat.stageName}</Tag><AttitudeTag attitude={seat.attitude}/></span>}
+          {mentor.persona && <InfoTip label={HALL_TABS.find(t => t.key === tab)!.label + '看什么'}>{HALL_TABS.find(t => t.key === tab)!.hint}</InfoTip>}
         </div>
-        {mentor.persona && (tab === 'today' || tab === 'drill') && <MentorResearchTime date={date || board?.date || ''} slot={seat?.slot} following={!date} dateLabel="看盘交易日"
+        {mentor.persona && tab === 'today' && <MentorResearchTime date={date || board?.date || ''} slot={seat?.slot} following={!date} dateLabel="看盘交易日"
           onDate={day => change({date: day})} onLatest={() => change({date: ''})} onRefresh={written} busy={!!round}/>}
       </header>
       {mentor.persona && <nav className="mh-tabs" aria-label={mentor.name + '的栏目'}>
         {HALL_TABS.map(t => <button key={t.key} type="button" aria-current={tab === t.key ? 'page' : undefined} title={t.hint}
           data-minor={t.key === 'sources' ? '' : undefined} onClick={() => change({mentor: mentor.id, tab: t.key})}>{t.label}</button>)}
       </nav>}
-      {mentor.persona && <p className="mh-tab-hint">{HALL_TABS.find(t => t.key === tab)!.hint}</p>}
       {!mentor.persona && <NoPersonaNote mentor={mentor}/>}
       {tab === 'today' && <MentorJournalDesk key={mentor.id} mentor={mentor} date={date} latestDate={board?.date} revision={revision} onWritten={written}
-        onDate={day => change({date: day})}/>}
-      {tab === 'playbook' && <MentorMethod mentorId={mentor.id}/>}
+        onDate={day => change({date: day})}
+        archive={<MentorMethod mentorId={mentor.id} onOpen={(stage,method) => change({mentor:mentor.id,tab:'playbook',stage,method})}/>}/>}
+      {tab === 'playbook' && <MentorMethod mentorId={mentor.id} onTrain={method=>change({mentor:mentor.id,tab:'drill',method})} initialStage={params.get('stage') || seat?.stageId} initialMode={params.get('method') || undefined}/>}
       {tab === 'deeds' && <MentorDeeds key={mentor.id} mentorId={mentor.id}/>}
       {tab === 'ledger' && <MentorLedger key={mentor.id} mentorId={mentor.id} aiReady={aiReady} revision={revision} onWritten={written}/>}
-      {tab === 'drill' && <MentorDrill mentorId={mentor.id} mentorName={mentor.name} date={date} latestDate={board?.date} aiReady={aiReady} revision={revision} onWritten={written}>
-        <HistoryPractice key={JSON.stringify([mentor.id, mentor.version])} id={mentor.id}/>
-      </MentorDrill>}
+      {tab === 'drill' && <MentorTraining key={mentor.id} mentorId={mentor.id} initialMode={params.get('method')||undefined}
+        history={<HistoryPractice key={JSON.stringify([mentor.id, mentor.version])} id={mentor.id}/>}>
+        <MentorResearchTime date={date||board?.date||""} following={!date} dateLabel="AI 对照日"
+          onDate={day=>change({date:day})} onLatest={()=>change({date:""})} onRefresh={written} busy={!!round}/>
+        <MentorDrill mentorId={mentor.id} mentorName={mentor.name} date={date} latestDate={board?.date} aiReady={aiReady} revision={revision} onWritten={written}/>
+      </MentorTraining>}
       {tab === 'sources' && <MentorSources mentor={mentor} seg={seg} onSeg={next => change({mentor: mentor.id, tab: 'sources', seg: next})}/>}
-    </> : value ? (deciding ? <Status error="" retry={retry}/> : selected && items.length > 0
-      ? <p role="alert" className="mh-block mh-pad">找不到链接里的人物，从上面的圆桌重新选一位。</p>
-      : <p className="mh-block mh-pad">还没有人物。点右上角「其他人物」添加，再导入他的公开材料。</p>) : <Status error={error} retry={retry}/>}
+    </> : deciding ? <Status error="" retry={retry}/> : selected && items.length > 0
+      ? <p role="alert" className="mh-block mh-pad">找不到该人物，请从名单重新选择。</p>
+      : <p className="mh-block mh-pad">还没有人物，请从「其他人物」添加。</p>}
+    </MentorBoardView>
   </div>;
 }

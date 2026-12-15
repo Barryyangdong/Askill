@@ -104,3 +104,35 @@ test("同步采集的榜单（官网披露、无主动报单）在看板上算�
     assert.match(text("players"),/参赛甲.*1 \/ 1 日/);
   });
 });
+
+test("两日换位与持仓只统计可比样本；单日不把缺失当零，姓名旁可加入对比", async () => {
+  const date = "2026-11-20", previousDate = "2026-11-19";
+  const today: PlayerDay = { date, rankComplete:true, expected:2, players:[
+    {id:"p1",name:"参赛甲",rank:1,state:"reported",dayReturn:.1,totalReturn:.2,exposure:.5,holdingsState:"complete",symbols:["600000","601000"]},
+    {id:"p2",name:"参赛乙",rank:2,state:"reported",dayReturn:0,totalReturn:0,exposure:0,holdingsState:"unknown",symbols:[]},
+  ]};
+  const prior: PlayerDay = { ...today, date:previousDate, players:[
+    {...today.players[0]!,rank:2,symbols:["600000","602000"]},
+    {...today.players[1]!,rank:1,holdingsState:"empty"},
+  ]};
+  const contest = {matchId:"m",matchName:"测试比赛",divisionId:"all",divisionName:"总榜",dates:[date]};
+  await withRenderer(async r => {
+    const {PlayerResults} = await r.load("/src/verticals/finance/components/PlayerResults.tsx");
+    const {MemoryRouter} = await r.load("react-router-dom");
+    function page(days:PlayerDay[],tab = "overview") {
+      const analysis = analyzePlayers(days, {date,previousDate,rankBasis:"today",n:1});
+      const props = {result:{analysis,date,revision:1,asOf:date,importedAt:"2026-11-20T10:00:00Z",followed:[]},contest,query:"",onReload(){}};
+      return r.html(() => createElement(MemoryRouter,{initialEntries:["/player-analysis?tab=" + tab]},createElement(PlayerResults,props)),{});
+    }
+    const both = page([prior,today]);
+    assert.match(textOf(both), /领先组换位.*新晋 1 人 参赛甲.*留榜 0 人.*跌出 1 人 参赛乙/);
+    for (const label of ["新增","延续","退出"]) {
+      assert.ok(both.includes('aria-label="领先组' + label + '1 只"'));
+      assert.ok(both.includes('aria-label="落后组' + label + '无可比样本"'));
+    }
+    assert.match(textOf(page([today])), /两日领先组名单不全.*无连续两日完整持仓/);
+    const players = page([prior,today], "players");
+    assert.match(players, /同期对比栏.*同期对比 参赛甲.*参赛甲.*同期对比 参赛乙/);
+    assert.match(textOf(page([prior,today], "players&player=p1")), /加入同期对比/);
+  });
+});

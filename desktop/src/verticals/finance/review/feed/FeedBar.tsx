@@ -7,6 +7,7 @@
  * 焦点在导航上时 ←→↑↓ 也能换章。数字键不占：直接敲数字是唤起命令面板输股票代码（键盘精灵），和别的页面一致。
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { chapterIcons } from "./depthIcons";
 import { ArrowUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { isImeComposing, useHotkey } from "../../../../core/lib/hotkeys";
@@ -50,7 +51,7 @@ export function FeedBar<T extends string = FeedSectionId>({ chapters, conclusion
     const read = () => {
       frame = 0;
       const mainTop = main.getBoundingClientRect().top;
-      const threshold = mainTop + el.offsetHeight + 44;
+      const threshold = mainTop + el.offsetHeight + el.querySelector<HTMLElement>(".feed-bar-summary")!.offsetHeight + 12;
       const boxes = ids.flatMap(id => {
         const node = document.getElementById(`review-${id}`);
         if (!node) return [];
@@ -145,17 +146,21 @@ export function FeedBar<T extends string = FeedSectionId>({ chapters, conclusion
             onPick?.(next);
             bar.current?.querySelector<HTMLElement>(`[data-nav="${next}"]`)?.focus();
           }}>
-          {chapters.map(c => <a key={c.id} href={`#review-${c.id}`} data-nav={c.id} aria-current={active === c.id ? "location" : undefined}
+          {chapters.map(c => {
+            const Icon = chapterIcons[c.id];
+            return <a key={c.id} href={`#review-${c.id}`} data-nav={c.id} aria-current={active === c.id ? "location" : undefined}
             onClick={event => {
               if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
               event.preventDefault();
               jump(c.id);
               onPick?.(c.id);
             }}>
+            {Icon && <Icon className="feed-nav-icon" size={14} aria-hidden />}
             <span className="feed-nav-title">{c.title}</span>
             <span className="status-dot feed-nav-dot" data-state={c.state} role="img" aria-label={STATE_LABEL[c.state]} title={STATE_LABEL[c.state]} />
             {c.short && <span className="feed-nav-read num">{c.short}</span>}
-          </a>)}
+          </a>;
+          })}
         </nav>
         <div className="feed-bar-tools">
           {onToggleChanges && <Switch on={onlyChanges} onChange={onToggleChanges} title="只显示与前一交易日相比有显著变化的读数和面板">只看变化</Switch>}

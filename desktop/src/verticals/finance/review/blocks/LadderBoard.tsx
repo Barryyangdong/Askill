@@ -14,6 +14,7 @@ import { promotionFunnel, type FunnelStep } from "../funnel";
 import { useFold } from "../useFold";
 import { useBoardExpanded } from "../panelVariant";
 import { InfoTip } from "./InfoTip";
+import { useMarketSelection } from "@/components/MarketSelection";
 import { StockLink } from "@/components/StockLink";
 
 const CALIBER = "板数 = 东财涨停池的连板数;断板后又涨停(反包)从 1 重新数,标「N天M板」。"
@@ -62,7 +63,14 @@ function LevelColumn({ lv, prevOk, step, first }: { lv: LadderLevel; prevOk: boo
   const all = folded || expanded;
   const stocks = safeArray<LadderStock>(lv.stocks);
   const fell = safeArray<LadderFell>(lv.fell);
-  const shown = first && !all ? stocks.slice(0, FIRST_SHOWN) : stocks;
+  const picked = useMarketSelection();
+  const limit = picked ? 14 : FIRST_SHOWN;
+  // Keep the order within each tier while bringing linked names into the compact list.
+  const priority = ({code}:{code:string}) => picked?.stock?.code === code ? 2 : picked?.related.has(code) ? 1 : 0;
+  const linked = picked?.stock || picked?.theme;
+  const sorted = linked ? [...stocks].sort((a,b)=>priority(b)-priority(a)) : stocks;
+  const sortedFell = linked ? [...fell].sort((a,b)=>priority(b)-priority(a)) : fell;
+  const shown = first && !all ? sorted.slice(0, limit) : sorted;
   const promo = lv.boards > 1 && step ? (step.base == null ? (prevOk ? null : "昨天没取到") : `${lv.boards - 1}进${lv.boards} ${step.promoted ?? "—"}/${step.base}`) : null;
   return (
     <section className={cn("ladder-col", first && "ladder-col-first")} aria-label={`${lv.boards === 1 ? "首板" : `${lv.boards}板`} ${stocks.length} 只`}>
@@ -74,13 +82,13 @@ function LevelColumn({ lv, prevOk, step, first }: { lv: LadderLevel; prevOk: boo
       {stocks.length === 0 && fell.length === 0 ? <p className="px-2 py-1.5 text-caption text-3">断层</p> : (
         <ul className={cn("ladder-chips", first && "ladder-chips-first")}>
           {shown.map(s => <StockBadge key={s.code} s={s} />)}
-          {fell.slice(0, FELL_SHOWN).map(f => <FellBadge key={`fell-${f.code}`} f={f} />)}
-          {fell.length > FELL_SHOWN && <li className="ladder-chip ladder-chip-fell" title={fell.slice(FELL_SHOWN).map(f => `${f.name} ${f.outcome}${f.ret != null ? ` ${signed(f.ret)}` : ""}`).join("\n")}>
+          {sortedFell.slice(0, FELL_SHOWN).map(f => <FellBadge key={`fell-${f.code}`} f={f} />)}
+          {fell.length > FELL_SHOWN && <li className="ladder-chip ladder-chip-fell" title={sortedFell.slice(FELL_SHOWN).map(f => `${f.name} ${f.outcome}${f.ret != null ? ` ${signed(f.ret)}` : ""}`).join("\n")}>
             <span className="truncate">另 {fell.length - FELL_SHOWN} 只断板</span>
           </li>}
         </ul>
       )}
-      {first && stocks.length > FIRST_SHOWN && !expanded && (
+      {first && stocks.length > limit && !expanded && (
         <button type="button" onClick={() => setAll(!all)} aria-expanded={all} className="mx-2 mb-2 h-7 rounded px-2 text-caption text-2 hover:bg-layer hover:text-1">
           {all ? "收起" : `展开全部 ${stocks.length} 只`}
         </button>

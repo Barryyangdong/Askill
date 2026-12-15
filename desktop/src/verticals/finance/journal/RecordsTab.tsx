@@ -3,9 +3,12 @@
  * 手上还没卖的在险资金、算不了的记录、逐笔表(可排序、Chip 筛选、整行点开详情、J/K 上下)。
  * 记一笔、导入、费率都在页头按钮打开的抽屉里。
  */
+import { TradingGuide } from "@/components/TradingGuide";
+import { Button } from "@/components/ui/Button";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, PenLine, Upload } from "lucide-react";
+import { IconButton } from "@/components/ui/IconButton";
 import { cn } from "@/lib/utils";
 import { hideIf, maskPrivateText } from "@/lib/privacy";
 import { SortTh, PRIVATE_SORT_TITLE } from "@/components/ui/SortTh";
@@ -17,7 +20,7 @@ import {
 } from "@/lib/journal";
 import { isImeComposing, isTypingTarget } from "../../../core/lib/hotkeys";
 import { useRowNav } from "../../../core/lib/useRowNav";
-import { BTN, BTN_GHOST, Chips, Drawer, Panel, Tile } from "./bits";
+import { Chips, Drawer, Panel, Tile, Tiles } from "./bits";
 import { EnvCell, MoneyCell } from "./cells";
 import type { Act } from "./forms";
 import { AtRiskPanel } from "./AtRiskPanel";
@@ -44,17 +47,17 @@ export function DayPanel({ v, day, days, onDay, hide, onOpen }: {
       hint="这一天有买卖的每一笔（补记按记的日子）。落袋 = 这一天卖出的净额，已扣费用；分两天卖的按卖出那天分开算。顶栏换交易日，这里跟着跳到不晚于那天的最近一个有交易的日子。"
       actions={(
         <div className="flex items-center gap-1">
-          <button type="button" disabled={!older} onClick={() => older && onDay(older)} aria-label="上一个有交易的日子" title={older ? `上一个有交易的日子 ${older}` : "更早没有交易了"} className={cn(BTN_GHOST, "px-1.5")}><ChevronLeft className="h-3.5 w-3.5" /></button>
-          <button type="button" disabled={!newer} onClick={() => newer && onDay(newer)} aria-label="下一个有交易的日子" title={newer ? `下一个有交易的日子 ${newer}` : "这已经是最近一天"} className={cn(BTN_GHOST, "px-1.5")}><ChevronRight className="h-3.5 w-3.5" /></button>
+          <IconButton label="上一个有交易的日子" hint={older ?? "更早没有交易了"} icon={<ChevronLeft />} disabled={!older} onClick={() => older && onDay(older)} />
+          <IconButton label="下一个有交易的日子" hint={newer ?? "这已经是最近一天"} icon={<ChevronRight />} disabled={!newer} onClick={() => newer && onDay(newer)} />
         </div>
       )}>
-      <div className="metric-strip -mx-4 -mt-4 border-b border-line">
+      <Tiles>
         <Tile k="买 / 卖" v={`${recap.buys} / ${recap.sells} 笔`} />
         <Tile k="当天落袋（元）" v={recap.realized === null ? "—" : hideIf(hide, moneySigned(recap.realized))} cls={tone(recap.realized)}
           sub={recap.closedWin + recap.closedLoss ? `卖完 ${recap.closedWin} 赚 ${recap.closedLoss} 亏` : recap.sells ? undefined : "这天没卖"} />
         <Tile k="违反自己的规矩" v={`${recap.violations.length} 条`} cls={recap.violations.length ? "text-warn" : undefined} />
         <Tile k="值得回头看" v={`${recap.flags.length} 笔`} cls={recap.flags.length ? "text-warn" : undefined} />
-      </div>
+      </Tiles>
       <div className="mt-2">
         {recap.lines.map((l) => {
           const r = l.row;
@@ -108,7 +111,7 @@ function Problems({ v, act }: { v: Ready; act: Act }) {
         {tags.map((p) => (
           <p key={p.id} className="flex flex-wrap items-center gap-2 text-2">
             <Notice as="span">{p.symbol} 有一条{p.what}:{p.why}</Notice>
-            <button type="button" onClick={() => drop(p.id, p.what)} className={BTN_GHOST}>删掉</button>
+            <Button size="sm" onClick={() => drop(p.id, p.what)}>删掉</Button>
           </p>
         ))}
         {v.skipped_non_a.length > 0 && <p className="text-muted-foreground">不是 A 股股票（港美股、ETF、基金、债券等）、没算进来的代码：{v.skipped_non_a.join("、")}</p>}
@@ -140,13 +143,13 @@ export function TradeTable({ v, env, hide, onOpen, selected }: { v: Ready; env: 
   const nav = useRowNav({ count: rows.length, onOpen: (i) => onOpen(rows[i]!.key, keys) });
   const counts = useMemo(() => Object.fromEntries(TRADE_FILTERS.map((f) => [f.key, filterTrades(v.rows, f.key).length])), [v.rows]);
   return (
-    <Panel title={`逐笔（${v.rows.length} 笔）`} hint="点表头排序，再点反过来，第三下恢复入场日新的在前。整行点开看成交、价位和标注；焦点在表里时 J / K 上下、Enter 打开。成交要改要删去「我的股票」的交易流水。"
+    <Panel title={`逐笔（${v.rows.length} 笔）`} hint="点表头排序，再点反过来，第三下恢复入场日新的在前。整行点开看成交、价位和标注；焦点在表里时 J / K 上下、Enter 打开；详情开着时 J / K 换上一笔、下一笔。成交要改要删去「我的股票」的交易流水。"
       actions={<Chips label="筛选逐笔" value={filter} onChange={(f) => { setFilter(f); setShown(PAGE); }} options={TRADE_FILTERS.map((f) => ({ ...f, count: counts[f.key] }))} />}>
       {!all.length ? <p className="text-caption text-3">这个筛选下没有交易。</p> : (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[820px] text-xs tabular-nums">
             <thead>
-              <tr className="border-b border-border text-micro text-muted-foreground [&>th]:px-2 [&>th]:py-2 [&>th]:text-left [&>th]:font-normal">
+              <tr className="border-b border-line text-micro text-3 [&>th]:px-2 [&>th]:py-2 [&>th]:text-left [&>th]:font-normal">
                 {COLS.map((c) => (
                   <SortTh key={c.k} k={c.k} label={c.label} sort={sort} onSort={onSort} firstDir={c.first} right={c.right}
                     disabled={hide && tradeSortMasked(c.k)} disabledTitle={PRIVATE_SORT_TITLE} />
@@ -191,34 +194,21 @@ export function TradeTable({ v, env, hide, onOpen, selected }: { v: Ready; env: 
         </div>
       )}
       {all.length > shown && (
-        <button type="button" onClick={() => setShown((n) => n + PAGE)} className={cn(BTN_GHOST, "mt-3")}>
+        <Button size="sm" onClick={() => setShown((n) => n + PAGE)} className="mt-3">
           再显示 {Math.min(PAGE, all.length - shown)} 笔（还有 {all.length - shown} 笔）
-        </button>
+        </Button>
       )}
     </Panel>
   );
 }
 
-/** 没有任何交易时的起步页:三步 + 一个主操作 */
 export function StartPage({ onImport, onRecord }: { onImport: () => void; onRecord: () => void }) {
-  const steps: [string, string][] = [
-    ["1 · 把成交记进来", "导入券商导出的成交单（CSV / Excel 另存的表格），或者手动记一笔。成交只存在本机。"],
-    ["2 · 给每笔标上打法和止损", "打板、低吸、接力……按没按计划、下单时的止损。入场那天的情绪和板位会自动对上。"],
-    ["3 · 回来看哪里亏的", "记满十来笔，就能看出情绪弱的日子是不是更差、计划外的单子是不是亏得更多。"],
-  ];
   return (
-    <section className="panel p-4 sm:p-5">
-      <h2 className="text-title font-semibold text-1">还没有交易记录</h2>
-      <p className="mt-1 text-caption text-3">交易日志按你自己的成交算盈亏、对上当天盘面，只统计你自己的历史行为，不给买卖建议。</p>
-      <div className="jr-steps mt-4">
-        {steps.map(([h, t]) => <div key={h} className="jr-step"><b>{h}</b><p className="mt-1 text-caption text-2">{t}</p></div>)}
-      </div>
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <button type="button" onClick={onImport} className={BTN}>导入成交单</button>
-        <button type="button" onClick={onRecord} className={BTN_GHOST}>手动记一笔</button>
-        <span className="text-micro text-3">用过旧版 Vibe AStock?到<Link to="/settings" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">「接入 AI」</Link>页最下面的「从旧版导入」。</span>
-      </div>
-    </section>
+    <TradingGuide kind="journal" title="还没有交易记录" note={<>自动匹配入场当天的情绪和板位。<br className="sm:hidden" />成交只存在本机。</>}>
+      <Button variant="primary" icon={<Upload />} onClick={onImport}>导入成交单</Button>
+      <Button icon={<PenLine />} onClick={onRecord}>记一笔</Button>
+      <span className="text-micro text-3">用过旧版 Vibe AStock?到<Link to="/settings" className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">「接入 AI」</Link>页最下面的「从旧版导入」。</span>
+    </TradingGuide>
   );
 }
 
@@ -259,7 +249,7 @@ export function RecordsTab({ v, env, hide, act, want = null, onImport, onRecord 
       <Problems v={v} act={act} />
       <TradeTable v={v} env={env} hide={hide} onOpen={open} selected={detail?.key ?? null} />
       <Drawer open={!!row} onClose={() => setDetail(null)} title="这一笔"
-        actions={detail && detail.list.length > 1 ? <span className="num text-micro text-3">{detail.list.indexOf(detail.key) + 1} / {detail.list.length} · J / K 换</span> : undefined}>
+        actions={detail && detail.list.length > 1 ? <span className="num text-micro text-3">{detail.list.indexOf(detail.key) + 1} / {detail.list.length}</span> : undefined}>
         {row && <TradeDetail key={row.key} r={row} v={v} env={env} hide={hide} act={act} onDone={() => setDetail(null)} />}
       </Drawer>
     </div>

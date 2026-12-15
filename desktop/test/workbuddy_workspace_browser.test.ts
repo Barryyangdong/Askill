@@ -53,7 +53,7 @@ test("普通开页不启动模型，WorkBuddy 授权期间可以浏览，真实�
       return route.fulfill({ status: 503, json: { error: "unavailable" } });
     });
     await page.goto(origin + "/watch");
-    await page.getByRole("heading", { name: "盯盘", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "盯盘", level: 1, exact: true }).waitFor();
     assert.equal(polls, 0);
     assert.equal(probes, 0);
     await page.goto(origin + "/watch#workbuddy=" + id);

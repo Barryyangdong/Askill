@@ -1,3 +1,4 @@
+import { useMarketSelection } from "./MarketSelection";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { DataState, Freshness } from "@/components/ui/DataState";
@@ -25,7 +26,7 @@ type PoolRow = {
 type Pool = { date: string; rows: PoolRow[]; gaps: string[] };
 
 /** 收盘炸板池：有缺口 5 分钟，齐全的本机归档 1 天 */
-const brokenPoolQuery = cachedQuery<Pool, string>({
+export const brokenPoolQuery = cachedQuery<Pool, string>({
   key: day => queryKeys.market.panel("broken-pool", day),
   id: day => day,
   persist: {
@@ -41,6 +42,9 @@ const brokenPoolQuery = cachedQuery<Pool, string>({
   },
   ttl: result => result.gaps.length ? 5 * 60_000 : 24 * 3_600_000,
 });
+
+/** 本机有没有这一天的炸板池可以直接摆（信息流按它决定要不要等滚到附近才挂） */
+export const hasBrokenPool = (day: string) => brokenPoolQuery.has(day);
 const stages: { key: Stage; label: string }[] = [
   { key: "all", label: "全部" }, { key: "first", label: "首板" }, { key: "chain", label: "连板" },
 ];
@@ -57,6 +61,7 @@ const columns = [
 const selectClass = "max-w-44 rounded-md border border-border/70 bg-background px-2 py-1 text-xs text-muted-foreground";
 
 export function ReviewBrokenPool({ day }: { day: string }) {
+  const selection = useMarketSelection();
   const query = useQuery(brokenPoolQuery.options(day));
   const data = query.data;
   const error = query.isError ? "暂未取得该复盘日的收盘炸板池。" : "";
@@ -69,6 +74,7 @@ export function ReviewBrokenPool({ day }: { day: string }) {
 
   const pool = data?.date === day ? data : undefined;
   const rows = pool?.rows ?? [];
+  const linked = selection?.theme && rows.some(row => row.topic === selection.theme) ? selection.theme : null;
   const boards = [...new Set(rows.map(row => row.board).filter(Boolean))];
   const topics = [...new Set(rows.map(category).filter(Boolean))].sort((a, b) => a.localeCompare(b, "zh-CN"));
   const filtered = rows.filter(row => (stage === "all" || row.stage === stage) &&
@@ -92,6 +98,10 @@ export function ReviewBrokenPool({ day }: { day: string }) {
       <select aria-label="炸板题材或行业" className={selectClass} value={topics.includes(topic) ? topic : ""} onChange={event => setTopic(event.target.value)}>
         <option value="">全部题材或行业</option>{topics.map(key => <option key={key} value={key}>{key}</option>)}
       </select>
+      {linked && <button type="button" className="rounded bg-selected px-2 py-1 text-xs text-accent"
+        aria-pressed={topic === linked} onClick={() => setTopic(topic === linked ? "" : linked)}>
+        {linked} · {rows.filter(row=>row.topic === linked).length}
+      </button>}
       {pool && <span className="ml-auto text-xs text-muted-foreground">显示 {Math.min(filtered.length, Number(limit))} / {filtered.length} 只</span>}
     </div>
     {!ordered.length ? (pool
@@ -115,8 +125,10 @@ export function ReviewBrokenPool({ day }: { day: string }) {
             </td>
             {columns.map(col => {
               const value = row[col.key];
-              return <td key={col.key} className={cn("p-2 text-right tabular-nums", col.key === "pct" && value !== null &&
-                signClass(value))}>{value === null ? "—" : col.format(value)}</td>;
+              return <td key={col.key} className={cn("rv-scale p-2 text-right tabular-nums", col.key === "pct" && value !== null &&
+                signClass(value))}>
+                  {col.key === "year_seal_rate" && value != null && value>0 && <i aria-hidden style={{width:Math.min(100,value*100)+"%"}}/>}
+                  {value === null ? "—" : col.format(value)}</td>;
             })}
           </tr>)}</tbody>
         </table>

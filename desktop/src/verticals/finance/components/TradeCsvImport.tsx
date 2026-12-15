@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ChevronDown, ChevronUp, FileUp, Loader2, Table2 } from "lucide-react";
 
+import { ImportSteps } from "./ImportSteps";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { api, ApiError, SAVED_REFRESH_FAILED, type PortfolioData } from "@/lib/api";
 import { backend } from "@/lib/backend";
@@ -8,6 +9,7 @@ import { TRADE_TYPE_LABELS, tradeDetail, type CostMethod, type ImportPreviewRow,
 import { hideIf, maskPrivateText } from "@/lib/privacy";
 import { CSV_MAX_ROWS, TRADE_CSV_TEMPLATE, decodeTableFile, parseTradeCsv, type CsvParse, type CsvRow } from "@/lib/tradeCsv";
 import { cn } from "@/lib/utils";
+import { isJournalSymbol } from "@/lib/marketSymbol";
 
 /** 后端请求体上限 256KB,留点余量:超了提示分几份,不让请求半路被拒 */
 const MAX_BODY_BYTES = 240 * 1024;
@@ -34,8 +36,45 @@ export function importableRows(valid: CsvRow[], preview: ImportPreviewRow[] | nu
   return valid.filter((_, i) => selected[i] && preview[i]?.problem === null);
 }
 
+function destination(row: CsvRow, preview: ImportPreviewRow) {
+  if (preview.skip_reason) return "仅留流水";
+  return isJournalSymbol(String(row.record?.symbol)) ? "持仓与日志" : "仅持仓";
+}
+
+/** 只把已核对且勾选的行计入去向。持仓重放会跳过的行只留流水。 */
+export function ImportRoutes({ checked, hasInput = false }: {
+  hasInput?: boolean;
+  checked: { row: CsvRow; preview: ImportPreviewRow }[] | null;
+}) {
+  const totals = { "持仓与日志": 0, "仅持仓": 0, "仅留流水": 0 };
+  for (const { row, preview } of checked ?? []) totals[destination(row, preview)]++;
+  const routes = [
+    ["持仓与日志", "A 股股票"],
+    ["仅持仓", "ETF、债券及港美股"],
+    ["仅留流水", "不参与计算"],
+  ] as const;
+  return (
+    <section role="status" aria-label="成交去向" className="rounded-lg border border-line bg-layer/40 p-2 text-caption">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-1 px-1 text-2">
+        <strong>{checked ? "已选 " + checked.length + " 笔" : "成交去向"}</strong>
+        <ImportSteps steps={["选择表格", "核对勾选", "确认导入"]} active={checked?.length ? 2 : hasInput ? 1 : 0} />
+      </div>
+      <dl className="grid grid-cols-3 divide-x divide-line">
+        {routes.map(([label, hint]) => (
+          <div key={label} className="text-center">
+            <dt className="text-1">{label}</dt>
+            <dd className="mt-1 text-micro text-3">
+              {checked ? <span className={cn("num text-base font-semibold", totals[label] > 0 && (label === "仅留流水" ? "text-warn" : "text-accent"))}>{totals[label]}</span> : hint}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 /** 从表格导入多笔流水:本机解析 → 后端预览(不写)→ 勾选 → 一次写进去(先备份) */
-export function TradeCsvImport({ method, hide, onDone }: { method: CostMethod; hide: boolean; onDone: (data: PortfolioData, r: TradeImportDone) => void }) {
+export function TradeCsvImport({ method, hide, onDone, inline = false }: { method: CostMethod; hide: boolean; inline?: boolean; onDone: (data: PortfolioData, r: TradeImportDone) => void }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [parsed, setParsed] = useState<CsvParse | null>(null);
@@ -101,6 +140,7 @@ export function TradeCsvImport({ method, hide, onDone }: { method: CostMethod; h
   const toggle = (i: number) => {
     const next = selected.map((v, k) => (k === i ? !v : v));
     setSelected(next);
+    setError("");
     // 勾选变了,「卖出超过持有」要按新的勾选重算;连点几下只问最后一次
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => { void ask(next, records); }, 250);
@@ -148,6 +188,7 @@ export function TradeCsvImport({ method, hide, onDone }: { method: CostMethod; h
     if (r.error) return { text: r.error, tone: "bad" };
     const v = preview?.[i];
     if (!v) return { text: "", tone: "ok" };
+    if (rechecking) return { text: error ? "待重新核对" : "核对中…", tone: "warn" };
     if (v.problem) return { text: v.problem, tone: "bad" };
     if (v.duplicate === "existing") return { text: "和已记的一笔完全一样，默认不导入（确实是另一笔就勾上）", tone: "warn" };
     if (selected[i] && v.skip_reason) return { text: `写进去后这笔不参与计算：${v.skip_reason}`, tone: "warn" };
@@ -161,49 +202,58 @@ export function TradeCsvImport({ method, hide, onDone }: { method: CostMethod; h
   const indexOf = new Map(valid.map((r, i) => [r, i]));
   const bad = allRows.filter((r) => r.error).length + (preview ?? []).filter((x) => x.problem).length;
   const dupExisting = (preview ?? []).filter((x) => x.duplicate === "existing").length;
+  const checked = preview && !rechecking ? chosen.map(row => ({ row, preview: preview[indexOf.get(row)!]! })) : null;
+  const targets = new Map(checked?.map(({ row, preview: match }) => [row, destination(row, match)]));
 
   return (
     <GlassCard className="mb-4">
-      <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-center gap-2 text-left">
-        <Table2 className="h-4 w-4 text-3" />
-        <h3 className="text-sm font-semibold">批量导入流水（CSV / 复制粘贴）</h3>
-        <span className="text-xs text-muted-foreground">在本机解析，不发给 AI；写进去之前先备份</span>
+      {inline ? <p className="text-caption text-2">在本机解析，不发给 AI；写进去之前先备份</p> : <button onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-center gap-2 text-left">
+        <Table2 className="h-4 w-4 shrink-0 text-3" />
+        <span>
+          <strong className="block text-sm font-semibold">批量导入流水 · CSV 或粘贴</strong>
+          <span className="text-xs text-muted-foreground">在本机解析，不发给 AI；写进去之前先备份</span>
+        </span>
         {open ? <ChevronUp className="ml-auto h-4 w-4 text-muted-foreground" /> : <ChevronDown className="ml-auto h-4 w-4 text-muted-foreground" />}
-      </button>
-      {open && (
+      </button>}
+      {(inline || open) && (
         <div className="mt-3 space-y-3">
-          <p className="text-xs leading-5 text-muted-foreground">
-            第一行写列名：<b className="text-foreground">日期、类型、代码</b>必填，数量、价格、费用、金额、比例、名称、备注按类型填（和上面「记一笔」一样）。
-            类型写 买入 / 卖出 / 现金分红 / 送转 / 期初持仓；A 股代码写满 6 位，港股写成 00700.HK，美股写代码。
-            可以在表格软件里选中整张表复制、粘贴到下面，也可以选 CSV 文件（Excel 工作簿请先另存为 CSV）。一次最多 {CSV_MAX_ROWS} 行。
-          </p>
+          <ImportRoutes checked={checked} hasInput={Boolean(text.trim())} />
+          <details className="text-xs leading-5 text-muted-foreground">
+            <summary className="cursor-pointer text-2">表格格式 · 日期、类型、代码必填 · 最多 {CSV_MAX_ROWS} 行</summary>
+            <ul className="mt-1 space-y-1">
+              <li>首行写列名。按类型填写数量、价格、费用、金额、比例、名称与备注。</li>
+              <li>支持买入、卖出、现金分红、送转、期初持仓。</li>
+              <li>A 股填 6 位代码，港股如 00700.HK，美股填交易代码。</li>
+              <li>可直接粘贴表格，Excel 工作簿请先另存为 CSV。</li>
+            </ul>
+          </details>
           <div className="flex flex-wrap gap-2">
-            <button onClick={() => fileRef.current?.click()} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground">
+            <button disabled={busy} onClick={() => fileRef.current?.click()} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground">
               <FileUp className="h-3.5 w-3.5" />选择 CSV 文件
             </button>
             <input ref={fileRef} type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" className="hidden" aria-label="选择 CSV 文件"
               onChange={(e) => { void pickFile(e.target.files?.[0]); e.target.value = ""; }} />
-            <button onClick={() => { reset(); setText(TRADE_CSV_TEMPLATE); }} className="rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground">
+            <button disabled={busy} onClick={() => { reset(); setText(TRADE_CSV_TEMPLATE); }} className="rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground">
               填入格式示例
             </button>
           </div>
-          <textarea aria-label="表格内容" value={text} onChange={(e) => { setText(e.target.value); if (parsed) reset(); }} rows={6} spellCheck={false} style={secret}
+          <textarea readOnly={busy} aria-label="表格内容" value={text} onChange={(e) => { setText(e.target.value); if (parsed) reset(); }} rows={parsed?.ok ? 3 : 5} spellCheck={false} style={secret}
             placeholder={"日期,类型,代码,名称,数量,价格,费用\n2025-01-02,买入,600519,贵州茅台,100,1500,5"}
             className="w-full rounded border border-line-strong bg-3 px-2.5 py-1.5 font-mono text-caption text-1 outline-none placeholder:text-3 focus:border-accent" />
           <div className="flex flex-wrap items-center gap-2">
-            <button onClick={() => void check()} disabled={busy || !text.trim()}
+            <button onClick={() => void check()} disabled={busy || !text.trim() || (rechecking && !error)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-selected px-4 py-1.5 text-sm font-medium text-1 hover:bg-layer disabled:opacity-50">
               {busy && !preview ? <Loader2 className="h-4 w-4 animate-spin" /> : null}检查
             </button>
-            {hide && <span className="text-micro text-muted-foreground">隐私模式下输入框里的内容显示成圆点</span>}
+            {hide && <span className="text-micro text-muted-foreground">隐私模式已遮挡输入内容和金额</span>}
           </div>
-          {error && <p role="alert" className="text-xs text-destructive err-icon">{error}</p>}
-          {parsed && !parsed.ok && <p role="alert" className="text-xs text-destructive err-icon">{parsed.error}</p>}
+          {error && <p role="alert" className="text-xs text-destructive err-icon">{show(error)}</p>}
+          {parsed && !parsed.ok && <p role="alert" className="text-xs text-destructive err-icon">{show(parsed.error)}</p>}
           {parsed?.ok && (
             <>
               <p className="text-xs text-muted-foreground">
-                共 {allRows.length} 行：勾选了 {chosen.length} 行{bad > 0 && `，${bad} 行数据不对`}{dupExisting > 0 && `，${dupExisting} 行和已记的一样`}。
-                {parsed.unused.length > 0 && <>这些列没用上：{parsed.unused.join("、")}。</>}
+                共 {allRows.length} 行{bad > 0 && ` · ${bad} 行异常`}{dupExisting > 0 && ` · ${dupExisting} 行与已记流水重复，默认不选`}。
+                {parsed.unused.length > 0 && <>这些列没用上：{hide ? "••••" : parsed.unused.join("、")}。</>}
               </p>
               <div className="max-h-80 overflow-auto rounded-lg border border-border/50">
                 <table className="w-full text-xs">
@@ -223,24 +273,25 @@ export function TradeCsvImport({ method, hide, onDone }: { method: CostMethod; h
                       const i = indexOf.get(r) ?? -1;
                       const s = status(r, i);
                       const can = i >= 0 && preview?.[i]?.problem === null;
+                      const target = targets.get(r);
                       return (
                         <tr key={r.line} className="border-t border-border/30 align-top">
                           <td className="px-2 py-1.5">
-                            {can && <input type="checkbox" checked={!!selected[i]} onChange={() => toggle(i)} aria-label={`导入第 ${r.line} 行`} />}
+                            {can && <input type="checkbox" disabled={busy} checked={!!selected[i]} onChange={() => toggle(i)} aria-label={`导入第 ${r.line} 行`} />}
                           </td>
                           <td className="px-2 py-1.5 font-mono text-muted-foreground">{r.line}</td>
                           <td className="whitespace-nowrap px-2 py-1.5 font-mono">{(r.record?.date as string | undefined) ?? r.cells.date}</td>
                           <td className="whitespace-nowrap px-2 py-1.5">{r.record ? TRADE_TYPE_LABELS[r.record.type as TradeType] : r.cells.type}</td>
                           <td className="whitespace-nowrap px-2 py-1.5"><span className="font-mono">{(r.record?.symbol as string | undefined) ?? r.cells.symbol}</span>{r.cells.name && <span className="ml-1 text-muted-foreground">{r.cells.name}</span>}</td>
                           <td className="whitespace-nowrap px-2 py-1.5 font-mono">{r.record ? p(detailOf(r.record)) : ""}</td>
-                          <td className={cn("px-2 py-1.5", s.tone === "bad" ? "text-destructive" : s.tone === "warn" ? "text-warning" : "text-muted-foreground")}>{show(s.text)}</td>
+                          <td className={cn("px-2 py-1.5", s.tone === "bad" ? "text-destructive" : s.tone === "warn" ? "text-warning" : "text-muted-foreground")}>{target && <strong className="block whitespace-nowrap text-2">{target}</strong>}{show(s.text)}</td>
                         </tr>
                       );
                     })}
                   </tbody>
                 </table>
               </div>
-              {existingIssues.length > 0 && (
+              {!rechecking && existingIssues.length > 0 && (
                 <div role="alert" className="text-xs alert-warn">
                   <p>按现在的勾选写进去以后，已记的 {existingIssues.length} 笔会不参与计算（现在是能算的）：</p>
                   <ul className="mt-1 list-disc pl-5">
@@ -255,10 +306,10 @@ export function TradeCsvImport({ method, hide, onDone }: { method: CostMethod; h
               <div className="flex flex-wrap items-center gap-3">
                 <button onClick={() => void importNow()} disabled={busy || chosen.length === 0}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-selected px-4 py-2 text-sm font-medium text-1 hover:bg-layer disabled:opacity-50">
-                  {busy && preview ? <Loader2 className="h-4 w-4 animate-spin" /> : null}导入选中的 {chosen.length} 笔
+                  {busy && preview ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{rechecking ? error ? "等待核对" : "核对中…" : "导入选中的 " + chosen.length + " 笔"}
                 </button>
                 <span className="text-micro text-muted-foreground">
-                  {rechecking ? "正在按新的勾选重新核对，核对完才能导入。" : "写进去之前先把原文件备份到数据目录；要么全部写进去，要么一笔都不写。"}{skipped > 0 && `有 ${skipped} 笔写进去后不参与计算（原因见上），确认无误再导入。`}
+                  {rechecking ? (error ? "请重新核对后再导入。" : "正在按新的勾选重新核对，核对完才能导入。") : "先备份原文件。全部成功才写入。"}{skipped > 0 && `有 ${skipped} 笔写进去后不参与计算（原因见上），确认无误再导入。`}
                 </span>
               </div>
             </>

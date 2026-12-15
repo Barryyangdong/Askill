@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { addNote, type Note } from "@/lib/notes";
 import type { RotationTheme } from "./types";
+import { useDraft } from "@/lib/useDraft";
 import { beijingText } from "../../../core/lib/beijingTime.ts";
 
 const noteTitle = (name: string, day: string, id?: string) => `题材预期 · ${name} · ${day}${id ? " · " + id : ""}`;
@@ -9,7 +10,8 @@ export function findExpectation(notes: Note[], name: string, day: string, id?: s
 }
 
 export function ThemeExpectations({ name, identity, dates, date, trend, notes, onSave }: { name: string; identity?: string; dates: string[]; date: string; trend?: Pick<RotationTheme,"series">; notes:Note[]; onSave:(notes:Note[])=>void }) {
-  const [draft, setDraft] = useState("");
+  // 没保存的预期留草稿，键带题材和复盘日；保存成功就删
+  const [draft, setDraft] = useDraft(`theme-expectation:${identity ?? name}:${date}`);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const lock = useRef(false);

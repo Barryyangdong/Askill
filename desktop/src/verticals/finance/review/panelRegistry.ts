@@ -1,11 +1,11 @@
 /**
  * 盘面面板注册表（纯数据，不引组件）：盘面页的每一个面板登记一条。
- * 信息流（shortline/ReviewBoard.tsx 的 6 章）、市场快照的 6 段（review/sections.tsx，同样按 FEED_UNITS 分块）和沉浸式看板（immersive/ 的 7 个场景）
- * 都从这里派生，所以「沉浸式不做取舍」是结构保证的：面板只要登记了，就一定落在 1–6 某个场景的某个格子里。
+ * 信息流（shortline/ReviewBoard.tsx 的 6 章）、市场快照的 6 段（review/sections.tsx，同样按 FEED_UNITS 分块）和沉浸式矩阵（atlas/）
+ * 都从这里派生。沉浸页固定指标带，按模块显示所有格子。scene / grid 保留作原分组兼容。
  * 三样东西只在这里有一份：
- *   · 优先级 priority（PANEL_META）：信息流的排布和沉浸式小屏分页都读它；
+ *   · 优先级 priority（PANEL_META）：信息流的排布读它；
  *   · 信息流的版面 FEED_UNITS：哪几个面板排成一块、放哪一列、默认折不折（不写 = 按优先级，明细默认折叠）；
- *   · 章节读数 REVIEW_SECTION_META.readout：信息流每章的一句话和沉浸式顶栏每个场景的关键读数是同一条规则。
+ *   · 章节读数 REVIEW_SECTION_META.readout：信息流每章的一句话。
  * 组件和面板自己的一句话读数在 review/panels.tsx 里按 id 接上。
  */
 import { CHAPTER_READOUTS, CHAPTER_RULES, panelChanges, type ChangeKey, type ChapterReadout, type ChapterRule, type FeedReadings, type FeedSectionId } from "./readingRules.ts";
@@ -223,43 +223,43 @@ export const FEED_UNITS: FeedUnit[] = [
   { id: "market.breadth", panels: ["breadth"], place: "main", chrome: "own",
     info: "涨跌幅每 1% 一档，涨停、跌停单列。东财盘后归档口径；三所家数按通达信日行情统计（有成交且收盘、昨收有效的 A 股，剔除 B 股、基金和停牌），两种样本各自统计，家数可能不同。" },
   { id: "market.exchanges", panels: ["breadth"], part: true, title: "三所家数与成交额", place: "side", chrome: "own", watch: ["amount"] },
-  { id: "market.live", panels: [], aux: true, title: "看今日盘中", place: "full", chrome: "bare", fold: true, keep: true },
+  { id: "market.live", panels: [], aux: true, title: "看今日盘中", place: "full", chrome: "bare", fold: false, keep: true },
   /* 短线情绪 */
   { id: "emotion.rhythm", panels: ["rhythm"], place: "main", chrome: "own", keep: true, lazy: true },
   { id: "emotion.cycle", panels: ["cycle"], place: "side", chrome: "own", lazy: true },
   { id: "emotion.money", panels: ["moneyEffect"], place: "half", chrome: "own", watch: ["moneyMedian"], lazy: true },
   { id: "emotion.premium", panels: ["consecPremium"], title: "昨日连板股溢价", place: "half", chrome: "own", lazy: true },
-  { id: "emotion.matrix", panels: ["feedback"], place: "full", chrome: "own", lazy: true,
+  { id: "emotion.matrix", fold: false, panels: ["feedback"], place: "full", chrome: "own", lazy: true,
     summary: r => r.yztLimitDown == null ? "各板位今天落到哪一档" : `各板位今天落到哪一档 · 跌停 ${r.yztLimitDown} 只` },
   { id: "emotion.loss", panels: ["lossEffect"], place: "side", chrome: "own", watch: ["deepLoss"], lazy: true },
   /* 涨停与接力 */
   { id: "relay.ladder", panels: ["ladder"], place: "full", chrome: "inner", keep: true, watch: ["highest", "promotion12"], lazy: true },
-  { id: "relay.firstboard", panels: ["firstboard"], place: "full", chrome: "own", lazy: true, summary: r => count(r.firstCount, "只") },
-  { id: "relay.metrics", panels: ["boardMetrics"], place: "main", chrome: "own", watch: ["brokenRate"], lazy: true, clamp: 172 },
-  { id: "relay.lianban", panels: ["lianban"], place: "full", chrome: "own", lazy: true, summary: r => count(r.consecCount, "只") },
+  { id: "relay.firstboard", fold: false, panels: ["firstboard"], place: "full", chrome: "own", lazy: true, summary: r => count(r.firstCount, "只") },
+  { id: "relay.metrics", panels: ["boardMetrics"], place: "main", chrome: "own", watch: ["brokenRate"], lazy: true },
+  { id: "relay.lianban", clamp: 250, fold: false, panels: ["lianban"], place: "full", chrome: "own", lazy: true, summary: r => count(r.consecCount, "只") },
   { id: "relay.seal", panels: ["seal"], place: "side", chrome: "own", watch: ["brokenRate"], lazy: true },
-  { id: "relay.system", panels: ["boardSystem"], place: "full", chrome: "inner", lazy: true, summary: () => "10cm / 20cm / 北交所 / ST 分开看" },
-  { id: "relay.broken", panels: ["brokenPool"], place: "full", chrome: "own", watch: ["brokenRate"], lazy: true,
+  { id: "relay.system", fold: false, panels: ["boardSystem"], place: "full", chrome: "inner", lazy: true, summary: () => "10cm / 20cm / 北交所 / ST 分开看" },
+  { id: "relay.broken", clamp: 250, fold: false, panels: ["brokenPool"], place: "full", chrome: "own", watch: ["brokenRate"], lazy: true,
     summary: r => [r.brokenCount == null ? "" : `炸板 ${r.brokenCount} 只`, r.brokenRate == null ? "" : `炸板率 ${Math.round(r.brokenRate * 100)}%`].filter(Boolean).join(" · ") },
   /* 题材与资金 */
-  { id: "themes.tree", panels: ["themeTree"], place: "main", chrome: "own", keep: true, lazy: true, clamp: 208 },
+  { id: "themes.tree", panels: ["themeTree"], place: "main", chrome: "own", keep: true, lazy: true },
   { id: "themes.news", panels: ["newsPairing"], place: "main", chrome: "own", lazy: true, clamp: 260,
     info: "前一交易日 15:00 到当天 15:00 的快讯（财联社、东财、华尔街见闻合流），按题材标签和题材成分股名字配到当天的涨停题材；「早 N 分钟」= 最早一条对应消息到题材首只封板的间隔。程序配对，先后不代表因果。" },
-  { id: "themes.tiers", panels: ["tiers"], place: "full", chrome: "own", lazy: true,
+  { id: "themes.tiers", clamp: 254, fold: false, panels: ["tiers"], place: "full", chrome: "own", lazy: true,
     summary: r => r.limitUp == null ? "按行业分档" : `涨停 ${r.limitUp} 只按行业分档`, info: "行业用东财涨停池自带的行业名；「连续集中」= 今天同一行业 ≥ 3 只涨停且前两个交易日每天也 ≥ 2 只。" },
-  { id: "themes.timing", panels: ["timing"], place: "full", chrome: "own", lazy: true,
+  { id: "themes.timing", fold: false, panels: ["timing"], place: "full", chrome: "own", lazy: true,
     summary: r => r.limitUp == null ? "按首封时间分段" : `涨停 ${r.limitUp} 只按首封时间分段` },
-  { id: "themes.funds", panels: ["flow", "turnover"], title: "行业资金与成交额前 20", place: "full", chrome: "inner", fold: true, lazy: true,
+  { id: "themes.funds", panels: ["flow", "turnover"], title: "行业资金与成交额前 20", place: "full", chrome: "inner", fold: false, lazy: true,
     summary: r => r.turnoverTopName ? `成交额 ${r.turnoverTopName}${r.turnoverTopAmount == null ? "" : ` ${Math.round(r.turnoverTopAmount / 1e8)} 亿`}居首` : "" },
-  { id: "themes.dragon", panels: ["dragonTrend", "dragonSeats"], title: "龙虎榜", place: "full", chrome: "inner", fold: true, lazy: true, summary: () => "成交趋势 · 席位明细" },
+  { id: "themes.dragon", panels: ["dragonTrend", "dragonSeats"], title: "龙虎榜", place: "full", chrome: "inner", fold: false, lazy: true, summary: () => "成交趋势 · 席位明细" },
   /* 风险与验证 */
   { id: "risk.alerts", panels: ["abnormalNear", "abnormalDisclosures", "abnormalMonitor"], title: "严重异动预警", place: "half", chrome: "own", keep: true, lazy: true, clamp: 216 },
   { id: "risk.events", panels: ["events"], place: "half", chrome: "own", lazy: true, clamp: 216 },
   { id: "risk.check", panels: ["checks"], place: "side", chrome: "own", keep: true, lazy: true },
   /* 市场背景 */
-  { id: "background.charts", panels: ["trendTable", "amounts", "margin", "valuation"], title: "指数位置 · 量能 · 两融 · 估值", place: "full", chrome: "inner", fold: true, lazy: true,
+  { id: "background.charts", panels: ["trendTable", "amounts", "margin", "valuation"], title: "指数位置 · 量能 · 两融 · 估值", place: "full", chrome: "inner", fold: false, lazy: true,
     summary: r => r.volVsMa20 == null ? "" : `成交额比 20 日均量${r.volVsMa20 >= 0 ? "高" : "低"} ${Math.abs(r.volVsMa20).toFixed(1)}%` },
-  { id: "background.global", panels: ["global"], title: "全球市场快照", place: "full", chrome: "bare", lazy: true },
+  { id: "background.global", fold: false, panels: ["global"], title: "全球市场快照", place: "full", chrome: "bare", lazy: true },
 ];
 
 /** 信息流渲染一块要用的全部元数据：FEED_UNITS 的一条 + 从成员面板取来的标题和优先级 */

@@ -1,0 +1,22 @@
+.dbt-compare { container:clash / inline-size; margin-bottom:14px; font-size:var(--fs-caption); color:hsl(var(--text-2)); }
+.dbt-distribution { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; }
+.dbt-compare button {
+  border:1px solid hsl(var(--line)); border-radius:8px; padding:8px 12px; color:inherit; text-align:left;
+  background:hsl(var(--bg-2) / .36); transition:background-color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+.dbt-compare button:not(:disabled):hover { background:hsl(var(--bg-2)); border-color:hsl(var(--line-strong)); }
+.dbt-compare button[aria-pressed=true] { border-color:hsl(var(--accent) / .62); background:hsl(var(--accent) / .08); color:hsl(var(--text-1)); }
+.dbt-compare button:disabled { color:hsl(var(--text-3)); cursor:default; }
+.dbt-distribution strong { font-weight:550; }
+.dbt-distribution button > span { display:flex; align-items:center; gap:8px; margin-top:4px; }
+.dbt-distribution i { overflow:hidden; height:5px; flex:1; border-radius:2px; background:hsl(var(--down)); }
+.dbt-distribution b { display:block; height:100%; background:hsl(var(--up)); }
+.dbt-distribution i:empty { background:hsl(var(--line)); }
+.dbt-shared { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-top:10px; }
+.dbt-shared button { padding:4px 8px; overflow-wrap:anywhere; }
+.dbt-shared button span { color:hsl(var(--accent)); }
+@container clash (max-width:458px) {
+  .dbt-distribution { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .dbt-distribution button { padding:6px 9px; }
+}
+@media(prefers-reduced-motion:reduce) { .dbt-compare button { transition:none; } }

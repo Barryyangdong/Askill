@@ -1,15 +1,14 @@
-import { Info } from "lucide-react";
-import { useId, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
-/** 标题旁的 ⓘ：悬停 / 键盘聚焦时出口径说明卡（浮层，唯一可以有阴影的地方） */
-export function InfoTip({ children, label = "口径" }: { children: ReactNode; label?: string }) {
-  const id = useId();
-  return (
-    <span className="info-tip relative inline-flex align-middle">
-      <button type="button" aria-label={label} aria-describedby={id} className="inline-flex h-5 w-5 items-center justify-center rounded text-3 hover:text-1 focus-visible:text-1">
-        <Info className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-      </button>
-      <span id={id} role="tooltip" className="info-tip-card floating">{children}</span>
-    </span>
-  );
+import type { FloatAlign } from "@/components/ui/Floating";
+import { InfoButton } from "@/components/ui/InfoButton";
+import { cn } from "@/lib/utils";
+
+/**
+ * 标题旁的 ⓘ：口径、来源、规则这类「想看才看」的说明。就是 components/ui/InfoButton，
+ * 只是说明文字默认另外常驻在隐藏的描述节点里（aria-describedby），老调用处的写法不用改。
+ * detail = 只在打开的浮层里才有的长文。新代码直接用 InfoButton。
+ */
+export function InfoTip({ children, detail, label = "口径", align = "start", className }: { children?: ReactNode; detail?: ReactNode; label?: string; align?: FloatAlign; className?: string }) {
+  return <span className={cn("info-tip inline-flex align-middle", className)}><InfoButton label={label} align={align} described detail={detail}>{children}</InfoButton></span>;
 }

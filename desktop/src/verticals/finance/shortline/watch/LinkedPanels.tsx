@@ -98,7 +98,7 @@ export function focusRanks(board: WatchBoard, codes: ReadonlySet<string>): Watch
 export function LinkedRanks({ board }: { board: WatchBoard }) {
   const focus = useLinkFocus(["theme"]);
   const d = useWatchData();
-  if (d.mode === "replay" && focus.active && focus.codes) return <Follow focus={focus} what="综合排名"><RanksPanel board={focusRanks(board, focus.codes)} /></Follow>;
+  if (d.mode !== "live" && focus.active && focus.codes) return <Follow focus={focus} what="综合排名"><RanksPanel board={focusRanks(board, focus.codes)} /></Follow>;
   if (!focus.active || !focus.members) return <Follow focus={focus} what="综合排名"><RanksPanel board={board} /></Follow>;
   const r = memberRanks(focus.members);
   const lists: { key: keyof typeof r; title: string; value: (m: MemberRow) => ReactNode }[] = [

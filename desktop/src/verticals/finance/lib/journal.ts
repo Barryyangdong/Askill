@@ -58,7 +58,7 @@ export interface JournalSettings {
 type Off = { available: false; reason: string };
 
 export type Equity = Off | {
-  available: true; points: { date: string; cum_pnl: number; pnl: number; drawdown: number }[]; date_note: string;
+  available: true; points: { key?:string; date: string; cum_pnl: number; pnl: number; drawdown: number }[]; date_note: string;
   trades: number; net_pnl: number; peak: number; peak_date: string | null; current_drawdown: number; max_drawdown: number;
   max_drawdown_since: string | null; trades_since_peak: number; longest_underwater: number;
   win_rate: number | null; avg_win: number | null; avg_loss: number | null; payoff_ratio: number | null; profit_factor: number | null;
@@ -121,7 +121,7 @@ export type JournalView =
   | (ViewCommon & {
     available: true; stats: JournalStats; rows: JournalRow[]; episodes: Episode[];
     issues: TradeProblem[]; orphans: Problem[]; conflicts: Problem[]; skipped_non_a: string[]; orphan_dividends: number;
-    risk: { equity: Equity; rolling: Rolling; discipline: Discipline; violations: Violations };
+    risk: { equity: Equity; closed_equity?: Equity; rolling: Rolling; discipline: Discipline; violations: Violations };
     at_risk: AtRisk; inbox: Inbox; modes: Modes; invalid_cards: number;
   });
 

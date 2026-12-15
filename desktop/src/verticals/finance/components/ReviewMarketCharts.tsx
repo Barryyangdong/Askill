@@ -5,7 +5,7 @@ import { Panel } from "@/components/ui/Panel";
 import { DataState, Freshness } from "@/components/ui/DataState";
 import { Num } from "@/components/ui/Num";
 import { Delta } from "@/components/ui/Delta";
-import { EChart } from "@/components/ui/EChart";
+import { ReviewPlot, wash } from "@/components/ReviewPlot";
 import { usePalette } from "@/components/ui/chartPalette";
 import { backend, num, rows, withSignal } from "@/lib/backend";
 import { parseChartSettings } from "@/lib/chartAnnotations";
@@ -15,10 +15,10 @@ import { queryKeys } from "@/lib/query/keys";
 import { clipOutliers, clipSegments } from "../review/outlier";
 
 const trendDays = 15;
-const chartHeight = 310;
+const chartHeight = 246;
 const archiveTtl = 7 * 86_400_000;
 const emptyText = "该交易日暂无可用分时记录。腾讯提供最近五个交易日，本机已保存的分时可继续查看。";
-const sessionTimes = ([[570, 690], [780, 900]] as const).flatMap(([start, end]) =>
+export const sessionTimes = ([[570, 690], [780, 900]] as const).flatMap(([start, end]) =>
   Array.from({ length: end - start + 1 }, (_, i) => {
     const minute = start + i;
     return `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
@@ -54,7 +54,7 @@ const minuteArchive = snapshotStore<MinuteView>({
 });
 
 /** 上证分时：完整的一天 7 天；不完整 1 分钟；取不到时有归档用归档 */
-const minutesQuery = cachedQuery<MinuteView, string>({
+export const minutesQuery = cachedQuery<MinuteView, string>({
   key: day => queryKeys.market.panel("index-minutes", day),
   id: day => day,
   fallback: day => minuteArchive.peek(day),
@@ -83,6 +83,9 @@ const minutesQuery = cachedQuery<MinuteView, string>({
   ttl: view => view.complete ? archiveTtl : 60_000,
 });
 
+/** 本机有没有这一天的分时 / 涨停走势可以直接摆（信息流按它决定要不要等滚到附近才挂） */
+export const hasMarketCharts = (day: string) => limitsQuery.has(day) && minutesQuery.has(day);
+
 /** 一张图的取数：查询层的三态 → 图要的 data / error / loading */
 function useReviewChart<T>(options: ReturnType<typeof limitsQuery.options> | ReturnType<typeof minutesQuery.options>) {
   const query = useQuery(options as Parameters<typeof useQuery>[0]);
@@ -98,7 +101,7 @@ function useReviewChart<T>(options: ReturnType<typeof limitsQuery.options> | Ret
 type ChartProps = { day: string; height?: number };
 
 export function ReviewMarketCharts(props: ChartProps) {
-  return <div className="mb-4 grid grid-cols-1 gap-2 lg:grid-cols-2">
+  return <div className="rv-market-charts">
     <ReviewIndexIntraday {...props} />
     <ReviewLimitTrend {...props} />
   </div>;
@@ -158,10 +161,11 @@ export function ReviewLimitTrend({ day, height = chartHeight }: ChartProps) {
     };
     const up = side(ups, upCut, new Set([lastIndex, upPeak]), palette.rise, "top");
     const down = side(downs, downCut, new Set([lastIndex, downPeak]), palette.fall, "bottom");
-    const bar = (name: string, color: string, data: unknown[]) => ({ name, type: "bar", stack: "limit", barMaxWidth: 14, itemStyle: { color }, data });
+    const positionForBar = (name: string) => name.startsWith("跌") ? [0, 0, 2, 2] : [2, 2, 0, 0];
+    const bar = (name: string, color: string, data: unknown[]) => ({ name, type: "bar", stack: "limit", barMaxWidth: 18, itemStyle: { color, opacity: .85, borderRadius: positionForBar(name) }, data });
     return {
       animation: false,
-      grid: { left: 8, right: hasRate ? 40 : 8, top: 20, bottom: 20, containLabel: true },
+      grid: { left: 8, right: 6, top: 18, bottom: 3, containLabel: true },
       tooltip: { trigger: "axis", axisPointer: { type: "shadow", shadowStyle: { color: "rgba(127,127,127,.08)" } },
         formatter: (items: { dataIndex: number }[]) => {
           const index = items[0]?.dataIndex ?? 0;
@@ -174,9 +178,9 @@ export function ReviewLimitTrend({ day, height = chartHeight }: ChartProps) {
       xAxis: { type: "category", data: data.map(p => p.date.slice(5)), axisLabel: { hideOverlap: true } },
       yAxis: [
         { type: "value", position: "left", min: -bound, max: bound, interval: bound / 2,
-          axisLabel: { formatter: (v: number) => String(Math.abs(v)) } },
+          axisLabel: { fontSize:11, formatter: (v: number) => String(Math.abs(v)) } },
         ...(hasRate ? [{ type: "value", position: "right", min: 0, max: 100, splitNumber: 4, splitLine: { show: false },
-          axisLabel: { formatter: "{value}%" } }] : []),
+          axisLabel: { fontSize:11, formatter: "{value}%" } }] : []),
       ],
       series: [
         bar("涨停", palette.rise, up.main),
@@ -206,7 +210,13 @@ export function ReviewLimitTrend({ day, height = chartHeight }: ChartProps) {
     </span> : `近 ${trendDays} 个交易日`}>
     <DataState loading={loading && !available} error={!available ? error : ""} empty={!available}
       emptyText="这几天没有已核验的涨跌停读数" errorTitle="涨跌停趋势没取到" skeleton="chart">
-      {option && <EChart option={option} height={height} />}
+      {option && data && <ReviewPlot option={option} height={height < 180 ? height : height - 24} label="涨跌停家数" dates={data.map(d => d.date)}
+        read={i => {
+          const point = data[i]!;
+          const rate = rateOf(point);
+          return <><span className="text-up">涨停 {point.up ?? "—"}</span><span className="text-down">跌停 {point.down ?? "—"}</span>
+            {rate != null && <span className="text-warn">炸板 {rate.toFixed(1)}%</span>}</>;
+        }} />}
       {cutNote && <p className="text-caption text-3" data-clip-note>{cutNote}</p>}
       {data?.some(p => p.up === null || p.down === null) && <p className="text-caption text-3">部分交易日读数暂缺，图中留空。</p>}
     </DataState>
@@ -219,7 +229,7 @@ const pctLabel = (value: number) => {
   const rounded = Number(value.toFixed(2));
   return `${rounded > 0 ? "+" : ""}${rounded.toFixed(2)}%`;
 };
-const AVERAGE_COLOR = "#F5A524";
+
 
 export function ReviewIndexIntraday({ day, height = chartHeight }: ChartProps) {
   const { data, loading, error, fresh } = useReviewChart<MinuteView>(minutesQuery.options(day));
@@ -262,7 +272,7 @@ export function ReviewIndexIntraday({ day, height = chartHeight }: ChartProps) {
     // 昨收：细虚线，标签只写“昨收”
     if (baseline !== null) guides.push({
       yAxis: baseline, lineStyle: { color: p.axis, type: [3, 3], width: 1 },
-      label: { position: "insideStartTop", color: p.text, formatter: `昨收 ${baseline.toFixed(2)}` },
+      label: { show:false },
     });
     if (support !== undefined) guides.push({
       yAxis: support, lineStyle: { color: p.text, type: "dotted" },
@@ -286,28 +296,29 @@ export function ReviewIndexIntraday({ day, height = chartHeight }: ChartProps) {
     });
     return {
       animation: false,
-      grid: [{ left: 8, right: 8, top: 16, bottom: 96, containLabel: true }, { left: 8, right: 8, height: 52, bottom: 20, containLabel: true }],
+      grid: [{ left: 57, right: 56, top: 17, bottom: 68, containLabel: false },
+        { left: 57, right: 56, height: 32, bottom: 22, containLabel: false }],
       axisPointer: { link: [{ xAxisIndex: "all" }] },
       tooltip: { trigger: "axis" },
       xAxis: [
         { ...xAxis, gridIndex: 0, axisLabel: { show: false } },
-        { ...xAxis, gridIndex: 1, axisLabel: { interval: (_: number, tick: string) => axisTicks.has(tick) } },
+        { ...xAxis, gridIndex: 1, axisLabel: { fontSize:11, hideOverlap:true, interval: (_: number, tick: string) => axisTicks.has(tick) } },
       ],
       yAxis: [
         { ...scale, type: "value", position: "left",
-          axisLabel: { formatter: (v: number) => v.toFixed(2) } },
+          axisLabel: { fontSize: 11, formatter: (v: number) => v.toFixed(2) } },
         { ...scale, type: "value", position: "right", show: baseline !== null, splitLine: { show: false },
           axisLabel: { formatter: (v: number) => {
             if (baseline === null) return "";
             const percent = pct(v, baseline);
             const style = Math.abs(percent) < 0.005 ? "flat" : percent > 0 ? "rise" : "fall";
             return `{${style}|${pctLabel(percent)}}`;
-          }, rich: { flat: { color: p.text }, rise: { color: p.rise }, fall: { color: p.fall } } } },
-        { type: "value", gridIndex: 1, position: "right", splitNumber: 2, axisLabel: { formatter: "{value}亿" }, splitLine: { show: false } },
+          }, rich: { flat: { color: p.text, fontSize:11 }, rise: { color: p.rise, fontSize:11 }, fall: { color: p.fall, fontSize:11 } } } },
+        { type: "value", gridIndex: 1, position: "right", splitNumber: 2, axisLabel: { fontSize: 11, formatter: "{value}亿" }, splitLine: { show: false } },
       ],
       series: [
         { name: "上证指数", type: "line", showSymbol: false, data: data.points.map(point => point.price),
-          lineStyle: { color: p.strong, width: 1.5 }, itemStyle: { color: p.strong },
+          lineStyle: { color: p.primary, width: 1.65 }, itemStyle: { color: p.primary }, areaStyle: { color: wash(p.primary), origin:"start" },
           tooltip: { valueFormatter: (v: unknown) => typeof v === "number" ? `${v.toFixed(2)}${baseline ? `（${pctLabel(pct(v, baseline))}）` : ""}` : "—" },
           markLine: { silent: true, symbol: "none", label: { fontSize: 11 }, data: guides },
           markPoint: { silent: true, symbol: "circle", symbolSize: 4,
@@ -321,7 +332,7 @@ export function ReviewIndexIntraday({ day, height = chartHeight }: ChartProps) {
               };
             }) } },
         { name: "均价", type: "line", showSymbol: false, data: average,
-          lineStyle: { color: AVERAGE_COLOR, width: 1 }, itemStyle: { color: AVERAGE_COLOR },
+          lineStyle: { color: p.benchmark, width: 1 }, itemStyle: { color: p.benchmark },
           tooltip: { valueFormatter: (v: unknown) => typeof v === "number" ? v.toFixed(2) : "—" } },
         { name: "成交额", type: "bar", xAxisIndex: 1, yAxisIndex: 2,
           tooltip: { valueFormatter: (v: unknown) => typeof v === "number" ? `${v.toFixed(2)} 亿` : "—" },
@@ -338,13 +349,21 @@ export function ReviewIndexIntraday({ day, height = chartHeight }: ChartProps) {
   return <Panel className="min-w-0"
     title={<span className="inline-flex items-center gap-1.5">上证指数分时<Caliber text="点位来自腾讯分钟行情。右轴涨跌幅以昨收为 0%。琥珀线是截至该分钟的点位均值。最高和最低按分钟点位统计。" />{fresh}</span>}
     meta={data ? `${day} · ${data.complete ? "收盘" : "记录不完整"}` : day}
-    actions={data && last != null ? <span className="inline-flex items-baseline gap-2">
+    actions={data && last != null ? <span className="inline-flex items-baseline gap-2 max-[360px]:gap-1 max-[360px]:flex-col max-[360px]:items-end max-[360px]:leading-none">
       <Num value={last} className="text-body font-semibold text-1" />
       {data.baseline ? <Delta value={last} base={data.baseline} percent arrow={false} className="text-caption" /> : null}
     </span> : undefined}>
     <DataState loading={loading && !data} error={!data || !option ? error : ""} empty={!data || !option}
       emptyText={emptyText} errorTitle="分时没取到" skeleton="chart">
-      <EChart option={option ?? {}} height={height} />
+      {data && option && <ReviewPlot option={option} height={height - 22} label="上证分时" dates={sessionTimes} intraday
+        initial={data.points.reduce((n, pt, i) => pt.price != null ? i : n, 0)}
+        read={i => {
+          const v = data.points[i];
+          return <><b>{v?.price?.toFixed(2) ?? "—"}</b>
+            {v?.price != null && !!data.baseline && <span className={v.price > data.baseline ? "text-up" : v.price < data.baseline ? "text-down" : ""}>{pctLabel(pct(v.price, data.baseline))}</span>}
+            <span>成交 {v?.amount == null ? "—" : (v.amount/1e8).toFixed(2)+" 亿"}</span></>;
+        }} />}
+      <div className="rv-baseline"><span>昨收 {data?.baseline?.toFixed(2) ?? "—"}</span><span className="text-warn">均线</span></div>
       <details className="text-caption text-2">
         <summary className="w-fit cursor-pointer text-3 hover:text-1">{support === undefined ? "设置支撑位" : `支撑位 ${support}（手动）`}</summary>
         <form className="mt-2 flex flex-wrap items-center gap-2" onSubmit={event => {

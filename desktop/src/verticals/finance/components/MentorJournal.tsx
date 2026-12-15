@@ -1,9 +1,9 @@
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { Check, CircleDashed, Minus, TriangleAlert } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AI_RUNTIME_CHANGED, readAiRuntime } from '@/lib/llmStore';
 import { mentorRuntimeKey, type Mentor } from '@/lib/distillation';
-import { attitudeOf, fitCounts, proseBlocks, SCRIPTS } from '@/lib/mentorHall';
+import { attitudeOf, fitCounts, hallHref, proseBlocks, SCRIPTS } from '@/lib/mentorHall';
 import {
   defaultMode, leadSentence, readJournal, resolveWatchCodes, shortModeTitle, splitPoints, writeJournal,
   type JournalDay, type JournalEntry, type JournalList, type JournalPersona, type JournalReading, type ModeFit,
@@ -18,6 +18,7 @@ import { Num } from './ui/Num';
 import { StockLink } from './StockLink';
 import { mentorTimeStamp } from './MentorResearchTime';
 import { AttitudeTag, Block, ElapsedSince, Labeled, Prose, SimulatedTag, type ProseContext } from './mentorParts';
+import { ResearchPath } from './ResearchPath';
 import { useLiveQuotes } from '../hooks/useLiveQuotes';
 
 const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
@@ -197,8 +198,7 @@ function Reading({entry, persona, versions, codes, quotes}: {
       </div>
     </div>
 
-    <Block title="盯的票" count={r.watch.length} tip={<InfoTip label="盯的票说明">观察条件，不是买卖建议。</InfoTip>}
-      extra={!!r.watch.length && <span className="mh-keys" aria-hidden="true"><kbd>J</kbd><kbd>K</kbd> 换一只 <kbd>Enter</kbd> 看个股</span>}>
+    <Block title="盯的票" count={r.watch.length} tip={<InfoTip label="盯的票说明">观察条件，不是买卖建议。{!!r.watch.length && <span className="mh-keys"><kbd>J</kbd><kbd>K</kbd> 换一只 <kbd>Enter</kbd> 看个股</span>}</InfoTip>}>
       {r.watch.length ? <WatchCards rows={r.watch} date={entry.date} codes={codes} quotes={quotes} modeTitle={modeTitle} ctx={ctx}/>
         : <p className="mh-empty mh-pad">一只都没看上。</p>}
     </Block>
@@ -234,6 +234,8 @@ export function JournalWait({since, brain, now}: {since: number; brain?: string;
 
 export interface JournalViewProps {
   mentorName: string;
+  archive?: ReactNode;
+  mentor?: Pick<Mentor, "id" | "quoteCount" | "caseCount">;
   list: JournalList;
   /** 页面选的交易日；空 = 跟着最新 */
   date: string;
@@ -258,7 +260,7 @@ const NO_CODES: Record<string, string> = {};
 const NO_QUOTES: Record<string, WatchQuote> = {};
 
 /** 「今天怎么看」的展示部分：只按 props 渲染，取数和生成在 MentorJournalDesk 里。没有人格档案时不渲染。 */
-export function MentorJournalView({mentorName, list, date, latestDate, aiReady, busy, busySince, brain, error, codes = NO_CODES, quotes = NO_QUOTES, onGenerate, onDate}: JournalViewProps) {
+export function MentorJournalView({mentorName, mentor, archive, list, date, latestDate, aiReady, busy, busySince, brain, error, codes = NO_CODES, quotes = NO_QUOTES, onGenerate, onDate}: JournalViewProps) {
   if (!list.available) return null;
   const {persona, days} = list;
   const shownDate = date || latestDate || days[0]?.date || '';
@@ -272,17 +274,17 @@ export function MentorJournalView({mentorName, list, date, latestDate, aiReady, 
   const timeline = shownDate && !day ? [...days, {date: shownDate, versions: 0}].sort((a, b) => b.date.localeCompare(a.date)) : days;
   return <article className="mh-today" aria-label={mentorName + '今天怎么看'}>
     <header className="mh-today-bar">
-      <nav className="mh-rail" aria-label="他看过的交易日">
+      {days.length > 0 && <nav className="mh-rail" aria-label="他看过的交易日">
         <span className="mh-rail-label">看过的日子</span>
-        {timeline.length ? <ol>{timeline.map(d => <li key={d.date}>
+        <ol>{timeline.map(d => <li key={d.date}>
           <button type="button" className="num" aria-current={d.date === shownDate ? 'date' : undefined} disabled={!d.versions}
             title={d.versions ? `${d.date} 的手记${d.versions > 1 ? `，共 ${d.versions} 版` : ''}` : `${d.date} 没写手记`} onClick={() => onDate(d.date)}>
             <span>{shortDay(d.date)}</span>
             {d.versions !== 1 && <small>{d.versions ? d.versions + ' 版' : '没写'}</small>}
           </button>
-        </li>)}</ol> : <span className="mh-rail-none">还没看过盘</span>}
-        {days.length > 0 && <span className="num mh-rail-total">共 {days.length} 天</span>}
-      </nav>
+        </li>)}</ol>
+        <span className="num mh-rail-total">共 {days.length} 天</span>
+      </nav>}
       <div className="mh-actions">
         {!aiReady && <span className="mh-setup"><Link className="link" to="/settings">接入 AI</Link> 后才能让他看盘。</span>}
         <button type="button" className={'mentor-button' + (entry ? '' : ' is-primary')} disabled={busy || !aiReady} onClick={onGenerate}>{action}</button>
@@ -296,10 +298,27 @@ export function MentorJournalView({mentorName, list, date, latestDate, aiReady, 
     </section>}
     {!busy && error && <section className="mh-block mh-pad"><DataState error={error} errorTitle="这次没看成" onRetry={aiReady ? onGenerate : undefined}/></section>}
     {entry ? <div className={'mh-reading' + (busy ? ' data-stale' : '')}><Reading entry={entry} persona={persona} versions={day!.versions} codes={codes} quotes={quotes}/></div>
-      : !busy && <div className="mh-block mh-blank">
-        <p className="mh-blank-title">{shownDate ? <><span className="num">{shownDate}</span> {mentorName}还没看盘。</> : <>{mentorName}还没看过盘。</>}<SimulatedTag/></p>
-        <p className="mh-empty">{aiReady ? '点右上角让他看：周期定性、盯的票、模式适配和明天的三种剧本会排在这里。' : <>先去<Link className="link" to="/settings">接入 AI</Link>，接好后回来让他看盘。</>}</p>
-      </div>}
+      : !busy && <>
+        {archive && <div className="mx-blank"><span>{shownDate ? <><span className="num">{shownDate}</span> {mentorName}还没看盘。</> : <>{mentorName}还没看过盘。</>}</span></div>}
+        {archive}
+        <div className="mh-block mh-blank">
+        {!archive && <p className="mh-blank-title">{shownDate ? <><span className="num">{shownDate}</span> {mentorName}还没看盘。</> : <>{mentorName}还没看过盘。</>}<SimulatedTag/></p>}
+        <div className="mt-3">
+          <ResearchPath label="游资模拟视角的依据" steps={[
+            { scene: "query", title: "公开资料", detail: mentor
+              ? <Link className="link" to={hallHref({mentor: mentor.id, tab: 'sources', date})}>{mentor.quoteCount || mentor.caseCount ? <>{mentor.quoteCount} 条原话 · {mentor.caseCount} 个案例 ↗</> : '查看原帖与资料 ↗'}</Link>
+              : "原帖与历史案例" },
+            { scene: "board", title: "分析框架", detail: mentor
+              ? <Link className="link" to={hallHref({mentor: mentor.id, tab: 'playbook', date})}>{persona.stages.length} 个阶段 · {persona.modes.length} 种打法 ↗</Link>
+              : "周期与常用打法" },
+            { scene: "compare", title: "模拟看盘", detail: "对照盘面，核对数字" },
+          ]}/>
+        </div>
+        <p className="mt-3 text-caption text-3">{!aiReady
+          ? <>先去<Link className="link" to="/settings">接入 AI</Link>，接好后回来让他看盘。</>
+          : 'AI 根据公开资料模拟分析，观点不代表本人。'}</p>
+      </div>
+      </>}
   </article>;
 }
 
@@ -313,7 +332,8 @@ function subscribeRuntime(update: () => void) {
 }
 
 /** 「今天怎么看」：跟随页面选的交易日。revision 变了就重新读一遍（圆桌「全部看一遍」写完之后）。 */
-export function MentorJournalDesk({mentor, date, latestDate, onDate, revision = 0, onWritten}: {
+export function MentorJournalDesk({mentor, date, latestDate, onDate, revision = 0, onWritten, archive}: {
+  archive?: ReactNode;
   mentor: Mentor; date: string; latestDate?: string; onDate: (date: string) => void; revision?: number; onWritten?: () => void;
 }) {
   const [list, setList] = useState<JournalList>();
@@ -383,7 +403,7 @@ export function MentorJournalDesk({mentor, date, latestDate, onDate, revision = 
   }, [live.quotes, shown?.date]);
 
   if (list && !list.available) return null;
-  return list ? <MentorJournalView mentorName={mentor.name} list={list} date={date} latestDate={latestDate} aiReady={aiReady} busy={busy} busySince={busySince} brain={brain} error={error}
+  return list ? <MentorJournalView archive={archive} mentorName={mentor.name} mentor={mentor} list={list} date={date} latestDate={latestDate} aiReady={aiReady} busy={busy} busySince={busySince} brain={brain} error={error}
     codes={codes} quotes={quotes} onGenerate={() => void generate()} onDate={onDate}/>
     : <DataState loading={!loadError} error={loadError} errorTitle="手记没读到" onRetry={() => setRetry(n => n + 1)} skeleton="text" rows={4} className="mh-block mh-pad"/>;
 }

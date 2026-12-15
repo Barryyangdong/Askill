@@ -10,7 +10,7 @@ import { StockLink } from "@/components/StockLink";
 import { DataState } from "@/components/ui/DataState";
 import { Panel } from "@/components/ui/Panel";
 import { cn } from "@/lib/utils";
-import { InfoTip } from "../review/blocks/InfoTip";
+import { BoardTip } from "./watchBoardBits";
 import { LADDER_AXIS_PX, LADDER_TICKS, fitLiveLadder, ladderTickLabels, ladderY, liveLadderLayout, type LadderItem, type LadderLane, type LiveLadderLayout } from "./liveLadder";
 import type { WatchView } from "./watchTypes";
 
@@ -152,8 +152,8 @@ export function LiveLadderChart({ v, initialExpanded = [], box: initialBox = DEF
               <Tag item={c} showBoards={l.merged} />
               {!compact(l) && <span className="live-ladder-pct num">{shortPct(c.pct)}</span>}
             </span>)}
-            {l.more.map(m => <button key={m.y} type="button" className="live-ladder-more" style={{ top: `${m.y * 100}%` }} onClick={() => setDetail(l.key)}
-              title={`同一高度放不下：${m.items.map(it => `${it.name} ${signedPct(it.pct)}`).join("、")}`}>另有<span className="num">{m.items.length}</span>只</button>)}
+            {l.more.map(m => <button key={m.y} type="button" className="live-ladder-more" aria-label={`另有 ${m.items.length} 只，展开${l.title}`} style={{ top: `${m.y * 100}%` }} onClick={() => setDetail(l.key)}
+              title={`同一高度放不下：${m.items.map(it => `${it.name} ${signedPct(it.pct)}`).join("、")}`}>+<span className="num">{m.items.length}</span></button>)}
           </div>
         </div>)}
 
@@ -177,12 +177,13 @@ export function LiveLadderChart({ v, initialExpanded = [], box: initialBox = DEF
 export function LiveLadder({ v }: { v: WatchView | null }) {
   const rows = v?.ladder?.rows;
   const layout = useMemo(() => v && rows ? liveLadderLayout(rows, { date: v.date }) : null, [v, rows]);
-  const tip = <span className="live-ladder-tip"><InfoTip label="实时连板天梯的口径">{ladderCaliber(layout, v)}</InfoTip></span>;
-  if (!v) return <Panel title="实时连板天梯"><DataState loading skeleton="chart" /></Panel>;
-  if (!v.ladder || !layout) return <Panel title="实时连板天梯" actions={tip}><DataState status="empty" emptyText="昨日梯队这次没取到。" /></Panel>;
+  const title = "实时连板天梯";
+  const tip = <BoardTip label={title + "的口径"}>{ladderCaliber(layout, v)}</BoardTip>;
+  if (!v) return <Panel title={title}><DataState loading skeleton="chart" /></Panel>;
+  if (!v.ladder || !layout) return <Panel title={title} actions={tip}><DataState status="empty" emptyText="昨日梯队这次没取到。" /></Panel>;
   const sealedLabel = layout.sealedBy === "field" ? "已封板" : "涨停价";
   return (
-    <Panel title="实时连板天梯" dense actions={tip} className="live-ladder-panel"
+    <Panel title={title} dense actions={tip} className="live-ladder-panel"
       meta={<span className="num">{v.ladder.sample_date} 涨停 {layout.total} 只
         {layout.priced > 0 && <> · {sealedLabel} {layout.sealed}{layout.sealedBy !== "field" && "（推算）"} · 跌停 {layout.down}</>}
         {layout.missing > 0 && <span className="text-warn"> · 缺价 {layout.missing} 只</span>}</span>}>

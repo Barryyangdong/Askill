@@ -42,7 +42,12 @@ test("实时动态:盯盘中的状态、异动流带来源;持仓只列现价涨
     assert.match(html, /data-stock-link="600825"/);
     assert.doesNotMatch(html, /查看 新华传媒 走势|双股对比|收起走势/);
     const t = textOf(html);
-    assert.match(t, /盯盘中 · 上午连续竞价 北京时间 10:01:32 · 每 3 秒刷新/);
+    // 状态行只留短读数；刷新间隔、暂停 / 没取到的原话在点开的详情里（下面用 TodayStatusBar 打开详情再断言）
+    assert.match(t, /盯盘中 · 上午连续竞价 北京时间 10:01:32 最后报价/);
+    assert.doesNotMatch(t, /每 3 秒刷新/);
+    const { TodayStatusBar } = await r.load(`${DIR}/LiveTab.tsx`);
+    const detail = (extra: object) => textOf(r.html(TodayStatusBar, { v: LIVE, detailOpen: true, ...extra }));
+    assert.match(detail({}), /交易阶段 盯盘中 · 上午连续竞价 北京时间 10:01:32 刷新 每 3 秒刷新 最后报价/);
     assert.match(t, /10:01:30 封板 新华传媒 600825 触及涨停 8\.8 昨日9板/);
     assert.match(t, /10:01:00 急拉 平安银行 000001 1 分钟 \+2\.0%\(现价 12,今日 \+1\.2%\) 持仓/);
     assert.match(t, /平安银行 000001 12\.00 \+1\.20% \+20\.00%/, "持仓:现价(两位小数)、今日、浮动盈亏");
@@ -67,10 +72,13 @@ test("实时动态:盯盘中的状态、异动流带来源;持仓只列现价涨
     assert.match(html, /text-up">\+1\.20%</);
     assert.match(html, /text-down">-3\.50%</);
     // 取不到时的提示
-    assert.match(textOf(r.html(RoutedLiveView, { ...props, error: "超时" })), /这次没取到：超时。先显示上一次的内容，稍后自动重试/);
+    assert.match(textOf(r.html(RoutedLiveView, { ...props, error: "超时" })), /这次没取到 北京时间/, "状态行上一句短的");
+    assert.match(detail({ error: "超时" }), /这次没取到：超时。先显示上一次的内容，稍后自动重试/, "原话在详情里");
     const paused = textOf(r.html(RoutedLiveView, { ...props, paused: true }));
-    assert.match(paused, /页面在后台，已暂停刷新（北京时间 \S+ 的读数）；切回来就接着取/, "切到后台要说已暂停");
+    assert.match(paused, /后台暂停中 北京时间/, "切到后台要说已暂停");
     assert.doesNotMatch(paused, /盯盘中|每 3 秒刷新/, "暂停时不说在盯");
+    assert.match(detail({ paused: true }), /页面在后台，已暂停刷新（北京时间 \S+ 的读数）；切回来就接着取/);
+    assert.doesNotMatch(detail({ paused: true }), /盯盘中|每 3 秒刷新/);
   });
 });
 
@@ -110,13 +118,17 @@ test("实时动态:收盘后 / 休市不判断异动,写清原因和刷新间隔
     const RoutedLiveView = (props: any) => createElement(MemoryRouter, {}, createElement(LiveView, props));
     const props = { threshold: 1.5, scope: "all", ladderMin: 1, onThreshold: noop, onScope: noop, onLadderMin: noop, error: null };
     const closed = textOf(r.html(RoutedLiveView, { ...props, v: { ...LIVE, phase: "closed", phase_label: "已收盘", detecting: false, poll_ms: 60000, alerts: [] } }));
-    assert.match(closed, /已收盘 北京时间 10:01:32 · 每 60 秒刷新/);
-    assert.match(closed, /已收盘，不判断异动；连续竞价时段（9:30–11:30、13:00–14:57）页面开着就会盯/);
+    assert.match(closed, /已收盘 北京时间 10:01:32 最后报价/);
+    const { TodayStatusBar } = await r.load(`${DIR}/LiveTab.tsx`);
+    const closedDetail = textOf(r.html(TodayStatusBar, { v: { ...LIVE, phase: "closed", phase_label: "已收盘", detecting: false, poll_ms: 60000, alerts: [] }, detailOpen: true }));
+    assert.match(closedDetail, /刷新 每 60 秒刷新/);
+    assert.match(closedDetail, /已收盘，不判断异动；连续竞价时段（9:30–11:30、13:00–14:57）页面开着就会盯/);
     assert.doesNotMatch(closed, /盘中异动/, "不判断又没有异动时,异动栏不占位置,原因写在状态行");
     const closedWithAlerts = textOf(r.html(RoutedLiveView, { ...props, v: { ...LIVE, phase: "closed", phase_label: "已收盘", detecting: false, poll_ms: 60000 } }));
     assert.match(closedWithAlerts, /盘中异动 3 条/, "收盘后今天记下的异动照样列");
     const holiday = textOf(r.html(RoutedLiveView, { ...props, v: { ...LIVE, phase_label: "今天休市", trading_day: false, detecting: false, poll_ms: 60000, alerts: [], ladder: null, bigcap: null, turnover: null } }));
-    assert.match(holiday, /今天休市，不判断异动。/);
+    assert.match(holiday, /^今天休市 北京时间/);
+    assert.match(textOf(r.html(TodayStatusBar, { v: { ...LIVE, phase_label: "今天休市", trading_day: false, detecting: false, poll_ms: 60000, alerts: [] }, detailOpen: true })), /今天休市，不判断异动。/);
     assert.match(holiday, /昨日梯队这次没取到/);
     assert.match(holiday, /大票名单这次没取到/);
   });

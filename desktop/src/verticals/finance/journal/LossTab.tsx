@@ -1,7 +1,9 @@
 /**
- * 交易日志 · 哪里亏的:自我体检、权益曲线的形状、最近还在状态上吗、按情绪 / 板位 / 打法 / 持有分组、
+ * 交易日志 · 哪里亏的:自我体检、已实现损益曲线 · 含部分卖出、最近还在状态上吗、按情绪 / 板位 / 打法 / 持有分组、
  * 值得回头看的单子、是不是总在高点前就跑了。只统计自己的历史行为,不预测、不给下一笔建议。
  */
+import { DrawdownReview } from "./DrawdownReview";
+import { Button } from "@/components/ui/Button";
 import { useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 import { hideIf } from "@/lib/privacy";
@@ -11,7 +13,7 @@ import {
   LEADER_MIN, equityChart, lossLeaders, maskJournalText, moneySigned, pctSigned, ratePct, tone,
   type EnvView, type Equity, type ExcursionView, type Inbox, type JournalView, type Rolling, type WindowStats,
 } from "@/lib/journal";
-import { BTN_GHOST, GroupTable, Notes, Panel, SMALL_SAMPLE, Slot, Tile } from "./bits";
+import { GroupTable, Notes, Panel, SMALL_SAMPLE, Slot, Tile, Tiles } from "./bits";
 import { minus } from "./AtRiskPanel";
 import type { Load } from "./useJournal";
 import { Notice } from "@/components/ui/Notice";
@@ -22,13 +24,13 @@ function Overview({ v, hide }: { v: Ready; hide: boolean }) {
   const o = v.stats.overall;
   return (
     <Panel title="自我体检" hint="只统计你自己记的交易：胜率不算持平；平均、最好、最差按盈亏百分比算，和仓位无关；净盈亏只加有成交明细、已经卖出的部分，已扣费用。">
-      <div className="metric-strip -mx-4 -mt-4 mb-0 border-b border-line">
+      <Tiles>
         <Tile k="平均每笔" v={pctSigned(o.avg)} cls={tone(o.avg)} />
         <Tile k="胜率" v={ratePct(o.win_rate)} />
         <Tile k="最好一笔" v={pctSigned(o.best)} cls={tone(o.best)} />
         <Tile k="最差一笔" v={pctSigned(o.worst)} cls={tone(o.worst)} />
         <Tile k="净盈亏（元）" v={hideIf(hide, moneySigned(o.net_pnl))} cls={tone(o.net_pnl)} sub={`${o.money_scored} 笔有成交明细`} />
-      </div>
+      </Tiles>
       <p className="mt-3 text-caption text-3">
         共 {o.count} 笔（{o.scored} 笔有盈亏）。这是对你自己历史行为的统计，不预测市场，也不给下一笔建议。
       </p>
@@ -62,17 +64,17 @@ function EquityPanel({ eq, hide }: { eq: Equity; hide: boolean }) {
   const palette = usePalette();
   const option = useMemo(() => (eq.available ? equityChart(eq.points, palette, hide) : null), [eq, palette, hide]);
   if (!eq.available) {
-    return <Panel title="权益曲线的形状" hint="累计赚多少没什么信息量；要看回撤多深、多久没创新高、盈利是不是靠少数几笔。"><p className="text-xs text-muted-foreground">{eq.reason}。</p></Panel>;
+    return <Panel title="已实现损益曲线 · 含部分卖出" hint="部分卖出只计已实现净额，同一轮按最后卖出日合并。上方回撤分析只看完整清仓。"><p className="text-xs text-muted-foreground">{eq.reason}。</p></Panel>;
   }
   const onlyBest = eq.net_without_best1 < 0 && eq.net_pnl > 0;
   return (
-    <Panel title="权益曲线的形状" hint={<>累计赚多少没什么信息量；要看回撤多深、多久没创新高、盈利是不是靠少数几笔。{eq.date_note && <> {eq.date_note}</>}</>}>
-      <div className="metric-strip -mx-4 -mt-4 border-b border-line">
+    <Panel title="已实现损益曲线 · 含部分卖出" hint={<>部分卖出只计已实现净额，同一轮按最后卖出日合并。上方回撤分析只看完整清仓。{eq.date_note && <> {eq.date_note}</>}</>}>
+      <Tiles>
         <Tile k={`净盈亏（${eq.trades} 笔，元）`} v={hideIf(hide, moneySigned(eq.net_pnl))} cls={tone(eq.net_pnl)} />
         <Tile k="距高点回撤（元）" v={minus(eq.current_drawdown, hide)} cls={eq.current_drawdown > 0 ? "text-success" : undefined} sub={`史上最大 ${minus(eq.max_drawdown, hide)}`} />
         <Tile k="没创新高" v={`${eq.trades_since_peak} 笔`} sub={eq.longest_underwater ? `最长 ${eq.longest_underwater} 笔没创新高` : undefined} />
         <Tile k="Profit Factor" v={eq.profit_factor === null ? "—" : String(eq.profit_factor)} sub={`胜率 ${ratePct(eq.win_rate)} · 盈亏比 ${eq.payoff_ratio ?? "—"}`} />
-      </div>
+      </Tiles>
       {hide
         ? <p className="mt-3 text-xs text-muted-foreground">隐私模式下不画曲线：曲线的高低就是每笔盈亏的大小。</p>
         : option && <div className="mt-3"><EChart option={option} height={240} /></div>}
@@ -186,18 +188,18 @@ function ExcursionPanel({ st }: { st: Load<ExcursionView> }) {
         if (!x.available) return <Panel title={title} hint={hint}><p className="mb-2 text-xs text-muted-foreground">{x.reason}。</p>{foot}</Panel>;
         return (
           <Panel title={title} hint={hint}>
-            <div className="metric-strip -mx-4 -mt-4 border-b border-line">
+            <Tiles>
               <Tile k="捕获率中位数" v={ratePct(x.median_capture_rate)} sub={`${x.capture_samples} 笔有过浮盈`} />
               <Tile k="盈利回吐中位数" v={pctSigned(x.median_give_back)} cls="text-warn" />
               <Tile k="最大浮亏中位数" v={pctSigned(x.median_mae)} cls={tone(x.median_mae)} />
               <Tile k="进场就不对 / 深亏扛回来" v={`${x.bad_entry_count} / ${x.endured_count}`} sub={x.same_day_count ? `${x.same_day_count} 笔同日进出` : undefined} />
-            </div>
+            </Tiles>
             {x.capture_note && <p className="mt-3 border-t border-border pt-2.5 text-micro leading-relaxed text-warning">{x.capture_note}</p>}
             <p className="mt-3 border-t border-border pt-2.5 text-micro leading-relaxed text-warning">{x.bias_note}</p>
             <p className="mt-1 text-micro leading-relaxed text-muted-foreground">{x.caveat}</p>
             {!x.enough_samples && <p role="status" className="mt-1 text-micro font-semibold text-warning">只有 {x.trades} 笔，样本太少，别下结论。</p>}
             <div className="mt-1">{foot}</div>
-            <button type="button" onClick={() => setOpen((o) => !o)} className={cn(BTN_GHOST, "mt-2")}>{open ? "收起逐笔" : `看逐笔（${x.items.length} 笔）`}</button>
+            <Button size="sm" onClick={() => setOpen((o) => !o)} className="mt-2">{open ? "收起逐笔" : `看逐笔（${x.items.length} 笔）`}</Button>
             {open && (
               <div className="mt-2 max-h-80 overflow-auto">
                 <table className="w-full min-w-[640px] text-xs tabular-nums">
@@ -277,8 +279,9 @@ function LossHeadline({ v, env }: { v: Ready; env: Load<EnvView> }) {
 export function LossTab({ v, env, excursion, hide }: { v: Ready; env: Load<EnvView>; excursion: Load<ExcursionView>; hide: boolean }) {
   return (
     <div className="space-y-4">
-      <LossHeadline v={v} env={env} />
+      <DrawdownReview v={v} env={env.state==="done" && env.data.available ? env.data.rows : []} hide={hide} />
       <Overview v={v} hide={hide} />
+      <LossHeadline v={v} env={env} />
       <EquityPanel eq={v.risk.equity} hide={hide} />
       <div className="grid gap-4 lg:grid-cols-2">
         <EnvGroups env={env} hide={hide} />

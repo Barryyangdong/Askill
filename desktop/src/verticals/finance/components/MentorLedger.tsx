@@ -1,10 +1,16 @@
+import {beijingText} from "../../../core/lib/beijingTime.ts";
+import { useRead } from '@/lib/query/useRead';
+import { queryKeys } from '@/lib/query/keys';
 // 「说过的对不对」：他每天写的三种剧本，和下一个交易日实际发生的事并排。判定只认他第二天手记里点了名的那条，判不了就写待对账。
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { hallApi, ledgerTally, SCRIPTS, type Ledger, type LedgerCell, type LedgerDay } from '@/lib/mentorHall';
 import { resolveWatchCodes, writeJournal } from '@/lib/mentorJournal';
 import { InfoTip } from '../review/blocks/InfoTip';
-import { useLiveQuotes } from '../hooks/useLiveQuotes';
+import { useQuery } from '@tanstack/react-query';
+import { klineQuery } from '../lib/stockQueries';
+import { fmtChange } from '../lib/klineView';
+import { signClass } from './ui/numFormat';
 import { DataState } from './ui/DataState';
 import { Num } from './ui/Num';
 import { StockLink } from './StockLink';
@@ -28,8 +34,38 @@ function Cell({cell}: {cell: LedgerCell}) {
 
 export interface WatchResult { code: string; pct: number | null }
 
-function DayRow({day, results, aiReady, busy, onGenerate}: {
-  day: LedgerDay; results?: Record<string, WatchResult>; aiReady: boolean; busy?: boolean; onGenerate?: (date: string) => void;
+function WatchClose({code,date}:{code:string;date:string}){
+  const read=useQuery({...klineQuery.options({symbol:code,adjust:"none",period:"day"}),retry:false});
+  const series=read.data?.ok?read.data.view.series:null;
+  const change=series?.change[series.dates.indexOf(date)];
+  if(change==null)return <span className="text-3">{read.isFetching?"核对中":"缺当日收盘价"}</span>;
+  return <span className={"num "+signClass(change)} title={date+" · 不复权日线"}>{date.slice(5)} {fmtChange(change)}</span>;
+}
+function WatchEvidence({stock,code,date,settled}:{stock:string;code?:string;date:string;settled:boolean}){
+  const [open,setOpen]=useState(false);
+  const resolved=useQuery({queryKey:queryKeys.market.panel("mentor-stock",stock),queryFn:({signal})=>resolveWatchCodes([stock],signal),enabled:open&&!code,retry:false});
+  const symbol=code||resolved.data?.[stock];
+  return <>
+    {symbol?<StockLink code={symbol} name={stock} meta={{name:stock,date}}/>:<span className="mh-stock-plain">{stock}</span>}
+    {settled?<button type="button" className="mh-text-button" aria-expanded={open} onClick={()=>setOpen(!open)}>{open?"收起":"核对次日"}</button>:<small>未定稿</small>}
+    {open&&symbol&&<><small>{code?"原稿":"现名匹配 · 待核"} {symbol}</small><WatchClose code={symbol} date={date}/></>}
+    {open&&!symbol&&<small>{resolved.isFetching?"核对中":"代码未确认"}</small>}
+  </>;
+}
+
+function Original({mentorId,date,id}:{mentorId:string;date:string;id:string}){
+  const [open,setOpen]=useState(false);
+  const read=useRead(queryKeys.own.any("mentor-original",mentorId,date,id),signal=>hallApi.original(mentorId,date,id,signal),{enabled:open});
+  return <div className="my-1 text-caption">
+    <button className="mh-text-button" type="button" onClick={()=>setOpen(!open)} aria-expanded={open}>{open?"收起":"核对"}原稿 · {id.slice(0,8)}</button>
+    {open&&(read.data?<div className="rounded-md bg-layer p-2"><time className="num">{beijingText(read.data.generatedAt,"datetime")}</time>
+      <Prose text={read.data.reading.journal}/><p className="text-3">{read.data.gaps.join(" · ")}</p></div>:
+      <DataState loading={!read.error} error={read.error} onRetry={read.retry} skeleton="text"/>)}
+  </div>;
+}
+
+function DayRow({mentorId,day, results, aiReady, busy, onGenerate}: {
+  mentorId?:string; day: LedgerDay; results?: Record<string, WatchResult>; aiReady: boolean; busy?: boolean; onGenerate?: (date: string) => void;
 }) {
   const next = day.next;
   return <section className="mh-day" aria-label={day.date + ' 的对账'}>
@@ -41,9 +77,11 @@ function DayRow({day, results, aiReady, busy, onGenerate}: {
     </header>
     <div className="mh-day-cols">
       <div className="mh-day-said">
+        {day.entryId&&mentorId&&<div className="text-caption text-3">AI 模拟 · {day.slot} · v{day.version}/{day.versions}
+          <Original mentorId={mentorId} date={day.date} id={day.entryId}/></div>}
         <h4>当天写的三种剧本</h4>
         <ul className="mh-verdicts">{SCRIPTS.map(s => {
-          const verdict = next?.verdicts[s.key] ?? '待对账';
+          const verdict = next?.eligible===false||!next?.settled?'待对账':next?.verdicts[s.key] ?? '待对账';
           return <li key={s.key} data-tone={s.tone} data-verdict={verdict}>
             <p className="mh-verdict-head"><span className="mh-tag" data-tone={s.tone === 'flat' ? 'plain' : s.tone}>{s.label}</span><VerdictTag verdict={verdict}/></p>
             <p><Prose text={day.plan[s.key]}/></p>
@@ -54,6 +92,8 @@ function DayRow({day, results, aiReady, busy, onGenerate}: {
         {next ? <>
           <h4>下一交易日 <time className="num" dateTime={next.date}>{next.date}</time> {weekday(next.date)} 实际{next.settled === false && <Tag tone="warn">盘中，未定稿</Tag>}</h4>
           <dl className="mh-metrics">{next.readings.map(cell => <Cell key={cell.key} cell={cell}/>)}</dl>
+          {next.exclusion&&<p className="text-caption text-3">{next.exclusion} · 未计入 AI 自评</p>}
+          {next.entryId&&mentorId&&<Original mentorId={mentorId} date={next.date} id={next.entryId}/>}
           {next.journal ? <div className="mh-next-journal">
             <p className="mh-next-stage"><span className="mh-tag" data-tone="plain">他第二天的定性</span><span>{next.journal.stageName}</span></p>
             {next.journal.review
@@ -76,7 +116,7 @@ function DayRow({day, results, aiReady, busy, onGenerate}: {
       <ul>{day.watch.map(w => {
         const result = results?.[w.stock];
         return <li key={w.stock} title={`要看到：${w.need}\n就划掉：${w.drop}`}>
-          {result ? <StockLink code={result.code} name={w.stock} meta={{name: w.stock, date: next?.date ?? day.date}}/> : <span className="mh-stock-plain">{w.stock}</span>}
+          {result ? <StockLink code={result.code} name={w.stock} meta={{name: w.stock, date: next?.date ?? day.date}}/> : next&&mentorId?<WatchEvidence stock={w.stock} code={w.code} date={next.date} settled={!!next.settled}/>:<span className="mh-stock-plain">{w.stock}</span>}
           {result && result.pct != null && <Num value={result.pct} digits={2} unit="%" signed colorBy="sign"/>}
         </li>;
       })}</ul>
@@ -84,8 +124,8 @@ function DayRow({day, results, aiReady, busy, onGenerate}: {
   </section>;
 }
 
-export function MentorLedgerView({ledger, results = {}, aiReady, busyDate, error, onGenerate}: {
-  ledger: Extract<Ledger, {available: true}>;
+export function MentorLedgerView({mentorId,ledger, results = {}, aiReady, busyDate, error, onGenerate}: {
+  mentorId?:string; ledger: Extract<Ledger, {available: true}>;
   /** 手记日期 → 盯的票在下一交易日的涨跌幅；只有行情时间正好是那天的才有 */
   results?: Record<string, Record<string, WatchResult>>;
   aiReady: boolean; busyDate?: string; error?: string; onGenerate?: (date: string) => void;
@@ -96,6 +136,7 @@ export function MentorLedgerView({ledger, results = {}, aiReady, busyDate, error
       <div className="mh-hero-top">
         <span className="mh-stage-badge">对账 <span className="num">{ledger.days.length}</span> 天</span>
         <SimulatedTag/>
+        <span className="text-caption text-2">AI 手记自评 · 不代表战绩。次日市场读数由程序核对。</span>
         <InfoTip label="怎么判定">只认他第二天手记的对账里点了名的那条剧本：同一句里既说了是哪条、又说了兑现或落空，才标「应验」「落空」「还在走」。说得含糊或没写，一律「待对账」，程序不替他猜。右边的读数是程序算的，不经过 AI。</InfoTip>
       </div>
       <dl className="mh-tally">
@@ -107,7 +148,7 @@ export function MentorLedgerView({ledger, results = {}, aiReady, busyDate, error
       {ledger.marketGap && <p className="mh-warn" role="note">{ledger.marketGap}，下一交易日的读数这次没有。</p>}
       {error && <p className="mh-warn" role="alert">{error}</p>}
     </section>
-    {ledger.days.length ? ledger.days.map(day => <DayRow key={day.date} day={day} results={results[day.date]} aiReady={aiReady}
+    {ledger.days.length ? ledger.days.map(day => <DayRow mentorId={mentorId} key={day.date} day={day} results={results[day.date]} aiReady={aiReady}
       busy={!!busyDate} onGenerate={onGenerate}/>)
       : <div className="mh-block mh-blank"><p className="mh-blank-title">他还没看过盘，没有可对的账。</p>
         <p className="mh-empty">先到「今天怎么看」让他看一天的盘；下一个交易日收盘后，这里会把他写的三种剧本和实际读数并排。</p></div>}
@@ -115,54 +156,20 @@ export function MentorLedgerView({ledger, results = {}, aiReady, busyDate, error
 }
 
 export function MentorLedger({mentorId, aiReady, revision = 0, onWritten}: {mentorId: string; aiReady: boolean; revision?: number; onWritten?: () => void}) {
-  const [ledger, setLedger] = useState<Ledger>();
-  const [error, setError] = useState('');
-  const [retry, setRetry] = useState(0);
+  // 对账（kb，只在内存）：写过手记（revision 变了）重取
+  const { data: ledger, error, retry } = useRead<Ledger>(queryKeys.kb.any('mentor-ledger', mentorId), signal => hallApi.ledger(mentorId, signal), { revision, fallbackError: '对账没读到' });
   const [busyDate, setBusyDate] = useState('');
   const [writeError, setWriteError] = useState('');
-  useEffect(() => {
-    const controller = new AbortController();
-    setError('');
-    hallApi.ledger(mentorId, controller.signal).then(
-      data => { if (!controller.signal.aborted) setLedger(data); },
-      e => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : '对账没读到'); });
-    return () => controller.abort();
-  }, [mentorId, revision, retry]);
-
-  // 盯的票在下一交易日的结果：只查最近两天的；行情时间不是那一天的不显示
-  const days = ledger?.available ? ledger.days : [];
-  const recent = useMemo(() => days.filter(d => d.next).slice(0, 2), [days]);
-  const names = [...new Set(recent.flatMap(d => d.watch.map(w => w.stock)))].join('\n');
-  const [codes, setCodes] = useState<Record<string, string>>({});
-  useEffect(() => {
-    if (!names) return;
-    const controller = new AbortController();
-    resolveWatchCodes(names.split('\n'), controller.signal).then(found => { if (!controller.signal.aborted) setCodes(old => ({...old, ...found})); }, () => {});
-    return () => controller.abort();
-  }, [names]);
-  const watchCodes = useMemo(() => names ? names.split('\n').flatMap(n => codes[n] ? [codes[n]!] : []) : [], [names, codes]);
-  const live = useLiveQuotes(watchCodes, watchCodes.length > 0);
-  const results = useMemo(() => {
-    const out: Record<string, Record<string, WatchResult>> = {};
-    for (const day of recent) {
-      const stamp = day.next!.date.replaceAll('-', '');
-      for (const w of day.watch) {
-        const code = codes[w.stock], q = code ? live.quotes[code] : undefined;
-        if (code && q && (q.quote_time ?? '').replace(/\D/g, '').startsWith(stamp)) (out[day.date] ??= {})[w.stock] = {code, pct: q.change_pct};
-      }
-    }
-    return out;
-  }, [recent, codes, live.quotes]);
 
   async function generate(date: string) {
     if (busyDate) return;
     setBusyDate(date); setWriteError('');
-    try { await writeJournal(mentorId, date); setRetry(n => n + 1); onWritten?.(); }
+    try { await writeJournal(mentorId, date); retry(); onWritten?.(); }
     catch (e) { setWriteError(e instanceof Error ? e.message : '这次没看成，再试一次。'); }
     finally { setBusyDate(''); }
   }
 
-  if (!ledger) return <DataState loading={!error} error={error} errorTitle="对账没读到" onRetry={() => setRetry(n => n + 1)} skeleton="table" rows={5} className="mh-block mh-pad" source="盘面读数"/>;
+  if (!ledger) return <DataState loading={!error} error={error} errorTitle="对账没读到" onRetry={() => retry()} skeleton="table" rows={5} className="mh-block mh-pad" source="盘面读数"/>;
   if (!ledger.available) return <DataState status="empty" emptyText="这位还没有蒸馏出档案。" className="mh-block mh-pad"/>;
-  return <MentorLedgerView ledger={ledger} results={results} aiReady={aiReady} busyDate={busyDate} error={writeError} onGenerate={date => void generate(date)}/>;
+  return <MentorLedgerView ledger={ledger} mentorId={mentorId} aiReady={aiReady} busyDate={busyDate} error={writeError} onGenerate={date => void generate(date)}/>;
 }

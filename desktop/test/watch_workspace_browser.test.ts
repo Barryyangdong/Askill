@@ -91,9 +91,10 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
     assert.equal(new URL(page.url()).pathname,"/watch");
     fail=false;
     await page.getByRole("button",{name:"刷新",exact:true}).click();
-    const status=page.getByLabel("交易阶段与报价时间");
+    // 状态只在页头的状态标里（默认版面不再放「交易阶段与报价」面板）
     const pools=page.getByRole("tablist",{name:"行情池"});
-    await status.getByText("盘前",{exact:true}).waitFor();
+    const status=page.locator(".page-header .watch-status-chip");
+    await status.filter({hasText:/^盘前/}).waitFor();
     await page.getByRole("button",{name:"添加自选",exact:true}).waitFor();
     await page.getByRole("button",{name:/查看公共样本/}).click();
     assert.equal(await pools.getByRole("tab",{name:"昨日梯队"}).getAttribute("aria-selected"),"true");
@@ -104,20 +105,23 @@ test("真实根路由的四种时段、首次失败重试、行情池、历史�
     await pools.getByRole("tab",{name:"大票"}).click();
     phase="morning";phaseLabel="上午连续竞价";
     await page.reload();
-    await status.getByText(/上午连续竞价/).waitFor();
+    await status.filter({hasText:/上午连续竞价/}).waitFor();
     assert.equal(await pools.getByRole("tab",{name:"大票"}).getAttribute("aria-selected"),"true");
     await page.evaluate(()=>localStorage.removeItem("Askill-watch-pool"));
     phase="closed";phaseLabel="已收盘";
     await page.reload();
-    await status.getByText("已收盘",{exact:true}).waitFor();
+    await status.filter({hasText:/^已收盘/}).waitFor();
     assert.equal(await pools.getByRole("tab",{name:"自选",exact:true}).getAttribute("aria-selected"),"true");
-    assert.match(await status.innerText(),/2026-10-09 10:00:00/);
+    // 北京时间、刷新间隔这些完整读数在状态标点开的详情里
+    await status.click();
+    assert.match(await page.getByRole("dialog",{name:"盯盘状态"}).innerText(),/2026-10-09 10:00:00/);
+    await page.keyboard.press("Escape");
     // 收盘后的复盘入口只留「收盘定稿」里的「开始复盘」一处(状态行不再重复)
     const closeReview=page.getByRole("link",{name:/开始复盘/});
     assert.equal(new URL((await closeReview.getAttribute("href"))!,base).searchParams.get("date"),review);
     phase="weekend";phaseLabel="周末休市";
     await page.reload();
-    await status.getByText("周末休市",{exact:true}).waitFor();
+    await status.filter({hasText:/^休市/}).waitFor();
     await page.getByRole("link",{name:/开始复盘/}).waitFor();
 
     stock=false;

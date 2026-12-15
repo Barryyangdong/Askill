@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, RefreshCw } from "lucide-react";
 import { Panel } from "@/components/ui/Panel";
-import { backend, ApiError } from "@/lib/backend";
+import { ApiError } from "@/lib/backend";
+import { forceFetch } from "@/lib/query/cached";
+import { earningsQuery } from "@/lib/stockQueries";
 import {
   MOVE_RULE, PAST_ONLY, amountText, consensusRange, daysText, forecastText, moveText, publishedText, reactionLine, surpriseText,
   type EarningsBriefResult,
@@ -16,33 +19,17 @@ const BOX = "rounded bg-layer/50 px-3 py-2.5";
  * 个股页:财报前瞻与复盘。查到的主体变了就重新取(竞态守卫:慢请求回来时已经换了票就丢掉)。
  * `onData` 把结果交给页面拼「问 Agent」的上下文。数字照抄 calc 的 display,不用红绿(这里不是行情涨跌的颜色位)。
  */
-export function EarningsBriefCard({ symbol, onData }: { symbol: string; onData: (r: EarningsBriefResult | null) => void }) {
-  const [data, setData] = useState<EarningsBriefResult | null>(null);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const seq = useRef(0);
-
-  const load = useCallback(async (refresh: boolean) => {
-    const my = ++seq.current;
-    setLoading(true);
-    setError("");
-    if (!refresh) { setData(null); onData(null); }
-    try {
-      const r = await backend.earningsBrief({ symbol, refresh });
-      if (my !== seq.current) return;
-      setData(r);
-      onData(r);
-    } catch (e) {
-      if (my === seq.current) setError(e instanceof ApiError || e instanceof Error ? e.message : String(e));
-    } finally {
-      if (my === seq.current) setLoading(false);
-    }
-  }, [symbol, onData]);
-
-  useEffect(() => {
-    void load(false);
-    return () => { seq.current++; };
-  }, [load]);
+export function EarningsBriefCard({ symbol, asOf, onData }: { symbol: string; asOf?:string; onData: (r: EarningsBriefResult | null) => void }) {
+  // 统一查询层（lib/stockQueries.ts）：查询键带着代码，换了票不会拿上一只的结果；记住上一次，再打开先摆出来
+  const client = useQueryClient();
+  const options = earningsQuery.options(asOf?{symbol,asOf}:symbol);
+  const read = useQuery({ ...options, retry: false });
+  const data = read.data?.as_of === asOf && read.data?.symbol===symbol.toUpperCase() ? read.data : null;
+  const loading = read.isFetching;
+  const error = read.isError ? (read.error instanceof ApiError || read.error instanceof Error ? read.error.message : String(read.error)) : "";
+  // 「重新取」：后端也不用缓存
+  const load = (_refresh: true) => { void forceFetch(client, options).catch(() => undefined); };
+  useEffect(() => { onData(data); }, [data, onData]);
 
   const up = data?.upcoming;
   const c = data?.consensus;
@@ -54,7 +41,7 @@ export function EarningsBriefCard({ symbol, onData }: { symbol: string; onData: 
       </button>
     </div>
     <p className="mb-3 text-xs leading-5 text-muted-foreground">
-      下一份财报什么时候出、市场预期多少；过去几次财报出来后第一个交易日涨跌多少、实际和预期差多少。{PAST_ONLY}。
+      {asOf ? `截至 ${asOf} · 按实际披露日回看。未留存当时的预约、预测和修订版本，已隐藏。` : "下一份财报什么时候出、市场预期多少；过去几次财报出来后第一个交易日涨跌多少、实际和预期差多少。"}{PAST_ONLY}。
     </p>
 
     {error && <p role="alert" className="mb-3 text-xs alert-error">{error}</p>}

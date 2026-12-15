@@ -1,9 +1,14 @@
+import "../components/trace.css";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams, Link } from "react-router-dom";
-import { Check, Copy, Send } from "lucide-react";
+import { Check, Copy, Send, Flame } from "lucide-react";
+import { ResearchPath } from "@/components/ResearchPath";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useAiDraft, useAiPage } from "../../../core/ai/pageContext";
 import { Panel } from "@/components/ui/Panel";
+import { Button } from "@/components/ui/Button";
+import { InfoButton } from "@/components/ui/InfoButton";
+import { StatusChip } from "@/components/ui/StatusChip";
 import { Tabs } from "@/components/ui/Tabs";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { GpuRentPanel } from "@/components/GpuRentPanel";
@@ -31,11 +36,17 @@ export function rememberedSector(): string {
 }
 
 /** 一步提示词：复制到自己常用的 AI，或填进右侧「问 Agent」（不自动发送） */
-export function StepCard({ step, onSend, last = false, onUsed }: { step: SectorStep; onSend: ((text: string) => void) | null; last?: boolean; onUsed?: (n: number) => void }) {
+export function StepCard({ step, onSend, onUsed }: { step: SectorStep; onSend: ((text: string) => void) | null; onUsed?: (n: number) => void }) {
   const identity = useRef(step.prompt);
   identity.current = step.prompt;
   useEffect(() => { identity.current = step.prompt; setCopied(null); return () => { identity.current = ""; }; }, [step.prompt]);
   const [copied, setCopied] = useState<"ok" | "fail" | null>(null);
+  const [drafted, setDrafted] = useState<string | null>(null);
+  useEffect(() => {
+    if (!drafted) return;
+    const timer = setTimeout(() => setDrafted(null), 3000);
+    return () => clearTimeout(timer);
+  }, [drafted]);
   useEffect(() => {
     if (copied !== "ok") return;
     const t = setTimeout(() => setCopied(null), 2000);
@@ -51,34 +62,62 @@ export function StepCard({ step, onSend, last = false, onUsed }: { step: SectorS
     }
   };
   return (
-    <li className="px-3 py-2.5">
+    <section className="panel min-w-0 self-start p-5" aria-label="当前研究步骤">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="num w-6 shrink-0 text-caption text-3">{String(step.n).padStart(2, "0")}</span>
-          <h3 className="min-w-0 text-body font-medium text-1">{step.title}</h3>
-          {last && <span className="shrink-0 rounded-xs bg-layer px-1.5 py-0.5 text-micro text-2">上次到这一步</span>}
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <button type="button" onClick={() => void copy()}
-            className="inline-flex h-7 items-center gap-1 rounded px-2 text-caption text-2 hover:bg-layer hover:text-1">
-            {copied === "ok" ? <Check className="h-3.5 w-3.5 text-2" /> : <Copy className="h-3.5 w-3.5" strokeWidth={1.75} />}
-            {copied === "ok" ? "已复制" : "复制"}
-          </button>
-          {onSend && (
-            <button type="button" onClick={() => { onSend(step.prompt); onUsed?.(step.n); }} title="填进右侧「问 Agent」的输入框，看过再发送"
-              className="inline-flex h-7 items-center gap-1 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer">
-              <Send className="h-3.5 w-3.5" strokeWidth={1.75} /> 发给 Agent
-            </button>
-          )}
-        </div>
+        <span className="num text-caption text-accent">第 {step.n} 步</span>
       </div>
-      <details className="mt-1 pl-8">
-        <summary className="cursor-pointer text-caption text-3 hover:text-1">看提示词全文</summary>
-        <pre className="mt-2 whitespace-pre-wrap rounded bg-layer p-3 font-sans text-caption leading-relaxed text-2">{step.prompt}</pre>
+      <h3 className="my-3 text-title font-medium text-1">{step.title}</h3>
+      {onSend && <div className="mb-3">
+        <ResearchPath label="用提示词研究产业链" steps={[
+          { scene: "query", title: "选步骤", detail: `第 ${step.n} 步`, state: "done" },
+          { scene: "revise", title: "填入对话", detail: drafted === step.prompt ? "已交给对话框" : "可自行编辑", state: drafted === step.prompt ? "done" : "active" },
+          { scene: "send", title: "自行发送", detail: "在 AI 中确认", state: drafted === step.prompt ? "active" : "pending" },
+        ]}/>
+      </div>}
+      <details className="mb-4">
+        <summary className="cursor-pointer text-caption text-2 hover:text-1">查看完整提示词</summary>
+        <pre className="mt-3 max-h-[46vh] overflow-auto whitespace-pre-wrap break-words rounded bg-layer p-4 font-sans text-body leading-relaxed text-2" tabIndex={0}>{step.prompt}</pre>
       </details>
-      {copied === "fail" && <p className="mt-2 pl-8 text-caption text-warn">复制没成功，可以展开全文手动选中复制。</p>}
-    </li>
+      <div className="flex flex-wrap items-center gap-2">
+        {onSend && (
+          <Button variant="primary" onClick={() => { onSend(step.prompt); setDrafted(step.prompt); onUsed?.(step.n); }}
+            title="填入 AI 输入框，确认后发送" icon={<Send strokeWidth={1.75} />}>
+            填入 AI 对话
+          </Button>
+        )}
+        <Button variant="ghost" onClick={() => void copy()}
+          icon={copied === "ok" ? <Check /> : <Copy strokeWidth={1.75} />}>
+          {copied === "ok" ? "已复制" : "复制"}
+        </Button>
+      </div>
+      {copied === "ok" && <p className="mt-2 text-caption text-2" role="status">已存入剪贴板，未自动发送。</p>}
+      {copied === "fail" && <p role="alert" className="mt-2 text-caption text-warn">复制没成功，请展开全文手动复制。</p>}
+    </section>
   );
+}
+
+/** 每个板块保留上次使用的步骤。浏览步骤不改变使用记录。 */
+function ResearchSteps({ steps, last, onSend, onUsed }: {
+  steps: SectorStep[]; last: number | null; onSend: ((text:string) => void) | null; onUsed: (n:number) => void;
+}) {
+  const [choice, setChoice] = useState<number | null>(null);
+  const current = steps.find(s => s.n === (choice ?? last)) ?? steps[0]!;
+  return <div className="grid min-w-0 items-start gap-4 md:grid-cols-[minmax(0,.8fr)_minmax(0,1.2fr)]">
+    <select aria-label="切换研究步骤" className="h-11 w-full min-w-0 rounded border border-line-strong bg-layer px-3 text-body text-1 md:hidden"
+      value={current.n} onChange={e => setChoice(Number(e.target.value))}>
+      {steps.map(s => <option value={s.n} key={s.n}>{String(s.n).padStart(2, "0")}　{s.title.split("：")[0]}{last === s.n ? " · 上次" : ""}</option>)}
+    </select>
+    <nav aria-label="研究步骤" className="hidden min-w-0 content-start gap-1 md:grid">
+      {steps.map(s => <button type="button" key={s.n} aria-pressed={s.n === current.n}
+        className="flex min-h-11 items-center gap-4 rounded px-3 py-2 text-left text-body text-2 transition-colors hover:bg-layer hover:text-1 aria-pressed:bg-accent/10 aria-pressed:text-accent"
+        onClick={() => setChoice(s.n)}>
+        <span className="num shrink-0 text-caption">{String(s.n).padStart(2, "0")}</span>
+        <span className="min-w-0 flex-1">{s.title.split("：")[0]}</span>
+        {s.n === last && <span className="text-caption text-3">上次</span>}
+      </button>)}
+    </nav>
+    <StepCard key={current.n} step={current} onSend={onSend} onUsed={onUsed}/>
+  </div>;
 }
 
 /**
@@ -98,14 +137,14 @@ export function SectorDesk({ sectorKey }: { sectorKey: string }) {
   const rawView = params.get("view");
   // 海外产业线索（原「市场资讯 · 赛道资讯」）每个板块都有；产业信号只挂在登记过的板块
   const view: "steps" | "signal" | "overseas" = rawView === "overseas" ? "overseas" : signals.length && rawView === "signal" ? "signal" : "steps";
-  const [lastStep, setLastStep] = useState<number | null>(null);
+  const [lastUsed, setLastUsed] = useState<{key:string; n:number} | null>(null);
   useEffect(() => {
     if (!sector) return;
     storageSet(LAST_SECTOR_KEY, sector.key);
     const n = Number(storageGet(stepKey(sector.key)));
-    setLastStep(Number.isInteger(n) && n > 0 ? n : null);
+    setLastUsed(Number.isInteger(n) && n > 0 ? {key:sector.key,n} : null);
   }, [sector?.key]);
-  const used = (n: number) => { if (!sector) return; storageSet(stepKey(sector.key), String(n)); setLastStep(n); };
+  const used = (n: number) => { if (!sector) return; storageSet(stepKey(sector.key), String(n)); setLastUsed({key:sector.key,n}); };
 
   // 🔴 必须在下面那个 early return **之前**调：条件调用 hook 会让
   //    "找不到板块"和"找到了"两种渲染的 hook 数量不一致，React 直接报错。
@@ -134,76 +173,77 @@ export function SectorDesk({ sectorKey }: { sectorKey: string }) {
   return (
     <div>
       <PageHeader title="产业链"
-        description="每个板块一套分步研究提示词：先读研报，再按栏目一页页写。内容由你的 AI 当场查资料产出，每个数字都要它写明来源。" />
+        info={<InfoButton label="产业链怎么用">
+          选择步骤可先查看提示词，再复制或填入 AI 对话。只有确认发送后才会生成研究内容。
+        </InfoButton>}
+        status={<StatusChip text={`${sectors.length} 个板块`} meta={`热门 ${hotCount}`} />} />
 
+      <div className="dx-trace row-controls flex flex-wrap gap-2">
+        <Link className="pick" to={`/intel/flash?q=${encodeURIComponent(sector.label)}`}>{sector.label} · 查最新依据</Link>
+        {sector.nodes.slice(0,5).map(n=><Link key={n} className="pick" to={`/intel/flash?q=${encodeURIComponent(n)}`}>{n}</Link>)}
+      </div>
       {/* 窄屏：板块用下拉切换 */}
       <label className="mb-2 flex items-center gap-2 text-caption text-2 lg:hidden">
         板块
         <select aria-label="切换板块" value={sector.key} onChange={(e) => navigate(`/sectors/${e.target.value}`)}
-          className="h-8 min-w-0 flex-1 rounded border border-line-strong bg-selected px-2 text-body text-1">
+          className="h-11 min-w-0 flex-1 rounded border border-line-strong bg-selected px-2 text-body text-1">
           {sectors.map((s) => <option key={s.key} value={s.key}>{s.label}{s.hot ? " · 热门" : ""}</option>)}
         </select>
       </label>
 
-      <div className="grid gap-2 lg:grid-cols-[208px_minmax(0,1fr)]">
-        <Panel className="hidden self-start lg:block" title="板块" meta={<span className="num">{sectors.length} 个 · 热门 {hotCount}</span>} dense>
-          <nav aria-label="板块" className="py-1">
+      <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[minmax(12rem,19%)_minmax(0,1fr)] lg:gap-9">
+        <aside className="hidden min-w-0 self-start border-r border-line pr-4 lg:block">
+          <nav aria-label="板块" className="grid gap-0.5">
             {sectors.map((s) => {
               const active = s.key === sector.key;
               return (
                 <Link key={s.key} to={`/sectors/${s.key}`} aria-current={active ? "page" : undefined}
-                  className={`relative flex h-8 items-center justify-between gap-2 px-3 text-body transition-colors ${active
-                    ? "bg-selected font-medium text-1 before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:bg-accent"
+                  className={`relative flex min-h-9 items-center justify-between gap-2 rounded px-3 text-body transition-colors ${active
+                    ? "bg-accent/10 font-medium text-accent"
                     : "text-2 hover:bg-layer hover:text-1"}`}>
                   <span className="truncate">{s.label}</span>
-                  {s.hot && <span className="shrink-0 text-micro text-3">热门</span>}
+                  {s.hot && <Flame aria-label="热门" size={14} strokeWidth={1.6} className="shrink-0 text-3" />}
                 </Link>
               );
             })}
           </nav>
-        </Panel>
+        </aside>
 
-        <div className="min-w-0 space-y-2">
-          <Panel>
+        <div className="min-w-0 space-y-5">
+          <section className="min-w-0">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <h2 className="text-title font-semibold text-1">{sector.label}</h2>
+              <h2 className="text-page font-semibold text-1">{sector.label}</h2>
               <p className="text-body text-2">{sector.tagline}</p>
             </div>
             {sector.verified && sector.nodes.length > 0 && (
               <div className="mt-3 flex flex-wrap items-center gap-1.5">
                 <span className="mr-1 text-caption text-3">已核实环节 <span className="num">{sector.nodes.length}</span></span>
-                {sector.nodes.map((n) => <span key={n} className="rounded-xs bg-layer px-2 py-0.5 text-caption text-1">{n}</span>)}
+                {sector.nodes.map((n) => <span key={n} className="rounded border border-line px-2.5 py-1 text-caption text-2">{n}</span>)}
               </div>
             )}
-            <Tabs variant="segment" size="sm" label="板块视图" className="mt-3" value={view}
+            <Tabs variant="nav" label="板块视图" className="mt-6" value={view}
               options={[{ key: "steps" as const, label: "研究步骤" }, ...signals.map((s) => ({ key: "signal" as const, label: `产业信号 · ${s.label}` })), { key: "overseas" as const, label: "海外产业线索" }]}
               onChange={(key) => setParams((previous) => {
                 const next = new URLSearchParams(previous);
                 if (key === "steps") next.delete("view"); else next.set("view", key);
                 return next;
               }, { replace: true })} />
-          </Panel>
+          </section>
 
           {view === "overseas" ? (
-            <Panel title="海外产业线索" meta="106 个境外 / 科技媒体 RSS 源 × 12 个行业，近几天的公开资讯；做产业研究的线索，不是盘中消息">
+            <Panel title="海外产业线索" info={<InfoButton label="海外产业线索的来源">106 个境外 / 科技媒体 RSS 源 × 12 个行业，近几天的公开资讯；做产业研究的线索，不是盘中消息。</InfoButton>}>
               <OverseasNewsPanel key={sector.key} industry={SECTOR_OVERSEAS_INDUSTRY[sector.key]} />
             </Panel>
           ) : view === "signal" ? (
             <Panel title={signals[0]!.label} meta={signals[0]!.desc}>
               <GpuRentPanel />
               <p className="mt-4 border-t border-line pt-3 text-caption text-3">
-                只呈现公开接口的价格事实与合约报价，不产出「过剩 / 短缺」的判断，不构成任何建议；怎么解读交给你自己接入的 AI（工具名 query_gpu_rent）。
+                公开价格与合约报价，不构成投资建议。
               </p>
             </Panel>
           ) : (
-            <Panel title="让 AI 一步步梳理这个板块" meta={<span className="num">{steps.length} 步{lastStep ? ` · 上次到第 ${lastStep} 步` : ""}</span>} dense>
-              <p className="border-b border-line px-3 py-2 text-caption leading-relaxed text-3">
-                按顺序来：「发给 Agent」把这一步填进右侧 AI 的输入框，看过再发送；回答下面点「存进记录」，攒成这个板块的研究笔记。也可以「复制」贴到你自己常用的 AI 里。
-              </p>
-              <ol className="divide-y divide-line">
-                {steps.map((s) => <StepCard key={`${sector.key}:${s.n}`} step={s} onSend={send} last={s.n === lastStep} onUsed={used} />)}
-              </ol>
-            </Panel>
+            <ResearchSteps key={sector.key} steps={steps} last={lastUsed?.key === sector.key ? lastUsed.n : null}
+              onSend={send} onUsed={used}/>
           )}
         </div>
       </div>

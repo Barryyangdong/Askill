@@ -2,16 +2,18 @@
  * 交易日志的录入和设置表单:记一笔、改标注、改补记、补成交、费率、规矩、账户规模。
  * 🔴 改标注是「整条换掉」:没传的字段会被清空,所以编辑框总是把要保留的字段全部带上。
  */
+import { Button } from "@/components/ui/Button";
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { Loader2, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { hideIf, maskPrivateText } from "@/lib/privacy";
 import { ApiError } from "@/lib/backend";
+import { clearDraft, useDraft } from "@/lib/useDraft";
 import {
   fillsPayload, parseNum, ruleValueText, sharesText,
   type FeeKey, type FillDraft, type JournalRow, type JournalSettings, type RuleKey,
 } from "@/lib/journal";
-import { BTN, BTN_GHOST, INPUT, PlannedToggle } from "./bits";
+import { INPUT, PlannedToggle } from "./bits";
 import { errText, type JournalAction } from "./useJournal";
 
 export type Act = (body: JournalAction) => Promise<unknown>;
@@ -79,9 +81,9 @@ const secret = (hide: boolean) => ({ type: hide ? "password" : "text", autoCompl
 
 function SubmitBtn({ busy, children, onClick }: { busy: boolean; children: ReactNode; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} disabled={busy} className={BTN}>
+    <Button variant="primary" onClick={onClick} disabled={busy}>
       {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{children}
-    </button>
+    </Button>
   );
 }
 
@@ -149,7 +151,8 @@ export function RecordForm({ today, playbooks, openShares, hide, act }: {
   const [name, setName] = useState("");
   const [playbook, setPlaybook] = useState("");
   const [planned, setPlanned] = useState<boolean | null>(null);
-  const [note, setNote] = useState("");
+  // 备注没提交前留一份草稿：刷新后回来还在；提交成功（reset）后清掉。只留这一栏文字，价格、股数不留
+  const [note, setNote] = useDraft("journal-record-note");
   const [date, setDate] = useState(today);
   const [pnl, setPnl] = useState("");
   const [stop, setStop] = useState("");
@@ -302,7 +305,7 @@ export function RecordForm({ today, playbooks, openShares, hide, act }: {
       </div>
       {(partial || pending) && <div role="alert" className="text-xs alert-warn">
         上次提交的结果需要核对。请先刷新并检查下方交易记录和「我的股票」流水，确认成交是否写入及标注是否完整，再开始新记录。
-        <button type="button" className={cn(BTN_GHOST, "ml-2")} onClick={async () => {
+        <Button size="sm" className="ml-2" onClick={async () => {
           const id = pendingId;
           const confirmation = confirmPendingTarget(id, pendingRecord, () => window.confirm("请确认已核对流水及标注。开始新记录会清空当前输入。继续吗？"));
           if (confirmation === "changed") { setMsg({ ok: false, text: "待核对标记已变化，请刷新页面。" }); return; }
@@ -321,7 +324,7 @@ export function RecordForm({ today, playbooks, openShares, hide, act }: {
               setMsg({ ok: true, text: status.state === "cancelled" ? "原请求已取消，可开始新记录。" : "已确认原请求曾写入，可开始新记录。" });
             });
           } catch { setMsg({ ok: false, text: "无法核对提交状态，请稍后重试。" }); }
-        }}>清空并开始新记录</button>
+        }}>清空并开始新记录</Button>
       </div>}
       </fieldset>
     </div>
@@ -329,10 +332,13 @@ export function RecordForm({ today, playbooks, openShares, hide, act }: {
 }
 
 /** 改有成交明细那一笔的标注:打法、按计划、备注、计划止损 / 目标(整条换掉) */
-export function TagEditor({ row, playbooks, hide, act, onDone }: { row: JournalRow; playbooks: readonly string[]; hide: boolean; act: Act; onDone: () => void }) {
+export function TagEditor({ row, playbooks, hide, act, onDone: close }: { row: JournalRow; playbooks: readonly string[]; hide: boolean; act: Act; onDone: () => void }) {
   const [playbook, setPlaybook] = useState(row.playbook ?? "");
   const [planned, setPlanned] = useState<boolean | null>(row.as_planned);
-  const [note, setNote] = useState(row.note);
+  // 备注草稿按这一笔的编号留，不串到别的交易；保存成功或取消就删。价格不留
+  const noteKey = `journal-tag-note:${row.key}`;
+  const [note, setNote] = useDraft(noteKey, row.note);
+  const onDone = () => { clearDraft(noteKey); close(); };
   const [stop, setStop] = useState(row.planned_stop === null ? "" : String(row.planned_stop));
   const [target, setTarget] = useState(row.planned_target === null ? "" : String(row.planned_target));
   const { busy, msg, setMsg, run } = useSubmit();
@@ -366,7 +372,7 @@ export function TagEditor({ row, playbooks, hide, act, onDone }: { row: JournalR
       <p className="text-micro text-muted-foreground">清空的栏会被删掉。止损 / 目标改了会按今天重新记时间；建仓后才写的会标「事后补」。</p>
       <div className="flex flex-wrap items-center gap-3">
         <SubmitBtn busy={busy} onClick={submit}>保存</SubmitBtn>
-        <button type="button" onClick={onDone} className={BTN_GHOST}>取消</button>
+        <Button size="sm" onClick={onDone}>取消</Button>
         <MsgLine m={msg} hide={hide} />
       </div>
     </div>
@@ -374,12 +380,14 @@ export function TagEditor({ row, playbooks, hide, act, onDone }: { row: JournalR
 }
 
 /** 改一条补记(整条换掉) */
-export function ManualEditor({ row, playbooks, act, onDone }: { row: JournalRow; playbooks: readonly string[]; act: Act; onDone: () => void }) {
+export function ManualEditor({ row, playbooks, act, onDone: close }: { row: JournalRow; playbooks: readonly string[]; act: Act; onDone: () => void }) {
+  const noteKey = `journal-manual-note:${row.tag_id ?? row.key}`;
+  const onDone = () => { clearDraft(noteKey); close(); };
   const [date, setDate] = useState(row.date);
   const [name, setName] = useState(row.name);
   const [playbook, setPlaybook] = useState(row.playbook ?? "");
   const [planned, setPlanned] = useState<boolean | null>(row.as_planned);
-  const [note, setNote] = useState(row.note);
+  const [note, setNote] = useDraft(noteKey, row.note);
   const [pnl, setPnl] = useState(row.pnl_pct === null ? "" : String(row.pnl_pct));
   const { busy, msg, setMsg, run } = useSubmit();
   const submit = async () => {
@@ -405,7 +413,7 @@ export function ManualEditor({ row, playbooks, act, onDone }: { row: JournalRow;
       <input aria-label="备注" value={note} onChange={(e) => setNote(e.target.value)} placeholder="备注" className={cn(INPUT, "w-full")} />
       <div className="flex flex-wrap items-center gap-3">
         <SubmitBtn busy={busy} onClick={submit}>保存</SubmitBtn>
-        <button type="button" onClick={onDone} className={BTN_GHOST}>取消</button>
+        <Button size="sm" onClick={onDone}>取消</Button>
         <MsgLine m={msg} />
       </div>
     </div>
@@ -442,7 +450,7 @@ export function AppendFill({ row, today, hide, act, onDone }: { row: JournalRow;
       )}
       <input {...secret(hide)} inputMode="decimal" aria-label="费用" placeholder="费用（可不填）" value={fill.fee} onChange={(e) => setFill({ ...fill, fee: e.target.value })} className={cn(INPUT, "w-28 h-7 text-caption")} />
       <SubmitBtn busy={busy} onClick={submit}>保存</SubmitBtn>
-      <button type="button" onClick={onDone} className={BTN_GHOST}>取消</button>
+      <Button size="sm" onClick={onDone}>取消</Button>
       <span className="text-micro text-3">建仓日期和下单时写的计划止损都原样保留</span>
       <MsgLine m={msg} hide={hide} />
     </div>
@@ -501,7 +509,7 @@ export function FeeSettings({ settings, act }: { settings: JournalSettings; act:
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <SubmitBtn busy={busy} onClick={save}>保存费率</SubmitBtn>
-        {!settings.fees_default && <button type="button" onClick={restore} disabled={busy} className={BTN_GHOST}>改回初值</button>}
+        {!settings.fees_default && <Button size="sm" onClick={restore} disabled={busy}>改回初值</Button>}
         <MsgLine m={msg} />
       </div>
       <p className="text-micro text-3">万 2.5 填 0.00025；印花税 0.05% 填 0.0005；最低佣金按元填。</p>
@@ -551,7 +559,7 @@ export function RulesEditor({ settings, act, onDone }: { settings: JournalSettin
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <SubmitBtn busy={busy} onClick={save}>保存我的规矩</SubmitBtn>
-        {!settings.rules_default && <button type="button" onClick={restore} disabled={busy} className={BTN_GHOST}>改回初值</button>}
+        {!settings.rules_default && <Button size="sm" onClick={restore} disabled={busy}>改回初值</Button>}
         <MsgLine m={msg} />
       </div>
       <p className="text-micro text-3">

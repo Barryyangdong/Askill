@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { Upload, Loader2 } from "lucide-react";
 import { backend } from "@/lib/backend";
 import { encodeImportFiles, positionValues, type ImportResult, type PositionValues } from "@/lib/importPositions";
+import { ImportSteps } from "./ImportSteps";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { hideIf } from "@/lib/privacy";
+import { hideIf, maskPrivateText } from "@/lib/privacy";
 
 /** `hide`：隐私模式，由持仓页传进来（SSR 测试拿不到 usePrivacyMode 的状态） */
 export function PositionImport({ onFill, existingCodes, hide }: { onFill: (values: PositionValues) => void; existingCodes: readonly string[]; hide: boolean }) {
@@ -40,13 +41,16 @@ export function PositionImport({ onFill, existingCodes, hide }: { onFill: (value
       const values = positionValues(result.drafts[index]!.fields);
       if (existingCodes.includes(values.symbol)) throw new Error("该代码已有持仓。截图可能是总持仓，不能直接叠加；请先核对现有流水，再手动记一笔。");
       onFill(values);
-      setError(""); setNotice("草稿已带入下方「记一笔」表单（期初持仓）。请补上建仓日期；填入本身不会保存，点击「记录」才会写入，最终以「持仓明细」为准。");
+      setError(""); setNotice("已填入下方期初持仓表单。补齐建仓日期后，点击「记录」才会保存。");
     } catch (e) { setError(e instanceof Error ? e.message : "草稿无效，请手动录入。"); }
   };
 
   return <GlassCard className="mb-4">
-    <h3 className="text-sm font-semibold">截图／表格导入</h3>
-    <p className="mt-1 text-xs text-muted-foreground">沿用已连接的 AI。文件内容会交给所选模型转写，仅生成草稿；不会自动写入或覆盖持仓。转写结束即清理本次暂存件，核对请使用原文件。</p>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="text-sm font-semibold">从截图或表格导入</h3>
+      <ImportSteps steps={["选择文件", "AI 转写", "人工核对"]} active={result?.drafts.length ? 2 : files.length ? 1 : 0} />
+    </div>
+    <p className="mt-1.5 text-xs text-2">点击生成后，所选文件会交给 AI 识别。仅生成草稿，不会自动写入或覆盖持仓。请保留原文件核对，转写后暂存件即清理。</p>
     <div className="mt-3 flex flex-wrap items-center gap-3">
       <label className="min-w-0 flex-1 text-xs">选择截图或文本表格
         <input aria-label="选择持仓导入文件" type="file" multiple disabled={busy}
@@ -61,19 +65,19 @@ export function PositionImport({ onFill, existingCodes, hide }: { onFill: (value
       {busy && <button type="button" onClick={cancel} className="rounded border border-border px-3 py-2 text-sm">取消转写</button>}
     </div>
     <p className="mt-2 text-xs text-muted-foreground">每批最多 10 份，单份 8 MB、合计 20 MB。Excel 请先导出为 CSV；PDF 资料归档请使用「我的研报」。</p>
-    {error && <p role="alert" className="mt-3 text-sm text-destructive err-icon">{error}</p>}
+    {error && <p role="alert" className="mt-3 text-sm text-destructive err-icon">{hide ? maskPrivateText(error) : error}</p>}
     {notice && <p role="status" className="mt-3 text-sm">{notice}</p>}
     {result && <div className="mt-4 space-y-3" aria-live="polite">
-      {result.warnings.map((w, i) => <p key={i} className="text-sm text-muted-foreground">转写提示：{w}</p>)}
+      {result.warnings.map((w, i) => <p key={i} className="text-sm text-muted-foreground">转写提示：{hide ? maskPrivateText(w) : w}</p>)}
       {!result.drafts.length && <p className="text-sm">没有可用草稿。请换一份清晰文件，或在下方手动填写。</p>}
       {result.drafts.map((draft, i) => <div key={`${result.batch}-${i}`} className="rounded-lg border border-border p-3">
-        <p className="break-all text-xs text-muted-foreground">草稿 {i + 1} · 来源：{draft.source_file}</p>
+        <p className="break-all text-xs text-muted-foreground">草稿 {i + 1} · 来源：{hideIf(hide, draft.source_file)}</p>
         <dl className="mt-2 grid grid-cols-1 gap-2 text-sm sm:grid-cols-3">
           {[["symbol", "代码"], ["shares", "数量"], ["cost", "成本"]].map(([key, label]) => <div key={key}>
             <dt className="text-xs text-muted-foreground">{label}</dt><dd className="break-all font-mono">{draft.fields[key!] == null ? "未识别" : key === "symbol" ? String(draft.fields[key!]) : hideIf(hide, String(draft.fields[key!]))}</dd>
           </div>)}
         </dl>
-        {draft.uncertain.length > 0 && <p className="mt-2 text-sm">待核对：{draft.uncertain.join("；")}</p>}
+        {draft.uncertain.length > 0 && <p className="mt-2 text-sm">待核对：{hide ? maskPrivateText(draft.uncertain.join("、")) : draft.uncertain.join("、")}</p>}
         {draft.missing_required.length > 0 && <p className="mt-2 text-sm">缺少必填项：{draft.missing_required.join("、")}。请在下方手动补齐。</p>}
         <p className="mt-2 text-xs text-muted-foreground">只带入代码、数量、成本；名称、账户、日期、备注不会从草稿写入。</p>
         <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={!!reviewed[i]}

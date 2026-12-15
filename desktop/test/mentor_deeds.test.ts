@@ -46,7 +46,10 @@ test("顶部总数和可信等级；月份条按有记录的月份前后翻", as
       span: { from: "2017-01", to: "2018-02" }, months: [], focus: "2017-03" };
     const text = squash(textOf(summary({ deeds })));
     assert.match(text, /实盘记录2017-01至2018-02/);
-    assert.match(text, /成交12笔交割单9·推算3/);
+    assert.match(text, /原始记录12条交割单9·推算3/);
+    const cross=squash(textOf(summary({deeds:{...deeds,sourceLevels:{deal:{A:5,B:2,C:2},inferred:{A:0,B:1,C:2}}}})));
+    assert.match(cross,/可核对交割单7笔.*持仓推算3条·不计成交/);
+    assert.doesNotMatch(cross,/成交12笔|可核对交割单8笔/);
     assert.match(text, /有交割单的交易日4天/);
     assert.match(text, /A5·B3·C4/);
     assert.doesNotMatch(text, /公开版本/, "本机有原料时不提公开版本");

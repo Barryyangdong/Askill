@@ -13,23 +13,17 @@
 
 /* 筛选 Chip */
 .jr-chips { display: inline-flex; flex-wrap: wrap; gap: .25rem; }
-.jr-chip { display: inline-flex; align-items: center; gap: .25rem; height: 24px; padding: 0 .5rem; border-radius: var(--radius-control);
-  color: hsl(var(--text-2)); font-size: var(--fs-caption); border: 1px solid hsl(var(--line-strong)); transition: background-color 120ms cubic-bezier(.2,0,0,1); }
+.jr-chip { display: inline-flex; align-items: center; gap: .25rem; min-height: 32px; padding: 0 .625rem; border-radius: var(--radius-control);
+  color: hsl(var(--text-2)); font-size: var(--fs-caption); border: 1px solid transparent; transition: background-color 120ms cubic-bezier(.2,0,0,1); }
 .jr-chip:hover { color: hsl(var(--text-1)); background: hsl(var(--bg-2)); }
-.jr-chip[aria-pressed="true"] { color: hsl(var(--text-1)); background: hsl(var(--bg-3)); border-color: hsl(var(--accent)); }
+.jr-chip[aria-pressed="true"] { color: hsl(var(--accent)); background: hsl(var(--accent) / .10); }
+
+@media (pointer: coarse) { .jr-chip { min-height: 44px; } }
 
 /* 逐笔表:整行可点,J/K 选中的那行 */
 .jr-row { cursor: pointer; }
 .jr-row:hover { background: hsl(var(--bg-2)); }
 .jr-row:focus-visible { outline: 1px solid hsl(var(--accent)); outline-offset: -1px; }
-
-/* 起步页 */
-.jr-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid hsl(var(--line)); }
-.jr-step { padding: .75rem .75rem .75rem 0; border-right: 1px solid hsl(var(--line)); }
-.jr-step + .jr-step { padding-left: .75rem; }
-.jr-step:last-child { border-right: 0; }
-.jr-step b { display: block; font-size: var(--fs-caption); color: hsl(var(--text-3)); font-weight: 500; }
-@media (max-width: 640px) { .jr-steps { grid-template-columns: 1fr; } .jr-step { border-right: 0; border-bottom: 1px solid hsl(var(--line)); padding-left: 0 !important; } }
 
 /* 一天的复盘:每一笔一行 */
 .jr-day-line { display: grid; grid-template-columns: minmax(7rem, 1.2fr) minmax(0, 2fr) auto; gap: .75rem; align-items: baseline; padding: .5rem 0; border-bottom: 1px solid hsl(var(--line)); cursor: pointer; }

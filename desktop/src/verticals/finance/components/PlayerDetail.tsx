@@ -1,4 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
+import type { ECharts } from "echarts/core";
+import { PlayerWindow, type TimelinePoint } from "./PlayerWindow";
+import { useRead } from "../lib/query/useRead";
+import { queryKeys } from "../lib/query/keys";
+import { useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ArrowLeft, Star, X } from "lucide-react";
 import { Panel } from "./ui/Panel";
@@ -13,19 +17,16 @@ import { MemberDialog, StockName, stockTitle } from "./PlayerAnalysisTable";
 import { backend } from "../lib/backend";
 import {
   disclosedDaysOf, groupKeys, groupLabels, holdRate, holdingsLabels, migrationLabels, pp, ratio, reportLabels, signedInt,
-  type AnalysisResult, type Contest, type GroupKey, type Holdings, type Player, type PlayerRow, type Stock,
+  type AnalysisResult, type Contest, type GroupKey, type Holdings, type Player, type Stock,
 } from "../lib/playerAnalysis";
 
 function useHistory<T>(query:string, field:"playerId"|"symbol",value:string){
-  const [result,setResult]=useState<{key:string;rows?:T[];error?:string}|null>(null);
-  const [retry,setRetry]=useState(0);
-  const key=query+"|"+field+"|"+value;
-  useEffect(()=>{const ctl=new AbortController();setResult(null);
+  // 选手 / 个股的历史（own，只在内存）：同一位来回点直接出
+  const r=useRead<T[]>(queryKeys.own.any("player-history",query,field,value),async signal=>{
     const q=new URLSearchParams(query);q.set("mode","history");q.set(field,value);
-    backend.playerAnalysis<{history:T[]}>(q,ctl.signal).then(data=>{if(!ctl.signal.aborted)setResult({key,rows:data.history});})
-      .catch(e=>{if(!ctl.signal.aborted)setResult({key,error:String(e.message||e)});});return ()=>ctl.abort();
-  },[key,query,field,value,retry]);
-  return {rows:result?.key===key?result.rows:undefined,error:result?.key===key?result.error:undefined,retry:()=>setRetry(v=>v+1)};
+    return (await backend.playerAnalysis<{history:T[]}>(q,signal)).history;
+  });
+  return {rows:r.data,error:r.data?undefined:r.error||undefined,retry:r.retry};
 }
 function HistoryState({error,retry}:{error?:string;retry:()=>void}) {
   return error?<p role="alert" className="text-caption text-error">{error} <button type="button" className="pa-link underline" onClick={retry}>重试</button></p>:<p role="status" className="text-caption text-3">正在读取历史记录…</p>;
@@ -38,10 +39,24 @@ function DetailHead({title,sub,close,backLabel,actions}:{title:ReactNode;sub:Rea
   </div>;
 }
 
-type HistoryRow=PlayerRow&{date:string};
-function PlayerTrend({rows}:{rows:HistoryRow[]}){
+type HistoryRow=TimelinePoint;
+function PlayerTrend({rows,select}:{rows:HistoryRow[];select:(date:string)=>void}){
   useThemeVersion();
-  const points=rows.filter(r=>r.totalReturn!=null||r.rank!=null);
+  const points=rows.flatMap((r,i)=>{
+    const point={...r,totalReturn:["reported","published"].includes(r.state)?r.totalReturn:null};
+    return i && r.previousDate && r.previousDate>rows[i-1]!.date
+      ? [{...point,date:r.previousDate,totalReturn:null,rank:null},point] : [point];
+  });
+  const chartRef=useMemo(()=>{
+    let current:ECharts|null=null;
+    function pick(event:unknown){
+      const date=(event as {name?:string}).name;
+      if(date)select(date);
+    }
+    return {get current(){return current;},set current(chart:ECharts|null){
+      current?.off("click",pick); current=chart; current?.on("click",pick);
+    }};
+  },[select]);
   if(points.length<2)return <p className="text-caption text-3">至少两个交易日的记录才画走势。</p>;
   const t=chartTokens();
   return <figure aria-label="累计收益与名次走势">
@@ -49,25 +64,31 @@ function PlayerTrend({rows}:{rows:HistoryRow[]}){
       <span className="inline-flex items-center gap-1"><i aria-hidden="true" className="status-dot" style={{background:t.text1}}/>累计收益</span>
       <span className="inline-flex items-center gap-1"><i aria-hidden="true" className="status-dot" style={{background:t.warn}}/>名次（越高越好）</span>
     </figcaption>
-    <EChart height={180} option={{
+    <EChart chartRef={chartRef} height={180} option={{
       animation:false,grid:{top:10,bottom:22,left:8,right:44},legend:{show:false},
       tooltip:{trigger:"axis",renderMode:"richText"},
       xAxis:{type:"category",data:points.map(r=>r.date),axisLabel:{formatter:(d:string)=>d.slice(5)}},
       yAxis:[{type:"value",position:"right",scale:true,splitNumber:3,axisLabel:{formatter:"{value}%"}},
         {type:"value",inverse:true,scale:true,show:false}],
       series:[
-        {name:"累计收益",type:"line",showSymbol:false,lineStyle:{width:1.5},color:t.text1,connectNulls:false,
+        {name:"累计收益",type:"line",showSymbol:true,symbolSize:5,lineStyle:{width:1.5},color:t.text1,connectNulls:false,
           data:points.map(r=>r.totalReturn==null?null:Number((r.totalReturn*100).toFixed(2)))},
-        {name:"名次",type:"line",yAxisIndex:1,showSymbol:false,lineStyle:{width:1,type:"dashed"},color:t.warn,connectNulls:false,
+        {name:"名次",type:"line",yAxisIndex:1,showSymbol:true,symbolSize:5,lineStyle:{width:1,type:"dashed"},color:t.warn,connectNulls:false,
           data:points.map(r=>r.rank)},
       ],
     }}/>
   </figure>;
 }
 
-export function PlayerDetail({player:p,query,followed,busy,follow,openSymbol,availableSymbols,close,backLabel,children}:{player:Player;query:string;followed:boolean;busy:boolean;follow:()=>void;openSymbol:(s:string)=>void;availableSymbols:Set<string>;close?:()=>void;backLabel?:string;children?:ReactNode}){
+export function PlayerDetail({initialRange=[],player:p,compareAction,query,followed,busy,follow,openSymbol,availableSymbols,close,backLabel,children}:{initialRange?:string[];player:Player;compareAction?:ReactNode;query:string;followed:boolean;busy:boolean;follow:()=>void;openSymbol:(s:string)=>void;availableSymbols:Set<string>;close?:()=>void;backLabel?:string;children?:ReactNode}){
   const history=useHistory<HistoryRow>(query,"playerId",p.id);
   const [showAll,setShowAll]=useState(false);
+  const [range,setRange]=useState(initialRange);
+  function inspect(date:string){
+    const rows=history.rows??[];
+    const i=rows.findIndex(r=>r.date===date);
+    if(i>=0&&rows.length>=2)setRange([rows[Math.max(0,i-1)]!.date,rows[Math.max(1,i)]!.date]);
+  }
   const facts:[string,ReactNode][]=[
     ["连续领先",p.streak===null?"—":(p.streakIsLowerBound?"至少 ":"")+p.streak+" 日"],
     ["近20日前10%",p.topDays+" / "+p.rankDays+" 个可判定日"],
@@ -81,6 +102,7 @@ export function PlayerDetail({player:p,query,followed,busy,follow,openSymbol,ava
         sub={<>ID {p.id} · {reportLabels[p.state]}{p.migration?" · "+migrationLabels[p.migration]:""}</>}
         actions={<button type="button" className="pa-btn" disabled={busy} aria-pressed={followed} onClick={follow}>
           <span className="pa-star" data-on={followed?"":undefined}><Star fill={followed?"currentColor":"none"}/></span>{followed?"取消关注":"关注选手"}</button>}/>
+      {compareAction}
       <dl className="pa-stat4 mt-3" aria-label="选手当日">
         {([["总榜名次",<span key="r" className="num">{p.rank??"—"}</span>],["累计收益",<span key="t" className={"num "+signClass(p.totalReturn)}>{ratio(p.totalReturn)}</span>],
           ["当日收益",<span key="d" className={"num "+signClass(p.dayReturn)}>{ratio(p.dayReturn)}</span>],["收盘仓位",<span key="e" className="num">{ratio(p.exposure)}</span>]] as [string,ReactNode][]).map(([label,value])=>
@@ -96,10 +118,11 @@ export function PlayerDetail({player:p,query,followed,busy,follow,openSymbol,ava
     </Panel>
     <Panel title="选手时间轴" meta={history.rows?history.rows.length+" 个交易日":undefined}>
       {!history.rows?<HistoryState {...history}/>:<>
-        <PlayerTrend rows={history.rows}/>
+        <PlayerTrend rows={history.rows} select={inspect}/>
+        <PlayerWindow rows={history.rows} range={range} select={setRange} dip={p.drawdownRange}/>
         <div className="mt-2 overflow-x-auto"><table className="pa-table"><thead><tr><th>交易日</th><th>报单</th><th className="r">名次</th><th className="r">日收益</th><th className="r">累计</th><th className="r">仓位</th><th>持股</th></tr></thead><tbody>
-          {(showAll?timeline:timeline.slice(0,10)).map(r=><tr key={r.date}><td className="num">{r.date.slice(5)}</td><td className="muted">{reportLabels[r.state]}</td><td className="r num">{r.rank??"—"}</td>
-            <td className={"r num "+signClass(r.dayReturn)}>{ratio(r.dayReturn)}</td><td className="r num">{ratio(r.totalReturn)}</td><td className="r num">{ratio(r.exposure)}</td>
+          {(showAll?timeline:timeline.slice(0,10)).map(r=><tr key={r.date}><td className="num"><button type="button" className="pa-link" onClick={()=>inspect(r.date)}>{r.date.slice(5)}</button></td><td className="muted">{reportLabels[r.state]}</td><td className="r num">{r.rank??"—"}</td>
+            <td className={"r num "+signClass(r.dayReturn)}><button type="button" className="hover:underline" onClick={()=>inspect(r.date)}>{ratio(r.dayReturn)}</button></td><td className="r num">{ratio(r.totalReturn)}</td><td className="r num">{ratio(r.exposure)}</td>
             <td className="max-w-[14rem] truncate" title={r.symbols.map(stockTitle).join("、")}><span className="muted">{holdingsLabels[r.holdingsState]}</span> {r.symbols.map(stockTitle).join("、")}</td></tr>)}
         </tbody></table></div>
         {timeline.length>10&&<button type="button" className="pa-link mt-2" onClick={()=>setShowAll(v=>!v)}>{showAll?"只看最近 10 日":"展开全部 "+timeline.length+" 日"}</button>}

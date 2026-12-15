@@ -38,8 +38,26 @@ export function ThemeLadderPanel({ themes }: { themes: WatchThemes }) {
     const sorted = [...data.rows].sort((a, b) => (b.today?.grade ?? 0) - (a.today?.grade ?? 0) || (b.today?.limit_up ?? 0) - (a.today?.limit_up ?? 0) || (b.today?.pct ?? -99) - (a.today?.pct ?? -99));
     return pinTheme(sorted, focus.stat?.code, focus.theme);
   }, [data, focus.stat?.code, focus.theme]);
-  const tip = <BoardTip label="题材天梯的规则">{`${data?.rule ?? "等级 1–5 档：主线、强势、活跃、零星、沉寂，按涨停家数和最高连板或持续天数判。"}左边是近几个交易日每天的等级（格子里写档位的头一个字：主 / 强 / 活 / 零 / 沉，悬停看涨停家数和最高板），右边是当日实时的等级和相对上一交易日的升降。只列近期或今日到过「活跃」的二级题材。${LADDER_HISTORY_NOTE}：历史上的成分股名单没有逐日留存，和当时实际看到的会有出入。`}</BoardTip>;
+  const tip = <BoardTip label="题材天梯的规则">{`${data?.rule ?? "等级 1–5 档：主线、强势、活跃、零星、沉寂，按涨停家数和最高连板或持续天数判。"}左边是近几个交易日每天的等级（格子里写档位的头一个字：主 / 强 / 活 / 零 / 沉，悬停看涨停家数和最高板），右边是当日的等级和相对上一交易日的升降。只列近期或今日到过「活跃」的二级题材。${LADDER_HISTORY_NOTE}：历史上的成分股名单没有逐日留存，和当时实际看到的会有出入。`}</BoardTip>;
   const actions = <span className="watch-board-actions"><SegmentedToggle value={days} options={[{ key: "5", label: "5 日" }, { key: "10", label: "10 日" }]} onChange={setDays} label="历史天数" />{tip}</span>;
+  if (!data && themes.view?.themes?.data?.level2.length) {
+    const current = pinTheme([...themes.view.themes.data.level2].sort((a, b) =>
+      b.grade - a.grade || b.limit_up - a.limit_up), focus.stat?.code, focus.theme);
+    return <Panel title="实时题材天梯" dense actions={tip}>
+      <div className="wp-col">
+        <p className="wp-note">历史梯队未取到，仅展示当前读数 · 二级题材</p>
+        <div className="wp-scroll">
+          <table className="wp-table" aria-label="当前题材等级">
+            <thead><tr><th>题材</th><th>等级</th><th className="r">涨停</th><th className="r">加权涨幅</th></tr></thead>
+            <tbody>{current.map(t => <tr key={t.code} data-picked={focus.stat?.code === t.code || undefined}>
+              <td><ThemeTag tag={t.name}/></td><td><span className="wp-grade" data-g={t.grade}>{GRADE_SHORT[t.grade] ?? t.grade_label}</span></td>
+              <td className="r">{t.limit_up}</td><td className="r"><Num value={t.pct} unit="%" signed colorBy="sign"/></td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </div>
+    </Panel>;
+  }
   if (!data) return <Panel title="实时题材天梯" dense actions={tip}><ThemesPending themes={themes} block={block} what="题材天梯" /></Panel>;
   const n = Number(days);
   const dates = data.dates.slice(-n);
@@ -112,7 +130,7 @@ export function DragonPanel({ themes }: { themes: WatchThemes }) {
   const focus = useLinkFocus(["theme", "stock"]);
   const block = themes.view?.dragon;
   const data = block?.data ?? null;
-  const tip = <BoardTip label="龙头模式的规则">左边是上一交易日的龙头池：那天的主线题材和最强题材（最多 8 个），各自的龙一、龙二、领涨，带那天的涨幅（昨）和今天此刻的涨幅（今）。右边是今日主线题材（等级到「强势」；一个都没有时取涨停家数最多的前 3 个）的实时龙头和按连板数排的涨停梯队；「盘中新进」是开盘后才进入涨停家数前 5 的题材。龙一 / 龙二 / 领涨按固定规则映射（涨停的按连板高、首封早排），是已经发生的事，不是推荐。</BoardTip>;
+  const tip = <BoardTip label="龙头模式的规则">左边是上一交易日的龙头池：那天的主线题材和最强题材（最多 8 个），各自的龙一、龙二、领涨，带那天的涨幅（昨）和今天此刻的涨幅（今）。右边是今日主线题材（等级到「强势」；一个都没有时取涨停家数最多的前 3 个）的龙头和按连板数排的涨停梯队；「盘中新进」是开盘后才进入涨停家数前 5 的题材。龙一 / 龙二 / 领涨按固定规则映射（涨停的按连板高、首封早排），是已经发生的事，不是推荐。</BoardTip>;
   if (!data) return <Panel title="龙头模式 · 实时" dense actions={tip}><ThemesPending themes={themes} block={block} what="龙头读数" /></Panel>;
   const todays = focus.kind === "stock" && focus.stock
     ? [...data.today.themes.filter(t => t.leaders.some(l => l.code === focus.stock!.code) || t.tiers.some(x => x.stocks.some(s => s.code === focus.stock!.code))), ...data.today.themes.filter(t => !t.leaders.some(l => l.code === focus.stock!.code) && !t.tiers.some(x => x.stocks.some(s => s.code === focus.stock!.code)))]
@@ -131,8 +149,8 @@ export function DragonPanel({ themes }: { themes: WatchThemes }) {
                   <div className="wp-chips mt-1">{t.leaders.map(l => <LeaderChip key={l.code} l={l} prev />)}</div>
                 </div>)}
           </section>
-          <section aria-label="今日主线的实时龙头">
-            <p className="wp-two-head">今日主线 · 实时龙头与涨停梯队</p>
+          <section aria-label="今日主线的龙头">
+            <p className="wp-two-head">今日主线 · 龙头与涨停梯队</p>
             {!todays.length ? <p className="wp-note" role="status">这一刻还没有主线题材。</p> : todays.map(t => <TodayTheme key={t.code} t={t} />)}
             {data.lite && <p className="wp-note">回填的精简帧只有各主线题材的龙头，没有涨停梯队和上一交易日龙头池。</p>}
           </section>

@@ -20,6 +20,7 @@ export interface PastReport {
 }
 
 export interface EarningsBriefResult {
+  as_of?: string;
   symbol: string;
   market: Market;
   upcoming: null | { period: string | null; label: string; date: string; days: number | null; note: string };

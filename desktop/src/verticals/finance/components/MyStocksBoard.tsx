@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
+import { TradingEmpty } from "./TradingEmpty";
 import { ListPlus, Plus, RefreshCw, Star, Wallet } from "lucide-react";
-import { backend } from "@/lib/backend";
+import { Button } from "@/components/ui/Button";
+import { IconButton } from "@/components/ui/IconButton";
+import { InfoButton } from "@/components/ui/InfoButton";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { StatusChip } from "@/components/ui/StatusChip";
+import { ToolbarGroup } from "@/components/ui/Toolbar";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { calendarQuery, holdingsQuery, ledgerQuery } from "@/lib/query/personal";
 import { normalizeMarketSymbol } from "@/lib/marketSymbol";
 import { hydrateWatch, loadWatch, watchNameOf } from "@/lib/watchlist";
 import { beijingDay } from "@/lib/homeTasks";
-import type { CalendarEvent } from "@/lib/calendar";
 import { useLiveQuotes } from "@/hooks/useLiveQuotes";
 import { useTableSort } from "@/hooks/useTableSort";
 import { sortRows, type SortDir, type SortValue } from "@/lib/tableSort";
@@ -17,7 +24,7 @@ import { useAiPage } from "../../../core/ai/pageContext";
 import { storageGet, storageSet } from "@/lib/storage";
 import {
   SCOPES, buildOverview, inScope, overviewAiContext, plansFromLedger,
-  type OverviewHolding, type OverviewPlan, type OverviewRow, type OverviewScope,
+  type OverviewHolding, type OverviewRow, type OverviewScope,
 } from "@/lib/myStocks";
 import { cn } from "@/lib/utils";
 import "./myStocks.css";
@@ -38,20 +45,13 @@ const KEYS = COLS.map((c) => c.key);
 /** 四个来源各自的取数状态：没取到的写原因，不当成「没有」 */
 export interface SourceState { holdings: string | null; plans: string | null; events: string | null; eventsLoading: boolean; quotes: string | null }
 
-/** 起步页：什么都还没有时给三步和一个主操作 */
+/** 仅在持仓和观察条件都已读取且确实为空时显示。 */
 export function OverviewStart({ onAddWatch, onAddHolding, onAddPlan }: { onAddWatch: () => void; onAddHolding: () => void; onAddPlan: () => void }) {
-  return <section className="ms-start" aria-label="开始使用我的股票">
-    <h2>把要盯的股票放到一张表里</h2>
-    <p>自选、持仓、观察条件和近期公司事件会合成这一张表，每只股票一行。数据只存在这台电脑上。</p>
-    <div className="ms-steps">
-      <div className="ms-step"><span>1</span><b>加几只自选</b><p>代码、名称、拼音首字母都行，一次粘一串。</p>
-        <button type="button" className="ms-btn" data-primary="" onClick={onAddWatch}><Plus />加自选</button></div>
-      <div className="ms-step"><span>2</span><b>记下已有的持仓</b><p>记一笔「期初持仓」，或从截图、表格导入。持仓不发给 AI。</p>
-        <button type="button" className="ms-btn" onClick={onAddHolding}><Wallet />记持仓</button></div>
-      <div className="ms-step"><span>3</span><b>写一条观察条件</b><p>写下要等什么条件、哪天回来复核，到期会提醒。</p>
-        <button type="button" className="ms-btn" onClick={onAddPlan}><ListPlus />写观察条件</button></div>
-    </div>
-  </section>;
+  return <TradingEmpty icon={Star} title="还没有关注的股票" note="添加自选或持仓，集中查看行情、观察条件和近期事件。">
+    <Button variant="primary" icon={<Plus />} onClick={onAddWatch}>加自选</Button>
+    <Button icon={<Wallet />} onClick={onAddHolding}>记一笔 / 导入</Button>
+    <Button variant="ghost" icon={<ListPlus />} onClick={onAddPlan}>写观察条件</Button>
+  </TradingEmpty>;
 }
 
 /** 总览表本体（展示件）：数据从 props 进来，排序、范围、J/K 自己管 */
@@ -86,7 +86,7 @@ export function OverviewTable({ rows, sources, scope, onScope, onPlan }: {
         <table className="ms-table">
           <thead><tr>{COLS.map((c) => <SortTh key={c.key} label={c.label} k={c.key} firstDir={c.firstDir} right={c.right} sort={sort} onSort={onSort} title={c.title} />)}</tr></thead>
           <tbody {...nav.containerProps}>
-            {shown.map((r, i) => <tr key={r.code} {...nav.rowProps(i)} data-stock-code={r.code} title="点开个股抽屉；J / K 上下移动，Enter 打开"
+            {shown.map((r, i) => <tr key={r.code} {...nav.rowProps(i)} data-stock-code={r.code}
               onClick={() => openStock(r.code, { name: r.name })}>
               <td>
                 <span className="font-medium text-1">{r.name}</span><span className="ms-code">{r.code}</span>
@@ -105,7 +105,7 @@ export function OverviewTable({ rows, sources, scope, onScope, onPlan }: {
               </td>
               <td>
                 {r.plans > 0
-                  ? <button type="button" className="text-caption text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current"
+                  ? <button type="button" className="link text-caption"
                     onClick={(e) => { e.stopPropagation(); onPlan(r.code); }}>{r.plans} 条{r.nextDue ? ` · ${md(r.nextDue)} 复核` : ""}</button>
                   : <span className="ms-muted">{sources.plans ? "没取到" : ""}</span>}
               </td>
@@ -119,45 +119,30 @@ export function OverviewTable({ rows, sources, scope, onScope, onPlan }: {
         </table>
       </div>}
     {notes.length > 0 && <div className="ms-status" role="status">{notes.map((n) => <p key={n}>{n}</p>)}</div>}
-    <p className="ms-note">持有盈亏按移动加权平均成本、拿到的现价算，和持仓页口径一致；近期事件只看 30 天内的公司事件。点一行打开个股抽屉，J / K 上下移动。</p>
   </div>;
 }
 
 const isScope = (v: string | null): v is OverviewScope => SCOPES.some((s) => s.key === v);
 
 /** 总览（容器）：取自选、持仓、观察条件、事件和行情，交给展示件 */
-export function MyStocksBoard({ tabs, onAddWatch, onAddHolding }: { tabs?: ReactNode; onAddWatch: () => void; onAddHolding: () => void }) {
+export function MyStocksBoard({ tabs, onAddWatch, onAddHolding, infoOpen = false }: { tabs?: ReactNode; onAddWatch: () => void; onAddHolding: () => void; /** 一进来就展开页头的说明和状态（测试用） */ infoOpen?: boolean }) {
   const navigate = useNavigate();
-  const [watch, setWatch] = useState<string[]>(loadWatch);
-  const [holdings, setHoldings] = useState<OverviewHolding[] | null>(null);
-  const [plans, setPlans] = useState<OverviewPlan[] | null>(null);
-  const [events, setEvents] = useState<CalendarEvent[] | null>(null);
-  const [errs, setErrs] = useState<{ holdings: string | null; plans: string | null; events: string | null }>({ holdings: null, plans: null, events: null });
-  const [loaded, setLoaded] = useState({ ledger: false, holdings: false });
-  const [epoch, setEpoch] = useState(0);
+  // 台账、持仓、日历三样同时取，都走查询层的个人查询（只在内存）：外壳读过的台账直接用，再进来先摆上次的
+  const client = useQueryClient();
+  const ledger = useQuery(ledgerQuery);
+  const held = useQuery(holdingsQuery("average"));
+  const cal = useQuery(calendarQuery(30));
   const [scope, setScopeState] = useState<OverviewScope>(() => { const v = storageGet(SCOPE_KEY); return isScope(v) ? v : "all"; });
   const setScope = (s: OverviewScope) => { setScopeState(s); storageSet(SCOPE_KEY, s); };
   const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-  useEffect(() => {
-    let off = false;
-    const ledger = backend.ledger();
-    void hydrateWatch(ledger).then(() => { if (!off) setWatch(loadWatch()); }, () => {});
-    ledger.then(
-      (l) => { if (!off) { setPlans(plansFromLedger(l.records.criterion ?? [])); setErrs((x) => ({ ...x, plans: null })); } },
-      (e) => { if (!off) setErrs((x) => ({ ...x, plans: msg(e) })); },
-    ).finally(() => { if (!off) setLoaded((x) => ({ ...x, ledger: true })); });
-    backend.holdings("average").then(
-      (v) => { if (!off) { setHoldings(v.holdings.flatMap((h) => { const s = normalizeMarketSymbol(h.symbol); return s ? [{ symbol: s, name: h.name, shares: h.shares, cost_total: h.cost_total }] : []; })); setErrs((x) => ({ ...x, holdings: null })); } },
-      (e) => { if (!off) setErrs((x) => ({ ...x, holdings: msg(e) })); },
-    ).finally(() => { if (!off) setLoaded((x) => ({ ...x, holdings: true })); });
-    // 事件要逐只查，慢；表先出来，事件到了再补上
-    backend.calendar({ days: 30 }).then(
-      (r) => { if (!off) { setEvents(r.events); setErrs((x) => ({ ...x, events: null })); } },
-      (e) => { if (!off) setErrs((x) => ({ ...x, events: msg(e) })); },
-    );
-    return () => { off = true; };
-  }, [epoch]);
+  // 自选的模块缓存（名字、显示顺序）跟着同一份台账灌
+  useEffect(() => { if (ledger.data) void hydrateWatch(Promise.resolve(ledger.data)).catch(() => {}); }, [ledger.data]);
+  const watch = useMemo(() => ledger.data ? [...new Set((ledger.data.records.watch ?? []).map((r) => normalizeMarketSymbol(r.symbol)).filter((c): c is string => !!c))] : loadWatch(), [ledger.data]);
+  const plans = useMemo(() => ledger.data ? plansFromLedger(ledger.data.records.criterion ?? []) : null, [ledger.data]);
+  const holdings = useMemo<OverviewHolding[] | null>(() => held.data ? held.data.holdings.flatMap((h) => { const s = normalizeMarketSymbol(h.symbol); return s ? [{ symbol: s, name: h.name, shares: h.shares, cost_total: h.cost_total }] : []; }) : null, [held.data]);
+  const events = cal.data?.events ?? null;
+  const errs = { holdings: held.isError && !held.data ? msg(held.error) : null, plans: ledger.isError && !ledger.data ? msg(ledger.error) : null, events: cal.isError && !cal.data ? msg(cal.error) : null };
+  const loaded = { ledger: !ledger.isPending, holdings: !held.isPending };
 
   const codes = useMemo(() => {
     const all = new Set<string>(watch);
@@ -180,19 +165,33 @@ export function MyStocksBoard({ tabs, onAddWatch, onAddHolding }: { tabs?: React
 
   const ready = loaded.ledger && loaded.holdings;
   const sources: SourceState = { ...errs, eventsLoading: events === null && !errs.events, quotes: quotes.error };
-  const refresh = () => { setEpoch((n) => n + 1); quotes.refresh(); };
+  const refresh = () => {
+    for (const q of [ledgerQuery, holdingsQuery("average"), calendarQuery(30)]) void client.refetchQueries({ queryKey: q.queryKey, exact: true });
+    quotes.refresh();
+  };
 
+  const empty = ready && rows.length === 0 && !errs.holdings && !errs.plans;
+  const gaps = [errs.holdings && "持仓", errs.plans && "观察条件", errs.events && "近期事件", quotes.error && "行情"].filter(Boolean) as string[];
   return <div>
+    <PageHeader title="我的股票" description="持仓只在本机显示，不发给 AI。"
+      status={<StatusChip tone={gaps.length ? "warn" : "idle"} text={!ready ? "正在读取…" : gaps.length ? `共 ${rows.length} 只 · 有没取到的` : `共 ${rows.length} 只`} detailLabel="取数状态" defaultOpen={infoOpen}>
+        {gaps.length ? <p>{gaps.join("、")}这次没取到，原因写在表格下面；没取到不代表没有。</p> : <p>自选、持仓、观察条件、近期事件和行情都取到了。</p>}
+      </StatusChip>}
+      info={<InfoButton label="我的股票的说明" defaultOpen={infoOpen}>
+        <p>每只股票一行。</p>
+        <p>持有盈亏按移动加权平均成本、拿到的现价算，和持仓页口径一致；近期事件只看 30 天内的公司事件。</p>
+        <p>点一行打开个股抽屉；焦点在表里时 J / K 上下移动，Enter 打开。</p>
+      </InfoButton>}
+      actionsLabel="我的股票工具"
+      actions={<>
+        <ToolbarGroup>
+          <IconButton label="重新取数" icon={<RefreshCw />} busy={quotes.loading} disabled={quotes.loading} onClick={refresh} />
+          {!empty && <IconButton label="记一笔 / 导入" icon={<Wallet />} onClick={onAddHolding}>记一笔 / 导入</IconButton>}
+        </ToolbarGroup>
+        {!empty && <ToolbarGroup><IconButton primary label="加自选" icon={<Plus />} onClick={onAddWatch}>加自选</IconButton></ToolbarGroup>}
+      </>} />
     {tabs}
-    <div className="ms-bar">
-      <span className="text-caption text-3">{ready ? `共 ${rows.length} 只` : "正在读取…"}</span>
-      <span className="ms-bar-actions">
-        <button type="button" className="ms-btn" onClick={onAddWatch}><Star />加自选</button>
-        <button type="button" className="ms-btn" onClick={onAddHolding}><Wallet />记一笔 / 导入</button>
-        <button type="button" className="ms-btn" onClick={refresh} disabled={quotes.loading} aria-label="重新取数"><RefreshCw className={cn(quotes.loading && "animate-spin")} /></button>
-      </span>
-    </div>
-    {ready && rows.length === 0 && !errs.holdings && !errs.plans
+    {empty
       ? <OverviewStart onAddWatch={onAddWatch} onAddHolding={onAddHolding} onAddPlan={() => navigate("/observations")} />
       : <OverviewTable rows={rows} sources={sources} scope={scope} onScope={setScope} onPlan={(c) => navigate(`/observations?symbol=${encodeURIComponent(c)}`)} />}
   </div>;

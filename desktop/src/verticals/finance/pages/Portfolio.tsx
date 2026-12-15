@@ -1,14 +1,25 @@
 import { FormActions, FormField, FormToolbar } from "@/components/ui/FormToolbar";
-import { useState, useEffect, useCallback, useRef, type CSSProperties, type ReactNode } from "react";
-import { Plus, ShieldCheck, RefreshCw, Loader2, Trash2, AlertCircle, Archive, X, FileUp } from "lucide-react";
+import { useState, useEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { TradingGuide } from "@/components/TradingGuide";
+import { Plus, ShieldCheck, RefreshCw, Trash2, AlertCircle, Archive, X } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryKeys } from "@/lib/query/keys";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { Button } from "@/components/ui/Button";
+import { IconButton } from "@/components/ui/IconButton";
+import { InfoButton } from "@/components/ui/InfoButton";
+import { MetricStrip } from "@/components/ui/MetricStrip";
+import { Notice } from "@/components/ui/Notice";
+import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
+import { StatusChip } from "@/components/ui/StatusChip";
+import { ToolbarGroup } from "@/components/ui/Toolbar";
 import { PageTabs } from "@/components/ui/PageTabs";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { api, ApiError, SAVED_REFRESH_FAILED, type Holding, type PortfolioData } from "@/lib/api";
 import {
-  COST_METHOD_KEY, FIELDS_OF, TRADE_TYPES, TRADE_TYPE_LABELS, emptyTradeForm, readCostMethod, tradeDetail,
+  FIELDS_OF, TRADE_TYPES, TRADE_TYPE_LABELS, emptyTradeForm, readCostMethod, tradeDetail, COST_METHOD_KEY,
   type CostMethod, type MigrationResult, type TradeForm, type TradeType,
 } from "@/lib/holdings";
 import { cn } from "@/lib/utils";
@@ -102,19 +113,10 @@ export function holdingContextLine(h: Holding): string {
   return `${h.name}(${h.code},${h.currency}) ${h.shares}股 每股成本${h.cost} ${live} 已实现${h.realized_pnl} 分红${h.dividends}`;
 }
 
-/** 没持仓、没流水时的起步页：三步 + 一个主操作（打开「记一笔 / 导入」抽屉） */
 export function PortfolioStart({ onOpen }: { onOpen: () => void }) {
-  return <section className="ms-start" aria-label="开始记持仓">
-    <h2>先把手上的仓位记下来</h2>
-    <p>持仓、成本和盈亏都由流水算出来，只存在这台电脑上，不发给 AI。</p>
-    <div className="ms-steps">
-      <div className="ms-step"><span>1</span><b>记期初持仓</b><p>开始记账前就有的仓位：写数量和每股成本，日期写建仓日。</p>
-        <button type="button" className="ms-btn" data-primary="" onClick={onOpen}><Plus />记一笔</button></div>
-      <div className="ms-step"><span>2</span><b>或者导入</b><p>券商持仓截图、成交表格都行；识别结果核对后手动确认才保存。</p>
-        <button type="button" className="ms-btn" onClick={onOpen}><FileUp />从截图或表格导入</button></div>
-      <div className="ms-step"><span>3</span><b>之后每笔买卖记一笔</b><p>买入、卖出、分红、送转。成本法可在先进先出和移动加权平均之间切换。</p></div>
-    </div>
-  </section>;
+  return <TradingGuide kind="positions" title="还没有持仓记录" note={<>持仓、成本和盈亏只存在这台电脑上，不发给 AI。<br />批量导入 CSV 流水无需 AI。<br />选择「从截图或表格导入」时，文件交给 AI 识别，核对后手动确认才保存。</>}>
+    <Button variant="primary" icon={<Plus />} onClick={onOpen}>记期初持仓或导入</Button>
+  </TradingGuide>;
 }
 
 /**
@@ -128,7 +130,11 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
   // 说明文字里夹着的股数、金额(「卖出 100 股,超过…」)按措辞遮
   const show = (text: string) => (hide ? maskPrivateText(text) : text);
   const [method, setMethod] = useState<CostMethod>(readCostMethod);
-  const [data, setData] = useState<PortfolioData | null>(null);
+  // 持仓走查询层的个人查询（只在内存，不进浏览器存储）：再进来先摆上次的，半小时自动重取一次
+  const client = useQueryClient();
+  const portfolioKey = queryKeys.own.any("portfolio", method);
+  const read = useQuery({ queryKey: portfolioKey, queryFn: () => api.portfolio(method), staleTime: 30_000, refetchInterval: REFRESH_MS, retry: false });
+  const data: PortfolioData | null = read.data ?? null;
   const [err, setErr] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [form, setForm] = useState<TradeForm>(() => emptyTradeForm());
@@ -153,10 +159,20 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
     const d = await job;
     const m = d.migration;
     if (m && (m.backup || m.migrated.length || m.removed_stale.length || m.failed.length)) setNotice(m);
-    if (mine === seq.current) setData(d);
+    if (mine !== seq.current) return;
+    // 写完用回包换掉：还在路上的重读读的可能是写之前的
+    await client.cancelQueries({ queryKey: portfolioKey, exact: true });
+    client.setQueryData(portfolioKey, d);
   };
+  // 自动读到的那份也看迁移提示（第一次进来时旧记录在这里迁完）
+  const readMigration = read.data?.migration;
+  useEffect(() => {
+    const m = readMigration;
+    if (m && (m.backup || m.migrated.length || m.removed_stale.length || m.failed.length)) setNotice(m);
+  }, [readMigration]);
+  useEffect(() => { setErr(read.isError ? (read.error instanceof ApiError ? read.error.message : "加载失败") : null); }, [read.isError, read.error]);
 
-  const load = useCallback(async (manual = false) => {
+  const load = async (manual = false) => {
     if (manual) setRefreshing(true);
     try {
       await accept(manual ? api.refreshPortfolio(method) : api.portfolio(method));
@@ -166,13 +182,7 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
     } finally {
       if (manual) setRefreshing(false);
     }
-  }, [method]);
-
-  useEffect(() => {
-    load();
-    const t = setInterval(() => load(), REFRESH_MS); // 每半小时自动刷新
-    return () => clearInterval(t);
-  }, [load]);
+  };
 
   const pickMethod = (m: CostMethod) => { saveMethod(m); setMethod(m); };
 
@@ -284,31 +294,42 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
   const fields = FIELDS_OF[form.type];
   const input = "h-8 rounded border border-line-strong bg-3 px-2.5 text-body text-1 outline-none placeholder:text-3 focus:border-accent";
 
+  const costNote = data?.method === "fifo" ? "先进先出：卖出时先扣最早买入的那批，剩下的成本是还没卖掉那几批的成本。" : "移动加权平均：每次买入后重算平均成本，卖出不改平均成本。";
   return (
     <div>
       <PageHeader
         title="我的持仓"
-        subtitle="持仓与交易流水" description="记下每一笔买卖，持仓、成本和盈亏按流水算出来"
-        actions={
-          <div className="flex items-center gap-2">
-            <button onClick={() => setEntryOpen(true)} aria-expanded={entryShown} aria-controls="portfolio-entry"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-selected px-3 py-1.5 text-sm font-medium text-1 hover:bg-layer">
-              <Plus className="h-4 w-4" /> 记一笔 / 导入
-            </button>
-            <button onClick={() => load(true)} disabled={refreshing}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground disabled:opacity-50">
-              {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-              刷新
-            </button>
-          </div>
+        status={data?.updated || data?.quote_error
+          ? <StatusChip tone={data?.quote_error ? "warn" : "idle"} detailLabel="行情状态"
+              text={data?.quote_error ? "行情没取到" : "已更新"} meta={data?.updated ? beijingText(data.updated, "time") : undefined}>
+              {data?.updated && <p>更新于 {beijingText(data.updated)}。行情每半小时自动刷新，也可手动刷新。</p>}
+              {data?.quote_error && <p className="text-warn">{data.quote_error}。现价、市值和浮动盈亏暂缺，不当成 0。</p>}
+            </StatusChip>
+          : undefined}
+        info={
+          <InfoButton label="持仓的说明">
+            <p>行情和汇率查询会发送标的代码。行情每半小时自动刷新，也可手动刷新。</p>
+            <p>{costNote} 两种方法持有数量一样，成本价和已实现盈亏不同。费用计入买入成本、从卖出所得里扣；分红单独算。</p>
+            <p>点表头排序（金额、价格类不同币种分开排）；「调整顺序」排的先后和首页共用，只记在这台电脑的浏览器里。</p>
+            <p>点一行打开个股抽屉；焦点在表里时 J / K 上下移动，Enter 打开。</p>
+          </InfoButton>
         }
+        actionsLabel="持仓工具"
+        actions={<>
+          <ToolbarGroup>
+            <IconButton label="刷新" icon={<RefreshCw />} busy={refreshing} disabled={refreshing} onClick={() => load(true)} />
+          </ToolbarGroup>
+          {!empty && <ToolbarGroup>
+            <IconButton primary label="记一笔 / 导入" icon={<Plus />} onClick={() => setEntryOpen(true)} aria-expanded={entryShown} aria-controls="portfolio-entry">记一笔 / 导入</IconButton>
+          </ToolbarGroup>}
+        </>}
       />
       {tabs}
 
-      <div className="mb-4 flex items-start gap-2 rounded bg-layer p-3 text-xs text-2">
+      {!empty && <div className="mb-4 flex items-start gap-2 text-caption text-2">
         <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-2" strokeWidth={1.75} />
-        <span>交易流水<b className="text-foreground">保存在本地</b>，不进仓库。使用截图／表格转写时，所选文件内容会发送给已连接的 AI；行情和汇率查询会发送标的代码。行情每半小时自动刷新，也可手动刷新。本产品不提供标的、不给建议，只帮你把自己的账理清楚。</span>
-      </div>
+        <span>交易流水<b className="text-foreground">保存在本地</b>，不进仓库。使用截图／表格转写时，所选文件内容会发送给已连接的 AI。不构成投资建议。</span>
+      </div>}
 
       {migration && (
         <div role="status" className="mb-4 flex items-start gap-2 rounded bg-layer px-3 py-2.5 text-caption text-2">
@@ -333,14 +354,14 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
           <Archive className="mt-0.5 h-4 w-4 shrink-0 text-3" />
           <div>
             <p>已从表格导入 {imported.imported} 笔流水，持仓和收益率按新的流水重新算了。</p>
-            <p className="mt-1">导入前的原文件备份在数据目录的 <span className="font-mono">{imported.backup}</span>，里面有恢复说明；导错了可以照着恢复，或在下面的流水列表里逐笔删。</p>
+            <p className="mt-1">导入前的原文件备份在数据目录的 <span className="font-mono">{imported.backup}</span>，里面有恢复说明。也可以在流水列表里逐笔删除。</p>
           </div>
         </div>
       )}
 
       {legacy.length > 0 && (
         <GlassCard className="mb-4">
-          <h3 className="text-sm font-semibold">要你确认的旧持有记录</h3>
+          <h3 className="text-body font-semibold text-1">要你确认的旧持有记录</h3>
           <p className="mt-1 text-xs text-muted-foreground">这些是旧版「一只一条」的持有记录，没能自动转成流水。处理前会先备份。处理之前，数量大于 0 的仍算持有（事件日历、候选池会用到），但不进下面的持仓明细。</p>
           <div className="mt-3 space-y-2">
             {legacy.map((l) => (
@@ -353,14 +374,14 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
                 </div>
                 <div className="flex gap-2">
                   {l.state === "conflict" && (
-                    <button onClick={() => resolveLegacy(l.id, "adopt")} className="rounded border border-border px-2.5 py-1 text-xs hover:border-line-strong">
+                    <Button size="sm" onClick={() => resolveLegacy(l.id, "adopt")}>
                       {confirmLegacy?.id === l.id && confirmLegacy.action === "adopt" ? "再按一次确认（会先备份）" : l.migrated_trade ? "按它现在的数替换那笔期初持仓" : "按它补一笔期初持仓"}
-                    </button>
+                    </Button>
                   )}
                   {(l.state === "conflict" || l.state === "skipped") && (
-                    <button onClick={() => resolveLegacy(l.id, "discard")} className="rounded border border-border px-2.5 py-1 text-xs hover:border-destructive/50 hover:text-destructive">
+                    <Button size="sm" variant="danger" onClick={() => resolveLegacy(l.id, "discard")}>
                       {confirmLegacy?.id === l.id && confirmLegacy.action === "discard" ? "再按一次确认删除（会先备份）" : "删掉这条旧记录"}
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>
@@ -371,7 +392,7 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
 
       {holdings.length > 0 && <XrayBanner x={xray} onOpen={() => { setSub("xray"); scrollToXray(); }} />}
 
-      {data?.quote_error && holdings.length > 0 && <p role="status" className="mb-3 text-caption text-warn">{data.quote_error}。现价、市值和浮动盈亏暂缺，不当成 0；点「刷新」再试。</p>}
+      {data?.quote_error && holdings.length > 0 && <Notice role="status" className="mb-3 text-caption text-2">{data.quote_error}。现价、市值和浮动盈亏暂缺，不当成 0；点右上角刷新再试。</Notice>}
 
       {/* 汇总 */}
       {(totals.length > 0 || extraTotals.length > 0) && (
@@ -382,11 +403,10 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
             return (
               <GlassCard key={total.currency} className="p-3">
                 <div className="mb-3 flex items-center justify-between">
-                  <p className="font-semibold">{total.label}账户</p>
-                  <span className="rounded border border-border px-2 py-0.5 font-mono text-micro text-muted-foreground">{total.currency}</span>
+                  <p className="text-body font-semibold text-1">{total.label}账户</p>
+                  <span className="rounded-xs bg-layer px-1.5 py-0.5 font-mono text-micro text-3">{total.currency}</span>
                 </div>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-2">
-                  {[
+                                  <MetricStrip className="pf-totals" items={[
                     { k: "市值", v: p(fmt(total.market_value)), c: "text-foreground" },
                     { k: "成本", v: p(fmt(total.cost)), c: "text-foreground" },
                     { k: "浮动盈亏", v: p(signed(total.pnl)), c: pnlColor(total.pnl) },
@@ -395,13 +415,7 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
                       v: total.pnl_pct == null ? "—" : (total.pnl_pct > 0 ? "+" : "") + total.pnl_pct + "%",
                       c: pnlColor(total.pnl),
                     },
-                  ].map((m) => (
-                    <div key={m.k}>
-                      <p className="text-micro text-muted-foreground">{m.k}</p>
-                      <p className={cn("mt-0.5 num text-base font-bold", m.c)}>{m.v}</p>
-                    </div>
-                  ))}
-                </div>
+                  ].map((m) => ({ key: m.k, label: m.k, value: <span className={cn("num", m.c)}>{m.v}</span> }))} />
                 {uq > 0 && <p className="mt-2 text-micro text-warning">另有 {uq} 只没取到行情，没算进上面的市值和成本</p>}
                 {rz && <p className="mt-3 text-xs text-muted-foreground">已实现 <b className={cn("num", pnlColor(rz.pnl))}>{p(signed(rz.pnl))}</b> · 分红 <b className="font-mono text-foreground">{p(fmt(rz.dividends))}</b></p>}
               </GlassCard>
@@ -413,8 +427,8 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
             return (
               <GlassCard key={rz.currency} className="p-3">
                 <div className="mb-3 flex items-center justify-between">
-                  <p className="font-semibold">{currencyLabel(rz.currency)}账户</p>
-                  <span className="rounded border border-border px-2 py-0.5 font-mono text-micro text-muted-foreground">{rz.currency}</span>
+                  <p className="text-body font-semibold text-1">{currencyLabel(rz.currency)}账户</p>
+                  <span className="rounded-xs bg-layer px-1.5 py-0.5 font-mono text-micro text-3">{rz.currency}</span>
                 </div>
                 <p className={cn("text-xs", uq > 0 ? "text-warning" : "text-muted-foreground")}>{uq > 0 ? `${uq} 只持有中，没取到行情，市值和浮动盈亏暂缺` : "目前没有持仓"}</p>
                 <p className="mt-3 text-xs text-muted-foreground">已实现 <b className={cn("num", pnlColor(rz.pnl))}>{p(signed(rz.pnl))}</b> · 分红 <b className="font-mono text-foreground">{p(fmt(rz.dividends))}</b></p>
@@ -427,22 +441,15 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
           {data?.cny && !("missing" in data.cny) && (
             <GlassCard className="p-3">
               <div className="mb-3 flex items-center justify-between">
-                <p className="font-semibold">折合人民币</p>
-                <span className="rounded border border-border px-2 py-0.5 font-mono text-micro text-muted-foreground">CNY</span>
+                <p className="text-body font-semibold text-1">折合人民币</p>
+                <span className="rounded-xs bg-layer px-1.5 py-0.5 font-mono text-micro text-3">CNY</span>
               </div>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-2">
-                {[
+                              <MetricStrip className="pf-totals" items={[
                   { k: "市值", v: p(fmt(data.cny.market_value)), c: "text-foreground" },
                   { k: "成本", v: p(fmt(data.cny.cost)), c: "text-foreground" },
                   { k: "浮动盈亏", v: p(signed(data.cny.pnl)), c: pnlColor(data.cny.pnl) },
                   { k: "盈亏比例", v: data.cny.pnl_pct == null ? "—" : (data.cny.pnl_pct > 0 ? "+" : "") + data.cny.pnl_pct + "%", c: pnlColor(data.cny.pnl) },
-                ].map((m) => (
-                  <div key={m.k}>
-                    <p className="text-micro text-muted-foreground">{m.k}</p>
-                    <p className={cn("mt-0.5 num text-base font-bold", m.c)}>{m.v}</p>
-                  </div>
-                ))}
-              </div>
+                ].map((m) => ({ key: m.k, label: m.k, value: <span className={cn("num", m.c)}>{m.v}</span> }))} />
               {unquotedAll > 0 && <p className="mt-2 text-micro text-warning">另有 {unquotedAll} 只没取到行情，没算进来</p>}
               <p className="mt-3 text-micro text-3">
                 按腾讯外汇 {data.cny.fx.date ?? "（日期未知）"}{data.cny.fx.USD !== null && ` · 1 美元 = ${data.cny.fx.USD} 人民币`}{data.cny.fx.HKD !== null && ` · 1 港元 = ${data.cny.fx.HKD} 人民币`}；只是用当前汇率换算的参考，成本也按当前汇率折算。
@@ -463,7 +470,7 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
         setForm({ ...emptyTradeForm("opening"), symbol: values.symbol, shares: values.shares, price: values.cost });
       }} />
       <GlassCard className="mb-4">
-        <h3 className="mb-3 text-sm font-semibold">记一笔</h3>
+        <h3 className="mb-3 text-body font-semibold text-1">记一笔</h3>
         <div className="mb-3 flex flex-wrap gap-1.5" role="radiogroup" aria-label="流水类型">
           {TRADE_TYPES.map((t) => (
             <button key={t} role="radio" aria-checked={form.type === t} onClick={() => set({ type: t })}
@@ -498,10 +505,7 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
             <input aria-label="公司名称" value={form.name} onChange={e => set({ name: e.target.value })} maxLength={40} placeholder="便于查找" className={cn(input, "block w-32")} />
           </FormField>
           <FormActions>
-            <button onClick={addTrade} disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-selected px-4 py-2 text-sm font-medium text-1 hover:bg-layer disabled:opacity-50">
-              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} 记录
-            </button>
+<Button variant="primary" icon={<Plus />} loading={saving} onClick={addTrade}>记录</Button>
           </FormActions>
         </FormToolbar>
         <label className="mt-3 block text-xs text-muted-foreground">备注（选填）
@@ -524,21 +528,13 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
       <GlassCard>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <h3 className="font-semibold">持仓明细</h3>
+            <h3 className="text-body font-semibold text-1">持仓明细</h3>
             {/* 调整中卖到只剩一只也留着「完成」，不然表头一直锁着 */}
             {(reorder || holdings.length > 1) && <ReorderToggle on={reorder} onToggle={toggleReorder} />}
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-xs text-muted-foreground">成本法</span>
-            <div className="flex overflow-hidden rounded-lg border border-border" role="radiogroup" aria-label="成本法">
-              {(data?.methods ?? [{ id: "fifo" as const, label: "先进先出" }, { id: "average" as const, label: "移动加权平均" }]).map((m) => (
-                <button key={m.id} role="radio" aria-checked={method === m.id} onClick={() => pickMethod(m.id)}
-                  className={cn("px-2.5 py-1 text-xs", method === m.id ? "bg-selected text-1" : "text-muted-foreground hover:text-foreground")}>
-                  {m.label}
-                </button>
-              ))}
-            </div>
-            {data?.updated && <span className="text-xs text-3">更新于 {beijingText(data.updated)}</span>}
+            <SegmentedToggle label="成本法" value={method} onChange={pickMethod}
+              options={(data?.methods ?? [{ id: "fifo" as const, label: "先进先出" }, { id: "average" as const, label: "移动加权平均" }]).map((m) => ({ key: m.id, label: m.label }))} />
           </div>
         </div>
         {issues.length > 0 && (
@@ -549,24 +545,24 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
             </ul>
           </div>
         )}
-        {empty ? <PortfolioStart onOpen={() => setEntryOpen(true)} /> : holdings.length === 0 ? (
+        {empty ? <PortfolioStart onOpen={() => { if (form.type === "buy" && !Object.values({ ...form, type: "" }).some(Boolean)) set({ type: "opening" }); setEntryOpen(true); }} /> : holdings.length === 0 ? (
           <p className="py-8 text-center text-sm text-3">现在没有持仓。已卖光的和流水在下面「交易流水」里。</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-border/50 text-left text-xs text-muted-foreground">
+                <tr className="border-b border-line text-left text-micro text-3">
                   {HOLD_COLS.map((c) => (
                     <SortTh key={c.key} label={c.label} k={c.key} firstDir={c.firstDir} right={c.right} sort={holdSort} onSort={onHoldSort}
                       disabled={reorder || (hide && !!c.masked)} disabledTitle={hide && c.masked ? PRIVATE_SORT_TITLE : undefined}
-                      title={c.byCurrency ? `按${c.label}排序，不同币种分开排` : undefined} className="px-2 py-2 font-medium" />
+                      title={c.byCurrency ? `按${c.label}排序，不同币种分开排` : undefined} className="px-2 py-2 font-normal" />
                   ))}
                 </tr>
               </thead>
               <tbody {...holdNav.containerProps}>
                 {shownHoldings.map((h, i) => (
                   <tr key={h.code} {...holdNav.rowProps(i)} data-stock-code={h.code} onClick={() => openStock(h.code, { name: h.name || h.code })}
-                    title="点开个股抽屉；J / K 上下移动，Enter 打开" className="cursor-pointer border-b border-border/30 transition-colors hover:bg-muted/40">
+                    className="cursor-pointer border-b border-border/30 transition-colors hover:bg-muted/40">
                     <td className="px-2 py-2.5">
                       {reorder && <span className="mr-1.5 align-middle"><MoveButtons name={h.name || h.code} first={i === 0} last={i === shownHoldings.length - 1} onMove={(d) => savedHoldOrder.move(shownHoldCodes, h.code, d, holdOrderMasked)} /></span>}
                       <span className="font-medium text-1">{h.name || h.code}</span>
@@ -588,11 +584,6 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
             </table>
           </div>
         )}
-        <p className="mt-2 text-micro text-3">
-          {data?.method === "fifo" ? "先进先出：卖出时先扣最早买入的那批，剩下的成本是还没卖掉那几批的成本。" : "移动加权平均：每次买入后重算平均成本，卖出不改平均成本。"}
-          两种方法持有数量一样，成本价和已实现盈亏不同。费用计入买入成本、从卖出所得里扣；分红单独算。
-          点表头排序（金额、价格类不同币种分开排）；「调整顺序」排的先后和首页共用，只记在这台电脑的浏览器里。
-        </p>
       </GlassCard>
 
       {!empty && <PageTabs label="持仓的更多内容" className="mt-6" value={sub} onChange={setSub} options={subs} />}
@@ -606,9 +597,9 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
       {/* 流水、已卖光、旧清仓记录 */}
       {!empty && sub === "trades" && <>
       <div className="mb-2 flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-muted-foreground">交易流水（{trades.length} 笔）</h3>
+        <h3 className="text-body font-semibold text-2">交易流水（{trades.length} 笔）</h3>
         {trades.length > TRADES_SHOWN && (
-          <button onClick={() => setAllTrades((v) => !v)} className="text-xs text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current">{allTrades ? `只看最近 ${TRADES_SHOWN} 笔` : `显示全部 ${trades.length} 笔`}</button>
+          <button onClick={() => setAllTrades((v) => !v)} className="link text-caption">{allTrades ? `只看最近 ${TRADES_SHOWN} 笔` : `显示全部 ${trades.length} 笔`}</button>
         )}
       </div>
       <GlassCard className="mb-4">
@@ -618,7 +609,7 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-border/50 text-left text-xs text-muted-foreground">
+                <tr className="border-b border-line text-left text-micro text-3">
                   {["日期", "类型", "名称", "明细", "备注", ""].map((h, i) => <th key={i} className="whitespace-nowrap px-2 py-2 font-medium">{h}</th>)}
                 </tr>
               </thead>
@@ -649,12 +640,12 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
       {/* 已卖光(流水算出) */}
       {closed.length > 0 && (
         <>
-          <h3 className="mb-2 text-sm font-semibold text-muted-foreground">已卖光</h3>
+          <h3 className="mb-2 text-body font-semibold text-2">已卖光</h3>
           <GlassCard className="mb-4">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-border/50 text-left text-xs text-muted-foreground">
+                  <tr className="border-b border-line text-left text-micro text-3">
                     {["名称", "最后一笔", "已实现盈亏", "分红", "费用"].map((h) => <th key={h} className="whitespace-nowrap px-2 py-2 font-medium">{h}</th>)}
                   </tr>
                 </thead>
@@ -679,7 +670,7 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
       {(legacyClosed.length > 0 || !!data?.legacy_closed_invalid) && (
         <>
           <div className="mb-2 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-muted-foreground">旧清仓记录</h3>
+            <h3 className="text-body font-semibold text-2">旧清仓记录</h3>
             {legacyClosed.length > 0 && data && (
               <span className="text-sm">
                 已实现盈亏 {data.legacy_realized_totals.map(t => <b key={t.currency} className={cn("ml-2 font-mono", pnlColor(t.pnl))}>{t.currency} {p(`${t.pnl > 0 ? "+" : ""}${fmt(t.pnl)}`)}</b>)}
@@ -693,7 +684,7 @@ export function Portfolio({ tabs, entryRequested = false, onEntryClosed }: { tab
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b border-border/50 text-left text-xs text-muted-foreground">
+                    <tr className="border-b border-line text-left text-micro text-3">
                       {["名称", "清仓日期", "清仓价", "股数", "成本", "已实现盈亏", "盈亏%", ""].map((h) => (
                         <th key={h} className="whitespace-nowrap px-2 py-2 font-medium">{h}</th>
                       ))}

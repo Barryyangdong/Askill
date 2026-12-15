@@ -1,10 +1,11 @@
 /**
- * 进出沉浸式复盘：信息流吸顶条右侧的入口按钮「沉浸式 F」和快捷键 F（输入框里不触发，见 core/lib/hotkeys）；
+ * 进出沉浸式复盘：页头工具栏的入口按钮「沉浸式」和快捷键 Shift+F（输入框里不触发，见 core/lib/hotkeys）；
  * 进来时记下来路（退出时回到原页面原位置），顺手请求浏览器真全屏（要在点击 / 按键这一下里请求）。
  */
 import { useCallback, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Maximize2 } from "lucide-react";
+import { IconButton } from "@/components/ui/IconButton";
 import { formatCombo, isImeComposing, useHotkey } from "../../../core/lib/hotkeys";
 import { REVIEW_ROUTE, immersiveHref, type BoardRoute } from "./sceneState";
 
@@ -124,20 +125,16 @@ export function useEnterImmersive(route: BoardRoute = REVIEW_ROUTE) {
 }
 
 /**
- * 信息流吸顶条上的入口（经 ReviewBoard 的 actions 传进去）：克制的次级按钮 + 快捷键 Shift+F。
+ * 沉浸式入口：页头工具栏里的一个图标按钮，快捷键 Shift+F 只写在悬停提示里。
  * 不用裸 F：F 是拼音首字母（fd、fl…），裸 F 留给键盘精灵唤起搜索。
  */
-export function ImmersiveEntry({ route = REVIEW_ROUTE, group = "盘面", description = "沉浸式复盘", title = "全屏看板：7 个场景，←/→ 切换，空格自动巡航" }: {
+export function ImmersiveEntry({ route = REVIEW_ROUTE, group = "盘面", description = "沉浸式复盘", title = "复盘模块同屏展示，点击标题放大，Esc 收回", primary = false }: {
   route?: BoardRoute; group?: string; description?: string; title?: string;
+  /** 页头的主按钮：实心主色，带「沉浸式」三个字 */
+  primary?: boolean;
 } = {}) {
   const enter = useEnterImmersive(route);
   useRestoreAfterImmersive();
   useHotkey("shift+f", () => enter(), { description, group });
-  return (
-    <button type="button" onClick={enter} aria-keyshortcuts="Shift+F" title={`${title}（${formatCombo("shift+f")}）`}
-      className="feed-action">
-      <Maximize2 size={13} strokeWidth={1.75} aria-hidden="true" /><span className="feed-action-label">沉浸式</span>
-      <kbd>{formatCombo("shift+f")}</kbd>
-    </button>
-  );
+  return <IconButton label="沉浸式" icon={<Maximize2 />} shortcut={formatCombo("shift+f")} hint={title} aria-keyshortcuts="Shift+F" onClick={enter} primary={primary}>{primary ? "沉浸式" : null}</IconButton>;
 }

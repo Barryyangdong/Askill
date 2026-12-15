@@ -11,7 +11,7 @@
  *   回放源见 replaySource.ts（现在是时点快照；后端分钟帧就绪后只换那里）。
  * 面板联动也在这里给面板用：useWatchLink() 读写所在面板那个联动编号下的选中；<ThemeTag> 是可点的题材名。
  */
-import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Panel } from "@/components/ui/Panel";
 import { usePanelVariant } from "../../review/panelVariant";
 import { useIntraday, type IntradayState } from "../IntradayTab";
@@ -20,10 +20,10 @@ import { todayPanelMeta, type TodayStage, type WatchChannel } from "../todayBoar
 import { useWatchBoard, type WatchBoard } from "../useWatchBoard";
 import { useWatchPoll, type WatchPoll } from "../useWatchPoll";
 import type { IntradayResult, ThemesPart } from "../watchTypes";
-import { EMPTY_SELECTION, LINK_NONE, type LinkedStock, type LinkSelection } from "./link";
+import { EMPTY_SELECTION, LINK_NONE, selectStock, selectTheme, type LinkedStock, type LinkSelection } from "./link";
 import { clockOf, panelReplay, posToMinute, replayStage, type MinuteFrame, type ReplaySource } from "./replay";
 import { useReplaySource } from "./replaySource";
-import { useReplayStore } from "./stores";
+import { useBoardStore, useReplayStore } from "./stores";
 import { NO_POSITIONS, NO_THEMES, useWatchPositions, useWatchThemes, type WatchPositions, type WatchThemes } from "./themesData";
 
 export interface WatchReplayInfo {
@@ -105,7 +105,7 @@ export function useWatchSource({ date, forcedStage, boardPoll = "always", onOpen
     else if (!date && prevDate.current) replayDispatch({ type: "exit" });
     prevDate.current = date;
   }, [date, replayDispatch]);
-  const minute = useReplayStore(s => posToMinute(s.pos));
+  const requestedMinute = useReplayStore(s => posToMinute(s.pos));
   const livePoll = useWatchPoll(!date);
   const liveIntraday = useIntraday(date);
   const full = liveIntraday.st.state === "done" ? liveIntraday.st.r : null;
@@ -117,7 +117,8 @@ export function useWatchSource({ date, forcedStage, boardPoll = "always", onOpen
   const liveThemes = useWatchThemes(true, want.parts, want.allThemes);
   // 持仓读数只在本机：只在看今天、屏上有持仓面板时问
   const livePositions = useWatchPositions(!date && !replayOn && want.positions);
-  const { source } = useReplaySource(date, full, replayOn, minute, liveThemes.view);
+  const { source } = useReplaySource(date, full, replayOn, requestedMinute, liveThemes.view);
+  const minute = Math.min(requestedMinute, source?.visibleUntil ?? Infinity);
 
   const data = useMemo<WatchData>(() => {
     if (!replayOn) return { mode: "live", poll: livePoll, r: full, intraday: liveIntraday.st, board: liveBoard, themes: liveThemes, positions: livePositions, frame: null, stage: liveStage, replay: null, onOpenData };
@@ -141,7 +142,24 @@ export function useWatchSource({ date, forcedStage, boardPoll = "always", onOpen
 
 export const WatchDataContext = createContext<WatchData>(EMPTY_WATCH);
 export function WatchDataProvider({ value, children }: { value: WatchData; children: ReactNode }) {
-  return <WatchDataContext.Provider value={value}>{children}</WatchDataContext.Provider>;
+  const active = useBoardStore(s => s.activeId);
+  const day = value.replay?.date ?? value.board.view?.quote_day ?? value.poll.data?.quote_day ?? "";
+  const scope = [active, day].join("/");
+  // 临时选中只存在本次页面，不写入用户的模版编号、台账或 AI 上下文。
+  const [local, set] = useState({ scope, selection: EMPTY_SELECTION });
+  const selection = local.scope === scope ? local.selection : EMPTY_SELECTION;
+  const deck = useMemo(() => {
+    const update = (fn: (current: LinkSelection) => LinkSelection) =>
+      set(previous => ({ scope, selection: fn(previous.scope === scope ? previous.selection : EMPTY_SELECTION) }));
+    return {
+      selection,
+      pickTheme: (theme: string | null) => update(s => selectTheme({ 1: s }, 1, theme)[1]!),
+      pickStock: (stock: LinkedStock | null) => update(s => selectStock({ 1: s }, 1, stock)[1]!),
+      clear: () => update(() => EMPTY_SELECTION),
+    };
+  }, [scope, selection]);
+  useEffect(() => { set(old => old.scope === scope ? old : { scope, selection: EMPTY_SELECTION }); }, [scope]);
+  return <WatchDataContext.Provider value={value}><DeckContext.Provider value={deck}>{children}</DeckContext.Provider></WatchDataContext.Provider>;
 }
 
 /** 这个面板在回放里能不能画（实时一律能） */
@@ -176,11 +194,15 @@ export function ReplayUnsupported({ title, reason }: { title: string; reason: st
 export interface WatchPanelLink {
   /** 这一格的联动编号；0 = 不联动（信息流、全屏看板里的面板都是 0） */
   group: number;
+  deck?: boolean;
   selection: LinkSelection;
   pickStock: (stock: LinkedStock | null) => void;
   pickTheme: (theme: string | null) => void;
 }
 const NO_LINK: WatchPanelLink = { group: LINK_NONE, selection: EMPTY_SELECTION, pickStock: noop, pickTheme: noop };
+type DeckSelection = Omit<WatchPanelLink, "group" | "deck"> & { clear: () => void };
+const DeckContext = createContext<DeckSelection>({ ...NO_LINK, clear: noop });
+export const useDeckSelection = () => useContext(DeckContext);
 export const WatchPanelLinkContext = createContext<WatchPanelLink>(NO_LINK);
 
 /**
@@ -197,9 +219,9 @@ export const useWatchLink = (): WatchPanelLink => useContext(WatchPanelLinkConte
  */
 export function ThemeTag({ tag, className, children }: { tag: string; className?: string; children?: ReactNode }) {
   const link = useWatchLink();
-  if (!link.group) return <span className={className}>{children ?? tag}</span>;
+  if (!link.group && !link.deck) return <span className={className}>{children ?? tag}</span>;
   return (
-    <button type="button" data-theme-link={tag} aria-pressed={link.selection.theme === tag} title={`${tag} · 点一下，联动 ${link.group} 的面板跟着换`}
+    <button type="button" data-theme-link={tag} aria-pressed={link.selection.theme === tag} title={link.deck ? tag + " · 联动本页题材" : `${tag} · 点一下，联动 ${link.group} 的面板跟着换`}
       className={className} onClick={() => link.pickTheme(tag)}>{children ?? tag}</button>
   );
 }

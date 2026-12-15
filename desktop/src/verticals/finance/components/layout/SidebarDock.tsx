@@ -26,6 +26,7 @@ import { maskPrivateText } from "@/lib/privacy";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import sectorsData from "@/data/sectors.json";
 import { useWatchPoll } from "../../shortline/useWatchPoll";
+import { useTradingDay } from "@/lib/tradingDay";
 import { useReviewDay } from "../../shortline/useReviewDay";
 
 const MIN5 = 5 * 60_000;
@@ -75,8 +76,8 @@ function nextMoment(stage: string | null, date: string, clock: string): { at: st
 }
 
 function TodayDock({ onPick }: { onPick: () => void }) {
-  const { v, stage } = useStage();
-  if (!v) return null;
+  const { v, stage, error } = useStage();
+  if (!v) return <Block title="盯盘"><Empty>{error ? `行情未取到：${error}` : "正在读取行情…"}</Empty></Block>;
   const m = nextMoment(stage, v.date, v.clock);
   const alerts = (v.alerts ?? []).slice(0, 6); // 后端给的就是新的在前
   return <>
@@ -112,13 +113,18 @@ function TodayNews({ onPick }: { onPick: () => void }) {
 // ---------------------------------------------------------------- 复盘
 
 function ReviewStatus() {
-  const { head, defaultDay } = useReviewDay({ date: undefined, blocks: false });
+  const td = useTradingDay();
+  const reviewDate = td.pinned ? td.date : undefined;
+  const { head, defaultDay } = useReviewDay({ date: reviewDate, blocks: false });
   const day = head?.day ?? defaultDay;
   return day ? <Status tone="accent">复盘日 {day.slice(5)}</Status> : <Status tone="off">正在确定复盘日…</Status>;
 }
 
 function ReviewDock({ onPick }: { onPick: () => void }) {
-  const { panels } = useReviewDay({ date: undefined, blocks: true });
+  const td = useTradingDay();
+  const reviewDate = td.pinned ? td.date : undefined;
+  const { panels, head, defaultDay } = useReviewDay({ date: reviewDate, blocks: true });
+  const day = head?.day ?? defaultDay;
   const facts = panels.facts.state === "done" ? panels.facts.result : null;
   const ladder = panels.ladder.state === "done" ? panels.ladder.result?.ladder : null;
   const themes = panels.themes.state === "done" ? panels.themes.result?.tree?.themes ?? [] : [];
@@ -130,7 +136,7 @@ function ReviewDock({ onPick }: { onPick: () => void }) {
   const topThemes = [...themes].sort((a, b) => b.limit_up - a.limit_up).slice(0, 4);
   const maxTheme = topThemes[0]?.limit_up || 1;
   return <>
-    <Block title="当日读数">
+    <Block title={day ? `当日读数 · ${day}` : "当日读数"}>
       <div className="sbd-card num">
         <div className="sbd-k"><span>最高板</span><span>{ladder?.highest ? "" : why(panels.ladder)}</span></div>
         <div className="sbd-big">{ladder?.highest ? <>{ladder.highest}<small>板</small></> : "—"}</div>
@@ -188,26 +194,26 @@ function ModeDock({ onPick }: { onPick: () => void }) {
   return <>
     <Block title="我的模式" more={<Link to="/modes" onClick={onPick}>全部</Link>}>
       {q.isError ? <Empty>没取到：{errText(q.error)}</Empty>
-        : !q.data ? null
+        : !q.data ? <Empty>读取中…</Empty>
         : modes.length
-          ? modes.slice(0, 5).map(m => <Link key={m.id} to="/modes" onClick={onPick} className="sbd-row sbd-two">
+          ? modes.slice(0, 5).map(m => <Link key={m.id} to={`/modes?m=${encodeURIComponent(m.id)}`} onClick={onPick} className="sbd-row sbd-two">
               <span className="flex items-center gap-1.5"><Dot tone={m.book?.enabled ? "live" : "off"} /><span className="n">{m.name}</span><span className="sbd-chip num">v{m.version}</span></span>
               <small>{m.running ? "回测进行中" : m.book?.enabled ? `模拟记账中${m.book.as_of ? ` · 记到 ${m.book.as_of.slice(5)}` : ""}` : m.last_run ? "已回测过" : "还没回测"}</small>
             </Link>)
-          : <Empty>还没有模式。在「我的模式」里把战法组合起来，就能回测和模拟记账。</Empty>}
+          : <Empty>还没有创建模式</Empty>}
     </Block>
     <Block title="战法库" more={<Link to="/modes/tactics" onClick={onPick}>{q.data ? `全部 ${q.data.tactics.length + q.data.presets.length}` : "全部"}</Link>}>
       {q.data && (() => {
         const rows = [
-          ...q.data.tactics.filter(t => t.enabled).map(t => ({ id: t.id, name: t.name, tag: `v${t.version}`, run: t.last_run })),
-          ...q.data.presets.map(p => ({ id: p.id, name: (p.tactic as { name?: string }).name ?? p.note, tag: "预设", run: p.last_run })),
+          ...q.data.tactics.filter(t => t.enabled).map(t => ({ id: t.id, name: t.name, kind: "tactic", tag: `v${t.version}`, run: t.last_run?.owner.kind === "tactic" && t.last_run.owner.version === t.version ? t.last_run : null })),
+          ...q.data.presets.map(p => ({ id: p.id, name: (p.tactic as { name?: string }).name ?? p.note, kind: "preset", tag: "预设", run: p.last_run })),
         ].slice(0, 5);
         return rows.length ? <>
-          {rows.map(r => <Link key={r.id} to="/modes/tactics" onClick={onPick} className="sbd-row sbd-two">
+          {rows.map(r => <Link key={r.kind + r.id} to={`/modes/tactics?${r.kind}=${encodeURIComponent(r.id)}`} onClick={onPick} className="sbd-row sbd-two">
             <span className="flex items-center gap-1.5"><span className="n">{r.name}</span><span className="sbd-chip">{r.tag}</span></span>
-            <small className="num">{r.run?.stats?.win_rate != null ? `历史胜率 ${fmtPct(r.run.stats.win_rate, 0)} · 样本 ${r.run.stats.n}` : r.run ? (r.run.refused?.reason ?? r.run.error ?? "回测没出统计") : "还没回测"}</small>
+            {r.run && <small className="num">{r.run.stats?.win_rate != null ? `历史胜率 ${fmtPct(r.run.stats.win_rate, 0)} · 样本 ${r.run.stats.n}` : r.run.status === "running" ? "回测中" : (r.run.refused?.reason ?? r.run.error ?? "回测没出统计")}</small>}
           </Link>)}
-          <p className="sbd-note" style={{ padding: "0 8px" }}>历史统计不代表未来收益，不构成投资建议</p>
+          {rows.some(r => r.run) && <p className="sbd-note" style={{ padding: "0 8px" }}>历史统计不代表未来收益，不构成投资建议</p>}
         </> : <Empty>战法库是空的</Empty>;
       })()}
     </Block>
@@ -252,6 +258,7 @@ function StockDock({ onPick }: { onPick: () => void }) {
 // ---------------------------------------------------------------- 研究
 
 function ResearchDock({ onPick }: { onPick: () => void }) {
+  const hideNames = usePrivacyMode().on;
   const reports = useQuery({ queryKey: queryKeys.kb.any("my-reports"), queryFn: () => api.myReports(), staleTime: MIN5 });
   const sectors = (sectorsData.sectors as { key: string; label: string; tagline?: string; hot?: boolean }[]);
   const shown = [...sectors.filter(s => s.hot), ...sectors.filter(s => !s.hot)].slice(0, 6);
@@ -267,7 +274,7 @@ function ResearchDock({ onPick }: { onPick: () => void }) {
         : !reports.data ? null
         : recent.length
           ? recent.map(r => <Link key={r.id} to="/my-reports" onClick={onPick} className="sbd-row sbd-two">
-              <span className="n">{r.name}</span><small className="num">{r.ext.toUpperCase()}{r.pages ? ` · ${r.pages} 页` : ""} · {r.uploaded_at.slice(5, 10)}</small>
+              <span className="n">{hideNames ? "••••" : r.name}</span><small className="num">{r.ext.toUpperCase()}{r.pages ? ` · ${r.pages} 页` : ""} · {r.uploaded_at.slice(5, 10)}</small>
             </Link>)
           : <Empty>还没有上传资料</Empty>}
     </Block>
@@ -280,12 +287,12 @@ const ATTITUDE_TONE: Record<string, string> = { 可出手: "text-up", 等信号:
 
 function PeopleDock({ onPick }: { onPick: () => void }) {
   const board = useQuery({ queryKey: queryKeys.kb.any("mentor-board", "latest"), queryFn: ({ signal }) => hallApi.board("", signal), staleTime: MIN5 });
-  const seats = board.data?.mentors ?? [];
-  return <Block title={board.data?.date ? `今天怎么看 · ${board.data.date.slice(5)}` : "今天怎么看"} more={<Link to="/distillation" onClick={onPick}>游资</Link>}>
+  const seats = [...(board.data?.mentors ?? [])].sort((a,b) => Number(b.core != null) - Number(a.core != null));
+  return <Block title={board.data?.date ? `AI 模拟 · ${board.data.date.slice(5)}` : "AI 模拟手记"} more={<Link to="/distillation" onClick={onPick}>游资</Link>}>
     {board.isError ? <Empty>没取到：{errText(board.error)}</Empty>
-      : !board.data ? null
+      : !board.data ? <Empty>读取中…</Empty>
       : seats.length
-        ? seats.slice(0, 8).map(s => <Link key={s.id} to={`/distillation?mentor=${encodeURIComponent(s.id)}`} onClick={onPick} className="sbd-row">
+        ? seats.slice(0, 8).map(s => <Link key={s.id} to={`/distillation?mentor=${encodeURIComponent(s.id)}${s.date ? "&date="+encodeURIComponent(s.date) : ""}`} onClick={onPick} className="sbd-row">
             <span className="n">{s.name}</span><span className={cn("text-micro", ATTITUDE_TONE[s.attitude] ?? "text-3")}>{s.attitude}</span>
           </Link>)
         : <Empty>还没有游资。在「游资」里蒸馏一位，就能每天看他怎么看。</Empty>}

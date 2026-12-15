@@ -432,6 +432,8 @@ export const backend = {
       }),
     }),
 
+  /** 自己写的论点（观察条件的来源），消息台核对线索用 */
+  publicObservations: () => call<{ thesis: LedgerRecord[] }>("/ledger/thesis"),
   ledger: () => call<LedgerOverview>("/ledger"),
   watchChange: (action: "add" | "remove" | "replace", symbols: string[]) =>
     call<{ added: number; records: LedgerRecord[] }>("/view/watchlist", { method: "POST", body: JSON.stringify({ action, symbols }) }),
@@ -550,8 +552,8 @@ export const backend = {
   reviewTiers: (opts: { date: string; refresh?: boolean }) =>
     call<ReviewTiersResult>(`/view/review_tiers?date=${encodeURIComponent(opts.date)}${opts.refresh ? "&refresh=1" : ""}`),
   /** 财报前瞻与复盘:A 股 6 位代码 / 港股 / 美股代码;refresh=true 全部重取 */
-  earningsBrief: (opts: { symbol: string; refresh?: boolean }) =>
-    call<EarningsBriefResult>(`/view/earnings_brief?symbol=${encodeURIComponent(opts.symbol)}${opts.refresh ? "&refresh=1" : ""}`),
+  earningsBrief: (opts: { symbol: string; refresh?: boolean; asOf?: string }) =>
+    call<EarningsBriefResult>(`/view/earnings_brief?symbol=${encodeURIComponent(opts.symbol)}${opts.asOf ? `&as_of=${encodeURIComponent(opts.asOf)}` : ""}${opts.refresh ? "&refresh=1" : ""}`),
   /** 研究分享卡:报告通过最终校验后才有;只含事实原值、数量、缺口 */
   shareCard: (runId: string) => call<ShareCardResult>(`/view/share_card?run_id=${encodeURIComponent(runId)}`),
   /** 持仓:交易流水按成本法重放的结果 + 还没迁移的旧持有记录(行情由 api.ts 另取) */
@@ -685,6 +687,7 @@ export const backend = {
     await ensureSelectedLocalAgentReady(runtime.llm);
     return call<{id:string}>(`/guided-job/${encodeURIComponent(name)}`,{method:'POST',body:JSON.stringify({session,turn,message,...runtime})});
   },
+  guidedRecords: (id:string,query:URLSearchParams)=>call<{total:number;page:number;rows:Record<string,unknown>[]}>(`/background-jobs/${encodeURIComponent(id)}/records?${query}`),
   guidedJob: (id:string)=>call<Omit<BackgroundJob,"events"> & {events:{seq:number;event:{type:string;phase?:string;reply?:GuidedToolReply;saved?:boolean;value?:unknown}}[]}>(`/background-jobs/${encodeURIComponent(id)}`),
   guidedTool: async (name: string, session: string, message: string, signal?: AbortSignal, llm?: unknown) => {
     const runtime = requestRuntime(llm);
@@ -902,6 +905,15 @@ export interface DebateState {
   /** 跑完了。**不代表跑成了** —— 看 outcome */
   done: boolean;
   outcome: "running" | "completed" | "completed_with_errors" | "failed" | "cancelled";
+  /** 数据截至（行情快照所属交易日）；旧后端没有 */
+  as_of?: string;
+  /** 各类资料取得怎么样；旧后端没有 */
+  sources?: import("./debateModel.ts").DebateSourceState[];
+  /** 综合判断的结构化结论（后端核过证据编号、数字、红线）；null = 交了但解析不了；旧后端没有 */
+  verdict?: import("./debateModel.ts").DebateVerdict | null;
+  verdict_notes?: string[];
+  /** 正文里引用到的证据出处 */
+  evidence?: Record<string, import("./debateModel.ts").EvidenceMeta>;
 }
 export type DebateEvent =
   | { type: "state" | "done"; state: DebateState }

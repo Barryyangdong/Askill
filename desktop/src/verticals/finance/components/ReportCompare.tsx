@@ -19,10 +19,26 @@ const when = (r: RunListItem) => (r.finished_at ?? r.started_at ?? "").slice(0, 
 /** 公告是一条条标题,和数字放一起会把数字变化淹掉:单独折叠 */
 const isNotice = (d: AlertDiff) => d.field === "announcement_title";
 
-interface Result { diffs: AlertDiff[] | null; diffsErr: string; sections: SectionDiff[] | null; reportNote: string }
+export function reportCitations(md:string|null) {
+  const index=new Map<string,string[]>();
+  let heading="";
+  for (const line of md?.split(/\r?\n/)??[]) {
+    if(line.startsWith("## ")) heading=line.slice(3);
+    for(const id of new Set(line.match(/\bev-[a-z0-9_-]+\b/gi)??[])){
+      const rows=index.get(id)??[];
+      rows.push([heading,line.trim()].filter(Boolean).join(" · "));
+      index.set(id,rows);
+    }
+  }
+  return index;
+}
 
-function DataRow({ d }: { d: AlertDiff }) {
-  return <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-b border-line py-1.5 text-sm last:border-0">
+type Citations = {base:Map<string,string[]>;next:Map<string,string[]>};
+interface Result { pair:string; citations:Citations; diffs: AlertDiff[] | null; diffsErr: string; sections: SectionDiff[] | null; reportNote: string }
+
+export function DataRow({ d,citations }: { d: AlertDiff;citations:Citations }) {
+  return <details className="border-b border-line py-1.5 text-sm last:border-0">
+    <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-2 gap-y-0.5">
     {/* 红涨绿跌:这里的颜色只分种类,不用红绿 */}
     <span className={d.kind === "removed" ? "rounded bg-warn/10 px-1.5 py-0.5 text-micro text-warn"
       : d.kind === "added" ? "rounded bg-selected px-1.5 py-0.5 text-micro text-1" : "rounded bg-muted/60 px-1.5 py-0.5 text-micro"}>{KIND_CN[d.kind]}</span>
@@ -36,7 +52,22 @@ function DataRow({ d }: { d: AlertDiff }) {
       <span title={d.next?.id ? `证据 ${d.next.id} · ${d.next.source}${d.next.as_of ? ` · ${d.next.as_of}` : ""}` : "这一侧没有（这次消失）"}
         className={d.next?.id ? "cursor-help underline decoration-dotted underline-offset-2" : undefined}>{d.next ? showValue(d.next.value, d.unit) : "—"}</span>
     </span>
-  </div>;
+    <span className="text-caption text-3">查依据 ↘</span>
+    </summary>
+    <div className="mt-2 grid gap-2 text-caption sm:grid-cols-2">
+      {(["base","next"] as const).map(side=>{
+        const row=d[side],lines=row?.id?citations[side].get(row.id):undefined;
+        return <div className="min-w-0 break-words rounded bg-layer p-3" key={side}>
+          <b>{side==="base"?"上次依据":"本次依据"}</b>
+          {row?<><p className="mt-1 text-2">{row.period} · {showValue(row.value,d.unit)}</p>
+            <p className="text-3">{row.source||"来源未注明"} · {row.as_of||"时点未注明"} · {row.id||"无引用编号"}</p>
+            {lines?.length?lines.map((text,i)=><blockquote key={i} className="mt-2 border-l border-line-strong pl-2">{text}</blockquote>):
+              <p className="mt-1 text-3">未找到可对照的直接引文</p>}</>:
+            <p className="mt-1 text-3">本次取数范围内缺少对应证据，无法判断变化方向。</p>}
+        </div>;
+      })}
+    </div>
+  </details>;
 }
 
 function SectionRow({ s }: { s: SectionDiff }) {
@@ -75,11 +106,13 @@ export function ReportCompare({ current, runs, report }: { current: RunListItem;
   }, [current.run_id, runs]);
   const peers = comparableRuns(current, all ?? runs);
   const [peerId, setPeerId] = useState<string | null>(() => defaultPeer(current, peers));
-  const [result, setResult] = useState<Result | null>(null);
+  const [comparison, setResult] = useState<Result | null>(null);
   const seq = useRef(0);
   // 归档列表晚到或刷新后,选中的那次不在了就退回默认那次
   const peer = peers.find((p) => p.run_id === peerId) ?? peers.find((p) => p.run_id === defaultPeer(current, peers)) ?? null;
   const peerKey = peer?.run_id ?? "";
+  const pair=JSON.stringify([current.run_id,peerKey]);
+  const result=comparison?.pair===pair?comparison:null;
 
   useEffect(() => {
     if (!peer || !current.symbol) return;
@@ -94,6 +127,7 @@ export function ReportCompare({ current, runs, report }: { current: RunListItem;
       // 取报告失败 ≠ 那次没有通过校验的报告:分开说
       const peerErr = p.status === "rejected" ? errText(p.reason) : "";
       setResult({
+        pair,citations:{base:reportCitations(byId.get(older.run_id)??null),next:reportCitations(byId.get(newer.run_id)??null)},
         diffs: a.status === "fulfilled" ? a.value.diffs : null,
         diffsErr: a.status === "rejected" ? `关键数据没比成:${errText(a.reason)}` : "",
         sections: peerErr || missing.length ? null : diffReports(byId.get(older.run_id)!, byId.get(newer.run_id)!),
@@ -139,17 +173,13 @@ export function ReportCompare({ current, runs, report }: { current: RunListItem;
           const notices = result.diffs.filter(isNotice);
           return <>
             {nums.length === 0
-              ? <p className="text-body text-3">股价、估值、财务、一致预期等数字两次之间没有变化。</p>
-              : <div>{nums.slice(0, 40).map((d, i) => <DataRow key={`${d.key}-${i}`} d={d} />)}
-                {nums.length > 40 && <p className="pt-1 text-caption text-3">还有 {nums.length - 40} 条没列出</p>}</div>}
+              ? <p className="text-body text-3">两次可比数字未检出变化，未覆盖的指标无法判断。</p>
+              : <div>{nums.slice(0, 40).map((d, i) => <DataRow key={`${d.key}-${i}`} d={d} citations={result.citations} />)}
+                {nums.length > 40 && <details><summary className="cursor-pointer pt-1 text-caption text-3">展开其余 {nums.length - 40} 条依据</summary>
+                  {nums.slice(40).map((d,i)=><DataRow key={`${d.key}-${i}`} d={d} citations={result.citations}/>)}</details>}</div>}
             {notices.length > 0 && <details className="mt-2 text-sm">
               <summary className="cursor-pointer text-muted-foreground hover:text-1">公告：新增 {count(notices, (d) => d.kind === "added")} 条、消失 {count(notices, (d) => d.kind === "removed")} 条（两次取到的公告范围不同也会出现在这里）</summary>
-              <ul className="mt-1.5 space-y-1 border-l border-line pl-3 text-xs">
-                {notices.slice(0, OPS_MAX).map((d, i) => <li key={`${d.key}-${i}`} className={d.kind === "removed" ? "text-muted-foreground" : undefined}>
-                  <span className="mr-2 font-mono text-muted-foreground">{(d.next ?? d.base)?.period}</span>{d.kind === "removed" ? "（这次没有）" : ""}{String((d.next ?? d.base)?.value ?? "")}
-                </li>)}
-                {notices.length > OPS_MAX && <li className="text-muted-foreground">还有 {notices.length - OPS_MAX} 条没列出</li>}
-              </ul>
+              {notices.map((d,i)=><DataRow key={`${d.key}-${i}`} d={d} citations={result.citations}/>)}
             </details>}
           </>;
         })()}

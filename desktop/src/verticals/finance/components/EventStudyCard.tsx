@@ -14,7 +14,7 @@ import { signClass } from "@/components/ui/numFormat";
 /** 要取公告和多年日线，只在点按钮时跑；同一只、同一类事件半小时内记住结果，换票再换回来不用重跑。 */
 const CACHE_MS = 30 * 60 * 1000;
 const cache = new Map<string, { at: number; result: EventResult }>();
-const keyOf = (symbol: string, kind: EventKind) => `${symbol}|${kind}`;
+const keyOf = (symbol: string, kind: EventKind, asOf?:string) => `${symbol}|${kind}|${asOf??"latest"}`;
 const cached = (k: string) => {
   const c = cache.get(k);
   return c && Date.now() - c.at < CACHE_MS ? c.result : null;
@@ -22,7 +22,7 @@ const cached = (k: string) => {
 /** 逐次列表先显示这么多行，其余点「显示全部」 */
 const FIRST_ROWS = 10;
 
-export interface EventStudyData { symbol: string; result: EventResult }
+export interface EventStudyData { symbol: string; asOf?:string; result: EventResult }
 
 // 红涨绿跌；没有数是灰色
 /** 涨跌着色统一走 numFormat.signClass（0 和缺数 = 平盘色） */
@@ -174,14 +174,14 @@ function Result({ v }: { v: EventView }) {
  * A 股三类公告（对照沪深300）；港股、美股只有业绩公布（对照盈富基金 / SPY）。
  * 不自动跑；`onData` 把结果交给页面拼「问 Agent」的上下文。只描述过去，不预测，不给买卖提示。
  */
-export function EventStudyCard({ symbol, onData }: { symbol: string; onData: (d: EventStudyData | null) => void }) {
+export function EventStudyCard({ symbol, asOf, onData }: { symbol: string; asOf?:string; onData: (d: EventStudyData | null) => void }) {
   const market = marketOfSymbol(symbol);
   const kinds = eventKindsFor(market);
   const [picked, setKind] = useState<EventKind>("earnings_forecast");
   // 从 A 股换到港美股时，上次选的类型可能这个市场没有，就用这个市场的第一类
   const kind = kinds.some((x) => x.key === picked) ? picked : kinds[0]?.key ?? picked;
   const bench = market ? EVENT_BENCHMARK[market] : "大盘";
-  const k = keyOf(symbol, kind);
+  const k = keyOf(symbol, kind, asOf);
   const [state, setState] = useState<{ key: string | null; result: EventResult | null }>({ key: null, result: null });
   const [loading, setLoading] = useState<string | null>(null);
   const ctl = useRef<AbortController | null>(null);
@@ -193,28 +193,30 @@ export function EventStudyCard({ symbol, onData }: { symbol: string; onData: (d:
     ctl.current?.abort();
     const c = new AbortController();
     ctl.current = c;
-    const key = keyOf(symbol, kind);
+    const key = keyOf(symbol, kind, asOf);
     setLoading(key);
-    backend.runTool<unknown>("events", { symbol, kind, charts: true }, c.signal)
+    (asOf ? backend.runTool<unknown>("events", { symbol, kind, charts: true, as_of: asOf }, c.signal)
+      : backend.runTool<unknown>("events", { symbol, kind, charts: true }, c.signal))
       .then((out) => {
         if (c.signal.aborted) return;
-        const r = parseEvents(out);
+        const r = parseEvents(out, asOf);
         if (r.ok) cache.set(key, { at: Date.now(), result: r });
         setState({ key, result: r });
       })
       .catch((e) => { if (!c.signal.aborted) setState({ key, result: { ok: false, error: e instanceof ApiError ? e.message : String(e) } }); })
       .finally(() => { if (!c.signal.aborted) setLoading(null); });
-  }, [symbol, kind]);
+  }, [symbol, kind, asOf]);
 
   // 每次渲染按当前这只、这类事件查一次：先看这次会话里刚跑出的，再看记住的
   const result = state.key === k ? state.result : cached(k);
-  useEffect(() => { onData(result ? { symbol, result } : null); }, [symbol, result, onData]);
+  useEffect(() => { onData(result ? { symbol, result, asOf } : null); }, [symbol, result, asOf, onData]);
 
   const busy = loading === k;
   return (
     <Panel className="mb-4">
       <div className="mb-1 flex flex-wrap items-center gap-2">
         <h3 className="flex items-center gap-1.5 text-body font-semibold text-1"><CalendarSearch className="h-4 w-4 text-3" /> 事件回看</h3>
+        {asOf && <span className="num text-caption text-2">事件和收益截至 {asOf}</span>}
         <span className="text-caption text-3">这只股票过去每次{market === "CN" ? "事件" : "发业绩"}前后，相对{bench}多涨或少涨了多少</span>
       </div>
       <div className="mb-3 flex flex-wrap items-center gap-2">

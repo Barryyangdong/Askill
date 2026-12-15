@@ -3,13 +3,16 @@
  * 数据是后端视图 stock_shortline（只有公开盘面，不含持仓）；个股页和个股抽屉用同一份。
  * 每块都能点回来源页面：题材 → 题材页，龙虎榜 → 盘面复盘那天。
  */
-import type { ReactNode } from "react";
+import { isImeComposing } from "../../../core/lib/hotkeys";
+import { useState, type CSSProperties, type ReactNode } from "react";
+import "./dossier.css";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { DossierDay, StockDossier } from "../../../../../orchestrator/src/finance/contract/stock.ts";
 import { DataState } from "@/components/ui/DataState";
 import { formatNum } from "@/components/ui/numFormat";
-import { dossierQuery } from "@/lib/stockCharts";
+import { dossierQuery } from "@/lib/stockQueries";
+import { nextPoll } from "@/lib/stockCharts";
 import { dossierChips } from "@/lib/stockPage";
 import { cn } from "@/lib/utils";
 
@@ -17,7 +20,10 @@ import { cn } from "@/lib/utils";
 export const hasDossier = (symbol: string) => /^\d{6}$/.test(symbol);
 
 export function useStockDossier(symbol: string, date?: string) {
-  return useQuery({ ...dossierQuery(symbol, date), enabled: hasDossier(symbol) });
+  // 统一查询层（lib/stockQueries.ts）：抽屉、个股页同一份，记住上一次，下次打开先摆出来；
+  // 服务端用了几分钟前的今天读数（stale）时一两秒后再要一次
+  return useQuery({ ...dossierQuery.options({ symbol, date }), enabled: hasDossier(symbol), retry: 1,
+    refetchInterval: (q: { state: { data?: { stale?: boolean } } }) => nextPoll(q.state.data, false) });
 }
 
 const sealText = (d: DossierDay) => [d.first_seal && `首封 ${d.first_seal.slice(0, 5)}`, d.broken_times != null && `开板 ${d.broken_times} 次`].filter(Boolean).join("，");
@@ -25,31 +31,73 @@ const money = (v: number | null) => formatNum(v, { scale: "auto", digits: 2 });
 const signedMoney = (v: number | null) => (v == null ? "—" : `${v > 0 ? "+" : ""}${formatNum(v, { scale: "auto", digits: 2 })}`);
 const tone = (v: number | null) => (v == null || v === 0 ? "text-2" : v > 0 ? "text-up" : "text-down");
 
-export function DossierChips({ d }: { d: StockDossier | null | undefined }) {
+export function DossierChips({ d, onInspect }: { d: StockDossier | null | undefined; onInspect?: () => void }) {
   const chips = dossierChips(d);
-  if (!chips.length) return null;
+  if (!chips.length || !d) return null;
+  const missing = d.days.filter(x => x.missing).length;
   return (
     <div className="flex flex-wrap gap-1.5" aria-label="短线标签">
-      {chips.map((c) => {
+      {chips.map((c, i) => {
         const cls = cn("inline-flex h-5 items-center rounded-xs px-1.5 text-micro", c.tone === "up" ? "bg-up/10 text-up" : "bg-layer text-2");
-        return c.to ? <Link key={c.text} to={c.to} className={cn(cls, "hover:text-1")}>{c.text}</Link> : <span key={c.text} className={cls}>{c.text}</span>;
+        if (c.to) return <Link key={c.text} to={c.to} className={cn(cls, "hover:text-1")}>{c.text}</Link>;
+        const label = i === 0 && missing && d.limit_up_count === 0 ? (missing === d.days.length ? "涨停记录缺失" : "可用日期未见涨停") : c.text;
+        return onInspect ? <button key={c.text} type="button" title="查看短线档案" onClick={onInspect} className={cn(cls, "hover:ring-1 hover:ring-accent")}>{label}</button> : <span key={c.text} className={cls}>{label}</span>;
       })}
+      {missing > 0 && <span className="text-micro text-warn">{missing} 日涨停池缺数</span>}
+      {d.stale && <span role="status" className="text-micro text-3">档案更新中</span>}
     </div>
   );
 }
 
-/** 近 20 个交易日一格一天：涨停的写板数，没取到的标虚线 */
+/** 选择交易日只改变本地档案摘要，点击「复盘」才切换页面。 */
 export function DayStrip({ d }: { d: StockDossier }) {
+  const [date, setDate] = useState<string | null>(null);
+  const day = d.days.find(x => x.date === date) ?? d.days.at(-1);
+  if (!day) return <p className="text-caption text-3">暂无逐日涨停记录。</p>;
+  const marker = (x: DossierDay) => x.missing ? "涨停池没取到" : x.limit_up ? x.label ?? "涨停" : "未涨停";
+  const boards = new Set(d.dragon.map(x => x.date));
+  const alerts = d.alerts.filter(a => a.date === day.date);
   return (
-    <ol aria-label={`近 ${d.window.length} 个交易日涨停`} className="grid gap-0.5" style={{ gridTemplateColumns: `repeat(${d.days.length}, minmax(0, 1fr))` }}>
-      {d.days.map((x) => (
-        <li key={x.date} title={`${x.date} ${x.missing ? "涨停池没取到" : x.limit_up ? `${x.label ?? "涨停"}${x.reason ? ` · ${x.reason}` : ""}` : "没涨停"}`}
-          className={cn("flex h-6 items-center justify-center rounded-xs text-micro num",
-            x.missing ? "border border-dashed border-line-strong text-3" : x.limit_up ? "bg-up text-white" : "bg-layer text-3")}>
-          {x.limit_up ? x.boards ?? "停" : ""}
-        </li>
-      ))}
-    </ol>
+    <div className="dossier-events space-y-1.5">
+      <ol aria-label={`近 ${d.window.length} 个交易日涨停`} className="grid gap-0.5" style={{ "--event-days": d.days.length } as CSSProperties}>
+        {d.days.map((x,i) => {
+          const label = [x.date, marker(x), boards.has(x.date) && "龙虎榜", x.reason].filter(Boolean).join(" · ");
+          return (
+            <li key={x.date}>
+              <button type="button" title={label} aria-label={label} aria-pressed={day.date === x.date}
+                tabIndex={day.date === x.date ? 0 : -1}
+                onClick={() => setDate(x.date)}
+                onKeyDown={e => {
+                  if (isImeComposing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
+                  const next = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? d.days.length - 1 : null;
+                  if (next === null) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!d.days[next]) return;
+                  setDate(d.days[next]!.date);
+                  e.currentTarget.closest("ol")?.querySelectorAll("button")[next]?.focus();
+                }}
+                className={cn("num relative flex h-8 w-full items-center justify-center rounded-xs text-micro hover:ring-1 hover:ring-accent aria-pressed:ring-1 aria-pressed:ring-accent",
+                  x.missing ? "border border-dashed border-line-strong text-3" : x.limit_up ? "bg-up text-white" : "bg-layer text-3")}>
+                {x.missing ? "·" : x.limit_up ? x.boards ?? "停" : ""}
+                {boards.has(x.date) && <i aria-hidden="true" className="absolute bottom-1 h-1 w-1 rounded-full bg-current" />}
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+      <p className="flex flex-wrap items-center justify-between gap-x-2 text-micro text-3">
+        <span className="num">{d.window[0]?.slice(5)}</span><span className="event-legend">数字为连板数 · 圆点为龙虎榜 · 虚线为缺数</span><span className="num">{d.date.slice(5)}</span>
+      </p>
+      <div className="flex flex-wrap items-center gap-x-2 rounded-md bg-layer/60 px-2 py-1.5 text-caption text-2" aria-live="polite">
+        <Link to={`/shortline?date=${day.date}`} className="num text-accent hover:underline">{day.date.slice(5)} 复盘 ↗</Link>
+        <span className={day.missing ? "text-warn" : day.limit_up ? "text-up" : undefined}>{day.missing ? day.missing : marker(day)}</span>
+        {!day.missing && day.limit_up && <span className="num">{sealText(day)}</span>}
+        {boards.has(day.date) && <span>龙虎榜</span>}
+        {alerts.length > 0 && <span>异动 {alerts.length} 条</span>}
+        {day.reason && <span className="basis-full text-micro text-2">{day.reason}</span>}
+      </div>
+    </div>
   );
 }
 
@@ -67,8 +115,7 @@ export function DossierSummary({ symbol, date, onOpen }: { symbol: string; date?
       <Loading q={q}>{(d) => (
         <>
           <p className="text-body leading-relaxed text-1">{d.sentence}</p>
-          <DayStrip d={d} />
-          <p className="flex justify-between text-micro text-3"><span className="num">{d.window[0]?.slice(5)}</span><span className="num">{d.date.slice(5)}</span></p>
+          <DayStrip key={d.symbol + d.date} d={d} />
           {d.themes.length > 0 && (d.theme_date ?? d.date) !== d.date && <p className="text-micro text-3">{d.date.slice(5)} 的题材树里已经没有它的题材，下面是 {d.theme_date?.slice(5)} 那天的位置</p>}
           {d.themes.length > 0 && <ul className="divide-y divide-line">{d.themes.slice(0, 3).map((t) => (
             <li key={t.tag}><Link to={`/shortline/themes?theme=${encodeURIComponent(t.tag)}&date=${d.theme_date ?? d.date}`} className="flex h-8 items-center justify-between gap-2 hover:text-1">
@@ -104,8 +151,7 @@ export function DossierTab({ symbol, date }: { symbol: string; date?: string }) 
         <div className="sp-stack">
           <section aria-label="一句话" className="panel space-y-2 p-3">
             <p className="text-body leading-relaxed text-1">{d.sentence}</p>
-            <DayStrip d={d} />
-            <p className="flex justify-between text-micro text-3"><span className="num">{d.window[0]}</span><span>红格是涨停（数字是连板数），虚线是那天的涨停池没取到</span><span className="num">{d.date}</span></p>
+            <DayStrip key={d.symbol + d.date} d={d} />
           </section>
 
           <Block title="涨停记录" meta={`近 ${d.window.length} 个交易日 · 东财涨停池、同花顺涨停原因`}>
@@ -130,12 +176,11 @@ export function DossierTab({ symbol, date }: { symbol: string; date?: string }) 
                 ))}</tbody>
               </table></div>
             )}
-            {d.last_limit_up && <p className="mt-2 text-micro text-3">最近一次：{d.last_limit_up.date} {d.last_limit_up.label ?? "涨停"}{sealText(d.last_limit_up) ? `（${sealText(d.last_limit_up)}）` : ""}</p>}
           </Block>
 
           <Block title="所属题材的位置" meta={`${d.theme_date ?? d.date} 题材事件树`}>
             {(d.theme_date ?? d.date) !== d.date && d.themes.length > 0 && <p className="mb-1 text-caption text-3">{d.date} 的题材树里已经没有它的题材，下面是它最近一次涨停（{d.theme_date}）那天的位置。</p>}
-            {!d.themes.length ? <p className="text-caption text-3">{d.last_limit_up ? `它最近涨停的原因在 ${d.date} 的题材树里没有对应题材，它涨停那天的题材树里也没找到。` : `近 ${d.window.length} 个交易日没涨停，${d.date} 的题材树里也没有它。`}</p> : (
+            {!d.themes.length ? <p className="text-caption text-3">{d.last_limit_up ? `它最近涨停的原因在 ${d.date} 的题材树里没有对应题材，它涨停那天的题材树里也没找到。` : `可用日期未见涨停，${d.date} 的题材树里也没有它。`}</p> : (
               <ul className="divide-y divide-line">{d.themes.map((t) => (
                 <li key={t.tag}><Link to={`/shortline/themes?theme=${encodeURIComponent(t.tag)}&date=${d.theme_date ?? d.date}`} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 py-1.5 text-caption hover:text-1">
                   <span className="min-w-0 text-1">{t.tag}{t.member ? <span className="ml-1.5 text-up">它 {t.member.label}</span> : <span className="ml-1.5 text-3">它当天没涨停</span>}{t.is_top && <span className="ml-1.5 text-up">题材最高板</span>}</span>

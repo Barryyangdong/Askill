@@ -1,3 +1,5 @@
+import { readDraft, writeDraft } from "./drafts.ts";
+
 /** Keep experiment context stable while a detached turn starts or resumes. */
 export function backtestSourceKey(params:URLSearchParams):string {
  return JSON.stringify(['pattern','mode','version'].map(key=>params.get(key)??''));
@@ -17,15 +19,14 @@ export function pendingBacktestTurn(previous: PendingTurn | null, session: strin
 
 export function readPendingTurn(key:string): PendingTurn | null {
  try {
-   const row = JSON.parse(sessionStorage.getItem(key) ?? 'null');
+   // 旧版直接写在 sessionStorage 的这个键已经不用了，顺手清掉；现在统一由草稿保管（关页时才写进本标签页）
+   try { sessionStorage.removeItem(key); } catch { /* 读不了就算了 */ }
+   const row = JSON.parse(readDraft(key) || "null");
    const validId = (value:unknown) => typeof value === 'string' && /^[a-zA-Z0-9][\w.-]{0,39}$/.test(value);
    return row && validId(row.session) && validId(row.turn) && typeof row.text === 'string' && row.text.length <= 4000 ? row : null;
  } catch {return null;}
 }
 
 export function savePendingTurn(key:string, turn:PendingTurn|null) {
- try {
-   if (turn) sessionStorage.setItem(key,JSON.stringify(turn));
-   else sessionStorage.removeItem(key);
- } catch { /* In-memory retries remain available when tab storage is disabled. */ }
+ writeDraft(key,turn?JSON.stringify(turn):"");
 }

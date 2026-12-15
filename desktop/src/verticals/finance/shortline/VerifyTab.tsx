@@ -67,7 +67,7 @@ export function CheckView({ c }: { c: Check }) {
   if (!c.available) return <Section icon={ClipboardCheck} title="上一晚写的条件，对上了吗" available={false} reason={c.reason}>{null}</Section>;
   const results = safeArray<ItemResult>(c.results);
   return (
-    <Section icon={ClipboardCheck} title={`${c.set_date} 晚写的条件 → ${c.date} 对账`}
+    <Section icon={ClipboardCheck} title={`${c.set_date} ${results.some(r=>r.late)?"的条件":"晚写的条件"} → ${c.date} 对账`}
       hint="读数按这两天收盘的值比；变动没超过噪声阈值算「持平」。">
       {c.provisional && <p role="status" className="mb-2 text-caption text-warn">{c.date} 还没收盘（或东财还没定稿）：结果是暂定的，不计入累计战绩。</p>}
       {results.length === 0 ? <p className="text-body text-3">{c.set_date} 那晚没写条件。</p> : (
@@ -84,11 +84,12 @@ export function CheckView({ c }: { c: Check }) {
               <p className="num mt-0.5 text-micro text-2">
                 {c.set_date} {reading(x.prev_value, x.kind, x.unit)} → {c.date} {reading(x.cur_value, x.kind, x.unit)} · {moveRule(x.eps, x.kind, x.unit)}
               </p>
+              {x.review_id && <p className="text-micro text-3">来自 AI 日报 · 版本 {x.review_id.slice(-8)}</p>}
               {x.reason && <p className="text-micro text-3">理由：{x.reason}</p>}
               <Baseline x={x} />
             </div>
           ))}
-          <p className="pt-2 text-caption text-2">{summaryText(c.summary)}</p>
+          <p className="pt-2 text-caption text-2">{summaryText(c.summary) ? "正式统计 · " + summaryText(c.summary) : "暂无正式结果"}</p>
         </div>
       )}
     </Section>
@@ -114,6 +115,7 @@ function LockedPlan({ r, hint }: { r: VerifyResult; hint: string }) {
                 <span className={cn("rounded-xs px-1.5 py-0.5 text-micro font-medium", DIR_TONE[x.direction])}>明天{x.direction_label}</span>
                 {x.base_value != null && <span className="num text-micro text-3">今天 {reading(x.base_value, x.kind, x.unit)}</span>}
               </div>
+              {x.review_id && <p className="text-micro text-3">来自 AI 日报 · 版本 {x.review_id.slice(-8)}</p>}
               {x.reason && <p className="text-micro text-3">理由：{x.reason}</p>}
             </li>
           ))}
@@ -240,7 +242,7 @@ export function verifySummary(r: VerifyResult): string {
   if (!c.available) out.push(`上一晚的对账:没算出来(${c.reason})`);
   else {
     const rs = safeArray<ItemResult>(c.results);
-    out.push(rs.length ? `${c.set_date} 晚写的条件在 ${c.date} 对账${c.provisional ? "(还没收盘,暂定)" : ""}:` : `${c.set_date} 那晚没写条件。`);
+    out.push(rs.length ? `${c.set_date} 的条件在 ${c.date} 对账${c.provisional ? "(还没收盘,暂定)" : ""}:` : `${c.set_date} 那晚没写条件。`);
     for (const x of rs) {
       out.push(`- ${x.label} 写的${x.direction_label},实际${x.actual_label ?? "读数没取到"}(${reading(x.prev_value, x.kind, x.unit)}→${reading(x.cur_value, x.kind, x.unit)}):${x.verified == null ? "判不了" : x.verified ? "成立" : "不成立"}${x.late ? ",事后写的不计入" : ""}${x.baseline != null ? `;这个方向历史上出现过 ${rate(x.baseline)}` : ""}${x.reason ? `;理由:${x.reason}` : ""}`);
     }

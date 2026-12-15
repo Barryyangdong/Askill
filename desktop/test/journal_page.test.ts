@@ -172,7 +172,7 @@ test("哪里亏的:体检读数、分组表、权益曲线都在,亏损是绿色
   assert.match(text, /共 5 笔（3 笔有盈亏）/);
   assert.match(html, /class="[^"]*text-success[^"]*">-2,055\.71</);
   assert.match(html, /class="[^"]*text-danger[^"]*">\+9\.84%</);
-  for (const t of ["按情绪环境", "按当时板位", "按打法", "按持有周期", "权益曲线的形状", "最近还在状态上吗", "值得回头看一眼的"]) assert.match(text, new RegExp(t));
+  for (const t of ["按情绪环境", "按当时板位", "按打法", "按持有周期", "已实现损益曲线 · 含部分卖出", "最近还在状态上吗", "值得回头看一眼的"]) assert.match(text, new RegExp(t));
   assert.match(text, /打板 1\/1 样本少/);
   assert.match(text, /1 天的涨停池没取到/);
   assert.match(text, /1 笔入场日当天还没收盘/);
@@ -280,7 +280,7 @@ test("打法(mode_card):版本表、样本不足不比较", async () => {
   assert.match(text, /首板早封 打板 1 个版本 · 对上 1 笔/);
   assert.match(text, /v1 2026-08-25 打板 1\*/);
   assert.match(text, /不到 \d+ 笔/);
-  assert.match(text, /\+ 新建打法/);
+  assert.match(text, /新建打法/);
   assert.doesNotMatch(text, /模式卡/, "页面上叫打法");
 });
 
@@ -388,10 +388,11 @@ test("哪里亏的:首屏按平均每笔 % 排出亏得最多的几组,样本不
   assert.match(text, /还没有哪一组平均是亏的/, "样例里每组都不到 3 笔");
 });
 
-test("没有交易:起步页三步加一个主操作,不是一句「暂无数据」", async () => {
+test("没有交易:只展示导入与记账操作并说明数据范围", async () => {
   const { text } = await render("RecordsTab.tsx", "RecordsTab", { v: { ...VIEW, rows: [] }, env: done(ENV), hide: false, act: noop });
   assert.match(text, /还没有交易记录/);
-  assert.match(text, /1 · 把成交记进来.*2 · 给每笔标上打法和止损.*3 · 回来看哪里亏的/);
+  assert.match(text, /自动匹配入场当天的情绪和板位.*成交只存在.*记一笔/);
+  assert.doesNotMatch(text, /1 · 把成交记进来/);
   assert.match(text, /导入成交单/);
 });
 

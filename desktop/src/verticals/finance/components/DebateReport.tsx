@@ -26,7 +26,6 @@ export function readableDebate(content: string) {
 
 export function DebateReport({ content }: { content: string }) {
   const [referencesOpen, setReferencesOpen] = useState(false);
-  const [originalOpen, setOriginalOpen] = useState(false);
   const { body, references } = readableDebate(content);
   const outline=useMarkdownOutline(body);
   return <div className="min-w-0">
@@ -44,9 +43,5 @@ export function DebateReport({ content }: { content: string }) {
         {references.map((ref, i) => <li key={ref} className="break-all">〔{i + 1}〕 {ref}</li>)}
       </ol>
     </details>}
-    <details className="mt-1 text-caption text-3" open={originalOpen} onToggle={e => setOriginalOpen(e.currentTarget.open)}>
-      <summary className="cursor-pointer py-1">查看原始正文</summary>
-      {originalOpen && <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-layer p-3 font-mono text-micro text-2">{content}</pre>}
-    </details>
   </div>;
 }

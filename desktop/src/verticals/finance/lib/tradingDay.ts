@@ -13,7 +13,7 @@ import { useLocation, useSearchParams } from "react-router-dom";
 import { create } from "zustand";
 
 import {
-  EMPTY_CALENDAR, ISO_DAY, addDays, beijingToday, calendarForMode, calendarFromEnvelope, defaultMode, isWeekend, mergeCalendarHistory, sessionPhaseNow, snapToTradingDay, stepTradingDay,
+  EMPTY_CALENDAR, ISO_DAY, addDays, beijingToday, calendarForMode, calendarFromEnvelope, dayStatus, defaultMode, isWeekend, latestClosedDay, mergeCalendarHistory, sessionPhaseNow, snapToTradingDay, stepTradingDay,
   type CalendarFacts, type CalendarHistory, type TradingMode,
 } from "./tradingCalendar.ts";
 
@@ -51,15 +51,6 @@ function initialFromLocation(): Pick<TradingDayStore, "picked" | "pickedMode"> {
   } catch { return { picked: null, pickedMode: null }; }
 }
 
-export const useTradingDayStore = create<TradingDayStore>((set) => ({
-  ...initialFromLocation(),
-  phase: "",
-  calendar: EMPTY_CALENDAR,
-  calendarState: "idle",
-  calendarError: null,
-  calendarDay: null,
-  set: (patch) => set(patch),
-}));
 
 /** 日历没取到时的兜底：今天（周末退到周五）当最近交易日。界面会标「日历未核对」 */
 export function fallbackCalendar(today = beijingToday()): CalendarFacts {
@@ -70,6 +61,43 @@ export function fallbackCalendar(today = beijingToday()): CalendarFacts {
 
 const CACHE_KEY = "askill-trade-calendar";
 const HISTORY_KEY = "askill-trade-calendar-history";
+
+/**
+ * 今天取到的日历，本标签页（sessionStorage）和本机（localStorage）各记一份：新开标签页、重开浏览器，
+ * 同一个北京日里不用再等日历接口，复盘日第一帧就定得下来（复盘各分页凭它先发请求，不等页头）。
+ */
+function readCachedCalendar(today: string): CalendarFacts | null {
+  for (const read of [() => sessionStorage, () => localStorage]) {
+    try {
+      const raw = read().getItem(CACHE_KEY);
+      const saved = raw ? JSON.parse(raw) as { day: string; facts: CalendarFacts } : null;
+      if (saved?.day === today && saved.facts?.latest && Array.isArray(saved.facts.tradingDates)) return saved.facts;
+    } catch { /* 存储不可用：看下一处 */ }
+  }
+  return null;
+}
+function writeCachedCalendar(today: string, facts: CalendarFacts) {
+  const raw = JSON.stringify({ day: today, facts });
+  for (const store of [() => sessionStorage, () => localStorage]) {
+    try { store().setItem(CACHE_KEY, raw); } catch { /* 不缓存也能用 */ }
+  }
+}
+
+/** 建 store 时就把今天记住的日历摆上（不等页面的 effect），没有就是空的、等着去取 */
+function initialCalendar(): Pick<TradingDayStore, "calendar" | "calendarState" | "calendarError" | "calendarDay"> {
+  const empty = { calendar: EMPTY_CALENDAR, calendarState: "idle" as const, calendarError: null, calendarDay: null };
+  if (typeof window === "undefined") return empty;
+  const today = beijingToday();
+  const facts = readCachedCalendar(today);
+  return facts ? { calendar: facts, calendarState: "ready", calendarError: null, calendarDay: today } : empty;
+}
+
+export const useTradingDayStore = create<TradingDayStore>((set) => ({
+  ...initialFromLocation(),
+  phase: "",
+  ...initialCalendar(),
+  set: (patch) => set(patch),
+}));
 
 /** 本机的已核对历史；读不到（隐私模式、被清理、格式不对）就当没有 */
 function readHistory(): CalendarHistory | null {
@@ -95,14 +123,11 @@ export function loadTradingCalendar(refresh = false, deps: { today?: string; fet
   const today = deps.today ?? beijingToday();
   if (!refresh && store.calendarState === "ready" && store.calendarDay === today) return Promise.resolve();
   if (!refresh) {
-    try {
-      const raw = sessionStorage.getItem(CACHE_KEY);
-      const saved = raw ? JSON.parse(raw) as { day: string; facts: CalendarFacts } : null;
-      if (saved?.day === today && saved.facts?.latest) {
-        useTradingDayStore.setState({ calendar: saved.facts, calendarState: "ready", calendarError: null, calendarDay: today });
-        return Promise.resolve();
-      }
-    } catch { /* 存储不可用：照常去取 */ }
+    const saved = readCachedCalendar(today);
+    if (saved) {
+      useTradingDayStore.setState({ calendar: saved, calendarState: "ready", calendarError: null, calendarDay: today });
+      return Promise.resolve();
+    }
   }
   if (inflight) return inflight;
   useTradingDayStore.setState({ calendarState: "loading" });
@@ -113,7 +138,7 @@ export function loadTradingCalendar(refresh = false, deps: { today?: string; fet
       const { facts, history } = mergeCalendarHistory(fetched, readHistory());
       writeHistory(history);
       useTradingDayStore.setState({ calendar: facts, calendarState: "ready", calendarError: null, calendarDay: today });
-      try { sessionStorage.setItem(CACHE_KEY, JSON.stringify({ day: today, facts })); } catch { /* 不缓存也能用 */ }
+      writeCachedCalendar(today, facts);
     })
     .catch((e: unknown) => {
       useTradingDayStore.setState({ calendarState: "failed", calendarError: e instanceof Error ? e.message : String(e) });
@@ -135,6 +160,29 @@ export function refreshCalendarIfStale(today = beijingToday(), deps: { fetchCale
 /** 当前生效的日历：没取到就用兜底 */
 export function effectiveCalendar(s: Pick<TradingDayStore, "calendar">): CalendarFacts {
   return s.calendar.latest ? s.calendar : fallbackCalendar();
+}
+
+/**
+ * 复盘日的本机估计：日历核对过（今天取到的或本机记住的）才给，否则 null（照旧等后端定）。
+ * - 跟着最新（date 不给）：最近一个已收盘的交易日 —— 与后端 session.ts 的 review_date 同一口径（盘前 / 盘中看上一交易日，收盘后看今天）。
+ * - 钉了某天：那天在核对范围内是交易日、且已收盘，才给那天；节假日、还没到的日子交给后端说清楚。
+ * 复盘各分页拿它先发请求，不等页头那一次往返；后端定下的日子不一样时以后端为准（页面跟着换）。
+ */
+export function reviewDayGuess(date: string | undefined, s: Pick<TradingDayStore, "calendar" | "calendarState">, now = new Date()): string | null {
+  if (s.calendarState !== "ready" || !s.calendar.latest) return null;
+  const closed = latestClosedDay(s.calendar, now);
+  if (!closed) return null;
+  if (!date) return closed;
+  return date <= closed && dayStatus(date, s.calendar) === "trading" ? date : null;
+}
+
+/** 同上，组件里用：日历一到、时段一变（09:30 / 15:00）跟着重算 */
+export function useReviewDayGuess(date: string | undefined): string | null {
+  // 订阅这三项只为跟着重画；值从 getState 现读（服务端渲染时 zustand 给的是初始状态，读不到已经备好的日历）
+  useTradingDayStore((s) => s.calendar);
+  useTradingDayStore((s) => s.calendarState);
+  useTradingDayStore((s) => s.phase);
+  return reviewDayGuess(date, useTradingDayStore.getState());
 }
 
 export interface TradingDay {
@@ -172,10 +220,11 @@ export type TradingDayState = Pick<TradingDay, "date" | "mode" | "isLatest" | "l
  */
 export function computeTradingDay(s: Pick<TradingDayStore, "picked" | "pickedMode" | "calendar" | "calendarState">, now = new Date()): TradingDayState {
   const cal = effectiveCalendar(s);
-  const mode = s.pickedMode ?? defaultMode(s.picked && s.picked < cal.latest! ? s.picked : cal.latest!, cal, now);
+  const pickedMode = s.pickedMode;
+  const mode = pickedMode ?? defaultMode(s.picked && s.picked < cal.latest! ? s.picked : cal.latest!, cal, now);
   const latest = calendarForMode(mode, cal, now).latest!;
   // 用户钉了时态才按时态限制能走到哪天；时态跟着日子走时（没钉），能一路走回今天，走到今天自动变回盘中
-  const navCalendar = s.pickedMode ? calendarForMode(s.pickedMode, cal, now) : cal;
+  const navCalendar = pickedMode ? calendarForMode(pickedMode, cal, now) : cal;
   const date = s.picked && s.picked <= navCalendar.latest! ? s.picked : latest;
   return {
     date, latest, mode, calendar: cal, navCalendar, calendarState: s.calendarState,
@@ -311,7 +360,7 @@ export function paramsForTradingDay(prev: URLSearchParams, picked: string | null
   const next = new URLSearchParams(prev);
   if (picked) next.set("date", picked); else next.delete("date");
   if (mode) next.set("mode", mode); else next.delete("mode");
-  if (dateChanged) for (const k of ["reminder", "reminderDay", "sampleDate"]) next.delete(k);
+  if (dateChanged) for (const k of ["reminder", "reminderDay", "sampleDate", "archive"]) next.delete(k);
   return next;
 }
 

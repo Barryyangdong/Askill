@@ -3,12 +3,14 @@
  * 🔴 不预填任何规则内容:那就成了我们在教用户怎么交易。
  */
 import { useState } from "react";
-import { Loader2, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { Loader2, Plus, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { pctSigned, rateDelta, ratePct, tone, type ModeCardPerf, type Modes } from "@/lib/journal";
-import { BTN, BTN_GHOST, INPUT, Panel } from "./bits";
+import { INPUT, Panel } from "./bits";
 import type { Act } from "./forms";
 import { errText } from "./useJournal";
+import { clearDraft, readDraft, writeDraft } from "@/lib/useDraft";
 
 const TEXT_FIELDS = [
   ["setup", "什么情况下做"], ["entry", "怎么进"], ["exit", "怎么出"], ["sizing", "仓位"], ["phase", "适用的情绪阶段"],
@@ -22,8 +24,18 @@ const draftOf = (c: ModeCardPerf): Draft => {
   return { card_id: c.id, name: c.name, playbook: v?.playbook || c.playbook, changes: "", text: { setup: v?.setup ?? "", entry: v?.entry ?? "", exit: v?.exit ?? "", sizing: v?.sizing ?? "", phase: v?.phase ?? "" } };
 };
 
-function Editor({ draft, playbooks, act, onDone }: { draft: Draft; playbooks: readonly string[]; act: Act; onDone: () => void }) {
-  const [d, setD] = useState(draft);
+/** 打法各段文字的草稿键：带打法编号（新建的是 new），不串到别的打法 */
+const modeDraftKey = (cardId: string | null, k: TextKey) => `mode-card:${cardId ?? "new"}:${k}`;
+
+function Editor({ draft, playbooks, act, onDone: close }: { draft: Draft; playbooks: readonly string[]; act: Act; onDone: () => void }) {
+  // 各段文字没保存前留草稿（刷新后再点开还在）；保存成功或取消就删
+  const [d, setD] = useState<Draft>(() => {
+    const text = { ...draft.text };
+    for (const [k] of TEXT_FIELDS) text[k] = readDraft(modeDraftKey(draft.card_id, k)) || text[k];
+    return { ...draft, text };
+  });
+  const setText = (k: TextKey, value: string) => { setD((prev) => ({ ...prev, text: { ...prev.text, [k]: value } })); writeDraft(modeDraftKey(draft.card_id, k), value === draft.text[k] ? "" : value); };
+  const onDone = () => { for (const [k] of TEXT_FIELDS) clearDraft(modeDraftKey(draft.card_id, k)); close(); };
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   const save = async () => {
@@ -50,7 +62,7 @@ function Editor({ draft, playbooks, act, onDone }: { draft: Draft; playbooks: re
       {TEXT_FIELDS.map(([k, label]) => (
         <label key={k} className="block text-xs">
           <span className="text-muted-foreground">{label}</span>
-          <textarea rows={2} value={d.text[k]} onChange={(e) => setD({ ...d, text: { ...d.text, [k]: e.target.value } })} className={cn(INPUT, "mt-1 h-auto w-full resize-y py-1.5 text-caption")} />
+          <textarea rows={2} value={d.text[k]} onChange={(e) => setText(k, e.target.value)} className={cn(INPUT, "mt-1 h-auto w-full resize-y py-1.5 text-caption")} />
         </label>
       ))}
       {d.card_id && (
@@ -60,8 +72,8 @@ function Editor({ draft, playbooks, act, onDone }: { draft: Draft; playbooks: re
         {d.card_id ? "打法或上面五段有改动就开一个新版本，从明天起生效；今天和以前的交易仍按原版本统计。只改名字不开新版本。" : "第一版从今天起生效，不回溯到更早的交易。"}
       </p>
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" onClick={save} disabled={busy} className={BTN}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}保存</button>
-        <button type="button" onClick={onDone} className={BTN_GHOST}>取消</button>
+        <Button variant="primary" onClick={save} disabled={busy}>{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}保存</Button>
+        <Button size="sm" onClick={onDone}>取消</Button>
         {msg && <p role="status" className="text-xs text-destructive err-icon">{msg}</p>}
       </div>
     </div>
@@ -77,7 +89,7 @@ function CardView({ c, minPer, onEdit, onDelete }: { c: ModeCardPerf; minPer: nu
         <span className="rounded bg-muted px-1.5 py-0.5 text-micro">{c.playbook}</span>
         <span className="text-muted-foreground">{c.version_count} 个版本 · 对上 {c.matched_trades} 笔</span>
         <span className="ml-auto flex items-center gap-1.5">
-          <button type="button" onClick={onEdit} className={BTN_GHOST}>编辑</button>
+          <Button size="sm" onClick={onEdit}>编辑</Button>
           <button type="button" onClick={onDelete} aria-label={`删除打法「${c.name}」`} title="删除这条打法" className="p-1 text-3 hover:text-destructive"><Trash2 className="h-3.5 w-3.5" /></button>
         </span>
       </div>
@@ -139,7 +151,7 @@ export function ModesTab({ modes, playbooks, act }: { modes: Modes; playbooks: r
   return (
     <Panel title="我这套打法"
       hint="打法改过之后，改动前后的统计不能混在一起算：混了那个平均数谁都用不上。写下来并带版本，业绩就能按版本分段，回答「上次那个改动到底是好是坏」；也给「按计划」一个具体的参照。胜率不算持平，和「自我体检」同一口径。"
-      actions={!editing && <button type="button" onClick={() => setEditing(blank(playbooks[0] ?? ""))} className={BTN}>+ 新建打法</button>}>
+      actions={!editing && <Button size="sm" icon={<Plus />} onClick={() => setEditing(blank(playbooks[0] ?? ""))}>新建打法</Button>}>
       {editing && <div className="mb-3"><Editor key={editing.card_id ?? "new"} draft={editing} playbooks={playbooks} act={act} onDone={() => setEditing(null)} /></div>}
       {msg && <p role="status" className="mb-2 text-xs text-destructive err-icon">{msg}</p>}
       {!modes.available ? <p className="text-xs text-muted-foreground">{modes.reason}。</p> : (

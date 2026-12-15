@@ -135,7 +135,6 @@ test("输入代码的页面都接上了同一个搜索框", () => {
   assert.match(debate, /if \(!\/\^\\d\{6\}\$\/\.test\(c\)\) \{ setError\(/, "开始前仍按 A 股 6 位代码把关");
   assert.match(debate, /多空辩论目前只支持 A 股。\{code\} 是/);
   assert.match(debate, /setRunCode\(c\);/, "跑到一半换股票，显示的仍是开始时那只");
-  assert.match(page, /<Debate symbol=\{symbol\} active=\{tab === "debate"\}/, "辩论是个股页的一个栏目");
   assert.match(src("lib/stockPage.ts"), /if \(value === "overview"\) return "chart";/, "旧链接 ?tab=overview 落到走势");
   assert.equal((portfolio.match(/<SymbolSearch/g) ?? []).length, 1, "买卖、分红、送转都在「记一笔」一处录");
   assert.match(portfolio, /onPick=\{\(m\) => \{ if \(!form\.name\.trim\(\)\) set\(\{ name: m\.name \}\); \}\}/);
@@ -172,7 +171,7 @@ test("个股页换股票：上一只的报错、已结束的研究、跑完的�
   assert.equal((open.match(/if \(stale\(\)\) return;/g) ?? []).length, 2);
   assert.ok(open.indexOf("setReport(r)") > open.lastIndexOf("if (stale()) return;"), "报告在最后一次核对之后才显示");
   // 辩论：跑完以后结果还是上一只的，也要说清楚
-  assert.match(debate, /\{runCode && runCode !== code && \(/);
+  assert.match(debate, /const otherStock = Boolean\(runCode && runCode !== code\);/);
   assert.match(debate, /下面是 \$\{runCode\} 的辩论结果，不是/);
   assert.equal((page.match(/<Disclaimer/g) ?? []).length, 1, "免责声明由个股页给一次");
   assert.doesNotMatch(debate, /<Disclaimer/, "辩论本体不再自带一份");

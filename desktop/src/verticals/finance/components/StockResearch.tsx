@@ -3,11 +3,13 @@ import { useSearchParams } from "react-router-dom";
 import { Play, Loader2, Share2 } from "lucide-react";
 import { SegmentedToggle } from "@/components/ui/SegmentedToggle";
 import { Panel } from "@/components/ui/Panel";
+import { Button } from "@/components/ui/Button";
+import { InfoButton } from "@/components/ui/InfoButton";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { backend, ApiError, type RunListItem, type ResearchStatus } from "@/lib/backend";
 import { ResearchReport } from "./ResearchReport";
 import { SaveNoteButton } from "./ui/SaveNoteButton";
-import { ResearchProgress } from "./ResearchProgress";
+import { ResearchPreview, ResearchProgress } from "./ResearchProgress";
 import { marketOfSymbol, normalizeMarketSymbol } from "@/lib/marketSymbol";
 import { ResearchRunItem, ResearchFailureNotice } from "./ResearchRunItem";
 import { ReportCompare } from "./ReportCompare";
@@ -43,7 +45,7 @@ export const STATUS_CN: Record<string, string> = {
   finalizing: "正在归档收尾（已不能取消）",
   cancelled: "已取消",
   failed: "失败",
-  pending: "待跑",
+  pending: "待运行",
   incomplete: "资料不完整",
   unvalidated: "未通过校验",
 };
@@ -339,37 +341,32 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
   const shownRuns = chartSymbol && !archiveAll ? mineRuns : runs;
 
   return <div className="sp-stack">
-    <Panel title="跑一次研究" meta={chartSymbol ? (stockName ? `${stockName}（${chartSymbol}）` : chartSymbol) : undefined}>
+    <Panel title="跑一次研究" meta={chartSymbol ? (stockName ? `${stockName}（${chartSymbol}）` : chartSymbol) : undefined}
+      info={<InfoButton label="研究怎么跑">
+        {/* 不用固定时长承诺掩盖不同来源和校验重试的差异。 */}
+        <p>公司画像 → 财务 → 一致预期 → 估值 → 风险 → 成稿。会多轮调用你接入的模型、消耗你自己的额度，资料范围和校验重试都会影响用时。</p>
+        <p>报告里每个数字带证据编号，点开能追到来源和计算。</p>
+      </InfoButton>}>
+      {!activeRun && <ResearchPreview labels={STAGE_CN} scope={scope} />}
       <div className="flex flex-wrap items-center gap-2">
-        <select aria-label="取数范围" value={scope} onChange={(e) => setScope(e.target.value as "core" | "full")}
-          className="h-8 rounded border border-line-strong bg-selected px-2 text-body outline-none focus:border-accent">
-          <option value="core">核心取数（快，够形成判断）</option>
-          <option value="full">完整取数（含扩展数据，较慢）</option>
-        </select>
-        <button
-          onClick={() => void start()}
-          disabled={!chartSymbol || starting || researchBusy}
-          className="inline-flex h-8 items-center gap-1.5 rounded bg-accent px-3 text-body font-medium text-white hover:bg-accent/90 disabled:opacity-50"
-        >
-          {starting || activeRun?.status === "running" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" strokeWidth={1.75} />}
-          开始
-        </button>
+        <SegmentedToggle label="取数范围" size="md" value={scope} disabled={researchBusy || starting}
+          options={[{key: "core", label: "核心取数"}, {key: "full", label: "完整取数"}]}
+          onChange={(v: "core" | "full") => setScope(v)} />
+        <Button variant="primary" onClick={() => void start()} disabled={!chartSymbol || starting || researchBusy}
+          icon={starting || activeRun?.status === "running" ? <Loader2 className="animate-spin" /> : <Play strokeWidth={1.75} />}>开始</Button>
         {(activeRun?.status === "running" || activeRun?.status === "cancelling") && (
-          <button onClick={() => void cancel()} disabled={cancelling || activeRun.status === "cancelling"}
-            className="h-8 rounded border border-line-strong px-3 text-body text-1 hover:bg-layer disabled:opacity-50">
+          <Button onClick={() => void cancel()} disabled={cancelling || activeRun.status === "cancelling"}>
             {cancelling || activeRun.status === "cancelling" ? "正在取消，等待后台停止…" : "取消研究"}
-          </button>
+          </Button>
         )}
       </div>
       {!chartSymbol && <p className="mt-2.5 text-caption text-2">先在页头选一只股票。</p>}
       {researchBusy && activeCode !== chartSymbol && (
         <p className="mt-2.5 text-caption text-warn">下面还在跑的是 {activeCode ?? "另一只股票"} 的研究；它结束后才能为当前这只开始。</p>
       )}
-      {/* 不用固定时长承诺掩盖不同来源和校验重试的差异。 */}
-      <p className="mt-2.5 text-caption leading-relaxed text-3">
-        公司画像 → 财务 → 一致预期 → 估值 → 风险 → 成稿。会多轮调用你接入的模型、消耗你自己的额度，可能需要数十分钟或更久。
-        报告里每个数字带证据编号，点开能追到来源和计算。
-      </p>
+      {activeRun && !researchBusy && <p className="mt-2.5 text-caption text-3">
+        {scope === "full" ? "下一次包含扩展数据，耗时较长。" : "下一次优先收集关键证据。"}研究可能需要数十分钟或更久。
+      </p>}
       {err && <p role="alert" className="mt-2 text-caption text-1 err-icon">{err}</p>}
       {confirm && confirm.code === chartSymbol && <p role="status" className="mt-2 text-caption text-1">{confirm.text}</p>}
       {/* 🔴 轮询断了要说话:停掉却不说,页面会一直显示"进行中"、开始按钮一直禁用,
@@ -380,13 +377,14 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
     {activeRun && (
       <Panel>
         <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h3 className="font-mono text-body font-semibold text-1">{activeRun.run_id}</h3>
+          <h3 className="text-body font-semibold text-1">{activeCode || "个股"} · 研究进度</h3>
           <span className="rounded-xs bg-layer px-1.5 py-0.5 text-micro text-2">{(activeRun.status && STATUS_CN[activeRun.status]) ?? activeRun.status}</span>
           {activeRun.evidence_count !== null && <span className="num text-caption text-3">证据 {activeRun.evidence_count} 条</span>}
           {activeRun.calculation_count !== null && <span className="num text-caption text-3">计算 {activeRun.calculation_count} 项</span>}
+          <span className="ml-auto break-all font-mono text-micro text-3">{activeRun.run_id}</span>
         </div>
         {/* 阶段逐个显示 —— 用户要知道它在哪一步，而不是看一个转圈 */}
-        <ResearchProgress run={activeRun} labels={STAGE_CN} statuses={STATUS_CN} />
+        <ResearchProgress key={activeRun.run_id} run={activeRun} labels={STAGE_CN} statuses={STATUS_CN} />
         {activeRun.failure && <ResearchFailureNotice failure={activeRun.failure} />}
       </Panel>
     )}
@@ -397,10 +395,8 @@ export function StockResearch({ symbol: chartSymbol, name: stockName, picked, ac
           <h3 className="text-body font-semibold text-1"><span className="font-mono">{report.run_id}</span> 的报告</h3>
           {report.availability === "ready" && report.report && <SaveNoteButton kind="研究报告" title={`研究报告 · ${report.run_id}`} content={report.report} context={{symbol: chartSymbol}} />}
           {/* 分享卡只给通过最终校验的报告(后端同一个判据,也会拒) */}
-          {report.availability === "ready" && <button type="button" onClick={() => setSharing((v) => !v)} aria-expanded={sharing}
-            className="ml-auto inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer">
-            <Share2 className="h-3.5 w-3.5" strokeWidth={1.75} /> {sharing ? "收起分享卡" : "分享卡"}
-          </button>}
+          {report.availability === "ready" && <Button size="sm" className="ml-auto" onClick={() => setSharing((v) => !v)} aria-expanded={sharing}
+            icon={<Share2 strokeWidth={1.75} />}>{sharing ? "收起分享卡" : "分享卡"}</Button>}
         </div>
         {sharing && report.availability === "ready" && <ShareCardPanel runId={report.run_id} />}
         <ResearchReport result={report} />

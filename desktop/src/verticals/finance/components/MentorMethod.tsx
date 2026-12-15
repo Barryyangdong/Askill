@@ -1,5 +1,8 @@
+import { MentorMatrix } from './MentorMatrix';
+import { useRead } from '@/lib/query/useRead';
+import { queryKeys } from '@/lib/query/keys';
 // 「他的打法」：人格档案的可读版。周期观 → 常用打法 → 原则与禁区 → 交割单里的实际做法 → 打法演变 → 说话方式 → 档案缺口。
-import { useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { TriangleAlert } from 'lucide-react';
 import { hallApi, type Persona, type PersonaMode, type PersonaSources, type PersonaStage, type PersonaView } from '@/lib/mentorHall';
 import { shortModeTitle } from '@/lib/mentorJournal';
@@ -104,15 +107,45 @@ function Lines({title, tone, items, links, tip}: {title: string; tone?: 'warn'; 
   </Block>;
 }
 
-export function MentorMethodView({view}: {view: Extract<PersonaView, {available: true}>}) {
+interface FocusProps {
+  onTrain?: (mode:string)=>void;
+  initialStage?: string;
+  initialMode?: string;
+  onOpen?: (stage: string, mode: string) => void;
+}
+
+export function MentorMethodView({view, initialStage, initialMode, onOpen, onTrain}: {view: Extract<PersonaView, {available: true}>} & FocusProps) {
   const {persona, sources} = view;
   const links = sources?.links ?? null;
-  const [stageId, setStage] = useState(persona.cycle.stages[0]?.id ?? '');
-  const [modeId, setMode] = useState(persona.modes[0]?.id ?? '');
+  const [pick, setPick] = useState<{ stage: string; mode: string }>();
+  const stageId = pick?.stage ?? persona.cycle.stages.find(s => s.id === initialStage)?.id ?? persona.cycle.stages[0]?.id ?? '';
+  const modeId = pick?.mode ?? persona.modes.find(m => m.id === initialMode && m.stages.includes(stageId))?.id
+    ?? persona.modes.find(m => m.stages.includes(stageId))?.id ?? '';
+  function choose(stage: string, mode: string) { setPick({ stage, mode }); }
+  function changeStage(stage: string) {
+    choose(stage, persona.modes.find(m => m.id === modeId && m.stages.includes(stage))?.id
+      ?? persona.modes.find(m => m.stages.includes(stage))?.id ?? '');
+  }
+  function changeMode(mode: string) {
+    const ids = persona.modes.find(m => m.id === mode)?.stages ?? [];
+    choose(ids.includes(stageId) ? stageId : ids[0] ?? '', mode);
+  }
+  function reveal(id: "mh-modes" | "mh-cycle") {
+    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({block:"nearest"}));
+  }
+  const matrix = <MentorMatrix persona={persona} links={links} stageId={stageId} modeId={modeId}
+    onPick={choose} onOpen={onOpen}/>;
+  if (onOpen) return matrix;
   const behavior = persona.behavior ?? [];
   const conflicts = behavior.filter(b => b.conflict).length;
-  const jump = (id: string) => { if (typeof document !== 'undefined') document.getElementById(id)?.scrollIntoView?.({block: 'start', behavior: 'smooth'}); };
+
   return <article className="mh-method" aria-label={persona.name + '的打法'}>
+    {onTrain&&modeId&&<div className="flex flex-wrap items-center gap-3 rounded-lg border border-line p-2">
+      <button type="button" className="mentor-button is-primary" onClick={()=>onTrain(modeId)}>按「{shortModeTitle(persona.modes.find(m=>m.id===modeId)!.title)}」盲练 ↗</button>
+      <span className="text-caption text-3">先写依据与失效条件，再核对次日市场事实</span>
+    </div>}
+    {matrix}
+    <details className="mx-profile"><summary>人物画像与资料范围</summary>
     <section className="mh-hero mh-portrait" aria-label="人物画像">
       <div className="mh-hero-top">
         <span className="mh-stage-badge">{persona.name}</span>
@@ -128,9 +161,10 @@ export function MentorMethodView({view}: {view: Extract<PersonaView, {available:
         <li>{sources ? <>出处可点开原帖</> : <>出处 <span className="num">{view.refCount}</span> 条（本机没有原帖索引，不能点开）</>}</li>
       </ul>
     </section>
+    </details>
 
-    <div id="mh-cycle"><Cycle persona={persona} links={links} stageId={stageId} onStage={setStage} onMode={id => { setMode(id); jump('mh-modes'); }}/></div>
-    <div id="mh-modes"><Modes persona={persona} links={links} modeId={modeId} onMode={setMode} onStage={id => { setStage(id); jump('mh-cycle'); }}/></div>
+    <div id="mh-cycle"><Cycle persona={persona} links={links} stageId={stageId} onStage={changeStage} onMode={id => {changeMode(id); reveal("mh-modes");}}/></div>
+    <div id="mh-modes"><Modes persona={persona} links={links} modeId={modeId} onMode={changeMode} onStage={id => {changeStage(id); reveal("mh-cycle");}}/></div>
 
     <div className="mh-split mh-split-even">
       <Lines title="原则" items={persona.principles} links={links} tip="他反复说、也反复照做的话。"/>
@@ -155,10 +189,10 @@ export function MentorMethodView({view}: {view: Extract<PersonaView, {available:
       </li>)}</ol>
     </Block>}
 
-    <div className="mh-split mh-split-even">
-      <Block title="他怎么说话" count={persona.voice.traits.length} tip={<InfoTip label="说话方式说明">手记的口气照这几条写。</InfoTip>}>
+    <div className={persona.voice ? "mh-split mh-split-even" : undefined}>
+      {persona.voice && <Block title="他怎么说话" count={persona.voice.traits.length} tip={<InfoTip label="说话方式说明">手记的口气照这几条写。</InfoTip>}>
         <ul className="mh-plain-list">{persona.voice.traits.map((t, i) => <li key={i}><span className="mh-dot" aria-hidden="true"/><span><Prose text={t}/></span></li>)}</ul>
-      </Block>
+      </Block>}
       <Block title="这份档案不知道的事" count={persona.gaps.length} tip={<InfoTip label="档案缺口说明">原帖没讲、或者资料不够的地方。碰到这些，手记不该说得很肯定。</InfoTip>}>
         {persona.gaps.length ? <ul className="mh-plain-list mh-gap-list">{persona.gaps.map((g, i) => <li key={i}><span className="mh-dot" aria-hidden="true"/><span><Prose text={g}/></span></li>)}</ul>
           : <p className="mh-empty mh-pad">没有记录缺口。</p>}
@@ -167,19 +201,10 @@ export function MentorMethodView({view}: {view: Extract<PersonaView, {available:
   </article>;
 }
 
-export function MentorMethod({mentorId}: {mentorId: string}) {
-  const [view, setView] = useState<PersonaView>();
-  const [error, setError] = useState('');
-  const [retry, setRetry] = useState(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    setView(undefined); setError('');
-    hallApi.persona(mentorId, controller.signal).then(
-      data => { if (!controller.signal.aborted) setView(data); },
-      e => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : '档案没读到'); });
-    return () => controller.abort();
-  }, [mentorId, retry]);
-  if (!view) return <DataState loading={!error} error={error} errorTitle="档案没读到" onRetry={() => setRetry(n => n + 1)} skeleton="text" rows={6} className="mh-block mh-pad"/>;
+export function MentorMethod({mentorId, ...focus}: {mentorId: string} & FocusProps) {
+  // 查询层（kb，只在内存）：换个人物再换回来直接出
+  const { data: view, error, retry } = useRead<PersonaView>(queryKeys.kb.any('mentor-persona', mentorId), signal => hallApi.persona(mentorId, signal), { staleTime: 10 * 60_000, fallbackError: '档案没读到' });
+  if (!view) return <DataState loading={!error} error={error} errorTitle="档案没读到" onRetry={retry} skeleton="text" rows={6} className="mh-block mh-pad"/>;
   if (!view.available) return <DataState status="empty" emptyText="这位还没有蒸馏出档案。" className="mh-block mh-pad"/>;
-  return <MentorMethodView key={mentorId} view={view}/>;
+  return <MentorMethodView key={mentorId} view={view} {...focus}/>;
 }

@@ -1,5 +1,6 @@
 import { backtestSourceKey, backtestJobParams, pendingBacktestTurn, readPendingTurn, savePendingTurn } from "../lib/backtestLocation";
 import {BacktestProgress} from '../components/BacktestProgress';
+import { SimulationTrace } from "../components/SimulationTrace";
 import {BacktestOutcome} from '../components/BacktestOutcome';
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -8,12 +9,15 @@ import { Bot, Loader2, Plus, Send, UserRound } from "lucide-react";
 import {ReportAnswer} from "../components/ReportAnswer";
 
 import { PageHeader } from "@/components/ui/PageHeader";
-import { Button } from "@/components/ui/Button";
+import { IconButton } from "@/components/ui/IconButton";
+import { InfoButton } from "@/components/ui/InfoButton";
+import { ToolbarGroup } from "@/components/ui/Toolbar";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { ReportHistory } from "@/components/ui/ReportHistory";
 import { JourneyLink } from "../components/JourneyLink";
 import { BacktestCharts } from "@/components/BacktestCharts";
 import { backend, ApiError, friendlyAgentError } from "@/lib/backend";
+import { useDraft } from "@/lib/useDraft";
 import { hydrateNotes, loadNotes, type Note } from "@/lib/notes";
 import { appendixMarkdown, parseBacktestView, type BacktestView } from "@/lib/backtestView";
 import { useAiPage } from "../../../core/ai/pageContext";
@@ -25,6 +29,20 @@ interface Message { id: string; role: "user" | "agent"; content: string }
 // #34：明文局域网页面不提供 crypto.randomUUID；这里只生成 UI 标识，不作为鉴权凭据。
 const id = () => `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 const session = () => `bt-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`.slice(0, 24);
+
+export function BacktestFigures({view,hide}:{view:BacktestView|null;hide:boolean}) {
+  if(hide)return view?<p role="status" className="text-caption text-3">隐私模式已隐藏权益曲线和费用明细。</p>:null;
+  return <>{view && <BacktestCharts view={view} />}</>;
+}
+
+export function BacktestInput({draft,hide,running,onChange,onSend}:{draft:string;hide:boolean;running:boolean;onChange:(v:string)=>void;onSend:()=>void}) {
+  return <textarea aria-label="回测问题" value={hide?(draft?"••••":""):draft}
+    onChange={e=>{ if(!hide)onChange(e.target.value); }}
+    onKeyDown={e=>{ if(!hide && e.key==="Enter" && !e.shiftKey && !isImeComposing(e)){e.preventDefault();onSend();} }}
+    disabled={running||hide} rows={2}
+    placeholder={hide?"退出隐私模式后可编辑和发送":"例如：验证过去五年，某个均线策略在贵州茅台上是否跑赢买入持有…"} title="Enter 发送，Shift+Enter 换行"
+    className="max-h-36 min-h-[52px] flex-1 resize-none bg-transparent px-2 py-1.5 text-body outline-none placeholder:text-3 disabled:opacity-50" />;
+}
 
 export function Backtest() {
   const [params]=useSearchParams();
@@ -39,7 +57,8 @@ function BacktestWorkspace() {
   const [jobPhase,setJobPhase]=useState("正在提交");
   const [jobStarted,setJobStarted]=useState(0);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [draft, setDraft] = useState(restored?.text ?? "");
+  // 没发出去的话留草稿（刷新后回来还在）；发出去或开新会话就删
+  const [draft, setDraft] = useDraft(`backtest-chat:${backtestSourceKey(params)}`, restored?.text ?? "");
   const [running, setRunning] = useState(Boolean(jobId));
   const [notes, setNotes] = useState<Note[]>(loadNotes);
   const [archiveError, setArchiveError] = useState("");
@@ -58,7 +77,7 @@ function BacktestWorkspace() {
   useEffect(() => () => { sendVersion.current++; }, []);
   useAiPage({
     key: "backtest-agent", title: "AI 回测",
-    context: lastReport || "回测 Agent：先通过对话厘清假设与规则，再调用真实回测工具，完成后自动生成并归档报告。",
+    context: (!hide && lastReport) || "回测 Agent：先通过对话厘清假设与规则，再调用真实回测工具，完成后自动生成并归档报告。",
     suggestions: ["这份回测最关键的限制是什么", "结果相对基准说明什么", "这个假设还缺哪种验证"],
   });
 
@@ -122,7 +141,7 @@ function BacktestWorkspace() {
   },[jobId]);
 
   const send = async () => {
-    const text=draft.trim();if(!text||running)return;
+    const text=draft.trim();if(hide||!text||running)return;
     const version=++sendVersion.current;
     setParams(previous=>backtestJobParams(previous), {replace:true});
     setRunning(true);setArchiveError('');setDraft('');setResult(null);setView(null);setLastReport('');setJobStarted(Date.now());setJobPhase('catalog');
@@ -142,29 +161,33 @@ function BacktestWorkspace() {
 
   return (
     <div className="space-y-5">
-      <PageHeader title="AI 回测" description="战法库的规则编辑器写不出来的问题，比如均线、指标、单只股票、自定义区间，用对话让 AI 调回测工具：它先补问缺的条件，再调用正式回测工具，报告写明问题、假设、逻辑和结果，自动存进研究记录。"
-        actions={messages.length > 0 && <Button size="sm" variant="secondary" disabled={running} onClick={reset} icon={<Plus strokeWidth={1.75} />}>
-          新建会话
-        </Button>} />
+      <PageHeader title="AI 回测" actionsLabel="AI 回测工具"
+        info={<InfoButton label="AI 回测说明">
+          <p>战法库的规则编辑器写不出来的问题，比如均线、指标、单只股票、自定义区间，用对话让 AI 调回测工具：它先补问缺的条件，再调用正式回测工具，报告写明问题、假设、逻辑和结果，自动存进研究记录。</p>
+          <p>可以离开或刷新页面，任务在后台继续；完整结果保留在任务中心，报告由服务端归档。</p>
+        </InfoButton>}
+        actions={messages.length > 0 && <ToolbarGroup><IconButton primary label="新建会话" icon={<Plus />} noTooltip disabled={running} onClick={reset}>新建会话</IconButton></ToolbarGroup>} />
 
 
-      {messages.length||jobId||running?<details className="mb-3 text-caption"><summary className="cursor-pointer text-2 hover:text-1">实验预设与规则说明</summary><div className="mt-3"><BacktestStarters disabled={running} onChoose={text=>setDraft(text)}/></div></details>:<BacktestStarters disabled={running} onChoose={text=>setDraft(text)} />}
+      {messages.length||jobId||running?<details className="mb-3 text-caption"><summary className="cursor-pointer text-2 hover:text-1">实验预设与规则说明</summary><div className="mt-3"><BacktestStarters draft={hide?"":draft} disabled={running||hide} onChoose={text=>setDraft(text)}/></div></details>:<BacktestStarters draft={hide?"":draft} disabled={running||hide} onChoose={text=>setDraft(text)} />}
       <BacktestOutcome result={result} hide={hide}/>
+      {jobId&&<SimulationTrace key={jobId} job={jobId} result={result} hide={hide} view={view}/>}
       <section className="ai-surface overflow-hidden">
         <div className="ai-surface-header flex h-10 items-center gap-2 px-4">
           <Bot className="h-4 w-4 text-2" strokeWidth={1.75} />
           <p className="text-body font-semibold">回测 Agent</p>
         </div>
 
-        <div className="min-h-[320px] max-h-[620px] space-y-4 overflow-y-auto px-4 py-4">
-          {messages.length === 0 && !running && <div className="mx-auto flex max-w-xl flex-col items-center py-14 text-center">
+        <div className="max-h-[620px] space-y-4 overflow-y-auto px-4 py-4">
+          {messages.length === 0 && !running && <div className="mx-auto flex max-w-xl flex-col items-center py-5 text-center">
             <p className="text-title font-medium text-1">想验证什么，直接说。</p>
-            <p className="mt-2 text-body leading-6 text-2">可以从一句不完整的想法开始。Agent 会判断还缺哪些标的、时间范围、规则或对照，再继续追问。</p>
+            <p className="mt-2 text-body leading-6 text-2">AI 会先确认标的、区间和规则，再调用回测工具。</p>
           </div>}
-          {messages.map((m) => <div key={m.id} className={`flex gap-3 ${m.role === "user" ? "justify-end" : "justify-start"}`}>
+          {hide && (messages.length>0 || !!draft) && <p role="status" className="text-caption text-3">隐私模式已隐藏对话、草稿与报告正文。退出后可继续编辑。</p>}
+          {!hide && messages.map((m) => <div key={m.id} className={`flex gap-3 ${m.role === "user" ? "justify-end" : "justify-start"}`}>
             {m.role === "agent" && <div className="mt-1 grid h-6 w-6 shrink-0 place-items-center rounded bg-layer text-2"><Bot className="h-3.5 w-3.5" strokeWidth={1.75} /></div>}
             <div className={`max-w-[86%] px-3 py-2 text-body leading-6 ${m.role === "user" ? "ai-message-user" : "ai-message-assistant"}`}>
-              {m.role === "agent" ? <details open><summary className="cursor-pointer text-caption text-2 hover:text-1">{m.content.length<2400?'Agent 回复':'完整报告、假设与数据口径'}</summary><div className="prose prose-sm dark:prose-invert mt-2 max-w-none prose-table:text-sm"><ReportAnswer content={shown(m.content)} displayName={hide ? maskPrivateText : undefined} /></div></details> : <div className="whitespace-pre-wrap">{shown(m.content)}</div>}
+              {m.role === "agent" ? <details open><summary className="cursor-pointer text-caption text-2 hover:text-1">{m.content.length<2400?'AI 回复':'完整报告、假设与数据口径'}</summary><div className="prose prose-sm dark:prose-invert mt-2 max-w-none prose-table:text-sm"><ReportAnswer content={shown(m.content)} displayName={hide ? maskPrivateText : undefined} /></div></details> : <div className="whitespace-pre-wrap">{shown(m.content)}</div>}
             </div>
             {m.role === "user" && <div className="mt-1 grid h-6 w-6 shrink-0 place-items-center rounded bg-layer text-3"><UserRound className="h-3.5 w-3.5" strokeWidth={1.75} /></div>}
           </div>)}
@@ -177,25 +200,21 @@ function BacktestWorkspace() {
 
         <div className="ai-composer border-t border-line p-3">
           <div className="ai-input flex items-end gap-2 border p-1.5">
-            <textarea value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !isImeComposing(e)) { e.preventDefault(); void send(); }
-            }} disabled={running} rows={2}
-              placeholder="例如：验证过去五年，某个均线策略在贵州茅台上是否跑赢买入持有…（Shift+Enter 换行）"
-              className="max-h-36 min-h-[52px] flex-1 resize-none bg-transparent px-2 py-1.5 text-body outline-none placeholder:text-3 disabled:opacity-50" />
-            <button onClick={() => void send()} disabled={!draft.trim() || running}
+            <BacktestInput draft={draft} hide={hide} running={running} onChange={setDraft} onSend={()=>void send()}/>
+            <button onClick={() => void send()} disabled={hide || !draft.trim() || running}
               className="ai-send grid h-8 w-8 shrink-0 place-items-center rounded transition-opacity disabled:opacity-35" aria-label="发送">
               {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
             </button>
           </div>
-          <p className="mt-2 text-center text-caption text-3">可以离开或刷新页面，任务在后台继续；完整结果保留在任务中心，报告由服务端归档。</p>
+          {running && <p className="mt-2 text-center text-caption text-3">可离开页面，进度与结果保留在任务中心。</p>}
           {archiveError && <p className="mt-2 text-center text-caption text-1 err-icon">{archiveError}</p>}
         </div>
       </section>
 
-      {view && <BacktestCharts view={view} />}
+      <BacktestFigures view={view} hide={hide}/>
 
       {jobId && <p className="mb-3 text-caption"><JourneyLink className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={`/tasks?job=${encodeURIComponent(jobId)}`}>返回本轮任务</JourneyLink></p>}
-      <ReportHistory kind="回测" notes={notes} onChange={setNotes} />
+      {!hide && <ReportHistory kind="回测" notes={notes} onChange={setNotes} />}
       <Disclaimer />
     </div>
   );

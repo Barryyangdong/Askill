@@ -71,21 +71,26 @@ export function useWatchThemes(enabled: boolean, parts: readonly ThemesPart[], a
 
 export interface DetailRead<T> { data: T | null; error: string | null; loading: boolean }
 /** 选中的题材或个股：成分股、分时、日 K、逐分钟主力净流入。一次请求约 1 秒；交易时段 30 秒重取 */
-export function useWatchDetail(kind: "theme" | "stock", code: string | null | undefined, enabled = true, live = true): DetailRead<ThemeDetail | StockDetail> {
+type ReplayClock = { date: string | null; clock: string } | null;
+export function useWatchDetail(kind: "theme" | "stock", code: string | null | undefined, enabled = true, live = true, replay: ReplayClock = null): DetailRead<ThemeDetail | StockDetail> {
+  const archived = !live && kind === "theme";
+  const query = archived && replay?.date && code ? new URLSearchParams({ date: replay.date, time: replay.clock, from: "09:15", topic: code }).toString() : "";
   const read = useQuery({
-    queryKey: queryKeys.market.watch("detail", kind, code ?? ""),
-    enabled: enabled && Boolean(code),
-    queryFn: ({ signal }) => post<ThemeDetail | StockDetail>(THEMES_PATH, { action: "detail", kind, code }, signal),
+    queryKey: archived ? queryKeys.market.watch("archived-detail", query) : queryKeys.market.watch("detail", kind, code ?? ""),
+    enabled: enabled && Boolean(code) && (!archived || !!query),
+    queryFn: ({ signal }) => archived
+      ? callBackend<ThemeDetail>("/view/shortline_watch_trace?" + query, { signal })
+      : post<ThemeDetail | StockDetail>(THEMES_PATH, { action: "detail", kind, code }, signal),
     // 服务刚好在重启的那几秒会失败：马上再试两次，还不行就每 10 秒试一次，不让「没取到」挂一分钟
     staleTime: 20_000, retry: 2, retryDelay: 1_500, placeholderData: keepPreviousData,
     refetchOnWindowFocus: false, refetchIntervalInBackground: false,
     refetchInterval: query => (query.state.status === "error" ? 10_000 : live ? 30_000 : false),
   });
   // 换了代码、上一份还在占位时不拿它冒充
-  const data = read.data && read.data.code === code ? read.data : null;
+  const data = !read.isPlaceholderData && read.data && read.data.code === code ? read.data : null;
   return { data, error: read.isError ? why(read.error) : null, loading: read.isFetching && !data };
 }
-export const useThemeDetail = (code: string | null | undefined, enabled = true, live = true) => useWatchDetail("theme", code, enabled, live) as DetailRead<ThemeDetail>;
+export const useThemeDetail = (code: string | null | undefined, enabled = true, live = true, replay: ReplayClock = null) => useWatchDetail("theme", code, enabled, live, replay) as DetailRead<ThemeDetail>;
 export const useStockDetail = (code: string | null | undefined, enabled = true, live = true) => useWatchDetail("stock", code, enabled, live) as DetailRead<StockDetail>;
 
 /** 一批个股的市值和所属题材（自选股面板）。只传代码，不带股数、成本 */

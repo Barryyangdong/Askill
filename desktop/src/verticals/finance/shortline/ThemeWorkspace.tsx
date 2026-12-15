@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { Tabs } from "@/components/ui/Tabs";
 import { backend, withSignal } from "@/lib/backend";
@@ -7,6 +7,9 @@ import { cachedQuery } from "@/lib/query/cached";
 import { queryKeys } from "@/lib/query/keys";
 import { normalizeMarketSymbol } from "@/lib/marketSymbol";
 import { dailyTiersQuery, peekDailyTiers } from "@/lib/dailyReviewData";
+import { reviewDayGuess, useTradingDayStore } from "@/lib/tradingDay";
+import { rhythmQuery } from "@/components/ReviewSentimentRhythm";
+import { shortlinePageQuery } from "./api";
 import type { ReviewTiersResult } from "@/lib/reviewTiers";
 import { ThemeManagement, useThemeCatalog, type ManagedTheme, type ThemeSource } from "./ThemeManagement";
 import { ThemeReviewTab } from "./ThemeReview";
@@ -35,6 +38,19 @@ const industriesQuery = cachedQuery<ThemeSource[], string>({
   ttl: () => 24 * 3_600_000,
   acrossPeriods: true,
 });
+
+/**
+ * 题材页要预取的公开读数（复盘日那天的轮动、题材事件树、连板天梯、情绪分数，和 useThemeDesk 同一批查询、同一份缓存）。
+ * 进复盘时空闲里顺手调一次；全站预取（鼠标停在侧栏入口上）也调它。day 不给就用本机日历估的复盘日，估不出就不取。
+ */
+export function prefetchThemes(client: QueryClient, day?: string | null) {
+  const d = day ?? reviewDayGuess(undefined, useTradingDayStore.getState());
+  if (!d) return;
+  for (const [query, ids] of [["shortline_rotation", ["rotation"]], ["shortline_themes", ["themes", "firstboard"]], ["shortline_ladder", ["ladder"]]] as const) {
+    void client.prefetchQuery(shortlinePageQuery.options({ query, ids: [...ids], date: d }));
+  }
+  void client.prefetchQuery(rhythmQuery.options(d));
+}
 
 export function reviewSources(result: ReviewTiersResult | undefined, day: string): ThemeSource[] {
   if (result?.date !== day) return [];

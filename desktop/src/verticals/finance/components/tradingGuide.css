@@ -1,0 +1,39 @@
+/* 交易模块用同一套示意图语法；所有尺寸按当前内容区域布局。 */
+.trade-guide {
+  --trade-ink: hsl(var(--bg-1));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: clamp(1rem, 3vw, 3rem);
+  padding: clamp(1rem, 3vw, 3rem);
+  container-type: inline-size;
+}
+.trade-lead { flex: 1 1 18rem; min-width: 0; }
+.trade-lead h2 { font-size: clamp(1.15rem, 2vw, 1.55rem); font-weight: 600; color: hsl(var(--text-1)); }
+.trade-lead p { margin-top: .5rem; line-height: 1.8; font-size: var(--fs-body); color: hsl(var(--text-2)); text-wrap: pretty; }
+.trade-path {
+  flex: 1.8 1 29rem;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 1.25rem 0;
+  border: 1px solid hsl(var(--line));
+  border-radius: 12px;
+  background: hsl(var(--accent) / .035);
+}
+.trade-path li { position: relative; text-align: center; }
+.trade-path li:not(:last-child)::after {
+  content: ""; position: absolute; top: 29%; left: 100%;
+  width: 8px; height: 8px; border: solid hsl(var(--text-3) / .65);
+  border-width: 1px 1px 0 0; transform: translateX(-70%) rotate(45deg);
+}
+.trade-path svg { margin: 0 auto .7rem; width: clamp(3.75rem, 8.5cqw, 6.5rem); color: hsl(var(--accent)); }
+.trade-path li:nth-child(2) svg { color: color-mix(in srgb, hsl(var(--accent)) 35%, #778be4); }
+.trade-path strong, .trade-path span { display: block; }
+.trade-path strong { font-weight: 600; font-size: var(--fs-body); color: hsl(var(--text-1)); }
+.trade-path span { margin-top: 4px; color: hsl(var(--text-2)); font-size: var(--fs-caption); }
+@container (max-width: 380px) {
+  .trade-path { padding: 1rem 0; }
+  .trade-path strong { font-size: 13px; }
+  .trade-path span { font-size: 11px; }
+  .trade-path li { padding-inline: 3px; }
+}

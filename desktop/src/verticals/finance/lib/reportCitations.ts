@@ -22,11 +22,18 @@ export function appendixIds(markdown: string): Set<string> {
 }
 
 /** Transform text nodes only, never HTML, code, existing links or images. */
-export function citationPlugin(ids: Set<string>, prefix: string, appendix = false) {
+export function citationPlugin(ids: Set<string>, prefix: string, appendix = false, chapters?: Map<number, Set<string>>) {
   return () => (tree: Root) => {
     const anchored = new Set<string>();
+    let chapter: Set<string> | undefined;
     function visit(parent: Root | RootContent) {
       if (!("children" in parent) || ["link", "linkReference", "image", "imageReference"].includes(parent.type)) return;
+      // Link and count the same validated text nodes. A subheading starts a new group.
+      if (chapters && parent.type === "heading" && parent.depth <= 3) {
+        const line = parent.position?.start.line;
+        chapter = line && parent.depth >= 2 ? new Set() : undefined;
+        if (chapter && line) chapters.set(line, chapter);
+      }
       if (appendix && parent.type === "tableRow") {
         const cell = parent.children[0];
         const first = cell?.children.length === 1 ? cell.children[0] : null;
@@ -43,6 +50,7 @@ export function citationPlugin(ids: Set<string>, prefix: string, appendix = fals
         let at = 0;
         for (const match of matches) {
           if (!ids.has(match[0])) continue;
+          chapter?.add(match[0]);
           const start = match.index!;
           children.push({ type: "text", value: child.value.slice(at, start) } as Text);
           children.push({ type: "link", url: `#${prefix}${match[0]}`, title: `定位证据 ${match[0]}`,

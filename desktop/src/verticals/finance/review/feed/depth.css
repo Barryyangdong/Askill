@@ -1,0 +1,182 @@
+/* 仅作用于市场复盘的六章，窗口按右侧 AI 面板之外的实际可用宽度布局。 */
+.review-feed:has(> .feed-depth) {
+  --feed-head:32px; --feed-gap:8px;
+  --depth-title:clamp(13px,.96cqi,16px);
+  --depth-type:clamp(12px,.85cqi,15px);
+}
+.review-feed:has(> .feed-depth) > .feed-bar {
+  isolation:isolate; border-color:hsl(var(--line)); top:var(--feed-head);
+}
+.review-feed:has(> .feed-depth) .feed-bar-summary {
+  gap:10px; font-variant-numeric:tabular-nums;
+}
+.review-feed:has(> .feed-depth) .feed-bar-conclusion {font-size:13px;text-overflow:ellipsis}
+.review-feed:has(> .feed-depth) .feed-bar-core {gap:0}
+.review-feed:has(> .feed-depth) .feed-bar-core>div {padding:0 10px;border-inline-start:1px solid hsl(var(--line))}
+.review-feed:has(> .feed-depth) .feed-bar-core dd {font-size:14px}
+.review-feed:has(> .feed-depth) .feed-bar-progress {color:hsl(var(--text-3));font-size:11px}
+.review-feed:has(> .feed-depth) .feed-bar-line {background:hsl(var(--accent)/.35)}
+.review-feed:has(> .feed-depth) .feed-nav a {
+  padding-inline:clamp(6px,.69cqi,16px);height:35px;gap:5px;font-size:var(--depth-title);
+}
+.review-feed:has(> .feed-depth) .feed-nav-dot {width:5px;height:5px}
+.review-feed:has(> .feed-depth) .feed-nav-read {font-size:clamp(11px,.78cqi,14px)}
+.review-feed:has(> .feed-depth) .feed-nav-dot[data-state=changed] {background:hsl(var(--accent))}
+.review-feed:has(> .feed-depth) .feed-nav a[aria-current] {
+  color:hsl(var(--accent)); background:var(--market-tab); font-weight:600;
+}
+.review-feed:has(> .feed-depth) .feed-nav a[aria-current]::before,
+.review-feed:has(> .feed-depth) .feed-nav a[aria-current]::after {inset:auto 0 0}
+.review-feed:has(> .feed-depth) .feed-nav a[aria-current]::before {background:hsl(var(--accent)/.23)}
+.feed-nav-icon {flex:none}
+.review-feed .feed-depth {
+  scroll-margin-top:76px;margin:10px 0 16px;
+  font-variant-numeric:tabular-nums;
+}
+.feed-depth .feed-chapter-head {align-items:center;gap:4px 16px;padding:0 2px;margin-bottom:7px;min-height:28px}
+.feed-depth .feed-chapter-title {flex:1 1 260px;align-items:center;gap:8px;flex-wrap:nowrap}
+.feed-depth .feed-chapter-no {display:none}
+.feed-depth .feed-chapter-title h2 {font-size:clamp(14px,1.06cqi,18px)}
+.feed-depth .feed-chapter-title h2 button {display:flex;align-items:center;gap:6px;min-height:28px}
+.feed-depth .feed-chapter-title h2 button:hover,
+.feed-depth .feed-chapter-title h2 button svg:first-child,
+.feed-depth .feed-depth-icon {color:hsl(var(--accent))}
+.feed-depth .feed-chapter-title h2 button svg:last-child {color:hsl(var(--text-3))}
+.feed-depth .feed-chapter-title h2 button[aria-expanded=false] svg:last-child {transform:rotate(-90deg)}
+.feed-depth .feed-chapter-sentence {font-size:var(--depth-type);color:hsl(var(--text-3));gap:5px}
+.feed-depth .feed-chapter-sentence>.num {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.feed-depth .feed-chapter-stats {gap:0;align-items:center;flex-wrap:wrap}
+.feed-depth .feed-stat {
+  display:flex;align-items:baseline;gap:6px;white-space:nowrap;
+  border-inline-start:1px solid hsl(var(--line));padding:0 clamp(7px,.86cqi,15px);
+}
+.feed-depth .feed-stat:last-child {padding-right:0}
+.feed-depth .feed-stat dt {font-size:var(--depth-type);color:hsl(var(--text-3))}
+.feed-depth .feed-stat dd {font-size:clamp(14px,1.05cqi,18px);line-height:1.3;margin:0}
+.feed-depth .feed-stat-delta {font-size:11px}
+.feed-depth-grid:not([hidden]) {display:grid;gap:var(--feed-gap);grid-template-columns:minmax(0,1fr)}
+.feed-depth-row {display:flex;gap:var(--feed-gap);min-width:0;flex-wrap:wrap}
+.feed-depth-row:has(> .feed-bare:only-child:empty) {display:none}
+.feed-depth-row > * {flex:1 1 0;min-width:0}
+.feed-depth-row > [data-panel="market.charts"], .feed-depth-row > [data-panel="market.breadth"] {flex-grow:2}
+.feed-depth-row > [data-panel="emotion.rhythm"] {flex-grow:1.4}
+.feed-depth-row > [data-panel="emotion.matrix"] {flex-grow:1.28}
+.feed-depth-row > [data-panel="relay.ladder"] {flex-grow:1.65}
+.feed-depth-row > [data-panel="relay.system"] {flex-grow:1.6}
+.feed-depth-row > [data-panel="themes.tree"] {flex-grow:1.28}
+.feed-depth-row > [data-panel="risk.check"] {flex-grow:.7}
+.feed-depth-row > .feed-panel {
+  border:1px solid hsl(var(--line));border-radius:9px;box-shadow:var(--market-edge);
+  display:flex;flex-direction:column;
+}
+.feed-depth-row > .feed-panel:hover {border-color:hsl(var(--line-strong))}
+.feed-depth-row > .feed-panel:focus-within {border-color:hsl(var(--accent)/.58)}
+.feed-depth-row > .feed-panel:not([data-open]) {align-self:flex-start;flex-grow:.65}
+.feed-depth .feed-panel-head {padding:0 9px;gap:5px;border:0}
+.feed-depth .feed-panel[data-open] > .feed-panel-head {border-color:hsl(var(--line)/.75)}
+.feed-depth .feed-panel-toggle {padding:0;gap:6px}
+.feed-depth .feed-panel-chevron {color:hsl(var(--text-3))}
+.feed-depth .feed-panel-toggle:hover :is(.feed-panel-title,.feed-panel-chevron) {color:hsl(var(--accent))}
+.feed-depth .feed-panel-title {font-size:var(--depth-title);min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}
+.feed-depth .feed-panel-body {padding:7px 10px;font-size:var(--depth-type);flex:1}
+.feed-depth .feed-panel-body :where(.glass,.panel) {box-shadow:none;border:0}
+.feed-depth .feed-panel[data-chrome="own"]:has(.feed-panel-body :is(div, header):has(> h3)) > .feed-panel-head {padding-right:8px}
+.feed-depth .feed-panel[data-chrome="own"]:is([data-panel="relay.metrics"],[data-panel="risk.alerts"],[data-panel="emotion.rhythm"]) > .feed-panel-head {padding-right:43%}
+.feed-depth .feed-panel[data-chrome="own"][data-panel="market.breadth"] > .feed-panel-head {padding-right:57%}
+.feed-depth .feed-panel[data-chrome="own"] .feed-panel-body :is(div,header):has(>h3):not(.glass):not(.panel) {right:9px}
+.feed-depth .feed-panel-body .text-body {font-size:var(--depth-type)}
+.feed-depth .feed-panel .feed-change {font-size:11px}
+.feed-depth .feed-panel-info + .feed-change {margin-left:3px}
+.feed-depth .feed-panel-body :is(.data-table,.num,table) {font-variant-numeric:tabular-nums}
+.feed-depth .feed-panel-body :is(.data-table,table) :is(th,td) {padding-block:4px}
+.feed-depth .feed-clamp[data-clamped] .feed-clamp-view,
+.feed-depth .depth-index-wrap {overflow:auto;scrollbar-color:hsl(var(--line-strong)) transparent;scrollbar-width:thin}
+.feed-depth .feed-clamp:not([data-clamped]) .feed-clamp-view {overflow:visible}
+.feed-depth .feed-clamp-more {
+  display:flex;justify-content:center;align-items:center;gap:4px;
+  width:100%;height:26px;margin:4px 0 -4px;color:hsl(var(--text-2));font-size:12px;min-height:25px;padding:0;
+}
+.feed-depth .feed-clamp-more:hover {color:hsl(var(--accent));background:hsl(var(--accent)/.07)}
+.feed-depth .depth-index {width:100%;white-space:nowrap;line-height:1.4;border-collapse:collapse;font-size:var(--depth-type)}
+.feed-depth .depth-index :is(th,td) {text-align:right;font-weight:400;padding-inline:2px}
+.feed-depth .depth-index thead th {color:hsl(var(--text-3));font-size:.94em}
+.feed-depth .depth-index th:first-child {text-align:left}
+.feed-depth .depth-index tbody tr {border-top:1px solid hsl(var(--line)/.64)}
+.feed-depth .exchange-list {gap:9px;height:100%;align-content:space-between}
+.feed-depth .exchange-row {grid-template-columns:auto 1fr;align-items:center;gap:5px 15px}
+.feed-depth .exchange-row > div:first-child {gap:12px}
+.feed-depth .exchange-row > div:last-child {justify-content:flex-end}
+.feed-depth .exchange-bar {grid-column:1/-1;grid-row:2;height:4px;border-radius:4px}
+.feed-depth .exchange-bar>span {opacity:1}
+.feed-depth [data-panel="market.notices"] > * {margin-bottom:0}
+@container feed (max-width:1150px) {
+  .feed-depth .feed-depth-row > [data-panel="market.charts"],
+  .feed-depth .feed-depth-row > [data-panel="emotion.rhythm"],
+  .feed-depth .feed-depth-row > [data-panel="relay.ladder"],
+  .feed-depth .feed-depth-row > [data-panel="relay.broken"],
+  .feed-depth .feed-depth-row > [data-panel="themes.funds"] {flex-basis:100%}
+  .feed-depth .feed-depth-row > [data-panel="market.breadth"] {flex-grow:1.25}
+  .feed-depth .feed-depth-row > [data-panel="market.indices"] {flex-grow:1}
+  .feed-depth .feed-depth-row > [data-panel="risk.check"] {flex-basis:100%}
+  .feed-depth .feed-chapter-title {flex-basis:100%}
+  .feed-depth .feed-chapter-stats {width:100%;justify-content:flex-start;gap:6px 0}
+  .feed-depth .feed-stat:first-child {padding-left:0;border:0}
+  .review-feed:has(> .feed-depth) .feed-nav a:not([aria-current]) .feed-nav-read {display:none}
+}
+@container feed (max-width:780px) {
+  .feed-depth-row > * {flex-basis:100%}
+  .feed-depth .feed-chapter-title {align-items:flex-start;white-space:normal;flex-wrap:wrap;gap:2px 8px}
+  .feed-depth .feed-chapter-sentence>.num {white-space:normal}
+  .feed-depth .feed-stat {display:block;text-align:left;padding:0 6px}
+  .feed-depth .feed-stat dt {font-size:11px}
+  .feed-depth .feed-stat dd {font-size:13px}
+  .feed-depth .feed-stat-delta {font-size:10px;margin-left:3px}
+  .feed-depth .feed-panel-toggle {min-height:36px}
+  .feed-depth .feed-panel:is([data-panel="market.breadth"],[data-panel="risk.alerts"]) .feed-panel-body :is(div,header):has(>h3):not(.glass):not(.panel) {position:static;max-width:100%;height:auto;white-space:normal;flex-wrap:wrap;justify-content:start}
+  .feed-depth .feed-panel[data-chrome="own"]:is([data-panel="market.breadth"],[data-panel="risk.alerts"]) > .feed-panel-head {padding-right:6px}
+  .feed-depth .feed-panel-head .feed-change {display:none}
+  .feed-depth .exchange-row {gap:4px 8px}
+  .feed-depth .exchange-row > div:first-child {gap:6px}
+  .feed-depth .exchange-row > div:last-child {gap:5px}
+  .feed-depth .exchange-row .text-caption {font-size:11px}
+  .review-feed:has(> .feed-depth) .feed-bar-core {display:none}
+  .review-feed:has(> .feed-depth) .feed-bar-progress {margin-left:auto}
+  .review-feed:has(> .feed-depth) .feed-nav a {height:38px}
+}
+
+/* 仅在常规复盘按板数排横行，股票名和首次封板时间不受梯队数影响。 */
+.feed-depth [data-panel="relay.ladder"] .ladder-grid {display:grid;grid-template-columns:minmax(0,1fr);overflow:visible}
+.feed-depth [data-panel="relay.ladder"] .ladder-col {
+  grid-column:1;display:grid;grid-template-columns:clamp(160px,13cqi,215px) minmax(0,1fr);
+  border:0;border-top:1px solid hsl(var(--line)/.72);
+}
+.feed-depth .ladder-col:first-child {border-top:0}
+.feed-depth .ladder-col-head {
+  min-height:32px;height:auto;border:0;border-right:1px solid hsl(var(--line));
+  background:hsl(var(--bg-2)/.38);padding-inline:7px;gap:5px;
+}
+.feed-depth .ladder-col-head .bg-up-strong {color:hsl(var(--up));background:hsl(var(--up)/.12);font-weight:600}
+.feed-depth .ladder-col:hover {background:hsl(var(--accent)/.04)}
+.feed-depth .ladder-col .ladder-chips {
+  display:flex;align-items:center;flex-flow:row wrap;gap:3px;padding:4px 6px;max-height:none;overflow:visible;
+}
+.feed-depth .ladder-chips .ladder-chip {
+  flex:0 0 auto;max-width:100%;gap:5px;line-height:23px;height:23px;
+  font-size:var(--depth-type);padding:0 5px;border-radius:3px;
+}
+.feed-depth .ladder-chips .ladder-chip-fell {color:hsl(var(--text-3))}
+.feed-depth .ladder-chips .ladder-chip:hover {background:hsl(var(--accent)/.1)}
+.feed-depth .ladder-col-first > button {
+  grid-column:1/-1;margin:0;padding:0;height:24px;color:hsl(var(--accent));border-top:1px solid hsl(var(--line)/.72)
+}
+.feed-depth .ladder-grid + div {padding:6px 8px}
+.feed-depth .ladder-grid + div h4 {margin-bottom:3px}
+.feed-depth .funnel {grid-auto-flow:row;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:6px 0}
+.feed-depth .funnel-step {padding-inline:6px}
+.feed-depth .funnel-track {margin-top:3px}
+.feed-depth .funnel-bar {background:hsl(var(--accent)/.8)}
+@container feed (max-width:660px) {
+  .feed-depth [data-panel="relay.ladder"] .ladder-col {grid-template-columns:minmax(0,1fr)}
+  .feed-depth .ladder-col-head {min-height:27px;border-right:0}
+  .feed-depth .ladder-col-first > button {height:34px}
+}

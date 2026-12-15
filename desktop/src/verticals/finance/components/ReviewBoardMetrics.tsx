@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { DataState, Freshness } from "@/components/ui/DataState";
 import { Gauge } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
-import { EChart } from "@/components/ui/EChart";
+import { ReviewPlot } from "@/components/ReviewPlot";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { usePalette } from "@/components/ui/chartPalette";
 import { backend, withSignal } from "@/lib/backend";
@@ -44,10 +44,13 @@ function metricsQuery(days: 1 | 15, namespace: string, limit: number, valid: (va
   });
   return query;
 }
-const dayQuery = metricsQuery(1, "board-metrics-day", 8,
+export const dayQuery = metricsQuery(1, "board-metrics-day", 8,
   value => !!value?.date && Array.isArray(value.series) && value.series.some(row => row.date === value.date && row.values));
 const trendQuery = metricsQuery(15, "board-metrics-trend-v2", 6,
   value => !!value?.date && Array.isArray(value.series) && value.series.some(row => row.values));
+/** 本机有没有这一天的打板指标可以直接摆（信息流按它决定要不要等滚到附近才挂） */
+export const hasBoardMetrics = (day: string) => dayQuery.has(day);
+
 const periods = ["首板", "二板", "三板", "四板", "五板", "六板及以上"];
 const stages = [["all", "全部"], ["first", "首板"], ["chain", "连板"]] as const;
 const markets = [["main", "仅主板"], ["all", "全市场"]] as const;
@@ -79,7 +82,7 @@ export function ReviewBoardMetrics({ day }: { day: string }) {
     .map(({ date }) => date.slice(5));
   const option = useMemo(() => ({
     animation: false,
-    color: [palette.primary, palette.fall, palette.rise, "#c58b20"],
+    color: [palette.primary, palette.fall, palette.rise, palette.benchmark],
     grid: { left: 44, right: 40, top: 30, bottom: 26 },
     // 四条线要有图例才分得清（全局主题默认不显示图例）
     legend: { show: true, top: 2, left: 0, itemGap: 12, itemWidth: 10, itemHeight: 2, icon: "rect", textStyle: { color: palette.text, fontSize: 11 } },
@@ -92,7 +95,7 @@ export function ReviewBoardMetrics({ day }: { day: string }) {
       { name: "昨炸板溢价", values: trend.map(row => row.m?.broken_premium?.value), axis: 0 },
       { name: "昨涨停溢价", values: trend.map(row => row.m?.up_premium?.value), axis: 0 },
       { name: "连板高度", values: trend.map(row => row.m?.highest), axis: 1 },
-    ].map(line => ({ name: line.name, type: "line", connectNulls: false, symbolSize: 5, yAxisIndex: line.axis,
+    ].map(line => ({ name: line.name, type: "line", connectNulls: false, symbolSize: 4, lineStyle: { width: 1.65 }, yAxisIndex: line.axis,
       tooltip: { valueFormatter: (v: unknown) => typeof v === "number" ? line.axis ? `${v} 板` : percent(v) : "—" },
       data: line.values.map(n => n ?? null) })),
   }), [trend, palette]);
@@ -107,7 +110,7 @@ export function ReviewBoardMetrics({ day }: { day: string }) {
     { key: "昨日炸板溢价", value: percent(current.broken_premium?.value, true), signed: current.broken_premium?.value,
       sample: current.broken_premium?.sample, total: current.broken_premium?.total },
   ] : [];
-  return <GlassCard className="min-w-0">
+  return <GlassCard className="min-w-0 rv-board">
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <h3 className="flex items-center gap-1.5 text-sm font-semibold"><Gauge className="h-4 w-4 text-3" />打板指标</h3>
       <ReviewBadge>{day}</ReviewBadge>
@@ -125,7 +128,7 @@ export function ReviewBoardMetrics({ day }: { day: string }) {
       </div>
     </div>
     {current ? <>
-      <dl className="grid grid-cols-2 gap-1.5 min-[460px]:grid-cols-3">
+      <dl className="rv-stats grid grid-cols-2 gap-1.5 min-[460px]:grid-cols-3">
         {stats.map(stat => <div key={stat.key} className="min-w-0 rounded-lg border border-border/60 bg-muted/20 px-2 py-1.5">
           <dt className="text-xs text-muted-foreground">{stat.key}</dt>
           <dd className={cn("mt-1 text-base font-semibold tabular-nums", signClass(stat.signed))}>{stat.value}</dd>
@@ -133,10 +136,11 @@ export function ReviewBoardMetrics({ day }: { day: string }) {
             <p className="text-micro text-muted-foreground">样本 {stat.sample} / {stat.total}</p>}
         </div>)}
       </dl>
-      <dl className="mt-2 grid grid-cols-3 gap-1.5">
+      <dl className="rv-tiers mt-2 grid grid-cols-3 gap-1.5">
         {current.ladder.map((row, i) => <div key={periods[i]} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 rounded border border-border/60 px-2 py-1 text-xs">
           <dt className="text-muted-foreground">{periods[i]}</dt>
           <dd className="font-semibold tabular-nums">{row.count}</dd>
+          <i aria-hidden style={{width:100 * row.count / Math.max(1, ...current.ladder.map(t => t.count))+"%"}}/>
           {i > 0 && <span className="text-micro text-muted-foreground">晋级 {promotionText(row.promotion)}</span>}
         </div>)}
       </dl>
@@ -144,7 +148,13 @@ export function ReviewBoardMetrics({ day }: { day: string }) {
       : error ? <DataState error={error} errorTitle="打板指标没取到" /> : <DataState status="empty" emptyText="所选交易日暂无可用打板数据。" />}
     <div className="mt-3 border-t border-border/60 pt-2">
       <h4 className="text-xs text-muted-foreground">近 15 个交易日</h4>
-      {anyTrend ? <EChart option={option} height={206} />
+      {anyTrend ? <ReviewPlot option={option} label="打板指标" height={176} dates={trend.map(d=>d.date)}
+        read={i => {
+          const m = trend[i]?.m;
+          return m ? <><span>炸板 <b>{percent(m.failure_rate)}</b></span><span>高度 {m.highest} 板</span>
+            <span className="text-down">昨炸 {percent(m.broken_premium?.value, true)}</span>
+            <span className="text-up">昨涨 {percent(m.up_premium?.value, true)}</span></> : "该日缺测";
+        }} />
         : loading.trend ? <DataState loading skeleton="chart" /> : <DataState status="empty" emptyText="历史打板指标暂未取得。" />}
       {anyTrend && missingDates.length > 0 && <p className="text-micro leading-5 text-muted-foreground">
         {missingDates.join("、")} 未取得当日数据。

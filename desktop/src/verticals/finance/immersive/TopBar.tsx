@@ -1,9 +1,13 @@
 /**
- * 沉浸式顶栏（52px）：品牌 · 交易日步进 · 定稿状态 · 场景导航（每个场景一个关键读数 + 加载状态点）· 快捷键提示 · 巡航 · 全屏 · 退出。
+ * 沉浸式顶栏（52px）：品牌 · 交易日步进 · 定稿状态 · 场景导航（每个场景一个关键读数 + 加载状态点）· 一条工具栏（ⓘ 快捷键 · 巡航 · 全屏 · 退出）。
+ * 控件和页头是同一套图标按钮（components/ui/IconButton）；快捷键只在悬停提示和 ⓘ 里，不常驻在栏上。
  * 巡航时底边一条细进度条，走完一格切下一个场景。
  */
 import type { ReactNode } from "react";
-import { ChevronLeft, ChevronRight, Maximize, Minimize, Pause, Play } from "lucide-react";
+import { ChevronLeft, ChevronRight, Maximize, Minimize, Pause, Play, X } from "lucide-react";
+import { IconButton } from "@/components/ui/IconButton";
+import { Toolbar } from "@/components/ui/Toolbar";
+import { InfoTip } from "../review/blocks/InfoTip";
 import { dayLabel } from "@/lib/tradingCalendar";
 import type { TradingDay } from "@/lib/tradingDay";
 import { PRODUCT_NAME } from "@/lib/brand";
@@ -21,12 +25,12 @@ const STATUS_LABEL: Record<SceneStatus, string> = { loading: "加载中", ready:
 
 export function ImmersiveTopBar({ td, status, scene, items, cruising, cruiseKey, fullscreen, pages, page, onScene, onCruise, onFullscreen, onExit,
   scenes = SCENES, label = "沉浸式复盘", slot, hints }: {
-  td: TradingDay;
+  td: TradingDay | null;
   scenes?: SceneTab[];
   label?: string;
   /** 定稿状态后面的附加控件（题材看板的题材切换） */
   slot?: ReactNode;
-  /** 替换右侧的快捷键提示 */
+  /** 替换 ⓘ「快捷键」里的那几条 */
   hints?: ReactNode;
   /** 定稿状态：文字 + 是否已定稿（null = 还在确定复盘日） */
   status: { text: string; settled: boolean } | null;
@@ -43,22 +47,23 @@ export function ImmersiveTopBar({ td, status, scene, items, cruising, cruiseKey,
   onFullscreen: () => void;
   onExit: () => void;
 }) {
+  const keys = hints ?? <><span><kbd>[</kbd> <kbd>]</kbd> 换日</span><span><kbd>←</kbd> <kbd>→</kbd> 场景</span><span><kbd>Enter</kbd> 放大</span><span><kbd>{formatCombo("mod+j")}</kbd> 问 AI</span></>;
   return (
-    <header className="imm-top">
+    <header className="imm-top tools-32">
       <span className="imm-brand">{PRODUCT_NAME}</span>
       <span className="imm-top-label">{label}</span>
-      <div className="imm-day" role="group" aria-label="交易日">
-        <button type="button" aria-label="上一个交易日" title="上一个交易日 [" onClick={() => td.step(-1)} className="imm-icon-btn"><ChevronLeft className="h-4 w-4" strokeWidth={1.75} /></button>
+      {td && <><div className="imm-day" role="group" aria-label="交易日">
+        <IconButton label="上一个交易日" shortcut="[" icon={<ChevronLeft />} onClick={() => td.step(-1)} />
         <span className="num imm-day-label" aria-live="polite">{dayLabel(td.date)}</span>
-        <button type="button" aria-label="下一个交易日" title="下一个交易日 ]" onClick={() => td.step(1)} disabled={td.isLatest} className="imm-icon-btn"><ChevronRight className="h-4 w-4" strokeWidth={1.75} /></button>
+        <IconButton label="下一个交易日" shortcut="]" icon={<ChevronRight />} onClick={() => td.step(1)} disabled={td.isLatest} />
       </div>
       <span className="imm-status" role="status">
         <span className="status-dot" style={{ background: `hsl(var(${status ? (status.settled ? "--live" : "--delay") : "--offline"}))` }} aria-hidden="true" />
         {status?.text ?? "正在确定复盘日"}
-      </span>
+      </span></>}
       {slot}
 
-      <nav className="imm-nav" aria-label="场景">
+      {scenes.length > 0 ? <nav className="imm-nav" aria-label="场景">
         {scenes.map((s, i) => {
           const item = items[i];
           const active = s.id === scene;
@@ -74,18 +79,17 @@ export function ImmersiveTopBar({ td, status, scene, items, cruising, cruiseKey,
           );
         })}
         {pages > 1 && <span className="num imm-pages" title="这个场景分两屏：↑ / ↓ 翻屏">{page + 1}/{pages}</span>}
-      </nav>
+      </nav> : <span className="am-spacer" aria-hidden="true" />}
 
-      <div className="imm-hints" aria-hidden="true">
-        {hints ?? <><span><kbd>[</kbd> <kbd>]</kbd> 换日</span><span><kbd>←</kbd> <kbd>→</kbd> 场景</span><span><kbd>Enter</kbd> 放大</span><span><kbd>{formatCombo("mod+j")}</kbd> 问 AI</span></>}
-      </div>
-      <button type="button" onClick={onCruise} aria-pressed={cruising} title={`自动巡航：每个场景 ${CRUISE_MS / 1000} 秒，任意按键暂停（空格）`} className="imm-top-btn">
-        {cruising ? <Pause className="h-3.5 w-3.5" strokeWidth={1.75} /> : <Play className="h-3.5 w-3.5" strokeWidth={1.75} />}{cruising ? "暂停" : "巡航"}
-      </button>
-      <button type="button" onClick={onFullscreen} aria-label={fullscreen ? "退出浏览器全屏" : "浏览器全屏"} title={fullscreen ? "退出浏览器全屏（F）" : "浏览器全屏（F）"} className="imm-icon-btn">
-        {fullscreen ? <Minimize className="h-4 w-4" strokeWidth={1.75} /> : <Maximize className="h-4 w-4" strokeWidth={1.75} />}
-      </button>
-      <button type="button" onClick={onExit} className="imm-top-btn imm-exit">Esc 退出</button>
+      {/* 右侧一条工具栏，和页头同一套图标按钮；快捷键不常驻：各按钮的在悬停提示里，其余的收在 ⓘ「快捷键」里 */}
+      <Toolbar label="看板工具" className="imm-tools">
+        <InfoTip label="快捷键" align="end"><span className="imm-keys">{!scenes.length && <span>点标题聚焦，点题材或股票联动</span>}{keys}</span></InfoTip>
+        {/* imm-top-btn：巡航时点它不算「任意点击暂停」（shell.tsx） */}
+        {scenes.length > 0 && <IconButton label={cruising ? "暂停巡航" : "自动巡航"} shortcut="空格" hint={`每个场景 ${CRUISE_MS / 1000} 秒，任意按键暂停`} tooltipAlign="end"
+          icon={cruising ? <Pause /> : <Play />} pressed={cruising} onClick={onCruise} className="imm-top-btn">{cruising ? "暂停" : "巡航"}</IconButton>}
+        <IconButton label={fullscreen ? "退出浏览器全屏" : "浏览器全屏"} shortcut="F" tooltipAlign="end" icon={fullscreen ? <Minimize /> : <Maximize />} pressed={fullscreen} onClick={onFullscreen} />
+        <IconButton label="退出看板" shortcut="Esc" tooltipAlign="end" icon={<X />} onClick={onExit} className="imm-exit">退出</IconButton>
+      </Toolbar>
       {cruising && <span key={cruiseKey} className="imm-cruise" style={{ animationDuration: `${CRUISE_MS}ms` }} aria-hidden="true" />}
     </header>
   );

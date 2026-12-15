@@ -25,8 +25,10 @@ test("观察代码校验、按保存 ID 定位与跨窗口正文冲突", {skip: 
           const component = target === "/research" ? "ThesisPanel" : "Observations";
           const html = '<!doctype html><div id="root"></div><script type="module">' +
             'import React from "react";import {createRoot} from "react-dom/client";import {BrowserRouter} from "react-router-dom";' +
+            // 页面里的面板（如后台监测状态）走统一查询层：和应用根一样包上查询客户端
+            'import {QueryProvider} from "/src/verticals/finance/lib/query/Provider.tsx";' +
             `import { ${component} as Page } from "/src/verticals/finance/${module}.tsx";` +
-            'createRoot(document.getElementById("root")).render(React.createElement(BrowserRouter,null,React.createElement(Page,{symbol:"600002"})));</script>';
+            'createRoot(document.getElementById("root")).render(React.createElement(QueryProvider,null,React.createElement(BrowserRouter,null,React.createElement(Page,{symbol:"600002"}))));</script>';
           vite.transformIndexHtml(target, html).then(body => {
             res.setHeader("Content-Type", "text/html"); res.end(body);
           }).catch(next);

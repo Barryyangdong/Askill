@@ -120,10 +120,12 @@ type ControllerProps = {
   historicalBreadth?: Breadth | null;
   /** 明细（分档 / 指标 / 资金）等面板要了再取 */
   lazyDetails?: boolean;
+  /** 本机日历估的复盘日（useReviewDay）：业务日还没回来时明细先按它取，不等盘面三组回来 */
+  hintDay?: string | null;
 };
 
 /** 当日整屏（或收盘归档）的取数与 AI 复盘流程 */
-function useDailyMarket({ section, selectedDay, expectedDay, archived, mode: initialMode, enabled = true, historicalBreadth, lazyDetails = false }: ControllerProps) {
+function useDailyMarket({ section, selectedDay, expectedDay, archived, mode: initialMode, enabled = true, historicalBreadth, lazyDetails = false, hintDay }: ControllerProps) {
   const client = useQueryClient();
   const [wanted, setWanted] = useState<Record<DetailKey, boolean>>({ tiers: !lazyDetails, indicators: !lazyDetails, funds: !lazyDetails });
   const demand = useCallback((key: DetailKey) => setWanted(prev => prev[key] ? prev : { ...prev, [key]: true }), []);
@@ -156,10 +158,14 @@ function useDailyMarket({ section, selectedDay, expectedDay, archived, mode: ini
   const bizDay = basePage ? basePage.context.review_date ?? basePage.context.last_trading_day : null;
   const ctx = basePage?.context;
   const dayMatches = Boolean(bizDay && (!expectedDay || expectedDay === bizDay));
-  const indicators = useMarketDetail("review_indicators", enabled && overview && !archived && dayMatches && wanted.indicators,
-    mode, bizDay ?? undefined, ctx?.live);
-  const funds = useMarketDetail("review_funds", enabled && overview && !archived && dayMatches && wanted.funds,
-    mode, bizDay ?? undefined, ctx?.live);
+  // 业务日还没回来时，明细（指标 / 资金 / 分档）先按所选日或本机估的复盘日去取，和盘面三组同时发出；
+  // 只在收盘口径的盘面上这么做（收盘明细按日取，日子对上就是同一个查询）。业务日回来对不上时以业务日为准
+  const planDay = bizDay ?? (overview && mode === "close" && !archived ? selectedDay ?? hintDay ?? null : null);
+  const planMatches = bizDay ? dayMatches : Boolean(planDay && (!expectedDay || expectedDay === planDay));
+  const indicators = useMarketDetail("review_indicators", enabled && overview && !archived && planMatches && wanted.indicators,
+    mode, planDay ?? undefined, ctx?.live);
+  const funds = useMarketDetail("review_funds", enabled && overview && !archived && planMatches && wanted.funds,
+    mode, planDay ?? undefined, ctx?.live);
   const pageMeta = useMemo(() => {
     if (!basePage || standalone) return basePage;
     const details = [indicators.data, funds.data].filter((entry): entry is PageResult => Boolean(entry));
@@ -172,8 +178,8 @@ function useDailyMarket({ section, selectedDay, expectedDay, archived, mode: ini
    * 涨停分档:要等业务日,按业务日取。复盘按钮只在业务日那天的分档取完(成功或失败)后才可用,
    * 不会拿上一轮、别的日子的分档去复盘。
    */
-  const tiersWanted = enabled && Boolean(bizDay) && dayMatches && wanted.tiers;
-  const tiersOptions = dailyTiersQuery.options(bizDay ?? "");
+  const tiersWanted = enabled && Boolean(planDay) && planMatches && wanted.tiers;
+  const tiersOptions = dailyTiersQuery.options(planDay ?? "");
   const tiersRead = useQuery({ ...tiersOptions, enabled: tiersWanted });
   const tiers = tiersWanted ? tiersRead.data ?? null : null;
   const tiersErr = tiersWanted && tiersRead.isError ? errorText(tiersRead.error) : "";
@@ -217,13 +223,13 @@ function useDailyMarket({ section, selectedDay, expectedDay, archived, mode: ini
   };
 }
 
-export type MarketProps = { day?: string; recentDay?: string | null; mode?: ReviewMode };
+export type MarketProps = { day?: string; recentDay?: string | null; mode?: ReviewMode; hintDay?: string | null };
 
 /**
  * 盘面数据：所选日是最近复盘日（或没选）→ 当日整屏；更早的日子 → 本机收盘归档，没有归档就按日取能取的几块。
  * 返回一份 ReviewData 给版面，外加 AI 复盘的状态。
  */
-export function useMarketReview({ day, recentDay, mode, section, lazyDetails }: MarketProps & { section: ReviewData["section"]; lazyDetails?: boolean }) {
+export function useMarketReview({ day, recentDay, mode, section, lazyDetails, hintDay }: MarketProps & { section: ReviewData["section"]; lazyDetails?: boolean }) {
   const past = day && recentDay && day !== recentDay ? day : null;
   const archived = useMemo(() => past ? (section === "report" ? peekArchivedMarket(past, "review") : archivedOverview(past)) ?? undefined : undefined,
     // 归档是本机缓存的快照，只在换日时重读
@@ -231,7 +237,7 @@ export function useMarketReview({ day, recentDay, mode, section, lazyDetails }: 
   // 复盘的几个查询只有收盘口径：顶栏切到「盘中」时不把 live 传过去（后端会拒），回落到最近收盘日
   const tense = resolveTense(section, mode);
   const daily = useDailyMarket({
-    section, selectedDay: day, expectedDay: day ?? recentDay, archived, mode: mode === undefined ? undefined : tense.mode, lazyDetails,
+    section, selectedDay: day, expectedDay: day ?? recentDay, archived, mode: mode === undefined ? undefined : tense.mode, lazyDetails, hintDay,
   });
   // 业务日和所选日对不上（比如默认日变了）：退回按日取
   // 往日也走整屏:服务器按所选日期取(数据仓里备好的,秒回);只有业务日对不上时才退回按日取的几块

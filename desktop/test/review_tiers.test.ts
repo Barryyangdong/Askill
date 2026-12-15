@@ -54,7 +54,8 @@ test("前端调用:GET /view/review_tiers?date=…,重新取带 refresh=1", asyn
 
 test("盘面取数层:按业务日取分档,只用那一天的;分档提示词规则;卡片不用红绿、写明不是推荐", () => {
   const page = read("pages/DailyReview.tsx");
-  assert.match(page, /dailyTiersQuery\.options\(bizDay \?\? ""\)/);
+  // 业务日回来之前按估的复盘日先取（planDay = bizDay ?? 所选日 / 估的日子），卡片只摆业务日那天的
+  assert.match(page, /dailyTiersQuery\.options\(planDay \?\? ""\)/);
   assert.match(page, /<ReviewTiersCard data=\{bizDay && tiers\?\.date === bizDay \? tiers : null\}/);
   assert.match(page, /tiersReady/);
   assert.match(TIER_PROMPT_RULES, /连续集中 → 今天集中 → 零散 → 单只/);

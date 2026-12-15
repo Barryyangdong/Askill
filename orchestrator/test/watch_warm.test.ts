@@ -23,6 +23,8 @@ const warmViewFile = (market: string, name: "board" | "themes") => path.join(mar
 /** 像后台进程那样整份换掉一份快照 */
 const republish = (market: string, name: "board" | "themes", body: string) => snapshots(market).publish(`watch/${name}`, body);
 const today = () => clockOf(new Date()).day;
+/** 常备判断「是不是盘中」只看这只钟:固定在一个周三上午(用今天的日期拼,周末跑测试就不是盘中了) */
+const sessionClock = () => new Date("2026-12-09T10:00:00+08:00");
 
 function roots() {
   const market = fs.mkdtempSync(path.join(os.tmpdir(), "vra-warm-"));
@@ -71,7 +73,7 @@ test("推一轮:写下盘中面板和题材面板;读数没变(只有时刻变�
     board: async () => board({ clock: `10:00:0${n}` }),
     themes: async () => themes({ clock: `10:00:0${n}` }),
     tick: async () => { ticks++; },
-    clock: () => new Date(`${today()}T10:00:00+08:00`),
+    clock: sessionClock,
   };
   await warmOnce(worker, signal, deps);
   const f = warmViewFile(market, "board");
@@ -95,7 +97,7 @@ test("推一轮:写下盘中面板和题材面板;读数没变(只有时刻变�
 test("刚重启那一轮各块都「正在取」:不盖掉上次写好的读数,2 秒后再看;取到了照常节拍", async () => {
   const { market, worker } = roots();
   const pending = { data: null, reason: "正在取", as_of: null, stale: false };
-  const deps = { tick: async () => {}, themes: async () => themes(), clock: () => new Date(`${today()}T10:00:00+08:00`) };
+  const deps = { tick: async () => {}, themes: async () => themes(), clock: sessionClock };
   await warmOnce(worker, signal, { ...deps, board: async () => board({ breadth: block("old"), ranks: block("r") } as never) });
   // 模拟重启:内存里写过的记录不在了,文件还在
   const next = await warmOnce(worker, signal, { ...deps, board: async () => board({ breadth: pending, ranks: block("r2") } as never) });

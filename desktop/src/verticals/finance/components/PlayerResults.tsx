@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Search, Star, X } from "lucide-react";
 import "./playerAnalysis.css";
+import { InfoButton } from "./ui/InfoButton";
 import { Panel } from "./ui/Panel";
 import { MetricStrip } from "./ui/MetricStrip";
 import { Num } from "./ui/Num";
@@ -18,6 +19,7 @@ import {
 import { MemberDialog, StockName, stockTitle } from "./PlayerAnalysisTable";
 import { PlayerDetail, StockDetail } from "./PlayerDetail";
 import { PlayerScreenshot } from "./PlayerScreenshot";
+import { PlayerShifts } from "./PlayerShifts";
 import { PlayerComparison } from "./PlayerComparison";
 import { PlayerDistribution } from "./PlayerDistribution";
 import { exposureLabels, returnLabels } from "../lib/playerVisibleStandings";
@@ -34,7 +36,7 @@ const metricRows = [
   {key:"exposure", label:"收盘仓位中位数", hint:"组内收盘仓位可读选手的中位数"},
   {key:"rising", label:"仓位上升人数占比", hint:"连续两日仓位都可读的选手中，今天仓位比昨天高的比例；行情波动也会造成变化"},
 ] as const;
-const playerScopes = {all:"全部", top:"领先组", bottom:"落后组", new:"新晋", out:"跌出", eligible:"持续领先", following:"我关注的"} as const;
+const playerScopes = {all:"全部", top:"领先组", bottom:"落后组", new:"新晋", stayed:"留榜", out:"跌出", eligible:"持续领先", following:"我关注的"} as const;
 type PlayerScope = keyof typeof playerScopes;
 const stockScopes = {all:"全部", top:"领先组持有", watch:"我的自选"} as const;
 type StockScope = keyof typeof stockScopes;
@@ -52,7 +54,8 @@ export function PlayerResults({result,contest,query,onReload}:{result:AnalysisRe
   const [playerSort,setPlayerSort]=useState<SortState|null>(null);
   const [minTopDays,setMinTopDays]=useState(1);
   const [reportedOnly,setReportedOnly]=useState(false);
-  const [compareIds,setCompareIds]=useState<string[]>([]);
+  const [selection, setSelection] = useState<string[]>([]);
+  const [comparing, setComparing] = useState(false);
   const [followState,setFollowState]=useState<{base:string[];ids:string[]}|null>(null);
   const follows=followState?.base===result.followed?followState.ids:result.followed;
   const followed=useMemo(()=>new Set(follows),[follows]);
@@ -81,8 +84,8 @@ export function PlayerResults({result,contest,query,onReload}:{result:AnalysisRe
     });
     return ()=>cancelAnimationFrame(frame);
   },[detailId]);
-  function selectPlayer(id:string){rememberList();nav({player:id,symbol:null});}
-  function selectStock(symbol:string){rememberList();nav({symbol,player:null});}
+  function selectPlayer(id:string,range?:string[]){rememberList();nav({player:id,symbol:null,inspectFrom:range?.[0]??null,inspectTo:range?.[1]??null});}
+  function selectStock(symbol:string, holdingGroup?: GroupKey){rememberList();nav({symbol,player:null,holdingGroup:holdingGroup??null});}
   function closeDetail(){nav({symbol:null,player:null});}
   function switchTab(id:View){nav({tab:id==="overview"?null:id,symbol:null,player:null});setPage(0);setFilter("");setMembers(null);}
   const selectedPlayer=a.players.find(p=>p.id===params.get("player"));
@@ -90,6 +93,14 @@ export function PlayerResults({result,contest,query,onReload}:{result:AnalysisRe
   const reference=new URLSearchParams(query);
   reference.set("revision",String(result.revision));if(result.asOf)reference.set("asOf",result.asOf);
   const byId=useMemo(()=>new Map(a.players.map(p=>[p.id,p])),[a.players]);
+  const compareIds = selection.filter(id => byId.has(id));
+  function toggleCompare(id: string) {
+    setSelection(ids => {
+      const retained = ids.filter(value => byId.has(value));
+      return retained.includes(id) ? retained.filter(value => value !== id)
+        : retained.length >= 3 ? retained : [...retained, id];
+    });
+  }
   const watch=useMemo(()=>new Set(loadWatch()),[result]);
   const digest=useMemo(()=>followState?.base===result.followed?playerDigest(a.stocks,watch,followed):a.digest,[a,followed,watch,result.followed,followState]);
   const term=filter.trim().toLowerCase();
@@ -143,9 +154,18 @@ export function PlayerResults({result,contest,query,onReload}:{result:AnalysisRe
 
   const detail=(selectedStock||selectedPlayer)?<aside ref={aside} aria-label="分析详情" className="pa-detail">
     {error&&<p className="text-caption text-error" role="alert">{error}</p>}
-    {selectedPlayer?<PlayerDetail player={selectedPlayer} query={reference.toString()} followed={followed.has(selectedPlayer.id)} busy={busy} follow={()=>void follow(selectedPlayer)} availableSymbols={new Set(a.stocks.map(s=>s.symbol))} openSymbol={selectStock} close={closeDetail} backLabel={tab==="overview"?"赛事总览":"选手榜"}>
+    {selectedPlayer?<PlayerDetail key={JSON.stringify([selectedPlayer.id,reference.toString(),params.get("inspectFrom"),params.get("inspectTo")])} initialRange={[params.get("inspectFrom")??"",params.get("inspectTo")??""]} player={selectedPlayer} compareAction={
+      <div className="ps-actions">
+        <button type="button" className="pa-btn" aria-pressed={compareIds.includes(selectedPlayer.id)}
+          disabled={compareIds.length >= 3 && !compareIds.includes(selectedPlayer.id)}
+          onClick={() => toggleCompare(selectedPlayer.id)}>
+          {compareIds.includes(selectedPlayer.id) ? "移出对比" : compareIds.length === 3 ? "已选满" : "加入同期对比"}
+        </button>
+        <span>已选 {compareIds.length}/3 人</span>
+        {compareIds.length >= 2 && <button type="button" className="pa-link" onClick={() => setComparing(true)}>查看对比 ↗</button>}
+      </div>} query={reference.toString()} followed={followed.has(selectedPlayer.id)} busy={busy} follow={()=>void follow(selectedPlayer)} availableSymbols={new Set(a.stocks.map(s=>s.symbol))} openSymbol={selectStock} close={closeDetail} backLabel={tab==="overview"?"赛事总览":"选手榜"}>
       <PlayerScreenshot key={selectedPlayer.id+reference.toString()} player={selectedPlayer} query={reference.toString()} seq={result.officialMatchSeq} onSaved={revision=>{nav({revision:String(revision),asOf:null});onReload();}}/></PlayerDetail>:
-      selectedStock&&<StockDetail stock={selectedStock} result={result} contest={contest} query={reference.toString()} openPlayer={selectPlayer} names={byId} close={closeDetail} backLabel={tab==="overview"?"赛事总览":"股票表"}/>}</aside>:null;
+      selectedStock&&<StockDetail key={params.get("holdingGroup") || "all"} stock={selectedStock} result={result} contest={contest} query={reference.toString()} openPlayer={selectPlayer} names={byId} close={closeDetail} backLabel={tab==="overview"?"赛事总览":"股票表"}/>}</aside>:null;
 
   const search=<label className="relative inline-flex items-center"><Search size={13} className="pointer-events-none absolute left-2 z-[1] text-3" aria-hidden="true"/>
     <input className="pa-input w-48 pl-7" aria-label="搜索列表" placeholder={tab==="stocks"?"代码或名称":"选手名称或 ID"} value={filter} onChange={e=>{setFilter(e.target.value);setPage(0);}}/></label>;
@@ -157,6 +177,15 @@ export function PlayerResults({result,contest,query,onReload}:{result:AnalysisRe
       {a.groupReason&&<span className="pa-note" data-tone="warn">{a.groupReason}{a.rankBasis==="previous"&&<> <button type="button" className="pa-link underline" onClick={()=>nav({rankBasis:"today"})}>按当日榜分组</button></>}</span>}
     </div>
 
+    {(tab === "players" || compareIds.length > 0) && <div className="pa-tray" role="group" aria-label="同期对比栏">
+      <strong>同期对比</strong><span className="num" role="status">{compareIds.length}/3</span>
+      {compareIds.map(id => <button type="button" key={id} className="pa-chip" onClick={() => toggleCompare(id)}
+        aria-label={"移出对比 " + byId.get(id)?.name}><span>{byId.get(id)?.name}</span><X/></button>)}
+      {compareIds.length < 2 && (tab === "players" ? <span>{compareIds.length ? "再选一位" : "勾选姓名前的方框，比较 2–3 位选手"}</span> :
+        <button type="button" className="pa-link" onClick={() => switchTab("players")}>去选手榜再选一位 ↗</button>)}
+      {compareIds.length > 0 && <button type="button" className="pa-link ml-auto" onClick={() => setSelection([])}>清空</button>}
+      {compareIds.length >= 2 && <button type="button" className="pa-btn" data-primary="" onClick={() => setComparing(true)}>查看对比 ↗</button>}
+    </div>}
     {tab==="overview"?<div className="grid gap-2">
       <MetricStrip aria-label="当日概况" items={[
         {key:"report",label:"当日有效报单",value:<><Num value={disclosedCount(c)} digits={0}/><span className="text-title text-3"> / {c.expected??c.roster}</span></>,
@@ -167,15 +196,16 @@ export function PlayerResults({result,contest,query,onReload}:{result:AnalysisRe
         {key:"day",label:"当日收益中位数",value:<span className={signClass(a.groups.all.dayReturn.value)}>{ratio(a.groups.all.dayReturn.value)}</span>,delta:<Spread top={a.groups.top.dayReturn} bottom={a.groups.bottom.dayReturn}/>},
         {key:"exposure",label:"收盘仓位中位数",value:ratio(a.groups.all.exposure.value),delta:<Spread top={a.groups.top.exposure} bottom={a.groups.bottom.exposure}/>},
       ]}/>
+      <PlayerShifts analysis={a} onRank={scope => {setPlayerScope(scope);switchTab("players");}} onStock={selectStock}/>
       <div className="pa-grid" data-cols="wide">
-        <Panel title="分组对照" meta={`排名日 ${a.rankDate??"未取得"} · 点数字看样本`}>
+        <Panel title="分组对照" meta={`排名日 ${a.rankDate??"未取得"}`} info={<InfoButton label="分组对照说明">点数字看样本名单。</InfoButton>}>
           <GroupCompare a={a} size={a.size} open={openMembers} byId={byId}/>
         </Panel>
         <Panel title="领先组在拿什么" meta="按持有率差排序" actions={<button type="button" className="pa-link" onClick={()=>{setStockScope("all");setStockSort({key:"preference",dir:"desc"});switchTab("stocks");}}>全部 {a.stocks.length} 只 →</button>}>
           <LeaderPicks stocks={a.stocks} open={selectStock} complete={c.complete}/>
         </Panel>
       </div>
-      <Panel title="仓位与盈亏分布" meta={`${groupLabels[group]} ${a.groups[group].ids.length} 人 · 点人数看名单`} actions={<SegmentedToggle label="分组" value={group} onChange={setGroup} options={groupKeys.map(g=>({key:g,label:groupLabels[g]}))}/>}>
+      <Panel title="仓位与盈亏分布" meta={`${groupLabels[group]} ${a.groups[group].ids.length} 人`} info={<InfoButton label="分布说明">点人数看名单。</InfoButton>} actions={<SegmentedToggle label="分组" value={group} onChange={setGroup} options={groupKeys.map(g=>({key:g,label:groupLabels[g]}))}/>}>
         <div className="player-distributions"><div className="distribution-pair">
           <Bins kind="exposureBins" data={a.groups[group]} open={openMembers}/>
           <Bins kind="returnBins" data={a.groups[group]} open={openMembers}/>
@@ -197,22 +227,28 @@ export function PlayerResults({result,contest,query,onReload}:{result:AnalysisRe
         {tab==="players"&&playerScope==="eligible"&&<div className="flex flex-wrap items-center gap-3 text-caption text-2">
           <label className="inline-flex items-center gap-1.5">近 20 日进前 10% 至少<select className="pa-input" value={minTopDays} onChange={e=>{setMinTopDays(Number(e.target.value));setPage(0);}}>{Array.from({length:21},(_,i)=><option key={i} value={i}>{i} 日</option>)}</select></label>
           <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={reportedOnly} onChange={e=>{setReportedOnly(e.target.checked);setPage(0);}}/>仅看近 20 日天天有报单</label></div>}
+        <span className="ml-auto inline-flex"><InfoButton label="列表操作说明" align="end">J / K 上下切换，选中行在右侧展开详情。</InfoButton></span>
       </div>
-      {tab==="players"&&compareIds.length>0&&<div className="pa-tray"><span>同期对比</span>{compareIds.map(id=><button type="button" key={id} className="pa-chip" onClick={()=>setCompareIds(ids=>ids.filter(v=>v!==id))} aria-label={"移出对比 "+(byId.get(id)?.name??id)}>{byId.get(id)?.name??id}<X/></button>)}
-        <button type="button" className="pa-link ml-auto" onClick={()=>setCompareIds([])}>清空</button></div>}
-      {tab==="players"&&compareIds.length>0&&<div className="border-b border-line px-3"><PlayerComparison ids={compareIds} names={byId} query={reference.toString()} remove={id=>setCompareIds(ids=>ids.filter(v=>v!==id))}/></div>}
       <div className="overflow-x-auto">
         {tab==="stocks"?<StockTable rows={slice(stocks)} sort={stockSort} onSort={(k,d)=>{setStockSort(s=>nextSort(s,k,d));setPage(0);}} selected={selectedStock?.symbol} open={selectStock} watch={watch}/>:
           <PlayerTable rows={slice(players)} sort={playerSort} onSort={(k,d)=>{setPlayerSort(s=>nextSort(s,k,d));setPage(0);}} selected={selectedPlayer?.id} open={selectPlayer} followed={followed}
-            compare={compareIds} toggleCompare={id=>setCompareIds(ids=>ids.includes(id)?ids.filter(v=>v!==id):ids.length>=3?ids:[...ids,id])}/>}
+            compare={compareIds} toggleCompare={toggleCompare}/>}
       </div>
       {!paged.length&&<p role="status" className="p-4 text-body text-3">{tab==="players"&&playerScope==="eligible"?"没有符合进榜天数和报单条件的选手。":tab==="players"&&playerScope==="following"?"还没有关注选手。打开选手详情点「关注」。":tab==="stocks"&&stockScope==="watch"?"自选股和选手持仓没有交集。":"没有符合条件的记录。"}</p>}
       {pager}
-      <p className="px-3 pb-2 text-micro text-3">J / K 上下切换，选中行在右侧展开详情。</p>
     </Panel>}
     <p className="mt-3 text-micro text-3">{contest.matchName} · {contest.divisionName} · 本地快照 v{result.revision} · {beijingText(result.importedAt)} 入库 · 统计只描述参赛样本，不构成买卖建议。</p>
     {members&&<MemberDialog label={members.label} ids={members.ids} names={byId} close={()=>setMembers(null)} select={id=>{setMembers(null);selectPlayer(id);}}/>}
-  </section>{detail}</div>;
+  </section>{detail}
+    {comparing && compareIds.length >= 2 && <dialog className="ps-comparison floating" aria-label="同期对比"
+      ref={el => {if (el && !el.open) el.showModal();}} onCancel={() => setComparing(false)}
+      onClick={e => { if (e.target === e.currentTarget) setComparing(false); }}>
+      <div>
+        <header><h3>同期对比 · {compareIds.length} 人</h3><button type="button" aria-label="关闭对比" className="pa-detail-close" onClick={() => setComparing(false)}><X size={16}/></button></header>
+        <PlayerComparison ids={compareIds} names={byId} query={reference.toString()} remove={toggleCompare} inspect={(id,from,to)=>{setComparing(false);selectPlayer(id,[from,to]);}}/>
+      </div>
+    </dialog>}
+  </div>;
 }
 
 /** 指标带里的「领先 / 落后」小字 */
@@ -305,10 +341,12 @@ function PlayerTable({rows,sort,onSort,selected,open,followed,compare,toggleComp
     <Head label="近20日前10%" k="topDays" sort={sort} onSort={onSort} right/>
     <Head label="有报单" k="disclosedDays" sort={sort} onSort={onSort} right/>
     <Head label="最大回撤" k="drawdown" sort={sort} onSort={onSort} right first="asc"/>
-    <th className="r">对比</th>
   </tr></thead><tbody>{rows.map(p=><tr key={p.id} data-row="" aria-selected={selected===p.id} onClick={()=>open(p.id)}>
     <td className="r num muted">{p.rank??"—"}</td>
-    <td><button type="button" className="inline-flex items-center gap-1.5 text-left text-1" onClick={e=>{e.stopPropagation();open(p.id);}}>
+    <td><label className="ps-check" onClick={e=>e.stopPropagation()}>
+      <input type="checkbox" aria-label={"同期对比 "+p.name} checked={compare.includes(p.id)}
+        disabled={!compare.includes(p.id)&&compare.length>=3} onChange={()=>toggleCompare(p.id)}/></label>
+      <button type="button" className="inline-flex items-center gap-1.5 text-left text-1" onClick={e=>{e.stopPropagation();open(p.id);}}>
       {followed.has(p.id)&&<span className="pa-star" data-on="" aria-label="已关注"><Star fill="currentColor"/></span>}{p.name}</button></td>
     <td className="muted">{reportLabels[p.state]}</td>
     <td className={"r num "+signClass(p.dayReturn)}>{ratio(p.dayReturn)}</td>
@@ -318,7 +356,6 @@ function PlayerTable({rows,sort,onSort,selected,open,followed,compare,toggleComp
     <td className="r num">{p.topDays}<span className="muted"> / {p.rankDays} 日</span></td>
     <td className="r num muted">{disclosedDaysOf(p)} / {p.windowDays} 日</td>
     <td className="r num">{ratio(p.drawdown)}</td>
-    <td className="r" onClick={e=>e.stopPropagation()}><input type="checkbox" aria-label={"同期对比 "+p.name} checked={compare.includes(p.id)} disabled={!compare.includes(p.id)&&compare.length>=3} onChange={()=>toggleCompare(p.id)}/></td>
   </tr>)}</tbody></table>;
 }
 

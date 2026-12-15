@@ -14,8 +14,11 @@
 /* 指标带：8 格一行；按带子自己的宽度（不是视口）折成 4 列 / 2 列 —— AI 侧栏、个股抽屉开着时内容区变窄，数值不被截断 */
 .review-band-wrap { container: review-band / inline-size; }
 .review-band { grid-template-columns: repeat(8, minmax(0, 1fr)); }
-@container review-band (max-width: 1080px) { .review-band { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@container review-band (max-width: 520px) { .review-band { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* 8 格全在时，「上涨 / 下跌」「成交额」两格的数最长（4,671 / 786、16,786.23 亿）：这两列放宽，数值收一档字号，1440 宽下不截断 */
+.review-band:not([data-only-changes]) { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.25fr) repeat(6, minmax(0, 1fr)); }
+.review-band > .metric-strip-cell:is([data-cell="breadth"], [data-cell="amount"]) > :nth-child(2) { font-size: 20px; letter-spacing: -.03em; }
+@container review-band (max-width: 1080px) { .review-band, .review-band:not([data-only-changes]) { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@container review-band (max-width: 520px) { .review-band, .review-band:not([data-only-changes]) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 640px) { .review-index-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .band-pct-line { position: absolute; left: 12px; right: 12px; bottom: 6px; height: 2px; background: hsl(var(--bg-3)); overflow: hidden; }
 .band-pct-fill { position: absolute; inset: 0 auto 0 0; background: hsl(var(--text-3)); }
@@ -76,26 +79,19 @@
 
 /* ============================================================
    信息流（盘面非全屏模式）
-   视觉基准：点阵底纹、面板左上角细角标、结论区淡色光晕、无描边面板、Inter 等宽数字。
-   只用 token；除结论区那一处光晕外不用渐变，不用阴影、胶囊和装饰图形。
+   普通页使用整面底色和间距划分区域。
    ============================================================ */
 main:has(> .review-feed), main:has(.review-feed) {
-  background-image: radial-gradient(hsl(var(--bg-2)) 1px, transparent 1px);
+  background-image: none;
   background-size: 24px 24px;
 }
-.review-feed { min-width: 0; container: feed / inline-size; --feed-gap: 8px; --feed-head: 36px; --feed-side: 328px; }
+.review-feed { min-width: 0; container: feed / inline-size; --feed-gap: 12px; --feed-head: 36px; --feed-side: 328px; }
 .review-feed:focus { outline: none; }
 .feed-sep { margin: 0 8px; color: hsl(var(--text-4)); }
 .feed-inline-link { font-size: var(--fs-caption); color: hsl(var(--text-2)); text-underline-offset: 2px; }
 .feed-inline-link:hover { color: hsl(var(--text-1)); text-decoration: underline; }
 
-/* 角标：面板左上角 10px 的两条细线 */
-.feed-hero-card, .feed-panel, .feed-group > .panel, .feed-group > .glass, .feed-group > div > .panel, .review-feed .review-band { position: relative; }
-.feed-hero-card::before, .feed-panel::before, .feed-group > .panel::before, .feed-group > .glass::before, .feed-group > div > .panel::before, .review-feed .review-band::before {
-  content: ""; position: absolute; left: 0; top: 0; width: 10px; height: 10px; pointer-events: none; z-index: 1;
-  border-left: 1px solid hsl(var(--accent)); border-top: 1px solid hsl(var(--accent)); border-radius: var(--radius-panel) 0 0 0;
-}
-.feed-panel:not([data-open])::before { border-color: hsl(var(--line-strong)); }
+.feed-panel, .feed-group > .panel, .feed-group > .glass, .feed-group > div > .panel { position:relative }
 
 /* 进入视口时轻微浮现（180ms，一次） */
 @media (prefers-reduced-motion: no-preference) {
@@ -125,14 +121,6 @@ main:has(> .review-feed), main:has(.review-feed) {
 /* ---------- 页头：结论区 + 指标带 ---------- */
 .feed-hero { display: grid; gap: var(--feed-gap); margin-bottom: var(--feed-gap); }
 .feed-hero .review-band-wrap { margin: 0; }
-.feed-hero-card {
-  padding: 14px 20px 16px; border-radius: var(--radius-panel); background-color: hsl(var(--bg-1));
-  /* 唯一一处光晕：颜色随当天强弱（强 = 涨色、弱 = 跌色、其余中性） */
-  background-image: radial-gradient(520px 200px at 12% 0%, hsl(var(--glow) / .14), transparent);
-  --glow: var(--text-3);
-}
-.feed-hero-card[data-mood="hot"] { --glow: var(--up); }
-.feed-hero-card[data-mood="cold"] { --glow: var(--down); }
 .feed-hero-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 16px; min-height: 20px; }
 .feed-kicker { display: inline-flex; align-items: center; gap: 2px; font-size: var(--fs-micro); color: hsl(var(--text-3)); }
 .feed-hero-meta { font-size: var(--fs-caption); color: hsl(var(--text-2)); white-space: nowrap; }
@@ -198,11 +186,6 @@ main:has(> .review-feed), main:has(.review-feed) {
 .feed-nav a[aria-current="location"]::before { background: hsl(var(--line-strong)); }
 .feed-nav a[aria-current="location"]::after { background: hsl(var(--accent)); transform-origin: left; transform: scaleX(max(.06, var(--chapter-progress, 0))); }
 .feed-bar-tools { display: flex; align-items: center; gap: 8px; flex: none; }
-/* 吸顶条右侧的次级按钮（沉浸式入口）：细线框、次级文字色，不抢章节导航 */
-.feed-action { display: inline-flex; align-items: center; gap: 6px; flex: none; height: var(--h-compact); padding: 0 8px; border-radius: var(--radius-control); box-shadow: inset 0 0 0 1px hsl(var(--line-strong)); font-size: var(--fs-caption); color: hsl(var(--text-2)); white-space: nowrap; transition: color var(--dur) var(--ease), background-color var(--dur) var(--ease); }
-.feed-action:hover { color: hsl(var(--text-1)); background: hsl(var(--bg-2)); }
-.feed-action:focus-visible { outline: 1px solid hsl(var(--accent)); outline-offset: 1px; }
-.feed-action kbd { font-family: inherit; font-size: var(--fs-micro); line-height: 1; color: hsl(var(--text-3)); }
 /* 整页阅读进度：吸顶条底边上的一条细线 */
 .feed-bar-line { position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: hsl(var(--text-2)); transform-origin: left; transform: scaleX(var(--page-progress, 0)); opacity: 0; transition: opacity var(--dur) var(--ease); }
 .feed-bar[data-stuck] .feed-bar-line { opacity: 1; }
@@ -211,7 +194,6 @@ main:has(> .review-feed), main:has(.review-feed) {
 }
 @container feed (max-width: 720px) {
   .feed-nav-read { display: none; }
-  .feed-action-label, .feed-action kbd { display: none; }
   .feed-bar-core > div:nth-child(n+3) { display: none; }
   .feed-bar-core .feed-change { display: none; }
   .feed-bar-summary { gap: 10px; }
@@ -259,6 +241,9 @@ main:has(> .review-feed), main:has(.review-feed) {
 .feed-panel-toggle:hover .feed-panel-chevron { color: hsl(var(--text-1)); }
 .feed-panel-title { font-size: var(--fs-body); font-weight: 600; white-space: nowrap; }
 .feed-panel-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-caption); color: hsl(var(--text-3)); margin-left: 6px; }
+/* 标题后面的「口径」位（组件自己的 ⓘ 画到这里）；空着不占地方 */
+.feed-panel-info { display: inline-flex; flex: none; align-items: center; gap: 2px; }
+.feed-panel-info:empty { display: none; }
 .feed-panel-hint { margin-left: auto; font-size: var(--fs-caption); color: hsl(var(--text-3)); }
 .feed-panel:not([data-open]) { transition: background-color var(--dur) var(--ease); }
 .feed-panel:not([data-open]):hover { background: hsl(var(--bg-2)); }
@@ -326,7 +311,6 @@ main:has(> .review-feed), main:has(.review-feed) {
 .exchange-bar > span { height: 100%; opacity: .85; }
 
 @media (max-width: 640px) {
-  .feed-hero-card { padding: 12px 14px 14px; }
   .feed-hero-line { font-size: var(--fs-title); }
   .feed-hero-line .feed-sep { margin: 0 6px; }
   .feed-chapter-stats { width: 100%; justify-content: space-between; gap: 8px; }
@@ -357,3 +341,17 @@ main:has(> .review-feed), main:has(.review-feed) {
 .feed-side .feed-panel-body :is(.market-panel, .emotion-card) { overflow-x: hidden; }
 .feed-side .feed-panel[data-chrome="own"]:has(.feed-panel-body :is(div, header):has(> h3)) > .feed-panel-head { padding-right: 64px; }
 .review-feed .stock-name, .review-feed [data-stock-link] { white-space: nowrap; }
+/* 指标卡的次级行（变化量 + 分位）：格子窄时放不下就把「分位」折到下一行，变化量不截断（昨涨停今中位「+2.85点 ▲」在 8 列下会被切） */
+.review-band > .metric-strip-cell > :nth-child(3) { flex-wrap: wrap; row-gap: 2px; }
+.review-band > .metric-strip-cell > :nth-child(3) > span:first-child:not(:has(button)) { flex: none; max-width: 100%; }
+
+/* 天梯长列在普通复盘内换行，不能把整页撑成横向滚动。 */
+.review-feed .ladder-grid { display:flex; flex-wrap:wrap }
+.review-feed .ladder-col { flex:1 1 140px }
+.review-feed .ladder-col-first { flex:2.4 1 280px }
+.review-feed .feed-bar-summary::before { inset-inline:0 }
+@container feed (max-width:720px) {
+  .review-feed .ladder-col { flex-basis:100% }
+  .review-feed .ladder-chips { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(120px,100%),1fr)) }
+  .review-feed .feed-chapter-stats { flex-wrap:wrap; row-gap:6px }
+}

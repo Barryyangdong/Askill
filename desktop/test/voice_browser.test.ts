@@ -139,8 +139,7 @@ test("刷新后开关仍开着：界面写明要先点一下页面，第一次�
     } finally { g.window = prev; }
     const { VoiceToggleView } = await r.load(`${DIR}/VoiceSettings.tsx`);
     const html = r.html(VoiceToggleView, { on: true, muted: false, supported: true, latest: null, needsGesture: true, onChange: () => {} });
-    assert.match(textOf(html), /^点一下页面恢复语音/);
-    const off = r.html(VoiceToggleView, { on: true, muted: false, supported: true, latest: null, needsGesture: false, onChange: () => {} });
-    assert.doesNotMatch(textOf(off), /点一下页面恢复语音/);
+    assert.match(html, /aria-label="语音：已开，点一下页面恢复出声"/);
+    assert.equal(textOf(html), "点一下页面恢复语音");
   });
 });

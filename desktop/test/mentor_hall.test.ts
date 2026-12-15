@@ -58,7 +58,8 @@ test("圆桌条：每格是人物、当天的周期定性、态度和盯几只�
     const props = { board: { date: "2026-11-30", mentors: seats }, currentId: "tuixue", aiReady: true, onSelect() {}, onRound() {}, onStop() {} };
     const view = text(props);
     assert.match(view, /圆桌 2026-11-30 2 位看了盘，态度分成 2 派/);
-    assert.match(view, /退学炒股 龙头在、强者恒强 等信号 盯 3 只 龙飞虎 主升 可出手 盯 1 只 乔帮主 上次看盘 11-27 未看盘 令胡冲 还没看过盘 未看盘/);
+    assert.match(view, /退学炒股 龙头在、强者恒强 等信号 盯 3 只 龙飞虎 主升 可出手 盯 1 只 乔帮主 上次看盘 11-27 令胡冲/);
+    assert.doesNotMatch(view, /还没看过盘|未看盘/, "未生成时，目录不重复状态");
     assert.match(view, /全部看一遍/);
     const markup = html(props);
     assert.deepEqual([...markup.matchAll(/<button type="button" class="mh-seat" aria-pressed="(\w+)" data-attitude="([^"]+)"/g)].map(m => [m[1], m[2]]),
@@ -196,7 +197,7 @@ test("跟他练：没提交前只有作答表单，他的看法一个字都不�
     const { html, text } = await mount(r, "/src/verticals/finance/components/MentorDrill.tsx", "MentorDrillView");
     const props = { mentorId: "tuixue", mentorName: "退学炒股", date: "2026-11-30", stages, entry: journalEntry, guess: null, aiReady: true, onSubmit() {}, onRedo() {}, onGenerate() {} };
     const form = text(props);
-    assert.match(form, /先猜再看 2026-11-30 你写的只存在这台电脑，不发给 AI/);
+    assert.match(form, /先猜再看 先按自己的理解给这一天定个阶段.*比看十篇手记记得牢。 2026-11-30 你写的只存在这台电脑，不发给 AI/, "练法说明收在标题旁的 ⓘ 里");
     assert.match(form, /2026-11-30 你怎么看 他的看法已经写好，交了才揭开 这一天走到了他周期里的哪个阶段 1 恐慌杀跌 2 强者恒强 说不准 一句话判断 明天的预案 写好了，揭开他的看法/);
     assert.match(form, /不用写价位和数量/);
     assert.doesNotMatch(form, /核心是算力|高标没倒|5 板走到 6 板/, "提交前不露他的看法");
@@ -249,5 +250,36 @@ test("页面还在读名单时只有标题和读取状态，不先画出某个�
     assert.match(html, /<h1[^>]*>游资<\/h1>/);
     assert.match(textOf(html), /正在读取资料/);
     assert.doesNotMatch(textOf(html), /乔帮主|观点跟踪|收盘复盘|游资研判/);
+  });
+});
+
+test("未生成手记也能查档案：只标有明确关联的格子，展示当前打法案例、差异和出处", async () => {
+  await withRenderer(async r => {
+    const { html, text } = await mount(r, "/src/verticals/finance/components/MentorMethod.tsx", "MentorMethodView");
+    const sources = { total: 597, links: { "227": { date: "2015-10-21", url: "https://m.tgb.cn/a/x#2" } } };
+    const props = { view: { available: true, persona, refCount: 12, sources }, onOpen() {} };
+    const markup = html(props);
+    assert.equal((markup.match(/class="mx-hit"/g) ?? []).length, 3);
+    assert.doesNotMatch(markup, /aria-label="恐慌杀跌 · 次新开板接力"/);
+    assert.match(markup, /href="https:\/\/m\.tgb\.cn\/a\/x#2"/);
+    assert.match(textOf(markup), /完整打法.*阶段与打法.*三丰智能.*东兴证券.*重仓日也换股/);
+    const selected = text({ ...props, initialStage: "s2", initialMode: "m2" });
+    assert.match(selected, /最新开板的新股领涨。.*档案未列出该打法的案例/);
+    assert.doesNotMatch(selected, /三丰智能/);
+  });
+});
+
+test("同日圆桌按观察股去重统计，分时点对照，排除其他交易日", async () => {
+  await withRenderer(async r => {
+    const { text } = await mount(r, "/src/verticals/finance/components/MentorBoard.tsx", "MentorBoardView");
+    const mentors = [
+      {...seats[0], slot:"收盘", watch:["共同股","共同股","单独股"]},
+      {...seats[1], slot:"收盘", watch:["共同股"]},
+      {...seats[0], id:"third", slot:"午间", core:"午间观察", watch:["共同股"]},
+      {...seats[0], id:"older", date:"2026-11-28", core:"过期观察", watch:["共同股"]},
+    ];
+    const view = text({ board: { date:"2026-11-30", mentors }, aiReady:false, onSelect() {}, onRound() {}, onStop() {} });
+    assert.match(view, /同日观点对照.*3 位 · 2 个时点.*共同股 · 2 位.*单独股 · 1 位.*核心是算力。.*机器人。/);
+    assert.doesNotMatch(view, /午间观察|过期观察/);
   });
 });

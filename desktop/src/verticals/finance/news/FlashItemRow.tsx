@@ -1,3 +1,4 @@
+import { EvidenceTimeline } from "./EvidenceTimeline";
 import { useState } from "react";
 import { ExternalLink } from "lucide-react";
 import type { DeskItem, StockReaction } from "../../../../../orchestrator/src/finance/contract/news.ts";
@@ -22,8 +23,9 @@ export function StockChip({ s }: { s: StockReaction }) {
  * 一条快讯。题材标签写明是源站给的还是正文命中的（鼠标停在标签上看），点名个股带盘面。
  * 正文默认收起，点标题展开；原文链接单独放，不和展开抢点击。
  */
-export function FlashItemRow({ it, fresh = false, onTheme }: { it: DeskItem; fresh?: boolean; onTheme?: (name: string) => void }) {
+export function FlashItemRow({ it, fresh = false, onTheme,all }: { it: DeskItem;all?:DeskItem[]; fresh?: boolean; onTheme?: (name: string) => void }) {
   const [open, setOpen] = useState(false);
+  const [trace, setTrace] = useState(false);
   const extra = it.content && it.content !== it.title && !it.content.startsWith(it.title) ? it.content : it.content.slice(it.title.length).replace(/^[】，,。\s]+/, "");
   return (
     <li className="grid grid-cols-[3.25rem_minmax(0,1fr)] gap-x-3 py-2.5">
@@ -46,12 +48,14 @@ export function FlashItemRow({ it, fresh = false, onTheme }: { it: DeskItem; fre
           ))}
           {it.stocks.map((s) => <StockChip key={s.code} s={s} />)}
           <span className="whitespace-nowrap">{it.source}{it.also.length > 0 && ` · 另有 ${it.also.join("、")}`}</span>
-          {it.url && (
+          <button className="link" aria-expanded={trace} onClick={()=>setTrace(!trace)}>{trace?"收起时间线":"追踪依据"}{it.revision_count?` · 修订 ${it.revision_count} 次`:""}</button>
+          {/^https?:\/\//i.test(it.url) && (
             <a href={it.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 whitespace-nowrap hover:text-1">
               原文<ExternalLink className="h-3 w-3" strokeWidth={1.75} />
             </a>
           )}
         </div>
+        {trace&&<EvidenceTimeline item={it} items={all??[it]}/>}
       </div>
     </li>
   );

@@ -90,6 +90,9 @@ export function judgedRecord(record: LedgerRecord, status: Verdict, note: string
 /** 改回待判:清掉判定日和判定说明 */
 export function reopenedRecord(record: LedgerRecord): Record<string, unknown> {
   const next: Record<string, unknown> = { ...record, status: "pending" };
+  const first=next.first_hit as {original_due?:string}|undefined;
+  if(first?.original_due!==undefined) next.due=first.original_due;
+  delete next.first_hit;
   delete next.judged_at;
   delete next.verdict_note;
   return next;

@@ -18,7 +18,7 @@ export interface PlayerRow {
 }
 export interface Player extends PlayerRow {
   followed: boolean; migration: string | null; streak: number | null; streakIsLowerBound:boolean; topDays: number; rankDays: number;
-  holdingsComparable: boolean; windowDays: number; reportDays: number; disclosedDays?: number; drawdown: number | null; eligible: boolean;
+  holdingsComparable: boolean; windowDays: number; reportDays: number; disclosedDays?: number; drawdown: number | null; drawdownRange?: string[] | null; eligible: boolean;
 }
 export interface Analysis {
   date: string; previousDate: string | null; rankDate: string | null; rankBasis: string; size: number; groupReason: string | null;
@@ -37,7 +37,8 @@ export const holdingsLabels: Record<string,string> = {complete:"完整",empty:"�
 export function ratio(value: number | null | undefined) {
   return value == null ? "—" : new Intl.NumberFormat("zh-CN",{style:"percent",maximumFractionDigits:2}).format(value);
 }
-export const playerControl = "h-7 rounded border border-line-strong bg-transparent px-2.5 text-caption text-1 transition-colors hover:bg-layer disabled:opacity-50";
+/** 选手页的小控件（按钮、下拉、输入框共用）：和 <Button size="sm"> / <Input size="sm"> 同一种 28px、6px 圆角、极淡描边 */
+export const playerControl = "btn h-7 rounded-lg border border-line-strong/80 bg-panel px-2.5 text-caption text-1 hover:border-line-strong hover:bg-layer disabled:opacity-50";
 export const playerTabs = "h-6 rounded-[3px] px-2.5 text-caption text-2 transition-colors hover:text-1 aria-pressed:bg-selected aria-pressed:font-medium aria-pressed:text-1";
 
 

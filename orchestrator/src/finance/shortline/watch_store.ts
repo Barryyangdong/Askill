@@ -256,12 +256,12 @@ export interface LayoutOneView { layout: Layout; is_default: boolean }
 
 /** 内置默认排法：和页面自带的默认版面是同一份（面板名、24 列网格里的 x / y / w / h）；link 0 = 不联动 */
 export const BUILTIN_PLACES: [string, number, number, number, number][] = [
-  ["status", 0, 0, 24, 2], ["band", 0, 2, 24, 3], ["liveLadder", 0, 5, 14, 21], ["breadth", 14, 5, 10, 13], ["path", 14, 18, 10, 8], ["themes", 0, 26, 24, 12],
-  ["allThemes", 0, 38, 8, 16], ["members", 8, 38, 8, 16], ["minute", 16, 38, 8, 8], ["kline", 16, 46, 8, 8], ["flow", 0, 54, 14, 13], ["themeLadder", 14, 54, 10, 13],
-  ["dragon", 0, 67, 14, 14], ["vaneToday", 14, 67, 10, 14], ["pool", 0, 81, 12, 14], ["ranks", 12, 81, 12, 14], ["vane", 0, 95, 13, 13], ["alerts", 13, 95, 11, 13],
-  ["gate", 0, 108, 10, 20], ["positions", 10, 108, 14, 10], ["vaneMarket", 10, 118, 7, 10], ["watchStocks", 17, 118, 7, 10], ["themeOverview", 0, 128, 18, 12], ["watchThemes", 18, 128, 6, 12],
-  ["checks", 0, 140, 12, 12], ["planLive", 12, 140, 12, 12], ["close", 0, 152, 24, 4], ["auction", 0, 156, 10, 13], ["auctionTop", 10, 156, 6, 13], ["auctionRank", 16, 156, 8, 13],
-  ["plan", 0, 169, 8, 15], ["voice", 8, 169, 6, 15], ["yesterday", 14, 169, 10, 7], ["ladderNames", 14, 176, 10, 8], ["slots", 0, 184, 24, 11],
+  ["band", 0, 0, 24, 3], ["liveLadder", 0, 3, 14, 21], ["breadth", 14, 3, 10, 13], ["path", 14, 16, 10, 8], ["themes", 0, 24, 24, 12],
+  ["allThemes", 0, 36, 8, 16], ["members", 8, 36, 8, 16], ["minute", 16, 36, 8, 8], ["kline", 16, 44, 8, 8], ["flow", 0, 52, 14, 13], ["themeLadder", 14, 52, 10, 13],
+  ["dragon", 0, 65, 14, 14], ["vaneToday", 14, 65, 10, 14], ["pool", 0, 79, 12, 14], ["ranks", 12, 79, 12, 14], ["vane", 0, 93, 13, 13], ["alerts", 13, 93, 11, 13],
+  ["gate", 0, 106, 10, 20], ["positions", 10, 106, 14, 10], ["vaneMarket", 10, 116, 7, 10], ["watchStocks", 17, 116, 7, 10], ["themeOverview", 0, 126, 18, 12], ["watchThemes", 18, 126, 6, 12],
+  ["checks", 0, 138, 12, 12], ["planLive", 12, 138, 12, 12], ["close", 0, 150, 24, 4], ["auction", 0, 154, 10, 13], ["auctionTop", 10, 154, 6, 13], ["auctionRank", 16, 154, 8, 13],
+  ["plan", 0, 167, 8, 15], ["voice", 8, 167, 6, 15], ["yesterday", 14, 167, 10, 7], ["ladderNames", 14, 174, 10, 8], ["slots", 0, 182, 24, 11],
 ];
 export const BUILTIN_LAYOUT: Layout = { id: BUILTIN_ID, name: "默认模版", version: 1, updated_at: null, builtin: true,
   doc: { items: BUILTIN_PLACES.map(([panel, x, y, w, h]) => ({ i: panel, panel, x, y, w, h, link: 0 })), links: {} } };

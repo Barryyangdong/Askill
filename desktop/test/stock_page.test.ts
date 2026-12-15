@@ -56,17 +56,25 @@ test("个股页：/research 落在深度研究，/debate 落在多空辩论，�
   assert.match(research, /跑一次研究/);
   assert.match(research, /研究归档/);
   assert.match(research, /切换股票|最新价/);
+  const aShare = textOf(await renderPage("/debate?symbol=600519", "debate"));
+  assert.match(aShare, /600519/);
+  assert.match(aShare, /开始辩论/);
+  const historic = textOf(await renderPage("/debate?symbol=600519&date=2026-11-16", "debate"));
+  assert.match(historic, /无法还原 2026-11-16 当时的完整证据/);
+  assert.doesNotMatch(historic, /开始辩论/);
   const debate = await renderPage("/debate?symbol=AAPL", "debate");
   assert.match(textOf(debate), /多空辩论目前只支持 A 股/);
   assert.match(debate, /<button[^>]*disabled[^>]*>[\s\S]*?开始辩论<\/button>/, "港美股不给一个点了才报错的按钮");
-  assert.match(textOf(debate), /一场辩论怎么走/, "没跑过时给三步说明");
+  assert.match(textOf(debate), /各自立论[\s\S]*互相质询[\s\S]*给出倾向/, "没跑过时给流程说明");
 });
 
 test("个股页：没选股票时是起步页，主操作是搜一只", async () => {
-  const text = textOf(await renderPage("/workbench", "workbench"));
+  const html = await renderPage("/workbench", "workbench");
+  const text = textOf(html);
   assert.match(text, /从一只股票开始/);
-  assert.match(text, /搜一只股票/);
-  assert.match(text, /⌘K/);
+  assert.match(html, /aria-label="选择个股"/);
+  assert.match(text, /正在读取涨停池/);
+  assert.doesNotMatch(text, /先看走势和公告|要深挖再开研究/);
   assert.doesNotMatch(text, /最新价/);
 });
 
@@ -80,17 +88,21 @@ test("个股页：回看日不显示最新报价，图表截到那天", async ()
 
 test("辩论数字复核：资料里找不到的数字逐个列出，算式重算不对的单独标", async () => {
   await withRenderer(async r => {
-    const { AuditBar } = await r.load("/src/verticals/finance/components/StockDebate.tsx");
-    const text = textOf(r.html(AuditBar, { a: { total: 6, bound: 3, derived: 0, loose: 3, unsourced: ["37.8%", "12 亿"], badMath: [{ raw: "10/4=3", stated: 3, recomputed: 2.5, percent: false }] } }));
-    assert.match(text, /资料里找不到、也没写算式的数字： ?37\.8%、12 亿 等 3 处/);
-    assert.match(text, /1 处算式重算对不上/);
-    assert.match(text, /待核对 3/);
-    const old = textOf(r.html(AuditBar, { a: { total: 2, bound: 1, derived: 0, loose: 1, badMath: [] } }));
-    assert.doesNotMatch(old, /找不到、也没写算式/, "旧后端没有原文列表时只给计数");
+    const { buildDebateView } = await r.load("/src/verticals/finance/lib/debateModel.ts");
+    const { Credibility } = await r.load("/src/verticals/finance/components/debate/DebateResult.tsx");
+    const stage = (audit: object) => ({ id: "bull", label: "多方立论", text: "正文", status: "done", audit });
+    const view = buildDebateView({ symbol: "600000", gaps: [], outcome: "completed", stages: [stage({ total: 6, bound: 3, derived: 0, loose: 3, unsourced: ["37.8%", "12 亿"], badMath: [{ raw: "10/4=3", stated: 3, recomputed: 2.5, percent: false }] })] });
+    const text = textOf(r.html(Credibility, { view }));
+    assert.match(text, /6 个数字里 3 个和资料对得上，3 个没找到出处 · 1 处算式重算对不上/);
+    assert.match(text, /37\.8% · 出现在「多方立论」/);
+    assert.match(text, /「10\/4=3」重算应为 2\.50/);
+    const old = textOf(r.html(Credibility, { view: buildDebateView({ symbol: "600000", gaps: [], outcome: "completed", stages: [stage({ total: 2, bound: 1, derived: 0, loose: 1, badMath: [] })] }) }));
+    assert.match(old, /2 个数字里 1 个和资料对得上，1 个没找到出处/, "旧后端没有原文列表时只给计数");
+    assert.doesNotMatch(old, /出现在「/);
   });
 });
 
-test("任务中心打开的历史辩论：环节状态说中文，没完成写原因，数字复核照样列出", async () => {
+test("任务中心打开的历史辩论：用结果页的样子，没完成写原因，数字复核照样列出", async () => {
   await withRenderer(async r => {
     const { MemoryRouter } = await r.load("react-router-dom");
     const { HistoricalDebateResult } = await r.load("/src/verticals/finance/pages/HistoricalDebate.tsx");
@@ -99,10 +111,36 @@ test("任务中心打开的历史辩论：环节状态说中文，没完成写�
       { id: "bear", label: "空方立论", text: "", status: "failed", error: "provider_timeout:模型超时" },
     ] } } }] };
     const text = textOf(r.html(() => createElement(MemoryRouter, null, createElement(HistoricalDebateResult, { job })), {}));
-    assert.match(text, /多方立论 · 已完成/);
-    assert.match(text, /空方立论 · 未完成/);
-    assert.doesNotMatch(text, /· (done|failed)/);
-    assert.match(text, /没完成的原因：provider_timeout:模型超时/);
-    assert.match(text, /找不到、也没写算式的数字： ?8\.8%/);
+    assert.match(text, /多方正文/);
+    assert.match(text, /空方立论\s*没完成/);
+    assert.doesNotMatch(text, /· (done|failed)|provider_timeout/);
+    assert.match(text, /没完成的原因：模型超时/);
+    assert.match(text, /8\.8% · 出现在「多方立论」/);
+  });
+});
+
+test("个股页头：名称、代码、报价状态在左，搜索和操作收成一条工具栏；公告来源说明收进 ⓘ", async () => {
+  const html = await renderPage("/workbench?symbol=600519", "workbench");
+  assert.match(html, /role="toolbar" aria-label="个股工具"/);
+  assert.match(html, /aria-label="加入自选"/);
+  for (const name of ["深度研究", "多空辩论"]) {
+    assert.match(html, new RegExp(`role="tab"[^>]*>${name}`));
+    assert.doesNotMatch(html, new RegExp(`aria-label="${name}"`), "已在栏目中的操作不再重复到工具栏");
+  }
+  assert.match(html, /aria-label="当日公告的来源"/);
+  assert.doesNotMatch(textOf(html), /未保留当时快照/, "来源说明点开 ⓘ 才显示，不常驻");
+  assert.match(html, /class="[^"]*metric-cards[^"]*"/, "报价区是指标卡");
+});
+
+test("首访涨停池按连板高度、首封时间排列，保留缺失值和真实零", async () => {
+  await withRenderer(async r => {
+    const { StockPool } = await r.load("/src/verticals/finance/components/StockPage.tsx");
+    const rows = [
+      { name: "样本甲", code: "000001", boards: 1, first_seal: "", broken_times: null },
+      { name: "样本乙", code: "000002", boards: 3, first_seal: "100305", broken_times: 0 },
+      { name: "样本丙", code: "000003", boards: 3, first_seal: "09:31:12", broken_times: 2 },
+    ];
+    const text = textOf(r.html(StockPool, {rows, onPick(){}}));
+    assert.match(text, /连板股 2 .*样本丙 .*09:31 2 .*样本乙 .*10:03 0 .*首板股 1 .*样本甲 .*— —/);
   });
 });

@@ -1,3 +1,4 @@
+import "./researchReferences.css";
 import type { backend } from "../lib/backend";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -26,19 +27,38 @@ export function ResearchReport({ result }: { result: Awaited<ReturnType<typeof b
     });
   }, [result.report]);
   const headingIds = new Map(headings.map(h => [h.line, `${prefix}heading-${h.line}`]));
+  // Local to this synchronous Markdown render. Nothing is shared across reports/runs.
+  const chapters = new Map<number, Set<string>>();
+  const origin = useRef<HTMLElement | null>(null);
+  const locate = (href: string, source: HTMLElement) => {
+    const root = panel.current;
+    const target = root?.ownerDocument.getElementById(href.slice(1));
+    if (!root || !target || !root.contains(target)) return false;
+    if (!root.contains(source)) origin.current = source;
+    root.open = true;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    return true;
+  };
+  const sources = (line: number) => {
+    const refs = Array.from(chapters.get(line) ?? []);
+    if (!refs.length) return null;
+    const evidence = refs.filter(id => id.startsWith("ev-")).length;
+    return <details className="research-refs not-prose">
+      <summary>本节引用<span>证据 {evidence}</span><i aria-hidden="true">
+        <b style={{width: `${100 * evidence / refs.length}%`}} />
+      </i><span>计算 {refs.length - evidence}</span></summary>
+      <div>{refs.map(id => <button key={id} type="button" data-kind={id.startsWith("ev-") ? "evidence" : "calculation"}
+        onClick={e => locate(`#${prefix}${id}`, e.currentTarget)}>{id}</button>)}</div>
+    </details>;
+  };
   const components: Components = {
     ...noRemoteImages,
-    h2: ({node, children, ...props}) => <h2 {...props} id={headingIds.get(node?.position?.start.line ?? -1)}>{children}</h2>,
-    h3: ({node, children, ...props}) => <h3 {...props} id={headingIds.get(node?.position?.start.line ?? -1)}>{children}</h3>,
+    h2: ({node, children, ...props}) => <><h2 {...props} id={headingIds.get(node?.position?.start.line ?? -1)}>{children}</h2>{sources(node?.position?.start.line ?? -1)}</>,
+    h3: ({node, children, ...props}) => <><h3 {...props} id={headingIds.get(node?.position?.start.line ?? -1)}>{children}</h3>{sources(node?.position?.start.line ?? -1)}</>,
     a: ({ node: _node, href, children, ...props }) => <a {...props} href={href} onClick={event => {
       if (!href?.startsWith(`#${prefix}`)) return;
-      const target = [...(panel.current?.querySelectorAll<HTMLElement>("[id]") ?? [])]
-        .find(element => `#${element.id}` === href);
-      if (!target || !panel.current) return;
-      event.preventDefault();
-      panel.current.open = true;
-      target.focus({ preventScroll: true });
-      target.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+      if (locate(href, event.currentTarget)) event.preventDefault();
     }}>{children}</a>,
   };
   const appendixComponents = { ...components };
@@ -52,12 +72,19 @@ export function ResearchReport({ result }: { result: Awaited<ReturnType<typeof b
       <article className="research-paper rounded" aria-label="已校验研究报告">
         {headings.length > 1 && <nav aria-label="报告目录" className="mb-6 border-l border-line-strong py-1 pl-3 text-caption"><strong className="font-semibold text-1">报告目录</strong><ol className="mt-2 space-y-1">{headings.map(h=><li key={h.line} className={h.level===3?"ml-4":""}><a className="text-2 hover:text-1" href={`#${headingIds.get(h.line)}`}>{h.title}</a></li>)}</ol></nav>}
         <div className="prose prose-sm dark:prose-invert max-w-none">
-          <ReactMarkdown remarkPlugins={[remarkGfm, citationPlugin(ids, prefix)]} components={components}>{result.report}</ReactMarkdown>
+          <ReactMarkdown remarkPlugins={[remarkGfm, citationPlugin(ids, prefix, false, chapters)]} components={components}>{result.report}</ReactMarkdown>
         </div>
       </article>
       {result.appendix && <details ref={panel} className="research-evidence rounded">
         <summary className="cursor-pointer text-body font-semibold text-1">证据附录</summary>
-        <p className="mb-4 mt-2 text-caption leading-6 text-3">点击正文引用可定位到同一次运行的证据或计算记录；计算的输入引用也可继续追溯。没有对应记录的编号保留为普通文字，不推断缺失出处。</p>
+        <div className="my-3 flex flex-wrap items-center justify-between gap-1 text-caption text-3">
+          <span>点计算项中的编号，继续追溯输入证据</span>
+          <button type="button" className="text-accent" onClick={() => {
+            const target = origin.current?.isConnected ? origin.current : panel.current?.previousElementSibling;
+            target?.scrollIntoView({ block: "center", inline: "nearest" });
+            if (target instanceof HTMLElement) target.focus({ preventScroll: true });
+          }}>返回正文 ↑</button>
+        </div>
         <div className="prose prose-sm dark:prose-invert max-h-[70vh] max-w-none overflow-auto break-words">
           <ReactMarkdown remarkPlugins={[remarkGfm, citationPlugin(ids, prefix, true)]} components={appendixComponents}>{result.appendix}</ReactMarkdown>
         </div>

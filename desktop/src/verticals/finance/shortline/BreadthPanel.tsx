@@ -24,7 +24,7 @@ export function BreadthPanel({ board }: { board: WatchBoard }) {
   const shares = dist ? breadthShares(dist) : null;
   return (
     <Panel title="涨跌分布与量能" dense actions={tip} className="watch-breadth-panel"
-      meta={<span className="num">{data.date}{dist && <> · 上涨 {dist.up} · 平 {dist.flat} · 下跌 {dist.down}</>}</span>}>
+      meta={<span className="num">{data.date}{dist && <> · 分档统计 {dist.up + dist.flat + dist.down} 家</>}</span>}>
       <div className="watch-breadth-wrap"><div className="watch-breadth">
         <div className="watch-breadth-dist">
           {!dist ? <p className="p-3 text-body text-3" role="status">{data.dist_reason ?? "涨跌分布这次没取到。"}</p> : <>

@@ -105,6 +105,7 @@ export interface ReplayFrame {
 /** 后端分钟帧（形状照后端 watch_replay.ts 的 ReplayFrame） */
 export type MinuteFrame = ServerFrame;
 export interface ReplaySource {
+  visibleUntil?: number;
   /** snapshots = 时点快照；minutes = 后端的分钟帧 */
   kind: "snapshots" | "minutes";
   date: string;
@@ -130,24 +131,30 @@ export function frameIndexAt(marks: readonly number[], minute: number): number {
   return at;
 }
 
-/**
- * 把一天的时点快照裁到某一分钟：晚于这一刻的时点改回「待存」（图表横轴仍是 6 个时点，后面的空着），
- * 验证条件只留到这一刻为止的读数。按时点自己的时刻算（09:35 那张在回放 09:35 时出现），不按实际存的时间。
- */
-export function cutIntraday(r: IntradayResult, minute: number): IntradayResult {
-  const late = (slot: string) => (minuteOf(slot) ?? 0) > minute;
+/** 以实际采集时刻为准。人工验证缺少历史版本，回看不显示现在的记录。 */
+function capturedMinute(r: IntradayResult, s: IntradayResult["auction"]) {
+  if (!s || s.date !== r.date) return null;
+  const captured = Date.parse(s.captured_at);
+  const minutes = Math.floor((captured - Date.parse(`${r.date}T00:00:00+08:00`)) / 60000);
+  return minutes >= 0 && minutes < 1440 ? Math.max(minutes, minuteOf(s.slot) ?? 0) : null;
+}
+export function cutIntraday(r: IntradayResult, minute: number, asOf = Infinity): IntradayResult {
+  const eligible = (s: IntradayResult["auction"]) => s != null && (capturedMinute(r, s) ?? Infinity) <= minute && Date.parse(s.captured_at) <= asOf;
+  const slots = r.slots.map(s => s.state === "saved" && eligible(s.snapshot) ? s
+    : { ...s, state: "upcoming" as const, reason: null, snapshot: null });
+  const auction = eligible(r.auction) ? r.auction : null;
   return {
-    ...r,
-    slots: r.slots.map(s => (late(s.slot) ? { ...s, state: s.state === "skipped" ? "skipped" as const : "upcoming" as const, reason: null, snapshot: null } : s)),
-    auction: late("09:25") ? null : r.auction,
-    auction_reason: late("09:25") ? "回放还没到 09:25" : r.auction_reason,
-    checks: { ...r.checks, items: r.checks.items.map(it => ({ ...it, points: it.points.filter(p => !late(p.slot)) })) },
+    ...r, today: false, slots, auction,
+    auction_reason: auction ? null : "所选时刻之前没有可用竞价快照",
+    checks: { set_date: null, items: [] },
+    gaps: slots.flatMap(s => s.snapshot?.gaps ?? []),
+    warnings: ["回放只展示当时已采集的快照，人工验证没有历史版本。"],
   };
 }
 
 /** 现在的回放源：当天存下的时点快照（只有 intraday 一路） */
 export function snapshotSource(r: IntradayResult): ReplaySource {
-  const marks = r.slots.filter(s => s.snapshot).map(s => minuteOf(s.slot)).filter((m): m is number => m != null).sort((a, b) => a - b);
+  const marks = r.slots.filter(s => s.state === "saved").map(s => capturedMinute(r, s.snapshot)).filter((m): m is number => m != null).sort((a, b) => a - b);
   return {
     kind: "snapshots", date: r.date, channels: ["intraday"], marks,
     label: marks.length ? `${marks.length} 个时点快照` : "这一天没存到时点快照",

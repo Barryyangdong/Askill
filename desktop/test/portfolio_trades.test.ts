@@ -11,11 +11,11 @@ import {
 
 const form = (patch: Partial<TradeForm>): TradeForm => ({ ...emptyTradeForm(), symbol: "600519", date: "2026-09-01", ...patch });
 
-test("没持仓、没流水时持仓页给三步起步页，主操作打开「记一笔 / 导入」抽屉", async () => {
+test("没持仓、没流水时持仓页保留导入隐私说明，主操作打开「记一笔 / 导入」抽屉", async () => {
   await withRenderer(async (r) => {
     const { PortfolioStart } = await r.load("/src/verticals/finance/pages/Portfolio.tsx");
     const text = textOf(r.html(PortfolioStart, { onOpen: () => {} }));
-    for (const s of ["先把手上的仓位记下来", "记期初持仓", "从截图或表格导入", "核对后手动确认才保存", "不发给 AI"]) assert.ok(text.includes(s), s);
+    for (const s of ["还没有持仓记录", "记期初持仓", "从截图或表格导入", "文件交给 AI 识别", "核对后手动确认才保存", "不发给 AI"]) assert.ok(text.includes(s), s);
   });
 });
 

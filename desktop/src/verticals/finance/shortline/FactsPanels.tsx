@@ -12,6 +12,8 @@ import { Panel } from "@/components/ui/Panel";
 import { InfoTip } from "../review/blocks/InfoTip";
 import { countColor, coverageNote, finite, hhmm, pctColor, plain, rate, ratioOf, safeArray, safeRecord, signed, strengthColor, tierOrder } from "./format";
 import type { BoardStat, ByBoard, EventLedger, FeedbackCell, FeedbackDetail, FeedbackMatrix, LedgerEvent, LossEffect, SealQuality, ThemeNode, ThemeRow, ThemeStructure, ThemeTree } from "./types";
+import { useMarketSelection } from "@/components/MarketSelection";
+import { FeedbackGrid, FractionBar, TopicBreakdown } from "./ReviewBreakdowns";
 import { StockLink } from "@/components/StockLink";
 
 /**
@@ -42,6 +44,7 @@ export function Section({ icon: Icon, title, hint, caliber, available, reason, a
 
 /** 昨日强势股反馈矩阵:按昨日板位分组,看今天各落到什么结果 */
 export function Matrix({ fm }: { fm?: FeedbackMatrix }) {
+  const market = useMarketSelection();
   const matrix = safeRecord<FeedbackCell>(fm?.matrix);
   const tiers = Object.keys(matrix).sort((a, b) => tierOrder(a) - tierOrder(b));
   const cols = ["晋级涨停", "收红", "小跌", "跌超5%", "跌停"] as const;
@@ -51,13 +54,14 @@ export function Matrix({ fm }: { fm?: FeedbackMatrix }) {
     <Section
       icon={Rows3}
       title="昨日强势股分板位反馈"
+      caliber={market ? fm?.note : undefined}
       hint="昨天涨停 / 炸板的票，今天分别落到哪一档。均值只说冷热，这张表告诉你亏钱集中在哪个板位。"
       available={fm?.available}
       reason={fm?.reason}
     >
-      {fm?.note && <p role="status" className="mb-2 text-xs text-muted-foreground">{fm.note}</p>}
+      {!market && fm?.note && <p role="status" className="mb-2 text-xs text-muted-foreground">{fm.note}</p>}
       {partial && <p role="status" className="mb-2 text-xs text-warn">{partial}</p>}
-      {tiers.length === 0 ? (
+      {market && tiers.length ? <FeedbackGrid key={market.day} tiers={tiers} matrix={matrix} details={details}/> : tiers.length === 0 ? (
         <p className="text-sm text-muted-foreground">没有可统计的板位</p>
       ) : (
         <div className="overflow-x-auto">
@@ -89,7 +93,7 @@ export function Matrix({ fm }: { fm?: FeedbackMatrix }) {
         </div>
       )}
       {/* 明细默认展开。按当天表现从差到好排 */}
-      {details.length > 0 && (
+      {!market && details.length > 0 && (
         <details open className="mt-3">
           <summary className="cursor-pointer text-micro text-muted-foreground hover:text-1">
             个股明细（{details.length} 只，按当天表现从差到好）
@@ -127,6 +131,7 @@ export const LIMIT_RULES_TEXT =
 /** 亏钱效应 —— 昨日涨停股今天有多疼 */
 export function LossEffectSection({ le }: { le?: LossEffect }) {
   const partial = coverageNote(le);
+  const market = useMarketSelection();
   return (
     <Section
       icon={AlertTriangle}
@@ -140,19 +145,23 @@ export function LossEffectSection({ le }: { le?: LossEffect }) {
       available={le?.available}
       reason={le?.reason}
     >
-      {le?.note && <p role="status" className="mb-2 text-xs text-muted-foreground">{le.note}</p>}
+      {market && le?.note && <div className="rd-caliber">昨日涨停样本 <InfoTip label="亏损分布来源">{le.note}</InfoTip></div>}
+      {!market && le?.note && <p role="status" className="mb-2 text-xs text-muted-foreground">{le.note}</p>}
       {partial && <p role="status" className="mb-2 text-xs text-warn">{partial}</p>}
       <div className="grid grid-cols-3 gap-3 text-center">
         <div>
           <div className={cn("num text-xl font-bold tabular-nums", countColor("down"))}>{le?.deep_loss_5_count ?? "—"}</div>
+          {market && <FractionBar value={le?.deep_loss_5_rate} color="down"/>}
           <div className="text-micro text-muted-foreground">跌超5%({rate(le?.deep_loss_5_rate)})</div>
         </div>
         <div>
           <div className={cn("num text-xl font-bold tabular-nums", countColor("down"))}>{le?.deep_loss_7_count ?? "—"}</div>
+          {market && <FractionBar value={ratioOf(le?.deep_loss_7_count, le?.sample)} color="down"/>}
           <div className="text-micro text-muted-foreground">跌超7%({rate(ratioOf(le?.deep_loss_7_count, le?.sample))})</div>
         </div>
         <div>
           <div className={cn("num text-xl font-bold tabular-nums", countColor("down"))}>{le?.limit_down_count ?? "—"}</div>
+          {market && <FractionBar value={ratioOf(le?.limit_down_count,le?.sample)} color="down"/>}
           <div className="text-micro text-muted-foreground">跌停（{rate(ratioOf(le?.limit_down_count, le?.sample))}）</div>
         </div>
       </div>
@@ -173,6 +182,7 @@ export function LossEffectSection({ le }: { le?: LossEffect }) {
 }
 
 export function SealQualitySection({ sq }: { sq?: SealQuality }) {
+  const market = useMarketSelection();
   const nb = sq?.never_broken, ro = sq?.reopened, tot = sq?.total;
   return (
     <Section
@@ -197,7 +207,9 @@ export function SealQualitySection({ sq }: { sq?: SealQuality }) {
           <div className="text-micro text-muted-foreground">炸后回封</div>
         </div>
       </div>
-      {nb != null && ro != null && tot != null && (
+      {market && nb != null && ro != null && !!tot && <div className="rd-seals" title={"未开板 "+nb+" · 回封 "+ro}>
+        <i style={{flex:nb}}/><i style={{flex:ro}}/></div>}
+      {!market && nb != null && ro != null && tot != null && (
         <p className="mt-1.5 text-center text-micro text-muted-foreground">{nb} + {ro} = 当天涨停 <b className="text-1">{tot}</b> 家（这两半互补）</p>
       )}
       <div className="mt-3 border-t border-border pt-2.5 text-micro text-muted-foreground">
@@ -206,7 +218,8 @@ export function SealQualitySection({ sq }: { sq?: SealQuality }) {
         <span className="ml-1 text-3">（首封时间口径，与上面两半交叉）</span>
         <div className="mt-0.5">
           <b className="text-1">炸板率 {rate(sq?.broken_rate)}</b>
-          （炸板未回封 {sq?.broken_pool ?? "—"} 家 ÷（炸板未回封 {sq?.broken_pool ?? "—"} + 涨停 {tot ?? "—"}）家）·
+          {market ? <> · 未回封 {sq?.broken_pool ?? "—"} 家 · 涨停 {tot ?? "—"} 家 · </> :
+            <>（炸板未回封 {sq?.broken_pool ?? "—"} 家 ÷（炸板未回封 {sq?.broken_pool ?? "—"} + 涨停 {tot ?? "—"}）家）·</>}
           平均炸板 <b className="text-1">{sq?.avg_broken_times ?? "—"}</b> 次
         </div>
       </div>
@@ -230,6 +243,7 @@ export const STATE_TONE: Record<string, string> = {
 
 /** 题材事件树 —— 按涨停原因里的真实事件题材聚合,不是行业分类 */
 export function ThemeTreeView({ t, onOpenThemes }: { t?: ThemeTree; onOpenThemes?: (tag?: string) => void }) {
+  const market = useMarketSelection();
   const themes = safeArray<ThemeNode>(t?.themes);
   return (
     <Section
@@ -243,7 +257,7 @@ export function ThemeTreeView({ t, onOpenThemes }: { t?: ThemeTree; onOpenThemes
     >
       {themes.length === 0 ? (
         <p className="text-sm text-muted-foreground">没有可聚合的题材</p>
-      ) : (
+      ) : market ? <TopicBreakdown key={market.day} tree={t} rows={themes} open={onOpenThemes}/> : (
         <>
           {t?.source_note && <p className="mb-2 text-xs text-muted-foreground">{t.source_note}</p>}
           <div className="space-y-2">
@@ -306,7 +320,7 @@ export function Themes({ ts }: { ts?: ThemeStructure }) {
           <div className="flex items-end gap-1.5">
             {timeline.map((x) => (
               <div key={x.slot} className="flex-1 text-center">
-                <div className="mx-auto w-full rounded-t bg-flat/50" style={{ height: `${Math.max(3, ((finite(x.count) ?? 0) / maxSlot) * 44)}px` }} />
+                <div className="rd-hist-bar mx-auto w-full rounded-t bg-flat/50" title={x.slot+" · "+x.count+" 家"} style={{ height: `${((finite(x.count) ?? 0) / maxSlot) * 52}px` }} />
                 <div className="mt-1 text-micro tabular-nums text-1">{x.count}</div>
                 <div className="text-micro leading-tight text-muted-foreground">{x.slot}</div>
               </div>
@@ -316,7 +330,7 @@ export function Themes({ ts }: { ts?: ThemeStructure }) {
       )}
       <div className="space-y-1 border-t border-border pt-2.5">
         {themes.map((t) => (
-          <div key={t.sector} className="flex items-center gap-2 text-xs tabular-nums">
+          <div key={t.sector} className="flex items-center gap-2 text-xs tabular-nums max-[480px]:flex-wrap max-[480px]:gap-y-1 max-[480px]:pb-2">
             <span className="w-20 shrink-0 truncate font-semibold" title={t.sector}>{t.sector}</span>
             <span className="flex gap-0.5">
               {Array.from({ length: Math.min(t.limit_up, 12) }).map((_, i) => <span key={i} className="h-3 w-1.5 rounded-sm bg-up/60" />)}
@@ -355,6 +369,7 @@ const TAG_TONE: Record<string, string> = {
 
 /** 关键事件账本:今天钱亏在哪 / 分歧最大的 / 今天钱赚在哪 */
 export function Ledger({ el }: { el?: EventLedger }) {
+  const market = useMarketSelection();
   const all = safeArray<LedgerEvent>(el?.events);
   const LOSS = ["高位断板", "连板断板", "炸板", "高标跌停", "跌停"];
   const GAIN = ["最高标", "题材首封"];
@@ -369,7 +384,7 @@ export function Ledger({ el }: { el?: EventLedger }) {
       <span className="shrink-0 text-micro text-muted-foreground">{e.code}</span>
       {e.boards > 0 && <span className="shrink-0 text-micro text-1">{e.boards}板</span>}
       <span className={cn("shrink-0 tabular-nums", pctColor(e.ret))}>{signed(e.ret)}</span>
-      <span className="truncate text-micro text-muted-foreground">{e.sector} · {e.note}</span>
+      <span className="truncate text-micro text-muted-foreground" title={e.sector+" · "+e.note}>{e.sector} · {e.note}</span>
     </div>
   );
   const Group = ({ title, note, list }: { title: string; note: string; list: LedgerEvent[] }) => (
@@ -400,10 +415,14 @@ export function Ledger({ el }: { el?: EventLedger }) {
       available={el?.available}
       reason={el?.reason}
     >
+      {market && <div className="rd-events" aria-label="关键事件分布">
+        {[[loss.length, "亏损", "down"], [split.length, "分歧", "warn"], [gain.length, "盈利", "up"]].map(([n, label, color]) =>
+          <span key={label} style={{flex:Number(n)||0,background:"hsl(var(--"+color+"))"}} title={label+" · "+n+" 起"}/>)}
+      </div>}
       <div className="space-y-3">
-        <Group title="今天钱亏在哪" note="断板 · 炸板 · 跌停" list={loss} />
+        <Group title={market ? "亏损事件" : "今天钱亏在哪"} note="断板 · 炸板 · 跌停" list={loss} />
         {split.length > 0 && <Group title="分歧最大的" note="反复开板后回封" list={split} />}
-        <Group title="今天钱赚在哪" note="最高标 · 题材首封" list={gain} />
+        <Group title={market ? "盈利事件" : "今天钱赚在哪"} note="最高标 · 题材首封" list={gain} />
       </div>
     </Section>
   );
@@ -411,6 +430,7 @@ export function Ledger({ el }: { el?: EventLedger }) {
 
 /** 不同涨跌幅制度表现:10cm / 20cm / 北交所 / ST 各自的涨停与晋级 */
 export function BoardSystemSection({ bb }: { bb?: ByBoard }) {
+  const market = useMarketSelection();
   const boards = safeRecord<BoardStat>(bb?.boards);
   const keys = Object.keys(boards).filter((k) => boards[k] && (boards[k]!.limit_up > 0 || (boards[k]!.prev_base ?? 0) > 0));
   const extinct = keys.filter((k) => boards[k]!.limit_up === 0 && (boards[k]!.prev_base ?? 0) > 0);
@@ -425,7 +445,7 @@ export function BoardSystemSection({ bb }: { bb?: ByBoard }) {
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex w-full flex-wrap items-center gap-1.5 text-left">
         {open ? <ChevronDown className="h-4 w-4 text-3" /> : <ChevronRight className="h-4 w-4 text-3" />}
         <span data-panel-title className="text-sm font-semibold">不同涨跌幅制度表现</span>
-        <span className="text-micro text-muted-foreground">有涨停的 {keys.length} 类 · 10cm / 20cm / 北交所 / ST 的晋级生态不同，混算对不上任何一种打法</span>
+        <span className="text-micro text-muted-foreground">分制度统计 · {keys.length} 类</span>
         {extinct.length > 0 && (
           <span className="ml-auto rounded bg-down/15 px-1.5 py-0.5 text-micro font-bold text-down">{extinct.join("、")} 当天零涨停</span>
         )}
@@ -437,6 +457,7 @@ export function BoardSystemSection({ bb }: { bb?: ByBoard }) {
             return (
               <div key={k} className="min-w-[128px] flex-1 rounded bg-layer px-3 py-2">
                 <div className="text-xs font-semibold">{k}</div>
+                {market && bb?.prev_available !== false && <FractionBar value={g.promotion_rate}/>}
                 <div className="mt-0.5 text-micro tabular-nums text-muted-foreground">涨停 <b className="text-1">{g.limit_up}</b> · 最高 <b className="text-1">{g.highest}</b> 板</div>
                 <div className="text-micro tabular-nums text-muted-foreground">
                   晋级率 <b className="text-1">{bb?.prev_available === false ? "—" : rate(g.promotion_rate)}</b>

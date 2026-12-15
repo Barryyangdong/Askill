@@ -1,8 +1,9 @@
 /** 交易日志各分页共用的小件:面板、读数格、分组表、提示行、慢视图的加载与失败 */
-import { useEffect, type ReactNode } from "react";
+import { Children, isValidElement, useEffect, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { isImeComposing } from "../../../core/lib/hotkeys";
-import { ContextHelp } from "@/components/ui/ContextHelp";
+import { InfoButton } from "@/components/ui/InfoButton";
+import { MetricStrip } from "@/components/ui/MetricStrip";
 import { cn } from "@/lib/utils";
 import { hideIf } from "@/lib/privacy";
 import { moneySigned, pctSigned, ratePct, tone, type Group } from "@/lib/journal";
@@ -14,12 +15,13 @@ import "./journal.css";
 /** 少于这么多笔有盈亏,分组读数只是噪声(VA 同) */
 export const SMALL_SAMPLE = 10;
 
-export function Panel({ title, hint, actions, children, className }: { title: ReactNode; hint?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
+/** 面板：标题 + 可选的 ⓘ（hint：口径、规则这类长说明，点开才看）+ 右侧操作 */
+export function Panel({ title, hint, actions, children, className, hintOpen }: { title: ReactNode; hint?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; /** 一进来就展开说明（测试用） */ hintOpen?: boolean }) {
   return (
     <section className={cn("panel min-w-0", className)}>
-      <header className="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line px-4 py-1.5">
+      <header className="flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1 border-b border-line px-4 py-1.5">
         <h3 className="text-body font-semibold text-1">{title}</h3>
-        {hint && <ContextHelp>{hint}</ContextHelp>}
+        {hint && <InfoButton label={typeof title === "string" ? `${title}的说明` : "说明"} defaultOpen={hintOpen}>{hint}</InfoButton>}
         {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
       </header>
       <div className="p-4">{children}</div>
@@ -27,13 +29,15 @@ export function Panel({ title, hint, actions, children, className }: { title: Re
   );
 }
 
-export function Tile({ k, v, sub, cls, title }: { k: string; v: string; sub?: ReactNode; cls?: string; title?: string }) {
+export interface TileProps { k: string; v: string; sub?: ReactNode; cls?: string; title?: string }
+/** 一格读数，只在 <Tiles> 里用：它自己不画东西，由 Tiles 收成一排指标卡 */
+export function Tile(_props: TileProps) { return null; }
+/** 一排读数（全站同一套指标卡 MetricStrip）：小标签 + 大数字 + 次级读数 */
+export function Tiles({ children, className, label }: { children: ReactNode; className?: string; label?: string }) {
+  const tiles = Children.toArray(children).filter(isValidElement).map((el) => el.props as TileProps);
   return (
-    <div className="metric-strip-cell" title={title}>
-      <p className="truncate text-micro text-3">{k}</p>
-      <p className={cn("mt-1 truncate num text-metric font-medium leading-7 text-1", cls)}>{v}</p>
-      {sub && <p className="mt-0.5 text-caption leading-4 text-3">{sub}</p>}
-    </div>
+    <MetricStrip aria-label={label} className={cn("jr-tiles", className)}
+      items={tiles.map((t) => ({ key: t.k, label: t.k, value: <span className={cn("num", t.cls)}>{t.v}</span>, delta: t.sub, hint: t.title }))} />
   );
 }
 
@@ -41,7 +45,7 @@ export function Tile({ k, v, sub, cls, title }: { k: string; v: string; sub?: Re
 export function GroupTable({ title, hint, groups, hide, empty }: { title: string; hint: string; groups: readonly Group[]; hide: boolean; empty?: string }) {
   const rows = groups.filter((g) => g.count > 0);
   return (
-    <Panel title={title} hint={hint}>
+    <Panel title={title} hint={<><p>{hint}</p><p>笔数写成「有盈亏的 / 全部」；胜率不算持平；净盈亏只加有成交明细的、已卖出的部分。</p></>}>
       {!rows.length ? <p className="text-caption text-3">{empty ?? "还没有可分组的交易"}</p> : (
         <div className="overflow-x-auto">
           <table className="num w-full min-w-[460px] text-caption">
@@ -80,8 +84,7 @@ export function GroupTable({ title, hint, groups, hide, empty }: { title: string
           </table>
         </div>
       )}
-      <p className="mt-2 text-micro text-3">笔数写成「有盈亏的 / 全部」；胜率不算持平；净盈亏只加有成交明细的、已卖出的部分。</p>
-    </Panel>
+          </Panel>
   );
 }
 
@@ -126,10 +129,8 @@ export function PlannedToggle({ value, onChange }: { value: boolean | null; onCh
   );
 }
 
-/** 输入框 32px、4px 圆角、输入底色；按钮与 components/ui/Button 同一套尺寸（主按钮每屏一个） */
+/** 输入框的类名（和 components/ui/Field 同一套）；按钮一律用 components/ui/Button */
 export const INPUT = fieldClass("md");
-export const BTN = "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded bg-accent px-3 text-body font-medium text-white transition-colors hover:bg-accent/90 disabled:pointer-events-none disabled:opacity-50";
-export const BTN_GHOST = "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-line-strong px-2.5 text-caption text-1 transition-colors hover:bg-layer disabled:pointer-events-none disabled:opacity-50";
 
 /**
  * 右侧抽屉:导入、记一笔、费率、单笔详情。Esc 或点遮罩关;关着就不渲染里面的表单(后台写动作照常走完,完成后页面刷新)。

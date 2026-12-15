@@ -245,7 +245,7 @@ test("前端调用:GET /view/share_card?run_id=…(编码)", async () => {
 
 test("个股研究页:报告通过最终校验才有「分享卡」按钮;面板换研究就重取、慢请求丢掉;下载 PNG、复制失败有退路;不用红绿", () => {
   const page = read("components/StockResearch.tsx");
-  assert.match(page, /\{report\.availability === "ready" && <button type="button" onClick=\{\(\) => setSharing\(\(v\) => !v\)\}/);
+  assert.match(page, /\{report\.availability === "ready" && <Button size="sm" className="ml-auto" onClick=\{\(\) => setSharing\(\(v\) => !v\)\}/);
   assert.match(page, /\{sharing && report\.availability === "ready" && <ShareCardPanel runId=\{report\.run_id\} \/>\}/);
   const panel = read("components/ShareCardPanel.tsx");
   assert.match(panel, /backend\.shareCard\(runId\)/);

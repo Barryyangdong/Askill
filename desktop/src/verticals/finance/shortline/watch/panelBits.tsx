@@ -94,13 +94,13 @@ export function useLinkFocus(kinds: readonly LinkKind[]): LinkFocus {
   const link = useWatchLink();
   const d = useWatchData();
   const sel = link.selection;
-  const kind: LinkKind | null = !link.group ? null
+  const kind: LinkKind | null = !link.group && !link.deck ? null
     : sel.last === "stock" && sel.stock && kinds.includes("stock") ? "stock"
     : sel.last === "theme" && sel.theme && kinds.includes("theme") ? "theme"
     : sel.theme && kinds.includes("theme") && !kinds.includes("stock") ? "theme"
     : sel.stock && kinds.includes("stock") && !kinds.includes("theme") ? "stock" : null;
   const stat = kind === "theme" ? findTheme(d.themes.view, sel.theme) : null;
-  const detail = useThemeDetail(stat?.code ?? null, kind === "theme" && Boolean(stat), d.mode === "live");
+  const detail = useThemeDetail(stat?.code ?? null, kind === "theme" && Boolean(stat), d.mode === "live", d.replay);
   const members = useMemo(() => (detail.data?.members ? [...detail.data.members.ranked, ...detail.data.members.others] : null), [detail.data]);
   const codes = useMemo(() => (kind === "stock" && sel.stock ? new Set([sel.stock.code]) : members ? new Set(members.map(m => m.code)) : null), [kind, sel.stock, members]);
   const clear = () => (kind === "stock" ? link.pickStock(null) : link.pickTheme(null));
@@ -120,10 +120,10 @@ export function LinkFocusBar({ focus, what, pin }: { focus: LinkFocus; what: str
   if (!focus.active) return null;
   return (
     <div className="wp-follow" role="status">
-      <span className="wp-follow-tag num">联动 {link.group}</span>
+      <span className="wp-follow-tag num">{link.deck ? "本页" : "联动 " + link.group}</span>
       <span className="min-w-0 truncate">{pin ? `${what}里含「${focus.label}」${focus.kind === "theme" ? "成分股" : ""}的栏排到最前` : focus.kind === "stock" ? `${what}里「${focus.label}」置顶` : `只看「${focus.label}」的成分股`}
         {focus.pending && "（成分股在取）"}{focus.reason && <span className="text-warn"> · {focus.reason}</span>}</span>
-      <button type="button" className="wp-follow-x" onClick={focus.clear} aria-label={`清除联动 ${link.group} 选中的${focus.label}`} title="清除这个编号的选中"><X size={12} aria-hidden="true" /></button>
+      <button type="button" className="wp-follow-x" onClick={focus.clear} aria-label={link.deck ? "清除当前选择" : `清除联动 ${link.group} 选中的${focus.label}`} title="清除这个编号的选中"><X size={12} aria-hidden="true" /></button>
     </div>
   );
 }

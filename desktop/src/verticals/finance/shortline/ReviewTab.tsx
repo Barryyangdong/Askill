@@ -1,3 +1,4 @@
+import { CohortButton } from "@/shortline/CohortReview";
 /**
  * 情绪复盘 · AI 复盘:情绪周期 / 主线 / 龙头与空间 / 资金 四段,最后汇总(定性、要点、昨晚判断的回看、自选)并给明日验证提建议。
  * 2026-12-07 之前写的版本是情绪 / 资金 / 题材 / 龙虎榜 / 龙头五段,照原样显示。
@@ -14,7 +15,7 @@ import { parseEvidenceLine, useRegisterEvidence } from "../../../core/ai/evidenc
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { JourneyLink as Link } from "@/components/JourneyLink";
 import { ArrowDown, ArrowRight, ArrowUp, ChevronRight, FileSearch, Loader2, SquareTerminal, Square } from "lucide-react";
-import { backend } from "@/lib/backend";
+import { backend, callBackend } from "@/lib/backend";
 import { hasLlm } from "@/lib/llm";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
@@ -349,8 +350,8 @@ export function mergeConditions(have: Pick<PlanItem, "metric" | "direction" | "r
 }
 
 /** 汇总给的明日验证建议:点一下加进这晚的「明日验证」(已经写过的读数不改,满 8 条就不加) */
-export function Conditions({ date, conds, note, metrics, directions, locked = false, onAdopted }: {
-  date: string; conds: ReviewCondition[]; note: string;
+export function Conditions({ date, reportId, conds, note, metrics, directions, locked = false, onAdopted }: {
+  date: string; reportId?:string; conds: ReviewCondition[]; note: string;
   metrics: ReviewResult["metrics"]; directions: ReviewResult["directions"];
   /** 下一场已开盘竞价,这晚的条件锁了:建议照样给人看,不给「加进明日验证」 */
   locked?: boolean; onAdopted?: () => void;
@@ -365,7 +366,10 @@ export function Conditions({ date, conds, note, metrics, directions, locked = fa
     try {
       const v = await backend.shortlineView<VerifyResult>("shortline_verify", { date });
       const m = mergeConditions(safeArray<PlanItem>(v.plan?.items), conds);
-      if (m.items) await backend.shortlineVerifySave(date, m.items);
+      if (m.items && reportId) {
+        const items=m.items.slice(safeArray<PlanItem>(v.plan?.items).length);
+        await callBackend("/view/shortline_verify",{method:"POST",body:JSON.stringify({action:"adopt",date,items,review_id:reportId})});
+      } else if (m.items) await backend.shortlineVerifySave(date, m.items);
       setMsg({ ok: true, text: m.text });
       if (m.items) onAdopted?.();
     } catch (e) {
@@ -406,7 +410,7 @@ export function Conditions({ date, conds, note, metrics, directions, locked = fa
   );
 }
 
-type Shown = Pick<SavedReview, "date" | "settled" | "ai" | "gaps" | "conditions" | "conditions_note" | "imported"> & { stages: ReviewStage[]; when: string };
+type Shown = Pick<SavedReview, "date" | "settled" | "ai" | "gaps" | "conditions" | "conditions_note" | "imported"> & { reportId?:string; stages: ReviewStage[]; when: string };
 
 const SOURCE = "AI 按这一天和近 10 个交易日的情绪、连板天梯、题材轮动与快讯、龙虎榜、资金数据写,并回看昨晚的明日验证(和其余分页同源);数字和证据编号由程序核对";
 /** 旧版导入的那几版:新版没有重算,不能说「由程序核对」 */
@@ -425,7 +429,7 @@ export function ReviewBody({ v, r, plan }: { v: Shown; r: ReviewResult; plan?: P
       )}
       <ReportLayout stages={v.stages} verdictLabel="今日定性" gaps={safeArray<string>(v.gaps)} source={v.imported ? IMPORTED_SOURCE : SOURCE}
         conditions={summary?.status === "done" ? (
-          <Conditions date={v.date} conds={safeArray<ReviewCondition>(v.conditions)} note={v.conditions_note} metrics={safeArray(r.metrics)} directions={safeArray(r.directions)}
+          <Conditions date={v.date} reportId={v.reportId} conds={safeArray<ReviewCondition>(v.conditions)} note={v.conditions_note} metrics={safeArray(r.metrics)} directions={safeArray(r.directions)}
             locked={plan?.locked} onAdopted={plan?.onAdopted} />
         ) : undefined} />
     </div>
@@ -433,7 +437,7 @@ export function ReviewBody({ v, r, plan }: { v: Shown; r: ReviewResult; plan?: P
 }
 
 const fromRun = (x: ReviewRun): Shown => ({ ...x, when: `${clock(x.started_at)} 开始` });
-const fromSaved = (x: SavedReview): Shown => ({ ...x, stages: safeArray<ReviewStage>(x.sections), when: `${clock(x.finished_at || x.created_at)} 写完` });
+const fromSaved = (x: SavedReview): Shown => ({ ...x, reportId:x.id, stages: safeArray<ReviewStage>(x.sections), when: `${clock(x.finished_at || x.created_at)} 写完` });
 
 /** 刚结束但没存下来的那次:说清为什么 */
 export function unsavedNote(x: ReviewRun): string | null {
@@ -585,7 +589,9 @@ function ReviewStart({ date }: { date: string }) {
  * 日报:AI 分段复盘 + 明日验证(昨晚条件的对账、今晚写给下一场的条件、累计战绩)。
  * 次日验证分页(/shortline/verify)也是这一页,进来直接滚到明日验证;盘面「写下次日验证条件」再把焦点放进第一个输入。
  */
-export function ReviewTab({ day, jumpToPlan = false, focusPlan = false }: ViewTabProps & { jumpToPlan?: boolean; focusPlan?: boolean }) {
+type ReviewTabProps = ViewTabProps & { jumpToPlan?: boolean; focusPlan?: boolean };
+
+export function ReviewTab({ day, jumpToPlan = false, focusPlan = false }: ReviewTabProps) {
   // 写的时候隔几秒查一次进度(不带 refresh,只读内存里的状态和台账);标签页藏起来时暂停
   const [st, reload] = useShortlineView<ReviewResult>("shortline_review", day, undefined, {
     refetchInterval: (d) => d && safeArray<ReviewRun>(d.runs).some((x) => !x.done) ? POLL_MS : false,
@@ -607,7 +613,7 @@ export function ReviewTab({ day, jumpToPlan = false, focusPlan = false }: ViewTa
     <div className="space-y-6">
       <ViewSlot st={st} label="AI 复盘">{(d) => <ReviewView r={d} onChanged={reload} pick={pick} onPick={setPick} plan={plan} />}</ViewSlot>
       <section aria-labelledby="review-verify-title" className="space-y-3">
-        <h2 id="review-verify-title" className="text-body font-semibold text-1">明日验证</h2>
+        <h2 id="review-verify-title" className="text-body font-semibold text-1">明日验证　<CohortButton day={day}/></h2>
         <ViewSlot st={vst} label="明日验证">{(d) => <VerifyView r={d} onSaved={reloadVerify} planRef={planRef} />}</ViewSlot>
       </section>
     </div>

@@ -76,6 +76,6 @@ test("总览表：用户看得到股票、标记、原因和范围计数；空�
     const failed = textOf(r.html(OverviewTable, { rows, sources: { ...sources, events: "超时" }, scope: "all", onScope: () => {}, onPlan: () => {} }));
     assert.match(failed, /近期事件没取到（超时），不代表没有事件/);
     const start = textOf(r.html(OverviewStart, { onAddWatch: () => {}, onAddHolding: () => {}, onAddPlan: () => {} }));
-    for (const s of ["加几只自选", "记下已有的持仓", "写一条观察条件", "持仓不发给 AI"]) assert.ok(start.includes(s), s);
+    for (const s of ["还没有关注的股票", "加自选", "记一笔 / 导入", "写观察条件"]) assert.ok(start.includes(s), s);
   });
 });

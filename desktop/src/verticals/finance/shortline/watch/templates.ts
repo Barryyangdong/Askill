@@ -47,48 +47,47 @@ export interface TemplateDoc {
 
 type Place = [panel: string, x: number, y: number, w: number, h: number];
 /**
- * 默认模版：覆盖注册表里的全部面板。从上到下按盘中看盘的顺序排：
- * 状态与指标带 → 连板天梯 + 大盘情绪 + 情绪路径 → 题材涨停 → 全部题材 + 成分股 + 分时 / 日 K → 资金流 + 题材天梯 → 龙头 + 今日风向标
+ * 默认模版：覆盖注册表里的全部面板（标了 offDefault 的除外：「交易阶段与报价」和页头状态标是同一份内容，只在面板库里留着）。从上到下按盘中看盘的顺序排：
+ * 指标带 → 连板天梯 + 大盘情绪 + 情绪路径 → 题材涨停 → 全部题材 + 成分股 + 分时 / 日 K → 资金流 + 题材天梯 → 龙头 + 今日风向标
  * → 行情池 + 综合排名 → 昨日风向标 + 异动 → 开仓 + 持仓 + 大盘风向标 + 自选股 → 题材全览 + 自选题材 → 验证与计划对照 → 收盘、竞价、盘前的几块。
  * 24 列；1440 和 1920 两档都按这一份等比放宽。
  * 🔴 服务端内置默认模版（orchestrator/src/finance/shortline/watch_store.ts 的 BUILTIN_PLACES）是同一份排法，改这里要一起改（有测试守着）。
  */
 export const DEFAULT_PLACES: Place[] = [
-  ["status", 0, 0, 24, 2],
-  ["band", 0, 2, 24, 3],
-  ["liveLadder", 0, 5, 14, 21],
-  ["breadth", 14, 5, 10, 13],
-  ["path", 14, 18, 10, 8],
-  ["themes", 0, 26, 24, 12],
-  ["allThemes", 0, 38, 8, 16],
-  ["members", 8, 38, 8, 16],
-  ["minute", 16, 38, 8, 8],
-  ["kline", 16, 46, 8, 8],
-  ["flow", 0, 54, 14, 13],
-  ["themeLadder", 14, 54, 10, 13],
-  ["dragon", 0, 67, 14, 14],
-  ["vaneToday", 14, 67, 10, 14],
-  ["pool", 0, 81, 12, 14],
-  ["ranks", 12, 81, 12, 14],
-  ["vane", 0, 95, 13, 13],
-  ["alerts", 13, 95, 11, 13],
-  ["gate", 0, 108, 10, 20],
-  ["positions", 10, 108, 14, 10],
-  ["vaneMarket", 10, 118, 7, 10],
-  ["watchStocks", 17, 118, 7, 10],
-  ["themeOverview", 0, 128, 18, 12],
-  ["watchThemes", 18, 128, 6, 12],
-  ["checks", 0, 140, 12, 12],
-  ["planLive", 12, 140, 12, 12],
-  ["close", 0, 152, 24, 4],
-  ["auction", 0, 156, 10, 13],
-  ["auctionTop", 10, 156, 6, 13],
-  ["auctionRank", 16, 156, 8, 13],
-  ["plan", 0, 169, 8, 15],
-  ["voice", 8, 169, 6, 15],
-  ["yesterday", 14, 169, 10, 7],
-  ["ladderNames", 14, 176, 10, 8],
-  ["slots", 0, 184, 24, 11],
+  ["band", 0, 0, 24, 3],
+  ["liveLadder", 0, 3, 14, 21],
+  ["breadth", 14, 3, 10, 13],
+  ["path", 14, 16, 10, 8],
+  ["themes", 0, 24, 24, 12],
+  ["allThemes", 0, 36, 8, 16],
+  ["members", 8, 36, 8, 16],
+  ["minute", 16, 36, 8, 8],
+  ["kline", 16, 44, 8, 8],
+  ["flow", 0, 52, 14, 13],
+  ["themeLadder", 14, 52, 10, 13],
+  ["dragon", 0, 65, 14, 14],
+  ["vaneToday", 14, 65, 10, 14],
+  ["pool", 0, 79, 12, 14],
+  ["ranks", 12, 79, 12, 14],
+  ["vane", 0, 93, 13, 13],
+  ["alerts", 13, 93, 11, 13],
+  ["gate", 0, 106, 10, 20],
+  ["positions", 10, 106, 14, 10],
+  ["vaneMarket", 10, 116, 7, 10],
+  ["watchStocks", 17, 116, 7, 10],
+  ["themeOverview", 0, 126, 18, 12],
+  ["watchThemes", 18, 126, 6, 12],
+  ["checks", 0, 138, 12, 12],
+  ["planLive", 12, 138, 12, 12],
+  ["close", 0, 150, 24, 4],
+  ["auction", 0, 154, 10, 13],
+  ["auctionTop", 10, 154, 6, 13],
+  ["auctionRank", 16, 154, 8, 13],
+  ["plan", 0, 167, 8, 15],
+  ["voice", 8, 167, 6, 15],
+  ["yesterday", 14, 167, 10, 7],
+  ["ladderNames", 14, 174, 10, 8],
+  ["slots", 0, 182, 24, 11],
 ];
 
 /**
@@ -110,7 +109,7 @@ export function defaultItems(panels: readonly TodayPanelMeta[] = TODAY_PANELS): 
   const placed = DEFAULT_PLACES.flatMap(([id, x, y, w, h]) => { const meta = panels.find(p => p.id === id); return meta ? [itemOf(meta, id, x, y, w, h)] : []; });
   // 注册表里新加、还没排进默认版面的面板：按默认尺寸接在最下面，保证「默认模版覆盖全部面板」
   let items = compact(placed, BOARD_COLS);
-  for (const meta of panels) if (!items.some(it => it.panel === meta.id)) items = addItem(items, itemOf(meta, meta.id, 0, 0, meta.size.w, meta.size.h), BOARD_COLS);
+  for (const meta of panels) if (!meta.offDefault && !items.some(it => it.panel === meta.id)) items = addItem(items, itemOf(meta, meta.id, 0, 0, meta.size.w, meta.size.h), BOARD_COLS);
   return items;
 }
 

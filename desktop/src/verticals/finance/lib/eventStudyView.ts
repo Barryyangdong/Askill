@@ -79,11 +79,14 @@ function pathOf(p: unknown): EventPath | null {
 }
 
 /** 工具输出 → 视图。工具说做不了就把原因原样带出来。 */
-export function parseEvents(toolResult: unknown): EventResult {
+export function parseEvents(toolResult: unknown, asOf?:string): EventResult {
   if (!obj(toolResult)) return { ok: false, error: "事件回看工具没有返回结果" };
   if (toolResult.ok !== true) return { ok: false, error: str(toolResult.error) || "事件回看工具没有说明原因" };
   const r = obj(toolResult.result) ? toolResult.result : null;
   if (!r) return { ok: false, error: "事件回看工具的结果看不懂" };
+  if(asOf && (r.as_of!==asOf || arr(r.upcoming).length || arr(r.events).filter(obj).some(e=>str(e.date)>asOf || str(e.day0)>asOf))) {
+    return {ok:false,error:"来源未确认事件回看日，已隔离当前数据。"};
+  }
   const horizons = arr(r.horizons).filter(obj)
     .filter((h) => typeof h.key === "string")
     .map((h) => ({ key: str(h.key), from: num(h.from) ?? 0, to: num(h.to) ?? 0, label: str(h.label) }));

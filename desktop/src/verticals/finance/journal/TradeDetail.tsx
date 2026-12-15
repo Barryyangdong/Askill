@@ -3,6 +3,7 @@
  * 🔴 金额、股数、成交价、费用、止损价都是自己的,隐私模式下遮;价位小图的高低就是自己的成交价,隐私模式下不画。
  */
 import { useState } from "react";
+import { Button } from "@/components/ui/Button";
 import { Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { hideIf, maskPrivateText } from "@/lib/privacy";
@@ -10,7 +11,7 @@ import {
   boardText, maskJournalText, money, moneySigned, pctSigned, priceText, rowState, sharesText, tone, withDividends,
   type EnvRow, type EnvView, type EpisodeFill, type JournalRow, type JournalView,
 } from "@/lib/journal";
-import { BTN_GHOST, Tile } from "./bits";
+import { Tile, Tiles } from "./bits";
 import { EnvCell } from "./cells";
 import { AppendFill, ManualEditor, TagEditor, type Act } from "./forms";
 import type { Load } from "./useJournal";
@@ -68,13 +69,13 @@ export function TradeDetail({ r, v, env, hide, act, onDone }: { r: JournalRow; v
       </div>
 
       {ep && (
-        <div className="metric-strip -mx-4 border-y border-line">
+        <Tiles>
           <Tile k={ep.closed ? "净盈亏（元）" : "已卖部分（元）"} v={hideIf(hide, moneySigned(ep.realized_pnl))} cls={tone(ep.realized_pnl)}
             sub={ep.gross_pnl !== null && ep.fees !== null ? <>毛 {hideIf(hide, moneySigned(ep.gross_pnl))} − 费 {hideIf(hide, money(ep.fees))}{ep.fees_are_estimated ? "（估）" : ""}</> : undefined} />
           <Tile k="最多占用（元）" v={hideIf(hide, money(ep.amount))} sub="不含费用" />
           <Tile k="持有" v={ep.hold_days === null ? "—" : `${ep.hold_days} 天`} sub={ep.closed ? `${ep.first_buy} → ${ep.last_sell}` : `${ep.first_buy} 起`} />
           {!ep.closed && <Tile k="还剩（股）" v={hideIf(hide, sharesText(ep.open_shares))} />}
-        </div>
+        </Tiles>
       )}
 
       {ep && (
@@ -127,14 +128,14 @@ export function TradeDetail({ r, v, env, hide, act, onDone }: { r: JournalRow; v
       </section>
 
       <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
-        {state === "open" && <button type="button" onClick={() => setEditing(editing === "fill" ? null : "fill")} aria-pressed={editing === "fill"} className={BTN_GHOST}>补成交</button>}
-        <button type="button" onClick={() => setEditing(editing ? null : r.kind === "manual" ? "manual" : "tag")} aria-pressed={editing === "tag" || editing === "manual"} className={BTN_GHOST}>
+        {state === "open" && <Button size="sm" onClick={() => setEditing(editing === "fill" ? null : "fill")} aria-pressed={editing === "fill"}>补成交</Button>}
+        <Button size="sm" onClick={() => setEditing(editing ? null : r.kind === "manual" ? "manual" : "tag")} aria-pressed={editing === "tag" || editing === "manual"}>
           {r.kind === "manual" ? "改这条补记" : "改标注"}
-        </button>
+        </Button>
         {r.tag_id && (
-          <button type="button" onClick={drop} className={cn(BTN_GHOST, "hover:text-destructive")}>
+          <Button size="sm" onClick={drop} className="hover:text-destructive">
             <Trash2 className="h-3.5 w-3.5" />{r.kind === "manual" ? "删掉这条补记" : "清掉标注"}
-          </button>
+          </Button>
         )}
         <span className="text-micro text-3">成交要改要删去「我的股票」的交易流水。</span>
       </div>

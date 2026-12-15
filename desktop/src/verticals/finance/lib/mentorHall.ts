@@ -1,7 +1,7 @@
 // 游资板块的骨架：五个栏目、旧链接落到哪、默认看谁，以及圆桌、完整档案、对账三份只读数据。
 import { callBackend } from './backend';
 import { storageGet, storageSet } from './storage';
-import type { JournalReading, ModeFit } from './mentorJournal';
+import type { JournalEntry, JournalReading, ModeFit } from './mentorJournal';
 
 // ── 栏目 ──
 export const HALL_TABS = [
@@ -100,7 +100,7 @@ export interface Persona {
   principles: PersonaLine[]; taboos: PersonaLine[];
   evolution: {period: string; change: string; refs: number[]}[];
   behavior?: {topic: string; observed: string; sample: string; conflict?: string}[];
-  voice: {traits: string[]};
+  voice?: {traits: string[]};
   gaps: string[];
 }
 export type PersonaSources = {total: number; links: Record<string, {date: string; url: string}>} | null;
@@ -111,13 +111,15 @@ export type ScriptVerdict = '应验' | '落空' | '还在走' | '待对账';
 export type ScriptKey = 'better' | 'asExpected' | 'worse';
 export interface LedgerCell { key: string; label: string; unit: string; value: number | null; prev: number | null; why?: string }
 export interface LedgerNext {
+  eligible?:boolean; exclusion?:string; entryId?:string;
   date: string; settled: boolean | null; readings: LedgerCell[];
   journal: {stageName: string; core: string; review?: string} | null;
   verdicts: Record<ScriptKey, ScriptVerdict>;
 }
 export interface LedgerDay {
+  entryId?:string;generatedAt?:string;edition?:string;version?:number;
   date: string; slot: string; versions: number; attitude: Attitude; stageId: string; stageName: string; core: string;
-  plan: JournalReading['plan']; watch: {stock: string; need: string; drop: string}[];
+  plan: JournalReading['plan']; watch: {stock: string; code?:string; need: string; drop: string}[];
   next: LedgerNext | null; nextWhy?: string;
 }
 export type Ledger = {available: false} | {available: true; persona: {name: string; stages: {id: string; name: string}[]}; days: LedgerDay[]; marketGap?: string};
@@ -130,7 +132,7 @@ export const SCRIPTS: {key: ScriptKey; label: string; tone: 'up' | 'flat' | 'dow
 export function ledgerTally(days: LedgerDay[]) {
   const tally = {hit: 0, miss: 0, open: 0, pending: 0};
   for (const day of days) {
-    const verdicts = day.next ? Object.values(day.next.verdicts) : [];
+    const verdicts = day.next?.settled===true&&day.next.eligible!==false ? Object.values(day.next.verdicts) : [];
     if (verdicts.includes('应验')) tally.hit++;
     else if (verdicts.includes('落空')) tally.miss++;
     else if (verdicts.includes('还在走')) tally.open++;
@@ -142,6 +144,7 @@ export function ledgerTally(days: LedgerDay[]) {
 const person = (id: string) => '/mentors/' + encodeURIComponent(id);
 export const hallApi = {
   board: (date: string, signal?: AbortSignal) => callBackend<Board>('/mentors/board' + (date ? '/' + encodeURIComponent(date) : ''), {signal}),
+  original: (id:string,date:string,entry:string,signal?:AbortSignal) => callBackend<JournalEntry>(person(id)+'/journal/'+encodeURIComponent(date)+'/'+encodeURIComponent(entry),{signal}),
   persona: (id: string, signal?: AbortSignal) => callBackend<PersonaView>(person(id) + '/persona', {signal}),
   ledger: (id: string, signal?: AbortSignal) => callBackend<Ledger>(person(id) + '/ledger', {signal}),
   deeds: (id: string, signal?: AbortSignal) => callBackend<Deeds>(person(id) + '/deeds', {signal}),
@@ -164,6 +167,7 @@ export type Deeds = {available: false} | {
   available: true; trainTo: string | null; holdoutFrom: string | null;
   /** false：本机没有原料，读的是随仓库公开的精简表（不带原图） */
   rawImages?: boolean;
+  sourceLevels?:Record<"deal"|"inferred",Record<TradeLevel,number>>;
   totals: {trades: number; deal: number; inferred: number; byLevel: Record<TradeLevel, number>; dealDays: number; snapshotDays: number; postDays: number};
   span: {from: string; to: string} | null; months: DeedMonth[]; focus: string | null;
 };
@@ -188,13 +192,22 @@ export function stepMonth(months: readonly DeedMonth[], current: string, step: -
 }
 
 // ── 跟他练：先猜再看。写的内容只存这台电脑的浏览器，不发给服务，更不进 AI ──
-export interface DrillGuess { stageId: string; judgment: string; plan: string; at: string }
+interface ResponseFields { stageId: string; judgment: string; plan: string; at: string }
+export interface DrillGuess extends ResponseFields { first?:ResponseFields; refId?:string; refStageId?:string }
+function isResponse<T extends Partial<ResponseFields>>(g?:T|null):g is T&ResponseFields{
+  return !!g&&typeof g.stageId==="string"&&typeof g.judgment==="string"&&typeof g.plan==="string"&&typeof g.at==="string";
+}
+function fields(g:ResponseFields){return {stageId:g.stageId,judgment:g.judgment,plan:g.plan,at:g.at};}
+export function lockDrill(prior:DrillGuess|null,guess:DrillGuess,entry?:JournalEntry):DrillGuess{
+  return {...fields(guess),first:fields(prior?.first??prior??guess),refId:prior?.refId??entry?.id,refStageId:prior?.refStageId??entry?.reading.stageId};
+}
 const drillKey = (mentorId: string, date: string) => `askill-mentor-drill:${mentorId}:${date}`;
 export function readDrill(mentorId: string, date: string): DrillGuess | null {
   try {
     const raw = JSON.parse(storageGet(drillKey(mentorId, date)) ?? 'null') as Partial<DrillGuess> | null;
-    return raw && typeof raw.stageId === 'string' && typeof raw.judgment === 'string' && typeof raw.plan === 'string' && typeof raw.at === 'string'
-      ? {stageId: raw.stageId, judgment: raw.judgment, plan: raw.plan, at: raw.at} : null;
+    if(!isResponse(raw))return null;
+    return {...fields(raw),...(isResponse(raw.first)?{first:fields(raw.first)}:{}),
+      ...(typeof raw.refId==="string"?{refId:raw.refId}:{}),...(typeof raw.refStageId==="string"?{refStageId:raw.refStageId}:{})};
   } catch { return null; }
 }
 export function writeDrill(mentorId: string, date: string, guess: DrillGuess) {

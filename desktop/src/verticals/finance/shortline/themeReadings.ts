@@ -117,8 +117,8 @@ export function themeChapterReadout(id: ThemeChapterId, x: ThemeChapterInput): T
   }
   if (id === "outlook") {
     return x.expectation
-      ? { sentence: `样本日前写过预期：${x.expectation.length > 40 ? x.expectation.slice(0, 40) + "…" : x.expectation}`, short: "已写", stats: [] }
-      : { sentence: "这一天之前还没写预期。", short: "未写", stats: [] };
+      ? { sentence: `该日预期笔记（不计入验证）：${x.expectation.length > 40 ? x.expectation.slice(0, 40) + "…" : x.expectation}`, short: "已写", stats: [] }
+      : { sentence: "该日还没有预期笔记。", short: "未写", stats: [] };
   }
   return EMPTY;
 }

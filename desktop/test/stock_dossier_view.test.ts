@@ -56,9 +56,8 @@ test('我在这只上的交易：只取这只的持有段，新的在前（只�
 test('短线档案栏目：一句话、二十格、涨停记录（没取到的那天写原因，不当成没涨停）、题材位置、龙虎榜席位',async()=>{
  await withRenderer(async r=>{
   const {DossierTab,DossierSummary}=await r.load('/src/verticals/finance/stock/Dossier.tsx');
-  const {queryKeys}=await r.load('/src/verticals/finance/lib/query/keys.ts');
   const {MemoryRouter}=await r.load('react-router-dom');
-  const client=r.queryClient();client.setQueryData(queryKeys.market.stock('dossier','002281','latest'),D);
+  const client=r.queryClient();const {dossierQuery}=await r.load('/src/verticals/finance/lib/stockQueries.ts');client.setQueryData(dossierQuery.key({symbol:'002281'}),D);
   const tab=textOf(r.html(()=>createElement(MemoryRouter,null,createElement(DossierTab,{symbol:'002281'})),{},{client}));
   assert.match(tab,/近 4 个交易日涨停 2 次/);
   assert.match(tab,/涨停记录.*12-03 涨停池没取到.*12-02 2板 09:31 \/ 09:31 0/);

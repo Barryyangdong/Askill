@@ -1,0 +1,10 @@
+.market-selection {
+  display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:clamp(96px,14vw,230px);height:26px;
+  border:1px solid hsl(var(--accent)/.24);background:hsl(var(--accent)/.09);color:hsl(var(--accent));border-radius:5px;
+  font-size:12px;padding:0 6px;white-space:nowrap
+}
+.market-selection span {min-width:0;overflow:hidden;text-overflow:ellipsis}
+.market-selection svg {flex:none}
+.market-selection:hover {background:hsl(var(--accent)/.19)}
+.review-feed .stock-link[data-market-hit],.wd-deck .stock-link[data-market-hit] {background:hsl(var(--accent)/.14);color:hsl(var(--accent));border-radius:3px;box-shadow:0 0 0 2px hsl(var(--accent)/.12)}
+.review-feed .stock-link[data-market-hit=stock],.wd-deck .stock-link[data-market-hit=stock] {background:hsl(var(--accent));color:hsl(var(--on-accent))}

@@ -1,20 +1,25 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { workspaceReturn } from "@/lib/workspaceJourney";
-import { BookOpenCheck, Layers, ListChecks, RefreshCw, TrendingDown } from "lucide-react";
+import { BookOpenCheck, Layers, ListChecks, Plus, RefreshCw, SlidersHorizontal, TrendingDown, Upload } from "lucide-react";
+import { IconButton } from "@/components/ui/IconButton";
+import { InfoButton } from "@/components/ui/InfoButton";
+import { OverflowMenu } from "@/components/ui/OverflowMenu";
+import { StatusChip } from "@/components/ui/StatusChip";
+import { ToolbarGroup } from "@/components/ui/Toolbar";
+import { DataState } from "@/components/ui/DataState";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Tabs } from "@/components/ui/Tabs";
 import type { LucideIcon } from "lucide-react";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { TradeCsvImport } from "@/components/TradeCsvImport";
-import { cn } from "@/lib/utils";
 import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { readCostMethod } from "@/lib/holdings";
 import { storageGet, storageSet } from "@/lib/storage";
 import { useTradingDay } from "@/lib/tradingDay";
 import type { AttributionView, EnvView, ExcursionView } from "@/lib/journal";
 import { useJournal, useJournalExtra } from "@/journal/useJournal";
-import { BTN, BTN_GHOST, Drawer, Panel } from "@/journal/bits";
+import { Drawer, Panel } from "@/journal/bits";
 import { EquityBaseEditor, FeeSettings, RecordForm, RulesEditor } from "@/journal/forms";
 import { RecordsTab } from "@/journal/RecordsTab";
 import { LossTab } from "@/journal/LossTab";
@@ -24,8 +29,8 @@ import { journalTab, type JournalTab } from "@/journal/tabs";
 import { Notice } from "@/components/ui/Notice";
 
 const TABS: { key: JournalTab; label: string; icon: LucideIcon }[] = [
-  { key: "records", label: "最近做了什么", icon: BookOpenCheck },
-  { key: "review", label: "哪里亏的", icon: TrendingDown },
+  { key: "records", label: "交易记录", icon: BookOpenCheck },
+  { key: "review", label: "盈亏分析", icon: TrendingDown },
   { key: "plans", label: "按计划了吗", icon: ListChecks },
   { key: "modes", label: "我的打法", icon: Layers },
 ];
@@ -39,7 +44,7 @@ const DRAWER_TITLE: Record<DrawerKind, string> = { record: "记一笔", import: 
  * 🔴 个人交易数据只给这一页看:不登记 AI 页面上下文(不调 useAiPage),不进任何 AI 提问,也不进 MCP。
  * 🔴 只统计自己的历史行为,不预测市场、不给下一笔建议。
  */
-export function Journal() {
+export function Journal({ infoOpen = false }: { /** 一进来就展开页头的说明和状态（测试用） */ infoOpen?: boolean } = {}) {
   const { tab: rawTab } = useParams();
   const tab = journalTab(rawTab, storageGet(LAST_TAB));
   useEffect(() => { storageSet(LAST_TAB, tab); }, [tab]);
@@ -49,6 +54,7 @@ export function Journal() {
   const td = useTradingDay();
   const { st, staleWhy, busy, revision, reload, act } = useJournal();
   const ready = st.state === "done" && st.data.available;
+  const emptyRecords = st.state === "done" && st.data.available && !st.data.rows.length && (tab === "records" || tab === "review");
   // 三个要取行情的视图只在用到它的栏目取;记了一笔、改了设置(revision 变了)跟着重取
   const env = useJournalExtra<EnvView>("journal_env", revision, ready && (tab === "records" || tab === "review"));
   const excursion = useJournalExtra<ExcursionView>("journal_excursion", revision, ready && tab === "review");
@@ -79,26 +85,30 @@ export function Journal() {
     <div className="mx-auto max-w-7xl">
       <PageHeader
         title="交易日志"
-        description="每笔交易自动对上入场那天的情绪和板位。成交、持仓和盈亏只存在本机，不发给 AI。"
+        description={emptyRecords ? "A 股股票 · 不发给 AI" : "仅本机 · 不发给 AI"}
+        info={<InfoButton label="交易日志的说明" defaultOpen={infoOpen}><p>成交、持仓和盈亏只存在本机，不发给 AI。</p><p>仅统计自己记录的 A 股股票交易。</p><p>交易日志只存在本机的数据目录里，不上传，也不发给 AI。</p></InfoButton>}
+        status={staleWhy && st.state === "done"
+          ? <StatusChip tone="warn" text="不是最新" detailLabel="数据状态" defaultOpen={infoOpen}><p role="status">这次没读到最新数据（{staleWhy}），下面是上一次读到的。</p></StatusChip>
+          : undefined}
+        actionsLabel="交易日志工具"
         actions={(
           <>
-            {ready && <button type="button" onClick={toRecord} className={BTN}>记一笔</button>}
-            <button type="button" onClick={toImport} className={BTN_GHOST}>导入成交单</button>
-            {st.state === "done" && <button type="button" onClick={() => setDrawer("settings")} className={BTN_GHOST}>费率与账户</button>}
-            <button type="button" onClick={reload} disabled={busy} title="重新读一遍" aria-label="刷新" className={cn(BTN_GHOST, "px-2")}>
-              <RefreshCw className={cn("h-3.5 w-3.5", (busy || extraBusy) && "animate-spin")} />
-            </button>
+            <ToolbarGroup>
+              <IconButton label="刷新" hint="重新读一遍" icon={<RefreshCw />} busy={busy || extraBusy} disabled={busy} onClick={reload} />
+              <OverflowMenu items={[
+                ...(emptyRecords ? [] : [{ key: "import", label: "导入成交单", icon: <Upload />, onSelect: toImport }]),
+                ...(st.state === "done" ? [{ key: "settings", label: "费率与账户", icon: <SlidersHorizontal />, onSelect: () => setDrawer("settings") }] : []),
+              ]} />
+            </ToolbarGroup>
+            {ready && !emptyRecords && <ToolbarGroup><IconButton primary label="记一笔" icon={<Plus />} onClick={toRecord}>记一笔</IconButton></ToolbarGroup>}
           </>
         )}
       />
-      {staleWhy && st.state === "done" && (
-        <p role="status" className="mb-3 text-xs alert-warn">这次没读到最新数据（{staleWhy}），下面是上一次读到的。</p>
-      )}
-      <Tabs variant="nav" label="交易日志的栏目" className="mb-4" value={tab} onChange={pick}
-        options={TABS.map(({ key, label, icon: Icon }) => ({ key, label: <><Icon className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />{label}</> }))} />
+      <Tabs variant="nav" label="交易日志的栏目" className="mb-4 max-sm:justify-between max-sm:[&>button]:min-h-11 max-sm:[&>button]:px-1" value={tab} onChange={pick}
+        options={TABS.map(({ key, label, icon: Icon }) => ({ key, label: <><Icon className="hidden h-3.5 w-3.5 sm:block" strokeWidth={1.75} aria-hidden="true" />{label}</> }))} />
 
-      {st.state === "loading" ? <p role="status" className="panel p-6 text-sm text-muted-foreground">交易日志加载中…</p>
-        : st.state === "failed" ? <p role="status" className="panel p-6 text-sm text-muted-foreground">交易日志没读到：{st.why}。可点右上角刷新重试。</p>
+      {st.state === "loading" ? <div className="panel p-5"><DataState loading skeleton="table" rows={6} /></div>
+        : st.state === "failed" ? <div className="panel p-5"><DataState error={st.why || "原因不明"} errorTitle="交易日志没读到" onRetry={reload} /></div>
         : !st.data.available ? (
           <div className="space-y-4">
             <Panel title="交易日志的设置有问题，先修好才能算" hint="读到的设置不完整或不合规则。原来的记录没有动；按自己的账户把费率和规矩重新填一遍、保存，就能恢复。">
@@ -119,8 +129,7 @@ export function Journal() {
         )}
         {drawer === "import" && (
           <>
-            <p className="text-caption text-3">成交写进「我的股票」的交易流水（和持仓页同一份账），交易日志按它重算。导入前先预览，和已记的重复的默认不勾。只算 A 股股票；ETF、可转债、港美股记进持仓，不进交易日志。</p>
-            <TradeCsvImport method={readCostMethod()} hide={hide} onDone={(_d, r) => { setImported(`导入了 ${r.imported} 笔，原来的流水备份在 ${r.backup}。`); reload(); }} />
+            <TradeCsvImport inline method={readCostMethod()} hide={hide} onDone={(_d, r) => { setImported(`导入了 ${r.imported} 笔，原来的流水备份在 ${r.backup}。`); reload(); }} />
             {imported && <p role="status" className="text-caption text-2">{imported}</p>}
           </>
         )}
@@ -145,9 +154,6 @@ export function Journal() {
         )}
       </Drawer>
 
-      <p className="mt-6 border-t border-border pt-4 text-xs text-2">
-        交易日志只存在本机的数据目录里，不上传，也不发给 AI。本页只统计你自己记下的历史行为，不构成投资建议。
-      </p>
       <Disclaimer />
     </div>
   );

@@ -45,7 +45,7 @@ test("从真实路由恢复台账、用键盘收起助手、打开原日历记�
     return route.fulfill({ status: 503, json: { error: "unavailable", message: "测试服务暂不可用" } });
   });
   await page.goto(origin);
-  await page.getByRole("heading", { name: "盯盘", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "市场复盘", level: 1, exact: true }).waitFor();
   await page.getByRole("button", { name: "重试台账" }).waitFor();
   assert.equal(reads, 1);
   await page.goto(origin + "/notes");

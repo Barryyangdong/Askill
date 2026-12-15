@@ -1,7 +1,7 @@
 /**
  * 今日页（盯盘）的面板注册表（纯数据，不引组件）：盯盘用到的每一个面板登记一条，两种看法都从这里派生：
  * - 看板（/watch：自由排版的网格，可存多套模版）读 desc / icon / size / min / single / emits / consumes；
- * - 全屏看板（/watch/immersive 的 9 个场景）读 scene / grid，不分阶段、不做取舍：每个面板都落在 1–8 某个场景的某个格子里。
+ * - 全屏看板按注册表把所有模块排进矩阵，指标带固定在上方。scene / grid 保留作原分组兼容。
  * 回放时面板要哪几路数据写在 needs（回放源带齐了才画，缺的原地写「这块不支持回放」）。
  * 组件按 id 接在 shortline/watch/panelViews.tsx（两种看法同一份）；读数规则在 todayReadings.ts。
  * 章节（TodayChapterId）现在只给全屏看板和读数函数分「哪一类读数」用；原来的信息流按阶段排章已去掉（2026-12-10）。
@@ -61,6 +61,8 @@ export interface TodayPanelMeta {
   min: BoardSize;
   /** 一个模版里只放一个（没有自己的筛选状态，放两个是一样的内容） */
   single?: boolean;
+  /** 不排进默认模版（页头已经有同一份内容）：面板库里照样能加，自己存过的模版里有它的照旧显示 */
+  offDefault?: boolean;
   /** 回放时要哪几路数据；回放源带齐了才画 */
   needs: WatchChannel[];
   /** 任何回放源都不支持时写原因（如「收盘定稿进度只对当天有意义」） */
@@ -116,7 +118,7 @@ export const TODAY_PANELS: TodayPanelMeta[] = [
     scene: 2, grid: g(10, 4, 3, 1), priority: 2, size: sz(8, 10), min: sz(6, 5), single: true, needs: ["intraday"] },
   // 3 行情与异动
   { id: "status", title: "交易阶段与报价", desc: "交易阶段、北京时间、刷新间隔、最后报价和数据提示。", icon: "radio",
-    scene: 3, grid: g(1, 1, 12, 1), priority: 1, live: true, bare: true, size: sz(24, 2), min: sz(12, 2), single: true, needs: [], noReplay: "报价时间和刷新状态只对当下的实时轮询有意义" },
+    scene: 3, grid: g(1, 1, 12, 1), priority: 1, live: true, bare: true, size: sz(24, 2), min: sz(12, 2), single: true, offDefault: true, needs: [], noReplay: "报价时间和刷新状态只对当下的实时轮询有意义" },
   { id: "pool", title: "行情池", desc: "昨日梯队、自选、持仓、大票四个池的现价和涨跌。", icon: "table",
     scene: 3, grid: g(1, 2, 7, 1), priority: 1, live: true, flush: true, size: sz(12, 14), min: sz(8, 8), needs: ["poll"], emits: STOCK, consumes: BOTH, parts: ["themes"] },
   { id: "alerts", title: "盘中异动", desc: "急拉、急跌、封板、开板的实时流，可按幅度和范围筛。", icon: "zap",

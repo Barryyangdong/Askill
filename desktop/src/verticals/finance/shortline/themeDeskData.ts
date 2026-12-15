@@ -126,7 +126,7 @@ export function useThemeDesk({ day, longWindow, selectedTheme, selectedThemeId, 
   const extendedNow = longWindow && (extendedRead.isSuccess || extendedRead.isError)
     ? { day, panel: extendedRead.isError ? undefined : extendedRead.data } : undefined;
   const matrix = longWindow ? extendedNow?.panel ?? rotation : rotation;
-  const [notes,setNotes] = useState(loadNotes);
+  const [notes,setNotes] = useState(() => loadNotes());
   const rhythm = useQuery(rhythmQuery.options(day));
   const scores = useMemo(() => rhythm.data?.date === day ? Object.fromEntries(rhythm.data.series.map(p => [p.date, p.score])) : {},
     [rhythm.data, day]);

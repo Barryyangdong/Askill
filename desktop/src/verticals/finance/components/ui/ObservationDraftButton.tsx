@@ -6,8 +6,14 @@ import { usePrivacyMode } from "@/hooks/usePrivacyMode";
 import { fieldClass } from "./Field";
 
 /** A user-reviewed draft from an existing reply. Opening/editing does not call AI or write a ledger. */
-export function ObservationDraftButton({ reply, question, initialSymbol = "", initialNote = "" }: { reply: string; question: string; initialSymbol?: string; initialNote?: string }) {
-  const [open, setOpen] = useState(false);
+export function ObservationDraftButton({ reply, question, initialSymbol = "", initialNote = "", initialOpen = false, hideToggle = false }: {
+  reply: string; question: string; initialSymbol?: string; initialNote?: string;
+  /** 一进来就展开草稿区（单测直接渲染用） */
+  initialOpen?: boolean;
+  /** 不画「转为观察草稿」这个开关：外面自己放按钮、展开时才挂这个组件（多空辩论的观察点） */
+  hideToggle?: boolean;
+}) {
+  const [open, setOpen] = useState(initialOpen);
   const [symbol, setSymbol] = useState(initialSymbol);
   const [title, setTitle] = useState(question.slice(0, 120));
   const [statement, setStatement] = useState(reply);
@@ -24,7 +30,7 @@ export function ObservationDraftButton({ reply, question, initialSymbol = "", in
   const input = fieldClass("md", { block: true });
   const area = fieldClass("area", { block: true });
   return <div className="mt-2">
-    <button type="button" disabled={hide} aria-expanded={open && !hide} className="text-caption text-2 underline-offset-2 hover:text-1 hover:underline disabled:opacity-40" onClick={() => setOpen(v => !v)}>转为观察草稿</button>
+    {!hideToggle && <button type="button" disabled={hide} aria-expanded={open && !hide} className="text-caption text-2 underline-offset-2 hover:text-1 hover:underline disabled:opacity-40" onClick={() => setOpen(v => !v)}>转为观察草稿</button>}
     {open && !hide && <section aria-label={initialNote ? "复盘观察草稿" : "AI 回答整理的观察草稿"} className="mt-2 rounded-lg bg-layer p-3">
       {saved ? <p role="status" className="text-xs">观察已保存。<JourneyLink to={`/research?symbol=${encodeURIComponent(saved.symbol)}#observation-${encodeURIComponent(saved.id)}`} className="text-primary">查看记录</JourneyLink> · <JourneyLink to={`/observations?symbol=${encodeURIComponent(saved.symbol)}&thesis=${encodeURIComponent(saved.id)}`} className="text-primary">设置核验条件</JourneyLink></p> : <form className="space-y-2" onSubmit={async e => {
         e.preventDefault();

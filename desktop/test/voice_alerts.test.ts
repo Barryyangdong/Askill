@@ -119,17 +119,22 @@ test("页头开关：默认关；开着时写最近一条播报；浏览器不�
   await withRenderer(async r => {
     const { VoiceToggleView } = await r.load(`${DIR}/VoiceSettings.tsx`);
     const off = r.html(VoiceToggleView, { on: false, muted: false, supported: true, latest: null, onChange: noop });
+    // 一个图标按钮：栏上没有字，名字和状态读给读屏、写在悬停提示里
     assert.match(off, /role="switch" aria-checked="false"/);
-    assert.match(textOf(off), /^语音$/);
+    assert.match(off, /aria-label="语音：已关"/);
+    assert.equal(textOf(off), "");
     const latest = { id: "x", ts: "10:29:41", code: "600001", name: "某某股份", kind: "封板", speech: "某某股份，封板", text: "某某股份 封板", status: "spoken" };
     const on = r.html(VoiceToggleView, { on: true, muted: true, supported: true, latest, onChange: noop });
     assert.match(on, /role="switch" aria-checked="true"/);
-    assert.match(textOf(on), /10:29:41 某某股份 封板 语音（静音）/);
+    assert.match(on, /aria-label="语音（静音）：已开"/);
+    // 最近一条播报：不常驻在页头，读屏照旧实时念
+    assert.match(on, /role="status" aria-live="polite" class="sr-only"/);
+    assert.equal(textOf(on), "10:29:41 某某股份 封板");
     // 关着时不显示上一条
     assert.doesNotMatch(textOf(r.html(VoiceToggleView, { on: false, muted: false, supported: true, latest, onChange: noop })), /某某股份/);
     const unsupported = r.html(VoiceToggleView, { on: true, muted: false, supported: false, latest, onChange: noop });
-    assert.match(unsupported, /role="switch" aria-checked="false"[^>]*title="这个浏览器不支持语音合成（speechSynthesis），没法播报。"[^>]*disabled=""/);
-    assert.match(textOf(unsupported), /浏览器不支持语音/);
+    assert.match(unsupported, /<button[^>]*disabled=""[^>]*role="switch" aria-checked="false"|<button[^>]*role="switch" aria-checked="false"[^>]*disabled=""/);
+    assert.match(unsupported, /aria-label="语音（浏览器不支持语音）"/);
     assert.doesNotMatch(textOf(unsupported), /某某股份/);
   });
 });

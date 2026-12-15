@@ -40,7 +40,7 @@ export async function debateStream(
       if (signal?.aborted) return;
       handlers.onActivity?.();
       if (event.type === "dossier") {
-        const titles: Record<string, string> = { tx_quote: "实时行情", fetch_profile: "公司资料", fetch_financials: "财务数据", indicators_cn: "技术指标", fetch_announcements: "近期公告线索", cninfo_announcements: "近期公告", document_text: "公告正文", em_stock_news: "个股新闻", em_concept_blocks: "所属板块", em_market_breadth: "市场涨跌环境" };
+        const titles: Record<string, string> = { tx_quote: "实时行情", fetch_profile: "公司资料", fetch_financials: "财务数据", indicators_cn: "技术指标", fetch_announcements: "近期公告线索", cninfo_announcements: "近期公告", document_text: "公告正文", em_stock_news: "个股新闻", em_concept_blocks: "所属板块", em_market_breadth: "市场涨跌环境", shortline: "短线档案" };
         handlers.onDossierProgress?.(titles[event.title] ?? event.title, event.ok, event.loaded, event.total);
       } else if (event.type === "preview") {
         handlers.onPreview?.(event.stage as DebateStage, event.text);

@@ -1,3 +1,4 @@
+import { CohortButton } from "@/shortline/CohortReview";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { ThemeExpectations, findExpectation } from "./ThemeDayContext";
@@ -7,7 +8,7 @@ import { InfoTip } from "../review/blocks/InfoTip";
 import "../review/review.css";
 import { ThemePriceChart, useThemePrices } from "./ThemePriceChart";
 import { Num } from "@/components/ui/Num";
-import { ThemeNews } from "./ThemeNews";
+import { ThemeNews, hasThemeNews } from "./ThemeNews";
 import { hhmm } from "./format";
 import { cn } from "@/lib/utils";
 import { JourneyLink } from "@/components/JourneyLink";
@@ -345,6 +346,8 @@ export function ThemeReviewTab({ day, selectedTheme, selectedThemeId, selectedDa
             <button type="button" aria-label="上一个样本日" disabled={selectedIndex<=0} onClick={()=>select({tag:name,date:dateOptions[selectedIndex-1]!},identity)}><ChevronLeft size={15}/></button>
             <select aria-label="题材样本日" value={date} onChange={e=>select({tag:name,date:e.target.value},identity)}>{dateOptions.map(d=><option key={d} value={d}>{d.slice(5)}</option>)}</select>
             <button type="button" aria-label="下一个样本日" disabled={selectedIndex===dateOptions.length-1} onClick={()=>select({tag:name,date:dateOptions[selectedIndex+1]!},identity)}><ChevronRight size={15}/></button>
+            <CohortButton day={date} initial={managed?.id ? "custom:"+managed.id : "theme:"+name}
+              custom={managed?.id ? {id:"custom:"+managed.id,name,members:members.map(({code,name,boards})=>({code,name,boards})),definition:managed.members.map(s=>s.code)} : undefined}/>
             <JourneyLink to={'/distillation?' + new URLSearchParams({date})} className="theme-action" title="看各位游资按自己的打法怎么判断这一天">游资怎么看这天</JourneyLink>
             {onManageTheme && <button onClick={() => onManageTheme(name,identity,date)} className="theme-action" title={managed ? "管理此题材" : "加入题材管理"}>管理</button>}
           </div>}
@@ -373,7 +376,7 @@ export function ThemeReviewTab({ day, selectedTheme, selectedThemeId, selectedDa
             <DriversList key={`${date}:${identity ?? name}`} desk={desk_} />
           </ThemeChapter>
           <ThemeChapter id="news" readout={readouts.news} pending={false}>
-            <LazyMount root=".theme-detail-scroll" minHeight={160} margin={240}>
+            <LazyMount root=".theme-detail-scroll" minHeight={160} margin={240} eager={hasThemeNews(date)}>
               <ThemeNews key={"news:" + date} day={date} name={name} members={all} />
             </LazyMount>
           </ThemeChapter>

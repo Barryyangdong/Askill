@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useShortlineView } from "./useView";
+import { shortlineViewQuery, useShortlineView } from "./useView";
 import { reading } from "./format";
 import type { Check, ItemResult, VerifyResult } from "./viewTypes";
 
@@ -30,10 +30,11 @@ export function ReviewCheckRows({ check, retry }: { check: Check; retry: () => v
   return <>
     <p className="text-xs text-muted-foreground">{check.set_date} 的预期 · {check.date} 的实测</p>
     {check.provisional && <p role="status" className="text-warning">结果暂定，尚未计入统计。</p>}
+    {!check.provisional && check.summary && <p className="num text-xs text-2">正式成立 {check.summary.decided ? `${check.summary.hit} / ${check.summary.decided}` : "待核"} · 未判 {check.summary.undecidable} · 事后 {check.results.filter(r => r.late).length} 条</p>}
     <ResultList items={check.results.slice(0, visibleRows)} />
     {check.results.length > visibleRows && <details open>
       <summary className="cursor-pointer py-1 text-xs text-muted-foreground hover:text-foreground">其余 {check.results.length - visibleRows} 条条件</summary>
-      <ResultList items={check.results.slice(visibleRows)} />
+    <ResultList items={check.results.slice(visibleRows)} />
     </details>}
   </>;
 }
@@ -48,7 +49,8 @@ function CheckData({ day }: { day: string }) {
 
 export function ReviewCheckSummary({ day, onOpen }: { day: string; onOpen: () => void }) {
   const section = useRef<HTMLElement>(null);
-  const [nearby, setNearby] = useState(false);
+  // 内存里已有这一天的核验结果（刚看过、刚写过）：直接摆出来，不等滚到附近
+  const [nearby, setNearby] = useState(() => shortlineViewQuery.has({ id: "shortline_verify", day, days: undefined }));
 
   useEffect(() => {
     const element = section.current;

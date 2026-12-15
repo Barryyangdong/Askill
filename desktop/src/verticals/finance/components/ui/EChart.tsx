@@ -25,6 +25,7 @@ interface Props {
   option: echarts.EChartsCoreOption;
   height?: number;
   syncGroup?: string;
+  chartRef?: { current: echarts.ECharts | null };
   /** 默认跟随页面主题（askill-dark / askill-light） */
   theme?: EchartsThemeName;
 }
@@ -63,7 +64,7 @@ export function queueChartInit(job: () => void): () => void {
 // 轻量 ECharts 容器：初始化 / 跟随窗口 resize / 卸载时 dispose。
 // 主题策略：默认套全局主题 askill-dark / askill-light（坐标轴、网格、tooltip、系列色），
 // 页面切换主题时整图按新主题重建。option 里写死的颜色仍然优先。
-export function EChart({ option, height: ownHeight = 300, syncGroup, theme }: Props) {
+export function EChart({ option, height: ownHeight = 300, syncGroup, theme, chartRef }: Props) {
   // 看板格里高度由格子给（沉浸式面板填满格子），其余地方用调用方写的高度
   const height = useBoardChartHeight() ?? ownHeight;
   const ref = useRef<HTMLDivElement>(null);
@@ -102,6 +103,12 @@ export function EChart({ option, height: ownHeight = 300, syncGroup, theme }: Pr
     // option 由下一个 effect 负责更新；这里只在主题变了时重建
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [themeName, themeVersion]);
+
+  useEffect(() => {
+    if (!chartRef) return;
+    chartRef.current = inst.current;
+    return () => { chartRef.current = null; };
+  }, [chartRef, ready]);
 
   useEffect(()=>{
     const chart=inst.current;if(!chart||!syncGroup)return;

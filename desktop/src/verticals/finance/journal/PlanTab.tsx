@@ -3,13 +3,14 @@
  * 计划 → 条件 → 执行复核。系统只对照用户自己写下的规矩和条件,不替他判断该不该交易。
  */
 import { useState } from "react";
+import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/utils";
 import { hideIf } from "@/lib/privacy";
 import {
   moneySigned, pctSigned, ratePct, ruleValueText, tone, violationText,
   type AttributionView, type Discipline, type JournalSettings, type JournalView, type Quadrant, type RuleKey, type Violations,
 } from "@/lib/journal";
-import { BTN_GHOST, GroupTable, Notes, Panel, Slot, Tile } from "./bits";
+import { GroupTable, Notes, Panel, Slot, Tile, Tiles } from "./bits";
 import { RulesEditor, type Act } from "./forms";
 import { PlanReview } from "./PlanReview";
 import type { Load } from "./useJournal";
@@ -23,13 +24,12 @@ function DisciplinePanel({ d, hide }: { d: Discipline; hide: boolean }) {
   return (
     <Panel title="纪律值多少钱" hint={`如果删掉所有「计划外」交易，账户会是什么样。${d.note}`}>
       {w.cost_of_indiscipline !== null && (
-        <div className="flex flex-wrap items-center gap-3">
+        <Tiles>
           <Tile k="实际净盈亏（元）" v={hideIf(hide, moneySigned(w.actual_net))} cls={tone(w.actual_net)} />
-          <span className="text-lg text-muted-foreground">→</span>
           <Tile k="只做按计划的（元）" v={hideIf(hide, moneySigned(w.planned_only_net))} cls={tone(w.planned_only_net)} />
           <Tile k={w.cost_of_indiscipline < 0 ? "计划外交易的代价" : "计划外反而赚了"} v={hideIf(hide, moneySigned(w.cost_of_indiscipline))} cls={tone(w.cost_of_indiscipline)} />
           <Tile k="执行率" v={ratePct(d.execution_rate)} />
-        </div>
+        </Tiles>
       )}
       <div className="mt-3 overflow-x-auto">
         <table className="w-full min-w-[380px] text-xs tabular-nums">
@@ -57,14 +57,14 @@ function DisciplinePanel({ d, hide }: { d: Discipline; hide: boolean }) {
 
 const CELLS: { key: Quadrant; tag?: string; tint: string }[] = [
   { key: "right_win", tint: "" },
-  { key: "right_lose", tag: "执行问题", tint: "before:absolute before:inset-y-3 before:left-0 before:w-0.5 before:bg-warn" },
-  { key: "wrong_win", tag: "运气", tint: "before:absolute before:inset-y-3 before:left-0 before:w-0.5 before:bg-warn" },
-  { key: "wrong_lose", tag: "判断问题", tint: "" },
+  { key: "right_lose", tag: "复核执行记录", tint: "before:absolute before:inset-y-3 before:left-0 before:w-0.5 before:bg-warn" },
+  { key: "wrong_win", tag: "复核盈利来源", tint: "before:absolute before:inset-y-3 before:left-0 before:w-0.5 before:bg-warn" },
+  { key: "wrong_lose", tag: "复核当时条件", tint: "" },
 ];
 
 function AttributionPanel({ st, hide }: { st: Load<AttributionView>; hide: boolean }) {
-  const title = "看错了，还是没执行好";
-  const hint = "把「前一晚写给下一场的验证条件成立没成立」和「那天自己赚没赚」交叉起来。看对了却亏钱和看错了才亏钱是两个病：一个要改执行，一个要改读盘。";
+  const title = "入场日市场条件 × 已实现损益";
+  const hint = "按入场日分组，含部分卖出。市场条件的命中情况不能证明某笔交易存在执行偏差。";
   return (
     <Slot st={st} label="判断与执行归因">
       {(a) => {
@@ -115,10 +115,10 @@ function RulesPanel({ vi, settings, hide, act }: { vi: Violations; settings: Jou
   return (
     <Panel title="你自己的规矩" hint="系统只检查你有没有违反自己写下的规矩，不替你判断该不该交易。"
       actions={(
-        <button type="button" onClick={() => setEditing((x) => !x)}
-          className={cn(BTN_GHOST, settings.rules_default && !editing && "border-warning/40 text-warning")}>
+        <Button size="sm" onClick={() => setEditing((x) => !x)}
+          className={cn(settings.rules_default && !editing && "border-warning/40 text-warning")}>
           {editing ? "收起" : settings.rules_default ? "还在用初值 · 改成你自己的" : "改我的规矩"}
-        </button>
+        </Button>
       )}>
       {editing && <div className="mb-3"><RulesEditor settings={settings} act={act} onDone={() => setEditing(false)} /></div>}
       <p className="mb-2 text-micro text-muted-foreground">

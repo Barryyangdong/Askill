@@ -73,7 +73,7 @@ test("默认模版：页面这份和服务端内置默认模版是同一份排�
 
 test("默认模版：注册表里每个面板都排进去，互不重叠，不出 24 列", () => {
   const ids = DEFAULT_PLACES.map(p => p[0]);
-  assert.deepEqual([...ids].sort(), TODAY_PANELS.map(p => p.id).sort());
+  assert.deepEqual([...ids].sort(), TODAY_PANELS.filter(p => !p.offDefault).map(p => p.id).sort());
   for (const [id, x, , w] of DEFAULT_PLACES) assert.ok(x + w <= 24, id);
   for (let i = 0; i < DEFAULT_PLACES.length; i++) for (let j = i + 1; j < DEFAULT_PLACES.length; j++) {
     const [a, ax, ay, aw, ah] = DEFAULT_PLACES[i]!; const [b, bx, by, bw, bh] = DEFAULT_PLACES[j]!;

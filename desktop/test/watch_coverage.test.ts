@@ -16,7 +16,7 @@ test('backtest starters show executable rules and distinguish unimplemented mode
   const text=textOf(html);
   for(const name of ['留出验证','规则组合','区间突破','均线趋势','RSI 回归','买入持有对照','补齐实验范围','完整历史覆盖']) assert.ok(text.includes(name),name);
   const enabled=r.html(BacktestStarters,{onChoose:()=>{},disabled:false});
-  const buttons=enabled.match(/<button\b[^>]*>[\s\S]*?<\/button>/g)??[];
+  const buttons=(enabled.match(/<button\b[^>]*>[\s\S]*?<\/button>/g)??[]).filter(b=>/带入实验草稿/.test(textOf(b)));
   assert.equal(buttons.length,6);
   for(const button of buttons) { assert.match(textOf(button),/带入实验草稿/); assert.doesNotMatch(button, /\sdisabled(?:=|\s|>)/); }
   assert.equal((html.match(/<button[^>]*\sdisabled(?:=|\s|>)/g)||[]).length,buttons.length);

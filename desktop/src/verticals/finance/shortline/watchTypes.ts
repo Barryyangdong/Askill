@@ -179,9 +179,14 @@ export interface MemberRow {
   total_cap_yuan: number | null;
   float_cap_yuan: number | null; amount_yuan: number | null;
   limit: LimitState; boards: number; board_label: string | null; first_seal: string | null;
-  recent_limit_ups: number; roles: string[]; facts: string[];
+  /** 近 N 日涨停次数；null = 这几日的记录没取到，原因见 ThemeMembers.recent_reason */
+  recent_limit_ups: number | null; roles: string[]; facts: string[];
 }
-export interface ThemeMembers { ranked: MemberRow[]; others: MemberRow[]; priced: number; total: number }
+export interface ThemeMembers {
+  ranked: MemberRow[]; others: MemberRow[]; priced: number; total: number;
+  /** 近几日涨停次数没取到的原因（这时「近 N 日涨停最多」那条事实不出）；旧后端没有 */
+  recent_reason?: string | null;
+}
 
 // ---- 开仓读数与持仓健康分（后端 open_gate.ts）
 export interface GateItem { id: string; label: string; raw: number | null; unit: string; lo: number; hi: number; weight: number; score: number | null; note: string | null }
@@ -339,6 +344,8 @@ export interface ThemeDetail {
   kline: { bars: { date: string; open: number; close: number; high: number; low: number; volume: number | null }[]; source: string } | null; kline_reason: string | null;
   fund: { date: string; points: { time: string; main_net_yuan: number | null; super_net_yuan: number | null; big_net_yuan: number | null }[]; basis: string; source?: string } | null; fund_reason: string | null;
   history: ThemeDay[];
+  /** 逐日历史没取到的原因；旧后端没有 */
+  history_reason?: string | null;
   /** 分时、日 K、分钟资金流各自按候补顺序试了哪些源 */
   tried?: DetailTried;
   /** 按名称对上的东财板块 */
@@ -429,7 +436,7 @@ export interface ReplayFrame {
 }
 export interface ReplayPanel { id: string; label: string; supported: boolean; reason: string | null }
 export interface ReplayIndexView { days: { date: string; frames: number; first: string | null; last: string | null; rebuilt: number }[]; panels: ReplayPanel[]; start: string }
-export interface ReplayDayView { date: string; times: string[]; rebuilt: number; panels: ReplayPanel[]; reason: string | null }
+export interface ReplayDayView { delayed?: boolean; asOf?: string; visible_until?: string; date: string; times: string[]; rebuilt: number; panels: ReplayPanel[]; reason: string | null }
 export interface ReplayFrameView {
   date: string; time: string; exact: boolean; frame: ReplayFrame; panels: ReplayPanel[];
   /** 这一分钟（含）之前的个股异动，新的在前，最多 200 条 */

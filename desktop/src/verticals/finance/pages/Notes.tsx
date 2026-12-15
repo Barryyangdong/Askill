@@ -1,12 +1,21 @@
+import { queryClient } from "@/lib/query/client";
+import { readLedger } from "@/lib/query/personal";
 import { ReportAnswer } from "../components/ReportAnswer";
 import { useEffect, useRef, useState } from "react";
-import { Trash2, ChevronDown, ChevronRight, NotebookPen, ScanSearch, Save } from "lucide-react";
+import { Trash2, ChevronDown, ChevronRight, NotebookPen, RefreshCw, ScanSearch, Save, Search } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { noRemoteImages } from "../../../core/ai/noRemoteImages";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useAiPage } from "../../../core/ai/pageContext";
 import { Panel } from "@/components/ui/Panel";
+import { Button } from "@/components/ui/Button";
+import { IconButton } from "@/components/ui/IconButton";
+import { InfoButton } from "@/components/ui/InfoButton";
+import { OverflowMenu } from "@/components/ui/OverflowMenu";
+import { StatusChip } from "@/components/ui/StatusChip";
+import { ToolbarGroup } from "@/components/ui/Toolbar";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { Tabs } from "@/components/ui/Tabs";
 import { Disclaimer } from "@/components/ui/Disclaimer";
 import { hydrateNotes, loadNotes, deleteNote, clearNotes, addNote, type Note } from "@/lib/notes";
@@ -39,7 +48,7 @@ export function Notes() {
   const [deleting,setDeleting]=useState(false);
   const [saving,setSaving]=useState(false);
   const visibleNotes=notes.filter(note=>(!requestedId || note.id===requestedId)&&(kind==='all'||note.kind===kind)&&shown(`${note.title} ${note.content}`).toLowerCase().includes(query.trim().toLowerCase()));
-  useEffect(()=>{let alive=true;void hydrateNotes().then(()=>{if(alive)setNotes(loadNotes());}).catch(()=>{if(alive)setListError('研究记录未更新，保留已读取的内容。');}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[]);
+  useEffect(()=>{let alive=true;void hydrateNotes(readLedger(queryClient)).then(()=>{if(alive)setNotes(loadNotes());}).catch(()=>{if(alive)setListError('研究记录未更新，保留已读取的内容。');}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[]);
   const [openId, setOpenId] = useState<string | null>(null);
   useEffect(()=>{if(requestedId)setOpenId(requestedId);},[requestedId]);
   // 反思：对某条记录做推理审计。只保留「当前这条」的结果，避免一堆长文同时挂在页面上。
@@ -85,6 +94,13 @@ export function Notes() {
   }
 
   const fmt = (ts: number) => beijingText(ts, "md-time");
+  const refreshNotes = async () => { setLoading(true); setListError(''); try { await hydrateNotes(); setNotes(loadNotes()); } catch { setListError('刷新失败，原记录仍保留。'); } finally { setLoading(false); } };
+  const clearAll = async () => {
+    if(deleting||reflecting||saving||!confirm("清空所有研究记录？")) return;
+    setDeleting(true);setListError('');
+    // 逐条删可能删到一半失败 —— 用删完后的真实剩余刷新列表，别直接置空
+    try { await clearNotes(); } catch {setListError("部分记录未删除，请查看剩余列表后重试。");} finally { setNotes(loadNotes());setDeleting(false); }
+  };
 
   useAiPage({
     key: "notes",
@@ -100,37 +116,36 @@ export function Notes() {
     <div>
       <PageHeader
         title="研究记录"
-        description="复盘、回测、对话里存下来的分析都在这里，只存在本机。本页问 AI 会带上最近 40 条标题；反思审计会发送那一条的标题与正文。"
-        actions={notes.length > 0 && (
-          <button disabled={loading||deleting||reflecting||saving} onClick={async () => {
-              if(deleting||reflecting||saving||!confirm("清空所有研究记录？")) return;
-              setDeleting(true);setListError('');
-              // 逐条删可能删到一半失败 —— 用删完后的真实剩余刷新列表，别直接置空
-              try { await clearNotes(); } catch {setListError("部分记录未删除，请查看剩余列表后重试。");} finally { setNotes(loadNotes());setDeleting(false); }
-            }}
-            className="inline-flex h-7 items-center gap-1.5 rounded px-2 text-caption text-2 hover:bg-layer hover:text-error disabled:opacity-50">
-            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} /> 清空
-          </button>
-        )}
+        description="复盘、回测、对话里存下来的分析都在这里，只存在本机。"
+        status={loading ? null : listError ? <StatusChip tone="warn" text="没更新上" detailLabel="研究记录状态">{listError}</StatusChip>
+          : <StatusChip text={`共 ${notes.length} 条`} detailLabel="研究记录状态">{notes.length ? [...new Set(notes.map(n => n.kind))].map(k => `${k} ${notes.filter(n => n.kind === k).length} 条`).join(" · ") : "还没有研究记录。"}</StatusChip>}
+        info={<InfoButton label="研究记录说明">
+          <p>复盘、回测、对话里存下来的分析都在这里，只存在本机。</p>
+          <p>本页问 AI 会带上最近 40 条标题；反思审计会发送那一条的标题与正文。</p>
+        </InfoButton>}
+        actionsLabel="研究记录工具"
+        actions={<ToolbarGroup>
+          <IconButton label="刷新记录" icon={<RefreshCw />} busy={loading} disabled={loading} onClick={refreshNotes} />
+          {notes.length > 0 && <OverflowMenu items={[{ key: "clear", label: "清空所有研究记录", icon: <Trash2 />, disabled: loading||deleting||reflecting||saving, onSelect: clearAll }]} />}
+        </ToolbarGroup>}
       />
       {returnTo && <p className="mb-3 text-caption"><Link className="text-1 underline decoration-line-strong underline-offset-2 hover:decoration-current" to={returnTo}>← 返回来源</Link></p>}
 
-      <div className="mb-2 flex flex-wrap items-center gap-2">
-        <input aria-label="搜索研究记录" placeholder="搜索标题或正文" value={query} onChange={e=>setQuery(e.target.value)} className="h-8 min-w-0 flex-1 rounded border border-line-strong bg-selected px-2.5 text-body text-1 outline-none placeholder:text-3 focus:border-accent" />
-        <button type="button" disabled={loading} className="inline-flex h-8 items-center rounded border border-line-strong px-2.5 text-caption text-2 hover:bg-layer hover:text-1 disabled:opacity-50" onClick={async()=>{setLoading(true);setListError('');try{await hydrateNotes();setNotes(loadNotes());}catch{setListError('刷新失败，原记录仍保留。');}finally{setLoading(false);}}}>刷新记录</button>
-      </div>
+      {notes.length > 0 && <label className="notes-search mb-3 flex h-8 items-center gap-2 rounded-md bg-layer px-2.5 text-3 focus-within:shadow-[inset_0_0_0_1px_hsl(var(--accent))]">
+        <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+        <input aria-label="搜索研究记录" placeholder="搜索标题或正文" value={query} onChange={e=>setQuery(e.target.value)} className="h-full min-w-0 flex-1 bg-transparent text-body text-1 outline-none placeholder:text-3" />
+      </label>}
       {notes.length>0&&<Tabs variant="chip" size="sm" label="研究记录类型" className="mb-3" value={kind} onChange={setKind}
         options={[{key:'all',label:'全部',badge:notes.length},...[...new Set(notes.map(n=>n.kind))].map(k=>({key:k,label:k,badge:notes.filter(n=>n.kind===k).length}))]}/>}
       {listError&&<p role="alert" className="mb-3 text-body text-warn">{listError}</p>}
       {loading&&<p role="status" className="mb-3 text-caption text-3">正在同步研究记录…</p>}
       {!loading&&!listError&&requestedId&&!notes.some(n=>n.id===requestedId)&&<p role="status" className="mb-3 text-body">原记录已删除或无法定位；未选择其他记录。</p>}
       {!loading&&!listError&&notes.length === 0 ? (
-        <Panel title={<span className="inline-flex items-center gap-1.5"><NotebookPen className="h-3.5 w-3.5 text-3" strokeWidth={1.75} />还没有研究记录</span>}>
-          <ol className="grid gap-3 sm:grid-cols-3">{[
-            ['做一次分析','复盘的 AI 解读、AI 回测、右侧 AI 对话都行。'],
-            ['点「存进记录」','回答下面的按钮，存的是原文和来源页面、日期。'],
-            ['回这里复查','按类型筛、全文搜，点开能回到来源；也可以让 AI 反思审计这段推理。'],
-          ].map(([t,d],i)=><li key={t}><span className="num text-caption text-3">{String(i+1).padStart(2,'0')}</span><strong className="mt-1 block text-body font-medium text-1">{t}</strong><span className="mt-1 block text-caption leading-5 text-2">{d}</span></li>)}</ol>
+        <Panel bodyClassName="grid justify-items-center gap-3 px-4 py-14 text-center">
+          <NotebookPen className="mb-2 h-10 w-10 text-accent" strokeWidth={1.35} aria-hidden="true" />
+          <h2 className="text-title font-semibold text-1">还没有研究记录</h2>
+          <p className="text-body text-2">在 AI 回答下方点「存进记录」，保留原文、日期与来源。</p>
+          <Link className="mt-2 text-body font-medium text-accent hover:underline" to="/sectors">浏览产业链 →</Link>
         </Panel>
       ) : (
         <div className="space-y-2">
@@ -145,16 +160,14 @@ export function Notes() {
             if (sourceDate) destination.set("date", sourceDate);
             return (
               <div key={n.id} className="panel overflow-hidden">
-                <div className="flex items-center gap-2 px-3 py-2">
+                <div className="flex items-center gap-2 py-1 pl-3 pr-1.5">
                   <button aria-expanded={open} onClick={() => setOpenId(open ? null : n.id)} className="flex flex-1 items-center gap-2 text-left">
                     {open ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-3" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-3" />}
                     <span className={`shrink-0 rounded-xs px-1.5 py-0.5 text-micro ${KIND_TAG}`}>{n.kind}</span>
                     <span className="flex-1 truncate text-body font-medium text-1">{shown(n.title)}</span>
                     <span className="shrink-0 num text-micro text-3">{fmt(n.ts)}</span>
                   </button>
-                  <button disabled={deleting||reflecting||saving} aria-label={`删除记录 ${shown(n.title)}`} onClick={async() => { if(!confirm('删除这条研究记录？'))return;setDeleting(true);setListError('');try{setNotes(await deleteNote(n.id));}catch{setListError('删除失败，记录仍保留，请重试。');}finally{setDeleting(false);} }} className="shrink-0 text-3 hover:text-error" title="删除">
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  <IconButton disabled={deleting||reflecting||saving} label={`删除记录 ${shown(n.title)}`} icon={<Trash2 />} tooltipAlign="end" onClick={async() => { if(!confirm('删除这条研究记录？'))return;setDeleting(true);setListError('');try{setNotes(await deleteNote(n.id));}catch{setListError('删除失败，记录仍保留，请重试。');}finally{setDeleting(false);} }} />
                 </div>
                 {open && (
                   <div className="border-t border-line px-3 py-3">
@@ -164,14 +177,11 @@ export function Notes() {
                     </div>
 
                     <div className="mt-3 flex items-center gap-2 border-t border-line pt-3">
-                      <button onClick={() => runReflect(n)} disabled={reflecting||saving}
-                        className="inline-flex h-7 items-center gap-1.5 rounded border border-line-strong px-2.5 text-caption text-2 hover:bg-layer hover:text-1 disabled:opacity-50">
-                        <ScanSearch className="h-3.5 w-3.5" />
-                        {reflecting && reflectId === n.id ? "审计中…" : "反思审计"}
-                      </button>
-                      <span className="text-micro text-3">
-                        让 Agent 回头审这段推理：哪些有数据撑着、哪些是脑补、最脆弱的一环在哪
-                      </span>
+                      <Tooltip label="反思审计" hint="让 Agent 回头审这段推理：哪些有数据撑着、哪些是脑补、最脆弱的一环在哪" align="start">
+                        <Button size="sm" variant="secondary" onClick={() => runReflect(n)} disabled={reflecting||saving} icon={<ScanSearch />}>
+                          {reflecting && reflectId === n.id ? "审计中…" : "反思审计"}
+                        </Button>
+                      </Tooltip>
                     </div>
 
                     {reflectId===n.id&&reflecting&&<div role="status" className="mt-3 text-caption text-3">正在审计这条记录… <button type="button" className="ml-2 underline" onClick={()=>{abortRef.current?.abort();setReflecting(false);setReflectErr('已停止审计，本次内容未保存为完整结果。');}}>停止</button></div>}
@@ -186,10 +196,9 @@ export function Notes() {
                             </div>
                             {saveError && <p role="alert" className="text-caption text-error err-icon">保存失败：{saveError}，请重试。</p>}
                             {!reflecting && (
-                              <button onClick={() => saveReflection(n)} disabled={reflectSaved||saving}
-                                className="mt-2 inline-flex items-center gap-1.5 text-micro text-3 hover:text-foreground disabled:opacity-50">
-                                <Save className="h-3 w-3" /> {saving ? "保存中…" : reflectSaved ? "已存为新记录" : "把审计结果存为新记录"}
-                              </button>
+                              <Button size="sm" variant="ghost" className="mt-2 -ml-2" onClick={() => saveReflection(n)} disabled={reflectSaved||saving} icon={<Save />}>
+                                {saving ? "保存中…" : reflectSaved ? "已存为新记录" : "把审计结果存为新记录"}
+                              </Button>
                             )}
                           </>
                         )}

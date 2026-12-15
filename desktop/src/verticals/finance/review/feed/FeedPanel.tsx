@@ -3,12 +3,14 @@
  * 标题旁的 ⓘ 与「较昨日」标记、过高时截住、滚到附近才挂载、进入视口时轻微浮现。
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
+import { panelIcon } from "./depthIcons";
+import { ArrowDownToLine, ArrowUpToLine, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { panelChanges, type FeedReadings, type ReadingChange } from "../readingRules";
 import { defaultOpen, foldSummary, type FeedPanelMeta } from "../panelRegistry";
 import { InfoTip } from "../blocks/InfoTip";
 import { useFold } from "../useFold";
+import { PanelHeadSlotContext } from "../../shortline/watch/headSlot";
 import { LazyMount } from "./LazyMount";
 
 /** 进入视口时浮现一次（180ms）；没有 IntersectionObserver 时直接显示 */
@@ -54,23 +56,29 @@ function Clamp({ id, max, children }: { id: string; max: number; children: React
   }, [max]);
   const clamped = over && !expanded;
   return <div className="feed-clamp" data-clamped={clamped || undefined}>
-    <div className="feed-clamp-view" style={clamped ? { maxHeight: max } : undefined}><div ref={inner}>{children}</div></div>
+    <div className="feed-clamp-view" style={clamped ? { maxHeight: max } : undefined}
+      tabIndex={clamped ? 0 : undefined} aria-label={clamped ? "可滚动查看完整明细" : undefined}><div ref={inner}>{children}</div></div>
     {over && <button type="button" className="feed-clamp-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {expanded ? <ArrowUpToLine size={13} aria-hidden /> : <ArrowDownToLine size={13} aria-hidden />}
       {expanded ? "收起" : "展开全部"}
     </button>}
   </div>;
 }
 
-export function FeedPanel({ meta, readings, children }: { meta: FeedPanelMeta; readings: FeedReadings; children: ReactNode }) {
+/** eager = 本机已有这块的数据：懒挂载的块不等滚到附近，直接排队挂上（见 LazyMount） */
+export function FeedPanel({ meta, readings, eager = false, children }: { meta: FeedPanelMeta; readings: FeedReadings; eager?: boolean; children: ReactNode }) {
   const [open, setOpen] = useFold(`feed:${meta.id}`, defaultOpen(meta), "local");
   const ref = useReveal<HTMLElement>();
+  // 标题后面的「口径」位：组件自己的 ⓘ（Section 的口径 / 说明、BoardTip）画到这里，和外壳自己的 ⓘ 排在一起
+  const [infoSlot, setInfoSlot] = useState<HTMLElement | null>(null);
   if (meta.chrome === "bare") return <div className="feed-bare" data-panel={meta.id}>{children}</div>;
 
-  const lazy = (node: ReactNode) => meta.lazy ? <LazyMount>{node}</LazyMount> : node;
-  // 一个 block 里自带几块面板、且不是明细：只管排布和浮现，头由组件自己画
-  if (meta.chrome === "inner" && !meta.fold) {
+  const lazy = (node: ReactNode) => meta.lazy ? <LazyMount eager={eager}>{node}</LazyMount> : node;
+  // 核心图组和单面板保留原生标题，复合明细统一加折叠标题
+  if (meta.chrome === "inner" && (meta.panels.length === 1 || meta.keep) && !meta.clamp && !meta.fold) {
     return <div ref={ref as React.RefObject<HTMLDivElement>} className="feed-group feed-reveal" data-panel={meta.id} data-priority={meta.priority}>{lazy(children)}</div>;
   }
+  const Icon = panelIcon(meta.id);
   const change = panelChanges(meta.watch, readings)[0];
   const summary = open ? "" : foldSummary(meta, readings).slice(meta.title.length).replace(/^ · /, "");
   const body = meta.clamp ? <Clamp id={meta.id} max={meta.clamp}>{children}</Clamp> : children;
@@ -80,15 +88,17 @@ export function FeedPanel({ meta, readings, children }: { meta: FeedPanelMeta; r
       <header className="feed-panel-head">
         <button type="button" className="feed-panel-toggle" aria-expanded={open} onClick={() => setOpen(!open)}
           title={open ? "收起这块" : "展开这块"}>
-          <ChevronRight className="feed-panel-chevron" size={14} strokeWidth={1.75} aria-hidden="true" />
+          <Icon size={15} strokeWidth={1.8} aria-hidden className="feed-depth-icon" />
           <span className="feed-panel-title">{meta.title}</span>
+          <ChevronRight className="feed-panel-chevron" size={13} aria-hidden />
           {summary && <span className="feed-panel-summary num">{summary}</span>}
         </button>
         {meta.info && <InfoTip label={`${meta.title}的口径`}>{meta.info}</InfoTip>}
+        <span ref={setInfoSlot} className="feed-panel-info" />
         {change && <ChangeTag change={change} short={meta.place === "side"} />}
-        {!open && <span className="feed-panel-hint" aria-hidden="true">展开</span>}
+
       </header>
-      {open && <div className="feed-panel-body">{lazy(body)}</div>}
+      {open && <div className="feed-panel-body"><PanelHeadSlotContext.Provider value={infoSlot}>{lazy(body)}</PanelHeadSlotContext.Provider></div>}
     </section>
   );
 }

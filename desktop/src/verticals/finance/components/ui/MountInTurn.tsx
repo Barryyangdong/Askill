@@ -26,14 +26,19 @@ function pump() {
   setTimeout(step, 100);
 }
 
+/** 排进同一条队（一帧挂约 10ms 能挂完的几块）；返回取消函数。懒挂载的块有现成数据时也走这里 */
+export function enqueueMount(job: () => void): () => void {
+  let alive = true;
+  queue.push(() => { if (alive) job(); });
+  if (!pumping) pump();
+  return () => { alive = false; };
+}
+
 export function MountInTurn({ children, fallback = null }: { children: ReactNode; fallback?: ReactNode }) {
   const [on, setOn] = useState(() => typeof window === "undefined");
   useEffect(() => {
     if (on) return;
-    let alive = true;
-    queue.push(() => { if (alive) setOn(true); });
-    if (!pumping) pump();
-    return () => { alive = false; };
+    return enqueueMount(() => setOn(true));
   }, [on]);
   return <>{on ? children : fallback}</>;
 }

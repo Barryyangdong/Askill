@@ -24,7 +24,9 @@ test("默认浏览器的本场书签送回真实工作台，确认后发布可�
         const html='<!doctype html><div id="root"></div><script type="module">'+
           'import React from "react";import {createRoot} from "react-dom/client";import {BrowserRouter} from "react-router-dom";'+
           'import {PlayerAnalysis} from "/src/verticals/finance/pages/PlayerAnalysis.tsx";'+
-          'createRoot(document.getElementById("root")).render(React.createElement(BrowserRouter,null,React.createElement(PlayerAnalysis)));</script>';
+          // 选手页的读数走统一查询层，和真实外壳一样包上查询客户端
+          'import {QueryProvider} from "/src/verticals/finance/lib/query/Provider.tsx";'+
+          'createRoot(document.getElementById("root")).render(React.createElement(QueryProvider,null,React.createElement(BrowserRouter,null,React.createElement(PlayerAnalysis))));</script>';
         vite.transformIndexHtml("/player-analysis",html).then(body=>{res.setHeader("Content-Type","text/html");res.end(body);}).catch(next);
       });
     }}]});
@@ -42,7 +44,8 @@ test("默认浏览器的本场书签送回真实工作台，确认后发布可�
       if(u.pathname==="/api/view/player_analysis"){
         if(req.method()==="POST"){
           const body=req.postDataJSON();
-          data=writePlayerAnalysis(ctx,body);
+          // 写入是异步的(榜单存进库以后):要等它做完再回,不然回给页面的是个空对象
+          data=await writePlayerAnalysis(ctx,body);
           if(body.action==="commitImport")commits++;
         }else if(!u.searchParams.has("mode")) data=readPlayerAnalysis(ctx,Object.fromEntries(u.searchParams));
       }else if(u.pathname==="/api/view/player_sync")data={contests:[],busy:false,time:"",scheduler:true};

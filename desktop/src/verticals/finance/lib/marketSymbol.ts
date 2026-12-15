@@ -12,6 +12,7 @@
 
 import { normalizeMarketSymbol } from "../../../../../orchestrator/src/finance/market_symbol.ts";
 export { normalizeMarketSymbol };
+export { isJournalSymbol } from "../../../../../orchestrator/src/finance/market_symbol.ts";
 
 export type MarketCode = "CN" | "HK" | "US";
 export type CurrencyCode = "CNY" | "HKD" | "USD";

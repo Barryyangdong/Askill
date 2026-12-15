@@ -62,6 +62,7 @@ export interface ItemResult {
   baseline: number | null; baseline_samples: number | null; baseline_reason: string | null; baseline_note: string;
   edge: number | null;
   written_at: string;
+  review_id?: string;
 }
 export type Check =
   | { available: false; reason: string }
@@ -72,6 +73,7 @@ export interface PlanItem {
   base_value: number | null;
   baseline: number | null; baseline_samples: number | null; baseline_reason: string | null; baseline_note: string;
   written_at: string;
+  review_id?: string;
 }
 export interface TrackDay { set_date: string; date: string; total: number; decided: number; hit: number; excluded: number }
 export interface VerifyResult {

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createElement } from "react";
+import { textOf, withRenderer } from "./helpers/render.ts";
 import {
   EMPTY_READINGS, changeSentence, changedStats, coreReadings, moodOf, panelChanges, readingChange, type FeedReadings,
 } from "../src/verticals/finance/review/readingRules.ts";
@@ -62,10 +64,9 @@ test("章节读数：按固定规则拼一句话和 2–4 个关键读数，缺�
   assert.equal(chapterReadout("risk", { ...EMPTY_READINGS, eventsLoss: 0, eventsSplit: 0, eventsGain: 0 }).sentence, "没有关键盘面事件");
 });
 
-test("信息流版面读面板注册表：优先级取自面板，明细默认折成一行摘要，其余默认展开", () => {
-  const folded = Object.values(FEED_PANELS).filter(meta => !defaultOpen(meta)).map(meta => meta.id).sort();
-  assert.deepEqual(folded, ["background.charts", "background.global", "emotion.matrix", "market.live", "relay.broken", "relay.firstboard",
-    "relay.lianban", "relay.system", "themes.dragon", "themes.funds", "themes.tiers", "themes.timing"].sort());
+test("复盘六章数据面板默认可见，仍保留手动折叠后的真实摘要", () => {
+  const folded = Object.values(FEED_PANELS).filter(meta => !defaultOpen(meta));
+  assert.deepEqual(folded.map(meta => meta.id), []);
   assert.ok(Object.values(FEED_PANELS).every(meta => meta.id.startsWith(`${meta.section}.`)), "键 = 章节.面板");
   assert.equal(foldSummary(FEED_PANELS["relay.firstboard"]!, { ...hot, firstCount: 388 }), "首板明细 · 388 只");
   assert.equal(foldSummary(FEED_PANELS["relay.firstboard"]!, EMPTY_READINGS), "首板明细", "缺数只写标题");
@@ -266,3 +267,21 @@ test("首屏三组查询各自上报进度：先回来的先标完成，超时�
   assert.doesNotMatch(late.error ?? "", /涨跌面/);
   assert.deepEqual(partsOf("done"), { limits: { state: "done" }, breadth: { state: "done" }, trend: { state: "done" } });
 });
+
+
+test("逐章渲染明细，变化筛选只收起注册表允许的内容", () => withRenderer(async r => {
+  const { FeedChapter } = await r.load("/src/verticals/finance/review/feed/FeedChapter.tsx");
+  for (const [index, id] of FEED_SECTION_ORDER.entries()) {
+    const title = sectionMeta(id).title;
+    const items = feedUnitsOf(id).filter(meta => meta.place !== "hero").map(meta => ({
+      meta, node: createElement("p", null, "明细·" + meta.id),
+    }));
+    for (const onlyChanges of [false, true]) {
+      const text = textOf(r.html(FeedChapter, { index, id, title, items, readings: hot, onlyChanges, pending: false }));
+      assert.ok(text.includes(title));
+      for (const { meta } of items) {
+        assert.equal(text.includes("明细·" + meta.id), panelVisible(meta, hot, onlyChanges), meta.title);
+      }
+    }
+  }
+}));

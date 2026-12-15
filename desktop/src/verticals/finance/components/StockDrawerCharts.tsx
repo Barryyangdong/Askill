@@ -58,6 +58,8 @@ export function DrawerCharts({ symbol, day }: { symbol: string; day: string | un
   const { calendar } = useTradingDay();
   const replayAt = useDrawerReplayAt((s) => s.at);
   const chartDay = replayAt?.date ?? day;
+  const lastClosed = replayAt && chartDay && (replayAt.clock ?? "") < "15:00"
+    ? new Date(Date.parse(chartDay + "T00:00:00Z") - 86400000).toISOString().slice(0, 10) : chartDay ?? null;
   const inSession = !chartDay && sessionPhaseNow(calendar) === "trading";
   const [mode, setMode] = useState<"minute" | "kline" | null>(null);
   const code = aShareCode(symbol);
@@ -91,7 +93,7 @@ export function DrawerCharts({ symbol, day }: { symbol: string; day: string | un
       </div>
       {shown === "minute"
         ? <DrawerMinute q={minuteQ} day={chartDay ?? null} clock={replayAt?.clock ?? null} />
-        : aShare ? <DrawerDaily q={dailyQ} day={chartDay ?? null} /> : <DrawerKline symbol={symbol} day={chartDay ?? null} />}
+        : aShare ? <DrawerDaily q={dailyQ} day={lastClosed} /> : <DrawerKline symbol={symbol} day={lastClosed} />}
     </section>
   );
 }
@@ -118,7 +120,7 @@ function Foot({ children }: { children: ReactNode }) {
 
 function DrawerMinute({ q, day, clock }: { q: UseQueryResult<StockMinute>; day: string | null; clock: string | null }) {
   const d = q.data;
-  const wrongDay = Boolean(d && day && d.date && d.date !== day);
+  const wrongDay = Boolean(d && day && d.date !== day);
   const data: StockMinute | null = useMemo(() => (d && !wrongDay ? { ...d, points: cutMinute(d.points, clock) } : null), [d, wrongDay, clock]);
   const last = data?.points.at(-1) ?? null;
   // 主力净流入常比价格晚一两分钟：取最近一个有值的

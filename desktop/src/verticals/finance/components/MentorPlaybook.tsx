@@ -2,7 +2,7 @@ import type { MarketWindow, MarketWindowDay, MentorPlaybook, RuleSource } from '
 import { ArchiveLink } from './MentorArchive';
 import './mentorPlaybook.css';
 
-const statusLabel={tested:'经过历史核对',candidate:'待验证',contested:'有分歧'};
+const statusLabel={tested:'有一致样本',candidate:'待验证',contested:'有分歧'};
 const roleLabel={principle:'判断依据',action:'披露的做法',mistake:'本人反省',counter:'相反材料'};
 const resultLabel={supported:'与后来披露一致',counter:'与后来披露不一致',unknown:'证据不足'};
 function Sources({items}:{items:RuleSource[]}) {
@@ -18,11 +18,12 @@ export function PlaybookPanel({book,compact=false}:{book?:MentorPlaybook;compact
     {!book.rules.length && <p className="mentor-note">这位人物在当前资料截止时没有可用的打法规则。</p>}
     {book.rules.map(r=><details key={r.id} className="mp-rule">
       <summary><span>{r.title}</span><small data-status={r.status}>{statusLabel[r.status]}</small></summary>
+      <p className="mentor-note num">留出样本 · 一致 {r.checks.filter(c=>c.result==="supported").length} · 相反 {r.checks.filter(c=>c.result==="counter").length} · 证据不足 {r.checks.filter(c=>c.result==="unknown").length}</p>
       <p className="mp-question">{r.question}</p><p>{r.logic}</p>
       <dl><dt>何时适用</dt><dd>{r.window.label}</dd><dt>判断边界</dt><dd>{r.limits}</dd></dl>
       {!!r.sources.length && <details><summary>提炼依据 · {r.sources.length} 条记录</summary><Sources items={r.sources}/></details>}
       {!!r.checks.length && <details><summary>查看历史检验 · {r.checks.length} 例</summary>
-        <p className="mentor-note">这些案例来自规则提炼样本之后的历史记录，仅用于核对人物判断。</p>
+        <p className="mentor-note">这些案例来自规则提炼样本之后的历史记录，只核对人物行为。未披露的部分无法计数，不能换算成胜率或收益。</p>
         {r.checks.map((c,i)=><div className="mp-check" key={c.date+i}><strong>{c.date}</strong><p>{c.question}</p>
           <p>按规则推演　{c.expected}</p><details><summary>揭晓当时记录</summary>
             <p>{resultLabel[c.result]} · {c.observed}</p><Sources items={c.sources}/></details></div>)}</details>}

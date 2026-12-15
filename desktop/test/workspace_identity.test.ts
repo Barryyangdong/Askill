@@ -44,6 +44,7 @@ test('stock page handlers → stock navigation and observation link → return k
   '../lib/storage':{storageGet:()=>null,storageSet(){}},
   '../lib/notes':{loadNotes:()=>[],hydrateNotes:()=>new Promise(()=>{})},
   '../lib/backend':{backend:{ledger:()=>new Promise(()=>{}),runs:()=>new Promise(()=>{})}},
+  '../hooks/usePrivacyMode':{usePrivacyMode:()=>({on:false})},
   '../hooks/useLiveQuotes':{useLiveQuotes:()=>({quotes:{},loading:false,error:null,updatedAt:null,polling:false,settled:null,refresh(){}})},
   './ui/numFormat':{formatNum:()=>'—',signClass:()=>''},
   './ResearchRunItem':{STATUS:{}},
@@ -51,10 +52,14 @@ test('stock page handlers → stock navigation and observation link → return k
   '../lib/stockPage':stockPage,
   '../stock/Dossier':{useStockDossier:()=>({data:undefined,isLoading:false}),DossierChips:'DossierChips',DossierSummary:'DossierSummary',DossierTab:'DossierTab'},
   '../lib/tradingCalendar':{sessionPhaseNow:()=>'closed'},
+  // 自选、研究归档、页头报价走统一查询层：这里一律停在「还在取」
+  '@tanstack/react-query':{useQuery:()=>({data:undefined,isLoading:true,isFetching:true,isError:false,refetch:async()=>{}}),useQueryClient:()=>({})},
+  '../lib/stockQueries':{quoteQuery:{options:()=>({})},klineQuery:{options:()=>({})},dossierQuery:{options:()=>({})}},
+  '../lib/query/personal':{ledgerQuery:{},runsQuery:()=>({})},
  });
  const props={route:'workbench'};
  h.render(h.exports.StockPage,props);let tree=h.render(h.exports.StockPage,props);
- assert.ok(nodes(tree).some(n=>n.type==='h1'&&words(n.props.children).includes('600001')),'页头写明当前股票');
+ assert.ok(nodes(tree).some(n=>(n.type==='h1'&&words(n.props.children).includes('600001'))||(n.props?.actionsLabel==='个股工具'&&String(n.props.title).includes('600001'))),'页头写明当前股票');
  await withRenderer(async r=>{
   const {MemoryRouter}=await r.load('react-router-dom');
   const {WorkspaceNavigation}=await r.load('/src/verticals/finance/components/WorkspaceNavigation.tsx');
@@ -64,7 +69,7 @@ test('stock page handlers → stock navigation and observation link → return k
     nodes(tree).find(n=>n.props?.placeholder==='切换股票 / 代码 / 拼音')!.props.onPick({symbol:expected});
     tree=h.render(h.exports.StockPage,props);
     assert.equal(params.get('symbol'),expected);
-    assert.ok(nodes(tree).some(n=>n.type==='h1'&&words(n.props.children).includes(expected)));
+    assert.ok(nodes(tree).some(n=>n.props?.actionsLabel==='个股工具'&&String(n.props.title).includes(expected)));
    }
    const render=(component:any,p:Record<string,any>={},at=`/workbench?${params}`)=>r.html(()=>createElement(MemoryRouter,{initialEntries:[at]},createElement(component,p)),{});
    // 个股页自己有栏目，不挂子导航；跳到公告与新闻后，子导航带着股票和日期回个股各栏目
@@ -134,4 +139,36 @@ test('task A return drives actual task detail lookup for A',()=>{
   '../lib/pollLoop':{pollWhileVisible:(tick:any)=>{const ctrl=new AbortController();void tick(ctrl.signal);return ()=>ctrl.abort();}},
  });
  h.render(h.exports.Tasks);assert.deepEqual(calls,['taskA']);h.dispose();
+});
+
+test('辩论中切换股票时保留原任务，结束后恢复当前股票的记录和 AI 上下文', async () => {
+  let finish!: () => void;
+  let context = '';
+  const started: string[] = [];
+  const h = harness('../src/verticals/finance/components/StockDebate.tsx', {
+    '@/lib/marketSymbol': { normalizeMarketSymbol, marketOfSymbol: () => 'CN' },
+    '@/lib/backend': { backend: { backgroundJobs: async () => [] } },
+    '@/lib/notes': { loadNotes: () => [], hydrateNotes: async () => {} },
+    '@/lib/agents': { debateStream: (symbol: string) => new Promise<void>(resolve => { started.push(symbol); finish = resolve; }) },
+    '@/lib/storage': { storageGet: (key: string) => key !== 'askill-debate:600009' ? null : JSON.stringify({
+      version: 1, startedAt: 1, savedAt: 2, state: { symbol: '600009', outcome: 'completed',
+        stages: [{ id: 'bull', label: '多方', status: 'done', text: '第二只股票的依据' }] },
+    }) },
+    '../lib/debateModel': { buildDebateView: (input: any) => input },
+    '../../../core/ai/pageContext': { useAiPage: (p: any, active: boolean) => { context = active ? p.context : ''; } },
+  });
+  const draw = (symbol: string) => h.render(h.exports.Debate, { symbol });
+  try {
+    nodes(draw('600001')).find(node => node.props?.onStart)!.props.onStart();
+    draw('600001');
+    assert.match(words(draw('600009')), /还在跑的是 600001/);
+    assert.equal(context, '');
+    finish();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    draw('600009');
+    const current = draw('600009');
+    assert.equal(nodes(current).find(node => node.props?.view)?.props.view.symbol, '600009');
+    assert.match(context, /第二只股票的依据/);
+    assert.deepEqual(started, ['600001']);
+  } finally { h.dispose(); }
 });

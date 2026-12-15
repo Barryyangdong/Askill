@@ -1,0 +1,4 @@
+/* 两种密度下同一色阶都表示最高板。只有涨停家数时用单色深浅。 */
+.ms-tile>span,.am-topics button[data-level] {
+  background:linear-gradient(128deg,hsl(calc(223 - 12 * var(--level)) 82% 57% / calc(.19 + .13 * var(--level))),hsl(calc(230 - 12 * var(--level)) 84% 52% / calc(.14 + .095 * var(--level))));
+}

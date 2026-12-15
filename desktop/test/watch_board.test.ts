@@ -98,7 +98,8 @@ test("涨跌分布与量能面板：11 档家数、三段比例、量能四格�
     const view = boardView();
     const out = text(createElement(BreadthPanel, { board: { view, error: null } }));
     assert.match(out, /涨跌分布与量能/);
-    assert.match(out, /上涨 3024 · 平 171 · 下跌 2125/);
+    assert.match(out, /分档统计 5320 家/);
+    assert.match(out, /上涨 3024（[\d.]+%）\s*平 171\s*下跌 2125（[\d.]+%）/);
     for (const [, label] of BIN_LABELS) assert.ok(out.includes(label), `缺少档位 ${label}`);
     assert.match(out, /2204/);
     assert.match(out, /此刻成交额\s*6,482 亿/);

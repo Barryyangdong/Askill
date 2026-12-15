@@ -3,6 +3,7 @@ import type { PageResult } from "@/lib/backend";
 import { blockOf, yiText, type Breadth } from "@/lib/marketReview";
 import { DataState } from "@/components/ui/DataState";
 import { EChart } from "@/components/ui/EChart";
+import { wash } from "@/components/ReviewPlot";
 import { Num } from "@/components/ui/Num";
 import { Panel } from "@/components/ui/Panel";
 import { usePalette } from "@/components/ui/chartPalette";
@@ -21,7 +22,7 @@ export function ExchangeBreakdown({ breadth: B, done, error, onRetry }: { breadt
     : <DataState loading skeleton="table" rows={3} source="涨跌面" />;
   return <div className="exchange-list">
     {B.exchanges.map(x => {
-      const total = (x.up ?? 0) + (x.down ?? 0) + (x.flat ?? 0);
+      const total = x.up == null || x.down == null || x.flat == null ? 0 : x.up + x.down + x.flat;
       return <div key={x.market} className="exchange-row">
         <div className="flex items-baseline justify-between gap-2">
           <span className="text-body text-1">{x.name}</span>
@@ -55,13 +56,13 @@ export function BreadthCard({ breadth: B, page, done, error, onRetry, part = "al
   // 看板格比信息流窄：23 档标签放不下时让图表自己隐藏重叠的，不硬排
   const board = usePanelVariant() === "board";
   const option = useMemo(() => B && B.buckets.length ? {
-    grid: { left: 8, right: 36, top: 18, bottom: 22 },
+    grid: { left: 4, right: 4, top: 16, bottom: 3, containLabel:true },
     tooltip: { trigger: "axis", formatter: (ps: { dataIndex: number; value: number }[]) => `${B.buckets[ps[0]!.dataIndex]!.label}:${ps[0]!.value} 只` },
-    xAxis: { type: "category", data: B.buckets.map((b) => bucketShort(b.key, b.label)), axisLabel: board ? { hideOverlap: true } : { interval: 0, hideOverlap: chartOnly } },
+    xAxis: { type: "category", data: B.buckets.map((b) => bucketShort(b.key, b.label)), axisLabel: board ? { hideOverlap: true } : { interval: 0, hideOverlap: true, fontSize:11 } },
     yAxis: { type: "value", position: "right", splitNumber: 3 },
     series: [{
-      type: "bar", barMaxWidth: 18,
-      data: B.buckets.map((b) => ({ value: b.count, itemStyle: { color: b.key > 0 ? palette.rise : b.key < 0 ? palette.fall : palette.benchmark, opacity: 0.85 } })),
+      type: "bar", barMaxWidth: 28, barWidth:"69%",
+      data: B.buckets.map((b) => ({ value: b.count, itemStyle: { color: wash(b.key > 0 ? palette.rise : b.key < 0 ? palette.fall : palette.text,.92), borderRadius:[2,2,0,0] } })),
       // 只标两头（涨停 / 跌停）和最高的一档，其余看 tooltip
       label: { show: true, position: "top", fontSize: 11, color: palette.text,
         formatter: (p: { dataIndex: number; value: number }) => {
@@ -82,7 +83,7 @@ export function BreadthCard({ breadth: B, page, done, error, onRetry, part = "al
           : done ? <DataState status="empty" emptyText={`收盘涨跌分布没取到：${blockWhy(blockOf(page, "breadth")).replace(/[。.]+$/, "")}。`} emptyAction={retry} />
           : <DataState loading skeleton="chart" source="涨跌分布（全市场日行情）" />
       ) : <>
-        {option ? <EChart option={option} height={chartOnly ? 168 : 200} /> : <p className="text-caption text-3">该日仅取得涨跌家数，涨跌幅分档暂缺。</p>}
+        {option ? <EChart option={option} height={chartOnly ? 152 : 180} /> : <p className="text-caption text-3">该日仅取得涨跌家数，涨跌幅分档暂缺。</p>}
         {!chartOnly && <div className="mt-2 overflow-x-auto">
           <table className="w-full text-xs">
             <thead><tr className="border-b border-line text-left text-3">{["", "上涨", "下跌", "平盘", "成交额"].map((h) => <th key={h} className="px-2 py-1.5 font-medium">{h}</th>)}</tr></thead>

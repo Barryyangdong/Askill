@@ -9,21 +9,26 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { ArrowUpRight, Plus, X } from "lucide-react";
+import { ArrowUpRight, Check, FileSearch, Plus, Scale, X } from "lucide-react";
 
-import { api, type Quote } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { errorText } from "@/lib/query/client";
+import { quoteQuery } from "@/lib/stockQueries";
 import { cn } from "@/lib/utils";
 import { journeyHref } from "@/lib/workspaceJourney";
-import { stockPageHref, useStockDrawer, type StockMeta } from "@/lib/stockDrawer";
+import { useDrawerReplayAt, stockPageHref, useStockDrawer, type StockMeta } from "@/lib/stockDrawer";
 import { queryClient } from "@/lib/query/client";
 import { STOCK_TARGET, themesQuery, useStockHoverWarm } from "@/lib/stockCharts";
-import { useQuery } from "@tanstack/react-query";
 import { addWatch, loadWatch } from "@/lib/watchlist";
 import { sessionPhaseNow } from "@/lib/tradingCalendar";
 import { useTradingDay } from "@/lib/tradingDay";
 import { useAiDockState } from "../../../core/ai/dockState";
 import { useThemeCatalog } from "@/shortline/themeCatalog";
 import { Num } from "./ui/Num";
+import { Button } from "./ui/Button";
+import { IconButton } from "./ui/IconButton";
+import { Toolbar, ToolbarSeparator } from "./ui/Toolbar";
+import { Tooltip } from "./ui/Tooltip";
 import { Delta } from "./ui/Delta";
 import { MarketBadge } from "./ui/MarketBadge";
 import { DrawerCharts } from "./StockDrawerCharts";
@@ -156,11 +161,28 @@ export function StockDrawer() {
         !current && "stock-drawer-out pointer-events-none",
         mobile ? "inset-x-0 bottom-0 h-[85dvh] rounded-b-none" : "bottom-2 top-12 mr-2 rounded-lg",
       )}>
-      <DrawerBody key={shown.symbol} symbol={shown.symbol} meta={shown.meta} onClose={close} />
+      <DrawerMode key={shown.symbol} symbol={shown.symbol} meta={shown.meta} onClose={close} />
     </aside>
   );
 }
 
+// 独立分支，回放不挂载实时行情、当前题材或完整收盘档案。
+function DrawerMode(props: { symbol: string; meta: StockMeta; onClose: () => void }) {
+  const at = useDrawerReplayAt(s => s.at);
+  if (!at) return <DrawerBody {...props} />;
+  return <>
+    <header className="flex h-12 items-center gap-2 border-b border-line px-3">
+      <h2 className="font-semibold text-1">{props.meta.name || props.symbol}</h2>
+      <span className="num text-xs text-3">{props.symbol}</span>
+      <IconButton className="ml-auto" label="关闭个股抽屉" icon={<X />} onClick={props.onClose} />
+    </header>
+    <div className="overflow-auto">
+      <p className="num px-3 pt-3 text-sm text-2">回放 · {at.date} {at.clock}</p>
+      {at.date && at.clock && <DrawerCharts symbol={props.symbol} day={at.date} />}
+      <p className="px-3 py-2 text-caption text-3">仅显示当时可见走势，收盘前日 K 截至前一交易日。退出回放可查实时档案。</p>
+    </div>
+  </>;
+}
 function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta; onClose: () => void }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -172,24 +194,16 @@ function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta
   const openFull = () => { onClose(); navigate(fullPage); };
   const td = useTradingDay();
   const { calendar } = td;
-  const dossierDay = td.pinned && !td.isLatest ? td.date : undefined;
+  const dossierDay = meta.date ?? (td.pinned && !td.isLatest ? td.date : undefined);
   const dossier = useStockDossier(symbol, dossierDay);
   const boards = meta.boards ?? dossier.data?.streak ?? null;
-  const [quote, setQuote] = useState<{ q: Quote | null; error: string | null; loading: boolean }>({ q: null, error: null, loading: true });
+  // 报价走统一查询层（lib/stockQueries.ts）：和个股页同一份，记住上一次——打开抽屉先摆上次的价，同时去取新的。
+  // 交易时段里 15 秒刷一次；收盘后不刷
+  const quoteRead = useQuery({ ...quoteQuery.options(symbol), enabled: !dossierDay, refetchInterval: () => (sessionPhaseNow(calendar) === "trading" ? 15_000 : false) });
+  const quote = { q: dossierDay ? null : quoteRead.data ?? null, error: quoteRead.isError ? errorText(quoteRead.error) : null, loading: !dossierDay && quoteRead.isPending };
   const [watching, setWatching] = useState(() => loadWatch().includes(symbol));
   const [watchMsg, setWatchMsg] = useState<string | null>(null);
   const { themes: catalog } = useThemeCatalog();
-
-  useEffect(() => {
-    let alive = true;
-    const load = () => api.quote(symbol)
-      .then((m) => { if (alive) setQuote({ q: m[symbol] ?? Object.values(m)[0] ?? null, error: null, loading: false }); })
-      .catch((e: unknown) => { if (alive) setQuote((p) => ({ q: p.q, error: e instanceof Error ? e.message : String(e), loading: false })); });
-    void load();
-    // 交易时段里 15 秒刷一次；收盘后不刷
-    const t = window.setInterval(() => { if (sessionPhaseNow(calendar) === "trading") void load(); }, 15_000);
-    return () => { alive = false; window.clearInterval(t); };
-  }, [symbol, calendar]);
 
   const q = quote.q;
   const name = q?.name || meta.name || symbol;
@@ -212,18 +226,16 @@ function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta
   };
 
   return <>
-    <header className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-3">
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line/70 pl-4 pr-2">
       <h2 className="min-w-0 truncate text-title font-semibold text-1">{name}</h2>
-      <span className="font-mono text-caption text-3">{symbol}</span>
-      <div className="ml-auto flex items-center gap-0.5">
-        <button type="button" onClick={openFull} title={`完整页面  ${formatCombo("mod+enter")}`}
-          className="flex h-7 items-center gap-1 rounded px-2 text-caption text-2 hover:bg-layer hover:text-1">
-          完整页面 <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
-        </button>
-        <button type="button" onClick={onClose} aria-label="关闭个股抽屉" title="关闭  Esc" className="grid h-7 w-7 place-items-center rounded text-3 hover:bg-layer hover:text-1">
-          <X className="h-4 w-4" strokeWidth={1.75} />
-        </button>
-      </div>
+      <span className="num text-caption tracking-wide text-3">{symbol}</span>
+      <Toolbar label="个股抽屉工具" className="ml-auto">
+        <IconButton label="完整页面" shortcut={formatCombo("mod+enter")} icon={<ArrowUpRight />} tooltipAlign="end" onClick={openFull} />
+        <IconButton label="深度研究" icon={<FileSearch />} tooltipAlign="end" to={`/workbench?symbol=${encodeURIComponent(symbol)}&tab=research`} />
+        <IconButton label="多空辩论" icon={<Scale />} tooltipAlign="end" to={`/workbench?symbol=${encodeURIComponent(symbol)}&tab=debate`} />
+        <ToolbarSeparator />
+        <IconButton label="关闭个股抽屉" shortcut="Esc" icon={<X />} tooltipAlign="end" onClick={onClose} />
+      </Toolbar>
     </header>
     <div className="min-h-0 flex-1 overflow-auto">
       <section className="border-b border-line px-3 pb-3 pt-2">
@@ -241,11 +253,12 @@ function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta
             {boards != null && boards > 0 && <MarketBadge kind="board" n={boards} title={meta.boards != null ? (meta.date ? `${meta.date} 的连板数` : undefined) : `${dossier.data?.date ?? ""} 的连板数`} />}
           </div>
         </div>
-        {!quote.loading && !q && <p className="mt-1 text-caption text-3">现价没取到{quote.error ? `：${quote.error}` : "，行情源这次没有返回这只"}</p>}
-        {q && <dl className="mt-2 grid grid-cols-4 gap-x-3 text-caption">
+        {dossierDay && <p className="num text-caption text-2">{dossierDay} · 历史档案</p>}
+        {!dossierDay && !quote.loading && !q && <p className="mt-1 text-caption text-3">现价没取到{quote.error ? `：${quote.error}` : "，行情源这次没有返回这只"}</p>}
+        {q && <dl className="mt-3 grid grid-cols-4 gap-x-3 border-t border-line/70 pt-2 text-caption">
           {[["换手", q.turnover_pct, "%"], ["成交额", q.amount_yuan, ""], ["流通值", q.float_mcap_yi == null ? null : q.float_mcap_yi * 1e8, ""], ["市盈", q.pe_ttm, ""]].map(([label, v, unit]) => (
             <div key={label as string} className="min-w-0">
-              <dt className="text-micro text-3">{label}</dt>
+              <dt className="text-micro tracking-wider text-3">{label}</dt>
               <dd><Num value={v as number | null} unit={unit as string} scale={unit ? "none" : "auto"} className="text-2" /></dd>
             </div>
           ))}
@@ -283,18 +296,12 @@ function DrawerBody({ symbol, meta, onClose }: { symbol: string; meta: StockMeta
             : <p className="text-body text-3">{themesQ.data?.note ?? (themesQ.error ? `题材名单没读到：${themesQ.error instanceof Error ? themesQ.error.message : String(themesQ.error)}` : "没有记录。")}可以在题材管理里把它加进某个题材。</p>}
       </section>
     </div>
-    <footer className="flex h-11 shrink-0 items-center gap-2 border-t border-line px-3">
-      <button type="button" onClick={openFull}
-        className="flex h-7 items-center gap-1.5 rounded bg-accent px-2.5 text-caption font-medium text-white hover:bg-accent/90">
-        完整个股页 <kbd className="hidden font-sans text-micro opacity-80 md:inline">{formatCombo("mod+enter")}</kbd>
-      </button>
-      <button type="button" onClick={addToWatch} disabled={watching}
-        className="flex h-7 items-center gap-1 rounded border border-line-strong px-2 text-caption text-1 hover:bg-layer disabled:text-3 disabled:hover:bg-transparent">
-        <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />{watching ? "已在自选" : "加入自选"}
-      </button>
+    <footer className="flex h-12 shrink-0 items-center gap-2 border-t border-line/70 px-3">
+      <Tooltip label="完整个股页" shortcut={formatCombo("mod+enter")} align="start">
+        <Button variant="primary" size="sm" onClick={openFull} icon={<ArrowUpRight strokeWidth={1.75} />}>完整个股页</Button>
+      </Tooltip>
+      <Button size="sm" onClick={() => void addToWatch()} disabled={watching} icon={watching ? <Check strokeWidth={1.75} /> : <Plus strokeWidth={1.75} />}>{watching ? "已在自选" : "加入自选"}</Button>
       {watchMsg && <span role="status" className="text-caption text-3">{watchMsg}</span>}
-      <Link to={`/workbench?symbol=${encodeURIComponent(symbol)}&tab=research`} className="ml-auto text-caption text-2 hover:text-1">研究</Link>
-      <Link to={`/workbench?symbol=${encodeURIComponent(symbol)}&tab=debate`} className="text-caption text-2 hover:text-1">多空</Link>
     </footer>
   </>;
 }

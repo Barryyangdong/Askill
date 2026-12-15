@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { DataState, Freshness } from "@/components/ui/DataState";
 import { Activity } from "lucide-react";
 import { ContextHelp } from "@/components/ui/ContextHelp";
-import { EChart } from "@/components/ui/EChart";
+import { ReviewPlot, wash } from "@/components/ReviewPlot";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { usePalette } from "@/components/ui/chartPalette";
 import { backend, withSignal } from "@/lib/backend";
@@ -41,7 +41,7 @@ const hasRhythm = (result: Rhythm) => result.series.some(point => point.up !== n
 export const phaseOf = (score: number) => score < 40 ? "退潮" : score < 60 ? "震荡" : "升温";
 const bands = ["rgba(36,169,113,.10)", "rgba(36,169,113,.10)", "rgba(205,148,43,.10)", "rgba(220,77,86,.09)", "rgba(220,77,86,.09)"];
 
-export function ReviewSentimentRhythm({ day, height = 258 }: { day: string; height?: number }) {
+export function ReviewSentimentRhythm({ day, height = 196 }: { day: string; height?: number }) {
   const query = useQuery(rhythmQuery.options(day));
   const data = query.data && hasRhythm(query.data) ? query.data : undefined;
   const loading = query.isFetching;
@@ -61,38 +61,38 @@ export function ReviewSentimentRhythm({ day, height = 258 }: { day: string; heig
     const emphasis = (index: number) => index === lastIndex || (scores[index] != null && (scores[index] === hi || scores[index] === lo)
       && scores.indexOf(scores[index]) === index);
     return {
-      color: ["#dba54c", palette.strong],
+      color: [palette.rise, palette.primary],
       animation: false,
       grid: { left: 40, right: 32, top: 24, bottom: 29 },
       legend: { show: false },
       tooltip: { trigger: "axis", backgroundColor: palette.tooltipBg, textStyle: { color: palette.tooltipText } },
       xAxis: { type: "category", data: selected.series.map(point => point.date.slice(5)),
-        axisLabel: { color: palette.text, hideOverlap: true, fontSize: 11 }, axisLine: { lineStyle: { color: palette.axis } } },
+        axisLabel: { color: palette.text, hideOverlap: true, fontSize: 12 }, axisLine: { lineStyle: { color: palette.axis } } },
       // 两根数值轴：上涨家数在左、情绪读数在右（全局主题默认把数值轴都放右边，两根叠在一起标签会重叠）。
       // 情绪轴只标 0 / 40 / 60 / 100，正好是退潮 / 震荡 / 升温的分界；家数轴最多 4 个刻度。
       yAxis: [
-        { type: "value", position: "left", min: 0, splitNumber: 3, axisLabel: { color: palette.text, fontSize: 11, hideOverlap: true,
+        { type: "value", position: "left", min: 0, splitNumber: 3, axisLabel: { color: palette.text, fontSize: 12, hideOverlap: true,
             formatter: (v: number) => v >= 1000 ? `${(v / 1000).toLocaleString("zh-CN", { maximumFractionDigits: 1 })}k` : String(v) },
           axisLine: { show: false }, axisTick: { show: false },
           splitLine: { lineStyle: { color: palette.grid, type: "dashed" } } },
         { type: "value", position: "right", min: 0, max: 100, interval: 20, axisLine: { show: false }, axisTick: { show: false },
-          axisLabel: { color: palette.text, fontSize: 11, formatter: (v: number) => (v === 0 || v === 40 || v === 60 || v === 100 ? String(v) : "") },
+          axisLabel: { color: palette.text, fontSize: 12, formatter: (v: number) => (v === 0 || v === 40 || v === 60 || v === 100 ? String(v) : "") },
           splitArea: { show: true, areaStyle: { color: bands } }, splitLine: { show: false } },
       ],
       series: [
         { name: "上涨家数", type: "bar", data: selected.series.map(point => point.up), barMaxWidth: 24,
-          itemStyle: { color: "#dba54c", opacity: 0.75, borderRadius: [3, 3, 0, 0] },
+          itemStyle: { color: palette.rise, opacity: 0.62, borderRadius: [3, 3, 0, 0] },
           tooltip: { valueFormatter: (value: unknown) => value == null ? "缺数据" : `${value} 家` } },
         { name: "情绪读数", type: "line", yAxisIndex: 1, connectNulls: false, data: selected.series.map(point => point.score), symbolSize: 4,
-          lineStyle: { color: palette.strong, width: 1.5 }, itemStyle: { color: palette.strong },
-          label: { show: true, color: palette.strong, position: "top", fontSize: 11,
+          lineStyle: { color: palette.primary, width: 2 }, itemStyle: { color: palette.primary }, areaStyle: { color:wash(palette.primary,.18) },
+          label: { show: true, color: palette.strong, position: "top", fontSize: 12,
             formatter: ({ value, dataIndex }: { value: unknown; dataIndex: number }) => value == null || !emphasis(dataIndex) ? "" : String(value) },
           tooltip: { valueFormatter: (value: unknown) => value == null ? "缺数据" : `${value} 分` } },
       ],
     };
   }, [selected, palette]);
 
-  return <GlassCard className="mb-4 min-w-0">
+  return <GlassCard className="mb-4 min-w-0 rv-rhythm">
     <div className="flex flex-wrap items-center gap-2">
       <h3 className="flex items-center gap-1.5 text-sm font-semibold"><Activity className="h-4 w-4 text-3" />市场情绪节奏</h3>
       <ReviewBadge>{day} · 近 15 个交易日</ReviewBadge>
@@ -102,10 +102,15 @@ export function ReviewSentimentRhythm({ day, height = 258 }: { day: string; heig
     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
       {latest?.up != null && <span>上涨 <strong className="text-foreground tabular-nums">{latest.up}</strong> / {latest.total} 家</span>}
       {latest?.score != null && <ReviewBadge tone={latest.score >= 60 ? "gold" : "blue"}>{latest.score} 分 · {phaseOf(latest.score)}</ReviewBadge>}
-      <span className="sm:ml-auto"><span style={{ color: "#dba54c" }}>●</span> 上涨家数 · 左轴　<span className="text-1">●</span> 情绪读数 · 右轴</span>
+      <span className="sm:ml-auto"><span style={{ color: palette.rise }}>●</span> 上涨家数 · 左轴　<span style={{ color: palette.primary }}>●</span> 情绪读数 · 右轴</span>
       <span>退潮 &lt; 40　震荡 40–59　升温 ≥ 60</span>
     </div>
-    {option ? <EChart option={option} height={height} /> :
+    {option && selected ? <ReviewPlot option={option} height={height} label="情绪节奏" dates={selected.series.map(point => point.date)}
+      read={i => {
+        const point = selected.series[i]!;
+        return <><span>上涨 {point.up ?? "—"} / {point.total ?? "—"}</span>
+          <b>{point.score == null ? "—" : point.score+" 分 · "+phaseOf(point.score)}</b></>;
+      }} /> :
       loading ? <DataState loading skeleton="chart" source="近 15 个交易日的收盘读数" /> : error ? <DataState error={error} errorTitle="情绪节奏没取到" /> : <DataState status="empty" emptyText={emptyReason} />}
     {option && (error || missing.length > 0) && <p role="status" className="text-xs text-muted-foreground">
       {error || `${missing.map(point => point.date.slice(5)).join("、")} 部分读数缺失。`}

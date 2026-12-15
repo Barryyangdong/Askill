@@ -4,6 +4,8 @@
  * 旁边的「本周我的交易」从交易日志在本机算:🔴 只在页面上显示,不进 AI 资料包,也不登记成 AI 页面上下文。
  */
 import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { queryKeys } from "@/lib/query/keys";
 import { JourneyLink as Link } from "@/components/JourneyLink";
 import { BookOpenCheck, NotebookPen } from "lucide-react";
 import { backend } from "@/lib/backend";
@@ -88,15 +90,14 @@ export function MyWeekCard({ view, from, to, hide }: { view: JournalView | null;
   );
 }
 
+/**
+ * 交易日志主视图：和交易日志页同一个查询（own 前缀，只在内存里，不进浏览器存储、不进 AI），
+ * 看过交易日志再来周报（或反过来）直接用，不再各取一次。
+ */
 function useJournalOnce(): JournalView | null {
-  const [v, setV] = useState<JournalView | null>(null);
-  useEffect(() => {
-    const c = new AbortController();
-    backend.journal(c.signal).then((d) => { if (!c.signal.aborted) setV(d); })
-      .catch((e: unknown) => { if (!c.signal.aborted) setV({ available: false, reason: cleanReason(e instanceof Error ? e.message : String(e)) } as JournalView); });
-    return () => c.abort();
-  }, []);
-  return v;
+  const read = useQuery({ queryKey: queryKeys.own.any("journal"), queryFn: ({ signal }) => backend.journal(signal), staleTime: Infinity });
+  if (read.data !== undefined) return read.data;
+  return read.isError ? { available: false, reason: cleanReason(read.error instanceof Error ? read.error.message : String(read.error)) } as JournalView : null;
 }
 
 // ---------------------------------------------------------------- 周报正文
@@ -105,8 +106,8 @@ type Shown = { date: string; settled: boolean | null; ai: string; gaps: string[]
 export function WeeklyBody({ v }: { v: Shown }) {
   return (
     <div className="space-y-3">
-      <p className="text-micro text-3">
-        {[v.ai && `${v.ai} 写`, v.when, v.days.length ? `算进来的交易日 ${v.days.map(md).join("、")}` : ""].filter(Boolean).join(" · ")}
+      <p className="flex flex-wrap items-center gap-x-2 text-micro text-3">
+        <span>{[v.ai && `${v.ai} 写`, v.when, v.days.length ? `算进来的交易日 ${v.days.map(md).join("、")}` : ""].filter(Boolean).join(" · ")}</span>
       </p>
       {v.settled === false && (
         <p role="status" className="warn-icon text-caption text-warn">写的时候 {v.date} 还没收盘，那天的数字后来可能变了；收盘后可以再写一版。</p>
@@ -138,6 +139,7 @@ export function WeeklyReviewView({ r, onChanged, myWeek, pick: pickProp, onPick 
   const { running, saved: shown } = shownWeekly(r, pick);
   const a = useRunActions(() => backend.shortlineWeeklyReviewStart(r.date), () => running ? backend.shortlineWeeklyReviewCancel(running.id) : Promise.resolve(), () => setPick(null), onChanged);
 
+  const scope = <p className="text-caption text-3">写 {r.week_start} 起这一周（到 {r.date} 为止）：情绪走势、题材轮动、明日验证回看三项，最后汇总成一句定性和下周看点。</p>;
   return (
     <div className="space-y-4">
       <RunControls running={running} a={a} date={r.date} noun="周报" lastUnsaved={lastUnsaved} startIcon={<NotebookPen />}
@@ -146,13 +148,14 @@ export function WeeklyReviewView({ r, onChanged, myWeek, pick: pickProp, onPick 
           <VersionBar versions={versions} shownId={shown.id} onPick={setPick} label="周报版本" lead={`这一周写过 ${versions.length} 版：`}
             text={(x) => `截至 ${md(x.date)} · ${clock(x.finished_at || x.created_at)}`} />
         ) : undefined} />
-      <p className="text-micro text-3">写 {r.week_start} 起这一周（到 {r.date} 为止）：情绪走势、题材轮动、明日验证回看三项，最后汇总成一句定性和下周看点。</p>
+      {/* 写的是哪一周、哪三项：有周报时是周报上面的一行小字；还没写时并进空状态，不单独占一行 */}
+      {(running || shown) && scope}
 
       {myWeek}
 
       {running ? <WeeklyBody v={fromRun(running, [])} />
         : shown ? <WeeklyBody v={fromSaved(shown)} />
-        : <p className="panel p-6 text-body text-3">{r.week_start} 起这一周还没写过 AI 周报。</p>}
+        : <div className="panel p-4 text-body"><p className="font-medium text-1">{r.week_start} 起这一周还没写过 AI 周报。</p><div className="mt-1.5">{scope}</div></div>}
     </div>
   );
 }

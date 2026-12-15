@@ -179,13 +179,13 @@ export function statsCore(d: StatsData): { key: string; label: string; text: str
   const days = validDays(d.weekly);
   const last = days.at(-1);
   const c = d.history?.context;
-  const items = c?.available ? (c.items ?? []).filter(it => it.percentile != null) : [];
+  const items = c?.available ? (c.items ?? []).filter(it => num(it.value) != null && num(it.percentile) != null) : [];
   const base = d.samples?.available ? d.samples.strategies?.find(s => s.name === SAMPLE_BASELINE)?.overall : null;
   const avg = num(base?.avg);
   return [
     { key: "limitUp", label: "涨停", text: last && num(last.limit_up) != null ? String(last.limit_up) : "—", tone: "up" },
     { key: "highest", label: "最高", text: last && num(last.highest_board) != null ? `${last.highest_board} 板` : "—" },
-    { key: "extreme", label: "两头", text: c?.available ? `${items.filter(it => it.extreme).length} 项` : "—" },
+    { key: "extreme", label: "两头", text: items.length ? `${items.filter(it => it.extreme).length} 项` : "—" },
     { key: "base", label: "基准次日", text: sgn(avg), tone: tone(avg) },
   ];
 }

@@ -75,6 +75,9 @@ export const announcementsQuery = cachedQuery<Article[], { day: string; code: st
   acrossPeriods: true,
 });
 
+/** 本机有没有这一天的题材快讯可以直接摆（题材页按它决定消息那一章要不要等滚到附近才挂） */
+export const hasThemeNews = (day: string) => newsQuery.has(day);
+
 export function ThemeNews({ day, name, members }: { day: string; name: string; members: readonly Member[] }) {
   return <NewsList key={day + ":" + name} day={day} name={name} members={members} />;
 }

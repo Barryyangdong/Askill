@@ -25,6 +25,8 @@ export function FundsCards({ flow: F, turnover: TV, page, flowDone, turnoverDone
 }) {
   const flowIn = F ? F.rows.filter((x) => x.net !== null && x.net > 0).slice(0, 8) : [];
   const flowOut = F ? F.rows.filter((x) => x.net !== null && x.net < 0).sort((a, b) => a.net! - b.net!).slice(0, 8) : [];
+  const peak = Math.max(1,...[...flowIn,...flowOut].map(x=>Math.abs(x.net ?? 0)));
+  const turnoverPeak = Math.max(1,...(TV?.rows ?? []).map(x=>x.amount ?? 0));
   const hasIndustry = !!TV?.rows.some((r) => r.industry);
   const hasMcap = !!TV?.rows.some((r) => r.mcap !== null);
   return <>
@@ -32,7 +34,7 @@ export function FundsCards({ flow: F, turnover: TV, page, flowDone, turnoverDone
       <BlockHead title={`行业资金流向${F ? `(${F.source}口径)` : ""}`} page={page} id="board_flow" date={F?.date ?? null} />
       {flowError ? <DataState error={flowError} errorTitle="行业资金没取到" />
         : !F || F.rows.length === 0 ? <Pending page={page} id="board_flow" done={flowDone} skeleton="table" /> : (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="rv-flow">
           {[
             { title: "净流入居前", icon: TrendingUp, rows: flowIn },
             { title: "净流出居前", icon: TrendingDown, rows: flowOut },
@@ -42,11 +44,12 @@ export function FundsCards({ flow: F, turnover: TV, page, flowDone, turnoverDone
               {col.rows.length === 0 ? <p className="text-caption text-3">所列样本中暂无{col.title.slice(0, 3)}行业</p> : (
                 <ul>
                   {col.rows.map((s, i) => (
-                    <li key={s.name} className="flex h-7 items-center gap-3 border-b border-line text-body last:border-0">
+                    <li key={s.name} className="rv-flow-line">
                       <span className="num w-5 text-caption text-3">{i + 1}</span>
                       <span className="flex-1 truncate text-1" title={s.leader ? `领涨 ${s.leader}` : undefined}>{s.name}</span>
                       <span className={cn("num text-caption", pctColor(s.pct))}>{pctText(s.pct)}</span>
-                      <span className={cn("w-24 text-right num text-caption", pctColor(s.net))}>{signedYi(s.net)}</span>
+                      <span className={cn("num text-caption", pctColor(s.net))}>
+                        <i aria-hidden style={{width:100*Math.abs(s.net ?? 0)/peak+"%"}}/>{signedYi(s.net)}</span>
                     </li>
                   ))}
                 </ul>
@@ -64,7 +67,7 @@ export function FundsCards({ flow: F, turnover: TV, page, flowDone, turnoverDone
       <BlockHead title="个股成交额前 20" page={page} id="turnover" date={TV?.date ?? null} />
       {turnoverError ? <DataState error={turnoverError} errorTitle="成交额榜没取到" />
         : !TV || TV.rows.length === 0 ? <Pending page={page} id="turnover" done={turnoverDone} skeleton="table" /> : (
-        <div className="overflow-x-auto">
+        <div className="rv-rank-table overflow-x-auto">
           <table className="data-table w-full text-body">
             <thead>
               <tr className="border-b border-line text-left text-caption text-3">
@@ -78,7 +81,10 @@ export function FundsCards({ flow: F, turnover: TV, page, flowDone, turnoverDone
                   <td className="whitespace-nowrap px-2 py-1.5"><StockLink code={s.code} name={s.name || s.code} /> <span className="font-mono text-micro text-3">{s.code}</span></td>
                   <td className="px-2 py-1.5 num">{fmt(s.price)}</td>
                   <td className="px-2 py-1.5"><Num value={s.pct} unit="%" signed colorBy="sign" /></td>
-                  <td className="whitespace-nowrap px-2 py-1.5 num">{yiText(s.amount)}</td>
+                  <td className="rv-scale whitespace-nowrap px-2 py-1.5 num text-right">
+                    {s.amount != null && s.amount > 0 && <i aria-hidden style={{width:100*s.amount/turnoverPeak+"%"}}/>}
+                    {yiText(s.amount)}
+                  </td>
                   {hasMcap && <td className="whitespace-nowrap px-2 py-1.5 num text-2">{yiText(s.mcap)}</td>}
                   {hasIndustry && <td className="whitespace-nowrap px-2 py-1.5 text-caption text-2">{s.industry}</td>}
                 </tr>

@@ -13,6 +13,8 @@ import { JourneyLink } from "@/components/JourneyLink";
 import { SymbolSearch } from "@/components/SymbolSearch";
 import { StockLink } from "@/components/StockLink";
 import { Tabs } from "@/components/ui/Tabs";
+import { StatusChip } from "@/components/ui/StatusChip";
+import { Tooltip } from "@/components/ui/Tooltip";
 import { Num } from "@/components/ui/Num";
 import { Panel } from "@/components/ui/Panel";
 import { MarketBadge } from "@/components/ui/MarketBadge";
@@ -28,6 +30,7 @@ import { cn } from "@/lib/utils";
 import { useRowNav } from "../../../core/lib/useRowNav";
 import { finite, signed, yi } from "./format";
 import type { WatchPoll } from "./useWatchPoll";
+import { BoardTip } from "./watchBoardBits";
 import { quoteCoverage, quoteEpoch } from "./quoteCoverage";
 import type { AlertKind, LadderWatchRow, WatchAlert, WatchRow, WatchView } from "./watchTypes";
 import { ALERT_THRESHOLDS } from "./voiceAlerts";
@@ -190,15 +193,20 @@ function EmptyWatchlist({onPublic,onRefresh}: {onPublic:()=>void;onRefresh?:()=>
 
 export function AlertFeed({ v, threshold, scope, onThreshold, onScope }: { v: WatchView; threshold: number; scope: Scope; onThreshold: (n: number) => void; onScope: (s: Scope) => void }) {
   const shown = filterAlerts(v.alerts, threshold, scope);
+  const events = scope === "all" ? (v.events ?? []).filter(e => !e.personal && e.kind !== "position").sort((a,b)=>b.ts.localeCompare(a.ts)) : [];
   return (
-    <Panel title="盘中异动" meta={v.alerts.length ? `${v.alerts.length} 条` : undefined} dense className="watch-feed"
-      actions={<span className="text-micro text-3" title={`急拉 / 急跌（${v.rules.window_min} 分钟内 ±${v.rules.surge_pct}%）· 封板 / 开板 · 同一只同一类 ${v.rules.cooldown_min} 分钟内不重复。封板 / 开板不受幅度筛选限制。客观行情事件，不是推荐也不是预测。`}>口径</span>}>
+    <Panel title="盘中异动" meta={v.alerts.length + events.length ? `${v.alerts.length + events.length} 条` : undefined} dense className="watch-feed"
+      actions={<BoardTip label="盘中异动的口径">{`急拉 / 急跌（${v.rules.window_min} 分钟内 ±${v.rules.surge_pct}%）· 封板 / 开板 · 同一只同一类 ${v.rules.cooldown_min} 分钟内不重复。封板 / 开板不受幅度筛选限制。客观行情事件，不是推荐也不是预测。`}</BoardTip>}>
       <div className="flex flex-wrap items-center gap-2 px-3 pt-2">
         <Tabs variant="chip" size="sm" label="急拉急跌的幅度" value={String(threshold)} onChange={k => onThreshold(Number(k))}
           options={THRESHOLDS.map(t => ({ key: String(t), label: `≥${t}%` }))} />
         <Tabs variant="chip" size="sm" label="异动显示范围" value={scope} onChange={onScope}
           options={[{ key: "all", label: "全部" }, { key: "mine", label: "持仓与自选" }]} />
       </div>
+      {events.length>0 && <details open className="px-3 py-2 text-caption">
+        <summary className="cursor-pointer text-2">市场与题材 · {events.length} 条</summary>
+        <ol className="max-h-44 overflow-auto">{events.map(e=><li key={e.id} data-event-id={e.id} className="flex gap-2 border-b border-line py-1.5"><span className="num text-3">{e.ts}</span><span><b>{e.title}</b> {e.msg}</span></li>)}</ol>
+      </details>}
       {shown.length === 0 ? (
         <p role="status" className="px-3 py-3 text-body text-3">
           {v.alerts.length ? `按当前筛选没有异动（今天共记下 ${v.alerts.length} 条）。`
@@ -238,41 +246,74 @@ export function idleLine(v: WatchView): string {
 const POOLS = ["ladder", "watchlist", "holdings", "bigcap"] as const;
 type Pool = typeof POOLS[number];
 
+/** 这一轮回包的报价时效：最后报价的北京时间文字、超过一分钟或缺价的只数 */
+export function quoteFreshness(v: WatchView, now: number): { latestText: string; stale: number } {
+  const cov = quoteCoverage(allRows(v), now);
+  return { latestText: cov.latest == null ? "未取得" : beijingText(new Date(cov.latest)), stale: cov.old + cov.missing + cov.unknown };
+}
+
 /**
- * 状态行：交易阶段灯 · 北京时间与刷新间隔 · 最后报价 · 数据入口（今日页各阶段共用，只画一次）。
- * 最后报价按这一轮回包里所有名单算（不随当前行情池变）。
+ * 盯盘状态的完整说明（页头状态芯片点开看的那一块）：交易阶段、北京时间与刷新间隔、最后报价、后台暂停 / 没取到 / 快照更新中的原话、数据提示。
+ * 原来这些是看板顶上常驻的一长行字；现在一条不少地收在这里。
  */
-export function TodayStatusBar({ v, paused = false, error = null, onRetry, onOpenData }: {
-  v: WatchView; paused?: boolean; error?: string | null; onRetry?: () => void;
-  /** 打开「数据」抽屉;不给(单独渲染时)就把提示直接列在状态行下面 */
-  onOpenData?: () => void;
+export function WatchStatusDetail({ v, paused = false, error = null, onRetry, onOpenData, headline }: {
+  v: WatchView; paused?: boolean; error?: string | null; onRetry?: () => void; onOpenData?: () => void;
+  /** 第一行的一句话（「最近交易日 … 收盘定格」「回放 …」） */
+  headline?: string;
 }) {
   const detecting = v.detecting && !paused;
   const [now, setNow] = useState(Date.now);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 10_000); return () => clearInterval(t); }, []);
-  const cov = quoteCoverage(allRows(v), now);
-  const latest = cov.latest == null ? null : new Date(cov.latest);
-  const latestText = latest ? beijingText(latest) : "未取得";
-  const stale = cov.old + cov.missing + cov.unknown;
+  const { latestText, stale } = quoteFreshness(v, now);
+  return <>
+    {headline && <p><b>{headline}</b></p>}
+    <dl className="detail-list">
+      <dt>交易阶段</dt><dd>{detecting ? `盯盘中 · ${v.phase_label}` : v.phase_label}</dd>
+      <dt>北京时间</dt><dd className="num">{v.clock}</dd>
+      <dt>刷新</dt><dd>{paused ? "页面在后台，已暂停" : v.detecting ? "每 3 秒刷新" : `每 ${Math.round(v.poll_ms / 1000)} 秒刷新`}</dd>
+      <dt>最后报价</dt><dd className="num">{latestText}</dd>
+      <dt>报价时效</dt><dd>超过一分钟或缺价 <span className="num">{stale}</span> 只</dd>
+    </dl>
+    {paused && <p role="status" className="text-warn">页面在后台，已暂停刷新（北京时间 {v.clock} 的读数）；切回来就接着取</p>}
+    {!v.detecting && !paused && <p>{idleLine(v)}</p>}
+    {error && <p role="alert" className="text-warn">这次没取到：{error}。先显示上一次的内容，稍后自动重试 {onRetry && <button type="button" onClick={onRetry} className="underline">立即重试</button>}</p>}
+    {v.updating && <p role="status" className="text-warn">显示 {v.snapshot_at ? beijingText(v.snapshot_at) : "时间未知"} 的快照，正在更新</p>}
+    {v.notes.length > 0 && <ul className="space-y-0.5">{v.notes.map(n => <li key={n} className="text-warn">{n}</li>)}</ul>}
+    <p className="text-3">实际时效以每只股票的行情时间为准。{onOpenData && <>数据缺口、报价覆盖、时点快照和口径在 <button type="button" onClick={onOpenData} className="text-1 underline underline-offset-2">数据与口径</button>。</>}</p>
+  </>;
+}
+
+/**
+ * 状态行（看板里的「交易阶段与报价」面板）：一行短读数 —— 阶段灯 · 北京时间 · 最后报价 · 一句短提示 · 数据入口。
+ * 长说明（后台暂停、没取到、快照更新中的原话，不判断异动的原因）不常驻：点这一行左边的阶段看，和页头状态芯片是同一份详情。
+ * 最后报价按这一轮回包里所有名单算（不随当前行情池变）。
+ */
+export function TodayStatusBar({ v, paused = false, error = null, onRetry, onOpenData, detailOpen }: {
+  v: WatchView; paused?: boolean; error?: string | null; onRetry?: () => void;
+  /** 打开「数据」抽屉;不给(单独渲染时)就把提示直接列在状态行下面 */
+  onOpenData?: () => void;
+  /** 一进来就打开详情（测试用） */
+  detailOpen?: boolean;
+}) {
+  const detecting = v.detecting && !paused;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 10_000); return () => clearInterval(t); }, []);
+  const { latestText, stale } = quoteFreshness(v, now);
   return (
     <div className="today-status-wrap">
       <div aria-label="交易阶段与报价时间" className="today-status">
-        <span className="inline-flex items-center gap-1.5 text-1">
-          <span className={cn("status-dot", detecting ? "bg-live" : paused ? "bg-warn" : "bg-flat")} aria-hidden="true" />
-          {detecting ? `盯盘中 · ${v.phase_label}` : v.phase_label}
-        </span>
-        {paused
-          ? <span role="status" className="text-warn">页面在后台，已暂停刷新（北京时间 {v.clock} 的读数）；切回来就接着取</span>
-          : <span className="text-2" title="实际时效以每只股票的行情时间为准">北京时间 <b className="num font-medium text-1">{v.clock}</b> · {v.detecting ? "每 3 秒刷新" : `每 ${Math.round(v.poll_ms / 1000)} 秒刷新`}</span>}
+        <StatusChip tone={detecting ? "live" : paused || error ? "warn" : "idle"} detailLabel="盯盘状态" defaultOpen={detailOpen}
+          text={paused ? "后台暂停中" : error ? "这次没取到" : v.updating ? "更新中" : detecting ? `盯盘中 · ${v.phase_label}` : v.phase_label}>
+          <WatchStatusDetail v={v} paused={paused} error={error} onRetry={onRetry} onOpenData={onOpenData} />
+        </StatusChip>
+        <span className="text-3">北京时间 <b className="num font-medium text-1">{v.clock}</b></span>
         <span className="text-3">最后报价 <span className="num text-2">{latestText}</span></span>
-        {!v.detecting && !paused && <span className="text-3">{idleLine(v)}</span>}
-        {error && <span role="alert" className="text-warn">这次没取到：{error}。先显示上一次的内容，稍后自动重试 {onRetry && <button type="button" onClick={onRetry} className="underline">立即重试</button>}</span>}
-        {v.updating && <span role="status" className="text-warn">显示 {v.snapshot_at ? beijingText(v.snapshot_at) : "时间未知"} 的快照，正在更新</span>}
-        {onOpenData && <button type="button" onClick={onOpenData} className="today-data-btn ml-auto" aria-haspopup="dialog"
-          title={`提示 ${v.notes.length} 条 · 报价超过一分钟或缺价 ${stale} 只`}>
-          <span className={cn("status-dot", v.notes.length ? "bg-warn" : "bg-live")} aria-hidden="true" />
-          {v.notes.length ? `数据 · ${v.notes.length} 条提示` : "数据与口径"}
-        </button>}
+        {onOpenData && <span className="ml-auto inline-flex"><Tooltip label="数据与口径" hint={`提示 ${v.notes.length} 条 · 报价超过一分钟或缺价 ${stale} 只`} align="end">
+          <button type="button" onClick={onOpenData} className="today-data-btn" aria-haspopup="dialog">
+            <span className={cn("status-dot", v.notes.length ? "bg-warn" : "bg-live")} aria-hidden="true" />
+            {v.notes.length ? `数据 · ${v.notes.length} 条提示` : "数据与口径"}
+          </button>
+        </Tooltip></span>}
       </div>
       {!onOpenData && v.notes.length > 0 && <ul className="mt-1 space-y-0.5">{v.notes.map(n => <li key={n} className="text-caption text-warn">{n}</li>)}</ul>}
     </div>
@@ -301,7 +342,10 @@ export function LiveView({ v, threshold, scope, ladderMin, onThreshold, onScope,
     return saved === "turnover" ? "bigcap" : saved && (POOLS as readonly string[]).includes(saved) ? saved as Pool : null;
   });
   const pool: Pool = chosenPool ?? (v.personal_unavailable ? "ladder" : "watchlist");
-  const setPool = (next: Pool) => { setPoolState(next); storageSet("Askill-watch-pool", next); };
+  const setPool = (next: Pool) => {
+    setPoolState(next);
+    storageSet("Askill-watch-pool", next);
+  };
   const ls = v.ladder ? ladderStats(v.ladder.rows) : null;
   const ladderRows = (v.ladder?.rows ?? []).filter((r) => r.boards >= ladderMin);
   const poolRows = pool === "watchlist" ? v.watchlist : pool === "holdings" ? v.holdings : pool === "bigcap" ? [...(v.bigcap?.top ?? []), ...(v.bigcap?.bottom ?? []), ...(v.turnover?.rows ?? [])] : ladderRows;

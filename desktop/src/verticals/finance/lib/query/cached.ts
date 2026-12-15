@@ -22,6 +22,11 @@ const dayMs = 24 * hour;
 const sessionStarts = [555, 570, 690, 780, 900];
 
 /** 北京时间的「日 × 交易阶段」编号：同一天里每过一个阶段边界加一 */
+
+/** 北京时间今天之前的日子：收盘读数不随交易阶段变，queryKey 不必按阶段隔开 */
+export function pastDay(day: string | null | undefined): boolean {
+  return !!day && day < new Date(Date.now() + 8 * hour).toISOString().slice(0, 10);
+}
 export function marketPeriod(now: number) {
   const local = now + 8 * hour;
   const minutes = Math.floor((local % dayMs) / 60_000);
@@ -157,6 +162,11 @@ export interface CachedQuery<T, P> {
   read(params: P, refresh?: boolean): Promise<T>;
   /** 同步看一眼：只有还新鲜的内容才给 */
   peek(params: P): T | undefined;
+  /**
+   * 本机有没有现成的内容可以马上摆出来（内存缓存里有、本机快照里有、或浏览器记住了上一次），不管新不新鲜。
+   * 信息流按它决定一块面板要不要等滚到附近才挂：有现成的直接画，没有的才按需去取。
+   */
+  has(params: P): boolean;
   key(params: P): QueryKey;
 }
 
@@ -172,8 +182,8 @@ export interface CachedQueryDefinition<T, P> {
   persist?: SnapshotOptions<T>;
   /** 本机快照没有时，再看一处（如确认过的收盘归档）；给出内容和到期时刻 */
   fallback?: (params: P) => { value: T; expires: number } | undefined;
-  /** 跨交易阶段仍有效（历史日的收盘读数）；默认按交易阶段隔开 */
-  acrossPeriods?: boolean;
+  /** 跨交易阶段仍有效（历史日的收盘读数）；默认按交易阶段隔开。可以按参数定（如 pastDay：往日不隔开） */
+  acrossPeriods?: boolean | ((params: P) => boolean);
   /**
    * 记住上一次（localStorage，见 lastSeen.ts）：没有新鲜内容时先把上次的摆出来、带着当初的时刻，同时去取新的；
    * 取失败也一直留着上次的。只能放公开读数——默认有本机快照（persist）的才记，个人数据的查询返回 false。
@@ -191,11 +201,11 @@ export interface CachedQueryDefinition<T, P> {
 export function cachedQuery<T, P>(def: CachedQueryDefinition<T, P>): CachedQuery<T, P> {
   const client = def.client ?? defaultClient;
   const store = def.persist ? snapshotStore(def.persist) : undefined;
-  const periodBound = !(def.acrossPeriods ?? def.persist?.archive ?? false);
+  const periodBound = (params: P) => !(typeof def.acrossPeriods === "function" ? def.acrossPeriods(params) : def.acrossPeriods ?? def.persist?.archive ?? false);
   /** 每份内容的到期时刻（按 queryHash）：staleTime 和 peek 都看它 */
   const expiries = new Map<string, number>();
 
-  const key = (params: P): QueryKey => periodBound ? [...def.key(params), { period: marketPeriod(Date.now()) }] : def.key(params);
+  const key = (params: P): QueryKey => periodBound(params) ? [...def.key(params), { period: marketPeriod(Date.now()) }] : def.key(params);
   const memoryOf = (params: P) => (def.remember ? def.remember(params) : Boolean(def.persist))
     ? remembered<T>(["cached", ...def.key(params)], def.persist?.project ?? (v => v), def.persist?.valid ?? (() => true)) : null;
 
@@ -274,6 +284,11 @@ export function cachedQuery<T, P>(def: CachedQueryDefinition<T, P>): CachedQuery
       if (!snapshot) return;
       client.setQueryData(queryKey, snapshot.value, { updatedAt: Math.min(Date.now(), snapshot.expires - 1) });
       return snapshot.value;
+    },
+    has(params) {
+      if (client.getQueryCache().get(hashKey(key(params)))?.state.data !== undefined) return true;
+      if (store?.peek(def.id(params)) ?? def.fallback?.(params)) return true;
+      return memoryOf(params)?.initial().initialData() !== undefined;
     },
     read(params, refresh = false) {
       const opts = options(params);

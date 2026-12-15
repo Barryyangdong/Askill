@@ -10,7 +10,7 @@ test("观察条件排序：观察中的按复核日（没写日期的最后）�
     const rows = [rec("a", "met", "", "5"), rec("b", "pending"), rec("c", "pending", "2026-12-10"), rec("d", "dropped", "", "9"), rec("e", "pending", "2026-11-30")];
     assert.deepEqual(sortPlans(rows).map((x: { id: string }) => x.id), ["e", "c", "b", "d", "a"]);
     const text = textOf(r.html(ObservationStart, { onCreate: () => {} }));
-    for (const s of ["写条件", "让程序帮你盯", "到期回来判定", "新建观察条件", "不给买卖建议"]) assert.ok(text.includes(s), s);
+    for (const s of ["还没有观察条件", "开启盯盘后", "到期提醒复核", "新建观察条件"]) assert.ok(text.includes(s), s);
   });
 });
 

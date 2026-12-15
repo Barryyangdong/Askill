@@ -66,7 +66,8 @@ function AlertList({ kind, rows, loading, problem, filtered, solo }: {
           {row.pct != null && <span className={cn("tabular-nums", row.pct > 0 && "text-danger", row.pct < 0 && "text-success")}>{pct(row.pct)}</span>}
           {row.topic && <ReviewBadge tone="blue">{row.topic}</ReviewBadge>}
         </div>
-        {kind === "near" && row.deviation != null && row.threshold != null && <p className="mt-1 text-muted-foreground">
+        {kind === "near" && row.deviation != null && row.threshold != null && <p className="mt-1 rv-alert">
+          {row.threshold !== 0 && <meter aria-label="偏离幅度与阈值的绝对值之比" min={0} max={Math.abs(row.threshold)} value={Math.min(Math.abs(row.deviation),Math.abs(row.threshold))}/>}
           <span className="text-warning">累计偏离 {pct(row.deviation)}</span> · 阈值 {pct(row.threshold)}
           {row.rule && <span className="ml-1" title={row.rule}>（{row.rule.includes("三十") || row.rule.includes("30") ? "30 日" : "10 日"}）</span>}
         </p>}
