@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { Switch } from "@/components/ui/Switch";
 import { Tabs } from "@/components/ui/Tabs";
 import { cn } from "@/lib/utils";
-import { testVoice, useChineseVoices, useVoiceStore, voiceSupported, type VoiceOption } from "./useVoiceAlerts";
+import { VOICE_NEEDS_GESTURE, testVoice, useChineseVoices, useVoiceStore, voiceSupported, type VoiceOption } from "./useVoiceAlerts";
 import { Fragment } from "react";
 import {
   ALERT_THRESHOLDS, COOLDOWN_MAX, COOLDOWN_MIN, VOICE_EVENT_TYPES, VOICE_GROUPS, VOICE_STATUS_TEXT, clampCooldown,
@@ -18,14 +18,19 @@ export const VOICE_UNSUPPORTED = "这个浏览器不支持语音合成（speechS
 const CONTROL = "h-7 rounded border border-line-strong bg-selected px-2 text-caption text-1 disabled:opacity-50";
 
 /** 页头：语音开关 + 最近一条播报的文字（页面内提示，不依赖系统通知） */
-export function VoiceToggleView({ on, muted, supported, latest, onChange }: {
-  on: boolean; muted: boolean; supported: boolean; latest: VoiceItem | null; onChange: (next: boolean) => void;
+export function VoiceToggleView({ on, muted, supported, latest, needsGesture = false, onChange }: {
+  on: boolean; muted: boolean; supported: boolean; latest: VoiceItem | null;
+  /** 刷新页面后开关仍开着、还没点过页面：浏览器还不让出声 */
+  needsGesture?: boolean;
+  onChange: (next: boolean) => void;
 }) {
+  const waiting = supported && on && !muted && needsGesture;
   return (
     <span className="inline-flex min-w-0 items-center gap-2">
       {supported && on && latest && <span role="status" aria-live="polite" className="max-w-64 truncate text-caption text-2" title={`${latest.ts} ${latest.text}（${VOICE_STATUS_TEXT[latest.status]}）`}>
         <span className="num text-3">{latest.ts}</span> {latest.text}
       </span>}
+      {waiting && <span role="status" title={VOICE_NEEDS_GESTURE} className="whitespace-nowrap text-caption text-warn">点一下页面恢复语音</span>}
       {!supported && <span className="text-caption text-3">浏览器不支持语音</span>}
       <Switch on={supported && on} onChange={onChange} disabled={!supported}
         title={!supported ? VOICE_UNSUPPORTED : on ? "关掉语音播报" : "打开后，新到的急拉、急跌、封板、开板等事件会念出来；规则在「数据」里的「语音播报」"}>
@@ -39,8 +44,9 @@ export function VoiceToggle() {
   const on = useVoiceStore(s => s.settings.on);
   const muted = useVoiceStore(s => s.settings.muted);
   const latest = useVoiceStore(s => s.log[0] ?? null);
+  const needsGesture = useVoiceStore(s => s.needsGesture);
   const update = useVoiceStore(s => s.update);
-  return <VoiceToggleView on={on} muted={muted} supported={voiceSupported()} latest={latest} onChange={next => update({ on: next })} />;
+  return <VoiceToggleView on={on} muted={muted} supported={voiceSupported()} latest={latest} needsGesture={needsGesture} onChange={next => update({ on: next })} />;
 }
 
 export interface VoiceSettingsViewProps {

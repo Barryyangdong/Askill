@@ -80,3 +80,67 @@ test("「试播」旁写着用了哪个音色", async () => {
     assert.match(textOf(html), /试播 用「婷婷」念完/);
   });
 });
+
+test("打开语音开关的那一下就用浏览器自带音色念出声（解锁），不下载、不等；静音时只解锁不出声", async () => {
+  await withRenderer(async r => {
+    const m = await r.load(`${DIR}/useVoiceAlerts.ts`);
+    const f = fakeSpeech([{ name: "Tingting", lang: "zh-CN", voiceURI: "t", localService: true }]);
+    const texts: string[] = [];
+    const speak = f.window.speechSynthesis.speak;
+    f.window.speechSynthesis.speak = (u: { text: string }) => { texts.push(u.text); speak(u as never); };
+    const g = globalThis as { window?: unknown };
+    const prev = g.window;
+    g.window = f.window;
+    try {
+      const store = m.useVoiceStore.getState();
+      store.update({ on: false, muted: false, voice: "" });
+      texts.length = 0;
+      // 同步调用 speak：落在点击的处理函数里，浏览器认这是用户手势
+      store.update({ on: true });
+      assert.deepEqual(texts, ["语音播报已打开"]);
+      assert.deepEqual(f.spoken, ["t"]);
+      await sleep(50);
+      // 再点一次「开」（已经开着）不重复念
+      store.update({ on: true });
+      assert.equal(texts.length, 1);
+      // 静音开着时打开：念一句空话只为解锁
+      store.update({ on: false, muted: true });
+      store.update({ on: true });
+      assert.deepEqual(texts, ["语音播报已打开", ""]);
+      store.update({ on: false, muted: false });
+      m.stopVoice();
+    } finally { g.window = prev; }
+  });
+});
+
+test("刷新后开关仍开着：界面写明要先点一下页面，第一次点击就解锁并清掉提示", async () => {
+  await withRenderer(async r => {
+    const m = await r.load(`${DIR}/useVoiceAlerts.ts`);
+    const f = fakeSpeech([{ name: "Tingting", lang: "zh-CN", voiceURI: "t", localService: true }]);
+    const listeners = new Map<string, (e: { type: string }) => void>();
+    const win = { ...f.window,
+      addEventListener: (t: string, fn: (e: { type: string }) => void) => { listeners.set(t, fn); },
+      removeEventListener: (t: string) => { listeners.delete(t); } };
+    const g = globalThis as { window?: unknown };
+    const prev = g.window;
+    g.window = win;
+    try {
+      m.useVoiceStore.setState(s => ({ settings: { ...s.settings, on: true, muted: false } }));
+      m.waitForGesture();
+      assert.equal(m.useVoiceStore.getState().needsGesture, true);
+      assert.equal(m.useVoiceStore.getState().blocked, m.VOICE_NEEDS_GESTURE);
+      assert.ok(listeners.has("pointerdown") && listeners.has("keydown"));
+      listeners.get("pointerdown")!({ type: "pointerdown" });
+      assert.equal(m.useVoiceStore.getState().needsGesture, false);
+      assert.equal(m.useVoiceStore.getState().blocked, null);
+      assert.deepEqual(f.spoken, ["default"]);
+      assert.equal(listeners.size, 0);
+      m.stopVoice();
+    } finally { g.window = prev; }
+    const { VoiceToggleView } = await r.load(`${DIR}/VoiceSettings.tsx`);
+    const html = r.html(VoiceToggleView, { on: true, muted: false, supported: true, latest: null, needsGesture: true, onChange: () => {} });
+    assert.match(textOf(html), /^点一下页面恢复语音/);
+    const off = r.html(VoiceToggleView, { on: true, muted: false, supported: true, latest: null, needsGesture: false, onChange: () => {} });
+    assert.doesNotMatch(textOf(off), /点一下页面恢复语音/);
+  });
+});

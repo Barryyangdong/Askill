@@ -8,6 +8,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { create } from "zustand";
 import { storageGet, storageSet } from "@/lib/storage";
+import { isImeComposing } from "../../../core/lib/hotkeys";
 import type { WatchPoll } from "./useWatchPoll";
 import { useWatchPositions } from "./watch/themesData";
 import {
@@ -23,26 +24,42 @@ interface VoiceStore {
   blocked: string | null;
   /** 最近一次试播用了哪个音色、中途换过哪些（写在「试播」旁边，念不出声时看得到原因） */
   heard: string | null;
+  /** 开关开着、但这次打开页面后还没在页面上点过：浏览器还不让出声，点一下页面任意处就恢复 */
+  needsGesture: boolean;
   update: (patch: Partial<Omit<VoiceSettings, "rules">>) => void;
   /** kind = 事件类型注册表里的 key */
   updateRule: (kind: string, patch: Partial<VoiceRule>) => void;
   record: (items: VoiceItem[]) => void;
   setBlocked: (why: string | null) => void;
   setHeard: (note: string | null) => void;
+  setNeedsGesture: (on: boolean) => void;
 }
 
 const save = (settings: VoiceSettings) => { storageSet(VOICE_STORAGE_KEY, JSON.stringify(settings)); return settings; };
 
-export const useVoiceStore = create<VoiceStore>((set) => ({
+/** 刷新页面后开关仍开着、还没点过页面时的说明（点一下就清掉） */
+export const VOICE_NEEDS_GESTURE = "刷新页面后，浏览器要先在页面上点一下才允许出声；点一下页面任意处就恢复播报。";
+
+export const useVoiceStore = create<VoiceStore>((set, get) => ({
   settings: parseVoiceSettings(storageGet(VOICE_STORAGE_KEY)),
   log: [],
   blocked: null,
   heard: null,
-  update: (patch) => set(s => ({ settings: save({ ...s.settings, ...patch }) })),
+  needsGesture: false,
+  update: (patch) => {
+    const was = get().settings;
+    set(s => ({ settings: save({ ...s.settings, ...patch }) }));
+    // 打开开关的那一下点击就是浏览器要的用户手势：当场用浏览器自带音色念一句，解锁出声，也让人马上听到开了
+    if (patch.on === true && !was.on) primeVoice(!(patch.muted ?? was.muted));
+  },
   updateRule: (kind, patch) => set(s => ({ settings: save({ ...s.settings, rules: { ...s.settings.rules, [kind]: { ...s.settings.rules[kind]!, ...patch } } }) })),
   record: (items) => set(s => ({ log: appendVoiceLog(s.log, items) })),
   setBlocked: (blocked) => set({ blocked }),
   setHeard: (heard) => set({ heard }),
+  setNeedsGesture: (needsGesture) => set(s => ({
+    needsGesture,
+    blocked: needsGesture ? VOICE_NEEDS_GESTURE : s.blocked === VOICE_NEEDS_GESTURE ? null : s.blocked,
+  })),
 }));
 
 export const voiceSupported = (): boolean =>
@@ -110,11 +127,16 @@ function utter(speech: string, voiceId: string, done: () => void, report?: (note
       report?.(tried.join("；"));
       done();
     };
-    u.onstart = () => clearTimeout(startTimer);
+    u.onstart = () => {
+      clearTimeout(startTimer);
+      // 念出声了：之前「要先点一下」「都没念出来」的说明不再成立
+      const st = useVoiceStore.getState();
+      if (st.blocked || st.needsGesture) useVoiceStore.setState({ blocked: null, needsGesture: false });
+    };
     u.onend = end;
     u.onerror = (e) => {
       // 没有用户点击过页面时浏览器不让出声；被停掉、被下一句顶掉的不算这个音色的错
-      if (e.error === "not-allowed") { if (settle()) { useVoiceStore.getState().setBlocked("浏览器要先在页面上点一下才允许出声。"); done(); } return; }
+      if (e.error === "not-allowed") { if (settle()) { useVoiceStore.getState().setBlocked("浏览器要先在页面上点一下才允许出声。"); waitForGesture(); done(); } return; }
       if (e.error === "interrupted" || e.error === "canceled") { if (settle()) done(); return; }
       fail(`报错（${e.error}）`);
     };
@@ -152,6 +174,54 @@ export function stopVoice() {
   clearTimeout(guard);
   clearTimeout(startTimer);
   if (voiceSupported()) window.speechSynthesis.cancel();
+}
+
+/**
+ * 在用户手势里（点击、按键的处理函数里，同步调用）解锁出声。audible = true 念一句「语音播报已打开」，
+ * 走和播报同一条路（选的音色念不出声就换下一个）；静音时念一句空话，只为解锁（Safari 要第一次 speak 落在手势里）。
+ * 不下载任何东西，用的是浏览器自带音色。
+ */
+export function primeVoice(audible = true) {
+  if (!voiceSupported()) return;
+  const store = useVoiceStore.getState();
+  if (store.needsGesture) store.setNeedsGesture(false);
+  if (!audible) {
+    const u = new window.SpeechSynthesisUtterance("");
+    u.volume = 0;
+    window.speechSynthesis.resume?.();
+    window.speechSynthesis.speak(u);
+    return;
+  }
+  stopVoice();
+  store.setBlocked(null);
+  speaking = true;
+  utter("语音播报已打开", store.settings.voice, () => { speaking = false; drain(); });
+}
+
+let gestureListening = false;
+/**
+ * 开关开着、但浏览器还不让出声（刷新了页面、还没点过）：界面上写明，等第一次点击或按键时解锁，之后的播报照常念。
+ * 已经点过页面（navigator.userActivation.hasBeenActive）就不用等。
+ */
+export function waitForGesture() {
+  if (!voiceSupported() || gestureListening) return;
+  const nav = navigator as Navigator & { userActivation?: { hasBeenActive: boolean } };
+  if (nav.userActivation?.hasBeenActive) return;
+  gestureListening = true;
+  useVoiceStore.getState().setNeedsGesture(true);
+  const events = ["pointerdown", "keydown"] as const;
+  const onGesture = (e: Event) => {
+    // 输入法组字时的按键不算（等组完字的下一次按键或点击）
+    if (e.type === "keydown" && isImeComposing(e as KeyboardEvent)) return;
+    events.forEach(t => window.removeEventListener(t, onGesture, true));
+    gestureListening = false;
+    if (!useVoiceStore.getState().needsGesture) return;
+    useVoiceStore.getState().setNeedsGesture(false);
+    const s = useVoiceStore.getState().settings;
+    // 关着或静音时不出声；开着就念一句空话解锁（不打扰），后面新到的事件照常念
+    if (s.on) primeVoice(false);
+  };
+  events.forEach(t => window.addEventListener(t, onGesture, true));
 }
 
 /** 试播：用当前音色念一句示例（不进文字记录） */
@@ -193,5 +263,11 @@ export function useVoiceAlerts(poll: WatchPoll, enabled = true) {
   }, [view, enabled, settings]);
   // 关掉总开关或静音：没念完的停掉
   useEffect(() => { if (!settings.on || settings.muted) stopVoice(); }, [settings.on, settings.muted]);
+  // 刷新页面后开关仍开着：浏览器要等第一次点击或按键才让出声，先在界面上写明，点一下就恢复
+  const live = enabled && settings.on && !settings.muted;
+  useEffect(() => {
+    if (live) waitForGesture();
+    else if (useVoiceStore.getState().needsGesture) useVoiceStore.getState().setNeedsGesture(false);
+  }, [live]);
   useEffect(() => stopVoice, []);
 }
