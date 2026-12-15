@@ -14,7 +14,7 @@
  * 视图 `shortline_watch_replay`：
  * - `GET`（不带参数）→ 有帧的日子和每个面板支不支持回放；
  * - `GET ?date=YYYY-MM-DD` → 那天有哪些帧（时间列表）；
- * - `GET ?date=…&time=HH:MM` → 不晚于那一分钟的最近一帧（没有更早的帧时给最早的一帧，exact=false）；
+ * - `GET ?date=…&time=HH:MM` → 不晚于那一分钟的最近一帧（没有更早的帧时不返回未来帧）；现场帧到实际采集的那一分钟才看得到。
  * - `POST {action:"backfill", date?}` → 用已有数据回填那一天（只支持最近一个交易日，见 replay_backfill.ts）。
  */
 import fs from "node:fs";
@@ -88,9 +88,9 @@ export const REPLAY_PANELS: readonly ReplayPanel[] = [
   { id: "dragon", label: "龙头模式·实时", supported: true, reason: null },
   { id: "vane_today", label: "今日风向标 / 大盘风向标", supported: true, reason: null },
   { id: "gate", label: "开仓管理", supported: true, reason: null },
-  { id: "minute", label: "题材分时 / 题材日 K", supported: false, reason: "分时和日线不进帧（每个题材、每只票一条线，放不下）；回放时用实时接口取当天整条线，由页面按回放时刻截断" },
+  { id: "minute", label: "题材分时 / 题材日 K", supported: true, reason: null },
   { id: "auction", label: "竞价榜", supported: true, reason: null },
-  { id: "theme_members", label: "题材成分股", supported: false, reason: "成分股逐只的报价不留帧（一帧要存五千多只），回放时只有题材一级的读数" },
+  { id: "theme_members", label: "题材成分股", supported: true, reason: null },
   { id: "positions", label: "持仓管理", supported: false, reason: "持仓只在本机实时计算，不落帧（成交、持仓、金额不进任何留存的读数）" },
 ];
 export const REPLAY_START = "09:25";
@@ -166,6 +166,10 @@ export function frameAt(dataRoot: string, day: string, hm: string): { frame: Rep
   for (const f of frames) { if (f.t <= hm) hit = f; else break; }
   return hit ? { frame: hit, exact: hit.t === hm } : { frame: frames[0]!, exact: false };
 }
+/** 回填帧另有近似标记。现场帧必须到实际记录的分钟才能见到（迟到的帧不提前出现在更早的分钟） */
+export function visibleAt(f: ReplayFrame, date: string, hm: string): boolean {
+  return f.t <= hm && (f.rebuilt === true || Date.parse(f.at) <= Date.parse(`${date}T${hm}:59.999+08:00`));
+}
 
 export interface ReplayIndexView { days: { date: string; frames: number; first: string | null; last: string | null; rebuilt: number }[]; panels: readonly ReplayPanel[]; start: string }
 export interface ReplayDayView { date: string; times: string[]; rebuilt: number; panels: readonly ReplayPanel[]; reason: string | null }
@@ -181,29 +185,42 @@ export interface ReplayFrameView {
 
 export async function watchReplay(ctx: ServiceContext, query: Record<string, string>, deps: { fetch?: BoardFetch } = {}): Promise<ReplayIndexView | ReplayDayView | ReplayFrameView> {
   const { date, time } = query;
+  if (date !== undefined && !DATE.test(date)) throw new ServiceError("bad_query", "date 要写成 YYYY-MM-DD");
+  if (time !== undefined && !HM.test(time)) throw new ServiceError("bad_query", "time 要写成 HH:MM");
   if (date === undefined) {
     return {
       days: replayDays(ctx.dataRoot).map((d) => { const fs_ = readDay(ctx.dataRoot, d); return { date: d, frames: fs_.length, first: fs_[0]?.t ?? null, last: fs_[fs_.length - 1]?.t ?? null, rebuilt: fs_.filter((f) => f.rebuilt).length }; }).reverse(),
       panels: REPLAY_PANELS, start: REPLAY_START,
     };
   }
-  if (!DATE.test(date)) throw new ServiceError("bad_query", "date 要写成 YYYY-MM-DD");
   const frames = readDay(ctx.dataRoot, date);
   if (time === undefined) {
-    return { date, times: frames.map((f) => f.t), rebuilt: frames.filter((f) => f.rebuilt).length, panels: REPLAY_PANELS,
+    // 迟到的帧到真正采集那一分钟才可见；时间轴与按分钟读帧遵循同一边界
+    const start = Date.parse(`${date}T00:00:00+08:00`);
+    const times = [...new Set(frames.flatMap((f) => {
+      if (visibleAt(f, date, f.t)) return [f.t];
+      const minute = Math.floor((Date.parse(f.at) - start) / 60_000);
+      return minute >= 0 && minute < 1440 ? [`${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`] : [];
+    }))].sort();
+    return { date, times, rebuilt: frames.filter((f) => f.rebuilt).length, panels: REPLAY_PANELS,
       reason: frames.length ? null : `${date} 没有留下回放帧（那天盯盘页和持续监测都没开着；最近一个交易日可以回填）` };
   }
-  if (!HM.test(time)) throw new ServiceError("bad_query", "time 要写成 HH:MM");
-  const hit = frameAt(ctx.dataRoot, date, time);
-  if (!hit) throw new ServiceError("not_found", `${date} 没有回放帧`);
-  const upto = `${hit.frame.t}:59`;
+  const visible = frames.filter((f) => visibleAt(f, date, time));
+  const last = visible.at(-1);
+  if (!last) throw new ServiceError("not_found", `${date} 没有回放帧`);
+  const upto = `${time}:59`;
+  const cutoff = Date.parse(`${date}T${upto}.999+08:00`);
+  const auction = time >= "09:25" ? readAuction(ctx.dataRoot, date) : null;
   // 回填帧：昨日梯队、题材涨停、昨日风向标逐只的报价用分钟池补上（见 replay_minute_pool.ts）
-  const frame = await enrichRebuilt(ctx, hit.frame, date, deps.fetch);
+  const frame = await enrichRebuilt(ctx, last, date, deps.fetch);
   return {
-    date, time: hit.frame.t, exact: hit.exact, frame, panels: REPLAY_PANELS,
-    alerts: (await loadAlerts(ctx.dataRoot, date)).filter((a) => a.ts <= upto).slice(0, 200),
-    events: loadEvents(ctx.dataRoot, date).filter((e) => e.ts <= upto).sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 200),
-    auction: hit.frame.t >= "09:25" ? readAuction(ctx.dataRoot, date) : null,
+    date, time: last.t, exact: last.t === time, frame, panels: REPLAY_PANELS,
+    // 按时刻排好再截前 200 条：尾盘一阵密集的异动不把上午的挤掉
+    alerts: (await loadAlerts(ctx.dataRoot, date, upto)).slice(0, 200),
+    // 持仓那一类不进回放（个人的事件本来也不写进当天的公共事件文件，这里再挡一道）
+    events: loadEvents(ctx.dataRoot, date).filter((e) => !e.personal && e.kind !== "position" && e.ts <= upto && Date.parse(e.at) <= cutoff).sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 200),
+    // 现场定格的竞价榜到它算出来的那一刻才看得到；收盘后回填的那份照给
+    auction: auction && (auction.rebuilt || Date.parse(auction.as_of ?? "") <= cutoff) ? auction : null,
   };
 }
 /** 测试用 */
