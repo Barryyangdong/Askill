@@ -35,7 +35,7 @@ test("数据仓:定稿的日子第一次现算、齐了就存,之后直接读;�
   assert.equal((await view(ctx, { days: "20", date: "2026-12-08" }, signal) as { n: number }).n, 4, "参数顺序不同是同一份");
 });
 
-test("数据仓:今天要到 16:00 以后才存,盘中的读数不进仓", async () => {
+test("数据仓:今天要到 17:00(涨停池定稿)以后才存,盘中和收盘后池子还在变的读数不进仓", async () => {
   const ctx = ctxOf();
   let clock = at("2026-12-09T14:30:00");
   let runs = 0;
@@ -44,10 +44,13 @@ test("数据仓:今天要到 16:00 以后才存,盘中的读数不进仓", async
   await view(ctx, { date: "2026-12-09" }, signal);
   assert.equal(runs, 2, "盘中:每次现算");
   assert.equal(readArchive(ctx, "demo", { date: "2026-12-09" }), undefined);
-  clock = at("2026-12-09T16:05:00");
+  clock = at("2026-12-09T16:30:00");
+  await view(ctx, { date: "2026-12-09" }, signal);
+  assert.equal(readArchive(ctx, "demo", { date: "2026-12-09" }), undefined, "收盘后池子还在变:17:00 前不进仓");
+  clock = at("2026-12-09T17:05:00");
   await view(ctx, { date: "2026-12-09" }, signal);
   await view(ctx, { date: "2026-12-09" }, signal);
-  assert.equal(runs, 3, "定稿后:存了就读");
+  assert.equal(runs, 4, "定稿后:存了就读");
   assert.equal(daySettled("2026-12-10", clock), false, "未来的日子不算定稿");
 });
 
@@ -75,7 +78,7 @@ test("补数:新的日子先备;一天里每块都试,某块失败不挡别的;�
   await prepareOnce(ctx, signal, deps);
   assert.equal(floor, PREPARE_TIMEOUT_FLOOR_MS, "后台取数放宽时限");
   assert.equal(seen.filter((s) => s.startsWith("view:")).length, views.length, "页面块失败也接着做");
-  assert.ok(dayArchived(ctx, "2026-12-09"), "先备最新的(今天 16:00 后算定稿)");
+  assert.ok(dayArchived(ctx, "2026-12-09"), "先备最新的(今天 17:00 后算定稿)");
   assert.equal(dayArchived(ctx, "2026-12-08"), false);
   seen.length = 0;
   await prepareOnce(ctx, signal, deps);
@@ -84,7 +87,7 @@ test("补数:新的日子先备;一天里每块都试,某块失败不挡别的;�
   seen.length = 0;
   await prepareOnce(ctx, signal, { ...deps, windowOpen: () => false });
   assert.equal(seen.length, 0);
-  assert.deepEqual(daysToPrepare(["2026-12-08", "2026-12-09", "2026-12-10"], at("2026-12-09T15:00:00")), ["2026-12-08"], "今天没到 16:00、明天都不算");
+  assert.deepEqual(daysToPrepare(["2026-12-08", "2026-12-09", "2026-12-10"], at("2026-12-09T16:30:00")), ["2026-12-08"], "今天没到 17:00、明天都不算");
   assert.equal(daysToPrepare(Array.from({ length: 40 }, (_, i) => `2026-10-${String(i % 30 + 1).padStart(2, "0")}`), at("2026-12-09T20:00:00")).length <= PREPARE_DAYS, true);
 });
 

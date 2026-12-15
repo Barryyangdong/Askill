@@ -8,3 +8,5 @@ import pytest
 @pytest.fixture(autouse=True)
 def _isolated_throttle_dir(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("VRA_THROTTLE_DIR", str(tmp_path_factory.mktemp("throttle")))
+    # 定稿池子按日期存在数据根下(eastmoney.day_pool_dir):每个测试一个空目录,不读写仓库的 .local/
+    monkeypatch.setenv("VRA_DATA_ROOT", str(tmp_path_factory.mktemp("data-root")))

@@ -4,14 +4,15 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from common import EM_PUSH2_HOSTS, EM_PUSH2HIS_HOSTS, TZ_SH, UA, em_secid, norm_ticker  # noqa: E402
-from sources._http import em, em_json, last_raw_ref  # noqa: E402
+from common import EM_PUSH2_HOSTS, EM_PUSH2HIS_HOSTS, TZ_SH, UA, atomic_write_json, em_secid, norm_ticker  # noqa: E402
+from sources._http import current_capture, em, em_json, last_raw_ref  # noqa: E402
 
 
 def _multi_json(hosts: tuple, path: str, **kw):
@@ -582,13 +583,85 @@ def _settled_day(date: str) -> bool:
     return want < today or (want == today and now.strftime("%H:%M") >= _SETTLED_AFTER)
 
 
+# 🔴 收盘后上游还在改池子:2026-12-09 好当家(600467)炸板 8 次后 15:00:00 收盘那一刻回封,15:28 的涨停池里还没有它
+#    (还在炸板池),16:07 进了涨停池、开板次数记 7,17:32 再看成了 8。各进程各取各的,复盘侧栏(52)和盘面(53)就差了这一只。
+#    过了 _FINAL_AFTER(往日一律)这一天定稿:第一次取到的合并名单按日期存进共用数据区,之后所有进程、所有面板
+#    (盘面、天梯、近 5 天热度、情绪历史、每日复盘的涨停池)都读这一份,不再各取各的。
+_FINAL_AFTER = "17:00"   # 必须和编排器 settle_clock.ts 的 POOL_FINAL_HM 同值(有测试守着):快照、复盘数据仓都按它定稿
+_DAY_POOL_VERSION = 1
+
+
+def pool_is_final(date: str) -> bool:
+    """这一天的池子是否已定稿:往日,或今天过了 _FINAL_AFTER。"""
+    now = _now_sh()
+    want, today = str(date).replace("-", ""), now.strftime("%Y%m%d")
+    return want < today or (want == today and now.strftime("%H:%M") >= _FINAL_AFTER)
+
+
+def day_pool_dir() -> str:
+    """定稿池子的目录:编排器经 VRA_DATA_ROOT 交来的共用数据根(网站版是行情共用区)下的 shortline/day-pools;
+    没交就是仓库的 .local/。"""
+    root = os.environ.get("VRA_DATA_ROOT") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", ".local")
+    return os.path.join(os.path.abspath(root), "shortline", "day-pools")
+
+
+def day_pool_file(endpoint: str, date: str) -> str:
+    d = str(date).replace("-", "")
+    return os.path.join(day_pool_dir(), d[:4], f"{d}-{endpoint}.json")
+
+
+def _read_day_pool(endpoint: str, date: str) -> Optional[list]:
+    path = day_pool_file(endpoint, date)
+    try:
+        with open(path, "rb") as f:
+            content = f.read()
+        doc = json.loads(content)
+    except (OSError, ValueError):
+        return None
+    d = str(date).replace("-", "")
+    if not isinstance(doc, dict) or doc.get("version") != _DAY_POOL_VERSION or doc.get("endpoint") != endpoint or doc.get("date") != d:
+        return None
+    pool = doc.get("pool")
+    if not isinstance(pool, list):
+        return None
+    cap = current_capture()
+    if cap is not None:   # 证据照样有 raw 可查:存档原样落进这次运行的 raw/(标成中间产物,不冒充上游响应)
+        cap.record(content, "json", url=f"day-pool:{endpoint}/{d}", kind="extracted")
+    return pool
+
+
+def _day_pool_worth_saving(endpoint: str, date: str, pool: list) -> bool:
+    """空池不一定是真空:涨停池 / 昨日涨停池空 = 非交易日或数据还没出,不存;
+    炸板 / 跌停池真可能没有票,只在同一天的涨停池已经存过时才存空池。"""
+    if pool:
+        return True
+    return endpoint in ("getTopicZBPool", "getTopicDTPool") and os.path.exists(day_pool_file("getTopicZTPool", date))
+
+
+def _save_day_pool(endpoint: str, date: str, pool: list) -> None:
+    """原子写:并发的两个进程谁后写都是完整的一份(定稿后上游不再变,两份相同)。写不进去不影响这次取数。"""
+    try:
+        atomic_write_json(day_pool_file(endpoint, date), {"version": _DAY_POOL_VERSION, "endpoint": endpoint, "date": str(date).replace("-", ""),
+                                                          "saved_at": _now_sh().isoformat(timespec="seconds"), "pool": pool})
+    except OSError:
+        pass
+
+
 def _em_zt_api(endpoint: str, sort: str, date: str) -> list[dict]:
+    final = pool_is_final(date)   # 取数之前判定:取的那一刻还没定稿的名单不存
+    if final:
+        saved = _read_day_pool(endpoint, date)
+        if saved is not None:
+            return saved
     if not _settled_day(date):
         return _em_zt_api_once(endpoint, sort, date)
     merged: list = []
     for _ in range(_SETTLED_TRIES):
         merged.extend(_em_zt_api_once(endpoint, sort, date))
-    return _dedupe_pool(merged)
+    pool = _dedupe_pool(merged)
+    if final and _day_pool_worth_saving(endpoint, date, pool):
+        _save_day_pool(endpoint, date, pool)
+    return pool
 
 
 def _em_zt_api_once(endpoint: str, sort: str, date: str) -> list[dict]:

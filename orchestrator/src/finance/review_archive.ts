@@ -6,7 +6,7 @@
  * 面板就一直「正在取」。已经过去的日子,结果不会再变,算好一次就够。
  *
  * 规则:
- * - 只存**定稿**的日子:比今天早的交易日;今天要到 16:00 以后。今天盘中的读数不进仓。
+ * - 只存**定稿**的日子:比今天早的交易日;今天要到 17:00(涨停池定稿)以后。今天盘中的读数不进仓。
  * - **齐了**的结果(每个面板自己说什么叫齐,`ok`)永久存。
  * - 没齐的:只有后台补数(放宽了取数时限、已经尽力)算出来的才存,而且只管一阵 —— 往日 3 天、今天 20 分钟,
  *   到期就重算(后台补数到期后会再来补一次)。有的缺口是永久的(比如窗口伸到了源站早已不给、这台服务器又没存过的日子),不能因此每次都现算;
@@ -23,11 +23,17 @@ import path from "node:path";
 import { atomicWrite, readJsonIfExists } from "../fsutil.ts";
 import type { ServiceContext } from "../service.ts";
 import { clockOf } from "./shortline/intraday.ts";
+import { POOL_FINAL_HM } from "./shortline/settle_clock.ts";
 
-/** 口径变了就加一:旧文件的指纹对不上,不再命中。2 = 东财池子收盘日改成三次合并(之前可能存了缺行的名单) */
-export const ARCHIVE_VERSION = 2;
-/** 今天的读数要到这个时刻(北京时间)以后才算定稿 */
-export const TODAY_SETTLED_HM = "16:00";
+/** 口径变了就加一:旧文件的指纹对不上,不再命中。2 = 东财池子收盘日改成三次合并(之前可能存了缺行的名单);
+ *  3 = 涨停池类改到 17:00 定稿、按日期共用一份名单(之前 16:00 定稿,可能存了收盘后还在变的那份) */
+export const ARCHIVE_VERSION = 3;
+/**
+ * 今天的读数要到这个时刻(北京时间)以后才算定稿:和涨停池定稿同一个时刻(settle_clock.ts 的 POOL_FINAL_HM)。
+ * 复盘各面板几乎都带东财涨停 / 炸板 / 跌停池的读数,收盘后池子还在变(2026-12-04 实测连取 12 次有 3 次少 4 只;
+ * 2026-12-09 好当家 15:00 回封,15:28 还不在涨停池,之后才挪进来),取数层 17:00 起按日期共用一份名单,数据仓也等到那时。
+ */
+export const TODAY_SETTLED_HM = POOL_FINAL_HM;
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -62,7 +68,7 @@ export function archiveFile(root: string, id: string, query: Record<string, stri
   return path.join(root, "review-archive", day, `${id}-${sig}.json`);
 }
 
-/** 这一天定稿了没有(今天要到 16:00 以后) */
+/** 这一天定稿了没有(今天要到 TODAY_SETTLED_HM 以后) */
 export function daySettled(day: string, now = new Date()): boolean {
   const c = clockOf(now);
   return day < c.day || (day === c.day && c.hm >= TODAY_SETTLED_HM);

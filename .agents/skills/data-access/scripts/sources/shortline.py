@@ -15,6 +15,7 @@ import math
 import os
 import re
 import sys
+import time
 import unicodedata
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -341,8 +342,40 @@ def _check_required(kind: str, raw: list[dict]) -> None:
         bad = sum(1 for p in raw if p.get(f) in (None, "", "-") and _base(p) is not None)   # 代码无效的行本来就丢
         if bad:
             raise RuntimeError(f"东财{kind}池有 {bad} 行缺「{f}」,上游格式可能变了;不按默认值补")
-_POOL: dict[tuple[str, str], list[dict]] = {}
+_POOL: dict[tuple[str, str], tuple[list[dict], float, bool]] = {}   # (kind, 日期) → (行, 取到的时刻, 是否定稿)
 _FIELDS: dict[tuple[str, str], list[str]] = {}
+
+# ---------------------------------------------------------------- 定稿池子:同一交易日所有面板读同一份名单
+# 🔴 2026-12-09 实测:复盘侧栏涨停 52、盘面 53,差的是好当家(600467,炸板 8 次后 15:00:00 收盘那一刻回封)。
+#    东财 15:28 的涨停池里还没有它(还在炸板池),之后才挪进涨停池;常驻取数进程把 15:28 那份一直缓存到晚上,
+#    天梯用的是那份,盘面用的是后来另一个进程取的那份。
+#    现在:定稿的日子(往日,或今天过了 eastmoney._FINAL_AFTER)由 eastmoney._em_zt_api 按日期存一份、所有进程共读;
+#    没定稿的池子在进程里只复用 _LIVE_TTL 秒(一次请求里各面板读同一份,下一轮重新取),跨过定稿时刻立即作废。
+_LIVE_TTL = 30.0
+_KINDS = {"zt": ("getTopicZTPool", "fbt:asc"), "zb": ("getTopicZBPool", "fbt:asc"), "dt": ("getTopicDTPool", "fund:asc"),
+          "yzt": ("getYesterdayZTPool", "zs:desc")}
+
+
+def pool_is_final(day: str) -> bool:
+    """这一天的池子是否已定稿(定稿后所有面板读同一份存档)。"""
+    return em.pool_is_final(compact(day))
+
+
+def _day_raw(kind: str, d: str) -> tuple[list, bool]:
+    """某一天某一池的上游原始行 → (行, 是否定稿)。是否定稿在取数之前判定:取的那一刻还没定稿,就不当定稿缓存。"""
+    final = pool_is_final(d)
+    api, sort = _KINDS[kind]
+    return em._em_zt_api(api, sort, d), final
+
+
+def _cached(key: tuple[str, str]) -> Optional[list[dict]]:
+    hit = _POOL.get(key)
+    if hit is None:
+        return None
+    rows, at, final = hit
+    if final or (time.monotonic() - at < _LIVE_TTL and not pool_is_final(key[1])):
+        return rows
+    return None
 
 
 def _keys(raw: list) -> list[str]:
@@ -363,18 +396,20 @@ def raw_fields(kind: str, day: str) -> Optional[list[str]]:
 
 
 def pool(kind: str, day: str) -> list[dict]:
-    """某日某一池的明细(zt 涨停 / zb 炸板 / dt 跌停)。取数失败照样抛出,空池返回 [](由调用方决定空意味着什么)。"""
+    """某日某一池的明细(zt 涨停 / zb 炸板 / dt 跌停)。取数失败照样抛出,空池返回 [](由调用方决定空意味着什么)。
+    定稿的日子所有进程读同一份存档(见上面「定稿池子」)。"""
     d = compact(day)
     key = (kind, d)
-    if key not in _POOL:
-        api, sort, row = _API[kind]
-        raw = em._em_zt_api(api, sort, d)
+    rows = _cached(key)
+    if rows is None:
+        raw, final = _day_raw(kind, d)
         if raw:
             _FIELDS[key] = _keys(raw)
         _check_required(kind, raw)
+        row = _API[kind][2]
         rows = [r for r in (row(p) for p in raw) if r is not None]
-        _POOL[key] = rows
-    return _POOL[key]
+        _POOL[key] = (rows, time.monotonic(), final)
+    return rows
 
 
 def pools(day: str) -> Optional[dict]:
@@ -396,7 +431,7 @@ def zt_pool(day: str) -> Optional[list[dict]]:
         return None
 
 
-_SETTLED: dict[str, list[dict]] = {}
+_SETTLED: dict[str, tuple[list[dict], float, bool]] = {}   # 日期 → (行, 取到的时刻, 是否定稿)
 _SETTLED_NORET: dict[str, list[dict]] = {}   # 代码有效、但当天涨跌幅缺的行(只用来算覆盖率)
 
 
@@ -409,9 +444,10 @@ def settled_pool(day: str) -> Optional[list[dict]]:
     ⚠️ 只覆盖昨日**涨停**那批,不含昨日炸板股。
     """
     d = compact(day)
-    if d not in _SETTLED:
+    hit = _SETTLED.get(d)
+    if hit is None or not (hit[2] or (time.monotonic() - hit[1] < _LIVE_TTL and not pool_is_final(d))):
         try:
-            raw = em._em_zt_api("getYesterdayZTPool", "zs:desc", d)
+            raw, final = _day_raw("yzt", d)
         except Exception:  # noqa: BLE001
             return None
         if raw:
@@ -431,8 +467,9 @@ def settled_pool(day: str) -> Optional[list[dict]]:
             (rows if r["ret"] is not None else noret).append(r)
         if not rows:
             return None
-        _SETTLED[d], _SETTLED_NORET[d] = rows, noret
-    return _SETTLED[d]
+        _SETTLED[d], _SETTLED_NORET[d] = (rows, time.monotonic(), final), noret
+        return rows
+    return hit[0]
 
 
 def settled_cov(day: str, n: int, scope: Optional[Callable[[dict], bool]] = None) -> dict:

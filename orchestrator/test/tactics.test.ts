@@ -729,7 +729,7 @@ test("面板状态原样给页面：已下载、已算好、正在补哪一段�
 
 test("收盘后的定时任务：补成写一句结果，没补成抛出原因等重试，空面板只说明", async () => withRoot(async (ctx) => {
   const job = FINANCE_SCHEDULE.jobs.find((j) => j.id === "tactics_panel_update")!;
-  assert.deepEqual([job.at, job.defaultEnabled], ["16:45", true]);
+  assert.deepEqual([job.at, job.defaultEnabled], ["17:30", true]);
   assert.ok(job.at > FINANCE_SCHEDULE.jobs.find((j) => j.id === "shortline_close_fetch")!.at, "排在短线收盘取数之后（要用当天的涨停池快照）");
   const j = { ctx, signal };
 

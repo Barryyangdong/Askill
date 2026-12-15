@@ -317,11 +317,6 @@ export const FINANCE_SCHEDULE: ScheduleDef = {
       run: async (j) => (await import("./shortline/premarket.ts")).shortlinePremarket(j),
     },
     {
-      id: "shortline_close_fetch", label: "短线收盘取数", at: "15:35", defaultEnabled: true,
-      description: "A 股收盘后把当天定稿的每日情绪读数、昨日涨停股今日表现、涨停结构、事实表和连板天梯先取好存在本机:以后打开情绪历史、明日验证、涨停样本不用等,东财只留约一个月的数据也能一直攒下去。收盘后程序没开着的日子,下次启动或调度时会补取最近 5 个交易日(超出东财保留期的记为缺口)。不推送消息。",
-      run: async (j) => (await import("./shortline/close_fetch.ts")).shortlineCloseFetch(j),
-    },
-    {
       id: "close_digest", label: "收盘摘要", at: "15:40", defaultEnabled: true,
       description: "A 股收盘后:主要指数涨跌、涨停 / 炸板 / 跌停家数、最高连板、主力资金净流入和净流出前三的行业、龙虎榜上榜数。只列事实。",
       run: closeDigest,
@@ -343,13 +338,18 @@ export const FINANCE_SCHEDULE: ScheduleDef = {
       run: (j) => verdictDue(j),
     },
     {
-      id: "tactics_panel_update", label: "战法面板更新", at: "16:45", defaultEnabled: true,
+      id: "shortline_close_fetch", label: "短线收盘取数", at: "17:05", defaultEnabled: true,
+      description: "A 股涨停池定稿(17:00)后把当天定稿的每日情绪读数、昨日涨停股今日表现、涨停结构、事实表和连板天梯先取好存在本机:以后打开情绪历史、明日验证、涨停样本不用等,东财只留约一个月的数据也能一直攒下去。收盘后程序没开着的日子,下次启动或调度时会补取最近 5 个交易日(超出东财保留期的记为缺口)。不推送消息。",
+      run: async (j) => (await import("./shortline/close_fetch.ts")).shortlineCloseFetch(j),
+    },
+    {
+      id: "tactics_panel_update", label: "战法面板更新", at: "17:30", defaultEnabled: true,
       description: "A 股收盘后把战法回测用的日线面板补到当天(通达信盘后包,一个交易日约 10 秒),并合并当天的涨停池定稿快照;补到当天后接着取当天的龙虎榜、分钟线和除权股票的股本,再让面板把当天重算。排在短线收盘取数和旁路数据回补之后;当天的包还没发布、下载失败、或旁路数据还在补时写明原因,隔 10 分钟再试。面板还是空的不会自动回补历史。不推送消息。",
       // 动态导入:和上面几条同一个写法,不让定时清单的加载顺序牵扯到战法模块
       run: async (j) => (await import("./tactics.ts")).tacticsPanelJob(j),
     },
     {
-      id: "tactics_mode_books", label: "模式账本更新", at: "17:00", defaultEnabled: true,
+      id: "tactics_mode_books", label: "模式账本更新", at: "17:45", defaultEnabled: true,
       description: "A 股收盘后、战法面板更新之后,给所有启用记账的模式把模拟账本记到当天,并按规则算出次日计划(程序按用户自己的规则算,是虚拟账户,不是真实成交,不构成投资建议)。面板还没到当天、或当天的分钟线和龙虎榜还在取,就不记、写明原因,隔 10 分钟再试;没有启用记账的模式时什么都不做。不推送消息。",
       run: async (j) => (await import("./tactic_modes.ts")).tacticModeBooksJob(j),
     },

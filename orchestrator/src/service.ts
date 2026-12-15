@@ -76,6 +76,14 @@ export interface ServiceContext {
   fetchTimeoutFloorMs?: number;
 }
 
+/**
+ * 交给取数进程的数据根:取数层把定稿后不再变的公共数据(如按日期定稿的涨停池)存在这里,
+ * 常驻取数进程、单次取数进程、所有页面读同一份。
+ */
+export function marketDataEnv(ctx: Pick<ServiceContext, "dataRoot">): Record<string, string> {
+  return { VRA_DATA_ROOT: path.resolve(ctx.dataRoot) };
+}
+
 export function repoRootFromHere(): string {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 }
@@ -356,6 +364,7 @@ async function fetchEndpointCore(
     const authValue = ep.auth_env ? await authEnvValue(ep.auth_env, ctx.dataRoot) : undefined;
     if (ep.auth_env && authValue) extra[ep.auth_env] = authValue;
     if (process.env.VRA_ALLOW_INSECURE_TLS) extra.VRA_ALLOW_INSECURE_TLS = process.env.VRA_ALLOW_INSECURE_TLS;
+    Object.assign(extra, marketDataEnv(ctx));
     const timeout = Math.min(Math.max(Number(req.timeout_ms) || 180_000, 1_000, ctx.fetchTimeoutFloorMs ?? 0), 600_000);
     const t0 = Date.now();
     // 🔴 **必须是异步 spawn,不能用 spawnSync** —— spawnSync 会阻塞整个 Node 事件循环,
@@ -548,7 +557,7 @@ function fetchPool(ctx: ServiceContext, scriptsDir: string): PyWorkerPool | null
     const size = Math.min(Math.max(Math.trunc(Number(process.env.VRA_PYWORKER_SIZE)) || 3, 1), 4);
     pool = new PyWorkerPool({
       command: ctx.python, args: [path.join(scriptsDir, "fetch_endpoint.py"), "--serve"], cwd: ctx.repoRoot,
-      env: () => fetchEnv({}), size,
+      env: () => fetchEnv(marketDataEnv(ctx)), size,
       // 双进程形态(启动器拉起的常驻服务)一直备着一个:隔了很久才来的第一个请求也不用等 Python 启动
       keepWarm: backgroundInSeparateProcess() ? 1 : 0,
       log: (line) => console.error(line), redact: (s) => redact(s, 300),

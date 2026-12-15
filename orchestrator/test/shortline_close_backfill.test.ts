@@ -12,6 +12,7 @@ import {
 } from "../src/finance/shortline/close_backfill.ts";
 import { CLOSE_FETCH_ENDPOINTS } from "../src/finance/shortline/close_fetch.ts";
 import { clockOf } from "../src/finance/shortline/intraday.ts";
+import { POOL_FINAL_HM } from "../src/finance/shortline/settle_clock.ts";
 import type { ServiceContext } from "../src/service.ts";
 import { SNAPSHOT_SCHEMA, resetSnapshotMemory, snapshotKey } from "../src/snapshot.ts";
 
@@ -43,10 +44,10 @@ test("候选日:今天之前最近 5 个交易日", () => {
   assert.deepEqual(backfillCandidates(dates, "2026-11-30", 2), ["2026-11-26", "2026-11-27"]);
 });
 
-test("定稿判定:快照必须是那天 15:00(北京时间)之后取的", () => {
+test("定稿判定:快照必须是那天涨停池定稿(17:00 北京时间)之后取的", () => {
   const ctx = ctxOf();
   const day = "2026-11-27";
-  for (const t of CLOSE_FETCH_ENDPOINTS) writeSnap(ctx.dataRoot, t.endpoint, day, "2026-11-27T07:40:00.000Z");
+  for (const t of CLOSE_FETCH_ENDPOINTS) writeSnap(ctx.dataRoot, t.endpoint, day, "2026-11-27T09:40:00.000Z");
   writeSnap(ctx.dataRoot, "cn_shortline_daily", day, "2026-11-27T03:00:00.000Z");   // 盘中看过的版本
   resetSnapshotMemory();
   assert.deepEqual(missingCloseEndpoints(ctx.dataRoot, day), ["cn_shortline_daily"]);
@@ -56,12 +57,12 @@ test("定稿判定:+08:00 写法的快照按真实时刻比较,北京时间 10:3
   const ctx = ctxOf();
   const day = "2026-11-27";
   for (const t of CLOSE_FETCH_ENDPOINTS) writeSnap(ctx.dataRoot, t.endpoint, day, `${day}T10:30:00.000+08:00`);
-  writeSnap(ctx.dataRoot, "cn_shortline_daily", day, `${day}T15:36:00.000+08:00`);
+  writeSnap(ctx.dataRoot, "cn_shortline_daily", day, `${day}T17:06:00.000+08:00`);
   resetSnapshotMemory();
   const missing = missingCloseEndpoints(ctx.dataRoot, day);
   assert.deepEqual(missing, CLOSE_FETCH_ENDPOINTS.map((t) => t.endpoint).filter((e) => e !== "cn_shortline_daily"));
-  // 15:00 整点(含)以后算定稿;坏时间串当作没有
-  for (const t of CLOSE_FETCH_ENDPOINTS) writeSnap(ctx.dataRoot, t.endpoint, day, `${day}T15:00:00.000+08:00`);
+  // 17:00 整点(含)以后算定稿;坏时间串当作没有
+  for (const t of CLOSE_FETCH_ENDPOINTS) writeSnap(ctx.dataRoot, t.endpoint, day, `${day}T17:00:00.000+08:00`);
   writeSnap(ctx.dataRoot, "cn_shortline_daily", day, "not-a-time");
   resetSnapshotMemory();
   assert.deepEqual(missingCloseEndpoints(ctx.dataRoot, day), ["cn_shortline_daily"]);
@@ -71,8 +72,8 @@ test("只补缺的那几项;超出东财保留期的只记缺口;同一天补 3 
   const ctx = ctxOf();
   const today = "2026-11-30";
   // 11-26 已齐;11-27 缺两项;10-20 超出保留期
-  for (const t of CLOSE_FETCH_ENDPOINTS) writeSnap(ctx.dataRoot, t.endpoint, "2026-11-26", "2026-11-26T08:00:00.000Z");
-  for (const t of CLOSE_FETCH_ENDPOINTS.slice(2)) writeSnap(ctx.dataRoot, t.endpoint, "2026-11-27", "2026-11-27T08:00:00.000Z");
+  for (const t of CLOSE_FETCH_ENDPOINTS) writeSnap(ctx.dataRoot, t.endpoint, "2026-11-26", "2026-11-26T09:30:00.000Z");
+  for (const t of CLOSE_FETCH_ENDPOINTS.slice(2)) writeSnap(ctx.dataRoot, t.endpoint, "2026-11-27", "2026-11-27T09:30:00.000Z");
   resetSnapshotMemory();
   const { fetch, calls } = fakeFetch(ctx);
   const r = await closeBackfill(ctx, { today, tradingDates: ["2026-10-20", "2026-11-26", "2026-11-27", today], signal: new AbortController().signal, fetch });
@@ -163,10 +164,11 @@ test("15:00 以后按当天去要收盘数据:盘中取的快照不拿来充当�
   assert.equal(preSettleSnapshot(snap("2026-11-30T14:00:00.000+08:00"), "2026-11-30", "15:00+08:00", Date.parse("2026-11-30T14:30:00+08:00")), false, "还没收盘:盘中版本照用");
   assert.equal(preSettleSnapshot(snap("2026-11-27T16:00:00.000+08:00"), "2026-11-27", "15:00+08:00", at1510), false);
   assert.equal(preSettleSnapshot(snap("2026-11-30T14:00:00.000+08:00"), null, "15:00+08:00", at1510), false, "没给日期不管");
+  // 收盘取数的几个端点都读涨停池:收盘后池子还在变,定稿时刻跟涨停池(POOL_FINAL_HM,见 pool_final.test.ts)
   const reg = loadRegistry(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".."));
   for (const t of CLOSE_FETCH_ENDPOINTS) {
     const ep = (reg?.endpoints ?? []).find((e: { id?: string }) => e.id === t.endpoint) as { cache_settles_at?: string } | undefined;
-    assert.equal(ep?.cache_settles_at, "15:00+08:00", t.endpoint);
+    assert.equal(ep?.cache_settles_at, `${POOL_FINAL_HM}+08:00`, t.endpoint);
   }
 });
 

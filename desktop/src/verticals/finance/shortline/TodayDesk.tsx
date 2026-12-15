@@ -190,7 +190,8 @@ export function closeSteps(v: WatchView | null, r: IntradayResult | null): Step[
   return [
     { label: "15:00 收盘快照", state: close?.state === "saved" ? "done" : close?.state === "upcoming" ? "waiting" : "pending",
       note: close?.state === "saved" ? `${close.snapshot?.clock ?? ""} 存好` : close?.reason ?? "等收盘后自动存" },
-    { label: "涨停池与情绪四项", state: after("15:30") ? "done" : "pending", note: after("15:30") ? "收盘池已出，可以复盘" : "15:30 前后定稿" },
+    // 和后端涨停池定稿时刻同值（orchestrator settle_clock.ts 的 POOL_FINAL_HM）：之前上游还在改池子，各页读数可能差一两只
+    { label: "涨停池与情绪四项", state: after("17:00") ? "done" : "pending", note: after("17:00") ? "已定稿，各页读同一份名单" : "收盘后池子还在变，17:00 定稿" },
     { label: "龙虎榜、两融", state: after("18:00") ? "done" : "waiting", note: after("18:00") ? "已发布" : "通常 18:00 后齐，复盘里会标「还没出」" },
   ];
 }

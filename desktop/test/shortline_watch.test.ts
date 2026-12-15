@@ -262,3 +262,13 @@ test("数据抽屉:提示、各名单报价覆盖、时点快照(今天能补存
     assert.match(r.html(WatchDataDrawer, { open: false, onClose: noop, v: LIVE, intraday: { state: "loading" } }), /<aside class="today-drawer" hidden=""/);
   });
 });
+
+test("收盘定稿进度:涨停池 17:00 才标定稿(之前上游还在改池子,各页读数可能差一两只)", async () => {
+  await withRenderer(async (r) => {
+    const { closeSteps } = await r.load(`${DIR}/TodayDesk.tsx`);
+    const step = (clock: string) => (closeSteps({ ...LIVE, clock } as WatchView, null) as { label: string; state: string; note: string }[])
+      .find((s) => s.label === "涨停池与情绪四项")!;
+    assert.deepEqual([step("16:59:59").state, step("16:59:59").note], ["pending", "收盘后池子还在变，17:00 定稿"]);
+    assert.deepEqual([step("17:00:05").state, step("17:00:05").note], ["done", "已定稿，各页读同一份名单"]);
+  });
+});

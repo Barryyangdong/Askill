@@ -60,6 +60,9 @@ GAP_SHARE = 0.2                       # 前收对不上昨收的股票超过这�
 TAIL_DAYS = 4                         # 距今这么多个自然日内的 404 不记成「非交易日」，下次还会再试
 KNOWN = 10 ** 6                       # seen 的取值：链内才上市的股票，连板数不受链起点影响
 POOL_SNAPSHOT = "cn_shortline_board_ladder"
+# 涨停池当天几点定稿(北京时间):和取数层 eastmoney._FINAL_AFTER、编排器 POOL_FINAL_HM 同值。
+# 之前取的天梯快照是收盘后还在变的那份(2026-12-09 15:28 那份少了 15:00 回封的好当家),不合并进面板
+POOL_FINAL_HM = "17:00"
 POOL_MISSING = "本机没有这一天的涨停池定稿快照（东财涨停池只留约一个月，更早的日子取不回来）"
 
 
@@ -370,7 +373,7 @@ def load_pool_snapshots(root: Optional[Path] = None) -> dict[str, dict[str, dict
             if result.get("settled") is not True or not (result.get("ladder") or {}).get("available"):
                 continue
             fetched = str(snap.get("fetched_at") or "")
-            if fetched[:10] < day:
+            if not _after_pool_final(fetched, day):
                 continue
             if day in best and best[day][0] >= fetched:
                 continue
@@ -383,6 +386,18 @@ def load_pool_snapshots(root: Optional[Path] = None) -> dict[str, dict[str, dict
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return {day: value[1] for day, value in best.items()}
+
+
+def _after_pool_final(fetched_at: str, day: str) -> bool:
+    """快照是不是在那天涨停池定稿(POOL_FINAL_HM,北京时间)之后取的。时刻认不出就不认。"""
+    try:
+        at = datetime.fromisoformat(fetched_at.replace("Z", "+00:00"))
+        cut = datetime.fromisoformat(f"{day}T{POOL_FINAL_HM}:00+08:00")
+    except ValueError:
+        return False
+    if at.tzinfo is None:
+        return False
+    return at >= cut
 
 
 def _num(value: Any) -> Optional[float]:

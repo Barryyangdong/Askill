@@ -1,14 +1,14 @@
 /**
  * 收盘取数的跨日补取。
  *
- * 「短线收盘取数」只在当天 15:35 以后、程序开着时才跑:15:00 合盖、第二天才打开,昨天那次就永远不跑了,
+ * 「短线收盘取数」只在当天 17:05 以后、程序开着时才跑:15:00 合盖、第二天才打开,昨天那次就永远不跑了,
  * 而东财的涨停 / 炸板池只留约一个月 —— 漏一天就是历史序列里永久的空洞。
  *
  * 这里在两种时机检查最近 N 个(默认 5 个)交易日是否都已存好收盘定稿:
  * - 定时调度每一拍(程序启动后约 5 秒就有第一拍)顺带检查,30 分钟最多一次,交易时段内不做(不和盯盘抢东财限速);
  *   启动时在窗口里也不够:每取一个端点之前再看一次,进了交易时段(含 09:15 集合竞价)就停,剩下的下次再补;
  * - 当天的收盘取数跑完后。
- * 「已存好」= 这一天那几个端点都有取数快照,且快照是当天 15:00(北京时间)之后取的。缺哪个补哪个。
+ * 「已存好」= 这一天那几个端点都有取数快照,且快照是当天涨停池定稿(POOL_FINAL_HM,17:00 北京时间)之后取的。缺哪个补哪个。
  *
  * 超出东财保留期(约 28 个自然日)的日子不再去取,只记成缺口;同一天连续补取 3 次仍不全也记缺口,不再反复打上游。
  * 状态写在 <数据根>/shortline/close-backfill.json。补取在后台进行、同一时刻只有一个,不阻塞调度拍。
@@ -22,6 +22,7 @@ import { readSnapshot, snapshotKey } from "../../snapshot.ts";
 import { cachedCalendar } from "./calendar_cache.ts";
 import { CLOSE_FETCH_ENDPOINTS } from "./close_fetch.ts";
 import { clockOf, fetchTodayCalendar } from "./intraday.ts";
+import { beijingMs, POOL_FINAL_HM } from "./settle_clock.ts";
 
 export const CLOSE_BACKFILL_DAYS = 5;
 /** 东财涨停类池子约保留 29 个自然日;留一天余量 */
@@ -74,8 +75,8 @@ const shiftDays = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:
 
 /** 某个交易日还缺哪些端点的收盘定稿(快照不存在,或是收盘前取的) */
 export function missingCloseEndpoints(dataRoot: string, day: string): string[] {
-  // 快照时间有 `+08:00` 和 `Z` 两种写法,按字符串比会把北京时间上午的取数当成 15:00 之后:一律转成时刻再比
-  const closeMs = Date.parse(`${day}T15:00:00.000+08:00`);
+  // 快照时间有 `+08:00` 和 `Z` 两种写法,按字符串比会把北京时间上午的取数当成定稿之后:一律转成时刻再比
+  const closeMs = beijingMs(day, POOL_FINAL_HM);
   return CLOSE_FETCH_ENDPOINTS.filter((t) => {
     const snap = readSnapshot(dataRoot, snapshotKey(t.endpoint, "", { date: day }));
     const at = snap ? Date.parse(snap.fetched_at) : NaN;

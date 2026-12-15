@@ -561,7 +561,7 @@ test("隔了很久没记：最近 20 个交易日一天一步，更早的一步�
 
 test("收盘后的定时任务：排在面板更新之后；面板没到当天不记并写原因，到了才记；没有启用记账的不做事", async () => withRoot(async (ctx) => {
   const job = FINANCE_SCHEDULE.jobs.find((j) => j.id === "tactics_mode_books")!;
-  assert.deepEqual([job.at, job.defaultEnabled], ["17:00", true]);
+  assert.deepEqual([job.at, job.defaultEnabled], ["17:45", true]);
   assert.ok(job.at > FINANCE_SCHEDULE.jobs.find((j) => j.id === "tactics_panel_update")!.at, "排在战法面板更新之后");
   assert.match(job.description, /虚拟账户.*不构成投资建议/);
   const j = { ctx, signal };
