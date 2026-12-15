@@ -1,5 +1,8 @@
 """战法回测引擎：按日期顺序逐日喂面板，T 日收盘后选股、T+1 成交、逐日判卖点。
 
+行情是列式的（columnar.py：「交易日 × 股票」的数组）。盘后筛选先在数组上把全市场算一遍（vector.py），
+数组上拿不准或没有实现的条件，只对留下来的候选逐只判定；成交、卖出按持仓逐只算。
+
 没有前视：引擎是流式的，选股那一刻手里只有日期 ≤ T 的面板；日偏移取的是已经喂过的 T−1、T−2。
 条件遇到 null 是「缺数据」（三值逻辑），既不当满足也不当不满足，单独记进样本去向。
 成交口径（涨跌停价、税费）来自 limits.py，也就是 backtest/engines/china_a.py 的那一套。
@@ -9,12 +12,17 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any, Iterable, Iterator, Mapping, Optional
+from types import SimpleNamespace
+from typing import Any, Iterable, Mapping, Optional
+
+import numpy as np
 
 from backtest.tactics import extras, intraday
 from backtest.tactics.ast import catalog, condition_text
+from backtest.tactics.columnar import NotTyped, Rows
 from backtest.tactics.limits import EPS, fee_rates_on
 from backtest.tactics.panel import INDEX_KEY, KNOWN
+from backtest.tactics.vector import ROLL_MIN_DAYS, CumView, History, Vector
 
 HISTORY = 64            # 每只股票留多少根复权收盘（N 最大 60，加两天日偏移）
 WARMUP_DAYS = 70        # 回测起点之前要预热多少个面板日
@@ -95,34 +103,18 @@ class Sample:
     theme: Optional[str] = None      # 入选当天的主题材（题材退潮卖点用）
     rank: Optional[int] = None
     signal_time: Optional[int] = None
+    buy_amount: Optional[float] = None   # 买入日这只股票全天成交额（元）
+    open_amount: Optional[float] = None  # 买入日集合竞价成交额（元）；只有分钟池里的股票有
     buy_time: Optional[int] = None   # 盘中买入的时刻（HHMM）
     buy_group: Optional[int] = None  # 触发的是第几个买点组（从 0 数）
     legs: dict[int, Leg] = field(default_factory=dict)
-
-
-class _PanelRow(Mapping[str, Any]):
-    """只读面板行。同一交易日共用列索引，避免每只股票复制整张列字典。"""
-
-    __slots__ = ("_cols", "_row")
-
-    def __init__(self, cols: dict[str, int], row: list):
-        self._cols, self._row = cols, row
-
-    def __getitem__(self, key: str) -> Any:
-        return self._row[self._cols[key]]
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._cols)
-
-    def __len__(self) -> int:
-        return len(self._cols)
 
 
 @dataclass
 class DayCtx:
     idx: int
     date: str
-    rows: dict[str, Mapping[str, Any]]
+    rows: Mapping[str, Mapping[str, Any]]
     market: dict
     index: Optional[dict]
     pool_available: bool
@@ -201,10 +193,9 @@ THEME_COL = {"theme_pct": "pct", "theme_zt_count": "zt", "theme_dt_count": "dt",
              "theme_zt_chg_since_pool": "entry_chg", "theme_top_tie": "top_tie", "theme_leader_fading": "leader_fading"}
 ZERO_WHEN_ABSENT = ("theme_zt_count", "theme_max_lb", "theme_dt_count", "theme_size")
 HOLDING_INDS = ("hold_float_pct", "hold_peak_pct", "hold_drawdown_pct", "hold_days", "hold_no_high_days")
-ROLL_MIN_DAYS = 120
 
 
-class Engine:
+class Engine(Vector):
     def __init__(self, tactic: dict, config: Optional[Config] = None, starts: Optional[dict[str, Optional[str]]] = None):
         """tactic 必须已校验并 normalize 过。starts：指标分组 → 本机实际起始日（None = 完全没有）。"""
         self.t = tactic
@@ -227,8 +218,12 @@ class Engine:
         self.minute_for_order = len({"stop_loss", "trailing", "take_profit"} & self.exits.keys()) > 1
         self.recent: deque[DayCtx] = deque(maxlen=3)
         self.history_limit = HISTORY
-        self.hist: dict[str, deque] = {}
-        self.cum: dict[str, float] = {}
+        self.hist = History(self)               # 复权历史；几个引擎共用行情时指到同一份上
+        self.cum = CumView(self.hist)
+        self._vec_cache: dict = {}
+        self._vec_day = -2
+        self._pool_mask: Optional[np.ndarray] = None       # 最近一次筛选时没被股票池条件排除的股票（对照组的母体）
+        self.stats = {"days": 0, "candidates": 0, "slow_days": 0, "direct_days": 0}
         self.theme_hist: dict[str, deque] = {}
         self.idx = -1
         self.pending: list[Sample] = []
@@ -243,7 +238,6 @@ class Engine:
         self.timing_blocked_days = 0
         self.timing_missing_days = 0
         self.minute_missing_days = 0            # 要用分钟线判卖点、而那天这只持仓没有分钟线的「持仓·日」数
-        self.control_pool: Optional[list[str]] = None
         self.rank_missing = 0
         self.rank_by_code: dict[str, tuple[int, Any]] = {}
         self._fills: dict[tuple[str, int], dict] = {}
@@ -278,14 +272,19 @@ class Engine:
             self.prev_passed = set()
 
     def _ingest(self, day: dict) -> DayCtx:
+        store = day.get("_store")
+        if store is None:
+            raise TypeError("引擎只读列式面板：内存里的面板日先经 columnar.as_light() 再喂")
         self.idx += 1
-        cols = day["cols"]
-        index_by_col = {key: i for i, key in enumerate(cols)}
-        # 旧面板若缺列或重复列，仍沿用原读取方式。
-        rows: dict[str, Mapping[str, Any]] = {
-            r[0]: _PanelRow(index_by_col, r) if len(index_by_col) == len(cols) == len(r) else dict(zip(cols, r))
-            for r in day["rows"]
-        }
+        d = day["_d"]
+        h = self.hist
+        if h.s is None:
+            h.attach(store, d - self.idx)
+        if h.s is not store or d != h.d0 + self.idx:
+            raise RuntimeError("喂进来的交易日不连续，或中途换了另一份面板")
+        if h.e is self and self.history_limit and len(h.cum_rows) == self.idx:
+            h.advance(d, self.idx)
+        rows = Rows(store, d)
         table_raw, member = day.get("themes"), day.get("membership")
         invalid_themes = any(v and (v.get("approx") or (v.get("ref") or "") > day["date"])
                              for v in (table_raw, member))
@@ -293,30 +292,18 @@ class Engine:
             member = None  # 老面板可能带回投的成分，不参与历史决策
         modern = bool(table_raw and member)
         themes: dict[str, list[Mapping[str, Any]]] = {}
-        for code, row in rows.items():
-            if self.history_limit:
-                xr = row["xr"]
-                hist = self.hist.get(code)
-                if hist is None:
-                    hist = self.hist[code] = deque(maxlen=self.history_limit)
-                    self.cum[code] = 1.0
-                if xr is None:
-                    hist.clear()
-                    self.cum[code] = 1.0
-                else:
-                    self.cum[code] *= xr
-                cum = self.cum[code]
-                hist.append((self.idx, row["c"] * cum, row["o"] * cum if row["o"] > 0 else None, bool(row["zt"]),
-                             row["vol"] / cum if cum > 0 else row["vol"]))
-            if not modern and row["tags"] and row["zt"]:
-                for tag in row["tags"]:
+        if not modern:
+            tagged = np.flatnonzero(store.present[d] & (store.a["zt"][d] != 0) & (store.a["tags"][d] >= 0))
+            for j in tagged.tolist():
+                row = rows[store.codes[j]]
+                for tag in row["tags"] or ():
                     themes.setdefault(tag, []).append(row)
         table: dict[str, dict] = {}
         by_code: dict[str, list[str]] = {}
         members: dict[str, list[str]] = {}
         if modern and table_raw is not None and member is not None:
             tcols = table_raw["cols"]
-            table = {r[0]: dict(zip(tcols, r)) for r in table_raw["rows"]}
+            table = {r[0]: dict(zip(tcols, r)) for r in store.themes_rows(d) or []}
             by_code = member["by_code"]
             members = {name: member["themes"][name]["members"] for name in table if name in member["themes"]}
             for name, info in table.items():
@@ -340,6 +327,7 @@ class Engine:
                      bool((day.get("pool") or {}).get("available")), table, modern, by_code, members,
                      lead, day.get("minute"))
         self.recent.append(ctx)
+        self.stats["days"] += 1
         return ctx
 
     def _ctx(self, back: int) -> Optional[DayCtx]:
@@ -515,10 +503,11 @@ class Engine:
         return self._history_value(ind, c.param, code or "", ctx, c.back)
 
     def _market_rank(self, ctx: DayCtx) -> dict[str, int]:
+        """全市场涨幅名次（1 = 涨得最多；停牌、没有前收的不排）。涨幅从大到小，同值按代码。"""
         if "mkt_rank" not in ctx.cache:
-            live = [(-(r["c"] / r["pc"] - 1), code) for code, r in ctx.rows.items() if not r["halt"] and r["pc"] > 0]
-            live.sort()
-            ctx.cache["mkt_rank"] = {code: i + 1 for i, (_v, code) in enumerate(live)}
+            rank, live = self._rank_array(ctx)
+            at = np.flatnonzero(live)
+            ctx.cache["mkt_rank"] = dict(zip(self.hist.s.codes_arr[at].tolist(), rank[at].tolist()))
         return ctx.cache["mkt_rank"]
 
     def _zt_n(self, code: str, n: Optional[int], ctx: DayCtx, back: int) -> Optional[int]:
@@ -526,10 +515,26 @@ class Engine:
         return value if isinstance(value, int) else None
 
     def _market_ztn(self, ctx: DayCtx, n: int, back: int) -> Optional[int]:
+        """全市场（不含停牌）近 n 日涨停次数的最大值。"""
         key = ("mkt_ztn", n)
         if key not in ctx.cache:
-            counts = [v for v in (self._zt_n(code, n, ctx, back) for code, r in ctx.rows.items() if not r["halt"]) if v is not None]
-            ctx.cache[key] = max(counts) if counts else None
+            best: Optional[int] = None
+            got = None
+            if self._ctx(back) is ctx:
+                try:
+                    got = self._value_raw(SimpleNamespace(spec={"layer": "stock"}, ind="zt_count_n", back=back, param=n,    # type: ignore[arg-type]
+                                                          valid_from=""))
+                except NotTyped:
+                    got = None
+            if got is not None:
+                s, d = self.hist.s, self.hist.d0 + ctx.idx
+                value, null, _loose = got
+                counts = value[s.present[d] & (s.a["halt"][d] == 0) & ~null]
+                best = int(counts.max()) if len(counts) else None
+            else:
+                each = [v for v in (self._zt_n(code, n, ctx, back) for code, r in ctx.rows.items() if not r["halt"]) if v is not None]
+                best = max(each) if each else None
+            ctx.cache[key] = best
         return ctx.cache[key]
 
     def _in_theme(self, ind: str, n: Optional[int], code: str, row: Mapping[str, Any], ctx: DayCtx, back: int) -> Any:
@@ -650,32 +655,53 @@ class Engine:
 
     def screen(self, ctx: DayCtx, *, trace: Optional[dict[str, tuple]] = None) -> tuple[Optional[bool], list[str], list[str]]:
         """盘后选股层（股票池、择时、择题材、择股）对这一天的判定：(择时结果, 满足的代码, 因缺数据无法判定的代码)。
-        择时不满足时后两项为空；停牌的股票不参与。不排序、不去连续入选。"""
-        if self.control_pool is not None:
-            self.control_pool.clear()
+        择时不满足时后两项为空；停牌的股票不参与。不排序、不去连续入选。
+
+        先在数组上把全市场算一遍（`_prefilter`）：确定不满足的直接剔掉；条件全都在数组上算准了、又没有择题材条件时
+        当场出结果，否则只对留下来的候选逐只判定。要逐只留痕（trace）时不剔，全部逐只判定。"""
+        self._pool_mask = None
         timing = combine((self._eval(c, None) for c in self.timing), self.t["timing"]["mode"])
         if timing is False:
             return False, [], []
+        s = self.hist.s
+        current = ctx.idx == self.idx
+        plan = self._prefilter(ctx) if trace is None and current else None
+        pool: Optional[np.ndarray] = None
+        if plan is not None:
+            cand, self._pool_mask, direct = plan
+            if direct is not None:
+                self.stats["direct_days"] += 1
+                ok, lost = direct
+                if timing is None:
+                    ok, lost = np.zeros_like(ok), ok | lost
+                return timing, s.codes_arr[ok].tolist(), s.codes_arr[lost].tolist()
+            codes = s.codes_arr[cand].tolist()
+        else:
+            self.stats["slow_days"] += 1
+            d = self.hist.d0 + ctx.idx
+            codes = s.codes_arr[s.present[d] & (s.a["halt"][d] == 0)].tolist()
+            if current:
+                pool = np.zeros(len(s.codes), dtype=np.bool_)
+        self.stats["candidates"] += len(codes)
+        rows = ctx.rows
         passed: list[str] = []
         missing: list[str] = []
         stock_mode = self.t["stock"]["mode"]
-        for code, row in ctx.rows.items():
-            if row["halt"]:
-                continue
+        for code in codes:
             excluded = combine((self._eval(c, code) for c in self.pool_exclude), "any") if self.pool_exclude else False
             if excluded:
                 if trace is not None:
                     trace[code] = (False, None, None)
                 continue
+            if excluded is False and pool is not None:
+                pool[s.code_at[code]] = True
             stock = combine((self._eval(c, code) for c in self.stock), stock_mode)
-            if excluded is False and self.control_pool is not None:
-                self.control_pool.append(code)
             admitted = None if excluded is None else True
             if stock is False:
                 if trace is not None:
                     trace[code] = (admitted, False, None)
                 continue
-            theme = self._theme_result(ctx, code, row)
+            theme = self._theme_result(ctx, code, rows[code])
             if trace is not None:
                 trace[code] = (admitted, stock, theme)
             if theme is False:
@@ -684,17 +710,34 @@ class Engine:
                 missing.append(code)
             else:
                 passed.append(code)
+        if pool is not None:
+            self._pool_mask = pool
         return timing, passed, missing
 
     def ranked(self, codes: Iterable[str]) -> list[tuple[str, Any]]:
-        """按排序依据排好：[(代码, 排序读数)]。读数缺的排在最后，同值按代码。"""
+        """按排序依据排好：[(代码, 排序读数)]。读数缺的排在最后，同值按代码。
+        候选多、读数能在数组上取准时在数组上排（读数和逐只取的逐位相同）。"""
+        codes = list(codes)
         sign = -1 if self.t["rank"]["dir"] == "desc" else 1
-        keyed = []
-        for code in codes:
-            v = self.value(self.rank, code)
-            keyed.append((v is None, sign * v if v is not None else 0, code, v))
-        keyed.sort(key=lambda k: k[:3])
-        return [(k[2], k[3]) for k in keyed]
+        ctx = self._ctx(0)
+        got = None
+        if len(codes) > 8 and ctx is not None and ctx.idx == self.idx and self.rank.back == 0:
+            got = self._value_arr(self.rank)
+        if got is None or isinstance(got[0], str) or got[2]:
+            keyed = []
+            for code in codes:
+                v = self.value(self.rank, code)
+                keyed.append((v is None, sign * v if v is not None else 0, code, v))
+            keyed.sort(key=lambda k: k[:3])
+            return [(k[2], k[3]) for k in keyed]
+        value, null, _loose = got
+        s = self.hist.s
+        at = np.fromiter((s.code_at[code] for code in codes), dtype=np.int64, count=len(codes))
+        v, lost = value[at], null[at]
+        score = np.where(lost, 0, sign * v.astype(np.float64) if v.dtype.kind != "f" else sign * v)
+        order = np.lexsort((at, score, lost))
+        return [(s.codes[j], None if gone else val)
+                for j, val, gone in zip(at[order].tolist(), v[order].tolist(), lost[order].tolist())]
 
     def _select(self, ctx: DayCtx, record: bool) -> None:
         timing, passed, missing = self.screen(ctx)
@@ -822,9 +865,9 @@ class Engine:
         fill = self.t["fill"]
         slip = self.cfg.slippage
         row: Mapping[str, Any] = ctx.rows.get(s.code) or {}
-        if not row:
-            return "no_buy_data", 0.0
-        if row["halt"]:
+        if not row or row["halt"]:
+            # 这一天的面板已经有了、只是没有这只股票的行：盘后包不收停牌的股票，按停牌算（不是缺行情）。
+            # 面板还没到买入日的情况由 finish() 记成 no_buy_data。
             return "halted", 0.0
         if self.groups:
             me = self.minute_of(ctx, s.code)
@@ -849,6 +892,9 @@ class Engine:
         fill = self.t["fill"]
         row = ctx.rows[s.code]
         s.status, s.buy_date, s.buy_px, s.buy_idx = "filled", ctx.date, buy, ctx.idx
+        s.buy_amount = row.get("amt")
+        auc = row.get("auc")
+        s.open_amount = auc * 100 * row["o"] if auc and row["o"] > 0 else None
         info = self._fills.pop((s.code, ctx.idx), None)
         if ctx.index:
             s.bench_buy = ctx.index["o"] if fill["at"] == "open" else ctx.index["c"]
@@ -910,6 +956,19 @@ class Engine:
         # 开盘封在跌停、盘中打开过：按收盘价卖（日线看不到打开的时刻）
         if row["dn"] is not None and row["h"] > row["dn"] + EPS and self._can_sell(row["c"], row):
             return row["c"], "close"
+        return None
+
+    def _sell_after_block(self, row: Mapping[str, Any], minute: Optional[intraday.Minute],
+                          after: Optional[int]) -> Optional[tuple[float, Optional[int]]]:
+        """盘中卖点触发时封在跌停：当天晚些时候能不能卖出去。→ (价, HHMM 或 None)；None = 当天卖不掉。"""
+        if minute is not None:
+            for j, stamp in enumerate(minute.t):
+                if stamp > intraday.LAST_FILL:
+                    break
+                if stamp > (after or 0) and self._can_sell(minute.o[j], row):
+                    return minute.o[j], stamp
+        if row["dn"] is not None and row["h"] > row["dn"] + EPS and self._can_sell(row["c"], row):
+            return row["c"], None
         return None
 
     def _close(self, s: Sample, leg: Leg, ctx: DayCtx, px: float, at: str, reason: str) -> None:
@@ -978,6 +1037,8 @@ class Engine:
                 source = leg.peak if rule == "trailing" else buy
                 level = source / factor * (1 + (1 if up else -1) * self.exits[rule]["pct"] / 100)
                 thresholds.append((rule, level, up))
+        lines: list[tuple[int, int, int, float, str]] = []
+        uncovered = False
         for rule, level, up in thresholds:
             def crossed(price: float) -> bool:
                 return price >= level - EPS if up else price <= level + EPS
@@ -993,15 +1054,34 @@ class Engine:
                         opened = minute.o[j]
                         break
                 if not stamp:
-                    leg.ambiguous = True  # 分钟路径没覆盖日线极值
+                    uncovered = True  # 分钟路径没覆盖日线极值（逐笔里少了那一笔）
             if crossed(opened):
                 step = 0
-            hits.append((stamp, step, int(up), opened if not step else level, rule))
+            lines.append((stamp, step, int(up), opened if not step else level, rule))
+        if uncovered:
+            # 有一条线在分钟线里找不到触发的那一分钟（逐笔少了那一笔）：它的时刻不明，不能当成「最早」。
+            # 这一天几条价格线之间改用日线规矩排：开盘就越线的先，向下的先，向下的线里高的先。
+            lines = []
+            for rule, level, up in thresholds:
+                if (row["h"] >= level - EPS) if up else (row["l"] <= level + EPS):
+                    gap = (row["o"] >= level - EPS) if up else (row["o"] <= level + EPS)
+                    lines.append((0, int(not gap), int(up), row["o"] if gap else level, rule))
+        hits.extend(lines)
         if not hits:
             return None
         first = min(h[:2] for h in hits)
         simultaneous = [h for h in hits if h[:2] == first]
-        if len(simultaneous) > 1 or (first[0] == 0 and len(hits) > 1):
+        if len(simultaneous) > 1:
+            unordered = simultaneous
+        elif first[0] == 0 and len(hits) > 1 and not (first[1] == 0 and simultaneous[0] in lines):
+            unordered = hits                      # 没有时刻可比；日线开盘就越线的那条除外，开盘一定最先
+        else:
+            unordered = []
+        # 先后比不出来、而且谁先谁后会改变结果的才算冲突：一上一下（止盈对止损）、有时刻的和没时刻的混在一起、
+        # 或牵涉分时均价 / 盘中风控这类不是固定价位的卖点。两条都向下的价格线（止损、移动止损）不算：
+        # 价格往下走一定先碰到高的那条。
+        if unordered and (len({h[2] for h in unordered}) > 1 or len({bool(h[0]) for h in unordered}) > 1
+                          or any(h not in lines for h in unordered)):
             leg.ambiguous = True
         # 同一根内按向下优先；两条提前挂好的止损线由高到低穿越。
         chosen = min(simultaneous, key=lambda h: (h[2], -h[3] if h[1] and not h[2] else h[3], h[4]))
@@ -1052,10 +1132,19 @@ class Engine:
                     done = True
             # 2) 有逐分钟路径则先按时间，比不出顺序时按保守规则处理。
             if not done:
-                trigger = self._intraday_exit(leg, buy, f, row, self.minute_of(ctx, s.code) if ctx.minute else None, vwap_hit)
+                minute = self.minute_of(ctx, s.code) if ctx.minute else None
+                trigger = self._intraday_exit(leg, buy, f, row, minute, vwap_hit)
                 if trigger is not None:
                     price, reason, at = trigger
-                    if self._can_sell(price, row):
+                    sellable = self._can_sell(price, row)
+                    if not sellable:
+                        # 触发那一刻封在跌停卖不出。和开盘卖单同一条规矩：当天后面打开了就当天卖，
+                        # 有分钟线按打开后第一根能卖的开盘价，没有就按收盘价；一直没打开才顺延到次日。
+                        later = self._sell_after_block(row, minute, at)
+                        if later is not None:
+                            price, at = later
+                            sellable = True
+                    if sellable:
                         self._close(s, leg, ctx, price, "close", reason)
                         leg.sell_time = at
                     else:

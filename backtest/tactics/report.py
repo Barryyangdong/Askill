@@ -7,17 +7,21 @@ import math
 import os
 import random
 import statistics
+import sys
 import time
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, Optional, TypeVar
 
-from backtest.tactics import extras, panel
+import numpy as np
+
+from backtest.tactics import columnar, extras, panel
 from backtest.tactics.ast import normalize, render, render_text, validate
 from backtest.tactics.engine import (EXIT_REASON, FUNNEL_LABEL, FUNNEL_ORDER, NEVER, WARMUP_DAYS, Config, DayCtx, Engine,
                                      Leg, Sample)
 from backtest.tactics.nav import NavPath
+from backtest.tactics.vector import PERM_HEAD, shuffled_head
 
 T = TypeVar("T")
 MIN_SAMPLES = 20          # 少于这么多笔，均值类读数不出
@@ -202,45 +206,6 @@ def _features(row: Mapping[str, Any]) -> Optional[tuple[float, float]]:
     return math.log2(cap), math.log2(amount)
 
 
-def _match_day(ctx: DayCtx, pool: list[str], selected: list[Sample]) -> dict[str, dict[str, str]]:
-    """仅以收盘已知的特征匹配。日内两组各自不放回，不以次日成交或收益补选。"""
-    chosen = {s.code for s in selected}
-    rest = sorted(code for code in pool if code not in chosen)
-    random.Random(ctx.date).shuffle(rest)
-    pairs = {s.code: {"pool": code} for s, code in zip(selected, rest)}
-    targets = {s.code: _features(ctx.rows[s.code]) for s in selected}
-    if not any(targets.values()):
-        return pairs
-    buckets: dict[tuple, list[tuple[str, float, float]]] = {}
-    needed = {(ctx.rows[code].get("board"), ctx.rows[code].get("zt")) for code, target in targets.items() if target}
-    for code in rest:
-        row = ctx.rows[code]
-        if (row.get("board"), row.get("zt")) not in needed:
-            continue
-        values = _features(row)
-        if values and row.get("board") and row.get("zt") is not None:
-            x, y = values
-            key = (row["board"], row["zt"], math.floor(x), math.floor(y))
-            buckets.setdefault(key, []).append((code, x, y))
-    used: set[str] = set()
-    for pick in selected:
-        values = targets[pick.code]
-        if values is None:
-            continue
-        target = ctx.rows[pick.code]
-        a, b = values
-        candidates = ((abs(x-a) + abs(y-b), code)
-                      for i in range(math.floor(a)-1, math.floor(a)+2)
-                      for j in range(math.floor(b)-1, math.floor(b)+2)
-                      for code, x, y in buckets.get((target.get("board"), target.get("zt"), i, j), [])
-                      if code not in used and abs(x-a) <= 1 and abs(y-b) <= 1)
-        best = min(candidates, default=None)
-        if best:
-            used.add(best[1])
-            pairs.setdefault(pick.code, {})["matched"] = best[1]
-    return pairs
-
-
 @dataclass(slots=True)
 class _Outcome:
     code: str
@@ -261,7 +226,6 @@ class _ResearchEngine(Engine):
         minute = self.needs_minute or self.minute_for_order
         self.history_limit = self.required_history() if minute or any(c.ind in history_inds for c in conditions) else 0
         self.lookback = max([int(minute)] + [c.back for c in conditions])
-        self.control_pool = []
         self._probes: dict[tuple[str, str], dict[str, Sample]] = {}
         self.controls: dict[tuple[str, str], dict[str, _Outcome]] = {}
         self.later: list[Sample] = []
@@ -289,7 +253,7 @@ class _ResearchEngine(Engine):
         if first == len(self.samples):
             return
         selected = self.samples[first:]
-        matched = _match_day(ctx, self.control_pool or [], selected)
+        matched = self._match(ctx, selected)
         for s in selected:
             delayed, variant = replace(s, legs={}), replace(s, legs={})
             self.later.append(delayed)
@@ -301,6 +265,67 @@ class _ResearchEngine(Engine):
                 probes[kind] = peer
                 self.baseline.pending.append(peer)
             self._probes[(ctx.date, s.code)] = probes
+
+    def _match(self, ctx: DayCtx, selected: list[Sample]) -> dict[str, dict[str, str]]:
+        """给当天每个入选样本配两个对照：pool = 股票池里随机一只（按日期定种子洗牌，不放回）；
+        matched = 同板块、同涨停状态、流通市值和成交额都在一倍以内最接近的一只（不放回）。
+        只用收盘已知的特征，不以次日成交或收益补选。先在数组上把候选缩到特征相近的几只，再逐只精确比。"""
+        s, d = self.hist.s, self.hist.d0 + self.idx
+        pool = self._pool_mask
+        if pool is None:
+            return {}
+        mask = pool.copy()
+        for pick in selected:
+            mask[s.code_at[pick.code]] = False
+        rest_at = np.flatnonzero(mask)
+        if len(selected) <= PERM_HEAD:
+            head = shuffled_head(ctx.date, len(rest_at))
+            rest = [s.codes[int(rest_at[k])] for k in head[:len(selected)]]
+        else:
+            rest = s.codes_arr[rest_at].tolist()
+            random.Random(ctx.date).shuffle(rest)
+        pairs = {pick.code: {"pool": code} for pick, code in zip(selected, rest)}
+        targets = {pick.code: _features(ctx.rows[pick.code]) for pick in selected}
+        if not any(targets.values()):
+            return pairs
+        a = s.a
+        fs, cl, amt = a["fs"][d], a["c"][d], a["amt"][d]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            cap = np.where(~np.isnan(fs) & (fs != 0), fs * cl / 1e4, a["float_cap"][d])
+            ok = mask & (cap > 0) & (amt > 0) & (a["board"][d] >= 0)
+            X = np.log2(np.where(ok, cap, 1.0))
+            Y = np.log2(np.where(ok, amt, 1.0))
+        board, zt = a["board"][d], a["zt"][d]
+        used = np.zeros(len(s.codes), dtype=np.bool_)
+        for pick in selected:
+            values = targets[pick.code]
+            if values is None:
+                continue
+            j0 = s.code_at[pick.code]
+            x0, y0 = values
+            near = ok & ~used & (board == board[j0]) & (zt == zt[j0]) & (np.abs(X - x0) <= 1 + 1e-6) & (np.abs(Y - y0) <= 1 + 1e-6)
+            idx = np.flatnonzero(near)
+            if not len(idx):
+                continue
+            approx = np.abs(X[idx] - x0) + np.abs(Y[idx] - y0)
+            best: Optional[tuple[float, str]] = None
+            for k in np.argsort(approx, kind="stable").tolist():
+                if best is not None and approx[k] > best[0] + 1e-6:
+                    break
+                code = s.codes[int(idx[k])]
+                exact = _features(ctx.rows[code])
+                if exact is None:
+                    continue
+                x, y = exact
+                if abs(x - x0) <= 1 and abs(y - y0) <= 1 and math.floor(x0) - 1 <= math.floor(x) <= math.floor(x0) + 1 \
+                        and math.floor(y0) - 1 <= math.floor(y) <= math.floor(y0) + 1:
+                    item = (abs(x - x0) + abs(y - y0), code)
+                    if best is None or item < best:
+                        best = item
+            if best:
+                used[s.code_at[best[1]]] = True
+                pairs.setdefault(pick.code, {})["matched"] = best[1]
+        return pairs
 
     def needs_followup(self) -> bool:
         """默认持有档结束后，其余档位、顺延单、延期对照与匹配对照可能仍在持有。"""
@@ -372,9 +397,8 @@ def run_days(tactic: dict, days: Iterable[dict], start: str, end: str, *, config
     """
     t = normalize(tactic)
     engine = _ResearchEngine(t, config, starts)
-    ordered = list(days) if not isinstance(days, list) else days
-    dates = [d["date"] for d in ordered]
-    before = [d for d in dates if d < start]
+    ordered = list(columnar.as_light(days))
+    before = [d["date"] for d in ordered if d["date"] < start]
     seed_day = before[-1] if before else None
     for day in ordered:
         d = day["date"]
@@ -409,15 +433,28 @@ def _audit(engine: Engine, t: dict, trades: list[dict], samples: list[dict], cro
     controls = _control_audit(engine, trades, stress)
     windows = []
     days = engine.event_days
+    open_days = {x["event_date"] for x in samples if x["status"] == "holding"}
+    settled = [tr for tr in trades if tr["event_date"] not in open_days]
     # 固定日历窗口，不使用跨出窗口后才知道的卖价。
     for i in range(0, len(days), 21):
         span = days[i:i+21]
         group = [tr for tr in trades if span[0] <= tr["event_date"] <= tr["sell_date"] <= span[-1]]
+        # 上面这组只收「窗内买、窗内卖完」的，拿得久的单子（多半是赚的）会被漏掉，均值偏低。
+        # event_* 按信号日归窗，卖在窗外的也算进它出信号的那一窗；当天还有没了结的样本的信号日整天不计。
+        whole = [tr for tr in trades if span[0] <= tr["event_date"] <= span[-1] and tr["event_date"] not in open_days]
         windows.append({"start": span[0], "end": span[-1], "n": len(group), "days": len(span),
                         "avg_pct": _r(sum(x["ret"] for x in group) / len(group)) if len(group) >= MIN_SAMPLES else None,
-                        "win_pct": _r(100 * sum(x["ret"] > 0 for x in group) / len(group)) if group else None})
+                        "win_pct": _r(100 * sum(x["ret"] > 0 for x in group) / len(group)) if group else None,
+                        "event_n": len(whole),
+                        "event_avg_pct": _r(sum(x["ret"] for x in whole) / len(whole)) if len(whole) >= MIN_SAMPLES else None,
+                        "event_win_pct": _r(100 * sum(x["ret"] > 0 for x in whole) / len(whole)) if whole else None})
     filled = sum(s["buy_price"] is not None for s in samples)
     known = sum(s["status"] not in ("no_buy_data", "no_minute") for s in samples)
+    day_amounts = sorted(s["buy_day_amount"] for s in samples if s.get("buy_day_amount"))
+    open_amounts = sorted(s["open_auction_amount"] for s in samples if s.get("open_auction_amount"))
+
+    def cut(values: list[float], q: float) -> Optional[float]:
+        return _r(values[min(len(values) - 1, int(len(values) * q))] / 1e4) if len(values) >= MIN_SAMPLES else None
     return {**audit_metadata(t, None, engine.cfg),
             "rank_missing": engine.rank_missing, "stock_count": len(by_code),
             "day_equal_pct": _r(statistics.mean(statistics.mean(v) for v in by_day.values())) if n >= MIN_SAMPLES else None,
@@ -428,8 +465,20 @@ def _audit(engine: Engine, t: dict, trades: list[dict], samples: list[dict], cro
             "fill_unknown": len(samples) - known,
             "ambiguous": sum(bool(s.get("ambiguous")) for s in samples),
             "ci_note": "模拟成交率排除缺行情及缺分钟线、无法判断的样本。90% 区间按信号日聚类，连续信号日分块重采样 500 次。少于 20 笔或 5 个日期不展示区间。"
-                       "按贡献剔除最佳日、最佳股票。滑点压力按原成交重估。延迟和执行对照重新模拟成交。分窗每 21 个交易日，仅统计窗内已退出样本。",
-            "controls": controls, "stress": stress, "windows": windows, "cross_boundary": cross_boundary}
+                       "按贡献剔除最佳日、最佳股票。滑点压力按原成交重估。延迟和执行对照重新模拟成交。分窗每 21 个交易日，原数字仅统计窗内已退出样本，另列按信号日归窗的数字。",
+            "controls": controls, "stress": stress, "windows": windows, "cross_boundary": cross_boundary,
+            # 区间末尾几天的信号，卖得快的（多半是止损）已经计入、还拿着的没计入，均值会被拉偏：
+            # 这里给出「有样本还没了结的信号日整天不计」之后的均值，和主统计对照着看。
+            "tail": {"open_days": len(open_days), "n": len(settled),
+                     "avg_pct": _r(sum(x["ret"] for x in settled) / len(settled)) if len(settled) >= MIN_SAMPLES else None,
+                     "note": "当天还有样本没了结的信号日整天不计后的逐笔均值。和主统计差得多，说明区间末尾只算了卖得快的那几笔。"},
+            # 回测假设想买多少都能按开盘价买到。这里列出买入日的成交额，资金量大了自己对照。单位：万元。
+            "liquidity": {"n": len(day_amounts), "day_amount_p10": cut(day_amounts, 0.1), "day_amount_median": cut(day_amounts, 0.5),
+                          "open_n": len(open_amounts), "open_amount_p10": cut(open_amounts, 0.1),
+                          "open_amount_median": cut(open_amounts, 0.5),
+                          "note": "买入日全天成交额与开盘集合竞价成交额的中位数和 10% 分位（万元，各自不足 20 笔不出）。"
+                                  "回测不限制买入量，按开盘价买的实际能买到的量受集合竞价成交额限制；"
+                                  "竞价成交额只有分钟池里的股票（近三个交易日触及过涨停）有。"}}
 
 
 def build(engine: Engine, t: dict, oos_ratio: float, *, consume: bool = False) -> dict:
@@ -451,7 +500,8 @@ def build(engine: Engine, t: dict, oos_ratio: float, *, consume: bool = False) -
     for s in samples:
         view: dict[str, Any] = {"event_date": s.event_date, "code": s.code, "name": s.name, "buy_date": s.buy_date,
                                 "buy_price": _r(s.buy_px, 3), "buy_time": s.buy_time, "buy_group": s.buy_group,
-                                "theme": s.theme, "signal_time": s.signal_time, "rank": s.rank}
+                                "theme": s.theme, "signal_time": s.signal_time, "rank": s.rank,
+                                "buy_day_amount": s.buy_amount, "open_auction_amount": _r(s.open_amount)}
         if isinstance(engine, _ResearchEngine):
             probes = engine.controls[(s.event_date, s.code)]
             view["controls"] = {k: {"code": p.code, "status": p.status, "return_pct": _r(p.ret)}
@@ -492,12 +542,24 @@ def build(engine: Engine, t: dict, oos_ratio: float, *, consume: bool = False) -
             train = [x for x in main_trades if x["sell_date"] < split_date]
             test = [x for x in main_trades if split_date <= x["event_date"] <= x["sell_date"] <= event_days[-1]]
             cross_boundary = len(main_trades) - len(train) - len(test)
+            # 上面两段按「卖在分界前」取样本，分界前几天的信号只留下卖得快的。embargo 改按信号日隔离：
+            # 分界前 gap 个信号日不分好坏整天不计（信号到最晚卖出的交易日数），还有样本没了结的信号日也整天不计。
+            gap = default_hold + 2 + int(t["fill"].get("defer_days") or 0)
+            open_days = {v["event_date"] for v in samples_out if v["status"] == "holding"}
+            fence = event_days[max(0, cut - gap)]
+            early = [x for x in main_trades if x["event_date"] < fence and x["event_date"] not in open_days]
+            late = [x for x in main_trades if x["event_date"] >= split_date and x["event_date"] not in open_days]
+            embargo = {"days": gap, "in_sample": stats(early, max(0, cut - gap)),
+                       "out_of_sample": stats(late, total_days - cut),
+                       "note": f"按信号日隔离：分界前 {gap} 个交易日的信号整天不计，当天还有样本没了结的信号日整天不计。"
+                               "不看卖得快慢，所以不会只留下止损单。"}
             split = {
                 "ratio": oos_ratio, "split_date": split_date,
                 "in_sample": {"start": event_days[0], "end": event_days[cut - 1], "trading_days": cut,
                               "stats": stats(train, cut)},
                 "out_of_sample": {"start": split_date, "end": event_days[-1], "trading_days": total_days - cut,
                                   "stats": stats(test, total_days - cut)},
+                "embargo": embargo,
                 "note": f"按事件日切分，排除 {cross_boundary} 笔跨越各段末日才退出的样本，完整事件统计仍保留。"
                         "这不是自动选优；看过样本外结果再改规则，那一段就不再是没见过的样本。",
             }
@@ -511,7 +573,7 @@ def build(engine: Engine, t: dict, oos_ratio: float, *, consume: bool = False) -
         path["nav"] = nav
         summary.update(nav_return_pct=nav["return_pct"], nav_drawdown_pct=nav["max_drawdown_pct"],
                        nav_closed=nav["closed"], nav_win_rate=nav["win_rate"], nav_reason=nav["reason"],
-                       nav_avg_return_pct=nav["avg_return_pct"],
+                       nav_avg_return_pct=nav["avg_return_pct"], nav_avg_position_pct=nav["avg_position_pct"],
                        nav_trades=len(nav["trades"]), nav_day_count=total_days)
     return {
         **path,
@@ -649,8 +711,7 @@ def rejected_conditions(engine_conditions: list, event_days: list[str]) -> list[
     return out
 
 
-class PanelChanging(Exception):
-    """读面板的中途发现文件正在被重算（新旧派生数据混在一起）。重读几次仍这样就拒绝。"""
+PanelChanging = columnar.Changing     # 读面板的中途发现它正在被重算（新旧派生数据混在一起）。重读几次仍这样就拒绝。
 
 
 @dataclass
@@ -727,22 +788,10 @@ def prepare(rng: Any, root: Optional[Path], today: date, *, as_of: Any = None) -
 
 def stream_days(load_from: str, load_to: str, days: list[str], root: Optional[Path], *, minute: bool = False,
                 minute_from: Optional[str] = None) -> Iterator[dict]:
-    """按日期顺序读 days 里 [load_from, load_to] 的面板，边读边自检派生链；读到不连贯的就抛 PanelChanging。
-    每天挂上题材成分；minute=True 时从 minute_from 起再挂上分钟线（盘中买点、跌破分时均价、盘中风控要用）。"""
-    prev: Optional[dict] = None
-    for d in days:
-        if not load_from <= d <= load_to:
-            continue
-        try:
-            day = panel.read_day(d, root)
-        except (OSError, ValueError, EOFError) as exc:
-            raise PanelChanging(d) from exc
-        if panel.chain_broken(prev, day):
-            raise PanelChanging(d)
-        # 连续性自检只读前日的日期与序号，避免解压下一日时仍保留前日完整分时表。
-        prev = {"date": day["date"], "chain_index": day.get("chain_index", -2)}
-        yield panel.attach(day, root, minute=minute and (minute_from is None or d >= minute_from))
-        del day
+    """按日期顺序给出 days 里 [load_from, load_to] 的每日行情（列式，见 columnar.stream），边给边自检派生链；
+    不连贯、或面板正在被改写就抛 PanelChanging。每天带上题材成分；minute=True 时从 minute_from 起再带上分钟线
+    （盘中买点、跌破分时均价、盘中风控要用）。"""
+    yield from columnar.stream([d for d in days if load_from <= d <= load_to], root, minute=minute, minute_from=minute_from)
 
 
 def with_stable_panel(fn: Callable[[], T], *, tries: int = 3, wait: float = 1.0) -> T:
@@ -814,7 +863,6 @@ def run_backtest(req: dict, *, root: Optional[Path] = None, today: Optional[date
             current = day["date"]
             engine.feed(day, prep.mode_of(current))
             engine.release_day()
-            del day
             pacer.tick()
             if current >= prep.end and not engine.needs_followup():
                 break
@@ -826,6 +874,8 @@ def run_backtest(req: dict, *, root: Optional[Path] = None, today: Optional[date
         engine.theme_hist.clear()
         result = build(engine, t, oos_ratio, consume=True)
         pacer.tick(flush=True)
+        if os.environ.get("VRA_TACTICS_TRACE"):
+            print(f"[tactics] {engine.stats}", file=sys.stderr, flush=True)
         return prep, result
 
     prep, body = with_stable_panel(once)
@@ -864,4 +914,9 @@ DISCLOSURES = [
     "路径胜率和单笔均值只统计区间内实际模拟平仓的批次。事件统计逐笔等权，可跟踪到区间外的数据截止日。",
     "平均收益 90% 区间按连续信号日分块重采样，不能消除同股、市场状态及持仓重叠带来的相关性。",
     "ST 按当日简称字面判，上市交易日数在面板起点前上市的股票是估算，都是近似。",
+    "回测不按成交量限制买入量，默认每一笔都能按开盘价加滑点买到。资金量大、或买的是开盘成交很少的股票时，实际买不到这么多，"
+    "结果偏乐观。审计里列了买入日成交额和开盘竞价成交额的中位数，可以对着自己的资金量看。",
+    "盘后数据不收停牌的股票。停牌不打断连板，复牌当天涨停接着停牌前的板数算。持仓停牌期间按停牌前收盘估值。",
+    "主统计只算已经卖出的样本。区间最后几天选出的股票里，卖得快的进了统计、还拿着的没进。"
+    "分窗和样本内外的原口径只算窗内买卖都完成的样本，同样偏向卖得快的。审计里另列了按信号日整天归类的对照数字。",
 ]

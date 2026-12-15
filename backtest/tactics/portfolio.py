@@ -19,7 +19,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
-from backtest.tactics import ast, extras, intraday, report
+from backtest.tactics import ast, columnar, extras, intraday, report
 from backtest.tactics import gate as gating
 from backtest.tactics.ast import catalog, check_condition, condition_text
 from backtest.tactics.engine import EXIT_REASON, WARMUP_DAYS, Compiled, Config, DayCtx, Engine, Leg, Sample, compare
@@ -1557,7 +1557,7 @@ def run_mode_days(mode: dict, days: Iterable[dict], start: str, end: str, *, con
     """在给定的面板日序列上跑一次模式回测（days 按日期升序，可含 start 之前的预热日；end 之后的日子只用来跟踪没了结的持仓）。"""
     m = checked_mode(mode)
     sim = Simulator(m, config, starts, capital)
-    ordered = list(days)
+    ordered = list(columnar.as_light(days))
     before = [d["date"] for d in ordered if d["date"] < start]
     seed_day = before[-1] if before else None
     event_days: list[str] = []
@@ -1671,9 +1671,9 @@ def book_days(mode: dict, days: Iterable[dict], start: str, *, config: Optional[
     sim.calendar = calendar
     steps: list[dict] = []
     key = state_key(m, float(capital), sim.cfg, key_start or start)   # key_start：用户请求的开始记账日（start 可能被夹过）
+    days = columnar.as_light(days)
     if day_keys is None:
-        if not isinstance(days, list):
-            days = list(days)
+        days = list(days)
         day_keys = [d["date"] for d in days]
     if not day_keys:
         raise Refused("没有面板数据", "先回补行情")

@@ -53,7 +53,7 @@ POOL_COLS = ["first_seal", "seal_fund", "broken_times", "turnover", "float_cap",
 # 近 250 个面板日的涨停天数 / 触板天数 / 实际天数
 SIDE_COLS = ["fs", "ts", "lhb", "seat", "hot", "mfs", "mot", "auc", "zt250", "touch250", "n250"]
 COLS = COLS + SIDE_COLS
-DERIVE_VERSION = 5                    # 派生口径的版本：变了就整条链重算
+DERIVE_VERSION = 6                    # 派生口径的版本：变了就整条链重算（6：停牌缺行后连板、除权因子、上市天数接着算）
 HISTORY_DAYS = 260                    # 重算前要重放多少个面板日来恢复滚动状态
 INDEX_KEY = "sh000001"
 GAP_SHARE = 0.2                       # 前收对不上昨收的股票超过这个比例，判为中间缺了交易日
@@ -437,6 +437,7 @@ def derive_day(raw: dict, prev: Optional[dict], names: Optional[NameHistory] = N
     """由原始行（raw_day 的输出或已派生过的文件）和前一个面板日算出当日完整面板。
 
     prev 为 None = 链的起点：除权因子未知、连板数只能从这一天起数。只读 prev，不读任何更晚的数据。
+    前一个面板日里没有这只股票（停牌，盘后包里整行没有）时，接着 hist.carry 里它最近一次有行情的那天算。
     side：这一天的旁路数据 {"capital": Capital, "lhb": {代码: …} 或 None, "minute": facts_of() 或 None, "member": 题材成分或 None}。
     hist：前面的面板日攒下的滚动状态（readings.History）；不给就当这是第一天。
     """
@@ -474,6 +475,10 @@ def derive_day(raw: dict, prev: Optional[dict], names: Optional[NameHistory] = N
         pc, o, h, low, c = (float(r[idx[k]]) for k in ("pc", "o", "h", "l", "c"))
         vol, amt = int(r[idx["vol"]]), float(r[idx["amt"]])
         p = prev_rows.get(code)
+        if p is None and not chain_start:
+            # 停牌的股票盘后包里整行没有（不是成交量为 0）：复牌这天接着停牌前最后一个交易日算。
+            # 新上市的、北交所换代码的在 carry 里没有，仍按新股处理。
+            p = hist.carry.get(code)
         halt = vol == 0 or o <= 0
         st = name_is_st(name)
         listed = names.listed(code)
@@ -559,17 +564,6 @@ def side_sig(day: str, root: Optional[Path] = None) -> list:
             stamp(side_store.day_file("lhb", day, root)), stamp(side_store.day_file("minute", day, root)),
             ref, stamp(side_store.side_dir(root) / "themes" / f"{ref}.json.gz") if ref else 0]
 
-
-
-def attach(day: dict, root: Optional[Path] = None, *, minute: bool = False) -> dict:
-    """回测读面板时把题材成分（按题材表记的快照日）和（需要时）分钟线挂到 day 上。不改磁盘文件。"""
-    table = day.get("themes")
-    if table and "membership" not in day:
-        day["membership"] = themes_src.membership(str(table["ref"]), root)
-    if minute and "minute" not in day:
-        data = minute_src.load(day["date"], root)
-        day["minute"] = None if data is None else data.get("codes") or {}
-    return day
 
 
 def market_readings(day: dict, prev: Optional[dict]) -> dict:

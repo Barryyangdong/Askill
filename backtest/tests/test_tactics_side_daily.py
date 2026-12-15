@@ -6,6 +6,7 @@ from datetime import date
 from typing import Any
 
 from backtest.tactics import panel
+from backtest.tactics import columnar
 from backtest.tactics.sources import backfill, capital, lhb, store
 
 
@@ -178,9 +179,13 @@ def test_ex_right_days_and_daily_rederive_after_late_dividend(tmp_path, monkeypa
     assert out["capital"]["changed_ex"] == {"600007": "2026-03-04"}
     assert out["panel"]["rederived_since"] == "2026-03-04"
     assert panel.read_day(days[2], tmp_path)["xdiv"] == {"600007": [5.0, 0.0, 0.0, 0.0]}
-    # 再跑一趟：没有新东西，面板不重算
+    # 面板重算完，回测读的列式文件跟着补到最新：不用等第一个回测的人来重建
+    assert out["columnar"]["ok"] and out["columnar"]["panel"]["days"] == 3
+    assert columnar.Store.open(tmp_path).covers(days, tmp_path)
+    # 再跑一趟：没有新东西，面板不重算，列式文件也不重建
     again = backfill.run("daily", root=tmp_path, light=True)
     assert again["capital"]["fetched"] == 0 and again["panel"] == {"rederived_since": None}
+    assert again["columnar"]["ok"] and "panel" not in again["columnar"]
 
 def test_capital_reconnect_failure_retries_unfinished_codes(tmp_path, monkeypatch):
     def unavailable(**kwargs):

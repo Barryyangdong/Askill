@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import pytest
 
+from backtest.tactics.columnar import as_light
 from backtest.tactics import ast, extras, gate, intraday, report
 from backtest.tactics.engine import Engine
 from backtest.tactics.sources import themes, valuation
@@ -152,7 +153,7 @@ def test_overlapping_theme_uses_qualifying_tag():
     days = build(5, {**FILL, A: {1: "zt"}, B: {1: "zt"}, C: {}}, member=members(甲=[A, B], 乙=[A, C]))
     rule = tactic(scope="theme", theme={"mode": "all", "items": [{"ind": "theme_zt_count", "op": "<=", "value": 1}]})
     e = Engine(ast.normalize(rule), FREE)
-    for day in days[:2]:
+    for day in as_light(days[:2]):
         e.feed(day, "select")
     assert e.primary(e.recent[-1], A) == "甲"
     assert [(s.code, s.theme) for s in e.samples] == [(A, "乙")]

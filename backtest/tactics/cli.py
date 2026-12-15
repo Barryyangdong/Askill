@@ -24,7 +24,7 @@ sys.path[:] = [p for p in sys.path if p and Path(p).resolve() != _HERE]
 sys.path.insert(0, str(_HERE.parent.parent))
 
 from backtest.stdio_utf8 import force_utf8_stdio  # noqa: E402
-from backtest.tactics import extras, gate, lab, panel, portfolio  # noqa: E402
+from backtest.tactics import columnar, extras, gate, lab, panel, portfolio  # noqa: E402
 from backtest.tactics.sources import backfill as side_backfill  # noqa: E402
 from backtest.tactics.ast import catalog, condition_text, normalize, render, render_text, validate  # noqa: E402
 from backtest.tactics.report import Refused, effective_starts, run_backtest  # noqa: E402
@@ -131,6 +131,15 @@ def render_many(tactics: Any) -> dict:
 EXTRA_ACTIONS: dict[str, Callable[[dict], dict]] = {"run": run_backtest, "preview": lab.preview, "ablate": lab.ablate, "today": today_picks, "mode_run": portfolio.run_mode, "mode_book": portfolio.mode_book}
 
 
+def _with_columnar(result: dict) -> dict:
+    """面板写完顺手把列式文件补到最新，回测就不用等。补不成不算面板更新失败：下一次回测发现旧了会自己补，补不了会报出原因。"""
+    try:
+        result["columnar"] = columnar.sync()
+    except Exception as exc:  # noqa: BLE001
+        result["columnar"] = {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
+    return result
+
+
 def handle(req: Any) -> dict:
     if not isinstance(req, dict):
         return {"ok": False, "error": "请求必须是一个 JSON 对象"}
@@ -172,8 +181,8 @@ def handle(req: Any) -> dict:
         if action == "panel_status":
             return {"ok": True, "result": panel.status()}
         if action == "panel_update":
-            return {"ok": True, "result": panel.update()}
-        return {"ok": True, "result": panel.build(str(req.get("start") or ""), str(req.get("end") or ""))}
+            return {"ok": True, "result": _with_columnar(panel.update())}
+        return {"ok": True, "result": _with_columnar(panel.build(str(req.get("start") or ""), str(req.get("end") or "")))}
     except Refused as exc:
         return {"ok": False, "refused": {"reason": exc.reason, "remedy": exc.remedy}}
     except panel.PanelBusy as exc:

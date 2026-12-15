@@ -33,6 +33,8 @@ class NavPath:
         self.closed = self.wins = self.skipped = 0
         self.closed_pct = 0.0
         self.missing_order = False
+        self.suspended_marks = 0        # 持仓停牌、沿用停牌前收盘估值的「持仓·日」数
+        self.invested = 0.0             # 逐日持仓占净值比例的累计（算平均仓位）
         self.points: list[dict] = []
         self.trades: list[dict] = []
         self.lots: list[_Lot] = []
@@ -105,12 +107,15 @@ class NavPath:
                 self.wins += int(ret > 0)
                 sales.append(trade["allocated"] * (1 + ret / 100))
             else:
-                # 引擎只在非停牌日更新复权收盘价。仅对明确停牌的股票延用前值。
+                # 引擎只在非停牌日更新复权收盘价。停牌的股票沿用前值：盘后包不收停牌的股票，
+                # 所以「这一天没有它的行」和「有行但成交量为 0」都是停牌。
                 row = ctx.rows.get(s.code)
-                if (not row or (not row["halt"] and s.last_date != ctx.date) or s.last_close is None
+                suspended = not row or bool(row["halt"])
+                if ((not suspended and s.last_date != ctx.date) or s.last_close is None
                         or not math.isfinite(s.last_close) or s.last_close <= 0):
                     self._invalidate(f"{ctx.date} {s.code} 缺少有效收盘价，无法估值")
                     return
+                self.suspended_marks += int(suspended)
                 ret = (s.last_close / lot.cost - 1) * 100
                 remaining.append(lot)
                 holdings.append(trade["allocated"] * (1 + ret / 100))
@@ -127,6 +132,7 @@ class NavPath:
             self._invalidate(f"{ctx.date} 持仓价值异常，无法连续计算净值")
             return
         self.peak = max(self.peak, self.nav)
+        self.invested += 1 - self.cash / self.nav
         self.points.append({"date": ctx.date, "nav": self.nav, "return_pct": (self.nav - 1) * 100,
                             "day_pct": (self.nav / previous - 1) * 100,
                             "drawdown_pct": (self.nav / self.peak - 1) * 100,
@@ -140,6 +146,8 @@ class NavPath:
         return {"available": reason is None, "reason": reason, "hold_days": self.hold,
                 "partial": missing or self.missing_order,
                 "points": self.points if not reason else [], "trades": self.trades, "skipped": self.skipped,
+                "avg_position_pct": self.invested / len(self.points) * 100 if self.points and not reason else None,
+                "suspended_marks": self.suspended_marks if not reason else 0,
                 "return_pct": self.points[-1]["return_pct"] if not reason else None,
                 "max_drawdown_pct": abs(min(p["drawdown_pct"] for p in self.points)) if not reason else None,
                 "avg_return_pct": self.closed_pct / self.closed if self.closed and not reason else None,

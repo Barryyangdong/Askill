@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import sys
-from collections import deque
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -130,15 +129,11 @@ def _probe(root: Optional[Path], now: date) -> dict:
         except Exception as exc:
             rows[key] = {"ok": False, "reasons": [_error(exc)]}
 
-    history = min(lookback, HISTORY)
+    source.history_limit = min(lookback, HISTORY)
     loaded = 0
     # 当前 13 条预设均为日线输入。省去分钟旁路，止盈止损同日冲突按下行优先。
     for day in report.stream_days(prep.load_from, prep.end, prep.days, root):
         _memory_guard()
-        for row in day["rows"]:
-            if row[0] not in source.hist:
-                source.hist[row[0]] = deque(maxlen=history)
-                source.cum[row[0]] = 1.0
         source._ingest(day)
         loaded += 1
         mode = prep.mode_of(day["date"])

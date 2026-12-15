@@ -142,9 +142,11 @@ def test_adjusted_marks_halt_and_unreliable_paths():
     dropped = run_days(rule, days, D[1], D[5], config=Config(ex_right="drop"))["nav"]
     assert not dropped["available"] and "除权" in dropped["reason"]
     assert dropped["return_pct"] is None and dropped["trades"] == [] and dropped["points"] == []
+    # 盘后包不收停牌的股票：持仓那天整行没有，和「有行、成交量为 0」一样按停牌沿用前值，净值不作废
     days[4]["rows"] = [row for row in days[4]["rows"] if row[0] != A]
     missing = run_days(rule, days, D[1], D[5])["nav"]
-    assert not missing["available"] and "收盘价" in missing["reason"]
+    assert missing["available"] and missing["suspended_marks"] == 1
+    assert missing["points"] == nav["points"] and missing["trades"] == nav["trades"]
     days[3]["gap_before"] = True
     assert "缺少交易日" in run_days(rule, days, D[1], D[5])["nav"]["reason"]
 

@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from backtest.tests.test_tactics_support import business_days, make_days, tactic
+from backtest.tactics import columnar
 from backtest.tactics import cli, panel
 from backtest.tactics.ast import catalog
 from backtest.tactics.engine import Config
@@ -694,7 +695,7 @@ def test_250_daily_restores_match_uninterrupted_simulator_and_duplicate_batch():
     baseline = Simulator(checked_mode(m), Config(), None, 100_000)
     state = None
     start = days[0]["date"]
-    for i, day in enumerate(days):
+    for i, day in enumerate(columnar.as_light(days)):
         baseline.step(day)
         window = days[max(0, i - WARMUP_DAYS - 1):i + 1]
         out = book_days(m, window, start, state=state, capital=100_000)

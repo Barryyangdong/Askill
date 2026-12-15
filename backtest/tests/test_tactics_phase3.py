@@ -8,6 +8,7 @@ from typing import Any, Optional
 import pytest
 
 from backtest.tests.test_tactics_support import bar, business_days, row_of, tactic
+from backtest.tactics.columnar import as_light
 from backtest.tactics import cli, gate, intraday, readings
 from backtest.tactics.ast import catalog, render_text, validate
 from backtest.tactics.engine import Config, Engine
@@ -84,7 +85,7 @@ def bars(points: list[tuple[int, float]], *, auc: Optional[tuple[float, float]] 
 
 def engine_on(days: list[dict], t: dict, upto: Optional[int] = None) -> Engine:
     eng = Engine(normalize(t), FREE)
-    for day in days[:upto]:
+    for day in as_light(days[:upto]):
         eng.feed(day, "select")
     eng.finish()
     return eng
@@ -511,7 +512,7 @@ def test_exit_board_break_watch_waits_for_reseal():
     assert validate(t) == [] and "之后 2 个交易日内没有重新涨停" in "\n".join(render_text(t))
     assert engine_on(days, t).samples[0].status == "limit_open"
     eng = Engine(normalize(t), Config(commission=0, slippage=0, strict=False))
-    for day in days:
+    for day in as_light(days):
         eng.feed(day, "select")
     eng.finish()
     first = eng.samples[0]

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from backtest.tactics.columnar import as_light
 from backtest.tactics import panel, report
 from backtest.tactics.ast import normalize
 from backtest.tests.test_tactics_support import make_days, tactic
@@ -72,13 +73,13 @@ def test_followup_waits_for_delayed_and_multitier_exits(tmp_path, monkeypatch):
         m.setattr(report._ResearchEngine, "release_day", lambda _: None)
         reference = report.run_backtest(req, root=tmp_path, today=TODAY)
     visited = []
-    read = panel.read_day
+    feed = report._ResearchEngine.feed
 
-    def record(d, root):
-        visited.append(d)
-        return read(d, root)
+    def record(engine, day, mode):
+        visited.append(day["date"])
+        return feed(engine, day, mode)
 
-    monkeypatch.setattr(panel, "read_day", record)
+    monkeypatch.setattr(report._ResearchEngine, "feed", record)
     result = report.run_backtest(req, root=tmp_path, today=TODAY)
     assert visited[-1] == D[7]
     assert result["samples"][0]["controls"]["delay"]["status"] == "done"
@@ -94,7 +95,7 @@ def test_only_required_history_and_day_offsets_are_retained():
              {"ind": "ret_n", "param": 3, "op": ">", "value": 0}]
     rule = tactic(stock={"mode": "all", "items": where})
     rolling = report._ResearchEngine(normalize(rule), None, None)
-    for day in make_days(7, {"600001": {4: "zt"}}):
+    for day in as_light(make_days(7, {"600001": {4: "zt"}})):
         for engine in (simple, rolling):
             engine.feed(day, "select")
             engine.release_day()
