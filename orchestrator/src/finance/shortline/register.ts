@@ -28,6 +28,7 @@ import { shortlineWatchThemes, shortlineWatchThemesAct, themesQueryOpts, THEMES_
 const isThemesPart = (x: unknown): x is ThemesPart => typeof x === "string" && (THEMES_PARTS as readonly string[]).includes(x);
 import { stockThemes } from "./stock_themes.ts";
 import { stockDaily, stockMinute, stockShortline } from "./stock_dossier.ts";
+import { minuteStamp, watchMinute } from "./minute_push.ts";
 import { shortlineWeekly } from "./weekly.ts";
 import { STRUCTURE_ARCHIVE_ID, structureMarket, withRegime, type StructureMarket } from "./structure.ts";
 import { shortlineWeeklyReview, shortlineWeeklyReviewAct } from "./weekly_review.ts";
@@ -57,7 +58,8 @@ registerView({ id: "shortline_review", label: "AI 复盘", run: shortlineReview,
 registerView({ id: "shortline_weekly", label: "近 5 天热度与龙头谱系", run: archived("shortline_weekly", (c, q, s) => shortlineWeekly(c, q, s), { ok: (r, q) => forDay(r, q) && noGaps(r) }) });
 registerView({ id: "stock_shortline", label: "个股短线档案", run: (ctx, query, signal) => stockShortline(ctx, query, signal) });
 registerView({ id: "stock_themes", label: "个股所属题材", run: async (ctx, query) => stockThemes(ctx, ctx.dataRoot, query) });
-registerView({ id: "stock_minute", label: "个股分时", run: stockMinute });
+// 盘中抽屉开着时订阅这只的分时,后台一轮轮取、取到就推(minute_push.ts)
+registerView({ id: "stock_minute", label: "个股分时", run: stockMinute, stampFor: (ctx, s) => minuteStamp(ctx, s), watch: (ctx, s) => watchMinute(ctx, s) });
 registerView({ id: "stock_daily", label: "个股日 K", run: stockDaily });
 registerView({ id: "shortline_weekly_review", label: "AI 周报", run: shortlineWeeklyReview, act: shortlineWeeklyReviewAct });
 registerView({ id: "shortline_intraday", label: "竞价与盘中路径", run: shortlineIntraday, act: (ctx, body, signal) => shortlineIntradayAct(ctx, body, signal) });
