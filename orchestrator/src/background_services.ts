@@ -9,6 +9,7 @@
  * 两个进程之间不直接通信:状态都经数据目录里的文件交接(谁写谁读见各服务的说明),
  * 「对方还活着吗」用内核文件锁判断(process_ownership.ts),不新开任何网络端口。
  */
+import { withFetchPriority } from "./fetch_priority.ts";
 import type { ServiceContext } from "./service.ts";
 
 interface ServiceDef { start:(ctx:ServiceContext)=>()=>void; workerOnly:boolean }
@@ -20,7 +21,8 @@ const services = new Map<string, ServiceDef>();
 export function registerBackgroundService(id:string, start:(ctx:ServiceContext)=>()=>void, opts:{ workerOnly?: boolean } = {}) { services.set(id,{ start, workerOnly: opts.workerOnly===true }); }
 export function registeredBackgroundServices(): string[] { return [...services.keys()]; }
 export function startBackgroundServices(ctx:ServiceContext, opts:{ inWorker?: boolean } = {}) {
-  const stops = [...services.values()].filter(s=>opts.inWorker===true || !s.workerOnly).map(s=>s.start(ctx));
+  // 后台服务里的取数都按「后台」档排队(fetch_priority.ts):起的定时器继承这个标记,页面请求先派
+  const stops = [...services.values()].filter(s=>opts.inWorker===true || !s.workerOnly).map(s=>withFetchPriority("background", () => s.start(ctx)));
   return () => {
     const errors: unknown[] = [];
     for (const stop of stops) { try { stop(); } catch (error) { errors.push(error); } }

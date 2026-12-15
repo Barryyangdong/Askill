@@ -24,6 +24,7 @@
 import crypto from "node:crypto";
 
 import { backgroundInSeparateProcess, registerBackgroundService } from "../../background_services.ts";
+import { withFetchPriority } from "../../fetch_priority.ts";
 import { tryAcquireOwnership } from "../../process_ownership.ts";
 import type { ServiceContext } from "../../service.ts";
 import { snapshots } from "../../snapshots.ts";
@@ -231,7 +232,8 @@ async function warmLanes(ctx: ServiceContext, signal: AbortSignal, defaultKey: s
   }
 }
 
-registerBackgroundService("finance-watch-warm", (ctx) => {
+// 页面打开盯盘直接读这里算好的快照 —— 等于有人在等:取数按「页面」档排队(fetch_priority.ts),不排在定时任务、资讯抓取后面
+registerBackgroundService("finance-watch-warm", (ctx) => withFetchPriority("user", () => {
   const root = ctx.dataRoot;
   let closed = false, release: (() => void) | null = null, timer: ReturnType<typeof setTimeout> | undefined, told = false;
   const controller = new AbortController();
@@ -251,7 +253,7 @@ registerBackgroundService("finance-watch-warm", (ctx) => {
   };
   attempt();
   return () => { closed = true; controller.abort(); clearTimeout(timer); markLocalWarm(root, false); release?.(); };
-}, { workerOnly: true });
+}), { workerOnly: true });
 
 // ---------------------------------------------------------------- 读(本机 API 进程)
 

@@ -278,14 +278,108 @@ test("pyworker:空闲的池不阻止本进程退出", async () => {
   assert.throws(() => process.kill(pid, 0), "父进程退出时子进程也已退出");
 });
 
-test("pyworker:urgent 请求排到队首(在别的 urgent 之后),不跟在一批预取后面", async () => {
+// ---------------------------------------------------------------- 两档排队
+
+test("pyworker 两档:空出来的进程先给 high,排在后面的页面请求不等前面的后台任务", async () => {
   const { p } = pool({ size: 1 });
   try {
     const order: string[] = [];
-    const call = (value: string, urgent?: boolean) => p.call({ op: "echo", value }, { timeoutMs: 5_000, urgent }).then((r) => { order.push(String(env(r).echo)); });
-    const busy = p.call({ op: "sleep", ms: 150 }, { timeoutMs: 5_000 });
-    await new Promise((r) => setTimeout(r, 50));   // 唯一的进程正忙,下面的都在排队
-    await Promise.all([busy, call("pre1"), call("pre2"), call("pre3"), call("drawer1", true), call("drawer2", true)]);
-    assert.deepEqual(order, ["drawer1", "drawer2", "pre1", "pre2", "pre3"]);
+    const busy = p.call({ op: "sleep", ms: 100 }, { timeoutMs: 5_000 });
+    const lows = [1, 2].map((i) => p.call({ op: "echo", value: `low${i}` }, { timeoutMs: 5_000, priority: "low" }).then((r) => { order.push(String(env(r).echo)); }));
+    const high = p.call({ op: "echo", value: "high" }, { timeoutMs: 5_000 }).then((r) => { order.push(String(env(r).echo)); });
+    assert.equal(p.stats.queuedLow, 2);
+    await Promise.all([busy, high, ...lows]);
+    assert.deepEqual(order, ["high", "low1", "low2"]);
+  } finally { await p.close(); }
+});
+
+test("pyworker 两档:low 最多占 size−1 个进程,池里总留一个给 high", async () => {
+  const { p } = pool({ size: 2 });
+  try {
+    const lows = [1, 2, 3].map(() => p.call({ op: "sleep", ms: 300 }, { timeoutMs: 5_000, priority: "low" }));
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(p.stats.busy, 1, "三个后台任务只占一个进程");
+    assert.equal(p.stats.queuedLow, 2);
+    const t0 = Date.now();
+    await p.call({ op: "echo", value: "page" }, { timeoutMs: 5_000 });
+    assert.ok(Date.now() - t0 < 250, "页面请求不用等后台任务做完");
+    await Promise.all(lows);
+  } finally { await p.close(); }
+});
+
+test("pyworker 两档:low 排太久就插到 high 前面,不会被一直来的页面请求饿死", async () => {
+  const { p } = pool({ size: 1, lowMaxWaitMs: 150 });
+  try {
+    const order: string[] = [];
+    const first = p.call({ op: "sleep", ms: 200 }, { timeoutMs: 5_000 });
+    const low = p.call({ op: "echo", value: "low" }, { timeoutMs: 5_000, priority: "low" }).then(() => order.push("low"));
+    const highs = [1, 2, 3].map((i) => p.call({ op: "sleep", ms: 30 }, { timeoutMs: 5_000 }).then(() => order.push(`high${i}`)));
+    await Promise.all([first, low, ...highs]);
+    assert.equal(order[0], "low", "排了 200 毫秒的 low(上限 150)先派");
+  } finally { await p.close(); }
+});
+
+test("pyworker 两档:档位给函数,派活那一刻才看 —— 排着队的后台请求改成 high 后马上按 high 派", async () => {
+  const { p } = pool({ size: 2 });
+  try {
+    const hold = p.call({ op: "sleep", ms: 400 }, { timeoutMs: 5_000, priority: "low" });
+    await new Promise((r) => setTimeout(r, 120));
+    let lane: "high" | "low" = "low";
+    const t0 = Date.now();
+    const raised = p.call({ op: "echo", value: "x" }, { timeoutMs: 5_000, priority: () => lane });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(p.stats.queuedLow, 1, "还是 low 时没有名额,排着");
+    lane = "high";
+    p.reprioritized();
+    await raised;
+    assert.ok(Date.now() - t0 < 300, "改成 high 后不再等后台那个做完");
+    await hold;
+  } finally { await p.close(); }
+});
+
+test("pyworker now 档:进程都被页面批量请求占着时多起一个接点开的图,high / low 不占这个名额", async () => {
+  const { p } = pool({ size: 2 });
+  try {
+    const batch = [0, 1, 2, 3].map(() => p.call({ op: "sleep", ms: 600 }, { timeoutMs: 10_000 }));
+    await new Promise((r) => setTimeout(r, 150));
+    const t0 = Date.now();
+    const chart = await p.call({ op: "echo", value: "chart" }, { timeoutMs: 5_000, priority: "now" });
+    const waited = Date.now() - t0;
+    assert.equal(env(chart).echo, "chart");
+    assert.ok(waited < 500, `点开的图等了 ${waited}ms,不该等页面批量请求让出进程`);
+    assert.equal(p.stats.spawned, 3, "多起的只有一个(size + 1)");
+    await Promise.all(batch);
+    assert.equal(p.stats.spawned, 3, "批量请求不拿多出来的名额再起进程");
+  } finally { await p.close(); }
+});
+
+test("pyworker now 档:排队时排在 high 和排太久的 low 前面", async () => {
+  const { p } = pool({ size: 1, lowMaxWaitMs: 50 });
+  try {
+    const order: string[] = [];
+    const tag = (name: string, pr: Promise<unknown>) => pr.then(() => { order.push(name); });
+    const busy = tag("busy", p.call({ op: "sleep", ms: 300 }, { timeoutMs: 10_000 }));
+    await new Promise((r) => setTimeout(r, 80));
+    const low = tag("low", p.call({ op: "sleep", ms: 30 }, { timeoutMs: 10_000, priority: "low" }));
+    const high = tag("high", p.call({ op: "sleep", ms: 30 }, { timeoutMs: 10_000 }));
+    // now1 占住多出来的那个进程(跑得久);now2 只能排队,但要排在 high 和已经排太久的 low 前面
+    const now1 = tag("now1", p.call({ op: "sleep", ms: 900 }, { timeoutMs: 10_000, priority: "now" }));
+    const now2 = tag("now2", p.call({ op: "sleep", ms: 30 }, { timeoutMs: 10_000, priority: "now" }));
+    await Promise.all([busy, low, high, now1, now2]);
+    assert.equal(order[0], "busy");
+    assert.equal(order[1], "now2", order.join(","));
+    assert.equal(order.at(-1), "now1");
+    assert.equal(p.stats.spawned, 2, "size 1 + 多出来的 1 个");
+  } finally { await p.close(); }
+});
+
+test("pyworker 两档:各自一个排队上限,后台塞满了页面请求照样排得进来", async () => {
+  const { p } = pool({ size: 1, maxQueue: 2 });
+  try {
+    const running = p.call({ op: "sleep", ms: 100 }, { timeoutMs: 5_000 });
+    const lows = [1, 2].map(() => p.call({ op: "echo" }, { timeoutMs: 5_000, priority: "low" }));
+    await assert.rejects(p.call({ op: "echo" }, { timeoutMs: 5_000, priority: "low" }), (e: unknown) => e instanceof PyWorkerError && e.code === "queue_full");
+    const high = p.call({ op: "echo", value: "page" }, { timeoutMs: 5_000 });
+    await Promise.all([running, high, ...lows]);
   } finally { await p.close(); }
 });

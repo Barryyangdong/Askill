@@ -602,7 +602,7 @@ async function runPagedFetch(
   try {
     reply = await pool.call(
       { endpoint: ep.id, ...(ep.symbol_kind !== "none" ? { symbol: req.symbol } : {}), args: req.args, out_dir: req.outDir },
-      { timeoutMs: req.timeout, signal: req.signal, env: fetchEnv(req.extra), urgent: req.urgent },
+      { timeoutMs: req.timeout, signal: req.signal, env: fetchEnv(req.extra), ...(req.urgent ? { priority: "now" as const } : {}) },
     );
   } catch (e) {
     if (!(e instanceof PyWorkerError)) throw e;

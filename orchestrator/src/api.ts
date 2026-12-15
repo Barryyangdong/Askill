@@ -23,6 +23,7 @@ import { RESTART_EXIT_CODE, UpdateRunner, launcherRestart } from "./update_apply
 import { BackgroundJobs } from "./background_jobs.ts";
 import { ServiceError, closeFetchPools, redact, safePath, serviceContext, warmFetchPool, type ServiceContext } from "./service.ts";
 import { NOFOLLOW_FLAG, restrictPrivateFile } from "./fsutil.ts";
+import { withFetchPriority } from "./fetch_priority.ts";
 import { startScheduler } from "./notify.ts";
 import { loadSavedAgentPaths } from "./local_agent_runtime.ts";
 import { API_PORT, UI_PORT } from "./brand.ts";
@@ -152,7 +153,10 @@ async function main(): Promise<void> {
     },
   });
   // 定时提醒只在真正的后台进程里按点跑(测试里 createApiServer 不会启动它);VRA_SCHEDULER=off 可关
-  if (!separate && process.env.VRA_SCHEDULER !== "off") startScheduler(ctx);
+  if (!separate && process.env.VRA_SCHEDULER !== "off") {
+    // 定时任务的取数按「后台」档排队(fetch_priority.ts):单进程形态下页面请求先派
+    withFetchPriority("background", () => startScheduler(ctx));
+  }
   // 🔴 打印**实际绑上的端口**,不是请求的那个 —— `--port 0` 时请求的是 0,
   //    调用方（桌面外壳）就是靠这一行知道该连哪儿的
   srv.listen(port, host, () => {

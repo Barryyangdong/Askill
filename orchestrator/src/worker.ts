@@ -9,6 +9,7 @@
  * 这里属于 Core:只管进程生命周期;具体有哪些定时任务和后台服务由入口处的垂类注册(与 api.ts 同一个 composition root)。
  */
 import { registerBackgroundService, startBackgroundServices } from "./background_services.ts";
+import { withFetchPriority } from "./fetch_priority.ts";
 import { startScheduler } from "./notify.ts";
 import { installProcessGuards } from "./process_guards.ts";
 import { startRawRetention } from "./raw_retention.ts";
@@ -39,7 +40,10 @@ export function startWorker(ctx: ServiceContext, deps: WorkerDeps = {}): Running
   const env = deps.env ?? process.env;
   const log = deps.log ?? ((line: string) => console.error(line));
   const stopServices = (deps.startServices ?? ((c: ServiceContext) => startBackgroundServices(c, { inWorker: true })))(ctx);
-  const stopScheduler: () => void | Promise<void> = env.VRA_SCHEDULER === "off" ? () => undefined : (deps.startScheduler ?? startScheduler)(ctx);
+  const stopScheduler: () => void | Promise<void> = env.VRA_SCHEDULER === "off" ? () => undefined
+    : deps.startScheduler ? deps.startScheduler(ctx)
+    // 定时任务的取数按「后台」档排队(fetch_priority.ts),不挡页面直接读的常备读数
+    : withFetchPriority("background", () => startScheduler(ctx));
   let stopped: Promise<void> | null = null;
   return {
     stop: () => {

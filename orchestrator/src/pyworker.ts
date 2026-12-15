@@ -11,6 +11,13 @@
  *
  * 行为约定:
  * - 每个子进程同一时刻只处理一个请求;请求排队(有上限,满了直接拒绝,不无限堆积)。
+ * - 请求分两档:`high`(有人在等,默认)和 `low`(后台、补数)。空出来的进程先给 high;
+ *   low 最多占 size−1 个进程(池里至少留一个给 high,size=1 时不留),
+ *   排了超过 `lowMaxWaitMs` 的 low 插到 high 前面(仍受「留一个」约束)—— 后台不会被页面请求饿死。
+ *   档位可以给函数,派活那一刻才求值:后台发起的取数中途有页面请求合并进来,就按 high 排(改了档位后调 `reprioritized()`)。
+ * - 再往上一档 `now`:用户当场点开、正盯着等的取数(比如点开的一张图)。排在所有 high / low 前面(含排太久的 low);
+ *   进程都在忙时多起一个进程专门接它(总数最多 size + 1)。high、low 合起来最多占 size 个进程,
+ *   多出来的那个只给 now —— 不然一屏页面的批量取数会把点开的那张图挤到后面(实测排队 6–11 秒)。
  * - 每个请求有超时;调用方可用 AbortSignal 取消。正在执行的请求被超时 / 取消时,
  *   只能杀掉那个子进程(解释器里的调用无法从外部打断),之后按需重启。
  * - 子进程崩溃、启动失败:连续失败按指数退避再试;退避期间若一个可用进程都没有,
@@ -64,6 +71,8 @@ export interface PyWorkerPoolOptions {
    * 第一个请求不用等 Python 启动(约 3 秒)。
    */
   keepWarm?: number;
+  /** low 档排了这么久就插到 high 前面,默认 30 秒 */
+  lowMaxWaitMs?: number;
   /** 单行应答上限,默认 64 MB */
   maxLineBytes?: number;
   /** 连续失败的退避:首次等待与上限,默认 1 秒 / 60 秒 */
@@ -81,14 +90,18 @@ export interface PyWorkerCallOptions {
   signal?: AbortSignal;
   /** 本次请求希望子进程看到的完整环境;只把与子进程启动时不同的项发过去(null = 本次取消该变量) */
   env?: Record<string, string>;
-  /** 有人正盯着等的请求：排到队首，不跟在一大批预取后面 */
-  urgent?: boolean;
+  /** 档位,默认 high。给函数时在派活那一刻求值(见文件头) */
+  priority?: PyWorkerPriority | (() => PyWorkerPriority);
 }
+
+export type PyWorkerPriority = "now" | "high" | "low";
 
 export interface PyWorkerStats {
   workers: number;
   busy: number;
   queued: number;
+  /** 排队里 low 档的个数(含在 queued 里) */
+  queuedLow: number;
   spawned: number;
   served: number;
   crashes: number;
@@ -100,7 +113,6 @@ interface Job {
   id: number;
   request: Record<string, unknown>;
   env?: Record<string, string>;
-  urgent: boolean;
   resolve: (r: PyWorkerReply) => void;
   reject: (e: Error) => void;
   timer: NodeJS.Timeout;
@@ -108,6 +120,12 @@ interface Job {
   onAbort?: () => void;
   settled: boolean;
   worker?: Worker;
+  lane: () => PyWorkerPriority;
+  queuedAt: number;
+  /** 派出去那一刻是不是 low(算「low 占了几个进程」用) */
+  ranLow?: boolean;
+  /** 派出去那一刻是不是 now(多出来的那个进程只给 now;算 high / low 占了几个进程时不算它) */
+  ranNow?: boolean;
 }
 
 type WorkerState = "starting" | "idle" | "busy" | "retiring" | "dead";
@@ -157,7 +175,7 @@ export class PyWorkerPool {
 
   constructor(opts: PyWorkerPoolOptions) {
     this.#o = {
-      size: 3, maxQueue: 64, startTimeoutMs: 20_000, maxRequestsPerWorker: 500, idleMs: 300_000, keepWarm: 0,
+      size: 3, maxQueue: 64, startTimeoutMs: 20_000, maxRequestsPerWorker: 500, idleMs: 300_000, keepWarm: 0, lowMaxWaitMs: 30_000,
       maxLineBytes: 64 * 1024 * 1024, backoffBaseMs: 1_000, backoffMaxMs: 60_000, killGraceMs: 2_000,
       ...opts,
     };
@@ -167,7 +185,8 @@ export class PyWorkerPool {
   get stats(): PyWorkerStats {
     let busy = 0;
     for (const w of this.#workers) if (w.state === "busy") busy++;
-    return { workers: this.#workers.size, busy, queued: this.#queue.length, ...this.#stats, unavailableUntil: this.#availableNow() ? 0 : this.#retryAt };
+    const queuedLow = this.#queue.filter(j => j.lane() === "low").length;
+    return { workers: this.#workers.size, busy, queued: this.#queue.length, queuedLow, ...this.#stats, unavailableUntil: this.#availableNow() ? 0 : this.#retryAt };
   }
 
   /** 发一个请求。失败一律抛 PyWorkerError;`unavailable` 表示池现在起不来,调用方应走备用路径。 */
@@ -175,19 +194,27 @@ export class PyWorkerPool {
     if (this.#closed) return Promise.reject(new PyWorkerError("closed", "进程池已关闭"));
     if (opts.signal?.aborted) return Promise.reject(new PyWorkerError("cancelled", "已取消"));
     if (!this.#availableNow()) return Promise.reject(new PyWorkerError("unavailable", "常驻进程暂时起不来"));
-    if (this.#queue.length >= this.#o.maxQueue) return Promise.reject(new PyWorkerError("queue_full", `排队已满(${this.#o.maxQueue})`));
+    const p = opts.priority;
+    const norm = (v: PyWorkerPriority | undefined): PyWorkerPriority => (v === "low" || v === "now" ? v : "high");
+    const lane = typeof p === "function" ? () => norm(p()) : () => norm(p);
+    // 两档各自一个排队上限:后台一下子塞满,页面请求照样排得进来
+    const mine = lane();
+    if (this.#queue.filter(j => j.lane() === mine).length >= this.#o.maxQueue) return Promise.reject(new PyWorkerError("queue_full", `排队已满(${this.#o.maxQueue})`));
     return new Promise<PyWorkerReply>((resolve, reject) => {
-      const job: Job = { id: this.#nextId++, request, env: opts.env, urgent: opts.urgent === true, resolve, reject, settled: false, signal: opts.signal,
+      const job: Job = { id: this.#nextId++, request, env: opts.env, resolve, reject, settled: false, signal: opts.signal, lane, queuedAt: Date.now(),
         timer: setTimeout(() => this.#fail(job, new PyWorkerError("timeout", `超时(${Math.round(opts.timeoutMs / 1000)} 秒)`)), Math.max(1, opts.timeoutMs)) };
       if (opts.signal) {
         job.onAbort = () => this.#fail(job, new PyWorkerError("cancelled", "已取消"));
         opts.signal.addEventListener("abort", job.onAbort, { once: true });
       }
-      // 插队只排在别的插队请求之后
-      if (opts.urgent) { const at = this.#queue.findIndex((j) => !j.urgent); this.#queue.splice(at < 0 ? this.#queue.length : at, 0, job); }
-      else this.#queue.push(job);
+      this.#queue.push(job);
       this.#dispatch();
     });
+  }
+
+  /** 排队请求的档位变了(档位函数的返回值变了):重新派一次活 */
+  reprioritized(): void {
+    this.#dispatch();
   }
 
   /** 先把要一直备着的子进程起好(keepWarm 个;正在退避、已关闭时不起) */
@@ -220,18 +247,56 @@ export class PyWorkerPool {
     return false;
   }
 
+  /** low 还能再占几个进程:size−1 减去正在跑 low 的(size=1 时不设限) */
+  #lowRoom(): number {
+    if (this.#o.size <= 1) return Infinity;
+    let lowBusy = 0;
+    for (const w of this.#workers) if (w.state === "busy" && w.job?.ranLow) lowBusy++;
+    return this.#o.size - 1 - lowBusy;
+  }
+
+  /** high、low 合起来还能再占几个进程:size 减去正在跑 high / low 的(多出来的那个只给 now) */
+  #normalRoom(): number {
+    let busy = 0;
+    for (const w of this.#workers) if (w.state === "busy" && w.job && !w.job.ranNow) busy++;
+    return this.#o.size - busy;
+  }
+
+  /** 下一个该派的请求(不取出):最早的 now > 排太久的 low > 最早的 high > 最早的 low;low 没名额时只看 high */
+  #pick(): number {
+    let now = -1, high = -1, low = -1;
+    for (let i = 0; i < this.#queue.length && now < 0; i++) {
+      const l = this.#queue[i]!.lane();
+      if (l === "now") now = i; else if (l === "low") { if (low < 0) low = i; } else if (high < 0) high = i;
+    }
+    if (now >= 0) return now;
+    if (this.#normalRoom() <= 0) return -1;
+    const lowOk = low >= 0 && this.#lowRoom() > 0;
+    if (lowOk && Date.now() - this.#queue[low]!.queuedAt >= this.#o.lowMaxWaitMs) return low;
+    if (high >= 0) return high;
+    return lowOk ? low : -1;
+  }
+
   #dispatch(): void {
     if (this.#closed) return;
     while (this.#queue.length) {
       const idle = [...this.#workers].find(w => w.state === "idle");
       if (!idle) break;
-      this.#run(idle, this.#queue.shift()!);
+      const i = this.#pick();
+      if (i < 0) break;
+      this.#run(idle, this.#queue.splice(i, 1)[0]!);
     }
     if (!this.#queue.length) return;
     const live = [...this.#workers].filter(w => w.state !== "dead" && w.state !== "retiring");
     const starting = live.filter(w => w.state === "starting").length;
-    // 需要的新进程数 = 还没被正在启动的进程认领的排队请求,且总数不超过 size
-    const want = Math.min(this.#queue.length - starting, this.#o.size - live.length);
+    // 排队里能派得出去的:now 全算;high 全算、low 只算还有名额的(留给 high 的那个进程不为 low 起),
+    // 两者合起来不超过 high / low 还能占的进程数
+    let nowN = 0, highN = 0, lowN = 0;
+    for (const j of this.#queue) { const l = j.lane(); if (l === "now") nowN++; else if (l === "low") lowN++; else highN++; }
+    const runnable = nowN + Math.min(highN + Math.min(lowN, Math.max(0, this.#lowRoom())), Math.max(0, this.#normalRoom()));
+    // 需要的新进程数 = 还没被正在启动的进程认领的可派请求,且总数不超过 size(有 now 在等时 size + 1)
+    const cap = this.#o.size + (nowN > 0 ? 1 : 0);
+    const want = Math.min(runnable - starting, cap - live.length);
     if (want <= 0) return;
     if (Date.now() < this.#retryAt) {
       if (!live.length) {
@@ -366,6 +431,8 @@ export class PyWorkerPool {
     w.state = "busy";
     w.job = job;
     job.worker = w;
+    job.ranLow = job.lane() === "low";
+    job.ranNow = job.lane() === "now";
     this.#setRef(w, true);
     const env = envDelta(w.spawnEnv, job.env);
     const line = JSON.stringify({ ...job.request, id: job.id, ...(env ? { env } : {}) }) + "\n";
